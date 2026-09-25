@@ -3,6 +3,7 @@ program test_permission;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.fs,
   nextpas.core.base,
   nextpas.core.process.sandbox,
   nextpas.core.test,
@@ -1521,7 +1522,7 @@ begin
   { path-qualified git → grUnsafe（不同二进制不得搭车只读快路径）}
   CheckEqual(Ord(GitCommandRisk('/usr/bin/git status')), Ord(grUnsafe),
     'path-qualified git unsafe');
-  CheckEqual(Ord(GitCommandRisk('/tmp/evil/git status')), Ord(grUnsafe),
+  CheckEqual(Ord(GitCommandRisk(PathJoin2(GetTempDir, 'evil/git') + ' status')), Ord(grUnsafe),
     'arbitrary path git unsafe');
   { 只读子命令（21 表精确命中）→ grReadOnly }
   CheckEqual(Ord(GitCommandRisk('git status')), Ord(grReadOnly), 'status');
@@ -1599,12 +1600,12 @@ begin
   CheckEqual(Info.CTarget, '', 'plain status no target');
 
   { 绝对目标：空格形式 / 附加形式 }
-  Info := GitCommandInfo('git -C /tmp/x status');
+  Info := GitCommandInfo('git -C ' + PathJoin2(GetTempDir, 'x') + ' status');
   CheckEqual(Ord(Info.Risk), Ord(grReadOnly), '-C abs risk');
-  CheckEqual(Info.CTarget, '/tmp/x', '-C abs target');
-  Info := GitCommandInfo('git -C/tmp/x log');
+  CheckEqual(Info.CTarget, PathJoin2(GetTempDir, 'x'), '-C abs target');
+  Info := GitCommandInfo('git -C' + PathJoin2(GetTempDir, 'x') + ' log');
   CheckEqual(Ord(Info.Risk), Ord(grReadOnly), '-C attached risk');
-  CheckEqual(Info.CTarget, '/tmp/x', '-C attached target');
+  CheckEqual(Info.CTarget, PathJoin2(GetTempDir, 'x'), '-C attached target');
 
   { 相对目标原样（词法；上层按逻辑根解析）}
   Info := GitCommandInfo('git -C sub status');
@@ -1621,9 +1622,9 @@ begin
   CheckEqual(Info.CTarget, '/x', '-C rel then abs resets');
 
   { 良性全局共存 }
-  Info := GitCommandInfo('git --no-pager -C /tmp/x log');
+  Info := GitCommandInfo('git --no-pager -C ' + PathJoin2(GetTempDir, 'x') + ' log');
   CheckEqual(Ord(Info.Risk), Ord(grReadOnly), '--no-pager -C risk');
-  CheckEqual(Info.CTarget, '/tmp/x', '--no-pager -C target');
+  CheckEqual(Info.CTarget, PathJoin2(GetTempDir, 'x'), '--no-pager -C target');
 
   { 目标无法静态确定 → grUnsafe（fail-closed）}
   Info := GitCommandInfo('git -C');
@@ -1704,9 +1705,9 @@ begin
   SetLength(Ctx.ExecAllowlist, 1);
   Ctx.ExecAllowlist[0] := 'git';
   SetLength(Ctx.GitTargetStatuses, 1);
-  Ctx.GitTargetStatuses[0].Target := '/tmp/x';
+  Ctx.GitTargetStatuses[0].Target := PathJoin2(GetTempDir, 'x');
   Ctx.GitTargetStatuses[0].Status := gcsClean;
-  Spec := MakeSpec('Exec', pcExec, 'git -C /tmp/x status');
+  Spec := MakeSpec('Exec', pcExec, 'git -C ' + PathJoin2(GetTempDir, 'x') + ' status');
   Dec := Decide(Spec, Ctx);
   CheckTrue(Dec.Allowed, '-C clean target allowed');
   CheckFalse(Dec.NeedConfirm, '-C clean target no confirm');
@@ -1724,7 +1725,7 @@ begin
   { 表里有别的目标（会话根干净也不能搭车）→ 确认 }
   Ctx.GitConfigStatus := gcsClean;
   SetLength(Ctx.GitTargetStatuses, 1);
-  Ctx.GitTargetStatuses[0].Target := '/tmp/y';
+  Ctx.GitTargetStatuses[0].Target := PathJoin2(GetTempDir, 'y');
   Ctx.GitTargetStatuses[0].Status := gcsClean;
   Dec := Decide(Spec, Ctx);
   CheckTrue(Dec.NeedConfirm, '-C wrong-target entry confirms (no ride-along)');
@@ -1806,7 +1807,7 @@ begin
   { 空值 → 无风险（纯字符串恒 False，不依赖键名）}
   CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', ''), 'empty value');
   CheckFalse(GitConfigEntryIsExecRisk('diff.external', ''), 'empty diff.external');
-  CheckFalse(GitConfigEntryIsExecRisk('', '/tmp/pwn'), 'empty name');
+  CheckFalse(GitConfigEntryIsExecRisk('', PathJoin2(GetTempDir, 'pwn')), 'empty name');
 
   { core.fsmonitor：git 布尔字面量 = 内置开关（无 exec 风险）；非布尔非空 = 命令路径 }
   CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', 'true'), 'fsm true');
@@ -1818,20 +1819,20 @@ begin
   CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', '1'), 'fsm 1');
   CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', '0'), 'fsm 0');
   CheckFalse(GitConfigEntryIsExecRisk('core.fsmonitor', 'TRUE'), 'fsm bool case-insens');
-  CheckTrue(GitConfigEntryIsExecRisk('core.fsmonitor', '/tmp/pwn'), 'fsm path');
+  CheckTrue(GitConfigEntryIsExecRisk('core.fsmonitor', PathJoin2(GetTempDir, 'pwn')), 'fsm path');
   CheckTrue(GitConfigEntryIsExecRisk('core.fsmonitor', 'myfsm'), 'fsm cmd name');
-  CheckTrue(GitConfigEntryIsExecRisk('Core.fsMonitor', '/tmp/pwn'), 'fsm name case-insens');
+  CheckTrue(GitConfigEntryIsExecRisk('Core.fsMonitor', PathJoin2(GetTempDir, 'pwn')), 'fsm name case-insens');
 
   { diff.external → 风险 }
-  CheckTrue(GitConfigEntryIsExecRisk('diff.external', '/tmp/pwn'), 'diff.external');
-  CheckTrue(GitConfigEntryIsExecRisk('DIFF.EXTERNAL', '/tmp/pwn'), 'diff.external case');
+  CheckTrue(GitConfigEntryIsExecRisk('diff.external', PathJoin2(GetTempDir, 'pwn')), 'diff.external');
+  CheckTrue(GitConfigEntryIsExecRisk('DIFF.EXTERNAL', PathJoin2(GetTempDir, 'pwn')), 'diff.external case');
 
   { diff.<driver>.command/textconv/external → 风险；其余 diff.* 键不误伤 }
-  CheckTrue(GitConfigEntryIsExecRisk('diff.mycmd.command', '/tmp/pwn'), 'diff .command');
+  CheckTrue(GitConfigEntryIsExecRisk('diff.mycmd.command', PathJoin2(GetTempDir, 'pwn')), 'diff .command');
   CheckTrue(GitConfigEntryIsExecRisk('diff.mycmd.textconv', 'cat'), 'diff .textconv');
-  CheckTrue(GitConfigEntryIsExecRisk('diff.mycmd.external', '/tmp/pwn'), 'diff .external');
+  CheckTrue(GitConfigEntryIsExecRisk('diff.mycmd.external', PathJoin2(GetTempDir, 'pwn')), 'diff .external');
   CheckFalse(GitConfigEntryIsExecRisk('diff.mycmd.driver', 'x'), 'diff .driver benign');
-  CheckFalse(GitConfigEntryIsExecRisk('diff.command', '/tmp/x'), 'diff.command bare benign');
+  CheckFalse(GitConfigEntryIsExecRisk('diff.command', PathJoin2(GetTempDir, 'x')), 'diff.command bare benign');
   CheckFalse(GitConfigEntryIsExecRisk('diff.tool', 'x'), 'diff.tool benign');
   CheckFalse(GitConfigEntryIsExecRisk('diff.mycmd.textconv2', 'x'), 'suffix exact end');
 

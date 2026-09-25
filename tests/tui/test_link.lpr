@@ -6,6 +6,8 @@ program test_link;
 uses
   nextpas.core.test,
   nextpas.core.fs,
+  nextpas.core.text.conv,
+  nextpas.core.time,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -17,6 +19,12 @@ uses
 
 const
   LINKS_MAX = 32;
+
+{ 测试暂存根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。 }
+function TestTmpRoot(const AName: string): string;
+begin
+  Result := PathJoin2(GetTempDir, 'code888-' + AName + '-' + IntToStr(GetTickCount64));
+end;
 
 function MakeBuf(const ARow1: string): TBuffer;
 begin
@@ -105,15 +113,18 @@ var
   Th: TTuiTheme;
   L: array[0..LINKS_MAX - 1] of TTuiLinkSpan;
   N: Integer;
+  LAbs: string;
 begin
-  nextpas.core.fs.WriteFileText('/tmp/code888-link-abs.txt', 'x');
-  B := MakeBuf('read /tmp/code888-link-abs.txt now');
+  LAbs := PathJoin2(TestTmpRoot('link'), 'link-abs.txt');
+  MkdirAll(PathDir(LAbs), PermDirDefault);
+  nextpas.core.fs.WriteFileText(LAbs, 'x');
+  B := MakeBuf('read ' + LAbs + ' now');
   Th := TuiThemeBuild(ttGrokNight);
   try
-    N := TuiScanLinks(B, Th, '/tmp', '', L);
+    N := TuiScanLinks(B, Th, PathDir(LAbs), '', L);
     CheckEqual(1, N, 'abs path linked');
-    CheckEqual('file:///tmp/code888-link-abs.txt', L[0].Url, 'file url');
-    CheckTrue(SpanCovers(L[0], 5, 30), 'abs path span');
+    CheckEqual('file://' + LAbs, L[0].Url, 'file url');
+    CheckTrue(SpanCovers(L[0], 5, 5 + Length(LAbs)), 'abs path span');
     CheckTrue(CellLinked(B, 5, 0), 'abs path char linked');
   finally
     B.Free;
@@ -145,21 +156,17 @@ var
   N: Integer;
   LHome: string;
 begin
-  LHome := '/tmp/code888-link-home';
-  try
-    MkDir(LHome);
-  except
-    { 已存在/权限：写文件会再暴露真实问题 }
-  end;
-  nextpas.core.fs.WriteFileText('/tmp/code888-link-home/note.md', 'x');
+  LHome := PathJoin2(TestTmpRoot('link'), 'home');
+  MkdirAll(LHome, PermDirDefault);
+  nextpas.core.fs.WriteFileText(PathJoin2(LHome, 'note.md'), 'x');
   B := MakeBuf('see ~/note.md end');
   Th := TuiThemeBuild(ttGrokNight);
   try
-    N := TuiScanLinks(B, Th, '/tmp', LHome, L);
+    N := TuiScanLinks(B, Th, GetTempDir, LHome, L);
     CheckEqual(1, N, 'home path linked');
-    CheckEqual('file:///tmp/code888-link-home/note.md', L[0].Url, 'home expanded');
+    CheckEqual('file://' + PathJoin2(LHome, 'note.md'), L[0].Url, 'home expanded');
     { 无 home：不链接 }
-    N := TuiScanLinks(B, Th, '/tmp', '', L);
+    N := TuiScanLinks(B, Th, GetTempDir, '', L);
     CheckEqual(0, N, 'no home -> ~ path not linked');
   finally
     B.Free;
@@ -172,22 +179,17 @@ var
   Th: TTuiTheme;
   L: array[0..LINKS_MAX - 1] of TTuiLinkSpan;
   N: Integer;
+  LRoot: string;
 begin
-  try
-    MkDir('/tmp/code888-link-root');
-  except
-  end;
-  try
-    MkDir('/tmp/code888-link-root/src');
-  except
-  end;
-  nextpas.core.fs.WriteFileText('/tmp/code888-link-root/src/app.ts', 'x');
+  LRoot := PathJoin2(TestTmpRoot('link'), 'root');
+  MkdirAll(PathJoin2(LRoot, 'src'), PermDirDefault);
+  nextpas.core.fs.WriteFileText(PathJoin2(LRoot, 'src/app.ts'), 'x');
   B := MakeBuf('edit src/app.ts now');
   Th := TuiThemeBuild(ttGrokNight);
   try
-    N := TuiScanLinks(B, Th, '/tmp/code888-link-root', '', L);
+    N := TuiScanLinks(B, Th, LRoot, '', L);
     CheckEqual(1, N, 'root relative linked');
-    CheckEqual('file:///tmp/code888-link-root/src/app.ts', L[0].Url,
+    CheckEqual('file://' + PathJoin2(LRoot, 'src/app.ts'), L[0].Url,
       'root joined + file url');
     { 无 root：不链接（无验证基准）}
     N := TuiScanLinks(B, Th, '', '', L);

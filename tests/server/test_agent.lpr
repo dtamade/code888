@@ -48,6 +48,12 @@ var
 
 { 内存传输夹具见 srvtest.memio（与 test_transport 共用）。 }
 
+{ 测试暂存根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。 }
+function TestTmpRoot(const AName: string): string;
+begin
+  Result := PathJoin2(GetTempDir, 'code888-' + AName + '-' + IntToStr(GetTickCount64));
+end;
+
 function TakeResponse: TJsonRpcDecodeResult;
 var
   Payload: string;
@@ -633,7 +639,7 @@ var
   F: TForeignSessionArray;
   J: string;
 begin
-  Home := '/tmp/code888-k610-' + IntToStr(GetTickCount64);
+  Home := TestTmpRoot('k610') + IntToStr(GetTickCount64);
   WKey := EncodeWorkspaceKey('/ws/demo');
   S := TSession.Create('alpha', '/ws/demo');
   try
@@ -694,7 +700,7 @@ var
 function K16TmpRoot: string;
 begin
   Inc(K16Seq);
-  Result := '/tmp/code888-k16-' + IntToStr(GetTickCount64) +
+  Result := TestTmpRoot('k16') + IntToStr(GetTickCount64) +
     '-' + IntToStr(K16Seq);
   MkdirAll(Result, PermDirDefault);
 end;
@@ -1110,7 +1116,7 @@ var
   D: TJsonRpcDecodeResult;
   Root, V: TJsonValue;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -1144,7 +1150,7 @@ var
   D: TJsonRpcDecodeResult;
   Root, V: TJsonValue;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -1172,7 +1178,7 @@ var
   Rec: TRecordingProvider;
   D: TJsonRpcDecodeResult;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -1199,11 +1205,11 @@ var
   TmpDir, FilePath: string;
   Root, V: TJsonValue;
 begin
-  TmpDir := '/tmp/code888-s9-' + IntToStr(GetTickCount64);
+  TmpDir := TestTmpRoot('s9') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   FilePath := PathJoinN([TmpDir, 'notes.txt']);
   WriteFileText(FilePath, 'disk content 42', PermDefault);
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -1235,9 +1241,9 @@ var
   TmpDir: string;
   Root, V: TJsonValue;
 begin
-  TmpDir := '/tmp/code888-s9-' + IntToStr(GetTickCount64);
+  TmpDir := TestTmpRoot('s9') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -1270,11 +1276,11 @@ var
   TmpDir, FilePath: string;
   Root, V: TJsonValue;
 begin
-  TmpDir := '/tmp/code888-s9-' + IntToStr(GetTickCount64);
+  TmpDir := TestTmpRoot('s9') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   FilePath := PathJoinN([TmpDir, 'q"uote.txt']);
   WriteFileText(FilePath, 'quoted name 43', PermDefault);
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -1307,7 +1313,7 @@ var
   D: TJsonRpcDecodeResult;
   Root, V: TJsonValue;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -1341,7 +1347,7 @@ var
   D: TJsonRpcDecodeResult;
   Root, V: TJsonValue;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -1375,11 +1381,11 @@ var
   TmpDir, FilePath: string;
   Root, V: TJsonValue;
 begin
-  TmpDir := '/tmp/code888-s9-' + IntToStr(GetTickCount64);
+  TmpDir := TestTmpRoot('s9') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   FilePath := PathJoinN([TmpDir, 'slash.txt']);
   WriteFileText(FilePath, 'trail\' + #255#254#253, PermDefault);
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -1410,9 +1416,9 @@ var
   TmpDir: string;
   Root, V: TJsonValue;
 begin
-  TmpDir := '/tmp/code888-s9-' + IntToStr(GetTickCount64);
+  TmpDir := TestTmpRoot('s9') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -1448,7 +1454,7 @@ begin
   Big := '';
   for I := 1 to 40960 do
     Big := Big + 'x';
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -1486,7 +1492,7 @@ begin
   Big := '';
   for I := 1 to 81920 do
     Big := Big + 'y';
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -1557,7 +1563,7 @@ var
   Root, V: TJsonValue;
   SawToolUse, SawToolResult: Boolean;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   TwoStep := TTwoStepToolProvider.Create;
   LocalServer.SetToolsEnabled(True);
   LocalServer.SetProviderOverride(TwoStep);
@@ -1607,7 +1613,7 @@ begin
   P := PathJoin2(GetTempDir, 'code888-scfg.toml');
   WriteFileText(P, '[agent]' + #10 + 'max_rounds = 1' + #10, PermDefault);
   Cfg := TConfig.Create(P);
-  LocalServer := TAgentServer.Create('/tmp/code888-scfg-' +
+  LocalServer := TAgentServer.Create(TestTmpRoot('scfg') +
     IntToStr(GetTickCount64), @MemWrite, nil, nil, '', Cfg);
   Prov := TRepeatToolProvider.Create;
   { Prov 经接口引用计数持有（对齐 TwoStep 模式），不显式 Free }
@@ -1651,7 +1657,7 @@ var
   LocalServer: TAgentServer;
 begin
   { 事件服务器独立实例（带写端；测试内自建，排除全局串扰）}
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   ResetMemIo(FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"evt-1","root":"/tmp"}}'));
   RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
   { 首帧应为 code888/event 通知（session_start），在 create 响应之前 }
@@ -1680,7 +1686,7 @@ var
   D: TJsonRpcDecodeResult;
   Root, V: TJsonValue;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
   LocalServer.SetToolsEnabled(True);
   ResetMemIo(
     FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"chat-1","root":"/tmp"}}') +
@@ -1714,14 +1720,14 @@ var
   P: string;
   D: TJsonRpcDecodeResult;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-sprof-' + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('sprof') + IntToStr(GetTickCount64), @MemWrite);
   CheckEqual(Ord(ppUnspecified), Ord(LocalServer.PermissionProfile),
     'nil cfg unspecified');
   LocalServer.Free;
   P := PathJoin2(GetTempDir, 'code888-sprof.toml');
   WriteFileText(P, 'permission.profile = "workspace"' + #10, PermDefault);
   Cfg := TConfig.Create(P);
-  LocalServer := TAgentServer.Create('/tmp/code888-sprof-' +
+  LocalServer := TAgentServer.Create(TestTmpRoot('sprof') +
     IntToStr(GetTickCount64), @MemWrite, nil, nil, '', Cfg);
   CheckEqual(Ord(ppWorkspace), Ord(LocalServer.PermissionProfile),
     'workspace profile from cfg');
@@ -1742,7 +1748,7 @@ begin
   Cfg.Free;
   WriteFileText(P, 'permission.profile = "bogus"' + #10, PermDefault);
   Cfg := TConfig.Create(P);
-  LocalServer := TAgentServer.Create('/tmp/code888-sprof-' +
+  LocalServer := TAgentServer.Create(TestTmpRoot('sprof') +
     IntToStr(GetTickCount64), @MemWrite, nil, nil, '', Cfg);
   CheckEqual(Ord(ppReadOnly), Ord(LocalServer.PermissionProfile),
     'bad profile fails closed to read-only');
@@ -1761,7 +1767,7 @@ var
   D: TJsonRpcDecodeResult;
   Home: string;
 begin
-  Home := '/tmp/code888-sload-' + IntToStr(GetTickCount64);
+  Home := TestTmpRoot('sload') + IntToStr(GetTickCount64);
   { 场景 1:同实例幂等——create 后 load（池内复用）}
   LocalServer := TAgentServer.Create(Home, @MemWrite);
   D := RunWith(LocalServer,
@@ -1818,7 +1824,7 @@ var
   Doc: IJsonDocument;
   Root, V: TJsonValue;
 begin
-  Home := '/tmp/code888-fk-' + IntToStr(GetTickCount64);
+  Home := TestTmpRoot('fk') + IntToStr(GetTickCount64);
   LocalServer := TAgentServer.Create(Home, @MemWrite);
   D := RunWith(LocalServer,
     '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"fk-1","root":"/tmp"}}');
@@ -1913,7 +1919,7 @@ var
   D: TJsonRpcDecodeResult;
   LocalServer: TAgentServer;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-auth',
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test-auth'),
     @MemWrite, nil, nil, 'sekret-token');
   { 未鉴权时任何方法（含 initialize）→ -32001 }
   D := RunWith(LocalServer,
@@ -1932,7 +1938,7 @@ var
   D: TJsonRpcDecodeResult;
   LocalServer: TAgentServer;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-auth',
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test-auth'),
     @MemWrite, nil, nil, 'sekret-token');
   { 错误 token → -32001 }
   D := RunWith(LocalServer,
@@ -2020,7 +2026,7 @@ var
   LocalServer: TAgentServer;
   D: TJsonRpcDecodeResult;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-sub', @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test-sub'), @MemWrite);
   { 缺省全收（向后兼容）}
   ResetMemIo('');
   LocalServer.EmitEvent('s1', 'workspace_event', '{"x":1}');
@@ -2054,7 +2060,7 @@ var
   D: TJsonRpcDecodeResult;
   LocalServer: TAgentServer;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-sub', @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test-sub'), @MemWrite);
   { initialize 声明订阅 → create 只推 session_start，其他被滤 }
   D := RunWith(LocalServer,
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"code888_events":["session_start"]}}');
@@ -2076,7 +2082,7 @@ var
   LocalServer: TAgentServer;
   Root, V: TJsonValue;
 begin
-  LocalServer := TAgentServer.Create('/tmp/code888-agent-test-ctl', @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test-ctl'), @MemWrite);
   D := RunWith(LocalServer,
     '{"jsonrpc":"2.0","id":1,"method":"code888/control/ping"}');
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'ping ok');
@@ -2377,7 +2383,7 @@ var
   I: Integer;
   BWaited: Boolean;
 begin
-  Home := '/tmp/code888-agent-gate-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-gate') + IntToStr(GetTickCount64 mod 1000000);
   Gates := TSessionGateTable.Create;
   BlockA := TBlockProvider.Create;
   ServerA := TAgentServer.Create(Home, nil, Gates);
@@ -2598,7 +2604,7 @@ var
   I: Integer;
   F: string;
 begin
-  Home := '/tmp/code888-agent-nbc-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-nbc') + IntToStr(GetTickCount64 mod 1000000);
   Gates := TSessionGateTable.Create;
   Block := TBlockProvider.Create;
   Sink := TConnSink.Create(256);
@@ -2668,7 +2674,7 @@ var
   D: TJsonRpcDecodeResult;
   I: Integer;
 begin
-  Home := '/tmp/code888-agent-asyncerr-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-asyncerr') + IntToStr(GetTickCount64 mod 1000000);
   Gates := TSessionGateTable.Create;
   Rec := TRecordingProvider.Create;
   Rec.RaiseOnChat := True;
@@ -2944,7 +2950,7 @@ begin
   P := PathJoin2(GetTempDir, 'code888-siderec.toml');
   WriteFileText(P, 'permission.profile = "workspace"' + #10, PermDefault);
   Cfg := TConfig.Create(P);
-  LocalServer := TAgentServer.Create('/tmp/code888-siderec-' +
+  LocalServer := TAgentServer.Create(TestTmpRoot('siderec') +
     IntToStr(GetTickCount64), @MemWrite, nil, nil, '', Cfg);
   try
     D := RunWith(LocalServer,
@@ -2982,7 +2988,7 @@ var
   Srv: TAgentServer;
   D: TJsonRpcDecodeResult;
 begin
-  Srv := TAgentServer.Create('/tmp/code888-narrow-' + IntToStr(GetTickCount64), nil, nil);
+  Srv := TAgentServer.Create(TestTmpRoot('narrow') + IntToStr(GetTickCount64), nil, nil);
   try
     CheckEqual(Int64(0), Int64(Srv.CreateSlowPaths), 'initial slow 0');
     CheckEqual(Int64(0), Int64(Srv.CreateContentionHits), 'initial contention 0');
@@ -3050,7 +3056,7 @@ var
   end;
 
 begin
-  Home := '/tmp/code888-narrow-r-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('narrow-r') + IntToStr(GetTickCount64 mod 1000000);
   Gates := TSessionGateTable.Create;
   RecA := TRecordingProvider.Create;
   ProvA := RecA as TLLMProvider;
@@ -3110,8 +3116,8 @@ end;
 
 begin
   T := TTestSuite.Create('code888 server agent (M12 S3)');
-  GServer := TAgentServer.Create('/tmp/code888-agent-test');
-  GEventServer := TAgentServer.Create('/tmp/code888-agent-test', @MemWrite);
+  GServer := TAgentServer.Create(TestTmpRoot('agent-test'));
+  GEventServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   T.Test('session create', @TestSessionCreate);
   T.Test('create idempotent', @TestCreateIdempotent);
   T.Test('turn run', @TestTurnRun);

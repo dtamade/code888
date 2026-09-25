@@ -194,6 +194,7 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - `ListSessions` / `ListSessionsRecent`：扫 `meta.json`，按 `updated_at` **降序**；limit 截断（对标 grok recent）；`limit<=0` = 不限（返回全量降序，B105 落字）  
 - 物理 IO **只** `nextpas.core.fs` + `core.json`；**禁止** FPC `SysUtils`/`Classes`  
 - **D21**：runtime `RecordMessage` 主路径；Turn 成功 → SaveMeta；**Cancel → `session_state`（reason=user_cancel）+ SaveMeta**，**不**删目录  
+- **示例门测 pin（examples-gate-cover）**：`examples/hello.pas` 覆盖 `Code888Home`/`EncodeWorkspaceKey`/`OpenOrCreateSession` + `TSession(Id/PersistDir/NextId/RecordMessage/MessageCount/EventCount)` + `protocol.MakeTextMessage/mrUser` + `fs.GetCwd`；`make hello` 复用主构建 `FPC_FLAGS`（漂移即编译红），`make test-examples` 隔离 `CODE888_HOME` 双跑断言 `events.jsonl` 含示例文本
 
 ### 6.3.2 多域检查点（Wave 3 刀 10）
 

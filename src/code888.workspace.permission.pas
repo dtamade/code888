@@ -6,6 +6,9 @@ unit code888.workspace.permission;
  * last-match-wins）→ 档位底线 → class 策略；无 IO；无会话状态（纯函数倾向）。
  * 白名单内容匹配（Exec 命令主名 / Net 主机）是 class 策略内部规则，
  * 不作为裁决主分支；工具名仅出现在 reason 与审计。
+ * 中性叶（wstools-explicit-cap）：本单元零 workspace/tools 依赖；
+ * tools→本单元仅中性类型例外（wstools_denied 显式允许），值面经 runtime
+ * 门面注入（InjectToolContextPerTool 盖章进 TToolContext/TNetCtx），不直调 Decide。
  *}
 {$I nextpas.core.settings.inc}
 

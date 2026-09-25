@@ -1,6 +1,7 @@
 unit code888.provider;
 {**
- * TLLMProvider 门面 + 注册表（D18 / D22）。
+ * TLLMProvider 门面 + 注册表 + 重试纯函数（D18 / D22；provider-stabilize 收敛：
+ * 注册表/重试留本单元，不拆 registry/retry 新单元；执行循环在适配器/transport）。
  * 出站：ILLMCompletion → 多次 TStreamDelta。
  * 禁止 uses FPC SysUtils。
  *}
@@ -189,7 +190,10 @@ function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string;
   ARetryAfterMs: Int64): ELLMError; overload;
 { K70 活流头前重试：可重试状态分类——429 与整个 5xx；其余 4xx 终结。
   锚 core HttpStatusIsRetryable 语义 / grok-build RetryPolicy::server
-  （429+5xx retryable，4xx terminal）；401 走 B8 认证刷新（单次），不进此预算 }
+  （429+5xx retryable，4xx terminal）；401 走 B8 认证刷新（单次），不进此预算。
+  收敛归属：分类/退避/钳帽/延迟纯函数留本单元（分类委托 core，
+  钳帽委托 core ClampHintMs，帽单源 CODE888_LLM_RETRY_CAP_MS），不拆 retry 新单元；
+  执行循环在适配器/transport，本单元无 sleep/等待。 }
 function LLMStatusIsRetryable(AStatus: Integer): Boolean;
 { K70 指数退避：ABaseMs·2^(AAttempt-1)，单次封顶 10s（防服务端长等与
   位移溢出）。锚 codex backoff 指数序 + MAX_CONNECTION_RETRY_DELAY 封顶；
@@ -213,6 +217,8 @@ function ProviderEstimateMessageTokens(const AMsgs: array of TMessage): Int64;
   Default 等效选项走两参形一轮直通（保 compact 摘要等无选项调用回兼容），
   非 Default 分量一律 Err（ELLMError lecOther，fail-closed，杜绝静默丢选项）；
   下一轮收紧为缺席全 Err；REMOVAL_IN next-round。
+  收敛：本单元无第二 ProviderChatCompletion 重载、无 registry/retry 新单元；
+  两参旧形仅接口 deprecated 方法（外部表面一轮薄转发）。
   哨兵不上送由编码器保证。零拷贝：const 入参 + 接口引用；无堆分配。
   nil Provider 抛 EInvalidArgument。 }
 function ProviderChatCompletion(const Provider: TLLMProvider;
@@ -225,6 +231,8 @@ function ProviderChatCompletion(const Provider: TLLMProvider;
 function TryRefreshAPIKey(const AKeyEnvName, AOldKey: string;
   out ANewKey: string): Boolean;
 
+{ 收敛归属：注册表留本单元（GRegistry 数组增/覆/查），不拆 registry 新单元；
+  同名覆盖，未注册 Resolve 抛 EInvalidArgument。 }
 procedure RegisterProvider(const Name: string; const Provider: TLLMProvider);
 function ResolveProvider(const Name: string): TLLMProvider;
 function ProviderRegistered(const Name: string): Boolean;

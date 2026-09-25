@@ -192,16 +192,6 @@ type
       AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
     function OptimizeWithProvider(const AProvider: TLLMProvider;
       const AText: string; out AOut: string): Boolean;
-    { Stage2 兼容垫片（下一轮删除，仅转发；REMOVAL_IN next-round） }
-    procedure ConfigureBridge(const ACfgObj: TObject;
-      const AProfileOverride: string; out AEffectiveProfile: string); deprecated 'use ConfigureAssembly; REMOVAL_IN next-round';
-    function BridgeExecRequest(const ACfgObj: TObject;
-      const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean; deprecated 'use DescribeExecRequest; REMOVAL_IN next-round';
-    function CreateBridgeProvider: TLLMProvider; deprecated 'use CreateConfiguredProvider; REMOVAL_IN next-round';
-    function BridgeProviderName: string; deprecated 'use ConfiguredProviderName; REMOVAL_IN next-round';
-    function BridgeCompareProvider(const ARec: string; out ANote: string): Boolean; deprecated 'use CompareConfiguredProvider; REMOVAL_IN next-round';
-    function BridgeCompareExec(const ARecProfile, ARecMode, AReqProfile,
-      AReqMode: string; out ARecText, AReqText, ANote: string): Boolean; deprecated 'use CompareExecContext; REMOVAL_IN next-round';
     procedure DrainObserved(const Comp: ILLMCompletion;
       out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMs: TInt64Array; AAbortOnCancel: Boolean = False);
@@ -483,6 +473,8 @@ end;
 
 function TRuntimeCluster.RetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
 begin
+  if FCRetry = nil then
+    Exit(0);
   Result := FCRetry.RetryDelayMs(E, AAttempt);
 end;
 
@@ -494,6 +486,8 @@ end;
 
 function TRuntimeCluster.BuildRetryPolicy: TRetryPolicy;
 begin
+  if FCRetry = nil then
+    Exit(TRetryPolicy.Default);
   Result := FCRetry.BuildPolicy;
 end;
 
@@ -1001,42 +995,6 @@ begin
       Result := False;
     end;
   end;
-end;
-
-procedure TRuntimeCluster.ConfigureBridge(const ACfgObj: TObject;
-  const AProfileOverride: string; out AEffectiveProfile: string);
-begin
-  ConfigureAssembly(ACfgObj, AProfileOverride, AEffectiveProfile);
-end;
-
-function TRuntimeCluster.BridgeExecRequest(const ACfgObj: TObject;
-  const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean;
-begin
-  Result := DescribeExecRequest(ACfgObj, AEffectiveProfile, AReqProfile,
-    AReqMode);
-end;
-
-function TRuntimeCluster.CreateBridgeProvider: TLLMProvider;
-begin
-  Result := CreateConfiguredProvider;
-end;
-
-function TRuntimeCluster.BridgeProviderName: string;
-begin
-  Result := ConfiguredProviderName;
-end;
-
-function TRuntimeCluster.BridgeCompareProvider(const ARec: string;
-  out ANote: string): Boolean;
-begin
-  Result := CompareConfiguredProvider(ARec, ANote);
-end;
-
-function TRuntimeCluster.BridgeCompareExec(const ARecProfile, ARecMode,
-  AReqProfile, AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
-begin
-  Result := CompareExecContext(ARecProfile, ARecMode, AReqProfile,
-    AReqMode, ARecText, AReqText, ANote);
 end;
 
 procedure TRuntimeCluster.DrainObserved(const Comp: ILLMCompletion;

@@ -105,6 +105,29 @@ code888 **app 代码**（`src/`、`programs/`、`tests/`、`benchmarks/`）**不
 
 **改 `nextpas.core` 代码时**：权威在 nextPas 侧文档，不在 code888。code888 只声明「我们依赖哪条 facade、反哺候选是什么」。
 
+### 2.4 core pin 可复现（`NEXTPAS_CORE.pin` 单源）
+
+core 版本唯一真相源为根目录 `NEXTPAS_CORE.pin`（三键 `origin/rev/date`；
+格式与校验门归 pin 任务所有，本任务仅复用其 CI/Docker 取码句式）：
+
+```sh
+set -eu
+origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.pin)
+rev=$(sed -n 's/^rev=//p' NEXTPAS_CORE.pin)
+git clone "$origin" nextPas
+git -C nextPas checkout "$rev"
+# 构建：make NEXTPAS_CORE="$PWD/nextPas/core" check-core
+```
+
+（Dockerfile 同理：`COPY NEXTPAS_CORE.pin` 后按上取码再构建。）
+
+发布收敛（`release-pack-min`）复用本节 pin 口径：
+`make install PREFIX=… DESTDIR=…`（默认 `/usr/local/bin`，不改默认构建路径）
++ `make package`（`build/code888-<version>.tar.gz`，内含二进制、`LICENSE`、
+`CHANGELOG.md`、`NEXTPAS_CORE.pin`，离线可复现）；版本单源为
+`src/code888.version.pas`（`CODE888_VERSION`），暂存产物以
+`code888 version` 双跑一致为准。
+
 ---
 
 ## 3. 依赖方向（只朝内）

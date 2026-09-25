@@ -4,6 +4,7 @@
 program test_img;
 {$mode objfpc}{$H+}
 uses
+  nextpas.core.fs,
   nextpas.core.test,
   nextpas.core.encoding,
   nextpas.core.base,
@@ -256,15 +257,15 @@ var
   LPath: string;
 begin
   { 单行 + 后缀白名单 = 形状候选；存在性由调用方 IO 校验 }
-  CheckTrue(TuiLooksLikeImagePath('  /tmp/shot.png '#10'', LPath),
+  CheckTrue(TuiLooksLikeImagePath('  ' + PathJoin2(GetTempDir, 'shot.png') + ' '#10'', LPath),
     'trailing newline tolerated');
-  CheckEqual('/tmp/shot.png', LPath, 'path trimmed');
+  CheckEqual(PathJoin2(GetTempDir, 'shot.png'), LPath, 'path trimmed');
   CheckTrue(TuiLooksLikeImagePath('/home/u/IMG.JPG', LPath),
     'uppercase suffix ok');
   CheckFalse(TuiLooksLikeImagePath('line1' + #10 + '/a/png', LPath),
     'multi-line paste is not a single path');
   CheckFalse(TuiLooksLikeImagePath('', LPath), 'empty rejected');
-  CheckFalse(TuiLooksLikeImagePath('/tmp/movie.mp4', LPath),
+  CheckFalse(TuiLooksLikeImagePath(PathJoin2(GetTempDir, 'movie.mp4'), LPath),
     'non-image suffix rejected');
 end;
 
@@ -283,15 +284,15 @@ procedure TestImagePlaceholderRoundtrip;
 var
   LRefs: TTuiImageRefs;
 begin
-  CheckEqual('[Image #1: /tmp/a.png]',
-    TuiImagePlaceholder('/tmp/a.png', 1), 'placeholder format');
+  CheckEqual('[Image #1: ' + PathJoin2(GetTempDir, 'a.png') + ']',
+    TuiImagePlaceholder(PathJoin2(GetTempDir, 'a.png'), 1), 'placeholder format');
   LRefs := TuiExtractImagePlaceholders(
-    '看 [Image #1: /tmp/a.png] 和 [Image #2: b.jpg]');
+    '看 [Image #1: ' + PathJoin2(GetTempDir, 'a.png') + '] 和 [Image #2: b.jpg]');
   CheckEqual(2, Integer(System.Length(LRefs)), 'two refs extracted');
   if System.Length(LRefs) = 2 then
   begin
     CheckEqual(1, LRefs[0].Number, 'ref0 number');
-    CheckEqual('/tmp/a.png', LRefs[0].Path, 'ref0 path');
+    CheckEqual(PathJoin2(GetTempDir, 'a.png'), LRefs[0].Path, 'ref0 path');
     CheckEqual('[Image #2: b.jpg]', LRefs[1].Placeholder, 'ref1 placeholder');
   end;
   LRefs := TuiExtractImagePlaceholders('no markers here');

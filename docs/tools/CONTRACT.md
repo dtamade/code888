@@ -165,6 +165,15 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
 
 1. 每个工具 **必须** 声明 `PermissionClass`；注册表拒绝缺 class 的 spec。
 2. Runtime **Decide 只看 class，不看 name**（D6 / permission）。
+2a. ws-tools 能力接口收敛（wstools-explicit-cap）：`workspace*`/`tools*` 同属
+`layer()`=2，同层互用默认合法，但跨域互引禁令优先——`ws→tools` 一律红；
+`tools→ws` 仅 `→workspace.permission` 中性类型例外（纯数据 + 纯函数裁决，
+无 IO），其余一律红。禁令先于同层判定（脚本先判 `wstools_denied()` 再落
+`layer()` 朝内）。值面经 runtime 门面注入：`InjectToolContextPerTool` 从
+`TPermissionContext` + fetch 配置帽盖章进 `TToolContext`/`TNetCtx`（空表即拒），
+tools 不直调 permission `Decide`；git 句柄经同一门面注入 `GitRepo`
+（`IToolGitRepository` 端口类型归 tools 拥有，workspace 经适配供给）。
+明细与反例见 [`../plans/ws-tools-allowlist.md`](../plans/ws-tools-allowlist.md) §2–§4。
 3. **Exec = 受控例外**，不是默认能力模型；Phase 3 允许 **桩**（固定拒绝或回显），但须走完整 Invoke + 裁决路径。
 4. 并行调度基于 `Capabilities.Parallel`（S8），而非 `PermissionClass`（S8 替代了旧 PermissionClassAllowsParallel + 硬编码 git 黑名单）。
 5. Git* **只**调 workspace 门面，不 `uses` libgit2。

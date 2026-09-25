@@ -30,6 +30,7 @@ uses
   code888.provider,
   code888.provider.fake,
   code888.runtime,
+  code888.runtime.cluster,
   code888.runtime.env,
   code888.runtime.retry,
   code888.runtime.subagent,
@@ -131,9 +132,9 @@ begin
   try
     Rt.BindSession(Sess, False);
     Rt.SetProvider(ResolveProvider('fake'));
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'start Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'start Idle');
     Rt.RunTurnText('user says hi');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle after turn');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle after turn');
     Snap := Rt.GetState;
     CheckEqual(Int64(2), Int64(Snap.MessageCount), 'user+assistant messages');
     Last := Sess.GetMessage(1);
@@ -151,7 +152,7 @@ begin
       CheckTrue(FoundAsst, 'assistant message_appended payload via Fold');
     end;
     Rt.Cancel;
-    CheckEqual(Ord(asCancelled), Ord(Rt.AgentState), 'Cancel -> Cancelled');
+    CheckEqual('Cancelled', Rt.GetState.State, 'Cancel -> Cancelled');
     CheckEqual('sess-p1', Sess.Id, 'Cancel does not drop session id');
   finally
     Rt.Free;
@@ -188,8 +189,8 @@ var
   Path: string;
 begin
   Home := PathJoin2(GetTempDir, 'code888-test-home-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
-  WKey := EncodeWorkspaceKey('/tmp/ws-demo');
-  Sess := TSession.Create('s-persist', '/tmp/ws-demo');
+  WKey := EncodeWorkspaceKey(PathJoin2(GetTempDir, 'code888-ws-demo'));
+  Sess := TSession.Create('s-persist', PathJoin2(GetTempDir, 'code888-ws-demo'));
   try
     Sess.EnablePersist(Home, WKey);
     Path := Sess.PersistDir;
@@ -207,7 +208,7 @@ begin
   end;
 
   { 新 session 同目录 Load }
-  Sess2 := TSession.Create('s-persist', '/tmp/ws-demo');
+  Sess2 := TSession.Create('s-persist', PathJoin2(GetTempDir, 'code888-ws-demo'));
   try
     Sess2.EnablePersist(Home, WKey);
     { 清空内存轨后从盘加载 }
@@ -226,6 +227,19 @@ begin
   end;
 end;
 
+
+{ 测试暂存根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。
+  CfgBase 锚定配置夹具目录；TmpRoot 锚定各用例隔离目录。 }
+function CfgBase: string;
+begin
+  Result := PathJoinN([GetTempDir, 'code888-cfg']);
+end;
+
+function TmpRoot(const AName: string): string;
+begin
+  Result := PathJoin2(GetTempDir, 'code888-' + AName + '-' + IntToStr(GetTickCount64));
+end;
+
 procedure TestCliExits;
 begin
   CheckEqual(Int64(0), Int64(RunCli(['version'])), 'version -> 0');
@@ -241,13 +255,13 @@ begin
     case 尾部 Result := 1 兜底曾覆盖 schema/daemon 的 Result := 0） }
   CheckEqual(Int64(0), Int64(RunCli(['server', 'schema'])), 'server schema -> 0');
   CheckEqual(Int64(0), Int64(RunCli(['server', 'schema', '--out',
-    '/tmp/code888-schema-test.json'])), 'server schema --out -> 0');
+    PathJoin2(GetTempDir, 'code888-schema-test.json')])), 'server schema --out -> 0');
   CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--bad'])), 'server schema unknown option -> 1');
   { B163 red: duplicate / explicit-empty --out must be strict usage errors
     (B161/B162 precedent); last-wins / empty-as-stdout silently is the bug }
   CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--out',
-    '/tmp/code888-schema-dup1.json', '--out',
-    '/tmp/code888-schema-dup2.json'])), 'server schema dup --out -> 1');
+    PathJoin2(GetTempDir, 'code888-schema-dup1.json'), '--out',
+    PathJoin2(GetTempDir, 'code888-schema-dup2.json')])), 'server schema dup --out -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--out', ''])),
     'server schema empty --out -> 1');
   { B165 red: unwritable --out must fail closed with a clean error exit,
@@ -260,8 +274,8 @@ end;
 procedure TestCliConfigFlag;var
   Good, Bad: string;
 begin
-  Good := '/tmp/code888-cfg/cli_good.toml';
-  Bad := '/tmp/code888-cfg/cli_bad.toml';
+  Good := PathJoinN([CfgBase(), 'cli_good.toml']);
+  Bad := PathJoinN([CfgBase(), 'cli_bad.toml']);
   MkdirAll(PathDir(Good), PermDirDefault);
   WriteFileText(Good,
     '[agent]' + #10 +
@@ -281,9 +295,9 @@ procedure TestCliFetchConfigKeys;
 var
   Good, BadRange, BadNeg: string;
 begin
-  Good := '/tmp/code888-cfg/cli_fetch_good.toml';
-  BadRange := '/tmp/code888-cfg/cli_fetch_range.toml';
-  BadNeg := '/tmp/code888-cfg/cli_fetch_neg.toml';
+  Good := PathJoinN([CfgBase(), 'cli_fetch_good.toml']);
+  BadRange := PathJoinN([CfgBase(), 'cli_fetch_range.toml']);
+  BadNeg := PathJoinN([CfgBase(), 'cli_fetch_neg.toml']);
   MkdirAll(PathDir(Good), PermDirDefault);
   WriteFileText(Good,
     '[tools]' + #10 +
@@ -327,7 +341,7 @@ begin
   CheckEqual(Int64(1), Int64(RunCli(['completion', 'bash', '--format', 'json'])), 'completion format -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--format', 'json'])), 'schema format -> 1');
   { 会话旗标族同门（隔离 HOME 零残留；-s 新建会话路径） }
-  FmtHome := PathJoinN(['/tmp/code888-cfg', 'fmt-' + IntToStr(GetTickCount64 mod 1000000)]);
+  FmtHome := PathJoinN([CfgBase(), 'fmt-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(FmtHome, PermDirDefault);
   FmtNameAnsi := 'CODE888_HOME';
   FmtHomeAnsi := AnsiString(FmtHome);
@@ -371,7 +385,7 @@ var
   ToolHome: string;
   ToolNameAnsi, ToolHomeAnsi: AnsiString;
 begin
-  ToolHome := PathJoinN(['/tmp/code888-cfg', 'tool-' + IntToStr(GetTickCount64 mod 1000000)]);
+  ToolHome := PathJoinN([CfgBase(), 'tool-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(ToolHome, PermDirDefault);
   ToolNameAnsi := 'CODE888_HOME';
   ToolHomeAnsi := AnsiString(ToolHome);
@@ -414,7 +428,7 @@ begin
   CheckTrue(C.Profile = ppReadOnly, 'profile read-only');
 
   { config 白名单键带出 }
-  CfgPath := PathJoinN(['/tmp/code888-cfg', 'perm-ctx.toml']);
+  CfgPath := PathJoinN([CfgBase(), 'perm-ctx.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);
   WriteFileText(CfgPath,
     '[tools]' + #10 +
@@ -448,7 +462,7 @@ begin
   CheckEqual(Int64(0), Int64(Length(C.NetAllowlist)), 'net empty (nil config)');
 
   { config 白名单键带出（与 BuildAnalyzePermissionContext 同一来源） }
-  CfgPath := PathJoinN(['/tmp/code888-cfg', 'default-ctx.toml']);
+  CfgPath := PathJoinN([CfgBase(), 'default-ctx.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);
   WriteFileText(CfgPath,
     '[tools]' + #10 +
@@ -474,7 +488,7 @@ begin
   CheckTrue(PermissionProfileFromConfig(nil) = ppUnspecified,
     'nil config unspecified');
 
-  CfgPath := PathJoinN(['/tmp/code888-cfg', 'profile-from-config.toml']);
+  CfgPath := PathJoinN([CfgBase(), 'profile-from-config.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);
   WriteFileText(CfgPath,
     '[permission]' + #10 +
@@ -497,7 +511,7 @@ var
   CfgPath: string;
   procedure LoadProfile(const AValue: string);
   begin
-    CfgPath := PathJoinN(['/tmp/code888-cfg', 'trusted-warn.toml']);
+    CfgPath := PathJoinN([CfgBase(), 'trusted-warn.toml']);
     WriteFileText(CfgPath,
       '[permission]' + #10 +
       'profile = "' + AValue + '"' + #10, PermDefault);
@@ -812,8 +826,8 @@ procedure TestSmallProviderAssembly;
 var
   GoodSmall, BadSmall: string;
 begin
-  GoodSmall := '/tmp/code888-cfg/cli_small_good.toml';
-  BadSmall := '/tmp/code888-cfg/cli_small_bad.toml';
+  GoodSmall := PathJoinN([CfgBase(), 'cli_small_good.toml']);
+  BadSmall := PathJoinN([CfgBase(), 'cli_small_bad.toml']);
   MkdirAll(PathDir(GoodSmall), PermDirDefault);
   WriteFileText(GoodSmall,
     '[model]' + #10 +
@@ -1188,8 +1202,8 @@ begin
   CheckTrue(ParseServerDaemonOptions(['--addr', '0.0.0.0', '--port', '8080'],
     AAddr, APort, AUds, AErr) and (AAddr = '0.0.0.0') and (APort = 8080),
     'explicit addr+port pass through');
-  CheckTrue(ParseServerDaemonOptions(['--uds', '/tmp/x.sock'],
-    AAddr, APort, AUds, AErr) and (AUds = '/tmp/x.sock'), 'uds passes through');
+  CheckTrue(ParseServerDaemonOptions(['--uds', PathJoin2(GetTempDir, 'x.sock')],
+    AAddr, APort, AUds, AErr) and (AUds = PathJoin2(GetTempDir, 'x.sock')), 'uds passes through');
   CheckFalse(ParseServerDaemonOptions(['--port', '8080', '--port', '9090'],
     AAddr, APort, AUds, AErr), 'dup --port rejected');
   CheckFalse(ParseServerDaemonOptions(['--addr', 'a', '--addr', 'b'],
@@ -1223,9 +1237,9 @@ begin
     AAddr, APort, AUds, AErr), 'unknown option rejected');
   { B167 red: --uds with --addr/--port leaves addr/port silently dead
     (UDS branch wins); contradictory combo must be a usage error }
-  CheckFalse(ParseServerDaemonOptions(['--uds', '/tmp/a.sock', '--addr', '0.0.0.0'],
+  CheckFalse(ParseServerDaemonOptions(['--uds', PathJoin2(GetTempDir, 'a.sock'), '--addr', '0.0.0.0'],
     AAddr, APort, AUds, AErr), 'uds+addr rejected');
-  CheckFalse(ParseServerDaemonOptions(['--port', '8080', '--uds', '/tmp/a.sock'],
+  CheckFalse(ParseServerDaemonOptions(['--port', '8080', '--uds', PathJoin2(GetTempDir, 'a.sock')],
     AAddr, APort, AUds, AErr), 'uds+port rejected');
 end;
 
@@ -1246,7 +1260,7 @@ var
   Home: string;
   NameAnsi, HomeAnsi: AnsiString;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'home-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'home-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   WriteFileText(PathJoinN([Home, 'config.toml']),
     '[agent]' + #10 +
@@ -1278,7 +1292,7 @@ var
   Dir: string;
   NameAnsi, BlockerAnsi: AnsiString;
 begin
-  Dir := PathJoinN(['/tmp/code888-cfg', 'blkd-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Dir := PathJoinN([CfgBase(), 'blkd-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Dir, PermDirDefault);
   WriteFileText(PathJoinN([Dir, 'blocker']), 'not a dir' + #10, PermDefault);
   NameAnsi := 'CODE888_HOME';
@@ -1338,7 +1352,7 @@ var
     end;
   end;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'anlmid-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'anlmid-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1369,7 +1383,7 @@ var
   Home: string;
   NameAnsi, HomeAnsi: AnsiString;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'mrd-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'mrd-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   HomeAnsi := AnsiString(Home);
   NameAnsi := 'CODE888_HOME';
@@ -1410,7 +1424,7 @@ var
   Home: string;
   NameAnsi, HomeAnsi: AnsiString;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'sl-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'sl-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   HomeAnsi := AnsiString(Home);
   NameAnsi := 'CODE888_HOME';
@@ -1453,7 +1467,7 @@ var
   Home: string;
   NameAnsi, HomeAnsi: AnsiString;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'cb-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'cb-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   HomeAnsi := AnsiString(Home);
   NameAnsi := 'CODE888_HOME';
@@ -1498,7 +1512,7 @@ var
   Sess: TSession;
   Msg: TMessage;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'olm-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'olm-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1538,7 +1552,7 @@ var
   N1: Integer;
   MissingCliAnalyze: Boolean;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'sfa-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'sfa-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1592,7 +1606,7 @@ begin
     end;
   end;
   { 空仓 -c → 1（FindRecent 无命中，对齐 ccContinue 口径） }
-  Home := PathJoinN(['/tmp/code888-cfg', 'sfae-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'sfae-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   HomeAnsi := AnsiString(Home);
   platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
@@ -1641,7 +1655,7 @@ var
   Msg: TMessage;
   MissingCliAnalyze: Boolean;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'aff-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'aff-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1651,7 +1665,7 @@ begin
     CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--out', 'f'])), '--out -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--addr', '127.0.0.1'])), '--addr -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--port', '1234'])), '--port -> 1');
-    CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--uds', '/tmp/x.sock'])), '--uds -> 1');
+    CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--uds', PathJoin2(GetTempDir, 'x.sock')])), '--uds -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--ref', 'main'])), '--ref -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--materializer', 'copy'])), '--materializer -> 1');
     CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--mode', 'patch'])), '--mode -> 1');
@@ -1704,7 +1718,7 @@ begin
   CheckEqual(Int64(1), Int64(RunCli(['analyze', 'hi', '--provider', ''])), 'explicit empty -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['doctor', '--provider', 'fake'])), 'scope -> 1');
   { 会话腿：隔离 HOME；显式 fake ≡ 缺省跑 turn 且 prompt 干净 }
-  Home := PathJoinN(['/tmp/code888-cfg', 'prov-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'prov-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1743,7 +1757,7 @@ var
   Sess: TSession;
   Msg: TMessage;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'provd-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'provd-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1868,7 +1882,7 @@ var
   Sess: TSession;
   MissingCliAnalyze: Boolean;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'ahlp-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'ahlp-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1915,7 +1929,7 @@ var
   Sess: TSession;
   MissingCliAnalyze: Boolean;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'aver-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'aver-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -1963,7 +1977,7 @@ var
   Msg: TMessage;
   MissingCliAnalyze: Boolean;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'aep-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'aep-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -2007,7 +2021,7 @@ var
   NameAnsi, HomeAnsi: AnsiString;
   Sess: TSession;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'anl-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'anl-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   HomeAnsi := AnsiString(Home);
   NameAnsi := 'CODE888_HOME';
@@ -2041,7 +2055,7 @@ var
   NameAnsi, HomeAnsi: AnsiString;
   Sess: TSession;
 begin
-  Home := PathJoinN(['/tmp/code888-cfg', 'k7-' + IntToStr(GetTickCount64 mod 1000000)]);
+  Home := PathJoinN([CfgBase(), 'k7-' + IntToStr(GetTickCount64 mod 1000000)]);
   MkdirAll(Home, PermDirDefault);
   NameAnsi := 'CODE888_HOME';
   HomeAnsi := AnsiString(Home);
@@ -2097,7 +2111,7 @@ begin
       Sess.Free;
     end;
     { 无记录会话 + 显式身份 → 0（独立 home 建首个显式身份） }
-    Home2 := PathJoinN(['/tmp/code888-cfg', 'k7b-' + IntToStr(GetTickCount64 mod 1000000)]);
+    Home2 := PathJoinN([CfgBase(), 'k7b-' + IntToStr(GetTickCount64 mod 1000000)]);
     MkdirAll(Home2, PermDirDefault);
     HomeAnsi := AnsiString(Home2);
     platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
@@ -2190,18 +2204,19 @@ var
   C: TConfig;
   R: TStringArray;
 begin
-  P := '/tmp/code888-cfg/roots.toml';
+  P := PathJoinN([CfgBase(), 'roots.toml']);
   MkdirAll(PathDir(P), PermDirDefault);
   WriteFileText(P,
     '[session]' + #10 +
-    'project_roots = ["/tmp/k99-e2e-lab/main", "/tmp/k99-e2e-lab/wt"]' + #10,
+    'project_roots = ["' + PathJoin2(GetTempDir, 'code888-k99-lab/main') +
+    '", "' + PathJoin2(GetTempDir, 'code888-k99-lab/wt') + '"]' + #10,
     PermDefault);
   C := TConfig.Create(P);
   try
     R := ResolveProjectRoots(C);
     CheckEqual(2, Length(R), 'two roots');
-    CheckEqual('/tmp/k99-e2e-lab/main', R[0], 'root0');
-    CheckEqual('/tmp/k99-e2e-lab/wt', R[1], 'root1');
+    CheckEqual(PathJoin2(GetTempDir, 'code888-k99-lab/main'), R[0], 'root0');
+    CheckEqual(PathJoin2(GetTempDir, 'code888-k99-lab/wt'), R[1], 'root1');
   finally
     C.Free;
   end;
@@ -2266,7 +2281,7 @@ begin
   try
     Rt.BindSession(Sess, False);
     Rt.SetProvider(ResolveProvider('fake'));
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
     Rt.RunTurnText('hello persist');
     EvPath := PathJoin2(Sess.PersistDir, 'events.jsonl');
     CheckTrue(Exists(EvPath), 'events on disk after turn');
@@ -2523,7 +2538,7 @@ begin
   try
     Rt.BindSession(Sess, False);
     Rt.SetProvider(ResolveProvider('fake'));
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
     Rt.Cancel;
     EvCnt := Sess.EventCount;
     CheckTrue(EvCnt > 0, 'cancel writes event');
@@ -2566,7 +2581,7 @@ begin
 
     Rt.BindSession(Sess, False);
     Rt.SetProvider(ResolveProvider('fake'));
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
 
     { RunTurn 不应因 tools 注入而失败 }
     Rt.RunTurnText('list tools');
@@ -2960,7 +2975,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s3-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s3') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   FilePath := PathJoinN([TmpDir, 'hello.txt']);
   WriteFileText(FilePath, 'hello from tool', PermDefault);
@@ -3010,14 +3025,14 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
 
     { 工具上下文 }
     ToolCtx.LogicalRoot := TmpDir;
     ToolCtx.GitRepo := nil;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
 
     Rt.RunTurnText('read hello.txt');
 
@@ -3254,7 +3269,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-subcancel-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('subcancel') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-subcancel-home-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/subcancel');
@@ -3269,20 +3284,20 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := False;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
 
     ToolCtx.LogicalRoot := TmpDir;
     ToolCtx.GitRepo := nil;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     { run_agent 需确认 → 批准（S32 同例） }
     Store := EmptyApprovalStore;
-    Rt.SetApprovalStore(Store);
+    Rt.Assembly.SetApprovalStore(Store);
     S32ConfirmCount := 0;
     S32ConfirmResult := True;
-    Rt.SetConfirmCallback(@S32ConfirmHandler);
+    Rt.Assembly.SetConfirmCallback(@S32ConfirmHandler);
 
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
 
     GSubDrained := 0;
     GSubDrainStarted := Event(False);
@@ -3337,7 +3352,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s32-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s32') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-s32-home-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/s32');
@@ -3353,20 +3368,20 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := False;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
 
     ToolCtx.LogicalRoot := TmpDir;
     ToolCtx.GitRepo := nil;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     { run_agent 需确认 → 批准 }
     Store := EmptyApprovalStore;
-    Rt.SetApprovalStore(Store);
+    Rt.Assembly.SetApprovalStore(Store);
     S32ConfirmCount := 0;
     S32ConfirmResult := True;
-    Rt.SetConfirmCallback(@S32ConfirmHandler);
+    Rt.Assembly.SetConfirmCallback(@S32ConfirmHandler);
 
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
     Rt.RunTurnText('analyze repo');
 
     { provider 调用 3 次：主 tool + 子代理 + 主收尾 }
@@ -3585,7 +3600,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-b85-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('b85') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-b85-home-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/b85');
@@ -3601,19 +3616,19 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := False;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
 
     ToolCtx.LogicalRoot := TmpDir;
     ToolCtx.GitRepo := nil;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     B85ConfirmN := 0;
     B85DeniedErr := '';
     B85PlanApproved := False;
-    Rt.SetApprovalStore(EmptyApprovalStore);
-    Rt.SetConfirmCallback(@B85ConfirmHandler);
+    Rt.Assembly.SetApprovalStore(EmptyApprovalStore);
+    Rt.Assembly.SetConfirmCallback(@B85ConfirmHandler);
 
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
     Rt.RunTurnText('analyze repo');
 
     { 子内 plan 被拒，拒因原文进子模型视野（阶段前缀见 MakeToolResultError） }
@@ -3669,7 +3684,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-b86-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('b86') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-b86-home-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/b86');
@@ -3685,19 +3700,19 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := False;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
 
     ToolCtx.LogicalRoot := TmpDir;
     ToolCtx.GitRepo := nil;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     B85ConfirmN := 0;
     B85DeniedErr := '';
     B85PlanApproved := True;
-    Rt.SetApprovalStore(EmptyApprovalStore);
-    Rt.SetConfirmCallback(@B85ConfirmHandler);
+    Rt.Assembly.SetApprovalStore(EmptyApprovalStore);
+    Rt.Assembly.SetConfirmCallback(@B85ConfirmHandler);
 
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
     Rt.RunTurnText('analyze repo');
 
     { run_agent 批准 + plan 批准各问一次 }
@@ -3755,7 +3770,7 @@ procedure TestRuntimeSubagentConfirmLadder;
     CheckTrue(RegisterPhase3Tools, 'register phase 3: ' + ATag);
     Specs := ListToolSpecs;
 
-    TmpDir := '/tmp/code888-b87-' + ATag + '-' + IntToStr(GetTickCount64);
+    TmpDir := TmpRoot('b87') + ATag + '-' + IntToStr(GetTickCount64);
     MkdirAll(TmpDir, PermDirDefault);
     Home := PathJoinN([GetTempDir, 'code888-b87-home-' + ATag + '-' +
       IntToStr(GetTickCount64 mod 1000000)]);
@@ -3772,11 +3787,11 @@ procedure TestRuntimeSubagentConfirmLadder;
       PermCtx := DefaultPermissionContext;
       PermCtx.LogicalRoot := TmpDir;
       PermCtx.Trusted := False;
-      Rt.SetPermissionContext(PermCtx);
+      Rt.Assembly.SetPermissionContext(PermCtx);
 
       ToolCtx.LogicalRoot := TmpDir;
       ToolCtx.GitRepo := nil;
-      Rt.SetToolContext(ToolCtx);
+      Rt.Assembly.SetToolContext(ToolCtx);
 
       Store := EmptyApprovalStore;
       if ASeedPlanDeny then
@@ -3785,16 +3800,16 @@ procedure TestRuntimeSubagentConfirmLadder;
       if ASeedAgentApprove then
         ApprovalStorePut(Store,
           MakeApprovalKey(TOOL_RUN_AGENT, '{"prompt":"sub task"}'), True);
-      Rt.SetApprovalStore(Store);
+      Rt.Assembly.SetApprovalStore(Store);
 
       B85ConfirmN := 0;
       B85DeniedErr := '';
       B85PlanApproved := False;
       B87FailCallback := AFailCallback;
       if not ANoCallback then
-        Rt.SetConfirmCallback(@B85ConfirmHandler);
+        Rt.Assembly.SetConfirmCallback(@B85ConfirmHandler);
 
-      Rt.EnableSessionPersist(Home, WKey);
+      Rt.Assembly.EnableSessionPersist(Home, WKey);
       Rt.RunTurnText('analyze repo');
 
       CheckEqual(AWantErr, B85DeniedErr, ATag + ': sub error text');
@@ -3844,7 +3859,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s3-deny-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s3_deny') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
 
   Home := PathJoinN([GetTempDir, 'code888-s3-deny-' + IntToStr(GetTickCount64 mod 1000000)]);
@@ -3892,13 +3907,13 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := False;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
 
     ToolCtx.LogicalRoot := TmpDir;
     ToolCtx.GitRepo := nil;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
     Rt.RunTurnText('write evil.txt');
 
     { tool_result 应为 error（权限拒绝） }
@@ -3962,7 +3977,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s10-apr-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s10_apr') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-s10-apr-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/s10');
@@ -4007,21 +4022,21 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := False;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
 
     ToolCtx.LogicalRoot := TmpDir;
     ToolCtx.GitRepo := nil;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     WriteFileText(PathJoinN([TmpDir, 'test.txt']), 'hello', PermDefault);
 
     Store := EmptyApprovalStore;
-    Rt.SetApprovalStore(Store);
+    Rt.Assembly.SetApprovalStore(Store);
     S10ConfirmCount := 0;
     S10ConfirmResult := True;
-    Rt.SetConfirmCallback(@S10ConfirmHandler);
+    Rt.Assembly.SetConfirmCallback(@S10ConfirmHandler);
 
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
     Rt.RunTurnText('read test.txt');
 
     CheckEqual(1, S10ConfirmCount, 'confirm called once');
@@ -4036,7 +4051,7 @@ begin
     CheckTrue(ToolResults[0].Ok, 'tool result ok');
 
     Dummy := False;
-    CheckTrue(ApprovalStoreHas(Rt.GetApprovalStore,
+    CheckTrue(ApprovalStoreHas(Rt.Assembly.GetApprovalStore,
       MakeApprovalKey(TOOL_READFILE, '{"path":"test.txt"}'), Dummy),
       'approval cached');
   finally
@@ -4067,7 +4082,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s10-den-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s10_den') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-s10-den-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/s10d');
@@ -4112,21 +4127,21 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := False;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
 
     ToolCtx.LogicalRoot := TmpDir;
     ToolCtx.GitRepo := nil;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     WriteFileText(PathJoinN([TmpDir, 'secret.txt']), 'secret', PermDefault);
 
     Store := EmptyApprovalStore;
-    Rt.SetApprovalStore(Store);
+    Rt.Assembly.SetApprovalStore(Store);
     S10ConfirmCount := 0;
     S10ConfirmResult := False;
-    Rt.SetConfirmCallback(@S10ConfirmHandler);
+    Rt.Assembly.SetConfirmCallback(@S10ConfirmHandler);
 
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
     Rt.RunTurnText('read secret.txt');
 
     CheckEqual(1, S10ConfirmCount, 'confirm called once');
@@ -4166,7 +4181,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s10-cache-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s10_cache') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-s10-cache-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/s10c');
@@ -4211,21 +4226,21 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := False;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
 
     ToolCtx.LogicalRoot := TmpDir;
     ToolCtx.GitRepo := nil;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     WriteFileText(PathJoinN([TmpDir, 'cached.txt']), 'cached', PermDefault);
 
     Store := EmptyApprovalStore;
     ApprovalStorePut(Store, MakeApprovalKey(TOOL_READFILE, '{"path":"cached.txt"}'), True);
-    Rt.SetApprovalStore(Store);
+    Rt.Assembly.SetApprovalStore(Store);
     S10ConfirmCount := 0;
-    Rt.SetConfirmCallback(@S10ConfirmHandler);
+    Rt.Assembly.SetConfirmCallback(@S10ConfirmHandler);
 
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
     Rt.RunTurnText('read cached.txt');
 
     CheckEqual(0, S10ConfirmCount, 'confirm not called (cached)');
@@ -4263,7 +4278,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s10-fail-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s10_fail') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   Home := PathJoinN([GetTempDir, 'code888-s10-fail-' + IntToStr(GetTickCount64 mod 1000000)]);
   WKey := EncodeWorkspaceKey('/ws/s10f');
@@ -4308,17 +4323,17 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := False;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
 
     ToolCtx.LogicalRoot := TmpDir;
     ToolCtx.GitRepo := nil;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Store := EmptyApprovalStore;
-    Rt.SetApprovalStore(Store);
-    Rt.SetConfirmCallback(@S10ConfirmFailHandler);
+    Rt.Assembly.SetApprovalStore(Store);
+    Rt.Assembly.SetConfirmCallback(@S10ConfirmFailHandler);
 
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
     Rt.RunTurnText('read x.txt');
 
     Msg := Sess.GetMessage(2);
@@ -4850,14 +4865,14 @@ begin
   PermCtx := DefaultPermissionContext;
   PermCtx.LogicalRoot := '/tmp';
   PermCtx.Trusted := False;
-  Rt.SetPermissionContext(PermCtx);
+  Rt.Assembly.SetPermissionContext(PermCtx);
   ToolCtx.LogicalRoot := '/tmp';
   ToolCtx.GitRepo := nil;
-  Rt.SetToolContext(ToolCtx);
+  Rt.Assembly.SetToolContext(ToolCtx);
   Store := EmptyApprovalStore;
-  Rt.SetApprovalStore(Store);
+  Rt.Assembly.SetApprovalStore(Store);
   S32ConfirmResult := True;
-  Rt.SetConfirmCallback(@S32ConfirmHandler);
+  Rt.Assembly.SetConfirmCallback(@S32ConfirmHandler);
 end;
 
 { K72①：子代理流中断 → 整轮重启成功，tool_result 收到完整重试产出 }
@@ -4873,7 +4888,7 @@ begin
   Prov.SubScript := 0;   { 第 1 次子调用 broken，第 2 次 ok }
   K72AssembleRt(Rt, Sess, 'retry', Prov);
   try
-    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(2, 0, 0);
     Rt.RunTurnText('analyze k72');
     CheckEqual(4, Prov.CallCount, 'main + sub broken + sub ok + main final');
     CheckEqual(2, Prov.SubCalls, 'subagent called twice (break + retry)');
@@ -4906,7 +4921,7 @@ begin
   Prov.MainFinal := 'main continued after failure';
   K72AssembleRt(Rt, Sess, 'budget', Prov);
   try
-    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(2, 0, 0);
     Rt.RunTurnText('analyze k72 budget');
     CheckEqual(3, Prov.SubCalls, 'initial + 2 retries');
     Msg := Sess.GetMessage(2);
@@ -4917,7 +4932,7 @@ begin
     Msg := Sess.GetMessage(3);
     CheckTrue(Pos('main continued', Msg.Parts[0].Text) > 0,
       'main turn continues to final');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'main stays Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'main stays Idle');
   finally
     Rt.Free;
     Sess.Free;
@@ -4939,7 +4954,7 @@ begin
   Prov.SubScript := -1;   { 走 malformed 分支：见 ChatCompletion 内 SubScript<0 }
   K72AssembleRt(Rt, Sess, 'malformed', Prov);
   try
-    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(2, 0, 0);
     Rt.RunTurnText('analyze k72 malformed');
     CheckEqual(1, Prov.SubCalls, 'no retry on deterministic error');
     Msg := Sess.GetMessage(2);
@@ -4969,12 +4984,12 @@ begin
     Prov.AddError(lecRateLimited);
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(2, 0, 0);
 
     Rt.RunTurnText('ping');
 
     CheckEqual(2, Prov.CallCount, '429 retried once then ok');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle');
   finally
     Rt.Free;
     Sess.Free;
@@ -4995,12 +5010,12 @@ begin
     Prov.AddError(lecTransport);
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(2, 0, 0);
 
     Rt.RunTurnText('ping');
 
     CheckEqual(2, Prov.CallCount, 'transport retried once then ok');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle');
   finally
     Rt.Free;
     Sess.Free;
@@ -5024,12 +5039,12 @@ begin
     Prov.AddDeltas(StreamBrokenDeltas);
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(2, 0, 0);
 
     Rt.RunTurnText('ping');
 
     CheckEqual(2, Prov.CallCount, 'stream break retried once then ok');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle');
     M := Sess.GetMessage(Sess.MessageCount - 1);
     CheckEqual(Int64(1), Int64(Length(M.Parts)), 'single part');
     CheckTrue((M.Parts[0].Kind = pkText) and (M.Parts[0].Text = 'retry ok'),
@@ -5059,7 +5074,7 @@ begin
     Prov.AddDeltas(StreamBrokenDeltas);
     Prov.AddDeltas(StreamBrokenDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(2, 0, 0);
 
     try
       Rt.RunTurnText('ping');
@@ -5069,7 +5084,7 @@ begin
     end;
     CheckTrue(Raised, 'raised after budget exhausted');
     CheckEqual(3, Prov.CallCount, 'initial + 2 retries');
-    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'end Failed');
+    CheckEqual('Failed', Rt.GetState.State, 'end Failed');
   finally
     Rt.Free;
     Sess.Free;
@@ -5102,7 +5117,7 @@ begin
     Prov.AddDeltas(Bad);
     Prov.AddDeltas(RetryOkDeltas);   { 不应被消费 }
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(2, 0, 0);
 
     try
       Rt.RunTurnText('ping');
@@ -5112,7 +5127,7 @@ begin
     end;
     CheckTrue(Raised, 'raised on malformed stream');
     CheckEqual(1, Prov.CallCount, 'no retry on deterministic error');
-    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'end Failed');
+    CheckEqual('Failed', Rt.GetState.State, 'end Failed');
   finally
     Rt.Free;
     Sess.Free;
@@ -5135,9 +5150,9 @@ begin
     Prov.AddError(lecContextOverflow);
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(2, 0, 0);
     { M8 S15: 关闭压缩——本测试验证重试层面 overflow 不重试 }
-    Rt.SetCompactionBudget(0);
+    Rt.Assembly.SetCompactionBudget(0);
 
     try
       Rt.RunTurnText('ping');
@@ -5148,7 +5163,7 @@ begin
 
     CheckTrue(Raised, 'context overflow propagates');
     CheckEqual(1, Prov.CallCount, 'no retry for context overflow');
-    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'state Failed');
+    CheckEqual('Failed', Rt.GetState.State, 'state Failed');
   finally
     Rt.Free;
     Sess.Free;
@@ -5185,7 +5200,7 @@ begin
     Prov.AddError(lecRateLimited, 0);
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(2, 0, 0);
 
     Rt.RunTurnText('ping');
 
@@ -5222,7 +5237,7 @@ begin
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
     { initial=2ms, max=3ms：attempt1=2ms，attempt2=2*2>3 → cap 3ms }
-    Rt.SetProviderRetryPolicy(2, 2, 3);
+    Rt.Assembly.SetProviderRetryPolicy(2, 2, 3);
 
     Rt.RunTurnText('ping');
 
@@ -5293,7 +5308,7 @@ begin
     Prov.AddError(lecRateLimited, 60000);
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(1, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(1, 0, 0);
 
     Pool := ThreadPool(1);
     Task.Rt := Rt;
@@ -5310,7 +5325,7 @@ begin
     CheckTrue(Task.Done.WaitTimeout(5 * Int64(1000000000)), 'turn finished after cancel');
 
     CheckEqual(1, Prov.CallCount, 'no retry after cancel');
-    CheckEqual(Ord(asCancelled), Ord(Rt.AgentState), 'state Cancelled');
+    CheckEqual('Cancelled', Rt.GetState.State, 'state Cancelled');
   finally
     Rt.Free;
     Sess.Free;
@@ -5333,7 +5348,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
 
-  TmpDir := '/tmp/code888-m8-retry-reinf-' + IntToStr(GetTickCount64 mod 1000000);
+  TmpDir := TmpRoot('m8_retry_reinf') + IntToStr(GetTickCount64 mod 1000000);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'retry', PermDefault);
 
@@ -5369,20 +5384,20 @@ begin
     Prov.AddError(lecTransport);
     Prov.AddDeltas(D2);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(2, 0, 0);
 
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := TmpDir;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('read');
 
     CheckEqual(3, Prov.CallCount, '3 calls: tool round + retry + ok');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle');
 
     { 工具结果在 msg index 2 }
     Msg := Sess.GetMessage(2);
@@ -5418,7 +5433,7 @@ begin
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
     { 1 初始 + 2 重试 = 3 次调用后耗尽 }
-    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(2, 0, 0);
 
     try
       Rt.RunTurnText('ping');
@@ -5429,7 +5444,7 @@ begin
 
     CheckTrue(Raised, 'error propagates after exhaustion');
     CheckEqual(3, Prov.CallCount, 'initial + 2 retries');
-    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'state Failed');
+    CheckEqual('Failed', Rt.GetState.State, 'state Failed');
 
     FoundFailed := False;
     for I := 0 to Sess.EventCount - 1 do
@@ -5478,8 +5493,8 @@ begin
     Prov.AddDeltas(SummaryOkDeltas);
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(0, 0, 0);
-    Rt.SetCompactionBudget(0);
+    Rt.Assembly.SetProviderRetryPolicy(0, 0, 0);
+    Rt.Assembly.SetCompactionBudget(0);
 
     try
       Rt.RunTurnText('ping');
@@ -5490,7 +5505,7 @@ begin
 
     CheckTrue(Raised, 'overflow propagates when compaction disabled');
     CheckEqual(1, Prov.CallCount, 'no summary call when disabled');
-    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'state Failed');
+    CheckEqual('Failed', Rt.GetState.State, 'state Failed');
   finally
     Rt.Free;
     Sess.Free;
@@ -5515,12 +5530,12 @@ begin
     Prov.AddDeltas(SummaryOkDeltas);
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(0, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(0, 0, 0);
 
     Rt.RunTurnText('ping');
 
     CheckEqual(3, Prov.CallCount, 'overflow + summary + retry ok');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle');
 
     { 摘要以 mrSystem 记录 }
     FoundSummary := False;
@@ -5559,7 +5574,7 @@ begin
     Prov.AddError(lecContextOverflow);
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(0, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(0, 0, 0);
 
     try
       Rt.RunTurnText('ping');
@@ -5570,7 +5585,7 @@ begin
 
     CheckTrue(Raised, 'second overflow propagates');
     CheckEqual(3, Prov.CallCount, 'overflow + summary + overflow, no 4th call');
-    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'state Failed');
+    CheckEqual('Failed', Rt.GetState.State, 'state Failed');
   finally
     Rt.Free;
     Sess.Free;
@@ -5594,7 +5609,7 @@ begin
     Prov.AddError(lecTransport);
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(0, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(0, 0, 0);
 
     try
       Rt.RunTurnText('ping');
@@ -5605,7 +5620,7 @@ begin
 
     CheckTrue(Raised, 'summary failure propagates');
     CheckEqual(2, Prov.CallCount, 'overflow + failed summary, no retry');
-    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'state Failed');
+    CheckEqual('Failed', Rt.GetState.State, 'state Failed');
   finally
     Rt.Free;
     Sess.Free;
@@ -5774,7 +5789,7 @@ begin
     Rt.BindSession(Sess, False);
     Prov := TCompactCancelProvider.Create;
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(0, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(0, 0, 0);
 
     GCompactDrained := 0;
     GCompactDrainStarted := Event(False);
@@ -5795,7 +5810,7 @@ begin
       IntToStr(GCompactDrained));
     { 修后：摘要中止→取消停止，无压缩重发（修前 3 次调用） }
     CheckEqual(2, Prov.CallCount, 'overflow + aborted summary, no re-infer');
-    CheckEqual(Ord(asCancelled), Ord(Rt.AgentState), 'state Cancelled');
+    CheckEqual('Cancelled', Rt.GetState.State, 'state Cancelled');
   finally
     Rt.Free;
     Sess.Free;
@@ -5840,8 +5855,8 @@ begin
     Prov := TScriptedProvider.Create;
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(0, 0, 0);
-    Rt.SetAssistantStreamCallback(@StreamObserver);
+    Rt.Assembly.SetProviderRetryPolicy(0, 0, 0);
+    Rt.Assembly.SetAssistantStreamCallback(@StreamObserver);
 
     Rt.RunTurnText('ping');
 
@@ -5871,7 +5886,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
 
-  TmpDir := '/tmp/code888-m8-stream-' + IntToStr(GetTickCount64 mod 1000000);
+  TmpDir := TmpRoot('m8_stream') + IntToStr(GetTickCount64 mod 1000000);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'stream', PermDefault);
 
@@ -5904,16 +5919,16 @@ begin
     Prov.AddDeltas(D1);
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(0, 0, 0);
-    Rt.SetAssistantStreamCallback(@StreamObserver);
+    Rt.Assembly.SetProviderRetryPolicy(0, 0, 0);
+    Rt.Assembly.SetAssistantStreamCallback(@StreamObserver);
 
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := TmpDir;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('read');
 
@@ -5950,8 +5965,8 @@ begin
     Prov.AddDeltas(SummaryOkDeltas);
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(0, 0, 0);
-    Rt.SetAssistantStreamCallback(@StreamObserver);
+    Rt.Assembly.SetProviderRetryPolicy(0, 0, 0);
+    Rt.Assembly.SetAssistantStreamCallback(@StreamObserver);
 
     Rt.RunTurnText('ping');
 
@@ -6067,7 +6082,7 @@ begin
   Rt := TRuntime.Create;
   H := THookRegistry.Create;
   try
-    Rt.SetHookRegistry(H);
+    Rt.Assembly.SetHookRegistry(H);
     H.RegisterHook(htSessionStart, @HookCb, 'ss');
     H.RegisterHook(htSessionEnd, @HookCb, 'se');
     Rt.BindSession(Sess, False);
@@ -6100,7 +6115,7 @@ begin
   ClearHookLog;
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
-  TmpDir := '/tmp/code888-m10-bh-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m10_bh') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
 
@@ -6108,7 +6123,7 @@ begin
   Rt := TRuntime.Create;
   H := THookRegistry.Create;
   try
-    Rt.SetHookRegistry(H);
+    Rt.Assembly.SetHookRegistry(H);
     H.RegisterHook(htBudgetExhausted, @HookCb, 'be');
     Rt.SetTools(ListToolSpecs);
     Rt.BindSession(Sess, False);
@@ -6139,16 +6154,16 @@ begin
     Prov.AddDeltas(D1);
     Prov.AddDeltas(D1);
     Rt.SetProvider(Prov);
-    Rt.SetMaxToolRounds(5);
+    Rt.Assembly.SetMaxToolRounds(5);
 
     Sess.InitBudget(15, 0);
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := TmpDir;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('read');
     CheckTrue(HookHasKind('budget_exhausted'), 'budget_exhausted fired');
@@ -6184,7 +6199,7 @@ begin
   Rt := TRuntime.Create;
   H := THookRegistry.Create;
   try
-    Rt.SetHookRegistry(H);
+    Rt.Assembly.SetHookRegistry(H);
     H.RegisterHook(htPreToolUse, @HookCbPre, 'pre');
     H.RegisterHook(htPostToolUse, @HookCbPost, 'post');
     SetLength(Specs, 1);
@@ -6195,10 +6210,10 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := '/tmp';
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := '/tmp';
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     SetLength(D1, 3);
     D := EmptyStreamDelta;
@@ -6277,7 +6292,7 @@ begin
   ClearHookLog;
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
-  TmpDir := '/tmp/code888-m10-deny-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m10_deny') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'secret', PermDefault);
 
@@ -6285,7 +6300,7 @@ begin
   Rt := TRuntime.Create;
   H := THookRegistry.Create;
   try
-    Rt.SetHookRegistry(H);
+    Rt.Assembly.SetHookRegistry(H);
     H.RegisterHook(htPreToolUse, @HookCbPre, 'pre');
     H.RegisterHook(htPostToolUse, @HookCbPost, 'post');
     Rt.SetTools(ListToolSpecs);
@@ -6329,10 +6344,10 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := False;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := TmpDir;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('read a.txt');
     CheckEqual(0, Length(GHookLog), 'no pre/post for denied tool');
@@ -6373,7 +6388,7 @@ begin
     pcRead, seNone, @HookProbeInvoke, DefaultToolCapabilities), 'register probe');
 
   { config：max_rounds=1 }
-  CfgPath := PathJoinN(['/tmp/code888-cfg', 'rt.toml']);
+  CfgPath := PathJoinN([CfgBase(), 'rt.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);
   WriteFileText(CfgPath,
     '[agent]' + #10 +
@@ -6389,7 +6404,7 @@ begin
     Rt.SetTools(Specs);
     Cfg := TConfig.Create(CfgPath);
     try
-      Rt.ApplyConfig(Cfg);
+      Rt.Assembly.ApplyConfig(Cfg);
     finally
       Cfg.Free;
     end;
@@ -6419,10 +6434,10 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := '/tmp';
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := '/tmp';
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('probe');
     { max_rounds=1：仅第 1 轮工具执行；re-infer 后达上限回填 + 纯文本收尾推理（M8 ③） }
@@ -6501,7 +6516,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-k5-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('k5') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   FilePath := PathJoinN([TmpDir, 'marker.txt']);
   WriteFileText(FilePath, 'A content', PermDefault);
@@ -6563,15 +6578,15 @@ begin
     SetLength(PermCtx.ExecAllowlist, 2);
     PermCtx.ExecAllowlist[0] := 'pwd';
     PermCtx.ExecAllowlist[1] := 'cat';
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     { Exec 能力声明 NeedsConfirm=true；测试用默认放行回调 }
     S10ConfirmResult := True;
-    Rt.SetConfirmCallback(@S10ConfirmHandler);
+    Rt.Assembly.SetConfirmCallback(@S10ConfirmHandler);
     { 刀 5 装配 API：逻辑根单点注入（权限+工具两上下文） }
-    Rt.SetLogicalRoot(TmpDir);
-    CheckEqual(TmpDir, Rt.ToolLogicalRoot, 'logical root injected');
+    Rt.Assembly.SetLogicalRoot(TmpDir);
+    CheckEqual(TmpDir, Rt.Assembly.ToolLogicalRoot, 'logical root injected');
 
-    Rt.EnableSessionPersist(Home, EncodeWorkspaceKey('/ws/k5'));
+    Rt.Assembly.EnableSessionPersist(Home, EncodeWorkspaceKey('/ws/k5'));
     Rt.RunTurnText('run pwd and cat');
 
     { tool_result 消息（第 3 条）含两工具结果 }
@@ -6615,8 +6630,8 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  RealDir := '/tmp/code888-k6-real-' + IntToStr(GetTickCount64);
-  Link := '/tmp/code888-k6-link-' + IntToStr(GetTickCount64);
+  RealDir := TmpRoot('k6-real') + IntToStr(GetTickCount64);
+  Link := TmpRoot('k6-link') + IntToStr(GetTickCount64);
   MkdirAll(RealDir, PermDirDefault);
   Marker := PathJoinN([RealDir, 'marker.txt']);
   WriteFileText(Marker, 'K6 content', PermDefault);
@@ -6675,15 +6690,15 @@ begin
     Rt.SetProvider(Prov);
     PermCtx := DefaultPermissionContext;
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     { 刀 6 装配 API：symlink 逻辑根 → CanonicalRoot = realpath 目标 }
-    Rt.SetLogicalRoot(Link);
-    CheckEqual(Link, Rt.ToolLogicalRoot, 'logical root = link path');
-    CheckTrue(Rt.PermissionCanonicalRoot <> '', 'canonical root filled');
-    CheckEqual(PathRealPath(RealDir), Rt.PermissionCanonicalRoot,
+    Rt.Assembly.SetLogicalRoot(Link);
+    CheckEqual(Link, Rt.Assembly.ToolLogicalRoot, 'logical root = link path');
+    CheckTrue(Rt.Assembly.PermissionCanonicalRoot <> '', 'canonical root filled');
+    CheckEqual(PathRealPath(RealDir), Rt.Assembly.PermissionCanonicalRoot,
       'canonical root = realpath(link)');
 
-    Rt.EnableSessionPersist(
+    Rt.Assembly.EnableSessionPersist(
       PathJoinN([GetTempDir, 'code888-k6-home-' + IntToStr(GetTickCount64 mod 1000000)]),
       EncodeWorkspaceKey('/ws/k6'));
     Rt.RunTurnText('read marker via link');
@@ -6733,7 +6748,7 @@ begin
   Specs := ListToolSpecs;
 
   { config：exec_timeout_ms=100 }
-  CfgPath := PathJoinN(['/tmp/code888-cfg', 'exec-timeout.toml']);
+  CfgPath := PathJoinN([CfgBase(), 'exec-timeout.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);
   WriteFileText(CfgPath,
     '[tools]' + #10 +
@@ -6776,7 +6791,7 @@ begin
   try
     Cfg := TConfig.Create(CfgPath);
     try
-      Rt.ApplyConfig(Cfg);
+      Rt.Assembly.ApplyConfig(Cfg);
     finally
       Cfg.Free;
     end;
@@ -6788,13 +6803,13 @@ begin
     PermCtx.Trusted := True;
     SetLength(PermCtx.ExecAllowlist, 1);
     PermCtx.ExecAllowlist[0] := 'sleep';
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     { Exec 能力声明 NeedsConfirm=true；测试用默认放行回调 }
     S10ConfirmResult := True;
-    Rt.SetConfirmCallback(@S10ConfirmHandler);
+    Rt.Assembly.SetConfirmCallback(@S10ConfirmHandler);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := '/tmp';
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('run sleep');
 
@@ -6904,13 +6919,13 @@ begin
     PermCtx.Trusted := True;
     SetLength(PermCtx.ExecAllowlist, 1);
     PermCtx.ExecAllowlist[0] := 'sleep';
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     { Exec 能力声明 NeedsConfirm=true；测试用默认放行回调（S12 同例） }
     S10ConfirmResult := True;
-    Rt.SetConfirmCallback(@S10ConfirmHandler);
+    Rt.Assembly.SetConfirmCallback(@S10ConfirmHandler);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := '/tmp';
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Pool := ThreadPool(1);
     Task.Rt := Rt;
@@ -6939,7 +6954,7 @@ begin
     CheckFalse(ToolResults[0].Ok, 'cancelled exec not ok');
     CheckTrue(Pos('cancel', ToolResults[0].Error) > 0,
       'tool result mentions cancel: ' + Copy(ToolResults[0].Error, 1, 120));
-    CheckEqual(Ord(asCancelled), Ord(Rt.AgentState), 'state Cancelled');
+    CheckEqual('Cancelled', Rt.GetState.State, 'state Cancelled');
   finally
     Rt.Free;
     Sess.Free;
@@ -7011,17 +7026,17 @@ begin
     PermCtx.Trusted := True;
     SetLength(PermCtx.ExecAllowlist, 1);
     PermCtx.ExecAllowlist[0] := 'sleep';
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     { Exec 能力声明 NeedsConfirm=true；测试用默认放行回调（S12 同例） }
     S10ConfirmResult := True;
-    Rt.SetConfirmCallback(@S10ConfirmHandler);
+    Rt.Assembly.SetConfirmCallback(@S10ConfirmHandler);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := '/tmp';
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('run sleep');
 
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'final state Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'final state Idle');
     CheckEqual(4, Sess.MessageCount, '4 messages');
     Msg := Sess.GetMessage(2);
     CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
@@ -7110,10 +7125,10 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := '/tmp';
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := '/tmp';
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('write');
 
@@ -7151,7 +7166,7 @@ begin
   CheckTrue(RegisterToolCap('hooks_probe', 'probe', TOwnedJson('{}'),
     pcRead, seNone, @HookProbeInvoke, DefaultToolCapabilities), 'register probe');
 
-  CfgPath := PathJoinN(['/tmp/code888-cfg', 'rt_empty.toml']);
+  CfgPath := PathJoinN([CfgBase(), 'rt_empty.toml']);
   WriteFileText(CfgPath,
     '[agent]' + #10 +
     'verbose = true' + #10, PermDefault);
@@ -7166,7 +7181,7 @@ begin
     Rt.SetTools(Specs);
     Cfg := TConfig.Create(CfgPath);
     try
-      Rt.ApplyConfig(Cfg);
+      Rt.Assembly.ApplyConfig(Cfg);
     finally
       Cfg.Free;
     end;
@@ -7195,10 +7210,10 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := '/tmp';
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := '/tmp';
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('probe');
     { 默认 max_rounds=10：工具执行 10 轮 }
@@ -7221,24 +7236,24 @@ begin
     Rt.SetProvider(TFakeProvider.Create('reply'));
     Rt.BindSession(Sess, False);
 
-    CheckEqual(0, Rt.PendingQueueCount, 'queue empty initially');
-    Rt.AdmitTurnText('first');
-    Rt.AdmitTurnText('second');
-    CheckEqual(2, Rt.PendingQueueCount, '2 admitted');
+    CheckEqual(0, Rt.Queue.Count, 'queue empty initially');
+    Rt.Queue.AdmitText('first');
+    Rt.Queue.AdmitText('second');
+    CheckEqual(2, Rt.Queue.Count, '2 admitted');
 
-    CheckTrue(Rt.RunNextQueued, 'run first');
+    CheckTrue(Rt.Queue.RunNext, 'run first');
     Msg := Sess.GetMessage(0);
     CheckEqual(Ord(mrUser), Ord(Msg.Role), 'msg0 user');
     CheckEqual('first', Msg.Parts[0].Text, 'msg0 is first');
-    CheckEqual(1, Rt.PendingQueueCount, '1 remaining');
+    CheckEqual(1, Rt.Queue.Count, '1 remaining');
 
-    CheckTrue(Rt.RunNextQueued, 'run second');
+    CheckTrue(Rt.Queue.RunNext, 'run second');
     Msg := Sess.GetMessage(2);
     CheckEqual(Ord(mrUser), Ord(Msg.Role), 'msg2 user');
     CheckEqual('second', Msg.Parts[0].Text, 'msg2 is second');
-    CheckEqual(0, Rt.PendingQueueCount, 'queue drained');
+    CheckEqual(0, Rt.Queue.Count, 'queue drained');
 
-    CheckFalse(Rt.RunNextQueued, 'no more queued');
+    CheckFalse(Rt.Queue.RunNext, 'no more queued');
   finally
     Rt.Free;
     Sess.Free;
@@ -7257,9 +7272,9 @@ begin
   try
     Rt.SetProvider(TFakeProvider.Create('reply'));
     Rt.BindSession(Sess, False);
-    Rt.AdmitTurnText('one');
-    Rt.AdmitTurnText('two');
-    Rt.RunNextQueued;
+    Rt.Queue.AdmitText('one');
+    Rt.Queue.AdmitText('two');
+    Rt.Queue.RunNext;
 
     Queued := 0;
     Promoted := 0;
@@ -7289,13 +7304,13 @@ begin
   try
     Rt.SetProvider(TFakeProvider.Create('reply'));
     Rt.BindSession(Sess, False);
-    Rt.AdmitTurnText('pending-a');
-    Rt.AdmitTurnText('pending-b');
+    Rt.Queue.AdmitText('pending-a');
+    Rt.Queue.AdmitText('pending-b');
     Rt.Cancel;
-    CheckEqual(2, Rt.PendingQueueCount, 'cancel preserves queue');
-    CheckTrue(Rt.RunNextQueued, 'still runnable after cancel');
-    CheckTrue(Rt.RunNextQueued, 'second runnable after cancel');
-    CheckEqual(0, Rt.PendingQueueCount, 'drained');
+    CheckEqual(2, Rt.Queue.Count, 'cancel preserves queue');
+    CheckTrue(Rt.Queue.RunNext, 'still runnable after cancel');
+    CheckTrue(Rt.Queue.RunNext, 'second runnable after cancel');
+    CheckEqual(0, Rt.Queue.Count, 'drained');
   finally
     Rt.Free;
     Sess.Free;
@@ -7314,18 +7329,18 @@ begin
   try
     Rt1.SetProvider(TFakeProvider.Create('reply'));
     Rt1.BindSession(Sess, False);
-    Rt1.AdmitTurnText('first');
-    Rt1.AdmitTurnText('second');
-    Rt1.RunNextQueued; { 跑掉 'first' }
-    CheckEqual(1, Rt1.PendingQueueCount, 'one left before restore');
+    Rt1.Queue.AdmitText('first');
+    Rt1.Queue.AdmitText('second');
+    Rt1.Queue.RunNext; { 跑掉 'first' }
+    CheckEqual(1, Rt1.Queue.Count, 'one left before restore');
 
     { 新 runtime 绑定同一 session，从事件轨恢复队列 }
     Rt2.SetProvider(TFakeProvider.Create('reply'));
     Rt2.BindSession(Sess, False);
-    CheckEqual(0, Rt2.PendingQueueCount, 'fresh runtime starts empty');
-    Rt2.RestoreQueuedInputs;
-    CheckEqual(1, Rt2.PendingQueueCount, 'restored 1 queued');
-    CheckTrue(Rt2.RunNextQueued, 'run restored');
+    CheckEqual(0, Rt2.Queue.Count, 'fresh runtime starts empty');
+    Rt2.Queue.Restore;
+    CheckEqual(1, Rt2.Queue.Count, 'restored 1 queued');
+    CheckTrue(Rt2.Queue.RunNext, 'run restored');
     Msg := Sess.GetMessage(2);
     CheckEqual('second', Msg.Parts[0].Text, 'restored input is second');
   finally
@@ -7347,7 +7362,7 @@ begin
     Rt.SetProvider(TFakeProvider.Create('hello'));
     Rt.BindSession(Sess, False);
     Rt.RunTurnText('direct');
-    CheckEqual(0, Rt.PendingQueueCount, 'queue empty after compat run');
+    CheckEqual(0, Rt.Queue.Count, 'queue empty after compat run');
     Msg := Sess.GetMessage(0);
     CheckEqual('direct', Msg.Parts[0].Text, 'direct text ran immediately');
     Msg := Sess.GetMessage(1);
@@ -7391,7 +7406,7 @@ begin
     Rt.SetProvider(TFakeProvider.Create('reply'));
     Rt.BindSession(Sess, False);
     Sess.InitBudget(30, 0);   { 加权 21 → 扣后 9 }
-    Rt.SetBudgetWarnThreshold(15); { 9 ≤ 15 → warning }
+    Rt.Assembly.SetBudgetWarnThreshold(15); { 9 ≤ 15 → warning }
     Rt.RunTurnText('go');
 
     Warn := 0;
@@ -7425,7 +7440,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
 
-  TmpDir := '/tmp/code888-m8-bw-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m8_bw') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
 
@@ -7459,18 +7474,18 @@ begin
 
     Prov := TRepeatProvider.Create(D1);
     Rt.SetProvider(Prov);
-    Rt.SetMaxToolRounds(10);
+    Rt.Assembly.SetMaxToolRounds(10);
 
     { 加权 25/轮：预算 200 → 轮5 后剩 75 ≤ 阈值 80 触发一次；此后不再发 }
     Sess.InitBudget(200, 0);
-    Rt.SetBudgetWarnThreshold(80);
+    Rt.Assembly.SetBudgetWarnThreshold(80);
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := TmpDir;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('read');
 
@@ -7507,7 +7522,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
 
-  TmpDir := '/tmp/code888-m8-bt-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m8_bt') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
 
@@ -7542,7 +7557,7 @@ begin
 
     Prov := TRepeatProvider.Create(D1);
     Rt.SetProvider(Prov);
-    Rt.SetMaxToolRounds(5);
+    Rt.Assembly.SetMaxToolRounds(5);
 
     { M8 ②: 加权扣减 input×1+output×4 = 5 + 5×4 = 25/轮。
       预算 45：第一轮剩 20（工具执行）；第二轮 re-infer 扣 25 超限停止 }
@@ -7550,17 +7565,17 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := TmpDir;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('read');
 
     { 第一轮 infer + 工具执行后 re-infer，第二轮超限后不再继续 }
     CheckEqual(2, Prov.CallCount, 'budget stop after 2nd infer');
     CheckEqual(Int64(20), Sess.BudgetRemainingTokens, 'remaining 20 tokens');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle');
 
     { 第一轮工具仍执行了 }
     Msg := Sess.GetMessage(2);
@@ -7618,20 +7633,20 @@ begin
 
     Prov := TRepeatProvider.Create(D1);
     Rt.SetProvider(Prov);
-    Rt.SetMaxToolRounds(5);
+    Rt.Assembly.SetMaxToolRounds(5);
 
     { 工具预算：1 次调用，第一轮后耗尽 }
     Sess.InitBudget(0, 1);
-    Rt.SetPermissionContext(DefaultPermissionContext);
+    Rt.Assembly.SetPermissionContext(DefaultPermissionContext);
     ToolCtx := Default(TToolContext);
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('read');
 
     { 第一轮工具扣掉 1 后工具预算耗尽 → 不再 re-infer }
     CheckEqual(1, Prov.CallCount, 'budget stop after 1 infer');
     CheckTrue(Sess.BudgetIsExhausted, 'tools budget exhausted');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle');
   finally
     Rt.Free;
     Sess.Free;
@@ -7664,7 +7679,7 @@ begin
     end;
 
     CheckTrue(Raised, 'provider error propagates');
-    CheckEqual(Ord(asFailed), Ord(Rt.AgentState), 'state Failed');
+    CheckEqual('Failed', Rt.GetState.State, 'state Failed');
 
     { 事件流里有 session_state Failed }
     FoundFailed := False;
@@ -7739,11 +7754,11 @@ begin
 
     Prov := TMultiTurnProvider.Create(D1, D2);
     Rt.SetProvider(Prov);
-    Rt.SetMaxToolRounds(1);
+    Rt.Assembly.SetMaxToolRounds(1);
 
-    Rt.SetPermissionContext(DefaultPermissionContext);
+    Rt.Assembly.SetPermissionContext(DefaultPermissionContext);
     ToolCtx := Default(TToolContext);
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('read twice');
 
@@ -7768,7 +7783,7 @@ begin
     CheckTrue(Pos('max_steps', string(Sess.GetEvent(I).Payload)) > 0, 'max_steps reason');
     { 收尾推理即使模型文本带 tool_use 也不执行（无后续 tool 消息） }
     CheckEqual(7, Sess.MessageCount, 'no tool executed after text finish');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle');
   finally
     Rt.Free;
     Sess.Free;
@@ -7793,7 +7808,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
 
-  TmpDir := '/tmp/code888-m8-dl-stop-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m8_dl_stop') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
 
@@ -7823,20 +7838,20 @@ begin
 
     Prov := TRepeatProvider.Create(D1);
     Rt.SetProvider(Prov);
-    Rt.SetMaxToolRounds(10);
+    Rt.Assembly.SetMaxToolRounds(10);
     { 连续 2 次同 tool+input → doom-loop 问询 }
-    Rt.SetDoomLoopThreshold(2);
+    Rt.Assembly.SetDoomLoopThreshold(2);
     S10ConfirmCount := 0;
     S10ConfirmResult := False; { 拒绝 → 终止 }
-    Rt.SetConfirmCallback(@S10ConfirmHandler);
+    Rt.Assembly.SetConfirmCallback(@S10ConfirmHandler);
 
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := TmpDir;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('read');
 
@@ -7849,7 +7864,7 @@ begin
       Inc(I);
     CheckTrue(I < Sess.EventCount, 'turn_finished present');
     CheckTrue(Pos('doom_loop', string(Sess.GetEvent(I).Payload)) > 0, 'doom_loop reason');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle');
   finally
     Rt.Free;
     Sess.Free;
@@ -7873,7 +7888,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
 
-  TmpDir := '/tmp/code888-m8-dl-go-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m8_dl_go') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
 
@@ -7916,19 +7931,19 @@ begin
 
     Prov := TMultiTurn3Provider.Create(D1, D2, D3);
     Rt.SetProvider(Prov);
-    Rt.SetMaxToolRounds(10);
-    Rt.SetDoomLoopThreshold(2);
+    Rt.Assembly.SetMaxToolRounds(10);
+    Rt.Assembly.SetDoomLoopThreshold(2);
     S10ConfirmCount := 0;
     S10ConfirmResult := True; { 批准 → 继续 }
-    Rt.SetConfirmCallback(@S10ConfirmHandler);
+    Rt.Assembly.SetConfirmCallback(@S10ConfirmHandler);
 
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := TmpDir;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('read');
 
@@ -7937,7 +7952,7 @@ begin
     CheckTrue(S10ConfirmCount >= 1, 'confirm asked');
     for I := 0 to Sess.EventCount - 1 do
       CheckTrue(Sess.GetEvent(I).Kind <> EK_TURN_FINISHED, 'no turn_finished on continue');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle');
   finally
     Rt.Free;
     Sess.Free;
@@ -7961,7 +7976,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
 
-  TmpDir := '/tmp/code888-m8-dl-none-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m8_dl_none') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
 
@@ -7991,17 +8006,17 @@ begin
 
     Prov := TRepeatProvider.Create(D1);
     Rt.SetProvider(Prov);
-    Rt.SetMaxToolRounds(10);
-    Rt.SetDoomLoopThreshold(2);
+    Rt.Assembly.SetMaxToolRounds(10);
+    Rt.Assembly.SetDoomLoopThreshold(2);
     { 无确认回调（headless）→ fail-closed 终止 }
 
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := TmpDir;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('read');
 
@@ -8011,7 +8026,7 @@ begin
       Inc(I);
     CheckTrue(I < Sess.EventCount, 'turn_finished present (no callback)');
     CheckTrue(Pos('doom_loop', string(Sess.GetEvent(I).Payload)) > 0, 'doom_loop reason');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle');
   finally
     Rt.Free;
     Sess.Free;
@@ -8031,7 +8046,7 @@ var
   PermCtx: TPermissionContext;
   D1, D2, D3: TStreamDeltaArray;
   D: TStreamDelta;
-  H: code888.runtime.TSubagentHandle;
+  H: code888.runtime.subagent.TSubagentHandle;
 begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
@@ -8078,21 +8093,21 @@ begin
     { run_agent 需确认（AgentCap.NeedsConfirm）→ 批准 }
     S32ConfirmCount := 0;
     S32ConfirmResult := True;
-    Rt.SetConfirmCallback(@S32ConfirmHandler);
+    Rt.Assembly.SetConfirmCallback(@S32ConfirmHandler);
 
     PermCtx := DefaultPermissionContext;
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('run sub');
 
     { 诊断：主 tool + 子代理 + 主收尾 }
     CheckEqual(3, Prov.CallCount, 'provider called 3 times');
     { 子代理句柄已登记（值语义注册表——不持引用） }
-    CheckEqual(1, Rt.SubagentCount, '1 subagent registered');
-    H := Rt.GetSubagent(0);
+    CheckEqual(1, Rt.Subagents.Count, '1 subagent registered');
+    H := Rt.Subagents.At(0);
     CheckTrue(H.Id <> '', 'handle id');
     CheckEqual('sub task', H.Prompt, 'handle prompt');
     CheckEqual(Ord(ssDone), Ord(H.State), 'handle done');
@@ -8116,7 +8131,7 @@ var
   PermCtx: TPermissionContext;
   D1, D3: TStreamDeltaArray;
   D: TStreamDelta;
-  H: code888.runtime.TSubagentHandle;
+  H: code888.runtime.subagent.TSubagentHandle;
 begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
@@ -8161,23 +8176,23 @@ begin
     { run_agent 需确认 → 批准 }
     S32ConfirmCount := 0;
     S32ConfirmResult := True;
-    Rt.SetConfirmCallback(@S32ConfirmHandler);
+    Rt.Assembly.SetConfirmCallback(@S32ConfirmHandler);
 
     PermCtx := DefaultPermissionContext;
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     Rt.RunTurnText('run sub');
 
     { 子代理推理错误 → 句柄 failed；主 turn 继续正常收尾 }
-    CheckEqual(1, Rt.SubagentCount, '1 subagent registered (fail)');
-    H := Rt.GetSubagent(0);
+    CheckEqual(1, Rt.Subagents.Count, '1 subagent registered (fail)');
+    H := Rt.Subagents.At(0);
     CheckEqual(Ord(ssFailed), Ord(H.State), 'handle failed');
     CheckFalse(H.Ok, 'handle not ok');
     CheckTrue(Pos('sub boom', H.Output) > 0, 'error text captured');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'main turn idle');
+    CheckEqual('Idle', Rt.GetState.State, 'main turn idle');
   finally
     Rt.Free;
     Sess.Free;
@@ -9080,11 +9095,11 @@ begin
     Prov.AddError(lecRateLimited);
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(2, 0, 0);
     K83Notes := 0;
     K83Last := '';
     K83First := '';
-    Rt.SetRetryNoteCallback(@K83NoteSink);
+    Rt.Assembly.SetRetryNoteCallback(@K83NoteSink);
 
     Rt.RunTurnText('ping');
 
@@ -9097,7 +9112,7 @@ begin
     { turn 收束终态清除推送（''——快照派生态归零，UI 无残留） }
     CheckEqual('', K83Last, 'cleared push at turn end');
     CheckEqual('', Rt.GetState.RetryNote, 'snapshot clean after turn');
-    Rt.SetRetryNoteCallback(nil);
+    Rt.Assembly.SetRetryNoteCallback(nil);
   finally
     Rt.Free;
     Sess.Free;
@@ -9120,14 +9135,14 @@ begin
     Prov.AddDeltas(StreamBrokenDeltas);
     Prov.AddDeltas(RetryOkDeltas);
     Rt.SetProvider(Prov);
-    Rt.SetProviderRetryPolicy(2, 0, 0);
+    Rt.Assembly.SetProviderRetryPolicy(2, 0, 0);
     K83Notes := 0;
     K83Last := '';
     K83First := '';
     K83SnapAtRestart := '';
     K83Rt := Rt;
-    Rt.SetRetryNoteCallback(@K83NoteSink);
-    Rt.SetTurnRestartCallback(@K83RestartProbe);
+    Rt.Assembly.SetRetryNoteCallback(@K83NoteSink);
+    Rt.Assembly.SetTurnRestartCallback(@K83RestartProbe);
 
     Rt.RunTurnText('ping');
 
@@ -9140,8 +9155,8 @@ begin
     CheckEqual('', K83Last, 'cleared at idle');
     CheckEqual('', Rt.GetState.RetryNote, 'snapshot clean after turn');
     K83Rt := nil;
-    Rt.SetRetryNoteCallback(nil);
-    Rt.SetTurnRestartCallback(nil);
+    Rt.Assembly.SetRetryNoteCallback(nil);
+    Rt.Assembly.SetTurnRestartCallback(nil);
   finally
     Rt.Free;
     Sess.Free;
@@ -9203,18 +9218,19 @@ begin
   Sess := TSession.Create('sess-k85');
   Rt := TRuntime.Create;
   try
-    { 未绑定调用 → ERuntimeError（RequireBound 纪律同 RunTurn*/GetState） }
+    { 未绑定调用 → 端口 RequireSession 纪律（EClusterRuntimeError；
+      旧门面 RequireBound 的 ERuntimeError 已随垫片删除收敛到端口） }
     Raised := False;
     try
-      Rt.SetSessionTitle('x');
+      Rt.Assembly.SetSessionTitle('x');
     except
-      on E: ERuntimeError do
+      on E: EClusterRuntimeError do
         Raised := True;
     end;
     CheckTrue(Raised, 'unbound raises');
 
     Rt.BindSession(Sess, False);
-    Rt.SetSessionTitle('bound title');
+    Rt.Assembly.SetSessionTitle('bound title');
     CheckEqual('bound title', Sess.Title, 'title via runtime exit');
   finally
     Rt.Free;
@@ -9262,7 +9278,7 @@ begin
   Impl := THookExecutorImpl.Create(4096, 5000);
   try
     SetExternalExecutor(Impl);
-    Rt.SetHookRegistry(H);
+    Rt.Assembly.SetHookRegistry(H);
     H.SetToolGateEnabled(True);
     H.SetTrustedSources(['config']);
     H.RegisterGateHook(htPreToolUse, @GateCbBlockAll, gkTool, 'hooks_probe', 'config');
@@ -9276,10 +9292,10 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := '/tmp';
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := '/tmp';
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     SetLength(D1, 3);
     D := EmptyStreamDelta;
@@ -9332,7 +9348,7 @@ begin
     CheckFalse(ToolResults[0].Ok, 'blocked error');
     CheckTrue(Pos('blocked by pre-tool hook', ToolResults[0].Error) > 0,
       'blocked reason');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle');
   finally
     SetExternalExecutor(nil);
     Impl := nil;
@@ -9367,7 +9383,7 @@ begin
   Rt := TRuntime.Create;
   H := THookRegistry.Create;
   try
-    Rt.SetHookRegistry(H);
+    Rt.Assembly.SetHookRegistry(H);
     H.SetToolGateEnabled(True);
     H.SetTrustedSources(['config']);
     H.RegisterGateHook(htPreToolUse, @GateCbBlockAll, gkTool, 'hooks_probe', 'config');
@@ -9381,10 +9397,10 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := '/tmp';
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := '/tmp';
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     SetLength(D1, 3);
     D := EmptyStreamDelta;
@@ -9444,7 +9460,7 @@ begin
     CheckTrue(I < Length(GHookKinds), 'post tool_result fired');
     CheckTrue(Pos('blocked by pre-tool hook', GHookPayloads[I]) > 0,
       'post payload blocked');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle');
   finally
     Rt.Free;
     H.Free;
@@ -9475,7 +9491,7 @@ begin
   Rt := TRuntime.Create;
   H := THookRegistry.Create;
   try
-    Rt.SetHookRegistry(H);
+    Rt.Assembly.SetHookRegistry(H);
     H.SetTrustedSources(['config']);
     H.RegisterGateHook(htPreToolUse, @GateCbStopAll, gkStop, '', 'config');
 
@@ -9487,10 +9503,10 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := '/tmp';
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
     ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := '/tmp';
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
     SetLength(D1, 3);
     D := EmptyStreamDelta;
@@ -9530,7 +9546,7 @@ begin
     CheckTrue(I < Sess.EventCount, 'turn_finished present');
     CheckTrue(Pos('hook_stop', string(Sess.GetEvent(I).Payload)) > 0,
       'hook_stop reason');
-    CheckEqual(Ord(asIdle), Ord(Rt.AgentState), 'end Idle');
+    CheckEqual('Idle', Rt.GetState.State, 'end Idle');
   finally
     Rt.Free;
     H.Free;
@@ -9549,8 +9565,8 @@ begin
   Rt := TRuntime.Create;
   H := THookRegistry.Create;
   try
-    Rt.SetHookRegistry(H);
-    CfgPath := PathJoinN(['/tmp/code888-cfg', 'hooks.toml']);
+    Rt.Assembly.SetHookRegistry(H);
+    CfgPath := PathJoinN([CfgBase(), 'hooks.toml']);
     MkdirAll(PathDir(CfgPath), PermDirDefault);
     WriteFileText(CfgPath,
       '[hooks]' + #10 +
@@ -9558,7 +9574,7 @@ begin
       'trusted_sources = ["config"]' + #10, PermDefault);
     Cfg := TConfig.Create(CfgPath);
     try
-      Rt.ApplyConfig(Cfg);
+      Rt.Assembly.ApplyConfig(Cfg);
     finally
       Cfg.Free;
     end;
@@ -9593,7 +9609,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s5-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s5') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'content_a', PermDefault);
   WriteFileText(PathJoinN([TmpDir, 'b.txt']), 'content_b', PermDefault);
@@ -9653,13 +9669,13 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
 
     ToolCtx.LogicalRoot := TmpDir;
     ToolCtx.GitRepo := nil;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
     Rt.RunTurnText('read a.txt and b.txt');
 
     { provider 被调用 2 次 }
@@ -9706,7 +9722,7 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Specs := ListToolSpecs;
 
-  TmpDir := '/tmp/code888-s5wp-' + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('s5wp') + IntToStr(GetTickCount64);
   MkdirAll(TmpDir, PermDirDefault);
 
   Home := PathJoinN([GetTempDir, 'code888-s5wp-' + IntToStr(GetTickCount64 mod 1000000)]);
@@ -9764,13 +9780,13 @@ begin
     PermCtx := DefaultPermissionContext;
     PermCtx.LogicalRoot := TmpDir;
     PermCtx.Trusted := True;
-    Rt.SetPermissionContext(PermCtx);
+    Rt.Assembly.SetPermissionContext(PermCtx);
 
     ToolCtx.LogicalRoot := TmpDir;
     ToolCtx.GitRepo := nil;
-    Rt.SetToolContext(ToolCtx);
+    Rt.Assembly.SetToolContext(ToolCtx);
 
-    Rt.EnableSessionPersist(Home, WKey);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
     Rt.RunTurnText('write two files');
 
     CheckEqual(2, Prov.CallCount, 'provider called twice');
@@ -9870,18 +9886,18 @@ procedure TestRuntimeMainConfirmLadder;
       Rt.BindSession(Sess, False);
       Rt.SetProvider(Prov);
       PermCtx := DefaultPermissionContext;   { Trusted=False 默认档 }
-      Rt.SetPermissionContext(PermCtx);
+      Rt.Assembly.SetPermissionContext(PermCtx);
       ToolCtx := Default(TToolContext);
-      Rt.SetToolContext(ToolCtx);
+      Rt.Assembly.SetToolContext(ToolCtx);
       Store := EmptyApprovalStore;
       if ASeedDeny then
         ApprovalStorePut(Store,
           MakeApprovalKey(TOOL_PLAN, '{"content":"step one"}'), False);
-      Rt.SetApprovalStore(Store);
+      Rt.Assembly.SetApprovalStore(Store);
       B88ConfirmN := 0;
       B88DeniedErr := '';
       B88FailCallback := AFailCallback;
-      Rt.SetConfirmCallback(@B88ConfirmHandler);
+      Rt.Assembly.SetConfirmCallback(@B88ConfirmHandler);
       Rt.RunTurnText('make a plan');
       for MI := 0 to Sess.MessageCount - 1 do
       begin
@@ -9986,16 +10002,16 @@ var
       Rt.BindSession(Sess, False);
       Rt.SetProvider(Prov);
       PermCtx := DefaultPermissionContext;   { Trusted=False 默认档 }
-      Rt.SetPermissionContext(PermCtx);
+      Rt.Assembly.SetPermissionContext(PermCtx);
       ToolCtx := Default(TToolContext);
-      Rt.SetToolContext(ToolCtx);
+      Rt.Assembly.SetToolContext(ToolCtx);
       if AUseCallback then
       begin
         S32ConfirmCount := 0;
         S32ConfirmResult := AApprove;
         S32Feedback := AFeedback;
         S32LastToolName := '';
-        Rt.SetConfirmCallback(@S32ConfirmHandler);
+        Rt.Assembly.SetConfirmCallback(@S32ConfirmHandler);
       end;
       Rt.RunTurnText('make a plan');
       AConfirmN := S32ConfirmCount;

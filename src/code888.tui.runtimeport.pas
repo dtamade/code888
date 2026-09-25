@@ -287,7 +287,7 @@ begin
   LLine := ABridge.FError;
   if ABridge.FErrCount < kCap then
   begin
-    System.SetLength(ABridge.FErrLog, ABridge.FErrCount + 1);
+    SetLength(ABridge.FErrLog, ABridge.FErrCount + 1);
     ABridge.FErrLog[ABridge.FErrCount] := LLine;
     Inc(ABridge.FErrCount);
   end
@@ -467,20 +467,20 @@ begin
   ABridge.FWork.Active := '';
   WorkspaceRefresh(ABridge.FWork, ABridge.FSession.Root, ABridge.FSession.BoundWorktreeId);
   if ABridge.FSession.Root <> '' then
-    ABridge.FRuntime.SetLogicalRoot(ABridge.FSession.Root)
+    ABridge.FRuntime.Assembly.SetLogicalRoot(ABridge.FSession.Root)
   else
-    ABridge.FRuntime.SetLogicalRoot(ABridge.FRoot);
+    ABridge.FRuntime.Assembly.SetLogicalRoot(ABridge.FRoot);
   ABridge.FWork.ExecNote := '';
-  if ABridge.FRuntime.DescribeExecRequest(ABridge.FConfig, AProfileStr, LReqP, LReqM) then
+  if ABridge.FRuntime.Assembly.DescribeExecRequest(ABridge.FConfig, AProfileStr, LReqP, LReqM) then
   begin
-    if not ABridge.FRuntime.CompareExecContext(ABridge.FSession.SandboxProfile,
+    if not ABridge.FRuntime.Assembly.CompareExecContext(ABridge.FSession.SandboxProfile,
       ABridge.FSession.SandboxMode, LReqP, LReqM, LRecTxt, LReqTxt, LExecNote) then
       ABridge.FWork.ExecNote := LExecNote;
     ABridge.FSession.RecordExecContext(LReqP, LReqM);
   end;
-  ABridge.FRuntime.InstallConfiguredProvider;
-  LEffProv := ABridge.FRuntime.ConfiguredProviderName;
-  if not ABridge.FRuntime.CompareConfiguredProvider(ABridge.FSession.ProviderName, LProvNote) then
+  ABridge.FRuntime.Assembly.InstallConfiguredProvider;
+  LEffProv := ABridge.FRuntime.Assembly.ConfiguredProviderName;
+  if not ABridge.FRuntime.Assembly.CompareConfiguredProvider(ABridge.FSession.ProviderName, LProvNote) then
   begin
     if ABridge.FWork.ExecNote <> '' then
       ABridge.FWork.ExecNote := ABridge.FWork.ExecNote + '; ';
@@ -646,16 +646,16 @@ begin
     end;
   end;
   Total := 0;
-  for FI := 0 to System.Length(D.Files) - 1 do
-    for HI := 0 to System.Length(D.Files[FI].Hunks) - 1 do
-      if System.Length(D.Files[FI].Hunks[HI].Lines) > 0 then
+  for FI := 0 to Length(D.Files) - 1 do
+    for HI := 0 to Length(D.Files[FI].Hunks) - 1 do
+      if Length(D.Files[FI].Hunks[HI].Lines) > 0 then
         Inc(Total);
-  System.SetLength(AHunks, Total);
+  SetLength(AHunks, Total);
   N := 0;
-  for FI := 0 to System.Length(D.Files) - 1 do
-    for HI := 0 to System.Length(D.Files[FI].Hunks) - 1 do
+  for FI := 0 to Length(D.Files) - 1 do
+    for HI := 0 to Length(D.Files[FI].Hunks) - 1 do
     begin
-      if System.Length(D.Files[FI].Hunks[HI].Lines) = 0 then
+      if Length(D.Files[FI].Hunks[HI].Lines) = 0 then
         Continue;
       AHunks[N].FileOld := D.Files[FI].OldPath;
       AHunks[N].FileNew := D.Files[FI].NewPath;
@@ -665,7 +665,7 @@ begin
       AHunks[N].NewCount := D.Files[FI].Hunks[HI].NewCount;
       AHunks[N].Header := D.Files[FI].Hunks[HI].Header;
       AHunks[N].Lines := Copy(D.Files[FI].Hunks[HI].Lines, 0,
-        System.Length(D.Files[FI].Hunks[HI].Lines));
+        Length(D.Files[FI].Hunks[HI].Lines));
       Inc(N);
     end;
   AError := '';
@@ -792,13 +792,13 @@ begin
       end;
     end;
     try
-      FRuntime.SetAssistantStreamCallback(nil);
+      FRuntime.Assembly.SetAssistantStreamCallback(nil);
     except
       on E: Exception do
         ;
     end;
     try
-      FRuntime.SetRetryNoteCallback(nil);
+      FRuntime.Assembly.SetRetryNoteCallback(nil);
     except
       on E: Exception do
         ;
@@ -850,7 +850,7 @@ begin
     FRuntime := TRuntime.Create;
     try
       FRuntime.BindSession(FSession, False);
-      FRuntime.ConfigureAssembly(FConfig, FProfileOverride, LProfileStr);
+      FRuntime.Assembly.ConfigureAssembly(FConfig, FProfileOverride, LProfileStr);
     except
       FRuntime.Free;
       FRuntime := nil;
@@ -863,8 +863,8 @@ begin
     begin
       if LOldRuntime <> nil then
       begin
-        LOldRuntime.SetAssistantStreamCallback(nil);
-        LOldRuntime.SetRetryNoteCallback(nil);
+        LOldRuntime.Assembly.SetAssistantStreamCallback(nil);
+        LOldRuntime.Assembly.SetRetryNoteCallback(nil);
       end;
       if FSession = nil then
         FSession := LOldSession
@@ -879,8 +879,8 @@ begin
   end;
   if LOldRuntime <> nil then
   begin
-    LOldRuntime.SetAssistantStreamCallback(nil);
-    LOldRuntime.SetRetryNoteCallback(nil);
+    LOldRuntime.Assembly.SetAssistantStreamCallback(nil);
+    LOldRuntime.Assembly.SetRetryNoteCallback(nil);
     LOldRuntime.Free;
   end;
   if (LOldSession <> nil) and (LOldSession <> FSession) then
@@ -890,10 +890,10 @@ begin
   BridgeRefreshBoundWorkspace(Self, LProfileStr);
   { B193: 生效 provider 记录 + 漂移告知（B188 CLI 面同族；TUI 无显式旗标，
     取 warn-and-adopt（执行上下文 note 同形），不拒绑；未记录恒一致） }
-  FRuntime.SetAssistantStreamCallback(@BridgeDelta);
-  FRuntime.SetTurnRestartCallback(@BridgeTurnRestart);
-  FRuntime.SetRetryNoteCallback(@BridgeRetryNote);
-  FRuntime.SetConfirmCallback(@BridgeConfirmProc);   { B3a：doom-loop/工具确认进模态 }
+  FRuntime.Assembly.SetAssistantStreamCallback(@BridgeDelta);
+  FRuntime.Assembly.SetTurnRestartCallback(@BridgeTurnRestart);
+  FRuntime.Assembly.SetRetryNoteCallback(@BridgeRetryNote);
+  FRuntime.Assembly.SetConfirmCallback(@BridgeConfirmProc);   { B3a：doom-loop/工具确认进模态 }
   SetMirror;
   LoadUiFoldCache;
 end;
@@ -952,8 +952,9 @@ begin
 end;
 
 { P1/K65/K66 增量 delta：热路径每 delta 只做流分段追加（存引用零拷贝，
-  容量倍增均摊O(1)）+ Snap.State 轻量跟进（AgentState 无 session 锁，
-  锁外取）+ SnapshotTouch bump（无 Messages 全量拷贝、无锁内 GetState）。
+  容量倍增均摊O(1)）+ Snap.State 轻量跟进（GetState.State 快照串，
+  与旧 AgentStateToStr 同值；经 Assembly/Queue 收敛后旧 AgentState 别名不再使用）+
+  SnapshotTouch bump（无 Messages 全量拷贝、无锁内 GetState）。
   终态/预算/消息折叠仍经 FinishTurn 全量 SetMirror 边界对齐 }
 procedure TRuntimeBridge.AppendStreamDelta(const ADelta: TStreamDelta);
 var
@@ -963,7 +964,7 @@ begin
   if FRuntime <> nil then
   begin
     try
-      LState := AgentStateToStr(FRuntime.AgentState);
+      LState := FRuntime.GetState.State;
     except
       on E: Exception do
         LState := '';
@@ -1044,7 +1045,7 @@ var
       on E: EIOError do Exit;
       on E: EArgumentError do Exit;
     end;
-    if System.Length(LB) = 0 then
+    if Length(LB) = 0 then
       Exit;
     AUri := 'data:' + LMime2 + ';base64,' + Base64Encode(LB);
     Result := True;
@@ -1056,14 +1057,14 @@ begin
       build_content_blocks——附件成功才带 image block、失败剥占位符；
       wire 文本保留成功占位符 = LLM 可读引用标记） }
     Refs := TuiExtractImagePlaceholders(AText);
-    if System.Length(Refs) > 0 then
+    if Length(Refs) > 0 then
     begin
       LText := AText;
       Msg := Default(TMessage);
       Msg.Role := mrUser;
       SetLength(Msg.Parts, 1);
       LKept := 0;
-      for I := 0 to System.Length(Refs) - 1 do
+      for I := 0 to Length(Refs) - 1 do
         if LoadRef(Refs[I].Path, LUri) then
         begin
           Inc(LKept);
@@ -1257,7 +1258,7 @@ begin
     Exit;
   end;
   try
-    LOk := FRuntime.OptimizePromptOnce(AText, LTrace);
+    LOk := FRuntime.Assembly.OptimizePromptOnce(AText, LTrace);
     if not LOk then
     begin
       LTrace := '';
@@ -1341,7 +1342,7 @@ begin
   FLock.Acquire;
   try
     if (AIdx >= 0) and (AIdx < FErrCount) and
-      (AIdx < System.Length(FErrLog)) then
+      (AIdx < Length(FErrLog)) then
       Result := FErrLog[AIdx];
   finally
     FLock.Release;
@@ -1513,7 +1514,7 @@ begin
   Result := False;
   if AId = '' then
     Exit;
-  if (FRuntime <> nil) and (AId = FRuntime.CurrentSessionId) then
+  if (FRuntime <> nil) and (AId = FRuntime.Assembly.SessionId) then
     Exit;
   if BridgeIsBusy(Self) then
     Exit;
@@ -1529,9 +1530,9 @@ begin
   Result := False;
   if (AId = '') or (ANewTitle = '') then
     Exit;
-  if (FRuntime <> nil) and (AId = FRuntime.CurrentSessionId) then
+  if (FRuntime <> nil) and (AId = FRuntime.Assembly.SessionId) then
   begin
-    FRuntime.SetSessionTitle(ANewTitle);
+    FRuntime.Assembly.SetSessionTitle(ANewTitle);
     Exit(True);
   end;
   Result := RenameSession(FHome, EncodeWorkspaceKey(FRoot), AId, ANewTitle);
@@ -1568,7 +1569,7 @@ begin
     Exit;
   if FRegistry = nil then
     Exit;
-  if (FRuntime <> nil) and (ASrcId = FRuntime.CurrentSessionId) then
+  if (FRuntime <> nil) and (ASrcId = FRuntime.Assembly.SessionId) then
     Exit;
   FLock.Acquire;
   try
@@ -1647,7 +1648,7 @@ begin
       Exit;  { 同上（新 core 异常根；c/ 不存在即此分支） }
   end;
   LN := 0;
-  for LI := 0 to System.Length(LAll) - 1 do
+  for LI := 0 to Length(LAll) - 1 do
   begin
     if LAll[LI].Name = '' then
       Continue;
@@ -1655,7 +1656,7 @@ begin
       Continue;                 { 隐藏文件/目录剔除 }
     if LN >= kMaxEntries then
       Break;
-    System.SetLength(Result, LN + 1);
+    SetLength(Result, LN + 1);
     Result[LN].Name := LAll[LI].Name;
     Result[LN].IsDir := LAll[LI].IsDir;
     Inc(LN);

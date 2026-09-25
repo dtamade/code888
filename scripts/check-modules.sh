@@ -38,6 +38,9 @@ fail=0
 # 裁决：version=1 底座（零依赖，被所有外层依赖）；promptlib=4 表层
 # （依赖 tools.skill 中性类型，被 tui 消费，故必须外于 tools）；shared=1
 # 纯函数底座（含 shared.tokens，经 version D1-D4，被 tui/server 消费）。
+# 双模过渡（physical-guard-decision）：现行平铺 src/*.pas 为真源，目标目录
+# 布局（见 docs/plans/physical-isolation-decision.md §3）仅登记不搬，判据看
+# unit 名不看路径，搬迁时本函数分支原样生效。
 layer() {
   case "$1" in
     code888.protocol*)                       echo 0 ;;
@@ -183,6 +186,10 @@ wstools_dom() {
 
 # ws/tools 子域 allowlist（回 0=命中禁止，调用方报错；回非0=允许；与 proto_denied/tui_denied 同形）
 # 跨域互引禁令：ws→tools 一律红；tools→ws 仅 permission 例外（中性政策类型，现状 7 处），其余红。
+# 禁令优先于同层合法（wstools-explicit-cap）：workspace/tools 同属 layer 2，
+# 同层互用默认合法，但跨域互引禁令先于同层判定（脚本先判 wstools_denied 再落 layer 朝内）。
+# 值面经 runtime 门面注入（InjectToolContextPerTool 盖章进 TToolContext/TNetCtx），
+# tools 不直调 permission Decide；git 句柄经同一门面注入 GitRepo（tools 拥有端口类型）。
 # ws 域内：base 叶仅叶内聚（零 ws 依赖）；core 零 ws 依赖；git 仅 base 叶 + core；
 # ops 装配者允全域；facade 薄转发仅 core（防门面膨胀）。
 # tools 域内：base 仅 base 内聚；reg 允 base/impl/reg 禁 facade；
@@ -403,7 +410,7 @@ if [ "$fail" -eq 0 ]; then
 fi
 # K0.1：RTL 检查扩大到 programs/tests/benchmarks（仅 RTL 维，不做分层判定）
 # 注：字符串字面量先剥离（门测断言文本含 SysUtils 字样，如 'no SysUtils path'，非依赖）
-TMPF=$(mktemp /tmp/check-modules.XXXXXX 2>/dev/null) || TMPF=$(mktemp 2>/dev/null) || { echo "TMP-FAIL: mktemp 失败，无法执行 RTL 扫描"; exit 1; }
+TMPF=$(mktemp "${TMPDIR:-/tmp}/check-modules.XXXXXX" 2>/dev/null) || TMPF=$(mktemp 2>/dev/null) || { echo "TMP-FAIL: mktemp 失败，无法执行 RTL 扫描"; exit 1; }
 [ -n "$TMPF" ] || { echo "TMP-FAIL: mktemp 返回空，无法执行 RTL 扫描"; exit 1; }
 trap 'rm -f "$TMPF"' EXIT INT TERM
 for f in "$ROOT"/programs/*.lpr "$ROOT"/programs/*.pas "$ROOT"/benchmarks/*/*.lpr "$ROOT"/tests/*.lpr "$ROOT"/tests/*/*.lpr "$ROOT"/tests/*/*/*.lpr; do
@@ -429,5 +436,28 @@ trap - EXIT INT TERM
 
 if [ "$fail" -eq 0 ]; then
   echo "check-modules: programs/tests/benchmarks RTL 干净（豁免：$RTL_EXEMPT）"
+fi
+
+# 退役面守护（runtime-caller-migrate + 图像降级落地）：Bridge*8 / SetSandboxMode /
+# PlaceImageEncoded 在 src/programs 零命中（生产调用方走主面 + 五端口，图像走元数据
+# 降级；精确词匹配，RegisterFatBridge 等含 Bridge 子串的合法名不受影响；
+# 判据见 docs/runtime/CONTRACT.md §3.8）。
+# 例外：src/code888.runtime.pas 内 SetSandboxMode 的 deprecated 声明+转发实现
+# （REMOVAL_IN next-round）是 sanctioned 垫片，允许存在；其他文件的调用点仍拦截。
+for rid in ConfigureBridge BridgeExecRequest CreateBridgeProvider BridgeProviderName BridgeCompareProvider BridgeCompareExec BridgeInstallProvider BridgeOptimizeOnce SetSandboxMode PlaceImageEncoded; do
+  if [ "$rid" = "SetSandboxMode" ]; then
+    hits=$(grep -rn --include='*.pas' --include='*.lpr' -w "$rid" "$SRC" "$ROOT/programs" 2>/dev/null | grep -v 'src/code888.runtime.pas' | head -5)
+  else
+    # 注释行不算调用点：排除同行 {…} / // / (*…*) 内的提及（考古注释允许点名已下线 API）
+    hits=$(grep -rn --include='*.pas' --include='*.lpr' -w "$rid" "$SRC" "$ROOT/programs" 2>/dev/null | grep -v -E "\{[^}]*$rid|//.*$rid|\(\*.*$rid" | head -5)
+  fi
+  if [ -n "$hits" ]; then
+    printf '%s\n' "$hits" | while IFS= read -r line; do echo "RETIRED-SURFACE: $line"; done
+    fail=1
+  fi
+done
+
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: retired surface gone (Bridge*8/SetSandboxMode/PlaceImageEncoded zero hits)"
 fi
 exit "$fail"

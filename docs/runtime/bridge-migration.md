@@ -101,3 +101,24 @@ grep -n 'function Queue\|function Steer\|function Jobs\|function Subagents\|func
 ls src/code888.runtime.ports.pas
 make test-runtime
 ```
+
+## 8. 调用方迁移落地（runtime-caller-migrate）
+
+> 主面 8 方法（`BindSession`/`SetProvider`/`SetTools`/`RunTurnText`/
+> `RunTurnMessage`/`GetState`/`Cancel`/`RequestCancel`）直调保留，不经端口；
+> 其余生产调用一律走端口（`FRuntime.Assembly/Queue/Steer/Jobs/Subagents`）。
+
+| 调用方 | 旧门面 | 新端口 |
+|---|---|---|
+| `src/code888.tui.runtimeport.pas` 装配/对比/回调/会话守卫 | `SetLogicalRoot`/`DescribeExecRequest`/`CompareExecContext`/`InstallConfiguredProvider`/`ConfiguredProviderName`/`CompareConfiguredProvider`/`ConfigureAssembly`/`OptimizePromptOnce`/`SetAssistantStreamCallback`/`SetTurnRestartCallback`/`SetRetryNoteCallback`/`SetConfirmCallback`/`CurrentSessionId`/`SetSessionTitle` | `Assembly.*` 同名（`CurrentSessionId`→`Assembly.SessionId`） |
+| `src/code888.tui.runtimeport.pas` `AppendStreamDelta` | `AgentStateToStr(FRuntime.AgentState)`（deprecated 别名） | `FRuntime.GetState.State`（主面快照串，`SnapshotOf` 引用拷贝无堆分配） |
+| `tests/runtime/test_steer.lpr` | `SteerTurnText`/`SteerBox`/`PendingQueueCount`/`RunNextQueued` | `Steer.SteerText`/`Steer.Box`/`Queue.Count`/`Queue.RunNext` |
+| `src/code888.cli.pas` / `src/code888.server.facade.pas` | —（无 runtime 直接调用；逻辑分别在 `cli.analyze` / `server.agent` 子单元） | 无改动 |
+
+验收（节选文件内旧名零命中，主面 8 方法除外）：
+
+```sh
+grep -n 'FRuntime\.\|Rt\.' src/code888.tui.runtimeport.pas tests/runtime/test_steer.lpr | grep -v 'Assembly\.\|Queue\.\|Steer\.\|Jobs\.\|Subagents\.\|BindSession\|SetProvider\|SetTools\|RunTurn\|GetState\|Cancel\|Free\|FRuntime <> nil\|FRuntime :=\|FRuntime:'
+NEXTPAS_CORE=$HOME/projects/nextPas/core make test-runtime
+sh scripts/check-modules.sh
+```

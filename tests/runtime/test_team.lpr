@@ -621,7 +621,7 @@ begin
   { run_agent 确认经回调批准（S32 同例；approval store 预填要求输入
     JSON 逐字节一致，fold 归一化后易失配，回调更稳） }
   TeamConfirmCount := 0;
-  Rt.SetConfirmCallback(@TeamConfirmHandler);
+  Rt.Assembly.SetConfirmCallback(@TeamConfirmHandler);
 end;
 
 procedure SetupTurnTools(Rt: TRuntime);
@@ -637,10 +637,10 @@ begin
   PermCtx := DefaultPermissionContext;
   PermCtx.LogicalRoot := '/tmp';
   PermCtx.Trusted := True;
-  Rt.SetPermissionContext(PermCtx);
+  Rt.Assembly.SetPermissionContext(PermCtx);
   ToolCtx := Default(TToolContext);
   ToolCtx.LogicalRoot := '/tmp';
-  Rt.SetToolContext(ToolCtx);
+  Rt.Assembly.SetToolContext(ToolCtx);
 end;
 
 function ToolResultTexts(const AMsg: TMessage): string;
@@ -680,7 +680,7 @@ begin
     CheckTrue(Pos('out-beta', S) > 0, 'beta result');
     { 首轮 + 2 成员推理 + 工具后收尾 = 4 次调用 }
     CheckEqual(Int64(4), Int64(Prov.CallCount), '4 infers');
-    CheckEqual(Int64(2), Int64(Rt.SubagentCount), '2 handles');
+    CheckEqual(Int64(2), Int64(Rt.Subagents.Count), '2 handles');
   finally
     Rt.Free;
     Sess.Free;
@@ -713,7 +713,7 @@ begin
     S := ToolResultTexts(Msg);
     CheckTrue(Pos('out-alpha', S) > 0, 'member result');
     CheckTrue(Pos('probe-hit', S) > 0, 'probe result');
-    CheckEqual(Int64(1), Int64(Rt.SubagentCount), '1 handle');
+    CheckEqual(Int64(1), Int64(Rt.Subagents.Count), '1 handle');
   finally
     Rt.Free;
     Sess.Free;

@@ -126,7 +126,7 @@ var
   Raised: Boolean;
 begin
   try
-    OpenRepository('/tmp/code888_nonexistent_xyz_9999');
+    OpenRepository(PathJoin2(GetTempDir, 'code888_nonexistent_xyz_9999'));
     Raised := False;
   except
     on E: EGitError do
@@ -518,7 +518,7 @@ var
   Msg: string;
 begin
   try
-    OpenRepository('/tmp/code888_nonexistent_xyz_9999');
+    OpenRepository(PathJoin2(GetTempDir, 'code888_nonexistent_xyz_9999'));
     Raised := False;
   except
     on E: EGitError do
@@ -620,7 +620,7 @@ begin
     CheckEqual('', GitDiscoverRepository(TmpDir), 'discover misses outside repo');
     CheckFalse(GitIsRepository(TmpDir), 'is-repository false outside repo');
     CheckFalse(GitIsRepository(''), 'is-repository false on empty');
-    CheckFalse(GitIsRepository('/tmp/code888_nonexistent_xyz_9999'),
+    CheckFalse(GitIsRepository(PathJoin2(GetTempDir, 'code888_nonexistent_xyz_9999')),
       'is-repository false on missing path');
   finally
     RemoveAll(TmpDir);
@@ -642,7 +642,7 @@ begin
     finally
       GitOk(RepoPath, ['worktree', 'remove', '--force', WtPath]);
     end;
-    CheckEqual('', GitMainRoot('/tmp/code888_nonexistent_xyz_9999'), 'non-repo empty');
+    CheckEqual('', GitMainRoot(PathJoin2(GetTempDir, 'code888_nonexistent_xyz_9999')), 'non-repo empty');
   finally
     CleanupRepo(RepoPath);
   end;

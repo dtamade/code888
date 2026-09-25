@@ -349,12 +349,12 @@ begin
   PermCtx := DefaultPermissionContext;
   PermCtx.LogicalRoot := '/tmp';
   PermCtx.Trusted := True;
-  Rt.SetPermissionContext(PermCtx);
+  Rt.Assembly.SetPermissionContext(PermCtx);
   ToolCtx := Default(TToolContext);
   ToolCtx.LogicalRoot := '/tmp';
-  Rt.SetToolContext(ToolCtx);
+  Rt.Assembly.SetToolContext(ToolCtx);
   Rt.SetProvider(Prov);
-  Rt.SetProviderRetryPolicy(0, 0, 0);
+  Rt.Assembly.SetProviderRetryPolicy(0, 0, 0);
 end;
 
 function FatText(const ACh: Char; ACount: Integer): string;
@@ -440,8 +440,8 @@ begin
     SetupCompactTurn(Rt, Prov);
     Rt.BindSession(Sess, False);
     FattenSession(Sess, 3);
-    Rt.SetCompactionKnobs(1, 0, True);
-    Rt.SetCompactionTokenBudget(100);
+    Rt.Assembly.SetCompactionKnobs(1, 0, True);
+    Rt.Assembly.SetCompactionTokenBudget(100);
     Rt.RunTurnText('go');
     CheckEqual(Int64(2), Int64(Prov.CallCount), 'summary + infer');
     CheckTrue(HasDecisionPayload(Sess, 'auto'), 'D34 auto decision');
@@ -492,12 +492,12 @@ begin
   try
     Prov := TJCompactProvider.Create;
     SetupCompactTurn(Rt, Prov);
-    Rt.SetHookRegistry(H);
+    Rt.Assembly.SetHookRegistry(H);
     H.RegisterGateHook(htPreCompact, @GateBlk, gkObserve, '', '');
     Rt.BindSession(Sess, False);
     FattenSession(Sess, 3);
-    Rt.SetCompactionKnobs(1, 0, True);
-    Rt.SetCompactionTokenBudget(100);
+    Rt.Assembly.SetCompactionKnobs(1, 0, True);
+    Rt.Assembly.SetCompactionTokenBudget(100);
     Rt.RunTurnText('go');
     CheckEqual(Int64(1), Int64(Prov.CallCount), 'skipped summary');
     CheckEqual(Int64(1), Int64(CountMetaCompacted(Sess)), 'veto: fail decision');
@@ -528,12 +528,12 @@ begin
     PostPayload := '';
     Prov := TJCompactProvider.Create;
     SetupCompactTurn(Rt, Prov);
-    Rt.SetHookRegistry(H);
+    Rt.Assembly.SetHookRegistry(H);
     H.RegisterHook(htPostCompact, @PostCb, 'test');
     Rt.BindSession(Sess, False);
     FattenSession(Sess, 3);
-    Rt.SetCompactionKnobs(1, 0, True);
-    Rt.SetCompactionTokenBudget(100);
+    Rt.Assembly.SetCompactionKnobs(1, 0, True);
+    Rt.Assembly.SetCompactionTokenBudget(100);
     Rt.RunTurnText('go');
     CheckEqual(Int64(1), Int64(PostFired), 'post fired');
     CheckTrue(Pos('"reason":"auto"', PostPayload) > 0, 'post payload');
@@ -584,7 +584,7 @@ begin
     Cheap.SummaryText := 'cheap-summary';
     Main.FailFirstOverflow := True;
     SetupCompactTurn(Rt, Main);
-    Rt.SetCompactionProvider(Cheap);
+    Rt.Assembly.SetCompactionProvider(Cheap);
     Rt.BindSession(Sess, False);
     Rt.RunTurnText('ping');
     CheckEqual(Int64(1), Int64(Cheap.CallCount), 'cheap summarized');
@@ -631,8 +631,8 @@ begin
     SetupCompactTurn(Rt, Prov);
     Rt.BindSession(Sess, False);
     BuildPruneSession(Sess);
-    Rt.SetCompactionKnobs(1, 0, True);
-    Rt.SetCompactionTokenBudget(100);
+    Rt.Assembly.SetCompactionKnobs(1, 0, True);
+    Rt.Assembly.SetCompactionTokenBudget(100);
     Rt.RunTurnText('go');
     CheckTrue(HasDecisionPayload(Sess, 'auto'), 'compacted');
     CheckFalse(SummaryInputHas(Prov, 'TOOLBODY-SECRET'), 'pruned');
@@ -657,8 +657,8 @@ begin
     SetupCompactTurn(Rt, Prov);
     Rt.BindSession(Sess, False);
     BuildPruneSession(Sess);
-    Rt.SetCompactionKnobs(1, 0, False);
-    Rt.SetCompactionTokenBudget(100);
+    Rt.Assembly.SetCompactionKnobs(1, 0, False);
+    Rt.Assembly.SetCompactionTokenBudget(100);
     Rt.RunTurnText('go');
     CheckTrue(HasDecisionPayload(Sess, 'auto'), 'compacted');
     CheckTrue(SummaryInputHas(Prov, 'TOOLBODY-SECRET'), 'kept');

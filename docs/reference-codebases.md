@@ -409,6 +409,7 @@ core 零反哺；`TPoller.AsyncAccept` 完成回调为候选，C2 取 readiness 
 - 2026-09-25：**并发地基与工具调度对照落地（§3.14）**——实证见各仓路径表；code888 取高级 IO 队列模型 + 全局调度器加分资源通道，拒单一全局 FIFO 与 v1 io_uring；详见 `plans/concurrency-scheduling-draft.md`。
 - 2026-09-25：**线程/池/连接探讨落盘（§3.14 增补）**——grok-build 912 线程实证（`ses-*` 8MB 栈每会话一线程 + `edit-hl` 每视图一线程无回收 + 阻塞池 16/池闲置不退）；借其两层 MCP 池与 MvpAgent 单例复用思想；code888 取门在建池前 + 五池复用 + 连接层四层流水线，拒 thread-per-session/per-view 常驻/无界池；详见草案 §8–§10。
 - 2026-09-25：**poller 缝合详勘（§3.14/草案 §10.1–10.3）**——三仓 accept 对照（codex 双循环读写分离 / opencode 平台托底无手写循环 / grok select! 四路复用；实证路径见表）；core 缝合点全现货（`NativeSocketHandle` 取 fd + 批量 `TryAccept` + `MaxConns` accept 侧准入 + observer 钩子，零反哺）；C2 落地取 `platform_poller_*` readiness 一侧（`TPoller.AsyncAccept` 候选未取；`enable_wake` + `Pointer(1)` 唤醒标记 + EINTR 重试 + 单轮 64 上限 + 失败回退旧轮询）。
+- 2026-09-24：**tri-baseline 实读基线落地（[`plans/grok-build-baseline.md`](./plans/grok-build-baseline.md)）**——八主题子系统路径取证 + 三仓 rev pin + 布局/隔离/发布/测试四基线 + 不确定清零；后续关键设计引用该基线节号，不重复举证。
 
 ---
 

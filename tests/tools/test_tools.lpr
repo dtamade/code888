@@ -49,17 +49,17 @@ uses
 var
   T: TTestSuite;
 
-{ 测试临时目录 }
+{ 测试临时目录：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。 }
 function MakeTmpDir: string;
 begin
-  Result := '/tmp/code888-test-tools-' + IntToStr(GetTickCount64);
+  Result := PathJoin2(GetTempDir, 'code888-test-tools-' + IntToStr(GetTickCount64));
   MkdirAll(Result, PermDirDefault);
 end;
 
 procedure CleanupTmpDir(const APath: string);
 begin
   if DirectoryExists(APath) then
-    RunIn('/usr/bin/rm', ['-rf', APath], '/tmp');
+    RunIn('/usr/bin/rm', ['-rf', APath], GetTempDir);
 end;
 
 { ── 注册表测试 ──────────────────────────────────────────────────────────── }
@@ -2661,6 +2661,29 @@ begin
   end;
 end;
 
+{ 文件数帽（kSearchMaxFiles=2000）回归：2200 文件 walk 在帽内早停，
+  ATruncated=True 且结果有界。直接驱 GlobFiles 单源，不经 JSON。 }
+procedure TestGlobFilesCapTruncates;
+var
+  Root: string;
+  Lines: TStringArray;
+  Truncated: Boolean;
+  I: Integer;
+begin
+  Root := MakeTmpDir;
+  try
+    for I := 1 to 2200 do
+      WriteFileText(PathJoinN([Root, 'f' + IntToStr(I) + '.txt']),
+        'x' + #10, PermDefault);
+    Lines := GlobFiles(Root, '*.txt', '', 10000, Truncated);
+    CheckTrue(Truncated, 'files cap truncates');
+    CheckTrue(Length(Lines) <= 2000, 'results bounded by files cap');
+    CheckTrue(Length(Lines) >= 1000, 'cap still yields bulk results');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
 { ── K4.5：模糊检索独立单元 ──────────────────────────────────────────── }
 
 procedure TestFuzzyRecallSubsequence;
@@ -4137,6 +4160,81 @@ begin
   end;
 end;
 
+{ wstools-explicit-cap：禁令优先于同层合法 + 门面注入收敛 ── }
+{ 同一裁决面 Decide 放行后经 ToolCtxFromSlices 盖章的 TNetCtx 进窄主路须同语义
+  放行（值面经 runtime 门面注入，不直调 Decide）；GitRepo=nil 时 GitStatus/
+  GitDiff 具名 fail-closed（注入后由适配供给，门测只断 nil 拒绝面）。 }
+
+procedure TestWsToolsFacadeInjection;
+var
+  Spec: TToolSpec;
+  PermCtx: TPermissionContext;
+  Decision: TPermissionDecision;
+  FatCtx: TToolContext;
+  ExecSlice: TExecCtx;
+  NetSlice: TNetCtx;
+  GitCtx: TToolContext;
+  Doc: IJsonDocument;
+  Input: TJsonValue;
+  Res: TToolResult;
+  Hold: IFetchTransport;
+begin
+  { 联网值面：Decide 放行 faces 经切片盖章的窄主路同语义放行 }
+  PermCtx := DefaultPermissionContext;
+  PermCtx.Profile := ppWorkspace;
+  PermCtx.NetAllowlist := TStringArray.Create('example.com');
+  PermCtx.CallInput := '{"url":"https://example.com/facade"}';
+  ClearTools;
+  try
+    CheckTrue(RegisterPhase3Tools, 'register phase3');
+    CheckTrue(FindToolSpec('FetchUrl', Spec), 'fetch spec found');
+    Decision := Decide(Spec, PermCtx);
+    CheckTrue(Decision.Allowed, 'decide allows: ' + Decision.Reason);
+    { 经门面注入同构盖章：胖上下文盖章后经 ToolCtxFromSlices 投影（零拷贝），
+      窄主路取 Net 切片；与 TestK3FetchDecideToInvoke 同裁决面，断窄路同语义 }
+    FatCtx := Default(TToolContext);
+    FatCtx.LogicalRoot := '/ws/fetch';
+    FatCtx.NetAllowlist := Copy(PermCtx.NetAllowlist, 0, Length(PermCtx.NetAllowlist));
+    FatCtx.NetDenylist := Copy(PermCtx.NetDenylist, 0, Length(PermCtx.NetDenylist));
+    FatCtx.NetProfile := PermCtx.Profile;
+    ExecSlice := ExecCtxFromToolCtx(FatCtx);
+    NetSlice := NetCtxFromToolCtx(FatCtx);
+    CheckTrue(FatCtx.NetProfile = NetSlice.NetProfile, 'profile stamped');
+    CheckEqual(Int64(Length(FatCtx.NetAllowlist)), Int64(Length(NetSlice.NetAllowlist)), 'allowlist stamped');
+    GFetchFakeObj := TFakeFetchTransport.Create;
+    GFetchFake := GFetchFakeObj;
+    Hold := GFetchFakeObj;
+    try
+      GFetchFakeObj.Body := 'facade body';
+      SetFetchTransportFactory(@K3FetchFactory);
+      try
+        TryJsonParse('{"url":"https://example.com/facade"}', Doc);
+        Input := Doc.Root;
+        CheckTrue(ToolFetchUrl(NetSlice, Input, Res), 'narrow after stamp ok');
+        CheckTrue(Pos('facade body', string(Res.Text)) > 0, 'body surfaces');
+      finally
+        SetFetchTransportFactory(nil);
+      end;
+    finally
+      Hold := nil;
+      GFetchFake := nil;
+      GFetchFakeObj := nil;
+    end;
+  finally
+    ClearTools;
+  end;
+  { git 句柄面：nil 即具名 fail-closed（注入前拒绝面；注入后由适配供给） }
+  GitCtx := Default(TToolContext);
+  GitCtx.LogicalRoot := '/tmp';
+  GitCtx.GitRepo := nil;
+  TryJsonParse('{}', Doc);
+  Input := Doc.Root;
+  CheckFalse(ToolGitStatus(GitCtx, Input, Res), 'nil repo status refused');
+  CheckTrue(Pos('git repository', string(Res.Error)) > 0, 'status names repo');
+  CheckFalse(ToolGitDiff(GitCtx, Input, Res), 'nil repo diff refused');
+  CheckTrue(Pos('git repository', string(Res.Error)) > 0, 'diff names repo');
+end;
+
 procedure TestK3FetchCancelled;
 var
   Ctx: TToolContext;
@@ -4466,7 +4564,7 @@ begin
   CheckTrue(FindSkill(Ms, 'same', M), 'found');
   CheckTrue(M.Source = ssProject, 'project wins');
   CheckEqual('project one', M.Description, 'project desc');
-  Ms := DiscoverSkills('/tmp/code888-k15-never-here', '');
+  Ms := DiscoverSkills(PathJoin2(GetTempDir, 'code888-k15-never-here'), '');
   CheckEqual(Int64(0), Int64(Length(Ms)), 'missing roots empty');
 end;
 
@@ -4860,6 +4958,7 @@ begin
   T.Test('glob recursive pattern', @TestGlobBasic);
   T.Test('glob no match succeeds empty', @TestGlobNoMatch);
   T.Test('glob max results truncates', @TestGlobMaxResults);
+  T.Test('glob files cap truncates', @TestGlobFilesCapTruncates);
   T.Test('K4.5 fuzzy subsequence recall', @TestFuzzyRecallSubsequence);
   T.Test('K4.5 fuzzy compact scores first', @TestFuzzyScoreCompactFirst);
   T.Test('K4.5 fuzzy ignores dot segments', @TestFuzzyIgnoreDotSegments);
@@ -4975,6 +5074,7 @@ begin
   T.Test('E3 flock write priority', @TestFlockWritePriority);
   T.Test('E3 flock cancel timeout', @TestFlockCancelTimeout);
   T.Test('E3 flock normalize', @TestFlockNormalize);
+  T.Test('wstools facade injection (ban-first + stamp)', @TestWsToolsFacadeInjection);
 
   if not T.Run then
     Halt(1);

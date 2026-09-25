@@ -36,8 +36,22 @@ command -v python3 >/dev/null 2>&1 || fail "python3 不可用"
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/setmeta-stress-XXXXXX")" || fail "mktemp 失败"
 trap 'rm -rf "$TMPD"' EXIT INT TERM
 REPO="$TMPD/repo"
-LIBD="$TMPD/lib"
-mkdir -p "$REPO" "$LIBD" || fail "mkdir 失败"
+# worker 单元缓存复用 build/lib-stress（持久）：新鲜空缓存下全量重编 core
+# 单元会触发 ppcx64 内部 AV（nextpas.core.text.* 编译期崩溃，见门测日志）；
+# 复用持久缓存后仅增量编译 worker 本体（0.9s），语义不变（仍走真实 SetMeta）。
+LIBD="$ROOT/build/lib-stress"
+if ! mkdir -p "$LIBD" 2>/dev/null; then
+  LIBD="$TMPD/lib"
+  mkdir -p "$REPO" "$LIBD" || fail "mkdir 失败"
+else
+  mkdir -p "$REPO" || fail "mkdir 失败"
+  # 首轮播种：门测顺序保证先行套件已把 core 单元编入 build/lib；
+  # 干净检出下 lib-stress 为空时拷入复用，避免空缓存全量重编触发 ppcx64 AV。
+  if [ ! -f "$LIBD/nextpas.core.base.ppu" ] && [ -f "$ROOT/build/lib/nextpas.core.base.ppu" ]; then
+    cp -n "$ROOT/build/lib/"*.ppu "$LIBD/" 2>/dev/null || true
+    cp -n "$ROOT/build/lib/"*.o "$LIBD/" 2>/dev/null || true
+  fi
+fi
 
 # worker：单进程写 NPER 个去重 key（key=w<wid>_k<j>），经真实 TWorktreeStore.SetMeta。
 cat > "$TMPD/setmeta_worker.lpr" <<'EOF'

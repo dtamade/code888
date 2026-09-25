@@ -1174,7 +1174,10 @@ begin
     LStyle := StyleFg(ColorInterp(ATheme.Dim, ATheme.RowFocus,
       SessionViewBreathing(AFrame)))
   else
-    LStyle := ThemeStyleDim(ATheme);
+    { WORKBENCH §3.1：状态行 = 容器内最暗层（Surface 底）。FillRect 只铺到
+      LXMax，但主体 SetString 的 fg-only 风格只覆写文本列，后续空格列的
+      Surface 底由本处整段重铺保证（否则尾部留 bg0，见 three-band 门测）。 }
+    LStyle := StyleFgBg(ATheme.Dim, ATheme.Surface);
   LBody := SessionViewStatusBodyText(AText, ASpin, AAvail, AAnimOn);
   ABuf.SetString(LX0, LStatusY, LBody, LStyle);
   if not AAnimOn then

@@ -232,7 +232,7 @@ type
     procedure RunTurnAsync(const AMsg: TJsonRpcMessage);
     { M12 S7: 文档注册表（D24 VSCode 查询）}
     function DocumentCount: Integer;
-    { M12 S5: 工具装配开关（默认关；开 → 经 Rt.EnablePhase3Tools 装配 + 默认权限）}
+    { M12 S5: 工具装配开关（默认关；开 → 经 Rt.Assembly.EnablePhase3Tools 装配 + 默认权限）}
     procedure SetToolsEnabled(const AValue: Boolean);
     { M12 S5: provider 注入（测试）；nil = fake 兜底 }
     procedure SetProviderOverride(const AProvider: TLLMProvider);
@@ -525,7 +525,7 @@ end;
 
 procedure TAgentServer.SetToolsEnabled(const AValue: Boolean);
 begin
-  { 注册由 ApplyEntryTools 经 Rt.EnablePhase3Tools 完成，此处仅记开关 }
+  { 注册由 ApplyEntryTools 经 Rt.Assembly.EnablePhase3Tools 完成，此处仅记开关 }
   FToolsEnabled := AValue;
 end;
 
@@ -542,14 +542,14 @@ begin
       （nil → ppUnspecified，与旧 DefaultPermissionContext 行为等价）+ 白名单
       键；server 无交互渠道，档位直接生效（对齐 cli 直跑语义，warning 由
       cli 启动层打一次） }
-    AEntry.Rt.EnablePhase3Tools(
+    AEntry.Rt.Assembly.EnablePhase3Tools(
       code888.runtime.env.BuildDefaultPermissionContext(code888.runtime.env.PermissionProfileFromConfig(FConfig), FConfig));
-    AEntry.Rt.SetConfirmCallback(@DefaultServerConfirm);
+    AEntry.Rt.Assembly.SetConfirmCallback(@DefaultServerConfirm);
   end
   else
   begin
     AEntry.Rt.SetTools([]);
-    AEntry.Rt.SetConfirmCallback(nil);
+    AEntry.Rt.Assembly.SetConfirmCallback(nil);
   end;
 end;
 
@@ -764,18 +764,18 @@ begin
     AEntry.Hooks.RegisterHook(htSessionEnd, @AgentHookCallback, 'agent-server');
     AEntry.Hooks.RegisterHook(htBudgetExhausted, @AgentHookCallback, 'agent-server');
     AEntry.Hooks.RegisterHook(htWorkspaceEvent, @AgentHookCallback, 'agent-server');
-    AEntry.Rt.SetHookRegistry(AEntry.Hooks);
+    AEntry.Rt.Assembly.SetHookRegistry(AEntry.Hooks);
     AEntry.Rt.BindSession(AEntry.Sess, False);
     { M13 刀 12: config → runtime 全键——agent.* 预算/循环/压缩、
       provider.retry_*、hooks.tool_gate 门档、tools.* 超时/沙箱与 cli/TUI
       同源生效（BindSession 后、工具装配前，装配顺序对齐 TUI NewBound；
       SetHookRegistry 已先 → tool_gate 键可达；nil config 无操作） }
-    AEntry.Rt.ApplyConfig(FConfig);
+    AEntry.Rt.Assembly.ApplyConfig(FConfig);
     { M13 刀 14: 工具逻辑根装配——session root 非空才设（对齐 cli/TUI 刀 5
       语义：工具 exec cwd 落逻辑根 + canonical 防护）；空 root（客户端未传）
       保持现状零变化 }
     if AEntry.Sess.Root <> '' then
-      AEntry.Rt.SetLogicalRoot(AEntry.Sess.Root);
+      AEntry.Rt.Assembly.SetLogicalRoot(AEntry.Sess.Root);
     ApplyEntryToolsLocal(AEntry);
     { S-identity: config 派生执行上下文自动固化（对齐 TUI NewBound/刀 4；
       显式请求在途时跳过——调用方比对后部分更新，拒收不写记录）。 }
@@ -937,10 +937,10 @@ begin
   { 显式声明 = 真实装配：档位重建权限上下文（含白名单键，同 ApplyEntryTools
     形状），沙箱直注运行时；枚举已严格校验，Parse 为精确映射。 }
   if AProfile <> '' then
-    FEntries[AEntry].Rt.SetPermissionContext(
+    FEntries[AEntry].Rt.Assembly.SetPermissionContext(
       code888.runtime.env.BuildDefaultPermissionContext(ParsePermissionProfile(AProfile), FConfig));
   if ASandbox <> '' then
-    FEntries[AEntry].Rt.SetSandboxMode(ParseSandboxMode(ASandbox));
+    FEntries[AEntry].Rt.Assembly.SetSandboxBwrap(ParseSandboxMode(ASandbox) = sbmBwrap);
   Result := True;
 end;
 

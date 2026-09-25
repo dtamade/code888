@@ -12,16 +12,20 @@ uses
   nextpas.core.process,
   nextpas.core.text,
   nextpas.core.text.conv,
+  nextpas.core.time,
   code888.workspace.worktree.store;
 
-const
-  FIX_DIR = '/tmp/code888-store-contract';
+{ 固定夹具根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。 }
+function FixDir: string;
+begin
+  Result := PathJoin2(GetTempDir, 'code888-store-contract');
+end;
 
 procedure CleanFix;
 begin
-  if Exists(FIX_DIR) then
-    RemoveAll(FIX_DIR);
-  MkdirAll(FIX_DIR, PermDirDefault);
+  if Exists(FixDir()) then
+    RemoveAll(FixDir());
+  MkdirAll(FixDir(), PermDirDefault);
 end;
 
 { kind 编解码往返 + 未知串拒绝 }
@@ -82,7 +86,7 @@ var
 begin
   CleanFix;
   try
-    Store := TWorktreeStore.Create(FIX_DIR);
+    Store := TWorktreeStore.Create(FixDir());
     try
       CheckEqual('', Store.GetMeta('no-such-key'), 'missing meta empty');
       Store.SetMeta('k1', 'v1');
@@ -95,7 +99,7 @@ begin
       Store.Free;
     end;
   finally
-    RemoveAll(FIX_DIR);
+    RemoveAll(FixDir());
   end;
 end;
 
@@ -106,14 +110,14 @@ var
 begin
   CleanFix;
   try
-    Store := TWorktreeStore.Create(FIX_DIR);
+    Store := TWorktreeStore.Create(FixDir());
     try
       CheckTrue(not Store.Touch('ghost'), 'touch miss false');
     finally
       Store.Free;
     end;
   finally
-    RemoveAll(FIX_DIR);
+    RemoveAll(FixDir());
   end;
 end;
 
@@ -126,17 +130,17 @@ var
 begin
   CleanFix;
   try
-    Store := TWorktreeStore.Create(FIX_DIR);
+    Store := TWorktreeStore.Create(FixDir());
     try
       CheckEqual(0, Store.LogRetryCount, 'log retry init 0');
       CheckEqual(0, Store.LogDroppedCount, 'log dropped init 0');
       Store.LogEvent('INFO', 'LOG_OK', 'a', 'hello');
       CheckEqual(0, Store.LogDroppedCount, 'success not dropped');
-      LogPath := PathJoin([FIX_DIR, '.code888', 'worktrees.log']);
+      LogPath := PathJoin([FixDir(), '.code888', 'worktrees.log']);
       CheckTrue(Exists(LogPath), 'log file created');
       Content := ReadFileText(LogPath);
       CheckTrue(Pos('LOG_OK', Content) > 0, 'log line kept');
-      LockPath := PathJoin([FIX_DIR, '.code888', 'worktrees.log.lock']);
+      LockPath := PathJoin([FixDir(), '.code888', 'worktrees.log.lock']);
       if Exists(LockPath) then
         RemoveAll(LockPath);
       MkdirAll(LockPath, PermDirDefault);
@@ -153,7 +157,7 @@ begin
       Store.Free;
     end;
   finally
-    RemoveAll(FIX_DIR);
+    RemoveAll(FixDir());
   end;
 end;
 
@@ -166,7 +170,7 @@ var
 begin
   CleanFix;
   try
-    Store := TWorktreeStore.Create(FIX_DIR);
+    Store := TWorktreeStore.Create(FixDir());
     try
       CheckEqual('0', Store.GetMeta('meta_version'), 'missing file defaults 0');
       Store.SetMeta('k1', 'v1');
@@ -180,7 +184,7 @@ begin
       CheckEqual('2', Store.GetMeta('meta_version'), 'reserved key guard');
       CheckEqual('v1', Store.GetMeta('k1'), 'guard keeps data');
       { 旧文件兼容：无 version 遗留文件读 0，写后版本 1 且旧键保留 }
-      MetaPath := PathJoin([FIX_DIR, '.code888', 'worktrees.meta.json']);
+      MetaPath := PathJoin([FixDir(), '.code888', 'worktrees.meta.json']);
       WriteFileText(MetaPath, '{"legacy":"keep"}', PermDefault);
       CheckEqual('0', Store.GetMeta('meta_version'), 'legacy file defaults 0');
       Store.SetMeta('k3', 'v3');
@@ -191,7 +195,7 @@ begin
       Store.Free;
     end;
   finally
-    RemoveAll(FIX_DIR);
+    RemoveAll(FixDir());
   end;
 end;
 

@@ -130,10 +130,10 @@ begin
   PermCtx := DefaultPermissionContext;
   PermCtx.LogicalRoot := '/tmp';
   PermCtx.Trusted := True;
-  Rt.SetPermissionContext(PermCtx);
+  Rt.Assembly.SetPermissionContext(PermCtx);
   ToolCtx := Default(TToolContext);
   ToolCtx.LogicalRoot := '/tmp';
-  Rt.SetToolContext(ToolCtx);
+  Rt.Assembly.SetToolContext(ToolCtx);
   Prov := TFakeProvider.Create('wire-ok');
   Rt.SetProvider(Prov);
 end;
@@ -156,7 +156,7 @@ var
   Rt: TRuntime;
 begin
   Home := WireHome('off');
-  S := CreatePersistedSession(Home, '/tmp/ckw', 'ckpt-w-off');
+  S := CreatePersistedSession(Home, PathJoin2(Home, 'ckwroot'), 'ckpt-w-off');
   Rt := TRuntime.Create;
   try
     SetupWireTurn(Rt);
@@ -178,12 +178,12 @@ var
   Mgr: TCheckpointManager;
 begin
   Home := WireHome('on');
-  S := CreatePersistedSession(Home, '/tmp/ckw', 'ckpt-w-on');
+  S := CreatePersistedSession(Home, PathJoin2(Home, 'ckwroot'), 'ckpt-w-on');
   Rt := TRuntime.Create;
   try
     SetupWireTurn(Rt);
     Rt.BindSession(S, False);
-    Rt.SetCheckpointPerPrompt(True);
+    Rt.Assembly.SetCheckpointPerPrompt(True);
     Rt.RunTurnText('hi1');
     Rt.RunTurnText('hi2');
     Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
@@ -209,12 +209,12 @@ var
   Err: string;
 begin
   Home := WireHome('nil');
-  S := CreatePersistedSession(Home, '/tmp/ckw', 'ckpt-w-nil');
+  S := CreatePersistedSession(Home, PathJoin2(Home, 'ckwroot'), 'ckpt-w-nil');
   Rt := TRuntime.Create;
   try
     SetupWireTurn(Rt);
     Rt.BindSession(S, False);
-    Rt.SetCheckpointPerPrompt(True);
+    Rt.Assembly.SetCheckpointPerPrompt(True);
     Rt.RunTurnText('hi');
     Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
     try
@@ -247,7 +247,7 @@ begin
   MkdirAll(Root);
   F := PathJoin2(Root, 'w.txt');
   WriteFileText(F, 'v1');
-  S := CreatePersistedSession(Home, '/tmp/ckw', 'ckpt-w-joint');
+  S := CreatePersistedSession(Home, Root, 'ckpt-w-joint');
   Rt := TRuntime.Create;
   Host := TWFakeHost.Create;
   try
@@ -260,8 +260,8 @@ begin
     try
       CheckTrue(Mgr.CreateCheckpoint(S, 'manual-v1', Cp0, Err),
         'manual: ' + Err);
-      Rt.SetCheckpointHost(Host);
-      Rt.SetCheckpointPerPrompt(True);
+      Rt.Assembly.SetCheckpointHost(Host);
+      Rt.Assembly.SetCheckpointPerPrompt(True);
       Rt.RunTurnText('hi1');
       WriteFileText(F, 'v2');
       Rt.RunTurnText('hi2');

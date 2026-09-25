@@ -44,7 +44,8 @@ type
   TCommandReviewFunc = function(const ACmd: string;
     out AApproved: Boolean): Boolean of object;
 
-  { git 端口（tools 拥有；workspace 经适配供给，不反向依赖） }
+  { git 端口（tools 拥有；workspace 经适配供给，runtime 门面注入 GitRepo，
+    不反向依赖；wstools-explicit-cap 收敛点） }
   TToolGitStatusKind = (tgskNone, tgskNew, tgskModified, tgskDeleted,
     tgskRenamed, tgskTypeChange, tgskConflicted, tgskIgnored);
   TToolGitStatusEntry = record
@@ -87,7 +88,8 @@ type
     OnReviewCommand: TCommandReviewFunc;
     { K3 联网裁决面（runtime 每 turn 经 InjectToolContextPerTool 从
       TPermissionContext + fetch 配置帽盖章；空表=全 deny，零值=未配走内置缺省。
-      同层 tools→workspace.permission 合法，无环：permission 仅 uses core+protocol） }
+      同层 tools→workspace.permission 仅中性类型例外（wstools_denied 显式允许），
+      禁令优先于同层合法；无环：permission 零 workspace/tools 依赖） }
     NetAllowlist: TStringArray;
     NetDenylist: TStringArray;
     NetProfile: TPermissionProfile;

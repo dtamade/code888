@@ -3,7 +3,10 @@ program test_workspace;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.thread.init,
   nextpas.core.base,
+  nextpas.core.fs,
+  nextpas.core.path,
   nextpas.core.exception,
   nextpas.core.test,
   code888.protocol,
@@ -119,7 +122,7 @@ begin
   LastCreateRef := ARef;
   LastCreateMat := AMaterializer;
   AId := 'wt-mock-1';
-  APath := '/tmp/code888/worktrees/wt-mock-1';
+  APath := PathJoinN([GetTempDir, 'code888', 'worktrees', 'wt-mock-1']);
   ABaseRef := 'abc123';
   AFailed.Op := 'CreateWorktree';
   AFailed.Error := CreateError;
@@ -600,7 +603,7 @@ begin
     CheckTrue(Ok, 'bind ok');
     CheckTrue(WS.State = wsBoundWorktree, 'state bound_worktree');
     CheckEqual(WS.ActiveWorktree, 'wt-mock-1', 'active wt set');
-    CheckEqual(WS.Root, '/tmp/code888/worktrees/wt-mock-1', 'root = wt path');
+    CheckEqual(WS.Root, PathJoinN([GetTempDir, 'code888', 'worktrees', 'wt-mock-1']), 'root = wt path');
     WS.PopEvent(E);
     CheckTrue(E.Kind = wekRootChanged, 'root changed event');
     CheckTrue(E.RootKind = rkWorktree, 'root kind worktree');

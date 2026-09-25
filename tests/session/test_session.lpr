@@ -523,7 +523,7 @@ var
 begin
   Raised := False;
   try
-    LoadSession('/tmp/code888-no-such-home-xyz', 'k', 'missing').Free;
+    LoadSession(PathJoin2(GetTempDir, 'code888-no-such-home-xyz'), 'k', 'missing').Free;
   except
     on E: ESessionNotFound do
       Raised := True;

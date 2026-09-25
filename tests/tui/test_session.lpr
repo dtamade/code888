@@ -24,6 +24,7 @@ uses
   nextpas.core.tui.image_cap,
   nextpas.core.tui.ansi.parse,
   nextpas.core.fs,
+  nextpas.core.path,
   code888.session,
   code888.protocol,
   code888.tools,
@@ -4505,7 +4506,7 @@ begin
     SetLength(Metas, 2);
     Metas[0].Id := 's1';
     Metas[0].Title := 'first';
-    Metas[0].Root := '/tmp/k93/lab';
+    Metas[0].Root := 'k93lab/lab';
     Metas[0].WorkspaceKey := 'lab-key';
     Metas[0].MessageCount := 3;
     Metas[1].Id := 's2';
@@ -4518,18 +4519,18 @@ begin
     { Ctrl+O 进 move 子模态，编辑器预填选中项当前物理根 }
     Sess.ApplyEvent(KeyCharEvent(Ord('o'), [kmCtrl]).Key, Fx);
     CheckTrue(Sess.PickerMoveMode, 'move mode on');
-    CheckEqual('/tmp/k93/lab', Sess.PickerMoveText, 'prefilled root');
+    CheckEqual('k93lab/lab', Sess.PickerMoveText, 'prefilled root');
 
     { 跳尾去尾段改写 + Enter 提交——回调收三元组，模式退出 }
     Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
     for LI := 1 to 3 do
       Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
-    CheckEqual('/tmp/k93/', Sess.PickerMoveText, 'tail trimmed');
+    CheckEqual('k93lab/', Sess.PickerMoveText, 'tail trimmed');
     Sess.ApplyEvent(KeyCharEvent(Ord('m'), []).Key, Fx);
     Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
     Sess.ApplyEvent(KeyCharEvent(Ord('i'), []).Key, Fx);
     Sess.ApplyEvent(KeyCharEvent(Ord('n'), []).Key, Fx);
-    CheckEqual('/tmp/k93/main', Sess.PickerMoveText, 'edited dst');
+    CheckEqual('k93lab/main', Sess.PickerMoveText, 'edited dst');
     { K99：Ctrl+T 随迁开关——开档渲染标记、关档复位，默认提交不带变更 }
     Sess.ApplyEvent(KeyCharEvent(Ord('t'), [kmCtrl]).Key, Fx);
     B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
@@ -4542,7 +4543,7 @@ begin
     CheckEqual(Int64(1), Int64(Cap.Calls), 'one callback call');
     CheckEqual('s1', Cap.Id, 'callback id');
     CheckEqual('lab-key', Cap.WKey, 'callback workspace key');
-    CheckEqual('/tmp/k93/main', Cap.Dst, 'callback dst root');
+    CheckEqual('k93lab/main', Cap.Dst, 'callback dst root');
     CheckFalse(Cap.WithChanges, 'default submit without changes');
 
     { 成功后行从镜像移除：渲染不再含被移条目题，其余条目保留 }
@@ -5698,11 +5699,11 @@ begin
     F.FakeDiffOk := True;
     F.FakeDiffHunks := H;
     Sess.SetSnapshot(MakeSnap('review probe a.txt'));
-    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkRoot(PathJoin2(GetTempDir, 'code888-t15-root'));
     Sess.SetWorkspaceRead(RI);
     Sess.OpenReviewDiff;
     CheckTrue(Sess.ReviewOpen, 'review opens via bridge');
-    CheckEqual('/tmp/t15-root', F.DiffQueryRoots[0], 'bridge gets work root');
+    CheckEqual(PathJoin2(GetTempDir, 'code888-t15-root'), F.DiffQueryRoots[0], 'bridge gets work root');
     CheckEqual('HEAD', F.DiffQueryRefs[0], 'bridge ref HEAD');
     CheckEqual(3, Sess.ReviewRowCount, 'one hunk = header + 2 lines');
     R := ReviewOverlayText(Sess);
@@ -5729,7 +5730,7 @@ begin
     F.FakeDiffOk := False;
     F.FakeDiffError := 'not a git repository: /tmp/t15-root';
     Sess.SetSnapshot(MakeSnap('review probe not-repo'));
-    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkRoot(PathJoin2(GetTempDir, 'code888-t15-root'));
     Sess.SetWorkspaceRead(RI);
     Sess.OpenReviewDiff;
     CheckTrue(Sess.ReviewOpen, 'failure still opens empty overlay');
@@ -5747,7 +5748,7 @@ begin
     F.FakeDiffOk := False;
     F.FakeDiffError := 'open failed: /tmp/x';
     Sess.SetSnapshot(MakeSnap('review probe open fail'));
-    Sess.SetWorkRoot('/tmp/x');
+    Sess.SetWorkRoot(PathJoin2(GetTempDir, 'code888-t15-x'));
     Sess.SetWorkspaceRead(RI);
     Sess.OpenReviewDiff;
     R := ReviewOverlayText(Sess);
@@ -5774,7 +5775,7 @@ begin
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   try
     Sess.SetSnapshot(MakeSnap('review probe nil bridge'));
-    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkRoot(PathJoin2(GetTempDir, 'code888-t15-root'));
     Sess.OpenReviewDiff;
     CheckTrue(Sess.ReviewOpen, 'nil bridge opens empty');
     R := ReviewOverlayText(Sess);
@@ -5795,7 +5796,7 @@ begin
   RI := TThrowRead.Create as IWorkspaceRead;
   try
     Sess.SetSnapshot(MakeSnap('review probe throw'));
-    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkRoot(PathJoin2(GetTempDir, 'code888-t15-root'));
     Sess.SetWorkspaceRead(RI);
     Sess.OpenReviewDiff;
     CheckTrue(Sess.ReviewOpen, 'throw still opens empty');
@@ -5828,7 +5829,7 @@ begin
     F.FakeDiffOk := True;
     F.FakeDiffHunks := H;
     Sess.SetSnapshot(MakeSnap('review probe restore'));
-    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkRoot(PathJoin2(GetTempDir, 'code888-t15-root'));
     Sess.SetWorkspaceRead(RI);
     Sess.OnReviewRestore := @Cap.Restore;
     Sess.OpenReviewDiff;
@@ -5870,7 +5871,7 @@ begin
     F.FakeDiffHunks := H;
     Cap.ErrRet := 'boom';
     Sess.SetSnapshot(MakeSnap('review probe restore fail'));
-    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkRoot(PathJoin2(GetTempDir, 'code888-t15-root'));
     Sess.SetWorkspaceRead(RI);
     Sess.OnReviewRestore := @Cap.Restore;
     Sess.OpenReviewDiff;
@@ -5898,7 +5899,7 @@ begin
     F.FakeDiffOk := True;
     F.FakeDiffHunks := H;
     Sess.SetSnapshot(MakeSnap('review probe nil hook'));
-    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkRoot(PathJoin2(GetTempDir, 'code888-t15-root'));
     Sess.SetWorkspaceRead(RI);
     Sess.OpenReviewDiff;
     Sess.ReviewKeyEvent(rkToggle, Fx);
@@ -5922,7 +5923,7 @@ begin
     F.FakeDiffHunks := H;
     Cap.RaiseIt := True;
     Sess.SetSnapshot(MakeSnap('review probe hook throw'));
-    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkRoot(PathJoin2(GetTempDir, 'code888-t15-root'));
     Sess.SetWorkspaceRead(RI);
     Sess.OnReviewRestore := @Cap.Restore;
     Sess.OpenReviewDiff;
@@ -5958,7 +5959,7 @@ begin
     F.FakeDiffOk := True;
     F.FakeDiffHunks := H;
     Sess.SetSnapshot(MakeSnap('review probe session memory'));
-    Sess.SetWorkRoot('/tmp/t15-root');
+    Sess.SetWorkRoot(PathJoin2(GetTempDir, 'code888-t15-root'));
     Sess.SetWorkspaceRead(RI);
     Sess.OpenReviewDiff;
     Sess.ReviewKeyEvent(rkSessionAccept, Fx);

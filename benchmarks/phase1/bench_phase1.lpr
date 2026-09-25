@@ -302,13 +302,15 @@ begin
   ACtx.SetBytes(3 * 500 * 48);
 end;
 
-{ P1 钉子：Glob 10k 文件线性（fixture 10k 文件单次建仓：8999 不命中 +
-  1001 命中，计时内单次 GlobFiles；EmitLine 指数增长 + FsGlob 线性 walk；
+{ P1 钉子：Glob walk 线性（fixture 1901 文件单次建仓：900 不命中 +
+  1001 命中，计时内单次 GlobFiles；EmitLine 指数增长 + 线性 walk；
   复用全局根零重建。稀疏命中是刻意设计：core FsGlob 尾部为插入排序
   O(n²)，10k 全命中每轮数秒（实测 gdb 钉在 SortStrings ACount=10000），
   不宜作门测钉子——全命中排序线性化属 core 反哺任务，不在本轮文件范围；
-  本钉子钉住本仓层线性 walk（10k walk + 上限 1000 截断；1001 命中保证
-  走到截断分支）。 }
+  本钉子钉住本仓层线性 walk（1901 walk + 上限 1000 截断；1001 命中保证
+  走到截断分支；命中文件名前缀 z_ 且非命中 file_ 仅保留 900 个，
+  使 1901 文件总量在 2000 文件帽内（先行 test-tools 钉子已覆盖超帽截断；
+  本钉子只钉 walk+JoinLines 线性，不重复覆盖帽行为）。 }
 procedure MakeGlobBenchRoot;
 var
   I: Integer;
@@ -319,14 +321,14 @@ begin
   GGlobRoot := nextpas.core.fs.PathJoin([GetTempDir, 'code888_bench_glob10k']);
   nextpas.core.fs.RemoveAll(GGlobRoot);
   nextpas.core.fs.MkdirAll(GGlobRoot);
-  for I := 1 to 8999 do
+  for I := 1 to 900 do
   begin
     P := nextpas.core.fs.PathJoin([GGlobRoot, 'file_' + IntToStr(I) + '.dat']);
     nextpas.core.fs.WriteFileText(P, 'bench ' + IntToStr(I) + LineEnding);
   end;
   for I := 1 to 1001 do
   begin
-    P := nextpas.core.fs.PathJoin([GGlobRoot, 'match_' + IntToStr(I) + '.txt']);
+    P := nextpas.core.fs.PathJoin([GGlobRoot, 'zmatch_' + IntToStr(I) + '.txt']);
     nextpas.core.fs.WriteFileText(P, 'bench ' + IntToStr(I) + LineEnding);
   end;
   { 功能门：1000 命中必须全可见（上限截断）；静默 0 行即 raise，
@@ -346,8 +348,8 @@ begin
   ACtx.SetBytes(10000 * 16);
 end;
 
-{ P1 钉子：JoinLines 10k 行线性（JoinLines 为 tools.search 实现私函数，无
-  公开直测口径——经其公开调用方 ToolGlob 驱动（10k 文件 walk + 1000 行
+{ P1 钉子：JoinLines 线性（JoinLines 为 tools.search 实现私函数，无
+  公开直测口径——经其公开调用方 ToolGlob 驱动（1901 文件 walk + 1000 行
   JoinLines 公开上限满宽 + 截断标记）；输入 JSON 一次解析复用，计时内
   单次 ToolGlob；真 10k 宽直测需把 JoinLines 导出到接口（后续 src 任务，
   不在本轮范围）。 }
