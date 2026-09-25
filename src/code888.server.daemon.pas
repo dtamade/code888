@@ -72,6 +72,18 @@ procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
   const AAuthToken: string = ''; const ACfg: TConfig = nil;
   const AToolsEnabled: Boolean = False);
 
+{ C1：连接层 Accept 主循环（TCP/UDS 共用；公开供门测直驱完整循环）。
+  非阻塞 TryAccept + 50ms 事件节拍；每连接一个池任务（上限经
+  GConnMaxWorkers 固定，默认 0 自适应）；优雅关停等存量结束。 }
+procedure ServeAcceptLoop(const AListener: ITcpListener; const AHome: string;
+  const AAuthToken: string; const ACfg: TConfig;
+  const AToolsEnabled: Boolean);
+
+{ C1：连接层 worker 上限注入（0=自适应 core 按需启动；测试/运维可配固定值；
+  负值归零；调用期解引，运行中 daemon 下次建池生效） }
+procedure SetConnMaxWorkers(AMax: Integer);
+function ConnMaxWorkers: Integer;
+
 implementation
 
 uses
@@ -86,6 +98,26 @@ threadvar
 { 单进程单池（RunAgentDaemon 建一次）；供处理器提交异步 turn 任务 }
 var
   GPool: IThreadPool;
+
+{ C1 连接层固定 worker 池：上限恒定，不随连接数涨。
+  连接任务（ServeConnDirect + writer + 异步 turn）全进此池；
+  默认 0 = 自适应（core platform_cpu_count，按需启动）；显式值覆盖。
+  调用期解引（ServeAcceptLoop 建池时读），运行中 daemon 下次建池生效。 }
+var
+  GConnMaxWorkers: Integer = 0;
+
+{ C1：连接层 worker 上限注入（0=自适应；测试/运维可配固定值；负值归零） }
+procedure SetConnMaxWorkers(AMax: Integer);
+begin
+  if AMax < 0 then
+    AMax := 0;
+  GConnMaxWorkers := AMax;
+end;
+
+function ConnMaxWorkers: Integer;
+begin
+  Result := GConnMaxWorkers;
+end;
 
 { M12 后置刀: 全局关停事件（control/shutdown 置位；Accept 轮询线程据此
   退出——阻塞 accept 无法被 close 唤醒，用非阻塞 TryAccept + 50ms 事件
@@ -311,7 +343,9 @@ end;
 { Accept 主循环（TCP/UDS 共用）：每连接一个池任务。
   非阻塞 TryAccept（TTcpListener 实现 ITcpListenerRuntime）+ 50ms 事件等待
   节拍：无连接时让出 CPU，control/shutdown 置 GStopEvent 立即醒来退出。
-  停止时 GPool.Shutdown 等存量连接（含 writer）结束，进程可干净退出。 }
+  停止时 GPool.Shutdown 等存量连接（含 writer）结束，进程可干净退出。
+  C1：池上限经 GConnMaxWorkers 固定（默认 0 自适应）；线程按需启动，
+  空闲容量不预创建 futex 睡眠线程（core 池语义）。 }
 procedure ServeAcceptLoop(const AListener: ITcpListener; const AHome: string;
   const AAuthToken: string; const ACfg: TConfig;
   const AToolsEnabled: Boolean);
@@ -323,7 +357,7 @@ var
   StopEv: IEvent;
   Lr: ITcpListenerRuntime;
 begin
-  Pool := ThreadPool(0);
+  Pool := ThreadPool(GConnMaxWorkers);
   GPool := Pool;
   Gates := TSessionGateTable.Create;
   StopEv := Event;

@@ -78,6 +78,7 @@ LSP/JSON-RPC 请求
 | 隔离 | 不同 sessionId **禁止**共享可变 Session 状态 |
 | 与 D21 | 每个逻辑「agent 视图」仍是 runtime 持有**当前** Session；池负责切换/多实例（多 runtime 实例或单 runtime 切 Bind——实现二选一须在 ARCH 写死） |
 | Cancel | 按 sessionId 取消；不删 worktree、默认不删会话目录（D16/D19/D21） |
+| **C1 连接层固定 worker 池（2026-09-25 冻结）** | `ServeAcceptLoop` 建池时读 `GConnMaxWorkers`（默认 0 自适应 core 按需启动；`SetConnMaxWorkers` 注入固定上限，负值归零；调用期解引）。连接任务（ServeConnDirect + writer + 异步 turn）全进此池，上限恒定不随连接涨；core 池惰性语义（容量上界与预创建解耦，空闲不预创建 futex 睡眠线程）。门测 TC-MS-002/003（test_daemon C1：真实 Accept 循环 3 连接并发 + 上限注入边界面）。拒绝连接数涨线程数涨（grok-build 912 线程实证，见草案 §9.1） |
 | **E4 多会话并发（2026-09-25 冻结）** | 会话是数据非线程：每 session 独立 runtime 实例（`FEntries[].FRt`），turn 线程是调用方池任务，不属于会话。同 session 跨连接串行（`TSessionGateTable` FIFO 排号，`HandleTurnRun` 内 Acquire/Release）；跨 session 并行（不同 gate 条目）；全局 agent lane 经 `TSchedGate` 跨会话收敛（门测侧占位，进程默认门 `SharedSchedGate`）。组合门测 TC-MS-001（test_agent E4：4 会话 × 2 turn 真并发证据）。拒绝 thread-per-session（grok-build `ses-*` 8MB 栈常驻实证，见草案 §9.1） |
 
 ## 4. 方法面（最小集，可扩展）

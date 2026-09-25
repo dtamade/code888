@@ -202,27 +202,119 @@ end;
 { M12 S12: 多连接并发门测——两个连接同时服务，事件不回串 }
 procedure TestDaemonConcurrent;
 var
+  Pool: IThreadPool;
   CA, CB: TClient;
   D: TJsonRpcDecodeResult;
   R: string;
 begin
   GListener := TcpListen('127.0.0.1', 0);
-  Pool.Submit(@ServeConnTask);
-  Pool.Submit(@ServeConnTask);
-  ClientOpen(CA, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
-  ClientOpen(CB, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
-  R := ClientSend(CA, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-a","root":"/tmp"}}');
-  D := DecodeJsonRpcMessage(R);
-  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connA create ok');
-  CheckTrue(Pos('mc-a', D.Msg.Result) > 0, 'connA create echoes own id');
-  R := ClientSend(CB, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-b","root":"/tmp"}}');
-  D := DecodeJsonRpcMessage(R);
-  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connB create ok');
-  CheckTrue(Pos('mc-b', D.Msg.Result) > 0, 'connB create echoes own id');
-  ClientClose(CA);
-  ClientClose(CB);
-  Pool.WaitAll;
+  Pool := CreateThreadPool(4);
+  try
+    Pool.Submit(@ServeConnTask);
+    Pool.Submit(@ServeConnTask);
+    ClientOpen(CA, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+    ClientOpen(CB, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+    R := ClientSend(CA, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-a","root":"/tmp"}}');
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connA create ok');
+    CheckTrue(Pos('mc-a', D.Msg.Result) > 0, 'connA create echoes own id');
+    R := ClientSend(CB, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-b","root":"/tmp"}}');
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connB create ok');
+    CheckTrue(Pos('mc-b', D.Msg.Result) > 0, 'connB create echoes own id');
+    ClientClose(CA);
+    ClientClose(CB);
+    Pool.WaitAll;
+  finally
+    Pool := nil;
+  end;
   GListener.Close;
+end;
+
+{ C1 连接层固定 worker 池：上限恒定不随连接涨；上限内多连接全服务；
+  注入可恢复（测试隔离，不污染其它用例的自适应默认）。
+  用真实 ServeAcceptLoop（非直调 ServeAgentConnection）：建固定上限池，
+  N 连接并发 create 全完成。 }
+type
+  PAcceptCfg = ^TAcceptCfg;
+  TAcceptCfg = record
+    Listener: ITcpListener;
+    Home: string;
+  end;
+
+procedure ServeAcceptTask(AData: Pointer);
+var
+  C: PAcceptCfg;
+begin
+  C := PAcceptCfg(AData);
+  ServeAcceptLoop(C^.Listener, C^.Home, '', nil, False);
+  Dispose(C);
+end;
+
+procedure PoolClientOpen(var C: TClient; const L: ITcpListener);
+var
+  Port: UInt16;
+begin
+  Port := L.LocalAddr.Port;
+  C.Conn := TcpConnect('127.0.0.1', Port);
+  C.Buf := '';
+  C.Pos := 1;
+end;
+
+procedure TestDaemonConnPoolBounded;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  CA, CB, CC: TClient;
+  D: TJsonRpcDecodeResult;
+  R, Home: string;
+  L: ITcpListener;
+begin
+  SetConnMaxWorkers(8);
+  try
+    CheckEqual(Int64(8), Int64(ConnMaxWorkers), 'pool cap injected');
+    Home := '/tmp/code888-daemon-pool-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    PoolClientOpen(CA, L);
+    PoolClientOpen(CB, L);
+    PoolClientOpen(CC, L);
+    R := ClientSend(CA, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"pool-a","root":"/tmp"}}');
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connA served within cap');
+    R := ClientSend(CB, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"pool-b","root":"/tmp"}}');
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connB served within cap');
+    R := ClientSend(CC, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"pool-c","root":"/tmp"}}');
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connC served within cap');
+    ClientClose(CA);
+    ClientClose(CB);
+    ClientClose(CC);
+    { shutdown 经控制连接：Accept 循环退出 → 存量连接任务结束 }
+    PoolClientOpen(CA, L);
+    R := ClientSend(CA, '{"jsonrpc":"2.0","id":9,"method":"code888/control/shutdown"}');
+    ClientClose(CA);
+    CheckTrue(Ctl.WaitAllTimeout(10000000000), 'accept loop drained');
+  finally
+    SetConnMaxWorkers(0);
+    CheckEqual(Int64(0), Int64(ConnMaxWorkers), 'cap restored to adaptive');
+  end;
+end;
+
+{ C1 注入拒绝面：负值归零（fail-closed 下限）；上限可观测。 }
+procedure TestDaemonConnPoolCapEdges;
+begin
+  SetConnMaxWorkers(-5);
+  CheckEqual(Int64(0), Int64(ConnMaxWorkers), 'negative clamps to adaptive');
+  SetConnMaxWorkers(4);
+  CheckEqual(Int64(4), Int64(ConnMaxWorkers), 'explicit cap held');
+  SetConnMaxWorkers(0);
+  CheckEqual(Int64(0), Int64(ConnMaxWorkers), 'zero restores adaptive');
 end;
 
 { M12 S12: 慢连接不阻塞——连接 A 占住（不读响应），连接 B 正常 create/turn }
@@ -237,6 +329,7 @@ begin
   Pool.Submit(@ServeConnTask);
   ClientOpen(CA, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
   ClientOpen(CB, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  R := ClientSend(CA, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-a","root":"/tmp"}}');
   { A 发请求但不读（占住服务端写，模拟慢客户端）}
   CA.Conn.Write(FramePayload(
     '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-slow","root":"/tmp"}}')[1],
@@ -837,6 +930,8 @@ begin
   T.Test('concurrent creates (M12 S12)', @TestDaemonConcurrent);
   T.Test('slow conn does not block (M12 S12)', @TestDaemonSlowConnNotBlock);
   T.Test('pool reuse resets state (M12 S12)', @TestDaemonPoolReuse);
+  T.Test('conn pool bounded + drains (C1)', @TestDaemonConnPoolBounded);
+  T.Test('conn pool cap edges (C1)', @TestDaemonConnPoolCapEdges);
   T.Test('create/turn over tcp', @TestDaemonCreateTurn);
   T.Test('same-session accumulates across conns (M12 S13)', @TestDaemonSameSessionAccumulate);
   T.Test('event push over tcp', @TestDaemonEventPush);
