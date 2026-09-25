@@ -37,7 +37,12 @@ type
     ScrollbarThumb: TColor;
   end;
 
-  { Design Token：背景阶 + 主/次/强调 + 文字三级 + 语义 4 色 + 交互色 + 弹窗专属 }
+  { Design Token：背景阶 + 主/次/强调 + 文字三级 + 语义 4 色 + 交互色 + 弹窗专属
+    组件映射（design4 定稿）：
+    外框/分隔弱线 → Line（Border 留给组件边框）；会话轮次 ○ → Rail，
+    当前轮 ● → Primary；主区浮动拇指 █ → Primary；模态滚动轨 │/拇指 █ →
+    Popup.Scrollbar/Thumb；输入 hero 底 → Selection；活动会话底 → Selection；
+    hover 卡底 → Popup.Background（与主 Bg 同系深浮起）。 }
   TTuiTheme = record
     Primary: TColor;       { 主强调 }
     Secondary: TColor;     { 次强调（紫色系） }
@@ -49,7 +54,9 @@ type
     Warn: TColor;          { warning }
     Err: TColor;           { error }
     Info: TColor;          { info }
-    Border: TColor;        { 边框（比 Bg 稍亮灰阶） }
+    Border: TColor;        { 组件边框（比 Bg 稍亮灰阶） }
+    Line: TColor;          { 弱线（全幅规则/分隔，装饰性，lift>Bg 可见即可） }
+    Rail: TColor;          { 轮次轨 idle ○（装饰性，vs Bg ≥1.5 且 vs Primary ≥1.5） }
     Selection: TColor;     { 选中 }
     Hover: TColor;         { hover }
     Disabled: TColor;      { 禁用 }
@@ -73,13 +80,30 @@ type
 { 构建五套主题（grok-night 品红 / obsidian 蓝 / atelier 暖棕 / catppuccin-mocha / tokyo-night） }
 function TuiThemeBuild(AId: TTuiThemeId): TTuiTheme;
 
-{ 渲染用 Style 构建器（经 core.tui） }
+{ 渲染用 Style 构建器（经 core.tui；Bg 配对单源：主区用 Bg，弹窗用 Popup.Background，
+  输入区用 Surface——调用方不再手配 StyleFgBg，避免底色错配） }
 function ThemeStyleText(const T: TTuiTheme): TStyle; inline;
 function ThemeStyleSoft(const T: TTuiTheme): TStyle; inline;
 function ThemeStyleDim(const T: TTuiTheme): TStyle; inline;
 function ThemeStyleSurface(const T: TTuiTheme): TStyle; inline;
 function ThemeStyleFocus(const T: TTuiTheme): TStyle; inline;
 function ThemeStyleBorder(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleLine(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleRail(const T: TTuiTheme): TStyle; inline;
+function ThemeStylePrimary(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleAccent(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleOk(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleWarn(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleErr(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleInfo(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleLink(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleHover(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleSelection(const T: TTuiTheme): TStyle; inline;
+function ThemeStylePopupText(const T: TTuiTheme): TStyle; inline;
+function ThemeStylePopupTitle(const T: TTuiTheme): TStyle; inline;
+function ThemeStylePopupButton(ASelected: Boolean; const T: TTuiTheme): TStyle; inline;
+function ThemeStylePopupScrollbar(const T: TTuiTheme): TStyle; inline;
+function ThemeStylePopupThumb(const T: TTuiTheme): TStyle; inline;
 
 { WCAG 对比度：0..1 相对亮度 + 对比度比（≥3.0 才可读） }
 function RelativeLuminance(const C: TColor): Double;
@@ -155,6 +179,8 @@ begin
         Result.Info         := Rgb01($4E, $B6, $E6);   { 加深 0.01 → type-operator余量 }
         Result.Link        := Result.Info;
         Result.Border       := Rgb01($5E, $5A, $72);
+        Result.Line         := Rgb01($26, $25, $30);
+        Result.Rail         := Rgb01($3C, $3A, $4C);
         Result.Selection    := Rgb01($2E, $2C, $3E);   { +0.002 → Hover-Selection 1.08余量 }
         Result.Hover        := Rgb01($40, $3E, $52);   { +0.004 → lift 0.020余量 }
         Result.Disabled     := Rgb01($3A, $39, $47);
@@ -189,6 +215,8 @@ begin
         Result.Info         := Rgb01($4A, $B4, $E6);   { 加深 }
         Result.Link        := Result.Info;
         Result.Border       := Rgb01($56, $5F, $6E);
+        Result.Line         := Rgb01($28, $2C, $36);
+        Result.Rail         := Rgb01($3E, $44, $54);
         Result.Selection    := Rgb01($2C, $32, $42);   { +0.002 }
         Result.Hover        := Rgb01($3A, $43, $52);   { +0.004 }
         Result.Disabled     := Rgb01($30, $35, $3F);
@@ -223,6 +251,8 @@ begin
         Result.Info         := Rgb01($4E, $B6, $E6);
         Result.Link        := Result.Info;
         Result.Border       := Rgb01($68, $5C, $4C);
+        Result.Line         := Rgb01($30, $2A, $24);
+        Result.Rail         := Rgb01($4A, $40, $34);
         Result.Selection    := Rgb01($3A, $31, $26);   { +0.002 }
         Result.Hover        := Rgb01($48, $3E, $32);   { +0.004 }
         Result.Disabled     := Rgb01($3A, $32, $28);
@@ -257,6 +287,8 @@ begin
         Result.Info         := Rgb01($89, $DC, $EB);   { sky }
         Result.Link        := Result.Info;
         Result.Border       := Rgb01($5C, $5E, $71);   { surface1 }
+        Result.Line         := Rgb01($2C, $2C, $40);
+        Result.Rail         := Rgb01($42, $42, $5C);
         Result.Selection    := Rgb01($33, $34, $48);   { +0.002 }
         Result.Hover        := Rgb01($47, $4A, $5E);   { +0.004 }
         Result.Disabled     := Rgb01($2C, $2D, $3D);
@@ -291,6 +323,8 @@ begin
         Result.Info         := Rgb01($7D, $CF, $FF);   { cyan 加亮 0.006 }
         Result.Link        := Result.Info;
         Result.Border       := Rgb01($56, $5D, $7D);
+        Result.Line         := Rgb01($28, $2D, $42);
+        Result.Rail         := Rgb01($3E, $44, $60);
         Result.Selection    := Rgb01($2B, $30, $46);   { +0.002 }
         Result.Hover        := Rgb01($32, $38, $4E);   { +0.004 }
         Result.Disabled     := Rgb01($2B, $2F, $3D);
@@ -345,6 +379,89 @@ end;
 function ThemeStyleBorder(const T: TTuiTheme): TStyle;
 begin
   Result := StyleFg(T.Border);
+end;
+
+function ThemeStyleLine(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFg(T.Line);
+end;
+
+function ThemeStyleRail(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFg(T.Rail);
+end;
+
+function ThemeStylePrimary(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFg(T.Primary);
+end;
+
+function ThemeStyleAccent(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFg(T.Accent);
+end;
+
+function ThemeStyleOk(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFg(T.Ok);
+end;
+
+function ThemeStyleWarn(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFg(T.Warn);
+end;
+
+function ThemeStyleErr(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFg(T.Err);
+end;
+
+function ThemeStyleInfo(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFg(T.Info);
+end;
+
+function ThemeStyleLink(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFg(T.Link);
+end;
+
+function ThemeStyleHover(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFgBg(T.Text, T.Hover);
+end;
+
+function ThemeStyleSelection(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFgBg(T.Text, T.Selection);
+end;
+
+function ThemeStylePopupText(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFgBg(T.Popup.Text, T.Popup.Background);
+end;
+
+function ThemeStylePopupTitle(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFgBg(T.Popup.Title, T.Popup.Background);
+end;
+
+function ThemeStylePopupButton(ASelected: Boolean; const T: TTuiTheme): TStyle;
+begin
+  if ASelected then
+    Result := StyleFgBg(T.Popup.ButtonSelected, T.Popup.Background)
+  else
+    Result := StyleFgBg(T.Popup.ButtonNormal, T.Popup.Background);
+end;
+
+function ThemeStylePopupScrollbar(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFgBg(T.Popup.Scrollbar, T.Popup.Background);
+end;
+
+function ThemeStylePopupThumb(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFgBg(T.Popup.ScrollbarThumb, T.Popup.Background);
 end;
 
 function RelativeLuminance(const C: TColor): Double;
@@ -480,6 +597,15 @@ begin
   { popup thumb vs scrollbar 1.5 — hard }
   if ContrastRatio(T.Popup.ScrollbarThumb, T.Popup.Scrollbar) + kEps < CODE888_TUI_THEME_POPUP_THUMB then
     Result := Result + 'popup thumb vs scrollbar too close; ';
+  { 弱线/轮次轨：装饰性可见即可 — hard（lift>0，非 3.0 可读门） }
+  if RelativeLuminance(T.Line) - LBg + kEps < CODE888_TUI_THEME_LINE_DELTA then
+    Result := Result + 'line not visible over bg; ';
+  if RelativeLuminance(T.Rail) - LBg + kEps < CODE888_TUI_THEME_RAIL_DELTA then
+    Result := Result + 'rail not visible over bg; ';
+  if RatioCached(T.Rail, LBg) + kEps < CODE888_TUI_THEME_RAIL_CONTRAST_MIN then
+    Result := Result + 'rail vs bg too close; ';
+  if ContrastRatio(T.Primary, T.Rail) + kEps < CODE888_TUI_THEME_RAIL_ACTIVE_DISTINCT then
+    Result := Result + 'rail active vs idle too close; ';
   { text vs soft 1.15 — hard }
   if ContrastRatio(T.Text, T.Soft) + kEps < CODE888_TUI_THEME_TEXT_SOFT then
     Result := Result + 'text vs soft too close; ';

@@ -448,7 +448,7 @@ begin
     L[I].Chars := 'row ' + IntToStr(I);
   Sess.Model.AppendLines('u1', L);
   Sess.Render(B);
-  CheckTrue(Pos('░', RowText(B, 5)) > 0, 'scrollbar drawn when overflow');
+  CheckTrue(Pos('│', RowText(B, 5)) > 0, 'scrollbar drawn when overflow');
   Sess.Free;
   B.Free;
 end;

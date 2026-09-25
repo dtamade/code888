@@ -87,7 +87,7 @@ type
     function PageDown(const ARegion: TuiScrollRegion): Int64;
     function Clamped(const ARegion: TuiScrollRegion): Int64;
 
-    { 渲染：track '░' + thumb '█'（槽位 rect；1 列宽） }
+    { 渲染：track '│' + thumb '█'（槽位 rect；1 列宽；字形与 modal/设计一致） }
     procedure Render(ABuf: TBuffer; const ATrack: TRect;
       const ARegion: TuiScrollRegion); overload; deprecated 'use Render(ATheme: TTuiTheme)';
     procedure Render(ABuf: TBuffer; const ATrack: TRect;
@@ -208,11 +208,11 @@ begin
   LTSz := ThumbSize(ARegion, ATrack.Height);
   if (LTS < 0) or (LTS + LTSz > ATrack.Height) then
     Exit;
-  LTrackStyle := TStyle.Default.WithBg(ATheme.Popup.Scrollbar);
-  LThumbStyle := TStyle.Default.WithBg(ATheme.Popup.ScrollbarThumb);
+  LTrackStyle := ThemeStylePopupScrollbar(ATheme);
+  LThumbStyle := ThemeStylePopupThumb(ATheme);
   for I := 0 to ATrack.Height - 1 do
     if (I < LTS) or (I >= LTS + LTSz) then
-      ABuf.SetString(ATrack.X, ATrack.Y + I, '░', LTrackStyle)
+      ABuf.SetString(ATrack.X, ATrack.Y + I, '│', LTrackStyle)
     else
       ABuf.SetString(ATrack.X, ATrack.Y + I, '█', LThumbStyle);
 end;

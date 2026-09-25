@@ -989,6 +989,62 @@ begin
 end;
 
 { Style 构建器产出核心兼容样式 }
+{ Line/Rail：弱线与轮次轨——装饰性可见即可（lift>0），坏值必报 }
+procedure TestThemeValidateLineVisible;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Line := Bad.Bg;
+  CheckTrue(ThemeValidate(Bad) <> '', 'line invisible caught');
+  CheckTrue(Pos('line', LowerCase(ThemeValidate(Bad))) > 0, 'line msg mentions line');
+end;
+
+procedure TestThemeValidateRailVisible;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Rail := Bad.Bg;
+  CheckTrue(ThemeValidate(Bad) <> '', 'rail invisible caught');
+  CheckTrue(Pos('rail', LowerCase(ThemeValidate(Bad))) > 0, 'rail msg mentions rail');
+end;
+
+procedure TestThemeValidateRailContrast;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Rail := Bad.Bg;
+  CheckTrue(ThemeValidate(Bad) <> '', 'rail vs bg caught');
+end;
+
+procedure TestThemeValidateRailActiveDistinct;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.Rail := Bad.Primary;
+  CheckTrue(ThemeValidate(Bad) <> '', 'rail vs primary caught');
+  CheckTrue(Pos('rail', LowerCase(ThemeValidate(Bad))) > 0, 'rail msg mentions rail');
+end;
+
+procedure TestThemeLineRailFiveHues;
+var
+  Id: TTuiThemeId;
+  Th: TTuiTheme;
+begin
+  for Id := Low(TTuiThemeId) to High(TTuiThemeId) do
+  begin
+    Th := TuiThemeBuild(Id);
+    CheckTrue(Th.Line.Kind = ckRgb, 'line is rgb (' + IntToStr(Ord(Id)) + ')');
+    CheckTrue(Th.Rail.Kind = ckRgb, 'rail is rgb (' + IntToStr(Ord(Id)) + ')');
+    CheckTrue(ThemeValidate(Th) = '', 'five hues validate clean (' + IntToStr(Ord(Id)) + ')');
+    CheckTrue(ContrastRatio(Th.Rail, Th.Bg) >= 1.5, 'rail vs bg >=1.5');
+    CheckTrue(ContrastRatio(Th.Primary, Th.Rail) >= 1.5, 'primary vs rail >=1.5');
+  end;
+end;
+
 procedure TestThemeStyles;
 var
   Th: TTuiTheme;
@@ -1000,6 +1056,19 @@ begin
   S := ThemeStyleFocus(Th);
   CheckTrue(S.Fg.Kind = ckRgb, 'focus style fg');
   CheckTrue(S.Bg.Kind = ckRgb, 'focus style bg');
+  S := ThemeStyleLine(Th);
+  CheckTrue(ColorEquals(S.Fg, Th.Line), 'line style fg');
+  S := ThemeStyleRail(Th);
+  CheckTrue(ColorEquals(S.Fg, Th.Rail), 'rail style fg');
+  S := ThemeStylePrimary(Th);
+  CheckTrue(ColorEquals(S.Fg, Th.Primary), 'primary style fg');
+  S := ThemeStylePopupScrollbar(Th);
+  CheckTrue(ColorEquals(S.Fg, Th.Popup.Scrollbar), 'popup scrollbar fg');
+  CheckTrue(ColorEquals(S.Bg, Th.Popup.Background), 'popup scrollbar bg');
+  S := ThemeStylePopupThumb(Th);
+  CheckTrue(ColorEquals(S.Fg, Th.Popup.ScrollbarThumb), 'popup thumb fg');
+  S := ThemeStylePopupButton(True, Th);
+  CheckTrue(ColorEquals(S.Fg, Th.Popup.ButtonSelected), 'popup button selected fg');
 end;
 
 begin
@@ -1076,6 +1145,11 @@ begin
   T.Test('theme T04 semantic graded (T04)', @TestTheme_T04_SemanticGraded);
   T.Test('theme T05 interaction warn (T05)', @TestTheme_T05_InteractionWarn);
   T.Test('theme margins 5themes >=1.05 warn / >=1.10 hard (T02-T05)', @TestTheme_Margins);
+  T.Test('theme line visible (Line)', @TestThemeValidateLineVisible);
+  T.Test('theme rail visible (Rail)', @TestThemeValidateRailVisible);
+  T.Test('theme rail contrast (Rail)', @TestThemeValidateRailContrast);
+  T.Test('theme rail active distinct (Rail)', @TestThemeValidateRailActiveDistinct);
+  T.Test('theme line/rail five hues (LineRail)', @TestThemeLineRailFiveHues);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
 
   if not T.Run then
