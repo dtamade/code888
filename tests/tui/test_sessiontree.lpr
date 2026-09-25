@@ -4,9 +4,15 @@ program test_sessiontree;
 {$mode objfpc}{$H+}
 uses
   nextpas.core.test,
+  nextpas.core.tui.base,
+  nextpas.core.tui.buffer,
+  nextpas.core.tui.cell,
+  nextpas.core.tui.color,
   code888.session.core,
   code888.tui.scrollback.types,
-  code888.tui.sessiontree;
+  code888.tui.theme,
+  code888.tui.sessiontree,
+  code888.tui.sessiontree.view;
 
 function MkMeta(const AId, ATitle: string): TSessionMeta;
 begin
@@ -147,6 +153,159 @@ procedure TestHeader;
 begin
   CheckEqual('▼ c2pas888 ·4', TreeProjectHeader('c2pas888', 4, False), 'expanded');
   CheckEqual('▶ task888 ·2', TreeProjectHeader('task888', 2, True), 'collapsed');
+  CheckEqual('c2pas888 ·4', TreeProjectBody('c2pas888', 4), 'body');
+end;
+
+function MkSource(const AId, ATitle, AUpdated: string; ALoaded: Boolean;
+  const AFirst, ALast, ATime, ATool: string; ARounds: Integer): TTreeSessionSource;
+begin
+  Result.Meta := MkMeta(AId, ATitle);
+  Result.Meta.UpdatedAt := AUpdated;
+  Result.FirstUser := AFirst;
+  Result.LastUser := ALast;
+  Result.DisplayTime := ATime;
+  Result.ToolState := ATool;
+  Result.Rounds := ARounds;
+  Result.Loaded := ALoaded;
+end;
+
+procedure TestBuildSessions;
+var
+  S: array of TTreeSessionSource;
+  R: TTreeSessionArray;
+begin
+  SetLength(S, 3);
+  S[0] := MkSource('w1', '', '2026-09-24T10:00:00Z', True,
+    '首条用户长文本', '刚才 turn 空转直接结束', '刚刚', 'bash 运行中', 12);
+  S[1] := MkSource('i1', '已命名', '2026-09-24T09:00:00Z', True,
+    '', '', '18:20', '等你确认', 8);
+  S[2] := MkSource('u1', '', '2026-09-23T10:00:00Z', False,
+    '', '', '昨日', '未加载', 3);
+  R := TreeBuildSessions('w1', rsActive, S);
+  CheckEqual(3, Length(R), 'all built');
+  CheckEqual('w1', R[0].Id, 'current working first');
+  CheckTrue(R[0].Title <> 'w1', 'first user seed');
+  CheckEqual('刚才 turn 空转直接结束', R[0].Summary1, 'last user summary');
+  CheckEqual('刚刚 · 12轮 · bash 运行中', R[0].Summary2, 'meta2');
+  CheckTrue(R[0].State = tssWorking, 'current run active');
+  CheckEqual('已命名', R[1].Title, 'meta title');
+  CheckTrue(R[1].State = tssIdle, 'non-current done');
+  CheckEqual('u1', R[2].Id, 'unloaded last');
+  CheckTrue(R[2].State = tssUnloaded, 'unloaded state');
+  CheckEqual('u1', R[2].Title, 'unloaded fallback id');
+end;
+
+procedure TestBuildSessionsFailed;
+var
+  S: array of TTreeSessionSource;
+  R: TTreeSessionArray;
+begin
+  SetLength(S, 1);
+  S[0] := MkSource('f1', '失败会话', '2026-09-24T10:00:00Z', True,
+    '', '', '刚刚', 'tool 失败', 2);
+  R := TreeBuildSessions('f1', rsFailed, S);
+  CheckTrue(R[0].State = tssFailed, 'failed maps');
+end;
+
+function MkBuf: TBuffer;
+begin
+  Result := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 24), TCell(CELL_EMPTY));
+end;
+
+function RowHead(B: TBuffer; AY, AN: Integer): string;
+begin
+  Result := Copy(B.RowAsString(AY), 1, AN);
+end;
+
+procedure TestPutRowPad;
+var
+  B: TBuffer;
+begin
+  B := MkBuf;
+  TreePutRow(B, 0, 0, 4, 'ab', ThemeStyleSelection(TuiThemeBuild(ttGrokNight)));
+  CheckEqual('ab   ', RowHead(B, 0, 5), 'pad keeps sel block');
+  B.Free;
+end;
+
+procedure TestPutRowTrunc;
+var
+  B: TBuffer;
+begin
+  B := MkBuf;
+  TreePutRow(B, 0, 0, 3, 'abcdef', ThemeStyleText(TuiThemeBuild(ttGrokNight)));
+  CheckEqual('abcd', RowHead(B, 0, 4), 'width trunc');
+  B.Free;
+end;
+
+procedure TestGuideRow;
+var
+  B: TBuffer;
+begin
+  B := MkBuf;
+  TreeGuideRow(B, 0, 0, '├─', 'DWD', ThemeStyleText(TuiThemeBuild(ttGrokNight)),
+    ThemeStyleLine(TuiThemeBuild(ttGrokNight)));
+  CheckTrue(Pos('├', B.RowAsString(0)) = 1, 'guide box char');
+  CheckTrue(Pos('DWD', B.RowAsString(0)) > 0, 'guide text');
+  B.Free;
+end;
+
+procedure TestTitleRow;
+begin
+  CheckEqual('● 安全合并', TreeTitleRow(tssWorking, '安全合并'), 'working dot');
+  CheckEqual('○ bench', TreeTitleRow(tssIdle, 'bench'), 'idle dot');
+  CheckEqual('○ auth', TreeTitleRow(tssUnloaded, 'auth'), 'unloaded dot');
+end;
+
+procedure TestDot;
+begin
+  CheckEqual('●', TreeDot(tssWorking), 'working solid');
+  CheckEqual('●', TreeDot(tssFailed), 'failed solid');
+  CheckEqual('○', TreeDot(tssIdle), 'idle hollow');
+  CheckEqual('○', TreeDot(tssUnloaded), 'unloaded hollow');
+end;
+
+procedure TestTitleStyle;
+var
+  Th: TTuiTheme;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  CheckTrue(TreeTitleStyle(tssWorking, Th).Bg.Kind = ckRgb, 'working sel bg');
+  CheckTrue(TreeTitleStyle(tssFailed, Th).Bg.Kind = ckRgb, 'failed sel bg');
+  CheckTrue(TreeTitleStyle(tssIdle, Th).Bg.Kind = ckRgb, 'idle main bg');
+  CheckTrue(TreeTitleStyle(tssUnloaded, Th).Bg.Kind = ckRgb, 'unloaded main bg');
+end;
+
+procedure TestSummaryStyle;
+var
+  Th: TTuiTheme;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  CheckTrue(TreeSummaryStyle(tssWorking, Th).Bg.Kind = ckRgb, 'working sel bg');
+  CheckTrue(TreeSummaryStyle(tssIdle, Th).Bg.Kind = ckRgb, 'idle main bg');
+end;
+
+procedure TestDotStyle;
+var
+  Th: TTuiTheme;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  CheckTrue(TreeDotStyle(tssUnloaded, Th).Fg.Kind = ckRgb, 'unloaded border fg');
+  CheckTrue(TreeDotStyle(tssIdle, Th).Fg.Kind = ckRgb, 'idle dim fg');
+end;
+
+procedure TestArrowStyle;
+var
+  Th: TTuiTheme;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  CheckTrue(TreeArrowStyle(False, Th).Fg.Kind = ckRgb, 'expanded primary fg');
+  CheckTrue(TreeArrowStyle(True, Th).Fg.Kind = ckRgb, 'collapsed dim fg');
+end;
+
+procedure TestProjectRow;
+begin
+  CheckEqual('▼ c2pas888 ·4', TreeProjectRow(False, 'c2pas888 ·4'), 'expanded');
+  CheckEqual('▶ task888 ·2', TreeProjectRow(True, 'task888 ·2'), 'collapsed');
 end;
 
 var
@@ -163,6 +322,18 @@ begin
   T.Test('title', @TestTitle);
   T.Test('summary2', @TestSummary2);
   T.Test('header', @TestHeader);
+  T.Test('build sessions', @TestBuildSessions);
+  T.Test('build sessions failed', @TestBuildSessionsFailed);
+  T.Test('put row pad', @TestPutRowPad);
+  T.Test('put row trunc', @TestPutRowTrunc);
+  T.Test('guide row', @TestGuideRow);
+  T.Test('title row', @TestTitleRow);
+  T.Test('dot', @TestDot);
+  T.Test('title style', @TestTitleStyle);
+  T.Test('summary style', @TestSummaryStyle);
+  T.Test('dot style', @TestDotStyle);
+  T.Test('arrow style', @TestArrowStyle);
+  T.Test('project row', @TestProjectRow);
   if not T.Run then
     Halt(1);
 end.

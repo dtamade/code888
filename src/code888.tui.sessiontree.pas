@@ -36,6 +36,17 @@ type
     Collapsed: Boolean;
   end;
 
+  { 桥接输入：调用方按 meta 逐项供给展示字段（首/末 user 原文、显示时间、
+    工具状态、轮数、是否已加载）；本函数只做映射组装 + TreeSort，不 I/O。
+    Loaded 由调用方判定（当前会话 / 已打开集合）；非当前一律按 rsDone 即空闲，
+    未加载由 Loaded=False 导出；ACurrentRun 只作用于 ACurrentId。 }
+  TTreeSessionSource = record
+    Meta: TSessionMeta;
+    FirstUser, LastUser, DisplayTime, ToolState: string;
+    Rounds: Integer;
+    Loaded: Boolean;
+  end;
+
 const
   { 标题 seed 72 字（session/CONTRACT.md §6.3），摘要同口径；
     视图另按 24 格做显示宽截断，本单元只守字符数不断行。 }
@@ -64,6 +75,13 @@ function TreeSummary2(const ADisplayTime: string; ARounds: Integer;
 { 项目行文：'▼ 短名 ·N' / '▶ 短名 ·N'。 }
 function TreeProjectHeader(const AShortName: string; ACount: Integer;
   ACollapsed: Boolean): string;
+{ 项目行体（去箭头，供视图分样式绘制箭头与名）：'短名 ·N'。 }
+function TreeProjectBody(const AShortName: string; ACount: Integer): string;
+{ 桥接：Sources 按位映射为 TTreeSession（标题/摘要/状态）后 TreeSort；
+  调用方供给展示字段，数据源走 ISnapshotPort.ListRecent（调用方注入）。 }
+function TreeBuildSessions(const ACurrentId: string;
+  ACurrentRun: TReqSpanState;
+  const ASources: array of TTreeSessionSource): TTreeSessionArray;
 
 implementation
 
@@ -203,9 +221,43 @@ function TreeProjectHeader(const AShortName: string; ACount: Integer;
   ACollapsed: Boolean): string;
 begin
   if ACollapsed then
-    Result := '▶ ' + AShortName + ' ·' + IntToStr(ACount)
+    Result := '▶ ' + TreeProjectBody(AShortName, ACount)
   else
-    Result := '▼ ' + AShortName + ' ·' + IntToStr(ACount);
+    Result := '▼ ' + TreeProjectBody(AShortName, ACount);
+end;
+
+function TreeProjectBody(const AShortName: string; ACount: Integer): string;
+begin
+  Result := AShortName + ' ·' + IntToStr(ACount);
+end;
+
+function TreeBuildSessions(const ACurrentId: string;
+  ACurrentRun: TReqSpanState;
+  const ASources: array of TTreeSessionSource): TTreeSessionArray;
+var
+  I: Integer;
+  LRun: TReqSpanState;
+begin
+  Result := nil;
+  SetLength(Result, System.Length(ASources));
+  for I := 0 to System.High(ASources) do
+  begin
+    if ASources[I].Meta.Id = ACurrentId then
+      LRun := ACurrentRun
+    else
+      LRun := rsDone;
+    Result[I].Id := ASources[I].Meta.Id;
+    Result[I].Title := TreeTitle(ASources[I].Meta, ASources[I].FirstUser);
+    if ASources[I].LastUser <> '' then
+      Result[I].Summary1 := TreeTruncate(ASources[I].LastUser, kTreeSummaryChars)
+    else
+      Result[I].Summary1 := '';
+    Result[I].Summary2 := TreeSummary2(ASources[I].DisplayTime,
+      ASources[I].Rounds, ASources[I].ToolState);
+    Result[I].State := TreeState(ASources[I].Loaded, LRun);
+    Result[I].UpdatedAt := ASources[I].Meta.UpdatedAt;
+  end;
+  TreeSort(Result);
 end;
 
 end.
