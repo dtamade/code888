@@ -1736,31 +1736,42 @@ procedure TuiSession.RenderReviewOverlay(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 var
   Rows: TStringArray;
-  LBoxH, LX, LY, LRow, I: Integer;
-  LBox: TRect;
+  LRow, I, LShow, LMaxVis, LAvail: Integer;
+  LG: TModalGeom;
   LHint: string;
 begin
   if not FReview.Open then
     Exit;
   Rows := SessionViewReviewRenderRows(FReview);
-  { 框高单源见 session.view（ReviewBoxHeight 纯函数：行数 + 3 下限 5）。 }
-  LBoxH := SessionViewReviewBoxHeight(System.Length(Rows));
-  LBox := BottomBox(ALayout, 76, LBoxH);
-  LX := LBox.X;
-  LY := LBox.Y;
-  ABuf.SetString(LX + 2, LY, ' review (y accept / s session / n reject / esc abort; j/k move, space toggle) ',
-    ThemeStyleFocus(FTheme));
-  LRow := LY + 1;
-  for I := 0 to High(Rows) do
+  { 外壳走 modal：标题/[x] + hunk 行 + 动作；行帽 400 由 review 侧守，
+    可见窗按 scrollback 高钳制，滚动数学走 modal Track。 }
+  LAvail := Integer(ALayout.Scrollback.Height) - 6;
+  if LAvail < 1 then
+    LAvail := 1;
+  if System.Length(Rows) < LAvail then
+    LMaxVis := System.Length(Rows)
+  else
+    LMaxVis := LAvail;
+  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 76, LMaxVis,
+    System.Length(Rows));
+  ModalRenderBox(ABuf, LG,
+    ' review (y accept / s session / n reject / esc abort; j/k move, space toggle) ',
+    FTheme);
+  LRow := LG.Y + 3;
+  LShow := System.Length(Rows);
+  if LShow > LG.ViewH then
+    LShow := LG.ViewH;
+  for I := 0 to LShow - 1 do
   begin
-    if LRow >= LY + LBoxH - 2 then
-      Break;
-    ABuf.SetString(LX + 2, LRow, Rows[I], ThemeStyleText(FTheme));
+    SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, Rows[I], LG.ContentW,
+      I = FReview.Cursor, False, FTheme);
     Inc(LRow);
   end;
+  ModalRenderTrack(ABuf, LG, System.Length(Rows), 0, FTheme);
   { 脚注单源见 session.view（ReviewHint 纯函数：消息直显/决策映射）。 }
   LHint := SessionViewReviewHint(FReview.Message, FReview.Decision);
-  ABuf.SetString(LX + 2, LY + LBoxH - 1, LHint, ThemeStyleDim(FTheme));
+  ModalRenderFooter(ABuf, LG, LHint, False, FTheme);
 end;
 
 { S33：自动补全面板（composer 上方；样式同 picker；候选行 = 文本+Detail；单源 CODE888_TUI_PICKER_COMPLETE_MAX） }

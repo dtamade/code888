@@ -406,13 +406,15 @@ function SessionViewSlashGroupRows(ABuf: TBuffer;
   ABoxW = 盒宽，AX = 盒左；返回裁后左标题 + 元文本列；与旧内联一致）。 }
 procedure SessionViewPickerEntryLayout(const ATitle, AMeta: string;
   ABoxW, AX: Integer; out ALeft: string; out AXMeta: Integer);
-{ picker 预览块绘制（分隔行 + 缓存行直绘，下缘钳制；返回推进后行号）。 }
+{ picker 预览块绘制（分隔行 + 缓存行直绘，下缘钳制；返回推进后行号；
+  外壳走 modal 时调用方给 Popup 底色行）。 }
 function SessionViewPickerPreviewRows(ABuf: TBuffer; AX, ARow, ABottom: Integer;
   const ALines: array of string; const ATheme: TSessionTheme): Integer;
 { picker 列表行块绘制（组头行 + 条目行，只绘 [LTop..LBottom] 窗口；
   空态 '(no matches)' 占位；返回推进后行号；
   与 RenderRecentPicker 旧内联循环逐字节一致；AGroups 与 AFiltered 等长，
-  由调用方 PickerGroupOf 逐项预填）。 }
+  由调用方 PickerGroupOf 逐项预填；外壳走 modal 时调用方给 Popup 底色行，
+  宽口径 AContentW（槽位已扣除）替代 ABoxW）。 }
 function SessionViewPickerListRows(ABuf: TBuffer; LX, LRow, ABottomEdge, LBoxW,
   LTop, LBottom, ASel: Integer; const AMetas: TSessionMetaArray;
   const AFiltered: array of Integer; const AGroups: array of Integer;
@@ -1676,13 +1678,14 @@ var
 begin
   Result := ARow;
   ABuf.SetString(AX + 2, Result, '--- preview ---',
-    ThemeStyleDim(ATheme));
+    ThemeStylePopupTitle(ATheme));
   Inc(Result);
   for LI := 0 to System.Length(ALines) - 1 do
   begin
     if Result >= ABottom then
       Break;
-    ABuf.SetString(AX + 2, Result, ALines[LI], ThemeStyleDim(ATheme));
+    ABuf.SetString(AX + 2, Result, ALines[LI],
+      ThemeStylePopupScrollbar(ATheme));
     Inc(Result);
   end;
 end;
@@ -1694,10 +1697,14 @@ function SessionViewPickerListRows(ABuf: TBuffer; LX, LRow, ABottomEdge, LBoxW,
 var
   LI, LDisp, LPg, LG, LIdx, LXMeta: Integer;
   LLeft, LMeta: string;
+  LPopup: Boolean;
 begin
   Result := LRow;
   LPg := -1;
   LDisp := 0;
+  { modal 外壳时内容宽已扣槽位（LBoxW = ContentW + 2），行底色走 Popup，
+    与 SessionViewModalPopupRow 同口径；旧裸盒时 LBoxW = 盒宽，走 Surface 系。 }
+  LPopup := LBoxW < 64;
   for LI := 0 to System.Length(AFiltered) - 1 do
   begin
     LG := AGroups[LI];
@@ -1706,8 +1713,12 @@ begin
       if (LDisp >= LTop) and (LDisp <= LBottom) and
         (Result < ABottomEdge) then
       begin
-        ABuf.SetString(LX + 2, Result, TuiPickerGroupLabel(LG),
-          ThemeStyleDim(ATheme));
+        if LPopup then
+          SessionViewModalPopupRow(ABuf, LX + 1, Result,
+            TuiPickerGroupLabel(LG), LBoxW - 2, False, True, ATheme)
+        else
+          ABuf.SetString(LX + 2, Result, TuiPickerGroupLabel(LG),
+            ThemeStyleDim(ATheme));
         Inc(Result);
       end;
       Inc(LDisp);
@@ -1723,7 +1734,15 @@ begin
       SessionViewPickerEntryLayout(
         TuiPickerDisplayTitle(AMetas[LIdx].Title, AMetas[LIdx].Id),
         LMeta, LBoxW, LX, LLeft, LXMeta);
-      if LI = ASel then
+      if LPopup then
+      begin
+        SessionViewModalPopupRow(ABuf, LX + 1, Result, LLeft, LBoxW - 2,
+          LI = ASel, LI <> ASel, ATheme);
+        if LMeta <> '' then
+          ABuf.SetString(LXMeta, Result, LMeta,
+            ThemeStylePopupTitle(ATheme));
+      end
+      else if LI = ASel then
       begin
         ABuf.SetString(LX + 2, Result, LLeft, ThemeStyleFocus(ATheme));
         ABuf.SetString(LXMeta, Result, LMeta, ThemeStyleSoft(ATheme));
@@ -1738,7 +1757,11 @@ begin
     Inc(LDisp);
   end;
   if System.Length(AFiltered) = 0 then
-    ABuf.SetString(LX + 2, Result, '(no matches)', ThemeStyleDim(ATheme));
+    if LPopup then
+      SessionViewModalPopupRow(ABuf, LX + 1, Result, '(no matches)',
+        LBoxW - 2, False, True, ATheme)
+    else
+      ABuf.SetString(LX + 2, Result, '(no matches)', ThemeStyleDim(ATheme));
 end;
 
 procedure SessionViewModalPopupRow(ABuf: TBuffer; AX, AY: Integer;
@@ -2078,34 +2101,29 @@ procedure SessionViewCompletionRender(ABuf: TBuffer;
 const
   kMaxRows = CODE888_TUI_PICKER_COMPLETE_MAX;
 var
-  LBoxW, LBoxH, LX, LY: Integer;
-  LRow, LI, LN: Integer;
-  LText: string;
-  LBox: TRect;
+  LRow, LI, LN, LShow: Integer;
+  LG: TModalGeom;
 begin
   if not ABox.Open then
     Exit;
   LN := System.Length(ABox.Entries);
-  LBoxH := TuiCompletionBoxHeight(LN, kMaxRows);
-  LBox := BottomBox(ALayout, 64, LBoxH);
-  LBoxW := LBox.Width;
-  LX := LBox.X;
-  LY := LBox.Y;
-  LRow := LY;
-  ABuf.SetString(LX + 1, LRow, ' completion ', ThemeStyleFocus(ATheme));
-  Inc(LRow);
-  for LI := 0 to LN - 1 do
+  { 外壳走 modal：标题/[x] + 候选 + 动作；无滚动（BoxH 上限 kMaxRows 恒容纳）。 }
+  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 64, kMaxRows - 6, LN);
+  ModalRenderBox(ABuf, LG, ' completion ', ATheme);
+  LRow := LG.Y + 3;
+  LShow := LN;
+  if LShow > LG.ViewH then
+    LShow := LG.ViewH;
+  for LI := 0 to LShow - 1 do
   begin
-    if LRow >= ALayout.Scrollback.Bottom then
-      Break;
-    LText := ClipToWidth(
-      TuiCompletionRowText(ABox.Entries[LI]), LBoxW - 4);
-    if LI = ABox.Sel then
-      ABuf.SetString(LX + 2, LRow, LText, ThemeStyleFocus(ATheme))
-    else
-      ABuf.SetString(LX + 2, LRow, LText, ThemeStyleSoft(ATheme));
+    SessionViewModalPopupRow(ABuf, LG.X + 1, LRow,
+      ' ' + TuiCompletionRowText(ABox.Entries[LI]), LG.ContentW,
+      LI = ABox.Sel, LI <> ABox.Sel, ATheme);
     Inc(LRow);
   end;
+  ModalRenderTrack(ABuf, LG, LN, 0, ATheme);
+  ModalRenderFooter(ABuf, LG, ' Tab=补全  Esc=关闭 ', True, ATheme);
 end;
 
 procedure SessionViewPlanRender(ABuf: TBuffer; const ALayout: TSessionLayout;
@@ -2179,13 +2197,12 @@ procedure SessionViewRecentPickerRender(ABuf: TBuffer;
 const
   kVisRows = CODE888_TUI_PICKER_RECENT_VIS;
 var
-  LBoxW, LBoxH, LX, LY: Integer;
   LRow, LI: Integer;
   LTop, LBottom: Integer;
   LTotal, LSelRow: Integer;
-  LTitle: string;
   LGroups: array of Integer;
-  LBox: TRect;
+  LG: TModalGeom;
+  LContentN, LPrevN: Integer;
 begin
   if not ARecent.Open then
     Exit;
@@ -2194,31 +2211,36 @@ begin
     LGroups[LI] := TuiPickerGroupOf(ANowIso,
       AData.Metas[AData.Filtered[LI]].UpdatedAt);
   TuiPickerDisplayModel(LGroups, ARecent.Sel, LTotal, LSelRow);
-  LBoxH := SessionPickerBoxH(System.Length(AData.PreviewLines),
-    ALayout.Scrollback.Height);
-  LBox := BottomBox(ALayout, 64, LBoxH);
-  LBoxW := LBox.Width;
-  LX := LBox.X;
-  LY := LBox.Y;
+  { 外壳走 modal：标题/[x] + 内容 + 动作 + 内右 │/█；内容 = 列表窗 + 预览块。
+    滚动数学走 TuiPickerClampTop（语义：跟随选中），拇指数学走 modal Track。 }
+  LPrevN := System.Length(AData.PreviewLines);
+  if LPrevN > 0 then
+    LContentN := kVisRows + 1 + LPrevN
+  else
+    LContentN := kVisRows;
+  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 64, kVisRows + 8,
+    LContentN);
   LTop := TuiPickerClampTop(AData.ScrollTop, LTotal, kVisRows);
   AData.ScrollTop := LTop;
   LBottom := LTop + kVisRows - 1;
-  LTitle := ClipToWidth(SessionPickerTitleRow(AData.Metas,
-    AData.Filtered, ARenameMode, ARenameTarget, ARenameFailHint,
-    SessionPickerTargetId(AData.Metas, ARenameTarget),
-    ARenameText, AMoveMode, AMoveTarget, AMoveFailHint,
-    SessionPickerTargetId(AData.Metas, AMoveTarget), AMoveWithChanges,
-    AData.DeleteArmSel, AData.DeleteFailHint, ARecent.Filter,
-    ARecent.Sel), LBoxW - 2);
-  LRow := LY;
-  ABuf.SetString(LX + 1, LRow, LTitle, ThemeStyleFocus(ATheme));
-  Inc(LRow);
-  LRow := SessionViewPickerListRows(ABuf, LX, LRow,
-    ALayout.Scrollback.Bottom, LBoxW, LTop, LBottom, ARecent.Sel,
+  ModalRenderBox(ABuf, LG,
+    SessionPickerTitleRow(AData.Metas,
+      AData.Filtered, ARenameMode, ARenameTarget, ARenameFailHint,
+      SessionPickerTargetId(AData.Metas, ARenameTarget),
+      ARenameText, AMoveMode, AMoveTarget, AMoveFailHint,
+      SessionPickerTargetId(AData.Metas, AMoveTarget), AMoveWithChanges,
+      AData.DeleteArmSel, AData.DeleteFailHint, ARecent.Filter,
+      ARecent.Sel), ATheme);
+  LRow := LG.Y + 3;
+  LRow := SessionViewPickerListRows(ABuf, LG.X, LRow, LG.Y + 3 + kVisRows,
+    LG.ContentW + 2, LTop, LBottom, ARecent.Sel,
     AData.Metas, AData.Filtered, LGroups, ATheme);
-  if System.Length(AData.PreviewLines) > 0 then
-    LRow := SessionViewPickerPreviewRows(ABuf, LX, LRow, LY + LBoxH,
+  if LPrevN > 0 then
+    SessionViewPickerPreviewRows(ABuf, LG.X, LRow, LG.Y + 3 + LG.ViewH,
       AData.PreviewLines, ATheme);
+  ModalRenderTrack(ABuf, LG, LTotal, AData.ScrollTop, ATheme);
+  ModalRenderFooter(ABuf, LG, ' Enter=恢复  Esc=关闭  d=删除 ', True, ATheme);
 end;
 
 procedure SessionViewSlashOverlayRender(ABuf: TBuffer;
