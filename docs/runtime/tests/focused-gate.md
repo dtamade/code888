@@ -207,6 +207,10 @@
 | TC-SCHED-013 gate cancel timeout | 已取消/60ms 超时具名拒绝 |
 | TC-SCHED-014 gate fifty peak | 50 并发峰值 ≤ agent 帽，排空零残留 |
 | TC-SCHED-015 gate shared runtimes | 双 runtime 共门：lane 满排队，文件通道仍可运行 |
+| TC-JOB-GATE-001 gate slot | 后台启动占 1 席位；WaitJob 落轨后归零 |
+| TC-JOB-GATE-002 gate full rejects | 门满具名 agent 拒绝 |
+| TC-JOB-GATE-003 table and gate distinct | 表满与门满两道独立拒绝（表优先 job table full） |
+| TC-JOB-GATE-004 shared gate registries | 双注册表共门收敛，第三个拒绝具名 |
 
 ---
 
@@ -340,6 +344,7 @@
 | CONTRACT §6 M8 S14 有界重试 | TC-ERR-005..010（phase1） |
 | CONTRACT §3.8 D37 调度策略 | TC-SCHED-001..009（test_sched：默认/映射/放行/agent 通道/通道/全局/同路径/50 agent） |
 | CONTRACT §3.8 E1 门与接线 | TC-SCHED-010..015（test_sched：占位峰值/排队唤醒/队列满具名/取消超时/50 并发峰值/共享门） |
+| CONTRACT §3.8 E2 后台接线 | TC-JOB-GATE-001..004（test_jobs：占位落轨释/门满具名/表门两道/双注册表共享门） |
 
 ### M8 S14 重试门测（tests/phase1，独立注册）
 

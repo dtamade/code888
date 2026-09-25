@@ -329,7 +329,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 | D34 | 压缩可解释：每次压缩落决策事件（保留了哪几 turns、为什么；见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md)） |
 | D35 | review 门槛：高风险命令默认第二模型复核，可配关（见 [`tools/CONTRACT.md`](./tools/CONTRACT.md)） |
 | D36 | Esc 路由：modal > 运行中任务 > composer，写死顺序（见 [`tui/CONTRACT.md`](./tui/CONTRACT.md)） |
-| D37 | 调度策略：全局准入 + 分资源通道（agent 8/48、文件 8/32、执行 4/16、网络 4/16、媒体 2/8、元 8/32；全局 16/64）；超限排队，队列满拒绝（fail-closed 具名）；agent 数只定队列深度，不定线程数；E1：有状态门 + 前景 team 批/单 run_agent 接线 + 进程共享默认门（见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md) §3.8） |
+| D37 | 调度策略：全局准入 + 分资源通道（agent 8/48、文件 8/32、执行 4/16、网络 4/16、媒体 2/8、元 8/32；全局 16/64）；超限排队，队列满拒绝（fail-closed 具名）；agent 数只定队列深度，不定线程数；E1 前景接线 + E2 后台接线（jobs 表满预检→门占位→装配；完成落轨释席位）+ 进程共享默认门（见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md) §3.8） |
 
 ---
 

@@ -605,11 +605,14 @@ begin
     FCShared.SetTools(ATools);
 end;
 
-{ E1：agent lane 准入门注入（FCTurnHost 为 TRuntimeTurnHost 实例，as 直转） }
+{ E1：agent lane 准入门注入（FCTurnHost 为 TRuntimeTurnHost 实例，as 直转；
+  E2：jobs 注册表同步换门——在表任务换门不串扰，新任务走新门） }
 procedure TRuntimeCluster.SetSchedGate(AGate: TSchedGate);
 begin
   if FCTurnHost <> nil then
     (FCTurnHost as TRuntimeTurnHost).SetSchedGate(AGate);
+  if FCJobReg <> nil then
+    FCJobReg.SetSchedGate(AGate);
 end;
 
 procedure TRuntimeCluster.SetPermissionContext(const ACtx: TPermissionContext);

@@ -30,6 +30,7 @@ uses
   nextpas.core.sync,
   code888.protocol,
   code888.session,
+  code888.runtime.sched,
   code888.runtime.subagent;
 
 const
@@ -43,28 +44,43 @@ type
 
   { 后台任务注册表（拥有全部 team；锁守卫；不持 session——回注需调用方
     传入 session + 时间戳，turn 线程 / TUI 线程皆可驱动；锁序恒为
-    注册表锁 → session 锁，session 永不反向持有注册表） }
+    注册表锁 → session 锁，session 永不反向持有注册表；
+    E2：每在表任务占 1 个 agent lane 门席位（进程共享默认门）。
+    门互斥为叶锁（只增减计数，不回调注册表），锁序恒安全。
+    席位引用按任务存（换门不串扰）；完成落轨即释（RecordLocked），
+    淘汰/析构兜底释（DeleteLocked/Destroy）。StartJob 非阻塞占位，
+    门满即具名拒绝，不排队（turn 线程不等后台）。） }
   TJobRegistry = class
   private
     FHost: ISubagentHost;
     FReg: TSubagentRegistry;
     FMu: INativeMutex;
+    FGate: TSchedGate;
     FSeq: Integer;
     FIds: array of string;
     FTeams: array of TSubagentTeam;
     FRecorded: array of Boolean;
+    FGateHeld: array of Boolean;
+    FGates: array of TSchedGate;
+    function JobGate: TSchedGate;
+    { 锁内调用：首个已落轨完成项下标（无则 -1；锁内调用） }
+    function FindEvictableLocked: Integer;
+    { 锁内调用：已落轨完成即释席位（幂等） }
+    procedure ReleaseGateLocked(AIndex: Integer);
     function FindLocked(const AId: string): Integer;
     function TeamStateLocked(AIndex: Integer; out AOut: string;
       out AOk: Boolean): TJobState;
-    { 完成即记：事件落轨 + 标已记录（幂等；仅完成态；锁内调用） }
+    { 完成即记：释席位 + 事件落轨 + 标已记录（幂等；仅完成态；锁内调用） }
     procedure RecordLocked(ASession: TSession; const ANowTs: string;
       AIndex: Integer);
     procedure DeleteLocked(AIndex: Integer);
   public
     constructor Create(AHost: ISubagentHost; AReg: TSubagentRegistry);
     destructor Destroy; override;
-    { 启动（单成员 team 即跑 + job_started 落轨）；
-      False=表满且无可淘汰（AErr 载因） }
+    { 准入门注入（nil=进程共享默认门；测试隔离用；在表任务换门不串扰） }
+    procedure SetSchedGate(AGate: TSchedGate);
+    { 启动（门占位 + 单成员 team 即跑 + job_started 落轨）；
+      False=校验非法/门满具名拒绝/表满且无可淘汰（AErr 载因） }
     function StartJob(const AInputJson: string;
       const AParent: array of TMessage; ASession: TSession;
       const ANowTs: string; out AId: string; out AErr: string): Boolean;
@@ -204,16 +220,72 @@ begin
   FHost := AHost;
   FReg := AReg;
   FMu := Mutex;
+  FGate := nil;
+end;
+
+{ E2：准入门注入（调用期解引用启动新任务；在表任务换门不串扰，
+  FGates 按任务存门引用） }
+procedure TJobRegistry.SetSchedGate(AGate: TSchedGate);
+begin
+  FMu.Acquire;
+  try
+    FGate := AGate;
+  finally
+    FMu.Release;
+  end;
+end;
+
+{ 锁外调用：nil 注入回落进程共享默认门（锁内不取全局单例，
+  只读本字段，防初始化序交叉） }
+function TJobRegistry.JobGate: TSchedGate;
+begin
+  if FGate <> nil then
+    Result := FGate
+  else
+    Result := SharedSchedGate;
+end;
+
+function TJobRegistry.FindEvictableLocked: Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 0 to High(FIds) do
+    if FRecorded[I] then
+      Exit(I);
+end;
+
+procedure TJobRegistry.ReleaseGateLocked(AIndex: Integer);
+begin
+  if (AIndex < 0) or (AIndex > High(FGateHeld)) then
+    Exit;
+  if not FGateHeld[AIndex] then
+    Exit;
+  FGateHeld[AIndex] := False;
+  if FGates[AIndex] <> nil then
+    FGates[AIndex].Leave(scAgent, 1);
+  FGates[AIndex] := nil;
 end;
 
 destructor TJobRegistry.Destroy;
 var
   I: Integer;
 begin
-  { 先中断再释放：team 析构 Shutdown 兜底阻塞至成员退出 }
+  { 先中断再释放：team 析构 Shutdown 兜底阻塞至成员退出；
+    E2：析构兜底释全部在表席位（完成落轨已释则幂等）。
+    门必须在注册表锁与 team 释放前归还：FGates 引用调用方门，
+    调用方（如测试局部 Gate）可能先于本注册表析构，故析构时
+    只要本注册表仍存活，门必存活——调用方须先释注册表再释门。 }
   for I := 0 to High(FTeams) do
     if FTeams[I] <> nil then
       FTeams[I].Interrupt(-1);
+  FMu.Acquire;
+  try
+    for I := 0 to High(FIds) do
+      ReleaseGateLocked(I);
+  finally
+    FMu.Release;
+  end;
   for I := 0 to High(FTeams) do
     FTeams[I].Free;
   FHost := nil;
@@ -261,6 +333,9 @@ begin
   St := TeamStateLocked(AIndex, OutTxt, Ok);
   if St = jsRunning then
     Exit;
+  { E2：完成落轨即释席位（D32 回注即完成；席位随任务终释放，
+    不随淘汰释放——淘汰的必已落轨已释） }
+  ReleaseGateLocked(AIndex);
   AppendJobEvent(ASession, ANowTs, EK_JOB_FINISHED, FIds[AIndex], Ok,
     JobStateToStr(St), OutTxt);
   FRecorded[AIndex] := True;
@@ -270,16 +345,22 @@ procedure TJobRegistry.DeleteLocked(AIndex: Integer);
 var
   I: Integer;
 begin
+  { E2：淘汰兜底释席位（已落轨已释则幂等 no-op） }
+  ReleaseGateLocked(AIndex);
   FTeams[AIndex].Free;
   for I := AIndex to High(FIds) - 1 do
   begin
     FIds[I] := FIds[I + 1];
     FTeams[I] := FTeams[I + 1];
     FRecorded[I] := FRecorded[I + 1];
+    FGateHeld[I] := FGateHeld[I + 1];
+    FGates[I] := FGates[I + 1];
   end;
   SetLength(FIds, High(FIds));
   SetLength(FTeams, High(FTeams));
   SetLength(FRecorded, High(FRecorded));
+  SetLength(FGateHeld, High(FGateHeld));
+  SetLength(FGates, High(FGates));
 end;
 
 function TJobRegistry.StartJob(const AInputJson: string;
@@ -289,13 +370,39 @@ var
   Team: TSubagentTeam;
   Inputs: array of string;
   I, Victim: Integer;
+  Gate: TSchedGate;
+  GateReason: string;
+  SlotIdx: Integer;
+  GateHeld: Boolean;
 begin
   Result := False;
   AId := '';
   AErr := '';
-  { K6.4 校验先行：非法工作流在建 team 前拒绝（无 worker、无落轨） }
+  GateHeld := False;
+  { K6.4 校验先行：非法工作流在占位前拒绝（无席位、无 worker、无落轨） }
   if not JobValidateInput(AInputJson, AErr) then
     Exit(False);
+  { E2：表满预检先于门占位（两道门中表优先：表满即 'job table full'，
+    不消耗门席位；门满即具名 agent 拒绝。锁内只读计数，不占位。） }
+  FMu.Acquire;
+  try
+    if (Length(FIds) >= kJobMaxJobs) and (FindEvictableLocked < 0) then
+    begin
+      AErr := 'job table full';
+      Exit(False);
+    end;
+  finally
+    FMu.Release;
+  end;
+  { E2：门占位次之（TryEnter 非阻塞；门满具名拒绝，不排队——
+    turn 线程不等后台） }
+  Gate := JobGate;
+  if Gate.TryEnter(scAgent, 1, GateReason) <> sdRun then
+  begin
+    AErr := GateReason;
+    Exit(False);
+  end;
+  GateHeld := True;
   Team := TSubagentTeam.Create(FHost, FReg, 1);
   try
     SetLength(Inputs, 1);
@@ -303,42 +410,52 @@ begin
     if not Team.Spawn(Inputs, AParent, ANowTs) then
     begin
       AErr := 'job spawn failed';
+      Gate.Leave(scAgent, 1);
+      GateHeld := False;
       Exit(False);
     end;
     FMu.Acquire;
     try
-      { 淘汰已落轨的最旧完成项；未落轨完成项保留（D32） }
+      { 淘汰已落轨的最旧完成项；占位与装配之间表被填满则归还席位
+        并见表满（竞态窗口小而语义稳：先到先得，后到见表满）。 }
       while Length(FIds) >= kJobMaxJobs do
       begin
-        Victim := -1;
-        for I := 0 to High(FIds) do
-          if FRecorded[I] then
-          begin
-            Victim := I;
-            Break;
-          end;
+        Victim := FindEvictableLocked;
         if Victim < 0 then
         begin
           AErr := 'job table full';
+          Gate.Leave(scAgent, 1);
+          GateHeld := False;
           Exit(False);
         end;
+        { E2：淘汰已落轨项的席位早已在 RecordLocked 释放；
+          DeleteLocked 兜底幂等。 }
         DeleteLocked(Victim);
       end;
       Inc(FSeq);
       AId := 'job' + IntToStr(FSeq);
-      SetLength(FIds, Length(FIds) + 1);
-      FIds[High(FIds)] := AId;
-      SetLength(FTeams, Length(FTeams) + 1);
-      FTeams[High(FTeams)] := Team;
-      SetLength(FRecorded, Length(FRecorded) + 1);
-      FRecorded[High(FRecorded)] := False;
+      SlotIdx := Length(FIds);
+      SetLength(FIds, SlotIdx + 1);
+      FIds[SlotIdx] := AId;
+      SetLength(FTeams, SlotIdx + 1);
+      FTeams[SlotIdx] := Team;
+      SetLength(FRecorded, SlotIdx + 1);
+      FRecorded[SlotIdx] := False;
+      SetLength(FGateHeld, SlotIdx + 1);
+      FGateHeld[SlotIdx] := True;
+      SetLength(FGates, SlotIdx + 1);
+      FGates[SlotIdx] := Gate;
+      GateHeld := False;
       Team := nil;
       Result := True;
     finally
       FMu.Release;
     end;
   finally
-    { 装配失败（表满）时释放未接管的 team（含 worker 终止） }
+    { 装配失败时释放未接管的 team；席位已在各失败分支归还，
+      此处只处理 Spawn 前异常窗口（GateHeld 仍 True 即归还） }
+    if GateHeld then
+      Gate.Leave(scAgent, 1);
     Team.Free;
   end;
   if Result then

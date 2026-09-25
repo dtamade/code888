@@ -270,12 +270,12 @@ function GetState: SessionSnapshot;
   （只读行，比 plan 更严；plan/todo/question 落笔与 plans/ 例外一律拒）。
 - 门测：`tests/runtime/test_plan.lpr` **+2**（分级拒写/分级只读行）。
 
-### 3.8 并发调度（D37 冻结 + E1 执行接线，2026-09-25）
+### 3.8 并发调度（D37 冻结 + E1/E2 执行接线，2026-09-25）
 
 > 方向草案见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)。
 > 本节为冻结语义：策略单元 `code888.runtime.sched`
 > （纯决策 + 有状态门；全局准入 + 六通道上限 + 映射 + 排队/拒绝/取消；
-> 前景 team 批 + 单 run_agent 已接线，后台 jobs 迁移为后继刀）。
+> 前景 team 批 + 单 run_agent + 后台 jobs 注册表已接线）。
 
 - **D37 默认**（`DefaultSchedLimits`，调用方可覆盖单字段调优）：
   全局 `16` 运行 / `64` 排队；agent 旗舰 lane `8/48`
@@ -304,11 +304,21 @@ function GetState: SessionSnapshot;
   注入链：`TRuntime.SetSchedGate` → `TRuntimeCluster.SetSchedGate` →
   `TRuntimeTurnHost.SetSchedGate` → `ITeamHost.SchedGate`（调用期解引，
   nil 回落共享门；桩返回 nil）。
+- **E2 后台接线**（`TJobRegistry`）：每在表任务占 1 个 agent lane 席位。
+  `StartJob` 序：校验 → 表满预检（锁内只读，表满即 `job table full`，
+  不耗门席位）→ 门 `TryEnter` 非阻塞占位（门满具名 agent 拒绝，不排队，
+  turn 线程不等后台）→ 建 team → 装配（失败归还席位）。
+  席位释放：完成落轨即释（`RecordLocked`，D32 回注即完成）+
+  淘汰/析构兜底（`DeleteLocked`/Destroy 幂等）。
+  席位按任务存门引用（`FGates`），换门不串扰；`SetSchedGate` 同步换
+  turn + Jobs 两门。表满与门满为两道独立拒绝（表优先，语义稳定）。
 - 门测：`tests/runtime/test_sched.lpr` **15 用例**
  （D37 九项：默认钉死 + 映射矩阵 + 放行 + agent 通道排队/拒绝 +
   通道排队/拒绝 + 全局优先 + 同路径串行 + 50 agent 进 8 跑 42 排；
   E1 六项：占位峰值 + 排队唤醒 + 队列满具名拒绝 + 取消/超时 +
-  50 并发峰值 + 双 runtime 共享门）。
+  50 并发峰值 + 双 runtime 共享门）；
+  `tests/runtime/test_jobs.lpr` **+4**（E2：占位/落轨释 + 门满具名 +
+  表门两道独立 + 双注册表共享门）。
 
 ## 4. 与 Session 交界（D21）
 

@@ -31,6 +31,7 @@ uses
   code888.runtime.subagent,
   code888.runtime.steer,
   code888.runtime.jobs,
+  code888.runtime.sched,
   code888.tools,
   code888.workspace.permission;
 
@@ -359,6 +360,141 @@ begin
     CheckFalse(Reg.DrainFinished(Sess, 't0', Msg), 'empty drain');
   finally
     FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+{ ── E2 后台接线 ─────────────────────────────────────────────────────────── }
+
+procedure TestJobGateSlotPerStart;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Gate: TSchedGate;
+  Id, Err, OutTxt: string;
+  Ok: Boolean;
+  R_, Q_, P_: Integer;
+begin
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-gate');
+  Gate := TSchedGate.Create(DefaultSchedLimits);
+  try
+    Reg.SetSchedGate(Gate);
+    CheckTrue(Reg.StartJob('{"prompt":"echo a"}', [], Sess, 't0', Id,
+      Err), 'start a');
+    Gate.Snapshot(R_, Q_, P_);
+    CheckEqual(Int64(1), Int64(R_), 'one slot held');
+    { 完成落轨即释席位：WaitJob 落轨后门计数归零 }
+    CheckTrue(Reg.WaitJob(Id, Sess, 't1', -1, OutTxt, Ok), 'wait');
+    Gate.Snapshot(R_, Q_, P_);
+    CheckEqual(Int64(0), Int64(R_), 'slot released on record');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    Gate.Free;
+    ClearTools;
+  end;
+end;
+
+procedure TestJobGateFullRejectsNamed;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Gate: TSchedGate;
+  L: TSchedLimits;
+  Id, Err: string;
+begin
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-gate-full');
+  L := DefaultSchedLimits;
+  L.AgentCaps.MaxRunning := 1;
+  L.AgentCaps.MaxQueued := 0;
+  Gate := TSchedGate.Create(L);
+  try
+    Reg.SetSchedGate(Gate);
+    CheckTrue(Reg.StartJob('{"prompt":"echo a"}', [], Sess, 't0', Id,
+      Err), 'first');
+    CheckFalse(Reg.StartJob('{"prompt":"echo b"}', [], Sess, 't0', Id,
+      Err), 'gate full rejects');
+    CheckTrue(Pos('agent', Err) > 0, 'reject names agent lane');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    Gate.Free;
+    ClearTools;
+  end;
+end;
+
+procedure TestJobTableAndGateDistinct;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err: string;
+  I: Integer;
+begin
+  { 表满与门满是两道独立拒绝：表 8 项全运行中（门默认 8 位全占），
+    第 9 个先撞表满（而非门满），错误具名 job table full。 }
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-two-gates');
+  try
+    for I := 1 to kJobMaxJobs do
+      CheckTrue(Reg.StartJob('{"prompt":"echo ' + IntToStr(I) + '"}', [],
+        Sess, 't0', Id, Err), 'fill');
+    CheckFalse(Reg.StartJob('{"prompt":"echo x"}', [], Sess, 't0', Id,
+      Err), 'ninth rejected');
+    CheckEqual('job table full', Err, 'table gate named');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+procedure TestJobSharedGateAcrossRegistries;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  RegA, RegB: TJobRegistry;
+  Sess: TSession;
+  Gate: TSchedGate;
+  L: TSchedLimits;
+  Id, Err: string;
+  R_, Q_, P_: Integer;
+begin
+  { 双注册表共用一门：各起 1 个后台即 agent 通道见 2 个运行。
+    per-registry 表拦不住跨会话，共享门收敛。 }
+  MakeJobs(fmEcho, H, HostRef, G, R, RegA, Sess, 'job-shared');
+  RegB := nil;
+  L := DefaultSchedLimits;
+  L.AgentCaps.MaxRunning := 2;
+  L.AgentCaps.MaxQueued := 0;
+  Gate := TSchedGate.Create(L);
+  try
+    RegB := TJobRegistry.Create(H, R);
+    RegA.SetSchedGate(Gate);
+    RegB.SetSchedGate(Gate);
+    CheckTrue(RegA.StartJob('{"prompt":"echo a"}', [], Sess, 't0', Id,
+      Err), 'regA start');
+    CheckTrue(RegB.StartJob('{"prompt":"echo b"}', [], Sess, 't0', Id,
+      Err), 'regB start');
+    Gate.SnapshotChannel(scAgent, R_, Q_, P_);
+    CheckEqual(Int64(2), Int64(R_), 'shared gate sees both');
+    CheckFalse(RegA.StartJob('{"prompt":"echo c"}', [], Sess, 't0', Id,
+      Err), 'third rejects');
+    CheckTrue(Pos('agent', Err) > 0, 'reject names agent lane');
+  finally
+    if RegB <> nil then
+      RegB.Free;
+    FreeJobs(H, G, R, RegA, Sess);
+    Gate.Free;
     ClearTools;
   end;
 end;
@@ -780,6 +916,10 @@ begin
   T.Test('job drain once', @TestJobDrain);
   T.Test('job table full', @TestJobTableFull);
   T.Test('job unknown', @TestJobUnknown);
+  T.Test('E2 job gate slot', @TestJobGateSlotPerStart);
+  T.Test('E2 job gate full rejects', @TestJobGateFullRejectsNamed);
+  T.Test('E2 table and gate distinct', @TestJobTableAndGateDistinct);
+  T.Test('E2 shared gate registries', @TestJobSharedGateAcrossRegistries);
   T.Test('job output trunc', @TestJobOutputTrunc);
   T.Test('turn background roundtrip', @TestTurnBackground);
   T.Test('turn non-bool foreground', @TestTurnBackgroundSerial);
