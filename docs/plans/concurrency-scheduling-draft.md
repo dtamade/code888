@@ -12,7 +12,8 @@
 > §8 资源池复用、§9 多会话形状为 2026-09-25 探讨落盘
 > （方向未冻结，待单模块排期）。
 > §10 连接层：C2 就绪 Accept 已冻结实现（2026-09-25）；C3 accept 背压
-> 已冻结实现（2026-09-26 §10.4）；C4 按连接读就绪设计已冻结，实现待排期。
+> 已冻结实现（2026-09-26 §10.4）；C4 按连接读写就绪已冻结实现
+>（2026-09-26 §10.4，写侧归 reactor 出站泵，连接零常驻线程）。
 > 原预研方向语义由 D37 承接，本文件保留三仓实证与拒绝项备查。
 
 ## 1. 问题
@@ -326,7 +327,7 @@ shedding 处理（关闭 + 计数，`Reason` 进 diag）。握手前无 JSON-RPC
 竞态：写成功读 EOF 为常态，写抛错为变体）；`net.sync` 直引（`net` 伞包
 `ITcp*Runtime` 兼容别名已标 deprecated）。
 
-#### C4：按连接读就绪（后一实现刀，C3 之后）
+#### C4：按连接读写就绪（2026-09-26 已冻结实现）
 
 单 poller 注册多 fd：listener（`UserData=nil`，C2 现状）+ 每个已接连接 fd
 （`UserData` = per-conn 上下文指针）。reactor 线程分发：listener 就绪 → 批量
@@ -334,15 +335,28 @@ accept（≤64，C2 语义不变）；连接可读 → `TryRead` 进 per-conn �
 `TryReadFrame` 成帧后交池任务做协议分发（reactor 永不 inline 跑 turn，
 保持 1 reactor + N worker），不完整等下一次就绪，EOF/错 → 摘除 + 关闭。
 
-写侧保持现状：per-conn `TConnSink(256)` + writer 线程 + `CloseConnWriter` 有界收尾
-（慢消费者隔离已有，C4 不动写侧）。
+写侧归 reactor 出站泵（相对初稿“写侧不动”有偏离，见实现注记）：per-conn
+保留 `TConnSink(256)` 只作帧/turn 任务线程→reactor 的出站 handoff，不再建
+writer 线程；`ReactorPumpConn` 非阻塞 `TryWrite` 刷余量 + 队列（`RecvFrameTimeout(_,0)`
+轮询），写不下 → `Pending` 余量 + `platform_poller_modify` 挂可写兴趣，
+写就绪/唤醒续刷，刷空撤兴趣；帧任务与 `TurnTaskProc` 结束经 `WakeAcceptPoller`
+唤醒扫全部在挂（关停中也先刷，shutdown 响应不丢）；摘除先尽力刷再收尾。
+连接零常驻线程，空闲连接零 worker 占用。
 
-per-conn 状态表：fd → 上下文（帧缓冲 + stream 引用 + 计数）；关闭时摘除；
-wake 与 shutdown 语义沿用 C2（`StopEv` + `WakeAcceptPoller` + `GPool.Shutdown` 等存量）。
+per-conn 状态表：fd → 上下文（帧缓冲 + stream 引用 + 出站余量 + 可写兴趣位 +
+计数）；关闭时摘除；wake 与 shutdown 语义沿用 C2（`StopEv` + `WakeAcceptPoller`
++ `GPool.Shutdown` 等存量）。
 
 池队列满时的读背压：暂 deregister 该 fd 可读（停读该连接，不丢已缓冲字节），
 队列疏通后重挂；备选为直接关闭慢连接（codex 踢慢者同形，C4 默认取停读）。
 
-门测：TC-MS-007（N 空闲连接 + M 活跃突发：活跃全服务 + `GetStartedWorkerCount`
-稳定 + 关停排空）。`RunJsonRpcLoop` 的阻塞 `ConnRead` 只动 daemon 路径，
-测试直连保持同步语义。
+门测：TC-MS-007（8 空闲连接 + 4 活跃突发：活跃全服务 + `GetStartedWorkerCount`
+≤上限 + `GReactorFrames` 计数 + 关停排空）。`RunJsonRpcLoop` 的阻塞 `ConnRead`
+只动 daemon 路径，测试直连保持同步语义。
+
+实现注记（根因）：初版 C4 沿旧路每连接 writer 线程进 C1 固定池（`Attach` 内
+`SubmitDirect WriterThread`），writer 常驻阻塞 `RecvFrame` 永不退出；12 连接
+writer 先占满 8 worker，帧任务在队列后饿死——TC-MS-007 红（成帧提交后帧任务
+永不进入，`timeout` 杀）。改写侧归 reactor 后池 worker 只跑短帧任务与 turn
+任务，门测 514ms 过。教训：固定池内不许进驻常驻阻塞型任务（writer/读循环），
+只进有界任务；常驻等待归 poller（就绪）或条件变量（队列）。

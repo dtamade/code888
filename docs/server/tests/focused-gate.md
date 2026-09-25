@@ -250,10 +250,10 @@
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| 多会话并发 | TC-MS | 6 | P0 |
-| **合计** | — | **39** | — |
+| 多会话并发 | TC-MS | 7 | P0 |
+| **合计** | — | **40** | — |
 
-> **口径注记**：合计 39 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 5 个二进制套件（test_rpc 13 / test_transport 8 / test_agent 77 / test_daemon 27 / test_superset 4；test_agent 57→77 系 E4 后实测，test_daemon 21→23 系 C1 后实测 +1 系 C2 TC-MS-004 后实测 +3 系 C3 TC-MS-005/006+边界后实测；条目数见 ROADMAP §8）。两者不混算。
+> **口径注记**：合计 40 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 5 个二进制套件（test_rpc 13 / test_transport 8 / test_agent 77 / test_daemon 28 / test_superset 4；test_agent 57→77 系 E4 后实测，test_daemon 21→23 系 C1 后实测 +1 系 C2 TC-MS-004 后实测 +3 系 C3 TC-MS-005/006+边界后实测 +1 系 C4 TC-MS-007 后实测；条目数见 ROADMAP §8）。两者不混算。
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
@@ -274,6 +274,7 @@
 | 草案 §10 C1 连接层固定池 | TC-MS-002/003（test_daemon：真实 Accept 循环多连接 + 上限注入边界面） |
 | 草案 §10 C2 poller 就绪 Accept | TC-MS-004（test_daemon：突发 16 连接走 poller 路径全服务 + shutdown 排空） |
 | 草案 §10 C3 accept 背压 | TC-MS-005/006（test_daemon：D37 占满 shed + MaxConns 超限关闭 + 注入边界） |
+| 草案 §10 C4 按连接读写就绪 | TC-MS-007（test_daemon：8 空闲 + 4 活跃突发全服务 + worker 上界稳定 + 关停排空） |
 
 ### 多会话并发门测（tests/server/test_agent.lpr，E4）
 
@@ -285,12 +286,7 @@
 | TC-MS-004 accept burst 16 drained | 真实 Accept 循环（poller 就绪路径）+ 固定上限池：16 连接并发 create 全完成；shutdown 后循环排空退出 |
 | TC-MS-005 accept sched shedding | D37 全局占满后新连接 shed（服务端关闭，客户端 EOF；计数 +1）；释放后恢复服务 |
 | TC-MS-006 accept MaxConns cap | 上限 3（2 业务 + 1 关停位）下第 3 个业务连接超限关闭（计数 +1）；关全业务端后 shutdown 关停排空 |
-
-### 后续预留（C4 设计已冻结，草案 §10.4；实现待排期，不计入 39 规范用例）
-
-| 用例 | 断言 |
-|------|------|
-| TC-MS-007 per-conn readiness | N 空闲连接 + M 活跃突发：活跃全服务 + worker 数稳定 + 关停排空 |
+| TC-MS-007 reactor idle+active | 8 空闲连接只建连不发请求（reactor 注册多 fd，零 worker 占用）+ 4 活跃并发 create 全完成；活跃期 `StartedWorkerCount` ≤上限 8 + `ConnReactorFrames` ≥4；关全连接后 shutdown 排空（响应经出站泵刷出） |
 
 ---
 
