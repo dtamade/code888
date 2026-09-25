@@ -28,6 +28,7 @@ uses
   code888.runtime.queue,
   code888.runtime.jobs,
   code888.runtime.sched,
+  code888.tools.flock,
   code888.runtime.state,
   code888.runtime.steer,
   code888.runtime.subagent,
@@ -422,6 +423,8 @@ type
     function JobRegistry: TJobRegistry;
     { E1：桩不门控，行为由真宿主覆盖 }
     function SchedGate: TSchedGate;
+    { E3：桩不锁路径，行为由真宿主覆盖 }
+    function PathLocks: TPathLockTable;
     function DrainJobs(out AMsg: TMessage): Boolean;
     function DrainInterject(out AMsg: TMessage): Boolean;
     function DrainSteer(out AMsg: TMessage): Boolean;
@@ -550,6 +553,11 @@ begin
 end;
 
 function TStubTurnHost.SchedGate: TSchedGate;
+begin
+  Result := nil;
+end;
+
+function TStubTurnHost.PathLocks: TPathLockTable;
 begin
   Result := nil;
 end;

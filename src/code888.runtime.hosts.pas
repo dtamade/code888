@@ -29,6 +29,7 @@ uses
   code888.runtime.budget,
   code888.runtime.retry,
   code888.runtime.sched,
+  code888.tools.flock,
   code888.runtime.state,
   code888.runtime.turn,
   code888.runtime.request,
@@ -214,10 +215,13 @@ type
     FOps: ITurnOps;
     { E1：agent lane 准入门（nil=进程共享默认门；测试经 SetSchedGate 注入） }
     FGate: TSchedGate;
+    { E3：文件 lane 路径锁表（nil=进程共享默认表；测试经 SetSchedGate 注入） }
+    FPathLocks: TPathLockTable;
   public
     constructor Create(const AShared: THostShared;
       ASubHost: ISubagentHost; AOops: ITurnOps);
     procedure SetSchedGate(AGate: TSchedGate);
+    procedure SetPathLocks(ATbl: TPathLockTable);
     function Session: TSession;
     function BudgetMgr: TRuntimeBudget;
     function StateMgr: TRuntimeState;
@@ -250,6 +254,8 @@ type
     function JobRegistry: TJobRegistry;
     { E1：agent lane 准入门（调用期解引；默认进程共享门） }
     function SchedGate: TSchedGate;
+    { E3：文件 lane 路径锁表（调用期解引；默认进程共享表） }
+    function PathLocks: TPathLockTable;
     { Wave 2 刀 7：后台完成项取用并落会话消息；无新完成=False }
     function DrainJobs(out AMsg: TMessage): Boolean;
     { Wave 2 刀 8：插话取用并落会话消息；空=False }
@@ -833,11 +839,17 @@ begin
   FSubHost := ASubHost;
   FOps := AOops;
   FGate := nil;
+  FPathLocks := nil;
 end;
 
 procedure TRuntimeTurnHost.SetSchedGate(AGate: TSchedGate);
 begin
   FGate := AGate;
+end;
+
+procedure TRuntimeTurnHost.SetPathLocks(ATbl: TPathLockTable);
+begin
+  FPathLocks := ATbl;
 end;
 
 { E1：agent lane 准入门（nil 注入时回落进程共享默认门） }
@@ -847,6 +859,15 @@ begin
     Result := FGate
   else
     Result := SharedSchedGate;
+end;
+
+{ E3：文件 lane 路径锁表（nil 注入时回落进程共享默认表） }
+function TRuntimeTurnHost.PathLocks: TPathLockTable;
+begin
+  if FPathLocks <> nil then
+    Result := FPathLocks
+  else
+    Result := SharedPathLockTable;
 end;
 
 function TRuntimeTurnHost.Session: TSession;

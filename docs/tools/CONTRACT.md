@@ -200,11 +200,31 @@ procedure TruncateToolResult(var AResult: TToolResult);
 
 libgit2 非线程安全——通过 `Capabilities.Parallel=False` 自然禁止 GitStatus/GitDiff 并行（S8 替代了旧的硬编码黑名单）。
 
-> 并发调度（D37 冻结）：全局调度器加分资源通道，
+> 并发调度（D37 冻结 + E1/E2/E3 执行接线）：
 > 详见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)
 > 与 [`../runtime/CONTRACT.md`](../runtime/CONTRACT.md) §3.8。
 > S5/S8 语义不变；`Capabilities.Parallel` 为通道准入的输入信号之一；
 > 通道映射见 `code888.runtime.sched.SchedChannelOf`。
+
+### 6.1 文件 lane 路径锁（E3 冻结）
+
+> 实现单元 `code888.tools.flock`（tools-impl 叶，仅 base 中性类型 + core facade；
+> 无 IO、无线程创建）。turn 接线见 runtime CONTRACT §3.8 E3 段。
+
+- **同路径串行**：同规范路径同时只一个持有者；不同路径互不干扰。
+- **读共享写独占**：无写等待/持有时多读并发；写持有者等在途读排空。
+- **写优先防饿死**：写等待期间新读不兼容，只能排队（grok-build file_operation_lock
+  同形；其独占为写互斥，本单元读共享写独占更进一步）。
+- **有界**：路径表 1024 条目帽 + 同路径 64 等待者帽；超帽具名拒绝，不无界增长。
+- **取消/超时**：具名退出无计数残留（`path lock cancelled/timeout: <path>`）。
+- **锁模式**（`PathLockModeOf`）：WriteFile/ApplyPatch 独占，其余共享（名判定稳于 schema）。
+- **路径提取**（`PathExtractKindOf/Single/PatchFirst`）：单路径工具取 `path`；
+  ApplyPatch 取首个 `+++` 目标（多目标只锁首个，余量由串行 turn 覆盖，便当版冻结）；
+  无路径工具返回空（不锁，只走通道位）。
+- **进程共享默认表**（`SharedPathLockTable`）：跨会话同路径互斥须全局；
+  测试自建实例隔离。空条目（无持有无等待）回收，防表无界增长。
+- 门测：`tests/tools/test_tools.lpr` **E3 六项**
+ （模式 + 读共享 + 写独占 + 写优先 + 取消/超时 + 规范化）。
 
 ## 7. 进度流式（S7，对照 grok ToolStream）
 

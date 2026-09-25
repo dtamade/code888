@@ -312,13 +312,21 @@ function GetState: SessionSnapshot;
   淘汰/析构兜底（`DeleteLocked`/Destroy 幂等）。
   席位按任务存门引用（`FGates`），换门不串扰；`SetSchedGate` 同步换
   turn + Jobs 两门。表满与门满为两道独立拒绝（表优先，语义稳定）。
+- **E3 文件 lane 双门**（`TTurnRunner.AcquireFileLane/ReleaseFileLane`）：
+  file 通道工具先占通道位（`SchedGate.Enter` file 通道，turn 取消可打断），
+  再取同路径锁（`PathLocks.Acquire`，读共享写独占，turn 取消可打断）；
+  任一拒绝归还已占位，具名错 part（esExecuting）+ hook，不进 Invoke。
+  无路径工具只走通道位；通道拒绝不进路径锁；路径拒绝归还通道位。
+  注入链追加 `SetPathLocks`（Runtime→Cluster→TurnHost→`ITeamHost.PathLocks`，
+  调用期解引，nil 回落共享表；测试桩 nil）。
 - 门测：`tests/runtime/test_sched.lpr` **15 用例**
  （D37 九项：默认钉死 + 映射矩阵 + 放行 + agent 通道排队/拒绝 +
   通道排队/拒绝 + 全局优先 + 同路径串行 + 50 agent 进 8 跑 42 排；
   E1 六项：占位峰值 + 排队唤醒 + 队列满具名拒绝 + 取消/超时 +
   50 并发峰值 + 双 runtime 共享门）；
   `tests/runtime/test_jobs.lpr` **+4**（E2：占位/落轨释 + 门满具名 +
-  表门两道独立 + 双注册表共享门）。
+  表门两道独立 + 双注册表共享门）+
+  **+1**（E3：turn 文件 lane 双门贯通，读后双席位归零）。
 
 ## 4. 与 Session 交界（D21）
 

@@ -13,6 +13,7 @@ uses
   nextpas.core.thread.init,
   nextpas.core.base,
   nextpas.core.exception,
+  nextpas.core.fs,
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.value,
@@ -531,6 +532,121 @@ end;
 
 { ── turn 接线 ───────────────────────────────────────────────────────────── }
 
+{ E3 文件 lane turn 接线探针（前置声明；实现在 turn 辅助段后，
+  复用 HasToolRole/JobsConfirmHandler/ForceDirectories 既有单源）。 }
+procedure TestTurnFileLaneRead; forward;
+
+type
+  TFileLaneProvider = class(TInterfacedObject, TLLMProvider)
+  public
+    CallCount: Integer;
+    constructor Create;
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+  end;
+
+constructor TFileLaneProvider.Create;
+begin
+  inherited Create;
+  CallCount := 0;
+end;
+
+procedure TFileLaneProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TFileLaneProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TFileLaneProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TFileLaneProvider.RefreshAPIKey: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TFileLaneProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TFileLaneProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
+  HasTool: Boolean;
+  I: Integer;
+begin
+  Inc(CallCount);
+  HasTool := False;
+  for I := 0 to High(Messages) do
+    if Messages[I].Role = mrTool then
+    begin
+      HasTool := True;
+      Break;
+    end;
+  if HasTool then
+    D := TextDeltas('file-lane-done')
+  else
+  begin
+    SetLength(D, 3);
+    D[0] := EmptyStreamDelta;
+    D[0].Kind := sdkToolUseStart;
+    D[0].ToolId := 'call_read';
+    D[0].ToolName := TOOL_READFILE;
+    D[0].ToolIndex := 0;
+    D[1] := EmptyStreamDelta;
+    D[1].Kind := sdkToolUseEnd;
+    D[1].ToolId := 'call_read';
+    D[1].ToolInput := TOwnedJson('{"path":"lane.txt"}');
+    D[2] := EmptyStreamDelta;
+    D[2].Kind := sdkMessageEnd;
+    D[2].FinishReason := frToolCalls;
+    D[2].Done := True;
+  end;
+  Result := TBufferedCompletion.Create(D);
+end;
+
+function TFileLaneProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+procedure SetupFileLaneTurn(Rt: TRuntime; Prov: TFileLaneProvider; const ARoot: string);
+var
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  F: TextFile;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase3');
+  Rt.SetTools(ListToolSpecs);
+  PermCtx := DefaultPermissionContext;
+  PermCtx.LogicalRoot := ARoot;
+  PermCtx.Trusted := True;
+  Rt.SetPermissionContext(PermCtx);
+  ToolCtx := Default(TToolContext);
+  ToolCtx.LogicalRoot := ARoot;
+  Rt.SetToolContext(ToolCtx);
+  Rt.SetProvider(Prov);
+  AssignFile(F, ARoot + '/lane.txt');
+  Rewrite(F);
+  WriteLn(F, 'lane-content');
+  CloseFile(F);
+end;
+
+{ E3 文件 lane turn 接线实现在 TestTurnBackgroundSerial 之后（复用
+  HasToolRole/JobsConfirmHandler/ForceDirectories 既有单源）。 }
+
 type
   TJobsTurnProvider = class(TInterfacedObject, TLLMProvider)
   private
@@ -790,6 +906,49 @@ begin
   end;
 end;
 
+{ E3 文件 lane turn 接线实现（_helpers 已就绪：HasToolRole 等既有单源） }
+procedure TestTurnFileLaneRead;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TFileLaneProvider;
+  Root: string;
+  Msg: TMessage;
+  S: string;
+  I, M: Integer;
+  TRs: TToolResultArray;
+  R_, Q_, P_: Integer;
+begin
+  Root := '/tmp/code888-filelane-' + IntToStr(GetTickCount64 mod 1000000);
+  ForceDirectories(Root);
+  Sess := TSession.Create('file-lane');
+  Rt := TRuntime.Create;
+  try
+    Prov := TFileLaneProvider.Create;
+    SetupFileLaneTurn(Rt, Prov, Root);
+    Rt.BindSession(Sess, False);
+    Rt.RunTurnText('read lane');
+    { 扫描全部消息的 tool 结果（turn 落多条消息，不假设下标） }
+    S := '';
+    for M := 0 to Sess.MessageCount - 1 do
+    begin
+      Msg := Sess.GetMessage(M);
+      TRs := CollectToolResults(Msg);
+      for I := 0 to High(TRs) do
+        S := S + '|' + TRs[I].Text;
+    end;
+    CheckTrue(Pos('lane-content', S) > 0, 'read through dual gate');
+    { 通道位与路径锁均归还（无残留） }
+    SharedSchedGate.SnapshotChannel(scFile, R_, Q_, P_);
+    CheckEqual(Int64(0), Int64(R_), 'file lane drained');
+    CheckTrue(Prov.CallCount >= 2, 'reinfer after tool');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
 procedure TestTurnCancelJob;
 var
   Sess: TSession;
@@ -920,6 +1079,7 @@ begin
   T.Test('E2 job gate full rejects', @TestJobGateFullRejectsNamed);
   T.Test('E2 table and gate distinct', @TestJobTableAndGateDistinct);
   T.Test('E2 shared gate registries', @TestJobSharedGateAcrossRegistries);
+  T.Test('E3 turn file lane read', @TestTurnFileLaneRead);
   T.Test('job output trunc', @TestJobOutputTrunc);
   T.Test('turn background roundtrip', @TestTurnBackground);
   T.Test('turn non-bool foreground', @TestTurnBackgroundSerial);

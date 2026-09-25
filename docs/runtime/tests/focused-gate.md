@@ -211,6 +211,7 @@
 | TC-JOB-GATE-002 gate full rejects | 门满具名 agent 拒绝 |
 | TC-JOB-GATE-003 table and gate distinct | 表满与门满两道独立拒绝（表优先 job table full） |
 | TC-JOB-GATE-004 shared gate registries | 双注册表共门收敛，第三个拒绝具名 |
+| TC-JOB-GATE-005 turn file lane | turn ReadFile 经 file 通道位 + 同路径读锁，结果直达，双席位归零 |
 
 ---
 
@@ -345,6 +346,7 @@
 | CONTRACT §3.8 D37 调度策略 | TC-SCHED-001..009（test_sched：默认/映射/放行/agent 通道/通道/全局/同路径/50 agent） |
 | CONTRACT §3.8 E1 门与接线 | TC-SCHED-010..015（test_sched：占位峰值/排队唤醒/队列满具名/取消超时/50 并发峰值/共享门） |
 | CONTRACT §3.8 E2 后台接线 | TC-JOB-GATE-001..004（test_jobs：占位落轨释/门满具名/表门两道/双注册表共享门） |
+| CONTRACT §3.8 E3 文件 lane | TC-JOB-GATE-005（test_jobs：turn 双门贯通读+双席位归零） |
 
 ### M8 S14 重试门测（tests/phase1，独立注册）
 

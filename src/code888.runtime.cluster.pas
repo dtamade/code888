@@ -42,6 +42,7 @@ uses
   code888.runtime.retry,
   code888.runtime.request,
   code888.runtime.sched,
+  code888.tools.flock,
   code888.runtime.steer,
   code888.runtime.jobs,
   code888.runtime.subagent;
@@ -130,6 +131,8 @@ type
     procedure SetTools(const ATools: array of TToolSpec);
     { E1：agent lane 准入门注入（nil=进程共享默认门；测试隔离用） }
     procedure SetSchedGate(AGate: TSchedGate);
+    { E3：文件 lane 路径锁表注入（nil=进程共享默认表；测试隔离用） }
+    procedure SetPathLocks(ATbl: TPathLockTable);
     procedure SetPermissionContext(const ACtx: TPermissionContext);
     procedure SetToolContext(const ACtx: TToolContext);
     function PrepareDecisionContext(const ASpec: TToolSpec;
@@ -613,6 +616,13 @@ begin
     (FCTurnHost as TRuntimeTurnHost).SetSchedGate(AGate);
   if FCJobReg <> nil then
     FCJobReg.SetSchedGate(AGate);
+end;
+
+{ E3：文件 lane 路径锁表注入（直达 turn 宿主） }
+procedure TRuntimeCluster.SetPathLocks(ATbl: TPathLockTable);
+begin
+  if FCTurnHost <> nil then
+    (FCTurnHost as TRuntimeTurnHost).SetPathLocks(ATbl);
 end;
 
 procedure TRuntimeCluster.SetPermissionContext(const ACtx: TPermissionContext);

@@ -1,10 +1,14 @@
 # 并发地基与工具调度预研（DRAFT，未冻结）
 
-> 状态：D37 冻结（2026-09-25）+ E1 前景接线（2026-09-25）+ E2 后台接线（2026-09-25）。
-> 策略单元 `code888.runtime.sched`（纯决策 + 有状态门）+
-> 门测 `tests/runtime/test_sched.lpr` 15 用例 + `tests/runtime/test_jobs.lpr` +4 +
-> runtime CONTRACT §3.8 + design-conventions D37。前景 team 批 + 单 run_agent +
-> 后台 jobs 注册表已接线（进程共享默认门）。
+> 状态：D37 冻结（2026-09-25）+ E1 前景接线（2026-09-25）+ E2 后台接线（2026-09-25）
+> + E3 文件 lane 双门（2026-09-25）。
+> 策略单元 `code888.runtime.sched`（纯决策 + 有状态门）+ 路径锁
+> `code888.tools.flock`（读共享写独占，写优先防饿死）+
+> 门测 `tests/runtime/test_sched.lpr` 15 用例 + `tests/runtime/test_jobs.lpr` +5 +
+> `tests/tools/test_tools.lpr` E3 六项 + runtime CONTRACT §3.8 +
+> tools CONTRACT §6.1 + design-conventions D37。
+> 前景 team 批 + 单 run_agent + 后台 jobs 注册表 + 文件 lane 双门已接线
+> （进程共享门与锁表）。并发调度四刀收口。
 > 原预研方向语义由 D37 承接，本文件保留三仓实证与拒绝项备查。
 
 ## 1. 问题
@@ -110,11 +114,12 @@ TUI 渲染维度已有超越实证（`docs/tui/PERFORMANCE.md` §4.1）。
 
 ## 6. 落地顺序
 
-1. 本草案（D37 冻结策略层 + E1 前景接线 + E2 后台接线：`code888.runtime.sched`
-   纯决策 + 有状态门 + test_sched 15 用例 + test_jobs +4 + 进程共享默认门）。
-2. 后继刀：文件 lane 路径锁接线，另行排期。
-3. 按模块开发：一次一个模块，`tests/<module>` 门测绿再下一模块。
-4. 基准证据落 `nextpas.core.bench`，对照方法与 PERFORMANCE 同源。
+1. 本草案（D37 冻结策略层 + E1 前景接线 + E2 后台接线 + E3 文件 lane 双门：
+   `code888.runtime.sched` 纯决策 + 有状态门 + `code888.tools.flock` 路径锁 +
+   test_sched 15 用例 + test_jobs +5 + test_tools E3 六项 + 进程共享门与锁表）。
+   并发调度四刀收口。
+2. 按模块开发：一次一个模块，`tests/<module>` 门测绿再下一模块。
+3. 基准证据落 `nextpas.core.bench`，对照方法与 PERFORMANCE 同源。
 
 ## 7. 拒绝项（显式）
 

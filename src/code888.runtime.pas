@@ -44,6 +44,7 @@ uses
   code888.runtime.cluster,
   code888.runtime.compact,
   code888.runtime.sched,
+  code888.tools.flock,
   code888.runtime.steer,
   code888.runtime.ports;
 
@@ -146,6 +147,8 @@ type
     procedure SetTools(const ATools: array of TToolSpec);
     { E1：agent lane 准入门注入（nil=进程共享默认门；测试隔离用） }
     procedure SetSchedGate(AGate: TSchedGate);
+    { E3：文件 lane 路径锁表注入（nil=进程共享默认表；测试隔离用） }
+    procedure SetPathLocks(ATbl: TPathLockTable);
     procedure SetPermissionContext(const ACtx: TPermissionContext); deprecated 'use Assembly.SetPermissionContext; REMOVAL_IN next-round';
     procedure SetToolContext(const ACtx: TToolContext); deprecated 'use Assembly.SetToolContext; REMOVAL_IN next-round';
     { 逐命令裁决上下文（env 基线，有 IO） }
@@ -531,6 +534,14 @@ begin
   if FCluster = nil then
     Exit;
   FCluster.SetSchedGate(AGate);
+end;
+
+{ E3：路径锁表注入经簇直达 turn 宿主（调用期解引，零快照） }
+procedure TRuntime.SetPathLocks(ATbl: TPathLockTable);
+begin
+  if FCluster = nil then
+    Exit;
+  FCluster.SetPathLocks(ATbl);
 end;
 
 procedure TRuntime.SetPermissionContext(const ACtx: TPermissionContext);

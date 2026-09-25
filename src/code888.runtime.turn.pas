@@ -15,10 +15,14 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.json.types,
   nextpas.core.thread.intf,
   code888.protocol,
   code888.session,
   code888.tools.base,
+  code888.tools.flock,
   code888.workspace.permission,
   code888.hooks,
   code888.runtime.budget,
@@ -113,6 +117,9 @@ type
     { E1：agent lane 准入门（调用期解引；nil=不门控；默认宿主返回进程
       共享门；排队者建池前等待，不占执行线程） }
     function SchedGate: TSchedGate;
+    { E3：文件 lane 路径锁表（调用期解引；nil=不锁；默认宿主返回进程
+      共享表；跨会话同路径互斥） }
+    function PathLocks: TPathLockTable;
   end;
 
   ITurnHost = interface(ITeamHost)
@@ -137,6 +144,11 @@ type
     FFin: IFinishHost;
     FTeam: ITeamHost;
     FSub: ISubagentHost;
+    { E3：文件 lane 双门持有（AcquireFileLane 占位，ReleaseFileLane 归还；
+      跨 RunOneToolCall 调用对：通道位 + 路径锁位） }
+    FFileGateHeld: Boolean;
+    FFilePathHeld: string;
+    FFilePathMode: TPathLockMode;
     function BuildVisibleTools(out ATools: TToolSpecArray): Integer;
     function RunOneToolCall(const ACall: TToolCall; out APart: TPart;
       var AHookStop: Boolean): Boolean;
@@ -150,6 +162,14 @@ type
     procedure ExecuteAgentTeam(const ACalls: TToolCallArray;
       out AParts: TPartArray; var AHookStop: Boolean);
     procedure SnapshotParentMsgs(out AParent: TMessageArray);
+    { E3：文件 lane 双门（True=两席位已占，调用方须 ReleaseFileLane；
+      False=已落具名错 part，调用方直接返回 True）。
+      通道门经 SchedGate.Enter（file 通道，turn 取消可打断）；
+      路径锁经 PathLocks.Acquire（同路径串行，写独占）；
+      任一拒绝归还已占位，不进 Invoke。 }
+    function AcquireFileLane(const ACall: TToolCall;
+      const AInput: TJsonValue; out APart: TPart): Boolean;
+    procedure ReleaseFileLane;
     function ReInfer(const ATools: array of TToolSpec;
       out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMs: TInt64Array): Boolean;
@@ -163,7 +183,6 @@ implementation
 uses
   nextpas.core.time,
   nextpas.core.thread,
-  nextpas.core.json,
   nextpas.core.json.builder,
   code888.tools.registry,
   code888.tools.validate,
@@ -468,25 +487,141 @@ begin
     TryJsonParse('{}', Doc);
     InputVal := Doc.Root;
   end;
-  ToolRes := Default(TToolResult);
-  if Invoke(FToolCtx.AcquireToolCtx(), InputVal, ToolRes) then
-  begin
-    ToolRes.Id := ACall.Id;
-    if not ToolRes.Ok then
-      ToolRes := MakeToolResultError(ACall.Id, esExecuting, ToolRes.Error);
-  end
-  else
-  begin
-    if ToolRes.Error <> '' then
-      ToolRes := MakeToolResultError(ACall.Id, esExecuting, ToolRes.Error)
+  { E3：文件 lane 双门（通道槽 + 同路径锁；串行 turn 内为快径，
+    跨会话/后台并发时真正排队；拒绝具名 fail-closed，不静默丢）。
+    路径提取失败（无路径工具）只走通道门；通道拒绝不进路径锁；
+    路径拒绝归还通道位；Invoke 在 finally 释放两席位。 }
+  if not AcquireFileLane(ACall, InputVal, APart) then
+    Exit(True);
+  try
+    ToolRes := Default(TToolResult);
+    if Invoke(FToolCtx.AcquireToolCtx(), InputVal, ToolRes) then
+    begin
+      ToolRes.Id := ACall.Id;
+      if not ToolRes.Ok then
+        ToolRes := MakeToolResultError(ACall.Id, esExecuting, ToolRes.Error);
+    end
     else
-      ToolRes := MakeToolResultError(ACall.Id, esExecuting, 'tool returned false');
+    begin
+      if ToolRes.Error <> '' then
+        ToolRes := MakeToolResultError(ACall.Id, esExecuting, ToolRes.Error)
+      else
+        ToolRes := MakeToolResultError(ACall.Id, esExecuting, 'tool returned false');
+    end;
+  finally
+    ReleaseFileLane;
   end;
   TruncateToolResult(ToolRes);
   APart := MakeToolResultPart(ToolRes);
   FHook.FireHook(htPostToolUse, 'tool_result',
     HookPayloadToolResult(ACall.Name, ToolRes));
   Result := True;
+end;
+
+{ E3：文件 lane 双门实现。注意 PrepareToolCall 已做权限/确认/pre-hook/
+  校验，此处只做并发准入；拒绝落 esExecuting 错 part + hook（与执行错
+  同形，调用方可重试）。run_agent 早退（上方分支已 Exit），此处 ACall
+  必为非 agent 工具。file 通道工具走双门（通道位 + 同路径锁）；
+  其余工具（Exec/Net/Meta）只走各自通道位（路径锁仅文件 lane）。 }
+function TTurnRunner.AcquireFileLane(const ACall: TToolCall;
+  const AInput: TJsonValue; out APart: TPart): Boolean;
+var
+  Ch: TSchedChannel;
+  Gate: TSchedGate;
+  Tbl: TPathLockTable;
+  Mode: TPathLockMode;
+  Kind: TPathExtractKind;
+  LockPath: string;
+  GateReason, LockReason: string;
+  GateHeld: Boolean;
+  CancelSrc: ICancellationSource;
+  CancelTok: ICancellationToken;
+  Spec: TToolSpec;
+  ToolRes: TToolResult;
+begin
+  Result := False;
+  APart := Default(TPart);
+  FFileGateHeld := False;
+  FFilePathHeld := '';
+  Ch := SchedChannelOf(ACall.Name, pcRead, seFilesystem);
+  Gate := FTeam.SchedGate;
+  Tbl := FTeam.PathLocks;
+  GateHeld := False;
+  { 通道位（file 通道；无路径工具同样占通道位，防通道超配） }
+  if (Ch = scFile) and (Gate <> nil) then
+  begin
+    CancelTok := nil;
+    CancelSrc := FSub.TurnCancel;
+    if CancelSrc <> nil then
+      CancelTok := CancelSrc.Token;
+    if Gate.Enter(scFile, 1, -1, CancelTok, GateReason) <> sdRun then
+    begin
+      ToolRes := MakeToolResultError(ACall.Id, esExecuting, GateReason);
+      TruncateToolResult(ToolRes);
+      APart := MakeToolResultPart(ToolRes);
+      FHook.FireHook(htPostToolUse, 'tool_result',
+        HookPayloadToolResult(ACall.Name, ToolRes));
+      Exit(False);
+    end;
+    GateHeld := True;
+    FFileGateHeld := True;
+  end;
+  { 同路径锁（仅 file 通道有路径工具；无路径/提取失败跳过） }
+  Kind := PathExtractKindOf(ACall.Name);
+  LockPath := '';
+  if Kind = pekSingle then
+    LockPath := PathExtractSingle(AInput)
+  else if Kind = pekPatchFirst then
+    LockPath := PathExtractPatchFirst(AInput);
+  if (LockPath <> '') and (Tbl <> nil) then
+  begin
+    if RegistryFindSpec(ACall.Name, Spec) then
+      Mode := PathLockModeOf(ACall.Name, not Spec.Capabilities.IsReadOnly)
+    else
+      Mode := PathLockModeOf(ACall.Name, False);
+    CancelTok := nil;
+    CancelSrc := FSub.TurnCancel;
+    if CancelSrc <> nil then
+      CancelTok := CancelSrc.Token;
+    if Tbl.Acquire(LockPath, Mode, -1, CancelTok, LockReason) <> pldHold then
+    begin
+      if GateHeld then
+      begin
+        Gate.Leave(scFile, 1);
+        FFileGateHeld := False;
+      end;
+      ToolRes := MakeToolResultError(ACall.Id, esExecuting, LockReason);
+      TruncateToolResult(ToolRes);
+      APart := MakeToolResultPart(ToolRes);
+      FHook.FireHook(htPostToolUse, 'tool_result',
+        HookPayloadToolResult(ACall.Name, ToolRes));
+      Exit(False);
+    end;
+    FFilePathHeld := LockPath;
+    FFilePathMode := Mode;
+  end;
+  Result := True;
+end;
+
+procedure TTurnRunner.ReleaseFileLane;
+var
+  Gate: TSchedGate;
+  Tbl: TPathLockTable;
+begin
+  if FFilePathHeld <> '' then
+  begin
+    Tbl := FTeam.PathLocks;
+    if Tbl <> nil then
+      Tbl.Release(FFilePathHeld, FFilePathMode);
+    FFilePathHeld := '';
+  end;
+  if FFileGateHeld then
+  begin
+    Gate := FTeam.SchedGate;
+    if Gate <> nil then
+      Gate.Leave(scFile, 1);
+    FFileGateHeld := False;
+  end;
 end;
 
 procedure TTurnRunner.SnapshotParentMsgs(out AParent: TMessageArray);

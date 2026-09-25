@@ -131,11 +131,13 @@ sequenceDiagram
 
 替代了旧的 `PermissionClassAllowsParallel` + 硬编码 git 黑名单（S8）。
 
-### 4.2.1 并发调度（D37 冻结）
+### 4.2.1 并发调度（D37 冻结 + E1/E2/E3 执行接线）
 
 > 详见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)
 > 与 [`../runtime/CONTRACT.md`](../runtime/CONTRACT.md) §3.8。
-> 全局准入 + 文件/执行/网络/媒体/元独立通道 + 同路径互斥。§4.2 语义不变。
+> 全局准入 + 文件/执行/网络/媒体/元独立通道 + 同路径互斥（E3 路径锁表实现）。
+> §4.2 语义不变。锁序：路径锁表锁为叶锁（等待时不持其他锁，不回调上层）；
+> 与门叶锁、jobs 注册表锁恒无死锁环。
 
 ### 4.3 暴露控制
 

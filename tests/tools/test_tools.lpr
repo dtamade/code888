@@ -40,6 +40,7 @@ uses
   code888.tools.question,
   code888.tools.patch,
   code888.tools.fetch,
+  code888.tools.flock,
   code888.shared.jsonscalar,
   code888.workspace.git,
   code888.session,
@@ -4034,6 +4035,108 @@ begin
   end;
 end;
 
+{ ── E3 路径锁 ───────────────────────────────────────────────────────────── }
+
+procedure TestFlockModeOf;
+begin
+  CheckEqual(Ord(plmWrite), Ord(PathLockModeOf('WriteFile', False)), 'write exclusive');
+  CheckEqual(Ord(plmWrite), Ord(PathLockModeOf('ApplyPatch', False)), 'patch exclusive');
+  CheckEqual(Ord(plmRead), Ord(PathLockModeOf('ReadFile', False)), 'read shared');
+  CheckEqual(Ord(plmRead), Ord(PathLockModeOf('Grep', False)), 'grep shared');
+  CheckEqual(Ord(plmRead), Ord(PathLockModeOf('Lsp', False)), 'lsp shared');
+end;
+
+procedure TestFlockReadShared;
+var
+  Tbl: TPathLockTable;
+  Reason: string;
+begin
+  Tbl := TPathLockTable.Create;
+  try
+    CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/a/b.txt', plmRead, Reason)), 'r1 hold');
+    CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/a/b.txt', plmRead, Reason)), 'r2 hold shared');
+    CheckEqual(Ord(pldQueue), Ord(Tbl.TryAcquire('/a/b.txt', plmWrite, Reason)), 'w queues');
+    CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/a/other.txt', plmWrite, Reason)), 'other path free');
+    Tbl.Release('/a/b.txt', plmRead);
+    Tbl.Release('/a/b.txt', plmRead);
+  finally
+    Tbl.Free;
+  end;
+end;
+
+procedure TestFlockWriteExclusive;
+var
+  Tbl: TPathLockTable;
+  Reason: string;
+begin
+  Tbl := TPathLockTable.Create;
+  try
+    CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/a/b.txt', plmWrite, Reason)), 'w hold');
+    CheckEqual(Ord(pldQueue), Ord(Tbl.TryAcquire('/a/b.txt', plmRead, Reason)), 'r queues on writer');
+    Tbl.Release('/a/b.txt', plmWrite);
+    CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/a/b.txt', plmRead, Reason)), 'r holds after release');
+    Tbl.Release('/a/b.txt', plmRead);
+  finally
+    Tbl.Free;
+  end;
+end;
+
+procedure TestFlockWritePriority;
+var
+  Tbl: TPathLockTable;
+  Reason: string;
+begin
+  { 写优先防饿死：写等待期间新读不兼容，只能排队 }
+  Tbl := TPathLockTable.Create;
+  try
+    CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/a/b.txt', plmRead, Reason)), 'r1 hold');
+    CheckEqual(Ord(pldQueue), Ord(Tbl.TryAcquire('/a/b.txt', plmWrite, Reason)), 'w queues try');
+    Tbl.Release('/a/b.txt', plmRead);
+    CheckEqual(Ord(pldHold), Ord(Tbl.Acquire('/a/b.txt', plmWrite, 5000, nil, Reason)), 'w holds after drain');
+    CheckEqual(Ord(pldQueue), Ord(Tbl.TryAcquire('/a/b.txt', plmRead, Reason)), 'new read queues on writer');
+    Tbl.Release('/a/b.txt', plmWrite);
+  finally
+    Tbl.Free;
+  end;
+end;
+
+procedure TestFlockCancelTimeout;
+var
+  Tbl: TPathLockTable;
+  Reason: string;
+  D: TPathLockDecision;
+  Src: ICancellationSource;
+begin
+  Tbl := TPathLockTable.Create;
+  try
+    CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/a/b.txt', plmWrite, Reason)), 'w hold');
+    Src := CreateCancellationSource;
+    Src.Cancel;
+    D := Tbl.Acquire('/a/b.txt', plmRead, -1, Src.Token, Reason);
+    CheckEqual(Ord(pldReject), Ord(D), 'cancelled rejects');
+    CheckTrue(Pos('cancelled', Reason) > 0, 'cancel named');
+    D := Tbl.Acquire('/a/b.txt', plmRead, 60, nil, Reason);
+    CheckEqual(Ord(pldReject), Ord(D), 'timeout rejects');
+    CheckTrue(Pos('timeout', Reason) > 0, 'timeout named');
+    Tbl.Release('/a/b.txt', plmWrite);
+  finally
+    Tbl.Free;
+  end;
+end;
+
+procedure TestFlockNormalize;
+var
+  Tbl: TPathLockTable;
+begin
+  Tbl := TPathLockTable.Create;
+  try
+    CheckEqual('/a/b.txt', Tbl.NormalizePath('/a/b.txt/'), 'trailing slash');
+    CheckEqual('/a/b.txt', Tbl.NormalizePath('  /a/b.txt  '), 'trimmed');
+  finally
+    Tbl.Free;
+  end;
+end;
+
 procedure TestK3FetchCancelled;
 var
   Ctx: TToolContext;
@@ -4866,6 +4969,12 @@ begin
   T.Test('K4 sandbox unavailable refuses', @TestK4SandboxUnavailableRefuses);
   T.Test('K2.1 jsonscalar single source', @TestK21JsonScalarSingleSource);
   T.Test('K3 fetch preregistered spec', @TestK3FetchRegistered);
+  T.Test('E3 flock mode', @TestFlockModeOf);
+  T.Test('E3 flock read shared', @TestFlockReadShared);
+  T.Test('E3 flock write exclusive', @TestFlockWriteExclusive);
+  T.Test('E3 flock write priority', @TestFlockWritePriority);
+  T.Test('E3 flock cancel timeout', @TestFlockCancelTimeout);
+  T.Test('E3 flock normalize', @TestFlockNormalize);
 
   if not T.Run then
     Halt(1);

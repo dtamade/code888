@@ -322,7 +322,8 @@
 | 错误处理 | TC-ERR | 5 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 5 | P1 |
-| **合计** | — | **43** | — |
+| 路径锁 | TC-FLOCK | 6 | P0 |
+| **合计** | — | **49** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
@@ -343,6 +344,18 @@
 | **D25** 目录名与 class；Phase3 必达集（GitDiff 显式占位） | TC-FUNC/DOMAIN 与 ReadFile/Git*/Write/Exec |
 | **D6** Read 并行；Write/Exec/Net/Meta 串行 | TC-EDGE-006/007, TC-DOMAIN-002 |
 | **D2** Exec 受控例外 | TC-INV-003, TC-EDGE-008 |
+| CONTRACT §6.1 E3 路径锁 | TC-FLOCK-001..006（test_tools：模式/读共享/写独占/写优先/取消超时/规范化） |
+
+### 路径锁门测（tests/tools/test_tools.lpr，E3）
+
+| 用例 | 断言 |
+|------|------|
+| TC-FLOCK-001 mode | WriteFile/ApplyPatch 独占，其余共享 |
+| TC-FLOCK-002 read shared | 双读同持；写排队；异路径互不干扰 |
+| TC-FLOCK-003 write exclusive | 写持有时读排队；释放后读可持 |
+| TC-FLOCK-004 write priority | 写等待期间新读不兼容；排空后写持有 |
+| TC-FLOCK-005 cancel timeout | 已取消/60ms 超时具名拒绝 |
+| TC-FLOCK-006 normalize | 尾斜杠与空白规范化 |
 
 ---
 
