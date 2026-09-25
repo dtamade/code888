@@ -178,12 +178,119 @@ begin
   CheckEqual(1, L.Composer.Height, 'narrow single input row');
 end;
 
+{ 左树容纳判定：wide 专属，窄屏/普通宽隐藏；三列挤压由 TuiLayoutTree 再守 }
+procedure TestTryTree;
+begin
+  CheckTrue(not TuiTryTree(70), '70 narrow no tree');
+  CheckTrue(not TuiTryTree(120), '120 normal no tree');
+  CheckTrue(not TuiTryTree(121 - 1), '120 still no tree');
+  CheckTrue(TuiTryTree(121), '121 wide tree alone fits');
+  CheckTrue(TuiTryTree(200), '200 tree fits');
+  CheckTrue(not TuiTryTree(79), '79 narrow');
+end;
+
+{ 左树装配：占主列左 32 列，主列区右移收窄，右栏不动；不足恒空不挤压 }
+procedure TestLayoutTree;
+var
+  L, B: TTuiLayout;
+begin
+  L := TuiLayoutTree(70, 24, False, True);
+  CheckEqual(0, L.Tree.Width, 'narrow no tree');
+  L := TuiLayoutTree(120, 24, False, True);
+  CheckEqual(0, L.Tree.Width, 'normal no tree');
+  CheckTrue(L.Breakpoint = bpNormal, '120 stays normal');
+
+  L := TuiLayoutTree(200, 24, False, False);
+  CheckEqual(0, L.Tree.Width, 'not wanted -> empty');
+  B := TuiLayout(200, 24, False);
+  CheckEqual(B.Scrollback.Width, L.Scrollback.Width, 'fallback equals base');
+
+  L := TuiLayoutTree(200, 24, False, True);
+  CheckEqual(32, L.Tree.Width, 'tree 32 cols');
+  CheckEqual(200 - 32, L.Scrollback.Width, 'main shrinks by 32');
+  CheckEqual(32, L.Scrollback.X, 'scrollback shifts right');
+  CheckEqual(0, L.Tree.X, 'tree at left');
+  CheckEqual(L.Scrollback.Top, L.Tree.Top, 'tree aligned with scrollback top');
+  CheckEqual(L.Scrollback.Height, L.Tree.Height, 'tree same height as scrollback');
+  CheckEqual(32, L.Composer.X, 'composer shifts right');
+  CheckEqual(L.Scrollback.Width, L.Composer.Width, 'composer same width as scrollback');
+
+  { 三列同开：右栏不动，主列扣 32 后仍 ≥ 80 }
+  L := TuiLayoutTree(200, 24, True, True);
+  B := TuiLayout(200, 24, True);
+  CheckEqual(32, L.Tree.Width, 'triple fits at 200');
+  CheckEqual(B.Side.Width, L.Side.Width, 'side untouched');
+  CheckEqual(B.Side.X, L.Side.X, 'side X untouched');
+  CheckEqual(B.Scrollback.Width - 32, L.Scrollback.Width, 'scrollback carves 32');
+  CheckTrue(L.Scrollback.Right <= L.Side.X, 'scrollback left of side');
+  CheckTrue(L.Tree.Right <= L.Scrollback.X, 'tree left of scrollback');
+
+  { 三列挤压：130 主列 86 扣 32 后不足 80，Tree 恒空不挤压右栏 }
+  L := TuiLayoutTree(130, 24, True, True);
+  CheckEqual(0, L.Tree.Width, 'triple squeeze hides tree');
+  B := TuiLayout(130, 24, True);
+  CheckEqual(B.Scrollback.Width, L.Scrollback.Width, 'squeeze fallback equals base');
+  CheckEqual(B.Side.Width, L.Side.Width, 'squeeze side untouched');
+
+  { 同宽单树可放：130 关右栏即放得下 }
+  L := TuiLayoutTree(130, 24, False, True);
+  CheckEqual(32, L.Tree.Width, 'single tree fits at 130 without side');
+end;
+
+{ 含树全尺寸扫描：纵向和=全屏、横向不越界、左右栏互不抢占 }
+procedure TestTreeScan;
+var
+  W, H: Integer;
+  L, B: TTuiLayout;
+  LSum: Integer;
+begin
+  for W := 20 to 300 do
+    for H := 5 to 60 do
+    begin
+      L := TuiLayoutTree(W, H, True, True);
+      B := TuiLayout(W, H, True);
+      if L.Tree.Width > 0 then
+      begin
+        CheckTrue(L.Breakpoint = bpWide, 'tree only when wide');
+        CheckEqual(32, L.Tree.Width, 'tree fixed 32');
+        CheckEqual(0, L.Tree.X, 'tree at left');
+        CheckEqual(B.Scrollback.Width - 32, L.Scrollback.Width, 'carve 32');
+        CheckEqual(B.Side.Width, L.Side.Width, 'side untouched');
+        CheckEqual(B.Side.X, L.Side.X, 'side X untouched');
+        CheckTrue(L.Tree.Right <= L.Scrollback.X, 'tree left of scrollback');
+        if L.Side.Width > 0 then
+          CheckTrue(L.Scrollback.Right <= L.Side.X, 'scrollback left of side');
+        CheckEqual(L.Scrollback.Top, L.Tree.Top, 'tree top aligned');
+        CheckEqual(L.Scrollback.Height, L.Tree.Height, 'tree height aligned');
+        CheckTrue(L.Scrollback.Width >= 80, 'main after carve >= 80');
+      end
+      else
+      begin
+        CheckEqual(B.Scrollback.Width, L.Scrollback.Width, 'hidden equals base sb');
+        CheckEqual(B.Side.Width, L.Side.Width, 'hidden side equals base');
+      end;
+      if L.Workbench.Height > 0 then
+        LSum := L.TopPad + L.Scrollback.Height + L.Hint.Height + L.Workbench.Height
+      else
+        LSum := L.TopPad + L.Scrollback.Height + L.Status.Height + L.Composer.Height;
+      CheckTrue(LSum = H, 'tree vertical sum at ' + IntToStr(W) + 'x' + IntToStr(H));
+      CheckTrue(L.Tree.Width + L.Scrollback.Width +
+        L.Side.Width + 1 <= W + 1, 'tree horizontal fit');
+      if L.Side.Width > 0 then
+        CheckTrue(L.Tree.Width + L.Scrollback.Width + 1 + L.Side.Width = W,
+          'triple widths sum at ' + IntToStr(W) + 'x' + IntToStr(H));
+    end;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui layout (M13 S9)');
   T.Test('breakpoint matrix (M13 S9)', @TestMatrix);
   T.Test('side capacity (M13 S9)', @TestTrySide);
   T.Test('workbench dynamic height (S19)', @TestWorkbenchHeight);
   T.Test('full-size scan invariants (M13 S9)', @TestScan);
+  T.Test('tree capacity (SESSION-TREE)', @TestTryTree);
+  T.Test('tree assembly (SESSION-TREE)', @TestLayoutTree);
+  T.Test('tree full-size scan (SESSION-TREE)', @TestTreeScan);
 
   if not T.Run then
     Halt(1);

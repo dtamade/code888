@@ -66,6 +66,12 @@ Scrollback 区允许**右侧装饰扩展**（元信息面板：预算/上下文/
 仅宽屏启用、`/panels` 可开关、**不承载对话语义、不改变消息流**
 （设计：`LAYOUT.md` §4；与 CONTRACT §4 三带语义不冲突）。
 
+Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘要，常驻导航）——
+仅宽屏启用、可折叠、窄屏整体隐藏、**只读不承载对话语义、不改变消息流**、
+数据源只走 `ISnapshotPort.ListRecent`（不扫目录、不持可写 Session）、
+无独立焦点循环（焦点模型沿用 `LAYOUT.md` §6）。
+（设计：`SESSION-TREE.md`；视觉定稿 `design/design5-tokyonight.json` 左 32 列）。
+
 可选 UX 展开（块类型、键位、parity 灵感）：[`DESIGN-FROM-GROK.md`](../archive/tui/DESIGN-FROM-GROK.md) — **非必读、非开工门槛**。
 
 ### 4.1 必达

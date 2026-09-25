@@ -49,6 +49,7 @@ const
   kWorkbenchFrames = kWorkbenchBorderH + kStatusH;  { 边框+状态行（非输入） }
   kTabbarH = CODE888_LAYOUT_TABBAR_H;
   kSubviewMaxH = CODE888_LAYOUT_SUBVIEW_MAX_H;
+  kTreeW = CODE888_LAYOUT_TREE_W;
 
 type
   TTuiBreakpoint = (bpNarrow, bpNormal, bpWide);
@@ -57,6 +58,8 @@ type
   TTuiLayout = record
     Scrollback: TRect;   { 消息列表区 }
     Side: TRect;         { 右栏面板；不可用为空矩形（W=0） }
+    Tree: TRect;         { 左会话树（SESSION-TREE.md）；仅 wide 且 TreeWanted，
+                           宽固定 kTreeW，不可用为空矩形（W=0）；窄屏/折叠隐藏 }
     Status: TRect;       { 状态条（容器内状态行）；short 为空（并入 composer） }
     Composer: TRect;     { 输入区（容器内）；short = 单行无边框 }
     Workbench: TRect;    { 工作台容器外框（含边框）；narrow/short 为空 }
@@ -71,6 +74,10 @@ type
 { 右栏容纳判定：sideW = min(W div 3, kSideMaxW) ≥ kSideMinW 且 主列 ≥ kMainMinW }
 function TuiTrySide(AWidth: Integer): Boolean;
 
+{ 左树容纳判定（SESSION-TREE.md §2）：仅 wide 且主列扣 32 后仍 ≥ kMainMinW；
+  窄屏/不足一律隐藏（返回 False），不挤压主列。 }
+function TuiTryTree(AWidth: Integer): Boolean;
+
 { 工作台输入行数（WORKBENCH §5 + S20 切换条/子视图预算）：
   上限 = min(H div 3, kWorkbenchMaxH) - 边框/状态/切换条/子视图最少 1 行 }
 function TuiWorkbenchInputLines(AHeight, AInputLines: Integer): Integer;
@@ -81,6 +88,13 @@ function TuiSubviewLines(AHeight, AInputLines: Integer): Integer;
 { 布局生成（纯函数）：F(W, H, SideWanted, InputLines) → rect 集合；
   InputLines 为容器内输入区行数（默认 1，可随多行输入增长） }
 function TuiLayout(AWidth, AHeight: Integer; ASideWanted: Boolean;
+  AInputLines: Integer = 1): TTuiLayout;
+
+{ 布局生成（含左树）：TreeWanted=False 或容纳失败时 Tree 为空矩；
+  左树占主列左 32 列，主列区 rect（Scrollback/Status/Composer/Workbench/
+  Subview/Hint）X 右移并收窄 32，右栏不动（互不抢占）；
+  窄屏/非 wide/主列扣 32 后不足最小宽时 Tree 恒空（不挤压）。 }
+function TuiLayoutTree(AWidth, AHeight: Integer; ASideWanted, ATreeWanted: Boolean;
   AInputLines: Integer = 1): TTuiLayout;
 
 implementation
@@ -96,6 +110,16 @@ begin
     SideW := kSideMaxW;
   MainW := AWidth - kSideGap - SideW;
   Result := (SideW >= kSideMinW) and (MainW >= kMainMinW);
+end;
+
+function TuiTryTree(AWidth: Integer): Boolean;
+begin
+  { wide 专属 + 整宽扣 32 后仍能放下主列最小宽（树单独存在时的必要条件；
+    与右栏同开的三列挤压由 TuiLayoutTree 按实际 Scrollback 宽度再守一次，
+    此处不抢占右栏判定）。 }
+  if not TuiTrySide(AWidth) then
+    Exit(False);
+  Result := (AWidth - kTreeW) >= kMainMinW;
 end;
 
 function TuiWorkbenchInputLines(AHeight, AInputLines: Integer): Integer;
@@ -226,6 +250,41 @@ begin
 
   Result.Scrollback := TRect.Make(0, Result.TopPad, MainW,
     AHeight - Result.TopPad - BottomH);
+end;
+
+{ 主列区 rect 右移并收窄 kTreeW（仅 Width>0 时；空矩保持空，不挤压） }
+procedure TuiShiftMain(var R: TRect);
+begin
+  if R.Width > 0 then
+    R := TRect.Make(R.X + kTreeW, R.Y, R.Width - kTreeW, R.Height);
+end;
+
+function TuiLayoutTree(AWidth, AHeight: Integer; ASideWanted, ATreeWanted: Boolean;
+  AInputLines: Integer): TTuiLayout;
+var
+  Base: TTuiLayout;
+begin
+  if not ATreeWanted then
+    Exit(TuiLayout(AWidth, AHeight, ASideWanted, AInputLines));
+  Base := TuiLayout(AWidth, AHeight, ASideWanted, AInputLines);
+  Result := Base;
+  { wide 专属：窄屏/普通宽一律隐藏，不挤压 }
+  if Base.Breakpoint <> bpWide then
+    Exit;
+  if not TuiTryTree(AWidth) then
+    Exit;
+  { 三列同开时主列扣 32 后仍须 ≥ 最小宽，否则 Tree 恒空（不挤压右栏） }
+  if Base.Scrollback.Width - kTreeW < kMainMinW then
+    Exit;
+  Result.Tree := TRect.Make(0, Base.Scrollback.Top, kTreeW,
+    Base.Scrollback.Height);
+  TuiShiftMain(Result.Scrollback);
+  TuiShiftMain(Result.Status);
+  TuiShiftMain(Result.Composer);
+  TuiShiftMain(Result.Workbench);
+  TuiShiftMain(Result.Subview);
+  TuiShiftMain(Result.Hint);
+  { Side 不动：左右栏互不抢占 }
 end;
 
 end.
