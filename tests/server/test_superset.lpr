@@ -3,6 +3,9 @@ program test_superset;
 
 uses
   nextpas.core.test,
+  nextpas.core.base,
+  nextpas.core.time,
+  nextpas.core.text.conv,
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.text.utf8,
@@ -18,6 +21,12 @@ uses
 
 var
   T: TTestSuite;
+
+{ 测试暂存根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。 }
+function TestTmpRoot(const AName: string): string;
+begin
+  Result := PathJoin2(GetTempDir, 'code888-' + AName + '-' + IntToStr(GetTickCount64));
+end;
 
 procedure TestTruncates80_NotSplitUTF8;
 var
@@ -104,9 +113,9 @@ begin
   MkdirAll(Home);
   platform_env_set('CODE888_HOME', PAnsiChar(AnsiString(Home)));
   try
-    WSKey := EncodeWorkspaceKey('/tmp/ws-superset-child');
+    WSKey := EncodeWorkspaceKey(TestTmpRoot('ws-superset-child'));
     SessId := 'sess-child-test-1';
-    S := TSession.Create(SessId, '/tmp/ws-superset-child');
+    S := TSession.Create(SessId, TestTmpRoot('ws-superset-child'));
     try
       S.EnablePersist(Home, WSKey);
       Msg := MakeMessage(S.NextId('msg'), mrUser, [MakeTextPart('hello user')]);

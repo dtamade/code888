@@ -33,6 +33,12 @@ var
   { M12 S13: 测试共享门闩表（跨连接同 session 串行）}
   GTestGates: TSessionGateTable;
 
+{ 测试暂存根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。 }
+function TestTmpRoot(const AName: string): string;
+begin
+  Result := PathJoin2(GetTempDir, 'code888-' + AName + '-' + IntToStr(GetTickCount64));
+end;
+
 { 客户端：连接 → 发请求 → 收集响应帧（按 id 取）}
 type
   TClient = record
@@ -130,7 +136,7 @@ var
 begin
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTask);
-  ClientOpen(C, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(C, TestTmpRoot('daemon') + IntToStr(GetTickCount64));
   R := ClientSend(C, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"d-1","root":"/tmp"}}');
   D := DecodeJsonRpcMessage(R);
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create result over tcp');
@@ -150,7 +156,7 @@ var
   R: string;
   Home: string;
 begin
-  Home := '/tmp/code888-daemon-gate-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('daemon-gate') + IntToStr(GetTickCount64 mod 1000000);
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTask);
   { 连接 1：create + turn }
@@ -185,7 +191,7 @@ var
 begin
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTask);
-  ClientOpen(C, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(C, TestTmpRoot('daemon') + IntToStr(GetTickCount64));
   F := FramePayload(
     '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"d-2","root":"/tmp"}}');
   C.Conn.Write(F[1], Length(F));
@@ -209,8 +215,8 @@ begin
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTask);
   Pool.Submit(@ServeConnTask);
-  ClientOpen(CA, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
-  ClientOpen(CB, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(CA, TestTmpRoot('daemon') + IntToStr(GetTickCount64));
+  ClientOpen(CB, TestTmpRoot('daemon') + IntToStr(GetTickCount64));
   R := ClientSend(CA, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-a","root":"/tmp"}}');
   D := DecodeJsonRpcMessage(R);
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connA create ok');
@@ -235,8 +241,8 @@ begin
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTask);
   Pool.Submit(@ServeConnTask);
-  ClientOpen(CA, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
-  ClientOpen(CB, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(CA, TestTmpRoot('daemon') + IntToStr(GetTickCount64));
+  ClientOpen(CB, TestTmpRoot('daemon') + IntToStr(GetTickCount64));
   { A 发请求但不读（占住服务端写，模拟慢客户端）}
   CA.Conn.Write(FramePayload(
     '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-slow","root":"/tmp"}}')[1],
@@ -398,7 +404,7 @@ var
 begin
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTask);
-  ClientOpen(C1, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(C1, TestTmpRoot('daemon') + IntToStr(GetTickCount64));
   D := DecodeJsonRpcMessage(ClientSend(C1,
     '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"pr-1","root":"/tmp"}}'));
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first conn create ok');
@@ -406,7 +412,7 @@ begin
   Pool.WaitAll;
   TSleep.ForDuration(TDuration.FromMilliseconds(100));
   Pool.Submit(@ServeConnTask);
-  ClientOpen(C2, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(C2, TestTmpRoot('daemon') + IntToStr(GetTickCount64));
   D := DecodeJsonRpcMessage(ClientSend(C2,
     '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"pr-2","root":"/tmp"}}'));
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'second conn create ok after pool reuse');
@@ -423,7 +429,7 @@ var
 begin
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTask);
-  ClientOpen(C1, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(C1, TestTmpRoot('daemon') + IntToStr(GetTickCount64));
   D := DecodeJsonRpcMessage(ClientSend(C1,
     '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"d-3","root":"/tmp"}}'));
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first connection ok');
@@ -450,7 +456,7 @@ var
 begin
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTaskAuth);
-  ClientOpen(C, '/tmp/code888-daemon-auth-' + IntToStr(GetTickCount64));
+  ClientOpen(C, TestTmpRoot('daemon-auth') + IntToStr(GetTickCount64));
   R := ClientSend(C, '{"jsonrpc":"2.0","id":1,"method":"initialize"}');
   D := DecodeJsonRpcMessage(R);
   CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unauth rejected over tcp');
@@ -486,7 +492,7 @@ var
   R: string;
   I: Integer;
 begin
-  GUdsPath := '/tmp/code888-daemon-' + IntToStr(GetTickCount64) + '.sock';
+  GUdsPath := TestTmpRoot('daemon') + IntToStr(GetTickCount64) + '.sock';
   GUdsDone := Event;
   Pool.Submit(@UdsDaemonTask);
   C.Buf := '';
@@ -544,7 +550,7 @@ var
   Raised: Boolean;
 begin
   OldPw := GetEnv('CODE888_SERVER_PASSWORD');
-  Home := '/tmp/code888-test-server-auth';
+  Home := TestTmpRoot('test-server-auth');
   if Exists(Home) then
     RemoveAll(Home);
   MkdirAll(Home);
@@ -614,7 +620,7 @@ var
   R: TJsonRpcMessage;
   Has, Stop: Boolean;
 begin
-  Srv := TAgentServer.Create('/tmp/code888-daemon-narrow-' + IntToStr(GetTickCount64), nil, nil);
+  Srv := TAgentServer.Create(TestTmpRoot('daemon-narrow') + IntToStr(GetTickCount64), nil, nil);
   try
     CheckEqual(Int64(0), Int64(Srv.CreateSlowPaths), 'initial slow 0');
     CheckEqual(Int64(0), Int64(Srv.ReloadCount), 'initial reload 0');
@@ -790,7 +796,7 @@ procedure TestK66DumpWrite;
 var
   Base, P, Back: string;
 begin
-  Base := '/tmp/code888-k66-' + IntToStr(GetTickCount64);
+  Base := TestTmpRoot('k66') + IntToStr(GetTickCount64);
   try
     CheckTrue(CrashDumpWrite(Base, 'serve-1',
       CrashDumpText('ECore', 'fake crash drill', 't')), 'write ok');
