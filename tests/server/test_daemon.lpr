@@ -17,6 +17,7 @@ uses
   nextpas.core.time,
   nextpas.core.time.base,
   nextpas.core.json,
+  code888.runtime.sched,
   code888.server.rpc,
   code888.server.transport,
   code888.server.agent,
@@ -69,21 +70,32 @@ begin
     C.Buf := Copy(C.Buf, C.Pos, Length(C.Buf) - C.Pos + 1);
     C.Pos := 1;
     SetLength(C.Buf, Length(C.Buf) + 4096);
-    N := C.Conn.Read(C.Buf[Length(C.Buf) - 4096 + 1], 4096);
+    try
+      N := C.Conn.Read(C.Buf[Length(C.Buf) - 4096 + 1], 4096);
+    except
+      on E: ENetworkError do
+        Exit('');                   { RST/对端已关：按 EOF 处理 }
+    end;
     if N = 0 then
       Exit('');                     { EOF：连接已结束 }
     SetLength(C.Buf, C.Pos - 1 + N);
   until False;
 end;
 
-{ 发请求 → 循环收帧直到响应（跳过事件帧）}
+{ 发请求 → 循环收帧直到响应（跳过事件帧）。写侧 RST/EPIPE 抛错时按 shed
+  处理（C3 超限关闭路径：写成功读 EOF 为常态，写抛错为竞态变体）。 }
 function ClientSend(var C: TClient; const AJson: string): string;
 var
   F, Payload: string;
   D: TJsonRpcDecodeResult;
 begin
   F := FramePayload(AJson);
-  C.Conn.Write(F[1], Length(F));
+  try
+    C.Conn.Write(F[1], Length(F));
+  except
+    on E: ENetworkError do
+      Exit('');
+  end;
   repeat
     Payload := ClientRecv(C);
     if Payload = '' then
@@ -315,6 +327,141 @@ begin
   CheckEqual(Int64(4), Int64(ConnMaxWorkers), 'explicit cap held');
   SetConnMaxWorkers(0);
   CheckEqual(Int64(0), Int64(ConnMaxWorkers), 'zero restores adaptive');
+end;
+
+{ C3 TC-MS-005：D37 shedding。SharedSchedGate 全局运行位占满后，
+  新连接 accept 即 shed：服务端关闭连接（客户端见 EOF），shed 计数 +1；
+  占位释放后恢复服务。
+  时序保证：先占满 → 发 shed 连接（期间 shutdown 控制连接尚未建，
+  占位天然覆盖它）→ 收 shed 结果 → 释放门 → 建 shutdown 连接关停。 }
+procedure TestDaemonAcceptSchedShedding;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  Shut, Extra: TClient;
+  D: TJsonRpcDecodeResult;
+  R, Home, Reason: string;
+  L: ITcpListener;
+  Held: Boolean;
+  BaseAcc, BaseShedS, BaseShedC: Int64;
+begin
+  SetConnMaxWorkers(8);
+  SetConnMaxConns(0);
+  try
+    Home := '/tmp/code888-daemon-shed-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    Reason := '';
+    Held := SharedSchedGate.TryEnter(scMeta, 16, Reason) = sdRun;
+    CheckTrue(Held, 'sched global saturated');
+    CheckTrue(SharedSchedGate.TryEnter(scMeta, 1, Reason) = sdQueue,
+      'sched saturated admits queue not run');
+    try
+      PoolClientOpen(Extra, L);
+      R := ClientSend(Extra, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"shed-1","root":"/tmp"}}');
+      ClientClose(Extra);
+      CheckTrue(R = '', 'shed conn closed by server (EOF)');
+      AcceptStats(BaseAcc, BaseShedS, BaseShedC);
+      CheckTrue(BaseShedS >= 1, 'shed counted by server');
+    finally
+      SharedSchedGate.Leave(scMeta, 16);
+    end;
+    { 恢复后服务正常 }
+    PoolClientOpen(Extra, L);
+    R := ClientSend(Extra, '{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":{"id":"shed-2","root":"/tmp"}}');
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'service restored after shed');
+    ClientClose(Extra);
+    PoolClientOpen(Shut, L);
+    R := ClientSend(Shut, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind in [rkResult, rkError]), 'shutdown served');
+    ClientClose(Shut);
+    CheckTrue(Ctl.WaitAllTimeout(10000000000), 'shed loop drained');
+  finally
+    SetConnMaxWorkers(0);
+    SetConnMaxConns(0);
+  end;
+end;
+
+{ C3 TC-MS-006：MaxConns 在途上限。设上限 3（2 业务 + 1 关停位）后，
+  第 3 个业务连接被关闭（shed 计数 +1），已接 2 个照常服务。
+  收尾策略：直接关全部客户端（FIN），服务端各任务读 EOF 结束归还 slot，
+  再建 shutdown 连接（此时位已空）关停——不做释放轮询（EOF 归还时序
+  由服务端任务结束保证，shutdown 连接自带一位）。 }
+procedure TestDaemonAcceptMaxConns;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  CA, CB, CC, Shut: TClient;
+  D: TJsonRpcDecodeResult;
+  R, Home: string;
+  L: ITcpListener;
+  BaseAcc, BaseShedS, BaseShedC: Int64;
+  AfterAcc, AfterShedS, AfterShedC: Int64;
+begin
+  SetConnMaxWorkers(8);
+  SetConnMaxConns(3);
+  try
+    CheckEqual(Int64(3), Int64(ConnMaxConns), 'maxconns injected');
+    Home := '/tmp/code888-daemon-maxc-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    { 先建 shutdown 连接（占 1 位，上限 3 下业务位剩 2；时序早于业务连接，
+      无先到先得竞态——shutdown 连接永不 shed）。 }
+    PoolClientOpen(Shut, L);
+    PoolClientOpen(CA, L);
+    PoolClientOpen(CB, L);
+    { 取连接快照基线：断言相对增量（多门测同进程串行，统计全局累积）。 }
+    AcceptStats(BaseAcc, BaseShedS, BaseShedC);
+    R := ClientSend(CA, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"maxc-a","root":"/tmp"}}');
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connA admitted');
+    R := ClientSend(CB, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"maxc-b","root":"/tmp"}}');
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connB admitted');
+    { 第 3 个业务连接（上限 3 含关停位，即超限）：超限关闭。
+      注：ClientSend 先写后读——RST 到达前写成功、读到 EOF，R='' 即 shed 证据。 }
+    PoolClientOpen(CC, L);
+    R := ClientSend(CC, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"maxc-c","root":"/tmp"}}');
+    ClientClose(CC);
+    CheckTrue(R = '', 'over-limit conn closed by server (EOF)');
+    AcceptStats(AfterAcc, AfterShedS, AfterShedC);
+    CheckTrue(AfterShedC > BaseShedC, 'maxconns shed counted');
+    { 收尾：关业务客户端 → 各服务端任务 EOF 结束归还 slot →
+      shutdown 连接（早建，占位中）发关停 → 循环排空。 }
+    ClientClose(CA);
+    ClientClose(CB);
+    TSleep.ForDuration(TDuration.FromMilliseconds(300));
+    R := ClientSend(Shut, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind in [rkResult, rkError]), 'shutdown served');
+    ClientClose(Shut);
+    CheckTrue(Ctl.WaitAllTimeout(10000000000), 'maxconns loop drained');
+  finally
+    SetConnMaxWorkers(0);
+    SetConnMaxConns(0);
+    CheckEqual(Int64(0), Int64(ConnMaxConns), 'maxconns restored to unlimited');
+  end;
+end;
+
+{ C3 MaxConns 注入边界面：负值归零；显式可持；零恢复不限。 }
+procedure TestDaemonMaxConnsEdges;
+begin
+  SetConnMaxConns(-3);
+  CheckEqual(Int64(0), Int64(ConnMaxConns), 'negative clamps to unlimited');
+  SetConnMaxConns(4);
+  CheckEqual(Int64(4), Int64(ConnMaxConns), 'explicit cap held');
+  SetConnMaxConns(0);
+  CheckEqual(Int64(0), Int64(ConnMaxConns), 'zero restores unlimited');
 end;
 
 { C2 TC-MS-004：突发 16 连接全服务（走 poller 就绪路径——ServeAcceptLoop
@@ -983,6 +1130,9 @@ begin
   T.Test('conn pool bounded + drains (C1)', @TestDaemonConnPoolBounded);
   T.Test('conn pool cap edges (C1)', @TestDaemonConnPoolCapEdges);
   T.Test('accept burst 16 drained (C2 TC-MS-004)', @TestDaemonAcceptBurst16);
+  T.Test('accept sched shedding (C3 TC-MS-005)', @TestDaemonAcceptSchedShedding);
+  T.Test('accept maxconns cap (C3 TC-MS-006)', @TestDaemonAcceptMaxConns);
+  T.Test('maxconns inject edges (C3)', @TestDaemonMaxConnsEdges);
   T.Test('create/turn over tcp', @TestDaemonCreateTurn);
   T.Test('same-session accumulates across conns (M12 S13)', @TestDaemonSameSessionAccumulate);
   T.Test('event push over tcp', @TestDaemonEventPush);

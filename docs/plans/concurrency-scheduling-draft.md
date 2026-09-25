@@ -11,8 +11,8 @@
 > （进程共享门与锁表）。并发调度四刀收口。
 > §8 资源池复用、§9 多会话形状为 2026-09-25 探讨落盘
 > （方向未冻结，待单模块排期）。
-> §10 连接层：C2 就绪 Accept 已冻结实现；C3（accept 背压）+ C4（按连接读就绪）
-> 设计已冻结（2026-09-25 §10.4），实现分两刀待排期。
+> §10 连接层：C2 就绪 Accept 已冻结实现（2026-09-25）；C3 accept 背压
+> 已冻结实现（2026-09-26 §10.4）；C4 按连接读就绪设计已冻结，实现待排期。
 > 原预研方向语义由 D37 承接，本文件保留三仓实证与拒绝项备查。
 
 ## 1. 问题
@@ -292,10 +292,11 @@ core 侧零反哺（facade 全现货）。
 - 门（`code888.runtime.sched`）：`SharedSchedGate.TryEnter(scMeta, 1, Reason)` 非阻塞 +
   `Leave`；全局 16/64，meta 通道 8/32。
 
-#### C3：accept 接 D37 + MaxConns 叠加（下一实现刀）
+#### C3：accept 接 D37 + MaxConns 叠加（2026-09-26 已冻结实现）
 
 接线点：`RunAcceptPollerLoop` 批量循环与 `RunAcceptPollLoop` 单路经新
-`TrySubmitAcceptedConn` 单源收敛（`SubmitAcceptedConn` 保持提交单源）。
+`TrySubmitAcceptedConn` 单源收敛（`SubmitAcceptedConn` 保持无门提交单源，
+MaxConns=0 直通沿用）。
 
 顺序（单 accept 线程串行）：`ConnGate.TryEnter` → `SchedGate.TryEnter(scMeta, 1)` →
 提交；任一步失败 → 关闭连接 + 归还已占位 + 计数。`ConnGate` 按连接生命周期持有
@@ -316,9 +317,14 @@ shedding 处理（关闭 + 计数，`Reason` 进 diag）。握手前无 JSON-RPC
 默认 0 = 不限，TC-MS-004 在默认下照常 16 全过）。计数：
 `TAcceptStats{Accepted, ShedSched, ShedConns}` + diag 行。
 
-门测：TC-MS-005（D37 shedding：`SetLimits` 收紧 meta/全局后突发，shed 计数 +
-存量服务 + 恢复默认）；TC-MS-006（MaxConns：设小上限后突发超限，超限关闭 +
-计数 + 排空）。TC-MS-002/003/004 在默认下保持绿。
+门测：TC-MS-005（D37 占满 shed：全局 16 位占满后新连接 EOF + 计数 + 释放恢复；
+`sdQueue` 不进 accept，只认 `sdRun`）+ TC-MS-006（MaxConns=3：shutdown 连接
+先建占 1 位，2 业务服务，第 3 业务超限关闭 + 计数；关全业务端后 shutdown
+关停排空）+ 注入边界（负值归零/显式可持/零恢复不限）。TC-MS-002/003/004
+在默认下保持绿（默认全直通）。
+实现注记：门测客户端 `ClientSend/ClientRecv` 写 RST/读 EOF 容忍（超限关闭
+竞态：写成功读 EOF 为常态，写抛错为变体）；`net.sync` 直引（`net` 伞包
+`ITcp*Runtime` 兼容别名已标 deprecated）。
 
 #### C4：按连接读就绪（后一实现刀，C3 之后）
 

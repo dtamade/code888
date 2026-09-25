@@ -12,11 +12,13 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.net,
+  nextpas.core.net.sync,
   nextpas.core.thread,
   nextpas.core.time.cpu,
   nextpas.core.errors,
   nextpas.core.sync,
   code888.version,
+  code888.runtime.sched,
   code888.config,
   code888.server.rpc,
   code888.server.agent,
@@ -84,12 +86,21 @@ procedure ServeAcceptLoop(const AListener: ITcpListener; const AHome: string;
 procedure SetConnMaxWorkers(AMax: Integer);
 function ConnMaxWorkers: Integer;
 
+{ C3：MaxConns 在途上限注入（0=不限；负值归零；调用期解引，下次建循环生效） }
+procedure SetConnMaxConns(AMax: Integer);
+function ConnMaxConns: Integer;
+{ C3：accept 判决计数快照（Accepted=已提交；ShedSched=D37 shed；ShedConns=MaxConns shed） }
+procedure AcceptStats(out AAccepted, AShedSched, AShedConns: Int64);
+function AcceptShedSched: Int64;
+function AcceptShedConns: Int64;
+
 implementation
 
 uses
   nextpas.core.sync.intf,
   nextpas.core.platform.io,
-  nextpas.core.platform.io.base;
+  nextpas.core.platform.io.base,
+  nextpas.core.net.server.base;
 
 { C2：accept 就绪态（poller 全局句柄；shutdown 路径 best-effort 唤醒）。
   poller 由 Accept 循环线程创建/关闭；GAcceptPollerValid 为 false 时
@@ -134,6 +145,64 @@ end;
 function ConnMaxWorkers: Integer;
 begin
   Result := GConnMaxWorkers;
+end;
+
+{ C2：accept 就绪态（poller 全局句柄；shutdown 路径 best-effort 唤醒）。
+  poller 由 Accept 循环线程创建/关闭；GAcceptPollerValid 为 false 时
+  唤醒为无操作（循环未建或已拆，StopEv 照常收敛关停）。 }
+{ C3：在途上限与判决计数（GConnMaxConns=0 不限；计数本地，observer 后继；
+  accept 单线程写 + 门测读，GStatsMu 守护）。 }
+var
+  GConnMaxConns: Integer = 0;
+  GAccepted, GShedSched, GShedConns: Int64;
+  GStatsMu: INativeMutex;
+
+function StatsMu: INativeMutex;
+begin
+  if GStatsMu = nil then
+    GStatsMu := Mutex;
+  Result := GStatsMu;
+end;
+
+{ C3：MaxConns 注入（0=不限；负值归零；调用期解引，下次建循环生效） }
+procedure SetConnMaxConns(AMax: Integer);
+begin
+  if AMax < 0 then
+    AMax := 0;
+  GConnMaxConns := AMax;
+end;
+
+function ConnMaxConns: Integer;
+begin
+  Result := GConnMaxConns;
+end;
+
+procedure AcceptStats(out AAccepted, AShedSched, AShedConns: Int64);
+begin
+  StatsMu.Acquire;
+  try
+    AAccepted := GAccepted;
+    AShedSched := GShedSched;
+    AShedConns := GShedConns;
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+function AcceptShedSched: Int64;
+var
+  A, S, C: Int64;
+begin
+  AcceptStats(A, S, C);
+  Result := S;
+end;
+
+function AcceptShedConns: Int64;
+var
+  A, S, C: Int64;
+begin
+  AcceptStats(A, S, C);
+  Result := C;
 end;
 
 { M12 后置刀: 全局关停事件（control/shutdown 置位；Accept 轮询线程据此
@@ -382,6 +451,121 @@ begin
   Pool.SubmitDirect(Args, @ServeConnDirect);
 end;
 
+{ C3：在途 slot（MaxConns 生命周期持有；接口持有防悬垂；server 释放后
+  在飞连接仍可安全 Leave）。Slot 与 Args 同进同出（ServeConnSlotDirect
+  收尾先服务后归还再释放）。 }
+type
+  PConnSlotArgs = ^TConnSlotArgs;
+  TConnSlotArgs = record
+    Args: PTConnArgs;
+    Gate: ITcpServerConnGate;
+  end;
+
+procedure ServeConnSlotDirect(AData: Pointer);
+var
+  Slot: PConnSlotArgs;
+begin
+  Slot := PConnSlotArgs(AData);
+  try
+    ServeAgentConnection(Slot^.Args^.Conn, Slot^.Args^.Home,
+      Slot^.Args^.Gates, Slot^.Args^.Token, Slot^.Args^.Cfg,
+      Slot^.Args^.ToolsEnabled);
+  finally
+    Dispose(Slot^.Args);
+    try
+      Slot^.Gate.Leave;
+    finally
+      Dispose(Slot);
+    end;
+  end;
+end;
+
+{ C3：accept 判决提交单源（poller 批量循环与旧轮询单路共用）。
+  顺序（单 accept 线程串行）：ConnGate.TryEnter（MaxConns>0 才建 gate 进；
+  0=不限直通）→ SchedGate.TryEnter(scMeta, 1)（瞬时准入；提交后即 Leave，
+  只占提交瞬间；queue/reject 统一按 shed 处理）→ 提交。
+  任一步失败 → 关闭连接 + 归还已占位 + 计数；accept 线程永不阻塞
+  （只用 TryEnter，不用 Enter）。Result=True=已提交；False=已 shed 关闭。 }
+function TrySubmitAcceptedConn(const Pool: IThreadPool;
+  const Gates: TSessionGateTable; const AConn: ITcpStream; const AHome: string;
+  const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
+  const ConnGate: ITcpServerConnGate; const SchedGate: TSchedGate): Boolean;
+var
+  Args: PTConnArgs;
+  Slot: PConnSlotArgs;
+  Reason: string;
+  D: TSchedDecision;
+begin
+  Result := False;
+  if (ConnGate <> nil) and (not ConnGate.TryEnter) then
+  begin
+    StatsMu.Acquire;
+    try
+      Inc(GShedConns);
+    finally
+      StatsMu.Release;
+    end;
+    try
+      AConn.Close;
+    except
+      on E: TObject do
+        ;
+    end;
+    Exit(False);
+  end;
+  Reason := '';
+  D := SchedGate.TryEnter(scMeta, 1, Reason);
+  if D <> sdRun then
+  begin
+    if ConnGate <> nil then
+      ConnGate.Leave;
+    StatsMu.Acquire;
+    try
+      Inc(GShedSched);
+    finally
+      StatsMu.Release;
+    end;
+    try
+      AConn.Close;
+    except
+      on E: TObject do
+        ;
+    end;
+    Exit(False);
+  end;
+  try
+    SchedGate.Leave(scMeta, 1);
+  except
+    on E: TObject do
+      ;
+  end;
+  StatsMu.Acquire;
+  try
+    Inc(GAccepted);
+  finally
+    StatsMu.Release;
+  end;
+  if ConnGate <> nil then
+  begin
+    { 在途持有：slot 与 args 同生命周期，经 ServeConnSlotDirect 收尾归还 }
+    New(Args);
+    Args^.Conn := AConn;
+    Args^.Home := AHome;
+    Args^.Gates := Gates;
+    Args^.Token := AAuthToken;
+    Args^.Cfg := ACfg;
+    Args^.ToolsEnabled := AToolsEnabled;
+    New(Slot);
+    Slot^.Args := Args;
+    Slot^.Gate := ConnGate;
+    Pool.SubmitDirect(Slot, @ServeConnSlotDirect);
+  end
+  else
+    SubmitAcceptedConn(Pool, Gates, AConn, AHome, AAuthToken, ACfg,
+      AToolsEnabled);
+  Result := True;
+end;
+
 { C2：poller 唤醒标记（listener 条目 UserData=nil；wake 条目=本标记，
   与 core readiness WAKE_USERDATA 同形）。 }
 const
@@ -399,7 +583,8 @@ function RunAcceptPollerLoop(const Lr: ITcpListenerRuntime;
   const ASockRt: ITcpSocketRuntime; const AHome: string;
   const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
   const Pool: IThreadPool; const Gates: TSessionGateTable;
-  const StopEv: IEvent): Boolean;
+  const StopEv: IEvent; const ConnGate: ITcpServerConnGate;
+  const SchedGate: TSchedGate): Boolean;
 var
   Poller: TPlatformPoller;
   Entries: array[0..7] of TPlatformPollEntry;
@@ -438,15 +623,15 @@ begin
             platform_poller_drain_wake(Poller);
             Continue;
           end;
-          { listener 就绪：批量取连接（单轮有界，防风暴独占） }
+          { listener 就绪：批量取连接（单轮有界，防风暴独占；C3 双门判决） }
           Batch := 0;
           while Batch < ACCEPT_BATCH_MAX do
           begin
             Conn := nil;
             if Lr.TryAccept(Conn) <> tarAccepted then
               Break;
-            SubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken,
-              ACfg, AToolsEnabled);
+            TrySubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken,
+              ACfg, AToolsEnabled, ConnGate, SchedGate);
             Inc(Batch);
           end;
         end;
@@ -461,11 +646,13 @@ begin
 end;
 
 { 旧轮询 Accept 循环（回退路径：无原生句柄/poller 不可用时原语义）。
-  非阻塞 TryAccept + 50ms 事件节拍；shutdown 置位经 StopEv 即时唤醒。 }
+  非阻塞 TryAccept + 50ms 事件节拍；shutdown 置位经 StopEv 即时唤醒。
+  C3 双门判决与 poller 路同单源。 }
 procedure RunAcceptPollLoop(const Lr: ITcpListenerRuntime; const AHome: string;
   const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
   const Pool: IThreadPool; const Gates: TSessionGateTable;
-  const StopEv: IEvent);
+  const StopEv: IEvent; const ConnGate: ITcpServerConnGate;
+  const SchedGate: TSchedGate);
 var
   Conn: ITcpStream;
 begin
@@ -473,8 +660,8 @@ begin
   begin
     Conn := nil;
     if (Lr <> nil) and (Lr.TryAccept(Conn) = tarAccepted) then
-      SubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken, ACfg,
-        AToolsEnabled)
+      TrySubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken, ACfg,
+        AToolsEnabled, ConnGate, SchedGate)
     else
     begin
       { 无连接：等到 50ms 节拍或 shutdown 置位（立即返回）}
@@ -487,6 +674,8 @@ end;
 { Accept 主循环（TCP/UDS 共用）：每连接一个池任务。
   C2：poller 就绪驱动（无连接时阻塞零空转；shutdown 即时唤醒；
   就绪后批量取连接，上限 64/轮；poller 不可用时回退旧 50ms 轮询）。
+  C3：accept 双门（ConnGate 在途 + SchedGate scMeta 瞬时，TrySubmit 单源；
+  默认全直通，行为不变）。
   停止时 GPool.Shutdown 等存量连接（含 writer）结束，进程可干净退出。
   C1：池上限经 GConnMaxWorkers 固定（默认 0 自适应）；线程按需启动，
   空闲容量不预创建 futex 睡眠线程（core 池语义）。 }
@@ -499,12 +688,18 @@ var
   StopEv: IEvent;
   Lr: ITcpListenerRuntime;
   SockRt: ITcpSocketRuntime;
+  ConnGate: ITcpServerConnGate;
 begin
   Pool := ThreadPool(GConnMaxWorkers);
   GPool := Pool;
   Gates := TSessionGateTable.Create;
   StopEv := Event;
   GStopEvent := StopEv;
+  { C3：在途门（MaxConns>0 才建；调用期解引，下次建循环生效；
+    接口持有，循环结束释放，在飞连接照常 Leave） }
+  ConnGate := nil;
+  if GConnMaxConns > 0 then
+    ConnGate := TTcpServerConnGate.Create(UInt32(GConnMaxConns));
   { 切换非阻塞 accept（轮询/就绪两路皆需；退出无需唤醒阻塞调用）}
   Lr := nil;
   AListener.QueryInterface(ITcpListenerRuntime, Lr);
@@ -517,11 +712,12 @@ begin
       if (Lr <> nil) and (SockRt <> nil) and
         (SockRt.NativeSocketHandle <> 0) and
         RunAcceptPollerLoop(Lr, SockRt, AHome, AAuthToken, ACfg,
-          AToolsEnabled, Pool, Gates, StopEv) then
+          AToolsEnabled, Pool, Gates, StopEv, ConnGate,
+          SharedSchedGate) then
         { poller 路径已跑完整循环 }
       else
         RunAcceptPollLoop(Lr, AHome, AAuthToken, ACfg, AToolsEnabled,
-          Pool, Gates, StopEv);
+          Pool, Gates, StopEv, ConnGate, SharedSchedGate);
     except
       on E: ENetworkError do
         { fallback 阻塞 Accept 路径（Lr=nil 理论不可达）中的 listener 错误
@@ -531,6 +727,7 @@ begin
   finally
     GStopEvent := nil;
     Gates.Free;
+    ConnGate := nil;
     AListener.Close;
     { 优雅关停：等存量连接任务（处理 + writer）结束再返回 }
     if GPool <> nil then
