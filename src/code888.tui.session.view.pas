@@ -279,9 +279,10 @@ function SessionViewConfirmInputText(const AFeedback: string): string;
 function SessionViewConfirmFeedbackRow: string;
 function SessionViewConfirmActionRow: string;
 function SessionViewConfirmDenyRow: string;
-{ 确认框整盒绘制（标题/理由/分隔/输入或动作两行；按盒宽-2 截断；
-  与 RenderConfirmBox 旧内联逐字节一致；调用方只算盒几何）。 }
-procedure SessionViewConfirmBoxRender(ABuf: TBuffer; LX, LY, LBoxW: Integer;
+{ 确认框内容行文（理由/分隔/输入或动作两行；行文由 confirm 纯函数批量构造后
+  传入；外壳走 code888.tui.modal + RenderConfirmBox 内聚；旧整块绘制已随
+  剩余模态迁移移除）。 }
+procedure SessionViewConfirmRows(ABuf: TBuffer; AX, AY, AContentW: Integer;
   const ATool, AReason, AFeedback: string; AFeedbackMode: Boolean;
   const ATheme: TSessionTheme);
 { 复核框高纯函数（行数 + 3，下限 5；与旧内联逐字节一致）。 }
@@ -416,26 +417,15 @@ function SessionViewPickerListRows(ABuf: TBuffer; LX, LRow, ABottomEdge, LBoxW,
   LTop, LBottom, ASel: Integer; const AMetas: TSessionMetaArray;
   const AFiltered: array of Integer; const AGroups: array of Integer;
   const ATheme: TSessionTheme): Integer;
-{ 模态行块绘制（搜索命中/对比结果/候选/对话节点四段共用；按盒宽-2 截断，
-  选中 Focus 否则 Dim/Surface，下缘钳制；返回推进后行号；
-  与 RenderModal 旧内联四循环逐字节一致；ASel = -1 表无选中）。 }
-function SessionViewModalRows(ABuf: TBuffer; LX, ARow, ABottomLimit, ABoxW,
-  ASel: Integer; const ATexts: array of string;
-  const ATheme: TSessionTheme): Integer;
-{ 模态动作栏样式（可用 Focus，否则 Dim/Surface；[jump]/[select]/[close]
-  三段共用；可用判定由 export JumpOn/SelectOn/NoDiff 侧守）。 }
-function SessionViewModalActionStyle(AOn: Boolean;
-  const ATheme: TSessionTheme): TStyle;
-{ 模态对话段盒几何（BoxH = 节点 + 4；Y = 底锚 56 宽；
-  与 RenderModal 对话段旧内联逐字节一致）。 }
-procedure SessionViewModalDialogGeom(const ALayout: TSessionLayout;
-  LSub: Integer; out ABoxH, AY: Integer);
-{ 模态对话段整块绘制（标题/节点行块/统计脚注/分隔/动作栏；行文由 export
-  批量构造后传入，截断与样式内聚此处；与 RenderModal 对话段旧内联逐字节
-  一致；调用方只算节点集与盒几何）。 }
-procedure SessionViewModalDialogRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Integer;
-  const ATitle: string; const ARowTexts: array of string;
-  const AFooter, AAction: string; const ATheme: TSessionTheme);
+{ 模态内容行绘制（对话/搜索/对比结果/对比候选四段共用；按 ContentW 截断；
+  选中 Focus，否则 Popup.Text/Dim on Popup.Background；调用方算好行号；
+  外壳（标题/[x]/分隔/动作/滚动）一律走 code888.tui.modal）。 }
+procedure SessionViewModalPopupRow(ABuf: TBuffer; AX, AY: Integer;
+  const AText: string; AContentW: Integer; ASelected, ADim: Boolean;
+  const ATheme: TSessionTheme);
+{ 模态对话段行文（标题/节点行/统计脚注/动作栏；行文由 export 批量构造后传入；
+  外壳与绘制走 code888.tui.modal + SessionViewModalRender 内聚；旧整块绘制
+  已随全量迁移移除）。 }
 { 下一图片占位序号（composer 现有占位符数 + 1；刀 57/刀 58 两路共用；
   与 PasteToComposer/TryPasteClipboardImage 旧内联一致）。 }
 function SessionViewNextPlaceholderNo(const AText: string): Integer;
@@ -461,24 +451,9 @@ procedure SessionViewSlashMenuHead(ABuf: TBuffer; var ARowBase: Integer;
 procedure SessionViewSlashMenuTail(ABuf: TBuffer; const AFilter, ASuffix: string;
   ATopRow, AHintRow, ARowBase, ASubX, ASubW: Integer; AShortBar: Boolean;
   const ATheme: TSessionTheme);
-{ 模态搜索段整块绘制（标题/查询行/命中区/分隔/动作栏；行文批量传入；
-  与 RenderModal 搜索段旧内联逐字节一致；0 命中空态占位行内聚此处）。 }
-procedure SessionViewModalSearchRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Integer;
-  const ATitle, AQuery: string; ASel: Integer;
-  const ARowTexts: array of string; AJumpOn: Boolean;
-  const ATheme: TSessionTheme);
-{ 模态对比结果段整块绘制（标题/统计行/空差或差异行块/分隔/动作栏；
-  与 RenderModal 对比结果段旧内联逐字节一致）。 }
-procedure SessionViewModalDiffResultRender(ABuf: TBuffer;
-  LX, LY, LBoxW, LBoxH: Integer; const ATitle, AStatsLine: string;
-  ASel: Integer; const ARowTexts: array of string; ANoDiff: Boolean;
-  const ATheme: TSessionTheme);
-{ 模态对比候选段整块绘制（标题/空态或计数+候选行块/分隔/动作栏；
-  与 RenderModal 对比候选段旧内联逐字节一致）。 }
-procedure SessionViewModalDiffPickerRender(ABuf: TBuffer;
-  LX, LY, LBoxW, LBoxH: Integer; const ATitle, ACandCount: string;
-  ASel: Integer; const ARowTexts: array of string; ASelectOn: Boolean;
-  const ATheme: TSessionTheme);
+{ 模态搜索/对比段行文（标题/查询与统计行/命中区/动作栏；行文批量传入；
+  外壳与绘制走 code888.tui.modal + SessionViewModalRender 内聚；旧整块绘制
+  已随全量迁移移除）。 }
 { todo 空态/全成/溢出文本纯函数（与旧内联逐字节一致；截断仍由调用方单点执行）。 }
 function SessionViewTodoEmptyText: string;
 function SessionViewTodoDoneText(ATotal: Integer): string;
@@ -695,6 +670,7 @@ uses
   nextpas.core.text.width,
   code888.tui.input,
   code888.tui.motion,
+  code888.tui.modal,
   code888.tui.dirty,
   code888.tui.link,
   code888.tui.clipimage;
@@ -1397,38 +1373,30 @@ begin
   Result := ' Enter=批准  Esc=拒绝 ';
 end;
 
-procedure SessionViewConfirmBoxRender(ABuf: TBuffer; LX, LY, LBoxW: Integer;
+procedure SessionViewConfirmRows(ABuf: TBuffer; AX, AY, AContentW: Integer;
   const ATool, AReason, AFeedback: string; AFeedbackMode: Boolean;
   const ATheme: TSessionTheme);
 var
   LRow: Integer;
 begin
-  LRow := LY;
-  ABuf.SetString(LX + 1, LRow,
-    ClipToWidth(SessionViewConfirmTitle(ATool), LBoxW - 2),
-    ThemeStyleFocus(ATheme));
-  Inc(LRow);
-  ABuf.SetString(LX + 1, LRow,
-    ClipToWidth(SessionViewConfirmReasonText(AReason), LBoxW - 2),
-    StyleFgBg(ATheme.Dim, ATheme.Surface));
-  Inc(LRow);
-  ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(ATheme));
+  LRow := AY;
+  SessionViewModalPopupRow(ABuf, AX, LRow,
+    SessionViewConfirmReasonText(AReason), AContentW, False, True, ATheme);
   Inc(LRow);
   if AFeedbackMode then
   begin
-    ABuf.SetString(LX + 1, LRow,
-      ClipToWidth(SessionViewConfirmInputText(AFeedback), LBoxW - 2),
-      ThemeStyleFocus(ATheme));
+    SessionViewModalPopupRow(ABuf, AX, LRow,
+      SessionViewConfirmInputText(AFeedback), AContentW, True, False, ATheme);
     Inc(LRow);
-    ABuf.SetString(LX + 1, LRow, SessionViewConfirmFeedbackRow,
-      StyleFgBg(ATheme.Dim, ATheme.Surface));
+    SessionViewModalPopupRow(ABuf, AX, LRow,
+      SessionViewConfirmFeedbackRow, AContentW, False, True, ATheme);
     Exit;
   end;
-  ABuf.SetString(LX + 1, LRow, SessionViewConfirmActionRow,
-    ThemeStyleFocus(ATheme));
+  SessionViewModalPopupRow(ABuf, AX, LRow,
+    SessionViewConfirmActionRow, AContentW, True, False, ATheme);
   Inc(LRow);
-  ABuf.SetString(LX + 1, LRow, SessionViewConfirmDenyRow,
-    StyleFgBg(ATheme.Dim, ATheme.Surface));
+  SessionViewModalPopupRow(ABuf, AX, LRow,
+    SessionViewConfirmDenyRow, AContentW, False, True, ATheme);
 end;
 
 function SessionViewReviewBoxHeight(ARowN: Integer): Integer;
@@ -1773,44 +1741,23 @@ begin
     ABuf.SetString(LX + 2, Result, '(no matches)', ThemeStyleDim(ATheme));
 end;
 
-function SessionViewModalRows(ABuf: TBuffer; LX, ARow, ABottomLimit, ABoxW,
-  ASel: Integer; const ATexts: array of string;
-  const ATheme: TSessionTheme): Integer;
+procedure SessionViewModalPopupRow(ABuf: TBuffer; AX, AY: Integer;
+  const AText: string; AContentW: Integer; ASelected, ADim: Boolean;
+  const ATheme: TSessionTheme);
 var
-  LK: Integer;
   LText: string;
 begin
-  Result := ARow;
-  for LK := 0 to System.Length(ATexts) - 1 do
-  begin
-    if Result >= ABottomLimit then
-      Break;
-    LText := ATexts[LK];
-    if System.Length(LText) > ABoxW - 2 then
-      LText := ClipToWidth(LText, ABoxW - 2);
-    if ASel = LK then
-      ABuf.SetString(LX + 1, Result, LText, ThemeStyleFocus(ATheme))
-    else
-      ABuf.SetString(LX + 1, Result, LText,
-        StyleFgBg(ATheme.Dim, ATheme.Surface));
-    Inc(Result);
-  end;
-end;
-
-function SessionViewModalActionStyle(AOn: Boolean;
-  const ATheme: TSessionTheme): TStyle;
-begin
-  if AOn then
-    Result := ThemeStyleFocus(ATheme)
+  LText := AText;
+  if Integer(StringDisplayWidth(LText)) > AContentW then
+    LText := TruncateToWidth(LText, AContentW);
+  if ASelected then
+    ABuf.SetString(AX, AY, LText, ThemeStyleFocus(ATheme))
+  else if ADim then
+    ABuf.SetString(AX, AY, LText,
+      StyleFgBg(ATheme.Dim, ATheme.Popup.Background))
   else
-    Result := StyleFgBg(ATheme.Dim, ATheme.Surface);
-end;
-
-procedure SessionViewModalDialogGeom(const ALayout: TSessionLayout;
-  LSub: Integer; out ABoxH, AY: Integer);
-begin
-  ABoxH := LSub + 4;
-  AY := BottomBox(ALayout, 56, ABoxH).Y;
+    ABuf.SetString(AX, AY, LText,
+      StyleFgBg(ATheme.Popup.Text, ATheme.Popup.Background));
 end;
 
 function SessionViewNextPlaceholderNo(const AText: string): Integer;
@@ -1881,130 +1828,6 @@ begin
       ThemeStyleSoft(ATheme));
   if ARowBase < AHintRow then
     ABuf.ClearRect(TRect.Make(ASubX, ARowBase, ASubW, AHintRow - ARowBase));
-end;
-
-procedure SessionViewModalDialogRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Integer;
-  const ATitle: string; const ARowTexts: array of string;
-  const AFooter, AAction: string; const ATheme: TSessionTheme);
-var
-  LRow: Integer;
-  LText: string;
-begin
-  LRow := LY;
-  LText := ATitle;
-  if System.Length(LText) > LBoxW - 2 then
-    LText := ClipToWidth(LText, LBoxW - 2);
-  ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(ATheme));
-  Inc(LRow);
-  LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW, -1,
-    ARowTexts, ATheme);
-  ABuf.SetString(LX + 1, LRow, AFooter,
-    StyleFgBg(ATheme.Dim, ATheme.Surface));
-  Inc(LRow);
-  ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(ATheme));
-  Inc(LRow);
-  LText := AAction;
-  if System.Length(LText) > LBoxW - 2 then
-    LText := ClipToWidth(LText, LBoxW - 2);
-  ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(ATheme));
-end;
-
-procedure SessionViewModalSearchRender(ABuf: TBuffer; LX, LY, LBoxW, LBoxH: Integer;
-  const ATitle, AQuery: string; ASel: Integer;
-  const ARowTexts: array of string; AJumpOn: Boolean;
-  const ATheme: TSessionTheme);
-var
-  LRow: Integer;
-  LText: string;
-begin
-  LRow := LY;
-  LText := ATitle;
-  if System.Length(LText) > LBoxW - 2 then
-    LText := ClipToWidth(LText, LBoxW - 2);
-  ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(ATheme));
-  Inc(LRow);
-  ABuf.SetString(LX + 1, LRow, AQuery,
-    StyleFgBg(ATheme.Dim, ATheme.Surface));
-  Inc(LRow);
-  if System.Length(ARowTexts) = 0 then
-  begin
-    ABuf.SetString(LX + 1, LRow, 'no matches',
-      StyleFgBg(ATheme.Dim, ATheme.Surface));
-    Inc(LRow);
-  end
-  else
-    LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW,
-      ASel, ARowTexts, ATheme);
-  ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(ATheme));
-  Inc(LRow);
-  ABuf.SetString(LX + 1, LRow, ' [jump]  [close] ',
-    SessionViewModalActionStyle(AJumpOn, ATheme));
-end;
-
-procedure SessionViewModalDiffResultRender(ABuf: TBuffer;
-  LX, LY, LBoxW, LBoxH: Integer; const ATitle, AStatsLine: string;
-  ASel: Integer; const ARowTexts: array of string; ANoDiff: Boolean;
-  const ATheme: TSessionTheme);
-var
-  LRow: Integer;
-  LText: string;
-begin
-  LRow := LY;
-  LText := ATitle;
-  if System.Length(LText) > LBoxW - 2 then
-    LText := ClipToWidth(LText, LBoxW - 2);
-  ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(ATheme));
-  Inc(LRow);
-  ABuf.SetString(LX + 1, LRow, AStatsLine,
-    StyleFgBg(ATheme.Dim, ATheme.Surface));
-  Inc(LRow);
-  if ANoDiff then
-  begin
-    ABuf.SetString(LX + 1, LRow, 'no differences',
-      StyleFgBg(ATheme.Dim, ATheme.Surface));
-    Inc(LRow);
-  end
-  else
-    LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW,
-      ASel, ARowTexts, ATheme);
-  ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(ATheme));
-  Inc(LRow);
-  ABuf.SetString(LX + 1, LRow, ' [jump]  [close] ',
-    SessionViewModalActionStyle(not ANoDiff, ATheme));
-end;
-
-procedure SessionViewModalDiffPickerRender(ABuf: TBuffer;
-  LX, LY, LBoxW, LBoxH: Integer; const ATitle, ACandCount: string;
-  ASel: Integer; const ARowTexts: array of string; ASelectOn: Boolean;
-  const ATheme: TSessionTheme);
-var
-  LRow: Integer;
-  LText: string;
-begin
-  LRow := LY;
-  LText := ATitle;
-  if System.Length(LText) > LBoxW - 2 then
-    LText := ClipToWidth(LText, LBoxW - 2);
-  ABuf.SetString(LX + 1, LRow, LText, ThemeStyleFocus(ATheme));
-  Inc(LRow);
-  if System.Length(ARowTexts) = 0 then
-  begin
-    ABuf.SetString(LX + 1, LRow, 'no targets',
-      StyleFgBg(ATheme.Dim, ATheme.Surface));
-    Inc(LRow);
-  end
-  else
-  begin
-    ABuf.SetString(LX + 1, LRow, ACandCount,
-      StyleFgBg(ATheme.Dim, ATheme.Surface));
-    Inc(LRow);
-    LRow := SessionViewModalRows(ABuf, LX, LRow, LY + LBoxH - 2, LBoxW,
-      ASel, ARowTexts, ATheme);
-  end;
-  ABuf.SetString(LX + 1, LRow, '─', ThemeStyleFocus(ATheme));
-  Inc(LRow);
-  ABuf.SetString(LX + 1, LRow, ' [select]  [close] ',
-    SessionViewModalActionStyle(ASelectOn, ATheme));
 end;
 
 function SessionViewTodoEmptyText: string;
@@ -2465,27 +2288,61 @@ procedure SessionViewModalRender(ABuf: TBuffer; const ALayout: TSessionLayout;
 var
   LRoot, LSub: Integer;
   LNodes: array of Integer;
-  LBoxW, LBoxH, LX, LY: Integer;
+  LRowTexts: TStringArray;
+  LTitle, LAction, LLine, LFooter: string;
   LS: TSubtreeStats;
-  LHitN: Integer;
+  LHitN, LContentN, LMaxVis, LAvail, LI, LRow, LShow: Integer;
+  LG: TModalGeom;
+  LNoDiff: Boolean;
 begin
   if AModal.Root = '' then
     Exit;
   LRoot := SessionExportRootNode(ATree, AModal.Root);
   if LRoot < 0 then
     Exit;
-  BoxWidthX(ALayout, 56, 0, LBoxW, LX);
+  { 外壳一律走 code888.tui.modal：圆角 + 标题/[x] + 内右 1 列 │/█；
+    内容行走 SessionViewModalPopupRow（Popup token），无滚动时槽位还给内容。 }
   if AModal.SearchOpen then
   begin
     LHitN := System.Length(ACache.SearchHits);
-    SessionExportModalGeom(ALayout.Scrollback.Bottom,
-      ALayout.Scrollback.Y, LHitN, CODE888_TUI_MODAL_SEARCH_MAX_HITS,
-      LBoxH, LY);
-    SessionViewModalSearchRender(ABuf, LX, LY, LBoxW, LBoxH,
-      SessionExportSearchTitle(AModal.Root, AModal.Search),
-      SessionExportSearchQueryLine(AModal.Search, LHitN),
-      AModal.SearchSel,
-      SessionExportSearchRowTexts(ATree, AModel, ACache.SearchHits),
+    LRowTexts := SessionExportSearchRowTexts(ATree, AModel, ACache.SearchHits);
+    LTitle := SessionExportSearchTitle(AModal.Root, AModal.Search);
+    LLine := SessionExportSearchQueryLine(AModal.Search, LHitN);
+    if LHitN = 0 then
+      LContentN := 2
+    else
+      LContentN := 1 + LHitN;
+    LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+      ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56,
+      1 + CODE888_TUI_MODAL_SEARCH_MAX_HITS, LContentN);
+    ModalRenderBox(ABuf, LG, LTitle, ATheme);
+    LRow := LG.Y + 3;
+    if LG.ViewH > 0 then
+    begin
+      SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LLine, LG.ContentW,
+        False, True, ATheme);
+      Inc(LRow);
+      if LHitN = 0 then
+      begin
+        if LG.ViewH >= 2 then
+          SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, 'no matches',
+            LG.ContentW, False, True, ATheme);
+      end
+      else
+      begin
+        LShow := LHitN;
+        if LShow > LG.ViewH - 1 then
+          LShow := LG.ViewH - 1;
+        for LI := 0 to LShow - 1 do
+        begin
+          SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LRowTexts[LI],
+            LG.ContentW, AModal.SearchSel = LI, False, ATheme);
+          Inc(LRow);
+        end;
+      end;
+    end;
+    ModalRenderTrack(ABuf, LG, LContentN, 0, ATheme);
+    ModalRenderFooter(ABuf, LG, ' [jump]  [close] ',
       SessionExportModalJumpOn(LHitN), ATheme);
     Exit;
   end;
@@ -2494,41 +2351,122 @@ begin
     if AModal.DiffResult then
     begin
       LHitN := System.Length(ACache.DiffItems);
-      SessionExportModalGeom(ALayout.Scrollback.Bottom,
-        ALayout.Scrollback.Y, LHitN, 8, LBoxH, LY);
-      SessionViewModalDiffResultRender(ABuf, LX, LY, LBoxW, LBoxH,
-        SessionExportDiffResultTitle,
-        SessionExportDiffStatsLine(ACache.DiffStats),
-        AModal.DiffResSel,
-        SessionExportDiffRowTexts(ATree, ACache.DiffItems),
-        SessionExportModalNoDiff(ACache.DiffStats.Dropped,
-          ACache.DiffStats.Added), ATheme);
+      LRowTexts := SessionExportDiffRowTexts(ATree, ACache.DiffItems);
+      LNoDiff := SessionExportModalNoDiff(ACache.DiffStats.Dropped,
+        ACache.DiffStats.Added);
+      LTitle := SessionExportDiffResultTitle;
+      LLine := SessionExportDiffStatsLine(ACache.DiffStats);
+      if LNoDiff then
+        LContentN := 2
+      else
+        LContentN := 1 + LHitN;
+      LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+        ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56, 9, LContentN);
+      ModalRenderBox(ABuf, LG, LTitle, ATheme);
+      LRow := LG.Y + 3;
+      if LG.ViewH > 0 then
+      begin
+        SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LLine, LG.ContentW,
+          False, True, ATheme);
+        Inc(LRow);
+        if LNoDiff then
+        begin
+          if LG.ViewH >= 2 then
+            SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, 'no differences',
+              LG.ContentW, False, True, ATheme);
+        end
+        else
+        begin
+          LShow := LHitN;
+          if LShow > LG.ViewH - 1 then
+            LShow := LG.ViewH - 1;
+          for LI := 0 to LShow - 1 do
+          begin
+            SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LRowTexts[LI],
+              LG.ContentW, AModal.DiffResSel = LI, False, ATheme);
+            Inc(LRow);
+          end;
+        end;
+      end;
+      ModalRenderTrack(ABuf, LG, LContentN, 0, ATheme);
+      ModalRenderFooter(ABuf, LG, ' [jump]  [close] ', not LNoDiff, ATheme);
     end
     else
     begin
       LHitN := System.Length(ACache.DiffCands);
-      SessionExportModalGeom(ALayout.Scrollback.Bottom,
-        ALayout.Scrollback.Y, LHitN, 8, LBoxH, LY);
-      SessionViewModalDiffPickerRender(ABuf, LX, LY, LBoxW, LBoxH,
-        SessionExportDiffPickerTitle,
-        SessionExportDiffCandCountText(LHitN),
-        AModal.DiffSel,
-        SessionExportDiffCandRowTexts(ATree, AModel, ACache.DiffCands),
+      LRowTexts := SessionExportDiffCandRowTexts(ATree, AModel, ACache.DiffCands);
+      LTitle := SessionExportDiffPickerTitle;
+      LLine := SessionExportDiffCandCountText(LHitN);
+      if LHitN = 0 then
+        LContentN := 1
+      else
+        LContentN := 1 + LHitN;
+      LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+        ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56, 9, LContentN);
+      ModalRenderBox(ABuf, LG, LTitle, ATheme);
+      LRow := LG.Y + 3;
+      if LG.ViewH > 0 then
+      begin
+        if LHitN = 0 then
+          SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, 'no targets',
+            LG.ContentW, False, True, ATheme)
+        else
+        begin
+          SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LLine, LG.ContentW,
+            False, True, ATheme);
+          Inc(LRow);
+          LShow := LHitN;
+          if LShow > LG.ViewH - 1 then
+            LShow := LG.ViewH - 1;
+          for LI := 0 to LShow - 1 do
+          begin
+            SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LRowTexts[LI],
+              LG.ContentW, AModal.DiffSel = LI, False, ATheme);
+            Inc(LRow);
+          end;
+        end;
+      end;
+      ModalRenderTrack(ABuf, LG, LContentN, 0, ATheme);
+      ModalRenderFooter(ABuf, LG, ' [select]  [close] ',
         SessionExportModalSelectOn(LHitN), ATheme);
     end;
     Exit;
   end;
   LNodes := SessionExportDialogNodes(ATree, LRoot);
   LSub := System.Length(LNodes);
-  SessionViewModalDialogGeom(ALayout, LSub, LBoxH, LY);
+  LRowTexts := SessionExportDialogRowTexts(ATree, AModel, LNodes, LSub);
   LS := SubtreeStats(ATree, LRoot);
-  SessionViewModalDialogRender(ABuf, LX, LY, LBoxW, LBoxH,
-    SessionExportDialogTitle(AModal.Root),
-    SessionExportDialogRowTexts(ATree, AModel, LNodes, LSub),
-    SessionExportSubtreeFooterText(LS),
-    SessionExportModalActionText(AModal.Sel,
-      SessionExportActCount(ATree, AModal.Root, LRoot, kModalActCount),
-      SessionModalActionNames), ATheme);
+  LFooter := SessionExportSubtreeFooterText(LS);
+  LAction := SessionExportModalActionText(AModal.Sel,
+    SessionExportActCount(ATree, AModal.Root, LRoot, kModalActCount),
+    SessionModalActionNames);
+  LContentN := LSub + 1;
+  LAvail := Integer(ALayout.Scrollback.Height) - 6;
+  if LAvail < 1 then
+    LAvail := 1;
+  if LContentN < LAvail then
+    LMaxVis := LContentN
+  else
+    LMaxVis := LAvail;
+  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56, LMaxVis, LContentN);
+  LTitle := SessionExportDialogTitle(AModal.Root);
+  ModalRenderBox(ABuf, LG, LTitle, ATheme);
+  LRow := LG.Y + 3;
+  LShow := LSub;
+  if LShow > LG.ViewH then
+    LShow := LG.ViewH;
+  for LI := 0 to LShow - 1 do
+  begin
+    SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LRowTexts[LI],
+      LG.ContentW, False, False, ATheme);
+    Inc(LRow);
+  end;
+  if LSub + 1 <= LG.ViewH then
+    SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LFooter, LG.ContentW,
+      False, True, ATheme);
+  ModalRenderTrack(ABuf, LG, LContentN, 0, ATheme);
+  ModalRenderFooter(ABuf, LG, LAction, True, ATheme);
 end;
 
 function SessionViewRow0(ATotalRows, AChromeRows, ASlack: Int64;

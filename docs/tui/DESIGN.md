@@ -111,7 +111,14 @@ Hidden ──(grab 把手 / 快捷键)──▶ Opening ──(TAnimator 完成)
 
 ---
 
-## 3. 模态窗口（S3，fafafa 风格）
+## 3. 模态窗口（S3，fafafa 风格 + MODAL.md 可复用外壳）
+
+> 外壳单源：`code888.tui.modal`（`MODAL.md`）——圆角 + 标题/[x] + 上分隔 +
+> 内容侧框 + 下分隔 + 居中动作 + 底框，滚动轨 `│` + 拇指 `█` 前景式
+> （`Popup.Scrollbar/Thumb` on `Popup.Background`，`ThemeValidate` 两档硬门）；
+> 对话 / 搜索 / 对比候选 / 对比结果四分支已全量迁移（`SessionViewModalRender`），
+> 几何 `BoxW ≤ 56` 居中 + 底锚 + 钳制，`BoxH = 内容 + 6`，无滚动时槽位还给内容。
+> 本节 ASCII 为形态示意（配置/表单/编辑器三态），逐 cell 验收以 MODAL.md + test_modal 为准。
 
 ### 3.1 居中模态 + 两侧透出（无 dim）
 

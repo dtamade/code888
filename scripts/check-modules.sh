@@ -94,10 +94,10 @@ proto_denied() {
   esac
 }
 
-# tui 四子域（清单见 docs/plans/tui-allowlist.md；60 单元全覆盖无遗漏）
+# tui 四子域（清单见 docs/plans/tui-allowlist.md；61 单元全覆盖无遗漏）
 # core(12)：app/app.status/app.view/loop/loop.services/port/facade/launch/
 #   launch.policy/runtimeport/runtimeport.cells/foldpersist
-# view(20)：blockrender/dirty/input/layout/render/render.row/review/scroll/
+# view(21)：blockrender/dirty/input/layout/modal/render/render.row/review/scroll/
 #   scrollback.*(7)/selection/terminal/tree/tree.nav/tree.tokens
 # session(10)：session/session.*(9)
 # feature(18)：mermaid/mermaid.*(6)/syntax/complete/slash/motion/statusproc/
@@ -105,7 +105,7 @@ proto_denied() {
 tui_dom() {
   case "$1" in
     code888.tui.app|code888.tui.app.status|code888.tui.app.view|code888.tui.loop|code888.tui.loop.services|code888.tui.port|code888.tui.facade|code888.tui.launch|code888.tui.launch.policy|code888.tui.runtimeport|code888.tui.runtimeport.cells|code888.tui.foldpersist) echo core ;;
-    code888.tui.blockrender|code888.tui.dirty|code888.tui.input|code888.tui.layout|code888.tui.render|code888.tui.render.row|code888.tui.review|code888.tui.scroll|code888.tui.scrollback.compat|code888.tui.scrollback.layout|code888.tui.scrollback.mermaid|code888.tui.scrollback.model|code888.tui.scrollback.projection|code888.tui.scrollback.types|code888.tui.scrollback.viewport|code888.tui.selection|code888.tui.terminal|code888.tui.tree|code888.tui.tree.nav|code888.tui.tree.tokens) echo view ;;
+    code888.tui.blockrender|code888.tui.dirty|code888.tui.input|code888.tui.layout|code888.tui.modal|code888.tui.render|code888.tui.render.row|code888.tui.review|code888.tui.scroll|code888.tui.scrollback.compat|code888.tui.scrollback.layout|code888.tui.scrollback.mermaid|code888.tui.scrollback.model|code888.tui.scrollback.projection|code888.tui.scrollback.types|code888.tui.scrollback.viewport|code888.tui.selection|code888.tui.terminal|code888.tui.tree|code888.tui.tree.nav|code888.tui.tree.tokens) echo view ;;
     code888.tui.session|code888.tui.session.*) echo session ;;
     code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage) echo feature ;;
     *) echo other ;;
@@ -137,7 +137,7 @@ tui_denied() {
     code888.tui.loop|code888.tui.loop.services|code888.tui.launch|code888.tui.facade|code888.tui.runtimeport) return 1 ;;
   esac
   case "$unit" in
-    code888.tui.blockrender|code888.tui.dirty|code888.tui.input|code888.tui.layout|code888.tui.render|code888.tui.render.row|code888.tui.review|code888.tui.scroll|code888.tui.scrollback.compat|code888.tui.scrollback.layout|code888.tui.scrollback.mermaid|code888.tui.scrollback.model|code888.tui.scrollback.projection|code888.tui.scrollback.types|code888.tui.scrollback.viewport|code888.tui.selection|code888.tui.terminal|code888.tui.tree|code888.tui.tree.nav|code888.tui.tree.tokens)
+    code888.tui.blockrender|code888.tui.dirty|code888.tui.input|code888.tui.layout|code888.tui.modal|code888.tui.render|code888.tui.render.row|code888.tui.review|code888.tui.scroll|code888.tui.scrollback.compat|code888.tui.scrollback.layout|code888.tui.scrollback.mermaid|code888.tui.scrollback.model|code888.tui.scrollback.projection|code888.tui.scrollback.types|code888.tui.scrollback.viewport|code888.tui.selection|code888.tui.terminal|code888.tui.tree|code888.tui.tree.nav|code888.tui.tree.tokens)
       case "$dep" in code888.tui.session|code888.tui.session.*) return 0 ;; esac
       case "$dep" in code888.tui.app|code888.tui.loop|code888.tui.loop.services|code888.tui.launch|code888.tui.facade|code888.tui.runtimeport) return 0 ;; esac
       return 1 ;;

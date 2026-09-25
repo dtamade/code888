@@ -5,8 +5,9 @@ unit code888.tui.img;
  * 像素→cell 适配 / 指纹哈希）。零 IO、零状态，可单测。
  *
  * 数据模型：pkImage.ImageRef 携带 data URI（`data:image/png;base64,…`），
- * 对齐 opencode attachment.url；渲染面把解码字节经 core
- * `PlaceImageEncoded`（kitty f=100 直传，终端自解码）挂到消息流占位块。
+ * 对齐 opencode attachment.url；渲染面把解码字节经半块 ▀ 真彩直写挂到
+ * 消息流占位块（kitty f=100 原生直传待 core P5 回接：TImageManager.Resolve
+ * 上层队列，终端 EndFrame 侧消费）。
  * 尺寸适配锚 grok-build `fit_image_to_cells`（cell 宽高比 0.5）。
  *}
 

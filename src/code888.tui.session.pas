@@ -666,6 +666,7 @@ uses
   nextpas.core.exception,
   nextpas.core.fs,
   code888.protocol,
+  code888.tui.modal,
   code888.tui.session.derive,
   code888.tui.session.mermaid,
   code888.tui.session.input;
@@ -3437,7 +3438,9 @@ begin
   if LWB then
   begin
     { 状态行 = 容器内最暗层（fg1/Dim；WORKBENCH §3.1 Surface 底）：
-      S20 后位于 Status rect（切换条/子视图区上方），非底边上 1 行 }
+      S20 后位于 Status rect（切换条/子视图区上方），非底边上 1 行。
+      底色按文本 span 铺（StatusSpan 区间；span 外为容器底 Border 色——
+      span 只管文本区间与 spinner，不定整行底；three band 门测取 span 内列）。 }
     ABuf.FillRect(TRect.Make(LX0, ALayout.Status.Y,
       LXMax - LX0, 1), ' ', StyleFgBg(FTheme.Soft, FTheme.Surface));
   end
@@ -3559,20 +3562,23 @@ procedure TuiSession.RenderConfirmBox(ABuf: TBuffer; const ALayout: TSessionLayo
 const
   kMaxW = 56;
 var
-  LBoxW, LBoxH, LX, LY: Integer;
-  LBox: TRect;
+  LG: TModalGeom;
 begin
   if not FConfirm.Open then
     Exit;
-  LBoxH := 5;
-  LBox := CenterBox(ALayout, kMaxW, LBoxH, 20);
-  LBoxW := LBox.Width;
-  LX := LBox.X;
-  LY := LBox.Y;
-  { 整盒绘制单源见 session.view（ConfirmBoxRender 纯编排：标题/理由/
-    分隔/输入或动作两行，截断口径不变）。 }
-  SessionViewConfirmBoxRender(ABuf, LX, LY, LBoxW, FConfirm.Tool,
-    FConfirm.Reason, FConfirm.Feedback, FConfirm.FeedbackMode, FTheme);
+  { 外壳走 code888.tui.modal（标题 + [x] + 内容 + 动作；内容 3 行固定，
+    滚动恒隐藏）。 }
+  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, kMaxW, 3, 3);
+  ModalRenderBox(ABuf, LG, SessionViewConfirmTitle(FConfirm.Tool), FTheme);
+  SessionViewConfirmRows(ABuf, LG.X + 1, LG.Y + 3, LG.ContentW,
+    FConfirm.Tool, FConfirm.Reason, FConfirm.Feedback,
+    FConfirm.FeedbackMode, FTheme);
+  ModalRenderTrack(ABuf, LG, 3, 0, FTheme);
+  if FConfirm.FeedbackMode then
+    ModalRenderFooter(ABuf, LG, ' Enter=提交拒绝  Esc=直接拒绝 ', True, FTheme)
+  else
+    ModalRenderFooter(ABuf, LG, ' Enter=批准  Esc=拒绝 ', True, FTheme);
 end;
 
 procedure TuiSession.SetConfirmPending(const ATool, AReason: string);

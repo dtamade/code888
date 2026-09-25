@@ -187,7 +187,8 @@ begin
 end;
 
 { 图片放置候选（sbImage 块可见行带收集；循环末统一放置：
-  kitty=PlaceImageEncoded 源带裁剪、ipHalfBlock=直写可见带 ▀ 色块 cell） }
+  kitty 原生直传待 core P5 回接（TImageManager.Resolve 上层队列），当前
+  一律半块 ▀ 色块 cell 直写可见带） }
 const
   { ▀ U+2580 UPPER HALF BLOCK（UTF-8 三字节）；fg=上像素 bg=下像素。
     须保持 Byte 数组类型布局（untyped 形参按字节读）。
@@ -462,6 +463,8 @@ var
   LSkip: Integer;
   LImgPlaces: array of TImagePlaceRec;
   LPlaceCount: Integer;
+  LHalfCols, LHalfRows: Integer;
+  LHalfCells: TTuiHalfCells;
   LImgBlock: Integer;
   LImgTop: Integer;
   LImgLastRow: Integer;
@@ -624,9 +627,9 @@ begin
     LKind := AModel.BlockAt(LView[I].BlockIndex).Kind;
     LCurrHalf := False;
     { 刀 23 图片块：占位行文本化（像素模式=空格；降级=首行元数据）；
-      可见行带收集到放置列表（循环末统一 PlaceImageEncoded，图片挂屏
-      时 core EndFrame 负责传输/放置）。刀 60：部分可见 → 源带裁剪
-      放置（kitty x/y/w/h；半块写可见行带），不再等滚动稳定 }
+      可见行带收集到放置列表（循环末统一半块 ▀ 直写；kitty 原生直传待
+      core P5 回接）。刀 60：部分可见 → 可见行带子矩阵（半块 Band0 行
+      偏移；kitty 源带裁剪待回接后恢复），不再等滚动稳定 }
     if LKind = sbImage then
     begin
       LImg := AModel.BlockAt(LView[I].BlockIndex).Image;
@@ -731,8 +734,7 @@ begin
       end;
     end;
   { 刀 23：末尾结算最后一块 + 放置可见图片块（居中于 buffer 宽；
-    kitty 数据直传 f=100 + 刀 60 源带裁剪；刀 55 ipHalfBlock 直写 ▀
-    真彩色块 cell） }
+    半块 ▀ 真彩色块 cell 直写；kitty 原生直传待 core P5 回接） }
   if LImgBlock >= 0 then
     SettlePlace;
   if ABuf <> nil then
@@ -768,19 +770,43 @@ begin
     end
     else
     begin
+      { core Buffer.PlaceImageEncoded 已迁出（ex-buffer 纯 cell 化，图片走
+        TImageManager.Resolve 上层队列，终端 P5 回接前无调用点）——kitty
+        原生直传暂不可达，降级半块真彩（与 ipHalfBlock 同画法；解码失败
+        则保留占位文本，fail-closed 不抛）。 }
       LX := (Integer(ABuf.Width) - LImgPlaces[I].Cols) div 2;
       if LX < 0 then
         LX := 0;
-      { 刀 60：SrcH>0 = 部分可见源带（kitty x/y/w/h 裁剪放置）；
-        SrcH=0 = 整图（core 侧零回归） }
-      ABuf.PlaceImageEncoded(LImgPlaces[I].Meta.Hash,
-        TRect.Make(LX, LImgPlaces[I].Top,
-          LImgPlaces[I].Cols, LImgPlaces[I].Rows),
-        @LImgPlaces[I].Bytes[0],
-        LImgPlaces[I].Meta.ByteLen,
-        LImgPlaces[I].Meta.Width, LImgPlaces[I].Meta.Height,
-        0, LImgPlaces[I].SrcY,
-        LImgPlaces[I].Meta.Width, LImgPlaces[I].SrcH);
+      LHalfCols := 0;
+      LHalfRows := 0;
+      LHalfCells := nil;
+      if TuiImageHalfBlockFromPng(LImgPlaces[I].Bytes, kTuiImageMaxCols,
+        kTuiImageMaxRows, LHalfCols, LHalfRows, LHalfCells) then
+      begin
+        for LR := 0 to LImgPlaces[I].Rows - 1 do
+        begin
+          for LC := 0 to LImgPlaces[I].Cols - 1 do
+          begin
+            if (LC >= LHalfCols) or
+               (LImgPlaces[I].Band0 + LR >= LHalfRows) then
+              Continue;
+            LCellPtr := ABuf.CellAt(LX + LC, LImgPlaces[I].Top + LR);
+            if LCellPtr = nil then
+              Continue;
+            { ▀ U+2580（UTF-8 三字节）；fg=上像素 bg=下像素 }
+            Assert(System.Length(HalfBlockGlyph) = 3);
+            CellSetSymbolBytes(LCellPtr^, HalfBlockGlyph, 3, 1);
+            with LHalfCells[((LImgPlaces[I].Band0 + LR) *
+              LHalfCols) + LC] do
+            begin
+              LCellPtr^.Fg := RgbColor(TopR, TopG, TopB);
+              LCellPtr^.Bg := RgbColor(BotR, BotG, BotB);
+            end;
+          end;
+          { 直写绕过 SetString → 手动标脏（与半块路径同口径） }
+          TuiMarkDirtyFull(ABuf, FDirty, LImgPlaces[I].Top + LR);
+        end;
+      end;
     end;
   end;
   FRow0 := ARow0;

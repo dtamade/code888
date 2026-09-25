@@ -9,13 +9,13 @@ uses
   nextpas.core.fs,
   code888.hooks.runner;
 
-{ t18b 聚合清单（Plan §9：27 lpr + 3 编译单元 = 30；声明前置，过程区仅复用）。 }
+{ t18b 聚合清单（Plan §9：27 lpr + test_modal = 28 lpr + 3 编译单元 = 31；声明前置，过程区仅复用）。 }
 const
-  kTuiGateLprs: array[0..26] of string = (
+  kTuiGateLprs: array[0..27] of string = (
     'test_app.lpr', 'test_blockrender.lpr', 'test_complete.lpr',
     'test_dirty.lpr', 'test_foldpersist.lpr', 'test_img.lpr',
     'test_input.lpr', 'test_layout.lpr', 'test_link.lpr',
-    'test_loop.lpr', 'test_mermaid.lpr', 'test_motion.lpr',
+    'test_loop.lpr', 'test_mermaid.lpr', 'test_modal.lpr', 'test_motion.lpr',
     'test_promptlib.lpr', 'test_render.lpr', 'test_review.lpr',
     'test_runner.lpr', 'test_scroll.lpr', 'test_scrollback.lpr',
     'test_sel_session.lpr', 'test_selection.lpr', 'test_session.lpr',
@@ -400,7 +400,7 @@ begin
   end;
 end;
 
-{ 27 lpr 全在 + 均为真门测（TTestSuite + ≥1 T.Test + Halt(1) 失败信号，经剥注释防注释充数）。 }
+{ 28 lpr 全在 + 均为真门测（TTestSuite + ≥1 T.Test + Halt(1) 失败信号，经剥注释防注释充数）。 }
 procedure TestTuiGates27Lpr;
 var
   I: Integer;
@@ -422,7 +422,7 @@ begin
     CheckTrue(Pos('Halt(1)', LStripped) > 0, 't18b: fail signal: ' + kTuiGateLprs[I]);
     Inc(LFound);
   end;
-  CheckEqual(Int64(27), Int64(LFound), 't18b: 27 lpr gates aggregated');
+  CheckEqual(Int64(28), Int64(LFound), 't18b: 28 lpr gates aggregated');
 end;
 
 { 3 编译单元全在 + 可编译形状（unit + interface/implementation，经剥注释）。 }

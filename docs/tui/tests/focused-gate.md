@@ -360,7 +360,8 @@
 | 不变量 | TC-INV | 7 | P0 |
 | 依赖约束 | TC-DEP | 5 | P1 |
 | D27 产品/性能 | TC-D27 | 12 | P0/P1 |
-| **合计** | — | **49** | — |
+| 模态外壳 | TC-MODAL | 9 | P0 |
+| **合计** | — | **58** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE / D27）
 
@@ -376,10 +377,25 @@
 | ARCH §5 邻模块 | TC-DEP-002/003, TC-FUNC-006 |
 | ARCH §7 快照只读 / Cancel | TC-INV-003/005, TC-ERR-001 |
 | **D10 / D16 / D21 / D27** | TC-INV-001/005/006/007, TC-D27-*, TC-DEP-004/005 |
+| CONTRACT §4.1 模态可复用外壳（M13 收口） | TC-MODAL-001..009（test_modal：几何居中底锚/钳制/隐藏/命中拖拽/外框轨拇指） |
 | 可选 UX 附录（曾对照 grok-build；非依赖、非开工门槛，本门测不以其为准） | TC-D27-001..003, TC-INV-006 |
 
 ---
 
-> **口径注记**：合计 49 = 本门测**规范用例数**（设计态，含 S41-S44 4 项）；实现态执行 = `make test-tui` 26 个二进制套件（含 `test_tui_theme 73`）。两者不混算；套件/条目全量数唯一权威 = ROADMAP §8（design-conventions §6.3）。
+### 模态外壳门测（tests/tui/test_modal.lpr，M13 收口）
+
+| 用例 | 断言 |
+|------|------|
+| TC-MODAL-001 geom center/bottom/cap | 盒宽钳制 56、居中 x、底锚 y、溢出需滚动、内容宽缩 1 列 |
+| TC-MODAL-002 geom no scroll reclaims | 适配时无滚动，槽位 1 列还给内容 |
+| TC-MODAL-003 geom empty | 空内容零视口零盒高增量 |
+| TC-MODAL-004 thumb math = core | 拇指数学与 core IScrollbar 同值（零自研断言） |
+| TC-MODAL-005 clamp offset | 偏移钳制 |
+| TC-MODAL-006 hit zones | 轨上/拇指/轨下三区命中 |
+| TC-MODAL-007 hit hidden | 无滚动时命中隐藏 |
+| TC-MODAL-008 render hidden | 无滚动时不渲染轨 |
+| TC-MODAL-009 render visible track+thumb | 有滚动时轨 │ + 拇指 █ 前景式 |
+
+> **口径注记**：合计 58 = 本门测**规范用例数**（设计态 49 + 模态外壳 9）；实现态执行 = `make test-tui` 28 个二进制套件（含 `test_modal 9`、`test_tui_theme 73`）。两者不混算；套件/条目全量数唯一权威 = ROADMAP §8（design-conventions §6.3）。
 
 本文件作为 tui 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段；D27 产品面可与 Phase 6 实现同步达标（建议 P6a→P6b，见[归档 UX 附录](../../archive/tui/DESIGN-FROM-GROK.md) §5）。

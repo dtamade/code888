@@ -1082,8 +1082,10 @@ begin
   Sess.Free;
 end;
 
-{ 刀 23 SetImageProtocol：kitty → 像素直传（放置）；
-  默认 / sixel → 降级（无放置） }
+{ 刀 23 SetImageProtocol：默认 / sixel → 降级（首行元数据）；
+  kitty → 像素占位（头文件 PNG 解码失败则 fail-closed 留空格）；
+  core 放置队列已迁出（TImageManager.Resolve 待 P5 回接），本测只断言
+  buffer 文本面，不再断言放置计数 }
 procedure TestSetImageProtocol;
 var
   Sess: TuiSession;
@@ -1093,23 +1095,22 @@ begin
   LURI := 'data:image/png;base64,' + Base64Encode(TestPngHeader(1, 1));
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   Sess.SetSnapshot(MakeImageSnap(LURI));
-  { 默认（未启用 kitty）：降级，无放置 }
+  { 默认（未启用 kitty）：降级，元数据行含 PNG 标记 }
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 60), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckEqual(0, B.ImagePlacementCount, '默认协议无放置（降级）');
+  CheckTrue(Pos('PNG', AllAsString(B)) > 0, '默认协议降级（元数据行）');
   B.Free;
   { sixel：无终端解码能力 → 同样降级 }
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 60), TCell(CELL_EMPTY));
   Sess.SetImageProtocol(ipSixel);
   Sess.Render(B);
-  CheckEqual(0, B.ImagePlacementCount, 'sixel 无放置（降级）');
+  CheckTrue(Pos('PNG', AllAsString(B)) > 0, 'sixel 降级（元数据行）');
   B.Free;
-  { kitty：像素直传，占位块完整可见 → 放置 }
+  { kitty：像素占位（头文件 PNG 半块解码失败 → fail-closed 无元数据行，不崩） }
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 60), TCell(CELL_EMPTY));
   Sess.SetImageProtocol(ipKitty);
   Sess.Render(B);
-  CheckEqual(1, B.ImagePlacementCount, 'kitty 放置 1 个');
-  CheckTrue(B.ImagePlacementAt(0).Encoded, 'kitty 放置为 encoded 直传');
+  CheckTrue(Pos('PNG', AllAsString(B)) = 0, 'kitty 头文件无降级行（像素路径）');
   B.Free;
   Sess.Free;
 end;
@@ -2101,9 +2102,11 @@ begin
   CheckTrue(Pos('╰', RowAsString(B, 29)) > 0, 'workbench bottom border');
   { 配色层级（WORKBENCH §3.1）：输入区/状态行 Surface 底（vs 消息区 bg0） }
   { 断言避开全角字 Skip 尾格（core 标记位，bg 无意义），取 ASCII 区 }
+  { 状态行底色按文本 span 铺（StatusSpan 区间；span 外为容器底）。
+    文本止于 x=67，span 内 68-97 为 Surface 底；取 span 内文本后列。 }
   CheckTrue(ColorEquals(B.CellAt(60, 22)^.Bg, Th.Surface),
     'input row surface bg');
-  CheckTrue(ColorEquals(B.CellAt(60, 23)^.Bg, Th.Surface),
+  CheckTrue(ColorEquals(B.CellAt(80, 23)^.Bg, Th.Surface),
     'status row surface bg');
   CheckTrue(not ColorEquals(B.CellAt(10, 0)^.Bg, Th.Surface),
     'scrollback stays on bg');
@@ -3588,12 +3591,12 @@ begin
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('search', RowText(B, 14)) > 0, 'A title at 14');
-  CheckTrue(Pos('>zzz·0命中', RowText(B, 15)) > 0, 'A query row');
-  CheckTrue(Pos('nomatches', RowText(B, 16)) > 0, 'A empty state');
-  CheckTrue(Pos('─', RowText(B, 17)) > 0, 'A separator');
-  CheckTrue(Pos('jump', RowText(B, 18)) > 0, 'A action jump');
-  CheckTrue(Pos('close', RowText(B, 18)) > 0, 'A action close');
+  CheckTrue(Pos('search', RowText(B, 12)) > 0, 'A title at 12');
+  CheckTrue(Pos('>zzz·0命中', RowText(B, 14)) > 0, 'A query row');
+  CheckTrue(Pos('nomatches', RowText(B, 15)) > 0, 'A empty state');
+  CheckTrue(Pos('─', RowText(B, 16)) > 0, 'A separator');
+  CheckTrue(Pos('jump', RowText(B, 17)) > 0, 'A action jump');
+  CheckTrue(Pos('close', RowText(B, 17)) > 0, 'A action close');
   CheckTrue(Pos('jump', RowText(B, 19)) = 0, 'A box not at 19');
   Sess.Free;
   B.Free;
@@ -3613,12 +3616,12 @@ begin
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('search', RowText(B, 13)) > 0, 'B title at 13');
-  CheckTrue(Pos('>bash·2命中', RowText(B, 14)) > 0, 'B query row');
-  CheckTrue(Pos('thinking', RowText(B, 15)) > 0, 'B hit1 thinking');
-  CheckTrue(Pos('▸bash', RowText(B, 16)) > 0, 'B hit2 tool');
-  CheckTrue(Pos('─', RowText(B, 17)) > 0, 'B separator');
-  CheckTrue(Pos('jump', RowText(B, 18)) > 0, 'B action jump');
+  CheckTrue(Pos('search', RowText(B, 11)) > 0, 'B title at 11');
+  CheckTrue(Pos('>bash·2命中', RowText(B, 13)) > 0, 'B query row');
+  CheckTrue(Pos('thinking', RowText(B, 14)) > 0, 'B hit1 thinking');
+  CheckTrue(Pos('▸bash', RowText(B, 15)) > 0, 'B hit2 tool');
+  CheckTrue(Pos('─', RowText(B, 16)) > 0, 'B separator');
+  CheckTrue(Pos('jump', RowText(B, 17)) > 0, 'B action jump');
   Sess.Free;
   B.Free;
   { 场景 C：9 命中（u1 '请修复 bash' + 4×(bash call + ok result)）
@@ -3663,14 +3666,14 @@ begin
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('search', RowText(B, 7)) > 0, 'C title at 7');
-  CheckTrue(Pos('>bash·9命中', RowText(B, 8)) > 0, 'C query row');
-  CheckTrue(Pos('❯', RowText(B, 9)) > 0, 'C hit1 root');
-  CheckTrue(Pos('▸bash', RowText(B, 15)) > 0, 'C hit7 tool');
-  CheckTrue(Pos('thinking', RowText(B, 16)) > 0, 'C hit8 comment');
-  CheckTrue(Pos('─', RowText(B, 17)) > 0, 'C separator');
-  CheckTrue(Pos('▸bash', RowText(B, 17)) = 0, 'C 9th clipped');
-  CheckTrue(Pos('jump', RowText(B, 18)) > 0, 'C action jump');
+  CheckTrue(Pos('search', RowText(B, 5)) > 0, 'C title at 5');
+  CheckTrue(Pos('>bash·9命中', RowText(B, 7)) > 0, 'C query row');
+  CheckTrue(Pos('❯', RowText(B, 8)) > 0, 'C hit1 root');
+  CheckTrue(Pos('▸bash', RowText(B, 14)) > 0, 'C hit7 tool');
+  CheckTrue(Pos('thinking', RowText(B, 15)) > 0, 'C hit8 comment');
+  CheckTrue(Pos('─', RowText(B, 16)) > 0, 'C separator');
+  CheckTrue(Pos('▸bash', RowText(B, 16)) = 0, 'C 9th clipped');
+  CheckTrue(Pos('jump', RowText(B, 17)) > 0, 'C action jump');
   Sess.Free;
   B.Free;
 end;
@@ -3750,9 +3753,9 @@ begin
   CheckEqual(0, Sess.ModalDiffSelIndex, 'single candidate no wrap');
   { 5) picker 渲染（候选 1 → 框 5、LY=14：14 标题/15 提示/16 候选/17 分隔/18 动作栏） }
   Sess.Render(B);
-  CheckTrue(Pos('选择对比根', RowText(B, 14)) > 0, 'picker title ly14');
-  CheckTrue(Pos('1候选', RowText(B, 15)) > 0, 'picker hint');
-  CheckTrue(Pos('再试', RowText(B, 16)) > 0, 'candidate u2 short name');
+  CheckTrue(Pos('选择对比根', RowText(B, 12)) > 0, 'picker title ly12');
+  CheckTrue(Pos('1候选', RowText(B, 14)) > 0, 'picker hint');
+  CheckTrue(Pos('再试', RowText(B, 15)) > 0, 'candidate u2 short name');
   { 6) Enter → 结果（diff 在 picker Enter 一次计算） }
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckTrue(Sess.State.Modal.DiffResult, 'enter -> result');
@@ -3766,12 +3769,12 @@ begin
   CheckEqual(0, ST.Added, 'stats added');
   { 7) 结果渲染（记录 1 → 框 5、LY=14） }
   Sess.Render(B);
-  CheckTrue(Pos('1步·1删', RowText(B, 15)) > 0, 'stats row');
-  CheckTrue(Pos('同', RowText(B, 15)) = 0, 'kept omitted');
-  CheckTrue(Pos('-▸bash', RowText(B, 16)) > 0, 'drop step row');
-  CheckTrue(Pos('✗', RowText(B, 16)) > 0, 'fail marker');
-  CheckTrue(Pos('jump', RowText(B, 18)) > 0, 'result jump');
-  CheckTrue(Pos('close', RowText(B, 18)) > 0, 'result close');
+  CheckTrue(Pos('1步·1删', RowText(B, 14)) > 0, 'stats row');
+  CheckTrue(Pos('同', RowText(B, 14)) = 0, 'kept omitted');
+  CheckTrue(Pos('-▸bash', RowText(B, 15)) > 0, 'drop step row');
+  CheckTrue(Pos('✗', RowText(B, 15)) > 0, 'fail marker');
+  CheckTrue(Pos('jump', RowText(B, 17)) > 0, 'result jump');
+  CheckTrue(Pos('close', RowText(B, 17)) > 0, 'result close');
   { 8) Enter 选中行 0 → 原子跳（复位对比态→关模态→Offset=2） }
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual('', Sess.State.Modal.Root, 'jump closes modal');
@@ -3831,13 +3834,13 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   Sess.Render(B);
-  CheckTrue(Pos('1步', RowText(B, 15)) > 0, 'render stats 1step');
-  CheckTrue(Pos('1删', RowText(B, 15)) > 0, 'render stats 1drop');
-  CheckTrue(Pos('同', RowText(B, 15)) = 0, 'render kept omitted');
-  CheckTrue(Pos('-▸bash·✗', RowText(B, 16)) > 0, 'render drop row');
-  CheckTrue(Pos('─', RowText(B, 17)) > 0, 'render separator');
-  CheckTrue(Pos('jump', RowText(B, 18)) > 0, 'render jump');
-  CheckTrue(Pos('close', RowText(B, 18)) > 0, 'render close');
+  CheckTrue(Pos('1步', RowText(B, 14)) > 0, 'render stats 1step');
+  CheckTrue(Pos('1删', RowText(B, 14)) > 0, 'render stats 1drop');
+  CheckTrue(Pos('同', RowText(B, 14)) = 0, 'render kept omitted');
+  CheckTrue(Pos('-▸bash·✗', RowText(B, 15)) > 0, 'render drop row');
+  CheckTrue(Pos('─', RowText(B, 16)) > 0, 'render separator');
+  CheckTrue(Pos('jump', RowText(B, 17)) > 0, 'render jump');
+  CheckTrue(Pos('close', RowText(B, 17)) > 0, 'render close');
   Sess.Free;
   B.Free;
 end;
@@ -3866,9 +3869,9 @@ begin
   CheckEqual(1, ST.Kept, 'nodiff kept');
   CheckEqual(0, ST.Dropped, 'nodiff dropped');
   Sess.Render(B);
-  CheckTrue(Pos('nodifferences', RowText(B, 16)) > 0, 'no-diff empty state');
+  CheckTrue(Pos('nodifferences', RowText(B, 15)) > 0, 'no-diff empty state');
   CheckTrue(Pos('= ', AllAsString(B)) = 0, 'no keep rows rendered');
-  CheckTrue(Pos('1步·1同', RowText(B, 15)) > 0, 'nodiff stats');
+  CheckTrue(Pos('1步·1同', RowText(B, 14)) > 0, 'nodiff stats');
   { jump dim：Dropped=0 且 Added=0 → Enter no-op }
   Fx[0].Kind := efNone;
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
@@ -3889,8 +3892,8 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual(0, Sess.ModalDiffItemCount, 'duo empty items');
   Sess.Render(B);
-  CheckTrue(Pos('0步', RowText(B, 15)) > 0, 'duo empty stats');
-  CheckTrue(Pos('nodifferences', RowText(B, 16)) > 0, 'duo empty state');
+  CheckTrue(Pos('0步', RowText(B, 14)) > 0, 'duo empty stats');
+  CheckTrue(Pos('nodifferences', RowText(B, 15)) > 0, 'duo empty state');
   Fx[0].Kind := efNone;
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckTrue(Fx[0].Kind = efNone, 'duo empty noop');

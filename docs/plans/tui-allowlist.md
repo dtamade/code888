@@ -4,12 +4,13 @@
 > （`core(app/loop/port/facade/launch)←view(...)←session(session.*)←feature(...)；逆链必红`）。
 > 行为判定以 `scripts/check-modules.sh`（`tui_denied()`/`tui_dom()`）exit code 为准，本文只注映射。
 > 范围：只做守护口径落盘，不改 `src/` 语义与物理布局（平铺 `src/*.pas` 不动，unit 名不变）。
+> 61 单元：`modal` 为模态可复用外壳（view 叶，仅 `theme/scroll` + core.tui，无滚动自研）。
 
 ## 1. 四子域清单（60 单元全覆盖）
 
 - `core(12)`：`code888.tui.app`、`app.status`、`app.view`、`loop`、`loop.services`、
   `port`、`facade`、`launch`、`launch.policy`、`runtimeport`、`runtimeport.cells`、`foldpersist`
-- `view(20)`：`blockrender`、`dirty`、`input`、`layout`、`render`、`render.row`、`review`、
+- `view(21)`：`blockrender`、`dirty`、`input`、`layout`、`modal`、`render`、`render.row`、`review`,
   `scroll`、`scrollback.compat`、`scrollback.layout`、`scrollback.mermaid`、
   `scrollback.model`、`scrollback.projection`、`scrollback.types`、`scrollback.viewport`、
   `selection`、`terminal`、`tree`、`tree.nav`、`tree.tokens`
@@ -32,8 +33,9 @@
 - `app(1)` 中枢：允 `core-base/view/feature`；禁 `→session.*` 与 `→装配顶`
   （`loop/loop.services/launch/facade/runtimeport`），防 `app↔session` 成环。
   现状 `app→escape/scrollback.types` 为中枢→叶合法。
-- `view(20)`：允 `core-base/view/feature`；禁 `→session.*` 与 `→app/装配顶`。
-  现状 `input→port`（叶→底座）、`render→img/syntax/theme`（投影→原语）合法；
+- `view(21)`：允 `core-base/view/feature`；禁 `→session.*` 与 `→app/装配顶`。
+  现状 `input→port`（叶→底座）、`render→img/syntax/theme`（投影→原语）、
+  `modal→theme/scroll`（外壳→原语/滚动）、`session.view→modal`（聚合→叶）合法；
   `view→session` 缺席故禁后仍绿。
 - `session(10)` 聚合：允 `core-base/app/view/feature/session`；
   禁 `→装配顶`（`loop/loop.services/launch/facade/runtimeport`，`app` 除外）。
