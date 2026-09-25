@@ -69,6 +69,11 @@ sched.Decide.50-agents:5
 sched.Gate.fast-path:225
 sched.Gate.burst-50:46500
 sched.Flock.read-write:1680
+# E4/C1 端到端组合（server gate FIFO × sched 门全局峰值；4 会话 × 2 turn）：
+# 200ms 门窗 bench_sched 5 轮最差值 ×5（证据 /tmp/combo-r[1-5]：
+# 最差 1.62ms→8100；余量 5.0×，挡 ≥10× 级结构性回归；
+# 口径 = 8 turn 全完成 + 峰值 ≤8 + 排空零残留，单 op 含义见 PERFORMANCE §4.1b）。
+server.MultiSession.gate-combo:8100
 "
 fail=0
 matched=0

@@ -105,14 +105,18 @@ TUI 渲染维度已有超越实证（`docs/tui/PERFORMANCE.md` §4.1）。
 - 约束重申：code888 不自写第二套 IO/线程栈；不回退 RTL 线程模型；
   公开 API 不暴露 RTL `TStream`。
 
-## 5. 验收 SLO（冻结前需量化钉死）
+## 5. 验收 SLO（E4/C1 门面证据已落，2026-09-25）
 
-- 同机多会话并发下：工具吞吐、p99 排队延迟、CPU 与内存上限、
-  取消正确性四项数字。
+- 同机多会话并发：门测 TC-MS-001（test_agent E4：4 会话 × 2 turn 真并发；
+  首 turn 并行进入 + 次 turn 等待 + 释放后完成 + 峰值 ≤8 + 排空零残留）+
+  基准 `server.MultiSession.gate-combo` 最差 1.62ms/op → 阈 8100µs
+  （5 轮 ×5，证据 /tmp/combo-r[1-5]；bench-check PASS）。
 - 每个通道的默认并发数、队列深度、超限行为全部有门测覆盖：
-  排队、拒绝、取消三条路径。
-- 基准走 `nextpas.core.bench`；对照方法沿用 PERFORMANCE §4.1 同机同场景做法。
+  排队、拒绝、取消三条路径（test_sched 15 + test_jobs +5 + test_tools E3 六项）。
+- 基准走 `nextpas.core.bench`；对照方法沿用 PERFORMANCE §4.1/§4.1b 同机同场景做法。
 - 默认无公网 CI 门测（仓规禁止项）。
+- 口径边界：调度器自身成本（纯决策 + 门 + 路径锁 + 会话组合），
+  非端到端 agent 延迟；真实延迟大头仍是 LLM 首 token 与工具执行。
 
 ## 6. 落地顺序
 

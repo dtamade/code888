@@ -39,6 +39,7 @@ uses
   code888.workspace.git,
   code888.workspace.permission,
   code888.server.rpc,
+  code888.server.gate,
   code888.tools.base,
   code888.tools.flock,
   code888.tools.search;
@@ -507,6 +508,69 @@ begin
   ACtx.SetBytes(200 * 16);
 end;
 
+type
+  PBenchComboCtx = ^TBenchComboCtx;
+  TBenchComboCtx = record
+    Gate: TSchedGate;
+    Gates: TSessionGateTable;
+    SessionId: string;
+  end;
+
+procedure BenchComboProc(AData: Pointer);
+var
+  C: PBenchComboCtx;
+  Reason: string;
+begin
+  C := PBenchComboCtx(AData);
+  { 同会话串行（server gate）+ 跨会话全局准入（sched 门 agent lane） }
+  C^.Gates.Acquire(C^.SessionId);
+  try
+    if C^.Gate.Enter(scAgent, 1, 30000, nil, Reason) = sdRun then
+      C^.Gate.Leave(scAgent, 1);
+  finally
+    C^.Gates.Release(C^.SessionId);
+  end;
+end;
+
+{ ── 端到端组合（E4/C1 门面；4 会话 × 2 turn 真并发，峰值 ≤ agent 帽） ──
+  与 bench_sched 同函数体（快跑采样用 bench_sched；回归门以本文件为准）。
+  功能门：8 作业全完成 + 峰值 ≤8 + 排空零残留，失败即 raise。 }
+procedure BenchServerGateSchedCombo(const ACtx: IBenchContext);
+var
+  G: TSchedGate;
+  Gates: TSessionGateTable;
+  Pool: IThreadPool;
+  Jobs: array[0..7] of TBenchComboCtx;
+  I: Integer;
+  R, Q, P: Integer;
+begin
+  G := TSchedGate.Create(DefaultSchedLimits);
+  Gates := TSessionGateTable.Create;
+  Pool := ThreadPool(8);
+  try
+    for I := 0 to 7 do
+    begin
+      Jobs[I].Gate := G;
+      Jobs[I].Gates := Gates;
+      Jobs[I].SessionId := 'ms-' + IntToStr(I div 2);
+      Pool.SubmitDirect(@Jobs[I], @BenchComboProc);
+    end;
+    Pool.WaitAll;
+    Pool.Shutdown;
+    Pool := nil;
+    G.SnapshotChannel(scAgent, R, Q, P);
+    if (R <> 0) or (Q <> 0) then
+      raise Exception.Create('combo bench: sched gate must drain');
+    if P > 8 then
+      raise Exception.Create('combo bench: peak must stay within agent cap');
+    BenchBlackBoxInt64(P * 1000 + 8);
+  finally
+    Gates.Free;
+    G.Free;
+  end;
+  ACtx.SetBytes(8 * 16);
+end;
+
 { 采样窗口（ms）：BENCH_MIN_MS 环境覆盖（Makefile/scripts 文档化旋钮；
   缺省/非法 → 100ms 旧行为）。长窗口降负载抖动与量化噪声。 }
 function BenchMinDuration: TDuration;
@@ -550,7 +614,8 @@ begin
       .Add('sched.Decide.50-agents', @BenchSchedDecide50)
       .Add('sched.Gate.fast-path', @BenchSchedGateFast)
       .Add('sched.Gate.burst-50', @BenchSchedGateBurst50)
-      .Add('sched.Flock.read-write', @BenchFlockReadWrite);
+      .Add('sched.Flock.read-write', @BenchFlockReadWrite)
+      .Add('server.MultiSession.gate-combo', @BenchServerGateSchedCombo);
     GResults := GSuite.Run;
     GResults := nil;
   finally

@@ -94,11 +94,13 @@
 | 门 TryEnter/Leave 快径（file lane） | 44.27µs/op | 225µs | 建池前准入快径无锁竞争放大 |
 | 门 50 并发峰值（峰值 ≤ agent 帽 8） | 9.21ms/op（含 50 线程建池） | 46500µs | 排空零残留，峰值恒 ≤8 |
 | 路径锁读写（同路径双读共享 + 写独占） | 336.00µs/op | 1680µs | 同路径串行，异路径互不干扰 |
+| 端到端组合（4 会话 × 2 turn：gate FIFO × sched 峰值） | 1.62ms/op | 8100µs | 8 turn 全完成 + 峰值 ≤8 + 排空零残留 |
 
 > 取数：`benchmarks/sched/bench_sched.lpr`（与 bench_phase1 同函数体快跑，无 git 夹具；
-> 回归门仍以 bench_phase1 输出为准，bench-check 四项全 PASS）。
-> 口径边界：以上为**调度器自身成本**（纯决策 + 门 + 路径锁），非端到端 agent 延迟；
+> 回归门仍以 bench_phase1 输出为准，bench-check 五项全 PASS）。
+> 口径边界：以上为**调度器自身成本**（纯决策 + 门 + 路径锁 + 会话组合），非端到端 agent 延迟；
 > 真实延迟大头仍是 LLM 首 token 与工具执行，调度器只保证排队有界、拒绝具名。
+> 单 op 含义：combo 一项 = 8 turn 全完成（4 会话 × 2 turn 真并发，峰值 ≤8，排空零残留）。
 > 基准基座：core main 在途 bench.report 编译崩溃（`bench.report.pas:472` 内错，
 > 无改动复现），本轮以 `/tmp/core-stable-2b77443/core` 稳定基座取数（仓规可覆盖设计）。
 
