@@ -1,14 +1,16 @@
 # 并发地基与工具调度预研（DRAFT，未冻结）
 
 > 状态：D37 冻结（2026-09-25）+ E1 前景接线（2026-09-25）+ E2 后台接线（2026-09-25）
-> + E3 文件 lane 双门（2026-09-25）。
+> + E3 文件 lane 双门（2026-09-25）+ 基准实证（2026-09-25）。
 > 策略单元 `code888.runtime.sched`（纯决策 + 有状态门）+ 路径锁
 > `code888.tools.flock`（读共享写独占，写优先防饿死）+
 > 门测 `tests/runtime/test_sched.lpr` 15 用例 + `tests/runtime/test_jobs.lpr` +5 +
 > `tests/tools/test_tools.lpr` E3 六项 + runtime CONTRACT §3.8 +
-> tools CONTRACT §6.1 + design-conventions D37。
+> tools CONTRACT §6.1 + design-conventions D37 + 基准 `bench-sched` 四项关闸。
 > 前景 team 批 + 单 run_agent + 后台 jobs 注册表 + 文件 lane 双门已接线
 > （进程共享门与锁表）。并发调度四刀收口。
+> §8 资源池复用、§9 多会话形状、§10 连接层流水线为 2026-09-25 探讨落盘
+> （方向未冻结，待单模块排期）。
 > 原预研方向语义由 D37 承接，本文件保留三仓实证与拒绝项备查。
 
 ## 1. 问题
@@ -116,15 +118,83 @@ TUI 渲染维度已有超越实证（`docs/tui/PERFORMANCE.md` §4.1）。
 
 1. 本草案（D37 冻结策略层 + E1 前景接线 + E2 后台接线 + E3 文件 lane 双门：
    `code888.runtime.sched` 纯决策 + 有状态门 + `code888.tools.flock` 路径锁 +
-   test_sched 15 用例 + test_jobs +5 + test_tools E3 六项 + 进程共享门与锁表）。
-   并发调度四刀收口。
-2. 按模块开发：一次一个模块，`tests/<module>` 门测绿再下一模块。
+   test_sched 15 用例 + test_jobs +5 + test_tools E3 六项 + 进程共享门与锁表 +
+   基准 `bench-sched` 四项关闸）。并发调度四刀收口。
+2. §8 资源池复用 + §9 多会话形状 + §10 连接层流水线：方向已定，
+   按模块开发单模块排期（server transport 先行）。
 3. 基准证据落 `nextpas.core.bench`，对照方法与 PERFORMANCE 同源。
 
 ## 7. 拒绝项（显式）
 
 - 拒绝模型是每个 agent 配一个 OS 线程（线程数随 agent 数线性增长）。
+- 拒绝模型是每个 session 配一个 OS 线程（grok-build `ses-*` 实证：
+  每会话 8MB 栈常驻线程，会话数涨线程数涨；见 §9.1）。
+- 拒绝 per-view 常驻 worker 线程（grok-build `edit-hl` 每视图一线程，
+  无 Drop 回收；见 §9.1）。
 - 单一全局 FIFO 承载全部工具类型。
-- 数据路径 v1 引入 io_uring。
+- 无界池（无上限、无闲置回收、无泄漏告警的复用池等于换个地方的泄漏）。
+- 数据路径 v1 引入 io_uring（poller 统一封装已覆盖，回落 epoll 足够）。
 - 在 code888 内手写第二套 IO、线程、测试或基准框架。
 - 默认公网 LLM 当 CI 门测。
+
+## 8. 资源池复用（2026-09-25 探讨落盘，方向未冻结）
+
+门管准入，池管复用。门保证排队有界，池保证高频资源不反复创建销毁。
+顺序固定：poller 就绪 → 协议解析 → 门准入 → 从池取资源 → 执行 →
+归还池 → 门 Leave。门在池之前，排队者不占池位。
+
+| 池 | 复用什么 | core 现货 / code888 现状 |
+|----|----------|--------------------------|
+| 执行线程池 | worker 线程 | 现状三处各自建池（daemon 连接池任务、team 批成员、TUI runtimeport）；方向是收敛为进程级固定池，worker 数与核数对齐，lane 只定席位不定池 |
+| 连接池 | LLM Provider HTTP/TLS 连接、MCP 服务端连接 | 借 grok-build 两层 MCP 池（agent 级常驻 + session 级复用，代际切换）；core 现货 `http.pool`、`net.async.pool`；Provider 出站走 keepalive，MCP 按级复用，免每 turn 握手 |
+| 内存块池 | 帧缓冲、消息数组、patch 缓冲、JSON 临时区 | core 现货 `mem.blockpool`、`io.mapped.slab_pool`、`intern.pool`；热路径（渲染行、结果截断、补丁解析）用块池，归还即复用 |
+| 文档对象池 | JSON 文档、tool 结果结构 | `tools.truncate`/`assemble` 每调用建文档；小对象池加高水位，超限直接释放不囤积 |
+| 上下文池 | TurnRunner 装配期临时对象（工具表视图、权限上下文快照） | `TSession` 本体是数据不池化；只池化执行期临时装配物，用完清零归还 |
+
+边界：池只复用无状态或可清零资源。会话状态、权限裁决、落轨事件永不池化。
+每个池设上限、闲置回收、泄漏告警（照搬 core `db.pool.obs`/`pool.leak` 思路）。
+观测三指标：峰值、命中率、排空残留。
+
+## 9. 多会话形状（2026-09-25 探讨落盘，方向未冻结）
+
+会话是数据，不是线程。`TSession` 为纯数据对象加持久化；
+执行时 `TRuntime.BindSession` 绑定当前会话，跑完解绑；turn 线程是调用方的，
+不属于会话。会话数量只决定排队深度和数据量，不决定线程数。
+
+- 同会话串行已有现货：`code888.server.gate` 的 `TSessionGateTable`
+  （同 sessionId 全局 FIFO 排号，跨 sessionId 完全并行，condvar 阻塞零空转）。
+- 跨会话共享三件套：`SharedSchedGate`（agent lane 全局 16/64）、
+  `SharedPathLockTable`（同路径互斥）、文件 lane D37 数字，全部进程级收敛。
+- 缺件：server gate（同会话 FIFO）与 sched 门（跨会话全局准入）的组合语义
+  + N 会话并发门测（同会话串行、跨会话并行、峰值恒定）。
+
+### 9.1 grok-build 线程实证（2026-09-25 本机，PID 1126852）
+
+912 线程构成：`tokio-rt-worker` 354（主运行时 worker 上限 8 +
+各 runtime 常驻阻塞池每池 16，`keep-alive = MAX` 闲置不退）；
+`edit-hl` 307（每 AgentView 一高亮 worker，无 Drop 回收）；
+`notify-rs` 172（86 组文件监听，每组 2 线程）+ `fsnotify-watche` 30；
+`subagent-worker` 20（子代理 runtime 4 worker + 16 阻塞池）；
+`ses-*` 约 50（每 session 一个 8MB 栈 OS 线程，
+`spawn.rs:2616`，`SESSION_THREAD_STACK_SIZE = 8MB`）；
+VmRSS 约 3GB。32 并发准入只管住任务，没管住任务底下的线程——
+准入在任务层，线程跟会话走，此为其漏点。code888 门在建池前，
+team 用完即释，无 per-view 线程，正好堵住三漏。
+
+## 10. 连接层流水线（2026-09-25 探讨落盘，方向未冻结）
+
+现状 daemon `ServeAcceptLoop` 为非阻塞 TryAccept + 50ms 轮询，
+每连接一个池任务——连接数涨池任务与线程跟着涨（grok 漏点的 Pascal 翻版）。
+四层流水线，每层职责单一：
+
+1. 就绪层（poller）：一个 reactor 线程跑 core `TPoller`
+   （`nextpas.core.io.poller`：Linux io_uring 优先回落 epoll，
+   macOS kqueue，Windows IOCP；另有 `net.server.epoll` 现成 server），
+   所有连接 accept/read/write 就绪事件进来，线程恒为 1。
+2. 协议层（无线程）：就绪即解析帧，纯函数；帧完整进队列，不完整等下一次就绪。
+3. 调度层（D37 门）：完整请求先过 `SharedSchedGate` 与 session gate；
+   同会话 FIFO，跨会话抢全局席位；超限排队或具名拒绝。
+4. 执行层（固定 worker）：turn 在 worker 上跑，跑完归还；worker 数与核数对齐恒定。
+
+线程总数恒定（1 reactor + N worker），与连接数、会话数、agent 数全部脱钩。
+code888 只用 core facade，不碰原生调用；缺口走 worktree 反哺。

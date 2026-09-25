@@ -270,7 +270,7 @@ function GetState: SessionSnapshot;
   （只读行，比 plan 更严；plan/todo/question 落笔与 plans/ 例外一律拒）。
 - 门测：`tests/runtime/test_plan.lpr` **+2**（分级拒写/分级只读行）。
 
-### 3.8 并发调度（D37 冻结 + E1/E2 执行接线，2026-09-25）
+### 3.8 并发调度（D37 冻结 + E1/E2/E3 执行接线，2026-09-25）
 
 > 方向草案见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)。
 > 本节为冻结语义：策略单元 `code888.runtime.sched`

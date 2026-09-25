@@ -342,19 +342,26 @@
 
 **净结论**：原「三仓缺失/独有」类声称经核验多需收窄到具体机制层（池级锁、workspace 编排层、TUI 层）。code888 的真实独有点集中在：**workspace 编排层状态机 + 命令/事件总线 + CancelOp 组合、worktree 池级 flock、门回调 fail-closed（拒 grok fail-open）、FSubMut 专用递归锁、非阻塞 TryAccept+事件轮询停机、加权预算 output×4+input×1**；其余多数是「与最强实现同构或更彻底」，而非独家。
 
-### 3.14 并发地基与工具调度（2026-09-25 预研草案）
+### 3.14 并发地基与工具调度（2026-09-25 预研草案 + 线程/池/连接探讨）
 
 | | codex | opencode | grok-build |
 |--|-------|----------|------------|
 | 请求并发 | 异步任务派发 + 阻塞池隔离；并行开关随调用携带 | 调用点配额（文件 8、远端 4）+ 异步队列 | 统一异步运行时 + epoll；子代理准入 32 并发，超限排队，可配拒绝 |
 | 工具调度 | 逐调用派发，无单一全局队列；关键区单许可锁 | 按路径单许可锁；无单一全局队列 | 分区限流：按路径 FIFO + 独占防饿死；媒体按批次按名限流；通知有界队列 |
+| 线程 containment | task 模型，会话非线程 | Effect 纤程，会话非线程 | **漏**：每 session 一 8MB 栈 OS 线程（`ses-*`，`spawn.rs:2616`）；每 AgentView 一 `edit-hl` 线程（无 Drop 回收）；阻塞池 16/池闲置不退（`keep-alive = MAX`）；实测单进程 912 线程 / VmRSS 3GB |
+| 资源池 | — | — | 两层 MCP 池（agent 级常驻 + session 级复用，代际切换）；MvpAgent 单例复用跨 WebSocket 重连 |
 | io_uring | 数据路径无采用证据 | 无对应项 | 仅沙箱拒绝列表，无数据路径采用 |
 
 **code888 选择**：请求侧高级 IO 队列模型（固定 worker + 有界队列 + 反压双模）；
 工具侧全局调度器加分资源通道（全局准入 + 文件/进程/网络/媒体独立通道 +
-同路径互斥）。拒绝单一全局 FIFO 与 v1 io_uring。详见
+同路径互斥）；门在建池前（排队者不占线程，team 用完即释，无 per-view 线程）；
+五池复用（执行线程/连接/内存块/文档对象/上下文，草案 §8）；
+连接层四层流水线（poller 就绪 + 协议解析 + D37 门 + 固定 worker，草案 §10）。
+拒绝单一全局 FIFO、thread-per-agent、thread-per-session、per-view 常驻线程、
+无界池、v1 io_uring。详见
 [`plans/concurrency-scheduling-draft.md`](./plans/concurrency-scheduling-draft.md)。
-实现只走 `nextpas.core.*` facade，缺口走 worktree 反哺。
+实现只走 `nextpas.core.*` facade（`io.poller`/`net.async.*`/`mem.blockpool`/
+`http.pool` 现货），缺口走 worktree 反哺。
 
 ---
 
@@ -397,6 +404,7 @@
 - 2026-08-15：**config env overlay 对照落地（§3.6，M9 S5/S6）**——实证：opencode 仅 `OPENCODE_CONFIG_CONTENT` 单键整包覆盖 + `$VAR` 插值（非逐键配置层）、codex/grok-build 无 env 配置层；code888 `CODE888_`+`__` 逐键映射 env overlay + `GetOrigin` 来源查询为该粒度独有（core `LoadFromEnv` 反哺 `8da14a304`）。
 - 2026-08-15：**permission profile 对照落地（§3.3，M4 D-Deep7）**——explore 子代理逐仓实证：codex 三档 `SandboxMode`（ReadOnly/WorkspaceWrite/DangerFullAccess）+ `writable_roots` 写白名单 + 非法 fail-closed 回落 read_only；opencode 无档位（per-agent 规则集，未匹配 ask）；grok-build OS 沙箱六档（解析失败落 off 为 fail-open 反例）。code888 取枚举档位纯数据 + `write_allowlist`（对照 writable_roots）+ `ppUnspecified` 未启用兼容（TOML 缺键不降档，显式非法才 fail-closed 降 read-only）。
 - 2026-09-25：**并发地基与工具调度对照落地（§3.14）**——实证见各仓路径表；code888 取高级 IO 队列模型 + 全局调度器加分资源通道，拒单一全局 FIFO 与 v1 io_uring；详见 `plans/concurrency-scheduling-draft.md`。
+- 2026-09-25：**线程/池/连接探讨落盘（§3.14 增补）**——grok-build 912 线程实证（`ses-*` 8MB 栈每会话一线程 + `edit-hl` 每视图一线程无回收 + 阻塞池 16/池闲置不退）；借其两层 MCP 池与 MvpAgent 单例复用思想；code888 取门在建池前 + 五池复用 + 连接层四层流水线，拒 thread-per-session/per-view 常驻/无界池；详见草案 §8–§10。
 
 ---
 
