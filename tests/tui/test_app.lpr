@@ -612,6 +612,39 @@ begin
   CheckEqual(40, St.View.Height, 'height set');
 end;
 
+{ 左树选中 dispatch（SESSION-TREE §6：钳制不回绕 + Count 钳制 + 分域透传） }
+procedure TestTreeDispatch;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  Nav: TTuiNavDomain;
+begin
+  St := TuiStateInit;
+  CheckEqual(0, St.Tree.Sel, 'tree sel init');
+  CheckEqual('', St.Tree.Filter, 'tree filter init');
+  TuiDispatchMsg(St, TuiMsgTreeSelNext(3), Fx);
+  CheckEqual(1, St.Tree.Sel, 'tree next');
+  TuiDispatchMsg(St, TuiMsgTreeSelNext(3), Fx);
+  TuiDispatchMsg(St, TuiMsgTreeSelNext(3), Fx);
+  CheckEqual(2, St.Tree.Sel, 'tree next clamps');
+  TuiDispatchMsg(St, TuiMsgTreeSelPrev(3), Fx);
+  CheckEqual(1, St.Tree.Sel, 'tree prev');
+  TuiDispatchMsg(St, TuiMsgTreeHome(3), Fx);
+  CheckEqual(0, St.Tree.Sel, 'tree home');
+  TuiDispatchMsg(St, TuiMsgTreeEnd(3), Fx);
+  CheckEqual(2, St.Tree.Sel, 'tree end');
+  TuiDispatchMsg(St, TuiMsgTreeEnd(0), Fx);
+  CheckEqual(2, St.Tree.Sel, 'tree end empty keeps');
+  TuiDispatchMsg(St, TuiMsgTreeSelNext(0), Fx);
+  CheckEqual(2, St.Tree.Sel, 'tree next empty keeps');
+  CheckEqual(TuiMsgFromLegacy(taTreeSelNext, 7, 'x').Arg, 7, 'tree legacy int kept');
+  Nav := TuiNavDomain(St);
+  CheckEqual(St.Tree.Sel, Nav.Tree.Sel, 'nav tree value');
+  Nav.Tree.Sel := 1;
+  TuiNavDomainApply(St, Nav);
+  CheckEqual(1, St.Tree.Sel, 'nav tree apply');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui app (M13 S7)');
   T.Test('layout three band (M13 S7)', @TestLayout);
@@ -642,6 +675,7 @@ begin
   T.Test('t10 typed msg + domains + snap handle', @TestT10TypedMsg);
   T.Test('scroll dispatch (M13 S7)', @TestScroll);
   T.Test('layout dispatch (M13 S7)', @TestLayoutDispatch);
+  T.Test('tree sel dispatch (SESSION-TREE)', @TestTreeDispatch);
 
   if not T.Run then
     Halt(1);

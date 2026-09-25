@@ -112,6 +112,14 @@ type
     Sel: Integer;
     Filter: string;
   end;
+  { 左树导航态（SESSION-TREE.md §6）：Sel = 光标会话下标（0..Count-1，
+    空表为 0，渲染以 Count=0 守卫）；Filter = 搜索框过滤串（会话侧按
+    TreeFilter 重建后经 TreeCarrySel 保持，失配归零）；视口 Top 会话侧
+    持有（TreeFollowTop/TreeClampTop），与 picker ScrollTop 同分工。 }
+  TTuiTreeState = record
+    Sel: Integer;
+    Filter: string;
+  end;
   TTuiMermaidState = record
     Render: TRenderMermaid;
     FoldKeys: array of string;
@@ -146,6 +154,7 @@ type
     Fold: TTuiFoldState;
     Mermaid: TTuiMermaidState;
     PanelsVisible: Boolean;
+    Tree: TTuiTreeState;
   end;
   TTuiEditDomain = record
     Composer: TTuiComposer;
@@ -176,6 +185,7 @@ type
     Plan: string;
     Side: TTuiSideExt;
     PanelsVisible: Boolean;
+    Tree: TTuiTreeState;
     StatusLine: TTuiStatusLineState;
     Fold: TTuiFoldState;
     Modal: TTuiModalState;
@@ -279,6 +289,10 @@ function TuiMsgModalSelPrev(ACount: Int64): TTuiMsg; inline;
 function TuiMsgModalAction(AAct: Int64): TTuiMsg; inline;
 function TuiMsgRecentSelNext(ACount: Int64): TTuiMsg; inline;
 function TuiMsgRecentSelPrev(ACount: Int64): TTuiMsg; inline;
+function TuiMsgTreeSelNext(ACount: Int64): TTuiMsg; inline;
+function TuiMsgTreeSelPrev(ACount: Int64): TTuiMsg; inline;
+function TuiMsgTreeHome(ACount: Int64): TTuiMsg; inline;
+function TuiMsgTreeEnd(ACount: Int64): TTuiMsg; inline;
 function TuiMsgTypeChar(const ACh: string): TTuiMsg; inline;
 function TuiMsgSlashTab(const AName: string): TTuiMsg; inline;
 function TuiMsgSlashCommand(const ACmd: string): TTuiMsg; inline;
@@ -368,6 +382,8 @@ begin
   { K76：写侧单源——并入 runtime 词表（AgentStateToStr 'Idle'） }
   Result.Status.State := 'Idle';
   Result.PanelsVisible := True;
+  Result.Tree.Sel := 0;
+  Result.Tree.Filter := '';
   { K102：状态行运行时态初值——builtin + 空 items（渲染层默认全套兜底） }
   Result.StatusLine.Mode := slmBuiltin;
   Result.StatusLine.Padding := 0;
@@ -404,6 +420,7 @@ begin
   Result.Fold := AState.Fold;
   Result.Mermaid := AState.Mermaid;
   Result.PanelsVisible := AState.PanelsVisible;
+  Result.Tree := AState.Tree;
 end;
 
 procedure TuiNavDomainApply(var AState: TTuiState; const ADomain: TTuiNavDomain);
@@ -412,6 +429,7 @@ begin
   AState.Fold := ADomain.Fold;
   AState.Mermaid := ADomain.Mermaid;
   AState.PanelsVisible := ADomain.PanelsVisible;
+  AState.Tree := ADomain.Tree;
 end;
 
 function TuiEditDomain(const AState: TTuiState): TTuiEditDomain;
@@ -553,6 +571,34 @@ begin
   Result.Count := ACount;
 end;
 
+function TuiMsgTreeSelNext(ACount: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taTreeSelNext;
+  Result.Count := ACount;
+end;
+
+function TuiMsgTreeSelPrev(ACount: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taTreeSelPrev;
+  Result.Count := ACount;
+end;
+
+function TuiMsgTreeHome(ACount: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taTreeHome;
+  Result.Count := ACount;
+end;
+
+function TuiMsgTreeEnd(ACount: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taTreeEnd;
+  Result.Count := ACount;
+end;
+
 function TuiMsgTypeChar(const ACh: string): TTuiMsg;
 begin
   Result := Default(TTuiMsg);
@@ -602,7 +648,8 @@ begin
   case AAction of
     taScrollBy, taScrollToRow, taWrapWidth, taLayout, taComposerMove,
     taToggleFold, taSlashNext, taSlashPrev, taModalSelNext, taModalSelPrev,
-    taModalAction, taRecentSelNext, taRecentSelPrev:
+    taModalAction, taRecentSelNext, taRecentSelPrev,
+    taTreeSelNext, taTreeSelPrev, taTreeHome, taTreeEnd:
       Result.Arg := AArg;
     taTypeChar, taSlashTab, taSlashCommand, taToggleTreeFold, taModalOpen,
     taRecentAction:
@@ -807,7 +854,8 @@ begin
   case LAction of
     taScrollBy, taScrollToRow, taWrapWidth, taLayout, taComposerMove,
     taToggleFold, taSlashNext, taSlashPrev, taModalSelNext, taModalSelPrev,
-    taModalAction, taRecentSelNext, taRecentSelPrev:
+    taModalAction, taRecentSelNext, taRecentSelPrev,
+    taTreeSelNext, taTreeSelPrev, taTreeHome, taTreeEnd:
     begin
       LArg := AMsg.Arg;
       LArgStr := '';
@@ -1081,6 +1129,18 @@ begin
     taRecentSelPrev:
       if (LArg > 0) and (AState.Recent.Sel > 0) then
         Dec(AState.Recent.Sel);
+    taTreeSelNext:
+      { 钳制不回绕（同 taRecentSel*；回绕会跨档跳变，见 SESSION-TREE.md §7） }
+      if (LArg > 0) and (AState.Tree.Sel < LArg - 1) then
+        Inc(AState.Tree.Sel);
+    taTreeSelPrev:
+      if (LArg > 0) and (AState.Tree.Sel > 0) then
+        Dec(AState.Tree.Sel);
+    taTreeHome:
+      AState.Tree.Sel := 0;
+    taTreeEnd:
+      if LArg > 0 then
+        AState.Tree.Sel := LArg - 1;
     taRecentClose:
       AState.Recent.Open := False;
     taRecentAction:

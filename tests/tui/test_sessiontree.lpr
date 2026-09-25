@@ -12,7 +12,8 @@ uses
   code888.tui.scrollback.types,
   code888.tui.theme,
   code888.tui.sessiontree,
-  code888.tui.sessiontree.view;
+  code888.tui.sessiontree.view,
+  code888.tui.scroll;
 
 function MkMeta(const AId, ATitle: string): TSessionMeta;
 begin
@@ -308,6 +309,101 @@ begin
   CheckEqual('▶ task888 ·2', TreeProjectRow(True, 'task888 ·2'), 'collapsed');
 end;
 
+procedure TestTreeTotal;
+begin
+  CheckEqual(0, TreeSessionTotalRows(0), 'empty total');
+  CheckEqual(0, TreeSessionTotalRows(-2), 'negative total');
+  CheckEqual(3, TreeSessionTotalRows(1), 'one session 3 rows');
+  CheckEqual(12, TreeSessionTotalRows(4), 'four sessions 12 rows');
+end;
+
+procedure TestTreeMove;
+begin
+  CheckEqual(0, TreeMoveSel(0, 0, 0), 'empty stays 0');
+  CheckEqual(1, TreeMoveSel(0, 1, 3), 'step down');
+  CheckEqual(2, TreeMoveSel(2, 5, 3), 'clamp bottom');
+  CheckEqual(0, TreeMoveSel(0, -5, 3), 'clamp top');
+  CheckEqual(2, TreeMoveSel(9, 0, 3), 'stale high clamps');
+  CheckEqual(0, TreeMoveSel(-4, 0, 3), 'stale low clamps');
+end;
+
+procedure TestTreePage;
+begin
+  CheckEqual(2, TreePageSel(0, 6, 3), 'page down clamps');
+  CheckEqual(0, TreePageSel(2, -6, 3), 'page up clamps');
+  CheckEqual(2, TreePageSel(9, 0, 3), 'zero step clamps stale');
+end;
+
+procedure TestTreeHomeEnd;
+begin
+  CheckEqual(0, TreeHomeSel(4), 'home');
+  CheckEqual(0, TreeHomeSel(0), 'home empty');
+  CheckEqual(3, TreeEndSel(4), 'end');
+  CheckEqual(0, TreeEndSel(0), 'end empty');
+end;
+
+procedure TestTreeClampTop;
+begin
+  CheckEqual(0, TreeClampTop(0, 4, 6), 'top fits');
+  CheckEqual(6, TreeClampTop(99, 4, 6), 'top beyond max');
+  CheckEqual(0, TreeClampTop(-3, 4, 6), 'negative top');
+  CheckEqual(0, TreeClampTop(5, 0, 6), 'empty top');
+  CheckEqual(0, TreeClampTop(0, 2, 6), 'all visible');
+end;
+
+procedure TestTreeFollow;
+begin
+  { 4 会话 12 行，视口 6 行：首会话占 0-2，尾会话占 9-11 }
+  CheckEqual(0, TreeFollowTop(0, 0, 4, 6), 'first visible');
+  CheckEqual(0, TreeFollowTop(0, 1, 4, 6), 'second fits');
+  CheckEqual(3, TreeFollowTop(0, 2, 4, 6), 'third shifts');
+  CheckEqual(6, TreeFollowTop(0, 3, 4, 6), 'last to bottom');
+  CheckEqual(0, TreeFollowTop(6, 0, 4, 6), 'scroll back up');
+  CheckEqual(6, TreeFollowTop(6, 3, 4, 6), 'stay at bottom');
+  CheckEqual(6, TreeFollowTop(0, 9, 4, 6), 'stale sel clamps then follows');
+  CheckEqual(0, TreeFollowTop(0, 0, 0, 6), 'empty');
+end;
+
+procedure TestTreeCarry;
+var
+  A: TTreeSessionArray;
+begin
+  SetLength(A, 3);
+  A[0] := MkSess('w1', 'a', '2026-09-24T10:00:00Z', tssWorking);
+  A[1] := MkSess('i1', 'b', '2026-09-24T09:00:00Z', tssIdle);
+  A[2] := MkSess('u1', 'c', '2026-09-23T10:00:00Z', tssUnloaded);
+  CheckEqual(1, TreeFindId(A, 'i1'), 'find id');
+  CheckEqual(-1, TreeFindId(A, 'gone'), 'miss id');
+  CheckEqual(2, TreeCarrySel(A, 0, 'u1'), 'carry by id');
+  CheckEqual(1, TreeCarrySel(A, 1, 'gone'), 'miss keeps clamped sel');
+  CheckEqual(2, TreeCarrySel(A, 9, 'gone'), 'miss clamps stale');
+  SetLength(A, 0);
+  CheckEqual(0, TreeCarrySel(A, 2, 'w1'), 'empty carry');
+end;
+
+procedure TestTreeScrollCtrl;
+var
+  C: TuiScrollCtrl;
+  R: TuiScrollRegion;
+begin
+  { 滚动数学复用控制器：Total=会话行总数，会话侧只组三元组 }
+  C := TuiScrollCtrl.Create;
+  try
+    R.Total := TreeSessionTotalRows(4);
+    R.Visible := 6;
+    R.Offset := 0;
+    CheckTrue(not C.ShouldHide(R), 'overflow shows');
+    CheckTrue(C.ThumbSize(R, 6) < 6, 'thumb smaller than track');
+    R.Visible := 12;
+    CheckTrue(C.ShouldHide(R), 'fit hides');
+    R.Visible := 6;
+    R.Offset := 99;
+    CheckTrue(C.Clamped(R) = 6, 'offset clamps to max');
+  finally
+    C.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -334,6 +430,14 @@ begin
   T.Test('dot style', @TestDotStyle);
   T.Test('arrow style', @TestArrowStyle);
   T.Test('project row', @TestProjectRow);
+  T.Test('tree total rows', @TestTreeTotal);
+  T.Test('tree move sel', @TestTreeMove);
+  T.Test('tree page sel', @TestTreePage);
+  T.Test('tree home end', @TestTreeHomeEnd);
+  T.Test('tree clamp top', @TestTreeClampTop);
+  T.Test('tree follow top', @TestTreeFollow);
+  T.Test('tree carry sel', @TestTreeCarry);
+  T.Test('tree scroll ctrl reuse', @TestTreeScrollCtrl);
   if not T.Run then
     Halt(1);
 end.

@@ -80,6 +80,18 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 - 切换后折叠态按会话分桶存 `ui.json`（`S41` 机制）。
 - `Esc` 走 `D36` 写死顺序，不另起一套。
 - 左树无独立焦点循环，焦点模型沿用 `LAYOUT.md §6`（composer / scrollback）。
+- 视口：会话行总数 = 会话数 × 3（`TreeSessionTotalRows`），调用方以此组
+  `TuiScrollRegion` 走 `TuiScrollCtrl`/core IScrollbar（拇指/命中/分页/钳制
+  零自研）；`TreeFollowTop`/`TreeClampTop` 只做 Sel/Top 纯位移，Top 会话侧
+  持有（与 picker `ScrollTop` 同分工），工具栏/搜索框 chrome 由调用方折算
+  进可见行数。
+- 键路：`↑↓` 步进、`Home/End` 到首尾（`TreeMoveSel`/`TreePageSel`/
+  `TreeHomeSel`/`TreeEndSel`，钳制不回绕）；跨刷新按 Id 保持
+  （`TreeCarrySel`），过滤重建失配归零。选中经 dispatch
+ （`taTreeSelNext/Prev/Home/End`，`Count` 钳制）；物理键路由与
+  `TreeWanted` 装配随渲染切片落地，此前不抢占 composer/scrollback 键。
+- 焦点：树不进 `Tab` 循环；导航为显式短暂接管（入口：点击树区/搜索框聚焦/
+  专用键，渲染切片定时），退出走 `Esc`（`D36`）/点击他区/`Enter` 恢复。
 
 ## 7. 三仓对照（§0.3）
 
@@ -88,6 +100,8 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 | codex `resume_picker.rs` | 中央模态多行记录，元数据在前、会话预览在后，分页 + 搜索 + 密度切换 | 借鉴多行元数据与分页游标；拒绝中央模态，code888 左栏常驻高频切换 |
 | opencode `dialog-session-list.tsx` | 会话对话框，搜索 + pin + 删除 + 工作区切换 | 借鉴搜索过滤与 pin 语义；拒绝对话框形态，收进左栏常驻 |
 | grok-build pager / workspace 会话面 | 输入条下轻量内联列表，去边框，用完即走 | 借鉴轻量行渲染；拒绝一次性列表，code888 按项目分组常驻 |
+| 滚动 | codex：`selected + scroll_top + ensure_selected_visible`（变高行按 `rendered_height_between` 实算，分页懒加载） / opencode `dialog-select.tsx`：`scrollToSelection` 最小位移揭示，过滤回顶 / grok `tasks_pane.rs`：`scroll_offset` + 只在溢出时占末列画滚动条 | 取 grok 末列条件滚动条 + opencode 最小位移揭示；行高固定 3 故 Total=数×3 纯算术（codex 变高实算不适用）；数学一律 `TuiScrollCtrl`/core IScrollbar |
+| 键路 | codex：钳制（`saturating_sub`/`min(max)`，不回绕）+ `Page=view_rows` + 首尾跳转 / opencode：回绕 + 按值保持（`preserveSelection` 找等值） / grok slash：键盘回绕与滚轮钳制分轨 | 取 codex 钳制（常驻树回绕跨档跳变易误触）+ opencode 按值保持（`TreeCarrySel` 按 Id）；键盘/滚轮分轨随渲染切片（滚轮命中树区才进树） |
 
 差异点：三家都是用完即走的 picker，code888 是常驻树 + 固定 3 行摘要。
 

@@ -69,7 +69,11 @@ type
     taRecentSelNext,
     taRecentSelPrev,
     taRecentClose,
-    taRecentAction
+    taRecentAction,
+    taTreeSelNext,
+    taTreeSelPrev,
+    taTreeHome,
+    taTreeEnd
   );
 
   { t01 只读仓储面：复核 diff 经本面查询，不直连 workspace.git；
