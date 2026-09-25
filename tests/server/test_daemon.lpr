@@ -29,14 +29,21 @@ uses
 
 var
   GListener: ITcpListener;
-  GHome: string;
+  { 各连接的家目录：ServeConnTask 按 Accept 顺序弹出（ClientOpen 入队），
+    替代旧 GHome 全局——并发创建双连接时旧全局后写覆盖先读，
+    服务端两连接同 home 致 session 文件互串 + 并发 AV。 }
+  GHomeQueue: array of string;
+  GHomeLock: IMutex;
   { M12 S13: 测试共享门闩表（跨连接同 session 串行）}
   GTestGates: TSessionGateTable;
 
-{ 测试暂存根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。 }
+{ 测试暂存根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。
+  进程 PID 参与命名：并行门测/重叠跑的同毫秒 tick 不再共享家目录
+  （同 home 下 session 文件互串曾致 M12 S13 断言红 + 并发创建 AV）。 }
 function TestTmpRoot(const AName: string): string;
 begin
-  Result := PathJoin2(GetTempDir, 'code888-' + AName + '-' + IntToStr(GetTickCount64));
+  Result := PathJoin2(GetTempDir, 'code888-' + AName + '-' +
+    IntToStr(CurrentPid) + '-' + IntToStr(GetTickCount64));
 end;
 
 { 客户端：连接 → 发请求 → 收集响应帧（按 id 取）}
@@ -51,7 +58,13 @@ procedure ClientOpen(var C: TClient; const AHome: string);
 var
   Port: UInt16;
 begin
-  GHome := AHome;
+  GHomeLock.Acquire;
+  try
+    SetLength(GHomeQueue, Length(GHomeQueue) + 1);
+    GHomeQueue[High(GHomeQueue)] := AHome;
+  finally
+    GHomeLock.Release;
+  end;
   Port := GListener.LocalAddr.Port;
   C.Conn := TcpConnect('127.0.0.1', Port);
   C.Buf := '';
@@ -105,24 +118,41 @@ begin
   C.Conn.Close;
 end;
 
-{ 后台服务一个连接（Accept → Serve → 返回）}
+{ 后台服务一个连接（Accept → Serve → 返回；家目录按 Accept 顺序弹出） }
+function PopHome: string;
+var
+  I: Integer;
+begin
+  GHomeLock.Acquire;
+  try
+    if Length(GHomeQueue) = 0 then
+      Exit('');
+    Result := GHomeQueue[0];
+    for I := 1 to High(GHomeQueue) do
+      GHomeQueue[I - 1] := GHomeQueue[I];
+    SetLength(GHomeQueue, Length(GHomeQueue) - 1);
+  finally
+    GHomeLock.Release;
+  end;
+end;
+
 procedure ServeConnTask;
 var
   C: ITcpStream;
 begin
   C := GListener.Accept;
   if C <> nil then
-    ServeAgentConnection(C, GHome, GTestGates);
+    ServeAgentConnection(C, PopHome, GTestGates);
 end;
 
-{ 带鉴权 token 的连接服务（M12 后置刀）}
+{ 带鉴权 token 的连接服务（M12 后置刀） }
 procedure ServeConnTaskAuth;
 var
   C: ITcpStream;
 begin
   C := GListener.Accept;
   if C <> nil then
-    ServeAgentConnection(C, GHome, GTestGates, 'sekret-token');
+    ServeAgentConnection(C, PopHome, GTestGates, 'sekret-token');
 end;
 
 var
@@ -426,10 +456,12 @@ procedure TestDaemonReconnect;
 var
   C1, C2: TClient;
   D: TJsonRpcDecodeResult;
+  LHome: string;
 begin
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTask);
-  ClientOpen(C1, TestTmpRoot('daemon') + IntToStr(GetTickCount64));
+  LHome := TestTmpRoot('daemon') + IntToStr(GetTickCount64);
+  ClientOpen(C1, LHome);
   D := DecodeJsonRpcMessage(ClientSend(C1,
     '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"d-3","root":"/tmp"}}'));
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first connection ok');
@@ -438,7 +470,7 @@ begin
   CheckTrue(Pool.WaitAllTimeout(2000000000), 'first serve ends after client close');
   TSleep.ForDuration(TDuration.FromMilliseconds(200));
   Pool.Submit(@ServeConnTask);
-  ClientOpen(C2, GHome);
+  ClientOpen(C2, LHome);
   D := DecodeJsonRpcMessage(ClientSend(C2,
     '{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":{"id":"d-3","root":"/tmp"}}'));
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'reconnect served (idempotent create)');
@@ -475,12 +507,13 @@ end;
 
 var
   GUdsPath: string;
+  GUdsHome: string;
   GUdsDone: IEvent;
 
 { 完整 UDS daemon：RunAgentDaemonUds 阻塞于 Accept 循环，shutdown 后退出 }
 procedure UdsDaemonTask;
 begin
-  RunAgentDaemonUds(GHome, GUdsPath, 'sekret-token');
+  RunAgentDaemonUds(GUdsHome, GUdsPath, 'sekret-token');
   GUdsDone.SetEvent;
 end;
 
@@ -493,6 +526,7 @@ var
   I: Integer;
 begin
   GUdsPath := TestTmpRoot('daemon') + IntToStr(GetTickCount64) + '.sock';
+  GUdsHome := TestTmpRoot('daemon-uds') + IntToStr(GetTickCount64);
   GUdsDone := Event;
   Pool.Submit(@UdsDaemonTask);
   C.Buf := '';
@@ -844,6 +878,7 @@ var
 begin
   T := TTestSuite.Create('code888 server daemon (M12 S11/S12/S13)');
   GTestGates := TSessionGateTable.Create;
+  GHomeLock := Mutex;
   Pool := CreateThreadPool(2);
   T.Test('concurrent creates (M12 S12)', @TestDaemonConcurrent);
   T.Test('slow conn does not block (M12 S12)', @TestDaemonSlowConnNotBlock);
