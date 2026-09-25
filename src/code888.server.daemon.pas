@@ -87,7 +87,24 @@ function ConnMaxWorkers: Integer;
 implementation
 
 uses
-  nextpas.core.sync.intf;
+  nextpas.core.sync.intf,
+  nextpas.core.platform.io,
+  nextpas.core.platform.io.base;
+
+{ C2：accept 就绪态（poller 全局句柄；shutdown 路径 best-effort 唤醒）。
+  poller 由 Accept 循环线程创建/关闭；GAcceptPollerValid 为 false 时
+  唤醒为无操作（循环未建或已拆，StopEv 照常收敛关停）。 }
+var
+  GAcceptPoller: TPlatformPoller;
+  GAcceptPollerValid: Boolean = False;
+
+{ C2：唤醒阻塞于 poller_wait 的 Accept 循环（shutdown 即时性；eventfd
+  水平语义——wake 早于 wait 不丢失，wait 立即返回；返回值忽略）。 }
+procedure WakeAcceptPoller;
+begin
+  if GAcceptPollerValid then
+    platform_poller_wake(GAcceptPoller);
+end;
 
 { 处理器线程专属（M12 S14）：读 socket 直连；写经 GCurSink 入队。
   异步 turn / writer 线程用 TAgentServer.FSink / 显式 sink 引用，不依赖本 threadvar。 }
@@ -257,9 +274,15 @@ begin
   end;
   Server.Handle(AMsg, AResponse, AHasResponse, AStop);
   { M12 后置刀: control/shutdown → 置关停事件（Accept 轮询退出；响应帧已由
-    Handle 生成，AStop 让本连接读循环退出）。 }
+    Handle 生成，AStop 让本连接读循环退出）。
+    C2：同步唤醒 poller（Accept 循环阻塞于 poller_wait 即时返回；
+    GStopEvent 为 nil（无 daemon 直调）时只唤醒 poller，不崩）。 }
   if (AMsg.Method = 'code888/control/shutdown') and (not ADeferred) then
-    GStopEvent.SetEvent;
+  begin
+    if GStopEvent <> nil then
+      GStopEvent.SetEvent;
+    WakeAcceptPoller;
+  end;
 end;
 
 procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string;
@@ -340,9 +363,130 @@ begin
   Dispose(PTConnArgs(AData));
 end;
 
+{ 每连接任务提交（M12 S12/C1：Accept 循环与 poller 回调共用单源）。
+  Args 堆分配（SubmitDirect 要求 AData 存活到任务完成，栈地址会被循环覆盖）。
+  所有连接共享同一 Gates（M12 S13 同 session 串行）。 }
+procedure SubmitAcceptedConn(const Pool: IThreadPool;
+  const Gates: TSessionGateTable; const AConn: ITcpStream; const AHome: string;
+  const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean);
+var
+  Args: PTConnArgs;
+begin
+  New(Args);
+  Args^.Conn := AConn;
+  Args^.Home := AHome;
+  Args^.Gates := Gates;
+  Args^.Token := AAuthToken;
+  Args^.Cfg := ACfg;
+  Args^.ToolsEnabled := AToolsEnabled;
+  Pool.SubmitDirect(Args, @ServeConnDirect);
+end;
+
+{ C2：poller 唤醒标记（listener 条目 UserData=nil；wake 条目=本标记，
+  与 core readiness WAKE_USERDATA 同形）。 }
+const
+  ACCEPT_WAKE_MARKER = Pointer(PtrUInt(1));
+  { C2：单轮 accept 上限（连接风暴保护；core readiness 取 512，
+    本机每连接成本高——任务 + writer + server，取 64；
+    level-triggered 未清空 backlog 立即再触发，吞吐不减）。 }
+  ACCEPT_BATCH_MAX = 64;
+
+{ C2：poller 就绪 Accept 循环本体。True=已跑完整循环；
+  False=poller 不可用（无原生句柄/建 poller 失败）→ 调用方回退旧轮询。
+  无连接时阻塞于 poller_wait（零空转）；shutdown 经 WakeAcceptPoller
+  即时唤醒（eventfd 水平语义不丢唤醒）；就绪后批量 TryAccept。 }
+function RunAcceptPollerLoop(const Lr: ITcpListenerRuntime;
+  const ASockRt: ITcpSocketRuntime; const AHome: string;
+  const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
+  const Pool: IThreadPool; const Gates: TSessionGateTable;
+  const StopEv: IEvent): Boolean;
+var
+  Poller: TPlatformPoller;
+  Entries: array[0..7] of TPlatformPollEntry;
+  Count, LErr, I, Batch: Int32;
+  Conn: ITcpStream;
+begin
+  Result := False;
+  if platform_poller_create(Poller) <> 0 then
+    Exit(False);
+  try
+    if platform_poller_enable_wake(Poller, ACCEPT_WAKE_MARKER) <> 0 then
+      Exit(False);
+    if platform_poller_add(Poller, ASockRt.NativeSocketHandle,
+      [peReadable], nil) <> 0 then
+      Exit(False);
+    GAcceptPoller := Poller;
+    GAcceptPollerValid := True;
+    try
+      while not StopEv.IsSet do
+      begin
+        LErr := platform_poller_wait(Poller, @Entries[0],
+          Length(Entries), -1, Count);
+        if LErr = 4 then
+          Continue;   { ESysEINTR：信号中断常态，重试本轮（与 core 同款） }
+        if LErr <> 0 then
+        begin
+          if StopEv.IsSet then
+            Break;
+          raise ENetworkError.Create('accept poller wait failed (' +
+            IntToStr(LErr) + ')');
+        end;
+        for I := 0 to Count - 1 do
+        begin
+          if Entries[I].UserData = ACCEPT_WAKE_MARKER then
+          begin
+            platform_poller_drain_wake(Poller);
+            Continue;
+          end;
+          { listener 就绪：批量取连接（单轮有界，防风暴独占） }
+          Batch := 0;
+          while Batch < ACCEPT_BATCH_MAX do
+          begin
+            Conn := nil;
+            if Lr.TryAccept(Conn) <> tarAccepted then
+              Break;
+            SubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken,
+              ACfg, AToolsEnabled);
+            Inc(Batch);
+          end;
+        end;
+      end;
+    finally
+      GAcceptPollerValid := False;
+    end;
+    Result := True;
+  finally
+    platform_poller_close(Poller);
+  end;
+end;
+
+{ 旧轮询 Accept 循环（回退路径：无原生句柄/poller 不可用时原语义）。
+  非阻塞 TryAccept + 50ms 事件节拍；shutdown 置位经 StopEv 即时唤醒。 }
+procedure RunAcceptPollLoop(const Lr: ITcpListenerRuntime; const AHome: string;
+  const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
+  const Pool: IThreadPool; const Gates: TSessionGateTable;
+  const StopEv: IEvent);
+var
+  Conn: ITcpStream;
+begin
+  while not StopEv.IsSet do
+  begin
+    Conn := nil;
+    if (Lr <> nil) and (Lr.TryAccept(Conn) = tarAccepted) then
+      SubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken, ACfg,
+        AToolsEnabled)
+    else
+    begin
+      { 无连接：等到 50ms 节拍或 shutdown 置位（立即返回）}
+      if StopEv.WaitTimeout(POLL_INTERVAL_NS) then
+        Break;
+    end;
+  end;
+end;
+
 { Accept 主循环（TCP/UDS 共用）：每连接一个池任务。
-  非阻塞 TryAccept（TTcpListener 实现 ITcpListenerRuntime）+ 50ms 事件等待
-  节拍：无连接时让出 CPU，control/shutdown 置 GStopEvent 立即醒来退出。
+  C2：poller 就绪驱动（无连接时阻塞零空转；shutdown 即时唤醒；
+  就绪后批量取连接，上限 64/轮；poller 不可用时回退旧 50ms 轮询）。
   停止时 GPool.Shutdown 等存量连接（含 writer）结束，进程可干净退出。
   C1：池上限经 GConnMaxWorkers 固定（默认 0 自适应）；线程按需启动，
   空闲容量不预创建 futex 睡眠线程（core 池语义）。 }
@@ -350,50 +494,34 @@ procedure ServeAcceptLoop(const AListener: ITcpListener; const AHome: string;
   const AAuthToken: string; const ACfg: TConfig;
   const AToolsEnabled: Boolean);
 var
-  Conn: ITcpStream;
   Pool: IThreadPool;
-  Args: PTConnArgs;
   Gates: TSessionGateTable;
   StopEv: IEvent;
   Lr: ITcpListenerRuntime;
+  SockRt: ITcpSocketRuntime;
 begin
   Pool := ThreadPool(GConnMaxWorkers);
   GPool := Pool;
   Gates := TSessionGateTable.Create;
   StopEv := Event;
   GStopEvent := StopEv;
-  { 切换非阻塞 accept（轮询退出无需唤醒阻塞调用）}
+  { 切换非阻塞 accept（轮询/就绪两路皆需；退出无需唤醒阻塞调用）}
   Lr := nil;
   AListener.QueryInterface(ITcpListenerRuntime, Lr);
   if Lr <> nil then
     Lr.SetBlocking(False);
+  SockRt := nil;
+  AListener.QueryInterface(ITcpSocketRuntime, SockRt);
   try
     try
-      while not StopEv.IsSet do
-      begin
-        Conn := nil;
-        if (Lr <> nil) and (Lr.TryAccept(Conn) = tarAccepted) then
-        begin
-          { M12 S12: 每连接一个池任务——多客户端并发服务；
-            连接关闭由 ServeAgentConnection 内部 EOF 结束，任务自然返回。
-            Args 堆分配（SubmitDirect 要求 AData 存活到任务完成，栈地址会被
-            循环覆盖）。M12 S13: 所有连接共享同一 Gates（同 session 串行）。 }
-          New(Args);
-          Args^.Conn := Conn;
-          Args^.Home := AHome;
-          Args^.Gates := Gates;
-          Args^.Token := AAuthToken;
-          Args^.Cfg := ACfg;
-          Args^.ToolsEnabled := AToolsEnabled;
-          Pool.SubmitDirect(Args, @ServeConnDirect);
-        end
-        else
-        begin
-          { 无连接：等到 50ms 节拍或 shutdown 置位（立即返回）}
-          if StopEv.WaitTimeout(POLL_INTERVAL_NS) then
-            Break;
-        end;
-      end;
+      if (Lr <> nil) and (SockRt <> nil) and
+        (SockRt.NativeSocketHandle <> 0) and
+        RunAcceptPollerLoop(Lr, SockRt, AHome, AAuthToken, ACfg,
+          AToolsEnabled, Pool, Gates, StopEv) then
+        { poller 路径已跑完整循环 }
+      else
+        RunAcceptPollLoop(Lr, AHome, AAuthToken, ACfg, AToolsEnabled,
+          Pool, Gates, StopEv);
     except
       on E: ENetworkError do
         { fallback 阻塞 Accept 路径（Lr=nil 理论不可达）中的 listener 错误

@@ -358,8 +358,8 @@
 同路径互斥）；门在建池前（排队者不占线程，team 用完即释，无 per-view 线程）；
 五池复用（执行线程/连接/内存块/文档对象/上下文，草案 §8）；
 连接层四层流水线（poller 就绪 + 协议解析 + D37 门 + 固定 worker，草案 §10；
-缝合点：`NativeSocketHandle` + `TPoller.AsyncAccept` + `MaxConns` accept 侧准入，
-core 零反哺）。
+缝合点：`NativeSocketHandle` + `platform_poller_*` readiness + 批量 `TryAccept`（单轮 64），
+core 零反哺；`TPoller.AsyncAccept` 完成回调为候选，C2 取 readiness 一侧）。
 拒绝单一全局 FIFO、thread-per-agent、thread-per-session、per-view 常驻线程、
 无界池、v1 io_uring、手写 epoll。详见
 [`plans/concurrency-scheduling-draft.md`](./plans/concurrency-scheduling-draft.md)。
@@ -408,7 +408,7 @@ core 零反哺）。
 - 2026-08-15：**permission profile 对照落地（§3.3，M4 D-Deep7）**——explore 子代理逐仓实证：codex 三档 `SandboxMode`（ReadOnly/WorkspaceWrite/DangerFullAccess）+ `writable_roots` 写白名单 + 非法 fail-closed 回落 read_only；opencode 无档位（per-agent 规则集，未匹配 ask）；grok-build OS 沙箱六档（解析失败落 off 为 fail-open 反例）。code888 取枚举档位纯数据 + `write_allowlist`（对照 writable_roots）+ `ppUnspecified` 未启用兼容（TOML 缺键不降档，显式非法才 fail-closed 降 read-only）。
 - 2026-09-25：**并发地基与工具调度对照落地（§3.14）**——实证见各仓路径表；code888 取高级 IO 队列模型 + 全局调度器加分资源通道，拒单一全局 FIFO 与 v1 io_uring；详见 `plans/concurrency-scheduling-draft.md`。
 - 2026-09-25：**线程/池/连接探讨落盘（§3.14 增补）**——grok-build 912 线程实证（`ses-*` 8MB 栈每会话一线程 + `edit-hl` 每视图一线程无回收 + 阻塞池 16/池闲置不退）；借其两层 MCP 池与 MvpAgent 单例复用思想；code888 取门在建池前 + 五池复用 + 连接层四层流水线，拒 thread-per-session/per-view 常驻/无界池；详见草案 §8–§10。
-- 2026-09-25：**poller 缝合详勘（§3.14/草案 §10.1–10.3）**——三仓 accept 对照（codex 双循环读写分离 / opencode 平台托底无手写循环 / grok select! 四路复用；实证路径见表）；core 缝合点全现货（`TPoller.AsyncAccept` 回调 + `NativeSocketHandle` 取 fd + `MaxConns` accept 侧准入 + observer 钩子，零反哺）；适配层设计（单 accept 在飞 + 回调内 TryAccept + 交 C1 池 + Stop/CancelByFd 关停，50ms 轮询退役）。
+- 2026-09-25：**poller 缝合详勘（§3.14/草案 §10.1–10.3）**——三仓 accept 对照（codex 双循环读写分离 / opencode 平台托底无手写循环 / grok select! 四路复用；实证路径见表）；core 缝合点全现货（`NativeSocketHandle` 取 fd + 批量 `TryAccept` + `MaxConns` accept 侧准入 + observer 钩子，零反哺）；C2 落地取 `platform_poller_*` readiness 一侧（`TPoller.AsyncAccept` 候选未取；`enable_wake` + `Pointer(1)` 唤醒标记 + EINTR 重试 + 单轮 64 上限 + 失败回退旧轮询）。
 
 ---
 

@@ -250,10 +250,10 @@
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| 多会话并发 | TC-MS | 3 | P0 |
-| **合计** | — | **36** | — |
+| 多会话并发 | TC-MS | 4 | P0 |
+| **合计** | — | **37** | — |
 
-> **口径注记**：合计 36 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 5 个二进制套件（test_rpc 9 / test_transport 8 / test_agent 77 / test_daemon 23 / test_superset 4；test_agent 57→77 系 E4 后实测，test_daemon 21→23 系 C1 后实测；条目数见 ROADMAP §8）。两者不混算。
+> **口径注记**：合计 37 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 5 个二进制套件（test_rpc 9 / test_transport 8 / test_agent 77 / test_daemon 24 / test_superset 4；test_agent 57→77 系 E4 后实测，test_daemon 21→23 系 C1 后实测 +1 系 C2 TC-MS-004 后实测；条目数见 ROADMAP §8）。两者不混算。
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
@@ -272,6 +272,7 @@
 | **D21/D23** load 不存在 / Cancel 不删树 | TC-ERR / TC-INV 相关 |
 | 草案 §9 E4 多会话并发（server gate × sched 门组合） | TC-MS-001（test_agent：4 会话 × 2 turn 真并发；首 turn 并行进入 + 次 turn 等待 + 释放后完成 + 峰值≤8 + 排空零残留） |
 | 草案 §10 C1 连接层固定池 | TC-MS-002/003（test_daemon：真实 Accept 循环多连接 + 上限注入边界面） |
+| 草案 §10 C2 poller 就绪 Accept | TC-MS-004（test_daemon：突发 16 连接走 poller 路径全服务 + shutdown 排空） |
 
 ### 多会话并发门测（tests/server/test_agent.lpr，E4）
 
@@ -280,6 +281,7 @@
 | TC-MS-001 combo | 同会话串行（server gate FIFO：次 turn 见首 turn 释放标志）+ 跨会话并行（4 首 turn 同时进入 provider）+ 全局峰值 ≤ agent 帽 8 + 结束排空零残留 |
 | TC-MS-002 conn pool bounded | 真实 Accept 循环 + 固定上限池：3 连接并发 create 全完成；shutdown 后循环排空退出 |
 | TC-MS-003 conn pool cap edges | 负值归零；显式上限可持；零恢复自适应 |
+| TC-MS-004 accept burst 16 drained | 真实 Accept 循环（poller 就绪路径）+ 固定上限池：16 连接并发 create 全完成；shutdown 后循环排空退出 |
 
 ---
 

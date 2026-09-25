@@ -317,6 +317,56 @@ begin
   CheckEqual(Int64(0), Int64(ConnMaxWorkers), 'zero restores adaptive');
 end;
 
+{ C2 TC-MS-004：突发 16 连接全服务（走 poller 就绪路径——ServeAcceptLoop
+  默认 poller 驱动；批量取连接上限 64/轮覆盖 16 突发单轮收敛）。
+  真实 ServeAcceptLoop + 固定上限池：16 连接并发 create 全完成，
+  关停排空；注入可恢复（测试隔离）。 }
+procedure TestDaemonAcceptBurst16;
+const
+  BURST_N = 16;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  Clients: array[0..BURST_N - 1] of TClient;
+  Shut: TClient;
+  D: TJsonRpcDecodeResult;
+  R, Home: string;
+  L: ITcpListener;
+  I: Integer;
+begin
+  SetConnMaxWorkers(32);
+  try
+    Home := '/tmp/code888-daemon-burst-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    for I := 0 to BURST_N - 1 do
+      PoolClientOpen(Clients[I], L);
+    for I := 0 to BURST_N - 1 do
+    begin
+      R := ClientSend(Clients[I],
+        '{"jsonrpc":"2.0","id":' + IntToStr(I + 1) +
+        ',"method":"code888/session/create","params":{"id":"burst-' +
+        IntToStr(I) + '","root":"/tmp"}}');
+      D := DecodeJsonRpcMessage(R);
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult),
+        'burst conn served ' + IntToStr(I));
+    end;
+    for I := 0 to BURST_N - 1 do
+      ClientClose(Clients[I]);
+    PoolClientOpen(Shut, L);
+    R := ClientSend(Shut, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(Shut);
+    CheckTrue(Ctl.WaitAllTimeout(10000000000), 'burst drained');
+  finally
+    SetConnMaxWorkers(0);
+    CheckEqual(Int64(0), Int64(ConnMaxWorkers), 'cap restored to adaptive');
+  end;
+end;
+
 { M12 S12: 慢连接不阻塞——连接 A 占住（不读响应），连接 B 正常 create/turn }
 procedure TestDaemonSlowConnNotBlock;
 var
@@ -932,6 +982,7 @@ begin
   T.Test('pool reuse resets state (M12 S12)', @TestDaemonPoolReuse);
   T.Test('conn pool bounded + drains (C1)', @TestDaemonConnPoolBounded);
   T.Test('conn pool cap edges (C1)', @TestDaemonConnPoolCapEdges);
+  T.Test('accept burst 16 drained (C2 TC-MS-004)', @TestDaemonAcceptBurst16);
   T.Test('create/turn over tcp', @TestDaemonCreateTurn);
   T.Test('same-session accumulates across conns (M12 S13)', @TestDaemonSameSessionAccumulate);
   T.Test('event push over tcp', @TestDaemonEventPush);

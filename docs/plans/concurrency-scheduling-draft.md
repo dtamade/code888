@@ -185,11 +185,12 @@ VmRSS 约 3GB。32 并发准入只管住任务，没管住任务底下的线程�
 准入在任务层，线程跟会话走，此为其漏点。code888 门在建池前，
 team 用完即释，无 per-view 线程，正好堵住三漏。
 
-## 10. 连接层流水线（2026-09-25 探讨落盘 + poller 缝合详勘，方向未冻结）
+## 10. 连接层流水线（2026-09-25 探讨落盘 + poller 缝合详勘；C2 就绪 Accept 已冻结）
 
-现状 daemon `ServeAcceptLoop` 为非阻塞 TryAccept + 50ms 轮询，
-每连接一个池任务——C1 已把池上限固定（`GConnMaxWorkers`，默认 0 自适应），
-但 Accept 仍是轮询驱动（50ms 节拍空转），连接任务仍与连接 1:1。
+C2 落地后 daemon `ServeAcceptLoop` 默认走 `RunAcceptPollerLoop` 就绪驱动，
+poller 不可用时回退旧 50ms 轮询（`RunAcceptPollLoop` 原语义）。
+C1 固定池上限（`GConnMaxWorkers`，默认 0 自适应）保持：连接任务仍与连接 1:1，
+线程恒定靠池上限 + 按需启动（空闲不预创建）。
 四层流水线，每层职责单一：
 
 1. 就绪层（poller）：一个 reactor 线程跑 core `TPoller`
@@ -217,15 +218,20 @@ grok select! 四路复用思想（cancel + accept + 事件 + 响应单循环）�
 拒绝：手写平台 accept 循环的反模式长期化（opencode 证明平台层可托底，
 但 code888 无 async 栈，故取 core poller 中间路线，不手写 epoll）。
 
-### 10.2 core 缝合点详勘（facade 现货，无需反哺）
+### 10.2 core 缝合点详勘（facade 现货，无需反哺；C2 取 readiness 一侧）
 
-- `TPoller`（`nextpas.core.io.poller`）：completion 回调模型
-  （`TIoCompletion = procedure(AUserData; AResult; AContext)`），
-  `AsyncAccept(AFd, ...)` + `Poll/PollOne/Run/Stop` + `CancelByFd`
- （fd 复用误关防护，fail-closed）。后端自动探测
-  （`PollerDetectBackend`：io_uring→epoll→kqueue→IOCP）。
+- `platform_poller_*`（`nextpas.core.platform.io` + `.base`，C2 实际缝合面）：
+  readiness 模型（`create→enable_wake→add[peReadable]→wait(-1)→drain_wake→
+  wake→close`；`TPlatformPollEntry{UserData}` 回传；后端 epoll/kqueue/IOCP
+  由 core 封装）。listener 条目 `UserData=nil`，wake 条目 `Pointer(1)`；
+  `wait` EINTR(=4) 重试；`enable_wake` 的 eventfd 具水平语义（wake 早于
+  wait 不丢失）。`TPoller.AsyncAccept` 完成回调一侧为候选（§10.3 初稿），
+  C2 未取：readiness + 批量 `TryAccept` 与现有 `ITcpListenerRuntime`
+  非阻塞语义直接衔接，TCP/UDS 同为 `TTcpListener` 类，路径统一。
 - `ITcpSocketRuntime.NativeSocketHandle`（`nextpas.core.net.intf`）：
-  listener 原生句柄可取出，供 `TPoller.AsyncAccept` 挂接，无需新 facade。
+  listener 原生句柄可取出，供 `platform_poller_add` 挂接，无需新 facade。
+- `ITcpListenerRuntime.TryAccept`（`nextpas.core.net.intf`）：
+  就绪后批量取连接手段（C2 单轮上限 64，level-triggered 未清空立即再触发）。
 - `TTcpServerOptions.MaxConns`（`nextpas.core.net.server.base`）：
   后端无关在途准入（>0 在 accept 侧准入，超限关闭 + `AcceptFailed` 哨兵），
   code888 C1 的固定池上限与之同形（门在池前 vs 准入在 accept 侧，
@@ -233,13 +239,16 @@ grok select! 四路复用思想（cancel + accept + 事件 + 响应单循环）�
 - `ITcpServerObserver.Accepted/AcceptFailed`（`nextpas.core.net.server.intf`）：
   观测钩子现货，poller 适配层可直接发射，无需自造事件。
 
-### 10.3 poller 适配层设计（下一刀候选，单模块 server）
+### 10.3 poller 适配层（C2 已冻结：readiness 实现，单模块 server）
 
-缝合面：`NativeSocketHandle` 取 listener fd → `TPoller.AsyncAccept` 挂接 →
-完成回调内 `TryAccept` 取连接 → 交 C1 固定池任务（`ServeConnDirect` 复用）→
-`AsyncAccept` 重挂（单 accept 在飞， acceptance 串行化由内核队列背压）。
-关停：`GStopEvent` 置位 → `TPoller.Stop` 唤醒 reactor → `CancelByFd` 摘除 →
-存量连接 `GPool.Shutdown` 等结束（现有语义不变）。
-50ms 轮询节拍退役（就绪驱动零空转）；`TryAccept` 轮询保留为回调内取连接手段。
-门测锚点：真实循环多连接 + shutdown 排空（TC-MS-002 同形，改走 poller 路径）+
-上限注入边界面（TC-MS-003 同形）。core 侧零反哺（facade 全现货）。
+缝合面：`NativeSocketHandle` 取 listener fd → `platform_poller_add`
+挂接 `peReadable` → `platform_poller_wait(-1)` 阻塞 → 就绪后批量
+`TryAccept` 取连接 → 交 C1 固定池任务（`SubmitAcceptedConn` →
+`ServeConnDirect` 复用，单轮上限 64；`Args` 堆分配）。
+关停：`control/shutdown` 置 `GStopEvent` + `WakeAcceptPoller` 唤醒 →
+循环见 `StopEv` 退出 → 存量连接 `GPool.Shutdown` 等结束（现有语义不变）。
+`GAcceptPollerValid` 为 false 时唤醒为无操作（循环未建或已拆）。
+回退：建 poller / 使能 wake / 挂接任一步失败 → `RunAcceptPollLoop`
+（旧 50ms 轮询原语义）；`QueryInterface` 取不到运行时接口同理回退。
+门测锚点：TC-MS-004（突发 16 连接走 poller 路径全服务 + shutdown 排空）。
+core 侧零反哺（facade 全现货）。
