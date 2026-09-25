@@ -410,7 +410,7 @@ if [ "$fail" -eq 0 ]; then
 fi
 # K0.1：RTL 检查扩大到 programs/tests/benchmarks（仅 RTL 维，不做分层判定）
 # 注：字符串字面量先剥离（门测断言文本含 SysUtils 字样，如 'no SysUtils path'，非依赖）
-TMPF=$(mktemp /tmp/check-modules.XXXXXX 2>/dev/null) || TMPF=$(mktemp 2>/dev/null) || { echo "TMP-FAIL: mktemp 失败，无法执行 RTL 扫描"; exit 1; }
+TMPF=$(mktemp "${TMPDIR:-/tmp}/check-modules.XXXXXX" 2>/dev/null) || TMPF=$(mktemp 2>/dev/null) || { echo "TMP-FAIL: mktemp 失败，无法执行 RTL 扫描"; exit 1; }
 [ -n "$TMPF" ] || { echo "TMP-FAIL: mktemp 返回空，无法执行 RTL 扫描"; exit 1; }
 trap 'rm -f "$TMPF"' EXIT INT TERM
 for f in "$ROOT"/programs/*.lpr "$ROOT"/programs/*.pas "$ROOT"/benchmarks/*/*.lpr "$ROOT"/tests/*.lpr "$ROOT"/tests/*/*.lpr "$ROOT"/tests/*/*/*.lpr; do
@@ -436,5 +436,21 @@ trap - EXIT INT TERM
 
 if [ "$fail" -eq 0 ]; then
   echo "check-modules: programs/tests/benchmarks RTL 干净（豁免：$RTL_EXEMPT）"
+fi
+
+# 退役面守护（runtime-caller-migrate + 图像降级落地）：Bridge*8 / SetSandboxMode /
+# PlaceImageEncoded 在 src/programs 零命中（生产调用方走主面 + 五端口，图像走元数据
+# 降级；精确词匹配，RegisterFatBridge 等含 Bridge 子串的合法名不受影响；
+# 判据见 docs/runtime/CONTRACT.md §3.8）。
+for rid in ConfigureBridge BridgeExecRequest CreateBridgeProvider BridgeProviderName BridgeCompareProvider BridgeCompareExec BridgeInstallProvider BridgeOptimizeOnce SetSandboxMode PlaceImageEncoded; do
+  hits=$(grep -rn --include='*.pas' --include='*.lpr' -w "$rid" "$SRC" "$ROOT/programs" 2>/dev/null | head -5)
+  if [ -n "$hits" ]; then
+    printf '%s\n' "$hits" | while IFS= read -r line; do echo "RETIRED-SURFACE: $line"; done
+    fail=1
+  fi
+done
+
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: retired surface gone (Bridge*8/SetSandboxMode/PlaceImageEncoded zero hits)"
 fi
 exit "$fail"

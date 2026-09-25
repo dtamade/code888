@@ -35,7 +35,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-tui bench version help clean check-core docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples
+	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples
 
 all: code888
 
@@ -44,6 +44,10 @@ dirs:
 
 check-core:
 	@sh scripts/check-core-pin.sh "$(NEXTPAS_CORE)"
+
+# pin 反例门（valid PASS + missing/malformed/drifted 三探针 fail-closed；暂存自清理）
+check-core-negatives: dirs
+	@sh scripts/check-core-pin-negatives.sh "$(NEXTPAS_CORE)"
 
 # 文档链接断裂检查（相对链接；http/mailto 跳过）
 docs-check:
@@ -267,7 +271,7 @@ test-worktree-store: dirs check-core
 	$(BIN_DIR)/test_worktree_store
 
 # 轻门：仅聚合 test-* 单元门测 + 静态守护，不含 bench/smoke/e2e 重型
-test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples check-modules check-duplication docs-check
+test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples check-modules check-duplication docs-check check-core-negatives
 	@sh scripts/gen-test-count.sh --check
 
 # 重门：轻门 + 重型（bench-check 双轨 + smoke-tui + check-idle-cpu + check-server-e2e；耗时抖动仅此承担）
