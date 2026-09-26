@@ -1329,6 +1329,7 @@ var
   D: TJsonRpcDecodeResult;
   R, Home: string;
   T0, T1, Elapsed: Int64;
+  S0, S1: TTurnStats;   { C7：turn 埋点 delta 基线/终值 }
   SlowP, FastP: TFakeProvider;
   L: ITcpListener;
 begin
@@ -1336,6 +1337,7 @@ begin
   SetConnMaxTurnWorkers(POOL_N);  { turn 池小（修复后与 dispatch 独立） }
   SlowP := nil;
   try
+    S0 := TurnStats;   { C7：埋点基线（全局累计，用 delta 断言） }
     { 注册慢 fake 为全局默认（daemon 内部 server 经 ResolveNamedProvider('fake') 取） }
     SlowP := TFakeProvider.Create('slow-turn');
     SlowP.SetDelayMs(SLOW_MS);
@@ -1370,6 +1372,20 @@ begin
     CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'control create served during slow turns');
     CheckTrue(Elapsed < FAST_LIMIT_MS, 'dispatch not starved by long turns (took ' +
       IntToStr(Elapsed) + 'ms < ' + IntToStr(FAST_LIMIT_MS) + 'ms)');
+
+    { C7：等两个慢 turn 跑完，验证 turn 埋点被记录（delta 断言） }
+    S1 := TurnStats;
+    T0 := GetTickCount64;
+    while ((S1.Completed - S0.Completed) < 2) and (GetTickCount64 - T0 < 3000) do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(10));
+      S1 := TurnStats;
+    end;
+    CheckTrue((S1.Submitted - S0.Submitted) >= 2, 'turn submit counted');
+    CheckTrue((S1.Completed - S0.Completed) >= 2, 'turn completion counted');
+    CheckTrue(S1.LatencyMaxMs >= SLOW_MS, 'turn latency recorded (max=' +
+      IntToStr(S1.LatencyMaxMs) + 'ms >= ' + IntToStr(SLOW_MS) + 'ms)');
+    CheckTrue((S1.QueueDepth) - S0.QueueDepth <= 0, 'turn queue depth drains');
 
     ClientClose(CA); ClientClose(CB); ClientClose(CC);
     TSleep.ForDuration(TDuration.FromMilliseconds(300));

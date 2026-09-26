@@ -109,6 +109,18 @@ function AcceptShedConns: Int64;
 function ConnReactorFrames: Int64;
 { C5：入站 FIFO 满 shed 计数（门测锚点） }
 function ConnShedInbox: Int64;
+{ C7：turn 执行可观测性快照（grok queue_depth 同义：QueueDepth=在飞未完成
+  turn 数；Latency*=turn 执行延迟；照 grok 埋点，为 async 改造提供基线） }
+type
+  TTurnStats = record
+    Submitted: Int64;    { turn 提交数（准入后） }
+    Completed: Int64;    { turn 完成数 }
+    Running: Int64;      { 正在执行数 }
+    QueueDepth: Int64;   { 在飞未完成 = Submitted - Completed }
+    LatencySumMs: Int64;
+    LatencyMaxMs: Int64;
+  end;
+function TurnStats: TTurnStats;
 { C4：连接池已启动 worker 数快照（门测 TC-MS-007 上界锚点；GPool=nil 即 0） }
 function ConnPoolStartedWorkers: Integer;
 
@@ -194,7 +206,63 @@ end;
 var
   GConnMaxConns: Integer = 0;
   GAccepted, GShedSched, GShedConns, GReactorFrames, GShedInbox: Int64;
+  { C7：turn 执行埋点（grok queue_depth 同义）。reactor(提交) + turn 池(起止)
+    多线程写，GStatsMu 守护，读走 TurnStats 快照（同锁一次取）。 }
+  GTurnsSubmitted, GTurnsCompleted, GTurnsRunning: Int64;
+  GTurnLatencySumMs, GTurnLatencyMaxMs: Int64;
   GStatsMu: INativeMutex;
+
+function StatsMu: INativeMutex; forward;
+
+{ C7：turn 埋点自增（提交/起止/延迟），GStatsMu 守护 }
+procedure TurnStatSubmit;
+begin
+  StatsMu.Acquire;
+  try
+    Inc(GTurnsSubmitted);
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+procedure TurnStatStart;
+begin
+  StatsMu.Acquire;
+  try
+    Inc(GTurnsRunning);
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+procedure TurnStatDone(const ALatencyMs: Int64);
+begin
+  StatsMu.Acquire;
+  try
+    Dec(GTurnsRunning);
+    Inc(GTurnsCompleted);
+    Inc(GTurnLatencySumMs, ALatencyMs);
+    if ALatencyMs > GTurnLatencyMaxMs then
+      GTurnLatencyMaxMs := ALatencyMs;
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+function TurnStats: TTurnStats;
+begin
+  StatsMu.Acquire;
+  try
+    Result.Submitted := GTurnsSubmitted;
+    Result.Completed := GTurnsCompleted;
+    Result.Running := GTurnsRunning;
+    Result.QueueDepth := GTurnsSubmitted - GTurnsCompleted;
+    Result.LatencySumMs := GTurnLatencySumMs;
+    Result.LatencyMaxMs := GTurnLatencyMaxMs;
+  finally
+    StatsMu.Release;
+  end;
+end;
 
 function StatsMu: INativeMutex;
 begin
@@ -386,14 +454,18 @@ end;
 procedure TurnTaskProc(AData: Pointer);
 var
   Args: PTurnArgs;
+  T0: Int64;
 begin
   Args := PTurnArgs(AData);
+  T0 := GetTickCount64;   { C7：turn 延迟起点 }
+  TurnStatStart;          { C7：running++ }
   try
     Args^.Server.RunTurnAsync(Args^.Msg);
     { C4：异步 turn 出站已入 Sink → 唤醒 reactor 刷出（旧轮询路
       GAcceptPollerValid=False 即 no-op）。 }
     WakeAcceptPoller;
   finally
+    TurnStatDone(GetTickCount64 - T0);   { C7：running--/completed++/延迟 }
     { C5 缺陷 A：归还提交时的在飞占位（覆盖排队窗口的那一份） }
     Args^.Server.ReleaseInFlight;
     Dispose(Args);
@@ -422,6 +494,7 @@ begin
       FreeDeferred 因本 +1 不释放，turn 任务安全起跑；任务结束 -1）。
       RunTurnAsync 内部另有一次 retain/release 覆盖执行窗口，双计数安全。 }
     Server.RetainInFlight;
+    TurnStatSubmit;   { C7：turn 提交埋点（queue_depth 起点） }
     GPool.SubmitDirect(Args, @TurnTaskProc);
     AHasResponse := False;
     ADeferred := True;
