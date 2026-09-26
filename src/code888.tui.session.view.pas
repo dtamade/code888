@@ -225,6 +225,9 @@ type
   TSessionFrameNavFn = procedure(const ALayout: TSessionLayout) of object;
   TSessionFrameViewportFn = procedure(ABuf: TBuffer;
     const ALayout: TSessionLayout) of object;
+  { SESSION-TREE 左树段（layout.Tree 为空矩形时回调零成本跳过） }
+  TSessionFrameTreeFn = procedure(ABuf: TBuffer;
+    const ALayout: TSessionLayout) of object;
   TSessionFrameScrollFn = procedure(ABuf: TBuffer;
     const ALayout: TSessionLayout; const ATrack: TRect;
     const ARegion: TSessionScrollRegion) of object;
@@ -233,12 +236,13 @@ type
   TSessionFrameOverlaysFn = procedure(ABuf: TBuffer;
     const ALayout: TSessionLayout) of object;
 procedure SessionViewFrameRender(ABuf: TBuffer; AWidth, AHeight: Integer;
-  APanelsVisible: Boolean; AEditorLines: Integer;
+  APanelsVisible, ATreeWanted: Boolean; AEditorLines: Integer;
   var AViewport: TSessionViewport; var AScroll: TSessionScrollState;
   const AModel: TSessionModel; ARenderer: TSessionRenderer;
   var AUnseen: TSessionUnseen; const AView: TTuiViewState;
   const AFollow: TSessionFollowAnchor;
   AOnNavRing: TSessionFrameNavFn; AOnViewport: TSessionFrameViewportFn;
+  AOnTree: TSessionFrameTreeFn;
   AOnScroll: TSessionFrameScrollFn; AOnPanels: TSessionFramePanelsFn;
   AOnOverlays: TSessionFrameOverlaysFn);
 
@@ -3106,12 +3110,13 @@ begin
 end;
 
 procedure SessionViewFrameRender(ABuf: TBuffer; AWidth, AHeight: Integer;
-  APanelsVisible: Boolean; AEditorLines: Integer;
+  APanelsVisible, ATreeWanted: Boolean; AEditorLines: Integer;
   var AViewport: TSessionViewport; var AScroll: TSessionScrollState;
   const AModel: TSessionModel; ARenderer: TSessionRenderer;
   var AUnseen: TSessionUnseen; const AView: TTuiViewState;
   const AFollow: TSessionFollowAnchor;
   AOnNavRing: TSessionFrameNavFn; AOnViewport: TSessionFrameViewportFn;
+  AOnTree: TSessionFrameTreeFn;
   AOnScroll: TSessionFrameScrollFn; AOnPanels: TSessionFramePanelsFn;
   AOnOverlays: TSessionFrameOverlaysFn);
 var
@@ -3120,7 +3125,9 @@ var
   LTrack: TRect;
   LRegion: TSessionScrollRegion;
 begin
-  L := TuiLayout(AWidth, AHeight, APanelsVisible, AEditorLines);
+  { SESSION-TREE：布局含左树时主列右移收窄，右栏不动（互不抢占） }
+  L := TuiLayoutTree(AWidth, AHeight, APanelsVisible, ATreeWanted,
+    AEditorLines);
   SessionViewportSet(AViewport, L.Scrollback.Height, L.Scrollback.Y);
   LTotal := AModel.TotalRows;
   AScroll.Active := SessionViewScrollActive(LTotal, L.Scrollback.Height);
@@ -3132,6 +3139,7 @@ begin
   SessionUnseenNoteRender(AUnseen, SessionViewIsFollow(AView), LTotal);
   AOnNavRing(L);
   AOnViewport(ABuf, L);
+  AOnTree(ABuf, L);
   if AScroll.Active then
   begin
     SessionViewScrollRegion(LRegion, LTotal, L.Scrollback.Height,

@@ -33,6 +33,8 @@ const
   kTreeTextX = 6;
   kTreeChromeRows = 4;
   kTreeSearchRowY = 2;
+  { 工具栏标签（design5 y=1 左段 'Agents'）；右段 '[+]' 由渲染分样式落位。 }
+  kTreeToolbarLabel = 'Agents';
   { 树线字形：中间会话挂线、末会话收尾、摘要行竖线、末会话摘要无竖线。 }
   kTreeGuideMid = '├─';
   kTreeGuideLast = '└─';
@@ -70,10 +72,17 @@ function TreeDotStyle(AState: TTreeSessionState;
 { 项目箭头样式：展开 Primary BOLD；折叠 Dim。 }
 function TreeArrowStyle(ACollapsed: Boolean;
   const ATheme: TTuiTheme): TStyle;
-{ 工具栏行文：'Agents' + 右对齐 '[+]'（新建入口，无图标纯文本记）。 }
-function TreeToolbarRow(AInnerW: Integer): string;
 { 搜索行文：空过滤 = '搜索会话…'；有过滤 = '搜索 ' + 过滤串 + '▏'（光标块）。 }
 function TreeSearchRow(const AFilter: string): string;
+{ 树线样式（design5 配色：中间会话树线 Dim、末会话树线 Line 更弱；
+  光标会话树线 Primary——光标不占底块，工作中会话的 Selection 底由
+  状态样式自带，两块底不互抢）。 }
+function TreeGuideStyle(ALast, ACursor: Boolean;
+  const ATheme: TTuiTheme): TStyle;
+{ 工具栏动作样式（design5 y=1：方括号 Dim，与正文 Text 分色）。 }
+function TreeActionStyle(const ATheme: TTuiTheme): TStyle;
+{ 项目名样式（design5 y=5：短名 Soft，计数 ' ·N' 走 Dim）。 }
+function TreeProjectNameStyle(const ATheme: TTuiTheme): TStyle;
 { 整列渲染（SESSION-TREE.md §2；design5 左 32 列 y=1-18）：
   chrome 4 行（工具栏/空/搜索框/空）+ 内容视口（项目头 1 行 + 会话 3 行）；
   溢出时内容末列画滚动条（轨 │ + 拇指 █，委托 TuiScrollCtrl/core
@@ -180,17 +189,6 @@ begin
   Result := StyleFgBg(ATheme.Primary, ATheme.Bg).Patch(StyleBold);
 end;
 
-function TreeToolbarRow(AInnerW: Integer): string;
-var
-  LPad: Integer;
-begin
-  { 'Agents' + 空格补齐 + '[+]'，整行宽 = AInnerW }
-  LPad := AInnerW - 6 - 3;
-  if LPad < 1 then
-    LPad := 1;
-  Result := 'Agents' + StringOfChar(' ', LPad) + '[+]';
-end;
-
 function TreeSearchRow(const AFilter: string): string;
 begin
   if AFilter = '' then
@@ -198,11 +196,32 @@ begin
   Result := '搜索 ' + AFilter + '▏';
 end;
 
+function TreeGuideStyle(ALast, ACursor: Boolean;
+  const ATheme: TTuiTheme): TStyle;
+begin
+  if ACursor then
+    Exit(StyleFgBg(ATheme.Primary, ATheme.Bg));
+  if ALast then
+    Exit(StyleFgBg(ATheme.Line, ATheme.Bg));
+  Exit(StyleFgBg(ATheme.Dim, ATheme.Bg));
+end;
+
+function TreeActionStyle(const ATheme: TTuiTheme): TStyle;
+begin
+  Result := StyleFgBg(ATheme.Dim, ATheme.Bg);
+end;
+
+function TreeProjectNameStyle(const ATheme: TTuiTheme): TStyle;
+begin
+  Result := StyleFgBg(ATheme.Soft, ATheme.Bg);
+end;
+
 procedure TreeRenderPanel(ABuf: TBuffer; const ATree: TRect;
   const AProjects: TTreeProjectArray; const ASessions: TTreeSessionArray;
   const AFilter: string; ASel, ATop: Integer; const ATheme: TTuiTheme);
 var
   LX, LY, LCol, LInnerR, LVisH, LTotal, LRow, LSub, LProj, LSess: Integer;
+  LNameW: Integer;
   LScroll, LLast: Boolean;
   LKind: TTreeRowKind;
   LText, LGuide, LArrow: string;
@@ -228,10 +247,15 @@ begin
   LScroll := (LVisH >= 1) and (LTotal > LVisH);
   if LScroll then
     Dec(LInnerR);   { 末列让给滚动条槽（不可滚时槽位还给内容） }
-  { chrome：工具栏 y=0 / 搜索框 y=2（内容视口不足亦画，只是不画内容行） }
-  TreePutRow(ABuf, LX + kTreeGuideX, LY, LInnerR,
-    TreeToolbarRow(LInnerR - LX - kTreeGuideX + 1), ThemeStyleText(ATheme));
-  TreePutRow(ABuf, LX + kTreeGuideX, LY + kTreeSearchRowY, LInnerR,
+  { chrome：工具栏 y=0（'Agents' Text + 右对齐 '[+]'：括号 Dim / 加号
+    Primary，末列留 1 列右边距，design5 y=1）；搜索框 y=2（无图标纯文案，
+    列位对齐项目名列 x=4） }
+  TreePutRow(ABuf, LX + kTreeGuideX, LY, LInnerR, kTreeToolbarLabel,
+    ThemeStyleText(ATheme));
+  PutAt(LInnerR - LX - 3, 0, '[', TreeActionStyle(ATheme));
+  PutAt(LInnerR - LX - 2, 0, '+', StyleFgBg(ATheme.Primary, ATheme.Bg));
+  PutAt(LInnerR - LX - 1, 0, ']', TreeActionStyle(ATheme));
+  TreePutRow(ABuf, LX + kTreeBodyX, LY + kTreeSearchRowY, LInnerR,
     TreeSearchRow(AFilter), ThemeStyleDim(ATheme));
   if LVisH < 1 then
     Exit;
@@ -248,9 +272,12 @@ begin
         LArrow := '▼';
         if AProjects[LProj].Collapsed then
           LArrow := '▶';
+        { 短名 Soft、计数 ' ·N' Dim（design5 y=5） }
+        LNameW := Integer(StringDisplayWidth(AProjects[LProj].ShortName));
         TreePutRow(ABuf, LX + kTreeBodyX, LY + kTreeChromeRows + LRow,
-          LInnerR, TreeProjectBody(AProjects[LProj].ShortName,
-          AProjects[LProj].Count), ThemeStyleText(ATheme));
+          LInnerR, AProjects[LProj].ShortName, TreeProjectNameStyle(ATheme));
+        ABuf.SetString(LX + kTreeBodyX + LNameW, LY + kTreeChromeRows + LRow,
+          ' ·' + IntToStr(AProjects[LProj].Count), ThemeStyleDim(ATheme));
         PutAt(kTreeGuideX, kTreeChromeRows + LRow, LArrow,
           TreeArrowStyle(AProjects[LProj].Collapsed, ATheme));
         PutAt(kTreeGuideX + 1, kTreeChromeRows + LRow, ' ',
@@ -267,9 +294,8 @@ begin
       LStyle := TreeTitleStyle(ASessions[LSess].State, ATheme);
       if LSub <> 0 then
         LStyle := TreeSummaryStyle(ASessions[LSess].State, ATheme);
-      LGuideStyle := LStyle.WithFg(ATheme.Line);
-      if ASel = LSess then
-        LGuideStyle := LStyle.WithFg(ATheme.Primary);
+      LGuideStyle := TreeGuideStyle(LLast, ASel = LSess, ATheme)
+        .WithBg(LStyle.Bg);
       if LSub = 0 then
       begin
         LGuide := kTreeGuideMid;

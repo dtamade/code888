@@ -44,6 +44,11 @@ type
       此处经与 OnTick 同一 PumpSnapshot 缝同步换装，下帧 Render 即见，
       不再等双闲 2000ms tick；无推新即无操作。 }
     procedure PullSwitchSnapshot;
+    { S24 三处会话列表同源注入（picker / completion / 左树）：一次
+      ListRecent 读三处消费；左树与 picker 走同一只读面（SESSION-TREE §3）。 }
+    procedure RefreshSessionLists;
+    { 左树单独刷新（换绑/启动时用；不打扰 picker 开关态） }
+    procedure RefreshSessionTree;
   protected
     procedure OnInit; override;
     procedure Render(var Frame: TFrame); override;
@@ -123,6 +128,9 @@ begin
   begin
     FSession.SetSessionHome(FBridge.SessionHome);
     FSession.SetWorkRoot(FBridge.SessionRoot);
+    { SESSION-TREE 左树：首帧前注入只读 meta 镜像（否则首帧左栏空白，
+      直到 /resume 或换绑才出内容）。只读面同 picker（§3）。 }
+    RefreshSessionTree;
   end;
 end;
 
@@ -177,8 +185,7 @@ begin
     efContinueRun: FBridge.ContinueRun;
     efListSessions:
       begin
-        FSession.SetRecentPicker(FBridge.ListRecent);
-        FSession.SetCompletionSessions(FBridge.ListRecent);
+        RefreshSessionLists;
       end;
     efNeedDirList: FSession.SetCompletionDirs(E.Payload,
       FBridge.ListDir(E.Payload));
@@ -212,6 +219,27 @@ begin
   LFoldPort := FBridge as IFoldPort;
   FPump.PumpSnapshot(FSession, LSnapPort, LWork, ElapsedMs / 1000.0,
     FFold, LFoldPort, FBridge.SessionHome, FBridge.SessionRoot);
+  { 换绑后当前会话 Id 变了（SetSnapshot 落账）→ 左树重算 Loaded/未加载。 }
+  RefreshSessionTree;
+end;
+
+procedure TuiAppLoop.RefreshSessionLists;
+var
+  LMetas: TSessionMetaArray;
+begin
+  if (FBridge = nil) or (FSession = nil) then
+    Exit;
+  LMetas := FBridge.ListRecent;
+  FSession.SetRecentPicker(LMetas);
+  FSession.SetCompletionSessions(LMetas);
+  FSession.SetTreeSessions(LMetas);
+end;
+
+procedure TuiAppLoop.RefreshSessionTree;
+begin
+  if (FBridge = nil) or (FSession = nil) then
+    Exit;
+  FSession.SetTreeSessions(FBridge.ListRecent);
 end;
 
 procedure TuiAppLoop.HandleEvent(const Ev: TEvent);

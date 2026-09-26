@@ -12,6 +12,8 @@ uses
   nextpas.core.text.compare,
   nextpas.core.text.conv,
   nextpas.core.text.utf8,
+  nextpas.core.time.date,
+  nextpas.core.time.iso8601,
   code888.session.core,
   code888.tui.scrollback.types;
 
@@ -61,6 +63,9 @@ const
   { 一个会话固定 3 行（SESSION-TREE.md §2：标题 + 2 行摘要）。 }
   kTreeSessionRows = 3;
 
+{ 运行时状态词 → 请求档（工作/空闲/失败）；词表与 app.status 的
+  TuiTurnActive 同源判定，空/未知词按 rsDone 收敛（不编造工作态）。 }
+function TreeRunStateOf(const AState: string): TReqSpanState;
 { IdentityRoot 取 basename（''/尾部分隔符已处理，缺失回 ''）。 }
 function TreeShortName(const AIdentityRoot: string): string;
 { UTF-8 字符数截断，超长加 …（非法序列处止，不抛）。 }
@@ -77,9 +82,14 @@ function TreeFilter(const A: TTreeSessionArray;
   const Q: string): TTreeSessionArray;
 { meta.Title 优先，空取首条 user 72 字，缺失回退 id。 }
 function TreeTitle(const AMeta: TSessionMeta; const AFirstUser: string): string;
-{ 摘要2组装：'时间 · N轮 · 工具状态'。 }
+{ 摘要2组装：'时间 · N轮 · 工具状态'；ARounds < 0 = 轮数未在只读面供给，
+  该段省去（留白优于编造，SESSION-TREE §3）。 }
 function TreeSummary2(const ADisplayTime: string; ARounds: Integer;
   const AToolState: string): string;
+{ 显示时间：同日 = 'HH:MM'，昨日 = '昨日'，更早 = 'MM-DD'（UTC 日历差
+  走 core TDate.DaysUntil；坏串回空串）。口径与 picker 的 TuiPickerMetaText
+  一致（today 取 12 位、其余取 6 位）。 }
+function TreeDisplayTime(const ANowIso, AUpdatedAt: string): string;
 { 项目行文：'▼ 短名 ·N' / '▶ 短名 ·N'。 }
 function TreeProjectHeader(const AShortName: string; ACount: Integer;
   ACollapsed: Boolean): string;
@@ -90,6 +100,14 @@ function TreeProjectBody(const AShortName: string; ACount: Integer): string;
 function TreeBuildSessions(const ACurrentId: string;
   ACurrentRun: TReqSpanState;
   const ASources: array of TTreeSessionSource): TTreeSessionArray;
+{ 只读 meta 桥（SESSION-TREE §3：ListRecent 唯一入口，零 I/O）：
+  MessageCount=0 剔除（空会话无恢复价值）；标题回退 Id；摘要1 空
+  （末条 user 文本未在只读面供给，见 §3 待补字段）；摘要2 = 显示时间 +
+  工具状态（当前会话给 AToolState，其余 '未加载'；轮数缺省省去）；
+  Loaded = 是否当前会话；Q 非空经 TreeFilter 过滤。 }
+function TreeBuildFromMetas(const AMetas: TSessionMetaArray;
+  ACurrentId: string; ACurrentRun: TReqSpanState; const ANowIso,
+  AToolState, Q: string): TTreeSessionArray;
 
 { ---- 视口/键路纯函数（SESSION-TREE.md §6；三仓对照见 §7） ----
   Sel = 光标会话下标（0..Count-1；空表为 0，渲染以 Count=0 守卫）；
@@ -152,6 +170,19 @@ function TreeHomeSel(ACount: Integer): Integer;
 function TreeEndSel(ACount: Integer): Integer;
 
 implementation
+
+function TreeRunStateOf(const AState: string): TReqSpanState;
+var
+  LS: string;
+begin
+  LS := LowerCase(AState);
+  if (LS = '') or (LS = 'idle') or (LS = 'cancelled') or
+    (LS = 'pausedworkspace') then
+    Exit(rsDone);
+  if LS = 'failed' then
+    Exit(rsFailed);
+  Result := rsActive;
+end;
 
 function TreeShortName(const AIdentityRoot: string): string;
 var
@@ -282,7 +313,37 @@ end;
 function TreeSummary2(const ADisplayTime: string; ARounds: Integer;
   const AToolState: string): string;
 begin
+  if ARounds < 0 then
+  begin
+    { 轮数未供给：省去中段，不编造（只读面尚无轮数，见 SESSION-TREE §3） }
+    if ADisplayTime = '' then
+      Exit(AToolState);
+    if AToolState = '' then
+      Exit(ADisplayTime);
+    Exit(ADisplayTime + ' · ' + AToolState);
+  end;
   Result := ADisplayTime + ' · ' + IntToStr(ARounds) + '轮 · ' + AToolState;
+end;
+
+function TreeDisplayTime(const ANowIso, AUpdatedAt: string): string;
+var
+  LNow, LUpd: TDate;
+  LDays: Integer;
+begin
+  Result := '';
+  if (Length(AUpdatedAt) < 16) then
+    Exit;
+  if not TryParseISO8601Date(ANowIso, LNow) then
+    Exit;
+  if not TryParseISO8601Date(AUpdatedAt, LUpd) then
+    Exit;
+  LDays := LUpd.DaysUntil(LNow);
+  if LDays <= 0 then
+    Result := Copy(AUpdatedAt, 12, 5)
+  else if LDays = 1 then
+    Result := '昨日'
+  else
+    Result := Copy(AUpdatedAt, 6, 5);
 end;
 
 function TreeProjectHeader(const AShortName: string; ACount: Integer;
@@ -328,6 +389,37 @@ begin
     Result[I].ProjectName := TreeShortName(ASources[I].Meta.Root);
   end;
   TreeSort(Result);
+end;
+
+function TreeBuildFromMetas(const AMetas: TSessionMetaArray;
+  ACurrentId: string; ACurrentRun: TReqSpanState; const ANowIso,
+  AToolState, Q: string): TTreeSessionArray;
+var
+  LSources: array of TTreeSessionSource;
+  I, N: Integer;
+  LLoaded: Boolean;
+begin
+  SetLength(LSources, System.Length(AMetas));
+  N := 0;
+  for I := 0 to System.High(AMetas) do
+  begin
+    if AMetas[I].MessageCount <= 0 then
+      Continue;   { 空会话无恢复价值（与 picker 同口径） }
+    LLoaded := AMetas[I].Id = ACurrentId;
+    LSources[N].Meta := AMetas[I];
+    LSources[N].FirstUser := '';
+    LSources[N].LastUser := '';   { 只读面未供给末条 user 文本（§3 待补） }
+    LSources[N].DisplayTime := TreeDisplayTime(ANowIso, AMetas[I].UpdatedAt);
+    LSources[N].Rounds := -1;     { 轮数未供给（只读面无 turn 计数） }
+    if LLoaded then
+      LSources[N].ToolState := AToolState
+    else
+      LSources[N].ToolState := '未加载';
+    LSources[N].Loaded := LLoaded;
+    Inc(N);
+  end;
+  SetLength(LSources, N);
+  Result := TreeFilter(TreeBuildSessions(ACurrentId, ACurrentRun, LSources), Q);
 end;
 
 function TreeSessionTotalRows(ACount: Integer): Integer;

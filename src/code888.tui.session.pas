@@ -59,6 +59,10 @@ uses
   code888.tui.layout,
   code888.tui.scroll,
   code888.tui.tree,
+  { SESSION-TREE 左栏（模型 + 整列渲染；与上方 code888.tui.tree 单会话
+    响应树不同域，符号前缀 Tree* 一致无冲突） }
+  code888.tui.sessiontree,
+  code888.tui.sessiontree.view,
   code888.tui.complete,
   code888.tui.statusproc,
   code888.tui.session.state,
@@ -192,6 +196,16 @@ type
     { S43/S44 模态缓存装配单源见 session.export（TSessionModalCache
       值语义；查询/候选/结果/统计四件同生共灭）。 }
     FModalCache: TSessionModalCache;
+    { SESSION-TREE 左树装配（SESSION-TREE.md §2/§6）：会话镜像（只读 meta
+      派生，ListRecent 注入）/ 项目分组（派生）/ 视口首行（行号空间）/
+      当前会话 Id（SetSnapshot 落账，供 Loaded 与 no-op 恢复判据）四件同生
+      共灭；选中在 reducer（FState.Tree.Sel），视口 Top 会话侧持有
+      （与 picker ScrollTop 同分工）。 }
+    FTreeSessions: TTreeSessionArray;
+    FTreeProjects: TTreeProjectArray;
+    FTreeTop: Integer;
+    FTreeCurrentId: string;
+    FTreeRect: TRect;        { 最近一帧左树 rect（键路/视口判据） }
     { S33 输入框自动补全装配单源见 complete 切面（TSessionCompletionBox
       值语义；session 私有交互态，不入 reducer；目录条目由桥注入）。 }
     FCompletionBox: TSessionCompletionBox;
@@ -328,6 +342,11 @@ type
     function JumpToRootPos(APos: Integer;
       out AEffects: array of TTuiEffect): Integer;
     procedure RenderViewport(ABuf: TBuffer; const ALayout: TSessionLayout);
+    { SESSION-TREE 左树：视口跟随（选中块出窗即平移；几何全委托纯面） }
+    procedure TreeFollowVisible;
+    function TreeVisRows: Integer;
+    function TreeCursorProject: Integer;
+    procedure RenderTree(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RenderSide(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RenderHint(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RenderStatusLine(ABuf: TBuffer; const ALayout: TSessionLayout);
@@ -416,6 +435,8 @@ type
     { AC5 帧装配回调（view FrameRender 注入；零新语义，纯转发）。 }
     procedure FrameNavCb(const ALayout: TSessionLayout);
     procedure FrameViewportCb(ABuf: TBuffer; const ALayout: TSessionLayout);
+    { SESSION-TREE 左树段（layout.Tree 为空时零成本早退） }
+    procedure FrameTreeCb(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure FrameScrollCb(ABuf: TBuffer; const ALayout: TSessionLayout;
       const ATrack: TRect; const ARegion: TSessionScrollRegion);
     procedure FramePanelsCb(ABuf: TBuffer; const ALayout: TSessionLayout);
@@ -538,6 +559,13 @@ type
       const ANow: string = '');
     procedure RenderRecentPicker(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RebuildPickerFilter;  { S26 按 RecentFilter 重建 filtered 映射 }
+    { SESSION-TREE 左树：注入只读 meta 镜像（loop 经 efListSessions →
+      桥.ListRecent，与 picker/completion 同源）；会话侧只派生展示模型与
+      视口，不扫目录、不持可写 Session。ANow = 时间基准（'' = 现取 UTC） }
+    procedure SetTreeSessions(const AMetas: TSessionMetaArray;
+      const ANow: string = '');
+    { 左树可视判定（布局宽够且未被三列挤压掉；键路与渲染同判据） }
+    function TreeVisible: Boolean;
     { Wave 4 刀 13：变更复核 overlay（/review 开；y/s/n/Esc + j/k/space；
       恢复经 OnReviewRestore 钩子（桥侧 reverse-patch 落盘），失败行内消息驻留） }
     procedure OpenReviewDiff;
@@ -663,6 +691,7 @@ uses
   nextpas.core.text.conv,
   nextpas.core.text.utf8,
   nextpas.core.text.width,
+  nextpas.core.time.base,
   nextpas.core.exception,
   nextpas.core.fs,
   code888.protocol,
@@ -778,6 +807,9 @@ end;
 
 procedure TuiSession.SetSnapshot(const ASnap: TSessionSnapshot);
 begin
+  { SESSION-TREE 左树：当前会话 Id 落账（Loaded 判据 + Enter 恢复 no-op；
+    快照换装即更新，早于快跳早退）。 }
+  FTreeCurrentId := ASnap.Id;
   { t16 快跳单源见 session.state（FastPath 纯面：稳定 + 同世代 →
     零重投影，免全串比对/全量重排/树重建/视图复位）。 }
   if SessionStreamFastPath(FStream, ASnap, FModel.Generation) then
@@ -1837,6 +1869,78 @@ begin
     FState.Recent.Sel := 0;
 end;
 
+{ ── SESSION-TREE 左树：注入/派生/视口/渲染（只读 meta 镜像） ── }
+
+procedure TuiSession.SetTreeSessions(const AMetas: TSessionMetaArray;
+  const ANow: string);
+var
+  LNow, LPrevId: string;
+begin
+  { 派生单源见 sessiontree（只读 meta → 会话行；零 I/O、不扫目录）。
+    选中按 Id 跨刷新保持（TreeCarrySel），失配回钳制。 }
+  LNow := ANow;
+  if LNow = '' then
+    LNow := FormatISO8601UTC(UnixNowSec);
+  LPrevId := '';
+  if (FState.Tree.Sel >= 0) and
+    (FState.Tree.Sel <= System.High(FTreeSessions)) then
+    LPrevId := FTreeSessions[FState.Tree.Sel].Id;
+  FTreeSessions := TreeBuildFromMetas(AMetas, FTreeCurrentId,
+    TreeRunStateOf(FState.Status.State), LNow, FState.Status.State,
+    FState.Tree.Filter);
+  FTreeProjects := TreeBuildProjects(FTreeSessions, FState.Tree.Collapsed);
+  FState.Tree.Sel := TreeCarrySel(FTreeSessions, FState.Tree.Sel, LPrevId);
+  FTreeTop := TreeClampTop(FTreeTop, TreeRowsTotal(FTreeProjects,
+    FTreeSessions), TreeVisRows);
+end;
+
+function TuiSession.TreeVisRows: Integer;
+begin
+  { 内容视口行数 = 左树 rect 高 - chrome 4 行（工具栏/空/搜索/空） }
+  Result := FTreeRect.Height - kTreeChromeRows;
+  if Result < 0 then
+    Result := 0;
+end;
+
+function TuiSession.TreeVisible: Boolean;
+begin
+  Result := FTreeRect.Width > 0;
+end;
+
+function TuiSession.TreeCursorProject: Integer;
+var
+  LI: Integer;
+begin
+  Result := -1;
+  if (FState.Tree.Sel < 0) or (FState.Tree.Sel > System.High(FTreeSessions)) then
+    Exit;
+  for LI := 0 to System.High(FTreeProjects) do
+    if FTreeProjects[LI].Key = FTreeSessions[FState.Tree.Sel].ProjectKey then
+      Exit(LI);
+end;
+
+procedure TuiSession.TreeFollowVisible;
+begin
+  if TreeVisRows < 1 then
+    Exit;
+  FTreeTop := TreeFollowTopSession(FTreeTop, FState.Tree.Sel, FTreeProjects,
+    FTreeSessions, TreeVisRows);
+end;
+
+procedure TuiSession.RenderTree(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
+begin
+  if ALayout.Tree.Width = 0 then
+    Exit;
+  FTreeRect := ALayout.Tree;
+  if TreeVisRows < 1 then
+    Exit;
+  { 视口跟随纯面（选中出窗即平移；几何委托 sessiontree 纯函数） }
+  TreeFollowVisible;
+  TreeRenderPanel(ABuf, ALayout.Tree, FTreeProjects, FTreeSessions,
+    FState.Tree.Filter, FState.Tree.Sel, FTreeTop, FTheme);
+end;
+
 { ── 刀 62：picker 层次/滚动/删除 内部 ─────────────────────────────── }
 
 function TuiSession.PickerNowIso: string;
@@ -2537,6 +2641,7 @@ var
   LArgStr: string;
   LHandled: Boolean;
   LSelName: string;
+  LTreeProj: Integer;
 begin
   { B3a confirm 模态键路：决策单源见 session.input（SessionConfirmKeyOp
     纯决策）；本方法仅持锁执行（字符累积/退格/提交/应答/进理由态）。
@@ -2861,6 +2966,85 @@ begin
         Exit;
       end;
     pkoIgnore:
+      Exit(0);
+  end;
+  { SESSION-TREE 左树键路（SESSION-TREE.md §6）：树可视 + composer 空 +
+    无浮层争用（slash 菜单 / 补全面板）时，↑↓/Home/End 切会话（钳制不
+    回绕）、←/→ 折叠/展开光标所在项目、Enter 经 runtime 窄口恢复选中；
+    决策单源见 session.input（SessionTreeKeyOp 纯决策），本方法仅持锁
+    执行（选中经 dispatch 落账 + 视口跟随 + 投影重建）。域外键照常落后
+    续键路——树只夺导航键，composer 有文本时光标键不受影响。 }
+  case SessionTreeKeyOp(TreeVisible and (FState.Composer.Input.Text = '') and
+    (FState.Mode <> tmSlashMenu) and (not FCompletionBox.Open), AEv,
+    System.Length(FTreeSessions)) of
+    troUp:
+      begin
+        Result := ApplyMsg(TuiMsgTreeSelPrev(
+          System.Length(FTreeSessions)), AEffects);
+        TreeFollowVisible;
+        Exit;
+      end;
+    troDown:
+      begin
+        Result := ApplyMsg(TuiMsgTreeSelNext(
+          System.Length(FTreeSessions)), AEffects);
+        TreeFollowVisible;
+        Exit;
+      end;
+    troHome:
+      begin
+        Result := ApplyMsg(TuiMsgTreeHome(
+          System.Length(FTreeSessions)), AEffects);
+        TreeFollowVisible;
+        Exit;
+      end;
+    troEnd:
+      begin
+        Result := ApplyMsg(TuiMsgTreeEnd(
+          System.Length(FTreeSessions)), AEffects);
+        TreeFollowVisible;
+        Exit;
+      end;
+    troEnter:
+      begin
+        if (FState.Tree.Sel < 0) or
+          (FState.Tree.Sel > System.High(FTreeSessions)) then
+          Exit(0);
+        { 当前会话自身恢复 = 空转（无窄口调用）；其余发 efResumeSession }
+        if FTreeSessions[FState.Tree.Sel].Id = FTreeCurrentId then
+          Exit(0);
+        Result := SessionInputEmitTreeResume(
+          FTreeSessions[FState.Tree.Sel].Id, AEffects);
+        Exit;
+      end;
+    troCollapse, troExpand:
+      begin
+        LTreeProj := TreeCursorProject;
+        if LTreeProj < 0 then
+          Exit(0);
+        if FTreeProjects[LTreeProj].Collapsed then
+        begin
+          { 折叠态：← 无操作、→ 展开（翻转即展开） }
+          if AEv.Code = kcLeft then
+            Exit(0);
+        end
+        else
+        begin
+          { 展开态：← 折叠、→ 无操作 }
+          if AEv.Code = kcRight then
+            Exit(0);
+        end;
+        Result := ApplyMsg(TuiMsgTreeToggleProject(
+          FTreeProjects[LTreeProj].Key), AEffects);
+        if Result = 0 then
+        begin
+          FTreeProjects := TreeBuildProjects(FTreeSessions,
+            FState.Tree.Collapsed);
+          TreeFollowVisible;
+        end;
+        Exit;
+      end;
+    troIgnore:
       Exit(0);
   end;
   { S38：slash 菜单键路——决策单源见 session.input（SessionSlashKeyOp
@@ -3701,6 +3885,12 @@ begin
   RenderViewport(ABuf, ALayout);
 end;
 
+procedure TuiSession.FrameTreeCb(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
+begin
+  RenderTree(ABuf, ALayout);
+end;
+
 procedure TuiSession.FrameScrollCb(ABuf: TBuffer;
   const ALayout: TSessionLayout; const ATrack: TRect;
   const ARegion: TSessionScrollRegion);
@@ -3738,11 +3928,11 @@ end;
 procedure TuiSession.Render(ABuf: TBuffer);
 begin
   { 帧装配单源见 session.view（FrameRender 纯装配；布局+落账+段顺序，
-    段绘制经五回调注入，与旧内联一致）。 }
+    段绘制经六回调注入：nav/viewport/tree/scroll/panels/overlays）。 }
   SessionViewFrameRender(ABuf, ABuf.Width, ABuf.Height, FState.PanelsVisible,
-    FEditor.LineCount, FViewport, FScroll, FModel, FRenderer, FUnseen,
-    FState.View, FFollow, @FrameNavCb, @FrameViewportCb, @FrameScrollCb,
-    @FramePanelsCb, @FrameOverlaysCb);
+    True, FEditor.LineCount, FViewport, FScroll, FModel, FRenderer, FUnseen,
+    FState.View, FFollow, @FrameNavCb, @FrameViewportCb, @FrameTreeCb,
+    @FrameScrollCb, @FramePanelsCb, @FrameOverlaysCb);
 end;
 
 { ── 快照派生纯函数单源见 code888.tui.session.derive ── }

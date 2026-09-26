@@ -577,7 +577,10 @@ begin
   R := TRect.Make(0, 0, 32, 16);
   TreeRenderPanel(B, R, P, A, '', 0, 0, Th);
   CheckTrue(Pos('Agents', B.RowAsString(0)) > 0, 'toolbar row');
-  CheckTrue(Pos('[+]', B.RowAsString(0)) > 0, 'toolbar new action');
+  CheckTrue(ColorEquals(B.CellAt(2, 0)^.Fg, Th.Text), 'toolbar label text');
+  CheckTrue(ColorEquals(B.CellAt(28, 0)^.Fg, Th.Dim), 'toolbar bracket dim');
+  CheckTrue(ColorEquals(B.CellAt(29, 0)^.Fg, Th.Primary), 'toolbar plus primary');
+  CheckTrue(ColorEquals(B.CellAt(30, 0)^.Fg, Th.Dim), 'toolbar bracket dim 2');
   CheckTrue(Pos('搜索会话…', B.RowAsString(2)) > 0, 'search row');
   CheckTrue(Pos('▼ c2pas888 ·3', B.RowAsString(4)) > 0, 'project row');
   CheckTrue(Pos('├─● 安全合并到 main', B.RowAsString(5)) > 0, 'title row');
@@ -599,7 +602,10 @@ begin
   CheckTrue(ColorEquals(B.CellAt(10, 5)^.Bg, Th.Selection),
     'working row bg = selection');
   CheckTrue(ColorEquals(B.CellAt(2, 5)^.Fg, Th.Primary), 'cursor guide primary');
-  CheckTrue(ColorEquals(B.CellAt(2, 8)^.Fg, Th.Line), 'other guide line color');
+  CheckTrue(ColorEquals(B.CellAt(4, 5)^.Bg, Th.Selection), 'dot keeps selection bg');
+  { 中间会话树线 Dim（design5）、末会话树线 Line 更弱 }
+  CheckTrue(ColorEquals(B.CellAt(2, 8)^.Fg, Th.Dim), 'mid guide dim');
+  CheckTrue(ColorEquals(B.CellAt(2, 11)^.Fg, Th.Line), 'last guide line');
   B.Free;
 end;
 
@@ -686,6 +692,96 @@ begin
   B.Free;
 end;
 
+{ 显示时间与摘要2（只读面无轮数时省去中段，不编造） }
+procedure TestTreeDisplayTime;
+begin
+  CheckEqual('12:34', TreeDisplayTime('2026-09-24T18:00:00Z',
+    '2026-09-24T12:34:00Z'), 'today hh:mm');
+  CheckEqual('昨日', TreeDisplayTime('2026-09-25T09:00:00Z',
+    '2026-09-24T12:34:00Z'), 'yesterday');
+  CheckEqual('09-20', TreeDisplayTime('2026-09-24T18:00:00Z',
+    '2026-09-20T12:34:00Z'), 'older mm-dd');
+  CheckEqual('', TreeDisplayTime('2026-09-24T18:00:00Z', 'garbage'),
+    'bad updated');
+  CheckEqual('', TreeDisplayTime('garbage', '2026-09-24T12:34:00Z'),
+    'bad now');
+  CheckEqual('', TreeDisplayTime('2026-09-24T18:00:00Z', '2026-09-24'),
+    'too short');
+end;
+
+procedure TestSummary2NoRounds;
+begin
+  CheckEqual('刚刚 · 空闲', TreeSummary2('刚刚', -1, '空闲'), 'no rounds');
+  CheckEqual('未加载', TreeSummary2('', -1, '未加载'), 'no time no rounds');
+  CheckEqual('18:20', TreeSummary2('18:20', -1, ''), 'no state');
+  CheckEqual('刚刚 · 12轮 · 空闲', TreeSummary2('刚刚', 12, '空闲'),
+    'rounds kept');
+end;
+
+{ 只读 meta 桥：空会话剔除、标题回退、状态/时间/未加载、过滤 }
+function MkMetas: TSessionMetaArray;
+var
+  A: TSessionMetaArray;
+begin
+  SetLength(A, 4);
+  A[0] := MkMeta('s1', 'c2pas 工作');
+  A[0].WorkspaceKey := 'k1';
+  A[0].Root := '/home/u/projects/c2pas888';
+  A[0].MessageCount := 4;
+  A[0].UpdatedAt := '2026-09-24T12:34:00Z';
+  A[1] := MkMeta('s2', 'c2pas 空闲');
+  A[1].WorkspaceKey := 'k1';
+  A[1].Root := '/home/u/projects/c2pas888';
+  A[1].MessageCount := 2;
+  A[1].UpdatedAt := '2026-09-23T12:34:00Z';
+  A[2] := MkMeta('s3', 'task888 会话');
+  A[2].WorkspaceKey := 'k2';
+  A[2].Root := '/home/u/projects/task888';
+  A[2].MessageCount := 2;
+  A[2].UpdatedAt := '2026-09-24T11:00:00Z';
+  A[3] := MkMeta('s4', '空会话');
+  A[3].WorkspaceKey := 'k2';
+  A[3].Root := '/home/u/projects/task888';
+  A[3].MessageCount := 0;
+  A[3].UpdatedAt := '2026-09-24T10:00:00Z';
+  Result := A;
+end;
+
+procedure TestBuildFromMetas;
+var
+  A: TTreeSessionArray;
+  M: TSessionMetaArray;
+  I: Integer;
+  LIdx: Integer;
+begin
+  M := MkMetas;
+  A := TreeBuildFromMetas(M, 's1', rsActive, '2026-09-24T18:00:00Z',
+    '运行中', '');
+  CheckEqual(3, System.Length(A), 'empty session dropped');
+  CheckEqual('s1', A[0].Id, 'active first');
+  CheckTrue(A[0].State = tssWorking, 'current running = working');
+  CheckTrue(Pos('运行中', A[0].Summary2) > 0, 'current tool state');
+  CheckTrue(A[0].Summary2 <> '', 'summary2 has time');
+  CheckTrue(A[0].Summary1 = '', 'summary1 blank (field not supplied)');
+  CheckTrue(A[0].Summary2 <> A[1].Summary2, 'state differs per row');
+  CheckTrue(A[1].State = tssUnloaded, 'other sessions unloaded');
+  CheckTrue(Pos('未加载', A[1].Summary2) > 0, 'other tool state');
+  { 未加载档按 UpdatedAt 降序：s3（09-24）先于 s2（09-23） }
+  CheckEqual('s3', A[1].Id, 'unloaded sorted by updated desc');
+  LIdx := -1;
+  for I := 0 to System.High(A) do
+    if A[I].Id = 's2' then
+      LIdx := I;
+  CheckTrue(LIdx >= 0, 's2 present');
+  CheckTrue(A[LIdx].ProjectKey = 'k1', 'project key from meta');
+  CheckEqual('c2pas888', A[LIdx].ProjectName, 'project name basename');
+  { 过滤：只留标题命中项 }
+  A := TreeBuildFromMetas(M, '', rsDone, '2026-09-24T18:00:00Z', '空闲',
+    'task888');
+  CheckEqual(1, System.Length(A), 'filter keeps one');
+  CheckEqual('s3', A[0].Id, 'filter hit id');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -728,6 +824,9 @@ begin
   T.Test('render panel scroll', @TestRenderPanelScroll);
   T.Test('render panel filter', @TestRenderPanelFilter);
   T.Test('render panel degenerate', @TestRenderPanelDegenerate);
+  T.Test('tree display time', @TestTreeDisplayTime);
+  T.Test('summary2 no rounds', @TestSummary2NoRounds);
+  T.Test('build from metas', @TestBuildFromMetas);
   if not T.Run then
     Halt(1);
 end.

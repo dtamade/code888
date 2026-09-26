@@ -119,6 +119,7 @@ type
   TTuiTreeState = record
     Sel: Integer;
     Filter: string;
+    Collapsed: TStringArray;   { 折叠项目键集（←/→ 切换） }
   end;
   TTuiMermaidState = record
     Render: TRenderMermaid;
@@ -293,6 +294,7 @@ function TuiMsgTreeSelNext(ACount: Int64): TTuiMsg; inline;
 function TuiMsgTreeSelPrev(ACount: Int64): TTuiMsg; inline;
 function TuiMsgTreeHome(ACount: Int64): TTuiMsg; inline;
 function TuiMsgTreeEnd(ACount: Int64): TTuiMsg; inline;
+function TuiMsgTreeToggleProject(const AKey: string): TTuiMsg; inline;
 function TuiMsgTypeChar(const ACh: string): TTuiMsg; inline;
 function TuiMsgSlashTab(const AName: string): TTuiMsg; inline;
 function TuiMsgSlashCommand(const ACmd: string): TTuiMsg; inline;
@@ -599,6 +601,13 @@ begin
   Result.Count := ACount;
 end;
 
+function TuiMsgTreeToggleProject(const AKey: string): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taTreeToggleProject;
+  Result.Text := AKey;
+end;
+
 function TuiMsgTypeChar(const ACh: string): TTuiMsg;
 begin
   Result := Default(TTuiMsg);
@@ -652,7 +661,7 @@ begin
     taTreeSelNext, taTreeSelPrev, taTreeHome, taTreeEnd:
       Result.Arg := AArg;
     taTypeChar, taSlashTab, taSlashCommand, taToggleTreeFold, taModalOpen,
-    taRecentAction:
+    taRecentAction, taTreeToggleProject:
       Result.Text := AArgStr;
   end;
 end;
@@ -861,7 +870,7 @@ begin
       LArgStr := '';
     end;
     taTypeChar, taSlashTab, taSlashCommand, taToggleTreeFold, taModalOpen,
-    taRecentAction:
+    taRecentAction, taTreeToggleProject:
     begin
       LArg := 0;
       LArgStr := AMsg.Text;
@@ -1141,6 +1150,26 @@ begin
     taTreeEnd:
       if LArg > 0 then
         AState.Tree.Sel := LArg - 1;
+    taTreeToggleProject:
+      { 折叠键集：命中则删、否则加（与 taToggleTreeFold 同语义） }
+      if LArgStr <> '' then
+      begin
+        LFound := False;
+        for LI := System.Length(AState.Tree.Collapsed) - 1 downto 0 do
+          if AState.Tree.Collapsed[LI] = LArgStr then
+          begin
+            System.Delete(AState.Tree.Collapsed, LI, 1);
+            LFound := True;
+            Break;
+          end;
+        if not LFound then
+        begin
+          System.SetLength(AState.Tree.Collapsed,
+            System.Length(AState.Tree.Collapsed) + 1);
+          AState.Tree.Collapsed[
+            System.Length(AState.Tree.Collapsed) - 1] := LArgStr;
+        end;
+      end;
     taRecentClose:
       AState.Recent.Open := False;
     taRecentAction:

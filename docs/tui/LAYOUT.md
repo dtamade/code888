@@ -92,6 +92,9 @@ end;
 > 注：本节只定右装饰栏。左会话树见 `SESSION-TREE.md`（常驻导航，非装饰扩展）；
 > 两栏同为 wide 专属、窄屏整体隐藏、可独立开关，互不抢占（左树占 MainW 左 32 列，
 > 右栏占 `TuiTrySide` 弹性宽，见 `TTuiLayout` 字段注释）。
+> 帧装配单源 `SessionViewFrameRender` 收 `ATreeWanted`，布局走 `TuiLayoutTree`：
+> 树占主列左 32 列、主列区 rect 右移收窄、右栏不动；`Tree` 为空矩形时左树段
+> 零成本跳过，窄屏主列不右移。
 
 ### 4.1 布局
 

@@ -48,12 +48,16 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 - 行号空间 = 实绘行：项目头 1 行 + 每个会话 3 行（`kTreeSessionRows`）；
   `TreeRowsTotal` / `TreeRowAt` / `TreeSessionFirstRow` 为纯算术
   （锚 codex `display model` + grok `entries`，行高固定故无需实算）。
-- 工具栏行文 = `Agents` + 空格补齐 + `[+]`；搜索行文 = `搜索会话…` /
-  `搜索 <过滤串>▏`（无图标，靠文案与尾块认，见 §4）。
+- 工具栏：`Agents`（`Text`，`x=2`）+ 右对齐 `[+]`（`[` `]` `Dim`、
+  `+` `Primary`，末列留 1 列右边距）；搜索行文 = `搜索会话…` /
+  `搜索 <过滤串>▏`（无图标纯文案，`x=4` 对齐项目名列）。
+- 项目行：箭头 `x=2`（展开 `Primary BOLD` / 折叠 `Dim`），短名 `x=4` `Soft`，
+  计数 ` ·N` `Dim`（design5 y=5 分色）。
+- 树线配色（design5）：中间会话 `Dim`、末会话 `Line`（更弱）、
+  **光标会话 `Primary`**——光标不占底块，工作中会话的 `Selection` 底属状态，
+  两块底不互抢。
 - 溢出时内容末列（`x=31`）画滚动条，轨 `│` + 拇指 `█`，委托
   `TuiScrollCtrl`/core `IScrollbar`（不可滚时该列还给内容）。
-- 光标不用底块：光标会话的树线走 `Primary`，其余走 `Line`（工作中会话的
-  `Selection` 底属状态，两块底不互抢）。
 
 ## 3. 数据源（只读，不扫目录）
 
@@ -66,9 +70,16 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 | 标题 | `meta.Title`，空时首条 user 文本 72 字 seed，缺失回退 `DisplayTitle=id` | `session/CONTRACT.md §6.3`、M12 `BuildSupersetRow` 首条 user 80 字截断 |
 | 摘要1 | 最后一条 user 消息截断，超宽截断加 `…`，不断行 | 本 spec §4 |
 | 摘要2 | `时间 · 轮数 · 工具状态`，超宽截断 | 本 spec §4 |
+| 显示时间 | 同日 `HH:MM`、昨日 `昨日`、更早 `MM-DD`（UTC 日历差走 core `TDate.DaysUntil`，坏串回空） | `TreeDisplayTime` |
+| 工具状态 | 当前会话取状态行状态词（与状态条同源），其余 `未加载` | `TreeBuildFromMetas` |
 
 - TUI 禁止扫 `$CODE888_HOME/sessions` 目录，禁止持可写 Session（`tui/CONTRACT.md §1/§6`）。
 - 列表用 `index.json` 缓存 + `limit=64` 游标语义，不每 tick 全扫。
+- **只读面待补字段**（当前留白，不编造）：`摘要1`（末条 user 原文）与
+  `轮数`（turn 计数）都不在 `ISnapshotPort.ListRecent` 的 meta 里；`摘要2`
+  因此降级为 `时间 · 工具状态`（`TreeSummary2(..., Rounds < 0, ...)` 段省去）。
+  补齐路径 = 桥层加只读摘要接口（meta + 首/末 user 文本 + turn 数），
+  仍不重放 events、不持可写 Session。
 
 ## 4. 三行内容规则
 
@@ -102,13 +113,21 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
   钳制零自研）；`TreeFollowTopSession`/`TreeClampTop` 只做 Sel/Top 纯位移，
   Top 会话侧持有（与 picker `ScrollTop` 同分工），chrome 4 行由调用方折算进
   可见行数。
-- 键路：`↑↓` 步进、`Home/End` 到首尾（`TreeMoveSel`/`TreePageSel`/
-  `TreeHomeSel`/`TreeEndSel`，钳制不回绕）；跨刷新按 Id 保持
-  （`TreeCarrySel`），过滤重建失配归零。选中经 dispatch
- （`taTreeSelNext/Prev/Home/End`，`Count` 钳制）；物理键路由与
-  `TreeWanted` 装配随渲染切片落地，此前不抢占 composer/scrollback 键。
-- 焦点：树不进 `Tab` 循环；导航为显式短暂接管（入口：点击树区/搜索框聚焦/
-  专用键，渲染切片定时），退出走 `Esc`（`D36`）/点击他区/`Enter` 恢复。
+- 键路（域判据 = 树可视（布局给出非空 `Tree` rect）**且** composer 空 **且**
+  无浮层争用（slash 菜单 / 补全面板）；决策单源
+  `SessionTreeKeyOp`（`code888.tui.session.input`），执行面在
+  `TuiSession.ApplyEvent` 树段）：
+  - `↑↓` 切会话（钳制不回绕）、`Home/End` 到首尾（`taTreeSelNext/Prev/
+    Home/End` 经 dispatch 落账 `FState.Tree.Sel`，再 `TreeFollowVisible`）；
+  - `←/→` 折叠 / 展开光标所在项目（`taTreeToggleProject`，`Collapsed` 键集；
+    已是目标态时零操作，不做无谓翻转）；
+  - `Enter` 恢复选中会话 → `efResumeSession`（窄口；选中即当前会话时空转，
+    不发窄口调用）；
+  - 域外键一律**不吞**：打字、快捷键、`Alt/Ctrl` 组合照常落后续键路。
+- 焦点取舍：树不进 `Tab` 循环，也不引入焦点态；导航键的归属由上述域判据
+  决定。composer 有文本时 `↑↓` 仍归光标（多行编辑优先），空 composer 时
+  归树——这正是原先 `↑↓` 空输入滚消息的位置，属既有键位的重新分配而非
+  新增；滚轮 / `Ctrl+Home/End` / `PageUp/PageDown` 仍是消息滚动主路径。
 
 ## 7. 三仓对照（§0.3）
 

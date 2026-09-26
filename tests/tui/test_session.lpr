@@ -128,6 +128,17 @@ begin
     Result := Result + #10 + RowAsString(ABuf, I);
 end;
 
+{ 全角安全的整屏行串（去空格 + 去 Skip 尾格 → 中英连续子串可断言；
+  与 RowText 同形，跨行拼接供含中文的整屏断言用） }
+function AllText(ABuf: TBuffer): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to ABuf.Height - 1 do
+    Result := Result + #10 + RowText(ABuf, I);
+end;
+
 { S15 子代理面板：状态点 + 名称 + 耗时（右对齐）；空态整块隐藏；截断 }
 procedure TestSubagentsPanel;
 var
@@ -183,6 +194,143 @@ begin
   B.Free;
 end;
 
+
+{ SESSION-TREE 左栏：真实帧路径 + 真实键路（SESSION-TREE.md §2/§6，
+  验收 AC1/AC2）。数据经 SetTreeSessions 注入（loop 侧唯一入口，等价
+  bridge ListRecent 只读面）；渲染与键路都走 TuiSession 的 shipped 入口。 }
+function MkTreeMetas(AN: Integer): TSessionMetaArray;
+var
+  A: TSessionMetaArray;
+  I: Integer;
+begin
+  SetLength(A, AN);
+  for I := 0 to AN - 1 do
+  begin
+    A[I] := Default(TSessionMeta);
+    A[I].Id := 's' + IntToStr(I);
+    A[I].Title := '会话标题 ' + IntToStr(I);
+    A[I].MessageCount := 4;
+    A[I].WorkspaceKey := 'proj' + IntToStr(I div 4);
+    A[I].Root := '/home/u/projects/proj' + IntToStr(I div 4);
+    { 同一时刻 → 同档内保序（TreeSort 稳定），下标与 Id 一一对应，
+      便于键路断言读懂 }
+    A[I].UpdatedAt := '2026-09-24T10:00:00Z';
+  end;
+  Result := A;
+end;
+
+function MkTreeSnap(const AId: string): TSessionSnapshot;
+begin
+  Result := MakeSnap('tree session');
+  Result.Id := AId;
+end;
+
+procedure TestSessionTreeFrame;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  N, I: Integer;
+  R: string;
+  LFoundThumb: Boolean;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MkTreeSnap('s0'));
+  { 12 会话 / 3 项目 = 3 + 12×3 = 39 行，远超 40 高屏的内容视口 → 溢出 }
+  Sess.SetTreeSessions(MkTreeMetas(12));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 40), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { 宽屏出树 }
+  CheckTrue(Sess.TreeVisible, 'wide viewport shows tree');
+  R := AllText(B);
+  CheckTrue(Pos('Agents', R) > 0, 'toolbar row painted');
+  CheckTrue(Pos('搜索会话…', R) > 0, 'search row painted');
+  CheckTrue(Pos('▼proj0·4', R) > 0, 'project header painted');
+  CheckTrue(Pos('├─○会话标题0', R) > 0, 'session title row painted');
+  { 溢出：内容末列（x=30，末列 x=31 让给画布）画滚动条拇指 }
+  LFoundThumb := False;
+  for I := 0 to 39 do
+    if (CellGlyphAsString(B.CellAt(30, I)^) = '█') or
+       (CellGlyphAsString(B.CellAt(30, I)^) = '│') then
+      LFoundThumb := True;
+  CheckTrue(LFoundThumb, 'overflow draws scrollbar in last column');
+  { ← 折叠光标所在项目；重复 ← 不再翻转；→ 展开回去 }
+  Sess.ApplyEvent(KeyCodeEvent(kcRight, []).Key, Fx);
+  CheckEqual(0, System.Length(Sess.State.Tree.Collapsed),
+    'right on expanded project is a no-op');
+  Sess.ApplyEvent(KeyCodeEvent(kcLeft, []).Key, Fx);
+  CheckEqual(1, System.Length(Sess.State.Tree.Collapsed), 'left collapses project');
+  Sess.Render(B);
+  CheckTrue(Pos('▶proj0·4', AllText(B)) > 0, 'collapsed arrow painted');
+  CheckTrue(Pos('会话标题3', AllText(B)) = 0, 'collapsed hides children');
+  Sess.ApplyEvent(KeyCodeEvent(kcLeft, []).Key, Fx);
+  CheckEqual(1, System.Length(Sess.State.Tree.Collapsed),
+    'left on collapsed project is a no-op');
+  Sess.ApplyEvent(KeyCodeEvent(kcRight, []).Key, Fx);
+  CheckEqual(0, System.Length(Sess.State.Tree.Collapsed), 'right expands again');
+  Sess.Render(B);
+  CheckTrue(Pos('会话标题3', AllText(B)) > 0, 'expanded shows children');
+  { 键路：↓ ×3 选中推进（钳制不回绕），↑ 回退，Home/End 跳首尾 }
+  N := Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckTrue(N = 0, 'tree move emits no effect');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(3, Sess.State.Tree.Sel, 'down moves selection');
+  Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
+  CheckEqual(2, Sess.State.Tree.Sel, 'up moves back');
+  { 视口跟随：End 跳到尾会话并滚到可见 }
+  Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+  CheckEqual(11, Sess.State.Tree.Sel, 'end jumps to last');
+  Sess.Render(B);
+  CheckTrue(Pos('会话标题11', AllText(B)) > 0, 'viewport follows to tail');
+  Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
+  CheckEqual(0, Sess.State.Tree.Sel, 'home jumps to first');
+  Sess.Render(B);
+  CheckTrue(Pos('会话标题0', AllText(B)) > 0, 'viewport follows to head');
+  { 钳制：↓ 到底不回绕到 0 }
+  Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(11, Sess.State.Tree.Sel, 'down clamps at tail (no wrap)');
+  Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
+  CheckEqual(0, Sess.State.Tree.Sel, 'up clamps at head (no wrap)');
+  { Enter：经 runtime 窄口发 efResumeSession（TUI 不持可写 Session） }
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(1, N, 'enter emits one effect');
+  CheckTrue(Fx[0].Kind = efResumeSession, 'enter resumes through narrow port');
+  CheckEqual('s1', Fx[0].Payload, 'resume payload = selected id');
+  { Enter 选中当前会话 = 空转（无窄口调用） }
+  Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(0, N, 'enter on current session is a no-op');
+  Sess.Free;
+  B.Free;
+end;
+
+procedure TestSessionTreeNarrow;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MkTreeSnap('s0'));
+  Sess.SetTreeSessions(MkTreeMetas(4));
+  { 窄屏：不出树，主列不右移，键路照常落后续（↓ 落 scrollback 滚动） }
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckFalse(Sess.TreeVisible, 'narrow viewport hides tree');
+  CheckTrue(Pos('Agents', AllText(B)) = 0, 'narrow paints no tree');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(0, Sess.State.Tree.Sel, 'narrow keys do not move tree selection');
+  Sess.Free;
+  B.Free;
+end;
 
 { S20 门测：Tab 循环切换子视图（composer→slash→todo→plan→subagents→…），
   Esc 回 composer；切换条渲染在各态 }
@@ -6018,6 +6166,8 @@ begin
   T.Test('slash menu arrow/enter (S38)', @TestSlashMenuArrowEnter);
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
+  T.Test('session tree frame (SESSION-TREE)', @TestSessionTreeFrame);
+  T.Test('session tree narrow (SESSION-TREE)', @TestSessionTreeNarrow);
   T.Test('status animation (M13 S16b)', @TestStatusAnimation);
   T.Test('subview tab cycle (S20)', @TestSubviewTab);
   T.Test('subview todo empty state (S20)', @TestSubviewTodo);

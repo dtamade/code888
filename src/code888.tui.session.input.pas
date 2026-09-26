@@ -121,6 +121,24 @@ function SessionCompleteKeyOp(ACompletionOpen: Boolean;
 function SessionTodoKeyOp(ASubviewTodo, AComposerEmpty: Boolean;
   ANoModifiers: Boolean; const AEv: TKeyEvent): TSessionTodoKeyOp;
 type
+  { SESSION-TREE 左树键路决策（ApplyEvent 树段单源；facet 纯决策零副作用）。
+    troPass = 非树域 → 落后续共享键路（打字/快捷键照常）；
+    troIgnore = 树域内无会话可操作（空表）→ 吞键零 effect；
+    其余为唯一执行动作：上下切会话（钳制不回绕）、首尾跳转、
+    Enter 恢复选中、左右折叠/展开光标所在项目。 }
+  TSessionTreeKeyOp = (troPass, troIgnore, troUp, troDown, troHome, troEnd,
+    troEnter, troCollapse, troExpand);
+
+{ 左树键路决策（ATreeActive = 树可视且 composer 空且无浮层争用，由调用方
+  按 SESSION-TREE §6 域判据算好；AN = 当前树会话数；坏参收敛
+  troPass/troIgnore）。 }
+function SessionTreeKeyOp(ATreeActive: Boolean; const AEv: TKeyEvent;
+  AN: Integer): TSessionTreeKeyOp;
+{ 树 Enter 恢复发射（AId 空 → 零 effect 温和拒；仅装 efResumeSession，
+  恢复经 runtime 窄口，TUI 不持可写 Session、不扫目录）。 }
+function SessionInputEmitTreeResume(const AId: string;
+  out AEffects: array of TTuiEffect): Integer;
+type
   { ApplyEvent 编辑器前导航决策（尾部分支单源；facet 纯决策零副作用，
     持有者据此执行唯一副作用：根导航/首末跳转/滚动/直粘）。
     peoPass = 落编辑器与后续键路；其余为唯一执行动作。 }
@@ -699,6 +717,41 @@ begin
      (AEv.Ch = Ord('v')) then
     Exit(peoPasteImage);
   Result := peoPass;
+end;
+
+function SessionTreeKeyOp(ATreeActive: Boolean; const AEv: TKeyEvent;
+  AN: Integer): TSessionTreeKeyOp;
+begin
+  if not ATreeActive then
+    Exit(troPass);
+  case AEv.Code of
+    kcUp: Exit(troUp);
+    kcDown: Exit(troDown);
+    kcHome: Exit(troHome);
+    kcEnd: Exit(troEnd);
+    kcLeft: Exit(troCollapse);
+    kcRight: Exit(troExpand);
+    kcEnter:
+      if AN > 0 then
+        Exit(troEnter)
+      else
+        Exit(troIgnore);
+  end;
+  { 其余键不吞：打字/快捷键照常落后续键路（树只夺导航键）。 }
+  Result := troPass;
+end;
+
+function SessionInputEmitTreeResume(const AId: string;
+  out AEffects: array of TTuiEffect): Integer;
+begin
+  Result := 0;
+  if AId = '' then
+    Exit;
+  if System.Length(AEffects) < 1 then
+    Exit;
+  AEffects[0].Kind := efResumeSession;
+  AEffects[0].Payload := AId;
+  Result := 1;
 end;
 
 end.
