@@ -38,11 +38,28 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 - 树线：`├─` 挂中间会话，`└─` 收尾，`│` 连摘要行，末会话摘要无竖线。
 - `y=19-21` 左栏空（现状），补第二项目会话或留白，实现时定。
 
+### 2.1 行位与显示模型（实现落点 `code888.tui.sessiontree` / `.view`）
+
+- 列位：树线 `x=2`（`├─`/`└─`/`│` + 补位空格），状态点与项目名 `x=4`，
+  标题与摘要文本 `x=6`（`kTreeGuideX/kTreeBodyX/kTreeTextX`）；内宽最左列 `x=1`
+  补底，工作中会话的 `Selection` 块因此从 `x=1` 起连续。
+- chrome 4 行 = 工具栏（`y=0`）+ 空行（`y=1`）+ 搜索框（`y=2`）+ 空行（`y=3`），
+  内容首行 = `y=5`（`kTreeChromeRows`）；视口不足 1 行时只画 chrome。
+- 行号空间 = 实绘行：项目头 1 行 + 每个会话 3 行（`kTreeSessionRows`）；
+  `TreeRowsTotal` / `TreeRowAt` / `TreeSessionFirstRow` 为纯算术
+  （锚 codex `display model` + grok `entries`，行高固定故无需实算）。
+- 工具栏行文 = `Agents` + 空格补齐 + `[+]`；搜索行文 = `搜索会话…` /
+  `搜索 <过滤串>▏`（无图标，靠文案与尾块认，见 §4）。
+- 溢出时内容末列（`x=31`）画滚动条，轨 `│` + 拇指 `█`，委托
+  `TuiScrollCtrl`/core `IScrollbar`（不可滚时该列还给内容）。
+- 光标不用底块：光标会话的树线走 `Primary`，其余走 `Line`（工作中会话的
+  `Selection` 底属状态，两块底不互抢）。
+
 ## 3. 数据源（只读，不扫目录）
 
 | 左栏要的 | 内核给的 | 落点 |
 |---|---|---|
-| 项目分组 | `TProjectRegistry.ProjectKeys / ListDirectories`，短名取 `IdentityRoot` basename | `code888.session.project` |
+| 项目分组 | 分组键取 `meta.WorkspaceKey`（会话目录桶），组头短名取 `meta.Root` basename；`TreeBuildProjects` 按排序后会话的首现序出组 | `code888.tui.sessiontree`（`TTreeSession.ProjectKey/ProjectName`） |
 | 会话列表 | `ListSessionsRecent(AHome, ADirectoryKey, 32)`，按 `UpdatedAt` 降序 | `code888.session.core`，TUI 经 `ISnapshotPort.ListRecent` |
 | 同项目多目录合并 | `CollectRecentMetas`：同项目多 `DirectoryKey` 各取 32，合并按时间重排，去重，`MessageCount=0` 剔除，上限 32 | `code888.tui.runtimeport.cells` |
 | 未加载会话 | `TryPeekSessionMeta`，只读 meta，不重放 events | `code888.session.core` |
@@ -80,11 +97,11 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 - 切换后折叠态按会话分桶存 `ui.json`（`S41` 机制）。
 - `Esc` 走 `D36` 写死顺序，不另起一套。
 - 左树无独立焦点循环，焦点模型沿用 `LAYOUT.md §6`（composer / scrollback）。
-- 视口：会话行总数 = 会话数 × 3（`TreeSessionTotalRows`），调用方以此组
-  `TuiScrollRegion` 走 `TuiScrollCtrl`/core IScrollbar（拇指/命中/分页/钳制
-  零自研）；`TreeFollowTop`/`TreeClampTop` 只做 Sel/Top 纯位移，Top 会话侧
-  持有（与 picker `ScrollTop` 同分工），工具栏/搜索框 chrome 由调用方折算
-  进可见行数。
+- 视口：整列总行数 = Σ(项目头 1 行 + 组内会话 × 3)（`TreeRowsTotal`），调用方
+  以此组 `TuiScrollRegion` 走 `TuiScrollCtrl`/core IScrollbar（拇指/命中/分页/
+  钳制零自研）；`TreeFollowTopSession`/`TreeClampTop` 只做 Sel/Top 纯位移，
+  Top 会话侧持有（与 picker `ScrollTop` 同分工），chrome 4 行由调用方折算进
+  可见行数。
 - 键路：`↑↓` 步进、`Home/End` 到首尾（`TreeMoveSel`/`TreePageSel`/
   `TreeHomeSel`/`TreeEndSel`，钳制不回绕）；跨刷新按 Id 保持
   （`TreeCarrySel`），过滤重建失配归零。选中经 dispatch

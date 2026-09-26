@@ -26,6 +26,8 @@ type
     Summary2: string;
     State: TTreeSessionState;
     UpdatedAt: string;
+    ProjectKey: string;   { 会话所属项目桶（meta.WorkspaceKey；分组单源） }
+    ProjectName: string;  { 项目短名（Root basename；组头行文） }
   end;
   TTreeSessionArray = array of TTreeSession;
 
@@ -35,6 +37,10 @@ type
     Count: Integer;
     Collapsed: Boolean;
   end;
+  TTreeProjectArray = array of TTreeProject;
+
+  { 整列行类别：项目头行 1 行；会话块 3 行（标题 + 2 摘要）。 }
+  TTreeRowKind = (trkProject, trkSession);
 
   { 桥接输入：调用方按 meta 逐项供给展示字段（首/末 user 原文、显示时间、
     工具状态、轮数、是否已加载）；本函数只做映射组装 + TreeSort，不 I/O。
@@ -87,13 +93,56 @@ function TreeBuildSessions(const ACurrentId: string;
 
 { ---- 视口/键路纯函数（SESSION-TREE.md §6；三仓对照见 §7） ----
   Sel = 光标会话下标（0..Count-1；空表为 0，渲染以 Count=0 守卫）；
-  Top = 首可见行（行号空间只含会话行，每会话 kTreeSessionRows 行；
+  Top = 首可见行（行号空间 = 整列实绘行，项目头 1 行 + 会话 3 行；
   工具栏/搜索框 chrome 由调用方折算进 AVisH，此处不硬编码）；
   滚动数学复用 TuiScrollCtrl/core IScrollbar（调用方以
-  Total=TreeSessionTotalRows(ACount) 组 TuiScrollRegion），此处只给
-  Sel/Top 纯位移，不自研几何。 }
-{ 会话行总数（ACount<=0 → 0）。 }
+  Total=TreeRowsTotal 组 TuiScrollRegion），此处只给 Sel/Top 纯位移，
+  不自研几何。 }
+{ 会话块行数（每会话固定 3 行；ACount<=0 → 0）。 }
 function TreeSessionTotalRows(ACount: Integer): Integer;
+{ 视口顶钳制（与 TuiPickerClampTop 同式；ATotal = 整列行数；
+  调用方保证 AVisH>=1）。 }
+function TreeClampTop(ATop, ATotal, AVisH: Integer): Integer;
+{ 按 Id 找下标（未命中 → -1）。 }
+function TreeFindId(const A: TTreeSessionArray; const AId: string): Integer;
+{ 跨刷新保持（PrevId 命中则跟 Id 走，否则钳制旧 Sel；空表 → 0）。 }
+function TreeCarrySel(const A: TTreeSessionArray; ASel: Integer;
+  const APrevId: string): Integer;
+
+{ ---- 整列显示模型（SESSION-TREE.md §2：项目头 1 行 + 会话 3 行） ----
+  行号空间 = 实际绘制行；会话块连占 3 行。锚 codex resume_picker
+  「display model / rendered_height_between」把视口几何从行高算出，
+  grok tasks_pane「entries + scroll_offset」先派生显示表再画——本单元
+  取同一形状（行高固定 3，故几何为纯算术，无实算）。 }
+{ 项目分组（顺序 = 排序后会话里的首现序；Count = 组内会话数；
+  Collapsed = ACollapsed 键命中；空组不产出）。 }
+function TreeBuildProjects(const ASessions: TTreeSessionArray;
+  const ACollapsed: TStringArray): TTreeProjectArray;
+{ 组内会话数（按 ProjectKey 过滤，保序计数）。 }
+function TreeProjectCount(const ASessions: TTreeSessionArray;
+  const AKey: string): Integer;
+{ 组内第 APos 个会话的全局下标（越界 → -1）。 }
+function TreeProjectIndex(const ASessions: TTreeSessionArray;
+  const AKey: string; APos: Integer): Integer;
+{ 会话在其项目组内的序号（-1 = 会话越界）。 }
+function TreeProjectPos(const ASessions: TTreeSessionArray;
+  ASession: Integer): Integer;
+{ 整列总行数（折叠项目 1 行；展开 1 + 3×组内会话数）。 }
+function TreeRowsTotal(const AProjects: TTreeProjectArray;
+  const ASessions: TTreeSessionArray): Integer;
+{ 会话块首行（未命中 → -1：会话不属于任何组 / 组折叠）。 }
+function TreeSessionFirstRow(const AProjects: TTreeProjectArray;
+  const ASessions: TTreeSessionArray; ASession: Integer): Integer;
+{ 行 → 归属（ARow 出界 → trkProject 且 AProject=-1；会话行给 ASub
+  0/1/2 = 标题/摘要1/摘要2）。 }
+function TreeRowAt(const AProjects: TTreeProjectArray;
+  const ASessions: TTreeSessionArray; ARow: Integer;
+  out AProject, ASession, ASub: Integer): TTreeRowKind;
+{ 选中跟随（光标会话块 3 行出窗即平移；会话不在可见组 → 只钳制；
+  AVisH = 内容视口行数（不含工具栏/搜索框 chrome））。 }
+function TreeFollowTopSession(ACurTop, ASel: Integer;
+  const AProjects: TTreeProjectArray; const ASessions: TTreeSessionArray;
+  AVisH: Integer): Integer;
 { 光标步进（钳制不回绕；陈旧 Sel 先钳制；空表 → 0）。 }
 function TreeMoveSel(ASel, ADelta, ACount: Integer): Integer;
 { 光标翻页（AStep 有符号：正下负上，0 = 仅钳制；调用方按视口行数取步长）。 }
@@ -101,15 +150,6 @@ function TreePageSel(ASel, AStep, ACount: Integer): Integer;
 { 光标到首/尾（空表 → 0）。 }
 function TreeHomeSel(ACount: Integer): Integer;
 function TreeEndSel(ACount: Integer): Integer;
-{ 视口顶钳制（与 TuiPickerClampTop 同式；调用方保证 AVisH>=1）。 }
-function TreeClampTop(ATop, ACount, AVisH: Integer): Integer;
-{ 选中跟随（光标会话 3 行出窗即平移；陈旧 Sel 先钳制；空表 → 0）。 }
-function TreeFollowTop(ACurTop, ASel, ACount, AVisH: Integer): Integer;
-{ 按 Id 找下标（未命中 → -1）。 }
-function TreeFindId(const A: TTreeSessionArray; const AId: string): Integer;
-{ 跨刷新保持（PrevId 命中则跟 Id 走，否则钳制旧 Sel；空表 → 0）。 }
-function TreeCarrySel(const A: TTreeSessionArray; ASel: Integer;
-  const APrevId: string): Integer;
 
 implementation
 
@@ -284,6 +324,8 @@ begin
       ASources[I].Rounds, ASources[I].ToolState);
     Result[I].State := TreeState(ASources[I].Loaded, LRun);
     Result[I].UpdatedAt := ASources[I].Meta.UpdatedAt;
+    Result[I].ProjectKey := ASources[I].Meta.WorkspaceKey;
+    Result[I].ProjectName := TreeShortName(ASources[I].Meta.Root);
   end;
   TreeSort(Result);
 end;
@@ -327,33 +369,204 @@ begin
   Result := ACount - 1;
 end;
 
-function TreeClampTop(ATop, ACount, AVisH: Integer): Integer;
-var
-  LTotal: Integer;
+function TreeClampTop(ATop, ATotal, AVisH: Integer): Integer;
 begin
-  LTotal := TreeSessionTotalRows(ACount);
   Result := ATop;
-  if Result > LTotal - AVisH then
-    Result := LTotal - AVisH;
+  if Result > ATotal - AVisH then
+    Result := ATotal - AVisH;
   if Result < 0 then
     Result := 0;
 end;
 
-function TreeFollowTop(ACurTop, ASel, ACount, AVisH: Integer): Integer;
+function TreeProjectCount(const ASessions: TTreeSessionArray;
+  const AKey: string): Integer;
 var
-  LSel, LRowTop, LRowBot: Integer;
+  I: Integer;
 begin
-  if ACount <= 0 then
-    Exit(0);
-  LSel := TreeMoveSel(ASel, 0, ACount);
-  LRowTop := LSel * kTreeSessionRows;
-  LRowBot := LRowTop + kTreeSessionRows - 1;
+  Result := 0;
+  for I := 0 to System.High(ASessions) do
+    if ASessions[I].ProjectKey = AKey then
+      Inc(Result);
+end;
+
+function TreeProjectIndex(const ASessions: TTreeSessionArray;
+  const AKey: string; APos: Integer): Integer;
+var
+  I, N: Integer;
+begin
+  if APos < 0 then
+    Exit(-1);
+  N := 0;
+  for I := 0 to System.High(ASessions) do
+    if ASessions[I].ProjectKey = AKey then
+    begin
+      if N = APos then
+        Exit(I);
+      Inc(N);
+    end;
+  Result := -1;
+end;
+
+function TreeProjectPos(const ASessions: TTreeSessionArray;
+  ASession: Integer): Integer;
+var
+  I: Integer;
+begin
+  if (ASession < 0) or (ASession > System.High(ASessions)) then
+    Exit(-1);
+  Result := 0;
+  for I := 0 to ASession - 1 do
+    if ASessions[I].ProjectKey = ASessions[ASession].ProjectKey then
+      Inc(Result);
+end;
+
+function TreeBuildProjects(const ASessions: TTreeSessionArray;
+  const ACollapsed: TStringArray): TTreeProjectArray;
+var
+  I, J, K: Integer;
+  LFound, LCollapsed: Boolean;
+begin
+  Result := nil;
+  SetLength(Result, System.Length(ASessions));
+  K := 0;
+  for I := 0 to System.High(ASessions) do
+  begin
+    LFound := False;
+    for J := 0 to K - 1 do
+      if Result[J].Key = ASessions[I].ProjectKey then
+      begin
+        LFound := True;
+        Break;
+      end;
+    if LFound then
+    begin
+      Inc(Result[J].Count);
+      Continue;
+    end;
+    LCollapsed := False;
+    for J := 0 to System.High(ACollapsed) do
+      if ACollapsed[J] = ASessions[I].ProjectKey then
+      begin
+        LCollapsed := True;
+        Break;
+      end;
+    Result[K].Key := ASessions[I].ProjectKey;
+    if ASessions[I].ProjectName <> '' then
+      Result[K].ShortName := ASessions[I].ProjectName
+    else
+      Result[K].ShortName := ASessions[I].ProjectKey;
+    Result[K].Count := 1;
+    Result[K].Collapsed := LCollapsed;
+    Inc(K);
+  end;
+  SetLength(Result, K);
+end;
+
+function TreeRowsTotal(const AProjects: TTreeProjectArray;
+  const ASessions: TTreeSessionArray): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to System.High(AProjects) do
+  begin
+    Inc(Result);
+    if not AProjects[I].Collapsed then
+      Result := Result + TreeProjectCount(ASessions, AProjects[I].Key) *
+        kTreeSessionRows;
+  end;
+end;
+
+function TreeSessionFirstRow(const AProjects: TTreeProjectArray;
+  const ASessions: TTreeSessionArray; ASession: Integer): Integer;
+var
+  I, P, R, Pos: Integer;
+begin
+  Result := -1;
+  if (ASession < 0) or (ASession > System.High(ASessions)) then
+    Exit;
+  P := -1;
+  for I := 0 to System.High(AProjects) do
+    if AProjects[I].Key = ASessions[ASession].ProjectKey then
+    begin
+      P := I;
+      Break;
+    end;
+  if (P < 0) or AProjects[P].Collapsed then
+    Exit;
+  R := 0;
+  for I := 0 to P - 1 do
+  begin
+    Inc(R);
+    if not AProjects[I].Collapsed then
+      R := R + TreeProjectCount(ASessions, AProjects[I].Key) * kTreeSessionRows;
+  end;
+  Inc(R); { 项目头行 }
+  Pos := 0;
+  for I := 0 to ASession - 1 do
+    if ASessions[I].ProjectKey = ASessions[ASession].ProjectKey then
+      Inc(Pos);
+  Result := R + Pos * kTreeSessionRows;
+end;
+
+function TreeRowAt(const AProjects: TTreeProjectArray;
+  const ASessions: TTreeSessionArray; ARow: Integer;
+  out AProject, ASession, ASub: Integer): TTreeRowKind;
+var
+  I, R, N, S: Integer;
+begin
+  AProject := -1;
+  ASession := -1;
+  ASub := 0;
+  Result := trkProject;
+  if ARow < 0 then
+    Exit;
+  R := 0;
+  for I := 0 to System.High(AProjects) do
+  begin
+    if ARow = R then
+    begin
+      AProject := I;
+      Exit(trkProject);
+    end;
+    Inc(R);
+    if AProjects[I].Collapsed then
+      Continue;
+    N := TreeProjectCount(ASessions, AProjects[I].Key) * kTreeSessionRows;
+    if ARow < R + N then
+    begin
+      AProject := I;
+      S := (ARow - R) div kTreeSessionRows;
+      ASub := (ARow - R) mod kTreeSessionRows;
+      ASession := TreeProjectIndex(ASessions, AProjects[I].Key, S);
+      Result := trkSession;
+      Exit;
+    end;
+    Inc(R, N);
+  end;
+  AProject := -1;
+end;
+
+function TreeFollowTopSession(ACurTop, ASel: Integer;
+  const AProjects: TTreeProjectArray; const ASessions: TTreeSessionArray;
+  AVisH: Integer): Integer;
+var
+  LSel, LFirst, LLast, LTotal: Integer;
+begin
+  LTotal := TreeRowsTotal(AProjects, ASessions);
+  if AVisH < 1 then
+    AVisH := 1;
+  LSel := TreeMoveSel(ASel, 0, System.Length(ASessions));
+  LFirst := TreeSessionFirstRow(AProjects, ASessions, LSel);
+  if LFirst < 0 then
+    Exit(TreeClampTop(ACurTop, LTotal, AVisH));
+  LLast := LFirst + kTreeSessionRows - 1;
   Result := ACurTop;
-  if LRowTop < Result then
-    Result := LRowTop
-  else if LRowBot >= Result + AVisH then
-    Result := LRowBot - AVisH + 1;
-  Result := TreeClampTop(Result, ACount, AVisH);
+  if LFirst < Result then
+    Result := LFirst
+  else if LLast >= Result + AVisH then
+    Result := LLast - AVisH + 1;
+  Result := TreeClampTop(Result, LTotal, AVisH);
 end;
 
 function TreeFindId(const A: TTreeSessionArray; const AId: string): Integer;

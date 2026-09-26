@@ -3,6 +3,7 @@
 program test_sessiontree;
 {$mode objfpc}{$H+}
 uses
+  nextpas.core.base,
   nextpas.core.test,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
@@ -344,24 +345,170 @@ end;
 
 procedure TestTreeClampTop;
 begin
-  CheckEqual(0, TreeClampTop(0, 4, 6), 'top fits');
-  CheckEqual(6, TreeClampTop(99, 4, 6), 'top beyond max');
-  CheckEqual(0, TreeClampTop(-3, 4, 6), 'negative top');
+  CheckEqual(0, TreeClampTop(0, 12, 6), 'top fits');
+  CheckEqual(6, TreeClampTop(99, 12, 6), 'top beyond max');
+  CheckEqual(0, TreeClampTop(-3, 12, 6), 'negative top');
   CheckEqual(0, TreeClampTop(5, 0, 6), 'empty top');
-  CheckEqual(0, TreeClampTop(0, 2, 6), 'all visible');
+  CheckEqual(0, TreeClampTop(0, 4, 6), 'all visible');
 end;
 
-procedure TestTreeFollow;
+{ 项目分组 + 行模型（design5 y=5-18：项目头 1 行 + 会话 3 行） }
+function MkTreeSessions: TTreeSessionArray;
+var
+  A: TTreeSessionArray;
 begin
-  { 4 会话 12 行，视口 6 行：首会话占 0-2，尾会话占 9-11 }
-  CheckEqual(0, TreeFollowTop(0, 0, 4, 6), 'first visible');
-  CheckEqual(0, TreeFollowTop(0, 1, 4, 6), 'second fits');
-  CheckEqual(3, TreeFollowTop(0, 2, 4, 6), 'third shifts');
-  CheckEqual(6, TreeFollowTop(0, 3, 4, 6), 'last to bottom');
-  CheckEqual(0, TreeFollowTop(6, 0, 4, 6), 'scroll back up');
-  CheckEqual(6, TreeFollowTop(6, 3, 4, 6), 'stay at bottom');
-  CheckEqual(6, TreeFollowTop(0, 9, 4, 6), 'stale sel clamps then follows');
-  CheckEqual(0, TreeFollowTop(0, 0, 0, 6), 'empty');
+  { 全局排序序：working → idle → unloaded；c2pas888 3 个、task888 1 个 }
+  SetLength(A, 4);
+  A[0] := MkSess('w1', '安全合并到 main', '2026-09-24T10:00:00Z', tssWorking);
+  A[0].Summary1 := '刚才 turn 空转直接结束';
+  A[0].Summary2 := '刚刚 · 12轮 · bash 运行中';
+  A[0].ProjectKey := 'k1';
+  A[0].ProjectName := 'c2pas888';
+  A[1] := MkSess('i1', 'DWD 命名债务选篇', '2026-09-24T09:00:00Z', tssIdle);
+  A[1].Summary1 := '6 Important 待改';
+  A[1].Summary2 := '18:20 · 8轮 · 等你确认';
+  A[1].ProjectKey := 'k1';
+  A[1].ProjectName := 'c2pas888';
+  A[2] := MkSess('u1', 'auth 401 排查', '2026-09-23T10:00:00Z', tssUnloaded);
+  A[2].Summary1 := '常量时间比较待合入';
+  A[2].Summary2 := '昨日 · 3轮 · 未加载';
+  A[2].ProjectKey := 'k1';
+  A[2].ProjectName := 'c2pas888';
+  A[3] := MkSess('t1', 'task888 会话', '2026-09-22T10:00:00Z', tssIdle);
+  A[3].Summary1 := '队列 dock 接线';
+  A[3].Summary2 := '16:05 · 5轮 · 空闲';
+  A[3].ProjectKey := 'k2';
+  A[3].ProjectName := 'task888';
+  Result := A;
+end;
+
+procedure TestTreeProjects;
+var
+  A: TTreeSessionArray;
+  P: TTreeProjectArray;
+  C: TStringArray;
+begin
+  C := nil;
+  SetLength(C, 1);
+  A := MkTreeSessions;
+  P := TreeBuildProjects(A, nil);
+  CheckEqual(2, System.Length(P), 'two projects');
+  CheckEqual('k1', P[0].Key, 'first project key');
+  CheckEqual('c2pas888', P[0].ShortName, 'first project name');
+  CheckEqual(3, P[0].Count, 'first project count');
+  CheckFalse(P[0].Collapsed, 'expanded by default');
+  CheckEqual('k2', P[1].Key, 'second project key');
+  CheckEqual(1, P[1].Count, 'second project count');
+  C[0] := 'k2';
+  P := TreeBuildProjects(A, C);
+  CheckTrue(P[1].Collapsed, 'collapsed by key');
+  CheckFalse(P[0].Collapsed, 'other project stays');
+  CheckEqual(3, TreeProjectCount(A, 'k1'), 'project count');
+  CheckEqual(0, TreeProjectCount(A, 'nope'), 'unknown key count');
+  CheckEqual(1, TreeProjectIndex(A, 'k1', 1), 'project index 1');
+  CheckEqual(-1, TreeProjectIndex(A, 'k1', 3), 'project index overflow');
+  CheckEqual(-1, TreeProjectIndex(A, 'k1', -1), 'project index negative');
+  CheckEqual(2, TreeProjectPos(A, 2), 'pos of third in group');
+  CheckEqual(0, TreeProjectPos(A, 3), 'pos in own group');
+  CheckEqual(-1, TreeProjectPos(A, 9), 'pos overflow');
+end;
+
+procedure TestTreeRowsTotal;
+var
+  A: TTreeSessionArray;
+  P: TTreeProjectArray;
+  C: TStringArray;
+begin
+  C := nil;
+  SetLength(C, 1);
+  A := MkTreeSessions;
+  P := TreeBuildProjects(A, nil);
+  CheckEqual(14, TreeRowsTotal(P, A), '2 headers + 4 sessions*3');
+  C[0] := 'k2';
+  P := TreeBuildProjects(A, C);
+  CheckEqual(11, TreeRowsTotal(P, A), 'collapsed second = 1 row');
+  SetLength(P, 0);
+  CheckEqual(0, TreeRowsTotal(P, A), 'no projects = no rows');
+end;
+
+procedure TestTreeRowAt;
+var
+  A: TTreeSessionArray;
+  P: TTreeProjectArray;
+  LProj, LSess, LSub: Integer;
+  K: TTreeRowKind;
+  C: TStringArray;
+begin
+  C := nil;
+  SetLength(C, 1);
+  A := MkTreeSessions;
+  P := TreeBuildProjects(A, nil);
+  { 行 0 = k1 头；1-3 会话 w1；4-6 会话 i1；7-9 会话 u1；10 = k2 头；11-13 会话 t1 }
+  K := TreeRowAt(P, A, 0, LProj, LSess, LSub);
+  CheckTrue(K = trkProject, 'row 0 project');
+  CheckEqual(0, LProj, 'row 0 project idx');
+  K := TreeRowAt(P, A, 1, LProj, LSess, LSub);
+  CheckTrue(K = trkSession, 'row 1 session');
+  CheckEqual(0, LSess, 'row 1 session idx');
+  CheckEqual(0, LSub, 'row 1 title');
+  K := TreeRowAt(P, A, 3, LProj, LSess, LSub);
+  CheckEqual(2, LSub, 'row 3 summary2');
+  CheckEqual(0, LSess, 'row 3 session idx');
+  K := TreeRowAt(P, A, 4, LProj, LSess, LSub);
+  CheckEqual(1, LSess, 'row 4 next session');
+  K := TreeRowAt(P, A, 10, LProj, LSess, LSub);
+  CheckTrue(K = trkProject, 'row 10 second project');
+  CheckEqual(1, LProj, 'row 10 project idx');
+  K := TreeRowAt(P, A, 99, LProj, LSess, LSub);
+  CheckEqual(-1, LProj, 'row overflow project -1');
+  K := TreeRowAt(P, A, -1, LProj, LSess, LSub);
+  CheckEqual(-1, LProj, 'row negative project -1');
+  { 折叠组：k2 只有头行，11 落到越界 }
+  C[0] := 'k2';
+  P := TreeBuildProjects(A, C);
+  K := TreeRowAt(P, A, 10, LProj, LSess, LSub);
+  CheckTrue(K = trkProject, 'collapsed second project row');
+  K := TreeRowAt(P, A, 11, LProj, LSess, LSub);
+  CheckEqual(-1, LProj, 'collapsed group hides sessions');
+end;
+
+procedure TestTreeFirstRow;
+var
+  A: TTreeSessionArray;
+  P: TTreeProjectArray;
+  C: TStringArray;
+begin
+  C := nil;
+  SetLength(C, 1);
+  A := MkTreeSessions;
+  P := TreeBuildProjects(A, nil);
+  CheckEqual(1, TreeSessionFirstRow(P, A, 0), 'first session row');
+  CheckEqual(4, TreeSessionFirstRow(P, A, 1), 'second session row');
+  CheckEqual(7, TreeSessionFirstRow(P, A, 2), 'third session row');
+  CheckEqual(11, TreeSessionFirstRow(P, A, 3), 'other project row');
+  CheckEqual(-1, TreeSessionFirstRow(P, A, 9), 'overflow');
+  C[0] := 'k2';
+  P := TreeBuildProjects(A, C);
+  CheckEqual(-1, TreeSessionFirstRow(P, A, 3), 'collapsed hides row');
+end;
+
+procedure TestTreeFollowRows;
+var
+  A: TTreeSessionArray;
+  P: TTreeProjectArray;
+begin
+  A := MkTreeSessions;
+  P := TreeBuildProjects(A, nil);
+  { 14 行总高，视口 6 行 }
+  CheckEqual(0, TreeFollowTopSession(0, 0, P, A, 6), 'sel first stays');
+  CheckEqual(1, TreeFollowTopSession(0, 1, P, A, 6), 'sel second shifts into view');
+  CheckEqual(4, TreeFollowTopSession(0, 2, P, A, 6), 'sel third shifts');
+  CheckEqual(8, TreeFollowTopSession(0, 3, P, A, 6), 'sel other project to bottom');
+  CheckEqual(1, TreeFollowTopSession(4, 0, P, A, 6), 'back to first');
+  CheckEqual(8, TreeFollowTopSession(8, 3, P, A, 6), 'stay at bottom');
+  CheckEqual(8, TreeFollowTopSession(0, 9, P, A, 6), 'stale sel clamps then follows');
+  SetLength(P, 0);
+  CheckEqual(0, TreeFollowTopSession(3, 0, P, A, 6), 'no projects clamps to top');
 end;
 
 procedure TestTreeCarry;
@@ -386,7 +533,7 @@ var
   C: TuiScrollCtrl;
   R: TuiScrollRegion;
 begin
-  { 滚动数学复用控制器：Total=会话行总数，会话侧只组三元组 }
+  { 滚动数学复用控制器：Total=整列行数，会话侧只组三元组 }
   C := TuiScrollCtrl.Create;
   try
     R.Total := TreeSessionTotalRows(4);
@@ -402,6 +549,141 @@ begin
   finally
     C.Free;
   end;
+end;
+
+{ 整列渲染（design5 左 32 列：y=0 工具栏 / y=2 搜索 / y=4 项目头 /
+  y=5-7 会话三行 / 折叠项目 1 行） }
+function MkPanelBuf: TBuffer;
+begin
+  Result := TBuffer.CreateFilled(TRect.Make(0, 0, 32, 16), TCell(CELL_EMPTY));
+end;
+
+procedure TestRenderPanel;
+var
+  B: TBuffer;
+  A: TTreeSessionArray;
+  P: TTreeProjectArray;
+  Th: TTuiTheme;
+  R: TRect;
+  C: TStringArray;
+begin
+  C := nil;
+  SetLength(C, 1);
+  Th := TuiThemeBuild(ttGrokNight);
+  A := MkTreeSessions;
+  C[0] := 'k2';
+  P := TreeBuildProjects(A, C);
+  B := MkPanelBuf;
+  R := TRect.Make(0, 0, 32, 16);
+  TreeRenderPanel(B, R, P, A, '', 0, 0, Th);
+  CheckTrue(Pos('Agents', B.RowAsString(0)) > 0, 'toolbar row');
+  CheckTrue(Pos('[+]', B.RowAsString(0)) > 0, 'toolbar new action');
+  CheckTrue(Pos('搜索会话…', B.RowAsString(2)) > 0, 'search row');
+  CheckTrue(Pos('▼ c2pas888 ·3', B.RowAsString(4)) > 0, 'project row');
+  CheckTrue(Pos('├─● 安全合并到 main', B.RowAsString(5)) > 0, 'title row');
+  CheckTrue(Pos('│   刚才 turn 空转直接结束', B.RowAsString(6)) > 0,
+    'summary1 row');
+  CheckTrue(Pos('│   刚刚 · 12轮 · bash', B.RowAsString(7)) > 0,
+    'summary2 row');
+  CheckTrue(Pos('├─○ DWD 命名债务选篇', B.RowAsString(8)) > 0,
+    'second session title');
+  CheckTrue(Pos('└─○ auth 401 排查', B.RowAsString(11)) > 0,
+    'last session uses end guide');
+  CheckTrue(Pos('    昨日 · 3轮 · 未加载', B.RowAsString(13)) > 0,
+    'last session summary has no bar');
+  CheckTrue(Pos('▶ task888 ·1', B.RowAsString(14)) > 0, 'collapsed project row');
+  CheckTrue(Pos('task888 会话', B.RowAsString(15)) = 0,
+    'collapsed group hides sessions');
+  { 工作中会话铺 Selection 底（x=1 起 30 格），光标行树线走 Primary }
+  CheckTrue(B.CellAt(10, 5)^.Bg.Kind = ckRgb, 'working row bg is rgb');
+  CheckTrue(ColorEquals(B.CellAt(10, 5)^.Bg, Th.Selection),
+    'working row bg = selection');
+  CheckTrue(ColorEquals(B.CellAt(2, 5)^.Fg, Th.Primary), 'cursor guide primary');
+  CheckTrue(ColorEquals(B.CellAt(2, 8)^.Fg, Th.Line), 'other guide line color');
+  B.Free;
+end;
+
+procedure TestRenderPanelScroll;
+var
+  B: TBuffer;
+  A: TTreeSessionArray;
+  P: TTreeProjectArray;
+  Th: TTuiTheme;
+  R: TRect;
+  LCell: AnsiString;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  A := MkTreeSessions;
+  P := TreeBuildProjects(A, nil);   { 全展开 = 14 行 > 视口 12 }
+  B := MkPanelBuf;
+  R := TRect.Make(0, 0, 32, 16);
+  TreeRenderPanel(B, R, P, A, '', 3, 0, Th);
+  { 顶=0：内容首行 = k1 项目头 }
+  CheckTrue(Pos('▼ c2pas888 ·3', B.RowAsString(4)) > 0, 'first content row');
+  CheckTrue(Pos('├─● 安全合并到 main', B.RowAsString(5)) > 0,
+    'first session title');
+  { 顶=2：内容从 w1 摘要起（w1 块 1-3） }
+  TreeRenderPanel(B, R, P, A, '', 3, 2, Th);
+  CheckTrue(Pos('│   刚才 turn 空转直接结束', B.RowAsString(4)) > 0,
+    'scrolled summary');
+  CheckTrue(Pos('│   刚刚 · 12轮 · bash', B.RowAsString(5)) > 0,
+    'scrolled summary2');
+  CheckTrue(Pos('├─○ DWD 命名债务选篇', B.RowAsString(6)) > 0,
+    'scrolled next session title');
+  CheckTrue(Pos('▼ task888 ·1', B.RowAsString(12)) > 0, 'scrolled second project');
+  CheckTrue(Pos('└─○ task888 会话', B.RowAsString(13)) > 0,
+    'scrolled second project session');
+  { 溢出：末列画滚动条（轨 │ / 拇指 █），次末列仍是内容 }
+  { 滚动条槽 = 内容末列（x=30；宽字续格不参与，按 cell 直读） }
+  LCell := CellGlyphAsString(B.CellAt(30, 4)^);
+  CheckTrue((LCell = '│') or (LCell = '█'), 'scrollbar column drawn');
+  B.Free;
+  { 折叠 k2 后 11 行 ≤ 视口 12：不画滚动条，末列还给内容 }
+  B := MkPanelBuf;
+  P := TreeBuildProjects(A, ['k2']);
+  TreeRenderPanel(B, R, P, A, '', 0, 0, Th);
+  LCell := CellGlyphAsString(B.CellAt(30, 4)^);
+  CheckTrue(LCell = ' ', 'no scrollbar when fits');
+  CheckTrue(Pos('▼ c2pas888 ·3', B.RowAsString(4)) > 0, 'fits content row');
+  B.Free;
+end;
+
+procedure TestRenderPanelFilter;
+var
+  B: TBuffer;
+  A: TTreeSessionArray;
+  P: TTreeProjectArray;
+  Th: TTuiTheme;
+  R: TRect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  A := MkTreeSessions;
+  P := TreeBuildProjects(A, nil);
+  B := MkPanelBuf;
+  R := TRect.Make(0, 0, 32, 16);
+  TreeRenderPanel(B, R, P, A, 'auth', 0, 0, Th);
+  CheckTrue(Pos('搜索 auth▏', B.RowAsString(2)) > 0, 'filter echo');
+  B.Free;
+end;
+
+procedure TestRenderPanelDegenerate;
+var
+  B: TBuffer;
+  A: TTreeSessionArray;
+  P: TTreeProjectArray;
+  Th: TTuiTheme;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  A := nil;
+  P := nil;
+  B := MkPanelBuf;
+  { 空表 / 空 rect / 视口不足：只画 chrome，不越界不崩 }
+  TreeRenderPanel(B, TRect.Make(0, 0, 32, 16), P, A, '', 0, 0, Th);
+  CheckTrue(Pos('Agents', B.RowAsString(0)) > 0, 'empty still chrome');
+  TreeRenderPanel(B, TRect.Make(0, 0, 0, 0), P, A, '', 0, 0, Th);
+  TreeRenderPanel(B, TRect.Make(0, 0, 32, 3), P, A, '', 0, 0, Th);
+  CheckTrue(Pos('搜索会话…', B.RowAsString(2)) > 0, 'short viewport chrome');
+  B.Free;
 end;
 
 var
@@ -435,9 +717,17 @@ begin
   T.Test('tree page sel', @TestTreePage);
   T.Test('tree home end', @TestTreeHomeEnd);
   T.Test('tree clamp top', @TestTreeClampTop);
-  T.Test('tree follow top', @TestTreeFollow);
+  T.Test('tree follow rows', @TestTreeFollowRows);
+  T.Test('tree projects', @TestTreeProjects);
+  T.Test('tree rows total', @TestTreeRowsTotal);
+  T.Test('tree row at', @TestTreeRowAt);
+  T.Test('tree first row', @TestTreeFirstRow);
   T.Test('tree carry sel', @TestTreeCarry);
   T.Test('tree scroll ctrl reuse', @TestTreeScrollCtrl);
+  T.Test('render panel', @TestRenderPanel);
+  T.Test('render panel scroll', @TestRenderPanelScroll);
+  T.Test('render panel filter', @TestRenderPanelFilter);
+  T.Test('render panel degenerate', @TestRenderPanelDegenerate);
   if not T.Run then
     Halt(1);
 end.
