@@ -127,6 +127,15 @@ type
       kSchedGlobalMaxRunning=16 挡在外面的部分。本值长期贴近 16 即为「并发上限
       成了瓶颈」的直接证据，触发异步 turn 解锁的产品决策。 }
     PoolPending: Int64;
+    { C8.1：出站 HTTP 的 feeder 线程在飞数（core 侧 RoundTrip 阻塞，provider 用
+      一个 feeder 线程把「推」适配成「拉」供读侧 IReader 拉，见
+      code888.provider.http 的 K65 活流出站 v2）。**每个在飞 LLM 请求占一个**，
+      且句柄池无容量上限（桥持单槽 + 全局计数）。
+
+      这一项与 PoolPending 相乘才是真实线程成本：turn 池 worker 线程本身几乎
+      全在等 feeder。44 核 × 256 并发实测约为 44 + 44 = 88 线程，而非 44。
+      turn 异步化后 PoolPending 归零，FeederLive 就是唯一的线程成本项。 }
+    FeederLive: Int64;
   end;
 function TurnStats: TTurnStats;
 { C4：连接池已启动 worker 数快照（门测 TC-MS-007 上界锚点；GPool=nil 即 0） }
@@ -138,7 +147,10 @@ uses
   nextpas.core.sync.intf,
   nextpas.core.platform.io,
   nextpas.core.platform.io.base,
-  nextpas.core.net.server.base;
+  nextpas.core.net.server.base,
+  { C8.1：SSEFeederLiveCount —— 出站 HTTP feeder 线程在飞数。provider.http 的
+    interface 不引用任何 code888.server 单元，故此处引用无循环依赖。 }
+  code888.provider.http;
 
 { C2：accept 就绪态（poller 全局句柄；shutdown 路径 best-effort 唤醒）。
   poller 由 Accept 循环线程创建/关闭；GAcceptPollerValid 为 false 时
@@ -284,6 +296,8 @@ begin
     Result.PoolPending := LPool.PendingCount;
     Result.PoolStarted := LPool.StartedWorkerCount;
   end;
+  { feeder 计数在 StatsMu 之外取：它是 provider 的全局计数，自带同步。 }
+  Result.FeederLive := SSEFeederLiveCount;
 end;
 
 function StatsMu: INativeMutex;

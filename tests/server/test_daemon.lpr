@@ -1280,6 +1280,11 @@ begin
     CheckTrue((S1.QueueDepth) - S0.QueueDepth <= 0, 'turn queue depth drains');
     CheckTrue(S1.PoolPending = 0, 'turn pool pending drains to zero (got ' +
       IntToStr(S1.PoolPending) + ')');
+    { C8.1：fake provider 不经 core HTTP 客户端（无 RoundTrip ⇒ 无 feeder 线程），
+      故此处 feeder 在飞数应恒为 0 —— 验证观测接线正确、不误报。真实 LLM
+      路径下该值等于在飞请求数，bench_turn 的 fake 负载测不到那一半。 }
+    CheckTrue(S1.FeederLive = 0, 'no feeder thread without core HTTP round trip (got ' +
+      IntToStr(S1.FeederLive) + ')');
 
     ClientClose(CA); ClientClose(CB); ClientClose(CC);
     TSleep.ForDuration(TDuration.FromMilliseconds(300));
