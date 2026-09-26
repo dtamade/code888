@@ -543,7 +543,13 @@ begin
     GStopEvent 为 nil（无 daemon 直调）时只唤醒 poller，不崩）。 }
   if (AMsg.Method = 'code888/control/shutdown') and (not ADeferred) then
   begin
-    if GStopEvent <> nil then
+    { C9 修复：投递给**本连接所属 daemon** 的停机事件（装配时写入），
+      进程级 GStopEvent 只作回退。原先只认全局时，多段 daemon 生命周期
+      下全局会被后启动者覆盖 / 被前一段收尾清空 → shutdown 回了响应却
+      停不下 accept 循环（实测 64 并发连接下 accept 循环永不自收）。 }
+    if (Server <> nil) and (Server.StopEvent <> nil) then
+      Server.StopEvent.SetEvent
+    else if GStopEvent <> nil then
       GStopEvent.SetEvent;
     WakeAcceptPoller;
   end;
@@ -830,7 +836,7 @@ function ReactorAttachConn(var APoller: TPlatformPoller;
   const AConn: ITcpStream; const ARt: ITcpStreamRuntime; const AFd: PtrUInt;
   const AHome: string; const AAuthToken: string; const ACfg: TConfig;
   const AToolsEnabled: Boolean; const ConnGate: ITcpServerConnGate;
-  const SchedGate: TSchedGate): Boolean; forward;
+  const SchedGate: TSchedGate; const AStopEv: IEvent = nil): Boolean; forward;
 procedure ReactorOnReadable(var APoller: TPlatformPoller;
   const Ctx: PReactorConn; const Pool: IThreadPool;
   const StopEv: IEvent); forward;
@@ -858,6 +864,9 @@ const
     本机每连接成本高——任务 + writer + server，取 64；
     level-triggered 未清空 backlog 立即再触发，吞吐不减）。 }
   ACCEPT_BATCH_MAX = 64;
+  { C9 修复：accept 循环单次等待切片（ms）。有界等待保证关停活性不依赖跨
+    线程唤醒送达——见 RunAcceptPollerLoop 内注释。 }
+  ACCEPT_WAIT_SLICE_MS = 200;
 
 { C2：poller 就绪 Accept 循环本体。True=已跑完整循环；
   False=poller 不可用（无原生句柄/建 poller 失败）→ 调用方回退旧轮询。
@@ -876,6 +885,7 @@ var
   Poller: TPlatformPoller;
   Entries: array[0..63] of TPlatformPollEntry;
   Count, LErr, I, Batch: Int32;
+  LNeedSweep: Boolean;
   Conn: ITcpStream;
   Rt: ITcpStreamRuntime;
   Fd: PtrUInt;
@@ -895,8 +905,17 @@ begin
     try
       while not StopEv.IsSet do
       begin
+        { C9 修复：等待**有界**（ACCEPT_WAIT_SLICE_MS），循环顶每轮重判
+          StopEv。关停活性因此不再依赖跨线程唤醒一定送达：实测在 64 并发
+          连接下，shutdown 已 SetEvent、eventfd 也确实在 epoll 兴趣表里，
+          `epoll_wait(-1)` 仍不返回（gdb 直接对该 poller 补一次 wake 即刻
+          恢复），导致 accept 循环永不收束、局部 `IThreadPool` 的无超时
+          join 把整个门测套件挂死。有界等待把「活性」从「唤醒送达」上
+          解耦：最多一个切片即可自行观察到停机标志。
+          代价：空闲时每 ACCEPT_WAIT_SLICE_MS 醒一次做一次标志读（零系统
+          调用成本、不空转、不占 CPU），200ms 切片对关停延迟不可感知。 }
         LErr := platform_poller_wait(Poller, @Entries[0],
-          Length(Entries), -1, Count);
+          Length(Entries), ACCEPT_WAIT_SLICE_MS, Count);
         if LErr = 4 then
           Continue;   { ESysEINTR：信号中断常态，重试本轮（与 core 同款） }
         if LErr <> 0 then
@@ -912,8 +931,18 @@ begin
           begin
             platform_poller_drain_wake(Poller);
             { C4：帧/turn 完成唤醒 → 扫全部在挂出站（关停中也先刷，
-              shutdown 响应不丢；扫完回循环顶重判 StopEv）。 }
-            ReactorSweepAll(Poller);
+              shutdown 响应不丢；扫完回循环顶重判 StopEv）。
+
+              **C9 修复**：扫出站**不得**在本轮 Entries 扫描中途做。扫出会
+              摘除对端已断的连接（ReactorPumpConn 硬错/对端关闭 → 
+              ReactorDetachConn → Dispose(ctx)），而同一批 Entries 里排在
+              后面的条目仍持有那个 ctx 指针 → 后续按悬垂指针读/摘 =
+              use-after-free。实测在 64 并发连接下崩在
+              `platform_poller_wake`（EAccessViolation），循环最终以
+              异常路径退出且 `StopEv.IsSet=False`、64 条连接全部未摘除，
+              关停响应也发不出去。改为：扫描中只置标记，扫完整批再统一
+              sweep——此时本批已无未处理的 ctx 引用。 }
+            LNeedSweep := True;
             Continue;
           end;
           if Entries[I].UserData = nil then
@@ -950,7 +979,7 @@ begin
                   ACfg, AToolsEnabled, ConnGate, SchedGate)
               else if not ReactorAttachConn(Poller, Pool, Gates, Conn, Rt, Fd,
                 AHome, AAuthToken, ACfg, AToolsEnabled, ConnGate,
-                SchedGate) then
+                SchedGate, StopEv) then
                 TrySubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken,
                   ACfg, AToolsEnabled, ConnGate, SchedGate);
               Inc(Batch);
@@ -967,6 +996,14 @@ begin
             { C4：非可读事件（err/hup）→ 摘除（level-triggered 下 erro 跟随，
               不摘除即空转；摘除语义与 EOF/错同路）。 }
             ReactorDetachConn(Poller, PReactorConn(Entries[I].UserData));
+        end;
+        { C9 修复：本批 Entries 已全部处理完（每连接的 ctx 要么已被自己
+          的分支摘除，要么仍存活且已在挂表中），此时再统一扫出站是安全的
+          ——不会与本批残留的 ctx 引用交叉。 }
+        if LNeedSweep then
+        begin
+          LNeedSweep := False;
+          ReactorSweepAll(Poller);
         end;
       end;
     finally
@@ -1091,13 +1128,15 @@ end;
   写侧归 reactor 出站泵——本函数不建 writer 线程（writer 常驻池 worker
   会饿死帧任务，见 C4 根因；连接零常驻线程）。
   Pool 仅占位（装配期不用；帧任务由 OnReadable 经调用方 Pool 提交）。
+  AStopEv = 本 daemon accept 循环的停机事件，装配时写进本连接的 Server，
+    使 code888/control/shutdown 停的是**本** daemon（见 C9 修复）。
   True=已挂接（在途位由 ctx 持有，收尾 Leave）；False=未挂接（调用方回退）。 }
 function ReactorAttachConn(var APoller: TPlatformPoller;
   const Pool: IThreadPool; const Gates: TSessionGateTable;
   const AConn: ITcpStream; const ARt: ITcpStreamRuntime; const AFd: PtrUInt;
   const AHome: string; const AAuthToken: string; const ACfg: TConfig;
   const AToolsEnabled: Boolean; const ConnGate: ITcpServerConnGate;
-  const SchedGate: TSchedGate): Boolean;
+  const SchedGate: TSchedGate; const AStopEv: IEvent = nil): Boolean;
 var
   Ctx: PReactorConn;
   Reason: string;
@@ -1182,6 +1221,10 @@ begin
   Ctx^.WatchWritable := False;
   Ctx^.Server := TAgentServer.Create(AHome, @ReactorConnWrite, Gates, Ctx^.Sink,
     AAuthToken, ACfg);
+  { C9 修复：本连接记下所属 daemon 的停机事件 → control/shutdown 停的是
+    本 daemon 的 accept 循环，不依赖进程级全局。 }
+  if AStopEv <> nil then
+    Ctx^.Server.StopEvent := AStopEv;
   { C5 缺陷 B：每连接帧分发出站对象（Inbox 有界 + 唯一 drain 任务保序） }
   Ctx^.Drain := DrainNew(Ctx^.Sink, AConn, Ctx^.Server);
   if AToolsEnabled then

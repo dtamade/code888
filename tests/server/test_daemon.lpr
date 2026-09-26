@@ -1309,58 +1309,45 @@ end;
   worker，TurnStats.PoolStarted）占用的 OS 线程数保持在与 N 无关的小常数，
   不随 N 增长到 N。
 
-  手法：把 turn 池显式设小（POOL_CAP=4），再发 TURNS=32 个并发 turn
+  手法：把 turn 池显式设小（POOL_CAP=8），再发 TURNS=64 个并发 turn
   （N = 池上限的 8 倍）。turn 执行经 GPool 池化 ⇒ turn 侧线程上界 = 池上限；
-  若哪天 turn 退化为「每请求一线程 / 不经池」，PoolStarted 会跟着涨到 ~32，
+  若哪天 turn 退化为「每请求一线程 / 不经池」，PoolStarted 会跟着涨到 ~64，
   断言转红。慢 provider（DELAY_MS）保证 turn 在飞、池被填满并排队。
 
-  并发数取 32 而非 64 的原因（C9 实测注记，非随意取值）：首版取 64 时，
-  共享机高负载下稳定复现一个**与本门无关的关停缺陷**——64 条连接挂上
-  reactor 后，`control/shutdown` 请求被正常处理并回了 `{"result":null}`，
-  但 accept 循环仍 park 在 `epoll_wait(-1)` 不退出（`GStopEvent` 非 nil、
-  `GAcceptPollerValid=true`、epoll 表 wake+listener+64 全在，无 shed）。
-  由于 `TThreadPool.Destroy` 的 join 无超时，局部 `Ctl` 析构即挂死整套件。
-  该缺陷属产品侧（已记入 server CONTRACT §3.2 C9 行与 ROADMAP §8），
-  本门降到 32 以免被它阻塞；判据强度不变（N 仍是池上限的 8 倍）。
+  并发数回到 64 的原因（C9 关停根因轮实测取证）：首版为绕开关停楔死曾降到
+  32。根因排查后确认 64 是**触发该缺陷的规模**（同批 Entries 里唤醒标记与
+  连接条目并存，才会撞上中途 sweep 释放 ctx 的 use-after-free），把它调小
+  等于把缺陷藏起来。已定位并修掉的三处（见 server CONTRACT §3.2 C9 行）：
+  ① 唤醒标记分支中途 `ReactorSweepAll` 会摘除同批后续条目仍引用的 ctx
+     （实测崩在 `platform_poller_wake`，EAccessViolation）→ 改为扫完整批
+     再统一 sweep；② 关停只认进程级 `GStopEvent`，多段 daemon 生命周期下
+     会被覆盖/清空 → 改为经连接自己的 Server 投递本 daemon 的停机事件；
+  ③ accept 等待无界（-1），关停活性完全依赖跨线程唤醒送达 → 改为 200ms
+     切片，每轮重判停机标志。
 
   这是对**已冻结行为**的回归守卫：真正的异步 turn（免线程）会进一步把
-  PoolStarted 压到接近 0；本门先锁住「不随 N 线性增长」这条底线。 }
-{ 关停有界助手：发 control/shutdown 并有界等待 accept 循环收束，最多重试
-  ATTEMPTS 次。返回 True = 已收束。
+  PoolStarted 压到接近 0；本门先锁住「不随 N 线性增长」这条底线。
 
-  为何需要重试（C9 实测注记）：`TThreadPool.Destroy` → `Shutdown` →
-  `platform_thread_join` 是**无超时** join——一旦 accept 循环没收束，局部变量
-  `Ctl` 析构就会**永久**挂死整个套件，负例输出会卡在 400s 量级而不是干净地
-  报红。首版 TURNS=64 时本机稳定复现（详见 C9 用例头注与 server CONTRACT
-  §3.2 C9 行：shutdown 已回响应但 accept 循环仍 park 在 epoll_wait）。重试会
-  **同时**重发 `GStopEvent.SetEvent` 与 `WakeAcceptPoller`，对「帧没被读到」与
-  「唤醒没送达」两种成因都有效；仍不收束则返回 False，由调用方报门测红。 }
-function ShutdownBounded(var Ctl: IThreadPool; const L: ITcpListener): Boolean;
-const
-  ATTEMPTS = 4;
-  SLICE_NS = 1000000000;  { 每次有界轮询 1s }
+  本门同时是**关停活性门**：64 条连接挂上 reactor 后发**一次**
+  code888/control/shutdown，断言 accept 循环在有界时间内收束。**不重试**——
+  重试会把「关停靠不住」这个真实结论掩盖掉。
+
+  关停未收束时**故意保活**该池（挂到模块变量 GKeepAlive）：局部 `Ctl`
+  析构走 core `TThreadPool.Shutdown` 的**无超时** `platform_thread_join`，
+  循环没收束就会把整个套件永久挂死——挂死只会掩盖上面那条红色断言。
+  保活让失败表现为一次干净的门测红。正常收束时立即置空，走正常析构。 }
 var
-  K: Integer;
-  Sh: TClient;
-begin
-  Result := False;
-  for K := 1 to ATTEMPTS do
-  begin
-    PoolClientOpen(Sh, L);
-    ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
-    ClientClose(Sh);
-    if Ctl.WaitAllTimeout(SLICE_NS) then
-      Exit(True);
-  end;
-end;
+  GKeepAlive: IThreadPool;   { 仅在关停未收束时保活，避免无超时 join 挂死套件 }
+
 
 procedure TestTurnThreadsBoundedByPool;
 const
-  POOL_CAP = 4;      { 显式小 turn 池：线程上界的唯一来源 }
-  TURNS = 32;         { N = 池上限的 8 倍：per-turn-thread 回归时会涨到 ~32 }
+  POOL_CAP = 8;       { 显式小 turn 池：线程上界的唯一来源 }
+  TURNS = 64;         { N = 池上限的 8 倍：per-turn-thread 回归时会涨到 ~64 }
   DELAY_MS = 200;     { 每 turn 久占 worker，使池填满并排队 }
-  MAX_STARTED = 8;    { 允许的 turn 侧线程上界（池上限 + 余量） }
+  MAX_STARTED = 16;   { 允许的 turn 侧线程上界（池上限 + 余量） }
   DEADLINE_MS = 60000;
+  SHUTDOWN_BOUND_NS = 5000000000;  { 关停活性上界 5s }
 var
   Cfg: PAcceptCfg;
   Ctl: IThreadPool;
@@ -1371,7 +1358,8 @@ var
   I, J: Int64;
   PeakStarted: Int64;
   Home: string;
-  Done: Boolean;
+  Done, Stopped: Boolean;
+  Sh: TClient;
 begin
   SetConnMaxWorkers(8);
   SetConnMaxTurnWorkers(POOL_CAP);
@@ -1433,8 +1421,20 @@ begin
 
     for J := 0 to High(Cs) do if Cs[J].Conn <> nil then ClientClose(Cs[J]);
     TSleep.ForDuration(TDuration.FromMilliseconds(300));
-    { 关停有界：重试仍不收束时报门测失败（而非让 Ctl 析构无超时 join 挂死） }
-    CheckTrue(ShutdownBounded(Ctl, L), 'accept loop stopped after shutdown');
+    { 关停活性门：只发**一次** shutdown，断言 accept 循环有界收束（不重试）。
+      未收束则保活该池，让失败表现为干净的红，而不是 core 无超时 join 把
+      整个套件挂死。 }
+    PoolClientOpen(Sh, L);
+    ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(Sh);
+    Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
+    CheckTrue(Stopped, 'accept loop stopped within 5s after a single ' +
+      'control/shutdown (' + IntToStr(TURNS) + ' reactor connections)');
+    if Stopped then
+      GKeepAlive := nil
+    else
+      GKeepAlive := Ctl;
+    Ctl := nil;
   finally
     if SlowP <> nil then
     begin

@@ -75,6 +75,13 @@ type
   TAgentServer = class
   private
     FHome: string;
+    { C9 修复：**本连接所属 daemon 的**停机事件（accept 循环的 StopEv）。
+      关停必须投递给「接下这条连接的那个 daemon」，不能走进程级全局
+      ——全局在多段 daemon 生命周期（测试逐个起停）下会被后启动者覆盖、
+      被前一段收尾清空，导致 shutdown 请求回得了响应却停不下 accept
+      循环。装配时由 daemon 写入；nil 表示非 reactor 回退路径（沿用旧
+      全局语义）。 }
+    FStopEvent: IEvent;
     FWriteFn: TJsonRpcWriteFn;
     FToolsEnabled: Boolean;
     FProviderOverride: TLLMProvider;
@@ -237,6 +244,9 @@ type
       const AGates: TSessionGateTable = nil; const ASink: IConnSink = nil;
       const AAuthToken: string = ''; const ACfg: TConfig = nil);
     destructor Destroy; override;
+    { C9 修复：装配方（daemon）写入本连接所属 daemon 的停机事件；
+      code888/control/shutdown 优先用它停**本** daemon 的 accept 循环。 }
+    property StopEvent: IEvent read FStopEvent write FStopEvent;
     { M12 S14: 异步 turn——在当前（池任务）线程执行 Handle 并响应入 FSink。
       daemon 读到 turn/run 时提交池任务调本方法（读循环不阻塞）。 }
     procedure RunTurnAsync(const AMsg: TJsonRpcMessage);
