@@ -122,6 +122,11 @@ type
     { C8：turn 池已启动 worker 数（容量上界与在用数之差 = 惰性扩容省量）。
       取自 core IThreadPool.StartedWorkerCount。 }
     PoolStarted: Int64;
+    { C8：turn 池瞬时积压（core IThreadPool.PendingCount = 排队 + 执行中，精确值）。
+      与 QueueDepth 互补：QueueDepth 只数「已准入未完成」，看不到 D37
+      kSchedGlobalMaxRunning=16 挡在外面的部分。本值长期贴近 16 即为「并发上限
+      成了瓶颈」的直接证据，触发异步 turn 解锁的产品决策。 }
+    PoolPending: Int64;
   end;
 function TurnStats: TTurnStats;
 { C4：连接池已启动 worker 数快照（门测 TC-MS-007 上界锚点；GPool=nil 即 0） }
@@ -270,10 +275,15 @@ begin
   finally
     StatsMu.Release;
   end;
-  { 池读数在 StatsMu 之外取：StartedWorkerCount 自带池锁，两把锁不交叉。 }
+  { 池读数在 StatsMu 之外取：PendingCount / StartedWorkerCount 自带池锁，
+    两把锁保持单向不交叉，避免与 turn 任务侧互锁。 }
+  Result.PoolPending := 0;
   Result.PoolStarted := 0;
   if LPool <> nil then
+  begin
+    Result.PoolPending := LPool.PendingCount;
     Result.PoolStarted := LPool.StartedWorkerCount;
+  end;
 end;
 
 function StatsMu: INativeMutex;

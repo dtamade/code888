@@ -9,6 +9,10 @@ uses
   nextpas.core.os.env,
   nextpas.core.net,
   nextpas.core.net.intf,
+  { UnixConnect 的 owner：core 自 net(fivephase-20250925) 起把门面清成零
+    deprecated 转发，unix socket 入口只在 owner（net.sync），兼容别名移到了
+    net.compat。门测直连 UDS daemon，故显式引用 owner。 }
+  nextpas.core.net.sync,
   nextpas.core.test,
   nextpas.core.thread,
   nextpas.core.thread.pool,
@@ -1330,6 +1334,7 @@ var
   R, Home: string;
   T0, T1, Elapsed: Int64;
   S0, S1: TTurnStats;   { C7：turn 埋点 delta 基线/终值 }
+  S2: TTurnStats;       { C8：在飞采样（core 池瞬时积压） }
   SlowP, FastP: TFakeProvider;
   L: ITcpListener;
 begin
@@ -1373,6 +1378,12 @@ begin
     CheckTrue(Elapsed < FAST_LIMIT_MS, 'dispatch not starved by long turns (took ' +
       IntToStr(Elapsed) + 'ms < ' + IntToStr(FAST_LIMIT_MS) + 'ms)');
 
+    { C8：慢 turn 在飞时，core 池瞬时积压（排队+执行中）应 >0。这是 D37 调度器
+      挡在外面的压力读数——判断并发上限 16 够不够、该不该上异步 turn 的直接证据。 }
+    S2 := TurnStats;
+    CheckTrue(S2.PoolPending >= 1, 'turn pool shows in-flight backlog (pending=' +
+      IntToStr(S2.PoolPending) + ', started=' + IntToStr(S2.PoolStarted) + ')');
+
     { C7：等两个慢 turn 跑完，验证 turn 埋点被记录（delta 断言） }
     S1 := TurnStats;
     T0 := GetTickCount64;
@@ -1386,6 +1397,8 @@ begin
     CheckTrue(S1.LatencyMaxMs >= SLOW_MS, 'turn latency recorded (max=' +
       IntToStr(S1.LatencyMaxMs) + 'ms >= ' + IntToStr(SLOW_MS) + 'ms)');
     CheckTrue((S1.QueueDepth) - S0.QueueDepth <= 0, 'turn queue depth drains');
+    CheckTrue(S1.PoolPending = 0, 'turn pool pending drains to zero (got ' +
+      IntToStr(S1.PoolPending) + ')');
 
     ClientClose(CA); ClientClose(CB); ClientClose(CC);
     TSleep.ForDuration(TDuration.FromMilliseconds(300));

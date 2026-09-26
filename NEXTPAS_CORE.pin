@@ -1,5 +1,9 @@
 # nextpas.core 可复现 pin（单源；权威说明见 docs/nextpas-core-bridge.md §2.4）
 # 升级 core：git -C <nextPas> rev-parse HEAD 取全哈希后显式改 rev（禁分支名/缩写），date 取同提交 short 日期。
 origin=https://github.com/dtamade/nextPas.git
-rev=413904d2fdbd87e806eaa52f8548e9bac7b50ff5
-date=2026-09-24
+# 2026-09-27 临时 pin 到 landing/reactor-drain-20260926 的 tip：core main 仍被同事
+# 的 sevenz 在途改动占用（26 个文件未提交），按 AGENTS.md #7 不可合入，故先落在
+# landing 分支上以启用 IThreadPool.PendingCount（C8 PoolPending）。合入 main 后应
+# 把 rev 改回 main 的等价提交。
+rev=1c6db019ae897d68fe9417f4fb53600247cd00d2
+date=2026-09-27
