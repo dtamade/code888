@@ -119,6 +119,9 @@ type
     QueueDepth: Int64;   { 在飞未完成 = Submitted - Completed }
     LatencySumMs: Int64;
     LatencyMaxMs: Int64;
+    { C8：turn 池已启动 worker 数（容量上界与在用数之差 = 惰性扩容省量）。
+      取自 core IThreadPool.StartedWorkerCount。 }
+    PoolStarted: Int64;
   end;
 function TurnStats: TTurnStats;
 { C4：连接池已启动 worker 数快照（门测 TC-MS-007 上界锚点；GPool=nil 即 0） }
@@ -250,7 +253,12 @@ begin
 end;
 
 function TurnStats: TTurnStats;
+var
+  LPool: IThreadPool;
 begin
+  { 锁序单向：先在 StatsMu 外取 core 池读数（池有自己的锁），再取 StatsMu。
+    两把锁不得交叉持有，否则与 turn 任务侧「先 StatsMu 后池」的路径互锁。 }
+  LPool := GPool;
   StatsMu.Acquire;
   try
     Result.Submitted := GTurnsSubmitted;
@@ -262,6 +270,10 @@ begin
   finally
     StatsMu.Release;
   end;
+  { 池读数在 StatsMu 之外取：StartedWorkerCount 自带池锁，两把锁不交叉。 }
+  Result.PoolStarted := 0;
+  if LPool <> nil then
+    Result.PoolStarted := LPool.StartedWorkerCount;
 end;
 
 function StatsMu: INativeMutex;
