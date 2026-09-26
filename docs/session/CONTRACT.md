@@ -108,6 +108,11 @@ $CODE888_HOME/sessions/<workspace-key>/<session-id>/
                             # ★ 可重建缓存（2026-08-14 声明）：派生字段损坏允许丢弃；权威 = events.jsonl 重放
                             # ★ worktree 绑定字段（2026-08-14 增补）：托管 id / 相对 worktree 路径 / base_ref
                             #   ——会话→托管树映射可持久化恢复（对照 grok/opencode 会话×workspace 绑定恢复）
+                            # ★ 摘要只读字段（2026-09-26 增补）：last_user_text（末条 user 文本，UTF-8
+                            #   安全截断 288 字节）/ rounds（user 轮数，一条 user 消息一轮）
+                            #   ——派生点唯一 = SnapshotMetaLocked（锁内消息轨）；列表侧零 IO 取用
+                            #   （对照 grok-build SessionPickerEntry.lastTurnSummary/numMessages 义）；
+                            #   旧档缺键 → '' / -1（未供给），会话下次写入即自动补齐
   events.jsonl              # ★ resume 权威：protocol Event 追加流
   messages.jsonl            # 可选缓存：派生 Message 轨（可重建则允许缺省）
   bindings.json             # worktree / 逻辑根绑定快照（服从 D14–D16）
@@ -179,6 +184,7 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - **AppendEvent / RecordMessage 锁外刷盘顺带刷 meta**：锁内 `SnapshotMetaLocked` 取样（`UpdatedAt` 临界区内），锁外 `WriteAtomic` 落盘；`event_count`=全量总数（不随窗口缩水）/`message_count`/`updated_at`/`title` 与 List/FindRecent/`-c` 一致
 - **meta.json 与 fork 拷贝原子写（K1）**：`SaveMeta` / `RenameSession` / fork `events.jsonl` 全量拷贝一律经 `nextpas.core.fs.WriteAtomic`（临时文件 + rename）；崩溃不断半写，失败抛 `ESessionOpFailed` 且旧文件仍可解析；`events.jsonl` 追加语义不动（append + 批量 Sync）  
 - **Title seed**：`Title` 空时首条 user 文本（≤72）写入；人工 Title 不覆盖（对标 grok `generated_title_if_absent`）  
+- **摘要只读字段（`last_user_text` / `rounds`）**：`SnapshotMetaLocked` 锁内从消息轨派生——`rounds` = user 消息计数（一条 user 记一轮），`last_user_text` = 末条带 `pkText` 的 user 文本（UTF-8 安全截断 288 字节；纯工具轮无文本则上溯到上一条有文本的 user）。**写侧唯一派生点**、随既有 meta 落盘（`FlushPendingOutside` / `SaveMeta`），读侧 `ListSessions`/`ListSessionsRecent`/`ListRecent` 零 IO 同值，**不重放 events**。口径与 `message_count` 同为内存消息轨（2000 窗）。旧档缺键读侧得 `''` / `-1`（未供给），调用方据此省去对应段，不编造  
 - **id 安全**：拒空、`/` `\`、`..`、控制字符（路径穿越）  
 - **Load 后 FSeq**：`FSeq := FEventTotal`（全量序号，不随 2000 窗口缩水），避免 NextId 与历史碰撞  
 - **LoadSessionById**：同 id 多 workspace-key 时取 `updated_at` **最新**桶  

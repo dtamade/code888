@@ -25,6 +25,7 @@ uses
   nextpas.core.sync,
   nextpas.core.text.builder,
   nextpas.core.text.conv,
+  nextpas.core.text.utf8,
   nextpas.core.text.view,
   nextpas.core.time,
   code888.protocol,
@@ -89,6 +90,14 @@ type
     ProviderName: string;
     ParentSessionId: string;
     ProjectId: string;
+    { SESSION-TREE 摘要行只读面（对照 grok-build `SessionPickerEntry`
+      lastTurnSummary/numMessages 义：写入侧从消息轨派生并随 meta 落盘，
+      列表侧零 IO 取用；不重放 events、不持可写 Session）。
+      LastUserText = 末条 user 文本（≤ kMetaLastUserChars 字符，UTF-8 安全
+      截断；'' = 该会话无 user 文本）；Rounds = user 轮数（一条 user 消息
+      记一轮，grok `turn_count` 同口径；-1 = 旧档未供给，调用方省去该段）。 }
+    LastUserText: string;
+    Rounds: Integer;
   end;
 
   TSessionMetaArray = array of TSessionMeta;
@@ -260,6 +269,14 @@ function OpenOrCreateSession(const AHome, ARoot, ASessionId: string): TSession;
 function NewSessionId: string;
 function DeleteSession(const AHome, AWorkspaceKey, ASessionId: string): Boolean;
 function EmptySessionBudget: TSessionBudget;
+{ SESSION-TREE 摘要行只读面派生（纯函数，门测可直驱）：从消息轨取
+  末条 user 首个 pkText 文本（UTF-8 安全截断至 kMetaLastUserBytes）与
+  user 轮数。写侧唯一调用点 = SnapshotMetaLocked（锁内、随 meta 落盘），
+  读侧（ListRecent/左树）零 IO 取用。对照 grok-build
+  `SessionPickerEntry.lastTurnSummary`（写侧派生、随列表载荷下发），
+  拒其 `CardDetail.turn_count` 的「展开时读 transcript」路径。 }
+procedure SessionSummaryFromMessages(const AMessages: array of TMessage;
+  out ALastUserText: string; out ARounds: Integer);
 { Budget 纯规则（B102 起公开以便门测直驱，实现零改动；TSession 方法仅委托） }
 function BudgetTokensRemainingOf(const B: TSessionBudget): Int64;
 function BudgetToolsRemainingOf(const B: TSessionBudget): Int64;
@@ -281,6 +298,40 @@ const
   SessionMsgCap = 2000;
   { 截断滞后 256：摊销搬运，锁内平均 <10 次引用移动 }
   SessionTrimSlack = 256;
+  { SESSION-TREE 摘要1 落盘字节上限：左栏摘要按 72 字符口径截断，最坏
+    4 字节/字符 → 288 字节足够承载且永不切半个 rune（UTF-8 安全截断）。
+    meta 侧只管「够读」，显示宽度截断仍归左树视图。 }
+  kMetaLastUserBytes = 288;
+
+{ SESSION-TREE 摘要行只读面派生（纯函数）：倒扫消息轨，末条 user 取首个
+  pkText 文本（UTF-8 安全截断），并累计 user 轮数。空轨/无 user → ('' , 0)。
+  无 IO、无锁、无状态；唯一写侧调用点 = SnapshotMetaLocked。 }
+procedure SessionSummaryFromMessages(const AMessages: array of TMessage;
+  out ALastUserText: string; out ARounds: Integer);
+var
+  I, P: Integer;
+begin
+  { 轮数：正扫全轨计 user 消息数（末条文本的有无不影响计数） }
+  ARounds := 0;
+  for I := 0 to System.High(AMessages) do
+    if AMessages[I].Role = mrUser then
+      Inc(ARounds);
+  { 末条 user 文本：倒扫首个带 pkText 的 user（纯工具轮无文本则继续往前，
+    取到的是「最后一条有文本的用户发言」——摘要行要能读，编造不如上溯） }
+  ALastUserText := '';
+  for I := System.High(AMessages) downto 0 do
+  begin
+    if AMessages[I].Role <> mrUser then
+      Continue;
+    for P := 0 to System.High(AMessages[I].Parts) do
+      if AMessages[I].Parts[P].Kind = pkText then
+      begin
+        ALastUserText := UTF8SafeTruncate(AMessages[I].Parts[P].Text,
+          kMetaLastUserBytes);
+        Exit;
+      end;
+  end;
+end;
 
 { Budget 纯规则：无 TSession 状态，TSession 方法仅委托，保持 Budget 职责内聚 }
 function BudgetTokensRemainingOf(const B: TSessionBudget): Int64; inline;
@@ -555,6 +606,9 @@ begin
   Result.ProviderName := FProviderName;
   Result.ParentSessionId := FParentSessionId;
   Result.ProjectId := FProjectId;
+  { SESSION-TREE 摘要行只读面：写侧唯一派生点（锁内，消息轨在手）；
+    读侧 ListRecent/左树零 IO 取用 }
+  SessionSummaryFromMessages(FMessages, Result.LastUserText, Result.Rounds);
 end;
 
 procedure TSession.WriteMetaOutside(const AMeta: TSessionMeta; const AMetaPath: string);
@@ -1849,6 +1903,9 @@ begin
   B.Key('provider_name'); B.Str(M.ProviderName);
   B.Key('parent_session_id'); B.Str(M.ParentSessionId);
   B.Key('project_id'); B.Str(M.ProjectId);
+  { SESSION-TREE 摘要行只读面（新键；旧档缺键 → 读侧回落 '' / -1） }
+  B.Key('last_user_text'); B.Str(M.LastUserText);
+  B.Key('rounds'); B.Int(M.Rounds);
   B.EndObject;
   Result := B.ToString;
 end;
@@ -1869,6 +1926,10 @@ begin
   M.BoundWorktreeId := '';
   M.ParentSessionId := '';
   M.ProjectId := '';
+  { SESSION-TREE 摘要行只读面：缺键 = 旧档未供给（rounds -1 → 读侧省去
+    该段，不编造；last_user_text '' → 摘要行留白） }
+  M.LastUserText := '';
+  M.Rounds := -1;
   Doc := JsonParse(Json);
   if Doc.HasError then
   begin
@@ -1916,6 +1977,15 @@ begin
     M.ProjectId := ViewToStr(Root.ObjectGet('project_id').AsStr)
   else
     M.ProjectId := '';
+  { SESSION-TREE 摘要行只读面：缺键保持初值（'' / -1 = 未供给） }
+  if Root.ObjectHas('last_user_text') then
+    M.LastUserText := ViewToStr(Root.ObjectGet('last_user_text').AsStr)
+  else
+    M.LastUserText := '';
+  if Root.ObjectHas('rounds') then
+    M.Rounds := Integer(Root.ObjectGet('rounds').AsInt)
+  else
+    M.Rounds := -1;
   Err := '';
   Result := True;
 end;

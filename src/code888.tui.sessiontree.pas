@@ -408,9 +408,11 @@ begin
     LLoaded := AMetas[I].Id = ACurrentId;
     LSources[N].Meta := AMetas[I];
     LSources[N].FirstUser := '';
-    LSources[N].LastUser := '';   { 只读面未供给末条 user 文本（§3 待补） }
+    { 摘要1/轮数取 meta 只读面（写侧派生随 meta 落盘，读侧零 IO；
+      旧档缺键 → '' / -1，摘要1 留白、轮数段省去，不编造） }
+    LSources[N].LastUser := AMetas[I].LastUserText;
     LSources[N].DisplayTime := TreeDisplayTime(ANowIso, AMetas[I].UpdatedAt);
-    LSources[N].Rounds := -1;     { 轮数未供给（只读面无 turn 计数） }
+    LSources[N].Rounds := AMetas[I].Rounds;
     if LLoaded then
       LSources[N].ToolState := AToolState
     else

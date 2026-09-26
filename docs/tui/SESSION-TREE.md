@@ -72,18 +72,24 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 | 同项目多目录合并 | `CollectRecentMetas`：同项目多 `DirectoryKey` 各取 32，合并按时间重排，去重，`MessageCount=0` 剔除，上限 32 | `code888.tui.runtimeport.cells` |
 | 未加载会话 | `TryPeekSessionMeta`，只读 meta，不重放 events | `code888.session.core` |
 | 标题 | `meta.Title`，空时首条 user 文本 72 字 seed，缺失回退 `DisplayTitle=id` | `session/CONTRACT.md §6.3`、M12 `BuildSupersetRow` 首条 user 80 字截断 |
-| 摘要1 | 最后一条 user 消息截断，超宽截断加 `…`，不断行 | 本 spec §4 |
-| 摘要2 | `时间 · 轮数 · 工具状态`，超宽截断 | 本 spec §4 |
+| 摘要1 | `meta.LastUserText` = 末条 user 文本（写侧从消息轨派生、UTF-8 安全截断至 288 字节随 meta 落盘）；显示宽截断加 `…`，不断行 | `code888.session.core`（`SessionSummaryFromMessages` → `SnapshotMetaLocked`）+ 本 spec §4 |
+| 摘要2 | `时间 · ` + `meta.Rounds`（user 轮数，写侧同点派生）+ ` · 工具状态` | 同上 + `TreeSummary2` |
 | 显示时间 | 同日 `HH:MM`、昨日 `昨日`、更早 `MM-DD`（UTC 日历差走 core `TDate.DaysUntil`，坏串回空） | `TreeDisplayTime` |
 | 工具状态 | 当前会话取状态行状态词（与状态条同源），其余 `未加载` | `TreeBuildFromMetas` |
 
 - TUI 禁止扫 `$CODE888_HOME/sessions` 目录，禁止持可写 Session（`tui/CONTRACT.md §1/§6`）。
 - 列表用 `index.json` 缓存 + `limit=64` 游标语义，不每 tick 全扫。
-- **只读面待补字段**（当前留白，不编造）：`摘要1`（末条 user 原文）与
-  `轮数`（turn 计数）都不在 `ISnapshotPort.ListRecent` 的 meta 里；`摘要2`
-  因此降级为 `时间 · 工具状态`（`TreeSummary2(..., Rounds < 0, ...)` 段省去）。
-  补齐路径 = 桥层加只读摘要接口（meta + 首/末 user 文本 + turn 数），
-  仍不重放 events、不持可写 Session。
+- **摘要只读面（已补齐）**：`摘要1` 与 `轮数` 随 `meta.json` 两个新键
+  （`last_user_text` / `rounds`）供给。派生点唯一 = 写侧
+  `TSession.SnapshotMetaLocked`（锁内、消息轨在手、随既有 meta 落盘走
+  `FlushPendingOutside`/`SaveMeta`）；读侧 `ListRecent`/左栏**零 IO**取用，
+  仍不重放 events、不持可写 Session、不扫目录。
+  轮数口径 = 一条 user 消息记一轮（grok-build `turn_count` 同义）。
+  截断口径 = 288 字节 UTF-8 安全截断（最坏 4 字节/字符，够 72 字符且不切
+  半个 rune）；显示宽度截断仍归本栏视图。
+- **旧档降级**：`meta` 缺这两个键（升级前写的会话）→ `LastUserText=''`、
+  `Rounds=-1`；摘要1 留白、摘要2 省去轮数段（`TreeSummary2(..., -1, ...)`），
+  留白优于编造。该会话下次被写入（任意 turn / 恢复 / 改名）即自动补齐。
 
 ### 3.1 只读面重读时机（三处缝，单源 `RefreshSessionTree`）
 
@@ -154,6 +160,7 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 | grok-build pager / workspace 会话面 | 输入条下轻量内联列表，去边框，用完即走 | 借鉴轻量行渲染；拒绝一次性列表，code888 按项目分组常驻 |
 | 滚动 | codex：`selected + scroll_top + ensure_selected_visible`（变高行按 `rendered_height_between` 实算，分页懒加载） / opencode `dialog-select.tsx`：`scrollToSelection` 最小位移揭示，过滤回顶 / grok `tasks_pane.rs`：`scroll_offset` + 只在溢出时占末列画滚动条 | 取 grok 末列条件滚动条 + opencode 最小位移揭示；行高固定 3 故 Total=数×3 纯算术（codex 变高实算不适用）；数学一律 `TuiScrollCtrl`/core IScrollbar |
 | 键路 | codex：钳制（`saturating_sub`/`min(max)`，不回绕）+ `Page=view_rows` + 首尾跳转 / opencode：回绕 + 按值保持（`preserveSelection` 找等值） / grok slash：键盘回绕与滚轮钳制分轨 | 取 codex 钳制（常驻树回绕跨档跳变易误触）+ opencode 按值保持（`TreeCarrySel` 按 Id）；键盘/滚轮分轨随渲染切片（滚轮命中树区才进树） |
+| 摘要来源 | grok-build：`SessionPickerEntry.last_turn_summary` + `num_messages` 随**列表载荷下发**（写侧派生），折叠行二级行直接画 `lastTurnSummary`；昂贵的 `CardDetail.turn_count` 需解析 `chat_history.jsonl`，**推迟到展开手势**并缓存 / codex：`Thread.preview` = **首条** user 消息，落 `threads.preview`（首次写入生效），列表零 transcript 读；无轮数 / opencode：`Session` 无 preview / 无 turnCount，列表只有 title + cwd basename | 三家一致：**便宜的摘要字段在写侧派生并持久化，列表侧不读 transcript**。code888 取同义且更省——`TSessionMeta` 本就是每会话持久记录且 `SnapshotMetaLocked` 锁内消息轨在手，故 `last_user_text`/`rounds` 在该点派生随 meta 落盘，读侧（左栏）零 IO；连 grok 的「展开时补 turn_count」都不需要。差异：codex/opencode 取**首条**user 作标题预览，本栏标题已由 `meta.Title` seed 承担，摘要1 按本 spec §4 取**末条**user（与 grok `lastTurnSummary` 同义），二者不冲突 |
 | 主列让位 | grok-build `views/agent.rs`：布局算出 `scrollback_content` 子 rect（`x` 不变、宽扣 tick 轨 + 滚动条槽），内容渲染消费该 rect / opencode `routes/session/sidebar.tsx`：`<box width={42}>` + `<box flexGrow={1}>` 横向 flex，消息流在自己盒内渲染 / codex：会话面是中央模态，无常驻左栏并存问题 | 借 grok 的「内容渲染器收 rect」义：主列左缘 `Scrollback.X` + 主列宽经 `Render(ALeftX, AColWidth)` 与 `WrapWidth(主列宽)` 下发到绘制/换行/命中三处（单 buffer 绘制没有 opencode 的嵌套盒，偏移必须显式）；codex 模态形态已在主表拒绝 |
 
 差异点：三家都是用完即走的 picker，code888 是常驻树 + 固定 3 行摘要。

@@ -728,11 +728,15 @@ begin
   A[0].WorkspaceKey := 'k1';
   A[0].Root := '/home/u/projects/c2pas888';
   A[0].MessageCount := 4;
+  A[0].LastUserText := '安全合并到 main 的收尾';
+  A[0].Rounds := 12;
   A[0].UpdatedAt := '2026-09-24T12:34:00Z';
   A[1] := MkMeta('s2', 'c2pas 空闲');
   A[1].WorkspaceKey := 'k1';
   A[1].Root := '/home/u/projects/c2pas888';
   A[1].MessageCount := 2;
+  A[1].LastUserText := 'bench harness 接线';
+  A[1].Rounds := 3;
   A[1].UpdatedAt := '2026-09-23T12:34:00Z';
   A[2] := MkMeta('s3', 'task888 会话');
   A[2].WorkspaceKey := 'k2';
@@ -762,7 +766,11 @@ begin
   CheckTrue(A[0].State = tssWorking, 'current running = working');
   CheckTrue(Pos('运行中', A[0].Summary2) > 0, 'current tool state');
   CheckTrue(A[0].Summary2 <> '', 'summary2 has time');
-  CheckTrue(A[0].Summary1 = '', 'summary1 blank (field not supplied)');
+  CheckTrue(Pos('安全合并到 main 的收尾', A[0].Summary1) > 0,
+    'summary1 from meta last user text');
+  CheckTrue(Pos('12轮', A[0].Summary2) > 0, 'summary2 carries rounds');
+  CheckTrue(Pos('安全合并到 main 的收尾', A[1].Summary1) = 0,
+    'other row keeps own summary1');
   CheckTrue(A[0].Summary2 <> A[1].Summary2, 'state differs per row');
   CheckTrue(A[1].State = tssUnloaded, 'other sessions unloaded');
   CheckTrue(Pos('未加载', A[1].Summary2) > 0, 'other tool state');
@@ -775,6 +783,9 @@ begin
   CheckTrue(LIdx >= 0, 's2 present');
   CheckTrue(A[LIdx].ProjectKey = 'k1', 'project key from meta');
   CheckEqual('c2pas888', A[LIdx].ProjectName, 'project name basename');
+  CheckTrue(Pos('bench harness 接线', A[LIdx].Summary1) > 0,
+    'summary1 per row from meta');
+  CheckTrue(Pos('3轮', A[LIdx].Summary2) > 0, 'rounds per row from meta');
   { 过滤：只留标题命中项 }
   A := TreeBuildFromMetas(M, '', rsDone, '2026-09-24T18:00:00Z', '空闲',
     'task888');
@@ -782,10 +793,34 @@ begin
   CheckEqual('s3', A[0].Id, 'filter hit id');
 end;
 
+{ 旧档 meta 缺摘要只读键（LastUserText='' / Rounds=-1）→ 摘要1 留白、
+  轮数段省去：留白优于编造（SESSION-TREE §3/§4）。 }
+procedure TestBuildFromMetasLegacySummary;
+var
+  A: TTreeSessionArray;
+  M: TSessionMetaArray;
+begin
+  SetLength(M, 1);
+  M[0] := MkMeta('sL', '旧档会话');
+  M[0].WorkspaceKey := 'k1';
+  M[0].Root := '/home/u/projects/legacy';
+  M[0].MessageCount := 5;
+  M[0].UpdatedAt := '2026-09-24T12:34:00Z';
+  M[0].LastUserText := '';
+  M[0].Rounds := -1;
+  A := TreeBuildFromMetas(M, '', rsDone, '2026-09-24T18:00:00Z', '空闲', '');
+  CheckEqual(1, System.Length(A), 'legacy row kept');
+  CheckEqual('', A[0].Summary1, 'legacy summary1 blank');
+  CheckTrue(Pos('轮', A[0].Summary2) = 0, 'legacy rounds segment omitted');
+  CheckTrue(A[0].Summary2 <> '', 'legacy summary2 still has time+state');
+end;
+
 var
   T: TTestSuite;
 begin
   T := TTestSuite.Create('code888 tui sessiontree (SESSION-TREE)');
+  T.Test('build from metas legacy summary (SESSION-TREE)',
+    @TestBuildFromMetasLegacySummary);
   T.Test('short name', @TestShortName);
   T.Test('truncate', @TestTruncate);
   T.Test('state mapping', @TestState);

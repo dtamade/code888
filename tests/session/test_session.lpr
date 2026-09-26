@@ -14,6 +14,7 @@ uses
   nextpas.core.git.libgit2, { initialization 向 factory 注册 libgit2，否则 gbAuto 拒 }
   nextpas.core.process,
   nextpas.core.test,
+  nextpas.core.text.utf8,
   nextpas.core.time,
   nextpas.core.thread,
   code888.protocol,
@@ -563,6 +564,9 @@ begin
   { M7×D19 刀 4：执行上下文固化键 round-trip }
   M.SandboxProfile := 'read-only';
   M.SandboxMode := 'bwrap';
+  { SESSION-TREE 摘要行只读面（写侧派生、随 meta 落盘）round-trip }
+  M.LastUserText := '末条用户发言';
+  M.Rounds := 7;
   Json := MetaToJSON(M);
   CheckTrue(TryMetaFromJSON(Json, M2, Err), 'from json: ' + Err);
   CheckEqual(M.Id, M2.Id, 'id');
@@ -573,16 +577,115 @@ begin
   CheckEqual('wt-42', M2.BoundWorktreeId, 'bound worktree round-trip');
   CheckEqual('read-only', M2.SandboxProfile, 'sandbox_profile round-trip');
   CheckEqual('bwrap', M2.SandboxMode, 'sandbox_mode round-trip');
+  CheckEqual('末条用户发言', M2.LastUserText, 'last_user_text round-trip');
+  CheckEqual(Int64(7), Int64(M2.Rounds), 'rounds round-trip');
   { 旧 meta（无 bound_worktree_id 键）向后兼容 → 空 }
   Json := '{"id":"x","workspace_key":"k","root":"/r","title":"","' +
     'event_count":0,"message_count":0,"updated_at":"t","hidden":false}';
   M2.BoundWorktreeId := 'stale';
   M2.SandboxProfile := 'stale';
   M2.SandboxMode := 'stale';
+  M2.LastUserText := 'stale';
+  M2.Rounds := 99;
   CheckTrue(TryMetaFromJSON(Json, M2, Err), 'legacy meta parsable: ' + Err);
   CheckEqual('', M2.BoundWorktreeId, 'legacy meta defaults empty bound');
   CheckEqual('', M2.SandboxProfile, 'legacy meta defaults empty profile');
   CheckEqual('', M2.SandboxMode, 'legacy meta defaults empty mode');
+  { 旧档缺摘要键 → '' / -1（读侧据此省去轮数段，不编造） }
+  CheckEqual('', M2.LastUserText, 'legacy meta defaults empty last user');
+  CheckEqual(Int64(-1), Int64(M2.Rounds), 'legacy meta rounds unknown (-1)');
+end;
+
+{ SESSION-TREE 摘要行只读面派生（纯函数直驱）：user 轮数 + 末条 user
+  文本；空轨/无 user/纯工具轮上溯/超长 UTF-8 安全截断各有断言。 }
+procedure TestSummaryFromMessages;
+var
+  Msgs: array of TMessage;
+  LText: string;
+  LRounds: Integer;
+  LM: TMessage;
+  LI: Integer;
+  LLong: string;
+  LErrAt: SizeUInt;
+begin
+  SetLength(Msgs, 0);
+  SessionSummaryFromMessages(Msgs, LText, LRounds);
+  CheckEqual('', LText, 'empty track: no text');
+  CheckEqual(Int64(0), Int64(LRounds), 'empty track: 0 rounds');
+
+  SetLength(Msgs, 5);
+  Msgs[0] := MakeTextMessage('m1', mrUser, '第一轮提问');
+  Msgs[1] := MakeTextMessage('m1a', mrAssistant, '回答一');
+  Msgs[2] := MakeTextMessage('m2', mrUser, '第二轮提问');
+  Msgs[3] := MakeTextMessage('m2a', mrAssistant, '回答二');
+  Msgs[4] := MakeTextMessage('m3', mrUser, '第三轮提问');
+  SessionSummaryFromMessages(Msgs, LText, LRounds);
+  CheckEqual('第三轮提问', LText, 'last user text');
+  CheckEqual(Int64(3), Int64(LRounds), 'rounds = user message count');
+
+  { 末轮为纯工具 user（无 pkText）→ 上溯到上一条有文本的 user，轮数仍计全 }
+  LM := Default(TMessage);
+  LM.Id := 'm4';
+  LM.Role := mrUser;
+  SetLength(LM.Parts, 1);
+  LM.Parts[0].Kind := pkToolUse;
+  SetLength(Msgs, 6);
+  Msgs[5] := LM;
+  SessionSummaryFromMessages(Msgs, LText, LRounds);
+  CheckEqual('第三轮提问', LText, 'tool-only last turn falls back to prior');
+  CheckEqual(Int64(4), Int64(LRounds), 'tool-only turn still counts');
+
+  SetLength(Msgs, 2);
+  Msgs[0] := MakeTextMessage('a1', mrAssistant, '答');
+  Msgs[1] := MakeTextMessage('a2', mrSystem, '系统');
+  SessionSummaryFromMessages(Msgs, LText, LRounds);
+  CheckEqual('', LText, 'no user: empty text');
+  CheckEqual(Int64(0), Int64(LRounds), 'no user: 0 rounds');
+
+  { 超长文本：按字节上限截断且不切半个 rune（结果仍是合法 UTF-8） }
+  LLong := '';
+  for LI := 1 to 400 do
+    LLong := LLong + '字';
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('mL', mrUser, LLong);
+  SessionSummaryFromMessages(Msgs, LText, LRounds);
+  CheckTrue(Length(LText) > 0, 'long text kept');
+  CheckTrue(Length(LText) <= 288, 'long text truncated to byte cap');
+  CheckTrue(TryUtf8Strict(LText, LErrAt), 'truncated text is valid utf8');
+end;
+
+{ SESSION-TREE 摘要行只读面落盘：RecordMessage（消息轨）→ SaveMeta 派生
+  → meta.json 带出 → ListSessions 只读面同值（读侧零 IO、不重放 events）。 }
+procedure TestSummaryPersistInMeta;
+var
+  Home, WKey: string;
+  S: TSession;
+  List: TSessionMetaArray;
+  M: TSessionMeta;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-summarymeta-' +
+    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  WKey := EncodeWorkspaceKey('/ws/summarymeta');
+  S := CreatePersistedSession(Home, '/ws/summarymeta', 'sum1');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, '首轮提问'), 'test');
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrAssistant, '首轮回答'), 'test');
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, '次轮提问'), 'test');
+    S.FlushPersist;
+    CheckTrue(TryMetaFromJSON(
+      ReadFileText(PathJoin2(S.PersistDir, 'meta.json')), M, Err),
+      'meta readable: ' + Err);
+    CheckEqual('次轮提问', M.LastUserText, 'meta carries last user text');
+    CheckEqual(Int64(2), Int64(M.Rounds), 'meta carries rounds');
+    { 只读列表面同值：不重放 events }
+    List := ListSessions(Home, WKey);
+    CheckEqual(1, System.Length(List), 'one session listed');
+    CheckEqual('次轮提问', List[0].LastUserText, 'list carries last user text');
+    CheckEqual(Int64(2), Int64(List[0].Rounds), 'list carries rounds');
+  finally
+    S.Free;
+  end;
 end;
 
 { D19: worktree 绑定 → SaveMeta 持久化 → ListSessions/FindRecent 带出；
@@ -4176,6 +4279,8 @@ begin
   T.Test('FUNC encode workspace key', @TestEncodeWorkspaceKey);
   T.Test('DEP Code888Home no SysUtils path', @TestNoSysUtils);
   T.Test('CODEC meta json', @TestMetaCodecRoundTrip);
+  T.Test('SESSION-TREE summary from messages', @TestSummaryFromMessages);
+  T.Test('SESSION-TREE summary persists in meta', @TestSummaryPersistInMeta);
   T.Test('M7xD19 knife-4 exec context persist', @TestExecContextPersist);
   T.Test('M7xD19 knife-4 exec context non-persist', @TestExecContextNonPersist);
   T.Test('B188 provider name persist', @TestProviderNamePersist);

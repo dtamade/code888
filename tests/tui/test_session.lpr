@@ -212,6 +212,9 @@ begin
     A[I].MessageCount := 4;
     A[I].WorkspaceKey := 'proj' + IntToStr(I div 4);
     A[I].Root := '/home/u/projects/proj' + IntToStr(I div 4);
+    { 摘要行只读面（写侧派生随 meta 落盘；此处按 Id 注入可断言值） }
+    A[I].LastUserText := '摘要' + IntToStr(I);
+    A[I].Rounds := I + 1;
     { 同一时刻 → 同档内保序（TreeSort 稳定），下标与 Id 一一对应，
       便于键路断言读懂 }
     A[I].UpdatedAt := '2026-09-24T10:00:00Z';
@@ -249,6 +252,9 @@ begin
   CheckTrue(Pos('搜索会话…', R) > 0, 'search row painted');
   CheckTrue(Pos('▼proj0·4', R) > 0, 'project header painted');
   CheckTrue(Pos('├─○会话标题0', R) > 0, 'session title row painted');
+  { 摘要1/摘要2：末条 user 文本 + 轮数段（只读面供给后不再留白） }
+  CheckTrue(Pos('摘要0', R) > 0, 'summary1 row painted from meta');
+  CheckTrue(Pos('1轮', R) > 0, 'summary2 carries rounds from meta');
   { 溢出：内容末列（x=30，末列 x=31 让给画布）画滚动条拇指 }
   LFoundThumb := False;
   for I := 0 to 39 do
