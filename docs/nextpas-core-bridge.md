@@ -403,6 +403,55 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 7. 本轮证据：未开 worktree（`git -C <nextPas> worktree list` 无新增）、core main
    零 diff（`git -C <nextPas> status --short` 无本任务改动、`ls core/src/nextpas.core.text.redact*` 缺席）。
 
+### 6.7 reactor 反哺轮：drain / Windows 分支 / PendingCount（2026-09-26）
+
+> 状态：**已落地**，落在 core 仓分支 `landing/reactor-drain-20260926`
+> （基于 `main` = `9fb0c117c7`，4 个提交）。core main 未动——`main` 被
+> `/home/dtamade/.grok/worktrees/projects-nextpas/2026-09-25-0be7ead1` 占用且该
+> 工作树有未提交改动，按 `AGENTS.md` #7 改走 landing 分支，由 nextPas owner 决定并入时机。
+
+来源：C1–C7 reactor 落地后的 core 能力盘点。三个改动彼此独立，commit 顺序即依赖顺序。
+
+| # | 改动 | 性质 | 为什么属于 core |
+|---|------|------|-----------------|
+| 1 | `platform_poller_drain`（新增） | 能力缺口 | 三家对照（tokio/codex drain-then-park、opencode 单线程事件循环、grok-build 专用读线程、curl `multi_socket_action`）都把「处理就绪」与「等新事件」分开；core 只有阻塞的 `wait`/`wait_ctx`，reactor 只能二选一 |
+| 2 | Windows 分支 `uses` 重复项 | **core 既有缺陷** | `{$IFDEF NEXTPAS_WINDOWS}` 重复列出 interface 已引入的 `nextpas.core.platform.error`，FPC 报 `Duplicate identifier` ⇒ 该单元在 win64 下根本无法编译，整段 Windows poller 分支从未被验证 |
+| 3 | `IThreadPool.PendingCount` | 契约已列、实现缺失 | `core/docs/thread/CONTRACT.md` §1.2 早就列了 `PendingCount`，代码里计数器（`FPendingTasks`）也一直在同锁正确维护，只是没有 getter ⇒ 池无法做准入控制（`WaitAll`/`WaitAllTimeout` 都阻塞） |
+
+改动 2 是本轮最有价值的产出：它在改动 1 之前就存在，掩盖了改动 1 的真实症状。
+证据链（均为实测，非推断）：
+
+- 真实 `-Twin64` 交叉编译下，**core main 原始版本即失败**（`Duplicate identifier`），
+  改动 1 修好后 FPC 才暴露出真正的症状 `Forward declaration not solved "platform_poller_drain"`。
+- `test_platform_windows_poller_compile_gate` 用的是 `-dNEXTPAS_FORCE_HOST_WINDOWS`，
+  **覆盖不到真实 win64 目标**，所以这道门一直是绿的。
+- `tests/common_compile_gate.mk` 的 `build` 目标不清 `.ppu` 缓存：实测出现过
+  「只编译 2328 行就通过」的假绿，强制清理后才是真实的 158908 行。已记入
+  `core/docs/platform/CONTRACT.md` Phase 13 的已知门测缺口。
+
+#### 6.7.1 对 code888 的影响
+
+- 改动 1 可用：reactor 可先排空就绪集再决定是否 park（需 code888 重 pin core 后生效）。
+- 改动 3 可用：turn 池终于能做准入控制，配合 C7 的 `TurnStats.QueueDepth` 做过载拒绝。
+- 盘点同时**推翻了「异步 turn 需要 core 大改造」的判断**：`nextpas.core.async`
+  （`TAsyncLoop` + `IAsyncTcpStream` + `AsyncTlsUpgrade`）已完整且有 19 个测试程序，
+  `TH1Parser.Execute` 增量返回已消费字节、`TSSEFeeder.Feed` 与传输层解耦，
+  缺的只是把它们串起来的 H1 请求写入端 + 状态行接 SSE 那一段胶水。详见 §6.8。
+
+### 6.8 反哺候选：`nextpas.core.http` 异步客户端（2026-09-26 登记，未执行）
+
+- 现状：`IHttpClient.Send` 是唯一的动词，跑完整响应才返回。`ResponseBodyChunk` +
+  `SkipBodyBuffer` 已有增量投递，但 core 自己的契约写明是
+  「**synchronously on the IO thread**」⇒ 增量拿到了，线程没释放。
+- core 自身的 LLM 流式路径（`agent.transport.http.stream`）就是**每流一个
+  `TWorkerThread`**，正是 code888 要消除的成本。
+- 判定：过 §5.2 归属测试（纯 HTTP/1.1 客户端能力，换非 agent 项目仍成立），
+  应在 core 单源。code888 侧**不得**平行定义第二套异步 HttpClient（§4.1 已冻结）。
+- 规模：原判「LARGE」下修为「MEDIUM」——传输层、TLS、增量解析、SSE 解码、
+  取消、连接池全部就位且有测试，缺的是胶水。
+- 前置决策：code888 是否把出站 turn 从「池内线程同步跑」切到 `TAsyncLoop`。
+  这是产品级取舍，未定前不动 core。
+
 ---
 
 ## 7. 双仓协作检查清单
