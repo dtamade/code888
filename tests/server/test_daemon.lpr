@@ -8,6 +8,7 @@ uses
   nextpas.core.process,
   nextpas.core.os.env,
   nextpas.core.net,
+  nextpas.core.net.intf,
   nextpas.core.test,
   nextpas.core.thread,
   nextpas.core.thread.pool,
@@ -573,6 +574,117 @@ begin
     CheckTrue(D.Ok and (D.Msg.Kind in [rkResult, rkError]), 'shutdown served');
     ClientClose(Shut);
     CheckTrue(Ctl.WaitAllTimeout(10000000000), 'reactor drained');
+  finally
+    SetConnMaxWorkers(0);
+    SetConnMaxConns(0);
+  end;
+end;
+
+{ C5 缺陷 B：同连接多帧 FIFO 保序。同一连接单次 write 拼包连发 8 帧
+  （id 奇=session/create 走磁盘重、id 偶=未知方法 -32601 纯 CPU 快），
+  响应到达顺序必须 = 发送顺序。修复前每帧一任务并发，未知方法先完成
+  → 乱序；修复后 drain FIFO 逐帧分发 → 有序。 }
+procedure TestDaemonReactorFrameOrder;
+const
+  ORDER_N = 8;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  C, Shut: TClient;
+  D: TJsonRpcDecodeResult;
+  Batch, One, R, Home: string;
+  I, Got: Integer;
+  N: SizeUInt;
+  Deadline: Int64;
+  IORes: TTcpStreamIOResult;
+  Rt: ITcpStreamRuntime;
+  RBuf: array[0..4095] of Byte;
+  Fatal: Boolean;
+  L: ITcpListener;
+  Seen: array[0..ORDER_N - 1] of string;
+begin
+  SetConnMaxWorkers(8);
+  SetConnMaxConns(0);
+  try
+    Home := '/tmp/code888-daemon-order-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    TSleep.ForDuration(TDuration.FromMilliseconds(200));
+    PoolClientOpen(C, L);
+    { 拼 8 帧一次发出（管线化 → reactor 一次可读成多帧） }
+    Batch := '';
+    for I := 1 to ORDER_N do
+    begin
+      if (I mod 2) = 1 then
+        One := '{"jsonrpc":"2.0","id":' + IntToStr(I) +
+          ',"method":"code888/session/create","params":{"id":"ord-' +
+          IntToStr(I) + '","root":"/tmp"}}'
+      else
+        One := '{"jsonrpc":"2.0","id":' + IntToStr(I) +
+          ',"method":"code888/nope/nothing","params":{}}';
+      Batch := Batch + FramePayload(One);
+    end;
+    try
+      C.Conn.Write(Batch[1], Length(Batch));
+    except
+      on E: ENetworkError do
+        ;
+    end;
+    { 收 ORDER_N 个 result/error 帧（跳过事件帧），记录 id 到达顺序。
+      非阻塞轮询 + 3s 期限（防挂死）：TryRead 非阻塞取字节 → TryReadFrame
+      成帧；仅在有新字节时重建缓冲（N=0 不得重置 C.Pos，否则重复投递）。 }
+    Rt := nil;
+    C.Conn.QueryInterface(ITcpStreamRuntime, Rt);
+    Rt.SetBlocking(False);
+    Got := 0;
+    Deadline := GetTickCount64 + 3000;
+    while (Got < ORDER_N) and (GetTickCount64 < Deadline) do
+    begin
+      N := 0;
+      try
+        IORes := Rt.TryRead(RBuf[0], SizeOf(RBuf), N);
+      except
+        on E: TObject do
+          IORes := tsiorClosed;
+      end;
+      if (IORes = tsiorClosed) and (N = 0) then
+        Break;
+      if N > 0 then
+      begin
+        C.Buf := Copy(C.Buf, C.Pos, Length(C.Buf) - C.Pos + 1) +
+          Copy(PAnsiChar(@RBuf[0]), 1, N);
+        C.Pos := 1;
+        while TryReadFrame(C.Buf, C.Pos, R, Fatal) do
+        begin
+          D := DecodeJsonRpcMessage(R);
+          if D.Ok and (D.Msg.Kind in [rkResult, rkError]) then
+          begin
+            Seen[Got] := IntToStr(D.Msg.IdInt);
+            Inc(Got);
+          end;
+        end;
+      end;
+      if (IORes = tsiorWouldBlock) or (N = 0) then
+        TSleep.ForDuration(TDuration.FromMilliseconds(1));
+    end;
+    CheckTrue(Got = ORDER_N, 'all ' + IntToStr(ORDER_N) +
+      ' pipelined responses received (got ' + IntToStr(Got) + ')');
+    if Got = ORDER_N then
+      for I := 0 to ORDER_N - 1 do
+        CheckTrue(Seen[I] = IntToStr(I + 1), 'resp slot ' + IntToStr(I + 1) +
+          ' in arrival order (got id=' + Seen[I] + ')');
+    ClientClose(C);
+    TSleep.ForDuration(TDuration.FromMilliseconds(300));
+    PoolClientOpen(Shut, L);
+    R := ClientSend(Shut, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind in [rkResult, rkError]), 'shutdown served (order)');
+    ClientClose(Shut);
+    CheckTrue(Ctl.WaitAllTimeout(10000000000), 'order drained');
   finally
     SetConnMaxWorkers(0);
     SetConnMaxConns(0);
@@ -1196,6 +1308,7 @@ begin
   T.Test('conn pool cap edges (C1)', @TestDaemonConnPoolCapEdges);
   T.Test('accept burst 16 drained (C2 TC-MS-004)', @TestDaemonAcceptBurst16);
   T.Test('reactor idle+active (C4 TC-MS-007)', @TestDaemonReactorIdleActive);
+  T.Test('reactor frame order (C5 TC-MS-008)', @TestDaemonReactorFrameOrder);
   T.Test('accept sched shedding (C3 TC-MS-005)', @TestDaemonAcceptSchedShedding);
   T.Test('accept maxconns cap (C3 TC-MS-006)', @TestDaemonAcceptMaxConns);
   T.Test('maxconns inject edges (C3)', @TestDaemonMaxConnsEdges);

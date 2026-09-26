@@ -104,6 +104,8 @@ function AcceptShedSched: Int64;
 function AcceptShedConns: Int64;
 { C4：reactor 成帧计数快照（连接可读→TryRead→整帧计数；门测 TC-MS-007 锚点） }
 function ConnReactorFrames: Int64;
+{ C5：入站 FIFO 满 shed 计数（门测锚点） }
+function ConnShedInbox: Int64;
 { C4：连接池已启动 worker 数快照（门测 TC-MS-007 上界锚点；GPool=nil 即 0） }
 function ConnPoolStartedWorkers: Integer;
 
@@ -121,6 +123,11 @@ uses
 var
   GAcceptPoller: TPlatformPoller;
   GAcceptPollerValid: Boolean = False;
+  { C5 缺陷 D：poller 是否仍开着（RunAcceptPollerLoop 建 poller 后置 True、
+    close 前置 False）。关停时 DetachAll 在 poller 已 close 之后才跑，若仍
+    调 platform_poller_remove 会在已释放 poller 上崩（LinuxFindPollEntry
+    访问违规）——摘除据此跳过 remove（fd 随 poller 关闭一并消失）。 }
+  GReactorPollerOpen: Boolean = False;
 
 { C2：唤醒阻塞于 poller_wait 的 Accept 循环（shutdown 即时性；eventfd
   水平语义——wake 早于 wait 不丢失，wait 立即返回；返回值忽略）。 }
@@ -165,10 +172,11 @@ end;
   唤醒为无操作（循环未建或已拆，StopEv 照常收敛关停）。 }
 { C3：在途上限与判决计数（GConnMaxConns=0 不限；计数本地，observer 后继；
   accept 单线程写 + 门测读，GStatsMu 守护）。
-  C4：GReactorFrames=reactor 整帧计数（reactor 单线程写 + 门测读，同锁守护）。 }
+  C4：GReactorFrames=reactor 整帧计数（reactor 单线程写 + 门测读，同锁守护）。
+  C5：GShedInbox=入站 FIFO 满 shed 计数（reactor 单线程写 + 门测读）。 }
 var
   GConnMaxConns: Integer = 0;
-  GAccepted, GShedSched, GShedConns, GReactorFrames: Int64;
+  GAccepted, GShedSched, GShedConns, GReactorFrames, GShedInbox: Int64;
   GStatsMu: INativeMutex;
 
 function StatsMu: INativeMutex;
@@ -225,6 +233,17 @@ begin
   StatsMu.Acquire;
   try
     Result := GReactorFrames;
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+{ C5：入站 FIFO 满 shed 计数（门测锚点） }
+function ConnShedInbox: Int64;
+begin
+  StatsMu.Acquire;
+  try
+    Result := GShedInbox;
   finally
     StatsMu.Release;
   end;
@@ -354,12 +373,14 @@ begin
   Args := PTurnArgs(AData);
   try
     Args^.Server.RunTurnAsync(Args^.Msg);
+    { C4：异步 turn 出站已入 Sink → 唤醒 reactor 刷出（旧轮询路
+      GAcceptPollerValid=False 即 no-op）。 }
+    WakeAcceptPoller;
   finally
+    { C5 缺陷 A：归还提交时的在飞占位（覆盖排队窗口的那一份） }
+    Args^.Server.ReleaseInFlight;
     Dispose(Args);
   end;
-  { C4：异步 turn 出站已入 Sink → 唤醒 reactor 刷出（旧轮询路
-    GAcceptPollerValid=False 即 no-op）。 }
-  WakeAcceptPoller;
 end;
 
 procedure AgentHandlerDaemon(const AMsg: TJsonRpcMessage;
@@ -380,6 +401,10 @@ begin
     New(Args);
     Args^.Server := Server;
     Args^.Msg := AMsg;
+    { C5 缺陷 A：在飞 +1 覆盖「已提交未开始」窗口（连接若此刻被摘除，
+      FreeDeferred 因本 +1 不释放，turn 任务安全起跑；任务结束 -1）。
+      RunTurnAsync 内部另有一次 retain/release 覆盖执行窗口，双计数安全。 }
+    Server.RetainInFlight;
     GPool.SubmitDirect(Args, @TurnTaskProc);
     AHasResponse := False;
     ADeferred := True;
@@ -615,7 +640,30 @@ end;
   Rt=非阻塞读写接口；Fd=native 句柄（摘除用）；Server/Sink=协议分发上下文
   （Sink=帧/turn 任务线程→reactor 的出站 handoff，由 reactor 泵刷出，
   连接零常驻线程）；Pending=写余量（写不下暂存）；WatchWritable=已挂可写
-  兴趣（刷空即撤）；SlotGate=在途门（收尾 Leave；nil=不限）。 }
+  兴趣（刷空即撤）；SlotGate=在途门（收尾 Leave；nil=不限）；
+  Drain=每连接帧分发出站对象（reactor 与 drain 任务共享，引用计数）。 }
+type
+  PReactorDrain = ^TReactorDrain;
+
+{ C5 缺陷 B：每连接帧分发出站对象（引用计数）。reactor 成帧入 Inbox 并在
+  空闲→活动跃迁时提交唯一 drain 任务；drain 任务 FIFO 出队逐帧协议分发
+  （出队顺序=到达顺序 → turn/cancel 语义有序），跨连接并发。
+  Server 生命周期与本对象解耦：drain 任务整段 RetainInFlight，reactor 摘除
+  只 FreeDeferred（绝不阻塞 reactor）。
+  Refs=reactor(1) + 每个在飞 drain 任务(1)；归零时释放接口引用。
+  Active=已有 drain 任务在跑（跃迁判据）；Detached=reactor 已摘除
+  （drain 见到即停并退出）。Mu 守护 Refs/Active/Detached。 }
+  TReactorDrain = record
+    Refs: Integer;
+    Inbox: IConnSink;      { 有界入站 FIFO（有界=背压；满→shed，grok inbox 64 同值） }
+    OutSink: IConnSink;    { 出站 handoff（reactor 泵刷） }
+    Conn: ITcpStream;      { 直写连接引用（drain 任务持有，reactor 摘除时已关） }
+    Server: TAgentServer;  { 协议分发实例（生命周期经 Retain/FreeDeferred） }
+    Mu: INativeMutex;
+    Active: Boolean;
+    Detached: Boolean;
+  end;
+
 type
   PReactorConn = ^TReactorConn;
   TReactorConn = record
@@ -634,18 +682,13 @@ type
     Pending: string;
     WatchWritable: Boolean;
     SlotGate: ITcpServerConnGate;
+    Drain: PReactorDrain;
   end;
 
-{ C4：reactor 帧任务（整帧 payload + 分发上下文；池任务内协议分发，
-  reactor 永不 inline 跑 turn）。AData 堆分配，完成即释放。 }
-type
-  PReactorFrameArgs = ^TReactorFrameArgs;
-  TReactorFrameArgs = record
-    Server: TAgentServer;
-    ServerSink: IConnSink;
-    Conn: ITcpStream;
-    Payload: string;
-  end;
+const
+  { C5：每连接入站 FIFO 深度（锚 grok SESSION_INBOX_BUFFER=64）。满→shed
+    该连接（关连接+计数），防单连接慢消费无限堆积帧。 }
+  REACTOR_INBOX_CAP = 64;
 
 { C4：在挂表（reactor 单线程独占；关停时摘除全部在挂 ctx）。
   在飞帧任务持有 Server 引用（TAgentServer.Destroy 等 FInFlight 归零），
@@ -673,6 +716,13 @@ procedure ReactorDetachConn(var APoller: TPlatformPoller;
 procedure ReactorPumpConn(var APoller: TPlatformPoller;
   const Ctx: PReactorConn; const ATouchPoller: Boolean); forward;
 procedure ReactorSweepAll(var APoller: TPlatformPoller); forward;
+{ C5：B 帧保序 + C 泄漏。drain 任务（FIFO 出队逐帧分发）与引用计数。
+  仅 DrainNew/DrainRefAdd/DrainRefRelease 需前向（Attach/Detach 先用）；
+  ReactorDrainProc/ReactorRunFrame 定义在 OnReadable 之前，不前向（避免
+  FPC 对 forward 过程取地址的 nested 限制）。 }
+function DrainNew(const AOutSink: IConnSink; const AConn: ITcpStream;
+  const AServer: TAgentServer): PReactorDrain; forward;
+procedure DrainRefRelease(const D: PReactorDrain); forward;
 
 { C2：poller 唤醒标记（listener 条目 UserData=nil；wake 条目=本标记，
   与 core readiness WAKE_USERDATA 同形）。 }
@@ -715,6 +765,7 @@ begin
       Exit(False);
     GAcceptPoller := Poller;
     GAcceptPollerValid := True;
+    GReactorPollerOpen := True;
     try
       while not StopEv.IsSet do
       begin
@@ -797,6 +848,7 @@ begin
     end;
     Result := True;
   finally
+    GReactorPollerOpen := False;
     platform_poller_close(Poller);
   end;
 end;
@@ -976,6 +1028,7 @@ begin
   Ctx^.SlotGate := ConnGate;
   Ctx^.Sink := nil;
   Ctx^.Server := nil;
+  Ctx^.Drain := nil;
   { 先挂接 poller（失败 → 归还在途位 + 关连接，不建装配） }
   if platform_poller_add(APoller, AFd, [peReadable], Ctx) <> 0 then
   begin
@@ -997,12 +1050,13 @@ begin
   Ctx^.WatchWritable := False;
   Ctx^.Server := TAgentServer.Create(AHome, @ReactorConnWrite, Gates, Ctx^.Sink,
     AAuthToken, ACfg);
+  { C5 缺陷 B：每连接帧分发出站对象（Inbox 有界 + 唯一 drain 任务保序） }
+  Ctx^.Drain := DrainNew(Ctx^.Sink, AConn, Ctx^.Server);
   if AToolsEnabled then
     Ctx^.Server.SetToolsEnabled(True);
-  { 关停收尾：循环退出时摘除全部在挂 ctx（EOF/错/关停同路；存量帧任务
-    由 GPool.Shutdown 等结束，Server 释放与在飞帧任务的时序由
-    TAgentServer.Destroy 的 FInFlight 门闩保证——帧任务持有 Server 引用，
-    Destroy 等归零）。 }
+  { 关停收尾：循环退出时摘除全部在挂 ctx（EOF/错/关停同路）。存量 drain
+    任务由 GPool.Shutdown 等结束；Server 释放走 FreeDeferred（reactor 不
+    等在飞，由最后退出的 drain/turn 任务释放——绝不阻塞 reactor）。 }
   ReactorTrackConn(Ctx);
   StatsMu.Acquire;
   try
@@ -1013,23 +1067,40 @@ begin
   Result := True;
 end;
 
-{ C4：reactor 摘除连接（EOF/错/关停）。先尽力刷出站（非阻塞有界；
-  对端已走即丢，不阻塞 reactor）+ poller_remove + 释放 Server（nil 守卫）
-  + 归还在途位 + 关连接 + 释放 ctx。单 reactor 线程调用，无锁。 }
+{ C5 缺陷 A：reactor 摘除连接（EOF/错/关停）。先尽力刷出站（非阻塞有界；
+  对端已走即丢，不阻塞 reactor）+ poller_remove + Server 非阻塞延迟释放
+  （FreeDeferred——绝不等待在飞 turn，避免冻结 reactor）+ 归还在途位 +
+  关连接 + 标记 drain Detached 并放掉 reactor 的 drain 引用 + 释放 ctx。
+  在飞 drain 任务各自持 drain 引用，其退出时才真正释放 drain 对象。
+  单 reactor 线程调用。 }
 procedure ReactorDetachConn(var APoller: TPlatformPoller;
   const Ctx: PReactorConn);
 begin
   ReactorUntrackConn(Ctx);
-  platform_poller_remove(APoller, Ctx^.Fd);
+  { C5 缺陷 D：仅在 poller 仍开着时 remove（关停 DetachAll 时 poller 已
+    close，跳过——fd 随 poller 关闭一并消失，无需再摘） }
+  if GReactorPollerOpen then
+    platform_poller_remove(APoller, Ctx^.Fd);
   try
     ReactorPumpConn(APoller, Ctx, False);
   except
     on E: TObject do
       ;
   end;
+  { 标记 drain 已摘除（在飞 drain 任务见到即停）+ 放掉 reactor 的 drain 引用 }
+  if Ctx^.Drain <> nil then
+  begin
+    Ctx^.Drain^.Mu.Acquire;
+    try
+      Ctx^.Drain^.Detached := True;
+    finally
+      Ctx^.Drain^.Mu.Release;
+    end;
+  end;
+  { C5 缺陷 A：非阻塞释放（无在飞→当场释放；有在飞→最后退出者释放） }
   if Ctx^.Server <> nil then
     try
-      Ctx^.Server.Free;
+      Ctx^.Server.FreeDeferred;
     except
       on E: TObject do
         ;
@@ -1047,6 +1118,8 @@ begin
     on E: TObject do
       ;
   end;
+  if Ctx^.Drain <> nil then
+    DrainRefRelease(Ctx^.Drain);
   Dispose(Ctx);
 end;
 
@@ -1156,77 +1229,148 @@ begin
   end;
 end;
 
-{ C4：reactor 帧分发（RunJsonRpcLoop 单帧语义：decode→Handler→响应帧经
-  ConnWrite 入 FSink 出站队列，由 reactor 出站泵刷出；reactor/帧任务永不
-  直写 socket。分发结束唤醒 poller（泵刷出站；关停响应同路）。
-  GConn/GCurSink 为执行任务线程专属：进入前装配（GConn=直写连接，
-  GCurSink=出站队列），退出后清 nil（防跨任务串扰）。
-  注：同连接多帧由池并行分发（门测均为顺序请求；管线化保序后续刀）。 }
-procedure ReactorFrameProc(AData: Pointer);
+{ C5 缺陷 C：帧分发不再每帧堆分配 Args 记录（含 payload 字符串）——帧以
+  字符串直接入每连接有界 Inbox，由 drain 任务出队分发。旧路径在关停竞态下
+  SubmitDirect 静默丢弃会泄漏该记录，现已消除。 }
+function DrainNew(const AOutSink: IConnSink; const AConn: ITcpStream;
+  const AServer: TAgentServer): PReactorDrain;
+begin
+  New(Result);
+  Result^.Refs := 1;               { reactor 持一份 }
+  Result^.Inbox := TConnSink.Create(REACTOR_INBOX_CAP);
+  Result^.OutSink := AOutSink;
+  Result^.Conn := AConn;
+  Result^.Server := AServer;
+  Result^.Mu := Mutex;
+  Result^.Active := False;
+  Result^.Detached := False;
+end;
+
+procedure DrainRefRelease(const D: PReactorDrain);
 var
-  Args: PReactorFrameArgs;
+  Last: Boolean;
+begin
+  Last := False;
+  D^.Mu.Acquire;
+  try
+    Dec(D^.Refs);
+    Last := (D^.Refs = 0);
+  finally
+    D^.Mu.Release;
+  end;
+  if Last then
+  begin
+    { 归零 → 无 drain 任务再触碰，释放接口引用（Server 生命周期独立，
+      经 RetainInFlight/FreeDeferred，不在此 Free） }
+    D^.Inbox := nil;
+    D^.OutSink := nil;
+    D^.Conn := nil;
+    Dispose(D);
+  end;
+end;
+
+{ C5 缺陷 B：单帧协议分发（RunJsonRpcLoop 单帧语义：decode→Handler→响应帧
+  经 ConnWrite 入 GCurSink 出站队列，由 reactor 出站泵刷出；reactor/drain
+  任务永不直写 socket）。GConn/GCurSink 由 drain 任务进入前装配、退出后清
+  nil（防跨任务串扰）。分发结束唤醒 poller 刷出站。 }
+procedure ReactorRunFrame(const AServer: TAgentServer;
+  const AOutSink: IConnSink; const AConn: ITcpStream;
+  const APayload: string);
+var
   D: TJsonRpcDecodeResult;
   Resp: TJsonRpcMessage;
   HasResp, Stop, Deferred: Boolean;
   F: string;
 begin
-  Args := PReactorFrameArgs(AData);
-  try
-    GConn := Args^.Conn;
-    GCurSink := Args^.ServerSink;
-    D := DecodeJsonRpcMessage(Args^.Payload);
-    if not D.Ok then
-      Exit;
-    if (D.Msg.Kind = rkRequest) or (D.Msg.Kind = rkNotification) then
-    begin
-      HasResp := False;
-      Stop := False;
-      Deferred := False;
-      try
-        AgentHandlerDaemon(D.Msg, Resp, HasResp, Stop, Deferred, Args^.Server);
-      except
-        on E: TObject do
-        begin
-          Stop := False;
-          Deferred := False;
-          if D.Msg.Kind = rkRequest then
-          begin
-            Resp := MakeJsonRpcError(D.Msg.IdStr, JSONRPC_INTERNAL_ERROR,
-              'internal error: ' + CurrentExceptionMessage, '');
-            CopyJsonRpcId(D.Msg, Resp);
-            HasResp := True;
-          end;
-        end;
-      end;
-      if D.Msg.Kind = rkRequest then
+  D := DecodeJsonRpcMessage(APayload);
+  if not D.Ok then
+    Exit;
+  if (D.Msg.Kind = rkRequest) or (D.Msg.Kind = rkNotification) then
+  begin
+    HasResp := False;
+    Stop := False;
+    Deferred := False;
+    try
+      AgentHandlerDaemon(D.Msg, Resp, HasResp, Stop, Deferred, AServer);
+    except
+      on E: TObject do
       begin
-        { 无响应且非 deferred → -32601（与 RunJsonRpcLoop 同语义） }
-        if (not HasResp) and (not Deferred) then
+        Stop := False;
+        Deferred := False;
+        if D.Msg.Kind = rkRequest then
         begin
-          Resp := MakeJsonRpcError(D.Msg.IdStr, JSONRPC_METHOD_NOT_FOUND,
-            'method not found: ' + D.Msg.Method, '');
+          Resp := MakeJsonRpcError(D.Msg.IdStr, JSONRPC_INTERNAL_ERROR,
+            'internal error: ' + CurrentExceptionMessage, '');
           CopyJsonRpcId(D.Msg, Resp);
           HasResp := True;
         end;
-        if HasResp then
-        begin
-          F := FramePayload(EncodeJsonRpcMessage(Resp));
-          if Length(F) > 0 then
-            try
-              ConnWrite(F[1], SizeUInt(Length(F)));
-            except
-              on E: TObject do
-                ;
-            end;
-        end;
       end;
     end;
-    { C4：出站已入 Sink（同步响应/事件）→ 唤醒 reactor 刷出 }
-    WakeAcceptPoller;
+    if D.Msg.Kind = rkRequest then
+    begin
+      { 无响应且非 deferred → -32601（与 RunJsonRpcLoop 同语义） }
+      if (not HasResp) and (not Deferred) then
+      begin
+        Resp := MakeJsonRpcError(D.Msg.IdStr, JSONRPC_METHOD_NOT_FOUND,
+          'method not found: ' + D.Msg.Method, '');
+        CopyJsonRpcId(D.Msg, Resp);
+        HasResp := True;
+      end;
+      if HasResp then
+      begin
+        F := FramePayload(EncodeJsonRpcMessage(Resp));
+        if Length(F) > 0 then
+          try
+            ConnWrite(F[1], SizeUInt(Length(F)));
+          except
+            on E: TObject do
+              ;
+          end;
+      end;
+    end;
+  end;
+  { C4：出站已入 Sink（同步响应/事件）→ 唤醒 reactor 刷出 }
+  WakeAcceptPoller;
+end;
+
+{ C5 缺陷 B：每连接唯一 drain 任务。FIFO 出队逐帧分发（出队顺序=到达
+  顺序 → 同连接请求/通知按到达序处理，turn+cancel 语义有序）；跨连接并发
+  （各自 drain 任务进共享池）。整段 RetainInFlight（Server 生命周期），
+  reactor 摘除只 FreeDeferred 不阻塞。Detached（reactor 已摘除）→ 停。
+  GConn/GCurSink 进入前装配、退出清 nil。 }
+procedure ReactorDrainProc(AData: Pointer);
+var
+  D: PReactorDrain;
+  Payload: string;
+  More: Boolean;
+begin
+  D := PReactorDrain(AData);
+  D^.Server.RetainInFlight;
+  GConn := D^.Conn;
+  GCurSink := D^.OutSink;
+  try
+    repeat
+      More := False;
+      D^.Mu.Acquire;
+      try
+        { Detached 或 Inbox 空 → 收工（跃迁判据置 Active=False 供下次入帧
+          重新提交 drain）。RecvFrameTimeout(_,0)=非阻塞轮询。未 Detached
+          且取到帧 → More=True，本任务继续下一轮（保持唯一 drain）。 }
+        if D^.Detached or (not D^.Inbox.RecvFrameTimeout(Payload, 0)) then
+          D^.Active := False
+        else
+          More := True;
+      finally
+        D^.Mu.Release;
+      end;
+      if More then
+        ReactorRunFrame(D^.Server, D^.OutSink, D^.Conn, Payload);
+    until not More;
   finally
     GConn := nil;
     GCurSink := nil;
-    Dispose(Args);
+    D^.Server.ReleaseInFlight;
+    DrainRefRelease(D);
   end;
 end;
 
@@ -1283,7 +1427,9 @@ var
   R: TTcpStreamIOResult;
   Payload: string;
   Fatal: Boolean;
-  Args: PReactorFrameArgs;
+  Submit: Boolean;
+  Shed: Boolean;
+  D: PReactorDrain;
 begin
   if StopEv.IsSet then
   begin
@@ -1325,12 +1471,41 @@ begin
       finally
         StatsMu.Release;
       end;
-      New(Args);
-      Args^.Server := Ctx^.Server;
-      Args^.ServerSink := Ctx^.Sink;
-      Args^.Conn := Ctx^.Stream;
-      Args^.Payload := Payload;
-      Pool.SubmitDirect(Args, @ReactorFrameProc);
+      { C5 缺陷 B：帧入每连接有界 Inbox；空闲→活动跃迁时提交唯一 drain
+        任务（有 drain 在跑则只入队，由该任务继续取，保证同连接 FIFO）。
+        Inbox 满（慢消费）→ shed 该连接（关连接 + 计数），防无限堆积。
+        shed 的摘除在锁外做（DetachConn 会再取同一把 Mu）。 }
+      D := Ctx^.Drain;
+      Submit := False;
+      Shed := False;
+      D^.Mu.Acquire;
+      try
+        if not D^.Inbox.Enqueue(Payload) then
+        begin
+          StatsMu.Acquire;
+          try
+            Inc(GShedInbox);
+          finally
+            StatsMu.Release;
+          end;
+          Shed := True;
+        end
+        else if not D^.Active then
+        begin
+          D^.Active := True;
+          Inc(D^.Refs);         { 已持 D^.Mu：直接 +1（与 Active 跃迁同一临界区） }
+          Submit := True;
+        end;
+      finally
+        D^.Mu.Release;
+      end;
+      if Shed then
+      begin
+        ReactorDetachConn(APoller, Ctx);
+        Exit;
+      end;
+      if Submit then
+        Pool.SubmitDirect(D, @ReactorDrainProc);
     until False;
   until False;
 end;

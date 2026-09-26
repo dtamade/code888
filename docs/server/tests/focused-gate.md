@@ -250,10 +250,10 @@
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| 多会话并发 | TC-MS | 7 | P0 |
-| **合计** | — | **40** | — |
+| 多会话并发 | TC-MS | 8 | P0 |
+| **合计** | — | **41** | — |
 
-> **口径注记**：合计 40 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 5 个二进制套件（test_rpc 13 / test_transport 8 / test_agent 77 / test_daemon 28 / test_superset 4；test_agent 57→77 系 E4 后实测，test_daemon 21→23 系 C1 后实测 +1 系 C2 TC-MS-004 后实测 +3 系 C3 TC-MS-005/006+边界后实测 +1 系 C4 TC-MS-007 后实测；条目数见 ROADMAP §8）。两者不混算。
+> **口径注记**：合计 41 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 5 个二进制套件（test_rpc 13 / test_transport 8 / test_agent 78 / test_daemon 29 / test_superset 4；test_agent 57→77 系 E4 后实测、+1 系 C5 TC-MS-008a 后实测 78，test_daemon 21→23 系 C1 后实测 +1 系 C2 TC-MS-004 后实测 +3 系 C3 TC-MS-005/006+边界后实测 +1 系 C4 TC-MS-007 后实测 +1 系 C5 TC-MS-008 后实测 29；条目数见 ROADMAP §8）。两者不混算。
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
@@ -275,6 +275,7 @@
 | 草案 §10 C2 poller 就绪 Accept | TC-MS-004（test_daemon：突发 16 连接走 poller 路径全服务 + shutdown 排空） |
 | 草案 §10 C3 accept 背压 | TC-MS-005/006（test_daemon：D37 占满 shed + MaxConns 超限关闭 + 注入边界） |
 | 草案 §10 C4 按连接读写就绪 | TC-MS-007（test_daemon：8 空闲 + 4 活跃突发全服务 + worker 上界稳定 + 关停排空） |
+| 草案 §10 C5 帧归属/顺序/生命周期 | TC-MS-008（test_daemon：同连接单次 write 拼包连发 8 帧，响应顺序=发送顺序）+ TC-MS-008a（test_agent：FreeDeferred 非阻塞 + 最后退出者释放） |
 
 ### 多会话并发门测（tests/server/test_agent.lpr，E4）
 
@@ -287,6 +288,8 @@
 | TC-MS-005 accept sched shedding | D37 全局占满后新连接 shed（服务端关闭，客户端 EOF；计数 +1）；释放后恢复服务 |
 | TC-MS-006 accept MaxConns cap | 上限 3（2 业务 + 1 关停位）下第 3 个业务连接超限关闭（计数 +1）；关全业务端后 shutdown 关停排空 |
 | TC-MS-007 reactor idle+active | 8 空闲连接只建连不发请求（reactor 注册多 fd，零 worker 占用）+ 4 活跃并发 create 全完成；活跃期 `StartedWorkerCount` ≤上限 8 + `ConnReactorFrames` ≥4；关全连接后 shutdown 排空（响应经出站泵刷出） |
+| TC-MS-008 同连接 FIFO 保序 | 单连接单次 write 拼包连发 8 帧（id 奇=session/create 走磁盘重、id 偶=未知方法 -32601 纯 CPU 快），drain FIFO 逐帧分发 → 收齐 8 个 result/error 且**到达 id 顺序 = 发送顺序 1..8**（修复前每帧一任务并发，未知方法先完成 → 乱序） |
+| TC-MS-008a 延迟释放非阻塞 | `TAgentServer` 有在飞（`RetainInFlight`）时 `FreeDeferred` 立即返回且不释放；最后一个 `ReleaseInFlight` 触发实际析构（`AgentServerFreedCount` +1）——reactor 摘除连接绝不等在飞 turn（否则冻住 epoll 循环） |
 
 ---
 

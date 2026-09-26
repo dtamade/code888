@@ -13,7 +13,9 @@
 > （方向未冻结，待单模块排期）。
 > §10 连接层：C2 就绪 Accept 已冻结实现（2026-09-25）；C3 accept 背压
 > 已冻结实现（2026-09-26 §10.4）；C4 按连接读写就绪已冻结实现
->（2026-09-26 §10.4，写侧归 reactor 出站泵，连接零常驻线程）。
+>（2026-09-26 §10.4，写侧归 reactor 出站泵，连接零常驻线程）；C5 帧归属/
+> 顺序/生命周期已冻结实现（2026-09-26 §10.4，修 reactor 冻结 + 同连接乱序
+> + 泄漏 + 关停崩溃）。
 > 原预研方向语义由 D37 承接，本文件保留三仓实证与拒绝项备查。
 
 ## 1. 问题
@@ -360,3 +362,42 @@ writer 先占满 8 worker，帧任务在队列后饿死——TC-MS-007 红（成
 永不进入，`timeout` 杀）。改写侧归 reactor 后池 worker 只跑短帧任务与 turn
 任务，门测 514ms 过。教训：固定池内不许进驻常驻阻塞型任务（writer/读循环），
 只进有界任务；常驻等待归 poller（就绪）或条件变量（队列）。
+
+#### C5：帧归属/顺序/生命周期（2026-09-26 已冻结实现）
+
+承接 C2→C3→C4 后对 reactor 面的复核，一次收四个缺陷（A 最严重）。
+
+**A reactor 非阻塞释放（C4 引入）** —— C4 的 `ReactorDetachConn` 在 reactor
+线程直调 `Server.Free`，而 `TAgentServer.Destroy` 等 `FInFlight` 归零：带一个
+在飞 turn 的连接被摘除（EOF/错/关停）时，reactor 冻在 `Free` 里等整个 turn
+跑完——**一个长 turn 冻结整个 epoll 事件循环**，正打「epoll 精妙机器」那一点。
+改 `TAgentServer.FreeDeferred`：置 `FFreeRequested` **绝不等待**；无在飞当场
+释放，有在飞则由**最后一个 `ReleaseInFlight` 的任务**（在池 worker 上）释放。
+drain 任务整段 `RetainInFlight`；turn **提交时** `RetainInFlight` 覆盖「已提交
+未开始」窗口（否则连接在 turn 起跑前摘除 → turn 用已释放 Server）。三仓对照：
+codex `ConnectionRpcGate`（关停闸门非排序器）、grok 关停 drain 不阻塞事件循环
+→ 借鉴「释放不阻塞 reactor」；**拒绝**把 `Free` 丢给池 worker（长 turn 占住
+worker 数分钟，正是 C4 根因的同型陷阱）。
+
+**B 同连接 FIFO 保序** —— C4 每帧一 `SubmitDirect` 并发分发 → 同连接多帧乱序
+（`turn`+`cancel` 语义错：cancel 可能先于 turn 到达）。改每连接**有界 Inbox(64)
++ 唯一 drain 任务**：reactor 入队时空闲→活动跃迁提交 drain，有 drain 在跑则
+只入队由其续取；出队顺序=到达顺序，跨连接仍并发；Inbox 满（慢消费）→ shed
+该连接 + `GShedInbox` 计数。三仓对照：codex 按资源键（Thread/Process）排序、
+**明确放弃连接级顺序**；grok hub SDK per-session 有界 inbox(64) + 单 dispatch
+（Cancel inline 优先）最强；opencode HTTP 无帧无连接队列。**拒绝**「同连接串行
+执行」——三家均不做，code888 的 frame handler 短（turn 已异步交 TurnTaskProc），
+drain 内串行成本低；同 session 跨连接串行仍由 `TSessionGateTable` 承担。
+
+**C Args 泄漏** —— FIFO 化后帧以字符串直接入 Inbox，每帧不再 `New(Args)`（含
+payload 字符串）；关停竞态下 `SubmitDirect` 静默丢弃导致的大泄漏消除。残留：
+关停丢弃时 drain 引用有界不释放（已注记，上界=连接数）。
+
+**D 关停 poller_remove 崩溃（C4 遗留）** —— `RunAcceptPollerLoop` 先
+`platform_poller_close`，`ServeAcceptLoop` 随后 `DetachAll` 仍在**已关** poller
+上 `remove` → 访问违规（C4 门测因关停时连接表已空而未暴露）。加
+`GReactorPollerOpen` 标志，摘除据此跳过 `remove`（fd 随 poller 关闭消失）。
+
+门测：TC-MS-008（test_daemon：单连接单次 write 拼包连发 8 帧，响应到达顺序 =
+发送顺序）+ TC-MS-008a（test_agent：FreeDeferred 有在飞时非阻塞且不释放、最后
+`ReleaseInFlight` 触发实际释放）。

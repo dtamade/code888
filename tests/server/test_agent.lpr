@@ -3114,6 +3114,26 @@ begin
   end;
 end;
 
+{ C5 缺陷 A：延迟释放非阻塞。reactor 摘除连接时若直接 Free，会等在飞 turn
+  跑完（Destroy 等 FInFlight）→ 冻住整个 epoll 事件循环。FreeDeferred 只
+  置释放请求、绝不等待；真正释放交给最后一个退出在飞的任务。
+  门测：有在飞时 FreeDeferred 立即返回且不释放；最后一个 ReleaseInFlight
+  触发实际释放（析构计数 +1）。 }
+procedure TestDeferredFreeNonBlocking;
+var
+  S: TAgentServer;
+  Freed0: Int64;
+begin
+  S := TAgentServer.Create(TestTmpRoot('agent-deferfree') + IntToStr(GetTickCount64));
+  Freed0 := AgentServerFreedCount;
+  S.RetainInFlight;              { 模拟在飞任务（drain/turn）持有 }
+  S.FreeDeferred;                 { 非阻塞：立即返回，不释放（在飞非零） }
+  CheckEqual(Freed0, AgentServerFreedCount, 'FreeDeferred with in-flight does not free yet');
+  S.ReleaseInFlight;              { 最后一个退出者 → 实际释放 }
+  CheckEqual(Freed0 + 1, AgentServerFreedCount, 'deferred free on last in-flight release');
+  { S 已被延迟释放，不再触碰 }
+end;
+
 begin
   T := TTestSuite.Create('code888 server agent (M12 S3)');
   GServer := TAgentServer.Create(TestTmpRoot('agent-test'));
@@ -3197,6 +3217,7 @@ begin
   T.Test('session config auto record (S-identity)', @TestSessionConfigAutoRecord);
   T.Test('table narrow create counters (P0-2)', @TestTableNarrowCreateCounters);
   T.Test('table narrow reload counters (P0-2)', @TestTableNarrowReloadCounters);
+  T.Test('deferred free non-blocking (C5 TC-MS-008a)', @TestDeferredFreeNonBlocking);
   if not T.Run then
     Halt(1);
   GServer.Free;

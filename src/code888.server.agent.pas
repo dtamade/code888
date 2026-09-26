@@ -88,6 +88,16 @@ type
     FInFlight: Integer;
     FInFlightMut: INativeMutex;
     FInFlightCond: ICondVar;
+    { C5 缺陷 A：延迟释放三标志（FInFlightMut 守护）。FreeDeferred 只置
+      FFreeRequested 绝不阻塞；真正释放由「在飞归零且已请求」的一方执行
+      （FreeDeferred 观察到已归零则当场释放，否则由最后一个 RetainInFlight
+      的对偶 ReleaseInFlight 释放）。FFreed 防双重释放。
+      动机：reactor（单线程 epoll）不能因 Server 释放而阻塞——挂在 reactor
+      上直接 Free 会等在飞 turn 跑完，把整个事件循环冻住。
+      注：非 reactor 的回退路径（每连接任务）仍走直接 Free（在池 worker 上，
+      阻塞可接受，历史行为不变）；两条路径不混用于同一连接。 }
+    FFreeRequested: Boolean;
+    FFreed: Boolean;
     { P9: FEntries 表锁——处理线程（create/cancel/state，gate 外）与池任务线程
       （turn，gate 内 ReloadEntry）并发访问同一实例的 FEntries：SetLength 扩容 vs
       遍历、Rt 替换 vs 读取均为数据竞争。锁内操作必须快速（Find/Rt 引用/Rt 方法
@@ -251,6 +261,15 @@ type
     procedure HandleHook(const ACtx: THookContext);
     procedure Handle(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean);
+    { C5 缺陷 A：在飞护栏（帧/turn 任务进入 +1、退出 -1；reactor 的
+      FreeDeferred 据此决定「当场释放」还是「交给最后一个退出者释放」）。
+      调用方：drain 任务整段持有；RunTurnAsync 自带（见其实现）。 }
+    procedure RetainInFlight;
+    procedure ReleaseInFlight;
+    { C5 缺陷 A：非阻塞释放。reactor 摘除连接时调用——置释放请求，
+      若当前无在飞则当场 Free，否则由最后一个 ReleaseInFlight 释放。
+      全程不等待，绝不阻塞 reactor。 }
+    procedure FreeDeferred;
   end;
 
 { 适配 TJsonRpcHandler（AUserData = TAgentServer） }
@@ -265,6 +284,10 @@ threadvar
   GAgentNotifier: TAgentServer;
 
 procedure AgentHookCallback(const ACtx: THookContext);
+
+{ C5 缺陷 A：TAgentServer 析构累计（门测锚点——验证延迟释放「不阻塞 +
+  最终确实释放」；Destroy 内自增，观测读）。 }
+function AgentServerFreedCount: Int64;
 
 { M12 S5: 默认审批——只读工具自动放行（非交互 server 语义） }
 function DefaultServerConfirm(const AToolName, AReason: string;
@@ -299,6 +322,79 @@ uses
   code888.runtime.env,
   code888.server.auth,
   code888.server.superset;
+
+{ C5 缺陷 A：TAgentServer 析构累计（Destroy 自增；门测读）。 }
+var
+  GAgentServerFreed: Int64;
+  GAgentServerFreedMut: INativeMutex;
+
+function AgentServerFreedCount: Int64;
+begin
+  if GAgentServerFreedMut = nil then
+    GAgentServerFreedMut := Mutex;
+  GAgentServerFreedMut.Acquire;
+  try
+    Result := GAgentServerFreed;
+  finally
+    GAgentServerFreedMut.Release;
+  end;
+end;
+
+procedure TAgentServer.RetainInFlight;
+begin
+  FInFlightMut.Acquire;
+  try
+    Inc(FInFlight);
+  finally
+    FInFlightMut.Release;
+  end;
+end;
+
+procedure TAgentServer.ReleaseInFlight;
+var
+  DoFree: Boolean;
+begin
+  FInFlightMut.Acquire;
+  try
+    Dec(FInFlight);
+    { 最后一个退出者：若释放已被请求且已归零 → 我来释放（此刻在池 worker
+      上，Destroy 的等待为空转，非阻塞）。 }
+    DoFree := (FInFlight = 0) and FFreeRequested and (not FFreed);
+    if DoFree then
+      FFreed := True;
+    FInFlightCond.Broadcast;
+  finally
+    FInFlightMut.Release;
+  end;
+  if DoFree then
+    Free;
+end;
+
+procedure TAgentServer.FreeDeferred;
+var
+  DoFree: Boolean;
+begin
+  DoFree := False;
+  FInFlightMut.Acquire;
+  try
+    if not (FFreed or FFreeRequested) then
+    begin
+      FFreeRequested := True;
+      if FInFlight = 0 then
+      begin
+        FFreed := True;
+        DoFree := True;
+      end;
+    end;
+  finally
+    FInFlightMut.Release;
+  end;
+  { 无在飞 → 当场释放（此刻在 reactor 上，但 Destroy 的等待为空转，不阻塞）。
+    有在飞 → 不释放，交给最后一个 ReleaseInFlight（reactor 立即返回）。 }
+  if DoFree then
+    Free;
+end;
+
 
 { S-identity: 显式身份参数解析 + 严格枚举校验（对齐 cli 刀 7 字面量：
   profile ∈ read-only|workspace|full-access，sandbox ∈ none|bwrap；
@@ -652,6 +748,14 @@ begin
     GAgentNotifier := nil;
   SetLength(FEntries, 0);
   FDocStore.Free;
+  if GAgentServerFreedMut = nil then
+    GAgentServerFreedMut := Mutex;
+  GAgentServerFreedMut.Acquire;
+  try
+    Inc(GAgentServerFreed);
+  finally
+    GAgentServerFreedMut.Release;
+  end;
   inherited Destroy;
 end;
 
@@ -2148,10 +2252,10 @@ var
   Prev: TAgentServer;
   F: string;
 begin
-  { 在飞 +1：Destroy 会等归零（连接关闭时 turn 任务仍在使用本实例） }
-  FInFlightMut.Acquire;
-  Inc(FInFlight);
-  FInFlightMut.Release;
+  { 在飞 +1：Destroy 会等归零（连接关闭时 turn 任务仍在使用本实例）；
+    C5 缺陷 A：经 Retain/Release，使 reactor 的 FreeDeferred 能把「归零后
+    的释放」交给本任务（最后一个退出者）而不阻塞 reactor。 }
+  RetainInFlight;
   Prev := GAgentNotifier;
   GAgentNotifier := Self;
   try
@@ -2187,10 +2291,7 @@ begin
     end;
   finally
     GAgentNotifier := Prev;
-    FInFlightMut.Acquire;
-    Dec(FInFlight);
-    FInFlightCond.Broadcast;
-    FInFlightMut.Release;
+    ReleaseInFlight;
   end;
 end;
 
