@@ -3,5 +3,5 @@
 origin=https://github.com/dtamade/nextPas.git
 # 2026-09-27 跟到 core main：IThreadPool.PendingCount（C8 PoolPending 依赖它）经
 # 反哺分支 landing/reactor-drain-20260926 已安全合入 main，pin 随之改回 main。
-rev=9b3960dbb27746c3f3f14453fbb43749575258e9
+rev=106c3b1be66067f8ce407e6b4219cf5cabd9ec04
 date=2026-09-27
