@@ -206,6 +206,9 @@ type
     FTreeTop: Integer;
     FTreeCurrentId: string;
     FTreeRect: TRect;        { 最近一帧左树 rect（键路/视口判据） }
+    { SESSION-TREE：最近一帧主列左缘（左树在场 = 32，否则 0）。消息绘制
+      起点与鼠标命中都以此为基准——树带内的点击不命中消息文本。 }
+    FMainX: Integer;
     { S33 输入框自动补全装配单源见 complete 切面（TSessionCompletionBox
       值语义；session 私有交互态，不入 reducer；目录条目由桥注入）。 }
     FCompletionBox: TSessionCompletionBox;
@@ -930,6 +933,10 @@ begin
   Result := False;
   if (AY < 0) or (AY >= FViewport.H) then
     Exit;
+  { SESSION-TREE：AX 是 buffer 列，左树带内不落选（主列左缘之外无消息） }
+  AX := AX - FMainX;
+  if AX < 0 then
+    Exit;
   { S46：边框行不起选；其余扣减边框行数（无滞留走旧路径）。 }
   if FRenderer.MapViewRow(AY, FModel.Generation, ViewRow0(FViewport.H),
     LAdj, LChrome) then
@@ -1123,7 +1130,7 @@ begin
     FModel.TotalRows, FViewport.H, FScroll.Active, ScrollbarTrack,
     LRegion, Fx, ViewRow0(FViewport.H), FModel, FRenderer, LTicks,
     LTickAt, LTickJump, @MouseDownCb, @MouseDragCb, @MouseUpCb,
-    @MouseTickJumpCb, @MouseJumpScrollCb);
+    @MouseTickJumpCb, @MouseJumpScrollCb, FMainX);
 end;
 
 { 刀 44：hover 命中测试（视口坐标 → 块内 affordance；与 ModalActionAtRow
@@ -1139,7 +1146,7 @@ begin
   { 单源见 session.view（HoverHit 纯函数；与旧内联一致）。 }
   Result := SessionViewHoverHit(FModel, ViewRow0(FViewport.H),
     FViewport.H, FViewport.Top, FRenderer, FLinkSpans, AX, AY,
-    ALinkIdx, ANodeIdx);
+    ALinkIdx, ANodeIdx, FMainX);
 end;
 
 { 刀 44：渲染后置高亮——hover 落在 affordance 按钮区间 → 按钮段
@@ -1421,7 +1428,7 @@ begin
   case SessionViewClickAction(ViewRow0(FViewport.H), FViewport.H,
     FModel, FRenderer, AX, AY, @ClickRootCb, @ClickRootIdCb,
     @ClickFoldedCb, LMermaid, LFoldToggle, LNode, LRootOpen,
-    LRootFolded, LClear) of
+    LRootFolded, LClear, FMainX) of
     scaCopyMermaid:
       begin
         SessionModalHitSetMermaid(FModalHit, LMermaid);
@@ -1930,9 +1937,11 @@ end;
 procedure TuiSession.RenderTree(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
+  { 逐帧落账（含隐藏分支）：缩窄终端后键路/视口判据立即回到无树语义，
+    不留上一帧宽屏的 rect。 }
+  FTreeRect := ALayout.Tree;
   if ALayout.Tree.Width = 0 then
     Exit;
-  FTreeRect := ALayout.Tree;
   if TreeVisRows < 1 then
     Exit;
   { 视口跟随纯面（选中出窗即平移；几何委托 sessiontree 纯函数） }
@@ -3882,6 +3891,8 @@ end;
 procedure TuiSession.FrameViewportCb(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
+  { 主列左缘随帧落账（消息绘制/鼠标命中的文本列基准；无左树时恒 0） }
+  FMainX := ALayout.Scrollback.X;
   RenderViewport(ABuf, ALayout);
 end;
 

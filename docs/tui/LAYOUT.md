@@ -95,6 +95,17 @@ end;
 > 帧装配单源 `SessionViewFrameRender` 收 `ATreeWanted`，布局走 `TuiLayoutTree`：
 > 树占主列左 32 列、主列区 rect 右移收窄、右栏不动；`Tree` 为空矩形时左树段
 > 零成本跳过，窄屏主列不右移。
+>
+> **主列左缘（`Scrollback.X`）是消息域的唯一列基准**（左树在场 = 32，否则 0）：
+> - 绘制：`TScrollbackRenderer.Render(..., ALeftX, AColWidth)` → 行拼装
+>   （sticky 行 / 视图行 / 选区反色）与图片居中同口径偏移；文本列算术
+>   （列映射、选区 run）仍以 0 为基准，不受偏移影响。
+> - 换行宽度 = 主列宽（`SessionViewWrapWidth(Scrollback.Width)`），不再按
+>   整屏宽折行——否则文本会折进右栏被面板盖住。
+> - 命中：悬停 / 单击 / 选区起落的 buffer 列先减左缘再查模型
+>   （`SessionViewLocatePos` 收 `ALeftX`）；左缘之下的点击不命中消息。
+>   链接 span 与导航环仍用绝对 buffer 列（它们的记录本就是 buffer 坐标）。
+> - 左缘随帧落账（`TuiSession.FMainX`，`FrameViewportCb` 内），首帧前为 0。
 
 ### 4.1 布局
 

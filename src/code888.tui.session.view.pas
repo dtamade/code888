@@ -370,7 +370,7 @@ function SessionViewHoverBtnGeom(AScrollX, AScrollW, AScrollY, ARowY: Integer;
 { 节点 span 加粗/剥粗（整段直写 Modifier +mbBold；nil 格跳过；
   与 ApplyNodeHoverHighlight 旧内联列循环逐字节一致）。 }
 procedure SessionViewNodeSpanBold(ABuf: TBuffer; ALX0, ALX1, ALBufRow: Integer;
-  AHot: Boolean);
+  ALeftX: Integer; AHot: Boolean);
 { hover 位置所在节点下标（-1=无；TuiMermaidNodeHit 经 NodeHits 取 NodeIdx；
   与 ApplyNodeHoverHighlight 首遍逐字节一致）。 }
 function SessionViewHoverNodeIdx(const AModel: TSessionModel;
@@ -549,15 +549,17 @@ procedure SessionViewModalRender(ABuf: TBuffer; const ALayout: TSessionLayout;
 function SessionViewRow0(ATotalRows, AChromeRows, ASlack: Int64;
   AHeight: Integer; const AView: TTuiViewState): Int64;
 { 视口坐标 → 块 + 块内逻辑行 + 列（与 LocateViewPos 旧内联一致；
-  ARenderer 仅借用不持有）。 }
+  ARenderer 仅借用不持有）。ALeftX = 主列左缘（buffer 列 → 文本列）。 }
 function SessionViewLocatePos(ARow0: Int64; AViewH: Integer;
   const AModel: TSessionModel; ARenderer: TSessionRenderer;
-  AX, AY: Integer; out ABlock, ALocal, ACol: Integer): Boolean;
-{ hover 命中测试（与 HoverHitAt 旧内联一致；AViewTop = 视口屏顶）。 }
+  AX, AY: Integer; out ABlock, ALocal, ACol: Integer;
+  ALeftX: Integer = 0): Boolean;
+{ hover 命中测试（与 HoverHitAt 旧内联一致；AViewTop = 视口屏顶）。
+  ALeftX = 主列左缘（AX 为 buffer 列；链接 span 命中仍用 buffer 列）。 }
 function SessionViewHoverHit(const AModel: TSessionModel; ARow0: Int64;
   AViewH, AViewTop: Integer; ARenderer: TSessionRenderer;
   const ASpans: TTuiLinkOverlay; AX, AY: Integer;
-  out ALinkIdx, ANodeIdx: Integer): THoverTarget;
+  out ALinkIdx, ANodeIdx: Integer; ALeftX: Integer = 0): THoverTarget;
 { 渲染后置 affordance 高亮（与 ApplyHoverHighlight 旧内联一致；
   AHover var 参回写 BtnRow 记账）。 }
 procedure SessionViewHoverHighlight(ABuf: TBuffer; const AScroll: TRect;
@@ -633,7 +635,7 @@ function SessionViewApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
   const ATicks: array of TNavTickCellJump; ATickAt, ATickJumpPos: Integer;
   AOnDown: TSessionMouseDownFn; AOnDrag: TSessionMouseDragFn;
   AOnUp: TSessionMouseUpFn; AOnTickJump: TSessionTickJumpFn;
-  AOnJumpScroll: TSessionJumpScrollFn): Boolean;
+  AOnJumpScroll: TSessionJumpScrollFn; ALeftX: Integer = 0): Boolean;
 { 单击定位装配（与 ModalActionAtRow 旧内联一致；返回动作码；
   0=无操作/已内部处理；AMermaid=复制源码载荷；AFoldToggle=折叠切换源；
   ANode=复制节点标签；ARootOpen=开模态根 Id。调用方据码执行唯一副作用——
@@ -652,7 +654,8 @@ function SessionViewClickAction(ARow0: Int64; AViewH: Integer;
   AX, AY: Integer; AOnRoot: TSessionClickRootFn;
   AOnRootId: TSessionClickRootIdFn; AOnFolded: TSessionClickFoldedFn;
   out AMermaid, AFoldToggle, ANode, ARootOpen: string;
-  out ARootFolded: Boolean; out AClear: Boolean): TSessionClickAction;
+  out ARootFolded: Boolean; out AClear: Boolean;
+  ALeftX: Integer = 0): TSessionClickAction;
 { 视口内容整块绘制（折叠 spans + 跟随收敛 + 渲染器 + 未读指示 +
   hover 双后置 + 导航环；与 RenderViewport 旧内联一致；
   AFollow/AUnseen/AHover var 参回写 ChromeRows/Slack/BtnRow 等帧记账；
@@ -1249,14 +1252,14 @@ begin
 end;
 
 procedure SessionViewNodeSpanBold(ABuf: TBuffer; ALX0, ALX1, ALBufRow: Integer;
-  AHot: Boolean);
+  ALeftX: Integer; AHot: Boolean);
 var
   LX: Integer;
   LCell: PCell;
 begin
   for LX := ALX0 to ALX1 - 1 do
   begin
-    LCell := ABuf.CellAt(LX, ALBufRow);
+    LCell := ABuf.CellAt(ALeftX + LX, ALBufRow);
     if LCell = nil then
       Continue;
     if AHot then
@@ -2516,7 +2519,8 @@ end;
 
 function SessionViewLocatePos(ARow0: Int64; AViewH: Integer;
   const AModel: TSessionModel; ARenderer: TSessionRenderer;
-  AX, AY: Integer; out ABlock, ALocal, ACol: Integer): Boolean;
+  AX, AY: Integer; out ABlock, ALocal, ACol: Integer;
+  ALeftX: Integer = 0): Boolean;
 var
   LRow: Integer;
   LI: Integer;
@@ -2524,6 +2528,10 @@ var
 begin
   Result := False;
   if (AY < 0) or (AY >= AViewH) then
+    Exit;
+  { SESSION-TREE：AX 是 buffer 列，主列左缘之外（左树带）不命中消息 }
+  AX := AX - ALeftX;
+  if AX < 0 then
     Exit;
   if ARenderer.MapViewRow(AY, AModel.Generation, ARow0, LAdj, LChrome) then
     if LChrome >= 0 then
@@ -2551,7 +2559,7 @@ end;
 function SessionViewHoverHit(const AModel: TSessionModel; ARow0: Int64;
   AViewH, AViewTop: Integer; ARenderer: TSessionRenderer;
   const ASpans: TTuiLinkOverlay; AX, AY: Integer;
-  out ALinkIdx, ANodeIdx: Integer): THoverTarget;
+  out ALinkIdx, ANodeIdx: Integer; ALeftX: Integer): THoverTarget;
 var
   LBlock, LLocal, LCol: Integer;
   LBlk: TSessionBlock;
@@ -2562,7 +2570,7 @@ begin
   ANodeIdx := -1;
   Result := htNone;
   if not SessionViewLocatePos(ARow0, AViewH, AModel, ARenderer,
-    AX, AY, LBlock, LLocal, LCol) then
+    AX, AY, LBlock, LLocal, LCol, ALeftX) then
     Exit;
   LBlk := AModel.BlockAt(LBlock);
   if TuiMermaidAffordHit(LBlk, LLocal, LCol) >= 0 then
@@ -2595,7 +2603,7 @@ begin
     Exit;
   if (AHover.Y < 0) or (AHover.Y >= AScroll.Height) or
     (not SessionViewLocatePos(ARow0, AViewH, AModel, ARenderer,
-      AHover.X, AHover.Y, LBlock, LLocal, LCol)) then
+      AHover.X, AHover.Y, LBlock, LLocal, LCol, AScroll.X)) then
   begin
     SessionViewHoverStrip(ABuf, AScroll, AHover, AModel, ARenderer,
       ARow0, AViewH);
@@ -2693,7 +2701,7 @@ begin
   LHoverNode := -1;
   if (AHover.Y >= 0) and (AHover.Y < AScroll.Height) and
     SessionViewLocatePos(ARow0, AViewH, AModel, ARenderer,
-      AHover.X, AHover.Y, LBlock, LLocal, LCol) then
+      AHover.X, AHover.Y, LBlock, LLocal, LCol, AScroll.X) then
     LHoverNode := SessionViewHoverNodeIdx(AModel, LBlock, LLocal, LCol);
   LRight := AScroll.X + AScroll.Width;
   for Y := 0 to AScroll.Height - 1 do
@@ -2707,10 +2715,10 @@ begin
       begin
         LBufRow := Y + AScroll.Y;
         LX := LBlk.MermaidNodeHits[I].ColTo;
-        if LX > LRight then
-          LX := LRight;
+        if LX > LRight - AScroll.X then
+          LX := LRight - AScroll.X;
         SessionViewNodeSpanBold(ABuf, LBlk.MermaidNodeHits[I].ColFrom,
-          LX, LBufRow,
+          LX, LBufRow, AScroll.X,
           LBlk.MermaidNodeHits[I].NodeIdx = LHoverNode);
       end;
   end;
@@ -2779,7 +2787,7 @@ function SessionViewApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
   const ATicks: array of TNavTickCellJump; ATickAt, ATickJumpPos: Integer;
   AOnDown: TSessionMouseDownFn; AOnDrag: TSessionMouseDragFn;
   AOnUp: TSessionMouseUpFn; AOnTickJump: TSessionTickJumpFn;
-  AOnJumpScroll: TSessionJumpScrollFn): Boolean;
+  AOnJumpScroll: TSessionJumpScrollFn; ALeftX: Integer): Boolean;
 var
   LTarget: THoverTarget;
   LLinkIdx: Integer;
@@ -2790,7 +2798,7 @@ begin
   if AKind = mkMoved then
   begin
     LTarget := SessionViewHoverHit(AModel, ARow0, AViewH, AViewTop,
-      ARenderer, ASpans, AX, AY, LLinkIdx, LNodeIdx);
+      ARenderer, ASpans, AX, AY, LLinkIdx, LNodeIdx, ALeftX);
     Result := SessionHoverNeedRedraw(AHover, Ord(LTarget), AY,
       LLinkIdx, LNodeIdx, ATickAt);
     SessionHoverMove(AHover, Ord(LTarget), AX, AY,
@@ -2879,7 +2887,8 @@ begin
     end;
   ARenderer.Render(AModel, LRow0, ABuf,
     DefaultRenderTheme(ATheme), LFold, ASel, ALayout.Scrollback.Height,
-    ALayout.Scrollback.Y, AImagePixels);
+    ALayout.Scrollback.Y, AImagePixels, ALayout.Scrollback.X,
+    ALayout.Scrollback.Width);
   SessionUnseenNoteRender(AUnseen, SessionViewIsFollow(AView),
     AModel.TotalRows);
   if (not SessionViewIsFollow(AView)) and (AUnseen.Unseen > 0) then
@@ -2900,7 +2909,8 @@ function SessionViewClickAction(ARow0: Int64; AViewH: Integer;
   AX, AY: Integer; AOnRoot: TSessionClickRootFn;
   AOnRootId: TSessionClickRootIdFn; AOnFolded: TSessionClickFoldedFn;
   out AMermaid, AFoldToggle, ANode, ARootOpen: string;
-  out ARootFolded: Boolean; out AClear: Boolean): TSessionClickAction;
+  out ARootFolded: Boolean; out AClear: Boolean;
+  ALeftX: Integer): TSessionClickAction;
 var
   LBlock, LRoot: Integer;
   LLocal: Integer;
@@ -2917,7 +2927,7 @@ begin
   AClear := False;
   Result := scaNone;
   if not SessionViewLocatePos(ARow0, AViewH, AModel, ARenderer,
-    AX, AY, LBlock, LLocal, LCol) then
+    AX, AY, LBlock, LLocal, LCol, ALeftX) then
   begin
     Exit;
   end;
@@ -3131,7 +3141,7 @@ begin
   SessionViewportSet(AViewport, L.Scrollback.Height, L.Scrollback.Y);
   LTotal := AModel.TotalRows;
   AScroll.Active := SessionViewScrollActive(LTotal, L.Scrollback.Height);
-  AModel.SetWrapWidth(SessionViewWrapWidth(ABuf.Width, AScroll.Active));
+  AModel.SetWrapWidth(SessionViewWrapWidth(L.Scrollback.Width, AScroll.Active));
   if AScroll.Active then
     SessionViewScrollTrack(L.Scrollback, LTrack, AScroll.Track)
   else

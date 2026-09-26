@@ -326,6 +326,13 @@ begin
       FSession.State.View.Height);
   if FPump.PumpTail(FSession, LSnapPort, LFoldPort, LNow, FFold) then
     LNeed := True;
+  { 左树增量面：turn 结束下降沿重读只读 ListRecent（当前会话元数据此刻
+    才落盘）→ 当轮即见自己这行；其余节拍零 IO，空闲 CPU 不受影响。 }
+  if FPump.ConsumeTurnEnded then
+  begin
+    RefreshSessionTree;
+    LNeed := True;
+  end;
   { t13b 单点仲裁：滚动 16ms 优先于重试 250ms，互不覆盖；双闲回 -1
     （core 主循环即回落 IdleTickInterval；此处每 tick 按双闲/活跃同步该值，
     空闲关闸 0.1% 的真正生效点——IdlePollTimeoutMs 供单测直驱决策逻辑）。 }

@@ -58,6 +58,10 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
   两块底不互抢。
 - 溢出时内容末列（`x=31`）画滚动条，轨 `│` + 拇指 `█`，委托
   `TuiScrollCtrl`/core `IScrollbar`（不可滚时该列还给内容）。
+- **左栏独占 `x=0-31`**：主列左缘 `Scrollback.X` 同为 32，消息绘制、换行
+  宽度、悬停/单击/选区命中的文本列都以主列左缘为基准（LAYOUT §4 前言）——
+  树带与消息区互不覆盖，树带内的点击不命中消息。窄屏无树时左缘 = 0，
+  消息贴左，既有行为不变。
 
 ## 3. 数据源（只读，不扫目录）
 
@@ -80,6 +84,18 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
   因此降级为 `时间 · 工具状态`（`TreeSummary2(..., Rounds < 0, ...)` 段省去）。
   补齐路径 = 桥层加只读摘要接口（meta + 首/末 user 文本 + turn 数），
   仍不重放 events、不持可写 Session。
+
+### 3.1 只读面重读时机（三处缝，单源 `RefreshSessionTree`）
+
+| 缝 | 触发 | 为什么 |
+|---|---|---|
+| 启动 | `OnInit` | 首帧即有历史会话行，不等用户操作 |
+| 换绑 | `efResumeSession` / `efNewSession` 的 `PullSwitchSnapshot` 尾部 | 换绑后 `Loaded` 判据（当前会话 Id）变了 |
+| turn 结束 | turn 由 running 落回 idle 的**下降沿**（`TLoopStatePump.ConsumeTurnEnded`，与 `TuiLatchTurnStart` 同源，读走即清 → 一轮至多一次） | 当前会话的 meta 此刻才落盘（`MessageCount` 才 > 0），否则本轮会话要等换绑才出现在左栏 |
+
+- 上升沿（turn 开始）不重读：meta 未变，多读一次就是纯浪费。
+- 其余节拍零磁盘读：空闲 tick（2s 关闸）与活跃 tick 都不触发，
+  空闲 CPU 门与 `bench-tui` 四阈不受影响。
 
 ## 4. 三行内容规则
 
@@ -138,6 +154,7 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 | grok-build pager / workspace 会话面 | 输入条下轻量内联列表，去边框，用完即走 | 借鉴轻量行渲染；拒绝一次性列表，code888 按项目分组常驻 |
 | 滚动 | codex：`selected + scroll_top + ensure_selected_visible`（变高行按 `rendered_height_between` 实算，分页懒加载） / opencode `dialog-select.tsx`：`scrollToSelection` 最小位移揭示，过滤回顶 / grok `tasks_pane.rs`：`scroll_offset` + 只在溢出时占末列画滚动条 | 取 grok 末列条件滚动条 + opencode 最小位移揭示；行高固定 3 故 Total=数×3 纯算术（codex 变高实算不适用）；数学一律 `TuiScrollCtrl`/core IScrollbar |
 | 键路 | codex：钳制（`saturating_sub`/`min(max)`，不回绕）+ `Page=view_rows` + 首尾跳转 / opencode：回绕 + 按值保持（`preserveSelection` 找等值） / grok slash：键盘回绕与滚轮钳制分轨 | 取 codex 钳制（常驻树回绕跨档跳变易误触）+ opencode 按值保持（`TreeCarrySel` 按 Id）；键盘/滚轮分轨随渲染切片（滚轮命中树区才进树） |
+| 主列让位 | grok-build `views/agent.rs`：布局算出 `scrollback_content` 子 rect（`x` 不变、宽扣 tick 轨 + 滚动条槽），内容渲染消费该 rect / opencode `routes/session/sidebar.tsx`：`<box width={42}>` + `<box flexGrow={1}>` 横向 flex，消息流在自己盒内渲染 / codex：会话面是中央模态，无常驻左栏并存问题 | 借 grok 的「内容渲染器收 rect」义：主列左缘 `Scrollback.X` + 主列宽经 `Render(ALeftX, AColWidth)` 与 `WrapWidth(主列宽)` 下发到绘制/换行/命中三处（单 buffer 绘制没有 opencode 的嵌套盒，偏移必须显式）；codex 模态形态已在主表拒绝 |
 
 差异点：三家都是用完即走的 picker，code888 是常驻树 + 固定 3 行摘要。
 

@@ -332,6 +332,93 @@ begin
   B.Free;
 end;
 
+{ 行内子串首列（-1 = 该行无此子串）；供列位断言避开全角 Skip 尾格。 }
+function ColOf(ABuf: TBuffer; AY: Integer; const AText: string): Integer;
+var
+  R: string;
+begin
+  R := RowAsString(ABuf, AY);
+  Result := Pos(AText, R) - 1;
+end;
+
+{ 行内列区间切片（[AFrom, ATo]，AFrom/ATo 为列号；越界自动收口）。 }
+function RowSlice(ABuf: TBuffer; AY, AFrom, ATo: Integer): string;
+var
+  R: string;
+  LFrom, LTo: Integer;
+begin
+  R := RowAsString(ABuf, AY);
+  LFrom := AFrom + 1;
+  if LFrom < 1 then
+    LFrom := 1;
+  LTo := ATo + 1;
+  if LTo > System.Length(R) then
+    LTo := System.Length(R);
+  if LTo < LFrom then
+    Exit('');
+  Result := System.Copy(R, LFrom, LTo - LFrom + 1);
+end;
+
+{ SESSION-TREE：主列左缘（左树在场 = 32）。消息行、请求窗边框、悬停/
+  点击命中的文本列都以主列左缘为基准——左树带与消息区互不覆盖。 }
+procedure TestSessionTreeMainColumn;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  LC, I: Integer;
+  LFound: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Snap := MakeSnap('main column text');
+  Snap.Id := 's0';
+  Sess.SetSnapshot(Snap);
+  Sess.SetTreeSessions(MkTreeMetas(4));
+  { 宽屏：树在左，消息从主列左缘起画（请求窗顶边含消息摘要） }
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 40), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.TreeVisible, 'wide viewport shows tree');
+  { 消息首行位置 + 列位：整屏前 12 行里找首次出现，列位须 ≥ 树宽 32 }
+  LFound := -1;
+  for I := 0 to 11 do
+  begin
+    LC := ColOf(B, I, 'main column text');
+    if LC >= 0 then
+    begin
+      LFound := I;
+      Break;
+    end;
+  end;
+  CheckTrue(LFound >= 0, 'message text painted');
+  if LFound >= 0 then
+    CheckTrue(ColOf(B, LFound, 'main column text') >= 32,
+      'message starts right of the tree column');
+  { 树带（x 0..31）不得出现消息文本：树 chrome 与内容行逐行查 }
+  for I := 0 to 9 do
+    CheckEqual(0, Pos('main column text', RowSlice(B, I, 0, 31)),
+      'tree band free of message text');
+  { 窄屏无树：主列左缘 = 0，消息行贴左（既有行为不变） }
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckFalse(Sess.TreeVisible, 'narrow viewport hides tree');
+  LFound := -1;
+  for I := 0 to 11 do
+    if ColOf(B, I, 'main column text') >= 0 then
+    begin
+      LFound := I;
+      Break;
+    end;
+  CheckTrue(LFound >= 0, 'narrow message painted');
+  if LFound >= 0 then
+    CheckEqual(0, ColOf(B, LFound, 'main column text'),
+      'narrow message starts at x=0');
+  Sess.Free;
+  B.Free;
+end;
+
 { S20 门测：Tab 循环切换子视图（composer→slash→todo→plan→subagents→…），
   Esc 回 composer；切换条渲染在各态 }
 procedure TestSubviewTab;
@@ -6168,6 +6255,7 @@ begin
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
   T.Test('session tree frame (SESSION-TREE)', @TestSessionTreeFrame);
   T.Test('session tree narrow (SESSION-TREE)', @TestSessionTreeNarrow);
+  T.Test('session tree main column (SESSION-TREE)', @TestSessionTreeMainColumn);
   T.Test('status animation (M13 S16b)', @TestStatusAnimation);
   T.Test('subview tab cycle (S20)', @TestSubviewTab);
   T.Test('subview todo empty state (S20)', @TestSubviewTodo);

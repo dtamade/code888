@@ -31,6 +31,10 @@ type
       （模拟桥 NewBound→SetMirror；默认关闭，既有行为不变） }
     PreloadedSnap: TSessionSnapshot;
     ServePreloaded: Boolean;
+    { 会话只读面：预置 meta 列表 + 调用计数（左树/picker/completion 同源
+      注入面；计数供"何时重读"断言） }
+    RecentMetas: TSessionMetaArray;
+    ListRecentCalls: Integer;
     { t01 只读仓储桩：同步返回预置值，供 Fake 注入断言 }
     RepoDiscoverCalls: array of string;
     DiffQueryRoots: array of string;
@@ -154,7 +158,8 @@ end;
 
 function TFakeRuntimePort.ListRecent: TSessionMetaArray;
 begin
-  Result := nil;
+  Inc(ListRecentCalls);
+  Result := RecentMetas;
 end;
 
 function TFakeRuntimePort.ListDir(const ABase: string): TDirEntryArray;

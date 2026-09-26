@@ -1532,11 +1532,17 @@ type
   TLoopEventCracker = class(TuiAppLoop)
   public
     procedure FireEvent(const Ev: TEvent);
+    procedure FireTick;
   end;
 
 procedure TLoopEventCracker.FireEvent(const Ev: TEvent);
 begin
   inherited HandleEvent(Ev);
+end;
+
+procedure TLoopEventCracker.FireTick;
+begin
+  inherited OnTick;
 end;
 
 function TTestFoldPort.TakeFoldIds: TuiFoldIdArray;
@@ -1977,6 +1983,98 @@ begin
   end;
 end;
 
+{ 左栏面板串（去空格 + 去全角 Skip 尾格，供含中文的连续子串断言；
+  只取左树 32 列，隔离右栏/工作台） }
+function TreePaneText(ABuf: TBuffer): string;
+var
+  Y, X: Integer;
+  LG: string;
+begin
+  Result := '';
+  for Y := 0 to ABuf.Height - 1 do
+  begin
+    for X := 0 to 31 do
+    begin
+      LG := CellGlyphAsString(ABuf.CellAt(X, Y)^);
+      if LG <> ' ' then
+        Result := Result + LG;
+    end;
+    Result := Result + #10;
+  end;
+end;
+
+{ SESSION-TREE：turn 结束下降沿重读只读面（loop 侧接线）。
+  经真 TuiAppLoop.OnTick 直驱（cracker 仅开可见性，不重实现泵/仲裁）：
+  running 上升沿零重读（左树仍空），落回 idle 的那一拍恰好一次
+  ListRecent → 当前会话行当轮上屏，其后空闲节拍零磁盘读。 }
+procedure TestTreeRefreshOnTurnEnd;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  RunIf: IRuntimePort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  B: TBuffer;
+  Metas: TSessionMetaArray;
+  R: string;
+  N: Integer;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  SetLength(Metas, 1);
+  Metas[0] := Default(TSessionMeta);
+  Metas[0].Id := 's-tree';
+  Metas[0].Title := '本轮会话';
+  Metas[0].MessageCount := 2;
+  Metas[0].WorkspaceKey := 'projloop';
+  Metas[0].Root := '/home/u/projects/projloop';
+  Metas[0].UpdatedAt := '2026-09-24T10:00:00Z';
+  Fake.RecentMetas := Metas;
+  CheckTrue(Fake.GetInterface(IRuntimePort, RunIf), 'run port QI');
+  Lp := TLoopEventCracker.Create(Sess, RunIf, Th);
+  RunIf := nil;
+  try
+    { 上升沿 running：只读面不重读，左树此刻仍空 }
+    FillLoopSnapWithMsg(Snap, 's-tree');
+    Snap.State := 'running';
+    Fake.PreloadedSnap := Snap;
+    Fake.ServePreloaded := True;
+    Lp.FireTick;
+    CheckEqual(Int64(0), Int64(Fake.ListRecentCalls), 'turn start reads nothing');
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 40), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    R := TreePaneText(B);
+    CheckTrue(Pos('本轮会话', R) = 0, 'no tree row before turn end');
+    B.Free;
+    { 下降沿 idle：一次重读 → 项目头 + 当前会话行当轮上屏 }
+    FillLoopSnapWithMsg(Snap, 's-tree');
+    Snap.State := 'idle';
+    Fake.PreloadedSnap := Snap;
+    Fake.ServePreloaded := True;
+    Lp.FireTick;
+    CheckEqual(Int64(1), Int64(Fake.ListRecentCalls), 'turn end rereads list face');
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 40), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    R := TreePaneText(B);
+    CheckTrue(Pos('▼projloop', R) > 0, 'project header painted after turn');
+    CheckTrue(Pos('本轮会话', R) > 0, 'current session row painted after turn');
+    B.Free;
+    { 其后空闲节拍零重读（轮询期不做磁盘读） }
+    N := 3;
+    while N > 0 do
+    begin
+      Lp.FireTick;
+      Dec(N);
+    end;
+    CheckEqual(Int64(1), Int64(Fake.ListRecentCalls), 'idle ticks read nothing');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -2019,6 +2117,7 @@ begin
   T.Test('loop services state pump stream (t13a K65/66)', @TestLoopServicesStatePumpStream);
   T.Test('loop services state pump snapshot+aux (t13a K67)', @TestLoopServicesStatePumpSnapshotAux);
   T.Test('resume switch sync pull (S24/K94)', @TestResumeSwitchSyncPull);
+  T.Test('tree refresh on turn end (SESSION-TREE)', @TestTreeRefreshOnTurnEnd);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

@@ -74,6 +74,9 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 （钳制不回绕）、`←`/`→` 折叠展开光标项目、`Enter` 经 `efResumeSession` 窄口
 恢复选中（选中当前会话时空转）；域外键一律不吞，composer 有文本时 `↑↓`
 仍归光标。
+列域：左栏独占显示列 `0-31`，主列左缘 `Scrollback.X` 同为 32——消息绘制、
+换行宽度、悬停/单击/选区命中的文本列都以主列左缘为基准，树带内点击不
+命中消息（`LAYOUT.md` §4 前言「主列左缘」）。
 （设计：`SESSION-TREE.md`；视觉定稿 `design/design5-tokyonight.json` 左 32 列）。
 
 可选 UX 展开（块类型、键位、parity 灵感）：[`DESIGN-FROM-GROK.md`](../archive/tui/DESIGN-FROM-GROK.md) — **非必读、非开工门槛**。

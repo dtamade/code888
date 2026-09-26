@@ -113,6 +113,7 @@ type
   private
     FWasRunning: Boolean;
     FTurnStartedAt: Double;
+    FTurnEnded: Boolean;
     FLastText: string;
     FLastThink: string;
     FLastPhase: TStreamPhase;
@@ -136,6 +137,10 @@ type
       AFoldPort: IFoldPort; ANowSec: Double; AFold: TLoopFoldSync): Boolean;
     property TurnStartedAt: Double read FTurnStartedAt;
     property WasRunning: Boolean read FWasRunning;
+    { turn 结束下降沿（turn 刚落回 idle 的那一拍为真，读走即清 → 一轮
+      至多一次）：loop 据此重读左树只读面（当前会话元数据此刻才落盘）。
+      与 TuiLatchTurnStart 同源，不另设闩。 }
+    function ConsumeTurnEnded: Boolean;
     property LastStreamText: string read FLastText;
     property LastStreamThink: string read FLastThink;
     property LastPhase: TStreamPhase read FLastPhase;
@@ -376,9 +381,16 @@ begin
   inherited Create;
   FWasRunning := False;
   FTurnStartedAt := 0;
+  FTurnEnded := False;
   FLastText := '';
   FLastThink := '';
   FLastPhase := spNone;
+end;
+
+function TLoopStatePump.ConsumeTurnEnded: Boolean;
+begin
+  Result := FTurnEnded;
+  FTurnEnded := False;
 end;
 
 function TLoopStatePump.PumpStream(ASession: TuiSession;
@@ -416,6 +428,7 @@ var
   Snap: TSessionSnapshot;
   St: TTuiStatusInfo;
   WI: TTuiWorkspaceInfo;
+  LRun: Boolean;
 begin
   Result := False;
   if (ASession = nil) or (ASnapPort = nil) then
@@ -445,8 +458,10 @@ begin
   St.Workspace := WI.State;
   St.WorkspaceActive := WI.Active;
   St.WorkspaceNote := WI.Note;
-  TuiLatchTurnStart(TuiTurnActive(St.State), FWasRunning,
-    ANowSec, FTurnStartedAt);
+  LRun := TuiTurnActive(St.State);
+  if TuiLatchTurnStart(LRun, FWasRunning, ANowSec, FTurnStartedAt) and
+     not LRun then
+    FTurnEnded := True;
   St.TurnStartedAt := FTurnStartedAt;
   ASession.UpdateStatus(St);
   ASession.UpdateSide(code888.tui.session.derive.TuiSideFromSnapshot(Snap));
@@ -500,6 +515,7 @@ var
   Snap: TSessionSnapshot;
   St: TTuiStatusInfo;
   WI: TTuiWorkspaceInfo;
+  LRun: Boolean;
 begin
   Result := False;
   if ASession = nil then
@@ -550,8 +566,10 @@ begin
   St.Workspace := WI.State;
   St.WorkspaceActive := WI.Active;
   St.WorkspaceNote := WI.Note;
-  TuiLatchTurnStart(TuiTurnActive(St.State), FWasRunning,
-    ANowSec, FTurnStartedAt);
+  LRun := TuiTurnActive(St.State);
+  if TuiLatchTurnStart(LRun, FWasRunning, ANowSec, FTurnStartedAt) and
+     not LRun then
+    FTurnEnded := True;
   St.TurnStartedAt := FTurnStartedAt;
   ASession.UpdateStatus(St);
   ASession.UpdateSide(code888.tui.session.derive.TuiSideFromSnapshot(Snap));

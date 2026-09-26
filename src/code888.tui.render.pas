@@ -81,15 +81,16 @@ type
     FDirty: TTuiDirtySet;
     function FlowFor(AModel: TScrollbackModel; ABlock: Integer):
       TBlockRenderLineArray;
-    function RowTextEquals(ABuf: TBuffer; ARow: Integer; const AText: string): Boolean;
+    function RowTextEquals(ABuf: TBuffer; ARow: Integer; const AText: string;
+      ALeftX: Integer): Boolean;
     { t04 单一实现入口（公开 Render 双重载均转发至此；零重复逻辑） }
     procedure DoRender(AModel: TScrollbackModel; ARow0: Int64;
       ABuf: TBuffer; const ATheme: TRenderTheme;
       const AFold: TScrollbackFoldOptions;
       const ASelection: TTextSelection; AHeight: Integer;
-      ATopRow: Integer; AImagePixels: Boolean);
+      ATopRow: Integer; AImagePixels: Boolean; ALeftX, AColWidth: Integer);
     procedure WriteRow(ABuf: TBuffer; ARow: Integer; const AView: TScrollbackViewLine;
-      const ABase: TStyle; const ASyntax: array of TColor);
+      const ABase: TStyle; const ASyntax: array of TColor; ALeftX: Integer);
   public
     constructor Create;
     destructor Destroy; override;
@@ -101,15 +102,19 @@ type
     procedure Render(AModel: TScrollbackModel; ARow0: Int64;
       ABuf: TBuffer; const ATheme: TRenderTheme;
       const AFold: TScrollbackFoldOptions; AHeight: Integer = -1;
-      ATopRow: Integer = 0); overload;
+      ATopRow: Integer = 0; ALeftX: Integer = 0;
+      AColWidth: Integer = 0); overload;
 
     { 单一入口（规范形）：带选区 + 像素协议全参；上一重载转发至此，
-      行循环单点实现。 }
+      行循环单点实现。
+      SESSION-TREE：ALeftX = 主列左缘（左树在场 = 32，否则 0），
+      AColWidth = 主列宽（0 = 整 buffer 宽；换行宽度与图片居中同源）。 }
     procedure Render(AModel: TScrollbackModel; ARow0: Int64;
       ABuf: TBuffer; const ATheme: TRenderTheme;
       const AFold: TScrollbackFoldOptions;
       const ASelection: TTextSelection; AHeight: Integer = -1;
-      ATopRow: Integer = 0; AImagePixels: Boolean = False); overload;
+      ATopRow: Integer = 0; AImagePixels: Boolean = False;
+      ALeftX: Integer = 0; AColWidth: Integer = 0); overload;
 
     { S46：滚动区相对行 → 末帧映射。True = 滞留可用；AChromeBlock >= 0 命中
       边框行（归属块，AAdjusted 无效），否则 AAdjusted = 该行减其上方边框行数。
@@ -427,27 +432,28 @@ end;
 procedure TScrollbackRenderer.Render(AModel: TScrollbackModel; ARow0: Int64;
   ABuf: TBuffer; const ATheme: TRenderTheme;
   const AFold: TScrollbackFoldOptions; AHeight: Integer = -1;
-  ATopRow: Integer = 0);
+  ATopRow: Integer = 0; ALeftX: Integer = 0; AColWidth: Integer = 0);
 begin
   DoRender(AModel, ARow0, ABuf, ATheme, AFold, Default(TTextSelection),
-    AHeight, ATopRow, False);
+    AHeight, ATopRow, False, ALeftX, AColWidth);
 end;
 
 procedure TScrollbackRenderer.Render(AModel: TScrollbackModel; ARow0: Int64;
   ABuf: TBuffer; const ATheme: TRenderTheme;
   const AFold: TScrollbackFoldOptions;
   const ASelection: TTextSelection; AHeight: Integer = -1;
-  ATopRow: Integer = 0; AImagePixels: Boolean = False);
+  ATopRow: Integer = 0; AImagePixels: Boolean = False;
+  ALeftX: Integer = 0; AColWidth: Integer = 0);
 begin
   DoRender(AModel, ARow0, ABuf, ATheme, AFold, ASelection,
-    AHeight, ATopRow, AImagePixels);
+    AHeight, ATopRow, AImagePixels, ALeftX, AColWidth);
 end;
 
 procedure TScrollbackRenderer.DoRender(AModel: TScrollbackModel; ARow0: Int64;
   ABuf: TBuffer; const ATheme: TRenderTheme;
   const AFold: TScrollbackFoldOptions;
   const ASelection: TTextSelection; AHeight: Integer;
-  ATopRow: Integer; AImagePixels: Boolean);
+  ATopRow: Integer; AImagePixels: Boolean; ALeftX, AColWidth: Integer);
 var
   LView: array of TScrollbackViewLine;
   LCount, I: Integer;
@@ -481,6 +487,8 @@ var
     比较与回填共用同一值，命中/未命中路径均单次） }
   LSelHash: QWord;
   LEvals: Integer;
+  { SESSION-TREE：主列绘制域（AColWidth=0 回落整 buffer 宽） }
+  LColW: Integer;
 
   { 结算当前图片块：完全可见整图放置（零回归）；部分可见（滚动中）
     刀 60 source-crop——按块内可见 cell 行带裁剪：kitty 发源像素带
@@ -553,10 +561,15 @@ var
 begin
   if AHeight < 0 then
     AHeight := ABuf.Height;
+  LColW := AColWidth;
+  if LColW <= 0 then
+    LColW := ABuf.Width - ALeftX;
+  if LColW < 1 then
+    LColW := 1;
   LSticky := AModel.StickyHeader(ARow0);
   if LSticky.BlockIndex >= 0 then
   begin
-    ABuf.SetString(0, ATopRow, LSticky.Text, ATheme.User);
+    ABuf.SetString(ALeftX, ATopRow, LSticky.Text, ATheme.User);
     Dec(AHeight);
   end;
   LCount := AHeight;
@@ -699,7 +712,7 @@ begin
     if LSame then
       LSame := (FCacheDim[I] = LChromeDim);
     if LSame and (not LCurrHalf) then
-      LSame := RowTextEquals(ABuf, LDstRow, LView[I].Text);
+      LSame := RowTextEquals(ABuf, LDstRow, LView[I].Text, ALeftX);
     if not LSame then
     begin
       LStyle := StyleForKind(ATheme, LKind);
@@ -712,7 +725,8 @@ begin
         LView[I].Tokens := TokenizeLine(LView[I].Text, LView[I].Lang)
       else
         SetLength(LView[I].Tokens, 0);
-      WriteRow(ABuf, LDstRow, LView[I], LStyle, ATheme.SyntaxPalette);
+      WriteRow(ABuf, LDstRow, LView[I], LStyle, ATheme.SyntaxPalette,
+        ALeftX);
       if I < System.Length(FCacheText) then
         FCacheText[I] := LView[I].Text;
       if I < System.Length(FCacheKind) then
@@ -729,7 +743,7 @@ begin
     begin
       if I < System.Length(FCacheText) then
       begin
-        ABuf.SetString(0, I, '', ATheme.Agent);
+        ABuf.SetString(ALeftX, I, '', ATheme.Agent);
         FCacheText[I] := '';
       end;
     end;
@@ -743,9 +757,9 @@ begin
   begin
     if LImgPlaces[I].Half then
     begin
-      LX := (Integer(ABuf.Width) - LImgPlaces[I].Cols) div 2;
-      if LX < 0 then
-        LX := 0;
+      LX := ALeftX + (LColW - LImgPlaces[I].Cols) div 2;
+      if LX < ALeftX then
+        LX := ALeftX;
       for LR := 0 to LImgPlaces[I].Rows - 1 do
       begin
         for LC := 0 to LImgPlaces[I].Cols - 1 do
@@ -774,9 +788,9 @@ begin
         TImageManager.Resolve 上层队列，终端 P5 回接前无调用点）——kitty
         原生直传暂不可达，降级半块真彩（与 ipHalfBlock 同画法；解码失败
         则保留占位文本，fail-closed 不抛）。 }
-      LX := (Integer(ABuf.Width) - LImgPlaces[I].Cols) div 2;
-      if LX < 0 then
-        LX := 0;
+      LX := ALeftX + (LColW - LImgPlaces[I].Cols) div 2;
+      if LX < ALeftX then
+        LX := ALeftX;
       LHalfCols := 0;
       LHalfRows := 0;
       LHalfCells := nil;
@@ -818,14 +832,14 @@ end;
 { 行拼装与装饰委托 render.row（FColMap 行间复用、只扩不缩，稳态零分配） }
 procedure TScrollbackRenderer.WriteRow(ABuf: TBuffer; ARow: Integer;
   const AView: TScrollbackViewLine; const ABase: TStyle;
-  const ASyntax: array of TColor);
+  const ASyntax: array of TColor; ALeftX: Integer);
 begin
-  RenderRow(ABuf, ARow, AView, ABase, ASyntax, FColMap);
+  RenderRow(ABuf, ARow, AView, ABase, ASyntax, FColMap, ALeftX);
 end;
 
 { 目标 buffer 行当前文本是否与期望一致（换 buffer/外部改写时缓存自动失效）—零分配路径：直比 Glyph.Len/Bytes，避免 CellGlyphAsString+Copy 的每字符临时串 }
 function TScrollbackRenderer.RowTextEquals(ABuf: TBuffer; ARow: Integer;
-  const AText: string): Boolean;
+  const AText: string; ALeftX: Integer): Boolean;
 var
   LPos: Integer;
   LCell: PCell;
@@ -834,7 +848,7 @@ begin
     Exit(False);
   for LPos := 0 to System.Length(AText) - 1 do
   begin
-    LCell := ABuf.CellAt(LPos, ARow);
+    LCell := ABuf.CellAt(ALeftX + LPos, ARow);
     { 换 buffer / 极窄宽下 CellAt 越界返回 nil（core 契约），按不等处理 }
     if LCell = nil then
       Exit(False);

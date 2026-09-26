@@ -25,10 +25,13 @@ type
 { 反色：交换前景/背景 }
 function RenderRowInvertStyle(const A: TStyle): TStyle;
 
-{ 单行写入：有 token 按 token 分色，无选区走 token 路径，有选区走反色覆盖 }
+{ 单行写入：有 token 按 token 分色，无选区走 token 路径，有选区走反色覆盖。
+  ALeftX = 主列左缘（左树在场时 = 32，无左树 = 0）：文本列 0 起画在 ALeftX，
+  文本列算术仍以 0 为基准（AColMap/选区 run 不变）。 }
 procedure RenderRow(ABuf: TBuffer; ARow: Integer;
   const AView: TScrollbackViewLine; const ABase: TStyle;
-  const ASyntax: array of TColor; var AColMap: TColMapArray);
+  const ASyntax: array of TColor; var AColMap: TColMapArray;
+  ALeftX: Integer = 0);
 
 implementation
 
@@ -41,7 +44,8 @@ end;
 
 procedure RenderRow(ABuf: TBuffer; ARow: Integer;
   const AView: TScrollbackViewLine; const ABase: TStyle;
-  const ASyntax: array of TColor; var AColMap: TColMapArray);
+  const ASyntax: array of TColor; var AColMap: TColMapArray;
+  ALeftX: Integer);
 var
   I, LCol, LColTo, LByteCur, LByteTo: Integer;
   LRun: TScrollbackSelRun;
@@ -113,7 +117,7 @@ begin
       if LTokI >= System.Length(AView.Tokens) then
       begin
         if LByteCur < LLen then
-          ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LLen - LByteCur, MaxInt, ABase);
+          ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LLen - LByteCur, MaxInt, ABase);
         Break;
       end;
       LTokByteFrom := AView.Tokens[LTokI].ByteFrom;
@@ -127,14 +131,14 @@ begin
       if LTokFrom >= LEnd then
       begin
         if LByteCur < LLen then
-          ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LLen - LByteCur, MaxInt, ABase);
+          ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LLen - LByteCur, MaxInt, ABase);
         Break;
       end;
       if LTokFrom > LCol then
       begin
         LByteTo := LTokByteFrom;
         if LByteTo > LByteCur then
-          ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LByteTo - LByteCur, MaxInt, ABase);
+          ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LByteTo - LByteCur, MaxInt, ABase);
         LCol := LTokFrom;
         LByteCur := LByteTo;
       end;
@@ -148,7 +152,7 @@ begin
         begin
           if AView.Tokens[LTokI].Kind = tkText then LStyle := ABase
           else begin LStyle := ABase; if Ord(AView.Tokens[LTokI].Kind) < System.Length(ASyntax) then LStyle.Fg := ASyntax[Ord(AView.Tokens[LTokI].Kind)]; end;
-          ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LSegEndByte - LByteCur, MaxInt, LStyle);
+          ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LSegEndByte - LByteCur, MaxInt, LStyle);
         end;
         LCol := LTokTo;
         LByteCur := LSegEndByte;
@@ -159,7 +163,7 @@ begin
         begin
           if AView.Tokens[LTokI].Kind = tkText then LStyle := ABase
           else begin LStyle := ABase; if Ord(AView.Tokens[LTokI].Kind) < System.Length(ASyntax) then LStyle.Fg := ASyntax[Ord(AView.Tokens[LTokI].Kind)]; end;
-          ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LSegEndByte - LByteCur, MaxInt, LStyle);
+          ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LSegEndByte - LByteCur, MaxInt, LStyle);
         end;
         LCol := LTokTo;
         LByteCur := LSegEndByte;
@@ -177,7 +181,7 @@ begin
     begin
       LByteTo := ColToByte(LRun.ColFrom);
       if LByteTo > LByteCur then
-        ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LByteTo - LByteCur, MaxInt, ABase);
+        ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LByteTo - LByteCur, MaxInt, ABase);
       LCol := LRun.ColFrom;
       LByteCur := LByteTo;
       if LCol >= LEnd then Break;
@@ -186,14 +190,14 @@ begin
     if LColTo > LEnd then LColTo := LEnd;
     LByteTo := ColToByte(LColTo);
     if LByteTo > LByteCur then
-      ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LByteTo - LByteCur, MaxInt, RenderRowInvertStyle(ABase));
+      ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LByteTo - LByteCur, MaxInt, RenderRowInvertStyle(ABase));
     LCol := LColTo;
     LByteCur := LByteTo;
     if LCol >= LEnd then Break;
   end;
   if LCol < LEnd then
     if LByteCur < LLen then
-      ABuf.SetStringP(LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LLen - LByteCur, MaxInt, ABase);
+      ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LLen - LByteCur, MaxInt, ABase);
 end;
 
 end.
