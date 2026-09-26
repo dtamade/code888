@@ -71,6 +71,25 @@ type
     TopPad: Integer;     { tall：1；否则 0 }
   end;
 
+{ 三列列预算（纯决策面，零 I/O）：一次算清「左树 / 主列 / 右栏」三段宽度。
+  装配层（TuiLayoutTree）只把它铺成 rect，不再自己挤宽度。 }
+  TColumnBudget = record
+    TreeW: Integer;      { 左树宽；0 = 不给 }
+    MainX, MainW: Integer;  { 主列区（未扣左树） }
+    SideX, SideW: Integer;  { 右栏；SideW=0 = 不给 }
+  end;
+
+{ 列预算单源（导航优先于装饰，LAYOUT §4 三列仲裁）：
+  1. 窄屏/非 wide → 全不给（单列）；
+  2. 左树要先占 kTreeW；占完主列还剩 ≥ kMainMinW 才给；
+  3. 右栏从**剩余**宽度里取：封顶 min(W div 3, kSideMaxW)——只缩不涨——
+     下限 kSideMinW，给不出下限就整块不给（回落成「右栏满宽 + 无树」）。 }
+function TuiColumnBudget(AWidth: Integer; ASideWanted,
+  ATreeWanted: Boolean): TColumnBudget;
+
+{ 右栏目标宽（单源）：min(W div 3, kSideMaxW) }
+function TuiSideRailW(AWidth: Integer): Integer;
+
 { 右栏容纳判定：sideW = min(W div 3, kSideMaxW) ≥ kSideMinW 且 主列 ≥ kMainMinW }
 function TuiTrySide(AWidth: Integer): Boolean;
 
@@ -90,10 +109,16 @@ function TuiSubviewLines(AHeight, AInputLines: Integer): Integer;
 function TuiLayout(AWidth, AHeight: Integer; ASideWanted: Boolean;
   AInputLines: Integer = 1): TTuiLayout;
 
+{ 同上但右栏宽由调用方给定（ARailW=0 → 单列）。列预算收窄右栏后重算
+  纵向轨走这条（主列宽变了，纵向分轨要跟着重算，断点判定仍按整宽）。 }
+function TuiLayoutRailW(AWidth, AHeight, ARailW,
+  AInputLines: Integer): TTuiLayout;
+
 { 布局生成（含左树）：TreeWanted=False 或容纳失败时 Tree 为空矩；
   左树占主列左 32 列，主列区 rect（Scrollback/Status/Composer/Workbench/
-  Subview/Hint）X 右移并收窄 32，右栏不动（互不抢占）；
-  窄屏/非 wide/主列扣 32 后不足最小宽时 Tree 恒空（不挤压）。 }
+  Subview/Hint）X 右移并收窄 32；三列仲裁走 TuiColumnBudget（导航优先：
+  右栏在 141-160 列区间收窄换树，宽度表见 LAYOUT §4.6）；窄屏/非 wide 时
+  Tree 恒空。 }
 function TuiLayoutTree(AWidth, AHeight: Integer; ASideWanted, ATreeWanted: Boolean;
   AInputLines: Integer = 1): TTuiLayout;
 
@@ -105,9 +130,7 @@ var
 begin
   if AWidth < kWBreakNarrow then
     Exit(False);
-  SideW := AWidth div 3;
-  if SideW > kSideMaxW then
-    SideW := kSideMaxW;
+  SideW := TuiSideRailW(AWidth);
   MainW := AWidth - kSideGap - SideW;
   Result := (SideW >= kSideMinW) and (MainW >= kMainMinW);
 end;
@@ -115,8 +138,7 @@ end;
 function TuiTryTree(AWidth: Integer): Boolean;
 begin
   { wide 专属 + 整宽扣 32 后仍能放下主列最小宽（树单独存在时的必要条件；
-    与右栏同开的三列挤压由 TuiLayoutTree 按实际 Scrollback 宽度再守一次，
-    此处不抢占右栏判定）。 }
+    与右栏同开时的三列仲裁在 TuiColumnBudget——那里右栏让位，此处不参与）。 }
   if not TuiTrySide(AWidth) then
     Exit(False);
   Result := (AWidth - kTreeW) >= kMainMinW;
@@ -154,10 +176,55 @@ begin
   Result := LMax;
 end;
 
-function TuiLayout(AWidth, AHeight: Integer; ASideWanted: Boolean;
+function TuiSideRailW(AWidth: Integer): Integer;
+begin
+  Result := AWidth div 3;
+  if Result > kSideMaxW then
+    Result := kSideMaxW;
+  if Result < 0 then
+    Result := 0;
+end;
+
+{ 三列列预算（导航优先于装饰）：左树先占 kTreeW，右栏从剩余宽度里取且
+  只缩不涨（封顶 TuiSideRailW），给不出 kSideMinW 就整块不给。
+  纯函数、单源——装配层（TuiLayoutTree）只铺 rect，不再自己挤宽度。 }
+function TuiColumnBudget(AWidth: Integer; ASideWanted,
+  ATreeWanted: Boolean): TColumnBudget;
+var
+  LRailWant, LRailCap, LLeft: Integer;
+begin
+  Result := Default(TColumnBudget);
+  Result.MainX := 0;
+  Result.MainW := AWidth;
+  if not TuiTrySide(AWidth) then
+    Exit;   { 非 wide：单列，右栏与左树都不给 }
+
+  LRailWant := 0;
+  if ASideWanted then
+    LRailWant := TuiSideRailW(AWidth);
+
+  { 左树优先：占 kTreeW 后主列仍须 ≥ kMainMinW（判据单源 TuiTryTree） }
+  if ATreeWanted and TuiTryTree(AWidth) then
+    Result.TreeW := kTreeW;
+
+  { 右栏从剩余宽度里取（只缩不涨）；主列「够宽」按**内容**算：kMainMinW
+    是留白内的净宽，宽屏另有 kPadNormal 两侧留白要扣掉 }
+  LLeft := AWidth - Result.TreeW;
+  LRailCap := LLeft - kSideGap - kMainMinW - 2 * kPadNormal;
+  if LRailCap > LRailWant then
+    LRailCap := LRailWant;
+  if LRailCap >= kSideMinW then
+  begin
+    Result.SideW := LRailCap;
+    Result.SideX := LLeft - kSideGap - LRailCap;
+    Result.MainW := Result.SideX;
+  end;
+end;
+
+function TuiLayoutRailW(AWidth, AHeight, ARailW,
   AInputLines: Integer): TTuiLayout;
 var
-  BottomH, SideW, MainW: Integer;
+  BottomH, MainW: Integer;
   LInput, LWBH, LSubH: Integer;
 begin
   Result := Default(TTuiLayout);
@@ -209,14 +276,13 @@ begin
     Result.PadR := kPadNormal;
   end;
 
-  { 右栏：wide 且 SideWanted }
-  if (Result.Breakpoint = bpWide) and ASideWanted then
+  { 右栏：调用方给定宽（0 = 单列）；断点仍按整宽判定，不因收窄降级 }
+  if (Result.Breakpoint = bpWide) and (ARailW > 0) then
   begin
-    SideW := AWidth div 3;
-    if SideW > kSideMaxW then
-      SideW := kSideMaxW;
-    MainW := AWidth - kSideGap - SideW;
-    Result.Side := TRect.Make(MainW + kSideGap, Result.TopPad, SideW,
+    MainW := AWidth - kSideGap - ARailW;
+    if MainW < 0 then
+      MainW := 0;
+    Result.Side := TRect.Make(MainW + kSideGap, Result.TopPad, ARailW,
       AHeight - Result.TopPad - BottomH);
   end
   else
@@ -252,6 +318,17 @@ begin
     AHeight - Result.TopPad - BottomH);
 end;
 
+function TuiLayout(AWidth, AHeight: Integer; ASideWanted: Boolean;
+  AInputLines: Integer): TTuiLayout;
+var
+  LRailW: Integer;
+begin
+  LRailW := 0;
+  if ASideWanted then
+    LRailW := TuiSideRailW(AWidth);
+  Result := TuiLayoutRailW(AWidth, AHeight, LRailW, AInputLines);
+end;
+
 { 主列区 rect 右移并收窄 kTreeW（仅 Width>0 时；空矩保持空，不挤压） }
 procedure TuiShiftMain(var R: TRect);
 begin
@@ -262,29 +339,24 @@ end;
 function TuiLayoutTree(AWidth, AHeight: Integer; ASideWanted, ATreeWanted: Boolean;
   AInputLines: Integer): TTuiLayout;
 var
-  Base: TTuiLayout;
+  Bud: TColumnBudget;
+  LRailW: Integer;
 begin
-  if not ATreeWanted then
+  Bud := TuiColumnBudget(AWidth, ASideWanted, ATreeWanted);
+  { 列预算为空（窄屏/普通宽）：走无树单源，右栏判定与 TuiLayout 一致 }
+  if Bud.TreeW = 0 then
     Exit(TuiLayout(AWidth, AHeight, ASideWanted, AInputLines));
-  Base := TuiLayout(AWidth, AHeight, ASideWanted, AInputLines);
-  Result := Base;
-  { wide 专属：窄屏/普通宽一律隐藏，不挤压 }
-  if Base.Breakpoint <> bpWide then
-    Exit;
-  if not TuiTryTree(AWidth) then
-    Exit;
-  { 三列同开时主列扣 32 后仍须 ≥ 最小宽，否则 Tree 恒空（不挤压右栏） }
-  if Base.Scrollback.Width - kTreeW < kMainMinW then
-    Exit;
-  Result.Tree := TRect.Make(0, Base.Scrollback.Top, kTreeW,
-    Base.Scrollback.Height);
+  { 三列同开：右栏可能比单列时窄（141-156 区间收窄换树），纵向轨跟着重算 }
+  LRailW := Bud.SideW;
+  Result := TuiLayoutRailW(AWidth, AHeight, LRailW, AInputLines);
+  Result.Tree := TRect.Make(0, Result.Scrollback.Top, Bud.TreeW,
+    Result.Scrollback.Height);
   TuiShiftMain(Result.Scrollback);
   TuiShiftMain(Result.Status);
   TuiShiftMain(Result.Composer);
   TuiShiftMain(Result.Workbench);
   TuiShiftMain(Result.Subview);
   TuiShiftMain(Result.Hint);
-  { Side 不动：左右栏互不抢占 }
 end;
 
 end.

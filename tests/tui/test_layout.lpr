@@ -6,6 +6,11 @@ program test_layout;
  *  2) 右栏容纳判定边界（TuiTrySide）
  *  3) 全尺寸扫描属性测试（W∈[20,300]×H∈[5,60]）：
  *     不重叠、纵向 Sum=全屏、宽度不越界
+ *  4) 左树容纳判定（TuiTryTree）
+ *  5) 三列列预算单源（TuiColumnBudget，导航优先于装饰，LAYOUT §4.6）
+ *  6) 含树装配（TuiLayoutTree）
+ *  7) 含树全尺寸扫描：右栏只缩不涨 + 各列拼满整宽 + 装配 == 预算
+ *  8) 工作台动态高度（S19）
  *}
 
 {$I nextpas.core.settings.inc}
@@ -189,7 +194,48 @@ begin
   CheckTrue(not TuiTryTree(79), '79 narrow');
 end;
 
-{ 左树装配：占主列左 32 列，主列区右移收窄，右栏不动；不足恒空不挤压 }
+{ 三列列预算单源（导航优先于装饰）：树先占 32，右栏只从剩余里取且只缩不涨，
+  给不出 kSideMinW 就整块不给。design4 定稿宽 152 正是被旧规则挤掉树的那一档。 }
+procedure TestColumnBudget;
+var
+  Bd: TColumnBudget;
+begin
+  Bd := TuiColumnBudget(100, True, True);
+  CheckEqual(0, Bd.TreeW, 'narrow: no tree');
+  CheckEqual(0, Bd.SideW, 'narrow: no rail');
+  CheckEqual(100, Bd.MainW, 'narrow: main takes all');
+
+  { design4 定稿宽 152：旧规则右栏先拿 44，树被挤掉（实测 sb=107 左 108 列
+    全空）；新规则右栏让到 35，树与主列都在场。 }
+  Bd := TuiColumnBudget(152, True, True);
+  CheckEqual(32, Bd.TreeW, '152: tree wins');
+  CheckEqual(35, Bd.SideW, '152: rail yields 44 -> 35');
+  CheckEqual(84, Bd.MainW, '152: main 84 (content 80)');
+  CheckEqual(32 + 84 + 1 + 35, 152, '152: columns tile the width exactly');
+
+  Bd := TuiColumnBudget(152, True, False);
+  CheckEqual(0, Bd.TreeW, '152 no tree: none');
+  CheckEqual(44, Bd.SideW, '152 no tree: rail keeps full width');
+  CheckEqual(107, Bd.MainW, '152 no tree: main 107');
+
+  Bd := TuiColumnBudget(130, True, True);
+  CheckEqual(32, Bd.TreeW, '130: tree kept');
+  CheckEqual(0, Bd.SideW, '130: rail cannot reach min -> dropped');
+
+  Bd := TuiColumnBudget(200, True, True);
+  CheckEqual(32, Bd.TreeW, '200: tree');
+  CheckEqual(44, Bd.SideW, '200: rail capped at 44');
+  CheckEqual(123, Bd.MainW, '200: main 123');
+
+  { 右栏只缩不涨：任何宽度下都不超过单列规则给的宽度 }
+  CheckEqual(44, TuiSideRailW(152), 'rail target = min(W div 3, 44)');
+  CheckEqual(33, TuiSideRailW(100), 'rail target at 100 = 33');
+  Bd := TuiColumnBudget(160, True, True);
+  CheckTrue(Bd.SideW <= TuiSideRailW(160), 'budget never widens the rail');
+end;
+
+{ 左树装配：占主列左 32 列，主列区右移收窄；右栏在三列同开时可让宽（见
+  TuiColumnBudget）；不足时 Tree 恒空不挤压。 }
 procedure TestLayoutTree;
 var
   L, B: TTuiLayout;
@@ -215,7 +261,7 @@ begin
   CheckEqual(32, L.Composer.X, 'composer shifts right');
   CheckEqual(L.Scrollback.Width, L.Composer.Width, 'composer same width as scrollback');
 
-  { 三列同开：右栏不动，主列扣 32 后仍 ≥ 80 }
+  { 三列同开：宽裕时右栏不受影响，主列扣 32 后仍 ≥ 80 }
   L := TuiLayoutTree(200, 24, True, True);
   B := TuiLayout(200, 24, True);
   CheckEqual(32, L.Tree.Width, 'triple fits at 200');
@@ -225,12 +271,17 @@ begin
   CheckTrue(L.Scrollback.Right <= L.Side.X, 'scrollback left of side');
   CheckTrue(L.Tree.Right <= L.Scrollback.X, 'tree left of scrollback');
 
-  { 三列挤压：130 主列 86 扣 32 后不足 80，Tree 恒空不挤压右栏 }
+  { 三列互挤：130 放不下「右栏 43 + 树 32」，列预算让装饰让位——树保留、
+    右栏整块不给（主列反而比单列时宽 9）。此前是树被挤掉、右栏满宽。 }
   L := TuiLayoutTree(130, 24, True, True);
-  CheckEqual(0, L.Tree.Width, 'triple squeeze hides tree');
+  CheckEqual(32, L.Tree.Width, 'tree wins over rail at 130');
+  CheckEqual(0, L.Side.Width, 'rail dropped when it cannot coexist');
+  CheckEqual(130 - 32, L.Scrollback.Width, 'main takes all but the tree');
+  L := TuiLayoutTree(130, 24, True, False);
   B := TuiLayout(130, 24, True);
-  CheckEqual(B.Scrollback.Width, L.Scrollback.Width, 'squeeze fallback equals base');
-  CheckEqual(B.Side.Width, L.Side.Width, 'squeeze side untouched');
+  CheckEqual(0, L.Tree.Width, 'tree off -> rail only');
+  CheckEqual(B.Side.Width, L.Side.Width, 'tree off leaves rail untouched');
+  CheckEqual(B.Scrollback.Width, L.Scrollback.Width, 'tree off main equals base');
 
   { 同宽单树可放：130 关右栏即放得下 }
   L := TuiLayoutTree(130, 24, False, True);
@@ -254,15 +305,24 @@ begin
         CheckTrue(L.Breakpoint = bpWide, 'tree only when wide');
         CheckEqual(32, L.Tree.Width, 'tree fixed 32');
         CheckEqual(0, L.Tree.X, 'tree at left');
-        CheckEqual(B.Scrollback.Width - 32, L.Scrollback.Width, 'carve 32');
-        CheckEqual(B.Side.Width, L.Side.Width, 'side untouched');
-        CheckEqual(B.Side.X, L.Side.X, 'side X untouched');
+        CheckTrue(L.Side.Width <= B.Side.Width, 'rail only shrinks, never grows');
+        if L.Side.Width > 0 then
+        begin
+          CheckEqual(W, L.Scrollback.Width + 32 + 1 + L.Side.Width,
+            'main + tree + gap + rail = full width');
+          CheckEqual(L.Scrollback.Right + 1, L.Side.X, 'rail hugs the main column');
+        end
+        else
+          CheckEqual(W, L.Scrollback.Width + 32, 'main + tree = full width');
         CheckTrue(L.Tree.Right <= L.Scrollback.X, 'tree left of scrollback');
         if L.Side.Width > 0 then
           CheckTrue(L.Scrollback.Right <= L.Side.X, 'scrollback left of side');
         CheckEqual(L.Scrollback.Top, L.Tree.Top, 'tree top aligned');
         CheckEqual(L.Scrollback.Height, L.Tree.Height, 'tree height aligned');
         CheckTrue(L.Scrollback.Width >= 80, 'main after carve >= 80');
+        { 装配必须等于列预算单源（决策面与装配面不各算一遍） }
+        CheckEqual(TuiColumnBudget(W, True, True).SideW, L.Side.Width,
+          'assembly consumes the column budget');
       end
       else
       begin
@@ -289,6 +349,7 @@ begin
   T.Test('workbench dynamic height (S19)', @TestWorkbenchHeight);
   T.Test('full-size scan invariants (M13 S9)', @TestScan);
   T.Test('tree capacity (SESSION-TREE)', @TestTryTree);
+  T.Test('three-column budget (SESSION-TREE)', @TestColumnBudget);
   T.Test('tree assembly (SESSION-TREE)', @TestLayoutTree);
   T.Test('tree full-size scan (SESSION-TREE)', @TestTreeScan);
 
