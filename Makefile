@@ -35,7 +35,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples
+	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-reactor bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples
 
 all: code888
 
@@ -303,6 +303,15 @@ bench-phase1: dirs check-core
 bench-sched: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/bench_sched $(ROOT)/benchmarks/sched/bench_sched.lpr
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_sched
+
+# reactor 高并发基准（C1-C5 架构答卷：1 reactor + 固定池承载 N 并发连接，
+# 线程数有界；对比 grok-build 912 线程。可选参：连接数 每连接请求数 池上限）
+REACTOR_BENCH_DIR = $(ROOT)/benchmarks/reactor
+bench-reactor: dirs check-core
+	$(FPC) $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) \
+		-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) \
+		-o$(BIN_DIR)/bench_reactor $(REACTOR_BENCH_DIR)/bench_reactor.lpr
+	$(BIN_DIR)/bench_reactor $(or $(REACTOR_CONNS),256) $(or $(REACTOR_REQS),4) $(or $(REACTOR_WORKERS),8)
 
 # M13 S2 — TUI 渲染管线基准（buffer diff / ANSI 后端，同上隔离）
 bench-tui: dirs check-core

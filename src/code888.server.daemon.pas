@@ -1345,7 +1345,9 @@ var
   More: Boolean;
 begin
   D := PReactorDrain(AData);
-  D^.Server.RetainInFlight;
+  { C5-A：Server 在飞保留已在「提交 drain」时刻做（OnReadable 跃迁处，与 drain
+    引用同一次临界区），覆盖「已提交未起跑」窗口；本任务不再重复保留，只在
+    退出时归还（与提交时的 +1 配对）。 }
   GConn := D^.Conn;
   GCurSink := D^.OutSink;
   try
@@ -1494,6 +1496,12 @@ begin
         begin
           D^.Active := True;
           Inc(D^.Refs);         { 已持 D^.Mu：直接 +1（与 Active 跃迁同一临界区） }
+          { C5-A 竞态修复：Server 在飞 +1 必须在「提交 drain」时刻做（与 drain
+            引用同一次跃迁），不能等 drain 任务起跑再 Retain——否则连接若在
+            「已提交未起跑」窗口被摘除，FreeDeferred 见无在飞会当场释放 Server，
+            drain 任务随后对已释放实例调 Retain → 访问违规（bench 256 并发
+            实测暴露）。 }
+          D^.Server.RetainInFlight;
           Submit := True;
         end;
       finally
