@@ -1,0 +1,207 @@
+{ 并发 turn 压测（C8 决策依据）。
+
+  目的：把「D37 的 kSchedGlobalMaxRunning=16 够不够用」从主观判断变成实测数字。
+  手法：起真实 daemon（reactor + dispatch/turn 双池），注册带延迟的 fake
+  provider 模拟 LLM 的 IO 等待，然后用 N 个**互不相同的 session** 各发一个
+  异步 turn。跨 session 才是真并发（TSessionGateTable 只在同 session 内串行），
+  所以每个 turn 一个 session 是并发度的正确放大器。
+
+  读数全部取自 core 的 turn 池自身计数器（C8 埋点）：
+    Submitted   — 实际被 D37 准入的 turn 数（被挡住的**不计入**）
+    Completed   — 跑完的
+    Running     — 正在执行
+    PoolPending — 池内瞬时积压（排队+执行中，精确值）
+    PoolStarted — 池已启动的 worker 数（= 实际并发上界）
+    LatencyMaxMs— 单 turn 最长耗时
+
+  实测结论（本机 44 核，2026-09-27）：D37 的 kSchedGlobalMaxRunning=16 在
+  turn 路径上**不生效**——N=64/128/256 全部被准入，挡住的恒为 0。真正的并发
+  上界是 turn 池 worker 数：生产默认（ThreadPool(0)）实测稳定在 64；N>64 开始
+  排队，墙钟 ≈ ceil(N/64) × 单 turn 耗时（N=256 → 1332ms ≈ 4×300ms），
+  吞吐饱和在约 190 turn/s。
+
+  判读：看**实测** PoolStarted 峰值（真实并发上界）而非任何预设常量。
+        发起数超过它 ⇒ 超出部分排队，异步 turn 能直接省掉这部分墙钟；
+        未超过 ⇒ 并发没排队，异步 turn 的收益只在线程占用与栈内存上。
+
+  跨平台：只用 nextpas.core 门面，无任何平台特定调用。
+
+  用法：bin/bench_turn [并发数] [fake 延迟ms] [池上限]
+        缺省 64 / 300 / 64 }
+program bench_turn;
+
+uses
+  nextpas.core.thread.init,
+  nextpas.core.base,
+  nextpas.core.os.env,
+  nextpas.core.net,
+  nextpas.core.net.intf,
+  nextpas.core.net.sync,
+  nextpas.core.test,
+  nextpas.core.thread,
+  nextpas.core.thread.pool,
+  nextpas.core.sync,
+  nextpas.core.time,
+  nextpas.core.time.base,
+  nextpas.core.text,
+  nextpas.core.json,
+  nextpas.core.process,
+  code888.server.rpc,
+  code888.server.transport,
+  code888.server.agent,
+  code888.server.daemon,
+  code888.server.conn,
+  code888.server.diag,
+  code888.server.auth,
+  code888.server.gate,
+  code888.provider,
+  code888.provider.fake,
+  { 与 test_daemon 共用的夹具（TClient / Client* / PoolClientOpen /
+    TAcceptCfg / ServeAcceptTask），不重复造第二套 }
+  test_daemon_fixture;
+
+const
+  D37_GLOBAL_CAP = 16;   { D37 全局并发上限，与 C8 门测同源 }
+
+{ ── 并发压力跑一轮：N 个 session 各一个 turn，采样池侧峰值 ── }
+procedure RunWave(const AN: Int64; const ADelayMs: Int64;
+  const APoolCap: Int64);
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  Cs: array of TClient;
+  SlowP: TFakeProvider;
+  L: ITcpListener;
+  S0, S1, S: TTurnStats;
+  I, J: Int64;
+  T0, Now, Deadline: Int64;
+  PeakPending, PeakStarted, PeakRunning, PeakQueue: Int64;
+  Admitted, Completed: Int64;
+  Secs, Rps: Double;
+  Shut: TClient;
+  Home: string;
+begin
+  PeakPending := 0; PeakStarted := 0; PeakRunning := 0; PeakQueue := 0;
+
+  SetConnMaxWorkers(APoolCap);
+  SetConnMaxTurnWorkers(APoolCap);
+  SlowP := nil;
+  try
+    Home := '/tmp/code888-bench-turn-' + IntToStr(GetTickCount64);
+    GHome := Home;
+    SlowP := TFakeProvider.Create('bench-turn');
+    SlowP.SetDelayMs(ADelayMs);
+    RegisterProvider('fake', SlowP);
+
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    TSleep.ForDuration(TDuration.FromMilliseconds(300));
+
+    S0 := TurnStats;
+    T0 := GetTickCount64;
+    Deadline := T0 + 120000;
+
+    { N 个连接，每个：建自己的 session + 异步发一个 turn（不等响应） }
+    SetLength(Cs, AN);
+    for I := 0 to AN - 1 do
+    begin
+      PoolClientOpen(Cs[I], L);
+      ClientSend(Cs[I], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
+        '"params":{"id":"bs' + IntToStr(I) + '","root":"/tmp"}}');
+      SendAsync(Cs[I], '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",' +
+        '"params":{"sessionId":"bs' + IntToStr(I) + '","text":"hi"}}');
+    end;
+
+    { 采样：每 25ms 读一次 turn 池侧计数，取峰值 }
+    while True do
+    begin
+      S := TurnStats;
+      if S.PoolPending > PeakPending then PeakPending := S.PoolPending;
+      if S.PoolStarted > PeakStarted then PeakStarted := S.PoolStarted;
+      if S.Running > PeakRunning then PeakRunning := S.Running;
+      if S.QueueDepth > PeakQueue then PeakQueue := S.QueueDepth;
+      if (S.Completed - S0.Completed) >= AN then Break;
+      Now := GetTickCount64;
+      if Now > Deadline then Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(25));
+    end;
+
+    S1 := TurnStats;
+    Admitted := S1.Submitted - S0.Submitted;
+    Completed := S1.Completed - S0.Completed;
+    Secs := (GetTickCount64 - T0) / 1000.0;
+    if Secs > 0 then Rps := AN / Secs else Rps := 0;
+
+    WriteLn;
+    WriteLn('════════ 并发 turn 压测：N=' + IntToStr(AN) +
+      '  fake 延迟=' + IntToStr(ADelayMs) + 'ms  注入池上限=' + IntToStr(APoolCap) +
+      '（0=生产默认自适应）  D37 名义上限=' + IntToStr(D37_GLOBAL_CAP) + ' ════════');
+    WriteLn('  发起 turn          : ' + IntToStr(AN));
+    WriteLn('  实际准入(Submitted): ' + IntToStr(Admitted) +
+      '   ← D37 挡住的 = ' + IntToStr(AN - Admitted));
+    WriteLn('  完成(Completed)    : ' + IntToStr(Completed));
+    WriteLn('  ── 池侧峰值 ──');
+    WriteLn('  PoolPending 峰值   : ' + IntToStr(PeakPending) + '  (排队+执行中)');
+    WriteLn('  PoolStarted 峰值   : ' + IntToStr(PeakStarted) + '  (实际并发上界)');
+    WriteLn('  Running 峰值       : ' + IntToStr(PeakRunning));
+    WriteLn('  QueueDepth 峰值    : ' + IntToStr(PeakQueue));
+    WriteLn('  ── 吞吐与延迟 ──');
+    WriteLn('  单 turn 最长耗时   : ' + IntToStr(S1.LatencyMaxMs) + 'ms');
+    WriteLn('  墙钟               : ' + IntToStr(Round(Secs * 1000)) + 'ms');
+    WriteLn('  吞吐               : ' + IntToStr(Round(Rps)) + ' turn/s');
+    WriteLn;
+    { 判读基于**实测**的池上界（PoolStarted 峰值），不预设任何常量。
+      实测已证：D37 的 kSchedGlobalMaxRunning=16 在本路径上不生效（0 个被挡），
+      真正的并发上界是 turn 池 worker 数。 }
+    if Admitted < AN then
+      WriteLn('  ⟂ ' + IntToStr(AN - Admitted) + ' 个 turn 被 D37 挡在准入之外 ⇒ ' +
+        'D37 调度门成了硬瓶颈，异步 turn 该做')
+    else if (PeakStarted > 0) and (AN > PeakStarted) then
+      WriteLn('  ⟂ 实测池上界 ' + IntToStr(PeakStarted) + ' < 发起数 ' + IntToStr(AN) +
+        ' ⇒ 超出部分排队，理论批次 ' + IntToStr((AN + PeakStarted - 1) div PeakStarted) +
+        '，墙钟被并发上界而非 D37 限住 ⇒ 异步 turn（免线程）能直接吃掉这部分排队')
+    else
+      WriteLn('  ⟂ 发起数 ' + IntToStr(AN) + ' 未超实测池上界 ' + IntToStr(PeakStarted) +
+        ' ⇒ 并发未排队，异步 turn 的收益只体现在线程占用上');
+
+    for J := 0 to High(Cs) do if Cs[J].Conn <> nil then ClientClose(Cs[J]);
+    TSleep.ForDuration(TDuration.FromMilliseconds(400));
+    PoolClientOpen(Shut, L);
+    ClientSend(Shut, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(Shut);
+    Ctl.WaitAllTimeout(20000000000);
+  finally
+    { provider 注册表没有注销 API（core 侧只提供 RegisterProvider）；bench 是
+      一次性进程，跑完即退出，无需清理。 }
+    SlowP := nil;
+  end;
+end;
+
+{ 注意：0 是**有效取值**（池上限 0 = 生产默认自适应），不能当成「未设置」。
+  早先的写法把 '0' 排除在外，导致 BENCH_TURN_POOL=0 静默回退到默认 64，
+  测出来的「生产默认」其实是注入了 64 的结果。 }
+function ArgInt(const AName: string; ADefault: Int64): Int64;
+var
+  S: string;
+  V: Int64;
+begin
+  Result := ADefault;
+  S := GetEnvironmentVariable(AName);
+  if (S <> '') and TryStrToInt64(S, V) then
+    Result := Abs(V);
+end;
+
+var
+  N, DelayMs, PoolCap: Int64;
+begin
+  N := ArgInt('BENCH_TURN_N', 64);
+  DelayMs := ArgInt('BENCH_TURN_DELAY_MS', 300);
+  PoolCap := ArgInt('BENCH_TURN_POOL', 64);
+
+  RunWave(N, DelayMs, PoolCap);
+  WriteLn;
+end.

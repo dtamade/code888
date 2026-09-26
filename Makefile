@@ -35,7 +35,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-reactor bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples
+	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-turn bench-reactor bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples
 
 all: code888
 
@@ -303,6 +303,17 @@ bench-phase1: dirs check-core
 bench-sched: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/bench_sched $(ROOT)/benchmarks/sched/bench_sched.lpr
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_sched
+
+# 并发 turn 压测（C8 决策依据：实测 D37 的 kSchedGlobalMaxRunning=16 够不够用。
+# N 个 session 各发一个异步 turn，采样 turn 池 PoolPending/PoolStarted 峰值；
+# 读数取自 core 池自身计数器。可选参：BENCH_TURN_N 并发数 BENCH_TURN_DELAY_MS
+# fake 延迟 BENCH_TURN_POOL 池上限）
+TURN_BENCH_DIR = $(ROOT)/benchmarks/turn
+bench-turn: dirs check-core
+	$(FPC) $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) \
+	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -Fu$(SERVER_TEST_DIR) \
+	-o$(BIN_DIR)/bench_turn $(TURN_BENCH_DIR)/bench_turn.lpr
+	$(BIN_DIR)/bench_turn
 
 # reactor 高并发基准（C1-C5 架构答卷：1 reactor + 固定池承载 N 并发连接，
 # 线程数有界；对比 grok-build 912 线程。可选参：连接数 每连接请求数 池上限）
