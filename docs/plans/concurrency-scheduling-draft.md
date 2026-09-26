@@ -401,3 +401,33 @@ payload 字符串）；关停竞态下 `SubmitDirect` 静默丢弃导致的大�
 门测：TC-MS-008（test_daemon：单连接单次 write 拼包连发 8 帧，响应到达顺序 =
 发送顺序）+ TC-MS-008a（test_agent：FreeDeferred 有在飞时非阻塞且不释放、最后
 `ReleaseInFlight` 触发实际释放）。
+
+#### C6：turn 执行池分离（2026-09-26 已冻结实现）
+
+**问题** —— C1 单池同时承载短帧分发（读帧→成帧→分发，须低延迟）与长 turn
+（`RunTurnAsync` 同步跑完整 LLM+工具，IO-bound 却占一个 worker 干等）。agent
+lane 准入 `kSchedAgentMaxRunning=8` → 多个长 turn 占满整池，读帧/控制请求
+（连 `cancel`）的 drain 任务排队；小核机（池=cores）下 8 个长 turn 直接死锁。
+
+**三仓对照（148 次调用实证，无一家同步 thread-per-turn）**：
+- codex：每 turn `tokio::spawn`；`turn/start` handler 微秒级返回（塞 channel +
+  回 turn_id），故 `turn/interrupt` 立即打断在跑的 turn；每 thread 一个
+  submission loop task。
+- opencode：turn 为 fiber（`Effect.forkIn`），等 LLM 时挂起不占线程，abort 靠
+  `Fiber.interrupt`；**短板**=任何同步阻塞（同步 fs、flock 轮询）卡住整个事件
+  循环——正是本门测用慢 fake 复现的形态。
+- grok-build：五层解耦（leader 独立子进程 + TUI 专用读线程 + 三层 spawn +
+  `biased select!` 把 cancel/quit 排在洪水之上 + `queue_depth` 埋点）；运行期
+  worker `min(cores,8)`。
+
+**修（线程模型下的等效止血 = 池分离）** —— `GConnMaxWorkers` 管短帧/连接任务
+（dispatch 池），新增 `GTurnMaxWorkers`（默认 0=自适应）管长 turn（turn 池）；
+关停先 dispatch 后 turn 再 DetachAll。fake provider 加可选 `SetDelayMs`（默认 0
+不变）复现 LLM IO 等待。
+
+**方向修正** —— §8 原写「三处建池收敛为一个进程级池」，本刀实测表明该方向**反
+了**：长 task（turn）与短分发（帧）挤一个池正是饥饿根源，三仓的先例都是**分离**
+而非收敛。收敛若要做，只能在「同长度任务」之间做（如连接任务之间），跨长度必分离。
+
+门测：TC-MS-009（两池各 2 + 慢 fake 400ms/turn，A/B 占满 turn 池时 C 的
+`session/create` 仍 <250ms；单池回退实测**挂死**=真门）。

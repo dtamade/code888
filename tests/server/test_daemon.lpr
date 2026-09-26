@@ -27,7 +27,9 @@ uses
   code888.server.diag,
   code888.version,
   code888.server.auth,
-  code888.server.gate;
+  code888.server.gate,
+  code888.provider,
+  code888.provider.fake;
 
 var
   GListener: ITcpListener;
@@ -105,6 +107,20 @@ begin
     if D.Ok and (D.Msg.Kind in [rkResult, rkError]) then
       Exit(Payload);
   until False;
+end;
+
+{ C6：非阻塞发一帧后不等响应（异步 turn 用；等响应会堵住调用方） }
+procedure SendAsync(var C: TClient; const AJson: string);
+var
+  F: string;
+begin
+  F := FramePayload(AJson);
+  try
+    C.Conn.Write(F[1], Length(F));
+  except
+    on E: ENetworkError do
+      ;
+  end;
 end;
 
 procedure ClientClose(var C: TClient);
@@ -1295,6 +1311,84 @@ begin
   CheckTrue(Pos('otel: not implemented', S) > 0, 'otel documented out');
 end;
 
+{ C6：长 turn 不饿死读帧/控制请求（turn 执行层池分离门测）。
+  两个池都设小（2），注册慢 fake（400ms/turn 模拟 LLM IO 等待）；A/B 各发起
+  异步慢 turn 占满 turn 池；此时 C 的 session/create（走 dispatch 池）必须
+  仍快速返回。修复前（单池）turn 堵满池 → C 的读帧排队（慢）；修复后
+  dispatch 池独立空载 → C 快。对应三仓：grok/codex async 让出、opencode
+  单线程事件循环，都是「长 turn 不堵 dispatch」。 }
+procedure TestTurnDoesNotStarveDispatch;
+const
+  SLOW_MS = 400;
+  POOL_N = 2;
+  FAST_LIMIT_MS = 250;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  CA, CB, CC, Shut: TClient;
+  D: TJsonRpcDecodeResult;
+  R, Home: string;
+  T0, T1, Elapsed: Int64;
+  SlowP, FastP: TFakeProvider;
+  L: ITcpListener;
+begin
+  SetConnMaxWorkers(POOL_N);      { dispatch 池小 }
+  SetConnMaxTurnWorkers(POOL_N);  { turn 池小（修复后与 dispatch 独立） }
+  SlowP := nil;
+  try
+    { 注册慢 fake 为全局默认（daemon 内部 server 经 ResolveNamedProvider('fake') 取） }
+    SlowP := TFakeProvider.Create('slow-turn');
+    SlowP.SetDelayMs(SLOW_MS);
+    RegisterProvider('fake', SlowP);
+
+    Home := '/tmp/code888-daemon-turn-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    TSleep.ForDuration(TDuration.FromMilliseconds(200));
+
+    { A、B：建会话 + 异步发起慢 turn（非阻塞，不等响应） }
+    PoolClientOpen(CA, L);
+    ClientSend(CA, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"ta","root":"/tmp"}}');
+    SendAsync(CA, '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"ta","text":"hi"}}');
+    PoolClientOpen(CB, L);
+    ClientSend(CB, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"tb","root":"/tmp"}}');
+    SendAsync(CB, '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"tb","text":"hi"}}');
+    { 让两个 turn 任务起跑、占满 turn 池 }
+    TSleep.ForDuration(TDuration.FromMilliseconds(80));
+
+    { C：dispatch 请求在 turn 堵满时仍应快速返回 }
+    PoolClientOpen(CC, L);
+    T0 := GetTickCount64;
+    R := ClientSend(CC, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"tc","root":"/tmp"}}');
+    T1 := GetTickCount64;
+    Elapsed := T1 - T0;
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'control create served during slow turns');
+    CheckTrue(Elapsed < FAST_LIMIT_MS, 'dispatch not starved by long turns (took ' +
+      IntToStr(Elapsed) + 'ms < ' + IntToStr(FAST_LIMIT_MS) + 'ms)');
+
+    ClientClose(CA); ClientClose(CB); ClientClose(CC);
+    TSleep.ForDuration(TDuration.FromMilliseconds(300));
+    PoolClientOpen(Shut, L);
+    R := ClientSend(Shut, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(Shut);
+    Ctl.WaitAllTimeout(10000000000);
+  finally
+    { 还原快 fake（避免污染后续用例的 turn 速度） }
+    if SlowP <> nil then
+    begin
+      FastP := TFakeProvider.Create('fake-reply');
+      RegisterProvider('fake', FastP);
+    end;
+    SetConnMaxWorkers(0);
+    SetConnMaxTurnWorkers(0);
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -1309,6 +1403,7 @@ begin
   T.Test('accept burst 16 drained (C2 TC-MS-004)', @TestDaemonAcceptBurst16);
   T.Test('reactor idle+active (C4 TC-MS-007)', @TestDaemonReactorIdleActive);
   T.Test('reactor frame order (C5 TC-MS-008)', @TestDaemonReactorFrameOrder);
+  T.Test('turn not starve dispatch (C6 TC-MS-009)', @TestTurnDoesNotStarveDispatch);
   T.Test('accept sched shedding (C3 TC-MS-005)', @TestDaemonAcceptSchedShedding);
   T.Test('accept maxconns cap (C3 TC-MS-006)', @TestDaemonAcceptMaxConns);
   T.Test('maxconns inject edges (C3)', @TestDaemonMaxConnsEdges);

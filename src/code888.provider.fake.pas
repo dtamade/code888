@@ -30,6 +30,9 @@ type
     FAPIKey: string;
     FBaseURL: string;
     FReplyText: string;
+    { C6：每请求模拟延迟（ms）——复现真实 LLM 的 IO 等待，用于 turn
+      执行层并发门测（默认 0 = 零延迟，既有行为不变） }
+    FDelayMs: Integer;
   public
     constructor Create(const AReplyText: string = 'fake-reply');
     procedure SetAPIKey(const Key: string);
@@ -40,6 +43,7 @@ type
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
     function GetModels: specialize TArray<TLLMModel>;
+    procedure SetDelayMs(const Ms: Integer);
     property ReplyText: string read FReplyText write FReplyText;
     property BaseURL: string read FBaseURL;
   end;
@@ -47,6 +51,15 @@ type
 procedure EnsureFakeRegistered(const ReplyText: string = 'fake-reply');
 
 implementation
+
+uses
+  nextpas.core.time,
+  nextpas.core.time.base;
+
+procedure TFakeProvider.SetDelayMs(const Ms: Integer);
+begin
+  FDelayMs := Ms;
+end;
 
 constructor TFakeCompletion.Create(const AReplyText: string);
 var
@@ -96,6 +109,7 @@ begin
   FReplyText := AReplyText;
   FAPIKey := '';
   FBaseURL := '';
+  FDelayMs := 0;        { C6：默认零延迟（既有行为不变） }
 end;
 
 function TFakeProvider.APIKey: string;
@@ -131,6 +145,9 @@ var
   I: Integer;
   Acc: string;
 begin
+  { C6：模拟 LLM 的 IO 等待（turn 执行层并发门测用；默认 0 不 sleep） }
+  if FDelayMs > 0 then
+    TSleep.ForDuration(TDuration.FromMilliseconds(FDelayMs));
   Body := FReplyText;
   if (Length(Messages) > 0) and (FReplyText = 'fake-echo') then
   begin

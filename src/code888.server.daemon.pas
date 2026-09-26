@@ -93,6 +93,9 @@ procedure ServeAcceptLoop(const AListener: ITcpListener; const AHome: string;
 { C1：连接层 worker 上限注入（0=自适应 core 按需启动；测试/运维可配固定值；
   负值归零；调用期解引，运行中 daemon 下次建池生效） }
 procedure SetConnMaxWorkers(AMax: Integer);
+{ C6：turn 执行池上限注入（与连接/帧分发池分离；0=自适应；负值归零；
+  门测设小值复现「长 turn 堵死读帧」；调用期解引，下次建循环生效） }
+procedure SetConnMaxTurnWorkers(AMax: Integer);
 function ConnMaxWorkers: Integer;
 
 { C3：MaxConns 在途上限注入（0=不限；负值归零；调用期解引，下次建循环生效） }
@@ -148,11 +151,17 @@ var
   GPool: IThreadPool;
 
 { C1 连接层固定 worker 池：上限恒定，不随连接数涨。
-  连接任务（ServeConnDirect + writer + 异步 turn）全进此池；
   默认 0 = 自适应（core platform_cpu_count，按需启动）；显式值覆盖。
-  调用期解引（ServeAcceptLoop 建池时读），运行中 daemon 下次建池生效。 }
+  调用期解引（ServeAcceptLoop 建池时读），运行中 daemon 下次建池生效。
+  C6：拆成两个池——GConnMaxWorkers 管**短帧/连接任务**（读帧→成帧→分发，
+  必须低延迟），GTurnMaxWorkers 管**长 turn 任务**（同步跑完整 LLM+工具，
+  IO-bound 但占一个 worker 干等）。三仓（grok/codex tokio async、opencode 单
+  线程事件循环）都是「turn 等 IO 让出线程，dispatch 永不饿死」；code888 线程
+  模型下等效止血 = 池分离：长 turn 只占 turn 池，dispatch 池始终空载，
+  读帧/cancel 永不被长 turn 堵住（小核机尤其：单池会被 8 个长 turn 占满）。 }
 var
   GConnMaxWorkers: Integer = 0;
+  GTurnMaxWorkers: Integer = 0;
 
 { C1：连接层 worker 上限注入（0=自适应；测试/运维可配固定值；负值归零） }
 procedure SetConnMaxWorkers(AMax: Integer);
@@ -160,6 +169,14 @@ begin
   if AMax < 0 then
     AMax := 0;
   GConnMaxWorkers := AMax;
+end;
+
+{ C6：turn 执行池上限注入（0=自适应；门测设小值复现「长 turn 堵死读帧」） }
+procedure SetConnMaxTurnWorkers(AMax: Integer);
+begin
+  if AMax < 0 then
+    AMax := 0;
+  GTurnMaxWorkers := AMax;
 end;
 
 function ConnMaxWorkers: Integer;
@@ -901,8 +918,10 @@ var
   SockRt: ITcpSocketRuntime;
   ConnGate: ITcpServerConnGate;
 begin
+  { C6：双池——Pool=短帧/连接任务（低延迟），GPool=长 turn 任务（独立，
+    长 turn 不再占用读帧 worker；dispatch 池始终空载） }
   Pool := ThreadPool(GConnMaxWorkers);
-  GPool := Pool;
+  GPool := ThreadPool(GTurnMaxWorkers);
   Gates := TSessionGateTable.Create;
   StopEv := Event;
   GStopEvent := StopEv;
@@ -945,6 +964,10 @@ begin
       会释放帧任务仍在用的 Server（DetachAll 在循环内即错）。
       C4：poller 已 close，DetachAll 用空 poller（只做 remove 无操作 +
       连接面收尾）。 }
+    { C6：先关 dispatch 池（短帧任务收尾，快），再关 turn 池（等长 turn），
+      两者都先于 DetachAll——turn 任务持有 Server 引用与出站队列，Server 在
+      DetachAll 里经 FreeDeferred 释放。 }
+    Pool.Shutdown;
     if GPool <> nil then
       GPool.Shutdown;
     ReactorDetachAll(GAcceptPoller);
