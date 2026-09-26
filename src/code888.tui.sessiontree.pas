@@ -62,6 +62,40 @@ const
   kTreeSummaryChars = 72;
   { 一个会话固定 3 行（SESSION-TREE.md §2：标题 + 2 行摘要）。 }
   kTreeSessionRows = 3;
+  { 左栏几何（SESSION-TREE.md §2，对 design5 左 32 列：内宽 x=1-31）：
+    树线 2、状态点/项目名 4、标题与摘要文本 6；chrome 4 行 =
+    工具栏 + 空行 + 搜索框 + 空行，内容首行 = y=5。**几何单源放本
+    单元**：渲染（sessiontree.view）与鼠标命中（TreeHitTest）同源，
+    两处各写一份必然漂移。 }
+  kTreeColInnerL = 1;
+  kTreeGuideX = 2;
+  kTreeBodyX = 4;
+  kTreeTextX = 6;
+  kTreeChromeRows = 4;
+  kTreeSearchRowY = 2;
+  { 工具栏标签（design5 y=1 左段 'Agents'）；右段 '[+]' 由渲染分样式落位。 }
+  kTreeToolbarLabel = 'Agents';
+  { '[+]' 占 3 格（'[' '+' ']'），右端对齐内容右界（滚动条在时让 1 列）。 }
+  kTreeNewBtnW = 3;
+
+type
+  { 鼠标命中面（SESSION-TREE.md §6 鼠标段；纯几何，零副作用）。
+    thkNone = 带内但不可操作（chrome 空行/搜索框占位/内容行右侧留白——
+      指针在带内即归树，不落到消息面）；thkNew = 工具栏 '[+]'；
+    thkProject = 项目头（点按折叠/展开，锚 opencode sidebar 插件 ▼/▶
+      点按切换）；thkSession = 会话块三行任一行（三行同属一块，锚
+    grok list_pane 行级命中：点哪行都是这条会话）；thkScrollTrack =
+    滚动条槽位列（拇指/上页/下页由调用方经 TuiScrollCtrl.Hit 判，
+    本单元不重算滑块几何）。Project/Session 未命中为 -1。 }
+  TTreeHitKind = (thkNone, thkNew, thkProject, thkSession, thkScrollTrack);
+
+  TTreeHit = record
+    Kind: TTreeHitKind;
+    Project: Integer;
+    Session: Integer;
+    Sub: Integer;   { thkSession 内行号 0/1/2 = 标题/摘要1/摘要2 }
+    Y: Integer;     { 命中行的带内局部行号（滚动条 hover 定位用） }
+  end;
 
 { 运行时状态词 → 请求档（工作/空闲/失败）；词表与 app.status 的
   TuiTurnActive 同源判定，空/未知词按 rsDone 收敛（不编造工作态）。 }
@@ -168,6 +202,23 @@ function TreePageSel(ASel, AStep, ACount: Integer): Integer;
 { 光标到首/尾（空表 → 0）。 }
 function TreeHomeSel(ACount: Integer): Integer;
 function TreeEndSel(ACount: Integer): Integer;
+
+{ ---- 鼠标命中面（SESSION-TREE.md §6 鼠标段；三仓对照见 §7） ----
+  坐标一律**树带内局部坐标**（ALocalX = AX - Tree.X，ALocalY = AY - Tree.Y），
+  纯几何零副作用：调用方先用上一帧落账的 Tree rect 判带（锚 grok
+  PaneAreas::hit_test「按上一帧缓存 rect 判指针落在哪块」），命中面再由
+  本单元按 ATop/AVisH 换算行归属（行 → 会话复用 TreeRowAt 单源）。 }
+{ 指针 → 命中面（AScrollable = 内容行数 > 视口行数 → 末列为滚动条槽位，
+  与渲染同一判据；ALocalW = 树带宽）。带内空白/搜索框占位 = thkNone
+  （仍属树带，调用方消费掉，不落到消息面）。 }
+function TreeHitTest(const AProjects: TTreeProjectArray;
+  const ASessions: TTreeSessionArray; ATop, AVisH, ALocalX, ALocalY,
+  ALocalW: Integer; AScrollable: Boolean): TTreeHit;
+{ 命中面相等（hover 变化判定：不变不重渲，锚 grok hovered_row_id 语义）。 }
+function TreeHitEq(const A, B: TTreeHit): Boolean;
+{ 滚轮步长（grok list_pane 视口封顶：步长不超过半个视口，小视口不一步
+  跨过整屏；AVisH < 1 → 1）。AVisH>=2 时返回 Min(ALines, AVisH div 2)。 }
+function TreeWheelLines(ALines, AVisH: Integer): Integer;
 
 implementation
 
@@ -682,6 +733,82 @@ begin
   if LIdx >= 0 then
     Exit(LIdx);
   Result := TreeMoveSel(ASel, 0, System.Length(A));
+end;
+
+{ 指针 → 命中面。行归属复用 TreeRowAt（行号空间单源），槽位列与
+  '[+]' 右端按渲染同一算式复算（内容右界 = 带宽-1，可滚时让 1 列给
+  滚动条）。抓取带比槽位宽 1 列（锚 grok scrollbar_grab_zone：滑块
+  轨 ±1 列容错，避免贴边难点）。 }
+function TreeHitTest(const AProjects: TTreeProjectArray;
+  const ASessions: TTreeSessionArray; ATop, AVisH, ALocalX, ALocalY,
+  ALocalW: Integer; AScrollable: Boolean): TTreeHit;
+var
+  LRight, LRow, LProj, LSess, LSub: Integer;
+  LKind: TTreeRowKind;
+begin
+  Result := Default(TTreeHit);
+  Result.Project := -1;
+  Result.Session := -1;
+  if (AVisH < 1) or (ALocalW < 1) or (ALocalX < 0) or (ALocalX >= ALocalW)
+    or (ALocalY < 0) then
+    Exit;
+  Result.Y := ALocalY;
+  LRight := ALocalW - 1;
+  if AScrollable then
+    Dec(LRight);   { 末列让给滚动条槽（与渲染同一判据） }
+  { 工具栏行：右端 3 格 = '[+]'（y=0 与内容行不重叠，优先判也无歧义） }
+  if ALocalY = 0 then
+  begin
+    if (ALocalX >= LRight - kTreeNewBtnW + 1) and (ALocalX <= LRight) then
+      Result.Kind := thkNew;
+    Exit;
+  end;
+  { 搜索框行与 chrome 空行：无命中面（点按无动作，诚实不假装可输入） }
+  if ALocalY < kTreeChromeRows then
+    Exit;
+  LRow := ALocalY - kTreeChromeRows;
+  if LRow >= AVisH then
+    Exit;
+  { 滚动条抓取带：槽位列 + 左邻 1 列容错 }
+  if AScrollable and (ALocalX >= LRight) then
+  begin
+    Result.Kind := thkScrollTrack;
+    Exit;
+  end;
+  LKind := TreeRowAt(AProjects, ASessions, ATop + LRow, LProj, LSess, LSub);
+  if LProj < 0 then
+    Exit;
+  Result.Project := LProj;
+  if LKind = trkProject then
+  begin
+    Result.Kind := thkProject;
+    Exit;
+  end;
+  if (LSess < 0) or (LSess > System.High(ASessions)) then
+  begin
+    Result.Project := -1;
+    Exit;
+  end;
+  Result.Kind := thkSession;
+  Result.Session := LSess;
+  Result.Sub := LSub;
+end;
+
+function TreeHitEq(const A, B: TTreeHit): Boolean;
+begin
+  Result := (A.Kind = B.Kind) and (A.Project = B.Project) and
+    (A.Session = B.Session);
+end;
+
+function TreeWheelLines(ALines, AVisH: Integer): Integer;
+begin
+  { 步长封顶到半个视口（grok list_pane：小视口不一步跨过整屏），
+    下限 1 行——AVisH=1 时半屏为 0，仍保 1 行可动。 }
+  Result := ALines;
+  if Result > AVisH div 2 then
+    Result := AVisH div 2;
+  if Result < 1 then
+    Result := 1;
 end;
 
 end.

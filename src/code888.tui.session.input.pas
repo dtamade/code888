@@ -23,6 +23,7 @@ uses
   code888.tui.port,
   code888.tui.review,
   code888.tui.session.state,
+  code888.tui.sessiontree,
   code888.tui.slash;
 
 type
@@ -134,10 +135,37 @@ type
   troPass/troIgnore）。 }
 function SessionTreeKeyOp(ATreeActive: Boolean; const AEv: TKeyEvent;
   AN: Integer): TSessionTreeKeyOp;
+type
+  { SESSION-TREE 左树鼠标决策（ApplyMouse 树段单源；facet 纯决策零副作用）。
+    ttmNone = 指针带内但无可执行动作（chrome 空行/搜索框占位/内容留白/
+    非左键/hover 未变）→ 事件仍被树带消费（不落到消息面），零副作用；
+    ttmHover = 命中面变化（含移出带外→清空，调用方落账并重渲；锚 grok
+    「hover 变了才重绘」）；
+    ttmResume = 点会话块任一行 → 选中该会话并经窄口恢复（单击即切，
+      锚 opencode 列表单击即导航；AHitIsCurrent 命中当前会话时零 effect
+      空转，与键路 Enter 同一 no-op 规则）；
+    ttmToggleProject = 点项目头折叠/展开（锚 opencode 侧栏插件 ▼/▶
+      点按、grok 任务组头点按）；
+    ttmNewSession = 点工具栏 '[+]' 新建会话；
+    ttmScrollUp/Down = 带内滚轮（只滚树，不滚消息——按带分轨；步长
+      视口封顶由 TreeWheelLines 给）；
+    ttmTrackDown = 点滚动条槽位（拇指/上页/下页由调用方经
+      TuiScrollCtrl.Hit 判，本面不重算滑块几何）。 }
+  TSessionTreeMouseOp = (ttmNone, ttmHover, ttmResume, ttmToggleProject,
+    ttmNewSession, ttmScrollUp, ttmScrollDown, ttmTrackDown);
+
+{ 左树鼠标决策（ATreeActive = 树可视且无浮层争用，由调用方按
+  SESSION-TREE §6 域判据算好；const 命中面零拷贝；AHitIsCurrent = 命中
+  会话即当前会话（no-op 判据由调用方按 Id 比对）；坏参收敛 ttmNone）。 }
+function SessionTreeMouseOp(ATreeActive: Boolean; AKind: TMouseEventKind;
+  AButton: TMouseButton; const AHit, APrevHit: TTreeHit;
+  AHitIsCurrent: Boolean): TSessionTreeMouseOp;
 { 树 Enter 恢复发射（AId 空 → 零 effect 温和拒；仅装 efResumeSession，
   恢复经 runtime 窄口，TUI 不持可写 Session、不扫目录）。 }
 function SessionInputEmitTreeResume(const AId: string;
   out AEffects: array of TTuiEffect): Integer;
+{ 树工具栏 '[+]' 新会话发射（与 /new 同一窄口 efNewSession，无载荷）。 }
+function SessionInputEmitTreeNew(out AEffects: array of TTuiEffect): Integer;
 type
   { ApplyEvent 编辑器前导航决策（尾部分支单源；facet 纯决策零副作用，
     持有者据此执行唯一副作用：根导航/首末跳转/滚动/直粘）。
@@ -741,6 +769,50 @@ begin
   Result := troPass;
 end;
 
+{ 左树鼠标决策（纯决策：命中面已由调用方按上一帧 Tree rect + TreeHitTest
+  算好；本函数只回答「这个事件在树上该做什么」）。顺序：滚轮（不看按钮，
+  终端把滚轮报成 mkScrollUp/Down + mbLeft）→ 移动（仅变化才回报）→
+  左键按下按命中面分派；拖拽/抬起由调用方按自身拖拽态处理（grok 同分工：
+  拖拽标志在 pane 侧，决策面不持状态）。 }
+function SessionTreeMouseOp(ATreeActive: Boolean; AKind: TMouseEventKind;
+  AButton: TMouseButton; const AHit, APrevHit: TTreeHit;
+  AHitIsCurrent: Boolean): TSessionTreeMouseOp;
+begin
+  Result := ttmNone;
+  if not ATreeActive then
+    Exit;
+  case AKind of
+    mkScrollUp: Exit(ttmScrollUp);
+    mkScrollDown: Exit(ttmScrollDown);
+    mkMoved:
+      begin
+        if not TreeHitEq(AHit, APrevHit) then
+          Result := ttmHover;
+        Exit;
+      end;
+    mkDown:
+      begin
+        if AButton <> mbLeft then
+          Exit;
+        case AHit.Kind of
+          thkNew: Result := ttmNewSession;
+          thkProject: Result := ttmToggleProject;
+          thkSession:
+            { 点当前会话 = 空转（零窄口调用，与键路 Enter 同一 no-op 规则） }
+            if not AHitIsCurrent then
+              Result := ttmResume;
+          thkScrollTrack: Result := ttmTrackDown;
+        else
+          Result := ttmNone;
+        end;
+        Exit;
+      end;
+  else
+    { mkDrag / mkUp：拖拽与释放由调用方拖拽态处理（grok 同分工） }
+    Exit;
+  end;
+end;
+
 function SessionInputEmitTreeResume(const AId: string;
   out AEffects: array of TTuiEffect): Integer;
 begin
@@ -751,6 +823,16 @@ begin
     Exit;
   AEffects[0].Kind := efResumeSession;
   AEffects[0].Payload := AId;
+  Result := 1;
+end;
+
+function SessionInputEmitTreeNew(out AEffects: array of TTuiEffect): Integer;
+begin
+  Result := 0;
+  if System.Length(AEffects) < 1 then
+    Exit;
+  AEffects[0].Kind := efNewSession;
+  AEffects[0].Payload := '';
   Result := 1;
 end;
 

@@ -12,7 +12,9 @@ uses
   nextpas.core.base,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
+  nextpas.core.tui.modifier,
   nextpas.core.tui.style,
+  nextpas.core.tui.widget.scrollbar,
   nextpas.core.text.width,
   nextpas.core.text.conv,
   code888.tui.scroll,
@@ -20,21 +22,12 @@ uses
   code888.tui.sessiontree;
 
 const
-  { 左栏几何（SESSION-TREE.md §2：左 32 列，内宽 x=1-31）。 }
-  kTreeColInnerL = 1;
+  { 左栏几何（列位/行位/chrome 行数/工具栏文案）单源于 code888.tui.sessiontree
+    （命中面与渲染同源，杜绝两处几何漂移）；此处只留本单元私有的右界与
+    行文字形。 }
   kTreeColInnerR = 31;
   kTreeTitleX = 6;
   kTreeSummaryX = 6;
-  { 整列行位（ATree.X=0 时即 design5 的 x）：树线 2、状态点/项目名 4、
-    标题与摘要文本 6；chrome 4 行 = 工具栏 + 空行 + 搜索框 + 空行
-    （design5 y=1..4），内容首行 = y=5。 }
-  kTreeGuideX = 2;
-  kTreeBodyX = 4;
-  kTreeTextX = 6;
-  kTreeChromeRows = 4;
-  kTreeSearchRowY = 2;
-  { 工具栏标签（design5 y=1 左段 'Agents'）；右段 '[+]' 由渲染分样式落位。 }
-  kTreeToolbarLabel = 'Agents';
   { 树线字形：中间会话挂线、末会话收尾、摘要行竖线、末会话摘要无竖线。 }
   kTreeGuideMid = '├─';
   kTreeGuideLast = '└─';
@@ -83,14 +76,21 @@ function TreeGuideStyle(ALast, ACursor: Boolean;
 function TreeActionStyle(const ATheme: TTuiTheme): TStyle;
 { 项目名样式（design5 y=5：短名 Soft，计数 ' ·N' 走 Dim）。 }
 function TreeProjectNameStyle(const ATheme: TTuiTheme): TStyle;
+{ hover 叠加：指针命中的可点面加下划线（沿用会话区 hover 按钮的
+  BOLD|UNDERLINED 语汇，锚 grok「行级 hover 变化才重绘」+ opencode 侧栏
+  插件点按态）。只改修饰不加底——工作中会话的 Selection 底是状态语义，
+  hover 不与它抢底块。 }
+function TreeHotStyle(const AStyle: TStyle): TStyle;
 { 整列渲染（SESSION-TREE.md §2；design5 左 32 列 y=1-18）：
   chrome 4 行（工具栏/空/搜索框/空）+ 内容视口（项目头 1 行 + 会话 3 行）；
   溢出时内容末列画滚动条（轨 │ + 拇指 █，委托 TuiScrollCtrl/core
   IScrollbar，槽位还给内容）；光标会话的树线走 Primary（不占底块，
-  工作中会话的 Selection 底由状态样式自带）。空矩形/视口不足只画 chrome。 }
+  工作中会话的 Selection 底由状态样式自带）。空矩形/视口不足只画 chrome。
+  AHot = 当前指针命中面（TreeHitTest 产出，thkNone = 无 hover）。 }
 procedure TreeRenderPanel(ABuf: TBuffer; const ATree: TRect;
   const AProjects: TTreeProjectArray; const ASessions: TTreeSessionArray;
-  const AFilter: string; ASel, ATop: Integer; const ATheme: TTuiTheme);
+  const AFilter: string; ASel, ATop: Integer; const AHot: TTreeHit;
+  const ATheme: TTuiTheme);
 
 implementation
 
@@ -216,16 +216,22 @@ begin
   Result := StyleFgBg(ATheme.Soft, ATheme.Bg);
 end;
 
+function TreeHotStyle(const AStyle: TStyle): TStyle;
+begin
+  Result := AStyle.WithModifier([mbBold, mbUnderlined]);
+end;
+
 procedure TreeRenderPanel(ABuf: TBuffer; const ATree: TRect;
   const AProjects: TTreeProjectArray; const ASessions: TTreeSessionArray;
-  const AFilter: string; ASel, ATop: Integer; const ATheme: TTuiTheme);
+  const AFilter: string; ASel, ATop: Integer; const AHot: TTreeHit;
+  const ATheme: TTuiTheme);
 var
   LX, LY, LCol, LInnerR, LVisH, LTotal, LRow, LSub, LProj, LSess: Integer;
   LNameW: Integer;
   LScroll, LLast: Boolean;
   LKind: TTreeRowKind;
   LText, LGuide, LArrow: string;
-  LStyle, LGuideStyle, LDotStyle: TStyle;
+  LStyle, LGuideStyle, LDotStyle, LNewStyle: TStyle;
   LRegion: TuiScrollRegion;
   LTrack: TRect;
   C: TuiScrollCtrl;
@@ -252,8 +258,11 @@ begin
     列位对齐项目名列 x=4） }
   TreePutRow(ABuf, LX + kTreeGuideX, LY, LInnerR, kTreeToolbarLabel,
     ThemeStyleText(ATheme));
+  LNewStyle := StyleFgBg(ATheme.Primary, ATheme.Bg);
+  if (AHot.Kind = thkNew) then
+    LNewStyle := TreeHotStyle(LNewStyle);
   PutAt(LInnerR - LX - 3, 0, '[', TreeActionStyle(ATheme));
-  PutAt(LInnerR - LX - 2, 0, '+', StyleFgBg(ATheme.Primary, ATheme.Bg));
+  PutAt(LInnerR - LX - 2, 0, '+', LNewStyle);
   PutAt(LInnerR - LX - 1, 0, ']', TreeActionStyle(ATheme));
   TreePutRow(ABuf, LX + kTreeBodyX, LY + kTreeSearchRowY, LInnerR,
     TreeSearchRow(AFilter), ThemeStyleDim(ATheme));
@@ -272,10 +281,13 @@ begin
         LArrow := '▼';
         if AProjects[LProj].Collapsed then
           LArrow := '▶';
-        { 短名 Soft、计数 ' ·N' Dim（design5 y=5） }
+        { 短名 Soft、计数 ' ·N' Dim（design5 y=5）；指针悬停加下划线 }
         LNameW := Integer(StringDisplayWidth(AProjects[LProj].ShortName));
+        LStyle := TreeProjectNameStyle(ATheme);
+        if (AHot.Kind = thkProject) and (AHot.Project = LProj) then
+          LStyle := TreeHotStyle(LStyle);
         TreePutRow(ABuf, LX + kTreeBodyX, LY + kTreeChromeRows + LRow,
-          LInnerR, AProjects[LProj].ShortName, TreeProjectNameStyle(ATheme));
+          LInnerR, AProjects[LProj].ShortName, LStyle);
         ABuf.SetString(LX + kTreeBodyX + LNameW, LY + kTreeChromeRows + LRow,
           ' ·' + IntToStr(AProjects[LProj].Count), ThemeStyleDim(ATheme));
         PutAt(kTreeGuideX, kTreeChromeRows + LRow, LArrow,
@@ -296,6 +308,10 @@ begin
         LStyle := TreeSummaryStyle(ASessions[LSess].State, ATheme);
       LGuideStyle := TreeGuideStyle(LLast, ASel = LSess, ATheme)
         .WithBg(LStyle.Bg);
+      { hover：命中该会话块任一行 → 整块文字下划线（三行同属一块，
+        悬停哪行都指向同一条会话，锚 grok 行级命中 + opencode hover≡选） }
+      if (AHot.Kind = thkSession) and (AHot.Session = LSess) then
+        LStyle := TreeHotStyle(LStyle);
       if LSub = 0 then
       begin
         LGuide := kTreeGuideMid;
@@ -336,6 +352,13 @@ begin
       LRegion.Offset := ATop;
       LTrack := TRect.Make(LInnerR, LY + kTreeChromeRows, 1, LVisH);
       C.Render(ABuf, LTrack, LRegion, ATheme);
+      { hover 落在拇指段 → 拇指加下划线修饰（可点可拖的 affordance；
+        几何仍走 TuiScrollCtrl，视图不重算滑块） }
+      if (AHot.Kind = thkScrollTrack) and
+        (C.Hit(LRegion, LTrack, AHot.Y - kTreeChromeRows) = shThumb) then
+        ABuf.SetString(LTrack.X, LTrack.Y + C.ThumbStart(LRegion,
+          LTrack.Height), '█', TreeHotStyle(
+          StyleFgBg(ATheme.Primary, ATheme.Bg)));
     end;
   finally
     C.Free;

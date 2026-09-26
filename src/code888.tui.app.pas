@@ -295,6 +295,7 @@ function TuiMsgTreeSelPrev(ACount: Int64): TTuiMsg; inline;
 function TuiMsgTreeHome(ACount: Int64): TTuiMsg; inline;
 function TuiMsgTreeEnd(ACount: Int64): TTuiMsg; inline;
 function TuiMsgTreeToggleProject(const AKey: string): TTuiMsg; inline;
+function TuiMsgTreeSelAt(AIndex: Int64): TTuiMsg; inline;
 function TuiMsgTypeChar(const ACh: string): TTuiMsg; inline;
 function TuiMsgSlashTab(const AName: string): TTuiMsg; inline;
 function TuiMsgSlashCommand(const ACmd: string): TTuiMsg; inline;
@@ -608,6 +609,13 @@ begin
   Result.Text := AKey;
 end;
 
+function TuiMsgTreeSelAt(AIndex: Int64): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taTreeSelAt;
+  Result.Index := AIndex;
+end;
+
 function TuiMsgTypeChar(const ACh: string): TTuiMsg;
 begin
   Result := Default(TTuiMsg);
@@ -658,7 +666,7 @@ begin
     taScrollBy, taScrollToRow, taWrapWidth, taLayout, taComposerMove,
     taToggleFold, taSlashNext, taSlashPrev, taModalSelNext, taModalSelPrev,
     taModalAction, taRecentSelNext, taRecentSelPrev,
-    taTreeSelNext, taTreeSelPrev, taTreeHome, taTreeEnd:
+    taTreeSelNext, taTreeSelPrev, taTreeHome, taTreeEnd, taTreeSelAt:
       Result.Arg := AArg;
     taTypeChar, taSlashTab, taSlashCommand, taToggleTreeFold, taModalOpen,
     taRecentAction, taTreeToggleProject:
@@ -864,7 +872,7 @@ begin
     taScrollBy, taScrollToRow, taWrapWidth, taLayout, taComposerMove,
     taToggleFold, taSlashNext, taSlashPrev, taModalSelNext, taModalSelPrev,
     taModalAction, taRecentSelNext, taRecentSelPrev,
-    taTreeSelNext, taTreeSelPrev, taTreeHome, taTreeEnd:
+    taTreeSelNext, taTreeSelPrev, taTreeHome, taTreeEnd, taTreeSelAt:
     begin
       LArg := AMsg.Arg;
       LArgStr := '';
@@ -1150,6 +1158,11 @@ begin
     taTreeEnd:
       if LArg > 0 then
         AState.Tree.Sel := LArg - 1;
+    taTreeSelAt:
+      { 鼠标点按落点直接选中（index 由调用方按 TreeHitTest 结果给，
+        已在上表边界内；越界钳制到 0 不抛） }
+      if LArg >= 0 then
+        AState.Tree.Sel := LArg;
     taTreeToggleProject:
       { 折叠键集：命中则删、否则加（与 taToggleTreeFold 同语义） }
       if LArgStr <> '' then

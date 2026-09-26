@@ -150,6 +150,32 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
   决定。composer 有文本时 `↑↓` 仍归光标（多行编辑优先），空 composer 时
   归树——这正是原先 `↑↓` 空输入滚消息的位置，属既有键位的重新分配而非
   新增；滚轮 / `Ctrl+Home/End` / `PageUp/PageDown` 仍是消息滚动主路径。
+- 鼠标面（域判据 = 树可视 **且** 无浮层争用（slash 菜单 / 会话 picker /
+  模态 / confirm / 补全面板）；composer 是否有文本与鼠标无关）：
+  - **带归属**：指针落在最近一帧的 `Tree` rect 内 → 事件整体归树
+    （`ApplyMouseEffect` 树段先判带再落消息面），滚轮不越带滚消息；
+    带外事件照常走消息面，并顺带清掉树 hover（高亮不留树上）。
+  - **命中面**（纯几何 `TreeHitTest`，行归属复用 `TreeRowAt` 单源；
+    坐标为带内局部坐标）：`[+]` 工具栏右端 3 格 / 项目头行 / 会话块三行
+    任一行（三行同属一条会话，锚 grok 行级命中）/ 滚动条槽位列（拇指带
+    左邻 1 列容错，锚 grok `scrollbar_grab_zone`）；chrome 空行与搜索框
+    占位为 `thkNone`（点按无动作，诚实不假装可输入）。
+  - **决策单源** `SessionTreeMouseOp`（`code888.tui.session.input`，与键路
+    `SessionTreeKeyOp` 同形），执行面 `TuiSession.ApplyTreeMouse`：
+  - 点会话行 → 选中 + 经窄口 `efResumeSession`（单击即切，锚 opencode
+    列表单击即导航；点当前会话时空转，与键路 Enter 同一 no-op 规则）；
+  - 点项目头 → 折叠/展开（锚 opencode 侧栏插件 ▼/▶ 点按、grok 任务组头
+    点按，经 `taTreeToggleProject` 落账 `Collapsed` 键集）；
+  - 点 `[+]` → `efNewSession`（与 `/new` 同一窄口，无载荷）；
+  - 带内滚轮 → 步长 `TreeWheelLines` 视口封顶（≤ 半个视口，小视口不一步
+    跨过整屏，锚 grok list_pane）只滚树 Top；滚后按指针位置重解 hover
+    （行在静止指针下移动，高亮须跟到新行，锚 grok `queue_pane`）；
+  - 槽位点击 → 拇指拖动 / 上页 / 下页，几何全走 `TuiScrollCtrl`/core
+    IScrollbar（零自研）；带内别处按下即终止僵死拖拽（终端合并 / SSH
+    丢 Up 的自愈，锚 grok）。
+  - **hover**：命中面变化才重渲（锚 grok `hovered_row_id`），呈现为命中块
+    文字加下划线（沿用会话区 hover 按钮的 BOLD|UNDERLINED 语汇），
+    **不加底**——工作中会话的 `Selection` 底属状态语义，hover 不与它抢。
 
 ## 7. 三仓对照（§0.3）
 
@@ -162,6 +188,7 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 | 键路 | codex：钳制（`saturating_sub`/`min(max)`，不回绕）+ `Page=view_rows` + 首尾跳转 / opencode：回绕 + 按值保持（`preserveSelection` 找等值） / grok slash：键盘回绕与滚轮钳制分轨 | 取 codex 钳制（常驻树回绕跨档跳变易误触）+ opencode 按值保持（`TreeCarrySel` 按 Id）；键盘/滚轮分轨随渲染切片（滚轮命中树区才进树） |
 | 摘要来源 | grok-build：`SessionPickerEntry.last_turn_summary` + `num_messages` 随**列表载荷下发**（写侧派生），折叠行二级行直接画 `lastTurnSummary`；昂贵的 `CardDetail.turn_count` 需解析 `chat_history.jsonl`，**推迟到展开手势**并缓存 / codex：`Thread.preview` = **首条** user 消息，落 `threads.preview`（首次写入生效），列表零 transcript 读；无轮数 / opencode：`Session` 无 preview / 无 turnCount，列表只有 title + cwd basename | 三家一致：**便宜的摘要字段在写侧派生并持久化，列表侧不读 transcript**。code888 取同义且更省——`TSessionMeta` 本就是每会话持久记录且 `SnapshotMetaLocked` 锁内消息轨在手，故 `last_user_text`/`rounds` 在该点派生随 meta 落盘，读侧（左栏）零 IO；连 grok 的「展开时补 turn_count」都不需要。差异：codex/opencode 取**首条**user 作标题预览，本栏标题已由 `meta.Title` seed 承担，摘要1 按本 spec §4 取**末条**user（与 grok `lastTurnSummary` 同义），二者不冲突 |
 | 主列让位 | grok-build `views/agent.rs`：布局算出 `scrollback_content` 子 rect（`x` 不变、宽扣 tick 轨 + 滚动条槽），内容渲染消费该 rect / opencode `routes/session/sidebar.tsx`：`<box width={42}>` + `<box flexGrow={1}>` 横向 flex，消息流在自己盒内渲染 / codex：会话面是中央模态，无常驻左栏并存问题 | 借 grok 的「内容渲染器收 rect」义：主列左缘 `Scrollback.X` + 主列宽经 `Render(ALeftX, AColWidth)` 与 `WrapWidth(主列宽)` 下发到绘制/换行/命中三处（单 buffer 绘制没有 opencode 的嵌套盒，偏移必须显式）；codex 模态形态已在主表拒绝 |
+| 鼠标面 | grok-build：按「上一帧缓存的 pane rect」判指针落在哪块（`PaneAreas::hit_test`），每 pane 各自 `handle_mouse`；行级 hover 按 id 记、变了才重绘；滚轮压在滚动条上按百分比快滚、否则按行（视口封顶）；槽位点击/拖拽按绝对位置映射（`scrollbar_click_to_offset` + ±1 列抓取容错）；新按下即清僵死拖拽 / opencode：行 `onMouseDown → moveTo`、`onMouseUp → onSelect`（单击即导航），hover≡选中；侧栏插件组头 ▼/▶ 点按折叠 / codex：TUI **完全不接鼠标**（`map_crossterm_event` 丢弃 `Event::Mouse`），靠终端 alternate scroll 把滚轮转成方向键 | 取 grok 的**按带/按上一帧 rect 判归属**（左树带整体消费，滚轮不越带）与 **hover 变了才重绘**；取 opencode 的**单击即切会话**与**组头点按折叠**；取 grok 的**滚轮视口封顶**、**±1 列抓取容错**、**清僵死拖拽**、滚后重解 hover。拒绝 codex「不接鼠标」（code888 已有 SGR 鼠标面，消息选择/滚动条在用）；拒绝 opencode「hover≡选中」（本栏 hover 与选中语义不同：hover 是可点提示、选中是当前位置，混同会让鼠标划过即跳光标）；拒绝 grok 滚轮压条按百分比（步长语义与树内线性滚动不一致，统一走 `TuiScrollCtrl` 行/页数学） |
 
 差异点：三家都是用完即走的 picker，code888 是常驻树 + 固定 3 行摘要。
 

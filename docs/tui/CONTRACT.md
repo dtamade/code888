@@ -77,6 +77,12 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 列域：左栏独占显示列 `0-31`，主列左缘 `Scrollback.X` 同为 32——消息绘制、
 换行宽度、悬停/单击/选区命中的文本列都以主列左缘为基准，树带内点击不
 命中消息（`LAYOUT.md` §4 前言「主列左缘」）。
+鼠标面：树可视 + 无浮层时，指针落在最近一帧 `Tree` rect 内 → 事件整体归树
+（`ApplyMouseEffect` 先判带，带外照常走消息面并清树 hover）；命中面纯几何
+`TreeHitTest`（`[+]` / 项目头 / 会话块三行 / 滚动条槽位），决策单源
+`SessionTreeMouseOp`：点会话行→`efResumeSession`（单击即切，点当前会话空转）、
+点项目头→折叠展开、点 `[+]`→`efNewSession`、带内滚轮→只滚树（步长视口封顶）、
+槽位点击/拖拽走 `TuiScrollCtrl`；hover 命中块加下划线（变了才重渲）。
 （设计：`SESSION-TREE.md`；视觉定稿 `design/design5-tokyonight.json` 左 32 列）。
 
 可选 UX 展开（块类型、键位、parity 灵感）：[`DESIGN-FROM-GROK.md`](../archive/tui/DESIGN-FROM-GROK.md) — **非必读、非开工门槛**。
@@ -91,7 +97,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 | 流式刷新 | 窄口 `PollSnapshot/PollStreamTail` 按需；tick 同史同尾同世代零重投影；**不**解析 SSE | bridge 窄口＋t16 快路径（`TickFastCount/TickFullCount` 锁定） |
 | **完整 slash** | help/new/resume/continue/quit/cancel/compact/status/panels/…（表可实现期扩展） | → `TTuiEffect` → runtime 窄口/session 门面 |
 | **会话 picker** | `ListSessions` + meta；`/resume` 打开 | session API（经 `ISnapshotPort.ListRecent`） |
-| **左栏会话树** | 宽屏出列（`TuiLayoutTree` 出 rect，窄屏空矩形）；模型/显示模型/渲染三单元纯函数 + 帧回调 + 窄口键路（见 §4 左树段） | `code888.tui.sessiontree` + `.sessiontree.view` + `session`（`SetTreeSessions`/`RenderTree`/`ApplyEvent` 树段） |
+| **左栏会话树** | 宽屏出列（`TuiLayoutTree` 出 rect，窄屏空矩形）；模型/显示模型/渲染三单元纯函数 + 帧回调 + 窄口键路 + 鼠标带路由（见 §4 左树段） | `code888.tui.sessiontree` + `.sessiontree.view` + `session`（`SetTreeSessions`/`RenderTree`/`ApplyEvent` 树段/`ApplyMouseEffect`→`ApplyTreeMouse`） |
 | Dispatch 模型 | `TTuiMsg` 强类型 variant → 同步 UI 状态 + Effects；Effect 才调 runtime（旧 `TuiDispatch` 仅 COMPAT） | `app.TuiDispatchMsg` 可单测、无 IO |
 | **Esc 路由（D36）** | 写死顺序 modal > 运行中任务 > composer > 无操作；`ResolveEscapeTarget` 纯决策，confirm 门 Esc=拒绝在其分支先行消费不到路由；slash 菜单属可消解模态（Esc 关菜单保输入） | `code888.tui.escape` + app dispatch（对照 codex bottom_pane：借 modal-优先逐层义；拒其 Esc 直杀进程） |
 | **/review 变更复核** | `efReviewOpen` → `OpenReviewDiff`（core `DiffWorkingTree('HEAD')` 文件分组）；unified overlay + y 接受 / s 会话接受（本会话免问）/ n 拒绝 / Esc 中止；关闭性决策对未接受 hunks 经 core `ApplyPatch(reverse)` 恢复（默认全接受=零恢复）；transcript 预览经 `LoadSessionById` 尾部行 | `code888.tui.review`（纯状态机）+ session 装配（对照 codex diff_render：借四键+hunk toggle+unified 义；拒其与执行审批同模态） |

@@ -47,6 +47,7 @@ uses
   code888.tui.session,
   code888.tui.session.derive,
   code888.tui.session.state,
+  code888.tui.sessiontree,
   code888.tui.session.clipboard,
   code888.tui.statusproc,
   code888.tui.review,
@@ -334,6 +335,146 @@ begin
   CheckTrue(Pos('Agents', AllText(B)) = 0, 'narrow paints no tree');
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   CheckEqual(0, Sess.State.Tree.Sel, 'narrow keys do not move tree selection');
+  Sess.Free;
+  B.Free;
+end;
+
+{ SESSION-TREE 鼠标面：带归属 + 点会话行/项目头/[+] + 带内滚轮 + 树内
+  滚动条 + hover 落账。带内事件整体归树（滚轮不滚消息），带外照旧。 }
+procedure TestSessionTreeMouse;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  R: TRect;
+  LY0, LVisH, I: Integer;
+  LRedraw: Boolean;
+  LHit: TTreeHit;
+  LTop0, LOff0: Int64;
+  LEmitted: Boolean;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MkTreeSnap('s0'));
+  Sess.SetTreeSessions(MkTreeMetas(12));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 40), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.TreeVisible, 'wide viewport shows tree');
+  R := Sess.TreeBandRect;
+  CheckEqual(0, R.X, 'tree band at left edge');
+  CheckTrue(R.Width = 32, 'tree band width 32');
+  LY0 := R.Y + kTreeChromeRows;   { 内容首行（项目头）绝对行 }
+  LVisH := R.Height - kTreeChromeRows;
+
+  { 点会话行：选中 + 窄口 efResumeSession（单击即切，锚 opencode 列表）。
+    当前会话是 s0（快照 Id），故先点 s1（下一行块 = s0 三行之后）拿恢复，
+    再点 s0 验 no-op 规则。}
+  Fx[0].Kind := efNone;
+  LRedraw := Sess.ApplyMouseEffect(mkDown, mbLeft, 6, LY0 + 4, 0, Fx);
+  CheckTrue(LRedraw, 'click session row needs redraw');
+  CheckTrue(Fx[0].Kind = efResumeSession, 'click resumes through narrow port');
+  CheckEqual('s1', Fx[0].Payload, 'click payload = clicked id');
+  CheckEqual(1, Sess.State.Tree.Sel, 'click moves cursor to clicked row');
+  { 点当前会话 = 空转（零窄口调用，与键路 Enter 同一 no-op 规则）}
+  Fx[0].Kind := efNone;
+  LRedraw := Sess.ApplyMouseEffect(mkDown, mbLeft, 6, LY0 + 1, 0, Fx);
+  CheckTrue(Fx[0].Kind = efNone, 'click current session is a no-op');
+  CheckFalse(LRedraw, 'click current session needs no redraw');
+  { 点摘要行同属该会话（三行一块，锚 grok 行级命中）}
+  Fx[0].Kind := efNone;
+  Sess.ApplyMouseEffect(mkDown, mbLeft, 6, LY0 + 5, 0, Fx);
+  CheckTrue(Fx[0].Kind = efResumeSession, 'summary row hits same session');
+  CheckEqual('s1', Fx[0].Payload, 'summary row payload same session');
+
+  { 点项目头：折叠/展开（锚 opencode 侧栏 ▼/▶ 点按）}
+  Fx[0].Kind := efNone;
+  LRedraw := Sess.ApplyMouseEffect(mkDown, mbLeft, 6, LY0, 0, Fx);
+  CheckTrue(LRedraw, 'click project header needs redraw');
+  CheckTrue(Fx[0].Kind = efNone, 'project click emits no effect');
+  CheckEqual(1, System.Length(Sess.State.Tree.Collapsed),
+    'click project header collapses');
+  Sess.Render(B);
+  CheckTrue(Pos('▶proj0·4', AllText(B)) > 0, 'collapsed arrow painted');
+  Sess.ApplyMouseEffect(mkDown, mbLeft, 6, LY0, 0, Fx);
+  CheckEqual(0, System.Length(Sess.State.Tree.Collapsed),
+    'click again expands');
+
+  { 点工具栏 '[+]'：新建会话（无载荷 efNewSession，与 /new 同一窄口）}
+  Fx[0].Kind := efNone;
+  LRedraw := Sess.ApplyMouseEffect(mkDown, mbLeft, R.X + 28, R.Y, 0, Fx);
+  CheckTrue(Fx[0].Kind = efNewSession, 'click [+] emits new session');
+  CheckEqual('', Fx[0].Payload, 'new session effect carries no payload');
+
+  { 带内滚轮：只滚树，不滚消息（按带分轨）}
+  LTop0 := Sess.TreeTopRow;
+  LOff0 := Sess.State.View.Offset;
+  LRedraw := Sess.ApplyMouseEffect(mkScrollDown, mbLeft, 6, LY0 + 1, 0, Fx);
+  CheckTrue(LRedraw, 'wheel in band needs redraw');
+  CheckTrue(Sess.TreeTopRow > LTop0, 'wheel scrolls the tree');
+  CheckEqual(LOff0, Sess.State.View.Offset, 'wheel in band leaves messages');
+  { 滚到顶后钳制，不越界 }
+  for I := 1 to 40 do
+    Sess.ApplyMouseEffect(mkScrollUp, mbLeft, 6, LY0 + 1, 0, Fx);
+  CheckEqual(0, Sess.TreeTopRow, 'wheel clamps at top');
+  CheckEqual(LOff0, Sess.State.View.Offset, 'wheel never scrolls messages');
+
+  { 带外滚轮：不动树（本快照仅 1 条消息、消息区不可滚，故只断言树侧
+    「不被带外滚轮带走」这半边；可滚消息区的另一半由既有滚动门测覆盖）}
+  LTop0 := Sess.TreeTopRow;
+  Sess.ApplyMouseEffect(mkScrollDown, mbLeft, R.X + R.Width + 8,
+    LY0 + 1, 0, Fx);
+  CheckTrue(Sess.TreeTopRow = LTop0, 'wheel outside band leaves the tree');
+
+  { hover：命中面变化才重渲（锚 grok hovered_row_id 语义）}
+  LHit := Sess.TreeHoverHit;
+  CheckTrue(LHit.Kind = thkNone, 'hover starts empty');
+  LRedraw := Sess.ApplyMouseEffect(mkMoved, mbLeft, 6, LY0 + 1, 0, Fx);
+  CheckTrue(LRedraw, 'first hover needs redraw');
+  LHit := Sess.TreeHoverHit;
+  CheckTrue(LHit.Kind = thkSession, 'hover tracks session row');
+  CheckEqual(0, LHit.Session, 'hover row is the first session');
+  LRedraw := Sess.ApplyMouseEffect(mkMoved, mbLeft, 8, LY0 + 1, 0, Fx);
+  CheckFalse(LRedraw, 'same row hover does not redraw');
+  LRedraw := Sess.ApplyMouseEffect(mkMoved, mbLeft, 6, LY0 + 4, 0, Fx);
+  CheckTrue(LRedraw, 'hover moving to another row redraws');
+  LHit := Sess.TreeHoverHit;
+  CheckEqual(1, LHit.Session, 'hover follows to the new row');
+  { 移出带外 → 清 hover（高亮不得留在树上）}
+  LRedraw := Sess.ApplyMouseEffect(mkMoved, mbLeft, R.X + R.Width + 8,
+    LY0 + 1, 0, Fx);
+  CheckTrue(LRedraw, 'leaving band clears hover (redraw)');
+  CheckTrue(Sess.TreeHoverHit.Kind = thkNone, 'hover cleared outside band');
+
+  { 树内滚动条：槽位点击翻页 + 拇指拖动（几何全走 TuiScrollCtrl）}
+  LTop0 := Sess.TreeTopRow;
+  Fx[0].Kind := efNone;
+  LRedraw := Sess.ApplyMouseEffect(mkDown, mbLeft, R.X + R.Width - 2,
+    R.Y + R.Height - 1, 0, Fx);
+  CheckTrue(LRedraw, 'scrollbar track click needs redraw');
+  CheckTrue(Sess.TreeTopRow > LTop0, 'scrollbar track click pages down');
+  { 回到顶部：拇指落在轨首行，再按住拖到底（拖拽目标与拇指位置无关，
+    拖动按指针 Y 直接映射 offset）}
+  for I := 1 to 40 do
+    Sess.ApplyMouseEffect(mkScrollUp, mbLeft, 6, LY0 + 1, 0, Fx);
+  CheckEqual(0, Sess.TreeTopRow, 'back to top for thumb grab');
+  LTop0 := Sess.TreeTopRow;
+  Sess.ApplyMouseEffect(mkDown, mbLeft, R.X + R.Width - 2, R.Y + 4, 0, Fx);
+  LRedraw := Sess.ApplyMouseEffect(mkDrag, mbLeft, R.X + R.Width - 2,
+    R.Y + R.Height - 1, 0, Fx);
+  CheckTrue(LRedraw, 'thumb drag needs redraw');
+  CheckTrue(Sess.TreeTopRow > LTop0, 'thumb drag moves viewport');
+  { 释放后拖拽态清零：再拖不再生效（僵死拖拽自愈）}
+  LTop0 := Sess.TreeTopRow;
+  Sess.ApplyMouseEffect(mkUp, mbLeft, R.X + R.Width - 2, R.Y + R.Height - 1,
+    0, Fx);
+  LRedraw := Sess.ApplyMouseEffect(mkDrag, mbLeft, R.X + R.Width - 2,
+    R.Y + 4, 0, Fx);
+  CheckTrue(Sess.TreeTopRow = LTop0, 'drag after release is inert');
+  { 带外按下即终止僵死拖拽（grok：终端合并/SSH 丢 Up 的自愈）}
+  LEmitted := Sess.TreeMouseAt(R.X + R.Width + 8, LY0 + 1);
+  CheckFalse(LEmitted, 'outside the band is not tree territory');
+
   Sess.Free;
   B.Free;
 end;
@@ -6261,6 +6402,7 @@ begin
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
   T.Test('session tree frame (SESSION-TREE)', @TestSessionTreeFrame);
   T.Test('session tree narrow (SESSION-TREE)', @TestSessionTreeNarrow);
+  T.Test('session tree mouse (SESSION-TREE)', @TestSessionTreeMouse);
   T.Test('session tree main column (SESSION-TREE)', @TestSessionTreeMainColumn);
   T.Test('status animation (M13 S16b)', @TestStatusAnimation);
   T.Test('subview tab cycle (S20)', @TestSubviewTab);

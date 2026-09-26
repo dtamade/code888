@@ -206,6 +206,11 @@ type
     FTreeTop: Integer;
     FTreeCurrentId: string;
     FTreeRect: TRect;        { 最近一帧左树 rect（键路/视口判据） }
+    { SESSION-TREE 鼠标面：指针命中面（TreeHitTest 产出，渲染与决策共用
+      同一份；thkNone = 无 hover）+ 树内滚动条拖拽态（TuiScrollState 值
+      语义，与主区 FScroll 同分工：几何全委托 FScrollCtrl）。 }
+    FTreeHit: TTreeHit;
+    FTreeScroll: TSessionScrollState;
     { SESSION-TREE：最近一帧主列左缘（左树在场 = 32，否则 0）。消息绘制
       起点与鼠标命中都以此为基准——树带内的点击不命中消息文本。 }
     FMainX: Integer;
@@ -513,6 +518,25 @@ type
       变化时返回 True（S45：高频运动事件不触发无谓重渲），其余恒 True。 }
     function ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
       AX, AY: Integer; ANowMs: Int64): Boolean;
+    { SESSION-TREE 鼠标面：与 ApplyMouse 同入口，多带一个 effect 出口
+      （点会话行发 efResumeSession、点 '[+]' 发 efNewSession，走同一窄口
+      与键路）。返回「画面可能已变 → 需要重渲」。}
+    function ApplyMouseEffect(AKind: TMouseEventKind; AButton: TMouseButton;
+      AX, AY: Integer; ANowMs: Int64;
+      out AEffects: array of TTuiEffect): Boolean;
+    { 左树带命中（按最近一帧 FTreeRect；无浮层争用才归树）}
+    function TreeMouseAt(AX, AY: Integer): Boolean;
+    { 最近一帧左树带 rect（鼠标带判据/测试诊断共用同一份）}
+    function TreeBandRect: TRect;
+    { 左树鼠标事件处理（带内消费：返回需重渲）}
+    function ApplyTreeMouse(AKind: TMouseEventKind; AButton: TMouseButton;
+      AX, AY: Integer; out AEffects: array of TTuiEffect): Boolean;
+    { 树内滚动条槽位（可滚时）}
+    function TreeScrollbarTrack: TRect;
+    function TreeScrollRegion(out ARegion: TSessionScrollRegion): Boolean;
+    { 树 hover 命中面 getter（测试/诊断）}
+    function TreeHoverHit: TTreeHit;
+    function TreeTopRow: Integer;   { 树视口首行（测试/诊断） }
     { 刀 44：hover 状态 getter（测试/诊断）}
     function HoverTarget: THoverTarget;
     function HoverViewRow: Integer;   { -1 = 无 }
@@ -755,6 +779,12 @@ begin
   SessionClickInit(FClick);
   { S21 滚动装配初值（单源见 scroll 切面 Init）。 }
   SessionScrollStateInit(FScroll);
+  { SESSION-TREE 树内滚动条装配初值（同主区语义；命中面初值取
+    TreeHitTest 的未命中形态，显式落 -1 不靠零填充）。 }
+  SessionScrollStateInit(FTreeScroll);
+  FTreeHit := Default(TTreeHit);
+  FTreeHit.Project := -1;
+  FTreeHit.Session := -1;
   FScrollCtrl := TSessionScrollCtrl.Create;
   { S46 跟随锚点装配初值（单源见 session.state Init）。 }
   SessionFollowInit(FFollow);
@@ -1086,11 +1116,35 @@ function TuiSession.ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
   AX, AY: Integer; ANowMs: Int64): Boolean;
 var
   Fx: array[0..3] of TTuiEffect;
+begin
+  Result := ApplyMouseEffect(AKind, AButton, AX, AY, ANowMs, Fx);
+end;
+
+{ 鼠标入口（effect 版）：先按最近一帧左树 rect 判带——带内事件整体归树
+  （滚轮不再滚消息、点击不落消息面，锚 grok PaneAreas::hit_test 的按带
+  分轨）；带外照旧走消息面装配（nav tick / 滚动条 / 选区 / 模态五回调）。 }
+function TuiSession.ApplyMouseEffect(AKind: TMouseEventKind;
+  AButton: TMouseButton; AX, AY: Integer; ANowMs: Int64;
+  out AEffects: array of TTuiEffect): Boolean;
+var
+  Fx: array[0..3] of TTuiEffect;
   LRegion: TSessionScrollRegion;
   LTickAt, LTickJump: Integer;
   LTicks: array of TNavTickCellJump;
   LI: Integer;
+  LMsgRedraw, LHoverCleared: Boolean;
 begin
+  if TreeMouseAt(AX, AY) then
+    Exit(ApplyTreeMouse(AKind, AButton, AX, AY, AEffects));
+  { 指针落到带外 → 清树 hover（高亮不得留在树上；锚 grok Moved 事件
+    逐 pane hit_test 驱动的 hovered_entry 清理）}
+  LHoverCleared := FTreeHit.Kind <> thkNone;
+  if LHoverCleared then
+  begin
+    FTreeHit := Default(TTreeHit);
+    FTreeHit.Project := -1;
+    FTreeHit.Session := -1;
+  end;
   { mkMoved 命中与重渲判定单源见 session.view（ApplyMouse 纯装配）；
     滚动条/选区/模态分流经回调注入（down/drag/up/tick/scroll 五回调）。 }
   LTickAt := SessionNavTickAt(FNav, AX, AY - FViewport.Top);
@@ -1125,12 +1179,185 @@ begin
     System.SetLength(LTicks, LI + 1);
     LTicks[LI].FirstPos := FNav.Ticks[LI].FirstPos;
   end;
-  Result := SessionViewApplyMouse(AKind, AButton, AX, AY, ANowMs,
+  LMsgRedraw := SessionViewApplyMouse(AKind, AButton, AX, AY, ANowMs,
     FViewport.Top, FHover, FLinkSpans, FNav.HoverTick, FState.View,
     FModel.TotalRows, FViewport.H, FScroll.Active, ScrollbarTrack,
     LRegion, Fx, ViewRow0(FViewport.H), FModel, FRenderer, LTicks,
     LTickAt, LTickJump, @MouseDownCb, @MouseDragCb, @MouseUpCb,
     @MouseTickJumpCb, @MouseJumpScrollCb, FMainX);
+  Result := LMsgRedraw or LHoverCleared;
+end;
+
+{ 左树带命中：按最近一帧落账的 FTreeRect（渲染每帧记账，锚 grok
+  PaneAreas::hit_test 用上一帧缓存 rect 判指针落哪块）+ 浮层判据
+  （模态/picker/补全/confirm 打开时树不夺指针，事件照常走消息面）。
+  树带是左缘整列（布局 TuiShiftMain 同把状态条/composer 右移），故只需
+  右界与纵向范围两个判据。 }
+function TuiSession.TreeMouseAt(AX, AY: Integer): Boolean;
+begin
+  Result := False;
+  if not TreeVisible then
+    Exit;
+  if (FState.Mode <> tmNormal) or FCompletionBox.Open or
+    FState.Recent.Open or (FState.Modal.Root <> '') or FConfirm.Open then
+    Exit;
+  Result := (AX < FTreeRect.X + FTreeRect.Width) and
+    (AY >= FTreeRect.Y) and (AY < FTreeRect.Y + FTreeRect.Height);
+end;
+
+{ 左树滚动条槽位（可滚才有；与渲染同一算式：内容右界让 1 列） }
+function TuiSession.TreeScrollbarTrack: TRect;
+var
+  LVisH, LTotal, LRight: Integer;
+begin
+  Result := Default(TRect);
+  LVisH := TreeVisRows;
+  LTotal := TreeRowsTotal(FTreeProjects, FTreeSessions);
+  if (LVisH < 1) or (LTotal <= LVisH) then
+    Exit;
+  LRight := FTreeRect.X + FTreeRect.Width - 2;
+  Result := TRect.Make(LRight, FTreeRect.Y + kTreeChromeRows, 1, LVisH);
+end;
+
+{ 树滚动区（Total/Visible/Offset；数学全委托 TuiScrollCtrl/core） }
+function TuiSession.TreeScrollRegion(out ARegion: TSessionScrollRegion): Boolean;
+var
+  LVisH, LTotal: Integer;
+begin
+  ARegion := Default(TSessionScrollRegion);
+  LVisH := TreeVisRows;
+  LTotal := TreeRowsTotal(FTreeProjects, FTreeSessions);
+  Result := (LVisH >= 1) and (LTotal > LVisH);
+  if not Result then
+    Exit;
+  ARegion.Total := LTotal;
+  ARegion.Visible := LVisH;
+  ARegion.Offset := FTreeTop;
+end;
+
+function TuiSession.TreeHoverHit: TTreeHit;
+begin
+  Result := FTreeHit;
+end;
+
+function TuiSession.TreeBandRect: TRect;
+begin
+  Result := FTreeRect;
+end;
+
+function TuiSession.TreeTopRow: Integer;
+begin
+  Result := FTreeTop;
+end;
+
+{ 左树鼠标处理（带内整体消费）：决策单源 SessionTreeMouseOp（纯），执行
+  面只做四件事——落 hover、按窄口发 effect、动视口 Top、标记重渲。 }
+function TuiSession.ApplyTreeMouse(AKind: TMouseEventKind; AButton: TMouseButton;
+  AX, AY: Integer; out AEffects: array of TTuiEffect): Boolean;
+var
+  LHit: TTreeHit;
+  LIsCurrent: Boolean;
+  LRegion: TSessionScrollRegion;
+  LTrack: TRect;
+  LOp: TSessionTreeMouseOp;
+  LVisH, LTotal, LTop0, LLines: Integer;
+  Fx: array[0..3] of TTuiEffect;
+
+  function HitAt: TTreeHit;
+  begin
+    Result := TreeHitTest(FTreeProjects, FTreeSessions, FTreeTop, LVisH,
+      AX - FTreeRect.X, AY - FTreeRect.Y, FTreeRect.Width,
+      (LVisH >= 1) and (LTotal > LVisH));
+  end;
+
+begin
+  LVisH := TreeVisRows;
+  LTotal := TreeRowsTotal(FTreeProjects, FTreeSessions);
+  LHit := HitAt;
+  LIsCurrent := False;
+  if (LHit.Kind = thkSession) and (LHit.Session >= 0) and
+    (LHit.Session <= System.High(FTreeSessions)) then
+    LIsCurrent := FTreeSessions[LHit.Session].Id = FTreeCurrentId;
+  LOp := SessionTreeMouseOp(True, AKind, AButton, LHit, FTreeHit, LIsCurrent);
+  { 拖拽/释放：树滚动条拖拽态在本侧持有（锚 grok 拖拽标志在 pane 侧）；
+    另：带内别处按下即终止僵死拖拽（终端合并/SSH 丢 Up 的自愈）。 }
+  if AKind = mkUp then
+  begin
+    FTreeScroll.Drag := False;
+    FTreeScroll.DragHit := shNone;
+  end
+  else if (AKind = mkDown) and (LHit.Kind <> thkScrollTrack) then
+  begin
+    FTreeScroll.Drag := False;
+    FTreeScroll.DragHit := shNone;
+  end;
+  if (AKind = mkDrag) and FTreeScroll.Drag then
+  begin
+    if TreeScrollRegion(LRegion) then
+    begin
+      LTrack := TreeScrollbarTrack;
+      FTreeTop := TreeClampTop(Integer(FScrollCtrl.OffsetFromDragY(LRegion,
+        LTrack, AY)), LTotal, LVisH);
+      FTreeHit := HitAt;   { 拖动后 hover 跟到指针下的新行 }
+      Exit(True);
+    end;
+  end;
+  FTreeHit := LHit;   { hover 落账（含移出带外 → thkNone 清空） }
+  Result := False;
+  case LOp of
+    ttmHover:
+      Result := True;
+    ttmResume:
+      begin
+        ApplyMsg(TuiMsgTreeSelAt(LHit.Session), Fx);
+        TreeFollowVisible;
+        Result := True;
+        SessionInputEmitTreeResume(FTreeSessions[LHit.Session].Id, AEffects);
+      end;
+    ttmToggleProject:
+      begin
+        if (LHit.Project < 0) or
+          (LHit.Project > System.High(FTreeProjects)) then
+          Exit;
+        ApplyMsg(TuiMsgTreeToggleProject(FTreeProjects[LHit.Project].Key),
+          Fx);
+        FTreeProjects := TreeBuildProjects(FTreeSessions,
+          FState.Tree.Collapsed);
+        TreeFollowVisible;
+        Result := True;
+      end;
+    ttmNewSession:
+      Result := SessionInputEmitTreeNew(AEffects) > 0;
+    ttmScrollUp, ttmScrollDown:
+      begin
+        LTop0 := FTreeTop;
+        LLines := TreeWheelLines(kMouseWheelLines, LVisH);
+        if LOp = ttmScrollDown then
+          FTreeTop := TreeClampTop(FTreeTop + LLines, LTotal, LVisH)
+        else
+          FTreeTop := TreeClampTop(FTreeTop - LLines, LTotal, LVisH);
+        { 行在静止指针下移动 → hover 必须按指针重解（grok
+          queue_pane::update_row_hover 明确要求，否则高亮留在旧行） }
+        FTreeHit := HitAt;
+        Result := (FTreeTop <> LTop0) or not TreeHitEq(FTreeHit, LHit);
+      end;
+    ttmTrackDown:
+      begin
+        if not TreeScrollRegion(LRegion) then
+          Exit;
+        LTrack := TreeScrollbarTrack;
+        FTreeScroll.DragHit := FScrollCtrl.Hit(LRegion, LTrack, AY);
+        if FTreeScroll.DragHit = shThumb then
+          FTreeScroll.Drag := True
+        else if FTreeScroll.DragHit = shAbove then
+          FTreeTop := TreeClampTop(FTreeTop - LVisH, LTotal, LVisH)
+        else if FTreeScroll.DragHit = shBelow then
+          FTreeTop := TreeClampTop(FTreeTop + LVisH, LTotal, LVisH);
+        Result := FTreeScroll.DragHit <> shNone;
+      end;
+  else
+    Result := False;
+  end;
 end;
 
 { 刀 44：hover 命中测试（视口坐标 → 块内 affordance；与 ModalActionAtRow
@@ -1941,13 +2168,18 @@ begin
     不留上一帧宽屏的 rect。 }
   FTreeRect := ALayout.Tree;
   if ALayout.Tree.Width = 0 then
+  begin
+    { 树退场（缩窄终端）清 hover，避免下一帧宽屏时残留高亮 }
+    FTreeHit := Default(TTreeHit);
     Exit;
+  end;
   if TreeVisRows < 1 then
     Exit;
   { 视口跟随纯面（选中出窗即平移；几何委托 sessiontree 纯函数） }
   TreeFollowVisible;
+  { hover 命中面与渲染共用一份 FTreeHit（事件时算、此处画） }
   TreeRenderPanel(ABuf, ALayout.Tree, FTreeProjects, FTreeSessions,
-    FState.Tree.Filter, FState.Tree.Sel, FTreeTop, FTheme);
+    FState.Tree.Filter, FState.Tree.Sel, FTreeTop, FTreeHit, FTheme);
 end;
 
 { ── 刀 62：picker 层次/滚动/删除 内部 ─────────────────────────────── }

@@ -9,6 +9,7 @@ uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
   nextpas.core.tui.color,
+  nextpas.core.tui.modifier,
   code888.session.core,
   code888.tui.scrollback.types,
   code888.tui.theme,
@@ -575,7 +576,7 @@ begin
   P := TreeBuildProjects(A, C);
   B := MkPanelBuf;
   R := TRect.Make(0, 0, 32, 16);
-  TreeRenderPanel(B, R, P, A, '', 0, 0, Th);
+  TreeRenderPanel(B, R, P, A, '', 0, 0, Default(TTreeHit), Th);
   CheckTrue(Pos('Agents', B.RowAsString(0)) > 0, 'toolbar row');
   CheckTrue(ColorEquals(B.CellAt(2, 0)^.Fg, Th.Text), 'toolbar label text');
   CheckTrue(ColorEquals(B.CellAt(28, 0)^.Fg, Th.Dim), 'toolbar bracket dim');
@@ -623,13 +624,13 @@ begin
   P := TreeBuildProjects(A, nil);   { 全展开 = 14 行 > 视口 12 }
   B := MkPanelBuf;
   R := TRect.Make(0, 0, 32, 16);
-  TreeRenderPanel(B, R, P, A, '', 3, 0, Th);
+  TreeRenderPanel(B, R, P, A, '', 3, 0, Default(TTreeHit), Th);
   { 顶=0：内容首行 = k1 项目头 }
   CheckTrue(Pos('▼ c2pas888 ·3', B.RowAsString(4)) > 0, 'first content row');
   CheckTrue(Pos('├─● 安全合并到 main', B.RowAsString(5)) > 0,
     'first session title');
   { 顶=2：内容从 w1 摘要起（w1 块 1-3） }
-  TreeRenderPanel(B, R, P, A, '', 3, 2, Th);
+  TreeRenderPanel(B, R, P, A, '', 3, 2, Default(TTreeHit), Th);
   CheckTrue(Pos('│   刚才 turn 空转直接结束', B.RowAsString(4)) > 0,
     'scrolled summary');
   CheckTrue(Pos('│   刚刚 · 12轮 · bash', B.RowAsString(5)) > 0,
@@ -647,7 +648,7 @@ begin
   { 折叠 k2 后 11 行 ≤ 视口 12：不画滚动条，末列还给内容 }
   B := MkPanelBuf;
   P := TreeBuildProjects(A, ['k2']);
-  TreeRenderPanel(B, R, P, A, '', 0, 0, Th);
+  TreeRenderPanel(B, R, P, A, '', 0, 0, Default(TTreeHit), Th);
   LCell := CellGlyphAsString(B.CellAt(30, 4)^);
   CheckTrue(LCell = ' ', 'no scrollbar when fits');
   CheckTrue(Pos('▼ c2pas888 ·3', B.RowAsString(4)) > 0, 'fits content row');
@@ -667,7 +668,7 @@ begin
   P := TreeBuildProjects(A, nil);
   B := MkPanelBuf;
   R := TRect.Make(0, 0, 32, 16);
-  TreeRenderPanel(B, R, P, A, 'auth', 0, 0, Th);
+  TreeRenderPanel(B, R, P, A, 'auth', 0, 0, Default(TTreeHit), Th);
   CheckTrue(Pos('搜索 auth▏', B.RowAsString(2)) > 0, 'filter echo');
   B.Free;
 end;
@@ -684,11 +685,177 @@ begin
   P := nil;
   B := MkPanelBuf;
   { 空表 / 空 rect / 视口不足：只画 chrome，不越界不崩 }
-  TreeRenderPanel(B, TRect.Make(0, 0, 32, 16), P, A, '', 0, 0, Th);
+  TreeRenderPanel(B, TRect.Make(0, 0, 32, 16), P, A, '', 0, 0, Default(TTreeHit), Th);
   CheckTrue(Pos('Agents', B.RowAsString(0)) > 0, 'empty still chrome');
-  TreeRenderPanel(B, TRect.Make(0, 0, 0, 0), P, A, '', 0, 0, Th);
-  TreeRenderPanel(B, TRect.Make(0, 0, 32, 3), P, A, '', 0, 0, Th);
+  TreeRenderPanel(B, TRect.Make(0, 0, 0, 0), P, A, '', 0, 0, Default(TTreeHit), Th);
+  TreeRenderPanel(B, TRect.Make(0, 0, 32, 3), P, A, '', 0, 0, Default(TTreeHit), Th);
   CheckTrue(Pos('搜索会话…', B.RowAsString(2)) > 0, 'short viewport chrome');
+  B.Free;
+end;
+
+{ 指针 → 命中面（§6 鼠标段）：行归属复用 TreeRowAt，槽位列与 [+] 右端
+  按渲染同一算式；越界/空表一律收敛 thkNone。 }
+procedure TestTreeHit;
+var
+  A: TTreeSessionArray;
+  P: TTreeProjectArray;
+  H: TTreeHit;
+  H2: TTreeHit;
+begin
+  A := MkTreeSessions;
+  P := TreeBuildProjects(A, nil);   { 14 行 = k1 头 + 3 会话 + k2 头 + 1 会话 }
+  { 工具栏 y=0：右端 3 格 = [+]（未溢出时 x=29..31） }
+  H := TreeHitTest(P, A, 0, 12, 30, 0, 32, False);
+  CheckTrue(H.Kind = thkNew, 'toolbar plus hit');
+  H := TreeHitTest(P, A, 0, 12, 29, 0, 32, False);
+  CheckTrue(H.Kind = thkNew, 'toolbar plus left edge');
+  H := TreeHitTest(P, A, 0, 12, 28, 0, 32, False);
+  CheckTrue(H.Kind = thkNone, 'left of plus is not a button');
+  { chrome：空行与搜索框占位无命中面（诚实不假装可输入） }
+  H := TreeHitTest(P, A, 0, 12, 6, 1, 32, False);
+  CheckTrue(H.Kind = thkNone, 'chrome blank row');
+  H := TreeHitTest(P, A, 0, 12, 6, 2, 32, False);
+  CheckTrue(H.Kind = thkNone, 'search row no hit');
+  H := TreeHitTest(P, A, 0, 12, 6, 3, 32, False);
+  CheckTrue(H.Kind = thkNone, 'chrome gap row');
+  { 内容行：y=4 首行（项目头）、y=5-7 会话0 三行、y=8 会话1 标题 }
+  H := TreeHitTest(P, A, 0, 12, 6, 4, 32, False);
+  CheckTrue(H.Kind = thkProject, 'project header hit');
+  CheckEqual(0, H.Project, 'first project index');
+  H := TreeHitTest(P, A, 0, 12, 6, 5, 32, False);
+  CheckTrue(H.Kind = thkSession, 'title row hits session');
+  CheckEqual(0, H.Session, 'first session index');
+  CheckEqual(0, H.Sub, 'sub 0 = title');
+  H := TreeHitTest(P, A, 0, 12, 6, 6, 32, False);
+  CheckTrue(H.Kind = thkSession, 'summary1 row hits session');
+  CheckEqual(0, H.Session, 'summary1 same session');
+  CheckEqual(1, H.Sub, 'sub 1 = summary1');
+  H := TreeHitTest(P, A, 0, 12, 6, 7, 32, False);
+  CheckEqual(2, H.Sub, 'sub 2 = summary2');
+  H := TreeHitTest(P, A, 0, 12, 6, 8, 32, False);
+  CheckEqual(1, H.Session, 'next session index');
+  { 第二项目头 y=14（行 10）、其会话 y=15（行 11） }
+  H := TreeHitTest(P, A, 0, 12, 6, 14, 32, False);
+  CheckTrue(H.Kind = thkProject, 'second project header');
+  CheckEqual(1, H.Project, 'second project index');
+  H := TreeHitTest(P, A, 0, 12, 6, 15, 32, False);
+  CheckTrue(H.Kind = thkSession, 'other project session');
+  CheckEqual(3, H.Session, 'other project session index');
+  { 视口随 Top 平移：Top=3 时首行是会话0 摘要2（行 3） }
+  H := TreeHitTest(P, A, 3, 12, 6, 4, 32, False);
+  CheckTrue(H.Kind = thkSession, 'top shifts row mapping');
+  CheckEqual(0, H.Session, 'top shifted session');
+  CheckEqual(2, H.Sub, 'top shifted sub');
+  { 越界：x 出带 / y 出带 / 视口外 }
+  H := TreeHitTest(P, A, 0, 12, -1, 5, 32, False);
+  CheckTrue(H.Kind = thkNone, 'negative x');
+  H := TreeHitTest(P, A, 0, 12, 32, 5, 32, False);
+  CheckTrue(H.Kind = thkNone, 'x at width');
+  H := TreeHitTest(P, A, 0, 12, 6, -1, 32, False);
+  CheckTrue(H.Kind = thkNone, 'negative y');
+  H := TreeHitTest(P, A, 0, 12, 6, 4 + 12, 32, False);
+  CheckTrue(H.Kind = thkNone, 'row past viewport');
+  H := TreeHitTest(P, A, 0, 0, 6, 4, 32, False);
+  CheckTrue(H.Kind = thkNone, 'no visible rows');
+  { 折叠 k2：其会话行不再可达（y=15 落到空行） }
+  P := TreeBuildProjects(A, ['k2']);
+  H := TreeHitTest(P, A, 0, 12, 6, 15, 32, False);
+  CheckTrue(H.Kind = thkNone, 'collapsed group rows unreachable');
+  { 空表：项目头也不命中 }
+  A := nil;
+  P := nil;
+  H := TreeHitTest(P, A, 0, 12, 6, 4, 32, False);
+  CheckTrue(H.Kind = thkNone, 'empty tree no hit');
+  { 溢出：末列让给槽位（[+] 左移 1 列），槽位带含左邻 1 列容错 }
+  A := MkTreeSessions;
+  P := TreeBuildProjects(A, nil);
+  H := TreeHitTest(P, A, 0, 12, 29, 0, 32, True);
+  CheckTrue(H.Kind = thkNew, 'plus shifts left with scrollbar');
+  H := TreeHitTest(P, A, 0, 12, 30, 4, 32, True);
+  CheckTrue(H.Kind = thkScrollTrack, 'track column hits scrollbar');
+  H := TreeHitTest(P, A, 0, 12, 29, 4, 32, True);
+  CheckTrue(H.Kind = thkProject, 'one column of slop still content');
+  H := TreeHitTest(P, A, 0, 12, 31, 4, 32, True);
+  CheckTrue(H.Kind = thkScrollTrack, 'outer column is grab zone');
+  { 不溢出：同列归内容（槽位不存在） }
+  H := TreeHitTest(P, A, 0, 12, 31, 5, 32, False);
+  CheckTrue(H.Kind = thkSession, 'no scrollbar = content to the edge');
+  { 相等判定：同块三行互等（指针在块内移动不闪），跨会话不等 }
+  H := TreeHitTest(P, A, 0, 12, 6, 5, 32, False);
+  H2 := TreeHitTest(P, A, 0, 12, 20, 7, 32, False);
+  CheckTrue(TreeHitEq(H, H2), 'same session block = same hover');
+  H2 := TreeHitTest(P, A, 0, 12, 6, 8, 32, False);
+  CheckTrue(not TreeHitEq(H, H2), 'other session = hover changed');
+end;
+
+{ 滚轮步长视口封顶（grok list_pane：小视口不一步跨过整屏） }
+procedure TestTreeWheelLines;
+begin
+  CheckEqual(1, TreeWheelLines(3, 1), 'one visible row steps one');
+  CheckEqual(1, TreeWheelLines(3, 2), 'two rows step one');
+  CheckEqual(2, TreeWheelLines(3, 4), 'four rows step half');
+  CheckEqual(3, TreeWheelLines(3, 8), 'eight rows keep three');
+  CheckEqual(3, TreeWheelLines(3, 40), 'tall column keeps three');
+  CheckEqual(1, TreeWheelLines(0, 8), 'zero lines floor to one');
+  CheckEqual(1, TreeWheelLines(-3, 1), 'negative keeps magnitude floor');
+end;
+
+{ hover 呈现（§6 鼠标段）：命中面加下划线（不加底——工作中会话的
+  Selection 底属状态语义，hover 不与它抢底块）}
+procedure TestRenderPanelHover;
+var
+  B: TBuffer;
+  A: TTreeSessionArray;
+  P: TTreeProjectArray;
+  Th: TTuiTheme;
+  R: TRect;
+  H: TTreeHit;
+  C: AnsiString;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  A := MkTreeSessions;
+  P := TreeBuildProjects(A, nil);
+  B := MkPanelBuf;
+  R := TRect.Make(0, 0, 32, 16);
+  { 无 hover：不带下划线 }
+  TreeRenderPanel(B, R, P, A, '', 0, 0, Default(TTreeHit), Th);
+  CheckTrue(not (mbUnderlined in B.CellAt(7, 5)^.Modifier), 'no hot idle');
+  { 命中会话0：其三行文字全部带下划线（悬停哪行都指向同一条会话）。
+    取 x=6 = 文本首格（lead cell）：CJK 宽字符的续格标 Skip 不带样式，
+    断言须打在 lead cell 上。}
+  H := Default(TTreeHit);
+  H.Kind := thkSession;
+  H.Session := 0;
+  H.Project := 0;
+  TreeRenderPanel(B, R, P, A, '', 0, 0, H, Th);
+  CheckTrue(mbUnderlined in B.CellAt(6, 5)^.Modifier, 'hot session title');
+  CheckTrue(mbUnderlined in B.CellAt(6, 6)^.Modifier, 'hot session summary1');
+  CheckTrue(mbUnderlined in B.CellAt(6, 7)^.Modifier, 'hot session summary2');
+  CheckTrue(not (mbUnderlined in B.CellAt(6, 8)^.Modifier),
+    'other session stays cold');
+  { 工作中行仍铺 Selection 底（hover 不夺底）}
+  CheckTrue(ColorEquals(B.CellAt(10, 5)^.Bg, Th.Selection),
+    'hot working row keeps selection bg');
+  { 项目头 hover：短名下划线，计数段（' ·3'，x=12 起）保持 Dim 无下划线 }
+  H.Kind := thkProject;
+  H.Session := -1;
+  TreeRenderPanel(B, R, P, A, '', 0, 0, H, Th);
+  CheckTrue(mbUnderlined in B.CellAt(5, 4)^.Modifier, 'hot project name');
+  CheckTrue(not (mbUnderlined in B.CellAt(13, 4)^.Modifier),
+    'project count stays cold');
+  { '[+]' hover：加号带下划线，括号不带。本夹具 14 行 > 视口 12 → 末列让给
+    滚动条，工具栏右端整体左移 1 列（[+]=28，括号 27/29）。}
+  H.Kind := thkNew;
+  H.Project := -1;
+  TreeRenderPanel(B, R, P, A, '', 0, 0, H, Th);
+  CheckTrue(mbUnderlined in B.CellAt(28, 0)^.Modifier, 'hot plus');
+  CheckTrue(not (mbUnderlined in B.CellAt(27, 0)^.Modifier), 'cold bracket');
+  { 滚动条 hover：拇指段提亮（可点可拖的 affordance）}
+  H.Kind := thkScrollTrack;
+  H.Y := 4;
+  TreeRenderPanel(B, R, P, A, '', 0, 0, H, Th);
+  C := CellGlyphAsString(B.CellAt(30, 4)^);
+  CheckTrue((C = '│') or (C = '█'), 'track still drawn under hot');
   B.Free;
 end;
 
@@ -859,6 +1026,9 @@ begin
   T.Test('render panel scroll', @TestRenderPanelScroll);
   T.Test('render panel filter', @TestRenderPanelFilter);
   T.Test('render panel degenerate', @TestRenderPanelDegenerate);
+  T.Test('tree hit', @TestTreeHit);
+  T.Test('tree wheel lines', @TestTreeWheelLines);
+  T.Test('render panel hover', @TestRenderPanelHover);
   T.Test('tree display time', @TestTreeDisplayTime);
   T.Test('summary2 no rounds', @TestSummary2NoRounds);
   T.Test('build from metas', @TestBuildFromMetas);

@@ -274,9 +274,21 @@ begin
       end;
     evMouse:
       begin
-        if FSession.ApplyMouse(Ev.Mouse.Kind, Ev.Mouse.Button,
-          Integer(Ev.Mouse.X), Integer(Ev.Mouse.Y), Int64(ElapsedMs)) then
+        { SESSION-TREE 鼠标面：effect 入口（左树点会话行/点 [+] 经窄口发
+          efResumeSession/efNewSession，与键路同一出口）。**整槽清零**：
+          Fx 是栈上静态数组，槽 1-3 留着上一帧/栈垃圾，若只清槽 0，
+          下面的「非 efNone 才发」会把垃圾当真 effect 调 EffectToPort
+          （实测 Access violation）。键路分支靠 ApplyEvent 返回的 N 界定
+          有效槽，鼠标分支无 N，故必须整体清零。 }
+        for I := 0 to 3 do
+          Fx[I] := Default(TTuiEffect);
+        if FSession.ApplyMouseEffect(Ev.Mouse.Kind, Ev.Mouse.Button,
+          Integer(Ev.Mouse.X), Integer(Ev.Mouse.Y), Int64(ElapsedMs),
+          Fx) then
           FCache.RequestRedraw;
+        for I := 0 to 3 do
+          if Fx[I].Kind <> efNone then
+            EffectToPort(Fx[I]);
       end;
     evNone, evFocus: ;
   end;

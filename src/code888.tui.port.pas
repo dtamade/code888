@@ -74,7 +74,8 @@ type
     taTreeSelPrev,
     taTreeHome,
     taTreeEnd,
-    taTreeToggleProject
+    taTreeToggleProject,
+    taTreeSelAt
   );
 
   { t01 只读仓储面：复核 diff 经本面查询，不直连 workspace.git；
