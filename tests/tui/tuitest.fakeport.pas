@@ -14,7 +14,7 @@ uses
 type
   { 测试桩：记录全部调用，供断言（t09：直实现四窄口；旧别名兼容保留）。 }
   TFakeRuntimePort = class(TInterfacedObject, IRunPort, ISnapshotPort, IFoldPort,
-    IWorkspacePort, IRuntimePort, IWorkspaceRead)
+    ITreeFoldPort, IWorkspacePort, IRuntimePort, IWorkspaceRead)
   public
     RunCalls: array of string;
     CancelCalls: Integer;
@@ -43,6 +43,9 @@ type
     FakeDiffHunks: TWorkspaceDiffHunkArray;
     FakeDiffError: string;
     FakeDiffOk: Boolean;
+    { S45b 左栏折叠态：预置键集（首帧注回会话）+ 落盘载荷记录 }
+    TreeFoldKeys: TuiFoldIdArray;
+    TreeFoldSaves: array of string;
     procedure RunRequest(const AText: string);
     procedure CancelRun;
     procedure ResumeSession(const AId: string);
@@ -60,6 +63,8 @@ type
     function ListDir(const ABase: string): TDirEntryArray;
     function TakeFoldIds: TuiFoldIdArray;
     procedure SaveUiFoldState(const AIds: array of string);
+    function TakeTreeFoldKeys: TuiFoldIdArray;
+    procedure SaveTreeFoldJson(const AJson: string);
     function WorkspaceInfo: TTuiWorkspaceInfo;
     function GetSessionRoot: string;
     function GetSessionHome: string;
@@ -174,6 +179,17 @@ end;
 
 procedure TFakeRuntimePort.SaveUiFoldState(const AIds: array of string);
 begin
+end;
+
+function TFakeRuntimePort.TakeTreeFoldKeys: TuiFoldIdArray;
+begin
+  Result := TreeFoldKeys;
+end;
+
+procedure TFakeRuntimePort.SaveTreeFoldJson(const AJson: string);
+begin
+  System.SetLength(TreeFoldSaves, System.Length(TreeFoldSaves) + 1);
+  TreeFoldSaves[System.Length(TreeFoldSaves) - 1] := AJson;
 end;
 
 function TFakeRuntimePort.WorkspaceInfo: TTuiWorkspaceInfo;

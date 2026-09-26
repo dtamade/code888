@@ -48,6 +48,7 @@ uses
   code888.tui.session.derive,
   code888.tui.session.state,
   code888.tui.sessiontree,
+  code888.tui.foldpersist,
   code888.tui.session.clipboard,
   code888.tui.statusproc,
   code888.tui.review,
@@ -545,7 +546,10 @@ begin
   Fx[0].Kind := efNone;
   LRedraw := Sess.ApplyMouseEffect(mkDown, mbLeft, 6, LY0, 0, Fx);
   CheckTrue(LRedraw, 'click project header needs redraw');
-  CheckTrue(Fx[0].Kind = efNone, 'project click emits no effect');
+  { S45b：折叠动作发 efTreeFoldSave（载荷 = 归一后的折叠集 JSON）落盘 }
+  CheckTrue(Fx[0].Kind = efTreeFoldSave, 'project click emits fold save');
+  CheckEqual(TuiFoldIdsToJson(Sess.State.Tree.Collapsed), Fx[0].Payload,
+    'fold save payload = collapsed set');
   CheckEqual(1, System.Length(Sess.State.Tree.Collapsed),
     'click project header collapses');
   Sess.Render(B);
@@ -716,6 +720,79 @@ begin
   if LFound >= 0 then
     CheckEqual(0, ColOf(B, LFound, 'main column text'),
       'narrow message starts at x=0');
+  Sess.Free;
+  B.Free;
+end;
+
+{ S45b 左栏折叠态：键路/鼠标两条折叠入口各发一条 efTreeFoldSave（载荷 =
+  归一后的折叠集 JSON）；RestoreTreeFold 首帧前注回并重算项目分组。 }
+procedure TestSessionTreeFoldPersist;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  LKeys: TuiFoldIdArray;
+  N: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MkTreeSnap('s0'));
+  Sess.SetTreeSessions(MkTreeMetas(12));
+  { 60 行高：3 项目全展开共 39 行，一屏装得下，末尾项目的折叠态可直接断言 }
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
+  Sess.Render(B);   { 树带 rect 来自最近一帧渲染：先出一帧再走键路 }
+
+  { 折叠 = 恰好一条落盘效果，载荷是当前折叠集（锚 reducer 归一单源） }
+  Fx[0].Kind := efNone;
+  N := Sess.ApplyEvent(KeyCodeEvent(kcLeft, []).Key, Fx);
+  CheckEqual(1, N, 'collapse emits one effect');
+  CheckTrue(Fx[0].Kind = efTreeFoldSave, 'collapse effect is fold save');
+  CheckEqual(TuiFoldIdsToJson(Sess.State.Tree.Collapsed), Fx[0].Payload,
+    'payload mirrors collapsed set');
+  CheckEqual(1, System.Length(Sess.State.Tree.Collapsed), 'one project folded');
+  Sess.Render(B);
+  CheckTrue(Pos('▶proj0·4', AllText(B)) > 0, 'collapse repaints the tree');
+  { 光标走到 proj1 那一组再折 → 载荷两个键，仍一条效果 }
+  for N := 1 to 4 do
+    Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Fx[0].Kind := efNone;
+  N := Sess.ApplyEvent(KeyCodeEvent(kcLeft, []).Key, Fx);
+  CheckEqual(1, N, 'second collapse emits one effect');
+  CheckTrue(Fx[0].Kind = efTreeFoldSave, 'second collapse is fold save');
+  CheckEqual(2, System.Length(Sess.State.Tree.Collapsed), 'two projects folded');
+  { 展开回一个 → 载荷剩一个键（折叠集变了就该落一次盘） }
+  N := Sess.ApplyEvent(KeyCodeEvent(kcRight, []).Key, Fx);
+  CheckEqual(1, N, 'expand emits one effect');
+  CheckEqual(1, System.Length(Sess.State.Tree.Collapsed),
+    'one project left folded');
+  Sess.Free;
+
+  { 恢复面：注回的键集经归一（跳空串/去重保首）后重算项目分组 }
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MkTreeSnap('s0'));
+  Sess.SetTreeSessions(MkTreeMetas(12));
+  System.SetLength(LKeys, 3);
+  LKeys[0] := 'proj2';
+  LKeys[1] := '';
+  LKeys[2] := 'proj2';
+  Sess.RestoreTreeFold(LKeys);
+  CheckEqual(1, System.Length(Sess.State.Tree.Collapsed),
+    'restore normalizes the key set');
+  CheckEqual('proj2', Sess.State.Tree.Collapsed[0], 'restore keeps first key');
+  Sess.Render(B);
+  CheckTrue(Pos('▶proj2·4', AllText(B)) > 0, 'restored project renders collapsed');
+  CheckTrue(Pos('会话标题8', AllText(B)) = 0, 'restored project hides children');
+  CheckTrue(Pos('会话标题0', AllText(B)) > 0, 'other projects stay expanded');
+  { 恢复后再折 → 载荷是「恢复集 + 新增」，证明桶是跨会话的工作区集 }
+  Fx[0].Kind := efNone;
+  N := Sess.ApplyEvent(KeyCodeEvent(kcLeft, []).Key, Fx);
+  CheckEqual(1, N, 'post-restore collapse emits one effect');
+  System.SetLength(LKeys, 2);
+  LKeys[0] := 'proj2';
+  LKeys[1] := 'proj0';
+  CheckEqual(TuiFoldIdsToJson(LKeys), Fx[0].Payload,
+    'payload = restored set + new key');
   Sess.Free;
   B.Free;
 end;
@@ -6559,6 +6636,7 @@ begin
   T.Test('session tree mouse (SESSION-TREE)', @TestSessionTreeMouse);
   T.Test('session tree search (SESSION-TREE)', @TestSessionTreeSearch);
   T.Test('session tree main column (SESSION-TREE)', @TestSessionTreeMainColumn);
+  T.Test('session tree fold persist (SESSION-TREE)', @TestSessionTreeFoldPersist);
   T.Test('status animation (M13 S16b)', @TestStatusAnimation);
   T.Test('subview tab cycle (S20)', @TestSubviewTab);
   T.Test('subview todo empty state (S20)', @TestSubviewTodo);

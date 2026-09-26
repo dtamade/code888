@@ -27,6 +27,7 @@ uses
   code888.tui.app.status,
   code888.tui.app.view,
   code888.tui.escape,
+  code888.tui.foldpersist,
   code888.tui.port;
 
 type
@@ -203,7 +204,11 @@ type
       既有序号不动） }
     efAnswerConfirm,
     { Wave 4 刀 13：/review 开变更复核 overlay（loop 侧直调 OpenReviewDiff） }
-    efReviewOpen);
+    efReviewOpen,
+    { S45b：左栏折叠态落盘（Payload = 归一后的折叠集 JSON，reducer 出、
+      loop 转 ITreeFoldPort；工作区桶、跨会话恒定，故只在折叠这一用户
+      动作上落盘，不进 tick 泵） }
+    efTreeFoldSave);
 
   TTuiEffect = record
     Kind: TTuiEffectKind;
@@ -1195,6 +1200,12 @@ begin
           AState.Tree.Collapsed[
             System.Length(AState.Tree.Collapsed) - 1] := LArgStr;
         end;
+        { S45b 折叠态落盘：效果出队（efTreeFoldSave + 归一后的折叠集
+          JSON）。reducer 是唯一持有 Collapsed 的地方，归一 + 序列化都在
+          这条纯路径上完成（可门测）；桥侧只落盘。折叠是用户动作，
+          每次切换恰好落一次，稳态零 I/O。 }
+        Push(efTreeFoldSave,
+          TuiFoldIdsToJson(TuiFoldSetNormalize(AState.Tree.Collapsed)));
       end;
     taRecentClose:
       AState.Recent.Open := False;

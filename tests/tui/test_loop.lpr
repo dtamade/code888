@@ -1533,11 +1533,18 @@ type
   public
     procedure FireEvent(const Ev: TEvent);
     procedure FireTick;
+    { 首帧初始化（受保护方法；cracker 开可见性，供折叠态注回等一次性缝直驱） }
+    procedure FireInit;
   end;
 
 procedure TLoopEventCracker.FireEvent(const Ev: TEvent);
 begin
   inherited HandleEvent(Ev);
+end;
+
+procedure TLoopEventCracker.FireInit;
+begin
+  inherited OnInit;
 end;
 
 procedure TLoopEventCracker.FireTick;
@@ -2075,6 +2082,65 @@ begin
   end;
 end;
 
+{ S45b 左栏折叠态接线：OnInit 首帧前把 ITreeFoldPort 的键集注回会话
+  （工作区桶、跨会话恒定 → 换绑不重注）；折叠动作经 efTreeFoldSave 落到
+  桥的 SaveTreeFoldJson。 }
+procedure TestTreeFoldPersistWiring;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  RunIf: IRuntimePort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  B: TBuffer;
+  Metas: TSessionMetaArray;
+  Keys, Empty: TuiFoldIdArray;
+  R: string;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  SetLength(Metas, 1);
+  Metas[0] := Default(TSessionMeta);
+  Metas[0].Id := 's-tree';
+  Metas[0].Title := '本轮会话';
+  Metas[0].MessageCount := 2;
+  Metas[0].WorkspaceKey := 'projloop';
+  Metas[0].Root := '/home/u/projects/projloop';
+  Metas[0].UpdatedAt := '2026-09-24T10:00:00Z';
+  Fake.RecentMetas := Metas;
+  { 预置：该工作区上轮把这个项目折了 }
+  SetLength(Keys, 1);
+  Keys[0] := 'projloop';
+  Fake.TreeFoldKeys := Keys;
+  CheckTrue(Fake.GetInterface(IRuntimePort, RunIf), 'run port QI');
+  Lp := TLoopEventCracker.Create(Sess, RunIf, Th);
+  RunIf := nil;
+  try
+    Lp.FireInit;   { 首帧前注回折叠态（与真主循环 TApp.Init 同一缝） }
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 40), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    R := TreePaneText(B);
+    CheckTrue(Pos('▶projloop', R) > 0, 'restored fold paints collapsed header');
+    CheckTrue(Pos('本轮会话', R) = 0, 'restored fold hides children');
+    B.Free;
+    { 键路展开（→ 在折叠项目上 = 展开）→ 恰好一条落盘，载荷是空集 }
+    Lp.FireEvent(KeyCodeEvent(kcRight, []));
+    CheckEqual(Int64(1), Int64(System.Length(Fake.TreeFoldSaves)),
+      'one fold save dispatched');
+    Empty := nil;
+    CheckEqual(TuiFoldIdsToJson(Empty), Fake.TreeFoldSaves[0],
+      'payload = expanded set');
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 40), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    CheckTrue(Pos('▼projloop', TreePaneText(B)) > 0, 'expand repaints header');
+    B.Free;
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -2118,6 +2184,7 @@ begin
   T.Test('loop services state pump snapshot+aux (t13a K67)', @TestLoopServicesStatePumpSnapshotAux);
   T.Test('resume switch sync pull (S24/K94)', @TestResumeSwitchSyncPull);
   T.Test('tree refresh on turn end (SESSION-TREE)', @TestTreeRefreshOnTurnEnd);
+  T.Test('tree fold persist wiring (SESSION-TREE)', @TestTreeFoldPersistWiring);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

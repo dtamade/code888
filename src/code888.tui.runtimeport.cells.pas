@@ -77,7 +77,8 @@ type
     Seen: Int64;
   end;
 
-  { 折叠 Id 缓存 cell（S41：NewBound 读一次 + 写回同步） }
+  { 折叠 Id 缓存 cell（S41 会话内消息折叠 / S45b 左栏项目折叠：
+    NewBound 读一次；写回 S41 走指纹 diff、S45b 走 efTreeFoldSave 事件） }
   TFoldCache = record
     Ids: TuiFoldIdArray;
   end;
@@ -154,6 +155,12 @@ function FoldTryIdsFromJson(const AJson: string; out AIds: TuiFoldIdArray;
 procedure FoldCacheLoad(var C: TFoldCache; const AHome, AKey, ASessId: string);
 procedure FoldCacheSave(var C: TFoldCache; const AHome, AKey, ASessId: string;
   const AIds: array of string);
+
+{ S45b 左栏折叠态盘缓存（工作区桶 tree/<wsKey>/fold.json，跨会话恒定；
+  同一套 fail-soft 姿态：不存/坏文件/超帽/无键 → 空，异常不穿透主循环） }
+procedure TreeFoldCacheLoad(var C: TFoldCache; const AHome, AKey: string);
+procedure TreeFoldCacheSave(var C: TFoldCache; const AHome, AKey: string;
+  const AJson: string);
 
 { 词法根内判定本地单源（core.path 纯串；不触 workspace.permission） }
 function CellPathWithinRoot(const ARoot, APath: string): Boolean; inline;
@@ -682,6 +689,60 @@ function CellPathWithinRoot(const ARoot, APath: string): Boolean; inline;
 begin
   { K2.2: core 单源委托（旧名保留 inline 转发一版本；归一语义见 core 门测） }
   Result := PathWithinRoot(ARoot, APath);
+end;
+
+{ S45b 读左栏折叠态 → 缓存（工作区桶；不存/坏文件/超帽 → 空；fail-soft） }
+procedure TreeFoldCacheLoad(var C: TFoldCache; const AHome, AKey: string);
+var
+  LPath: string;
+  LIds: TuiFoldIdArray;
+  LErr: string;
+begin
+  FoldClear(C);
+  LPath := TreeFoldPersistPath(AHome, AKey);
+  if LPath = '' then
+    Exit;
+  try
+    if not Exists(LPath) then
+      Exit;
+    if FileSize(LPath) > kFoldMaxBytes then
+      Exit;
+    if TuiTryFoldIdsFromJson(ReadFileText(LPath), LIds, LErr) then
+      FoldReplace(C, LIds);
+  except
+    on E: ECore do
+      ;
+    on E: ENextPasError do
+      ;
+  end;
+end;
+
+{ S45b 缓存 → tree/<wsKey>/fold.json 原子写。载荷是 reducer 已归一好的
+  规范 JSON：这里过三道闸（无桶不写 / 超帽不写 / 解析不过不写），过了才
+  落盘并回填缓存——坏载荷永远不落地。失败静默。 }
+procedure TreeFoldCacheSave(var C: TFoldCache; const AHome, AKey: string;
+  const AJson: string);
+var
+  LPath, LDir: string;
+  LIds: TuiFoldIdArray;
+  LErr: string;
+begin
+  LPath := TreeFoldPersistPath(AHome, AKey);
+  if (LPath = '') or (System.Length(AJson) > kFoldMaxBytes) then
+    Exit;
+  if not TuiTryFoldIdsFromJson(AJson, LIds, LErr) then
+    Exit;
+  LDir := FsPathDir(LPath);
+  try
+    MkdirAll(LDir);
+    WriteAtomic(LPath, StringToBytes(AJson));
+    FoldReplace(C, LIds);
+  except
+    on E: ECore do
+      ;
+    on E: ENextPasError do
+      ;
+  end;
 end;
 
 function CellResolveListDirBase(const ARoot, ABase: string): string;

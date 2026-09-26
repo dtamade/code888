@@ -1,17 +1,29 @@
-{ M13 S41 门测：折叠持久化纯函数（code888.tui.foldpersist）——
+{ M13 S41/S45b 门测：折叠持久化纯函数（code888.tui.foldpersist）——
   序列化/反序列化往返、CJK 与引号转义、坏 JSON/非数组容错、去重、
-  512 上限、>1MiB 拒。协议：ui.json 含 v=1 与 folds 根 id 数组 }
+  512 上限、>1MiB 拒；写侧归一单源 TuiFoldSetNormalize；左栏折叠桶
+  路径 tree/<wsKey>/fold.json 与 cells 落盘缝（往返/缺档/坏载荷/超帽/
+  无键）。协议：含 v=1 与 folds 数组 }
 program test_foldpersist;
 
 {$mode objfpc}{$H+}
 
 uses
   nextpas.core.test,
+  nextpas.core.time,
   nextpas.core.text.conv,
-  code888.tui.foldpersist;
+  nextpas.core.fs,
+  code888.tui.foldpersist,
+  code888.tui.runtimeport.cells;
 
 var
   T: TTestSuite;
+
+{ 测试暂存根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir） }
+function TestTmpRoot(const AName: string): string;
+begin
+  Result := PathJoin2(GetTempDir, 'code888-' + AName + '-' +
+    IntToStr(GetTickCount64));
+end;
 
 { 填充 helper：动态数组构造（避开 array literal 语法差异） }
 procedure FillIds(var A: TuiFoldIdArray; const APrefix: string; ACount: Integer);
@@ -158,8 +170,145 @@ begin
   CheckEqual(0, System.Length(LIds), 'over 1MiB yields empty');
 end;
 
+procedure TestNormalizeSkipsEmptyDedups;
+var
+  LIn, LOut: TuiFoldIdArray;
 begin
-  T := TTestSuite.Create('code888.tui.foldpersist (S41)');
+  System.SetLength(LIn, 6);
+  LIn[0] := 'p-a';
+  LIn[1] := '';
+  LIn[2] := 'p-b';
+  LIn[3] := 'p-a';
+  LIn[4] := '';
+  LIn[5] := 'p-c';
+  LOut := TuiFoldSetNormalize(LIn);
+  CheckEqual(3, System.Length(LOut), 'normalize drops empty + dups');
+  CheckEqual('p-a', LOut[0], 'first occurrence kept');
+  CheckEqual('p-b', LOut[1], 'middle kept');
+  CheckEqual('p-c', LOut[2], 'last kept');
+end;
+
+procedure TestNormalizeEmpty;
+var
+  LIn, LOut: TuiFoldIdArray;
+begin
+  LIn := nil;
+  LOut := TuiFoldSetNormalize(LIn);
+  CheckEqual(0, System.Length(LOut), 'nil input normalizes to empty');
+  System.SetLength(LIn, 2);
+  LIn[0] := '';
+  LIn[1] := '';
+  LOut := TuiFoldSetNormalize(LIn);
+  CheckEqual(0, System.Length(LOut), 'all-empty normalizes to empty');
+end;
+
+procedure TestNormalizeCap;
+var
+  LIn, LOut: TuiFoldIdArray;
+  LI: Integer;
+begin
+  FillIds(LIn, 'k-', kFoldMaxCount + 5);
+  LOut := TuiFoldSetNormalize(LIn);
+  CheckEqual(kFoldMaxCount, System.Length(LOut), 'normalize caps at kFoldMaxCount');
+  for LI := 0 to kFoldMaxCount - 1 do
+    CheckEqual('k-' + IntToStr(LI), LOut[LI], 'cap keeps first in order');
+end;
+
+procedure TestTreeFoldPath;
+begin
+  CheckEqual('/h/tree/k1/fold.json', TreeFoldPersistPath('/h', 'k1'),
+    'path = <home>/tree/<key>/fold.json');
+  CheckEqual('', TreeFoldPersistPath('', 'k1'), 'no home -> no bucket');
+  CheckEqual('', TreeFoldPersistPath('/h', ''), 'no key -> no bucket');
+end;
+
+procedure TestTreeCacheRoundTrip;
+var
+  LHome: string;
+  LC, LC2: TFoldCache;
+  LIds, LGot: TuiFoldIdArray;
+begin
+  LHome := TestTmpRoot('tfold-rt');
+  try
+    FillIds(LIds, 'proj-', 3);
+    TreeFoldCacheSave(LC, LHome, 'ws1', TuiFoldIdsToJson(LIds));
+    CheckEqual(3, System.Length(FoldTakeCopy(LC)), 'save fills cache');
+    CheckTrue(Exists(TreeFoldPersistPath(LHome, 'ws1')), 'file landed');
+    TreeFoldCacheLoad(LC2, LHome, 'ws1');
+    LGot := FoldTakeCopy(LC2);
+    CheckEqual(3, System.Length(LGot), 'load reads back');
+    CheckEqual('proj-0', LGot[0], 'key[0] roundtrip');
+    CheckEqual('proj-2', LGot[2], 'key[2] roundtrip');
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
+procedure TestTreeCacheLoadMissing;
+var
+  LHome: string;
+  LC: TFoldCache;
+  LIds: TuiFoldIdArray;
+begin
+  LHome := TestTmpRoot('tfold-miss');
+  try
+    FillIds(LIds, 'x-', 2);
+    FoldReplace(LC, LIds);
+    TreeFoldCacheLoad(LC, LHome, 'ws-none');
+    CheckEqual(0, System.Length(FoldTakeCopy(LC)), 'missing file -> empty cache');
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
+procedure TestTreeCacheSaveRejects;
+var
+  LHome: string;
+  LC: TFoldCache;
+  LEmpty: TuiFoldIdArray;
+begin
+  LHome := TestTmpRoot('tfold-bad');
+  LEmpty := nil;
+  try
+    TreeFoldCacheSave(LC, LHome, 'ws1', 'not json at all');
+    CheckFalse(Exists(TreeFoldPersistPath(LHome, 'ws1')),
+      'malformed payload never lands');
+    TreeFoldCacheSave(LC, LHome, 'ws2',
+      '{"v":1,"folds":["' + StringOfChar('x', kFoldMaxBytes) + '"]}');
+    CheckFalse(Exists(TreeFoldPersistPath(LHome, 'ws2')),
+      'over-cap payload never lands');
+    TreeFoldCacheSave(LC, LHome, '', TuiFoldIdsToJson(LEmpty));
+    CheckFalse(Exists(TreeFoldPersistPath(LHome, '')), 'no key -> no write');
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
+procedure TestTreeCacheSeparatesWorkspaces;
+var
+  LHome: string;
+  LC: TFoldCache;
+  LIds, LGot: TuiFoldIdArray;
+begin
+  LHome := TestTmpRoot('tfold-ws');
+  try
+    System.SetLength(LIds, 1);
+    LIds[0] := 'proj-x';
+    TreeFoldCacheSave(LC, LHome, 'wsA', TuiFoldIdsToJson(LIds));
+    TreeFoldCacheLoad(LC, LHome, 'wsB');
+    LGot := FoldTakeCopy(LC);
+    CheckEqual(0, System.Length(LGot), 'other workspace bucket untouched');
+    TreeFoldCacheLoad(LC, LHome, 'wsA');
+    LGot := FoldTakeCopy(LC);
+    CheckEqual(1, System.Length(LGot), 'own workspace bucket intact');
+    CheckEqual('proj-x', LGot[0], 'key survives bucket isolation');
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
+begin
+  T := TTestSuite.Create('code888.tui.foldpersist (S41 + S45b)');
   T.Test('fold ids empty json', @TestEmptyJson);
   T.Test('fold ids roundtrip', @TestRoundtrip);
   T.Test('fold ids escaping (cjk/quote)', @TestEscaping);
@@ -169,6 +318,14 @@ begin
   T.Test('fold ids dedup', @TestDedup);
   T.Test('fold ids cap 512', @TestCap512);
   T.Test('fold ids over 1MiB reject', @TestTooLarge);
+  T.Test('fold set normalize skips empty + dedups', @TestNormalizeSkipsEmptyDedups);
+  T.Test('fold set normalize empty', @TestNormalizeEmpty);
+  T.Test('fold set normalize cap 512', @TestNormalizeCap);
+  T.Test('tree fold persist path', @TestTreeFoldPath);
+  T.Test('tree fold cache roundtrip', @TestTreeCacheRoundTrip);
+  T.Test('tree fold cache load missing', @TestTreeCacheLoadMissing);
+  T.Test('tree fold cache save rejects', @TestTreeCacheSaveRejects);
+  T.Test('tree fold cache per workspace', @TestTreeCacheSeparatesWorkspaces);
   if not T.Run then
     Halt(1);
 end.

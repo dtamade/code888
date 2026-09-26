@@ -63,6 +63,8 @@ uses
     响应树不同域，符号前缀 Tree* 一致无冲突） }
   code888.tui.sessiontree,
   code888.tui.sessiontree.view,
+  { S45b 折叠态归一单源（落盘协议在 foldpersist，本单元只消费归一） }
+  code888.tui.foldpersist,
   code888.tui.complete,
   code888.tui.statusproc,
   code888.tui.session.state,
@@ -610,6 +612,9 @@ type
       视口，不扫目录、不持可写 Session。ANow = 时间基准（'' = 现取 UTC） }
     procedure SetTreeSessions(const AMetas: TSessionMetaArray;
       const ANow: string = '');
+    { S45b：首帧前注入左栏折叠态（loop 经 ITreeFoldPort.TakeTreeFoldKeys，
+      工作区桶跨会话恒定，故换绑/turn 收尾的 SetTreeSessions 不重复注入） }
+    procedure RestoreTreeFold(const AKeys: TuiFoldIdArray);
     { 左树可视判定（布局宽够且未被三列挤压掉；键路与渲染同判据） }
     function TreeVisible: Boolean;
     { Wave 4 刀 13：变更复核 overlay（/review 开；y/s/n/Esc + j/k/space；
@@ -1285,7 +1290,6 @@ var
   LTrack: TRect;
   LOp: TSessionTreeMouseOp;
   LVisH, LTotal, LTop0, LLines: Integer;
-  Fx: array[0..3] of TTuiEffect;
 
   function HitAt: TTreeHit;
   begin
@@ -1338,7 +1342,7 @@ begin
       Result := True;
     ttmResume:
       begin
-        ApplyMsg(TuiMsgTreeSelAt(LHit.Session), Fx);
+        ApplyMsg(TuiMsgTreeSelAt(LHit.Session), AEffects);
         TreeFollowVisible;
         Result := True;
         SessionInputEmitTreeResume(FTreeSessions[LHit.Session].Id, AEffects);
@@ -1348,8 +1352,10 @@ begin
         if (LHit.Project < 0) or
           (LHit.Project > System.High(FTreeProjects)) then
           Exit;
+        { 效果出到调用方的 AEffects（本地 Fx 会被丢弃）：S45b 的
+          efTreeFoldSave 要经此回主循环落盘，鼠标折叠才留得下。 }
         ApplyMsg(TuiMsgTreeToggleProject(FTreeProjects[LHit.Project].Key),
-          Fx);
+          AEffects);
         FTreeProjects := TreeBuildProjects(FTreeSessions,
           FState.Tree.Collapsed);
         TreeFollowVisible;
@@ -2140,6 +2146,16 @@ begin
 end;
 
 { ── SESSION-TREE 左树：注入/派生/视口/渲染（只读 meta 镜像） ── }
+
+{ S45b：左栏折叠态恢复（工作区桶，跨会话恒定 → loop 只在首帧前注一次）。
+  整体替换 Collapsed 键集（归一单源）后重算项目分组 + 视口；键集里当前
+  树没有的项目键自然不匹配任何项目行，留着无害，等它哪天回来即可。 }
+procedure TuiSession.RestoreTreeFold(const AKeys: TuiFoldIdArray);
+begin
+  FState.Tree.Collapsed := TuiFoldSetNormalize(AKeys);
+  FTreeProjects := TreeBuildProjects(FTreeSessions, FState.Tree.Collapsed);
+  TreeFollowVisible;
+end;
 
 procedure TuiSession.SetTreeSessions(const AMetas: TSessionMetaArray;
   const ANow: string);
@@ -3388,12 +3404,11 @@ begin
         end;
         Result := ApplyMsg(TuiMsgTreeToggleProject(
           FTreeProjects[LTreeProj].Key), AEffects);
-        if Result = 0 then
-        begin
-          FTreeProjects := TreeBuildProjects(FTreeSessions,
-            FState.Tree.Collapsed);
-          TreeFollowVisible;
-        end;
+        { 重算与效果数无关：折叠动作自此会带一条 efTreeFoldSave（S45b），
+          拿「零效果」当「状态没变」的判据会让树不刷新。 }
+        FTreeProjects := TreeBuildProjects(FTreeSessions,
+          FState.Tree.Collapsed);
+        TreeFollowVisible;
         Exit;
       end;
     troIgnore:

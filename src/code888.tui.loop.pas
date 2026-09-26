@@ -128,6 +128,10 @@ begin
   begin
     FSession.SetSessionHome(FBridge.SessionHome);
     FSession.SetWorkRoot(FBridge.SessionRoot);
+    { S45b 左栏折叠态：工作区桶、跨会话恒定 → 首帧前注一次。换绑与
+      turn 收尾的 RefreshSessionTree 不重复注入，否则会把用户刚折的行
+      冲回展开态。 }
+    FSession.RestoreTreeFold((FBridge as ITreeFoldPort).TakeTreeFoldKeys);
     { SESSION-TREE 左树：首帧前注入只读 meta 镜像（否则首帧左栏空白，
       直到 /resume 或换绑才出内容）。只读面同 picker（§3）。 }
     RefreshSessionTree;
@@ -192,6 +196,8 @@ begin
     efOptimizePrompt: FBridge.OptimizePrompt(E.Payload);
     efMermaidSetting: FSession.ApplyRenderMermaid(E.Payload);
     efStatusNote: FSession.SetCopyHint(E.Payload);
+    { S45b：折叠是用户动作，事件驱动落盘（每次切换一次写；tick 泵零开销） }
+    efTreeFoldSave: (FBridge as ITreeFoldPort).SaveTreeFoldJson(E.Payload);
     efReviewOpen: FSession.OpenReviewDiff;
     efAnswerConfirm: FBridge.AnswerConfirm(E.Payload = 'approve',
       code888.tui.session.state.SessionConfirmFeedbackOf(E.Payload));

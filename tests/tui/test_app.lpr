@@ -9,6 +9,7 @@ uses
   nextpas.core.tui.base,
   code888.tui.app,
   code888.tui.port,
+  code888.tui.foldpersist,
   code888.tui.app.view,
   code888.tui.app.status,
   code888.tui.layout;
@@ -639,9 +640,13 @@ begin
   TuiDispatchMsg(St, TuiMsgTreeSelNext(0), Fx);
   CheckEqual(2, St.Tree.Sel, 'tree next empty keeps');
   CheckEqual(TuiMsgFromLegacy(taTreeSelNext, 7, 'x').Arg, 7, 'tree legacy int kept');
-  { 项目折叠：命中删、未命中加（与 taToggleTreeFold 同语义） }
+  { 项目折叠：命中删、未命中加（与 taToggleTreeFold 同语义）；S45b 起每次
+    切换发一条 efTreeFoldSave 落盘（载荷 = 归一后的折叠集） }
   N := TuiDispatchMsg(St, TuiMsgTreeToggleProject('k1'), Fx);
-  CheckEqual(0, N, 'collapse emits no effect');
+  CheckEqual(1, N, 'collapse emits one fold-save effect');
+  CheckTrue(Fx[0].Kind = efTreeFoldSave, 'collapse effect is fold save');
+  CheckEqual(TuiFoldIdsToJson(St.Tree.Collapsed), Fx[0].Payload,
+    'fold-save payload = collapsed set');
   CheckEqual(1, System.Length(St.Tree.Collapsed), 'project collapsed on');
   CheckEqual('k1', St.Tree.Collapsed[0], 'collapsed key');
   TuiDispatchMsg(St, TuiMsgTreeToggleProject('k1'), Fx);
@@ -649,7 +654,8 @@ begin
   TuiDispatchMsg(St, TuiMsgTreeToggleProject('k2'), Fx);
   TuiDispatchMsg(St, TuiMsgTreeToggleProject('k3'), Fx);
   CheckEqual(2, System.Length(St.Tree.Collapsed), 'two projects collapsed');
-  TuiDispatchMsg(St, TuiMsgTreeToggleProject(''), Fx);
+  N := TuiDispatchMsg(St, TuiMsgTreeToggleProject(''), Fx);
+  CheckEqual(0, N, 'empty key emits no effect');
   CheckEqual(2, System.Length(St.Tree.Collapsed), 'empty key ignored');
   CheckEqual('k9', TuiMsgFromLegacy(taTreeToggleProject, 0, 'k9').Text,
     'tree project legacy str kept');

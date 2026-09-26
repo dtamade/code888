@@ -137,8 +137,9 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
     （树无 `Tab` 焦点循环，这是键盘用户唯一入口）。
   - 键路单源 `SessionTreeSearchKeyOp`（`session.input`，与键路 `SessionTreeKeyOp`
     同形的纯决策）。**聚焦前**除 `Ctrl+F` 外全部落后续共享键路；**聚焦后**
-    独占：可打印字符追加过滤串（`Ch` 是输入流里的 UTF-8 字节，按字节追加，
-    不套 `UTF8EncodeToStr`——会二次编码成乱码）、`Backspace` 删末字符（串空吞
+    独占：可打印字符追加过滤串（`TKeyEvent.Ch` 是 **UCS-4 码位**（core 契约），
+    追加须 `UTF8EncodeToStr(AEv.Ch)`，与 picker 过滤串同一约定；按字节追加只
+    在单测里凑巧成立）、`Backspace` 删末字符（串空吞
     键）、`Esc` 清空并退出、`Enter` 提交（退出聚焦保留过滤串 + 走树 `Enter`
     恢复当前命中）、`↑↓` 移动**树光标**（过滤后即时导航，**一个光标**：搜索
     不另立选择器）、其余键吞掉（打字时不误触全局快捷键）。
@@ -148,7 +149,15 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
     项目计数与视口 Top 同步。
   - 鼠标退出规则：带内按**内容面**（会话行/项目头/`[+]`）= 在树上动手而非改
     过滤串 → 退出搜索焦点；点搜索框本身幂等。树退场（缩窄终端）自动退焦点。
-- 切换后折叠态按会话分桶存 `ui.json`（`S41` 机制）。
+- 折叠态持久化（S45b）：折叠项目键集在 reducer 里经 `TuiFoldSetNormalize`
+  归一并序列化，随 `efTreeFoldSave` 效果落到 `tree/<workspaceKey>/fold.json`
+  （协议与 S41 `ui.json` 同族：`{"v":1,"folds":[...]}`，归一口径读写共用
+  单源）。**桶是工作区键，不是会话**：左树跨会话，折叠是**导航器的视图偏好**，
+  按会话分桶会让「点进另一个会话」把刚折的项目行弹回去。首帧前经
+  `ITreeFoldPort.TakeTreeFoldKeys` 注回一次（换绑/turn 收尾的
+  `RefreshSessionTree` 不重注，否则会盖掉用户刚折的行）；折叠是用户动作，
+  每次切换恰好落一次盘，tick 泵零 I/O。写盘过三道闸：无桶不写 / 超帽不写 /
+  解析不过不写，坏载荷永远不落地。
 - `Esc` 走 `D36` 写死顺序，不另起一套。
 - 左树无独立焦点循环，焦点模型沿用 `LAYOUT.md §6`（composer / scrollback）。
   搜索框的「聚焦」是**输入域**而非 `Tab` 焦点：它只接管一次键盘输入流
@@ -218,6 +227,8 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 | 鼠标面 | grok-build：按「上一帧缓存的 pane rect」判指针落在哪块（`PaneAreas::hit_test`），每 pane 各自 `handle_mouse`；行级 hover 按 id 记、变了才重绘；滚轮压在滚动条上按百分比快滚、否则按行（视口封顶）；槽位点击/拖拽按绝对位置映射（`scrollbar_click_to_offset` + ±1 列抓取容错）；新按下即清僵死拖拽 / opencode：行 `onMouseDown → moveTo`、`onMouseUp → onSelect`（单击即导航），hover≡选中；侧栏插件组头 ▼/▶ 点按折叠 / codex：TUI **完全不接鼠标**（`map_crossterm_event` 丢弃 `Event::Mouse`），靠终端 alternate scroll 把滚轮转成方向键 | 取 grok 的**按带/按上一帧 rect 判归属**（左树带整体消费，滚轮不越带）与 **hover 变了才重绘**；取 opencode 的**单击即切会话**与**组头点按折叠**；取 grok 的**滚轮视口封顶**、**±1 列抓取容错**、**清僵死拖拽**、滚后重解 hover。拒绝 codex「不接鼠标」（code888 已有 SGR 鼠标面，消息选择/滚动条在用）；拒绝 opencode「hover≡选中」（本栏 hover 与选中语义不同：hover 是可点提示、选中是当前位置，混同会让鼠标划过即跳光标）；拒绝 grok 滚轮压条按百分比（步长语义与树内线性滚动不一致，统一走 `TuiScrollCtrl` 行/页数学） |
 
 | 搜索（常驻树的输入域） | codex `resume_picker.rs:1350-1362`：模态 picker 里无修饰 `Char(c)` 追加 `query`、`Backspace` 弹栈，其余键走 picker 自己的快捷键分支（`Ctrl+T`/`Ctrl+O`…）——**搜索输入独占键盘**，但因是模态，**没有「如何获得焦点」的问题** / opencode `dialog-select.tsx:571-597`：`<input onInput>` 挂载后 `setTimeout(input.focus, 1)` **自动聚焦**，`focusedBackgroundColor` / `focusedTextColor` 与非聚焦分态，右上角常驻 `esc` 提示（`onMouseUp → dialog.clear()`） / grok-build `views/picker.rs`：渲染期把 `search_bar` 记进 `hit_areas`，事件按 `rect.contains(pos)` 消费——**搜索框可点**，与 code888 现有 chrome 命中面同机制 | 借 codex 的**「无修饰字符即入串、Backspace 弹栈、其余键在搜索态不误触」**独占键路（与本仓 S43 模态搜索 `mkoSearchAppend/Backspace/…` 同形，不另发明一套）；借 opencode 的**聚焦/非聚焦视觉分态**（本仓落为：聚焦才画块光标 + 右端 `esc` 提示）与 **esc 提示教会退出**；借 grok 的**搜索框可点**（`thkSearch` + `ttmSearchFocus`，复用刚做的命中面）。**拒绝 opencode 的「挂载即自动聚焦」**——常驻树的搜索框若一进会话就抢走键盘，composer 的首字符会全部进过滤串；故要**显式激活**（`Ctrl+F` 或点框）。三家的「焦点」都是模态自带的，code888 是常驻面板，必须自己发明激活/释放语义（本仓：输入域而非 `Tab` 焦点，`Esc` 清空退出、`Enter` 提交恢复、点内容面即释放） |
+
+| 折叠态持久化 | grok-build：`views/list_pane` 的 `collapsed_groups: HashSet<GroupKind>` **纯进程内存**，不落盘（组清空后还会把折叠态丢掉让组重新展开）；其 UI 视图偏好另走 `~/.grok/config.toml` 的 `[ui]` 表，逐键手术式改写（`config_toml_edit::set_hint`：`create_dir_all` 父目录 + **文件解析不过就拒绝覆盖** + 兄弟键表保留）/ codex：picker 密度（`Ctrl+O`）经 `ConfigEditsBuilder::set_session_picker_view` **即时写全局 `~/.codex/config.toml`**，写失败仍保留 UI 上的切换（`ctrl_o_keeps_toggled_density_when_persistence_fails`）；`cwd_prompt` 的「记住上次选择」同理写全局并把失败显示成一行提示；picker 里的会话展开（`toggle_selected_expansion`）**只在内存** / opencode：折叠/展开是组件信号（`createSignal expanded`），TUI 侧无任何视图态落盘文件 | 三家**都没有**持久化「侧栏项目组的折叠集」：grok 有形态（HashSet 组键）却明确只在内存，codex/opencode 的折叠更是纯临时态。code888 取两家的**写盘纪律**（codex「切换即写、写失败不改变 UI 态」+ grok「坏文件不覆盖」）与 **grok 的组键集合形态**（项目键集合），并补三家都缺的一层：**桶的作用域**。grok/codex 都写全局单文件，本栏项目键是**工作区级**的（同一注册表下多根合并），故按 workspace key 分桶 `tree/<wsKey>/fold.json`——拒绝按会话分桶（视图偏好会被换绑冲掉）与全局单文件（无关注册表会互相污染）。落盘时机取 codex 的**事件驱动**（切换即写），不走 tick 泵指纹 diff（那是 S41 会话内消息折叠的形态，跨会话桶用不着每拍序列化） |
 
 差异点：三家都是用完即走的 picker，code888 是常驻树 + 固定 3 行摘要。
 

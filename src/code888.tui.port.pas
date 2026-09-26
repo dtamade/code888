@@ -161,6 +161,15 @@ type
     property SessionHome: string read GetSessionHome;
   end;
 
+  { S45b 左栏折叠窄口：折叠项目键取回 + 规范 JSON 落盘（工作区桶，跨会话）。
+    写侧收 JSON：reducer 已用 foldpersist 纯 codec 归一 + 序列化，桥只管 I/O；
+    折叠是用户动作，事件驱动落盘，tick 泵零开销。失败静默不崩。 }
+  ITreeFoldPort = interface
+    ['{7A1B2C3D-4E5F-4606-8A2B-0D1E2F304096}']
+    function TakeTreeFoldKeys: TuiFoldIdArray;
+    procedure SaveTreeFoldJson(const AJson: string);
+  end;
+
   { t09 COMPAT：旧组合别名一版（deprecated；新代码直用四窄口；下一 Phase 移除）。
     FPC 单继承限制：此处为全量方法组合接口（四窄口并集），非多重继承。 }
   IRuntimePort = interface

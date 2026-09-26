@@ -53,7 +53,7 @@ type
 
   { 运行时桥：IRuntimePort 真实现 + UI 侧轮询入口 }
   TRuntimeBridge = class(TInterfacedObject, IRunPort, ISnapshotPort, IFoldPort,
-    IWorkspacePort, IWorkspaceRead, IRuntimePort)
+    ITreeFoldPort, IWorkspacePort, IWorkspaceRead, IRuntimePort)
   private
     FHome: string;
     FRoot: string;
@@ -82,6 +82,9 @@ type
     FOpt: TOptCell;
     { 折叠分组（S41：NewBound 读一次 + 写回同步） }
     FFold: TFoldCache;
+    { 左栏折叠态分组（S45b：工作区桶、跨会话恒定，故读一次即可；
+      写回由 efTreeFoldSave 驱动，每次折叠动作一次） }
+    FTreeFold: TFoldCache;
     { confirm 值面分组（B3a：事件句柄留桥内，问询值面交 cells） }
     FConfirmEvent: IEvent;
     FConfirm: TConfirmBox;
@@ -98,6 +101,7 @@ type
       same-unit Bridge* free functions + cells, bridge methods only orchestrate. }
     procedure NewBound(const ASessionId: string);
     procedure LoadUiFoldCache;
+    procedure LoadTreeFoldCache;
     procedure SetMirror;
     procedure ResolvePendingConfirm(AApproved: Boolean;
       const AFeedback: string);
@@ -162,6 +166,11 @@ type
     function TakeFoldIds: TuiFoldIdArray;
     { S41 折叠持久化：差异写回当前绑定会话 ui.json（原子写；失败静默不崩） }
     procedure SaveUiFoldState(const AIds: array of string);
+    { S45b 左栏折叠态：工作区桶的折叠项目键集（取回；NewBound 读一次缓存，
+      跨会话恒定故不随换绑重读） }
+    function TakeTreeFoldKeys: TuiFoldIdArray;
+    { S45b 左栏折叠态：规范 JSON 原子写 tree/<wsKey>/fold.json（失败静默） }
+    procedure SaveTreeFoldJson(const AJson: string);
     { M7×D19 刀 3：工作树恢复状态（状态条展示；nil 安全——'unavailable' 带 error） }
     function WorkspaceInfo: TTuiWorkspaceInfo;
     { t14a 只读仓储面（IWorkspaceRead；复用 core git 只读，不触 workspace 写路径；不抛） }
@@ -896,6 +905,7 @@ begin
   FRuntime.Assembly.SetConfirmCallback(@BridgeConfirmProc);   { B3a：doom-loop/工具确认进模态 }
   SetMirror;
   LoadUiFoldCache;
+  LoadTreeFoldCache;
 end;
 
 { M7×D19 刀 3+4：工作树恢复状态——UI 状态条展示面（UI 线程读，NewBound 同线程写，
@@ -929,6 +939,14 @@ begin
     Exit;
   end;
   FoldCacheLoad(FFold, FHome, EncodeWorkspaceKey(FRoot), FSession.Id);
+end;
+
+{ S45b：读左栏折叠态 tree/<wsKey>/fold.json → FTreeFold 缓存经 cells
+  （不存在/坏文件/超帽 → 空；fail-soft）。桶是工作区键而非会话 Id：
+  左树跨会话，折叠是它的视图偏好。 }
+procedure TRuntimeBridge.LoadTreeFoldCache;
+begin
+  TreeFoldCacheLoad(FTreeFold, FHome, EncodeWorkspaceKey(FRoot));
 end;
 
 { P1 镜像刷新：全量快照只走 turn 边界/装配/状态兜底（NewBound/FinishTurn/
@@ -1623,6 +1641,19 @@ begin
   if FSession = nil then
     Exit;
   FoldCacheSave(FFold, FHome, EncodeWorkspaceKey(FRoot), FSession.Id, AIds);
+end;
+
+{ S45b 左栏折叠态取回：工作区桶的折叠项目键集（NewBound 读一次缓存；
+  UI 线程直读无需锁；返回拷贝防外部改写缓存） }
+function TRuntimeBridge.TakeTreeFoldKeys: TuiFoldIdArray;
+begin
+  Result := FoldTakeCopy(FTreeFold);
+end;
+
+{ S45b 左栏折叠态写回经 cells（原子写；失败静默不崩；幂等重试）。 }
+procedure TRuntimeBridge.SaveTreeFoldJson(const AJson: string);
+begin
+  TreeFoldCacheSave(FTreeFold, FHome, EncodeWorkspaceKey(FRoot), AJson);
 end;
 
 { S33：补全目录条目（只读单层；隐藏剔除；≤500；基 = 会话根内；单源 CODE888_TUI_RUNTIMEPORT_MAX_ENTRIES） }
