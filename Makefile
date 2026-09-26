@@ -35,7 +35,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-turn bench-reactor bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples
+	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-turn bench-turn-real bench-reactor bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples
 
 all: code888
 
@@ -314,6 +314,13 @@ bench-turn: dirs check-core
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -Fu$(SERVER_TEST_DIR) \
 	-o$(BIN_DIR)/bench_turn $(TURN_BENCH_DIR)/bench_turn.lpr
 	$(BIN_DIR)/bench_turn
+
+# 真实出站 HTTP 路径的并发 turn 基准（C8.1/goal）：turn 经 core 真实 H1 客户端
+# 打本地 SSE 端点 ⇒ 真实 feeder 线程被创建，分别报 turn 池 / feeder / 进程 OS
+# 线程三层峰值。可选参：BENCH_N 并发 BENCH_DELAY_MS 帧间延迟 BENCH_POOL 池上限）
+bench-turn-real: dirs check-core
+	$(FPC) $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -Fu$(SERVER_TEST_DIR) -Fu$(TURN_BENCH_DIR) 	-o$(BIN_DIR)/bench_turn_real $(TURN_BENCH_DIR)/bench_turn_real.lpr
+	$(BIN_DIR)/bench_turn_real
 
 # reactor 高并发基准（C1-C5 架构答卷：1 reactor + 固定池承载 N 并发连接，
 # 线程数有界；对比 grok-build 912 线程。可选参：连接数 每连接请求数 池上限）

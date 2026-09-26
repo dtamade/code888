@@ -366,6 +366,53 @@ core 零反哺；`TPoller.AsyncAccept` 完成回调为候选，C2 取 readiness 
 实现只走 `nextpas.core.*` facade（`io.poller`/`net.async.*`/`mem.blockpool`/
 `http.pool` 现货），缺口走 worktree 反哺。
 
+### 3.15 turn 执行层线程成本（2026-09-27 实测轮；C9 / 真实出站基准）
+
+问题：N 个并发 turn 下，**执行侧**占多少 OS 线程；**出站 feeder 侧**占多少。
+两��必须分开记账。三家对照全部重新取证（子代理 70 次调用，路径逐条核实）：
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| turn 是什么 | `tokio::spawn` 的 **task**（`core/src/tasks/mod.rs:388`，宿主 `Session::start_task` `:285`） | **Effect fiber**（`Effect.forkIn`，`src/effect/runner.ts:83-90`） | **每 session 一个 OS 线程** `ses-{prefix}`，8 MiB 栈（`spawn.rs:2616-2624`） |
+| 执行侧线程随 N 增长 | 否（worker 数 = tokio 默认 = 核数；**代码里没有** `.worker_threads(n)`，唯一多线程 builder 在 `arg0/src/lib.rs:290-294`） | 否（单 JS 线程 + fiber，零 OS 线程） | **是**（每 session 一线程，且每线程再套一个 `new_current_thread` runtime，`spawn.rs:40-42`） |
+| 出站 HTTP | 全异步 `reqwest`（`http-client/src/client_builder.rs:277`；`reqwest::blocking` 只在 otel/代理旁路） | 平台 fetch + fiber 挂起 | 异步，但每 session runtime 挂 **16 宽 blocking 池**且 `thread_keep_alive = Duration::MAX`（`xai-tty-utils/src/runtime.rs:32,35,50-54`）——**永不归还 OS** |
+| 字节流→帧流 | 1600 容量有界 mpsc（`codex-api/src/sse/responses.rs:70`，裸字面量无常量名） | `Transport<Body,Prepared,Frame>`（`packages/llm/src/route/transport/index.ts:15-22`）+ `Framing<Frame>`（`route/framing.ts:19-22`，`sse` 实现 `:24`）——**显式两段分离** | 走自己的 hub SDK |
+| 取消 | 每 turn `CancellationToken`（`tasks/mod.rs:305,369`）+ `AbortOnDropHandle`（`:17,428`）+ 兜底 `handle.abort()`（`:922`，100 ms 宽限 `GRACEFULL_INTERRUPTION_TIMEOUT_MS:67`） | `AbortController` 挂 `Effect.acquireRelease`（`session/llm.ts:361-366`） | `biased select!` cancel 优先 |
+| LLM 全局并发门 | **无**（`Semaphore` 在 LLM 路径零出现） | **无**（LLM 层 unbounded；`concurrency:"unbounded"` 那处是上下文加载） | 子代理准入 32 |
+| 会话互斥 | — | 每 session 一个 `Runner`（`session/run-state.ts:57-68`） | — |
+
+**code888 的选择**：
+- **借 codex**「turn = 可取消的独立执行单元，取消靠对象生命周期传导」——
+  turn 与连接彻底解耦，连接层零常驻线程（C4 已落地，实测 8 空闲连接零 worker 占用）。
+- **借 opencode** 的 `Framing` 字节流→帧流**两段分离**：本仓已有同形分界
+  （`provider.http` 的 `TSSEBridge` 只搬运字节，`provider.sse` 只切帧），
+  这正是 feeder 层能独立计数的结构前提——把两层读数混成一个数会丢掉这个分界。
+- **借 codex 的有界通道**语义：SSE 帧背压有界（本仓已由管道容量承担），
+  拒无界堆积。
+- **拒绝 grok-build 的每 session OS 线程**（含其 16 宽 blocking 池 +
+  `keep_alive = Duration::MAX` 永不归还）：线程成本**按构造**随 session 数线性增长。
+- **拒绝**为省 feeder 线程而把 feeder 读数并进 turn 读数——那会掩盖真实成本。
+
+**订正一处旧记录**：早前记的「grok-build 912 线程 = `17 × N_sessions + 25`」
+中，**公式本身无法从源码复现**（取证只枚举出约 10 类 per-session 线程，
+`+25` 的常数来源找不到）。可从源码确证的是**结构事实**：每 session 独占一个
+8 MiB OS 线程 + 一个 `new_current_thread` runtime（其 blocking 池上限 16、
+`keep_alive = Duration::MAX`）+ 约 10 类 per-session 辅助线程
+（`fsnotify-watcher` / `index-manager` / `envrc-load` / `fuzzy-daemon` 等，见
+`docs/plans/concurrency-scheduling-draft.md` §9.1 清单）。**结论方向不变**
+（线程成本随 session 线性增长），但**数字口径按此订正**，引用时不再写死 17/25。
+
+**code888 实测对照**（本机 44 核，真实出站 HTTP，`make bench-turn-real`）：
+
+| N | turn 执行侧（`PoolStarted`） | 出站 feeder 侧（`FeederLive`） | 进程峰值 OS 线程 |
+|---|------|------|------|
+| 128 | 44 | 44 | 137 |
+| 256 | 44 | 44 | 137 |
+
+turn 执行侧**与 N 无关**（恒为 CPU 核数），即已达成「不随并发线性增长」；
+但 44 这个值同时**限死了并发上限**（feeder 侧被 turn 池耦合在 44），
+彻底解耦需要 turn 侧进一步异步化（见 `docs/nextpas-core-bridge.md` §6.8）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）

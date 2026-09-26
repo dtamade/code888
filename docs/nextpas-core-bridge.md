@@ -438,7 +438,7 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
   `TH1Parser.Execute` 增量返回已消费字节、`TSSEFeeder.Feed` 与传输层解耦，
   缺的只是把它们串起来的 H1 请求写入端 + 状态行接 SSE 那一段胶水。详见 §6.8。
 
-### 6.8 反哺候选：`nextpas.core.http` 异步客户端（2026-09-26 登记，未执行）
+### 6.8 反哺候选：`nextpas.core.http` 异步客户端（2026-09-26 登记；2026-09-27 附实测与前置结论）
 
 - 现状：`IHttpClient.Send` 是唯一的动词，跑完整响应才返回。`ResponseBodyChunk` +
   `SkipBodyBuffer` 已有增量投递，但 core 自己的契约写明是
@@ -450,7 +450,35 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 - 规模：原判「LARGE」下修为「MEDIUM」——传输层、TLS、增量解析、SSE 解码、
   取消、连接池全部就位且有测试，缺的是胶水。
 - 前置决策：code888 是否把出站 turn 从「池内线程同步跑」切到 `TAsyncLoop`。
-  这是产品级取舍，未定前不动 core。
+
+#### 6.8.1 2026-09-27 实测结论：criterion 1 已达成，异步 turn 降级为「下一把刀」
+
+走真实出站 HTTP 客户端的并发基准（`make bench-turn-real`，本地 SSE 端点 +
+生产同款 `THttpLLMTransport`+`NewH1ClientTransport`，44 核，2 轮 × {128, 256}）：
+
+| N | turn 执行侧 `PoolStarted` | feeder 侧 `FeederLive` | 进程峰值 OS 线程 | 墙钟 |
+|---|---|---|---|---|
+| 128 | **44** | 44 | 137 | 382 / 400 ms |
+| 256 | **44** | 44 | 137 | 646 / 633 ms |
+
+判读（三条，都必须如实说）：
+
+1. **turn 执行侧线程数与 N 无关**（128 与 256 都是 44）⇒ 本轮目标
+   「执行侧不随并发线性增长」**已达成**，并已由 C9 门测锁住。
+2. **两层是耦合的**：feeder 峰值恒等于 turn 池 worker 数，因为同时只有 44 个
+   turn 在跑、在飞的 HTTP 请求就只有 44 个。所以 44 这个上限**同时限死了
+   并发度**——`PoolPending` 随 N 涨（84→197），墙钟随之涨（382→646ms）。
+3. 因此**「免掉 turn 侧这 44 个 IO 等待线程、让 feeder 能随 N 扩展」仍是
+   一笔真实收益（约 4 倍量级）**，但它需要把 turn 执行改写成可挂起的
+   状态机——这是对皇冠 jewel 路径（`RunTurnAsync`→`Handle`→runtime 循环→
+   阻塞 `NextDelta`）的数百行改造，风险与体量都超出本轮。
+4. 本轮**不做**该改造，记为下一把架构刀；本轮交付可信基线 + 分层观测 +
+   三仓对照 + 门测。**不把「总线程数没降」说成已解决**：feeder 层的存在是
+   已知且有意的边界。
+
+core 侧动作：**无**。本轮没有改 `nextpas.core`，故不需要 worktree
+（`AGENTS.md` #7 不触发）。异步 turn 若开工，前置反哺仍是本节这条
+（H1 请求写入端 + 状态行接 SSE 的胶水，单源放 core）。
 
 ---
 
