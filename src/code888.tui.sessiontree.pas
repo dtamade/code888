@@ -80,14 +80,17 @@ const
 
 type
   { 鼠标命中面（SESSION-TREE.md §6 鼠标段；纯几何，零副作用）。
-    thkNone = 带内但不可操作（chrome 空行/搜索框占位/内容行右侧留白——
-      指针在带内即归树，不落到消息面）；thkNew = 工具栏 '[+]'；
+    thkNone = 带内但不可操作（chrome 空行/内容行右侧留白——指针在带内
+      即归树，不落到消息面）；thkNew = 工具栏 '[+]'；
+    thkSearch = 搜索框行（点按聚焦，锚 grok picker 渲染期记录的
+      search_bar 命中区；聚焦后键盘归搜索域，见 SessionTreeSearchKeyOp）；
     thkProject = 项目头（点按折叠/展开，锚 opencode sidebar 插件 ▼/▶
       点按切换）；thkSession = 会话块三行任一行（三行同属一块，锚
     grok list_pane 行级命中：点哪行都是这条会话）；thkScrollTrack =
     滚动条槽位列（拇指/上页/下页由调用方经 TuiScrollCtrl.Hit 判，
     本单元不重算滑块几何）。Project/Session 未命中为 -1。 }
-  TTreeHitKind = (thkNone, thkNew, thkProject, thkSession, thkScrollTrack);
+  TTreeHitKind = (thkNone, thkNew, thkSearch, thkProject, thkSession,
+    thkScrollTrack);
 
   TTreeHit = record
     Kind: TTreeHitKind;
@@ -763,9 +766,13 @@ begin
       Result.Kind := thkNew;
     Exit;
   end;
-  { 搜索框行与 chrome 空行：无命中面（点按无动作，诚实不假装可输入） }
+  { 搜索框行 = 聚焦命中面；其余 chrome 空行无动作（诚实不假装可输入） }
   if ALocalY < kTreeChromeRows then
+  begin
+    if ALocalY = kTreeSearchRowY then
+      Result.Kind := thkSearch;
     Exit;
+  end;
   LRow := ALocalY - kTreeChromeRows;
   if LRow >= AVisH then
     Exit;

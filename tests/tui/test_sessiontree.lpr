@@ -576,7 +576,7 @@ begin
   P := TreeBuildProjects(A, C);
   B := MkPanelBuf;
   R := TRect.Make(0, 0, 32, 16);
-  TreeRenderPanel(B, R, P, A, '', 0, 0, Default(TTreeHit), Th);
+  TreeRenderPanel(B, R, P, A, '', 0, 0, Default(TTreeHit), False, Th);
   CheckTrue(Pos('Agents', B.RowAsString(0)) > 0, 'toolbar row');
   CheckTrue(ColorEquals(B.CellAt(2, 0)^.Fg, Th.Text), 'toolbar label text');
   CheckTrue(ColorEquals(B.CellAt(28, 0)^.Fg, Th.Dim), 'toolbar bracket dim');
@@ -624,13 +624,13 @@ begin
   P := TreeBuildProjects(A, nil);   { 全展开 = 14 行 > 视口 12 }
   B := MkPanelBuf;
   R := TRect.Make(0, 0, 32, 16);
-  TreeRenderPanel(B, R, P, A, '', 3, 0, Default(TTreeHit), Th);
+  TreeRenderPanel(B, R, P, A, '', 3, 0, Default(TTreeHit), False, Th);
   { 顶=0：内容首行 = k1 项目头 }
   CheckTrue(Pos('▼ c2pas888 ·3', B.RowAsString(4)) > 0, 'first content row');
   CheckTrue(Pos('├─● 安全合并到 main', B.RowAsString(5)) > 0,
     'first session title');
   { 顶=2：内容从 w1 摘要起（w1 块 1-3） }
-  TreeRenderPanel(B, R, P, A, '', 3, 2, Default(TTreeHit), Th);
+  TreeRenderPanel(B, R, P, A, '', 3, 2, Default(TTreeHit), False, Th);
   CheckTrue(Pos('│   刚才 turn 空转直接结束', B.RowAsString(4)) > 0,
     'scrolled summary');
   CheckTrue(Pos('│   刚刚 · 12轮 · bash', B.RowAsString(5)) > 0,
@@ -648,7 +648,7 @@ begin
   { 折叠 k2 后 11 行 ≤ 视口 12：不画滚动条，末列还给内容 }
   B := MkPanelBuf;
   P := TreeBuildProjects(A, ['k2']);
-  TreeRenderPanel(B, R, P, A, '', 0, 0, Default(TTreeHit), Th);
+  TreeRenderPanel(B, R, P, A, '', 0, 0, Default(TTreeHit), False, Th);
   LCell := CellGlyphAsString(B.CellAt(30, 4)^);
   CheckTrue(LCell = ' ', 'no scrollbar when fits');
   CheckTrue(Pos('▼ c2pas888 ·3', B.RowAsString(4)) > 0, 'fits content row');
@@ -662,14 +662,42 @@ var
   P: TTreeProjectArray;
   Th: TTuiTheme;
   R: TRect;
+  H: TTreeHit;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   A := MkTreeSessions;
   P := TreeBuildProjects(A, nil);
   B := MkPanelBuf;
   R := TRect.Make(0, 0, 32, 16);
-  TreeRenderPanel(B, R, P, A, 'auth', 0, 0, Default(TTreeHit), Th);
-  CheckTrue(Pos('搜索 auth▏', B.RowAsString(2)) > 0, 'filter echo');
+  { 未聚焦 + 过滤串：回显过滤串，**不画光标块**（未聚焦不假装可输入）}
+  TreeRenderPanel(B, R, P, A, 'auth', 0, 0, Default(TTreeHit), False, Th);
+  CheckTrue(Pos('搜索 auth', B.RowAsString(2)) > 0, 'filter echo');
+  CheckTrue(Pos('▏', B.RowAsString(2)) = 0, 'no cursor when unfocused');
+  CheckTrue(Pos('esc', B.RowAsString(2)) = 0, 'no esc hint when unfocused');
+  { 未聚焦 + 空：占位符 }
+  TreeRenderPanel(B, R, P, A, '', 0, 0, Default(TTreeHit), False, Th);
+  CheckTrue(Pos('搜索会话…', B.RowAsString(2)) > 0, 'placeholder when empty');
+  { 聚焦 + 过滤串：光标块落在串后（Primary）+ 右端 esc 提示 }
+  TreeRenderPanel(B, R, P, A, 'auth', 0, 0, Default(TTreeHit), True, Th);
+  CheckTrue(Pos('▏', B.RowAsString(2)) > 0, 'cursor when focused');
+  CheckTrue(Pos('esc', B.RowAsString(2)) > 0, 'esc hint when focused');
+  CheckTrue(Pos('搜索 auth▏', B.RowAsString(2)) > 0, 'cursor right after text');
+  { 光标块列 = 标签 x4 + 标签宽 5（'搜索 '）+ 串宽 4（'auth'）= x13 }
+  CheckTrue(ColorEquals(B.CellAt(13, 2)^.Fg, Th.Primary), 'cursor primary');
+  { 聚焦 + 空串：占位符 + 光标（指示可输入）}
+  TreeRenderPanel(B, R, P, A, '', 0, 0, Default(TTreeHit), True, Th);
+  CheckTrue(Pos('搜索会话…', B.RowAsString(2)) > 0, 'placeholder while focused');
+  CheckTrue(Pos('▏', B.RowAsString(2)) > 0, 'cursor on empty filter');
+  { 超长过滤串按可见宽截断，光标块落在可见右缘、不越进 esc 区 }
+  TreeRenderPanel(B, R, P, A, 'abcdefghijklmnopqrstuvwxyz0123456789', 0, 0,
+    Default(TTreeHit), True, Th);
+  CheckTrue(Pos('esc', B.RowAsString(2)) > 0, 'esc kept with long filter');
+  CheckTrue(Pos('▏', B.RowAsString(2)) > 0, 'cursor kept with long filter');
+  { hover 搜索行：文字加下划线（与其他可点面同一 hover 语汇）}
+  H := Default(TTreeHit);
+  H.Kind := thkSearch;
+  TreeRenderPanel(B, R, P, A, 'auth', 0, 0, H, False, Th);
+  CheckTrue(mbUnderlined in B.CellAt(4, 2)^.Modifier, 'hot search row');
   B.Free;
 end;
 
@@ -685,10 +713,10 @@ begin
   P := nil;
   B := MkPanelBuf;
   { 空表 / 空 rect / 视口不足：只画 chrome，不越界不崩 }
-  TreeRenderPanel(B, TRect.Make(0, 0, 32, 16), P, A, '', 0, 0, Default(TTreeHit), Th);
+  TreeRenderPanel(B, TRect.Make(0, 0, 32, 16), P, A, '', 0, 0, Default(TTreeHit), False, Th);
   CheckTrue(Pos('Agents', B.RowAsString(0)) > 0, 'empty still chrome');
-  TreeRenderPanel(B, TRect.Make(0, 0, 0, 0), P, A, '', 0, 0, Default(TTreeHit), Th);
-  TreeRenderPanel(B, TRect.Make(0, 0, 32, 3), P, A, '', 0, 0, Default(TTreeHit), Th);
+  TreeRenderPanel(B, TRect.Make(0, 0, 0, 0), P, A, '', 0, 0, Default(TTreeHit), False, Th);
+  TreeRenderPanel(B, TRect.Make(0, 0, 32, 3), P, A, '', 0, 0, Default(TTreeHit), False, Th);
   CheckTrue(Pos('搜索会话…', B.RowAsString(2)) > 0, 'short viewport chrome');
   B.Free;
 end;
@@ -715,7 +743,7 @@ begin
   H := TreeHitTest(P, A, 0, 12, 6, 1, 32, False);
   CheckTrue(H.Kind = thkNone, 'chrome blank row');
   H := TreeHitTest(P, A, 0, 12, 6, 2, 32, False);
-  CheckTrue(H.Kind = thkNone, 'search row no hit');
+  CheckTrue(H.Kind = thkSearch, 'search row focuses on click');
   H := TreeHitTest(P, A, 0, 12, 6, 3, 32, False);
   CheckTrue(H.Kind = thkNone, 'chrome gap row');
   { 内容行：y=4 首行（项目头）、y=5-7 会话0 三行、y=8 会话1 标题 }
@@ -818,7 +846,7 @@ begin
   B := MkPanelBuf;
   R := TRect.Make(0, 0, 32, 16);
   { 无 hover：不带下划线 }
-  TreeRenderPanel(B, R, P, A, '', 0, 0, Default(TTreeHit), Th);
+  TreeRenderPanel(B, R, P, A, '', 0, 0, Default(TTreeHit), False, Th);
   CheckTrue(not (mbUnderlined in B.CellAt(7, 5)^.Modifier), 'no hot idle');
   { 命中会话0：其三行文字全部带下划线（悬停哪行都指向同一条会话）。
     取 x=6 = 文本首格（lead cell）：CJK 宽字符的续格标 Skip 不带样式，
@@ -827,7 +855,7 @@ begin
   H.Kind := thkSession;
   H.Session := 0;
   H.Project := 0;
-  TreeRenderPanel(B, R, P, A, '', 0, 0, H, Th);
+  TreeRenderPanel(B, R, P, A, '', 0, 0, H, False, Th);
   CheckTrue(mbUnderlined in B.CellAt(6, 5)^.Modifier, 'hot session title');
   CheckTrue(mbUnderlined in B.CellAt(6, 6)^.Modifier, 'hot session summary1');
   CheckTrue(mbUnderlined in B.CellAt(6, 7)^.Modifier, 'hot session summary2');
@@ -839,7 +867,7 @@ begin
   { 项目头 hover：短名下划线，计数段（' ·3'，x=12 起）保持 Dim 无下划线 }
   H.Kind := thkProject;
   H.Session := -1;
-  TreeRenderPanel(B, R, P, A, '', 0, 0, H, Th);
+  TreeRenderPanel(B, R, P, A, '', 0, 0, H, False, Th);
   CheckTrue(mbUnderlined in B.CellAt(5, 4)^.Modifier, 'hot project name');
   CheckTrue(not (mbUnderlined in B.CellAt(13, 4)^.Modifier),
     'project count stays cold');
@@ -847,13 +875,13 @@ begin
     滚动条，工具栏右端整体左移 1 列（[+]=28，括号 27/29）。}
   H.Kind := thkNew;
   H.Project := -1;
-  TreeRenderPanel(B, R, P, A, '', 0, 0, H, Th);
+  TreeRenderPanel(B, R, P, A, '', 0, 0, H, False, Th);
   CheckTrue(mbUnderlined in B.CellAt(28, 0)^.Modifier, 'hot plus');
   CheckTrue(not (mbUnderlined in B.CellAt(27, 0)^.Modifier), 'cold bracket');
   { 滚动条 hover：拇指段提亮（可点可拖的 affordance）}
   H.Kind := thkScrollTrack;
   H.Y := 4;
-  TreeRenderPanel(B, R, P, A, '', 0, 0, H, Th);
+  TreeRenderPanel(B, R, P, A, '', 0, 0, H, False, Th);
   C := CellGlyphAsString(B.CellAt(30, 4)^);
   CheckTrue((C = '│') or (C = '█'), 'track still drawn under hot');
   B.Free;

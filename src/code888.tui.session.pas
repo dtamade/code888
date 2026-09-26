@@ -202,9 +202,18 @@ type
       共灭；选中在 reducer（FState.Tree.Sel），视口 Top 会话侧持有
       （与 picker ScrollTop 同分工）。 }
     FTreeSessions: TTreeSessionArray;
+    { 过滤串变更时重新过滤的**源**（未过滤全量；只读 meta 派生一次）。
+      FTreeSessions 是当前可见子集（= TreeFilter(FTreeSource, Filter)），
+      渲染/命中/导航一律用可见子集；改串时从源重算，零 I/O、不重派生。 }
+    FTreeSource: TTreeSessionArray;
     FTreeProjects: TTreeProjectArray;
     FTreeTop: Integer;
     FTreeCurrentId: string;
+    { 搜索框聚焦（瞬时交互态，与 hover/拖拽同类会话侧持有：点搜索框或
+      Ctrl+F 进，Esc 清空退出，Enter 提交退出；键路单源
+      SessionTreeSearchKeyOp）。过滤串本身在 FState.Tree.Filter（reducer
+      持有，经 taTreeFilterSet 落账）。 }
+    FTreeSearch: Boolean;
     FTreeRect: TRect;        { 最近一帧左树 rect（键路/视口判据） }
     { SESSION-TREE 鼠标面：指针命中面（TreeHitTest 产出，渲染与决策共用
       同一份；thkNone = 无 hover）+ 树内滚动条拖拽态（TuiScrollState 值
@@ -537,6 +546,16 @@ type
     { 树 hover 命中面 getter（测试/诊断）}
     function TreeHoverHit: TTreeHit;
     function TreeTopRow: Integer;   { 树视口首行（测试/诊断） }
+    { 搜索框聚焦态 getter（测试/诊断）}
+    function TreeSearchActive: Boolean;
+    { 过滤串变更后重算可见树（可见子集 + 项目分组 + 选中按 Id 保持 + 视口
+      钳制；纯几何/纯数据，零 I/O）}
+    procedure TreeRefilter;
+    { 树导航/恢复执行单源（键路与搜索域共用：搜索态 ↑↓ 走同一份光标移动、
+      Enter 走同一份恢复，避免两条路径各写一遍选中+跟随+发射）}
+    function TreeNavPrev(out AEffects: array of TTuiEffect): Integer;
+    function TreeNavNext(out AEffects: array of TTuiEffect): Integer;
+    function TreeEnterResume(out AEffects: array of TTuiEffect): Integer;
     { 刀 44：hover 状态 getter（测试/诊断）}
     function HoverTarget: THoverTarget;
     function HoverViewRow: Integer;   { -1 = 无 }
@@ -1250,6 +1269,11 @@ begin
   Result := FTreeTop;
 end;
 
+function TuiSession.TreeSearchActive: Boolean;
+begin
+  Result := FTreeSearch;
+end;
+
 { 左树鼠标处理（带内整体消费）：决策单源 SessionTreeMouseOp（纯），执行
   面只做四件事——落 hover、按窄口发 effect、动视口 Top、标记重渲。 }
 function TuiSession.ApplyTreeMouse(AKind: TMouseEventKind; AButton: TMouseButton;
@@ -1291,6 +1315,11 @@ begin
     FTreeScroll.Drag := False;
     FTreeScroll.DragHit := shNone;
   end;
+  { 带内按内容面（会话行/项目头/[+]）= 在树上动手，不是改过滤串 → 退出
+    搜索焦点（键盘交回树/composer）。点搜索框本身不退出（ttmSearchFocus
+    幂等）。 }
+  if (AKind = mkDown) and (LHit.Kind <> thkSearch) then
+    FTreeSearch := False;
   if (AKind = mkDrag) and FTreeScroll.Drag then
   begin
     if TreeScrollRegion(LRegion) then
@@ -1328,6 +1357,13 @@ begin
       end;
     ttmNewSession:
       Result := SessionInputEmitTreeNew(AEffects) > 0;
+    ttmSearchFocus:
+      begin
+        { 点搜索框 = 激活输入（键盘此后归搜索域；焦点不进 Tab 循环，
+          Esc/Enter 退出，见 SessionTreeSearchKeyOp）}
+        FTreeSearch := True;
+        Result := True;
+      end;
     ttmScrollUp, ttmScrollDown:
       begin
         LTop0 := FTreeTop;
@@ -2108,24 +2144,61 @@ end;
 procedure TuiSession.SetTreeSessions(const AMetas: TSessionMetaArray;
   const ANow: string);
 var
-  LNow, LPrevId: string;
+  LNow: string;
 begin
   { 派生单源见 sessiontree（只读 meta → 会话行；零 I/O、不扫目录）。
-    选中按 Id 跨刷新保持（TreeCarrySel），失配回钳制。 }
+    先落**未过滤源**，可见子集交 TreeRefilter 按当前过滤串算——搜索
+    改串时只需从源重算，不必重派生 meta。 }
   LNow := ANow;
   if LNow = '' then
     LNow := FormatISO8601UTC(UnixNowSec);
+  FTreeSource := TreeBuildFromMetas(AMetas, FTreeCurrentId,
+    TreeRunStateOf(FState.Status.State), LNow, FState.Status.State, '');
+  TreeRefilter;
+end;
+
+{ 过滤串变更 → 重算可见树：可见子集（TreeFilter 纯函数）→ 项目分组 →
+  选中按 Id 跨过滤保持（TreeCarrySel，失配归零）→ 视口钳制。零 I/O。 }
+procedure TuiSession.TreeRefilter;
+var
+  LPrevId: string;
+begin
   LPrevId := '';
   if (FState.Tree.Sel >= 0) and
     (FState.Tree.Sel <= System.High(FTreeSessions)) then
     LPrevId := FTreeSessions[FState.Tree.Sel].Id;
-  FTreeSessions := TreeBuildFromMetas(AMetas, FTreeCurrentId,
-    TreeRunStateOf(FState.Status.State), LNow, FState.Status.State,
-    FState.Tree.Filter);
+  FTreeSessions := TreeFilter(FTreeSource, FState.Tree.Filter);
   FTreeProjects := TreeBuildProjects(FTreeSessions, FState.Tree.Collapsed);
   FState.Tree.Sel := TreeCarrySel(FTreeSessions, FState.Tree.Sel, LPrevId);
   FTreeTop := TreeClampTop(FTreeTop, TreeRowsTotal(FTreeProjects,
     FTreeSessions), TreeVisRows);
+end;
+
+function TuiSession.TreeNavPrev(out AEffects: array of TTuiEffect): Integer;
+begin
+  Result := ApplyMsg(TuiMsgTreeSelPrev(System.Length(FTreeSessions)),
+    AEffects);
+  TreeFollowVisible;
+end;
+
+function TuiSession.TreeNavNext(out AEffects: array of TTuiEffect): Integer;
+begin
+  Result := ApplyMsg(TuiMsgTreeSelNext(System.Length(FTreeSessions)),
+    AEffects);
+  TreeFollowVisible;
+end;
+
+function TuiSession.TreeEnterResume(out AEffects: array of TTuiEffect): Integer;
+begin
+  Result := 0;
+  if (FState.Tree.Sel < 0) or
+    (FState.Tree.Sel > System.High(FTreeSessions)) then
+    Exit;
+  { 当前会话自身恢复 = 空转（无窄口调用）；其余发 efResumeSession }
+  if FTreeSessions[FState.Tree.Sel].Id = FTreeCurrentId then
+    Exit;
+  Result := SessionInputEmitTreeResume(FTreeSessions[FState.Tree.Sel].Id,
+    AEffects);
 end;
 
 function TuiSession.TreeVisRows: Integer;
@@ -2169,8 +2242,10 @@ begin
   FTreeRect := ALayout.Tree;
   if ALayout.Tree.Width = 0 then
   begin
-    { 树退场（缩窄终端）清 hover，避免下一帧宽屏时残留高亮 }
+    { 树退场（缩窄终端）清 hover + 退搜索焦点，避免下一帧宽屏时残留高亮、
+      或树不在场却仍吞键盘。 }
     FTreeHit := Default(TTreeHit);
+    FTreeSearch := False;
     Exit;
   end;
   if TreeVisRows < 1 then
@@ -2179,7 +2254,8 @@ begin
   TreeFollowVisible;
   { hover 命中面与渲染共用一份 FTreeHit（事件时算、此处画） }
   TreeRenderPanel(ABuf, ALayout.Tree, FTreeProjects, FTreeSessions,
-    FState.Tree.Filter, FState.Tree.Sel, FTreeTop, FTreeHit, FTheme);
+    FState.Tree.Filter, FState.Tree.Sel, FTreeTop, FTreeHit, FTreeSearch,
+    FTheme);
 end;
 
 { ── 刀 62：picker 层次/滚动/删除 内部 ─────────────────────────────── }
@@ -3209,6 +3285,61 @@ begin
     pkoIgnore:
       Exit(0);
   end;
+  { SESSION-TREE 搜索域（§6 搜索段）：聚焦时独占键盘——可打印字符追加
+    过滤串（实时收窄可见树）、退格删末字符、Esc 清空并退出、Enter 提交
+    （退出聚焦 + 落下树 Enter 恢复选中会话）、↑↓ 移动树光标（过滤后即时
+    导航，**一个光标**：搜索不另立选择器）；其余键吞掉不误触全局快捷键。
+    聚焦前只有 Ctrl+F 激活（点搜索框走鼠标域 ttmSearchFocus），其余键照
+    常落后续键路（树无 Tab 焦点态，见 §6 焦点取舍）。决策单源见
+    session.input（SessionTreeSearchKeyOp 纯决策），本方法仅执行。 }
+  case SessionTreeSearchKeyOp(FTreeSearch, TreeVisible and
+    (FState.Mode <> tmSlashMenu) and (not FCompletionBox.Open),
+    FState.Tree.Filter, AEv) of
+    { 注意：ApplyEvent 的返回值 = **effect 条数**（loop 按 N 逐条发），不是
+      「要重渲」。纯状态分支必须回 0 —— 回 1 会让 loop 去发一条从未写进
+      AEffects 的记录（栈垃圾 → EffectToPort 崩，实测踩过）。 }
+    tsoFocus:
+      begin
+        FTreeSearch := True;
+        Exit(0);
+      end;
+    tsoAppend:
+      begin
+        { Ch 是 **UCS-4 码位**（nextpas.core.tui.event 的 TKeyEvent 契约），
+          追加前按 UTF-8 编码——同一约定见 picker 过滤串单源。 }
+        ApplyMsg(TuiMsgTreeFilterSet(FState.Tree.Filter +
+          UTF8EncodeToStr(AEv.Ch)), AEffects);
+        TreeRefilter;
+        Exit(0);
+      end;
+    tsoBackspace:
+      begin
+        ApplyMsg(TuiMsgTreeFilterSet(Copy(FState.Tree.Filter, 1,
+          System.Length(FState.Tree.Filter) - 1)), AEffects);
+        TreeRefilter;
+        Exit(0);
+      end;
+    tsoClear:
+      begin
+        FTreeSearch := False;
+        ApplyMsg(TuiMsgTreeFilterSet(''), AEffects);
+        TreeRefilter;
+        Exit(0);
+      end;
+    tsoCommit:
+      begin
+        { Enter = 提交：退出聚焦保留过滤串，再按树 Enter 语义恢复选中会话
+          （过滤后第一个命中即被选中，Enter 直达）。 }
+        FTreeSearch := False;
+        Exit(TreeEnterResume(AEffects));
+      end;
+    tsoUp:
+      Exit(TreeNavPrev(AEffects));
+    tsoDown:
+      Exit(TreeNavNext(AEffects));
+    tsoIgnore:
+      Exit(0);
+  end;
   { SESSION-TREE 左树键路（SESSION-TREE.md §6）：树可视 + composer 空 +
     无浮层争用（slash 菜单 / 补全面板）时，↑↓/Home/End 切会话（钳制不
     回绕）、←/→ 折叠/展开光标所在项目、Enter 经 runtime 窄口恢复选中；
@@ -3219,19 +3350,9 @@ begin
     (FState.Mode <> tmSlashMenu) and (not FCompletionBox.Open), AEv,
     System.Length(FTreeSessions)) of
     troUp:
-      begin
-        Result := ApplyMsg(TuiMsgTreeSelPrev(
-          System.Length(FTreeSessions)), AEffects);
-        TreeFollowVisible;
-        Exit;
-      end;
+      Exit(TreeNavPrev(AEffects));
     troDown:
-      begin
-        Result := ApplyMsg(TuiMsgTreeSelNext(
-          System.Length(FTreeSessions)), AEffects);
-        TreeFollowVisible;
-        Exit;
-      end;
+      Exit(TreeNavNext(AEffects));
     troHome:
       begin
         Result := ApplyMsg(TuiMsgTreeHome(
@@ -3247,17 +3368,7 @@ begin
         Exit;
       end;
     troEnter:
-      begin
-        if (FState.Tree.Sel < 0) or
-          (FState.Tree.Sel > System.High(FTreeSessions)) then
-          Exit(0);
-        { 当前会话自身恢复 = 空转（无窄口调用）；其余发 efResumeSession }
-        if FTreeSessions[FState.Tree.Sel].Id = FTreeCurrentId then
-          Exit(0);
-        Result := SessionInputEmitTreeResume(
-          FTreeSessions[FState.Tree.Sel].Id, AEffects);
-        Exit;
-      end;
+      Exit(TreeEnterResume(AEffects));
     troCollapse, troExpand:
       begin
         LTreeProj := TreeCursorProject;

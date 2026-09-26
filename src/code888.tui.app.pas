@@ -296,6 +296,8 @@ function TuiMsgTreeHome(ACount: Int64): TTuiMsg; inline;
 function TuiMsgTreeEnd(ACount: Int64): TTuiMsg; inline;
 function TuiMsgTreeToggleProject(const AKey: string): TTuiMsg; inline;
 function TuiMsgTreeSelAt(AIndex: Int64): TTuiMsg; inline;
+{ SESSION-TREE 搜索：设过滤串（Text 载荷；空串 = 清空）}
+function TuiMsgTreeFilterSet(const AFilter: string): TTuiMsg; inline;
 function TuiMsgTypeChar(const ACh: string): TTuiMsg; inline;
 function TuiMsgSlashTab(const AName: string): TTuiMsg; inline;
 function TuiMsgSlashCommand(const ACmd: string): TTuiMsg; inline;
@@ -616,6 +618,13 @@ begin
   Result.Index := AIndex;
 end;
 
+function TuiMsgTreeFilterSet(const AFilter: string): TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taTreeFilterSet;
+  Result.Text := AFilter;
+end;
+
 function TuiMsgTypeChar(const ACh: string): TTuiMsg;
 begin
   Result := Default(TTuiMsg);
@@ -669,7 +678,7 @@ begin
     taTreeSelNext, taTreeSelPrev, taTreeHome, taTreeEnd, taTreeSelAt:
       Result.Arg := AArg;
     taTypeChar, taSlashTab, taSlashCommand, taToggleTreeFold, taModalOpen,
-    taRecentAction, taTreeToggleProject:
+    taRecentAction, taTreeToggleProject, taTreeFilterSet:
       Result.Text := AArgStr;
   end;
 end;
@@ -878,7 +887,7 @@ begin
       LArgStr := '';
     end;
     taTypeChar, taSlashTab, taSlashCommand, taToggleTreeFold, taModalOpen,
-    taRecentAction, taTreeToggleProject:
+    taRecentAction, taTreeToggleProject, taTreeFilterSet:
     begin
       LArg := 0;
       LArgStr := AMsg.Text;
@@ -1163,6 +1172,10 @@ begin
         已在上表边界内；越界钳制到 0 不抛） }
       if LArg >= 0 then
         AState.Tree.Sel := LArg;
+    taTreeFilterSet:
+      { SESSION-TREE 搜索过滤串（Text 载荷；空串 = 清空）。可见树由会话
+        侧 TreeRefilter 从未过滤源重算（纯函数，零 I/O）}
+      AState.Tree.Filter := LArgStr;
     taTreeToggleProject:
       { 折叠键集：命中则删、否则加（与 taToggleTreeFold 同语义） }
       if LArgStr <> '' then

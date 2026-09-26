@@ -65,8 +65,18 @@ function TreeDotStyle(AState: TTreeSessionState;
 { 项目箭头样式：展开 Primary BOLD；折叠 Dim。 }
 function TreeArrowStyle(ACollapsed: Boolean;
   const ATheme: TTuiTheme): TStyle;
-{ 搜索行文：空过滤 = '搜索会话…'；有过滤 = '搜索 ' + 过滤串 + '▏'（光标块）。 }
+{ 搜索行文：空过滤 = 占位 '搜索会话…'（不假装可输入）；有过滤 =
+  '搜索 ' + 过滤串（光标块与 esc 提示由 TreeSearchPaint 分段加，
+  未聚焦不画）。 }
 function TreeSearchRow(const AFilter: string): string;
+{ 搜索行整行绘制（chrome 第 3 行，AX..ARight）：占位 Dim / 标签 Dim +
+  过滤串 Soft / 聚焦时光标块 Primary / 右端 esc 提示 Dim。**光标块与
+  esc 提示只在聚焦时画**（未聚焦不假装可输入；esc 提示教会键盘用户怎么
+  退出，锚 opencode dialog-select 的 focusedTextColor 分态 + esc 提示 +
+  codex resume_picker 的搜索串形态）。过滤串按可用宽截断（光标块落在
+  可见右缘）。AHot = 指针悬停该行（沿用与其他可点面同一 hover 语汇）。 }
+procedure TreeSearchPaint(ABuf: TBuffer; AX, AY, ARight: Integer;
+  const AFilter: string; AActive, AHot: Boolean; const ATheme: TTuiTheme);
 { 树线样式（design5 配色：中间会话树线 Dim、末会话树线 Line 更弱；
   光标会话树线 Primary——光标不占底块，工作中会话的 Selection 底由
   状态样式自带，两块底不互抢）。 }
@@ -86,11 +96,13 @@ function TreeHotStyle(const AStyle: TStyle): TStyle;
   溢出时内容末列画滚动条（轨 │ + 拇指 █，委托 TuiScrollCtrl/core
   IScrollbar，槽位还给内容）；光标会话的树线走 Primary（不占底块，
   工作中会话的 Selection 底由状态样式自带）。空矩形/视口不足只画 chrome。
-  AHot = 当前指针命中面（TreeHitTest 产出，thkNone = 无 hover）。 }
+  AHot = 当前指针命中面（TreeHitTest 产出，thkNone = 无 hover）；
+  ASearchActive = 搜索框聚焦（画光标块 + esc 提示；键路见
+  SessionTreeSearchKeyOp）。 }
 procedure TreeRenderPanel(ABuf: TBuffer; const ATree: TRect;
   const AProjects: TTreeProjectArray; const ASessions: TTreeSessionArray;
   const AFilter: string; ASel, ATop: Integer; const AHot: TTreeHit;
-  const ATheme: TTuiTheme);
+  ASearchActive: Boolean; const ATheme: TTuiTheme);
 
 implementation
 
@@ -193,7 +205,66 @@ function TreeSearchRow(const AFilter: string): string;
 begin
   if AFilter = '' then
     Exit('搜索会话…');
-  Result := '搜索 ' + AFilter + '▏';
+  Result := '搜索 ' + AFilter;
+end;
+
+{ 搜索行分段绘制：占位/标签 Dim + 过滤串 Soft + 聚焦时光标块 Primary +
+  右端 'esc' 提示 Dim。光标块与 esc 只在聚焦时画（未聚焦不假装可输入）。
+  聚焦时右端让 4 格（'esc' 3 + 间距 1）并为光标块留 1 格；过滤串按剩余
+  可见宽截断，光标块落在可见右缘。 }
+procedure TreeSearchPaint(ABuf: TBuffer; AX, AY, ARight: Integer;
+  const AFilter: string; AActive, AHot: Boolean; const ATheme: TTuiTheme);
+const
+  kSearchEscHint = 'esc';
+  kSearchEscCells = 4;   { 'esc' 3 格 + 1 格间距 }
+var
+  LLabel, LText: string;
+  LDimStyle, LTextStyle, LCurStyle: TStyle;
+  LAvail, LLabelW, LX: Integer;
+begin
+  LDimStyle := StyleFgBg(ATheme.Dim, ATheme.Bg);
+  LTextStyle := StyleFgBg(ATheme.Soft, ATheme.Bg);
+  if AFilter = '' then
+  begin
+    { 占位（未聚焦）/ 空串（聚焦）：Dim 占位符，光标块落在其后指示可输入 }
+    LLabel := '';
+    LText := TreeSearchRow('');
+  end
+  else
+  begin
+    LLabel := '搜索 ';
+    LText := AFilter;
+  end;
+  if AHot then
+  begin
+    LDimStyle := TreeHotStyle(LDimStyle);
+    LTextStyle := TreeHotStyle(LTextStyle);
+  end;
+  { 可用宽 = 行宽 -（聚焦时的 esc 提示 4 格 + 光标块 1 格）}
+  LAvail := ARight - AX + 1;
+  if AActive then
+    Dec(LAvail, kSearchEscCells + 1);
+  LLabelW := Integer(StringDisplayWidth(LLabel));
+  { 标签整块画（定长短串，必放得下），只对过滤串按**显示宽**截断——
+    按字节 Copy 会切半个 CJK rune。 }
+  Dec(LAvail, LLabelW);
+  if LAvail < 1 then
+    LAvail := 1;
+  if Integer(StringDisplayWidth(LText)) > LAvail then
+    LText := TruncateToWidth(LText, LAvail);
+  if LLabel <> '' then
+    ABuf.SetString(AX, AY, LLabel, LDimStyle);
+  if LText <> '' then
+    ABuf.SetString(AX + LLabelW, AY, LText, LTextStyle);
+  if not AActive then
+    Exit;
+  LX := AX + LLabelW + Integer(StringDisplayWidth(LText));
+  if LX > ARight - kSearchEscCells then
+    LX := ARight - kSearchEscCells;
+  LCurStyle := StyleFgBg(ATheme.Primary, ATheme.Bg);
+  ABuf.SetString(LX, AY, '▏', LCurStyle);
+  ABuf.SetString(ARight - Integer(StringDisplayWidth(kSearchEscHint)) + 1,
+    AY, kSearchEscHint, LDimStyle);
 end;
 
 function TreeGuideStyle(ALast, ACursor: Boolean;
@@ -224,7 +295,7 @@ end;
 procedure TreeRenderPanel(ABuf: TBuffer; const ATree: TRect;
   const AProjects: TTreeProjectArray; const ASessions: TTreeSessionArray;
   const AFilter: string; ASel, ATop: Integer; const AHot: TTreeHit;
-  const ATheme: TTuiTheme);
+  ASearchActive: Boolean; const ATheme: TTuiTheme);
 var
   LX, LY, LCol, LInnerR, LVisH, LTotal, LRow, LSub, LProj, LSess: Integer;
   LNameW: Integer;
@@ -247,6 +318,10 @@ begin
     Exit;
   LX := Integer(ATree.X);
   LY := Integer(ATree.Y);
+  { 整列先铺底：单 buffer 绘制没有「重画即覆盖」的隐式保证——过滤收窄 /
+    内容变少时，未被画到的行会留着上一帧的残留（实测：过滤到 0 条后
+    旧会话行仍挂在屏上）。面板边框由 panels 段在其后画，铺底不与之抢。 }
+  ABuf.FillRect(ATree, ' ', StyleFgBg(ATheme.Dim, ATheme.Bg));
   LInnerR := LX + Integer(ATree.Width) - 1;
   LVisH := Integer(ATree.Height) - kTreeChromeRows;
   LTotal := TreeRowsTotal(AProjects, ASessions);
@@ -264,8 +339,10 @@ begin
   PutAt(LInnerR - LX - 3, 0, '[', TreeActionStyle(ATheme));
   PutAt(LInnerR - LX - 2, 0, '+', LNewStyle);
   PutAt(LInnerR - LX - 1, 0, ']', TreeActionStyle(ATheme));
-  TreePutRow(ABuf, LX + kTreeBodyX, LY + kTreeSearchRowY, LInnerR,
-    TreeSearchRow(AFilter), ThemeStyleDim(ATheme));
+  { 搜索行：占位/标签/过滤串/光标块/esc 提示分段分样式（聚焦态见
+    TreeSearchPaint）}
+  TreeSearchPaint(ABuf, LX + kTreeBodyX, LY + kTreeSearchRowY, LInnerR,
+    AFilter, ASearchActive, AHot.Kind = thkSearch, ATheme);
   if LVisH < 1 then
     Exit;
   C := TuiScrollCtrl.Create;

@@ -317,6 +317,160 @@ begin
   B.Free;
 end;
 
+{ SESSION-TREE 搜索域（§6 搜索段）：Ctrl+F / 点搜索框激活 → 打字实时收窄
+  可见树（标题 + 摘要）→ 退格放宽 / Esc 清空 / Enter 提交恢复；聚焦时字符
+  不落 composer、其余键不误触全局快捷键；点内容面退出焦点。 }
+procedure TestSessionTreeSearch;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  R: TRect;
+
+  { 键路注入：本仓另有 code888.protocol.types.TEvent，故显式限定 core
+    事件类型；Ch 需手工填（KeyCodeEvent 只填 Code/Modifiers）。三个注入器都
+    回传 ApplyEvent 的返回值 = **effect 条数**（0 = 纯状态变化不发窄口）。 }
+  function Key(ACode: TKeyCodeKind; AMods: TKeyModifiers): Integer;
+  var
+    LEv: nextpas.core.tui.event.TEvent;
+  begin
+    LEv := KeyCodeEvent(ACode, AMods);
+    Result := Sess.ApplyEvent(LEv.Key, Fx);
+  end;
+
+  function TypeChar(ACh: Char; AMods: TKeyModifiers): Integer;
+  var
+    LEv: nextpas.core.tui.event.TEvent;
+  begin
+    LEv := KeyCodeEvent(kcChar, AMods);
+    LEv.Key.Ch := Ord(ACh);
+    Result := Sess.ApplyEvent(LEv.Key, Fx);
+  end;
+
+  procedure TypeStr(const AText: string);
+  var
+    LEv: nextpas.core.tui.event.TEvent;
+    LI: Integer;
+  begin
+    { Ch 按契约是 **UCS-4 码位**（不是字节），故按码位取——直接
+      Ord(AText[LI]) 会喂字节，让被测的 UTF-8 编码路径二次编码成乱码。
+      注意 UTF8CodePointAt 的下标是 **0 基**（core 实现 LCurrent = AIndex）。 }
+    for LI := 0 to Integer(UTF8CodePointCount(PByte(AText),
+      System.Length(AText))) - 1 do
+    begin
+      LEv := KeyCodeEvent(kcChar, []);
+      LEv.Key.Ch := UTF8CodePointAt(AText, LI);
+      Sess.ApplyEvent(LEv.Key, Fx);
+    end;
+  end;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MkTreeSnap('s0'));
+  Sess.SetTreeSessions(MkTreeMetas(12));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 40), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  R := Sess.TreeBandRect;
+
+  { 未聚焦：占位符上屏，全量会话可见 }
+  CheckTrue(Pos('搜索会话…', AllText(B)) > 0, 'search placeholder painted');
+  CheckTrue(Pos('会话标题3', AllText(B)) > 0, 'all sessions before filter');
+
+  { Ctrl+F 激活：光标块 + esc 提示上屏。**纯状态变化必须零 effect**——
+    ApplyEvent 的返回值是 effect 条数，loop 按它逐条发；多回 1 会去发一条
+    从未写进 AEffects 的栈垃圾（实测崩在 EffectToPort）。}
+  CheckEqual(0, TypeChar('f', [kmCtrl]), 'ctrl+f emits no effect');
+  CheckTrue(Sess.TreeSearchActive, 'ctrl+f focuses search');
+  Sess.Render(B);
+  CheckTrue(Pos('▏', AllText(B)) > 0, 'focus draws cursor block');
+  CheckTrue(Pos('esc', AllText(B)) > 0, 'focus draws esc hint');
+
+  { 打字进过滤串，**不进 composer**；实时收窄可见树。标题形如
+    '会话标题 1'（标题与序号间有空格），故过滤串取其中的子串 '标题 1'。}
+  TypeStr('标题 1');
+  CheckEqual('标题 1', Sess.State.Tree.Filter, 'typed filter lands on tree');
+  CheckEqual('', Sess.State.Composer.Input.Text,
+    'typing does not reach composer');
+  Sess.Render(B);
+  { '标题 1' 是子串 → 命中会话 1 / 10 / 11 三条 }
+  CheckTrue(Pos('会话标题1', AllText(B)) > 0, 'match visible');
+  CheckTrue(Pos('会话标题11', AllText(B)) > 0, 'substring match kept');
+  CheckTrue(Pos('会话标题2', AllText(B)) = 0, 'non-match hidden');
+  { 过滤后只剩 3 条（标题 1 / 10 / 11），项目计数同步收窄 }
+  CheckTrue(Pos('proj0·1', AllText(B)) > 0, 'project count follows filter');
+  { 选中按 Id 保持：原选中 s0 不在过滤结果里 → 落到首个可见 }
+  CheckEqual(0, Sess.State.Tree.Sel, 'selection falls to first visible');
+  { 过滤到 0 条：整列铺底，不留上一帧残留行 }
+  TypeStr('不存在');
+  Sess.Render(B);
+  CheckTrue(Pos('会话标题1', AllText(B)) = 0, 'empty filter clears stale rows');
+  CheckTrue(Pos('proj0·', AllText(B)) = 0, 'no project header when empty');
+  { 退格回到 3 条，再退到全量 }
+  while Sess.State.Tree.Filter <> '标题 1' do
+    Key(kcBackspace, []);
+  Sess.Render(B);
+  CheckTrue(Pos('会话标题11', AllText(B)) > 0, 'backspace restores subset');
+  CheckTrue(Pos('会话标题2', AllText(B)) = 0, 'subset still hides others');
+  Key(kcBackspace, []);
+  CheckEqual('标题 ', Sess.State.Tree.Filter, 'backspace drops last char');
+  { 串已空时退格吞键零副作用（不退到 composer）}
+  while Sess.State.Tree.Filter <> '' do
+    Key(kcBackspace, []);
+  CheckEqual(0, Key(kcBackspace, []), 'backspace on empty emits no effect');
+  CheckEqual('', Sess.State.Tree.Filter, 'backspace on empty stays empty');
+  CheckEqual('', Sess.State.Composer.Input.Text,
+    'backspace on empty does not reach composer');
+  CheckTrue(Sess.TreeSearchActive, 'backspace on empty keeps focus');
+
+  { 聚焦时其余键不误触全局快捷键 }
+  CheckEqual(0, TypeChar('f', [kmCtrl]), 'ctrl+f swallowed emits no effect');
+  CheckTrue(Sess.TreeSearchActive, 'ctrl+f swallowed while focused');
+  CheckEqual(0, TypeChar('p', [kmCtrl]), 'shortcut swallowed emits no effect');
+  CheckEqual('', Sess.State.Composer.Input.Text,
+    'shortcut swallowed while focused');
+  CheckEqual('', Sess.State.Tree.Filter, 'shortcut does not filter');
+
+  { Esc：清空过滤串 + 退出焦点，全量回来 }
+  CheckEqual(0, Key(kcEsc, []), 'esc emits no effect');
+  CheckFalse(Sess.TreeSearchActive, 'esc unfocuses');
+  CheckEqual('', Sess.State.Tree.Filter, 'esc clears filter');
+  Sess.Render(B);
+  CheckTrue(Pos('会话标题2', AllText(B)) > 0, 'esc restores all');
+
+  { 摘要过滤：'摘要5' 只命中会话 5（summary1 = '摘要' + 序号；注意 '摘要1'
+    会连带命中 10/11，故这里取无歧义的 5）}
+  TypeChar('f', [kmCtrl]);
+  TypeStr('摘要5');
+  CheckEqual('摘要5', Sess.State.Tree.Filter, 'summary filter typed');
+  Sess.Render(B);
+  CheckTrue(Pos('摘要5', AllText(B)) > 0, 'summary match visible');
+  CheckTrue(Pos('会话标题2', AllText(B)) = 0, 'summary filter hides others');
+  { Enter 提交：退出聚焦保留过滤串 + 经窄口恢复唯一命中会话 }
+  Fx[0].Kind := efNone;
+  Key(kcEnter, []);
+  CheckFalse(Sess.TreeSearchActive, 'enter unfocuses');
+  CheckEqual('摘要5', Sess.State.Tree.Filter, 'enter keeps filter');
+  CheckTrue(Fx[0].Kind = efResumeSession, 'enter resumes via narrow port');
+  CheckEqual('s5', Fx[0].Payload, 'enter resumes the single match');
+
+  { 鼠标：点搜索框聚焦；再点内容面（会话行）退出焦点 }
+  Sess.ApplyMouseEffect(mkDown, mbLeft, R.X + 6, R.Y + kTreeSearchRowY, 0, Fx);
+  CheckTrue(Sess.TreeSearchActive, 'click search row focuses');
+  Sess.ApplyMouseEffect(mkDown, mbLeft, R.X + 6, R.Y + kTreeChromeRows + 1, 0,
+    Fx);
+  CheckFalse(Sess.TreeSearchActive, 'click session row unfocuses');
+
+  { 退出后字符归 composer（域已释放）：Enter 保留的过滤串不再被追加 }
+  TypeChar('x', []);
+  CheckEqual('摘要5', Sess.State.Tree.Filter, 'after exit chars skip the filter');
+  CheckTrue(Sess.State.Composer.Input.Text <> '',
+    'after exit chars reach composer');
+
+  Sess.Free;
+  B.Free;
+end;
+
 procedure TestSessionTreeNarrow;
 var
   Sess: TuiSession;
@@ -6403,6 +6557,7 @@ begin
   T.Test('session tree frame (SESSION-TREE)', @TestSessionTreeFrame);
   T.Test('session tree narrow (SESSION-TREE)', @TestSessionTreeNarrow);
   T.Test('session tree mouse (SESSION-TREE)', @TestSessionTreeMouse);
+  T.Test('session tree search (SESSION-TREE)', @TestSessionTreeSearch);
   T.Test('session tree main column (SESSION-TREE)', @TestSessionTreeMainColumn);
   T.Test('status animation (M13 S16b)', @TestStatusAnimation);
   T.Test('subview tab cycle (S20)', @TestSubviewTab);

@@ -152,7 +152,8 @@ type
     ttmTrackDown = 点滚动条槽位（拇指/上页/下页由调用方经
       TuiScrollCtrl.Hit 判，本面不重算滑块几何）。 }
   TSessionTreeMouseOp = (ttmNone, ttmHover, ttmResume, ttmToggleProject,
-    ttmNewSession, ttmScrollUp, ttmScrollDown, ttmTrackDown);
+    ttmNewSession, ttmScrollUp, ttmScrollDown, ttmTrackDown,
+    ttmSearchFocus);
 
 { 左树鼠标决策（ATreeActive = 树可视且无浮层争用，由调用方按
   SESSION-TREE §6 域判据算好；const 命中面零拷贝；AHitIsCurrent = 命中
@@ -160,6 +161,25 @@ type
 function SessionTreeMouseOp(ATreeActive: Boolean; AKind: TMouseEventKind;
   AButton: TMouseButton; const AHit, APrevHit: TTreeHit;
   AHitIsCurrent: Boolean): TSessionTreeMouseOp;
+type
+  { SESSION-TREE 左树搜索域键路（ApplyEvent 搜索段单源；facet 纯决策零
+    副作用）。tsoPass = 落后续共享键路（聚焦前的全部键：↑↓/Enter 归树
+    导航/恢复、其余归 composer；聚焦时的 ↑↓/Enter 透传给树键路，**一个
+    光标**，搜索不另立选择器）；tsoFocus = 点搜索框 / Ctrl+F 激活（不吞
+    已有过滤串）；tsoAppend = 追加一字符（锚 codex resume_picker 的
+    `Char(c)` 无修饰即入串）；tsoBackspace = 删末字符（串空忽略）；
+    tsoCommit = Enter：退出聚焦 + 走树 Enter 恢复选中会话（锚 opencode
+    dialog-select 的 Enter 跳转）；tsoClear = Esc：清空过滤串并退出聚焦
+    （一键回全量树）；tsoUp/tsoDown = 过滤后即时移动树光标；
+    tsoIgnore = 聚焦时其余键独占吞掉（打字时不误触全局快捷键，锚 codex
+    搜索输入独占）。 }
+  TSessionTreeSearchOp = (tsoPass, tsoFocus, tsoAppend, tsoBackspace,
+    tsoCommit, tsoClear, tsoUp, tsoDown, tsoIgnore);
+
+{ 左树搜索域键路决策（AVisible = 树在场，不在场则搜索域不存在；AFilter =
+  当前过滤串供退格空串守卫；坏参收敛 tsoPass）。 }
+function SessionTreeSearchKeyOp(ASearchActive, AVisible: Boolean;
+  const AFilter: string; const AEv: TKeyEvent): TSessionTreeSearchOp;
 { 树 Enter 恢复发射（AId 空 → 零 effect 温和拒；仅装 efResumeSession，
   恢复经 runtime 窄口，TUI 不持可写 Session、不扫目录）。 }
 function SessionInputEmitTreeResume(const AId: string;
@@ -796,6 +816,7 @@ begin
           Exit;
         case AHit.Kind of
           thkNew: Result := ttmNewSession;
+          thkSearch: Result := ttmSearchFocus;
           thkProject: Result := ttmToggleProject;
           thkSession:
             { 点当前会话 = 空转（零窄口调用，与键路 Enter 同一 no-op 规则） }
@@ -810,6 +831,50 @@ begin
   else
     { mkDrag / mkUp：拖拽与释放由调用方拖拽态处理（grok 同分工） }
     Exit;
+  end;
+end;
+
+{ 左树搜索域键路决策（ApplyEvent 搜索段单源；facet 纯决策零副作用）。
+  AVisible = 树在场（不在场则搜索域不存在）；AFilter = 当前过滤串（退格
+  空串守卫）。**聚焦前**：除 Ctrl+F 激活外全部落后续共享键路（↑↓ 归树
+  导航、Enter 归树恢复、其余归 composer，树无焦点态——见
+  SESSION-TREE.md §6 焦点取舍）。**聚焦后**：可打印字符追加（不带修饰，
+  锚 codex resume_picker 的 `Char(c)` + Backspace 弹栈）、退格删末字符、
+  Esc 清空并退出（一键回全量树）、Enter 提交（退出聚焦 + 走树 Enter 恢复
+  选中会话，锚 opencode dialog-select 的 Enter 跳转）、↑↓ 移动**树光标**
+  （过滤后即时导航；搜索不另立选择器，一个光标）、其余键独占吞掉
+  （打字时不误触全局快捷键，锚 codex 搜索输入独占）。 }
+function SessionTreeSearchKeyOp(ASearchActive, AVisible: Boolean;
+  const AFilter: string; const AEv: TKeyEvent): TSessionTreeSearchOp;
+begin
+  if not AVisible then
+    Exit(tsoPass);
+  if not ASearchActive then
+  begin
+    { 聚焦入口：Ctrl+F（点按搜索框走鼠标域 ttmSearchFocus）。树无 Tab
+      焦点循环，Ctrl+F 是键盘用户唯一的进入方式，故占一个全局键。 }
+    if (AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
+      (AEv.Ch = Ord('f')) then
+      Exit(tsoFocus);
+    Exit(tsoPass);
+  end;
+  case AEv.Code of
+    kcChar:
+      if (AEv.Ch >= 32) and (AEv.Modifiers = []) then
+        Exit(tsoAppend)
+      else
+        Result := tsoIgnore;  { Ctrl/Alt+字符 = 快捷键语义，聚焦时不误触 }
+    kcBackspace:
+      if AFilter <> '' then
+        Exit(tsoBackspace)
+      else
+        Result := tsoIgnore;  { 串空退格无事可做，吞键零副作用 }
+    kcUp: Result := tsoUp;
+    kcDown: Result := tsoDown;
+    kcEnter: Result := tsoCommit;
+    kcEsc: Result := tsoClear;
+  else
+    Result := tsoIgnore;
   end;
 end;
 

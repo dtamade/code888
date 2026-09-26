@@ -49,8 +49,14 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
   `TreeRowsTotal` / `TreeRowAt` / `TreeSessionFirstRow` 为纯算术
   （锚 codex `display model` + grok `entries`，行高固定故无需实算）。
 - 工具栏：`Agents`（`Text`，`x=2`）+ 右对齐 `[+]`（`[` `]` `Dim`、
-  `+` `Primary`，末列留 1 列右边距）；搜索行文 = `搜索会话…` /
-  `搜索 <过滤串>▏`（无图标纯文案，`x=4` 对齐项目名列）。
+  `+` `Primary`，末列留 1 列右边距）；搜索行文分段分样式（`TreeSearchPaint`）：
+  空过滤 = 占位 `搜索会话…`（`Dim`）/ 有过滤 = 标签 `搜索 `（`Dim`）+ 过滤串
+  （`Soft`）；**聚焦时**追加块光标 `▏`（`Primary`，落在串后可见右缘）+
+  右端 `esc` 提示（`Dim`，右让 4 格）——未聚焦不画光标与 `esc`（不假装
+  可输入）。无图标纯文案，`x=4` 对齐项目名列。
+- **整列先铺底**（`FillRect`）：单 buffer 绘制没有「重画即覆盖」的隐式保证，
+  过滤收窄/内容变少时未画的格子必须回到底色，否则上一帧的会话行会留在屏上
+  （本刀实测修掉）。面板边框由 panels 段在其后画，铺底不与之抢。
 - 项目行：箭头 `x=2`（展开 `Primary BOLD` / 折叠 `Dim`），短名 `x=4` `Soft`，
   计数 ` ·N` `Dim`（design5 y=5 分色）。
 - 树线配色（design5）：中间会话 `Dim`、末会话 `Line`（更弱）、
@@ -126,10 +132,28 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 ## 6. 交互
 
 - `↑↓` 切会话，`←/→` 折叠项目，`Enter` 走 `ResumeSession`，`[+]` 走 `NewSession`。
-- 顶部搜索框过滤标题 + 摘要，纯函数，复用 slash fuzzy 或子串语义。
+- 搜索（过滤标题 + 两条摘要，`TreeFilter` 纯函数子串语义，实时收窄，零 I/O）：
+  - 入口两个：点搜索框（`thkSearch` → `ttmSearchFocus`）或 `Ctrl+F`
+    （树无 `Tab` 焦点循环，这是键盘用户唯一入口）。
+  - 键路单源 `SessionTreeSearchKeyOp`（`session.input`，与键路 `SessionTreeKeyOp`
+    同形的纯决策）。**聚焦前**除 `Ctrl+F` 外全部落后续共享键路；**聚焦后**
+    独占：可打印字符追加过滤串（`Ch` 是输入流里的 UTF-8 字节，按字节追加，
+    不套 `UTF8EncodeToStr`——会二次编码成乱码）、`Backspace` 删末字符（串空吞
+    键）、`Esc` 清空并退出、`Enter` 提交（退出聚焦保留过滤串 + 走树 `Enter`
+    恢复当前命中）、`↑↓` 移动**树光标**（过滤后即时导航，**一个光标**：搜索
+    不另立选择器）、其余键吞掉（打字时不误触全局快捷键）。
+  - 可见树重算走 `TreeRefilter`：可见子集 = `TreeFilter(FTreeSource, Filter)`，
+    `FTreeSource` 是**未过滤源**（只读 meta 派生一次）——改串只从源重算，不重
+    派生、不重扫目录；选中按 Id 跨过滤保持（`TreeCarrySel`，失配归首个可见），
+    项目计数与视口 Top 同步。
+  - 鼠标退出规则：带内按**内容面**（会话行/项目头/`[+]`）= 在树上动手而非改
+    过滤串 → 退出搜索焦点；点搜索框本身幂等。树退场（缩窄终端）自动退焦点。
 - 切换后折叠态按会话分桶存 `ui.json`（`S41` 机制）。
 - `Esc` 走 `D36` 写死顺序，不另起一套。
 - 左树无独立焦点循环，焦点模型沿用 `LAYOUT.md §6`（composer / scrollback）。
+  搜索框的「聚焦」是**输入域**而非 `Tab` 焦点：它只接管一次键盘输入流
+  （`Esc`/点内容面即释放），不进焦点环、不参与 `Shift+Tab` 遍历，域外键
+  照常按共享键路走。
 - 视口：整列总行数 = Σ(项目头 1 行 + 组内会话 × 3)（`TreeRowsTotal`），调用方
   以此组 `TuiScrollRegion` 走 `TuiScrollCtrl`/core IScrollbar（拇指/命中/分页/
   钳制零自研）；`TreeFollowTopSession`/`TreeClampTop` 只做 Sel/Top 纯位移，
@@ -146,20 +170,23 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
   - `Enter` 恢复选中会话 → `efResumeSession`（窄口；选中即当前会话时空转，
     不发窄口调用）；
   - 域外键一律**不吞**：打字、快捷键、`Alt/Ctrl` 组合照常落后续键路。
-- 焦点取舍：树不进 `Tab` 循环，也不引入焦点态；导航键的归属由上述域判据
-  决定。composer 有文本时 `↑↓` 仍归光标（多行编辑优先），空 composer 时
-  归树——这正是原先 `↑↓` 空输入滚消息的位置，属既有键位的重新分配而非
+- 焦点取舍：树不进 `Tab` 循环，也不引入 `Tab` 焦点态；导航键的归属由上述
+  域判据决定。composer 有文本时 `↑↓` 仍归光标（多行编辑优先），空 composer
+  时归树——这正是原先 `↑↓` 空输入滚消息的位置，属既有键位的重新分配而非
   新增；滚轮 / `Ctrl+Home/End` / `PageUp/PageDown` 仍是消息滚动主路径。
+  唯一「聚焦」是搜索框的输入域（见上），它是**一次键盘输入流的所有权**，
+  不是焦点环成员：不进 `Tab`、不参与 `Shift+Tab`、`Esc`/点内容面即释放，
+  释放后键路立刻回到共享路径。
 - 鼠标面（域判据 = 树可视 **且** 无浮层争用（slash 菜单 / 会话 picker /
   模态 / confirm / 补全面板）；composer 是否有文本与鼠标无关）：
   - **带归属**：指针落在最近一帧的 `Tree` rect 内 → 事件整体归树
     （`ApplyMouseEffect` 树段先判带再落消息面），滚轮不越带滚消息；
     带外事件照常走消息面，并顺带清掉树 hover（高亮不留树上）。
   - **命中面**（纯几何 `TreeHitTest`，行归属复用 `TreeRowAt` 单源；
-    坐标为带内局部坐标）：`[+]` 工具栏右端 3 格 / 项目头行 / 会话块三行
-    任一行（三行同属一条会话，锚 grok 行级命中）/ 滚动条槽位列（拇指带
-    左邻 1 列容错，锚 grok `scrollbar_grab_zone`）；chrome 空行与搜索框
-    占位为 `thkNone`（点按无动作，诚实不假装可输入）。
+    坐标为带内局部坐标）：`[+]` 工具栏右端 3 格 / 搜索框行（点按聚焦）/
+    项目头行 / 会话块三行任一行（三行同属一条会话，锚 grok 行级命中）/
+    滚动条槽位列（拇指带左邻 1 列容错，锚 grok `scrollbar_grab_zone`）；
+    chrome 两个空行与内容行右侧留白为 `thkNone`。
   - **决策单源** `SessionTreeMouseOp`（`code888.tui.session.input`，与键路
     `SessionTreeKeyOp` 同形），执行面 `TuiSession.ApplyTreeMouse`：
   - 点会话行 → 选中 + 经窄口 `efResumeSession`（单击即切，锚 opencode
@@ -189,6 +216,8 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 | 摘要来源 | grok-build：`SessionPickerEntry.last_turn_summary` + `num_messages` 随**列表载荷下发**（写侧派生），折叠行二级行直接画 `lastTurnSummary`；昂贵的 `CardDetail.turn_count` 需解析 `chat_history.jsonl`，**推迟到展开手势**并缓存 / codex：`Thread.preview` = **首条** user 消息，落 `threads.preview`（首次写入生效），列表零 transcript 读；无轮数 / opencode：`Session` 无 preview / 无 turnCount，列表只有 title + cwd basename | 三家一致：**便宜的摘要字段在写侧派生并持久化，列表侧不读 transcript**。code888 取同义且更省——`TSessionMeta` 本就是每会话持久记录且 `SnapshotMetaLocked` 锁内消息轨在手，故 `last_user_text`/`rounds` 在该点派生随 meta 落盘，读侧（左栏）零 IO；连 grok 的「展开时补 turn_count」都不需要。差异：codex/opencode 取**首条**user 作标题预览，本栏标题已由 `meta.Title` seed 承担，摘要1 按本 spec §4 取**末条**user（与 grok `lastTurnSummary` 同义），二者不冲突 |
 | 主列让位 | grok-build `views/agent.rs`：布局算出 `scrollback_content` 子 rect（`x` 不变、宽扣 tick 轨 + 滚动条槽），内容渲染消费该 rect / opencode `routes/session/sidebar.tsx`：`<box width={42}>` + `<box flexGrow={1}>` 横向 flex，消息流在自己盒内渲染 / codex：会话面是中央模态，无常驻左栏并存问题 | 借 grok 的「内容渲染器收 rect」义：主列左缘 `Scrollback.X` + 主列宽经 `Render(ALeftX, AColWidth)` 与 `WrapWidth(主列宽)` 下发到绘制/换行/命中三处（单 buffer 绘制没有 opencode 的嵌套盒，偏移必须显式）；codex 模态形态已在主表拒绝 |
 | 鼠标面 | grok-build：按「上一帧缓存的 pane rect」判指针落在哪块（`PaneAreas::hit_test`），每 pane 各自 `handle_mouse`；行级 hover 按 id 记、变了才重绘；滚轮压在滚动条上按百分比快滚、否则按行（视口封顶）；槽位点击/拖拽按绝对位置映射（`scrollbar_click_to_offset` + ±1 列抓取容错）；新按下即清僵死拖拽 / opencode：行 `onMouseDown → moveTo`、`onMouseUp → onSelect`（单击即导航），hover≡选中；侧栏插件组头 ▼/▶ 点按折叠 / codex：TUI **完全不接鼠标**（`map_crossterm_event` 丢弃 `Event::Mouse`），靠终端 alternate scroll 把滚轮转成方向键 | 取 grok 的**按带/按上一帧 rect 判归属**（左树带整体消费，滚轮不越带）与 **hover 变了才重绘**；取 opencode 的**单击即切会话**与**组头点按折叠**；取 grok 的**滚轮视口封顶**、**±1 列抓取容错**、**清僵死拖拽**、滚后重解 hover。拒绝 codex「不接鼠标」（code888 已有 SGR 鼠标面，消息选择/滚动条在用）；拒绝 opencode「hover≡选中」（本栏 hover 与选中语义不同：hover 是可点提示、选中是当前位置，混同会让鼠标划过即跳光标）；拒绝 grok 滚轮压条按百分比（步长语义与树内线性滚动不一致，统一走 `TuiScrollCtrl` 行/页数学） |
+
+| 搜索（常驻树的输入域） | codex `resume_picker.rs:1350-1362`：模态 picker 里无修饰 `Char(c)` 追加 `query`、`Backspace` 弹栈，其余键走 picker 自己的快捷键分支（`Ctrl+T`/`Ctrl+O`…）——**搜索输入独占键盘**，但因是模态，**没有「如何获得焦点」的问题** / opencode `dialog-select.tsx:571-597`：`<input onInput>` 挂载后 `setTimeout(input.focus, 1)` **自动聚焦**，`focusedBackgroundColor` / `focusedTextColor` 与非聚焦分态，右上角常驻 `esc` 提示（`onMouseUp → dialog.clear()`） / grok-build `views/picker.rs`：渲染期把 `search_bar` 记进 `hit_areas`，事件按 `rect.contains(pos)` 消费——**搜索框可点**，与 code888 现有 chrome 命中面同机制 | 借 codex 的**「无修饰字符即入串、Backspace 弹栈、其余键在搜索态不误触」**独占键路（与本仓 S43 模态搜索 `mkoSearchAppend/Backspace/…` 同形，不另发明一套）；借 opencode 的**聚焦/非聚焦视觉分态**（本仓落为：聚焦才画块光标 + 右端 `esc` 提示）与 **esc 提示教会退出**；借 grok 的**搜索框可点**（`thkSearch` + `ttmSearchFocus`，复用刚做的命中面）。**拒绝 opencode 的「挂载即自动聚焦」**——常驻树的搜索框若一进会话就抢走键盘，composer 的首字符会全部进过滤串；故要**显式激活**（`Ctrl+F` 或点框）。三家的「焦点」都是模态自带的，code888 是常驻面板，必须自己发明激活/释放语义（本仓：输入域而非 `Tab` 焦点，`Esc` 清空退出、`Enter` 提交恢复、点内容面即释放） |
 
 差异点：三家都是用完即走的 picker，code888 是常驻树 + 固定 3 行摘要。
 

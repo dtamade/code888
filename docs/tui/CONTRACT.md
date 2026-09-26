@@ -79,10 +79,16 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 命中消息（`LAYOUT.md` §4 前言「主列左缘」）。
 鼠标面：树可视 + 无浮层时，指针落在最近一帧 `Tree` rect 内 → 事件整体归树
 （`ApplyMouseEffect` 先判带，带外照常走消息面并清树 hover）；命中面纯几何
-`TreeHitTest`（`[+]` / 项目头 / 会话块三行 / 滚动条槽位），决策单源
+`TreeHitTest`（`[+]` / 搜索框 / 项目头 / 会话块三行 / 滚动条槽位），决策单源
 `SessionTreeMouseOp`：点会话行→`efResumeSession`（单击即切，点当前会话空转）、
 点项目头→折叠展开、点 `[+]`→`efNewSession`、带内滚轮→只滚树（步长视口封顶）、
 槽位点击/拖拽走 `TuiScrollCtrl`；hover 命中块加下划线（变了才重渲）。
+搜索：点搜索框或 `Ctrl+F` 激活（**输入域**，不进 `Tab` 焦点环）；聚焦后键盘
+独占——无修饰字符追加过滤串（按 UTF-8 字节追加）、`Backspace` 删末字符、
+`Esc` 清空并退出、`Enter` 提交（退出聚焦 + 走树 `Enter` 恢复命中会话）、
+`↑↓` 移动**树光标**（一个光标，搜索不另立选择器）、其余键吞掉不误触全局
+快捷键；点内容面即释放。可见树 = `TreeFilter(FTreeSource, Filter)`（源为未
+过滤全量，改串只从源重算，零 I/O），选中按 Id 跨过滤保持。
 （设计：`SESSION-TREE.md`；视觉定稿 `design/design5-tokyonight.json` 左 32 列）。
 
 可选 UX 展开（块类型、键位、parity 灵感）：[`DESIGN-FROM-GROK.md`](../archive/tui/DESIGN-FROM-GROK.md) — **非必读、非开工门槛**。
