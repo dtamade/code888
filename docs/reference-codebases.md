@@ -470,6 +470,27 @@ opencode `dropping+fail-fast`（慢端自爆具名溢出，不阻塞泵与生产
 `Drop` 丢 pending 用于终态帧（摘除后必须进 completions/fallbacks 记账，
 终态帧不可跳过，必须可重刷）。
 
+### 3.18 非阻塞准入：等门不等占线程（2026-09-28，F1 冻结轮）
+
+问题：准入等待时执行线程在干什么；drain worker 占着 `Enter` 等门如何解开。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 等门形态 | 计数器 + `try_acquire`，满直接 shed 不停车；或挂 `oneshot.recv()` 的 tokio task，线程让给 executor（`exec-server/src/rpc_server_requests.rs:22,77-99`；`code-mode/src/grpc_session/callbacks.rs:41-68`） | 调用线程写完 inbox / 置 `pendingWake` 标志即走；排队的是 DB 行 + Effect fiber；drain 完成后链式起 successor（`session/run-coordinator.ts:81-92`；`session.ts:368-382`） | 三把 `tokio::Semaphore` 按固定序拿，`timeout_at(deadline, acquire_owned())` 挂起 task；内存 `VecDeque + oneshot` 停车，子任务完成事件触发 `start_queued_within_capacity`（`admission.rs:163-203`；`task/coordinator/queue.rs:16-80`） |
+| 唤醒路径 | `complete()` 回调投递 + `select!{ closed / send / response }` 超时 shed | drain 成功且 `pendingWake` 时起 successor；慢订阅 `fail(SubscriberOverflow)` 自爆 | 完成事件驱动重审准入；`QUEUED_REAP_INTERVAL=1s` 只回收取消 token，不轮询容量 |
+| 超时 | `call_timeout` 具名 shed（`PendingRequestLimitExceeded`） | 无显式超时（durable 可回放） | 单共享 deadline（默认 3s）→ `Overloaded::Timeout` → `-32016 tool_busy` |
+
+**code888 选择（F1）**：grok-build 式**事件唤醒**——drain worker 只做
+`TryEnter` 即返，把排队态搬进 daemon 侧有界队列（`VecDeque` + deadline），
+`Leave`（= 子任务完成事件）触发重试准入。线程池现实下这是唯一不保留线程
+又不加轮询的形状。
+**拒** codex 纯回调重投（把重试推给调用方，洪泛拒绝率高，需调用侧退避——
+daemon 客户端无退避语义）；**拒** opencode durable inbox（多一层存储与提升
+语义，延迟高于纯内存队列，turn 排队不需要回放）。
+落到实现：`AgentHandlerDaemon` turn 分支 `TryEnter` 命中即交；`sdQueue` 则
+进 daemon 侧有界等位队列（不占任何 worker，超限/超时具名 `-32002` shed）；
+`DaemonTurnDone` 的 `Leave` 后顺手重试等位（完成事件驱动，无轮询线程）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）

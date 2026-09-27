@@ -519,6 +519,157 @@ begin
   Result := ACount;
 end;
 
+{ F1：daemon 侧 turn 准入等位队列（grok-build 式事件唤醒，见
+  reference-codebases §3.18）。drain 只 TryEnter，命中即交；排队则把
+  (Server/Msg/Sink/Deadline) 交进本队列即返，不占任何 worker。
+  DaemonTurnDone 的 Leave 后顺手重试（完成事件驱动，无轮询线程）；
+  超限/超时具名 -32002 shed。队列本身有界（= 门 TurnCaps.MaxQueued，
+  与 C10 同帽），超限即 shed——shed 语义只看门总额，不看上游宽度。 }
+type
+  PTurnWaiter = ^TTurnWaiter;
+  TTurnWaiter = record
+    Server: TAgentServer;
+    Msg: TJsonRpcMessage;
+    Sink: IConnSink;
+    DeadlineMs: Int64;
+  end;
+
+var
+  GTurnWaitMu: INativeMutex;
+  GTurnWait: array of TTurnWaiter;
+  GTurnWaitHead: Integer;
+
+function TurnWaitMu: INativeMutex;
+begin
+  if GTurnWaitMu = nil then
+    GTurnWaitMu := Mutex;
+  Result := GTurnWaitMu;
+end;
+
+{ 队列长度（快照读；调用方持锁或只作门测采样） }
+function TurnWaitDepthLocked: Integer;
+begin
+  Result := Length(GTurnWait) - GTurnWaitHead;
+end;
+
+procedure TurnWaitPush(const AServer: TAgentServer; const AMsg: TJsonRpcMessage;
+  const ASink: IConnSink; const ADeadlineMs: Int64);
+var
+  W: PTurnWaiter;
+begin
+  SetLength(GTurnWait, Length(GTurnWait) + 1);
+  W := @GTurnWait[High(GTurnWait)];
+  W^.Server := AServer;
+  W^.Msg := AMsg;
+  W^.Sink := ASink;
+  W^.DeadlineMs := ADeadlineMs;
+  { 偶尔压实，避免 Head 单调右移（洪泛 160 条下最多一次压实，无害）。 }
+  if (GTurnWaitHead > 1024) and (GTurnWaitHead > Length(GTurnWait) div 2) then
+  begin
+    Delete(GTurnWait, 0, GTurnWaitHead);
+    GTurnWaitHead := 0;
+  end;
+end;
+
+{ 构造具名 shed 错帧（-32002 turn_shed，可重试；与 C10 同形）。 }
+function MakeTurnShed(const AMsg: TJsonRpcMessage; const AReason: string): string;
+var
+  R: TJsonRpcMessage;
+begin
+  R := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
+    'server busy; turn shed (retryable): ' + AReason,
+    '{"code":"turn_shed","retryable":true}');
+  CopyJsonRpcId(AMsg, R);
+  Result := FramePayload(EncodeJsonRpcMessage(R));
+end;
+
+{ 等位者 shed 一条：记数 + 错帧入其连接 Sink + 唤醒刷出 + 归还在飞。
+  调用方持 TurnWaitMu（Enqueue/Wake 在锁内调——均为非阻塞：Sink 满阻塞？
+  不：满只发生在关后回 False；Wake 只是 eventfd 写。无锁序问题）。 }
+procedure TurnWaitShedLocked(var AWaiter: TTurnWaiter; const AReason: string);
+var
+  F: string;
+begin
+  TurnStatShed;
+  F := MakeTurnShed(AWaiter.Msg, AReason);
+  if (AWaiter.Sink <> nil) and (Length(F) > 0) then
+    AWaiter.Sink.Enqueue(F);
+  WakeAcceptPoller;
+  if AWaiter.Server <> nil then
+    AWaiter.Server.ReleaseInFlight;
+  AWaiter.Server := nil;
+  AWaiter.Sink := nil;
+end;
+
+{ 等位者准入一条：占提交时在飞（调用方已持有 waiter 那一份，直接移交
+  给任务，TurnTaskProc 结束时归还——与 C10 同形状）。
+  前向声明：TTurnArgs/TurnTaskProc 定义在后（任务参数段），此处只组包，
+  真正提交由 TurnWaitAdmitFire 执行。 }
+procedure TurnWaitAdmitLocked(var AWaiter: TTurnWaiter); forward;
+
+{ Leave 后的完成事件：重试等位队列。过期先 shed（不占运行位），
+  有运行位即交，门仍满则停（等下一次 Leave）。单调推进，无轮询。 }
+procedure TurnWaitRetry;
+var
+  W: TTurnWaiter;
+  Reason: string;
+  NowMs: Int64;
+begin
+  if GPool = nil then
+    Exit;
+  TurnWaitMu.Acquire;
+  try
+    while TurnWaitDepthLocked > 0 do
+    begin
+      W := GTurnWait[GTurnWaitHead];
+      Inc(GTurnWaitHead);
+      NowMs := GetTickCount64;
+      if NowMs >= W.DeadlineMs then
+      begin
+        TurnWaitShedLocked(W, 'wait timeout');
+        Continue;
+      end;
+      if SharedSchedGate.TryEnter(scTurn, 1, Reason) = sdRun then
+      begin
+        TurnWaitAdmitLocked(W);
+        Continue;
+      end;
+      { 门仍满：把本条放回队首，停等下一次 Leave（避免空转抢位）。 }
+      Dec(GTurnWaitHead);
+      GTurnWait[GTurnWaitHead] := W;
+      Break;
+    end;
+    if GTurnWaitHead >= Length(GTurnWait) then
+    begin
+      SetLength(GTurnWait, 0);
+      GTurnWaitHead := 0;
+    end;
+  finally
+    TurnWaitMu.Release;
+  end;
+end;
+
+{ 关停排空：等位者全 shed（迟到帧进各自 Sink + 计数，连接已摘则进
+  DropClosed——有去处、有计数，不静默）。 }
+procedure TurnWaitDrainAll(const AReason: string);
+var
+  W: TTurnWaiter;
+begin
+  TurnWaitMu.Acquire;
+  try
+    while TurnWaitDepthLocked > 0 do
+    begin
+      W := GTurnWait[GTurnWaitHead];
+      Inc(GTurnWaitHead);
+      TurnWaitShedLocked(W, AReason);
+    end;
+    SetLength(GTurnWait, 0);
+    GTurnWaitHead := 0;
+  finally
+    TurnWaitMu.Release;
+  end;
+end;
+
 { writer 线程上下文已上收接口（门测直驱）；此处仅剩异步 turn 任务参数 }
 type
   PTurnArgs = ^TTurnArgs;
@@ -534,6 +685,12 @@ type
 { B11：writer 排空宽限（ms；单源 CODE888_SERVER_WRITER_DRAIN_MS） }
 const
   kWriterDrainMs = CODE888_SERVER_WRITER_DRAIN_MS;
+
+{ F1 等位准入的真正提交点——实体必须落在 TurnTaskProc **之后**
+  （FPC preceding forward 解析要求被引用的例程先声明；此处若放实体，
+  PTurnArgs/TurnTaskProc 尚未声明即编不过）。调用方持 TurnWaitMu，
+  SubmitDirect 非阻塞，无锁序问题。见 TurnTaskProc 之后实体段。 }
+
 
 { 每连接 writer 线程：队列关闭并排空 → 退出。AData 堆分配，退出时释放；
   Done 置位在 RunConnWriter 内（直驱门测同语义）。 }
@@ -610,6 +767,9 @@ begin
     永收不到（C10 洪泛实测挂死）。旧轮询路 GAcceptPollerValid=False 即
     no-op。 }
   WakeAcceptPoller;
+  { F1：完成事件驱动重试等位队列（grok-build 式事件唤醒，无轮询线程）。
+    Leave 刚还了一个运行位，重试只占这个位；门仍满（被别线程抢走）即停。 }
+  TurnWaitRetry;
 end;
 
 procedure TurnTaskProc(AData: Pointer);
@@ -642,6 +802,21 @@ begin
   end;
 end;
 
+{ F1 等位准入实体（落在 TurnTaskProc 之后：PTurnArgs 与任务例程至此已
+  声明，forward 在 600 行处。调用方持 TurnWaitMu，SubmitDirect 非阻塞）。 }
+procedure TurnWaitAdmitLocked(var AWaiter: TTurnWaiter);
+var
+  AdmitArgs: PTurnArgs;
+begin
+  New(AdmitArgs);
+  AdmitArgs^.Server := AWaiter.Server;
+  AdmitArgs^.Msg := AWaiter.Msg;
+  AWaiter.Server := nil;
+  AWaiter.Sink := nil;
+  TurnStatSubmit;
+  GPool.SubmitDirect(AdmitArgs, @TurnTaskProc);
+end;
+
 procedure AgentHandlerDaemon(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean; var AStop: Boolean;
   var ADeferred: Boolean; const AUserData: Pointer);
@@ -659,29 +834,47 @@ begin
     无池（测试直连）→ 回退同步 Handle（旧语义）。 }
   if (AMsg.Method = 'code888/turn/run') and (GPool <> nil) then
   begin
-    { C10：turn 提交准入（D37 scTurn 通道）。accept 侧有 scMeta 瞬时门，
-      team/jobs 侧有 scAgent 门，唯独 turn 提交直通 GPool——N 个并发 turn
-      全进池队列，无界堆积（内存随 N 涨）且超限静默排队。
-      三仓对照见 reference-codebases §3.16：借 grok 三层信号量 + 有界等待 +
-      具名可重试拒绝（-32016 tool_busy），借 opencode 调用点配额（分通道
-      上限），拒 codex 逐调用派发无全局门（洪泛下全进）。
-      形状：TryEnter 命中运行位即交；sdQueue 则 Enter 有界等
-      （kSchedTurnEnterTimeoutMs，不占 turn worker——等在连接帧任务上，
-      turn worker 与连接池分离故无死锁）；满/超时具名 shed（-32002，
-      data 带 retryable），不提交、不占位、不计 Submitted。 }
-    GateDec := SharedSchedGate.TryEnter(scTurn, 1, GateReason);
-    if GateDec = sdQueue then
-      GateDec := SharedSchedGate.Enter(scTurn, 1, kSchedTurnEnterTimeoutMs,
-        nil, GateReason);
-    if GateDec <> sdRun then
-    begin
-      TurnStatShed;
-      AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
-        'server busy; turn shed (retryable): ' + GateReason,
-        '{"code":"turn_shed","retryable":true}');
-      CopyJsonRpcId(AMsg, AResponse);
-      AHasResponse := True;
-      Exit;
+    { F1：drain 永不阻塞。TryEnter 命中运行位即交；排队则进 daemon 侧
+      有界等位队列（交出 worker，Leave 时完成事件驱动重试，无轮询线程）；
+      等位队列满 / 门直拒则具名 shed（-32002，data 带 retryable）。
+      队非空时新到者直接排队尾（粗 FIFO，不抢等位者前面的运行位）。
+      三仓对照见 reference-codebases §3.18（取 grok-build 事件唤醒形）。 }
+    GateDec := sdQueue;
+    TurnWaitMu.Acquire;
+    try
+      if TurnWaitDepthLocked > 0 then
+        GateReason := 'turn waiters ahead'
+      else if SharedSchedGate.TryEnter(scTurn, 1, GateReason) = sdRun then
+        GateDec := sdRun;
+      if GateDec = sdRun then
+      begin
+        { 即交：占位已在 TryEnter 内完成 }
+      end
+      else if TurnWaitDepthLocked >=
+        DefaultSchedLimits.TurnCaps.MaxQueued then
+      begin
+        TurnStatShed;
+        AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
+          'server busy; turn shed (retryable): ' + GateReason,
+          '{"code":"turn_shed","retryable":true}');
+        CopyJsonRpcId(AMsg, AResponse);
+        AHasResponse := True;
+        Exit;
+      end
+      else
+      begin
+        { 等位：在飞 +1 覆盖「已排队未开始」窗口（与 C10 提交窗口同理；
+          连接若此刻被摘除，FreeDeferred 因本 +1 不释放，迟到帧进
+          DropClosed——有去处、有计数）。drain 在此即返，不占 worker。 }
+        Server.RetainInFlight;
+        TurnWaitPush(Server, AMsg, Server.OutSink,
+          GetTickCount64 + kSchedTurnEnterTimeoutMs);
+        AHasResponse := False;
+        ADeferred := True;
+        Exit;
+      end;
+    finally
+      TurnWaitMu.Release;
     end;
     New(Args);
     Args^.Server := Server;

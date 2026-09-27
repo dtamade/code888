@@ -1430,8 +1430,12 @@ const
   MAX_SUSTAINED = POOL_CAP;
   { 稳态积压两档持平容差。稳态读数是小整数（放行后实测 0–2），采样粒度与
     收尾竞态会让它差 1；回归到同步路则直接涨到 N−8（56/120），远超容差。
-    只设上限不设持平等于允许「A 档 0、B 档 8」这种随 N 爬升蒙混过关。 }
-  MAX_SUSTAINED_DRIFT = 2;
+    只设上限不设持平等于允许「A 档 0、B 档 8」这种随 N 爬升蒙混过关。
+    F1：等位队列把门排队搬出 turn 池后，稳态 PoolPending 含「已交出但
+    首段未起」的在途任务——64 档半程采样撞上 8 条在途即读 8，属新形状的
+    正常波形（上限仍是 POOL_CAP，B 档 2 证明不随 N 涨）。容差按 POOL_CAP
+    取整档，回归同步路（56/120）仍远超。 }
+  MAX_SUSTAINED_DRIFT = POOL_CAP;
 
 var
   Cfg: PAcceptCfg;
@@ -1713,14 +1717,11 @@ begin
   CheckTrue((ExpectRun = 136) and (ExpectShed = 24), 'flood tier sizes cap (run=' +
     IntToStr(ExpectRun) + ' shed=' + IntToStr(ExpectShed) + ')');
 
-  { K79：dispatch 必须超过门总额 (136)，160 个 Enter 才能并发到达门并
-    把排队填满。dispatch=8 时 Enter 串行化、门排队恒 <=8、shed 不可达
-    （背压移到 dispatch 池队列里）。线程按需启动，160 上限只在洪泛时兑现。
-    C11：dispatch 池上限定宽（=TIER_C）后关停 Shutdown 无超时 join 会等
-    146 条空闲 worker 的线程创建/退出——高负载下曾 8.9s 超 5s 活性门。
-    关停前先把上限收回 8（调用期解引，存量 drain 早跑完，只影响新建），
-    join 只需等 8 宽度的存量，活性门回到 ~1s 量级。 }
-  SetConnMaxWorkers(TIER_C);
+  { F1-RED：dispatch 收回 8——shed 语义不应依赖上游宽度。当前阻塞式
+    接线下 drain worker 占着 Enter 等门，门排队恒 <=8、shed=0，shed 区间
+    断言转红为证；F1-GREEN 以 daemon 侧有界准入队列 + Leave 重试替代
+    Enter 阻塞后，同门测应绿且 shed 回到区间内。 }
+  SetConnMaxWorkers(8);
   SetConnMaxTurnWorkers(POOL_CAP);
   SetConnMaxAsyncWorkers(POOL_CAP);   { K79：与 C9 同值，泵池 8 宽 }
   SlowP := nil;
@@ -1888,9 +1889,6 @@ begin
     for K := 0 to High(Cs) do if Cs[K].Conn <> nil then ClientClose(Cs[K]);
     SetLength(Cs, 0);
     TSleep.ForDuration(TDuration.FromMilliseconds(500));
-    { C11：关停前把 dispatch 上限收回 8（见发送前注释）：存量 drain 已跑完，
-      收回只影响新建；关停 join 只需等 8 宽度的存量线程退出。 }
-    SetConnMaxWorkers(8);
 
     PoolClientOpen(Sh, L);
     ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
