@@ -90,6 +90,10 @@ uses
   code888.tui.session.subviews,
   { S45l 导航环整块（帧内更新 / 刻度格绘制 / 根位跳转）下沉本单元。 }
   code888.tui.session.navring,
+  { S45l 帧段绘制面（视口 / 右栏面板栈 / 提示行 / 工作台容器 / 输入区 /
+    确认盒六段）下沉本单元；**帧装配决策**（段顺序、浮层谁盖谁、六个
+    `Frame*Cb`）仍留在本类——装配留根、段绘制下沉。 }
+  code888.tui.session.frame,
   { S45i 键路分域编排整块下沉（ApplyEvent 的优先级路由 + 十段域体）。 }
   code888.tui.session.keyroute,
   code888.tui.session.state,
@@ -99,11 +103,13 @@ uses
   code888.tui.session.picker,
   code888.version,
   code888.tui.session.view.anim,
-  code888.tui.session.view.confirm,
   code888.tui.session.view.coord,
   code888.tui.session.view.fold,
   code888.tui.session.view.frame,
-  code888.tui.session.view.panel,
+  { S45m：`view.confirm` 与 `view.panel` 两条已随帧段绘制面下沉
+    `code888.tui.session.frame` 而在本类零引用（`tools/dead_uses.py`
+    实测 0/7 与 0/17 命中），故摘除——留着的 `uses` 死条目会让下一次
+    「这单元到底依赖谁」只能靠人肉读。 }
   code888.tui.session.view.seam,
   code888.tui.session.view.slash;
 
@@ -243,6 +249,13 @@ type
       两条跨关注点窄口（首行块下标 / 裸 reducer 派发）经 `TNavRingParams`
       一个记录注入，与 grok-build `AppRenderParams` 同一形状。零自持态。 }
     FNavRingCtl: TNavRingCtl;
+    { S45l 帧段绘制面整块已下沉 `code888.tui.session.frame`（TFrameCtl：
+      主列视口 / 右栏四面板栈 / 提示行 / 工作台容器 / 输入区 / B3a 确认盒，
+      共 147 行；五个 private、搬走不留转发，`RenderConfirmBox` 留一行转发）。
+      借用面 `TFrameParams` 按 grok-build `AppRenderParams` 归一个记录：
+      每帧被回写的三件状态与三个 var 出参按**地址**借，只读事实按值带。
+      零自持态、零跨域回调——本类不把任何控制器交给它，只给只读视图。 }
+    FFrameCtl: TFrameCtl;
     { S45h 输入域回写整块已下沉 `code888.tui.session.paste`（TPasteCtl：
       编辑器→composer 回同步 / 终端粘贴 / 剪贴板位图直粘；零自持态，
       补全面板关闭经窄口注入）。 }
@@ -385,6 +398,8 @@ type
     procedure UpdateNavRing(const ALayout: TSessionLayout);
     { S45l 导航环借用面装配（grok-build `AppRenderParams` 形状）。 }
     function NavRingParams: TNavRingParams;
+    { S45l 帧段借用面装配（同一形状；六段共用一份）。 }
+    function FrameParams: TFrameParams;
     procedure PaintNavRing(ABuf: TBuffer; const ALayout: TSessionLayout);
     function CircleTickAt(AX, AY: Integer): Integer;
     function JumpToRootPos(APos: Integer;
@@ -787,6 +802,33 @@ uses
   code888.tui.session.mermaid,
   code888.tui.session.input;
 
+{ 帧段借用面装配：六个段渲染器共用一份，按 grok-build `AppRenderParams` 的
+  形状归口——将来帧面加一条事实只改这个记录，不动六个方法签名。
+  三个 var 出参（跟随锚点 / 未读 / hover）**必须给地址**：
+  `SessionViewViewportRender` 的对应形参是 `var`，按值拷会把回写丢掉。 }
+function TuiSession.FrameParams: TFrameParams;
+begin
+  Result.PState := @FState;
+  Result.PTree := @FTree;
+  Result.PNav := @FNav;
+  Result.PFollow := @FFollow;
+  Result.PUnseen := @FUnseen;
+  Result.PHoverState := FPointerCtl.HoverStateP;
+  Result.FModel := FModel;
+  Result.FRenderer := FRenderer;
+  Result.FTheme := FTheme;
+  Result.FViewport := FViewport;
+  Result.FConfirm := FConfirm;
+  Result.FClock := FClock;
+  Result.FEditor := FEditor;
+  Result.FSubviewCtl := FSubviewCtl;
+  Result.FSel := FPointerCtl.Selection;
+  Result.FLinkSpans := FPointerCtl.LinkSpans;
+  Result.FImagePixels := FImagePixels;
+end;
+
+
+
 { 导航环的借用面装配：三处转发共用一份，按 grok-build `AppRenderParams` 的
   形状归口——将来帧面加一条事实只改这里，不动每个方法签名。 }
 function TuiSession.NavRingParams: TNavRingParams;
@@ -888,6 +930,9 @@ begin
   { S45l 导航环控制器：零自持态，构造不注入（借用面每次调用时按记录
     传入），故排在依赖 @JumpToRootPos 的两个控制器之后。 }
   FNavRingCtl := TNavRingCtl.Create;
+  { S45l 帧段控制器：零自持态，构造不注入（借用面每次调用时按记录传入），
+    排在依赖 @JumpToRootPos 的两个控制器之后只是因为同批新增。 }
+  FFrameCtl := TFrameCtl.Create;
   FKeyRouteCtl := TKeyRouteCtl.Create(@FState, @FConfirm, @FTodoSel, @FTree,
     @FViewport, @FKeybinds, FEditor, FCompletionCtl, FNodeModalCtl,
     FReviewCtl, FPickerCtl, FTreeCtl, FPasteCtl, @ApplyMsg,
@@ -903,6 +948,7 @@ begin
   FStatusRunner.Free;
   FStatusBarCtl.Free;
   FNavRingCtl.Free;
+  FFrameCtl.Free;
   FKeyRouteCtl.Free;
   FPasteCtl.Free;
   FFoldCtl.Free;
@@ -2250,61 +2296,15 @@ begin
 end;
 
 procedure TuiSession.RenderViewport(ABuf: TBuffer; const ALayout: TSessionLayout);
-var
-  LCells: array of TNavTickCellRec;
-  LI, LDX, LDY: Integer;
 begin
-  { tick 绘制元组现算（NavTickCell 纯几何；view 不直引 tree.nav）。 }
-  System.SetLength(LCells, System.Length(FNav.Ticks));
-  for LI := 0 to System.Length(FNav.Ticks) - 1 do
-    if NavTickCell(LI, System.Length(FNav.Ticks), LDX, LDY) then
-    begin
-      LCells[LI].State := FNav.Ticks[LI].State;
-      LCells[LI].Hot := (LI = FNav.Current) or (LI = FNav.HoverTick);
-      LCells[LI].DX := LDX;
-      LCells[LI].DY := LDY;
-    end
-    else
-    begin
-      LCells[LI].State := FNav.Ticks[LI].State;
-      LCells[LI].Hot := False;
-      LCells[LI].DX := -1;
-      LCells[LI].DY := -1;
-    end;
-  { 整块单源见 session.view（ViewportRender 纯编排；与旧内联一致）。 }
-  SessionViewViewportRender(ABuf, ALayout, FState.View, FFollow, FTree,
-    FNav.RootStates, TuiTurnActive(FState.Status.State), FModel, FRenderer,
-    FState.Fold.Expanded, FState.Fold.Tree, FPointerCtl.Selection, FUnseen,
-    FPointerCtl.HoverStateP^, FPointerCtl.LinkSpans, LCells, FNav,
-    FViewport.H, FViewport.Top, FImagePixels, FTheme);
+  FFrameCtl.Viewport(ABuf, ALayout, FrameParams);
 end;
 
 { 右栏面板栈（LAYOUT §4.1/§4.2）：Budget → Context → Tools 垂直栈；
   每面板最小高（标题+1 行），放不下整块隐藏；数据 = TTuiStatusInfo + TTuiSideExt；单源 CODE888_TUI_PANEL_MIN_H }
 procedure TuiSession.RenderSide(ABuf: TBuffer; const ALayout: TSessionLayout);
-var
-  LX, LY: Integer;
-  LRow: Integer;
 begin
-  if ALayout.Side.Width = 0 then
-    Exit;
-  LX := ALayout.Side.X;
-  LY := ALayout.Side.Y;
-  { Budget/Context/Tools/Subagents 四面板整块单源见 session.view
-    （BudgetRender/ContextRender/ToolsRender/SubagentsRender 纯编排；
-    与旧内联四段逐字节一致）。 }
-  SessionViewSideBudgetRender(ABuf, LX, LY, ALayout.Side.Width,
-    ALayout.Side.Height, FState.Status.BudgetPct, FTheme);
-  LRow := SessionViewSideBudgetNextRow(LY, ALayout.Side.Height);
-  LRow := SessionViewSideContextRender(ABuf, LX, LRow,
-    ALayout.Side.Bottom, ALayout.Side.Width, FState.Side.Model,
-    FState.Status.SessionId, FTheme);
-  LRow := SessionViewSideToolsRender(ABuf, LX, LRow,
-    ALayout.Side.Bottom, ALayout.Side.Width, FState.Side.RecentTools,
-    FTheme);
-  SessionViewSideSubagentsRender(ABuf, LX, LRow,
-    ALayout.Side.Bottom, ALayout.Side.Width, FState.Side.Subagents,
-    FTheme, FClock.NowSec);
+  FFrameCtl.Side(ABuf, ALayout, FrameParams);
 end;
 
 { 动画帧号：秒 × 帧率（AppLoop OnTick 以秒注入时钟；t17b 经 view 转接面，不直调 motion） }
@@ -2316,17 +2316,8 @@ end;
 { 时长直调 app 级 TuiFormatDuration（timer 同源，零拷贝值语义） }
 
 procedure TuiSession.RenderHint(ABuf: TBuffer; const ALayout: TSessionLayout);
-var
-  LText: string;
 begin
-  if FSubviewCtl.WorkbenchActive(ALayout) then
-    Exit;
-  if ALayout.Hint.Height < 1 then
-    Exit;
-  ABuf.ClearRect(ALayout.Hint);
-  { 提示文本单源见 session.view（HintText 纯函数：常文 + 按宽截断）。 }
-  LText := SessionViewHintText(ALayout.Hint.Width);
-  ABuf.SetString(ALayout.Hint.X, ALayout.Hint.Y, LText, ThemeStyleDim(FTheme));
+  FFrameCtl.Hint(ABuf, ALayout, FrameParams);
 end;
 
 { K88：倒计时衰减单点——装配推进（单源见 session.state Tick）；
@@ -2358,62 +2349,13 @@ end;
   narrow 去边框。边框静态（Border 色），内容行 Surface 底。 }
 procedure TuiSession.RenderWorkbenchFrame(ABuf: TBuffer;
   const ALayout: TSessionLayout);
-var
-  LBorder: string;
-  LStyle: TStyle;
 begin
-  if not FSubviewCtl.WorkbenchActive(ALayout) then
-    Exit;
-  LStyle := ThemeStyleBorder(FTheme);
-  { 顶边 + 标题单源见 session.view（WorkbenchTopText 纯函数）。 }
-  LBorder := SessionViewWorkbenchTopText(ALayout.Workbench.Width,
-    FState.Composer.Optimizing, FState.Composer.OptimizeHint);
-  ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Y, LBorder, LStyle);
-  ABuf.SetString(ALayout.Workbench.Right, ALayout.Workbench.Y, '╮', LStyle);
-  { 左右竖边单源见 session.view（WorkbenchSidesRender 纯编排）。 }
-  SessionViewWorkbenchSidesRender(ABuf, ALayout.Workbench.X,
-    ALayout.Workbench.Right, ALayout.Workbench.Y + 1,
-    ALayout.Workbench.Bottom - 1, FTheme);
-  { 底边单源见 session.view（WorkbenchBottomText 纯函数）。 }
-  LBorder := SessionViewWorkbenchBottomText(ALayout.Workbench.Width);
-  ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Bottom - 1, LBorder,
-    LStyle);
-  { S20 切换条（HSep + 标签行）：状态行下方；激活子视图 accent 高亮
-    （WORKBENCH §3.3：accent 底 20% 混入 surface + accent 文字） }
-  FSubviewCtl.RenderTabbar(ABuf, ALayout);
+  FFrameCtl.WorkbenchFrame(ABuf, ALayout, FrameParams);
 end;
 
 procedure TuiSession.RenderComposer(ABuf: TBuffer; const ALayout: TSessionLayout);
-var
-  LEditorArea, LCursorArea: TRect;
 begin
-  { 工作台边框（容器几何）；输入区编排单源见 session.composer。 }
-  RenderWorkbenchFrame(ABuf, ALayout);
-  if FSubviewCtl.WorkbenchActive(ALayout) then
-  begin
-    { 输入区 = 容器内（左侧 '❯' 提示 + editor 内容）；多行由 editor 绘制 }
-    LEditorArea := TRect.Make(ALayout.Composer.X + 3, ALayout.Composer.Y,
-      ALayout.Composer.Width - 3, ALayout.Composer.Height);
-    { 输入区 = 容器内最亮层（fg0；WORKBENCH §3.1 Surface 底） }
-    ABuf.FillRect(ALayout.Composer, ' ',
-      StyleFgBg(FTheme.Text, FTheme.Surface));
-    ABuf.SetString(ALayout.Composer.X + 1, ALayout.Composer.Y, '❯',
-      StyleFgBg(FTheme.Soft, FTheme.Surface));
-    LCursorArea := ALayout.Composer;
-  end
-  else
-  begin
-    LEditorArea := TRect.Make(ALayout.Composer.X + 3, ALayout.Composer.Y,
-      ALayout.Composer.Width - 3, 1);
-    ABuf.ClearRect(TRect.Make(ALayout.Composer.X, ALayout.Composer.Y,
-      ALayout.Composer.Width, 1));
-    ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y, '❯',
-      ThemeStyleText(FTheme));
-    LCursorArea := TRect.Make(ALayout.Composer.X, ALayout.Composer.Y,
-      ALayout.Composer.Width, 1);
-  end;
-  code888.tui.session.composer.SessionComposerRender(FEditor, ABuf,
-    LEditorArea, LCursorArea, FTheme);
+  FFrameCtl.Composer(ABuf, ALayout, FrameParams);
 end;
 
 { slash 弹出层（LAYOUT §5.2）：覆盖 scrollback 底部 1-2 行，不占布局 rect；
@@ -2435,26 +2377,8 @@ end;
   居中覆盖层，画在最顶（Render 末尾）；标题 Focus 样式，正文 Dim；
   '__doom_loop__' 展示为 'doom-loop'（协议值不变）。 }
 procedure TuiSession.RenderConfirmBox(ABuf: TBuffer; const ALayout: TSessionLayout);
-const
-  kMaxW = 56;
-var
-  LG: TModalGeom;
 begin
-  if not FConfirm.Open then
-    Exit;
-  { 外壳走 code888.tui.modal（标题 + [x] + 内容 + 动作；内容 3 行固定，
-    滚动恒隐藏）。 }
-  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
-    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, kMaxW, 3, 3);
-  ModalRenderBox(ABuf, LG, SessionViewConfirmTitle(FConfirm.Tool), FTheme);
-  SessionViewConfirmRows(ABuf, LG.X + 1, LG.Y + 3, LG.ContentW,
-    FConfirm.Tool, FConfirm.Reason, FConfirm.Feedback,
-    FConfirm.FeedbackMode, FTheme);
-  ModalRenderTrack(ABuf, LG, 3, 0, FTheme);
-  if FConfirm.FeedbackMode then
-    ModalRenderFooter(ABuf, LG, ' Enter=提交拒绝  Esc=直接拒绝 ', True, FTheme)
-  else
-    ModalRenderFooter(ABuf, LG, ' Enter=批准  Esc=拒绝 ', True, FTheme);
+  FFrameCtl.ConfirmBox(ABuf, ALayout, FrameParams);
 end;
 
 procedure TuiSession.SetConfirmPending(const ATool, AReason: string);

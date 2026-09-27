@@ -212,7 +212,9 @@ end;
   如实记录——真弱化需渲染 synthetic 行样式通道，另刀）。
 - **跟随锚点**：ViewRow0 按视图行（TotalRows + FChromeRows − FAnchorSlack − H，
   FChromeRows = 展开 span × 2）。2E 是高估（R1 舍顶/窄屏裁剪致实际边框少）→
-  RenderViewport 跟随态逐帧收敛：MeasureViewShortfall 只走行映射（不画、不碰滞留）
+  主列视口段（`RenderViewport`；S45l 刀 10 起实现归属
+  `code888.tui.session.frame` / `TFrameCtl.Viewport`）跟随态逐帧收敛：
+  MeasureViewShortfall 只走行映射（不画、不碰滞留）
   测短缺（sticky 占行已扣），回扣锚点至多 3 轮后只画一次（同 buffer 多次重绘会
   留短盖长残边——WriteRow 只画文本列不扫尾）；世代切换/无边框 → 余量清零。
   smFixed offset 钳制沿用同一 LMax（含余量），不另收敛。

@@ -388,7 +388,7 @@ TuiSession = class                     // public API 一字不改
 
 | 判据 | 目标 | 实测终值 | 结论 |
 |---|---:|---:|---|
-| `session.pas` 行数 | ≤ 1200 | **2574**（刀 10 第一刀后；刀 10 开工前 2605） | **未达标**，处置见 §6.2 |
+| `session.pas` 行数 | ≤ 1200 | **2499**（刀 10 第二刀后；开工前 2605 / 第一刀后 2575） | **未达标**，处置见 §6.2 |
 | `session.pas` 方法数 | ≤ 60 | **220** | **未达标**，处置见 §6.2 |
 | 新单元行数 | ≤ 600 | 13 个会话单元，最大 691（`session.tree`）；17 个 `view.*` 单元，最大 477（`hover`） | **1 个超 15%**，其余达标 |
 | public 段零 hunk | 0 | 0（七次逐字节核对，18163 字节；S45j / S45k / S45l 后仍 `PUBLIC_FROZEN=PASS`，**18165 字节逐字节相同**） | **达标** |
@@ -471,7 +471,7 @@ TuiSession = class                     // public API 一字不改
   2 个测试使用，命名读得通）。
 - 13 个新建子单元中 `session.tree`（691 行）超 600 行目标 15%，超出部分是随代码
   一起搬走的判据域文档注释；判定为可接受（单一关注点仍然成立），未强行拆。
-- `session.pas` 的 2574 行 / 220 方法与 ≤1200 / ≤60 的张力按 §6.2 结论挂着：
+- `session.pas` 的 2499 行 / 220 方法与 ≤1200 / ≤60 的张力按 §6.2 结论挂着：
   冻结优先于数字，进一步压缩属独立的 API 变更评估。刀 10 续搬（见 §9）。
 - **顺带查出一条别人刀留下的死 `uses`**（`tools/dead_uses.py`，S45l 收口时新写）：
   `session.pas` 的 `uses` 里有 **7 条死条目**——`code888.tui.sessiontree.view`
@@ -673,16 +673,31 @@ TuiSession = class                     // public API 一字不改
 
 | 簇 | 方法（行，**private** / *public*） | 小计 | 归属 |
 |---|---|---:|---|
-| 导航环 | `UpdateNavRing` 33 · `PaintNavRing` 27 · `JumpToRootPos` 20（**三个全 private**） | **80** | 新单元 `session.navring`——**最干净的第一刀** |
-| 帧渲染面 | `RenderComposer` **39** / `RenderViewport` **32** / `RenderSide` **27** / `RenderWorkbenchFrame` **27** / `RenderHint` **17**（五个全 private）+ *`RenderConfirmBox` 23* / *`Render` 15* / *`FrameOverlaysCb` 18* | **198** | 新单元 `session.frame` |
+| 导航环 | `UpdateNavRing` 33 · `PaintNavRing` 27 · `JumpToRootPos` 20（**三个全 private**） | **80** | 新单元 `session.navring`——**最干净的第一刀** ✅ S45l-1 |
+| 帧段绘制面 | `RenderComposer` **32** / `RenderViewport` **29** / `RenderSide` **25** / `RenderWorkbenchFrame` **26** / `RenderHint` **13**（五个全 private）+ *`RenderConfirmBox` 22* | **147** | 新单元 `session.frame` ✅ S45l-2 |
+| 帧装配面 | *`Render`* 15 / *`FrameOverlaysCb`* 18 | 33 | **留在主类**（见下方订正） |
 | 编辑器派发 | `DispatchMsgToEditor` 32（private） | 32 | 并入 `keyroute` |
 | 流式尾部 | *`UpdateStreamingTail`* 28（public） | 28 | 新单元 `session.stream` |
-| 胖转发 | 多数 public，一部分 private | ~219 | 逐个判：能收进控制器的收进去 |
-| 装配 | *`Create`* 88 / *`Destroy`* 22 / *`SetSnapshot`* 42（三个全 public） | 152 | **留在主类**，这是组合根该有的 |
-| 编辑器派发 | `DispatchMsgToEditor` 32 | 32 | 并入 `keyroute` |
-| 流式尾部 | `UpdateStreamingTail` 28 | 28 | 并入 `session.stream` |
 | 胖转发（只碰一个控制器） | `HoverHitAt` 19 / `SelectedText` 13 / `StripHoverButton` 15 / `ApplyMouse` 12 / `ApplyMouseEffect` 10 / `ApplyHoverHighlight` 10 / `ModalSearchJump` 12 / `ConfirmReason` 12 / `AdvanceCopyHint` 11 / `NodeCopyPayload` 11 / `PasteToComposer` 10 / `TreeScrollRegion` 13 / `BuildSlashList` 12 / `SetOptimizeResult` 15 / `ToggleMermaidFold` 10 / `ApplyAction` 10 / `ScrollNowSec` 10 / `ApplyMsg` 13 / `GetRetryCountdownActive` 12 | **219** | 逐个判：能收进控制器的收进去，收不进的留 |
-| 装配（本就属于主类） | `Create` 88 / `Destroy` 22 / `SetSnapshot` 42 | 152 | **留在主类**，这是组合根该有的 |
+| 装配 | *`Create`* 88 / *`Destroy`* 22 / *`SetSnapshot`* 42（三个全 public） | 152 | **留在主类**，这是组合根该有的 |
+
+> **帧渲染面那一行的订正（2026-09-28，S45l-2 落地时实测）**：原表把 8 个方法
+> （198 行）都判给 `session.frame`，落地时按依赖方向重新核了一遍，**改成 6 个
+> （147 行）**，`Render` 与 `FrameOverlaysCb` 留在主类：
+>
+> - `Render` 的方法体是**一次** `SessionViewFrameRender` 调用——段顺序与六条
+>   回调缝全在那个纯面里。搬它只会得到一层转发，删了它又会让人以为帧顺序
+>   归段渲染器管。
+> - `FrameOverlaysCb` 的方法体是「模态 → `/resume` 抽屉 → 补全 → slash」
+>   四路优先级**加上**「子视图 → confirm → 复核」三路无条件。搬它就得让
+>   `frame` 反向 `uses` nodemodal / pickerctl / completion / subviews / review
+>   五个控制器——那是把「谁盖谁」的**装配决策**塞进段渲染器，`check-modules`
+>   不会红，但 `session.frame` 从此变成第二个杂物袋。
+>
+> 这正是 §9.2 三仓对照里 codex `AGENTS.md` 点名 `chatwidget.rs`「不要往里加
+> 独立方法，保持其只做编排」那条，以及它 `app.rs` 2600 → 905 的做法：
+> **装配决策留根、段绘制下沉**。原表把两者混在一行，是又一次「按方法名归堆、
+> 没按依赖方向核」。
 
 ### 9.2 三仓对照（六维，只研究结构不抄 API）
 
@@ -740,7 +755,7 @@ TuiSession = class                     // public API 一字不改
 
 ### 9.5 刀 10 第一刀已落地：`code888.tui.session.navring`（S45l，2026-09-28）
 
-**规模**：`session.pas` **2605 → 2574 行**（−31：80 行方法体换成 3 行一行转发，
+**规模**：`session.pas` **2605 → 2575 行**（−30：80 行方法体换成 3 个一行转发，
 另加 7 行字段注记 + 1 行私有声明 + 1 个 11 行私有装配方法）。新单元 **182 行**
 （其中 25 行是头注释：归属 / 持有什么 / 不持有什么 / 纯度 / 借用理由 / 三仓对照）。
 
@@ -778,10 +793,82 @@ TuiSession = class                     // public API 一字不改
 | bench 门 | **GATE_RC=0**，0 FAIL / 1 WARN（`DiffInto.multi-dirty10` 54.07µs，紧门 86µs），**阈值文件零改动** |
 | docs-check | rc=0 |
 
-**下一刀**：`session.frame`（8 方法 / 198 行，`TFrameParams` 同形注入）。
-按 §9.1 的扇出表，它要借的只读事实比 navring 多（视口**指针** / 跟随锚点 /
-未读计数 / 图片像素 / 左树派发口 + subview / confirm / completion / review
-四个控制器实例），所以 navring 这一刀就是它的模板。
+**下一刀**：`session.frame`（段渲染面）。按 §9.1 的扇出表，它要借的只读事实
+比 navring 多（视口 / 跟随锚点 / 未读 / hover / 编辑器接口 / 时钟 / 选区 /
+链接 span + subview 控制器实例），所以 navring 这一刀就是它的模板。落地实测
+把「8 方法 / 198 行」改成「**6 方法 / 147 行**」——见 §9.6 与 §9.1 的订正。
+
+### 9.6 刀 10 第二刀已落地：`code888.tui.session.frame`（S45m，2026-09-28）
+
+**规模**：`session.pas` **2575 → 2499 行**（−76）；新单元 302 行（其中 28 行
+头注释 + 约 100 行 interface 的类型别名与借用面记录）。
+
+**切法按依赖方向重核过一遍，把 §9.1 的 8 个方法改成 6 个**（订正见 §9.1 末
+的引用块）：`Render` 与 `FrameOverlaysCb` 留在主类——前者只是一次
+`SessionViewFrameRender` 调用，后者是五个控制器的浮层优先级链，搬下去要么
+只得到一层转发、要么让段渲染器反向依赖五个控制器。**装配留根、段绘制下沉**。
+
+**注入形态**：`TFrameParams` 19 个字段，分两类，逐字段注在记录里：
+
+- **按地址借 6 个**——`PState` / `PTree` / `PNav` 三件每帧被回写的 record，
+  加 `PFollow` / `PUnseen` / `PHoverState` 三个 **`var` 出参**。后三个是这一刀
+  最容易踩的坑：`SessionViewViewportRender` 的 `AFollow` / `AUnseen` / `AHover`
+  三个形参是 `var`（视口渲染会回写跟随锚点与未读），按值借进去**回写就丢在
+  临时副本上**，症状是「跟随不收敛 / 未读不减」而不是报错——刀 3 踩过一次同型
+  坑（状态 record 按值拷），这次是同一类错误的第二个入口。
+- **按值借 13 个**——主题、模型、渲染器、视口矩形、确认盒、时钟、编辑器接口、
+  选区、链接 span、图片像素、子视图控制器实例，全是只读事实。
+
+**门（全实测）**：
+
+| 门 | 读数 |
+|---|---|
+| 门测 | **916 用例 0 失败**，`check_modules rc=0`（207 单元，比刀 10 第一刀 +1） |
+| public 段 | **18165 → 18165 字节，逐字节相同**（`PUBLIC_FROZEN=PASS`） |
+| private 段 | 11393 → 11813（+420：新字段 + 私有声明 + 22 行借用面装配） |
+| 负例 N1 | `TFrameCtl.Composer` 里 `'❯'` → `'»'` ⇒ **5 失败** rc=1（slash overlay / narrow+short bands / workbench dynamic height / slash embedded not covering）；还原 136/0 绿 |
+| 负例 N2 | `TFrameCtl.Side` 的 `if ALayout.Side.Width = 0 then` → `if True then` ⇒ **2 失败** rc=1（`side panels (M13 S11)` / `subagents panel (M13 S15)`）；还原 136/0 绿 |
+| 真 TTY | 152×36 与 200×50 **各 40 帧，两个 diff 日志均 0 字节**（`frames/k10s2/`）；路径覆盖 26 HIT / 1 MISS（`modal_search_open`，与刀 8/9/10-1 同一基线，before 侧同样） |
+| bench 门 | **GATE_RC=0**，0 FAIL / 1 WARN（`DiffInto.multi-dirty10` 54.62µs，告警线 53.75 / FAIL 线 86），**阈值文件零改动** |
+| docs-check | rc=0 |
+
+**本轮修的坑**（都记进 Deviations）：
+
+1. **签名参数必须留在圆括号内**。写成 `procedure Foo(A; B);` 之后另起一行
+   `const AParams: TFrameParams;`，FPC 会把它当成新的声明段——报
+   `Function header doesn't match any method` + `Syntax error, "=" expected
+   but ";" found`。正确形态是把 `AParams` 插在 `)` **之前**。
+2. **字段改写表漏了裸 `FNav`**。原表只写了 `FNav.Ticks` / `.Current` /
+   `.HoverTick` / `.RootStates` 四条带点规则，而 `RenderViewport` 还有一处把
+   整条 `FNav` 当参数传（`…, LCells, FNav, …`）没被任何一条命中。编译器会报
+   `Identifier not found`，但**报的是新单元、不是漏掉的那条规则**。已补
+   `(?<![\w.])FNav\b` 规则（必须放在四条带点规则之后，否则会先把 `FNav.Ticks`
+   里的 `FNav` 吃掉），并在脚本里加了一条**守卫**：搬完的每个方法体扫一遍，
+   出现任何裸 `F*` 会话字段即断言失败。
+3. **`TStyle` / `StyleFgBg` 不显式 `uses` 就编不过**。本仓很多单元是从
+   `code888.tui.theme` 白拿这两个符号的（它在 theme 的 interface uses 里），
+   新单元不白拿——显式引 `nextpas.core.tui.style`。依赖写在明面上，换 theme
+   改接口时这里第一个炸，而不是整条链某个远处单元报 `Identifier not found`。
+4. **改写后行宽超标**。`FState.View`（10 字符）变成 `AParams.PState^.View`
+   （20 字符），`SessionViewViewportRender` 那一坨参数直接冲到 109 列。折行
+   也写进脚本（带命中断言 + 「无超 90 列」守卫），否则脚本重放出来的产物
+   跟交付物不一致——**交付物才是本体，脚本必须能逐字节重放它**。
+5. **对照二进制的叠放脚本自己出过一次错**，而且是被自己写的断言抓住的：
+   `cat "$W/head/..." > "$W/after/..."` 应当是 `$ROOT/...`，结果「改后」树里
+   根本没有本刀改动。断言 `grep -q 'FFrameCtl.Viewport'` 直接红。
+   这与刀 10 第一刀记的「`cp` 被 alias 成 `cp -i` 静默跳过拷贝」是同一条教训：
+   **证据脚本自己出问题时，产出的「绿」比「红」更危险**。
+6. **搬完要扫 `uses` 死条目**。用 `tools/dead_uses.py`（本轮新写）扫，发现本刀
+   自己在 `session.pas` 里**新造了 2 条死 `uses`**：`code888.tui.session.view.confirm`
+   （0/7 命中）与 `code888.tui.session.view.panel`（0/17 命中）——两者的全部
+   符号都随段渲染面搬进了 `session.frame`。已摘除并重跑全套门。
+   顺带记一条该工具的**已知局限**：它扫 `uses` 段文本时会连段内注释一起扫，
+   所以 `code888.tui.session.picker` 被报成两条（一条真 uses、一条是注释里
+   提到的单元名）——**报重不等于源码里真有重复条目**，判重仍要看 `grep -n`。
+
+**下一刀**：`DispatchMsgToEditor`（32 行，private）并入 `keyroute`；
+`UpdateStreamingTail`（28 行，public）新开 `session.stream`；随后逐个判那
+219 行胖转发。
 
 ---
 
