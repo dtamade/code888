@@ -120,6 +120,10 @@ type
   TTurnStats = record
     Submitted: Int64;    { turn 提交数（准入后） }
     Completed: Int64;    { turn 完成数 }
+    { C10：turn 提交 shed 数（D37 scTurn 运行+排队全满或有界等待超时；
+      具名 -32002，可重试）。Submitted 只数准入的，shed 走这一项——
+      QueueDepth 不受影响（shed 从未入队）。 }
+    ShedTurn: Int64;
     Running: Int64;      { 正在执行数 }
     QueueDepth: Int64;   { 在飞未完成 = Submitted - Completed }
     LatencySumMs: Int64;
@@ -306,6 +310,8 @@ var
   { C7：turn 执行埋点（grok queue_depth 同义）。reactor(提交) + turn 池(起止)
     多线程写，GStatsMu 守护，读走 TurnStats 快照（同锁一次取）。 }
   GTurnsSubmitted, GTurnsCompleted, GTurnsRunning: Int64;
+  { C10：shed 计数（与上面同一把 GStatsMu 守护） }
+  GShedTurn: Int64;
   GTurnLatencySumMs, GTurnLatencyMaxMs: Int64;
   GStatsMu: INativeMutex;
 
@@ -317,6 +323,17 @@ begin
   StatsMu.Acquire;
   try
     Inc(GTurnsSubmitted);
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+{ C10：turn shed 埋点（准入失败同步记数，不经提交/起止对） }
+procedure TurnStatShed;
+begin
+  StatsMu.Acquire;
+  try
+    Inc(GShedTurn);
   finally
     StatsMu.Release;
   end;
@@ -358,6 +375,7 @@ begin
   try
     Result.Submitted := GTurnsSubmitted;
     Result.Completed := GTurnsCompleted;
+    Result.ShedTurn := GShedTurn;
     Result.Running := GTurnsRunning;
     Result.QueueDepth := GTurnsSubmitted - GTurnsCompleted;
     Result.LatencySumMs := GTurnLatencySumMs;
@@ -580,6 +598,10 @@ end;
 procedure DaemonTurnDone(ALatencyMs: Int64);
 begin
   TurnStatDone(ALatencyMs);
+  { C10：异步路的门席位在这里归还（与 TurnStatDone 同点：整段结束）。
+    同步路在 TurnTaskProc finally 归还。两条路恰一次——finally 按
+    AsyncTurn 分流，钩子只走异步路（FTurnDone 只在机器终态回调里触发）。 }
+  SharedSchedGate.Leave(scTurn, 1);
 end;
 
 procedure TurnTaskProc(AData: Pointer);
@@ -600,7 +622,12 @@ begin
     { K74：异步路的延迟由机器终态回调记（整段时长），此处**不重复**记——
       否则一轮 turn 被数两次 completed，且延迟只剩首段。}
     if not Args^.AsyncTurn then
+    begin
       TurnStatDone(GetTickCount64 - T0);   { C7：running--/completed++/延迟 }
+      { C10：同步路的门席位在这里归还。异步路跳过（由 DaemonTurnDone 归还，
+        与 TurnStatDone 的分流同条件，恰一次）。 }
+      SharedSchedGate.Leave(scTurn, 1);
+    end;
     { C5 缺陷 A：归还提交时的在飞占位（覆盖排队窗口的那一份） }
     Args^.Server.ReleaseInFlight;
     Dispose(Args);
@@ -613,6 +640,8 @@ procedure AgentHandlerDaemon(const AMsg: TJsonRpcMessage;
 var
   Server: TAgentServer;
   Args: PTurnArgs;
+  GateDec: TSchedDecision;
+  GateReason: string;
 begin
   ADeferred := False;
   Server := TAgentServer(AUserData);
@@ -622,6 +651,30 @@ begin
     无池（测试直连）→ 回退同步 Handle（旧语义）。 }
   if (AMsg.Method = 'code888/turn/run') and (GPool <> nil) then
   begin
+    { C10：turn 提交准入（D37 scTurn 通道）。accept 侧有 scMeta 瞬时门，
+      team/jobs 侧有 scAgent 门，唯独 turn 提交直通 GPool——N 个并发 turn
+      全进池队列，无界堆积（内存随 N 涨）且超限静默排队。
+      三仓对照见 reference-codebases §3.16：借 grok 三层信号量 + 有界等待 +
+      具名可重试拒绝（-32016 tool_busy），借 opencode 调用点配额（分通道
+      上限），拒 codex 逐调用派发无全局门（洪泛下全进）。
+      形状：TryEnter 命中运行位即交；sdQueue 则 Enter 有界等
+      （kSchedTurnEnterTimeoutMs，不占 turn worker——等在连接帧任务上，
+      turn worker 与连接池分离故无死锁）；满/超时具名 shed（-32002，
+      data 带 retryable），不提交、不占位、不计 Submitted。 }
+    GateDec := SharedSchedGate.TryEnter(scTurn, 1, GateReason);
+    if GateDec = sdQueue then
+      GateDec := SharedSchedGate.Enter(scTurn, 1, kSchedTurnEnterTimeoutMs,
+        nil, GateReason);
+    if GateDec <> sdRun then
+    begin
+      TurnStatShed;
+      AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
+        'server busy; turn shed (retryable): ' + GateReason,
+        '{"code":"turn_shed","retryable":true}');
+      CopyJsonRpcId(AMsg, AResponse);
+      AHasResponse := True;
+      Exit;
+    end;
     New(Args);
     Args^.Server := Server;
     Args^.Msg := AMsg;

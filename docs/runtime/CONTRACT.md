@@ -312,6 +312,22 @@ function GetState: SessionSnapshot;
   淘汰/析构兜底（`DeleteLocked`/Destroy 幂等）。
   席位按任务存门引用（`FGates`），换门不串扰；`SetSchedGate` 同步换
   turn + Jobs 两门。表满与门满为两道独立拒绝（表优先，语义稳定）。
+- **E4 turn 提交通道**（`scTurn`，C10）：daemon turn 提交经 D37 准入。
+  运行 `8`（= turn 池上限 `POOL_CAP`，同值收敛）/ 排队 `128`（= C9 最大档
+  `TIER_B` 整档可候：8+128=136 ≥ 128，C9 两档零拒绝；超出具名 shed）。
+  冻结口径：运行位跟 turn 池走，排队位跟 C9 最大档走，两处单源有主，
+  改任一处门测 `TestTurnDefaultFitsC9Tiers` 即红。
+  全局排队 `144`（C10 由 64 上调：判定序全局优先，任一通道排队都同时占
+  全局排队位，故全局排队必须装下最深单通道排队 128 + 16 余量；既有通道
+  行为远小于新帽，门测照旧）。
+  接线：`AgentHandlerDaemon` 提交前 `SharedSchedGate.TryEnter` 命中即交；
+  `sdQueue` 则 `Enter` 有界等 `kSchedTurnEnterTimeoutMs=30s`（等在连接帧
+  任务上，不占 turn worker，无死锁）；满/超时具名 shed（`TurnStatShed`
+  计数，`-32002` + `turn_shed/retryable`，不提交、不占位、不计 Submitted）。
+  席位释放：同步路 `TurnTaskProc` finally（与 `TurnStatDone` 同分流条件）；
+  异步路由 `DaemonTurnDone`（机器终态回调，与 `TurnStatDone` 同点）。
+  两条路恰一次。门测：`test_sched` +4（帽冻结/小帽排队拒绝/默认装下 C9/
+  门占位释放）+ `test_daemon` C10 洪泛（160 进 136 过 24 具名 shed）。
 - **E3 文件 lane 双门**（`TTurnRunner.AcquireFileLane/ReleaseFileLane`）：
   file 通道工具先占通道位（`SchedGate.Enter` file 通道，turn 取消可打断），
   再取同路径锁（`PathLocks.Acquire`，读共享写独占，turn 取消可打断）；

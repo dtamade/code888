@@ -64,6 +64,12 @@ const
   JSONRPC_INVALID_PARAMS   = -32602;
   JSONRPC_INTERNAL_ERROR   = -32603;
 
+{ C10 turn shed（D37 scTurn 满/超时）：-320xx 服务器扩展段（-32001 鉴权前例；
+  S13 记 codex exec-server 用 -32010 拒活跃连接——本码另取 -32002，不照抄）。
+  data 恒带 {"code":"turn_shed","retryable":true}（grok -32016 tool_busy 同形，
+  码值自立）。schema errorCodes 同步登记，门测钉住顺序。 }
+  JSONRPC_SERVER_BUSY      = -32002;
+
 { 帧头上限（防御性；8 MiB） }
 const
   RPC_MAX_FRAME_HEADER = CODE888_RPC_MAX_FRAME_HEADER;

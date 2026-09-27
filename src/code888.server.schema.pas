@@ -159,6 +159,7 @@ begin
   B.BeginObject; B.Key('code'); B.Int(-32602); B.Key('name'); B.Str('Invalid params'); B.EndObject;
   B.BeginObject; B.Key('code'); B.Int(-32603); B.Key('name'); B.Str('Internal error'); B.EndObject;
   B.BeginObject; B.Key('code'); B.Int(-32001); B.Key('name'); B.Str('Unauthorized (code888/auth first)'); B.EndObject;
+  B.BeginObject; B.Key('code'); B.Int(-32002); B.Key('name'); B.Str('Server busy (turn shed, retryable)'); B.EndObject;
   B.EndArray;
 
   B.Key('eventKinds');

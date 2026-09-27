@@ -1,7 +1,7 @@
 unit code888.runtime.sched;
 
 {**
- * runtime 调度策略簇（D37 冻结 + E1 执行接线）。
+ * runtime 调度策略簇（D37 冻结 + E1/E4 执行接线）。
  * 全局准入 + 分资源通道：agent 数量只决定队列深度，不决定线程数。
  * 拒绝模型是每个 agent 配一个 OS 线程（50 agent 即 50 线程起步，
  * 栈内存/上下文切换/调度竞争随并发线性增长）。
@@ -26,7 +26,9 @@ uses
 type
   { 资源通道：agent 旗舰 lane 在首位；文件读/写互斥面、进程执行、
     网络、媒体生成、会话元操作随后 }
-  TSchedChannel = (scAgent, scFile, scExec, scNet, scMedia, scMeta);
+  { E4 turn 提交通道（C10）：daemon turn 提交准入专用。枚举追加在末尾，
+    既有六通道序数不动（无持久化序数，但 TTest 钉住 ToStr/默认，改序即红）。 }
+  TSchedChannel = (scAgent, scFile, scExec, scNet, scMedia, scMeta, scTurn);
 
   { 准入裁决：运行 / 排队 / 拒绝（fail-closed 具名错误，无静默丢弃） }
   TSchedDecision = (sdRun, sdQueue, sdReject);
@@ -47,13 +49,18 @@ type
     NetCaps: TSchedChannelCaps;
     MediaCaps: TSchedChannelCaps;
     MetaCaps: TSchedChannelCaps;
+    TurnCaps: TSchedChannelCaps;
   end;
 
 const
-  { D37 冻结默认：全局 16 运行 / 64 排队（2x 典型 8 核，IO 密集超配；
-    前景 team 批 8 成员 + 后台 jobs 8 最坏和收敛；队列有界，拒无界队列） }
+  { D37 冻结默认：全局 16 运行 / 144 排队（2x 典型 8 核，IO 密集超配；
+    前景 team 批 8 成员 + 后台 jobs 8 最坏和收敛；队列有界，拒无界队列）。
+    排队 144（C10 由 64 上调）：判定序全局优先，任一通道的排队都同时占全局
+    排队位，故全局排队必须装下最深的单通道排队（turn 128）+ 16 个余量
+    （一个全局运行值得头，其他通道在 turn lane 占满时仍可排队）。
+    上调不影响既有通道：agent 42 排等所有既有行为远小于新帽（门测照旧）。 }
   kSchedGlobalMaxRunning = 16;
-  kSchedGlobalMaxQueued = 64;
+  kSchedGlobalMaxQueued = 144;
   { agent 通道 8/48（旗舰 lane：单批 8 全跑，与 kTeamMaxMembers 同值；
     50 agents 进 8 跑 + 42 排；后台 jobs 同 lane，前景饱和时排队） }
   kSchedAgentMaxRunning = 8;
@@ -73,6 +80,17 @@ const
   { 元操作通道 8/32（内存快路径，宽松） }
   kSchedMetaMaxRunning = 8;
   kSchedMetaMaxQueued = 32;
+  { turn 提交通道 8/136（E4/C10：运行位 = turn 池上限 POOL_CAP，同值收敛；
+    排队 128 = C9 最大档 TIER_B 整档可候：8+128=136 ≥ 128，C9 两档零拒绝；
+    超出（洪泛）具名 shed，可重试。排队是深度不是线程——线程恒 8。）
+    冻结口径：运行位跟 turn 池走，排队位跟 C9 最大档走，两处单源有主，
+    改任一处本行即需同步改（门测 TestTurnDefaultFitsC9Tiers 钉住 8/128）。 }
+  kSchedTurnMaxRunning = 8;
+  kSchedTurnMaxQueued = 128;
+  { turn 准入有界等待（E4：sdQueue 后 Enter 的超时。grok admission 同形
+    3s 有界等待 + 具名拒绝；本值取 30s：C9 TIER_B 档排空约 136/8×0.2≈3.4s，
+    30s 是 8 倍余量，远小于档 deadline 60s。超时具名 shed，无队列残留。） }
+  kSchedTurnEnterTimeoutMs = 30000;
 
 { 冻结默认（值拷贝返回，调用方按需覆盖单字段调优） }
 function DefaultSchedLimits: TSchedLimits;
@@ -176,6 +194,8 @@ begin
   Result.MediaCaps.MaxQueued := kSchedMediaMaxQueued;
   Result.MetaCaps.MaxRunning := kSchedMetaMaxRunning;
   Result.MetaCaps.MaxQueued := kSchedMetaMaxQueued;
+  Result.TurnCaps.MaxRunning := kSchedTurnMaxRunning;
+  Result.TurnCaps.MaxQueued := kSchedTurnMaxQueued;
 end;
 
 function SchedChannelCapsOf(const ALimits: TSchedLimits;
@@ -187,8 +207,8 @@ begin
     scExec: Result := ALimits.ExecCaps;
     scNet: Result := ALimits.NetCaps;
     scMedia: Result := ALimits.MediaCaps;
-  else
-    Result := ALimits.MetaCaps;
+    scMeta: Result := ALimits.MetaCaps;
+    scTurn: Result := ALimits.TurnCaps;
   end;
 end;
 
@@ -272,8 +292,8 @@ begin
     scExec: Result := 'exec';
     scNet: Result := 'net';
     scMedia: Result := 'media';
-  else
-    Result := 'meta';
+    scMeta: Result := 'meta';
+    scTurn: Result := 'turn';
   end;
 end;
 

@@ -902,7 +902,8 @@ var
 const
   KindNames: array[0..5] of string = ('session_start', 'session_end',
     'tool_use', 'tool_result', 'workspace_event', 'budget_warning');
-  ErrCodes: array[0..4] of Int64 = (-32700, -32601, -32602, -32603, -32001);
+  ErrCodes: array[0..5] of Int64 = (-32700, -32601, -32602, -32603, -32001,
+    -32002);
 begin
   Doc := JsonParse(BuildServerSchema);
   Root := Doc.Root;
@@ -927,8 +928,8 @@ begin
       Item.ObjectGet('name').AsStr.ToString, 'kind order frozen');
   end;
   Codes := Root.ObjectGet('errorCodes');
-  CheckEqual(Int64(5), Int64(Codes.ArrayLen), '5 error codes');
-  for I := 0 to 4 do
+  CheckEqual(Int64(6), Int64(Codes.ArrayLen), '6 error codes');
+  for I := 0 to 5 do
   begin
     C := Codes.ArrayGet(I);
     CheckEqual(ErrCodes[I], C.ObjectGet('code').AsInt, 'error code frozen');

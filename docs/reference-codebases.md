@@ -413,6 +413,30 @@ turn 执行侧**与 N 无关**（恒为 CPU 核数），即已达成「不随并
 但 44 这个值同时**限死了并发上限**（feeder 侧被 turn 池耦合在 44），
 彻底解耦需要 turn 侧进一步异步化（见 `docs/nextpas-core-bridge.md` §6.8）。
 
+### 3.16 turn 提交准入（2026-09-27，C10 实证轮）
+
+问题：N 个并发 turn 提交时，**提交点**要不要准入；超限是排队还是拒绝；
+拒绝长什么样（wire 码、data、可重试）。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 提交准入 | 逐调用直接派发，无单一全局门（`code-mode-runtime` 的 service contract：调用即派发；洪泛下全部进入执行队列） | 调用点配额：文件指令 8、远端拉取 4（`packages/opencode` 调用点常量，超限走异步队列等） | **三层信号量**（`xai-computer-hub-sdk/admission.rs`）：session(16) → connection(256) → global(1024) 固定序获取，防「占着全局等局部」的死锁；单共享 deadline 横跨三层（总等待 ≤ `wait_timeout`，不是 3 倍）；**有界等待**（默认 3s）+ 超时**具名拒绝**（`-32016` "tool_busy"，data 带 `{"code":"tool_busy","retryable":true}`）；**过载 wire 形状单源**（`overloaded_response` 同时供准入超时与 demux 队列满两条路，永不漂移） |
+| 拒绝形态 | 无全局拒绝（各调用点自管） | 队列等（无具名 shed 码） | `-32016` + `retryable:true` + 3s 有界等（拒绝即错误响应，不静默丢） |
+
+**code888 选择（C10）**：借 grok **三层中的两层思想**（全局优先 + 分通道上限 +
+有界等待 + 具名可重试拒绝），借 opencode **分通道上限**（scTurn 8/136 独立 lane），
+**拒** codex 无全局门（洪泛下全进池队列，无界堆积）。
+形态差异三处：① grok 是三层信号量（session/conn/global），code888 是
+**全局 + 通道两层**（`SchedDecide` 判定序：同路径 → 全局 → 通道），turn 无
+session 层——同 session 串行已由 `TSessionGateTable` 承担，不在 D37 重做；
+② grok 的等待是「占着信号量等」，code888 的 `Enter` 是「只占队列位不等运行位」，
+排队者**不占执行线程**（D37 纪律，`LockedAdmittable` 只看运行位）；
+③ grok 拒绝码 -32016 系其 tool 协议私有段，code888 取 **-32002**
+（server 扩展段，-32001 鉴权前例；S13 记 codex exec-server 用 -32010 拒活跃
+连接——本码另取，不照抄），data 同形 `{"code":"turn_shed","retryable":true}`。
+超时 30s（grok 3s 同形放大：C9 TIER_B 档排空约 3.4s，30s 是 8 倍余量，
+远小于档 deadline 60s）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）

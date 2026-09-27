@@ -116,8 +116,8 @@ begin
   CheckEqual(Ord(sdQueue),
     Ord(SchedDecide(L, scFile, 16, 0, 0, 0, False)), 'global full queues file');
   CheckEqual(Ord(sdReject),
-    Ord(SchedDecide(L, scFile, 16, 64, 0, 0, False)), 'global queued full reject');
-  CheckTrue(Pos('global', SchedRejectReason(L, scFile, 16, 64, 0, 0, False)) > 0,
+    Ord(SchedDecide(L, scFile, 16, 144, 0, 0, False)), 'global queued full reject');
+  CheckTrue(Pos('global', SchedRejectReason(L, scFile, 16, 144, 0, 0, False)) > 0,
     'reject names global');
 end;
 
@@ -129,7 +129,7 @@ begin
   CheckEqual(Ord(sdQueue),
     Ord(SchedDecide(L, scFile, 0, 0, 0, 0, True)), 'same path queues');
   CheckEqual(Ord(sdReject),
-    Ord(SchedDecide(L, scFile, 0, 64, 0, 0, True)), 'same path global full reject');
+    Ord(SchedDecide(L, scFile, 0, 144, 0, 0, True)), 'same path global full reject');
 end;
 
 procedure TestFiftyAgentsQueueNotThreads;
@@ -153,6 +153,97 @@ begin
   end;
   CheckEqual(Int64(8), Int64(Running), 'agent running capped');
   CheckEqual(Int64(42), Int64(Queued), 'rest queue, no new threads');
+end;
+
+{ ── E4 turn 提交通道（C10：daemon turn 提交准入，D37 同形） ─────────── }
+
+procedure TestTurnCapsFrozen;
+var
+  L: TSchedLimits;
+begin
+  L := DefaultSchedLimits;
+  CheckEqual(Int64(kSchedTurnMaxRunning), Int64(L.TurnCaps.MaxRunning), 'turn running');
+  CheckEqual(Int64(kSchedTurnMaxQueued), Int64(L.TurnCaps.MaxQueued), 'turn queued');
+  CheckEqual('turn', SchedChannelToStr(scTurn), 'turn name');
+end;
+
+procedure TestTurnLaneQueueReject;
+var
+  L: TSchedLimits;
+  R, Q, I: Integer;
+  D: TSchedDecision;
+begin
+  { 小帽纯决策：2 跑 + 2 排，第 5 个具名拒绝 }
+  L := DefaultSchedLimits;
+  L.TurnCaps.MaxRunning := 2;
+  L.TurnCaps.MaxQueued := 2;
+  R := 0;
+  Q := 0;
+  for I := 1 to 5 do
+  begin
+    D := SchedDecide(L, scTurn, 0, 0, R, Q, False);
+    if D = sdRun then
+      Inc(R)
+    else if D = sdQueue then
+      Inc(Q)
+    else
+      CheckTrue(I = 5, 'only 5th rejects');
+  end;
+  CheckEqual(Int64(2), Int64(R), 'turn running capped');
+  CheckEqual(Int64(2), Int64(Q), 'turn queued capped');
+end;
+
+procedure TestTurnDefaultFitsC9Tiers;
+var
+  L: TSchedLimits;
+  R, Q, I: Integer;
+  D: TSchedDecision;
+begin
+  { 默认帽必须装下 C9 两档：8 跑 + 128 排 = 136 ≥ 128，第 137 个才拒绝。
+    否则 daemon 接入门测（64/128 全过）会被门自己卡红。 }
+  L := DefaultSchedLimits;
+  R := 0;
+  Q := 0;
+  for I := 1 to 137 do
+  begin
+    { 全局计数 mirror 通道（C9 现实：只有 turn 在跑，全局=通道）。
+      既验通道帽，也验全局帽不先挡 turn（C10 上调 144 的意义）。 }
+    D := SchedDecide(L, scTurn, R, Q, R, Q, False);
+    if D = sdRun then
+      Inc(R)
+    else if D = sdQueue then
+      Inc(Q)
+    else
+      CheckTrue(I = 137, 'only 137th rejects');
+  end;
+  CheckEqual(Int64(8), Int64(R), 'turn running 8');
+  CheckEqual(Int64(128), Int64(Q), 'turn queued 128');
+end;
+
+procedure TestTurnGateTryEnterLeave;
+var
+  G: TSchedGate;
+  L: TSchedLimits;
+  Reason: string;
+  R, Q, P: Integer;
+begin
+  L := DefaultSchedLimits;
+  L.TurnCaps.MaxRunning := 2;
+  L.TurnCaps.MaxQueued := 0;
+  G := TSchedGate.Create(L);
+  try
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scTurn, 1, Reason)), 'run 1');
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scTurn, 1, Reason)), 'run 2');
+    CheckEqual(Ord(sdReject), Ord(G.TryEnter(scTurn, 1, Reason)), '3rd rejects');
+    CheckTrue(Pos('turn', Reason) > 0, 'reject names turn lane');
+    G.SnapshotChannel(scTurn, R, Q, P);
+    CheckEqual(Int64(2), Int64(R), 'running 2');
+    G.Leave(scTurn, 2);
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scTurn, 1, Reason)), 'runs again after leave');
+    G.Leave(scTurn, 1);
+  finally
+    G.Free;
+  end;
 end;
 
 { ── E1 有状态门 ─────────────────────────────────────────────────────────── }
@@ -350,6 +441,10 @@ begin
   T.Test('gate cancel timeout', @TestGateCancelAndTimeout);
   T.Test('gate fifty peak', @TestGateFiftyConcurrentPeak);
   T.Test('gate shared runtimes', @TestGateSharedAcrossRuntimes);
+  T.Test('turn caps frozen', @TestTurnCapsFrozen);
+  T.Test('turn lane queue reject', @TestTurnLaneQueueReject);
+  T.Test('turn default fits C9 tiers', @TestTurnDefaultFitsC9Tiers);
+  T.Test('turn gate tryenter leave', @TestTurnGateTryEnterLeave);
   if not T.Run then
     Halt(1);
 end.

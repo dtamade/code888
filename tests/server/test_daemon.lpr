@@ -1659,6 +1659,202 @@ begin
   end;
 end;
 
+{ ── C10 / goal：turn 提交准入（daemon 经 D37 scTurn 通道，洪泛具名 shed）──
+  TIER_C=160 > 8 运行 + 128 排队 = 136：136 个完整通过，24 个当场具名拒绝
+  （-32002 turn_shed，可重试），套件继续跑完、关停有界。
+  不走 C9 的 RunTier（它只数完成不分类响应）：这里逐条收响应、按
+  rkResult / rkError(-32002) 分类计数。等待条件是 Completed + ShedTurn
+  双终态（shed 同步记数、完成异步记数），都到 160 即收，否则 deadline 红。 }
+procedure TestTurnSubmitShed;
+const
+  TIER_C = 160;
+  { 与 C9 同值（各测试自持常量，见 C9 处注释；改任一处须同步改门测期望）。 }
+  POOL_CAP = 8;
+  DELAY_MS = 200;
+  DEADLINE_MS = 60000;
+  SHUTDOWN_BOUND_NS = 5000000000;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  Cs: array of TClient;
+  SlowP, FastP: TFakeProvider;
+  L: ITcpListener;
+  S, Base: TTurnStats;
+  RunCap, QueueCap: Integer;
+  ExpectRun, ExpectShed: Int64;
+  CompletedN, ShedN, K: Int64;
+  Home: string;
+  Stopped, ShutSent: Boolean;
+  Sh: TClient;
+  Payload: string;
+  D: TJsonRpcDecodeResult;
+begin
+  { 帽跟实现走，不在此手写第二份数字：漂移即红，改帽必改门。 }
+  RunCap := DefaultSchedLimits.TurnCaps.MaxRunning;
+  QueueCap := DefaultSchedLimits.TurnCaps.MaxQueued;
+  ExpectRun := RunCap + QueueCap;
+  ExpectShed := TIER_C - ExpectRun;
+  CheckTrue((ExpectRun = 136) and (ExpectShed = 24), 'flood tier sizes cap (run=' +
+    IntToStr(ExpectRun) + ' shed=' + IntToStr(ExpectShed) + ')');
+
+  SetConnMaxWorkers(8);
+  SetConnMaxTurnWorkers(POOL_CAP);
+  SlowP := nil;
+  try
+    Base := TurnStats;
+    SlowP := TFakeProvider.Create('bounded-turn');
+    SlowP.SetDelayMs(DELAY_MS);
+    RegisterProvider('fake', SlowP);
+
+    Home := '/tmp/code888-daemon-turnshed-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    TSleep.ForDuration(TDuration.FromMilliseconds(200));
+
+    { 160 拆两批：连接 Accept 池 burst 上限约 100（C1 门测逐条 send/recv
+      即为避开 accept 侧积压）。shed 是准入计数行为，与分几批无关。 }
+    SetLength(Cs, 100);
+    for K := 0 to 99 do
+    begin
+
+      PoolClientOpen(Cs[K], L);
+      ClientSend(Cs[K], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
+        '"params":{"id":"ts' + IntToStr(K) + '","root":"/tmp"}}');
+      { ClientSend 已把 create 的响应帧读掉（同步回帧）。turn 帧稍后收：
+        shed 同步回、turn 异步回——但 turn 帧也可能先到（shed 路径短），
+        故收到什么都分类计数，turn 帧等「准入批跑完」时再收（见下）。 }
+      SendAsync(Cs[K], '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",' +
+        '"params":{"sessionId":"ts' + IntToStr(K) + '","text":"hi"}}');
+      { shed 是同步回的：帧到即收（ClientRecv 阻塞等帧）。
+        turn 帧也可能先到（turn 先跑完的竞态）——收到什么都分类计数，
+        turn 帧等「准入批跑完」时再收（见下）。 }
+      Payload := ClientRecv(Cs[K]);
+      D := DecodeJsonRpcMessage(Payload);
+      if D.Ok and (D.Msg.Kind = rkError) and
+        (D.Msg.Error.Code = JSONRPC_SERVER_BUSY) then
+      begin
+        CheckTrue(Pos('retryable', D.Msg.Error.Data) > 0,
+          'shed error retryable (conn ' + IntToStr(K) + ')');
+        Inc(ShedN);
+      end;
+    end;
+    SetLength(Cs, TIER_C);
+    for K := 100 to TIER_C - 1 do
+    begin
+      PoolClientOpen(Cs[K], L);
+      ClientSend(Cs[K], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
+        '"params":{"id":"ts' + IntToStr(K) + '","root":"/tmp"}}');
+      SendAsync(Cs[K], '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",' +
+        '"params":{"sessionId":"ts' + IntToStr(K) + '","text":"hi"}}');
+      Payload := ClientRecv(Cs[K]);
+      D := DecodeJsonRpcMessage(Payload);
+      if D.Ok and (D.Msg.Kind = rkError) and
+        (D.Msg.Error.Code = JSONRPC_SERVER_BUSY) then
+      begin
+        CheckTrue(Pos('retryable', D.Msg.Error.Data) > 0,
+          'shed error retryable (conn ' + IntToStr(K) + ')');
+        Inc(ShedN);
+      end;
+    end;
+    K := GetTickCount64;
+    while True do
+    begin
+      S := TurnStats;
+      if (S.Completed - Base.Completed) + (S.ShedTurn - Base.ShedTurn) >= TIER_C then
+        Break;
+      if GetTickCount64 - K > Int64(DEADLINE_MS) * 1000000 then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+    CheckTrue((S.Completed - Base.Completed) + (S.ShedTurn - Base.ShedTurn) >= TIER_C,
+      'all flood turns terminal (done=' + IntToStr(S.Completed - Base.Completed) +
+      ' shed=' + IntToStr(S.ShedTurn - Base.ShedTurn) + ')');
+
+    { shed 同步回、turn 异步回：发完 160 条后，turn 响应还没跑完。
+      这里只等「准入的那批」跑完（shed 在发送循环里已数完，不用等）。 }
+    K := GetTickCount64;
+    while True do
+    begin
+      S := TurnStats;
+      if (S.Completed - Base.Completed) >= ExpectRun then
+        Break;
+      if GetTickCount64 - K > Int64(DEADLINE_MS) * 1000000 then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+    CheckTrue((S.Completed - Base.Completed) >= ExpectRun,
+      'admitted turns all complete (done=' +
+      IntToStr(S.Completed - Base.Completed) + ')');
+    { 准入批跑完：逐条收 turn 帧（都在 socket 缓冲里，不阻塞）。shed 的
+      连接此时缓冲已空（ClientRecv 返回 ''），跳过。 }
+    CompletedN := 0;
+    for K := 0 to TIER_C - 1 do
+    begin
+      Payload := ClientRecv(Cs[K]);
+      if Payload = '' then
+        Continue;
+      D := DecodeJsonRpcMessage(Payload);
+      if D.Ok and (D.Msg.Kind = rkResult) then
+        Inc(CompletedN);
+    end;
+    CheckEqual(ExpectShed, ShedN, 'excess turns shed with named error');
+    S := TurnStats;
+    CheckEqual(ExpectShed, S.ShedTurn - Base.ShedTurn, 'shed counter matches');
+
+    WriteLn('  C10 洪泛读数: N=' + IntToStr(TIER_C) + ' completed=' +
+      IntToStr(CompletedN) + ' shed=' + IntToStr(ShedN));
+
+    for K := 0 to High(Cs) do if Cs[K].Conn <> nil then ClientClose(Cs[K]);
+    SetLength(Cs, 0);
+    TSleep.ForDuration(TDuration.FromMilliseconds(500));
+
+    PoolClientOpen(Sh, L);
+    ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(Sh);
+    ShutSent := True;
+    Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
+    CheckTrue(Stopped, 'accept loop stopped within 5s after a single ' +
+      'control/shutdown');
+    if Stopped then
+      GKeepAlive := nil
+    else
+      GKeepAlive := Ctl;
+    Ctl := nil;
+  finally
+    if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
+    begin
+      try
+        PoolClientOpen(Sh, L);
+        ClientSend(Sh,
+          '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+        ClientClose(Sh);
+        ShutSent := True;
+      except
+      end;
+    end;
+    if Ctl <> nil then
+    begin
+      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
+        GKeepAlive := nil
+      else
+        GKeepAlive := Ctl;
+      Ctl := nil;
+    end;
+    if SlowP <> nil then
+    begin
+      FastP := TFakeProvider.Create('fake-reply');
+      RegisterProvider('fake', FastP);
+    end;
+    SetConnMaxWorkers(0);
+    SetConnMaxTurnWorkers(0);
+    SetConnMaxAsyncWorkers(0);
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -1675,6 +1871,7 @@ begin
   T.Test('reactor frame order (C5 TC-MS-008)', @TestDaemonReactorFrameOrder);
   T.Test('turn not starve dispatch (C6 TC-MS-009)', @TestTurnDoesNotStarveDispatch);
   T.Test('turn threads bounded by pool (C9)', @TestTurnThreadsBoundedByPool);
+  T.Test('turn submit shed (C10)', @TestTurnSubmitShed);
   T.Test('accept sched shedding (C3 TC-MS-005)', @TestDaemonAcceptSchedShedding);
   T.Test('accept maxconns cap (C3 TC-MS-006)', @TestDaemonAcceptMaxConns);
   T.Test('maxconns inject edges (C3)', @TestDaemonMaxConnsEdges);
