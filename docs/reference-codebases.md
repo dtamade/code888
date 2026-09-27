@@ -552,6 +552,20 @@ durable 回放（turn 排队不需要回放语义）。
 | [AGENTS.md](../AGENTS.md) | AI/人开工纪律 |
 | 各 CONTRACT | 公开 API 只认 code888；对照结论可附 ARCH |
 
+### 3.21 入站有界与读侧永不阻塞（2026-09-28，F5 冻结轮）
+
+问题：单 reactor 读帧入每连接有界 Inbox 时，满了阻塞调用方还是返回失败；读侧永不阻塞如何写成可测契约。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 队列定界 | 命令与运行时队列有界 128（`app-server-transport/src/transport/mod.rs:22-24`，`CHANNEL_CAPACITY`；in-process 复用同值 `app-server/src/in_process.rs:106`），本地消费队列刻意无界（死锁修复 e9996ec62a→79ea57715636） | 核心事件总线无界（`PubSub.unbounded`，`packages/core/src/event.ts:175,188`；SSE/PTY/LLM 全线 `Queue.unbounded`），有界只在慢订阅边界（SSE `allBounded 256`，WS 入站 128） | 全显式定界：session inbox 64（`demux.rs` 同量级）、upload 256、心跳旁路 16、donate pump 8+8（`demux.rs/server.rs/admission.rs/metrics.rs/queue.rs/donate_pump.rs/connection.rs`） |
+| 满时行为 | Request 满则 `try_send` 立刻回 `-32001 Server overloaded`，连过载回复也 `try_send`（`transport/mod.rs:218-258`，100ms 不阻塞测试锁定）；非 Request 允许阻塞等排空 | 发布者永不等待：`allBounded` 用 `dropping + offer`，溢出只终结慢订阅流（`SubscriberOverflowError{capacity}`，`event.ts:110-114,152-163`），其余订阅者照常；WS/SSE 入队全 `offerUnsafe` | 复用型读线程一律 `try_send`，满返 `InboxFull/ProgressFull`：Request 合成可重试 `-32016 tool_busy` 尽力回送，无 id 通知只计数丢弃（`demux.rs route_session/route_progress/reject_inbox_full`，单测锁定满时不阻塞）；执行侧 admission 才做有界等待（3s 超时转拒绝） |
+| 计数 | 过载回错 + `Lagged{skipped}` 健康标记（仅测试构造，生产通知丢弃记 `warn!`） | 类型化溢出错误，无全局丢弃计数；durable 事件可按 seq 重放恢复 | `hub_inbox_full_request_rejected_total / notification_dropped_total / tool_call_rejected_overloaded` + 残余损失计数 + `demux_inbox_depth` gauge |
+
+**code888 选择（F5）**：grok 式 demux 形状——reactor 只做非阻塞 `TryEnqueue`，满即按既有语义 shed 该连接并记 `GShedInbox`（分支真正可达），等待只留在 reactor 之外的 drain 与工作任务。借 codex 的分级思想（Request 回可重试错、通知计数丢弃）记入执行侧，后续刀再展开。
+**拒** opencode 核心无界默认值（内存风险留给订阅端，reactor 单线程下阻塞即全局停顿）；**拒** codex 非 Request 无限等待（单 reactor 下任何等待都是全局停顿）。
+落到实现：`TConnSink.TryEnqueue`（core `TrySend` 非阻塞，满或关回 False）+ `ReactorOnReadable` 改调它；`Enqueue`（阻塞）保留给出站与旧直连路。
+
 ---
 
 ## 6. 修订

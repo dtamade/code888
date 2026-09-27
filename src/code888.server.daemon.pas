@@ -2193,13 +2193,16 @@ begin
       { C5 缺陷 B：帧入每连接有界 Inbox；空闲→活动跃迁时提交唯一 drain
         任务（有 drain 在跑则只入队，由该任务继续取，保证同连接 FIFO）。
         Inbox 满（慢消费）→ shed 该连接（关连接 + 计数），防无限堆积。
-        shed 的摘除在锁外做（DetachConn 会再取同一把 Mu）。 }
+        shed 的摘除在锁外做（DetachConn 会再取同一把 Mu）。
+        F5：非阻塞 TryEnqueue——旧 Enqueue 在满时阻塞调用方，reactor 持
+        Mu 调它即与 drain 取帧互锁、单线程全局停顿；满则 shed 分支此前
+        不可达。 }
       D := Ctx^.Drain;
       Submit := False;
       Shed := False;
       D^.Mu.Acquire;
       try
-        if not D^.Inbox.Enqueue(Payload) then
+        if not D^.Inbox.TryEnqueue(Payload) then
         begin
           StatsMu.Acquire;
           try

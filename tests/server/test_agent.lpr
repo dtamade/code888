@@ -3138,6 +3138,29 @@ begin
   { S 已被延迟释放，不再触碰 }
 end;
 
+{ F5：入队永不阻塞——满或关立刻回 False（core TrySend 非阻塞语义）。
+  旧 Enqueue 在满时阻塞调用方：reactor 持 drain 锁调它即永久互锁，
+  预设的满则 shed 分支不可达。 }
+procedure TestConnSinkTryEnqueueNonblocking;
+var
+  Sink: IConnSink;
+  F: string;
+  K: Int64;
+begin
+  Sink := TConnSink.Create(2);
+  CheckTrue(Sink.TryEnqueue('a'), 'first frame accepted');
+  CheckTrue(Sink.TryEnqueue('b'), 'second frame accepted');
+  K := GetTickCount64;
+  CheckTrue(not Sink.TryEnqueue('c'), 'full returns False instead of blocking');
+  CheckTrue(GetTickCount64 - K < 500, 'full return is immediate (took ' +
+    IntToStr(GetTickCount64 - K) + 'ms)');
+  CheckTrue(Sink.RecvFrameTimeout(F, 1000000000), 'drain one frame');
+  CheckTrue(F = 'a', 'FIFO order preserved');
+  CheckTrue(Sink.TryEnqueue('c'), 'space reclaimed after drain');
+  Sink.Close;
+  CheckTrue(not Sink.TryEnqueue('d'), 'closed returns False');
+end;
+
 begin
   T := TTestSuite.Create('code888 server agent (M12 S3)');
   GServer := TAgentServer.Create(TestTmpRoot('agent-test'));
@@ -3222,6 +3245,7 @@ begin
   T.Test('table narrow create counters (P0-2)', @TestTableNarrowCreateCounters);
   T.Test('table narrow reload counters (P0-2)', @TestTableNarrowReloadCounters);
   T.Test('deferred free non-blocking (C5 TC-MS-008a)', @TestDeferredFreeNonBlocking);
+  T.Test('conn sink tryenqueue nonblocking (F5)', @TestConnSinkTryEnqueueNonblocking);
   if not T.Run then
     Halt(1);
   GServer.Free;

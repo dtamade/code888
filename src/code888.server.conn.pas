@@ -21,6 +21,7 @@ type
 
   IConnSink = interface
     function Enqueue(const AFrame: string): Boolean;
+    function TryEnqueue(const AFrame: string): Boolean;
     function RecvFrame(out AFrame: string): Boolean;
     function RecvFrameTimeout(out AFrame: string; const ATimeoutNs: Int64): Boolean;
     procedure Close;
@@ -46,8 +47,12 @@ type
     FPendingBytes: Int64;
   public
     constructor Create(const ACapacity: SizeInt; ACountDelivery: Boolean = True);
-    { 入队一帧（线程安全）；连接已关 → False }
+    { 入队一帧（线程安全）；连接已关 → False。
+      F5：满时阻塞调用方（不回 False）——读侧 reactor 永不用它。 }
     function Enqueue(const AFrame: string): Boolean;
+    { 非阻塞入队一帧；满或已关 → False，永不阻塞（F5：reactor 唯一入队口）。
+      出站与旧直连路保留阻塞 Enqueue（生产者可被节流且无全局饥饿风险）。 }
+    function TryEnqueue(const AFrame: string): Boolean;
     { 出队一帧（writer 线程阻塞消费）；连接已关且空 → False }
     function RecvFrame(out AFrame: string): Boolean;
     { 限时出队一帧；超时 → False }
@@ -153,6 +158,37 @@ begin
   inherited Create;
   FCh := Channel(ACapacity);
   FCountDelivery := ACountDelivery;
+end;
+
+function TConnSink.TryEnqueue(const AFrame: string): Boolean;
+var
+  F: PFrame;
+begin
+  New(F);
+  F^.Bytes := AFrame;
+  case FCh.TrySend(F) of
+    csrOk:
+      begin
+        Result := True;
+        if FCountDelivery then
+        begin
+          Inc(FPendingBytes, Length(AFrame));
+          OutStatEnqueued(Length(AFrame));
+        end;
+      end;
+    csrClosed:
+      begin
+        Dispose(F);
+        Result := False;
+        if FCountDelivery then
+          OutStatDropClosed;
+      end;
+    else { csrFull / csrTimeout：满即回 False，永不阻塞 }
+      begin
+        Dispose(F);
+        Result := False;
+      end;
+  end;
 end;
 
 function TConnSink.Enqueue(const AFrame: string): Boolean;
