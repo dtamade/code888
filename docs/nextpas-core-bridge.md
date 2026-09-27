@@ -842,66 +842,72 @@ x turn threads bounded by pool (C9) (2.72s)
 原先的 `MAX_PENDING = TIER_B` 已删除：那是**把现状当目标**，N 一改判据就跟着松。
 
 
-### 6.9 反哺候选：core 侧布局敏感的内存破坏（2026-09-27 由 K74 放行撞出，**待 core worktree 修**）
+### 6.9 悬垂副本：`Move` 位拷贝托管记录（2026-09-27 K74 放行时暴露，**本仓已修**）
 
-**现象**：`tests/provider/test_provider.lpr` 在**干净构建**下崩：
+**这段记的是一次判断失误的更正。** 最初的现象是 `test-provider` 与
+`test-phase1` 在干净构建下崩：
 
 ```
-MakeGitRepo (test_provider.lpr:3284) → TestScanGitRepoConfigStatus (3313)
-  → InitRepository (nextpas.core.git.native.manager:159)
-  → GitInitDefaultBranchName (…manager:305)
-  → GlobalConfigValue (…manager:256)
-  → GitParseConfig (nextpas.core.git.native.config:303)   ← EAccessViolation
+MakeGitRepo (test_provider.lpr:3284) → InitRepository (…git.native.manager:159)
+  → GitInitDefaultBranchName (…:305) → GlobalConfigValue (…:256)
+  → GitParseConfig (…git.native.config:303) → UnescapeValue (…config:140)
+  → fpc_ansistr_setlength → GetMem → SysGetMem   ← EAccessViolation
 ```
 
-**最小复现（三行，行为中性）**——在 `src/code888.runtime.request.pas` 的
-`TRequestMachine` 上加一个持有引用的字段，并在构造/析构里各配一次赋值：
+崩点全在 core 的 git 配置解析里，离本刀的改动十万八千里，于是第一反应是
+「core 侧布局敏感的内存缺陷」：给 `TRequestMachine` 加一个持有引用的字段
+（`test_provider` 全程不构造请求机器，纯代码扰动）就能 3/3 复现，加裸
+`Pointer` 占位则不复现，`rm -rf build/lib` 全量重建后仍复现，valgrind 抓到
+FPC 堆的 `PFREEVARCHUNK` 往 `0xb5` 写。据此还开了 core worktree、写了反哺
+候选——**方向错了。**
+
+**把范围收窄到最小复现才看清**：`--filter` 的逗号列表可以二分测试，
+留一法定位到**必要条件只有 `Runtime + OpenAI mock stream` 一个测试**
+（两测试即可复现：`Runtime + OpenAI mock stream` + `Scan git repo config status`，
+本刀前的版本 3/3 不崩、本刀 5/5 崩）。而那个测试干的正是
+`Rt.RunTurnText('hello')`——**全量同步 turn，走的就是本刀改的那条路径**。
+所以这不是 core 的既有缺陷，是本刀自己踩的。
+
+**真根因**：`TRequestMachine.FAcc` 原本是**裸类指针**，累积器唯一的引用在泵
+那边；泵收工时 `A^.Sink := nil` 放掉的就是最后一份，累积器当场析构，续跑在
+**已析构对象**上 `Seal`+`Fold`（写时 `kind=5` 读时 `0`、数组长度被清 0 而
+`FN`/`FCap` 留旧值——只有动态数组字段会被析构清零，整数字段不会，折叠遂报
+`missing message_end`，24/24 必现）。修法是让机器**自持**引用。
+
+**而自持之后，"原来一直在泄漏"这件事才显出它的代价**：
+`TakeResult` 把累积器的增量数组交出去时用的是
 
 ```pascal
-    FAcc: TDeltaAccum;
-    FAccRef: ILLMDeltaSink;     // ① 新字段
-  …
-  FAcc := TDeltaAccum.Create(AHost, True);
-  FAccRef := FAcc;              // ② 构造
-  …
-  FAcc := nil;
-  FAccRef := nil;               // ③ 析构
+SetLength(ADeltas, Length(FAcc.Deltas));
+Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 ```
 
-`test_provider` **全程不构造任何 `TRequestMachine`**（它只用
-`code888.runtime.env` 扫仓库配置），那两行语句一次都不执行——**变的只有代码
-布局**。已逐项排除：
+`TStreamDelta` 里有 **6 个 string**（外加 `ToolInput`）。`Move` 是**位拷贝，
+不增引用计数**——`ADeltas` 与 `FAcc.Deltas` 共享同一批字符串缓冲区。此前
+累积器**一直泄漏**（没人放它那一份引用），数组从不析构，副本也就「一直没
+出事」；自持之后机器释放时累积器真的析构，字符串随之释放，`ADeltas` 当场
+变成野指针。之后任何一次字符串分配都可能踩到它，崩点取决于**谁下一个要分配**
+——恰好是 core 的 git 配置解析。
 
-| 变体 | 结果 |
-|---|---|
-| HEAD（干净构建） | 182 passed |
-| HEAD + 一个裸 `Pointer` 占位字段 | 182 passed |
-| HEAD + 只声明 `FAccRef` 不赋值 | 182 passed |
-| HEAD + `DoBuild` 里加一句 `FAcc.Reset` | 182 passed |
-| **HEAD + 上面那三行** | **崩（3/3 复现）** |
-| 三行照旧，但把 `FAccRef := nil` 去掉（累积器析构路径**一次都不跑**） | **仍崩** |
-| `rm -rf build/lib` 全量重建后 | 仍崩（排除陈旧 .ppu） |
+**修法**：逐条赋值，让编译器生成的引用计数生效
+（`CopyDeltaArray`，两处 `Move` 都换掉：`TakeResult` 与
+`DrainCompletionObserved`）。全仓扫过一遍，其余 `Move` 都在拷 `Char` 字节
+或裸字节缓冲区（`fold.pas` / `compact.pas` / `session.core.pas` /
+`tools.lsp.pas` / `transport.pas` 等），不涉及引用计数，无需改。
 
-最后两行是关键：把释放去掉后 `TDeltaAccum` 的析构路径一次都没执行过，崩点不变
-——所以**与引用计数、与析构、与本刀的逻辑全无关系，变的只有代码布局**。
-`tests/phase1/test_phase1.lpr` 同样表现（HEAD 166 passed，本刀下 EAccessViolation），
-两处崩在不同的代码路径上，说明底下是同一个布局敏感的内存缺陷。
+**教训（值得写进规范）**：
+1. **「泄漏」会替托管类型的缺陷兜底。** 修好引用计数会引爆此前被泄漏掩盖的
+   位拷贝缺陷。引入自持引用、或让任何此前只被持有的对象开始析构时，必须重审
+   「谁持有它的内部缓冲」。
+2. **崩点离现场越远，越要怀疑不是崩点。** 全程在 core 的 git 代码里，第一
+   反射是「core 的锅」；真正该做的是先缩小复现面（这里一个 `--filter` 逗号
+   列表就够）。判断失误的代价不只是方向错，还包括为此开错 worktree、写错
+   反哺候选。
+3. **`test-provider` / `test-phase1` 这类「不跑 turn」的套件并不是绝缘体**：
+   `Runtime + OpenAI mock stream` 就跑 turn。
 
-**valgrind 证据**：`Invalid write of size 8` 落在 FPC 堆的
-`SYSTEM$_$HEAPINC_$_VARFREEMAP_$_$__$$_REMOVE$HeapInc.PFREEVARCHUNK`，
-`Address 0xb5 is not stack'd, malloc'd or (recently) free'd`——往一个野指针
-上写，形态是**重复释放 / 释放了已损坏的指针**把堆空闲链表写坏，之后才在别处
-（这里是字符串处理）炸出来。valgrind 无法定位到源码行：FPC 的 DWARF 让它把
-符号关联错了（栈上出现 `X25519` 出现在 test runner 帧里这类错配）。
-
-**判定**：不在 code888 侧。`test_provider` 不走请求机器，这三行对它**语义中性**，
-任何一次代码体积变动都可能触发同一个缺陷。按 core 流程处理：**开 worktree 复现
-→ 定位 → 修 → 自测 → 合回 → 清 worktree**（本文 §7 的清单）。
-
-**给 core 侧的三条线索**：① 崩点字符串处理，但真凶在更早的堆破坏；
-② 触发条件是代码布局而非数据，`~/.gitconfig`（486 字节）在两种构建下完全相同；
-③ 建议先用 ASan 口径的 FPC 堆（`-gh` heaptrc 或 core 自己的 `nextpas.core.mem`）
-复现，valgrind 对 FPC 二进制的符号解析不可靠。
+**验证**：两测试最小复现 3/3 不崩；`test_provider` 全套 182/182；
+`test_phase1` 166/166。core 侧**无改动**，先前开的 worktree 已清理。
 
 ---
 

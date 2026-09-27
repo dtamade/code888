@@ -724,14 +724,30 @@ begin
   FDoneCtx := ACtx;
 end;
 
+{ 托管记录的数组拷贝。TStreamDelta 里有 6 个 string（还有 ToolInput），
+  **不能用 Move**：Move 是位拷贝，不增引用计数——副本与源共享同一批字符
+  串缓冲区。源一旦析构，副本当场悬垂。累积器此前一直**泄漏**（归泵面的引用
+  被泵放掉后没人再放），所以数组从不析构，副本也就「一直没出事」；改成
+  请求机器自持引用后，机器释放时累积器真的析构，字符串随之释放，副本变野
+  指针——崩点却落在十万八千里之外（实测崩在 core 的 git 配置解析上，只因为
+  那儿碰巧是下一个要分配字符串的地方）。逐条赋值让编译器生成的引用计数生效。 }
+procedure CopyDeltaArray(const AFrom: specialize TArray<TStreamDelta>;
+  out ATo: specialize TArray<TStreamDelta>);
+var
+  I: Integer;
+begin
+  SetLength(ATo, Length(AFrom));
+  for I := 0 to High(AFrom) do
+    ATo[I] := AFrom[I];
+  Inc(I);
+end;
+
 function TRequestMachine.TakeResult(out AAsst: TMessage;
   out ADeltas: specialize TArray<TStreamDelta>;
   out AThinkMsList: TInt64Array): Boolean;
 begin
   AAsst := FAsst;
-  SetLength(ADeltas, Length(FAcc.Deltas));
-  if Length(ADeltas) > 0 then
-    Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
+  CopyDeltaArray(FAcc.Deltas, ADeltas);
   AThinkMsList := FAcc.ThinkMs;
   Result := FResult;
 end;
@@ -766,9 +782,7 @@ begin
     DAcc.Seal;
     if Aborted then
       raise ECancelAbort.Create('DrainCompletionObserved: turn cancelled');
-    SetLength(ADeltas, Length(DAcc.Deltas));
-    if Length(DAcc.Deltas) > 0 then
-      Move(DAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
+    CopyDeltaArray(DAcc.Deltas, ADeltas);
     AThinkMsList := DAcc.ThinkMs;
   finally
     DAcc := nil;

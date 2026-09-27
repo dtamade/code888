@@ -943,11 +943,15 @@ Sustained=1, AsyncStarted=44, AsyncPending=128`。**排队已与 N 解耦**
 **负例实测**：`MAX_SUSTAINED` 压到 0 → `x turn threads bounded by pool (C9)` /
 `sustained=1 <= 0` / `30 passed, 1 failed`，干净转红且套件跑完。
 
-**遗留（下一刀）**：`test-provider` 在本刀下会红——**不是本刀的逻辑问题**，
-是 core 侧一个布局敏感的内存缺陷被这三行改动暴露：给 `TRequestMachine` 加一个
-持有引用的字段（`test_provider` 全程不构造请求机器，纯代码布局扰动）后，
-`MakeGitRepo` → `InitRepository` → `GitParseConfig` 崩在
-`EAccessViolation`；valgrind 抓到 FPC 堆的 `PFREEVARCHUNK` 往 `0xb5` 写。
-最小复现与栈见 bridge §6.9，**需按 core 流程开 worktree 修**。
+**遗留（已在下一刀清掉）**：`test-provider` / `test-phase1` 曾在本刀下红，
+当时判为「core 侧布局敏感的内存缺陷、需开 worktree 反哺」——**判错了**。
+把复现面缩到最小才看清：必要条件只有 `Runtime + OpenAI mock stream` 一个测试，
+而它跑的正是 `Rt.RunTurnText('hello')`（全量同步 turn，走本刀改的那条路径）。
+真根因是**本刀自己**：`TakeResult` 交出增量数组时用 `Move` 位拷贝，而
+`TStreamDelta` 含 6 个 string——位拷贝不增引用计数，副本与源共享缓冲区。
+此前累积器一直泄漏、数组从不析构，副本因此「一直没出事」；本刀让机器自持
+引用之后累积器真的析构、副本当场悬垂，崩点落在**下一个要分配字符串**的地方
+（恰好是 core 的 git 配置解析）。已改为逐条赋值（`CopyDeltaArray`，两处
+`Move` 都换）。教训与完整取证见 bridge §6.9。core 侧**无改动**。
 
 - 2026-09-27：**S45c 刀 1 —— 左栏会话树整块下沉 `code888.tui.session.tree`** —— `session-split-plan` 七刀的第一刀（方案见 [session-split-plan](./session-split-plan.md)，按批准顺序：左树 → 帧装配 → 指针/hover → picker → 节点模态 → 小簇 → `ApplyEvent` 拆域）。**形态**：组合而非拆类——新单元 `TTreeCtl` 自持左树九件状态（`FTreeSessions/FTreeSource/FTreeProjects/FTreeTop/FTreeCurrentId/FTreeSearch/FTreeRect/FTreeHit/FTreeScroll`）+ 构造注入三样（**reducer 状态裸指针** / 主题 / 滚动控制器，均不转移所有权）；`TuiSession` 新增一个组合字段，**public 形状逐条未变**——`RestoreTreeFold`/`SetTreeSessions`/`RenderTree`/`TreeVisible`/`TreeVisRows`/`TreeCursorProject`/`TreeFollowVisible`/`TreeHoverHit`/`TreeBandRect`/`TreeTopRow`/`TreeSearchActive`/`TreeScrollbarTrack`/`TreeScrollRegion`/`TreeMouseAt`/`ApplyTreeMouse`/`TreeRefilter`/`TreeNavPrev`/`TreeNavNext`/`TreeEnterResume` **全部保留为一/三行转发**（`test_session.lpr:633` 直接调 `Sess.TreeMouseAt`，删不得）。**纯度**：决策仍单源在 `session.input`（`SessionTreeKeyOp`/`SessionTreeSearchKeyOp`/`SessionTreeMouseOp` 纯 op）与 `sessiontree(.view)`（命中/过滤/分组/视口/渲染纯函数），本单元只执行，零 I/O。**两处新缝**（原隐式耦合显式化）：① `TTreeOverlayState` 把「补全/抽屉/模态/确认四类浮层开合」这类**会话私有交互态**从树的命中判据里剥出来，经 `TreeMouseAt`/`ApplyMouseEffect` 下传（语境在会话、判据在树）；② `TTreeCtl.KeyOp(ACompletionOpen, AEv, out AEffects, out AHandled)` 把原先埋在 `ApplyEvent` 里的**搜索域 + 导航折叠域两段共 113 行**收成一个窄口，`AHandled=False` = 域外照常落后续键路，返回值仍是 **effect 条数**（那条「纯状态分支必须回 0、回 1 会让 loop 发栈垃圾」的注记随代码一起搬过去）。**reducer 消息缝**：`TTreeCtl.ApplyMsg` 固定传 `ANowSec = 0`——reducer 的 `ANowSec` 只在 `taScrollBy`/`taScrollToRow` 用（`tui.app` §两处），树消息不经滚动流，与原 `ApplyMsg(..., FClock.NowSec)` 逐字节等价。**顺带纠一处取证错**：`FTree` 是 S22 消息响应树、`FFollow` 是 S46 跟随锚点、`FNav` 是 D3 导航环，三者与左树无关只是前缀撞了——左树自有字段是 **9** 件不是 12，方案文档已改。规模 `session.pas` **4309 → 3980 行**，新单元 691 行（超「≤600」目标 15%，超出部分是随代码搬走的判据域文档注释；单一关注点达标）。门测：tests/tui 29 套件 0 失败、tests/session 106/0、test_phase1 166/0、check-modules 通过；真 TTY 改前/改后对跑（同一预置 store，tmux 152×36 与 200×50 各三帧：首屏 / ↓↓← 折叠后 / Ctrl+F+`proj` 搜索后）**六帧逐字节相同**。**bench_tui 本轮给不出干净读数**：共享机 load 46–80（他人 rustc/rust-lld 占 1900% CPU），同一二进制连跑三轮门红项各不相同（13 / 2 / 3 项），同用例跨轮摆动 2–3 倍（viewport-10k 13350→4090→7970µs；SessionExport 2740→1840µs）；**对照实验**：用 HEAD 版 session.pas 覆盖构建的 bench 二进制在同机同负载下**同样门红**（`DiffInto.idle-zero` / `multi-dirty10` / `Complete.path-filter-2k`），归因环境而非本刀——本刀只搬左树代码，不触 `DiffInto` / `Scrollback.append` / `Complete.path-filter` 三条被点名路径。待机器空载时重跑 `BENCH_MIN_MS=200 bench_tui | scripts/bench-check.sh` 补证据。TUI 范围。
