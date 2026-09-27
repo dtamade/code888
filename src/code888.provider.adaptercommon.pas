@@ -122,7 +122,7 @@ end;
   TSSEDonePolicy = (sseDoneSkip, sseDoneTerminate);
 
   { SSE 活流泵单源：feeder+reader+mapper 边读边解逐 delta 吐出 }
-  TLSSECompletion = class(TInterfacedObject, ILLMCompletion)
+  TLSSECompletion = class(TInterfacedObject, ILLMCompletion, ILLMCompletionPush)
   private
     FReader: IReader;
     FFeeder: TSSEFeeder;
@@ -132,6 +132,7 @@ end;
     FCancelled: Boolean;
     FCancelEmitted: Boolean;
     FErrorAware: ISSEErrorAware;
+    FPushed: Boolean;
     procedure FeedEvents(const Evs: TSSEventArray);
   public
     constructor Create(const AReader: IReader;
@@ -139,7 +140,31 @@ end;
     destructor Destroy; override;
     function NextDelta(out Delta: TStreamDelta): Boolean;
     procedure Cancel;
+    function StartPush(const ASink: ILLMDeltaSink;
+      const APump: ILLMPumpSubmit): Boolean;
   end;
+
+{ K70 push seam pump task args. Both fields are interfaces, so refcounting
+  keeps them alive for the pump's lifetime; no manual Retain/Free. }
+  PPushArgs = ^TPushArgs;
+  TPushArgs = record
+    Comp: ILLMCompletion;
+    Sink: ILLMDeltaSink;
+  end;
+
+{ Pump body: same read+decode loop as NextDelta, but on a PUSH thread and
+  pushing output to the sink instead of returning it to the caller. The
+  blocking read happens here, not on the turn execution thread. }
+procedure LLMPumpProc(AData: Pointer);
+
+{ K70 generic push driver: use the completion's native push face when it has
+  one, otherwise run the same read+decode loop on a PUMP thread from here.
+  Either way the blocking read is off the turn execution thread, so every
+  completion gets the seam without each one implementing it.
+  False = no push capability (bad sink/pump); the caller must then fall back
+  to the pull path. }
+function StartPushCompletion(const AComp: ILLMCompletion;
+  const ASink: ILLMDeltaSink; const APump: ILLMPumpSubmit): Boolean;
 
 { TStringView → string（core.text.view 便利别名） }
 function ViewToStr(const V: TStringView): string;
@@ -618,6 +643,67 @@ begin
   FReader := nil;
 end;
 
+{ K70 push seam: register the sink, hand the blocking read to a PUMP thread,
+  return immediately. From here the caller must NOT call NextDelta (push and
+  pull are mutually exclusive) and instead resumes from OnStreamEnd.
+  FPushed latches so a double StartPush is rejected rather than spawning two
+  pumps reading the same pipe. }
+function TLSSECompletion.StartPush(const ASink: ILLMDeltaSink;
+  const APump: ILLMPumpSubmit): Boolean;
+var
+  Args: PPushArgs;
+begin
+  Result := False;
+  if (ASink = nil) or (APump = nil) or FPushed or FCancelled then
+    Exit;
+  FPushed := True;
+  New(Args);
+  { self interface reference: refcount +1 for the pump's lifetime, dropped
+    when the pump frees the Args record. }
+  Args^.Comp := Self;
+  Args^.Sink := ASink;
+  APump.Submit(@LLMPumpProc, Args);
+  Result := True;
+end;
+
+procedure LLMPumpProc(AData: Pointer);
+var
+  Args: PPushArgs;
+  D: TStreamDelta;
+  ErrAware: ISSEErrorAware;
+  E: string;
+  KeepGoing: Boolean;
+begin
+  Args := PPushArgs(AData);
+  try
+    { Same read+decode loop as NextDelta; output is pushed, not returned. }
+    KeepGoing := True;
+    while KeepGoing do
+    begin
+      if not Args^.Comp.NextDelta(D) then
+        Break;
+      KeepGoing := Args^.Sink.OnDelta(D);
+    end;
+    { K69: terminal error probe on EOF. A transport break must surface as an
+      error and must never silently finalize the turn (see ISSEErrorAware). }
+    E := '';
+    ErrAware := nil;
+    if (Args^.Comp.QueryInterface(ISSEErrorAware, ErrAware) = 0) then
+    begin
+      ErrAware.TerminalError(E);
+      ErrAware := nil;
+    end;
+    { Liveness contract: OnStreamEnd exactly once. The turn resumes from
+      here, so this must fire even when the pump was cut short by a cancel
+      (NextDelta emits the cancel delta and then returns False). }
+    Args^.Sink.OnStreamEnd(E);
+  finally
+    Args^.Comp := nil;
+    Args^.Sink := nil;
+    Dispose(Args);
+  end;
+end;
+
 { ── K3.1 TCompatAdapterBase 装配面单源 ─────────────────────────────── }
 
 procedure TCompatAdapterBase.ApplySamplingExtras(
@@ -807,6 +893,34 @@ function TCompatAdapterBase.ChatCompletion(const Messages: array of TMessage;
   const Tools: array of TToolSpec): ILLMCompletion;
 begin
   Result := ChatCompletionOpts(Messages, Tools, DefaultCompletionOptions);
+end;
+
+{ K70 generic push driver implementation: prefer the completion's native push
+  face, else drive the shared pump body from here. }
+function StartPushCompletion(const AComp: ILLMCompletion;
+  const ASink: ILLMDeltaSink; const APump: ILLMPumpSubmit): Boolean;
+var
+  Native: ILLMCompletionPush;
+  Args: PPushArgs;
+begin
+  Result := False;
+  if (AComp = nil) or (ASink = nil) or (APump = nil) then
+    Exit;
+  { Native face first: the SSE completion owns its feeder, so letting it drive
+    avoids one extra interface hop. QueryInterface returns 0 on success. }
+  Native := nil;
+  if (AComp.QueryInterface(ILLMCompletionPush, Native) = 0) then
+  begin
+    Result := Native.StartPush(ASink, APump);
+    Native := nil;
+    Exit;
+  end;
+  { Generic path: same pump body, driven from here. }
+  New(Args);
+  Args^.Comp := AComp;
+  Args^.Sink := ASink;
+  APump.Submit(@LLMPumpProc, Args);
+  Result := True;
 end;
 
 end.

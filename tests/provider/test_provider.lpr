@@ -8,8 +8,11 @@ program test_provider;
 
 uses
   nextpas.core.thread.init,   { 线程驱动：K65 feeder 线程必需（Linux=cthreads） }
+  nextpas.core.time,   { K70 gate: TSleep/TDuration for the seam timing bound }
   nextpas.core.base,
   nextpas.core.test,
+  nextpas.core.thread.pool,
+  nextpas.core.thread.intf,  { K70 gate: IThreadPool for the pump }
   nextpas.core.io.intf,
   nextpas.core.agent.base, { B198: core 值侧显式全限定引用；置 code888.* 之前，
     裸名仍归 code888 词表（后 win），core 侧一律单元全限定 }
@@ -52,6 +55,217 @@ uses
   code888.workspace.permission,
   code888.shared.tokens, { P0 取消秒返单源 RetryWait/kSSE* }
   nextpas.core.async.cancellation; { P0 取消令牌 Create/Cancel }
+
+
+{ ══ K70 push seam gate ═══════════════════════════════════════════════
+  Proves the thing the seam exists for: waiting on the model stream must
+  NOT occupy the caller's execution thread.
+
+  Shape mirrors the real outbound path: a completion that blocks for
+  SLOW_MS in total, exactly like the SSE feeder blocking on the pipe read
+  behind NextDelta. Without the seam the caller sits inside NextDelta for
+  SLOW_MS -- that pinning is what bench-turn-real measures as the fixed
+  44 turn-side workers.
+
+  Asserts three things:
+    1. StartPushCompletion returns within RETURN_BOUND_MS: the caller is
+       released immediately, it does not wait for the stream.
+    2. Every delta arrives, in order (no loss, no reordering).
+    3. OnStreamEnd fires EXACTLY once: it is the liveness contract the
+       turn resumes from, so a miss would hang the turn. }
+const
+  K70_SLOW_MS = 300;          { total stream duration }
+  K70_RETURN_BOUND_MS = 80;   { caller must be back well before the stream ends }
+  K70_WAIT_BOUND_MS = 5000;   { generous ceiling for the whole stream }
+
+type
+  { A completion that takes K70_SLOW_MS to deliver 3 deltas, blocking between
+    them -- the same blocking shape as the real feeder blocking on the pipe
+    read behind NextDelta. }
+  TK70SlowCompletion = class(TInterfacedObject, ILLMCompletion)
+  private
+    FIdx: Integer;
+    FCancelled: Boolean;
+  public
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
+  end;
+
+  { Adapts the test's thread pool to the seam's submit callback. The seam
+    deliberately does not know about pools (see ILLMPumpSubmit), so the test
+    supplies its own. }
+  TK70PumpSubmit = class(TInterfacedObject, ILLMPumpSubmit)
+  private
+    FPool: IThreadPool;
+  public
+    constructor Create(const APool: IThreadPool);
+    procedure Submit(AProc: TPumpProc; AData: Pointer);
+  end;
+
+  { Records what the pump pushed.
+    NO LOCKING BY DESIGN: only the PUMP thread ever touches FTexts/FEndCount
+    while the stream runs, and the test reads them only after waiting on
+    FDone, which the pump sets as its last act. The event provides the
+    happens-before, so there is no concurrent access to guard. (An earlier
+    version guarded with INativeMutex and faulted on FMu.Acquire; the
+    event hand-off removes the whole class of problem.) }
+  TK70Sink = class(TInterfacedObject, ILLMDeltaSink)
+  private
+    FTexts: TStringArray;
+    FEndCount: Integer;
+    FErr: string;
+    FDone: IEvent;
+  public
+    constructor Create;
+    function OnDelta(const ADelta: TStreamDelta): Boolean;
+    function OnStreamEnd(const AErr: string): Boolean;
+    function Count: Integer;
+    function TextAt(AIdx: Integer): string;
+    function Ends: Integer;
+    function LastError: string;
+    function WaitDone(ABoundMs: Integer): Boolean;
+  end;
+
+constructor TK70PumpSubmit.Create(const APool: IThreadPool);
+begin
+  inherited Create;
+  FPool := APool;
+end;
+
+procedure TK70PumpSubmit.Submit(AProc: TPumpProc; AData: Pointer);
+begin
+  FPool.SubmitDirect(AData, AProc);
+end;
+
+constructor TK70Sink.Create;
+begin
+  inherited Create;
+  FTexts := nil;
+  FEndCount := 0;
+  FErr := '';
+  FDone := Event;
+end;
+
+function TK70Sink.OnDelta(const ADelta: TStreamDelta): Boolean;
+begin
+  SetLength(FTexts, Length(FTexts) + 1);
+  FTexts[High(FTexts)] := ADelta.Text;
+  Result := True;
+end;
+
+function TK70Sink.OnStreamEnd(const AErr: string): Boolean;
+begin
+  FEndCount := 1;
+  FErr := AErr;
+  { Last act: after this the pump never touches the sink again, and the
+    waiter may read every field without synchronization. }
+  FDone.SetEvent;
+  Result := False;
+end;
+
+function TK70Sink.Count: Integer;
+begin
+  Result := Length(FTexts);
+end;
+
+function TK70Sink.TextAt(AIdx: Integer): string;
+begin
+  if (AIdx < 0) or (AIdx > High(FTexts)) then
+    Result := '<out-of-range>'
+  else
+    Result := FTexts[AIdx];
+end;
+
+function TK70Sink.Ends: Integer;
+begin
+  Result := FEndCount;
+end;
+
+function TK70Sink.LastError: string;
+begin
+  Result := FErr;
+end;
+
+function TK70Sink.WaitDone(ABoundMs: Integer): Boolean;
+begin
+  Result := FDone.WaitTimeout(TDuration.FromMilliseconds(ABoundMs));
+end;
+
+function TK70SlowCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
+const
+  StepMs = K70_SLOW_MS div 3;
+begin
+  Delta := EmptyStreamDelta;
+  Result := False;
+  if FCancelled then
+    Exit;
+  if FIdx >= 3 then
+    Exit;
+  { Block between deltas, like the feeder blocking on the pipe read. }
+  TSleep.ForDuration(TDuration.FromMilliseconds(StepMs));
+  Inc(FIdx);
+  Delta := EmptyStreamDelta;
+  Delta.Kind := sdkTextDelta;
+  Delta.Text := 'tok' + IntToStr(FIdx);
+  Result := True;
+end;
+
+procedure TK70SlowCompletion.Cancel;
+begin
+  FCancelled := True;
+end;
+
+
+procedure TestK70PushSeamReleasesCaller;
+var
+  Comp: ILLMCompletion;
+  Sink: TK70Sink;
+  { Keep-alive: Sink is a raw class pointer, so the ONLY reference
+    keeping the sink alive is the interface reference the pump holds in
+    its Args. When the pump winds down it drops that reference and the
+    object is freed -- reading it afterwards gave 0 deltas. Pin it with a
+    real interface variable so the test still owns it. }
+  SinkKeep: ILLMDeltaSink;
+  Pump: IThreadPool;
+  Submit: ILLMPumpSubmit;
+  T0, Ms: QWord;
+  I: Integer;
+  Ok: Boolean;
+begin
+  Sink := TK70Sink.Create;
+  SinkKeep := Sink;
+  Comp := TK70SlowCompletion.Create;
+  Pump := CreateThreadPool(2);
+  Submit := TK70PumpSubmit.Create(Pump);
+  { --- 1. caller is released, it does not wait for the stream --- }
+  T0 := QWord(platform_monotonic_ns div 1000000);
+  Ok := StartPushCompletion(Comp, Sink, Submit);
+  Ms := QWord(platform_monotonic_ns div 1000000) - T0;
+  CheckTrue(Ok, 'push seam accepted the completion');
+  CheckTrue(Ms < K70_RETURN_BOUND_MS, 'StartPushCompletion returns without ' +
+    'waiting for the stream (' + IntToStr(Int64(Ms)) + 'ms < ' +
+    IntToStr(K70_RETURN_BOUND_MS) + 'ms, stream takes ' +
+    IntToStr(K70_SLOW_MS) + 'ms)');
+
+  { --- 2. wait for the stream to finish (event hand-off, no polling) --- }
+  CheckTrue(Sink.WaitDone(K70_WAIT_BOUND_MS), 'stream finished within ' +
+    IntToStr(K70_WAIT_BOUND_MS) + 'ms');
+
+  CheckTrue(Sink.Count = 3, 'all deltas pushed, none dropped (got ' +
+    IntToStr(Sink.Count) + ')');
+  for I := 0 to 2 do
+    CheckTrue(Sink.TextAt(I) = 'tok' + IntToStr(I + 1), 'delta ' + IntToStr(I) + ' delivered in order');
+  { --- 3. OnStreamEnd exactly once (liveness contract) --- }
+  CheckTrue(Sink.Ends = 1, 'OnStreamEnd fired exactly once');
+  CheckTrue(Sink.LastError = '', 'clean stream reports no terminal error');
+
+  Comp := nil;
+  Submit := nil;
+  Pump.Shutdown;
+  Pump := nil;
+  SinkKeep := nil;
+  Sink := nil;
+end;
 
 var
   T: TTestSuite;
@@ -7365,6 +7579,7 @@ begin
   T.Test('route compaction provider', @TestRouteCompactionProvider);
   T.Test('route local model', @TestRouteLocalModel);
   T.Test('route compat distinct', @TestRouteCompatDistinct);
+  T.Test('K70 push seam releases caller', @TestK70PushSeamReleasesCaller);
   T.Test('route variants json', @TestRouteVariantsJson);
   T.Test('route bind variant', @TestRouteBindVariant);
   T.Test('route overwrite variant', @TestRouteOverwriteVariant);

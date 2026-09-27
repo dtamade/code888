@@ -480,6 +480,149 @@ core 侧动作：**无**。本轮没有改 `nextpas.core`，故不需要 worktre
 （`AGENTS.md` #7 不触发）。异步 turn 若开工，前置反哺仍是本节这条
 （H1 请求写入端 + 状态行接 SSE 的胶水，单源放 core）。
 
+#### 6.8.2 K70 异步 turn 状态机边界规格（2026-09-27 设计 + 部分落地）
+
+##### 6.8.2.1 为什么要拆这条边界
+
+实测（`make bench-turn-real`，44 核，真实出站 HTTP，4 轮一致）：
+
+| N | turn 执行侧 `PoolStarted` | feeder 侧 `FeederLive` | 进程峰值 OS 线程 | 墙钟 |
+|---|---|---|---|---|
+| 128 | 44 | 44 | 137 | 387–397 ms |
+| 256 | 44 | 44 | 137 | 600–645 ms |
+
+turn 执行侧线程数**与 N 无关**（恒 44），但这 44 正是 `ThreadPool(0)` 的
+CPU 核数上限，它反过来**限死了并发度**：同时只有 44 个 turn 在跑 ⇒ 在飞
+HTTP 恒 44 ⇒ `PoolPending` 随 N 涨（84→197）、墙钟随之涨。根因是
+`DrainCompletionObserved`（`code888.runtime.request.pas:79`）的
+`while Comp.NextDelta(D)` 把 **turn 执行线程整段钉在管道读上**：唯一阻塞点
+是 `TLSSECompletion.NextDelta` 里的 `FReader.Read`（`adaptercommon.pas:585`
+），其余全是 CPU。解耦这**一个**等待点，就够把 44 这个天花板拿掉。
+
+##### 6.8.2.2 三仓对照：谁真的把「等模型」从执行线程上摘掉了
+
+路径与行号为子代理逐条核实（70+ 次调用），与
+`docs/reference-codebases.md` §3.15 同一批取证：
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| turn 是什么 | `tokio::spawn` 的 **task**（`core/src/tasks/mod.rs:388`；宿主 `Session::start_task` `:285`） | **Effect fiber**（`Effect.forkIn`，`src/effect/runner.ts:83-90`） | **每 session 一个 OS 线程** `ses-*`，8 MiB 栈（`spawn.rs:2616-2624`） |
+| 等模型期间执行线程 | **让出**（task 在 `await` 处挂起，worker 归调度器） | **让出**（fiber 挂在 `Stream` 上，由 Effect 运行时调度） | **不让出**（整个 turn 在本 session 线程上同步跑完） |
+| 字节流→帧流 | `ByteStream` → `ResponseStream`，**1600 容量有界 mpsc**（`codex-api/src/sse/responses.rs:70`） | `Transport<Body,Prepared,Frame>` + `Framing<Frame>`（`packages/llm/src/route/transport/index.ts:15-22` / `route/framing.ts:19-22`）——**两段显式分离** | 走自有 hub SDK |
+| 出站 HTTP | 全异步 `reqwest`（`http-client/src/client_builder.rs:277`） | 平台 fetch + fiber 挂起 | 异步，但每 session runtime 挂 **16 宽 blocking 池**且 `thread_keep_alive = Duration::MAX`（`xai-tty-utils/src/runtime.rs:32,35,50-54`） |
+| 取消 | 每 turn `CancellationToken`（`tasks/mod.rs:305,369`）+ `AbortOnDropHandle`（`:17,428`）+ 兜底 `handle.abort()`（`:922`，100 ms 宽限 `GRACEFULL_INTERRUPTION_TIMEOUT_MS:67`） | `AbortController` 挂 `Effect.acquireRelease`（`session/llm.ts:361-366`） | `biased select!` cancel 优先 |
+| 全局 LLM 并发门 | **无** | **无** | 子代理准入 32 |
+
+**取舍（AGENTS.md 规则 3）**
+- **借 codex**：turn = 可取消的独立执行单元，等待处让出 worker；取消靠
+  **对象生命周期**传导（token + Drop 哨兵 + 兜底 abort），而不是靠「谁在
+  跑就打断谁」。本仓 turn 与连接已解耦（C4），这一半已经对上了。
+- **借 opencode**：`Framing` 的**两段分离**——字节搬运与帧解码是两个角色。
+  这正是本仓 feeder 层能被**单独记账**（C8.1 `FeederLive`）的结构前提，也是
+  本次新增的推送缝沿用「推已解码帧、而不是让调用方拉原始字节」的理由。
+- **借 codex 的有界背压**：delta 累积必须有界/可让出，拒无界堆积。
+- **拒绝 grok-build**：每 session 一个 OS 线程 + 每线程一个
+  `new_current_thread` runtime + 16 宽永不归还的 blocking 池——线程成本**按
+  构造**随 session 数线性增长。且它证明了一件反直觉的事：**异步的 HTTP 不等于
+  异步的 turn**；把异步 HTTP 装进同步 turn 骨架，线程照样按 session 常驻。
+
+##### 6.8.2.3 状态机边界：IO 与状态的分界
+
+**不变量**：*状态*住在 turn 侧对象里，*等待*发生在 turn 侧对象之外。
+具体到本仓，边界落在唯一的阻塞点上：
+
+```
+                    ┌──────────────── turn 侧（可挂起，持有状态）──────────────┐
+                    │  TTurnMachine                                           │
+   start ──────────▶│  stPrepare → stInferStart ──┐                            │
+                    │                            │ StartPushCompletion       │
+                    │                            │ （非阻塞，立即返回）        │
+                    │  stWaitLLM   ◀─────────────┘                            │
+                    │    ↑ OnStreamEnd 唤醒                                    │
+                    │    └─ stFold → stTools(阻塞，占 worker) → stRetry → …    │
+                    └──────────────────────────────────────────────────────────┘
+                                     │ 字节就绪 + 继续信号（唯一缝）
+                    ┌──────────────── pump 侧（阻塞等待，已单独记账）─────────┐
+                    │  feeder 线程：Read 管道 → SSE 解码 → 推已解码 delta     │
+                    └──────────────────────────────────────────────────────────┘
+```
+
+**缝接口（已落地，`code888.provider.pas`）**
+
+```pascal
+ILLMDeltaSink = interface
+  function OnDelta(const ADelta: TStreamDelta): Boolean;   // False = turn 已停
+  function OnStreamEnd(const AErr: string): Boolean;        // 必到，恰一次
+end;
+
+ILLMCompletionPush = interface
+  function StartPush(const ASink: ILLMDeltaSink;
+    const APump: ILLMPumpSubmit): Boolean;                 // 立即返回
+end;
+
+{ 泵往哪投：故意只暴露「提交回调」，不给线程池类型。实测教训——把
+  IThreadPool 放进低层 code888.provider 会把线程依赖拉进几乎所有单元的
+  依赖图，提前触发 cthreads 初始化，test_provider 直接从 181/0 变成
+  TestK65OpenSSELiveArrival 在 platform_thread_create 处 EAccessViolation
+  （stash 复现已确证是本改动引入，非既有缺陷）。缝只需说「往哪投」，
+  不必说「用哪个池」，由调用方适配自己的池。分层与 codex/opencode 一致：
+  字节/帧层不认调度器。 }
+ILLMPumpSubmit = interface
+  procedure Submit(AProc: TProcedure; AData: Pointer);
+end;
+
+function StartPushCompletion(const AComp: ILLMCompletion;
+  const ASink: ILLMDeltaSink; const APump: ILLMPumpSubmit): Boolean;
+```
+
+**冻结的缝语义**
+1. `StartPush`/`StartPushCompletion` **注册后立即返回**，不等网络。返回
+   False = 无推送能力，调用方**必须**回退拉模型路径。
+2. 推送与拉**互斥**：`StartPush` 之后调用方不得再调 `NextDelta`。
+   `TLSSECompletion.FPushed` 闩住二次 `StartPush`，杜绝两个泵抢同一管道。
+3. `OnStreamEnd` **恰一次**：正常尾、取消、传输错都算；`AErr` 非空 = 以错误
+   收尾。**这是活性契约**——turn 从它恢复，漏一次就挂死。
+4. 推送线程**不是** turn 执行线程，二者**不得互等**。
+5. 有界背压：累积有上限，让出优先于堆积。
+
+**状态机驱动**：`TAsyncLoop`（`nextpas.core.async.loop`）。用
+`PostRef(ACallback: TAsyncCallbackRef, ...)`——匿名方法引用由 core 管生命周期，
+turn 挂起时把自己交出去，唤醒时再被 core 收回，**不需要手工 Retain**。
+
+##### 6.8.2.4 为什么粒度是「一个推理轮」而不是「一个 delta」
+
+`RequestAndFoldResilient` 是**流结束后一次性 fold** 的（`request.pas:170`
+）：`ADeltas` 收齐才 `FoldStreamDeltas`。所以 turn 在流中**不需要**逐 delta
+被调度。缝因此可以「静默累积 + 流尾唤醒一次」，把**每个推理轮的挂起次数
+压到 1**，而不是每个 token 一次。流式上屏不受影响——`FHost.ObserveDelta`
+在泵线程上直接推给呈现层，零延迟。
+
+##### 6.8.2.5 本轮落地边界（诚实交代）
+
+**已落地并门测**：缝接口（`ILLMDeltaSink`/`ILLMCompletionPush`）、
+`TLSSECompletion.StartPush` 原生推送面、通用驱动 `StartPushCompletion`
+（任何 completion 都能用，无需各自实现）、以及门测
+`TestK70PushSeamReleasesCaller`（`tests/provider/test_provider.lpr`）——
+它用一个**刻意阻塞 300ms** 的 completion 证明：调用方在 **80ms 内**返回
+（即执行线程被释放），三个 delta 按序到达，`OnStreamEnd` 恰一次。
+
+**未落地**：`TTurnMachine` 本体与 `TTurnRunner.Run` 的改写。原因与实测
+边界见下：turn 的同步调用链有 6 层（`TurnTaskProc` → `RunTurnAsync` →
+`Handle` → `TRuntimeTurnHost` → `TTurnRunner.Run` →
+`RequestAndFoldResilient` → `DrainCompletionObserved`），且
+`RequestAndFoldResilient` 有 5 处调用方（`runtime.turn` / `runtime.ops` /
+`runtime.subagent` / `runtime.compact` / `runtime.hosts`）。要挂起，**这 6 层
+每一层的栈帧状态都得可恢复**，否则 resume 无处可回。这是数百行量级、对皇冠
+jewel 路径的重构，必须先冻结状态机的错误/取消/重试语义再动手，不能边写边定。
+
+因此：**turn 侧线程数目前仍是 44，本轮没有让它下降。** 缝是它的前置条件，
+不是它本身。下一刀 = 按本节规格实现 `TTurnMachine`，先只切
+`runtime.turn` 一条链，其余 4 处调用方保留同步路径。
+
+**core 侧动作**：本节**无**新增反哺。`TAsyncLoop.PostRef` 与有界 mpsc 语义
+core 现货即可（§6.8.1 已登记的异步 HttpClient 仍是更大的一笔，未执行）。
+
+
 ---
 
 ## 7. 双仓协作检查清单

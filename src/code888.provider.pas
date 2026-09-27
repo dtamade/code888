@@ -79,6 +79,73 @@ type
     procedure Cancel;
   end;
 
+  { -- K70 push seam: the "bytes ready + continue signal" face of the LLM
+    -- outbound. Pulling (ILLMCompletion.NextDelta) pins the turn's execution
+    -- thread to the pipe read for the whole model response: measured, the
+    -- turn pool holds 44 workers on a 44-core box, independent of N, and
+    -- that ceiling then caps concurrency (bench-turn-real: N=128 and N=256
+    -- both show turn-side 44; wall 397ms vs 645ms).
+    --
+    -- The push face inverts that: the source reads bytes and decodes frames
+    -- on ITS OWN side (the outbound feeder thread, already accounted
+    -- separately by C8.1), then
+    --   * pushes each decoded delta to the sink (streaming display is
+    --     unchanged, zero added latency), and
+    --   * pushes exactly one OnStreamEnd at end of stream.
+    -- The turn releases its execution thread while waiting and is woken
+    -- once when the stream ends.
+    --
+    -- Anchors: opencode "Transport<Body,Prepared,Frame> + Framing<Frame>"
+    -- (bytes->frames split, waiting handed to the runtime, no execution
+    -- thread parked); codex "ByteStream -> ResponseStream" bounded channel
+    -- (bounded backpressure, unbounded accumulation rejected). Rejected:
+    -- grok-build, one OS thread per session running the whole turn.
+    --
+    -- Frozen semantics:
+    --   * OnDelta returns False = turn has stopped (cancelled/terminal);
+    --     the source must stop pushing and wind up.
+    --   * OnStreamEnd is called EXACTLY once (normal tail, cancel, and
+    --     transport error all count), AErr non-empty means the stream ended
+    --     in error. The turn resumes from it, so this is a liveness
+    --     contract, not a nicety.
+    --   * The pushing thread is NOT the turn execution thread; the two must
+    --     never block waiting on each other. }
+  ILLMDeltaSink = interface
+    ['{A7C88804-0E01-4F18-9B01-C0DE888F0700}']
+    function OnDelta(const ADelta: TStreamDelta): Boolean;
+    function OnStreamEnd(const AErr: string): Boolean;
+  end;
+
+  { Push face: StartPush registers the sink and returns IMMEDIATLY without
+    waiting on the network. The wait happens on a pump thread (APump), never
+    on a turn execution thread. APump = nil means no push capability and the
+    caller must fall back to the pull path. }
+  { Typed pump entry point. Typed (not TProcedure) so the seam can pass a
+    plain `procedure(AData: Pointer)` straight through, matching core's
+    TThreadProc without a wrapper. }
+  TPumpProc = procedure(AData: Pointer);
+
+  ILLMPumpSubmit = interface
+    ['{A7C88804-0E01-4F18-9B01-C0DE888F0702}']
+    procedure Submit(AProc: TPumpProc; AData: Pointer);
+  end;
+
+  ILLMCompletionPush = interface
+    ['{A7C88804-0E01-4F18-9B01-C0DE888F0701}']
+    function StartPush(const ASink: ILLMDeltaSink;
+      const APump: ILLMPumpSubmit): Boolean;
+  end;
+
+  { Where the push pump runs. Declared as a plain submit callback rather than
+    a thread pool on purpose: code888.provider is a LOW-LEVEL unit used by
+    almost everything, and giving it a nextpas.core.thread dependency pulls
+    threading into the unit graph early enough to break cthreads
+    initialization order for unrelated suites (measured: test_provider went
+    181/0 -> EAccessViolation in TestK65OpenSSELiveArrival at
+    platform_thread_create). The seam only needs to say WHERE to post, not
+    WHICH pool; the caller adapts its own pool. Same layering as
+    codex/opencode: the byte/frame layer does not know the scheduler. }
+
   TLLMProvider = interface
     ['{A7C88801-0D22-4F18-9B01-C0DE888F0001}']
     procedure SetAPIKey(const Key: string);
