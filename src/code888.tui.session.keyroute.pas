@@ -53,7 +53,8 @@ uses
   code888.tui.review,
   code888.tui.session.state,
   code888.tui.session.tree,
-  code888.tui.session.view;
+  code888.tui.session.view,
+  code888.tui.session.view.frame;
 
 type
   PTuiState = ^TTuiState;

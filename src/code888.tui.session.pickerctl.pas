@@ -31,7 +31,9 @@ uses
   code888.tui.app,
   code888.tui.theme,
   code888.tui.layout,
-  code888.tui.session.picker;
+  code888.tui.session.picker,
+  code888.tui.session.view.picker,
+  code888.tui.session.view.review;
 
 type
   TSessionLayout = code888.tui.layout.TTuiLayout;

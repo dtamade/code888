@@ -96,7 +96,15 @@ uses
   code888.tui.session.export,
   code888.tui.session.picker,
   code888.tui.session.view,
-  code888.version;
+  code888.version,
+  code888.tui.session.view.anim,
+  code888.tui.session.view.confirm,
+  code888.tui.session.view.coord,
+  code888.tui.session.view.fold,
+  code888.tui.session.view.frame,
+  code888.tui.session.view.panel,
+  code888.tui.session.view.seam,
+  code888.tui.session.view.slash;
 
 { 会话窄口别名（TSession* 经 view facet 转出口；与叶单元直引同 underlying
   类型，兼容；瘦身未走藏 uses 路线，字段改名保留减少 churn）。 }
@@ -170,7 +178,7 @@ type
 type
   { 刀 44：hover 目标枚举单源见 session.view（THoverTarget；
     此处别名沿用，调用点零改）。 }
-  THoverTarget = code888.tui.session.view.THoverTarget;
+  THoverTarget = code888.tui.session.view.seam.THoverTarget;
 
   TuiSession = class
   private

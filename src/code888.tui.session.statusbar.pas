@@ -33,7 +33,9 @@ uses
   code888.tui.port,
   code888.tui.session.state,
   code888.tui.session.view,
-  code888.tui.theme;
+  code888.tui.theme,
+  code888.tui.session.view.anim,
+  code888.tui.session.view.status;
 
 type
   PTuiState = ^TTuiState;

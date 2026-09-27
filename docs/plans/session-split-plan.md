@@ -374,18 +374,18 @@ TuiSession = class                     // public API 一字不改
 - 渲染逐字节不变；bench 四阈不回退；门测**数量不减**（搬迁不删用例）
 - `session.view`（3164 行）**另起一刀**，不与本方案混做
 
-### 6.1 终值对账（2026-09-28 实测，末刀 S45i 之后）
+### 6.1 终值对账（2026-09-28 实测，S45i 七刀 + S45j 刀 8 之后）
 
 | 判据 | 目标 | 实测终值 | 结论 |
 |---|---:|---:|---|
 | `session.pas` 行数 | ≤ 1200 | **2598** | **未达标**，处置见 §6.2 |
 | `session.pas` 方法数 | ≤ 60 | **220** | **未达标**，处置见 §6.2 |
-| 新单元行数 | ≤ 600 | 12 个新建单元，**最大 691**（`session.tree`） | **1 个超 15%**，其余达标 |
+| 新单元行数 | ≤ 600 | 12 个会话单元，最大 691（`session.tree`）；17 个 `view.*` 单元，最大 477（`hover`） | **1 个超 15%**，其余达标 |
 | public 段零 hunk | 0 | 0（七次逐字节核对，18163 字节） | **达标** |
-| 渲染逐字节 | 不变 | 两尺寸各 39 帧 × 2 轮 = 78 帧全等 | **达标** |
+| 渲染逐字节 | 不变 | S45j：两尺寸各 40 帧、diff 0 字节；S45i：两尺寸各 39 帧 × 2 轮 | **达标** |
 | bench 四阈 | rc=0 | rc=0，阈值文件零改动 | **达标** |
-| 门测条数 | 不减 | 915 → **916**（刀 6 补 1 条真门测） | **达标** |
-| `session.view` 不在本方案内 | — | 未动 | **达标** |
+| 门测条数 | 不减 | 915 → **916**（刀 6 补 1 条真门测）；S45j 后仍 916 | **达标** |
+| `session.view`（3164 行）另起一刀 | — | S45j 已落：3164 → 110 行 / 零实现体 | **达标** |
 
 ### 6.2 「≤1200 行 / ≤60 方法」与「public 面冻结」的张力——处置结论
 
@@ -415,10 +415,17 @@ TuiSession = class                     // public API 一字不改
 
 ### 6.3 仍挂账的
 
-- `code888.tui.session.view`（3164 行）**另起一刀**——按原判据不与本方案混做，
-  仍是 M13 下一刀的方向。
+- ~~`code888.tui.session.view`（3164 行）另起一刀~~ —— **S45j 已落**（见 §8）：
+  3164 行 / 146 个纯函数切成 16 个函数单元 + 1 个 seam 契约单元，本单元退成
+  110 行、零实现体的类型门面。
+- **刀 9（S45k）**：13 个消费者改用本地类型别名直指叶单元，
+  `code888.tui.session.view` 整个删除。验收判据 =
+  `grep -rl "code888\.tui\.session\.view" src/` 归零。刀 8 已把前提铺好
+  （叶单元只说叶类型名、不再依赖门面；31 个门面别名是刀 9 唯一要处理的东西）。
 - 12 个新建子单元中 `session.tree`（691 行）超 600 行目标 15%，超出部分是随代码
   一起搬走的判据域文档注释；判定为可接受（单一关注点仍然成立），未强行拆。
+- `session.pas` 的 2598 行 / 220 方法与 ≤1200 / ≤60 的张力按 §6.2 结论挂着：
+  冻结优先于数字，进一步压缩属独立的 API 变更评估。
 
 ## 7. 风险与止损
 
@@ -432,10 +439,147 @@ TuiSession = class                     // public API 一字不改
 
 止损线：任一刀门红就**停在那刀**，不叠加后续刀。
 
-## 8. 不做的事
+## 8. 刀 8 设计：`session.view` 按关注点分片（三仓对照，2026-09-28）
+
+`code888.tui.session.view.pas` = **3164 行 / 146 个纯函数 / 31 个类型别名**，
+是 TUI 层最大的文件，也是本方案唯一挂账的单元。实测扇出代价：
+
+| 消费者 | 调用 `SessionView*` 次数 | 代价 |
+|---|---:|---|
+| `session.pas` | 23 | |
+| `pointerctl.pas` | 22 | |
+| `review.pas` | 9 | |
+| `paste.pas` | 7 | |
+| `statusbar.pas` | 6 | |
+| `subviews.pas` | 5 | |
+| `nodemodal.pas` / `pickerctl.pas` | 4 / 2 | |
+| `keyroute` / `composer` / `completion` | 1 / 1 / 1 | |
+| **`tree.pas` / `fold.pas`** | **0 / 0** | **零函数调用，却各自 `uses` 整个 3164 行** |
+| **测试（`tests/` 全部）** | **0** | 测试只碰 5 个裸几何 helper，且只有一个文件用 |
+
+结论很清楚：**类型仓库 + 函数仓库合居**是病根。`tree` / `fold` 为了
+`TSessionResponseTree` 这一个类型别名，被迫编译整个单元。
+
+### 8.1 三仓对照
+
+| 维度 | codex | opencode | grok-build | 对 code888 的结论 |
+|---|---|---|---|---|
+| 渲染/view 层怎么分 | 按关注点，四层树（`render` 原语层 2611 行 → `Renderable` trait → 每关注点一文件）；`chatwidget/` 68 文件、**中位数几百行** | 按「层/角色」分（`routes` / `component` / `ui` / `context` / `util`），实际规则是**「谁被复用」**而非关注点 | 三层：渲染原语 `render/`（15 文件 42714 行）→ `scrollback/`（58 文件）→ view-model | **三家都是按关注点切、文件级细粒度**，与本方案同向 |
+| 类型归属 | **TUI 内部不存在共享 types 层**，类型与绘制函数同文件 | 全 TUI **无 `types.ts` / `props.ts`**，props 一律就近定义在组件上方 | 同进程视图类型留在消费它的模块；`*_types` crate 只为**跨进程线格式**而开 | **三票一致**：不设共享类型仓库 |
+| 共享纯函数层规模 | `render/` 2611 行；**真正纯的只有 `line_utils.rs` 76 行** | `util/` 24 个模块**最大 193 行** | `render/` 15 文件，但 `line_utils.rs` 503 行 | 共享原语层应**小到几十~百行**，不是几千行 |
+| 依赖 enforced 在哪 | ❌ 无分层约束（`app.rs:850` 渲染时 `mem::replace` 触发 reflow）；真正 enforced 的是 **701 个 golden snapshot** | ❌ 渲染层直接 `sync.set("mcp", …)`；唯一单向墙是 plugin API 类型 | ✅ **crate 依赖方向编译期强制**（pager 依赖 pager-render，反向不存在）；❌ 无架构测试 | code888 的 `check-modules.sh` 就是我们的「crate 依赖方向」，靠它兜底 |
+| 有没有行数政策 | ✅ `AGENTS.md:49-57`：目标 <500 LoC、>800 另开新模块——**但零 lint 零测试背书**，结果 `chat_composer.rs` **13050 行**原样躺着，AGENTS 自己把它列成「惯犯」 | ❌ 无行数 lint；且 `AGENTS.md:25` 方向相反（`Do not extract single-use helpers preemptively`） | ❌ 全仓无行数上限政策；唯一软约束是**每个文件顶一句 `//!` 职责声明** | **行数政策必须落成脚本**（code888 已有 `check-modules.sh` 模式可抄） |
+| re-export 桶 | ✅ 手写显式（`status/mod.rs` **37 行**是干净样板）；全 crate glob 桶仅 13 处且集中一处 | ✅ 三行 shim（`component/prompt/frecency.tsx` = 1 行 `export * from …`），但留下 0 字节死文件 | ✅ `pub use types::*;` 转出 | 抄 codex `status/mod.rs`：**显式、不用 glob、不生成** |
+
+**借鉴**：
+
+1. **按关注点切、文件级细粒度**（三家共识）——`session.view` 拆成十几个
+   200 行上下的单元，比「一个 3164 行」更接近三家任何一家的实际形态。
+2. **类型跟着消费者走，不设共享类型仓库**（三家一致）——这是治 `tree` /
+   `fold` 零调用却拉 3164 行的根。
+3. **共享原语层压到几十~百行**（codex 76 行 / opencode 193 行）——5 个几何
+   helper 独立成 `session.view.geom`，不混进任何关注点单元。
+4. **每个文件头一句职责声明**（grok-build 全仓唯一软约束）——沿用本仓
+   既有格式：头注释写清「持有什么 / 不持有什么 / 纯度」。
+5. **显式手写 re-export，不用 glob、不用生成**（codex `status/mod.rs`）。
+
+**明确拒绝**：
+
+1. **拒绝 codex 的「只加不拆」策略**。codex `AGENTS.md:50` 原话是
+   `Prefer adding new modules instead of growing existing ones`——**阻止增长，
+   不是拆现存大文件**；代价是 `chat_composer.rs` 13050 行、
+   `resume_picker.rs` 6911 行原样躺在仓库里，AGENTS 自己把这 5 个文件列成
+   「已知惯犯」。本方案要解决的正是这个，**不学**。
+2. **拒绝 opencode 的「部分拆分」**。其 `routes/session/index.tsx` 2706 行
+   拆了一半（15 个工具渲染器 + 6 个 parser 留在原地），导致
+   `test/cli/tui/inline-tool-wrap-snapshot.test.tsx:10-17` 必须从一个巨型模块
+   里**同时 import 纯函数和 JSX**。opencode 调研结论原话：「你的 3164 行
+   应该一次切干净，切一半比不切更糟（依赖方向变成两套）」。**一次切干净**。
+3. **拒绝「把行数政策当成分层架构」**。codex 的 500/800 LoC 是散文、零
+   enforcement，所以我们这边必须把边界落进 `check-modules.sh`。
+4. **拒绝「渲染层可读可写状态」**。codex `app.rs:850-859` 在渲染函数里
+   `mem::replace` 并触发 reflow；grok-build `AgentView::draw(&mut self)`
+   渲染时 `self.scrollback.begin_frame()`；opencode `context/sync.tsx:560`
+   把裸 setter 挂在公共面上。code888 的 reducer 方向是对的，**保留**。
+
+**语言栈差异**（三家都给的同一条警告）：Rust 的 `mod` 私有可见性 + clippy
+`disallowed_methods` + insta golden snapshot 是三件编译期/门测兜底，Pascal
+都没有等价物。所以本次拆分**必须自带兜底**：(a) 依赖边走 `check-modules.sh`
+；(b) 渲染等价性走真 TTY 逐字节抓屏（替代 insta）；(c) 跨单元调用边先算一遍
+环路，确认无环再动。
+
+### 8.2 切分方案（16 个函数单元 + 1 个 seam 契约单元）
+
+跨单元调用边先算过：**`frame ↔ hover` 与 `misc ↔ frame` 两处是环**，靠把
+共享坐标/跟随态下沉到 `coord` 消解；`misc → panel` 的 `ToolRowText` 归位
+`panel`；`PickerPreviewRows` 原被名字里的 `Review` 误导，实为抽屉预览，归
+`picker`。解环后各单元间只有单向依赖，实测 19 条族内边、无环。
+
+落地时又发现两处环，都在**类型**这一层，一并记在这里：
+
+- `state → hover`（要写 `THoverTarget`）而 `hover → state`（要读
+  `TSessionHover`）。共享词汇必须落在双方都够得着、又不依赖任何一方的
+  地方，故 `THoverTarget` 归 `seam`。
+- 搬走的函数签名里有 `TSessionTheme` / `TSessionLayout` 这类门面别名。
+  叶单元若 `uses session.view` 取别名，就和「`session.view` 反过来要
+  `uses` 叶单元」构成环。
+
+| 单元 | 内容 | 函数 | 落地行 |
+|---|---|---:|---:|
+| `session.view.geom` | 5 个几何/截断 helper（`BoxWidthX`/`CenterBox`/`BottomBox`/`ClipToWidth`/`ClipToWidthEllipsis`） | 5 | 113 |
+| `session.view.coord` | 跟随态 + 首行/命中定位/滚轮锚点；持 `TNavTickCellRec`/`TNavTickCellJump` | 6 | 135 |
+| `session.view.sel` | 选区判据（选区命中/行选/锚点归一） | 8 | 85 |
+| `session.view.fold` | 折叠投影（FoldOptions/TreeFoldSpans/ChromeRows/FoldContains/RootReqState/LastRoot）+ 树/图构建窄口；持 `TSessionTreeSpanArray` | 8 | 155 |
+| `session.view.hover` | hover 命中/高亮/鼠标；持 `TSessionClickAction` | 11 | 477 |
+| `session.view.frame` | 帧装配 + 视口渲染 + 派发 + 键路映射 + 导航环 + hint 带 | 12 | 344 |
+| `session.view.modal` | 对话模态绘制 + 动作派发 | 3 | 291 |
+| `session.view.panel` | 工作台容器 + 切换条 + 侧栏四面板 + 补全面板 | 17 | 326 |
+| `session.view.slash` | slash 菜单标记/分组/浮层/整框 | 10 | 303 |
+| `session.view.review` | 复核纯函数群 | 14 | 278 |
+| `session.view.picker` | `/resume` 抽屉布局/列表/预览/整框 | 4 | 208 |
+| `session.view.subview` | todo / plan / subagents 子视图正文与行渲染 | 19 | 323 |
+| `session.view.status` | 状态行整框/区间/文本 | 5 | 112 |
+| `session.view.confirm` | 确认框七件 | 7 | 100 |
+| `session.view.anim` | 动画帧/spinner/呼吸/shimmer/脏标记 | 8 | 89 |
+| `session.view.image` | 图片占位/形状/mime 映射/剪贴板读图 | 9 | 109 |
+| `session.view.seam` | **纯类型**：view↔session 的 27 个注入契约 + `THoverTarget`。零函数 | 0 | 101 |
+
+合计 146 个函数、3549 行（原 3164 行单文件）。单元数 16 → 17：多了
+`sel` / `image` 两个原本混在大簇里的小簇，以及新增的 `seam`。
+
+**三条切分原则**（直接对应「方便迭代和装配」）：
+
+1. **叶单元只说叶类型名。** 29 条门面别名（`TSessionTheme` 等）在搬走的
+   函数里一律换回底层 `TTuiTheme` 并 `uses` 叶单元。Pascal 类型别名完全
+   透明，调用点零改动，叶单元却不再依赖门面——刀 9 删门面才有前提。
+2. **注入契约单独成单元。** 27 个 `of object` 契约原先和实现函数混在
+   一起，读的人看不出「这一层到底要 session 递给它什么」。`seam` 一处
+   看全装配接口：换 session 实现只动它；加新面板只往它加一条。
+   三仓都没有把注入契约单独成文件，这是本仓比三家多走的一步。
+3. **真类型跟着用它的单元走。** `TSessionClickAction` → hover、
+   `TNavTickCellRec/Jump` → coord、`TSessionTreeSpanArray` → fold。
+
+### 8.3 分两刀落地（每刀一个提交、每刀全套门）
+
+- **刀 8（S45j）✅ 已落**：建 17 个单元，146 个函数体 + 5 个 helper + 31 个真
+  类型全部搬出；13 个消费者**只加 `uses` 行、零调用点改动**；`session.view`
+  退成**零实现的类型门面**（110 行 / 31 个类型别名 + 1 个 `THoverTarget`
+  别名）。实测：17 个单元共 3549 行、`session.view` 3164 → 110；
+  门测 **916 用例 0 失败**、check-modules rc=0；负例把 `geom` 的省略号宽度
+  决策改坏 → `test_review_fixes` 1 失败红、还原 11 全绿；抓屏 152×36 与
+  200×50 各 **40 帧逐字节相同、diff 0 字节**；bench 门 rc=0、阈值文件零改动。
+- **刀 9（S45k）**：每个消费者改用**本地类型别名直指叶单元**，
+  `session.view` 整个删除；`tree` / `fold` 从此**零依赖**该族。
+  验收判据 = `grep -rl "code888\.tui\.session\.view" src/` 归零。
+
+两刀之间 `session.view` 的类型别名是唯一的过渡形态——它不违反「类型跟着
+消费者走」的方向（每个消费者最终自己声明），只是刀 8 为了零调用点改动
+而留的桥。刀 9 收掉它。
+
+## 9. 不做的事
 
 - 不改 `TuiSession` public API、不改渲染字节
 - 不在搬迁刀里夹带行为改动（重构与行为改动分开提交）
 - 不动 `check-modules` 白名单
-- 不趁机拆 `session.view`（另起一刀）
+- 刀 8 之前不动 `session.view`（另起一刀；见 §8 的三仓对照与切分方案）—— 刀 8 已按 §8 落地
 - 不把已拆出的 9 个子单元重排

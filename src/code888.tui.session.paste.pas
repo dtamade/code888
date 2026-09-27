@@ -26,7 +26,8 @@ uses
   nextpas.core.base,
   nextpas.core.tui.widget.input_editor,
   code888.tui.app,
-  code888.tui.session.view;
+  code888.tui.session.view,
+  code888.tui.session.view.image;
 
 type
   PTuiState = ^TTuiState;

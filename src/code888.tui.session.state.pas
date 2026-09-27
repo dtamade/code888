@@ -23,7 +23,8 @@ uses
   code888.tui.app,
   code888.tui.app.status,
   code888.tui.scrollback.types,
-  code888.tui.tree.nav;
+  code888.tui.tree.nav,
+  code888.tui.session.view.seam;
 
 type
   { t16 stable-prefix 守卫快照（计数量化 + 首尾 Id + 会话 Id + 尾长 + 世代；

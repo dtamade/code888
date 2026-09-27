@@ -1,0 +1,113 @@
+{ 刀 8（S45j）—— 浮层几何与显示宽截断**共享原语**。
+
+  持有什么：**什么都不持**——五个纯函数（宽度钳制 + X 居中 / Y 居中 / Y 底锚 /
+    按宽截断 / 按宽截断加省略号），无状态、无资源、无异常逃逸。
+  不持有什么：任何关注点知识。它不知道 slash 菜单、抽屉、工作台、复核的
+    存在，只认 `TTuiLayout` 的 rect 与一串字符串。
+
+  纯度：宽计算复用 core 的 `StringDisplayWidth` / `TruncateToWidth`；钳制与
+    居中的判据是本单元唯一的自有决策。
+
+  三仓对照：共享原语层必须小到几十~百行（codex `render/line_utils.rs`
+    76 行 / opencode `util/` 最大 193 行 / grok-build `render/line_utils.rs`
+    503 行）——`session.view` 原本 3164 行，共享面占了 3164 是病根。
+}
+unit code888.tui.session.view.geom;
+
+interface
+
+uses
+  code888.tui.layout,
+  code888.tui.scroll,
+  nextpas.core.text,
+  nextpas.core.text.width,
+  nextpas.core.tui.base,
+  nextpas.core.tui.buffer;
+
+procedure BoxWidthX(const ALayout: TTuiLayout; AMaxW, AMinW: Integer;
+  out ABoxW, AX: Integer);
+
+function CenterBox(const ALayout: TTuiLayout; AMaxW, ABoxH: Integer;
+  AMinW: Integer = 0): TRect;
+
+function BottomBox(const ALayout: TTuiLayout; AMaxW, ABoxH: Integer;
+  AMinW: Integer = 0): TRect;
+
+function ClipToWidth(const S: string; AWidth: Integer): string;
+
+function ClipToWidthEllipsis(const S: string; AWidth: Integer): string;
+
+implementation
+
+procedure BoxWidthX(const ALayout: TTuiLayout; AMaxW, AMinW: Integer;
+  out ABoxW, AX: Integer);
+begin
+  ABoxW := ALayout.Scrollback.Width;
+  if ABoxW > AMaxW then
+    ABoxW := AMaxW;
+  if ABoxW < AMinW then
+    ABoxW := AMinW;
+  AX := ALayout.Scrollback.X + (ALayout.Scrollback.Width - ABoxW) div 2;
+  if AX < ALayout.Scrollback.X then
+    AX := ALayout.Scrollback.X;
+end;
+
+function CenterBox(const ALayout: TTuiLayout; AMaxW, ABoxH: Integer;
+  AMinW: Integer = 0): TRect;
+var
+  LBoxW, LX, LY: Integer;
+begin
+  BoxWidthX(ALayout, AMaxW, AMinW, LBoxW, LX);
+  LY := ALayout.Scrollback.Y +
+    (ALayout.Scrollback.Height - ABoxH) div 2;
+  if LY < ALayout.Scrollback.Y then
+    LY := ALayout.Scrollback.Y;
+  Result := TRect.Make(LX, LY, LBoxW, ABoxH);
+end;
+
+function BottomBox(const ALayout: TTuiLayout; AMaxW, ABoxH: Integer;
+  AMinW: Integer = 0): TRect;
+var
+  LBoxW, LX, LY: Integer;
+begin
+  BoxWidthX(ALayout, AMaxW, AMinW, LBoxW, LX);
+  LY := ALayout.Scrollback.Bottom - ABoxH - 1;
+  if LY < ALayout.Scrollback.Y then
+    LY := ALayout.Scrollback.Y;
+  Result := TRect.Make(LX, LY, LBoxW, ABoxH);
+end;
+
+function ClipToWidth(const S: string; AWidth: Integer): string;
+begin
+  if (S = '') or (AWidth <= 0) then
+  begin
+    if AWidth <= 0 then
+      Exit('');
+    Exit(S);
+  end;
+  if Integer(StringDisplayWidth(S)) > AWidth then
+    Result := TruncateToWidth(S, AWidth)
+  else
+    Result := S;
+end;
+
+function ClipToWidthEllipsis(const S: string; AWidth: Integer): string;
+begin
+  if (S = '') or (AWidth <= 0) then
+  begin
+    if AWidth <= 0 then
+      Exit('');
+    Exit(S);
+  end;
+  if Integer(StringDisplayWidth(S)) > AWidth then
+  begin
+    { 省略号占一列：先收一列再补 '…'，保证结果显示宽 ≤ AWidth }
+    if AWidth <= 1 then
+      Exit('…');
+    Result := TruncateToWidth(S, AWidth - 1) + '…';
+  end
+  else
+    Result := S;
+end;
+
+end.

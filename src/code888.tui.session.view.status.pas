@@ -1,0 +1,112 @@
+{ 刀 8（S45j）—— 状态行纯绘制面：整框、文本区间、截断与工作台后缀。
+
+  持有什么：**什么都不持**。预览文本与行模型由形参传入
+    （`session.statusbar` 装配后传入）。
+  不持什么：预览文本的**组装**（单源在 `session.state` 的
+    `SessionStatusPreviewText`）、动画帧（`anim`）。
+
+  纯度：区间几何与截断判据在本单元；文本组装不重算。
+}
+unit code888.tui.session.view.status;
+
+interface
+
+uses
+  code888.tui.layout,
+  code888.tui.session.view.anim,
+  code888.tui.theme,
+  nextpas.core.tui.buffer,
+  nextpas.core.tui.color,
+  nextpas.core.tui.style;
+
+procedure SessionViewStatusLineRender(ABuf: TBuffer; LX0, LXMax, LStatusY: Integer;
+  const AText, ASpin: string; AAvail: Integer; AAnimOn: Boolean;
+  AFrame: QWord; const ATheme: TTuiTheme);
+
+{ 状态行工作台后缀纯函数（预览 + 双空格 + 快捷键提示；与旧内联逐字节一致）。 }
+function SessionViewStatusWBText(const APreview: string): string;
+
+{ 状态行截断纯函数（预留动画 7 列，spinner 永不被砍；与旧内联逐字节一致）。 }
+function SessionViewStatusTruncated(const AText: string; AAvail: Integer): string;
+
+procedure SessionViewStatusSpan(const ALayout: TTuiLayout; AWorkbench: Boolean;
+  APad: Integer; out AX0, AXMax: Integer);
+
+{ 状态行主体+spinner 后缀纯函数（截断预留动画 7 列；动画关则无后缀）。 }
+function SessionViewStatusBodyText(const APreview, ASpin: string;
+  AAvail: Integer; AAnimOn: Boolean): string;
+
+implementation
+
+procedure SessionViewStatusLineRender(ABuf: TBuffer; LX0, LXMax, LStatusY: Integer;
+  const AText, ASpin: string; AAvail: Integer; AAnimOn: Boolean;
+  AFrame: QWord; const ATheme: TTuiTheme);
+var
+  LStyle: TStyle;
+  LShimmer: Single;
+  LBandPos, LEnd: Integer;
+  LBody: string;
+begin
+  if AAnimOn then
+    LStyle := StyleFg(ColorInterp(ATheme.Dim, ATheme.RowFocus,
+      SessionViewBreathing(AFrame)))
+  else
+    { WORKBENCH §3.1：状态行 = 容器内最暗层（Surface 底）。FillRect 只铺到
+      LXMax，但主体 SetString 的 fg-only 风格只覆写文本列，后续空格列的
+      Surface 底由本处整段重铺保证（否则尾部留 bg0，见 three-band 门测）。 }
+    LStyle := StyleFgBg(ATheme.Dim, ATheme.Surface);
+  LBody := SessionViewStatusBodyText(AText, ASpin, AAvail, AAnimOn);
+  ABuf.SetString(LX0, LStatusY, LBody, LStyle);
+  if not AAnimOn then
+    Exit;
+  LShimmer := SessionViewShimmer(AFrame);
+  SessionViewShimmerBand(LShimmer, System.Length(LBody), LBandPos, LEnd);
+  if LEnd > LBandPos then
+    ABuf.SetString(LX0 + LBandPos, LStatusY,
+      System.Copy(LBody, LBandPos + 1, LEnd - LBandPos),
+      ThemeStyleFocus(ATheme));
+  if SessionViewStatusCursorOn(LBody, AAvail) then
+    ABuf.SetString(LX0 + System.Length(LBody), LStatusY, '▍',
+      StyleFg(ColorInterp(ATheme.Dim, ATheme.RowFocus,
+      SessionViewBreathing(AFrame))));
+end;
+
+function SessionViewStatusWBText(const APreview: string): string;
+begin
+  Result := APreview + '  ' +
+    'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
+end;
+
+function SessionViewStatusTruncated(const AText: string; AAvail: Integer): string;
+begin
+  Result := AText;
+  if System.Length(Result) > AAvail - 7 then
+    Result := System.Copy(Result, 1, AAvail - 7);
+end;
+
+procedure SessionViewStatusSpan(const ALayout: TTuiLayout; AWorkbench: Boolean;
+  APad: Integer; out AX0, AXMax: Integer);
+begin
+  if AWorkbench then
+  begin
+    AX0 := ALayout.Workbench.X + 2 + APad;
+    AXMax := ALayout.Workbench.X + ALayout.Workbench.Width - 2 - APad;
+  end
+  else
+  begin
+    AX0 := ALayout.Status.X + APad;
+    AXMax := ALayout.Status.X + ALayout.Status.Width - APad;
+  end;
+  if AXMax < AX0 then
+    AXMax := AX0;
+end;
+
+function SessionViewStatusBodyText(const APreview, ASpin: string;
+  AAvail: Integer; AAnimOn: Boolean): string;
+begin
+  Result := SessionViewStatusTruncated(APreview, AAvail);
+  if AAnimOn then
+    Result := Result + ' ' + ASpin;
+end;
+
+end.

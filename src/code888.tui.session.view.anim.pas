@@ -1,0 +1,89 @@
+{ 刀 8（S45j）—— 动画与脏标记窄口。
+
+  持有什么：**什么都不持**。
+  不持什么：动画的时钟真源（`FClock` 由会话侧持有，按值传 NowSec）。
+
+  纯度：全部薄转发到 `code888.tui.motion` / `code888.tui.dirty`——本单元
+    的存在意义是**让渲染面不直调叶单元**（t17b 起的既定分层）。
+}
+unit code888.tui.session.view.anim;
+
+interface
+
+uses
+  code888.tui.dirty,
+  code888.tui.motion,
+  nextpas.core.tui.buffer;
+
+{ t17b：motion 窄口（session 动画帧/ spinner /呼吸/shimmer 唯一入口）。 }
+function SessionViewAnimFrame(ANowSec: Double): QWord;
+
+function SessionViewSpinnerChar(AFrame: QWord): string;
+
+function SessionViewBreathing(AFrame: QWord): Single;
+
+function SessionViewShimmer(AFrame: QWord): Single;
+
+{ 渲染时钟门纯函数（动画开关 ∧ 非拖拽 ∧ turn 活跃；三调用点同谓词）。 }
+function SessionViewAnimGate(AAnimEnabled, AScrollDrag,
+  ATurnActive: Boolean): Boolean;
+
+{ t17b：dirty 窄口（直写 cell 后的行标记唯一入口）。 }
+procedure SessionViewMarkDirty(ABuf: TBuffer; AY: Integer);
+
+{ shimmer 扫描带纯函数（band=5；末端钳制文本长；与旧内联逐字节一致）。 }
+procedure SessionViewShimmerBand(AShimmer: Single; ATextLen: Integer;
+  out ABandPos, AEnd: Integer);
+
+{ 呼吸光标可见判定纯函数（文本+1 列仍在区间内；与旧内联逐字节一致）。 }
+function SessionViewStatusCursorOn(const AText: string; AAvail: Integer): Boolean;
+
+implementation
+
+function SessionViewAnimFrame(ANowSec: Double): QWord;
+begin
+  Result := Trunc(ANowSec * kMotionFps);
+end;
+
+function SessionViewSpinnerChar(AFrame: QWord): string;
+begin
+  { 每字符 3 字节（kSpinnerFrames UTF-8），按字符取；薄转发零额外状态。 }
+  Result := System.Copy(kSpinnerFrames, SpinnerFrame(AFrame) * 3 + 1, 3);
+end;
+
+function SessionViewBreathing(AFrame: QWord): Single;
+begin
+  Result := BreathingT(AFrame);
+end;
+
+function SessionViewShimmer(AFrame: QWord): Single;
+begin
+  Result := ShimmerScan(AFrame);
+end;
+
+function SessionViewAnimGate(AAnimEnabled, AScrollDrag,
+  ATurnActive: Boolean): Boolean;
+begin
+  Result := AAnimEnabled and (not AScrollDrag) and ATurnActive;
+end;
+
+procedure SessionViewMarkDirty(ABuf: TBuffer; AY: Integer);
+begin
+  TuiMarkDirty(ABuf, AY);
+end;
+
+procedure SessionViewShimmerBand(AShimmer: Single; ATextLen: Integer;
+  out ABandPos, AEnd: Integer);
+begin
+  ABandPos := Trunc(AShimmer * ATextLen);
+  AEnd := ABandPos + 5;
+  if AEnd > ATextLen then
+    AEnd := ATextLen;
+end;
+
+function SessionViewStatusCursorOn(const AText: string; AAvail: Integer): Boolean;
+begin
+  Result := System.Length(AText) + 1 < AAvail;
+end;
+
+end.

@@ -37,7 +37,13 @@ uses
   code888.tui.session.state,
   code888.tui.sessiontree,
   code888.tui.session.view,
-  code888.tui.session.tree;
+  code888.tui.session.tree,
+  code888.tui.session.view.coord,
+  code888.tui.session.view.frame,
+  code888.tui.session.view.hover,
+  code888.tui.session.view.image,
+  code888.tui.session.view.seam,
+  code888.tui.session.view.sel;
 
 type
   TSessionLayout = code888.tui.layout.TTuiLayout;

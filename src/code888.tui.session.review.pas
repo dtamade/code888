@@ -27,12 +27,15 @@ uses
   code888.tui.theme,
   code888.tui.modal,
   code888.tui.layout,
-  code888.tui.session.view;
+  code888.tui.session.view,
+  code888.tui.session.view.modal,
+  code888.tui.session.view.review,
+  code888.tui.session.view.seam;
 
 type
   TSessionLayout = code888.tui.layout.TTuiLayout;
   PTuiState = ^TTuiState;
-  TSessionReviewRestoreFn = code888.tui.session.view.TSessionReviewRestoreFn;
+  TSessionReviewRestoreFn = code888.tui.session.view.seam.TSessionReviewRestoreFn;
   { 恢复钩子的**字段地址**——钩子由 loop 经 public 属性在构造之后注入，
     按值拷会永远停在 nil，故借地址。 }
   PTSessionReviewRestoreFn = ^TSessionReviewRestoreFn;

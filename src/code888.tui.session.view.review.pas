@@ -1,0 +1,278 @@
+{ 刀 8（S45j）—— 复核（review）纯面：状态机判据 + hunk 搬运 + 行渲染。
+
+  持有什么：**什么都不持**。复核态按 `var` 传入（与 `code888.tui.review` 的
+    原实现同形）。
+  不持什么：差异查询（由桥注入）、overlay 绘制（属 `session.review`）。
+
+  纯度：全部判据单源在 `code888.tui.review` 的纯面；本单元只做薄转发与
+    hunk 身份复键 / 转录截断的编排。
+}
+unit code888.tui.session.view.review;
+
+interface
+
+uses
+  code888.protocol,
+  code888.tui.app,
+  code888.tui.port,
+  code888.tui.review,
+  code888.tui.session.view.seam,
+  nextpas.core.base,
+  nextpas.core.exception,
+  nextpas.core.text,
+  nextpas.core.tui.color,
+  nextpas.core.tui.style;
+
+{ t17b：review 窄口（复核状态机/补丁/渲染/预览唯一入口）。 }
+procedure SessionViewReviewOpen(var S: TReviewState;
+  const AHunks: array of TReviewHunk; ADefaultAccept: Boolean);
+
+procedure SessionViewReviewClose(var S: TReviewState);
+
+function SessionViewReviewKey(var S: TReviewState; AKey: TReviewKey): Boolean;
+
+function SessionViewReviewReversePatch(const S: TReviewState): string;
+
+function SessionViewReviewRenderRows(const S: TReviewState): TStringArray;
+
+function SessionViewReviewTranscript(const AMsgs: array of TMessage;
+  AMaxLines: Integer): TStringArray;
+
+{ K4.4 压缩段显示侧 relay（含压缩标记行前置；无压缩与旧入口一致）。 }
+function SessionViewReviewTranscriptEx(const AMsgs: array of TMessage;
+  AMaxLines, ACompactedTotal: Integer): TStringArray;
+
+{ K4.4 hunk 身份复键 relay（刷新重查后 Accepted 按身份保留）。 }
+procedure SessionViewReviewRekey(var S: TReviewState;
+  const ANewHunks: array of TReviewHunk; ADefaultAccept: Boolean);
+
+function SessionViewReviewCopyHunks(
+  const AQ: array of TWorkspaceDiffHunk): TReviewHunkArray;
+
+procedure SessionViewReviewNoteSession(var AAccept: Boolean;
+  ADecision: TReviewDecision);
+
+{ 复核脚注纯函数（Message 非空直显；否则按决策映射；空决策回操作提示）。 }
+function SessionViewReviewHint(const AMessage: string;
+  ADecision: TReviewDecision): string;
+
+{ 复核框高纯函数（行数 + 3，下限 5；与旧内联逐字节一致）。 }
+function SessionViewReviewBoxHeight(ARowN: Integer): Integer;
+
+procedure SessionViewReviewDiscover(var AReview: TReviewState;
+  var ASessionAccept: Boolean; AReaderAssigned: Boolean;
+  AOnQuery: TSessionDiffQueryFn;
+  out AMessage: string);
+
+function SessionViewReviewDecide(var AReview: TReviewState;
+  var ASessionAccept: Boolean; AOnClose: TSessionReviewCloseFn;
+  AOnRestore: TSessionReviewRestoreFn;
+  out AEffects: array of TTuiEffect): Integer;
+
+implementation
+
+procedure SessionViewReviewOpen(var S: TReviewState;
+  const AHunks: array of TReviewHunk; ADefaultAccept: Boolean);
+begin
+  ReviewOpen(S, AHunks, ADefaultAccept);
+end;
+
+procedure SessionViewReviewClose(var S: TReviewState);
+begin
+  ReviewClose(S);
+end;
+
+function SessionViewReviewKey(var S: TReviewState; AKey: TReviewKey): Boolean;
+begin
+  Result := ReviewKey(S, AKey);
+end;
+
+function SessionViewReviewReversePatch(const S: TReviewState): string;
+begin
+  Result := ReviewReversePatch(S);
+end;
+
+function SessionViewReviewRenderRows(const S: TReviewState): TStringArray;
+begin
+  Result := ReviewRenderRows(S);
+end;
+
+function SessionViewReviewTranscript(const AMsgs: array of TMessage;
+  AMaxLines: Integer): TStringArray;
+begin
+  Result := ReviewTranscriptPreview(AMsgs, AMaxLines);
+end;
+
+function SessionViewReviewTranscriptEx(const AMsgs: array of TMessage;
+  AMaxLines, ACompactedTotal: Integer): TStringArray;
+begin
+  Result := ReviewTranscriptPreviewEx(AMsgs, AMaxLines, ACompactedTotal);
+end;
+
+procedure SessionViewReviewRekey(var S: TReviewState;
+  const ANewHunks: array of TReviewHunk; ADefaultAccept: Boolean);
+begin
+  ReviewRekeyAccepted(S, ANewHunks, ADefaultAccept);
+end;
+
+function SessionViewReviewCopyHunks(
+  const AQ: array of TWorkspaceDiffHunk): TReviewHunkArray;
+var
+  LI, LN: Integer;
+begin
+  System.SetLength(Result, System.Length(AQ));
+  LN := 0;
+  for LI := 0 to System.Length(AQ) - 1 do
+  begin
+    if System.Length(AQ[LI].Lines) = 0 then
+      Continue;
+    Result[LN].FileOld := AQ[LI].FileOld;
+    Result[LN].FileNew := AQ[LI].FileNew;
+    Result[LN].OldStart := AQ[LI].OldStart;
+    Result[LN].OldCount := AQ[LI].OldCount;
+    Result[LN].NewStart := AQ[LI].NewStart;
+    Result[LN].NewCount := AQ[LI].NewCount;
+    Result[LN].Header := AQ[LI].Header;
+    Result[LN].Lines := System.Copy(AQ[LI].Lines, 0,
+      System.Length(AQ[LI].Lines));
+    Inc(LN);
+  end;
+  System.SetLength(Result, LN);
+end;
+
+procedure SessionViewReviewNoteSession(var AAccept: Boolean;
+  ADecision: TReviewDecision);
+begin
+  if ADecision = rdSessionAccept then
+    AAccept := True;
+end;
+
+function SessionViewReviewHint(const AMessage: string;
+  ADecision: TReviewDecision): string;
+begin
+  if AMessage <> '' then
+    Exit(AMessage);
+  case ADecision of
+    rdAccept: Result := 'accepted';
+    rdSessionAccept: Result := 'session-accepted';
+    rdReject: Result := 'rejected';
+    rdAbort: Result := 'aborted';
+  else
+    Result := 'j/k move · space toggle · y/s/n/esc decide';
+  end;
+end;
+
+function SessionViewReviewBoxHeight(ARowN: Integer): Integer;
+begin
+  Result := ARowN + 3;
+  if Result < 5 then
+    Result := 5;
+end;
+
+procedure SessionViewReviewDiscover(var AReview: TReviewState;
+  var ASessionAccept: Boolean; AReaderAssigned: Boolean;
+  AOnQuery: TSessionDiffQueryFn;
+  out AMessage: string);
+var
+  QHunks: TWorkspaceDiffHunkArray;
+  Hunks: TReviewHunkArray;
+  QErr: string;
+  QOk: Boolean;
+begin
+  AMessage := '';
+  if ASessionAccept then
+  begin
+    SessionViewReviewOpen(AReview, [], True);
+    AMessage := 'session-accepted: review skipped (esc closes)';
+    Exit;
+  end;
+  if not AReaderAssigned then
+  begin
+    SessionViewReviewOpen(AReview, [], True);
+    AMessage := 'not a git repository';
+    Exit;
+  end;
+  QErr := '';
+  QHunks := nil;
+  QOk := False;
+  try
+    QOk := AOnQuery('', 'HEAD', QHunks, QErr);
+  except
+    on E: Exception do
+    begin
+      QOk := False;
+      QErr := 'HOOK-THROW:' + E.Message;
+      QHunks := nil;
+    end;
+  end;
+  if Pos('HOOK-THROW:', QErr) = 1 then
+  begin
+    SessionViewReviewOpen(AReview, [], True);
+    AMessage := 'diff failed: ' + QErr;
+    Exit;
+  end;
+  if not QOk then
+  begin
+    SessionViewReviewOpen(AReview, [], True);
+    if (QErr = '') or (Pos('not a git repository', QErr) > 0) or
+      (QErr = 'empty work root') then
+      AMessage := 'not a git repository'
+    else
+      AMessage := 'diff failed: ' + QErr;
+    Exit;
+  end;
+  Hunks := SessionViewReviewCopyHunks(QHunks);
+  SessionViewReviewOpen(AReview, Hunks, True);
+end;
+
+function SessionViewReviewDecide(var AReview: TReviewState;
+  var ASessionAccept: Boolean; AOnClose: TSessionReviewCloseFn;
+  AOnRestore: TSessionReviewRestoreFn;
+  out AEffects: array of TTuiEffect): Integer;
+var
+  Patch, RErr: string;
+begin
+  Result := 0;
+  case AReview.Decision of
+    rdAccept, rdSessionAccept, rdReject:
+    begin
+      SessionViewReviewNoteSession(ASessionAccept, AReview.Decision);
+      Patch := SessionViewReviewReversePatch(AReview);
+      if Patch <> '' then
+      begin
+        if not Assigned(AOnRestore) then
+        begin
+          AReview.Message := 'restore failed: workspace bridge unavailable';
+          AReview.Decision := rdNone;
+          Exit(0);
+        end;
+        RErr := '';
+        try
+          RErr := AOnRestore(Patch);
+        except
+          on E: Exception do
+            RErr := 'HOOK-THROW:' + E.Message;
+        end;
+        if RErr <> '' then
+        begin
+          AReview.Message := 'restore failed: ' + RErr;
+          AReview.Decision := rdNone;
+          Exit(0);
+        end;
+      end;
+      AOnClose;
+    end;
+    rdAbort:
+    begin
+      AOnClose;
+      if Result < System.Length(AEffects) then
+      begin
+        AEffects[Result].Kind := efCancelRun;
+        AEffects[Result].Payload := '';
+      end;
+      Inc(Result);
+    end;
+  end;
+end;
+
+end.

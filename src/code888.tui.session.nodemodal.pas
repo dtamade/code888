@@ -39,7 +39,10 @@ uses
   code888.tui.tree,
   code888.tui.session.state,
   code888.tui.session.export,
-  code888.tui.session.view;
+  code888.tui.session.view,
+  code888.tui.session.view.fold,
+  code888.tui.session.view.hover,
+  code888.tui.session.view.modal;
 
 type
   TSessionLayout = code888.tui.layout.TTuiLayout;

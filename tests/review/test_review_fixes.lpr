@@ -19,7 +19,8 @@ uses
   code888.tui.session.view,
   code888.tui.tree.tokens,
   code888.server.auth,
-  code888.tui.motion;
+  code888.tui.motion,
+  code888.tui.session.view.geom;
 
 var
   T: TTestSuite;

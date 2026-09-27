@@ -28,7 +28,9 @@ uses
   code888.tui.layout,
   code888.tui.session.state,
   code888.tui.session.view,
-  code888.tui.theme;
+  code888.tui.theme,
+  code888.tui.session.view.panel,
+  code888.tui.session.view.subview;
 
 type
   PTuiState = ^TTuiState;
