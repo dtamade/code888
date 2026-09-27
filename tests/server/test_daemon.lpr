@@ -1421,6 +1421,14 @@ const
     到达的瞬间队列里就是 N−8 个，这是构造事实而非缺陷，它的量级随机器负载
     漂移（同一份代码实测 1–41），拿它当判据等于做一条会随机红的门。}
   MAX_SUSTAINED = POOL_CAP;
+  { 稳态积压两档持平容差。稳态读数是小整数（放行后实测 0–2），采样粒度与
+    收尾竞态会让它差 1；回归到同步路则直接涨到 N−8（56/120），远超容差。
+    只设上限不设持平等于允许「A 档 0、B 档 8」这种随 N 爬升蒙混过关。 }
+  MAX_SUSTAINED_DRIFT = 2;
+  { 续跑/泵池 worker 两档持平容差。放行后实测两档恒 44（与 N 无关，见 bench
+    §6.8.1 新表）；它是「等模型搬到了另一个 44 宽的池」这个结论的门测钉子。
+    采样抖动留 4（池 worker 只增不减，采样不会偶发多出一条以上）。 }
+  MAX_ASYNC_DRIFT = 4;
 
 var
   Cfg: PAcceptCfg;
@@ -1561,6 +1569,32 @@ begin
     CheckTrue(SustB < TIER_B div 4, 'tier B sustained backlog is not ' +
       'proportional to N (sustained=' + IntToStr(SustB) + ' < ' +
       IntToStr(TIER_B div 4) + ')');
+    { 稳态积压两档持平（与 N 无关的第二颗钉子：只设上限不设持平，
+      允许 A 档 0、B 档 8 这种随 N 爬升蒙混过关）。 }
+    Drift := SustB - SustA;
+    if Drift < 0 then
+      Drift := -Drift;
+    CheckTrue(Drift <= MAX_SUSTAINED_DRIFT,
+      'sustained backlog FLAT across the two N tiers (N=' + IntToStr(TIER_A) +
+      ' -> ' + IntToStr(SustA) + ', N=' + IntToStr(TIER_B) + ' -> ' +
+      IntToStr(SustB) + ')');
+
+    { 续跑/泵层实际接活（异步路真生效，不是门测走了同步回落还绿）。
+      若有人把默认关回去，两档 AsyncStarted 同为 0，持平断言照样过，
+      故必须先断言每档都大于 0。 }
+    CheckTrue(AsyncStartA > 0, 'tier A async layer engaged (asyncStarted=' +
+      IntToStr(AsyncStartA) + ' > 0)');
+    CheckTrue(AsyncStartB > 0, 'tier B async layer engaged (asyncStarted=' +
+      IntToStr(AsyncStartB) + ' > 0)');
+    Drift := AsyncStartB - AsyncStartA;
+    if Drift < 0 then
+      Drift := -Drift;
+    CheckTrue(Drift <= MAX_ASYNC_DRIFT,
+      'async pool workers FLAT across the two N tiers (N=' + IntToStr(TIER_A) +
+      ' -> ' + IntToStr(AsyncStartA) + ', N=' + IntToStr(TIER_B) + ' -> ' +
+      IntToStr(AsyncStartB) + ')');
+    { AsyncPending 不断言持平：它是 N 个真实并发请求在等，本就该等于 N
+     （64→128），断言持平等于把正确的事判错。只打印（见下方 C9 读数行）。 }
 
     WriteLn('  C9 两档读数: N=' + IntToStr(TIER_A) + ' PoolStarted=' +
       IntToStr(StartedA) + ' PoolPending=' + IntToStr(PendingA) +
