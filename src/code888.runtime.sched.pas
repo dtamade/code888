@@ -386,8 +386,14 @@ begin
     ACount := 1;
   FMu.Acquire;
   try
-    { 粗 FIFO：有等待者时新到者排队，不抢运行位 }
-    if (FQueuedGlobal > 0) or (FQueued[AChannel] > 0) then
+    { 粗 FIFO：有等待者时新到者排队，不抢运行位。
+      K79：排队者只挡同通道与全局排队位已满的方向——运行位空闲时新到者
+      仍可直接占运行位（排队深度≠运行占用，无 permit 可继承，排队者占的
+      只是「等位」而非「运行位」）。旧条件把跨通道的排队也计入，导致 turn
+      等待时 meta/其他通道的新到者被迫排队（C9 实测 accept shed 风暴）。 }
+    if ((FQueuedGlobal > 0) and (FRunningGlobal >= FLimits.GlobalMaxRunning)) or
+       ((FQueued[AChannel] > 0) and
+        (FRunning[AChannel] >= SchedChannelCapsOf(FLimits, AChannel).MaxRunning)) then
     begin
       if LockedQueueFull(AChannel, ACount) then
       begin
@@ -430,29 +436,27 @@ begin
     ACount := 1;
   FMu.Acquire;
   try
-    { 免排队快径：无人等待且槽位够，直接占位返回 }
-    if (FQueuedGlobal = 0) and (FQueued[AChannel] = 0) then
+    { 免排队快径：运行槽位够，直接占位返回（K79：排队深度≠运行占用，
+      跨通道排队者不挡本通道运行位，见 TryEnter 同注记）。 }
+    D := SchedDecide(FLimits, AChannel, FRunningGlobal, FQueuedGlobal,
+      FRunning[AChannel], FQueued[AChannel], False);
+    if D = sdRun then
     begin
-      D := SchedDecide(FLimits, AChannel, FRunningGlobal, FQueuedGlobal,
-        FRunning[AChannel], FQueued[AChannel], False);
-      if D = sdRun then
-      begin
-        Inc(FRunningGlobal, ACount);
-        Inc(FRunning[AChannel], ACount);
-        if FRunningGlobal > FPeakGlobal then
-          FPeakGlobal := FRunningGlobal;
-        if FRunning[AChannel] > FPeak[AChannel] then
-          FPeak[AChannel] := FRunning[AChannel];
-        Exit(sdRun);
-      end;
-      if D = sdReject then
-      begin
-        AReason := SchedRejectReason(FLimits, AChannel, FRunningGlobal,
-          FQueuedGlobal, FRunning[AChannel], FQueued[AChannel], False);
-        Exit(sdReject);
-      end;
-    end
-    else if LockedQueueFull(AChannel, ACount) then
+      Inc(FRunningGlobal, ACount);
+      Inc(FRunning[AChannel], ACount);
+      if FRunningGlobal > FPeakGlobal then
+        FPeakGlobal := FRunningGlobal;
+      if FRunning[AChannel] > FPeak[AChannel] then
+        FPeak[AChannel] := FRunning[AChannel];
+      Exit(sdRun);
+    end;
+    if D = sdReject then
+    begin
+      AReason := SchedRejectReason(FLimits, AChannel, FRunningGlobal,
+        FQueuedGlobal, FRunning[AChannel], FQueued[AChannel], False);
+      Exit(sdReject);
+    end;
+    if LockedQueueFull(AChannel, ACount) then
     begin
       AReason := SchedRejectReason(FLimits, AChannel, FRunningGlobal,
         FQueuedGlobal, FRunning[AChannel], FQueued[AChannel], False);

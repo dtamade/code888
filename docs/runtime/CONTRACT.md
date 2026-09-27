@@ -292,8 +292,11 @@ function GetState: SessionSnapshot;
 - **线程纪律**：agent 数只定队列深度，不定线程数；
   每个 agent 配一个 OS 线程为拒绝模型（50 即 50 线程起步）。
 - **E1 有状态门**（`TSchedGate`）：mutex + condvar + 运行/排队/峰值计数；
-  `TryEnter` 非阻塞占位（粗 FIFO，有等待者不抢位）；
-  `Enter` 阻塞准入（<0 无限；取消/超时具名拒绝，无队列残留）；
+  `TryEnter` 非阻塞占位（运行位空闲即占，不被跨通道排队者拖住——排队深度≠
+  运行占用，排队者占的只是等位；K79 前旧条件把跨通道排队计入，turn 排队时
+  meta 新到者被迫排队，C9 实测 accept shed 风暴）；
+  `Enter` 阻塞准入（运行槽位够即占位返回，不先看排队；<0 无限；取消/超时
+  具名拒绝，无队列残留）；
   `Leave` 归还运行位并广播；`Snapshot`/`SnapshotChannel` 观测峰值。
   进程共享默认门（`SharedSchedGate`，D37 限额）：机器资源保护须全局，
   per-runtime 门拦不住跨会话并发；测试用自建实例隔离。

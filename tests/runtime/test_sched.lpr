@@ -424,6 +424,30 @@ begin
   end;
 end;
 
+{ K79：跨通道排队不挡运行位（排队深度≠运行占用）。agent 通道排满（第 17 个
+  在排队）时 file 通道运行位空闲，新到者直接占运行位，不被 agent 的排队者
+  拖成 sdQueue。旧粗 FIFO 条件把跨通道排队计入，新到 file 会被误判排队，
+  实测 C9 下 accept 侧 scMeta 被 turn 排队误伤成 shed 风暴。 }
+procedure TestQueuedOtherChannelDoesNotBlockRun;
+var
+  G: TSchedGate;
+  Reason: string;
+begin
+  G := TSchedGate.Create(DefaultSchedLimits);
+  try
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scAgent, 8, Reason)), 'agent full');
+    CheckEqual(Ord(sdQueue), Ord(G.TryEnter(scAgent, 1, Reason)), 'agent queues');
+    { file 运行位空闲、全局运行 8/16 未满：直接 run，不排队 }
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scFile, 1, Reason)), 'file runs despite agent queued');
+    { Enter 快径同理：运行槽位够即占位，不入队 }
+    CheckEqual(Ord(sdRun), Ord(G.Enter(scFile, 1, 0, nil, Reason)), 'enter fast path runs');
+    G.Leave(scAgent, 8);
+    G.Leave(scFile, 2);
+  finally
+    G.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('sched');
   T.Test('defaults frozen', @TestDefaults);
@@ -438,6 +462,7 @@ begin
   T.Test('gate tryenter peak', @TestGateTryEnter);
   T.Test('gate queue wakes', @TestGateQueueWakes);
   T.Test('gate queue full rejects', @TestGateQueueFullRejectsNamed);
+  T.Test('queued other channel does not block run (K79)', @TestQueuedOtherChannelDoesNotBlockRun);
   T.Test('gate cancel timeout', @TestGateCancelAndTimeout);
   T.Test('gate fifty peak', @TestGateFiftyConcurrentPeak);
   T.Test('gate shared runtimes', @TestGateSharedAcrossRuntimes);

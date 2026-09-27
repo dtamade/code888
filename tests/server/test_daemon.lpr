@@ -1389,6 +1389,13 @@ end;
 var
   GKeepAlive: IThreadPool;   { 仅在关停未收束时保活，避免无超时 join 挂死套件 }
 
+  { 续跑/泵池 worker 两档持平容差（与 N 无关的第三颗钉子，见使用处注释）。
+    泵池 8 宽（调用期 SetConnMaxAsyncWorkers(POOL_CAP)），实测两档恒 8；
+    worker 只增不减留 4 作采样抖动余量（池按需启动，A 档峰值是采样读数）。 }
+  function MaxAsyncDrift: Int64;
+  begin
+    Result := 4;
+  end;
 
 procedure TestTurnThreadsBoundedByPool;
 const
@@ -1425,10 +1432,6 @@ const
     收尾竞态会让它差 1；回归到同步路则直接涨到 N−8（56/120），远超容差。
     只设上限不设持平等于允许「A 档 0、B 档 8」这种随 N 爬升蒙混过关。 }
   MAX_SUSTAINED_DRIFT = 2;
-  { 续跑/泵池 worker 两档持平容差。放行后实测两档恒 44（与 N 无关，见 bench
-    §6.8.1 新表）；它是「等模型搬到了另一个 44 宽的池」这个结论的门测钉子。
-    采样抖动留 4（池 worker 只增不减，采样不会偶发多出一条以上）。 }
-  MAX_ASYNC_DRIFT = 4;
 
 var
   Cfg: PAcceptCfg;
@@ -1518,6 +1521,10 @@ var
 begin
   SetConnMaxWorkers(8);
   SetConnMaxTurnWorkers(POOL_CAP);
+  { K79：续跑/泵池按 turn 池对齐（8）。默认 0=自适应（CPU 数，44 核机上
+    44 宽）会让 AsyncStarted 随机器宽度漂、门测钉不住「与 N 无关」；泵池只
+    跑交接与推送小任务，8 宽即够（C10 洪泛 160 进下排队走门不走池，无堆积）。 }
+  SetConnMaxAsyncWorkers(POOL_CAP);
   SlowP := nil;
   try
     S0 := TurnStats;
@@ -1586,10 +1593,13 @@ begin
       IntToStr(AsyncStartA) + ' > 0)');
     CheckTrue(AsyncStartB > 0, 'tier B async layer engaged (asyncStarted=' +
       IntToStr(AsyncStartB) + ' > 0)');
+    { 续跑/泵池 worker 两档持平（与 N 无关的第三颗钉子：B−A 应远小于 N 之差
+      64）。泵池 8 宽（调用期定宽），实测两档恒 8；容差 4 只覆盖采样抖动。
+      回归同步路则两档同为 0（由上一组 engaged 断言先拦下），不是这里的事。 }
     Drift := AsyncStartB - AsyncStartA;
     if Drift < 0 then
       Drift := -Drift;
-    CheckTrue(Drift <= MAX_ASYNC_DRIFT,
+    CheckTrue(Drift <= MaxAsyncDrift(),
       'async pool workers FLAT across the two N tiers (N=' + IntToStr(TIER_A) +
       ' -> ' + IntToStr(AsyncStartA) + ', N=' + IntToStr(TIER_B) + ' -> ' +
       IntToStr(AsyncStartB) + ')');
@@ -1683,6 +1693,8 @@ var
   RunCap, QueueCap: Integer;
   ExpectRun, ExpectShed: Int64;
   CompletedN, ShedN, K: Int64;
+  UnexpectedN: Int64;
+  UnexpectedFirst: string;
   Home: string;
   Stopped, ShutSent: Boolean;
   Sh: TClient;
@@ -1697,8 +1709,12 @@ begin
   CheckTrue((ExpectRun = 136) and (ExpectShed = 24), 'flood tier sizes cap (run=' +
     IntToStr(ExpectRun) + ' shed=' + IntToStr(ExpectShed) + ')');
 
-  SetConnMaxWorkers(8);
+  { K79：dispatch 必须超过门总额 (136)，160 个 Enter 才能并发到达门并
+    把排队填满。dispatch=8 时 Enter 串行化、门排队恒 <=8、shed 不可达
+    （背压移到 dispatch 池队列里）。线程按需启动，160 上限只在洪泛时兑现。 }
+  SetConnMaxWorkers(TIER_C);
   SetConnMaxTurnWorkers(POOL_CAP);
+  SetConnMaxAsyncWorkers(POOL_CAP);   { K79：与 C9 同值，泵池 8 宽 }
   SlowP := nil;
   try
     Base := TurnStats;
@@ -1724,23 +1740,9 @@ begin
       PoolClientOpen(Cs[K], L);
       ClientSend(Cs[K], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
         '"params":{"id":"ts' + IntToStr(K) + '","root":"/tmp"}}');
-      { ClientSend 已把 create 的响应帧读掉（同步回帧）。turn 帧稍后收：
-        shed 同步回、turn 异步回——但 turn 帧也可能先到（shed 路径短），
-        故收到什么都分类计数，turn 帧等「准入批跑完」时再收（见下）。 }
       SendAsync(Cs[K], '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",' +
         '"params":{"sessionId":"ts' + IntToStr(K) + '","text":"hi"}}');
-      { shed 是同步回的：帧到即收（ClientRecv 阻塞等帧）。
-        turn 帧也可能先到（turn 先跑完的竞态）——收到什么都分类计数，
-        turn 帧等「准入批跑完」时再收（见下）。 }
-      Payload := ClientRecv(Cs[K]);
-      D := DecodeJsonRpcMessage(Payload);
-      if D.Ok and (D.Msg.Kind = rkError) and
-        (D.Msg.Error.Code = JSONRPC_SERVER_BUSY) then
-      begin
-        CheckTrue(Pos('retryable', D.Msg.Error.Data) > 0,
-          'shed error retryable (conn ' + IntToStr(K) + ')');
-        Inc(ShedN);
-      end;
+      { K79：只发不收——每连接恰一帧终态，统一尾循环收（见下）。 }
     end;
     SetLength(Cs, TIER_C);
     for K := 100 to TIER_C - 1 do
@@ -1750,15 +1752,6 @@ begin
         '"params":{"id":"ts' + IntToStr(K) + '","root":"/tmp"}}');
       SendAsync(Cs[K], '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",' +
         '"params":{"sessionId":"ts' + IntToStr(K) + '","text":"hi"}}');
-      Payload := ClientRecv(Cs[K]);
-      D := DecodeJsonRpcMessage(Payload);
-      if D.Ok and (D.Msg.Kind = rkError) and
-        (D.Msg.Error.Code = JSONRPC_SERVER_BUSY) then
-      begin
-        CheckTrue(Pos('retryable', D.Msg.Error.Data) > 0,
-          'shed error retryable (conn ' + IntToStr(K) + ')');
-        Inc(ShedN);
-      end;
     end;
     K := GetTickCount64;
     while True do
@@ -1789,18 +1782,49 @@ begin
     CheckTrue((S.Completed - Base.Completed) >= ExpectRun,
       'admitted turns all complete (done=' +
       IntToStr(S.Completed - Base.Completed) + ')');
-    { 准入批跑完：逐条收 turn 帧（都在 socket 缓冲里，不阻塞）。shed 的
-      连接此时缓冲已空（ClientRecv 返回 ''），跳过。 }
+    { 准入批跑完：逐条收本连接唯一终态帧并分类（都在 socket 缓冲里，不阻塞；
+      中间事件帧跳过——create 的事件已由 ClientSend 消费，turn 事件若有也在此跳过）。
+      shed 连接收 shed 错，准入连接收 turn 结果：两类都在这里数，发送循环不收。 }
     CompletedN := 0;
+    ShedN := 0;
+    UnexpectedN := 0;
+    UnexpectedFirst := '';
     for K := 0 to TIER_C - 1 do
     begin
-      Payload := ClientRecv(Cs[K]);
-      if Payload = '' then
-        Continue;
-      D := DecodeJsonRpcMessage(Payload);
-      if D.Ok and (D.Msg.Kind = rkResult) then
-        Inc(CompletedN);
+      repeat
+        Payload := ClientRecv(Cs[K]);
+        if Payload = '' then
+          Break;
+        D := DecodeJsonRpcMessage(Payload);
+        { K79：任意终态帧都收敛——只认 -32002/rkResult 会把其他错误码
+          （如异步兜底 -32603）的帧跳过，循环再收永远不来的下一帧而挂死。 }
+        if D.Ok and (D.Msg.Kind = rkError) then
+        begin
+          if D.Msg.Error.Code = JSONRPC_SERVER_BUSY then
+          begin
+            CheckTrue(Pos('retryable', D.Msg.Error.Data) > 0,
+              'shed error retryable (conn ' + IntToStr(K) + ')');
+            Inc(ShedN);
+          end
+          else
+          begin
+            Inc(UnexpectedN);
+            if UnexpectedFirst = '' then
+              UnexpectedFirst := 'conn ' + IntToStr(K) + ' code=' +
+                IntToStr(D.Msg.Error.Code) + ' msg=' +
+                Copy(D.Msg.Error.Message, 1, 160);
+          end;
+          Break;
+        end;
+        if D.Ok and (D.Msg.Kind = rkResult) then
+        begin
+          Inc(CompletedN);
+          Break;
+        end;
+      until False;
     end;
+    CheckEqual(0, UnexpectedN, 'no unexpected turn errors (first: ' +
+      UnexpectedFirst + ')');
     CheckEqual(ExpectShed, ShedN, 'excess turns shed with named error');
     S := TurnStats;
     CheckEqual(ExpectShed, S.ShedTurn - Base.ShedTurn, 'shed counter matches');

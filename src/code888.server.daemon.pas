@@ -602,6 +602,12 @@ begin
     同步路在 TurnTaskProc finally 归还。两条路恰一次——finally 按
     AsyncTurn 分流，钩子只走异步路（FTurnDone 只在机器终态回调里触发）。 }
   SharedSchedGate.Leave(scTurn, 1);
+  { K79：异步终态响应已在 TurnMachineDoneTramp 里入 OutSink——此处唤醒
+    reactor 刷出。TurnTaskProc 帧里的 Wake 只覆盖首段（响应尚未产生），
+    终态帧的 wake 只能落在这里；缺失则帧滞留 OutSink、计数终态但客户端
+    永收不到（C10 洪泛实测挂死）。旧轮询路 GAcceptPollerValid=False 即
+    no-op。 }
+  WakeAcceptPoller;
 end;
 
 procedure TurnTaskProc(AData: Pointer);
