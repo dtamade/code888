@@ -447,6 +447,29 @@ turn 排队时 meta 新到者被迫排队，C9 实测 accept shed 110+ 风暴—
 首段，终态帧滞留 OutSink、计数终态但客户端永收不到），`DaemonTurnDone`
 补 `WakeAcceptPoller` 后 C10 160 进/136 过/24 shed 全绿。
 
+### 3.17 出站送达记账（2026-09-28，C11 冻结轮）
+
+问题：响应帧 `Enqueue` 入队后，送达如何记账；入队失败 / 写不下 / 连接摘除
+三条丢帧路径如何处理；泵挂起如何重刷与可观测。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 入队失败 | Request 满降级 overload 再 `try_send`，overload 满 warn 丢；非 Request 满转阻塞 `send`（`app-server-transport/src/transport/mod.rs:229-256`） | `dropping+offer=false→fail(SubscriberOverflow)` 慢者自爆不连累快者；实例路径 `unbounded+offerUnsafe` 永不丢（反例，`packages/core/src/event.ts:152-164`） | `admit_pending` identity 去重拒收；`RemoteSync` 512 满→紧急 flush→丢最老 64（`xai-grok-shell/src/remote/sync.rs:6-28`） |
+| 写不下挂起 | 泵 `recv` 阻塞；`try_notify` 以 `try_reserve`+保留容量守卫直接 `false`；ws ping-control 满直接断连 | 生产者永不背压（`PubSub.unbounded`+dropping 队列），慢端以 fail 可观测而非挂起泵 | broadcast 满不挂生产者，慢端自收 `Lagged(n)` 跳过并 warning+metric 继续 |
+| 摘除后收尾 | 任一 task 结束即 cancel+abort 对端并统一发 `ConnectionClosed`；rpc reader 按序 drain pending 全 `Closed`+terminate（`exec-server/src/rpc.rs:596-626`） | `addFinalizer(unsubscribe+Queue.shutdown)`，layer 终结 shutdown 全 PubSub，`takeUntil(disposed)` | `Closed` 断循环；`RemoteSync Drop` 丢 pending（JSONL 为准）；`transition` 按 cause 分 fallbacks/completions |
+| 泵触发点 | `writer_rx/writer_control_rx/disconnect` 三路 select；stdio `write_all`，ws `send(text)` | `fromQueue/fromPubSub` 拉动+`Sse.encode`；heartbeat 10/15s；客户端 for-await+指数退避重连 | `output_rx/notif_rx.recv` 拉动；`watch` 防 lost-wakeup；`sweep_stale` 年龄门限后台回收孤儿 |
+| 送达计数器 | `write_complete_tx` 写成功才 ack，无成功即无确认；无统一送达计数 | 无逐帧 ack，以 durable `seq+commit` 原子提交+replay 抑 stale 为准；可观测=OverflowError+heartbeat | `finish_delivery` commit 成功才 Delivered；`ClipboardDelivery` 三态+telemetry；`EventLag(n)` 把丢数 wire 化 |
+
+**code888 选择（C11）**：借 codex `write_complete_tx`（帧自带确认钩子，泵
+socket 写成功才记 delivered——正对 K79“计数终态但客户端永收不到”），借
+opencode `dropping+fail-fast`（慢端自爆具名溢出，不阻塞泵与生产者——挂起
+必须转为可观测失败+重刷），借 grok `commit` 门控 + 三态 + `Lagged(n)`
+（提交成功才翻 Delivered，三条丢路径分别计数）。
+**拒** codex overload 满 warn 丢弃无计数（C11 要求三条丢帧路径各有计数器），
+拒 opencode `unbounded+offerUnsafe`（无界队列违背出站有界背压），拒 grok
+`Drop` 丢 pending 用于终态帧（摘除后必须进 completions/fallbacks 记账，
+终态帧不可跳过，必须可重刷）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）

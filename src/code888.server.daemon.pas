@@ -558,6 +558,8 @@ begin
       if Length(F) > 0 then
         try
           ACtx.Conn.Write(F[1], SizeUInt(Length(F)));
+          { C11：旧直写路的送达也记 Flushed（与 reactor 泵同口径）。 }
+          OutStatFlushed(Int64(Length(F)));
         except
           on E: TObject do
           begin
@@ -1060,6 +1062,10 @@ begin
     GAcceptPoller := Poller;
     GAcceptPollerValid := True;
     GReactorPollerOpen := True;
+    { C11：LNeedSweep 显式初值。FPC 局部 Boolean 不清零，首轮 Count=0 即读
+      栈垃圾——误 True 则空扫一次（无害但噪音），误 False 则漏扫（出站滞留
+      到下一次 wake）。循环顶置 False，语义与清零点一致。 }
+    LNeedSweep := False;
     try
       while not StopEv.IsSet do
       begin
@@ -1458,6 +1464,23 @@ begin
     on E: TObject do
       ;
   end;
+  { C11：摘除时关出站 Sink + 孤儿记账。迟到帧（在飞 turn 收尾仍向原 Sink
+    入队）此前进永无泵刷的孤儿队列、账照记帧永不到；关后 Enqueue 回 False
+    且 +DropClosed，迟到有去处、有计数。余量 Pending 随 ctx 丢弃，按字节
+    上报 DetachLostBytes；在飞>0 或有余量/队列余帧才算孤儿（干净摘除不算）。 }
+  if (Ctx^.Sink <> nil) then
+  begin
+    if (Ctx^.Server <> nil) and (Ctx^.Server.InFlightCount > 0) then
+      OutStatDetachOrphan(Int64(Length(Ctx^.Pending)))
+    else if (Ctx^.Pending <> '') or (Ctx^.Sink.PendingBytes > 0) then
+      OutStatDetachOrphan(Int64(Length(Ctx^.Pending)) + Ctx^.Sink.PendingBytes);
+    try
+      Ctx^.Sink.Close;
+    except
+      on E: TObject do
+        ;
+    end;
+  end;
   { 标记 drain 已摘除（在飞 drain 任务见到即停）+ 放掉 reactor 的 drain 引用 }
   if Ctx^.Drain <> nil then
   begin
@@ -1544,6 +1567,10 @@ begin
         ReactorDetachConn(APoller, Ctx);
       Exit;
     end;
+    { C11：TryWrite 成功字节即送达（唯一真实送达点；partial 也按实写记，
+      帧边界在 partial 下不准，字节恒准——与 Enqueue 侧同口径）。 }
+    if W > 0 then
+      OutStatFlushed(Int64(W));
     if W > 0 then
       Delete(Ctx^.Pending, 1, Integer(W));
     if (R = tsiorWouldBlock) or (Ctx^.Pending <> '') then
@@ -1573,6 +1600,9 @@ begin
         ReactorDetachConn(APoller, Ctx);
       Exit;
     end;
+    { C11：同上，队列帧的实写字节也记 Flushed。 }
+    if W > 0 then
+      OutStatFlushed(Int64(W));
     if W < SizeUInt(Length(F)) then
     begin
       Ctx^.Pending := Copy(F, Integer(W) + 1, Length(F) - Integer(W));
@@ -1608,7 +1638,9 @@ function DrainNew(const AOutSink: IConnSink; const AConn: ITcpStream;
 begin
   New(Result);
   Result^.Refs := 1;               { reactor 持一份 }
-  Result^.Inbox := TConnSink.Create(REACTOR_INBOX_CAP);
+  { C11：入站 Inbox 不计送达账（ACountDelivery=False）——它是读侧 FIFO，
+    不是出站 Sink；计入会把 320 个入站帧的字节算进 Enqueued，Flushed 永对不上。 }
+  Result^.Inbox := TConnSink.Create(REACTOR_INBOX_CAP, False);
   Result^.OutSink := AOutSink;
   Result^.Conn := AConn;
   Result^.Server := AServer;

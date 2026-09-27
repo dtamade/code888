@@ -333,6 +333,9 @@ type
       调用方：drain 任务整段持有；RunTurnAsync 自带（见其实现）。 }
     procedure RetainInFlight;
     procedure ReleaseInFlight;
+    { C11：只读在飞数（摘除孤儿记账用：Detach 时在飞 >0 说明迟到帧必到，
+      关 Sink 后它们进 DropClosed 而非沉默孤儿）。 }
+    function InFlightCount: Integer;
     { C5 缺陷 A：非阻塞释放。reactor 摘除连接时调用——置释放请求，
       若当前无在飞则当场 Free，否则由最后一个 ReleaseInFlight 释放。
       全程不等待，绝不阻塞 reactor。 }
@@ -415,6 +418,16 @@ begin
   FInFlightMut.Acquire;
   try
     Inc(FInFlight);
+  finally
+    FInFlightMut.Release;
+  end;
+end;
+
+function TAgentServer.InFlightCount: Integer;
+begin
+  FInFlightMut.Acquire;
+  try
+    Result := FInFlight;
   finally
     FInFlightMut.Release;
   end;

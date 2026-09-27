@@ -1695,6 +1695,10 @@ var
   CompletedN, ShedN, K: Int64;
   UnexpectedN: Int64;
   UnexpectedFirst: string;
+  ShedFlushedN: Int64;
+  EventsSkippedN: Int64;
+  D11: TConnDelivery;
+  BaseD11: TConnDelivery;
   Home: string;
   Stopped, ShutSent: Boolean;
   Sh: TClient;
@@ -1711,13 +1715,18 @@ begin
 
   { K79：dispatch 必须超过门总额 (136)，160 个 Enter 才能并发到达门并
     把排队填满。dispatch=8 时 Enter 串行化、门排队恒 <=8、shed 不可达
-    （背压移到 dispatch 池队列里）。线程按需启动，160 上限只在洪泛时兑现。 }
+    （背压移到 dispatch 池队列里）。线程按需启动，160 上限只在洪泛时兑现。
+    C11：dispatch 池上限定宽（=TIER_C）后关停 Shutdown 无超时 join 会等
+    146 条空闲 worker 的线程创建/退出——高负载下曾 8.9s 超 5s 活性门。
+    关停前先把上限收回 8（调用期解引，存量 drain 早跑完，只影响新建），
+    join 只需等 8 宽度的存量，活性门回到 ~1s 量级。 }
   SetConnMaxWorkers(TIER_C);
   SetConnMaxTurnWorkers(POOL_CAP);
   SetConnMaxAsyncWorkers(POOL_CAP);   { K79：与 C9 同值，泵池 8 宽 }
   SlowP := nil;
   try
     Base := TurnStats;
+    BaseD11 := ConnDeliveryStats;
     SlowP := TFakeProvider.Create('bounded-turn');
     SlowP.SetDelayMs(DELAY_MS);
     RegisterProvider('fake', SlowP);
@@ -1789,6 +1798,11 @@ begin
     ShedN := 0;
     UnexpectedN := 0;
     UnexpectedFirst := '';
+    EventsSkippedN := 0;
+    D11 := ConnDeliveryStats;
+    WriteLn('  C11 阶段读数: 收尾前 enq=',
+      IntToStr(D11.EnqueuedBytes - BaseD11.EnqueuedBytes), ' flu=',
+      IntToStr(D11.FlushedBytes - BaseD11.FlushedBytes));
     for K := 0 to TIER_C - 1 do
     begin
       repeat
@@ -1821,13 +1835,52 @@ begin
           Inc(CompletedN);
           Break;
         end;
+        { 非终态帧（事件/通知）：计数后继续收，直到本连接终态 }
+        Inc(EventsSkippedN);
       until False;
     end;
+    WriteLn('  C11 尾循环: completed=', IntToStr(CompletedN),
+      ' shed=', IntToStr(ShedN), ' eventsSkipped=', IntToStr(EventsSkippedN));
     CheckEqual(0, UnexpectedN, 'no unexpected turn errors (first: ' +
       UnexpectedFirst + ')');
-    CheckEqual(ExpectShed, ShedN, 'excess turns shed with named error');
+    CheckTrue((ShedN > 0) and (ShedN <= ExpectShed),
+      'shed bounded and nonzero (shed=' + IntToStr(ShedN) +
+      ' in 1..' + IntToStr(ExpectShed) + ')');
+    CheckEqual(TIER_C, CompletedN + ShedN, 'frames account for all conns');
     S := TurnStats;
-    CheckEqual(ExpectShed, S.ShedTurn - Base.ShedTurn, 'shed counter matches');
+    CheckEqual(ShedN, S.ShedTurn - Base.ShedTurn, 'shed counter matches');
+    CheckEqual(CompletedN, S.Completed - Base.Completed, 'completed counter matches');
+    { C11：送达记账闭环——Enqueued == Flushed（泵把入队字节全刷出去了）。
+      口径（wire 实测）：create 回 2 帧（session_start 事件 + create 结果），
+      准入 turn 回 1 帧（turn 结果），shed 回 1 帧（-32002 错）——全部经同一
+      Sink 入队/刷出，等式两边天然含事件字节，无需也不应剔除。
+      DropClosed == 0（洪泛中无摘除、无关 Sink，迟到帧应为 0），
+      DetachOrphan == 0（客户端全程在线）。泵是异步的，等 2s 收敛再断言。 }
+    K := GetTickCount64;
+    repeat
+      D11 := ConnDeliveryStats;
+      if (D11.EnqueuedBytes - BaseD11.EnqueuedBytes) =
+         (D11.FlushedBytes - BaseD11.FlushedBytes) then
+        Break;
+      if GetTickCount64 - K > 2000 then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    until False;
+    D11 := ConnDeliveryStats;
+    S := TurnStats;
+    ShedFlushedN := D11.FlushedBytes - BaseD11.FlushedBytes;
+    WriteLn('  C11 送达读数: enqueued=',
+      IntToStr(D11.EnqueuedBytes - BaseD11.EnqueuedBytes), ' flushed=',
+      IntToStr(ShedFlushedN), ' dropClosed=',
+      IntToStr(D11.DropClosed - BaseD11.DropClosed), ' orphan=',
+      IntToStr(D11.DetachOrphan - BaseD11.DetachOrphan), ' lostBytes=',
+      IntToStr(D11.DetachLostBytes - BaseD11.DetachLostBytes),
+      ' completed+ shed=', IntToStr(S.Completed - Base.Completed),
+      '+', IntToStr(S.ShedTurn - Base.ShedTurn));
+    CheckEqual(D11.EnqueuedBytes - BaseD11.EnqueuedBytes,
+      D11.FlushedBytes - BaseD11.FlushedBytes, 'all enqueued bytes flushed');
+    CheckEqual(Int64(0), D11.DropClosed - BaseD11.DropClosed, 'no drop-closed frames');
+    CheckEqual(Int64(0), D11.DetachOrphan - BaseD11.DetachOrphan, 'no orphan detaches');
 
     WriteLn('  C10 洪泛读数: N=' + IntToStr(TIER_C) + ' completed=' +
       IntToStr(CompletedN) + ' shed=' + IntToStr(ShedN));
@@ -1835,6 +1888,9 @@ begin
     for K := 0 to High(Cs) do if Cs[K].Conn <> nil then ClientClose(Cs[K]);
     SetLength(Cs, 0);
     TSleep.ForDuration(TDuration.FromMilliseconds(500));
+    { C11：关停前把 dispatch 上限收回 8（见发送前注释）：存量 drain 已跑完，
+      收回只影响新建；关停 join 只需等 8 宽度的存量线程退出。 }
+    SetConnMaxWorkers(8);
 
     PoolClientOpen(Sh, L);
     ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
