@@ -27,7 +27,6 @@ uses
   code888.tui.app.view,
   code888.tui.link,
   code888.tui.session,
-  code888.tui.session.view,
   code888.tui.session.view.seam;
 
 var

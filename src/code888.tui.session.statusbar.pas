@@ -16,8 +16,8 @@
   纯度：padding 钳制 / 活性判定 / 预览文本拼装的决策单源在
     `code888.tui.app.status`（ClampStatusPadding / HasStatusItem）与
     `code888.tui.session.state`（SessionStatusPreviewText）；几何区间与
-    动画门在 `code888.tui.session.view`（StatusSpan / AnimGate /
-    SpinnerChar / StatusWBText / StatusLineRender）——本单元只执行。
+    动画门在 `code888.tui.session.view.status`（StatusSpan /
+    StatusWBText / StatusLineRender）与 `code888.tui.session.view.anim`（AnimGate / SpinnerChar）——本单元只执行。
 }
 unit code888.tui.session.statusbar;
 
@@ -32,14 +32,14 @@ uses
   code888.tui.layout,
   code888.tui.port,
   code888.tui.session.state,
-  code888.tui.session.view,
   code888.tui.theme,
   code888.tui.session.view.anim,
-  code888.tui.session.view.status;
+  code888.tui.session.view.status,
+  code888.tui.statusproc;
 
 type
   PTuiState = ^TTuiState;
-  TSessionStatusRunner = code888.tui.session.view.TSessionStatusRunner;
+  TSessionStatusRunner = code888.tui.statusproc.TStatusCmdRunner;
   { runner 实例的**字段地址**（不是实例）——实例仍由会话侧持有，因为 public
     面 `StatusRunner` 属性直读那个字段；本单元只惰性创建/配置/泵它。 }
   PTSessionStatusRunner = ^TSessionStatusRunner;

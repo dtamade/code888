@@ -31,7 +31,6 @@ uses
   code888.tui.layout,
   code888.tui.session.composer,
   code888.tui.session.input,
-  code888.tui.session.view,
   code888.tui.session.view.panel;
 
 type

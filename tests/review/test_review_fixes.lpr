@@ -16,7 +16,6 @@ uses
   code888.cli.base,
   code888.cli.format,
   code888.cli.parse,
-  code888.tui.session.view,
   code888.tui.tree.tokens,
   code888.server.auth,
   code888.tui.motion,

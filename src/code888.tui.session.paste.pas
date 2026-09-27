@@ -14,7 +14,7 @@
 
   纯度：图片占位符判据（LooksLikeImagePath / MaxImageBytes /
     NextPlaceholderNo / ImagePlaceholder / ImageMimeOfBytes / ImageExtOfMime）
-    与剪贴板位图读取（ReadClipboardImage）全在 `code888.tui.session.view`
+    与剪贴板位图读取（ReadClipboardImage）全在 `code888.tui.session.view.image`
     的纯面；composer 态回同步决策在 `code888.tui.session.input`。本单元只
     做文件系统副作用与编辑器调用。
 }
@@ -26,7 +26,6 @@ uses
   nextpas.core.base,
   nextpas.core.tui.widget.input_editor,
   code888.tui.app,
-  code888.tui.session.view,
   code888.tui.session.view.image;
 
 type

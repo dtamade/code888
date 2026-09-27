@@ -27,6 +27,10 @@ uses
   code888.tui.session.view.seam;
 
 type
+  THoverTarget = code888.tui.session.view.seam.THoverTarget;
+
+
+type
   { t16 stable-prefix 守卫快照（计数量化 + 首尾 Id + 会话 Id + 尾长 + 世代；
     与 TuiSession.FT16* 同构，值语义拷贝零堆）。 }
   TSessionSnapGuard = record

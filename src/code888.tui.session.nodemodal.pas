@@ -19,7 +19,8 @@
 
   纯度：根定位 / 动作数 / 命中构造 / 跳转行 / 差异计算 / 候选构造 / 单击
     命中 / 动作派发 / 覆盖层渲染的决策单源在
-    `code888.tui.session.export`、`code888.tui.session.view`、
+    `code888.tui.session.export`、`code888.tui.session.view.modal` / `.hover` /
+    `.confirm`、
     `code888.tui.session.state` 与 `code888.tui.tree`——本单元只执行、
     只编排。
 }
@@ -39,17 +40,25 @@ uses
   code888.tui.tree,
   code888.tui.session.state,
   code888.tui.session.export,
-  code888.tui.session.view,
   code888.tui.session.view.fold,
   code888.tui.session.view.hover,
-  code888.tui.session.view.modal;
+  code888.tui.session.view.modal,
+  code888.tui.render,
+  code888.tui.scrollback.model;
+
+type
+  TSessionModel = code888.tui.scrollback.model.TScrollbackModel;
+  TSessionRenderer = code888.tui.render.TScrollbackRenderer;
+  TSessionResponseTree = code888.tui.tree.TResponseTree;
+  TSessionTheme = code888.tui.theme.TTuiTheme;
+
 
 type
   TSessionLayout = code888.tui.layout.TTuiLayout;
   PTuiState = ^TTuiState;
   PTSessionResponseTree = ^TSessionResponseTree;
   PTSessionViewport = ^TSessionViewport;
-  TSessionDiffStats = code888.tui.session.view.TSessionDiffStats;
+  TSessionDiffStats = code888.tui.tree.TuiDiffStats;
   { 视口首行纯查询（单击根块入口的装配参数；随视口高度取参） }
   TViewRow0Fn = function(AHeight: Integer): Int64 of object;
   { 视口首行所在块索引（跟随/导航面；Alt+↑/↓ 根级导航取当前根用） }

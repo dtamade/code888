@@ -13,7 +13,7 @@
 
   纯度：决策单源在 `code888.tui.session.picker`（日差分组/过滤映射/显示
   行模型/视口跟随/子模态目标/提交前检/镜像落账/摘除）——本单元只执行；
-  整列渲染单源在 `code888.tui.session.view`（RecentPickerRender 纯编排）。
+  整列渲染单源在 `code888.tui.session.view.picker`（RecentPickerRender 纯编排）。
   唯一 I/O 是 transcript 预览的 `LoadSessionById`（摘要有行必看，异常
   fail-soft 成空预览，与原实现同姿态）。
 }
@@ -160,8 +160,7 @@ uses
   nextpas.core.tui.style,
   code888.protocol.types,
   code888.tui.port,
-  code888.tui.session.input,
-  code888.tui.session.view;
+  code888.tui.session.input;
 
 constructor TPickerCtl.Create(AState: PTuiState; const ATheme: TTuiTheme;
   ASetCopyHint: TSetCopyHintFn);

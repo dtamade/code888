@@ -12,9 +12,10 @@
     主题（值语义传入）、缓冲区（绘制目标，值语义传入）。slash 菜单的绘制
     不在本单元（它属 slash 域，overlay 段单独排）。
 
-  纯度：四个渲染块整块单源在 `code888.tui.session.view`——TabbarRender /
-    WorkbenchActive / TodoRowsRender / PlanRender / SubagentsViewRender；
-    标签名表也内聚在 view 的 kTabs。本单元只做「哪一块要画」的分派与
+  纯度：四个渲染块整块单源在 `code888.tui.session.view.panel`——TabbarRender /
+    WorkbenchActive / TodoRowsRender / WorkbenchActive）与 `code888.tui.session.view.subview`（TodoRowsRender /
+    PlanRender / SubagentsViewRender）；
+    标签名表也内聚在 panel 的 kTabs。本单元只做「哪一块要画」的分派与
     前置守卫，不复制任何绘制决策。
 }
 unit code888.tui.session.subviews;
@@ -27,7 +28,6 @@ uses
   code888.tui.app,
   code888.tui.layout,
   code888.tui.session.state,
-  code888.tui.session.view,
   code888.tui.theme,
   code888.tui.session.view.panel,
   code888.tui.session.view.subview;

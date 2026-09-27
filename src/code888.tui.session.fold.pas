@@ -10,7 +10,7 @@
     响应树在会话侧（每帧整体重投影的 record，故按字段地址借），跟随锚点
     与渲染器都是借用不转移所有权。
   不持有什么：折叠判据（哪些块可折、根↔块的映射、陈旧 Id 有效性过滤）——
-    全在 `code888.tui.session.view` 的纯函数与 `code888.tui.tree` 里，本
+    全在 `code888.tui.session.view.fold` 的纯函数与 `code888.tui.tree` 里，本
     单元不复制；reducer 派发窄口由会话侧注入，本单元不自己发消息。
 
   纯度：本单元只做编排（查当前 → 发动作 → 反相 / 拷贝投影 / 过滤落回），
@@ -26,11 +26,12 @@ uses
   nextpas.core.base,
   code888.tui.app,
   code888.tui.session.state,
-  code888.tui.session.view;
+  code888.tui.render,
+  code888.tui.tree;
 
 type
   PTuiState = ^TTuiState;
-  TSessionResponseTree = code888.tui.session.view.TSessionResponseTree;
+  TSessionResponseTree = code888.tui.tree.TResponseTree;
   { 响应树是 SetSnapshot 每帧整体重投影的 record——按值拷会永远停在旧树，
     故子单元一律按字段地址借。 }
   PTSessionResponseTree = ^TSessionResponseTree;
@@ -38,8 +39,8 @@ type
   { 跟随锚点同样每帧被 reducer 回写（SessionFollowInvalidate 是写面）——
     借地址，写回落在会话侧那一份。 }
   PTSessionFollowAnchor = ^TSessionFollowAnchor;
-  TSessionRootIds = code888.tui.session.view.TSessionRootIds;
-  TSessionRenderer = code888.tui.session.view.TSessionRenderer;
+  TSessionRootIds = code888.tui.tree.TuiRootIdArray;
+  TSessionRenderer = code888.tui.render.TScrollbackRenderer;
 
   { 视口首行块索引窄口（指针侧/模态侧共用同一单源；折叠入口按它定位块）。 }
   TBlockIndexFn = function: Integer of object;
@@ -83,8 +84,7 @@ type
 implementation
 
 uses
-  nextpas.core.text.conv,
-  code888.tui.tree;
+  nextpas.core.text.conv;
 
 constructor TFoldCtl.Create(AState: PTuiState; ATree: PTSessionResponseTree;
   ARenderer: TSessionRenderer; AFollow: PTSessionFollowAnchor;

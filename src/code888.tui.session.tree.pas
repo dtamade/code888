@@ -30,7 +30,8 @@ uses
   code888.tui.layout,
   code888.tui.scroll,
   code888.tui.sessiontree,
-  code888.tui.foldpersist;
+  code888.tui.foldpersist,
+  code888.version;
 
 type
   TSessionScrollCtrl = code888.tui.scroll.TuiScrollCtrl;
@@ -134,7 +135,6 @@ uses
   nextpas.core.text.conv,
   nextpas.core.text.utf8,
   code888.tui.sessiontree.view,
-  code888.tui.session.view,
   code888.tui.session.input;
 
 const
@@ -142,6 +142,7 @@ const
     （code888.tui.app §taScrollBy/taScrollToRow），故本单元固定传 0，与
     原 `TuiSession.ApplyMsg(..., FClock.NowSec)` 逐字节等价。 }
   cTreeNowSec = 0.0;
+  kMouseWheelLines = CODE888_TUI_SCROLL_WHEEL_LINES;
 
 constructor TTreeCtl.Create(AState: PTuiState; const ATheme: TTuiTheme;
   AScrollCtrl: TSessionScrollCtrl);

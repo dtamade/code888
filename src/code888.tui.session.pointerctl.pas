@@ -14,9 +14,9 @@
     （模态根头点击、复制发射、tick 跃迁）——按 `of object` 回调窄口注入，
     本单元只发调用，不持有对方状态。
 
-  纯度：命中与装配决策单源在 `code888.tui.session.view`
+  纯度：命中与装配决策单源在 `code888.tui.session.view.hover`
   （SessionViewApplyMouse / HoverHit / HoverHighlight / HoverStrip /
-  NodeHover / LocatePos / MouseToLogical）与 `code888.tui.session.state`
+  NodeHover）与 `code888.tui.session.view.coord`（LocatePos）与 `code888.tui.session.state`
   （连击/选区/滚动槽位/hover 行列纯函数）——本单元只执行、只编排。
 }
 unit code888.tui.session.pointerctl;
@@ -36,14 +36,26 @@ uses
   code888.tui.scroll,
   code888.tui.session.state,
   code888.tui.sessiontree,
-  code888.tui.session.view,
   code888.tui.session.tree,
   code888.tui.session.view.coord,
   code888.tui.session.view.frame,
   code888.tui.session.view.hover,
   code888.tui.session.view.image,
   code888.tui.session.view.seam,
-  code888.tui.session.view.sel;
+  code888.tui.session.view.sel,
+  code888.tui.render,
+  code888.tui.scrollback.model,
+  code888.tui.selection;
+
+type
+  THoverTarget = code888.tui.session.view.seam.THoverTarget;
+  TSessionModel = code888.tui.scrollback.model.TScrollbackModel;
+  TSessionRenderer = code888.tui.render.TScrollbackRenderer;
+  TSessionScrollCtrl = code888.tui.scroll.TuiScrollCtrl;
+  TSessionScrollRegion = code888.tui.scroll.TuiScrollRegion;
+  TSessionScrollState = code888.tui.scroll.TuiScrollState;
+  TSessionSelection = code888.tui.selection.TTextSelection;
+
 
 type
   TSessionLayout = code888.tui.layout.TTuiLayout;

@@ -95,7 +95,6 @@ uses
   code888.tui.session.composer,
   code888.tui.session.export,
   code888.tui.session.picker,
-  code888.tui.session.view,
   code888.version,
   code888.tui.session.view.anim,
   code888.tui.session.view.confirm,
@@ -109,38 +108,38 @@ uses
 { 会话窄口别名（TSession* 经 view facet 转出口；与叶单元直引同 underlying
   类型，兼容；瘦身未走藏 uses 路线，字段改名保留减少 churn）。 }
 type
-  TSessionModel = code888.tui.session.view.TSessionModel;
-  TSessionRenderer = code888.tui.session.view.TSessionRenderer;
-  TSessionTheme = code888.tui.session.view.TSessionTheme;
-  TSessionSelection = code888.tui.session.view.TSessionSelection;
-  TSessionScrollHit = code888.tui.session.view.TSessionScrollHit;
-  TSessionScrollCtrl = code888.tui.session.view.TSessionScrollCtrl;
-  TSessionScrollRegion = code888.tui.session.view.TSessionScrollRegion;
-  TSessionScrollState = code888.tui.session.view.TSessionScrollState;
-  TSessionLayout = code888.tui.session.view.TSessionLayout;
-  TSessionResponseTree = code888.tui.session.view.TSessionResponseTree;
+  TSessionModel = code888.tui.scrollback.model.TScrollbackModel;
+  TSessionRenderer = code888.tui.render.TScrollbackRenderer;
+  TSessionTheme = code888.tui.theme.TTuiTheme;
+  TSessionSelection = code888.tui.selection.TTextSelection;
+  TSessionScrollHit = code888.tui.scroll.TuiScrollHit;
+  TSessionScrollCtrl = code888.tui.scroll.TuiScrollCtrl;
+  TSessionScrollRegion = code888.tui.scroll.TuiScrollRegion;
+  TSessionScrollState = code888.tui.scroll.TuiScrollState;
+  TSessionLayout = code888.tui.layout.TTuiLayout;
+  TSessionResponseTree = code888.tui.tree.TResponseTree;
   { S45f：响应树是 SetSnapshot 每帧整体重投影的 record，子单元必须按指针借 }
   PTSessionResponseTree = ^TSessionResponseTree;
   { S45g：status runner 实例仍由本类持有（public 属性直读那个字段），
     状态条控制器只借它的字段地址，不另持一份。 }
   PTSessionStatusRunner = ^TSessionStatusRunner;
-  TSessionNavTicks = code888.tui.session.view.TSessionNavTicks;
-  TSessionReqState = code888.tui.session.view.TSessionReqState;
-  TSessionDiffItem = code888.tui.session.view.TSessionDiffItem;
-  TSessionDiffStats = code888.tui.session.view.TSessionDiffStats;
-  TSessionRootIds = code888.tui.session.view.TSessionRootIds;
-  TSessionKeybinds = code888.tui.session.view.TSessionKeybinds;
-  TSessionSlashGroup = code888.tui.session.view.TSessionSlashGroup;
-  TSessionSlashGroupArray = code888.tui.session.view.TSessionSlashGroupArray;
-  TSessionCommandMeta = code888.tui.session.view.TSessionCommandMeta;
-  TSessionCommandMetaArray = code888.tui.session.view.TSessionCommandMetaArray;
-  TSessionRenderMermaid = code888.tui.session.view.TSessionRenderMermaid;
-  TSessionFoldOptions = code888.tui.session.view.TSessionFoldOptions;
-  TSessionBlock = code888.tui.session.view.TSessionBlock;
-  TSessionCompletionArray = code888.tui.session.view.TSessionCompletionArray;
-  TSessionCompleteDirArray = code888.tui.session.view.TSessionCompleteDirArray;
-  TSessionCompleteEntryArray = code888.tui.session.view.TSessionCompleteEntryArray;
-  TSessionStatusRunner = code888.tui.session.view.TSessionStatusRunner;
+  TSessionNavTicks = code888.tui.tree.TNavTickArray;
+  TSessionReqState = code888.tui.scrollback.types.TReqSpanState;
+  TSessionDiffItem = code888.tui.tree.TuiDiffItem;
+  TSessionDiffStats = code888.tui.tree.TuiDiffStats;
+  TSessionRootIds = code888.tui.tree.TuiRootIdArray;
+  TSessionKeybinds = code888.tui.keybinds.TKeybindMap;
+  TSessionSlashGroup = code888.tui.slash.TuiSlashGroup;
+  TSessionSlashGroupArray = code888.tui.slash.TuiSlashGroupArray;
+  TSessionCommandMeta = code888.tui.slash.TuiCommandMeta;
+  TSessionCommandMetaArray = code888.tui.slash.TuiCommandMetaArray;
+  TSessionRenderMermaid = code888.tui.scrollback.types.TRenderMermaid;
+  TSessionFoldOptions = code888.tui.scrollback.types.TScrollbackFoldOptions;
+  TSessionBlock = code888.tui.scrollback.types.TScrollbackBlock;
+  TSessionCompletionArray = code888.tui.complete.TCompletionEntryArray;
+  TSessionCompleteDirArray = code888.tui.complete.TDirEntryArray;
+  TSessionCompleteEntryArray = code888.tui.complete.TSessionEntryArray;
+  TSessionStatusRunner = code888.tui.statusproc.TStatusCmdRunner;
 
 const
   kScrollWheelLines = CODE888_TUI_SCROLL_WHEEL_LINES;              { S21 滚轮一次滚动行数（SCROLL §3；单源 CODE888_TUI_SCROLL_WHEEL_LINES） }
@@ -780,7 +779,7 @@ uses
 { K88：倒计时窗口衰减纯函数单源见 code888.tui.session.state
   （SessionRetryDecayS）。 }
 
-{ 浮层几何/截断单源见 code888.tui.session.view（渲染 facet 剥离）。 }
+{ 浮层几何/截断单源见 `code888.tui.session.view.geom`（渲染 facet 剥离）。 }
 
 constructor TuiSession.Create(const ATheme: TSessionTheme);
 begin

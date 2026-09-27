@@ -10,7 +10,7 @@
     （`taReviewRestore` 交回 reducer 时标由会话侧 ScrollNowSec 单源给出）。
 
   纯度：差异发现装配 / 渲染行构造 / 键路分类 / 决策映射 / 脚注文案的决策
-    单源在 `code888.tui.session.view`（ReviewDiscover / ReviewRenderRows /
+    单源在 `code888.tui.session.view.review`（ReviewDiscover / ReviewRenderRows /
     ReviewKey / ReviewDecide / ReviewHint）——本单元只执行、只编排。
 }
 unit code888.tui.session.review;
@@ -27,10 +27,13 @@ uses
   code888.tui.theme,
   code888.tui.modal,
   code888.tui.layout,
-  code888.tui.session.view,
   code888.tui.session.view.modal,
   code888.tui.session.view.review,
   code888.tui.session.view.seam;
+
+type
+  TSessionTheme = code888.tui.theme.TTuiTheme;
+
 
 type
   TSessionLayout = code888.tui.layout.TTuiLayout;

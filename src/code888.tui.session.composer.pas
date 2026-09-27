@@ -21,8 +21,11 @@ uses
   nextpas.core.tui.widget.input_editor,
   code888.tui.theme,
   code888.tui.layout,
-  code888.tui.session.view,
   code888.tui.session.view.anim;
+
+type
+  TSessionTheme = code888.tui.theme.TTuiTheme;
+
 
 { 输入框渲染（AEditorArea = 输入区；ACursorArea = 光标合法区；
   Ansi 明写双分支几何由调用方传入；脏行标记经 view 转接面）。 }

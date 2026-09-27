@@ -54,7 +54,8 @@ uses
   code888.tui.review,
   tuitest.fakeport,
   tuitest.pngheader,
-  tuitest.rowasstring;
+  tuitest.rowasstring,
+  code888.version;
 
 type
   TFakeK103 = class
@@ -570,6 +571,11 @@ begin
   LRedraw := Sess.ApplyMouseEffect(mkScrollDown, mbLeft, 6, LY0 + 1, 0, Fx);
   CheckTrue(LRedraw, 'wheel in band needs redraw');
   CheckTrue(Sess.TreeTopRow > LTop0, 'wheel scrolls the tree');
+  { S45k：步长钉死。既有断言只判「动了」，把树带滚轮行数从 3 改成 5 照样绿
+    ——S45k 拿它当负例时实测 45/0 纹丝不动。期望值用 shipped 的
+    TreeWheelLines + shipped 的配置常量算出，不硬编码。}
+  CheckEqual(LTop0 + TreeWheelLines(CODE888_TUI_SCROLL_WHEEL_LINES, LVisH),
+    Sess.TreeTopRow, 'wheel steps exactly the configured wheel lines');
   CheckEqual(LOff0, Sess.State.View.Offset, 'wheel in band leaves messages');
   { 滚到顶后钳制，不越界 }
   for I := 1 to 40 do

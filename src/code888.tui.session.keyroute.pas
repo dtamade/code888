@@ -53,16 +53,17 @@ uses
   code888.tui.review,
   code888.tui.session.state,
   code888.tui.session.tree,
-  code888.tui.session.view,
-  code888.tui.session.view.frame;
+  code888.tui.session.view.frame,
+  code888.tui.keybinds,
+  code888.tui.tree;
 
 type
   PTuiState = ^TTuiState;
-  TSessionResponseTree = code888.tui.session.view.TSessionResponseTree;
+  TSessionResponseTree = code888.tui.tree.TResponseTree;
   PTSessionResponseTree = ^TSessionResponseTree;
   TSessionViewport = code888.tui.session.state.TSessionViewport;
   PTSessionViewport = ^TSessionViewport;
-  TSessionKeybinds = code888.tui.session.view.TSessionKeybinds;
+  TSessionKeybinds = code888.tui.keybinds.TKeybindMap;
   PTSessionKeybinds = ^TSessionKeybinds;
   TSessionConfirmBox = code888.tui.session.state.TSessionConfirmBox;
   PTSessionConfirmBox = ^TSessionConfirmBox;
