@@ -94,6 +94,8 @@ uses
     确认盒六段）下沉本单元；**帧装配决策**（段顺序、浮层谁盖谁、六个
     `Frame*Cb`）仍留在本类——装配留根、段绘制下沉。 }
   code888.tui.session.frame,
+  { S45o 流式尾整块（增量快/全路径判定 + 守卫记账）下沉本单元。 }
+  code888.tui.session.stream,
   { S45i 键路分域编排整块下沉（ApplyEvent 的优先级路由 + 十段域体）。 }
   code888.tui.session.keyroute,
   code888.tui.session.state,
@@ -256,6 +258,12 @@ type
       每帧被回写的三件状态与三个 var 出参按**地址**借，只读事实按值带。
       零自持态、零跨域回调——本类不把任何控制器交给它，只给只读视图。 }
     FFrameCtl: TFrameCtl;
+    { S45o 流式尾整块已下沉 `code888.tui.session.stream`（TStreamCtl：
+      增量投影的快/全路径判定 27 行 + 守卫记账 4 行；另删掉两条零调用者的
+      t16 旧别名 `GuardStable` / `T16HistoryStable`——它们的注记本来就写着
+      「一版过渡，下一 Phase 移除」）。零自持态：流式状态按**地址**借
+      （每帧被回写，按值拷会静默停在初值），投影源按值带。 }
+    FStreamCtl: TStreamCtl;
     { S45h 输入域回写整块已下沉 `code888.tui.session.paste`（TPasteCtl：
       编辑器→composer 回同步 / 终端粘贴 / 剪贴板位图直粘；零自持态，
       补全面板关闭经窄口注入）。 }
@@ -347,13 +355,7 @@ type
     procedure SyncComposerFromEditor;
     { t17a 输入面（tui.session.input 纯分类/slash；editor 持有者仍本类） }
     { t17a 状态核（tui.session.state 守卫/钳制纯面；持有者仍本类） }
-    procedure GuardRemember(const ASnap: TSessionSnapshot);
-    function GuardStable(const ASnap: TSessionSnapshot): Boolean;
-    { COMPAT：t16 旧守卫别名（T16HistoryStable/T16Remember 薄转 Guard 面；
-      一版过渡，下一 Phase 移除，外部勿新增调用）。 }
-    function T16HistoryStable(const ASnap: TSessionSnapshot): Boolean;
-    procedure T16Remember(const ASnap: TSessionSnapshot);
-    function AnimFrame: QWord;
+        function AnimFrame: QWord;
     function ViewRow0(AHeight: Integer): Int64;
     { 滚动消息时间基准单源（刀 20）：动画开=渲染时钟秒（进流分帧），
       动画关=-1 立即模式（滚动瞬移，对齐历史语义）。本类两处 dispatch
@@ -398,6 +400,8 @@ type
     function NavRingParams: TNavRingParams;
     { S45l 帧段借用面装配（同一形状；六段共用一份）。 }
     function FrameParams: TFrameParams;
+    { S45o 流式尾借用面装配。 }
+    function StreamParams: TStreamParams;
     procedure PaintNavRing(ABuf: TBuffer; const ALayout: TSessionLayout);
     function CircleTickAt(AX, AY: Integer): Integer;
     function JumpToRootPos(APos: Integer;
@@ -799,6 +803,16 @@ uses
   code888.tui.session.mermaid,
   code888.tui.session.input;
 
+{ 流式尾借用面装配：流式状态按**地址**（每帧被回写），投影源按值。
+  本簇只碰这两样——记录只有两个字段，是因为它真的只需要两条事实。 }
+function TuiSession.StreamParams: TStreamParams;
+begin
+  Result.PStream := @FStream;
+  Result.FModel := FModel;
+end;
+
+
+
 { 帧段借用面装配：六个段渲染器共用一份，按 grok-build `AppRenderParams` 的
   形状归口——将来帧面加一条事实只改这个记录，不动六个方法签名。
   三个 var 出参（跟随锚点 / 未读 / hover）**必须给地址**：
@@ -930,6 +944,8 @@ begin
   { S45l 帧段控制器：零自持态，构造不注入（借用面每次调用时按记录传入），
     排在依赖 @JumpToRootPos 的两个控制器之后只是因为同批新增。 }
   FFrameCtl := TFrameCtl.Create;
+  { S45o 流式尾控制器：零自持态、构造不注入（借用面每次调用时按记录传入）。 }
+  FStreamCtl := TStreamCtl.Create;
   FKeyRouteCtl := TKeyRouteCtl.Create(@FState, @FConfirm, @FTodoSel, @FTree,
     @FViewport, @FKeybinds, FEditor, FCompletionCtl, FNodeModalCtl,
     FReviewCtl, FPickerCtl, FTreeCtl, FPasteCtl, @ApplyMsg,
@@ -946,6 +962,7 @@ begin
   FStatusBarCtl.Free;
   FNavRingCtl.Free;
   FFrameCtl.Free;
+  FStreamCtl.Free;
   FKeyRouteCtl.Free;
   FPasteCtl.Free;
   FFoldCtl.Free;
@@ -964,26 +981,14 @@ begin
 end;
 
 { t17a 状态核委托（实现见 code888.tui.session.state；流式装配值语义零堆）。 }
-procedure TuiSession.GuardRemember(const ASnap: TSessionSnapshot);
-begin
-  SessionStreamRemember(FStream, ASnap, FModel.Generation);
-end;
 
-function TuiSession.GuardStable(const ASnap: TSessionSnapshot): Boolean;
-begin
-  Result := SessionStreamStable(FStream, ASnap);
-end;
+
+
 
 { COMPAT：t16 旧守卫别名薄转 Guard 面（一版过渡，下一 Phase 移除）。 }
-function TuiSession.T16HistoryStable(const ASnap: TSessionSnapshot): Boolean;
-begin
-  Result := GuardStable(ASnap);
-end;
 
-procedure TuiSession.T16Remember(const ASnap: TSessionSnapshot);
-begin
-  GuardRemember(ASnap);
-end;
+
+
 
 procedure TuiSession.SetSnapshot(const ASnap: TSessionSnapshot);
 begin
@@ -1017,7 +1022,7 @@ begin
   { S46：树重建 → 请求窗几何作废（跟随余量清零；t04 世代内聚——
     快照重排增模型世代，滞留帧世代守卫自动过期，下帧 Render 刷新） }
   SessionFollowInvalidate(FFollow);   { S46 P1-1：几何变更作废（单源见 state） }
-  T16Remember(ASnap);
+  FStreamCtl.Remember(StreamParams, ASnap);
   Inc(FStream.Full);
 end;
 
@@ -1028,31 +1033,8 @@ end;
   快路径经投影内部分支走末块增量（免历史全量重排/树重建/视图复位），
   单测钉增量/全量一致 }
 procedure TuiSession.UpdateStreamingTail(const AThink, AText: string);
-var
-  LFast: Boolean;
 begin
-  { tick 稳态同长即无增量：直接返回，禁全串比对（大流式每帧 O(total) 比较）。
-    同长判定单源见 session.state（SameTail 纯面）。 }
-  if SessionStreamSameTail(FStream, AThink, AText) then
-    Exit;
-  if not FStream.HasSnap then
-  begin
-    SessionStreamSetTail(FStream, AThink, AText);
-    Exit;
-  end;
-  { 史稳 + 世代同 → 快路径（末块增量）；否则全量回退。
-    须在覆盖尾之前判定：守卫存旧尾长，新尾长已变时再判恒假，
-    快路径永不可达；旧尾长下史稳才真表史稳（尾变预期内，不判尾）。
-    判定单源见 session.state（TailFast 纯面）。 }
-  LFast := SessionStreamTailFast(FStream, FModel.Generation);
-  SessionStreamSetTail(FStream, AThink, AText);
-  FModel.SetStreamTail(AThink, AText);
-  FModel.ProjectSnapshot(FStream.LastSnap);
-  T16Remember(FStream.LastSnap);
-  if LFast then
-    Inc(FStream.Fast)
-  else
-    Inc(FStream.Full);
+  FStreamCtl.Tail(StreamParams, AThink, AText);
 end;
 
 function TuiSession.StreamTailActive: Boolean;
