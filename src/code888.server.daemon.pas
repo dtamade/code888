@@ -98,8 +98,9 @@ procedure SetConnMaxWorkers(AMax: Integer);
 procedure SetConnMaxTurnWorkers(AMax: Integer);
 { K74：续跑/泵池上限注入（0=自适应；负值归零；门测可配固定值） }
 procedure SetConnMaxAsyncWorkers(AMax: Integer);
-{ K74：异步 turn 放行开关（默认关；见实现处说明） }
+{ K74：异步 turn 放行开关（见实现处说明） }
 procedure SetAsyncTurnEnabled(AValue: Boolean);
+function AsyncTurnEnabled: Boolean;
 function ConnMaxWorkers: Integer;
 
 { C3：MaxConns 在途上限注入（0=不限；负值归零；调用期解引，下次建循环生效） }
@@ -228,16 +229,23 @@ end;
 var
   GAsyncPool: IThreadPool;
   GAsyncPump: ILLMPumpSubmit;
-  { K74 放行开关。装配链（turn 机器挂起/回投/续跑/收尾）已落地并编译通过，
-    但端到端跑 C6 会把 accept 循环卡在关停外（根因未定位，见
-    ReactorAttachConn 处的完整栈证据），故**默认关**：不注入泵面 ⇒ Server 走
-    原同步路径，turn 行为与 C9 读数都与本刀之前一致。置 true 即放行。}
-  GAsyncTurnEnabled: Boolean = False;
+  { K74 放行开关。装配链（turn 机器挂起/回投/续跑/收尾）已落地。
+    先前判定的「异步路把关停卡死」已查清：**不是关停路径的 bug**——是 C6 自己
+    的 `PoolPending >= 1` 断言（锁的是同步路「turn 堵满池」的行为）在异步路下
+    必然转红，再被该用例的失败清理缺陷（断言转红 → 跳过 `control/shutdown` →
+    帧退出时池的无超时 join）放大成挂死。两处都修好后放行，故**默认开**。
+    置 false 即退回全同步路径（turn 行为与 C9 读数都回到同步路的样）。}
+  GAsyncTurnEnabled: Boolean = True;
 
-{ K74 放行开关注入（门测/排障用；默认关） }
+{ K74 放行开关注入（门测/排障用） }
 procedure SetAsyncTurnEnabled(AValue: Boolean);
 begin
   GAsyncTurnEnabled := AValue;
+end;
+
+function AsyncTurnEnabled: Boolean;
+begin
+  Result := GAsyncTurnEnabled;
 end;
 
 { C1 连接层固定 worker 池：上限恒定，不随连接数涨。
@@ -499,6 +507,10 @@ type
   TTurnArgs = record
     Server: TAgentServer;
     Msg: TJsonRpcMessage;
+    { K74：turn 已被交给**可挂起**的机器（异步路）。为真时本任务只跑完首段就
+      返回，C7 延迟埋点不能在这里收尾——端到端延迟改由机器终态回调按**整段**
+      时长记账，否则量到的只是首段（实测 max=1ms 而非真实的 400ms）。}
+    AsyncTurn: Boolean;
   end;
 
 { B11：writer 排空宽限（ms；单源 CODE888_SERVER_WRITER_DRAIN_MS） }
@@ -565,21 +577,30 @@ begin
   ADone.WaitTimeout(LBoundNs);   { 二轮：socket 已中止，writer 必退；超时则放弃 }
 end;
 
+procedure DaemonTurnDone(ALatencyMs: Int64);
+begin
+  TurnStatDone(ALatencyMs);
+end;
+
 procedure TurnTaskProc(AData: Pointer);
 var
   Args: PTurnArgs;
   T0: Int64;
 begin
   Args := PTurnArgs(AData);
+  Args^.AsyncTurn := False;
   T0 := GetTickCount64;   { C7：turn 延迟起点 }
   TurnStatStart;          { C7：running++ }
   try
-    Args^.Server.RunTurnAsync(Args^.Msg);
+    Args^.Server.RunTurnAsync(Args^.Msg, Args^.AsyncTurn);
     { C4：异步 turn 出站已入 Sink → 唤醒 reactor 刷出（旧轮询路
       GAcceptPollerValid=False 即 no-op）。 }
     WakeAcceptPoller;
   finally
-    TurnStatDone(GetTickCount64 - T0);   { C7：running--/completed++/延迟 }
+    { K74：异步路的延迟由机器终态回调记（整段时长），此处**不重复**记——
+      否则一轮 turn 被数两次 completed，且延迟只剩首段。}
+    if not Args^.AsyncTurn then
+      TurnStatDone(GetTickCount64 - T0);   { C7：running--/completed++/延迟 }
     { C5 缺陷 A：归还提交时的在飞占位（覆盖排队窗口的那一份） }
     Args^.Server.ReleaseInFlight;
     Dispose(Args);
@@ -1324,23 +1345,27 @@ begin
   Ctx^.Drain := DrainNew(Ctx^.Sink, AConn, Ctx^.Server);
   if AToolsEnabled then
     Ctx^.Server.SetToolsEnabled(True);
-  { K74 异步 turn：泵面 + turn 池的装配点，**当前刻意不注入**。
-    装配链（turn 机器在流上挂起 → OnStreamEnd 回投 → 续跑回 turn 池 → 收尾
-    钩子归还 gate/响应/在飞）已全部落地且编译通过，但端到端跑 C6 会把
-    accept 循环卡在关停外：实测 test_daemon 停在 C6 的 `Ctl` 释放 →
-    core TThreadPool.Shutdown → 无限 join，worker 侧停在
-    `RunAcceptPollerLoop` 的 `platform_poller_wait`（daemon.pas:982）——
-    它每 ACCEPT_WAIT_SLICE_MS=200ms 重判一次 StopEv 仍不退出，即
-    `control/shutdown` 没能把停机标志置上。根因未定位，**故不放行**：不注入
-    泵面 ⇒ Server 走原同步路径，turn 行为与 C9 读数都保持本刀之前的样。
+  { K74 异步 turn：泵面 + turn 池的装配点（**已放行**，由
+    `GAsyncTurnEnabled` 控制，默认开；置 false 即退回全同步路径）。
+
+    先前记的「放行会把 accept 循环卡在关停外」是**误判**，已查清：那个挂起
+    现象由两件事叠加而成——(1) C6 自己的 `PoolPending >= 1` 断言锁的是同步路
+    「turn 堵满池」的行为，异步路下它**必然**转红（等待已离开 turn 池，积压
+    搬到续跑/泵层，pending=0）；(2) 该断言转红后跳过用例主体里的
+    `control/shutdown`，而 accept 循环只认那条 RPC —— 帧退出时池的**无超时**
+    join 于是永远不返回，红被放大成挂死。两处都修好（断言按
+    `AsyncTurnEnabled` 分流；关停移进 `finally`）之后放行。
+
     排查入口（都已就位，可直接打）：
       · `TAgentServer.StartTurnMachine`（三态：已交出/起机器抛错/未起成）
       · `TurnMachineDoneTramp`（gate + 响应 + 在飞 的归还顺序）
-      · `TRequestMachine` 的引用计数与 FDriveMut（DoStream 释放后访问已修）
-    放行条件：C6 与 C9 全绿，且 accept 循环在并发 turn 下能按 200ms 切片
-    收束。 }
+      · `TRequestMachine` 的引用计数与 `FDriveMut`（DoStream 释放后访问已修） }
   if GAsyncTurnEnabled and (GAsyncPump <> nil) and (GPool <> nil) then
+  begin
     Ctx^.Server.SetAsyncPump(GAsyncPump, GPool);
+    { 异步路的 C7 延迟收尾：turn 真正跑完（机器终态回调）时按整段时长记账。}
+    Ctx^.Server.SetTurnDoneHook(@DaemonTurnDone);
+  end;
   { 关停收尾：循环退出时摘除全部在挂 ctx（EOF/错/关停同路）。存量 drain
     任务由 GPool.Shutdown 等结束；Server 释放走 FreeDeferred（reactor 不
     等在飞，由最后退出的 drain/turn 任务释放——绝不阻塞 reactor）。 }

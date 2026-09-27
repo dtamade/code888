@@ -1265,11 +1265,26 @@ begin
     CheckTrue(Elapsed < FAST_LIMIT_MS, 'dispatch not starved by long turns (took ' +
       IntToStr(Elapsed) + 'ms < ' + IntToStr(FAST_LIMIT_MS) + 'ms)');
 
-    { C8：慢 turn 在飞时，core 池瞬时积压（排队+执行中）应 >0。这是 D37 调度器
-      挡在外面的压力读数——判断并发上限 16 够不够、该不该上异步 turn 的直接证据。 }
+    { C8：慢 turn 在飞时的积压读数。**K74 异步 turn 放行后这条判据整个翻面**：
+      turn 等模型输出时不再占着 turn 池的 worker（机器在流上挂起、worker 当场
+      归还），所以 turn 池**看不到**积压——积压搬到续跑/泵层去了。
+      同步路断言「turn 池有积压」（即「turn 堵满池」，正是 D37 调度器挡在
+      外面的压力读数）；异步路断言「turn 池无积压 + 异步层有积压」——这一对
+      才真正把「模型等待已离开 turn 池」写成可回归的门，而不是继续锁着同步
+      路的行为不放。两条路都由 AsyncTurnEnabled 显式取，不靠猜。 }
     S2 := TurnStats;
-    CheckTrue(S2.PoolPending >= 1, 'turn pool shows in-flight backlog (pending=' +
-      IntToStr(S2.PoolPending) + ', started=' + IntToStr(S2.PoolStarted) + ')');
+    if AsyncTurnEnabled then
+    begin
+      CheckTrue(S2.PoolPending = 0, 'turn pool shows NO backlog once turns ' +
+        'suspend (pending=' + IntToStr(S2.PoolPending) + ', started=' +
+        IntToStr(S2.PoolStarted) + ')');
+      CheckTrue(S2.AsyncPending >= 1, 'backlog moved to the async/pump layer ' +
+        '(asyncPending=' + IntToStr(S2.AsyncPending) + ', asyncStarted=' +
+        IntToStr(S2.AsyncStarted) + ')');
+    end
+    else
+      CheckTrue(S2.PoolPending >= 1, 'turn pool shows in-flight backlog (pending=' +
+        IntToStr(S2.PoolPending) + ', started=' + IntToStr(S2.PoolStarted) + ')');
 
     { C7：等两个慢 turn 跑完，验证 turn 埋点被记录（delta 断言） }
     S1 := TurnStats;
@@ -1381,18 +1396,31 @@ const
   TIER_A = 64;         { 两个并发档位（差一倍），才看得出是否随 N 涨 }
   TIER_B = 128;
   DELAY_MS = 200;      { 每 turn 久占 worker，使池填满并排队 }
-  MAX_STARTED = 16;    { 允许的 turn 侧线程上界（池上限 + 余量） }
+  { 线程上界：K74 之前给到 16（池上限 + 余量），实测稳定落在 8 = 池上限。
+    worker 只增不减，采样不会偶发多出一条，故按池上限卡死，不留余量。 }
+  MAX_STARTED = POOL_CAP;
   MAX_STARTED_DRIFT = 1;  { 两档之间允许的抖动（采样粒度 20ms） }
   DEADLINE_MS = 60000;
   SHUTDOWN_BOUND_NS = 5000000000;  { 关停活性上界 5s }
 
-  { 排队上界。**这是现状上界，不是目标值。**
-    turn 执行侧目前整段占着 worker 等模型输出 ⇒ 同时在跑的 turn 恒等于池
-    上限（8），多出来的全部排队 ⇒ PoolPending 与 N 成正比（实测两档都精确
-    等于 N：64 档 64、128 档 128）。K70 状态机落地后 turn 在等模型时归还
-    worker，排队量才与 N 解耦。收紧时改这一行即可，门测会立刻抓到没跟上。
-    见 server CONTRACT §3.2 C9 行。 }
-  MAX_PENDING = TIER_B;
+  { 稳态积压上界（半程之后采样，见 RunTier）。这是本项**承重**的判据。
+    K74 之前 turn 整段占着 worker 等模型输出 ⇒ 池里恒有 8 个在跑、其余
+    N−8 全排队 ⇒ 积压与 N 成正比（实测两档都精确等于 N：64 / 128），判据
+    只能写成 `MAX_PENDING = TIER_B`——那是**把现状当目标**，N 一改判据就跟
+    着松。K74 之后 turn 在流上挂起、worker 当场归还，等模型那段整个搬出
+    turn 池，池里只剩「首段还没轮到」的那批。
+
+    **不为 0**：一轮 turn 收工时它的续跑段要投回 turn 池，而同一时刻另一条
+    turn 的首段可能正占着 worker，于是队列里出现 1 个是正常波形（两档实测
+    都稳定读到 1）。要卡死的是「turn 池成了等模型输出的寄存处」——那会让
+    稳态积压逼近 N。按**池容量**封顶（8）就已经比 N 小一个量级：turn 若退回
+    整段占 worker，这里直接涨到 N−8 并转红。判据按池的规模给、不按 N 给，
+    N 改了也不用动它。
+
+    到达**瞬态**峰值（PendingA/PendingB，20ms 粒度采样）只打印不断言：突发
+    到达的瞬间队列里就是 N−8 个，这是构造事实而非缺陷，它的量级随机器负载
+    漂移（同一份代码实测 1–41），拿它当判据等于做一条会随机红的门。}
+  MAX_SUSTAINED = POOL_CAP;
 
 var
   Cfg: PAcceptCfg;
@@ -1402,6 +1430,7 @@ var
   L: ITcpListener;
   S, S0: TTurnStats;
   StartedA, PendingA, StartedB, PendingB: Int64;
+  SustA, SustB: Int64;   { 稳态积压峰值（半程之后采样，见 RunTier） }
   AsyncPendA, AsyncStartA, AsyncPendB, AsyncStartB: Int64;
   Drift: Int64;
   DoneA, DoneB: Boolean;
@@ -1416,6 +1445,7 @@ var
     out APeakPending: Int64;
     out APeakAsyncPending: Int64;
     out APeakAsyncStarted: Int64;
+    out ASustained: Int64;
     out ADone: Boolean);
   var
     Base: TTurnStats;
@@ -1426,6 +1456,7 @@ var
     APeakPending := 0;
     APeakAsyncPending := 0;
     APeakAsyncStarted := 0;
+    ASustained := 0;
     ADone := False;
     SetLength(Cs, ATurns);
     for K := 0 to ATurns - 1 do
@@ -1448,6 +1479,13 @@ var
         APeakAsyncPending := S.AsyncPending;
       if S.AsyncStarted > APeakAsyncStarted then
         APeakAsyncStarted := S.AsyncStarted;
+      { 稳态采样：一半 turn 收工、另一半仍在飞（挂在流上等模型输出）时，
+        turn 池必须**没有**积压——这才是「等模型已离开 turn 池」的直接判据。
+        到达瞬态（首段还没跑完的那批）不计入，故从半程之后才开始采；峰值
+        那个数混着瞬态，只能当上界用，不能当结论用。 }
+      if (S.Completed - Base.Completed) >= (ATurns div 2) then
+        if S.PoolPending > ASustained then
+          ASustained := S.PoolPending;
       if (S.Completed - Base.Completed) >= ATurns then
       begin
         ADone := True;
@@ -1489,8 +1527,8 @@ begin
     TSleep.ForDuration(TDuration.FromMilliseconds(200));
 
     { --- 两档并发：N=TIER_A 与 N=TIER_B（差一倍） --- }
-    RunTier(TIER_A, StartedA, PendingA, AsyncPendA, AsyncStartA, DoneA);
-    RunTier(TIER_B, StartedB, PendingB, AsyncPendB, AsyncStartB, DoneB);
+    RunTier(TIER_A, StartedA, PendingA, AsyncPendA, AsyncStartA, SustA, DoneA);
+    RunTier(TIER_B, StartedB, PendingB, AsyncPendB, AsyncStartB, SustB, DoneB);
 
     CheckTrue(DoneA, 'tier A all ' + IntToStr(TIER_A) + ' turns completed');
     CheckTrue(DoneB, 'tier B all ' + IntToStr(TIER_B) + ' turns completed');
@@ -1512,24 +1550,27 @@ begin
       ' -> ' + IntToStr(StartedA) + ', N=' + IntToStr(TIER_B) + ' -> ' +
       IntToStr(StartedB) + ')');
 
-    { --- 排队侧：现状上界（异步 turn 未落地，见常量注释） --- }
-    CheckTrue(PendingA <= MAX_PENDING, 'tier A queue within current ceiling (' +
-      IntToStr(PendingA) + ' <= ' + IntToStr(MAX_PENDING) + ')');
-    CheckTrue(PendingB <= MAX_PENDING, 'tier B queue within current ceiling (' +
-      IntToStr(PendingB) + ' <= ' + IntToStr(MAX_PENDING) + ')');
+    { --- 排队侧：稳态积压按**池规模**封顶（与 N 无关）。到达瞬态峰值只
+      打印不断言，理由见 MAX_SUSTAINED 处注释。 --- }
+    CheckTrue(SustA <= MAX_SUSTAINED, 'tier A turn pool has no sustained ' +
+      'backlog while turns wait on the model (sustained=' + IntToStr(SustA) +
+      ' <= ' + IntToStr(MAX_SUSTAINED) + ')');
+    CheckTrue(SustB <= MAX_SUSTAINED, 'tier B turn pool has no sustained ' +
+      'backlog while turns wait on the model (sustained=' + IntToStr(SustB) +
+      ' <= ' + IntToStr(MAX_SUSTAINED) + ')');
+    CheckTrue(SustB < TIER_B div 4, 'tier B sustained backlog is not ' +
+      'proportional to N (sustained=' + IntToStr(SustB) + ' < ' +
+      IntToStr(TIER_B div 4) + ')');
 
     WriteLn('  C9 两档读数: N=' + IntToStr(TIER_A) + ' PoolStarted=' +
       IntToStr(StartedA) + ' PoolPending=' + IntToStr(PendingA) +
+      ' Sustained=' + IntToStr(SustA) +
       ' AsyncStarted=' + IntToStr(AsyncStartA) + ' AsyncPending=' +
       IntToStr(AsyncPendA) +
       ' | N=' + IntToStr(TIER_B) + ' PoolStarted=' + IntToStr(StartedB) +
-      ' PoolPending=' + IntToStr(PendingB) +
+      ' PoolPending=' + IntToStr(PendingB) + ' Sustained=' + IntToStr(SustB) +
       ' AsyncStarted=' + IntToStr(AsyncStartB) + ' AsyncPending=' +
       IntToStr(AsyncPendB));
-    if PendingB > PendingA * 3 div 2 then
-      WriteLn('  [待收] PoolPending 随 N 涨（' + IntToStr(PendingA) + ' -> ' +
-        IntToStr(PendingB) + '）：turn 等模型时仍占着 worker，K70 状态机落地后'
-        + '本项才应收紧到与 N 无关');
 
     { --- 关停活性：发**一次** shutdown，断言 accept 循环有界收束（不重试）。
       未收束则保活该池，让失败表现为干净的红，而不是 core 无超时 join 把

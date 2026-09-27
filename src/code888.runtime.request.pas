@@ -156,7 +156,21 @@ type
     FRebuilt: Boolean;
     FHaveE2: Boolean;       { 与旧 E2 同生命周期：一旦置位不再清（决定退避是否置 0） }
     FComp: ILLMCompletion;
+    { 累积器**成对**持有：FAccRef 是机器自持的那一份引用，FAcc 只是它的裸
+      视图（各相调的是具体方法，接口面上没有）。
+      两点都不能省：
+      ① 引用必须自持。泵任务收工时 `A^.Sink := nil` 放掉的是泵自己那一份，
+         机器这边若不计数，累积器当场析构；紧跟着回投的续跑（Seal 截断 +
+         DoFold 读）就在已析构对象上跑。症状极有迷惑性：写的时候 kind=5
+         读的时候却是 0、长度被清成 0、而 FN/FCap 还是旧值（只有动态数组
+         字段会被析构清零，整数字段不会），折叠遂报「missing message_end」，
+         实测 24/24 必现。
+      ② 视图**不能**写成 `TDeltaAccum(接口变量)`。TDeltaAccum 经
+         TInterfacedObject 先实现 IInterface，接口引用带 VMT 槽偏移，
+         硬转类不会回退偏移，拿到的是错位指针——表现为 ObserveDelta 立刻
+         访问违规（实测 test_compact 的压缩摘要腿必崩）。}
     FAcc: TDeltaAccum;
+    FAccRef: ILLMDeltaSink;
     FResult: Boolean;
     FAsst: TMessage;
     FPump: ILLMPumpSubmit;  { 记住泵面：折叠重试后的第二轮仍走推送 }
@@ -382,13 +396,16 @@ begin
   FRefMut := Mutex;
   FDriveMut := Mutex;
   FAcc := TDeltaAccum.Create(AHost, True);
+  FAccRef := FAcc;        { 类 → 接口：这一句由 FPC 做正确的槽偏移换算 }
 end;
 
 destructor TRequestMachine.Destroy;
 begin
-  { 引用归零才会到这里。FAcc 由泵面（ILLMDeltaSink）持引用，故泵在途时本机
-    不会因最后一票消失而没了——反过来说，本机消失时泵也早已收工。}
+  { 引用归零才会到这里。泵面（ILLMDeltaSink）那份是**额外**的引用，机器自持
+    的那一份在这里放；泵在途时本机不会因最后一票消失而没了——反过来说，
+    本机消失时泵也早已收工。}
   FAcc := nil;
+  FAccRef := nil;
   FComp := nil;
   inherited Destroy;
 end;
@@ -458,6 +475,11 @@ end;
 procedure TRequestMachine.DoBuild(var AFlow: TStepFlow);
 begin
   AFlow := sfContinue;
+  { 一次尝试 ↔ 一个 completion ↔ 一份干净的累积。内层重试（provider 在
+    rqStream 之前报错 → rqInnerWait → 回本相）也走这里；若只在外层轮首
+    (DoOuter) 清一次，上一轮的 FEnded 会留在 True，下一轮 rqStream 直接
+    走「恢复」分支，折叠的是**上一轮的陈旧增量**。}
+  FAcc.Reset;
   { Wave 3 刀 9：预算化自动压缩（首轮/重推理统一入口；成功则重读会话；
     否决/失败继续未压缩，溢出路径仍兜底；不占溢出重试预算） }
   if (not FRebuilt) and FHost.CompactionAutoDue(FMsgs) then
@@ -726,7 +748,8 @@ procedure TRequestRunner.DrainCompletionObserved(const Comp: ILLMCompletion;
   out ADeltas: specialize TArray<TStreamDelta>; out AThinkMsList: TInt64Array;
   AAbortOnCancel: Boolean = False);
 var
-  Acc: TDeltaAccum;
+  DAcc: TDeltaAccum;
+  DAccRef: ILLMDeltaSink;   { 真正持有引用者：裸类指针置 nil 不等于放引用 }
   Aborted: Boolean;
 begin
   { 旧同步排空面保留（ops/compact/cluster/subagent 与 test hook 走它）。
@@ -736,18 +759,20 @@ begin
   AThinkMsList := nil;
   if Comp = nil then
     Exit;
-  Acc := TDeltaAccum.Create(FHost, AAbortOnCancel);
+  DAcc := TDeltaAccum.Create(FHost, AAbortOnCancel);
+  DAccRef := DAcc;      { 类 → 接口：FPC 在这一句做槽偏移换算，别反过来硬转 }
   try
-    Aborted := Acc.PullStream(Comp);
-    Acc.Seal;
+    Aborted := DAcc.PullStream(Comp);
+    DAcc.Seal;
     if Aborted then
       raise ECancelAbort.Create('DrainCompletionObserved: turn cancelled');
-    SetLength(ADeltas, Length(Acc.Deltas));
-    if Length(Acc.Deltas) > 0 then
-      Move(Acc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
-    AThinkMsList := Acc.ThinkMs;
+    SetLength(ADeltas, Length(DAcc.Deltas));
+    if Length(DAcc.Deltas) > 0 then
+      Move(DAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
+    AThinkMsList := DAcc.ThinkMs;
   finally
-    Acc := nil;
+    DAcc := nil;
+    DAccRef := nil;     { 真正放引用的是这一句 }
   end;
 end;
 

@@ -55,6 +55,10 @@ type
   { 池内实例不透明句柄：FEntries 下标，经私有访问器操作，禁外部直改 }
   TAgentEntryHandle = Integer;
 
+  { K74：turn 终态回调（daemon 装，签名只带一个整数 ⇒ 可安全经指针传递）。
+    异步路的 C7 延迟按整段时长在这里收口。 }
+  TProcInt64 = procedure(ALatencyMs: Int64);
+
   { M12 S7: LSP 文档注册表（server 级；VSCode 窗口 = 进程 = D24 语义）。
     K5b：存储搬运至 agent.documents facet（TAgentDocStore）；此处类型别名
     保兼容，字段由 FDocStore 持有。 }
@@ -78,6 +82,9 @@ type
   PTurnCtx = ^TTurnCtx;
   TTurnCtx = record
     Server: Pointer;
+    { K74：端到端延迟起点。异步路下 turn 任务的帧在首段后就返回了，端到端
+      延迟只能由收尾钩子按「此刻 − 起点」记账（这才是 C7 埋点的真实口径）。}
+    StartTick: Int64;
     Rt: TRuntime;
     SessId: string;
     Msg: TJsonRpcMessage;
@@ -123,6 +130,8 @@ type
       缺席，turn 走原同步路径（行为不变）。由 daemon 装配时注入。 }
     FAsyncPump: ILLMPumpSubmit;
     FTurnPool: IThreadPool;
+    { K74：turn 终态回调（daemon 装）。异步路的 C7 延迟按整段时长在这里收口。}
+    FTurnDone: TProcInt64;
     { M12 S14: 在飞异步 turn 计数 + 等待（Destroy 等其归零，避免 turn 任务用已释放实例） }
     FInFlight: Integer;
     FInFlightMut: INativeMutex;
@@ -281,7 +290,9 @@ type
     property StopEvent: IEvent read FStopEvent write FStopEvent;
     { M12 S14: 异步 turn——在当前（池任务）线程执行 Handle 并响应入 FSink。
       daemon 读到 turn/run 时提交池任务调本方法（读循环不阻塞）。 }
-    procedure RunTurnAsync(const AMsg: TJsonRpcMessage);
+    { AAsyncTurn=True ⇒ 本次 turn 交给了可挂起机器，调用方**不要**把 C7 延迟
+      记在这条帧上（端到端口径由机器终态回调记）。}
+    procedure RunTurnAsync(const AMsg: TJsonRpcMessage; out AAsyncTurn: Boolean);
     { M12 S7: 文档注册表（D24 VSCode 查询）}
     function DocumentCount: Integer;
     { M12 S5: 工具装配开关（默认关；开 → 经 Rt.Assembly.EnablePhase3Tools 装配 + 默认权限）}
@@ -289,6 +300,7 @@ type
     { K74：装配异步面（泵面 + turn 池）。传 nil 泵面 = 关闭异步，turn 走原
       同步路径。daemon 在建 Server 后立刻注入。 }
     procedure SetAsyncPump(const APump: ILLMPumpSubmit; const APool: IThreadPool);
+    procedure SetTurnDoneHook(AProc: TProcInt64);
     { K74：续跑段包裹——把 hook 事件的进程级路由装回本连接。续跑跑在别的池
       线程上（不经 RunTurnAsync），不装则续跑段里的 tool hook 路由到别的连接
       或直接丢。
@@ -693,6 +705,11 @@ procedure TAgentServer.SetAsyncPump(const APump: ILLMPumpSubmit;
 begin
   FAsyncPump := APump;
   FTurnPool := APool;
+end;
+
+procedure TAgentServer.SetTurnDoneHook(AProc: TProcInt64);
+begin
+  FTurnDone := AProc;
 end;
 
 procedure TurnSegmentEnter(AOwner, AData: Pointer);
@@ -2138,6 +2155,10 @@ begin
     if Length(F) > 0 then
       Srv.FSink.Enqueue(F);
   end;
+  { C7：异步路的端到端延迟在**机器终态**这里收口（首段早已返回，不能用
+    turn 任务帧里的 T0 记账）。同步路不经本函数，由 turn 任务自己记。 }
+  if (Srv.FTurnDone <> nil) and (C^.StartTick <> 0) then
+    Srv.FTurnDone(GetTickCount64 - C^.StartTick);
   { ③ 归还 session gate（整段 turn 期间由机器持有） }
   if Srv.FGates <> nil then
     Srv.FGates.Release(C^.SessId);
@@ -2160,6 +2181,7 @@ begin
   RetainInFlight;
   New(Ctx);
   Ctx^.Server := Self;
+  Ctx^.StartTick := GetTickCount64;   { K74：端到端延迟起点 }
   Ctx^.Rt := FEntries[Ent].Rt;
   Ctx^.SessId := SessId;
   Ctx^.Msg := AMsg;
@@ -2461,7 +2483,8 @@ end;
   ③④ 是**活性契约**——Server.Destroy 等在飞归零，gate 等下一轮同 session 的
   turn；漏任一个都会表现为「连接永远不释放」或「同 session 卡死」。}
 
-procedure TAgentServer.RunTurnAsync(const AMsg: TJsonRpcMessage);
+procedure TAgentServer.RunTurnAsync(const AMsg: TJsonRpcMessage;
+  out AAsyncTurn: Boolean);
 var
   AResponse: TJsonRpcMessage;
   HasResp, Stop: Boolean;
@@ -2471,6 +2494,7 @@ begin
   { 在飞 +1：Destroy 会等归零（连接关闭时 turn 任务仍在使用本实例）；
     C5 缺陷 A：经 Retain/Release，使 reactor 的 FreeDeferred 能把「归零后
     的释放」交给本任务（最后一个退出者）而不阻塞 reactor。 }
+  AAsyncTurn := False;   { 默认同步路：Handle 抛错也按同步口径记账 }
   RetainInFlight;
   Prev := GAgentNotifier;
   GAgentNotifier := Self;
@@ -2479,6 +2503,10 @@ begin
     Stop := False;
     try
       Handle(AMsg, AResponse, HasResp, Stop);
+      { K74：同步路把响应就地构好（HasResp=True），异步路把响应交给机器终态
+        回调（此刻 HasResp=False）——这就是「有没有交出去」的无侵入判据，
+        不用给 Handle 再加一个出参去穿四层。}
+      AAsyncTurn := not HasResp;
       if HasResp and (FSink <> nil) then
       begin
         F := FramePayload(EncodeJsonRpcMessage(AResponse));

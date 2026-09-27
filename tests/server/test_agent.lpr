@@ -45,6 +45,9 @@ var
   T: TTestSuite;
   GServer: TAgentServer;
   GEventServer: TAgentServer;
+  { K74：RunTurnAsync 的「是否交给可挂起机器」出参。本用例直调 RunTurnAsync
+    且不装泵面（异步面缺席 ⇒ 走同步路），故只取一个丢弃用的落点，不改行为。}
+  GDummyAsync: Boolean;
 
 { 内存传输夹具见 srvtest.memio（与 test_transport 共用）。 }
 
@@ -2585,7 +2588,7 @@ var
   Job: PTurnJob;
 begin
   Job := PTurnJob(AData);
-  Job^.Server.RunTurnAsync(Job^.Msg);
+  Job^.Server.RunTurnAsync(Job^.Msg, GDummyAsync);
   Job^.Done := True;
 end;
 
@@ -2689,7 +2692,7 @@ begin
     CheckTrue(Has, 'session created');
     DR := DecodeJsonRpcMessage(
       '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"ae-1","text":"boom"}}');
-    Server.RunTurnAsync(DR.Msg);
+    Server.RunTurnAsync(DR.Msg, GDummyAsync);
     { 跳过事件帧，直至 turn 响应（create 的 session_start 先入 sink；
       sink 运载整帧，需 TryReadFrame 剥帧头再解码） }
     D.ErrorCode := -1;

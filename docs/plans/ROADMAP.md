@@ -884,7 +884,7 @@ make test-session
 
 - 2026-09-27（第四轮）：**C9 升两档并发门（PoolStarted 已持平 / PoolPending 实测仍随 N 涨）+ TTurnMachine 可执行设计冻结（机器本体未落地）** —— 本轮的**唯一目的**是把这个差距量化成可复现的数字，并把它写成机器的验收判据。**① C9 从单档 N=64 扩为两档**（`TIER_A=64` / `TIER_B=128`，差一倍；同一 daemon 先后跑两档，每档把全部 turn 跑完并关掉全部连接再起下一档，否则两档叠在一起测不准）。两档各采样 turn 执行侧两个读数的峰值。**实测**：`N=64 → PoolStarted=8, PoolPending=64`；`N=128 → PoolStarted=8, PoolPending≈128`。两档的 `PoolPending` 都**贴着 N**（64 档 64、128 档 127–128；池上限 8 个在跑、其余全部排队），曲线的斜率 ≈1。⇒ **`PoolStarted` 两档持平（8==8，容差 1），与 N 无关**；**`PoolPending` 与 N 成正比（斜率 1）**。这就是差距的准确形状：线程数早就与 N 无关，但**排队**仍与 N 成正比，因为 turn 等模型输出时整段占着 worker，同时在跑的 turn 恒等于池上限（8），多出来的全进队列。**② 排队断言按现状上界冻结**（`MAX_PENDING = TIER_B`），并在该常量处写明**这是现状上界、不是目标值**，机器落地时收紧这一行即可，门测会立刻抓到没跟上；同时把两档读数与「随 N 涨」的提示直接打进测试输出，使差距在测试日志里可见而不是只存在于文档。**③ 规模取 64/128 的原因（实测）**：先按 128/256 做，单轮 384 条连接在共享机上会**间歇性挂死** accept 循环（与第二轮同源的老问题）；降到 64/128（192 条连接）。**如实记账**：192 条在**空载**下 3/3 轮全绿（各 14s），但在共享机**高负载**下（load avg ~10，同机有 7 个 fpc + 2 个 bench 进程占满核）负例实测那一轮 400s 门限超时——挂在 C9 内、不是转红。`MAX_PENDING` 是纯断言常量、不参与任何控制流，改它**不可能**引起挂起，故这是**环境争用**而非回归；代价是这条门在重载机器上会**变慢甚至超时**，读数请以空载轮次为准。档位比例仍是 2×，判据强度不变。**④ TTurnMachine 可执行设计冻结**（`docs/nextpas-core-bridge.md` §6.8.2.6），按「先冻结语义再动手」写死：状态集（`msPrepare`/`msInfer`/`msAfterInfer`/`msTools`/`msDone`，**每推理轮只在 `msInfer` 挂起一次**）、挂起与恢复路径（`OnStreamEnd` → `TAsyncLoop.PostRef` 回投，幂等要求）、**错误/取消/重试的冻结语义**（折叠重试、背避感知取消、预算化压缩、`ELLMError` 循环全部**逐字复用**既有函数而非重写；新增不变量：挂起期间若取消已置位，**恢复后第一件事**是查标志走取消分支，不得先 fold 再查）、以及**必须堆上持久化的 14 个局部量 + 2 个机器自有字段**（`FMsgSite` 记 4 个推理调用点、`FAttempt` 折叠重试计数）。**⑤ 机器本体未落地**：turn 的 6 层同步帧要全部可恢复，状态机落地是 1000+ 行、动皇冠 jewel 路径的改造；本轮不冒险半成品，交付的是**可复现的差距数字 + 两档门测 + 冻结好的设计**，下一轮直接实现而无需重新设计。后端/门测范围，TUI 零触碰。
 
-### 2026-09-27 · K70/K74 异步 turn：状态机落地，**agent 层交接未放行**
+### 2026-09-27 · K70/K74 异步 turn：状态机落地 + **agent 层交接已放行**
 
 **这一刀实际做成的**
 
@@ -902,33 +902,52 @@ make test-session
   ⇒ 池先关则 turn 永不收尾，而 `DetachAll` 里的 `Server.Destroy` 又在等在飞
   归零 ⇒ 死锁。故续跑池必须**最后**关。
 
-**没做成的（如实记账）**
+**已放行**（`SetAsyncTurnEnabled` 默认 `true`）：agent 层交接端到端跑通
+（`RunTurnMachine` 过 queue 端口 → turn 机器挂起 → `OnStreamEnd` 回投 →
+续跑回 turn 池 → 收尾钩子归还 gate/响应/在飞占位）。`tests/server/test_daemon.lpr`
+**31 passed / 0 failed**，C6 与 C9 同时绿。
 
-agent 层交接已写完并编译通过（`RunTurnMachine` 过 queue 端口 → turn 机器挂起
-→ `OnStreamEnd` 回投 → 续跑回 turn 池 → 收尾钩子归还 gate/响应/在飞占位），
-但端到端跑 **C6** 把 accept 循环卡在关停外：主线程停在 core
-`TThreadPool.Shutdown` 的无限 join，worker 停在 `RunAcceptPollerLoop` 的
-`platform_poller_wait`（每 200ms 重判 StopEv 仍不退出 ⇒ `control/shutdown`
-没能置上停机标志），其余池 worker 全在 condvar 上空等。**根因未定位，故不放
-行**：装配点不注入泵面，`SetAsyncTurnEnabled` 默认 `false`，Server 走原同步
-路径。放行条件：C6 与 C9 全绿，且 accept 循环在并发 turn 下能按 200ms 切片
-收束。
+**上一轮记的「没做成」是误判，已作废。** 当时的观测（主线程停在 core
+`TThreadPool.Shutdown` 的无超时 join、worker 停在 `RunAcceptPollerLoop` 的
+`platform_poller_wait`）是真的，归因错了：那条挂死是**门自己**造的——C6/C9 的
+`control/shutdown` 写在用例主体里，任一断言转红就跳过它，而 accept 循环
+**只认那条 RPC**，不发它必然挂死，表现为「门限超时」而不是红。关停移进
+`finally`（未收束就保活该池）之后，异步路在 C6 下**干净转红**——异步路从来
+没卡过关停。另外 C6 里 `S2.PoolPending >= 1` 那条断言本身就是同步路行为的
+编码（turn 堵满池），异步路必然不成立。两条都修掉后放行。
 
-**这轮尝试顺带修掉的两个真缺陷（都已进代码）**
+**这轮修掉的六个真缺陷（都已进代码，详见 bridge §6.8.2.6.7）**
 
-1. **请求机器释放后访问**：`DoStream` 里 `if FAcc.Ended` 崩在已释放对象上
-   （栈 `RequestMachineResumeTramp→OnWake→StepBody→DoStream`）——流在泵线程
-   上还没结束，turn 机器可能已收尾析构。改为引用计数：注册推送留一票给续跑，
-   机器生死不再挂在 turn 机器上。
-2. **续跑与首段并发驱动同一台状态机**：泵可能在首段 `Drive` 未返回时就回投。
-   加驱动互斥（首段必然先返回放锁，不自死锁）。
+1. **turn 机器挂起不回话**：`DoInfer` 挂起时只 `Exit`，而 `StepBody` 的循环
+   立刻再转一圈回到本相，`TakeResult` 把「还没跑完」当成「这轮推理失败」，
+   turn 以 `asFailed` 收尾——症状是 turn **1ms** 完成、泵还在睡 400ms。
+2. **累积器所有权错了**：`FAcc` 是裸类指针，唯一的引用在泵那边；泵收工时
+   `A^.Sink := nil` 放掉的就是最后一份，累积器当场析构，续跑在已析构对象上
+   `Seal`+`Fold`（写时 `kind=5` 读时 `0`、数组长度被清 0 而 `FN`/`FCap` 留旧值，
+   折叠报 `missing message_end`，24/24 必现）。改为**成对**持有。
+3. **相里 raise 逃出驱动方** ⇒ 收尾钩子不响 ⇒ gate 不归还、在飞不释放 ⇒
+   `Server.Destroy` 无限等（套件挂死到超时）。三个驱动方各自兜住。
+4. **`StopNow` 幂等范围不够**（只对钩子、不对 owner 票）⇒ 票数 −1 ⇒ `Free`
+   两次 ⇒ `TMutex.Destroy BUSY`。
+5. **跨内层重试不清累积** ⇒ 下一轮 `rqStream` 走恢复分支折叠陈旧增量。
+6. **`DrainCompletionObserved` 裸类指针泄漏**（每次排空漏一个）。
 
-**C9 现状（同步路）**：`N=64 → PoolStarted=8, PoolPending=64`；
-`N=128 → PoolStarted=8, PoolPending≈128`（逐次 127–128，±1 是采样竞态）。
-`PoolStarted` 两档持平**已达成**；`PoolPending` 与 N 成正比**未达成**。
+**C9 现状（异步路已放行）**：`N=64 → PoolStarted=8, PoolPending=2, Sustained=1~2,
+AsyncStarted=44, AsyncPending=64`；`N=128 → PoolStarted=8, PoolPending=1,
+Sustained=1, AsyncStarted=44, AsyncPending=128`。**排队已与 N 解耦**
+（放行前是 64 / ≈128，贴着 N）；`AsyncPending` 仍等于 N 那是 N 个真实并发请求
+在等，本就该是 N。判据同步收紧：线程上界 16 → **8 = `POOL_CAP`**；
+`MAX_PENDING = TIER_B`（把现状当目标）删除，改为**稳态积压按池容量封顶**
+`MAX_SUSTAINED = POOL_CAP` + 一条 `SustB < TIER_B div 4`；到达瞬态峰值只打印
+不断言（同一份代码实测 1–41，量级随负载漂移，拿它当判据等于做一条随机红的门）。
+**负例实测**：`MAX_SUSTAINED` 压到 0 → `x turn threads bounded by pool (C9)` /
+`sustained=1 <= 0` / `30 passed, 1 failed`，干净转红且套件跑完。
 
-**下一刀**：定位 C6 关停楔死（从 `control/shutdown` 的停机标志写入路径查起，
-`SetAsyncTurnEnabled(true)` 可直接复现），修好即放行并把 `MAX_PENDING` 收紧
-为「与 N 无关」的真判据。完整状态与栈证据见 bridge §6.8.2.6.7。
+**遗留（下一刀）**：`test-provider` 在本刀下会红——**不是本刀的逻辑问题**，
+是 core 侧一个布局敏感的内存缺陷被这三行改动暴露：给 `TRequestMachine` 加一个
+持有引用的字段（`test_provider` 全程不构造请求机器，纯代码布局扰动）后，
+`MakeGitRepo` → `InitRepository` → `GitParseConfig` 崩在
+`EAccessViolation`；valgrind 抓到 FPC 堆的 `PFREEVARCHUNK` 往 `0xb5` 写。
+最小复现与栈见 bridge §6.9，**需按 core 流程开 worktree 修**。
 
 - 2026-09-27：**S45c 刀 1 —— 左栏会话树整块下沉 `code888.tui.session.tree`** —— `session-split-plan` 七刀的第一刀（方案见 [session-split-plan](./session-split-plan.md)，按批准顺序：左树 → 帧装配 → 指针/hover → picker → 节点模态 → 小簇 → `ApplyEvent` 拆域）。**形态**：组合而非拆类——新单元 `TTreeCtl` 自持左树九件状态（`FTreeSessions/FTreeSource/FTreeProjects/FTreeTop/FTreeCurrentId/FTreeSearch/FTreeRect/FTreeHit/FTreeScroll`）+ 构造注入三样（**reducer 状态裸指针** / 主题 / 滚动控制器，均不转移所有权）；`TuiSession` 新增一个组合字段，**public 形状逐条未变**——`RestoreTreeFold`/`SetTreeSessions`/`RenderTree`/`TreeVisible`/`TreeVisRows`/`TreeCursorProject`/`TreeFollowVisible`/`TreeHoverHit`/`TreeBandRect`/`TreeTopRow`/`TreeSearchActive`/`TreeScrollbarTrack`/`TreeScrollRegion`/`TreeMouseAt`/`ApplyTreeMouse`/`TreeRefilter`/`TreeNavPrev`/`TreeNavNext`/`TreeEnterResume` **全部保留为一/三行转发**（`test_session.lpr:633` 直接调 `Sess.TreeMouseAt`，删不得）。**纯度**：决策仍单源在 `session.input`（`SessionTreeKeyOp`/`SessionTreeSearchKeyOp`/`SessionTreeMouseOp` 纯 op）与 `sessiontree(.view)`（命中/过滤/分组/视口/渲染纯函数），本单元只执行，零 I/O。**两处新缝**（原隐式耦合显式化）：① `TTreeOverlayState` 把「补全/抽屉/模态/确认四类浮层开合」这类**会话私有交互态**从树的命中判据里剥出来，经 `TreeMouseAt`/`ApplyMouseEffect` 下传（语境在会话、判据在树）；② `TTreeCtl.KeyOp(ACompletionOpen, AEv, out AEffects, out AHandled)` 把原先埋在 `ApplyEvent` 里的**搜索域 + 导航折叠域两段共 113 行**收成一个窄口，`AHandled=False` = 域外照常落后续键路，返回值仍是 **effect 条数**（那条「纯状态分支必须回 0、回 1 会让 loop 发栈垃圾」的注记随代码一起搬过去）。**reducer 消息缝**：`TTreeCtl.ApplyMsg` 固定传 `ANowSec = 0`——reducer 的 `ANowSec` 只在 `taScrollBy`/`taScrollToRow` 用（`tui.app` §两处），树消息不经滚动流，与原 `ApplyMsg(..., FClock.NowSec)` 逐字节等价。**顺带纠一处取证错**：`FTree` 是 S22 消息响应树、`FFollow` 是 S46 跟随锚点、`FNav` 是 D3 导航环，三者与左树无关只是前缀撞了——左树自有字段是 **9** 件不是 12，方案文档已改。规模 `session.pas` **4309 → 3980 行**，新单元 691 行（超「≤600」目标 15%，超出部分是随代码搬走的判据域文档注释；单一关注点达标）。门测：tests/tui 29 套件 0 失败、tests/session 106/0、test_phase1 166/0、check-modules 通过；真 TTY 改前/改后对跑（同一预置 store，tmux 152×36 与 200×50 各三帧：首屏 / ↓↓← 折叠后 / Ctrl+F+`proj` 搜索后）**六帧逐字节相同**。**bench_tui 本轮给不出干净读数**：共享机 load 46–80（他人 rustc/rust-lld 占 1900% CPU），同一二进制连跑三轮门红项各不相同（13 / 2 / 3 项），同用例跨轮摆动 2–3 倍（viewport-10k 13350→4090→7970µs；SessionExport 2740→1840µs）；**对照实验**：用 HEAD 版 session.pas 覆盖构建的 bench 二进制在同机同负载下**同样门红**（`DiffInto.idle-zero` / `multi-dirty10` / `Complete.path-filter-2k`），归因环境而非本刀——本刀只搬左树代码，不触 `DiffInto` / `Scrollback.append` / `Complete.path-filter` 三条被点名路径。待机器空载时重跑 `BENCH_MIN_MS=200 bench_tui | scripts/bench-check.sh` 补证据。TUI 范围。

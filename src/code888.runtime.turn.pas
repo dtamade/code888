@@ -258,21 +258,27 @@ type
     FJobsDrained: Boolean;
     FJobMsg: TMessage;
     FFinished: Boolean;
+    FErr: string;        { 异常收场原因（K74 活性：钩子必响，故留痕） }
     FOnDone: TProcDone;
     FOnDoneCtx: Pointer;
     FRefs: Integer;
     FRefMut: INativeMutex;
     procedure StepBody;
     procedure DoPrepare;
-    procedure DoInfer;
+    { 相内一律用 AFlow 回话（同 TRequestMachine 的纪律，见那边的注释）：
+      本相在流上挂起时**必须**回 sfSuspend，理由见实现处。 }
+    procedure DoInfer(var AFlow: TStepFlow);
     procedure DoAfterInfer;
     procedure DoTools;
     procedure DoFinish;
     procedure SnapshotMsgs;
     { 终态：置完成 + 触发收尾钩子 + 归还 owner 票。调用链上层此刻仍在栈上，
       故自毁只发生在**驱动方归还执行票**之后；引用两票配平（owner 票在
-      StopNow 归还，执行票在 Run / RunMachine / TurnMachineTask 归还）。 }
-    procedure StopNow;
+      StopNow 归还，执行票在 Run / RunMachine / TurnMachineTask 归还）。
+      AErr 非空即「异常收场」：相里 raise 出来时由驱动方捕获后传进来，
+      收尾钩子**照常触发**——钩子是「gate 归还 + 在飞占位释放 + 响应」的
+      唯一出口，漏一次就是连接永不释放（实测 Server.Destroy 无限等）。 }
+    procedure StopNow(const AErr: string = '');
     { 续跑段包裹：装/卸宿主侧的线程侧路由。宿主未装包裹时都是 no-op。 }
     procedure EnterSegment;
     procedure LeaveSegment;
@@ -284,6 +290,8 @@ type
     function Drive: Boolean;
     function IsFinished: Boolean;
     procedure SetDone(AProc: TProcDone; ACtx: Pointer);
+    { 异常收场的原因（空=正常完成）。诊断与上层问责用。 }
+    property LastError: string read FErr;
     procedure Retain; inline;
     procedure ReleaseOne; inline;
   end;
@@ -294,6 +302,7 @@ uses
   nextpas.core.time,
   nextpas.core.thread,
   nextpas.core.sync,
+  nextpas.core.exception,
   nextpas.core.json.builder,
   code888.tools.registry,
   code888.tools.validate,
@@ -992,7 +1001,16 @@ begin
       否则续跑段里的 tool hook 会路由到别的连接或直接丢。}
     M.EnterSegment;
     try
-      M.Drive;
+      { K74 活性契约：相里 raise 出来时**必须**仍走终态收尾。让异常裸奔到
+        core 池的代价是收尾钩子永不触发 ⇒ gate 不归还、在飞占位不释放 ⇒
+        Server.Destroy 在等归零处无限等（实测整个门测套件挂死到超时）。
+        故这里兜住、交给 StopNow 照常触发钩子，异常文本留在 LastError。 }
+      try
+        M.Drive;
+      except
+        on E: TObject do
+          M.StopNow(CurrentExceptionMessage);
+      end;
     finally
       M.LeaveSegment;
     end;
@@ -1076,15 +1094,32 @@ begin
   Result := FFinished;
 end;
 
-procedure TTurnMachine.StopNow;
+{ 终态收口，**整体幂等**：钩子恰一次、owner 票恰一次。
+  幂等范围必须覆盖 owner 票而不只是钩子——驱动方的 except 兜底会在
+  Drive 抛错后再调一次本过程，而 Drive 内部完全可能已经走到 DoFinish 收过
+  尾（钩子抛错、续跑段后段出错都会这样）。只把 FOnDone 置 nil 的话，
+  第二次进来照样 ReleaseOne，票数穿到 -1 → Free 两次 → TMutex.Destroy
+  撞 BUSY（实测 C6 门测里必现的一条池任务异常）。 }
+procedure TTurnMachine.StopNow(const AErr: string);
 var
   P: TProcDone;
   C: Pointer;
+  First: Boolean;
 begin
-  FFinished := True;
+  FRefMut.Acquire;
+  try
+    First := not FFinished;
+    FFinished := True;
+  finally
+    FRefMut.Release;
+  end;
+  if not First then
+    Exit;                        { 已终态：钩子与 owner 票都已发过 }
+  if AErr <> '' then
+    FErr := AErr;
   P := FOnDone;
   C := FOnDoneCtx;
-  FOnDone := nil;                { 幂等：收尾钩子恰一次 }
+  FOnDone := nil;
   if P <> nil then
     P(C);
   { 归还 owner 票（**在钩子之后**）：钩子是上层「读快照→入队→归还 gate→
@@ -1101,6 +1136,11 @@ var
   M: TTurnMachine;
 begin
   M := TTurnMachine(AData);
+  { 同步路（FPump/FTurnPool 皆 nil）根本不会走到这里——无泵面即不挂起，
+    也就没有「恢复完成」。留一道显式护栏：真出现无池可投时宁可这轮停在这里，
+    也不要在线程池 worker 上空指针。 }
+  if M.FTurnPool = nil then
+    Exit;
   M.Retain;   { 交给 turn 池续跑任务的那一票 }
   M.FTurnPool.SubmitDirect(M, @TurnMachineTask);
 end;
@@ -1125,7 +1165,7 @@ begin
     Flow := sfContinue;
     case FPhase of
       tmPrepare:    DoPrepare;
-      tmInfer:      DoInfer;
+      tmInfer:      DoInfer(Flow);
       tmAfterInfer: DoAfterInfer;
       tmTools:      DoTools;
       tmDone:       DoFinish;
@@ -1152,10 +1192,11 @@ begin
   FPhase := tmInfer;
 end;
 
-procedure TTurnMachine.DoInfer;
+procedure TTurnMachine.DoInfer(var AFlow: TStepFlow);
 var
   Factory: IRequestMachineFactory;
 begin
+  AFlow := sfContinue;
   if FInfer = nil then
   begin
     SnapshotMsgs;
@@ -1183,9 +1224,16 @@ begin
     Factory := nil;
     FInfer.SetDoneHook(@TurnInferDoneTramp, Self);
     { 驱动：completion 有推送面且有泵面 ⇒ 在流上挂起（roSuspend），调用方可
-      立刻归还执行线程；OnStreamEnd 回投 TurnInferDoneTramp 再续。 }
+      立刻归还执行线程；OnStreamEnd 回投 TurnInferDoneTramp 再续。
+      **挂起必须回话 sfSuspend**，不能只 Exit：StepBody 的循环会立刻再转一圈
+      回到本相，而那时 FInfer 非 nil、流还没折叠完，下面的 TakeResult 会把
+      「还没跑完」当成「这轮推理失败」——turn 当场以 asFailed 收尾。实测症状
+      很有迷惑性：turn 1ms 就完成、泵任务还在睡 400ms、工具调用全丢。 }
     if FInfer.Drive(FPump) = roSuspend then
+    begin
+      AFlow := sfSuspend;
       Exit;
+    end;
   end;
   { 到这里只有两种来法：本轮同步跑完，或从挂起恢复后被重新驱动进来。
     FInfer 非 nil 即「本轮请求机器已折叠完毕」，直接取结果——**不重建**，
@@ -1367,7 +1415,18 @@ begin
   M := TTurnMachine.Create(Self, AUserMessage, nil, nil);
   try
     M.Retain;      { 执行票：保证 Drive 期间机器不被收尾钩子带走 }
-    M.Drive;
+    { 异常照样往上抛（同步路的错误语义：调用方负责把它变成错误响应），
+      但**先**触发一次终态收尾——不然后面那条异常会把 owner 票永久悬着，
+      机器泄漏。 }
+    try
+      M.Drive;
+    except
+      on E: TObject do
+      begin
+        M.StopNow(CurrentExceptionMessage);
+        raise;
+      end;
+    end;
   finally
     M.ReleaseOne;  { 归还执行票（owner 票已由收尾钩子归还） }
   end;
@@ -1384,7 +1443,15 @@ begin
   Result := TTurnMachine.Create(Self, AUserMessage, APump, ATurnPool);
   Result.SetDone(AOnDone, AOnDoneCtx);
   Result.Retain;   { 执行票：首段跑完归还（挂起）或转交续跑任务 }
-  Result.Drive;
+  { 首段异常**不**上抛：钩子已挂上，上抛会让调用方（agent）再自兜一条错误
+    响应，与钩子那条撞成双响应。改为就地收场——钩子照常触发，机器照常终态。
+    错误文本留在 LastError。}
+  try
+    Result.Drive;
+  except
+    on E: TObject do
+      Result.StopNow(CurrentExceptionMessage);
+  end;
   Result.ReleaseOne;
 end;
 

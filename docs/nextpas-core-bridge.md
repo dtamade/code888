@@ -725,40 +725,72 @@ OnStreamEnd（泵线程，已存在的 K70 缝）
   瞬、流本身零耗时，于是 C9 量到的排队来自错误的缝：K70 推送缝即使完全落地
   那个读数也不会动。**不修这一条，后面所有的数都是白测。**
 
-**未放行：agent 层交接（已落地但默认关）**
+**已放行：agent 层交接（`SetAsyncTurnEnabled` 默认 `true`）**
 
-装配链全部写好并编译通过（`RunTurnMachine` 过 queue 端口 → cluster →
+装配链全部落地并端到端跑通（`RunTurnMachine` 过 queue 端口 → cluster →
 turn 机器挂起 → `OnStreamEnd` 回投 → 续跑回 turn 池 → 收尾钩子归还
-gate/响应/在飞占位），但端到端跑 **C6** 会把 accept 循环卡在关停外：
+gate/响应/在飞占位）。`tests/server/test_daemon.lpr` **31 passed / 0 failed**，
+C6（`turn not starve dispatch`）与 C9（`turn threads bounded by pool`）同时绿。
+
+**上一轮「异步路把关停卡住」的结论是误判，已作废。** 当时的观测
+（主线程停在 `TThreadPool.Shutdown` 的无超时 join、worker 停在
+`platform_poller_wait`）是真的，但归因错了：那条挂死是**门自己**造的
+——C6/C9 的 `control/shutdown` 原本写在用例主体里，任一断言转红就跳过它，
+而 accept 循环**只认那条 RPC**，不发它就必然挂死；把「红」变成「400s 超时」。
+把关停移进 `finally`（未收束就保活该池）之后，异步路在 C6 下干净转红而
+不是挂死——**异步路从来没卡过关停**。另外 C6 里那条
+`S2.PoolPending >= 1` 断言本身就是同步路行为的编码（turn 堵满池），
+异步路必然不成立。两条都修掉之后放行。
+
+**放行这一刀修掉的真缺陷（都已进代码，按发现顺序）**
+
+1. **turn 机器挂起不回话**：`DoInfer` 原来是普通过程，`FInfer.Drive(FPump)`
+   返回 `roSuspend` 就 `Exit`。但 `StepBody` 是
+   `repeat … until Flow <> sfContinue`，`Flow` 每圈重置成 `sfContinue`，
+   于是**立刻再转一圈回到 `DoInfer`**——这时的 `FInfer` 非 nil、折叠尚未
+   就绪，下面的 `TakeResult` 把「还没跑完」当成「这轮推理失败」，turn 当场
+   以 `asFailed` 收尾。症状极具迷惑性：turn **1ms** 就完成、泵任务还在睡
+   400ms、工具调用全丢。修法与 `TRequestMachine` 同纪律：相内一律用
+   `AFlow` 回话，挂起回 `sfSuspend`。
+2. **累积器的所有权错了**（最隐蔽的一个）：`TRequestMachine.FAcc` 原来是
+   **裸类指针**，`TDeltaAccum` 唯一的引用在泵那边（`A^.Sink`）。泵任务收工
+   时 `A^.Sink := nil` 放掉的就是那**最后一份**，累积器当场析构；紧跟着
+   回投的续跑在**已析构对象**上跑 `Seal`（截断数组）+ `DoFold`（读数组）。
+   症状：写的时候 `kind=5`，读的时候是 `0`；数组长度被清成 0，而
+   `FN`/`FCap` 还留着旧值——因为只有动态数组字段会被析构清零，整数字段不会。
+   折叠遂报 `missing message_end`，实测 24/24 必现。
+   修法见字段处的注：**成对**持有（`FAccRef` 持引用 + `FAcc` 裸视图），
+   少一个都不行——只持引用则各相调不到具体方法；只放引用而用
+   `TDeltaAccum(接口变量)` 硬转类则更糟：`TDeltaAccum` 经
+   `TInterfacedObject` **先**实现 `IInterface`，接口引用带 VMT 槽偏移，
+   硬转类不回退偏移，拿到的是错位指针（实测 `test_compact` 的压缩摘要腿
+   立刻访问违规）。方向只能是**类 → 接口**，让 FPC 做偏移换算。
+3. **收尾钩子响过就没事了吗**：相里 raise 逃到驱动方时（`TurnMachineTask`），
+   异常裸奔进 core 池，收尾钩子永不触发 ⇒ gate 不归还、在飞占位不释放 ⇒
+   `Server.Destroy` 在等归零处**无限等**（实测整个门测套件挂死到超时）。
+   修法：三个驱动方各自 `try/except` 兜住，交 `StopNow` 照常收尾，异常
+   文本留在 `LastError`。
+4. **`StopNow` 的幂等范围不够**：原来只对钩子幂等（`FOnDone := nil`），
+   owner 票照旧还。于是第 3 条的 except 兜底在 `Drive` 已走到 `DoFinish`
+   收过尾之后又调一次，票数穿到 −1 ⇒ `Free` 两次 ⇒
+   `TMutex.Destroy failed: BUSY`（实测 C6 里必现的一条池任务异常）。
+   修法：幂等覆盖 owner 票（用 `FRefMut` 判 `FFinished`，先到者发钩子与票）。
+5. **跨内层重试不清累积**：`FAcc.Reset` 原先只在 `DoOuter`（外层轮首）做。
+   内层重试（provider 在 `rqStream` 之前报错 → `rqInnerWait` → 回
+   `rqBuild`）不清，上一轮的 `FEnded` 留在 True，下一轮 `rqStream` 直接
+   走「恢复」分支，折叠的是**上一轮的陈旧增量**。修法：一次尝试 ↔ 一个
+   completion ↔ 一份干净的累积，故 `Reset` 挪到 `DoBuild`。
+6. **同单元的裸类指针泄漏**（顺手）：`DrainCompletionObserved` 的局部累积
+   `Acc := TDeltaAccum.Create(…)` 是裸类指针，`finally Acc := nil` 并不放
+   引用——每次排空泄漏一个。改为成对持有（同第 2 条的形状）。
+
+**负例实测（证明稳态断言不是摆设）**
+
+把 `MAX_SUSTAINED` 从 `POOL_CAP`(=8) 压到 **0**（真实读数 1–2）重跑：
 
 ```
-主线程  TAgentServer(C6) → Ctl 释放 → core TThreadPool.Shutdown → 无限 join
-worker  ServeAcceptTask → RunAcceptPollerLoop → platform_poller_wait
-        （daemon.pas:982，每 ACCEPT_WAIT_SLICE_MS=200ms 重判一次 StopEv）
-其余 10 个池 worker 全在 WorkerProc 的 condvar 上空等
-```
-
-即 `control/shutdown` 没能把停机标志置上（未定位）。**故不放行**：装配点
-（`ReactorAttachConn`）不注入泵面 ⇒ Server 走原同步路径，turn 行为与 C9
-读数都与本刀之前一致。开关 `SetAsyncTurnEnabled` 默认 `false`。
-放行条件：C6 与 C9 全绿，且 accept 循环在并发 turn 下能按 200ms 切片收束。
-
-**这轮尝试顺带修掉的两个真缺陷（都已进代码）**
-
-1. **请求机器的释放后访问**：`DoStream` 里 `if FAcc.Ended` 崩在已释放对象上
-   （栈 `RequestMachineResumeTramp → OnWake → StepBody → DoStream`）——流在
-   泵线程上还没结束，turn 机器可能已收尾析构。改为引用计数，机器的生死不再
-   挂在 turn 机器上。
-2. **续跑与首段的并发驱动**：泵可能在首段 `Drive` 还没返回时就回投，两段并发
-   跑同一台状态机。加 `FDriveMut` 互斥（首段必然先返回放锁，不自死锁）。
-
-**负例实测（证明排队断言不是摆设）**
-
-`MAX_PENDING` 从 `TIER_B`(=128) 压到 **40**（真实读数 64/128 都越界）重跑：
-
-```
-x turn threads bounded by pool (C9) (6.08s)
-  tier A queue within current ceiling (64 <= 40)
+x turn threads bounded by pool (C9) (2.72s)
+  tier A turn pool has no sustained backlog while turns wait on the model (sustained=1 <= 0)
 30 passed, 1 failed, 0 skipped        ← 干净转红，且套件继续跑完
 ```
 
@@ -768,28 +800,108 @@ x turn threads bounded by pool (C9) (6.08s)
 表现为「400s 门限超时」而非红。关停已移进 `finally`（未收束就保活该池），
 门这才**能红**。C6 同款加固一并做了。
 
-**C9 现状：排队仍随 N 涨，差距未关**
+**C9 现状：排队已与 N 解耦**
 
-`N=64 → PoolStarted=8, PoolPending=64`；
-`N=128 → PoolStarted=8, PoolPending≈128`（实测逐次落在 127–128，±1 是
-采样与收尾的竞态，不是抖动之外的东西）。
-`PoolStarted` 两档持平（8==8，容差 1）**这一条已达成**；`PoolPending` 与 N
-成正比**未达成**——因为异步面没放行，turn 仍在等模型输出时整段占着 worker。
+放行前（turn 整段占 worker 等模型输出）：
 
-`tests/server/test_daemon.lpr` 的 C9 已是**两档并发**门（`TIER_A=64` /
+| N | PoolStarted | PoolPending |
+|---|---|---|
+| 64 | 8 | 64 |
+| 128 | 8 | ≈128（逐次 127–128） |
+
+放行后（turn 在流上挂起、worker 当场归还）：
+
+| N | PoolStarted | PoolPending（峰值） | Sustained | AsyncStarted | AsyncPending |
+|---|---|---|---|---|---|
+| 64 | 8 | 2 | 1–2 | 44 | 64 |
+| 128 | 8 | 1 | 1 | 44 | 128 |
+
+`PoolStarted` 两档持平（8==8，容差 1）；`PoolPending` 不再随 N 放大；
+「等模型输出」整段搬到了续跑/泵层（`AsyncPending` 仍等于 N——那是 N 个真实
+并发的请求在等，**本来就该是 N**，不是缺陷）；续跑池的 worker 数两档持平
+（44==44，上界是 CPU 核数）。
+
+`tests/server/test_daemon.lpr` 的 C9 是**两档并发**门（`TIER_A=64` /
 `TIER_B=128`，差一倍；档位从 128/256 降到 64/128 的原因见 server CONTRACT
 §3.2 C9 行——384 条连接在共享机上会间歇性挂死 accept 循环，192 条是稳定规模），
-本刀落地后判据收紧为：
+本刀把判据从「现状上界」改成**按池规模给**的真判据：
 
-1. `PoolStarted` 两档**持平**（容差 1）——今天已成立；
-2. **`PoolPending` 两档持平**——**今天不成立**（实测两档都贴着 N：64 档
-   64、128 档 127–128，斜率 ≈1），这正是本刀要关掉的差距。落地时把 `MAX_PENDING`
-   那一行收紧，门测会立刻抓到没跟上；
-3. 两档都不许越静态上界；关停活性门（单次 shutdown 有界收束）保持不变。
+1. `PoolStarted` 两档**持平**（容差 1），且两档都 `<= MAX_STARTED`——
+   `MAX_STARTED` 由 16（池上限 + 余量）收紧到 **8 = `POOL_CAP`**（worker 只增不减，
+   采样不会偶发多出一条，不留余量）；
+2. **稳态积压**（半程之后采样，见 `RunTier`）`<= MAX_SUSTAINED = POOL_CAP`，
+   另加一条 `SustB < TIER_B div 4` 卡「不与 N 成正比」——**不为 0**：一轮 turn
+   收工时它的续跑段要投回 turn 池，同一时刻另一条 turn 的首段可能正占着
+   worker，队列里出现 1 个是正常波形（两档实测都读到 1–2）。要卡死的是
+   「turn 池成了等模型输出的寄存处」，那会让稳态积压逼近 N；
+3. 到达**瞬态**峰值（20ms 粒度采样）只打印不断言：突发到达的瞬间队列里就是
+   N−8 个，这是构造事实而非缺陷，量级随机器负载漂移（同一份代码实测 1–41），
+   拿它当判据等于做一条会随机红的门；
+4. 关停活性门（单次 shutdown 有界收束）保持不变。
 
-**负例**：把 `MAX_PENDING` 调到低于真实值 → C9 转红（其余断言不受影响），
-用于证明该门真的在测排队侧、不是摆设。
+原先的 `MAX_PENDING = TIER_B` 已删除：那是**把现状当目标**，N 一改判据就跟着松。
 
+
+### 6.9 反哺候选：core 侧布局敏感的内存破坏（2026-09-27 由 K74 放行撞出，**待 core worktree 修**）
+
+**现象**：`tests/provider/test_provider.lpr` 在**干净构建**下崩：
+
+```
+MakeGitRepo (test_provider.lpr:3284) → TestScanGitRepoConfigStatus (3313)
+  → InitRepository (nextpas.core.git.native.manager:159)
+  → GitInitDefaultBranchName (…manager:305)
+  → GlobalConfigValue (…manager:256)
+  → GitParseConfig (nextpas.core.git.native.config:303)   ← EAccessViolation
+```
+
+**最小复现（三行，行为中性）**——在 `src/code888.runtime.request.pas` 的
+`TRequestMachine` 上加一个持有引用的字段，并在构造/析构里各配一次赋值：
+
+```pascal
+    FAcc: TDeltaAccum;
+    FAccRef: ILLMDeltaSink;     // ① 新字段
+  …
+  FAcc := TDeltaAccum.Create(AHost, True);
+  FAccRef := FAcc;              // ② 构造
+  …
+  FAcc := nil;
+  FAccRef := nil;               // ③ 析构
+```
+
+`test_provider` **全程不构造任何 `TRequestMachine`**（它只用
+`code888.runtime.env` 扫仓库配置），那两行语句一次都不执行——**变的只有代码
+布局**。已逐项排除：
+
+| 变体 | 结果 |
+|---|---|
+| HEAD（干净构建） | 182 passed |
+| HEAD + 一个裸 `Pointer` 占位字段 | 182 passed |
+| HEAD + 只声明 `FAccRef` 不赋值 | 182 passed |
+| HEAD + `DoBuild` 里加一句 `FAcc.Reset` | 182 passed |
+| **HEAD + 上面那三行** | **崩（3/3 复现）** |
+| 三行照旧，但把 `FAccRef := nil` 去掉（累积器析构路径**一次都不跑**） | **仍崩** |
+| `rm -rf build/lib` 全量重建后 | 仍崩（排除陈旧 .ppu） |
+
+最后两行是关键：把释放去掉后 `TDeltaAccum` 的析构路径一次都没执行过，崩点不变
+——所以**与引用计数、与析构、与本刀的逻辑全无关系，变的只有代码布局**。
+`tests/phase1/test_phase1.lpr` 同样表现（HEAD 166 passed，本刀下 EAccessViolation），
+两处崩在不同的代码路径上，说明底下是同一个布局敏感的内存缺陷。
+
+**valgrind 证据**：`Invalid write of size 8` 落在 FPC 堆的
+`SYSTEM$_$HEAPINC_$_VARFREEMAP_$_$__$$_REMOVE$HeapInc.PFREEVARCHUNK`，
+`Address 0xb5 is not stack'd, malloc'd or (recently) free'd`——往一个野指针
+上写，形态是**重复释放 / 释放了已损坏的指针**把堆空闲链表写坏，之后才在别处
+（这里是字符串处理）炸出来。valgrind 无法定位到源码行：FPC 的 DWARF 让它把
+符号关联错了（栈上出现 `X25519` 出现在 test runner 帧里这类错配）。
+
+**判定**：不在 code888 侧。`test_provider` 不走请求机器，这三行对它**语义中性**，
+任何一次代码体积变动都可能触发同一个缺陷。按 core 流程处理：**开 worktree 复现
+→ 定位 → 修 → 自测 → 合回 → 清 worktree**（本文 §7 的清单）。
+
+**给 core 侧的三条线索**：① 崩点字符串处理，但真凶在更早的堆破坏；
+② 触发条件是代码布局而非数据，`~/.gitconfig`（486 字节）在两种构建下完全相同；
+③ 建议先用 ASan 口径的 FPC 堆（`-gh` heaptrc 或 core 自己的 `nextpas.core.mem`）
+复现，valgrind 对 FPC 二进制的符号解析不可靠。
 
 ---
 
