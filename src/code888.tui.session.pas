@@ -88,6 +88,8 @@ uses
   code888.tui.session.clipop,
   code888.tui.session.paste,
   code888.tui.session.subviews,
+  { S45l 导航环整块（帧内更新 / 刻度格绘制 / 根位跳转）下沉本单元。 }
+  code888.tui.session.navring,
   { S45i 键路分域编排整块下沉（ApplyEvent 的优先级路由 + 十段域体）。 }
   code888.tui.session.keyroute,
   code888.tui.session.state,
@@ -234,6 +236,13 @@ type
       Id 表投影与恢复 + 三处「切完作废滞留手」收口；折叠集合真源仍在
       reducer，本单元零自持态，只借响应树与跟随锚点的字段地址）。 }
     FFoldCtl: TFoldCtl;
+    { S45l 导航环整块已下沉 `code888.tui.session.navring`（TNavRingCtl：
+      turn 导航刻度的帧内更新 / 刻度格绘制 / 根位跳转三个方法共 80 行，
+      三个全是 private、零仓外调用者）。环状态、响应树、reducer 状态
+      都按**字段地址**借（每帧被回写的 record，按值拷会静默停在初值）；
+      两条跨关注点窄口（首行块下标 / 裸 reducer 派发）经 `TNavRingParams`
+      一个记录注入，与 grok-build `AppRenderParams` 同一形状。零自持态。 }
+    FNavRingCtl: TNavRingCtl;
     { S45h 输入域回写整块已下沉 `code888.tui.session.paste`（TPasteCtl：
       编辑器→composer 回同步 / 终端粘贴 / 剪贴板位图直粘；零自持态，
       补全面板关闭经窄口注入）。 }
@@ -374,6 +383,8 @@ type
       本类不再声明。 }
     { D3 全局圈：环状态/overlay 绘制/命中/绝对跳根（终态直调 view） }
     procedure UpdateNavRing(const ALayout: TSessionLayout);
+    { S45l 导航环借用面装配（grok-build `AppRenderParams` 形状）。 }
+    function NavRingParams: TNavRingParams;
     procedure PaintNavRing(ABuf: TBuffer; const ALayout: TSessionLayout);
     function CircleTickAt(AX, AY: Integer): Integer;
     function JumpToRootPos(APos: Integer;
@@ -776,6 +787,21 @@ uses
   code888.tui.session.mermaid,
   code888.tui.session.input;
 
+{ 导航环的借用面装配：三处转发共用一份，按 grok-build `AppRenderParams` 的
+  形状归口——将来帧面加一条事实只改这里，不动每个方法签名。 }
+function TuiSession.NavRingParams: TNavRingParams;
+begin
+  Result.PState := @FState;
+  Result.PTree := @FTree;
+  Result.PNav := @FNav;
+  Result.FModel := FModel;
+  Result.FRenderer := FRenderer;
+  Result.FTheme := FTheme;
+  Result.FRow0Block := @BlockIndexAtRow0;
+  Result.FDispatch := @ApplyMsg;
+end;
+
+
 { K88：倒计时窗口衰减纯函数单源见 code888.tui.session.state
   （SessionRetryDecayS）。 }
 
@@ -859,6 +885,9 @@ begin
     todo 选区 / 响应树 / 视口 / 键位表）+ 编辑器接口 + 六个已拆控制器实例
     + 两条窄口（reducer 派发 / 根位置跳转）。**顺序有约束**：它引用 S45c–S45h
     的六个控制器，故必须排在它们之后。 }
+  { S45l 导航环控制器：零自持态，构造不注入（借用面每次调用时按记录
+    传入），故排在依赖 @JumpToRootPos 的两个控制器之后。 }
+  FNavRingCtl := TNavRingCtl.Create;
   FKeyRouteCtl := TKeyRouteCtl.Create(@FState, @FConfirm, @FTodoSel, @FTree,
     @FViewport, @FKeybinds, FEditor, FCompletionCtl, FNodeModalCtl,
     FReviewCtl, FPickerCtl, FTreeCtl, FPasteCtl, @ApplyMsg,
@@ -873,6 +902,7 @@ destructor TuiSession.Destroy;
 begin
   FStatusRunner.Free;
   FStatusBarCtl.Free;
+  FNavRingCtl.Free;
   FKeyRouteCtl.Free;
   FPasteCtl.Free;
   FFoldCtl.Free;
@@ -2193,61 +2223,15 @@ end;
 { D3：本帧导航环状态（Render 中滚动区尺寸落定后、RenderViewport 前调用；
   行号跳转时实时解析，不滞留行号——流式尾重投影只增不移，根序稳定） }
 procedure TuiSession.UpdateNavRing(const ALayout: TSessionLayout);
-var
-  LKindIsRoot, LFailed, LHasFailed: array of Boolean;
-  LK, LCurBlock, LRow0Root: Integer;
 begin
-  { 帧装配单源见 session.state（NavFrame 纯面；树投影经三布尔列注入，
-    与旧内联一致；真值清渲染缓存）。 }
-  System.SetLength(LKindIsRoot, System.Length(FTree.Nodes));
-  System.SetLength(LFailed, System.Length(FTree.Nodes));
-  System.SetLength(LHasFailed, System.Length(FTree.Nodes));
-  for LK := 0 to System.Length(FTree.Nodes) - 1 do
-  begin
-    LKindIsRoot[LK] := FTree.Nodes[LK].Kind = rkRoot;
-    LFailed[LK] := FTree.Nodes[LK].Failed;
-    if LKindIsRoot[LK] then
-      LHasFailed[LK] := FirstFailedTool(FTree, LK) >= 0
-    else
-      LHasFailed[LK] := False;
-  end;
-  LCurBlock := BlockIndexAtRow0;
-  if LCurBlock >= 0 then
-    LRow0Root := FTree.RootOf(LCurBlock)
-  else
-    LRow0Root := -1;
-  if SessionNavFrame(FNav, FTree.RootCount, LKindIsRoot, LFailed,
-    LHasFailed, FTree.RootIndex, LRow0Root, ALayout.Scrollback.X,
-    ALayout.Scrollback.Y, ALayout.Scrollback.Width,
-    ALayout.Scrollback.Height, SessionViewLastRoot(FTree),
-    TuiTurnActive(FState.Status.State)) then
-    FRenderer.ClearCache;
+  FNavRingCtl.Update(NavRingParams, ALayout);
 end;
 
 { D3：环 overlay（Render + hover 高亮之后；12 tick 各 1 格，当前加粗） }
-procedure TuiSession.PaintNavRing(ABuf: TBuffer; const ALayout: TSessionLayout);
-var
-  LCells: array of TNavTickCellRec;
-  LI, LDX, LDY: Integer;
+procedure TuiSession.PaintNavRing(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
 begin
-  { 整块单源见 session.view（NavRingPaint 纯编排；与旧内联一致）。 }
-  System.SetLength(LCells, System.Length(FNav.Ticks));
-  for LI := 0 to System.Length(FNav.Ticks) - 1 do
-    if NavTickCell(LI, System.Length(FNav.Ticks), LDX, LDY) then
-    begin
-      LCells[LI].State := FNav.Ticks[LI].State;
-      LCells[LI].Hot := (LI = FNav.Current) or (LI = FNav.HoverTick);
-      LCells[LI].DX := LDX;
-      LCells[LI].DY := LDY;
-    end
-    else
-    begin
-      LCells[LI].State := FNav.Ticks[LI].State;
-      LCells[LI].Hot := False;
-      LCells[LI].DX := -1;
-      LCells[LI].DY := -1;
-    end;
-  SessionViewNavRingPaint(ABuf, ALayout, FNav, LCells, FTheme);
+  FNavRingCtl.Paint(ABuf, ALayout, NavRingParams);
 end;
 
 { D3：视口坐标 → tick（鼠标同系：X=buffer 列，Y=视口行；-1 未命中）。
@@ -2261,22 +2245,8 @@ end;
   零块根（倒置区间）落其后内容行——与 Alt 导航一致） }
 function TuiSession.JumpToRootPos(APos: Integer;
   out AEffects: array of TTuiEffect): Integer;
-var
-  LNode: Integer;
-  LRow: Int64;
 begin
-  Result := 0;
-  if FTree.RootCount = 0 then
-    Exit;
-  if APos < 0 then
-    APos := 0;
-  if APos >= FTree.RootCount then
-    APos := FTree.RootCount - 1;
-  LNode := FTree.RootIndex[APos];
-  if (LNode < 0) or (LNode >= System.Length(FTree.Nodes)) then
-    Exit;
-  LRow := FModel.BlockStartRow(FTree.Nodes[LNode].BlockFirst);
-  Result := ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
+  Result := FNavRingCtl.JumpToRoot(NavRingParams, APos, AEffects);
 end;
 
 procedure TuiSession.RenderViewport(ABuf: TBuffer; const ALayout: TSessionLayout);

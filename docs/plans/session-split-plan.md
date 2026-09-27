@@ -165,6 +165,16 @@ TuiSession = class                     // public API 一字不改
 > 有真实自持状态（picker 数据十件 + rename/move 两子模态九件 + 3 个桥回调），
 > 才是「改一处得在 4000 行里找」的真实痛点。已落地，见下。
 
+> **刀 2 改派的判定订正（2026-09-28，刀 10 核账时发现）**：上面那段
+> 「纯委托 / 伪切片」的核账**量漏了**——它数的是 `Render`（4 行）和六条回调缝
+> 本身（确实每个 2–4 行），没往下看**回调底下的段渲染器**。实测：`RenderComposer`
+> **39 行**（在算编辑器矩形、算光标矩形、填工作台底色、画 `❯` 提示，最后才
+> 委托内部内容）、`RenderViewport` **32**、`RenderSide` **27**、
+> `RenderWorkbenchFrame` **27**、`RenderHint` **17**——**五个段渲染器合计 142 行
+> 实体实现**，加上三个 public 面方法共 198 行，是刀 10 里第二大的一簇。
+> 结论：帧渲染面**是真切片**，刀 10 按 §9 落地 `session.frame`。
+> 这与 §6.2 补记是同一条方法学：**核账必须量方法体，不能只量调用缝的形状**。
+
 > **刀 2 已落地（2026-09-27，`code888.tui.session.pickerctl` / `TPickerCtl`）**：
 > `session.pas` 3980 → 3574 行，新单元 856 行。public 形状零变化——
 > 23 个方法全部保留为转发，`OnPickerDelete`/`OnPickerRename`/`OnPickerMove`
@@ -374,17 +384,17 @@ TuiSession = class                     // public API 一字不改
 - 渲染逐字节不变；bench 四阈不回退；门测**数量不减**（搬迁不删用例）
 - `session.view`（3164 行）**另起一刀**，不与本方案混做
 
-### 6.1 终值对账（2026-09-28 实测，S45i 七刀 + S45j 刀 8 + S45k 刀 9 之后）
+### 6.1 终值对账（2026-09-28 实测，S45i 七刀 + S45j 刀 8 + S45k 刀 9 + S45l 刀 10 之后）
 
 | 判据 | 目标 | 实测终值 | 结论 |
 |---|---:|---:|---|
-| `session.pas` 行数 | ≤ 1200 | **2605** | **未达标**，处置见 §6.2 |
+| `session.pas` 行数 | ≤ 1200 | **2574**（刀 10 第一刀后；刀 10 开工前 2605） | **未达标**，处置见 §6.2 |
 | `session.pas` 方法数 | ≤ 60 | **220** | **未达标**，处置见 §6.2 |
-| 新单元行数 | ≤ 600 | 12 个会话单元，最大 691（`session.tree`）；17 个 `view.*` 单元，最大 477（`hover`） | **1 个超 15%**，其余达标 |
-| public 段零 hunk | 0 | 0（七次逐字节核对，18163 字节；S45j / S45k 后仍 `PUBLIC_FROZEN=PASS`） | **达标** |
-| 渲染逐字节 | 不变 | S45j / S45k：两尺寸各 40 帧、diff 0 字节 | **达标** |
+| 新单元行数 | ≤ 600 | 13 个会话单元，最大 691（`session.tree`）；17 个 `view.*` 单元，最大 477（`hover`） | **1 个超 15%**，其余达标 |
+| public 段零 hunk | 0 | 0（七次逐字节核对，18163 字节；S45j / S45k / S45l 后仍 `PUBLIC_FROZEN=PASS`，**18165 字节逐字节相同**） | **达标** |
+| 渲染逐字节 | 不变 | S45j / S45k / S45l：两尺寸各 40 帧、diff 0 字节 | **达标** |
 | bench 四阈 | rc=0 | rc=0，阈值文件零改动 | **达标** |
-| 门测条数 | 不减 | 915 → **916**（刀 6 补 1 条真门测）；S45j / S45k 后仍 916 | **达标** |
+| 门测条数 | 不减 | 915 → **916**（刀 6 补 1 条真门测）；S45j / S45k / S45l 后仍 916 | **达标** |
 | `session.view`（3164 行）另起一刀 | — | S45j 落：3164 → 110 行类型门面；**S45k 落：门面整个删除** | **达标** |
 
 ### 6.2 「≤1200 行 / ≤60 方法」与「public 面冻结」的张力——处置结论
@@ -459,10 +469,19 @@ TuiSession = class                     // public API 一字不改
   `uses` 门面本体 0 处、限定引用门面类型 0 处。两条均达标。族名保留
   `code888.tui.session.view.*`（父单元已不在，但族内自洽、只被会话族与
   2 个测试使用，命名读得通）。
-- 12 个新建子单元中 `session.tree`（691 行）超 600 行目标 15%，超出部分是随代码
+- 13 个新建子单元中 `session.tree`（691 行）超 600 行目标 15%，超出部分是随代码
   一起搬走的判据域文档注释；判定为可接受（单一关注点仍然成立），未强行拆。
-- `session.pas` 的 2605 行 / 220 方法与 ≤1200 / ≤60 的张力按 §6.2 结论挂着：
-  冻结优先于数字，进一步压缩属独立的 API 变更评估。
+- `session.pas` 的 2574 行 / 220 方法与 ≤1200 / ≤60 的张力按 §6.2 结论挂着：
+  冻结优先于数字，进一步压缩属独立的 API 变更评估。刀 10 续搬（见 §9）。
+- **顺带查出一条别人刀留下的死 `uses`**（`tools/dead_uses.py`，S45l 收口时新写）：
+  `session.pas` 的 `uses` 里有 **7 条死条目**——`code888.tui.sessiontree.view`
+  之外还有 `code888.tui.session.picker`、`nextpas.core.time`、
+  `nextpas.core.tui.cell` / `.modifier` / `.color` / `.borders`。逐条实测：
+  `sessiontree.view` 的 26 个声明符号在 `session.pas` 里 **0 命中**，因为
+  `RenderTree` 在更早的一刀里已整块搬进 `FTreeCtl.Render`；其余六条同样 0 命中。
+  **与本刀无关**（HEAD 版就是这 7 条，本刀新增 0 条），故不夹带进本次提交，
+  挂在这里等一次专门的 hygiene 刀清——删 `uses` 条目要重编全套件才算数，
+  不能顺手改。
 
 ## 7. 风险与止损
 
@@ -718,6 +737,51 @@ TuiSession = class                     // public API 一字不改
 - 真 TTY 两尺寸各 40 帧逐字节相同
 - bench 门 rc=0、阈值文件零改动
 - `session.pas` 目标：2605 → **~1900 行**（本刀只动实体方法，胖转发分批处理）
+
+### 9.5 刀 10 第一刀已落地：`code888.tui.session.navring`（S45l，2026-09-28）
+
+**规模**：`session.pas` **2605 → 2574 行**（−31：80 行方法体换成 3 行一行转发，
+另加 7 行字段注记 + 1 行私有声明 + 1 个 11 行私有装配方法）。新单元 **182 行**
+（其中 25 行是头注释：归属 / 持有什么 / 不持有什么 / 纯度 / 借用理由 / 三仓对照）。
+
+**注入形态**（照 grok-build `AppRenderParams<'a>`）：一个
+`TNavRingParams` 记录，按帧重投影的三件状态**按地址借**（`PState`/`PTree`/
+`PNav`），只读事实按值带（模型 / 渲染器 / 主题），两个窄口按方法指针
+（`FRow0Block: function: Integer of object` 视口命中反查、`FDispatch` 裸 reducer
+派发——`JumpToRootPos` 唯一的副作用出口）。类型别名跟着消费者走（刀 9 规则）：
+本单元自带 `TSessionModel` / `TSessionRenderer` / `TSessionLayout` /
+`PTSessionResponseTree` / `PTSessionNavRing` / `PTuiState` 六条本地别名。
+
+**本轮修的坑**（都记进 Deviations）：
+
+1. implementation 段的 `uses` 是**子句**——新私有方法写在它前面直接
+   `Syntax error, "BEGIN" expected but "USES" found`。插点必须在 `uses` 之后。
+2. 类体内的方法声明**不带 `TuiSession.` 前缀**（只有定义带），漏了前缀就是
+   `Method identifier expected`。
+3. 方法指针字段必须写 `of object`，否则
+   `Incompatible types: got "<procedure variable type ... of object;Register>"`。
+4. 另一个人正在改 `code888.server.daemon.pas`（204 行未提交，当前**编译不过**），
+   入口二进制编不出来。隔离办法：`git archive HEAD` 出干净树 → 叠我这刀的
+   两个文件 → 在干净树上编，daemon 那道坎就绕开了。**没有碰他的改动。**
+   （另：这个 shell 里 `cp` 被 alias 成 `cp -i`，会交互提示并**静默跳过拷贝**——
+   第一次「改后」二进制其实就是「改前」；改用 `cat src > dst` 绕过。）
+
+**门（全部实测）**：
+
+| 门 | 读数 |
+|---|---|
+| 门测 | **916 用例 0 失败**，`check_modules rc=0`（`gates/s45l/`） |
+| public 段 | **18165 → 18165 字节，逐字节相同**（`check_public.py`） |
+| private 段 | 10950 → 11393（+443：字段 + 私有声明 + 注记，如实增长） |
+| 负例 | 把 `LNode := LTree^.RootIndex[APos]` 改成 `LNode := 0` ⇒ **2 红**（`nav jump click (D3)` / `nav alt home end (D3)`）rc=1；还原 ⇒ 136/0 绿。**NEGATIVE=PASS** |
+| 真 TTY | 152×36 与 200×50 **各 40 帧，两个 diff 日志均 0 字节**（`frames/k10s1/`） |
+| bench 门 | **GATE_RC=0**，0 FAIL / 1 WARN（`DiffInto.multi-dirty10` 54.07µs，紧门 86µs），**阈值文件零改动** |
+| docs-check | rc=0 |
+
+**下一刀**：`session.frame`（8 方法 / 198 行，`TFrameParams` 同形注入）。
+按 §9.1 的扇出表，它要借的只读事实比 navring 多（视口**指针** / 跟随锚点 /
+未读计数 / 图片像素 / 左树派发口 + subview / confirm / completion / review
+四个控制器实例），所以 navring 这一刀就是它的模板。
 
 ---
 
