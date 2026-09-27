@@ -79,6 +79,10 @@ uses
   { S45f 节点操作模态整块（S22 动作栏编排 + S43 子树搜索 + S44 对话对比 +
     模态载荷 + 单击根块入口 + 两件模态派生缓存）已下沉本单元。 }
   code888.tui.session.nodemodal,
+  { S45g 复核 overlay / 状态条与 /status / 自动补全三块整块下沉。 }
+  code888.tui.session.review,
+  code888.tui.session.statusbar,
+  code888.tui.session.completion,
   code888.tui.session.state,
   code888.tui.session.clipboard,
   code888.tui.session.composer,
@@ -102,6 +106,9 @@ type
   TSessionResponseTree = code888.tui.session.view.TSessionResponseTree;
   { S45f：响应树是 SetSnapshot 每帧整体重投影的 record，子单元必须按指针借 }
   PTSessionResponseTree = ^TSessionResponseTree;
+  { S45g：status runner 实例仍由本类持有（public 属性直读那个字段），
+    状态条控制器只借它的字段地址，不另持一份。 }
+  PTSessionStatusRunner = ^TSessionStatusRunner;
   TSessionNavTicks = code888.tui.session.view.TSessionNavTicks;
   TSessionReqState = code888.tui.session.view.TSessionReqState;
   TSessionDiffItem = code888.tui.session.view.TSessionDiffItem;
@@ -218,7 +225,10 @@ type
     FMainX: Integer;
     { S33 输入框自动补全装配单源见 complete 切面（TSessionCompletionBox
       值语义；session 私有交互态，不入 reducer；目录条目由桥注入）。 }
-    FCompletionBox: TSessionCompletionBox;
+    { S45g 自动补全整块已下沉 `code888.tui.session.completion`
+      （TCompletionCtl：补全弹层态 + 候选重建 + 写回编辑器 + 键路域
+      + 弹层绘制；编辑器与 composer 回同步经窄口注入，不转移所有权）。 }
+    FCompletionCtl: TCompletionCtl;
     { B4 todo 子视图选中装配单源见 session.state（TSessionTodoSel
       值语义；纯交互态，不入 reducer；跨 turn 按原索引保持）。 }
     FTodoSel: TSessionTodoSel;
@@ -259,7 +269,10 @@ type
     { Wave 4 刀 13：变更复核 overlay（diff 审批四键 + hunk 选择；
       差异经 IWorkspaceRead 桥接现取；恢复经 OnReviewRestore 钩子
       （桥侧落盘），失败行内消息驻留） }
-    FReview: TReviewState;
+    { S45g 复核 overlay 整块已下沉 `code888.tui.session.review`
+      （TReviewCtl：复核瞬态态 + 差异发现 + 键路 + 决策装配 + overlay
+      绘制；差异查询/恢复钩子/动作派发三条口注入，不转移所有权）。 }
+    FReviewCtl: TReviewCtl;
     FReviewSessionAccept: Boolean; { 本会话记住免问（session-accept 置位） }
     { Wave 4 刀 13：resume transcript 预览（picker 选中驱动；id 缓存） }
     FSessionHome: string;          { loop 注入（''=无预览） }
@@ -269,6 +282,10 @@ type
     { Wave 4 刀 13 resume 预览缓存已并入 picker 装配（PreviewId/PreviewLines）。 }
     { K103：外进程状态段 runner（单槽持久线程 + 决策核注入式；launch 注入
       Configure，loop 每 tick Pump 活性门 + ConsumeDisplay 变更才 Apply） }
+    { S45g 状态条与 /status 已下沉 `code888.tui.session.statusbar`
+      （TStatusBarCtl：快照落账 + 设置注入 + 只读出口 + command 段
+      runner 接线/泵；runner 实例仍由本类持有，控制器只借字段地址）。 }
+    FStatusBarCtl: TStatusBarCtl;
     FStatusRunner: TSessionStatusRunner;
     { S19：composer 多行编辑（core IInputEditor：undo/redo/选区/Shift+Enter 换行）。
       FState.Composer.Input 保留为镜像（dispatch 只读 Text/发送后清空） }
@@ -801,8 +818,12 @@ begin
   SessionTodoSelInit(FTodoSel);
   { B3a confirm 展示装配初值（单源见 session.state Init）。 }
   SessionConfirmBoxInit(FConfirm);
-  { S33 补全装配初值（单源见 complete 切面 Init）。 }
-  TuiCompletionBoxInit(FCompletionBox);
+  { S45g 三个控制器构造（各自的自持态初值在它自己的构造里）。 }
+  FCompletionCtl := TCompletionCtl.Create(@FState, FEditor, FTheme,
+    @SyncComposerFromEditor);
+  FReviewCtl := TReviewCtl.Create(@FState, FTheme, @ReviewQueryCb,
+    @ApplyMsg, @FReviewSessionAccept, @FOnReviewRestore);
+  FStatusBarCtl := TStatusBarCtl.Create(@FState, @FStatusRunner);
   { K65/K66/t16 流式装配初值（单源见 session.state Init）。 }
   SessionStreamInit(FStream);
   { D3 导航环装配初值（单源见 session.state Init）。 }
@@ -812,6 +833,9 @@ end;
 destructor TuiSession.Destroy;
 begin
   FStatusRunner.Free;
+  FStatusBarCtl.Free;
+  FReviewCtl.Free;
+  FCompletionCtl.Free;
   FNodeModalCtl.Free;
   FPointerCtl.Free;
   FPickerCtl.Free;
@@ -1287,15 +1311,8 @@ begin
 end;
 
 procedure TuiSession.UpdateStatus(const AInfo: TTuiStatusInfo);
-var
-  LKeep: string;
 begin
-  { K103：CommandSeg 为 runner 异步面（非快照驱动），UpdateStatus 来自
-    loop 快照分支的 St 重建（不含 CommandSeg）→ 保留既有异步段，避免
-    每快照 tick 清空已得外进程文本。 }
-  LKeep := FState.Status.CommandSeg;
-  FState.Status := AInfo;
-  FState.Status.CommandSeg := LKeep;
+  FStatusBarCtl.UpdateStatus(AInfo);
 end;
 
 { 刀 40：状态行设置注入（launch 于 config 读键后调用；渲染消费）。
@@ -1304,19 +1321,17 @@ end;
 procedure TuiSession.ApplyStatusLine(const AMode: TStatusLineMode;
   const AItems: TStatusLineItemArray; APadding: Integer);
 begin
-  FState.StatusLine.Mode := AMode;
-  FState.StatusLine.Items := AItems;
-  FState.StatusLine.Padding := ClampStatusPadding(APadding);
+  FStatusBarCtl.ApplyStatusLine(AMode, AItems, APadding);
 end;
 
 function TuiSession.StatusLineMode: TStatusLineMode;
 begin
-  Result := FState.StatusLine.Mode;
+  Result := FStatusBarCtl.StatusLineMode;
 end;
 
 function TuiSession.StatusLineItems: TStatusLineItemArray;
 begin
-  Result := FState.StatusLine.Items;
+  Result := FStatusBarCtl.StatusLineItems;
 end;
 
 { K103：外进程 command 段 runner 接线 — launch 注入 Configure，loop 泵，
@@ -1326,44 +1341,27 @@ end;
 procedure TuiSession.ConfigureStatusCommand(const ACmd, ARoot: string;
   AIntervalSec: Integer);
 begin
-  if FStatusRunner = nil then
-    FStatusRunner := TSessionStatusRunner.Create;
-  FStatusRunner.Configure(ACmd, ARoot, AIntervalSec);
+  FStatusBarCtl.ConfigureStatusCommand(ACmd, ARoot, AIntervalSec);
 end;
 
 procedure TuiSession.UpdateViewport(ACols, ARows: Integer);
 begin
-  if FStatusRunner <> nil then
-    FStatusRunner.UpdateViewport(ACols, ARows);
+  FStatusBarCtl.UpdateViewport(ACols, ARows);
 end;
 
 procedure TuiSession.ApplyStatusCommandOutput(const AText: string);
 begin
-  FState.Status.CommandSeg := AText;
+  FStatusBarCtl.ApplyStatusCommandOutput(AText);
 end;
 
 function TuiSession.PumpStatusCommand(ANowSec: Double): Boolean;
-var
-  LActive: Boolean;
-  LDisp: string;
 begin
-  Result := False;
-  if FStatusRunner = nil then
-    Exit;
-  LActive := (FState.StatusLine.Mode = slmBuiltin) and
-    HasStatusItem(FState.StatusLine.Items, slCommand);
-  FStatusRunner.Pump(ANowSec, LActive);
-  if FStatusRunner.ConsumeDisplay(LDisp) then
-  begin
-    ApplyStatusCommandOutput(LDisp);
-    Result := True;
-  end;
+  Result := FStatusBarCtl.PumpStatusCommand(ANowSec);
 end;
 
 procedure TuiSession.RequestStatusRefresh;
 begin
-  if FStatusRunner <> nil then
-    FStatusRunner.RequestRefresh;
+  FStatusBarCtl.RequestStatusRefresh;
 end;
 
 procedure TuiSession.UpdateSide(const AExt: TTuiSideExt);
@@ -1412,7 +1410,7 @@ begin
   SessionComposerReplaceAll(FEditor, AText);
   FState.Composer.OptimizeHint := '';
   SyncComposerFromEditor;
-  SessionCompleteClose(FCompletionBox);
+  FCompletionCtl.ClosePanel;
 end;
 
 procedure TuiSession.RenderRecentPicker(ABuf: TBuffer;
@@ -1467,34 +1465,22 @@ end;
 
 function TuiSession.ReviewOpen: Boolean;
 begin
-  Result := FReview.Open;
+  Result := FReviewCtl.IsOpen;
 end;
 
 function TuiSession.ReviewRowCount: Integer;
-var
-  Rows: TStringArray;
 begin
-  if not FReview.Open then
-    Exit(0);
-  Rows := SessionViewReviewRenderRows(FReview);
-  Result := System.Length(Rows);
+  Result := FReviewCtl.RowCount;
 end;
 
 procedure TuiSession.OpenReviewDiff;
-var
-  LMsg: string;
 begin
-  { 差异发现装配单源见 session.view（ReviewDiscover 纯装配；与旧内联一致；
-    查询经 ReviewQueryCb 注入，空根/HEAD 由 facet 侧固定）。 }
-  SessionViewReviewDiscover(FReview, FReviewSessionAccept,
-    FWorkspaceRead <> nil, @ReviewQueryCb, LMsg);
-  if LMsg <> '' then
-    FReview.Message := LMsg;
+  FReviewCtl.OpenDiff;
 end;
 
 procedure TuiSession.CloseReview;
 begin
-  SessionViewReviewClose(FReview);
+  FReviewCtl.Close;
 end;
 
 function TuiSession.ReviewQueryCb(const ARoot, ARev: string;
@@ -1508,74 +1494,31 @@ end;
 
 procedure TuiSession.ReviewCloseCb;
 begin
-  SessionViewReviewClose(FReview);
+  FReviewCtl.Close;
 end;
 
 function TuiSession.ApplyReviewDecision(out AEffects: array of TTuiEffect): Integer;
 begin
-  { 决策装配单源见 session.view（ReviewDecide 纯装配；与旧内联一致）。 }
-  Result := SessionViewReviewDecide(FReview, FReviewSessionAccept,
-    @ReviewCloseCb, TSessionReviewRestoreFn(FOnReviewRestore), AEffects);
+  Result := FReviewCtl.ApplyDecision(AEffects);
 end;
 
 function TuiSession.ReviewKeyEvent(AKey: TReviewKey;
   out AEffects: array of TTuiEffect): Integer;
 begin
-  Result := 0;
-  if not FReview.Open then
-    Exit;
-  if SessionViewReviewKey(FReview, AKey) then
-    Result := ApplyReviewDecision(AEffects);
+  Result := FReviewCtl.KeyEvent(AKey, AEffects);
 end;
 
 procedure TuiSession.RenderReviewOverlay(ABuf: TBuffer;
   const ALayout: TSessionLayout);
-var
-  Rows: TStringArray;
-  LRow, I, LShow, LMaxVis, LAvail: Integer;
-  LG: TModalGeom;
-  LHint: string;
 begin
-  if not FReview.Open then
-    Exit;
-  Rows := SessionViewReviewRenderRows(FReview);
-  { 外壳走 modal：标题/[x] + hunk 行 + 动作；行帽 400 由 review 侧守，
-    可见窗按 scrollback 高钳制，滚动数学走 modal Track。 }
-  LAvail := Integer(ALayout.Scrollback.Height) - 6;
-  if LAvail < 1 then
-    LAvail := 1;
-  if System.Length(Rows) < LAvail then
-    LMaxVis := System.Length(Rows)
-  else
-    LMaxVis := LAvail;
-  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
-    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 76, LMaxVis,
-    System.Length(Rows));
-  ModalRenderBox(ABuf, LG,
-    ' review (y accept / s session / n reject / esc abort; j/k move, space toggle) ',
-    FTheme);
-  LRow := LG.Y + 3;
-  LShow := System.Length(Rows);
-  if LShow > LG.ViewH then
-    LShow := LG.ViewH;
-  for I := 0 to LShow - 1 do
-  begin
-    SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, Rows[I], LG.ContentW,
-      I = FReview.Cursor, False, FTheme);
-    Inc(LRow);
-  end;
-  ModalRenderTrack(ABuf, LG, System.Length(Rows), 0, FTheme);
-  { 脚注单源见 session.view（ReviewHint 纯函数：消息直显/决策映射）。 }
-  LHint := SessionViewReviewHint(FReview.Message, FReview.Decision);
-  ModalRenderFooter(ABuf, LG, LHint, False, FTheme);
+  FReviewCtl.RenderOverlay(ABuf, ALayout);
 end;
 
 { S33：自动补全面板（composer 上方；样式同 picker；候选行 = 文本+Detail；单源 CODE888_TUI_PICKER_COMPLETE_MAX） }
 procedure TuiSession.RenderCompletion(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
-  { 整块单源见 session.view（CompletionRender 纯编排；与旧内联逐字节一致）。 }
-  SessionViewCompletionRender(ABuf, ALayout, FCompletionBox, FTheme);
+  FCompletionCtl.RenderPanel(ABuf, ALayout);
 end;
 
 procedure TuiSession.RebuildPickerLowerCache;
@@ -1661,7 +1604,7 @@ end;
   判据在 TTreeCtl.MouseAt） }
 function TuiSession.TreeOverlays: TTreeOverlayState;
 begin
-  Result.CompletionOpen := FCompletionBox.Open;
+  Result.CompletionOpen := FCompletionCtl.IsOpen;
   Result.RecentOpen := FState.Recent.Open;
   Result.ModalOpen := FState.Modal.Root <> '';
   Result.ConfirmOpen := FConfirm.Open;
@@ -1821,59 +1764,27 @@ end;
 { S33：重建候选（无效果；供 SetCompletionDirs/Sessions 注入后重算） }
 procedure TuiSession.ComputeCompletion;
 begin
-  { S33 候选重建单源见 complete 切面（BoxRebuild 整体下沉）；
-    本方法仅持锁执行（编辑器文本 + slash 态打包）。 }
-  TuiCompletionBoxRebuild(FCompletionBox, string(FEditor.Content),
-    FState.Composer.SlashMode);
+  FCompletionCtl.Compute;
 end;
 
 { S33：RefreshCompletion + 目录基待拉取且未发时发 efNeedDirList }
 function TuiSession.RefreshCompletion(
   out AEffects: array of TTuiEffect): Integer;
 begin
-  Result := 0;
-  ComputeCompletion;
-  if FCompletionBox.DirPending and (not FCompletionBox.DirSent) then
-  begin
-    FCompletionBox.DirSent := True;
-    AEffects[0].Kind := efNeedDirList;
-    AEffects[0].Payload := FCompletionBox.DirBase;
-    Result := 1;
-  end;
+  Result := FCompletionCtl.Refresh(AEffects);
 end;
 
 { S33：补全选中项写回 editor（覆盖尾部 token；目录基保留） }
 procedure TuiSession.ApplyCompletionSelected;
-var
-  LText, LNew: string;
-  LKind: TCompletionKind;
-  LS, LL: Integer;
-  LNewCaret: Integer;
 begin
-  if not FCompletionBox.Open or
-    (FCompletionBox.Sel >= System.Length(FCompletionBox.Entries)) then
-    Exit;
-  LText := FEditor.Content;
-  TuiCompletionToken(LText, System.Length(LText), LKind, LS, LL);
-  if LL = 0 then
-    Exit;
-  TuiCompletionApply(LText, LS, LL, FCompletionBox.Entries[FCompletionBox.Sel],
-    LNew, LNewCaret);
-  { 整文替换单源见 session.composer（ReplaceAll 纯编排：单 undo + 尾 caret）。 }
-  SessionComposerReplaceAll(FEditor, LNew);
-  SyncComposerFromEditor;
-  SessionCompleteClose(FCompletionBox);
+  FCompletionCtl.ApplySelected;
 end;
 
 { S33：目录条目注入（桥 ListDir 回调）→ 重建候选 }
 procedure TuiSession.SetCompletionDirs(const ABase: string;
   const ADirs: TSessionCompleteDirArray);
 begin
-  FCompletionBox.DirBase := ABase;
-  FCompletionBox.DirPending := False;
-  FCompletionBox.DirSent := False;
-  FCompletionBox.Dirs := ADirs;
-  ComputeCompletion;
+  FCompletionCtl.SetDirs(ABase, ADirs);
 end;
 
 { S33：最近会话注入（桥 ListRecent 同源）→ 参与会话候选。
@@ -1881,18 +1792,17 @@ end;
   本方法仅持锁执行（整体赋回 + 重算）。 }
 procedure TuiSession.SetCompletionSessions(const ASessions: TSessionMetaArray);
 begin
-  FCompletionBox.Sessions := TuiCompletionSessionEntries(ASessions);
-  ComputeCompletion;
+  FCompletionCtl.SetSessions(ASessions);
 end;
 
 function TuiSession.CompletionOpen: Boolean;
 begin
-  Result := FCompletionBox.Open;
+  Result := FCompletionCtl.IsOpen;
 end;
 
 function TuiSession.CompletionCandidates: TSessionCompletionArray;
 begin
-  Result := FCompletionBox.Entries;
+  Result := FCompletionCtl.Candidates;
 end;
 
 { 子树根定位单源见 code888.tui.session.export；本方法薄转发保门测面。 }
@@ -2172,6 +2082,7 @@ var
   LHandled: Boolean;
   LSelName: string;
   LTreeHandled: Boolean;   { S45c：左树键路是否接管本键 }
+  LCompleteHandled: Boolean; { S45g：补全面板键路是否接管本键 }
   LPickerHandled: Boolean; { S45d：抽屉键路是否接管本键 }
 begin
   { B3a confirm 模态键路：决策单源见 session.input（SessionConfirmKeyOp
@@ -2214,7 +2125,7 @@ begin
   { Wave 4 刀 13：复核 overlay 开时独占键路（决策单源见 session.input；
     y/s/n/Esc + j/k/space，其余忽略；rkNone 吞键零 effect；
     Esc=abort 经 ReviewKey 产决策 effect）。 }
-  if FReview.Open then
+  if FReviewCtl.IsOpen then
   begin
     Result := 0;
     if SessionReviewKeyOf(True, AEv) = rkNone then
@@ -2343,7 +2254,7 @@ begin
   { S45c 左树键路整块已下沉 `code888.tui.session.tree`（搜索域 + 导航/折叠
     域，决策仍单源 session.input 的纯 op）。AHandled=False = 域外，照常
     落后续键路；返回值 = effect 条数（loop 按 N 逐条发）。 }
-  Result := FTreeCtl.KeyOp(FCompletionBox.Open, AEv, AEffects, LTreeHandled);
+  Result := FTreeCtl.KeyOp(FCompletionCtl.IsOpen, AEv, AEffects, LTreeHandled);
   if LTreeHandled then
     Exit;
   { S38：slash 菜单键路——决策单源见 session.input（SessionSlashKeyOp
@@ -2376,35 +2287,12 @@ begin
     skoFallthrough:
       ; { 其余键交补全/编辑器键路 }
   end;
-  { S33：补全面板键路——决策单源见 session.input（SessionCompleteKeyOp
-    纯决策）；开时 ↑↓/Tab/Esc 先落面板（普通模式；须在 FEditor
-    之前拦截——core IInputEditor 会吃掉方向键做行内移动）。 }
-  case SessionCompleteKeyOp(FCompletionBox.Open, AEv) of
-    cpoPass:
-      ; { 面板关 → 落后续键路 }
-    cpoPrev:
-      begin
-        SessionCompleteSelMove(FCompletionBox, -1);
-        Exit(0);
-      end;
-    cpoNext:
-      begin
-        SessionCompleteSelMove(FCompletionBox, 1);
-        Exit(0);
-      end;
-    cpoApply:
-      begin
-        ApplyCompletionSelected;
-        Exit(0);
-      end;
-    cpoClose:
-      begin
-        SessionCompleteClose(FCompletionBox);
-        Exit(0);
-      end;
-    cpoFallthrough:
-      ; { 其余键交 todo/编辑器键路 }
-  end;
+  { S45g 补全面板键路整块已下沉 `code888.tui.session.completion`
+    （TCompletionCtl.KeyOp，决策仍单源 session.input 的 SessionCompleteKeyOp）。
+    AHandled=False = 域外，照常落后续键路；返回值 = effect 条数。 }
+  Result := FCompletionCtl.KeyOp(AEv, LCompleteHandled);
+  if LCompleteHandled then
+    Exit;
   { B4 todo 子视图键路——决策单源见 session.input（SessionTodoKeyOp
     纯决策；S33 补全面板先例：特定面板上下文优先消费方向键）。
     svTodo + 空 composer + 无修饰键：↑↓ 移动选中，Home/End 选首尾；
@@ -2494,7 +2382,7 @@ var
 begin
   SessionInputSyncComposer(FEditor, FState, LSlash);
   if LSlash then
-    SessionCompleteClose(FCompletionBox);   { S33：slash 菜单与补全面板互斥 }
+    FCompletionCtl.ClosePanel;   { S33：slash 菜单与补全面板互斥 }
 end;
 
 function TuiSession.EditorContent: string;
@@ -2523,7 +2411,7 @@ begin
   else
     FEditor.PasteText(AText);
   SyncComposerFromEditor;
-  SessionCompleteClose(FCompletionBox);
+  FCompletionCtl.ClosePanel;
 end;
 
 { 刀 58：Ctrl+V 系统剪贴板位图 → 临时文件 → `[Image #N: path]` 占位符。
@@ -2566,7 +2454,7 @@ begin
   LNext := SessionViewNextPlaceholderNo(EditorContent);
   FEditor.PasteText(SessionViewImagePlaceholder(LPath, LNext));
   SyncComposerFromEditor;
-  SessionCompleteClose(FCompletionBox);
+  FCompletionCtl.ClosePanel;
 end;
 
 function TuiSession.ScanLinks(var ABuf: TBuffer;
@@ -2649,7 +2537,7 @@ end;
 procedure TuiSession.MsgEnterCb(const AMsg: TTuiMsg);
 begin
   SessionComposerClearIfEmpty(FEditor, FState.Composer.Input.Text);
-  SessionCompleteClose(FCompletionBox);
+  FCompletionCtl.ClosePanel;
 end;
 
 procedure TuiSession.MsgSlashCmdCb(const AMsg: TTuiMsg);
@@ -3185,14 +3073,14 @@ begin
     RenderModal(ABuf, ALayout)
   else if FState.Recent.Open then
     RenderRecentPicker(ABuf, ALayout)
-  else if FCompletionBox.Open then
+  else if FCompletionCtl.IsOpen then
     RenderCompletion(ABuf, ALayout)
   else
     RenderSlashMenu(ABuf, ALayout);
   RenderSubview(ABuf, ALayout);
   if FConfirm.Open then
     RenderConfirmBox(ABuf, ALayout);
-  if FReview.Open then
+  if FReviewCtl.IsOpen then
     RenderReviewOverlay(ABuf, ALayout);
 end;
 

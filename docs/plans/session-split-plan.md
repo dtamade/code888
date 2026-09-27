@@ -216,6 +216,38 @@ TuiSession = class                     // public API 一字不改
 > 另逐步记 `coverage.txt`，证据里能看清哪条路径真跑到了（`f06_modal_open`
 > 9 行变化 = 模态真开了）。
 | 6 | `session.miscs`（拆 5 个小单元） | D+E+I+J+K+L | 571 | 中低 | 各对应套件 + 全量 |
+
+> **刀 5 已落地（2026-09-27，三个子单元）**：`code888.tui.session.review`
+> （复核 overlay，9 方法 / 212 行）、`code888.tui.session.statusbar`（状态条与
+> `/status`，9 方法 / 154 行）、`code888.tui.session.completion`（自动补全，
+> 8 方法 / 222 行）。`session.pas` 3212 → 3100 行。**public 段逐字节零 hunk**，
+> 26 个方法全部保留为转发。**按内聚度拆三而非一**：三者各自持一件自持态
+> （复核瞬态 / 补全弹层态 / status runner），共用一个单元会变成第二个
+> 「miscs」杂物袋。原表 D+E+I+J+K+L 六簇里，J 的**子视图渲染**（tabbar /
+> workbench / todo / plan / subagents，6 方法 / 57 行）、K 剪贴板编排（8 / 75）、
+> E 消息树折叠（6 / 84）、L 输入域回写（4 / 81）属**帧段绘制与无自持态编排**，
+> 随视图装配刀（刀 7）一并下沉。
+>
+> **注入面三处「按地址借」的坑**：
+> ① **public 属性直读的字段不能搬走**——`StatusRunner` 属性在 public 段读
+> `FStatusRunner`，public 面冻结 ⇒ runner 实例仍由会话侧持有，控制器只借
+> `PTSessionStatusRunner`（**字段地址**，不是实例）惰性创建/配置/泵它。
+> ② **loop 构造之后注入的钩子不能按值拷**——`OnReviewRestore` 是 launch 经
+> public 属性后注入的，拷进控制器会永远停在 nil；改借
+> `PTSessionReviewRestoreFn` 字段地址。
+> ③ **会被别处写的标志位同理**——`FReviewSessionAccept` 同样按
+> `PBoolean` 借字段地址。
+>
+> 门：tests/tui **32 套件 0 失败 / 915 用例**、tests/session **106**/0、
+> test_phase1 **166**/0、check-modules rc=0。**负例两处都真咬住**：
+> ① 复核——把差异查询窄口 `FQuery(ARoot, ARev, …)` 改成恒 `False`，
+> `TestReviewDiffViaBridge` 直接段错误（`TestReviewDiffViaBridge line 6350`），
+> 门测以异常中止 = 红；② 补全——把候选重建的 slash 态参数换成常量 `False`，
+> **131 通过 / 4 失败**（`completion command/session`、`slash overlay`、
+> `narrow+short bands`、`slash embedded not covering`）= 红。两条还原后均 135/0。
+> 真 TTY 改前/改后对跑：152×36 与 200×50 各 **33 帧**（在刀 4 的 28 帧基础上
+> 增补补全键路 `f17`–`f20` 与 `/status` 两态 `f21`–`f22`）**六十六帧逐字节
+> 相同**。
 | 7 | `session.keys` 拆域 | `ApplyEvent` 590 行单方法按域拆 + 前 6 刀搬完后自然瘦身 | 780→~400 | **高** | test_session 134 全量 + bench 四阈 |
 
 刀 7 放最后：前 6 刀把树/模态/picker 的**处理体**搬走后，`ApplyEvent` 里对应的
