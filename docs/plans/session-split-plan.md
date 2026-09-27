@@ -110,7 +110,49 @@ TuiSession = class                     // public API 一字不改
 > `FTree` 是 S22 消息响应树、`FFollow` 是 S46 跟随锚点、`FNav` 是 D3 导航环，
 > 三者与左树无关，只是前缀撞了）。
 | 2 | ~~`session.frame`~~ → **改派 `session.pickerctl`** | ~~H 帧装配（24 方法）371 行~~ → **C `/resume` 抽屉编排：23 方法 + 165 行键路 + 12 字段** | **~570** | 中（三个 `of object` 桥回调要重绑） | test_loop 40 + test_session 134 + 抓屏 diff（抽屉路径） |
-| 3 | `session.pointer` | G 指针/hover/滚动条/链接 | 404 | 中 | test_input 7 + test_selection 6 + test_session 134 |
+| 3 | `session.pointerctl` | G 指针/hover/滚动条/链接（26 方法 / 5 字段） | 404 | 中 | test_input 7 + test_selection 6 + test_session 134 |
+
+> **刀 3 已落地（2026-09-27，`code888.tui.session.pointerctl` / `TPointerCtl`）**：
+> `session.pas` 3574 → 3354 行，新单元 643 行。public 形状零变化——20 个方法
+> 全部保留为转发（`ApplyMouseEffect`/`ApplyMouse`/`MouseToLogical`/
+> `SelectedText`/`HoverHitAt`/`ApplyHoverHighlight`/`StripHoverButton`/
+> `ApplyNodeHoverHighlight`/`LocateViewPos`/`HoverTarget`/`HoverViewRow`/
+> `HoverViewCol`/`HoverBufferRow`/`HoverBufferCol`/`SetLinkSpans`/
+> `ScrollbarTrack`/`ScrollTrackAt`/`ApplyScrollDrag`/`ScanLinks`/
+> `BlockIndexAtRow0`），8 个纯内部辅助（`ApplyMouseDown/Drag/Up` 与四个
+> `Mouse*Cb` 回调体）随实现下沉——全仓零外部调用者，已逐个 grep 确认。
+> 自持五件瞬态交互态（`FSelection` 选区 / `FClick` 连击点选 / `FScroll`
+> 滚动条交互 / `FHover` hover 命中 / `FLinkSpans` 上一帧链接 span），它们
+> 不进 reducer。注入面 13 项：reducer 状态裸指针 / 只读投影源 / 渲染器 /
+> 视口 / 滚动控制器 / 左树派发口（刀 1 的窄口）/ nav 环与主列左缘两个借用
+> 指针 + 五条 `of object` 窄口（视口首行查询 / 根头点击 / 复制发射 /
+> tick 跃迁 / 滚动时间基准）。
+>
+> **两条踩坑，都写进注记随代码走**：
+> ① **借用的 record 必须按指针借**——`FViewport` 起初按值拷进控制器，
+> 而 `SessionViewFrameRender` 每帧经 `var AViewport` 形参**重写**会话侧的
+> 记录，副本永远停在 `H=0`，于是 `HoverHit`/`LocatePos`/滚动条命中的每个
+> 坐标检查都静默早退，鼠标全链路哑火（`test_session` 17/134 红，全部是
+> 鼠标用例）。改 `PTSessionViewport` + `@FViewport` 后 134/0。同理
+> `FScroll`/`FHover` 这两件「渲染会回写」的件另给 `ScrollStateP`/
+> `HoverStateP` 指针出口——`var` 形参需要可寻址目标，函数返回值不能取址。
+> ② **reducer 的 `ANowSec` 会被滚动消息消费**——刀 1/刀 2 的树/抽屉消息
+> 恒传 `0` 是安全的（不经滚动流），指针侧却要发 `taScrollBy`，恒传 `0`
+> 等于永远进「滚动流模式」而丢掉了「动画关 → -1 立即模式」这一支。改为
+> 注入 `TDispatchNowSecFn` 窄口，会话侧抽出 `ScrollNowSec` 单源
+> （`ApplyMsg`/`DispatchCb`/控制器三处共用）。
+>
+> 门：tests/tui **29 套件 0 失败**、tests/session **106**/0、test_phase1
+> **166**/0、check-modules 通过、docs-check 通过、**bench_tui 门 rc=0
+> （0 FAIL / 1 WARN，`DiffInto.multi-dirty10` 55.00µs 对紧门 86µs，渲染
+> diff 引擎，本刀未触及）**。真 TTY 改前/改后对跑（同一确定性长会话
+> store，20 轮正文；152×36 与 200×50 各 **16 帧**：首屏 / ↓+Enter 装载 /
+> 滚轮上 / 滚轮下 / 树上滚轮 / PageUp 退顶 / 单击开节点模态 / Esc 关 /
+> 模态后滚轮 / 双击选词 / 拖选 / 悬停 / 槽位翻页上 / 槽位翻页下 /
+> 滑块拖拽 / 左树点击）**三十二帧逐字节相同**。
+> **抓屏方法学一条**：tmux 自带 mouse 模式会**吞掉滚轮报文**（实测 mouse
+> on 时 6 格滚轮视口不动、off 时同序列生效），SGR 注入必须配
+> `tmux set -g mouse off`，否则整条滚轮/滚动条路径在抓屏里全是空转。
 | 4 | ~~`session.pickerctl`~~ | 并入刀 2（原 4） | — | — | — |
 
 > **刀 2 改派（2026-09-27，读码后改）**：原计划的「帧装配下沉」经逐方法核账后

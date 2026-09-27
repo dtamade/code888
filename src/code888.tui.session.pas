@@ -73,6 +73,9 @@ uses
   { S45d `/resume` 抽屉整块（条目镜像/过滤/删除/重命名/迁移/预览/整列
     渲染）已下沉本单元；`code888.tui.session.picker` 纯面由它消费。 }
   code888.tui.session.pickerctl,
+  { S45e 指针交互整块（选区/连击点选/滚动条/hover/链接 span 五件瞬态态 +
+    主列鼠标管线与 hover 高亮编排）已下沉本单元。 }
+  code888.tui.session.pointerctl,
   code888.tui.session.state,
   code888.tui.session.clipboard,
   code888.tui.session.composer,
@@ -172,14 +175,13 @@ type
     { S19/刀 45 视口几何装配单源见 session.state（TSessionViewport
       值语义；Render 每帧落账，鼠标/滚动消费）。 }
     FViewport: TSessionViewport;
-    { S13b 文本选择交互态（不进 reducer：临时鼠标状态，无命令语义） }
-    FSelection: TSessionSelection;
-    { S13b 鼠标点选装配单源见 session.state（TSessionClick 值语义；
-      连击/释放时刻/按下位/拖选会话；选区记录叶单元拥有，不入装配）。 }
-    FClick: TSessionClick;
-    { S21 滚动条交互装配单源见 scroll 切面（TSessionScrollState
-      值语义；拖拽/命中/活动/槽位四件同生共灭；控制器实例仍本类持有）。 }
-    FScroll: TSessionScrollState;
+    { S45e 指针交互整块已下沉 `code888.tui.session.pointerctl`
+      （TPointerCtl：选区 FSelection / 连击点选 FClick / 滚动条交互
+      FScroll / hover 命中 FHover / 上一帧链接 span FLinkSpans 五件瞬态
+      交互态 + 视口坐标映射/连击点选/拖选/滚动条命中与拖拽/nav tick/
+      hover 命中与三处高亮编排/链接注入与扫描）。四件只读出口供视口渲染
+      与状态条动画门消费；主列鼠标入口经 TreeOverlays 窄口下传浮层语境。 }
+    FPointerCtl: TPointerCtl;
     FScrollCtrl: TSessionScrollCtrl;       { S21 统一滚动控制器（数学全委托 core） }
     FTree: TSessionResponseTree;            { S22 消息响应树缓存（SetSnapshot 重建） }
     { S46 跟随锚点装配单源见 session.state（TSessionFollowAnchor
@@ -231,13 +233,9 @@ type
     { 刀 37/47 模态命中装配单源见 session.state（TSessionModalHit
       值语义；单击 latch，上次结果保持）。 }
     FModalHit: TSessionModalHit;
-    { 刀 44：鼠标 hover 装配单源见 session.state（TSessionHover
-      值语义；mkMoved 更新，渲染高亮消费；目标序与 THoverTarget Ord 1:1）。
-      S45 纪律：按钮内移动不重渲——ApplyMouse(mkMoved) 只在目标/行变化
-      时返回 True（loop 据此决定下帧重渲）。 }
-    FHover: TSessionHover;
-    FLinkSpans: TTuiLinkOverlay; { 刀 46：上一帧 scan 的链接 span（loop 注入；
-                                  事件时链接命中判定——滞后一帧自校正） }
+    { 刀 44/46：hover 命中与上一帧链接 span 两件已随 S45e 下沉
+      `code888.tui.session.pointerctl`（渲染只读出口 `HoverState` /
+      `LinkSpans`；mkMoved 更新与事件时链接命中都在本单元内）。 }
     { UX §1.1/§1.3 渲染时钟装配单源见 session.state（TSessionClock
       值语义；AppLoop 注入；子代理耗时/动画帧/倒计时/复制 hint 共用）。 }
     FClock: TSessionClock;
@@ -280,6 +278,10 @@ type
     procedure T16Remember(const ASnap: TSessionSnapshot);
     function AnimFrame: QWord;
     function ViewRow0(AHeight: Integer): Int64;
+    { 滚动消息时间基准单源（刀 20）：动画开=渲染时钟秒（进流分帧），
+      动画关=-1 立即模式（滚动瞬移，对齐历史语义）。本类两处 dispatch
+      与指针控制器共用此窄口。 }
+    function ScrollNowSec: Double;
     function BlockIndexAtRow0: Integer;
     function MouseToLogical(AX, AY: Integer; out APos: TPosition): Boolean;
     function SelectedText: string;
@@ -309,15 +311,10 @@ type
       span（命中节点盒加粗 / 其余剥粗；剥/加对称自愈、无旧行记账，与
       刀 46 链接 scan 同哲学）。hovered 节点按当前几何每帧重推导。 }
     procedure ApplyNodeHoverHighlight(ABuf: TBuffer; const ALayout: TSessionLayout);
-    procedure ApplyMouseDown(AX, AY: Integer; ANowMs: Int64);
-    procedure ApplyMouseDrag(AX, AY: Integer);
-    procedure ApplyMouseUp(ANowMs: Int64);
-    { AB7 鼠标分流回调（view ApplyMouse 装配注入；零新语义，纯转发）。 }
-    procedure MouseDownCb(AX, AY: Integer; ANowMs: Int64);
-    procedure MouseDragCb(AX, AY: Integer);
-    procedure MouseUpCb(ANowMs: Int64);
-    procedure MouseTickJumpCb(ATickPos: Integer);
-    procedure MouseJumpScrollCb(ALines: Integer);
+    { S45e：连击点选/拖选/滚轮与 tick 跃迁五个内部助手（AB7 装配注入的
+      Mouse*Cb、ApplyMouseDown/Drag/Up）已随指针整块下沉
+      `code888.tui.session.pointerctl`（TPointerCtl），全仓零外部调用者，
+      本类不再声明。 }
     { D3 全局圈：环状态/overlay 绘制/命中/绝对跳根（终态直调 view） }
     procedure UpdateNavRing(const ALayout: TSessionLayout);
     procedure PaintNavRing(ABuf: TBuffer; const ALayout: TSessionLayout);
@@ -765,17 +762,18 @@ begin
   SessionModalHitInit(FModalHit);
   FKeybinds := SessionViewDefaultKeybinds;
   FImagePixels := False;
-  { 刀 44 hover 装配初值（单源见 session.state Init）。 }
-  SessionHoverInit(FHover);
-  { S13b 点选装配初值（单源见 session.state Init）。 }
-  SessionClickInit(FClick);
-  { S21 滚动装配初值（单源见 scroll 切面 Init）。 }
-  SessionScrollStateInit(FScroll);
   FScrollCtrl := TSessionScrollCtrl.Create;
   { S45c 左树控制器：注入 reducer 状态指针 / 主题 / 滚动控制器（三者均
     不转移所有权）；树内滚动条初值与命中面初值（显式落 -1，不靠零填充）
     在它自己的构造里。 }
   FTreeCtl := TTreeCtl.Create(@FState, FTheme, FScrollCtrl);
+  { S45e 指针控制器：注入 reducer 状态指针 / 只读投影源 / 渲染器 / 视口 /
+    滚动控制器 / 左树派发口 / nav 环与主列左缘两个借用指针，以及五条跨
+    关注点窄口（视口首行查询 / 根头点击 / 复制发射 / tick 跃迁 / 滚动
+    时间基准）——全部不转移所有权，本类只留 public 形状与转发。 }
+  FPointerCtl := TPointerCtl.Create(@FState, FModel, FRenderer, @FViewport,
+    FScrollCtrl, FTreeCtl, @FNav, @FMainX, @ViewRow0, @ModalActionAtRow,
+    @CopyToClipboard, @JumpToRootPos, @ScrollNowSec);
   { S46 跟随锚点装配初值（单源见 session.state Init）。 }
   SessionFollowInit(FFollow);
   { UX §1.3 未读装配初值（单源见 session.state Init）。 }
@@ -800,6 +798,7 @@ end;
 destructor TuiSession.Destroy;
 begin
   FStatusRunner.Free;
+  FPointerCtl.Free;
   FPickerCtl.Free;
   FTreeCtl.Free;
   FScrollCtrl.Free;
@@ -937,179 +936,52 @@ begin
     FFollow.Slack, AHeight, FState.View);
 end;
 
+function TuiSession.ScrollNowSec: Double;
+begin
+  { 刀 20：滚动输入流时间注入——动画开启传渲染时钟（进流分帧）；
+    关闭 → -1 立即模式（滚动瞬移，对齐历史语义）。 }
+  Result := -1;
+  if FClock.AnimEnabled then
+    Result := FClock.NowSec;
+end;
+
 { 视口首行所在块索引（滚动焦点 Enter 展开/收起用；-1 = 无） }
 function TuiSession.BlockIndexAtRow0: Integer;
 begin
-  Result := FModel.RowBlockIndex(ViewRow0(FViewport.H));
+  Result := FPointerCtl.BlockIndexAtRow0;
 end;
 
 { 视口坐标 → 全局逻辑位置（AX/AY 为滚动区视口内 0-based）。
   刀 49：返回 Boolean——TPosition 字段为 Word，旧 -1 哨兵回绕 65535 使
   调用方 `LP.Y < 0` 恒假（死检查）；下游行界守卫虽 containment，但
   不变量先行（编译 range-check 警告随之消失）。与 LocateViewPos 同风格。 }
-function TuiSession.MouseToLogical(AX, AY: Integer; out APos: TPosition): Boolean;
-var
-  LRow, LCol: Integer;
-  LAdj, LChrome: Integer;
+function TuiSession.MouseToLogical(AX, AY: Integer;
+  out APos: TPosition): Boolean;
 begin
-  Result := False;
-  if (AY < 0) or (AY >= FViewport.H) then
-    Exit;
-  { SESSION-TREE：AX 是 buffer 列，左树带内不落选（主列左缘之外无消息） }
-  AX := AX - FMainX;
-  if AX < 0 then
-    Exit;
-  { S46：边框行不起选；其余扣减边框行数（无滞留走旧路径）。 }
-  if FRenderer.MapViewRow(AY, FModel.Generation, ViewRow0(FViewport.H),
-    LAdj, LChrome) then
-    if LChrome >= 0 then
-      Exit
-    else
-      AY := LAdj;
-  if not FModel.ViewRowToLogicalPos(ViewRow0(FViewport.H), AY, AX, LRow, LCol) then
-    Exit;
-  APos := SessionViewSelPos(LCol, LRow);
-  Result := True;
+  Result := FPointerCtl.MouseToLogical(AX, AY, APos);
 end;
 
 { 当前选区复制文本（逻辑行范围逐行取；行间 #10；空选区 ''） }
 function TuiSession.SelectedText: string;
-var
-  LSel: TSessionSelection;
-  LLines: array of string;
-  LCount, I, LFrom, LTo: Integer;
 begin
-  Result := '';
-  if not FSelection.Active then
-    Exit;
-  LSel := SessionViewSelNormalize(FSelection);
-  LFrom := LSel.Anchor.Y;
-  LTo := LSel.Head.Y;
-  if (LFrom < 0) or (LTo >= FModel.LogicalLineCount) then
-    Exit;
-  LCount := LTo - LFrom + 1;
-  SetLength(LLines, LCount);
-  for I := 0 to LCount - 1 do
-    LLines[I] := FModel.LogicalLineText(LFrom + I);
-  Result := SessionViewSelText(LLines, FSelection);
+  Result := FPointerCtl.SelectedText;
 end;
 
-{ 按下：连击判定（<500ms 同位）→ 双击选词 / 三击选行 / 单击起选 }
-procedure TuiSession.ApplyMouseDown(AX, AY: Integer; ANowMs: Int64);
-var
-  LP: TPosition;
-  LStart, LLen: Integer;
-  LAdj, LChrome: Integer;
-begin
-  { S46：边框行按下 = 根头语义（开模态/折叠切换），不起选 }
-  if FRenderer.MapViewRow(AY, FModel.Generation, ViewRow0(FViewport.H),
-    LAdj, LChrome) and (LChrome >= 0) then
-  begin
-    ModalActionAtRow(AX, AY);
-    Exit;
-  end;
-  if not MouseToLogical(AX, AY, LP) then
-    Exit;
-  { 连击落账单源见 session.state（Down 纯面；返回连击数分支选词/选行/起选；
-    拖选置位沿旧分支语义——双击空白无词不置位）。 }
-  case SessionClickDown(FClick, ANowMs, LP, AY) of
-    2:
-      begin
-        SessionViewSelWord(FModel.LogicalLineText(LP.Y), LP.X, LStart, LLen);
-        if LLen > 0 then
-        begin
-          SessionViewSelBegin(FSelection, SessionViewSelPos(LStart, LP.Y));
-          SessionViewSelExtend(FSelection, SessionViewSelPos(LStart + LLen - 1, LP.Y));
-          FClick.SelActive := True;
-        end;
-      end;
-    3:
-      begin
-        SessionViewSelLine(FModel.LogicalLineText(LP.Y), LStart, LLen);
-        SessionViewSelBegin(FSelection, SessionViewSelPos(0, LP.Y));
-        SessionViewSelExtend(FSelection,
-          SessionViewSelPos(System.Length(FModel.LogicalLineText(LP.Y)) - 1, LP.Y));
-        FClick.SelActive := True;
-      end;
-    else
-      SessionViewSelBegin(FSelection, LP);
-      FClick.SelActive := True;
-  end;
-end;
 
-{ 拖动扩展（无按下会话则忽略） }
-procedure TuiSession.ApplyMouseDrag(AX, AY: Integer);
-var
-  LP: TPosition;
-begin
-  if not FClick.SelActive then
-    Exit;
-  if not MouseToLogical(AX, AY, LP) then
-    Exit;
-  SessionViewSelExtend(FSelection, LP);
-end;
 
-{ 释放：记录单击时间戳（连击窗口）；smWordSelect 语义下自动复制 }
-procedure TuiSession.ApplyMouseUp(ANowMs: Int64);
-begin
-  SessionClickUp(FClick, ANowMs);
-  { 单击未拖动（Anchor=Head）→ 清空选区（终端惯例：单击仅定位）；
-    S22 对话入口：单击用户根块 → 折叠摘要行展开 / 其余打开模态 }
-  if (FClick.Count = 1) and (FSelection.Active) and
-    (FSelection.Anchor.X = FSelection.Head.X) and
-    (FSelection.Anchor.Y = FSelection.Head.Y) then
-  begin
-    SessionViewSelClear(FSelection);
-    ModalActionAtRow(FClick.DownPos.X, FClick.DownViewY);
-  end;
-  if FSelection.Active then
-    CopyToClipboard(SelectedText);
-end;
 
-procedure TuiSession.MouseDownCb(AX, AY: Integer; ANowMs: Int64);
-begin
-  ApplyMouseDown(AX, AY, ANowMs);
-end;
 
-procedure TuiSession.MouseDragCb(AX, AY: Integer);
-begin
-  { 拖拽三分支（滑块拖动中 / 选区扩展）旧内联语义内聚此处。 }
-  if FScroll.Drag then
-  begin
-    ApplyScrollDrag(AX, AY);
-    Exit;
-  end;
-  ApplyMouseDrag(AX, AY);
-end;
 
-procedure TuiSession.MouseUpCb(ANowMs: Int64);
-begin
-  FScroll.Drag := False;
-  if FScroll.DragHit <> shNone then
-    Exit;
-  ApplyMouseUp(ANowMs);
-end;
 
-procedure TuiSession.MouseTickJumpCb(ATickPos: Integer);
+
+
+function TuiSession.ApplyMouse(AKind: TMouseEventKind;
+  AButton: TMouseButton; AX, AY: Integer; ANowMs: Int64): Boolean;
 var
   Fx: array[0..3] of TTuiEffect;
 begin
-  JumpToRootPos(ATickPos, Fx);
-end;
-
-procedure TuiSession.MouseJumpScrollCb(ALines: Integer);
-var
-  Fx: array[0..3] of TTuiEffect;
-begin
-  ApplyMsg(TuiMsgScrollBy(ALines), Fx);
-end;
-
-function TuiSession.ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
-  AX, AY: Integer; ANowMs: Int64): Boolean;
-var
-  Fx: array[0..3] of TTuiEffect;
-begin
-  Result := ApplyMouseEffect(AKind, AButton, AX, AY, ANowMs, Fx);
+  Result := FPointerCtl.ApplyEffect(AKind, AButton, AX, AY, ANowMs,
+    TreeOverlays, Fx);
 end;
 
 { 鼠标入口（effect 版）：先按最近一帧左树 rect 判带——带内事件整体归树
@@ -1118,62 +990,9 @@ end;
 function TuiSession.ApplyMouseEffect(AKind: TMouseEventKind;
   AButton: TMouseButton; AX, AY: Integer; ANowMs: Int64;
   out AEffects: array of TTuiEffect): Boolean;
-var
-  Fx: array[0..3] of TTuiEffect;
-  LRegion: TSessionScrollRegion;
-  LTickAt, LTickJump: Integer;
-  LTicks: array of TNavTickCellJump;
-  LI: Integer;
-  LMsgRedraw, LHoverCleared: Boolean;
 begin
-  if FTreeCtl.MouseAt(TreeOverlays, AX, AY) then
-    Exit(FTreeCtl.ApplyMouse(AKind, AButton, AX, AY, AEffects));
-  { 指针落到带外 → 清树 hover（高亮不得留在树上；锚 grok Moved 事件
-    逐 pane hit_test 驱动的 hovered_entry 清理）}
-  LHoverCleared := FTreeCtl.HoverHit.Kind <> thkNone;
-  if LHoverCleared then
-    FTreeCtl.ClearHover;
-  { mkMoved 命中与重渲判定单源见 session.view（ApplyMouse 纯装配）；
-    滚动条/选区/模态分流经回调注入（down/drag/up/tick/scroll 五回调）。 }
-  LTickAt := SessionNavTickAt(FNav, AX, AY - FViewport.Top);
-  if (AKind = mkDown) and (AButton = mbLeft) then
-  begin
-    LTickJump := -1;
-    if LTickAt >= 0 then
-      LTickJump := FNav.Ticks[LTickAt].FirstPos;
-  end
-  else
-    LTickJump := -1;
-  System.SetLength(LTicks, 0);
-  if (AKind = mkDown) and (AButton = mbLeft) and ScrollTrackAt(AX, AY - FViewport.Top) then
-  begin
-    SessionViewScrollRegion(LRegion, FModel.TotalRows, FViewport.H,
-      ViewRow0(FViewport.H));
-    FScroll.DragHit := FScrollCtrl.Hit(LRegion, ScrollbarTrack, AY - FViewport.Top);
-    if FScroll.DragHit = shThumb then
-      FScroll.Drag := True
-    else if FScroll.DragHit = shAbove then
-      ApplyMsg(TuiMsgScrollBy(-FViewport.H), Fx)
-    else if FScroll.DragHit = shBelow then
-      ApplyMsg(TuiMsgScrollBy(FViewport.H), Fx);
-    if FScroll.DragHit <> shNone then
-    begin
-      Result := True;
-      Exit;
-    end;
-  end;
-  for LI := 0 to System.Length(FNav.Ticks) - 1 do
-  begin
-    System.SetLength(LTicks, LI + 1);
-    LTicks[LI].FirstPos := FNav.Ticks[LI].FirstPos;
-  end;
-  LMsgRedraw := SessionViewApplyMouse(AKind, AButton, AX, AY, ANowMs,
-    FViewport.Top, FHover, FLinkSpans, FNav.HoverTick, FState.View,
-    FModel.TotalRows, FViewport.H, FScroll.Active, ScrollbarTrack,
-    LRegion, Fx, ViewRow0(FViewport.H), FModel, FRenderer, LTicks,
-    LTickAt, LTickJump, @MouseDownCb, @MouseDragCb, @MouseUpCb,
-    @MouseTickJumpCb, @MouseJumpScrollCb, FMainX);
-  Result := LMsgRedraw or LHoverCleared;
+  Result := FPointerCtl.ApplyEffect(AKind, AButton, AX, AY, ANowMs,
+    TreeOverlays, AEffects);
 end;
 
 { S45c 左树窄口转发：命中/滚动/hover/带 rect 全在 TTreeCtl；本类只保
@@ -1219,10 +1038,7 @@ end;
 function TuiSession.HoverHitAt(AX, AY: Integer; out ALinkIdx,
   ANodeIdx: Integer): THoverTarget;
 begin
-  { 单源见 session.view（HoverHit 纯函数；与旧内联一致）。 }
-  Result := SessionViewHoverHit(FModel, ViewRow0(FViewport.H),
-    FViewport.H, FViewport.Top, FRenderer, FLinkSpans, AX, AY,
-    ALinkIdx, ANodeIdx, FMainX);
+  Result := FPointerCtl.HoverHit(AX, AY, ALinkIdx, ANodeIdx);
 end;
 
 { 刀 44：渲染后置高亮——hover 落在 affordance 按钮区间 → 按钮段
@@ -1241,9 +1057,7 @@ end;
 procedure TuiSession.ApplyHoverHighlight(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
-  { 单源见 session.view（HoverHighlight 纯编排；与旧内联一致）。 }
-  SessionViewHoverHighlight(ABuf, ALayout.Scrollback, FHover, FModel,
-    FRenderer, ViewRow0(FViewport.H), FViewport.H);
+  FPointerCtl.ApplyHoverHighlight(ABuf, ALayout);
 end;
 
 { 刀 45：剥掉「上次实际加亮的按钮行」的 BOLD+UNDERLINED（FHover.BtnRow
@@ -1253,9 +1067,7 @@ end;
 procedure TuiSession.StripHoverButton(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
-  { 单源见 session.view（HoverStrip 纯编排；与旧内联一致）。 }
-  SessionViewHoverStrip(ABuf, ALayout.Scrollback, FHover, FModel,
-    FRenderer, ViewRow0(FViewport.H), FViewport.H);
+  FPointerCtl.StripHoverButton(ABuf, ALayout);
 end;
 
 { 刀 47：mermaid 节点 hover 高亮——每帧全量重写视口内所有节点 span：
@@ -1270,35 +1082,31 @@ end;
 procedure TuiSession.ApplyNodeHoverHighlight(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
-  { 单源见 session.view（NodeHover 纯编排；与旧内联一致）。 }
-  SessionViewNodeHover(ABuf, ALayout.Scrollback, FHover, FModel,
-    FRenderer, ViewRow0(FViewport.H), FViewport.H);
+  FPointerCtl.ApplyNodeHoverHighlight(ABuf, ALayout);
 end;
 
 { 刀 44：视口坐标 → 块 + 块内逻辑行 + 列（ModalActionAtRow/hover 共用
   单源映射）。AX/AY = 视口相对坐标（0 = 滚动区首行）——入口换算见
   ApplyMouse（刀 45 收口 tall 模式 TopPad 偏移，全管线统一视口系）。 }
-function TuiSession.LocateViewPos(AX, AY: Integer; out ABlock, ALocal,
-  ACol: Integer): Boolean;
+function TuiSession.LocateViewPos(AX, AY: Integer; out ABlock,
+  ALocal, ACol: Integer): Boolean;
 begin
-  { 单源见 session.view（LocatePos 纯函数；与旧内联一致）。 }
-  Result := SessionViewLocatePos(ViewRow0(FViewport.H), FViewport.H,
-    FModel, FRenderer, AX, AY, ABlock, ALocal, ACol);
+  Result := FPointerCtl.LocatePos(AX, AY, ABlock, ALocal, ACol);
 end;
 
 function TuiSession.HoverTarget: THoverTarget;
 begin
-  Result := THoverTarget(FHover.TargetOrd);
+  Result := THoverTarget(FPointerCtl.HoverTargetOrd);
 end;
 
 function TuiSession.HoverViewRow: Integer;
 begin
-  Result := FHover.Y;
+  Result := FPointerCtl.HoverY;
 end;
 
 function TuiSession.HoverViewCol: Integer;
 begin
-  Result := FHover.X;
+  Result := FPointerCtl.HoverX;
 end;
 
 { 刀 46：hover 位置 → buffer 绝对行/列（loop 传给 scan 画链接 hover 样式）。
@@ -1306,53 +1114,38 @@ end;
   buffer 行；列无横向偏移。 }
 function TuiSession.HoverBufferRow: Integer;
 begin
-  { 行列映射单源见 session.state（HoverBufferRow/Col 纯函数）。 }
-  Result := SessionHoverBufferRow(FHover, FViewport.Top);
+  Result := FPointerCtl.HoverBufferRow;
 end;
 
 function TuiSession.HoverBufferCol: Integer;
 begin
-  Result := SessionHoverBufferCol(FHover);
+  Result := FPointerCtl.HoverBufferCol;
 end;
 
 { 刀 46：注入上一帧链接 span（loop 每次 scan 后调用；事件时链接命中判定）。
   数组赋值 = 引用共享（loop 下次 SetLength 会 copy-on-write，无并发写）。 }
 procedure TuiSession.SetLinkSpans(const ASpans: TTuiLinkOverlay);
 begin
-  FLinkSpans := ASpans;
+  FPointerCtl.SetLinkSpans(ASpans);
 end;
 
 { S21 主区滚动条槽位 rect（可滚时才有意义；Render 每帧记录） }
 function TuiSession.ScrollbarTrack: TRect;
 begin
-  Result := FScroll.Track;
+  Result := FPointerCtl.Track;
 end;
 
 { S21 槽位命中判定：滚动条活动且点击在槽位列内（AX/AY = 视口坐标，
   与鼠标管线同系——刀 45）。谓词单源见 scroll 切面（TrackHit 纯函数）。 }
 function TuiSession.ScrollTrackAt(AX, AY: Integer): Boolean;
 begin
-  Result := SessionScrollTrackHit(FScroll, AX, AY);
+  Result := FPointerCtl.TrackHit(AX, AY);
 end;
 
 { S21 拖拽映射：OffsetFromDragY → smFixed }
 procedure TuiSession.ApplyScrollDrag(AX, AY: Integer);
-var
-  LRegion: TSessionScrollRegion;
-  LTrack: TRect;
 begin
-  LTrack := ScrollbarTrack;
-  if LTrack.Height <= 0 then
-    Exit;
-  LRegion := Default(TSessionScrollRegion);
-  LRegion.Total := FModel.TotalRows;
-  LRegion.Visible := FViewport.H;
-  LRegion.Offset := ViewRow0(FViewport.H);
-  { 拖拽直接改 offset（立即语义）：断流，避免旧流后续 tick 覆盖拖拽结果；t17b 经 view 转接面 }
-  FState.View.ScrollStream.Active := False;
-  SessionViewSetFixed(FState.View);
-  { OffsetFromDragY 内部已钳制到 [0, Total-Visible]，无需再 clamp }
-  FState.View.Offset := FScrollCtrl.OffsetFromDragY(LRegion, LTrack, AY);
+  FPointerCtl.ApplyScrollDrag(AX, AY);
 end;
 
 { 切换视口首行块的折叠状态（S12 展开交互入口） }
@@ -2902,13 +2695,11 @@ begin
   SessionCompleteClose(FCompletionBox);
 end;
 
-function TuiSession.ScanLinks(var ABuf: TBuffer; const ATheme: TSessionTheme;
-  const ARoot, AHome: string; out AOverlay: TTuiLinkOverlay): Integer;
+function TuiSession.ScanLinks(var ABuf: TBuffer;
+  const ATheme: TSessionTheme; const ARoot, AHome: string;
+  out AOverlay: TTuiLinkOverlay): Integer;
 begin
-  { t17b 经 view 转接面（零拷贝扫描封装内聚于 facet；loop 零额外拷贝）。 }
-  Result := SessionViewScanLinks(ABuf, ATheme, ARoot, AHome,
-    HoverBufferRow, HoverBufferCol, AOverlay);
-  SetLinkSpans(AOverlay);
+  Result := FPointerCtl.ScanLinks(ABuf, ATheme, ARoot, AHome, AOverlay);
 end;
 
 function TuiSession.ApplyAction(AAction: TTuiAction; AArg: Int64;
@@ -2955,13 +2746,8 @@ end;
 
 function TuiSession.DispatchCb(const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect): Integer;
-var
-  LNowSec: Double;
 begin
-  LNowSec := -1;
-  if FClock.AnimEnabled then
-    LNowSec := FClock.NowSec;
-  Result := TuiDispatchMsg(FState, AMsg, AEffects, LNowSec);
+  Result := TuiDispatchMsg(FState, AMsg, AEffects, ScrollNowSec);
 end;
 
 procedure TuiSession.ModalCloseScrollCb(ARoot: Integer);
@@ -3025,20 +2811,13 @@ end;
 
 function TuiSession.ApplyMsg(const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect): Integer;
-var
-  LNowSec: Double;
 begin
-  { 刀 20：滚动输入流时间注入——动画开启传渲染时钟（进流分帧）；
-    关闭 → -1 立即模式（滚动瞬移，对齐历史语义）。 }
-  LNowSec := -1;
-  if FClock.AnimEnabled then
-    LNowSec := FClock.NowSec;
   { dispatch 装配单源见 session.view（DispatchMsg 纯装配；四分支+编辑直达
-    经回调注入，与旧内联一致）。 }
+    经回调注入，与旧内联一致）。滚动时间基准取 ScrollNowSec 单源。 }
   Result := SessionViewDispatchMsg(AMsg,
     SessionInputIsEditAction(AMsg.Action), @MsgEditorCb, @MsgDispatchCb,
     @MsgEnterCb, @MsgSlashCmdCb, @MsgModalCb, @MsgSlashTabCb,
-    LNowSec, AEffects);
+    ScrollNowSec, AEffects);
 end;
 
 { D3：本帧导航环状态（Render 中滚动区尺寸落定后、RenderViewport 前调用；
@@ -3155,9 +2934,9 @@ begin
   { 整块单源见 session.view（ViewportRender 纯编排；与旧内联一致）。 }
   SessionViewViewportRender(ABuf, ALayout, FState.View, FFollow, FTree,
     FNav.RootStates, TuiTurnActive(FState.Status.State), FModel, FRenderer,
-    FState.Fold.Expanded, FState.Fold.Tree, FSelection, FUnseen, FHover,
-    FLinkSpans, LCells, FNav, FViewport.H, FViewport.Top, FImagePixels,
-    FTheme);
+    FState.Fold.Expanded, FState.Fold.Tree, FPointerCtl.Selection, FUnseen,
+    FPointerCtl.HoverStateP^, FPointerCtl.LinkSpans, LCells, FNav,
+    FViewport.H, FViewport.Top, FImagePixels, FTheme);
 end;
 
 { 右栏面板栈（LAYOUT §4.1/§4.2）：Budget → Context → Tools 垂直栈；
@@ -3276,8 +3055,8 @@ begin
   { 动画门谓词单源见 session.view（AnimGate 纯函数；三调用点同谓词语义）；
     主体/shimmer/呼吸光标整框单源见 session.view（StatusLineRender 纯编排）。 }
   LFrame := AnimFrame;
-  LAnimOn := SessionViewAnimGate(FClock.AnimEnabled, FScroll.Drag,
-    TuiTurnActive(FState.Status.State));
+  LAnimOn := SessionViewAnimGate(FClock.AnimEnabled,
+    FPointerCtl.ScrollDragging, TuiTurnActive(FState.Status.State));
   if LAnimOn then
     LSpin := SessionViewSpinnerChar(LFrame)
   else
@@ -3564,7 +3343,8 @@ begin
   { 帧装配单源见 session.view（FrameRender 纯装配；布局+落账+段顺序，
     段绘制经六回调注入：nav/viewport/tree/scroll/panels/overlays）。 }
   SessionViewFrameRender(ABuf, ABuf.Width, ABuf.Height, FState.PanelsVisible,
-    True, FEditor.LineCount, FViewport, FScroll, FModel, FRenderer, FUnseen,
+    True, FEditor.LineCount, FViewport, FPointerCtl.ScrollStateP^, FModel,
+    FRenderer, FUnseen,
     FState.View, FFollow, @FrameNavCb, @FrameViewportCb, @FrameTreeCb,
     @FrameScrollCb, @FramePanelsCb, @FrameOverlaysCb);
 end;
