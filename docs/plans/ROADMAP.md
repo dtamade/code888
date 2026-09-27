@@ -158,7 +158,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
    runtime CONTRACT §3.8 / tools CONTRACT §6 / 双 ARCH 指针；三仓对照
    reference-codebases §3.14。50 agent 进 8 跑 42 排，线程数不随 agent 涨。
    草案 `concurrency-scheduling-draft` 转 D37 冻结（实证与拒绝项备查）。
-6. **M13 TUI 会话层拆分（待批方案，2026-09-27，[session-split-plan](./session-split-plan.md)）**：
+6. **M13 TUI 会话层拆分（执行中，2026-09-27，[session-split-plan](./session-split-plan.md)）**：
    `code888.tui.session.pas` = 4309 行 / 1 类 / 225 方法 / 58 字段，文件按刀号
    追加而非按关注点组织，同一关注点散在十几处——这是「方便迭代和装配」的主要
    摩擦点。方案 = **组合式搬迁**（`TTreeCtl` 等子单元 + `TuiSession` 一行转发，
