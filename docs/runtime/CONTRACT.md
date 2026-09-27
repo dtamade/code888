@@ -278,7 +278,7 @@ function GetState: SessionSnapshot;
 > 前景 team 批 + 单 run_agent + 后台 jobs 注册表已接线）。
 
 - **D37 默认**（`DefaultSchedLimits`，调用方可覆盖单字段调优）：
-  全局 `16` 运行 / `64` 排队；agent 旗舰 lane `8/48`
+  全局 `16` 运行 / `144` 排队（C10 由 64 上调，见下 E2）；agent 旗舰 lane `8/48`
   （单批 8 全跑，与 `kTeamMaxMembers` 同值；50 agents 进 8 跑 + 42 排）；
   文件 `8/32`；执行 `4/16`；网络 `4/16`；媒体 `2/8`；元操作 `8/32`。
 - **判定序**（`SchedDecide`）：同路径忙 → 全局满 → 通道满 → 运行；
@@ -330,7 +330,7 @@ function GetState: SessionSnapshot;
   席位释放：同步路 `TurnTaskProc` finally（与 `TurnStatDone` 同分流条件）；
   异步路由 `DaemonTurnDone`（机器终态回调，与 `TurnStatDone` 同点）。
   两条路恰一次。门测：`test_sched` +4（帽冻结/小帽排队拒绝/默认装下 C9/
-  门占位释放）+ `test_daemon` C10 洪泛（160 进 136 过 24 具名 shed）。
+  门占位释放）+ `test_daemon` C10 洪泛（160 进/容量 136/shed 区间 1..24，F3 对齐洪泛后连读三轮 136/24）。
 - **E3 文件 lane 双门**（`TTurnRunner.AcquireFileLane/ReleaseFileLane`）：
   file 通道工具先占通道位（`SchedGate.Enter` file 通道，turn 取消可打断），
   再取同路径锁（`PathLocks.Acquire`，读共享写独占，turn 取消可打断）；

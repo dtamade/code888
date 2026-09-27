@@ -441,11 +441,13 @@ session 层——同 session 串行已由 `TSessionGateTable` 承担，不在 D3
 drain worker 占着 `Enter` 等门，dispatch 池先满，门排队恒 ≤8，shed 不可达。
 这是接线错位不是门错：FIFO 排队者只该占等位（K79 后 `TryEnter`/`Enter`
 快径：运行位空闲即占，不被跨通道排队拖住），而门又必须看到真并发才有意义，
-故洪泛门测 dispatch 放宽到 `TIER_C=160`（K79 前旧粗 FIFO 把跨通道排队计入，
+故洪泛门测 dispatch 放宽到 `TIER_C=160`（F1 后已收回 8：等位队列接管排队，
+shed 不再依赖上游宽度；K79 前旧粗 FIFO 把跨通道排队计入，
 turn 排队时 meta 新到者被迫排队，C9 实测 accept shed 110+ 风暴——同根同修）。
 另修真缺：异步终态帧 `Enqueue` 后无 `wake`（`TurnTaskProc` 帧的 wake 只覆盖
 首段，终态帧滞留 OutSink、计数终态但客户端永收不到），`DaemonTurnDone`
-补 `WakeAcceptPoller` 后 C10 160 进/136 过/24 shed 全绿。
+补 `WakeAcceptPoller` 后 C10 160 进/容量 136/shed 区间 1..24 全绿（F3 对齐
+洪泛后连读三轮 136/24；顺序发送下曾随负载漂 16~24）。
 
 ### 3.17 出站送达记账（2026-09-28，C11 冻结轮）
 

@@ -1741,27 +1741,24 @@ begin
     Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
     TSleep.ForDuration(TDuration.FromMilliseconds(200));
 
-    { 160 拆两批：连接 Accept 池 burst 上限约 100（C1 门测逐条 send/recv
-      即为避开 accept 侧积压）。shed 是准入计数行为，与分几批无关。 }
-    SetLength(Cs, 100);
-    for K := 0 to 99 do
+    { F3：对齐洪泛分两相——先建连建会（逐条收 create 响应），再齐发 160 条
+      turn（只发不收）。顺序发送时 K=0 的 turn 跑完 K=100 还没发，并发压力
+      从未到顶，shed 数随负载在 16~24 漂；齐发把 160 帧压在毫秒级窗口里，
+      门一次看到真洪泛，shed 才稳定。accept 侧 burst 上限约 100 是 accept
+      的事（建连仍逐条），与 turn 齐发不冲突。shed 是准入计数行为。 }
+    SetLength(Cs, TIER_C);
+    for K := 0 to TIER_C - 1 do
     begin
 
       PoolClientOpen(Cs[K], L);
       ClientSend(Cs[K], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
         '"params":{"id":"ts' + IntToStr(K) + '","root":"/tmp"}}');
+    end;
+    for K := 0 to TIER_C - 1 do
+    begin
       SendAsync(Cs[K], '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",' +
         '"params":{"sessionId":"ts' + IntToStr(K) + '","text":"hi"}}');
       { K79：只发不收——每连接恰一帧终态，统一尾循环收（见下）。 }
-    end;
-    SetLength(Cs, TIER_C);
-    for K := 100 to TIER_C - 1 do
-    begin
-      PoolClientOpen(Cs[K], L);
-      ClientSend(Cs[K], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
-        '"params":{"id":"ts' + IntToStr(K) + '","root":"/tmp"}}');
-      SendAsync(Cs[K], '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",' +
-        '"params":{"sessionId":"ts' + IntToStr(K) + '","text":"hi"}}');
     end;
     K := GetTickCount64;
     while True do
