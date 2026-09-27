@@ -175,6 +175,46 @@ TuiSession = class                     // public API 一字不改
 > `TPickerCtl.KeyOp`，与刀 1 的树键路同形。`TuiPreviewCompactedTotal`
 > （压缩段计数）随预览缓存一起搬走。
 | 5 | `session.nodemodal` | B 节点模态（29 方法） | 325 | 中 | test_modal 9 + test_tree 28 + test_session 134 |
+
+> **刀 4 已落地（2026-09-27，`code888.tui.session.nodemodal` / `TNodeModalCtl`）**：
+> `session.pas` 3354 → 3212 行，新单元 573 行。**public 段逐字节零 hunk**（脚本
+> 比对 `public` 段 18165 字节完全一致）。32 个方法全部保留为转发，实现整体
+> 下沉；自持两件**模态派生缓存**（`FCache` = S43 搜索命中 + S44 对比候选/
+> 记录/统计四件同生共灭；`FHit` = 上一帧 mermaid/节点命中 latch）——它们不进
+> reducer，随帧自愈。注入面 11 项全部借用不转移所有权：reducer 状态指针 /
+> **响应树指针**（`FTree` 是 `SetSnapshot` 每帧整体重投影的 record，按值拷会
+> 永远停在旧树）/ 只读投影源 / 渲染器 / 主题 / **视口指针** / 主列左缘指针 +
+> 八条 `of object` 窄口（视口首行查询 / 首行块索引 / 装配派发 / 裸 reducer
+> 派发 / 复制发射 / 整图折叠 / 根块折叠）。
+>
+> **两条踩坑，写进注记随代码走**：
+> ① **两条派发口必须分开注入**。动作派发（`SessionViewModalActionDispatch`）
+> 要把 `taModalAction` 交回 reducer，而会话侧那条路是 `ApplyMsg`——它按动作
+> 类别会再经 `@MsgModalCb` 回到本单元。初版把两条口接成同一条（都接
+> `ApplyMsg`），`test_session` 一进「模态键盘」用例就**段错误**：gdb 栈上
+> `MsgModalCb → SessionViewDispatchMsg → ApplyMsg → SessionViewModalActionDispatch
+> → MsgModalCb` 自递归。拆成 `TDispatchMsgFn`（装配派发）与 `TDispatchRawFn`
+> （裸 reducer 派发）两条口后 135/0。
+> ② **负例要先验证「判据真被门测咬住」**。原计划拿「模态命中判据」当负例，
+> 实测把 `ClickRoot` 的 `FTree^.RootOf(ABlock)` 换成常量 `0`，门测**纹丝不动**
+> 仍 134/0——既有 modal 点击用例一律点首行（块 0），恒返回 0 与真值撞上了。
+> 补了一条真门测 `TestModalClickSecondRoot`（双根快照点到非 0 块，断言开的是
+> 第二个根），负例随即转红、还原复绿。**门测数因此 914 → 915。**
+>
+> 门：tests/tui **32 套件 0 失败 / 915 用例**、tests/session **106**/0、
+> test_phase1 **166**/0、check-modules rc=0、docs-check 通过、**bench_tui 门
+> rc=0**。真 TTY 改前/改后对跑（叠加 HEAD 版会话主类的对照二进制；确定性长
+> 会话 store 20 轮正文）：152×36 与 200×50 各 **28 帧**（首屏 / ↓+Enter 装载 /
+> 滚轮上下 / 树上滚轮 / PageUp 退顶 / **点根头开模态** / ↑↓ 选动作 ×3 /
+> Enter 执行 / Esc 关闭 / **↓↓+Enter 进搜索子模态** / 敲字 / 退格 / Esc Esc /
+> Alt+↑ 根级导航 / 单击开节点模态 / Esc 关 / 模态后滚轮 / 双击 / 拖选 / 悬停 /
+> 槽位翻页上下 / 滑块拖拽 / 左树点击）**五十六帧逐字节相同**。
+> **抓屏方法学两条**（都写进工具注释）：tmux 自带 mouse 模式会**吞掉滚轮
+> 报文**（on 时 6 格滚轮视口不动、off 时同序列生效），须 `set -g mouse off`；
+> SGR 鼠标**只发 press 会被 ESC 装配窗拆开**、剩余字节当文本敲进 composer
+> （表现为「点了没反应、composer 里出现 `[<…M`」），须 **press+release 成对发**。
+> 另逐步记 `coverage.txt`，证据里能看清哪条路径真跑到了（`f06_modal_open`
+> 9 行变化 = 模态真开了）。
 | 6 | `session.miscs`（拆 5 个小单元） | D+E+I+J+K+L | 571 | 中低 | 各对应套件 + 全量 |
 | 7 | `session.keys` 拆域 | `ApplyEvent` 590 行单方法按域拆 + 前 6 刀搬完后自然瘦身 | 780→~400 | **高** | test_session 134 全量 + bench 四阈 |
 

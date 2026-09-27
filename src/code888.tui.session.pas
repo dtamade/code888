@@ -76,6 +76,9 @@ uses
   { S45e 指针交互整块（选区/连击点选/滚动条/hover/链接 span 五件瞬态态 +
     主列鼠标管线与 hover 高亮编排）已下沉本单元。 }
   code888.tui.session.pointerctl,
+  { S45f 节点操作模态整块（S22 动作栏编排 + S43 子树搜索 + S44 对话对比 +
+    模态载荷 + 单击根块入口 + 两件模态派生缓存）已下沉本单元。 }
+  code888.tui.session.nodemodal,
   code888.tui.session.state,
   code888.tui.session.clipboard,
   code888.tui.session.composer,
@@ -97,6 +100,8 @@ type
   TSessionScrollState = code888.tui.session.view.TSessionScrollState;
   TSessionLayout = code888.tui.session.view.TSessionLayout;
   TSessionResponseTree = code888.tui.session.view.TSessionResponseTree;
+  { S45f：响应树是 SetSnapshot 每帧整体重投影的 record，子单元必须按指针借 }
+  PTSessionResponseTree = ^TSessionResponseTree;
   TSessionNavTicks = code888.tui.session.view.TSessionNavTicks;
   TSessionReqState = code888.tui.session.view.TSessionReqState;
   TSessionDiffItem = code888.tui.session.view.TSessionDiffItem;
@@ -196,9 +201,13 @@ type
       十件 + rename/move 两个子模态的六件 + 三个桥回调钩子）。开合、过滤串
       与选中仍在 reducer（FState.Recent）；本类只留窄口转发 + public 形状。 }
     FPickerCtl: TPickerCtl;
-    { S43/S44 模态缓存装配单源见 session.export（TSessionModalCache
-      值语义；查询/候选/结果/统计四件同生共灭）。 }
-    FModalCache: TSessionModalCache;
+    { S45f 节点操作模态整块已下沉 `code888.tui.session.nodemodal`
+      （TNodeModalCtl：S43 搜索命中 / S44 对比候选+记录+统计四件同生共灭的
+      模态缓存 + 上一帧 mermaid/节点命中 latch 两件派生缓存，加上 S22 动作栏
+      编排、S43 子树搜索、S44 对话对比、模态载荷、单击根块入口、动作消息
+      派发与覆盖层渲染全在本类之外同生共灭）。模态域本体仍在 reducer
+      （FState.Modal），本类只留 public 形状与转发。 }
+    FNodeModalCtl: TNodeModalCtl;
     { S45c 左栏会话树整块已下沉 `code888.tui.session.tree`（TTreeCtl：
       会话镜像/源/分组/视口首行/当前 Id/搜索聚焦/树带 rect/hover 命中/
       树内滚动态九件 + 键鼠视口渲染全在本类之外同生共灭）。选中与过滤串
@@ -230,9 +239,8 @@ type
     { K88：倒计时衰减装配单源见 session.state（TSessionRetryCountdown
       值语义；FRetryNote 为快照派生薄镜，装配内 Note 同源）。 }
     FRetry: TSessionRetryCountdown;
-    { 刀 37/47 模态命中装配单源见 session.state（TSessionModalHit
-      值语义；单击 latch，上次结果保持）。 }
-    FModalHit: TSessionModalHit;
+    { 刀 37/47 模态命中 latch（TSessionModalHit 值语义；单击 latch，上次
+      结果保持）已随 S45f 下沉 `code888.tui.session.nodemodal`。 }
     { 刀 44/46：hover 命中与上一帧链接 span 两件已随 S45e 下沉
       `code888.tui.session.pointerctl`（渲染只读出口 `HoverState` /
       `LinkSpans`；mkMoved 更新与事件时链接命中都在本单元内）。 }
@@ -758,8 +766,6 @@ begin
   SessionClockInit(FClock);
   { S19/刀 45 视口装配初值（单源见 session.state Init）。 }
   SessionViewportInit(FViewport);
-  { 刀 37/47 命中装配初值（单源见 session.state Init）。 }
-  SessionModalHitInit(FModalHit);
   FKeybinds := SessionViewDefaultKeybinds;
   FImagePixels := False;
   FScrollCtrl := TSessionScrollCtrl.Create;
@@ -774,6 +780,16 @@ begin
   FPointerCtl := TPointerCtl.Create(@FState, FModel, FRenderer, @FViewport,
     FScrollCtrl, FTreeCtl, @FNav, @FMainX, @ViewRow0, @ModalActionAtRow,
     @CopyToClipboard, @JumpToRootPos, @ScrollNowSec);
+  { S45f 节点模态控制器：注入 reducer 状态指针 / 响应树指针（SetSnapshot
+    每帧整体重投影，按指针借）/ 只读投影源 / 渲染器 / 主题 / 视口指针 /
+    主列左缘指针，以及八条跨关注点窄口（视口首行查询 / 首行块索引 / 装配
+    派发 / 裸 reducer 派发 / 复制发射 / 整图折叠 / 根块折叠）——全部不转移
+    所有权。两条派发口必须分开：动作派发交回的那条若接装配派发，会经
+    @MsgModalCb 回到本单元成无限递归。模态缓存与命中 latch 两件派生态
+    在它自己的构造里初始化。 }
+  FNodeModalCtl := TNodeModalCtl.Create(@FState, @FTree, FModel, FRenderer,
+    FTheme, @FViewport, @FMainX, @ViewRow0, @BlockIndexAtRow0, @ApplyMsg,
+    @DispatchCb, @CopyToClipboard, @ToggleMermaidFold, @FoldRoot);
   { S46 跟随锚点装配初值（单源见 session.state Init）。 }
   SessionFollowInit(FFollow);
   { UX §1.3 未读装配初值（单源见 session.state Init）。 }
@@ -787,8 +803,6 @@ begin
   SessionConfirmBoxInit(FConfirm);
   { S33 补全装配初值（单源见 complete 切面 Init）。 }
   TuiCompletionBoxInit(FCompletionBox);
-  { S43/S44 模态缓存初值（单源见 session.export Init）。 }
-  SessionModalCacheInit(FModalCache);
   { K65/K66/t16 流式装配初值（单源见 session.state Init）。 }
   SessionStreamInit(FStream);
   { D3 导航环装配初值（单源见 session.state Init）。 }
@@ -798,6 +812,7 @@ end;
 destructor TuiSession.Destroy;
 begin
   FStatusRunner.Free;
+  FNodeModalCtl.Free;
   FPointerCtl.Free;
   FPickerCtl.Free;
   FTreeCtl.Free;
@@ -1234,101 +1249,41 @@ begin
 end;
 
 function TuiSession.ModalOpenRoot(AId: string): Boolean;
-var
-  LI: Integer;
-  Fx: array[0..3] of TTuiEffect;
 begin
-  Result := False;
-  for LI := 0 to System.Length(FTree.Nodes) - 1 do
-    if (FTree.Nodes[LI].Kind = rkRoot) and
-      (FTree.Nodes[LI].Id = AId) then
-    begin
-      ApplyMsg(TuiMsgModalOpen(AId), Fx);
-      Exit(True);
-    end;
+  Result := FNodeModalCtl.ModalOpenRoot(AId);
 end;
 
 function TuiSession.ModalSel: Integer;
 begin
-  Result := FState.Modal.Sel;
+  Result := FNodeModalCtl.ModalSel;
 end;
 
 { 模态子树节点数（测试/渲染用） }
 function TuiSession.ModalNodes: Integer;
-var
-  LRoot: Integer;
-  LEmpty: array of Integer;
 begin
-  Result := 0;
-  LRoot := ModalRootNode;
-  if LRoot < 0 then
-    Exit;
-  LEmpty := nil;
-  Result := FTree.SubtreeOf(LRoot, LEmpty);
+  Result := FNodeModalCtl.ModalNodes;
 end;
 
 { 单击定位（AX/AY = 视口坐标）：mermaid affordance [Copy Source] →
   复制该图源码；根块 → 折叠摘要行展开 / 其余打开模态 }
 function TuiSession.ClickRootCb(ABlock: Integer): Integer;
 begin
-  Result := FTree.RootOf(ABlock);
+  Result := FNodeModalCtl.ClickRoot(ABlock);
 end;
 
 function TuiSession.ClickRootIdCb(ARoot: Integer): string;
 begin
-  Result := '';
-  if (ARoot < 0) or (ARoot >= System.Length(FTree.Nodes)) then
-    Exit;
-  Result := FTree.Nodes[ARoot].Id;
+  Result := FNodeModalCtl.ClickRootId(ARoot);
 end;
 
 function TuiSession.ClickFoldedCb(const AId: string): Boolean;
 begin
-  Result := SessionViewFoldContains(FState.Fold.Tree, AId);
+  Result := FNodeModalCtl.ClickFolded(AId);
 end;
 
 procedure TuiSession.ModalActionAtRow(AX, AY: Integer);
-var
-  LMermaid, LFoldToggle, LNode, LRootOpen: string;
-  LRootFolded, LClear: Boolean;
 begin
-  { 单击定位装配单源见 session.view（ClickAction 纯装配；根查询经三回调
-    注入，与旧内联一致；AClear = 全 miss/kind 守卫退出亦清 latch）。 }
-  case SessionViewClickAction(ViewRow0(FViewport.H), FViewport.H,
-    FModel, FRenderer, AX, AY, @ClickRootCb, @ClickRootIdCb,
-    @ClickFoldedCb, LMermaid, LFoldToggle, LNode, LRootOpen,
-    LRootFolded, LClear, FMainX) of
-    scaCopyMermaid:
-      begin
-        SessionModalHitSetMermaid(FModalHit, LMermaid);
-        CopyToClipboard(FModalHit.MermaidSource);
-      end;
-    scaAffordMiss:
-      begin
-        SessionModalHitClear(FModalHit);
-        if LFoldToggle <> '' then
-          ToggleMermaidFold(LFoldToggle);
-      end;
-    scaCopyNode:
-      begin
-        SessionModalHitSetNode(FModalHit, LNode);
-        CopyToClipboard(FModalHit.NodeLabel);
-      end;
-    scaAllMiss:
-      begin
-        SessionModalHitClear(FModalHit);
-        if LRootFolded then
-          FoldRoot(LRootOpen)
-        else
-          ModalOpenRoot(LRootOpen);
-      end;
-    scaNone:
-      begin
-        { kind 守卫退出亦清载荷（旧先清后判）；纯定位失败无操作。 }
-        if LClear then
-          SessionModalHitClear(FModalHit);
-      end;
-  end;
+  FNodeModalCtl.ActionAtRow(AX, AY);
 end;
 
 procedure TuiSession.UpdateStatus(const AInfo: TTuiStatusInfo);
@@ -1943,7 +1898,7 @@ end;
 { 子树根定位单源见 code888.tui.session.export；本方法薄转发保门测面。 }
 function TuiSession.ModalRootNode: Integer;
 begin
-  Result := SessionExportRootNode(FTree, FState.Modal.Root);
+  Result := FNodeModalCtl.RootNode;
 end;
 
 { S39/S44 模态动作数：无失败工具 → 尾部连续隐藏「locate ✗」；根数 <2 →
@@ -1951,23 +1906,13 @@ end;
   计数单源见 session.export（SessionExportActCount 纯函数）。 }
 function TuiSession.ModalActCount: Integer;
 begin
-  Result := SessionExportActCount(FTree, FState.Modal.Root,
-    ModalRootNode, kModalActCount);
+  Result := FNodeModalCtl.ActCount;
 end;
 
 { S39 定位子树首个失败工具：关模态 + 滚动到失败工具块首行 }
 procedure TuiSession.ModalJumpToFail(out AEffects: array of TTuiEffect);
-var
-  LNode: Integer;
-  LRow: Int64;
 begin
-  LNode := FirstFailedTool(FTree, ModalRootNode);
-  if LNode < 0 then
-    Exit;
-  { 跳转行单源见 session.export（ModalJumpRow 纯面；与搜索/对比跳转同源）。 }
-  LRow := SessionExportModalJumpRow(FTree, FModel, LNode);
-  ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
-  ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
+  FNodeModalCtl.JumpToFail(AEffects);
 end;
 
 { S43 按当前查询重建命中缓存（查询/根变更后调用；无效根 → 清空）。
@@ -1975,50 +1920,33 @@ end;
   本方法仅持锁执行（整体赋回）。 }
 procedure TuiSession.RebuildModalSearchHits;
 begin
-  FModalCache.SearchHits := SessionExportSearchHits(FTree, ModalRootNode,
-    FState.Modal.Search);
+  FNodeModalCtl.RebuildSearchHits;
 end;
 
 { S43 命中总数（缓存；测试/渲染计数） }
 function TuiSession.ModalSearchCount: Integer;
 begin
-  Result := System.Length(FModalCache.SearchHits);
+  Result := FNodeModalCtl.SearchCount;
 end;
 
 { S43 命中下标拷贝（测试镜像；返回命中总数） }
 function TuiSession.ModalSearchHits(out V: array of Integer): Integer;
-var
-  LI: Integer;
 begin
-  for LI := 0 to System.Length(FModalCache.SearchHits) - 1 do
-    if LI < System.Length(V) then
-      V[LI] := FModalCache.SearchHits[LI];
-  Result := System.Length(FModalCache.SearchHits);
+  Result := FNodeModalCtl.SearchHits(V);
 end;
 
 { S43 选中索引 getter（测试） }
 function TuiSession.ModalSearchSelIndex: Integer;
 begin
-  Result := FState.Modal.SearchSel;
+  Result := FNodeModalCtl.SearchSelIndex;
 end;
 
 { S43 搜索跳转（单键原子，同构 ModalJumpToFail）：复位搜索态 → 关模态 → 滚动到
   命中节点块首行；零命中/空查询/游标越界 → no-op（零 effect）。
   节点挑选单源见 session.export（SearchJumpNode 纯挑选；-1 = 无）。 }
 procedure TuiSession.ModalSearchJump(out AEffects: array of TTuiEffect);
-var
-  LNode: Integer;
-  LRow: Int64;
 begin
-  LNode := SessionExportSearchJumpNode(FModalCache.SearchHits, FState.Modal.SearchSel);
-  if LNode < 0 then
-    Exit;
-  { 跳转行单源见 session.export（ModalJumpRow 纯面：节点→块→首行）。 }
-  LRow := SessionExportModalJumpRow(FTree, FModel, LNode);
-  { 搜索态复位单源见 session.state（SearchClose 纯面；与旧内联四赋值一致）。 }
-  SessionModalSearchClose(FState.Modal);
-  ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
-  ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
+  FNodeModalCtl.SearchJump(AEffects);
 end;
 
 { S44 重建对比候选根 = RootIndex 剔除当前根（块序）；无有效根/至多 1 根 → 清空。
@@ -2029,120 +1957,67 @@ end;
 { S44 按候选选中算一次差异并进结果区：空候选/游标越界 → no-op 留在 picker；
   结果区记录选中回 0。差异计算单源见 session.export（整体赋回+统计落账）。 }
 procedure TuiSession.RebuildDiffTarget;
-var
-  LTarget: Integer;
 begin
-  if System.Length(FModalCache.DiffCands) = 0 then
-    Exit;
-  LTarget := FState.Modal.DiffSel;
-  if (LTarget < 0) or (LTarget >= System.Length(FModalCache.DiffCands)) then
-    Exit;
-  FModalCache.DiffItems := SessionExportDiffItems(FTree, ModalRootNode,
-    FModalCache.DiffCands[LTarget], FModalCache.DiffStats);
-  { 进结果区单源见 session.state（DiffShowResult 纯面）。 }
-  SessionModalDiffShowResult(FState.Modal);
+  FNodeModalCtl.RebuildDiffTarget;
 end;
 
 { S44 对比跳转（同构 ModalSearchJump）：结果区选中差异步对应节点 → 复位对比态 →
   关模态 → 滚动到该节点块首行；无记录或无差异（全同）→ no-op（零 effect）。
   节点挑选单源见 session.export（DiffJumpNode 纯挑选；-1 = 无）。 }
 procedure TuiSession.ModalDiffJump(out AEffects: array of TTuiEffect);
-var
-  LNode: Integer;
-  LRow: Int64;
 begin
-  LNode := SessionExportDiffJumpNode(FModalCache.DiffItems, FState.Modal.DiffResSel,
-    FModalCache.DiffStats.Dropped, FModalCache.DiffStats.Added);
-  if LNode < 0 then
-    Exit;
-  { 跳转行单源见 session.export（ModalJumpRow 纯面）。 }
-  LRow := SessionExportModalJumpRow(FTree, FModel, LNode);
-  { 对比态复位单源见 session.state（DiffClose 纯面；与旧内联五赋值一致；
-    候选/记录缓存清零留此）。 }
-  SessionModalDiffClose(FState.Modal);
-  System.SetLength(FModalCache.DiffCands, 0);
-  System.SetLength(FModalCache.DiffItems, 0);
-  ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
-  ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
+  FNodeModalCtl.DiffJump(AEffects);
 end;
 
 { S44 候选数/候选拷贝/选中 getters（测试镜像；候选个数即长度） }
 function TuiSession.ModalDiffCandidateCount: Integer;
 begin
-  Result := System.Length(FModalCache.DiffCands);
+  Result := FNodeModalCtl.DiffCandidateCount;
 end;
 
 function TuiSession.ModalDiffCandidates(out V: array of Integer): Integer;
-var
-  LI: Integer;
 begin
-  for LI := 0 to System.Length(FModalCache.DiffCands) - 1 do
-    if LI < System.Length(V) then
-      V[LI] := FModalCache.DiffCands[LI];
-  Result := System.Length(FModalCache.DiffCands);
+  Result := FNodeModalCtl.DiffCandidates(V);
 end;
 
 function TuiSession.ModalDiffSelIndex: Integer;
 begin
-  Result := FState.Modal.DiffSel;
+  Result := FNodeModalCtl.DiffSelIndex;
 end;
 
 function TuiSession.ModalDiffItemCount: Integer;
 begin
-  Result := System.Length(FModalCache.DiffItems);
+  Result := FNodeModalCtl.DiffItemCount;
 end;
 
 function TuiSession.ModalDiffStatsGetter: TSessionDiffStats;
 begin
-  Result := FModalCache.DiffStats;
+  Result := FNodeModalCtl.DiffStatsGetter;
 end;
 
 function TuiSession.ModalDiffResSelIndex: Integer;
 begin
-  Result := FState.Modal.DiffResSel;
+  Result := FNodeModalCtl.DiffResSelIndex;
 end;
 
 { S39 Alt+↑/↓ 根级树导航：以视口首行所在根为当前根，跳前一/后一根
   （边界不回绕；无根/越界 → 0） }
 function TuiSession.NavigateRoot(ADelta: Integer;
   out AEffects: array of TTuiEffect): Integer;
-var
-  LCurBlock, LRootNode, LCurPos, LI, LTarget: Integer;
-  LRow: Int64;
 begin
-  Result := 0;
-  if FTree.RootCount = 0 then
-    Exit;
-  LCurBlock := BlockIndexAtRow0;
-  if LCurBlock < 0 then
-    Exit;
-  LRootNode := FTree.RootOf(LCurBlock);
-  if LRootNode < 0 then
-    Exit;
-  { 根位查找单源见 session.state（LocateRoot 纯函数；-1 未命中）。 }
-  LCurPos := SessionNavLocateRoot(FTree.RootIndex, LRootNode);
-  if LCurPos < 0 then
-    Exit;
-  LTarget := LCurPos + ADelta;
-  if (LTarget < 0) or (LTarget >= FTree.RootCount) then
-    Exit;
-  LRow := FModel.BlockStartRow(
-    FTree.Nodes[FTree.RootIndex[LTarget]].BlockFirst);
-  { B3a 附带：如实返回出队数（taScrollToRow 纯状态零 effect；此前硬编码 1
-    致 loop 消费未填充 Fx——Alt+↑ 真机 EAccessViolation，门禁侥幸放行） }
-  Result := ApplyMsg(TuiMsgScrollToRow(LRow), AEffects);
+  Result := FNodeModalCtl.NavigateRoot(ADelta, AEffects);
 end;
 
 { 块拼接/拷贝载荷单源见 code888.tui.session.export；本方法薄转发保门测面。 }
 function TuiSession.ModalCopyPayload: AnsiString;
 begin
-  Result := SessionExportCopyPayload(FTree, FModel, ModalRootNode);
+  Result := FNodeModalCtl.CopyPayload;
 end;
 
 { Markdown 导出载荷单源见 code888.tui.session.export；本方法薄转发保门测面。 }
 function TuiSession.ModalExportPayload: AnsiString;
 begin
-  Result := SessionExportMarkdownPayload(FTree, FModel, ModalRootNode);
+  Result := FNodeModalCtl.ExportPayload;
 end;
 
 { 刀 48/50/53 纯函数真源见 code888.tui.session.clipboard（外部直调切面）。 }
@@ -2263,13 +2138,13 @@ end;
 { 刀 37：mermaid affordance 命中源码（'' = 未命中；测试/复制共用） }
 function TuiSession.MermaidCopyPayload: string;
 begin
-  Result := FModalHit.MermaidSource;
+  Result := FNodeModalCtl.MermaidPayload;
 end;
 
 { 刀 47：mermaid 节点单击命中的标签（'' = 未命中；测试/复制共用） }
 function TuiSession.NodeCopyPayload: string;
 begin
-  Result := FModalHit.NodeLabel;
+  Result := FNodeModalCtl.NodePayload;
 end;
 
 { 刀 47：整图折叠切换单源见 code888.tui.session.mermaid
@@ -2350,9 +2225,9 @@ begin
     本方法仅持锁执行（↑↓ 选动作 / Enter 执行选中 / Esc 关闭；
     搜索/对比子模态独占输入，不经 TuiMapKey、不新增全局键路径）。 }
   case SessionModalKeyOp(FState.Modal, AEv,
-    System.Length(FModalCache.SearchHits),
-    System.Length(FModalCache.DiffCands),
-    System.Length(FModalCache.DiffItems)) of
+    FNodeModalCtl.CacheSearchCount,
+    FNodeModalCtl.CacheDiffCandsCount,
+    FNodeModalCtl.CacheDiffItemsCount) of
     mkoPass:
       ; { 非模态域 → 落后续共享键路 }
     mkoSearchAppend:
@@ -2388,7 +2263,7 @@ begin
       begin
         { Esc 两段式第一段：关搜索回动作栏单源见 session.state（SearchClose）。 }
         SessionModalSearchClose(FState.Modal);
-        System.SetLength(FModalCache.SearchHits, 0);
+        FNodeModalCtl.ClearSearchHits;
         Exit(0);
       end;
     mkoDiffResUp:
@@ -2432,8 +2307,7 @@ begin
         { Esc 两段式第一段：关对比回动作栏单源见 session.state（DiffClose；
           候选/记录缓存清零留此）。 }
         SessionModalDiffClose(FState.Modal);
-        System.SetLength(FModalCache.DiffCands, 0);
-        System.SetLength(FModalCache.DiffItems, 0);
+        FNodeModalCtl.ClearDiffCache;
         Exit(0);
       end;
     mkoActPrev:
@@ -2751,23 +2625,13 @@ begin
 end;
 
 procedure TuiSession.ModalCloseScrollCb(ARoot: Integer);
-var
-  Fx: array[0..3] of TTuiEffect;
-  LNode: Integer;
-  LRow: Int64;
 begin
-  LNode := FirstFailedTool(FTree, ARoot);
-  if LNode < 0 then
-    Exit;
-  LRow := SessionExportModalJumpRow(FTree, FModel, LNode);
-  ApplyMsg(TuiMsgSimple(taModalClose), Fx);
-  ApplyMsg(TuiMsgScrollToRow(LRow), Fx);
+  FNodeModalCtl.CloseScroll(ARoot);
 end;
 
 procedure TuiSession.ModalDiffCandsCb(ARoot: Integer);
 begin
-  SessionExportDiffCands(FTree, ARoot,
-    FModalCache.DiffCands, FState.Modal.DiffSel);
+  FNodeModalCtl.DiffCands(ARoot);
 end;
 
 function TuiSession.MsgDispatchCb(const AMsg: TTuiMsg; ANowSec: Double;
@@ -2797,10 +2661,7 @@ end;
 function TuiSession.MsgModalCb(const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect): Integer;
 begin
-  Result := SessionViewModalActionDispatch(FState.Modal.Sel, ModalActCount,
-    ModalCopyPayload, ModalExportPayload, ModalRootNode,
-    @CopyToClipboard, @ModalCloseScrollCb, @DispatchCb,
-    @ModalDiffCandsCb, AMsg, AEffects);
+  Result := FNodeModalCtl.MsgModalCb(AMsg, AEffects);
 end;
 
 procedure TuiSession.MsgSlashTabCb(const AMsg: TTuiMsg);
@@ -3216,10 +3077,7 @@ end;
   输入在 ApplyEvent 拦截（↑↓/Enter/Esc）。数据全部来自 FTree（零计算）。 }
 procedure TuiSession.RenderModal(ABuf: TBuffer; const ALayout: TSessionLayout);
 begin
-  { 整块单源见 session.view（ModalRender 纯编排；与旧内联逐字节一致；
-    根下标与动作数经 export 现解，与旧 ModalRootNode/ModalActCount 同源）。 }
-  SessionViewModalRender(ABuf, ALayout, FState.Modal, FModalCache,
-    FTree, FModel, FTheme);
+  FNodeModalCtl.RenderOverlay(ABuf, ALayout);
 end;
 
 procedure TuiSession.RenderSlashOverlay(ABuf: TBuffer;

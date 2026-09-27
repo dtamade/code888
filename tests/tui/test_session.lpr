@@ -3620,6 +3620,37 @@ begin
   B.Free;
 end;
 
+{ 模态命中判据的块→根映射：点**第二个**窗口的顶边框必须开第二个根的模态。
+  既有 modal 点击用例一律点首行（块 0），把「块→根下标」换成常量也照样绿；
+  本用例用双根快照点到非 0 块，钉住 ClickRoot/ClickRootId 这条判据。 }
+procedure TestModalClickSecondRoot;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  LI, LRow: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeJumpFailSnap);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LRow := -1;
+  for LI := 0 to B.Height - 1 do
+    if Pos('╭─❯再试', RowText(B, LI)) > 0 then
+    begin
+      LRow := LI;                  { 窗口顶边框行（根头摘要）= 根头可点行 }
+      Break;
+    end;
+  CheckTrue(LRow > 0, 'second window border located');
+  Sess.ApplyMouse(mkDown, mbLeft, 5, LRow, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 5, LRow, 0);
+  CheckEqual('u2', Sess.State.Modal.Root, 'modal opens second root');
+  Sess.Render(B);
+  CheckTrue(Pos('dialog', AllAsString(B)) > 0, 'second modal rendered');
+  CheckTrue(Pos('u2', AllAsString(B)) > 0, 'second modal title root');
+  Sess.Free;
+  B.Free;
+end;
+
 { 模态键盘：↑↓ 选动作 / Enter 执行（默认拷贝）/ Esc 关闭 }
 procedure TestTreeModalKeys;
 var
@@ -6595,6 +6626,7 @@ begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('tree fold render (S22)', @TestTreeFoldRender);
   T.Test('tree modal open (S22)', @TestTreeModalOpen);
+  T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);
   T.Test('tree modal payload (S22)', @TestTreeModalPayload);
