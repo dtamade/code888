@@ -70,6 +70,9 @@ uses
   { S45c 左栏会话树整块（数据/键鼠/视口/整列渲染）已下沉本单元，
     本类只留一行转发；`code888.tui.sessiontree(.view)` 纯面由它消费。 }
   code888.tui.session.tree,
+  { S45d `/resume` 抽屉整块（条目镜像/过滤/删除/重命名/迁移/预览/整列
+    渲染）已下沉本单元；`code888.tui.session.picker` 纯面由它消费。 }
+  code888.tui.session.pickerctl,
   code888.tui.session.state,
   code888.tui.session.clipboard,
   code888.tui.session.composer,
@@ -124,24 +127,16 @@ type
     ClipboardMethod 注入同风格） }
   TCopySink = procedure(const AText: string) of object;
 
-  { 刀 62：picker 两段式删除回调——True=已删（UI 摘除条目），False=失败
-    （瞬态提示）。loop 注入桥实现；桥侧守卫绑定中会话与 busy }
-  TDeleteSessionFn = function(const AId: string): Boolean of object;
+  { 刀 62 / K84 / K93：picker 三个桥回调类型随 S45d 搬进
+    `code888.tui.session.pickerctl`（抽屉持有者），此处保留别名供
+    OnPicker* 属性与外部调用点照旧使用。 }
+  TDeleteSessionFn = code888.tui.session.pickerctl.TDeleteSessionFn;
+  TPickerRenameFn = code888.tui.session.pickerctl.TPickerRenameFn;
+  TPickerMoveFn = code888.tui.session.pickerctl.TPickerMoveFn;
 
   { t15：复核恢复钩子——''=成功，非空=行内诊断（桥侧落盘实现；
     loop 注入，nil=fail-closed 无恢复能力，与 OnPickerDelete 同风格） }
   TReviewRestoreFn = function(const APatch: string): string of object;
-
-  { K84：picker 重命名提交回调——True=成功（UI 更新条目题），False=失败
-    （瞬态提示、保持输入态可重试）。loop 注入桥实现；守卫同 delete }
-  TPickerRenameFn = function(const ASessionId, ANewTitle: string): Boolean of object;
-
-  { K93：picker 跨根迁移回调——收 (Id, WorkspaceKey, DstRoot) 三元组；
-    True=成功（行移出本桶列表），False=失败（瞬态提示、保持输入态可重试）。
-    路径规整归桥层单点。K100 三态化：smoMovedSourceDirty=迁移已成立但源
-    清理失败——同样移出行 + 状态行瞬态提示如实告知残留 }
-  TPickerMoveFn = function(const ASessionId, AWorkspaceKey,
-    ADstRoot: string; AWithChanges: Boolean): TSessionMoveOutcome of object;
 
 { 纯函数单源索引（实现皆在 facet，切面即真源；本单元零转发）：
   快照派生 Side/Subagents/Todo/Plan → session.derive；
@@ -194,10 +189,11 @@ type
       可见/跃迁/环区/tick 表/当前/hover/终态缓存七件同生共灭；
       UpdateNavRing 每帧填充，span 循环同读）。 }
     FNav: TSessionNavRing;
-    { S24/S26/K62 picker 数据装配单源见 session.picker（TSessionPickerData
-      值语义；元镜像/过滤映射/小写列/滚动顶/now/武装/预览十件同生共灭；
-      删除回调钩子仍本类持有，不入装配）。 }
-    FPicker: TSessionPickerData;
+    { S45d `/resume` 抽屉整块已下沉 `code888.tui.session.pickerctl`
+      （TPickerCtl：条目镜像/过滤映射/小写列/滚动顶/now/删除武装/预览缓存
+      十件 + rename/move 两个子模态的六件 + 三个桥回调钩子）。开合、过滤串
+      与选中仍在 reducer（FState.Recent）；本类只留窄口转发 + public 形状。 }
+    FPickerCtl: TPickerCtl;
     { S43/S44 模态缓存装配单源见 session.export（TSessionModalCache
       值语义；查询/候选/结果/统计四件同生共灭）。 }
     FModalCache: TSessionModalCache;
@@ -222,22 +218,6 @@ type
       值语义；发布层注入 Detect；默认 cmNone 静默）。 }
     FClipCfg: TSessionClipboardCfg;
     FCopySink: TCopySink;           { 刀 48：复制发射测试钩子（nil = 走 core） }
-    { 刀 62 picker 删除回调（nil = 无删除能力，Ctrl+D 忽略；装配外独立持有）。 }
-    FOnPickerDelete: TDeleteSessionFn;
-    { K84：picker 行内重命名子模态（opencode DialogSessionRename 锚——
-      预填当前题 + Enter 提交 / Esc 取消；编辑器复用 core IInputEditor） }
-    FRenameMode: Boolean;
-    FRenameEditor: IInputEditor;
-    FRenameTarget: Integer;   { FPicker.Filtered 下标 }
-    FRenameFailHint: Boolean;
-    FOnPickerRename: TPickerRenameFn;
-    { K93：picker 跨根迁移子模态（opencode dialog-move-session 锚；与
-      rename 模态互斥共用单行编辑器——键路先到先消费结构保证不同时活动） }
-    FMoveMode: Boolean;
-    FMoveWithChanges: Boolean;   { K99：Ctrl+T 切换——随迁未提交变更 }
-    FMoveTarget: Integer;     { FPicker.Metas 下标 }
-    FMoveFailHint: Boolean;
-    FOnPickerMove: TPickerMoveFn;
     { 刀 50：复制结果瞬态 hint 装配单源见 session.clipboard
       （TSessionCopyHint 值语义；状态行前插段；loop AdvanceCopyHint
       过期翻转驱动重渲）。 }
@@ -593,6 +573,16 @@ type
       const ANow: string = '');
     procedure RenderRecentPicker(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RebuildPickerFilter;  { S26 按 RecentFilter 重建 filtered 映射 }
+    { S45d 抽屉窄口转发：以下转发到 `code888.tui.session.pickerctl`
+      （TPickerCtl）。public 形状全部保留，调用方零改动。 }
+    function GetOnPickerDelete: TDeleteSessionFn;
+    procedure SetOnPickerDelete(AFn: TDeleteSessionFn);
+    function GetOnPickerRename: TPickerRenameFn;
+    procedure SetOnPickerRename(AFn: TPickerRenameFn);
+    function GetOnPickerMove: TPickerMoveFn;
+    procedure SetOnPickerMove(AFn: TPickerMoveFn);
+    function GetPickerRenameMode: Boolean;
+    function GetPickerMoveMode: Boolean;
     { SESSION-TREE 左树：注入只读 meta 镜像（loop 经 efListSessions →
       桥.ListRecent，与 picker/completion 同源）；会话侧只派生展示模型与
       视口，不扫目录、不持可写 Session。ANow = 时间基准（'' = 现取 UTC） }
@@ -661,18 +651,20 @@ type
     { 刀 48：复制发射钩子（测试注入；nil = core TClipboard.Copy 真发射） }
     property CopySink: TCopySink read FCopySink write FCopySink;
     { 刀 62：picker 两段式删除回调（nil = 无删除能力，Ctrl+D 忽略） }
-    property OnPickerDelete: TDeleteSessionFn read FOnPickerDelete write FOnPickerDelete;
+    property OnPickerDelete: TDeleteSessionFn read GetOnPickerDelete
+      write SetOnPickerDelete;
     { t15：复核恢复钩子（nil = 无恢复能力，关闭性决策 fail-closed 行内提示） }
     property OnReviewRestore: TReviewRestoreFn read FOnReviewRestore write FOnReviewRestore;
     { K84：picker 重命名回调注入（nil = 无重命名能力，Ctrl+R 忽略） }
-    property OnPickerRename: TPickerRenameFn read FOnPickerRename write FOnPickerRename;
+    property OnPickerRename: TPickerRenameFn read GetOnPickerRename
+      write SetOnPickerRename;
     { K84：重命名子模态探针（门测直测面） }
-    property PickerRenameMode: Boolean read FRenameMode;
+    property PickerRenameMode: Boolean read GetPickerRenameMode;
     function PickerRenameText: string;
     { K93：picker 迁移回调注入（nil = 无迁移能力，Ctrl+O 忽略） }
-    property OnPickerMove: TPickerMoveFn read FOnPickerMove write FOnPickerMove;
+    property OnPickerMove: TPickerMoveFn read GetOnPickerMove write SetOnPickerMove;
     { K93：迁移子模态探针（门测直测面） }
-    property PickerMoveMode: Boolean read FMoveMode;
+    property PickerMoveMode: Boolean read GetPickerMoveMode;
     function PickerMoveText: string;
     { 刀 62：picker 视口滚动顶（显示行序，含组头；门测断言滚动跟随） }
     property RecentScrollTop: Integer read GetRecentScrollTop;
@@ -753,25 +745,15 @@ begin
   FModel := TSessionModel.Create;
   FRenderer := TSessionRenderer.Create;
   FState := TuiStateInit;
-  { S24/S26/K62 picker 数据装配初值（单源见 session.picker Init）。 }
-  SessionPickerDataInit(FPicker);
   FEditor := TInputEditor.NewWithMaxLines(6)
     .WithTextStyle(StyleFgBg(FTheme.Text, FTheme.Surface))
     .WithPlaceholder('输入消息，Enter 发送 · Shift+Enter 换行')
     .WithPlaceholderStyle(StyleFgBg(FTheme.Dim, FTheme.Surface))
     as IInputEditor;
-  { K84：重命名单行编辑器（预填经 ReplaceContent；Enter/Esc 由模式键路
-    拦截，不进编辑器） }
-  FRenameMode := False;
-  FRenameTarget := -1;
-  FRenameFailHint := False;
-  { K93：move 子模态初值（编辑器与 rename 共用实例，模态互斥） }
-  FMoveMode := False;
-  FMoveTarget := -1;
-  FMoveFailHint := False;
-  FRenameEditor := TInputEditor.NewWithMaxLines(1)
-    .WithTextStyle(StyleFgBg(FTheme.Text, FTheme.Surface))
-    as IInputEditor;
+  { S45d 抽屉控制器：注入 reducer 状态指针 / 主题 / 复制提示窄口（三者均
+    不转移所有权）；条目镜像、两个子模态、预览缓存与重命名单行编辑器的
+    装配初值都在它自己的构造里。 }
+  FPickerCtl := TPickerCtl.Create(@FState, FTheme, @SetCopyHint);
   { 剪贴板通道/hint 装配初值（单源见 session.clipboard Init）。 }
   code888.tui.session.clipboard.SessionClipboardCfgInit(FClipCfg);
   code888.tui.session.clipboard.SessionCopyHintInit(FCopy);
@@ -818,6 +800,7 @@ end;
 destructor TuiSession.Destroy;
 begin
   FStatusRunner.Free;
+  FPickerCtl.Free;
   FTreeCtl.Free;
   FScrollCtrl.Free;
   FRenderer.Free;
@@ -1687,12 +1670,7 @@ end;
 procedure TuiSession.RenderRecentPicker(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
-  { 整块单源见 session.view（RecentPickerRender 纯编排；与旧内联逐字节一致；
-    分组基准经 PickerNowIso 注入，与旧 PickerGroupOf 同源）。 }
-  SessionViewRecentPickerRender(ABuf, ALayout, FPicker, FState.Recent,
-    PickerNowIso, string(FRenameEditor.Content),
-    FRenameMode, FRenameTarget, FRenameFailHint,
-    FMoveMode, FMoveTarget, FMoveFailHint, FMoveWithChanges, FTheme);
+  FPickerCtl.Render(ABuf, ALayout);
 end;
 
 { Wave 4 刀 13：变更复核 overlay + transcript 预览装配 }
@@ -1700,8 +1678,7 @@ end;
 procedure TuiSession.SetSessionHome(const AHome: string);
 begin
   FSessionHome := AHome;
-  FPicker.PreviewId := '';
-  SetLength(FPicker.PreviewLines, 0);
+  FPickerCtl.InvalidatePreview;
 end;
 
 procedure TuiSession.SetWorkRoot(const ARoot: string);
@@ -1727,78 +1704,17 @@ end;
 
 function TuiSession.SelectedRecentId: string;
 begin
-  Result := '';
-  if not FState.Recent.Open then
-    Exit;
-  if (FState.Recent.Sel < 0) or
-    (FState.Recent.Sel >= System.Length(FPicker.Filtered)) then
-    Exit;
-  Result := FPicker.Metas[FPicker.Filtered[FState.Recent.Sel]].Id;
-end;
-
-{ K4.4 压缩段显示侧推导（调用方薄装配）：复用 EK_META_COMPACTED 决策事件——
-  无压缩决策即 0（不打扰）；有则数 = 日志追加消息 − 快照现存（钳零）。
-  tui 不解析 payload JSON（分层：JSON 归 session/protocol）；回滚混入时轻微
-  高估，见 Plan K4.4 事实修正。O(事件数)，预览已全量加载会话，零新增 IO。 }
-function TuiPreviewCompactedTotal(S: TSession;
-  const Snap: TSessionSnapshot): Integer;
-var
-  I, LAppended: Integer;
-  LHasCompact: Boolean;
-begin
-  Result := 0;
-  if S = nil then
-    Exit;
-  LAppended := 0;
-  LHasCompact := False;
-  for I := 0 to S.EventCount - 1 do
-  begin
-    if S.GetEvent(I).Kind = EK_MESSAGE_APPENDED then
-      Inc(LAppended)
-    else if S.GetEvent(I).Kind = EK_META_COMPACTED then
-      LHasCompact := True;
-  end;
-  if not LHasCompact then
-    Exit;
-  Result := LAppended - Snap.MessageCount;
-  if Result < 0 then
-    Result := 0;
+  Result := FPickerCtl.SelectedId;
 end;
 
 procedure TuiSession.RefreshTranscriptPreview;
-var
-  Id: string;
-  S: TSession;
-  Snap: TSessionSnapshot;
 begin
-  Id := SelectedRecentId;
-  if Id = FPicker.PreviewId then
-    Exit;
-  FPicker.PreviewId := Id;
-  SetLength(FPicker.PreviewLines, 0);
-  if (Id = '') or (FSessionHome = '') then
-    Exit;
-  try
-    S := code888.session.LoadSessionById(FSessionHome, Id);
-  except
-    Exit;
-  end;
-  try
-    try
-      Snap := S.SnapshotOf('preview');
-      FPicker.PreviewLines := SessionViewReviewTranscriptEx(Snap.Messages, 6,
-        TuiPreviewCompactedTotal(S, Snap));
-    except
-      SetLength(FPicker.PreviewLines, 0);
-    end;
-  finally
-    S.Free;
-  end;
+  FPickerCtl.RefreshPreview(FSessionHome);
 end;
 
 function TuiSession.RecentPreviewRows: TStringArray;
 begin
-  Result := Copy(FPicker.PreviewLines, 0, System.Length(FPicker.PreviewLines));
+  Result := FPickerCtl.PreviewRows;
 end;
 
 function TuiSession.ReviewOpen: Boolean;
@@ -1916,57 +1832,21 @@ end;
 
 procedure TuiSession.RebuildPickerLowerCache;
 begin
-  { 小写列缓存重建单源见 session.picker（纯构造整体赋回）。 }
-  code888.tui.session.picker.TuiPickerBuildLower(FPicker.Metas,
-    FPicker.LowerIds, FPicker.LowerTitles);
+  FPickerCtl.RebuildLowerCache;
 end;
 
 procedure TuiSession.SetRecentPicker(const AMetas: TSessionMetaArray;
   const ANow: string);
-var
-  LI: Integer;
 begin
-  FPicker.Metas := AMetas;
-  RebuildPickerLowerCache;
-  FState.Recent.Filter := '';
-  FPicker.NowIso := ANow;
-  FPicker.ScrollTop := 0;
-  { 武装解除由尾部分支 RebuildPickerFilter 经 Disarm 覆盖（同值幂等，
-    此处不重复落账）。 }
-  { S31：默认选中第一个非空会话（新开的空会话排首但无恢复价值，
-     Enter 直接跳过它到最近有历史的会话） }
-  FState.Recent.Sel := 0;
-  for LI := 0 to System.Length(FPicker.Metas) - 1 do
-    if FPicker.Metas[LI].MessageCount > 0 then
-    begin
-      FState.Recent.Sel := LI;
-      Break;
-    end;
-  FState.Recent.Open := System.Length(AMetas) > 0;
-  RebuildPickerFilter;
-  FPicker.PreviewId := '';
-  RefreshTranscriptPreview;
+  FPickerCtl.SetMetas(AMetas, ANow, FSessionHome);
 end;
 
 { S26：按过滤串重建 filtered 下标映射；无匹配时 clamp 选中到 0。
   映射构造单源见 session.picker（TuiPickerFilteredIndices 纯构造）；
   本方法仅持锁执行（武装解除 + 小写列失步自愈 + 整体赋回 + 选中钳制）。 }
 procedure TuiSession.RebuildPickerFilter;
-var
-  LN: Integer;
 begin
-  { K62 武装解除单源见 session.picker（Disarm 纯面：清武装+清瞬态提示）。 }
-  SessionPickerDisarm(FPicker);
-  { 小写列失步自愈（等长不变量；异常路径重建后继续） }
-  if System.Length(FPicker.LowerIds) <> System.Length(FPicker.Metas) then
-    RebuildPickerLowerCache;
-  FPicker.Filtered :=
-    code888.tui.session.picker.TuiPickerFilteredIndices(
-      FPicker.LowerIds, FPicker.LowerTitles,
-      LowerCase(FState.Recent.Filter));
-  LN := System.Length(FPicker.Filtered);
-  if FState.Recent.Sel >= LN then
-    FState.Recent.Sel := 0;
+  FPickerCtl.RebuildFilter;
 end;
 
 { ── SESSION-TREE 左树：注入/派生/视口/渲染（S45c 实现已下沉
@@ -2056,267 +1936,138 @@ end;
 
 function TuiSession.PickerNowIso: string;
 begin
-  if FPicker.NowIso <> '' then
-    Result := FPicker.NowIso
-  else
-    Result := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
+  Result := FPickerCtl.NowIso;
 end;
 
 function TuiSession.PickerDayNum(const ADatePart: string): Int64;
-{ 实现见 code888.tui.session.picker（纯整数换算 facet）。 }
 begin
-  Result := code888.tui.session.picker.TuiPickerDayNum(ADatePart);
+  Result := FPickerCtl.DayNum(ADatePart);
 end;
 
 function TuiSession.PickerGroupOf(const AUpdatedAt: string): Integer;
-{ 实现见 code888.tui.session.picker（相对分组 facet）。 }
 begin
-  Result := code888.tui.session.picker.TuiPickerGroupOf(PickerNowIso, AUpdatedAt);
+  Result := FPickerCtl.GroupOf(AUpdatedAt);
 end;
 
 procedure TuiSession.PickerDisplayModel(out ATotal, ASelRow: Integer);
-{ 显示行模型：每组先占一行组头，条目随后；ASelRow = 当前选中条目的
-  显示行号（滚动跟随基准）。分组序列备好后累加单源见 session.picker。 }
-var
-  LI: Integer;
-  LGroups: array of Integer;
 begin
-  System.SetLength(LGroups, System.Length(FPicker.Filtered));
-  for LI := 0 to System.Length(FPicker.Filtered) - 1 do
-    LGroups[LI] := PickerGroupOf(FPicker.Metas[FPicker.Filtered[LI]].UpdatedAt);
-  code888.tui.session.picker.TuiPickerDisplayModel(LGroups,
-    FState.Recent.Sel, ATotal, ASelRow);
+  FPickerCtl.DisplayModel(ATotal, ASelRow);
 end;
 
 procedure TuiSession.PickerEnsureVisible;
-{ 视口滚动跟随：选中显示行出窗即平移；越界收敛。跟随单源见 session.picker。 }
-var
-  LTotal, LSelRow: Integer;
 begin
-  PickerDisplayModel(LTotal, LSelRow);
-  FPicker.ScrollTop :=
-    code888.tui.session.picker.TuiPickerFollowTop(
-      FPicker.ScrollTop, LTotal, LSelRow);
+  FPickerCtl.EnsureVisible;
 end;
 
 procedure TuiSession.HandlePickerDelete;
-{ 两段式删除：首按武装（标题行提示），再按执行回调——锚 opencode
-  「press again to confirm」；成功本地摘除重过滤，失败瞬态提示。
-  镜像摘除单源见 session.picker（DeleteShift 整体落账 + 失步自愈）。 }
-var
-  LMIdx: Integer;
-  LId: string;
-  LRebuild: Boolean;
 begin
-  if (FState.Recent.Sel < 0) or
-    (FState.Recent.Sel >= System.Length(FPicker.Filtered)) then
-    Exit;
-  if FPicker.DeleteArmSel <> FState.Recent.Sel then
-  begin
-    FPicker.DeleteArmSel := FState.Recent.Sel;
-    FPicker.DeleteFailHint := False;
-    Exit;
-  end;
-  { 二按确认：武装解除单源见 session.picker（Disarm 纯面；
-    此处 FailHint 恒 False（武装时已清、失败赋值在其后），与旧内联一致）。 }
-  SessionPickerDisarm(FPicker);
-  if FOnPickerDelete = nil then
-    Exit;
-  LMIdx := FPicker.Filtered[FState.Recent.Sel];
-  LId := FPicker.Metas[LMIdx].Id;
-  if not FOnPickerDelete(LId) then
-  begin
-    FPicker.DeleteFailHint := True;
-    Exit;
-  end;
-  code888.tui.session.picker.TuiPickerDeleteShift(FPicker.Metas,
-    FPicker.LowerIds, FPicker.LowerTitles, LMIdx, LRebuild);
-  if LRebuild then
-    RebuildPickerLowerCache;
-  RebuildPickerFilter;
-  PickerEnsureVisible;
+  FPickerCtl.Delete;
 end;
 
 { picker 子模态参数化单源（rename/move 守卫/映射/预填/提交前检共用）。
   目标挑选单源见 session.picker（SubmodalTarget 纯挑选；-1 = 拒）；
   本方法仅持锁执行（模式落账 + 编辑器预填）。 }
 procedure TuiSession.EnterPickerSubmodal(AMove: Boolean);
-var
-  LTarget: Integer;
-  LSeed: string;
 begin
-  if AMove then
-    LTarget := code888.tui.session.picker.TuiPickerSubmodalTarget(
-      FState.Recent.Sel, FPicker.Filtered, FOnPickerMove <> nil)
-  else
-    LTarget := code888.tui.session.picker.TuiPickerSubmodalTarget(
-      FState.Recent.Sel, FPicker.Filtered, FOnPickerRename <> nil);
-  if (LTarget < 0) or (LTarget >= System.Length(FPicker.Metas)) then
-    Exit;
-  if AMove then
-  begin
-    FMoveTarget := LTarget;
-    FMoveMode := True;
-    FMoveFailHint := False;
-    FMoveWithChanges := False;
-    LSeed := FPicker.Metas[LTarget].Root;
-  end
-  else
-  begin
-    FRenameTarget := LTarget;
-    FRenameMode := True;
-    FRenameFailHint := False;
-    LSeed := FPicker.Metas[LTarget].Title;
-  end;
-  FRenameEditor.ReplaceContent(LSeed, System.Length(LSeed));
+  FPickerCtl.EnterSubmodal(AMove);
 end;
 
 procedure TuiSession.ExitPickerSubmodal(AMove: Boolean);
 begin
-  if AMove then
-  begin
-    FMoveMode := False;
-    FMoveTarget := -1;
-    FMoveFailHint := False;
-  end
-  else
-  begin
-    FRenameMode := False;
-    FRenameTarget := -1;
-    FRenameFailHint := False;
-  end;
+  FPickerCtl.ExitSubmodal(AMove);
 end;
 
 function TuiSession.PickerEditTextCommon: string;
 begin
-  Result := string(FRenameEditor.Content);
+  Result := FPickerCtl.EditText;
 end;
 
 { 提交前检单源：越界守卫/空值温和拒/同值幂等退出；True=可调回调。
   决策单源见 session.picker（SubmitOp 纯决策；idempotent 由本方法关子模态）。 }
-function TuiSession.PreparePickerSubmit(AMove: Boolean; out ATarget: Integer;
-  out ACur, ANew: string): Boolean;
-var
-  LOp: code888.tui.session.picker.TSessionPickerSubmitOp;
-  LMode: Boolean;
+function TuiSession.PreparePickerSubmit(AMove: Boolean;
+  out ATarget: Integer; out ACur, ANew: string): Boolean;
 begin
-  Result := False;
-  ATarget := -1;
-  ACur := '';
-  ANew := string(FRenameEditor.Content);
-  if AMove then
-  begin
-    LMode := FMoveMode;
-    ATarget := FMoveTarget;
-    if (ATarget >= 0) and (ATarget < System.Length(FPicker.Metas)) then
-      ACur := FPicker.Metas[ATarget].Root;
-    LOp := code888.tui.session.picker.TuiPickerSubmitOp(True, LMode,
-      ATarget, System.Length(FPicker.Metas), ACur, ANew);
-  end
-  else
-  begin
-    LMode := FRenameMode;
-    ATarget := FRenameTarget;
-    if (ATarget >= 0) and (ATarget < System.Length(FPicker.Metas)) then
-      ACur := FPicker.Metas[ATarget].Title;
-    LOp := code888.tui.session.picker.TuiPickerSubmitOp(False, LMode,
-      ATarget, System.Length(FPicker.Metas), ACur, ANew);
-  end;
-  case LOp of
-    psoIdempotent:
-      begin
-        ExitPickerSubmodal(AMove);
-        Exit;
-      end;
-    psoOk:
-      Exit(True);
-  else
-    Exit;
-  end;
+  Result := FPickerCtl.PrepareSubmit(AMove, ATarget, ACur, ANew);
 end;
 
 { K84：进入重命名子模态——编辑器预填选中项当前题（opencode DialogPrompt
   value=session()?.title 锚）；无回调能力或无效选中忽略 }
 procedure TuiSession.BeginPickerRename;
 begin
-  EnterPickerSubmodal(False);
+  FPickerCtl.BeginRename;
 end;
 
 { K84：提交——空题温和拒（保持输入态不闪退）；回调 True 更新列表镜像
   即时可见 + 退出；False 瞬态提示保持模式可改后重试 }
 procedure TuiSession.SubmitPickerRename;
-var
-  LNew, LCur: string;
-  LTarget: Integer;
-  LRebuild: Boolean;
 begin
-  if not PreparePickerSubmit(False, LTarget, LCur, LNew) then
-    Exit;
-  if not FOnPickerRename(FPicker.Metas[LTarget].Id, LNew) then
-  begin
-    FRenameFailHint := True;
-    Exit;
-  end;
-  { 标题落账单源见 session.picker（整体落账 + 失步自愈）。 }
-  code888.tui.session.picker.TuiPickerRenameTitle(FPicker.Metas,
-    FPicker.LowerTitles, LTarget, LNew, LRebuild);
-  if LRebuild then
-    RebuildPickerLowerCache;
-  ExitPickerSubmodal(False);
-  RebuildPickerFilter;
-  PickerEnsureVisible;
+  FPickerCtl.SubmitRename;
 end;
 
 { K93：进入迁移子模态——预填选中项当前物理根（改尾即得目标域；
   opencode dialog-move-session 预填语义对应）；无能力或无效选中忽略 }
 procedure TuiSession.BeginPickerMove;
 begin
-  EnterPickerSubmodal(True);
+  FPickerCtl.BeginMove;
 end;
 
 { K93：提交——dst 与当前 Root 相同 → 幂等温和退出零回调（域层同键幂等
   的 UI 镜像，防误删行）；空 dst 温和拒保持输入态；回调 True 行移出本桶
   镜像即时可见 + 退出；False 瞬态提示保持模式可改后重试 }
 procedure TuiSession.SubmitPickerMove;
-var
-  LDst, LCur: string;
-  LOutc: TSessionMoveOutcome;
-  LTarget: Integer;
-  LRebuild: Boolean;
 begin
-  if not PreparePickerSubmit(True, LTarget, LCur, LDst) then
-    Exit;
-  LOutc := FOnPickerMove(FPicker.Metas[LTarget].Id,
-    FPicker.Metas[LTarget].WorkspaceKey, LDst, FMoveWithChanges);
-  { B113：经 session 门面取迁移结果（实现节不直连 migration；等值比较，
-    无拷贝，异常路径不变） }
-  if LOutc = code888.session.smoFailed then
-  begin
-    FMoveFailHint := True;
-    Exit;
-  end
-  else if LOutc = code888.session.smoMovedSourceDirty then
-    SetCopyHint('moved · source cleanup failed');
-  { smoMoved → 下方成功路径（镜像移除重过滤） }
-  { 成功（含部分成功）：条目已迁出本桶——从镜像移除并重过滤（选择越界回落由
-    RebuildPickerFilter 收敛）。摘除单源见 session.picker。 }
-  code888.tui.session.picker.TuiPickerDeleteShift(FPicker.Metas,
-    FPicker.LowerIds, FPicker.LowerTitles, LTarget, LRebuild);
-  if LRebuild then
-    RebuildPickerLowerCache;
-  ExitPickerSubmodal(True);
-  RebuildPickerFilter;
-  PickerEnsureVisible;
+  FPickerCtl.SubmitMove;
+end;
+
+{ ── S45d 抽屉桥回调与子模态探针窄口（属性读写转发） ── }
+function TuiSession.GetOnPickerDelete: TDeleteSessionFn;
+begin
+  Result := FPickerCtl.DeleteFn;
+end;
+
+procedure TuiSession.SetOnPickerDelete(AFn: TDeleteSessionFn);
+begin
+  FPickerCtl.SetDeleteFn(AFn);
+end;
+
+function TuiSession.GetOnPickerRename: TPickerRenameFn;
+begin
+  Result := FPickerCtl.RenameFn;
+end;
+
+procedure TuiSession.SetOnPickerRename(AFn: TPickerRenameFn);
+begin
+  FPickerCtl.SetRenameFn(AFn);
+end;
+
+function TuiSession.GetOnPickerMove: TPickerMoveFn;
+begin
+  Result := FPickerCtl.MoveFn;
+end;
+
+procedure TuiSession.SetOnPickerMove(AFn: TPickerMoveFn);
+begin
+  FPickerCtl.SetMoveFn(AFn);
+end;
+
+function TuiSession.GetPickerRenameMode: Boolean;
+begin
+  Result := FPickerCtl.RenameModeActive;
+end;
+
+function TuiSession.GetPickerMoveMode: Boolean;
+begin
+  Result := FPickerCtl.MoveModeActive;
 end;
 
 function TuiSession.PickerRenameText: string;
 begin
-  Result := PickerEditTextCommon;
+  Result := FPickerCtl.RenameText;
 end;
 
 function TuiSession.PickerMoveText: string;
 begin
-  Result := PickerEditTextCommon;
+  Result := FPickerCtl.MoveText;
 end;
 
 { S33：重建候选（无效果；供 SetCompletionDirs/Sessions 注入后重算） }
@@ -2632,7 +2383,7 @@ end;
 
 function TuiSession.GetRecentScrollTop: Integer;
 begin
-  Result := FPicker.ScrollTop;
+  Result := FPickerCtl.ScrollTop;
 end;
 
 function TuiSession.GetTickFastCount: Integer;
@@ -2753,6 +2504,7 @@ var
   LHandled: Boolean;
   LSelName: string;
   LTreeHandled: Boolean;   { S45c：左树键路是否接管本键 }
+  LPickerHandled: Boolean; { S45d：抽屉键路是否接管本键 }
 begin
   { B3a confirm 模态键路：决策单源见 session.input（SessionConfirmKeyOp
     纯决策）；本方法仅持锁执行（字符累积/退格/提交/应答/进理由态）。
@@ -2914,171 +2666,13 @@ begin
     mkoIgnore:
       Exit(0);
   end;
-  { K84：重命名子模态键路——决策单源见 session.input（SessionRenameKeyOp
-    纯决策）；本方法仅持锁执行（Esc 取消 / Enter 提交 / 其余全交编辑器；
-    单行 Home/End/退格/undo 自理；Ctrl 组合忽略防误触全局语义）。
-    B3a 附带：纯编辑器/子模态状态，零 effect（此前谎报 1）。 }
-  case SessionRenameKeyOp(FRenameMode, AEv) of
-    rkoPass:
-      ; { 非重命名域 → 落后续共享键路 }
-    rkoCancel:
-      begin
-        ExitPickerSubmodal(False);
-        Exit(0);
-      end;
-    rkoSubmit:
-      begin
-        { 解武装单源见 session.picker（Disarm 纯面；与 pkoUp/pkoDown 同源）。 }
-        SessionPickerDisarm(FPicker);
-        SubmitPickerRename;
-        Exit(0);
-      end;
-    rkoEdit:
-      begin
-        FRenameEditor.HandleKey(AEv);
-        Exit(0);
-      end;
-    rkoIgnore:
-      Exit(0);
-  end;
-  { K93：迁移子模态键路——决策单源见 session.input（SessionMoveKeyOp
-    纯决策，与重命名同构 + Ctrl+T 随迁开关）；模态互斥由键路顺序保证
-    （rename 段先行吞键）。B3a 附带：同上，零 effect。 }
-  case SessionMoveKeyOp(FMoveMode, AEv) of
-    mvoPass:
-      ; { 非迁移域 → 落后续共享键路 }
-    mvoCancel:
-      begin
-        ExitPickerSubmodal(True);
-        Exit(0);
-      end;
-    mvoSubmit:
-      begin
-        { 解武装单源见 session.picker（Disarm 纯面）。 }
-        SessionPickerDisarm(FPicker);
-        SubmitPickerMove;
-        Exit(0);
-      end;
-    mvoToggleChanges:
-      begin
-        FMoveWithChanges := not FMoveWithChanges;   { K99：随迁开关 }
-        Exit(0);
-      end;
-    mvoEdit:
-      begin
-        FRenameEditor.HandleKey(AEv);
-        Exit(0);
-      end;
-    mvoIgnore:
-      Exit(0);
-  end;
-  { S24 会话 picker 键路：决策单源见 session.input（SessionPickerKeyOp
-    纯决策）；本方法仅持锁执行（↑↓ 选会话 / Home/End 跳首尾 /
-    Ctrl+D 两段式删除 / Enter 恢复选中 / Esc 关闭）。
-    B3a 附带：先置零——backspace/过滤字符/无效 Enter/Home/End 只改纯状态，
-    零 effect；此前这些路径不置 Result（Home/End 谎报 1），loop 按未定义
-    计数消费 Fx（与 S39 NavigateRoot 同类崩溃机制）。 }
-  case SessionPickerKeyOp(FState.Recent.Open, AEv, FState.Recent.Sel,
-    System.Length(FPicker.Filtered), FState.Recent.Filter) of
-    pkoPass:
-      ; { 非 picker 域 → 落后续共享键路 }
-    pkoUp:
-      begin
-        Result := 0;
-        { 武装解除单源见 session.picker（Disarm 纯面：清武装+清瞬态提示）。 }
-        SessionPickerDisarm(FPicker);
-        Result := ApplyMsg(TuiMsgRecentSelPrev(
-          System.Length(FPicker.Filtered)), AEffects);
-        PickerEnsureVisible;
-        RefreshTranscriptPreview;
-        Exit;
-      end;
-    pkoDown:
-      begin
-        Result := 0;
-        { 武装解除单源见 session.picker（Disarm 纯面）。 }
-        SessionPickerDisarm(FPicker);
-        Result := ApplyMsg(TuiMsgRecentSelNext(
-          System.Length(FPicker.Filtered)), AEffects);
-        PickerEnsureVisible;
-        RefreshTranscriptPreview;
-        Exit;
-      end;
-    pkoHome:
-      begin
-        Result := 0;
-        { 回顶单源见 session.picker（Home 纯面：选中首+回顶+解武装）。 }
-        SessionPickerHome(FState.Recent, FPicker);
-        RefreshTranscriptPreview;
-        Exit;
-      end;
-    pkoEnd:
-      begin
-        Result := 0;
-        { 选尾单源见 session.picker（End 纯面：选中尾+解武装）。 }
-        SessionPickerEnd(FState.Recent, FPicker);
-        PickerEnsureVisible;   { 纯状态，零 effect }
-        RefreshTranscriptPreview;
-        Exit;
-      end;
-    pkoEnter:
-      begin
-        Result := ApplyMsg(TuiMsgRecentAction(
-          FPicker.Metas[FPicker.Filtered[FState.Recent.Sel]].Id), AEffects);
-        Exit;
-      end;
-    pkoEnterInvalid:
-      begin
-        Result := 0;
-        Exit;
-      end;
-    pkoClose:
-      begin
-        Result := ApplyMsg(TuiMsgSimple(taRecentClose), AEffects);
-        Exit;
-      end;
-    pkoFilterBackspace:
-      begin
-        Result := 0;
-        { S26：删过滤尾字符单源见 session.picker（FilterBackspace 纯面；
-          空串删尾 no-op，关闭判定不在此）。 }
-        SessionPickerFilterBackspace(FState.Recent.Filter);
-        RebuildPickerFilter;
-        RefreshTranscriptPreview;
-        Exit;
-      end;
-    pkoFilterAppend:
-      begin
-        Result := 0;
-        { S26：可打印字符追加过滤串单源见 session.picker（FilterAppend 纯面；
-          空格保留；控制符忽略由决策侧守）。 }
-        SessionPickerFilterAppend(FState.Recent.Filter,
-          UTF8EncodeToStr(AEv.Ch));
-        RebuildPickerFilter;
-        RefreshTranscriptPreview;
-        Exit;
-      end;
-    pkoDelete:
-      begin
-        Result := 0;
-        HandlePickerDelete;
-        Exit;
-      end;
-    pkoRename:
-      begin
-        Result := 0;
-        BeginPickerRename;
-        Exit;
-      end;
-    pkoMove:
-      begin
-        Result := 0;
-        BeginPickerMove;
-        Exit;
-      end;
-    pkoIgnore:
-      Exit(0);
-  end;
+  { S45d 抽屉键路三段（重命名子模态 → 迁移子模态 → 抽屉主域）已下沉
+    `code888.tui.session.pickerctl`（TPickerCtl.KeyOp），决策仍单源
+    session.input 的三个纯 op。AHandled=False = 域外，照常落后续键路；
+    返回值 = effect 条数（loop 按 N 逐条发，纯状态分支回 0）。 }
+  Result := FPickerCtl.KeyOp(FSessionHome, AEv, AEffects, LPickerHandled);
+  if LPickerHandled then
+    Exit;
   { S45c 左树键路整块已下沉 `code888.tui.session.tree`（搜索域 + 导航/折叠
     域，决策仍单源 session.input 的纯 op）。AHandled=False = 域外，照常
     落后续键路；返回值 = effect 条数（loop 按 N 逐条发）。 }

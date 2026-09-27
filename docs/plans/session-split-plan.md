@@ -109,9 +109,29 @@ TuiSession = class                     // public API 一字不改
 > 窄口供浮层开合下传。纠正取证：左树自有字段是 **9** 件（原写 12——
 > `FTree` 是 S22 消息响应树、`FFollow` 是 S46 跟随锚点、`FNav` 是 D3 导航环，
 > 三者与左树无关，只是前缀撞了）。
-| 2 | `session.frame` | H 帧装配（24 方法） | 371 | 低（无状态迁移） | test_render 20 + test_layout 8 + 真 TTY 抓屏 diff |
+| 2 | ~~`session.frame`~~ → **改派 `session.pickerctl`** | ~~H 帧装配（24 方法）371 行~~ → **C `/resume` 抽屉编排：23 方法 + 165 行键路 + 12 字段** | **~570** | 中（三个 `of object` 桥回调要重绑） | test_loop 40 + test_session 134 + 抓屏 diff（抽屉路径） |
 | 3 | `session.pointer` | G 指针/hover/滚动条/链接 | 404 | 中 | test_input 7 + test_selection 6 + test_session 134 |
-| 4 | `session.pickerctl` | C `/resume` 编排（23 方法 / 12 字段含 3 回调） | 415 | 中（回调字段要重绑） | test_loop 40 + test_session 134 |
+| 4 | ~~`session.pickerctl`~~ | 并入刀 2（原 4） | — | — | — |
+
+> **刀 2 改派（2026-09-27，读码后改）**：原计划的「帧装配下沉」经逐方法核账后
+> **判定为伪切片，撤销**——`Render` 早已是 4 行调用 `SessionViewFrameRender`、
+> 段绘制经**六回调缝**注入（`FrameNavCb`/`FrameViewportCb`/`FrameTreeCb`/
+> `FrameScrollCb`/`FramePanelsCb`/`FrameOverlaysCb`，每个 2-4 行），其余 20 个
+> `Render*` 是 3-13 行的纯委托（`RenderHint` 8 行全部落在
+> `SessionViewHintText` 之上）。把这一堆搬进新单元只会得到「转发 + 10 个借用
+> 指针」的外壳，**比现状更不模块化**。改派原刀 4 的 `/resume` 抽屉编排：它
+> 有真实自持状态（picker 数据十件 + rename/move 两子模态九件 + 3 个桥回调），
+> 才是「改一处得在 4000 行里找」的真实痛点。已落地，见下。
+
+> **刀 2 已落地（2026-09-27，`code888.tui.session.pickerctl` / `TPickerCtl`）**：
+> `session.pas` 3980 → 3574 行，新单元 856 行。public 形状零变化——
+> 23 个方法全部保留为转发，`OnPickerDelete`/`OnPickerRename`/`OnPickerMove`
+> 三个属性与 `PickerRenameMode`/`PickerMoveMode` 两个探针改为读写转发
+> （读写侧 `Get*`/`Set*` 九个窄口），`TDeleteSessionFn`/`TPickerRenameFn`/
+> `TPickerMoveFn` 三个回调类型搬进新单元、原处留别名。抽屉键路三段
+> （重命名子模态 → 迁移子模态 → 抽屉主域，165 行）收成
+> `TPickerCtl.KeyOp`，与刀 1 的树键路同形。`TuiPreviewCompactedTotal`
+> （压缩段计数）随预览缓存一起搬走。
 | 5 | `session.nodemodal` | B 节点模态（29 方法） | 325 | 中 | test_modal 9 + test_tree 28 + test_session 134 |
 | 6 | `session.miscs`（拆 5 个小单元） | D+E+I+J+K+L | 571 | 中低 | 各对应套件 + 全量 |
 | 7 | `session.keys` 拆域 | `ApplyEvent` 590 行单方法按域拆 + 前 6 刀搬完后自然瘦身 | 780→~400 | **高** | test_session 134 全量 + bench 四阈 |
