@@ -413,6 +413,37 @@ TuiSession = class                     // public API 一字不改
    （哪些转发其实没有外部调用者、能否整体收窄成更窄的注入面），那是一次
    **独立的 API 变更**，需要单独的方案、单独的对照与门测，不在本方案内。
 
+#### 6.2 补记（2026-09-28，刀 10 开工前实测——**上面第 1 条的前提是错的**）
+
+上面写「220 个方法里 181 个是转发，转发本身就占掉大半行数，故 ≤1200 不可达」。
+**这句话写进文档时从没量化过。刀 10 开工前先量，结论是它错的：**
+
+| 方法体量 | 个数 | 行数 | 其中 public | 其中 private |
+|---|---:|---:|---:|---:|
+| 转发级（≤5 行） | **97** | 485 | — | — |
+| 薄壳（6–9 行） | 88 | 618 | — | — |
+| 实体（≥10 行） | 35 | 720 | **20 个 / 387 行** | **15 个 / 333 行** |
+
+转发是 97 个不是 181 个。更重要的是——**冻结仍然不是瓶颈**：720 行实体实现里
+**333 行是 private**（可直接搬走、不留转发），另外 387 行是 public（搬方法体、
+留一行转发，public 声明逐字节不动）。所以「删转发才够」这个说法不成立：
+先把 private 的搬干净，public 的那批靠「搬体留转发」处理，两条路都不碰冻结。
+
+所以上面第 2 条「实现体已全部离开主类」不成立，第 4 条「只能靠删转发」也不成立。
+**订正**：不是「冻结 vs 数字」二选一，是**还没搬完**。刀 10（S45l）继续搬，
+目标 2605 → ~1900 行，public 段仍逐字节零 hunk。设计与三仓对照见 §9。
+
+**方法学教训（两条，都要记）**：
+
+1. 判据写进文档 ≠ 判据成立。本条的错误是「凭印象给未量化的数字找了一个听起来
+   合理的理由」，比没达标本身更该丢掉。
+2. **量了也不算数，量法也得对**。补记先写成「35 个实体方法里 public 0 个、
+   private 35 个」，那是错的：我的可见性判定正则要求方法名带 `TuiSession.`
+   前缀，而**类体内的声明不带**该前缀，于是只匹配到实现段的定义、把
+   `private` 段的残留值当成了答案。改正后是 20 public / 15 private。
+   两次连续的错误测量都写进了文档——**测量脚本本身要有交叉验证**（拿
+   `grep -n` 直接看行号对照，别只信脚本）。
+
 ### 6.3 仍挂账的
 
 - ~~`code888.tui.session.view`（3164 行）另起一刀~~ —— **S45j 已落**（见 §8）：
@@ -589,7 +620,108 @@ TuiSession = class                     // public API 一字不改
 消费者走」的方向（每个消费者最终自己声明），只是刀 8 为了零调用点改动
 而留的桥。刀 9 收掉它。
 
-## 9. 不做的事
+## 9. 刀 10 设计：帧渲染面下沉（S45l，2026-09-28）
+
+### 9.0 起因：一处被写错、没被量过的结论
+
+刀 7 收口时，§6.2 写下「`session.pas` 220 个方法里 181 个是 public 转发，转发本身占掉大半行数，要到 1200 行只能删转发、删转发即违反冻结判据，故 ≤1200/≤60 不可达」。
+
+**这句话写进文档了，但从没量化过。刀 10 开工前先量，结论是它错的：**
+
+| 方法体量 | 个数 | 行数 |
+|---|---:|---:|
+| 转发级（≤5 行） | 97 | 485 |
+| 薄壳（6–9 行） | 88 | 618 |
+| **实体（≥10 行）** | **35** | **720** |
+
+**35 个实体方法里 public 20 个 / 387 行，private 15 个 / 333 行。** 冻结仍然
+不是瓶颈：**333 行 private 可直接搬走不留转发**，387 行 public 搬方法体、留
+一行转发，public 声明逐字节不动。两条路都不碰冻结。§6.2 的处置结论按实测
+订正（见 §6.2 补记，含「我连着两次测错可见性」的方法学记录）。
+
+刀 2 判「帧装配是伪切片」同样错：它量的是 `Render`（4 行）和六条回调缝，没量
+回调底下的段渲染器。`RenderComposer` 39 行里在算编辑器矩形、算光标矩形、填
+工作台底色、画 `❯` 提示，最后才委托内部内容——是真实现。
+
+### 9.1 35 个实体方法按关注点分簇（本地实测：字段扇出 + 方法体量）
+
+扇出数据：**不能**按「方法带着自己的状态走」切——`FState` 被 11 个实体方法用、
+`FPointerCtl` 10 个、`FModel` 8 个、`FTheme` 8 个，只有 6 个字段（`FCopySink` /
+`FKeybinds` / `FMainX` / `FOnReviewRestore` / `FReviewSessionAccept` / `FTodoSel`）
+是独占的。切法必须**按关注点切、共享状态按地址借**。
+
+可见性一栏决定切法：**private 直接搬走不留转发，public 搬方法体留一行转发**。
+
+| 簇 | 方法（行，**private** / *public*） | 小计 | 归属 |
+|---|---|---:|---|
+| 导航环 | `UpdateNavRing` 33 · `PaintNavRing` 27 · `JumpToRootPos` 20（**三个全 private**） | **80** | 新单元 `session.navring`——**最干净的第一刀** |
+| 帧渲染面 | `RenderComposer` **39** / `RenderViewport` **32** / `RenderSide` **27** / `RenderWorkbenchFrame` **27** / `RenderHint` **17**（五个全 private）+ *`RenderConfirmBox` 23* / *`Render` 15* / *`FrameOverlaysCb` 18* | **198** | 新单元 `session.frame` |
+| 编辑器派发 | `DispatchMsgToEditor` 32（private） | 32 | 并入 `keyroute` |
+| 流式尾部 | *`UpdateStreamingTail`* 28（public） | 28 | 新单元 `session.stream` |
+| 胖转发 | 多数 public，一部分 private | ~219 | 逐个判：能收进控制器的收进去 |
+| 装配 | *`Create`* 88 / *`Destroy`* 22 / *`SetSnapshot`* 42（三个全 public） | 152 | **留在主类**，这是组合根该有的 |
+| 编辑器派发 | `DispatchMsgToEditor` 32 | 32 | 并入 `keyroute` |
+| 流式尾部 | `UpdateStreamingTail` 28 | 28 | 并入 `session.stream` |
+| 胖转发（只碰一个控制器） | `HoverHitAt` 19 / `SelectedText` 13 / `StripHoverButton` 15 / `ApplyMouse` 12 / `ApplyMouseEffect` 10 / `ApplyHoverHighlight` 10 / `ModalSearchJump` 12 / `ConfirmReason` 12 / `AdvanceCopyHint` 11 / `NodeCopyPayload` 11 / `PasteToComposer` 10 / `TreeScrollRegion` 13 / `BuildSlashList` 12 / `SetOptimizeResult` 15 / `ToggleMermaidFold` 10 / `ApplyAction` 10 / `ScrollNowSec` 10 / `ApplyMsg` 13 / `GetRetryCountdownActive` 12 | **219** | 逐个判：能收进控制器的收进去，收不进的留 |
+| 装配（本就属于主类） | `Create` 88 / `Destroy` 22 / `SetSnapshot` 42 | 152 | **留在主类**，这是组合根该有的 |
+
+### 9.2 三仓对照（六维，只研究结构不抄 API）
+
+| 维 | codex | opencode | grok-build | 借鉴 / 拒绝 |
+|---|---|---|---|---|
+| 帧渲染组织 | `Renderable` trait + 组合子（`FlexRenderable`/`ColumnRenderable`），`ChatWidget::as_renderable()` 拼装 `codex-rs/tui/src/render/renderable.rs:186,272`、`src/chatwidget/rendering.rs:9-91` | 无手写帧函数，帧由 opentui renderer 驱动；渲染面按消息部件切函数 `routes/session/index.tsx:1364-2519` | 集中入口 `AgentView::draw`（`render.rs:566`）+ 36 个子 `impl` 模块（`mod.rs:143-190`） | **借鉴**：段渲染器是可独立打开修改的零件。**拒绝** codex 的 trait 组合子——Pascal 没有 trait object 那套表达 |
+| 状态持有 | `App` 60 字段 → `ChatWidget` 170 字段 → `BottomPane`（composer + `view_stack`）`src/chatwidget.rs:549-779` | 22 个 context + 23 层 Provider 嵌套 `context/sync.tsx:71`、`app.tsx:247-349` | `AgentView` 318 字段，一个巨型根持巨型子 `app/agent_view/mod.rs:737` | **借鉴** codex 的两级组合。**拒绝** grok-build 的 318 字段单根——那正是我们要解掉的东西 |
+| 渲染参数传递 | 逐参数传 | props | **`AppRenderParams<'a>` 结构体注入**（`agent_view/render.rs:38-57`），注释自述「Grouped …so the next app-level render fact extends this struct instead of every `draw` call site」 | **借鉴，且直接采用**：帧渲染器要 15 个借用事实，**归一个参数记录**，将来加一个只改这一处 |
+| 输入/派发 | 6 层 if 早返回链（`app/input.rs:10,179` → `chatwidget/interaction.rs:11`），有 focus 栈 `view_stack` `bottom_pane/mod.rs:229` | 声明式 `useBindings({priority})`（全仓仅 6 处）+ **模式栈** `keymap.tsx:54-99` push/pop | 显式三层 bubbling + `KeyOwner` 排序枚举（`key_owner.rs:42`）+ `ActionRegistry::lookup(key, When)` 7 变体精确上下文匹配（`actions/mod.rs:150-167`） | **借鉴** grok-build 的「每层精确上下文匹配、不用通配」（`actions/mod.rs:8-19` 明写）。**拒绝** opencode 的 23 层 Provider——那是 Solid 的实现约束 |
+| 单源纪律 | 无统一声明，只有局部 doc（`chatwidget.rs:19-22`、`app/thread_routing.rs:164`） | **全仓 0 命中** | 真有：`views/modal.rs:306`「single source of truth for dispatch」、`agent_view/render.rs:257`「Single source of truth for context-sensitive shortcuts」、`turn_status.rs:38-40` | **借鉴** grok-build 的显式单源注释。本仓已在做（各单元头「持有什么/不持有什么」+ 纯度段） |
+| 行数纪律 | `AGENTS.md:49-61` 目标 **<500 LoC**、超 ~800 另起模块、**无 clippy 行数 lint**（`clippy.toml` 只有 `disallowed-methods`）；且 `AGENTS.md` 点名 `chatwidget.rs`(2039)「不要往里加独立方法，保持其只做编排」，`app.rs` **已从 2600 级降到 905** | 无 | 无任何行数 lint，最大非测试文件 `views/extensions_modal.rs` 8020 行 | **最关键的一条**：codex 的 `app.rs` 从 2600 降到 905，靠的就是「根只做编排、段渲染搬出去」——**正是本刀要做的事** |
+
+**明确拒绝的**：① 沿用我方 §6.2 那个「转发占行数所以不可达」的错误结论（未经验证的
+借口，比目标本身更该丢掉）；② grok-build 的 318 字段单根 struct；③ opencode 的
+23 层 Provider 嵌套；④ codex 的 trait 组合子在 Pascal 里的硬搬。
+
+### 9.3 落地形态
+
+**落地顺序**：先 `session.navring`（3 个方法**全 private**、80 行、零 public
+影响）——它是本刀最干净的一刀，用来验证「参数记录注入 + 状态按地址借」这套
+手法；手法跑通再上 `session.frame`。
+
+**新单元 `code888.tui.session.navring`**（导航环，3 方法 / 80 行，全 private）：
+注入环状态**指针** + 主题 + 模型 + 响应树**指针** + 渲染器，`TuiSession` 侧
+三个方法直接删掉（private 无外部调用者）。
+
+**新单元 `code888.tui.session.frame`**（帧渲染面，8 方法 / 198 行）：
+
+- 构造注入**一个** `TFrameParams` 记录（照 grok-build `AppRenderParams`）：主题、
+  模型、渲染器、reducer 状态**指针**、响应树**指针**、导航环、跟随锚点、视口
+  **指针**、未读计数、图片像素、左树派发口，以及 4 个控制器实例
+  （subview / confirm / completion / review）。全部借用不转移所有权。
+- 每帧被 reducer 回写的 record（状态 / 树 / 跟随锚点 / 视口）**按指针借**——
+  刀 3 已经踩过一次「按值拷 → 副本停在初值 → 整条鼠标链路静默早退」。
+- 8 个段渲染方法整体搬走，`TuiSession` 留 1 行转发。`Render` 的段顺序不动，
+  帧装配决策仍在主类（组合根该有的），段内绘制决策下沉。
+
+**新单元 `code888.tui.session.navring`**（导航环，3 方法 / ~80 行）：自持无，
+注入环状态**指针** + 主题 + 模型 + 响应树**指针** + 渲染器。
+
+**并入既有单元**：`DispatchMsgToEditor` → `keyroute`；`UpdateStreamingTail` →
+新建 `session.stream` 或并入 `session.input`（开工前按扇出定）。
+
+**胖转发逐个判**：只碰一个控制器字段的，能收进控制器就收进去（控制器里成为私有
+方法，`TuiSession` 留 1 行），需要 public 面的才留转发。
+
+### 9.4 验收
+
+- public 段逐字节零 hunk（`tools/check_public.py`）
+- 门测 916 用例 0 失败，check-modules rc=0，docs-check rc=0
+- 负例：改坏帧段顺序或导航环判据 ⇒ 对应门测转红
+- 真 TTY 两尺寸各 40 帧逐字节相同
+- bench 门 rc=0、阈值文件零改动
+- `session.pas` 目标：2605 → **~1900 行**（本刀只动实体方法，胖转发分批处理）
+
+---
+
+## 10. 不做的事
 
 - 不改 `TuiSession` public API、不改渲染字节
 - 不在搬迁刀里夹带行为改动（重构与行为改动分开提交）
