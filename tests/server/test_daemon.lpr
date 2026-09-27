@@ -1218,7 +1218,13 @@ var
   S2: TTurnStats;       { C8：在飞采样（core 池瞬时积压） }
   SlowP, FastP: TFakeProvider;
   L: ITcpListener;
+  ShutSent: Boolean;
+  { 关停未收束时**故意保活**该池：局部 Ctl 一释放，core 的 join 无超时，
+    accept 循环收不掉就会把「红」变成「整个套件挂死」。}
+  KeepAlive: IThreadPool;
 begin
+  ShutSent := False;
+  KeepAlive := nil;
   SetConnMaxWorkers(POOL_N);      { dispatch 池小 }
   SetConnMaxTurnWorkers(POOL_N);  { turn 池小（修复后与 dispatch 独立） }
   SlowP := nil;
@@ -1291,8 +1297,29 @@ begin
     PoolClientOpen(Shut, L);
     R := ClientSend(Shut, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
     ClientClose(Shut);
+    ShutSent := True;
     Ctl.WaitAllTimeout(10000000000);
   finally
+    { 与 C9 同理：关停必须落在 finally。断言转红会跳过后面的 shutdown，而
+      accept 循环只认那条 RPC —— 不补发，帧退出时 Ctl 的无超时 join 会把
+      「红」变成「整个套件挂死」（实测：异步 turn 放行时 C6 正是这么挂的，
+      主线程停在 platform_thread_join，worker 停在 platform_poller_wait）。}
+    if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
+    begin
+      try
+        PoolClientOpen(Shut, L);
+        ClientSend(Shut,
+          '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+        ClientClose(Shut);
+      except
+      end;
+    end;
+    if Ctl <> nil then
+    begin
+      if not Ctl.WaitAllTimeout(10000000000) then
+        KeepAlive := Ctl;   { 未收束：保活，失败表现为红而非挂死 }
+      Ctl := nil;
+    end;
     { 还原快 fake（避免污染后续用例的 turn 速度） }
     if SlowP <> nil then
     begin
@@ -1374,12 +1401,12 @@ var
   SlowP, FastP: TFakeProvider;
   L: ITcpListener;
   S, S0: TTurnStats;
-  I, J: Int64;
   StartedA, PendingA, StartedB, PendingB: Int64;
+  AsyncPendA, AsyncStartA, AsyncPendB, AsyncStartB: Int64;
   Drift: Int64;
   DoneA, DoneB: Boolean;
   Home: string;
-  Stopped: Boolean;
+  Stopped, ShutSent: Boolean;
   Sh: TClient;
 
   { 跑一档 ATurns 个并发 turn，采样 turn 执行侧两个读数的峰值；返回前
@@ -1387,6 +1414,8 @@ var
   procedure RunTier(const ATurns: Int64;
     out APeakStarted: Int64;
     out APeakPending: Int64;
+    out APeakAsyncPending: Int64;
+    out APeakAsyncStarted: Int64;
     out ADone: Boolean);
   var
     Base: TTurnStats;
@@ -1395,6 +1424,8 @@ var
     Base := TurnStats;
     APeakStarted := 0;
     APeakPending := 0;
+    APeakAsyncPending := 0;
+    APeakAsyncStarted := 0;
     ADone := False;
     SetLength(Cs, ATurns);
     for K := 0 to ATurns - 1 do
@@ -1411,6 +1442,12 @@ var
       S := TurnStats;
       if S.PoolStarted > APeakStarted then APeakStarted := S.PoolStarted;
       if S.PoolPending > APeakPending then APeakPending := S.PoolPending;
+      { K74：续跑/泵池的读数也一并采。turn 池变好看不等于总线程变少——
+        「等模型输出」搬到了这个池，两个数一起看才是真实成本。 }
+      if S.AsyncPending > APeakAsyncPending then
+        APeakAsyncPending := S.AsyncPending;
+      if S.AsyncStarted > APeakAsyncStarted then
+        APeakAsyncStarted := S.AsyncStarted;
       if (S.Completed - Base.Completed) >= ATurns then
       begin
         ADone := True;
@@ -1423,6 +1460,10 @@ var
     S := TurnStats;
     if S.PoolStarted > APeakStarted then APeakStarted := S.PoolStarted;
     if S.PoolPending > APeakPending then APeakPending := S.PoolPending;
+    if S.AsyncPending > APeakAsyncPending then
+      APeakAsyncPending := S.AsyncPending;
+    if S.AsyncStarted > APeakAsyncStarted then
+      APeakAsyncStarted := S.AsyncStarted;
     for K := 0 to High(Cs) do if Cs[K].Conn <> nil then ClientClose(Cs[K]);
     SetLength(Cs, 0);
     TSleep.ForDuration(TDuration.FromMilliseconds(500));
@@ -1448,8 +1489,8 @@ begin
     TSleep.ForDuration(TDuration.FromMilliseconds(200));
 
     { --- 两档并发：N=TIER_A 与 N=TIER_B（差一倍） --- }
-    RunTier(TIER_A, StartedA, PendingA, DoneA);
-    RunTier(TIER_B, StartedB, PendingB, DoneB);
+    RunTier(TIER_A, StartedA, PendingA, AsyncPendA, AsyncStartA, DoneA);
+    RunTier(TIER_B, StartedB, PendingB, AsyncPendB, AsyncStartB, DoneB);
 
     CheckTrue(DoneA, 'tier A all ' + IntToStr(TIER_A) + ' turns completed');
     CheckTrue(DoneB, 'tier B all ' + IntToStr(TIER_B) + ' turns completed');
@@ -1479,8 +1520,12 @@ begin
 
     WriteLn('  C9 两档读数: N=' + IntToStr(TIER_A) + ' PoolStarted=' +
       IntToStr(StartedA) + ' PoolPending=' + IntToStr(PendingA) +
+      ' AsyncStarted=' + IntToStr(AsyncStartA) + ' AsyncPending=' +
+      IntToStr(AsyncPendA) +
       ' | N=' + IntToStr(TIER_B) + ' PoolStarted=' + IntToStr(StartedB) +
-      ' PoolPending=' + IntToStr(PendingB));
+      ' PoolPending=' + IntToStr(PendingB) +
+      ' AsyncStarted=' + IntToStr(AsyncStartB) + ' AsyncPending=' +
+      IntToStr(AsyncPendB));
     if PendingB > PendingA * 3 div 2 then
       WriteLn('  [待收] PoolPending 随 N 涨（' + IntToStr(PendingA) + ' -> ' +
         IntToStr(PendingB) + '）：turn 等模型时仍占着 worker，K70 状态机落地后'
@@ -1492,6 +1537,7 @@ begin
     PoolClientOpen(Sh, L);
     ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
     ClientClose(Sh);
+    ShutSent := True;
     Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
     CheckTrue(Stopped, 'accept loop stopped within 5s after a single ' +
       'control/shutdown');
@@ -1501,6 +1547,32 @@ begin
       GKeepAlive := Ctl;
     Ctl := nil;
   finally
+    { 关停**必须**落在 finally 里。任一断言转红都会跳过后面的 shutdown，
+      而 accept 循环唯一的停机信号就是那条 RPC —— 不发它，帧退出时 Ctl 的
+      **无超时** join 会把「红」变成「整个套件挂死」：实测负例
+      （MAX_PENDING 压到 40）不是转红，而是 400s 门限超时，栈停在
+      platform_thread_join ← TThreadPool.Shutdown ← Ctl 释放，worker 侧停在
+      RunAcceptPollerLoop 的 platform_poller_wait。门必须能**红**，红得干净。}
+    if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
+    begin
+      try
+        PoolClientOpen(Sh, L);
+        ClientSend(Sh,
+          '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+        ClientClose(Sh);
+        ShutSent := True;
+      except
+        { 发不出去也照样往下走：下面的保活兜底会把失败表现成红而不是挂死 }
+      end;
+    end;
+    if Ctl <> nil then
+    begin
+      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
+        GKeepAlive := nil          { 已收束：正常释放，让 core 正常 join }
+      else
+        GKeepAlive := Ctl;         { 未收束：保活，失败表现为红而非挂死 }
+      Ctl := nil;
+    end;
     if SlowP <> nil then
     begin
       FastP := TFakeProvider.Create('fake-reply');
@@ -1508,6 +1580,7 @@ begin
     end;
     SetConnMaxWorkers(0);
     SetConnMaxTurnWorkers(0);
+    SetConnMaxAsyncWorkers(0);
   end;
 end;
 

@@ -14,6 +14,7 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.sync,
+  nextpas.core.thread.intf,   { K74：IThreadPool（异步 turn 的 turn 池） }
   nextpas.core.json.types,
   nextpas.core.json.builder, { 接口签名需 IJsonBuilder（AppendSupersetRows），不下沉 }
   code888.server.rpc,
@@ -29,6 +30,7 @@ uses
   code888.session,
   code888.config,
   code888.runtime,
+  code888.runtime.turn,     { K74：TTurnMachine（异步 turn 的机器） }
   code888.workspace.permission,
   code888.provider;
   { 接口仅留签名必需：实现体专用移实现段（exception/fs/json+value/
@@ -57,6 +59,31 @@ type
     K5b：存储搬运至 agent.documents facet（TAgentDocStore）；此处类型别名
     保兼容，字段由 FDocStore 持有。 }
   TOpenDocument = code888.server.agent.documents.TAgentOpenDocument;
+
+  { K74 异步 turn 的完成载荷。机器终态时由收尾钩子消费，顺序固定：
+    构造响应 → 入 FSink → **归还 session gate** → 释放在飞占位 → 释放本记录。
+    gate 必须由**机器终态**归还而不是由 HandleTurnRun 的 finally 归还——
+    turn 可能挂在流上，帧一返回 gate 就放等于同 session 串行不变量破。
+    Rt 在起机器时抓取：session gate 期间不会有第二个 turn 跑本 session，
+    ReloadEntry 也就无从替换它，故裸指针在此窗口内稳定（FEntries 只增不删
+    不移位，Ent 索引同样稳定）。
+    机器的 owner 票由机器自己在 StopNow 归还，故本记录**不持**机器引用。
+
+    Server 刻意用 **Pointer** 而非 TAgentServer：记录一旦指回装配它的类，
+    两者互相前置，FPC 在 objfpc 模式下解析不出（分段 type、类前置声明、
+    同段先后三种摆法都踩到 "Forward type not resolved TTurnCtx" 与
+    "; expected but . found"）。走 TMethod 绕开类引用也不可行：FPC
+    既不允许方法指针隐式/显式转成 TMethod 形参，`CodePointer(@Method)`
+    还会触发 Internal error 200408162。Pointer 是唯一干净的路子。}
+  PTurnCtx = ^TTurnCtx;
+  TTurnCtx = record
+    Server: Pointer;
+    Rt: TRuntime;
+    SessId: string;
+    Msg: TJsonRpcMessage;
+    Injected: Integer;
+    IdeInjected: Integer;
+  end;
 
 { M12 S10: 注入预算——单文件截断 + 次 turn 总预算（对照 tools 50KB；单源 CODE888_INJECT_*） }
 const
@@ -91,6 +118,11 @@ type
     FConfig: TConfig;
     { M12 S14: 连接出站队列（daemon 异步回投）；nil = 直写 FWriteFn }
     FSink: IConnSink;
+    { K74 异步 turn：泵面（K70 缝，completion 推送 + 续跑回投都往这投）与
+      turn 池（续跑与工具执行回此池，承载真实并发上限）。两者皆 nil = 异步面
+      缺席，turn 走原同步路径（行为不变）。由 daemon 装配时注入。 }
+    FAsyncPump: ILLMPumpSubmit;
+    FTurnPool: IThreadPool;
     { M12 S14: 在飞异步 turn 计数 + 等待（Destroy 等其归零，避免 turn 任务用已释放实例） }
     FInFlight: Integer;
     FInFlightMut: INativeMutex;
@@ -254,6 +286,19 @@ type
     function DocumentCount: Integer;
     { M12 S5: 工具装配开关（默认关；开 → 经 Rt.Assembly.EnablePhase3Tools 装配 + 默认权限）}
     procedure SetToolsEnabled(const AValue: Boolean);
+    { K74：装配异步面（泵面 + turn 池）。传 nil 泵面 = 关闭异步，turn 走原
+      同步路径。daemon 在建 Server 后立刻注入。 }
+    procedure SetAsyncPump(const APump: ILLMPumpSubmit; const APool: IThreadPool);
+    { K74：续跑段包裹——把 hook 事件的进程级路由装回本连接。续跑跑在别的池
+      线程上（不经 RunTurnAsync），不装则续跑段里的 tool hook 路由到别的连接
+      或直接丢。
+      实现刻意是**普通过程**而非方法：签名里 AOwner 已经带了宿主实例，
+      方法指针没有额外好处，而 FPC 在这条链上对方法指针形参的处理不稳
+      （内联时直接 Internal error 200408162，拆出独立方法后才编过）。}
+    { K74：起异步 turn（见实现段注释的三种返回语义） }
+    function StartTurnMachine(const AMsg: TJsonRpcMessage;
+      const Ent: TAgentEntryHandle; const SessId, AText: string;
+      const AInjected, AIdeInjected: Integer; out AErrMsg: string): Boolean;
     { M12 S5: provider 注入（测试）；nil = fake 兜底 }
     procedure SetProviderOverride(const AProvider: TLLMProvider);
     { M13×D-Deep7 刀 9: 生效档位（config 提取；nil → ppUnspecified；坏值 →
@@ -281,6 +326,7 @@ type
       全程不等待，绝不阻塞 reactor。 }
     procedure FreeDeferred;
   end;
+
 
 { 适配 TJsonRpcHandler（AUserData = TAgentServer） }
 procedure AgentHandlerProc(const AMsg: TJsonRpcMessage;
@@ -333,6 +379,7 @@ uses
   code888.server.auth,
   code888.server.superset;
 
+
 { C5 缺陷 A：TAgentServer 析构累计（Destroy 自增；门测读）。 }
 var
   GAgentServerFreed: Int64;
@@ -349,6 +396,7 @@ begin
     GAgentServerFreedMut.Release;
   end;
 end;
+
 
 procedure TAgentServer.RetainInFlight;
 begin
@@ -638,6 +686,20 @@ end;
 procedure TAgentServer.SetProviderOverride(const AProvider: TLLMProvider);
 begin
   FProviderOverride := AProvider;
+end;
+
+procedure TAgentServer.SetAsyncPump(const APump: ILLMPumpSubmit;
+  const APool: IThreadPool);
+begin
+  FAsyncPump := APump;
+  FTurnPool := APool;
+end;
+
+procedure TurnSegmentEnter(AOwner, AData: Pointer);
+begin
+  { GAgentNotifier 是 threadvar（M12 S12：多连接并发下每 worker 线程独立）。
+    续跑跑在别的池线程上，不装则续跑段里的 tool hook 路由到别的连接或丢。}
+  GAgentNotifier := TAgentServer(AOwner);
 end;
 
 procedure TAgentServer.ApplyEntryToolsLocal(var AEntry: TAgentEntry);
@@ -2019,6 +2081,110 @@ begin
   Result := InjB.ToString;
 end;
 
+{ K74 异步分支：起机器、装续跑段包裹、挂收尾钩子。
+  True = 已交出去（gate/响应/在飞占位由机器终态回调接管，本方法不碰 gate）；
+  False + AErrMsg<>'' = 起机器抛了错（已在内部回收在飞与完成记录）；
+  False + AErrMsg='' = 异步面缺席或队列空（调用方走原同步路）。
+  引用纪律：RetainInFlight 与完成记录同生共死——起成了就等收尾钩子来收，
+  没起成就当场一并回收，两条路都不漏。}
+procedure TurnMachineDoneTramp(AData: Pointer);
+var
+  C: PTurnCtx;
+  Srv: TAgentServer;
+  AResponse: TJsonRpcMessage;
+  HasResp: Boolean;
+  Snapshot: TSessionSnapshot;
+  B: IJsonBuilder;
+  F, Text: string;
+  I: Integer;
+begin
+  C := PTurnCtx(AData);
+  if C = nil then
+    Exit;
+  Srv := TAgentServer(C^.Server);
+  HasResp := False;
+  AResponse := Default(TJsonRpcMessage);
+  { ① 构造响应。读 C^.Rt（起机器时抓取，gate 期间稳定），不重查 FEntries。 }
+  if Srv.FSink <> nil then
+    try
+      Snapshot := C^.Rt.GetState;
+      B := JsonBuilder(32);
+      B.BeginObject;
+      B.Key('assistant');
+      Text := '';
+      for I := Snapshot.MessageCount - 1 downto 0 do
+        if Snapshot.Messages[I].Role = mrAssistant then
+        begin
+          if Length(Snapshot.Messages[I].Parts) > 0 then
+            Text := Snapshot.Messages[I].Parts[0].Text;
+          Break;
+        end;
+      B.Str(Text);
+      B.Key('injected');
+      B.Int(C^.Injected);
+      B.Key('ide_injected');
+      B.Int(C^.IdeInjected);
+      B.EndObject;
+      RespondResult(C^.Msg, B.ToString, AResponse, HasResp);
+    except
+      on E: TObject do
+        RespondError(C^.Msg, JSONRPC_INTERNAL_ERROR,
+          'turn failed: ' + CurrentExceptionMessage, AResponse, HasResp);
+    end;
+  { ② 入出站队列（响应走连接 reactor 泵，线程安全） }
+  if (Srv.FSink <> nil) and HasResp then
+  begin
+    F := FramePayload(EncodeJsonRpcMessage(AResponse));
+    if Length(F) > 0 then
+      Srv.FSink.Enqueue(F);
+  end;
+  { ③ 归还 session gate（整段 turn 期间由机器持有） }
+  if Srv.FGates <> nil then
+    Srv.FGates.Release(C^.SessId);
+  { ④ 释放在飞占位（Destroy 等它归零）。机器的 owner 票由机器自己在
+    StopNow 归还（钩子跑完之后），故此处不碰机器。 }
+  Srv.ReleaseInFlight;
+  Dispose(C);
+end;
+
+function TAgentServer.StartTurnMachine(const AMsg: TJsonRpcMessage;
+  const Ent: TAgentEntryHandle; const SessId, AText: string;
+  const AInjected, AIdeInjected: Integer; out AErrMsg: string): Boolean;
+var
+  Ctx: PTurnCtx;
+begin
+  Result := False;
+  AErrMsg := '';
+  if (FAsyncPump = nil) or (FTurnPool = nil) then
+    Exit;
+  RetainInFlight;
+  New(Ctx);
+  Ctx^.Server := Self;
+  Ctx^.Rt := FEntries[Ent].Rt;
+  Ctx^.SessId := SessId;
+  Ctx^.Msg := AMsg;
+  Ctx^.Injected := AInjected;
+  Ctx^.IdeInjected := AIdeInjected;
+  try
+    FEntries[Ent].Rt.SetProvider(EnsureProvider);
+    FEntries[Ent].Rt.SetTurnSegment(@TurnSegmentEnter, Self, nil);
+    Result := FEntries[Ent].Rt.RunTurnMachine(AText, FAsyncPump, FTurnPool,
+      @TurnMachineDoneTramp, Ctx);
+  except
+    on E: TObject do
+    begin
+      AErrMsg := CurrentExceptionMessage;
+      Dispose(Ctx);
+      ReleaseInFlight;
+      Exit;
+    end;
+  end;
+  if Result then
+    Exit;   { 交出去了：gate/响应/在飞归收尾钩子 }
+  Dispose(Ctx);
+  ReleaseInFlight;
+end;
+
 function TAgentServer.HandleTurnRun(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
   const P: TJsonValue; const SessId: string;
@@ -2030,6 +2196,8 @@ var
   Text: string;
   ReqProfile, ReqSandbox, IdErr: string;
   Injected, IdeInjected, I: Integer;
+  GateHeld, AsyncHanded: Boolean;
+  ErrMsg: string;
 begin
   Result := False;
   if AMsg.Method <> 'code888/turn/run' then
@@ -2048,8 +2216,13 @@ begin
   Text := BuildInjectedText(P, Ent, Text, Injected);
   { P2（surpass-final §5 刀 16）：IDE 上下文注入（空上下文零拷贝零行为变化） }
   Text := BuildIdeInjectedText(Text, IdeInjected);
+  GateHeld := False;
+  AsyncHanded := False;
   if FGates <> nil then
+  begin
     FGates.Acquire(SessId);
+    GateHeld := True;
+  end;
   try
     if DiskHasMoreEvents(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId,
       FEntries[Ent].LoadedEvents) then
@@ -2060,20 +2233,46 @@ begin
       RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
       Exit;
     end;
-    try
-      FEntries[Ent].Rt.SetProvider(EnsureProvider);
-      FEntries[Ent].Rt.RunTurnText(Text);
-    except
-      on E: ERuntimeError do
-      begin
-        RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
-          'turn failed: ' + E.Message, AResponse, AHasResponse);
-        Exit;
+    { K74 异步面：turn 状态机带泵面起跑，首段（准备+建流）跑完即返回。
+      **gate 不在这里归还**——turn 可能挂在流上，帧一返回就放 gate 等于同
+      session 串行不变量破；gate/响应/在飞占位三者一并交给机器终态回调。
+      细节抽成 StartTurnMachine：内联进来会让本过程过大，FPC 在这条链上
+      直接崩（Internal error 200408162），拆开既绕开也更好读。}
+    ErrMsg := '';
+    if StartTurnMachine(AMsg, Ent, SessId, Text, Injected, IdeInjected,
+      ErrMsg) then
+      AsyncHanded := True
+    else if ErrMsg <> '' then
+    begin
+      { 起机器就炸：自兜成一条错误响应（gate 由 finally 归还） }
+      RespondError(AMsg, JSONRPC_INTERNAL_ERROR, 'turn failed: ' + ErrMsg,
+        AResponse, AHasResponse);
+      Exit;
+    end
+    else
+    begin
+      { 异步面缺席或没起成：原同步路，语义不变 }
+      try
+        FEntries[Ent].Rt.SetProvider(EnsureProvider);
+        FEntries[Ent].Rt.RunTurnText(Text);
+      except
+        on E: ERuntimeError do
+        begin
+          RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
+            'turn failed: ' + E.Message, AResponse, AHasResponse);
+          Exit;
+        end;
       end;
     end;
   finally
-    if FGates <> nil then
+    { 只有**没交出去**的路径才在这里归还 gate；交出去的那条由收尾钩子归还。}
+    if GateHeld and (not AsyncHanded) and (FGates <> nil) then
       FGates.Release(SessId);
+  end;
+  if AsyncHanded then
+  begin
+    { 响应由收尾钩子异步给出，这里不构造（HasResponse 留 False） }
+    Exit;
   end;
   Snapshot := FEntries[Ent].Rt.GetState;
   B := JsonBuilder(32);
@@ -2255,6 +2454,13 @@ end;
 { M12 S14: 异步 turn——在当前（池任务）线程执行 Handle 并响应入 FSink。
   由 daemon 在读到 turn/run 时提交池任务调用；读循环因此不阻塞。
   Handle 的 turn 分支已过门闩（同 session 串行）；事件经 FSink 入队（线程安全）。 }
+{ K74 异步 turn 收尾：机器终态时在**池 worker** 上跑（不是 reactor、也不是
+  读帧线程）。四件事一次做完，任一失败都不许把剩下三件吞掉：
+  ① 读快照构造响应（与同步路径同源：取最后一条 assistant 文本）；② 入出站
+  队列（FSink 线程安全）；③ 归还 session gate；④ 释放在飞占位。
+  ③④ 是**活性契约**——Server.Destroy 等在飞归零，gate 等下一轮同 session 的
+  turn；漏任一个都会表现为「连接永远不释放」或「同 session 卡死」。}
+
 procedure TAgentServer.RunTurnAsync(const AMsg: TJsonRpcMessage);
 var
   AResponse: TJsonRpcMessage;

@@ -700,6 +700,81 @@ OnStreamEnd（泵线程，已存在的 K70 缝）
 
 ###### 6.8.2.6.5 验收判据（门测已经就位）
 
+##### §6.8.2.6.7 落地状态（2026-09-27 更新，如实记账）
+
+**已落地（编译过 + 门禁绿）**
+
+- `TRequestMachine`（`code888.runtime.request`）：7 相状态机
+  `rqOuter/rqBuild/rqStream/rqFold/rqOuterWait/rqInnerWait/rqEnd`，
+  同步与异步两条驱动路共用**同一份**累积（`TDeltaAccum`）与**同一份**
+  重试/压缩/折叠判定。**引用计数 + 驱动互斥**（`FRefs`/`FRefMut`/
+  `FDriveMut`）：注册推送时留一票给续跑，续跑结束归还；`Drive` 与
+  `OnWake` 互斥。
+- `TTurnMachine`（`code888.runtime.turn`）：5 相堆上状态机
+  `tmPrepare/tmInfer/tmAfterInfer/tmTools/tmDone`，14 个原局部量上堆
+  + 4 个推理站点 + 提前收尾标志。`TTurnRunner.Run` 是它的**同步驱动**
+  （泵面 nil ⇒ 永不挂起），所以 turn 编排只有一份实现，另外 4 处调用方
+  语义逐字不变。
+- `ILLMCompletionPush` 推送面、daemon 侧 `TPoolPump` 适配、续跑池的
+  **关停次序硬约束**（必须最后关：core `TThreadPool.Shutdown` 会把队列里
+  未派发的任务**静默丢弃**，挂在流上的 turn 等的正是一个续跑任务）。
+- 测缝修正：`TFakeProvider` 的模拟延迟从 `ChatCompletion` 挪到
+  `NextDelta`。旧版形状是**反的**——真实适配器（`ChatCompletionOpts`）建流
+  只等到响应头（RoundTrip 在 feeder 线程上），整段模型响应都发生在
+  `TLSSECompletion.NextDelta` 的 `FReader.Read`。旧 fake 把延迟堆在建流那一
+  瞬、流本身零耗时，于是 C9 量到的排队来自错误的缝：K70 推送缝即使完全落地
+  那个读数也不会动。**不修这一条，后面所有的数都是白测。**
+
+**未放行：agent 层交接（已落地但默认关）**
+
+装配链全部写好并编译通过（`RunTurnMachine` 过 queue 端口 → cluster →
+turn 机器挂起 → `OnStreamEnd` 回投 → 续跑回 turn 池 → 收尾钩子归还
+gate/响应/在飞占位），但端到端跑 **C6** 会把 accept 循环卡在关停外：
+
+```
+主线程  TAgentServer(C6) → Ctl 释放 → core TThreadPool.Shutdown → 无限 join
+worker  ServeAcceptTask → RunAcceptPollerLoop → platform_poller_wait
+        （daemon.pas:982，每 ACCEPT_WAIT_SLICE_MS=200ms 重判一次 StopEv）
+其余 10 个池 worker 全在 WorkerProc 的 condvar 上空等
+```
+
+即 `control/shutdown` 没能把停机标志置上（未定位）。**故不放行**：装配点
+（`ReactorAttachConn`）不注入泵面 ⇒ Server 走原同步路径，turn 行为与 C9
+读数都与本刀之前一致。开关 `SetAsyncTurnEnabled` 默认 `false`。
+放行条件：C6 与 C9 全绿，且 accept 循环在并发 turn 下能按 200ms 切片收束。
+
+**这轮尝试顺带修掉的两个真缺陷（都已进代码）**
+
+1. **请求机器的释放后访问**：`DoStream` 里 `if FAcc.Ended` 崩在已释放对象上
+   （栈 `RequestMachineResumeTramp → OnWake → StepBody → DoStream`）——流在
+   泵线程上还没结束，turn 机器可能已收尾析构。改为引用计数，机器的生死不再
+   挂在 turn 机器上。
+2. **续跑与首段的并发驱动**：泵可能在首段 `Drive` 还没返回时就回投，两段并发
+   跑同一台状态机。加 `FDriveMut` 互斥（首段必然先返回放锁，不自死锁）。
+
+**负例实测（证明排队断言不是摆设）**
+
+`MAX_PENDING` 从 `TIER_B`(=128) 压到 **40**（真实读数 64/128 都越界）重跑：
+
+```
+x turn threads bounded by pool (C9) (6.08s)
+  tier A queue within current ceiling (64 <= 40)
+30 passed, 1 failed, 0 skipped        ← 干净转红，且套件继续跑完
+```
+
+**此前两次「负例没转红」不是环境问题，是门自己的缺陷**：C6/C9 的
+`control/shutdown` 原本写在用例主体里，任一断言转红都会跳过它，而 accept
+循环**只认那条 RPC** —— 不发它，帧退出时 `Ctl` 的无超时 join 永不返回，
+表现为「400s 门限超时」而非红。关停已移进 `finally`（未收束就保活该池），
+门这才**能红**。C6 同款加固一并做了。
+
+**C9 现状：排队仍随 N 涨，差距未关**
+
+`N=64 → PoolStarted=8, PoolPending=64`；
+`N=128 → PoolStarted=8, PoolPending=128`。
+`PoolStarted` 两档持平（8==8，容差 1）**这一条已达成**；`PoolPending` 与 N
+成正比**未达成**——因为异步面没放行，turn 仍在等模型输出时整段占着 worker。
+
 `tests/server/test_daemon.lpr` 的 C9 已是**两档并发**门（`TIER_A=64` /
 `TIER_B=128`，差一倍；档位从 128/256 降到 64/128 的原因见 server CONTRACT
 §3.2 C9 行——384 条连接在共享机上会间歇性挂死 accept 循环，192 条是稳定规模），

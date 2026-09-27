@@ -45,6 +45,8 @@ uses
   code888.runtime.sched,
   code888.tools.flock,
   code888.runtime.steer,
+  code888.runtime.turn,       { K74：TTurnMachine（异步 turn 的机器） }
+  code888.runtime.request,    { K74：TProcDone（机器收尾钩子签名） }
   code888.runtime.ports;
 
 type
@@ -124,6 +126,12 @@ type
     { 登记簿 Id 源 }
     function SubagentIdSource(const APrefix: string): string;
     procedure RunOneTurn(const UserMessage: TMessage);
+    { K74 异步面：同一台机器的带泵面驱动（队列端口回调）。只回报「起没起
+      成」——**不把机器指针回传**：机器可能在首段就跑完并自毁，回传它等于
+      把悬垂指针交给调用方（调用方其实也不需要，owner 票由收尾钩子归还）。 }
+    function DoRunTurnMachine(const UserMessage: TMessage;
+      const APump: ILLMPumpSubmit; const APool: IThreadPool;
+      AOnDone: TProcDone; AOnDoneCtx: Pointer): Boolean;
     function NowTs: string;
   public
     constructor Create;
@@ -191,6 +199,13 @@ type
     procedure EnableSessionPersist(const AHome, AWorkspaceKey: string); deprecated 'use Assembly.EnableSessionPersist; REMOVAL_IN next-round';
 
     procedure RunTurnText(const UserText: string);
+    { K74 异步：起机器跑首段即返回。False = 队列空 或 异步面未绑定
+      （调用方退回 RunTurnText，语义不变）。}
+    function RunTurnMachine(const UserText: string;
+      const APump: ILLMPumpSubmit; const APool: IThreadPool;
+      AOnDone: TProcDone; AOnDoneCtx: Pointer): Boolean;
+    { K74：装续跑段包裹（hook 事件等线程侧路由在续跑段要被装回来） }
+    procedure SetTurnSegment(AProc: TProcSegment; AOwner, AData: Pointer);
     procedure RunTurnMessage(const UserMessage: TMessage);
     procedure Cancel;
     { M8 S14: 线程安全取消请求（server 异步 cancel 用）；见私有 RequestCancel }
@@ -300,6 +315,9 @@ begin
     { 五端口装配（借用簇 + 宿主上下文回调） }
     FQueue := TRuntimeQueuePort.Create(FCluster, @BoundSession, @NowTs,
       @RunOneTurn);
+    { K74 异步面：同一台机器的带泵面驱动（缺席则 RunNextMachine 返 False，
+      调用方退回同步路径，语义不变） }
+    FQueue.BindTurnMachine(@DoRunTurnMachine);
     FSteer := TRuntimeSteerPort.Create(FCluster, @BoundSession, @NowTs);
     FJobs := TRuntimeJobsPort.Create(FCluster, @BoundSession, @NowTs);
     FSubagents := TRuntimeSubagentPort.Create(FCluster);
@@ -624,6 +642,51 @@ begin
   { M8 ①: admit + promote 队首——队列为空时等价原「立即跑」语义（经端口） }
   FQueue.AdmitText(UserText);
   FQueue.RunNext;
+end;
+
+{ K74 异步：admit + 交给异步面跑首段。False = 队列空 或 异步面未绑定。 }
+function TRuntime.RunTurnMachine(const UserText: string;
+  const APump: ILLMPumpSubmit; const APool: IThreadPool;
+  AOnDone: TProcDone; AOnDoneCtx: Pointer): Boolean;
+begin
+  Result := False;
+  RequireBound;
+  FQueue.AdmitText(UserText);
+  Result := FQueue.RunNextMachine(APump, APool, AOnDone, AOnDoneCtx);
+end;
+
+function TRuntime.DoRunTurnMachine(const UserMessage: TMessage;
+  const APump: ILLMPumpSubmit; const APool: IThreadPool;
+  AOnDone: TProcDone; AOnDoneCtx: Pointer): Boolean;
+var
+  LOrd: Integer;
+  LStr: string;
+begin
+  Result := False;
+  { 同步面 RunOneTurn 的等价门校验（同一判据，不重写规则） }
+  RequireBound;
+  if FProvider = nil then
+    raise ERuntimeError.Create('RunTurn requires SetProvider');
+  LOrd := FCluster.GetStateOrd;
+  LStr := FCluster.GetStateStr;
+  if not (TAgentState(LOrd) in [asIdle, asCancelled, asFailed, asCompleting]) then
+    raise ERuntimeError.Create('illegal turn from state ' + LStr);
+  if TAgentState(LOrd) = asCompleting then
+    SetState(asIdle);
+  try
+    { 机器可能在首段就跑完并自毁，故只回「起没起成」，不回机器指针 }
+    Result := FCluster.RunTurnMachine(UserMessage, APump, APool,
+      AOnDone, AOnDoneCtx) <> nil;
+  except
+    on E: EClusterRuntimeError do
+      raise ERuntimeError.Create(E.Message);
+  end;
+end;
+
+procedure TRuntime.SetTurnSegment(AProc: TProcSegment; AOwner, AData: Pointer);
+begin
+  if FCluster <> nil then
+    FCluster.SetTurnSegment(AProc, AOwner, AData);
 end;
 
 class procedure TRuntimeTestHook.Drain(ARt: TRuntime;

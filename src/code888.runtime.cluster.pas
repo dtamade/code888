@@ -196,6 +196,13 @@ type
       out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMs: TInt64Array; AAbortOnCancel: Boolean = False);
     procedure RunTurn(const AUserMessage: TMessage);
+    { K74 异步 turn：起机器并跑首段即返回（挂起时返回机器供上层持有）。
+      与 RunTurn 同一台机器、同一份判定；差异只在**带泵面**于是能在流上挂起。}
+    function RunTurnMachine(const AUserMessage: TMessage;
+      const APump: ILLMPumpSubmit; const APool: IThreadPool;
+      AOnDone: TProcDone; AOnDoneCtx: Pointer): TTurnMachine;
+    { K74：装续跑段包裹（宿主用它把线程侧路由装回续跑段） }
+    procedure SetTurnSegment(AProc: TProcSegment; AOwner, AData: Pointer);
   end;
 
 implementation
@@ -1050,6 +1057,30 @@ begin
     on E: ERuntimeError do
       raise EClusterRuntimeError.Create(E.Message);
   end;
+end;
+
+function TRuntimeCluster.RunTurnMachine(const AUserMessage: TMessage;
+  const APump: ILLMPumpSubmit; const APool: IThreadPool;
+  AOnDone: TProcDone; AOnDoneCtx: Pointer): TTurnMachine;
+begin
+  Result := nil;
+  if FCTurnRunner = nil then
+    raise EClusterRuntimeError.Create('Turn runner not initialized');
+  MaybeCheckpointPrompt;
+  try
+    Result := FCTurnRunner.RunMachine(AUserMessage, APump, APool, AOnDone,
+      AOnDoneCtx);
+  except
+    on E: ERuntimeError do
+      raise EClusterRuntimeError.Create(E.Message);
+  end;
+end;
+
+procedure TRuntimeCluster.SetTurnSegment(AProc: TProcSegment; AOwner,
+  AData: Pointer);
+begin
+  if FCTurnRunner <> nil then
+    FCTurnRunner.SetSegment(AProc, AOwner, AData);
 end;
 
 end.

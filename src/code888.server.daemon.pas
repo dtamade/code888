@@ -98,6 +98,8 @@ procedure SetConnMaxWorkers(AMax: Integer);
 procedure SetConnMaxTurnWorkers(AMax: Integer);
 { K74：续跑/泵池上限注入（0=自适应；负值归零；门测可配固定值） }
 procedure SetConnMaxAsyncWorkers(AMax: Integer);
+{ K74：异步 turn 放行开关（默认关；见实现处说明） }
+procedure SetAsyncTurnEnabled(AValue: Boolean);
 function ConnMaxWorkers: Integer;
 
 { C3：MaxConns 在途上限注入（0=不限；负值归零；调用期解引，下次建循环生效） }
@@ -138,6 +140,12 @@ type
       全在等 feeder。44 核 × 256 并发实测约为 44 + 44 = 88 线程，而非 44。
       turn 异步化后 PoolPending 归零，FeederLive 就是唯一的线程成本项。 }
     FeederLive: Int64;
+    { K74：续跑/泵池的瞬时积压与已启动 worker 数。turn 侧 PoolPending 归零后，
+      「等模型输出」这段搬到了这里（推送面任务 + 折叠交接）。它与 FeederLive
+      一起构成**真实线程成本**，两个数一起看才不会被「turn 池变好」误导——
+      只盯 turn 池等于拿指标当政绩。 }
+    AsyncPending: Int64;
+    AsyncStarted: Int64;
   end;
 function TurnStats: TTurnStats;
 { C4：连接池已启动 worker 数快照（门测 TC-MS-007 上界锚点；GPool=nil 即 0） }
@@ -220,6 +228,17 @@ end;
 var
   GAsyncPool: IThreadPool;
   GAsyncPump: ILLMPumpSubmit;
+  { K74 放行开关。装配链（turn 机器挂起/回投/续跑/收尾）已落地并编译通过，
+    但端到端跑 C6 会把 accept 循环卡在关停外（根因未定位，见
+    ReactorAttachConn 处的完整栈证据），故**默认关**：不注入泵面 ⇒ Server 走
+    原同步路径，turn 行为与 C9 读数都与本刀之前一致。置 true 即放行。}
+  GAsyncTurnEnabled: Boolean = False;
+
+{ K74 放行开关注入（门测/排障用；默认关） }
+procedure SetAsyncTurnEnabled(AValue: Boolean);
+begin
+  GAsyncTurnEnabled := AValue;
+end;
 
 { C1 连接层固定 worker 池：上限恒定，不随连接数涨。
   默认 0 = 自适应（core platform_cpu_count，按需启动）；显式值覆盖。
@@ -321,11 +340,12 @@ end;
 
 function TurnStats: TTurnStats;
 var
-  LPool: IThreadPool;
+  LPool, LAsync: IThreadPool;
 begin
   { 锁序单向：先在 StatsMu 外取 core 池读数（池有自己的锁），再取 StatsMu。
     两把锁不得交叉持有，否则与 turn 任务侧「先 StatsMu 后池」的路径互锁。 }
   LPool := GPool;
+  LAsync := GAsyncPool;
   StatsMu.Acquire;
   try
     Result.Submitted := GTurnsSubmitted;
@@ -348,6 +368,14 @@ begin
   end;
   { feeder 计数在 StatsMu 之外取：它是 provider 的全局计数，自带同步。 }
   Result.FeederLive := SSEFeederLiveCount;
+  { K74 续跑/泵池读数：与上面同一把「先池后 StatsMu」的锁序，自带池锁。 }
+  Result.AsyncPending := 0;
+  Result.AsyncStarted := 0;
+  if LAsync <> nil then
+  begin
+    Result.AsyncPending := LAsync.PendingCount;
+    Result.AsyncStarted := LAsync.StartedWorkerCount;
+  end;
 end;
 
 function StatsMu: INativeMutex;
@@ -1119,9 +1147,13 @@ begin
   Pool := ThreadPool(GConnMaxWorkers);
   GPool := ThreadPool(GTurnMaxWorkers);
   { K74：续跑/泵池（跑「折叠已就绪」交接 + 推送面任务；不跑工具）。
-    关停时**最后**关——见 finally 段的次序注释。 }
-  GAsyncPool := ThreadPool(GAsyncMaxWorkers);
-  GAsyncPump := TPoolPump.Create(GAsyncPool);
+    只在**已放行**时建：开关关着就不占着这批 worker 空转。关停时**最后**
+    关——见 finally 段的次序注释。 }
+  if GAsyncTurnEnabled then
+  begin
+    GAsyncPool := ThreadPool(GAsyncMaxWorkers);
+    GAsyncPump := TPoolPump.Create(GAsyncPool);
+  end;
   Gates := TSessionGateTable.Create;
   StopEv := Event;
   GStopEvent := StopEv;
@@ -1292,6 +1324,23 @@ begin
   Ctx^.Drain := DrainNew(Ctx^.Sink, AConn, Ctx^.Server);
   if AToolsEnabled then
     Ctx^.Server.SetToolsEnabled(True);
+  { K74 异步 turn：泵面 + turn 池的装配点，**当前刻意不注入**。
+    装配链（turn 机器在流上挂起 → OnStreamEnd 回投 → 续跑回 turn 池 → 收尾
+    钩子归还 gate/响应/在飞）已全部落地且编译通过，但端到端跑 C6 会把
+    accept 循环卡在关停外：实测 test_daemon 停在 C6 的 `Ctl` 释放 →
+    core TThreadPool.Shutdown → 无限 join，worker 侧停在
+    `RunAcceptPollerLoop` 的 `platform_poller_wait`（daemon.pas:982）——
+    它每 ACCEPT_WAIT_SLICE_MS=200ms 重判一次 StopEv 仍不退出，即
+    `control/shutdown` 没能把停机标志置上。根因未定位，**故不放行**：不注入
+    泵面 ⇒ Server 走原同步路径，turn 行为与 C9 读数都保持本刀之前的样。
+    排查入口（都已就位，可直接打）：
+      · `TAgentServer.StartTurnMachine`（三态：已交出/起机器抛错/未起成）
+      · `TurnMachineDoneTramp`（gate + 响应 + 在飞 的归还顺序）
+      · `TRequestMachine` 的引用计数与 FDriveMut（DoStream 释放后访问已修）
+    放行条件：C6 与 C9 全绿，且 accept 循环在并发 turn 下能按 200ms 切片
+    收束。 }
+  if GAsyncTurnEnabled and (GAsyncPump <> nil) and (GPool <> nil) then
+    Ctx^.Server.SetAsyncPump(GAsyncPump, GPool);
   { 关停收尾：循环退出时摘除全部在挂 ctx（EOF/错/关停同路）。存量 drain
     任务由 GPool.Shutdown 等结束；Server 释放走 FreeDeferred（reactor 不
     等在飞，由最后退出的 drain/turn 任务释放——绝不阻塞 reactor）。 }

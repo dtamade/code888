@@ -139,6 +139,12 @@ type
     私有能力面驱动——两者互相引用，故先声明后展开。 }
   TTurnMachine = class;
 
+  { 续跑段包裹回调：上层用它把「本段该有的线程侧路由」装上，再驱动机器。
+    为什么需要：hook 事件经进程级 GAgentNotifier 回到具体连接，而续跑段跑在
+    **另一个池线程**上——不装的话，续跑段里的 tool hook 会路由到错误的连接
+    （或 nil，事件直接丢）。方法而非普通过程，宿主自解、无需下转转换。 }
+  TProcSegment = procedure(AOwner, AData: Pointer);
+
   { K74 异步 turn 编排的相与推理站点。 }
   TTurnPhase = (tmPrepare, tmInfer, tmAfterInfer, tmTools, tmDone);
   TInferSite = (isFirst, isSteer, isJobs, isRound);
@@ -166,6 +172,11 @@ type
     FFin: IFinishHost;
     FTeam: ITeamHost;
     FSub: ISubagentHost;
+    { K74：续跑段包裹（宿主装线程侧路由，见 TProcSegment）。runner 长于任一
+      turn，机器从 runner 读，故只需装配一次。nil = 不包裹（宿主无此需求）。}
+    FSegment: TProcSegment;
+    FSegmentOwner: Pointer;
+    FSegmentData: Pointer;
     { E3：文件 lane 双门持有（AcquireFileLane 占位，ReleaseFileLane 归还；
       跨 RunOneToolCall 调用对：通道位 + 路径锁位） }
     FFileGateHeld: Boolean;
@@ -198,10 +209,14 @@ type
       并**不带泵面**驱动到底——rqStream 因此永不挂起，turn 编排只有这一份
       实现，不存在「同步一份、异步一份」的漂移面。 }
     procedure Run(const AUserMessage: TMessage);
-    { 异步驱动：带泵面起机器，首段跑完返回。True=本轮已跑完（无需续跑）；
-      False=挂在流上等 OnStreamEnd 回投（调用方可安全归还执行线程）。 }
+    { 异步驱动：带泵面起机器、挂好收尾钩子、再跑首段即返回。返回的机器由
+      调用方持有 owner 票（终态时由收尾钩子归还）；返回 nil 表示宿主未提供
+      泵面（同步路），调用方应改走 Run。 }
     function RunMachine(const AUserMessage: TMessage;
-      const APump: ILLMPumpSubmit; const ATurnPool: IThreadPool): TTurnMachine;
+      const APump: ILLMPumpSubmit; const ATurnPool: IThreadPool;
+      AOnDone: TProcDone; AOnDoneCtx: Pointer): TTurnMachine;
+    { K74：装续跑段包裹（续跑跑在别的池线程上，宿主用它装线程侧路由） }
+    procedure SetSegment(AProc: TProcSegment; AOwner, AData: Pointer);
   end;
 
   { K74 异步 turn：一次 turn 编排在**栈帧之外**可恢复。
@@ -254,11 +269,13 @@ type
     procedure DoTools;
     procedure DoFinish;
     procedure SnapshotMsgs;
-    { 终态：置完成 + 触发收尾钩子（钩子由上层归还 owner 票）。
-      **本方法不自行释放**——调用链上层此刻仍在栈上，自毁会造成释放后
-      访问。引用由「驱动方持执行票 + owner 票在钩子里归还」两票配平，
-      见 Run / RunMachine / TurnMachineTask。 }
+    { 终态：置完成 + 触发收尾钩子 + 归还 owner 票。调用链上层此刻仍在栈上，
+      故自毁只发生在**驱动方归还执行票**之后；引用两票配平（owner 票在
+      StopNow 归还，执行票在 Run / RunMachine / TurnMachineTask 归还）。 }
     procedure StopNow;
+    { 续跑段包裹：装/卸宿主侧的线程侧路由。宿主未装包裹时都是 no-op。 }
+    procedure EnterSegment;
+    procedure LeaveSegment;
   public
     constructor Create(ARunner: TTurnRunner; const AUserMsg: TMessage;
       const APump: ILLMPumpSubmit; const ATurnPool: IThreadPool);
@@ -971,7 +988,14 @@ var
 begin
   M := TTurnMachine(AData);
   try
-    M.Drive;
+    { 续跑跑在**别的池线程**上，宿主侧的线程路由（hook 事件回连）必须重装，
+      否则续跑段里的 tool hook 会路由到别的连接或直接丢。}
+    M.EnterSegment;
+    try
+      M.Drive;
+    finally
+      M.LeaveSegment;
+    end;
   finally
     M.ReleaseOne;   { 归还提交那一票 }
   end;
@@ -997,7 +1021,10 @@ end;
 
 destructor TTurnMachine.Destroy;
 begin
-  FInfer.Free;
+  { 请求机器是引用计数的：这里归还**创建者**那一票。挂在流上的那些票由泵的
+    续跑归还，与本析构无关——所以 turn 机器先没也不会连累在途的请求。}
+  if FInfer <> nil then
+    FInfer.ReleaseOne;
   FInfer := nil;
   inherited Destroy;
 end;
@@ -1033,6 +1060,17 @@ begin
   FOnDoneCtx := ACtx;
 end;
 
+procedure TTurnMachine.EnterSegment;
+begin
+  if FRunner.FSegment <> nil then
+    FRunner.FSegment(FRunner.FSegmentOwner, FRunner.FSegmentData);
+end;
+
+procedure TTurnMachine.LeaveSegment;
+begin
+  { 宿主包裹是「装上」语义（进程级路由由下一次装载覆盖），故卸是 no-op。}
+end;
+
 function TTurnMachine.IsFinished: Boolean;
 begin
   Result := FFinished;
@@ -1046,9 +1084,13 @@ begin
   FFinished := True;
   P := FOnDone;
   C := FOnDoneCtx;
-  FOnDone := nil;         { 幂等：收尾钩子恰一次 }
+  FOnDone := nil;                { 幂等：收尾钩子恰一次 }
   if P <> nil then
     P(C);
+  { 归还 owner 票（**在钩子之后**）：钩子是上层「读快照→入队→归还 gate→
+    释放在飞」那一串，可能与本机器同线程同栈，机器此刻必须还活着。
+    此刻仍有驱动方的执行票撑着，Drive 之后的那一票归还才会真正自毁。}
+  ReleaseOne;
 end;
 
 { 恢复完成跳板：请求机器折叠就绪 → 把 turn 机器交回 turn 池续跑。
@@ -1158,7 +1200,8 @@ begin
     FPhase := tmDone;
     Exit;
   end;
-  FInfer := nil;   { 本轮用毕；下一个推理站点重建一台 }
+  FInfer.ReleaseOne;   { 本轮用毕：归还创建者票；下一个推理站点重建一台 }
+  FInfer := nil;
   FPhase := tmAfterInfer;
 end;
 
@@ -1330,13 +1373,25 @@ begin
   end;
 end;
 
-{ 异步驱动：带泵面起机器并跑首段。返回机器供上层持有（挂起时）。}
+{ 异步驱动：带泵面起机器，**先挂收尾钩子再跑首段**。次序要紧——机器可能
+  在首段就跑完（无推送面或同步完成），钩子若晚一步挂上，终态就没人接了。}
 function TTurnRunner.RunMachine(const AUserMessage: TMessage;
-  const APump: ILLMPumpSubmit; const ATurnPool: IThreadPool): TTurnMachine;
+  const APump: ILLMPumpSubmit; const ATurnPool: IThreadPool;
+  AOnDone: TProcDone; AOnDoneCtx: Pointer): TTurnMachine;
 begin
+  if APump = nil then
+    Exit(nil);
   Result := TTurnMachine.Create(Self, AUserMessage, APump, ATurnPool);
+  Result.SetDone(AOnDone, AOnDoneCtx);
   Result.Retain;   { 执行票：首段跑完归还（挂起）或转交续跑任务 }
   Result.Drive;
   Result.ReleaseOne;
+end;
+
+procedure TTurnRunner.SetSegment(AProc: TProcSegment; AOwner, AData: Pointer);
+begin
+  FSegment := AProc;
+  FSegmentOwner := AOwner;
+  FSegmentData := AData;
 end;
 end.

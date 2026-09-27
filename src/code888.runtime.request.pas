@@ -21,6 +21,8 @@ uses
   nextpas.core.exception,
   nextpas.core.time,
   nextpas.core.thread.intf,
+  nextpas.core.sync.intf,
+  nextpas.core.sync,
   nextpas.core.agent.resilience,
   code888.protocol,
   code888.session,
@@ -161,6 +163,19 @@ type
     FDoneProc: TProcDone;
     FDoneCtx: Pointer;
     FDoneFired: Boolean;
+    { K74 生命周期：请求机器**不能**由 turn 机器裸持有——流在泵线程上还没
+      结束时，turn 机器可能已经收尾并析构（取消/teardown），机器随之没了，
+      泵随后 OnStreamEnd 仍会回投续跑 → 释放后访问（实测 DoStream 的
+      EAccessViolation，栈 RequestMachineResumeTramp→OnWake→StepBody→
+      DoStream）。故改为引用计数：创建留一票给创建者；每次注册推送再留一票
+      给续跑，续跑结束归还。turn 机器那一票在取到结果（或析构兜底）时归还。}
+    FRefs: Integer;
+    FRefMut: INativeMutex;
+    { Drive/OnWake 互斥：首段驱动与续跑驱动理论上不重叠（首段先返回），但泵
+      可能在 StartPush 返回后立刻回投，两者撞上就是并发跑同一台状态机。段很
+      短（折叠 + 记账），一把互斥足够，且不自死锁——首段 Driver 必然先返回
+      并放锁，续跑 Driver 才排得上队。}
+    FDriveMut: INativeMutex;
     procedure StepBody;
     procedure Finish(AResult: Boolean);
     { 每相一个方法，各自只管「本相做什么 + 下一步去哪」。
@@ -189,6 +204,8 @@ type
     function TakeResult(out AAsst: TMessage;
       out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMsList: TInt64Array): Boolean;
+    procedure Retain;
+    procedure ReleaseOne;
     property Phase: TReqPhase read FPhase;
   end;
 
@@ -196,8 +213,15 @@ implementation
 
 { 续跑跳板：泵面投递的目标。APump 与推送同面，故 OnWake 无需再收参数。 }
 procedure RequestMachineResumeTramp(AData: Pointer);
+var
+  M: TRequestMachine;
 begin
-  TRequestMachine(AData).OnWake;
+  M := TRequestMachine(AData);
+  try
+    M.OnWake;
+  finally
+    M.ReleaseOne;   { 归还「续跑票」（注册推送时留的那一票） }
+  end;
 end;
 
 { ═══ TDeltaAccum ═══════════════════════════════════════════════════════ }
@@ -354,14 +378,44 @@ begin
   FHaveE2 := False;
   FRebuilt := False;
   FResult := False;
+  FRefs := 1;                  { 创建者一票 }
+  FRefMut := Mutex;
+  FDriveMut := Mutex;
   FAcc := TDeltaAccum.Create(AHost, True);
 end;
 
 destructor TRequestMachine.Destroy;
 begin
+  { 引用归零才会到这里。FAcc 由泵面（ILLMDeltaSink）持引用，故泵在途时本机
+    不会因最后一票消失而没了——反过来说，本机消失时泵也早已收工。}
   FAcc := nil;
   FComp := nil;
   inherited Destroy;
+end;
+
+procedure TRequestMachine.Retain;
+begin
+  FRefMut.Acquire;
+  try
+    Inc(FRefs);
+  finally
+    FRefMut.Release;
+  end;
+end;
+
+procedure TRequestMachine.ReleaseOne;
+var
+  Last: Boolean;
+begin
+  FRefMut.Acquire;
+  try
+    Dec(FRefs);
+    Last := FRefs <= 0;
+  finally
+    FRefMut.Release;
+  end;
+  if Last then
+    Free;
 end;
 
 procedure TRequestMachine.Finish(AResult: Boolean);
@@ -495,9 +549,14 @@ begin
   if (FPump <> nil) and (FComp <> nil) then
     if FComp.QueryInterface(ILLMCompletionPush, Native) = 0 then
     begin
-      { 先布唤醒再启动：极快的流可能在 StartPush 返回前就结束 }
+      { 先留续跑票再布唤醒再启动：极快的流可能在 StartPush 返回前就结束，
+        那一票保证续跑回来时本机一定还活着；票由 RequestMachineResumeTramp
+        归还。起不来（已推过/无泵面）就当场归还，票不外借。}
+      Retain;
       FAcc.ArmResume(FPump, Self);
       Started := Native.StartPush(FAcc, FPump);
+      if not Started then
+        ReleaseOne;
       Native := nil;
     end;
   if Started then
@@ -593,24 +652,43 @@ end;
 function TRequestMachine.Drive(APump: ILLMPumpSubmit): TReqOutcome;
 begin
   if APump <> nil then
-    FPump := APump;   { 记住泵面：折叠重试后的第二轮仍走推送 }
-  if FPhase = rqEnd then
-    Exit(roDone);
-  StepBody;
-  if FPhase = rqEnd then
-    Result := roDone
-  else
-    Result := roSuspend;
+    FPump := APump;   { 记住泵面：折叠重试的第二轮仍走推送 }
+  Result := roDone;
+  FDriveMut.Acquire;
+  try
+    if FPhase = rqEnd then
+      Exit;
+    StepBody;
+    if FPhase = rqEnd then
+      Result := roDone
+    else
+      Result := roSuspend;
+  finally
+    FDriveMut.Release;
+  end;
 end;
 
 procedure TRequestMachine.OnWake;
+var
+  Hand: Boolean;
 begin
-  { 幂等：已终态直接返回（防 OnStreamEnd 与取消竞态导致双收尾） }
-  if FPhase = rqEnd then
-    Exit;
-  StepBody;
-  { 经挂起恢复而到达终态：交棒给上层（同步驱动不触此分支） }
-  if (FPhase = rqEnd) and (not FDoneFired) then
+  Hand := False;
+  { 与首段驱动互斥：泵可能在首段 Drive 还没返回时就回投，不互斥就是两段
+    并发跑同一台状态机。首段必然先返回并放锁，故不自死锁。}
+  FDriveMut.Acquire;
+  try
+    { 幂等：已终态直接返回（防 OnStreamEnd 与取消竞态导致双收尾） }
+    if FPhase <> rqEnd then
+    begin
+      StepBody;
+      { 经挂起恢复而到达终态：交棒给上层（同步驱动不触此分支）。钩子
+        只在锁外调——它把 turn 机器投回 turn 池，不回调本机。}
+      Hand := (FPhase = rqEnd) and (not FDoneFired);
+    end;
+  finally
+    FDriveMut.Release;
+  end;
+  if Hand then
   begin
     FDoneFired := True;
     if FDoneProc <> nil then
@@ -691,7 +769,7 @@ begin
     M.Drive(nil);
     Result := M.TakeResult(AAsst, ADeltas, AThinkMsList);
   finally
-    M.Free;
+    M.ReleaseOne;   { 引用计数机器：归还创建者那一票 }
   end;
 end;
 

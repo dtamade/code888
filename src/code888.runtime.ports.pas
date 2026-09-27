@@ -32,6 +32,7 @@ interface
 
 uses
   nextpas.core.agent.retry,
+  nextpas.core.thread.intf,   { K74：IThreadPool（异步 turn 的续跑/turn 池） }
   code888.protocol,
   code888.session,
   code888.provider,
@@ -44,6 +45,8 @@ uses
   code888.runtime.jobs,
   code888.runtime.subagent,
   code888.runtime.compact,
+  code888.runtime.turn,       { K74：TTurnMachine（异步 turn 的机器） }
+  code888.runtime.request,    { K74：TProcDone（机器收尾钩子签名） }
   code888.runtime.cluster;
 
 type
@@ -51,6 +54,11 @@ type
   TPortsSessionFn = function: TSession of object;
   TPortsNowFn = function: string of object;
   TPortsTurnFn = procedure(const AMsg: TMessage) of object;
+  { K74 异步 turn 回调：起机器（带泵面）+ 挂收尾钩子 + 跑首段，返回机器
+    （nil = 未提供泵面/异步面，调用方退回同步 TPortsTurnFn）。 }
+  TPortsTurnMachineFn = function(const AMsg: TMessage;
+    const APump: ILLMPumpSubmit; const APool: IThreadPool;
+    AOnDone: TProcDone; AOnDoneCtx: Pointer): Boolean of object;
   TPortsProviderFn = function: TLLMProvider of object;
   TPortsSetProviderProc = procedure(const AProvider: TLLMProvider) of object;
 
@@ -61,6 +69,7 @@ type
     FSessionFn: TPortsSessionFn;
     FNowFn: TPortsNowFn;
     FTurnFn: TPortsTurnFn;
+    FTurnMachineFn: TPortsTurnMachineFn;   { K74 异步面；nil = 未绑定 }
     function RequireSession: TSession;
     function RequireNow: string;
   public
@@ -71,6 +80,10 @@ type
     function AdmitText(const AUserText: string): string;
     function AdmitMessage(const AUserMessage: TMessage): string;
     function RunNext: Boolean;
+    { K74 异步：取队首交给异步面。False = 队列空 或 未绑定异步面。 }
+    function RunNextMachine(const APump: ILLMPumpSubmit; const APool: IThreadPool;
+      AOnDone: TProcDone; AOnDoneCtx: Pointer): Boolean;
+    procedure BindTurnMachine(AProc: TPortsTurnMachineFn);
     procedure Restore;
   end;
 
@@ -259,6 +272,33 @@ begin
     Exit;
   FTurnFn(M);
   Result := True;
+end;
+
+procedure TRuntimeQueuePort.BindTurnMachine(AProc: TPortsTurnMachineFn);
+begin
+  FTurnMachineFn := AProc;
+end;
+
+{ K74 异步：取队首交给异步面。与 RunNext 同一条队列语义（同一份 TryTakeHead），
+  只是**不**同步跑完 turn。返回 False = 队列空 或 异步面未绑定（调用方退回
+  同步 RunNext，语义不变）。}
+function TRuntimeQueuePort.RunNextMachine(const APump: ILLMPumpSubmit;
+  const APool: IThreadPool; AOnDone: TProcDone;
+  AOnDoneCtx: Pointer): Boolean;
+var
+  M: TMessage;
+  QId: string;
+  S: TSession;
+begin
+  Result := False;
+  if not Assigned(FTurnMachineFn) then
+    Exit;
+  S := RequireSession;
+  if not FCluster.TryTakeHead(S, RequireNow, M, QId) then
+    Exit;
+  { 只取「起没起成」：机器可能在首段就跑完并自毁，把它的指针带回调用方
+    只会递一把悬垂指针，而调用方其实也不需要它（owner 票由收尾钩子归还）。}
+  Result := FTurnMachineFn(M, APump, APool, AOnDone, AOnDoneCtx);
 end;
 
 procedure TRuntimeQueuePort.Restore;
