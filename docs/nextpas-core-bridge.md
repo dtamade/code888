@@ -623,6 +623,98 @@ jewel 路径的重构，必须先冻结状态机的错误/取消/重试语义再
 core 现货即可（§6.8.1 已登记的异步 HttpClient 仍是更大的一笔，未执行）。
 
 
+##### 6.8.2.6 TTurnMachine 具体设计（先冻结语义，再动手）
+
+上一小节说「未落地」，这一小节把**可执行的设计**钉死：状态、持久化什么、
+哪些既有函数逐字复用、取消/错误/重试怎么冻结、以及验收判据。目的是让下一轮
+**直接实现**而不是重新设计。
+
+**为什么必须是状态机而不是闭包/生成器**：Pascal 的嵌套过程虽然能捕获变量，
+但 `Run` 一返回其栈帧即失效，恢复时无处可回；而 turn 的 6 层同步帧要全部可
+恢复。**结论：状态必须堆上，机器对象持有。**
+
+###### 6.8.2.6.1 状态集
+
+| 状态 | 做什么 | 是否可能挂起 |
+|---|---|---|
+| `msPrepare` | `NewTurnCancel` / `ResetTurn` / `RecordMessage(user)` / `DrainJobs` 并入 | 否（纯 CPU/文件） |
+| `msInfer` | 装配请求 → `StartPushCompletion`（**立即返回**） | **是（本刀的挂起点）** |
+| `msAfterInfer` | `RecordMessage(asst)` / `DeductBudget` / `CollectToolUses` | 否 |
+| `msTools` | `DrainSteer`/`DrainJobs`/`AskIfDoomLoop` 决策 + `ExecuteBatch` + `RecordMessage(tool)` | 否（工具执行**该**占 worker，天然阻塞） |
+| `msDone` | 收尾状态迁移、释放在飞占位 | 否 |
+
+`msInfer` 之后立刻走 `msAfterInfer`，**每个推理轮只挂起一次**（依据 6.8.2.4：
+turn 是流结束后一次性 fold）。
+
+###### 6.8.2.6.2 挂起与恢复
+
+```
+TurnTaskProc（turn 池 worker）
+  └─ Rt.RunTurnMachine(Msg)
+       ├─ Step() → mrSuspend   ⇒ 立刻返回，**worker 归还池**（本刀的收益）
+       └─ …
+
+OnStreamEnd（泵线程，已存在的 K70 缝）
+  └─ Loop.PostRef(continuation)   ⇒ 回投到 TAsyncLoop
+       └─ continuation → Rt.RunTurnMachine.Resume()
+```
+
+- 恢复走 `TAsyncLoop.PostRef`（匿名方法由 core 管生命周期，不需手工 Retain）。
+- **续跑用哪个池**：恢复片（`msAfterInfer`/`msTools`）是短 CPU 段，走
+  `TAsyncLoop`；首段与工具执行仍走 turn 池。两者分工在 CONTRACT 里冻结。
+- 幂等：`Resume` 必须能安全地在已 `msDone` 后被调用（直接返回），防止
+  `OnStreamEnd` 与取消竞态导致双收尾。
+
+###### 6.8.2.6.3 冻结的错误 / 取消 / 重试语义
+
+这一节是**先冻结的部分**，实现不得改动其语义：
+
+| 事件 | 冻结行为 | 复用（**逐字调用，不重写**） |
+|---|---|---|
+| 流正常结束 | `FoldStreamDeltas` 成功 → `msAfterInfer` | `FoldStreamDeltas` |
+| 流头后中断 | 判 `StreamDeltasTransportBroken`；`ShouldRetryFold` 决定重发或 `SetFailed` + `raise ERuntimeError`（**半截内容绝不静默定稿、绝不重复上屏**） | `RetryMgr.ShouldRetryFold` / `StreamDeltasTransportBroken` |
+| 重试退避 | `EmitStreamRetry` 出延迟 → `WaitForRetry(AsyncTurnCancel(...), DelayMs)`（**取消感知退避可即时打断**）。机器在此**保持挂起**，由一个 `ScheduleRef` 定时器唤醒——不占 worker | `RetryMgr.EmitStreamRetry` / `WaitForRetry` |
+| 预算化自动压缩 | 首轮/重推理同入口；否决或失败继续未压缩 | `CompactionAutoDue` / `CompactionSucceedAuto` |
+| provider 错误 | `ELLMError` 重试循环与延迟语义**整段搬进机器**，逐字复用 | `ELLMError` / `RetryMgr` |
+| 取消 | 每轮边界 + 每个挂起点检查 `StateMgr.TurnCancel.Token.IsCancelled`；取消即 `SetStateByEnum(8/asCancelled)`，**不重试不退避** | `StateMgr` / `AsyncTurnCancel` |
+| 流式上屏 | `ObserveDelta` 在**泵线程**直推呈现层（缝已在做），机器不参与 | — |
+| 异常出口 | 机器内部 `try/except` 兜底：非 core 系异常也要给客户端 `-32603`（否则静默挂死，且非 core 系异常会杀死池 worker） | `RunTurnAsync` 现有兜底 |
+
+**新增不变量**：`msInfer` 挂起期间，`TurnCancel` 若被置位，恢复时**第一件事**
+就是查标志并走取消分支（不得先 fold 再查）。
+
+###### 6.8.2.6.4 持久化什么
+
+`TTurnRunner.Run` 现在有 14 个局部量跨挂起点存活，机器必须逐个持有：
+`Tools` / `Msgs` / `Asst` / `Deltas` / `ThinkMsList` / `ToolCalls` / `Round` /
+`Parts` / `ToolMsg` / `HookStop` / `SteerDrained` / `SteerMsg` /
+`JobsDrained` / `JobMsg`，外加两个机器自有的：
+
+- `FMsgSite: TInferSite`（`isFirst` / `isSteer` / `isJobs` / `isRound`）——
+  4 个推理调用点的后续行为不同（steer/jobs 分支会 `Continue` 回轮首，
+  round 分支会 `Inc(Round)`），必须显式记站点，不能靠调用栈隐式表达；
+- `FAttempt: Integer`（折叠重试计数）。
+
+`TTurnRunner.Run` **原样保留**给另外 4 处调用方（`runtime.ops` /
+`subagent` / `compact` / `hosts`）——它们继续走同步路径，零行为变化。
+
+###### 6.8.2.6.5 验收判据（门测已经就位）
+
+`tests/server/test_daemon.lpr` 的 C9 已是**两档并发**门（`TIER_A=64` /
+`TIER_B=128`，差一倍；档位从 128/256 降到 64/128 的原因见 server CONTRACT
+§3.2 C9 行——384 条连接在共享机上会间歇性挂死 accept 循环，192 条是稳定规模），
+本刀落地后判据收紧为：
+
+1. `PoolStarted` 两档**持平**（容差 1）——今天已成立；
+2. **`PoolPending` 两档持平**——**今天不成立**（实测两档都精确等于 N：64 档
+   64、128 档 128，斜率 1），这正是本刀要关掉的差距。落地时把 `MAX_PENDING`
+   那一行收紧，门测会立刻抓到没跟上；
+3. 两档都不许越静态上界；关停活性门（单次 shutdown 有界收束）保持不变。
+
+**负例**：把 `MAX_PENDING` 调到低于真实值 → C9 转红（其余断言不受影响），
+用于证明该门真的在测排队侧、不是摆设。
+
+
 ---
 
 ## 7. 双仓协作检查清单

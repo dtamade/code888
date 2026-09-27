@@ -1309,10 +1309,18 @@ end;
   worker，TurnStats.PoolStarted）占用的 OS 线程数保持在与 N 无关的小常数，
   不随 N 增长到 N。
 
-  手法：把 turn 池显式设小（POOL_CAP=8），再发 TURNS=64 个并发 turn
-  （N = 池上限的 8 倍）。turn 执行经 GPool 池化 ⇒ turn 侧线程上界 = 池上限；
-  若哪天 turn 退化为「每请求一线程 / 不经池」，PoolStarted 会跟着涨到 ~64，
-  断言转红。慢 provider（DELAY_MS）保证 turn 在飞、池被填满并排队。
+  手法：把 turn 池显式设小（POOL_CAP=8），再分两档发并发 turn
+  （TIER_A=64、TIER_B=128，各自都是池上限的 8 倍 / 16 倍）。turn 执行经
+  GPool 池化 ⇒ turn 侧线程上界 = 池上限；若哪天 turn 退化为「每请求一线程 /
+  不经池」，PoolStarted 会跟着涨到 ~N，断言转红。慢 provider（DELAY_MS）
+  保证 turn 在飞、池被填满并排队。
+
+  **两档而不是一档**：单档只能证明「没涨到 N」，证明不了「与 N 无关」——
+  线性（8N）过不了单档，但**能**过静态上界。取相差一倍的两档，同时断言
+  ①两档各自都在静态上界内 ②两档之间漂移 ≤ 1（真平） ③两档都没涨到各自的 N。
+  档位从 128/256 降到 64/128 的原因：128+256=384 条连接那版在负例实测中
+  会触发关停路径的不稳定（见下方根因轮）；64+128=192 是同批缺陷修完后
+  反复跑通的规模。
 
   并发数回到 64 的原因（C9 关停根因轮实测取证）：首版为绕开关停楔死曾降到
   32。根因排查后确认 64 是**触发该缺陷的规模**（同批 Entries 里唤醒标记与
@@ -1342,24 +1350,84 @@ var
 
 procedure TestTurnThreadsBoundedByPool;
 const
-  POOL_CAP = 8;       { 显式小 turn 池：线程上界的唯一来源 }
-  TURNS = 64;         { N = 池上限的 8 倍：per-turn-thread 回归时会涨到 ~64 }
-  DELAY_MS = 200;     { 每 turn 久占 worker，使池填满并排队 }
-  MAX_STARTED = 16;   { 允许的 turn 侧线程上界（池上限 + 余量） }
+  POOL_CAP = 8;        { 显式小 turn 池：线程上界的唯一来源 }
+  TIER_A = 64;         { 两个并发档位（差一倍），才看得出是否随 N 涨 }
+  TIER_B = 128;
+  DELAY_MS = 200;      { 每 turn 久占 worker，使池填满并排队 }
+  MAX_STARTED = 16;    { 允许的 turn 侧线程上界（池上限 + 余量） }
+  MAX_STARTED_DRIFT = 1;  { 两档之间允许的抖动（采样粒度 20ms） }
   DEADLINE_MS = 60000;
   SHUTDOWN_BOUND_NS = 5000000000;  { 关停活性上界 5s }
+
+  { 排队上界。**这是现状上界，不是目标值。**
+    turn 执行侧目前整段占着 worker 等模型输出 ⇒ 同时在跑的 turn 恒等于池
+    上限（8），多出来的全部排队 ⇒ PoolPending 与 N 成正比（实测两档都精确
+    等于 N：64 档 64、128 档 128）。K70 状态机落地后 turn 在等模型时归还
+    worker，排队量才与 N 解耦。收紧时改这一行即可，门测会立刻抓到没跟上。
+    见 server CONTRACT §3.2 C9 行。 }
+  MAX_PENDING = TIER_B;
+
 var
   Cfg: PAcceptCfg;
   Ctl: IThreadPool;
   Cs: array of TClient;
   SlowP, FastP: TFakeProvider;
   L: ITcpListener;
-  S, S0, S1: TTurnStats;
+  S, S0: TTurnStats;
   I, J: Int64;
-  PeakStarted: Int64;
+  StartedA, PendingA, StartedB, PendingB: Int64;
+  Drift: Int64;
+  DoneA, DoneB: Boolean;
   Home: string;
-  Done, Stopped: Boolean;
+  Stopped: Boolean;
   Sh: TClient;
+
+  { 跑一档 ATurns 个并发 turn，采样 turn 执行侧两个读数的峰值；返回前
+    把该档全部 turn 跑完并关掉连接，否则下一档会叠在上一档上测不准。 }
+  procedure RunTier(const ATurns: Int64;
+    out APeakStarted: Int64;
+    out APeakPending: Int64;
+    out ADone: Boolean);
+  var
+    Base: TTurnStats;
+    K: Int64;
+  begin
+    Base := TurnStats;
+    APeakStarted := 0;
+    APeakPending := 0;
+    ADone := False;
+    SetLength(Cs, ATurns);
+    for K := 0 to ATurns - 1 do
+    begin
+      PoolClientOpen(Cs[K], L);
+      ClientSend(Cs[K], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
+        '"params":{"id":"tw' + IntToStr(K) + '","root":"/tmp"}}');
+      SendAsync(Cs[K], '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",' +
+        '"params":{"sessionId":"tw' + IntToStr(K) + '","text":"hi"}}');
+    end;
+    K := GetTickCount64;
+    while True do
+    begin
+      S := TurnStats;
+      if S.PoolStarted > APeakStarted then APeakStarted := S.PoolStarted;
+      if S.PoolPending > APeakPending then APeakPending := S.PoolPending;
+      if (S.Completed - Base.Completed) >= ATurns then
+      begin
+        ADone := True;
+        Break;
+      end;
+      if GetTickCount64 - K > Int64(DEADLINE_MS) * 1000000 then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+    S := TurnStats;
+    if S.PoolStarted > APeakStarted then APeakStarted := S.PoolStarted;
+    if S.PoolPending > APeakPending then APeakPending := S.PoolPending;
+    for K := 0 to High(Cs) do if Cs[K].Conn <> nil then ClientClose(Cs[K]);
+    SetLength(Cs, 0);
+    TSleep.ForDuration(TDuration.FromMilliseconds(500));
+  end;
+
 begin
   SetConnMaxWorkers(8);
   SetConnMaxTurnWorkers(POOL_CAP);
@@ -1379,49 +1447,46 @@ begin
     Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
     TSleep.ForDuration(TDuration.FromMilliseconds(200));
 
-    { TURNS 个并发 turn：各自一 session，异步发起，不等响应 }
-    SetLength(Cs, TURNS);
-    for I := 0 to TURNS - 1 do
-    begin
-      PoolClientOpen(Cs[I], L);
-      ClientSend(Cs[I], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
-        '"params":{"id":"bt' + IntToStr(I) + '","root":"/tmp"}}');
-      SendAsync(Cs[I], '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",' +
-        '"params":{"sessionId":"bt' + IntToStr(I) + '","text":"hi"}}');
-    end;
+    { --- 两档并发：N=TIER_A 与 N=TIER_B（差一倍） --- }
+    RunTier(TIER_A, StartedA, PendingA, DoneA);
+    RunTier(TIER_B, StartedB, PendingB, DoneB);
 
-    { 采样 turn 池 worker 峰值，直到全部 turn 完成或超时 }
-    PeakStarted := 0;
-    Done := False;
-    I := GetTickCount64;
-    while True do
-    begin
-      S := TurnStats;
-      if S.PoolStarted > PeakStarted then PeakStarted := S.PoolStarted;
-      if (S.Completed - S0.Completed) >= TURNS then
-      begin
-        Done := True;
-        Break;
-      end;
-      if GetTickCount64 - I > Int64(DEADLINE_MS) * 1000000 then
-        Break;
-      TSleep.ForDuration(TDuration.FromMilliseconds(20));
-    end;
-    S1 := TurnStats;
-    if S1.PoolStarted > PeakStarted then PeakStarted := S1.PoolStarted;
+    CheckTrue(DoneA, 'tier A all ' + IntToStr(TIER_A) + ' turns completed');
+    CheckTrue(DoneB, 'tier B all ' + IntToStr(TIER_B) + ' turns completed');
 
-    CheckTrue(Done, 'all ' + IntToStr(TURNS) + ' turns completed (got ' +
-      IntToStr(S1.Completed - S0.Completed) + ')');
-    CheckTrue(PeakStarted <= MAX_STARTED,
-      'turn-side threads bounded by pool, not by N (N=' + IntToStr(TURNS) +
-      ', PoolStarted peak=' + IntToStr(PeakStarted) + ' <= ' + IntToStr(MAX_STARTED) + ')');
-    CheckTrue(PeakStarted < TURNS,
-      'turn-side threads did not scale to N (peak=' + IntToStr(PeakStarted) +
-      ' < N=' + IntToStr(TURNS) + ')');
+    { --- 执行侧线程：两档都不许涨，且都在静态上界内 --- }
+    CheckTrue(StartedA <= MAX_STARTED, 'tier A turn-side threads under cap (' +
+      IntToStr(StartedA) + ' <= ' + IntToStr(MAX_STARTED) + ')');
+    CheckTrue(StartedB <= MAX_STARTED, 'tier B turn-side threads under cap (' +
+      IntToStr(StartedB) + ' <= ' + IntToStr(MAX_STARTED) + ')');
+    CheckTrue(StartedA < TIER_A, 'tier A did not scale to N (' +
+      IntToStr(StartedA) + ' < ' + IntToStr(TIER_A) + ')');
+    CheckTrue(StartedB < TIER_B, 'tier B did not scale to N (' +
+      IntToStr(StartedB) + ' < ' + IntToStr(TIER_B) + ')');
+    Drift := StartedB - StartedA;
+    if Drift < 0 then
+      Drift := -Drift;
+    CheckTrue(Drift <= MAX_STARTED_DRIFT,
+      'turn-side threads FLAT across the two N tiers (N=' + IntToStr(TIER_A) +
+      ' -> ' + IntToStr(StartedA) + ', N=' + IntToStr(TIER_B) + ' -> ' +
+      IntToStr(StartedB) + ')');
 
-    for J := 0 to High(Cs) do if Cs[J].Conn <> nil then ClientClose(Cs[J]);
-    TSleep.ForDuration(TDuration.FromMilliseconds(300));
-    { 关停活性门：只发**一次** shutdown，断言 accept 循环有界收束（不重试）。
+    { --- 排队侧：现状上界（异步 turn 未落地，见常量注释） --- }
+    CheckTrue(PendingA <= MAX_PENDING, 'tier A queue within current ceiling (' +
+      IntToStr(PendingA) + ' <= ' + IntToStr(MAX_PENDING) + ')');
+    CheckTrue(PendingB <= MAX_PENDING, 'tier B queue within current ceiling (' +
+      IntToStr(PendingB) + ' <= ' + IntToStr(MAX_PENDING) + ')');
+
+    WriteLn('  C9 两档读数: N=' + IntToStr(TIER_A) + ' PoolStarted=' +
+      IntToStr(StartedA) + ' PoolPending=' + IntToStr(PendingA) +
+      ' | N=' + IntToStr(TIER_B) + ' PoolStarted=' + IntToStr(StartedB) +
+      ' PoolPending=' + IntToStr(PendingB));
+    if PendingB > PendingA * 3 div 2 then
+      WriteLn('  [待收] PoolPending 随 N 涨（' + IntToStr(PendingA) + ' -> ' +
+        IntToStr(PendingB) + '）：turn 等模型时仍占着 worker，K70 状态机落地后'
+        + '本项才应收紧到与 N 无关');
+
+    { --- 关停活性：发**一次** shutdown，断言 accept 循环有界收束（不重试）。
       未收束则保活该池，让失败表现为干净的红，而不是 core 无超时 join 把
       整个套件挂死。 }
     PoolClientOpen(Sh, L);
@@ -1429,7 +1494,7 @@ begin
     ClientClose(Sh);
     Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
     CheckTrue(Stopped, 'accept loop stopped within 5s after a single ' +
-      'control/shutdown (' + IntToStr(TURNS) + ' reactor connections)');
+      'control/shutdown');
     if Stopped then
       GKeepAlive := nil
     else
