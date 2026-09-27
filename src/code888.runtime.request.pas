@@ -132,6 +132,11 @@ type
       out AAsst: TMessage;
       out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMsList: TInt64Array): Boolean;
+    { 机器工厂：上层编排（turn 状态机）据此拿到**同一份**请求判定的那台机器，
+      并可传泵面令其在流上挂起。宿主由本执行件持有，故调用方不必知道
+      IRequestHost 是谁——这是把 request 簇的宿主藏在执行件后面的又一层单源。 }
+    function NewMachine(const AMessages: array of TMessage;
+      const ATools: array of TToolSpec): TRequestMachine;
   end;
 
   { 「请求→折叠」可挂起状态机。同步路（RequestAndFoldResilient）与异步路
@@ -681,13 +686,19 @@ function TRequestRunner.RequestAndFoldResilient(const AMessages: array of TMessa
 var
   M: TRequestMachine;
 begin
-  M := TRequestMachine.Create(FHost, AMessages, ATools);
+  M := NewMachine(AMessages, ATools);
   try
     M.Drive(nil);
     Result := M.TakeResult(AAsst, ADeltas, AThinkMsList);
   finally
     M.Free;
   end;
+end;
+
+function TRequestRunner.NewMachine(const AMessages: array of TMessage;
+  const ATools: array of TToolSpec): TRequestMachine;
+begin
+  Result := TRequestMachine.Create(FHost, AMessages, ATools);
 end;
 
 end.

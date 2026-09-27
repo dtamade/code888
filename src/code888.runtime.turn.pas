@@ -19,7 +19,9 @@ uses
   nextpas.core.json.value,
   nextpas.core.json.types,
   nextpas.core.thread.intf,
+  nextpas.core.sync.intf,
   code888.protocol,
+  code888.provider,
   code888.session,
   code888.tools.base,
   code888.tools.flock,
@@ -29,7 +31,8 @@ uses
   code888.runtime.state,
   code888.runtime.sched,
   code888.runtime.subagent,
-  code888.runtime.jobs;
+  code888.runtime.jobs,
+  code888.runtime.request;
 
 type
   { K2 能力正交拆分：TTurnRunner 只依赖小接口，TRuntime 侧聚合实现。
@@ -131,6 +134,25 @@ type
   end;
 
   TPartArray = array of TPart;
+
+  { 前置声明：TTurnRunner.RunMachine 要返回机器，而机器要经 runner 的
+    私有能力面驱动——两者互相引用，故先声明后展开。 }
+  TTurnMachine = class;
+
+  { K74 异步 turn 编排的相与推理站点。 }
+  TTurnPhase = (tmPrepare, tmInfer, tmAfterInfer, tmTools, tmDone);
+  TInferSite = (isFirst, isSteer, isJobs, isRound);
+
+  { 可选能力面：turn 编排要能拿到 request 簇那台「请求→折叠」状态机。
+    刻意**不加**进 IRequestHost 继承链——那会让所有既有实现者（含测试替身）
+    被迫改一行；改成独立可选面后，实现者零改动，缺席时 turn 编排退回全同步
+    路径（挂起面缺席、语义不变）。加法式能力，故 QueryInterface 返 0 才用。 }
+  IRequestMachineFactory = interface
+    ['{9C7A1E44-5B2D-4F03-9A61-7E2D5C88B301}']
+    function NewRequestMachine(const AMsgs: array of TMessage;
+      const ATools: array of TToolSpec): TRequestMachine;
+  end;
+
   TTurnRunner = class
   private
     { K2：runner 只持有小能力接口；构造期经 QueryInterface 解析，缺失即 fail-fast }
@@ -170,12 +192,83 @@ type
     function AcquireFileLane(const ACall: TToolCall;
       const AInput: TJsonValue; out APart: TPart): Boolean;
     procedure ReleaseFileLane;
-    function ReInfer(const ATools: array of TToolSpec;
-      out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
-      out AThinkMs: TInt64Array): Boolean;
   public
     constructor Create(AHost: ITurnHost);
+    { 同步驱动（K74 之前的行为面，语义逐字不变）：内部起一台 TTurnMachine
+      并**不带泵面**驱动到底——rqStream 因此永不挂起，turn 编排只有这一份
+      实现，不存在「同步一份、异步一份」的漂移面。 }
     procedure Run(const AUserMessage: TMessage);
+    { 异步驱动：带泵面起机器，首段跑完返回。True=本轮已跑完（无需续跑）；
+      False=挂在流上等 OnStreamEnd 回投（调用方可安全归还执行线程）。 }
+    function RunMachine(const AUserMessage: TMessage;
+      const APump: ILLMPumpSubmit; const ATurnPool: IThreadPool): TTurnMachine;
+  end;
+
+  { K74 异步 turn：一次 turn 编排在**栈帧之外**可恢复。
+    为什么必须是堆上的状态机而不是闭包/嵌套过程：`Run` 一返回其栈帧即失效，
+    而 turn 的 6 层同步帧（TurnTaskProc→RunTurnAsync→Handle→
+    TRuntimeTurnHost→TTurnRunner.Run→RequestAndFoldResilient）要全部可恢复，
+    否则 resume 无处可回。原 `Run` 的 14 个局部量逐个上堆（见 TTurnMachine
+    字段注释），机器自带 FSite 记 4 个推理调用点——它们的**后续行为不同**
+    （steer/jobs 分支会回轮首且不 Inc(Round)；round 分支会 Inc(Round) 并可能
+    触发 step limit），不能靠调用栈隐式表达。
+    状态集：tmPrepare（纯 CPU/文件，不挂起）→ tmInfer（**唯一挂起点**，
+    委托 TRequestMachine 在流上挂起）→ tmAfterInfer（折叠后记账，纯 CPU）
+    → tmTools（steer/jobs/预算/ doom loop 决策 + ExecuteBatch + 落工具消息；
+    工具执行**该**占 worker，天然阻塞，不挂起）→ tmDone（收尾状态迁移 +
+    释放在飞占位）。
+    每个推理轮只在 tmInfer 挂起**一次**（turn 是流结束后一次性 fold）。 }
+  TTurnMachine = class
+  private
+    FRunner: TTurnRunner;          { 非 own：runner 生命周期长于任一 turn }
+    FUserMsg: TMessage;
+    FTurnPool: IThreadPool;        { 续跑与工具执行回此池（续跑段短，工具段长） }
+    FPump: ILLMPumpSubmit;         { nil = 同步驱动（Run）；非 nil = 可挂起 }
+    FPhase: TTurnPhase;
+    FSite: TInferSite;
+    FInfer: TRequestMachine;       { 本推理轮的那台请求机器；nil = 本轮未建 }
+    FEarlyStop: Boolean;           { 提前收尾（跳过 flush/收尾态迁移，对应原 Exit） }
+    FTools: TToolSpecArray;
+    FMsgArr: TMessageArray;        { 堆上的 open array 替代（挂起后栈帧不可读） }
+    FAsst: TMessage;
+    FDeltas: specialize TArray<TStreamDelta>;
+    FThinkMsList: TInt64Array;
+    FToolCalls: TToolCallArray;
+    FRound: Integer;
+    FParts: TPartArray;
+    FToolMsg: TMessage;
+    FHookStop: Boolean;
+    FSteerDrained: Boolean;
+    FSteerMsg: TMessage;
+    FJobsDrained: Boolean;
+    FJobMsg: TMessage;
+    FFinished: Boolean;
+    FOnDone: TProcDone;
+    FOnDoneCtx: Pointer;
+    FRefs: Integer;
+    FRefMut: INativeMutex;
+    procedure StepBody;
+    procedure DoPrepare;
+    procedure DoInfer;
+    procedure DoAfterInfer;
+    procedure DoTools;
+    procedure DoFinish;
+    procedure SnapshotMsgs;
+    { 终态：置完成 + 触发收尾钩子（钩子由上层归还 owner 票）。
+      **本方法不自行释放**——调用链上层此刻仍在栈上，自毁会造成释放后
+      访问。引用由「驱动方持执行票 + owner 票在钩子里归还」两票配平，
+      见 Run / RunMachine / TurnMachineTask。 }
+    procedure StopNow;
+  public
+    constructor Create(ARunner: TTurnRunner; const AUserMsg: TMessage;
+      const APump: ILLMPumpSubmit; const ATurnPool: IThreadPool);
+    destructor Destroy; override;
+    { 驱动到「完成」或「挂起」。True=已完成；False=挂在流上。 }
+    function Drive: Boolean;
+    function IsFinished: Boolean;
+    procedure SetDone(AProc: TProcDone; ACtx: Pointer);
+    procedure Retain; inline;
+    procedure ReleaseOne; inline;
   end;
 
 implementation
@@ -183,6 +276,7 @@ implementation
 uses
   nextpas.core.time,
   nextpas.core.thread,
+  nextpas.core.sync,
   nextpas.core.json.builder,
   code888.tools.registry,
   code888.tools.validate,
@@ -864,172 +958,385 @@ begin
   end;
 end;
 
-function TTurnRunner.ReInfer(const ATools: array of TToolSpec;
-  out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
-  out AThinkMs: TInt64Array): Boolean;
+{ ═══ TTurnMachine：turn 编排的可挂起状态机 ═══════════════════════════════ }
+
+{ 续跑任务：请求机器恢复完成 → 把 turn 机器交回 **turn 池**续跑。
+  为什么回 turn 池而不是就地续跑：折叠后的「记账 + 工具执行」是长 CPU 段
+  （工具可能跑外部命令数秒），必须待在那个**真实承载并发上限**的池里。若把它
+  挪到别的池，C9 门量的 turn 池读数会「变好」而真实并发上限没变——那是拿指标
+  当政绩。续跑面只做「折叠已就绪」这一小段交接。 }
+procedure TurnMachineTask(AData: Pointer);
 var
-  Msgs: array of TMessage;
-  I: Integer;
+  M: TTurnMachine;
 begin
-  SetLength(Msgs, FCtx.Session.MessageCount);
-  for I := 0 to FCtx.Session.MessageCount - 1 do
-    Msgs[I] := FCtx.Session.GetMessage(I);
-  Result := FReq.RequestAndFoldResilient(Msgs, ATools, AAsst, ADeltas, AThinkMs);
+  M := TTurnMachine(AData);
+  try
+    M.Drive;
+  finally
+    M.ReleaseOne;   { 归还提交那一票 }
+  end;
 end;
 
+constructor TTurnMachine.Create(ARunner: TTurnRunner;
+  const AUserMsg: TMessage; const APump: ILLMPumpSubmit;
+  const ATurnPool: IThreadPool);
+begin
+  inherited Create;
+  FRunner := ARunner;
+  FUserMsg := AUserMsg;
+  FTurnPool := ATurnPool;
+  FPump := APump;
+  FPhase := tmPrepare;
+  FSite := isFirst;
+  FFinished := False;
+  FEarlyStop := False;
+  FRefs := 1;              { owner 票：终态时由收尾钩子归还 }
+  FRefMut := Mutex;
+  FInfer := nil;
+end;
+
+destructor TTurnMachine.Destroy;
+begin
+  FInfer.Free;
+  FInfer := nil;
+  inherited Destroy;
+end;
+
+procedure TTurnMachine.Retain;
+begin
+  FRefMut.Acquire;
+  try
+    Inc(FRefs);
+  finally
+    FRefMut.Release;
+  end;
+end;
+
+procedure TTurnMachine.ReleaseOne;
+var
+  Last: Boolean;
+begin
+  FRefMut.Acquire;
+  try
+    Dec(FRefs);
+    Last := FRefs <= 0;
+  finally
+    FRefMut.Release;
+  end;
+  if Last then
+    Free;
+end;
+
+procedure TTurnMachine.SetDone(AProc: TProcDone; ACtx: Pointer);
+begin
+  FOnDone := AProc;
+  FOnDoneCtx := ACtx;
+end;
+
+function TTurnMachine.IsFinished: Boolean;
+begin
+  Result := FFinished;
+end;
+
+procedure TTurnMachine.StopNow;
+var
+  P: TProcDone;
+  C: Pointer;
+begin
+  FFinished := True;
+  P := FOnDone;
+  C := FOnDoneCtx;
+  FOnDone := nil;         { 幂等：收尾钩子恰一次 }
+  if P <> nil then
+    P(C);
+end;
+
+{ 恢复完成跳板：请求机器折叠就绪 → 把 turn 机器交回 turn 池续跑。
+  必须是**普通过程**（TProcDone 非 of object），故不挂在类里；同单元故可
+  触其私有字段。 }
+procedure TurnInferDoneTramp(AData: Pointer);
+var
+  M: TTurnMachine;
+begin
+  M := TTurnMachine(AData);
+  M.Retain;   { 交给 turn 池续跑任务的那一票 }
+  M.FTurnPool.SubmitDirect(M, @TurnMachineTask);
+end;
+
+procedure TTurnMachine.SnapshotMsgs;
+var
+  S: TSession;
+  I: Integer;
+begin
+  { 每个推理站点前重读会话消息（原 ReInfer 语义：steer/jobs 注入后重读） }
+  S := FRunner.FCtx.Session;
+  SetLength(FMsgArr, S.MessageCount);
+  for I := 0 to S.MessageCount - 1 do
+    FMsgArr[I] := S.GetMessage(I);
+end;
+
+procedure TTurnMachine.StepBody;
+var
+  Flow: TStepFlow;
+begin
+  repeat
+    Flow := sfContinue;
+    case FPhase of
+      tmPrepare:    DoPrepare;
+      tmInfer:      DoInfer;
+      tmAfterInfer: DoAfterInfer;
+      tmTools:      DoTools;
+      tmDone:       DoFinish;
+    end;
+    { 终态由 FFinished 统一收口（StopNow 置位），不靠 case 的 else——
+      else 只该兜「相号越界」，真终态仍要跑 DoFinish 的收尾三行。}
+    if FFinished then
+      Flow := sfHalt;
+  until Flow <> sfContinue;
+end;
+
+procedure TTurnMachine.DoPrepare;
+begin
+  FRunner.FCtx.StateMgr.NewTurnCancel;
+  FRunner.FCtx.SetStateByEnum(1); // asPreparing
+  FRunner.FBudget.BudgetMgr.ResetTurn;
+  FRunner.FCtx.Session.RecordMessage(FUserMsg, 'runtime');
+  { 刀 7：上轮遗留的后台完成项先并入上下文（首轮推理即见） }
+  if FRunner.FDrain.DrainJobs(FJobMsg) then
+    FRunner.FCtx.Session.RecordMessage(FJobMsg, 'runtime');
+  FRunner.FCtx.SetStateByEnum(2); // asInferring
+  FRunner.BuildVisibleTools(FTools);
+  FSite := isFirst;
+  FPhase := tmInfer;
+end;
+
+procedure TTurnMachine.DoInfer;
+var
+  Factory: IRequestMachineFactory;
+begin
+  if FInfer = nil then
+  begin
+    SnapshotMsgs;
+    { 可选能力面缺席 ⇒ 退回**同步**请求（判定同一份，只是本轮不挂起） }
+    Factory := nil;
+    if FRunner.FReq.QueryInterface(IRequestMachineFactory, Factory) <> 0 then
+      Factory := nil;
+    if Factory = nil then
+    begin
+      if not FRunner.FReq.RequestAndFoldResilient(FMsgArr, FTools, FAsst,
+        FDeltas, FThinkMsList) then
+      begin
+        if FRunner.FCtx.CancelPending then
+          FRunner.FCtx.SetStateByEnum(8) // asCancelled
+        else
+          FRunner.FCtx.SetStateByEnum(9); // asFailed
+        FEarlyStop := True;
+        FPhase := tmDone;
+        Exit;
+      end;
+      FPhase := tmAfterInfer;
+      Exit;
+    end;
+    FInfer := Factory.NewRequestMachine(FMsgArr, FTools);
+    Factory := nil;
+    FInfer.SetDoneHook(@TurnInferDoneTramp, Self);
+    { 驱动：completion 有推送面且有泵面 ⇒ 在流上挂起（roSuspend），调用方可
+      立刻归还执行线程；OnStreamEnd 回投 TurnInferDoneTramp 再续。 }
+    if FInfer.Drive(FPump) = roSuspend then
+      Exit;
+  end;
+  { 到这里只有两种来法：本轮同步跑完，或从挂起恢复后被重新驱动进来。
+    FInfer 非 nil 即「本轮请求机器已折叠完毕」，直接取结果——**不重建**，
+    否则会把已折好的结果丢掉。 }
+  if not FInfer.TakeResult(FAsst, FDeltas, FThinkMsList) then
+  begin
+    if FRunner.FCtx.CancelPending then
+      FRunner.FCtx.SetStateByEnum(8)
+    else
+      FRunner.FCtx.SetStateByEnum(9);
+    FEarlyStop := True;
+    FPhase := tmDone;
+    Exit;
+  end;
+  FInfer := nil;   { 本轮用毕；下一个推理站点重建一台 }
+  FPhase := tmAfterInfer;
+end;
+
+procedure TTurnMachine.DoAfterInfer;
+var
+  S: TSession;
+  I: Integer;
+begin
+  S := FRunner.FCtx.Session;
+  S.RecordMessage(FAsst, 'runtime');
+  case FSite of
+    isFirst:
+      begin
+        FRunner.FBudget.DeductBudget(FRunner.FBudget.WeightedTokens(FDeltas), 0);
+        if FRunner.FCtx.CancelPending then
+        begin
+          FRunner.FCtx.SetStateByEnum(0); // asIdle
+          FEarlyStop := True;
+          FPhase := tmDone;
+          Exit;
+        end;
+        FToolCalls := CollectToolUses(FAsst);
+        FRound := 0;
+      end;
+    isSteer, isJobs:
+      begin
+        FToolCalls := CollectToolUses(FAsst);
+        FRunner.FBudget.DeductBudget(FRunner.FBudget.WeightedTokens(FDeltas), 0);
+        { BudgetHit ⇒ tmTools 的轮次条件判 false ⇒ 自然落到 tmDone，
+          与原 `Break` 同构（原 Break 后仍会走末尾 flush 段） }
+      end;
+    isRound:
+      begin
+        FToolCalls := CollectToolUses(FAsst);
+        FRunner.FBudget.DeductBudget(FRunner.FBudget.WeightedTokens(FDeltas), 0);
+        if (FRound >= FRunner.FBudget.BudgetMgr.MaxToolRounds) and
+          (Length(FToolCalls) > 0) then
+        begin
+          SetLength(FParts, Length(FToolCalls));
+          for I := 0 to High(FToolCalls) do
+            FParts[I] := MakeToolResultPart(
+              MakeToolResultError(FToolCalls[I].Id, esExecuting,
+                'step limit reached: ' +
+                IntToStr(FRunner.FBudget.BudgetMgr.MaxToolRounds) + ' rounds'));
+          FToolMsg := Default(TMessage);
+          FToolMsg.Id := S.NextId('msg');
+          FToolMsg.Role := mrTool;
+          FToolMsg.Parts := FParts;
+          S.RecordMessage(FToolMsg, 'runtime');
+          SetLength(FToolCalls, 0);
+          if not FRunner.FFin.FinishWithText('max_steps') then
+          begin
+            FEarlyStop := True;   { 原 `Exit`：不 flush、不走收尾态迁移 }
+            FPhase := tmDone;
+            Exit;
+          end;
+        end;
+      end;
+  end;
+  FPhase := tmTools;
+end;
+
+procedure TTurnMachine.DoTools;
+begin
+  { 轮次条件（tmTools 兼作循环头）：ToolCalls 非空 ∧ 未超轮数 ∧ 预算未命中 }
+  if (Length(FToolCalls) = 0) or
+    (FRound >= FRunner.FBudget.BudgetMgr.MaxToolRounds) or
+    FRunner.FBudget.BudgetMgr.BudgetHit then
+  begin
+    FPhase := tmDone;
+    Exit;
+  end;
+  if FRunner.FCtx.CancelPending then
+  begin
+    FRunner.FCtx.SetStateByEnum(0); // asIdle
+    FEarlyStop := True;
+    FPhase := tmDone;
+    Exit;
+  end;
+  { Wave 2 刀 5: steer 取用——到轮次边界即并入上下文并重推理（回轮首） }
+  FSteerDrained := FRunner.FDrain.DrainSteer(FSteerMsg);
+  if FSteerDrained then
+  begin
+    FRunner.FCtx.SetStateByEnum(2); // asInferring
+    FSite := isSteer;
+    FPhase := tmInfer;
+    Exit;
+  end;
+  { 刀 7：后台完成项取用——并入上下文并重推理（与 steer 同语义） }
+  FJobsDrained := FRunner.FDrain.DrainJobs(FJobMsg);
+  if FJobsDrained then
+  begin
+    FRunner.FCtx.SetStateByEnum(2); // asInferring
+    FSite := isJobs;
+    FPhase := tmInfer;
+    Exit;
+  end;
+  if FRunner.FBudget.BudgetMgr.IsExhausted then
+  begin
+    FPhase := tmDone;
+    Exit;
+  end;
+  if (FRunner.FBudget.BudgetMgr.DoomThreshold > 0) and
+    (not FRunner.FFin.AskIfDoomLoop(FToolCalls)) then
+  begin
+    FPhase := tmDone;
+    Exit;
+  end;
+  FRunner.FCtx.SetStateByEnum(3); // asToolPending
+  FHookStop := False;
+  FRunner.ExecuteBatch(FToolCalls, FParts, FHookStop);
+  if FHookStop then
+  begin
+    FPhase := tmDone;
+    Exit;
+  end;
+  FRunner.FCtx.SetStateByEnum(6); // asObserving
+  FToolMsg := Default(TMessage);
+  FToolMsg.Id := FRunner.FCtx.Session.NextId('msg');
+  FToolMsg.Role := mrTool;
+  FToolMsg.Parts := FParts;
+  FRunner.FCtx.Session.RecordMessage(FToolMsg, 'runtime');
+  FRunner.FBudget.DeductBudget(0, Length(FToolCalls));
+  if FRunner.FBudget.BudgetMgr.IsExhausted then
+  begin
+    FPhase := tmDone;
+    Exit;
+  end;
+  Inc(FRound);
+  FRunner.FCtx.SetStateByEnum(2); // asInferring
+  FSite := isRound;
+  FPhase := tmInfer;
+end;
+
+procedure TTurnMachine.DoFinish;
+begin
+  { 只有「走出循环的正常收尾」才 flush + 收尾态迁移；各处提前 Exit
+    （取消/失败/step limit 早退）置 FEarlyStop，与原 Run 的 Exit 同语义。 }
+  if not FEarlyStop then
+  begin
+    if FRunner.FCtx.Session.PersistEnabled then
+      FRunner.FCtx.Session.FlushPersist;
+    FRunner.FCtx.SetStateByEnum(7); // asCompleting
+    FRunner.FCtx.SetStateByEnum(0); // asIdle
+  end;
+  StopNow;
+end;
+
+function TTurnMachine.Drive: Boolean;
+begin
+  StepBody;
+  Result := FFinished;
+end;
+
+{ ═══ TTurnRunner ════════════════════════════════════════════════════════ }
+
+{ 同步驱动：起机器（无泵面 ⇒ rqStream 永不挂起）跑到终态。
+  语义与 K74 之前逐字一致；turn 编排只有这一份实现。 }
 procedure TTurnRunner.Run(const AUserMessage: TMessage);
 var
-  Tools: TToolSpecArray;
-  Msgs: array of TMessage;
-  Deltas: specialize TArray<TStreamDelta>;
-  Asst: TMessage;
-  ThinkMsList: TInt64Array;
-  ToolCalls: TToolCallArray;
-  Round: Integer;
-  Parts: TPartArray;
-  ToolMsg: TMessage;
-  I: Integer;
-  HookStop: Boolean;
-  SteerDrained: Boolean;
-  SteerMsg: TMessage;
-  JobsDrained: Boolean;
-  JobMsg: TMessage;
-  S: TSession;
+  M: TTurnMachine;
 begin
-  S := FCtx.Session;
-  FCtx.StateMgr.NewTurnCancel;
-  FCtx.SetStateByEnum(1); // asPreparing
-  FBudget.BudgetMgr.ResetTurn;
-  S.RecordMessage(AUserMessage, 'runtime');
-  { 刀 7：上轮遗留的后台完成项先并入上下文（首轮推理即见） }
-  if FDrain.DrainJobs(JobMsg) then
-    S.RecordMessage(JobMsg, 'runtime');
-  FCtx.SetStateByEnum(2); // asInferring
-  BuildVisibleTools(Tools);
-  SetLength(Msgs, S.MessageCount);
-  for I := 0 to S.MessageCount - 1 do
-    Msgs[I] := S.GetMessage(I);
-  if not FReq.RequestAndFoldResilient(Msgs, Tools, Asst, Deltas, ThinkMsList) then
-  begin
-    if FCtx.CancelPending then
-      FCtx.SetStateByEnum(8) // asCancelled
-    else
-      FCtx.SetStateByEnum(9); // asFailed
-    Exit;
+  M := TTurnMachine.Create(Self, AUserMessage, nil, nil);
+  try
+    M.Retain;      { 执行票：保证 Drive 期间机器不被收尾钩子带走 }
+    M.Drive;
+  finally
+    M.ReleaseOne;  { 归还执行票（owner 票已由收尾钩子归还） }
   end;
-  S.RecordMessage(Asst, 'runtime');
-  FBudget.DeductBudget(FBudget.WeightedTokens(Deltas), 0);
-  if FCtx.CancelPending then
-  begin
-    FCtx.SetStateByEnum(0);
-    Exit;
-  end;
-  ToolCalls := CollectToolUses(Asst);
-  Round := 0;
-  while (Length(ToolCalls) > 0) and (Round < FBudget.BudgetMgr.MaxToolRounds)
-    and (not FBudget.BudgetMgr.BudgetHit) do
-  begin
-    if FCtx.CancelPending then
-    begin
-      FCtx.SetStateByEnum(0);
-      Exit;
-    end;
-    { Wave 2 刀 5: steer 取用——到轮次边界即并入上下文并重推理，
-      陈旧 ToolCalls 本轮不再执行（steer 重定向语义，D31） }
-    SteerDrained := FDrain.DrainSteer(SteerMsg);
-    if SteerDrained then
-    begin
-      FCtx.SetStateByEnum(2); // asInferring
-      if not ReInfer(Tools, Asst, Deltas, ThinkMsList) then
-      begin
-        if FCtx.CancelPending then
-          FCtx.SetStateByEnum(8)
-        else
-          FCtx.SetStateByEnum(9);
-        Exit;
-      end;
-      S.RecordMessage(Asst, 'runtime');
-      ToolCalls := CollectToolUses(Asst);
-      FBudget.DeductBudget(FBudget.WeightedTokens(Deltas), 0);
-      if FBudget.BudgetMgr.BudgetHit then
-        Break;
-      Continue;
-    end;
-    { 刀 7：后台完成项取用——并入上下文并重推理（与 steer 同语义；
-      本轮陈旧 ToolCalls 不再执行，结果已在消息中） }
-    JobsDrained := FDrain.DrainJobs(JobMsg);
-    if JobsDrained then
-    begin
-      FCtx.SetStateByEnum(2); // asInferring
-      if not ReInfer(Tools, Asst, Deltas, ThinkMsList) then
-      begin
-        if FCtx.CancelPending then
-          FCtx.SetStateByEnum(8)
-        else
-          FCtx.SetStateByEnum(9);
-        Exit;
-      end;
-      S.RecordMessage(Asst, 'runtime');
-      ToolCalls := CollectToolUses(Asst);
-      FBudget.DeductBudget(FBudget.WeightedTokens(Deltas), 0);
-      if FBudget.BudgetMgr.BudgetHit then
-        Break;
-      Continue;
-    end;
-    if FBudget.BudgetMgr.IsExhausted then
-      Break;
-    if (FBudget.BudgetMgr.DoomThreshold > 0) and (not FFin.AskIfDoomLoop(ToolCalls)) then
-      Break;
-    FCtx.SetStateByEnum(3); // asToolPending
-    HookStop := False;
-    ExecuteBatch(ToolCalls, Parts, HookStop);
-    if HookStop then
-      Break;
-    FCtx.SetStateByEnum(6); // asObserving
-    ToolMsg := Default(TMessage);
-    ToolMsg.Id := S.NextId('msg');
-    ToolMsg.Role := mrTool;
-    ToolMsg.Parts := Parts;
-    S.RecordMessage(ToolMsg, 'runtime');
-    FBudget.DeductBudget(0, Length(ToolCalls));
-    if FBudget.BudgetMgr.IsExhausted then
-      Break;
-    Inc(Round);
-    FCtx.SetStateByEnum(2); // asInferring
-    if not ReInfer(Tools, Asst, Deltas, ThinkMsList) then
-    begin
-      if FCtx.CancelPending then
-        FCtx.SetStateByEnum(8)
-      else
-        FCtx.SetStateByEnum(9);
-      Exit;
-    end;
-    S.RecordMessage(Asst, 'runtime');
-    ToolCalls := CollectToolUses(Asst);
-    FBudget.DeductBudget(FBudget.WeightedTokens(Deltas), 0);
-    if FBudget.BudgetMgr.BudgetHit then
-      Break;
-    if (Round >= FBudget.BudgetMgr.MaxToolRounds) and (Length(ToolCalls) > 0) then
-    begin
-      SetLength(Parts, Length(ToolCalls));
-      for I := 0 to High(ToolCalls) do
-        Parts[I] := MakeToolResultPart(
-          MakeToolResultError(ToolCalls[I].Id, esExecuting,
-            'step limit reached: ' + IntToStr(FBudget.BudgetMgr.MaxToolRounds) + ' rounds'));
-      ToolMsg := Default(TMessage);
-      ToolMsg.Id := S.NextId('msg');
-      ToolMsg.Role := mrTool;
-      ToolMsg.Parts := Parts;
-      S.RecordMessage(ToolMsg, 'runtime');
-      SetLength(ToolCalls, 0);
-      if not FFin.FinishWithText('max_steps') then
-        Exit;
-    end;
-  end;
-  if S.PersistEnabled then
-    S.FlushPersist;
-  FCtx.SetStateByEnum(7); // asCompleting
-  FCtx.SetStateByEnum(0); // asIdle
 end;
 
+{ 异步驱动：带泵面起机器并跑首段。返回机器供上层持有（挂起时）。}
+function TTurnRunner.RunMachine(const AUserMessage: TMessage;
+  const APump: ILLMPumpSubmit; const ATurnPool: IThreadPool): TTurnMachine;
+begin
+  Result := TTurnMachine.Create(Self, AUserMessage, APump, ATurnPool);
+  Result.Retain;   { 执行票：首段跑完归还（挂起）或转交续跑任务 }
+  Result.Drive;
+  Result.ReleaseOne;
+end;
 end.

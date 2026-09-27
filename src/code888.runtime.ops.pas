@@ -125,6 +125,9 @@ type
       const ATools: array of TToolSpec;
       out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMs: TInt64Array): Boolean;
+    { K74 异步 turn：取一台 request 簇的「请求→折叠」状态机 }
+    function NewRequestMachine(const AMsgs: array of TMessage;
+      const ATools: array of TToolSpec): TRequestMachine;
     function NowStr: string;
     procedure SetStateByOrd(AState: Integer);
   end;
@@ -465,6 +468,17 @@ begin
   if (FShared = nil) or (FShared.Request = nil) then
     Exit(False);
   Result := FShared.Request.RequestAndFoldResilient(AMsgs, ATools, AAsst, ADeltas, AThinkMs);
+end;
+
+{ K74 异步 turn：交出 request 簇那台状态机（宿主藏在执行件后面，调用方
+  只见机器）。与 RequestFold 同一份判定，后者是它的同步驱动。 }
+function TTurnOpsPart.NewRequestMachine(const AMsgs: array of TMessage;
+  const ATools: array of TToolSpec): TRequestMachine;
+begin
+  Result := nil;
+  if (FShared = nil) or (FShared.Request = nil) then
+    Exit;
+  Result := FShared.Request.NewMachine(AMsgs, ATools);
 end;
 
 procedure TTurnOpsPart.SetStateByOrd(AState: Integer);

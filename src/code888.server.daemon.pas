@@ -96,6 +96,8 @@ procedure SetConnMaxWorkers(AMax: Integer);
 { C6：turn 执行池上限注入（与连接/帧分发池分离；0=自适应；负值归零；
   门测设小值复现「长 turn 堵死读帧」；调用期解引，下次建循环生效） }
 procedure SetConnMaxTurnWorkers(AMax: Integer);
+{ K74：续跑/泵池上限注入（0=自适应；负值归零；门测可配固定值） }
+procedure SetConnMaxAsyncWorkers(AMax: Integer);
 function ConnMaxWorkers: Integer;
 
 { C3：MaxConns 在途上限注入（0=不限；负值归零；调用期解引，下次建循环生效） }
@@ -150,7 +152,9 @@ uses
   nextpas.core.net.server.base,
   { C8.1：SSEFeederLiveCount —— 出站 HTTP feeder 线程在飞数。provider.http 的
     interface 不引用任何 code888.server 单元，故此处引用无循环依赖。 }
-  code888.provider.http;
+  code888.provider.http,
+  { K74：ILLMPumpSubmit/TPumpProc（K70 缝的泵面，TPoolPump 适配 core 池用） }
+  code888.provider;
 
 { C2：accept 就绪态（poller 全局句柄；shutdown 路径 best-effort 唤醒）。
   poller 由 Accept 循环线程创建/关闭；GAcceptPollerValid 为 false 时
@@ -182,6 +186,41 @@ threadvar
 var
   GPool: IThreadPool;
 
+{ K74 异步 turn：把「IThreadPool」适配成 K70 缝要的「泵面」。
+  刻意做在 server 层而不是 provider 层——provider 是低层单元，给它加
+  core.thread 依赖会把线程拉进单元图太早，破坏 cthreads 初始化顺序
+  （实测 test_provider 181/0 → EAccessViolation@platform_thread_create）。
+  缝只需要知道「往哪投」，不需要知道是哪个池。 }
+type
+  TPoolPump = class(TInterfacedObject, ILLMPumpSubmit)
+  private
+    FPool: IThreadPool;
+  public
+    constructor Create(APool: IThreadPool);
+    procedure Submit(AProc: TPumpProc; AData: Pointer);
+  end;
+
+constructor TPoolPump.Create(APool: IThreadPool);
+begin
+  inherited Create;
+  FPool := APool;
+end;
+
+procedure TPoolPump.Submit(AProc: TPumpProc; AData: Pointer);
+begin
+  { TPumpProc 与 core 的 TThreadProc 同签名，直接转交（无包装、无捕获） }
+  if FPool <> nil then
+    FPool.SubmitDirect(AData, AProc);
+end;
+
+{ K74 续跑/泵池：跑「折叠已就绪」那一小段交接 + completion 的推送面任务。
+  与 turn 池**分开**是刻意的：turn 池承载真实并发上限（工具执行也在那里），
+  若把折叠后的记账/工具挪到这里，C9 门量的 turn 池读数会变好而真实上限没变。
+  尺寸小即可——它不跑工具，只跑交接与推送。 }
+var
+  GAsyncPool: IThreadPool;
+  GAsyncPump: ILLMPumpSubmit;
+
 { C1 连接层固定 worker 池：上限恒定，不随连接数涨。
   默认 0 = 自适应（core platform_cpu_count，按需启动）；显式值覆盖。
   调用期解引（ServeAcceptLoop 建池时读），运行中 daemon 下次建池生效。
@@ -194,6 +233,17 @@ var
 var
   GConnMaxWorkers: Integer = 0;
   GTurnMaxWorkers: Integer = 0;
+  { K74：续跑/泵池上限（0=自适应）。刻意**独立**于 turn 池：它只跑「折叠
+    已就绪」那一小段交接与推送面任务，不跑工具、不承载并发上限，故按需起。}
+  GAsyncMaxWorkers: Integer = 0;
+
+{ K74 续跑池上限注入（0=自适应；门测可配固定值） }
+procedure SetConnMaxAsyncWorkers(AMax: Integer);
+begin
+  if AMax < 0 then
+    AMax := 0;
+  GAsyncMaxWorkers := AMax;
+end;
 
 { C1：连接层 worker 上限注入（0=自适应；测试/运维可配固定值；负值归零） }
 procedure SetConnMaxWorkers(AMax: Integer);
@@ -1068,6 +1118,10 @@ begin
     长 turn 不再占用读帧 worker；dispatch 池始终空载） }
   Pool := ThreadPool(GConnMaxWorkers);
   GPool := ThreadPool(GTurnMaxWorkers);
+  { K74：续跑/泵池（跑「折叠已就绪」交接 + 推送面任务；不跑工具）。
+    关停时**最后**关——见 finally 段的次序注释。 }
+  GAsyncPool := ThreadPool(GAsyncMaxWorkers);
+  GAsyncPump := TPoolPump.Create(GAsyncPool);
   Gates := TSessionGateTable.Create;
   StopEv := Event;
   GStopEvent := StopEv;
@@ -1118,6 +1172,15 @@ begin
       GPool.Shutdown;
     ReactorDetachAll(GAcceptPoller);
     GPool := nil;
+    { K74：续跑/泵池**最后**关。core 的 TThreadPool.Shutdown 会把队列里
+      未派发的任务**静默丢弃**（只 FreeNode，不调用）；挂在流上的 turn 机器
+      正是等一个续跑任务——若池先关，那个续跑永远不会来，turn 永不收尾，
+      而 DetachAll 里的 Server.Destroy 又在等在飞归零 ⇒ 死锁。
+      故次序固定：DetachAll（等所有在飞 turn 收完）之后再关它。 }
+    GAsyncPump := nil;
+    if GAsyncPool <> nil then
+      GAsyncPool.Shutdown;
+    GAsyncPool := nil;
   end;
 end;
 

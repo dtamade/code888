@@ -14,7 +14,15 @@ uses
   code888.provider;
 
 type
-  TFakeCompletion = class(TInterfacedObject, ILLMCompletion)
+  { 泵任务参数（K70 缝：把「读 + 解码 + 推」整段放到调用方指定的泵面上） }
+  PFakePushArgs = ^TFakePushArgs;
+  TFakePushArgs = record
+    Comp: ILLMCompletion;
+    Sink: ILLMDeltaSink;
+  end;
+
+  TFakeCompletion = class(TInterfacedObject, ILLMCompletion,
+    ILLMCompletionPush)
   private
     FDeltas: array of TStreamDelta;
     FIndex: Integer;
@@ -25,13 +33,20 @@ type
       管道**（TLSSECompletion.NextDelta 的 FReader.Read）。旧版把延迟放在
       ChatComplete 里，形状正好相反：那样量到的排队来自建流那一瞬，而真实
       出站的建流只占首字节之前的一小段。门测要卡的是「turn 等模型输出时是否
-      占着 worker」，那就必须让等待落在读侧，否则量的是另一件事。 }
+      占着 worker」，那就必须让等待落在读侧，否则量到的不是那件事。 }
     FDelayMs: Integer;
     FDelayPending: Boolean;
+    { K74：闩住二次启动——两个泵抢同一份增量会双推上屏。 }
+    FPushed: Boolean;
   public
     constructor Create(const AReplyText: string; ADelayMs: Integer = 0);
     function NextDelta(out Delta: TStreamDelta): Boolean;
     procedure Cancel;
+    { K70 推送面：注册后**立即返回**，把整段等待挪到泵面上。真实适配器由
+      自带 feeder 驱动；fake 没有 feeder，故在调用方给的泵面上跑同构的
+      读-推循环——形状与真实路径一致，门测因此量到的是真事。 }
+    function StartPush(const ASink: ILLMDeltaSink;
+      const APump: ILLMPumpSubmit): Boolean;
   end;
 
   TFakeProvider = class(TInterfacedObject, TLLMProvider)
@@ -63,7 +78,8 @@ implementation
 
 uses
   nextpas.core.time,
-  nextpas.core.time.base;
+  nextpas.core.time.base,
+  nextpas.core.exception;
 
 procedure TFakeProvider.SetDelayMs(const Ms: Integer);
 begin
@@ -77,6 +93,7 @@ begin
   inherited Create;
   FIndex := 0;
   FCancelled := False;
+  FPushed := False;
   FDelayMs := ADelayMs;
   FDelayPending := ADelayMs > 0;
   SetLength(FDeltas, 2);
@@ -120,6 +137,56 @@ end;
 procedure TFakeCompletion.Cancel;
 begin
   FCancelled := True;
+end;
+
+{ 泵面任务：读-推循环（形状与 adaptercommon 的 LLMPumpProc 同构——fake 没有
+  自带 feeder，故在此驱动；真实适配器由 SSE 自带 feeder 驱动同一段）。 }
+procedure TFakePumpProc(AData: Pointer);
+var
+  A: PFakePushArgs;
+  D: TStreamDelta;
+  Stop: Boolean;
+  ErrMsg: string;
+begin
+  A := PFakePushArgs(AData);
+  if A = nil then
+    Exit;
+  Stop := False;
+  ErrMsg := '';
+  try
+    while A^.Comp.NextDelta(D) do
+    begin
+      if not A^.Sink.OnDelta(D) then
+      begin
+        Stop := True;
+        Break;
+      end;
+    end;
+  except
+    on Ex: TObject do
+      ErrMsg := CurrentExceptionMessage;
+  end;
+  { OnStreamEnd **必到恰一次**（K70 活性契约）：正常尾、取消、异常都算。}
+  A^.Sink.OnStreamEnd(ErrMsg);
+  A^.Comp := nil;
+  A^.Sink := nil;
+  Dispose(A);
+end;
+
+function TFakeCompletion.StartPush(const ASink: ILLMDeltaSink;
+  const APump: ILLMPumpSubmit): Boolean;
+var
+  A: PFakePushArgs;
+begin
+  Result := False;
+  if (ASink = nil) or (APump = nil) or FPushed then
+    Exit;
+  FPushed := True;
+  New(A);
+  A^.Comp := Self;
+  A^.Sink := ASink;
+  APump.Submit(@TFakePumpProc, A);
+  Result := True;
 end;
 
 constructor TFakeProvider.Create(const AReplyText: string);

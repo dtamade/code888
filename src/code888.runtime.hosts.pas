@@ -89,6 +89,10 @@ type
       const ATools: array of TToolSpec;
       out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMs: TInt64Array): Boolean;
+    { K74 异步 turn：取一台 request 簇的「请求→折叠」状态机（可带泵面挂起）。
+      与 RequestFold 同一份判定，后者是它的同步驱动。 }
+    function NewRequestMachine(const AMsgs: array of TMessage;
+      const ATools: array of TToolSpec): TRequestMachine;
     function NowStr: string;
     procedure SetStateByOrd(AState: Integer);
   end;
@@ -209,7 +213,10 @@ type
     code888.runtime.turn.IToolCtxHost, code888.runtime.turn.IHookHost,
     code888.runtime.turn.IDrainHost, code888.runtime.turn.IContextHost,
     code888.runtime.turn.IRequestHost, code888.runtime.turn.IFinishHost,
-    code888.runtime.turn.ITeamHost)  private
+    code888.runtime.turn.ITeamHost,
+    { K74：可选能力面——turn 编排据此拿 request 簇那台状态机并令其在流上
+      挂起。独立于 IRequestHost 继承链，故既有实现者（含测试替身）零改动。 }
+    code888.runtime.turn.IRequestMachineFactory)  private
     FShared: THostShared;
     FSubHost: ISubagentHost;
     FOps: ITurnOps;
@@ -264,6 +271,9 @@ type
       const ATools: array of TToolSpec;
       out AAsst: TMessage; out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMs: TInt64Array): Boolean;
+    { K74：可选能力面 IRequestMachineFactory 的实现（拿 request 簇状态机） }
+    function NewRequestMachine(const AMsgs: array of TMessage;
+      const ATools: array of TToolSpec): TRequestMachine;
     function AllTools: TToolSpecArray;
     procedure SetStateByEnum(AState: Integer);
     function CancelPending: Boolean;
@@ -1011,6 +1021,12 @@ function TRuntimeTurnHost.RequestAndFoldResilient(const AMsgs: array of TMessage
   out AThinkMs: TInt64Array): Boolean;
 begin
   Result := FOps.RequestFold(AMsgs, ATools, AAsst, ADeltas, AThinkMs);
+end;
+
+function TRuntimeTurnHost.NewRequestMachine(const AMsgs: array of TMessage;
+  const ATools: array of TToolSpec): TRequestMachine;
+begin
+  Result := FOps.NewRequestMachine(AMsgs, ATools);
 end;
 
 function TRuntimeTurnHost.AllTools: TToolSpecArray;
