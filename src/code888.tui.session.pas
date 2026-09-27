@@ -346,8 +346,6 @@ type
     FEditor: IInputEditor;
     procedure SyncComposerFromEditor;
     { t17a 输入面（tui.session.input 纯分类/slash；editor 持有者仍本类） }
-    procedure DispatchMsgToEditor(const AMsg: TTuiMsg;
-      out AEffects: array of TTuiEffect; out AHandled: Boolean);
     { t17a 状态核（tui.session.state 守卫/钳制纯面；持有者仍本类） }
     procedure GuardRemember(const ASnap: TSessionSnapshot);
     function GuardStable(const ASnap: TSessionSnapshot): Boolean;
@@ -417,7 +415,6 @@ type
     procedure RenderComposer(ABuf: TBuffer; const ALayout: TSessionLayout);
     { S33 自动补全：候选重建/交互/渲染（纯函数筛；目录经桥注入） }
     procedure ComputeCompletion;
-    function RefreshCompletion(out AEffects: array of TTuiEffect): Integer;
     { B4 todo 选中：注入后钳制直调 session.state（TodoSelProject） }
     procedure ApplyCompletionSelected;
     procedure RenderCompletion(ABuf: TBuffer; const ALayout: TSessionLayout);
@@ -1836,13 +1833,6 @@ begin
   FCompletionCtl.Compute;
 end;
 
-{ S33：RefreshCompletion + 目录基待拉取且未发时发 efNeedDirList }
-function TuiSession.RefreshCompletion(
-  out AEffects: array of TTuiEffect): Integer;
-begin
-  Result := FCompletionCtl.Refresh(AEffects);
-end;
-
 { S33：补全选中项写回 editor（覆盖尾部 token；目录基保留） }
 procedure TuiSession.ApplyCompletionSelected;
 begin
@@ -2171,37 +2161,6 @@ end;
 
 { t17a 输入面委托（编辑三件套直达 core editor；True=已消费）。
   AText 为 Msg.Text 引用零拷；逐码点插入（多串直达同旧路）。 }
-procedure TuiSession.DispatchMsgToEditor(const AMsg: TTuiMsg;
-  out AEffects: array of TTuiEffect; out AHandled: Boolean);
-begin
-  AHandled := False;
-  case AMsg.Action of
-    taTypeChar:
-      begin
-        { 逐码点插入单源见 session.composer（InsertText 纯编排）。 }
-        SessionComposerInsertText(FEditor, AMsg.Text);
-        SyncComposerFromEditor;
-        RefreshCompletion(AEffects);
-        AHandled := True;
-      end;
-    taBackspace:
-      begin
-        { 退格单源见 session.composer（DeleteBackward 纯编排）。 }
-        SessionComposerDeleteBackward(FEditor);
-        SyncComposerFromEditor;
-        RefreshCompletion(AEffects);
-        AHandled := True;
-      end;
-    taComposerMove:
-      begin
-        { 光标移动单源见 session.composer（Move 纯编排：负左非负右）。 }
-        SessionComposerMove(FEditor, AMsg.Arg);
-        SyncComposerFromEditor;
-        RefreshCompletion(AEffects);
-        AHandled := True;
-      end;
-  end;
-end;
 
 function TuiSession.DispatchCb(const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect): Integer;
@@ -2228,7 +2187,7 @@ end;
 procedure TuiSession.MsgEditorCb(const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect; out AHandled: Boolean);
 begin
-  DispatchMsgToEditor(AMsg, AEffects, AHandled);
+  FKeyRouteCtl.EditorDispatch(AMsg, AEffects, AHandled);
 end;
 
 procedure TuiSession.MsgEnterCb(const AMsg: TTuiMsg);

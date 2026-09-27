@@ -33,6 +33,19 @@
       ③ `mkoAct*` 四段原本 `ApplyMsg(...); Exit(0);`——**丢弃**派发返回值、
          恒回 0，逐字保留（改成 `Exit(ApplyMsg(...))` 会把 effect 条数从
          0 变成 N，是本刀最容易踩的语义漂移点）。
+
+  S45n 追加 `EditorDispatch`（刀 10 第三刀，从 `TuiSession` 并入 31 行）：
+    **零新依赖、零构造参数改动**——方法体只用一个字段 `FEditor`，另两个被它调的
+    `SyncComposerFromEditor` / `RefreshCompletion` 本来就只是
+    `FPasteCtl.SyncComposer` 与 `FCompletionCtl.Refresh` 的一层转发，而这三个
+    实例 `TKeyRouteCtl` 刀 7 就持有着。`RefreshCompletion` 的**三个调用点全在
+    本方法体内**，搬走后它成了零调用者的私有转发，本刀一并删除（死代码不留）。搬进来是因为它和本单元已那段键盘侧
+    （`FEditor.HandleKey` + `FPaste.SyncComposer` + `FCompletion.Refresh`）
+    是**同一个域的两半**：一边是物理键、一边是合成消息（打字 / 退格 / 光标
+    移动）。落到一起之后「输入怎么进编辑器」在本仓只有一个归属，读者不必
+    在两个单元之间找。会话侧的落点是 public 的 `MsgEditorCb`——它是
+    `session.input` 编辑器分支缝的方法指针，Self 必须是 `TuiSession`，
+    那边只留一行。
 }
 unit code888.tui.session.keyroute;
 
@@ -45,6 +58,9 @@ uses
   nextpas.core.tui.widget.input_editor,
   code888.tui.app,
   code888.tui.session.completion,
+  { S45n 编辑器消息派发（打字 / 退格 / 光标移动）要调 composer 的三条纯编排，
+    显式引——不靠 completion 的传递依赖。 }
+  code888.tui.session.composer,
   code888.tui.session.nodemodal,
   code888.tui.session.paste,
   code888.tui.port,
@@ -88,6 +104,14 @@ type
       ADispatch: TDispatchMsgFn; AJumpToRootPos: TJumpToRootPosFn);
     destructor Destroy; override;
 
+    { 编辑器**消息**派发：打字 / 退格 / 光标移动三条合成消息进编辑器。
+      与 `KeyOp` 里那段键盘侧（`FEditor.HandleKey` + `FPaste.SyncComposer`
+      + `FCompletion.Refresh`）是同一域的两半——落到一起之后「输入怎么进
+      编辑器」在本仓只有一个归属。会话侧的实现缝是 public 的 `MsgEditorCb`
+      （`session.input` 的编辑器分支），它必须留在 `TuiSession`（方法指针
+      的 Self），体只是一行调这里。 }
+    procedure EditorDispatch(const AMsg: TTuiMsg;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean);
     { 键路总入口：十段域按固定优先级依次试，命中即返回（返回值 = effect
       条数；域外继续落后一段）。AHome = 会话家目录（抽屉预览用，每键现取）。 }
     function KeyOp(const AHome: string; const AEv: TKeyEvent;
@@ -139,6 +163,40 @@ implementation
 uses
   nextpas.core.text.utf8,
   code888.tui.session.input;
+
+procedure TKeyRouteCtl.EditorDispatch(const AMsg: TTuiMsg;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean);
+begin
+  AHandled := False;
+  case AMsg.Action of
+    taTypeChar:
+      begin
+        { 逐码点插入单源见 session.composer（InsertText 纯编排）。 }
+        SessionComposerInsertText(FEditor, AMsg.Text);
+        FPaste.SyncComposer;
+        FCompletion.Refresh(AEffects);
+        AHandled := True;
+      end;
+    taBackspace:
+      begin
+        { 退格单源见 session.composer（DeleteBackward 纯编排）。 }
+        SessionComposerDeleteBackward(FEditor);
+        FPaste.SyncComposer;
+        FCompletion.Refresh(AEffects);
+        AHandled := True;
+      end;
+    taComposerMove:
+      begin
+        { 光标移动单源见 session.composer（Move 纯编排：负左非负右）。 }
+        SessionComposerMove(FEditor, AMsg.Arg);
+        FPaste.SyncComposer;
+        FCompletion.Refresh(AEffects);
+        AHandled := True;
+      end;
+  end;
+end;
+
+
 
 { B69：拒绝理由输入 cap（字节；CJK 按 3 字节/字折算约 66 字）——随键路
   一起搬，拒因框的纯决策面在 session.input。 }

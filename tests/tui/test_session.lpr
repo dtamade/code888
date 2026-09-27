@@ -6721,8 +6721,86 @@ begin
   end;
 end;
 
+{ S45n：编辑器**消息**派发缝（`ApplyMsg` → `MsgEditorCb` → keyroute 的
+  `EditorDispatch`）。
+
+  这条缝的来历：S45n 把 `TuiSession.DispatchMsgToEditor`（打字 / 退格 / 光标
+  移动三条）并进了 `code888.tui.session.keyroute` 的 `EditorDispatch`——它和
+  键路里那段键盘侧（`FEditor.HandleKey`）是同一个域的两半。**负例实测发现这条
+  缝此前没有任何门测覆盖**：把 `taBackspace` 分支的
+  `SessionComposerDeleteBackward` 换成 `SessionComposerMove(FEditor, 0)`
+  （退格变空操作）后，136 条用例**纹丝不动**——因为既有退格用例走的全是键盘侧
+  `Key(kcBackspace, …)`，不经过消息侧。
+
+  根因不是「测试写漏了一条」，而是**生产路径上目前也没有人在用这条缝**：
+  `TuiMsgTypeChar` / `TuiMsgComposerMove` 两个构造器除本仓 `code888.tui.app`
+  的定义外**零生产调用点**（只有 `tests/tui/test_app.lpr` 拿它们测纯面
+  `TuiDispatchMsg`，而那条测试用的是自己现造的编辑器回调，不经 `MsgEditorCb`）。
+  真实打字走 `KeyOp` 的 `FEditor.HandleKey`。
+
+  所以这里补的是**缝本身的门测**，不是某个既有行为的补测：三条分支各钉住
+  （打字 / 光标移动 / 退格，另加退格在头的边界），断言的是「消息进编辑器 →
+  composer 状态同步回来」这条链。补完之后 `taBackspace` 负例会真的转红。
+  缝有没有生产调用者，是另一件事，挂 ROADMAP。
+}
+procedure TestEditorMsgDispatch;
+var
+  Sess: TuiSession;
+  Fx: array[0..7] of TTuiEffect;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('editor msg dispatch probe'));
+
+  { ① 打字：消息侧必须落到编辑器并同步回 composer 状态（这条同时钉住
+    `FPaste.SyncComposer` 那一行——删掉它 State.Composer.Input.Text 不动） }
+  Sess.ApplyMsg(TuiMsgTypeChar('x'), Fx);
+  CheckEqual('x', Sess.State.Composer.Input.Text,
+    'editor msg: type char reaches composer');
+  Sess.ApplyMsg(TuiMsgTypeChar('y'), Fx);
+  CheckEqual('xy', Sess.State.Composer.Input.Text,
+    'editor msg: second char appends');
+
+  { ② 光标移动：先退一格，再在**中间**插字——这条钉住 `SessionComposerMove`
+    （换成不动光标的实现时终值会是 "xya" 而不是 "xay"，本条即红）。 }
+  Sess.ApplyMsg(TuiMsgComposerMove(-1), Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('a'), Fx);
+  CheckEqual('xay', Sess.State.Composer.Input.Text,
+    'editor msg: cursor move then insert at cursor');
+
+  { ③ 退格：逐格删光标前的码位。这条钉住 `SessionComposerDeleteBackward`
+    ——换成 Move/空操作时第一条即红。
+
+    **光标语义（本轮实测钉住，勿凭直觉改）**：退格 = 删光标前一个码位 + 光标
+    左移一格；光标在 0 时退格**不动**（不越界、不向前删）。于是从 "xay"
+    （光标在 2）连按退格依次得到 "xy"（光标 1）→ "y"（光标 0）→ "y" → "y"。
+    想删干净得先把光标移回尾——下面用 `taComposerMove` 的正向，顺便把
+    `MoveRight` 那半边也钉住。 }
+  Sess.ApplyMsg(TuiMsgSimple(taBackspace), Fx);
+  CheckEqual('xy', Sess.State.Composer.Input.Text,
+    'editor msg: backspace deletes before cursor');
+  Sess.ApplyMsg(TuiMsgSimple(taBackspace), Fx);
+  CheckEqual('y', Sess.State.Composer.Input.Text,
+    'editor msg: backspace again deletes next char');
+  Sess.ApplyMsg(TuiMsgSimple(taBackspace), Fx);
+  CheckEqual('y', Sess.State.Composer.Input.Text,
+    'editor msg: backspace at head does not delete forward');
+  Sess.ApplyMsg(TuiMsgSimple(taBackspace), Fx);
+  CheckEqual('y', Sess.State.Composer.Input.Text,
+    'editor msg: backspace at head is a no-op');
+  Sess.ApplyMsg(TuiMsgComposerMove(1), Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taBackspace), Fx);
+  CheckEqual('', Sess.State.Composer.Input.Text,
+    'editor msg: move right then backspace drains to empty');
+  Sess.ApplyMsg(TuiMsgSimple(taBackspace), Fx);
+  CheckEqual('', Sess.State.Composer.Input.Text,
+    'editor msg: backspace on empty is a no-op');
+
+  Sess.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
+  T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
   T.Test('tree fold render (S22)', @TestTreeFoldRender);
   T.Test('tree modal open (S22)', @TestTreeModalOpen);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);

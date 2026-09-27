@@ -388,13 +388,13 @@ TuiSession = class                     // public API 一字不改
 
 | 判据 | 目标 | 实测终值 | 结论 |
 |---|---:|---:|---|
-| `session.pas` 行数 | ≤ 1200 | **2499**（刀 10 第二刀后；开工前 2605 / 第一刀后 2575） | **未达标**，处置见 §6.2 |
+| `session.pas` 行数 | ≤ 1200 | **2458**（刀 10 第三刀后；开工前 2605 / 一、二刀后 2499） | **未达标**，处置见 §6.2 |
 | `session.pas` 方法数 | ≤ 60 | **220** | **未达标**，处置见 §6.2 |
-| 新单元行数 | ≤ 600 | 13 个会话单元，最大 691（`session.tree`）；17 个 `view.*` 单元，最大 477（`hover`） | **1 个超 15%**，其余达标 |
+| 新单元行数 | ≤ 600 | 14 个会话单元，最大 691（`session.tree`）/ 653（`keyroute`）；17 个 `view.*` 单元，最大 477（`hover`） | **2 个超**，其余达标 |
 | public 段零 hunk | 0 | 0（七次逐字节核对，18163 字节；S45j / S45k / S45l 后仍 `PUBLIC_FROZEN=PASS`，**18165 字节逐字节相同**） | **达标** |
 | 渲染逐字节 | 不变 | S45j / S45k / S45l：两尺寸各 40 帧、diff 0 字节 | **达标** |
 | bench 四阈 | rc=0 | rc=0，阈值文件零改动 | **达标** |
-| 门测条数 | 不减 | 915 → **916**（刀 6 补 1 条真门测）；S45j / S45k / S45l 后仍 916 | **达标** |
+| 门测条数 | 不减 | 915 → **917**（刀 6 补 1；S45n 补 `TestEditorMsgDispatch` 1 条——**给一条此前无人覆盖的缝补覆盖**）；S45j / S45k / S45l / S45m 后 916，S45n 后 917 | **达标** |
 | `session.view`（3164 行）另起一刀 | — | S45j 落：3164 → 110 行类型门面；**S45k 落：门面整个删除** | **达标** |
 
 ### 6.2 「≤1200 行 / ≤60 方法」与「public 面冻结」的张力——处置结论
@@ -473,6 +473,14 @@ TuiSession = class                     // public API 一字不改
   一起搬走的判据域文档注释；判定为可接受（单一关注点仍然成立），未强行拆。
 - `session.pas` 的 2499 行 / 220 方法与 ≤1200 / ≤60 的张力按 §6.2 结论挂着：
   冻结优先于数字，进一步压缩属独立的 API 变更评估。刀 10 续搬（见 §9）。
+- **编辑器「消息」派发缝（`ApplyMsg` → `MsgEditorCb` → `keyroute.EditorDispatch`）
+  目前没有生产调用者**（S45n 负例实测发现）：`TuiMsgTypeChar` /
+  `TuiMsgComposerMove` 两个构造器除 `code888.tui.app` 的定义外**零生产调用点**，
+  真实打字走 `KeyOp` 的 `FEditor.HandleKey`（键盘侧）。此前它既无生产调用者、
+  也无门测覆盖——负例把 `taBackspace` 换成空操作时 136 条用例纹丝不动。
+  **S45n 已补门测**（`TestEditorMsgDispatch`，把三条分支钉住），所以这条缝
+  「一旦被用就有门测盯着」；**「它该不该被用」是产品决策**（比如要不要支持
+  程序化改写输入行、外部事件注入文本），需要需求驱动，本方案内不裁决。
 - **顺带查出一条别人刀留下的死 `uses`**（`tools/dead_uses.py`，S45l 收口时新写）：
   `session.pas` 的 `uses` 里有 **7 条死条目**——`code888.tui.sessiontree.view`
   之外还有 `code888.tui.session.picker`、`nextpas.core.time`、
@@ -676,7 +684,7 @@ TuiSession = class                     // public API 一字不改
 | 导航环 | `UpdateNavRing` 33 · `PaintNavRing` 27 · `JumpToRootPos` 20（**三个全 private**） | **80** | 新单元 `session.navring`——**最干净的第一刀** ✅ S45l-1 |
 | 帧段绘制面 | `RenderComposer` **32** / `RenderViewport` **29** / `RenderSide` **25** / `RenderWorkbenchFrame` **26** / `RenderHint` **13**（五个全 private）+ *`RenderConfirmBox` 22* | **147** | 新单元 `session.frame` ✅ S45l-2 |
 | 帧装配面 | *`Render`* 15 / *`FrameOverlaysCb`* 18 | 33 | **留在主类**（见下方订正） |
-| 编辑器派发 | `DispatchMsgToEditor` 32（private） | 32 | 并入 `keyroute` |
+| 编辑器派发 | `DispatchMsgToEditor` 31（private） | 31 | 并入 `keyroute` ✅ S45n |
 | 流式尾部 | *`UpdateStreamingTail`* 28（public） | 28 | 新单元 `session.stream` |
 | 胖转发（只碰一个控制器） | `HoverHitAt` 19 / `SelectedText` 13 / `StripHoverButton` 15 / `ApplyMouse` 12 / `ApplyMouseEffect` 10 / `ApplyHoverHighlight` 10 / `ModalSearchJump` 12 / `ConfirmReason` 12 / `AdvanceCopyHint` 11 / `NodeCopyPayload` 11 / `PasteToComposer` 10 / `TreeScrollRegion` 13 / `BuildSlashList` 12 / `SetOptimizeResult` 15 / `ToggleMermaidFold` 10 / `ApplyAction` 10 / `ScrollNowSec` 10 / `ApplyMsg` 13 / `GetRetryCountdownActive` 12 | **219** | 逐个判：能收进控制器的收进去，收不进的留 |
 | 装配 | *`Create`* 88 / *`Destroy`* 22 / *`SetSnapshot`* 42（三个全 public） | 152 | **留在主类**，这是组合根该有的 |
@@ -866,9 +874,82 @@ TuiSession = class                     // public API 一字不改
    所以 `code888.tui.session.picker` 被报成两条（一条真 uses、一条是注释里
    提到的单元名）——**报重不等于源码里真有重复条目**，判重仍要看 `grep -n`。
 
-**下一刀**：`DispatchMsgToEditor`（32 行，private）并入 `keyroute`；
-`UpdateStreamingTail`（28 行，public）新开 `session.stream`；随后逐个判那
-219 行胖转发。
+### 9.7 刀 10 第三刀已落地：`DispatchMsgToEditor` 并入 `keyroute`（S45n，2026-09-28）
+
+**规模**：`session.pas` **2499 → 2458 行**（−41：31 行方法体 + 2 行声明，
+不留转发——`DispatchMsgToEditor` 是 private、无外部调用者；另删 7 行**零调用者**
+转发 `RefreshCompletion`，它的三个调用点全在搬走的方法体内，搬完即死——死代码不留）；
+`session.keyroute` 596 → 654 行。
+
+**为什么是「并入」而不是「新开单元」**（实测，本刀最关键的一条）：方法体只用
+**一个**字段 `FEditor`，另外两个被它调的 `SyncComposerFromEditor` /
+`RefreshCompletion` 本来就只是 `FPasteCtl.SyncComposer` 与
+`FCompletionCtl.Refresh` 的一层转发——而**这三个实例 `TKeyRouteCtl` 刀 7 就
+已经持有着**。所以这一步是**零新依赖、零构造参数改动、零新单元**的纯粹归位，
+新开一个 `session.editor` 只会得到「转发 + 三条已经在那儿的借用」。
+
+**更根本的理由**：它和 `keyroute` 里已有的那段是**同一个域的两半**——那边是
+键盘侧（`FEditor.HandleKey` + `FPaste.SyncComposer` + `FCompletion.Refresh`，
+`keyroute.pas:575-579`），这边是消息侧（打字 / 退格 / 光标移动）。落到一起
+之后，「输入怎么进编辑器」在本仓**只有一个归属**，读者不必在两个单元之间找。
+
+**负例查出的一处真覆盖缺口（本刀最有价值的产出）**：
+
+拿 `taBackspace` 分支当负例、把 `SessionComposerDeleteBackward(FEditor)` 换成
+`SessionComposerMove(FEditor, 0)`（退格变空操作）——**136 条用例纹丝不动，
+NEGATIVE=FAIL**。追下去发现两层：
+
+1. **既有退格用例走的全是键盘侧**（`Key(kcBackspace, …)` → `KeyOp` 的
+   `FEditor.HandleKey`），不经过消息侧那条缝。
+2. 更根本的：**生产路径上目前没有任何人在用这条消息缝**。
+   `TuiMsgTypeChar` / `TuiMsgComposerMove` 两个构造器除 `code888.tui.app` 的
+   定义外**零生产调用点**（只有 `tests/tui/test_app.lpr` 拿它们测纯面
+   `TuiDispatchMsg`，而那条测试用的是自己现造的编辑器回调，不经 `MsgEditorCb`）。
+   真实打字走 `KeyOp`。
+
+按刀 4 / 刀 6 已两次用过的老办法（负例 FAIL ⇒ 补一条真门测），补了
+`TestEditorMsgDispatch`：三条分支各钉一次，断言的是「消息进编辑器 → composer
+状态同步回来」这条链本身。**这不是某个既有行为的补测，是给一条此前无人覆盖
+的缝补覆盖**。补完后负例随即转红（见下表）。
+
+**这条缝「有没有生产调用者」是另一件事**，挂 §6.3，不在本刀内解决——本刀只
+保证它一旦被用就有门测盯着。
+
+**门（全实测）**：
+
+| 门 | 读数 |
+|---|---|
+| 门测 | **917 用例 0 失败**（136 → **137**，+1 = 新门测），`check_modules rc=0` |
+| public 段 | **18165 → 18165 字节，逐字节相同**（`PUBLIC_FROZEN=PASS`） |
+| private 段 | 11813 → 11617（−196：删掉的方法声明、实现体与零调用者转发） |
+| 负例 N1 | `EditorDispatch` 里两处 `FPaste.SyncComposer;` 删空 ⇒ **14 失败** rc=1（含新门测），还原 137/0 绿 |
+| 负例 N2 | `taBackspace` 的 `SessionComposerDeleteBackward(FEditor)` → `SessionComposerMove(FEditor, 0)` ⇒ **1 失败** rc=1（正是新门测），还原 137/0 绿。**补测前同一负例是 NEGATIVE=FAIL** |
+| 真 TTY | 152×36 与 200×50 **各 40 帧，两个 diff 日志均 0 字节**（`frames/k10s3/`）；路径覆盖 26 HIT / 1 MISS（`modal_search_open`，与刀 8/9/10-1/10-2 同一基线、before 侧同样） |
+| docs-check | rc=0 |
+
+**本轮修的坑**（都记进 Deviations）：
+
+1. **implementation 段的 `uses` 是子句**——新方法写在它前面直接
+   `Syntax error, "BEGIN" expected but "USES" found`。**这个坑刀 10 第一刀
+   已经踩过一次并写进了 §9.5，本刀又踩了一次**：写文档时读了，写脚本时没照做。
+   教训升级成一条：凡是「跨刀复用的操作顺序」，脚本里必须有断言兜住，不能只靠
+   文档提醒。
+2. **编译与编辑并发**：`quick.sh` 还在跑 fpc 时我改了 `keyroute.pas` 的头注释，
+   fpc 读到写了一半的文件，报 `Illegal character ($AA)`。**改源文件前先确认
+   没有编译在读它**——这条与「fpc 日志写文件不接管道」同源：编译期任何输入
+   都不能是正在变的。
+3. **门测的期望值是我按直觉写的，连错三轮**。`taBackspace` 的光标语义我没查
+   就写断言：第一轮以为「退到头再退格会删掉首字」，实测是**不动**（编辑器契约
+   是不越界、不向前删）；第二轮又按「退格后光标在删除处」推算，实际删除处就是
+   删除位。**三轮都是测试写错、不是代码错**——但每轮都要 40 秒编译才发现，
+   而正确做法是先读 `IInputEditor` 的接口契约或先打一次探针。现在测试里那段
+   注记写的是**实测出来的**光标语义，标明「勿凭直觉改」。
+4. **负例的 sed 表达式先写错了一版**：`0,/taTypeChar:/{s/…/…/}` 的地址范围
+   在**第一个** `taTypeChar:` 处结束，而目标行在其后 4 行，落在范围外 →
+   `SED_NOOP`（脚本自己报了「未改到任何字节」，没静默放过）。
+
+**下一刀**：`UpdateStreamingTail`（27 行，public）新开 `code888.tui.session.stream`；
+`SetOptimizeResult`（14 行，public）逐个判归属；随后那 219 行胖转发。
 
 ---
 
