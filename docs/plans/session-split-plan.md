@@ -24,7 +24,7 @@
 | G 指针/hover/滚动条/链接 | 29 | 404 | 无 reducer 触点 |
 | H 帧装配（`Render*` + 7 个 `Frame*Cb`） | 24 | 371 | 纯渲染搬运 |
 | B 节点操作模态 | 29 | 325 | 模态命中/搜索/对比/载荷 |
-| A 左栏会话树 | 20 | 324 | 12 字段；门测最厚 |
+| A 左栏会话树 | 20 | 324 | 9 字段；门测最厚 |
 | K 剪贴板 | 12 | 135 | `session.clipboard` 已在，纯编排 |
 | D 复核 overlay | 9 | 106 | |
 | I 状态条 / `/status` | 11 | 105 | |
@@ -99,7 +99,16 @@ TuiSession = class                     // public API 一字不改
 
 | 刀 | 单元 | 搬走 | 行 | 风险 | 主要门 |
 |---|---|---|---:|---|---|
-| 1 | `session.tree` | A 左树（20 方法 / 12 字段） | 324 | 低 | test_sessiontree 45 + test_session 134 + test_loop 40 |
+| 1 | `session.tree` | A 左树（20 方法 / 9 字段） | 324 | 低 | test_sessiontree 45 + test_session 134 + test_loop 40 |
+
+> **刀 1 已落地（2026-09-27，`code888.tui.session.tree` / `TTreeCtl`）**：
+> `session.pas` 4309 → 3980 行，新单元 691 行（超出「≤600」目标 15%，超出
+> 部分是随代码搬走的判据域文档注释）；public 形状零变化（含
+> `TreeMouseAt`/`ApplyTreeMouse`/`TreeRefilter`/`TreeNavPrev`/`TreeNavNext`/
+> `TreeEnterResume` 六个窄口全部保留为转发），新增一个 `TreeOverlays`
+> 窄口供浮层开合下传。纠正取证：左树自有字段是 **9** 件（原写 12——
+> `FTree` 是 S22 消息响应树、`FFollow` 是 S46 跟随锚点、`FNav` 是 D3 导航环，
+> 三者与左树无关，只是前缀撞了）。
 | 2 | `session.frame` | H 帧装配（24 方法） | 371 | 低（无状态迁移） | test_render 20 + test_layout 8 + 真 TTY 抓屏 diff |
 | 3 | `session.pointer` | G 指针/hover/滚动条/链接 | 404 | 中 | test_input 7 + test_selection 6 + test_session 134 |
 | 4 | `session.pickerctl` | C `/resume` 编排（23 方法 / 12 字段含 3 回调） | 415 | 中（回调字段要重绑） | test_loop 40 + test_session 134 |

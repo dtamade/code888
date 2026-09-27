@@ -42,7 +42,13 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
   24 就整块不给。旧规则是右栏先拿宽、把树静默挤掉，结果 design4 定稿宽
   152×36 左 108 列全空、树不出现。宽度表与三仓取舍见 `LAYOUT.md §4.6`。
 
-### 2.1 行位与显示模型（实现落点 `code888.tui.sessiontree` / `.view`）
+### 2.1 行位与显示模型（实现落点 `code888.tui.sessiontree` / `.view` /
+`code888.tui.session.tree`）
+
+> S45c 刀 1 起，左树的**装配/键鼠/视口/整列渲染**整块下沉
+> `code888.tui.session.tree`（`TTreeCtl`：九件会话侧状态 + 构造注入的
+> reducer 状态指针/主题/滚动控制器；零 I/O）。纯面仍在 `sessiontree(.view)`，
+> 键路决策仍在 `session.input`；`TuiSession` 只留窄口转发，public 形状不变。
 
 - 列位：树线 `x=2`（`├─`/`└─`/`│` + 补位空格），状态点与项目名 `x=4`，
   标题与摘要文本 `x=6`（`kTreeGuideX/kTreeBodyX/kTreeTextX`）；内宽最左列 `x=1`
