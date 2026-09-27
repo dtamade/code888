@@ -771,7 +771,8 @@ x turn threads bounded by pool (C9) (6.08s)
 **C9 现状：排队仍随 N 涨，差距未关**
 
 `N=64 → PoolStarted=8, PoolPending=64`；
-`N=128 → PoolStarted=8, PoolPending=128`。
+`N=128 → PoolStarted=8, PoolPending≈128`（实测逐次落在 127–128，±1 是
+采样与收尾的竞态，不是抖动之外的东西）。
 `PoolStarted` 两档持平（8==8，容差 1）**这一条已达成**；`PoolPending` 与 N
 成正比**未达成**——因为异步面没放行，turn 仍在等模型输出时整段占着 worker。
 
@@ -781,8 +782,8 @@ x turn threads bounded by pool (C9) (6.08s)
 本刀落地后判据收紧为：
 
 1. `PoolStarted` 两档**持平**（容差 1）——今天已成立；
-2. **`PoolPending` 两档持平**——**今天不成立**（实测两档都精确等于 N：64 档
-   64、128 档 128，斜率 1），这正是本刀要关掉的差距。落地时把 `MAX_PENDING`
+2. **`PoolPending` 两档持平**——**今天不成立**（实测两档都贴着 N：64 档
+   64、128 档 127–128，斜率 ≈1），这正是本刀要关掉的差距。落地时把 `MAX_PENDING`
    那一行收紧，门测会立刻抓到没跟上；
 3. 两档都不许越静态上界；关停活性门（单次 shutdown 有界收束）保持不变。
 
