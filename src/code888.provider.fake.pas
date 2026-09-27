@@ -19,8 +19,17 @@ type
     FDeltas: array of TStreamDelta;
     FIndex: Integer;
     FCancelled: Boolean;
+    { C6'：模拟延迟**落在流上**（首个 delta 前睡一次），不在 ChatComplete。
+      取真实适配器的形状：ChatCompletion 只等到响应头就返回（SSE 传输面由
+      feeder 线程跑 RoundTrip），**整个模型响应的等待都发生在 NextDelta 读
+      管道**（TLSSECompletion.NextDelta 的 FReader.Read）。旧版把延迟放在
+      ChatComplete 里，形状正好相反：那样量到的排队来自建流那一瞬，而真实
+      出站的建流只占首字节之前的一小段。门测要卡的是「turn 等模型输出时是否
+      占着 worker」，那就必须让等待落在读侧，否则量的是另一件事。 }
+    FDelayMs: Integer;
+    FDelayPending: Boolean;
   public
-    constructor Create(const AReplyText: string);
+    constructor Create(const AReplyText: string; ADelayMs: Integer = 0);
     function NextDelta(out Delta: TStreamDelta): Boolean;
     procedure Cancel;
   end;
@@ -61,13 +70,15 @@ begin
   FDelayMs := Ms;
 end;
 
-constructor TFakeCompletion.Create(const AReplyText: string);
+constructor TFakeCompletion.Create(const AReplyText: string; ADelayMs: Integer);
 var
   D: TStreamDelta;
 begin
   inherited Create;
   FIndex := 0;
   FCancelled := False;
+  FDelayMs := ADelayMs;
+  FDelayPending := ADelayMs > 0;
   SetLength(FDeltas, 2);
   D := EmptyStreamDelta;
   D.Kind := sdkTextDelta;
@@ -88,6 +99,14 @@ end;
 
 function TFakeCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
 begin
+  { C6'：等待落在**读侧**——首次取 delta 前睡满（模拟等模型首个 token）。
+    睡在读侧才与真实适配器同形，也才让门测量到「turn 等模型输出时是否占着
+    worker」；睡在 ChatComplete 里则量不到那件事。 }
+  if FDelayPending then
+  begin
+    FDelayPending := False;
+    TSleep.ForDuration(TDuration.FromMilliseconds(FDelayMs));
+  end;
   if FCancelled or (FIndex > High(FDeltas)) then
   begin
     Delta := EmptyStreamDelta;
@@ -145,9 +164,8 @@ var
   I: Integer;
   Acc: string;
 begin
-  { C6：模拟 LLM 的 IO 等待（turn 执行层并发门测用；默认 0 不 sleep） }
-  if FDelayMs > 0 then
-    TSleep.ForDuration(TDuration.FromMilliseconds(FDelayMs));
+  { C6'：**这里不睡**。延迟随 completion 走到读侧（见 TFakeCompletion），
+    与真实适配器同形：建流只等首字节之前的一小段，整段模型响应在 NextDelta。 }
   Body := FReplyText;
   if (Length(Messages) > 0) and (FReplyText = 'fake-echo') then
   begin
@@ -162,7 +180,7 @@ begin
       end;
     Body := 'echo:' + Acc;
   end;
-  Result := TFakeCompletion.Create(Body);
+  Result := TFakeCompletion.Create(Body, FDelayMs);
 end;
 
 function TFakeProvider.GetModels: specialize TArray<TLLMModel>;

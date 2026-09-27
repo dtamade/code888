@@ -3,6 +3,13 @@ unit code888.runtime.request;
  * runtime request 簇（重试执行：Drain + 有界重试 + 整轮重发单源）。
  * 宿主能力经 IRequestHost 端口注入（消费方定义，runtime 实现适配；
  * 可变成员调用期解引，构造期不快照——与 subagent/turn 端口同形）。
+ *
+ * K74 异步 turn：**一次「请求→折叠」是状态机，不是栈帧**。同步与异步两条
+ * 驱动路共用**同一份**累积（TDeltaAccum）、**同一份**重试/压缩/折叠判定
+ * （TRequestMachine），因此两条路的语义按构造相同——不存在「异步实现另写
+ * 一遍判定」的漂移面。唯一挂起点在 rqStream：completion 自带推送面时注册后
+ * **立即返回**，把「等模型输出」那段从 turn 执行线程上摘掉；不带推送面时
+ * 退回同步排空（本刀不假装能异步）。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -48,6 +55,68 @@ type
     procedure SetFailed;
   end;
 
+  { 请求状态机的相。rqStream 是**唯一**可能挂起的相。 }
+  TReqPhase = (
+    rqOuter,      { 外层轮首：重置本轮 provider 重试态 }
+    rqBuild,      { 压缩检查 + ChatComplete（唯一可能抛 ELLMError 的相） }
+    rqStream,     { 推送注册（挂起）或同步排空 }
+    rqFold,       { 流尾：ClearNote / 取消门 / 折叠 / 折叠重试判定 }
+    rqOuterWait,  { 折叠重试退避（取消感知；同步，罕见） }
+    rqInnerWait,  { provider 错误退避（取消感知；同步，罕见） }
+    rqEnd         { 终态：FResult 即返回值 }
+  );
+  TReqOutcome = (roDone, roSuspend);
+
+  { 相内回话：sfContinue=让 StepBody 再转一圈；sfHalt=已终态；sfSuspend=挂起 }
+  TStepFlow = (sfContinue, sfHalt, sfSuspend);
+
+  { 恢复完成钩子：请求机器**经挂起恢复后**到达 rqEnd 时回调一次（同步驱动
+    不到这里——那条路由调用方内联续跑）。上层 turn 机器用它把「折叠已就绪」
+    这件事投递回 turn 池，让续跑段与工具执行各归各的池。 }
+  TProcDone = procedure(ACtx: Pointer);
+
+  TRequestMachine = class;
+
+  { 增量累积器：推/拉两条路**共用**的唯一累积实现。
+    推：泵线程经 ILLMDeltaSink.OnDelta 进来；拉：同步排空循环直调同一条
+    Accumulate。故「上屏 + 几何扩容 + 思考窗口」只有一份代码、漂移不了。
+    线程纪律：推模式下 OnDelta 只在**泵线程**写本对象，机器线程在挂起期间
+    绝不触碰；OnStreamEnd 之后由续跑投递建立 happens-before，机器才读
+    （Ended / Seal）。与 K70 门测的交接纪律同形。 }
+  TDeltaAccum = class(TInterfacedObject, ILLMDeltaSink)
+  private
+    FHost: IRequestHost;
+    FDeltas: specialize TArray<TStreamDelta>;
+    FThinkMs: TInt64Array;
+    FN, FCap: Integer;
+    FClock: TStopwatch;
+    FInWindow: Boolean;
+    FEnded: Boolean;
+    FAborted: Boolean;   { 流途中取消打断（推模式不回抛，只置位） }
+    FAbortOnCancel: Boolean;
+    FResumePump: ILLMPumpSubmit;
+    FResumeCtx: Pointer;
+    procedure Accumulate(const ADelta: TStreamDelta);
+    procedure CloseWindow;
+    function Cancelled: Boolean;
+  public
+    constructor Create(AHost: IRequestHost; AAbortOnCancel: Boolean);
+    { 唤醒登记：流结束后把拥有者投回续跑（与推送同一泵面，故复用
+      ILLMPumpSubmit——缝只需说「往哪投」，不需知道是哪个池）。 }
+    procedure ArmResume(APump: ILLMPumpSubmit; ACtx: Pointer);
+    function OnDelta(const ADelta: TStreamDelta): Boolean;
+    function OnStreamEnd(const AErr: string): Boolean;
+    { 同步排空（无推送面时的那条路）。True=流被取消打断。 }
+    function PullStream(const AComp: ILLMCompletion): Boolean;
+    { 收口：按实际条数截断 + 流尾思考窗口关窗取值。幂等。 }
+    procedure Seal;
+    procedure Reset;
+    property Deltas: specialize TArray<TStreamDelta> read FDeltas;
+    property ThinkMs: TInt64Array read FThinkMs;
+    property Ended: Boolean read FEnded;
+    property Aborted: Boolean read FAborted;
+  end;
+
   { 请求执行件：流排空收集 + 有界重试 + 头后传输中断整轮重发。
     不持会话/provider 引用；全经端口调用期解引。 }
   TRequestRunner = class
@@ -58,10 +127,6 @@ type
     procedure DrainCompletionObserved(const Comp: ILLMCompletion;
       out ADeltas: specialize TArray<TStreamDelta>;
       out AThinkMsList: TInt64Array; AAbortOnCancel: Boolean = False);
-    function RequestCompletion(const AMessages: array of TMessage;
-      const ATools: array of TToolSpec;
-      out ADeltas: specialize TArray<TStreamDelta>;
-      out AThinkMsList: TInt64Array): Boolean;
     function RequestAndFoldResilient(const AMessages: array of TMessage;
       const ATools: array of TToolSpec;
       out AAsst: TMessage;
@@ -69,7 +134,504 @@ type
       out AThinkMsList: TInt64Array): Boolean;
   end;
 
+  { 「请求→折叠」可挂起状态机。同步路（RequestAndFoldResilient）与异步路
+    （turn 状态机）都是它的驱动，判定只有这一份。 }
+  TRequestMachine = class
+  private
+    FHost: IRequestHost;
+    FMsgs: TMessageArray;
+    FTools: TToolSpecArray;
+    FPhase: TReqPhase;
+    FAttemptIn: Integer;    { provider 错误重试计数 }
+    FAttemptOut: Integer;   { 折叠/传输中断重试计数 }
+    FErr: string;
+    FDelayMs: Int64;
+    FRebuilt: Boolean;
+    FHaveE2: Boolean;       { 与旧 E2 同生命周期：一旦置位不再清（决定退避是否置 0） }
+    FComp: ILLMCompletion;
+    FAcc: TDeltaAccum;
+    FResult: Boolean;
+    FAsst: TMessage;
+    FPump: ILLMPumpSubmit;  { 记住泵面：折叠重试后的第二轮仍走推送 }
+    FDoneProc: TProcDone;
+    FDoneCtx: Pointer;
+    FDoneFired: Boolean;
+    procedure StepBody;
+    procedure Finish(AResult: Boolean);
+    { 每相一个方法，各自只管「本相做什么 + 下一步去哪」。
+      **不用 Exit 表达「继续下一轮」**：Pascal 的 Exit 退出的是整个方法，
+      而 overflow 重建那条腿恰恰要在 try/except **内**跳回本相重试——用
+      Exit 会连 StepBody 一起退掉，表现为「同步驱动返回 roSuspend、重试
+      静默丢失」（实测 test_compact 溢出重试少一次调用）。故相内一律用
+      AFlow 回话，由 StepBody 的循环统一推进。 }
+    procedure DoOuter(var AFlow: TStepFlow);
+    procedure DoBuild(var AFlow: TStepFlow);
+    procedure DoStream(var AFlow: TStepFlow);
+    procedure DoFold(var AFlow: TStepFlow);
+    procedure DoOuterWait(var AFlow: TStepFlow);
+    procedure DoInnerWait(var AFlow: TStepFlow);
+  public
+    constructor Create(AHost: IRequestHost;
+      const AMsgs: array of TMessage; const ATools: array of TToolSpec);
+    destructor Destroy; override;
+    { 驱动到「完成」或「挂起」。挂起时流已交给泵，调用方可安全归还执行
+      线程；流结束后由 OnStreamEnd 唤醒，届时 OnWake 续跑到终态。 }
+    function Drive(APump: ILLMPumpSubmit): TReqOutcome;
+    { 唤醒入口（经泵面投递）。幂等：已终态直接返回（防 OnStreamEnd 与取消
+      竞态导致双收尾）。 }
+    procedure OnWake;
+    procedure SetDoneHook(AProc: TProcDone; ACtx: Pointer);
+    function TakeResult(out AAsst: TMessage;
+      out ADeltas: specialize TArray<TStreamDelta>;
+      out AThinkMsList: TInt64Array): Boolean;
+    property Phase: TReqPhase read FPhase;
+  end;
+
 implementation
+
+{ 续跑跳板：泵面投递的目标。APump 与推送同面，故 OnWake 无需再收参数。 }
+procedure RequestMachineResumeTramp(AData: Pointer);
+begin
+  TRequestMachine(AData).OnWake;
+end;
+
+{ ═══ TDeltaAccum ═══════════════════════════════════════════════════════ }
+
+constructor TDeltaAccum.Create(AHost: IRequestHost; AAbortOnCancel: Boolean);
+begin
+  inherited Create;
+  FHost := AHost;
+  FAbortOnCancel := AAbortOnCancel;
+  FClock := TStopwatch.Create;
+  Reset;
+end;
+
+procedure TDeltaAccum.Reset;
+begin
+  SetLength(FDeltas, 0);
+  SetLength(FThinkMs, 0);
+  FN := 0;
+  FCap := 0;
+  FInWindow := False;
+  FEnded := False;
+  FAborted := False;
+end;
+
+procedure TDeltaAccum.ArmResume(APump: ILLMPumpSubmit; ACtx: Pointer);
+begin
+  FResumePump := APump;
+  FResumeCtx := ACtx;
+end;
+
+function TDeltaAccum.Cancelled: Boolean;
+begin
+  { M8 S14 C1 令牌直查式：不读带副作用的状态机，沿用旧 Drain 的判据 }
+  Result := (FHost.StateMgr.TurnCancel <> nil) and
+    (FHost.StateMgr.TurnCancel.Token <> nil) and
+    FHost.StateMgr.TurnCancel.Token.IsCancelled;
+end;
+
+procedure TDeltaAccum.CloseWindow;
+begin
+  FClock.Stop;
+  SetLength(FThinkMs, Length(FThinkMs) + 1);
+  FThinkMs[High(FThinkMs)] := FClock.ElapsedMilliseconds;
+  FInWindow := False;
+end;
+
+procedure TDeltaAccum.Accumulate(const ADelta: TStreamDelta);
+begin
+  { K73：多段思考窗口墙钟——每段独立计时段（thinking delta 开窗，
+    首个其它种类 delta 关窗取值；K68 单窗口的推广，旧首段语义不变） }
+  if ADelta.Kind = sdkThinkingDelta then
+  begin
+    if not FInWindow then
+    begin
+      FClock.Reset;
+      FClock.Start;
+      FInWindow := True;
+    end;
+  end
+  else if FInWindow then
+    CloseWindow;
+  FHost.ObserveDelta(ADelta);
+  { 几何扩容：均摊 O(1) 追加，复用既有数组（无逐 delta 重分配） }
+  if FN = FCap then
+  begin
+    if FCap < 16 then
+      FCap := 16
+    else
+      FCap := FCap * 2;
+    SetLength(FDeltas, FCap);
+  end;
+  FDeltas[FN] := ADelta;
+  Inc(FN);
+end;
+
+procedure TDeltaAccum.Seal;
+begin
+  SetLength(FDeltas, FN);
+  { 流尾仍在思考 → 关窗取值（CloseWindow 清 InWindow，故 Seal 幂等） }
+  if FInWindow then
+    CloseWindow;
+end;
+
+function TDeltaAccum.PullStream(const AComp: ILLMCompletion): Boolean;
+var
+  D: TStreamDelta;
+begin
+  Result := False;
+  if AComp = nil then
+  begin
+    FEnded := True;
+    Exit;
+  end;
+  while AComp.NextDelta(D) do
+  begin
+    { 排空打断：取消令牌已置位即停（部分 delta 丢弃不 fold，调用方走取消
+      停止）。旧路在此 raise ECancelAbort 由 RequestCompletion 捕获；这里改为
+      置位返回，让推/拉两路用**同一个**中断表示。 }
+    if FAbortOnCancel and Cancelled then
+    begin
+      FAborted := True;
+      Break;
+    end;
+    Accumulate(D);
+  end;
+  FEnded := True;
+end;
+
+function TDeltaAccum.OnDelta(const ADelta: TStreamDelta): Boolean;
+begin
+  { False = turn 已停，源必须停止推送（K70 冻结语义） }
+  if FAborted or FEnded then
+    Exit(False);
+  if FAbortOnCancel and Cancelled then
+  begin
+    FAborted := True;
+    Exit(False);
+  end;
+  Accumulate(ADelta);
+  Result := True;
+end;
+
+function TDeltaAccum.OnStreamEnd(const AErr: string): Boolean;
+begin
+  { 恰一次（K70 活性契约）。终态错误**不**走异常：流内错误以 delta 承载
+    （TLSSECompletion 合成 transport_error delta），由 FoldStreamDeltas /
+    StreamDeltasTransportBroken 读 delta 数组判定——与旧拉路同源，不新增
+    一条错误通路。 }
+  FEnded := True;
+  Result := not FAborted;
+  if FResumePump <> nil then
+    FResumePump.Submit(@RequestMachineResumeTramp, FResumeCtx);
+end;
+
+{ ═══ TRequestMachine ════════════════════════════════════════════════════ }
+
+constructor TRequestMachine.Create(AHost: IRequestHost;
+  const AMsgs: array of TMessage; const ATools: array of TToolSpec);
+var
+  I: Integer;
+begin
+  inherited Create;
+  FHost := AHost;
+  { 输入与工具规格堆上：open array 实参在调用帧上，挂起后不可再读 }
+  SetLength(FMsgs, Length(AMsgs));
+  for I := 0 to High(AMsgs) do
+    FMsgs[I] := AMsgs[I];
+  SetLength(FTools, Length(ATools));
+  for I := 0 to High(ATools) do
+    FTools[I] := ATools[I];
+  FPhase := rqOuter;
+  FAttemptIn := 0;
+  FAttemptOut := 0;
+  FHaveE2 := False;
+  FRebuilt := False;
+  FResult := False;
+  FAcc := TDeltaAccum.Create(AHost, True);
+end;
+
+destructor TRequestMachine.Destroy;
+begin
+  FAcc := nil;
+  FComp := nil;
+  inherited Destroy;
+end;
+
+procedure TRequestMachine.Finish(AResult: Boolean);
+begin
+  FAcc.Seal;
+  FResult := AResult;
+  FPhase := rqEnd;
+end;
+
+procedure TRequestMachine.StepBody;
+var
+  Flow: TStepFlow;
+begin
+  repeat
+    Flow := sfContinue;
+    case FPhase of
+      rqOuter:      DoOuter(Flow);
+      rqBuild:      DoBuild(Flow);
+      rqStream:     DoStream(Flow);
+      rqFold:       DoFold(Flow);
+      rqOuterWait:  DoOuterWait(Flow);
+      rqInnerWait:  DoInnerWait(Flow);
+    else
+      Flow := sfHalt;   { rqEnd }
+    end;
+  until Flow <> sfContinue;
+end;
+
+procedure TRequestMachine.DoOuter(var AFlow: TStepFlow);
+begin
+  { 外层轮首：provider 重试态归零。FHaveE2 **不**归零（旧 E2 生命周期同此：
+    一旦发生过错误，后续轮次的退避不再被置 0）。 }
+  FAttemptIn := 0;
+  FRebuilt := False;
+  FAcc.Reset;
+  FPhase := rqBuild;
+  AFlow := sfContinue;
+end;
+
+procedure TRequestMachine.DoBuild(var AFlow: TStepFlow);
+begin
+  AFlow := sfContinue;
+  { Wave 3 刀 9：预算化自动压缩（首轮/重推理统一入口；成功则重读会话；
+    否决/失败继续未压缩，溢出路径仍兜底；不占溢出重试预算） }
+  if (not FRebuilt) and FHost.CompactionAutoDue(FMsgs) then
+    if FHost.CompactionSucceedAuto then
+      FRebuilt := True;
+  try
+    { 零拷贝：open array 直传 provider（无逐元复制）；仅压缩重建分配 }
+    if FRebuilt then
+      FComp := FHost.ChatComplete(FHost.Session.SnapshotOf('').Messages, FTools)
+    else
+      FComp := FHost.ChatComplete(FMsgs, FTools);
+    FPhase := rqStream;
+  except
+    on E: EBudgetExhausted do
+      raise;
+    on E: ELLMError do
+    begin
+      { M8 S15: 上下文溢出 → 摘要压缩后重建消息重试（预算内） }
+      if (E.Code = lecContextOverflow) and (FHost.CompactionBudget > 0) then
+      begin
+        FHost.DecCompactionBudget;
+        if not FHost.CompactionSucceed then
+        begin
+          { B63：摘要排空中取消——取消停止不断言失败（外层按 CancelPending
+            落 asCancelled） }
+          if FHost.StateMgr.CancelPending then
+          begin
+            Finish(False);
+            AFlow := sfHalt;
+            Exit;
+          end;
+          FHost.SetFailed;
+          FHost.StateMgr.AppendFail(E.Message);
+          raise;
+        end;
+        FRebuilt := True;
+        AFlow := sfContinue;   { 回本相重建重试（不重置本轮重试态） }
+        Exit;
+      end;
+      if not FHost.RetryMgr.ShouldRetry(E, FAttemptIn) then
+      begin
+        FHost.SetFailed;
+        FHost.StateMgr.AppendFail(E.Message);
+        raise;
+      end;
+      FHaveE2 := True;
+      { 事件 + 延迟同源（Emit 返回延迟供等待复用，零重复计算） }
+      FDelayMs := FHost.RetryMgr.EmitRetry(E, FAttemptIn + 1);
+      FPhase := rqInnerWait;
+      AFlow := sfContinue;
+    end;
+    on E: ECore do
+    begin
+      FHost.SetFailed;
+      FHost.StateMgr.AppendFail(E.Message);
+      raise;
+    end;
+    on E: ENextPasError do
+    begin
+      FHost.SetFailed;
+      FHost.StateMgr.AppendFail(E.Message);
+      raise;
+    end;
+  end;
+end;
+
+procedure TRequestMachine.DoStream(var AFlow: TStepFlow);
+var
+  Native: ILLMCompletionPush;
+  Started: Boolean;
+begin
+  AFlow := sfContinue;
+  if FAcc.Ended then
+  begin
+    { 恢复路径：流已在挂起期间结束（OnStreamEnd 必到恰一次）。
+      取消先于折叠判定——K74 新增不变量。 }
+    FAcc.Seal;
+    if FAcc.Aborted or FHost.StateMgr.CancelPending then
+    begin
+      Finish(False);
+      AFlow := sfHalt;
+      Exit;
+    end;
+    FPhase := rqFold;
+    Exit;
+  end;
+  Started := False;
+  Native := nil;
+  if (FPump <> nil) and (FComp <> nil) then
+    if FComp.QueryInterface(ILLMCompletionPush, Native) = 0 then
+    begin
+      { 先布唤醒再启动：极快的流可能在 StartPush 返回前就结束 }
+      FAcc.ArmResume(FPump, Self);
+      Started := Native.StartPush(FAcc, FPump);
+      Native := nil;
+    end;
+  if Started then
+  begin
+    AFlow := sfSuspend;   { 流归泵线程，调用方立刻归还执行线程 }
+    Exit;
+  end;
+  { 无推送面：本刀不假装能异步，老实同步排空（累积仍是同一份） }
+  FAcc.ArmResume(nil, nil);
+  if FAcc.PullStream(FComp) then
+  begin
+    Finish(False);
+    AFlow := sfHalt;
+    Exit;
+  end;
+  FAcc.Seal;
+  FPhase := rqFold;
+end;
+
+procedure TRequestMachine.DoFold(var AFlow: TStepFlow);
+begin
+  AFlow := sfContinue;
+  { K83：流恢复——重试提示消失（下一帧 delta 前清，避免与流式相位打架） }
+  if FHost.RetryMgr.Note <> '' then
+    FHost.RetryMgr.ClearNote;
+  if FHost.StateMgr.CancelPending then
+  begin
+    Finish(False);
+    AFlow := sfHalt;
+    Exit;
+  end;
+  if FoldStreamDeltas(FAcc.Deltas, FHost.Session.NextId('msg'), FAsst, FErr,
+    FAcc.ThinkMs) then
+  begin
+    Finish(True);
+    AFlow := sfHalt;
+    Exit;
+  end;
+  { 半截内容绝不静默定稿，也绝不重复上屏：判传输中断后整轮重发 }
+  if not FHost.RetryMgr.ShouldRetryFold(
+    StreamDeltasTransportBroken(FAcc.Deltas), FAttemptOut) then
+  begin
+    FHost.SetFailed;
+    raise ERuntimeError.Create('FoldStreamDeltas failed: ' + FErr);
+  end;
+  Inc(FAttemptOut);
+  { 事件 + 延迟同源（Emit 返回延迟复用，决定性退避零重复计算） }
+  FDelayMs := FHost.RetryMgr.EmitStreamRetry(FErr, FAttemptOut);
+  FHost.NotifyRestart;
+  FPhase := rqOuterWait;
+end;
+
+procedure TRequestMachine.DoOuterWait(var AFlow: TStepFlow);
+begin
+  AFlow := sfContinue;
+  { M8 S14 同款：取消优先 + 取消感知退避等待（C10 异步重载，经执行器单源） }
+  if FHost.RetryMgr.WaitForRetry(
+    AsyncTurnCancel(FHost.StateMgr.TurnCancel), FDelayMs) then
+  begin
+    Finish(False);
+    AFlow := sfHalt;
+    Exit;
+  end;
+  FPhase := rqOuter;
+end;
+
+procedure TRequestMachine.DoInnerWait(var AFlow: TStepFlow);
+begin
+  AFlow := sfContinue;
+  Inc(FAttemptIn);
+  { M8 S14: 取消优先——已取消则不再调用 provider
+    (C1: ICancellationSource 锚 Token.IsCancelled) }
+  if (FHost.StateMgr.TurnCancel <> nil) and
+    (FHost.StateMgr.TurnCancel.Token <> nil) and
+    FHost.StateMgr.TurnCancel.Token.IsCancelled then
+  begin
+    Finish(False);
+    AFlow := sfHalt;
+    Exit;
+  end;
+  if not FHaveE2 then
+    FDelayMs := 0;
+  if FHost.RetryMgr.WaitForRetry(
+    AsyncTurnCancel(FHost.StateMgr.TurnCancel), FDelayMs) then
+  begin
+    Finish(False);
+    AFlow := sfHalt;
+    Exit;
+  end;
+  FPhase := rqBuild;
+end;
+
+function TRequestMachine.Drive(APump: ILLMPumpSubmit): TReqOutcome;
+begin
+  if APump <> nil then
+    FPump := APump;   { 记住泵面：折叠重试后的第二轮仍走推送 }
+  if FPhase = rqEnd then
+    Exit(roDone);
+  StepBody;
+  if FPhase = rqEnd then
+    Result := roDone
+  else
+    Result := roSuspend;
+end;
+
+procedure TRequestMachine.OnWake;
+begin
+  { 幂等：已终态直接返回（防 OnStreamEnd 与取消竞态导致双收尾） }
+  if FPhase = rqEnd then
+    Exit;
+  StepBody;
+  { 经挂起恢复而到达终态：交棒给上层（同步驱动不触此分支） }
+  if (FPhase = rqEnd) and (not FDoneFired) then
+  begin
+    FDoneFired := True;
+    if FDoneProc <> nil then
+      FDoneProc(FDoneCtx);
+  end;
+end;
+
+procedure TRequestMachine.SetDoneHook(AProc: TProcDone; ACtx: Pointer);
+begin
+  FDoneProc := AProc;
+  FDoneCtx := ACtx;
+end;
+
+function TRequestMachine.TakeResult(out AAsst: TMessage;
+  out ADeltas: specialize TArray<TStreamDelta>;
+  out AThinkMsList: TInt64Array): Boolean;
+begin
+  AAsst := FAsst;
+  SetLength(ADeltas, Length(FAcc.Deltas));
+  if Length(ADeltas) > 0 then
+    Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
+  AThinkMsList := FAcc.ThinkMs;
+  Result := FResult;
+end;
+
+{ ═══ TRequestRunner ════════════════════════════════════════════════════ }
 
 constructor TRequestRunner.Create(AHost: IRequestHost);
 begin
@@ -81,207 +643,50 @@ procedure TRequestRunner.DrainCompletionObserved(const Comp: ILLMCompletion;
   out ADeltas: specialize TArray<TStreamDelta>; out AThinkMsList: TInt64Array;
   AAbortOnCancel: Boolean = False);
 var
-  D: TStreamDelta;
-  N, Cap: Integer;
-  ThinkClock: TStopwatch;
-  InWindow: Boolean;
-
-  procedure CloseWindow;
-  begin
-    ThinkClock.Stop;
-    SetLength(AThinkMsList, Length(AThinkMsList) + 1);
-    AThinkMsList[High(AThinkMsList)] := ThinkClock.ElapsedMilliseconds;
-    InWindow := False;
-  end;
-
+  Acc: TDeltaAccum;
+  Aborted: Boolean;
 begin
+  { 旧同步排空面保留（ops/compact/cluster/subagent 与 test hook 走它）。
+    内部委托 TDeltaAccum 的同一条累积；取消打断仍以 ECancelAbort 上抛，保持
+    该面的既有契约（调用方按异常收敛），而状态机内部用置位表示。 }
   ADeltas := nil;
   AThinkMsList := nil;
   if Comp = nil then
     Exit;
-  ThinkClock := TStopwatch.Create;
-  InWindow := False;
-  N := 0;
-  Cap := 0;
-  while Comp.NextDelta(D) do
-  begin
-    { 排空打断：取消令牌已置位即抛（部分 ADeltas 丢弃不 fold，
-      调用方走取消停止；M8 S14 C1 令牌直查式，不读带副作用的状态机） }
-    if AAbortOnCancel and (FHost.StateMgr.TurnCancel <> nil) and
-      (FHost.StateMgr.TurnCancel.Token <> nil) and
-      FHost.StateMgr.TurnCancel.Token.IsCancelled then
+  Acc := TDeltaAccum.Create(FHost, AAbortOnCancel);
+  try
+    Aborted := Acc.PullStream(Comp);
+    Acc.Seal;
+    if Aborted then
       raise ECancelAbort.Create('DrainCompletionObserved: turn cancelled');
-    { K73：多段思考窗口墙钟——每段独立计时段（thinking delta 开窗，
-      首个其它种类 delta 关窗取值；K68 单窗口的推广，旧首段语义不变） }
-    if D.Kind = sdkThinkingDelta then
-    begin
-      if not InWindow then
-      begin
-        ThinkClock.Reset;
-        ThinkClock.Start;
-        InWindow := True;
-      end;
-    end
-    else if InWindow then
-      CloseWindow;
-    FHost.ObserveDelta(D);
-    { 几何扩容：均摊 O(1) 追加，复用既有数组（无逐 delta 重分配） }
-    if N = Cap then
-    begin
-      if Cap < 16 then
-        Cap := 16
-      else
-        Cap := Cap * 2;
-      SetLength(ADeltas, Cap);
-    end;
-    ADeltas[N] := D;
-    Inc(N);
+    SetLength(ADeltas, Length(Acc.Deltas));
+    if Length(Acc.Deltas) > 0 then
+      Move(Acc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
+    AThinkMsList := Acc.ThinkMs;
+  finally
+    Acc := nil;
   end;
-  SetLength(ADeltas, N);
-  { 流尾仍在思考 → 关窗取值 }
-  if InWindow then
-    CloseWindow;
 end;
 
 { K71：Request → Fold 弹性封装。头后传输中断时通知呈现层后整轮重发：
-  半截内容绝不静默定稿，也绝不重复上屏。预算/退避/事件与 M8 S14
-  异常重试同源；取消感知退避可即时打断。确定性错误不进重试。 }
+  半截内容绝不静默定稿，也绝不重复上屏。预算/退避/事件与 M8 S14 异常重试
+  同源；取消感知退避可即时打断。确定性错误不进重试。
+  K74：改为 TRequestMachine 的**同步驱动**（APump=nil ⇒ rqStream 走同步排
+  空、不挂起），判定与异步路同一份。 }
 function TRequestRunner.RequestAndFoldResilient(const AMessages: array of TMessage;
   const ATools: array of TToolSpec;
   out AAsst: TMessage;
   out ADeltas: specialize TArray<TStreamDelta>;
   out AThinkMsList: TInt64Array): Boolean;
 var
-  Attempt: Integer;
-  Err: string;
-  DelayMs: Int64;
+  M: TRequestMachine;
 begin
-  Result := False;
-  Attempt := 0;
-  while True do
-  begin
-    if not RequestCompletion(AMessages, ATools, ADeltas, AThinkMsList) then
-      Exit;   { False = 取消停止（RequestCompletion 内已落 cancelled） }
-    { K83：流恢复——重试提示消失（下一帧 delta 前清，避免与流式相位打架） }
-    if FHost.RetryMgr.Note <> '' then
-      FHost.RetryMgr.ClearNote;
-    if FHost.StateMgr.CancelPending then
-      Exit;
-    if FoldStreamDeltas(ADeltas, FHost.Session.NextId('msg'), AAsst, Err, AThinkMsList) then
-      Exit(True);
-    { 主子共用执行器门控（retry 单源；子代理经 RetryShouldRetryFold 同函数） }
-    if not FHost.RetryMgr.ShouldRetryFold(
-      StreamDeltasTransportBroken(ADeltas), Attempt) then
-    begin
-      FHost.SetFailed;
-      raise ERuntimeError.Create('FoldStreamDeltas failed: ' + Err);
-    end;
-    Inc(Attempt);
-    { 事件 + 延迟同源（Emit 返回延迟复用，决定性退避零重复计算） }
-    DelayMs := FHost.RetryMgr.EmitStreamRetry(Err, Attempt);
-    FHost.NotifyRestart;
-    { M8 S14 同款：取消优先 + 取消感知退避等待（C10 异步重载，经执行器单源） }
-    if FHost.RetryMgr.WaitForRetry(
-      AsyncTurnCancel(FHost.StateMgr.TurnCancel), DelayMs) then
-      Exit;
-  end;
-end;
-
-function TRequestRunner.RequestCompletion(const AMessages: array of TMessage;
-  const ATools: array of TToolSpec;
-  out ADeltas: specialize TArray<TStreamDelta>;
-  out AThinkMsList: TInt64Array): Boolean;
-var
-  Comp: ILLMCompletion;
-  Attempt: Integer;
-  E2: ELLMError;
-  DelayMs: Int64;
-  Cur: TMessageArray;
-  Rebuilt: Boolean;
-begin
-  Attempt := 0;
-  AThinkMsList := nil;
-  Rebuilt := False;
-  E2 := nil;
-  DelayMs := 0;
-  while True do
-  begin
-    { Wave 3 刀 9：预算化自动压缩（首轮/重推理统一入口；成功则重读会话；
-      否决/失败继续未压缩，溢出路径仍兜底；不占溢出重试预算） }
-    if (not Rebuilt) and FHost.CompactionAutoDue(AMessages) then
-      if FHost.CompactionSucceedAuto then
-        Rebuilt := True;
-    try
-      { 零拷贝：open array 直传 provider（无逐元复制）；仅压缩重建分配 }
-      if Rebuilt then
-      begin
-        Cur := FHost.Session.SnapshotOf('').Messages;
-        Comp := FHost.ChatComplete(Cur, ATools);
-      end
-      else
-        Comp := FHost.ChatComplete(AMessages, ATools);
-      try
-        DrainCompletionObserved(Comp, ADeltas, AThinkMsList, True);
-      except
-        on E: ECancelAbort do
-          Exit(False);   { 取消停止：令牌仍置位，调用方按 CancelPending 落 asCancelled }
-      end;
-      Exit(True);
-    except
-      on E: EBudgetExhausted do
-        raise;
-      on E: ELLMError do
-      begin
-        { M8 S15: 上下文溢出 → 摘要压缩后重建消息重试（预算内） }
-        if (E.Code = lecContextOverflow) and (FHost.CompactionBudget > 0) then
-        begin
-          FHost.DecCompactionBudget;
-          if not FHost.CompactionSucceed then
-          begin
-            { B63：摘要排空中取消——取消停止不断言失败（外层按 CancelPending 落 asCancelled） }
-            if FHost.StateMgr.CancelPending then
-              Exit(False);
-            FHost.SetFailed;
-            FHost.StateMgr.AppendFail(E.Message);
-            raise;
-          end;
-          Rebuilt := True;
-          Continue;
-        end;
-        if not FHost.RetryMgr.ShouldRetry(E, Attempt) then
-        begin
-          FHost.SetFailed;
-          FHost.StateMgr.AppendFail(E.Message);
-          raise;
-        end;
-        E2 := E;
-        { 事件 + 延迟同源（Emit 返回延迟供等待复用，零重复计算） }
-        DelayMs := FHost.RetryMgr.EmitRetry(E, Attempt + 1);
-      end;
-      on E: ECore do
-      begin
-        FHost.SetFailed;
-        FHost.StateMgr.AppendFail(E.Message);
-        raise;
-      end;
-      on E: ENextPasError do
-      begin
-        FHost.SetFailed;
-        FHost.StateMgr.AppendFail(E.Message);
-        raise;
-      end;
-    end;
-    Inc(Attempt);
-    { M8 S14: 取消优先——已取消则不再调用 provider (C1: ICancellationSource 锚 Token.IsCancelled) }
-    if (FHost.StateMgr.TurnCancel <> nil) and (FHost.StateMgr.TurnCancel.Token <> nil) and FHost.StateMgr.TurnCancel.Token.IsCancelled then
-      Exit(False);
-    { 等待退避；等待中被取消 → 返回 False 停止（C10 异步重载，经执行器单源；
-      DelayMs 由 Emit 同源复用；E2 仅作异常分支标记，不解引） }
-    if E2 = nil then
-      DelayMs := 0;
-    if FHost.RetryMgr.WaitForRetry(
-      AsyncTurnCancel(FHost.StateMgr.TurnCancel), DelayMs) then
-      Exit(False);
+  M := TRequestMachine.Create(FHost, AMessages, ATools);
+  try
+    M.Drive(nil);
+    Result := M.TakeResult(AAsst, ADeltas, AThinkMsList);
+  finally
+    M.Free;
   end;
 end;
 
