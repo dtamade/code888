@@ -88,6 +88,8 @@ uses
   code888.tui.session.clipop,
   code888.tui.session.paste,
   code888.tui.session.subviews,
+  { S45i 键路分域编排整块下沉（ApplyEvent 的优先级路由 + 十段域体）。 }
+  code888.tui.session.keyroute,
   code888.tui.session.state,
   code888.tui.session.clipboard,
   code888.tui.session.composer,
@@ -229,6 +231,13 @@ type
       编辑器→composer 回同步 / 终端粘贴 / 剪贴板位图直粘；零自持态，
       补全面板关闭经窄口注入）。 }
     FPasteCtl: TPasteCtl;
+    { S45i 键路分域整块已下沉 `code888.tui.session.keyroute`（TKeyRouteCtl：
+      `ApplyEvent` 的十段优先级路由——拒因框 / 复核 / 对话模态 / 抽屉 /
+      左树 / slash 菜单 / 补全面板 / todo 子视图 / 编辑器前导航 / 编辑器与
+      全局映射——与各段域体一并搬走，本类只留一行转发。域内六处状态按字段
+      地址借、六个已拆控制器按实例借，唯一两条窄口是 reducer 派发与根
+      位置跳转；零自持态）。 }
+    FKeyRouteCtl: TKeyRouteCtl;
     { S45h S20 子视图渲染整块已下沉 `code888.tui.session.subviews`
       （TSubviewCtl：工作台启用判定 + 切换条 + todo/plan/subagents 三个
       子视图正文；零自持态，todo 选区按字段地址借）。 }
@@ -760,10 +769,6 @@ uses
   code888.tui.session.mermaid,
   code888.tui.session.input;
 
-const
-  { B69：拒绝理由输入 cap（字节；CJK 按 3 字节/字折算约 66 字） }
-  kConfirmFeedbackMax = 200;
-
 { K88：倒计时窗口衰减纯函数单源见 code888.tui.session.state
   （SessionRetryDecayS）。 }
 
@@ -843,6 +848,14 @@ begin
   FStatusBarCtl := TStatusBarCtl.Create(@FState, @FStatusRunner, FTheme,
     @FClock, @FRetry, @FRetryNote, @FPointerCtl.ScrollDragging,
     @FSubviewCtl.WorkbenchActive, @FClipOpCtl.HintProj);
+  { S45i 键路编排控制器：注入面全是借用——六处字段地址（状态 / 拒因框 /
+    todo 选区 / 响应树 / 视口 / 键位表）+ 编辑器接口 + 六个已拆控制器实例
+    + 两条窄口（reducer 派发 / 根位置跳转）。**顺序有约束**：它引用 S45c–S45h
+    的六个控制器，故必须排在它们之后。 }
+  FKeyRouteCtl := TKeyRouteCtl.Create(@FState, @FConfirm, @FTodoSel, @FTree,
+    @FViewport, @FKeybinds, FEditor, FCompletionCtl, FNodeModalCtl,
+    FReviewCtl, FPickerCtl, FTreeCtl, FPasteCtl, @ApplyMsg,
+    @JumpToRootPos);
   { K65/K66/t16 流式装配初值（单源见 session.state Init）。 }
   SessionStreamInit(FStream);
   { D3 导航环装配初值（单源见 session.state Init）。 }
@@ -853,6 +866,7 @@ destructor TuiSession.Destroy;
 begin
   FStatusRunner.Free;
   FStatusBarCtl.Free;
+  FKeyRouteCtl.Free;
   FPasteCtl.Free;
   FFoldCtl.Free;
   FSubviewCtl.Free;
@@ -2025,302 +2039,8 @@ end;
 
 function TuiSession.ApplyEvent(const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect): Integer;
-var
-  LAction: TTuiAction;
-  LArg: Int64;
-  LArgStr: string;
-  LHandled: Boolean;
-  LSelName: string;
-  LTreeHandled: Boolean;   { S45c：左树键路是否接管本键 }
-  LCompleteHandled: Boolean; { S45g：补全面板键路是否接管本键 }
-  LPickerHandled: Boolean; { S45d：抽屉键路是否接管本键 }
 begin
-  { B3a confirm 模态键路：决策单源见 session.input（SessionConfirmKeyOp
-    纯决策）；本方法仅持锁执行（字符累积/退格/提交/应答/进理由态）。
-    worker 阻塞待应答：y/Y/Enter 批准，n/N/Esc 拒绝；其余键忽略；
-    Ctrl 组合穿透下方原有键路（Ctrl+C → taCancel → 桥 deny 待决 +
-    中断 turn，不在此吞键）。 }
-  case SessionConfirmKeyOp(FConfirm, AEv, kConfirmFeedbackMax) of
-    ckoAppendChar:
-      begin
-        { S43 搜索框同构：可显示字符 UTF-8 累积，200 字节 cap（决策已守卫）。 }
-        SessionConfirmBoxAppend(FConfirm, UTF8EncodeToStr(AEv.Ch));
-        Exit(0);
-      end;
-    ckoBackspace:
-      begin
-        SessionConfirmBoxBackspace(FConfirm);
-        Exit(0);
-      end;
-    ckoSubmitDeny:
-      Exit(SessionInputSubmitConfirmDeny(FConfirm, kConfirmFeedbackMax,
-        AEffects));
-    ckoAbortDeny:
-      begin
-        SessionConfirmBoxClearFeedback(FConfirm);
-        Exit(SessionInputEmitConfirmAnswer(FConfirm, False, AEffects));
-      end;
-    ckoApprove:
-      Exit(SessionInputEmitConfirmAnswer(FConfirm, True, AEffects));
-    ckoEnterFeedback:
-      begin
-        SessionConfirmBoxEnterFeedback(FConfirm);
-        Exit(0);
-      end;
-    ckoDeny:
-      Exit(SessionInputEmitConfirmAnswer(FConfirm, False, AEffects));
-    ckoIgnore:
-      Exit(0);
-  end;
-  { Wave 4 刀 13：复核 overlay 开时独占键路（决策单源见 session.input；
-    y/s/n/Esc + j/k/space，其余忽略；rkNone 吞键零 effect；
-    Esc=abort 经 ReviewKey 产决策 effect）。 }
-  if FReviewCtl.IsOpen then
-  begin
-    Result := 0;
-    if SessionReviewKeyOf(True, AEv) = rkNone then
-      Exit(0);
-    Exit(ReviewKeyEvent(SessionReviewKeyOf(True, AEv), AEffects));
-  end;
-  { S22 对话模态键路：决策单源见 session.input（SessionModalKeyOp 纯决策）；
-    本方法仅持锁执行（↑↓ 选动作 / Enter 执行选中 / Esc 关闭；
-    搜索/对比子模态独占输入，不经 TuiMapKey、不新增全局键路径）。 }
-  case SessionModalKeyOp(FState.Modal, AEv,
-    FNodeModalCtl.CacheSearchCount,
-    FNodeModalCtl.CacheDiffCandsCount,
-    FNodeModalCtl.CacheDiffItemsCount) of
-    mkoPass:
-      ; { 非模态域 → 落后续共享键路 }
-    mkoSearchAppend:
-      begin
-        { 查询改字单源见 session.state（SearchAppend 纯面：累积+选中回 0）。 }
-        SessionModalSearchAppend(FState.Modal, UTF8EncodeToStr(AEv.Ch));
-        RebuildModalSearchHits;
-        Exit(0);
-      end;
-    mkoSearchBackspace:
-      begin
-        { 删尾单源见 session.state（SearchBackspace 纯面）。 }
-        SessionModalSearchBackspace(FState.Modal);
-        RebuildModalSearchHits;
-        Exit(0);
-      end;
-    mkoSearchUp:
-      begin
-        SessionModalSearchMove(FState.Modal, -1);
-        Exit(0);
-      end;
-    mkoSearchDown:
-      begin
-        SessionModalSearchMove(FState.Modal, 1);
-        Exit(0);
-      end;
-    mkoSearchJump:
-      begin
-        ModalSearchJump(AEffects);
-        Exit(0);
-      end;
-    mkoSearchClose:
-      begin
-        { Esc 两段式第一段：关搜索回动作栏单源见 session.state（SearchClose）。 }
-        SessionModalSearchClose(FState.Modal);
-        FNodeModalCtl.ClearSearchHits;
-        Exit(0);
-      end;
-    mkoDiffResUp:
-      begin
-        SessionModalDiffResMove(FState.Modal, -1);
-        Exit(0);
-      end;
-    mkoDiffResDown:
-      begin
-        SessionModalDiffResMove(FState.Modal, 1);
-        Exit(0);
-      end;
-    mkoDiffJump:
-      begin
-        ModalDiffJump(AEffects);
-        Exit(0);
-      end;
-    mkoDiffBackToPicker:
-      begin
-        { Esc 两段式第二段：回 picker 单源见 session.state（DiffBackToPicker）。 }
-        SessionModalDiffBackToPicker(FState.Modal);
-        Exit(0);
-      end;
-    mkoDiffUp:
-      begin
-        SessionModalDiffMove(FState.Modal, -1);
-        Exit(0);
-      end;
-    mkoDiffDown:
-      begin
-        SessionModalDiffMove(FState.Modal, 1);
-        Exit(0);
-      end;
-    mkoDiffBuild:
-      begin
-        RebuildDiffTarget;
-        Exit(0);
-      end;
-    mkoDiffClose:
-      begin
-        { Esc 两段式第一段：关对比回动作栏单源见 session.state（DiffClose；
-          候选/记录缓存清零留此）。 }
-        SessionModalDiffClose(FState.Modal);
-        FNodeModalCtl.ClearDiffCache;
-        Exit(0);
-      end;
-    mkoActPrev:
-      begin
-        ApplyMsg(TuiMsgModalSelPrev(ModalActCount), AEffects);
-        Exit(0);
-      end;
-    mkoActNext:
-      begin
-        ApplyMsg(TuiMsgModalSelNext(ModalActCount), AEffects);
-        Exit(0);
-      end;
-    mkoActRun:
-      begin
-        ApplyMsg(TuiMsgModalAction(FState.Modal.Sel), AEffects);
-        Exit(0);
-      end;
-    mkoActClose:
-      begin
-        ApplyMsg(TuiMsgSimple(taModalClose), AEffects);
-        Exit(0);
-      end;
-    mkoIgnore:
-      Exit(0);
-  end;
-  { S45d 抽屉键路三段（重命名子模态 → 迁移子模态 → 抽屉主域）已下沉
-    `code888.tui.session.pickerctl`（TPickerCtl.KeyOp），决策仍单源
-    session.input 的三个纯 op。AHandled=False = 域外，照常落后续键路；
-    返回值 = effect 条数（loop 按 N 逐条发，纯状态分支回 0）。 }
-  Result := FPickerCtl.KeyOp(FSessionHome, AEv, AEffects, LPickerHandled);
-  if LPickerHandled then
-    Exit;
-  { S45c 左树键路整块已下沉 `code888.tui.session.tree`（搜索域 + 导航/折叠
-    域，决策仍单源 session.input 的纯 op）。AHandled=False = 域外，照常
-    落后续键路；返回值 = effect 条数（loop 按 N 逐条发）。 }
-  Result := FTreeCtl.KeyOp(FCompletionCtl.IsOpen, AEv, AEffects, LTreeHandled);
-  if LTreeHandled then
-    Exit;
-  { S38：slash 菜单键路——决策单源见 session.input（SessionSlashKeyOp
-    纯决策）；↑↓ 导航 / Enter 空 filter 执行选中（↑↓ 不抢滚动；
-    有 filter 的 Enter 走 dispatch 整行语义；补全与菜单互斥故放前面）；
-    D36：slash 菜单为可消解模态，Esc 关闭（此前直落吞键）。 }
-  case SessionSlashKeyOp(FState.Mode = tmSlashMenu, AEv,
-    FState.Slash.Filter,
-    SessionSlashSelected(FState.Slash.Filter, FState.Slash.Sel)) of
-    skoPass:
-      ; { 非 slash 态 → 落后续共享键路 }
-    skoPrev:
-      Exit(ApplyMsg(TuiMsgSlashPrev(
-        SessionSlashCount(FState.Slash.Filter)), AEffects));
-    skoNext:
-      Exit(ApplyMsg(TuiMsgSlashNext(
-        SessionSlashCount(FState.Slash.Filter)), AEffects));
-    skoClose:
-      begin
-        { Esc 关菜单单源见 session.input（SlashMenuClose 纯面）。 }
-        SessionInputSlashMenuClose(FState);
-        Exit(0);
-      end;
-    skoRun:
-      Exit(ApplyMsg(TuiMsgSlashCommand(
-        SessionSlashSelected(FState.Slash.Filter, FState.Slash.Sel)),
-        AEffects));
-    skoEnterNoop:
-      ; { 非空 filter 或无选中 Enter → 交后续键路（dispatch 整行语义） }
-    skoFallthrough:
-      ; { 其余键交补全/编辑器键路 }
-  end;
-  { S45g 补全面板键路整块已下沉 `code888.tui.session.completion`
-    （TCompletionCtl.KeyOp，决策仍单源 session.input 的 SessionCompleteKeyOp）。
-    AHandled=False = 域外，照常落后续键路；返回值 = effect 条数。 }
-  Result := FCompletionCtl.KeyOp(AEv, LCompleteHandled);
-  if LCompleteHandled then
-    Exit;
-  { B4 todo 子视图键路——决策单源见 session.input（SessionTodoKeyOp
-    纯决策；S33 补全面板先例：特定面板上下文优先消费方向键）。
-    svTodo + 空 composer + 无修饰键：↑↓ 移动选中，Home/End 选首尾；
-    其余一律穿透（保打字/编辑器/全局滚动零回归）。纯状态，零 effect。 }
-  case SessionTodoKeyOp(FState.Subview = svTodo,
-    FState.Composer.Input.Text = '', AEv.Modifiers = [], AEv) of
-    tdoPass:
-      ; { 非独占域 → 落后续共享键路 }
-    tdoUp:
-      begin
-        SessionTodoSelMove(FTodoSel, -1, System.Length(FState.Todo));
-        Exit(0);
-      end;
-    tdoDown:
-      begin
-        SessionTodoSelMove(FTodoSel, 1, System.Length(FState.Todo));
-        Exit(0);
-      end;
-    tdoHome:
-      begin
-        SessionTodoSelSet(FTodoSel, 0, System.Length(FState.Todo));
-        Exit(0);
-      end;
-    tdoEnd:
-      begin
-        SessionTodoSelSet(FTodoSel, MaxInt, System.Length(FState.Todo));
-        Exit(0);
-      end;
-  end;
-  { S39/D3/S38/刀58：编辑器前导航决策单源见 session.input
-    （SessionPreEditKeyOp 纯决策）；本方法仅持锁执行（根导航/首末跳转/
-    滚动/直粘）。顺序与旧内联分支一致：Alt 优先于空滚动，Ctrl 组合已在
-    上方 confirm/复核/模态各段穿透之后。 }
-  case SessionPreEditKeyOp(AEv, FState.Composer.Input.Text = '') of
-    peoNavPrev:
-      Exit(NavigateRoot(-1, AEffects));
-    peoNavNext:
-      Exit(NavigateRoot(1, AEffects));
-    peoJumpFirst:
-      Exit(JumpToRootPos(0, AEffects));
-    peoJumpLast:
-      Exit(JumpToRootPos(FTree.RootCount - 1, AEffects));
-    peoScrollUp:
-      Exit(ApplyMsg(TuiMsgScrollBy(-1), AEffects));
-    peoScrollDown:
-      Exit(ApplyMsg(TuiMsgScrollBy(1), AEffects));
-    peoScrollTop:
-      Exit(ApplyMsg(TuiMsgSimple(taScrollTop), AEffects));
-    peoScrollBottom:
-      Exit(ApplyMsg(TuiMsgSimple(taScrollBottom), AEffects));
-    peoPasteImage:
-      begin
-        TryPasteClipboardImage;
-        Exit(0);
-      end;
-  end;
-  { S19：composer 编辑键先交 core IInputEditor（字符/退格/移动/undo/redo/
-    选区/Shift+Enter 换行）；仅无修饰 Enter 返回 False → 交给 dispatch 发送。
-    S38+3: Home/End 亦在此让位（行首/行尾）；Ctrl 组合已在上方拦截 }
-  if FEditor.HandleKey(AEv) then
-  begin
-    SyncComposerFromEditor;
-    Exit(RefreshCompletion(AEffects));
-  end;
-  { S20：slash 模式 Tab = 补全选中命令名（全局 Tab 是切换子视图）；
-    待执行名单源见 session.input（SlashTabName 纯面：空=不执行）。 }
-  if (AEv.Code = kcTab) and FState.Composer.SlashMode then
-  begin
-    if SessionInputSlashTabName(FState.Slash.Filter, FState.Slash.Sel,
-      LSelName) then
-      Exit(ApplyMsg(TuiMsgSlashTab(LSelName), AEffects));
-    Exit(0);
-  end;
-  { t17b 经 view 转接面映射（不直命名 TTuiInputMap 类型，不直调 input 叶单元）。 }
-  LHandled := SessionViewMapKey(AEv, FViewport.H, FKeybinds, LAction, LArg, LArgStr);
-  if not LHandled then
-    Exit(0);
-  Result := ApplyMsg(TuiMsgFromLegacy(LAction, LArg, LArgStr), AEffects);
+  FKeyRouteCtl.KeyOp(FSessionHome, AEv, AEffects);
 end;
 
 { S19：editor 内容 → reducer 状态镜像（dispatch 只读 Text；slash 判定重建）。
