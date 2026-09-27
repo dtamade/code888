@@ -97,6 +97,8 @@ var
   Fatal: Boolean;
   IORes: TTcpStreamIOResult;
   Deadline: Int64;
+  { F2：首尾各采一次 ReactorBenchStats，差值即本轮三事上限读数。 }
+  RB0, RB1: TReactorBench;
   Shut: ITcpStream;
   ShutdownFrame: string;
 
@@ -133,6 +135,7 @@ begin
 
   WriteLn('reactor bench: conns=', NConn, ' reqs/conn=', NReq,
     ' pool_max=', MaxWorkers);
+  RB0 := ReactorBenchStats;
 
   { 1) 握 N 条连接（全部保持） }
   SetLength(Conns, NConn);
@@ -244,6 +247,24 @@ begin
     '  elapsed_ms=', Elapsed,
     '  throughput_rps=', (Total * 1000) div Elapsed);
   WriteLn('  peak_threads=', Peak, '  rss_mb=', Rss div (1024 * 1024));
+  { F2：三事上限读数（差值口径；5 轮采样落盘见 docs/server/CONTRACT.md F2 行）。
+    frames=读总帧；readKB=实读字节；perWake=每唤醒摊帧（读效率）；
+    drainSub/drainPeak=分发提交/在飞峰（分发上限）；pumpCalls/pumpPartial=
+    泵进入/余量数（泵上限）；watchPeak=挂可写高水位；sweepN/sweepAvg=
+    sweep 进入数/均摊连接数（sweep 成本，随连接数线性放大即拆的证据）。 }
+  RB1 := ReactorBenchStats;
+  WriteLn('  f2_frames=', RB1.Frames - RB0.Frames,
+    ' readKB=', (RB1.ReadBytes - RB0.ReadBytes) div 1024,
+    ' perWake=', (RB1.Frames - RB0.Frames) div
+      ((RB1.Wakeups - RB0.Wakeups) + 1),
+    ' drainSub=', RB1.DrainSubmitted - RB0.DrainSubmitted,
+    ' drainPeak=', RB1.DrainActivePeak,
+    ' pumpCalls=', RB1.PumpCalls - RB0.PumpCalls,
+    ' pumpPartial=', RB1.PumpPartial - RB0.PumpPartial,
+    ' watchPeak=', RB1.WatchPeak,
+    ' sweepN=', RB1.SweepCount - RB0.SweepCount,
+    ' sweepAvg=', (RB1.SweepConns - RB0.SweepConns) div
+      ((RB1.SweepCount - RB0.SweepCount) + 1));
   OK := (Total >= NConn * NReq) and (Peak > 0) and
     (Peak <= MaxWorkers + 24);   { 1 reactor + 池上限 + client/杂项余量 }
   if OK then

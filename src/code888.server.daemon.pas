@@ -155,6 +155,22 @@ type
 function TurnStats: TTurnStats;
 { C4：连接池已启动 worker 数快照（门测 TC-MS-007 上界锚点；GPool=nil 即 0） }
 function ConnPoolStartedWorkers: Integer;
+{ F2：单 reactor 三事上限快照（一次取齐；bench-reactor 门测与 5 轮采样读数
+  口径。不含端到端延迟——dispatch_to_first_flush 由 bench 侧墙钟量）。 }
+type
+  TReactorBench = record
+    Frames: Int64;        { 整帧数（读侧总量） }
+    ReadBytes: Int64;     { TryRead 实读字节和 }
+    Wakeups: Int64;       { 可读事件进入数（每唤醒摊帧数 = Frames/Wakeups） }
+    DrainSubmitted: Int64;{ drain 任务提交数 }
+    DrainActivePeak: Int64; { 提交跃迁时在飞 drain 峰值 }
+    PumpCalls: Int64;     { 泵进入数 }
+    PumpPartial: Int64;   { 余量进 Pending 数（泵反复 WouldBlock 的证据） }
+    WatchPeak: Int64;     { 挂可写连接数峰值 }
+    SweepCount: Int64;    { sweep 进入数 }
+    SweepConns: Int64;    { sweep 累计刷连接数（均摊 = Conns/Count） }
+  end;
+function ReactorBenchStats: TReactorBench;
 
 implementation
 
@@ -303,10 +319,19 @@ end;
 { C3：在途上限与判决计数（GConnMaxConns=0 不限；计数本地，observer 后继；
   accept 单线程写 + 门测读，GStatsMu 守护）。
   C4：GReactorFrames=reactor 整帧计数（reactor 单线程写 + 门测读，同锁守护）。
-  C5：GShedInbox=入站 FIFO 满 shed 计数（reactor 单线程写 + 门测读）。 }
+  C5：GShedInbox=入站 FIFO 满 shed 计数（reactor 单线程写 + 门测读）。
+  F2：读/分发/泵三事上限口径（同锁守护，采样走 ReactorBenchStats 一次取）：
+  GF2ReadBytes=TryRead 实读字节和；GF2Wakeups=可读事件进入数；
+  GF2DrainSubmitted=drain 任务提交数；GF2DrainActive/GF2DrainActivePeak=
+  提交跃迁时在飞 drain 数/峰值；GF2PumpCalls=泵进入数；GF2PumpPartial=
+  余量进 Pending 数；GF2WatchPeak=挂可写连接数峰值；
+  GF2SweepCount/GF2SweepConns=sweep 进入数/累计刷连接数。 }
 var
   GConnMaxConns: Integer = 0;
   GAccepted, GShedSched, GShedConns, GReactorFrames, GShedInbox: Int64;
+  GF2ReadBytes, GF2Wakeups, GF2DrainSubmitted, GF2DrainActive: Int64;
+  GF2DrainActivePeak, GF2PumpCalls, GF2PumpPartial, GF2WatchPeak: Int64;
+  GF2SweepCount, GF2SweepConns: Int64;
   { C7：turn 执行埋点（grok queue_depth 同义）。reactor(提交) + turn 池(起止)
     多线程写，GStatsMu 守护，读走 TurnStats 快照（同锁一次取）。 }
   GTurnsSubmitted, GTurnsCompleted, GTurnsRunning: Int64;
@@ -469,6 +494,26 @@ begin
   StatsMu.Acquire;
   try
     Result := GShedInbox;
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+{ F2：单 reactor 三事上限快照实体（类型见 interface；GStatsMu 守护）。 }
+function ReactorBenchStats: TReactorBench;
+begin
+  StatsMu.Acquire;
+  try
+    Result.Frames := GReactorFrames;
+    Result.ReadBytes := GF2ReadBytes;
+    Result.Wakeups := GF2Wakeups;
+    Result.DrainSubmitted := GF2DrainSubmitted;
+    Result.DrainActivePeak := GF2DrainActivePeak;
+    Result.PumpCalls := GF2PumpCalls;
+    Result.PumpPartial := GF2PumpPartial;
+    Result.WatchPeak := GF2WatchPeak;
+    Result.SweepCount := GF2SweepCount;
+    Result.SweepConns := GF2SweepConns;
   finally
     StatsMu.Release;
   end;
@@ -1741,6 +1786,13 @@ var
   end;
 
 begin
+  { F2：泵进入数（调用量口径；sweep 与可写就绪都经这里，均摊在 SweepConns）。 }
+  StatsMu.Acquire;
+  try
+    Inc(GF2PumpCalls);
+  finally
+    StatsMu.Release;
+  end;
   { 1. 写余量优先 }
   while Ctx^.Pending <> '' do
   begin
@@ -1768,6 +1820,13 @@ begin
       Delete(Ctx^.Pending, 1, Integer(W));
     if (R = tsiorWouldBlock) or (Ctx^.Pending <> '') then
     begin
+      { F2：余量进 Pending 数（泵反复 WouldBlock 的证据）。 }
+      StatsMu.Acquire;
+      try
+        Inc(GF2PumpPartial);
+      finally
+        StatsMu.Release;
+      end;
       ArmWritable(True);
       Exit;
     end;
@@ -1799,27 +1858,55 @@ begin
     if W < SizeUInt(Length(F)) then
     begin
       Ctx^.Pending := Copy(F, Integer(W) + 1, Length(F) - Integer(W));
+      { F2：同余量分支，partial 也计数。 }
+      StatsMu.Acquire;
+      try
+        Inc(GF2PumpPartial);
+      finally
+        StatsMu.Release;
+      end;
       ArmWritable(True);
       Exit;
     end;
   end;
-  { 3. 余量空 + 队列空 → 撤可写兴趣（读侧 level-triggered 照常） }
-  ArmWritable(False);
+  { F2：挂可写峰值采样——修正：峰值应为“同时挂可写连接数”的高水位，
+    不是累计。本连接退出时已撤兴趣无法回减（泵出口语义），故改在
+    ReactorSweepAll 统一遍历计数（见该函数），此处不采。 }
 end;
 
 { C4：唤醒扫出站（帧/turn 完成唤醒后刷全部在挂；倒序遍历——泵内摘除
-  swap-remove 只会引起已访连接复刷（幂等），不漏未访）。 }
+  swap-remove 只会引起已访连接复刷（幂等），不漏未访）。
+  F2：sweep 进入数 + 累计刷连接数（均摊 = Conns/Count，随连接数线性放大
+  即是拆 reactor 的直接证据）+ 挂可写高水位（遍历时顺手数
+  WatchWritable=True，全局高水位，单调）。 }
 procedure ReactorSweepAll(var APoller: TPlatformPoller);
 var
-  I: Integer;
+  I, NWatch: Integer;
 begin
+  StatsMu.Acquire;
+  try
+    Inc(GF2SweepCount);
+  finally
+    StatsMu.Release;
+  end;
+  NWatch := 0;
   I := High(GReactorConns);
   while I >= 0 do
   begin
     if I > High(GReactorConns) then
       I := High(GReactorConns);
+    if GReactorConns[I]^.WatchWritable then
+      Inc(NWatch);
     ReactorPumpConn(APoller, GReactorConns[I], True);
     Dec(I);
+  end;
+  StatsMu.Acquire;
+  try
+    Inc(GF2SweepConns, Int64(Length(GReactorConns)));
+    if Int64(NWatch) > GF2WatchPeak then
+      GF2WatchPeak := Int64(NWatch);
+  finally
+    StatsMu.Release;
   end;
 end;
 
@@ -1955,7 +2042,17 @@ begin
           重新提交 drain）。RecvFrameTimeout(_,0)=非阻塞轮询。未 Detached
           且取到帧 → More=True，本任务继续下一轮（保持唯一 drain）。 }
         if D^.Detached or (not D^.Inbox.RecvFrameTimeout(Payload, 0)) then
-          D^.Active := False
+        begin
+          D^.Active := False;
+          { F2：在飞 drain 数归还（与提交跃迁处的 +1 配对；收工只走这里，
+            Detached 退出也走这里——finally 外不再碰）。 }
+          StatsMu.Acquire;
+          try
+            Dec(GF2DrainActive);
+          finally
+            StatsMu.Release;
+          end;
+        end
         else
           More := True;
       finally
@@ -2034,6 +2131,13 @@ begin
     ReactorDetachConn(APoller, Ctx);
     Exit;
   end;
+  { F2：可读事件进入数（每唤醒摊帧数 = Frames/Wakeups 分母）。 }
+  StatsMu.Acquire;
+  try
+    Inc(GF2Wakeups);
+  finally
+    StatsMu.Release;
+  end;
   repeat
     try
       R := Ctx^.Rt.TryRead(Chunk, SizeOf(Chunk), N);
@@ -2051,6 +2155,13 @@ begin
     end;
     if (R = tsiorWouldBlock) or (N = 0) then
       Break;
+    { F2：实读字节和（读吞吐 B/s 分子）。 }
+    StatsMu.Acquire;
+    try
+      Inc(GF2ReadBytes, Int64(N));
+    finally
+      StatsMu.Release;
+    end;
     Ctx^.Buf := Ctx^.Buf + Copy(PAnsiChar(@Chunk[0]), 1, N);
     repeat
       Fatal := False;
@@ -2099,6 +2210,17 @@ begin
             实测暴露）。 }
           D^.Server.RetainInFlight;
           Submit := True;
+          { F2：drain 提交数 + 在飞峰值（分发上限口径）。D^.Refs 在 Mu 内，
+            此处读峰值需同锁——Refs 含 reactor 持有 1 份，故在飞 = Refs-1。 }
+          StatsMu.Acquire;
+          try
+            Inc(GF2DrainSubmitted);
+            Inc(GF2DrainActive);
+            if GF2DrainActive > GF2DrainActivePeak then
+              GF2DrainActivePeak := GF2DrainActive;
+          finally
+            StatsMu.Release;
+          end;
         end;
       finally
         D^.Mu.Release;

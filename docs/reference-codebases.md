@@ -491,6 +491,26 @@ daemon 客户端无退避语义）；**拒** opencode durable inbox（多一层�
 进 daemon 侧有界等位队列（不占任何 worker，超限/超时具名 `-32002` shed）；
 `DaemonTurnDone` 的 `Leave` 后顺手重试等位（完成事件驱动，无轮询线程）。
 
+### 3.19 单 reactor 拆分门限：先量后拆（2026-09-28，F2 冻结轮）
+
+问题：单 reactor 线程身兼读帧、分发、出站泵三职，拿什么数字决定拆不拆。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 量什么 | 通道满（128/256/1024/1600）+ 字节预算（16MiB）；满即 shed/截断关流 | 每订阅者有界容量 + `SubscriberOverflowError` 实例；慢端自爆 | 三层在途（16/256/1024）+ 3s deadline + `inflight{scope}` gauge / `admission_wait_seconds` 直方图 / `queued_ms+queue_depth` |
+| 满了怎么办 | 数一到就拆动作（等 vs 拒 vs 关），不拆 loop | 数一到就切慢端，不拆泵 | 数不到线不拆执行形态，只调参；sweep 只扫墓，容量由完成事件驱动 |
+
+**code888 选择（F2）**：取 grok 形——日常只看仪表调参，数不到线不动执行
+形态。量纲 5 个：`sweep 次数/均摊连接数`（拆分总开关，最优先）、读侧
+`B/s + 每唤醒摊帧数`、分发 `drain 提交数 + 在飞峰值 + Inbox 深度聚合`、
+泵 `进入次数 + partial 数 + 挂可写峰值`、端到端 `dispatch_to_first_flush_ms`。
+**拒** codex 式“数一到就拆动作”（F2 是测量刀，不做动作）、**拒** opencode
+durable 回放（turn 排队不需要回放语义）。
+落到实现：`ReactorSweepAll` 加 `GSweepCount/GSweepConnTotal`；
+`ReactorOnReadable` 加读字节与唤醒数；提交点加 drain 提交与在飞峰值；
+`ReactorPumpConn` 加进入数、partial 数、挂可写峰值采样；
+`benchmarks/reactor/bench_reactor.lpr` 输出这组数，5 轮采样落盘再决策。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
