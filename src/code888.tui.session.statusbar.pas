@@ -1,18 +1,23 @@
-{ S45g —— 状态条与 `/status` 控制器（组合面）：快照态落账 + 配置注入 +
-  外进程 command 段 runner 的接线与泵。
-  归属：从 `code888.tui.session` 搬出的状态条**状态与命令**面——状态快照
-  落账（K103，保留异步 CommandSeg）、状态行设置注入（K102/K108）、
-  状态行只读出口、command runner 接线/视口更新/输出落账/泵/请求刷新。
+{ S45h —— 状态条与 `/status` 控制器（组合面）：快照态落账 + 配置注入 +
+  外进程 command 段 runner 的接线与泵 + **状态行预览文本与帧段绘制**。
+  归属：从 `code888.tui.session` 搬出的状态条**全链**面——状态快照落账
+  （K103，保留异步 CommandSeg）、状态行设置注入（K102/K108）、状态行只读
+  出口、command runner 接线/视口更新/输出落账/泵/请求刷新，以及 S45h
+  视图装配刀接进来的状态行**预览文本（K83）+ 行绘制（刀 40/S20 容器带）**。
 
   持有什么：一件**runner 实例**（FStatusRunner = 外进程 command 段轮询器；
     惰性创建——未配置 command 时不占资源）。
   不持有什么：状态条与状态本体（都在 reducer：`FState.Status` /
-    `FState.StatusLine`，只读借用裸指针）。状态条**渲染与预览文本**不在
-    本单元——它们属帧段绘制面，随视图装配刀走。
+    `FState.StatusLine`，只读借用裸指针）。重试倒计时与 note（会话侧字段，
+    按地址借——每快照/每 tick 改写）、渲染时钟（同）、复制 hint（剪贴板
+    单元自持，经只读窄口投影）、滚动条拖拽中（指针侧自持，经谓词窄口）、
+    工作台启用判定（子视图单元自持，经谓词窄口）——四项都**只借不转移**。
 
   纯度：padding 钳制 / 活性判定 / 预览文本拼装的决策单源在
     `code888.tui.app.status`（ClampStatusPadding / HasStatusItem）与
-    `code888.tui.session.state`（SessionStatusPreviewText）——本单元只执行。
+    `code888.tui.session.state`（SessionStatusPreviewText）；几何区间与
+    动画门在 `code888.tui.session.view`（StatusSpan / AnimGate /
+    SpinnerChar / StatusWBText / StatusLineRender）——本单元只执行。
 }
 unit code888.tui.session.statusbar;
 
@@ -20,11 +25,15 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.tui.buffer,
   code888.tui.app,
   code888.tui.app.status,
+  code888.tui.session.clipop,
+  code888.tui.layout,
   code888.tui.port,
   code888.tui.session.state,
-  code888.tui.session.view;
+  code888.tui.session.view,
+  code888.tui.theme;
 
 type
   PTuiState = ^TTuiState;
@@ -32,10 +41,27 @@ type
   { runner 实例的**字段地址**（不是实例）——实例仍由会话侧持有，因为 public
     面 `StatusRunner` 属性直读那个字段；本单元只惰性创建/配置/泵它。 }
   PTSessionStatusRunner = ^TSessionStatusRunner;
+  TSessionLayout = code888.tui.layout.TTuiLayout;
+  TSessionTheme = code888.tui.theme.TTuiTheme;
+  TSessionClock = code888.tui.session.state.TSessionClock;
+  PTSessionClock = ^TSessionClock;
+  TSessionRetryCountdown = code888.tui.session.state.TSessionRetryCountdown;
+  { 倒计时 record 每 tick 被 SessionRetryDecayS 回写 —— 借字段地址。 }
+  PTSessionRetryCountdown = ^TSessionRetryCountdown;
+  { 重试 note 是会话侧字符串字段，每快照换装 —— 借字段地址。 }
+  PStrField = ^string;
+  { 滚动条拖拽中谓词窄口（指针侧自持，动画门要判「动起来了别闪」）。 }
+  TScrollDraggingFn = function: Boolean of object;
+  { 工作台启用谓词窄口（子视图侧自持；状态行按容器带/整行两态排版）。 }
+  TWorkbenchActiveFn = function(const ALayout: TSessionLayout): Boolean of object;
 
   TStatusBarCtl = class
   public
-    constructor Create(AState: PTuiState; ARunner: PTSessionStatusRunner);
+    constructor Create(AState: PTuiState; ARunner: PTSessionStatusRunner;
+      const ATheme: TSessionTheme; AClock: PTSessionClock;
+      ARetry: PTSessionRetryCountdown; ARetryNote: PStrField;
+      AScrollDragging: TScrollDraggingFn; AWorkbenchActive: TWorkbenchActiveFn;
+      ACopyHint: TCopyHintFn);
     destructor Destroy; override;
 
     { 状态快照落账（loop 快照分支；K103 保留既有异步 CommandSeg） }
@@ -55,19 +81,45 @@ type
     procedure ApplyStatusCommandOutput(const AText: string);
     function PumpStatusCommand(ANowSec: Double): Boolean;
     procedure RequestStatusRefresh;
+
+    { K83：状态行文本组装（渲染消费 + 门测直测面） }
+    function StatusLinePreview: string;
+    { 帧段绘制（面板段：工作台带内最暗层 / 带外整行留白 + spinner） }
+    procedure RenderLine(ABuf: TBuffer; const ALayout: TSessionLayout);
   private
     FState: PTuiState;
     PRunner: PTSessionStatusRunner;
+    FTheme: TSessionTheme;
+    PClock: PTSessionClock;
+    PRetry: PTSessionRetryCountdown;
+    PRetryNote: PStrField;
+    FScrollDragging: TScrollDraggingFn;
+    FWorkbenchActive: TWorkbenchActiveFn;
+    FCopyHint: TCopyHintFn;
   end;
 
 implementation
 
+uses
+  nextpas.core.tui.base,
+  nextpas.core.tui.style;
+
 constructor TStatusBarCtl.Create(AState: PTuiState;
-  ARunner: PTSessionStatusRunner);
+  ARunner: PTSessionStatusRunner; const ATheme: TSessionTheme;
+  AClock: PTSessionClock; ARetry: PTSessionRetryCountdown;
+  ARetryNote: PStrField; AScrollDragging: TScrollDraggingFn;
+  AWorkbenchActive: TWorkbenchActiveFn; ACopyHint: TCopyHintFn);
 begin
   inherited Create;
   FState := AState;
   PRunner := ARunner;
+  FTheme := ATheme;
+  PClock := AClock;
+  PRetry := ARetry;
+  PRetryNote := ARetryNote;
+  FScrollDragging := AScrollDragging;
+  FWorkbenchActive := AWorkbenchActive;
+  FCopyHint := ACopyHint;
 end;
 
 destructor TStatusBarCtl.Destroy;
@@ -149,6 +201,73 @@ procedure TStatusBarCtl.RequestStatusRefresh;
 begin
   if PRunner^ <> nil then
     PRunner^.RequestRefresh;
+end;
+
+{ K83：状态行文本组装单源见 session.state（SessionStatusPreviewText
+  值语义组装；RenderLine 消费 + 门测直测面）；本方法仅打包实例态。
+  刀 40：off → 空（整行留白契约，布局 rect 恒在）；builtin → 段集拼装。
+  K83：RetryNote 次前插段——快照派生态（非空即显示，无独立时钟）；
+  刀 50：CopyHint 保持最显著位（双守卫：非空 + 未过期）。
+  K88：note 尾缀活倒数「· 等 Ns」（装配展示秒由 SetSnapshot 预卷 +
+  UpdateRetryCountdown 推进；≤0 无尾——过渡瞬态不臆造数字） }
+function TStatusBarCtl.StatusLinePreview: string;
+var
+  LView: TSessionStatusPreview;
+  LHint: string;
+  LUntil: Double;
+begin
+  FCopyHint(LHint, LUntil);
+  LView.Status := FState^.Status;
+  LView.Items := FState^.StatusLine.Items;
+  LView.RetryNote := PRetryNote^;
+  LView.RetryRemainS := PRetry^.RemainS;
+  LView.CopyHint := LHint;
+  LView.CopyHintUntil := LUntil;
+  LView.NowSec := PClock^.NowSec;
+  Result := SessionStatusPreviewText(FState^.StatusLine.Mode, LView);
+end;
+
+procedure TStatusBarCtl.RenderLine(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
+var
+  LText: string;
+  LFrame: QWord;
+  LSpin: string;
+  LX0, LXMax: Integer;
+  LWB: Boolean;
+  LPad: Integer;
+  LAnimOn: Boolean;
+begin
+  LPad := ClampStatusPadding(FState^.StatusLine.Padding);
+  LWB := FWorkbenchActive(ALayout);
+  { 预览 + 工作台后缀单源见 session.view（StatusWBText 纯函数）。 }
+  LText := StatusLinePreview;
+  if LWB then
+    LText := SessionViewStatusWBText(LText);
+  { X 区间单源见 session.view（StatusSpan 纯函数：两态几何 + 末端钳制）。 }
+  SessionViewStatusSpan(ALayout, LWB, LPad, LX0, LXMax);
+  if LWB then
+  begin
+    { 状态行 = 容器内最暗层（fg1/Dim；WORKBENCH §3.1 Surface 底）：
+      S20 后位于 Status rect（切换条/子视图区上方），非底边上 1 行。
+      底色按文本 span 铺（StatusSpan 区间；span 外为容器底 Border 色——
+      span 只管文本区间与 spinner，不定整行底；three band 门测取 span 内列）。 }
+    ABuf.FillRect(TRect.Make(LX0, ALayout.Status.Y,
+      LXMax - LX0, 1), ' ', StyleFgBg(FTheme.Soft, FTheme.Surface));
+  end
+  else
+    ABuf.ClearRect(ALayout.Status);
+  { 动画门谓词单源见 session.view（AnimGate 纯函数；三调用点同谓词语义）；
+    主体/shimmer/呼吸光标整框单源见 session.view（StatusLineRender 纯编排）。 }
+  LFrame := SessionViewAnimFrame(PClock^.NowSec);
+  LAnimOn := SessionViewAnimGate(PClock^.AnimEnabled,
+    FScrollDragging(), TuiTurnActive(FState^.Status.State));
+  if LAnimOn then
+    LSpin := SessionViewSpinnerChar(LFrame)
+  else
+    LSpin := '';
+  SessionViewStatusLineRender(ABuf, LX0, LXMax, ALayout.Status.Y, LText,
+    LSpin, LXMax - LX0, LAnimOn, LFrame, FTheme);
 end;
 
 end.

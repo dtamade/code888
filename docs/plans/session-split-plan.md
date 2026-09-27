@@ -248,6 +248,62 @@ TuiSession = class                     // public API 一字不改
 > 真 TTY 改前/改后对跑：152×36 与 200×50 各 **33 帧**（在刀 4 的 28 帧基础上
 > 增补补全键路 `f17`–`f20` 与 `/status` 两态 `f21`–`f22`）**六十六帧逐字节
 > 相同**。
+> **刀 6 后半已落地（2026-09-27，四个子单元，提交 S45h）**：
+> `code888.tui.session.fold`（消息树折叠编排，9 方法 / 186 行）、
+> `.clipop`（剪贴板编排，11 方法 / 156 行）、`.paste`（输入域回写，
+> 6 方法 / 160 行）、`.subviews`（S20 子视图渲染，8 方法 / 147 行），
+> 并把 `code888.tui.session.statusbar` 从「状态与命令」扩到
+> 「状态与命令 + 预览文本 + 帧段绘制」（+2 方法 → 13 方法 / 273 行）。
+> `session.pas` 3100 → **2878** 行（相对刀 1 前的 4309 累计 −1431），
+> 方法 227 → 220。**public 段逐字节零 hunk**（18163 字节）。
+>
+> **19 个 public 方法保留为转发**（折叠 6 + 剪贴板 8 + 输入域 4 +
+> 状态行预览 1）；**7 个私有方法整体下沉、不留转发**——`RenderStatusLine` /
+> `WorkbenchActive` / `RenderTabbar` / `RenderSubview` / `RenderTodoView` /
+> `RenderPlanView` / `RenderSubagentsView` 全是帧段绘制与判定转发，
+> public 面无声明、全仓无外部调用者（逐个 grep 确认），留转发只会得到
+> 「转发 + 借用指针」的外壳——正是本轮要消灭的形态。
+>
+> **两件自持态从会话主类搬进 `TClipOpCtl`**：通道配置（`FClipCfg`，
+> `TSessionClipboardCfg`：Method + TmuxPassthrough）与复制结果瞬态 hint
+> （`FCopy`，`TSessionCopyHint`：Hint + UntilSec）。发射钩子 `FCopySink`
+> 仍留会话侧——public 面 `CopySink` 属性直读写那个字段，控制器只借它的
+> **字段地址**（`PTCopySink`）；状态条渲染面要读 hint，经一个只读投影窄口
+> `TCopyHintFn` 一次性取齐两件（跨域不互持）。
+>
+> **两条踩坑，写进注记随代码走**：
+> ① **构造顺序被方法指针绑架**。状态条控制器要注入
+> `@FSubviewCtl.WorkbenchActive` 与 `@FClipOpCtl.HintProj` 两个**方法指针**，
+> 而 FPC 的 `@Obj.Method` 在**求值那一刻**就把 Self 绑死——若状态条控制器
+> 先于这两个控制器构造，两个指针都取到 nil，首帧 `StatusLinePreview` 直接
+> 段错误（`EAccessViolation … HintProj, line 129 of session.clipop.pas`）。
+> 构造顺序因此写成显式约束并注记在 `Create` 里。
+> ② **`out` 形参不能出现在函数类型里**。跨域只读投影窄口最初写成
+> `TCopyHintFn = function(out AHint: string; out AUntilSec: Double) of object`，
+> FPC 报 `Syntax error, ":" expected but "OF" found`——`out`/`var` 形参只
+> 允许在**过程**类型里；改 `procedure` 后同签名方法指针照常兼容。
+>
+> **视图装配面（刀 D）的实测处置**：帧装配的其余部分——`Render`（4 行调
+> `SessionViewFrameRender`）、六个 `Frame*Cb`（各 2–8 行）、`RenderViewport` /
+> `RenderSide` / `RenderHint` / `RenderWorkbenchFrame` / `RenderComposer` /
+> `RenderConfirmBox` / `RenderModal` / `RenderSlashMenu` / `UpdateNavRing` /
+> `PaintNavRing` / `JumpToRootPos`——**全部是 3–13 行的纯委托**，段绘制早已
+> 落在 `session.view` 的纯编排函数里（刀 2 已就此判定「帧装配下沉」是伪
+> 切片并撤销）。本刀只把**非委托**的那部分搬走（状态行预览 + 状态行绘制 +
+> 子视图三块），其余按刀 2 的实测结论留在原地，理由写进本节而非再开一刀。
+>
+> 门：tests/tui **30 套件 643 用例 0 失败** + tests/session **106**/0 +
+> test_phase1 **166**/0 = **915 用例 0 失败**（与基线齐平，搬迁未删用例），
+> check-modules rc=0、docs-check 通过。**负例三处都真咬住**（各改一处关键
+> 决策，还原后均复绿）：① 状态条行模型——把 `SessionViewStatusSpan` 的
+> 工作台两态参数换成常量 `False`，**132 通过 / 3 失败**（`status line apply
+> (K40)` / `status padding clamp+render (K108)` / `copy hint selection emit
+> (K50)`）= 红；② 折叠派发——把 `TuiMsgToggleFold(LIdx)` 的块下标换成常量
+> `0`；③ 剪贴板三分支——把 `TuiCopyDecide` 的「有 sink」判据换成常量
+> `False`，钩子分支永不命中。
+> 真 TTY 改前/改后对跑：152×36 与 200×50 各 **39 帧**（在刀 5 的 33 帧基础上
+> 增补子视图 todo/plan/subagents 三态 + todo 选中移动 + bracketed paste
+> **六帧**）**七十八帧逐字节相同**。bench_tui 门 rc=0，阈值文件零改动。
 | 7 | `session.keys` 拆域 | `ApplyEvent` 590 行单方法按域拆 + 前 6 刀搬完后自然瘦身 | 780→~400 | **高** | test_session 134 全量 + bench 四阈 |
 
 刀 7 放最后：前 6 刀把树/模态/picker 的**处理体**搬走后，`ApplyEvent` 里对应的

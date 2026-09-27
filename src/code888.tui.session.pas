@@ -83,6 +83,11 @@ uses
   code888.tui.session.review,
   code888.tui.session.statusbar,
   code888.tui.session.completion,
+  { S45h 折叠编排 / 剪贴板编排 / 输入域回写 / S20 子视图渲染四块整块下沉。 }
+  code888.tui.session.fold,
+  code888.tui.session.clipop,
+  code888.tui.session.paste,
+  code888.tui.session.subviews,
   code888.tui.session.state,
   code888.tui.session.clipboard,
   code888.tui.session.composer,
@@ -215,6 +220,19 @@ type
       派发与覆盖层渲染全在本类之外同生共灭）。模态域本体仍在 reducer
       （FState.Modal），本类只留 public 形状与转发。 }
     FNodeModalCtl: TNodeModalCtl;
+    { S45h 消息树折叠编排整块已下沉 `code888.tui.session.fold`（TFoldCtl：
+      视口首行块折叠切换 / 子树末块 / 首行根 Id / 根折叠切换 / 持久化
+      Id 表投影与恢复 + 三处「切完作废滞留手」收口；折叠集合真源仍在
+      reducer，本单元零自持态，只借响应树与跟随锚点的字段地址）。 }
+    FFoldCtl: TFoldCtl;
+    { S45h 输入域回写整块已下沉 `code888.tui.session.paste`（TPasteCtl：
+      编辑器→composer 回同步 / 终端粘贴 / 剪贴板位图直粘；零自持态，
+      补全面板关闭经窄口注入）。 }
+    FPasteCtl: TPasteCtl;
+    { S45h S20 子视图渲染整块已下沉 `code888.tui.session.subviews`
+      （TSubviewCtl：工作台启用判定 + 切换条 + todo/plan/subagents 三个
+      子视图正文；零自持态，todo 选区按字段地址借）。 }
+    FSubviewCtl: TSubviewCtl;
     { S45c 左栏会话树整块已下沉 `code888.tui.session.tree`（TTreeCtl：
       会话镜像/源/分组/视口首行/当前 Id/搜索聚焦/树带 rect/hover 命中/
       树内滚动态九件 + 键鼠视口渲染全在本类之外同生共灭）。选中与过滤串
@@ -235,14 +253,12 @@ type
     { B3a confirm 模态装配单源见 session.state（TSessionConfirmBox
       值语义；问询真源在桥，此处只存展示文本 + 开关；不入 reducer）。 }
     FConfirm: TSessionConfirmBox;
-    { 剪贴板通道装配单源见 session.clipboard（TSessionClipboardCfg
-      值语义；发布层注入 Detect；默认 cmNone 静默）。 }
-    FClipCfg: TSessionClipboardCfg;
     FCopySink: TCopySink;           { 刀 48：复制发射测试钩子（nil = 走 core） }
-    { 刀 50：复制结果瞬态 hint 装配单源见 session.clipboard
-      （TSessionCopyHint 值语义；状态行前插段；loop AdvanceCopyHint
-      过期翻转驱动重渲）。 }
-    FCopy: TSessionCopyHint;
+    { S45h 剪贴板编排整块已下沉 `code888.tui.session.clipop`（TClipOpCtl：
+      通道配置 FClipCfg + 复制结果瞬态 hint 两件自持态，与统一复制出口
+      编排同生共灭）。发射钩子 FCopySink 仍由本类持有——public 面
+      `CopySink` 属性直读写那个字段，控制器只借它的字段地址。 }
+    FClipOpCtl: TClipOpCtl;
     { K83：重试瞬态提示展示态（快照派生——SetSnapshot 随 ASnap.RetryNote
       换装；''=无。无独立时钟，快照即真相） }
     FRetryNote: string;
@@ -354,14 +370,7 @@ type
     procedure RenderTree(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RenderSide(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RenderHint(ABuf: TBuffer; const ALayout: TSessionLayout);
-    procedure RenderStatusLine(ABuf: TBuffer; const ALayout: TSessionLayout);
-    function WorkbenchActive(const ALayout: TSessionLayout): Boolean;
     procedure RenderWorkbenchFrame(ABuf: TBuffer; const ALayout: TSessionLayout);
-    procedure RenderTabbar(ABuf: TBuffer; const ALayout: TSessionLayout);
-    procedure RenderSubview(ABuf: TBuffer; const ALayout: TSessionLayout);
-    procedure RenderTodoView(ABuf: TBuffer; const ALayout: TSessionLayout);
-    procedure RenderPlanView(ABuf: TBuffer; const ALayout: TSessionLayout); { 刀 22 }
-    procedure RenderSubagentsView(ABuf: TBuffer; const ALayout: TSessionLayout);
     { 输入框渲染（光标反转 cell；工作台/裸行两态；实现见 session.composer）。 }
     procedure RenderComposer(ABuf: TBuffer; const ALayout: TSessionLayout);
     { S33 自动补全：候选重建/交互/渲染（纯函数筛；目录经桥注入） }
@@ -776,9 +785,6 @@ begin
     不转移所有权）；条目镜像、两个子模态、预览缓存与重命名单行编辑器的
     装配初值都在它自己的构造里。 }
   FPickerCtl := TPickerCtl.Create(@FState, FTheme, @SetCopyHint);
-  { 剪贴板通道/hint 装配初值（单源见 session.clipboard Init）。 }
-  code888.tui.session.clipboard.SessionClipboardCfgInit(FClipCfg);
-  code888.tui.session.clipboard.SessionCopyHintInit(FCopy);
   { UX §1.1/§1.3 时钟装配初值（单源见 session.state Init）。 }
   SessionClockInit(FClock);
   { S19/刀 45 视口装配初值（单源见 session.state Init）。 }
@@ -823,7 +829,20 @@ begin
     @SyncComposerFromEditor);
   FReviewCtl := TReviewCtl.Create(@FState, FTheme, @ReviewQueryCb,
     @ApplyMsg, @FReviewSessionAccept, @FOnReviewRestore);
-  FStatusBarCtl := TStatusBarCtl.Create(@FState, @FStatusRunner);
+  { S45h 四个控制器构造（各自的自持态初值在它自己的构造里；注入面全是
+    借用——状态/响应树/跟随锚点/时钟/倒计时/note 五处字段地址，四条跨
+    关注点窄口：视口首行块索引 / reducer 派发 / 补全面板关闭 / 复制 hint
+    投影，外加两个谓词窄口：滚动条拖拽中 / 工作台启用）。**顺序有约束**：
+    状态条控制器要拿 @FSubviewCtl.WorkbenchActive 与 @FClipOpCtl.HintProj
+    两个方法指针，故这两个控制器必须先于它构造。 }
+  FClipOpCtl := TClipOpCtl.Create(@FCopySink, @GetNowSeconds);
+  FSubviewCtl := TSubviewCtl.Create(@FState, FTheme, @FTodoSel);
+  FFoldCtl := TFoldCtl.Create(@FState, @FTree, FRenderer, @FFollow,
+    @BlockIndexAtRow0, @ApplyMsg);
+  FPasteCtl := TPasteCtl.Create(@FState, FEditor, @FCompletionCtl.ClosePanel);
+  FStatusBarCtl := TStatusBarCtl.Create(@FState, @FStatusRunner, FTheme,
+    @FClock, @FRetry, @FRetryNote, @FPointerCtl.ScrollDragging,
+    @FSubviewCtl.WorkbenchActive, @FClipOpCtl.HintProj);
   { K65/K66/t16 流式装配初值（单源见 session.state Init）。 }
   SessionStreamInit(FStream);
   { D3 导航环装配初值（单源见 session.state Init）。 }
@@ -834,6 +853,10 @@ destructor TuiSession.Destroy;
 begin
   FStatusRunner.Free;
   FStatusBarCtl.Free;
+  FPasteCtl.Free;
+  FFoldCtl.Free;
+  FSubviewCtl.Free;
+  FClipOpCtl.Free;
   FReviewCtl.Free;
   FCompletionCtl.Free;
   FNodeModalCtl.Free;
@@ -1189,87 +1212,36 @@ end;
 
 { 切换视口首行块的折叠状态（S12 展开交互入口） }
 function TuiSession.ToggleFoldAtRow0: Boolean;
-var
-  LIdx: Integer;
-  Fx: array[0..3] of TTuiEffect;
 begin
-  LIdx := BlockIndexAtRow0;
-  Result := LIdx >= 0;
-  if Result then
-    ApplyMsg(TuiMsgToggleFold(LIdx), Fx);
-  { S46 P1-1：fold 改请求窗几何 → 滞留手动作废，未重渲前走旧路径回落内容；
-    下帧 Render 刷新滞留；锚点重收敛 }
-  if FRenderer <> nil then
-    FRenderer.InvalidateLastView;
-  SessionFollowInvalidate(FFollow);   { S46 P1-1：几何变更作废（单源见 state） }
+  Result := FFoldCtl.ToggleFoldAtRow0;
 end;
 
 function TuiSession.SubtreeLastBlock(ARoot: Integer): Integer;
-var
-  LEnd: Integer;
 begin
-  Result := -1;
-  if (ARoot < 0) or (ARoot >= System.Length(FTree.Nodes)) then
-    Exit;
-  LEnd := ARoot + 1;
-  while (LEnd < System.Length(FTree.Nodes)) and
-    (FTree.Nodes[LEnd].Kind <> rkRoot) do
-    Inc(LEnd);
-  Result := FTree.Nodes[LEnd - 1].BlockLast;
+  Result := FFoldCtl.SubtreeLastBlock(ARoot);
 end;
 
 function TuiSession.RootIdAtRow0: string;
-var
-  LIdx, LRoot: Integer;
 begin
-  Result := '';
-  LIdx := BlockIndexAtRow0;
-  if LIdx < 0 then
-    Exit;
-  LRoot := FTree.RootOf(LIdx);
-  if (LRoot >= 0) and (LRoot < System.Length(FTree.Nodes)) then
-    Result := FTree.Nodes[LRoot].Id;
+  Result := FFoldCtl.RootIdAtRow0;
 end;
 
 function TuiSession.FoldRoot(AId: string): Boolean;
-var
-  LI: Integer;
-  Fx: array[0..3] of TTuiEffect;
 begin
-  { 返回切换后的折叠态：先查当前 → 动作 → 反相 }
-  Result := False;
-  for LI := 0 to System.Length(FState.Fold.Tree) - 1 do
-    if FState.Fold.Tree[LI] = AId then
-      Result := True;
-  ApplyMsg(TuiMsgToggleTreeFold(AId), Fx);
-  Result := not Result;
-  { S46 P1-1：树折叠改请求窗几何 → 滞留手动作废，未重渲前走旧路径回落内容；
-    下帧 Render 刷新；锚点重收敛 }
-  if FRenderer <> nil then
-    FRenderer.InvalidateLastView;
-  SessionFollowInvalidate(FFollow);   { S46 P1-1：几何变更作废（单源见 state） }
+  Result := FFoldCtl.FoldRoot(AId);
 end;
 
 { S41 折叠持久化投影：拷贝 FoldTree（返回新数组；调用方修改不影响 State） }
 function TuiSession.FoldTreeIds: TSessionRootIds;
-var
-  LI: Integer;
 begin
-  Result := nil;
-  System.SetLength(Result, System.Length(FState.Fold.Tree));
-  for LI := 0 to System.Length(FState.Fold.Tree) - 1 do
-    Result[LI] := FState.Fold.Tree[LI];
+  Result := FFoldCtl.FoldTreeIds;
 end;
 
 { S41 折叠恢复：替换语义（非合并）——按当前树过滤陈旧 Id 后整体落回；
   空输入/全陈旧 → 清空（/new 换绑后旧会话折叠不再残留） }
 procedure TuiSession.RestoreFoldIds(const AIds: array of string);
 begin
-  FState.Fold.Tree := FilterExistingRootIds(FTree, AIds);
-  { S46 P1-1：同上，恢复改几何 → 滞留手动作废 }
-  if FRenderer <> nil then
-    FRenderer.InvalidateLastView;
-  SessionFollowInvalidate(FFollow);   { S46 P1-1：几何变更作废（单源见 state） }
+  FFoldCtl.RestoreFoldIds(AIds);
 end;
 
 function TuiSession.ModalOpenRoot(AId: string): Boolean;
@@ -1936,27 +1908,27 @@ end;
   session.clipboard（装配 Write = 文本 + 时钟 + 时长单源）。 }
 procedure TuiSession.SetCopyHint(const AHint: string);
 begin
-  code888.tui.session.clipboard.SessionCopyHintWrite(FCopy, AHint, FClock.NowSec);
+  FClipOpCtl.SetHint(AHint);
 end;
 
 function TuiSession.GetClipboardMethod: TClipboardMethod;
 begin
-  Result := FClipCfg.Method;
+  Result := FClipOpCtl.Method;
 end;
 
 procedure TuiSession.SetClipboardMethod(const AValue: TClipboardMethod);
 begin
-  FClipCfg.Method := AValue;
+  FClipOpCtl.SetMethod(AValue);
 end;
 
 function TuiSession.GetClipboardTmux: Boolean;
 begin
-  Result := FClipCfg.TmuxPassthrough;
+  Result := FClipOpCtl.TmuxPassthrough;
 end;
 
 function TuiSession.GetCopyHint: string;
 begin
-  Result := FCopy.Hint;
+  Result := FClipOpCtl.Hint;
 end;
 
 function TuiSession.GetRecentScrollTop: Integer;
@@ -1998,8 +1970,7 @@ end;
   语义单源见 session.clipboard（装配 Advance 复用 state 判定）。 }
 function TuiSession.AdvanceCopyHint(ANowSec: Double): Boolean;
 begin
-  Result := code888.tui.session.clipboard.SessionCopyHintAdvance(
-    FCopy, ANowSec);
+  Result := FClipOpCtl.AdvanceHint(ANowSec);
 end;
 
 { 刀 53 纯函数真源见 code888.tui.session.clipboard（外部直调切面）。 }
@@ -2009,28 +1980,8 @@ end;
   reject → 落账取消 hint；sink → 钩子捕获 + 落账送达 hint；
   core → TClipboard 真发射 + 结果回填 hint。 }
 procedure TuiSession.CopyToClipboard(const AText: string);
-var
-  LCB: TClipboard;
-  LHint: string;
 begin
-  case code888.tui.session.clipboard.TuiCopyDecide(
-    FClipCfg.Method, AText, FCopySink <> nil, LHint) of
-    ckeReject:
-      begin
-        SetCopyHint(LHint);
-        Exit;
-      end;
-    ckeSink:
-      begin
-        FCopySink(AText);
-        SetCopyHint(LHint);
-        Exit;
-      end;
-  end;
-  LCB := code888.tui.session.clipboard.TuiBuildClipboard(
-    FClipCfg.Method, FClipCfg.TmuxPassthrough);
-  SetCopyHint(code888.tui.session.clipboard.TuiCopyHintDelivered(
-    FClipCfg.Method, AText, LCB.Copy(AText)));
+  FClipOpCtl.Copy(AText);
 end;
 
 { 刀 48：剪贴板设置注入（发布层 config 消费；csAuto 探测——core Detect：
@@ -2038,8 +1989,7 @@ end;
   否则 wl-copy/xclip/xsel/pbcopy 管道；探测失败 → cmNone 静默） }
 procedure TuiSession.ApplyClipboard(const ASetting: TClipboardSetting);
 begin
-  { 装配注入单源见 session.clipboard（Apply 内聚 Detect + 落账）。 }
-  code888.tui.session.clipboard.SessionClipboardCfgApply(FClipCfg, ASetting);
+  FClipOpCtl.ApplyCfg(ASetting);
 end;
 
 { 拷贝动作内联直调 CopyToClipboard（ModalActionAtRow 两分支）；
@@ -2377,41 +2327,18 @@ end;
   输入面见 code888.tui.session.input（SessionInputSyncComposer 单源；
   slash 互斥关面板留此）。 }
 procedure TuiSession.SyncComposerFromEditor;
-var
-  LSlash: Boolean;
 begin
-  SessionInputSyncComposer(FEditor, FState, LSlash);
-  if LSlash then
-    FCompletionCtl.ClosePanel;   { S33：slash 菜单与补全面板互斥 }
+  FPasteCtl.SyncComposer;
 end;
 
 function TuiSession.EditorContent: string;
 begin
-  Result := FEditor.Content;
+  Result := FPasteCtl.EditorContent;
 end;
 
 procedure TuiSession.PasteToComposer(const AText: string);
-var
-  LPath: string;
-  LNext: Integer;
 begin
-  { core PasteText：单 undo 操作 + 行数裁剪；外源粘贴非打字，
-    补全面板无刷新意义——静默关闭（同 S33 提交语义） }
-  { 刀 57：整段粘贴为本地图片路径 → `[Image #N: path]` 占位符插入
-    （锚 grok try_read_image_from_path）；存在性/大小校验 fail-soft，
-    非图/不存在/超限按普通文本粘贴。序号 = composer 现有占位符数 + 1 }
-  if SessionViewLooksLikeImagePath(AText, LPath)
-     and FileExists(LPath)
-     and (FileSize(LPath) <= SessionViewMaxImageBytes) then
-  begin
-    { 序号单源见 session.view（NextPlaceholderNo 纯面：现有占位+1）。 }
-    LNext := SessionViewNextPlaceholderNo(EditorContent);
-    FEditor.PasteText(SessionViewImagePlaceholder(LPath, LNext));
-  end
-  else
-    FEditor.PasteText(AText);
-  SyncComposerFromEditor;
-  FCompletionCtl.ClosePanel;
+  FPasteCtl.PasteText(AText);
 end;
 
 { 刀 58：Ctrl+V 系统剪贴板位图 → 临时文件 → `[Image #N: path]` 占位符。
@@ -2420,41 +2347,8 @@ end;
   无图/非图/超限/落盘失败一律静默（锚 codex clipboard_paste.rs——
   剪贴板无图空失败，不抛不重试；超限提前拒，避免占位符发送时才被剥） }
 procedure TuiSession.TryPasteClipboardImage;
-const
-  kPasteDir = 'code888-paste';
-var
-  LBytes: TBytes;
-  LMime, LExt, LDir, LPath: string;
-  LN, LNext: Integer;
 begin
-  LBytes := SessionViewReadClipboardImage;
-  if System.Length(LBytes) = 0 then
-    Exit;
-  if Int64(System.Length(LBytes)) > SessionViewMaxImageBytes then
-    Exit;
-  LMime := SessionViewImageMimeOfBytes(LBytes);
-  if LMime = '' then
-    Exit;
-  { 扩展名映射单源见 session.view（ImageExtOfMime 纯映射）。 }
-  LExt := SessionViewImageExtOfMime(LMime);
-  try
-    LDir := PathJoin2(GetTempDir, kPasteDir);
-    if not Exists(LDir) then
-      MkdirAll(LDir);
-    LN := 1;
-    while Exists(PathJoin2(LDir, 'paste-' + IntToStr(LN) + LExt)) do
-      Inc(LN);
-    LPath := PathJoin2(LDir, 'paste-' + IntToStr(LN) + LExt);
-    WriteFile(LPath, LBytes);
-  except
-    on E: ECore do
-      Exit;   { 目录/落盘故障 fail-soft：无占位符、无异常上抛 }
-  end;
-  { 序号单源见 session.view（NextPlaceholderNo 纯面；同刀 57 路径语义）。 }
-  LNext := SessionViewNextPlaceholderNo(EditorContent);
-  FEditor.PasteText(SessionViewImagePlaceholder(LPath, LNext));
-  SyncComposerFromEditor;
-  FCompletionCtl.ClosePanel;
+  FPasteCtl.TryPasteClipboardImage;
 end;
 
 function TuiSession.ScanLinks(var ABuf: TBuffer;
@@ -2728,7 +2622,7 @@ procedure TuiSession.RenderHint(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LText: string;
 begin
-  if WorkbenchActive(ALayout) then
+  if FSubviewCtl.WorkbenchActive(ALayout) then
     Exit;
   if ALayout.Hint.Height < 1 then
     Exit;
@@ -2759,59 +2653,8 @@ end;
   K88：note 尾缀活倒数「· 等 Ns」（装配展示秒由 SetSnapshot 预卷 +
   UpdateRetryCountdown 推进；≤0 无尾——过渡瞬态不臆造数字） }
 function TuiSession.StatusLinePreview: string;
-var
-  LView: TSessionStatusPreview;
 begin
-  LView.Status := FState.Status;
-  LView.Items := FState.StatusLine.Items;
-  LView.RetryNote := FRetryNote;
-  LView.RetryRemainS := FRetry.RemainS;
-  LView.CopyHint := FCopy.Hint;
-  LView.CopyHintUntil := FCopy.UntilSec;
-  LView.NowSec := FClock.NowSec;
-  Result := SessionStatusPreviewText(FState.StatusLine.Mode, LView);
-end;
-
-procedure TuiSession.RenderStatusLine(ABuf: TBuffer; const ALayout: TSessionLayout);
-var
-  LText: string;
-  LFrame: QWord;
-  LSpin: string;
-  LX0, LXMax: Integer;
-  LWB: Boolean;
-  LPad: Integer;
-  LAnimOn: Boolean;
-begin
-  LPad := ClampStatusPadding(FState.StatusLine.Padding);
-  LWB := WorkbenchActive(ALayout);
-  { 预览 + 工作台后缀单源见 session.view（StatusWBText 纯函数）。 }
-  LText := StatusLinePreview;
-  if LWB then
-    LText := SessionViewStatusWBText(LText);
-  { X 区间单源见 session.view（StatusSpan 纯函数：两态几何 + 末端钳制）。 }
-  SessionViewStatusSpan(ALayout, LWB, LPad, LX0, LXMax);
-  if LWB then
-  begin
-    { 状态行 = 容器内最暗层（fg1/Dim；WORKBENCH §3.1 Surface 底）：
-      S20 后位于 Status rect（切换条/子视图区上方），非底边上 1 行。
-      底色按文本 span 铺（StatusSpan 区间；span 外为容器底 Border 色——
-      span 只管文本区间与 spinner，不定整行底；three band 门测取 span 内列）。 }
-    ABuf.FillRect(TRect.Make(LX0, ALayout.Status.Y,
-      LXMax - LX0, 1), ' ', StyleFgBg(FTheme.Soft, FTheme.Surface));
-  end
-  else
-    ABuf.ClearRect(ALayout.Status);
-  { 动画门谓词单源见 session.view（AnimGate 纯函数；三调用点同谓词语义）；
-    主体/shimmer/呼吸光标整框单源见 session.view（StatusLineRender 纯编排）。 }
-  LFrame := AnimFrame;
-  LAnimOn := SessionViewAnimGate(FClock.AnimEnabled,
-    FPointerCtl.ScrollDragging, TuiTurnActive(FState.Status.State));
-  if LAnimOn then
-    LSpin := SessionViewSpinnerChar(LFrame)
-  else
-    LSpin := '';
-  SessionViewStatusLineRender(ABuf, LX0, LXMax, ALayout.Status.Y, LText,
-    LSpin, LXMax - LX0, LAnimOn, LFrame, FTheme);
+  Result := FStatusBarCtl.StatusLinePreview;
 end;
 
 { 工作台容器（WORKBENCH §1-2）：圆角边框包输入行（normal/wide）；
@@ -2822,7 +2665,7 @@ var
   LBorder: string;
   LStyle: TStyle;
 begin
-  if not WorkbenchActive(ALayout) then
+  if not FSubviewCtl.WorkbenchActive(ALayout) then
     Exit;
   LStyle := ThemeStyleBorder(FTheme);
   { 顶边 + 标题单源见 session.view（WorkbenchTopText 纯函数）。 }
@@ -2840,26 +2683,7 @@ begin
     LStyle);
   { S20 切换条（HSep + 标签行）：状态行下方；激活子视图 accent 高亮
     （WORKBENCH §3.3：accent 底 20% 混入 surface + accent 文字） }
-  RenderTabbar(ABuf, ALayout);
-end;
-
-{ S20 子视图切换条：'├─ [composer] [slash] [todo] [plan] [subagents] ─' }
-procedure TuiSession.RenderTabbar(ABuf: TBuffer; const ALayout: TSessionLayout);
-begin
-  if not WorkbenchActive(ALayout) then
-    Exit;
-  { 整行单源见 session.view（TabbarRender 纯编排：HSep+标签行；
-    标签名表 kTabs 内聚 facet）。 }
-  SessionViewTabbarRender(ABuf, ALayout.Subview.Top - 1,
-    ALayout.Workbench.X, ALayout.Workbench.Width, ALayout.Workbench.Right,
-    FState.Subview, FTheme);
-end;
-
-{ 工作台启用（非 narrow/short） }
-function TuiSession.WorkbenchActive(const ALayout: TSessionLayout): Boolean;
-begin
-  { S46 容器判定单源见 session.view（WorkbenchActive 纯函数）。 }
-  Result := SessionViewWorkbenchActive(ALayout);
+  FSubviewCtl.RenderTabbar(ABuf, ALayout);
 end;
 
 procedure TuiSession.RenderComposer(ABuf: TBuffer; const ALayout: TSessionLayout);
@@ -2868,7 +2692,7 @@ var
 begin
   { 工作台边框（容器几何）；输入区编排单源见 session.composer。 }
   RenderWorkbenchFrame(ABuf, ALayout);
-  if WorkbenchActive(ALayout) then
+  if FSubviewCtl.WorkbenchActive(ALayout) then
   begin
     { 输入区 = 容器内（左侧 '❯' 提示 + editor 内容）；多行由 editor 绘制 }
     LEditorArea := TRect.Make(ALayout.Composer.X + 3, ALayout.Composer.Y,
@@ -2985,52 +2809,6 @@ begin
 end;
 
 
-{ S20 子视图内容：todo / plan / subagents（slash 由 RenderSlashMenu 负责）。
-  空态显示占位文本；数据列表从子视图区顶行起写 }
-procedure TuiSession.RenderSubview(ABuf: TBuffer; const ALayout: TSessionLayout);
-begin
-  if (ALayout.Subview.Height = 0) or (not WorkbenchActive(ALayout)) then
-    Exit;
-  case FState.Subview of
-    svComposer:
-      ABuf.ClearRect(ALayout.Subview);
-    svSlash:
-      begin
-        { slash 菜单已由 RenderSlashMenu 内嵌绘制；顶部残迹交它清 }
-      end;
-    svTodo:
-      RenderTodoView(ABuf, ALayout);
-    svPlan:
-      RenderPlanView(ABuf, ALayout);
-    svSubagents:
-      RenderSubagentsView(ABuf, ALayout);
-  end;
-end;
-
-procedure TuiSession.RenderTodoView(ABuf: TBuffer; const ALayout: TSessionLayout);
-begin
-  { 列表整块单源见 session.view（TodoRowsRender 纯编排：空态/全成/
-    溢出+行+选中❯；与旧内联逐字节一致）。 }
-  SessionViewTodoRowsRender(ABuf, ALayout.Subview.X, ALayout.Subview.Top,
-    ALayout.Subview.Bottom, ALayout.Subview.Width, FTodoSel.Sel,
-    FState.Todo, FTheme);
-end;
-
-{ 刀 22: plan 视图——最近 plan 工具内容多行展示（子视图区内逐行截断；
-  空态占位提示 agent 可调 plan 工具） }
-procedure TuiSession.RenderPlanView(ABuf: TBuffer; const ALayout: TSessionLayout);
-begin
-  { 整块单源见 session.view（PlanRender 纯编排；与旧内联逐字节一致）。 }
-  SessionViewPlanRender(ABuf, ALayout, FState.Plan, FTheme);
-end;
-
-procedure TuiSession.RenderSubagentsView(ABuf: TBuffer;
-  const ALayout: TSessionLayout);
-begin
-  { 整块单源见 session.view（SubagentsViewRender 纯编排；与旧内联逐字节一致）。 }
-  SessionViewSubagentsViewRender(ABuf, ALayout, FState.Side.Subagents, FTheme);
-end;
-
 procedure TuiSession.FrameNavCb(const ALayout: TSessionLayout);
 begin
   UpdateNavRing(ALayout);
@@ -3062,7 +2840,7 @@ procedure TuiSession.FramePanelsCb(ABuf: TBuffer;
 begin
   RenderSide(ABuf, ALayout);
   RenderHint(ABuf, ALayout);
-  RenderStatusLine(ABuf, ALayout);
+  FStatusBarCtl.RenderLine(ABuf, ALayout);
   RenderComposer(ABuf, ALayout);
 end;
 
@@ -3077,7 +2855,7 @@ begin
     RenderCompletion(ABuf, ALayout)
   else
     RenderSlashMenu(ABuf, ALayout);
-  RenderSubview(ABuf, ALayout);
+  FSubviewCtl.RenderSubview(ABuf, ALayout);
   if FConfirm.Open then
     RenderConfirmBox(ABuf, ALayout);
   if FReviewCtl.IsOpen then

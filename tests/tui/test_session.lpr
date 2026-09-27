@@ -2878,6 +2878,99 @@ begin
   B.Free;
 end;
 
+{ S45h 折叠编排判据：ToggleFoldAtRow0 必须作用在**视口首行所在的块**上。
+  既有 TestFoldRender 只在「首行 = 块 0」处展开，与「把块下标换成常量 0」
+  的判据恒真——门测咬不住（本轮负例实测：换常量后 test_session 仍 135/0）。
+  本条把视口滚到**第二个根的 tool result 块**再切，断言该块的展开/收起状态
+  翻转；判据换成常量 0 时切的是第一个根的块，第二个根的块纹丝不动 ⇒ 红。
+  （可折叠性只对 tool result 块成立——viewport 的 FoldLimitFor 对普通文本块
+  返回 0，故第二个根必须是 tool result，正文块用 40 行文本把视口顶出滚动。） }
+procedure TestToggleFoldRow0Block;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  A: array of TMessage;
+  C: TToolCall;
+  R: TToolResult;
+  Fx: array[0..3] of TTuiEffect;
+  LI, LJ, LS, LFound: Integer;
+  LAlpha, LBravo, LZulu: string;
+  LBefore: Boolean;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  LAlpha := '';
+  for LI := 1 to 4 do
+    LAlpha := LAlpha + 'ALPHA-' + IntToStr(LI) + #10;
+  LBravo := '';
+  for LI := 1 to 12 do
+    LBravo := LBravo + 'BRAVO-' + IntToStr(LI) + #10;
+  LZulu := '';
+  for LI := 1 to 60 do
+    LZulu := LZulu + 'ZULU-' + IntToStr(LI) + #10;
+  SetLength(A, 6);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart('第一根');
+  A[1].Id := 'a1'; A[1].Role := mrAssistant; A[1].Phase := mpFinalAnswer;
+  SetLength(A[1].Parts, 1); A[1].Parts[0] := MakeTextPart(LAlpha);
+  A[2].Id := 'u2'; A[2].Role := mrUser;
+  SetLength(A[2].Parts, 1); A[2].Parts[0] := MakeTextPart('第二根');
+  A[3].Id := 'a2'; A[3].Role := mrAssistant;
+  C := Default(TToolCall); C.Id := 'call-2'; C.Name := 'bash';
+  SetLength(A[3].Parts, 1); A[3].Parts[0] := MakeToolUsePart(C);
+  A[4].Id := 't2'; A[4].Role := mrTool;
+  R := Default(TToolResult); R.Id := 'call-2'; R.Ok := True;
+  R.BodyKind := trbText; R.Text := LBravo;
+  SetLength(A[4].Parts, 1); A[4].Parts[0] := MakeToolResultPart(R);
+  A[5].Id := 'a3'; A[5].Role := mrAssistant; A[5].Phase := mpFinalAnswer;
+  SetLength(A[5].Parts, 1); A[5].Parts[0] := MakeTextPart(LZulu);
+  Snap := Default(TSessionSnapshot);
+  Snap.Messages := A;
+  Sess.SetSnapshot(Snap);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 24), TCell(CELL_EMPTY));
+  { 滚到首行落在第二个根的 tool result 正文块内（有界扫描，不把行号硬编进
+    门测）：条件 = 首行属第二个根 + 屏顶两行已出现 BRAVO- 正文。
+    滚动动作走 16ms 分帧流，必须 AdvanceScrollStream 落地后才算生效。 }
+  LFound := -1;
+  for LJ := 0 to 60 do
+  begin
+    Sess.ApplyAction(taScrollToRow, LJ, '', Fx);
+    LS := 0;
+    while (LS < 8) and Sess.ScrollStreamActive do
+    begin
+      Sess.AdvanceScrollStream(0.6);
+      Inc(LS);
+    end;
+    Sess.Render(B);
+    if (Sess.RootIdAtRow0 = 'u2') and
+       (Pos('BRAVO-', RowAsString(B, 0) + RowAsString(B, 1)) > 0) then
+    begin
+      LFound := LJ;
+      Break;
+    end;
+  end;
+  CheckTrue(LFound >= 0, 'row0 parked on the second root tool block');
+  LBefore := Pos('BRAVO-12', AllAsString(B)) > 0;
+  CheckTrue(Sess.ToggleFoldAtRow0, 'toggle row0 block');
+  Sess.Render(B);
+  CheckTrue((Pos('BRAVO-12', AllAsString(B)) > 0) <> LBefore,
+    'row0 block fold state flipped');
+  { 第一个根没被误折：滚回顶部，其 40 行正文仍在 }
+  Sess.ApplyAction(taScrollToRow, -1, '', Fx);
+  LS := 0;
+  while (LS < 8) and Sess.ScrollStreamActive do
+  begin
+    Sess.AdvanceScrollStream(0.6);
+    Inc(LS);
+  end;
+  Sess.Render(B);
+  CheckTrue(Pos('ALPHA-1', AllAsString(B)) > 0, 'first root body untouched');
+  Sess.Free;
+  B.Free;
+end;
+
 { follow 模式：视口跟随末尾 }
 procedure TestFollowTail;
 var
@@ -6660,6 +6753,7 @@ begin
   T.Test('multiline composer up/down (S40)', @TestMultilineComposerUpDown);
   T.Test('fold ids copy (S41)', @TestFoldTreeIdsCopy);
   T.Test('restore fold ids (S41)', @TestRestoreFoldIds);
+  T.Test('toggle fold at row0 hits row0 block (S45h)', @TestToggleFoldRow0Block);
   T.Test('slash menu arrow/enter (S38)', @TestSlashMenuArrowEnter);
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
