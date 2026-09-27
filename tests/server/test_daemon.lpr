@@ -61,6 +61,7 @@ end;
 
 var
   Pool: IThreadPool;
+  GKeepAlive: IThreadPool;   { 仅在关停未收束时保活，避免无超时 join 挂死套件 }
 
 procedure TestDaemonCreateTurn;
 var
@@ -476,6 +477,100 @@ begin
     ClientClose(Shut);
     CheckTrue(Ctl.WaitAllTimeout(10000000000), 'reactor drained');
   finally
+    SetConnMaxWorkers(0);
+    SetConnMaxConns(0);
+  end;
+end;
+
+{ F4：fire-and-close 关停帧不丢（读侧 hunger 修正门测）。
+  对端 FIN 与未读数据同批到达时 epoll 同置 EPOLLIN+HUP/RDHUP；旧分支按
+  IsReadable / err-hup 二选一走摘除，未读帧直接丢——发完关停帧即关连接
+  的客户端，其关停帧永不到 handler，accept 循环永不收束（bench 128 并发
+  实测关停 join 挂到超时；held-open 对照组回 ack 即退，见 F4 行注释）。
+  HUP 只说明“不会再有新数据”，读空/EOF 再由读路内 tsiorClosed 摘除。 }
+procedure TestDaemonFireCloseShutdown;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  Shut, Rescue: TClient;
+  Home: string;
+  K: Int64;
+  L: ITcpListener;
+  Stopped: Boolean;
+  F: string;
+begin
+  SetConnMaxWorkers(8);
+  SetConnMaxConns(0);
+  Ctl := nil;
+  L := nil;
+  Shut.Conn := nil;
+  Rescue.Conn := nil;
+  Stopped := False;
+  try
+    Home := '/tmp/code888-daemon-fireclose-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    TSleep.ForDuration(TDuration.FromMilliseconds(200));
+    { 发完即关：不读 ack（bench 的关停形状；读 ack 的 held-open 形状从不断言）。 }
+    PoolClientOpen(Shut, L);
+    F := FramePayload(
+      '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    try
+      Shut.Conn.Write(F[1], Length(F));
+    except
+      on E: ENetworkError do
+        ;
+    end;
+    try
+      Shut.Conn.Close;
+    except
+      on E: ENetworkError do
+        ;
+    end;
+    Shut.Conn := nil;
+    { 关停帧若送达，accept 循环 5s 内收束；旧语义下帧被丢、Ctl 永不结束。 }
+    K := GetTickCount64;
+    while (GetTickCount64 - K < 5000) and (not Stopped) do
+      Stopped := Ctl.WaitAllTimeout(200000000);
+    CheckTrue(Stopped, 'accept loop exited on fire-and-close shutdown');
+    if Stopped then
+      GKeepAlive := nil
+    else
+      GKeepAlive := Ctl;
+    Ctl := nil;
+  finally
+    { 关停必须落在 finally：断言转红会跳过主体收尾，而 accept 循环只认
+      那条 RPC——不补发，帧退出时 Ctl 的无超时 join 会把「红」变成挂死。
+      补发用 held-open 形状（读 ack）：bench 实测 held-open 回 ack 即退，
+      即使 fire-and-close 形状丢失，held-open 仍可能把循环捞出来。 }
+    if (Ctl <> nil) and (not Stopped) and (L <> nil) then
+    begin
+      try
+        PoolClientOpen(Rescue, L);
+        ClientSend(Rescue,
+          '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+        try
+          Rescue.Conn.Close;
+        except
+          on E: ENetworkError do
+            ;
+        end;
+        Rescue.Conn := nil;
+      except
+      end;
+    end;
+    if Ctl <> nil then
+    begin
+      if Ctl.WaitAllTimeout(5000000000) then
+        GKeepAlive := nil
+      else
+        GKeepAlive := Ctl;
+      Ctl := nil;
+    end;
     SetConnMaxWorkers(0);
     SetConnMaxConns(0);
   end;
@@ -1386,9 +1481,6 @@ end;
   析构走 core `TThreadPool.Shutdown` 的**无超时** `platform_thread_join`，
   循环没收束就会把整个套件永久挂死——挂死只会掩盖上面那条红色断言。
   保活让失败表现为一次干净的门测红。正常收束时立即置空，走正常析构。 }
-var
-  GKeepAlive: IThreadPool;   { 仅在关停未收束时保活，避免无超时 join 挂死套件 }
-
   { 续跑/泵池 worker 两档持平容差（与 N 无关的第三颗钉子，见使用处注释）。
     泵池 8 宽（调用期 SetConnMaxAsyncWorkers(POOL_CAP)），实测两档恒 8；
     worker 只增不减留 4 作采样抖动余量（池按需启动，A 档峰值是采样读数）。 }
@@ -1944,6 +2036,7 @@ begin
   T.Test('accept burst 16 drained (C2 TC-MS-004)', @TestDaemonAcceptBurst16);
   T.Test('reactor idle+active (C4 TC-MS-007)', @TestDaemonReactorIdleActive);
   T.Test('reactor frame order (C5 TC-MS-008)', @TestDaemonReactorFrameOrder);
+  T.Test('fire-and-close shutdown served (F4)', @TestDaemonFireCloseShutdown);
   T.Test('turn not starve dispatch (C6 TC-MS-009)', @TestTurnDoesNotStarveDispatch);
   T.Test('turn threads bounded by pool (C9)', @TestTurnThreadsBoundedByPool);
   T.Test('turn submit shed (C10)', @TestTurnSubmitShed);

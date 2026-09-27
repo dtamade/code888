@@ -1388,7 +1388,13 @@ begin
             end;
           end
           else if Entries[I].IsReadable then
-            { C4：连接可读 → TryRead→成帧→交池（reactor 永不跑 turn） }
+            { C4：连接可读 → TryRead→成帧→交池（reactor 永不跑 turn）。
+              F4：读侧 hunger 修正——对端 FIN 与未读数据同批到达时 epoll
+              同时置 EPOLLIN+HUP/RDHUP；只看 IsReadable 会把“有数据 + 对端
+              已关”误判进 err/hup 摘除分支，未读帧直接丢（fire-and-close 的
+              关停帧实测丢失，关停 join 永久挂起）。HUP 只说明“不会再有新
+              数据”，不说明“已无数据可读”：可读优先，读空/EOF 再由读路内
+              的 tsiorClosed 摘除（同路同语义）。 }
             ReactorOnReadable(Poller, PReactorConn(Entries[I].UserData),
               Pool, StopEv)
           else if Entries[I].IsWritable then
@@ -2038,10 +2044,14 @@ begin
       More := False;
       D^.Mu.Acquire;
       try
-        { Detached 或 Inbox 空 → 收工（跃迁判据置 Active=False 供下次入帧
-          重新提交 drain）。RecvFrameTimeout(_,0)=非阻塞轮询。未 Detached
-          且取到帧 → More=True，本任务继续下一轮（保持唯一 drain）。 }
-        if D^.Detached or (not D^.Inbox.RecvFrameTimeout(Payload, 0)) then
+        { Inbox 空 → 收工（跃迁判据置 Active=False 供下次入帧重新提交
+          drain）。RecvFrameTimeout(_,0)=非阻塞轮询。取到帧 → More=True，
+          本任务继续下一轮（保持唯一 drain）。
+          F4：摘除后仍把已入队帧跑完——发完即关时读侧先入队、HUP 随后摘除，
+          若见 Detached 即停，关停帧永不到 handler（StopEv 永不置位）。
+          Server 由提交时 RetainInFlight 保活，出站已关时响应记 DropClosed，
+          停机副作用照常生效。 }
+        if (not D^.Inbox.RecvFrameTimeout(Payload, 0)) then
         begin
           D^.Active := False;
           { F2：在飞 drain 数归还（与提交跃迁处的 +1 配对；收工只走这里，

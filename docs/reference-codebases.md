@@ -513,6 +513,18 @@ durable 回放（turn 排队不需要回放语义）。
 `ReactorPumpConn` 加进入数、partial 数、挂可写峰值采样；
 `benchmarks/reactor/bench_reactor.lpr` 输出这组数，5 轮采样落盘再决策。
 
+### 3.20 摘除与未分发帧：先跑完再收工（2026-09-28，F4 冻结轮）
+
+问题：连接摘除时，已入队尚未分发的帧如何处理；关停帧可否随摘除丢弃。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 摘除与未处理工作 | 过载 warn 后丢弃且无计数（§3.17 已拒：丢帧路径必须各有计数器） | Effect 链式 successor，drain 完成才起后继（§3.18） | 终态帧不可跳过，必须进 completions/fallbacks 记账（§3.17） |
+
+**code888 选择（F4）**：摘除只关连接面（poller_remove + 出站关 + 连接关闭），已入队帧仍由在飞 drain 跑完再收工。`Server` 由提交时 `RetainInFlight` 保活，响应写已关出站记 `DropClosed`，handler 副作用（`control/shutdown` 置 `StopEvent`）照常生效。
+**拒** 见 Detached 即停（关停帧随摘除丢失，accept 循环永不收束，bench 256 实测挂死）；**拒** 按帧类型特判（摘除后只跑关停帧——分发层不解释业务语义，Inbox 有界 64，浪费可忽略）。
+落到实现：`ReactorDrainProc` 收工判据只看 Inbox 空否，不再看 `Detached`。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
