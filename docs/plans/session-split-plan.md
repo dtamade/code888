@@ -1,0 +1,151 @@
+# M13 TUI 会话层拆分方案（`code888.tui.session.pas`）
+
+> 状态：**待批方案**（未动代码）· 取证日期 2026-09-27 · 对应 `ROADMAP.md §8`
+> 目标：让左树/picker/模态/帧装配各自成**可单独立着改和装配**的单元，
+> 迭代时不必在 4300 行单类里找落点。
+> 硬约束：**public API 冻结**（`tui.loop` / `tui.loop.services` / `tui.launch`
+> + 5 个测试 + `bench_tui` 都在用）· 渲染**逐字节不变** ·
+> 一次一刀、一刀一个提交、门绿才进下一刀。
+
+---
+
+## 1. 现状取证
+
+`src/code888.tui.session.pas` = **4309 行 / 1 个类 / 225 个方法 / 59 个字段**
+（interface 739 行 + implementation 3571 行）。文件按「刀号」追加组织，
+不按关注点组织——同一个关注点的方法散在十几处，这正是迭代摩擦的来源。
+
+按关注点切分（方法数 / 实现行数）：
+
+| 关注点 | 方法 | 行 | 备注 |
+|---|---:|---:|---|
+| F 键路（`ApplyEvent` 单方法 590 行） | 14 | 780 | 最大的单点 |
+| C `/resume` picker 编排 | 23 | 415 | 8 字段（含 3 个回调字段） |
+| G 指针/hover/滚动条/链接 | 29 | 404 | 无 reducer 触点 |
+| H 帧装配（`Render*` + 7 个 `Frame*Cb`） | 24 | 371 | 纯渲染搬运 |
+| B 节点操作模态 | 29 | 325 | 模态命中/搜索/对比/载荷 |
+| A 左栏会话树 | 20 | 324 | 12 字段；门测最厚 |
+| K 剪贴板 | 12 | 135 | `session.clipboard` 已在，纯编排 |
+| D 复核 overlay | 9 | 106 | |
+| I 状态条 / `/status` | 11 | 105 | |
+| J 补全 / todo / plan 子视图 | 10 | 98 | |
+| E 消息树折叠（S41） | 6 | 84 | |
+| L 输入域（编辑器回写） | 3 | 43 | |
+| 其余（构造/装配/小工具） | 35 | 358 | 留在原地 |
+
+同族已有 9 个子单元（`input` 904 / `state` 1136 / `view` 3164 / `export` 631 /
+`picker` 518 / `derive` 386 / `clipboard` 214 / `composer` 122 / `mermaid` 76），
+拆分沿用 `code888.tui.session.<concern>` 命名，**不新造第二套约定**。
+
+**依赖约束（`scripts/check-modules.sh` 的 `tui_denied`）**：
+`code888.tui.session` 与任何 `code888.tui.session.*` 单元
+——禁依赖 `tui.loop` / `tui.loop.services` / `tui.launch` / `tui.facade` /
+`tui.runtimeport`，其余皆可；
+反向地，`tui.app` / `tui.render` / `tui.tree*` / `tui.mermaid*` / `tui.complete` 等
+叶子单元**不能**反向依赖 `tui.session.*`。新单元只被 `session.pas` 自己用，
+两条约束天然满足。`docs/module-registry.md` 未登记任何 `code888.tui.*` 单元，
+**无需登记**。
+
+---
+
+## 2. 拆分形态：组合，不是拆类
+
+```pascal
+TTreeCtl = class                      // 新单元 code888.tui.session.tree
+  constructor Create(const ATheme: TTuiTheme);
+  procedure SetSessions(const AMetas: TSessionMetaArray; const ANow: string);
+  procedure RestoreFold(const AKeys: TuiFoldIdArray);
+  function Visible: Boolean;
+  function KeyNav(AWhich: TTreeNavDir; out AEffects: array of TTuiEffect): Integer;
+  procedure ApplyMouse(ABuf: TBuffer; const ALayout: TSessionLayout; ...);
+  procedure Render(ABuf: TBuffer; const ALayout: TSessionLayout; AHot: TTreeHit);
+private
+  FSessions: TTreeSessionArray;   // 视图自持的树数据
+  FSource:   TTreeSessionArray;   //   未过滤源（改过滤串只从源重算）
+  FProjects: TTreeProjectArray;   //   项目分组（含折叠标记）
+  FTop, FSearch, FRect, FHit, FScroll, FCurrentId, FFollow, FNav: ...;
+  FState: PTUiState;              // 会话 reducer 状态（只读借用，见 §3）
+end;
+
+TuiSession = class                     // public API 一字不改
+  FTreeCtl: TTreeCtl;                  // 新增一个组合字段
+  function TreeVisible: Boolean; begin Result := FTreeCtl.Visible; end;   // 一行转发
+```
+
+**为什么是组合**：拆类（把方法拆成自由函数 + 参数大礼包）会改 `TuiSession` 的
+方法签名，而 `loop` / `launch` / `test_loop` / `test_session` / `test_sel_session` /
+`test_review_fixes` / `bench_tui` / `test_runner` 都在调。组合 + 一行转发让
+**每一刀都是纯搬迁**：调用方零改动、diff 可逐段读、任一刀可独立回滚。
+
+---
+
+## 3. 状态缝：三个选项，择一
+
+树/picker/模态的方法都要读 `FState.Tree.*`（reducer 单源）。两条路：
+
+- **A. 每方法穿 `var AState: TUiState`**：显式、无生命周期耦合，
+  代价是 ~10 个方法签名变长，且 public 方法若要穿就得改签名 → 与 API 冻结冲突。
+- **B. 子单元持 `FState: PTUiState` 裸指针**（**推荐**）：签名零变化，
+  生命周期 = `TuiSession`（构造注入、析构不碰），头注释写死「与父同生共死」，
+  入口加 `Assert` 兜底。
+- **C. 把 reducer 状态整块搬进子单元**：破坏 `FState` 单源，**否决**。
+
+选 B 的理由：public API 冻结是硬约束，A 在 public 面上做不到；
+而 B 的风险只有「父析构后有人再调子单元」一种，加一条断言即可。
+
+---
+
+## 4. 落地顺序（每刀一个提交）
+
+| 刀 | 单元 | 搬走 | 行 | 风险 | 主要门 |
+|---|---|---|---:|---|---|
+| 1 | `session.tree` | A 左树（20 方法 / 12 字段） | 324 | 低 | test_sessiontree 45 + test_session 134 + test_loop 40 |
+| 2 | `session.frame` | H 帧装配（24 方法） | 371 | 低（无状态迁移） | test_render 20 + test_layout 8 + 真 TTY 抓屏 diff |
+| 3 | `session.pointer` | G 指针/hover/滚动条/链接 | 404 | 中 | test_input 7 + test_selection 6 + test_session 134 |
+| 4 | `session.pickerctl` | C `/resume` 编排（23 方法 / 12 字段含 3 回调） | 415 | 中（回调字段要重绑） | test_loop 40 + test_session 134 |
+| 5 | `session.nodemodal` | B 节点模态（29 方法） | 325 | 中 | test_modal 9 + test_tree 28 + test_session 134 |
+| 6 | `session.miscs`（拆 5 个小单元） | D+E+I+J+K+L | 571 | 中低 | 各对应套件 + 全量 |
+| 7 | `session.keys` 拆域 | `ApplyEvent` 590 行单方法按域拆 + 前 6 刀搬完后自然瘦身 | 780→~400 | **高** | test_session 134 全量 + bench 四阈 |
+
+刀 7 放最后：前 6 刀把树/模态/picker 的**处理体**搬走后，`ApplyEvent` 里对应的
+分支自然只剩「路由到子单元」，届时 590 行会自己瘦一大截，再拆域风险最低。
+
+---
+
+## 5. 每刀的通用门（缺一不进下一刀）
+
+1. 搬迁涉及的套件 + **tests/tui 全 29 套件** + `tests/session` + `tests/phase1`
+2. `scripts/check-modules.sh`（新单元的依赖边合法）
+3. `benchmarks/tui/bench_tui` 四阈（**按 `NEXTPAS_CORE.pin` 取 core 树编译**）
+4. **负例实测**：把新单元的某个关键决策改坏，确认对应门测转红，再还原
+5. **真 TTY 抓屏 diff**：改动前后 152×36 / 200×50 各抓一帧，**逐字节相同**才算过
+
+---
+
+## 6. 验收判据
+
+- `session.pas` ≤ **1200 行 / ≤ 60 方法**（现在 4309 / 225）
+- 每个新单元 ≤ **600 行**，单一关注点，头注释写清「持有什么状态 / 不持有什么」
+- `TuiSession` public API 逐条未变（`git diff` 里 public 段零 hunk）
+- 渲染逐字节不变；bench 四阈不回退；门测**数量不减**（搬迁不删用例）
+- `session.view`（3164 行）**另起一刀**，不与本方案混做
+
+## 7. 风险与止损
+
+| 风险 | 评估 | 兜底 |
+|---|---|---|
+| 字段搬迁漏项 | 低 | FPC 会直接报 `Identifier ... no member`（本轮已在 daemon 单元实测过这条），编译器兜底 |
+| `method of object` 回调重绑（`FCopySink` / `FOnPickerDelete` / `FOnPickerRename` / `FOnPickerMove` / `FOnReviewRestore`） | **中** | 刀 4/5/6 单独成刀，逐个改指 `Self` 后再跑门 |
+| 渲染字节漂移 | 中 | 门 5 抓屏 diff 逐字节比 |
+| 刀 7 `ApplyEvent` 大改 | **高** | 最后做；只做「搬进子方法」，不改任何分支语义；单独提交可独立回滚 |
+| 共享机器上 FPC 被 SIGTERM/OOM | — | 每套件独立 `-FU` 目录，失败先重跑再判红（本轮 `test_tree` / `test_tui_theme` 即因此重跑） |
+
+止损线：任一刀门红就**停在那刀**，不叠加后续刀。
+
+## 8. 不做的事
+
+- 不改 `TuiSession` public API、不改渲染字节
+- 不在搬迁刀里夹带行为改动（重构与行为改动分开提交）
+- 不动 `check-modules` 白名单
+- 不趁机拆 `session.view`（另起一刀）
+- 不把已拆出的 9 个子单元重排

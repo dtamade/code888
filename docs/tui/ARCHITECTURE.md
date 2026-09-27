@@ -36,7 +36,7 @@ nextpas.core.tui  ← 呈现/编辑器高性能唯一正式门面（缺口反哺
 | 职责 | 说明 |
 |------|------|
 | 主循环 | `LaunchTui` 装配 → `TuiAppLoop` 薄胶水（tick/dispatch＋EffectToPort；缓存重放/links overlay/折叠持久化/状态泵下沉 `loop.services`；滚动 16ms 与重试 250ms 经 `LoopArbitrateTick` 独立仲裁，空闲帧 `TryIdleSkip` 零拷贝跳过只清脏） |
-| 会话核 | `TuiSession` 状态核编排＋窄口装配；facet：`session.state`（守卫/钳制）＋`session.input`（分类/slash）＋复用 `session.clipboard/picker/mermaid/view`；View/Hover 全 facet 本次冻结不做 |
+| 会话核 | `TuiSession` 状态核编排＋窄口装配；facet：`session.state`（守卫/钳制）＋`session.input`（分类/slash）＋复用 `session.clipboard/picker/mermaid/view`；View/Hover 全 facet 本次冻结不做。`session.pas` 本体 4309 行/1 类/225 方法（按刀号追加而非按关注点组织）——组合式拆分方案（public API 冻结、渲染逐字节不变、七刀一次一刀）见 [plans/session-split-plan](../plans/session-split-plan.md)，**待批未动码** |
 | 快照渲染 | `TScrollbackRenderer.Render` 单一入口（`RenderSel` 仅 COMPAT 转发；`MapViewRow/MeasureViewShortfall/ClearCache` 内聚世代通知；`InvalidateLastView` 仅 COMPAT 一版；选区哈希每行每帧≤1 次，`LastFrameHashEvals ≤ LastFrameRows`） |
 | 单源投影 | `scrollback.projection` 唯一门面（stable-prefix＋指纹＋世代守卫增量；`tree` 仅依赖 `projection/types` 纯面；旧四垫片仅 `scrollback.compat` 一版 deprecated 转发，下一 Phase 移除） |
 | 块分发 | `TBlockSubKind` 枚举＋`TBlockRegistry` 显式注入（支持注销；旧 string 注册仅 COMPAT 一版；`file_write/file_edit/file_read` 不可达分支已删除，旧串收敛 `bskTool`） |
