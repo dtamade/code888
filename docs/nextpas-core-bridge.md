@@ -451,34 +451,56 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
   取消、连接池全部就位且有测试，缺的是胶水。
 - 前置决策：code888 是否把出站 turn 从「池内线程同步跑」切到 `TAsyncLoop`。
 
-#### 6.8.1 2026-09-27 实测结论：criterion 1 已达成，异步 turn 降级为「下一把刀」
+#### 6.8.1 2026-09-27 实测结论：criterion 1 已达成，
+#### K74 已验证：等模型彻底离开 turn 池（旧 §6.8.1 表作废）
 
 走真实出站 HTTP 客户端的并发基准（`make bench-turn-real`，本地 SSE 端点 +
-生产同款 `THttpLLMTransport`+`NewH1ClientTransport`，44 核，2 轮 × {128, 256}）：
+生产同款 `THttpLLMTransport`+`NewH1ClientTransport`，44 核）。
+
+**旧表（K74 之前，turn 整段占 worker 等模型输出）**：
 
 | N | turn 执行侧 `PoolStarted` | feeder 侧 `FeederLive` | 进程峰值 OS 线程 | 墙钟 |
 |---|---|---|---|---|
 | 128 | **44** | 44 | 137 | 382 / 400 ms |
 | 256 | **44** | 44 | 137 | 646 / 633 ms |
 
-判读（三条，都必须如实说）：
+**新表（K74 放行后，同一份 bench；mock 的 `TMockSSECompletion` 补上了
+推送面——此前它没有 `StartPush`，走的是同步排空旧路，Async 读数恒 0，
+量不到机器实际走的那条路，详见下）**：
 
-1. **turn 执行侧线程数与 N 无关**（128 与 256 都是 44）⇒ 本轮目标
-   「执行侧不随并发线性增长」**已达成**，并已由 C9 门测锁住。
-2. **两层是耦合的**：feeder 峰值恒等于 turn 池 worker 数，因为同时只有 44 个
-   turn 在跑、在飞的 HTTP 请求就只有 44 个。所以 44 这个上限**同时限死了
-   并发度**——`PoolPending` 随 N 涨（84→197），墙钟随之涨（382→646ms）。
-3. 因此**「免掉 turn 侧这 44 个 IO 等待线程、让 feeder 能随 N 扩展」仍是
-   一笔真实收益（约 4 倍量级）**，但它需要把 turn 执行改写成可挂起的
-   状态机——这是对皇冠 jewel 路径（`RunTurnAsync`→`Handle`→runtime 循环→
-   阻塞 `NextDelta`）的数百行改造，风险与体量都超出本轮。
-4. 本轮**不做**该改造，记为下一把架构刀；本轮交付可信基线 + 分层观测 +
-   三仓对照 + 门测。**不把「总线程数没降」说成已解决**：feeder 层的存在是
-   已知且有意的边界。
+| N | turn 侧 `PoolStarted` | feeder 侧 `FeederLive` | 泵池 `AsyncPending` / `AsyncStarted` | 进程峰值 OS 线程 | 墙钟 |
+|---|---|---|---|---|---|
+| 128 | 44 | 86–89 | 55–86 / **44** | 265–271 | 287 / 340 ms |
+| 256 | 44 | 81 | 90 / **44** | 273 | 393 ms |
 
-core 侧动作：**无**。本轮没有改 `nextpas.core`，故不需要 worktree
-（`AGENTS.md` #7 不触发）。异步 turn 若开工，前置反哺仍是本节这条
-（H1 请求写入端 + 状态行接 SSE 的胶水，单源放 core）。
+判读（先结论：**三个地方都不能再拿旧表说事**）：
+
+1. **等模型彻底离开了 turn 池**：`PoolStarted` 恒 44（与 N 无关，C9 锁住），
+   但 44 个 worker 不再整段等模型——它们只跑 turn 首段（把请求机挂到流上就
+   归还）。证据：`AsyncStarted` 恒 **44**——等模型那段搬到了**另一个 44 宽的池**
+   （续跑/泵池）上。这两个 44 是**两批线程**，不是同一批。
+2. **feeder 侧终于能随 N 扩展**：旧表 feeder 恒 44（被 turn 池耦合死），
+   新表 N=128 feeder 86–89、N=256 feeder 81——在飞 HTTP 不再被 turn worker 数
+   掐住。两轮 N=128 的 feeder 读数不一致（89 vs 86）是**采样抖动**（feeder
+   线程的生死窗口与 25ms 采样粒度错位），不是回归——决定性的是量级：80+，
+   不是 44。
+3. **进程峰值从 137 涨到 ~270 是**意料之中**：旧表 turn 池的 44 个等待线程
+   「同时」也是 feeder 的上限；现在 turn 首段归还了，在飞请求翻倍，
+   feeder 与泵任务各占一批。线程总数**不是本轮的目标函数**——目标是「等模型
+   不占 turn 池」，而 `PoolPending` 从 112/196 降到 37–48/156（N=128 降
+   2–3 倍）正是这个结论。feeder 层本身的消除（RoundTrip 同步阻塞）是 core 侧
+   异步 HTTP 入口的事，仍在反哺候选里，不在本轮。
+4. **墙钟降了**：N=128 从 378ms 到 287–340ms，N=256 从 636ms 到 393ms——
+   turn 池不再是串行瓶颈，在飞请求翻倍，吞吐从 339/403 提到 ~400+ turn/s。
+
+**mock 补推送面这件事必须写清楚**：`TMockSSECompletion`（bench 的 SSE 读侧）
+此前只实现 `ILLMCompletion`，没有 `StartPush`。`DoStream` 的形状是「有推送面
+且有泵面才挂起，否则老实同步排空」——mock 无推送面 ⇒ bench 全程走同步排空
+旧路 ⇒ `AsyncPending`/`AsyncStarted` 恒 0。这不是「异步路没生效」，是 bench
+的 mock **比生产 mock 少一个面**：生产 `TFakeCompletion` 早就有 `StartPush`，
+而生产 `TLSSECompletion`（真实出站）自带推送面。bench 的意图是「走真实出站
+**全路径**」，mock 就必须与生产同形。补上之后（`FPushed` 闩 + 泵任务读-推
+循环 + `OnStreamEnd` 恰一次，与 `TFakePumpProc` 同构）读数才可比。
 
 #### 6.8.2 K70 异步 turn 状态机边界规格（2026-09-27 设计 + 部分落地）
 

@@ -66,6 +66,7 @@ uses
   nextpas.core.http.base,
   nextpas.core.http.impl.h1.client,
   nextpas.core.http.headers,
+  nextpas.core.exception,
   code888.provider.sse;
 
 const
@@ -85,8 +86,20 @@ type
   { ── SSE 读侧：把 IReader 的字节流按帧切分，逐帧产 delta ──
     只为把流驱动起来（bench 量的是线程成本，非内容正确性）：每个非 [DONE] 的
     data 帧产一个 text delta，[DONE] 后产 message_end 并终止。增量读 IReader
-    → 累积缓冲 → 按空行切帧，与真实 provider 的消费形状一致。 }
-  TMockSSECompletion = class(TInterfacedObject, ILLMCompletion)
+    → 累积缓冲 → 按空行切帧，与真实 provider 的消费形状一致。
+    推送面（ILLMCompletionPush）：与生产 `TFakeCompletion.StartPush` 同构
+    （FPushed 闩住二次启动 + 泵任务读-推循环 + `OnStreamEnd` 恰一次）。
+    bench_turn_real 的门面意图是**走真实出站全路径**，而真实路径
+    （`TLSSECompletion`）自带推送面；本 mock 若无推送面则 bench 只能量到
+    同步排空那条旧路——量不到 K74 机器实际走的那条路，读数会系统性失真。 }
+  PMockPushArgs = ^TMockPushArgs;
+  TMockPushArgs = record
+    Comp: ILLMCompletion;
+    Sink: ILLMDeltaSink;
+  end;
+
+  TMockSSECompletion = class(TInterfacedObject, ILLMCompletion,
+    ILLMCompletionPush)
   private
     FReader: IReader;
     FBuf: string;
@@ -94,11 +107,14 @@ type
     FPos: Integer;
     FEnded: Boolean;
     FCancelled: Boolean;
+    FPushed: Boolean;   { 与生产 fake 同形：闩住二次启动 }
     function NextFrame(out AData: string): Boolean;
   public
     constructor Create(const AReader: IReader);
     function NextDelta(out Delta: TStreamDelta): Boolean;
     procedure Cancel;
+    function StartPush(const ASink: ILLMDeltaSink;
+      const APump: ILLMPumpSubmit): Boolean;
   end;
 
   { ── core IHttpHandler 包装（把 method proc 接成接口） ── }
@@ -175,6 +191,7 @@ begin
   FPos := 1;
   FEnded := False;
   FCancelled := False;
+  FPushed := False;
 end;
 
 procedure TMockSSECompletion.Cancel;
@@ -271,6 +288,55 @@ begin
   Delta := EmptyStreamDelta;
   Delta.Kind := sdkTextDelta;
   Delta.Text := Text;
+  Result := True;
+end;
+
+{ 泵任务：读-推循环（与生产 `TFakePumpProc` 同构——形状一致，读数才可比）。
+  `OnStreamEnd` **必到恰一次**：正常尾、取消、异常都算。 }
+procedure TMockPumpProc(AData: Pointer);
+var
+  A: PMockPushArgs;
+  D: TStreamDelta;
+  Stop: Boolean;
+  ErrMsg: string;
+begin
+  A := PMockPushArgs(AData);
+  if A = nil then
+    Exit;
+  Stop := False;
+  ErrMsg := '';
+  try
+    while A^.Comp.NextDelta(D) do
+    begin
+      if not A^.Sink.OnDelta(D) then
+      begin
+        Stop := True;
+        Break;
+      end;
+    end;
+  except
+    on Ex: TObject do
+      ErrMsg := CurrentExceptionMessage;
+  end;
+  A^.Sink.OnStreamEnd(ErrMsg);
+  A^.Comp := nil;
+  A^.Sink := nil;
+  Dispose(A);
+end;
+
+function TMockSSECompletion.StartPush(const ASink: ILLMDeltaSink;
+  const APump: ILLMPumpSubmit): Boolean;
+var
+  A: PMockPushArgs;
+begin
+  Result := False;
+  if (ASink = nil) or (APump = nil) or FPushed then
+    Exit;
+  FPushed := True;
+  New(A);
+  A^.Comp := Self;
+  A^.Sink := ASink;
+  APump.Submit(@TMockPumpProc, A);
   Result := True;
 end;
 

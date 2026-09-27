@@ -97,6 +97,7 @@ var
   T0, Now, Deadline: Int64;
   PeakPending, PeakStarted, PeakRunning, PeakQueue: Int64;
   PeakFeeder, PeakOsThreads, BaseOsThreads: Int64;
+  PeakAsyncPend, PeakAsyncStart: Int64;
   Admitted, Completed: Int64;
   Secs, Rps: Double;
   Shut: TClient;
@@ -104,6 +105,7 @@ var
 begin
   PeakPending := 0; PeakStarted := 0; PeakRunning := 0; PeakQueue := 0;
   PeakFeeder := 0; PeakOsThreads := 0;
+  PeakAsyncPend := 0; PeakAsyncStart := 0;
 
   SetConnMaxWorkers(APoolCap);
   SetConnMaxTurnWorkers(APoolCap);
@@ -157,6 +159,11 @@ begin
       if S.Running > PeakRunning then PeakRunning := S.Running;
       if S.QueueDepth > PeakQueue then PeakQueue := S.QueueDepth;
       if S.FeederLive > PeakFeeder then PeakFeeder := S.FeederLive;
+      { K74：续跑/泵池是等模型的第三层（推送面任务 + 折叠交接）。turn 池侧
+        PoolPending 归零后，等模型的真实成本就落在这里 + feeder，两个数要
+        一起看——只盯 turn 池等于拿指标当政绩。 }
+      if S.AsyncPending > PeakAsyncPend then PeakAsyncPend := S.AsyncPending;
+      if S.AsyncStarted > PeakAsyncStart then PeakAsyncStart := S.AsyncStarted;
       if ThreadCount > PeakOsThreads then PeakOsThreads := ThreadCount;
       if (S.Completed - S0.Completed) >= AN then Break;
       Now := GetTickCount64;
@@ -184,6 +191,9 @@ begin
     WriteLn('  Running 峰值       : ' + IntToStr(PeakRunning));
     WriteLn('  ── 出站 feeder 侧（C8.1）──');
     WriteLn('  FeederLive 峰值    : ' + IntToStr(PeakFeeder) + '  (在飞 HTTP feeder 线程)');
+    WriteLn('  ── 续跑/泵池（K74：等模型搬到的地方）──');
+    WriteLn('  AsyncPending 峰值  : ' + IntToStr(PeakAsyncPend) + '  (推送面任务 + 折叠交接在飞数)');
+    WriteLn('  AsyncStarted 峰值  : ' + IntToStr(PeakAsyncStart) + '  (续跑/泵池 worker)');
     WriteLn('  ── 进程真实 OS 线程 ──');
     WriteLn('  基线 OS 线程       : ' + IntToStr(BaseOsThreads));
     WriteLn('  峰值 OS 线程       : ' + IntToStr(PeakOsThreads) +
