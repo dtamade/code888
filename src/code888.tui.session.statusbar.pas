@@ -31,6 +31,7 @@ uses
   code888.tui.session.clipop,
   code888.tui.layout,
   code888.tui.port,
+  code888.tui.session.escarm,
   code888.tui.session.state,
   code888.tui.theme,
   code888.tui.session.view.anim,
@@ -56,6 +57,10 @@ type
   TScrollDraggingFn = function: Boolean of object;
   { 工作台启用谓词窄口（子视图侧自持；状态行按容器带/整行两态排版）。 }
   TWorkbenchActiveFn = function(const ALayout: TSessionLayout): Boolean of object;
+  { t13w：arm/召回只读投影（会话自持瞬态 + 时钟现算；状态条渲染面消费。
+    与 `TCopyHintFn` 同形跨域窄口——渲染只读，不推进时钟）。 }
+  TEscHintFn = procedure(out AArmed, AHasStash,
+    AComposerEmpty: Boolean) of object;
 
   TStatusBarCtl = class
   public
@@ -63,7 +68,7 @@ type
       const ATheme: TSessionTheme; AClock: PTSessionClock;
       ARetry: PTSessionRetryCountdown; ARetryNote: PStrField;
       AScrollDragging: TScrollDraggingFn; AWorkbenchActive: TWorkbenchActiveFn;
-      ACopyHint: TCopyHintFn);
+      ACopyHint: TCopyHintFn; AEscHint: TEscHintFn);
     destructor Destroy; override;
 
     { 状态快照落账（loop 快照分支；K103 保留既有异步 CommandSeg） }
@@ -98,6 +103,7 @@ type
     FScrollDragging: TScrollDraggingFn;
     FWorkbenchActive: TWorkbenchActiveFn;
     FCopyHint: TCopyHintFn;
+    FEscHint: TEscHintFn;
   end;
 
 implementation
@@ -110,7 +116,8 @@ constructor TStatusBarCtl.Create(AState: PTuiState;
   ARunner: PTSessionStatusRunner; const ATheme: TSessionTheme;
   AClock: PTSessionClock; ARetry: PTSessionRetryCountdown;
   ARetryNote: PStrField; AScrollDragging: TScrollDraggingFn;
-  AWorkbenchActive: TWorkbenchActiveFn; ACopyHint: TCopyHintFn);
+  AWorkbenchActive: TWorkbenchActiveFn; ACopyHint: TCopyHintFn;
+  AEscHint: TEscHintFn);
 begin
   inherited Create;
   FState := AState;
@@ -122,6 +129,7 @@ begin
   FScrollDragging := AScrollDragging;
   FWorkbenchActive := AWorkbenchActive;
   FCopyHint := ACopyHint;
+  FEscHint := AEscHint;
 end;
 
 destructor TStatusBarCtl.Destroy;
@@ -239,13 +247,30 @@ var
   LWB: Boolean;
   LPad: Integer;
   LAnimOn: Boolean;
+  LArmed, LHasStash, LComposerEmpty: Boolean;
 begin
   LPad := ClampStatusPadding(FState^.StatusLine.Padding);
   LWB := FWorkbenchActive(ALayout);
-  { 预览 + 工作台后缀单源见 session.view（StatusWBText 纯函数）。 }
+  { t13w：arm/召回投影（会话瞬态 + 时钟现算；只读）。narrow 下 Hint 矩形
+    让位给工作台（`TFrameCtl.Hint` 首行即退），状态后缀是唯一可见的
+    shortcuts 面——arm 在此换后缀（grok shortcuts_bar 全替换同形）。 }
+  FEscHint(LArmed, LHasStash, LComposerEmpty);
+  { 预览 + 工作台后缀单源见 session.view（StatusWBText 纯函数）。
+    t13w：arm 有效时后缀换成确认提示；composer 空且有槽时换成召回提示；
+    其余沿旧文（下游 `StatusLineRender` 按 span 钳制，不溢出）。
+    narrow/short 下状态并入 composer 行、无独立后缀面（LAYOUT §2.4），
+    那一档的 arm 面另起一刀，本处只动活着的 LWB 面。 }
   LText := StatusLinePreview;
   if LWB then
-    LText := SessionViewStatusWBText(LText);
+  begin
+    SessionViewStatusSpan(ALayout, LWB, LPad, LX0, LXMax);
+    if LArmed then
+      LText := LText + '  ' + SessionEscArmHintText(LXMax - LX0)
+    else if LComposerEmpty and LHasStash then
+      LText := LText + '  ' + SessionStashRecallHintText(LXMax - LX0)
+    else
+      LText := SessionViewStatusWBText(LText);
+  end;
   { X 区间单源见 session.view（StatusSpan 纯函数：两态几何 + 末端钳制）。 }
   SessionViewStatusSpan(ALayout, LWB, LPad, LX0, LXMax);
   if LWB then

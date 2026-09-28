@@ -87,6 +87,7 @@ uses
   code888.tui.session.fold,
   code888.tui.session.clipop,
   code888.tui.session.paste,
+  code888.tui.session.escarm,
   code888.tui.session.subviews,
   { S45l 导航环整块（帧内更新 / 刻度格绘制 / 根位跳转）下沉本单元。 }
   code888.tui.session.navring,
@@ -274,6 +275,11 @@ type
       编辑器→composer 回同步 / 终端粘贴 / 剪贴板位图直粘；零自持态，
       补全面板关闭经窄口注入）。 }
     FPasteCtl: TPasteCtl;
+    { t13w：Esc 双击 arm + 草稿 stash 记录（值语义；会话自持瞬态，不进
+      reducer——与选区同一条原则：reducer 拿不到它，就在键路里截住。
+      判据单源见 `code888.tui.session.escarm` 纯面；键路经指针借，渲染经
+      帧参数按值带两布尔；初值单源见 escarm Init）。 }
+    FEscArm: TSessionEscArm;
     { S45i 键路分域整块已下沉 `code888.tui.session.keyroute`（TKeyRouteCtl：
       `ApplyEvent` 的十段优先级路由——拒因框 / 复核 / 对话模态 / 抽屉 /
       左树 / slash 菜单 / 补全面板 / todo 子视图 / 编辑器前导航 / 编辑器与
@@ -775,6 +781,12 @@ type
     function AdvanceCopyHint(ANowSec: Double): Boolean;
     { 渲染时钟（秒；子代理耗时/动画；缺省 0；装配属性桥） }
     property NowSeconds: Double read GetNowSeconds write SetNowSeconds;
+    { t13w：arm 有效 + 槽探针（门测直测面；arm 按时钟现算，过期即假）。 }
+    function EscArmActive: Boolean;
+    function EscHasStash: Boolean;
+    { t13w：arm/召回投影（状态条渲染面消费；只读，不推进时钟）。 }
+    procedure EscHintProj(out AArmed, AHasStash,
+      AComposerEmpty: Boolean);
     { 动画开关（UX §1.1；关闭退化为静态；装配属性桥） }
     property AnimationsEnabled: Boolean read GetAnimationsEnabled write SetAnimationsEnabled;
     { 刀 40：状态行设置（config `status_line`/`status_line_items` 注入；渲染消费）
@@ -865,6 +877,9 @@ begin
   Result.FSel := FPointerCtl.Selection;
   Result.FLinkSpans := FPointerCtl.LinkSpans;
   Result.FImagePixels := FImagePixels;
+  { t13w：arm 按时钟现算（过期即视为无效，提示自动消失）；槽读记录。 }
+  Result.FEscArmed := SessionEscArmActive(FEscArm, FClock.NowSec);
+  Result.FEscHasStash := FEscArm.HasStash;
 end;
 
 
@@ -907,6 +922,8 @@ begin
   FPickerCtl := TPickerCtl.Create(@FState, FTheme, @SetCopyHint);
   { UX §1.1/§1.3 时钟装配初值（单源见 session.state Init）。 }
   SessionClockInit(FClock);
+  { t13w：arm + stash 记录初值（单源见 escarm Init；会话自持瞬态）。 }
+  SessionEscArmInit(FEscArm);
   { S19/刀 45 视口装配初值（单源见 session.state Init）。 }
   SessionViewportInit(FViewport);
   FKeybinds := SessionViewDefaultKeybinds;
@@ -966,7 +983,7 @@ begin
     @CopyToClipboard, @SetCopyHint);
   FStatusBarCtl := TStatusBarCtl.Create(@FState, @FStatusRunner, FTheme,
     @FClock, @FRetry, @FRetryNote, @FPointerCtl.ScrollDragging,
-    @FSubviewCtl.WorkbenchActive, @FClipOpCtl.HintProj);
+    @FSubviewCtl.WorkbenchActive, @FClipOpCtl.HintProj, @EscHintProj);
   { S45i 键路编排控制器：注入面全是借用——六处字段地址（状态 / 拒因框 /
     todo 选区 / 响应树 / 视口 / 键位表）+ 编辑器接口 + 六个已拆控制器实例
     + 两条窄口（reducer 派发 / 根位置跳转）。**顺序有约束**：它引用 S45c–S45h
@@ -982,8 +999,8 @@ begin
   FKeyRouteCtl := TKeyRouteCtl.Create(@FState, @FConfirm, @FTodoSel, @FTree,
     @FViewport, @FKeybinds, FEditor, FCompletionCtl, FNodeModalCtl,
     FReviewCtl, FPickerCtl, FTreeCtl, FPasteCtl,
-    FPointerCtl.SelectionP, @ApplyMsg,
-    @JumpToRootPos);
+    FPointerCtl.SelectionP, @FEscArm, @ApplyMsg,
+    @JumpToRootPos, @GetNowSeconds);
   { K65/K66/t16 流式装配初值（单源见 session.state Init）。 }
   SessionStreamInit(FStream);
   { D3 导航环装配初值（单源见 session.state Init）。 }
@@ -1162,6 +1179,8 @@ function TuiSession.ApplyMouse(AKind: TMouseEventKind;
 var
   Fx: array[0..3] of TTuiEffect;
 begin
+  { t13w：任何鼠标交互解 arm（与他键清同形；过期不清自有判据兜）。 }
+  SessionEscArmDisarm(FEscArm);
   Result := FPointerCtl.ApplyEffect(AKind, AButton, AX, AY, ANowMs,
     TreeOverlays, Fx);
 end;
@@ -1173,6 +1192,8 @@ function TuiSession.ApplyMouseEffect(AKind: TMouseEventKind;
   AButton: TMouseButton; AX, AY: Integer; ANowMs: Int64;
   out AEffects: array of TTuiEffect): Boolean;
 begin
+  { t13w：同上，effect 版入口同样解 arm。 }
+  SessionEscArmDisarm(FEscArm);
   Result := FPointerCtl.ApplyEffect(AKind, AButton, AX, AY, ANowMs,
     TreeOverlays, AEffects);
 end;
@@ -2067,6 +2088,26 @@ end;
 procedure TuiSession.SetNowSeconds(const AValue: Double);
 begin
   FClock.NowSec := AValue;
+end;
+
+{ t13w：arm/槽门测探针（按时钟现算；纯转发 escarm 纯面）。 }
+function TuiSession.EscArmActive: Boolean;
+begin
+  Result := SessionEscArmActive(FEscArm, FClock.NowSec);
+end;
+
+function TuiSession.EscHasStash: Boolean;
+begin
+  Result := FEscArm.HasStash;
+end;
+
+{ t13w：状态条窄口投影（只读三事实；时钟现算，过期即视为未标记）。 }
+procedure TuiSession.EscHintProj(out AArmed, AHasStash,
+  AComposerEmpty: Boolean);
+begin
+  AArmed := SessionEscArmActive(FEscArm, FClock.NowSec);
+  AHasStash := FEscArm.HasStash;
+  AComposerEmpty := FState.Composer.Input.Text = '';
 end;
 
 function TuiSession.GetAnimationsEnabled: Boolean;

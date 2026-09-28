@@ -449,7 +449,11 @@ begin
     块下标同型）。reducer 是纯函数、清不到 core 的 IInputEditor，改前只清了
     镜像就收工 ⇒ 屏上的字没动、而判据 `ComposerDirty` 已经变假，第二次 Esc
     连镜像路径都走不到。真编辑器在 session 侧，所以 etComposer 必须**同时出
-    efComposerClear**。 }
+    efComposerClear**。
+    t13w 注：reducer 侧保持「一按即清」——arm 是会话侧瞬态（reducer 拿不到），
+    第一按在键路里就被吞掉，根本到不了 dispatch。reducer 的 etComposer 是
+    第二按的发射落点（此时镜像已被会话侧直写清零，这里是 no-op 语义的
+    一致性兜底），故本条 reducer 级断言原样保留。 }
   CheckTrue((N = 1) and (Fx[0].Kind = efComposerClear),
     'composer esc: emits composer-clear effect');
   CheckEqual('', St.Composer.Input.Text, 'composer cleared');

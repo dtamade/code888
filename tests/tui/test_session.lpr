@@ -47,6 +47,7 @@ uses
   code888.tui.tree,
   code888.tui.session,
   code888.tui.session.input,
+  code888.tui.session.escarm,
   code888.tui.session.derive,
   code888.tui.session.state,
   code888.tui.sessiontree,
@@ -1664,7 +1665,147 @@ begin
   Sess.Free;
 end;
 
-{ t13o：Esc 真把 composer **编辑器**清掉。
+{ t13w：Esc 第一按只 arm（不删字、零 effect），第二按 800ms 内才真清 + 进槽。
+  本组钉三件事：① 第一按的「无事发生」本身就是保护（单按 Esc 再也丢不了数据，
+  这正是 t13o/t13v 两刀都没给出的保证）；② 第二按清掉 + 草稿进槽（Ctrl+S 可召回，
+  见 TestStashToggle）；③ 超过 TTL 的第二按只是重 arm（grok
+  `idle_non_empty_esc_ttl_expiry_re_arms_without_clearing` 同形）。时间经
+  `NowSeconds` 注入（门测时钟，不靠真时）。 }
+procedure TestEscArmFire;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('esmarm'));
+  Sess.SetNowSeconds(100.0);
+  Sess.ApplyEvent(KeyCharEvent(Ord('d'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('r'), []).Key, Fx);
+  CheckEqual('dr', Sess.EditorContent, 'typed into the editor');
+  { 第一按：只标记。零 effect、字全在、arm 有效。 }
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual(0, N, 'first esc arms: no effect');
+  CheckEqual('dr', Sess.EditorContent, 'first esc deletes nothing');
+  CheckTrue(Sess.EscArmActive, 'arm is live after first esc');
+  { 渲染面：状态后缀换成确认提示（工作台激活时 Hint 矩形让位，状态后缀是
+    唯一可见的 shortcuts 面——探针实测旧后缀 `Esc取消` 仍在即红）。 }
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('再按一次Esc清空', AllText(B)) > 0, 'arm hint rendered');
+  CheckTrue(Pos('Esc取消', AllText(B)) = 0, 'idle suffix swapped out');
+  B.Free;
+  { 第二按（TTL 内）：真清 + 进槽。同样零 effect——清走编辑器直写。 }
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual(0, N, 'second esc fires: still no effect');
+  CheckEqual('', Sess.EditorContent, 'draft cleared on second press');
+  CheckEqual('', Sess.State.Composer.Input.Text, 'mirror follows via sync');
+  CheckFalse(Sess.EscArmActive, 'arm consumed by fire');
+  CheckTrue(Sess.EscHasStash, 'cleared draft is stashed');
+  { 渲染面：composer 空 + 有槽 ⇒ 召回提示。 }
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('召回草稿', AllText(B)) > 0, 'recall hint rendered');
+  B.Free;
+  { Ctrl+Z 复活（ReplaceContent 单步 undo——core Clear 不压栈，本刀不用它）。 }
+  Sess.ApplyEvent(KeyCharEvent(Ord('z'), [kmCtrl]).Key, Fx);
+  CheckEqual('dr', Sess.EditorContent, 'ctrl+z resurrects the cleared draft');
+  Sess.Free;
+end;
+
+{ t13w：TTL 过期 ⇒ 第二按只是重 arm（不删字）。 }
+procedure TestEscArmExpiry;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('esmexp'));
+  Sess.SetNowSeconds(200.0);
+  Sess.ApplyEvent(KeyCharEvent(Ord('d'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('r'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(Sess.EscArmActive, 'armed');
+  Sess.SetNowSeconds(200.0 + 0.8 + 0.1);
+  CheckFalse(Sess.EscArmActive, 'arm expired past TTL');
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual('dr', Sess.EditorContent, 'expired second esc only re-arms');
+  CheckTrue(Sess.EscArmActive, 're-armed');
+  CheckFalse(Sess.EscHasStash, 'nothing stashed by a re-arm');
+  Sess.Free;
+end;
+
+{ t13w：他键解 arm（打字取消待确认——grok 他键清同形）。 }
+procedure TestEscArmDisarmedByOtherKey;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('esmdis'));
+  Sess.SetNowSeconds(300.0);
+  Sess.ApplyEvent(KeyCharEvent(Ord('d'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('r'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(Sess.EscArmActive, 'armed');
+  Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
+  CheckFalse(Sess.EscArmActive, 'typing disarms');
+  CheckEqual('drx', Sess.EditorContent, 'typed on top of the draft');
+  Sess.Free;
+end;
+
+{ t13w：Ctrl+S stash 开关。有字⇒进槽清空，无字有槽⇒召回清槽，
+  空按吞键（防编辑器插控制字符——core HandleKey 对未识别 Ctrl+字母走
+  InsertChar）。与 grok `handle_stash_prompt_key` 同开关语义。 }
+procedure TestStashToggle;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('esmtog'));
+  Sess.SetNowSeconds(400.0);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('s'), [kmCtrl]).Key, Fx);
+  CheckEqual(0, N, 'stash toggle emits no effect');
+  CheckEqual('', Sess.EditorContent, 'non-empty stashes and clears');
+  CheckTrue(Sess.EscHasStash, 'slot holds the draft');
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('s'), [kmCtrl]).Key, Fx);
+  CheckEqual(0, N, 'pop emits no effect');
+  CheckEqual('ab', Sess.EditorContent, 'empty pops the stash back');
+  CheckFalse(Sess.EscHasStash, 'slot consumed by pop');
+  { 空按无槽：吞键，编辑器不插字符。 }
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('s'), [kmCtrl]).Key, Fx);
+  CheckEqual('', Sess.EditorContent, 'noop pop leaves the editor alone');
+  Sess.Free;
+end;
+
+{ t13w：escarm 纯面。9 断言里 5 个是边界（过期/非目标/空槽），免得判据漂移。 }
+procedure TestEscArmPredicate;
+var
+  A: TSessionEscArm;
+begin
+  SessionEscArmInit(A);
+  CheckFalse(SessionEscArmActive(A, 0), 'fresh record is not armed');
+  Check(SessionEscArmEscOp(False, A, 0) = eaoPass, 'non-target passes');
+  Check(SessionEscArmEscOp(True, A, 0) = eaoArm, 'first esc arms');
+  A.Armed := True;
+  A.ArmedAt := 0.0;
+  Check(SessionEscArmEscOp(True, A, 0.5) = eaoFire, 'second esc in TTL fires');
+  Check(SessionEscArmEscOp(True, A, 0.8) = eaoFire, 'TTL edge still fires');
+  Check(SessionEscArmEscOp(True, A, 0.81) = eaoArm, 'past TTL re-arms');
+  Check(SessionStashOp(True, False) = stoStash, 'non-empty stashes');
+  Check(SessionStashOp(False, True) = stoPop, 'empty with slot pops');
+  Check(SessionStashOp(False, False) = stoNoop, 'empty without slot noops');
+end;
+
+{ t13o：Esc 真把 composer **编辑器**清掉（t13w 新语义：双击确认）。
+  旧文「一按即清」已随 arm 退役，路径改成：第一按标记、第二按清 + 进槽。
+  reducer 的 etComposer 分支与 `efComposerClear` 落地面原样保留（发射改走
+  会话侧直写，reducer 侧是镜像已空后的 no-op——t13o 修的半动作不复发）。
   改前 reducer 的 etComposer 分支只清镜像（Composer.Input := Empty）就收工，
   而真编辑器是 core 的 IInputEditor、由 session 持有、reducer 拿不到 ⇒ 屏幕上
   的字一个没少；同时判据 ComposerDirty 读镜像、已经变假，第二次 Esc 连镜像
@@ -1685,12 +1826,14 @@ begin
   Sess.ApplyEvent(KeyCharEvent(Ord('d'), []).Key, Fx);
   Sess.ApplyEvent(KeyCharEvent(Ord('r'), []).Key, Fx);
   CheckEqual('dr', Sess.EditorContent, 'typed into the editor');
+  { t13w：第一按只 arm（零 effect、字全在），第二按才真清 + 进槽。 }
   N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
-  CheckTrue((N = 1) and (Fx[0].Kind = efComposerClear),
-    'esc asks the session to clear the editor');
-  { loop 侧落地面（EffectToPort 的 efComposerClear 分支调它） }
-  Sess.ClearComposer;
+  CheckEqual(0, N, 'first esc only arms (t13w)');
+  CheckEqual('dr', Sess.EditorContent, 'armed esc deletes nothing');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual(0, N, 'second esc fires via session direct write (t13w)');
   CheckEqual('', Sess.EditorContent, 'editor really cleared by esc');
+  CheckTrue(Sess.EscHasStash, 'cleared draft stashed (t13w)');
   { 这条**没有鉴别力**，明写出来免得下一个人拿它当负例：reducer 的 etComposer
     分支已经把镜像置空了，所以「镜像为空」在回同步与否时都成立（试过去掉
     SyncComposer 的负例，139/0 纹丝不动）。`Clear` 里那次回同步是**防御性**的
@@ -1763,12 +1906,15 @@ begin
   CheckEqual(0, N, 'esc on a selection emits no effect');
   CheckEqual('dr', Sess.EditorContent, 'esc clears only the selection, text intact');
   { 选区确实没了：此时 Ctrl+C 阶梯不再出「复制」分支可以间接证明——更直接
-    的是再按一次 Esc 按 t13o 旧义清空全文（说明第一次的确只清了选区） }
+    的是连按两次 Esc：第一次 arm（字还在），第二次才清空（t13w 新义，
+    旧文「按 t13o 旧义清空」已随 arm 退役）。 }
   N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
-  CheckTrue((N = 1) and (Fx[0].Kind = efComposerClear),
-    'second esc hits the composer text (t13o path)');
-  Sess.ClearComposer;
+  CheckEqual(0, N, 'esc after selection-clear only arms (t13w)');
+  CheckEqual('dr', Sess.EditorContent, 'armed esc deletes nothing');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual(0, N, 'second esc fires (t13w)');
   CheckEqual('', Sess.EditorContent, 'draft cleared on the second press');
+  CheckTrue(Sess.EscHasStash, 'cleared draft stashed (t13w)');
   Sess.Free;
 end;
 
@@ -7248,7 +7394,12 @@ begin
   T.Test('scroll stream instant break (k20)', @TestScrollStreamInstantBreak);
   T.Test('recent picker (S24)', @TestRecentPicker);
   T.Test('completion path (S33)', @TestCompletionPath);
-  T.Test('esc clears composer editor (t13o)', @TestEscClearsComposerEditor);
+  T.Test('esc clears composer editor (t13o, t13w double-press)', @TestEscClearsComposerEditor);
+  T.Test('esc arm+fire (t13w)', @TestEscArmFire);
+  T.Test('esc arm expiry (t13w)', @TestEscArmExpiry);
+  T.Test('esc arm disarmed by other key (t13w)', @TestEscArmDisarmedByOtherKey);
+  T.Test('stash toggle ctrl+s (t13w)', @TestStashToggle);
+  T.Test('esc arm predicate (t13w)', @TestEscArmPredicate);
   T.Test('sel esc op predicate (t13v)', @TestSelEscOpPredicate);
   T.Test('esc clears selection first (t13v)', @TestEscClearsComposerSelection);
   T.Test('esc composer wins over scrollback (t13v)', @TestEscComposerWinsOverScrollback);

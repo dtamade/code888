@@ -2219,8 +2219,12 @@ begin
     Lp.FireEvent(KeyCharEvent(Ord('d'), []));
     Lp.FireEvent(KeyCharEvent(Ord('r'), []));
     CheckEqual('dr', Sess.EditorContent, 'typed through the real event chain');
+    { t13w：第一按只 arm（字还在），第二按才清 + 进槽。 }
     Lp.FireEvent(KeyCodeEvent(kcEsc, []));
-    CheckEqual('', Sess.EditorContent, 'esc cleared the editor via the effect');
+    CheckEqual('dr', Sess.EditorContent, 'first esc only arms (t13w)');
+    Lp.FireEvent(KeyCodeEvent(kcEsc, []));
+    CheckEqual('', Sess.EditorContent, 'second esc cleared the editor (t13w)');
+    CheckTrue(Sess.EscHasStash, 'cleared draft stashed (t13w)');
     Lp.FireEvent(KeyCharEvent(Ord('x'), []));
     CheckEqual('x', Sess.EditorContent, 'no stale draft after esc');
   finally

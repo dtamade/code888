@@ -482,6 +482,24 @@ t13n 立段时明令避免的「暗改」。两者都无 ⇒ `ssePass`，Esc 继
 不可能分家。补全面板开着时 Esc 走面板段就返回、到不了这一档，所以「面板开着时
 Esc 只关面板、输入框一字不少」这条既有门测继续成立。
 
+**t13w：Esc 双击确认 + 草稿进槽（stash）**：t13o 的单按即清改成两按——第一按只
+标记（arm，不删字、零 effect），800ms 内第二按才真清（`kEscArmTTL = 0.8`，与
+grok `ESC_DOUBLE_PRESS_TTL` 同值）。判据纯面 `code888.tui.session.escarm`
+（零状态零副作用；时间由调用方按会话时钟 `FClock.NowSec` 传入——门测经
+`SetNowSeconds` 注入，真机由 loop 每拍 `ElapsedMs/1000` 泵入，同源时钟判据自洽）：
+turn 在飞 / 文本空 ⇒ 放行原阶梯（兼解陈旧标记）；已标记未过期 ⇒ 发射；其余 ⇒
+标记。发射走会话侧直写（进槽 + `ReplaceContent('',0)` + `SyncComposer`，零
+effect、不派 `taEscape`），reducer 的 `etComposer` 分支此时镜像已空、是 no-op
+一致性兜底；清走 `ReplaceContent`（单步 undo，Ctrl+Z 复活），不用 core `Clear`
+（不压栈）。Ctrl+S 是 stash 开关：有字⇒进槽清空，无字有槽⇒召回清槽，其余吞键
+（防编辑器插控制字符）。他键/鼠标解标记，过期自动失效；槽是内存单槽（覆盖写，
+只存全文、光标不存，图片占位符随文进出）。**提示面在状态行后缀**：arm 有效时
+后缀换成确认提示，composer 空且有槽时换成召回提示（`TEscHintFn` 只读投影，
+会话 `EscHintProj` 按时钟现算；下游 `StatusLineRender` 按 span 钳制，不溢出）。
+`TFrameCtl.Hint` 的同形分支保留但结构上不可达——工作台激活时它首行即退，而
+arm 只在 composer 档有意义（探针实测：旧后缀仍在即红）。narrow/short 下状态行
+并入 composer 行、无独立后缀面，那一档的 arm 面另起一刀。
+
 ### 7.3 鼠标行为表（事件路由在 TuiSession/AppLoop）
 
 | 输入 | 行为 |

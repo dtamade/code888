@@ -63,6 +63,7 @@ uses
   code888.tui.session.composer,
   code888.tui.session.nodemodal,
   code888.tui.session.paste,
+  code888.tui.session.escarm,
   code888.tui.port,
   code888.tui.session.pickerctl,
   code888.tui.session.review,
@@ -92,6 +93,12 @@ type
   { t13n：选区（pointerctl 自持的瞬态态，借指针；本单元只读 Active + 清它） }
   TSessionSelection = code888.tui.selection.TTextSelection;
   PTSessionSelection = ^TSessionSelection;
+  { t13w：arm + stash 记录（会话自持瞬态，借指针；判据单源见 escarm 纯面，
+    本单元只执行：标记/发射/进槽/取回/解标记）。 }
+  TSessionEscArm = code888.tui.session.escarm.TSessionEscArm;
+  PTSessionEscArm = ^TSessionEscArm;
+  { 会话时钟窄口（arm 的 TTL 用它；与指针/剪贴板控制器同形 @GetNowSeconds）。 }
+  TKeyRouteNowSecFn = function: Double of object;
 
   { reducer 派发窄口（→ 会话侧 ApplyMsg：所有键路的副作用最终都落到它）。 }
   TDispatchMsgFn = function(const AMsg: TTuiMsg;
@@ -108,8 +115,9 @@ type
       AEditor: IInputEditor; ACompletion: TCompletionCtl;
       ANodeModal: TNodeModalCtl; AReview: TReviewCtl;
       APicker: TPickerCtl; ASessionTree: TTreeCtl; APaste: TPasteCtl;
-      ASelection: PTSessionSelection;
-      ADispatch: TDispatchMsgFn; AJumpToRootPos: TJumpToRootPosFn);
+      ASelection: PTSessionSelection; AEscArm: PTSessionEscArm;
+      ADispatch: TDispatchMsgFn; AJumpToRootPos: TJumpToRootPosFn;
+      ANowSec: TKeyRouteNowSecFn);
     destructor Destroy; override;
 
     { 编辑器**消息**派发：打字 / 退格 / 光标移动三条合成消息进编辑器。
@@ -140,6 +148,8 @@ type
     FPicker: TPickerCtl;
     FSessionTree: TTreeCtl;
     FPaste: TPasteCtl;
+    PEscArm: PTSessionEscArm; { t13w：借指针（会话自持；无所有权转移） }
+    FNowSec: TKeyRouteNowSecFn; { t13w：arm TTL 用钟（@GetNowSeconds 同形） }
     FDispatch: TDispatchMsgFn;
     FJumpToRootPos: TJumpToRootPosFn;
 
@@ -166,6 +176,11 @@ type
     { t13n：选区段（Esc 清选区）。零 effect——清选区是纯会话侧瞬态。 }
     function KeySelection(const AEv: TKeyEvent;
       out AHandled: Boolean): Integer;
+    { t13w：arm 段（Esc 双击确认 + Ctrl+S stash 开关）。零 effect——标记/
+      进槽/取回/清空全是会话侧瞬态 + 编辑器直写（经 ReplaceContent 单步
+      undo + SyncComposer，不走 dispatch 文本双写）。 }
+    function KeyEscArm(const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     function KeyEditorGlobal(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
   end;
@@ -223,8 +238,9 @@ constructor TKeyRouteCtl.Create(AState: PTuiState;
   ACompletion: TCompletionCtl; ANodeModal: TNodeModalCtl;
   AReview: TReviewCtl; APicker: TPickerCtl; ASessionTree: TTreeCtl;
   APaste: TPasteCtl; ASelection: PTSessionSelection;
+  AEscArm: PTSessionEscArm;
   ADispatch: TDispatchMsgFn;
-  AJumpToRootPos: TJumpToRootPosFn);
+  AJumpToRootPos: TJumpToRootPosFn; ANowSec: TKeyRouteNowSecFn);
 begin
   inherited Create;
   FState := AState;
@@ -241,8 +257,10 @@ begin
   FSessionTree := ASessionTree;
   FPaste := APaste;
   PSel := ASelection;
+  PEscArm := AEscArm;
   FDispatch := ADispatch;
   FJumpToRootPos := AJumpToRootPos;
+  FNowSec := ANowSec;
 end;
 
 destructor TKeyRouteCtl.Destroy;
@@ -284,6 +302,12 @@ begin
     Exit;
   { t13n 选区段：模态段之下、编辑器段之上。 }
   Result := KeySelection(AEv, LHandled);
+  if LHandled then
+    Exit;
+  { t13w arm 段：选区段之下、编辑器前导航之上。选区是更局部对象故先行；
+    本段只接「落回阶梯命中 etComposer」的 Esc（空闲 + 草稿非空）与 Ctrl+S，
+    其余键只做解标记（grok `pending.shortcut.matches else clear` 同形）。 }
+  Result := KeyEscArm(AEv, AEffects, LHandled);
   if LHandled then
     Exit;
   Result := KeyPreEdit(AEv, AEffects, LHandled);
@@ -698,6 +722,113 @@ begin
       end;
     ssePass:
       AHandled := False;
+  end;
+end;
+
+{ t13w：arm 段——Esc 双击确认 + Ctrl+S stash 开关。
+
+  锚 grok-build `app_view.rs:435-440` ArmPending + `PendingAction:463-471`
+  + `prompt.rs:784-791`（idle 非空才 arm）+ `2332-2350`（同键未过期发射、
+  他键清、tick 过期清）+ `prompt_stash.rs:10-25` StashCause 单槽。
+  拒绝 codex「Esc 永不清」（`chat_composer.rs:3439-3501`）——本仓 Esc 是逐层
+  后退键，清 composer 档保留；拒绝 opencode 落盘 50 条（`stash.tsx:15`）——
+  本仓内存单槽。
+
+  本段只在「落回阶梯命中 etComposer」时接 Esc（空闲 + 草稿非空；判据与
+  reducer `app.pas:1116-1119` 同源同形：SlashMode=模态已在上游段处理，到此
+  ModalOpen 恒假，故只看 TaskActive + Text）。turn 在飞 ⇒ Pass（Esc 去取消，
+  兼顺手解掉陈旧 arm，与 grok `stale_idle_arm_while_busy` 同形）；文本空 ⇒
+  Pass（无数据可丢，单按直通，兼解陈旧 arm）。
+
+  发射不走 dispatch：stash 进槽 + `ReplaceContent('',0)`（单步 undo，可
+  Ctrl+Z 复活）+ `SyncComposer`（镜像清零，reducer 侧判据同步变假）+ 解标记，
+  全程零 effect——reducer 的 etComposer 分支碰不到（镜像已空），`efComposerClear`
+  不出，`t13o` 的 effect 落地面不受影响。
+
+  时钟单源：`FNowSec()` 与 `ArmedAt` 同源（会话 `FClock.NowSec`）。
+  门测经 `SetNowSeconds` 注入，真机由 loop 每拍 `ElapsedMs/1000` 泵入，
+  直驱缺省 0 与 `ArmedAt` 同零——同源零点判据自洽，无需分域。 }
+function TKeyRouteCtl.KeyEscArm(const AEv: TKeyEvent;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+var
+  LNow: Double;
+  LTarget: Boolean;
+  LText: string;
+begin
+  Result := 0;
+  if PEscArm = nil then
+  begin
+    AHandled := False;
+    Exit;
+  end;
+  LNow := FNowSec();
+  { 非 Esc/Ctrl+S 键 ⇒ 解标记后放行（grok 他键清同形；过期不清自有判据兜）。 }
+  if (AEv.Code <> kcEsc) and not ((AEv.Code = kcChar) and
+    (AEv.Modifiers = [kmCtrl]) and ((AEv.Ch = Ord('s')) or
+    (AEv.Ch = Ord('S')))) then
+  begin
+    SessionEscArmDisarm(PEscArm^);
+    AHandled := False;
+    Exit;
+  end;
+  { Ctrl+S stash 开关（bare Ctrl+S；Shift+Ctrl+S 之类不截）。有字⇒进槽清空，
+    无字有槽⇒召回清槽，其余吞键（防编辑器插控制字符——core HandleKey 对
+    未识别 Ctrl+字母走 InsertChar）。 }
+  if (AEv.Code = kcChar) and (AEv.Modifiers = [kmCtrl]) and
+    ((AEv.Ch = Ord('s')) or (AEv.Ch = Ord('S'))) then
+  begin
+    AHandled := True;
+    case SessionStashOp(FEditor.Content <> '', PEscArm^.HasStash) of
+      stoStash:
+        begin
+          SessionEscArmPutStash(PEscArm^, FEditor.Content);
+          SessionEscArmDisarm(PEscArm^);
+          FEditor.ReplaceContent('', 0);
+          FPaste.SyncComposer;
+        end;
+      stoPop:
+        begin
+          if SessionEscArmTakeStash(PEscArm^, LText) then
+          begin
+            FEditor.ReplaceContent(LText, System.Length(LText));
+            FPaste.SyncComposer;
+          end;
+        end;
+      stoNoop: ;
+    end;
+    Exit;
+  end;
+  { Esc：先算落回目标（与 reducer 同源；模态已在上游消费，到此只看两档）。 }
+  if TuiTurnActive(FState^.Status.State) then
+  begin
+    SessionEscArmDisarm(PEscArm^);
+    AHandled := False;
+    Exit;
+  end;
+  LTarget := FState^.Composer.Input.Text <> '';
+  case SessionEscArmEscOp(LTarget, PEscArm^, LNow) of
+    eaoPass:
+      begin
+        SessionEscArmDisarm(PEscArm^);
+        AHandled := False;
+      end;
+    eaoArm:
+      begin
+        PEscArm^.Armed := True;
+        PEscArm^.ArmedAt := LNow;
+        AHandled := True;
+      end;
+    eaoFire:
+      begin
+        { 发射：进槽（空串不进——LTarget 已保证非空）+ 清空（单步 undo）+
+          回同步 + 解标记。全程会话侧完结，不派 taEscape。 }
+        if FEditor.Content <> '' then
+          SessionEscArmPutStash(PEscArm^, FEditor.Content);
+        SessionEscArmDisarm(PEscArm^);
+        FEditor.ReplaceContent('', 0);
+        FPaste.SyncComposer;
+        AHandled := True;
+      end;
   end;
 end;
 

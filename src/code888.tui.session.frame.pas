@@ -47,6 +47,7 @@ uses
   code888.tui.scrollback.model,
   code888.tui.selection,
   code888.tui.session.composer,
+  code888.tui.session.escarm,
   code888.tui.session.state,
   code888.tui.session.subviews,
   code888.tui.session.view.coord,
@@ -110,6 +111,9 @@ type
     FSel: TTextSelection;
     FLinkSpans: TTuiLinkOverlay;
     FImagePixels: Boolean;        { 刀 23：kitty f=100 → 图片块像素直传 }
+    { t13w：arm 有效 + 槽非空（按值带；会话每帧按时钟现算，渲染只读）。 }
+    FEscArmed: Boolean;
+    FEscHasStash: Boolean;
   end;
 
 type
@@ -208,8 +212,16 @@ begin
   if ALayout.Hint.Height < 1 then
     Exit;
   ABuf.ClearRect(ALayout.Hint);
-  { 提示文本单源见 session.view（HintText 纯函数：常文 + 按宽截断）。 }
-  LText := SessionViewHintText(ALayout.Hint.Width);
+  { 提示文本单源见 session.view（HintText 纯函数：常文 + 按宽截断）。
+    t13w：arm 有效时整条换成确认提示（grok shortcuts_bar 全替换同形）；
+    composer 空且有槽时给召回提示；其余沿旧文。 }
+  if AParams.FEscArmed then
+    LText := SessionEscArmHintText(ALayout.Hint.Width)
+  else if (AParams.PState^.Composer.Input.Text = '') and
+    AParams.FEscHasStash then
+    LText := SessionStashRecallHintText(ALayout.Hint.Width)
+  else
+    LText := SessionViewHintText(ALayout.Hint.Width);
   ABuf.SetString(ALayout.Hint.X, ALayout.Hint.Y, LText, ThemeStyleDim(AParams.FTheme));
 end;
 
