@@ -142,28 +142,29 @@ var
   C: PCell;
 begin
   Th := TuiThemeBuild(ttGrokNight);
-  { ① 双击选词：一个宽字符的两列都要选中，且不越到下一个字符 }
-  Sess := MakeSession('ab中文cd');
+  { ① 双击选词：行用**分隔符**把「中」单独隔出来（'ab 中 文 cd'，
+    列 a0 b1 ␣2 中3,4 ␣5 文6,7 ␣8 c9 d10），于是「中」自成一个词段——
+    一条断言同时锁住两件事：t13k 的字节↔列换算（旧码把字节[3,6) 当列 ⇒
+    复制出 '中 ' 带尾空格）与 t13l 的段语义。
+    **行里必须让「中」「文」之间也有分隔符**——写成 'ab 中文 cd' 时两者相邻
+    同类，本就是一个词段，t13l 语义下双击「中」选出 '中文' 才是对的。
+    连续串版本（'ab中文cd' 整行一个词）由 ④ 覆盖。 }
+  Sess := MakeSession('ab 中 文 cd');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  Sess.ApplyMouse(mkDown, mbLeft, 4, 1, 1000);
-  Sess.ApplyMouse(mkUp, mbLeft, 4, 1, 1010);
-  Sess.ApplyMouse(mkDown, mbLeft, 4, 1, 1100);
-  Sess.ApplyMouse(mkUp, mbLeft, 4, 1, 1110);
-  CheckEqual('文', Sess.SelectionText,
-    'cjk double click selects exactly one char (was the next chars too)');
-  { 选区**范围**是列 4..5，这条断言已经证明了：若 Head 只到 4，SelText 的
-    尾切点 = 5 字节 − 5 起点 = 0 长 ⇒ 复制出空串。所以 SelectionText='文'
-    等价于「范围含 文 的两列」。渲染侧只给宽字符的**首** cell 落笔（终端
-    网格里第二个 cell 是续列，本仓不画），所以不断言列 5 的高亮——
-    那是在断言一个不存在的绘制行为。 }
+  Sess.ApplyMouse(mkDown, mbLeft, 3, 1, 1000);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 1, 1010);
+  Sess.ApplyMouse(mkDown, mbLeft, 3, 1, 1100);
+  Sess.ApplyMouse(mkUp, mbLeft, 3, 1, 1110);
+  CheckEqual('中', Sess.SelectionText,
+    'cjk double click selects exactly the segment (was "中 " with a tail space)');
   Sess.Render(B);
-  C := B.CellAt(4, 1);
+  C := B.CellAt(3, 1);
   CheckTrue((C <> nil) and ColorEquals(C^.Bg, Th.Text),
     'wide char first cell highlighted');
   C := B.CellAt(6, 1);
   CheckTrue((C = nil) or (not ColorEquals(C^.Bg, Th.Text)),
-    'highlight stops at the glyph, does not bleed into c');
+    'highlight stops at the glyph, does not bleed into the next segment');
   B.Free;
   Sess.Free;
 
@@ -197,6 +198,20 @@ begin
   Sess.ApplyMouse(mkDrag, mbLeft, 5, 1, 1010);
   Sess.ApplyMouse(mkUp, mbLeft, 5, 1, 1020);
   CheckEqual('中文', Sess.SelectionText, 'drag across wide chars is column-exact');
+  B.Free;
+  Sess.Free;
+
+  { ④ t13l：整行无分隔符 ⇒ 整行一个词段。'ab中文cd' 字节 10 / 列 8，
+    双击「文」（列 4）⇒ 选区 0..7 ⇒ 复制出整行。旧语义（逐字符）只给 '文'。 }
+  Sess := MakeSession('ab中文cd');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 4, 1, 1000);
+  Sess.ApplyMouse(mkUp, mbLeft, 4, 1, 1010);
+  Sess.ApplyMouse(mkDown, mbLeft, 4, 1, 1100);
+  Sess.ApplyMouse(mkUp, mbLeft, 4, 1, 1110);
+  CheckEqual('ab中文cd', Sess.SelectionText,
+    'cjk double click takes the whole run (was one char)');
   B.Free;
   Sess.Free;
 end;

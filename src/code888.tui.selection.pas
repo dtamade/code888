@@ -59,7 +59,9 @@ function SelContains(const ASel: TTextSelection; const APos: TPosition): Boolean
   绝对行号，不依赖数组位置巧合。 }
 function SelText(const ALines: array of string; const ASel: TTextSelection): string;
 
-{ 双击选词：词边界 = ASCII 词 + CJK 逐字符（LAYOUT §7.2 P2-6）。
+{ 双击选词：词边界 = **同类连续段**（空白 / 分隔符 / 词 三分类，tmux
+  `word-separators` 语义；CJK 与 ASCII 词**同类**，故 CJK 连成一段且与相邻
+  ASCII 相连——t13l 改，原为「CJK 逐字符」，见实现处注与 P2-6）。
   返回该词字节范围 [AStart, AStart+ALen)（AStart = 0 起字节偏移）。 }
 procedure SelWord(const ALine: string; ACol: Integer;
   out AStart, ALen: Integer);
@@ -307,12 +309,33 @@ begin
   ALen := System.Length(ALine);
 end;
 
+{ 双击选词：词 = **同类连续段**（空白 / 分隔符 / 词 三分类，与 tmux
+  `word-separators` 语义一致）。
+
+  t13l 之前是「CJK 逐字符」：CJK 单列一类，命中即收一个字符返回、不与前后粘连。
+  改成与 ASCII 词**同类**。锚 grok-build `classify_grapheme` +
+  `word_boundaries_at_col`（scrollback/text_selection.rs:1176-1240）与其
+  `word_boundaries_consecutive_wide_chars` 测试（:2473-2478：两个字都是 Word 类
+  ⇒ 合成 0..4）、`'a界b' → 0..4`（:2464-2471）——CJK 与相邻 ASCII 连成一个词。
+
+  **拒绝的备选**：codex 用 `unicode_segmentation` 的 `split_word_bound_indices`
+  （bottom_pane/textarea.rs:67）做真 Unicode 分词。但 UAX #29 把 CJK 逐字当独立
+  词，得到的正是本刀要去掉的行为；且只用于「光标移到上词首」，不做双击选词。
+  要按段选，分词库反而帮不上。
+
+  **扩词必须按 grapheme 走**：旧的向前扩展 `Dec(AStart)` 每次退 1 **字节**，
+  只对单字节字符成立——CJK 一旦并入同类就会走进 UTF-8 连续字节里。故改为
+  **整行单趟前扫**（core 只有 `GraphemeNext`、没有反向游走，反向逐字形步进
+  会退化成 O(n²)）：一趟里维护「当前同类段的起点」，命中点击点时记下该起点，
+  再走到同类段结束。 }
 procedure SelWord(const ALine: string; ACol: Integer;
   out AStart, ALen: Integer);
 var
-  LPos: Integer;
+  LPos, LLen, LClick, LRunStart: Integer;
   LC: Byte;
-  LKind: Integer;   { 0 非词；1 ASCII 词；2 CJK（UTF-8 首字节） }
+  LKind, LRunKind, LCur: Integer;   { 0 非词（空白/标点）；1 词 }
+  LHit: Boolean;
+  LGR: TGraphemeResult;
 
   function CharKind(AIdx1: Integer): Integer;
   begin
@@ -327,8 +350,8 @@ var
       Exit(0);
     end;
     if (LC and $C0) = $80 then
-      Exit(0);   { UTF-8 连续字节：非词边界 }
-    Exit(2);     { UTF-8 首字节：CJK 逐字符（与 ASCII 词不同类） }
+      Exit(0);   { UTF-8 连续字节：非词边界（不该被问到，见调用点只问首字节） }
+    Exit(1);     { UTF-8 首字节：非 ASCII 文字 ⇒ 词类（与 ASCII 词同类） }
   end;
 
 begin
@@ -336,30 +359,48 @@ begin
   ALen := 0;
   if ALine = '' then
     Exit;
-  AStart := BytePosForCol(ALine, ACol);   { 0-based 字节偏移 }
-  LKind := CharKind(AStart + 1);
-  if LKind = 0 then
-    Exit;   { 起点非词（空格/标点/越界）→ 空词 }
-  if LKind = 2 then
+  LLen := System.Length(ALine);
+  LClick := BytePosForCol(ALine, ACol);   { 0-based 字节偏移，恒落 grapheme 起点 }
+  LPos := 0;
+  LRunKind := 0;
+  LRunStart := 0;
+  LHit := False;
+  LKind := 0;
+  while LPos < LLen do
   begin
-    { CJK 逐字符：不向前后粘连；收整个 UTF-8 字符（跳过连续字节） }
-    ALen := 1;
-    while (AStart + ALen + 1 <= System.Length(ALine)) and
-      ((System.Ord(ALine[AStart + ALen + 1]) and $C0) = $80) do
-      Inc(ALen);
-    Exit;
-  end;
-  { ASCII 词：向前扩展（同类才连） }
-  while AStart > 0 do
-  begin
-    if CharKind(AStart) <> LKind then
+    LGR := GraphemeNext(PByte(ALine) + LPos, LLen - LPos);
+    if LGR.ByteLen <= 0 then
       Break;
-    Dec(AStart);
+    LCur := CharKind(LPos + 1);
+    { 段尾判定必须在 Inc **之前**：此时 LPos 正是段外首字节 = 段尾切点。
+      放在 Inc 之后会多算一格——'foo bar baz' 点 'bar' 会得 len 4 而不是 3。 }
+    if LHit and (LCur <> LKind) then
+      Break;
+    if LCur <> LRunKind then
+    begin
+      LRunKind := LCur;
+      LRunStart := LPos;
+    end;
+    if LPos = LClick then
+    begin
+      LHit := True;
+      LKind := LCur;
+      AStart := LRunStart;
+    end;
+    Inc(LPos, LGR.ByteLen);
   end;
-  { 向后扩展 }
-  LPos := AStart + 1;
-  while (LPos + 1 <= System.Length(ALine)) and (CharKind(LPos + 1) = LKind) do
-    Inc(LPos);
+  if not LHit then
+  begin
+    AStart := 0;
+    ALen := 0;
+    Exit;   { 切点越界（列超出行宽）→ 空词 }
+  end;
+  if LKind = 0 then
+  begin
+    AStart := 0;
+    ALen := 0;
+    Exit;   { 起点非词（空白/标点）→ 空词，沿旧语义 }
+  end;
   ALen := LPos - AStart;
 end;
 

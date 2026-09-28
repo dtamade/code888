@@ -325,7 +325,13 @@ end;
 操作：
 - `SelBegin(pos)` / `SelExtend(pos)` / `SelClear`：坐标纯函数，可单测。
 - `SelText(model, sel) → string`：跨行拼文本（逻辑行间换行、wrap 续行不换行）。
-- `SelWord(pos)` / `SelLine(pos)`：双击/三击（词边界 = ASCII 词 + CJK 逐字符，P2-6）。
+- `SelWord(pos)` / `SelLine(pos)`：双击/三击。**t13l 改**：词边界从「ASCII 词 + CJK
+  逐字符」改为 **tmux 词分隔语义下的同类连续段**——CJK 与 ASCII 词同类，连成一段
+  且与相邻 ASCII 相连（`'a界b'` 是一个词）。锚 grok-build
+  `classify_grapheme` / `word_boundaries_at_col`（`text_selection.rs:1176-1240`）与其
+  `word_boundaries_consecutive_wide_chars`（`:2473-2478`）、`'a界b' → 0..4`
+  （`:2464-2471`）。**拒绝 codex 的 Unicode 分词**（`split_word_bound_indices`，
+  `textarea.rs:67`）：UAX #29 把 CJK 逐字当独立词，得到的正是要去掉的行为。
 
 时间依赖声明（P1-6）：双击判定（两次 mkDown 间隔 < 500ms）与拖拽到边缘自动滚屏
 需要时钟——**由 AppLoop OnTick 注入**（AppLoop 记录上次 mkDown 时刻并驱动边缘滚动）；

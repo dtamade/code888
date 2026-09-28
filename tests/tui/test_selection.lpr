@@ -96,17 +96,64 @@ begin
   { 空格点击 → 空词 }
   SelWord('foo bar', 3, AStart, ALen);
   CheckEqual(0, ALen, 'space no word');
-  { CJK 逐字符：列 2 = '中'，与 ASCII 词不同类，只选中 '中' }
+  { t13l：CJK 不再逐字符，与 ASCII 词**同类**、按连续段选。
+    'ab中文cd' 全行无非分隔符 ⇒ 整行就是一个词（tmux 词分隔语义）。
+    旧语义（逐字符）：列 2 → 字节[2,5)、列 4 → 字节[5,8)。 }
   SelWord('ab中文cd', 2, AStart, ALen);
-  CheckEqual(2, AStart, 'cjk start');
-  CheckEqual(3, ALen, 'cjk single char (3 utf8 bytes)');
-  { 列 4 = '文' → 独立选中 }
+  CheckEqual(0, AStart, 'cjk run starts at line start');
+  CheckEqual(10, AStart + ALen, 'cjk run spans whole line (was one char)');
+  { 点段中任意一列都得到同一段 }
   SelWord('ab中文cd', 4, AStart, ALen);
-  CheckEqual(5, AStart, 'second cjk start');
-  CheckEqual(3, ALen, 'second cjk len');
+  CheckEqual(0, AStart, 'same run from a later cell');
+  CheckEqual(10, AStart + ALen, 'same run end');
   { 空行 }
   SelWord('', 0, AStart, ALen);
   CheckEqual(0, ALen, 'empty line');
+end;
+
+{ t13l：连续宽字符合成一段。逐条对应 grok-build
+  `word_boundaries_consecutive_wide_chars`（text_selection.rs:2473-2478）与
+  `'a界b'` 连成一个词（:2464-2471）——本仓 SelWord 出字节，grok 出列。 }
+procedure TestWordRunGrouping;
+var
+  AStart, ALen: Integer;
+begin
+  { 两个 CJK 同类 ⇒ 合成一段；点第一个字与点第二个字结果相同 }
+  SelWord('界世', 0, AStart, ALen);
+  CheckEqual(0, AStart, 'wide run start');
+  CheckEqual(6, ALen, 'two wide chars = 6 bytes');
+  SelWord('界世', 2, AStart, ALen);
+  CheckEqual(0, AStart, 'second wide char yields the same run');
+  CheckEqual(6, ALen, 'same run len');
+  { CJK 与相邻 ASCII 连成一个词（无分隔符即同段） }
+  SelWord('a界b', 1, AStart, ALen);
+  CheckEqual(0, AStart, 'cjk merges with ascii neighbours');
+  CheckEqual(5, ALen, 'a+界+b = 5 bytes');
+  { 分隔符断段：'中文, 英文' 点第一个字只到 ',' 前 }
+  SelWord('中文, 英文', 0, AStart, ALen);
+  CheckEqual(0, AStart, 'comma stops the run');
+  CheckEqual(6, ALen, 'run ends before the comma');
+  { 标点点击 → 空词（沿旧语义）。'中文, 英文' 的列：中文 0..3 ,4 ␣5 英文 6..9
+    ——逗号在**列 4**，不是列 6（列 6 是「英」的字首，会选出「英文」）。 }
+  SelWord('中文, 英文', 4, AStart, ALen);
+  CheckEqual(0, ALen, 'punctuation click yields no word');
+  { 空白点击 → 空词（'中文 英文' 的空格在列 4） }
+  SelWord('中文 英文', 4, AStart, ALen);
+  CheckEqual(0, ALen, 'space click yields no word');
+  { 点段后另一个段：'中文, 英文' 列 6 = 「英」字首 ⇒ 选出「英文」6 字节 }
+  SelWord('中文, 英文', 6, AStart, ALen);
+  CheckEqual(8, AStart, 'second segment start (after ", ")');
+  CheckEqual(6, ALen, 'second segment = 2 wide chars');
+  { 越界列 → 空词。列 99 的切点字节（= 行字节长 2）落在**最后一个字形起点
+    之后**，命中不了任何字形。旧码同样返回空词（CharKind 越界 → 0），grok-build
+    的 `grapheme_cells_at` 对越界列也返回 `None`（text_selection.rs:366-372），
+    三者一致——真实双击点不到这种列，不做吸附。 }
+  SelWord('ab', 99, AStart, ALen);
+  CheckEqual(0, ALen, 'out-of-range col yields no word');
+  { 行内最后一个字形（列 1 = 'b'）仍能正常取词 }
+  SelWord('ab', 1, AStart, ALen);
+  CheckEqual(0, AStart, 'last char start');
+  CheckEqual(2, ALen, 'last char yields whole word');
 end;
 
 procedure TestSelLine;
@@ -245,6 +292,7 @@ begin
   T.Test('begin/extend/clear (M13 S13)', @TestBeginExtendClear);
   T.Test('sel text cross line (M13 S13)', @TestSelText);
   T.Test('word boundary (M13 S13)', @TestWordBoundary);
+  T.Test('word run grouping (t13l)', @TestWordRunGrouping);
   T.Test('sel line (M13 S13)', @TestSelLine);
   T.Test('byte pos for col (M13 S13)', @TestBytePosForCol);
   T.Test('sel contains (M13 S13)', @TestContains);
