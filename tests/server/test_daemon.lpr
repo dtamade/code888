@@ -2338,6 +2338,116 @@ begin
   end;
 end;
 
+{ F9 / goal: detach-pump drop accounting. Frames dequeued by the pump
+  that then fail to write (peer gone) vanish without any count: they are
+  no longer in the sink, never credited flushed. Each such byte must land
+  in PumpLostBytes. Shape: many conns fire turns and close at once, so
+  detach pumps hit dead peers with non-empty sinks. }
+procedure TestDetachPumpLossCounted;
+const
+  TIER_P = 32;
+  TURNS_EACH = 4;
+  SHUTDOWN_BOUND_NS = 10000000000;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  Cs: array of TClient;
+  FastP: TFakeProvider;
+  L: ITcpListener;
+  D0, D1: TConnDelivery;
+  K, J: Int64;
+  Home: string;
+  Stopped, ShutSent: Boolean;
+  Sh: TClient;
+begin
+  SetConnMaxWorkers(8);
+  SetConnMaxTurnWorkers(8);
+  SetConnMaxAsyncWorkers(8);
+  FastP := nil;
+  Ctl := nil;
+  L := nil;
+  Stopped := False;
+  ShutSent := False;
+  try
+    D0 := ConnDeliveryStats;
+    FastP := TFakeProvider.Create('fake-reply');
+    RegisterProvider('fake', FastP);
+
+    Home := '/tmp/code888-daemon-pumploss-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    TSleep.ForDuration(TDuration.FromMilliseconds(200));
+
+    SetLength(Cs, TIER_P);
+    for K := 0 to TIER_P - 1 do
+    begin
+      PoolClientOpen(Cs[K], L);
+      ClientSend(Cs[K], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
+        '"params":{"id":"tp' + IntToStr(K) + '","root":"/tmp"}}');
+    end;
+    for K := 0 to TIER_P - 1 do
+      for J := 0 to TURNS_EACH - 1 do
+        SendAsync(Cs[K], '{"jsonrpc":"2.0","id":' + IntToStr(2 + J) +
+          ',"method":"code888/turn/run",' +
+          '"params":{"sessionId":"tp' + IntToStr(K) + '","text":"hi"}}');
+    for K := 0 to TIER_P - 1 do
+    begin
+      try
+        Cs[K].Conn.Close;
+      except
+        on E: ENetworkError do
+          ;
+      end;
+      Cs[K].Conn := nil;
+    end;
+    TSleep.ForDuration(TDuration.FromMilliseconds(1500));
+
+    PoolClientOpen(Sh, L);
+    ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(Sh);
+    ShutSent := True;
+    Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
+    CheckTrue(Stopped, 'accept loop stopped after fire-forget flood');
+    if Stopped then
+      GKeepAlive := nil
+    else
+      GKeepAlive := Ctl;
+    Ctl := nil;
+
+    D1 := ConnDeliveryStats;
+    WriteLn('  F9 detach-pump loss count: pumplost=',
+      IntToStr(D1.PumpLostBytes - D0.PumpLostBytes));
+    CheckTrue(D1.PumpLostBytes - D0.PumpLostBytes > 0,
+      'dequeued-then-undeliverable bytes counted');
+  finally
+    if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
+    begin
+      try
+        PoolClientOpen(Sh, L);
+        ClientSend(Sh,
+          '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+        ClientClose(Sh);
+        ShutSent := True;
+      except
+      end;
+    end;
+    if Ctl <> nil then
+    begin
+      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
+        GKeepAlive := nil
+      else
+        GKeepAlive := Ctl;
+      Ctl := nil;
+    end;
+    SetConnMaxWorkers(0);
+    SetConnMaxTurnWorkers(0);
+    SetConnMaxAsyncWorkers(0);
+  end;
+end;
 var
   T: TTestSuite;
 begin
@@ -2358,6 +2468,7 @@ begin
   T.Test('turn submit shed (C10)', @TestTurnSubmitShed);
   T.Test('turn waiters shed on shutdown (F6)', @TestTurnWaitersShedOnShutdown);
   T.Test('turn no internal error on shutdown (F7)', @TestTurnNoInternalErrorOnShutdown);
+  T.Test('detach pump loss counted (F9)', @TestDetachPumpLossCounted);
   T.Test('accept sched shedding (C3 TC-MS-005)', @TestDaemonAcceptSchedShedding);
   T.Test('accept maxconns cap (C3 TC-MS-006)', @TestDaemonAcceptMaxConns);
   T.Test('maxconns inject edges (C3)', @TestDaemonMaxConnsEdges);

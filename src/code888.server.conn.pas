@@ -75,18 +75,20 @@ type
     DropClosed: Int64;     { Enqueue(False) 帧数（sink 已关，迟到帧有去处） }
     DetachOrphan: Int64;   { 摘除时仍有在飞/余量的连接数（孤儿 Sink 计数） }
     DetachLostBytes: Int64;{ 摘除时丢弃的字节（Sink 余量 + Pending，由摘除方上报） }
+    PumpLostBytes: Int64;  { 泵已出队但写失败的字节（对端已走；F9 前无计数） }
   end;
 
 procedure OutStatEnqueued(const ABytes: Int64);
 procedure OutStatFlushed(const ABytes: Int64);
 procedure OutStatDropClosed;
 procedure OutStatDetachOrphan(const ALostBytes: Int64);
+procedure OutStatPumpLost(const ABytes: Int64);
 function ConnDeliveryStats: TConnDelivery;
 
 var
   GDelivMu: INativeMutex;
   GDelivEnqueued, GDelivFlushed: Int64;
-  GDelivDropClosed, GDelivOrphan, GDelivLost: Int64;
+  GDelivDropClosed, GDelivOrphan, GDelivLost, GDelivPumpLost: Int64;
 
 implementation
 
@@ -138,6 +140,16 @@ begin
   end;
 end;
 
+procedure OutStatPumpLost(const ABytes: Int64);
+begin
+  DelivMu.Acquire;
+  try
+    Inc(GDelivPumpLost, ABytes);
+  finally
+    DelivMu.Release;
+  end;
+end;
+
 function ConnDeliveryStats: TConnDelivery;
 begin
   DelivMu.Acquire;
@@ -147,6 +159,7 @@ begin
     Result.DropClosed := GDelivDropClosed;
     Result.DetachOrphan := GDelivOrphan;
     Result.DetachLostBytes := GDelivLost;
+    Result.PumpLostBytes := GDelivPumpLost;
   finally
     DelivMu.Release;
   end;

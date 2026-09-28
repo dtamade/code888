@@ -650,8 +650,9 @@ begin
 end;
 
 { 等位者 shed 一条：记数 + 错帧入其连接 Sink + 唤醒刷出 + 归还在飞。
-  调用方持 TurnWaitMu（Enqueue/Wake 在锁内调——均为非阻塞：Sink 满阻塞？
-  不：满只发生在关后回 False；Wake 只是 eventfd 写。无锁序问题）。 }
+  F9：TryEnqueue 非阻塞——旧 Enqueue 在出站 Sink 满时阻塞调用方，而调用方
+  正持 TurnWaitMu 全局锁：一个慢连接即可拖住全部 turn 准入/重试/排空。
+  满而丢的 shed 帧按字节记 PumpLost（有数可查，不静默）。 }
 procedure TurnWaitShedLocked(var AWaiter: TTurnWaiter; const AReason: string);
 var
   F: string;
@@ -659,7 +660,8 @@ begin
   TurnStatShed;
   F := MakeTurnShed(AWaiter.Msg, AReason);
   if (AWaiter.Sink <> nil) and (Length(F) > 0) then
-    AWaiter.Sink.Enqueue(F);
+    if not AWaiter.Sink.TryEnqueue(F) then
+      OutStatPumpLost(Int64(Length(F)));
   WakeAcceptPoller;
   if AWaiter.Server <> nil then
     AWaiter.Server.ReleaseInFlight;
@@ -1875,6 +1877,9 @@ begin
     except
       on E: TObject do
       begin
+        { F9：已出队但写不出去的帧按未写字节记 PumpLost（此前无计数；
+          W 未定，按整帧记——异常 path 无部分送达可言）。 }
+        OutStatPumpLost(Int64(Length(F)));
         if ATouchPoller then
           ReactorDetachConn(APoller, Ctx);
         Exit;
@@ -1882,6 +1887,8 @@ begin
     end;
     if R = tsiorClosed then
     begin
+      { F9：同上（对端已走；W 未定，按整帧记）。 }
+      OutStatPumpLost(Int64(Length(F)));
       if ATouchPoller then
         ReactorDetachConn(APoller, Ctx);
       Exit;

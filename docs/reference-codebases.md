@@ -537,6 +537,19 @@ durable 回放（turn 排队不需要回放语义）。
 **code888 选择（F8）**：`InternalErrorTurn` 独立于 `ShedTurn`——shed 是准入拒绝（预期内、可重试），-32603 是执行期异常（非预期、需清零）。门测等式不再需要 AvN 特判。
 落到实现：agent 三处兜底记数，daemon 快照读；F6/F7 门测后续可直连本项断言。
 
+
+### 3.25 泵丢帧有数可查（2026-09-28，F9 冻结轮）
+
+问题：泵已出队但写不出去的帧，以及 shed 路在全局锁内调阻塞入队的风险。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 泵丢帧计数 | 过载回错与 `Lagged{skipped}` 健康标记分开；连过载回复都 `try_send`，写满 `warn!` 丢弃 | 类型化溢出错误（`SubscriberOverflowError{capacity}`），其余订阅者照常 | `notification_dropped_total` / 拒绝计数 / 残余损失计数器三层，`demux_inbox_depth`  gauge 可视 |
+| 锁内阻塞 | 读循环永不 await 队列（100ms 不阻塞测试锁定）；in-process 一律 `try_send` | 发布者永不等待（`offer`/`dropping`），慢订阅者隔离失败 | 复用型读线程一律 `try_send`；执行侧 admission 才做有界等待 |
+
+**code888 选择（F9）**：泵出队后写失败（对端已走/异常）按未写字节记 `PumpLostBytes`；等位 shed 改 `TryEnqueue`，满而丢的 shed 帧同口径记入——调用方正持 `TurnWaitMu` 全局锁，一个慢连接不再拖住全部准入。
+落到实现：`OutStatPumpLost` + 泵两处写失败点 + `TurnWaitShedLocked` 非阻塞化。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
