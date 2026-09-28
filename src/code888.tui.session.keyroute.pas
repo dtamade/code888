@@ -70,6 +70,10 @@ uses
   code888.tui.session.state,
   code888.tui.session.tree,
   code888.tui.session.view.frame,
+  code888.tui.session.view.sel,
+  { t13n：选区段要经 view 接缝清选区，接缝那侧的类型别名指向本单元的
+    TTextSelection——FPC 不做单元名传递可见性，故显式引。 }
+  code888.tui.selection,
   code888.tui.keybinds,
   code888.tui.tree;
 
@@ -85,6 +89,9 @@ type
   PTSessionConfirmBox = ^TSessionConfirmBox;
   TSessionTodoSel = code888.tui.session.state.TSessionTodoSel;
   PTSessionTodoSel = ^TSessionTodoSel;
+  { t13n：选区（pointerctl 自持的瞬态态，借指针；本单元只读 Active + 清它） }
+  TSessionSelection = code888.tui.selection.TTextSelection;
+  PTSessionSelection = ^TSessionSelection;
 
   { reducer 派发窄口（→ 会话侧 ApplyMsg：所有键路的副作用最终都落到它）。 }
   TDispatchMsgFn = function(const AMsg: TTuiMsg;
@@ -101,6 +108,7 @@ type
       AEditor: IInputEditor; ACompletion: TCompletionCtl;
       ANodeModal: TNodeModalCtl; AReview: TReviewCtl;
       APicker: TPickerCtl; ASessionTree: TTreeCtl; APaste: TPasteCtl;
+      ASelection: PTSessionSelection;
       ADispatch: TDispatchMsgFn; AJumpToRootPos: TJumpToRootPosFn);
     destructor Destroy; override;
 
@@ -112,7 +120,7 @@ type
       的 Self），体只是一行调这里。 }
     procedure EditorDispatch(const AMsg: TTuiMsg;
       out AEffects: array of TTuiEffect; out AHandled: Boolean);
-    { 键路总入口：十段域按固定优先级依次试，命中即返回（返回值 = effect
+    { 键路总入口：十一段域按固定优先级依次试，命中即返回（返回值 = effect
       条数；域外继续落后一段）。AHome = 会话家目录（抽屉预览用，每键现取）。 }
     function KeyOp(const AHome: string; const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect): Integer;
@@ -122,6 +130,7 @@ type
     PConfirm: PTSessionConfirmBox;
     PTodoSel: PTSessionTodoSel;
     PTree: PTSessionResponseTree;
+    PSel: PTSessionSelection;   { t13n：借指针，只读 Active + 清（无所有权转移） }
     PViewport: PTSessionViewport;
     PKeybinds: PTSessionKeybinds;
     FEditor: IInputEditor;
@@ -154,6 +163,9 @@ type
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     function KeyPreEdit(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+    { t13n：选区段（Esc 清选区）。零 effect——清选区是纯会话侧瞬态。 }
+    function KeySelection(const AEv: TKeyEvent;
+      out AHandled: Boolean): Integer;
     function KeyEditorGlobal(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
   end;
@@ -209,7 +221,8 @@ constructor TKeyRouteCtl.Create(AState: PTuiState;
   AKeybinds: PTSessionKeybinds; AEditor: IInputEditor;
   ACompletion: TCompletionCtl; ANodeModal: TNodeModalCtl;
   AReview: TReviewCtl; APicker: TPickerCtl; ASessionTree: TTreeCtl;
-  APaste: TPasteCtl; ADispatch: TDispatchMsgFn;
+  APaste: TPasteCtl; ASelection: PTSessionSelection;
+  ADispatch: TDispatchMsgFn;
   AJumpToRootPos: TJumpToRootPosFn);
 begin
   inherited Create;
@@ -226,6 +239,7 @@ begin
   FPicker := APicker;
   FSessionTree := ASessionTree;
   FPaste := APaste;
+  PSel := ASelection;
   FDispatch := ADispatch;
   FJumpToRootPos := AJumpToRootPos;
 end;
@@ -241,8 +255,8 @@ var
   LHandled: Boolean;
 begin
   { 优先级顺序即模态由内到外：拒因框 → 复核 → 对话模态 → 抽屉 → 左树 →
-    slash 菜单 → 补全面板 → todo 子视图 → 编辑器前导航 → 编辑器/全局。
-    任一段 AHandled=True 即停（返回值已是该段的 effect 条数）。 }
+    slash 菜单 → 补全面板 → todo 子视图 → **选区**（t13n）→ 编辑器前导航
+    → 编辑器/全局。任一段 AHandled=True 即停（返回值已是该段的 effect 条数）。 }
   Result := KeyConfirm(AEv, AEffects, LHandled);
   if LHandled then
     Exit;
@@ -265,6 +279,10 @@ begin
   if LHandled then
     Exit;
   Result := KeyTodoSubview(AEv, AEffects, LHandled);
+  if LHandled then
+    Exit;
+  { t13n 选区段：模态段之下、编辑器段之上。 }
+  Result := KeySelection(AEv, LHandled);
   if LHandled then
     Exit;
   Result := KeyPreEdit(AEv, AEffects, LHandled);
@@ -620,6 +638,31 @@ end;
 { S19：composer 编辑键先交 core IInputEditor（字符/退格/移动/undo/redo/
   选区/Shift+Enter 换行）；仅无修饰 Enter 返回 False → 交给 dispatch 发送。
   S38+3: Home/End 亦在此让位（行首/行尾）；Ctrl 组合已在上方拦截 }
+{ t13n：选区段——Esc 且有活动选区 ⇒ 只清选区，**不再往下走**。
+
+  锚 opencode `util/selection.ts:65-70`：选区激活时 Esc 走 `clearSelection()` +
+  `preventDefault()` + `stopPropagation()`——**Esc 被选区吞掉**，不落到应用层的
+  取消/清输入。opencode 更进一步：任何非选区键都清选区（同文件 :77），本仓只取
+  Esc 这一条（「其余键清选区」会与 composer 抢键，是另一件事）。
+
+  段位放在**所有模态段之下、编辑器段之上**：残留选区不该把人困在对话框里（模态段
+  仍优先），但选区是最近、最局部、后果最小的对象，应抢在「取消运行」与「清
+  composer」之前。代价是 turn 在飞时 Esc 变两按（先清选区、再取消），第一按有
+  可见反馈，不是暗改。
+
+  **不动 `code888.tui.escape` 的路由**：选区是 pointerctl 自持的瞬态态、明确不进
+  reducer（见 pointerctl 字段注），reducer 拿不到 `SelectionActive`。本段在键路里
+  就截住，Esc 于是根本不会变成 `taEscape`。零 effect——清选区无副作用出口。 }
+function TKeyRouteCtl.KeySelection(const AEv: TKeyEvent;
+  out AHandled: Boolean): Integer;
+begin
+  Result := 0;
+  AHandled := (PSel <> nil) and (AEv.Code = kcEsc) and PSel^.Active;
+  if not AHandled then
+    Exit;
+  SessionViewSelClear(PSel^);
+end;
+
 function TKeyRouteCtl.KeyEditorGlobal(const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
 var

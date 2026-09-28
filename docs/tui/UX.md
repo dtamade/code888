@@ -206,6 +206,7 @@ end;
 | **行基单源** | 选区坐标是**全局逻辑行**（`ScrollbackLogicalBase(Blocks, Block) + Row`），写入侧（鼠标命中）与渲染侧（`AddSelRunsToLine`）必须用**同一个函数**做基。t13e 修的就是两侧基不同导致的「滚动后高亮整片消失、剪贴板却正确」——选区与滚动可以各自演化，但**行基只能有一处定义** |
 | **边缘拖选自滚**（t13m） | 拖选时指针进入视口上下 **2 行**边缘带即自滚，速度按「越过带外沿的距离」取阶梯 **1/2/3/5 行/拍**（硬上限 5）。**arm 在指针移动、apply 在 tick**：tick 只读方向/速度、绝不回写——回写会在边界上自激来回抖。**滚完用同一指针位置重新命中选区头**，选区随视口一起长。松手无条件撤销、无惯性滑行。锚 grok-build `compute_autoscroll`/`tick_drag_autoscroll`（三仓里**只有它实现了**：codex 无鼠标输入、opencode 全委托未安装的 `@opentui/core`） |
 | **字节↔列换算单源**（t13k） | 选区坐标是**显示列**，字符串切片是**字节**，两套坐标在连击选区与剪贴板导出三处交汇。规则**成对且方向不可反**：起点向下取整到字形**首**列（`ColForBytePos`）、尾端向上取整到字形**末**之后（`BytePosAfterCol`，含则含全，半个 UTF-8 序列进剪贴板是坏数据）。锚 grok-build `endpoint_start_col` / `endpoint_end_col`（`text_selection.rs:979-987`）。纯 ASCII 行字节==列 ⇒ 缺陷完全隐形，**门测必须带 CJK 数据** |
+| **Esc 清选区**（t13n） | 有活动选区时 Esc **只**清选区、不往下走——键路在**所有模态段之下、编辑器段之上**新增「选区段」截住，Esc 于是根本不会变成 `taEscape`。模态段仍优先（残留选区不该把人困在对话框里），但选区抢在「取消运行」「清 composer」之前。代价是 turn 在飞时 Esc 变两按（第一按清选区，有可见反馈）。锚 opencode `util/selection.ts:65-70`（选区激活时 Esc 被选区吞掉）；**grok-build 不做**（其选区是持久态，`keep_text_selection` + 150ms 高亮过期），codex 无自绘选区——三家一对多，选 opencode 因为它合本仓「Esc 逐层后退」的既有模型 |
 
 ## 6. 三仓对照与超越点
 

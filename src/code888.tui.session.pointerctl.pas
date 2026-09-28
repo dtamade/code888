@@ -55,6 +55,7 @@ type
   TSessionScrollRegion = code888.tui.scroll.TuiScrollRegion;
   TSessionScrollState = code888.tui.scroll.TuiScrollState;
   TSessionSelection = code888.tui.selection.TTextSelection;
+  PTSessionSelection = ^TSessionSelection;
 
   { t13m：拖选边缘自滚态。Active 由**指针移动**置/清（离开边缘即撤），方向与
     速度由 `SessionViewSelAutoScroll` 一次算定；tick 侧只读不回写。
@@ -124,6 +125,9 @@ type
       需要可寻址目标，故给指针出口（写回落本单元，仍是单源）。 }
     function HoverStateP: PTSessionHover;
     function ScrollStateP: PTSessionScrollState;
+    { t13n：选区借用指针（键路选区段要清它；清动作经 view 接缝回落本单元，
+      仍是单源）。只借不转移所有权。 }
+    function SelectionP: PTSessionSelection;
     function HoverHit(AX, AY: Integer; out ALinkIdx,
       ANodeIdx: Integer): THoverTarget;
     function HoverTargetOrd: Integer;
@@ -350,6 +354,11 @@ end;
 function TPointerCtl.ScrollStateP: PTSessionScrollState;
 begin
   Result := @FScroll;
+end;
+
+function TPointerCtl.SelectionP: PTSessionSelection;
+begin
+  Result := @FSelection;
 end;
 
 function TPointerCtl.HoverHit(AX, AY: Integer; out ALinkIdx,

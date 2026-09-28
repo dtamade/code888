@@ -953,7 +953,8 @@ begin
   FStreamCtl := TStreamCtl.Create;
   FKeyRouteCtl := TKeyRouteCtl.Create(@FState, @FConfirm, @FTodoSel, @FTree,
     @FViewport, @FKeybinds, FEditor, FCompletionCtl, FNodeModalCtl,
-    FReviewCtl, FPickerCtl, FTreeCtl, FPasteCtl, @ApplyMsg,
+    FReviewCtl, FPickerCtl, FTreeCtl, FPasteCtl,
+    FPointerCtl.SelectionP, @ApplyMsg,
     @JumpToRootPos);
   { K65/K66/t16 流式装配初值（单源见 session.state Init）。 }
   SessionStreamInit(FStream);

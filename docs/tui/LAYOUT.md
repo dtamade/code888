@@ -348,6 +348,25 @@ end;
 - 边缘带 **2 行**（绝对常量，不随视口缩放）、速度阶梯 **1/2/3/5 行/拍**（硬上限 5）、
   撞到内容尽头即钳住不动、松手无条件撤销且**无惯性滑行**。
 
+**清除选区的键路由（t13n）**：选区是 `TPointerCtl` 自持的瞬态态、**明确不进
+reducer**（见该单元字段注），所以 `TEscapeState` 学不到 `SelectionActive`。
+因此不扩 `code888.tui.escape`，而是在 `KeyOp` 里**新加一段**「选区段」，位置在
+**所有模态段之下、编辑器段之上**：
+
+```
+modal … → subview(检索/审阅) → todo → selection(t13n) → preedit → 编辑器段
+```
+
+- 有活动选区时 Esc 在本段被吃掉，清完即返回，**不产生 effect**（清选区是纯会话侧
+  瞬态，无副作用出口）。
+- 模态段仍优先：残留选区不该把人困在对话框里。
+- 本段拦截后 Esc 不会变成 `taEscape`，`code888.tui.escape` 的 `modal > task >
+  composer > none` 判定不受影响。
+- 锚 opencode `util/selection.ts:65-70`（选区激活时 Esc 走 `clearSelection` +
+  `preventDefault` + `stopPropagation`，被选区吞掉）。**只取 Esc 这一条**：它
+  「任何非选区键都清选区」的做法会与 composer 抢键。grok-build 不做（选区持久）、
+  codex 无自绘选区。
+
 ### 7.3 鼠标行为表（事件路由在 TuiSession/AppLoop）
 
 | 输入 | 行为 |

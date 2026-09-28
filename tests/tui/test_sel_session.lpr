@@ -388,6 +388,53 @@ begin
   Sess.Free;
 end;
 
+{ t13n：Esc 清选区。
+
+  锚 opencode `util/selection.ts:65-70`——选区激活时 Esc 被选区吞掉
+  （`clearSelection()` + `preventDefault()` + `stopPropagation()`），不落到应用层
+  的取消/清输入。段位在键路里**所有模态段之下、编辑器段之上**（见 keyroute
+  `KeyOp` 注）：残留选区不该把人困在对话框里，但选区是最近、最局部、后果最小的
+  对象。
+
+  三家对照：opencode 实现了（且更激进——任何非选区键都清选区，同文件 :77）；
+  grok-build 的 scrollback 选区是**持久**的（`keep_text_selection` + 150ms 高亮
+  过期，Esc 不清），codex 无自绘选区。所以这是「三选一」而非「三家共识」，
+  取 opencode 的原因是它与本仓「Esc 逐层退出」的既有模型最贴合。
+
+  **观测口径（踩过，记下来）**：`SelectedText` 在两种情况下都返回空串——
+  ① 选区未激活；② 选区仍激活但行号越界（`LTo >= FModel.LogicalLineCount` 时
+  提前 Exit，见 `TPointerCtl.SelectedText`）。所以「复制文本变空」**不能**当
+  「选区被清」的证据。我第一版测试先往 composer 里敲了两个字符（想验证「Esc 清谁」），
+  那一下把模型重投影了，于是负例里「第一按就清了选区」是假象——真实原因是观测
+  退化成了越界空串，把负例的结论带歪了。本版不碰 composer，只测 t13n 的契约本身。
+
+  「Esc 不清 composer 输入」是**另一条先前就存在的缺陷**（reducer 的
+  `ComposerDirty` 读 `Composer.Input.Text`，而该镜像全仓只被赋 `Empty`、从不
+  回填编辑器内容 ⇒ 恒为假），与本刀无关，已单列为下一刀。 }
+procedure TestEscClearsSelection;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Sess := MakeSession('alpha beta gamma');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { 正文拖出选区（Anchor≠Head，否则 mkUp 的单击逻辑会自己清掉） }
+  Sess.ApplyMouse(mkDown, mbLeft, 1, 1, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 8, 1, 1010);
+  Sess.ApplyMouse(mkUp, mbLeft, 8, 1, 1020);
+  CheckTrue(System.Length(Sess.SelectionText) > 0, 'drag created a selection');
+  { Esc：模型未被触碰，故「文本变空」此时只可能是选区被清 }
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual('', Sess.SelectionText, 'esc clears the selection');
+  { 再按一次：选区已无，Esc 不得产生副作用（本刀不碰别的键路） }
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual('', Sess.SelectionText, 'second esc is a no-op');
+  B.Free;
+  Sess.Free;
+end;
+
 { wrap 段映射：窄视口下第二段列 = 段宽 + 渲染列 }
 procedure TestWrapMapping;
 var
@@ -844,6 +891,7 @@ begin
   T.Test('wide char click select (t13k)', @TestWideCharClickSelect);
   T.Test('autoscroll predicate (t13m)', @TestAutoScrollPredicate);
   T.Test('drag edge autoscroll (t13m)', @TestDragEdgeAutoScroll);
+  T.Test('esc clears selection (t13n)', @TestEscClearsSelection);
   T.Test('wrap segment mapping', @TestWrapMapping);
   T.Test('render inverted runs', @TestRenderInvert);
   T.Test('mermaid hover state + highlight (k44)', @TestHoverMermaid);
