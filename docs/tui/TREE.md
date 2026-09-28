@@ -185,6 +185,42 @@ end;
   Remote grok 对照描述修正：其 cache.rs 为启动预读各 key + 按 key 一次性缓存
   + fail-soft（非『启动零阻塞』），code888 适配『会话绑定时读一次』不变。
 
+### 3.5 子树三方向收口索引（S42 统计 / S43 搜索 / S44 对比，2026-09-28 并入）
+
+> 本节只做对应关系索引，不复述规格：三方向均已落地（§3.3 三行 ✅），本轮工作 =
+> 可追溯性收口 + 门测复核。原独立文件 `SUBTREE-CLOSEOUT.md` 内容已并入本节，
+> 该文件删除（一事一主源：规格唯一落点 = 本文件 §3.3）。
+
+- **S42 子树统计**：规格 = §3.3「子树统计」行（`TSubtreeStats` 单遍聚合 +
+  `FormatTokensCompact` + 模态脚注）。评审 8 项：`CLOSEOUT-M13.md` §3.4 清零状态 +
+  §3.6（closeout 复核抓出的 `FormatTokensCompact` 前导零真实缺陷已修复补断言）。
+  门测：`test_tree`（统计断言）+ `test_session`（模态脚注数值断言；落地时计数
+  test_tree 13 + test_session 50，计数权威见 ROADMAP §8）。
+- **S43 子树搜索**：规格 = §3.3「子树搜索」行（`TuiSearchTree` 纯函数：全文匹配面、
+  Unicode simple lowercase、连续子串、空查询/ARoot<0 恒 0 命中、原子跳转）。
+  评审 8 项：`CLOSEOUT-M13.md` §2.4 处置结果（§2 首引：6 项直接清零 + #4/#8 由主编
+  吸收进实施规格书后清零）+ §2.x 落地小节 8 条逐项定案。
+  门测：`test_tree` + `test_session`（落地时计数 test_tree 17 + test_session 53，
+  计数权威见 ROADMAP §8）。
+- **S44 对话对比**：规格 = §3.3「对话对比」行（`TuiDiffSubtree` 纯函数：会话内双根
+  rkTool 序列 `(ToolName, Ok)` 精确对比 + 公共前后缀 + LCS DP + >1e6 降级近似 +
+  两阶段子模态 picker→result；跨会话对比 = 文档占位）。评审 8 缺口落点核实
+  （2026-09-08，直读源码）：① 入口索引 `kModalActDiff = 6` 末尾追加
+  （`tui.app.pas:213`），`kModalActCount=7`，既有索引零触碰；② 对比子模态候选根
+  选择器（`FModalDiffCands`/`RebuildDiffCandidates`，与 S43 搜索子模态同构）；
+  ③ 算法口径 `TuiDiffSubtree`（`tui.tree.pas:664`），两侧 rkTool 块序序列 LCS
+  （`TuiDiffItem/TuiDiffStats` 记录数组）；④ 结果记录视图 + 统计行 + `=/−/+ ▸`
+  步骤行（`session.pas` 结果选中）；⑤ 边界：无失败藏、单根藏，无差异空态
+  `'no differences'`，空/无差异跳转 no-op；⑥ 对比面仅 rkTool 序列
+  `(ToolName, Ok)`，与 S43 搜索面刻意区分；⑦ 范围会话内双根，跨会话 = 文档占位；
+  ⑧ 三仓对照：codex TurnDiff = 文件编辑 unified diff（有差异才输出）/ opencode
+  两段式 picker 借交互形状 / grok-build 无工具序列对比（N/A）→ 差异化定位。
+  门测：`test_tree` + `test_session`（落地时计数 test_tree 21 + test_session 57，
+  计数权威见 ROADMAP §8）。
+- **本轮复核（2026-09-08）**：`test_tree` 28/28 全绿（含 S44 `diff degrade`）；
+  `test_tui_session` 117/117 全绿（含 S44 模态边界、S39 定位）。三方向行为门测
+  覆盖有效，无评审问题残留；跨会话对比保持文档占位，不属本轮范围。
+
 ## 4. S46 请求窗边框（D1/D2 落地：一条请求 = 一窗）
 
 - **输入**：`FTree` 全根 spans（session 现只传折叠根 → 改传全根；`TTreeFoldSpan` +=
