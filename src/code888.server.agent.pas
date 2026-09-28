@@ -2007,7 +2007,14 @@ begin
         if PathStr = '' then
           Continue;
         Snapshot := FEntries[Ent].Rt.GetState;
-        if (Snapshot.Root <> '') and (Copy(PathStr, 1, Length(Snapshot.Root)) = Snapshot.Root)
+        { H1：root 归属加分隔符边界——前缀命中后，剩余首字节须为 `/`
+          （Root 自身相等即文件本身亦可）。纯前缀会把 `/tmp/root-evil`
+          误判进 `/tmp/root`，同胞目录越界注入。`..`/symlink 归一另刀。 }
+        if (Snapshot.Root <> '')
+          and ((PathStr = Snapshot.Root) or
+            ((Copy(PathStr, 1, Length(Snapshot.Root)) = Snapshot.Root) and
+            (Length(PathStr) > Length(Snapshot.Root)) and
+            (PathStr[Length(Snapshot.Root) + 1] = '/')))
           and FileExists(PathStr) then
         begin
           { 内容经 JSON 往返还原；坏输入只得无效值（core 宽容解析），

@@ -1238,6 +1238,48 @@ begin
   try RemoveAll(TmpDir); except end;
 end;
 
+procedure TestTurnInjectRootSiblingRejected;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  RootDir, SiblingDir, OkPath, EvilPath: string;
+  Root, V: TJsonValue;
+begin
+  RootDir := PathJoinN([TestTmpRoot('s9'), 'root' + IntToStr(GetTickCount64)]);
+  SiblingDir := RootDir + '-evil';
+  MkdirAll(RootDir, PermDirDefault);
+  MkdirAll(SiblingDir, PermDirDefault);
+  OkPath := PathJoinN([RootDir, 'ok.txt']);
+  EvilPath := PathJoinN([SiblingDir, 'pwn.txt']);
+  WriteFileText(OkPath, 'ok content 44', PermDefault);
+  WriteFileText(EvilPath, 'evil content 45', PermDefault);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  ResetMemIo(
+    FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"s9-sib","root":"' + RootDir + '"}}') +
+    FramePayload('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"s9-sib","text":"read","files":["file://' + OkPath + '","file://' + EvilPath + '"]}}'));
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
+  D := TakeResponse;
+  while D.ErrorCode <> -1 do
+  begin
+    if D.Ok and (D.Msg.Kind = rkResult) and (Pos('"injected"', D.Msg.Result) > 0) then
+      Break;
+    D := TakeResponse;
+  end;
+  CheckTrue(D.ErrorCode <> -1, 'turn result found');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('injected');
+  CheckTrue(V.IsValid and (V.Kind = jnkInt), 'injected field present');
+  CheckEqual(1, Integer(V.AsInt), 'only in-root file injected');
+  CheckTrue(Pos('ok content 44', Rec.LastUserText) > 0, 'in-root content reaches provider');
+  CheckTrue(Pos('evil content 45', Rec.LastUserText) = 0, 'sibling evil content never injected');
+  LocalServer.Free;
+  try RemoveAll(RootDir); except end;
+  try RemoveAll(SiblingDir); except end;
+end;
+
 procedure TestTurnSkipsOutsideRoot;
 var
   LocalServer: TAgentServer;
@@ -3236,6 +3278,7 @@ begin
   T.Test('inject total budget (M12 S10)', @TestInjectTotalBudget);
   T.Test('turn reads disk file (M12 S9)', @TestTurnReadsDiskFile);
   T.Test('turn skips outside root (M12 S9)', @TestTurnSkipsOutsideRoot);
+  T.Test('turn inject root sibling rejected (H1)', @TestTurnInjectRootSiblingRejected);
   T.Test('turn skips missing file (M12 S9)', @TestTurnSkipsMissingFile);
   T.Test('turn quoted uri injects (M12 S9)', @TestTurnQuotedUriInjects);
   T.Test('turn backslash content skipped (M12 S9)', @TestTurnBackslashContentSkipped);

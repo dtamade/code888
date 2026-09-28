@@ -616,6 +616,18 @@ durable 回放（turn 排队不需要回放语义）。
 本刀只换计数桶，不碰摘除判决与排空顺序，不改关停语义。
 落到实现：`TurnWaitShedLocked` 满丢分支 `OutStatPumpLost` 改 `OutStatSlowDrop`（server 单模块，不碰 core）。
 
+### 3.31 注入 root 前缀加分隔符边界（2026-09-28，H1 冻结轮）
+
+问题：`BuildInjectedText` 磁盘回退的 root 归属判定用纯字符串前缀比对——`Root=/tmp/root` 时 `/tmp/root-evil/pwn.txt` 同样通过，`FileExists` 一过即拼入 prompt。同胞目录越界是确定的注入面，不是概率竞态。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 边界判定 | `apply_patch` 越界写直接拒收（`patch rejected: writing outside of the project`）+ 落地断言文件未动（`apply_patch_cli.rs:842,860,870-878`）；补丁引擎另有 `follow_symlinks` 开关，默认跟随、调用方可关（`apply-patch/src/lib.rs:72-84,480`；`no_follow.rs:13-56`） | `contains(parent, child)` 用 `relative()` 判定（空串或非 `..` 开头即命中），项目边界取 `directory` 或 `worktree` 双 root，`worktree === "/"` 时跳过后者防全盘误命中（`fs-util.ts:270-272`；`instance-context.ts:18-23`） | 同一语义做双层 API：宽松版越界原样返回，严格版越界返 `NotRelative` 错误（`xai-grok-paths/src/lib.rs:35-43,229-238`） |
+
+**code888 选择（H1）**：前缀命中后追加分隔符边界——剩余首字节须为 `/`（Root 自身相等即文件本身亦可）；**拒** opencode 裸 `relative` 判定（判定前必须先 `resolve`/`realpath`，该文件 `:246-253` 才做，裸判可被 `..` 绕过——本刀先收分隔符边界，`..`/symlink 归一另刀）；借 codex“拒收 + 落地断言”形状（门测断言越界文件零注入 + 合法文件正常注入）；借 opencode 双 root 思想但本刀不动（会话单 root 已够用）；**拒** grok 宽松版落执行层（本函数即执行层，只留严格版）。
+本刀只收紧判定分支，不改注入拼装、预算、截断，不改关停语义。
+落到实现：`BuildInjectedText` 前缀分支加 `Rest 首字节 = PathDelim` 条件（server 单模块，不碰 core）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
