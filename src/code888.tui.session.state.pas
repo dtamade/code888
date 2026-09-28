@@ -270,11 +270,11 @@ type
     Top: Integer;
   end;
   { UX §1.1/§1.3 渲染时钟装配（值语义；AppLoop 注入）。
-    NowSec = 渲染时钟（子代理耗时/动画帧/倒计时/复制 hint 共用；缺省 0）；
-    AnimEnabled = 动画开关（关闭退化为静态）。 }
+    NowSec = 渲染时钟（子代理耗时/动画帧/倒计时/复制 hint 共用；缺省 0）。
+    t13j：AnimEnabled 迁出——开关不是时钟，且动画开关的单源是 reducer 的
+    TTuiState.AnimationsEnabled（/animations 直接改它，渲染侧直读）。 }
   TSessionClock = record
     NowSec: Double;
-    AnimEnabled: Boolean;
   end;
   { 刀 37/47 模态命中装配（值语义；单击 latch，上次结果保持）。
     MermaidSource = affordance 命中的源码（'' = 未命中）；
@@ -888,7 +888,6 @@ end;
 procedure SessionClockInit(var AClock: TSessionClock);
 begin
   AClock.NowSec := 0;
-  AClock.AnimEnabled := True;
 end;
 
 procedure SessionModalHitInit(var AHit: TSessionModalHit);

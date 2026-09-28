@@ -57,6 +57,13 @@ begin
   CheckTrue(TuiCommandParse('/bogus') = tcUnknown, 'unknown');
   CheckTrue(TuiCommandParse('foo') = tcUnknown, 'no slash');
   CheckTrue(TuiCommandParse('') = tcUnknown, 'empty');
+  CheckTrue(TuiCommandParse('/animations') = tcAnimations, 'animations');
+  CheckTrue(TuiCommandParse('/animations off') = tcAnimations,
+    'animations with arg');
+  CheckTrue(TuiCommandParse('/animationsbogus') = tcUnknown,
+    'prefix is not a match');
+  CheckEqual('/animations [on|off]', TuiCommandName(tcAnimations),
+    'animations name');
 end;
 
 { 折叠块展开/收起集合（S12；t18a 新窄口：TuiDispatchMsg + 强类型 Msg） }
@@ -90,6 +97,46 @@ begin
   N := TuiDispatchMsg(St, TuiMsgSlashCommand('/panels'), Fx);
   CheckTrue(St.PanelsVisible, 'slash /panels back on');
   CheckEqual(0, N, 'no io effect');
+end;
+
+{ t13j：/animations [on|off] 运行时开关（UX §1.1）。单源在 reducer——
+  渲染侧（状态行动画门 / loop 布帧）直读 AState.AnimationsEnabled，
+  所以本测试不需要任何 effect 回灌，只需要断言状态与反馈。 }
+procedure TestAnimationsToggle;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  St := TuiStateInit;
+  CheckTrue(St.AnimationsEnabled,
+    'animations default on (Default() zeroes booleans; init must re-set)');
+  { 无参 = 切换；每步都带一条可见反馈（efStatusNote → loop 转 SetCopyHint） }
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/animations'), Fx);
+  CheckFalse(St.AnimationsEnabled, 'bare toggles off');
+  CheckEqual(1, N, 'one effect');
+  CheckTrue(Fx[0].Kind = efStatusNote, 'note effect');
+  CheckEqual('animations off', Fx[0].Payload, 'off note');
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/animations'), Fx);
+  CheckTrue(St.AnimationsEnabled, 'bare toggles back on');
+  CheckEqual('animations on', Fx[0].Payload, 'on note');
+  { 显式值：幂等，且不依赖当前态 }
+  TuiDispatchMsg(St, TuiMsgSlashCommand('/animations off'), Fx);
+  CheckFalse(St.AnimationsEnabled, 'explicit off');
+  TuiDispatchMsg(St, TuiMsgSlashCommand('/animations off'), Fx);
+  CheckFalse(St.AnimationsEnabled, 'explicit off is idempotent');
+  CheckEqual('animations off', Fx[0].Payload, 'off note again');
+  TuiDispatchMsg(St, TuiMsgSlashCommand('/animations on'), Fx);
+  CheckTrue(St.AnimationsEnabled, 'explicit on');
+  TuiDispatchMsg(St, TuiMsgSlashCommand('/animations on'), Fx);
+  CheckTrue(St.AnimationsEnabled, 'explicit on is idempotent');
+  { 非法参数**不得**翻转状态（静默把开关拨反比报错更坏），只回用法 }
+  TuiDispatchMsg(St, TuiMsgSlashCommand('/animations bogus'), Fx);
+  CheckTrue(St.AnimationsEnabled, 'bad arg leaves state untouched');
+  CheckEqual('usage: /animations [on|off]', Fx[0].Payload, 'usage note');
+  { 前导空格容忍（与 /status、/mermaid 同口径） }
+  TuiDispatchMsg(St, TuiMsgSlashCommand('/animations   off'), Fx);
+  CheckFalse(St.AnimationsEnabled, 'leading spaces tolerated');
 end;
 
 { 状态条格式化 }
@@ -670,6 +717,7 @@ begin
   T := TTestSuite.Create('code888 tui app (M13 S7)');
   T.Test('layout three band (M13 S7)', @TestLayout);
   T.Test('slash parse (M13 S7)', @TestCommandParse);
+  T.Test('animations toggle (t13j)', @TestAnimationsToggle);
   T.Test('status line (M13 S7)', @TestStatusLine);
   T.Test('status line workspace segment (M7xD19 knife-3)', @TestStatusLineWorkspace);
   T.Test('status line mode parse (k40)', @TestStatusLineModeParse);

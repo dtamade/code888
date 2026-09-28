@@ -23,7 +23,9 @@ type
   TuiCommandMetaArray = array of TuiCommandMeta;
   TuiSlashGroupArray = array of TuiSlashGroup;
 
-{ 全命令表（顺序与 TTuiCommand 枚举一致；渲染用） }
+{ 全命令表（渲染序 = 分组序；**与 TTuiCommand 枚举是集合相等关系、不是顺序
+  相等**——表按 sgSession/sgRun/sgView/sgSettings 分组展示，枚举按历史追加序。
+  不变式「每个枚举成员在表里恰好一次」由 tests/tui/test_slash.lpr 钉住。） }
 function TuiSlashCommands: TuiCommandMetaArray;
 
 { 分组名（标题行） }
@@ -82,6 +84,7 @@ begin
   Add('/plan', sgView, '▤', '计划视图');
   Add('/mermaid', sgView, '◇', 'mermaid渲染');
   Add('/compact', sgSettings, '☰', '紧凑');
+  Add('/animations', sgSettings, '✻', '动画开关');
   Add('/help', sgSettings, '?', '帮助');
   Add('/quit', sgSettings, '✕', '退出');
 end;

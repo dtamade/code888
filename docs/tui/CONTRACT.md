@@ -105,7 +105,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 | 消息/块投影 | Snapshot → ScrollbackEntry（`projection` 单源 stable-prefix＋指纹＋世代守卫增量）；代码 **高性能** | `scrollback.projection`＋core.tui 代码/列表视图（旧四垫片仅 `compat` 一版） |
 | 输入 / 编辑 | 多行；光标/选区尽量 **core.tui**；输入分类/slash 纯面经 `session.input` | core.tui Input/Editor＋`session.input` |
 | 流式刷新 | 窄口 `PollSnapshot/PollStreamTail` 按需；tick 同史同尾同世代零重投影；**不**解析 SSE | bridge 窄口＋t16 快路径（`TickFastCount/TickFullCount` 锁定） |
-| **完整 slash** | help/new/resume/continue/quit/cancel/compact/status/panels/…（表可实现期扩展） | → `TTuiEffect` → runtime 窄口/session 门面 |
+| **完整 slash** | help/new/resume/continue/quit/cancel/compact/status/panels/animations/…（表可实现期扩展；**命令表与 `TTuiCommand` 枚举集合相等**——每个成员恰好一条表项，由 `tests/tui/test_slash.lpr` `table/enum parity` 钉住） | → `TTuiEffect` → runtime 窄口/session 门面 |
 | **会话 picker** | `ListSessions` + meta；`/resume` 打开 | session API（经 `ISnapshotPort.ListRecent`） |
 | **左栏会话树** | 宽屏出列（`TuiLayoutTree` 出 rect，窄屏空矩形）；模型/显示模型/渲染三单元纯函数 + 帧回调 + 窄口键路 + 鼠标带路由（见 §4 左树段） | `code888.tui.sessiontree` + `.sessiontree.view` + `session`（`SetTreeSessions`/`RenderTree`/`ApplyEvent` 树段/`ApplyMouseEffect`→`ApplyTreeMouse`） |
 | Dispatch 模型 | `TTuiMsg` 强类型 variant → 同步 UI 状态 + Effects；Effect 才调 runtime（旧 `TuiDispatch` 仅 COMPAT） | `app.TuiDispatchMsg` 可单测、无 IO |

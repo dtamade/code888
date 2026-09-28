@@ -29,6 +29,7 @@ uses
   code888.tui.runtimeport,
   code888.tui.theme,
   code888.tui.session,
+  code888.tui.app,
   code888.tui.loop,
   code888.tui.loop.services,
   nextpas.core.tui.base,
@@ -2207,6 +2208,87 @@ begin
   end;
 end;
 
+{ t13j 端到端：`/animations` 命令 → reducer 状态 → 渲染侧布帧门。
+  这一条是「命令面真接上了」的正面证据——只测 reducer 状态翻转，证明不了
+  渲染侧读到的是同一个字段（若渲染侧仍读迁出前的 TSessionClock.AnimEnabled，
+  reducer 测试照样全绿、而开关对动画无效）。
+
+  **每个场景一套新 loop**（同 AnimCadenceCase）：core 只在 DispatchNoneStep 里
+  调 ConsumeAnimationRequest，而 cracker 的 FireTick 走的是 OnTick，消费不到。
+  复用同一个 loop 时上一场景布下的请求永远挂着，PollTimeoutMs 停在 66ms——
+  第一版就踩了这个，表现为「关掉动画后 poll 仍是 66」。
+
+  走命令前必须先断言默认态是开（否则「关得掉」是空断言：新 loop 的 pending
+  从 0 起，若门本就关着，Armed=false 与「命令生效了」无法区分）。 }
+procedure AnimToggleCase(const ACmd: string; out AArmed: Boolean;
+  out APollMs: Integer);
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fake: TFakeRuntimePort;
+  RunIf: IRuntimePort;
+  Lp: TLoopEventCracker;
+  Snap: TSessionSnapshot;
+  Frame: TFrame;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  P0: Integer;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(IRuntimePort, RunIf), 'anim e2e run port QI');
+  Lp := TLoopEventCracker.Create(Sess, RunIf, Th);
+  RunIf := nil;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 40), TCell(CELL_EMPTY));
+  try
+    Lp.FireInit;
+    FillLoopSnapWithMsg(Snap, 's-anim-e2e');
+    Snap.State := 'running';
+    Fake.PreloadedSnap := Snap;
+    Fake.ServePreloaded := True;
+    if ACmd <> '' then
+      Sess.ApplyMsg(TuiMsgSlashCommand(ACmd), Fx);
+    Lp.FireTick;
+    P0 := Lp.PendingAnimationRequests;
+    Frame := Default(TFrame);
+    Frame.Buffer := B;
+    Frame.Area := TRect.Make(0, 0, 200, 40);
+    Lp.FireRender(Frame);
+    AArmed := Lp.PendingAnimationRequests > P0;
+    APollMs := Lp.PollTimeoutMs;
+  finally
+    B.Free;
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestAnimToggleEndToEnd;
+var
+  ArmedOn, ArmedOff: Boolean;
+  PollOn, PollOff: Integer;
+  Sess: TuiSession;
+begin
+  { 默认态是开：否则下面「关得掉」证明不了任何事 }
+  Sess := MakeLoopSession;
+  try
+    CheckTrue(Sess.AnimationsEnabled, 'default animations on');
+  finally
+    Sess.Free;
+  end;
+  { 开：不发命令，走默认态 → 布帧 + 66ms }
+  AnimToggleCase('', ArmedOn, PollOn);
+  CheckTrue(ArmedOn, 'default: render arms one animation frame');
+  CheckEqual(Int64(CODE888_TUI_TICK_ANIM_MS), Int64(PollOn),
+    'default: poll at 66ms anim');
+  { 关：走真命令路（session ApplyMsg → reducer → 渲染侧同一字段） }
+  AnimToggleCase('/animations off', ArmedOff, PollOff);
+  CheckFalse(ArmedOff, 'after /animations off: render arms nothing');
+  CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(PollOff),
+    'after /animations off: poll back to 2000ms idle');
+end;
+
 procedure TestAnimFrameCadence;
 var
   Armed: Boolean;
@@ -2298,6 +2380,7 @@ begin
   T.Test('tree refresh on turn end (SESSION-TREE)', @TestTreeRefreshOnTurnEnd);
   T.Test('tree fold persist wiring (SESSION-TREE)', @TestTreeFoldPersistWiring);
   T.Test('anim frame cadence (t13d)', @TestAnimFrameCadence);
+  T.Test('anim toggle end-to-end (t13j)', @TestAnimToggleEndToEnd);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

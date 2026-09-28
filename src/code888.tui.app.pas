@@ -187,6 +187,11 @@ type
     Plan: string;
     Side: TTuiSideExt;
     PanelsVisible: Boolean;
+    { t13j：动画开关。**单源在 reducer**——渲染侧（TuiSession.AnimationsEnabled
+      → 状态行 / loop 布帧）直读本字段，不另存镜像，故 /animations 改完即时
+      生效、无需 effect 回灌。原先寄居 TSessionClock.AnimEnabled（一个「钟」
+      记录里放开关本身就是错位），t13j 一并迁出。 }
+    AnimationsEnabled: Boolean;
     Tree: TTuiTreeState;
     StatusLine: TTuiStatusLineState;
     Fold: TTuiFoldState;
@@ -234,9 +239,10 @@ const
 
 type
   { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact/panels…） }
+  { t13j：tcAnimations 末位追加（既有序号不动）。}
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
     tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan,
-    tcMermaid, tcReview);
+    tcMermaid, tcReview, tcAnimations);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -354,7 +360,8 @@ begin
   else if LName = 'todo' then Result := tcTodo
   else if LName = 'plan' then Result := tcPlan
   else if LName = 'mermaid' then Result := tcMermaid
-  else if LName = 'review' then Result := tcReview;
+  else if LName = 'review' then Result := tcReview
+  else if LName = 'animations' then Result := tcAnimations;
 end;
 
 function TuiCommandName(ACmd: TTuiCommand): string;
@@ -374,6 +381,7 @@ begin
     tcPlan: Result := '/plan';
     tcMermaid: Result := '/mermaid [auto|on|off]';
     tcReview: Result := '/review';
+    tcAnimations: Result := '/animations [on|off]';
     else Result := 'unknown';
   end;
 end;
@@ -392,6 +400,9 @@ begin
   { K76：写侧单源——并入 runtime 词表（AgentStateToStr 'Idle'） }
   Result.Status.State := 'Idle';
   Result.PanelsVisible := True;
+  { t13j：Default() 把 Boolean 归零，动画默认**开**（UX §1.1 建议默认开），
+    必须显式置位——忘了就是「默认关」的静默回归。 }
+  Result.AnimationsEnabled := True;
   Result.Tree.Sel := 0;
   Result.Tree.Filter := '';
   { K102：状态行运行时态初值——builtin + 空 items（渲染层默认全套兜底） }
@@ -851,6 +862,42 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
         { Wave 4 刀 13：/review 开变更复核 overlay（effect 经 loop 直调
           OpenReviewDiff；session-accept 记忆命中时只开空态提示行） }
         Push(efReviewOpen, '');
+      tcAnimations:
+        { t13j：/animations [on|off]——动画运行时开关（UX §1.1）。无参 = 切换，
+          带参 = 显式三态之外的二值（on/off）。范式对齐刀 38 /mermaid 与 K102
+          /status 的「无参切换 + 显式值」。
+
+          **为什么不需要 effect**：动画开关的**单源就是本 reducer 的
+          AState.AnimationsEnabled**——渲染侧（状态行动画门、TuiAppLoop.Render
+          的布帧点）直读它，不存在需要回灌的镜像。/mermaid 之所以要
+          efMermaidSetting，是因为它还要触发 scrollback 块重投影；本命令只改
+          一个布尔，reducer 返回后下一帧即为新形态。反馈复用 efStatusNote
+          （loop 转 SetCopyHint，与 /status 同一条通路）。
+
+          **关闭后的形态已核实**（UX §1.1）：唯一调用点是状态行，关掉后画纯
+          Dim 文本、无 spinner 字形、无 shimmer 扫描带、无 ▍ 光标——与 codex
+          状态行逐字一致（ReducedMotionIndicator::Hidden + MotionMode::Reduced
+          纯文本）。静态回退**按调用点**给，不做单一全局回退（三仓共识）。 }
+        begin
+          LArg := System.Copy(ACmd, 12, MaxInt);
+          while (System.Length(LArg) > 0) and (LArg[1] = ' ') do
+            System.Delete(LArg, 1, 1);
+          if LArg = '' then
+            AState.AnimationsEnabled := not AState.AnimationsEnabled
+          else if LArg = 'on' then
+            AState.AnimationsEnabled := True
+          else if LArg = 'off' then
+            AState.AnimationsEnabled := False
+          else
+          begin
+            Push(efStatusNote, 'usage: /animations [on|off]');
+            Exit;
+          end;
+          if AState.AnimationsEnabled then
+            Push(efStatusNote, 'animations on')
+          else
+            Push(efStatusNote, 'animations off');
+        end;
       tcHelp:
         { S37：打开命令菜单（slash 菜单即帮助中心；保持菜单态不清空） }
         begin

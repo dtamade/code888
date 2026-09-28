@@ -1079,7 +1079,7 @@ begin
   { 刀 20：滚动输入流时间注入——动画开启传渲染时钟（进流分帧）；
     关闭 → -1 立即模式（滚动瞬移，对齐历史语义）。 }
   Result := -1;
-  if FClock.AnimEnabled then
+  if FState.AnimationsEnabled then
     Result := FClock.NowSec;
 end;
 
@@ -2027,12 +2027,14 @@ end;
 
 function TuiSession.GetAnimationsEnabled: Boolean;
 begin
-  Result := FClock.AnimEnabled;
+  { t13j：单源 = reducer 的 TTuiState.AnimationsEnabled（/animations 改它，
+    渲染侧直读，无镜像故无回灌 effect）。 }
+  Result := FState.AnimationsEnabled;
 end;
 
 procedure TuiSession.SetAnimationsEnabled(const AValue: Boolean);
 begin
-  FClock.AnimEnabled := AValue;
+  FState.AnimationsEnabled := AValue;
 end;
 
 { 刀 50：hint 过期翻转——恰到期清空并返回 True 一次（loop 置重渲）。

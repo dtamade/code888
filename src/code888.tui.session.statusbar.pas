@@ -262,7 +262,7 @@ begin
   { 动画门谓词单源见 session.view（AnimGate 纯函数；三调用点同谓词语义）；
     主体/shimmer/呼吸光标整框单源见 session.view（StatusLineRender 纯编排）。 }
   LFrame := SessionViewAnimFrame(PClock^.NowSec);
-  LAnimOn := SessionViewAnimGate(PClock^.AnimEnabled,
+  LAnimOn := SessionViewAnimGate(FState^.AnimationsEnabled,
     FScrollDragging(), TuiTurnActive(FState^.Status.State));
   if LAnimOn then
     LSpin := SessionViewSpinnerChar(LFrame)
