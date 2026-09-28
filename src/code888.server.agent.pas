@@ -362,6 +362,9 @@ procedure AgentHookCallback(const ACtx: THookContext);
 { C5 缺陷 A：TAgentServer 析构累计（门测锚点——验证延迟释放「不阻塞 +
   最终确实释放」；Destroy 内自增，观测读）。 }
 function AgentServerFreedCount: Int64;
+{ F8：执行期异常兜底计数（-32603；与 shed 分家，agent 自记，daemon 快照读） }
+procedure AgentStatInternalError;
+function AgentInternalErrorCount: Int64;
 
 { M12 S5: 默认审批——只读工具自动放行（非交互 server 语义） }
 function DefaultServerConfirm(const AToolName, AReason: string;
@@ -402,6 +405,34 @@ uses
 var
   GAgentServerFreed: Int64;
   GAgentServerFreedMut: INativeMutex;
+{ F8：执行期异常兜底计数（同上互斥模式） }
+var
+  GAgentInternalError: Int64;
+  GAgentInternalErrorMut: INativeMutex;
+
+procedure AgentStatInternalError;
+begin
+  if GAgentInternalErrorMut = nil then
+    GAgentInternalErrorMut := Mutex;
+  GAgentInternalErrorMut.Acquire;
+  try
+    Inc(GAgentInternalError);
+  finally
+    GAgentInternalErrorMut.Release;
+  end;
+end;
+
+function AgentInternalErrorCount: Int64;
+begin
+  if GAgentInternalErrorMut = nil then
+    GAgentInternalErrorMut := Mutex;
+  GAgentInternalErrorMut.Acquire;
+  try
+    Result := GAgentInternalError;
+  finally
+    GAgentInternalErrorMut.Release;
+  end;
+end;
 
 function AgentServerFreedCount: Int64;
 begin
@@ -2167,8 +2198,11 @@ begin
       RespondResult(C^.Msg, B.ToString, AResponse, HasResp);
     except
       on E: TObject do
+      begin
+        AgentStatInternalError;
         RespondError(C^.Msg, JSONRPC_INTERNAL_ERROR,
           'turn failed: ' + CurrentExceptionMessage, AResponse, HasResp);
+      end;
     end;
   { ② 入出站队列（响应走连接 reactor 泵，线程安全） }
   if (Srv.FSink <> nil) and HasResp then
@@ -2288,7 +2322,9 @@ begin
       AsyncHanded := True
     else if ErrMsg <> '' then
     begin
-      { 起机器就炸：自兜成一条错误响应（gate 由 finally 归还） }
+      { 起机器就炸：自兜成一条错误响应（gate 由 finally 归还）。
+        F8：执行期异常与 shed 分家记数。 }
+      AgentStatInternalError;
       RespondError(AMsg, JSONRPC_INTERNAL_ERROR, 'turn failed: ' + ErrMsg,
         AResponse, AHasResponse);
       Exit;
@@ -2302,6 +2338,7 @@ begin
       except
         on E: ERuntimeError do
         begin
+          AgentStatInternalError;
           RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
             'turn failed: ' + E.Message, AResponse, AHasResponse);
           Exit;

@@ -25,6 +25,7 @@ uses
   code888.server.rpc,
   code888.server.transport,
   code888.server.agent,
+  code888.server.daemon,
   code888.server.agent.documents,
   code888.server.gate,
   code888.server.conn,
@@ -3123,6 +3124,22 @@ end;
   置释放请求、绝不等待；真正释放交给最后一个退出在飞的任务。
   门测：有在飞时 FreeDeferred 立即返回且不释放；最后一个 ReleaseInFlight
   触发实际释放（析构计数 +1）。 }
+{ F8 / red: -32603 counter starts at zero and only counts execution
+  errors. Shed path must not touch it. }
+procedure TestInternalErrorCounterEdges;
+var
+  S0, S1: TTurnStats;
+begin
+  S0 := TurnStats;
+  TurnStatShed;
+  S1 := TurnStats;
+  CheckEqual(S0.InternalErrorTurn, S1.InternalErrorTurn,
+    'shed does not touch internal-error counter');
+  TurnStatInternalError;
+  S1 := TurnStats;
+  CheckEqual(S0.InternalErrorTurn + 1, S1.InternalErrorTurn,
+    'one internal error counted');
+end;
 procedure TestDeferredFreeNonBlocking;
 var
   S: TAgentServer;
@@ -3245,6 +3262,7 @@ begin
   T.Test('table narrow create counters (P0-2)', @TestTableNarrowCreateCounters);
   T.Test('table narrow reload counters (P0-2)', @TestTableNarrowReloadCounters);
   T.Test('deferred free non-blocking (C5 TC-MS-008a)', @TestDeferredFreeNonBlocking);
+  T.Test('internal error counter edges (F8)', @TestInternalErrorCounterEdges);
   T.Test('conn sink tryenqueue nonblocking (F5)', @TestConnSinkTryEnqueueNonblocking);
   if not T.Run then
     Halt(1);

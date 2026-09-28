@@ -114,6 +114,8 @@ function AcceptShedConns: Int64;
 function ConnReactorFrames: Int64;
 { C5：入站 FIFO 满 shed 计数（门测锚点） }
 function ConnShedInbox: Int64;
+procedure TurnStatShed;
+procedure TurnStatInternalError;
 { C7：turn 执行可观测性快照（grok queue_depth 同义：QueueDepth=在飞未完成
   turn 数；Latency*=turn 执行延迟；照 grok 埋点，为 async 改造提供基线） }
 type
@@ -124,6 +126,10 @@ type
       具名 -32002，可重试）。Submitted 只数准入的，shed 走这一项——
       QueueDepth 不受影响（shed 从未入队）。 }
     ShedTurn: Int64;
+    { F8：-32603 数（执行期异常兜底帧；F7 根除后应恒 0。与 ShedTurn 分家：
+      shed 是准入拒绝（预期内，daemon 记），本项是执行期异常（非预期，
+      agent 兜底记，daemon 快照读）。 }
+    InternalErrorTurn: Int64;
     Running: Int64;      { 正在执行数 }
     QueueDepth: Int64;   { 在飞未完成 = Submitted - Completed }
     LatencySumMs: Int64;
@@ -353,8 +359,16 @@ begin
   end;
 end;
 
+
 { C10：turn shed 埋点（准入失败同步记数，不经提交/起止对） }
-procedure TurnStatShed;
+procedure TurnStatShedBody; forward;
+
+procedure TurnStatInternalError;
+begin
+  AgentStatInternalError;
+end;
+
+procedure TurnStatShedBody;
 begin
   StatsMu.Acquire;
   try
@@ -362,6 +376,11 @@ begin
   finally
     StatsMu.Release;
   end;
+end;
+
+procedure TurnStatShed;
+begin
+  TurnStatShedBody;
 end;
 
 procedure TurnStatStart;
@@ -419,6 +438,8 @@ begin
   end;
   { feeder 计数在 StatsMu 之外取：它是 provider 的全局计数，自带同步。 }
   Result.FeederLive := SSEFeederLiveCount;
+  { F8：-32603 计数在 StatsMu 之外取：它是 agent 的全局计数，自带同步。 }
+  Result.InternalErrorTurn := AgentInternalErrorCount;
   { K74 续跑/泵池读数：与上面同一把「先池后 StatsMu」的锁序，自带池锁。 }
   Result.AsyncPending := 0;
   Result.AsyncStarted := 0;

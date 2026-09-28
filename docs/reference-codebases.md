@@ -525,6 +525,18 @@ durable 回放（turn 排队不需要回放语义）。
 **拒** 见 Detached 即停（关停帧随摘除丢失，accept 循环永不收束，bench 256 实测挂死）；**拒** 按帧类型特判（摘除后只跑关停帧——分发层不解释业务语义，Inbox 有界 64，浪费可忽略）。
 落到实现：`ReactorDrainProc` 收工判据只看 Inbox 空否，不再看 `Detached`。
 
+
+### 3.24 执行期异常与准入拒绝分家计数（2026-09-28，F8 冻结轮）
+
+问题：-32603 执行期异常兜底与 -32002 准入 shed 是否共用一个计数。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 异常与过载计数 | 过载回错（`-32001 overloaded`）与执行失败分属不同错误码路径；`Lagged` 只标记传输健康 | 类型化拒绝（`Busy`/`SubscriberOverflowError`）与执行中断（`Cancelled`/`interrupted:true` 落盘）分开记录 | `tool_busy` 拒绝计数与执行失败计数分离（`tool_call_rejected_overloaded` 独立于执行错），残余损失另立计数器 |
+
+**code888 选择（F8）**：`InternalErrorTurn` 独立于 `ShedTurn`——shed 是准入拒绝（预期内、可重试），-32603 是执行期异常（非预期、需清零）。门测等式不再需要 AvN 特判。
+落到实现：agent 三处兜底记数，daemon 快照读；F6/F7 门测后续可直连本项断言。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
