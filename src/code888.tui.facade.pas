@@ -6,7 +6,8 @@ unit code888.tui.facade;
   薄转发：const 透传，无额外串/数组拷贝。
 
   t08 内外边界：公开面仅 LaunchTui + 窄面（主题 Id/常量/TConfig）；
-  白名单 uses 仅 launch/loop/app/port/theme/config 六族；
+  白名单 uses 仅 config/launch/port/theme 四族（2026-09-28 实测；
+  t08 门测是允许式，另含 loop/app 前缀）；
   禁 render/session/cells/tree/scrollback/blockrender/complete/dirty 深直调；
   装配细节经 launch 内聚，facade 不直引（门测见 tests/tui/test_runner）。
  }

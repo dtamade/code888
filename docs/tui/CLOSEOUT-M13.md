@@ -30,8 +30,8 @@
 ### 1.2 设计要点
 
 - **定案未决 3**：FoldTree 落『会话文件』— `<home>/sessions/<workspace-key>/<sid>/ui.json`（bridge 经 SessionPersistPath 派生，与 D19 的 events.jsonl/meta.json 同目录同构），格式 `{"v":1,"folds":["m-a",...]}`。
-- **状态归属不变**：FoldTree 仍唯一属 TTuiState（reducer 只管内存态）；持久化只是两个投影：① 内容 diff→落盘：loop.OnTick 尾与 efQuit 前 SyncFoldPersist（FoldTreeIds ≠ 缓存 → bridge.SaveUiFoldState，WriteAtomic 原子写，失败静默 WARN 不崩 UI）；② 绑定→过滤恢复：OnInit/OnTick 的 SetSnapshot 后 MaybeRestoreFold(Snap.Id)（会话 id 变化时 bridge.TakeFoldIds → session.RestoreFoldIds → 每会话只恢复一次，空/坏文件回退空 = 全展开）。
-- **实现步骤**：新增 src/code888.tui.foldpersist.pas 纯函数（TuiFoldIdsToJson/TuiTryFoldIdsFromJson，解析模式对齐 TryMetaFromJSON：坏 JSON/非数组/元素非字符串容错、去重、上限 512、>1MiB 拒）→ tree.pas 加 FilterExistingRootIds（按 rkRoot Id 保序去重过滤陈旧 Id）→ session.pas 加 FoldTreeIds（拷贝）与 RestoreFoldIds（替换语义，顺带修『/new 后跨会话残留折叠』）→ runtimeport.pas 加 SaveUiFoldState/TakeFoldIds（NewBound 时读一次，单 UI 线程无需锁）→ loop.pas 接线（MaybeRestoreFold/SyncFoldPersist）→ smoke_tui.py 加折叠持久化轮 → 文档收口（TREE.md §3.3 标 ✅S41 + 未决 3 定案；ROADMAP M13 S41 行）。
+- **状态归属不变**：FoldTree 仍唯一属 TTuiState（reducer 只管内存态）；持久化只是两个投影：① 内容 diff→落盘：loop.OnTick 尾与 efQuit 前 `TLoopFoldSync.Sync`（S41 方案时称 `SyncFoldPersist`；FoldTreeIds ≠ 缓存 → bridge.SaveUiFoldState，WriteAtomic 原子写，失败静默 WARN 不崩 UI）；② 绑定→过滤恢复：OnInit/OnTick 的 SetSnapshot 后 `TLoopFoldSync.Restore`（S41 方案时称 `MaybeRestoreFold`；会话 id 变化时 bridge.TakeFoldIds → session.RestoreFoldIds → 每会话只恢复一次，空/坏文件回退空 = 全展开）。
+- **实现步骤**：新增 src/code888.tui.foldpersist.pas 纯函数（TuiFoldIdsToJson/TuiTryFoldIdsFromJson，解析模式对齐 TryMetaFromJSON：坏 JSON/非数组/元素非字符串容错、去重、上限 512、>1MiB 拒）→ tree.pas 加 FilterExistingRootIds（按 rkRoot Id 保序去重过滤陈旧 Id）→ session.pas 加 FoldTreeIds（拷贝）与 RestoreFoldIds（替换语义，顺带修『/new 后跨会话残留折叠』）→ runtimeport.pas 加 SaveUiFoldState/TakeFoldIds（NewBound 时读一次，单 UI 线程无需锁）→ loop.pas 接线（`TLoopFoldSync.Restore`/`Sync`，`loop.services.pas:95`）→ smoke_tui.py 加折叠持久化轮 → 文档收口（TREE.md §3.3 标 ✅S41 + 未决 3 定案；ROADMAP M13 S41 行）。
 - **零键盘路径改动**（不触 S38/S39/S40 键位雷区）；**零 core 反哺**（WriteAtomic/StringToUTF8Bytes/JsonBuilder 均为既有 nextpas.core.* API）。
 
 ### 1.3 门测计划

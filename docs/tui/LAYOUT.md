@@ -144,22 +144,24 @@ end;
   RecentTools 是运行中工具事件流（需 T1 真终端集成后由 runtime 快照填充；此前为空态）。
 - 新面板 = 记录加字段 + 栈表加一项 + 渲染器加一个 if（每面板自包含绘制函数）。
 
-### 4.4 开关交互（P1-2；v3 对齐 opencode 三态信号）
+### 4.4 开关交互（P1-2；v3 对齐 opencode 开关语义，未引入双层）
 
-- 面板可见性 = **三态信号**（对齐 opencode `sidebar: "auto"|"hide"` + 临时 toggle，
-  session/index.tsx:249-268）：
-
-  ```pascal
-  TTuiPanelsMode = (pmAuto, pmHidden);   { 用户偏好，持久 }
-  PanelsVisible: Boolean;                { 临时覆盖（当前帧生效） }
-  ```
-
-- `pmAuto`（默认）：宽屏且容纳判定成功 → 显示；resize 窄了 → 自动隐藏（布局重算）。
-- `pmHidden`：用户 `/panels` 强制隐藏（持久偏好）。
-- `/panels` 在 `pmAuto ↔ pmHidden` 间切换；`pmAuto` 下显式 toggle（临时显示/隐藏）
-  由同一命令或 `taTogglePanels` 给出，但**不写回偏好**（下一帧按 auto 判定）。
-- 折叠后回到无右栏渲染（normal 语义）。
+- 面板可见性 = **单个布尔**（`TTuiState.PanelsVisible`，`app.pas:189`；
+  初值 `True`，`app.pas:409`）。`/panels`（`tcPanels`，`app.pas:844`）与
+  `taTogglePanels`（`app.pas:1141-1142`）都是同一句取反，无偏好/临时之分。
+- 窄屏自动隐藏不靠模式分支，靠几何门控：`TuiColumnBudget` 算出
+  `Side.Width = 0` 时面板渲染直接返回（`session.frame.pas:180`）。
+  宽屏默认显示（`PanelsVisible` 初值），resize 窄了自动消失，拉宽又回来——
+  行为上等价于 opencode 的 `auto` 档，但**只有一层状态**。
 - 面板**只读**：无焦点、无 Tab 循环（见 §6 焦点模型——最小化交互面）。
+
+> 曾在此处定义过 `TTuiPanelsMode = (pmAuto, pmHidden)` 双层（持久偏好 +
+> 临时覆盖，对齐 opencode `sidebar: "auto"|"hide"` + `sidebarOpen`，
+> session/index.tsx:256-278），2026-09-28 订正为单布尔：右栏是只读装饰、
+> 无焦点（§4.6/§6），没有 opencode 那种「子会话强制无栏 + 临时 peek」
+> 场景；引入第二层只会增加「偏好与实际显示不一致」的解释成本，且持久化
+> 需要 config 键 + 落盘 + 迁移，目前无用户需求。`§10 S11` 从来只写单布尔，
+> 以 §10 为准，本节已向它对齐。
 
 对比（v3 超越点）：opencode 固定侧栏宽 42（窄屏不可用）；我们的弹性宽度
 `min(W div 3, 44) ≥ 24` 让 105 列以上即可用 24 列窄栏——同样三态信号，
@@ -233,7 +235,9 @@ end;
 ```pascal
 kFoldToolResultRows = 8;   { 单块 > 8 行折叠 }
 kFoldGroupMax       = 10;  { 连续同 kind 块 ≥ 10 折叠为 ▸ N more（grok 默认） }
-kFoldThinkRows      = 2;   { Agent-思考 > 2 行折叠 }
+{ Agent-思考阈值无集中常量：硬编码 2（scrollback.viewport.pas:239-240
+  `if ABlock.IsThink then Exit(2)`）。曾有 kFoldThinkRows = 2，类型收敛时
+  随 types.pas 的常量表一起被收掉（现仅剩上两项），行为未变。 }
 ```
 
 - **块边界 = `TScrollbackViewLine.Kind` 变化处**（wrap 多行同 Kind 算一块，P2-5）。
@@ -714,7 +718,7 @@ composer 点击定位（P0-3）：core `TInputState` 只有字符→列（`Curso
 
 | # | 汲取 | 来源（证据） | 落点 |
 |---|------|--------------|------|
-| 1 | 面板可见性三态信号 `auto/hide + 临时 toggle` | opencode `sidebar: "auto"|"hide"` + `sidebarOpen`（session/index.tsx:249-268） | §4.4 |
+| 1 | 面板可见性开关语义（未引入 `auto/hide` 双层，见 §4.4） | opencode `sidebar: "auto"\|"hide"` + `sidebarOpen`（session/index.tsx:256-278） | §4.4 |
 | 2 | 折叠阈值配置化（`group_max_visible` 默认 10，0=禁用） | grok `ScrollbackDisplayConfig.group_max_visible`（config.rs:165） | §5.1 |
 | 3 | sticky headers（用户块头滚动钉顶） | grok `sticky_headers`（config.rs:157） | §5.3 |
 | 4 | 选择模式三态枚举（生命周期+双击+复制 防漂移） | grok `TextSelection: flash/hold/word_select`（text_selection.rs） | §7.2 |
