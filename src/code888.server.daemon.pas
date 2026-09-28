@@ -100,6 +100,11 @@ procedure SetConnMaxTurnWorkers(AMax: Integer);
 procedure SetConnMaxAsyncWorkers(AMax: Integer);
 { F10：出站 Sink 帧上限注入（0=默认 256；门测设小值复现慢连接堆积） }
 procedure SetConnMaxOutCap(AMax: Integer);
+{ H2：默认出站容量具名常量 + 装配纯函数（两条装配路同源：注入>0 即注入
+  值，否则默认；0/负值语义与 SetConnMaxOutCap 的归零一致）。 }
+const
+  kDefaultOutCap = 256;
+function NewOutSinkCap: Integer;
 { K74：异步 turn 放行开关（见实现处说明） }
 procedure SetAsyncTurnEnabled(AValue: Boolean);
 function AsyncTurnEnabled: Boolean;
@@ -338,6 +343,15 @@ begin
   if AMax < 0 then
     AMax := 0;
   GConnMaxOutCap := AMax;
+end;
+
+{ H2：装配纯函数实体（GConnMaxOutCap>0 即注入值，否则默认常量）。 }
+function NewOutSinkCap: Integer;
+begin
+  if GConnMaxOutCap > 0 then
+    Result := GConnMaxOutCap
+  else
+    Result := kDefaultOutCap;
 end;
 
 { C1：连接层 worker 上限注入（0=自适应；测试/运维可配固定值；负值归零） }
@@ -1069,7 +1083,8 @@ begin
     否则（测试直连 / 无池）→ 同步直写（旧语义）。 }
   if GPool <> nil then
   begin
-    Sink := TConnSink.Create(256);
+    { H2：默认容量走单源（与 reactor 装配路同值）。 }
+    Sink := TConnSink.Create(NewOutSinkCap);
     GCurSink := Sink;
     Done := Event;
     New(W);
@@ -1773,11 +1788,8 @@ begin
   end;
   { 出站 handoff + server（写侧归 reactor 泵；GPool 置位下
     AgentHandlerDaemon 的 turn 异步分支提交 TurnTaskProc，完成后唤醒刷出）。
-    F10：上限注入未设时默认 256（与旧字面量同值；单源在 GConnMaxOutCap）。 }
-  if GConnMaxOutCap > 0 then
-    Ctx^.Sink := TConnSink.Create(GConnMaxOutCap)
-  else
-    Ctx^.Sink := TConnSink.Create(256);
+    F10：上限注入未设时默认 256（与旧字面量同值；单源 NewOutSinkCap）。 }
+  Ctx^.Sink := TConnSink.Create(NewOutSinkCap);
   Ctx^.Pending := '';
   Ctx^.WatchWritable := False;
   Ctx^.PumpIdle := False;

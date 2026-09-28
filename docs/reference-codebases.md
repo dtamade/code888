@@ -628,6 +628,18 @@ durable 回放（turn 排队不需要回放语义）。
 本刀只收紧判定分支，不改注入拼装、预算、截断，不改关停语义。
 落到实现：`BuildInjectedText` 前缀分支加 `Rest 首字节 = PathDelim` 条件（server 单模块，不碰 core）。
 
+### 3.32 出站 Sink 默认容量单源（2026-09-28，H2 冻结轮）
+
+问题：出站 Sink 默认容量 256 以字面量散在两处装配点——直连路 `ServeAgentConnection` 直写 `TConnSink.Create(256)`，reactor 路 `ReactorAttachConn` 另写一遍 `if GConnMaxOutCap > 0 ... else 256`。改默认要改两处，漏一处即两条路行为分叉；门测默认分支必须建真连接，绕不开 socket。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 容量单源 | 通道分层设 cap：内部通道 128，WebSocket 出站 32K（附编译期断言大于内部值），服务端 RPC 并发 256 信号量（`transport/mod.rs:25`；`websocket.rs:48`；`rpc_server_requests.rs:22,60`） | SSE 客户端缓冲超 1MiB 即报 `MalformedResponse` 熔断，无全局并发上限（仅做服务端限流头透传） | 三级准入（全局 1024 / 会话 16 / 连接 256）+ 会话收件箱 64 + 整帧 16MiB 上限 + 增量 16KiB 默认（`admission.rs:32-36`；`server.rs:102-107`） |
+
+**code888 选择（H2）**：`kDefaultOutCap = 256` 具名常量 + `NewOutSinkCap` 纯函数（`GConnMaxOutCap > 0` 即注入值，否则默认），两条装配路同调一源。借 codex“分层 cap + 编译期不变式”的骨架思想（单源即不变式，不搬断言机器）；借 grok 三级准入数字的收敛方向（连接级 256 即本常量值，不另取）；**拒** opencode 无全局并发上限（直连路必须有界，F10 慢端门测即证）。
+本刀只收敛字面量，默认行为零变化，不改关停语义。
+落到实现：daemon 段加常量 + 纯函数，两装配点改调（server 单模块，不碰 core）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）

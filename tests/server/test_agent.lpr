@@ -3200,6 +3200,17 @@ end;
 { F5：入队永不阻塞——满或关立刻回 False（core TrySend 非阻塞语义）。
   旧 Enqueue 在满时阻塞调用方：reactor 持 drain 锁调它即永久互锁，
   预设的满则 shed 分支不可达。 }
+procedure TestOutSinkCapSingleSource;
+begin
+  SetConnMaxOutCap(0);
+  CheckEqual(kDefaultOutCap, NewOutSinkCap, 'default cap is 256 single source');
+  SetConnMaxOutCap(8);
+  CheckEqual(8, NewOutSinkCap, 'injected cap flows through');
+  SetConnMaxOutCap(-1);
+  CheckEqual(kDefaultOutCap, NewOutSinkCap, 'negative normalizes to default');
+  SetConnMaxOutCap(0);
+end;
+
 procedure TestTurnWaitShedFullDropsSlowDrop;
 var
   Sink: IConnSink;
@@ -3331,6 +3342,7 @@ begin
   T.Test('internal error counter edges (F8)', @TestInternalErrorCounterEdges);
   T.Test('conn sink tryenqueue nonblocking (F5)', @TestConnSinkTryEnqueueNonblocking);
   T.Test('turn wait shed full drops slowdrop (F12)', @TestTurnWaitShedFullDropsSlowDrop);
+  T.Test('out sink cap single source (H2)', @TestOutSinkCapSingleSource);
   if not T.Run then
     Halt(1);
   GServer.Free;
