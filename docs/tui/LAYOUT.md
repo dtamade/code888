@@ -355,6 +355,8 @@ reducer**（见该单元字段注），所以 `TEscapeState` 学不到 `Selectio
 
 ```
 modal … → subview(检索/审阅) → todo → selection(t13n) → preedit → 编辑器段
+                                  ↘ 都没接住 ⇒ taEscape ⇒ code888.tui.escape
+                                     modal > task > composer > none
 ```
 
 - 有活动选区时 Esc 在本段被吃掉，清完即返回，**不产生 effect**（清选区是纯会话侧
@@ -366,6 +368,18 @@ modal … → subview(检索/审阅) → todo → selection(t13n) → preedit �
   `preventDefault` + `stopPropagation`，被选区吞掉）。**只取 Esc 这一条**：它
   「任何非选区键都清选区」的做法会与 composer 抢键。grok-build 不做（选区持久）、
   codex 无自绘选区。
+
+**composer 档为什么必须出一个效果（t13o）**：`etComposer` 那一档改的是 reducer
+里的**镜像** `Composer.Input.Text`，而屏幕上真字在 core 的 `IInputEditor` 里、
+由 session 持有——reducer 是纯函数、拿不到那个句柄。改前 reducer 清完镜像就收工，
+于是产生一个**用户完全看不见的半动作**：字还在屏上，而判据 `ComposerDirty` 读镜像、
+已经变假，第二次 Esc 连镜像路径都走不到（探针实测：Esc 后 `EditorContent='abc'`
+仍在、`Mirror=''`；再敲字变 `'abcxy'`，旧草稿其实一直没走）。修法是让那一档**同时出
+`efComposerClear`**，由 loop 的 `EffectToPort` 调 `TuiSession.ClearComposer` →
+`TPasteCtl.Clear`（`FEditor.Clear` + `SyncComposer`）。**不变式：镜像的每一次写入
+都必须配一次编辑器写入**——`SyncComposer` 之后镜像再次等于编辑器真值，两份真相
+不可能分家。补全面板开着时 Esc 走面板段就返回、到不了这一档，所以「面板开着时
+Esc 只关面板、输入框一字不少」这条既有门测继续成立。
 
 ### 7.3 鼠标行为表（事件路由在 TuiSession/AppLoop）
 

@@ -444,7 +444,14 @@ begin
   St.Status.State := 'idle';
   TuiDispatchMsg(St, TuiMsgTypeChar('scratch'), Fx);
   N := TuiDispatchMsg(St, TuiMsgSimple(taEscape), Fx);
-  CheckEqual(0, N, 'composer esc: no effect');
+  { t13o 订正：本条原先断言 `N = 0`（「composer esc: no effect」）——那
+    正是一条**把缺陷钉成断言**的门测（与刀 4 的模态命中判据、刀 6 的折叠
+    块下标同型）。reducer 是纯函数、清不到 core 的 IInputEditor，改前只清了
+    镜像就收工 ⇒ 屏上的字没动、而判据 `ComposerDirty` 已经变假，第二次 Esc
+    连镜像路径都走不到。真编辑器在 session 侧，所以 etComposer 必须**同时出
+    efComposerClear**。 }
+  CheckTrue((N = 1) and (Fx[0].Kind = efComposerClear),
+    'composer esc: emits composer-clear effect');
   CheckEqual('', St.Composer.Input.Text, 'composer cleared');
   N := TuiDispatchMsg(St, TuiMsgSimple(taEscape), Fx);
   CheckEqual(0, N, 'clean idle esc: no-op');

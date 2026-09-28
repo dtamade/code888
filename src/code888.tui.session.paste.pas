@@ -43,6 +43,10 @@ type
     procedure SyncComposer;
     { S19 调试/测试：editor 内容镜像 }
     function EditorContent: string;
+    { t13o：清空编辑器并回同步（Esc 的 etComposer 落地端）。清与同步
+      **必须成对**——本单元是「写完编辑器一律回同步 composer 态」这条
+      约定的执行点，单写编辑器会把镜像留在旧值上。 }
+    procedure Clear;
     { 终端粘贴（core bracketed paste 整包 evPaste）：文本进 composer 编辑器 }
     procedure PasteText(const AText: string);
     { 刀 58：系统剪贴板位图直粘（Ctrl+V） }
@@ -88,6 +92,12 @@ end;
 function TPasteCtl.EditorContent: string;
 begin
   Result := FEditor.Content;
+end;
+
+procedure TPasteCtl.Clear;
+begin
+  FEditor.Clear;
+  SyncComposer;
 end;
 
 procedure TPasteCtl.PasteText(const AText: string);

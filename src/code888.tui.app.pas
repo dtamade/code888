@@ -213,7 +213,14 @@ type
     { S45b：左栏折叠态落盘（Payload = 归一后的折叠集 JSON，reducer 出、
       loop 转 ITreeFoldPort；工作区桶、跨会话恒定，故只在折叠这一用户
       动作上落盘，不进 tick 泵） }
-    efTreeFoldSave);
+    efTreeFoldSave,
+    { t13o：清 composer **编辑器**。reducer 是纯函数、拿不到 core 的
+      IInputEditor（编辑器由 session 持有），所以 etComposer 分支自己只能
+      清镜像；镜像一清、真编辑器没清 ⇒ 屏幕上字还在，而判据
+      `ComposerDirty` 已经变假，第二次 Esc 连镜像路径都走不到（实测：
+      Esc 后 EditorContent='abc' 仍在、Mirror=''）。真源在 session 侧，
+      由本效果出 reducer 走 EffectToPort 落地。末位追加，既有序号不动。 }
+    efComposerClear);
 
   TTuiEffect = record
     Kind: TTuiEffectKind;
@@ -1123,6 +1130,10 @@ begin
             AState.Composer.Input := TInputState.Empty;
             if AState.Subview <> svComposer then
               AState.Subview := svComposer;
+            { t13o：镜像清了还不够——真编辑器在 session 侧。必须同时出
+              效果让 session 清它，否则字留在屏上、而本行的判据已经变假
+              （详见 TTuiEffectKind.efComposerClear 的注）。 }
+            Push(efComposerClear, '');
           end;
           etNone: ;
         end;

@@ -782,6 +782,13 @@ type
     property StatusRunner: TSessionStatusRunner read FStatusRunner;
     { S19 调试/测试：editor 内容镜像 }
     function EditorContent: string;
+    { t13o：清 composer **编辑器**（efComposerClear 的落地端）。Esc 的
+      etComposer 分支在纯 reducer 里只清得到镜像，真编辑器在这里。
+      清完立刻回同步，让镜像再次等于编辑器真值——**镜像的每一次写入
+      都必须配一次编辑器写入**，否则下一次按键回填会把差异悄悄吃掉，
+      用户看不到任何效果（改前就是这个状态：Esc 后 EditorContent
+      仍是 'abc'、Mirror 已是 ''）。 }
+    procedure ClearComposer;
     { 终端粘贴（core bracketed paste 整包 evPaste）：文本进 composer 编辑器 }
     procedure PasteToComposer(const AText: string);
     { 刀 58：系统剪贴板位图直粘（Ctrl+V）——读图 → 落临时文件 →
@@ -2127,6 +2134,11 @@ end;
 function TuiSession.EditorContent: string;
 begin
   Result := FPasteCtl.EditorContent;
+end;
+
+procedure TuiSession.ClearComposer;
+begin
+  FPasteCtl.Clear;
 end;
 
 procedure TuiSession.PasteToComposer(const AText: string);

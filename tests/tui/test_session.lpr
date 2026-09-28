@@ -1654,8 +1654,58 @@ begin
   K.Code := kcEsc;
   Sess.ApplyEvent(K, Fx);
   CheckFalse(Sess.CompletionOpen, 'esc closes panel');
+  { t13o：这条现在多钉一层——补全面板开着时 Esc 走**面板段**就返回，
+    根本到不了 etComposer，所以输入框一个字都不能少。Esc 的分层是
+    「模态 > 选区 > 面板 > composer」，composer 是最后一层。 }
   CheckTrue(Sess.EditorContent = './smoke.pyx/t', 'esc keeps input');
   B.Free;
+  Sess.Free;
+end;
+
+{ t13o：Esc 真把 composer **编辑器**清掉。
+  改前 reducer 的 etComposer 分支只清镜像（Composer.Input := Empty）就收工，
+  而真编辑器是 core 的 IInputEditor、由 session 持有、reducer 拿不到 ⇒ 屏幕上
+  的字一个没少；同时判据 ComposerDirty 读镜像、已经变假，第二次 Esc 连镜像
+  路径都走不到。**探针实测**（改前）：「敲 abc 之后 EditorContent='abc'
+  Mirror='abc'」→「Esc 之后 EditorContent='abc' Mirror=''」。
+  本条走真路径：键盘打字 → Esc → 断言效果 → **按 loop 的做法应用效果** →
+  断言编辑器真值归零 → 再敲字确认没有「旧草稿复活」。
+  断言的是 `EditorContent`（编辑器真值）而不是镜像——镜像是被回填的派生态，
+  拿它当判据正是本缺陷的成因。 }
+procedure TestEscClearsComposerEditor;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('comp'));
+  Sess.ApplyEvent(KeyCharEvent(Ord('d'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('r'), []).Key, Fx);
+  CheckEqual('dr', Sess.EditorContent, 'typed into the editor');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efComposerClear),
+    'esc asks the session to clear the editor');
+  { loop 侧落地面（EffectToPort 的 efComposerClear 分支调它） }
+  Sess.ClearComposer;
+  CheckEqual('', Sess.EditorContent, 'editor really cleared by esc');
+  { 这条**没有鉴别力**，明写出来免得下一个人拿它当负例：reducer 的 etComposer
+    分支已经把镜像置空了，所以「镜像为空」在回同步与否时都成立（试过去掉
+    SyncComposer 的负例，139/0 纹丝不动）。`Clear` 里那次回同步是**防御性**的
+    ——它让 `ClearComposer` 单独调用也自洽、并守住 paste 单元自己写的
+    「写完编辑器一律回同步」约定，而不是被这条断言钉住的。 }
+  CheckEqual('', Sess.State.Composer.Input.Text, 'mirror agrees after clear');
+  { 再敲：不得从旧草稿续写（改前会变成 'drx'——旧字其实一直没走） }
+  Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
+  CheckEqual('x', Sess.EditorContent, 'typing after esc does not revive draft');
+  { 空 composer 上再按 Esc：判据已假 ⇒ 无效果、编辑器仍空 }
+  Sess.ApplyEvent(KeyCharEvent(Ord('y'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  Sess.ClearComposer;
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue((N = 0) or (Fx[0].Kind <> efComposerClear),
+    'esc on clean composer is a no-op');
+  CheckEqual('', Sess.EditorContent, 'still clean');
   Sess.Free;
 end;
 
@@ -6957,6 +7007,7 @@ begin
   T.Test('scroll stream instant break (k20)', @TestScrollStreamInstantBreak);
   T.Test('recent picker (S24)', @TestRecentPicker);
   T.Test('completion path (S33)', @TestCompletionPath);
+  T.Test('esc clears composer editor (t13o)', @TestEscClearsComposerEditor);
   T.Test('set image protocol (K23)', @TestSetImageProtocol);
   T.Test('completion command/session (S33)', @TestCompletionCommandSession);
   T.Test('optimize backfill (S33b)', @TestOptimizeBackfill);

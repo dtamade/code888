@@ -408,9 +408,16 @@ end;
   那一下把模型重投影了，于是负例里「第一按就清了选区」是假象——真实原因是观测
   退化成了越界空串，把负例的结论带歪了。本版不碰 composer，只测 t13n 的契约本身。
 
-  「Esc 不清 composer 输入」是**另一条先前就存在的缺陷**（reducer 的
-  `ComposerDirty` 读 `Composer.Input.Text`，而该镜像全仓只被赋 `Empty`、从不
-  回填编辑器内容 ⇒ 恒为假），与本刀无关，已单列为下一刀。 }
+  「Esc 清不掉 composer」是**另一条先前就存在的缺陷**，与本刀无关，已单列为
+  下一刀（t13o）。**订正本注释第一版的错误判据**：第一版写的是「`Composer.Input.Text`
+  镜像全仓只被赋 `Empty`、从不回填编辑器内容 ⇒ 判据恒为假」。**实测是反的**——
+  镜像由 `SessionInputSyncComposer`（`session.input.pas:331`）在**每次被编辑器
+  处理的按键之后**经 `FPaste.SyncComposer` 回填，探针实测「敲 abc 之后
+  EditorContent='abc' Mirror='abc'」。真缺陷是**单向失同步**：reducer 的
+  `etComposer` 分支清掉了镜像、清不掉真编辑器，于是「Esc 后 EditorContent='abc'
+  仍在、Mirror 已是 ''」——字留在屏上，而判据已经变假，第二次 Esc 连镜像路径
+  都走不到。**教训**：断言某个判据「恒为假」之前，先探针量一次它的实际取值；
+  本注释的第一版是纯静态推演（只 grep 了赋值点、没看调用点），推演方向就反了。 }
 procedure TestEscClearsSelection;
 var
   Sess: TuiSession;

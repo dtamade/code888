@@ -22,7 +22,7 @@
 ```pascal
 type TTuiAction = (... taScrollBy, taScrollToRow, ...); // 单源 code888.tui.port；input 与 app 同向依赖
 type TTuiMsg = record Action: TTuiAction; Text: string; case Integer of 0:(Arg:Int64); ... end; // 强类型 variant，按 ta* 分载荷；string 不进 union
-type TTuiEffectKind = (efRunRequest, efCancelRun, ... efAnswerConfirm, efReviewOpen);
+type TTuiEffectKind = (efRunRequest, efCancelRun, ... efAnswerConfirm, efReviewOpen, efComposerClear);
 type TTuiSnapHandle = record Ref: Pointer; Gen: Int64; end; // 不透明快照句柄，取代裸 Model:Pointer
 type IRunPort = interface ... end;
 type ISnapshotPort = interface ... end;
@@ -109,7 +109,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 | **会话 picker** | `ListSessions` + meta；`/resume` 打开 | session API（经 `ISnapshotPort.ListRecent`） |
 | **左栏会话树** | 宽屏出列（`TuiLayoutTree` 出 rect，窄屏空矩形）；模型/显示模型/渲染三单元纯函数 + 帧回调 + 窄口键路 + 鼠标带路由（见 §4 左树段） | `code888.tui.sessiontree` + `.sessiontree.view` + `session`（`SetTreeSessions`/`RenderTree`/`ApplyEvent` 树段/`ApplyMouseEffect`→`ApplyTreeMouse`） |
 | Dispatch 模型 | `TTuiMsg` 强类型 variant → 同步 UI 状态 + Effects；Effect 才调 runtime（旧 `TuiDispatch` 仅 COMPAT） | `app.TuiDispatchMsg` 可单测、无 IO |
-| **Esc 路由（D36）** | 写死顺序 modal > 运行中任务 > composer > 无操作；`ResolveEscapeTarget` 纯决策，confirm 门 Esc=拒绝在其分支先行消费不到路由；slash 菜单属可消解模态（Esc 关菜单保输入） | `code888.tui.escape` + app dispatch（对照 codex bottom_pane：借 modal-优先逐层义；拒其 Esc 直杀进程） |
+| **Esc 路由（D36）** | 写死顺序 modal > 运行中任务 > composer > 无操作；`ResolveEscapeTarget` 纯决策，confirm 门 Esc=拒绝在其分支先行消费不到路由；slash 菜单属可消解模态（Esc 关菜单保输入）。**键路另有更靠前的一层（t13n）**：模态/浮层之下、编辑器之上先过**选区段**——有活动选区时 Esc 被选区吞掉、不再往下走；再往上一层是**补全面板**（面板开着时 Esc 只关面板、输入框一字不少）。`composer` 档的 reducer 只清得到镜像，真编辑器（core `IInputEditor`、session 持有）经 **`efComposerClear` → loop `EffectToPort` → `TuiSession.ClearComposer`** 落地，**镜像的每次写入都必须配一次编辑器写入**（t13o） | `code888.tui.escape`（纯路由）+ `code888.tui.session.keyroute`（选区段）+ `code888.tui.app` dispatch + `code888.tui.session.paste`（清+回同步）。三仓对照：codex/opencode 都把「清输入框」放 **Ctrl+C**（Esc 独占中断），grok-build 放 **Esc 双击**（800ms TTL arm）；本仓 Esc 是**逐层后退**键且 `etTask` 在 composer 之上，故保留 Esc 清 composer 这一档 |
 | **/review 变更复核** | `efReviewOpen` → `OpenReviewDiff`（core `DiffWorkingTree('HEAD')` 文件分组）；unified overlay + y 接受 / s 会话接受（本会话免问）/ n 拒绝 / Esc 中止；关闭性决策对未接受 hunks 经 core `ApplyPatch(reverse)` 恢复（默认全接受=零恢复）；transcript 预览经 `LoadSessionById` 尾部行 | `code888.tui.review`（纯状态机）+ session 装配（对照 codex diff_render：借四键+hunk toggle+unified 义；拒其与执行审批同模态） |
 | **模态可复用外壳（M13 收口）** | 标题/[x]/分隔/动作/滚动单源：圆角 + 标题行 + 内容侧框 + 下分隔 + 居中动作 + 底框；滚动轨 `│` + 拇指 `█` 前景式（`Popup.Scrollbar/Thumb` on `Popup.Background`）；几何居中 + 底锚 + 钳制（`BoxW ≤ 56`，`BoxH = 内容 + 6`，无滚动时槽位还给内容）；对话/搜索/对比候选/对比结果四分支全量迁移；Esc 恒关（D36 modal 优先） | `code888.tui.modal`（view 叶：几何纯函数 + 轨/拇指/命中委托 core IScrollbar；零自研滚动几何）+ `session.view` 装配（spec 见 `MODAL.md`，门测 `test_modal 9/0`） |
 | **全局键位 v1（Wave 4 刀 16）** | 四动作 cancel/subview_next/scroll_top/scroll_bottom；config `keybinds.<动作>`（未知动作/非法键值拒绝沿默认，空值=未设）；`TuiMapKeyBinds` 自定义优先、回落 `TuiMapKey`（默认表零漂移：ctrl+c/tab/ctrl+home/ctrl+end）；装配 launch→session（`SetKeybinds`，默认 `DefaultKeybinds`）→loop 快道 + `ApplyEvent` 尾双调用点 | `code888.tui.keybinds`（对照 opencode keybinds：借动作→键表义；拒 leader 序列——v1 只做单键 + ctrl/alt 组合） |

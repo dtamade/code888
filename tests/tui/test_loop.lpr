@@ -2099,6 +2099,41 @@ begin
   end;
 end;
 
+{ t13o：Esc 清 composer 的**效果链**在 loop 侧真的落地。
+  为什么这条不能省：`efComposerClear: FSession.ClearComposer` 是 loop 里
+  唯一一行把「效果」接到「会话方法」上的映射，方法名写错编译器会拦，但**接错
+  目标**（比如把 efComposerClear 映到别的会话方法上）编译照过。`test_session`
+  那条是直接调 `Sess.ClearComposer`、绕开这一行，所以这里必须从按键一路走到
+  `EffectToPort`。改前：reducer 出不了这个效果、也没这行映射，Esc 后
+  `Sess.EditorContent` 仍是原文本。 }
+procedure TestEscClearComposerEffectWiring;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  RunIf: IRuntimePort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(IRuntimePort, RunIf), 'run port QI');
+  Lp := TLoopEventCracker.Create(Sess, RunIf, Th);
+  RunIf := nil;
+  try
+    Lp.FireEvent(KeyCharEvent(Ord('d'), []));
+    Lp.FireEvent(KeyCharEvent(Ord('r'), []));
+    CheckEqual('dr', Sess.EditorContent, 'typed through the real event chain');
+    Lp.FireEvent(KeyCodeEvent(kcEsc, []));
+    CheckEqual('', Sess.EditorContent, 'esc cleared the editor via the effect');
+    Lp.FireEvent(KeyCharEvent(Ord('x'), []));
+    CheckEqual('x', Sess.EditorContent, 'no stale draft after esc');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 { S45b 左栏折叠态接线：OnInit 首帧前把 ITreeFoldPort 的键集注回会话
   （工作区桶、跨会话恒定 → 换绑不重注）；折叠动作经 efTreeFoldSave 落到
   桥的 SaveTreeFoldJson。 }
@@ -2377,6 +2412,7 @@ begin
   T.Test('loop services state pump stream (t13a K65/66)', @TestLoopServicesStatePumpStream);
   T.Test('loop services state pump snapshot+aux (t13a K67)', @TestLoopServicesStatePumpSnapshotAux);
   T.Test('resume switch sync pull (S24/K94)', @TestResumeSwitchSyncPull);
+  T.Test('esc clears composer via effect wiring (t13o)', @TestEscClearComposerEffectWiring);
   T.Test('tree refresh on turn end (SESSION-TREE)', @TestTreeRefreshOnTurnEnd);
   T.Test('tree fold persist wiring (SESSION-TREE)', @TestTreeFoldPersistWiring);
   T.Test('anim frame cadence (t13d)', @TestAnimFrameCadence);

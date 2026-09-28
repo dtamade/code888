@@ -219,6 +219,9 @@ begin
     { S45b：折叠是用户动作，事件驱动落盘（每次切换一次写；tick 泵零开销） }
     efTreeFoldSave: (FBridge as ITreeFoldPort).SaveTreeFoldJson(E.Payload);
     efReviewOpen: FSession.OpenReviewDiff;
+    { t13o：reducer 清不到 core 的 IInputEditor（编辑器在 session 侧），
+      真清由这里落地。 }
+    efComposerClear: FSession.ClearComposer;
     efAnswerConfirm: FBridge.AnswerConfirm(E.Payload = 'approve',
       code888.tui.session.state.SessionConfirmFeedbackOf(E.Payload));
     efQuit:
