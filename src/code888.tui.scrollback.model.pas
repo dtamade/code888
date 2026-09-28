@@ -69,6 +69,14 @@ type
     function BlockStartRow(ABlockIndex: Integer): Int64;
     function RowBlockIndex(AViewRow0: Int64): Integer;
     function BlockIndexForLogicalRow(AGlobalLogicalRow: Int64): Integer;
+    { t13p：逻辑行 ↔ 块身份（**成对**，与 t13k 的字节↔列同一纪律：换算必须
+      两向都有、且判据一致）。选区按「块号 + 块内行」锚定而不是按全局逻辑行：
+      全局行在内容重排后会指向别的内容（实测换会话后同一坐标从 'ELTA' 变成
+      'A8'），块内行不会。 }
+    function BlockIdentityOfLogicalRow(AGlobalLogicalRow: Int64;
+      out ABlockIndex, ARowInBlock: Integer): Boolean;
+    function ResolveBlockRow(ABlockIndex, ARowInBlock: Integer;
+      out ALogicalRow: Int64): Boolean;
     { S46 世代：全量重排（快照/换宽/mermaid 重投影/折叠键）递增；尾部追加/
       流式文本不增（上方映射不变，滞留继续有效）。 }
     function Generation: Int64;
@@ -270,6 +278,45 @@ function TScrollbackModel.BlockIndexForLogicalRow(
 begin
   Result := ScrollBackBlockForLogical(
     FBlocks, AGlobalLogicalRow);
+end;
+
+function TScrollbackModel.BlockIdentityOfLogicalRow(
+  AGlobalLogicalRow: Int64; out ABlockIndex, ARowInBlock: Integer): Boolean;
+var
+  LBase: Int64;
+begin
+  ABlockIndex := -1;
+  ARowInBlock := 0;
+  if (AGlobalLogicalRow < 0) or
+     (AGlobalLogicalRow >= ScrollbackLogicalCount(FBlocks)) then
+    Exit(False);
+  ABlockIndex := ScrollBackBlockForLogical(FBlocks, AGlobalLogicalRow);
+  if (ABlockIndex < 0) or (ABlockIndex >= System.Length(FBlocks)) then
+  begin
+    ABlockIndex := -1;
+    Exit(False);
+  end;
+  LBase := ScrollbackLogicalBase(FBlocks, ABlockIndex);
+  ARowInBlock := AGlobalLogicalRow - LBase;
+  Result := True;
+end;
+
+function TScrollbackModel.ResolveBlockRow(ABlockIndex, ARowInBlock: Integer;
+  out ALogicalRow: Int64): Boolean;
+begin
+  ALogicalRow := 0;
+  Result := False;
+  if (ARowInBlock < 0) or (ABlockIndex < 0) or
+     (ABlockIndex >= System.Length(FBlocks)) then
+    Exit;
+  ALogicalRow := ScrollbackLogicalBase(FBlocks, ABlockIndex) + ARowInBlock;
+  { **必须再验「解算出来的行仍属本块」**，不能只看全局行数上界：块被折叠后
+    行数变少，块内行号会越出本块、落进**后面的块**——只判上界会把选区悄悄
+    挪到别的块上，那比「重锚失败、整条清掉」更坏（用户看到高亮画在一段
+    完全无关的文字上）。本函数是 `BlockIdentityOfLogicalRow` 的逆，两边
+    必须成对且判据一致：那边用 `ScrollBackBlockForLogical` 定位，这边用
+    同一个函数反查。 }
+  Result := ScrollBackBlockForLogical(FBlocks, ALogicalRow) = ABlockIndex;
 end;
 
 function TScrollbackModel.RowBlockIndex(AViewRow0: Int64): Integer;

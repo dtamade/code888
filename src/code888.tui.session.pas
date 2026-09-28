@@ -837,6 +837,10 @@ begin
   Result.PFollow := @FFollow;
   Result.PUnseen := @FUnseen;
   Result.PHoverState := FPointerCtl.HoverStateP;
+  { t13p：取选区**之前**先按块身份重锚。帧参数是选区的渲染读面，重锚挂在
+    这里就**结构上不可能漏**——挂在「模型每次变更时」会漏：新增一条投影
+    路径忘了调，症状是「高亮画在无关内容上」，用户看得见又说不清。 }
+  FPointerCtl.SyncSelection;
   Result.FModel := FModel;
   Result.FRenderer := FRenderer;
   Result.FTheme := FTheme;

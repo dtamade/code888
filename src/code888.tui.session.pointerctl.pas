@@ -148,7 +148,24 @@ type
 
     { ── 主列鼠标管线 ── }
     function MouseToLogical(AX, AY: Integer; out APos: TPosition): Boolean;
+    { t13p：**选区的一切写入都必须过这两个**（起选/扩选），它们顺带把
+      块身份记下来。直写 `FSelection` 的路径会漏记身份 → 重锚时按旧身份
+      解算 → 选区被悄悄挪走或误清。 }
+    procedure SelBeginAt(const APos: TPosition);
+    procedure SelExtendTo(const APos: TPosition);
+    procedure CaptureSelIdentity;
     function SelectedText: string;
+    { t13p：按块身份把选区重锚到**当前**内容。世代没变 → O(1) 直接返回
+      （流式追加不增世代，绝大多数帧走这条，零成本）；变了才解算：两端块都
+      还在 → 落到新行、**选区跟着文字走**；任一端块没了（换了文档 / 所在块
+      被折叠掉）→ 整条清掉。
+
+      调用点是**读面**（`FrameParams` 取选区前、`SelectedText` 内），不是
+      「模型每次变更时」——后者会漏：新增一条投影路径就忘了调，而漏掉的
+      后果是「高亮画在无关内容上」这种用户看得见又说不清的坏状态。放在读
+      面上则**结构上不可能漏**。锚 grok-build ListPane 的惰性重解析
+      （`list_pane/state/methods.rs:725-736`）。 }
+    procedure SyncSelection;
     function ApplyEffect(AKind: TMouseEventKind; AButton: TMouseButton;
       AX, AY: Integer; ANowMs: Int64; const AOverlays: TTreeOverlayState;
       out AEffects: array of TTuiEffect): Boolean;
@@ -166,6 +183,36 @@ type
   private
     { ── 瞬态交互态（本单元自持，不进 reducer）── }
     FSelection: TSessionSelection;   { 选区（锚/头/激活） }
+    { t13p：选区的**块身份**。FSelection 的 Anchor/Head.Y 是**全局逻辑行**，
+      内容重排后会指向别的内容——实测换会话后同一坐标从 'ELTA'(D1-DELTA) 变成
+      'A8'(OMEGA8)，高亮照画，用户看到的是一段完全无关的文字。这四个字段
+      记「块号 + 块内行」，内容重排后据此重锚：块还在 → 落到新行（**选区跟
+      着文字走**）；块没了（换了文档）→ 整条清掉，绝不留悬空高亮。
+      FSelGen = 记这组身份时的模型世代；世代不变就不做任何换算（O(1)）。
+
+      锚 grok-build `SelectionEndpoint{block_line_idx, col_within_range}`
+      （scrollback/text_selection.rs:227-231）与其 `RangeHit:201-204` 注释
+      「与可见数组下标不同，滚动/重排时不变」——但**外层它仍用位置索引
+      `entry_idx`**，仓里明明有 `EntryId(u64)`（`entry.rs:26-30` 注明
+      「stable across mutations」）却没用在选区上，那是它残留的同一个缺陷。
+      本仓直接按块身份记，不引入位置索引这一层。 }
+    FSelAnchorBlk, FSelAnchorSub: Integer;
+    FSelHeadBlk, FSelHeadSub: Integer;
+    FSelGen: Int64;
+    { 上面四项只答「同一块里的同一行**位置**」，不答「**还是不是同一段话**」：
+      块被折叠后 art 塌成摘要行，块还在、块内行也还在本块内，解算照样成功
+      ⇒ 选区被悄悄挪到摘要那一行（门测当场抓到：期望 ''、实际 ' merma'）。
+      所以再加一层**行文本指纹**：记下起锚时那一行的整行文本，重锚时比一遍。
+      代价只在**世代变化那一次**付（O(行长)），稳态零成本——而世代按定义
+      只在全量重排时增。块还在、只是整体上移的那一支，行的**内容**没变，
+      指纹照样相等 ⇒ 选区跟着文字走；内容变了就整条清掉。
+
+      这是本仓能做到的最强锚：没有稳定 id 时「内容指纹」是唯一可靠的同一性
+      判据。三仓对照见 ROADMAP t13p——grok-build 的文本选区在这块**零覆盖**、
+      连重映射都没有，它能抄的只有 ListPane 那套「按稳定 id 惰性重解析」的
+      骨架（`list_pane/state/methods.rs:725-736`）。 }
+    FSelAnchorLine: string;
+    FSelHeadLine: string;
     { t13m：拖选边缘自滚态。**只由指针移动事件写**，tick 只读——
       方向若被 tick 回写会在边界上自激来回抖（锚 grok-build 的不变式
       「direction is only ever written by motion handlers」及其 PTY 回归
@@ -337,7 +384,7 @@ begin
   if LTarget = LBefore then
     Exit;
   if MouseToLogical(FSelAuto.LastX, FSelAuto.LastY, LPos) then
-    SessionViewSelExtend(FSelection, LPos);
+    SelExtendTo(LPos);
   Result := True;
 end;
 
@@ -480,6 +527,9 @@ var
   LCount, I, LFrom, LTo: Integer;
 begin
   Result := '';
+  { t13p：复制是读面 ⇒ 先重锚。内容已经变了却还按旧行号去取，复制出来的
+    是一段用户没选过的文字——比高亮错位更难察觉（用户不看屏幕就复制了）。 }
+  SyncSelection;
   if not FSelection.Active then
     Exit;
   LSel := SessionViewSelNormalize(FSelection);
@@ -492,6 +542,72 @@ begin
   for I := 0 to LCount - 1 do
     LLines[I] := FModel.LogicalLineText(LFrom + I);
   Result := SessionViewSelText(LLines, FSelection);
+end;
+
+{ ── t13p 选区块身份 ──────────────────────────────────────────────────── }
+
+{ 起选/扩选的**唯一**写入口：写完顺手记块身份。直写 FSelection 的路径会
+  漏记 → 重锚时按陈旧身份解算 → 选区被悄悄挪走或误清。 }
+procedure TPointerCtl.SelBeginAt(const APos: TPosition);
+begin
+  SessionViewSelBegin(FSelection, APos);
+  CaptureSelIdentity;
+end;
+
+procedure TPointerCtl.SelExtendTo(const APos: TPosition);
+begin
+  SessionViewSelExtend(FSelection, APos);
+  CaptureSelIdentity;
+end;
+
+{ 由当前两端行号记「块号 + 块内行 + 该行整行文本」，并把 FSelGen 钉在当前
+  世代上。三样缺一不可：位置（块内行）只答「同一块同一行的位置」，指纹才答
+  「还是不是同一段话」。 }
+procedure TPointerCtl.CaptureSelIdentity;
+begin
+  FSelGen := FModel.Generation;
+  FSelAnchorBlk := -1;
+  FSelHeadBlk := -1;
+  FSelAnchorSub := 0;
+  FSelHeadSub := 0;
+  FSelAnchorLine := '';
+  FSelHeadLine := '';
+  if not FSelection.Active then
+    Exit;
+  if FModel.BlockIdentityOfLogicalRow(FSelection.Anchor.Y,
+       FSelAnchorBlk, FSelAnchorSub) then
+    FSelAnchorLine := FModel.LogicalLineText(FSelection.Anchor.Y);
+  if FModel.BlockIdentityOfLogicalRow(FSelection.Head.Y,
+       FSelHeadBlk, FSelHeadSub) then
+    FSelHeadLine := FModel.LogicalLineText(FSelection.Head.Y);
+end;
+
+procedure TPointerCtl.SyncSelection;
+var
+  LAnchorRow, LHeadRow: Int64;
+begin
+  if not FSelection.Active then
+    Exit;
+  { 绝大多数帧走这条：O(1)。模型世代只在**全量重排**时增（快照/换宽/
+    mermaid 重投影/折叠键），流式追加不增——因为流式只动尾块、上方映射不变，
+    选区锚在上面那些行时本就无需重锚。 }
+  if FModel.Generation = FSelGen then
+    Exit;
+  if FModel.ResolveBlockRow(FSelAnchorBlk, FSelAnchorSub, LAnchorRow) and
+     FModel.ResolveBlockRow(FSelHeadBlk, FSelHeadSub, LHeadRow) and
+     (FModel.LogicalLineText(LAnchorRow) = FSelAnchorLine) and
+     (FModel.LogicalLineText(LHeadRow) = FSelHeadLine) then
+  begin
+    FSelection.Anchor.Y := LAnchorRow;
+    FSelection.Head.Y := LHeadRow;
+    FSelGen := FModel.Generation;
+    Exit;
+  end;
+  { 块没了（换文档）、块被折叠到容不下这一行、或者那一行的**内容**变了
+    ——三种情况下锚点指向的都不是用户当时选中的那段话：整条清掉，绝不留
+    「高亮画在无关内容上」的悬空态。 }
+  SessionViewSelClear(FSelection);
+  FSelGen := FModel.Generation;
 end;
 
 function TPointerCtl.BlockIndexAtRow0: Integer;
@@ -558,10 +674,8 @@ begin
           LFromCol, LToCol);
         if LToCol >= LFromCol then
         begin
-          SessionViewSelBegin(FSelection,
-            SessionViewSelPos(LFromCol, LP.Y));
-          SessionViewSelExtend(FSelection,
-            SessionViewSelPos(LToCol, LP.Y));
+          SelBeginAt(SessionViewSelPos(LFromCol, LP.Y));
+          SelExtendTo(SessionViewSelPos(LToCol, LP.Y));
           FClick.SelActive := True;
         end;
       end;
@@ -572,12 +686,12 @@ begin
       begin
         SessionViewSelLineCols(FModel.LogicalLineText(LP.Y),
           LFromCol, LToCol);
-        SessionViewSelBegin(FSelection, SessionViewSelPos(LFromCol, LP.Y));
-        SessionViewSelExtend(FSelection, SessionViewSelPos(LToCol, LP.Y));
+        SelBeginAt(SessionViewSelPos(LFromCol, LP.Y));
+        SelExtendTo(SessionViewSelPos(LToCol, LP.Y));
         FClick.SelActive := True;
       end;
     else
-      SessionViewSelBegin(FSelection, LP);
+      SelBeginAt(LP);
       FClick.SelActive := True;
   end;
 end;
@@ -605,7 +719,7 @@ begin
   end;
   if not MouseToLogical(AX, AY, LP) then
     Exit;
-  SessionViewSelExtend(FSelection, LP);
+  SelExtendTo(LP);
 end;
 
 { 释放：记录单击时间戳（连击窗口）；smWordSelect 语义下自动复制 }

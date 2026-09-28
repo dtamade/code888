@@ -890,6 +890,142 @@ begin
   Sess.Free;
 end;
 
+{ 扫 buffer 找含 ASub 的那一行（**不硬编行号**——硬编的行号换一份内容后必然
+  指错地方，t13e 已记）。-1 = 没找到。 }
+function RowWith(ABuf: TBuffer; const ASub: string): Integer;
+var
+  I, J: Integer;
+  LG, LRow: string;
+begin
+  Result := -1;
+  for I := 0 to ABuf.Height - 1 do
+  begin
+    LRow := '';
+    for J := 0 to ABuf.Width - 1 do
+    begin
+      LG := CellGlyphAsString(ABuf.CellAt(J, I)^);
+      if LG <> ' ' then
+        LRow := LRow + LG;
+    end;
+    if Pos(ASub, LRow) > 0 then
+      Exit(I);
+  end;
+end;
+
+{ mermaid 块 + 其后一条文本消息。折叠 mermaid 块会把 art（多行）换成 1 行
+  摘要 ⇒ **其后那一块整体上移**——这正是「块还在、行号平移」的现场。 }
+function MakeMermaidThenTextSession: TuiSession;
+var
+  S: TSessionSnapshot;
+begin
+  S := Default(TSessionSnapshot);
+  SetLength(S.Messages, 2);
+  S.Messages[0].Id := 'mm';
+  S.Messages[0].Role := mrAssistant;
+  SetLength(S.Messages[0].Parts, 1);
+  S.Messages[0].Parts[0].Kind := pkText;
+  S.Messages[0].Parts[0].Text :=
+    '```mermaid'#10'graph TD'#10'  A --> B'#10'```';
+  S.Messages[1].Id := 't1';
+  { **assistant 而不是 user**：user 块首行是带 `╭─❯` 的**块头**（chrome 行、
+    不可选），探针实测按内容扫到的第一行正是它、拖了没反应；assistant 块首行
+    就是正文，扫到的行可以直接拖。 }
+  S.Messages[1].Role := mrAssistant;
+  SetLength(S.Messages[1].Parts, 1);
+  S.Messages[1].Parts[0].Kind := pkText;
+  S.Messages[1].Parts[0].Text := 'TAILTEXT-TAILTEXT-TAILTEXT';
+  Result := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Result.SetSnapshot(S);
+end;
+
+{ t13p：选区按**块身份**锚定，内容重排后要么跟着文字走、要么整条清掉。
+
+  改前选区只存**全局逻辑行**。实测：选区指着 'ELTA'（D1-DELTA 的第 4..8 列），
+  换一份更长的文档之后，**同一坐标**落到了 'OMEGA8' 的 'A8' 上——选区文本
+  变成 'A8'，高亮照画在屏幕上。用户在完全不相干的文字上看到自己的选区高亮，
+  复制出来还是那段不相干的文字。块没了（换文档）本该清空而不是重锚到别处。
+
+  两条分支各测一条，都是真路径（Render 走读面 → SyncSelection）：
+    ① 块还在、行号平移（折叠 mermaid 块）⇒ 选区**跟着文字走**，文本不变；
+    ② 块没了（SetSnapshot 换文档）        ⇒ 整条清空。
+
+  判据用 `SelectionText`（读的是编辑器真值那套路径），不用镜像字段。 }
+procedure TestSelectionReanchors;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Snap: TSessionSnapshot;
+  LRow: Integer;
+  LBefore: string;
+begin
+  { ── ① 块还在、行号平移 ── }
+  Sess := MakeMermaidThenTextSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LRow := RowWith(B, 'TAILTEXT');
+  CheckTrue(LRow >= 0, 'tail text row located');
+  Sess.ApplyMouse(mkDown, mbLeft, 1, LRow, 7000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 8, LRow, 7010);
+  Sess.ApplyMouse(mkUp, mbLeft, 8, LRow, 7020);
+  LBefore := Sess.SelectionText;
+  CheckTrue(System.Length(LBefore) > 0, 'selection made on the tail block');
+  { 折叠 mermaid 块：art 多行 → 1 行摘要，其后那一块整体上移。世代递增
+    （SetMermaidFoldKeys → RecomputeTotal → Inc(FGen)）。 }
+  Sess.ToggleMermaidFold('graph TD'#10'  A --> B'#10);
+  Sess.Render(B);
+  CheckTrue(RowWith(B, 'TAILTEXT') < LRow,
+    'tail block moved up after the mermaid block folded');
+  CheckEqual(LBefore, Sess.SelectionText,
+    'selection follows its text across the shift');
+  B.Free;
+  Sess.Free;
+
+  { ── ② 块没了（换文档）⇒ 整条清空 ── }
+  Sess := MakeMermaidThenTextSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  LRow := RowWith(B, 'TAILTEXT');
+  Sess.ApplyMouse(mkDown, mbLeft, 1, LRow, 8000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 8, LRow, 8010);
+  Sess.ApplyMouse(mkUp, mbLeft, 8, LRow, 8020);
+  CheckTrue(System.Length(Sess.SelectionText) > 0, 'selection made before the swap');
+  Snap := Default(TSessionSnapshot);
+  SetLength(Snap.Messages, 1);
+  Snap.Messages[0].Id := 'other';
+  Snap.Messages[0].Role := mrAssistant;
+  SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkText;
+  Snap.Messages[0].Parts[0].Text := 'OMEGA-OMEGA-OMEGA';
+  Sess.SetSnapshot(Snap);
+  Sess.Render(B);
+  CheckEqual('', Sess.SelectionText,
+    'selection dropped when its block is gone');
+  B.Free;
+  Sess.Free;
+
+  { ── ③ 选区所在块自己被折叠 ⇒ 块内行越出本块，必须整条清掉 ── }
+  { 这条钉的是 `ResolveBlockRow` 里「解算出来的行**仍属本块**」那道检查。
+    去掉它就只剩全局行数上界：折叠后 art（多行）塌成 1 行摘要，块内行号
+    越出本块、落进**后面的块**，解算照样「成功」⇒ 选区被悄悄挪到另一段
+    完全无关的文字上——比直接失败更坏。只判上界时这条会红。 }
+  Sess := MakeMermaidThenTextSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { art 的第 2 行（探针实测 box 的 │A│ 行可选，块头行不可选） }
+  LRow := RowWith(B, 'A│');
+  CheckTrue(LRow >= 0, 'mermaid art row located');
+  Sess.ApplyMouse(mkDown, mbLeft, 1, LRow, 9000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 6, LRow, 9010);
+  Sess.ApplyMouse(mkUp, mbLeft, 6, LRow, 9020);
+  CheckTrue(System.Length(Sess.SelectionText) > 0, 'selection made inside the art');
+  Sess.ToggleMermaidFold('graph TD'#10'  A --> B'#10);
+  Sess.Render(B);
+  CheckEqual('', Sess.SelectionText,
+    'selection dropped when its own block collapsed');
+  B.Free;
+  Sess.Free;
+end;
+
 begin
   T := TTestSuite.Create('tui sel session (M13 S13b)');
   T.Test('mouse drag select', @TestMouseDrag);
@@ -907,6 +1043,7 @@ begin
   T.Test('mermaid node hover + highlight (k47)', @TestNodeHover);
   T.Test('mid-session drag export (k49)', @TestMidSessionDragExport);
   T.Test('scrolled selection highlight (t13e)', @TestScrolledSelectionHighlight);
+  T.Test('selection re-anchors on content change (t13p)', @TestSelectionReanchors);
 
   if not T.Run then
     Halt(1);
