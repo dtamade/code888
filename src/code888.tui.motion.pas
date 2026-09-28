@@ -4,7 +4,15 @@ unit code888.tui.motion;
  * M13 S16a — 动画纯函数层（UX.md §1）：时间驱动颜色/字符动画。
  *
  * 时钟 = AppLoop OnTick（与选区同注入源）；本单元全部纯函数、无 IO。
- * 预算：kMotionMaxRows=8、kMotionFps=15（grok 30fps 收紧版）；
+ * 预算：kMotionFps=15（grok 30fps 收紧版）。**卡节拍，不卡行数**——
+ * t13i 退役 `kMotionMaxRows`/`MotionFrameOK`：三仓一致（codex 只有
+ * `MAX_ANIMATION_FPS=60`、opencode 只有 `maxFps=30`，grok-build 的
+ * `PaintedAnimations{spinner,blink}` 是**布尔**且头注写死「投影但未绘制的
+ * 行不计入」），**没有一家给「同时动画的行数」设上限**；行数上限要成立得有
+ * 逐行动画登记点 + 淘汰序，本仓唯一逐帧变样式的面是状态行
+ * （`view.status.pas`，`ALayout.Status.Y` 固定容器行），既不可淘汰也不滚动。
+ * 留一个零调用点、名字却断言着一条没有实现的策略，比没有更坏——后来人 grep
+ * 到它会以为预算在生效。详见 UX.md §1.4。
  * 颜色混合复用 core ColorInterp（RGB 线性插值，任一端非 RGB 退化）。
  *}
 
@@ -18,8 +26,8 @@ uses
   nextpas.core.tui.color;
 
 const
-  { 动画预算（UX.md §1.1/§1.4；单源 CODE888_MOTION_*） }
-  kMotionMaxRows = CODE888_MOTION_MAX_ROWS;
+  { 动画预算（UX.md §1.1/§1.4；单源 CODE888_MOTION_*）。
+    t13i：只剩帧率上限——「动画行数上限」已退役，理由见单元头注。 }
   kMotionFps = CODE888_MOTION_FPS;
 
   { spinner 帧序列（无真彩回退的纯字符动画；单源 CODE888_TUI_SPINNER_COUNT） }
@@ -54,11 +62,6 @@ function ShimmerScan(AFrame: QWord; APeriod: Double = 2.0): Single;
 
 { 呼吸明暗（流式光标 ▍；1s 周期 cos 明暗） }
 function BreathingT(AFrame: QWord; APeriod: Double = 1.0): Single;
-
-{ 动画帧门：活动行动画行 ≤ kMotionMaxRows 才允许新增动画（K2.4c 分名：动画域称 Frame，
-  Budget 一词只留计费域，旧名 MotionBudgetOK 保留一版本转发） }
-function MotionFrameOK(AActiveRows: Integer): Boolean;
-function MotionBudgetOK(AActiveRows: Integer): Boolean; deprecated 'use MotionFrameOK';
 
 implementation
 
@@ -121,16 +124,6 @@ begin
   { 循环呼吸：0 暗 → 半周期最亮 → 周期末回暗（0.5*(1-cos 2πt)）}
   Result := 0.5 * (1.0 - Cos(2.0 * PI_VALUE *
     MotionFrame(AFrame, APeriod * kMotionFps, 0.0)));
-end;
-
-function MotionFrameOK(AActiveRows: Integer): Boolean;
-begin
-  Result := AActiveRows <= kMotionMaxRows;
-end;
-
-function MotionBudgetOK(AActiveRows: Integer): Boolean;
-begin
-  Result := MotionFrameOK(AActiveRows);
 end;
 
 end.

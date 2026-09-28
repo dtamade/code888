@@ -80,16 +80,6 @@ begin
       'scan range invariant');
 end;
 
-{ 动画帧门：上限内允许，超限拒绝（K2.4c 分名：MotionFrameOK 为正名，MotionBudgetOK 为一版本转发） }
-procedure TestBudget;
-begin
-  CheckTrue(MotionFrameOK(0), 'zero rows ok');
-  CheckTrue(MotionFrameOK(kMotionMaxRows), 'at limit ok');
-  CheckTrue(not MotionFrameOK(kMotionMaxRows + 1), 'over limit rejected');
-  CheckTrue(MotionBudgetOK(0), 'legacy forward ok');
-  CheckTrue(not MotionBudgetOK(kMotionMaxRows + 1), 'legacy forward rejects');
-end;
-
 begin
   T := TTestSuite.Create('tui motion (M13 S16a)');
   T.Test('frame advance', @TestFrame);
@@ -97,7 +87,6 @@ begin
   T.Test('palette cache', @TestPalette);
   T.Test('spinner frames', @TestSpinner);
   T.Test('shimmer + breath', @TestScan);
-  T.Test('budget gate', @TestBudget);
   if not T.Run then
     Halt(1);
 end.

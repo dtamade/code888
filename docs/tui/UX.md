@@ -11,7 +11,8 @@
 2. **代码块可读**：语法级高亮 + 极性安全（换主题依然可读）+ 行级增量缓存（性能达标）。
 3. **一切可复用**：样式/行流/组件/布局四层复用——新面板 = 拼装组件，新块 = 注册渲染器。
 4. **slash 有高级感**：分组/图标/描述/fuzzy 命中高亮/Tab 补全——比三仓更精致的命令面。
-5. **选择与体验正交**：选择优先于动画（选区激活暂停动画），高亮叠加于语法色。
+5. **选择与体验正交**：高亮叠加于语法色且**不依赖动画**——本仓动画面与选区
+   零重叠，选区激活不暂停任何东西（t13i 三仓对照定案，见 §1.5）。
 
 ## 1. 动画系统
 
@@ -30,16 +31,26 @@
   （66ms × 15 = 990µs，刻意不整除）。此前无任何东西布请求，节拍塌到 2000ms，
   实测 spinner 每 2s 倒跳 2 格、shimmer/呼吸恒为相位 0；机制与证据见
   PERFORMANCE.md §4.2.1。
-- **预算**：动画行数上限 `kMotionMaxRows = 8`；帧率上限 `kMotionFps = 15`
-  （grok 默认 30fps「smoother but more CPU」——我们预算更紧，config.rs 对照）；
-  动画总成本 ≤ 渲染预算 20%（PERFORMANCE.md 约束）。
-- **交互优先**：选区激活/scrollback 焦点 → 动画暂停（或降到 4fps）；
-  动画行不遮挡光标。⚠ **未接线**：`SessionViewAnimGate` 当前只读
-  `AnimEnabled ∧ ¬ScrollDrag ∧ TurnActive` 三项，**不含选区**；本条与 §5
-  「选区激活 → 全动画暂停」均尚未实现（见 §1.5）。
+- **预算**：**只卡节拍**——帧率上限 `kMotionFps = 15`（grok 默认 30fps
+  「smoother but more CPU」——我们预算更紧，config.rs 对照）；动画总成本
+  ≤ 渲染预算 20%（PERFORMANCE.md 约束）。**不卡动画行数**：`kMotionMaxRows=8`
+  与判据 `MotionFrameOK` 已于 t13i 退役（三仓皆无行数上限，理由见 §1.4）。
+- **交互优先**：动画行**永不遮挡光标**——本仓动画面是状态行（固定容器行），
+  选区在 scrollback 正文，两者零重叠，结构性满足，无需运行时判据。
+  **选区激活不暂停动画**（t13i 三仓对照后的定案，见 §1.5）。真实存在的
+  交互抑制只有一条：拖拽滚动条期间停动画（`SessionViewAnimGate` 的
+  `¬ScrollDrag`）——此时用户手在滑块上，视觉噪声是真的。
 - **可关**：`/animations`（或 config）；关闭时退化为静态样式/字符提示。
   门谓词已接线（关 → 不布帧请求，空闲 CPU 回到 0.5 tick/s），但 `/animations`
   命令本身尚未落地。
+- **关闭后的静态回退已核实（t13i）**：本仓唯一调用点是状态行，关掉后画的是
+  **纯 Dim 文本、无 spinner 字形、无 shimmer 扫描带、无 `▍` 光标**。这与 codex
+  状态行逐字一致（`ReducedMotionIndicator::Hidden => None`，`motion.rs:46`；
+  断言 `renders_without_spinner_when_animations_disabled`，
+  `status_indicator_widget.rs:393-415`）+ 其 shimmer 的 `MotionMode::Reduced`
+  纯文本分支（`motion.rs:56-60`）。**按调用点分别指定回退**是三家共识：codex
+  三套（无字形 / 静态 `•` / 纯文本）、opencode 两套（`⋯` / `[⋯]`），
+  无一用单一全局回退。
 
 ### 1.2 颜色缓动基础设施（core 反哺候选）
 
@@ -60,22 +71,41 @@ TMotionPalette = record  ... end;
 
 ### 1.3 内置动画清单
 
-| 动画 | 触发 | 表现 | 预算 |
-|------|------|------|------|
-| 流式光标 | 流式输出中 | `▍` 呼吸（1s 周期 cos 明暗） | 1 行 |
-| 状态 shimmer | running | 状态文本微光扫描（2s 周期，band=5；codex shimmer 语义） | 1 行 |
-| 新消息 fade | 消息块进入 | accent 30% → 正常（2s ease-in-out） | ≤ 当前流式块 |
-| 新内容指示 | follow 时新行到达 | `▼ N new` 闪 2 次后静态 | 1 行 |
-| 运行中 spinner | 工具运行 | `⠋⠙⠹` 8 帧字符动画（无真彩回退） | 1 行 |
+**落点一栏是 t13i 实测的真相**：全仓逐帧变样式的只有状态行，所以前三个动画
+（流式光标 / 状态 shimmer / spinner）**同处一行**、共用一个动画门；后两个
+（新消息 fade / 新内容指示）**尚未实现为动画**（`▼ N new` 只有静态文本）。三行
+同时动的极限就是 1，`kMotionMaxRows` 自然永不触发——这正是它被退役的实测依据。
+
+| 动画 | 触发 | 表现 | 落点 | 状态 |
+|------|------|------|------|------|
+| 流式光标 | 流式输出中 | `▍` 呼吸（1s 周期 cos 明暗） | 状态行 | ✅ 已实现 |
+| 状态 shimmer | running | 状态文本微光扫描（2s 周期，band=5；codex shimmer 语义） | 状态行 | ✅ 已实现 |
+| 运行中 spinner | 工具运行 | `⠋⠙⠹⠸⠼⠴⠦⠧` 8 帧字符动画（无真彩回退） | 状态行 | ✅ 已实现 |
+| 新消息 fade | 消息块进入 | accent 30% → 正常（2s ease-in-out） | — | ❌ 未实现 |
+| 新内容指示 | follow 时新行到达 | `▼ N new` 闪 2 次后静态 | — | ❌ 未实现（静态文本在） |
 
 ### 1.4 性能（与 S5 增量框架）
 
 - 动画行 = 每帧重算该行样式并写 buffer（S5 行缓存按帧失效）；
   静态行零成本。
-- `kMotionMaxRows=8` 超限 → 最老动画行立即定格（不排队、不抢占）。⚠ **未接线**：
-  判据 `MotionFrameOK(AActiveRows)`（及旧名转发 `MotionBudgetOK`）在
-  `src/` 内**零调用点**，是死代码；且「动画行数」的计数面尚不存在（状态行是
-  单行固定动画，不经过逐行预算）。见 §1.5。
+- **动画面就是一行，且是固定容器行**（t13i 实测）：全仓逐帧变样式的 cell 只有
+  状态行那两处（`view.status.pas` 呼吸底色 + 呼吸 `▍`，都在 `ALayout.Status.Y`）。
+  它不滚动、不可淘汰、不参与逐行预算——「动画行数上限 8，超限定格最老行」这条
+  策略在本仓**没有承载面**。**已退役** `kMotionMaxRows` / `MotionFrameOK` /
+  旧名转发 `MotionBudgetOK`。
+- **三仓对照（t13i 逐条查证）**：codex 唯一的动画量级常量是
+  `MAX_ANIMATION_FPS=60.0` 与 `MAX_PET_FRAMES=256`（`pets/model.rs:29-30`），
+  **不数行**；opencode 只有全局 `maxFps=30`（`bg-pulse.tsx:76-87`），
+  `MAX_ANIM|ANIM_BUDGET|activeRows|animatedRows` 全零命中；grok-build 的
+  `PaintedAnimations{spinner,blink}` 是**布尔**，头注写死「投影但未绘制的行不
+  计入」（`dashboard/animation.rs:1-8,27-30`），动画集合本身无界
+  （`scrollback/state/mod.rs:64,69`）。**三家一致：卡节拍，不卡行数。**
+- **超限时三家的统一策略是「视口剔除 + 全局节奏降级」，不是拒绝/丢弃/截断**：
+  codex `pager_overlay.rs:812`；grok-build `needs_animation()`（`state/mod.rs:
+  477-479`，注释原话「Redrawing an otherwise static screen at ~30fps is pure
+  waste: the frame diff would be empty」）+ `TickDemand::{Fast,Slow,None}` /
+  `SLOW_TICK_INTERVAL=83ms`。**视口剔除对本仓不适用**：唯一动画行是固定容器行，
+  恒在视口内。
 - 实测代价（`probe_cost`，40 条消息深 scrollback，`Sess.Render` +
   `TLoopRenderCache.Store`）：152×36 **0.92ms/帧**、200×50 **1.61ms/帧**
   → 66ms 节拍折合单核 1.4% / 2.4%。
@@ -85,8 +115,8 @@ TMotionPalette = record  ... end;
 | 条目 | 文档位置 | 现状 | 证据 |
 |------|----------|------|------|
 | 动画节拍 | §1.1 | ✅ 已接线（t13d） | PERFORMANCE.md §4.2.1 |
-| 行数预算冻结 | §1.1 / §1.4 | ❌ 死代码 | `MotionFrameOK` 在 `src/` 零调用点 |
-| 选区激活 → 动画暂停 | §1.1 / §5 | ❌ 未实现 | `SessionViewAnimGate` 无选区入参 |
+| 行数预算冻结 | §1.1 / §1.4 | ✅ 已退役（t13i） | 无承载面 + 三仓皆无行数上限；常量与判据一并删除，§1.4 改写为「只卡节拍」 |
+| 选区激活 → 动画暂停 | §1.1 / §5 | ❌ **规则本身被三仓否决**（t13i） | codex 无自绘选区、opencode 动画照跑、grok-build 反向（选区**加**快 tick）；本仓动画行固定在状态行、与选区零重叠，暂停即在用户最需要进度时把进度掐掉 |
 | `/animations` 命令 | §1.1 | ❌ 未落地 | 门谓词已接线，命令面无 |
 | 呼吸光标周期 1s | §1.3 | ⚠ 相位量化混叠风险 | 相位经 `Trunc(sec×fps)` 量化成帧号再取 `frac(idx/周期帧)`；整秒节拍必冻结（66ms 已规避，改节拍需复核） |
 
@@ -165,7 +195,7 @@ end;
 
 | 深化点 | 规则 |
 |--------|------|
-| 选择 vs 动画 | 选区激活 → 全动画暂停（4fps 降频）；选区内行高亮优先于动画色 |
+| 选择 vs 动画 | **互不干涉**（t13i 定案）：动画面是状态行固定容器行，选区在 scrollback 正文，零重叠，选区激活**不**暂停动画。三仓印证：codex 无自绘选区；opencode 动画照跑直接重绘覆盖；grok-build 反向——活动选区是**加**快 tick 的理由（`app_view.rs:5697`），因为它的选区高亮本身是 150ms 过期定时器（`agent_view/selection.rs:46-59`）。codex 唯一「冻结整屏保选区」（`onboarding_screen.rs:224-231`）门控于登录页可复制码，**不是**选区信号 |
 | 选择 vs 语法色 | 反色覆盖在语法色之上（语法色不干扰选区可读性） |
 | 双击语义 | 扩展到代码 token 边界（字符串/标识符整体选中；P2-6 之上） |
 | 复制格式 | 纯文本（默认）；富文本（ANSI 保留）列为可选（未决） |
@@ -176,14 +206,18 @@ end;
 
 | 维度 | grok | opencode | codex | 我们 |
 |------|------|----------|-------|------|
-| 动画 | fade/blend + 30fps 配置 | 前端过渡 | shimmer（cos 扫描）+ pets | **预算受限（≤8 行/15fps）+ 交互暂停 + 可关** |
+| 动画 | fade/blend + 30fps 配置 | 前端过渡 | shimmer（cos 扫描）+ pets + `MAX_ANIMATION_FPS=60` | **节拍受限（15fps）+ 拖拽期抑制 + 可关**（三仓皆不卡行数） |
 | 高亮 | syntect + polarity_safe | shiki（web） | syntect | **轻量内置引擎 + 极性安全 + 行级缓存**（无 C 依赖） |
 | slash | —（无命令面） | 命令式输入 | bottom_pane 列表 | **分组/图标/描述/fuzzy 高亮/Tab 补全** |
 | 复用 | 渲染配置 | 组件树 | Renderable trait | **四层复用（样式/行流/组件/布局）** |
 
 超越点：
-1. **动画预算治理**（行数上限 + fps 上限 + 交互暂停 + 可关）——三仓只有 codex
-   `animations_enabled` 一个开关，无预算治理。
+1. **动画节拍治理**（fps 上限 + 拖拽期抑制 + 可关）——**t13i 订正超越点 1**：
+   原写「行数上限 + fps 上限 + 交互暂停 + 可关」，其中**行数上限与选区暂停
+   两条都站不住**：三仓一致不卡行数（§1.4），选区暂停无人做且 grok-build
+   反向（§5）。真正可超越 codex 的是**关掉动画后按调用点分别给静态回退**——
+   codex 三套回退各调用点自选（`motion.rs:46-47,56-60`：无字形 / 静态 `•` /
+   纯文本），opencode 两套（`⋯` / `[⋯]`），无一用单一全局回退。
 2. **极性安全**（grok 有但映射硬编码；我们做成主题字段随主题走）。
 3. **slash fuzzy 命中高亮 + 分组粘性头**——三仓命令面均为简单列表。
 4. **四层复用**：codex trait 只复用了「渲染单元」；我们样式/行流/组件/布局四层

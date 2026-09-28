@@ -288,7 +288,7 @@ Wave 0  hygiene 与门禁（E1/P3/D1-gate）——无前置，低风险，全后
 - 问题：Budget 三义碰撞（计费 `WeightedTokens/Deduct`、显示 `FormatTokensCompact`、动画 `motion.pas:59 MotionBudgetOK`）。
 - 根因：命名未分区。
 - 目标形态：计费/显示/动画三名分区。
-- 整改方案：`WeightedTokens/Deduct` 保留计费；`FormatTokensCompact` 保留显示；`MotionBudgetOK` 改名 `MotionFrameOK`（或等价非 Budget 名），grep 全仓调用方同步。已落地：`MotionFrameOK` 为正名，`MotionBudgetOK` 保留一版本 deprecated 转发（`motion.pas`），门测双断言（正名三态 + 旧名转发两态）；生产调用方零命中旧名（`grep MotionBudgetOK src` 仅单元自身 + Plan/registry 文档）。
+- 整改方案：`WeightedTokens/Deduct` 保留计费；`FormatTokensCompact` 保留显示；`MotionBudgetOK` 改名 `MotionFrameOK`（或等价非 Budget 名），grep 全仓调用方同步。已落地：`MotionFrameOK` 为正名，`MotionBudgetOK` 保留一版本 deprecated 转发（`motion.pas`），门测双断言（正名三态 + 旧名转发两态）；生产调用方零命中旧名（`grep MotionBudgetOK src` 仅单元自身 + Plan/registry 文档）。**t13i 终态订正**：两个函数连同 `kMotionMaxRows`/`CODE888_MOTION_MAX_ROWS` 一并**退役**——判据在 `src/` 内零调用点，且「动画行数上限」这条策略在本仓无承载面（唯一逐帧变样式的面是状态行固定容器行，不可淘汰不滚动），三仓对照亦一致不卡行数（UX.md §1.4）。命名分区的目标因此**更强地**达成：动画域现在一个 `Budget` 字都没有。
 - 涉及范围：shared.tokens、tui.motion、调用方文档与门测名、tests。
 - API/架构调整：动画预算改名 + 一版本转发。
 - 实现顺序：见 §2 总序，同 Wave 内按 K 编号顺序执行（K2.4a→K2.4b→K2.4c）。
@@ -296,7 +296,7 @@ Wave 0  hygiene 与门禁（E1/P3/D1-gate）——无前置，低风险，全后
 - 测试与验证：分名后双断言（`test_motion` 6/6：正名零行/限行/超限 + 旧名转发）；`make test-runtime test-tui` 绿（实测：test_steer 10/10 含新增 `TestK23BoundedParity`——steer cap/jobs cap 双钉 8 + steer 有界丢最旧 vs queue 无界增长分野）。
 - 性能要求：无（纯函数改名零开销）。
 - 兼容性/迁移影响：改名同步文档与门测名；旧名保留一版本转发后删除（删除列为后继）。
-- 完成标准：`Budget` 串只指计费（`grep Budget` 人工复核：动画生产名已无 Budget）；动画名不含 Budget（`MotionFrameOK`）。
+- 完成标准：`Budget` 串只指计费（`grep Budget` 人工复核：动画生产名已无 Budget）；动画名不含 Budget（`MotionFrameOK`）。**t13i 后**：动画域已无该名，判据整体退役（见上）。
 - 完成标准：镜像实现体删除；计时双实现删除；`Budget` 串只指计费（`grep Budget` 人工复核）。
 
 ## 6. Wave 3 — provider 收敛

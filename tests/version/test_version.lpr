@@ -76,7 +76,6 @@ begin
   CheckTrue(CODE888_MERMAID_MAX_WIDTH = 100, 'mermaid width 100');
   CheckTrue(CODE888_MERMAID_MAX_NODES = 128, 'mermaid nodes 128');
   CheckTrue(CODE888_MERMAID_MAX_EDGES = 512, 'mermaid edges 512');
-  CheckTrue(CODE888_MOTION_MAX_ROWS = 8, 'motion 8 rows');
   CheckTrue(CODE888_MOTION_FPS = 15, 'motion 15fps');
 end;
 

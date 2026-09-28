@@ -61,15 +61,14 @@ const
   CODE888_SSE_ERR_SETTLE_MS = 5000;
   // SSE idle 看门狗：超此毫秒无块即终端错误（缺省；总 10min 上限内，防滴流挂死）
   CODE888_SSE_IDLE_TIMEOUT_MS = 120000;
-  // mermaid/动效渲染预算（复用单源：mermaid 100×24×4/128/512/2M，motion 8行/15fps 锚 grok）
+  // mermaid/动效渲染预算（复用单源：mermaid 100×24×4/128/512/2M，motion 15fps 锚 grok）
   CODE888_MERMAID_MAX_WIDTH = 100;
   CODE888_MERMAID_LABEL_WIDTH = 24;
   CODE888_MERMAID_LABEL_LINES = 4;
   CODE888_MERMAID_MAX_NODES = 128;
   CODE888_MERMAID_MAX_EDGES = 512;
   CODE888_MERMAID_MAX_CELLS = 1 shl 21;
-  CODE888_MOTION_MAX_ROWS = 8;
-  CODE888_MOTION_FPS = 15;
+  CODE888_MOTION_FPS = 15;   // 动效节拍上限（t13i：三仓一律卡节拍不卡行数，见 UX.md §1.4）
   // TUI 布局断点与容器预算（复用单源：布局 80/16/48/2/1/44/24/80 与容器 12/2/1/4，锚 LAYOUT.md §2）
   CODE888_LAYOUT_W_NARROW = 80;
   CODE888_LAYOUT_H_SHORT = 16;
