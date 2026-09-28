@@ -192,12 +192,33 @@ type
     peoPass = 落编辑器与后续键路；其余为唯一执行动作。 }
   TSessionPreEditKeyOp = (peoPass, peoNavPrev, peoNavNext,
     peoJumpFirst, peoJumpLast, peoScrollUp, peoScrollDown,
-    peoScrollTop, peoScrollBottom, peoPasteImage);
+    peoScrollTop, peoScrollBottom,
+    { t13q：Ctrl+V 从「只贴图片」扩成「贴系统剪贴板文本，文本为空或形如
+      图片路径时再落到图片链」——键位与判据都只有一个，名字跟着语义走。 }
+    peoPasteSystem,
+    { t13q：Ctrl+C / Ctrl+X —— **仅在编辑器确有选区时**才截胡。三仓对照：
+      codex（Ctrl+C = 中断/退出）、grok（Ctrl+C = 有草稿则清草稿、空则交还
+      上层）**都没有把 Ctrl+C 绑复制**；只有 opencode 在分发层做「有选区就
+      复制并 stopPropagation，否则落回 prompt.clear」
+      （`util/selection.ts:53-60`）。本仓取的就是这一条：**不抢按键定义、
+      只在有东西可复制时截胡**，没有选区的 Ctrl+C 照旧穿到编辑器（空操作），
+      既不改变现状也不吞键。 }
+    peoCopySelection, peoCutSelection,
+    { t13q：Ctrl+C 阶梯的第二级——无选区但 turn 在飞 ⇒ 中断。改前这条**完全
+      不存在**（`efCancelRun` 只有 `/cancel` 与 Esc→etTask 两个来源），而
+      `LAYOUT §6` 明写「Ctrl+C 语义不随焦点变化：始终 = 中断当前运行」——
+      文档承诺过、实现没做。锚 codex `should_interrupt_running_task`
+      （`bottom_pane/mod.rs:1420`）与 grok 的三态阶梯
+      （`prompt_widget/mod.rs:1796-1803`：草稿非空→清草稿、空→交还上层交
+      给中断）。第三级（无选区且无 turn）落 peoPass，穿到编辑器做空操作。 }
+    peoInterrupt);
 
 { 编辑器前导航决策（const 事件/空态零拷贝只读；Alt/Ctrl 修饰优先于
-  空输入滚动，顺序与旧内联分支一致；坏参收敛 peoPass）。 }
+  空输入滚动，顺序与旧内联分支一致；坏参收敛 peoPass）。AHasSel = 编辑器
+  当前是否有选区（Ctrl+C/X 的截胡前提，见枚举处注）；ATurnActive = turn 在飞
+  （Ctrl+C 阶梯第二级的前提）。 }
 function SessionPreEditKeyOp(const AEv: TKeyEvent;
-  AComposerEmpty: Boolean): TSessionPreEditKeyOp;
+  AComposerEmpty, AHasSel, ATurnActive: Boolean): TSessionPreEditKeyOp;
 
 { 编辑直达动作（taTypeChar/taBackspace/taComposerMove 走 core editor，
   不经 dispatch 文本双写；其余 False）。 }
@@ -726,7 +747,7 @@ begin
 end;
 
 function SessionPreEditKeyOp(const AEv: TKeyEvent;
-  AComposerEmpty: Boolean): TSessionPreEditKeyOp;
+  AComposerEmpty, AHasSel, ATurnActive: Boolean): TSessionPreEditKeyOp;
 begin
   { S39：Alt+↑/↓ 根级树导航（面板开时 ↑↓ 留面板，故本分支在面板之后）。 }
   if (AEv.Code in [kcUp, kcDown]) and (kmAlt in AEv.Modifiers) then
@@ -760,10 +781,42 @@ begin
     else
       Exit(peoScrollBottom);
   end;
-  { 刀 58：Ctrl+V 系统剪贴板位图直粘（无论有无图都吞键）。 }
+  { t13q：Ctrl+C / Ctrl+X。**三级阶梯**，逐级更不可逆的排在后面：
+
+      ① 有选区  → 复制（选区是最近、最局部、后果最小的对象，与 t13n 的
+         Esc 选区段同一条原则；锚 opencode `util/selection.ts:53-60`
+         的「有选区就复制并 stopPropagation」）
+      ② 无选区 + turn 在飞 → 中断（`LAYOUT §6` 承诺过、此前**完全没有**
+         实现的那条；锚 codex `should_interrupt_running_task` + grok
+         三态阶梯）
+      ③ 无选区 + 无 turn → peoPass，穿到编辑器做空操作（**不抢按键定义**：
+         三仓都没有把 Ctrl+C 单纯绑成复制，我们也不改键位表的语义）
+
+    修饰键必须**恰好**是 Ctrl：Shift+Ctrl+C 之类不截，免得吃掉用户的其他
+    组合（core 的 HandleKey 只看 kmCtrl in Modifiers，但那是编辑器内部的
+    既有语义，本段要与它区分开）。 }
+  if (AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
+     (AEv.Modifiers = [kmCtrl]) and
+     ((AEv.Ch = Ord('c')) or (AEv.Ch = Ord('C'))) then
+  begin
+    if AHasSel then
+      Exit(peoCopySelection);
+    if ATurnActive then
+      Exit(peoInterrupt);
+  end;
+  { t13q：Ctrl+X —— 有选区才剪切，其余落编辑器（core CutSelection 自带
+    无选区空操作）。 }
+  if AHasSel and (AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
+     (AEv.Modifiers = [kmCtrl]) then
+    case AEv.Ch of
+      Ord('x'), Ord('X'):
+        Exit(peoCutSelection);
+    end;
+  { t13q：Ctrl+V 系统剪贴板直粘——先文本、文本不可用时落图片链（无论有
+    没有都吞键，保持刀 58 的旧语义：键位归本仓，不透给终端）。 }
   if (AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
      (AEv.Ch = Ord('v')) then
-    Exit(peoPasteImage);
+    Exit(peoPasteSystem);
   Result := peoPass;
 end;
 

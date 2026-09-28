@@ -174,6 +174,7 @@ implementation
 
 uses
   nextpas.core.text.utf8,
+  code888.tui.app.status,
   code888.tui.session.input;
 
 procedure TKeyRouteCtl.EditorDispatch(const AMsg: TTuiMsg;
@@ -605,7 +606,8 @@ function TKeyRouteCtl.KeyPreEdit(const AEv: TKeyEvent;
 begin
   AHandled := True;
   Result := 0;
-  case SessionPreEditKeyOp(AEv, FState^.Composer.Input.Text = '') of
+  case SessionPreEditKeyOp(AEv, FState^.Composer.Input.Text = '',
+    FEditor.HasSelection, TuiTurnActive(FState^.Status.State)) of
     peoPass:
       begin
         AHandled := False;   { 无前导航判据 → 落编辑器/全局键路 }
@@ -627,11 +629,25 @@ begin
       Exit(FDispatch(TuiMsgSimple(taScrollTop), AEffects));
     peoScrollBottom:
       Exit(FDispatch(TuiMsgSimple(taScrollBottom), AEffects));
-    peoPasteImage:
+    peoPasteSystem:
       begin
-        FPaste.TryPasteClipboardImage;
+        FPaste.PasteSystemClipboard;
         Exit(0);
       end;
+    peoCopySelection:
+      begin
+        FPaste.CopySelectionToClipboard;
+        Exit(0);
+      end;
+    peoCutSelection:
+      begin
+        FPaste.CutSelectionToClipboard;
+        Exit(0);
+      end;
+    peoInterrupt:
+      { t13q：Ctrl+C 阶梯第二级（无选区 + turn 在飞 ⇒ 中断）。与 Esc→etTask
+        走同一个 taCancel 动作 ⇒ 同一条 efCancelRun 出口，不新开旁路。 }
+      Exit(FDispatch(TuiMsgSimple(taCancel), AEffects));
   end;
 end;
 

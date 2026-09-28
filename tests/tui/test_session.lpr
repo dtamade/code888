@@ -35,6 +35,7 @@ uses
   code888.tui.render,
   code888.tui.img,
   code888.tui.clipimage,
+  code888.tui.cliptext,
   code888.tui.app,
   code888.tui.port,
   code888.tui.app.view,
@@ -1934,6 +1935,19 @@ begin
   Result := GTestClipBytes;
 end;
 
+{ t13q：剪贴板**文本**链的注入点与生产链隔离开关。本用例只验图片，所以文本链
+  必须**显式置空**——不置的话它会去读这台机器真实的剪贴板（本机上第一次跑
+  就真读到了内容，`clipboard bitmap becomes placeholder` 直接红成一段不相干
+  的文字）。任何新增的剪贴板生产链都有这个风险，**每个碰 Ctrl+V 的用例都要
+  显式处置它**，不能指望「机器上恰好没有剪贴板」。 }
+var
+  GTestClipText: string;
+
+function FakeClipboardText: string;
+begin
+  Result := GTestClipText;
+end;
+
 { K66 流式渐进：UpdateStreamingTail(AThink, AText) 注入 → 转录尾块出现
   （thinking 通道同样驱动）；清空恢复；SetSnapshot 重投影保留在飞尾 }
 procedure TestStreamingTail;
@@ -2078,8 +2092,11 @@ begin
   try
     Th := TuiThemeBuild(ttGrokNight);
     GClipboardImageReader := @FakeClipboardImage;
+    GClipboardTextReader := @FakeClipboardText;
+    code888.tui.cliptext.GClipboardProdDisabled := True;  { t13q 文本链隔离 }
     try
       GTestClipBytes := LPng;
+      GTestClipText := '';
       Sess := TuiSession.Create(Th);
       try
         Sess.ApplyEvent(KeyCharEvent(Ord('v'), [kmCtrl]).Key, Fx);
@@ -2114,7 +2131,9 @@ begin
       { reader 未注入回退 → 生产链静默（GClipboardProdDisabled 隔离桌面
         会话：DISPLAY 在位且剪贴板含图时 wl-paste/xclip 会真实成功） }
       GClipboardImageReader := nil;
-      GClipboardProdDisabled := True;
+      GClipboardTextReader := nil;    { t13q：Ctrl+V 先走文本链，见上注 }
+      code888.tui.clipimage.GClipboardProdDisabled := True;
+      code888.tui.cliptext.GClipboardProdDisabled := True;
       Sess := TuiSession.Create(Th);
       try
         Sess.ApplyEvent(KeyCharEvent(Ord('v'), [kmCtrl]).Key, Fx);
@@ -4960,6 +4979,127 @@ begin
   Cap.Free;
 end;
 
+{ t13q：composer 的剪贴板**双向**链路。改前读入侧只有图片、写出侧根本不接
+  编辑器选区——core 的 `IInputEditor` 明写「选区读写(宿主剪贴板集成用)」的
+  `HasSelection`/`SelectedText`/`DeleteSelected` 在 src/ 里零调用点，于是
+  ① 从浏览器复制一段文字、Ctrl+V：键被纯图片分支吃掉、去读图片、静默返回空；
+  ② 输入框里选中一段、Ctrl+C：复制停在编辑器内部缓冲区，粘不到别处。
+
+  走真路径（真实按键 → 键路决策 → 键段执行 → 编辑器），剪贴板两侧都用注入点
+  （文本注入点 + 图片注入点 + 生产链隔离开关，见上注）。
+
+  剪贴板写出用 `CopySink` 捕获——那是仓里既有的测试缝（`TClipOpCtl.Copy` 的
+  ckeSink 分支），不新造 latch。 }
+procedure TestComposerClipboard;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  Cap: TCopyCapture;
+  St: TTuiStatusInfo;
+  LBig: string;
+begin
+  { ── 读入：Ctrl+V 贴文本 ── }
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  GClipboardImageReader := @FakeClipboardImage;
+  GClipboardTextReader := @FakeClipboardText;
+  code888.tui.cliptext.GClipboardProdDisabled := True;
+  code888.tui.clipimage.GClipboardProdDisabled := True;
+  GTestClipBytes := nil;
+  GTestClipText := 'pasted text';
+  try
+    Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('v'), [kmCtrl]).Key, Fx);
+    CheckEqual('xpasted text', Sess.EditorContent, 'ctrl+v pastes clipboard text');
+    { 工具补的尾随换行必须剥掉：否则用户莫名其妙多按一次退格 }
+    GTestClipText := 'line1'#10;
+    Sess.ApplyEvent(KeyCharEvent(Ord('v'), [kmCtrl]).Key, Fx);
+    CheckEqual('xpasted textline1', Sess.EditorContent,
+      'trailing newline stripped');
+
+    { 超体积上限：**拒绝**且落提示，不截断（半段文本比不粘更坏） }
+    SetLength(LBig, CODE888_TUI_CLIP_PASTE_MAX_BYTES + 1);
+    FillChar(LBig[1], System.Length(LBig), 'z');
+    GTestClipText := LBig;
+    Sess.ApplyEvent(KeyCharEvent(Ord('v'), [kmCtrl]).Key, Fx);
+    CheckEqual('xpasted textline1', Sess.EditorContent,
+      'oversized clipboard text rejected, nothing pasted');
+    CheckTrue(Pos('超上限', Sess.CopyHint) > 0,
+      'oversized paste explains itself in the hint');
+
+    { 文本本身就是一条图片路径 → 落图片链（图片链空 ⇒ 一个字都不粘）。
+      判据复用刀 57 已有的 SessionViewLooksLikeImagePath。 }
+    GTestClipText := '/nonexistent/pic.png';
+    Sess.ApplyEvent(KeyCharEvent(Ord('v'), [kmCtrl]).Key, Fx);
+    CheckEqual('xpasted textline1', Sess.EditorContent,
+      'image-path clipboard text goes to the image chain, not as text');
+  finally
+    GClipboardTextReader := nil;
+    GTestClipText := '';
+    Sess.Free;
+    B.Free;
+  end;
+
+  { ── 写出：Ctrl+C / Ctrl+X（有选区才截胡）── }
+  Sess := MakeTreeSession;
+  Cap := TCopyCapture.Create;
+  Sess.CopySink := @Cap.Sink;
+  Sess.ApplyClipboard(csOsc52);
+  GClipboardImageReader := @FakeClipboardImage;
+  GClipboardTextReader := @FakeClipboardText;
+  code888.tui.cliptext.GClipboardProdDisabled := True;
+  GTestClipBytes := nil;
+  GTestClipText := '';
+  try
+    Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('c'), []).Key, Fx);
+    { 无选区的 Ctrl+C 不截胡：三仓都没有把 Ctrl+C 绑复制（codex=中断、
+      grok=清草稿、opencode 在分发层「有选区才复制」）。这里锁住「不抢按键
+      定义」这条——有选区才截，没选区照旧穿到编辑器（那里是空操作）。 }
+    Sess.ApplyEvent(KeyCharEvent(Ord('c'), [kmCtrl]).Key, Fx);
+    CheckEqual(0, System.Length(Cap.Texts),
+      'ctrl+c without a selection is not intercepted');
+    { 有选区 → 走 TClipboard 出口，载荷就是选中的那段 }
+    Sess.ApplyEvent(KeyCharEvent(Ord('a'), [kmCtrl]).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('c'), [kmCtrl]).Key, Fx);
+    CheckEqual(1, System.Length(Cap.Texts), 'ctrl+c emitted one payload');
+    CheckEqual('abc', Cap.Texts[0], 'ctrl+c payload is the editor selection');
+    { Ctrl+X = 复制 + 删除选区（core DeleteSelected 入撤销栈，单步 Undo 恢复），
+      且删完镜像必须回同步——否则又出现「镜像有字、编辑器没有」的分家。 }
+    Sess.ApplyEvent(KeyCharEvent(Ord('x'), [kmCtrl]).Key, Fx);
+    CheckEqual(2, System.Length(Cap.Texts), 'ctrl+x emitted one payload');
+    CheckEqual('abc', Cap.Texts[1], 'ctrl+x payload is the editor selection');
+    CheckEqual('', Sess.EditorContent, 'ctrl+x cleared the editor');
+    CheckEqual('', Sess.State.Composer.Input.Text, 'mirror agrees after cut');
+  finally
+    GClipboardTextReader := nil;
+    Sess.Free;
+    Cap.Free;
+  end;
+
+  { ── Ctrl+C 阶梯第二级：无选区 + turn 在飞 ⇒ 中断 ── }
+  { `LAYOUT §6` 承诺过「Ctrl+C = 中断当前运行」、此前没有任何实现路径
+    （efCancelRun 只有 /cancel 与 Esc→etTask 两个来源）。与 Esc→etTask 走
+    同一个 taCancel 动作 ⇒ 同一条 efCancelRun 出口。 }
+  Sess := MakeTreeSession;
+  { running 态经 UpdateStatus 注入（SetSnapshot 不写 Status——状态由 loop 的
+    状态泵灌，见 TLoopStatePump.PumpSnapshot） }
+  St := Default(TTuiStatusInfo);
+  St.State := 'running';
+  Sess.UpdateStatus(St);
+  Fx[0].Kind := efNone;   { 断言前清干净，别读到上一次调用留下的效果 }
+  try
+    Sess.ApplyEvent(KeyCharEvent(Ord('c'), [kmCtrl]).Key, Fx);
+    CheckTrue(Sess.State.Status.State = 'running', 'turn is running');
+    CheckTrue((Fx[0].Kind = efCancelRun), 'ctrl+c interrupts a running turn');
+  finally
+    Sess.Free;
+  end;
+end;
+
 { B6/§8.2：新开模态 Enter = 执行初选 = 拷贝（模态不关；Esc 仍关闭已覆盖）——
   三仓一致：codex select(highlighted) / opencode submit 聚焦动作 /
   grok Enter 确认 + Esc 取消 }
@@ -7014,6 +7154,7 @@ begin
   T.Test('paste to composer (S38+)', @TestPasteToComposer);
   T.Test('paste image path placeholder (k57)', @TestPasteImagePath);
   T.Test('clipboard image paste (k58)', @TestClipboardImagePaste);
+  T.Test('composer clipboard both ways (t13q)', @TestComposerClipboard);
   T.Test('streaming tail (K66)', @TestStreamingTail);
   T.Test('tick incremental (t16)', @TestTickIncremental);
   T.Test('editor home/end word-move (S38+3)', @TestEditorHomeEndWordMove);

@@ -32,11 +32,19 @@ type
   PTuiState = ^TTuiState;
   { 面板收口窄口（补全面板关闭；无参过程＝「该关的时候叫一声」）。 }
   TClosePanelFn = procedure of object;
+  { t13q：系统剪贴板写出口（会话 CopyToClipboard → TClipboard）。
+    本单元**不持有**剪贴板对象，只知道「该写的时候写一笔」。
+    签名逐字对齐会话那两个方法的 `const AText: string`——过程变量类型按
+    值/const 分类，形状不一致编译器会直接拒（踩过一次）。 }
+  TCopyTextFn = procedure(const AText: string) of object;
+  { t13q：瞬态提示窄口（超限拒绝等「为什么没粘上」的场景）。 }
+  TStatusNoteFn = procedure(const AText: string) of object;
 
   TPasteCtl = class
   public
     constructor Create(AState: PTuiState; AEditor: IInputEditor;
-      AClosePanel: TClosePanelFn);
+      AClosePanel: TClosePanelFn; ACopy: TCopyTextFn;
+      ANote: TStatusNoteFn);
     destructor Destroy; override;
 
     { 编辑器 → composer 状态回同步；slash 菜单亮起时顺手关掉补全面板。 }
@@ -51,11 +59,30 @@ type
     procedure PasteText(const AText: string);
     { 刀 58：系统剪贴板位图直粘（Ctrl+V） }
     procedure TryPasteClipboardImage;
+    { t13q：Ctrl+V 的真身——**先文本、再图片**。键位只有一个，判据也只有
+      一个：文本读得到、且不像本地图片路径，就贴文本（编码 agent 里从浏览器
+      复制一段文字是最常见的一 paste）；文本为空、或文本本身就是图片路径时，
+      落回刀 58 的图片链。超体积上限**拒绝并落提示**，不截断（锚 codex
+      clipboard_copy.rs:488-493 的 reject-don't-truncate：截断出来的半段
+      文本粘进 composer 比不粘更坏）。 }
+    procedure PasteSystemClipboard;
+    { t13q：Ctrl+C/Ctrl+X（**仅在编辑器确有选区时**被键路调用，见
+      `code888.tui.session.input` 的 `peoCopySelection` 注）。复制走与
+      scrollback 选区复制**同一条** TClipboard 出口；剪切 = 复制 + 删除
+      选区（core `DeleteSelected` 入撤销栈，一次 Undo 恢复），删完同样
+      回同步镜像。 }
+    procedure CopySelectionToClipboard;
+    procedure CutSelectionToClipboard;
 
   private
     FState: PTuiState;
     FEditor: IInputEditor;
     FClosePanel: TClosePanelFn;
+    FCopy: TCopyTextFn;
+    FNote: TStatusNoteFn;
+
+    { t13q：把外部文本贴进编辑器（体积上限判定在此，与 PasteText 共用）。 }
+    procedure PasteExternalText(const AText: string);
   end;
 
 implementation
@@ -64,15 +91,19 @@ uses
   nextpas.core.exception,
   nextpas.core.fs,
   nextpas.core.text.conv,
+  code888.version,
+  code888.tui.cliptext,
   code888.tui.session.input;
 
 constructor TPasteCtl.Create(AState: PTuiState; AEditor: IInputEditor;
-  AClosePanel: TClosePanelFn);
+  AClosePanel: TClosePanelFn; ACopy: TCopyTextFn; ANote: TStatusNoteFn);
 begin
   inherited Create;
   FState := AState;
   FEditor := AEditor;
   FClosePanel := AClosePanel;
+  FCopy := ACopy;
+  FNote := ANote;
 end;
 
 destructor TPasteCtl.Destroy;
@@ -163,6 +194,73 @@ begin
   { 序号单源见 session.view（NextPlaceholderNo 纯面；同刀 57 路径语义）。 }
   LNext := SessionViewNextPlaceholderNo(EditorContent);
   FEditor.PasteText(SessionViewImagePlaceholder(LPath, LNext));
+  SyncComposer;
+  FClosePanel();
+end;
+
+{ ── t13q 剪贴板双向 ──────────────────────────────────────────────────── }
+
+procedure TPasteCtl.PasteExternalText(const AText: string);
+begin
+  if AText = '' then
+    Exit;
+  { **拒绝**而非截断。截断出来的半段文本粘进 composer 是坏数据：用户以为
+    粘全了、其实少了尾巴，比「没粘上」更难发现。锚 codex
+    clipboard_copy.rs:488-493（reject, don't truncate）。 }
+  if System.Length(AText) > CODE888_TUI_CLIP_PASTE_MAX_BYTES then
+  begin
+    if FNote <> nil then
+      FNote('粘贴超上限（' + IntToStr(CODE888_TUI_CLIP_PASTE_MAX_BYTES div 1024)
+        + 'K），已取消');
+    Exit;
+  end;
+  { 与终端粘贴同一条路：core PasteText 是单 undo 操作 + 行数裁剪。 }
+  FEditor.PasteText(AText);
+  SyncComposer;
+  FClosePanel();
+end;
+
+procedure TPasteCtl.PasteSystemClipboard;
+var
+  LText, LPath: string;
+begin
+  { **先文本、再图片**（grok-build 三段式 `clipboard/mod.rs:842-853` 的
+    简化版：读文本 → 按文本形状决定要不要探测图片）。顺序选「文本先」而不
+    是 opencode 的「图片先」：编码 agent 里从浏览器/编辑器复制一段文字是最
+    常见的粘贴，图片先要白付 2–4 次外部命令失败；而 opencode 的图片路径还
+    只认 PNG（比本仓现有链还窄）。
+
+    **为什么不抄 grok 的完整三段式**：它靠 mime 列表判断
+    （`image_pasteable_from_types`，广告 `public.file-url` 就算「不是可贴图」）
+    与散文启发式（≥4096 字节或 >4 行就不必起子进程）。本仓的外部命令链拿不到
+    mime 列表，只能退化到「文本本身像不像一条本地图片路径」——这条判据本仓
+    **已经有了**（`SessionViewLooksLikeImagePath`，刀 57 为终端粘贴建的），
+    直接复用。散文启发式那一层对本仓价值不大（composer 最多 6 行），不做。 }
+  LText := ReadClipboardText;
+  if (LText <> '') and (not SessionViewLooksLikeImagePath(LText, LPath)) then
+  begin
+    PasteExternalText(LText);
+    Exit;
+  end;
+  { 文本为空、或文本本身就是一条图片路径 → 落刀 58 的图片链。 }
+  TryPasteClipboardImage;
+end;
+
+procedure TPasteCtl.CopySelectionToClipboard;
+begin
+  if (FCopy = nil) or (not FEditor.HasSelection) then
+    Exit;
+  FCopy(string(FEditor.SelectedText));
+end;
+
+procedure TPasteCtl.CutSelectionToClipboard;
+begin
+  if (FCopy = nil) or (not FEditor.HasSelection) then
+    Exit;
+  FCopy(string(FEditor.SelectedText));
+  { core DeleteSelected 把删除入撤销栈（单步 Undo 恢复）；删完必须回同步
+    镜像，否则「镜像有字、编辑器没有」这条分家又会出现。 }
+  FEditor.DeleteSelected;
   SyncComposer;
   FClosePanel();
 end;

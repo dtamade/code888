@@ -946,7 +946,11 @@ begin
   FSubviewCtl := TSubviewCtl.Create(@FState, FTheme, @FTodoSel);
   FFoldCtl := TFoldCtl.Create(@FState, @FTree, FRenderer, @FFollow,
     @BlockIndexAtRow0, @ApplyMsg);
-  FPasteCtl := TPasteCtl.Create(@FState, FEditor, @FCompletionCtl.ClosePanel);
+  { t13q：新增剪贴板写出口与瞬态提示窄口。两者都是 **TuiSession 自身**的方法
+    指针（不是控制器之间的互注入），故不存在「构造顺序被方法指针绑架」那条
+    坑（FPC 的 @Obj.Method 在求值那刻绑死 Self，只对**别的对象**成立）。 }
+  FPasteCtl := TPasteCtl.Create(@FState, FEditor, @FCompletionCtl.ClosePanel,
+    @CopyToClipboard, @SetCopyHint);
   FStatusBarCtl := TStatusBarCtl.Create(@FState, @FStatusRunner, FTheme,
     @FClock, @FRetry, @FRetryNote, @FPointerCtl.ScrollDragging,
     @FSubviewCtl.WorkbenchActive, @FClipOpCtl.HintProj);

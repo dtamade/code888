@@ -104,6 +104,15 @@ const
   // TUI 会话与交互节拍（复用单源：滚轮 3 行 / OSC52 100KB / 复制提示 2s / 最近工具 8 / 子代理 24 / 待办 12 / 完成 8 / 滚动 16ms/80ms，锚 codex/grok SCROLL §3 + clipboard_copy.rs + S21/S32/S27/S34）
   CODE888_TUI_SCROLL_WHEEL_LINES = 3;
   CODE888_TUI_OSC52_MAX_BYTES = 100000;
+  // t13q：读系统剪贴板的子进程 deadline 与粘贴体积上限。
+  // deadline 是必需项而非调优项——子进程读的是外部工具（锚 grok-build 明确
+  // 要求「所有子进程必须带 deadline + 预先关闭 stdin + 管道落临时文件」，
+  // 否则管道写阻塞会冻住 UI 线程）。1500ms 够 X11 冷启动。
+  CODE888_TUI_CLIP_READ_MS = 1500;
+  // 粘贴体积上限：**拒绝**而非截断（锚 codex clipboard_copy.rs:488-493 的
+  // 「reject, don't truncate」——截断出来的半段文本粘进 composer 比不粘更坏）。
+  // 64KB 远超任何一次人手粘贴。
+  CODE888_TUI_CLIP_PASTE_MAX_BYTES = 65536;
   CODE888_TUI_COPY_HINT_SEC = 2.0;
   CODE888_TUI_MAX_RECENT_TOOLS = 8;
   CODE888_TUI_MAX_SUBAGENTS = 24;

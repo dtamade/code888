@@ -280,8 +280,17 @@ tmNormal 下焦点 ∈ {composer, scrollback}：
 
 - **鼠标点击即切焦点**（与拖选一致）：点击消息区 → 焦点切 scrollback 并开始选区；
   点击 composer 区 → 焦点回 composer。
-- **Ctrl+C 语义不随焦点变化**：始终 = 中断当前运行（S7 不变）。复制统一
-  `Ctrl+Shift+C`（§7.4），焦点无关，消除冲突（P0-5）。
+- **Ctrl+C 三级阶梯（t13q 定案）**，逐级更不可逆的排在后面：
+  ① **编辑器有选区 → 复制**（选区是最近、最局部、后果最小的对象，与 t13n 的
+  Esc 选区段同一条原则；锚 opencode `util/selection.ts:53-60` 的「有选区就
+  复制并 stopPropagation」）；② **无选区且 turn 在飞 → 中断当前运行**；③ 无选区
+  且无 turn → 什么都不做（穿到编辑器，它是空操作）。
+  **本条订正了本文件此前的一处「文档写了、实现没做」**：原文写「Ctrl+C 语义不
+  随焦点变化：始终 = 中断当前运行；复制统一 `Ctrl+Shift+C`」——实测 `efCancelRun`
+  只有 `/cancel` 与 Esc→`etTask` 两个来源，Ctrl+C **既不中断也没有复制**，
+  `Ctrl+Shift+C` 更是从未接线。两条都按上面的阶梯落地了（阶梯第二级正是原文
+  承诺的那条），`Ctrl+Shift+C` 则**不做**：三仓没有一家用它，而「有选区才复制」
+  已经覆盖了「复制到系统剪贴板」这个需求，多一个键位只会多一处要记住的东西。
 - slash 菜单打开时独占输入（与 tmSlashMenu 并存规则不变）。
 - 面板无焦点（只读），不做 Tab 循环——最小交互面。
 
@@ -522,6 +531,39 @@ composer 点击定位（P0-3）：core `TInputState` 只有字符→列（`Curso
   独立于 setting 选择）。tmux E2E 实证（tmux 3.5a）：节点点击复制 → pane 输出流
   字节级吻合锚格式、外层终端收到内层 OSC52 载荷（`QQ==` = 'A'）、屏面零垃圾
   （同步更新序列包裹流转）。
+
+**读入侧与编辑器选区集成（t13q）**——上面前五条全是**写出**，本条补另一半：
+
+- **读文本只能走外部命令**：OSC 52 的**读**（`ESC ]52;c;?` 问询）在 codex /
+  opencode / grok-build 里**全部零命中**——它是终端→应用的异步回送，没有请求-
+  响应语义、需终端显式授权、绝大多数终端默认禁用。落地为新单元
+  `code888.tui.cliptext`，链序与 `code888.tui.clipimage` 同形：Wayland
+  `wl-paste -t text/plain` → X11 `xclip -selection clipboard -t text/plain -o`
+  → macOS `pbpaste -Prefer txt`（`-Prefer txt` 对齐框架 API 的「要纯文本」语义）。
+  **只读 CLIPBOARD、绝不回退 PRIMARY**（锚 grok 用户指南的明文规定：XWayland 下
+  会把「鼠标选中的文字」当成剪贴板内容贴进来）。
+- **每条链都带 deadline**（`RunTimeout` + `CODE888_TUI_CLIP_READ_MS = 1500`），
+  不是调优项而是必需项——子进程读的是外部工具，没有 deadline 会在工具挂起时把
+  UI 线程一起冻住（锚 grok 对所有剪贴板子进程的明文要求）。
+- **注入点与生产链同语义**：`GClipboardTextReader` 返回什么，出口就怎么处理什么
+  （剥尾随换行做在 `ReadClipboardText` 出口，**不是**生产链内部）。第一版把剥换行
+  放在 `ChainRead` 里、注入点直接返回原串，门测当场抓到差异——**「注入点是测试
+  后门、语义可以不同」很有诱惑力，代价是门测从此只能验证自己写的那套**。
+- **Ctrl+V 判据：先文本、再图片**（grok 三段式 `clipboard/mod.rs:842-853` 的简化
+  版）。顺序不取 opencode 的「图片先」：编码 agent 里从浏览器复制一段文字是最常见
+  的粘贴，图片先要白付 2–4 次外部命令失败，而它的图片路径还只认 PNG（比本仓现有
+  链更窄）。**不抄 grok 的完整三段式**：它靠 mime 列表判断与散文启发式（≥4096 字节
+  或 >4 行就不必起子进程），本仓的外部命令链拿不到 mime 列表，退化到「文本本身像
+  不像一条本地图片路径」——这条判据刀 57 已经建好（`SessionViewLooksLikeImagePath`），
+  直接复用。**体积上限 `CODE888_TUI_CLIP_PASTE_MAX_BYTES = 65536`，超限拒绝并落
+  提示**（锚 codex `clipboard_copy.rs:488-493` 的 reject-don't-truncate：截断出来的
+  半段文本粘进 composer 比不粘更坏）。
+- **编辑器选区接上系统剪贴板**：core 的 `IInputEditor` 明写「选区读写(宿主剪贴板
+  集成用)」的 `HasSelection` / `SelectedText` / `DeleteSelected`，此前在 `src/`
+  里**零调用点**——输入框里选中一段按 Ctrl+C，复制停在编辑器内部缓冲区，粘不到
+  别处。现在 `TPasteCtl.CopySelectionToClipboard` / `CutSelectionToClipboard` 走与
+  scrollback 选区复制**同一条** `TClipboard` 出口；剪切 = 复制 + `DeleteSelected`
+  （入撤销栈，单步 Undo 恢复），删完照例回同步镜像。
 
 ### 7.5 与三仓对照
 
