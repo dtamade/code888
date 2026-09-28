@@ -46,6 +46,7 @@ uses
   code888.tui.input,
   code888.tui.tree,
   code888.tui.session,
+  code888.tui.session.input,
   code888.tui.session.derive,
   code888.tui.session.state,
   code888.tui.sessiontree,
@@ -1707,6 +1708,106 @@ begin
   CheckTrue((N = 0) or (Fx[0].Kind <> efComposerClear),
     'esc on clean composer is a no-op');
   CheckEqual('', Sess.EditorContent, 'still clean');
+  Sess.Free;
+end;
+
+{ t13v：`SessionSelEscOp` 纯谓词组。判据逐条钉住「抢什么、不抢什么」，
+  9 个断言里 5 个是「不抢」（ssePass）——免得判据漂移成「Esc 包打天下」：
+  非 Esc 键、两者都无、scrollback 无而 composer 无，都是落回 taEscape；
+  带修饰的 Esc（Shift/Alt/Ctrl）一律按普通 Esc 同例（抢或放行只看选区）。 }
+procedure TestSelEscOpPredicate;
+begin
+  Check(SessionSelEscOp(KeyCodeEvent(kcEsc, []).Key, False, False) = ssePass,
+    'predicate: bare esc, nothing selected -> pass');
+  Check(SessionSelEscOp(KeyCodeEvent(kcEsc, []).Key, True, False) = sseClearScrollback,
+    'predicate: scrollback only -> clear it');
+  Check(SessionSelEscOp(KeyCodeEvent(kcEsc, []).Key, False, True) = sseClearEditor,
+    'predicate: composer only -> clear it');
+  Check(SessionSelEscOp(KeyCodeEvent(kcEsc, []).Key, True, True) = sseClearEditor,
+    'predicate: both -> composer first (visible highlight, no silent press)');
+  Check(SessionSelEscOp(KeyCharEvent(Ord('c'), [kmCtrl]).Key, True, True) = ssePass,
+    'predicate: ctrl+c is not an esc, passes through');
+  Check(SessionSelEscOp(KeyCodeEvent(kcEnter, []).Key, True, True) = ssePass,
+    'predicate: enter passes through even with selections');
+  Check(SessionSelEscOp(KeyCodeEvent(kcEsc, [kmShift]).Key, False, True) = sseClearEditor,
+    'predicate: shift+esc still clears the composer selection (input maps esc regardless of modifiers)');
+  Check(SessionSelEscOp(KeyCodeEvent(kcEsc, [kmAlt]).Key, True, False) = sseClearScrollback,
+    'predicate: alt+esc still clears the scrollback selection');
+  Check(SessionSelEscOp(KeyCodeEvent(kcEsc, [kmCtrl]).Key, False, False) = ssePass,
+    'predicate: ctrl+esc with nothing selected still passes through');
+end;
+
+{ t13v：Esc 有选区时**只清选区、不清全文**。
+  本刀修的缺陷：composer 里选着一段字（Ctrl+A 或 Shift+移动）按 Esc，
+  会掉进 t13o 的 `etComposer` 把**整条草稿**清掉——单按 Esc 就丢数据，比
+  t13o 修的那个还要疼。走真路径：打字 → 全选 → Esc → 文本一字不少、
+  选区已空、且**没出任何 effect**（选区段零 effect，Esc 被吞了，根本没变成
+  taEscape）。再按一次 Esc：选区已无，本次轮到全文清空（沿 t13o 旧义，
+  沿用上方 TestEscClearsComposerEditor 那条落实）。
+  composer 排第一的判据也在这里钉住：见 TestEscComposerWinsOverScrollback。 }
+procedure TestEscClearsComposerSelection;
+var
+  Sess: TuiSession;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('escsel'));
+  Sess.ApplyEvent(KeyCharEvent(Ord('d'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('r'), []).Key, Fx);
+  CheckEqual('dr', Sess.EditorContent, 'typed into the editor');
+  { Ctrl+A 全选（走 core SelectAll） }
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), [kmCtrl]).Key, Fx);
+  { Esc：文本全留，选区空，零 effect }
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual(0, N, 'esc on a selection emits no effect');
+  CheckEqual('dr', Sess.EditorContent, 'esc clears only the selection, text intact');
+  { 选区确实没了：此时 Ctrl+C 阶梯不再出「复制」分支可以间接证明——更直接
+    的是再按一次 Esc 按 t13o 旧义清空全文（说明第一次的确只清了选区） }
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efComposerClear),
+    'second esc hits the composer text (t13o path)');
+  Sess.ClearComposer;
+  CheckEqual('', Sess.EditorContent, 'draft cleared on the second press');
+  Sess.Free;
+end;
+
+{ t13v：两者并存时 composer 选区优先。先在 scrollback 拖出残留选区（鼠标
+  拖拽，本刀不动它），再在 composer 里全选——这一按 Esc 必须先清 composer
+  的，因为它是用户此刻看得见的高亮、有可见反馈；先清 scrollback 那一按是
+  暗改（见 SessionSelEscOp 的注）。之后再按一次 Esc，轮到 scrollback 残留。 }
+procedure TestEscComposerWinsOverScrollback;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('escsel2'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { scrollback 拖出选区（t13n 旧路径：Anchor≠Head，否则 mkUp 单击会自清） }
+  Sess.ApplyMouse(mkDown, mbLeft, 1, 1, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 8, 1, 1010);
+  Sess.ApplyMouse(mkUp, mbLeft, 8, 1, 1020);
+  CheckTrue(System.Length(Sess.SelectionText) > 0, 'drag left a scrollback selection');
+  { composer 打字 + 全选 }
+  Sess.ApplyEvent(KeyCharEvent(Ord('d'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('r'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), [kmCtrl]).Key, Fx);
+  { 第一按：composer 选区被清，文本还在，scrollback 残留还在（没轮到它） }
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual(0, N, 'esc on composer selection emits no effect');
+  CheckEqual('dr', Sess.EditorContent, 'composer text intact');
+  CheckTrue(System.Length(Sess.SelectionText) > 0,
+    'scrollback left untouched until the composer one is gone');
+  { 第二按：轮到 scrollback 残留 }
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual(0, N, 'second esc also emits no effect');
+  CheckEqual('', Sess.SelectionText, 'scrollback selection cleared on second press');
+  CheckEqual('dr', Sess.EditorContent, 'composer text still intact');
+  B.Free;
   Sess.Free;
 end;
 
@@ -7148,6 +7249,9 @@ begin
   T.Test('recent picker (S24)', @TestRecentPicker);
   T.Test('completion path (S33)', @TestCompletionPath);
   T.Test('esc clears composer editor (t13o)', @TestEscClearsComposerEditor);
+  T.Test('sel esc op predicate (t13v)', @TestSelEscOpPredicate);
+  T.Test('esc clears selection first (t13v)', @TestEscClearsComposerSelection);
+  T.Test('esc composer wins over scrollback (t13v)', @TestEscComposerWinsOverScrollback);
   T.Test('set image protocol (K23)', @TestSetImageProtocol);
   T.Test('completion command/session (S33)', @TestCompletionCommandSession);
   T.Test('optimize backfill (S33b)', @TestOptimizeBackfill);

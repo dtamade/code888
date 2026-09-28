@@ -446,6 +446,26 @@ modal … → subview(检索/审阅) → todo → selection(t13n) → preedit �
   「任何非选区键都清选区」的做法会与 composer 抢键。grok-build 不做（选区持久）、
   codex 无自绘选区。
 
+**t13v：选区段扩成两格阶梯（纯决策 `SessionSelEscOp`）**。t13n 只认 scrollback
+一个，composer 自己的选区完全没人管——于是 composer 里选着一段字（Ctrl+A 或
+Shift+移动）按 Esc，直接掉进 t13o 的 `etComposer` 把**整条草稿**清掉：单按 Esc
+就丢数据，比 t13o 修的那个还要疼。形态（`sseClearEditor / sseClearScrollback /
+ssePass`）落在 `code888.tui.session.input`，键路 `KeySelection` 只是执行。
+**composer 排第一**：它的选区是用户此刻看得见的高亮，先清它每一按都有可见反馈；
+scrollback 残留多半是早先鼠标拖出来的，先清它会给出看不见反馈的空按——正是
+t13n 立段时明令避免的「暗改」。两者都无 ⇒ `ssePass`，Esc 继续走 taEscape 阶梯
+（t13o 的清全文等）。**修饰键不设限**：`code888.tui.input.pas:91` 把 kcEsc 映射
+成 `taEscape` 时根本不看修饰键，段里若只认裸 Esc，Shift+Esc 会绕过选区直落
+「清全文」——比现在更危险（门测钉了 Shift/Alt/Ctrl+Esc 同例）。锚 grok-build
+`prompt_widget/mod.rs:1755-1762`（裸 Esc → `textarea.clear_selection()`，三家里
+唯一把「清选区」写成独立 Esc 分支的；codex 的 composer 压根没有选区对象
+`textarea.rs:127-145`，opencode 走全局 intercept + `stopPropagation`）。
+执行端是 core 反哺回来的 `IInputEditor.ClearSelection`（公开面，文本/光标/
+撤销栈三者不动——core 门测钉住「Undo 能一步跨过它撤到更早的编辑」）。清完不需
+额外重绘：`TuiAppLoop.HandleEvent`（`loop.pas:303-305`）对任何非鼠标移动输入都
+先 `RequestRedraw` 再分发，一条更宽的不变量兜住了 grok 专门记账的
+`dropped_highlight`。
+
 **composer 档为什么必须出一个效果（t13o）**：`etComposer` 那一档改的是 reducer
 里的**镜像** `Composer.Input.Text`，而屏幕上真字在 core 的 `IInputEditor` 里、
 由 session 持有——reducer 是纯函数、拿不到那个句柄。改前 reducer 清完镜像就收工，

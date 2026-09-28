@@ -234,6 +234,24 @@ function SessionPreEditKeyOp(const AEv: TKeyEvent;
 function SessionCtrlCNotQuit(const AEv: TEvent;
   AHasSel, ATurnActive: Boolean): Boolean;
 
+type
+  { t13v：Esc 清选区的两格阶梯（纯决策）。ssePass = 落回 taEscape 阶梯
+    （modal > task > 清 composer 全文）；其余 = 本段就地清掉一个选区。 }
+  TSessionSelEscOp = (ssePass, sseClearEditor, sseClearScrollback);
+
+{ t13v：Esc 该清哪个选区。**composer 排第一**，判据是「按下去有没有看得见
+  的变化」：composer 持焦点，它的选区是用户此刻看得见的高亮；而 scrollback
+  选区多半是早先鼠标拖出来的残留（鼠标拖完直接敲键盘就会两者并存），先清它
+  会给出一记**看不见任何反馈**的空按——正是 t13n 立这段时明令避免的「暗改」。
+  两者都无 ⇒ ssePass，Esc 继续走 taEscape 阶梯（t13o 的清全文等）。
+  修饰键不设限：core 的 `code888.tui.input.pas:91` 把 kcEsc 映射成 taEscape 时
+  根本不看修饰键，段里若只认裸 Esc，Shift+Esc 就会绕过选区直落「清全文」——
+  比现在更危险。grok-build 那边要求 `modifiers.is_empty()`
+  （`prompt_widget/mod.rs:1757`）是因为它的 modified-Esc 另有消费者兜底，
+  我们这条键路上没有。 }
+function SessionSelEscOp(const AEv: TKeyEvent; AHasScrollSel,
+  AHasEditorSel: Boolean): TSessionSelEscOp;
+
 { 编辑直达动作（taTypeChar/taBackspace/taComposerMove 走 core editor，
   不经 dispatch 文本双写；其余 False）。 }
 function SessionInputIsEditAction(AAction: TTuiAction): Boolean;
@@ -845,6 +863,18 @@ begin
     (AEv.Key.Modifiers = [kmCtrl]) and
     ((AEv.Key.Ch = Ord('c')) or (AEv.Key.Ch = Ord('C'))) and
     (AHasSel or ATurnActive);
+end;
+
+function SessionSelEscOp(const AEv: TKeyEvent; AHasScrollSel,
+  AHasEditorSel: Boolean): TSessionSelEscOp;
+begin
+  if AEv.Code <> kcEsc then
+    Exit(ssePass);
+  if AHasEditorSel then
+    Exit(sseClearEditor);
+  if AHasScrollSel then
+    Exit(sseClearScrollback);
+  Result := ssePass;
 end;
 
 function SessionTreeKeyOp(ATreeActive: Boolean; const AEv: TKeyEvent;

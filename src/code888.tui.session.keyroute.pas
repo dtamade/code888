@@ -668,15 +668,37 @@ end;
 
   **不动 `code888.tui.escape` 的路由**：选区是 pointerctl 自持的瞬态态、明确不进
   reducer（见 pointerctl 字段注），reducer 拿不到 `SelectionActive`。本段在键路里
-  就截住，Esc 于是根本不会变成 `taEscape`。零 effect——清选区无副作用出口。 }
+  就截住，Esc 于是根本不会变成 `taEscape`。零 effect——清选区无副作用出口。
+
+  t13v：判据从「有活动 scrollback 选区」升成两格阶梯（`SessionSelEscOp` 纯决策）。
+  改前只认 scrollback 一个，composer 自己的选区完全没人管——于是 composer 里
+  选着一段字按 Esc，直接掉进 t13o 的 `etComposer` 把**整条草稿**清掉。锚
+  grok-build `prompt_widget/mod.rs:1755-1762`（裸 Esc → `textarea.clear_selection()`），
+  那是三家里唯一把「清选区」写成独立 Esc 分支的；codex 的 composer 压根没有选区
+  对象（`textarea.rs:127-145`），opencode 走全局 intercept + stopPropagation。
+  清完选区不重绘那条我们不用抄：`TuiAppLoop.HandleEvent`（`loop.pas:303-305`）
+  对任何非鼠标移动输入都先 `RequestRedraw` 再分发，一条更宽的不变量就兜住了。 }
 function TKeyRouteCtl.KeySelection(const AEv: TKeyEvent;
   out AHandled: Boolean): Integer;
 begin
   Result := 0;
-  AHandled := (PSel <> nil) and (AEv.Code = kcEsc) and PSel^.Active;
-  if not AHandled then
-    Exit;
-  SessionViewSelClear(PSel^);
+  case SessionSelEscOp(AEv, (PSel <> nil) and PSel^.Active,
+    FEditor.HasSelection) of
+    sseClearEditor:
+      begin
+        { 清选区不动文本 ⇒ 镜像无需回同步（t13o 那种「镜像单向失同步」的坑
+          在这里不存在：写编辑器的是选中区，不是文本）。 }
+        FEditor.ClearSelection;
+        AHandled := True;
+      end;
+    sseClearScrollback:
+      begin
+        SessionViewSelClear(PSel^);
+        AHandled := True;
+      end;
+    ssePass:
+      AHandled := False;
+  end;
 end;
 
 function TKeyRouteCtl.KeyEditorGlobal(const AEv: TKeyEvent;
