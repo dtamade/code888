@@ -98,6 +98,8 @@ procedure SetConnMaxWorkers(AMax: Integer);
 procedure SetConnMaxTurnWorkers(AMax: Integer);
 { K74：续跑/泵池上限注入（0=自适应；负值归零；门测可配固定值） }
 procedure SetConnMaxAsyncWorkers(AMax: Integer);
+{ F10：出站 Sink 帧上限注入（0=默认 256；门测设小值复现慢连接堆积） }
+procedure SetConnMaxOutCap(AMax: Integer);
 { K74：异步 turn 放行开关（见实现处说明） }
 procedure SetAsyncTurnEnabled(AValue: Boolean);
 function AsyncTurnEnabled: Boolean;
@@ -286,6 +288,8 @@ end;
 var
   GConnMaxWorkers: Integer = 0;
   GTurnMaxWorkers: Integer = 0;
+  { F10：出站 Sink 帧上限（0=默认 256；门测设小值复现慢连接堆积） }
+  GConnMaxOutCap: Integer = 0;
   { K74：续跑/泵池上限（0=自适应）。刻意**独立**于 turn 池：它只跑「折叠
     已就绪」那一小段交接与推送面任务，不跑工具、不承载并发上限，故按需起。}
   GAsyncMaxWorkers: Integer = 0;
@@ -296,6 +300,14 @@ begin
   if AMax < 0 then
     AMax := 0;
   GAsyncMaxWorkers := AMax;
+end;
+
+{ F10：出站 Sink 帧上限注入（0=默认 256；门测设小值复现慢连接堆积） }
+procedure SetConnMaxOutCap(AMax: Integer);
+begin
+  if AMax < 0 then
+    AMax := 0;
+  GConnMaxOutCap := AMax;
 end;
 
 { C1：连接层 worker 上限注入（0=自适应；测试/运维可配固定值；负值归零） }
@@ -570,8 +582,16 @@ begin
   if GCurSink <> nil then
   begin
     SetString(S, PAnsiChar(@ABuf), ACount);
-    GCurSink.Enqueue(S);
-    Result := ACount;
+    { F10：出站满不断生产者——TryEnqueue 即返，满而丢记 SlowDrop（泵零进展
+      且满时断开慢端，见 ReactorPumpConn）。旧阻塞语义下 8 个慢连接占满
+      turn 池致吞吐归零。 }
+    if GCurSink.TryEnqueue(S) then
+      Result := ACount
+    else
+    begin
+      OutStatSlowDrop(Int64(Length(S)));
+      Result := 0;
+    end;
   end
   else
     { M12 S14: 无出站队列（GPool 未建 / 测试直连）→ 同步直写 socket }
@@ -863,6 +883,13 @@ begin
       { C10：同步路的门席位在这里归还。异步路跳过（由 DaemonTurnDone 归还，
         与 TurnStatDone 的分流同条件，恰一次）。 }
       SharedSchedGate.Leave(scTurn, 1);
+      { F10：同步完成唤醒泵刷出站（与 DaemonTurnDone 的 Leave→Wake→Retry
+        同序；此前同步响应躺在 Sink 里等下一次无关唤醒，及时读的客户端
+        反而超时）。 }
+      WakeAcceptPoller;
+      { F10：同步完成同样驱动等位重试（此前只接了异步钩子，等位者在同步路
+        下等到 30 秒超时才 shed——门有空位却无人认领）。 }
+      TurnWaitRetry;
     end;
     { C5 缺陷 A：归还提交时的在飞占位（覆盖排队窗口的那一份） }
     Args^.Server.ReleaseInFlight;
@@ -1234,6 +1261,9 @@ type
     Sink: IConnSink;
     Pending: string;
     WatchWritable: Boolean;
+    { F10：上轮泵零送达标记（慢端判定：本轮同样零送达且出站仍满即断开。
+      单调布尔，reactor 单线程独占，无锁）。 }
+    PumpIdle: Boolean;
     SlotGate: ITcpServerConnGate;
     Drain: PReactorDrain;
   end;
@@ -1670,10 +1700,15 @@ begin
     Exit(False);
   end;
   { 出站 handoff + server（写侧归 reactor 泵；GPool 置位下
-    AgentHandlerDaemon 的 turn 异步分支提交 TurnTaskProc，完成后唤醒刷出）。 }
-  Ctx^.Sink := TConnSink.Create(256);
+    AgentHandlerDaemon 的 turn 异步分支提交 TurnTaskProc，完成后唤醒刷出）。
+    F10：上限注入未设时默认 256（与旧字面量同值；单源在 GConnMaxOutCap）。 }
+  if GConnMaxOutCap > 0 then
+    Ctx^.Sink := TConnSink.Create(GConnMaxOutCap)
+  else
+    Ctx^.Sink := TConnSink.Create(256);
   Ctx^.Pending := '';
   Ctx^.WatchWritable := False;
+  Ctx^.PumpIdle := False;
   Ctx^.Server := TAgentServer.Create(AHome, @ReactorConnWrite, Gates, Ctx^.Sink,
     AAuthToken, ACfg);
   { C9 修复：本连接记下所属 daemon 的停机事件 → control/shutdown 停的是
@@ -1800,7 +1835,7 @@ procedure ReactorPumpConn(var APoller: TPlatformPoller;
   const Ctx: PReactorConn; const ATouchPoller: Boolean);
 var
   F: string;
-  W: SizeUInt;
+  W, WWrote: SizeUInt;
   R: TTcpStreamIOResult;
 
   procedure ArmWritable(const AOn: Boolean);
@@ -1822,6 +1857,8 @@ var
   end;
 
 begin
+  WWrote := 0;
+  Ctx^.PumpIdle := True;
   { F2：泵进入数（调用量口径；sweep 与可写就绪都经这里，均摊在 SweepConns）。 }
   StatsMu.Acquire;
   try
@@ -1853,7 +1890,11 @@ begin
     if W > 0 then
       OutStatFlushed(Int64(W));
     if W > 0 then
+    begin
+      Inc(WWrote, W);
+      Ctx^.PumpIdle := False;
       Delete(Ctx^.Pending, 1, Integer(W));
+    end;
     if (R = tsiorWouldBlock) or (Ctx^.Pending <> '') then
     begin
       { F2：余量进 Pending 数（泵反复 WouldBlock 的证据）。 }
@@ -1862,6 +1903,14 @@ begin
         Inc(GF2PumpPartial);
       finally
         StatsMu.Release;
+      end;
+      { F10：零进展且出站仍满即返（断开由 sweep 复核执行；单轮泵内不断，
+        避免泵中途摘除破坏本轮状态机。余量字节走正常摘除进 DetachLost）。 }
+      if (WWrote = 0) and Ctx^.Sink.IsFull then
+      begin
+        if ATouchPoller then
+          ReactorDetachConn(APoller, Ctx);
+        Exit;
       end;
       ArmWritable(True);
       Exit;
@@ -1895,7 +1944,11 @@ begin
     end;
     { C11：同上，队列帧的实写字节也记 Flushed。 }
     if W > 0 then
+    begin
       OutStatFlushed(Int64(W));
+      Inc(WWrote, W);
+      Ctx^.PumpIdle := False;
+    end;
     if W < SizeUInt(Length(F)) then
     begin
       Ctx^.Pending := Copy(F, Integer(W) + 1, Length(F) - Integer(W));
@@ -1905,6 +1958,13 @@ begin
         Inc(GF2PumpPartial);
       finally
         StatsMu.Release;
+      end;
+      { F10：同上（部分写仍算进展；零进展满队列由 sweep 复核断开）。 }
+      if (WWrote = 0) and Ctx^.Sink.IsFull then
+      begin
+        if ATouchPoller then
+          ReactorDetachConn(APoller, Ctx);
+        Exit;
       end;
       ArmWritable(True);
       Exit;
@@ -1939,6 +1999,15 @@ begin
     if GReactorConns[I]^.WatchWritable then
       Inc(NWatch);
     ReactorPumpConn(APoller, GReactorConns[I], True);
+    { F10：泵后复核慢端——本轮零送达且出站仍满即断开（先泵后判；瞬时堆积
+      泵已推进即放行。倒序遍历下摘除只影响已访下标，不漏未访）。 }
+    if (I <= High(GReactorConns)) and (GReactorConns[I]^.Sink <> nil) and
+      (GReactorConns[I]^.Sink.IsFull) and (GReactorConns[I]^.PumpIdle) then
+    begin
+      ReactorDetachConn(APoller, GReactorConns[I]);
+      if I > High(GReactorConns) then
+        I := High(GReactorConns);
+    end;
     Dec(I);
   end;
   StatsMu.Acquire;

@@ -2209,7 +2209,8 @@ begin
   begin
     F := FramePayload(EncodeJsonRpcMessage(AResponse));
     if Length(F) > 0 then
-      Srv.FSink.Enqueue(F);
+      if not Srv.FSink.TryEnqueue(F) then
+        OutStatSlowDrop(Int64(Length(F)));
   end;
   { C7：异步路的端到端延迟在**机器终态**这里收口（首段早已返回，不能用
     turn 任务帧里的 T0 记账）。同步路不经本函数，由 turn 任务自己记。 }
@@ -2570,7 +2571,8 @@ begin
       begin
         F := FramePayload(EncodeJsonRpcMessage(AResponse));
         if Length(F) > 0 then
-          FSink.Enqueue(F);
+          if not FSink.TryEnqueue(F) then
+            OutStatSlowDrop(Int64(Length(F)));
       end;
     except
       on E: TObject do
@@ -2587,7 +2589,8 @@ begin
           begin
             F := FramePayload(EncodeJsonRpcMessage(AResponse));
             if Length(F) > 0 then
-              FSink.Enqueue(F);
+              if not FSink.TryEnqueue(F) then
+                OutStatSlowDrop(Int64(Length(F)));
           end;
         end;
       end;
@@ -2667,7 +2670,10 @@ begin
     { M12 S14: daemon 异步模式 → 入连接出站队列（线程安全，turn 任务线程可用）；
       否则直写（cli stdio / 测试单线程）。 }
     if FSink <> nil then
-      FSink.Enqueue(F)
+    begin
+      if not FSink.TryEnqueue(F) then
+        OutStatSlowDrop(Int64(Length(F)));
+    end
     else
       FWriteFn(F[1], SizeUInt(Length(F)));
   end;

@@ -550,6 +550,21 @@ durable 回放（turn 排队不需要回放语义）。
 **code888 选择（F9）**：泵出队后写失败（对端已走/异常）按未写字节记 `PumpLostBytes`；等位 shed 改 `TryEnqueue`，满而丢的 shed 帧同口径记入——调用方正持 `TurnWaitMu` 全局锁，一个慢连接不再拖住全部准入。
 落到实现：`OutStatPumpLost` + 泵两处写失败点 + `TurnWaitShedLocked` 非阻塞化。
 
+
+### 3.26 慢连接出站断开不断生产者（2026-09-28，F10 冻结轮）
+
+问题：出站 Sink 满时阻塞生产者 worker，8 个慢连接占满 turn 池致吞吐归零。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 生产者侧 | 可断开连接 `try_send` 永不阻塞（`transport.rs:137-175`）；不可断开（stdio）才等待；Request 满快速失败 `-32001` | 全链路非阻塞 offer；`allBounded` 每订阅者 dropping 队列，溢出只 fail 肇事者（`event.ts:110-164`，测试锁定不影响快流） | 全路径 `try_send`，满返 `BackpressureError`（正常 250ms 有界等，析构零等待；`connection.rs:1090-1118`）；慢端不断开，靠 priority 心跳旁路 + 丢帧计数 |
+| 慢端处置 | 广播踢慢连接（`broadcast_does_not_block_on_slow_connection`）；定向等；control 独立通道 | 慢流以 `SubscriberOverflowError` 结束（连接终止），快流无感 | 不踢慢 TCP（Pause/Resume 重放），local IPC 满 warn 丢；服务端 fan-out 满推 `Evicted` 帧 |
+| 计数 | 仅 warn 日志，无数字计数器（拒） | 类型化错误无计数（半拒：类型化借鉴，计数补上） | 拒绝/丢弃/残余损失三层计数（借鉴） |
+
+**code888 选择（F10）**：出站生产者一律 `TryEnqueue`，满则记 `SlowDropBytes` 即返；泵当次零送达且 Sink 仍满则断开慢连接（sweep 内、有 detach 权；先泵后判，瞬时堆积不误伤）。不断开不断重试的定向等待在这里不适用——daemon 路没有不可断开的本地消费者（测试直连走旧阻塞路）。
+**拒** 静默丢 turn 响应（不断不断、只计数——客户端会永远等；断开给 EOF，session 落盘可重连续跑）；**拒** 无计数 warn 了事（codex 式；SLO 无从定界）。
+落到实现：`TConnSink.IsFull` + `SetConnMaxOutCap` 注入 + 生产者 5 处非阻塞化 + 泵零进展满则断。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）

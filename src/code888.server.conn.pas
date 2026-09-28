@@ -26,6 +26,8 @@ type
     function RecvFrameTimeout(out AFrame: string; const ATimeoutNs: Int64): Boolean;
     procedure Close;
     function IsClosed: Boolean;
+    { F10：队列是否已满（慢连接判定；泵零进展且满则断开慢端）。 }
+    function IsFull: Boolean;
     { C11：队列余量字节（摘除孤儿记账用；实现见 TConnSink.PendingBytes）。 }
     function PendingBytes: Int64;
   end;
@@ -59,6 +61,7 @@ type
     function RecvFrameTimeout(out AFrame: string; const ATimeoutNs: Int64): Boolean;
     procedure Close;
     function IsClosed: Boolean;
+    function IsFull: Boolean;
     { C11：队列余量字节（摘除孤儿记账用；IChannel Len×指针字节无意义，
       故按帧头长度累加——见 Enqueue 侧缓存）。 }
     function PendingBytes: Int64;
@@ -76,6 +79,7 @@ type
     DetachOrphan: Int64;   { 摘除时仍有在飞/余量的连接数（孤儿 Sink 计数） }
     DetachLostBytes: Int64;{ 摘除时丢弃的字节（Sink 余量 + Pending，由摘除方上报） }
     PumpLostBytes: Int64;  { 泵已出队但写失败的字节（对端已走；F9 前无计数） }
+    SlowDropBytes: Int64;  { 生产者遇出站满丢弃的字节（F10；慢端不断生产者） }
   end;
 
 procedure OutStatEnqueued(const ABytes: Int64);
@@ -83,12 +87,14 @@ procedure OutStatFlushed(const ABytes: Int64);
 procedure OutStatDropClosed;
 procedure OutStatDetachOrphan(const ALostBytes: Int64);
 procedure OutStatPumpLost(const ABytes: Int64);
+procedure OutStatSlowDrop(const ABytes: Int64);
 function ConnDeliveryStats: TConnDelivery;
 
 var
   GDelivMu: INativeMutex;
   GDelivEnqueued, GDelivFlushed: Int64;
   GDelivDropClosed, GDelivOrphan, GDelivLost, GDelivPumpLost: Int64;
+  GDelivSlowDrop: Int64;
 
 implementation
 
@@ -150,6 +156,16 @@ begin
   end;
 end;
 
+procedure OutStatSlowDrop(const ABytes: Int64);
+begin
+  DelivMu.Acquire;
+  try
+    Inc(GDelivSlowDrop, ABytes);
+  finally
+    DelivMu.Release;
+  end;
+end;
+
 function ConnDeliveryStats: TConnDelivery;
 begin
   DelivMu.Acquire;
@@ -160,6 +176,7 @@ begin
     Result.DetachOrphan := GDelivOrphan;
     Result.DetachLostBytes := GDelivLost;
     Result.PumpLostBytes := GDelivPumpLost;
+    Result.SlowDropBytes := GDelivSlowDrop;
   finally
     DelivMu.Release;
   end;
@@ -271,6 +288,11 @@ end;
 function TConnSink.IsClosed: Boolean;
 begin
   Result := FCh.IsClosed;
+end;
+
+function TConnSink.IsFull: Boolean;
+begin
+  Result := FCh.Len >= FCh.Cap;
 end;
 
 end.

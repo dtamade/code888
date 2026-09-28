@@ -2394,6 +2394,14 @@ begin
         SendAsync(Cs[K], '{"jsonrpc":"2.0","id":' + IntToStr(2 + J) +
           ',"method":"code888/turn/run",' +
           '"params":{"sessionId":"tp' + IntToStr(K) + '","text":"hi"}}');
+    { 先等 turn 跑完（帧已在各出站 Sink 里），再关连接——泵随后必撞死端，
+      PumpLost deterministic。旧形状发完即关，turn 多在关后才完成，帧进
+      已关 Sink 记 DropClosed，PumpLost 看运气（F10 之后恒 0）。 }
+    K := GetTickCount64;
+    J := TurnStats.Completed;
+    while (TurnStats.Completed - J < TIER_P * TURNS_EACH) and
+      (GetTickCount64 - K < 15000) do
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
     for K := 0 to TIER_P - 1 do
     begin
       try
@@ -2448,6 +2456,174 @@ begin
     SetConnMaxAsyncWorkers(0);
   end;
 end;
+{ F10：慢连接出站断开不断生产者。8 连接各发 6 个 700KB 大回复 turn 且永不
+  读：出站 4 帧 Sink 灌满 + 内核缓冲（~2MB 实测）灌满后泵零进展，sweep 摘除
+  慢端；生产者侧 TryEnqueue 满而丢记 SlowDrop。健康 B 连接及时读，其 turn
+  在洪泛排空后必成。旧阻塞语义下 8 worker 钉死在 Enqueue、B 读限超时。
+  夹具 ClientRecv 大帧截断修好后（单帧多读累积），700KB 回复可达，B 判据有效。 }
+procedure TestSlowReaderDoesNotStallPool;
+const
+  SLOW_N = 8;
+  TURNS_EACH = 6;
+  OUT_CAP = 4;
+  BIG_REPLY = 716800;
+  SHUTDOWN_BOUND_NS = 20000000000;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  Cs: array of TClient;
+  BigP, FastP: TFakeProvider;
+  L: ITcpListener;
+  D0, D1: TConnDelivery;
+  S, Base: TTurnStats;
+  K, J, I: Int64;
+  Home, BigText: string;
+  Stopped, ShutSent: Boolean;
+  Sh, B: TClient;
+  Payload: string;
+  D: TJsonRpcDecodeResult;
+  BDone: Boolean;
+  BFirstErr: string;
+begin
+  SetConnMaxWorkers(8);
+  SetConnMaxTurnWorkers(8);
+  SetConnMaxAsyncWorkers(8);
+  SetConnMaxOutCap(OUT_CAP);
+  SetAsyncTurnEnabled(False);
+  BigP := nil;
+  Ctl := nil;
+  L := nil;
+  Stopped := False;
+  ShutSent := False;
+  try
+    D0 := ConnDeliveryStats;
+    Base := TurnStats;
+    SetLength(BigText, BIG_REPLY);
+    for I := 1 to BIG_REPLY do
+      BigText[I] := 'x';
+    BigP := TFakeProvider.Create(BigText);
+    RegisterProvider('fake', BigP);
+
+    Home := '/tmp/code888-daemon-slowread-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    TSleep.ForDuration(TDuration.FromMilliseconds(200));
+
+    { 慢连接：每连接单会话 6 turn × 700KB = 4.2MB（同连接同内核，照样灌满
+      2MB 缓冲；单文件 4MB 量级，turn 快、排空快）。create 走读响应，turn
+      发完即停读。 }
+    SetLength(Cs, SLOW_N);
+    for K := 0 to SLOW_N - 1 do
+      PoolClientOpen(Cs[K], L);
+    for K := 0 to SLOW_N - 1 do
+      ClientSend(Cs[K], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
+        '"params":{"id":"ts' + IntToStr(K) + '","root":"/tmp"}}');
+    for K := 0 to SLOW_N - 1 do
+      for J := 0 to TURNS_EACH - 1 do
+        SendAsync(Cs[K], '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",' +
+          '"params":{"sessionId":"ts' + IntToStr(K) + '","text":"hi"}}');
+    { B 连接：及时读，单 id 等足 30s（48 洪泛 turn 8 worker 约 15s 排空，
+      B 在限内必被准入；旧代码下 worker 钉死，B 限超时即红）。 }
+    PoolClientOpen(B, L);
+    ClientSend(B, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
+      '"params":{"id":"tb","root":"/tmp"}}');
+    BDone := False;
+    BFirstErr := '';
+    B.Conn.SetReadDeadline(TDeadline.After(TDuration.FromMilliseconds(30000)));
+    SendAsync(B, '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",' +
+      '"params":{"sessionId":"tb","text":"hi"}}');
+    repeat
+      Payload := ClientRecv(B);
+      if Payload = '' then
+        Break;
+      D := DecodeJsonRpcMessage(Payload);
+      if D.Ok and (D.Msg.Kind = rkResult) then
+      begin
+        BDone := True;
+        Break;
+      end;
+      if (BFirstErr = '') and D.Ok and (D.Msg.Kind = rkError) then
+        BFirstErr := 'code=' + IntToStr(D.Msg.Error.Code);
+      if D.Ok and (D.Msg.Kind = rkError) then
+        Break;
+    until False;
+    S := TurnStats;
+    D1 := ConnDeliveryStats;
+    WriteLn('  F10 slow-reader pool stall check: b_done=', BDone,
+      ' b_firsterr=', BFirstErr,
+      ' completed=', IntToStr(S.Completed - Base.Completed),
+      ' running=', IntToStr(S.Running),
+      ' slowdrop=', IntToStr(D1.SlowDropBytes - D0.SlowDropBytes),
+      ' shed=', IntToStr(S.ShedTurn - Base.ShedTurn));
+    CheckTrue(BDone, 'prompt conn turn completes despite slow readers');
+    try
+      B.Conn.Close;
+    except
+      on E: ENetworkError do
+        ;
+    end;
+    B.Conn := nil;
+    for K := 0 to SLOW_N - 1 do
+    begin
+      try
+        Cs[K].Conn.Close;
+      except
+        on E: ENetworkError do
+          ;
+      end;
+      Cs[K].Conn := nil;
+    end;
+    PoolClientOpen(Sh, L);
+    ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(Sh);
+    ShutSent := True;
+    Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
+    CheckTrue(Stopped, 'accept loop stopped after slow-reader test');
+    if Stopped then
+      GKeepAlive := nil
+    else
+      GKeepAlive := Ctl;
+    Ctl := nil;
+
+    D1 := ConnDeliveryStats;
+    CheckTrue(D1.SlowDropBytes - D0.SlowDropBytes > 0,
+      'full-sink drops counted');
+  finally
+    if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
+    begin
+      try
+        PoolClientOpen(Sh, L);
+        ClientSend(Sh,
+          '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+        ClientClose(Sh);
+        ShutSent := True;
+      except
+      end;
+    end;
+    if Ctl <> nil then
+    begin
+      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
+        GKeepAlive := nil
+      else
+        GKeepAlive := Ctl;
+      Ctl := nil;
+    end;
+    if BigP <> nil then
+    begin
+      FastP := TFakeProvider.Create('fake-reply');
+      RegisterProvider('fake', FastP);
+    end;
+    SetAsyncTurnEnabled(True);
+    SetConnMaxWorkers(0);
+    SetConnMaxTurnWorkers(0);
+    SetConnMaxAsyncWorkers(0);
+    SetConnMaxOutCap(0);
+  end;
+end;
 var
   T: TTestSuite;
 begin
@@ -2469,6 +2645,7 @@ begin
   T.Test('turn waiters shed on shutdown (F6)', @TestTurnWaitersShedOnShutdown);
   T.Test('turn no internal error on shutdown (F7)', @TestTurnNoInternalErrorOnShutdown);
   T.Test('detach pump loss counted (F9)', @TestDetachPumpLossCounted);
+  T.Test('slow reader does not stall pool (F10)', @TestSlowReaderDoesNotStallPool);
   T.Test('accept sched shedding (C3 TC-MS-005)', @TestDaemonAcceptSchedShedding);
   T.Test('accept maxconns cap (C3 TC-MS-006)', @TestDaemonAcceptMaxConns);
   T.Test('maxconns inject edges (C3)', @TestDaemonMaxConnsEdges);

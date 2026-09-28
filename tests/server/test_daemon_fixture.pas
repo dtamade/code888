@@ -68,6 +68,7 @@ var
   Payload: string;
   Fatal: Boolean;
   N: LongInt;
+  Rem: Integer;
 begin
   Result := '';
   repeat
@@ -79,16 +80,22 @@ begin
       垃圾会误导 TryReadFrame 的帧长判断——服务端用 Chunk+Move 无此问题）}
     C.Buf := Copy(C.Buf, C.Pos, Length(C.Buf) - C.Pos + 1);
     C.Pos := 1;
-    SetLength(C.Buf, Length(C.Buf) + 4096);
+    Rem := Length(C.Buf);
+    SetLength(C.Buf, Rem + 4096);
     try
       N := C.Conn.Read(C.Buf[Length(C.Buf) - 4096 + 1], 4096);
     except
       on E: ENetworkError do
         Exit('');                   { RST/对端已关：按 EOF 处理 }
+      on E: Exception do
+        if E is ETimeoutError then
+          Exit('')                  { 读限时：按 EOF 处理（F10 慢端门测） }
+        else
+          raise;
     end;
     if N = 0 then
       Exit('');                     { EOF：连接已结束 }
-    SetLength(C.Buf, C.Pos - 1 + N);
+    SetLength(C.Buf, Rem + N);
   until False;
 end;
 
