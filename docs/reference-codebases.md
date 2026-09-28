@@ -677,6 +677,20 @@ durable 回放（turn 排队不需要回放语义）。
 core 反哺候选（本刀不动）：`SubmitCounted: Boolean` 复用 `TryPublishNode` 返回值 + `Shutdown` 排空分支累加持锁 `FDropped` 供读取。
 落到实现：`WaitPoolDrainBounded` helper + 三池 Shutdown 前各一段有界等 + `DrainDone`/`ShutdownDrop*` 计数（server 单模块，不碰 core）。
 
+### 3.36 摘除孤儿余量全记（2026-09-28，H-D 冻结轮）
+
+问题：摘除分支有在飞 turn 时只报读侧 `Pending` 字符串长度，漏掉出站 `Sink.PendingBytes`——有在飞恰是最常见的摘除形状（客户端在 turn 中掉线），余量字节系统性漏记，`Enqueued = Flushed + DropClosed + PumpLost + SlowDrop + DetachLost` 对不上（H-A 把余量读数做准了，本刀把上报做全）。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 连接生命周期记账 | 每个连接经原子计数分配 `ConnectionId` 并以 `ConnectionOpened`/`ConnectionClosed` 事件配对记账（`transport/mod.rs:172-199`） | SSE 订阅以 `connected` 开头、`ensuring(disconnected)` 收尾打点，无连接表（`handlers/event.ts:68-75`） | `session.bind` 即 `register_session_inbox` + `ensure_session` 建账，解绑即 `unregister` + `remove_session` 销账（`server.rs:1036-1040`） |
+| 关停丢弃去向 | 限时 `drain` JoinSet，超时 `abort_all` 后再 `drain`（`remote_control/websocket.rs:880-900`） | `closeAll` 置 `closing`、清表后逐 socket 1s 超时强制关（`websocket-tracker.ts:31-43`） | `Timeout → -32016 tool_busy` 可重试，`Shutdown` 静默弃（`server.rs:2319-2327`，Timeout/Shutdown 分流） |
+
+**code888 选择（H-D）**：有在飞分支同样上报 `Sink.PendingBytes`（两分支同一表达式：`Length(Pending) + Sink.PendingBytes`；`Sink` 非 nil 即读，H-A 锁内读线程安全）。借 codex Opened/Closed 配对思想（建账与销账同一口径，不分有无在飞）；借 grok Timeout/Shutdown 分流（本路只补计数，不改变摘除时序与帧去向）；**拒** opencode 无表打点（余量是精确字节账，事件打点对不上等式）；**拒** 顺手改摘除时序（泵刷→记账→关 Sink 顺序不动，只改上报表达式一行）。
+本刀纯计数修正：不改关停语义，不改线缆行为，不改泵/摘除时序。
+落到实现：摘除分支删 `InFlight>0` 特判，两分支同一上报表达式 + `TestDetachOrphanCountsSinkRemainder` 差值门测（server 单模块，不碰 core）。
+排队：泵面关后提交门（`TPoolPump.Submit` 无 `TurnSubmitAllowed` 判定，`daemon.pas:309-314`；`runtime.turn.pas:1142-1145` 同形）与阻塞 `Enqueue` 架空有界排空（`conn.pas:233-259` 满阻塞 vs H-C 2s 预算）证据已齐，按 H-D → 泵面门 → 阻塞生产者出刀。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）

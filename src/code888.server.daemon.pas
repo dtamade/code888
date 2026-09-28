@@ -138,6 +138,11 @@ function AcceptShedConns: Int64;
 function ConnReactorFrames: Int64;
 { C5：入站 FIFO 满 shed 计数（门测锚点） }
 function ConnShedInbox: Int64;
+{ H-D：摘除孤儿余量上报纯算（Pending 长度 + Sink 余量；无在飞且双空时
+  调用方不调——干净摘除不算孤儿，判定仍在调用方。门测锚点。实体在实现段
+  ReactorDetachConn 之前（FPC 单遍先声明后使用），此处为公开声明。） }
+function DetachOrphanLostBytes(const APending: string;
+  const ASinkRemainder: Int64): Int64;
 procedure TurnStatShed;
 procedure TurnStatInternalError;
 { F12：等位 shed 测试钩子（B95 例：接口前向 2 行，产品行为零改）。
@@ -2022,7 +2027,14 @@ end;
   （FreeDeferred——绝不等待在飞 turn，避免冻结 reactor）+ 归还在途位 +
   关连接 + 标记 drain Detached 并放掉 reactor 的 drain 引用 + 释放 ctx。
   在飞 drain 任务各自持 drain 引用，其退出时才真正释放 drain 对象。
-  单 reactor 线程调用。 }
+  单 reactor 线程调用。
+  H-D：孤儿余量纯算前置于此（FPC 单遍先声明后使用；调用方在下）。 }
+function DetachOrphanLostBytes(const APending: string;
+  const ASinkRemainder: Int64): Int64;
+begin
+  Result := Int64(Length(APending)) + ASinkRemainder;
+end;
+
 procedure ReactorDetachConn(var APoller: TPlatformPoller;
   const Ctx: PReactorConn);
 begin
@@ -2040,13 +2052,15 @@ begin
   { C11：摘除时关出站 Sink + 孤儿记账。迟到帧（在飞 turn 收尾仍向原 Sink
     入队）此前进永无泵刷的孤儿队列、账照记帧永不到；关后 Enqueue 回 False
     且 +DropClosed，迟到有去处、有计数。余量 Pending 随 ctx 丢弃，按字节
-    上报 DetachLostBytes；在飞>0 或有余量/队列余帧才算孤儿（干净摘除不算）。 }
+    上报 DetachLostBytes；在飞>0 或有余量/队列余帧才算孤儿（干净摘除不算）。
+    H-D：两分支同一上报表达式——有在飞分支同样加 Sink 余量（此前只报
+    Pending 长度，turn 中掉线漏记出站余量，Enqueued 等式对不上）。 }
   if (Ctx^.Sink <> nil) then
   begin
     if (Ctx^.Server <> nil) and (Ctx^.Server.InFlightCount > 0) then
-      OutStatDetachOrphan(Int64(Length(Ctx^.Pending)))
+      OutStatDetachOrphan(DetachOrphanLostBytes(Ctx^.Pending, Ctx^.Sink.PendingBytes))
     else if (Ctx^.Pending <> '') or (Ctx^.Sink.PendingBytes > 0) then
-      OutStatDetachOrphan(Int64(Length(Ctx^.Pending)) + Ctx^.Sink.PendingBytes);
+      OutStatDetachOrphan(DetachOrphanLostBytes(Ctx^.Pending, Ctx^.Sink.PendingBytes));
     try
       Ctx^.Sink.Close;
     except

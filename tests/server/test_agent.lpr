@@ -3234,6 +3234,17 @@ begin
   CheckEqual(D0.PumpLostBytes, D1.PumpLostBytes, 'shed full never touches PumpLost');
 end;
 
+{ H-D：摘除孤儿余量全记——有在飞分支同样上报 Sink 余量（此前只报 Pending
+  长度，turn 中掉线漏记出站余量）。纯算直调 + 构造摘除前条件断言表达式；
+  确定性形状：entry-relative 差值，零并发零关停。 }
+procedure TestDetachOrphanLostBytesArithmetic;
+begin
+  CheckEqual(7, DetachOrphanLostBytes('abcdefg', 0), 'pending only');
+  CheckEqual(11, DetachOrphanLostBytes('abcdefg', 4), 'pending + sink remainder');
+  CheckEqual(4, DetachOrphanLostBytes('', 4), 'sink remainder only');
+  CheckEqual(0, DetachOrphanLostBytes('', 0), 'clean detach reports nothing');
+end;
+
 { H-C：关停排队有界排空——Shutdown 前 WaitAllTimeout 有界等，超时剩余走
   Shutdown 丢弃，丢弃数 = Submitted-Completed 差值（core 无排队枚举 API，
   逐任务 shed 响应不在本刀）。单线程确定性（真池 + 事件门控，不碰真关停）。 }
@@ -3665,6 +3676,7 @@ begin
   T.Test('pool drain bounded timeout returns remaining (H-C)', @TestPoolDrainBoundedTimeoutReturnsRemaining);
   T.Test('shutdown drop count arithmetic (H-C)', @TestShutdownDropCountArithmetic);
   T.Test('drain done counter edges (H-C)', @TestDrainDoneCounterEdges);
+  T.Test('detach orphan lost bytes arithmetic (H-D)', @TestDetachOrphanLostBytesArithmetic);
   T.Test('turn wait shed full drops slowdrop (F12)', @TestTurnWaitShedFullDropsSlowDrop);
   T.Test('out sink cap single source (H2)', @TestOutSinkCapSingleSource);
   if not T.Run then
