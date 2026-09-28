@@ -11,6 +11,25 @@ make code888            # 产物 build/bin/code888
 
 依赖：FPC 3.3.1+ + 兄弟仓 nextpas.core（默认 `../nextPas/core`，可用 `NEXTPAS_CORE` 覆盖）。
 
+### 1.1 取码（pin 口径）
+
+版本单源见 [`../NEXTPAS_CORE.pin`](../NEXTPAS_CORE.pin)（`origin/rev/date` 三键；取码口径见 [`nextpas-core-bridge.md`](./nextpas-core-bridge.md) §2.4）：
+
+```bash
+origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.pin)
+rev=$(sed -n 's/^rev=//p' NEXTPAS_CORE.pin)
+git clone "$origin" ../nextPas
+git -C ../nextPas checkout "$rev"
+make check-core              # pin 单源校验通过才继续
+```
+
+### 1.2 环境核验
+
+```bash
+fpc -iV                       # 期望 3.3.1+
+git --version && make --version
+```
+
 ## 2. 命令
 
 | 命令 | 说明 |
@@ -73,6 +92,11 @@ make code888            # 产物 build/bin/code888
 # 构建
 make code888
 
+# 版本验收（期望形如 code888 0.1.0 (phase6)，双跑一致）
+./build/bin/code888 version
+./build/bin/code888 version
+./build/bin/code888 --help | head
+
 # 单轮分析（fake provider）
 ./build/bin/code888 analyze "简述这个仓库的结构"
 
@@ -93,9 +117,35 @@ make code888
 ./build/bin/code888 server daemon
 ```
 
+### 5.1 安装（PREFIX/DESTDIR 暂存冒烟）
+
+```bash
+stage=$(mktemp -d)
+make install DESTDIR="$stage" PREFIX=/usr/local
+"$stage/usr/local/bin/code888" version   # 与构建树 version 一致
+rm -rf "$stage"
+```
+
 ## 6. 限制与安全默认
 
 - 无公网 LLM 默认 CI；真 provider（OpenAI/Anthropic 协议）已支持但需自配
 - Exec 白名单默认空 → **任何命令都不执行**；打开白名单才放行（命令链 `&&`/`;`/`|`/`$()`/`` ` ``/`>` 一律拒绝）
 - 写路径受 protected-metadata 保护（`.git`/`.code888` 不可写）
 - `analyze` 与 server 共享同一会话存储——不同入口看到同一历史
+
+## 7. 容器（按 pin 取码构建）
+
+构建口径见 [`../Dockerfile`](../Dockerfile)（按 [`../NEXTPAS_CORE.pin`](../NEXTPAS_CORE.pin) 的 `origin/rev` 取码）：
+
+```bash
+docker build -t code888:0.1.0 .
+```
+
+## 8. 离线包（可复现 tar）
+
+```bash
+make package                       # 产物 build/code888-<version>.tar.gz
+tar -tzf build/code888-*.tar.gz    # 成员：code888 LICENSE CHANGELOG.md NEXTPAS_CORE.pin
+tmp=$(mktemp -d) && tar -xzf build/code888-*.tar.gz -C "$tmp" && "$tmp/code888" version && rm -rf "$tmp"
+make package                       # 重打一次，sha256 逐字节一致（mtime 取 pin date，GZIP=-n）
+```

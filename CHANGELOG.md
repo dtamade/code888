@@ -1,11 +1,15 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `10d61e1`，2026-09-28；最近 50 条），重新生成：
+> 本文件为离线快照（HEAD `092c357`，2026-09-29；最近 50 条），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段）。
 
-## 快照（HEAD 10d61e1，2026-09-28）
+## 快照（HEAD 092c357，2026-09-29）
 
+- 092c357 2026-09-29 docs(server): H-D contract one-knife-one-row
+- 64db781 2026-09-29 feat(server): H-D detach orphan counts sink remainder
+- 25d2d2e 2026-09-29 docs(tui,roadmap): 会话层冻结归档+§8升序+快照滚动到合入日
+- bfd9aca 2026-09-28 docs(tui,roadmap): 会话层冻结归档+§8升序+快照滚动到合入日
 - 10d61e1 2026-09-28 docs(server): CONTRACT超长行按刀拆分，一刀一行
 - 24f8f30 2026-09-28 docs(tui): t13u 面板三态与文档漂移收口 —— 判改文档，行为零改动
 - bc3d778 2026-09-28 feat(server): H-C bounded drain before pool shutdown with drop accounting
@@ -52,7 +56,3 @@
 - 5394eaf 2026-09-28 test(server): F3洪泛对齐+读数口径合一——shed钉死136/24，零src改动
 - 296d910 2026-09-28 refactor(session): S45m 刀 10 第二刀 —— 帧段绘制面下沉 code888.tui.session.frame
 - 499c49e 2026-09-28 feat(server): F2单reactor三事上限——埋点+bench读数+不拆决策
-- de9bae3 2026-09-28 refactor(session): S45l 刀 10 第一刀 —— 导航环下沉 code888.tui.session.navring
-- 1867cbd 2026-09-28 feat(server): F1非阻塞准入——等位队列+Leave重试，drain永不阻塞
-- 9823c45 2026-09-28 docs(split-plan): 订正 §6.2 的错误结论 + 落刀 10 设计（三仓对照）
-- 51d7932 2026-09-28 refactor(session.view): S45k 刀 9 —— 删掉类型门面，类型跟着消费者走

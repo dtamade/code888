@@ -69,8 +69,8 @@ fi
 
 # 4. HEAD 漂移：本地检出 HEAD 须等于 pin rev（升级须显式改 pin）
 GITDIR=""
-if [ -d "$CORE/.git" ]; then GITDIR="$CORE"
-elif [ -d "$CORE/../.git" ]; then GITDIR="$CORE/.."
+if [ -e "$CORE/.git" ]; then GITDIR="$CORE"
+elif [ -e "$CORE/../.git" ]; then GITDIR="$CORE/.."
 fi
 if [ -z "$GITDIR" ]; then
   say "note: no .git under $CORE; skip drift check"
