@@ -1,6 +1,6 @@
 # M13 TUI 会话层拆分方案（`code888.tui.session.pas`）
 
-> 状态：**执行中**（刀 1 已落地 2026-09-27，见 §4 表下注）· 取证日期 2026-09-27 · 对应 `ROADMAP.md §8`
+> 状态：**冻结归档 DONE（刀 10 收口 2026-09-28，落定值见 §11）** · 取证日期 2026-09-27 · 对应 `ROADMAP.md §8`
 > 目标：让左树/picker/模态/帧装配各自成**可单独立着改和装配**的单元，
 > 迭代时不必在 4300 行单类里找落点。
 > 硬约束：**public API 冻结**（`tui.loop` / `tui.loop.services` / `tui.launch`
@@ -1064,3 +1064,52 @@ API 变更，不在搬迁刀里做。**
 - 不动 `check-modules` 白名单
 - 刀 8 之前不动 `session.view`（另起一刀；见 §8 的三仓对照与切分方案）—— 刀 8 已按 §8 落地
 - 不把已拆出的 9 个子单元重排
+
+---
+
+## 11. 冻结结论（2026-09-28，会话层组合根刻意留项 + 新需求落点）
+
+> 以下行号与体量是 S45o 落定瞬间值（`session.pas` 2605 → **2440 行**；
+> 实体方法 ≥10 行从 35 个 / 720 行降到 **7 个 / 117 行**）；
+> 后续 t13 系列回填使当前工作区行数回涨（2440 + 59 = 2499），属行为刀追加，
+> 不改变本节「留什么、为什么留、新需求去哪」的结论。门测以各刀落定值为准
+> （刀 10 收口时 917 用例 0 失败；后续 t13 增至 944，见 ROADMAP §8）。
+
+### 11.1 刻意留根的 6 个方法（装配决策与注入点）
+
+| # | 方法 | 落定体量 | 为何留根（一句话） |
+|---|------|---------|-------------------|
+| 1 | `SetSnapshot`（`session.pas:1027`，42 行） | public | 组合根的装配入口：快照到达即重投影响应树/环状态/reducer 态并分发各控制器；搬走只会得到一层转发，且装配顺序是根的决策 |
+| 2 | `FrameOverlaysCb`（`session.pas:2468`，18 行） | public | 浮层优先级链（模态 → `/resume` 抽屉 → 补全 → slash → 子视图 → confirm → 复核）；搬进段渲染器会让它反向依赖五个控制器，变成第二个杂物袋 |
+| 3 | `ApplyMsg`（`session.pas:2258`，13 行） | public | 派发装配（段顺序 + 六回调缝）；控制器只执行，派往哪一层由根定 |
+| 4 | `Render`（`session.pas:2486`，14 行） | public | 帧装配顺序（段顺序 + 六回调缝全在纯面 `SessionViewFrameRender`）；段内绘制已下沉，顺序留根 |
+| 5 | `FrameParams`（`session.pas:845`，29 行） | private 注入点 | 帧段 6 方法的借用面记录（grok-build `AppRenderParams` 形：按地址借 6 件 + 按值带 13 件）；它是装配事实的单源，不是可搬的业务 |
+| 6 | `NavRingParams`（`session.pas:874`，18 行） | private 注入点 | 导航环 3 方法的借用面记录（按地址借 PState/PTree/PNav）；同上，单源留根 |
+
+第 7 个实体 `SetOptimizeResult`（`session.pas:1493`，15 行，public）**是组合不是段**
+（读 reducer 态 + 写编辑器内容 + 关补全面板，三关注点串联），搬进新单元只会把
+组合换个文件放，故**不拆**（§9.9 全文）。`≤1200 行 / ≤60 方法` 不可达：
+剩下的是 200 余行 public 转发，收敛它们是一次独立的 API 变更，不在搬迁刀里做。
+
+### 11.2 新需求落点映射（需求类型 → 叶单元）
+
+| 需求类型 | 落点叶单元 | 依据 |
+|----------|------------|------|
+| 左栏会话树（显示/导航/鼠标/搜索/折叠） | `code888.tui.session.tree`（S45c 刀 1） | §4 刀 1 |
+| `/resume` 抽屉编排（过滤/预览/重命名/迁移/删除） | `code888.tui.session.pickerctl`（S45d 刀 2） | §4 刀 2 |
+| 指针/hover/选区/滚动条/链接 | `code888.tui.session.pointerctl`（S45e 刀 3） | §4 刀 3 |
+| 节点操作模态（动作栏/S43 搜索/S44 对比/载荷） | `code888.tui.session.nodemodal`（S45f 刀 4） | §9.1 订正前 §4 |
+| 复核 overlay | `code888.tui.session.review`（S45g 刀 5 之一） | §9.1 订正前 §4 |
+| 状态条与 `/status`（含预览文本/帧段绘制） | `code888.tui.session.statusbar`（S45g 刀 5 之一，S45h 扩面） | §9.1 订正前 §4 |
+| 自动补全 | `code888.tui.session.completion`（S45g 刀 5 之一） | §9.1 订正前 §4 |
+| 消息树折叠编排 | `code888.tui.session.fold`（S45h 刀 6 之一） | §9.7 前 §4 |
+| 剪贴板编排（含读链 `cliptext` t13q） | `code888.tui.session.clipop` + `code888.tui.cliptext`（S45h 刀 6 之一 + t13q） | §9.7 前 §4 |
+| 输入域回写（编辑器同步/清空） | `code888.tui.session.paste`（S45h 刀 6 之一 + t13o） | §9.7 前 §4 |
+| S20 子视图渲染（todo/plan/subagents） | `code888.tui.session.subviews`（S45h 刀 6 之一） | §9.7 前 §4 |
+| `ApplyEvent` 十段优先级键路 + 编辑器消息派发 | `code888.tui.session.keyroute`（S45i 刀 7 + S45n 并入 `EditorDispatch`） | §9.7 |
+| 视图纯函数（16 关注点）+ 注入契约 | `code888.tui.session.view.*`（S45j 16 单元 + `seam`，S45k 删门面） | §8 |
+| 导航环投影（树 → 刻度格 → 像素） | `code888.tui.session.navring`（S45l 刀 10 第一刀） | §9.5 |
+| 帧段绘制面（视口/右栏/提示/工作台/输入区/确认盒） | `code888.tui.session.frame`（S45m 刀 10 第二刀） | §9.6 |
+| 流式尾（增量快/全路径判定 + 守卫记账） | `code888.tui.session.stream`（S45o 刀 10 第四刀） | §9.8 |
+| 帧装配顺序 / 浮层优先级 / 派发装配 | **留根**（`Render`/`FrameOverlaysCb`/`ApplyMsg`，见 §11.1） | — |
+| 跨三关注点的组合（如 `SetOptimizeResult` 型） | **留根**，不新开单元（§9.9 判据：净增约 71 行且仍需 public 转发） | — |

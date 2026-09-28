@@ -22,6 +22,8 @@
 | B | `docs/plans/phase1.md` | `docs/archive/plans/phase1.md` | 空壳竖切（DONE，被 ROADMAP §8 取代） |
 | C | `docs/tui/LAYOUT-REVIEW.md` | `docs/archive/tui/LAYOUT-REVIEW.md` | LAYOUT 审查记录（修订已并入 LAYOUT.md v2） |
 | C | `docs/tui/DESIGN-FROM-GROK.md` | `docs/archive/tui/DESIGN-FROM-GROK.md` | 曾对照 grok-build 的 UX 附录（灵感已吸收） |
+| D | `docs/tui/SUBTREE-CLOSEOUT.md` | —（删除；内容已并入 `docs/tui/TREE.md` §3.5） | S42/S43/S44 规格—评审—门测对应索引（2026-09-28 冻结落盘；全仓零引用，内容被完全取代） |
+| D | `docs/tui/smoke-b64-20260908.log` | `docs/archive/tui/smoke-b64-20260908.log` | 真 TTY 冒烟日志（2026-09-08 B61-B64 回归；移出文档目录，历史证据保留） |
 
 ## 事件日志
 
@@ -30,6 +32,7 @@
 | 2026-08-14 | A | superpowers 58 文件 git mv | 上表 A |
 | 2026-08-14 | B | phase0/phase1 git mv + 引用者 9 文件同步 | 上表 B |
 | 2026-08-14 | C | tui 历史 2 文件 git mv + 引用同步 | 上表 C |
+| 2026-09-28 | D | 冻结落盘：SUBTREE-CLOSEOUT 删除（并入 TREE §3.5）+ smoke-b64 日志 git mv + tui/README 索引同步 | 上表 D |
 
 ## 纪律提示
 
