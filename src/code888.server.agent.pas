@@ -398,7 +398,10 @@ uses
   code888.provider.assemble,
   code888.runtime.env,
   code888.server.auth,
-  code888.server.superset;
+  code888.server.superset,
+  { H-E：StartTurnMachine 入口经 PumpShutdownPhase 只读问门（仅实现段引用；
+    daemon 接口段 uses 本单元接口，实现段反向引用无循环依赖）。 }
+  code888.server.daemon;
 
 
 { C5 缺陷 A：TAgentServer 析构累计（Destroy 自增；门测读）。 }
@@ -2241,6 +2244,13 @@ begin
   Result := False;
   AErrMsg := '';
   if (FAsyncPump = nil) or (FTurnPool = nil) then
+    Exit;
+  { H-E：先问泵许可——关停期起机器即 Retain + New，机器一起跑就泵提交，
+    泵池已关则首个泵提交必丢，票据链全悬空。拒收即 False（走既有同步回落/
+    错误分支，gate 由 HandleTurnRun finally 归还），Retain/New 不执行。
+    判定经 PumpShutdownPhase 只读回调（agent 不反向 uses daemon 实现段，
+    无循环依赖；阈值与 PumpSubmitAllowed 同源：未进 psAsyncDone）。 }
+  if not (PumpShutdownPhase < psAsyncDone) then
     Exit;
   RetainInFlight;
   New(Ctx);

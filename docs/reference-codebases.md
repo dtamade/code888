@@ -691,6 +691,19 @@ core 反哺候选（本刀不动）：`SubmitCounted: Boolean` 复用 `TryPublis
 落到实现：摘除分支删 `InFlight>0` 特判，两分支同一上报表达式 + `TestDetachOrphanCountsSinkRemainder` 差值门测（server 单模块，不碰 core）。
 排队：泵面关后提交门（`TPoolPump.Submit` 无 `TurnSubmitAllowed` 判定，`daemon.pas:309-314`；`runtime.turn.pas:1142-1145` 同形）与阻塞 `Enqueue` 架空有界排空（`conn.pas:233-259` 满阻塞 vs H-C 2s 预算）证据已齐，按 H-D → 泵面门 → 阻塞生产者出刀。
 
+### 3.37 泵面关后提交门（2026-09-29，H-E 冻结轮）
+
+问题：H-B 给三处同步提交点加了 `TurnSubmitAllowed` 门，但异步泵面无门——`TPoolPump.Submit` 直调 `FPool.SubmitDirect`（`daemon.pas:314-318`，`FPool = GAsyncPool`），`StartTurnMachine` 入口在 `RetainInFlight + New(Ctx)` 之前无许可判定（`agent.pas:2239-2246`）。关停期泵提交命中已 `Shutdown` 的池即静默丢弃：泵调用方票据（续跑票/`ArmResume`/owner 票/门席位/在飞/堆 `PTurnCtx`）永不归还，无计数无响应。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 关停期提交语义 | 关停窗口先查取消，拒收直接配对释放占位并返回、绝不派生（`handler.rs:431-434`）；线程关停 `submit_failed` 仅记 warn（`thread_processor.rs:1240-1250`） | 关停不是丢弃：`cancel` 对运行中中断并 `fail`，排队中一并 `fail`（`effect/runner.ts:171-200`）；实例析构全量取消（`run-state.ts:39-44`） | 准入 `Shutdown` 静默 return，`Timeout` 走 `-32016 tool_busy` 回包（`server.rs:2319-2326`）；teardown 窗口派发预取消而非丢弃，`cancel_all` 返回取消数（`cancel.rs:46-68,113-128`） |
+| 计数配对归还 | turn 计数 RAII 配对：预留失败不占数，失败路径靠析构归还（`registry.rs:96-109,385-400`）；执行门同理（`execution.rs:23-28,84-88`） | 中断统一转 `Cancelled` 失败，计数只在回空闲时删除（`runner.ts:58-80`） | 许可凭 `AdmitGuard` 析构反序释放并递减在飞表（`admission.rs:106-120`）；关停期直接得 `Overloaded::Shutdown`，调用方拿不到 guard、无需归还（`server.rs:2319-2326`） |
+
+**code888 选择（H-E）**：双守卫、同 H-B 形状——`StartTurnMachine` 入口 `TurnSubmitAllowed` 不过即 `Exit(False)`（落在 `Retain + New` 之前，`False` 走既有同步回落/错误分支，gate 由 `HandleTurnRun finally` 归还）；`TPoolPump.Submit` 内同门判定，不允许即记 `PumpRefused` 返（签名不动，泵调用方票据仍由其自有 `finally` 归还；丢弃有数即不再静默）。泵门阈值取 `phase < psAsyncDone`（续跑池最后才关，`DetachAll` 之前在飞 turn 仍需泵续跑；与 turn 门的 `psDispatchDone` 区分）。借 opencode/grok-build 显式失败语义（拒收可配对）；借 codex/grok-build 拒收不占数（门不过即不持有任何票据）；**拒** codex `submit_failed` 仅 warn（正是本刀要消灭的语义）；**拒** 改 `ILLMPumpSubmit.Submit` 签名为布尔（涟漪进 provider/request/runtime 三单元，破单模块；调用方配对走既有 `finally` 足够）；**拒** 动 `runtime.turn.pas:1142-1145` 直调点（runtime 反向 `uses` server 倒置分层，列反哺候选：给 `TTurnMachine` 注入 `Allowed` 谓词）。
+阻塞生产者方向证伪：现存阻塞 `Enqueue` 直接调用点为零（F9/F10/F12 已全转 `TryEnqueue + SlowDrop`，仅门测直驱保留），H-E 不选；死码退役（删 `Enqueue` + 同步三处陈旧注释）另立 `F13` 小项，零行为变化。
+落到实现：`PumpSubmitAllowed` + `StartTurnMachine` 入口守卫 + `TPoolPump.Submit` 内守卫 + `PumpRefused` 计数（server 单模块，不碰 core/provider/runtime）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）

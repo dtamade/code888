@@ -28,7 +28,10 @@ uses
   code888.server.conn,
   code888.server.transport,
   code888.server.diag,
-  nextpas.core.thread.intf;
+  nextpas.core.thread.intf,
+  { H-E：NewPoolPump 缝要 ILLMPumpSubmit（provider 为低层单元，不反向
+    uses daemon，无循环依赖；TPoolPump 类体仍留实现段）。 }
+  code888.provider;
 
 { 服务单连接：独立 AgentServer（GAgentNotifier 不串扰）+ JSON-RPC 循环；
   连接 EOF/坏帧 → 返回（由调用方关闭连接、继续 Accept）。
@@ -124,6 +127,18 @@ function DaemonShutdownPhase: TDaemonShutdownPhase;
   的是关停期的确定性丢弃，不是把 core 改成返回值——后者是 core 反哺事项）。
   测试钩子置阶段（B95/F12 例：行为零改，门测直驱拒收分支）。 }
 function TurnSubmitAllowed: Boolean;
+{ H-E：泵提交许可门（续跑池最后才关：DetachAll 之前在飞 turn 仍需泵续跑，
+  故阈值取阶段未进 psAsyncDone，与 turn 门的 psDispatchDone 区分。
+  不允许即调用方不提交，泵拒收记 PumpRefused——签名不动，调用方票据走
+  自有 finally 归还。门测锚点。agent 侧 StartTurnMachine 同门判定，回调
+  见其入口注释——daemon 不暴露 TAgentServer 内部，agent 不反向读门失败
+  即走既有同步回落（见下回调说明）。） }
+function PumpSubmitAllowed: Boolean;
+function PumpShutdownPhase: TDaemonShutdownPhase;
+procedure ReactorStatPumpRefused;
+{ H-E：泵适配器门测缝（行为零改：直造 TPoolPump；放行路由由既有异步套件
+  覆盖，本缝只直驱拒收分支）。 }
+function NewPoolPump(const APool: IThreadPool): ILLMPumpSubmit;
 procedure DaemonSetShutdownPhaseForTest(APhase: TDaemonShutdownPhase);
 function ConnMaxWorkers: Integer;
 
@@ -245,6 +260,7 @@ type
     DecodeFail: Int64;    { 解码失败帧数（F11 门测锚点） }
     DrainRefused: Int64;  { 关后 wedge 拒收数（H-B 门测锚点；回滚配对见守卫注释） }
     DrainDone: Int64;     { drain 跑完数（H-C 门测锚点；与 DrainSubmitted 配对） }
+    PumpRefused: Int64;   { 关后泵面拒收数（H-E 门测锚点；成功提交不记） }
   end;
 function ReactorBenchStats: TReactorBench;
 
@@ -257,9 +273,9 @@ uses
   nextpas.core.net.server.base,
   { C8.1：SSEFeederLiveCount —— 出站 HTTP feeder 线程在飞数。provider.http 的
     interface 不引用任何 code888.server 单元，故此处引用无循环依赖。 }
-  code888.provider.http,
-  { K74：ILLMPumpSubmit/TPumpProc（K70 缝的泵面，TPoolPump 适配 core 池用） }
-  code888.provider;
+  code888.provider.http
+  { K74：ILLMPumpSubmit/TPumpProc 缝的单元由接口段引入（H-E 加 NewPoolPump
+    缝需接口可见；实现段不再重复引，FPC 禁两段同单元）。 };
 
 { C2：accept 就绪态（poller 全局句柄；shutdown 路径 best-effort 唤醒）。
   poller 由 Accept 循环线程创建/关闭；GAcceptPollerValid 为 false 时
@@ -313,9 +329,23 @@ end;
 
 procedure TPoolPump.Submit(AProc: TPumpProc; AData: Pointer);
 begin
-  { TPumpProc 与 core 的 TThreadProc 同签名，直接转交（无包装、无捕获） }
+  { TPumpProc 与 core 的 TThreadProc 同签名，直接转交（无包装、无捕获）。
+    H-E：先问泵许可——续跑池已 Shutdown 时提交必丢，此前丢后调用方票据
+    永不归还（续跑/owner/门席位/在飞/堆 Ctx 全悬空）。拒收即记数返，
+    不提交；调用方票据走自有 finally 归还（签名不动）。 }
+  if not PumpSubmitAllowed then
+  begin
+    ReactorStatPumpRefused;
+    Exit;
+  end;
   if FPool <> nil then
     FPool.SubmitDirect(AData, AProc);
+end;
+
+{ H-E：泵适配器门测缝实体（直造，不问门；门在 Submit 内）。 }
+function NewPoolPump(const APool: IThreadPool): ILLMPumpSubmit;
+begin
+  Result := TPoolPump.Create(APool);
 end;
 
 { K74 续跑/泵池：跑「折叠已就绪」那一小段交接 + completion 的推送面任务。
@@ -441,6 +471,8 @@ var
   GF2DecodeFail: Int64;
   { H-B：关后 wedge 拒收数（门测锚点；成功提交不记，只记拒收回滚）。 }
   GF2DrainRefused: Int64;
+  { H-E：关后泵面拒收数（门测锚点；成功提交不记，只记拒收）。 }
+  GF2PumpRefused: Int64;
   { H-C：drain 跑完数（门测锚点；与 DrainSubmitted 配对，差值即关停丢弃）。 }
   GF2DrainDone: Int64;
   { C7：turn 执行埋点（grok queue_depth 同义）。reactor(提交) + turn 池(起止)
@@ -584,11 +616,26 @@ begin
   end;
 end;
 
+{ H-E：泵门 agent 侧只读回调（daemon 不碰 TAgentServer 内部；agent 侧
+  StartTurnMachine 入口调本回调问门，不允许即 Exit(False) 走既有同步回落，
+  Retain/New 不执行，gate 由 HandleTurnRun finally 归还）。 }
+function PumpShutdownPhase: TDaemonShutdownPhase;
+begin
+  Result := DaemonShutdownPhase;
+end;
+
 { H-B：提交许可实体（阶段未进 psDispatchDone；dispatch 池与 turn 池在此步
   之后依次 Shutdown，此前的提交必达，此后的提交必丢）。 }
 function TurnSubmitAllowed: Boolean;
 begin
   Result := DaemonShutdownPhase < psDispatchDone;
+end;
+
+{ H-E：泵提交许可实体（阶段未进 psAsyncDone；续跑池最后才关，DetachAll
+  之前在飞 turn 仍需泵续跑——阈值晚于 turn 门，与之区分）。 }
+function PumpSubmitAllowed: Boolean;
+begin
+  Result := DaemonShutdownPhase < psAsyncDone;
 end;
 
 { H-B：测试钩子置阶段实体（直赋，绕过单调推进；门测专用，产品路只调
@@ -609,6 +656,17 @@ begin
   StatsMu.Acquire;
   try
     Inc(GF2DrainRefused);
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+{ H-E：泵拒收计数实体（GStatsMu 守护；成功提交不记，只记拒收回滚）。 }
+procedure ReactorStatPumpRefused;
+begin
+  StatsMu.Acquire;
+  try
+    Inc(GF2PumpRefused);
   finally
     StatsMu.Release;
   end;
@@ -753,6 +811,7 @@ begin
     Result.WatchDisarmed := GF2WatchDisarmed;
     Result.DecodeFail := GF2DecodeFail;
     Result.DrainRefused := GF2DrainRefused;
+    Result.PumpRefused := GF2PumpRefused;
     Result.DrainDone := GF2DrainDone;
   finally
     StatsMu.Release;

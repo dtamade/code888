@@ -3462,6 +3462,86 @@ begin
   CheckEqual(B0.DecodeFail, B1.DecodeFail, 'refusal touches nothing else');
 end;
 
+{ H-E：泵面关后提交门——续跑池最后才关，阈值晚于 turn 门（psAsyncDone
+  而非 psDispatchDone）：DetachAll 之前在飞 turn 仍需泵续跑。单线程确定性：
+  阶段钩子直驱，不碰真关停时序。 }
+procedure TestPumpSubmitAllowedPhases;
+begin
+  DaemonSetShutdownPhaseForTest(psRunning);
+  CheckTrue(PumpSubmitAllowed, 'running allows pump submits');
+  CheckTrue(PumpShutdownPhase = psRunning, 'phase callback mirrors running');
+  DaemonSetShutdownPhaseForTest(psDraining);
+  CheckTrue(PumpSubmitAllowed, 'draining still allows (pools live)');
+  DaemonSetShutdownPhaseForTest(psDispatchDone);
+  CheckTrue(PumpSubmitAllowed, 'dispatch-done still allows pump (later than turn gate)');
+  CheckTrue(not TurnSubmitAllowed, 'turn gate already refuses at dispatch-done');
+  DaemonSetShutdownPhaseForTest(psTurnDone);
+  CheckTrue(PumpSubmitAllowed, 'turn-done still allows pump');
+  DaemonSetShutdownPhaseForTest(psDetached);
+  CheckTrue(PumpSubmitAllowed, 'detached still allows pump');
+  CheckTrue(PumpShutdownPhase = psDetached, 'phase callback mirrors detached');
+  DaemonSetShutdownPhaseForTest(psAsyncDone);
+  CheckTrue(not PumpSubmitAllowed, 'async-done refuses pump');
+  DaemonSetShutdownPhaseForTest(psGatesFreed);
+  CheckTrue(not PumpSubmitAllowed, 'gates-freed refuses pump');
+  DaemonSetShutdownPhaseForTest(psDone);
+  CheckTrue(not PumpSubmitAllowed, 'done refuses pump');
+  DaemonSetShutdownPhaseForTest(psRunning);
+end;
+
+procedure TestPumpRefusedCounterEdges;
+var
+  B0, B1: TReactorBench;
+begin
+  B0 := ReactorBenchStats;
+  ReactorStatPumpRefused;
+  B1 := ReactorBenchStats;
+  CheckEqual(B0.PumpRefused + 1, B1.PumpRefused, 'pump refusal counted');
+  CheckEqual(B0.Frames, B1.Frames, 'refusal touches nothing else');
+  CheckEqual(B0.DrainRefused, B1.DrainRefused, 'refusal touches nothing else');
+end;
+
+procedure PumpRefusedFlagProc(AData: Pointer);
+begin
+  PBoolean(AData)^ := True;
+end;
+
+{ H-E：泵拒收不同步提交——关停期 Submit 即记 PumpRefused 返，真池任务零
+  执行；回 Running 后同泵提交即跑（门只挡关停期）。确定性：拒收分支同步
+  零等待，放行分支 WaitAllTimeout 有界等（真池毫秒级必达）。 }
+procedure TestPoolPumpSubmitRefused;
+var
+  Pool: IThreadPool;
+  Pump: ILLMPumpSubmit;
+  Flag: Boolean;
+  B0, B1: TReactorBench;
+begin
+  Pool := ThreadPool(2);
+  try
+    Pump := NewPoolPump(Pool);
+    DaemonSetShutdownPhaseForTest(psAsyncDone);
+    try
+      Flag := False;
+      B0 := ReactorBenchStats;
+      Pump.Submit(@PumpRefusedFlagProc, @Flag);
+      B1 := ReactorBenchStats;
+      CheckEqual(B0.PumpRefused + 1, B1.PumpRefused, 'pump refusal counted');
+      CheckTrue(not Flag, 'refused submit never runs');
+    finally
+      DaemonSetShutdownPhaseForTest(psRunning);
+    end;
+    Flag := False;
+    B0 := ReactorBenchStats;
+    Pump.Submit(@PumpRefusedFlagProc, @Flag);
+    CheckTrue(Pool.WaitAllTimeout(30000000000), 'running submit drains');
+    CheckTrue(Flag, 'running submit runs');
+    B1 := ReactorBenchStats;
+    CheckEqual(B0.PumpRefused, B1.PumpRefused, 'running submit counts nothing');
+  finally
+    Pool.Shutdown;
+  end;
+end;
+
 { H-A：余量字节并发守恒——4 生产 + 2 消费真并发，多轮，全排空后余量恒 0。
   任务间无共享可变状态（总量预先确定，消费方按数收帧），唯一跨线程
   可变量是 Sink 内部的 FPendingBytes。无锁实现下 read-modify-write
@@ -3672,6 +3752,9 @@ begin
   T.Test('turn wait admit-or-shed refused (H-B)', @TestTurnWaitAdmitOrShedRefused);
   T.Test('turn fast submit refused sheds (H-B)', @TestTurnFastSubmitRefusedSheds);
   T.Test('drain refused counter edges (H-B)', @TestDrainRefusedCounterEdges);
+  T.Test('pump submit allowed phases (H-E)', @TestPumpSubmitAllowedPhases);
+  T.Test('pump refused counter edges (H-E)', @TestPumpRefusedCounterEdges);
+  T.Test('pool pump submit refused (H-E)', @TestPoolPumpSubmitRefused);
   T.Test('pool drain bounded drains fast (H-C)', @TestPoolDrainBoundedDrainsFast);
   T.Test('pool drain bounded timeout returns remaining (H-C)', @TestPoolDrainBoundedTimeoutReturnsRemaining);
   T.Test('shutdown drop count arithmetic (H-C)', @TestShutdownDropCountArithmetic);
