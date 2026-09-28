@@ -298,7 +298,7 @@ procedure SessionViewCompletionRender(ABuf: TBuffer;
 const
   kMaxRows = CODE888_TUI_PICKER_COMPLETE_MAX;
 var
-  LRow, LI, LN, LShow: Integer;
+  LRow, LI, LN, LShow, LTop: Integer;
   LG: TModalGeom;
 begin
   if not ABox.Open then
@@ -312,14 +312,17 @@ begin
   LShow := LN;
   if LShow > LG.ViewH then
     LShow := LG.ViewH;
-  for LI := 0 to LShow - 1 do
+  { t13f：首项由选中项反推（原来硬编码 0，↓ 移出可视区后高亮跟着消失）。
+    Visible 传的就是上面那个 LShow——渲染循环吃多少，ensure 就吃多少。 }
+  LTop := ModalListTop(ABox.Sel, LShow, LN);
+  for LI := LTop to LTop + LShow - 1 do
   begin
     SessionViewModalPopupRow(ABuf, LG.X + 1, LRow,
       ' ' + TuiCompletionRowText(ABox.Entries[LI]), LG.ContentW,
       LI = ABox.Sel, LI <> ABox.Sel, ATheme);
     Inc(LRow);
   end;
-  ModalRenderTrack(ABuf, LG, LN, 0, ATheme);
+  ModalRenderTrack(ABuf, LG, LN, LTop, ATheme);
   ModalRenderFooter(ABuf, LG, ' Tab=补全  Esc=关闭 ', True, ATheme);
 end;
 

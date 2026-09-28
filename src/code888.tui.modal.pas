@@ -42,6 +42,19 @@ function ModalThumbSize(ATotal: Int64; AVisible, ATrackH: Integer): Integer;
 function ModalHit(const AGeom: TModalGeom; ATotal: Int64; AVisible: Integer;
   AOffset: Int64; AX, AY: Integer): TuiScrollHit;
 
+{ 弹出列表的可见首项（**纯函数、零状态**）。三仓同形：
+  - codex `bottom_pane/scroll_state.rs:124-140` `ensure_visible`（O(1) 最小滚动）
+  - opencode `component/prompt/autocomplete.tsx:541-551` `moveTo`（越界才动）
+  - grok-build `views/file_search/state.rs:322-331` 同形 `ensure_visible`
+  三家都是**贴边、只滚一行、零边距、不居中**——grok 的 completion/slash 走
+  「居中」，但那是长列表键盘导航；4 行高的弹出面板按居中每按一次 ↓ 整列抖一下。
+  **不变式**：`0 <= Top <= ATotal - AVisible` 且 `ASel ∈ [Top, Top+AVisible)`。
+  调用方必须把**渲染循环用的那个 Visible 原样传进来**（grok `completion_dropdown`
+  的 `MAX_VISIBLE_ROWS` 同时当高度和 visible 用，两处恒等）；传错高度 =
+  选中项出屏。三仓都强调「数据变了要重置/夹紧」：本函数自带 ASel/ATotal 双向
+  夹紧，所以调用方**不必**另存 Top 字段，也就不会有陈旧值。 }
+function ModalListTop(ASel, AVisible, ATotal: Integer): Integer;
+
 { 顶框 + 标题 + [x] + 上分隔 + 内容行侧框（内容 interior 归调用方） }
 procedure ModalRenderBox(ABuf: TBuffer; const AGeom: TModalGeom;
   const ATitle: string; const ATheme: TTuiTheme);
@@ -108,6 +121,35 @@ begin
   finally
     C.Free;
   end;
+end;
+
+function ModalListTop(ASel, AVisible, ATotal: Integer): Integer;
+var
+  LTop, LMaxTop, LSel: Integer;
+begin
+  { 退化几何：不画就没有「可见区」，首项恒 0（不是 1/负数）。三仓都为此单列
+    用例（grok `slash_dropdown.rs:634-666 tiny_geometry_never_panics_or_hangs`）。 }
+  if (AVisible <= 0) or (ATotal <= 0) then
+    Exit(0);
+  if ATotal <= AVisible then
+    Exit(0);
+  LSel := ASel;
+  if LSel < 0 then
+    LSel := 0
+  else if LSel >= ATotal then
+    LSel := ATotal - 1;
+  LTop := 0;
+  if LSel < LTop then
+    LTop := LSel
+  else if LSel >= LTop + AVisible then
+    { 贴边：选中项落在可视区最后一行（codex `sel + 1 - visible_rows`） }
+    LTop := LSel + 1 - AVisible;
+  LMaxTop := ATotal - AVisible;
+  if LTop > LMaxTop then
+    LTop := LMaxTop;
+  if LTop < 0 then
+    LTop := 0;
+  Result := LTop;
 end;
 
 function ModalTrackRect(const AGeom: TModalGeom): TRect;

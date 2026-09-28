@@ -76,10 +76,14 @@ var
   LRowTexts: TStringArray;
   LTitle, LAction, LLine, LFooter: string;
   LS: TSubtreeStats;
-  LHitN, LContentN, LMaxVis, LAvail, LI, LRow, LShow: Integer;
+  LHitN, LContentN, LMaxVis, LAvail, LI, LRow, LShow, LTop: Integer;
   LG: TModalGeom;
   LNoDiff: Boolean;
 begin
+  { t13f：可见首项初值。四个分支里只有「有列表且有选中项」的三支会重算它，
+    剩下的分支（空列表 / 无选中项的动作清单）靠这个初值渲染滚动条偏移，
+    免得读到栈垃圾。 }
+  LTop := 0;
   if AModal.Root = '' then
     Exit;
   LRoot := SessionExportRootNode(ATree, AModal.Root);
@@ -118,7 +122,10 @@ begin
         LShow := LHitN;
         if LShow > LG.ViewH - 1 then
           LShow := LG.ViewH - 1;
-        for LI := 0 to LShow - 1 do
+        { t13f：首项由选中项反推（原来硬编码 0）。Visible 传的就是这个
+          LShow——渲染循环吃多少，ensure 就吃多少。 }
+        LTop := ModalListTop(AModal.SearchSel, LShow, LHitN);
+        for LI := LTop to LTop + LShow - 1 do
         begin
           SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LRowTexts[LI],
             LG.ContentW, AModal.SearchSel = LI, False, ATheme);
@@ -126,7 +133,7 @@ begin
         end;
       end;
     end;
-    ModalRenderTrack(ABuf, LG, LContentN, 0, ATheme);
+    ModalRenderTrack(ABuf, LG, LContentN, LTop, ATheme);
     ModalRenderFooter(ABuf, LG, ' [jump]  [close] ',
       SessionExportModalJumpOn(LHitN), ATheme);
     Exit;
@@ -165,7 +172,8 @@ begin
           LShow := LHitN;
           if LShow > LG.ViewH - 1 then
             LShow := LG.ViewH - 1;
-          for LI := 0 to LShow - 1 do
+          LTop := ModalListTop(AModal.DiffResSel, LShow, LHitN);
+          for LI := LTop to LTop + LShow - 1 do
           begin
             SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LRowTexts[LI],
               LG.ContentW, AModal.DiffResSel = LI, False, ATheme);
@@ -173,7 +181,7 @@ begin
           end;
         end;
       end;
-      ModalRenderTrack(ABuf, LG, LContentN, 0, ATheme);
+      ModalRenderTrack(ABuf, LG, LContentN, LTop, ATheme);
       ModalRenderFooter(ABuf, LG, ' [jump]  [close] ', not LNoDiff, ATheme);
     end
     else
@@ -203,7 +211,8 @@ begin
           LShow := LHitN;
           if LShow > LG.ViewH - 1 then
             LShow := LG.ViewH - 1;
-          for LI := 0 to LShow - 1 do
+          LTop := ModalListTop(AModal.DiffSel, LShow, LHitN);
+          for LI := LTop to LTop + LShow - 1 do
           begin
             SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LRowTexts[LI],
               LG.ContentW, AModal.DiffSel = LI, False, ATheme);
@@ -211,7 +220,7 @@ begin
           end;
         end;
       end;
-      ModalRenderTrack(ABuf, LG, LContentN, 0, ATheme);
+      ModalRenderTrack(ABuf, LG, LContentN, LTop, ATheme);
       ModalRenderFooter(ABuf, LG, ' [select]  [close] ',
         SessionExportModalSelectOn(LHitN), ATheme);
     end;

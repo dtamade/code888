@@ -68,6 +68,24 @@
 - 命中拖拽：`Hit` 区分 `shAbove / shThumb / shBelow`，拖拽经 `OffsetFromDragY`，
   与主区滚动同一手感（`SCROLL.md §4`）。
 
+### 4.1 列表可见首项（t13f，2026-09-28）
+
+- **不变式**：`0 <= Top <= Total - Visible` 且 `Sel ∈ [Top, Top+Visible)`。
+  由 `ModalListTop(Sel, Visible, Total)` 纯函数给出——**调用方不存 Top 字段**。
+- **手法的三仓依据**（§0.3）：codex `bottom_pane/scroll_state.rs:124-140`
+  `ensure_visible`、opencode `component/prompt/autocomplete.tsx:541-551` `moveTo`、
+  grok-build `views/file_search/state.rs:322-331` 同形 `ensure_visible`。三家在
+  **弹出面板**上一致取**贴边、只滚一行、零边距、不居中**；grok 的 completion/slash
+  另走「居中」，那是长列表键盘导航，4 行高的面板按居中每按一次 ↓ 整列抖一下。
+- **两条纪律，写在这里是因为违反它们都不会报错、只会让选中项出屏**：
+  ① `Visible` 必须传**渲染循环用的同一个变量**（本仓 `LShow = min(N, Geom.ViewH)`
+    那个局部量，渲染吃多少、ensure 就吃多少；grok 靠 `MAX_VISIBLE_ROWS` 同时当
+    高度和 visible 用）；② **数据变了要夹紧**——本函数自带 `Sel`/`Total` 双向夹紧，
+    所以调用方不会留下陈旧 Top；将来若给浮层加用户滚轮、Top 从派生量变成权威量，
+    届时按 grok `picker` 的 `Option<usize>` 形态切存储态（键盘导航时复位为跟随）。
+- 现状接线：补全面板 + 模态搜索命中 / 差异结果 / 差异候选四条。**无选中项的
+  动作清单不动**（它本来就该显示前 N 条）。
+
 ## 5. API（新单元 `code888.tui.modal`，纯函数 + 薄渲染）
 
 ```pascal
@@ -83,6 +101,8 @@ function ModalThumbStart(ATotal: Int64; AVisible, ATrackH: Integer; AOffset: Int
 function ModalThumbSize(ATotal: Int64; AVisible, ATrackH: Integer): Integer;
 function ModalHit(const AGeom: TModalGeom; ATotal: Int64; AVisible: Integer;
   AOffset: Int64; AX, AY: Integer): TuiScrollHit;
+function ModalListTop(ASel, AVisible, ATotal: Integer): Integer;
+  { 列表可见首项（t13f）：贴边、只滚一行、零边距、不居中。纯函数零状态。 }
 procedure ModalRenderBox(ABuf: TBuffer; const AGeom: TModalGeom;
   const ATitle: string; const ATheme: TTuiTheme);        { 顶框 + 标题 + [x] + 上分隔 }
 procedure ModalRenderFooter(ABuf: TBuffer; const AGeom: TModalGeom;
