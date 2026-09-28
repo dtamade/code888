@@ -397,7 +397,8 @@ begin
   AFatal := False;
   APayload := '';
   I := APos;
-  { 找头结束 "\r\n\r\n"（或 "\n\n"）}
+  { 找头结束 "\r\n\r\n"（只认 CRLF；纯 LF 按数据不足等待，EOF 即丢弃，
+    与 FramePayload 互为镜像）}
   HeaderEnd := 0;
   while I <= Length(ABuffer) - 3 do
   begin

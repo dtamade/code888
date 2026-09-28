@@ -116,6 +116,18 @@ begin
   CheckEqual(-1, D.ErrorCode, 'loop stops silently on bad frame');
 end;
 
+{ H5：纯 LF 帧在循环层表现为静默等 EOF（无响应、无额外帧）。
+  全程内存 IO，无 socket、无时钟。 }
+procedure TestLfFrameEofNoResponse;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  ResetMemIo('Content-Length: 2'#10#10'{}');
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @EchoHandler);
+  D := TakeResponse;
+  CheckEqual(-1, D.ErrorCode, 'lf frame draws no response');
+end;
+
 procedure TestStopRequestEndsLoop;
 var
   D: TJsonRpcDecodeResult;
@@ -192,6 +204,7 @@ begin
   T.Test('unknown method -32601', @TestUnknownMethod);
   T.Test('bad json -32700', @TestBadJsonGetsParseError);
   T.Test('bad frame stops', @TestBadFrameStops);
+  T.Test('lf frame eof no response (H5)', @TestLfFrameEofNoResponse);
   T.Test('stop request ends loop', @TestStopRequestEndsLoop);
   T.Test('sequential requests', @TestSequentialRequests);
   T.Test('handler error isolated -32603', @TestHandlerErrorIsolated);

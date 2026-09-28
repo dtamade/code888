@@ -189,6 +189,24 @@ begin
   CheckEqual('{}', OutP, 'extra headers payload');
 end;
 
+{ H5：分隔符只认 CRLF（注释曾写“或 \n\n”，实现从未支持）。
+  纯 LF 按数据不足等待、非致命、位针不动；CRLF 正常成帧。 }
+procedure TestFrameCrlfOnlyPinned;
+var
+  FramePos: Integer;
+  OutP: string;
+  Fatal: Boolean;
+begin
+  FramePos := 1;
+  CheckTrue(TryReadFrame('Content-Length: 2'#13#10#13#10'{}', FramePos, OutP, Fatal), 'crlf frames');
+  CheckEqual('{}', OutP, 'crlf payload');
+  CheckFalse(Fatal, 'crlf not fatal');
+  FramePos := 1;
+  CheckFalse(TryReadFrame('Content-Length: 2'#10#10'{}', FramePos, OutP, Fatal), 'lf waits');
+  CheckFalse(Fatal, 'lf not fatal');
+  CheckEqual(1, FramePos, 'lf leaves position');
+end;
+
 { ── K6.7：类型化客户端最小封装（wire 不变；spawn-CLI 明确拒绝） ── }
 
 procedure TestK67ClientSessionCreate;
@@ -252,6 +270,7 @@ begin
   T.Test('frame roundtrip', @TestFrameRoundtrip);
   T.Test('frame split + multiple', @TestFrameSplitAndMultiple);
   T.Test('frame bad headers', @TestFrameBadHeaders);
+  T.Test('frame crlf only pinned (H5)', @TestFrameCrlfOnlyPinned);
   T.Test('K6.7 client session create', @TestK67ClientSessionCreate);
   T.Test('K6.7 client turn run params', @TestK67ClientTurnRun);
   T.Test('K6.7 client cancel/get', @TestK67ClientCancelGet);

@@ -640,6 +640,18 @@ durable 回放（turn 排队不需要回放语义）。
 本刀只收敛字面量，默认行为零变化，不改关停语义。
 落到实现：daemon 段加常量 + 纯函数，两装配点改调（server 单模块，不碰 core）。
 
+### 3.33 帧分隔符只认 CRLF（2026-09-28，H5 冻结轮）
+
+问题：`TryReadFrame` 注释写头结束接受 `"\r\n\r\n"（或 "\n\n"）`，实现只扫 `#13#10#13#10`——纯 LF 帧既不成功也不致命，表现为永久等更多数据。名实不符，且零门测覆盖。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 分隔符容忍 | stdio NDJSON 行帧按行切分天然容忍 `\n`/`\r\n`，写恒 `\n`；超 8MB 直接关传输（`stdio.rs:46-50`；`rmcp-client/local_stdio_transport.rs:27,93-101,118`） | 生产分帧委托 `vscode-jsonrpc`，测试桩编码恒 `\r\n\r\n`、解码只找 `\r\n\r\n`、缺头默认长度 0（`fake-lsp-server.js:22-39`） | MCP 行帧按 `\n` 切分剥 `\r`、坏行记事件后继续；LSP 客户端委托 `async_lsp`，编码恒 `\r\n\r\n`（`servers.rs:2502-2543`；`lsp/tests/mock_servers.rs:15-36`） |
+
+**code888 选择（H5）**：LSP 路只认 `\r\n\r\n`，不认 `\n\n`——改注释钉住现状，不补实现。借 codex 8MB 硬边界思想（已有 `RPC_MAX_FRAME_HEADER` 防御性致命，不另取）；借 grok 坏行有数可查的纪律（F11 `DecodeFail` 同源）；**拒** opencode 测试桩缺头默认长度 0（静默吞帧；本路缺/非法/超长一律致命）；**拒** 补 `\n\n` 实现（写端 `FramePayload`、读端扫描、`+4` 步长三处一致锁定 CRLF，新增容忍等于扩大走私面：`\n\n`/`\r\n\n`/`\n\r\n` 混合判定与双步长，零调用方需要）。
+本刀只改注释一句 + 钉住现状的门测，不改线缆行为，不改关停语义。
+落到实现：注释删“或 `\n\n`”并明示纯 LF 按等待、`EOF` 丢弃 + `TestFrameCrlfOnlyPinned`（函数级）+ `TestLfFrameEofNoResponse`（循环级，内存 IO）（server 单模块，不碰 core）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
