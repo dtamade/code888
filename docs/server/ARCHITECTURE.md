@@ -161,6 +161,10 @@ flowchart LR
 
 > 收尾序列（B11 有界排空 + 强制关闭）：`Sink.Close`（停新帧）→ `Done.WaitTimeout(CODE888_SERVER_WRITER_DRAIN_MS=5000)`（健康连接毫秒级排空，响应帧完整送达）→ 超时才 `Conn.Shutdown` + `Close`（卡在 Write 的 writer 立即失败退出，半开对端不再拖住 Done）→ 再等一轮（仍超时则放弃，任务照常返回）。中止前置会丢弃排空中的响应帧（门测实证红），故强制关闭只能是第二步。writer 写失败一律停写退出（旧代码逃逸线程异常）。三仓同形：codex 断半 abort / opencode 关闭限时 / grok 宽限排空后强制关。门测 `stuck writer teardown bounded (B11)`（fake 卡死 socket + 直驱真 writer，5s 级）。
 
+### 4.5 解码失败计数（F11，2026-09-28 冻结）
+
+`ReactorRunFrame` 见 `DecodeJsonRpcMessage` 不通过即按帧记 `ReactorBenchStats.DecodeFail`（`TReactorBench` 快照口径，与 F2/BUF 同源）。冻结语义：成帧正确但 JSON-RPC 非法只计数，不断连接，无阈值无摘除。门测 `TestDecodeFailCounted`（`tests/server/test_daemon.lpr`，单连接 32 坏帧 + ping 屏障，同连接 FIFO 保证排空）。三仓对照见 `reference-codebases.md` §3.29。
+
 ### 4.1 启动与握手时序
 
 ```mermaid
