@@ -220,6 +220,20 @@ type
 function SessionPreEditKeyOp(const AEv: TKeyEvent;
   AComposerEmpty, AHasSel, ATurnActive: Boolean): TSessionPreEditKeyOp;
 
+{ t13s：Ctrl+C 是否**不该**在框架的退出策略里被判掉（路由闸单源）。
+  core `nextpas.core.tui.event.pas:213-225` 的 `IsQuit` 把 Ctrl+C 与 Ctrl+Q
+  一律判退出（裸 q/Q 与 Esc 被特意排除，Ctrl+C 没有），而
+  `TApp.DispatchInputStep`（`app.pas:470-479`）**先问 IsQuitEvent、真就
+  RequestQuit** ⇒ 会话侧的 Ctrl+C 阶梯（有选区复制 / turn 在飞中断）在生产里
+  根本收不到这个键。t13q 的门测把按键注入在 session 层，结构上就在这一层
+  之下，所以没看见。
+  判据 = 阶梯的前两级（与 SessionPreEditKeyOp 同源同形：bare Ctrl+C，修饰键
+  必须恰好是 [kmCtrl]，Shift+Ctrl+C 之类不抢）。**两者皆假 ⇒ 不抢占**，沿 core
+  原义退出——这一格是逃生阀：全都不接的话用户就再也退不出应用（与 codex 的
+  `interrupt_or_quit` 分级同形，t13q 三仓对照已锚）。 }
+function SessionCtrlCNotQuit(const AEv: TEvent;
+  AHasSel, ATurnActive: Boolean): Boolean;
+
 { 编辑直达动作（taTypeChar/taBackspace/taComposerMove 走 core editor，
   不经 dispatch 文本双写；其余 False）。 }
 function SessionInputIsEditAction(AAction: TTuiAction): Boolean;
@@ -818,6 +832,19 @@ begin
      (AEv.Ch = Ord('v')) then
     Exit(peoPasteSystem);
   Result := peoPass;
+end;
+
+function SessionCtrlCNotQuit(const AEv: TEvent; AHasSel,
+  ATurnActive: Boolean): Boolean;
+begin
+  if AEv.Kind <> evKey then
+    Exit(False);
+  { 修饰键必须恰好是 Ctrl——与上面阶梯第 ① 级逐字同一条判据；两处若漂移就会
+    出现「阶梯不接、路由却抢下来吞掉」的键（事件被让开却没人处理）。 }
+  Result := (AEv.Key.Code = kcChar) and (kmCtrl in AEv.Key.Modifiers) and
+    (AEv.Key.Modifiers = [kmCtrl]) and
+    ((AEv.Key.Ch = Ord('c')) or (AEv.Key.Ch = Ord('C'))) and
+    (AHasSel or ATurnActive);
 end;
 
 function SessionTreeKeyOp(ATreeActive: Boolean; const AEv: TKeyEvent;

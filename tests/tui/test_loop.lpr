@@ -29,7 +29,9 @@ uses
   code888.tui.runtimeport,
   code888.tui.theme,
   code888.tui.session,
+  code888.tui.session.input,
   code888.tui.app,
+  code888.tui.app.status,
   code888.tui.loop,
   code888.tui.loop.services,
   nextpas.core.tui.base,
@@ -1659,6 +1661,99 @@ begin
   end;
 end;
 
+{ t13s：Ctrl+C 路由闸。core 的 `IsQuit` 把 Ctrl+C 与 Ctrl+Q 一律判退出
+  （`nextpas.core.tui.event.pas:213-225`；裸 q/Q 与 Esc 被特意排除，Ctrl+C
+  没有），`TApp.DispatchInputStep`（`app.pas:474`）**先问 IsQuitEvent、真就
+  RequestQuit** ⇒ 会话侧的 Ctrl+C 阶梯（有选区复制 / turn 在飞中断）在生产里
+  收不到这个键，t13q 的门测结构上就在这一层之下所以没看见。
+  本组分两半：① 纯谓词 `SessionCtrlCNotQuit` 逐条打（连「哪些键**不**抢」
+  一起钉住）；② 真对象 `TuiAppLoop.IsQuitEvent` 经公开探针直驱（仿
+  `IdleTimeoutForTest` 形状）——本刀的门测价值全在「core 问出来的那个答案」
+  上，重实现一遍判据等于没测。 }
+procedure TestCtrlCQuitRouting;
+var
+  Sess: TuiSession;
+  Lp: TuiAppLoop;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  St: TTuiStatusInfo;
+  Lc: TEvent;
+begin
+  { ── ① 纯谓词 ─────────────────────────────────────────────────── }
+  CheckFalse(SessionCtrlCNotQuit(KeyCharEvent(Ord('c'), [kmCtrl]), False, False),
+    'predicate: no sel + no turn -> not grabbed (escape hatch stays)');
+  CheckTrue(SessionCtrlCNotQuit(KeyCharEvent(Ord('c'), [kmCtrl]), True, False),
+    'predicate: selection -> grabbed (copy rung)');
+  CheckTrue(SessionCtrlCNotQuit(KeyCharEvent(Ord('c'), [kmCtrl]), False, True),
+    'predicate: turn running -> grabbed (interrupt rung)');
+  CheckTrue(SessionCtrlCNotQuit(KeyCharEvent(Ord('C'), [kmCtrl]), True, False),
+    'predicate: uppercase C accepted');
+  CheckFalse(SessionCtrlCNotQuit(KeyCharEvent(Ord('c'), [kmCtrl, kmShift]), True, True),
+    'predicate: ctrl+shift+c not grabbed (ladder wants exactly ctrl)');
+  CheckFalse(SessionCtrlCNotQuit(KeyCharEvent(Ord('q'), [kmCtrl]), True, True),
+    'predicate: ctrl+q not grabbed (no Q rung; core keeps quitting on it)');
+  CheckFalse(SessionCtrlCNotQuit(KeyCharEvent(Ord('c'), []), True, True),
+    'predicate: bare c not grabbed');
+  CheckFalse(SessionCtrlCNotQuit(KeyCodeEvent(kcEsc, []), True, True),
+    'predicate: esc not grabbed');
+  CheckFalse(SessionCtrlCNotQuit(PasteEvent, True, True),
+    'predicate: non-key event not grabbed');
+
+  { ── ② 真对象：core 问出来的那个答案 ──────────────────────────── }
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TuiAppLoop.Create(Sess, nil, Th);
+  Lc := KeyCharEvent(Ord('c'), [kmCtrl]);
+  try
+    CheckFalse(Sess.GrabsCtrlCFromQuit(Lc),
+      'session: idle empty composer does not grab ctrl+c');
+    CheckTrue(Lp.QuitEventForTest(Lc),
+      'loop: ctrl+c with empty idle composer still quits (escape hatch)');
+
+    { 有选区 ⇒ 不判退出，事件继续下沉给会话阶梯 }
+    Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('a'), [kmCtrl]).Key, Fx);
+    CheckEqual('ab', Sess.EditorContent, 'loop: composer holds typed text');
+    CheckTrue(Sess.GrabsCtrlCFromQuit(Lc),
+      'session: selection makes it grab ctrl+c');
+    CheckFalse(Lp.QuitEventForTest(Lc),
+      'loop: ctrl+c with a selection does NOT quit');
+
+    CheckTrue(Lp.QuitEventForTest(KeyCharEvent(Ord('q'), [kmCtrl])),
+      'loop: ctrl+q keeps quitting (untouched by this knife)');
+    CheckFalse(Lp.QuitEventForTest(KeyCharEvent(Ord('a'), [kmCtrl])),
+      'loop: ctrl+a is not a quit event either (core already said so)');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+
+  { 中断级单开一个会话：两个事实必须**各自**独立钉住，混在一个会话里改
+    状态就会出现「上一格的残值替这一格背书」的假绿。顺带实测到一处既有的
+    缺口：Esc 清的是 scrollback 选区（t13n 那一段），**composer 编辑器
+    选区没有 Esc 清**——core 的 TInputEditor.ClearSelection 在本仓没有调用
+    点。所以这里不复用「Esc 清选区」来制造无选区态，直接换新会话。 }
+  Sess := MakeLoopSession;
+  Lp := TuiAppLoop.Create(Sess, nil, Th);
+  try
+    CheckFalse(Sess.GrabsCtrlCFromQuit(Lc),
+      'session: fresh session with no turn does not grab ctrl+c');
+    St := Default(TTuiStatusInfo);
+    St.State := 'running';
+    Sess.UpdateStatus(St);
+    CheckFalse(Lp.QuitEventForTest(Lc),
+      'loop: ctrl+c during a running turn does NOT quit (interrupt rung)');
+    St.State := 'Idle';
+    Sess.UpdateStatus(St);
+    CheckTrue(Lp.QuitEventForTest(Lc),
+      'loop: idle again -> ctrl+c quits again (gate follows the facts)');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 function MakeLoopBuffer(AW, AH: Integer): TBuffer;
 begin
   Result := TBuffer.CreateFilled(TRect.Make(0, 0, AW, AH), CELL_EMPTY);
@@ -2386,6 +2481,7 @@ begin
   T.Test('cancel', @TestCancel);
   T.Test('quit', @TestQuit);
   T.Test('idle poll timeout doubles when doubly-idle', @TestIdlePollTimeout);
+  T.Test('ctrl+c quit routing (t13s)', @TestCtrlCQuitRouting);
   T.Test('quit cancels running turn', @TestQuitCancelsRunningTurn);
   T.Test('resume', @TestResume);
   T.Test('picker list', @TestListRecent);

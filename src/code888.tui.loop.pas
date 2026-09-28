@@ -55,6 +55,12 @@ type
     procedure Render(var Frame: TFrame); override;
     procedure HandleEvent(const Ev: TEvent); override;
     procedure OnTick; override;
+    { t13s：把 Ctrl+C 的**退出判定**让开一次。core 的 IsQuit 把它一律判退出
+      （裸 q/Q 与 Esc 被特意排除，Ctrl+C 没有），DispatchInputStep 先问
+      IsQuitEvent、真就 RequestQuit ⇒ 会话侧的阶梯收不到这个键。会话阶梯会
+      接住（有选区复制 / turn 在飞中断）时不判退出，让事件继续下沉；两者皆
+      假时沿 core 原义（退出）——**逃生阀必须留着**，否则用户再也退不出应用。 }
+    function IsQuitEvent(const Ev: TEvent): Boolean; override;
     { 空闲关闸：双闲（无滚动流/无重试倒计时）时把 core 轮询超时从 200ms
       放到 CODE888_TUI_TICK_IDLE_MS——事件仍由 PollEvent 阻塞等待即时唤醒，
       输入延迟不变；200ms 量子自唤醒从 5/s 降到 0.5/s，15s 窗 tick 期望从
@@ -67,6 +73,10 @@ type
     { 空闲关闸决策的公开只读探针（单测直驱用；主循环走 OnTick 内对
       IdleTickInterval 的赋值，本体保持 protected 不扩大可见性）。 }
     function IdleTimeoutForTest: Integer;
+    { t13s 同款：IsQuitEvent 决策的公开直驱探针（同 IdleTimeoutForTest 形状）。
+      必须打真对象——本刀的门测价值全在「core 问出来的那个答案」上，重实现
+      一遍判据等于没测。 }
+    function QuitEventForTest(const Ev: TEvent): Boolean;
     constructor Create(ASession: TuiSession; ABridge: IRuntimePort;
       const ATheme: TTuiTheme);
     destructor Destroy; override;
@@ -94,6 +104,19 @@ begin
   FLinks.Free;
   FCache.Free;
   inherited Destroy;
+end;
+
+function TuiAppLoop.QuitEventForTest(const Ev: TEvent): Boolean;
+begin
+  Result := IsQuitEvent(Ev);
+end;
+
+function TuiAppLoop.IsQuitEvent(const Ev: TEvent): Boolean;
+begin
+  { 会话尚未装配时（构造早于 OnInit 的窗口）不抢占，纯 core 语义。 }
+  if (FSession <> nil) and FSession.GrabsCtrlCFromQuit(Ev) then
+    Exit(False);
+  Result := inherited IsQuitEvent(Ev);
 end;
 
 function TuiAppLoop.IdlePollTimeoutMs: Integer;

@@ -291,6 +291,47 @@ tmNormal 下焦点 ∈ {composer, scrollback}：
   `Ctrl+Shift+C` 更是从未接线。两条都按上面的阶梯落地了（阶梯第二级正是原文
   承诺的那条），`Ctrl+Shift+C` 则**不做**：三仓没有一家用它，而「有选区才复制」
   已经覆盖了「复制到系统剪贴板」这个需求，多一个键位只会多一处要记住的东西。
+
+- **Ctrl+C 的路由闸（t13s）**——阶梯本体 t13q 就写好了，但**真终端里收不到这个
+  键**：`nextpas.core.tui.event.pas:213-225` 的 `IsQuit` 把 Ctrl+C 与 Ctrl+Q
+  一律判退出（裸 q/Q 与 Esc 被特意排除，Ctrl+C 没有），而
+  `TApp.DispatchInputStep`（`app.pas:470-479`）**先问 `IsQuitEvent`、真就
+  `RequestQuit`**，事件根本到不了会话。code888 的 `TuiAppLoop` 覆写了
+  `HandleEvent` / `OnTick` / `Render`，**唯独没覆写 `IsQuitEvent`**（它是
+  virtual）。修法 = 覆写它：**阶梯会接住**（有 composer 选区 **或** turn 在飞）
+  时不判退出，让事件继续下沉；两者皆假时沿 core 原义（退出）。
+  - **逃生阀必须留着**：全都不接的话用户就再也退不出应用。除这一格之外还有两条
+    无条件退出路径——**Ctrl+Q**（core 原义，与 grok-build 把 `Quit` 独立到
+    `ctrl+q` 同形）与 `/quit`。本仓不做双击确认：codex 已把它关掉，注释写着
+    「requiring a double press to quit feels janky in practice」。
+  - 判据纯函数 `SessionCtrlCNotQuit`（`code888.tui.session.input`，**与阶梯同处
+    同形**：bare Ctrl+C、修饰键必须恰好是 `[kmCtrl]`，Shift+Ctrl+C 不抢），
+    会话窄口 `TuiSession.GrabsCtrlCFromQuit` 取两个事实（**判据单源在纯面、事实
+    取数在会话**——两处各算一次必然漂移），loop 侧公开探针 `QuitEventForTest`
+    供门测**直驱真对象**（仿既有 `IdleTimeoutForTest` 形状）。
+  - **t13q 的门测为什么没抓到**：它把按键注入在 session 层
+    （`KeyPreEdit` → 键段执行），结构上就在 core 这一层之下。这与 t13q 当初那条
+    「注入点必须与生产路径同语义」互补：**门测要覆盖事件被路由到哪一层**，只覆盖
+    「被路由到之后做什么」是不够的。
+  - **三仓对照（AGENTS.md §0.3，六个问题）**：**三家都没有「分发之前的一把退出
+    硬判断」**——codex `keymap.rs:2219-2226` 的保留键 `fixed.interrupt_or_quit =
+    Ctrl+C` 与 `fixed.quit = Ctrl+D` 是**普通动作**，退出只是
+    `AppEvent::Exit` 一条普通事件（`chatwidget.rs:1378-1381`）；grok 的 `Quit`
+    与 `CopyBlockContent` / `CancelTurn` 在**同一个** `ActionDef` 表
+    （`actions/defaults.rs:767-780`，键是 `ctrl+q`）；opencode
+    `app_exit: keybind("ctrl+c,ctrl+d,<leader>q")` 与 `input_clear: ctrl+c` 在
+    **同一张** `Definitions` 表（`keybind.ts:48,161`）。⇒ 本仓的病根不是「缺抢占
+    钩子」，而是 **core 把退出放在了三仓都没有的层次**；本刀覆写 `IsQuitEvent` 是
+    必要条件，「阶梯会接住才让开」补上了「让开之后必须真有人接」这一半——
+    opencode 的 interceptor 正是这个形状（`util/selection.ts:52-64`「接住才
+    `stopPropagation`，接不住就放行」；`app.tsx:424-432` 以 `priority: 1` 挂在
+    分发之前）。焦点感知三家都有显式判据：codex 三态 `CancellationEvent`
+    （`bottom_pane/mod.rs:188-194`）、grok `When` 枚举 + 逐层冒泡
+    （`actions/mod.rs:146-169`）、opencode 绑定级 `enabled: () => focused &&
+    input === ""`（`app.tsx:977-985`）——本仓的「有选区 or turn 在飞」与之同形。
+  - **一条并行的产品差异（本刀不做）**：grok 把 Quit 独立到 Ctrl+Q、opencode 三个
+    并列退出键、codex 另有 Ctrl+D——把退出从 Ctrl+C 上彻底挪开是更彻底的解法，
+    但那是**动 core 的产品决策**，v1 沿 core 原义（Ctrl+Q 兜底）。
 - slash 菜单打开时独占输入（与 tmSlashMenu 并存规则不变）。
 - 面板无焦点（只读），不做 Tab 循环——最小交互面。
 

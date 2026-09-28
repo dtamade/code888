@@ -138,6 +138,12 @@ type
   TSessionDiffItem = code888.tui.tree.TuiDiffItem;
   TSessionDiffStats = code888.tui.tree.TuiDiffStats;
   TSessionRootIds = code888.tui.tree.TuiRootIdArray;
+  { t13s：core 事件名别名。**同名不同源**——`code888.protocol.types` 也定义了
+    一个 `TEvent`（协议消息那条线），而本单元 uses 里带 protocol：于是实现段
+    写 `TEvent` 解析到 protocol 那份、接口段解析到 core 那份，两份类型同名不同，
+    编译器只报一句「函数头与类里任何方法都不匹配」（不报重名，排查成本很高）。
+    本文件凡带事件参数的窄口一律用这个别名，别写裸 `TEvent`。 }
+  TTuiCoreEvent = nextpas.core.tui.event.TEvent;
   TSessionKeybinds = code888.tui.keybinds.TKeybindMap;
   TSessionSlashGroup = code888.tui.slash.TuiSlashGroup;
   TSessionSlashGroupArray = code888.tui.slash.TuiSlashGroupArray;
@@ -461,6 +467,13 @@ type
     { 流式计数属性桥（record 字段经方法暴露）。 }
     function GetTickFastCount: Integer;
     function GetTickFullCount: Integer;
+
+    { t13s：Ctrl+C 路由闸——「这次 Ctrl+C 该由会话阶梯接住吗」。判据单源在
+      session.input 的 SessionCtrlCNotQuit；两个事实（composer 选区 / turn
+      在飞）都是会话自持的瞬态态，装配层只问这一句，不自己再摸一遍 editor
+      与状态（**判据单源在纯面、事实取数在会话**——两处各算一次必然漂移）。
+      消费点 = code888.tui.loop 的 IsQuitEvent 覆写。 }
+    function GrabsCtrlCFromQuit(const AEv: TTuiCoreEvent): Boolean;
 
     { 事件 → action → reducer；返回 effects 数 }
     function ApplyEvent(const AEv: TKeyEvent;
@@ -2084,6 +2097,14 @@ end;
 procedure TuiSession.CopyToClipboard(const AText: string);
 begin
   FClipOpCtl.Copy(AText);
+end;
+
+{ t13s 路由闸实现：判据单源在 session.input，事实（选区 / turn 在飞）会话
+  自持——装配层只问这一句。 }
+function TuiSession.GrabsCtrlCFromQuit(const AEv: TTuiCoreEvent): Boolean;
+begin
+  Result := SessionCtrlCNotQuit(AEv, FEditor.HasSelection,
+    TuiTurnActive(FState.Status.State));
 end;
 
 { 刀 48：剪贴板设置注入（发布层 config 消费；csAuto 探测——core Detect：
