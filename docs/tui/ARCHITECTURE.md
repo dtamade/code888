@@ -291,7 +291,7 @@ event_loop (nextpas.core.tui App)
 
 ## 9. 边界白名单与 sunset（t19 落约，新代码零用旧路径）
 
-- facade 白名单：`grep -n "^  code888" src/code888.tui.facade.pas` 仅允许 `launch/loop/app/port/theme/config` 六族；禁止直调 `render/session/cells/tree/scrollback.projection/blockrender/complete/dirty` 内部单元（门测见 `tests/tui/test_runner`）。
+- facade 白名单：`grep -n "^  code888" src/code888.tui.facade.pas` 仅允许 `config/launch/port/theme` 四族（2026-09-28 实测 4 行；`loop/app` 不在 facade 直引——t08 白名单是允许式，含 loop/app 前缀不代表有用到；与 CONTRACT §10 对齐）；禁止直调 `render/session/cells/tree/scrollback.projection/blockrender/complete/dirty` 内部单元（门测见 `tests/tui/test_runner`）。
 - 类型边界：`Model: Pointer` 仅 COMPAT 段（规范用 `Snap: TTuiSnapHandle` 不透明句柄）；`AArg: Int64+AArgStr` 仅 `TuiDispatch` COMPAT 转发一段；`IRuntimePort =` 仅组合别名一行 deprecated；`session.pas` 内 `InvalidateLastView` 零检出（时序由 `Render` 世代通知内聚）。
 - 单源边界：`scrollback.pas` 兼容壳已删除（K4.2；调用方直引 `scrollback.model`，`deprecated/ProjectMessage/MessageBlockCount/StatusGlyph` 仅 `scrollback.compat` 一版转发＋迁移指引）；`blockrender.pas` 内 `'file_write'/'file_edit'/'file_read'` 非 COMPAT 零检出，`GRegistry` 全局直写零检出（`GDefault` 单例仅默认委托，新代码用显式 `TBlockRegistry`）。
 - sunset 时限：旧组合别名／旧弱类型 `TuiDispatch`／`ApplyAction`／`RenderSel`／`InvalidateLastView`／`scrollback.compat` 四垫片／`blockrender` 旧 string 注册／`launch.ConfirmTrustedProfile` 转发各保留一版并标 `deprecated`＋TODO，**下一 Phase 移除**；新代码零用旧路径（t18a 门禁 allowlist grep）。

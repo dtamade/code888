@@ -332,7 +332,7 @@ type
       值语义；AppLoop 注入；子代理耗时/动画帧/倒计时/复制 hint 共用）。 }
     FClock: TSessionClock;
     { Wave 4 刀 16：全局键位表（默认=SessionViewDefaultKeybinds；launch 经 SetKeybinds
-      注入 config；ApplyEvent 尾 + loop 快道经 TuiMapKeyBinds 查询） }
+      注入 config；view 转接 SessionViewMapKey + KeyOp 尾 KeyEditorGlobal 经 TuiMapKeyBinds 查询） }
     FKeybinds: TSessionKeybinds;
     FImagePixels: Boolean;          { 刀 23：终端支持 kitty f=100 → 图片块像素直传 }
     { K102：状态行运行时态迁入 AState（/status reducer 真源；launch 经
