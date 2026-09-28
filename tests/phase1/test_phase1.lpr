@@ -23,6 +23,7 @@ uses
   nextpas.core.json.value,
   nextpas.core.git,
   nextpas.core.git.intf,
+  nextpas.core.tui.event,
   nextpas.core.process,
   nextpas.core.system.sysutils,
   code888.protocol,
@@ -47,6 +48,8 @@ uses
   code888.cli,
   code888.tui.launch,
   code888.tui.launch.policy,
+  code888.tui.keybinds,
+  code888.tui.port,
   code888.tui.app.status,
   code888.version,
   code888.hooks.executor;
@@ -2243,6 +2246,7 @@ var
   P: string;
   C: TConfig;
   L: TTuiPresentationCfg;
+  Act13t: TTuiAction;
 
   function LoadOf(const ABody: string): TTuiPresentationCfg;
   begin
@@ -2318,6 +2322,29 @@ begin
   L := LoadOf('status_line_items = ["nope"]' + #10);
   CheckEqual(5, Length(L.LineItems), 'all-bogus items -> default 5');
   CheckTrue(Pos('1 个段名', L.Problem) > 0, 'all-bogus still noted');
+
+  { t13t：`keybinds.<动作>` 四键——真实 TOML 经 TConfig 直驱 ResolvePresentation。
+    缺键 = 沿默认（TrySet 根本不调）；显式空 = 解绑（Unbound，不是拒绝）；
+    坏值 = 拒收沿默认 + Problem 逐条记。 }
+  L := LoadOf('[keybinds]' + #10 +
+    'cancel = "ctrl+x"' + #10 +
+    'subview_next = ""' + #10 +
+    'scroll_top = "bogus!!"' + #10);
+  CheckTrue(MatchKeybind(L.Keybinds, KeyCharEvent(Ord('x'), [kmCtrl]).Key, Act13t),
+    'cancel rebound to ctrl+x');
+  CheckFalse(MatchKeybind(L.Keybinds, KeyCharEvent(Ord('c'), [kmCtrl]).Key, Act13t),
+    'old ctrl+c gone');
+  CheckFalse(MatchKeybind(L.Keybinds, KeyCodeEvent(kcTab, []).Key, Act13t),
+    'subview_next unbound by empty string');
+  CheckTrue(MatchKeybind(L.Keybinds, KeyCodeEvent(kcHome, [kmCtrl]).Key, Act13t),
+    'bad scroll_top value falls back to default');
+  CheckTrue(Pos('keybinds.scroll_top', L.Problem) > 0, 'bad value noted in problem');
+  CheckTrue(Pos('keybinds.cancel', L.Problem) = 0, 'good value not noted');
+  { 只写别的键 → 键位表与默认表逐项等价（本刀零回归的底线） }
+  L := LoadOf('[agent]' + #10 + 'max_rounds = 3' + #10);
+  CheckTrue(MatchKeybind(L.Keybinds, KeyCharEvent(Ord('c'), [kmCtrl]).Key, Act13t),
+    'other-keys-only keeps ctrl+c');
+  CheckTrue(Act13t = taCancel, 'still cancel');
 
   { nil 配置（无配置启动）→ 全缺省 }
   CheckDefaults('nil-cfg', ResolvePresentation(nil));

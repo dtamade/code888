@@ -33,6 +33,10 @@ type
     Ch: LongWord;            { kcChar 有效 }
     Ctrl: Boolean;
     Alt: Boolean;
+    { t13t：显式解绑标记——`keybinds.cancel = ""` 表示「关掉这个动作」，
+      而不是「没配」。record 铺 Default 时恒 False，只有 TrySetKeybind 的
+      空串分支能置 True；MatchKeybind 遇 True 直接判不中（见该函数注）。 }
+    Unbound: Boolean;
   end;
 
   TKeybindMap = record
@@ -53,7 +57,10 @@ function ParseKeybindValue(const AValue: string; out ASpec: TKeySpec): Boolean;
   scroll_top=ctrl+home / scroll_bottom=ctrl+end） }
 function DefaultKeybinds: TKeybindMap;
 
-{ 单项覆盖（未知动作/非法键值=False，原表不动） }
+{ 单项覆盖（未知动作/非法键值=False，原表不动）。
+  t13t：空串/纯空白值 = **显式解绑**（返回 True，原动作标 Unbound），不是拒绝。
+  三仓一致：codex `[]`、opencode `false`/`"none"`——「关掉默认键」必须有写法，
+  否则用户永远去不掉 Ctrl+C；CONTRACT 原来写的「空值=未设」正是这个缺口。 }
 function TrySetKeybind(var AMap: TKeybindMap; const AActionName,
   AValue: string): Boolean;
 
@@ -187,6 +194,19 @@ begin
   Result := False;
   if not TryParseKeybindAction(AActionName, AAction) then
     Exit;
+  { t13t：显式空 = 解绑（见接口注）。注意是 Trim 后的空——`'  '` 与 `''` 同义，
+    别让用户去猜要几个空格。 }
+  if Trim(AValue) = '' then
+  begin
+    case AAction of
+      kbaCancel: AMap.Cancel.Unbound := True;
+      kbaSubviewNext: AMap.SubviewNext.Unbound := True;
+      kbaScrollTop: AMap.ScrollTop.Unbound := True;
+      kbaScrollBottom: AMap.ScrollBottom.Unbound := True;
+    end;
+    Result := True;
+    Exit;
+  end;
   if not ParseKeybindValue(AValue, LSpec) then
     Exit;
   case AAction of
@@ -201,6 +221,10 @@ end;
 function SpecMatches(const ASpec: TKeySpec; const AKey: TKeyEvent): Boolean;
 begin
   Result := False;
+  { t13t：被显式解绑的动作对任何键都不中——包括它原来的默认键。这一行必须在
+    最前：Unbound 的 Code/Ch 是旧值，不先判就会继续命中旧键，解绑成空文。 }
+  if ASpec.Unbound then
+    Exit;
   if ASpec.Code <> AKey.Code then
     Exit;
   if (kmCtrl in AKey.Modifiers) <> ASpec.Ctrl then

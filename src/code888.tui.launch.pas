@@ -16,7 +16,8 @@ interface
 uses
   code888.tui.theme,
   code888.tui.launch.policy,
-  code888.tui.app.status;
+  code888.tui.app.status,
+  code888.tui.keybinds;
 
 type
   { 存量兼容别名（同类型；新代码直用 policy 单元，下一 Phase 移除） }
@@ -37,6 +38,10 @@ type
     LineCommand: string;
     LineRefreshSec: Integer;
     Problem: string;
+    { t13t：`keybinds.<动作>` 四键的解析终值（默认表 + 逐项覆盖）。
+      缺键 = 沿默认（TrySet 不调）；显式空 = 解绑（Unbound，见 keybinds 注）；
+      坏值 = 拒收沿默认（Warn 落 Problem，如 status_line_items 同例）。 }
+    Keybinds: TKeybindMap;
   end;
 
 { M13 S23: TUI 装配入口；ACfgObj 为不透明配置借用（cli 移交；nil=无配置）。
@@ -54,6 +59,14 @@ function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject = nil): I
   assign、codex `ChatWidgetInit.config` 启动点克隆一次、opencode
   `TuiConfig.get()` 经 promise 复用只 load 一次。 }
 function ResolvePresentation(const ACfgObj: TObject): TTuiPresentationCfg;
+
+{ t13t：单个 `keybinds.<动作>` 键的装配（ACfgObj 借用不 owns；AActionName 为
+  短名如 'cancel'，全键为 'keybinds.cancel'）。缺键直接返回（沿默认）；
+  有键则经 TrySetKeybind：True（含解绑）无声收下，False（未知动作不会到这里，
+  只剩非法键值）记 Problem。Problem 是累加形参，多次调用逐条追加。
+  AMap 用 TKeybindMap（interface 段已有 keybinds 单元）。 }
+procedure ResolveKeybind(const ACfgObj: TObject; const AActionName: string;
+  var AMap: TKeybindMap; var AProblem: string);
 
 { COMPAT 一版转发（存量门测过渡；新代码直用 policy 单元，下一 Phase 移除） }
 function ConfirmTrustedProfile(const AProfile: TLaunchTrustedProfile;
@@ -75,7 +88,6 @@ uses
   code888.config,
   code888.version,
   code888.tui.port,
-  code888.tui.keybinds,
   code888.tui.session,
   code888.session,
   code888.tui.runtimeport,
@@ -101,7 +113,8 @@ begin
     但值为空串」与「键不存在」不必各写一条分支。段集也在这里铺成显式缺省
     五段而不是 nil：本 record 是**解析终值**、字段恒非空，于是 ApplyStatusLine
     拿到的是全函数（不依赖「空 = 全套兜底」那条渲染侧分支）——而两者渲染
-    逐字节相同，slCommand 活性门同样为假，所以铺显式缺省不改变任何现状行为。 }
+    逐字节相同，slCommand 活性门同样为假，所以铺显式缺省不改变任何现状行为。
+    键位表同理：先铺 DefaultKeybinds，再逐项 TrySet。 }
   Result.Clipboard := csAuto;
   Result.LineMode := slmBuiltin;
   Result.LineItems := StatusLineItemsDefault;
@@ -109,6 +122,7 @@ begin
   Result.LineCommand := '';
   Result.LineRefreshSec := CODE888_INTERVAL_DEFAULT_SEC;
   Result.Problem := '';
+  Result.Keybinds := DefaultKeybinds;
   if ACfgObj = nil then
     Exit;
   C := TConfig(ACfgObj);
@@ -157,6 +171,41 @@ begin
   else if LPad > CODE888_INTERVAL_MAX_SEC then
     LPad := CODE888_INTERVAL_MAX_SEC;
   Result.LineRefreshSec := Integer(LPad);
+  { t13t：`keybinds.<动作>` 四键。schema 只登记存在性（cvStr，值不校验——
+    合法键串的词表在 keybinds 单元，schema 侧复刻一份必然漂移；未知动作名
+    由 TrySetKeybind 结构层拒，同样不经 schema）。缺键 = 不调 TrySet = 沿默认；
+    显式空 = 解绑；坏值 = 拒收沿默认 + Problem 逐条记（装配点写 stderr）。 }
+  ResolveKeybind(C, 'cancel', Result.Keybinds, Result.Problem);
+  ResolveKeybind(C, 'subview_next', Result.Keybinds, Result.Problem);
+  ResolveKeybind(C, 'scroll_top', Result.Keybinds, Result.Problem);
+  ResolveKeybind(C, 'scroll_bottom', Result.Keybinds, Result.Problem);
+end;
+
+procedure ResolveKeybind(const ACfgObj: TObject; const AActionName: string;
+  var AMap: TKeybindMap; var AProblem: string);
+var
+  C: TConfig;
+  LKey, LVal: string;
+begin
+  { 不透明借用：nil = 无配置，沿默认，连 Problem 都不记（无配置启动零噪音）。 }
+  if ACfgObj = nil then
+    Exit;
+  C := TConfig(ACfgObj);
+  LKey := 'keybinds.' + AActionName;
+  { 缺键用来源层区分：GetStr 的缺省只有 ''，而 '' 恰是合法的解绑值——必须先问
+    有没有这个键，否则「没配」会被误读成「解绑」。GetOrigin 无键回 'default'
+   （见 config.pas:208），有键回 env/文件层名。 }
+  if C.GetOrigin(LKey) = 'default' then
+    Exit;
+  LVal := C.GetStr(LKey);
+  if TrySetKeybind(AMap, AActionName, LVal) then
+    Exit;
+  { 到这里只剩非法键值（未知动作名调方不会传，传了也是同一条拒收）。Problem
+    累加：四键各自一条，用户一次配错多个时全看得见。 }
+  if AProblem <> '' then
+    AProblem := AProblem + '; ';
+  AProblem := AProblem + 'config `' + LKey + '` 值 "' + LVal +
+    '" 无法识别已沿默认（合法如 ctrl+c / tab / ctrl+home / 单字符，空串=解绑）';
 end;
 
 function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject): Integer;
@@ -172,7 +221,6 @@ var
   LRoots: TStringArray;
   LRootsCfg: TStringArray;
   LN, LI: Integer;
-  LBinds: TKeybindMap;
   LPres: TTuiPresentationCfg;
   Guard: TTuiTerminalGuard;
   { B170: 后端进入失败记录（clean-tui 无可用终端等；窄捕 ETuiBackend，
@@ -226,8 +274,7 @@ begin
   Sess.UpdateViewport(Sess.State.View.Width, Sess.State.View.Height);
   Sess.ApplyClipboard(LPres.Clipboard);
   Sess.ApplyStatusLine(LPres.LineMode, LPres.LineItems, LPres.LinePadding);
-  LBinds := DefaultKeybinds;
-  Sess.SetKeybinds(LBinds);
+  Sess.SetKeybinds(LPres.Keybinds);
   { 信任档位确认下沉 policy（只读装配：生效串经 policy 解析确认后注入桥） }
   LProfileOverride := ResolveTrustedProfileOverride(TConfig(ACfgObj));
   Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfgObj, LProfileOverride);

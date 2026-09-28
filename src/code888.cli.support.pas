@@ -64,7 +64,9 @@ begin
     'hooks.tool_gate', 'hooks.trusted_sources',
     'render_mermaid', 'status_line', 'status_line_items',
     'status_line_command', 'status_line_refresh', 'status_line_padding',
-    'session.project_roots', 'clipboard');
+    'session.project_roots', 'clipboard',
+    'keybinds.cancel', 'keybinds.subview_next',
+    'keybinds.scroll_top', 'keybinds.scroll_bottom');
   Result := nil;
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
@@ -170,6 +172,17 @@ begin
       R.Enum[1] := 'osc52';
       R.Enum[2] := 'external';
       R.Enum[3] := 'off';
+    end
+    { t13t：`keybinds.<动作>` 四键只登记存在性（cvStr，值不校验）。
+      合法键串的词表在 keybinds 单元（ParseKeybindValue），schema 侧复刻一份
+      必然漂移；未知动作名由 TrySetKeybind 结构层拒。空串合法 = 显式解绑，
+      故这里不能设 Enum（Enum 会把空串拦在启动前）。 }
+    else if (Keys[I] = 'keybinds.cancel') or
+            (Keys[I] = 'keybinds.subview_next') or
+            (Keys[I] = 'keybinds.scroll_top') or
+            (Keys[I] = 'keybinds.scroll_bottom') then
+    begin
+      R := SchemaRule(Keys[I], cvStr);
     end
     else if Keys[I] = 'provider.rate_per_second' then
     begin

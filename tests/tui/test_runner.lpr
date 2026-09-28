@@ -285,6 +285,18 @@ begin
     (CountSubStr(AStripped, 'ResolvePresentation(ACfgObj)') >= 1);
 end;
 
+{ t13t：装配点源文本上「键位表注入缝」判据。纯函数门测钉不住这一层：把
+  `Sess.SetKeybinds(LPres.Keybinds)` 换回 `Sess.SetKeybinds(DefaultKeybinds)`，
+  ResolveKeybind 本体照样全绿，而用户写进 config.toml 的四个键又变回没人读的
+  死键（与 t13r 的 ApplyClipboard(csAuto) 同型）。判据认两件事：注入点存在且
+  不带写死缺省——只查字面量的话，把整行删掉照样放行，所以存在性也要。 }
+function LaunchKeybindSeamOK(const AStripped: string): Boolean;
+begin
+  Result := (CountSubStr(AStripped, 'Sess.SetKeybinds(') >= 1) and
+    (CountSubStr(AStripped, 'Sess.SetKeybinds(LPres.Keybinds)') >= 1) and
+    (CountSubStr(AStripped, 'Sess.SetKeybinds(DefaultKeybinds)') = 0);
+end;
+
 { 门测自证：白名单逻辑本身能拦深单元（非空断言，防门测恒绿）。 }
 procedure TestFacadeGateCatchesDeep;
 begin
@@ -441,6 +453,40 @@ begin
     't13r: launch injects presentation cfg, not hardcoded defaults');
 end;
 
+{ t13t：装配点源文本上「键位表注入缝」判据自证（防门测恒绿）。本刀真形状、
+  写死缺省的旧形状（= t13t 修掉的原状）、以及什么都没调的形状。 }
+procedure TestLaunchKeybindSeamCatchesLiteral;
+begin
+  CheckTrue(LaunchKeybindSeamOK('  Sess.SetKeybinds(LPres.Keybinds);' + #10),
+    'record-shaped seam accepted');
+  CheckFalse(LaunchKeybindSeamOK('  Sess.SetKeybinds(DefaultKeybinds);' + #10),
+    'hardcoded defaults intercepted');
+  CheckFalse(LaunchKeybindSeamOK('  Sess.ApplyClipboard(LPres.Clipboard);' + #10),
+    'no keybind injection at all -> rejected');
+end;
+
+{ t13t：真源文本上跑同一条判据（读不到源文件即红，不静默放行）。 }
+procedure TestLaunchKeybindSeam;
+var
+  LPath, LText, LStripped: string;
+begin
+  LPath := FindLaunchSource;
+  if LPath = '' then
+  begin
+    CheckTrue(False, 't13t: launch source found');
+    Exit;
+  end;
+  try
+    LText := ReadFileText(LPath);
+  except
+    CheckTrue(False, 't13t: launch source readable: ' + LPath);
+    Exit;
+  end;
+  LStripped := StripPascalComments(LText);
+  CheckTrue(LaunchKeybindSeamOK(LStripped),
+    't13t: launch injects resolved keybinds, not hardcoded defaults');
+end;
+
 { t18b 聚合实现见上 const 清单；下为路径解析与门测（复用 Exists/ReadFileText/
   StripPascalComments/CountSubStr 单遍扫描零二次拷贝；失败即红）。 }
 
@@ -531,6 +577,8 @@ begin
   T.Test('t08 facade narrow surface', @TestFacadeNarrowSurface);
   T.Test('t13r launch presentation seam catches literal', @TestLaunchPresentationSeamCatchesLiteral);
   T.Test('t13r launch presentation seam wired', @TestLaunchPresentationSeam);
+  T.Test('t13t launch keybind seam catches literal', @TestLaunchKeybindSeamCatchesLiteral);
+  T.Test('t13t launch keybind seam wired', @TestLaunchKeybindSeam);
   T.Test('t18b 29 lpr gates aggregated', @TestTuiGates27Lpr);
   T.Test('t18b 3 helper units aggregated', @TestTuiGateHelpers3);
   if not T.Run then
