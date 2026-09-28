@@ -160,6 +160,9 @@ function DetachOrphanLostBytes(const APending: string;
   const ASinkRemainder: Int64): Int64;
 procedure TurnStatShed;
 procedure TurnStatInternalError;
+{ H-F：关停丢弃数落盘（turn 池前后 Submitted/Completed 经 ShutdownDropCount
+  纯算，收尾接线处一次记入；负值钳零。门测锚点）。 }
+procedure TurnStatDroppedBy(const ACount: Int64);
 { F12：等位 shed 测试钩子（B95 例：接口前向 2 行，产品行为零改）。
   类型由实现段上移至此，过程体不动；门测直驱满 Sink 断言记账归桶。 }
 type
@@ -186,6 +189,11 @@ procedure ReactorStatDrainRefused;
 { H-C：drain 完成计数（与 DrainSubmitted 配对：Submitted-Done = 关停丢弃；
   drain 正常跑完只走这里，wedge 拒收走 DrainRefused 不走这里）。 }
 procedure ReactorStatDrainDone;
+{ H-F：关停丢弃数落盘（dispatch 池前后 DrainSubmitted/DrainDone 纯算记
+  DrainDropped；续跑池无提交/完成计数，记 Wait 返回余量为 AsyncDropped。
+  负值钳零。门测锚点）。 }
+procedure ReactorStatDrainDroppedBy(const ACount: Int64);
+procedure ReactorStatAsyncDroppedBy(const ACount: Int64);
 { H-C：关停排队有界排空（Shutdown 前调用：WaitAllTimeout 有界等，返剩余
   PendingCount。nil 池返 0。预算耗尽仍未排空 → 调用方调 Shutdown 丢弃余量，
   丢弃数 = ShutdownDropCount(前后 Submitted/Completed 差值)。core WaitAllTimeout
@@ -212,6 +220,9 @@ type
     InternalErrorTurn: Int64;
     Running: Int64;      { 正在执行数 }
     QueueDepth: Int64;   { 在飞未完成 = Submitted - Completed }
+    { H-F：关停丢弃数（turn 池 Shutdown 丢弃的排队任务；前后 Submitted/
+      Completed 经 ShutdownDropCount 纯算，收尾接线一次记入）。 }
+    ShutdownDropped: Int64;
     LatencySumMs: Int64;
     LatencyMaxMs: Int64;
     { C8：turn 池已启动 worker 数（容量上界与在用数之差 = 惰性扩容省量）。
@@ -261,6 +272,10 @@ type
     DrainRefused: Int64;  { 关后 wedge 拒收数（H-B 门测锚点；回滚配对见守卫注释） }
     DrainDone: Int64;     { drain 跑完数（H-C 门测锚点；与 DrainSubmitted 配对） }
     PumpRefused: Int64;   { 关后泵面拒收数（H-E 门测锚点；成功提交不记） }
+    { H-F：关停丢弃数（dispatch 池 DrainSubmitted-DrainDone 差值；
+      续跑池 Wait 返回余量；门测锚点）。 }
+    DrainDropped: Int64;
+    AsyncDropped: Int64;
   end;
 function ReactorBenchStats: TReactorBench;
 
@@ -475,11 +490,15 @@ var
   GF2PumpRefused: Int64;
   { H-C：drain 跑完数（门测锚点；与 DrainSubmitted 配对，差值即关停丢弃）。 }
   GF2DrainDone: Int64;
+  { H-F：dispatch/续跑池关停丢弃数（门测锚点；收尾接线一次记入，只加不减）。 }
+  GF2DrainDropped, GF2AsyncDropped: Int64;
   { C7：turn 执行埋点（grok queue_depth 同义）。reactor(提交) + turn 池(起止)
     多线程写，GStatsMu 守护，读走 TurnStats 快照（同锁一次取）。 }
   GTurnsSubmitted, GTurnsCompleted, GTurnsRunning: Int64;
   { C10：shed 计数（与上面同一把 GStatsMu 守护） }
   GShedTurn: Int64;
+  { H-F：turn 池关停丢弃数（门测锚点；收尾接线一次记入，只加不减）。 }
+  GTurnDropped: Int64;
   GTurnLatencySumMs, GTurnLatencyMaxMs: Int64;
   GStatsMu: INativeMutex;
 
@@ -518,6 +537,19 @@ end;
 procedure TurnStatShed;
 begin
   TurnStatShedBody;
+end;
+
+{ H-F：turn 关停丢弃计数实体（GStatsMu 守护；负值钳零，只加不减）。 }
+procedure TurnStatDroppedBy(const ACount: Int64);
+begin
+  if ACount <= 0 then
+    Exit;
+  StatsMu.Acquire;
+  try
+    Inc(GTurnDropped, ACount);
+  finally
+    StatsMu.Release;
+  end;
 end;
 
 procedure TurnStatStart;
@@ -559,6 +591,7 @@ begin
     Result.ShedTurn := GShedTurn;
     Result.Running := GTurnsRunning;
     Result.QueueDepth := GTurnsSubmitted - GTurnsCompleted;
+    Result.ShutdownDropped := GTurnDropped;
     Result.LatencySumMs := GTurnLatencySumMs;
     Result.LatencyMaxMs := GTurnLatencyMaxMs;
   finally
@@ -678,6 +711,31 @@ begin
   StatsMu.Acquire;
   try
     Inc(GF2DrainDone);
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+{ H-F：关停丢弃计数实体（GStatsMu 守护；负值钳零，只加不减）。 }
+procedure ReactorStatDrainDroppedBy(const ACount: Int64);
+begin
+  if ACount <= 0 then
+    Exit;
+  StatsMu.Acquire;
+  try
+    Inc(GF2DrainDropped, ACount);
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+procedure ReactorStatAsyncDroppedBy(const ACount: Int64);
+begin
+  if ACount <= 0 then
+    Exit;
+  StatsMu.Acquire;
+  try
+    Inc(GF2AsyncDropped, ACount);
   finally
     StatsMu.Release;
   end;
@@ -813,6 +871,8 @@ begin
     Result.DrainRefused := GF2DrainRefused;
     Result.PumpRefused := GF2PumpRefused;
     Result.DrainDone := GF2DrainDone;
+    Result.DrainDropped := GF2DrainDropped;
+    Result.AsyncDropped := GF2AsyncDropped;
   finally
     StatsMu.Release;
   end;
@@ -1826,6 +1886,11 @@ var
   Lr: ITcpListenerRuntime;
   SockRt: ITcpSocketRuntime;
   ConnGate: ITcpServerConnGate;
+  { H-F：关停丢弃配对快照（收尾三处前后快照，ShutdownDropCount 纯算记入；
+    只在 finally 收尾段用，热路零影响）。 }
+  HFPreBench, HFPostBench: TReactorBench;
+  HFPreTurn, HFPostTurn: TTurnStats;
+  HFRemain: Int64;
 begin
   { C6：双池——Pool=短帧/连接任务（低延迟），GPool=长 turn 任务（独立，
     长 turn 不再占用读帧 worker；dispatch 池始终空载） }
@@ -1903,16 +1968,26 @@ begin
     ShutdownAdvanceTo(psDraining);
     TurnWaitDrainAll('shutdown');
     { H-C：dispatch 池关停前有界排空（已提交的 drain 跑完则零丢弃；预算内
-      未排空则 Shutdown 丢弃余量，丢弃数 = DrainSubmitted-DrainDone 差值，
-      由调用方快照配对——此处只排空不计数，计数是纯算无锁序风险）。 }
+      未排空则 Shutdown 丢弃余量）。H-F：丢弃数 = 前后 DrainSubmitted-
+      DrainDone 经 ShutdownDropCount 纯算记入（快照与记数皆 GStatsMu 内，
+      此处无锁持有，无新锁序）。 }
+    HFPreBench := ReactorBenchStats;
     WaitPoolDrainBounded(Pool, kShutdownDrainBudgetNs);
     ShutdownAdvanceTo(psDispatchDone);
     Pool.Shutdown;
-    { H-C：turn 池关停前有界排空（同上；丢弃数 = Submitted-Completed 差值）。 }
+    HFPostBench := ReactorBenchStats;
+    ReactorStatDrainDroppedBy(ShutdownDropCount(HFPreBench.DrainSubmitted,
+      HFPreBench.DrainDone, HFPostBench.DrainSubmitted, HFPostBench.DrainDone));
+    { H-C：turn 池关停前有界排空（同上）。H-F：丢弃数 = 前后 Submitted-
+      Completed 纯算记入（同上无锁序）。 }
+    HFPreTurn := TurnStats;
     if GPool <> nil then
       WaitPoolDrainBounded(GPool, kShutdownDrainBudgetNs);
     if GPool <> nil then
       GPool.Shutdown;
+    HFPostTurn := TurnStats;
+    TurnStatDroppedBy(ShutdownDropCount(HFPreTurn.Submitted, HFPreTurn.Completed,
+      HFPostTurn.Submitted, HFPostTurn.Completed));
     ShutdownAdvanceTo(psTurnDone);
     ReactorDetachAll(GAcceptPoller);
     GPool := nil;
@@ -1923,12 +1998,15 @@ begin
       而 DetachAll 里的 Server.Destroy 又在等在飞归零 ⇒ 死锁。
       故次序固定：DetachAll（等所有在飞 turn 收完）之后再关它。 }
     GAsyncPump := nil;
-    { H-C：续跑池关停前有界排空（DetachAll 之后队列应空；有残留即丢弃缺口，
-      同上只排空不计数）。 }
+    { H-C：续跑池关停前有界排空（DetachAll 之后队列应空）。H-F：丢弃数 =
+      Wait 返回余量（无提交/完成计数；预算内排空即 0；Wait 与 Shutdown 间
+      完成的竞态只使实丢更小，余量是诚实上界）。 }
+    HFRemain := 0;
     if GAsyncPool <> nil then
-      WaitPoolDrainBounded(GAsyncPool, kShutdownDrainBudgetNs);
+      HFRemain := WaitPoolDrainBounded(GAsyncPool, kShutdownDrainBudgetNs);
     if GAsyncPool <> nil then
       GAsyncPool.Shutdown;
+    ReactorStatAsyncDroppedBy(HFRemain);
     GAsyncPool := nil;
     ShutdownAdvanceTo(psAsyncDone);
     Gates.Free;

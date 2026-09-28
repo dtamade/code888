@@ -3542,6 +3542,76 @@ begin
   end;
 end;
 
+{ H-F：关停丢弃数落盘——三池丢弃各记一数（turn 池前后 Submitted/Completed
+  经 ShutdownDropCount 纯算，dispatch 池前后 DrainSubmitted/DrainDone 同形，
+  续跑池无提交/完成计数故记 Wait 返回余量）。确定性：纯记数直调 + 构造
+  快照断字段选择，零并发零关停。 }
+procedure TestTurnDroppedCounterEdges;
+var
+  S0, S1: TTurnStats;
+begin
+  S0 := TurnStats;
+  TurnStatDroppedBy(5);
+  TurnStatDroppedBy(-2);
+  S1 := TurnStats;
+  CheckEqual(S0.ShutdownDropped + 5, S1.ShutdownDropped, 'drops accumulate, negatives clamp');
+  CheckEqual(S0.Submitted, S1.Submitted, 'drop count touches nothing else');
+  CheckEqual(S0.Completed, S1.Completed, 'drop count touches nothing else');
+end;
+
+procedure TestDrainDroppedCounterEdges;
+var
+  B0, B1: TReactorBench;
+begin
+  B0 := ReactorBenchStats;
+  ReactorStatDrainDroppedBy(3);
+  B1 := ReactorBenchStats;
+  CheckEqual(B0.DrainDropped + 3, B1.DrainDropped, 'drain drops accumulate');
+  CheckEqual(B0.DrainSubmitted, B1.DrainSubmitted, 'drop count touches nothing else');
+  CheckEqual(B0.DrainDone, B1.DrainDone, 'drop count touches nothing else');
+end;
+
+procedure TestAsyncDroppedCounterEdges;
+var
+  B0, B1: TReactorBench;
+begin
+  B0 := ReactorBenchStats;
+  ReactorStatAsyncDroppedBy(7);
+  B1 := ReactorBenchStats;
+  CheckEqual(B0.AsyncDropped + 7, B1.AsyncDropped, 'async drops accumulate');
+  CheckEqual(B0.PumpRefused, B1.PumpRefused, 'drop count touches nothing else');
+  CheckEqual(B0.DrainDropped, B1.DrainDropped, 'drop count touches nothing else');
+end;
+
+{ H-F：收尾配对字段选择——turn 对取 (Submitted,Completed)，dispatch 对取
+  (DrainSubmitted,DrainDone)，与收尾三处接线同表达式。构造快照纯算，
+  关停前已完成的旧工作钳零，不把历史完成算成丢弃。 }
+procedure TestShutdownDropFieldSelection;
+var
+  T0, T1: TTurnStats;
+  B0, B1: TReactorBench;
+begin
+  T0 := Default(TTurnStats);
+  T1 := Default(TTurnStats);
+  T0.Submitted := 100;
+  T0.Completed := 80;
+  T1.Submitted := 110;
+  T1.Completed := 85;
+  CheckEqual(5, ShutdownDropCount(T0.Submitted, T0.Completed,
+    T1.Submitted, T1.Completed), 'turn pair drops submitted-minus-completed');
+  T1.Completed := 95;
+  CheckEqual(0, ShutdownDropCount(T0.Submitted, T0.Completed,
+    T1.Submitted, T1.Completed), 'prior completions clamp to zero');
+  B0 := Default(TReactorBench);
+  B1 := Default(TReactorBench);
+  B0.DrainSubmitted := 40;
+  B0.DrainDone := 30;
+  B1.DrainSubmitted := 46;
+  B1.DrainDone := 32;
+  CheckEqual(4, ShutdownDropCount(B0.DrainSubmitted, B0.DrainDone,
+    B1.DrainSubmitted, B1.DrainDone), 'dispatch pair drops submitted-minus-done');
+end;
+
 { H-A：余量字节并发守恒——4 生产 + 2 消费真并发，多轮，全排空后余量恒 0。
   任务间无共享可变状态（总量预先确定，消费方按数收帧），唯一跨线程
   可变量是 Sink 内部的 FPendingBytes。无锁实现下 read-modify-write
@@ -3755,6 +3825,10 @@ begin
   T.Test('pump submit allowed phases (H-E)', @TestPumpSubmitAllowedPhases);
   T.Test('pump refused counter edges (H-E)', @TestPumpRefusedCounterEdges);
   T.Test('pool pump submit refused (H-E)', @TestPoolPumpSubmitRefused);
+  T.Test('turn dropped counter edges (H-F)', @TestTurnDroppedCounterEdges);
+  T.Test('drain dropped counter edges (H-F)', @TestDrainDroppedCounterEdges);
+  T.Test('async dropped counter edges (H-F)', @TestAsyncDroppedCounterEdges);
+  T.Test('shutdown drop field selection (H-F)', @TestShutdownDropFieldSelection);
   T.Test('pool drain bounded drains fast (H-C)', @TestPoolDrainBoundedDrainsFast);
   T.Test('pool drain bounded timeout returns remaining (H-C)', @TestPoolDrainBoundedTimeoutReturnsRemaining);
   T.Test('shutdown drop count arithmetic (H-C)', @TestShutdownDropCountArithmetic);

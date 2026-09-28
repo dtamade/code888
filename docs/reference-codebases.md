@@ -715,6 +715,17 @@ core 反哺候选（本刀不动）：`SubmitCounted: Boolean` 复用 `TryPublis
 **code888 选择（F13）**：删 `IConnSink.Enqueue` + `TConnSink.Enqueue` 声明与实现，三处注释同步改 `TryEnqueue` 口径，门测直驱改 `TryEnqueue`（空槽下同成功，零行为变化）。本刀非关键设计——非阻塞语义已由 F5（§3.21）冻结，本节只冻结删除范围；**拒** 保留兼容别名（留着即有人调回来，阻塞互锁会复活）；**拒** 顺手改历史注释（F9/F10 行“旧 Enqueue 阻塞”是沿革如实记录，只改三处现在时断言）。
 落到实现：`conn.pas` 接口/声明/实现三删 + 三处注释 + `test_daemon.lpr:840` 一改（server 单模块，不碰 core/provider/runtime/TUI）。
 
+### 3.39 关停丢弃数落盘（2026-09-29，H-F 冻结轮）
+
+问题：H-C 留了三个“只排空不计数”的尾巴——三处 `WaitPoolDrainBounded` 返回值直接丢弃（`daemon.pas:1908/1913/1929`），`ShutdownDropCount` 全仓零调用（只有声明 `:197` + 定义 `:720` + 注释 `:191`），注释写“丢弃数 = 差值，由调用方快照配对”但调用方从未配对。后果：关停期排队任务被 `Shutdown` 丢弃后，`TurnStats.QueueDepth`（`Submitted-Completed`）永久残留，多段 daemon 先后起停时旧差值污染新段；续跑池连可配对的计数器都没有（只有 `AsyncPending/Started` 瞬时值）。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 关停丢弃记账 | 关停报告逐线程枚举 `submit_failed`（`core/src/thread_manager.rs:206,1184`，`app-server/src/request_processors/thread_processor.rs:1245`），丢弃有名单不静默 | 排队中任务一并 `fail`（`effect/runner.ts`，见 §3.37），无声消失不存在 | 被取消的 turn 仍计数（`acp_session_impl/cancel.rs:126`“a cancelled turn still counts” + `report_cancelled_turn:179`） |
+
+**code888 选择（H-F）**：三池丢弃各落一数——turn 池前后 `Submitted/Completed` 快照经既有 `ShutdownDropCount` 纯算记 `TurnDropped`，dispatch 池前后 `DrainSubmitted/DrainDone` 同形记 `DrainDropped`，续跑池无提交/完成计数故直接记 `Wait` 返回余量为 `AsyncDropped`（三者阈值同源：预算耗尽仍未排空即丢弃）。借 codex 逐项枚举（差值有归属不静默）；借 grok 被取消仍计数（丢弃是终态计数）；**拒** 逐任务 shed 响应（H-C 已拒：core 无排队枚举，理由沿用）；**拒** 续跑泵任务提交/完成全生命周期计数（完成点散在各续跑段，改动面进 runtime，本刀 server 单模块装不下；残留余量口径已够关停对账）。
+落到实现：三计数 + 三快照字段 + 收尾三处接线 + 边缘门测 + 空载关停零丢弃断言（server 单模块，零行为变化，只加计数；不碰 core/provider/runtime/TUI）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
