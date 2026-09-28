@@ -496,8 +496,10 @@ effect、不派 `taEscape`），reducer 的 `etComposer` 分支此时镜像已�
 后缀换成确认提示，composer 空且有槽时换成召回提示（`TEscHintFn` 只读投影，
 会话 `EscHintProj` 按时钟现算；下游 `StatusLineRender` 按 span 钳制，不溢出）。
 `TFrameCtl.Hint` 的同形分支保留但结构上不可达——工作台激活时它首行即退，而
-arm 只在 composer 档有意义（探针实测：旧后缀仍在即红）。narrow/short 下状态行
-并入 composer 行、无独立后缀面，那一档的 arm 面另起一刀。
+arm 只在 composer 档有意义（探针实测：旧后缀仍在即红）。**t13x**：narrow/short
+下状态行并入 composer 行、无独立后缀面——那一档的 arm 面已由 `TFrameCtl.Composer`
+合并行分支承接（`❯` + 输入优先，右侧留确认/召回后缀，判据与 Hint 分支同序；
+布局见 §2.4，门测 `TestEscArmMergedRowNarrow/Short`）。
 
 ### 7.3 鼠标行为表（事件路由在 TuiSession/AppLoop）
 

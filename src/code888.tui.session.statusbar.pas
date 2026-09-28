@@ -258,16 +258,16 @@ begin
   { 预览 + 工作台后缀单源见 session.view（StatusWBText 纯函数）。
     t13w：arm 有效时后缀换成确认提示；composer 空且有槽时换成召回提示；
     其余沿旧文（下游 `StatusLineRender` 按 span 钳制，不溢出）。
-    narrow/short 下状态并入 composer 行、无独立后缀面（LAYOUT §2.4），
-    那一档的 arm 面另起一刀，本处只动活着的 LWB 面。 }
+    t13x：narrow/short 合并行面已迁 `TFrameCtl.Composer`（LAYOUT §2.4），
+    本处只动活着的 LWB 面。 }
   LText := StatusLinePreview;
   if LWB then
   begin
     SessionViewStatusSpan(ALayout, LWB, LPad, LX0, LXMax);
     if LArmed then
-      LText := LText + '  ' + SessionEscArmHintText(LXMax - LX0)
+      LText := LText + '  ' + SessionEscArmHintText(1000000)
     else if LComposerEmpty and LHasStash then
-      LText := LText + '  ' + SessionStashRecallHintText(LXMax - LX0)
+      LText := LText + '  ' + SessionStashRecallHintText(1000000)
     else
       LText := SessionViewStatusWBText(LText);
   end;
