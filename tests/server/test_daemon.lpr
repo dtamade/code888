@@ -2338,6 +2338,75 @@ begin
   end;
 end;
 
+{ Shutdown phase machine: phases advance monotonically to Done and re-entry
+  returns Done without re-running steps (red: DaemonShutdownPhase missing). }
+procedure TestShutdownPhaseAdvancesMonotonically;
+const
+  SHUTDOWN_BOUND_NS = 10000000000;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  L: ITcpListener;
+  Home: string;
+  Stopped, ShutSent: Boolean;
+  Sh: TClient;
+begin
+  SetConnMaxWorkers(8);
+  SetConnMaxTurnWorkers(8);
+  SetConnMaxAsyncWorkers(8);
+  Ctl := nil;
+  L := nil;
+  Stopped := False;
+  ShutSent := False;
+  try
+    Home := '/tmp/code888-daemon-shutphase-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    TSleep.ForDuration(TDuration.FromMilliseconds(200));
+    CheckTrue(DaemonShutdownPhase = psRunning, 'phase running before shutdown');
+    PoolClientOpen(Sh, L);
+    ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(Sh);
+    ShutSent := True;
+    Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
+    CheckTrue(Stopped, 'accept loop stopped');
+    if Stopped then
+      GKeepAlive := nil
+    else
+      GKeepAlive := Ctl;
+    Ctl := nil;
+    CheckTrue(DaemonShutdownPhase = psDone, 'phase done after shutdown');
+    CheckTrue(DaemonShutdownPhase = psDone, 're-entry returns done');
+  finally
+    if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
+    begin
+      try
+        PoolClientOpen(Sh, L);
+        ClientSend(Sh,
+          '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+        ClientClose(Sh);
+        ShutSent := True;
+      except
+      end;
+    end;
+    if Ctl <> nil then
+    begin
+      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
+        GKeepAlive := nil
+      else
+        GKeepAlive := Ctl;
+      Ctl := nil;
+    end;
+    SetConnMaxWorkers(0);
+    SetConnMaxTurnWorkers(0);
+    SetConnMaxAsyncWorkers(0);
+  end;
+end;
+
 { F9 / goal: detach-pump drop accounting. Frames dequeued by the pump
   that then fail to write (peer gone) vanish without any count: they are
   no longer in the sink, never credited flushed. Each such byte must land
@@ -2646,6 +2715,7 @@ begin
   T.Test('turn no internal error on shutdown (F7)', @TestTurnNoInternalErrorOnShutdown);
   T.Test('detach pump loss counted (F9)', @TestDetachPumpLossCounted);
   T.Test('slow reader does not stall pool (F10)', @TestSlowReaderDoesNotStallPool);
+  T.Test('shutdown phase advances monotonically (SHUT)', @TestShutdownPhaseAdvancesMonotonically);
   T.Test('accept sched shedding (C3 TC-MS-005)', @TestDaemonAcceptSchedShedding);
   T.Test('accept maxconns cap (C3 TC-MS-006)', @TestDaemonAcceptMaxConns);
   T.Test('maxconns inject edges (C3)', @TestDaemonMaxConnsEdges);

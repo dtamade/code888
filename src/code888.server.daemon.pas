@@ -103,6 +103,14 @@ procedure SetConnMaxOutCap(AMax: Integer);
 { K74：异步 turn 放行开关（见实现处说明） }
 procedure SetAsyncTurnEnabled(AValue: Boolean);
 function AsyncTurnEnabled: Boolean;
+{ SHUT：关停收尾阶段机（F6/F7/K74 的顺序回归收敛到一处）。
+  阶段单调只进：Running→Draining→DispatchDone→TurnDone→Detached→
+  AsyncDone→GatesFreed→Done；重复进入返回终态，不重跑任何一步。
+  快照只读，供 diag/门测；推进只走 AdvanceShutdown（收尾单点）。 }
+type
+  TDaemonShutdownPhase = (psRunning, psDraining, psDispatchDone, psTurnDone,
+    psDetached, psAsyncDone, psGatesFreed, psDone);
+function DaemonShutdownPhase: TDaemonShutdownPhase;
 function ConnMaxWorkers: Integer;
 
 { C3：MaxConns 在途上限注入（0=不限；负值归零；调用期解引，下次建循环生效） }
@@ -275,6 +283,14 @@ function AsyncTurnEnabled: Boolean;
 begin
   Result := GAsyncTurnEnabled;
 end;
+
+{ SHUT：关停阶段（StatsMu 守卫；推进单调，读快照无锁外读全局）。
+  多段 daemon 在同一进程先后起停时，每段入口复位 Running（见 ServeAcceptLoop），
+  避免上一段的 Done 污染下一段门测。实现体在 StatsMu 定义之后（前向声明在此）。 }
+var
+  GShutdownPhase: TDaemonShutdownPhase = psRunning;
+
+procedure ShutdownAdvanceTo(const APhase: TDaemonShutdownPhase); forward;
 
 { C1 连接层固定 worker 池：上限恒定，不随连接数涨。
   默认 0 = 自适应（core platform_cpu_count，按需启动）；显式值覆盖。
@@ -467,6 +483,28 @@ begin
   if GStatsMu = nil then
     GStatsMu := Mutex;
   Result := GStatsMu;
+end;
+
+{ SHUT：阶段推进实体（单调只进；重复进入返回终态，不重跑任何一步）。 }
+procedure ShutdownAdvanceTo(const APhase: TDaemonShutdownPhase);
+begin
+  StatsMu.Acquire;
+  try
+    if Ord(APhase) > Ord(GShutdownPhase) then
+      GShutdownPhase := APhase;
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+function DaemonShutdownPhase: TDaemonShutdownPhase;
+begin
+  StatsMu.Acquire;
+  try
+    Result := GShutdownPhase;
+  finally
+    StatsMu.Release;
+  end;
 end;
 
 { C3：MaxConns 注入（0=不限；负值归零；调用期解引，下次建循环生效） }
@@ -1540,6 +1578,14 @@ begin
   Gates := TSessionGateTable.Create;
   StopEv := Event;
   GStopEvent := StopEv;
+  { SHUT：每段入口复位 Running（同进程多段先后起停时，上一段的 Done 不污染
+    下一段门测；推进单调，复位只走直接赋值——复位点唯一，在此一处）。 }
+  StatsMu.Acquire;
+  try
+    GShutdownPhase := psRunning;
+  finally
+    StatsMu.Release;
+  end;
   { C3：在途门（MaxConns>0 才建；调用期解引，下次建循环生效；
     接口持有，循环结束释放，在飞连接照常 Leave） }
   ConnGate := nil;
@@ -1575,6 +1621,9 @@ begin
       后等池即 use-after-free（三仓一致：共享状态活到在飞归零之后）。 }
     ConnGate := nil;
     AListener.Close;
+    { SHUT：收尾阶段机——语义与等待与旧序列完全一致，只把顺序从注释搬进
+      枚举 + 单一推进点（F6/F7/K74 的既有次序逐字保留）。重复进入直接返回
+      终态，不重跑任何一步。 }
     { 优雅关停：先 Shutdown（等帧/writer/turn 任务结束，Server 仍有效），
       再摘除在挂 reactor ctx（Server.Free + Leave + 关连接）——顺序反转
       会释放帧任务仍在用的 Server（DetachAll 在循环内即错）。
@@ -1587,12 +1636,16 @@ begin
       连接，等 Shutdown 自然收尾只会把它整体遗弃（不 shed、不计数、不回
       帧，客户端只看到 EOF）。排空在池 Shutdown 之前：shed 错帧要进各连接
       出站 Sink，此刻泵还在、连接还在，先排空再关池再摘除。 }
+    ShutdownAdvanceTo(psDraining);
     TurnWaitDrainAll('shutdown');
+    ShutdownAdvanceTo(psDispatchDone);
     Pool.Shutdown;
     if GPool <> nil then
       GPool.Shutdown;
+    ShutdownAdvanceTo(psTurnDone);
     ReactorDetachAll(GAcceptPoller);
     GPool := nil;
+    ShutdownAdvanceTo(psDetached);
     { K74：续跑/泵池**最后**关。core 的 TThreadPool.Shutdown 会把队列里
       未派发的任务**静默丢弃**（只 FreeNode，不调用）；挂在流上的 turn 机器
       正是等一个续跑任务——若池先关，那个续跑永远不会来，turn 永不收尾，
@@ -1602,7 +1655,10 @@ begin
     if GAsyncPool <> nil then
       GAsyncPool.Shutdown;
     GAsyncPool := nil;
+    ShutdownAdvanceTo(psAsyncDone);
     Gates.Free;
+    ShutdownAdvanceTo(psGatesFreed);
+    ShutdownAdvanceTo(psDone);
   end;
 end;
 

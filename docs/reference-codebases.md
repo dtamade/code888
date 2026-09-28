@@ -565,6 +565,22 @@ durable 回放（turn 排队不需要回放语义）。
 **拒** 静默丢 turn 响应（不断不断、只计数——客户端会永远等；断开给 EOF，session 落盘可重连续跑）；**拒** 无计数 warn 了事（codex 式；SLO 无从定界）。
 落到实现：`TConnSink.IsFull` + `SetConnMaxOutCap` 注入 + 生产者 5 处非阻塞化 + 泵零进展满则断。
 
+### 3.27 关停收尾阶段机（2026-09-28，冻结轮）
+
+问题：收尾顺序只活在 `ServeAcceptLoop` finally 注释里（等位排空→dispatch 池→turn 池→摘除→续跑池→门表），F6/F7/K74 各修过一次顺序回归。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 阶段形态 | 无阶段枚举，三层嵌套 inline 顺序（daemon pid 后端 + app-server 主循环 + 单会话 teardown）；关停状态仅两布尔（已请求/已强制） | 无阶段机，顺序隐含在 Effect Scope 嵌套与 finalizer 注册顺序里；`stop(close?)` 两档 + cached 单飞 | 无阶段枚举，两条触发路径收敛到 `two_phase_drain`（工具静默→producers→queue）；单调 `AtomicU8` 生命周期（None/Draining/ShuttingDown）只进不退 |
+| 幂等 | daemon `stop` 对缺失 pidfile 直接成功；信号二次仅升级强制；`ShutdownComplete` 多 waiter 安全 | `process.once` + `cached` 单飞；身份双检（entry 指针前后比对） | `compare_exchange(0→now)` first-wins 戳；终态不可降级（回归测试锁定）；`take` 语义二次即 no-op |
+| 排空/丢弃 | 优雅等运行中 turn 归零（唯一放行条件），各段 5s/10s/30s 有界；强制只 abort 跳过全部排空；三分报告（完成/提交失败/超时），仅移除完成项 | 1s graceful 超时后丢弃；WS 逐路 1s 超时吞错；中断丢已合并 follow-up；逐项 5s 预算出错继续 | 预算按比例切（grace/3，剩余/2，余下全给 flush）；outcome 按最早爆掉的阶段单分类 + `lost_items` 计数；阶段边界重写 marker |
+| 可观测 | drain 三数日志 + 结构化退出事件（原因/残留数/是否强制）+ `ShutdownComplete` 水位线 | 每阶段结构化日志 + SSE `disposed` 事件 + health/ready 分离 | Prometheus 五指标 + preStop marker 每阶段重写 + 状态 payload |
+
+**code888 选择**：daemon 显式阶段枚举 + 单一推进函数（`Running→Draining→DispatchDone→TurnDone→Detached→AsyncDone→GatesFreed→Done`，单调只进，重复调用返回终态），现有 6 步语义与等待原样搬运（本刀不动预算）；只读快照供 diag/门测。
+**借** grok 单调终态不可降级 + first-wins 语义；codex 运行中 turn 归零放行 + 三分报告 + `ShutdownComplete` 水位线思想；opencode 两档 stop + cached 单飞 + 逆序逐项预算（预算本刀只冻结、另刀落地）。
+**拒** 三家的“顺序即代码”（codex 三处分叉、opencode Scope 隐序、grok 函数调用序）——这正是 F6/F7/K74 的 bug 类；**拒** opencode 无序 `allSettled` 照抄（本机 6 步有严格偏序）；**拒** 45s/60s/70s 量级直接套用（跨进程 pidfile 场景，本机池收尾秒级有界另行定）。
+落到实现：`TDaemonShutdownPhase` + `AdvanceShutdown` + `DaemonShutdownPhase` 快照（server 单模块，不碰 core）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
