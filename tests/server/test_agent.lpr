@@ -3234,6 +3234,117 @@ begin
   CheckEqual(D0.PumpLostBytes, D1.PumpLostBytes, 'shed full never touches PumpLost');
 end;
 
+{ H-C：关停排队有界排空——Shutdown 前 WaitAllTimeout 有界等，超时剩余走
+  Shutdown 丢弃，丢弃数 = Submitted-Completed 差值（core 无排队枚举 API，
+  逐任务 shed 响应不在本刀）。单线程确定性（真池 + 事件门控，不碰真关停）。 }
+type
+  PPoolDrainFlagJob = ^TPoolDrainFlagJob;
+  TPoolDrainFlagJob = record
+    Flag: PBoolean;
+    Gate: IEvent;  { nil = 不等，直接置位 }
+  end;
+
+procedure PoolDrainFlagProc(AData: Pointer);
+var
+  J: PPoolDrainFlagJob;
+begin
+  J := PPoolDrainFlagJob(AData);
+  if J^.Gate <> nil then
+    J^.Gate.WaitTimeout(30000000000);
+  J^.Flag^ := True;
+end;
+
+procedure TestPoolDrainBoundedDrainsFast;
+const
+  N = 20;
+var
+  Pool: IThreadPool;
+  Flags: array[0..N - 1] of Boolean;
+  Jobs: array[0..N - 1] of TPoolDrainFlagJob;
+  I, Seen: Integer;
+  Remain: Int64;
+begin
+  Pool := ThreadPool(4);
+  try
+    for I := 0 to N - 1 do
+    begin
+      Flags[I] := False;
+      Jobs[I].Flag := @Flags[I];
+      Jobs[I].Gate := nil;
+      Pool.SubmitDirect(@Jobs[I], @PoolDrainFlagProc);
+    end;
+    Remain := WaitPoolDrainBounded(Pool, 30000000000);
+    CheckEqual(0, Remain, 'fast tasks drain to zero');
+    Seen := 0;
+    for I := 0 to N - 1 do
+      if Flags[I] then
+        Inc(Seen);
+    CheckEqual(N, Seen, 'all fast tasks ran');
+  finally
+    Pool.Shutdown;
+  end;
+end;
+
+procedure TestPoolDrainBoundedTimeoutReturnsRemaining;
+var
+  Pool: IThreadPool;
+  Gate: IEvent;
+  F0, F1, F2, F3: Boolean;
+  J0, J1, J2, J3: TPoolDrainFlagJob;
+  K: Int64;
+  Remain: Int64;
+begin
+  Pool := ThreadPool(1);
+  Gate := Event;
+  try
+    F0 := False;
+    J0.Flag := @F0;
+    J0.Gate := Gate;
+    Pool.SubmitDirect(@J0, @PoolDrainFlagProc);
+    F1 := False;
+    F2 := False;
+    F3 := False;
+    J1.Flag := @F1;
+    J1.Gate := nil;
+    J2.Flag := @F2;
+    J2.Gate := nil;
+    J3.Flag := @F3;
+    J3.Gate := nil;
+    Pool.SubmitDirect(@J1, @PoolDrainFlagProc);
+    Pool.SubmitDirect(@J2, @PoolDrainFlagProc);
+    Pool.SubmitDirect(@J3, @PoolDrainFlagProc);
+    K := GetTickCount64;
+    Remain := WaitPoolDrainBounded(Pool, 200000000);
+    CheckTrue(Remain > 0, 'blocked pool returns remaining, got ' +
+      IntToStr(Remain));
+    CheckTrue(GetTickCount64 - K < 5000, 'bounded wait returns in budget (took ' +
+      IntToStr(GetTickCount64 - K) + 'ms)');
+    Gate.SetEvent;
+    CheckEqual(0, WaitPoolDrainBounded(Pool, 30000000000), 'drains after release');
+  finally
+    Pool.Shutdown;
+  end;
+end;
+
+procedure TestShutdownDropCountArithmetic;
+begin
+  CheckEqual(5, ShutdownDropCount(100, 80, 110, 85), 'submitted10-completed5=5 dropped');
+  CheckEqual(0, ShutdownDropCount(100, 80, 100, 95), 'completions of prior work clamp to 0');
+  CheckEqual(0, ShutdownDropCount(50, 50, 50, 50), 'idle shutdown drops nothing');
+end;
+
+procedure TestDrainDoneCounterEdges;
+var
+  B0, B1: TReactorBench;
+begin
+  B0 := ReactorBenchStats;
+  ReactorStatDrainDone;
+  B1 := ReactorBenchStats;
+  CheckEqual(B0.DrainDone + 1, B1.DrainDone, 'drain completion counted');
+  CheckEqual(B0.DrainSubmitted, B1.DrainSubmitted, 'done touches nothing else');
+  CheckEqual(B0.DrainRefused, B1.DrainRefused, 'done touches nothing else');
+end;
+
 { H-B：关后提交许可门——池 Shutdown 之后 SubmitDirect 静默丢任务，
   三处提交点先问许可，拒收即配对回滚有数可查。单线程确定性：阶段钩子
   直驱拒收分支，不碰真关停时序。 }
@@ -3550,6 +3661,10 @@ begin
   T.Test('turn wait admit-or-shed refused (H-B)', @TestTurnWaitAdmitOrShedRefused);
   T.Test('turn fast submit refused sheds (H-B)', @TestTurnFastSubmitRefusedSheds);
   T.Test('drain refused counter edges (H-B)', @TestDrainRefusedCounterEdges);
+  T.Test('pool drain bounded drains fast (H-C)', @TestPoolDrainBoundedDrainsFast);
+  T.Test('pool drain bounded timeout returns remaining (H-C)', @TestPoolDrainBoundedTimeoutReturnsRemaining);
+  T.Test('shutdown drop count arithmetic (H-C)', @TestShutdownDropCountArithmetic);
+  T.Test('drain done counter edges (H-C)', @TestDrainDoneCounterEdges);
   T.Test('turn wait shed full drops slowdrop (F12)', @TestTurnWaitShedFullDropsSlowDrop);
   T.Test('out sink cap single source (H2)', @TestOutSinkCapSingleSource);
   if not T.Run then

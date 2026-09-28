@@ -163,6 +163,19 @@ procedure TurnFastSubmitRefused(AServer: TAgentServer;
   const AReason: string);
 { H-B：drain 拒收计数（wedge 拒收时 +1；F8 例：计数器边缘门测锚点）。 }
 procedure ReactorStatDrainRefused;
+{ H-C：drain 完成计数（与 DrainSubmitted 配对：Submitted-Done = 关停丢弃；
+  drain 正常跑完只走这里，wedge 拒收走 DrainRefused 不走这里）。 }
+procedure ReactorStatDrainDone;
+{ H-C：关停排队有界排空（Shutdown 前调用：WaitAllTimeout 有界等，返剩余
+  PendingCount。nil 池返 0。预算耗尽仍未排空 → 调用方调 Shutdown 丢弃余量，
+  丢弃数 = ShutdownDropCount(前后 Submitted/Completed 差值)。core WaitAllTimeout
+  是单次等待语义，此处按总 deadline 循环递减。 }
+function WaitPoolDrainBounded(const APool: IThreadPool;
+  const ABudgetNs: Int64): Int64;
+{ H-C：关停丢弃数纯算（关停后 Submitted-Completed 差值；关停前已完成的旧
+  工作用 Pre 锚定钳零，不把历史完成算成丢弃）。 }
+function ShutdownDropCount(const APreSubmitted, APreCompleted,
+  APostSubmitted, APostCompleted: Int64): Int64;
 { C7：turn 执行可观测性快照（grok queue_depth 同义：QueueDepth=在飞未完成
   turn 数；Latency*=turn 执行延迟；照 grok 埋点，为 async 改造提供基线） }
 type
@@ -226,6 +239,7 @@ type
     WatchDisarmed: Int64; { 可写兴趣摘除次数（BUF 门测锚点） }
     DecodeFail: Int64;    { 解码失败帧数（F11 门测锚点） }
     DrainRefused: Int64;  { 关后 wedge 拒收数（H-B 门测锚点；回滚配对见守卫注释） }
+    DrainDone: Int64;     { drain 跑完数（H-C 门测锚点；与 DrainSubmitted 配对） }
   end;
 function ReactorBenchStats: TReactorBench;
 
@@ -422,6 +436,8 @@ var
   GF2DecodeFail: Int64;
   { H-B：关后 wedge 拒收数（门测锚点；成功提交不记，只记拒收回滚）。 }
   GF2DrainRefused: Int64;
+  { H-C：drain 跑完数（门测锚点；与 DrainSubmitted 配对，差值即关停丢弃）。 }
+  GF2DrainDone: Int64;
   { C7：turn 执行埋点（grok queue_depth 同义）。reactor(提交) + turn 池(起止)
     多线程写，GStatsMu 守护，读走 TurnStats 快照（同锁一次取）。 }
   GTurnsSubmitted, GTurnsCompleted, GTurnsRunning: Int64;
@@ -593,6 +609,63 @@ begin
   end;
 end;
 
+{ H-C：drain 完成计数实体（GStatsMu 守护；与提交配对，差值即关停丢弃）。 }
+procedure ReactorStatDrainDone;
+begin
+  StatsMu.Acquire;
+  try
+    Inc(GF2DrainDone);
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+{ H-C：关停排队有界排空实体（总 deadline 循环：PendingCount 零即止，
+  否则 WaitAllTimeout(剩余)；core 单次等待语义下虚假唤醒/超时只耗一轮，
+  deadline 递减保证总有界。nil 池返 0；负预算按 0 轮直接读剩余）。 }
+function WaitPoolDrainBounded(const APool: IThreadPool;
+  const ABudgetNs: Int64): Int64;
+var
+  Deadline, Remain: Int64;
+begin
+  Result := 0;
+  if APool = nil then
+    Exit;
+  if ABudgetNs <= 0 then
+  begin
+    Result := APool.PendingCount;
+    Exit;
+  end;
+  Deadline := GetTickCount64 + (ABudgetNs div 1000000);
+  repeat
+    Result := APool.PendingCount;
+    if Result <= 0 then
+    begin
+      Result := 0;
+      Exit;
+    end;
+    Remain := (Deadline - GetTickCount64) * 1000000;
+    if Remain <= 0 then
+      Exit;
+    if Remain > 50000000 then
+      Remain := 50000000;
+    APool.WaitAllTimeout(Remain);
+  until False;
+end;
+
+{ H-C：关停丢弃数纯算实体（Post 差值钳零：关停前已完成的旧工作不算丢弃）。 }
+function ShutdownDropCount(const APreSubmitted, APreCompleted,
+  APostSubmitted, APostCompleted: Int64): Int64;
+var
+  Pre, Post: Int64;
+begin
+  Pre := APreSubmitted - APreCompleted;
+  Post := APostSubmitted - APostCompleted;
+  Result := Post - Pre;
+  if Result < 0 then
+    Result := 0;
+end;
+
 { C3：MaxConns 注入（0=不限；负值归零；调用期解引，下次建循环生效） }
 procedure SetConnMaxConns(AMax: Integer);
 begin
@@ -675,6 +748,7 @@ begin
     Result.WatchDisarmed := GF2WatchDisarmed;
     Result.DecodeFail := GF2DecodeFail;
     Result.DrainRefused := GF2DrainRefused;
+    Result.DrainDone := GF2DrainDone;
   finally
     StatsMu.Release;
   end;
@@ -892,6 +966,12 @@ type
 { B11：writer 排空宽限（ms；单源 CODE888_SERVER_WRITER_DRAIN_MS） }
 const
   kWriterDrainMs = CODE888_SERVER_WRITER_DRAIN_MS;
+
+{ H-C：关停排空预算（ns；每池 Shutdown 前 WaitPoolDrainBounded 的总时限。
+  正常关停队列秒空（drain/turn/续跑任务都是 ms 级），2s 是数量级余量；
+  超时则 Shutdown 丢弃余量并计数——关停必须有界，不等无限排空）。 }
+const
+  kShutdownDrainBudgetNs = 2000000000;
 
 { F1 等位准入的真正提交点——实体必须落在 TurnTaskProc **之后**
   （FPC preceding forward 解析要求被引用的例程先声明；此处若放实体，
@@ -1758,8 +1838,15 @@ begin
       出站 Sink，此刻泵还在、连接还在，先排空再关池再摘除。 }
     ShutdownAdvanceTo(psDraining);
     TurnWaitDrainAll('shutdown');
+    { H-C：dispatch 池关停前有界排空（已提交的 drain 跑完则零丢弃；预算内
+      未排空则 Shutdown 丢弃余量，丢弃数 = DrainSubmitted-DrainDone 差值，
+      由调用方快照配对——此处只排空不计数，计数是纯算无锁序风险）。 }
+    WaitPoolDrainBounded(Pool, kShutdownDrainBudgetNs);
     ShutdownAdvanceTo(psDispatchDone);
     Pool.Shutdown;
+    { H-C：turn 池关停前有界排空（同上；丢弃数 = Submitted-Completed 差值）。 }
+    if GPool <> nil then
+      WaitPoolDrainBounded(GPool, kShutdownDrainBudgetNs);
     if GPool <> nil then
       GPool.Shutdown;
     ShutdownAdvanceTo(psTurnDone);
@@ -1772,6 +1859,10 @@ begin
       而 DetachAll 里的 Server.Destroy 又在等在飞归零 ⇒ 死锁。
       故次序固定：DetachAll（等所有在飞 turn 收完）之后再关它。 }
     GAsyncPump := nil;
+    { H-C：续跑池关停前有界排空（DetachAll 之后队列应空；有残留即丢弃缺口，
+      同上只排空不计数）。 }
+    if GAsyncPool <> nil then
+      WaitPoolDrainBounded(GAsyncPool, kShutdownDrainBudgetNs);
     if GAsyncPool <> nil then
       GAsyncPool.Shutdown;
     GAsyncPool := nil;
@@ -2363,6 +2454,9 @@ begin
           finally
             StatsMu.Release;
           end;
+          { H-C：drain 跑完计数（与 DrainSubmitted 配对；正常收工只走这里，
+            wedge 拒收不经此——拒收的任务从未提交）。 }
+          ReactorStatDrainDone;
         end
         else
           More := True;

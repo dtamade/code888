@@ -665,6 +665,18 @@ durable 回放（turn 排队不需要回放语义）。
 落到实现：conn 段加 `FMu` + 四处记账与读同锁 + 并发守恒门测（server 单模块，不碰 core）。
 排队：H-B（core `SubmitDirect` 关后静默丢弃——`TThreadPool.SubmitDirect` 关后直接 `Exit`，无抛错无回值：调用方堆 `Args` 泄漏 + `RetainInFlight`/门席位/`D^.Active` 泄漏；借 codex 关后提交直接丢弃 + grok 请求永不静默丢：按关停阶段机走 shed 有数，不碰 core）与 H-C（池 `Shutdown` 只 `FreeNode` 不执行排队任务：等位排空先于池关、turn 池先于摘除、续跑池最后——三家一致“共享表活到在飞归零之后”）同表证据已齐，按 H-A → H-B → H-C 出刀。
 
+### 3.35 关停排队有界排空 + 丢弃有数（2026-09-28，H-C 冻结轮）
+
+问题：core `TThreadPool.Shutdown` 先 join 已启动 worker（执行中跑完），再把队列里未派发的任务逐个 `FreeNode` 丢弃、不执行（`core/src/nextpas.core.thread.pool.pas:365-405` 实证）。server 三个池（dispatch 连接帧 / turn / 续跑 async）在关停时刻队列里可能残留任务：drain 帧永不到 handler（`turn/run、cancel、control/shutdown` 无响应，`DrainSubmitted` 对不上 `DrainDone`）、turn 意图消失（`Submitted-Completed` 虚高、门席位与在飞泄漏）、续跑泵任务丢失（挂流 turn 永不收尾）。H-B 只挡住了“关后新提交”，关停时刻“已在队列里”的任务仍静默消失。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 排队任务去向 | 静默丢弃：关门后排队 future 永不被 poll（`connection_rpc_gate.rs:29-37`），测试实证“等运行中、跳过已排队”；只有 `queued` Gauge，无 shed 计数（`request_serialization.rs:22`） | 中断落库为可见错误：`Effect.onInterrupt` 置工具 part `error:"Cancelled"`（`session/prompt.ts:360-377`）、pending question 全 fail（`question/index.ts:73-80`） | 有界排空 + shed 有数：上传队列 `drain(deadline)` 取走 drain_state、timeout 等 worker，返 `pending` 计数并 abort（`queue.rs:1240-1285`）；过载一律 `-32016 tool_busy{retryable:true}` + `Timeout/Shutdown` 分流计数（`admission.rs:51-61,95-203`）；worker 收 shutdown 后 `rx.close` 并把剩余 item 全部 dispatch 再 join（`queue.rs:1640-1691`） |
+
+**code888 选择（H-C）**：grok 形“有界等 + 丢弃计数”，落在 server 侧、不碰 core——每个池 `Shutdown` 之前先 `WaitAllTimeout` 有界排空（总 deadline 循环，补偿 core 单次等待超时语义），超时剩余走 `Shutdown` 丢弃，丢弃数 = 关停后 `Submitted-Completed` 差值（dispatch 域补 `DrainDone` 计数器，turn 域复用既有 `Submitted/Completed`）。借 grok `drain(deadline)` 返 pending 形状与 `-32016` 分流思想（本路丢弃进独立桶，不混进 `ShedTurn`——那是准入拒绝口径）；借 codex“等运行中”（`Shutdown` 的 join 本就等执行中）；**拒** codex 静默丢弃（正是本刀要消灭的语义）；**拒** opencode 中断落库（turn 结果落库是 session 层语义，server 关停路只计数不写库）；**拒** 逐任务 shed 响应（core 无排队枚举 API——`IThreadPool` 只暴露提交/等待/计数，`FQueue` 私有，`SubmitBatch` 中途截断且不可观测；见 core 勘探。配 shed 响应等于在 server 侧重建一套任务注册表，锁与生命周期双风险，不值）。
+core 反哺候选（本刀不动）：`SubmitCounted: Boolean` 复用 `TryPublishNode` 返回值 + `Shutdown` 排空分支累加持锁 `FDropped` 供读取。
+落到实现：`WaitPoolDrainBounded` helper + 三池 Shutdown 前各一段有界等 + `DrainDone`/`ShutdownDrop*` 计数（server 单模块，不碰 core）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
