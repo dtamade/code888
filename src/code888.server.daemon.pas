@@ -126,6 +126,17 @@ function ConnReactorFrames: Int64;
 function ConnShedInbox: Int64;
 procedure TurnStatShed;
 procedure TurnStatInternalError;
+{ F12：等位 shed 测试钩子（B95 例：接口前向 2 行，产品行为零改）。
+  类型由实现段上移至此，过程体不动；门测直驱满 Sink 断言记账归桶。 }
+type
+  PTurnWaiter = ^TTurnWaiter;
+  TTurnWaiter = record
+    Server: TAgentServer;
+    Msg: TJsonRpcMessage;
+    Sink: IConnSink;
+    DeadlineMs: Int64;
+  end;
+procedure TurnWaitShedLocked(var AWaiter: TTurnWaiter; const AReason: string);
 { C7：turn 执行可观测性快照（grok queue_depth 同义：QueueDepth=在飞未完成
   turn 数；Latency*=turn 执行延迟；照 grok 埋点，为 async 改造提供基线） }
 type
@@ -659,15 +670,6 @@ end;
   DaemonTurnDone 的 Leave 后顺手重试（完成事件驱动，无轮询线程）；
   超限/超时具名 -32002 shed。队列本身有界（= 门 TurnCaps.MaxQueued，
   与 C10 同帽），超限即 shed——shed 语义只看门总额，不看上游宽度。 }
-type
-  PTurnWaiter = ^TTurnWaiter;
-  TTurnWaiter = record
-    Server: TAgentServer;
-    Msg: TJsonRpcMessage;
-    Sink: IConnSink;
-    DeadlineMs: Int64;
-  end;
-
 var
   GTurnWaitMu: INativeMutex;
   GTurnWait: array of TTurnWaiter;
@@ -720,7 +722,8 @@ end;
 { 等位者 shed 一条：记数 + 错帧入其连接 Sink + 唤醒刷出 + 归还在飞。
   F9：TryEnqueue 非阻塞——旧 Enqueue 在出站 Sink 满时阻塞调用方，而调用方
   正持 TurnWaitMu 全局锁：一个慢连接即可拖住全部 turn 准入/重试/排空。
-  满而丢的 shed 帧按字节记 PumpLost（有数可查，不静默）。 }
+  F12：满而丢的 shed 帧按字节记 SlowDrop（生产者侧满丢；泵本轮没碰这帧，
+  记 PumpLost 等于把背压伪装成泵故障）。 }
 procedure TurnWaitShedLocked(var AWaiter: TTurnWaiter; const AReason: string);
 var
   F: string;
@@ -729,7 +732,7 @@ begin
   F := MakeTurnShed(AWaiter.Msg, AReason);
   if (AWaiter.Sink <> nil) and (Length(F) > 0) then
     if not AWaiter.Sink.TryEnqueue(F) then
-      OutStatPumpLost(Int64(Length(F)));
+      OutStatSlowDrop(Int64(Length(F)));
   WakeAcceptPoller;
   if AWaiter.Server <> nil then
     AWaiter.Server.ReleaseInFlight;

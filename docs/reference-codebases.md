@@ -604,6 +604,18 @@ durable 回放（turn 排队不需要回放语义）。
 本刀只做计数与单调上报（`ReactorBenchStats.DecodeFail` 差值口径：`>= BAD_N` 且 `<= Frames` 差值，不改变摘除时机关停语义。
 落到实现：`ReactorRunFrame` 解码失败分支 `Inc(GF2DecodeFail)` + 快照字段（server 单模块，不碰 core）。
 
+### 3.30 等位 shed 满丢归生产者桶（2026-09-28，F12 冻结轮）
+
+问题：`TurnWaitShedLocked` 把 shed 错帧往连接 Sink 做 `TryEnqueue`，满而丢时按字节记了 `PumpLost`——桶错了。`PumpLost` 是泵已出队但写失败（对端已走），`SlowDrop` 才是生产者遇满丢弃；shed 错帧的生产者就是等位排空自己（持 `TurnWaitMu` 全局锁的调用方），与 `ConnWrite`、agent turn 响应 3 处、事件 1 处同属生产者侧。错桶让慢端诊断失真：泵 healthy、生产者却在丢。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 满丢归桶 | Request 满 `try_send` 回 `-32001 overloaded`，连过载回复满都只 `warn` 丢弃**无计数**；非 Request 满转阻塞 `send`（`transport/mod.rs:229-256`） | `dropping` + `offer` 失败即 `SubscriberOverflowError{capacity}`，慢者自爆、快者无感（`event.ts:152-164`）；实例 SSE 路 `unbounded+offerUnsafe` 永不丢是反例 | 全路径 `try_send` 满返 `BackpressureError` + `inbox_full_request_rejected / reject_send_failed / notification_dropped` 三计数 + `demux_inbox_depth` gauge（`demux.rs:448-478`；`metrics.rs:251-277`）；`reject_inbox_full` 里请求与通知分桶，畸形 id 仍尽力回 `overloaded_response` |
+
+**code888 选择（F12）**：等位 shed 满丢改记 `SlowDropBytes`，`PumpLost` 保持只数泵出队后写失败。借 grok“请求与通知分桶、每种丢弃各有计数器”的纪律（桶借，demux 机器不搬）；借 opencode“慢者自爆、快者无感”的 fail-fast 形状（F10 已落：生产者 `TryEnqueue` 即返，泵零进展满则断慢端）；**拒** codex 过载回复满 `warn` 了事无计数（SLO 无从定界，本系列一直在补的正是这个）；**拒** 把 shed 满丢记入 `PumpLost`（泵本轮根本没碰这帧，记进去等于把生产者背压伪装成泵故障）。
+本刀只换计数桶，不碰摘除判决与排空顺序，不改关停语义。
+落到实现：`TurnWaitShedLocked` 满丢分支 `OutStatPumpLost` 改 `OutStatSlowDrop`（server 单模块，不碰 core）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）

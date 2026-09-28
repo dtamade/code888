@@ -3158,6 +3158,29 @@ end;
 { F5：入队永不阻塞——满或关立刻回 False（core TrySend 非阻塞语义）。
   旧 Enqueue 在满时阻塞调用方：reactor 持 drain 锁调它即永久互锁，
   预设的满则 shed 分支不可达。 }
+procedure TestTurnWaitShedFullDropsSlowDrop;
+var
+  Sink: IConnSink;
+  W: TTurnWaiter;
+  D0, D1: TConnDelivery;
+  S0, S1: Int64;
+begin
+  Sink := TConnSink.Create(1);
+  CheckTrue(Sink.TryEnqueue('fill'), 'fill cap-1 sink');
+  W.Server := nil;
+  W.Msg := MakeJsonRpcRequest('9', 'code888/turn/run', '{}');
+  W.Sink := Sink;
+  W.DeadlineMs := 0;
+  D0 := ConnDeliveryStats;
+  S0 := TurnStats.ShedTurn;
+  TurnWaitShedLocked(W, 'test full');
+  D1 := ConnDeliveryStats;
+  S1 := TurnStats.ShedTurn;
+  CheckEqual(S0 + 1, S1, 'shed counted');
+  CheckTrue(D1.SlowDropBytes - D0.SlowDropBytes > 0, 'shed full drops SlowDrop');
+  CheckEqual(D0.PumpLostBytes, D1.PumpLostBytes, 'shed full never touches PumpLost');
+end;
+
 procedure TestConnSinkTryEnqueueNonblocking;
 var
   Sink: IConnSink;
@@ -3264,6 +3287,7 @@ begin
   T.Test('deferred free non-blocking (C5 TC-MS-008a)', @TestDeferredFreeNonBlocking);
   T.Test('internal error counter edges (F8)', @TestInternalErrorCounterEdges);
   T.Test('conn sink tryenqueue nonblocking (F5)', @TestConnSinkTryEnqueueNonblocking);
+  T.Test('turn wait shed full drops slowdrop (F12)', @TestTurnWaitShedFullDropsSlowDrop);
   if not T.Run then
     Halt(1);
   GServer.Free;
