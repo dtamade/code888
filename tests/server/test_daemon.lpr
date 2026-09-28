@@ -837,7 +837,7 @@ begin
   GWriterCtx.Conn := FakeIntf;
   GWriterCtx.Done := Done;
   Pool.Submit(@RunStuckWriterTask);
-  Sink.Enqueue('frame-1');
+  CheckTrue(Sink.TryEnqueue('frame-1'), 'writer teardown fixture enqueued');
   CheckTrue(Fake.Entered.WaitTimeout(10000000000), 'writer entered stuck Write');
   T0 := QWord(GetTickCount64);
   CloseConnWriter(Sink, FakeIntf, Done);

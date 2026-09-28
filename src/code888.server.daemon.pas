@@ -865,7 +865,7 @@ begin
 end;
 
 { C4：reactor 连接写端（TAgentServer.FWriteFn；reactor 路 FSink 永非 nil，
-  Handle 同步响应走 FSink.Enqueue；本函数仅兜底永不可达分支）。 }
+  Handle 同步响应走 FSink.TryEnqueue；本函数仅兜底永不可达分支）。 }
 function ReactorConnWrite(const ABuf; const ACount: SizeUInt): SizeUInt;
 begin
   Result := ACount;

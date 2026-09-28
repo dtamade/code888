@@ -704,6 +704,17 @@ core 反哺候选（本刀不动）：`SubmitCounted: Boolean` 复用 `TryPublis
 阻塞生产者方向证伪：现存阻塞 `Enqueue` 直接调用点为零（F9/F10/F12 已全转 `TryEnqueue + SlowDrop`，仅门测直驱保留），H-E 不选；死码退役（删 `Enqueue` + 同步三处陈旧注释）另立 `F13` 小项，零行为变化。
 落到实现：`PumpSubmitAllowed` + `StartTurnMachine` 入口守卫 + `TPoolPump.Submit` 内守卫 + `PumpRefused` 计数（server 单模块，不碰 core/provider/runtime）。
 
+### 3.38 阻塞 Enqueue 死码退役（2026-09-29，F13 冻结轮）
+
+问题：`TConnSink.Enqueue`（`conn.pas:233`，core `IChannel.Send` 阻塞语义）产品调用点为零——F9/F10/F12 已全转 `TryEnqueue + SlowDrop`，仅 `tests/server/test_daemon.lpr:840` 门测直驱保留；三处注释仍称阻塞路保留（`conn.pas:35-37`“6 个调用点”、`conn.pas:56-58`“出站与旧直连路保留阻塞”、`daemon.pas:867-868`“Handle 同步响应走 FSink.Enqueue”），名实不符。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 热路径入队语义 | 后台任务 `try_send` 非阻塞（`tui/src/app/background_requests.rs`、`thread_routing.rs`），阻塞 `mpsc::channel` 只留测试/运行时装配 | runner 中断语义 `fail` 而非阻塞等待（`effect/runner.ts:171-200`，见 §3.37） | `try_send` 非阻塞投递（`xai-computer-hub-sdk/src/connection.rs`、`demux.rs` 等），满即返不钉线程 |
+
+**code888 选择（F13）**：删 `IConnSink.Enqueue` + `TConnSink.Enqueue` 声明与实现，三处注释同步改 `TryEnqueue` 口径，门测直驱改 `TryEnqueue`（空槽下同成功，零行为变化）。本刀非关键设计——非阻塞语义已由 F5（§3.21）冻结，本节只冻结删除范围；**拒** 保留兼容别名（留着即有人调回来，阻塞互锁会复活）；**拒** 顺手改历史注释（F9/F10 行“旧 Enqueue 阻塞”是沿革如实记录，只改三处现在时断言）。
+落到实现：`conn.pas` 接口/声明/实现三删 + 三处注释 + `test_daemon.lpr:840` 一改（server 单模块，不碰 core/provider/runtime/TUI）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
