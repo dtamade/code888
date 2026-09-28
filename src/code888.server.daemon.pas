@@ -187,6 +187,7 @@ type
     SweepConns: Int64;    { sweep 累计刷连接数（均摊 = Conns/Count） }
     BufCompacted: Int64;  { 读前缀压实次数（BUF 门测锚点） }
     WatchDisarmed: Int64; { 可写兴趣摘除次数（BUF 门测锚点） }
+    DecodeFail: Int64;    { 解码失败帧数（F11 门测锚点） }
   end;
 function ReactorBenchStats: TReactorBench;
 
@@ -370,6 +371,8 @@ var
   GF2SweepCount, GF2SweepConns: Int64;
   { BUF：读前缀压实次数 + 可写兴趣摘除次数（门测锚点；成功才记）。 }
   GF2BufCompacted, GF2WatchDisarmed: Int64;
+  { F11：解码失败帧数（门测锚点；成帧正确但 JSON-RPC 非法）。 }
+  GF2DecodeFail: Int64;
   { C7：turn 执行埋点（grok queue_depth 同义）。reactor(提交) + turn 池(起止)
     多线程写，GStatsMu 守护，读走 TurnStats 快照（同锁一次取）。 }
   GTurnsSubmitted, GTurnsCompleted, GTurnsRunning: Int64;
@@ -591,6 +594,7 @@ begin
     Result.SweepConns := GF2SweepConns;
     Result.BufCompacted := GF2BufCompacted;
     Result.WatchDisarmed := GF2WatchDisarmed;
+    Result.DecodeFail := GF2DecodeFail;
   finally
     StatsMu.Release;
   end;
@@ -2155,7 +2159,18 @@ var
 begin
   D := DecodeJsonRpcMessage(APayload);
   if not D.Ok then
+  begin
+    { F11：解码失败计数（成帧正确但 JSON-RPC 非法；F8/F9/F10/C11 之后
+      入站侧最后一个无名黑洞）。连接不断：垃圾断连接等于给任何客户端
+      一把杀会话的刀，且单帧解码成本低。只计数，无阈值无摘除。 }
+    StatsMu.Acquire;
+    try
+      Inc(GF2DecodeFail);
+    finally
+      StatsMu.Release;
+    end;
     Exit;
+  end;
   if (D.Msg.Kind = rkRequest) or (D.Msg.Kind = rkNotification) then
   begin
     HasResp := False;

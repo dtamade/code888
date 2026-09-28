@@ -2554,6 +2554,107 @@ begin
   end;
 end;
 
+{ F11: decode-fail counted. Framing-valid but JSON-RPC-illegal garbage must
+  land in a counter, not vanish: K bad frames on one conn, then one good
+  ping as barrier (same-conn FIFO per C5: pong received proves all prior
+  frames drained). Red: DecodeFail missing on TReactorBench. }
+procedure TestDecodeFailCounted;
+const
+  BAD_N = 32;
+  SHUTDOWN_BOUND_NS = 20000000000;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  L: ITcpListener;
+  B0, B1: TReactorBench;
+  I: Integer;
+  Home, Payload: string;
+  Stopped, ShutSent: Boolean;
+  C, Sh: TClient;
+  D: TJsonRpcDecodeResult;
+begin
+  SetConnMaxWorkers(8);
+  SetConnMaxTurnWorkers(8);
+  SetConnMaxAsyncWorkers(8);
+  SetAsyncTurnEnabled(False);
+  Ctl := nil;
+  L := nil;
+  Stopped := False;
+  ShutSent := False;
+  try
+    B0 := ReactorBenchStats;
+    Home := '/tmp/code888-daemon-decodefail-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    TSleep.ForDuration(TDuration.FromMilliseconds(200));
+
+    { K framing-valid, JSON-RPC-illegal frames, no reads; bad frames draw
+      no response, so the barrier ping's pong proves they all drained. }
+    PoolClientOpen(C, L);
+    for I := 1 to BAD_N do
+      SendAsync(C, '{not json ' + IntToStr(I));
+    Payload := ClientSend(C,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/control/ping"}');
+    D := DecodeJsonRpcMessage(Payload);
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'ping answered after bad frames');
+
+    B1 := ReactorBenchStats;
+    WriteLn('  F11 decode-fail check: decodefail=',
+      IntToStr(B1.DecodeFail - B0.DecodeFail), ' frames=',
+      IntToStr(B1.Frames - B0.Frames));
+    CheckTrue(B1.DecodeFail - B0.DecodeFail >= BAD_N,
+      'decode failures counted');
+    CheckTrue(B1.DecodeFail - B0.DecodeFail <= B1.Frames - B0.Frames,
+      'no double-count of decode failures');
+    try
+      C.Conn.Close;
+    except
+      on E: ENetworkError do
+        ;
+    end;
+    C.Conn := nil;
+    PoolClientOpen(Sh, L);
+    ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(Sh);
+    ShutSent := True;
+    Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
+    CheckTrue(Stopped, 'accept loop stopped after decode-fail test');
+    if Stopped then
+      GKeepAlive := nil
+    else
+      GKeepAlive := Ctl;
+    Ctl := nil;
+  finally
+    if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
+    begin
+      try
+        PoolClientOpen(Sh, L);
+        ClientSend(Sh,
+          '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+        ClientClose(Sh);
+        ShutSent := True;
+      except
+      end;
+    end;
+    if Ctl <> nil then
+    begin
+      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
+        GKeepAlive := nil
+      else
+        GKeepAlive := Ctl;
+      Ctl := nil;
+    end;
+    SetAsyncTurnEnabled(True);
+    SetConnMaxWorkers(0);
+    SetConnMaxTurnWorkers(0);
+    SetConnMaxAsyncWorkers(0);
+  end;
+end;
+
 { F9 / goal: detach-pump drop accounting. Frames dequeued by the pump
   that then fail to write (peer gone) vanish without any count: they are
   no longer in the sink, never credited flushed. Each such byte must land
@@ -2864,6 +2965,7 @@ begin
   T.Test('slow reader does not stall pool (F10)', @TestSlowReaderDoesNotStallPool);
   T.Test('shutdown phase advances monotonically (SHUT)', @TestShutdownPhaseAdvancesMonotonically);
   T.Test('read buf compacts and writable disarms (BUF)', @TestReadBufCompactsAndWritableDisarms);
+  T.Test('decode failures counted (F11)', @TestDecodeFailCounted);
   T.Test('accept sched shedding (C3 TC-MS-005)', @TestDaemonAcceptSchedShedding);
   T.Test('accept maxconns cap (C3 TC-MS-006)', @TestDaemonAcceptMaxConns);
   T.Test('maxconns inject edges (C3)', @TestDaemonMaxConnsEdges);

@@ -592,6 +592,18 @@ durable 回放（turn 排队不需要回放语义）。
 **code888 选择**：自卷 reactor 必须自己实现水平触发纪律——有积压才挂可写（partial 即挂，保持），刷空（余量空 + 出站空）即摘；读侧消费前缀超 4KB 即压实（`Copy` 余量 + `Pos:=1`，均摊 O(1)）。三家无业务语义可借（运行时包办），只借纪律本身；**拒** 照抄 tokio/mio 的边沿触发假设（core Linux 分支无 `EPOLLET`，按水平触发写）。
 落到实现：`ReactorPumpConn` 落空路径 `ArmWritable(False)` + `ReactorOnReadable` 帧循环后压实 + `ReactorBenchStats.BufCompacted/WatchDisarmed` 双计数（server 单模块，不碰 core）。
 
+### 3.29 解码失败帧有数可查（2026-09-28，F11 冻结轮）
+
+问题：`ReactorRunFrame` 见 `DecodeJsonRpcMessage` 不通过即 `Exit`，无计数——成帧正确但 JSON-RPC 非法的垃圾可无限灌入，只烧 reactor CPU，无任何可观测与背压口径。F8/F9/F10/C11 把“每种丢弃都有计数”补齐之后，这是入站侧最后一个无名黑洞。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 解码失败归宿 | transport `forward_incoming_message`（`transport/mod.rs:202-217`）：`from_str` 失败只 `error!` 打一行日志，连接不断、**无计数器**；`-32600` 只用于请求形状错（`error_code.rs:3` + `bespoke_event_handling/command_exec` 各 `invalid_request`），传输解码层本身不计数 | HTTP API 边界 `schema-error` 中间件回类型化 `InvalidRequestError`（`errors.ts:3-4`）；WS `closeAll discard:true`，关闭路径无计数 | `ClientError::ProtocolError`（`error.rs:92`：malformed JSON 即协议错）；`reject_inbox_full`（`demux.rs:448-478`）三计数（`inbox_full_notification_dropped/request_rejected/reject_send_failed`）+ 畸形 id 仍尽力回 `overloaded_response`，请求永不静默丢 |
+
+**code888 选择（F11）**：解码失败按帧记 `DecodeFail`（`TReactorBench` 快照口径，与 F2/BUF 同源），连接不断——借 codex“不断连接”的形状（垃圾断连接等于给任何客户端一把杀会话的刀，且单帧解码成本低）；**拒** codex 日志了事无计数（SLO 无从定界，本系列一直在补的正是这个）；**拒** opencode 逐坏帧回类型化错误（解码失败时无可用 id，响应无处可路由，回垃圾等于放大垃圾）；借 grok“每种丢弃都有计量、请求永不静默丢”的纪律（计量借，demux 机器不搬）。
+本刀只做计数与单调上报（`ReactorBenchStats.DecodeFail` 差值口径：`>= BAD_N` 且 `<= Frames` 差值，不改变摘除时机关停语义。
+落到实现：`ReactorRunFrame` 解码失败分支 `Inc(GF2DecodeFail)` + 快照字段（server 单模块，不碰 core）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）

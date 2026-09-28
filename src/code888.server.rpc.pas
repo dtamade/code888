@@ -150,6 +150,8 @@ begin
     Exit(False);
   { 持有 Doc 到函数结束——TJsonValue 是借视图，临时接口悬垂 }
   Doc := JsonParse(ARaw);
+  if Doc.HasError then
+    Exit(False);
   V := Doc.Root;
   Result := V.IsValid;
 end;
@@ -249,6 +251,8 @@ begin
     JsonParse(AJson).Root 会让临时接口在语句结束即释放（悬垂）。
     解析产物（ParamsDoc）随消息传出，handler/Encode 复用，免二次解析。 }
   Doc := JsonParse(AJson);
+  if Doc.HasError then
+    Exit(FailDecode(JSONRPC_PARSE_ERROR, 'invalid JSON', Result));
   Root := Doc.Root;
   if not Root.IsObject then
     Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'root must be an object', Result));
