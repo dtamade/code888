@@ -149,6 +149,14 @@ type
   TTurnPhase = (tmPrepare, tmInfer, tmAfterInfer, tmTools, tmDone);
   TInferSite = (isFirst, isSteer, isJobs, isRound);
 
+  { H-E 反哺候选落位：关停期泵提交许可谓词。server 的 `PumpSubmitAllowed`
+    经此注入 turn（阈值与 server 同源：未进 psAsyncDone）。nil = 永许
+    （默认关，行为与现状逐字一致）；非 nil 且返 False 即调用方不提交。
+    普通过程而非方法：宿主自解、无需下转。这是从 §3.37「拒动
+    runtime.turn.pas:1142-1145 直调点」派生的正式落位——runtime 仍零
+    `uses server`，判定只向内注入。 }
+  TTurnAllowedFn = function: Boolean;
+
   { 可选能力面：turn 编排要能拿到 request 簇那台「请求→折叠」状态机。
     刻意**不加**进 IRequestHost 继承链——那会让所有既有实现者（含测试替身）
     被迫改一行；改成独立可选面后，实现者零改动，缺席时 turn 编排退回全同步
@@ -177,6 +185,10 @@ type
     FSegment: TProcSegment;
     FSegmentOwner: Pointer;
     FSegmentData: Pointer;
+    { H-E 反哺候选落位：关停期泵提交许可谓词（见 TTurnAllowedFn）。
+      runner 长于任一 turn，机器经 FRunner 读，故只需装配一次。
+      nil = 永许（默认关，行为与现状逐字一致）。 }
+    FAllowed: TTurnAllowedFn;
     { E3：文件 lane 双门持有（AcquireFileLane 占位，ReleaseFileLane 归还；
       跨 RunOneToolCall 调用对：通道位 + 路径锁位） }
     FFileGateHeld: Boolean;
@@ -217,6 +229,9 @@ type
       AOnDone: TProcDone; AOnDoneCtx: Pointer): TTurnMachine;
     { K74：装续跑段包裹（续跑跑在别的池线程上，宿主用它装线程侧路由） }
     procedure SetSegment(AProc: TProcSegment; AOwner, AData: Pointer);
+    { H-E 反哺候选落位：装关停期许可谓词（nil = 永许，默认；见
+      TTurnAllowedFn）。装配一次，机器从 runner 读。 }
+    procedure SetAllowed(AFn: TTurnAllowedFn);
   end;
 
   { K74 异步 turn：一次 turn 编排在**栈帧之外**可恢复。
@@ -1078,6 +1093,13 @@ begin
   FOnDoneCtx := ACtx;
 end;
 
+{ H-E 反哺候选落位：关停期许可谓词装配面（默认 nil = 永许，行为零变；
+  server 由 agent 侧 `StartTurnMachine` 入口装 `PumpSubmitAllowed` 回调）。 }
+procedure TTurnRunner.SetAllowed(AFn: TTurnAllowedFn);
+begin
+  FAllowed := AFn;
+end;
+
 procedure TTurnMachine.EnterSegment;
 begin
   if FRunner.FSegment <> nil then
@@ -1439,6 +1461,11 @@ function TTurnRunner.RunMachine(const AUserMessage: TMessage;
   AOnDone: TProcDone; AOnDoneCtx: Pointer): TTurnMachine;
 begin
   if APump = nil then
+    Exit(nil);
+  { H-E 反哺候选落位：关停期许可谓词在此问（与 server 的
+    `StartTurnMachine` 入口同阈值，见 §3.37 的拒动注记）。nil = 永许，
+    不过即 nil（调用方走既有同步回落，机器不建、无票据可泄）。 }
+  if (FAllowed <> nil) and not FAllowed() then
     Exit(nil);
   Result := TTurnMachine.Create(Self, AUserMessage, APump, ATurnPool);
   Result.SetDone(AOnDone, AOnDoneCtx);

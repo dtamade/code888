@@ -351,7 +351,10 @@ function GetState: SessionSnapshot;
 > 映射与迁移清单见 [`bridge-migration.md`](bridge-migration.md) §7–§8。
 
 - 主面（`TRuntime`，长期稳定）：`BindSession` / `SetProvider` / `SetTools` /
-  `RunTurnText` / `RunTurnMessage` / `GetState` / `Cancel` / `RequestCancel`。
+  `RunTurnText` / `RunTurnMessage` / `GetState` / `Cancel` / `RequestCancel` /
+  `RunTurnMachine`（K74 异步：带泵面起机器跑首段即返回；nil = 泵面缺席走同步） /
+  `SetTurnSegment`（K74 续跑段包裹） / `SetTurnAllowed`（H-E 关停期许可谓词，
+  nil = 永许；阈值与 server 泵门同源，runtime 仍零 `uses server`）。
 - 五端口（`TRuntime.Queue/Steer/Jobs/Subagents/Assembly` 借用视图，调用方不得
   Free）：`Queue.Count/AdmitText/AdmitMessage/RunNext/Restore`、
   `Steer.SteerText/Box/Interject/SetCancelPreference/CancelPreference`、
