@@ -78,6 +78,13 @@ type
       为 Int64 加法，零堆分配；稳态语义见 DoRender LSelHash 单点复用） }
     FLastHashRows: Integer;            { 末帧视口行数 }
     FLastHashEvals: Integer;           { 末帧 SelRunsHash 求值次数（恒=行数） }
+    { t13h：围栏基缓存。视口首行所在块的块首→该行要重扫一遍状态机，
+      (世代, Row0) 不变时直接复用——动画期每帧在**同一视口**重渲，没有缓存
+      就是每帧白扫一遍。世代或首行一变即失效。 }
+    FFenceGen: Int64;
+    FFenceRow0: Int64;
+    FFenceIn: Boolean;
+    FFenceLang: TLangId;
     FDirty: TTuiDirtySet;
     function FlowFor(AModel: TScrollbackModel; ABlock: Integer):
       TBlockRenderLineArray;
@@ -89,6 +96,9 @@ type
       const AFold: TScrollbackFoldOptions;
       const ASelection: TTextSelection; AHeight: Integer;
       ATopRow: Integer; AImagePixels: Boolean; ALeftX, AColWidth: Integer);
+    { t13h 围栏基：视口首行 (ABlock, ARow) 之前的状态机结果，写入缓存。 }
+    procedure SeedFence(AModel: TScrollbackModel; ARow0: Int64;
+      ABlock, ARow: Integer);
     procedure WriteRow(ABuf: TBuffer; ARow: Integer; const AView: TScrollbackViewLine;
       const ABase: TStyle; const ASyntax: array of TColor; ALeftX: Integer);
   public
@@ -306,6 +316,77 @@ begin
   Result := RenderRowInvertStyle(A);
 end;
 
+{ 围栏状态机单步：'```' 行翻转并取语言（DoRender 行循环与 SeedFence 共用同一条
+  判据，两处各写一遍就会漂——上次 t13h 的 bug 正是这类漂移的结果）。 }
+function FenceToggle(ALine: string; var AInFence: Boolean;
+  var ALang: TLangId): Boolean;
+var
+  LSkip: Integer;
+begin
+  Result := False;
+  LSkip := 1;
+  while (LSkip <= System.Length(ALine)) and (ALine[LSkip] = ' ') do
+    Inc(LSkip);
+  if (System.Length(ALine) - LSkip + 1 < 3) or
+     (System.Copy(ALine, LSkip, 3) <> '```') then
+    Exit;
+  Result := True;
+  if AInFence then
+  begin
+    AInFence := False;
+    ALang := lgNone;
+  end
+  else
+  begin
+    ALang := DetectFenceLanguage(System.Copy(ALine, LSkip, 60));
+    AInFence := True;
+  end;
+end;
+
+{ t13h：视口首行所在块的**块首**扫到该行，复现同一套状态机。
+  原来每帧 `LInFence := False` 从视口首行起扫——滚进代码块中段时，开围栏的
+  那几行已在视口之上，整段被判「不在围栏内」，语法高亮**整块消失**。
+  投影不解释 ```（一个代码 part = 一个块），所以常见情形只扫一个块；
+  扫到块首仍在围栏内说明围栏跨块，继续往前一个块。跨块是病态路径，
+  但正确性优先于快路径。 }
+procedure TScrollbackRenderer.SeedFence(AModel: TScrollbackModel;
+  ARow0: Int64; ABlock, ARow: Integer);
+var
+  LBlk, LR, LN: Integer;
+  LRec: TScrollbackBlock;
+  LIn, LCur: Boolean;
+  LL, LCurLang: TLangId;
+begin
+  if (FFenceRow0 = ARow0) and (FFenceGen = AModel.Generation) then
+    Exit;
+  LIn := False;
+  LL := lgNone;
+  LCur := False;
+  LCurLang := lgNone;
+  if ABlock >= 0 then
+    for LBlk := ABlock downto 0 do
+    begin
+      LRec := AModel.BlockAt(LBlk);
+      LN := System.Length(LRec.Lines);
+      for LR := 0 to LN - 1 do
+      begin
+        if (LBlk = ABlock) and (LR >= ARow) then
+          Break;
+        if FenceToggle(LRec.Lines[LR].Chars, LIn, LL) then
+        begin
+          LCur := LIn;
+          LCurLang := LL;
+        end;
+      end;
+      if not LIn then
+        Break;
+    end;
+  FFenceIn := LCur;
+  FFenceLang := LCurLang;
+  FFenceRow0 := ARow0;
+  FFenceGen := AModel.Generation;
+end;
+
 constructor TScrollbackRenderer.Create;
 begin
   inherited Create;
@@ -317,6 +398,10 @@ begin
   FLastRow0 := -1;
   FLastHashRows := 0;
   FLastHashEvals := 0;
+  FFenceRow0 := -1;
+  FFenceGen := -1;
+  FFenceIn := False;
+  FFenceLang := lgNone;
 end;
 
 destructor TScrollbackRenderer.Destroy;
@@ -333,6 +418,10 @@ begin
   FLastRow0 := -1;
   FLastHashRows := 0;
   FLastHashEvals := 0;
+  FFenceRow0 := -1;
+  FFenceGen := -1;
+  FFenceIn := False;
+  FFenceLang := lgNone;
   TuiDirtyClear(FDirty);
 end;
 
@@ -466,7 +555,6 @@ var
   LInFence: Boolean;
   LStateLang: TLangId;
   LT: string;
-  LSkip: Integer;
   LImgPlaces: array of TImagePlaceRec;
   LPlaceCount: Integer;
   LHalfCols, LHalfRows: Integer;
@@ -594,9 +682,27 @@ begin
     SetLength(FCacheSelHash, LCount);
     SetLength(FCacheDim, LCount);
   end;
-  { S17b 围栏状态机：```lang 开 → 同语言 tokenize → ``` 关（跨块连续）}
+  { S17b 围栏状态机：```lang 开 → 同语言 tokenize → ``` 关（跨块连续）。
+    t13h：初值取**视口首行之前**的状态（SeedFence 沿块首重扫同一套判据），
+    不再恒 False——滚进代码块中段时开围栏那几行已在视口之上，恒 False 会让
+    整段判「不在围栏内」，语法高亮整块消失。}
   LInFence := False;
   LStateLang := lgNone;
+  if LCount > 0 then
+  begin
+    I := 0;
+    { 跳过纯视图行（span 边框/分组摘要/折叠摘要：BlockIndex<0 或
+      LogicalLine<0），它们不占逻辑行、不参与围栏状态。}
+    while (I < LCount) and
+      ((LView[I].BlockIndex < 0) or (LView[I].LogicalLine < 0)) do
+      Inc(I);
+    if I < LCount then
+    begin
+      SeedFence(AModel, ARow0, LView[I].BlockIndex, LView[I].LogicalLine);
+      LInFence := FFenceIn;
+      LStateLang := FFenceLang;
+    end;
+  end;
   { t04 复用证据：本帧哈希求值计数（末尾落 FLastHashEvals，门测断言用） }
   LEvals := 0;
   { 刀 23 图片块状态：无图片块时 LImgBlock 必须为 -1，否则末结算
@@ -611,24 +717,9 @@ begin
       Inc(LDstRow);
     Inc(LDstRow, ATopRow);
     LT := LView[I].Text;
-    LSkip := 1;
-    while (LSkip <= System.Length(LT)) and (LT[LSkip] = ' ') do
-      Inc(LSkip);
-    if (System.Length(LT) - LSkip + 1 >= 3) and
-      (System.Copy(LT, LSkip, 3) = '```') then
-    begin
-      if LInFence then
-      begin
-        LInFence := False;
-        LStateLang := lgNone;
-      end
-      else
-      begin
-        LStateLang := DetectFenceLanguage(System.Copy(LT, LSkip, 60));
-        LInFence := True;
-      end;
-      LView[I].Lang := lgNone;
-    end
+    { t13h：判据与 SeedFence 共用 FenceToggle 一条实现，两处各写一遍就会漂。 }
+    if FenceToggle(LT, LInFence, LStateLang) then
+      LView[I].Lang := lgNone
     else if TuiIsMermaidAffordRow(AModel.BlockAt(LView[I].BlockIndex),
       LView[I].LogicalLine) then
       { 刀 39：mermaid affordance 行 → lgMermaidQuiet（标签弱化：

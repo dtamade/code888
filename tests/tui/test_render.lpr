@@ -286,6 +286,47 @@ begin
   M.Free;
 end;
 
+{ t13h：滚进代码块中段，围栏行已在视口之上 —— 语法高亮必须还在。
+  回归锁的是**真实渲染**：改前每帧 `LInFence := False` 从视口首行起扫，
+  ARow0=1 时开围栏那行在视口之外 ⇒ 整段判「不在围栏内」⇒ 关键字不着色，
+  代码块看起来就是一片正文（用户会以为高亮坏了，而不是「滚一下就没了」）。 }
+procedure TestSyntaxColoringScrolledIntoFence;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  F: TScrollbackFoldOptions;
+begin
+  M := MakeModel('```bash'#10'if true; then echo hi; fi'#10'```');
+  M.SetWrapWidth(BW);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  F := Default(TScrollbackFoldOptions);
+  { ARow0 = 1：视口首行就是代码行，'```bash' 在视口之上 }
+  R.Render(M, 1, B, DefaultRenderTheme(Th), F);
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkKeyword]),
+    'keyword still colored when viewport starts inside the fence');
+  CheckTrue(ColorEquals(B.CellAt(8, 0)^.Fg, Th.Text),
+    'plain word still base style when scrolled into the fence');
+  { 缓存路径：ClearCache 后重渲，SeedFence 重算，结果必须一致 }
+  R.ClearCache;
+  R.Render(M, 1, B, DefaultRenderTheme(Th), F);
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkKeyword]),
+    'keyword colored again after cache clear (seed recomputed)');
+  { 回到块首仍是原语义（围栏标记行不着色）}
+  R.ClearCache;
+  R.Render(M, 0, B, DefaultRenderTheme(Th), F);
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.Text),
+    'fence marker line still plain at block top');
+  CheckTrue(ColorEquals(B.CellAt(0, 1)^.Fg, Th.SyntaxPalette[tkKeyword]),
+    'keyword still colored at block top (no regression)');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
 { 空模型：渲染不写任何行、不崩 }
 procedure TestEmptyModel;
 var
@@ -896,6 +937,12 @@ begin
   T.Test('chrome dim flip (D2)', @TestChromeDimFlip);
   T.Test('sel runs hash core single-source', @TestSelRunsHash);
   T.Test('single entry hash once (t04)', @TestSingleEntryHashOnce);
+  { t13h 补一条真覆盖洞：TestSyntaxColoring 一直只声明、从未注册进 T.Test
+    —— 整条「围栏 → tokenize → 分色」渲染链**零活门测**，所以滚进代码块中段
+    语法高亮整块消失这件事没人发现。两条一起注册。 }
+  T.Test('syntax coloring (S17b)', @TestSyntaxColoring);
+  T.Test('syntax coloring scrolled into fence (t13h)',
+    @TestSyntaxColoringScrolledIntoFence);
 
   if not T.Run then
     Halt(1);
