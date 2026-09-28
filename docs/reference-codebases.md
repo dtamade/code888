@@ -578,6 +578,20 @@ durable 回放（turn 排队不需要回放语义）。
 **拒** 靠 Shutdown 自然收尾覆盖等位者（core `Shutdown` 只 `FreeNode` 不执行排队任务，等位意图是数据不是任务，收尾覆盖不到）。
 落到实现：`ServeAcceptLoop` 收尾 `TurnWaitDrainAll('shutdown')` 置池 Shutdown 之前。
 
+
+### 3.23 共享表活到在飞归零之后（2026-09-28，F7 冻结轮）
+
+问题：关停拆解时共享会话表、池关闭、在飞任务三者的先后顺序。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 释放顺序 | 先等在飞 turn 归零（watch 运行计数，未归零不进 Finish；第二信号才强制），再停 acceptor、最后释连接表与线程表（`app-server/src/lib.rs:236-283,1180-1197`；单连接 gate 先 close 拒新再 wait 在飞，`connection_rpc_gate.rs:27-50`） | 先中断在飞（Fiber interrupt + background cancel），再清运行表，最后删缓存条目（`instance-store.ts:94-108`；finalizer 先 cancel 后 clear） | SIGTERM 先两阶段排空在飞（分预算、可超时降级），不断连不动表；会话拆解对摘出 Arc 做 teardown（`workspace_server.rs:544-582`；`handle.rs:2700-2708`） |
+| 在飞归零保证 | TaskTracker wait + 有界超时 abort + 失败化代替裸释放 | forkIn(scope) 兜底中断漏网 Fiber，表随 Scope 失效后重建 | drain marker 永不提前归零；新会话在 draining 下直接拒绝 |
+
+**code888 选择（F7）**：收尾门表释放移到全部池关闭与摘除之后——门表是手工内存管理下的共享表，在飞 turn 收尾仍碰它，先释后等即 use-after-free。
+**拒** grok 式 unmap-first 字面照搬（Rust Arc 让摘出条目在在飞引用下合法存续，Pascal 无等价续命手段）。
+落到实现：`ServeAcceptLoop` 收尾末尾释门表；ConnGate 是接口持有（在飞引用续命），原位保留。
+
 ---
 
 ## 6. 修订

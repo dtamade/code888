@@ -2190,6 +2190,154 @@ begin
   end;
 end;
 
+{ F7 / goal: shutdown across running turns yields zero internal errors.
+  F6 evidence: 8 running turns each returned one -32603 (EAccessViolation).
+  Suspected cause: ServeAcceptLoop teardown frees the session gate table
+  before joining the turn pool; running turns touch the freed table. }
+procedure TestTurnNoInternalErrorOnShutdown;
+const
+  TIER_E = 32;
+  POOL_CAP = 8;
+  DELAY_MS = 2000;
+  SETTLE_MS = 500;
+  SHUTDOWN_BOUND_NS = 20000000000;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  Cs: array of TClient;
+  SlowP, FastP: TFakeProvider;
+  L: ITcpListener;
+  S, Base: TTurnStats;
+  K: Int64;
+  CompletedN, ShedN, AvN, UnexpectedN, EventsSkippedN: Int64;
+  UnexpectedFirst, Payload, Home: string;
+  D: TJsonRpcDecodeResult;
+  Stopped, ShutSent, WasAsync: Boolean;
+  Sh: TClient;
+begin
+  WasAsync := AsyncTurnEnabled;
+  SetAsyncTurnEnabled(False);
+  SetConnMaxWorkers(8);
+  SetConnMaxTurnWorkers(POOL_CAP);
+  SetConnMaxAsyncWorkers(POOL_CAP);
+  SlowP := nil;
+  Ctl := nil;
+  L := nil;
+  Stopped := False;
+  ShutSent := False;
+  try
+    Base := TurnStats;
+    SlowP := TFakeProvider.Create('noerr-shutdown');
+    SlowP.SetDelayMs(DELAY_MS);
+    RegisterProvider('fake', SlowP);
+
+    Home := '/tmp/code888-daemon-noerr-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    TSleep.ForDuration(TDuration.FromMilliseconds(200));
+
+    SetLength(Cs, TIER_E);
+    for K := 0 to TIER_E - 1 do
+    begin
+      PoolClientOpen(Cs[K], L);
+      ClientSend(Cs[K], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
+        '"params":{"id":"te' + IntToStr(K) + '","root":"/tmp"}}');
+    end;
+    for K := 0 to TIER_E - 1 do
+      SendAsync(Cs[K], '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",' +
+        '"params":{"sessionId":"te' + IntToStr(K) + '","text":"hi"}}');
+    TSleep.ForDuration(TDuration.FromMilliseconds(SETTLE_MS));
+
+    PoolClientOpen(Sh, L);
+    ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(Sh);
+    ShutSent := True;
+    Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
+    CheckTrue(Stopped, 'accept loop stopped after shutdown with turns running');
+    if Stopped then
+      GKeepAlive := nil
+    else
+      GKeepAlive := Ctl;
+    Ctl := nil;
+
+    CompletedN := 0;
+    ShedN := 0;
+    AvN := 0;
+    UnexpectedN := 0;
+    UnexpectedFirst := '';
+    EventsSkippedN := 0;
+    for K := 0 to TIER_E - 1 do
+    begin
+      repeat
+        Payload := ClientRecv(Cs[K]);
+        if Payload = '' then
+          Break;
+        D := DecodeJsonRpcMessage(Payload);
+        if D.Ok and (D.Msg.Kind = rkError) then
+        begin
+          if D.Msg.Error.Code = JSONRPC_SERVER_BUSY then
+            Inc(ShedN)
+          else if D.Msg.Error.Code = JSONRPC_INTERNAL_ERROR then
+            Inc(AvN)
+          else
+          begin
+            Inc(UnexpectedN);
+            if UnexpectedFirst = '' then
+              UnexpectedFirst := 'conn ' + IntToStr(K) + ' code=' +
+                IntToStr(D.Msg.Error.Code);
+          end;
+          Break;
+        end;
+        if D.Ok and (D.Msg.Kind = rkResult) then
+        begin
+          Inc(CompletedN);
+          Break;
+        end;
+        Inc(EventsSkippedN);
+      until False;
+    end;
+    WriteLn('  F7 shutdown zero internal-error count: completed=', IntToStr(CompletedN),
+      ' shed=', IntToStr(ShedN), ' internal=', IntToStr(AvN));
+    CheckEqual(0, AvN, 'no -32603 across shutdown with turns running');
+    CheckEqual(0, UnexpectedN, 'no unexpected turn errors (first: ' +
+      UnexpectedFirst + ')');
+    CheckEqual(TIER_E, CompletedN + ShedN, 'every conn got one terminal frame');
+  finally
+    if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
+    begin
+      try
+        PoolClientOpen(Sh, L);
+        ClientSend(Sh,
+          '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+        ClientClose(Sh);
+        ShutSent := True;
+      except
+      end;
+    end;
+    if Ctl <> nil then
+    begin
+      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
+        GKeepAlive := nil
+      else
+        GKeepAlive := Ctl;
+      Ctl := nil;
+    end;
+    if SlowP <> nil then
+    begin
+      FastP := TFakeProvider.Create('fake-reply');
+      RegisterProvider('fake', FastP);
+    end;
+    SetAsyncTurnEnabled(WasAsync);
+    SetConnMaxWorkers(0);
+    SetConnMaxTurnWorkers(0);
+    SetConnMaxAsyncWorkers(0);
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -2209,6 +2357,7 @@ begin
   T.Test('turn threads bounded by pool (C9)', @TestTurnThreadsBoundedByPool);
   T.Test('turn submit shed (C10)', @TestTurnSubmitShed);
   T.Test('turn waiters shed on shutdown (F6)', @TestTurnWaitersShedOnShutdown);
+  T.Test('turn no internal error on shutdown (F7)', @TestTurnNoInternalErrorOnShutdown);
   T.Test('accept sched shedding (C3 TC-MS-005)', @TestDaemonAcceptSchedShedding);
   T.Test('accept maxconns cap (C3 TC-MS-006)', @TestDaemonAcceptMaxConns);
   T.Test('maxconns inject edges (C3)', @TestDaemonMaxConnsEdges);

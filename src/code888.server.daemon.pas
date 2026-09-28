@@ -1518,7 +1518,8 @@ begin
     end;
   finally
     GStopEvent := nil;
-    Gates.Free;
+    { F7：门表最后释放——运行中 turn 收尾仍碰 FGates（Acquire/Release），先释
+      后等池即 use-after-free（三仓一致：共享状态活到在飞归零之后）。 }
     ConnGate := nil;
     AListener.Close;
     { 优雅关停：先 Shutdown（等帧/writer/turn 任务结束，Server 仍有效），
@@ -1548,6 +1549,7 @@ begin
     if GAsyncPool <> nil then
       GAsyncPool.Shutdown;
     GAsyncPool := nil;
+    Gates.Free;
   end;
 end;
 
