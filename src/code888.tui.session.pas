@@ -504,6 +504,11 @@ type
     function AdvanceScrollStream(ANowSec: Double): Boolean;
     { 刀 20：滚动流激活（loop 据此维持 16ms cadence + 持续重渲） }
     function ScrollStreamActive: Boolean;
+    { t13m：拖选边缘自滚是否在跑（loop 据此维持 16ms cadence）。判据与推进
+      同在 pointerctl，loop 只读 + 每拍调一次推进。 }
+    function AutoScrollActive: Boolean;
+    { t13m：推进一格自滚并把选区头跟到新露出的行；返回是否需要重绘 }
+    function TickAutoScroll: Boolean;
 
     property State: TTuiState read FState;
     { 视口首行块折叠开关（滚动焦点 Enter 展开交互，S12） }
@@ -1065,6 +1070,16 @@ end;
 function TuiSession.ScrollStreamActive: Boolean;
 begin
   Result := FState.View.ScrollStream.Active;
+end;
+
+function TuiSession.AutoScrollActive: Boolean;
+begin
+  Result := FPointerCtl.AutoScrollActive;
+end;
+
+function TuiSession.TickAutoScroll: Boolean;
+begin
+  Result := FPointerCtl.TickAutoScroll;
 end;
 
 function TuiSession.ViewRow0(AHeight: Integer): Int64;

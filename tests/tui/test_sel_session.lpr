@@ -26,8 +26,10 @@ uses
   code888.tui.app,
   code888.tui.app.view,
   code888.tui.link,
+  code888.version,
   code888.tui.session,
-  code888.tui.session.view.seam;
+  code888.tui.session.view.seam,
+  code888.tui.session.view.sel;
 
 var
   T: TTestSuite;
@@ -212,6 +214,176 @@ begin
   Sess.ApplyMouse(mkUp, mbLeft, 4, 1, 1110);
   CheckEqual('ab中文cd', Sess.SelectionText,
     'cjk double click takes the whole run (was one char)');
+  B.Free;
+  Sess.Free;
+end;
+
+{ t13m：边缘自滚判据纯函数。锚 grok-build `compute_autoscroll`
+  （scrollback/text_selection.rs:40-60）与 `speed_for_distance`（:69-77）。 }
+procedure TestAutoScrollPredicate;
+var
+  LDir, LSpeed: Integer;
+begin
+  { 边缘带是**绝对 2 行**，不随视口高度缩放（EDGE_THRESHOLD=2 绝对常量） }
+  CheckTrue(SessionViewSelAutoScroll(0, 0, 30, LDir, LSpeed), 'row 0 arms');
+  CheckEqual(-1, LDir, 'row 0 direction up');
+  CheckEqual(1, LSpeed, 'row 0 = distance 2 = slowest');
+  CheckTrue(SessionViewSelAutoScroll(1, 0, 30, LDir, LSpeed), 'row 1 arms');
+  CheckEqual(-1, LDir, 'row 1 direction up');
+  CheckEqual(1, LSpeed, 'row 1 = distance 1 = slowest');
+  CheckFalse(SessionViewSelAutoScroll(2, 0, 30, LDir, LSpeed),
+    'row 2 is inside the band');
+  CheckFalse(SessionViewSelAutoScroll(15, 0, 30, LDir, LSpeed),
+    'middle is inside the band');
+  CheckFalse(SessionViewSelAutoScroll(27, 0, 30, LDir, LSpeed),
+    'row 27 is inside the band');
+  CheckTrue(SessionViewSelAutoScroll(28, 0, 30, LDir, LSpeed),
+    'row 28 arms down');
+  CheckEqual(1, LDir, 'row 28 direction down');
+  CheckEqual(1, LSpeed, 'on the outer edge = slowest');
+  CheckTrue(SessionViewSelAutoScroll(29, 0, 30, LDir, LSpeed),
+    'row 29 arms down');
+  CheckEqual(1, LDir, 'row 29 direction down');
+  CheckEqual(1, LSpeed, 'row 29 = distance 2 = still slowest');
+  { **超调**（指针拖过最后一行进入输入区）仍判底边自滚，且速度沿阶梯爬升——
+    这正是阶梯 1/2/3/5 唯一能到高档的路径。第一版误加下界守卫把它挡了。 }
+  CheckTrue(SessionViewSelAutoScroll(30, 0, 30, LDir, LSpeed),
+    'one row past the content still arms (overshoot)');
+  CheckEqual(1, LDir, 'overshoot direction down');
+  CheckEqual(2, LSpeed, 'overshoot distance 3 steps the ramp up');
+  CheckTrue(SessionViewSelAutoScroll(33, 0, 30, LDir, LSpeed),
+    'deeper overshoot arms');
+  CheckEqual(3, LSpeed, 'overshoot distance 6 = 3');
+  CheckTrue(SessionViewSelAutoScroll(40, 0, 30, LDir, LSpeed),
+    'far overshoot arms');
+  CheckEqual(5, LSpeed, 'overshoot distance 13 hits the top rung');
+  { 行号在内容带**之上**（粘性头/上方 chrome）不自滚——只拒上界 }
+  CheckFalse(SessionViewSelAutoScroll(-1, 0, 30, LDir, LSpeed),
+    'negative row is outside');
+  { 更大视口：带仍是 2 行（不缩放） }
+  CheckFalse(SessionViewSelAutoScroll(4, 0, 200, LDir, LSpeed),
+    'tall view: row 4 still inside');
+  CheckTrue(SessionViewSelAutoScroll(198, 0, 200, LDir, LSpeed),
+    'tall view: row 198 arms');
+  CheckEqual(1, LDir, 'tall view direction down');
+  CheckFalse(SessionViewSelAutoScroll(196, 0, 200, LDir, LSpeed),
+    'tall view: row 196 still inside');
+  { 退化几何：内容带必须**严格宽于**两倍边缘带，否则两条带相接/相叠。 }
+  CheckFalse(SessionViewSelAutoScroll(0, 0, 0, LDir, LSpeed), 'empty band');
+  CheckFalse(SessionViewSelAutoScroll(0, 0, 4, LDir, LSpeed),
+    'band == 2*edge rows: two bands tile the whole band, no interior');
+  { 带 5：顶带 0-1 / 底带 3-4 / 行 2 为内部行——完全正常，装订。
+    我第一版误断言「带 5 也不滚」，那会把一个合理配置判死。 }
+  CheckTrue(SessionViewSelAutoScroll(0, 0, 5, LDir, LSpeed),
+    'band 5 arms (top band 0-1, bottom band 3-4)');
+  CheckEqual(-1, LDir, 'band 5 row 0 is the top band');
+  CheckFalse(SessionViewSelAutoScroll(2, 0, 5, LDir, LSpeed),
+    'band 5 row 2 is the single interior row');
+  { 速度阶梯 1/2/3/5 硬上限 5 }
+  CheckEqual(1, SessionViewSelAutoSpeed(0), 'speed d0');
+  CheckEqual(1, SessionViewSelAutoSpeed(2), 'speed d2');
+  CheckEqual(2, SessionViewSelAutoSpeed(3), 'speed d3');
+  CheckEqual(2, SessionViewSelAutoSpeed(5), 'speed d5');
+  CheckEqual(3, SessionViewSelAutoSpeed(6), 'speed d6');
+  CheckEqual(3, SessionViewSelAutoSpeed(10), 'speed d10');
+  CheckEqual(5, SessionViewSelAutoSpeed(11), 'speed d11');
+  CheckEqual(CODE888_TUI_SEL_AUTOSCROLL_MAX, SessionViewSelAutoSpeed(9999),
+    'speed hard-capped');
+end;
+
+{ 200 行会话（自滚要有多余内容才滚得动） }
+function MakeLongLines(ALines: Integer): string;
+var
+  I: Integer;
+begin
+  { 行内容只需互不相同即可（自滚只盯偏移与选区长度）。core 门面的 IntToStr
+    只收一个参数，没有 RTL 那个宽度参数，故不补零。 }
+  Result := 'line0';
+  for I := 1 to ALines - 1 do
+    Result := Result + #10 + 'line' + IntToStr(I);
+end;
+
+{ t13m 端到端：拖到边缘装订自滚 → 每拍滚一格且**选区头跟到新露出的行**
+  → 偏移单调不回弹 → 松手撤销。
+
+  **不回弹**是这块最要紧的不变式，锚 grok-build 为此专门有 PTY 回归
+  `drag_autoscroll_no_bounce_pty.rs` 与 `held_pointer_autoscroll_is_monotonic_
+  and_clamp_stable`。回弹的成因是 tick 回写方向/速度——本实现的方向只由
+  指针移动写（pointerctl FSelAuto 注），门测逐拍盯偏移单调即锁住它。 }
+procedure TestDragEdgeAutoScroll;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  R, LTopRow, LBotRow, I: Integer;
+  LPrev, LCur: Int64;
+  LText0: string;
+begin
+  Sess := MakeSession(MakeLongLines(200));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 40), TCell(CELL_EMPTY));
+  Sess.Render(B);
+
+  { ① 向上探顶边：从中间往 0 走，第一个 armed 的行就是顶边带末行 }
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 20, 1000);
+  LTopRow := -1;
+  for R := 19 downto 0 do
+  begin
+    Sess.ApplyMouse(mkDrag, mbLeft, 2, R, 1000 + (19 - R) * 5);
+    if (LTopRow < 0) and Sess.AutoScrollActive then
+      LTopRow := R;
+  end;
+  CheckTrue(LTopRow >= 0, 'drag up: edge band arms somewhere near the top');
+  CheckTrue(LTopRow <= CODE888_TUI_SEL_EDGE_ROWS - 1,
+    'top band is the absolute edge width, not a fraction');
+  LText0 := Sess.SelectionText;
+
+  { ② 逐拍上滚：偏移**单调不增**（不回弹），选区随视口一起长。
+
+    **基线必须从第一拍之后取**：follow 态下 `View.Offset` 恒为 0、并不是真实
+    滚动位（真实位置在 row0，由 `SessionViewRow0` 现算）。第一拍会先把 follow
+    接管成裸偏移（≈上界），拿循环前的 0 当基线就会看成「往上跳」——我第一版
+    就是这么错的，报出 `offset keeps moving up at tick 1`。 }
+  CheckTrue(Sess.TickAutoScroll, 'first tick takes over from follow mode');
+  LText0 := Sess.SelectionText;
+  LPrev := Sess.State.View.Offset;
+  for I := 2 to 7 do
+  begin
+    CheckTrue(Sess.TickAutoScroll, 'tick ' + IntToStr(I) + ' scrolled');
+    LCur := Sess.State.View.Offset;
+    CheckTrue(LCur < LPrev, 'offset keeps moving up at tick ' + IntToStr(I));
+    LPrev := LCur;
+  end;
+  CheckTrue(System.Length(Sess.SelectionText) > System.Length(LText0),
+    'selection head follows the scroll');
+
+  { ③ 指针回到带内 → 撤销装订，tick 不再滚 }
+  Sess.ApplyMouse(mkDrag, mbLeft, 2, 20, 2000);
+  CheckFalse(Sess.AutoScrollActive, 'leaving the band disarms');
+  LPrev := Sess.State.View.Offset;
+  CheckFalse(Sess.TickAutoScroll, 'tick does nothing when disarmed');
+  CheckEqual(LPrev, Sess.State.View.Offset, 'offset frozen when disarmed');
+
+  { ④ 向下探底边：armed 的最大行 = 底边带末行 }
+  LBotRow := -1;
+  for R := 21 to 39 do
+  begin
+    Sess.ApplyMouse(mkDrag, mbLeft, 2, R, 2000 + (R - 21) * 5);
+    if Sess.AutoScrollActive then
+      LBotRow := R;
+  end;
+  CheckTrue(LBotRow > 20, 'drag down: bottom band arms below the middle');
+  LPrev := Sess.State.View.Offset;
+  Sess.ApplyMouse(mkDrag, mbLeft, 2, LBotRow, 2400);
+  if Sess.AutoScrollActive then
+  begin
+    LCur := Sess.State.View.Offset;
+    CheckTrue(Sess.TickAutoScroll, 'bottom band scrolls down');
+    CheckTrue(Sess.State.View.Offset > LCur, 'offset moved down');
+  end;
+
+  { ⑤ 松手无条件撤销（滑块那条早退路径也要） }
+  Sess.ApplyMouse(mkUp, mbLeft, 2, LBotRow, 2500);
+  CheckFalse(Sess.AutoScrollActive, 'release disarms');
+  CheckFalse(Sess.TickAutoScroll, 'no scroll after release');
   B.Free;
   Sess.Free;
 end;
@@ -670,6 +842,8 @@ begin
   T.Test('dbl click word', @TestDblClickWord);
   T.Test('triple click line', @TestTripleClickLine);
   T.Test('wide char click select (t13k)', @TestWideCharClickSelect);
+  T.Test('autoscroll predicate (t13m)', @TestAutoScrollPredicate);
+  T.Test('drag edge autoscroll (t13m)', @TestDragEdgeAutoScroll);
   T.Test('wrap segment mapping', @TestWrapMapping);
   T.Test('render inverted runs', @TestRenderInvert);
   T.Test('mermaid hover state + highlight (k44)', @TestHoverMermaid);

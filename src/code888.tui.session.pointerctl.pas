@@ -56,6 +56,19 @@ type
   TSessionScrollState = code888.tui.scroll.TuiScrollState;
   TSessionSelection = code888.tui.selection.TTextSelection;
 
+  { t13m：拖选边缘自滚态。Active 由**指针移动**置/清（离开边缘即撤），方向与
+    速度由 `SessionViewSelAutoScroll` 一次算定；tick 侧只读不回写。
+    LastX/LastY = 最近一次指针位置——每拍滚完要用它重新命中选区头，
+    选区才能跟着视口一起长（锚 grok-build tick_drag_autoscroll 的
+    「scroll first, then re-hit-test the head from the stored pointer
+    position」，agent_view/selection.rs:296-310）。 }
+  TSelAutoScroll = record
+    Active: Boolean;
+    Dir: Integer;        { -1 上 / +1 下 }
+    Speed: Integer;      { 行/拍 }
+    LastX, LastY: Integer;
+  end;
+
 
 type
   TSessionLayout = code888.tui.layout.TTuiLayout;
@@ -96,6 +109,14 @@ type
     function HoverState: TSessionHover;
     function LinkSpans: TTuiLinkOverlay;
     function ScrollDragging: Boolean;
+    { t13m：拖选边缘自滚是否在跑。loop 的 tick 仲裁读它（自滚要按 16ms 滚动
+      节拍持续出帧，否则主循环回落 2000ms 空闲节拍、拖到边缘就不动了）——
+      锚 grok-build `view_tick_demand` 把 `has_drag_autoscroll()` 列为
+      TickDemand::Fast 的一个析取项（app_view.rs:5696）。 }
+    function AutoScrollActive: Boolean;
+    { t13m：每拍推进自滚一格并把选区头跟到新露出的行。返回是否滚动了
+      （= 是否需要重绘）。**不回写方向/速度**，只读已算定值。 }
+    function TickAutoScroll: Boolean;
     { 滚动条交互态整体（composer 渲染要滚动条活动位/槽位落样式） }
     function ScrollState: TSessionScrollState;
     { 两处「渲染会回写」件的借用指针：视口渲染要记 hover 按钮行
@@ -141,6 +162,11 @@ type
   private
     { ── 瞬态交互态（本单元自持，不进 reducer）── }
     FSelection: TSessionSelection;   { 选区（锚/头/激活） }
+    { t13m：拖选边缘自滚态。**只由指针移动事件写**，tick 只读——
+      方向若被 tick 回写会在边界上自激来回抖（锚 grok-build 的不变式
+      「direction is only ever written by motion handlers」及其 PTY 回归
+      drag_autoscroll_no_bounce_pty.rs）。 }
+    FSelAuto: TSelAutoScroll;
     FClick: TSessionClick;           { 连击点选（连击数/按下位/拖选会话） }
     FScroll: TSessionScrollState;    { 滚动条交互（拖拽/命中/活动/槽位） }
     FHover: TSessionHover;           { hover 命中（目标序/视口位/按钮行记账） }
@@ -256,6 +282,59 @@ end;
 function TPointerCtl.ScrollDragging: Boolean;
 begin
   Result := FScroll.Drag;
+end;
+
+function TPointerCtl.AutoScrollActive: Boolean;
+begin
+  Result := FSelAuto.Active and (FSelAuto.Dir <> 0) and
+    (FSelAuto.Speed > 0);
+end;
+
+{ t13m：每拍推进自滚。锚 grok-build `tick_drag_autoscroll`
+  （agent_view/selection.rs:279-310）：**先滚、再用存下的指针位置重新命中
+  选区头**——视口动了，同一个 buffer 行现在指着另一条逻辑行，不重命中就
+  「滚了但选区不动」。方向/速度只读不回写（边界自激，见 FSelAuto 注）。
+
+  **直接改 offset，不走 taScrollBy**（与本单元滑块拖拽 `ApplyScrollDrag`
+  同一做法，其注已写死「拖拽必须断流，否则旧流后续 tick 会覆盖拖拽结果」）。
+  走 reducer 的动画滚动流会得到「每拍推进 N 行」的**目标**被 16ms 分帧摊开，
+  偏移当场不动——**动画默认开**，于是下面「视口有没有真动」的判定恒为假、
+  自滚直接卡死（门测 `tick 1 scrolled` 当场抓到）。自滚要的是「指针到哪、
+  选区就到哪」，逐拍即时落位。
+
+  上下钳制都走**同一个单源**：fixed 态下 `ViewRow0` 返回 `min(Offset, LMax)`
+  （session.view.coord `SessionViewRow0`），写完目标再读回一次即得钳制后的真
+  偏移；下界（负）由 reducer 那侧不钳，在本地显式钳到 0。 }
+function TPointerCtl.TickAutoScroll: Boolean;
+var
+  LPos: TPosition;
+  LRows: Integer;
+  LBefore, LTarget: Int64;
+begin
+  Result := False;
+  if not AutoScrollActive then
+    Exit;
+  LRows := FViewport^.H;
+  if SessionViewIsFollow(FState^.View) then
+    { follow 态 View.Offset 恒 0（taScrollBottom 置 0），真实位置在 row0。
+      先按单源 row0 接管；follow 态的 row0 恰是上界，接管后即上界。 }
+    FState^.View.Offset := ViewRow0(LRows);
+  LBefore := FState^.View.Offset;
+  LTarget := LBefore + FSelAuto.Dir * FSelAuto.Speed;
+  if LTarget < 0 then
+    LTarget := 0;
+  FState^.View.ScrollStream.Active := False;   { 断流：旧流目标不得覆盖拖拽结果 }
+  SessionViewSetFixed(FState^.View);
+  FState^.View.Offset := LTarget;
+  LTarget := ViewRow0(LRows);      { 单源读回 = 钳制后的真偏移 }
+  FState^.View.Offset := LTarget;
+  { 撞到内容尽头：钳住不动。此时**不报重绘**——grok-build 恒返回 true
+    （“harmless”），我们据实际位移决定，同语义、少一轮空转重绘。 }
+  if LTarget = LBefore then
+    Exit;
+  if MouseToLogical(FSelAuto.LastX, FSelAuto.LastY, LPos) then
+    SessionViewSelExtend(FSelection, LPos);
+  Result := True;
 end;
 
 function TPointerCtl.ScrollState: TSessionScrollState;
@@ -498,9 +577,23 @@ end;
 procedure TPointerCtl.MouseDrag(AX, AY: Integer);
 var
   LP: TPosition;
+  LDir, LSpeed: Integer;
 begin
   if not FClick.SelActive then
     Exit;
+  { t13m：边缘自滚**只在这里装订**。AY 已是视口内 buffer 行（MouseToLogical
+    同样口径，0..FViewport^.H-1），故内容行带就是 [0, H)——本仓的边框行也
+    在带内（1 行），与 grok-build「粘性头行惰性」的差别只在这一行。
+    离开边缘带即撤（Active=False），指针回到带内自滚自然停。 }
+  FSelAuto.LastX := AX;
+  FSelAuto.LastY := AY;
+  FSelAuto.Active := SessionViewSelAutoScroll(AY, 0, FViewport^.H,
+    LDir, LSpeed);
+  if FSelAuto.Active then
+  begin
+    FSelAuto.Dir := LDir;
+    FSelAuto.Speed := LSpeed;
+  end;
   if not MouseToLogical(AX, AY, LP) then
     Exit;
   SessionViewSelExtend(FSelection, LP);
@@ -541,6 +634,12 @@ end;
 
 procedure TPointerCtl.MouseUpCb(ANowMs: Int64);
 begin
+  { t13m：释放**无条件**撤销自滚，且必须在下面的 Exit 之前——滚轮/滑块那条
+    早退路径同样算「松手」。锚 grok-build 三条 finish 路径都无条件撤销
+    （agent_view/selection.rs:875/1003/427），且**无惯性/滑行**。 }
+  FSelAuto.Active := False;
+  FSelAuto.Dir := 0;
+  FSelAuto.Speed := 0;
   FScroll.Drag := False;
   if FScroll.DragHit <> shNone then
     Exit;

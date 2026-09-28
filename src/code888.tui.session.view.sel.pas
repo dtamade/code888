@@ -13,6 +13,7 @@ unit code888.tui.session.view.sel;
 interface
 
 uses
+  code888.version,
   code888.tui.selection,
   nextpas.core.tui.base;
 
@@ -38,6 +39,25 @@ procedure SessionViewSelWordCols(const ALine: string; ACol: Integer;
 
 procedure SessionViewSelLineCols(const ALine: string;
   out AFromCol, AToCol: Integer);
+
+{ t13m：拖选到视口边缘的自滚判据（纯函数）。ARow = 指针所在 buffer 行，
+  [ATop, ABottom) = 内容行带（buffer 行）。返回是否该自滚，并给出方向
+  （-1 上 / +1 下）与速度（行/拍）。
+
+  锚 grok-build `compute_autoscroll`（scrollback/text_selection.rs:40-60）：
+  边缘带 `EDGE_THRESHOLD = 2` 是**绝对常量**、不随视口高度缩放；带外直接
+  不滚。速度按「越过边缘带外沿的距离」取阶梯 `speed_for_distance`（:69-77）：
+  0-2 → 1、3-5 → 2、6-10 → 3、11+ → 5，**纯每拍量、无时间项、硬上限 5**。
+  下方分支的距离要 +1（:57），否则指针正好压在带外沿上时算成 0。
+
+  关键不变式（照抄 grok-build 的教训）：**本函数只由指针移动事件调用**，
+  tick 侧只读已算好的方向/速度、绝不回写——否则在边界上会自激来回抖
+  （他们为此专门有 PTY 回归 `drag_autoscroll_no_bounce_pty.rs`）。 }
+function SessionViewSelAutoScroll(ARow, ATop, ABottom: Integer;
+  out ADir, ASpeed: Integer): Boolean;
+
+{ 速度阶梯：越过边缘的距离 → 行/拍。距离 ≤ 0 归 1（指针正压带外沿）。 }
+function SessionViewSelAutoSpeed(ADistance: Integer): Integer;
 
 function SessionViewSelPos(AX, AY: Integer): TPosition;
 
@@ -95,6 +115,58 @@ begin
   AToCol := ColForBytePos(ALine, System.Length(ALine)) - 1;
   if AToCol < 0 then
     AToCol := 0;
+end;
+
+function SessionViewSelAutoSpeed(ADistance: Integer): Integer;
+begin
+  { 阶梯锚 grok-build speed_for_distance（text_selection.rs:69-77）。上界用
+    减法而非 saturating：ADistance 已在调用方钳到非负。 }
+  if ADistance <= 2 then
+    Exit(1);
+  if ADistance <= 5 then
+    Exit(2);
+  if ADistance <= 10 then
+    Exit(3);
+  Result := CODE888_TUI_SEL_AUTOSCROLL_MAX;
+end;
+
+function SessionViewSelAutoScroll(ARow, ATop, ABottom: Integer;
+  out ADir, ASpeed: Integer): Boolean;
+var
+  LBand: Integer;
+begin
+  ADir := 0;
+  ASpeed := 0;
+  LBand := CODE888_TUI_SEL_EDGE_ROWS;
+  { **只拒上界**：行号在内容带之上（buffer 行 < ATop，即粘性头/上方 chrome）
+    不自滚——grok-build 同样把头行当惰性区（agent_view/selection.rs:987-989）。
+
+    行号在内容带之下（ARow ≥ ABottom，即指针拖过最后一行进入输入区/状态条）
+    **必须仍判为底边自滚**：那正是「超调」，速度阶梯 1→2→3→5 只在超调时爬得
+    到高档（`>= ABottom - LBand` 对任意大的行号都成立）。我第一版误加了下界
+    守卫、把超调整个挡掉，阶梯于是永远停在第一档——门测当场抓到。
+    负数行同样拒（ATop=0 时即上界）。 }
+  if ARow < ATop then
+    Exit(False);
+  { 空内容带 / 带窄于两倍边缘带时无自滚可言（grok-build height==0 → None） }
+  if ABottom - ATop <= 0 then
+    Exit(False);
+  if ABottom - ATop <= LBand * 2 then
+    Exit(False);
+  if ARow < ATop + LBand then
+  begin
+    ADir := -1;
+    ASpeed := SessionViewSelAutoSpeed(ATop + LBand - ARow);
+    Exit(True);
+  end;
+  { 下方分支距离 +1：指针正压带外沿时算 0，+1 后才落到阶梯第一档 }
+  if ARow >= ABottom - LBand then
+  begin
+    ADir := 1;
+    ASpeed := SessionViewSelAutoSpeed(ARow - (ABottom - LBand) + 1);
+    Exit(True);
+  end;
+  Result := False;
 end;
 
 function SessionViewSelPos(AX, AY: Integer): TPosition;

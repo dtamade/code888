@@ -69,6 +69,12 @@ const
   CODE888_MERMAID_MAX_EDGES = 512;
   CODE888_MERMAID_MAX_CELLS = 1 shl 21;
   CODE888_MOTION_FPS = 15;   // 动效节拍上限（t13i：三仓一律卡节拍不卡行数，见 UX.md §1.4）
+  // 选区拖到视口边缘的自滚（t13m）。锚 grok-build `EDGE_THRESHOLD = 2`
+  // （scrollback/text_selection.rs:35）与速度阶梯上限（:69-77，裸字面量
+  // 1·2·3·5）——三仓里只有 grok-build 实现了拖选边缘自滚（codex 无鼠标输入、
+  // opencode 全委托未安装的 @opentui/core），这套数值是现有唯一实证来源。
+  CODE888_TUI_SEL_EDGE_ROWS = 2;        // 边缘带行数：绝对常量，不随视口高度缩放
+  CODE888_TUI_SEL_AUTOSCROLL_MAX = 5;   // 自滚速度上限（行/拍）
   // TUI 布局断点与容器预算（复用单源：布局 80/16/48/2/1/44/24/80 与容器 12/2/1/4，锚 LAYOUT.md §2）
   CODE888_LAYOUT_W_NARROW = 80;
   CODE888_LAYOUT_H_SHORT = 16;

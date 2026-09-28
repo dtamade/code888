@@ -334,8 +334,19 @@ end;
   `textarea.rs:67`）：UAX #29 把 CJK 逐字当独立词，得到的正是要去掉的行为。
 
 时间依赖声明（P1-6）：双击判定（两次 mkDown 间隔 < 500ms）与拖拽到边缘自动滚屏
-需要时钟——**由 AppLoop OnTick 注入**（AppLoop 记录上次 mkDown 时刻并驱动边缘滚动）；
-状态机本身不持时钟。自动滚屏为可选特性（T1 后可裁剪）。
+需要时钟。**t13m 已落地边缘自滚**（原文把它列为「可选特性、T1 后可裁剪」，现为已实现）：
+- **arm 在指针移动、apply 在 tick**。方向/速度只由 `MouseDrag` 写入，tick 侧
+  （`TickAutoScroll`）**只读不回写**——回写会在边界上自激来回抖。锚 grok-build
+  不变式「direction is only ever written by motion handlers」及其 PTY 回归
+  `drag_autoscroll_no_bounce_pty.rs`。
+- **不靠记录 mkDown 时刻**：自滚只需要「最近一次指针位置」，由拖拽事件带来的
+  `(LastX, LastY)` 提供；时钟用于节拍（16ms 滚动档），不参与几何判定。
+- **每拍：先滚、再用同一指针位置重新命中选区头**（`agent_view/selection.rs:296-310`），
+  视口动了同一个 buffer 行已指着另一条逻辑行，不重命中就「滚了但选区不动」。
+- **自滚直接改 offset、不走 `taScrollBy`**（与本仓滑块拖拽同法）：reducer 的
+  动画滚动流会把「每拍 N 行」摊成 16ms 分帧、偏移不当场变，动画默认开时自滚会卡死。
+- 边缘带 **2 行**（绝对常量，不随视口缩放）、速度阶梯 **1/2/3/5 行/拍**（硬上限 5）、
+  撞到内容尽头即钳住不动、松手无条件撤销且**无惯性滑行**。
 
 ### 7.3 鼠标行为表（事件路由在 TuiSession/AppLoop）
 

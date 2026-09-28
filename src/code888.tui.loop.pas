@@ -371,12 +371,20 @@ begin
     RefreshSessionTree;
     LNeed := True;
   end;
+  { t13m 拖选边缘自滚：每拍推进一格（滚完把选区头跟到新露出的行）。
+    放在仲裁**之前**——仲裁要用到下面刚读到的 AutoScrollActive 语义。 }
+  if FSession.TickAutoScroll then
+    LNeed := True;
   { t13b 单点仲裁：滚动 16ms 优先于重试 250ms，互不覆盖；双闲回 -1
     （core 主循环即回落 IdleTickInterval；此处每 tick 按双闲/活跃同步该值，
-    空闲关闸 0.1% 的真正生效点——IdlePollTimeoutMs 供单测直驱决策逻辑）。 }
-  TickInterval := LoopArbitrateTick(FSession.ScrollStreamActive,
-    FSession.RetryCountdownActive, TickInterval);
+    空闲关闸 0.1% 的真正生效点——IdlePollTimeoutMs 供单测直驱决策逻辑）。
+    t13m 把「拖选边缘自滚」并进 16ms 那一档：自滚不按滚动节拍出帧，主循环
+    就回落 2000ms 空闲节拍，拖到边缘会一卡一卡。锚 grok-build 把
+    `has_drag_autoscroll()` 列为 TickDemand::Fast 的析取项（app_view.rs:5696）。 }
+  TickInterval := LoopArbitrateTick(FSession.ScrollStreamActive or
+    FSession.AutoScrollActive, FSession.RetryCountdownActive, TickInterval);
   if (not FSession.ScrollStreamActive) and
+     (not FSession.AutoScrollActive) and
      (not FSession.RetryCountdownActive) then
     IdleTickInterval := CODE888_TUI_TICK_IDLE_MS;
   if LNeed then
