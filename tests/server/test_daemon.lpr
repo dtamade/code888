@@ -2022,6 +2022,174 @@ begin
   end;
 end;
 
+{ ── F6 / goal：关停排空等位队列（F1 落地了排空函数 TurnWaitDrainAll，
+  但 ServeAcceptLoop 收尾从未调用——等位者被整体遗弃：不 shed、不计数、
+  不回错帧，客户端只看到 EOF）。
+  160 条慢 turn 洪泛（同步路，8 运行 + 约 128 等位 + 约 24 即时 shed），
+  不等跑完立刻 shutdown：运行中的 8 个由 GPool.Shutdown 自然收尾回结果，
+  等位者必须人手一帧 -32002（与 C10 同形），ShedTurn 计数吻合。
+  旧语义下 128 个等位连接只拿到 EOF：完成+shed 远小于 160，干净转红。 }
+procedure TestTurnWaitersShedOnShutdown;
+const
+  TIER_W = 160;
+  POOL_CAP = 8;
+  DELAY_MS = 2000;   { 运行中 turn 久占：关停（建会约 500ms + 落定 500ms）必落在
+    首批完成之前，等位者在关停瞬间必在队里，裕量充足不随机器负载漂 }
+  SETTLE_MS = 500;   { 洪泛落定（分发完、门满、等位排好），无 turn 能跑完 }
+  DEADLINE_MS = 60000;
+  SHUTDOWN_BOUND_NS = 16000000000;  { 8 turn×2000ms 收尾 + 余量 }
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  Cs: array of TClient;
+  SlowP, FastP: TFakeProvider;
+  L: ITcpListener;
+  S, Base: TTurnStats;
+  K: Int64;
+  CompletedN, ShedN, AvN, UnexpectedN, EventsSkippedN: Int64;
+  UnexpectedFirst, Payload, Home: string;
+  D: TJsonRpcDecodeResult;
+  Stopped, ShutSent, WasAsync: Boolean;
+  Sh: TClient;
+begin
+  WasAsync := AsyncTurnEnabled;
+  SetAsyncTurnEnabled(False);   { 同步路：GPool.Shutdown 可 join 运行中 turn；
+    异步机跨关停收尾是另一刀题目，等位 shed 路两边同形 }
+  SetConnMaxWorkers(8);
+  SetConnMaxTurnWorkers(POOL_CAP);
+  SetConnMaxAsyncWorkers(POOL_CAP);
+  SlowP := nil;
+  Ctl := nil;
+  L := nil;
+  Stopped := False;
+  ShutSent := False;
+  try
+    Base := TurnStats;
+    SlowP := TFakeProvider.Create('waiter-shutdown');
+    SlowP.SetDelayMs(DELAY_MS);
+    RegisterProvider('fake', SlowP);
+
+    Home := '/tmp/code888-daemon-waitshed-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    TSleep.ForDuration(TDuration.FromMilliseconds(200));
+
+    { F3 两相：先建连建会，再齐发 160 条 turn（只发不收） }
+    SetLength(Cs, TIER_W);
+    for K := 0 to TIER_W - 1 do
+    begin
+      PoolClientOpen(Cs[K], L);
+      ClientSend(Cs[K], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
+        '"params":{"id":"tw' + IntToStr(K) + '","root":"/tmp"}}');
+    end;
+    for K := 0 to TIER_W - 1 do
+      SendAsync(Cs[K], '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",' +
+        '"params":{"sessionId":"tw' + IntToStr(K) + '","text":"hi"}}');
+    TSleep.ForDuration(TDuration.FromMilliseconds(SETTLE_MS));
+
+    { 不等跑完立刻关停（held-open，读 ack） }
+    PoolClientOpen(Sh, L);
+    ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(Sh);
+    ShutSent := True;
+    Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
+    CheckTrue(Stopped, 'accept loop stopped after shutdown with waiters pending');
+    if Stopped then
+      GKeepAlive := nil
+    else
+      GKeepAlive := Ctl;
+    Ctl := nil;
+
+    { 尾收：每连接恰一帧终态；运行中回结果，等位与即时 shed 回 -32002 }
+    CompletedN := 0;
+    ShedN := 0;
+    AvN := 0;
+    UnexpectedN := 0;
+    UnexpectedFirst := '';
+    EventsSkippedN := 0;
+    for K := 0 to TIER_W - 1 do
+    begin
+      repeat
+        Payload := ClientRecv(Cs[K]);
+        if Payload = '' then
+          Break;
+        D := DecodeJsonRpcMessage(Payload);
+        if D.Ok and (D.Msg.Kind = rkError) then
+        begin
+          if D.Msg.Error.Code = JSONRPC_SERVER_BUSY then
+          begin
+            CheckTrue(Pos('retryable', D.Msg.Error.Data) > 0,
+              'waiter shed retryable (conn ' + IntToStr(K) + ')');
+            Inc(ShedN);
+          end
+          { F7 输入：运行中 turn 跨关停摘除抛 EAccessViolation（-32603），与等位
+            遗弃是两个题目；此处只计数不讴歌，F7 立项根除。 }
+          else if D.Msg.Error.Code = JSONRPC_INTERNAL_ERROR then
+            Inc(AvN)
+          else
+          begin
+            Inc(UnexpectedN);
+            if UnexpectedFirst = '' then
+              UnexpectedFirst := 'conn ' + IntToStr(K) + ' code=' +
+                IntToStr(D.Msg.Error.Code);
+          end;
+          Break;
+        end;
+        if D.Ok and (D.Msg.Kind = rkResult) then
+        begin
+          Inc(CompletedN);
+          Break;
+        end;
+        Inc(EventsSkippedN);
+      until False;
+    end;
+    WriteLn('  F6 等位排空读数: completed=', IntToStr(CompletedN),
+      ' shed=', IntToStr(ShedN), ' av(F7)=', IntToStr(AvN),
+      ' eventsSkipped=', IntToStr(EventsSkippedN));
+    CheckEqual(0, UnexpectedN, 'no unexpected turn errors (first: ' +
+      UnexpectedFirst + ')');
+    CheckEqual(TIER_W, CompletedN + ShedN + AvN, 'every conn got one terminal frame');
+    CheckTrue(ShedN >= 100, 'waiters shed instead of abandoned (shed=' +
+      IntToStr(ShedN) + ' >= 100)');
+    S := TurnStats;
+    CheckEqual(ShedN, S.ShedTurn - Base.ShedTurn, 'shed counter matches');
+    CheckEqual(CompletedN + AvN, S.Completed - Base.Completed, 'completed counter matches');
+  finally
+    if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
+    begin
+      try
+        PoolClientOpen(Sh, L);
+        ClientSend(Sh,
+          '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+        ClientClose(Sh);
+        ShutSent := True;
+      except
+      end;
+    end;
+    if Ctl <> nil then
+    begin
+      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
+        GKeepAlive := nil
+      else
+        GKeepAlive := Ctl;
+      Ctl := nil;
+    end;
+    if SlowP <> nil then
+    begin
+      FastP := TFakeProvider.Create('fake-reply');
+      RegisterProvider('fake', FastP);
+    end;
+    SetAsyncTurnEnabled(WasAsync);
+    SetConnMaxWorkers(0);
+    SetConnMaxTurnWorkers(0);
+    SetConnMaxAsyncWorkers(0);
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -2040,6 +2208,7 @@ begin
   T.Test('turn not starve dispatch (C6 TC-MS-009)', @TestTurnDoesNotStarveDispatch);
   T.Test('turn threads bounded by pool (C9)', @TestTurnThreadsBoundedByPool);
   T.Test('turn submit shed (C10)', @TestTurnSubmitShed);
+  T.Test('turn waiters shed on shutdown (F6)', @TestTurnWaitersShedOnShutdown);
   T.Test('accept sched shedding (C3 TC-MS-005)', @TestDaemonAcceptSchedShedding);
   T.Test('accept maxconns cap (C3 TC-MS-006)', @TestDaemonAcceptMaxConns);
   T.Test('maxconns inject edges (C3)', @TestDaemonMaxConnsEdges);

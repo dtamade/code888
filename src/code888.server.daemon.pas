@@ -1529,6 +1529,11 @@ begin
     { C6：先关 dispatch 池（短帧任务收尾，快），再关 turn 池（等长 turn），
       两者都先于 DetachAll——turn 任务持有 Server 引用与出站队列，Server 在
       DetachAll 里经 FreeDeferred 释放。 }
+    { F6：关停先排空等位队列——每条等位 turn 意图占一份在飞、连着一条
+      连接，等 Shutdown 自然收尾只会把它整体遗弃（不 shed、不计数、不回
+      帧，客户端只看到 EOF）。排空在池 Shutdown 之前：shed 错帧要进各连接
+      出站 Sink，此刻泵还在、连接还在，先排空再关池再摘除。 }
+    TurnWaitDrainAll('shutdown');
     Pool.Shutdown;
     if GPool <> nil then
       GPool.Shutdown;

@@ -566,6 +566,18 @@ durable 回放（turn 排队不需要回放语义）。
 **拒** opencode 核心无界默认值（内存风险留给订阅端，reactor 单线程下阻塞即全局停顿）；**拒** codex 非 Request 无限等待（单 reactor 下任何等待都是全局停顿）。
 落到实现：`TConnSink.TryEnqueue`（core `TrySend` 非阻塞，满或关回 False）+ `ReactorOnReadable` 改调它；`Enqueue`（阻塞）保留给出站与旧直连路。
 
+### 3.22 有界等待的关停排空（2026-09-28，F6 冻结轮）
+
+问题：关停时有界等位队列里的 turn 意图如何收尾；排空函数无人调用时等位者去向。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 关停排空 | 超时后 abort（`SHUTDOWN_TIMEOUT 5s`，in-process 45s/35s；`app-server-client/README.md:60-65`），排空函数与调用点配对 | 无调用的排空即整体遗弃（本刀 code888 实测：128 等位只回 EOF） | shed 走完成事件驱动重试准入（`start_queued_within_capacity`，`task/coordinator/queue.rs:16-80`），关停是完成事件的最后一放 |
+
+**code888 选择（F6）**：排空先于池 Shutdown——等位者人手一帧 `-32002`（与 C10 同形），迟到帧进各自 Sink（已摘则 `DropClosed`），计数吻合；运行中 turn 由池 Shutdown 自然收尾。
+**拒** 靠 Shutdown 自然收尾覆盖等位者（core `Shutdown` 只 `FreeNode` 不执行排队任务，等位意图是数据不是任务，收尾覆盖不到）。
+落到实现：`ServeAcceptLoop` 收尾 `TurnWaitDrainAll('shutdown')` 置池 Shutdown 之前。
+
 ---
 
 ## 6. 修订
