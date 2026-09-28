@@ -1,11 +1,13 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `be66226`，2026-09-29；最近 50 条），重新生成：
+> 本文件为离线快照（HEAD `613810f`，2026-09-29；最近 50 条），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段）。
 
-## 快照（HEAD be66226，2026-09-29）
+## 快照（HEAD 613810f，2026-09-29）
 
+- 613810f 2026-09-29 docs(tui): 漂移收口——facade 四族/loop 快道/Shift+C/行号
+- 2b3a6aa 2026-09-29 docs(changelog): 快照滚动到 be66226（t13w 合入，最近 50 条）
 - be66226 2026-09-29 fix(tui): t13w Esc 双击确认 + 草稿 stash
 - ccda108 2026-09-29 feat(release): 发布收敛 worktree 验证收口
 - 092c357 2026-09-29 docs(server): H-D contract one-knife-one-row
@@ -54,5 +56,3 @@
 - 9fb26da 2026-09-28 docs(split-plan): 刀 10 收口 —— 最后一个候选 SetOptimizeResult 量过之后决定不拆
 - 3e2aeb0 2026-09-28 refactor(session): S45o 刀 10 第四刀 —— 流式尾整块下沉 code888.tui.session.stream
 - a10e4c8 2026-09-28 feat(server): F4 fire-and-close shutdown not lost
-- 7f7d6e5 2026-09-28 refactor(session): S45n 刀 10 第三刀 —— DispatchMsgToEditor 并入 keyroute，负例补上一处真覆盖缺口
-- 5394eaf 2026-09-28 test(server): F3洪泛对齐+读数口径合一——shed钉死136/24，零src改动
