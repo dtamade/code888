@@ -3234,6 +3234,104 @@ begin
   CheckEqual(D0.PumpLostBytes, D1.PumpLostBytes, 'shed full never touches PumpLost');
 end;
 
+{ H-A：余量字节并发守恒——4 生产 + 2 消费真并发，多轮，全排空后余量恒 0。
+  任务间无共享可变状态（总量预先确定，消费方按数收帧），唯一跨线程
+  可变量是 Sink 内部的 FPendingBytes。无锁实现下 read-modify-write
+  丢更新，余量漂正即红。 }
+type
+  PPendProdJob = ^TPendProdJob;
+  TPendProdJob = record
+    Sink: IConnSink;
+    Seed: Integer;
+    Frames: Integer;
+  end;
+  PPendConsJob = ^TPendConsJob;
+  TPendConsJob = record
+    Sink: IConnSink;
+    Total: Integer;
+    Consumed: Integer;
+  end;
+
+procedure PendProdProc(AData: Pointer);
+var
+  J: PPendProdJob;
+  I, L, K: Integer;
+  S: string;
+begin
+  J := PPendProdJob(AData);
+  for I := 1 to J^.Frames do
+  begin
+    L := 1 + ((J^.Seed + I) mod 7);
+    S := '';
+    for K := 1 to L do
+      S := S + 'x';
+    while not J^.Sink.TryEnqueue(S) do
+      { 满即重试：消费方并发排空，必有进展，永不阻塞 };
+  end;
+end;
+
+procedure PendConsProc(AData: Pointer);
+var
+  J: PPendConsJob;
+  F: string;
+  Streak: Integer;
+begin
+  J := PPendConsJob(AData);
+  Streak := 0;
+  while (J^.Consumed < J^.Total) and (Streak < 500) do
+  begin
+    if J^.Sink.RecvFrameTimeout(F, 100000000) then
+    begin
+      Inc(J^.Consumed);
+      Streak := 0;
+    end
+    else
+      Inc(Streak);
+  end;
+end;
+
+procedure TestConnSinkPendingBytesConcurrent;
+const
+  NPROD = 4;
+  NCONS = 2;
+  NFRAMES = 4000;
+  ROUNDS = 3;
+var
+  R, P, C: Integer;
+  Pool: IThreadPool;
+  Sink: IConnSink;
+  Prod: array[0..NPROD - 1] of TPendProdJob;
+  Cons: array[0..NCONS - 1] of TPendConsJob;
+begin
+  for R := 1 to ROUNDS do
+  begin
+    Sink := TConnSink.Create(64);
+    Pool := ThreadPool(NPROD + NCONS);
+    for P := 0 to NPROD - 1 do
+    begin
+      Prod[P].Sink := Sink;
+      Prod[P].Seed := R * 100 + P;
+      Prod[P].Frames := NFRAMES;
+      Pool.SubmitDirect(@Prod[P], @PendProdProc);
+    end;
+    for C := 0 to NCONS - 1 do
+    begin
+      Cons[C].Sink := Sink;
+      Cons[C].Total := (NPROD * NFRAMES) div NCONS;
+      Cons[C].Consumed := 0;
+      Pool.SubmitDirect(@Cons[C], @PendConsProc);
+    end;
+    CheckTrue(Pool.WaitAllTimeout(120000000000),
+      'round ' + IntToStr(R) + ': producers+consumers finished');
+    for C := 0 to NCONS - 1 do
+      CheckEqual((NPROD * NFRAMES) div NCONS, Cons[C].Consumed,
+        'round ' + IntToStr(R) + ': consumer saw its share (channel lossless)');
+    CheckEqual(0, Sink.PendingBytes,
+      'round ' + IntToStr(R) + ': pending bytes conserved, got ' +
+      IntToStr(Sink.PendingBytes));
+  end;
+end;
+
 procedure TestConnSinkTryEnqueueNonblocking;
 var
   Sink: IConnSink;
@@ -3341,6 +3439,7 @@ begin
   T.Test('deferred free non-blocking (C5 TC-MS-008a)', @TestDeferredFreeNonBlocking);
   T.Test('internal error counter edges (F8)', @TestInternalErrorCounterEdges);
   T.Test('conn sink tryenqueue nonblocking (F5)', @TestConnSinkTryEnqueueNonblocking);
+  T.Test('conn sink pending bytes concurrent (H-A)', @TestConnSinkPendingBytesConcurrent);
   T.Test('turn wait shed full drops slowdrop (F12)', @TestTurnWaitShedFullDropsSlowDrop);
   T.Test('out sink cap single source (H2)', @TestOutSinkCapSingleSource);
   if not T.Run then

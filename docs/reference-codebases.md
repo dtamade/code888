@@ -652,6 +652,19 @@ durable 回放（turn 排队不需要回放语义）。
 本刀只改注释一句 + 钉住现状的门测，不改线缆行为，不改关停语义。
 落到实现：注释删“或 `\n\n`”并明示纯 LF 按等待、`EOF` 丢弃 + `TestFrameCrlfOnlyPinned`（函数级）+ `TestLfFrameEofNoResponse`（循环级，内存 IO）（server 单模块，不碰 core）。
 
+### 3.34 连接余量字节记账归连接自有锁（2026-09-28，H-A 冻结轮）
+
+问题：`TConnSink.FPendingBytes` 在生产者线程 `Inc`（`TryEnqueue`/`Enqueue`），writer/pump 线程 `Dec`（`RecvFrame`/`RecvFrameTimeout`），读（`PendingBytes`）裸读 + 负值钳零。C11 注释称“锁由通道内部保证”，但通道锁不覆盖该字段——多核 read-modify-write 丢更新，钳零把下溢藏成 0，摘除孤儿记账（`DetachLostBytes`）随负载漂。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 记账锁归属 | 记账无中央锁，连接态用 `tokio::sync::Mutex` 持有，关停水位用 `watch` 发布 `running_turn_count`（`app-server/src/lib.rs:236-283`；`connection_rpc_gate.rs:27-50`） | 记账无显式锁，状态收敛进 `Effect Scope`，发布用无界 `PubSub`，慢端用有界 `dropping` 隔离（`event.ts:110-114,152-164,175-201`） | 记账无中央互斥，计数是 `LazyLock` 注册的 `Prometheus` 原子增减，准入持有 `OwnedSemaphorePermit` 即记账（`metrics.rs:457-466,481-486`；`admission.rs:32-61`） |
+
+**code888 选择（H-A）**：`TConnSink` 自有 `INativeMutex`（`nextpas.core.sync`，构造期建），两 `Inc`、两 `Dec`、读同锁；全局七桶仍归 `GDelivMu`（连接余量是连接态，不进全局桶；泵热路径不与出站记账同锁，锁粒度不倒退）。借 codex“连接态自持锁”形状；借 grok“记账原子化”方向（Pascal 侧用 mutex 达到同等互斥，不搬 Prometheus）；**拒** opencode 无界 `PubSub`（余量是精确记账不是事件流，丢不得）；**拒** 合为一把全局大锁（与 §3.17 分桶纪律冲突）。
+本刀纯加固：默认行为零变化，不改关停语义，不改线缆行为。
+落到实现：conn 段加 `FMu` + 四处记账与读同锁 + 并发守恒门测（server 单模块，不碰 core）。
+排队：H-B（core `SubmitDirect` 关后静默丢弃——`TThreadPool.SubmitDirect` 关后直接 `Exit`，无抛错无回值：调用方堆 `Args` 泄漏 + `RetainInFlight`/门席位/`D^.Active` 泄漏；借 codex 关后提交直接丢弃 + grok 请求永不静默丢：按关停阶段机走 shed 有数，不碰 core）与 H-C（池 `Shutdown` 只 `FreeNode` 不执行排队任务：等位排空先于池关、turn 池先于摘除、续跑池最后——三家一致“共享表活到在飞归零之后”）同表证据已齐，按 H-A → H-B → H-C 出刀。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）

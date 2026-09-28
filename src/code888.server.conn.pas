@@ -43,10 +43,12 @@ type
   private
     FCh: IChannel;
     FCountDelivery: Boolean;
-    { C11：队列余量字节累加（Enqueue +Len，出队 -Len；IChannel 只给帧数，
-      字节需自记。供摘除孤儿记账；锁由通道内部保证，此处近似读数即可，
-      摘除路本就 best-effort。） }
+    { H-A：队列余量字节累加（Enqueue +Len，出队 -Len；IChannel 只给帧数，
+      字节需自记。供摘除孤儿记账）。生产者在池任务线程、消费在 writer/pump
+      线程——Inc/Dec/读经 FMu 同锁；通道锁不覆盖本字段（C11 旧注记已正）。
+      构造期建锁，无首用竞态。 }
     FPendingBytes: Int64;
+    FMu: INativeMutex;
   public
     constructor Create(const ACapacity: SizeInt; ACountDelivery: Boolean = True);
     { 入队一帧（线程安全）；连接已关 → False。
@@ -187,6 +189,8 @@ constructor TConnSink.Create(const ACapacity: SizeInt;
 begin
   inherited Create;
   FCh := Channel(ACapacity);
+  { H-A：实例锁构造期建（DelivMu 式懒建在首用并发下竞态，此处避开）。 }
+  FMu := Mutex;
   FCountDelivery := ACountDelivery;
 end;
 
@@ -202,7 +206,12 @@ begin
         Result := True;
         if FCountDelivery then
         begin
-          Inc(FPendingBytes, Length(AFrame));
+          FMu.Acquire;
+          try
+            Inc(FPendingBytes, Length(AFrame));
+          finally
+            FMu.Release;
+          end;
           OutStatEnqueued(Length(AFrame));
         end;
       end;
@@ -236,7 +245,12 @@ begin
   if FCountDelivery then
     if Result then
     begin
-      Inc(FPendingBytes, Length(AFrame));
+      FMu.Acquire;
+      try
+        Inc(FPendingBytes, Length(AFrame));
+      finally
+        FMu.Release;
+      end;
       OutStatEnqueued(Length(AFrame));
     end
     else
@@ -254,7 +268,14 @@ begin
     AFrame := PFrame(P)^.Bytes;
     Dispose(PFrame(P));
     if FCountDelivery then
-      Dec(FPendingBytes, Length(AFrame));
+    begin
+      FMu.Acquire;
+      try
+        Dec(FPendingBytes, Length(AFrame));
+      finally
+        FMu.Release;
+      end;
+    end;
   end;
 end;
 
@@ -269,13 +290,25 @@ begin
     AFrame := PFrame(P)^.Bytes;
     Dispose(PFrame(P));
     if FCountDelivery then
-      Dec(FPendingBytes, Length(AFrame));
+    begin
+      FMu.Acquire;
+      try
+        Dec(FPendingBytes, Length(AFrame));
+      finally
+        FMu.Release;
+      end;
+    end;
   end;
 end;
 
 function TConnSink.PendingBytes: Int64;
 begin
-  Result := FPendingBytes;
+  FMu.Acquire;
+  try
+    Result := FPendingBytes;
+  finally
+    FMu.Release;
+  end;
   if Result < 0 then
     Result := 0;
 end;
