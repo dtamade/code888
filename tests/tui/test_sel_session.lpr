@@ -512,6 +512,70 @@ begin
   Sess.Free;
 end;
 
+{ 多块会话（每条消息一个块）——滚动后视口首块不再是块 0 的前提。 }
+function MakeMultiBlockSession(AMsgs, ALines: Integer): TuiSession;
+var
+  S: TSessionSnapshot;
+  I, J: Integer;
+begin
+  S := Default(TSessionSnapshot);
+  SetLength(S.Messages, AMsgs);
+  for I := 0 to AMsgs - 1 do
+  begin
+    S.Messages[I].Id := 'm' + IntToStr(I);
+    S.Messages[I].Role := mrAssistant;
+    SetLength(S.Messages[I].Parts, 1);
+    S.Messages[I].Parts[0].Kind := pkText;
+    S.Messages[I].Parts[0].Text := '';
+    for J := 0 to ALines - 1 do
+      S.Messages[I].Parts[0].Text := S.Messages[I].Parts[0].Text +
+        'r' + IntToStr(I) + '_' + IntToStr(J) + #10;
+  end;
+  Result := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Result.SetSnapshot(S);
+end;
+
+{ 滚动之后选区高亮仍在位。回归锁：viewport 侧喂给 SelContains 的行号曾从
+  0 起算（视口相对），选区写入侧（鼠标命中）用 ScrollbackLogicalBase 从块 0
+  起算（全局）——两个基不同，视口首块不是块 0 时（任何滚动之后）渲染侧行号
+  比选区持有的少一个固定偏移 ⇒ **高亮整片消失，而剪贴板内容仍然正确**
+  （导出走全局基）。既有选区门测全部落在未滚动的单块会话里，掩盖了它。 }
+procedure TestScrolledSelectionHighlight;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  C: PCell;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := MakeMultiBlockSession(40, 2);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { 视口推到会话中段——内容 40 块远高过 30 行视口，视口首块此刻必不是块 0，
+    这正是回归的前提。走 public 的 ApplyScrollDrag（拖拽映射，立即语义）
+    而不是硬编滚轮/滑块几何：硬编几何只会让用例因无关原因变红，而本门测要
+    盯的是**渲染侧喂给 SelContains 的行号**。 }
+  CheckTrue(Sess.ScrollbarTrack.Height > 0, 'scrollbar active');
+  Sess.ApplyScrollDrag(99, Sess.ScrollbarTrack.Height - 1);
+  CheckEqual(Ord(smFixed), Ord(Sess.State.View.Mode), 'drag leaves follow');
+  CheckTrue(Sess.State.View.Offset > 0, 'scrolled off the top');
+  Sess.Render(B);
+  { 可见区拖选一行（屏幕行 5 = 视口行 4） }
+  Sess.ApplyMouse(mkDown, mbLeft, 1, 5, 6000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 6, 5, 6010);
+  Sess.ApplyMouse(mkUp, mbLeft, 6, 5, 6020);
+  CheckTrue(System.Length(Sess.SelectionText) > 0, 'scrolled selection has text');
+  Sess.Render(B);
+  C := B.CellAt(3, 5);
+  CheckTrue((C <> nil) and ColorEquals(C^.Bg, Th.Text),
+    'scrolled selection still highlighted on screen');
+  C := B.CellAt(60, 5);
+  CheckTrue((C = nil) or (not ColorEquals(C^.Bg, Th.Text)),
+    'unselected cell bg untouched after scroll');
+  B.Free;
+  Sess.Free;
+end;
+
 begin
   T := TTestSuite.Create('tui sel session (M13 S13b)');
   T.Test('mouse drag select', @TestMouseDrag);
@@ -524,6 +588,7 @@ begin
   T.Test('link hover state + scan highlight (k46)', @TestLinkHover);
   T.Test('mermaid node hover + highlight (k47)', @TestNodeHover);
   T.Test('mid-session drag export (k49)', @TestMidSessionDragExport);
+  T.Test('scrolled selection highlight (t13e)', @TestScrolledSelectionHighlight);
 
   if not T.Run then
     Halt(1);

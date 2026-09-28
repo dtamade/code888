@@ -14,6 +14,7 @@ interface
 uses
   code888.tui.scrollback.types,
   code888.tui.scrollback.layout,
+  code888.tui.scrollback.projection,
   code888.tui.selection;
 
 type
@@ -313,7 +314,14 @@ begin
     Exit;
   LRowsLeft := AHeight;
   LGroupRun := 0;
-  LBlockLineAcc := 0;
+  { 选区行号的**全局基**：从视口首块之前所有块的行数起算，与选区写入侧
+    （鼠标命中 `ScrollbackMouseToLogical` 的 `ScrollbackLogicalBase(Blocks,
+    Block) + RowOff`）**同一个函数、同一个基**。原来从 0 起算 ⇒ 视口首块不
+    是块 0 时（任何滚动之后）渲染侧行号比选区持有的行号少一个固定偏移，
+    `SelContains` 全判假 ⇒ **高亮整片消失，而剪贴板内容仍然正确**（导出走
+    全局基）。这是「选了但看不见、且不知道该信高亮还是信剪贴板」的根因。
+    纯视图行（span 边框 / 分组摘要 / 折叠摘要）不占逻辑行，不进本累加器。 }
+  LBlockLineAcc := Integer(ScrollbackLogicalBase(ABlocks, LBlock));
   while (LBlock < System.Length(ABlocks)) and (LRowsLeft > 0) do
   begin
     LSpanIdx := FindSpanAt(AFold.TreeSpans, LBlock);
