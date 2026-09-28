@@ -185,6 +185,8 @@ type
     WatchPeak: Int64;     { 挂可写连接数峰值 }
     SweepCount: Int64;    { sweep 进入数 }
     SweepConns: Int64;    { sweep 累计刷连接数（均摊 = Conns/Count） }
+    BufCompacted: Int64;  { 读前缀压实次数（BUF 门测锚点） }
+    WatchDisarmed: Int64; { 可写兴趣摘除次数（BUF 门测锚点） }
   end;
 function ReactorBenchStats: TReactorBench;
 
@@ -366,6 +368,8 @@ var
   GF2ReadBytes, GF2Wakeups, GF2DrainSubmitted, GF2DrainActive: Int64;
   GF2DrainActivePeak, GF2PumpCalls, GF2PumpPartial, GF2WatchPeak: Int64;
   GF2SweepCount, GF2SweepConns: Int64;
+  { BUF：读前缀压实次数 + 可写兴趣摘除次数（门测锚点；成功才记）。 }
+  GF2BufCompacted, GF2WatchDisarmed: Int64;
   { C7：turn 执行埋点（grok queue_depth 同义）。reactor(提交) + turn 池(起止)
     多线程写，GStatsMu 守护，读走 TurnStats 快照（同锁一次取）。 }
   GTurnsSubmitted, GTurnsCompleted, GTurnsRunning: Int64;
@@ -585,6 +589,8 @@ begin
     Result.WatchPeak := GF2WatchPeak;
     Result.SweepCount := GF2SweepCount;
     Result.SweepConns := GF2SweepConns;
+    Result.BufCompacted := GF2BufCompacted;
+    Result.WatchDisarmed := GF2WatchDisarmed;
   finally
     StatsMu.Release;
   end;
@@ -1310,6 +1316,9 @@ const
   { C5：每连接入站 FIFO 深度（锚 grok SESSION_INBOX_BUFFER=64）。满→shed
     该连接（关连接+计数），防单连接慢消费无限堆积帧。 }
   REACTOR_INBOX_CAP = 64;
+  { BUF：读前缀压实阈值（已消费字节超此数即把余量前移；浪费有界 4KB，
+    拷贝均摊 O(1)/消费字节——余量恒为未成帧残片，典型 < 8KB）。 }
+  REACTOR_BUF_COMPACT_AT = 4096;
 
 { C4：在挂表（reactor 单线程独占；关停时摘除全部在挂 ctx）。
   在飞帧任务持有 Server 引用（TAgentServer.Destroy 等 FInFlight 归零），
@@ -1910,6 +1919,16 @@ var
       Ctx) <> 0 then
       Exit;
     Ctx^.WatchWritable := AOn;
+    { BUF：摘除跃迁计数（刷空证据，门测锚点；挂上不记，只记摘下）。 }
+    if not AOn then
+    begin
+      StatsMu.Acquire;
+      try
+        Inc(GF2WatchDisarmed);
+      finally
+        StatsMu.Release;
+      end;
+    end;
   end;
 
 begin
@@ -2028,7 +2047,10 @@ begin
   end;
   { F2：挂可写峰值采样——修正：峰值应为“同时挂可写连接数”的高水位，
     不是累计。本连接退出时已撤兴趣无法回减（泵出口语义），故改在
-    ReactorSweepAll 统一遍历计数（见该函数），此处不采。 }
+    ReactorSweepAll 统一遍历计数（见该函数），此处不采。
+    BUF：落空即刷空（余量空 + 出站空）→ 摘可写兴趣。水平触发下无兴趣
+    即忙醒：曾经 partial 过的长连接会让 poller_wait 永不阻塞。 }
+  ArmWritable(False);
 end;
 
 { C4：唤醒扫出站（帧/turn 完成唤醒后刷全部在挂；倒序遍历——泵内摘除
@@ -2406,6 +2428,19 @@ begin
       if Submit then
         Pool.SubmitDirect(D, @ReactorDrainProc);
     until False;
+    { BUF：消费即压实读前缀（长连接已消费字节无界涨内存；阈值外只追加，
+      阈值内一次前移，余量恒为未成帧残片）。 }
+    if (Ctx^.Pos > 1) and (Ctx^.Pos > REACTOR_BUF_COMPACT_AT) then
+    begin
+      Ctx^.Buf := Copy(Ctx^.Buf, Ctx^.Pos, Length(Ctx^.Buf) - Ctx^.Pos + 1);
+      Ctx^.Pos := 1;
+      StatsMu.Acquire;
+      try
+        Inc(GF2BufCompacted);
+      finally
+        StatsMu.Release;
+      end;
+    end;
   until False;
 end;
 

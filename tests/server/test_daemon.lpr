@@ -2407,6 +2407,153 @@ begin
   end;
 end;
 
+{ BUF: read-buffer compaction + writable-interest disarm.
+  One conn sends 200 pings (consumed read prefix > 4KB) then 6x700KB turns
+  without reading (kernel fills, pump partials and arms writable), then reads
+  all 6 results fully (pump drains, must disarm). Red: BufCompacted/
+  WatchDisarmed missing on ReactorBenchStats. }
+procedure TestReadBufCompactsAndWritableDisarms;
+const
+  PINGS = 200;
+  TURNS_EACH = 6;
+  BIG_REPLY = 716800;
+  SHUTDOWN_BOUND_NS = 20000000000;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  BigP, FastP: TFakeProvider;
+  L: ITcpListener;
+  B0, B1: TReactorBench;
+  S: TTurnStats;
+  K, I, GotN: Int64;
+  Home, BigText, Payload: string;
+  Stopped, ShutSent: Boolean;
+  C, Sh: TClient;
+  D: TJsonRpcDecodeResult;
+begin
+  SetConnMaxWorkers(8);
+  SetConnMaxTurnWorkers(8);
+  SetConnMaxAsyncWorkers(8);
+  SetAsyncTurnEnabled(False);
+  BigP := nil;
+  Ctl := nil;
+  L := nil;
+  Stopped := False;
+  ShutSent := False;
+  try
+    B0 := ReactorBenchStats;
+    SetLength(BigText, BIG_REPLY);
+    for I := 1 to BIG_REPLY do
+      BigText[I] := 'x';
+    BigP := TFakeProvider.Create(BigText);
+    RegisterProvider('fake', BigP);
+
+    Home := '/tmp/code888-daemon-bufwatch-' + IntToStr(GetTickCount64);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    TSleep.ForDuration(TDuration.FromMilliseconds(200));
+
+    { 200 pings on one conn: ~14KB consumed read prefix (> 4KB threshold). }
+    PoolClientOpen(C, L);
+    for K := 1 to PINGS do
+    begin
+      Payload := ClientSend(C, '{"jsonrpc":"2.0","id":' + IntToStr(K) +
+        ',"method":"code888/control/ping"}');
+      D := DecodeJsonRpcMessage(Payload);
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'ping answered');
+    end;
+
+    { 6 big turns, same session (serialized by session gate), no reads:
+      4.2MB > 2MB kernel buffer, first partial arms writable. }
+    ClientSend(C, '{"jsonrpc":"2.0","id":1001,"method":"code888/session/create",' +
+      '"params":{"id":"tb","root":"/tmp"}}');
+    S := TurnStats;
+    for K := 0 to TURNS_EACH - 1 do
+      SendAsync(C, '{"jsonrpc":"2.0","id":2000,"method":"code888/turn/run",' +
+        '"params":{"sessionId":"tb","text":"hi"}}');
+    K := GetTickCount64;
+    while (TurnStats.Completed - S.Completed < TURNS_EACH) and
+      (GetTickCount64 - K < 15000) do
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    CheckEqual(Int64(TURNS_EACH), TurnStats.Completed - S.Completed,
+      'all big turns done');
+
+    { Read all 6 results fully: pump drains, must disarm writable. }
+    C.Conn.SetReadDeadline(TDeadline.After(TDuration.FromMilliseconds(30000)));
+    GotN := 0;
+    repeat
+      Payload := ClientRecv(C);
+      if Payload = '' then
+        Break;
+      D := DecodeJsonRpcMessage(Payload);
+      if D.Ok and (D.Msg.Kind = rkResult) then
+        Inc(GotN);
+      if D.Ok and (D.Msg.Kind = rkError) then
+        Break;
+    until GotN >= TURNS_EACH;
+    CheckEqual(Int64(TURNS_EACH), GotN, 'all big results received');
+
+    B1 := ReactorBenchStats;
+    WriteLn('  BUF watch/buf check: compacted=',
+      IntToStr(B1.BufCompacted - B0.BufCompacted), ' disarmed=',
+      IntToStr(B1.WatchDisarmed - B0.WatchDisarmed));
+    CheckTrue(B1.BufCompacted - B0.BufCompacted > 0, 'read prefix compacted');
+    CheckTrue(B1.WatchDisarmed - B0.WatchDisarmed > 0,
+      'writable disarmed after drain');
+    try
+      C.Conn.Close;
+    except
+      on E: ENetworkError do
+        ;
+    end;
+    C.Conn := nil;
+    PoolClientOpen(Sh, L);
+    ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(Sh);
+    ShutSent := True;
+    Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
+    CheckTrue(Stopped, 'accept loop stopped after buf/watch test');
+    if Stopped then
+      GKeepAlive := nil
+    else
+      GKeepAlive := Ctl;
+    Ctl := nil;
+  finally
+    if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
+    begin
+      try
+        PoolClientOpen(Sh, L);
+        ClientSend(Sh,
+          '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+        ClientClose(Sh);
+        ShutSent := True;
+      except
+      end;
+    end;
+    if Ctl <> nil then
+    begin
+      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
+        GKeepAlive := nil
+      else
+        GKeepAlive := Ctl;
+      Ctl := nil;
+    end;
+    if BigP <> nil then
+    begin
+      FastP := TFakeProvider.Create('fake-reply');
+      RegisterProvider('fake', FastP);
+    end;
+    SetAsyncTurnEnabled(True);
+    SetConnMaxWorkers(0);
+    SetConnMaxTurnWorkers(0);
+    SetConnMaxAsyncWorkers(0);
+  end;
+end;
+
 { F9 / goal: detach-pump drop accounting. Frames dequeued by the pump
   that then fail to write (peer gone) vanish without any count: they are
   no longer in the sink, never credited flushed. Each such byte must land
@@ -2716,6 +2863,7 @@ begin
   T.Test('detach pump loss counted (F9)', @TestDetachPumpLossCounted);
   T.Test('slow reader does not stall pool (F10)', @TestSlowReaderDoesNotStallPool);
   T.Test('shutdown phase advances monotonically (SHUT)', @TestShutdownPhaseAdvancesMonotonically);
+  T.Test('read buf compacts and writable disarms (BUF)', @TestReadBufCompactsAndWritableDisarms);
   T.Test('accept sched shedding (C3 TC-MS-005)', @TestDaemonAcceptSchedShedding);
   T.Test('accept maxconns cap (C3 TC-MS-006)', @TestDaemonAcceptMaxConns);
   T.Test('maxconns inject edges (C3)', @TestDaemonMaxConnsEdges);

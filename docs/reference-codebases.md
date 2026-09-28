@@ -581,6 +581,17 @@ durable 回放（turn 排队不需要回放语义）。
 **拒** 三家的“顺序即代码”（codex 三处分叉、opencode Scope 隐序、grok 函数调用序）——这正是 F6/F7/K74 的 bug 类；**拒** opencode 无序 `allSettled` 照抄（本机 6 步有严格偏序）；**拒** 45s/60s/70s 量级直接套用（跨进程 pidfile 场景，本机池收尾秒级有界另行定）。
 落到实现：`TDaemonShutdownPhase` + `AdvanceShutdown` + `DaemonShutdownPhase` 快照（server 单模块，不碰 core）。
 
+### 3.28 读缓冲压实 + 可写兴趣摘除（2026-09-28，冻结轮）
+
+问题：reactor 每连接读缓冲 `Buf` 只追加不压实（`Pos` 前进，已消费前缀永不释放，长连接内存无界涨）；出站泵只挂可写兴趣从不摘（`ArmWritable(False)` 零调用，注释写“刷空即撤”但落空路径没有）——core poller 在 Linux 是水平触发，无兴趣即忙醒，曾经 partial 过的长连接让 `poller_wait(-1)` 永不阻塞。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 兴趣管理 | app 层无手写 interest（`app-server/Cargo.toml` 走 tokio；读写就绪由 tokio/mio 代管） | node:http server，interest 由 libuv 代管；只做 force/graceful 两档关 | 无手写 interest；drain 状态机只管工作量，不管 fd 兴趣 |
+
+**code888 选择**：自卷 reactor 必须自己实现水平触发纪律——有积压才挂可写（partial 即挂，保持），刷空（余量空 + 出站空）即摘；读侧消费前缀超 4KB 即压实（`Copy` 余量 + `Pos:=1`，均摊 O(1)）。三家无业务语义可借（运行时包办），只借纪律本身；**拒** 照抄 tokio/mio 的边沿触发假设（core Linux 分支无 `EPOLLET`，按水平触发写）。
+落到实现：`ReactorPumpConn` 落空路径 `ArmWritable(False)` + `ReactorOnReadable` 帧循环后压实 + `ReactorBenchStats.BufCompacted/WatchDisarmed` 双计数（server 单模块，不碰 core）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
