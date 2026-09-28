@@ -3234,6 +3234,112 @@ begin
   CheckEqual(D0.PumpLostBytes, D1.PumpLostBytes, 'shed full never touches PumpLost');
 end;
 
+{ H-B：关后提交许可门——池 Shutdown 之后 SubmitDirect 静默丢任务，
+  三处提交点先问许可，拒收即配对回滚有数可查。单线程确定性：阶段钩子
+  直驱拒收分支，不碰真关停时序。 }
+procedure TestTurnSubmitAllowedPhases;
+begin
+  DaemonSetShutdownPhaseForTest(psRunning);
+  CheckTrue(TurnSubmitAllowed, 'running allows submits');
+  DaemonSetShutdownPhaseForTest(psDraining);
+  CheckTrue(TurnSubmitAllowed, 'draining still allows (pools live)');
+  DaemonSetShutdownPhaseForTest(psDispatchDone);
+  CheckTrue(not TurnSubmitAllowed, 'dispatch-done refuses');
+  DaemonSetShutdownPhaseForTest(psDone);
+  CheckTrue(not TurnSubmitAllowed, 'done refuses');
+  DaemonSetShutdownPhaseForTest(psRunning);
+end;
+
+procedure TestTurnWaitAdmitOrShedRefused;
+var
+  Sink: IConnSink;
+  W: TTurnWaiter;
+  F, Body: string;
+  H: Integer;
+  D: TJsonRpcDecodeResult;
+  S0, S1, Q0, Q1: Int64;
+begin
+  DaemonSetShutdownPhaseForTest(psDone);
+  try
+    Sink := TConnSink.Create(64);
+    W.Server := nil;
+    W.Msg := MakeJsonRpcRequest('7', 'code888/turn/run', '{}');
+    W.Sink := Sink;
+    W.DeadlineMs := GetTickCount64 + 60000;
+    S0 := TurnStats.ShedTurn;
+    Q0 := TurnStats.Submitted;
+    TurnWaitAdmitOrShedLocked(W);
+    S1 := TurnStats.ShedTurn;
+    Q1 := TurnStats.Submitted;
+    CheckEqual(S0 + 1, S1, 'admit refusal counted shed');
+    CheckEqual(Q0, Q1, 'admit refusal never counts submitted');
+    CheckTrue(Sink.RecvFrameTimeout(F, 5000000000), 'shed frame delivered');
+    { shed 帧带 LSP 头（MakeTurnShed 即 FramePayload），解码前去头（H5 只认 CRLF）。 }
+    H := Pos(#13#10#13#10, F);
+    CheckTrue(H > 0, 'shed frame has header');
+    Body := Copy(F, H + 4, Length(F) - H - 3);
+    D := DecodeJsonRpcMessage(Body);
+    CheckTrue(D.Ok, 'shed frame decodes');
+    CheckEqual(JSONRPC_SERVER_BUSY, D.Msg.Error.Code, 'shed frame is -32002');
+    CheckTrue(Pos('retryable', D.Msg.Error.Data) > 0, 'shed frame retryable');
+  finally
+    DaemonSetShutdownPhaseForTest(psRunning);
+  end;
+end;
+
+procedure TestTurnFastSubmitRefusedSheds;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Server: TAgentServer;
+  AMsg, AResp: TJsonRpcMessage;
+  GR: string;
+  S0, S1, Q0, Q1: Int64;
+  Base: Integer;
+begin
+  DaemonSetShutdownPhaseForTest(psDone);
+  try
+    Home := TestTmpRoot('agent-hb-fast');
+    Gates := TSessionGateTable.Create;
+    Server := TAgentServer.Create(Home, nil, Gates);
+    try
+      AMsg := MakeJsonRpcRequest('1', 'code888/turn/run', '{}');
+      S0 := TurnStats.ShedTurn;
+      Q0 := TurnStats.Submitted;
+      Base := Server.InFlightCount;
+      Server.RetainInFlight;
+      CheckTrue(SharedSchedGate.TryEnter(scTurn, 1, GR) = sdRun,
+        'gate seat held');
+      TurnFastSubmitRefused(Server, AMsg, AResp, 'test refusing');
+      S1 := TurnStats.ShedTurn;
+      Q1 := TurnStats.Submitted;
+      CheckEqual(S0 + 1, S1, 'fast refusal counted shed');
+      CheckEqual(Q0, Q1, 'fast refusal never counts submitted');
+      CheckEqual(Base, Server.InFlightCount, 'inflight paired back');
+      CheckTrue(AResp.Kind = rkError, 'fast refusal responds error');
+      CheckEqual(JSONRPC_SERVER_BUSY, AResp.Error.Code, 'refusal is -32002');
+      CheckTrue(Pos('retryable', AResp.Error.Data) > 0, 'refusal retryable');
+    finally
+      Server.Free;
+      Gates.Free;
+    end;
+  finally
+    DaemonSetShutdownPhaseForTest(psRunning);
+  end;
+end;
+
+procedure TestDrainRefusedCounterEdges;
+var
+  B0, B1: TReactorBench;
+begin
+  B0 := ReactorBenchStats;
+  ReactorStatDrainRefused;
+  B1 := ReactorBenchStats;
+  CheckEqual(B0.DrainRefused + 1, B1.DrainRefused, 'drain refusal counted');
+  CheckEqual(B0.Frames, B1.Frames, 'refusal touches nothing else');
+  CheckEqual(B0.DecodeFail, B1.DecodeFail, 'refusal touches nothing else');
+end;
+
 { H-A：余量字节并发守恒——4 生产 + 2 消费真并发，多轮，全排空后余量恒 0。
   任务间无共享可变状态（总量预先确定，消费方按数收帧），唯一跨线程
   可变量是 Sink 内部的 FPendingBytes。无锁实现下 read-modify-write
@@ -3440,6 +3546,10 @@ begin
   T.Test('internal error counter edges (F8)', @TestInternalErrorCounterEdges);
   T.Test('conn sink tryenqueue nonblocking (F5)', @TestConnSinkTryEnqueueNonblocking);
   T.Test('conn sink pending bytes concurrent (H-A)', @TestConnSinkPendingBytesConcurrent);
+  T.Test('turn submit allowed phases (H-B)', @TestTurnSubmitAllowedPhases);
+  T.Test('turn wait admit-or-shed refused (H-B)', @TestTurnWaitAdmitOrShedRefused);
+  T.Test('turn fast submit refused sheds (H-B)', @TestTurnFastSubmitRefusedSheds);
+  T.Test('drain refused counter edges (H-B)', @TestDrainRefusedCounterEdges);
   T.Test('turn wait shed full drops slowdrop (F12)', @TestTurnWaitShedFullDropsSlowDrop);
   T.Test('out sink cap single source (H2)', @TestOutSinkCapSingleSource);
   if not T.Run then

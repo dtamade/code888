@@ -116,6 +116,15 @@ type
   TDaemonShutdownPhase = (psRunning, psDraining, psDispatchDone, psTurnDone,
     psDetached, psAsyncDone, psGatesFreed, psDone);
 function DaemonShutdownPhase: TDaemonShutdownPhase;
+{ H-B：提交许可门（池 Shutdown 之后 SubmitDirect 静默丢任务：core
+  TThreadPool.SubmitDirect 关后直接 Exit，无抛错无回值。调用方堆 Args
+  泄漏 + RetainInFlight/门席位/D^.Active 泄漏。许可 = 阶段未进
+  psDispatchDone（dispatch 池与 turn 池在此步之后依次 Shutdown）。
+  判定与提交间仍有 ns 级交错窗口（Shutdown 不走 StatsMu），本门关掉
+  的是关停期的确定性丢弃，不是把 core 改成返回值——后者是 core 反哺事项）。
+  测试钩子置阶段（B95/F12 例：行为零改，门测直驱拒收分支）。 }
+function TurnSubmitAllowed: Boolean;
+procedure DaemonSetShutdownPhaseForTest(APhase: TDaemonShutdownPhase);
 function ConnMaxWorkers: Integer;
 
 { C3：MaxConns 在途上限注入（0=不限；负值归零；调用期解引，下次建循环生效） }
@@ -142,6 +151,18 @@ type
     DeadlineMs: Int64;
   end;
 procedure TurnWaitShedLocked(var AWaiter: TTurnWaiter; const AReason: string);
+{ H-B：等位准入的守卫提交——许可即旧 admit（占位移交任务），拒收即就地
+  shed（waiter 完好，直接 TurnWaitShedLocked：ShedTurn + 错帧 + 在飞归还，
+  不 New 不提交）。调用方持 TurnWaitMu（与 shed 同序，无新锁序）。 }
+procedure TurnWaitAdmitOrShedLocked(var AWaiter: TTurnWaiter);
+{ H-B：快路拒收的配对回滚——门席位归还 + 在飞归还 + 具名 -32002（与门直拒
+  同形，Submitted 不计数）。调用方无锁（TurnWaitMu 已放）。门测直调断言
+  配对（ShedTurn + Submitted 零动 + 在飞归零 + 响应 -32002）。 }
+procedure TurnFastSubmitRefused(AServer: TAgentServer;
+  const AMsg: TJsonRpcMessage; var AResponse: TJsonRpcMessage;
+  const AReason: string);
+{ H-B：drain 拒收计数（wedge 拒收时 +1；F8 例：计数器边缘门测锚点）。 }
+procedure ReactorStatDrainRefused;
 { C7：turn 执行可观测性快照（grok queue_depth 同义：QueueDepth=在飞未完成
   turn 数；Latency*=turn 执行延迟；照 grok 埋点，为 async 改造提供基线） }
 type
@@ -204,6 +225,7 @@ type
     BufCompacted: Int64;  { 读前缀压实次数（BUF 门测锚点） }
     WatchDisarmed: Int64; { 可写兴趣摘除次数（BUF 门测锚点） }
     DecodeFail: Int64;    { 解码失败帧数（F11 门测锚点） }
+    DrainRefused: Int64;  { 关后 wedge 拒收数（H-B 门测锚点；回滚配对见守卫注释） }
   end;
 function ReactorBenchStats: TReactorBench;
 
@@ -398,6 +420,8 @@ var
   GF2BufCompacted, GF2WatchDisarmed: Int64;
   { F11：解码失败帧数（门测锚点；成帧正确但 JSON-RPC 非法）。 }
   GF2DecodeFail: Int64;
+  { H-B：关后 wedge 拒收数（门测锚点；成功提交不记，只记拒收回滚）。 }
+  GF2DrainRefused: Int64;
   { C7：turn 执行埋点（grok queue_depth 同义）。reactor(提交) + turn 池(起止)
     多线程写，GStatsMu 守护，读走 TurnStats 快照（同锁一次取）。 }
   GTurnsSubmitted, GTurnsCompleted, GTurnsRunning: Int64;
@@ -539,6 +563,36 @@ begin
   end;
 end;
 
+{ H-B：提交许可实体（阶段未进 psDispatchDone；dispatch 池与 turn 池在此步
+  之后依次 Shutdown，此前的提交必达，此后的提交必丢）。 }
+function TurnSubmitAllowed: Boolean;
+begin
+  Result := DaemonShutdownPhase < psDispatchDone;
+end;
+
+{ H-B：测试钩子置阶段实体（直赋，绕过单调推进；门测专用，产品路只调
+  ShutdownAdvanceTo）。 }
+procedure DaemonSetShutdownPhaseForTest(APhase: TDaemonShutdownPhase);
+begin
+  StatsMu.Acquire;
+  try
+    GShutdownPhase := APhase;
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+{ H-B：drain 拒收计数实体（GStatsMu 守护；F8 例）。 }
+procedure ReactorStatDrainRefused;
+begin
+  StatsMu.Acquire;
+  try
+    Inc(GF2DrainRefused);
+  finally
+    StatsMu.Release;
+  end;
+end;
+
 { C3：MaxConns 注入（0=不限；负值归零；调用期解引，下次建循环生效） }
 procedure SetConnMaxConns(AMax: Integer);
 begin
@@ -620,6 +674,7 @@ begin
     Result.BufCompacted := GF2BufCompacted;
     Result.WatchDisarmed := GF2WatchDisarmed;
     Result.DecodeFail := GF2DecodeFail;
+    Result.DrainRefused := GF2DrainRefused;
   finally
     StatsMu.Release;
   end;
@@ -756,9 +811,8 @@ end;
 
 { 等位者准入一条：占提交时在飞（调用方已持有 waiter 那一份，直接移交
   给任务，TurnTaskProc 结束时归还——与 C10 同形状）。
-  前向声明：TTurnArgs/TurnTaskProc 定义在后（任务参数段），此处只组包，
-  真正提交由 TurnWaitAdmitFire 执行。 }
-procedure TurnWaitAdmitLocked(var AWaiter: TTurnWaiter); forward;
+  接口已声明（H-B 守卫版）；实体落在 TurnTaskProc 之后（FPC 要求被引用
+  的 PTurnArgs/TurnTaskProc 先声明），此处不再 forward。 }
 
 { Leave 后的完成事件：重试等位队列。过期先 shed（不占运行位），
   有运行位即交，门仍满则停（等下一次 Leave）。单调推进，无轮询。 }
@@ -784,7 +838,7 @@ begin
       end;
       if SharedSchedGate.TryEnter(scTurn, 1, Reason) = sdRun then
       begin
-        TurnWaitAdmitLocked(W);
+        TurnWaitAdmitOrShedLocked(W);
         Continue;
       end;
       { 门仍满：把本条放回队首，停等下一次 Leave（避免空转抢位）。 }
@@ -963,11 +1017,19 @@ begin
 end;
 
 { F1 等位准入实体（落在 TurnTaskProc 之后：PTurnArgs 与任务例程至此已
-  声明，forward 在 600 行处。调用方持 TurnWaitMu，SubmitDirect 非阻塞）。 }
-procedure TurnWaitAdmitLocked(var AWaiter: TTurnWaiter);
+  声明，forward 在 600 行处。调用方持 TurnWaitMu，SubmitDirect 非阻塞）。
+  H-B：先问许可——拒收时 waiter 完好，就地 shed（ShedTurn + 错帧 + 在飞
+  归还全在 TurnWaitShedLocked 内配对），不 New 不提交；此前关后提交静默
+  丢弃，意图无声消失（无 shed 无计数无帧）。 }
+procedure TurnWaitAdmitOrShedLocked(var AWaiter: TTurnWaiter);
 var
   AdmitArgs: PTurnArgs;
 begin
+  if not TurnSubmitAllowed then
+  begin
+    TurnWaitShedLocked(AWaiter, 'shutdown');
+    Exit;
+  end;
   New(AdmitArgs);
   AdmitArgs^.Server := AWaiter.Server;
   AdmitArgs^.Msg := AWaiter.Msg;
@@ -975,6 +1037,22 @@ begin
   AWaiter.Sink := nil;
   TurnStatSubmit;
   GPool.SubmitDirect(AdmitArgs, @TurnTaskProc);
+end;
+
+{ H-B：快路拒收配对回滚实体（门席位 + 在飞双归还，具名 -32002 与门直拒
+  同形，Submitted 不计数；此前关后提交静默丢弃，Args 泄漏 + 在飞/席位
+  泄漏）。 }
+procedure TurnFastSubmitRefused(AServer: TAgentServer;
+  const AMsg: TJsonRpcMessage; var AResponse: TJsonRpcMessage;
+  const AReason: string);
+begin
+  SharedSchedGate.Leave(scTurn, 1);
+  AServer.ReleaseInFlight;
+  TurnStatShed;
+  AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
+    'server busy; turn shed (retryable): ' + AReason,
+    '{"code":"turn_shed","retryable":true}');
+  CopyJsonRpcId(AMsg, AResponse);
 end;
 
 procedure AgentHandlerDaemon(const AMsg: TJsonRpcMessage;
@@ -1043,6 +1121,17 @@ begin
       FreeDeferred 因本 +1 不释放，turn 任务安全起跑；任务结束 -1）。
       RunTurnAsync 内部另有一次 retain/release 覆盖执行窗口，双计数安全。 }
     Server.RetainInFlight;
+    { H-B：先问许可再数 Submitted——拒收即配对回滚（席位 + 在飞双归还，
+      堆 Args 释放，具名 -32002；Submitted 只数真提交的，此前关后提交
+      静默丢弃，Args 泄漏 + 在飞/席位泄漏）。调用方无锁，许可读走
+      StatsMu（与快照同序，无新锁序）。 }
+    if not TurnSubmitAllowed then
+    begin
+      TurnFastSubmitRefused(Server, AMsg, AResponse, 'server shutting down');
+      Dispose(Args);
+      AHasResponse := True;
+      Exit;
+    end;
     TurnStatSubmit;   { C7：turn 提交埋点（queue_depth 起点） }
     GPool.SubmitDirect(Args, @TurnTaskProc);
     AHasResponse := False;
@@ -2346,6 +2435,7 @@ var
   Fatal: Boolean;
   Submit: Boolean;
   Shed: Boolean;
+  Refused: Boolean;
   D: PReactorDrain;
 begin
   if StopEv.IsSet then
@@ -2412,6 +2502,7 @@ begin
       D := Ctx^.Drain;
       Submit := False;
       Shed := False;
+      Refused := False;
       D^.Mu.Acquire;
       try
         if not D^.Inbox.TryEnqueue(Payload) then
@@ -2439,10 +2530,31 @@ begin
             此处读峰值需同锁——Refs 含 reactor 持有 1 份，故在飞 = Refs-1。 }
           StatsMu.Acquire;
           try
-            Inc(GF2DrainSubmitted);
-            Inc(GF2DrainActive);
-            if GF2DrainActive > GF2DrainActivePeak then
-              GF2DrainActivePeak := GF2DrainActive;
+            { H-B：先问许可——dispatch 池已 Shutdown 时提交必丢，此前丢后
+              Active 卡 True + Refs/在飞泄漏（摘除等在飞归零即挂死）。
+              拒收即就地回滚（同临界区：Active 复位 + 引用归还 + 在飞归还，
+              DrainRefused 计数；不碰 Submitted/Active 口径）。
+              帧留 Inbox，随后的 DetachAll/DetachConn 收尾（连接本就去摘）。
+              持 D^.Mu 进 StatsMu（与 F2 块同序，无新锁序）；Dec 不调
+              DrainRefRelease（它再取 D^.Mu，持锁重入即死锁）。 }
+            if GShutdownPhase < psDispatchDone then
+            begin
+              Inc(GF2DrainSubmitted);
+              Inc(GF2DrainActive);
+              if GF2DrainActive > GF2DrainActivePeak then
+                GF2DrainActivePeak := GF2DrainActive;
+            end
+            else
+            begin
+              D^.Active := False;
+              Dec(D^.Refs);
+              D^.Server.ReleaseInFlight;
+              { 同锁内直记（调 ReactorStatDrainRefused 会重入 StatsMu 即死锁；
+                计数语义与该过程一致，门测走过程断言）。 }
+              Inc(GF2DrainRefused);
+              Submit := False;
+              Refused := True;
+            end;
           finally
             StatsMu.Release;
           end;
@@ -2455,7 +2567,7 @@ begin
         ReactorDetachConn(APoller, Ctx);
         Exit;
       end;
-      if Submit then
+      if (not Refused) and Submit then
         Pool.SubmitDirect(D, @ReactorDrainProc);
     until False;
     { BUF：消费即压实读前缀（长连接已消费字节无界涨内存；阈值外只追加，
