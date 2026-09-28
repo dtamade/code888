@@ -68,35 +68,27 @@ procedure SelWord(const ALine: string; ACol: Integer;
 procedure SelLine(const ALine: string; out AStart, ALen: Integer);
 
 { 显示列 → 字节偏移（ColWidthUpTo 的二分逆映射；宽字符感知）。
-  列超出行宽 → 行尾字节偏移。反哺 core 候选。 }
+  列超出行宽 → 行尾字节偏移。反哺 core 候选。
+  **切点落在宽字符内部时向前（高字节）取整**：半截字符不能当起点。 }
 function BytePosForCol(const S: AnsiString; ACol: Integer): Integer;
+
+{ 字节偏移 → 显示列（BytePosForCol 的逆映射）。ABytePos 落在字符内部时
+  **向下取整**到前一个 grapheme 边界——半个字符没有列号可言。
+  双击选词/选行走这条路：SelWord/SelLine 出的是**字节**范围，选区坐标是
+  **列**，中间必须过一次换算（t13k）。 }
+function ColForBytePos(const S: AnsiString; ABytePos: Integer): Integer;
+
+{ 显示列切点 → 该切点**之后**的字节偏移（选区尾端的正确算法）。
+  与 BytePosForCol 的差别只在宽字符跨切点时：本函数**向上取整到字符末尾**
+  （选区含它就要含全，半个 UTF-8 字符进剪贴板是坏数据），BytePosForCol 向下
+  取整（选区起点不该含它）。ACol ≤ 0 → 0。 }
+function BytePosAfterCol(const S: AnsiString; ACol: Integer): Integer;
 
 implementation
 
 uses
   nextpas.core.text.conv,
   nextpas.core.text.grapheme;
-
-{ 显示列宽前缀（ColWidthUpTo 的本地版；core 版在 implementation 段不公开，
-  此实现为反哺 core 候选） }
-function ColWidthUpToLocal(const S: AnsiString; BytePos: Integer): Integer;
-var
-  LPos: Integer;
-  LGR: TGraphemeResult;
-begin
-  Result := 0;
-  LPos := 0;
-  while LPos < BytePos do
-  begin
-    if LPos >= System.Length(S) then
-      Break;
-    LGR := GraphemeNext(PByte(S) + LPos, System.Length(S) - LPos);
-    if LGR.ByteLen <= 0 then
-      Break;
-    Inc(LPos, LGR.ByteLen);
-    Inc(Result, LGR.Width);
-  end;
-end;
 
 procedure SelBegin(var ASel: TTextSelection; const APos: TPosition);
 begin
@@ -172,6 +164,64 @@ begin
   Result := LPos;
 end;
 
+function ColForBytePos(const S: AnsiString; ABytePos: Integer): Integer;
+var
+  LPos, LLen: Integer;
+  LGR: TGraphemeResult;
+begin
+  Result := 0;
+  if (ABytePos <= 0) or (System.Length(S) = 0) then
+    Exit;
+  LLen := System.Length(S);
+  LPos := 0;
+  { **向下取整**：只计**完整落在**切点之前的字形。切点落在这个字形内部就停。
+    这与 BytePosAfterCol 的向上取整是一对，方向不能反——
+    选区起点取整到字形**首**列（宽字符整字选中），尾端取整到字形**末**之后。
+    锚 grok-build `endpoint_start_col` / `endpoint_end_col`（text_selection.rs
+    :979-987）：「a selection whose first cell is col: the first column of the
+    grapheme there, so a wide character is selected whole」。 }
+  while LPos < ABytePos do
+  begin
+    LGR := GraphemeNext(PByte(S) + LPos, LLen - LPos);
+    if LGR.ByteLen <= 0 then
+      Break;
+    if LPos + LGR.ByteLen > ABytePos then
+      Break;
+    Inc(LPos, LGR.ByteLen);
+    Inc(Result, LGR.Width);
+  end;
+end;
+
+function BytePosAfterCol(const S: AnsiString; ACol: Integer): Integer;
+var
+  LPos, LWidth, LLen: Integer;
+  LGR: TGraphemeResult;
+begin
+  Result := 0;
+  if (ACol <= 0) or (System.Length(S) = 0) then
+    Exit;
+  LLen := System.Length(S);
+  LPos := 0;
+  LWidth := 0;
+  while LPos < LLen do
+  begin
+    LGR := GraphemeNext(PByte(S) + LPos, LLen - LPos);
+    if LGR.ByteLen <= 0 then
+      Break;
+    if LWidth + LGR.Width > ACol then
+    begin
+      { 切点落在这个字符内部（LWidth < ACol 说明还有剩余列没走完，不是干净
+        边界）：向上取整到字符末尾。LWidth = ACol 则是正好停在边界，不进这支。 }
+      if LWidth < ACol then
+        Inc(LPos, LGR.ByteLen);
+      Break;
+    end;
+    Inc(LPos, LGR.ByteLen);
+    Inc(LWidth, LGR.Width);
+  end;
+  Result := LPos;
+end;
+
 function SelText(const ALines: array of string; const ASel: TTextSelection): string;
 var
   LSel: TTextSelection;
@@ -205,7 +255,11 @@ begin
     else
       LStart := 0;
     if LY = LSel.Head.Y then
-      LLen := BytePosForCol(LLine, LSel.Head.X) - LStart + 1
+      { t13k：Head.X 是**闭区间尾列** ⇒ 尾切点在 Head.X + 1 列，且宽字符跨切点
+        要向上取整。旧的 `BytePosForCol(Head.X) - LStart + 1` 是「尾字节 +1
+        字节」——尾列落在一个 3 字节的 CJK 上时只切到首字节，剪贴板里半个
+        UTF-8 序列。单字选中（Anchor=Head=该字首列）必踩。 }
+      LLen := BytePosAfterCol(LLine, LSel.Head.X + 1) - LStart
     else
       LLen := System.Length(LLine) - LStart;
     LSlice := 0;

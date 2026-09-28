@@ -128,6 +128,79 @@ begin
   Sess.Free;
 end;
 
+{ t13k：宽字符（CJK）行的连击选区。**旧门测全是纯 ASCII**（'ab cd' /
+  'ef'）——字节==列，缺陷完全隐形，所以一直没被发现。
+
+  'ab中文cd' 字节 10 / 显示列 8（a0 b1 中2,3 文4,5 c6 d7）。双击 文（列 4）：
+    旧 → 把 SelWord 的字节 [5,8) 当列 ⇒ 列 5..7 ⇒ 复制出 '文cd'、高亮多盖两列
+    新 → 列 4..5 ⇒ '文' }
+procedure TestWideCharClickSelect;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  C: PCell;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  { ① 双击选词：一个宽字符的两列都要选中，且不越到下一个字符 }
+  Sess := MakeSession('ab中文cd');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 4, 1, 1000);
+  Sess.ApplyMouse(mkUp, mbLeft, 4, 1, 1010);
+  Sess.ApplyMouse(mkDown, mbLeft, 4, 1, 1100);
+  Sess.ApplyMouse(mkUp, mbLeft, 4, 1, 1110);
+  CheckEqual('文', Sess.SelectionText,
+    'cjk double click selects exactly one char (was the next chars too)');
+  { 选区**范围**是列 4..5，这条断言已经证明了：若 Head 只到 4，SelText 的
+    尾切点 = 5 字节 − 5 起点 = 0 长 ⇒ 复制出空串。所以 SelectionText='文'
+    等价于「范围含 文 的两列」。渲染侧只给宽字符的**首** cell 落笔（终端
+    网格里第二个 cell 是续列，本仓不画），所以不断言列 5 的高亮——
+    那是在断言一个不存在的绘制行为。 }
+  Sess.Render(B);
+  C := B.CellAt(4, 1);
+  CheckTrue((C <> nil) and ColorEquals(C^.Bg, Th.Text),
+    'wide char first cell highlighted');
+  C := B.CellAt(6, 1);
+  CheckTrue((C = nil) or (not ColorEquals(C^.Bg, Th.Text)),
+    'highlight stops at the glyph, does not bleed into c');
+  B.Free;
+  Sess.Free;
+
+  { ② 三击选行：'中文ab' 字节 8 / 显示列 6。尾列应是 5，
+    旧的 `Length - 1` = 7（字节长当列）。**这条是潜伏缺陷**：多选的列已经
+    超出行尾，渲染没东西可画、复制又被行尾钳住，所以可见症状为零——门测按
+    「不回归 + 尾列正确」立，不假装它有可见症状。 }
+  Sess := MakeSession('中文ab');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 1, 1, 1000);
+  Sess.ApplyMouse(mkUp, mbLeft, 1, 1, 1010);
+  Sess.ApplyMouse(mkDown, mbLeft, 1, 1, 1100);
+  Sess.ApplyMouse(mkUp, mbLeft, 1, 1, 1110);
+  Sess.ApplyMouse(mkDown, mbLeft, 1, 1, 1200);
+  Sess.ApplyMouse(mkUp, mbLeft, 1, 1, 1210);
+  CheckEqual('中文ab', Sess.SelectionText, 'triple click on wide line');
+  Sess.Render(B);
+  C := B.CellAt(5, 1);
+  CheckTrue((C <> nil) and ColorEquals(C^.Bg, Th.Text),
+    'last ascii cell of wide line highlighted');
+  B.Free;
+  Sess.Free;
+
+  { ③ 普通拖选跨宽字符：命中测试本来就走列（MouseToLogical），这条是锁住
+    「别把已经对的路径改坏」——与 ①② 的连击路径正好互为对照。 }
+  Sess := MakeSession('ab中文cd');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 2, 1, 1000);
+  Sess.ApplyMouse(mkDrag, mbLeft, 5, 1, 1010);
+  Sess.ApplyMouse(mkUp, mbLeft, 5, 1, 1020);
+  CheckEqual('中文', Sess.SelectionText, 'drag across wide chars is column-exact');
+  B.Free;
+  Sess.Free;
+end;
+
 { wrap 段映射：窄视口下第二段列 = 段宽 + 渲染列 }
 procedure TestWrapMapping;
 var
@@ -581,6 +654,7 @@ begin
   T.Test('mouse drag select', @TestMouseDrag);
   T.Test('dbl click word', @TestDblClickWord);
   T.Test('triple click line', @TestTripleClickLine);
+  T.Test('wide char click select (t13k)', @TestWideCharClickSelect);
   T.Test('wrap segment mapping', @TestWrapMapping);
   T.Test('render inverted runs', @TestRenderInvert);
   T.Test('mermaid hover state + highlight (k44)', @TestHoverMermaid);

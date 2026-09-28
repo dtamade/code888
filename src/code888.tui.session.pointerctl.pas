@@ -447,7 +447,7 @@ end;
 procedure TPointerCtl.MouseDown(AX, AY: Integer; ANowMs: Int64);
 var
   LP: TPosition;
-  LStart, LLen: Integer;
+  LFromCol, LToCol: Integer;
   LAdj, LChrome: Integer;
 begin
   { S46：边框行按下 = 根头语义（开模态/折叠切换），不起选 }
@@ -463,21 +463,29 @@ begin
     拖选置位沿旧分支语义——双击空白无词不置位）。 }
   case SessionClickDown(FClick, ANowMs, LP, AY) of
     2:
+      { t13k：取**列**范围。旧码把 SelWord 的**字节**偏移直接当列用，纯 ASCII
+        行看不出来（字节==列），任何含 CJK/emoji 的行都错位。 }
       begin
-        SessionViewSelWord(FModel.LogicalLineText(LP.Y), LP.X, LStart, LLen);
-        if LLen > 0 then
+        SessionViewSelWordCols(FModel.LogicalLineText(LP.Y), LP.X,
+          LFromCol, LToCol);
+        if LToCol >= LFromCol then
         begin
-          SessionViewSelBegin(FSelection, SessionViewSelPos(LStart, LP.Y));
-          SessionViewSelExtend(FSelection, SessionViewSelPos(LStart + LLen - 1, LP.Y));
+          SessionViewSelBegin(FSelection,
+            SessionViewSelPos(LFromCol, LP.Y));
+          SessionViewSelExtend(FSelection,
+            SessionViewSelPos(LToCol, LP.Y));
           FClick.SelActive := True;
         end;
       end;
     3:
+      { t13k：整行 = 0 .. 整行显示宽-1。旧的 `System.Length(行) - 1` 是字节长
+        - 1（'中文' 得 5，最后一列是 3），且算出来的 SelLine 字节范围是死值
+        ——取了不用。 }
       begin
-        SessionViewSelLine(FModel.LogicalLineText(LP.Y), LStart, LLen);
-        SessionViewSelBegin(FSelection, SessionViewSelPos(0, LP.Y));
-        SessionViewSelExtend(FSelection,
-          SessionViewSelPos(System.Length(FModel.LogicalLineText(LP.Y)) - 1, LP.Y));
+        SessionViewSelLineCols(FModel.LogicalLineText(LP.Y),
+          LFromCol, LToCol);
+        SessionViewSelBegin(FSelection, SessionViewSelPos(LFromCol, LP.Y));
+        SessionViewSelExtend(FSelection, SessionViewSelPos(LToCol, LP.Y));
         FClick.SelActive := True;
       end;
     else
