@@ -4,6 +4,8 @@ unit code888.tui.launch;
  * M13 S23 — TUI 装配点（主程序 --tui 入口）。
  *
  * 只做装配，无业务逻辑：主题 → 会话 → 运行时桥 → 事件循环。
+ * 呈现配置六键（clipboard + status_line*）的解析在 ResolvePresentation——
+ * 纯函数、装配点唯一调用；装配点本身只做分发，不含值判断。
  * 事件循环/快照协议见 docs/tui/EVENTLOOP.md。
  *}
 
@@ -13,16 +15,45 @@ interface
 
 uses
   code888.tui.theme,
-  code888.tui.launch.policy;
+  code888.tui.launch.policy,
+  code888.tui.app.status;
 
 type
   { 存量兼容别名（同类型；新代码直用 policy 单元，下一 Phase 移除） }
   TReadLineCallback = code888.tui.launch.policy.TReadLineCallback;
   TLaunchTrustedProfile = code888.tui.launch.policy.TLaunchTrustedProfile;
 
+  { TUI 呈现配置装配值（t13r）：config `clipboard` + `status_line{,_items,
+    _padding,_command,_refresh}` 六键的解析终值。值语义、无堆持有——纯函数
+    一次算完，装配点只做分发。缺键与坏值都落各自 fail-safe 缺省，于是
+    「无配置启动」与「配置只写别的键启动」在本 record 上逐字段等价。
+    Problem = 用户必须看见的降级说明（'' = 无；只有 schema 闸不住的那种
+    降级才落这里，cli 能拦的坏值根本到不了装配点）。 }
+  TTuiPresentationCfg = record
+    Clipboard: TClipboardSetting;
+    LineMode: TStatusLineMode;
+    LineItems: TStatusLineItemArray;
+    LinePadding: Integer;
+    LineCommand: string;
+    LineRefreshSec: Integer;
+    Problem: string;
+  end;
+
 { M13 S23: TUI 装配入口；ACfgObj 为不透明配置借用（cli 移交；nil=无配置）。
   经 runtime 不透明装配（TRuntimeBridge 内 ConfigureAssembly），末尾释放；TUI 不直连 config。 }
 function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject = nil): Integer;
+
+{ 呈现配置解析（t13r）：ACfgObj 为不透明配置借用（同 LaunchTui 约定，借用
+  不 owns）；nil = 无配置 → 全缺省。装配点唯一调用，六键一次灌齐。
+  为什么必须集中而不是各处逐键 setter：会话侧三条缝（ApplyClipboard /
+  ApplyStatusLine / ConfigureStatusCommand）刀 40/48 就建好并门测了，装配
+  层却从不调它们——`status_line = "off"`、`clipboard = "off"` 在 schema 里
+  合法、在渲染侧读得到，却**没有任何生产代码把配置灌进去**，用户设了没
+  反应。这里用 runtime 侧同款的一次灌齐（对称面：ApplyRuntimeConfig）；
+  三仓一致：grok `load_initial_ui_config` OnceLock 单次快照 + 启动点一次
+  assign、codex `ChatWidgetInit.config` 启动点克隆一次、opencode
+  `TuiConfig.get()` 经 promise 复用只 load 一次。 }
+function ResolvePresentation(const ACfgObj: TObject): TTuiPresentationCfg;
 
 { COMPAT 一版转发（存量门测过渡；新代码直用 policy 单元，下一 Phase 移除） }
 function ConfirmTrustedProfile(const AProfile: TLaunchTrustedProfile;
@@ -43,7 +74,6 @@ uses
   nextpas.core.tui.terminal,
   code888.config,
   code888.version,
-  code888.tui.app.status,
   code888.tui.port,
   code888.tui.keybinds,
   code888.tui.session,
@@ -57,6 +87,76 @@ function ConfirmTrustedProfile(const AProfile: TLaunchTrustedProfile;
   const AReadLine: TReadLineCallback): TLaunchTrustedProfile;
 begin
   Result := code888.tui.launch.policy.ConfirmTrustedProfile(AProfile, AReadLine);
+end;
+
+function ResolvePresentation(const ACfgObj: TObject): TTuiPresentationCfg;
+var
+  C: TConfig;
+  LPad: Int64;
+  LRaw: TStringArray;
+  LDropped, LI: Integer;
+  LItem: TStatusLineItem;
+begin
+  { 缺省先铺满（= 无配置启动的现状逐字段复刻），再逐键覆盖；这样「键存在
+    但值为空串」与「键不存在」不必各写一条分支。段集也在这里铺成显式缺省
+    五段而不是 nil：本 record 是**解析终值**、字段恒非空，于是 ApplyStatusLine
+    拿到的是全函数（不依赖「空 = 全套兜底」那条渲染侧分支）——而两者渲染
+    逐字节相同，slCommand 活性门同样为假，所以铺显式缺省不改变任何现状行为。 }
+  Result.Clipboard := csAuto;
+  Result.LineMode := slmBuiltin;
+  Result.LineItems := StatusLineItemsDefault;
+  Result.LinePadding := CODE888_STATUS_PADDING_DEFAULT;
+  Result.LineCommand := '';
+  Result.LineRefreshSec := CODE888_INTERVAL_DEFAULT_SEC;
+  Result.Problem := '';
+  if ACfgObj = nil then
+    Exit;
+  C := TConfig(ACfgObj);
+  { 五个值键各走自己在纯面里的解析单源，装配层不做任何值判断——缺键与坏值
+    在解析单源里已经同流到 fail-safe 缺省（bad value 与 unknown 同归 auto/
+    builtin，见 ParseClipboardSetting / ParseStatusLineMode）。cli schema 已经
+    把这五个键的坏值拦在启动前（退出码 3），到这里的坏值只可能来自非 CLI
+    调用方，所以不必再报错——但也不能静默，见下面段集那条。 }
+  Result.Clipboard := ParseClipboardSetting(C.GetStr('clipboard'));
+  Result.LineMode := ParseStatusLineMode(C.GetStr('status_line'));
+  { 数组键缺省/元素全坏都经 ParseStatusLineItems 落回 StatusLineItemsDefault，
+    不落空数组——空数组会让状态行整条空掉。丢弃的元素**必须让用户看见**：
+    三仓没有一家让坏配置值静默消失（grok 把它画成状态行的一行 problem、
+    opencode 降级同时 logWarning、codex 已知键坏值干脆拒启动），而本键是
+    cvStrArray、schema 不校验元素，cli 那道闸在这里是空的——真出现「配了
+    段名却什么都没变」时，只有解析侧能说清。Problem 交给装配点写 stderr。 }
+  LRaw := C.GetStrArray('status_line_items');
+  Result.LineItems := ParseStatusLineItems(LRaw);
+  { 丢弃数用解析单源自己数（TryParseStatusLineItem 是「这个名字合不合法」
+    的唯一真相），**不能**拿 Length(raw) - Length(parsed) 减——元素全坏时
+    ParseStatusLineItems 会用缺省五段顶替，差值反而是负的（门测
+    'all-bogus still noted' 当场抓到），那种情况下真正的事实是「一个都没认出来」。 }
+  LDropped := 0;
+  for LI := 0 to High(LRaw) do
+    if not TryParseStatusLineItem(LRaw[LI], LItem) then
+      Inc(LDropped);
+  if LDropped > 0 then
+    Result.Problem := 'config `status_line_items` 有 ' + IntToStr(LDropped) +
+      ' 个段名无法识别已丢弃（合法段名：state/session/cwd/ws/budget/timer/command）';
+  { padding 在 Int64 空间先钳后转：GetInt 回 Int64，直接窄转 Integer 会在
+    越界值上静默截断。cli schema 已限 0..16，但本函数也被门测与将来的调用
+    方直接调，钳制得在这一侧自足（钳制单源仍归 ClampStatusPadding，渲染
+    侧 ApplyStatusLine 再钳一次不冲突——幂等）。 }
+  LPad := C.GetInt('status_line_padding', CODE888_STATUS_PADDING_DEFAULT);
+  if LPad < CODE888_STATUS_PADDING_MIN then
+    LPad := CODE888_STATUS_PADDING_MIN
+  else if LPad > CODE888_STATUS_PADDING_MAX then
+    LPad := CODE888_STATUS_PADDING_MAX;
+  Result.LinePadding := Integer(LPad);
+  Result.LineCommand := C.GetStr('status_line_command');
+  { 刷新秒同样先钳：0 会让外部命令进程被反复拉起（活性门每 tick 都过），
+    schema 限 CODE888_INTERVAL_MIN_SEC..MAX，这侧再钳一次兜住非 CLI 路径。 }
+  LPad := C.GetInt('status_line_refresh', CODE888_INTERVAL_DEFAULT_SEC);
+  if LPad < CODE888_INTERVAL_MIN_SEC then
+    LPad := CODE888_INTERVAL_MIN_SEC
+  else if LPad > CODE888_INTERVAL_MAX_SEC then
+    LPad := CODE888_INTERVAL_MAX_SEC;
+  Result.LineRefreshSec := Integer(LPad);
 end;
 
 function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject): Integer;
@@ -73,6 +173,7 @@ var
   LRootsCfg: TStringArray;
   LN, LI: Integer;
   LBinds: TKeybindMap;
+  LPres: TTuiPresentationCfg;
   Guard: TTuiTerminalGuard;
   { B170: 后端进入失败记录（clean-tui 无可用终端等；窄捕 ETuiBackend，
     非常见 bug 仍抛 backtrace；正常收尾后统一判，不扰释放顺序） }
@@ -109,9 +210,22 @@ begin
       Sess := TuiSession.Create(Th);
       try
   { 呈现设置取缺省（nil 等价）；运行时装配经不透明桥，不直读 config }
-  Sess.ConfigureStatusCommand('', GetCwd, CODE888_INTERVAL_DEFAULT_SEC);
+  { 呈现配置装配面（t13r）：config `clipboard` + `status_line*` 六键一次
+    灌齐。此前此处逐条写死（csAuto / '' / 缺省间隔 / 状态行压根不碰），而
+    会话侧三条缝早已建好并门测——schema 合法、渲染侧读得到，就是没人把
+    配置灌进去。三条缝的调用顺序照旧（命令配置在视口更新前，剪贴板/状态行
+    在 keybinds 前），确保首帧就是配置后的样子。 }
+  LPres := ResolvePresentation(ACfgObj);
+  { 降级说明落 stderr、不阻断启动（三仓一致：grok 画状态行 problem 行、
+    opencode logWarning 后降级、codex 已知键坏值才拒启动）。位置就在信任
+    档位确认那段 WriteLn 旁边——首帧之前，终端还没进 alt screen，写出去
+    不会被帧覆盖掉。 }
+  if LPres.Problem <> '' then
+    WriteLn(StdErr, 'warning: ', LPres.Problem);
+  Sess.ConfigureStatusCommand(LPres.LineCommand, GetCwd, LPres.LineRefreshSec);
   Sess.UpdateViewport(Sess.State.View.Width, Sess.State.View.Height);
-  Sess.ApplyClipboard(csAuto);
+  Sess.ApplyClipboard(LPres.Clipboard);
+  Sess.ApplyStatusLine(LPres.LineMode, LPres.LineItems, LPres.LinePadding);
   LBinds := DefaultKeybinds;
   Sess.SetKeybinds(LBinds);
   { 信任档位确认下沉 policy（只读装配：生效串经 policy 解析确认后注入桥） }

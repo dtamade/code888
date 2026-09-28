@@ -484,12 +484,53 @@ composer 点击定位（P0-3）：core `TInputState` 只有字符→列（`Curso
   五路径统一收敛 `TuiSession.CopyToClipboard`（**单一 TClipboard 构造点**）。
 - core `TClipboard`（cmOSC52/cmExternal/cmNone + `Detect` + `GetOSC52Copy`，
   nextpas.core.tui.clipboard）——code888 只做粘合，**无需反哺剪贴板**。
-- **发布层注入（刀 48）**：`LaunchTui` 装配点 `Sess.ApplyClipboard(ParseClipboardSetting(
-  config 'clipboard'))`（nil → csAuto）——csAuto → `TClipboard.Detect.Method`
+- **发布层注入（刀 48 写下的，t13r 才真接上）**：`LaunchTui` 装配点
+  `Sess.ApplyClipboard(ResolvePresentation(ACfgObj).Clipboard)`（nil → csAuto）
+  ——csAuto → `TClipboard.Detect.Method`
   （TERM_PROGRAM/TERM 判 OSC52：iTerm/kitty/alacritty/WezTerm/tmux/screen，否则
   wl-copy/xclip/xsel/pbcopy → cmExternal；探测失败 → cmNone）；csOsc52/csExternal
   显式强制（探测不可靠环境手动钉死）；csOff → cmNone 静默。cli schema 枚举
   auto/osc52/external/off，坏值退出码 3。
+  **订正**：刀 48 只建了会话侧的缝（`ApplyClipboard`）与 cli schema，`launch.pas`
+  里那行一直**写死 `csAuto`**，`ParseClipboardSetting` 全仓零生产调用点——本条
+  承诺的「用配置钉死通道」从未接线（t13r 补上，见下段）。
+
+**发布层呈现配置装配面（t13r）**——六个呈现键一次性接线，装配点唯一入口：
+
+- **形状**：config `clipboard` + `status_line{,_items,_padding,_command,
+  _refresh}` 六键经 `code888.tui.launch.ResolvePresentation(ACfgObj)` 一次算成
+  record `TTuiPresentationCfg`（纯函数、字段恒非空），装配点只做分发到三条
+  **早已建好且已门测**的会话缝：`ApplyClipboard` / `ApplyStatusLine` /
+  `ConfigureStatusCommand`。
+- **为什么是「一次灌齐」而不是各处逐键 setter**：与 runtime 侧同款
+  （`code888.runtime.config.ApplyRuntimeConfig` 一次灌 bundle），并经三仓对照
+  确认——grok `load_initial_ui_config`（`OnceLock` 单次快照 + 启动点一次
+  assign，注释明写「A second read could answer the two differently」）、
+  codex `ChatWidgetInit.config`（启动点克隆一次、之后只读）、opencode
+  `TuiConfig.get()`（promise 复用，只 load 一次）。三家**都是**启动点一次灌齐 +
+  之后只读，没有一家是逐键 setter 散在各处；本仓的伤口恰恰出在散的那一侧。
+- **缺省逐字段复刻「无配置启动」现状**：csAuto / slmBuiltin / 显式缺省五段 /
+  padding 0 / 命令 `''` / 刷新 10s。段集铺**显式**缺省而非 nil，是为了让 record
+  成为全函数（`ApplyStatusLine` 不必依赖渲染侧「空 = 全套兜底」那条分支）——
+  两者渲染逐字节相同、`slCommand` 活性门同样为假，现状行为零变化。
+- **坏值一律 fail-safe 缺省**（对齐既有 `ParseStatusLineMode` /
+  `ParseClipboardSetting` 的 fail-safe 口径）。但**五个标量键的坏值根本到不了
+  这里**——cli schema 已按枚举/区间拦在启动前（退出码 3）；真正需要解析侧开口子
+  的是 `status_line_items`：`cvStrArray` 不校验元素，坏段名被静默丢弃就等于
+  「配了却什么都没变」。
+- **降级必须让用户看见**（三仓零容忍静默降级：grok 画成状态行的一行 problem、
+  opencode logWarning 后降级、codex 已知键坏值干脆拒启动）。故 record 带
+  `Problem` 字段，装配点 `WriteLn(StdErr, 'warning: ' + …)`——位置就在信任档位
+  确认那段 `WriteLn` 旁边（首帧之前、终端还没进 alt screen，写出去不会被帧覆盖）。
+  文案带丢弃数与合法段名清单。
+- **钳制在 Int64 空间先钳后转**：`GetInt` 回 Int64，直接窄转 Integer 会在越界值
+  上静默截断。padding 钳 0..16、刷新秒钳 1..86400（与 schema 同区间，两侧都钳
+  幂等不冲突）。刷新秒下界尤其要紧：0 会让外部命令进程被活性门每 tick 拉起。
+- **门测两面**：纯函数面（test_phase1，真实 TOML 经 `TConfig` 直驱，六键齐配 /
+  缺键 / 坏值 / 越界 / nil 五组）+ **源文本面**（test_runner 扫 `launch.pas`
+  剥注释后的文本，判据 = 三个注入点**存在**、都**不带写死缺省**、且装配点确实
+  调了解析）。后者不是多余的：把三处注入换回写死缺省，纯函数门测**照样全绿**
+  ——负例 ① 实测正是如此（phase1 绿 / runner 红），六个键会重新变成没人读的死键。
 - **载荷上限（锚 codex OSC52_MAX_RAW_BYTES）**：`kOsc52MaxBytes = 100000`——仅
   cmOSC52 限（编码前拒绝防淹没终端），cmExternal 不限；空串恒不可复制；
   判定 = 纯函数 `TuiClipboardEligible(AMethod, AText)`。

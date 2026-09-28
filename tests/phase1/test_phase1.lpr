@@ -47,6 +47,7 @@ uses
   code888.cli,
   code888.tui.launch,
   code888.tui.launch.policy,
+  code888.tui.app.status,
   code888.version,
   code888.hooks.executor;
 
@@ -2231,6 +2232,95 @@ begin
   end;
   R := ResolveProjectRoots(nil);
   CheckEqual(0, Length(R), 'nil -> empty');
+end;
+
+{ t13r：发布层呈现配置六键（clipboard + status_line*）——真实 TOML 经 TConfig
+  直驱 ResolvePresentation（与 launch 装配同路）。这六键此前在 cli schema 里
+  合法、在会话侧有缝且已门测，却全仓零生产读取点：写进 config.toml 不产生
+  任何反应。本组钉两半——读到键，以及缺键/坏值落缺省。 }
+procedure TestLaunchPresentation;
+var
+  P: string;
+  C: TConfig;
+  L: TTuiPresentationCfg;
+
+  function LoadOf(const ABody: string): TTuiPresentationCfg;
+  begin
+    WriteFileText(P, ABody, PermDefault);
+    C := TConfig.Create(P);
+    try
+      Result := ResolvePresentation(C);
+    finally
+      C.Free;
+    end;
+  end;
+
+  procedure CheckDefaults(const AWhat: string; const AL: TTuiPresentationCfg);
+  begin
+    CheckTrue(AL.Clipboard = csAuto, AWhat + ' clipboard auto');
+    CheckTrue(AL.LineMode = slmBuiltin, AWhat + ' line builtin');
+    CheckEqual(5, Length(AL.LineItems), AWhat + ' items default 5');
+    CheckTrue(AL.LineItems[0] = slState, AWhat + ' items[0] state');
+    CheckTrue(AL.LineItems[4] = slBudget, AWhat + ' items[4] budget');
+    CheckEqual(CODE888_STATUS_PADDING_DEFAULT, AL.LinePadding, AWhat + ' padding default');
+    CheckEqual('', AL.LineCommand, AWhat + ' command empty');
+    CheckEqual(CODE888_INTERVAL_DEFAULT_SEC, AL.LineRefreshSec, AWhat + ' refresh default');
+    CheckEqual('', AL.Problem, AWhat + ' no problem note');
+  end;
+
+begin
+  P := PathJoinN([CfgBase(), 'presentation.toml']);
+  MkdirAll(PathDir(P), PermDirDefault);
+
+  { 六键齐配：逐字段对上真实配置 }
+  L := LoadOf('clipboard = "off"' + #10 +
+    'status_line = "off"' + #10 +
+    'status_line_items = ["state", "timer"]' + #10 +
+    'status_line_padding = 4' + #10 +
+    'status_line_command = "echo hi"' + #10 +
+    'status_line_refresh = 3' + #10);
+  CheckTrue(L.Clipboard = csOff, 'clipboard off');
+  CheckTrue(L.LineMode = slmOff, 'status_line off');
+  CheckEqual(2, Length(L.LineItems), 'items count');
+  CheckTrue(L.LineItems[0] = slState, 'items[0] state');
+  CheckTrue(L.LineItems[1] = slTimer, 'items[1] timer');
+  CheckEqual(4, L.LinePadding, 'padding 4');
+  CheckEqual('echo hi', L.LineCommand, 'command echo hi');
+  CheckEqual(3, L.LineRefreshSec, 'refresh 3');
+
+  { 只写别的键 → 与无配置逐字段等价（本刀零回归的底线） }
+  CheckDefaults('other-keys-only', LoadOf('[agent]' + #10 + 'max_rounds = 3' + #10));
+  { 缺键 → 缺省。段集落的是**显式缺省五段**而非 nil：record 是解析终值、
+    字段恒非空，ApplyStatusLine 因此拿到全函数，不必依赖渲染侧那条
+    「空 = 全套兜底」分支——而两者渲染逐字节相同、slCommand 活性门同样
+    为假，所以铺显式缺省不改变任何现状行为。 }
+  CheckDefaults('missing-keys', LoadOf('[agent]' + #10 + 'foo = 1' + #10));
+
+  { 坏值 → fail-safe 缺省；越界整数 → 钳制（不是静默窄转） }
+  L := LoadOf('clipboard = "native"' + #10 +
+    'status_line = "OFF"' + #10 +
+    'status_line_items = ["bogus", "state"]' + #10 +
+    'status_line_padding = 99' + #10 +
+    'status_line_refresh = 0' + #10);
+  CheckTrue(L.Clipboard = csAuto, 'garbage clipboard -> auto');
+  CheckTrue(L.LineMode = slmBuiltin, 'uppercase OFF -> builtin (case-sensitive)');
+  CheckEqual(1, Length(L.LineItems), 'bogus item dropped, state kept');
+  CheckTrue(L.LineItems[0] = slState, 'kept item is state');
+  CheckEqual(CODE888_STATUS_PADDING_MAX, L.LinePadding, 'padding clamped to max');
+  CheckEqual(CODE888_INTERVAL_MIN_SEC, L.LineRefreshSec, 'refresh clamped to min');
+  { 丢弃元素必须留痕（三仓零容忍静默降级；本键 schema 不校验元素，cli
+    那道闸在这里是空的，解析侧是唯一能说清的地方） }
+  CheckTrue(Pos('1 个段名', L.Problem) > 0, 'dropped item counted in problem note');
+  CheckTrue(Pos('state/session/cwd/ws/budget/timer/command', L.Problem) > 0,
+    'problem note lists legal names');
+
+  { items 全坏 → 落缺省全套（不落空数组，否则状态行会整条空掉） }
+  L := LoadOf('status_line_items = ["nope"]' + #10);
+  CheckEqual(5, Length(L.LineItems), 'all-bogus items -> default 5');
+  CheckTrue(Pos('1 个段名', L.Problem) > 0, 'all-bogus still noted');
+
+  { nil 配置（无配置启动）→ 全缺省 }
+  CheckDefaults('nil-cfg', ResolvePresentation(nil));
 end;
 
 procedure TestCliParse;
@@ -10163,6 +10253,7 @@ begin
   T.Test('cli exec identity flags (M7xD19 knife-7)', @TestCliExecIdentityFlags);
   T.Test('tui trusted profile confirm (M7xD19 knife-8)', @TestConfirmTrustedProfile);
   T.Test('tui launch project roots resolve (R7)', @TestResolveProjectRoots);
+  T.Test('tui launch presentation config resolve (t13r)', @TestLaunchPresentation);
   T.Test('runtime apply config (M8/M9)', @TestRuntimeApplyConfig);
   T.Test('runtime apply config defaults (M8/M9)', @TestRuntimeApplyConfigDefaults);
   T.Test('runtime exec timeout config (S12)', @TestRuntimeExecTimeoutConfig);

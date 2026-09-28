@@ -199,6 +199,19 @@ begin
   Result := '';
 end;
 
+function FindLaunchSource: string;
+begin
+  if Exists('src/code888.tui.launch.pas') then
+    Exit('src/code888.tui.launch.pas');
+  if Exists('../src/code888.tui.launch.pas') then
+    Exit('../src/code888.tui.launch.pas');
+  if Exists('../../src/code888.tui.launch.pas') then
+    Exit('../../src/code888.tui.launch.pas');
+  if Exists('../../../src/code888.tui.launch.pas') then
+    Exit('../../../src/code888.tui.launch.pas');
+  Result := '';
+end;
+
 function TryLoadFacade(out APath, AText: string): Boolean;
 begin
   APath := FindFacadeSource;
@@ -252,6 +265,24 @@ begin
     else
       Inc(I);
   end;
+end;
+
+{ t13r 装配点呈现配置注入缝的判据（剥注释后的源文本 → 布尔）。**门测必须能
+  钉住「调用点没写死」**——纯函数门测钉不住：把三处注入换回
+  `ApplyClipboard(csAuto)` / `ApplyStatusLine(slmBuiltin, nil, 0)` /
+  `ConfigureStatusCommand('', …)`，ResolvePresentation 本身照样全绿，而用户
+  写进 config.toml 的六个键又变回没人读的死键（这正是 t13r 修掉的原状）。
+  判据认四件事：三个注入点都**存在**、都**不带写死缺省**，且装配点确实调了
+  解析（存在性与「无字面量」都要——只查字面量的话，把整行删掉照样放行）。 }
+function LaunchPresentationSeamOK(const AStripped: string): Boolean;
+begin
+  Result := (CountSubStr(AStripped, 'Sess.ApplyClipboard(') >= 1) and
+    (CountSubStr(AStripped, 'Sess.ApplyStatusLine(') >= 1) and
+    (CountSubStr(AStripped, 'Sess.ConfigureStatusCommand(') >= 1) and
+    (CountSubStr(AStripped, 'ApplyClipboard(cs') = 0) and
+    (CountSubStr(AStripped, 'ApplyStatusLine(slm') = 0) and
+    (CountSubStr(AStripped, 'ConfigureStatusCommand(' + '''') = 0) and
+    (CountSubStr(AStripped, 'ResolvePresentation(ACfgObj)') >= 1);
 end;
 
 { 门测自证：白名单逻辑本身能拦深单元（非空断言，防门测恒绿）。 }
@@ -371,6 +402,45 @@ begin
   CheckTrue(Pos('code888.tui.launch.LaunchTui', LStripped) > 0, 'thin forward to launch');
 end;
 
+{ t13r：装配点源文本上「呈现配置注入缝」判据自证（防门测恒绿）。三段分别是
+  本刀真形状、写死缺省的旧形状（= t13r 修掉的原状）、以及什么都没调的形状。 }
+procedure TestLaunchPresentationSeamCatchesLiteral;
+begin
+  CheckTrue(LaunchPresentationSeamOK('  LPres := ResolvePresentation(ACfgObj);' + #10 +
+    '  Sess.ConfigureStatusCommand(LPres.LineCommand, GetCwd, LPres.LineRefreshSec);' + #10 +
+    '  Sess.ApplyClipboard(LPres.Clipboard);' + #10 +
+    '  Sess.ApplyStatusLine(LPres.LineMode, LPres.LineItems, LPres.LinePadding);'),
+    'record-shaped seam accepted');
+  CheckFalse(LaunchPresentationSeamOK('  Sess.ConfigureStatusCommand('''', GetCwd, 10);' + #10 +
+    '  Sess.ApplyClipboard(csAuto);' + #10 +
+    '  Sess.ApplyStatusLine(slmBuiltin, nil, 0);'),
+    'hardcoded defaults intercepted');
+  CheckFalse(LaunchPresentationSeamOK('  Sess.ApplyClipboard(LPres.Clipboard);'),
+    'resolve never called -> rejected');
+end;
+
+{ t13r：真源文本上跑同一条判据（读不到源文件即红，不静默放行）。 }
+procedure TestLaunchPresentationSeam;
+var
+  LPath, LText, LStripped: string;
+begin
+  LPath := FindLaunchSource;
+  if LPath = '' then
+  begin
+    CheckTrue(False, 't13r: launch source found');
+    Exit;
+  end;
+  try
+    LText := ReadFileText(LPath);
+  except
+    CheckTrue(False, 't13r: launch source readable: ' + LPath);
+    Exit;
+  end;
+  LStripped := StripPascalComments(LText);
+  CheckTrue(LaunchPresentationSeamOK(LStripped),
+    't13r: launch injects presentation cfg, not hardcoded defaults');
+end;
+
 { t18b 聚合实现见上 const 清单；下为路径解析与门测（复用 Exists/ReadFileText/
   StripPascalComments/CountSubStr 单遍扫描零二次拷贝；失败即红）。 }
 
@@ -459,6 +529,8 @@ begin
   T.Test('t08 facade uses whitelist', @TestFacadeUsesWhitelist);
   T.Test('t08 facade no deep direct', @TestFacadeNoDeepDirect);
   T.Test('t08 facade narrow surface', @TestFacadeNarrowSurface);
+  T.Test('t13r launch presentation seam catches literal', @TestLaunchPresentationSeamCatchesLiteral);
+  T.Test('t13r launch presentation seam wired', @TestLaunchPresentationSeam);
   T.Test('t18b 29 lpr gates aggregated', @TestTuiGates27Lpr);
   T.Test('t18b 3 helper units aggregated', @TestTuiGateHelpers3);
   if not T.Run then
