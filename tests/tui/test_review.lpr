@@ -232,6 +232,42 @@ begin
   ReviewClose(S);
 end;
 
+{ t13g：光标 hunk → 展平行下标的换算。`S.Cursor` 是 hunk 下标，overlay 画的
+  是展平行下标（一个 hunk = 1 行头 + N 行差异正文）——两者只在「光标 hunk 之前
+  每个 hunk 都没有正文」时碰巧相等。TwoHunks 的形状正好：hunk0 带 3 行正文，
+  所以 hunk1 的头在**第 4 行**，而旧代码按 `I = S.Cursor` 比较高亮到了**第 1 行**
+  （hunk0 的一条差异正文上）。断言换算值，也断言「换算出来的那行真的带 '>'」。 }
+procedure TestCursorRowMapping;
+var
+  S: TReviewState;
+  Rows: TStringArray;
+begin
+  ReviewOpen(S, TwoHunks, True);
+  { hunk0：行 0 = 头，行 1..3 = 3 行正文；hunk1：行 4 = 头，行 5..6 = 2 行。
+    '>' 标记是 ReviewRenderRows **按当时的 Cursor 烤进行文本**的，所以每换一次
+    光标都要重算 Rows——第一版漏了这一步，Rows 还停在 Cursor=0。 }
+  S.Cursor := 0;
+  Rows := ReviewRenderRows(S);
+  CheckEqual(7, Length(Rows), 'two hunks expand to seven rows');
+  CheckEqual(0, ReviewCursorRow(S), 'cursor at first hunk header');
+  CheckTrue(Pos('>', Rows[0]) = 1, 'first hunk row carries the cursor mark');
+  S.Cursor := 1;
+  Rows := ReviewRenderRows(S);
+  CheckEqual(4, ReviewCursorRow(S), 'cursor at second hunk = row 4, not row 1');
+  CheckTrue(Pos('>', Rows[4]) = 1, 'row 4 carries the cursor mark');
+  CheckTrue(Pos('>', Rows[1]) = 0, 'row 1 (a diff line) does not');
+  { 越界光标 → -1（渲染侧按 0 处理并不高亮） }
+  S.Cursor := 99;
+  CheckEqual(-1, ReviewCursorRow(S), 'cursor past last hunk -> -1');
+  S.Cursor := -1;
+  CheckEqual(-1, ReviewCursorRow(S), 'negative cursor -> -1');
+  { 无 hunk → -1（展平行只有 '(no changes)' 一行，不是光标行） }
+  ReviewClose(S);
+  ReviewOpen(S, [], True);
+  CheckEqual(-1, ReviewCursorRow(S), 'no hunks -> -1');
+  ReviewClose(S);
+end;
+
 procedure TestRenderRowsEmpty;
 var
   S: TReviewState;
@@ -459,6 +495,7 @@ begin
   T.Test('review reverse reject-all swaps', @TestReverseRejectAllSwaps);
   T.Test('review reverse partial', @TestReversePartial);
   T.Test('review render rows', @TestRenderRows);
+  T.Test('cursor hunk -> row mapping (t13g)', @TestCursorRowMapping);
   T.Test('review render rows empty', @TestRenderRowsEmpty);
   T.Test('review render rows cap', @TestRenderRowsCap);
   T.Test('review preview roles', @TestPreviewRoles);

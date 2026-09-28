@@ -101,6 +101,13 @@ function ReviewKey(var S: TReviewState; AKey: TReviewKey): Boolean;
 function ReviewReversePatch(const S: TReviewState): string;
 { overlay 行（unified 渲染 + 光标/选择标记；截帽 marker） }
 function ReviewRenderRows(const S: TReviewState): TStringArray;
+{ 光标 hunk 在展平行数组里的下标（纯函数，与 ReviewRenderRows 逐行同构，
+  含 kReviewMaxRows 行帽）。**这是两个索引空间之间的唯一换算**：
+  `S.Cursor` 是 **hunk 下标**，而 overlay 画的是**展平行下标**（一个 hunk = 1 行
+  头 + N 行差异正文），两者只在「光标 hunk 之前每个 hunk 都没有正文」时碰巧
+  相等——一旦前面任一 hunk 带正文，光标高亮就落到别的行上。返回 -1 = 光标越界
+  或无 hunk（渲染侧按 0 处理并不高亮）。 }
+function ReviewCursorRow(const S: TReviewState): Integer;
 { hunk 身份抽取（纯构造；const 零拷贝）。 }
 function ReviewHunkIdOf(const H: TReviewHunk): TReviewHunkId;
 { 身份相等（文件对 + 新旧起止/计数全等；正文差异不影响身份）。 }
@@ -279,6 +286,33 @@ begin
   begin
     SetLength(Result, 1);
     Result[0] := '(no changes)';
+  end;
+end;
+
+function ReviewCursorRow(const S: TReviewState): Integer;
+var
+  I, J, N: Integer;
+begin
+  { 与 ReviewRenderRows 逐行同构：每 hunk 先占 1 行头，再占 N 行正文，
+    每次占用前都查 kReviewMaxRows 行帽。两处若不同构，这里算出的行号就会
+    指到展平行数组之外——所以刻意写成同形而不是「复用」后者。 }
+  Result := -1;
+  if Length(S.Hunks) = 0 then
+    Exit;
+  N := 0;
+  for I := 0 to High(S.Hunks) do
+  begin
+    if N >= kReviewMaxRows then
+      Break;
+    if I = S.Cursor then
+      Exit(N);
+    Inc(N);
+    for J := 0 to High(S.Hunks[I].Lines) do
+    begin
+      if N >= kReviewMaxRows then
+        Break;
+      Inc(N);
+    end;
   end;
 end;
 

@@ -74,7 +74,7 @@ const
 function ModalGeom(AScrollX, AScrollW, AScrollBottom, AScrollY: Integer;
   AMaxW, AMaxVisible, AContentN: Integer): TModalGeom;
 var
-  LVis: Integer;
+  LVis, LAvail: Integer;
 begin
   Result.BoxW := AScrollW;
   if Result.BoxW > AMaxW then
@@ -91,6 +91,17 @@ begin
     LVis := AMaxVisible;
   if LVis < 0 then
     LVis := 0;
+  { t13g：按**可用高度**再钳一道。`Y := Bottom - BoxH - 1` 只在 BoxH 装得下时
+    才保证 Y ≥ ScrollY；装不下时钳 Y 会让整框**下溢**，底部的动作行被静默裁掉
+    （矮终端最明显：AMaxVisible 9 + chrome 6 = 15 行，而 short 布局的
+    scrollback 可用高只有个位数）。这里先把内容行数收到装得下为止。 }
+  LAvail := AScrollBottom - AScrollY - 1;
+  if LVis + kModalChromeH > LAvail then
+  begin
+    LVis := LAvail - kModalChromeH;
+    if LVis < 0 then
+      LVis := 0;
+  end;
   Result.ViewH := LVis;
   Result.NeedScroll := AContentN > LVis;
   Result.BoxH := LVis + kModalChromeH;

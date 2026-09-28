@@ -280,11 +280,37 @@ begin
   B.Free;
 end;
 
+procedure TestGeomShortScreen;
+var
+  L: TModalGeom;
+begin
+  { t13g：按可用高度钳制。ScrollY=10 / Bottom=23 ⇒ 可用 12；AMaxVis 9
+    （+chrome 6 = 15）装不下 ⇒ 收到 ViewH=6，框不再下溢、动作行不被裁。 }
+  L := ModalGeom(0, 80, 23, 10, 56, 9, 30);
+  CheckEqual(6, L.ViewH, 'view clamped to available height');
+  CheckEqual(12, L.BoxH, 'boxh = clamped view + chrome');
+  CheckTrue(L.Y >= 10, 'box top within scrollback');
+  CheckTrue(L.Y + L.BoxH - 1 <= 23, 'box bottom within scrollback');
+  { 装得下时逐字节不变（t13f 的补全面板形状：ScrollY=0/Bottom=24） }
+  L := ModalGeom(0, 80, 24, 0, 56, 8, 10);
+  CheckEqual(8, L.ViewH, 'fits: view untouched');
+  CheckEqual(14, L.BoxH, 'fits: boxh untouched');
+  CheckEqual(9, L.Y, 'fits: y untouched');
+  { 极端：可用高 < chrome ⇒ ViewH 归 0，不出负数、不崩 }
+  L := ModalGeom(0, 80, 14, 10, 56, 9, 30);
+  CheckTrue(L.ViewH >= 0, 'degenerate avail -> view >= 0');
+  CheckEqual(6, L.BoxH, 'degenerate avail -> boxh = chrome only');
+  { 内容为 0 不受高度钳制影响 }
+  L := ModalGeom(0, 80, 23, 10, 56, 9, 0);
+  CheckEqual(0, L.ViewH, 'empty content -> view 0');
+end;
+
 var
   T: TTestSuite;
 begin
   C := TuiScrollCtrl.Create;
   T := TTestSuite.Create('code888 tui modal (MODAL)');
+  T.Test('geom clamps to available height (t13g)', @TestGeomShortScreen);
   T.Test('list top edge-hug (t13f)', @TestListTop);
   T.Test('completion panel scrolls (t13f)', @TestCompletionPanelScrolls);
   T.Test('geom center/bottom/cap', @TestGeomCenter);

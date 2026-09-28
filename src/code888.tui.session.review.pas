@@ -177,7 +177,7 @@ procedure TReviewCtl.RenderOverlay(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 var
   Rows: TStringArray;
-  LRow, I, LShow, LMaxVis, LAvail: Integer;
+  LRow, I, LShow, LMaxVis, LAvail, LCur, LTop: Integer;
   LG: TModalGeom;
   LHint: string;
 begin
@@ -203,13 +203,21 @@ begin
   LShow := System.Length(Rows);
   if LShow > LG.ViewH then
     LShow := LG.ViewH;
-  for I := 0 to LShow - 1 do
+  { t13g：`FReview.Cursor` 是 **hunk 下标**，而这里画的是**展平行下标**。
+    原来两者直接比，只在「光标 hunk 之前每个 hunk 都没有正文」时碰巧相等；
+    一旦前面任一 hunk 带差异正文，光标高亮就落到别的行上，而且滚动条
+    偏移恒 0 ⇒ 400 个 hunk 时 `j` 键往下走，光标行直接跑出视口。 }
+  LCur := SessionViewReviewCursorRow(FReview);
+  if LCur < 0 then
+    LCur := 0;
+  LTop := ModalListTop(LCur, LShow, System.Length(Rows));
+  for I := LTop to LTop + LShow - 1 do
   begin
     SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, Rows[I], LG.ContentW,
-      I = FReview.Cursor, False, FTheme);
+      I = LCur, False, FTheme);
     Inc(LRow);
   end;
-  ModalRenderTrack(ABuf, LG, System.Length(Rows), 0, FTheme);
+  ModalRenderTrack(ABuf, LG, System.Length(Rows), LTop, FTheme);
   { 脚注单源见 session.view（ReviewHint 纯函数：消息直显/决策映射）。 }
   LHint := SessionViewReviewHint(FReview.Message, FReview.Decision);
   ModalRenderFooter(ABuf, LG, LHint, False, FTheme);

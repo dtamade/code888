@@ -35,6 +35,9 @@ function SessionViewReviewReversePatch(const S: TReviewState): string;
 
 function SessionViewReviewRenderRows(const S: TReviewState): TStringArray;
 
+{ 光标 hunk → 展平行下标（t13g；两个索引空间之间的唯一换算）。 }
+function SessionViewReviewCursorRow(const S: TReviewState): Integer;
+
 function SessionViewReviewTranscript(const AMsgs: array of TMessage;
   AMaxLines: Integer): TStringArray;
 
@@ -95,6 +98,11 @@ end;
 function SessionViewReviewRenderRows(const S: TReviewState): TStringArray;
 begin
   Result := ReviewRenderRows(S);
+end;
+
+function SessionViewReviewCursorRow(const S: TReviewState): Integer;
+begin
+  Result := ReviewCursorRow(S);
 end;
 
 function SessionViewReviewTranscript(const AMsgs: array of TMessage;

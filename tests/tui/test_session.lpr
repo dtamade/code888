@@ -6458,9 +6458,99 @@ begin
   end;
 end;
 
-{ 错误映射：非仓/打开失败/空根/nil 桥全收敛行内诊断 }
-procedure TestReviewDiffErrors;
+{ t13g 端到端：光标的「>」标记与焦点高亮必须落在**同一行**。
+  '>' 由 ReviewRenderRows 按 **hunk 下标**烤进行文本，渲染侧的焦点样式按
+  **展平行下标**上色——两个索引空间。对错了不会报错，只会让标记和高亮分家：
+  光标在第 2 个 hunk 时，'>' 在第 3 行、焦点样式却画在第 1 行（前一 hunk 的
+  一条差异正文上）。纯函数门测（test_review 的 cursor hunk -> row mapping）
+  绿不代表接线对了，这条走真渲染面。 }
+procedure TestReviewCursorRowAlign;
 var
+  Sess: TuiSession;
+  F: TFakeRuntimePort;
+  RI: IWorkspaceRead;
+  H: TWorkspaceDiffHunkArray;
+  B: TBuffer;
+  Th: TTuiTheme;
+  FStyle: TStyle;
+  S: string;
+  I, X, RMark, RFocus: Integer;
+  C: PCell;
+  HasFocus: Boolean;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  FStyle := ThemeStyleFocus(Th);
+  { 两个 hunk 各带 2 行正文 → 展平行 0..5：行 0/3 是 hunk 头，
+    行 1,2/4,5 是差异正文。hunk1 的头在**第 3 行**。 }
+  System.SetLength(H, 2);
+  H[0].FileOld := 'p.txt'; H[0].FileNew := 'p.txt';
+  H[0].OldStart := 1; H[0].OldCount := 2;
+  H[0].NewStart := 1; H[0].NewCount := 2;
+  H[0].Header := '@@ -1,2 +1,2 @@';
+  System.SetLength(H[0].Lines, 2);
+  H[0].Lines[0] := ' ctx';
+  H[0].Lines[1] := '-old';
+  H[1].FileOld := 'q.txt'; H[1].FileNew := 'q.txt';
+  H[1].OldStart := 7; H[1].OldCount := 2;
+  H[1].NewStart := 7; H[1].NewCount := 2;
+  H[1].Header := '@@ -7,2 +7,2 @@';
+  System.SetLength(H[1].Lines, 2);
+  H[1].Lines[0] := ' ctx2';
+  H[1].Lines[1] := '-old2';
+  Sess := TuiSession.Create(Th);
+  F := TFakeRuntimePort.Create;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  try
+    RI := F as IWorkspaceRead;
+    F.FakeDiffOk := True;
+    F.FakeDiffHunks := H;
+    Sess.SetSnapshot(MakeSnap('review align probe'));
+    Sess.SetWorkRoot(PathJoin2(GetTempDir, 'code888-t13g-root'));
+    Sess.SetWorkspaceRead(RI);
+    Sess.OpenReviewDiff;
+    CheckTrue(Sess.ReviewOpen, 'review opens');
+    CheckEqual(6, Sess.ReviewRowCount, 'two hunks x (header + 2) = 6 rows');
+    { 光标下移一个 hunk → 落在展平行 3，不是 1 }
+    Sess.ReviewKeyEvent(rkDown, Fx);
+    Sess.Render(B);
+    RMark := -1;
+    RFocus := -1;
+    for I := 0 to B.Height - 1 do
+    begin
+      S := RowAsString(B, I);
+      HasFocus := False;
+      for X := 0 to B.Width - 1 do
+      begin
+        C := B.CellAt(X, I);
+        if (C <> nil) and ColorEquals(C^.Fg, FStyle.Fg) and
+           ColorEquals(C^.Bg, FStyle.Bg) then
+        begin
+          HasFocus := True;
+          Break;
+        end;
+      end;
+      if HasFocus then
+        RFocus := I;
+      if (RMark < 0) and (Pos('>[', S) > 0) and (Pos('q.txt', S) > 0) then
+        RMark := I;
+    end;
+    CheckTrue(RMark >= 0, 'cursor mark on the q.txt hunk header');
+    CheckTrue(RFocus >= 0, 'some row painted in focus style');
+    CheckEqual(RMark, RFocus,
+      'cursor mark and highlight on the same row (was: mark row 3, focus row 1)');
+  finally
+    B.Free;
+    Sess.Free;
+    { F 由 RI 这个接口引用持有——**不要 F.Free()**：先 Free 再让接口归零
+      就是拿已释放的对象去减引用计数，FPC 抛 EInvalidPointer（实测整条套件
+      在这里中止）。同款测试一律把 F 的所有权交给接口。 }
+    RI := nil;
+  end;
+end;
+
+{ 错误映射：非仓/打开失败/空根/nil 桥全收敛行内诊断 }
+procedure TestReviewDiffErrors;var
   Sess: TuiSession;
   F: TFakeRuntimePort;
   RI: IWorkspaceRead;
@@ -6932,6 +7022,7 @@ begin
   T.Test('effect count integrity (B3a)', @TestEffectCountIntegrity);
   T.Test('todo subview nav (B4)', @TestTodoSubviewNav);
   T.Test('review diff via bridge (t15)', @TestReviewDiffViaBridge);
+  T.Test('review cursor mark/highlight align (t13g)', @TestReviewCursorRowAlign);
   T.Test('review diff errors (t15)', @TestReviewDiffErrors);
   T.Test('review diff throw (t15)', @TestReviewDiffThrow);
   T.Test('review restore ok (t15)', @TestReviewRestoreOk);
