@@ -21,12 +21,25 @@
   不移动 cell、不改变布局（布局动画成本 > 收益，拒绝——LAYOUT.md §1）。
 - 时钟 = AppLoop OnTick（与选区 §7.2 同一注入源）；动画推进函数纯：
   `TMotionFrame(tick: QWord; period: Double; phase: Double) → t ∈ [0,1]`。
+- **节拍（t13d 实测补齐，2026-09-28）**：时钟源 ≠ 帧节拍。动画门开
+  （`AnimationsEnabled ∧ TuiTurnActive(Status.State)`）时 `TuiAppLoop.Render`
+  向 core 布一帧请求（`TApp.RequestAnimationFrame`），轮询超时落到
+  `CODE888_TUI_TICK_ANIM_MS = 1000 div kMotionFps = 66ms`；门关即断链，回落
+  `CODE888_TUI_TICK_IDLE_MS = 2000ms`。**不变式：节拍 ≥ 标称 fps**——步长一旦
+  整除 shimmer(2s)/breathing(1s) 周期，两个连续场会永久停在相位 0
+  （66ms × 15 = 990µs，刻意不整除）。此前无任何东西布请求，节拍塌到 2000ms，
+  实测 spinner 每 2s 倒跳 2 格、shimmer/呼吸恒为相位 0；机制与证据见
+  PERFORMANCE.md §4.2.1。
 - **预算**：动画行数上限 `kMotionMaxRows = 8`；帧率上限 `kMotionFps = 15`
   （grok 默认 30fps「smoother but more CPU」——我们预算更紧，config.rs 对照）；
   动画总成本 ≤ 渲染预算 20%（PERFORMANCE.md 约束）。
 - **交互优先**：选区激活/scrollback 焦点 → 动画暂停（或降到 4fps）；
-  动画行不遮挡光标。
+  动画行不遮挡光标。⚠ **未接线**：`SessionViewAnimGate` 当前只读
+  `AnimEnabled ∧ ¬ScrollDrag ∧ TurnActive` 三项，**不含选区**；本条与 §5
+  「选区激活 → 全动画暂停」均尚未实现（见 §1.5）。
 - **可关**：`/animations`（或 config）；关闭时退化为静态样式/字符提示。
+  门谓词已接线（关 → 不布帧请求，空闲 CPU 回到 0.5 tick/s），但 `/animations`
+  命令本身尚未落地。
 
 ### 1.2 颜色缓动基础设施（core 反哺候选）
 
@@ -59,7 +72,23 @@ TMotionPalette = record  ... end;
 
 - 动画行 = 每帧重算该行样式并写 buffer（S5 行缓存按帧失效）；
   静态行零成本。
-- `kMotionMaxRows=8` 超限 → 最老动画行立即定格（不排队、不抢占）。
+- `kMotionMaxRows=8` 超限 → 最老动画行立即定格（不排队、不抢占）。⚠ **未接线**：
+  判据 `MotionFrameOK(AActiveRows)`（及旧名转发 `MotionBudgetOK`）在
+  `src/` 内**零调用点**，是死代码；且「动画行数」的计数面尚不存在（状态行是
+  单行固定动画，不经过逐行预算）。见 §1.5。
+- 实测代价（`probe_cost`，40 条消息深 scrollback，`Sess.Render` +
+  `TLoopRenderCache.Store`）：152×36 **0.92ms/帧**、200×50 **1.61ms/帧**
+  → 66ms 节拍折合单核 1.4% / 2.4%。
+
+### 1.5 已知缺口（文档先行、实现未跟上，2026-09-28 核对）
+
+| 条目 | 文档位置 | 现状 | 证据 |
+|------|----------|------|------|
+| 动画节拍 | §1.1 | ✅ 已接线（t13d） | PERFORMANCE.md §4.2.1 |
+| 行数预算冻结 | §1.1 / §1.4 | ❌ 死代码 | `MotionFrameOK` 在 `src/` 零调用点 |
+| 选区激活 → 动画暂停 | §1.1 / §5 | ❌ 未实现 | `SessionViewAnimGate` 无选区入参 |
+| `/animations` 命令 | §1.1 | ❌ 未落地 | 门谓词已接线，命令面无 |
+| 呼吸光标周期 1s | §1.3 | ⚠ 相位量化混叠风险 | 相位经 `Trunc(sec×fps)` 量化成帧号再取 `frac(idx/周期帧)`；整秒节拍必冻结（66ms 已规避，改节拍需复核） |
 
 ## 2. 代码高亮块优化
 

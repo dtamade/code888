@@ -22,6 +22,7 @@ uses
   code888.tui.theme,
   code888.tui.session,
   code888.tui.session.state,
+  code888.tui.app.status,
   code888.tui.port,
   code888.tui.loop.services,
   code888.version;
@@ -118,6 +119,11 @@ var
   Snap: TSessionSnapshot;
 begin
   inherited OnInit;
+  { t13d 动画节拍：core AnimTickInterval 默认 33ms（≈30fps），与本仓动画
+    标称 15fps 不匹配。单一取 1000 div CODE888_MOTION_FPS（66ms）——节拍
+    ≥ 标称 fps 的不变式，且不多画（grok AnimationConfig::tick_interval
+    同式 1000/fps）。只在动画门开时经 RequestAnimationFrame 生效。 }
+  AnimTickInterval := CODE888_TUI_TICK_ANIM_MS;
   if (FBridge <> nil) and FBridge.PollSnapshot(Snap) then
   begin
     FSession.SetSnapshot(Snap);
@@ -140,6 +146,20 @@ end;
 
 procedure TuiAppLoop.Render(var Frame: TFrame);
 begin
+  { t13d 动画续帧：三仓同构动作（codex status_indicator_widget 在自己
+    render 末尾 schedule_frame_in(32ms)；opencode spinner 定时器戳
+    requestRender；grok-build schedule_tick 自续 animation_tick 臂）——
+    core 已备好公开的 RequestAnimationFrame/AHasWork 钩子，code888 此前
+    一次没调，节拍遂塌到空闲轮询 2000ms。
+    放在 Render 而非 OnTick：DispatchNoneStep 的次序是 DispatchTick →
+    ConsumeAnimationRequest，tick 内布的请求会被同一轮立刻消费掉，下一次
+    NextPollTimeout 读到的仍是 AHasWork=False。
+    门关（动画开关关 / turn 结束）即不再布请求 → AHasWork=False → core
+    回落 CODE888_TUI_TICK_IDLE_MS，空闲 0.5/s 不变（grok TickDemand::None
+    不续期、opencode dropLive 停表，同一语义）。 }
+  if (FSession <> nil) and FSession.AnimationsEnabled and
+     TuiTurnActive(FSession.State.Status.State) then
+    RequestAnimationFrame;
   { S45 空闲帧跳过：画面未变则零拷贝清脏（core DiffInto 未脏行跳过 →
     零补丁零输出）；overlay 每帧重设。 }
   if not FCache.ShouldRepaint(FSession,

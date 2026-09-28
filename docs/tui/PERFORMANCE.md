@@ -124,7 +124,37 @@
 **机制（S45 空闲帧跳过，现行 `loop.services.TLoopRenderCache.TryIdleSkip`＋t13b）**：core 帧模型是固定 cadence（空闲 200ms poll 超时 tick）+ 每帧 `Reset` 全 buffer + `DiffInto` 行级 diff——空闲帧若全量重渲染，每帧 ~11ms CPU（全布局+全面板+diff）。现行让**重渲染只在「画面可能变了」时发生**：
 （1）外部输入（HandleEvent）（2）镜像快照/优化结果推新（OnTick）（3）终端尺寸变化（4）`running` 动画时钟（spinner/shimmer）。其余空闲帧只清 `DirtyRows`（`TryIdleSkip` 零整屏 `Move`，零拷贝）→ EndFrame `DiffInto` 走「未脏行跳过」快速路径 → **零补丁零输出**（`TryReplay` 整屏 `Move` 仅兼容保留供存量门测，生产空闲走 `TryIdleSkip`）。图片在屏时禁重放（重放帧无法恢复 FCurr 的图片占位，会误判删除），图片挂屏期间每帧重渲（画面正确优先）。
 
-**对照**：grok-build 固定 cadence 全屏 cell diff（空闲也逐 cell 扫）；我们「事件驱动重渲 + 空帧零成本」——空闲 CPU 从「每帧全量渲染」降到「memcpy + 零补丁」，结构性优于。动画是纯时间函数（`AnimFrame = FNowSeconds × kMotionFps`），不依赖 tick 逐帧推进，运行时由 33ms 动画帧驱动，不牺牲动画平滑度。
+**对照**：grok-build 固定 cadence 全屏 cell diff（空闲也逐 cell 扫）；我们「事件驱动重渲 + 空帧零成本」——空闲 CPU 从「每帧全量渲染」降到「memcpy + 零补丁」，结构性优于。动画是纯时间函数（`AnimFrame = FNowSeconds × kMotionFps`），不依赖 tick 逐帧推进；运行时由 `CODE888_TUI_TICK_ANIM_MS = 66ms` 动画帧驱动（1000 div `kMotionFps`），见 §4.2.1。
+
+### 4.2.1 t13d 动画续帧（2026-09-28）：上一行的「33ms 动画帧驱动」一直是假的
+
+**挂账**：`§4.2` 与 ROADMAP 2026-08-15 条目自 2026-08-15 起写着「运行时由 33ms 动画帧驱动，不牺牲动画平滑度」。**当时没有任何东西在驱动动画帧**。code888 一次没调 core 的 `TApp.RequestAnimationFrame`，core 的 `NextPollTimeout` 里 `AHasWork` 恒 `False`，于是一路回落到 `IdleTickMs = CODE888_TUI_TICK_IDLE_MS = 2000`。
+
+**实测（真 `TuiAppLoop` + 真 `TLoopStatePump.PumpSnapshot` 灌 running 态，复刻 core `Render→Poll→tick` 主循环）**：
+
+| 场景 | 改前 poll | 改前采样步长 | 改后 poll | 改后采样步长 |
+|------|----------|--------------|----------|--------------|
+| turn 在飞·动画开 | 2000ms | 30 帧 | **66ms** | 0.95 帧/拍 |
+| turn 在飞·动画关 | 2000ms | 30 帧 | 2000ms | 30 帧（门关，不布请求） |
+| idle 会话·动画开 | 2000ms | 30 帧 | 2000ms | 30 帧（`TurnActive=False`，不布请求） |
+
+**为什么 30 帧是致命的**：`kMotionFps = 15`，采样步长 `2000ms × 15 ÷ 1000 = 30 帧`，而 shimmer 周期正是 `2s × 15 = 30 帧`、breathing 周期 `1s × 15 = 15 帧` —— 步长**恰好整除两个周期**。`MotionFrame` 取 `frac(AFrame / 周期帧数)`，于是两个连续场**永久停在相位 0**（shimmer 不扫、呼吸光标恒暗），spinner `30 mod 8 = 6` ≡ 每 2 秒**倒跳 2 格**。这是「相位量化混叠」，与帧率无关：任何整秒节拍都会让 1s 周期场冻结。
+
+**修法（三仓同构，择优见下）**：动画自己排下一帧，节拍由动画标称 fps 定。
+
+- codex：`status_indicator_widget.rs:243-247` 在自己 `render` 末尾 `schedule_frame_in(32ms)`；`select!` 里**没有 timeout 分支**，全 Pending 就挂起。
+- opencode：`spinner.tsx` 自带 interval 定时器（40/80ms），到点只做「帧号 +1」与 `requestRender()`；重排用 `nextDueAt = now + interval`（now 是**实际唤醒时刻**）→ **迟到丢时间不追帧**，动画不可能倒跳。
+- grok-build：`event_loop.rs:3048-3062` `schedule_tick` 自续 `animation_tick` 臂；`TickDemand::{None,Slow,Fast}` 三档，turn 活跃（`!session.state.is_idle()`）拉满 Fast；基式 `1000 / animation.fps`。注释写死不变式：**「slow ticks sample every shimmer frame」**。
+
+**采纳 core 既有公开钩子** `TApp.RequestAnimationFrame`（等价 opencode `requestRender` / codex `schedule_frame_in` / grok `schedule_tick`），不动 core、不开 worktree：`TuiAppLoop.Render` 在动画门开（`AnimationsEnabled ∧ TuiTurnActive(Status.State)`）时布一帧请求；`OnInit` 把 `AnimTickInterval` 从 core 默认 33ms 调成 `CODE888_TUI_TICK_ANIM_MS = 1000 div kMotionFps = 66ms`。
+
+**布点必须在 `Render` 而非 `OnTick`**：core `DispatchNoneStep` 的次序是 `DispatchTick → FTick.SetLastTick → ConsumeAnimationRequest`，tick 内布的请求会被**同一轮立刻消费**，下一次 `NextPollTimeout` 读到的仍是 `AHasWork=False`。codex 把 `schedule_frame_in` 放在 render 末尾，同一机理。
+
+**拒绝的备选**：`LoopArbitrateTick` 加第四档。`TickInterval` 回答的是「固定工作（滚动 16ms / 重试 250ms）的节拍下限」，动画是正交的「此刻有帧要推进」信号，core 已用 `AHasWork` 精确建模；加档还会在用户关掉动画时照样付 15 次/秒的帧代价。
+
+**代价实测**（`probe_cost`，40 条消息深 scrollback，`Sess.Render` + `TLoopRenderCache.Store`）：152×36 **0.92ms/帧**、200×50 **1.61ms/帧** → 66ms 节拍折合单核 **1.4% / 2.4%**，远低于滚动档 16ms（62.5 帧/秒）的既有开销包络。空闲档不受影响：门关即回落 2000ms，`check-idle-cpu` 的 0.1% 关闸结论继续成立。
+
+**门测**：`tests/tui/test_loop.lpr` `anim frame cadence (t13d)`（41 目标）—— 锁 `AnimTickInterval = 66`、`66 × 15 mod 1000 ≠ 0`（不整除帧周期）、turn 活跃时 poll = 66 且布请求、动画开关关 / turn 结束时不布且 poll 回 2000ms。**负例实测**：摘掉 `Render` 里的布点 → 40 passed / 1 failed。
 
 ## 4.3 five-phase 门测阈值（t00 基线＋t18b 聚合断言；Plan §10/§13 可执行口径）
 

@@ -35,6 +35,7 @@ uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
   nextpas.core.tui.event,
+  nextpas.core.tui.terminal,
   nextpas.core.tui.style,
   tuitest.fakeport;
 
@@ -1535,6 +1536,11 @@ type
     procedure FireTick;
     { 首帧初始化（受保护方法；cracker 开可见性，供折叠态注回等一次性缝直驱） }
     procedure FireInit;
+    { t13d 动画续帧直驱：Render 是动画请求的布点（core DispatchNoneStep 的
+      DispatchTick→ConsumeAnimationRequest 次序决定请求不能布在 tick 里） }
+    procedure FireRender(var AFrame: TFrame);
+    { core 轮询超时决策直驱（TApp 受保护方法） }
+    function PollTimeoutMs: Integer;
   end;
 
 procedure TLoopEventCracker.FireEvent(const Ev: TEvent);
@@ -1550,6 +1556,16 @@ end;
 procedure TLoopEventCracker.FireTick;
 begin
   inherited OnTick;
+end;
+
+procedure TLoopEventCracker.FireRender(var AFrame: TFrame);
+begin
+  inherited Render(AFrame);
+end;
+
+function TLoopEventCracker.PollTimeoutMs: Integer;
+begin
+  Result := inherited NextPollTimeout;
 end;
 
 function TTestFoldPort.TakeFoldIds: TuiFoldIdArray;
@@ -2141,6 +2157,102 @@ begin
   end;
 end;
 
+{ t13d 动画续帧节拍：动画门开（动画开关 ∧ turn 活跃）时 Render 向 core 布
+  一帧请求，轮询超时随之从空闲 2000ms 落到 CODE888_TUI_TICK_ANIM_MS(66ms)；
+  门关（turn 结束 / 动画开关关）不再布，空闲 0.5/s 不变。
+  回归锁：改前 PollTimeoutMs 恒 2000 → 采样步长 30 帧，恰好整除 shimmer(30)
+  与 breathing(15) 周期，两个连续场永久停在相位 0、spinner 每 2s 倒跳 2 格。 }
+{ 每个场景一套新 loop：core 的 DispatchNoneStep 每 tick 消费掉一帧请求
+  （TApp.ConsumeAnimationRequest 是 private，cracker 开不了可见性），
+  复用同一 loop 会让上一次的请求永远挂着、PollTimeoutMs 停在 66ms。 }
+procedure AnimCadenceCase(const ASnapState: string; AAnimOn: Boolean;
+  out AArmed: Boolean; out APollMs: Integer);
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fake: TFakeRuntimePort;
+  RunIf: IRuntimePort;
+  Lp: TLoopEventCracker;
+  Snap: TSessionSnapshot;
+  Frame: TFrame;
+  B: TBuffer;
+  P0: Integer;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(IRuntimePort, RunIf), 'anim run port QI');
+  Lp := TLoopEventCracker.Create(Sess, RunIf, Th);
+  RunIf := nil;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 40), TCell(CELL_EMPTY));
+  try
+    Lp.FireInit;
+    FillLoopSnapWithMsg(Snap, 's-anim');
+    Snap.State := ASnapState;
+    Fake.PreloadedSnap := Snap;
+    Fake.ServePreloaded := True;
+    Sess.AnimationsEnabled := AAnimOn;
+    Lp.FireTick;
+    P0 := Lp.PendingAnimationRequests;
+    Frame := Default(TFrame);
+    Frame.Buffer := B;
+    Frame.Area := TRect.Make(0, 0, 200, 40);
+    Lp.FireRender(Frame);
+    AArmed := Lp.PendingAnimationRequests > P0;
+    APollMs := Lp.PollTimeoutMs;
+  finally
+    B.Free;
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestAnimFrameCadence;
+var
+  Armed: Boolean;
+  PollMs, LStep: Integer;
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Lp: TLoopEventCracker;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TLoopEventCracker.Create(Sess, nil, Th);
+  try
+    Lp.FireInit;
+    CheckEqual(Int64(CODE888_TUI_TICK_ANIM_MS), Int64(Lp.AnimTickInterval),
+      'anim tick = 1000/kMotionFps (66ms, not core default 33)');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+  { 节拍 ≥ 标称 fps 的不变式：66ms × 15fps = 0.99 帧/拍，不整除任何周期。
+    改前 poll 恒 2000ms → 步长 30 帧，恰好整除 shimmer(30) 与
+    breathing(15) 两个周期，两个连续场永久停在相位 0。 }
+  LStep := (CODE888_TUI_TICK_ANIM_MS * CODE888_MOTION_FPS) div 1000;
+  CheckTrue(LStep < 1, 'anim step < 1 frame (never aliases a period)');
+  CheckTrue(CODE888_TUI_TICK_ANIM_MS * CODE888_MOTION_FPS mod 1000 <> 0,
+    'anim tick is not an exact multiple of the frame period');
+
+  { turn 活跃：布请求 → 轮询超时落到 66ms }
+  AnimCadenceCase('running', True, Armed, PollMs);
+  CheckTrue(Armed, 'turn active: render arms one animation frame');
+  CheckEqual(Int64(CODE888_TUI_TICK_ANIM_MS), Int64(PollMs),
+    'turn active: poll drops from 2000ms idle to 66ms anim');
+
+  { 动画开关关：门关 → 不再布，回落空闲 2000ms（用户关掉动画不吃帧代价） }
+  AnimCadenceCase('running', False, Armed, PollMs);
+  CheckFalse(Armed, 'animations off: render arms nothing');
+  CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(PollMs),
+    'animations off: poll back to 2000ms idle');
+
+  { turn 结束：门关 → 链自然断，回落空闲 2000ms（空闲 0.5/s 不变） }
+  AnimCadenceCase('idle', True, Armed, PollMs);
+  CheckFalse(Armed, 'turn ended: render arms nothing');
+  CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(PollMs),
+    'turn ended: poll back to 2000ms idle');
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -2185,6 +2297,7 @@ begin
   T.Test('resume switch sync pull (S24/K94)', @TestResumeSwitchSyncPull);
   T.Test('tree refresh on turn end (SESSION-TREE)', @TestTreeRefreshOnTurnEnd);
   T.Test('tree fold persist wiring (SESSION-TREE)', @TestTreeFoldPersistWiring);
+  T.Test('anim frame cadence (t13d)', @TestAnimFrameCadence);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

@@ -123,6 +123,12 @@ const
     输入仍由 PollEvent 阻塞等待即时唤醒，延迟不变；2000ms 下 15s 窗量子
     自唤醒期望 ~0，关闸 1.5 tick 下留足余量。 }
   CODE888_TUI_TICK_IDLE_MS = 2000;
+  { 动画续帧节拍（1000 div CODE888_MOTION_FPS = 66ms）。只在动画门开
+    （动画开关 ∧ turn 活跃）时经 core RequestAnimationFrame 生效，门关即
+    回落 CODE888_TUI_TICK_IDLE_MS。不变式：**节拍 ≥ 标称 fps**——步长一旦
+    整除 shimmer(2s)/breathing(1s) 周期，两个连续场会永久停在相位 0。
+    66ms × 15fps = 0.99 帧/拍，恰好不整除任何周期。 }
+  CODE888_TUI_TICK_ANIM_MS = 1000 div CODE888_MOTION_FPS;
   CODE888_TUI_MERMAID_GAP_X = 3;
   CODE888_TUI_MERMAID_GAP_Y = 2;
   CODE888_TUI_MERMAID_SEQ_GAP = 2;
