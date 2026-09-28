@@ -115,7 +115,6 @@ LSP/JSON-RPC 请求
 | **H-D 摘除孤儿余量全记（2026-09-28，同日收口）**：摘除分支有在飞 turn 时只报读侧 `Pending` 字符串长度，漏掉出站 `Sink.PendingBytes`——有在飞恰是最常见摘除（turn 中掉线），余量系统性漏记，`Enqueued = Flushed + DropClosed + PumpLost + SlowDrop + DetachLost` 对不上。修法：有在飞分支同样加 `Sink.PendingBytes`（两分支同一表达式，抽纯算 `DetachOrphanLostBytes` 门测锚点；泵刷→记账→关 Sink 时序不动）。门测 `TestDetachOrphanLostBytesArithmetic`（`tests/server/test_agent.lpr`：四边纯算；红态缺符号编译失败）。实测：agent 93/93×2、daemon 40/40、rpc 14/14、transport 9/9、superset 4/4、sched 20/20。对照见 reference-codebases.md §3.36。 |
 
 
-
 ## 4. 方法面（最小集，可扩展）
 
 ### 4.1 标准 LSP（按需实现）
