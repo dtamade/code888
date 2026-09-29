@@ -777,6 +777,17 @@ core 反哺候选（本刀不动）：`SubmitCounted: Boolean` 复用 `TryPublis
 落到实现：transport 新增 progress 记录 + 双常量 + 两 `OutStat` 复用（到期记 `Truncated`，不新增桶）+ `TransportReadFrame` 循环内 ms 比较（`N>0` 刷新对应时钟，超时即 `AEOF=True` 退出，调用方 `Break` 语义不动）+ `test_transport` 2 门测（frame 层慢滴到期、idle 层空转到期；内存 IO 直驱 + 注入时钟/可控 `ReadFn` 滴灌、entry-relative 差值、单线程确定性；红态缺符号编译失败）；既有 11 个断言逐字保留（server 单模块，零行为变化除超时关环路——此前无限 park，现到期结束；不碰 core/provider/runtime/TUI）。
 
 
+### 3.44 reactor 读侧首字节 deadline（2026-09-30，H-K 冻结轮）
+
+问题：reactor 读路径（`ReactorOnReadable` → 非阻塞 `TryRead` 抽空 → `TryReadFrame` 循环成帧）只认“有字节”，不认“等了多久”——对端建连后一字节不发（或头到体半截后停发），连接永久在挂：`PumpIdle` 不置位（泵根本没跑）、`IsFull` 为假（Sink 空）、sweep 的 F10 复核双条件永不成立，慢滴读侧是 sweep 视野盲区。H-J 只守了阻塞循环（stdio/直连 TCP），reactor 非阻塞路无 deadline。`ReactorSweepAll` 由事件/唤醒驱动（`RunAcceptPollerLoop:1822-1825` 批后统一扫），静默连接无事件即无复核；`ACCEPT_WAIT_SLICE_MS=200ms` 只保关停活性，不保读侧进度。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 读侧无进展驱逐 | 空闲驱逐 `IDLE 10min/SWEEP 30s`（`client_tracker.rs:27-28`，判定 `436-438`，`close_expired_clients 292-308` 发 `ConnectionClosed`；reader 30s tick 驱动 `websocket.rs:1102-1103,1134-1149`）；`last_activity_at` 在 `ClientMessage`（`148,190`）与 `Ping`（`220-223`）刷新——**字节进展不刷新**，纯读侧慢滴同样漏网（对照 H-J 冻结：`Ping/Frame => continue 1174` 不续 pong） | WS 池 `prune` 逐出闲置（`ws-pool.ts:170-178`，`now-lastUsedAt<idleTimeout` 跳过；`lastUsedAt` 更新点 `72,83,107,115,123,146` 全是业务动作）；`socket 226-240` 超龄重建（`maxConnectionAge`）；`resetIdleTimeout` 按消息重装（`ws.ts:174-179,250-251,311-316`）——三者全是“业务/消息”时钟，无“首字节/帧进展”时钟 | `close_expired_clients` 只清 client（`segment.rs` 语义：分片 `last_chunk_seen_at` 只做 LRU 淘汰 `261-270`，不做 stale sweep；部分组装仅连接关闭时 `invalidate_stream`，`websocket.rs:1116-1132`）；hub-sdk `min(4×ping,120s)` 存活只认 RTT 证明（`connection.rs:2247-2261`），单向数据不重装——读侧静默连接靠对端 pong 证明，己方无字节时钟 |
+
+**code888 选择（H-K）**：`TReactorConn` 加两时钟（`FirstByteAtMs/LastByteAtMs: QWord`，`GetTickCount64`，`nextpas.core.time` facade；`Attach` 置建立时刻，`OnReadable` 首字节/任一字节刷新——对照 H-J 同形、opencode 按消息重装）：sweep 加第三复核臂——`Now - FirstByte > kReactorFirstFrameTimeoutMs` 且**零完整帧产出**（`GReactorFrames` 无本连接贡献即 `Buf` 从未成帧；已成过帧的走正常路，不误伤长连接）即摘除（`ReactorDetachConn` 既有语义：刷出站 + 记账 + 关连接；干净摘除不算孤儿，走 H-D 同表达式）；帧内慢滴（有首字节、无完整帧、持续有碎字节）走 H-J 同口径：`Now - LastByte > frame 窗口` 即摘除（碎字节不续 frame 层，只续 idle 义——此处复用单窗口：`LastByte` 刷新但 `FirstByte` 不动，frame 窗口从首字节算，慢滴必到期）。借 codex 空闲驱逐 + 发 `ConnectionClosed`（此处即 `Detach` + 孤儿记账）；借 opencode `prune`/超龄重建（sweep 复核即 prune，无新 timer）；借 grok RTT-only（仅完整帧/字节进展重装对应层，空转不续命）。**拒** 新 timer/线程（sweep 即既有复核点，`SweepCount` 可观测何时复核过）；**拒** 字节率（bytes/sec 需除法与窗口平均，一刀只取“有无 + 超时”二值判定）；**拒** 首包注册超时另立名目（本路无注册语义，首帧即注册，同一窗口）；**拒** 摘除前回错（对端半死写不出去，H-J 同理已拒）。
+落到实现：daemon `TReactorConn` 加两 `QWord` + attach/onreadable 两处刷新 + sweep 第三臂 + `kReactorFirstFrameTimeoutMs` 单具名常量（frame/idle 同窗，单位 ms）+ `test_daemon` 1 门测（reactor 首帧超时摘除：建连后只发半截头、推进 sweep、连接摘除 + 孤儿记账配对；entry-relative 差值；红态缺符号编译失败）；`SweepCount` 即复核可观测（sweep 未跑则不断言摘除——复核点本身可观测，门测只直调复核函数）。（server 单模块；不碰 core/provider/runtime/TUI）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
