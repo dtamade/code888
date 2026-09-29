@@ -3464,12 +3464,13 @@ end;
 
 { H-E：泵面关后提交门——续跑池最后才关，阈值晚于 turn 门（psAsyncDone
   而非 psDispatchDone）：DetachAll 之前在飞 turn 仍需泵续跑。单线程确定性：
-  阶段钩子直驱，不碰真关停时序。 }
+  阶段钩子直驱，不碰真关停时序。
+  H-E2：`PumpShutdownPhase` 只读回调已退役（agent 侧改走 runtime 注入门），
+  相位镜像断言随之删除；阈值断言逐字保留。 }
 procedure TestPumpSubmitAllowedPhases;
 begin
   DaemonSetShutdownPhaseForTest(psRunning);
   CheckTrue(PumpSubmitAllowed, 'running allows pump submits');
-  CheckTrue(PumpShutdownPhase = psRunning, 'phase callback mirrors running');
   DaemonSetShutdownPhaseForTest(psDraining);
   CheckTrue(PumpSubmitAllowed, 'draining still allows (pools live)');
   DaemonSetShutdownPhaseForTest(psDispatchDone);
@@ -3479,7 +3480,6 @@ begin
   CheckTrue(PumpSubmitAllowed, 'turn-done still allows pump');
   DaemonSetShutdownPhaseForTest(psDetached);
   CheckTrue(PumpSubmitAllowed, 'detached still allows pump');
-  CheckTrue(PumpShutdownPhase = psDetached, 'phase callback mirrors detached');
   DaemonSetShutdownPhaseForTest(psAsyncDone);
   CheckTrue(not PumpSubmitAllowed, 'async-done refuses pump');
   DaemonSetShutdownPhaseForTest(psGatesFreed);

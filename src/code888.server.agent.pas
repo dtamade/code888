@@ -399,8 +399,9 @@ uses
   code888.runtime.env,
   code888.server.auth,
   code888.server.superset,
-  { H-E：StartTurnMachine 入口经 PumpShutdownPhase 只读问门（仅实现段引用；
-    daemon 接口段 uses 本单元接口，实现段反向引用无循环依赖）。 }
+  { H-E2：泵门回调装配（`PumpSubmitAllowed` 经 `TRuntime.SetTurnAllowed`
+    注入 runtime，阈值与泵门同源；仅实现段引用，daemon 接口段 uses
+    本单元接口，实现段反向引用无循环依赖）。 }
   code888.server.daemon;
 
 
@@ -1014,6 +1015,10 @@ begin
     AEntry.Hooks.RegisterHook(htBudgetExhausted, @AgentHookCallback, 'agent-server');
     AEntry.Hooks.RegisterHook(htWorkspaceEvent, @AgentHookCallback, 'agent-server');
     AEntry.Rt.Assembly.SetHookRegistry(AEntry.Hooks);
+    { H-E2：关停期泵许可谓词装配（`PumpSubmitAllowed`，阈值未进 psAsyncDone，
+      与泵门同源；两条创建路径（新建/重载）同经本单漏斗，一处装配；nil 永不
+      ——此处恒装配，runtime 仍零 `uses server`）。 }
+    AEntry.Rt.SetTurnAllowed(@PumpSubmitAllowed);
     AEntry.Rt.BindSession(AEntry.Sess, False);
     { M13 刀 12: config → runtime 全键——agent.* 预算/循环/压缩、
       provider.retry_*、hooks.tool_gate 门档、tools.* 超时/沙箱与 cli/TUI
@@ -2245,13 +2250,13 @@ begin
   AErrMsg := '';
   if (FAsyncPump = nil) or (FTurnPool = nil) then
     Exit;
-  { H-E：先问泵许可——关停期起机器即 Retain + New，机器一起跑就泵提交，
-    泵池已关则首个泵提交必丢，票据链全悬空。拒收即 False（走既有同步回落/
-    错误分支，gate 由 HandleTurnRun finally 归还），Retain/New 不执行。
-    判定经 PumpShutdownPhase 只读回调（agent 不反向 uses daemon 实现段，
-    无循环依赖；阈值与 PumpSubmitAllowed 同源：未进 psAsyncDone）。 }
-  if not (PumpShutdownPhase < psAsyncDone) then
-    Exit;
+  { H-E2：关停期泵许可改走 runtime 注入门（`BindLocal` 装配
+    `PumpSubmitAllowed` 回调，阈值未进 psAsyncDone，与泵门同源）。此处
+    不再前置问门：拒收由 `TTurnRunner.RunMachine` 入口判定（机器不建，
+    返 nil），落到下方既有 False 分支（`Dispose(Ctx)` + `ReleaseInFlight`
+    + 同步回落，gate 由 HandleTurnRun finally 归还）——与此前前置
+    `Exit(False)` 同语义，仅多一次 Ctx 建/释（仅关停期）。
+    `PumpShutdownPhase` 回调已退役。 }
   RetainInFlight;
   New(Ctx);
   Ctx^.Server := Self;

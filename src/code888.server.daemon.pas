@@ -130,11 +130,10 @@ function TurnSubmitAllowed: Boolean;
 { H-E：泵提交许可门（续跑池最后才关：DetachAll 之前在飞 turn 仍需泵续跑，
   故阈值取阶段未进 psAsyncDone，与 turn 门的 psDispatchDone 区分。
   不允许即调用方不提交，泵拒收记 PumpRefused——签名不动，调用方票据走
-  自有 finally 归还。门测锚点。agent 侧 StartTurnMachine 同门判定，回调
-  见其入口注释——daemon 不暴露 TAgentServer 内部，agent 不反向读门失败
-  即走既有同步回落（见下回调说明）。） }
+  自有 finally 归还。门测锚点。H-E2：agent 侧经 `TRuntime.SetTurnAllowed`
+  装配本回调进 runtime（`BindLocal` 单点），`StartTurnMachine` 不再前置
+  问门——拒收由 runner 入口判定；`PumpShutdownPhase` 只读回调已退役。 }
 function PumpSubmitAllowed: Boolean;
-function PumpShutdownPhase: TDaemonShutdownPhase;
 procedure ReactorStatPumpRefused;
 { H-E：泵适配器门测缝（行为零改：直造 TPoolPump；放行路由由既有异步套件
   覆盖，本缝只直驱拒收分支）。 }
@@ -647,14 +646,6 @@ begin
   finally
     StatsMu.Release;
   end;
-end;
-
-{ H-E：泵门 agent 侧只读回调（daemon 不碰 TAgentServer 内部；agent 侧
-  StartTurnMachine 入口调本回调问门，不允许即 Exit(False) 走既有同步回落，
-  Retain/New 不执行，gate 由 HandleTurnRun finally 归还）。 }
-function PumpShutdownPhase: TDaemonShutdownPhase;
-begin
-  Result := DaemonShutdownPhase;
 end;
 
 { H-B：提交许可实体（阶段未进 psDispatchDone；dispatch 池与 turn 池在此步
