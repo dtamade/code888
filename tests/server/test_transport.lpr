@@ -197,6 +197,41 @@ begin
   CheckEqual('"a"', D.Msg.Result, 'echo works after handler error');
 end;
 
+{ H-I RED：半包 EOF 与坏帧头有数可查——内存 IO 直驱循环，entry-relative
+  差值，单线程确定性。语义断言逐字保留（无响应），计数断言引用尚不存
+  在的 `TransportReadStats` 快照（红态缺符号编译失败）。 }
+procedure TestTruncatedFrameAtEofCounted;
+var
+  D0, D1: TTransportReadStats;
+  Full: string;
+  Resp: TJsonRpcDecodeResult;
+begin
+  Full := FramePayload('{"jsonrpc":"2.0","id":1,"method":"echo","params":{"x":1}}');
+  ResetMemIo(Copy(Full, 1, Length(Full) - 10));
+  D0 := TransportReadStats;
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @EchoHandler);
+  D1 := TransportReadStats;
+  Resp := TakeResponse;
+  CheckEqual(-1, Resp.ErrorCode, 'truncated frame draws no response (semantics pinned)');
+  CheckEqual(D0.TruncatedFrames + 1, D1.TruncatedFrames, 'truncated at EOF counted');
+  CheckEqual(D0.MalformedFrames, D1.MalformedFrames, 'truncated never touches malformed');
+end;
+
+procedure TestMalformedHeaderCounted;
+var
+  D0, D1: TTransportReadStats;
+  Resp: TJsonRpcDecodeResult;
+begin
+  ResetMemIo('Content-Length: x'#13#10#13#10'{}');
+  D0 := TransportReadStats;
+  RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @EchoHandler);
+  D1 := TransportReadStats;
+  Resp := TakeResponse;
+  CheckEqual(-1, Resp.ErrorCode, 'bad header draws no response (semantics pinned)');
+  CheckEqual(D0.MalformedFrames + 1, D1.MalformedFrames, 'bad header counted');
+  CheckEqual(D0.TruncatedFrames, D1.TruncatedFrames, 'malformed never touches truncated');
+end;
+
 begin
   T := TTestSuite.Create('code888 server transport (M12 S2)');
   T.Test('request roundtrip', @TestRequestRoundtrip);
@@ -208,6 +243,8 @@ begin
   T.Test('stop request ends loop', @TestStopRequestEndsLoop);
   T.Test('sequential requests', @TestSequentialRequests);
   T.Test('handler error isolated -32603', @TestHandlerErrorIsolated);
+  T.Test('truncated frame at eof counted (H-I)', @TestTruncatedFrameAtEofCounted);
+  T.Test('malformed header counted (H-I)', @TestMalformedHeaderCounted);
   if not T.Run then
     Halt(1);
 end.

@@ -15,6 +15,8 @@ uses
   nextpas.core.exception,
   nextpas.core.json,
   nextpas.core.json.value,
+  nextpas.core.sync,
+  nextpas.core.sync.base,
   nextpas.core.text.conv,
   code888.server.rpc;
 
@@ -39,6 +41,19 @@ procedure CopyJsonRpcId(const ASrc: TJsonRpcMessage; var ADst: TJsonRpcMessage);
 function MakeJsonRpcIo(const AReadFn: TJsonRpcReadFn;
   const AWriteFn: TJsonRpcWriteFn): TJsonRpcIo;
 
+{ H-I：读侧残帧计数（半包 EOF 与坏帧头各一桶；`ConnDeliveryStats` 同形，
+  `Mutex` 守护快照。语义不动：`RunJsonRpcLoop` 的 `Break` 与丢弃行为本刀
+  不改，只补桶。门测锚点）。 }
+type
+  TTransportReadStats = record
+    TruncatedFrames: Int64; { 头到体半截逢 EOF（缓冲残留非空） }
+    MalformedFrames: Int64; { TryReadFrame 判 AFatal（缺/非法/超长帧头） }
+  end;
+
+procedure OutStatTransportTruncated;
+procedure OutStatTransportMalformed;
+function TransportReadStats: TTransportReadStats;
+
 { 读一帧：成功 → True + Payload；EOF（无更多数据）→ False + AEOF；
   坏帧 → False + AFatal。ABuffer/AFramePos 为跨调用缓冲状态（调用方
   持有并原样回传；一帧可能吃掉多帧输入，剩余保留到下次）。 }
@@ -56,6 +71,49 @@ procedure RunJsonRpcLoop(const AIo: TJsonRpcIo; const AHandler: TJsonRpcHandler;
   const AUserData: Pointer = nil);
 
 implementation
+
+{ H-I：读侧残帧计数实体（`conn.pas` 送达记账同形：懒建 `Mutex` + 快照读）。 }
+var
+  GTrMu: INativeMutex;
+  GTrTruncated, GTrMalformed: Int64;
+
+function TrMu: INativeMutex;
+begin
+  if GTrMu = nil then
+    GTrMu := Mutex;
+  Result := GTrMu;
+end;
+
+procedure OutStatTransportTruncated;
+begin
+  TrMu.Acquire;
+  try
+    Inc(GTrTruncated);
+  finally
+    TrMu.Release;
+  end;
+end;
+
+procedure OutStatTransportMalformed;
+begin
+  TrMu.Acquire;
+  try
+    Inc(GTrMalformed);
+  finally
+    TrMu.Release;
+  end;
+end;
+
+function TransportReadStats: TTransportReadStats;
+begin
+  TrMu.Acquire;
+  try
+    Result.TruncatedFrames := GTrTruncated;
+    Result.MalformedFrames := GTrMalformed;
+  finally
+    TrMu.Release;
+  end;
+end;
 
 procedure CopyJsonRpcId(const ASrc: TJsonRpcMessage; var ADst: TJsonRpcMessage);
 begin
@@ -87,11 +145,19 @@ begin
     if TryReadFrame(ABuffer, AFramePos, APayload, AFatal) then
       Exit(True);
     if AFatal then
+    begin
+      { H-I：坏帧头记一笔；语义不动（调用方仍按原分支 Break/结束）。 }
+      OutStatTransportMalformed;
       Exit(False);
+    end;
     N := AIo.ReadFn(Chunk, SizeOf(Chunk));
     if N = 0 then
     begin
       AEOF := True;
+      { H-I：半包 EOF 记一笔——缓冲残留非空（头到体半截，纯 LF 等待亦计入；
+        帧边界干净 EOF 残留为空不记）。语义不动（仍 Break，无响应）。 }
+      if Length(ABuffer) - AFramePos + 1 > 0 then
+        OutStatTransportTruncated;
       Exit(False);
     end;
     SetLength(ABuffer, Length(ABuffer) + Integer(N));
