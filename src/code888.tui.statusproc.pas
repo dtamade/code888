@@ -122,7 +122,8 @@ uses
   nextpas.core.os.env,
   nextpas.core.json.builder,
   nextpas.core.io.intf,
-  nextpas.core.process.child;
+  nextpas.core.process.child,
+  code888.workspace.permission;
 
 function StatusWorkerBody(AArg: Pointer): Pointer; cdecl; forward;
 
@@ -506,10 +507,14 @@ begin
 end;
 
 procedure TStatusCmdRunner.FinishRun(const AText, AErr: string);
+var
+  N: Integer;
 begin
   FMu.Acquire;
   try
-    FPendText := AText;
+    { K107：到货消毒——入库前先过 RedactSecrets（secret 键/Bearer/PEM 整块
+      → '[redacted]' 系；干净文本零拷贝无损）；污染永不落地 FDisplay }
+    FPendText := RedactSecrets(AText, N);
     FPendErr := AErr;
     FPendDone := True;
   finally

@@ -284,6 +284,10 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
     `Cancel` 路径 Fire 前先 `FlushPersist`（`RequestCancel` 线程安全路径不 Flush）。
     门：test-hooks 44/0（含新增 4 项：触发/载荷形状/门 Stop/超时 fail-closed）、
     test-runtime 20/0、check-modules、docs-check 全绿。
+12. **M13 状态行到货消毒 K107（2026-09-29）**：`TStatusCmdRunner.FinishRun`
+    入库前先过 `RedactSecrets`（permission 薄转发，正源 session.export；
+    tui 域经实现节 uses，不倒置分层）；污染永不落地 `FDisplay`。
+    门：test-statusproc +1（secret/Bearer/干净三态），check-modules 全绿。
 ```
 
 ---

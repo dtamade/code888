@@ -460,6 +460,36 @@ begin
   end;
 end;
 
+{ K107：到货消毒——FinishRun 入库前先过 RedactSecrets；干净文本逐字一致 }
+procedure TestFinishRunRedactsSecrets;
+var
+  R: TStatusCmdRunner;
+  S: string;
+begin
+  ResetFake(True, 'v1', '');
+  R := TStatusCmdRunner.Create;
+  GFake.R := R;
+  try
+    R.SetRunProc(@GFake.Start);
+    R.Configure('x', '/ws', 100);
+    R.FinishRun('token=abc123', '');
+    R.Pump(0, True);
+    CheckTrue(R.ConsumeDisplay(S), 'delivered');
+    CheckEqual('token=[redacted]', S, 'secret value redacted at arrival');
+    R.FinishRun('Bearer xyz', '');
+    R.Pump(200, True);
+    CheckTrue(R.ConsumeDisplay(S), 'delivered 2');
+    CheckEqual('Bearer [redacted]', S, 'bearer redacted at arrival');
+    R.FinishRun('clean text', '');
+    R.Pump(400, True);
+    CheckTrue(R.ConsumeDisplay(S), 'delivered 3');
+    CheckEqual('clean text', S, 'clean text byte-identical');
+  finally
+    GFake.R := nil;
+    R.Free;
+  end;
+end;
+
 { K106 D1: BuildStatusPayload 纯函数 + stdin JSON 管道 }
 procedure TestBuildStatusPayload;
 var
@@ -569,6 +599,7 @@ begin
   T.Test('RequestRefresh ignores interval (K104-4)', @TestRequestRefreshIgnoresInterval);
   T.Test('RequestRefresh retains while busy (K104-4)', @TestRequestRefreshRetainsWhileBusy);
   T.Test('BuildStatusPayload (K106-D1)', @TestBuildStatusPayload);
+  T.Test('finish run redacts secrets (K107)', @TestFinishRunRedactsSecrets);
   T.Test('stdin JSON piped (K106-D1)', @TestStdinJsonPiped);
   T.Test('FilterEnv pure (K106-D3)', @TestFilterEnvPure);
   T.Test('BASH_ENV hygiene (K106-D3)', @TestEnvHygieneReal);
