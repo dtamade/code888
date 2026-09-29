@@ -1,11 +1,22 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `613810f`，2026-09-29；最近 50 条），重新生成：
+> 本文件为离线快照（HEAD `1d9c110`，2026-09-29；最近 50 条），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段）。
 
-## 快照（HEAD 613810f，2026-09-29）
+## 快照（HEAD 1d9c110，2026-09-29）
 
+- 1d9c110 2026-09-29 feat(server): H-G land fallback writer pump loss
+- 214c4fc 2026-09-29 docs(tui): CONTRACT§10 组合边界注册escarm（12单元+1/同族41文件）
+- fc43e20 2026-09-29 feat(hooks): 中断事件 htTurnInterrupt（M10 S6）
+- 153854a 2026-09-29 docs(tui): ARCH 会话核行补 t13w（escarm/41 文件/2540 行/222 方法）
+- 12f943e 2026-09-29 docs(roadmap): §8 补 H-E/F13/t13x/runtime 四条流水
+- 32d4654 2026-09-29 feat(runtime): H-E 反哺候选落位 SetTurnAllowed
+- 941952f 2026-09-29 feat(tui): t13x narrow/short 合并行 arm 面
+- 9342c49 2026-09-29 feat(server): H-F land shutdown drop counts
+- 46f1cae 2026-09-29 feat(server): F13 retire blocking Enqueue dead code
+- c69c92c 2026-09-29 feat(server): H-E pump-face shutdown submit gate
+- e4bef92 2026-09-29 docs(changelog): 快照滚动到 613810f（漂移收口，最近 50 条）
 - 613810f 2026-09-29 docs(tui): 漂移收口——facade 四族/loop 快道/Shift+C/行号
 - 2b3a6aa 2026-09-29 docs(changelog): 快照滚动到 be66226（t13w 合入，最近 50 条）
 - be66226 2026-09-29 fix(tui): t13w Esc 双击确认 + 草稿 stash
@@ -45,14 +56,3 @@
 - d0c8ef9 2026-09-28 fix(tui): t13i 动画行数预算退役 —— 三仓一致卡节拍不卡行数
 - 385f7cf 2026-09-28 fix(tui): t13h 围栏状态机补基 —— 滚进代码块中段语法高亮不再整块消失
 - 9575a4a 2026-09-28 fix(tui): t13g 复核 overlay 光标换算 + 模态按可用高度钳制
-- dba8c74 2026-09-28 fix(tui): t13f 弹出列表的可见首项 —— 选中项不再滚出屏外
-- ae87f8e 2026-09-28 fix(tui): t13e 选区高亮的全局行基 —— 滚动之后高亮不再整片消失
-- 9369c5a 2026-09-28 feat(server): F9 count dequeued-but-undeliverable pump bytes
-- aa3bfcc 2026-09-28 feat(server): F8 count -32603 separately from shed
-- 19394bb 2026-09-28 fix(tui): t13d turn 期动画续帧 —— 节拍从 2000ms 落到 66ms
-- efa2bb9 2026-09-28 feat(server): F7 free gate table after pools drain on shutdown
-- 05be714 2026-09-28 feat(server): F6 drain turn waiters before pool shutdown
-- e4cd41f 2026-09-28 feat(server): F5 inbox tryenqueue never blocks reactor
-- 9fb26da 2026-09-28 docs(split-plan): 刀 10 收口 —— 最后一个候选 SetOptimizeResult 量过之后决定不拆
-- 3e2aeb0 2026-09-28 refactor(session): S45o 刀 10 第四刀 —— 流式尾整块下沉 code888.tui.session.stream
-- a10e4c8 2026-09-28 feat(server): F4 fire-and-close shutdown not lost
