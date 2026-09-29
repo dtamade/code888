@@ -216,14 +216,14 @@ begin
   ABuf.ClearRect(ALayout.Hint);
   { 提示文本单源见 session.view（HintText 纯函数：常文 + 按宽截断）。
     t13x：与合并行同判据——arm 优先，其次空文有槽召回（grok
-    shortcuts_bar 全替换同形）。整宽先取串（1000000 = 不截断），
+    shortcuts_bar 全替换同形）。整宽先取串（`kHintNoClip` = 不截断），
     再按显示列 ClipToWidth 收敛（`ALayout.Hint.Width` 是**整行**宽，
     不是提示可用宽；HintText 同字节截断口径）。 }
   if AParams.FEscArmed then
-    LText := SessionEscArmHintText(1000000)
+    LText := SessionEscArmHintText(kHintNoClip)
   else if (AParams.PState^.Composer.Input.Text = '') and
     AParams.FEscHasStash then
-    LText := SessionStashRecallHintText(1000000)
+    LText := SessionStashRecallHintText(kHintNoClip)
   else
     LText := SessionViewHintText(ALayout.Hint.Width);
   LText := ClipToWidth(LText, ALayout.Hint.Width);
@@ -294,10 +294,10 @@ begin
       同字节截断口径）。 }
     LHint := '';
     if AParams.FEscArmed then
-      LHint := SessionEscArmHintText(1000000)
+      LHint := SessionEscArmHintText(kHintNoClip)
     else if (AParams.PState^.Composer.Input.Text = '') and
       AParams.FEscHasStash then
-      LHint := SessionStashRecallHintText(1000000);
+      LHint := SessionStashRecallHintText(kHintNoClip);
     LHintW := 0;
     if LHint <> '' then
     begin

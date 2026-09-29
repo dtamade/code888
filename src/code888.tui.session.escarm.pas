@@ -75,7 +75,12 @@ function SessionEscArmTakeStash(var AArm: TSessionEscArm;
 function SessionStashOp(AHasText, AHasStash: Boolean): TSessionStashOp;
 { arm 提示行（armed 才有文；按宽截断，0 宽回空串，与 HintText 同口径）。
   渲染面：hint 带宽 = whole `ALayout.Hint.Width`（200 列级），确认串 28 列级
-  恒能完整落下；探针 `RowAsString` 整行读回同一串。 }
+  恒能完整落下；探针 `RowAsString` 整行读回同一串。
+  `kHintNoClip`：整串直取哨兵（调用方随后按显示列 `ClipToWidth` 自行收敛；
+  宽传布局矩形宽会触发本函数的字节截断，中文串拦腰即断——t13x 门测 70 列
+  窄屏即现形，故此处只给串、不收敛）。 }
+const
+  kHintNoClip = 1000000;
 function SessionEscArmHintText(AWidth: Integer): string;
 { 召回提示行（composer 空且有槽才有文；同上口径）。 }
 function SessionStashRecallHintText(AWidth: Integer): string;

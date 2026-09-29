@@ -265,9 +265,9 @@ begin
   begin
     SessionViewStatusSpan(ALayout, LWB, LPad, LX0, LXMax);
     if LArmed then
-      LText := LText + '  ' + SessionEscArmHintText(1000000)
+      LText := LText + '  ' + SessionEscArmHintText(kHintNoClip)
     else if LComposerEmpty and LHasStash then
-      LText := LText + '  ' + SessionStashRecallHintText(1000000)
+      LText := LText + '  ' + SessionStashRecallHintText(kHintNoClip)
     else
       LText := SessionViewStatusWBText(LText);
   end;

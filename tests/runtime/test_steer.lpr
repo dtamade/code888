@@ -780,7 +780,11 @@ begin
     deny 落在 `Create` 之前——无机器、无票据、泵与池零触碰，故断言可
     直写；放行路径走真池（fake completion 有推送面：探针泵若吞任务，
     turn 永挂 Inferring，正是 H-E 要消灭的语义——故探针泵只转交不吞，
-    有界等回 Idle）。server 侧另有关停时序门测（test_agent H-E 三组）。 }
+    有界等回 Idle）。server 侧另有关停时序门测（test_agent H-E 三组）。
+    注：经真实连接的端到端拒收走不到本门——drain 快路在 psAsyncDone 下
+    先以具名 -32002 shed（`TurnFastSubmitRefused`），帧到不了
+    `StartTurnMachine`；本门只覆盖竞态窗口（drain 放行后相位才推进到
+    asyncDone）+ 直调 `Rt.RunTurnMachine` 者，故此处直驱 runner 即足。 }
   Sess := TSession.Create('steer-allowed');
   Rt := TRuntime.Create;
   Pool := ThreadPool(2);
