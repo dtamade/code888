@@ -1,0 +1,13 @@
+name: smoke-resume-history
+backend: pty-smoke
+source: scripts/smoke_tui.py (round2 /resume picker)
+note: "同上：索引场景，执行权在 smoke_tui.py"
+size: {cols: 120, rows: 40}
+keys:
+  - {at_s: 2.5, send: "/resume\n"}
+  - {at_s: 3.7, send: "\x1b[B"}
+  - {at_s: 4.5, send: "\n"}
+  - {at_s: 5.5, send: "/quit\n"}
+assert:
+  - contains: "fake-reply"
+  - contains: "hi from smoke"

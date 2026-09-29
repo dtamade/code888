@@ -29,7 +29,7 @@ type ISnapshotPort = interface ... end;
 type IFoldPort = interface ... end;
 type IWorkspacePort = interface(IWorkspaceRead) ... end;
 // IRuntimePort = interface(IRunPort, ISnapshotPort, IFoldPort, IWorkspacePort) deprecated 组合别名一版
-function LaunchTui(const AThemeId: TTuiThemeId; const ACfg: TConfig = nil): Integer; // facade 唯一边界
+function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject = nil): Integer; // facade 唯一边界（不透明配置借用：cli移交的不透明对象，nil=无配置；TUI不直连config，见launch.pas M13 S23注）
 procedure TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg; out AEffects: array of TTuiEffect; ANowSec: Double = -1): Integer; // 规范入口纯函数
 ```
 
@@ -187,6 +187,72 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 单源边界：`scrollback.pas` 兼容壳已删除（K4.2；调用方直引 `scrollback.model`，`deprecated/ProjectMessage/MessageBlockCount/StatusGlyph` 仅 `scrollback.compat` 一版转发＋迁移指引）；`tree` 仅依赖 `protocol/scrollback.types/projection` 纯面；`blockrender` 内 `'file_write'/'file_edit'/'file_read'` 非 COMPAT 零检出，`GRegistry` 全局直写零检出（`GDefault` 单例仅默认委托，新代码用显式 `TBlockRegistry`）；`Render` 单入口（`RenderSel/InvalidateLastView` 仅 COMPAT，`LastFrameHashEvals ≤ LastFrameRows`）。
 - sunset 时限：上述旧路径各保留一版并标 `deprecated`＋TODO，**下一 Phase 移除**；新代码零用旧路径（t18a allowlist grep 门禁）。
 - 性能阈值（CI 参考机＋机器无关相对规则）：`bench_tui` `DELTA_10K≤50ms`、`COMPLETE_2000≤30ms`、`VIEWPORT_200R≤16ms`、`SELHASH每行每帧≤1`、相对 t00 基线退化≥10% 即 fail；落 [PERFORMANCE.md](PERFORMANCE.md) §4.3。
+
+## 11. K4 三审批视图（2026-09-29 落地）
+
+> 对照：grok-build `pager/views/{permission,plan_approval,question}.rs` + `consent.rs can_accept`。
+> 本仓三视图各一薄单元（view-model + `CanAccept` + `Legible`），渲染仍走 `view.confirm`；
+> 可读/可接受经 `workspace.permission ConsentLegible/ConsentCanAccept` 单源，不自建第二套。
+
+- `code888.tui.session.view.permission`——`TPermViewModel{Tool, Reason, Allowed, NeedConfirm, LegiblePainted}`；
+  `PermViewTitle = '确认 · '+Tool`，`Legible = ConsentLegible(Title, Reason)`，
+  `CanAccept = ConsentCanAccept(Allowed, NeedConfirm, LegiblePainted)`。
+- `code888.tui.session.view.plan`——`TPlanViewModel{Title, Body, …}` 同形（计划问询）。
+- `code888.tui.session.view.question`——`TQuestionViewModel{Title, Body, OptionCount, Selected, …}`；
+  另 `SelectionOk = OptionCount>0 and Selected in [0,OptionCount)`，`CanAccept = SelectionOk and ConsentCanAccept`。
+- 全纯函数，无 IO；非法输入 fail-closed；门测 `test_session` K4 三项。
+
+## 12. K14 主题量化（2026-09-29 落地）
+
+> 对照：codex `tui/terminal_palette.rs`（借 TrueColor/256/16 三档 +
+> 最近邻 best_color；拒 supports_color 运行时探测——本单元纯函数注入）+
+> grok `pager-render/theme/terminal_default.rs + render/color.rs`（借弱终端全量
+> Indexed 化 + 极性安全 Reset/ANSI16；拒 ratatui 类型）+ opencode 全经当前主题
+> 取色（拒未安装后端全委托）。性能/UI 维度锚 grok-build。
+
+- **链**（`code888.tui.theme` 纯函数）：`ThemeColorLevelForTerm`（TERM/色数→
+  三档，`tclUnknown` 走 16）→ `ThemeQuantize256`（灰走 232..255 斜坡，否则
+  6×6×6 立方最近邻）→ `ThemeQuantize16`（0..15 最近邻 + 亮极性黑↔灰覆写）→
+  `ThemeQuantizeColor`（True 直通/256 经 256/16 经 256→16）→
+  `ThemeQuantizeTheme`（逐字段，含语法调色板 + 弹窗八字段）。
+- **极性覆写**：暗背景原样，亮背景黑(0)↔灰(7)对调（弱终端可读；grok
+  terminal_default 思想）。
+- **OSC11/12 自适应**：`ThemePolarityFromOsc11`（hex 亮度<0.5=暗，坏值回暗保
+  既有视觉）+ `ThemeAdaptBgFromOsc11`（成功取终端实测 Bg，否则原样）+
+  `ThemeCursorFromOsc12`（成功取终端值，否则取当前主题 Primary，经当前主题
+  无硬编码）。
+- **rollout 门**：`ThemeQuantGateEnabled/SetThemeQuantGate`（默认关；
+  单源 `CODE888_TUI_QUANT_ROLLOUT=0`）；关时 `ThemeQuantizeTheme` 原样返回，
+  既有 5 主题视觉零变化（量化只在弱终端生效）。
+- **颜色永不硬编码**：量化输入一律当前主题色；16 锚表为终端调色板（非主题）。
+- **光标谁画谁清**（`code888.tui.terminal.TTerminalCursor`）：`Draw` 登记属主
+  并点亮（空属主拒），`Clear` 仅属主可灭（非属主 False，不扰动）。
+- **矩阵扩展**：57 项不变（56 对比度 + 1 吞吐）；吞吐
+  `CODE888_TUI_QUANT_THROUGHPUT_MAX_US=2000`（bench `ThemeValidate` 1480µs
+  紧门内，量化不进 Validate 热路径）。
+- 门测：`test_tui_theme` +4（链/门/OSC/探测）+ `test_terminal` +1（谁画谁清）。
+
+## 13. K15 PTY 回归（2026-09-29 落地）
+
+> 裁决见 [`pty-harness-ruling.md`](pty-harness-ruling.md)（取复用 tmux 链；
+> 三仓对照强制已写）。对照 grok `pager-pty-harness`（借 per-场景一文件粒度；
+> 拒自建 mock server——本仓真 pty 面已有 `smoke_tui.py`）+ codex
+> （借 tmux capture-pane 像素形）+ opencode（无此域）。
+
+- **场景库**（`tests/tui/pty/*.yaml` 12 文件）：`pixels-*` 三尺寸（覆盖
+  `check-tui-pixels.sh`）+ `resize-*` 三跳（覆盖 `check-tui-resize.sh`）+
+  `smoke-*` 三索引（`backend: pty-smoke`，执行权在 `smoke_tui.py`
+  round1/2/3，对话/恢复/补全+OSC8）+ 三证据（`stall/teardown/
+  reader-separation`，tmux 可执行）。
+- **harness**（`scripts/run-pty-scenes.sh` + `make check-tui-pty`）：tmux 后端
+  9 跑 + pty-smoke 3 索引跳过；任一红即停指名场景；空闲门禁（旧 P2）保持
+  （`check-idle-cpu` 不动，`CODE888_TUI_TICK_IDLE_MS=2000`）。
+- **三证据名**（loop 侧门测 `tests/tui/test_loop.lpr` + 场景库双轨）：
+  `PtyLoopStallDetected`（双闲 2000ms 可判 stall）/
+  `PtyTeardownFenceClean`（quit 可达 + free 无挂）/
+  `PtyReaderSeparated`（idle 门值 + 读写分离）。
+- 既有脚本保留理由：三脚本不删除（场景库 `source:` 注明出处；`smoke_tui.py`
+  仍为真 pty 交互时序唯一执行方：SS3 分块/SGR 鼠标/bracketed paste）。
 
 ---
 

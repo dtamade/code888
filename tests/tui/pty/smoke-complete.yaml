@@ -1,0 +1,13 @@
+name: smoke-path-complete-osc8
+backend: pty-smoke
+source: scripts/smoke_tui.py (round3 Tab + OSC8 file://)
+note: "索引场景，执行权在 smoke_tui.py"
+size: {cols: 120, rows: 40}
+keys:
+  - {at_s: 2.5, send: "./scr"}
+  - {at_s: 2.9, send: "\t"}
+  - {at_s: 4.2, send: "\n"}
+  - {at_s: 6.5, send: "/quit\n"}
+assert:
+  - contains: "./scripts/smoke_tui.py"
+  - raw_contains: "file://"

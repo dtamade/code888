@@ -1,5 +1,10 @@
 unit code888.tools.git;
 
+{**
+ * tools.git — git 只读工具面（经 workspace/git 原语；写操作走 worktree Apply 通道）。
+ */}
+
+
 {$I nextpas.core.settings.inc}
 
 interface

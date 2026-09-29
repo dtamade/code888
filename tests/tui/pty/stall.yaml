@@ -1,0 +1,8 @@
+name: loop-stall-evidence
+backend: tmux
+source: K15 stall 证据（事件循环无进展即判 stall，由 tui.loop 门测 + 本场景双轨）
+size: {cols: 120, rows: 40}
+command: 'printf "stall-probe tick\n"; sleep 1; printf "stall-probe tick\n"; sleep 2'
+assert:
+  - contains: "stall-probe tick"
+gate: "事件循环 stall 检测名见 CONTRACT §13（PtyLoopStallDetected）；门测 tests/tui/test_loop"

@@ -161,6 +161,45 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
 | **FetchUrl** | Net | 串行（Net） | **K3** | 取 URL 文本；input `{url, max_bytes?, timeout_ms?}`；裁决经 `StrategyNet` pcNet 三道闸（deny 先行→allowlist→档位底线，空表即拒，`full-access` 显式放行除外；与工具入口门复用同一 `FetchUrlAllowed`，双门同语义）+ 工具入口门二次复核（defense in depth：复核面 `NetAllowlist/NetDenylist/NetProfile` 由 `TToolContext` 携带，生产经 `InjectToolContextPerTool` 从同一裁决面盖章，直调无复核面即拒，无测试后门）；超时/字节按“显式输入 > 上下文配置 > 内置缺省”解析；传输经 `nextpas.core.http` 实现内（唯一收敛 `code888.tools.fetch`）；截断复用 S4 输出帽，取消经 `TToolContext.Cancel`；失败 fail-closed 具名错误。三仓：借 opencode fetch 单工具形，拒云 relay/self-host 前缀等服务端形态。 |
 | WorktreeCreate / Apply 等 | Meta 或专用 | 待定 | **后移** | 优先走 WorkspaceCommand，不一定暴露为 LLM Tool |
 
+### 4.1a K12 close 纯谓词（2026-09-29 落地）
+
+> 对照：grok-build `web_fetch/{domain,ssrf,cache,overflow}.rs`。code888 取纯判定形状；
+> DNS 解析由传输面经 core 面完成，此处仅对已解析 IP 做后验；禁仓内自写 DNS/套接字。
+
+- **域归一原子**：`FetchNormalizeDomain`——去空白/尾 `/`/尾 `.`/`www.` 前缀/小写；
+  `FetchDomainsNormalizeAtomic`——两表同批归一，空条跳过，任一条归一成空即整批 False
+  无部分（fail-closed）。`tools.search` 仅一行转发（`SearchNormalizeDomain`），不自建第二套。
+- **SSRF 后验**：字面量快拒经 `NetHostIsLiteralIntranet`；`FetchIsExplicitLocalHost`
+  （localhost/127/8/`::1`，去括号/尾点/zone）；`FetchResolvedIsLoopback`（127/8/`::1`）。
+  `FetchDnsPostcheckAllows(Host, ResolvedIPs, AllowLocal)`——字面量内网须 `AllowLocal 且显式`；
+  名字须提供解析 IP（无 IP 即拒）；任一解析 IP 落内网则须 `AllowLocal 且显式主机且回环 IP`，
+  私有/链路本地永不经此旗放行（公名解出私网仍拒，防 DNS 重绑定）。`tools.search`
+  仅一行转发（`SearchWebGateAllows`）。
+- **TTL 缓存**：`TFetchCache{Entries, TTLMs, MaxEntries}`，缺省 `TTL=60s/Max=32`；
+  `FetchCacheShouldCache`——仅完整内联（`not Truncated and not Artifact`）可缓存；
+  `Put` 截断/产物/空 URL 静默跳过，满逐出最旧（`InsertedMs` 最小），同 URL 刷新；
+  `Get` 过期（`Now-Inserted ≥ TTL` 或时钟回归）即 miss。内存封顶 `MaxEntries`。
+- **溢出分流**：`FetchOverflowToArtifact(Bytes, InlineBudget, WasTruncated)`——截断或
+  `Bytes > InlineBudget`（缺省 `MAX_TOOL_OUTPUT_BYTES`）即落产物，否则内联。
+- **测试**：无真网 CI（fake 传输）；`test-tools` 断言快拒/显式/缓存永不缓存/逐出/分流。
+
+### 4.1b K13 图像五级门（2026-09-29 落地）
+
+> 对照：grok-build `xai-grok-image`（嗅探 + allow-list + 全像素解码 + 16MP 上限 + 转码）。
+> code888 经 `core.image.dispatch` 单源（`DetectImageFormat` + `ImageProbeInfo`），不碰像素。
+
+- **阈值**：`L1 嗅探 magic；L2 allow-list=png,jpeg,gif,webp,bmp（QOI/TIFF 拒）；
+  L3 头探；L4 max_pixels=16777216（16MP，`kImageMaxPixels = IMAGE_MAX_PIXELS` 别名单源）；
+  L5 转码直通（PNG→PNG 校验，其余头探通过即收，不自研转码器）；
+  网关 `prompt_chars=2000/count=1..4`。文面单源 `ImageGateThresholdsText`。
+- **执行**：`ImageInspectBytes`——L1 未识别 `iivSniffFail`；L2 `ImageAllowListed` 否
+  `iivFormatDenied`；L3 头探失败 `iivTruncated`；L4 `ImagePixelsExceedsCap` 真则
+  非法维数 `iivTruncated` 否则 `iivTooLarge`（core 头探同阈值先拦，本门为纵深）；
+  L5 通过 `iivOk`。任一红即 False + 具名。
+- **固件**：`tests/tools/fixtures/image/`（`valid.png` 1×1 真图 / `truncated.png` 前 20B /
+  `notimage.bin` 文本 / `denied.qoi` 魔数 / `large.bmp` 5000×5000 头（探针帽先拦，仍 fail-closed））。
+  voice 管道仍后移（网关侧已拒）。
+
 ### 4.2 不变量（目录级）
 
 1. 每个工具 **必须** 声明 `PermissionClass`；注册表拒绝缺 class 的 spec。
@@ -395,6 +434,36 @@ Runtime 编排（`code888.runtime`）：
   `test-runtime/test_plan` **+2**（分级拒写/分级只读行）+
   `test_promptlib` **+2**（候选/截帽）。
 
+## 10.6 MCP 生产级（K3，对照 grok-build xai-grok-mcp servers/owned_clients/oauth/elicitation/tool_name/generation）
+
+- **init 状态机**：`TMcpInitState`（NotStarted→Starting→Finished→Complete，
+  非法迁移拒绝）+ handshake 集合（空集不 Complete）+ generation（每次 Begin
+  加一，热更认领代际）。`McpIsReady` 仅 Complete 为真。
+- **工具限定名**：`McpToolName`（`server__tool`，任一空/`__` 歧义即 `''`）+
+  `McpSplitToolName`（恰一个 `__` 且两段非空，否则 malformed False）。
+- **不可达退避**：`McpNoteUnreachable`/`McpCoolingDown`（时刻 ANowMs 注入；
+  60s cooldown / 600s lease 走 version 单源；超 lease 惰性清理）。
+- **OAuth 状态机（无传输）**：`TMcpOAuthState`
+ （Idle/AuthPending/TokenPending/Ready/Failed）+ `TMcpOAuthEvent`
+ （Begin/AuthCodeReceived/TokenGranted/TokenDenied/Refresh/Reset）。
+  `McpOAuthCan`/`McpOAuthStep` 为纯函数；`McpOAuthBegin/GotCode/TokenOk/
+  TokenFail/Refresh/Reset` 为已知服务器薄寄存（未知一律 False）。
+  授权 URL 构建与令牌 HTTP 为传输后继，不在本单元虚构。
+- **配置 diff（无重启）**：`McpDiffConfigs`（旧/新 JSON 数组快照串 →
+  Added/Removed/Changed 三名表；同名比 command/url；快照非法/无名/重名即
+  False）。调用方按名认领 handshake 代际，仅拆装变化 server。
+- **图标配额**：`McpCheckIconQuota`（8 图/每图 64KB/总量 512KB，走 version
+  单源；空集即真；超限 False + 具名理由）。
+- **disabled_tools**：内存登记（`McpDisableTool`/`McpEnableTool`/
+  `McpIsDisabled`/`McpListDisabled`，qualified 名，`McpClear` 同清）+
+  JSON 往返（`McpEncodeDisabled`/`McpDecodeDisabled` 经 core.json，非法即
+  False；`McpExportDisabled`/`McpImportDisabled`，失败保持原登记）。
+- **装配**：`server.commands.CommandsForRoot` 经 `McpListPrompts` 读 tools.mcp
+  注册表（空/非空两态；同名 builtin 优先，见 test_agent 两门测）。
+- 门测：`tests/tools/test_tools.lpr` K3 组（init/命名/退避既有 + OAuth/diff/
+  配额/disabled 本刀新增）+ `tests/version` 配额 pin + `tests/server/
+  test_agent.lpr` 空/非空装配两态。
+
 ## 11. 错误契约- `ToolResult.error` 含阶段（与 protocol 一致）
 - 权限拒绝：permission 侧 `PermissionDenied`（含工具名 + class）；tools 可不 Invoke
 - 非法输入 fail-closed（B104）：`Default(TJsonValue)` 的 `IsValid` 误报（core `NONE=$FFFFFFFF`），`IsObject`/`JsonStringify` 直解空 doc 即 AV——`ToolExec` 守卫与 `ToolInputSnippet` 以 `TObject` 收拢，落干净错误结果（`input must be an object`）而非杀 turn；core 侧根因（`Kind` 未判 NONE）未动，有 IO/解析层（turn/subagent）先行消毒故生产路径行为不变
@@ -418,6 +487,54 @@ Runtime 编排（`code888.runtime`）：
 | [../workspace/git/CONTRACT.md](../workspace/git/CONTRACT.md) | Status/Diff |
 | [../design-conventions.md](../design-conventions.md) | D2 / D6 / **D25** |
 | [../plans/discussion-roadmap.md](../plans/discussion-roadmap.md) | 轮次 |
+
+## 14. K8 tool runtime contract pure slice（2026-09-29）
+
+> 三层：typed-impl（`code888.tools.k8` 纯记录+纯函数） vs wire
+> （protocol `TToolSpec`/`TToolResult`/`TToolStreamItem` 形状不变） vs routing
+> （registry + `SchedChannelOf` 映射不变，只读消费）。`TToolContext` 只增不改。
+
+- `[Progress,Terminal] 3-ctor`：`MakeStreamProgress` / `MakeStreamTerminalOk` /
+  `MakeStreamTerminalErr`（`code888.tools.k8`）。
+- `no-Terminal-is-protocol-error`：`CheckStreamHasTerminal` 为 False 即协议错误。
+- `TypedExtensions` 开放注册：`RegisterTypedExtension` 同名覆盖 /
+  `FindTypedExtension` / `ListTypedExtensionNames`。
+- `merge_defaults`：`MergeCapabilitiesDefaults`（Timeout 0 取缺省，其余显式保留）。
+- `ToolError{kind,detail,source,details}`：`MakeToolError` + `CheckErrorQuad`
+  （Kind/Detail/Source 非空，Details 可空）。
+- `billing 4-part`：`TToolBilling{InputTokens,OutputTokens,CacheTokens,ToolCalls}` +
+  `ZeroBilling` / `AddBilling`。
+- `ToolCapabilities full set`：`CheckCapabilitiesDeclared`（Timeout>=0）。
+- `BehaviorVersion unknown-hard-error`：`KnownBehaviorVersion=(1,0)`，
+  他值 `CheckBehaviorVersion=False`。
+- `ToolSearchIndex` 可换后端：`SetToolSearchBackend` / `SearchTools`（nil=无索引）。
+- `MCP model_output never-empty`：`CheckMcpModelOutput`（空白亦拒）。
+- 最小实现检查：error quad + capabilities decl + stream invariant 三函数；
+  其余为纯类型/注册表扩展点，不碰 wire/routing。
+
+### 14.1 迁移清单（tool x items）
+
+| tool | items |
+|------|-------|
+| ReadFile | error quad：读失败经 `MakeToolError('io',detail,'ReadFile','')`；stream：大文件分块经 `MakeStreamProgress` + 终态 `MakeStreamTerminalOk` |
+| ListDir | error quad：空根/越界具名；capabilities：ReadCap 全集声明不变 |
+| GitStatus | error quad：无仓库具名；billing：只读调用计 `ToolCalls+1` |
+| GitDiff | error quad：无仓库具名；stream：大 diff 进度块 + 终态 |
+| WriteFile | error quad：越界/写失败具名；BehaviorVersion：写路径走 `(1,0)` 门 |
+| Exec | error quad：白名单/超时/复核具名；stream：输出块 + 终态必须有 Terminal |
+| run_agent | error quad：prompt 缺失/预算具名；background 走 jobs D32 回注（语义不变） |
+| todo | error quad：空表具名；merge_defaults：Timeout 取缺省 |
+| plan | error quad：空内容具名；search：plan 检索经可换后端 |
+| plan_exit | error quad：无通道 fail-closed；Terminal：问询终态必达 |
+| Grep | error quad：空 pattern 具名；billing：命中计 Token 估算 |
+| Glob | error quad：空 pattern 具名；search 后端可换（GlobFiles 直连除外） |
+| Question | error quad：无 provider 具名；model_output：答案 JSON 非空门 |
+| ApplyPatch | error quad：畸形补丁具名；BehaviorVersion 门 |
+| Lsp | error quad：无服务器具名；stream：符号流进度 + 终态 |
+| LspDiagnostics | error quad：不支持具名；model_output：诊断块非空（含 `(clean)`） |
+| skill | error quad：缺失/超限具名；TypedExtensions：skill 名注册为扩展 |
+| FetchUrl | error quad：deny/超时具名；billing：字节计入 OutputTokens |
+| image_generate | error quad：无提供方 fail-closed；model_output：图像输出非空 |
 
 ---
 

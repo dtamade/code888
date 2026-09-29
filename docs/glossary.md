@@ -4,7 +4,7 @@
 > **纪律**：本表只做「索引 + 一句话」，不复制权威内容；与源冲突时以源为准。
 > **同步纪律**：D 新增 → design-conventions §7 + 本表 §1 同批更新；S 收口 → 当日同步 ROADMAP §8 + 本表 §3；M 一句话随 ROADMAP §1.3（规范见 design-conventions §6.3）。
 
-## 1. 决策编号（D1–D29）
+## 1. 决策编号（D1–D37；D30 空号已注销）
 
 权威：[`design-conventions.md`](./design-conventions.md) §7 决策表（**冻结**）。D = 定型的设计决策，代码与文档必须遵守。
 
@@ -39,6 +39,14 @@
 | D27 | TUI：Agent 只经 runtime；呈现只经 core.tui 并强制反哺 | tui CONTRACT |
 | D28 | 真 Provider：core.http+json 上自写协议适配（无厂商 SDK） | provider CONTRACT + vendor-protocols |
 | D29 | OS sandbox：core.process 子进程包裹门面（bwrap 优先） | design-conventions §7 + bridge |
+| D30 | 空号（注销：§7 决策表 D29 直跳 D31，无 D30 决策；本行书面注销以闭合编号） | — |
+| D31 | steer 语义：admit→promote 双阶段，promote 后模型可见；取消保留未消费输入 | runtime CONTRACT §3.1 |
+| D32 | 后台任务归属：后台结果必须回注事件轨（内存态结果不算完成） | runtime CONTRACT |
+| D33 | 权限规则层：M11 override → 静态+learned pattern 规则（last-match-wins）→ 档位底线 → class 策略；allow 不得放宽 read-only 档；审计可导出 | workspace/permission CONTRACT §4.9 |
+| D34 | 压缩可解释：每次压缩落决策事件（保留了哪几 turns、为什么） | runtime CONTRACT |
+| D35 | review 门槛：高风险命令默认第二模型复核，可配关 | tools CONTRACT |
+| D36 | Esc 路由：modal > 运行中任务 > composer，写死顺序 | tui CONTRACT |
+| D37 | 调度策略：全局准入 + 分资源通道；超限排队，队列满拒绝（fail-closed 具名） | runtime CONTRACT §3.8 |
 
 ## 2. 模块编号（M1–M13）
 

@@ -11,7 +11,7 @@ interface
 uses
   code888.config,
   code888.session,
-  code888.workspace,
+  code888.workspace.core,
   code888.workspace.permission,
   code888.workspace.worktree,
   code888.cli.base;
@@ -305,7 +305,7 @@ var
 begin
   if RestoreSessionWorkspace(Sess, Ws, Err, Note) then
   begin
-    if Ws.State = wsBoundWorktree then
+    if Ws.State = code888.workspace.core.wsBoundWorktree then
       WriteLn('workspace: attached ', Ws.Root, ' (', WorktreeStateToStr(Ws.State),
         ') active=', Ws.ActiveWorktree)
     else

@@ -1,4 +1,9 @@
 unit code888.server.superset;
+
+{**
+ * server.superset — 超集行渲染纯函数（M12 S16：TSupersetRow/TChildSummary + BuildSupersetRow 首条 user 80ch 截断；tokenSummary 经 shared.tokens 单源）。
+ */}
+
 {$mode objfpc}{$H+}
 
 interface

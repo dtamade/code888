@@ -166,6 +166,31 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 - **doom 门**：`NotePermCall` 维护同调用计数；`DoomThreshold>0` 且达阈值 → 强制确认（对照 `doom_loop`）；默认 0 关闭。
 - 无命中时旧路径逐字保留（101 门测中 91 旧用例零修改全绿）。
 
+### 4.10 K4 close 纯谓词（2026-09-29 落地）
+
+> 对照：grok-build `xai-grok-sandbox/{profiles,deny,network_policy,child_net,hook_write_deny}.rs`
+> + `pager/app/consent.rs can_accept`。code888 取纯判定形状，拒其平台强制面——
+> 内核强制在 core facade（`TSandboxPolicy`/`PolicyForProfile`），本单元只做纯查询。
+
+- **deny 查询**：`SandboxDenyHit(Policy, Path)`——`Deny` 任一条 `PathWithinRoot` 即 True；
+  空路径 True（fail-closed）；空 deny 表 False。deny-wins 在 core `SpecFromPolicy` 内已剔除，
+  本谓词为调用前可读查询，不替执行。
+- **restrict_network 谓词**：`SandboxPolicyRestrictsNetwork` 直读策略；
+  `SandboxRestrictNetworkEffective(Ext)`——显式开关优先，否则跟 `Base` 的
+  `PolicyForProfile`（除 `sbpOff` 外恒 True，与路径无关）。执行经
+  `runtime.env InjectToolContextPerTool → SpecFromPolicy`（`Network := not Restrict`）。
+- **consent 门**：`ConsentLegible(Title, Body)`——标题非空且 ≤78 列 / 正文非空且
+  ≤2000B 且 ≤12 行（列数按字节近似，UTF-8 高估即更严）；`ConsentCanAccept`——
+  `Allowed and NeedConfirm and LegiblePainted` 三与，任一假即 False（fail-closed）。
+  TUI 三视图（`tui.session.view.{permission,plan,question}`）只组装 view-model 并调用此二门，
+  不自建第二套可读性判定。
+- **hook 写拒锁**：`HookWriteDenyEnforced(Profile)`——仅 `ppFullAccess` 豁免（对照
+  `profile_enforces_hook_write_deny` 的 Devbox|Off 豁免；本仓 devbox 无映射）；
+  `HookWriteDenyLocked`——强制且 `IsProtectedMetadataPath` 即 True，空路径强制时 True。
+- **TUI 三视图**：`permission/plan/question` 各一薄单元（view-model + `CanAccept` + `Legible`），
+  渲染仍走 `view.confirm`；`question` 另有 `SelectionOk`（选项数>0 且选中界内）。
+  全纯函数，无 IO；非法输入 fail-closed。
+
 ## 5. 错误契约
 
 - `PermissionDenied` / `decision.reason` 必须包含 **工具名** 与 **class**（审计需要名；裁决逻辑仍不靠名）

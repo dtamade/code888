@@ -150,53 +150,6 @@ type
     procedure SetSchedGate(AGate: TSchedGate);
     { E3：文件 lane 路径锁表注入（nil=进程共享默认表；测试隔离用） }
     procedure SetPathLocks(ATbl: TPathLockTable);
-    procedure SetPermissionContext(const ACtx: TPermissionContext); deprecated 'use Assembly.SetPermissionContext; REMOVAL_IN next-round';
-    procedure SetToolContext(const ACtx: TToolContext); deprecated 'use Assembly.SetToolContext; REMOVAL_IN next-round';
-    { 逐命令裁决上下文（env 基线，有 IO） }
-    function PrepareDecisionContext(const ASpec: TToolSpec;
-      const AInput: string): TPermissionContext; deprecated 'use Assembly.PrepareDecisionContext; REMOVAL_IN next-round';
-    { 逻辑根装配 }
-    procedure SetLogicalRoot(const ARoot: string); deprecated 'use Assembly.SetLogicalRoot; REMOVAL_IN next-round';
-    { 显式沙箱档位注入 }
-    procedure SetSandboxMode(const AMode: TSandboxMode); deprecated 'use Assembly.SetSandboxBwrap; REMOVAL_IN next-round';
-    procedure SetMaxToolRounds(AMax: Integer); deprecated 'use Assembly.SetMaxToolRounds; REMOVAL_IN next-round';
-    { Turn 预算限额（0=无限） }
-    procedure SetBudgetLimits(ATokensLimit, AToolsLimit: Int64); deprecated 'use Assembly.SetBudgetLimits; REMOVAL_IN next-round';
-    { 低余量警告阈值（0=关） }
-    procedure SetBudgetWarnThreshold(AThreshold: Int64); deprecated 'use Assembly.SetBudgetWarnThreshold; REMOVAL_IN next-round';
-    { doom-loop 阈值（0=关） }
-    procedure SetDoomLoopThreshold(AThreshold: Integer); deprecated 'use Assembly.SetDoomLoopThreshold; REMOVAL_IN next-round';
-    { Provider 重试策略（0=不重试） }
-    procedure SetProviderRetryPolicy(AMaxRetries: Integer;
-      AInitialDelayMs: Int64 = 2000; AMaxDelayMs: Int64 = 30000); deprecated 'use Assembly.SetProviderRetryPolicy; REMOVAL_IN next-round';
-    function BuildRetryPolicy: TRetryPolicy; deprecated 'use Assembly.BuildRetryPolicy; REMOVAL_IN next-round';
-    { 压缩预算（0=禁用） }
-    procedure SetCompactionBudget(AMax: Integer); deprecated 'use Assembly.SetCompactionBudget; REMOVAL_IN next-round';
-    { P1 合并记录：四散压缩 setter 的值语义单源（旧单项保留一轮，经本记录转发） }
-    procedure SetCompactionOptions(const AOptions: TCompactionOptions); deprecated 'use Assembly.SetCompactionOptions; REMOVAL_IN next-round';
-    function GetCompactionOptions: TCompactionOptions; deprecated 'use Assembly.GetCompactionOptions; REMOVAL_IN next-round';
-    { Wave 3 刀 9：压缩旋钮/预算/总开关/摘要提供方（刀 12 路由填充后者） }
-    procedure SetCompactionKnobs(ATailTurns, APreserveRecent: Integer;
-      APrune: Boolean); deprecated 'use Assembly.SetCompactionKnobs; REMOVAL_IN next-round';
-    procedure SetCompactionTokenBudget(ALimit: Int64); deprecated 'use Assembly.SetCompactionTokenBudget; REMOVAL_IN next-round';
-    procedure SetCompactionAuto(AOn: Boolean); deprecated 'use Assembly.SetCompactionAuto; REMOVAL_IN next-round';
-    procedure SetCompactionProvider(const AProvider: TLLMProvider); deprecated 'use Assembly.SetCompactionProvider; REMOVAL_IN next-round';
-    { Wave 3 刀 10：每 prompt 检查点开关 + 宿主（默认关；nil=轨迹模式） }
-    procedure SetCheckpointPerPrompt(AOn: Boolean); deprecated 'use Assembly.SetCheckpointPerPrompt; REMOVAL_IN next-round';
-    procedure SetCheckpointHost(const AHost: ICheckpointHost); deprecated 'use Assembly.SetCheckpointHost; REMOVAL_IN next-round';
-    procedure SetAssistantStreamCallback(ACallback: TAssistantStreamCallback); deprecated 'use Assembly.SetAssistantStreamCallback; REMOVAL_IN next-round';
-    procedure SetTurnRestartCallback(ACallback: TRuntimeRestartCallback); deprecated 'use Assembly.SetTurnRestartCallback; REMOVAL_IN next-round';
-    procedure SetRetryNoteCallback(ACallback: TRetryNoteCallback); deprecated 'use Assembly.SetRetryNoteCallback; REMOVAL_IN next-round';
-    { 注入 hooks 注册表（nil=关闭） }
-    procedure SetHookRegistry(AHooks: THookRegistry); deprecated 'use Assembly.SetHookRegistry; REMOVAL_IN next-round';
-    { 从 TOML 应用编排 setter }
-    procedure ApplyConfig(const ACfg: TConfig); deprecated 'use Assembly.ApplyConfig; REMOVAL_IN next-round';
-    { 工具装配合成单点 }
-    procedure EnablePhase3Tools(const ACtx: TPermissionContext); deprecated 'use Assembly.EnablePhase3Tools; REMOVAL_IN next-round';
-    procedure SetApprovalStore(const AStore: TApprovalStore); deprecated 'use Assembly.SetApprovalStore; REMOVAL_IN next-round';
-    procedure SetConfirmCallback(ACallback: TConfirmCallback); deprecated 'use Assembly.SetConfirmCallback; REMOVAL_IN next-round';
-    function GetApprovalStore: TApprovalStore; deprecated 'use Assembly.GetApprovalStore; REMOVAL_IN next-round';
-    procedure EnableSessionPersist(const AHome, AWorkspaceKey: string); deprecated 'use Assembly.EnableSessionPersist; REMOVAL_IN next-round';
 
     procedure RunTurnText(const UserText: string);
     { K74 异步：起机器跑首段即返回。False = 队列空 或 异步面未绑定
@@ -206,6 +159,10 @@ type
       AOnDone: TProcDone; AOnDoneCtx: Pointer): Boolean;
     { K74：装续跑段包裹（hook 事件等线程侧路由在续跑段要被装回来） }
     procedure SetTurnSegment(AProc: TProcSegment; AOwner, AData: Pointer);
+    { H-E 反哺候选落位：装关停期许可谓词（nil = 永许，默认；TTurnAllowedFn
+      定义在 code888.runtime.turn，经簇直达 runner，阈值与 server 泵门
+      同源）。server 由 agent 侧装回调，runtime 仍零 `uses server`。 }
+    procedure SetTurnAllowed(AFn: TTurnAllowedFn);
     procedure RunTurnMessage(const UserMessage: TMessage);
     procedure Cancel;
     { M8 S14: 线程安全取消请求（server 异步 cancel 用）；见私有 RequestCancel }
@@ -471,162 +428,37 @@ begin
   FCluster.SetPathLocks(ATbl);
 end;
 
-procedure TRuntime.SetPermissionContext(const ACtx: TPermissionContext);
-begin
-  FAssembly.SetPermissionContext(ACtx);
-end;
 
-procedure TRuntime.SetToolContext(const ACtx: TToolContext);
-begin
-  FAssembly.SetToolContext(ACtx);
-end;
 
-function TRuntime.PrepareDecisionContext(const ASpec: TToolSpec;
-  const AInput: string): TPermissionContext;
-begin
-  Result := FAssembly.PrepareDecisionContext(ASpec, AInput);
-end;
 
-procedure TRuntime.SetLogicalRoot(const ARoot: string);
-begin
-  FAssembly.SetLogicalRoot(ARoot);
-end;
 
-procedure TRuntime.SetMaxToolRounds(AMax: Integer);
-begin
-  FAssembly.SetMaxToolRounds(AMax);
-end;
 
-procedure TRuntime.SetSandboxMode(const AMode: TSandboxMode);
-begin
-  FAssembly.SetSandboxBwrap(AMode = sbmBwrap);
-end;
 
-procedure TRuntime.SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
-begin
-  RequireBound;
-  FAssembly.SetBudgetLimits(ATokensLimit, AToolsLimit);
-end;
 
-procedure TRuntime.SetBudgetWarnThreshold(AThreshold: Int64);
-begin
-  FAssembly.SetBudgetWarnThreshold(AThreshold);
-end;
 
-procedure TRuntime.SetDoomLoopThreshold(AThreshold: Integer);
-begin
-  FAssembly.SetDoomLoopThreshold(AThreshold);
-end;
 
-procedure TRuntime.SetApprovalStore(const AStore: TApprovalStore);
-begin
-  FAssembly.SetApprovalStore(AStore);
-end;
 
-procedure TRuntime.SetConfirmCallback(ACallback: TConfirmCallback);
-begin
-  FAssembly.SetConfirmCallback(ACallback);
-end;
 
-procedure TRuntime.SetProviderRetryPolicy(AMaxRetries: Integer;
-  AInitialDelayMs: Int64; AMaxDelayMs: Int64);
-begin
-  FAssembly.SetProviderRetryPolicy(AMaxRetries, AInitialDelayMs, AMaxDelayMs);
-end;
 
-function TRuntime.BuildRetryPolicy: TRetryPolicy;
-begin
-  Result := FAssembly.BuildRetryPolicy;
-end;
 
-procedure TRuntime.SetCompactionBudget(AMax: Integer);
-begin
-  FAssembly.SetCompactionBudget(AMax);
-end;
 
-procedure TRuntime.SetCompactionOptions(const AOptions: TCompactionOptions);
-begin
-  FAssembly.SetCompactionOptions(AOptions);
-end;
 
-function TRuntime.GetCompactionOptions: TCompactionOptions;
-begin
-  Result := FAssembly.GetCompactionOptions;
-end;
 
-procedure TRuntime.SetCompactionKnobs(ATailTurns, APreserveRecent: Integer;
-  APrune: Boolean);
-begin
-  FAssembly.SetCompactionKnobs(ATailTurns, APreserveRecent, APrune);
-end;
 
-procedure TRuntime.SetCompactionTokenBudget(ALimit: Int64);
-begin
-  FAssembly.SetCompactionTokenBudget(ALimit);
-end;
 
-procedure TRuntime.SetCompactionAuto(AOn: Boolean);
-begin
-  FAssembly.SetCompactionAuto(AOn);
-end;
 
-procedure TRuntime.SetCompactionProvider(const AProvider: TLLMProvider);
-begin
-  FAssembly.SetCompactionProvider(AProvider);
-end;
 
-procedure TRuntime.SetCheckpointPerPrompt(AOn: Boolean);
-begin
-  FAssembly.SetCheckpointPerPrompt(AOn);
-end;
 
-procedure TRuntime.SetCheckpointHost(const AHost: ICheckpointHost);
-begin
-  FAssembly.SetCheckpointHost(AHost);
-end;
 
-procedure TRuntime.SetAssistantStreamCallback(ACallback: TAssistantStreamCallback);
-begin
-  FAssembly.SetAssistantStreamCallback(TClusterStreamCb(ACallback));
-end;
 
-procedure TRuntime.SetTurnRestartCallback(ACallback: TRuntimeRestartCallback);
-begin
-  FAssembly.SetTurnRestartCallback(TClusterRestartCb(ACallback));
-end;
 
-procedure TRuntime.SetRetryNoteCallback(ACallback: TRetryNoteCallback);
-begin
-  FAssembly.SetRetryNoteCallback(TClusterRetryNoteCb(ACallback));
-end;
 
-procedure TRuntime.SetHookRegistry(AHooks: THookRegistry);
-begin
-  FAssembly.SetHookRegistry(AHooks);
-end;
 
-procedure TRuntime.ApplyConfig(const ACfg: TConfig);
-begin
-  FAssembly.ApplyConfig(ACfg);
-end;
 
-procedure TRuntime.EnablePhase3Tools(const ACtx: TPermissionContext);
-begin
-  FAssembly.EnablePhase3Tools(ACtx);
-end;
 
 { 窄装配：不透明 config 借用（零拷贝不 owns；nil 安全无堆分配；单源下沉簇；经 Assembly 端口） }
 
-function TRuntime.GetApprovalStore: TApprovalStore;
-begin
-  Result := FAssembly.GetApprovalStore;
-end;
 
-procedure TRuntime.EnableSessionPersist(const AHome, AWorkspaceKey: string);
-begin
-  RequireBound;
-  FAssembly.EnableSessionPersist(AHome, AWorkspaceKey);
-end;
 
 function AutoApprovePlanCallback(const AToolName, AReason: string;
   out AApproved: Boolean; out AFeedback: string): Boolean;
@@ -687,6 +519,12 @@ procedure TRuntime.SetTurnSegment(AProc: TProcSegment; AOwner, AData: Pointer);
 begin
   if FCluster <> nil then
     FCluster.SetTurnSegment(AProc, AOwner, AData);
+end;
+
+procedure TRuntime.SetTurnAllowed(AFn: TTurnAllowedFn);
+begin
+  if FCluster <> nil then
+    FCluster.SetTurnAllowed(AFn);
 end;
 
 class procedure TRuntimeTestHook.Drain(ARt: TRuntime;
@@ -766,6 +604,12 @@ begin
     Exit;
   if not FCluster.CancelAllowedByPreference then
     Exit;
+  { M10 S6：中断事件——取消生效前先落盘再 Fire(htTurnInterrupt)；
+    observe-only（裁决忽略，取消必行）；transcript 先行 Flush }
+  if FSession.PersistEnabled then
+    FSession.FlushPersist;
+  FireHook(htTurnInterrupt, 'turn_interrupt',
+    HookPayloadTurnInterrupt(FSession.Id, 'cancel'));
   FCluster.CancelSync;
   if FSession.PersistEnabled then
     FSession.FlushPersist;
@@ -778,6 +622,11 @@ begin
     Exit;
   if not FCluster.CancelAllowedByPreference then
     Exit;
+  { M10 S6：同 Cancel，来源记 request_cancel；线程安全路径不 Flush
+    （落盘由 turn 侧/后续 Cancel 承担），只读快照投递 }
+  if FSession <> nil then
+    FireHook(htTurnInterrupt, 'turn_interrupt',
+      HookPayloadTurnInterrupt(FSession.Id, 'request_cancel'));
   FCluster.RequestCancel;
 end;
 

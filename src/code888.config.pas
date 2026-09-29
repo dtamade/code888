@@ -94,9 +94,47 @@ function SchemaRule(const AKey: string; AKind: TConfigValueKind): TConfigRule;
 { M9 S3: 自动发现——按序返回存在的候选文件；缺失静默跳过（纯函数） }
 function DiscoverConfigLayers(const ACandidates: array of string): TStringArray;
 
+{ K5 close: 签名 requirements + version_overrides + 坏层跳过 + 原子写谓词 +
+  回滚下限 + deep_merge 语义。纯函数无 IO，fail-closed。
+  对照 grok-build xai-grok-config signed_policy/version_overrides/fs_atomic/loader。
+  签名经 core crypto.ed25519 单源（K0b：缺面则验签恒 False，不自研 crypto）；
+  原子写执行经 core.fs.WriteAtomic（tmp+fsync+rename），此处仅输入谓词；
+  deep_merge 在本仓扁平键模型下 = 表按 key 合并、数组整值替换（core MergeFrom
+  逐 key 覆盖同义）。 }
+type
+  TConfigSigRequirements = record
+    RequireSigned: Boolean;
+    KeyId: string;
+    PubKey: TBytes;
+    AllowUnsigned: Boolean;
+  end;
+  TVersionOverride = record
+    MinVersion: string;
+    MaxVersion: string;
+    Key: string;
+    Value: string;
+  end;
+
+function DefaultConfigSigRequirements: TConfigSigRequirements;
+function ConfigSigGate(const AReq: TConfigSigRequirements; AHasSig, ASigValid: Boolean): Boolean;
+function ConfigSigVerify(const APubKey, AMessage, ASig: TBytes): Boolean;
+function ConfigSemVerCompare(const A, B: string; out ACmp: Integer): Boolean;
+function VersionOverrideApplies(const AOverride: TVersionOverride; const AVersion: string): Boolean;
+function ApplyVersionOverrides(const AVersion: string;
+  const ABaseKeys, ABaseVals: TStringArray;
+  const AOverrides: array of TVersionOverride;
+  out AOutKeys, AOutVals: TStringArray): Boolean;
+function ConfigLayerWarnSkip(const AErr: string; AIsExplicit: Boolean): Boolean;
+function ConfigAtomicWriteAllowed(const APath: string; ADataLen: Integer): Boolean;
+function ConfigRollbackAllowed(const ACurrent, ATarget, AFloor: string): Boolean;
+{ 扁平 deep_merge：base 全抄 + top 逐 key 覆盖（表合并；数组整值替换因数组为单值）。 }
+function ConfigDeepMergeKeys(const ABaseKeys, ABaseVals, ATopKeys, ATopVals: TStringArray;
+  out AOutKeys, AOutVals: TStringArray): Boolean;
+
 implementation
 
 uses
+  nextpas.core.crypto.ed25519,
   nextpas.core.fs,
   nextpas.core.path;
 
@@ -474,6 +512,307 @@ begin
       end;
     end;
   end;
+end;
+
+{ ---- K5 close 纯函数 ---- }
+
+function DefaultConfigSigRequirements: TConfigSigRequirements;
+begin
+  Result.RequireSigned := False;
+  Result.KeyId := '';
+  Result.PubKey := nil;
+  Result.AllowUnsigned := True;
+end;
+
+function ConfigSigGate(const AReq: TConfigSigRequirements; AHasSig, ASigValid: Boolean): Boolean;
+begin
+  if AHasSig then
+    Exit(ASigValid);
+  Result := (not AReq.RequireSigned) or AReq.AllowUnsigned;
+end;
+
+function ConfigSigVerify(const APubKey, AMessage, ASig: TBytes): Boolean;
+begin
+  if (System.Length(APubKey) <> 32) or (System.Length(ASig) <> 64) then
+    Exit(False);
+  if System.Length(AMessage) = 0 then
+    Exit(False);
+  try
+    Result := Ed25519Verify(APubKey, AMessage, ASig);
+  except
+    on E: TObject do
+      Result := False;
+  end;
+end;
+
+{ semver 三段数值比较：前导 'v' 剥离，'-'/'+' 后缀截断，1-3 段缺省 0；
+  非数字/空/超 3 段（第 4 段非空）即 False fail-closed。 }
+function ParseSemVer(const S: string; out AMajor, AMinor, APatch: Int64): Boolean;
+var
+  T, Part: string;
+  Dots, P: Integer;
+  V: Int64;
+begin
+  AMajor := 0; AMinor := 0; APatch := 0;
+  T := Trim(S);
+  if T = '' then
+    Exit(False);
+  if (System.Length(T) > 0) and ((T[1] = 'v') or (T[1] = 'V')) then
+    T := System.Copy(T, 2, System.Length(T) - 1);
+  P := Pos('-', T);
+  if P > 0 then
+    T := System.Copy(T, 1, P - 1);
+  P := Pos('+', T);
+  if P > 0 then
+    T := System.Copy(T, 1, P - 1);
+  if T = '' then
+    Exit(False);
+  Dots := 0;
+  for P := 1 to System.Length(T) do
+    if T[P] = '.' then
+      Inc(Dots);
+  if Dots > 2 then
+    Exit(False);
+  for P := 0 to 2 do
+  begin
+    if T = '' then
+    begin
+      V := 0;
+    end
+    else
+    begin
+      Dots := Pos('.', T);
+      if Dots > 0 then
+      begin
+        Part := System.Copy(T, 1, Dots - 1);
+        T := System.Copy(T, Dots + 1, System.Length(T));
+      end
+      else
+      begin
+        Part := T;
+        T := '';
+      end;
+      if Part = '' then
+        Exit(False);
+      for Dots := 1 to System.Length(Part) do
+        if not (Part[Dots] in ['0'..'9']) then
+          Exit(False);
+      if not TryStrToInt(Part, V) then
+        Exit(False);
+      if V < 0 then
+        Exit(False);
+    end;
+    case P of
+      0: AMajor := V;
+      1: AMinor := V;
+      2: APatch := V;
+    end;
+  end;
+  if T <> '' then
+    Exit(False);
+  Result := True;
+end;
+
+function ConfigSemVerCompare(const A, B: string; out ACmp: Integer): Boolean;
+var
+  AMaj, AMin, APat, BMaj, BMin, BPat: Int64;
+begin
+  ACmp := 0;
+  if not ParseSemVer(A, AMaj, AMin, APat) then
+    Exit(False);
+  if not ParseSemVer(B, BMaj, BMin, BPat) then
+    Exit(False);
+  if AMaj <> BMaj then
+  begin
+    if AMaj < BMaj then ACmp := -1 else ACmp := 1;
+    Exit(True);
+  end;
+  if AMin <> BMin then
+  begin
+    if AMin < BMin then ACmp := -1 else ACmp := 1;
+    Exit(True);
+  end;
+  if APat <> BPat then
+  begin
+    if APat < BPat then ACmp := -1 else ACmp := 1;
+    Exit(True);
+  end;
+  Result := True;
+end;
+
+function VersionOverrideApplies(const AOverride: TVersionOverride; const AVersion: string): Boolean;
+var
+  C: Integer;
+begin
+  if Trim(AOverride.Key) = '' then
+    Exit(False);
+  if Trim(AVersion) = '' then
+    Exit(False);
+  if Trim(AOverride.MinVersion) <> '' then
+  begin
+    if not ConfigSemVerCompare(AVersion, Trim(AOverride.MinVersion), C) then
+      Exit(False);
+    if C < 0 then
+      Exit(False);
+  end;
+  if Trim(AOverride.MaxVersion) <> '' then
+  begin
+    if not ConfigSemVerCompare(AVersion, Trim(AOverride.MaxVersion), C) then
+      Exit(False);
+    if C > 0 then
+      Exit(False);
+  end;
+  Result := True;
+end;
+
+function OverrideStripKey(const AKey: string): Boolean;
+var
+  K: string;
+begin
+  K := LowerCase(Trim(AKey));
+  Result := (K = 'version_overrides') or (K = 'campaigns') or
+    (K = 'auth_provider') or (K = 'model_providers') or
+    (Copy(K, 1, 18) = 'version_overrides.') or (Copy(K, 1, 10) = 'campaigns.') or
+    (Copy(K, 1, 14) = 'auth_provider.') or (Copy(K, 1, 17) = 'model_providers.');
+end;
+
+procedure MergeOneKey(var AKeys, AVals: TStringArray; const AKey, AVal: string);
+var
+  I: Integer;
+begin
+  for I := 0 to High(AKeys) do
+    if AKeys[I] = AKey then
+    begin
+      AVals[I] := AVal;
+      Exit;
+    end;
+  SetLength(AKeys, System.Length(AKeys) + 1);
+  SetLength(AVals, System.Length(AVals) + 1);
+  AKeys[High(AKeys)] := AKey;
+  AVals[High(AVals)] := AVal;
+end;
+
+function ApplyVersionOverrides(const AVersion: string;
+  const ABaseKeys, ABaseVals: TStringArray;
+  const AOverrides: array of TVersionOverride;
+  out AOutKeys, AOutVals: TStringArray): Boolean;
+var
+  I, J: Integer;
+  Order: array of Integer;
+  Tmp: Integer;
+  C: Integer;
+  MinA, MinB: string;
+begin
+  AOutKeys := nil;
+  AOutVals := nil;
+  if System.Length(ABaseKeys) <> System.Length(ABaseVals) then
+    Exit(False);
+  if Trim(AVersion) = '' then
+    Exit(False);
+  if not ConfigSemVerCompare(AVersion, AVersion, C) then
+    Exit(False);
+  for I := 0 to High(AOverrides) do
+  begin
+    if Trim(AOverrides[I].MinVersion) <> '' then
+      if not ConfigSemVerCompare(Trim(AOverrides[I].MinVersion),
+        Trim(AOverrides[I].MinVersion), C) then
+        Exit(False);
+    if Trim(AOverrides[I].MaxVersion) <> '' then
+      if not ConfigSemVerCompare(Trim(AOverrides[I].MaxVersion),
+        Trim(AOverrides[I].MaxVersion), C) then
+        Exit(False);
+    if Trim(AOverrides[I].Key) = '' then
+      Exit(False);
+  end;
+  AOutKeys := Copy(ABaseKeys, 0, System.Length(ABaseKeys));
+  AOutVals := Copy(ABaseVals, 0, System.Length(ABaseVals));
+  SetLength(Order, System.Length(AOverrides));
+  for I := 0 to High(Order) do
+    Order[I] := I;
+  for I := 1 to High(Order) do
+  begin
+    J := I;
+    while J > 0 do
+    begin
+      MinA := Trim(AOverrides[Order[J]].MinVersion);
+      MinB := Trim(AOverrides[Order[J - 1]].MinVersion);
+      if MinA = '' then MinA := '0.0.0';
+      if MinB = '' then MinB := '0.0.0';
+      if not ConfigSemVerCompare(MinA, MinB, C) then
+        Exit(False);
+      if C >= 0 then
+        Break;
+      Tmp := Order[J];
+      Order[J] := Order[J - 1];
+      Order[J - 1] := Tmp;
+      Dec(J);
+    end;
+  end;
+  for I := 0 to High(Order) do
+  begin
+    if OverrideStripKey(AOverrides[Order[I]].Key) then
+      Continue;
+    if VersionOverrideApplies(AOverrides[Order[I]], AVersion) then
+      MergeOneKey(AOutKeys, AOutVals, AOverrides[Order[I]].Key,
+        AOverrides[Order[I]].Value);
+  end;
+  Result := True;
+end;
+
+function ConfigLayerWarnSkip(const AErr: string; AIsExplicit: Boolean): Boolean;
+begin
+  if Trim(AErr) = '' then
+    Exit(False);
+  if AIsExplicit then
+    Exit(False);
+  Result := True;
+end;
+
+function ConfigAtomicWriteAllowed(const APath: string; ADataLen: Integer): Boolean;
+var
+  P: string;
+begin
+  P := Trim(APath);
+  if P = '' then
+    Exit(False);
+  if ADataLen < 0 then
+    Exit(False);
+  if (P[System.Length(P)] = '/') or (P[System.Length(P)] = '\') then
+    Exit(False);
+  Result := True;
+end;
+
+function ConfigRollbackAllowed(const ACurrent, ATarget, AFloor: string): Boolean;
+var
+  C: Integer;
+begin
+  if not ConfigSemVerCompare(ATarget, AFloor, C) then
+    Exit(False);
+  if C < 0 then
+    Exit(False);
+  if not ConfigSemVerCompare(ACurrent, ATarget, C) then
+    Exit(False);
+  if C < 0 then
+    Exit(False);
+  Result := True;
+end;
+
+function ConfigDeepMergeKeys(const ABaseKeys, ABaseVals, ATopKeys, ATopVals: TStringArray;
+  out AOutKeys, AOutVals: TStringArray): Boolean;
+var
+  I: Integer;
+begin
+  AOutKeys := nil;
+  AOutVals := nil;
+  if System.Length(ABaseKeys) <> System.Length(ABaseVals) then
+    Exit(False);
+  if System.Length(ATopKeys) <> System.Length(ATopVals) then
+    Exit(False);
+  AOutKeys := Copy(ABaseKeys, 0, System.Length(ABaseKeys));
+  AOutVals := Copy(ABaseVals, 0, System.Length(ABaseVals));
+  for I := 0 to High(ATopKeys) do
+    MergeOneKey(AOutKeys, AOutVals, ATopKeys[I], ATopVals[I]);
+  Result := True;
 end;
 
 end.

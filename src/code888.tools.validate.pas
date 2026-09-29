@@ -1,5 +1,10 @@
 unit code888.tools.validate;
 
+{**
+ * tools.validate — 工具输入 schema 校验（S11：非法不入 Invoke，对照 opencode Tool.make decode）。
+ */}
+
+
 {$I nextpas.core.settings.inc}
 
 interface

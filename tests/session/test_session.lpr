@@ -17,9 +17,11 @@ uses
   nextpas.core.text.utf8,
   nextpas.core.time,
   nextpas.core.thread,
+  nextpas.core.platform.env,
   code888.protocol,
   code888.session,
   code888.session.core,
+  code888.session.phase,
   code888.session.checkpoint,
   code888.session.export,
   nextpas.core.json,
@@ -4256,6 +4258,384 @@ begin
   CheckTrue(Raised, 'legacy signature raises ESessionOpFailed');
 end;
 
+{ ── K6：事件相位枚举冻结 + 全映射 ─────────────────────────────────── }
+procedure TestPhaseOrdinalsFrozen;
+begin
+  CheckEqual(0, Ord(sphInput), 'input ordinal');
+  CheckEqual(1, Ord(sphInfer), 'infer ordinal');
+  CheckEqual(2, Ord(sphTool), 'tool ordinal');
+  CheckEqual(3, Ord(sphBudget), 'budget ordinal');
+  CheckEqual(4, Ord(sphCompact), 'compact ordinal');
+  CheckEqual(5, Ord(sphWorkspace), 'workspace ordinal');
+  CheckEqual(6, Ord(sphSession), 'session ordinal');
+  CheckEqual(7, Ord(sphJob), 'job ordinal');
+  CheckEqual(8, Ord(sphTurnEnd), 'turn_end ordinal');
+  CheckEqual(9, Ord(sphUnknown), 'unknown ordinal');
+end;
+
+procedure TestPhaseStrRoundtrip;
+var
+  P, Q: TSessionEventPhase;
+begin
+  for P := Low(TSessionEventPhase) to High(TSessionEventPhase) do
+  begin
+    CheckTrue(TryStrToSessionEventPhase(SessionEventPhaseToStr(P), Q),
+      'roundtrip ' + SessionEventPhaseToStr(P));
+    CheckTrue(Q = P, 'roundtrip identity ' + SessionEventPhaseToStr(P));
+  end;
+  CheckEqual('turn_end', SessionEventPhaseToStr(sphTurnEnd), 'turn_end wire');
+  CheckEqual('unknown', SessionEventPhaseToStr(sphUnknown), 'unknown wire');
+  CheckFalse(TryStrToSessionEventPhase('', P), 'empty rejected');
+  CheckFalse(TryStrToSessionEventPhase('turn_interrupt', P), 'hook kind not a phase');
+  CheckFalse(TryStrToSessionEventPhase('MESSAGE_APPENDED', P), 'case sensitive');
+end;
+
+procedure TestPhaseClassifiesAllKinds;
+begin
+  CheckTrue(ClassifySessionEventPhase(EK_USER_MESSAGE_QUEUED) = sphInput, 'queued');
+  CheckTrue(ClassifySessionEventPhase(EK_USER_MESSAGE_PROMOTED) = sphInput, 'promoted');
+  CheckTrue(ClassifySessionEventPhase(EK_USER_MESSAGE_STEERED) = sphInput, 'steered');
+  CheckTrue(ClassifySessionEventPhase(EK_USER_MESSAGE_INTERJECTED) = sphInput, 'interjected');
+  CheckTrue(ClassifySessionEventPhase(EK_MESSAGE_APPENDED) = sphInfer, 'appended');
+  CheckTrue(ClassifySessionEventPhase(EK_TOOL_CALL_UPDATED) = sphTool, 'call');
+  CheckTrue(ClassifySessionEventPhase(EK_TOOL_RESULT_APPENDED) = sphTool, 'result');
+  CheckTrue(ClassifySessionEventPhase(EK_BUDGET_UPDATED) = sphBudget, 'budget');
+  CheckTrue(ClassifySessionEventPhase(EK_BUDGET_WARNING) = sphBudget, 'warning');
+  CheckTrue(ClassifySessionEventPhase(EK_META_COMPACTED) = sphCompact, 'compacted');
+  CheckTrue(ClassifySessionEventPhase(EK_WORKSPACE_CHANGED) = sphWorkspace, 'ws changed');
+  CheckTrue(ClassifySessionEventPhase(EK_WORKSPACE_OP_FAILED) = sphWorkspace, 'ws failed');
+  CheckTrue(ClassifySessionEventPhase(EK_SESSION_STATE) = sphSession, 'state');
+  CheckTrue(ClassifySessionEventPhase(EK_SESSION_MOVED) = sphSession, 'moved');
+  CheckTrue(ClassifySessionEventPhase(EK_CHECKPOINT_CREATED) = sphSession, 'ckpt');
+  CheckTrue(ClassifySessionEventPhase(EK_CHECKPOINT_ROLLED_BACK) = sphSession, 'rollback');
+  CheckTrue(ClassifySessionEventPhase(EK_PLAN_APPROVED) = sphSession, 'approved');
+  CheckTrue(ClassifySessionEventPhase(EK_PLAN_DENIED) = sphSession, 'denied');
+  CheckTrue(ClassifySessionEventPhase(EK_MEMORY_RECALLED) = sphSession, 'recalled');
+  CheckTrue(ClassifySessionEventPhase(EK_JOB_STARTED) = sphJob, 'job start');
+  CheckTrue(ClassifySessionEventPhase(EK_JOB_FINISHED) = sphJob, 'job finish');
+  CheckTrue(ClassifySessionEventPhase(EK_TURN_FINISHED) = sphTurnEnd, 'turn end');
+end;
+
+procedure TestPhaseUnknownExplicit;
+begin
+  CheckTrue(ClassifySessionEventPhase('') = sphUnknown, 'empty unknown');
+  CheckTrue(ClassifySessionEventPhase('turn_interrupt') = sphUnknown, 'hook kind unknown here');
+  CheckTrue(ClassifySessionEventPhase('future_kind_xyz') = sphUnknown, 'future kind unknown');
+end;
+
+{ K6 耐久纯规则直测：模式门 + 脏谓词 + 组合查询（无 IO，门测钉真值表） }
+procedure TestAckPure;
+begin
+  CheckFalse(AckNeedsSync(amFireAndForget), 'fire-and-forget needs no sync');
+  CheckTrue(AckNeedsSync(amAwaitAck), 'await-ack needs sync');
+  CheckFalse(BarrierNeedsSync(0, False, False), 'clean no force no sync');
+  CheckTrue(BarrierNeedsSync(1, False, False), 'pending needs sync');
+  CheckTrue(BarrierNeedsSync(0, True, False), 'meta dirty needs sync');
+  CheckTrue(BarrierNeedsSync(0, False, True), 'force needs sync');
+  CheckFalse(BarrierNeedsSync(-1, False, False), 'negative pending clean');
+  CheckFalse(AckQuery(amFireAndForget, 10, True, True), 'mode gates query');
+  CheckFalse(AckQuery(amAwaitAck, 0, False, False), 'clean await no sync');
+  CheckTrue(AckQuery(amAwaitAck, 2, False, False), 'pending await syncs');
+  CheckTrue(AckQuery(amAwaitAck, 0, True, False), 'dirty await syncs');
+  CheckTrue(AckQuery(amAwaitAck, 0, False, True), 'force await syncs');
+end;
+
+{ K6 OwnerOnly 纯检查：mode 位 → bool（group/other 零位即 True） }
+procedure TestOwnerOnlyPure;
+begin
+  CheckTrue(IsOwnerOnlyMode(0), 'zero mode owner-only');
+  CheckTrue(IsOwnerOnlyMode($100), 'owner read only');
+  CheckTrue(IsOwnerOnlyMode($1C0), '0700 owner-only');
+  CheckFalse(IsOwnerOnlyMode($077), 'group/other bits set');
+  CheckFalse(IsOwnerOnlyMode($1FF), '0777 not owner-only');
+  CheckFalse(IsOwnerOnlyMode($01), 'other exec bit');
+end;
+
+{ K6 fork 许可表：23 稳定 EK_* 许可，未知/空/大小写不默许 }
+procedure TestForkAdmitted;
+begin
+  CheckTrue(IsForkAdmittedKind(EK_MESSAGE_APPENDED), 'message admitted');
+  CheckTrue(IsForkAdmittedKind(EK_TOOL_CALL_UPDATED), 'tool call admitted');
+  CheckTrue(IsForkAdmittedKind(EK_TOOL_RESULT_APPENDED), 'tool result admitted');
+  CheckTrue(IsForkAdmittedKind(EK_META_COMPACTED), 'compact admitted');
+  CheckTrue(IsForkAdmittedKind(EK_BUDGET_UPDATED), 'budget admitted');
+  CheckTrue(IsForkAdmittedKind(EK_BUDGET_WARNING), 'warning admitted');
+  CheckTrue(IsForkAdmittedKind(EK_TURN_FINISHED), 'turn admitted');
+  CheckTrue(IsForkAdmittedKind(EK_SESSION_STATE), 'state admitted');
+  CheckTrue(IsForkAdmittedKind(EK_SESSION_MOVED), 'moved admitted');
+  CheckTrue(IsForkAdmittedKind(EK_PLAN_APPROVED), 'approved admitted');
+  CheckTrue(IsForkAdmittedKind(EK_PLAN_DENIED), 'denied admitted');
+  CheckTrue(IsForkAdmittedKind(EK_WORKSPACE_CHANGED), 'ws admitted');
+  CheckTrue(IsForkAdmittedKind(EK_WORKSPACE_OP_FAILED), 'ws fail admitted');
+  CheckTrue(IsForkAdmittedKind(EK_USER_MESSAGE_QUEUED), 'queued admitted');
+  CheckTrue(IsForkAdmittedKind(EK_USER_MESSAGE_PROMOTED), 'promoted admitted');
+  CheckTrue(IsForkAdmittedKind(EK_USER_MESSAGE_STEERED), 'steered admitted');
+  CheckTrue(IsForkAdmittedKind(EK_USER_MESSAGE_INTERJECTED), 'interjected admitted');
+  CheckTrue(IsForkAdmittedKind(EK_JOB_STARTED), 'job start admitted');
+  CheckTrue(IsForkAdmittedKind(EK_JOB_FINISHED), 'job finish admitted');
+  CheckTrue(IsForkAdmittedKind(EK_CHECKPOINT_CREATED), 'ckpt admitted');
+  CheckTrue(IsForkAdmittedKind(EK_CHECKPOINT_ROLLED_BACK), 'rollback admitted');
+  CheckTrue(IsForkAdmittedKind(EK_MEMORY_RECALLED), 'recall admitted');
+  CheckFalse(IsForkAdmittedKind(''), 'empty not admitted');
+  CheckFalse(IsForkAdmittedKind('future_kind_xyz'), 'future not admitted');
+  CheckFalse(IsForkAdmittedKind('MESSAGE_APPENDED'), 'case sensitive');
+end;
+
+{ K6 确认路径真实落盘：持久会话 Record 后 FlushAndAck 查询形（零 IO 即 False，
+  FireAndForget 恒 False；非持久恒 False；meta 计数诚实） }
+procedure TestFlushAndAckRealPath;
+var
+  Home: string;
+  S, NP: TSession;
+  M: TSessionMeta;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-ack-' + IntToStr(Random(1000000)));
+  S := CreatePersistedSession(Home, '/ws/ack', 'ack1');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'ack-hi'), 'test');
+    CheckFalse(S.FlushAndAck(amFireAndForget), 'fire-and-forget no sync');
+    CheckFalse(S.FlushAndAck(amAwaitAck), 'clean await no sync');
+    CheckTrue(TryPeekSessionMeta(Home, EncodeWorkspaceKey('/ws/ack'),
+      'ack1', M, Err), 'meta parses: ' + Err);
+    CheckEqual(Int64(1), Int64(M.EventCount), 'meta event count honest');
+  finally
+    S.Free;
+  end;
+  NP := TSession.Create('ack-np', '/r');
+  try
+    CheckFalse(NP.FlushAndAck(amAwaitAck), 'non-persist no sync');
+  finally
+    NP.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ K6 presence 薄屏障（与 core 脏谓词同语义；presence 无 meta 脏位） }
+procedure TestPresenceBarrier;
+begin
+  CheckFalse(PresenceBarrierNeedsSync(False, False), 'clean no force');
+  CheckTrue(PresenceBarrierNeedsSync(True, False), 'pending syncs');
+  CheckTrue(PresenceBarrierNeedsSync(False, True), 'force syncs');
+  CheckTrue(PresenceBarrierNeedsSync(True, True), 'both syncs');
+end;
+
+{ K7 FTS 分词（ASCII 回退：小写/alnum/最小长 2；core 无词法 facade） }
+procedure TestFtsTokenize;
+var
+  Toks: TStringArray;
+begin
+  Toks := FtsTokenize('');
+  CheckEqual(Int64(0), Int64(Length(Toks)), 'empty none');
+  Toks := FtsTokenize('Hello, World!');
+  CheckEqual(Int64(2), Int64(Length(Toks)), 'two tokens');
+  CheckEqual('hello', Toks[0], 'lower first');
+  CheckEqual('world', Toks[1], 'lower second');
+  Toks := FtsTokenize('a I be');
+  CheckEqual(Int64(1), Int64(Length(Toks)), 'short dropped');
+  CheckEqual('be', Toks[0], 'kept be');
+  Toks := FtsTokenize('ABC123 x');
+  CheckEqual(Int64(1), Int64(Length(Toks)), 'alnum kept');
+  CheckEqual('abc123', Toks[0], 'alnum lower');
+  Toks := FtsTokenize('hi--there');
+  CheckEqual(Int64(2), Int64(Length(Toks)), 'delim split');
+end;
+
+{ K7 BM25-lite（非法即 0；tf↑/长度↓/df↓ 均单调，不钉绝对值） }
+procedure TestFtsScore;
+var
+  S1, S2: Double;
+begin
+  CheckTrue(FtsScoreBM25Lite(0, 10, 10.0, 100, 10) = 0.0, 'zero tf zero');
+  CheckTrue(FtsScoreBM25Lite(-1, 10, 10.0, 100, 10) = 0.0, 'neg tf zero');
+  CheckTrue(FtsScoreBM25Lite(1, -1, 10.0, 100, 10) = 0.0, 'neg len zero');
+  CheckTrue(FtsScoreBM25Lite(1, 10, 10.0, 0, 10) = 0.0, 'zero docs zero');
+  S1 := FtsScoreBM25Lite(1, 10, 10.0, 100, 10);
+  S2 := FtsScoreBM25Lite(2, 10, 10.0, 100, 10);
+  CheckTrue((S1 > 0.0) and (S2 > S1), 'higher tf higher score');
+  S1 := FtsScoreBM25Lite(2, 10, 10.0, 100, 10);
+  S2 := FtsScoreBM25Lite(2, 100, 10.0, 100, 10);
+  CheckTrue(S1 > S2, 'longer doc lower score');
+  S1 := FtsScoreBM25Lite(2, 10, 10.0, 100, 1);
+  S2 := FtsScoreBM25Lite(2, 10, 10.0, 100, 90);
+  CheckTrue(S1 > S2, 'rarer term higher score');
+end;
+
+{ K7 重建/召回/定位阈（pure 真值表） }
+procedure TestFtsRebuildRecallLocation;
+begin
+  CheckFalse(FtsNeedsRebuild(1, 1, True), 'same version clean');
+  CheckTrue(FtsNeedsRebuild(2, 1, True), 'version drift rebuilds');
+  CheckTrue(FtsNeedsRebuild(1, 1, False), 'parse fail rebuilds');
+  CheckEqual(Int64(0), Int64(FtsCapHits(-5)), 'negative capped zero');
+  CheckEqual(Int64(0), Int64(FtsCapHits(0)), 'zero capped zero');
+  CheckEqual(Int64(10), Int64(FtsCapHits(10)), 'small passthrough');
+  CheckEqual(Int64(50), Int64(FtsCapHits(50)), 'cap boundary');
+  CheckEqual(Int64(50), Int64(FtsCapHits(51)), 'over cap');
+  CheckEqual(Int64(50), Int64(FtsCapHits(1000)), 'large capped');
+  CheckFalse(FtsShouldUseIndex(0), 'empty no index');
+  CheckFalse(FtsShouldUseIndex(99), 'below threshold');
+  CheckTrue(FtsShouldUseIndex(100), 'at threshold');
+  CheckTrue(FtsShouldUseIndex(1000), 'above threshold');
+end;
+
+{ K7 损坏索引真实重建：index.json 写坏 → SessionIndexList 自愈（真源不动） }
+procedure TestFtsDamagedRebuildRealPath;
+var
+  Home, WKey, IdxPath: string;
+  S: TSession;
+  Got: TSessionMetaArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fts-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/fts');
+  S := CreatePersistedSession(Home, '/ws/fts', 'fts1');
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/fts', 'fts2');
+  S.Free;
+  Got := SessionIndexList(Home, WKey);
+  CheckEqual(Int64(2), Int64(Length(Got)), 'index built');
+  CheckTrue(FtsNeedsRebuild(999, kSessionIndexVersion, False), 'damaged predicate');
+  IdxPath := SessionIndexPath(Home, WKey);
+  WriteFileText(IdxPath, '{bad');
+  Got := SessionIndexList(Home, WKey);
+  CheckEqual(Int64(2), Int64(Length(Got)), 'damaged index rebuilds');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ K7 两遍压缩纯切片：默认策略 + 选择边 + 装配形 }
+procedure TestTwoPassPure;
+var
+  P: TTwoPassPolicy;
+begin
+  P := DefaultTwoPassPolicy;
+  CheckEqual(Int64(12), Int64(P.KeepLast), 'default keep 12');
+  CheckTrue(P.PruneTools, 'default prune tools');
+  CheckEqual(Int64(0), Int64(TwoPassSelect(0, 12)), 'empty select');
+  CheckEqual(Int64(0), Int64(TwoPassSelect(5, 12)), 'short all kept');
+  CheckEqual(Int64(8), Int64(TwoPassSelect(20, 12)), 'head selectable');
+  CheckEqual(Int64(20), Int64(TwoPassSelect(20, 0)), 'zero keep all compressible');
+  CheckEqual(Int64(5), Int64(TwoPassSelect(5, -1)), 'negative keep clamped');
+  CheckEqual(Int64(0), Int64(TwoPassSelect(-3, 5)), 'negative count clamped');
+  CheckEqual('summary:3 chars|kept:2|dropped:3',
+    TwoPassAssemble('abc', 2, 3), 'assemble shape');
+  CheckEqual('summary:0 chars|kept:0|dropped:0',
+    TwoPassAssemble('', -1, -2), 'assemble clamps');
+end;
+
+{ K7 两遍压缩真实路径：5 消息 → Select(2) → Compact → 装配审计 }
+procedure TestTwoPassRealPath;
+var
+  Home: string;
+  S: TSession;
+  I, N, KeepFrom: Integer;
+  Audit: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-twopass-' + IntToStr(Random(1000000)));
+  S := CreatePersistedSession(Home, '/ws/twopass', 'tp1');
+  try
+    for I := 1 to 5 do
+      S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'v' + IntToStr(I)), 'test');
+    N := S.MessageCount;
+    CheckEqual(Int64(5), Int64(N), 'five msgs');
+    KeepFrom := TwoPassSelect(N, 2);
+    CheckEqual(Int64(3), Int64(KeepFrom), 'keepfrom for 5 keep 2');
+    S.Compact(2);
+    CheckEqual(Int64(2), Int64(S.MessageCount), 'compact kept 2');
+    CheckEqual('v4', S.GetMessage(0).Parts[0].Text, 'first kept');
+    Audit := TwoPassAssemble('sum', S.MessageCount, N - S.MessageCount);
+    CheckTrue(Pos('kept:2', Audit) > 0, 'audit kept');
+    CheckTrue(Pos('dropped:3', Audit) > 0, 'audit dropped');
+  finally
+    S.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ S1 压力可调应力（默认总量 1000 × 4 线程；env CODE888_SESS_STRESS_N 调总量，
+  1..100000 钳制；持久真路径，终态 meta 计数精确；-gh 下 unfreed 须 0） }
+type
+  TS1Stress = record
+    S: TSession;
+    N: Integer;
+  end;
+  PS1Stress = ^TS1Stress;
+
+procedure S1AppendProc(AData: Pointer);
+var
+  D: PS1Stress absolute AData;
+  I: Integer;
+begin
+  for I := 1 to D^.N do
+    D^.S.RecordMessage(
+      MakeTextMessage(D^.S.NextId('msg'), mrUser, 's1-x'), 'stress');
+end;
+
+function S1StressTotal: Integer;
+var
+  Env: string;
+  V, Code: Integer;
+begin
+  Result := 1000;
+  Env := string(platform_env_get_str('CODE888_SESS_STRESS_N'));
+  if Env = '' then
+    Exit;
+  Val(Env, V, Code);
+  if Code <> 0 then
+    Exit;
+  if V <= 0 then
+    Exit;
+  if V > 100000 then
+    V := 100000;
+  Result := V;
+end;
+
+procedure TestS1HeapStress;
+var
+  Home: string;
+  S: TSession;
+  Pool: IThreadPool;
+  Data: TS1Stress;
+  Total, PerThread, Expected: Integer;
+  M: TSessionMeta;
+  Err: string;
+begin
+  Total := S1StressTotal;
+  PerThread := Total div 4;
+  if PerThread < 1 then
+    PerThread := 1;
+  Expected := 4 * PerThread;
+  Home := PathJoin2(GetTempDir, 'code888-s1-' + IntToStr(Random(1000000)));
+  S := CreatePersistedSession(Home, '/ws/s1', 's1st');
+  Data.S := S;
+  Data.N := PerThread;
+  Pool := ThreadPool(4);
+  Pool.SubmitDirect(@Data, @S1AppendProc);
+  Pool.SubmitDirect(@Data, @S1AppendProc);
+  Pool.SubmitDirect(@Data, @S1AppendProc);
+  Pool.SubmitDirect(@Data, @S1AppendProc);
+  Pool.WaitAll;
+  Pool.Shutdown;
+  Pool := nil;
+  S.Free;
+  CheckTrue(TryPeekSessionMeta(Home, EncodeWorkspaceKey('/ws/s1'),
+    's1st', M, Err), 'stress meta parses: ' + Err);
+  CheckEqual(Int64(Expected), Int64(M.EventCount), 'stress event count exact');
+  CheckEqual(Int64(Expected), Int64(M.MessageCount), 'stress msg count exact');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 
 begin
   Randomize;
@@ -4368,6 +4748,22 @@ begin
   T.Test('K6.10 presence corrupt recovers', @TestK610PresenceCorrupt);
   T.Test('K6.10 presence stale pruned', @TestK610PresenceStale);
   T.Test('brief Err distinguishes failure from empty', @TestTryFindBriefErrVsEmpty);
+  T.Test('K6 phase enum frozen ordinals', @TestPhaseOrdinalsFrozen);
+  T.Test('K6 phase str roundtrip', @TestPhaseStrRoundtrip);
+  T.Test('K6 phase classifies all EK kinds', @TestPhaseClassifiesAllKinds);
+  T.Test('K6 phase unknown explicit', @TestPhaseUnknownExplicit);
+  T.Test('K6 ack pure rules', @TestAckPure);
+  T.Test('K6 owner-only pure', @TestOwnerOnlyPure);
+  T.Test('K6 fork admitted list', @TestForkAdmitted);
+  T.Test('K6 flush-and-ack real path', @TestFlushAndAckRealPath);
+  T.Test('K6 presence barrier thin', @TestPresenceBarrier);
+  T.Test('K7 fts tokenize ascii fallback', @TestFtsTokenize);
+  T.Test('K7 fts bm25-lite ordering', @TestFtsScore);
+  T.Test('K7 fts rebuild recall location', @TestFtsRebuildRecallLocation);
+  T.Test('K7 fts damaged rebuild real path', @TestFtsDamagedRebuildRealPath);
+  T.Test('K7 two-pass pure', @TestTwoPassPure);
+  T.Test('K7 two-pass real path', @TestTwoPassRealPath);
+  T.Test('S1 heap stress 1000x4 tunable', @TestS1HeapStress);
   if not T.Run then
     Halt(1);
 end.

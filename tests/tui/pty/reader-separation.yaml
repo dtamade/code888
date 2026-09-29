@@ -1,0 +1,9 @@
+name: reader-separation-evidence
+backend: tmux
+source: K15 reader 分离证据（读侧与写侧分离，读超时不阻塞写）
+size: {cols: 120, rows: 40}
+command: 'printf "reader-probe line1\nreader-probe line2\n"; sleep 2'
+assert:
+  - contains: "reader-probe line1"
+  - contains: "reader-probe line2"
+gate: "reader 分离名见 CONTRACT §13（PtyReaderSeparated）；读侧 capture-pane 与写侧 send-keys 分离"

@@ -58,6 +58,13 @@ function IntField(const AInput: TJsonValue; const AName: string;
 function BoolField(const AInput: TJsonValue; const AName: string;
   ADefault: Boolean): Boolean;
 
+{ K12 close 薄装配：web 检索域控/SSRF 复用 fetch 单源，不自建第二套归一与后验。
+  SearchNormalizeDomain 为 FetchNormalizeDomain 一行转发；
+  SearchWebGateAllows 为 FetchDnsPostcheckAllows 一行转发（host 直传）。 }
+function SearchNormalizeDomain(const ARaw: string): string;
+function SearchWebGateAllows(const AHost: string;
+  const AResolvedIPs: array of string; AAllowLocal: Boolean): Boolean;
+
 implementation
 
 uses
@@ -72,7 +79,19 @@ uses
   code888.shared.jsonscalar,
   code888.tools.errors,
   code888.tools.fuzzy,
-  code888.tools.fs;
+  code888.tools.fs,
+  code888.tools.fetch;
+
+function SearchNormalizeDomain(const ARaw: string): string;
+begin
+  Result := FetchNormalizeDomain(ARaw);
+end;
+
+function SearchWebGateAllows(const AHost: string;
+  const AResolvedIPs: array of string; AAllowLocal: Boolean): Boolean;
+begin
+  Result := FetchDnsPostcheckAllows(AHost, AResolvedIPs, AAllowLocal);
+end;
 
 function ClampResults(AMax: Integer): Integer;
 begin

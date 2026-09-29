@@ -114,6 +114,43 @@ function ThemeValidate(const T: TTuiTheme): string;
 function ThemeValidateWarn(const T: TTuiTheme): string;
 function ThemeValidateAll(const T: TTuiTheme): string; inline;
 
+{ K14 量化链（truecolor→256→16 + ANSI16 极性覆写 + OSC11/12 自适应 + rollout 门）。
+  对照 codex terminal_palette（借 TrueColor/256/16 三档 + best_color 最近邻；
+  拒其 supports_color 运行时探测——本单元纯函数，探测由调用方注入）+
+  grok pager-render theme/terminal_default（借弱终端全量 Indexed 化 +
+  极性安全 Reset/ANSI16 思想；拒其 ratatui 类型）+ opencode（借主题 token
+  经当前主题取色，拒其未安装 @opentui/core 全委托）。
+  颜色永不硬编码：量化输入一律为当前主题色（TColor/TTuiTheme），
+  16 锚表为终端调色板（非主题硬编码，见 Quant16Anchors）；
+  rollout 关时 ThemeQuantizeTheme 原样返回（既有 5 主题视觉零变化）。 }
+type
+  TTermColorLevel = (tclTrueColor, tclAnsi256, tclAnsi16, tclUnknown);
+
+{ rollout 门（默认关=零行为变化；开后弱终端才量化） }
+function ThemeQuantGateEnabled: Boolean;
+procedure SetThemeQuantGate(AValue: Boolean);
+{ 纯检测（无 IO；ATerm 为 $TERM 小写形，AColorCount 为 colors 能力值） }
+function ThemeColorLevelForTerm(const ATerm: string;
+  AColorCount: Integer): TTermColorLevel;
+{ 256 量化（RGB→最近邻 0..255；非 RGB 直通） }
+function ThemeQuantize256(const C: TColor): TColor;
+{ 16 量化（最近邻 0..15 + 极性覆写；APolarityDark=True=暗背景） }
+function ThemeQuantize16(const C: TColor; APolarityDark: Boolean): TColor;
+{ 链（True 直通 / 256 经 256 / 16+Unknown 经 16；非 RGB 直通） }
+function ThemeQuantizeColor(const C: TColor; ALevel: TTermColorLevel;
+  APolarityDark: Boolean): TColor;
+{ 整主题量化（门关原样返回；经当前主题逐字段，不硬编码） }
+function ThemeQuantizeTheme(const T: TTuiTheme; ALevel: TTermColorLevel;
+  APolarityDark: Boolean): TTuiTheme;
+{ OSC11 极性（True=暗背景；解析失败回 True=暗，保持既有视觉） }
+function ThemePolarityFromOsc11(const AOsc11Hex: string): Boolean;
+{ OSC11 自适应（解析成功则 Bg 取终端实测值，否则原样；经当前主题） }
+function ThemeAdaptBgFromOsc11(const T: TTuiTheme;
+  const AOsc11Hex: string): TTuiTheme;
+{ OSC12 光标（解析成功取终端值，否则取当前主题 Primary；经当前主题） }
+function ThemeCursorFromOsc12(const T: TTuiTheme;
+  const AOsc12Hex: string): TColor;
+
 implementation
 
 uses
@@ -736,6 +773,312 @@ end;
 function ThemeValidateAll(const T: TTuiTheme): string;
 begin
   Result := ThemeValidate(T) + ThemeValidateWarn(T);
+end;
+
+{ ── K14 量化链 ── }
+
+var
+  GThemeQuantGate: Boolean = False;
+
+function ThemeQuantGateEnabled: Boolean;
+begin
+  Result := GThemeQuantGate;
+end;
+
+procedure SetThemeQuantGate(AValue: Boolean);
+begin
+  GThemeQuantGate := AValue;
+end;
+
+function ThemeColorLevelForTerm(const ATerm: string;
+  AColorCount: Integer): TTermColorLevel;
+var
+  L: string;
+  I: Integer;
+begin
+  L := '';
+  for I := 1 to Length(ATerm) do
+  begin
+    if (ATerm[I] >= 'A') and (ATerm[I] <= 'Z') then
+      L := L + Chr(Ord(ATerm[I]) + 32)
+    else
+      L := L + ATerm[I];
+  end;
+  if (Pos('truecolor', L) > 0) or (Pos('24bit', L) > 0) or
+    (Pos('direct', L) > 0) then
+    Exit(tclTrueColor);
+  if AColorCount >= 256 then
+    Exit(tclAnsi256);
+  if AColorCount >= 16 then
+    Exit(tclAnsi16);
+  if (Pos('256', L) > 0) then
+    Exit(tclAnsi256);
+  if (Pos('16', L) > 0) or (Pos('ansi', L) > 0) then
+    Exit(tclAnsi16);
+  Result := tclUnknown;
+end;
+
+function QuantDist2(AR1, AG1, AB1, AR2, AG2, AB2: Integer): Integer; inline;
+begin
+  Result := (AR1 - AR2) * (AR1 - AR2) + (AG1 - AG2) * (AG1 - AG2) +
+    (AB1 - AB2) * (AB1 - AB2);
+end;
+
+function ThemeQuantize256(const C: TColor): TColor;
+var
+  R, G, B, Idx, Best, BestD, D, Q: Integer;
+  V: array[0..5] of Integer;
+begin
+  if C.Kind <> ckRgb then
+    Exit(C);
+  R := C.R;
+  G := C.G;
+  B := C.B;
+  { 灰阶（r=g=b）走 232..255 斜坡，否则 6x6x6 立方 }
+  if (R = G) and (G = B) then
+  begin
+    if R < 8 then
+      Idx := 16
+    else if R > 248 then
+      Idx := 231
+    else
+    begin
+      Q := (R - 8) * 24 div 240;
+      if Q < 0 then
+        Q := 0;
+      if Q > 23 then
+        Q := 23;
+      Idx := 232 + Q;
+    end;
+    { 灰阶与立方交界取最近（232 斜坡 vs 16/231 端点） }
+    Best := Idx;
+    BestD := QuantDist2(R, G, B, 8 + (Best - 232) * 10, 8 + (Best - 232) * 10,
+      8 + (Best - 232) * 10);
+    if Best = 232 then
+    begin
+      D := QuantDist2(R, G, B, 0, 0, 0);
+      if D < BestD then
+        Best := 16;
+    end;
+    Exit(IndexedColor(Byte(Best)));
+  end;
+  V[0] := 0;
+  V[1] := 95;
+  V[2] := 135;
+  V[3] := 175;
+  V[4] := 215;
+  V[5] := 255;
+  Best := 16;
+  BestD := MaxInt;
+  for Idx := 16 to 231 do
+  begin
+    Q := Idx - 16;
+    D := QuantDist2(R, G, B, V[Q div 36], V[(Q div 6) mod 6], V[Q mod 6]);
+    if D < BestD then
+    begin
+      BestD := D;
+      Best := Idx;
+    end;
+  end;
+  Result := IndexedColor(Byte(Best));
+end;
+
+{ xterm ANSI16 锚（终端调色板，非主题硬编码；极性覆写见下） }
+const
+  kQuant16R: array[0..15] of Byte = (0, 170, 0, 170, 0, 170, 0, 170,
+    85, 255, 85, 255, 85, 255, 85, 255);
+  kQuant16G: array[0..15] of Byte = (0, 0, 170, 85, 0, 0, 170, 170,
+    85, 85, 255, 255, 85, 255, 255, 255);
+  kQuant16B: array[0..15] of Byte = (0, 0, 0, 0, 170, 170, 170, 170,
+    85, 85, 85, 85, 255, 255, 255, 255);
+
+function ThemeQuantize16(const C: TColor; APolarityDark: Boolean): TColor;
+var
+  R, G, B, I, Best, BestD, D: Integer;
+begin
+  if C.Kind = ckIndexed then
+  begin
+    { 已为索引：16 档内直通，256 档折叠到最近 16（弱终端链） }
+    if C.Index < 16 then
+      Exit(C);
+    R := 0;
+    G := 0;
+    B := 0;
+    if C.Index < 232 then
+    begin
+      I := C.Index - 16;
+      case (I div 36) of
+        0: R := 0;
+        1: R := 95;
+        2: R := 135;
+        3: R := 175;
+        4: R := 215;
+      else
+        R := 255;
+      end;
+      case ((I div 6) mod 6) of
+        0: G := 0;
+        1: G := 95;
+        2: G := 135;
+        3: G := 175;
+        4: G := 215;
+      else
+        G := 255;
+      end;
+      case (I mod 6) of
+        0: B := 0;
+        1: B := 95;
+        2: B := 135;
+        3: B := 175;
+        4: B := 215;
+      else
+        B := 255;
+      end;
+    end
+    else
+    begin
+      R := 8 + (C.Index - 232) * 10;
+      G := R;
+      B := R;
+    end;
+  end
+  else if C.Kind = ckRgb then
+  begin
+    R := C.R;
+    G := C.G;
+    B := C.B;
+  end
+  else
+    Exit(C);
+  Best := 0;
+  BestD := MaxInt;
+  for I := 0 to 15 do
+  begin
+    D := QuantDist2(R, G, B, kQuant16R[I], kQuant16G[I], kQuant16B[I]);
+    if D < BestD then
+    begin
+      BestD := D;
+      Best := I;
+    end;
+  end;
+  { 极性覆写（grok terminal_default 思想：暗背景用亮前景，亮背景反之；
+    黑↔亮灰在极性翻转时对调，保证弱终端可读） }
+  if not APolarityDark then
+  begin
+    if Best = 0 then
+      Best := 7
+    else if Best = 7 then
+      Best := 0;
+  end;
+  Result := IndexedColor(Byte(Best));
+end;
+
+function ThemeQuantizeColor(const C: TColor; ALevel: TTermColorLevel;
+  APolarityDark: Boolean): TColor;
+var
+  Q: TColor;
+begin
+  case ALevel of
+    tclTrueColor:
+      Exit(C);
+    tclAnsi256:
+      Exit(ThemeQuantize256(C));
+    tclAnsi16, tclUnknown:
+      begin
+        Q := ThemeQuantize256(C);
+        Exit(ThemeQuantize16(Q, APolarityDark));
+      end;
+  end;
+end;
+
+function QuantField(const C: TColor; ALevel: TTermColorLevel;
+  APolarityDark: Boolean): TColor; inline;
+begin
+  Result := ThemeQuantizeColor(C, ALevel, APolarityDark);
+end;
+
+function ThemeQuantizeTheme(const T: TTuiTheme; ALevel: TTermColorLevel;
+  APolarityDark: Boolean): TTuiTheme;
+var
+  K: TTuiTokenKind;
+begin
+  { rollout 关=原样返回（既有 5 主题视觉零变化，仅弱终端生效） }
+  if not GThemeQuantGate then
+    Exit(T);
+  Result := T;
+  Result.Primary := QuantField(T.Primary, ALevel, APolarityDark);
+  Result.Secondary := QuantField(T.Secondary, ALevel, APolarityDark);
+  Result.Bg := QuantField(T.Bg, ALevel, APolarityDark);
+  Result.Text := QuantField(T.Text, ALevel, APolarityDark);
+  Result.Soft := QuantField(T.Soft, ALevel, APolarityDark);
+  Result.Accent := QuantField(T.Accent, ALevel, APolarityDark);
+  Result.Ok := QuantField(T.Ok, ALevel, APolarityDark);
+  Result.Warn := QuantField(T.Warn, ALevel, APolarityDark);
+  Result.Err := QuantField(T.Err, ALevel, APolarityDark);
+  Result.Info := QuantField(T.Info, ALevel, APolarityDark);
+  Result.Border := QuantField(T.Border, ALevel, APolarityDark);
+  Result.Line := QuantField(T.Line, ALevel, APolarityDark);
+  Result.Rail := QuantField(T.Rail, ALevel, APolarityDark);
+  Result.Selection := QuantField(T.Selection, ALevel, APolarityDark);
+  Result.Hover := QuantField(T.Hover, ALevel, APolarityDark);
+  Result.Disabled := QuantField(T.Disabled, ALevel, APolarityDark);
+  Result.Link := QuantField(T.Link, ALevel, APolarityDark);
+  Result.Surface := QuantField(T.Surface, ALevel, APolarityDark);
+  Result.RowFocus := QuantField(T.RowFocus, ALevel, APolarityDark);
+  Result.Dim := QuantField(T.Dim, ALevel, APolarityDark);
+  Result.Popup.Background := QuantField(T.Popup.Background, ALevel,
+    APolarityDark);
+  Result.Popup.Border := QuantField(T.Popup.Border, ALevel, APolarityDark);
+  Result.Popup.Title := QuantField(T.Popup.Title, ALevel, APolarityDark);
+  Result.Popup.Text := QuantField(T.Popup.Text, ALevel, APolarityDark);
+  Result.Popup.ButtonNormal := QuantField(T.Popup.ButtonNormal, ALevel,
+    APolarityDark);
+  Result.Popup.ButtonSelected := QuantField(T.Popup.ButtonSelected, ALevel,
+    APolarityDark);
+  Result.Popup.Scrollbar := QuantField(T.Popup.Scrollbar, ALevel,
+    APolarityDark);
+  Result.Popup.ScrollbarThumb := QuantField(T.Popup.ScrollbarThumb, ALevel,
+    APolarityDark);
+  for K := Low(TTuiTokenKind) to High(TTuiTokenKind) do
+    Result.SyntaxPalette[K] := QuantField(T.SyntaxPalette[K], ALevel,
+      APolarityDark);
+end;
+
+function ThemePolarityFromOsc11(const AOsc11Hex: string): Boolean;
+var
+  C: TColor;
+  L: Double;
+begin
+  Result := True;
+  if not TryParseHexColor(AOsc11Hex, C) then
+    Exit;
+  if C.Kind <> ckRgb then
+    Exit;
+  L := RelativeLuminance(C);
+  Result := L < 0.5;
+end;
+
+function ThemeAdaptBgFromOsc11(const T: TTuiTheme;
+  const AOsc11Hex: string): TTuiTheme;
+var
+  C: TColor;
+begin
+  Result := T;
+  if not TryParseHexColor(AOsc11Hex, C) then
+    Exit;
+  if C.Kind <> ckRgb then
+    Exit;
+  Result.Bg := C;
+end;
+
+function ThemeCursorFromOsc12(const T: TTuiTheme;
+  const AOsc12Hex: string): TColor;
+var
+  C: TColor;
+begin
+  if TryParseHexColor(AOsc12Hex, C) and (C.Kind = ckRgb) then
+    Exit(C);
+  Result := T.Primary;
 end;
 
 end.

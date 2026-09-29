@@ -1,0 +1,12 @@
+name: smoke-round1-dialogue
+backend: pty-smoke
+source: scripts/smoke_tui.py (round1)
+note: "真 PTY 交互时序面由 smoke_tui.py 覆盖；本场景为索引，不在 tmux harness 执行"
+size: {cols: 120, rows: 40}
+keys:
+  - {at_s: 2.5, send: "hi from smoke\n"}
+  - {at_s: 9.0, send: "/quit\n"}
+assert:
+  - contains: "fake-reply"
+  - contains: "hi from smoke"
+  - contains: "[Idle]"

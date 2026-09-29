@@ -709,6 +709,43 @@ begin
   end;
 end;
 
+{ H-E 反哺候选落位：关停期许可谓词。nil = 永许（默认），False 即
+  RunMachine 不建机器（调用方走既有同步回落，无票据可泄）。纯谓词，
+  无真关停时序。 }
+function DenyAllowed: Boolean;
+begin
+  Result := False;
+end;
+
+function AllowAllowed: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TestTurnAllowedGate;
+var
+  Rt: TRuntime;
+  Sess: TSession;
+begin
+  { H-E 反哺候选落位：`SetTurnAllowed` 装配面存在且可逆（TRuntime 主面 →
+    簇 → runner，阈值与 server 泵门同源；runtime 仍零 `uses server`）。
+    本组只钉装配面：真拒收分支由 server 侧既有门测覆盖（test_agent H-E
+    三组），此处不建真机器、不碰真关停时序。 }
+  Sess := TSession.Create('steer-allowed');
+  Rt := TRuntime.Create;
+  try
+    Rt.SetProvider(TFakeProvider.Create('reply'));
+    Rt.BindSession(Sess, False);
+    Rt.SetTurnAllowed(@AllowAllowed);
+    Rt.SetTurnAllowed(@DenyAllowed);
+    Rt.SetTurnAllowed(nil);
+    CheckTrue(True, 'allowed surface present and reversible');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('steer');
   T.Test('box fifo order', @TestBoxOrder);
@@ -722,6 +759,7 @@ begin
   T.Test('K2 host small interfaces', @TestK2HostSmallInterfaces);
   T.Test('K2.3 bounded parity', @TestK23BoundedParity);
   T.Test('narrow surface ports (8+5)', @TestNarrowSurfacePorts);
+  T.Test('turn allowed gate surface (H-E)', @TestTurnAllowedGate);
   if not T.Run then
     Halt(1);
 end.

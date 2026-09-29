@@ -53,10 +53,12 @@ uses
   code888.tui.session.view.coord,
   code888.tui.session.view.confirm,
   code888.tui.session.view.frame,
+  code888.tui.session.view.geom,
   code888.tui.session.view.panel,
   code888.tui.theme,
   code888.tui.tree,
   nextpas.core.base,
+  nextpas.core.text.width,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   { `TStyle` / `StyleFgBg` 显式引：本仓不少单元是从 `code888.tui.theme`
@@ -213,15 +215,18 @@ begin
     Exit;
   ABuf.ClearRect(ALayout.Hint);
   { 提示文本单源见 session.view（HintText 纯函数：常文 + 按宽截断）。
-    t13w：arm 有效时整条换成确认提示（grok shortcuts_bar 全替换同形）；
-    composer 空且有槽时给召回提示；其余沿旧文。 }
+    t13x：与合并行同判据——arm 优先，其次空文有槽召回（grok
+    shortcuts_bar 全替换同形）。整宽先取串（1000000 = 不截断），
+    再按显示列 ClipToWidth 收敛（`ALayout.Hint.Width` 是**整行**宽，
+    不是提示可用宽；HintText 同字节截断口径）。 }
   if AParams.FEscArmed then
-    LText := SessionEscArmHintText(ALayout.Hint.Width)
+    LText := SessionEscArmHintText(1000000)
   else if (AParams.PState^.Composer.Input.Text = '') and
     AParams.FEscHasStash then
-    LText := SessionStashRecallHintText(ALayout.Hint.Width)
+    LText := SessionStashRecallHintText(1000000)
   else
     LText := SessionViewHintText(ALayout.Hint.Width);
+  LText := ClipToWidth(LText, ALayout.Hint.Width);
   ABuf.SetString(ALayout.Hint.X, ALayout.Hint.Y, LText, ThemeStyleDim(AParams.FTheme));
 end;
 
@@ -257,6 +262,12 @@ procedure TFrameCtl.Composer(ABuf: TBuffer; const ALayout: TSessionLayout;
   const AParams: TFrameParams);
 var
   LEditorArea, LCursorArea: TRect;
+  LHint: string;
+  LHintW, LAvail, LEditW: Integer;
+const
+  { t13x 合并行输入保底列：提示再重要也不能把输入挤没（LAYOUT §2.4
+    ❯-only 精神——行过窄时无提示，只剩 `❯`）。 }
+  kMergedMinEdit = 8;
 begin
   { 工作台边框（容器几何）；输入区编排单源见 session.composer。 }
   WorkbenchFrame(ABuf, ALayout, AParams);
@@ -274,12 +285,39 @@ begin
   end
   else
   begin
+    { t13x 合并行 arm 面：本分支 ⟺ narrow/short 合并行（WorkbenchActive 为
+      False ⟺ Breakpoint=narrow 或 HeightClass=short，见 view.panel 谓词；
+      此时 Hint/Status 双空，t13w 的确认/召回提示无处落）。LAYOUT §2.4
+      一行两用：`❯` + 输入优先，右侧留 arm 后缀（与 Hint 分支同判据顺序：
+      arm 优先，其次空文有槽召回）。编辑器区从右让出提示列（右对齐暗色；
+      串单源在 escarm，整宽取串 + ClipToWidth 显示列收敛，与 HintText
+      同字节截断口径）。 }
+    LHint := '';
+    if AParams.FEscArmed then
+      LHint := SessionEscArmHintText(1000000)
+    else if (AParams.PState^.Composer.Input.Text = '') and
+      AParams.FEscHasStash then
+      LHint := SessionStashRecallHintText(1000000);
+    LHintW := 0;
+    if LHint <> '' then
+    begin
+      LAvail := ALayout.Composer.Width - 3 - kMergedMinEdit - 1;
+      LHint := ClipToWidth(LHint, LAvail);
+      if LHint <> '' then
+        LHintW := Integer(StringDisplayWidth(LHint)) + 1;
+    end;
+    LEditW := ALayout.Composer.Width - 3 - LHintW;
+    if LEditW < 0 then
+      LEditW := 0;
     LEditorArea := TRect.Make(ALayout.Composer.X + 3, ALayout.Composer.Y,
-      ALayout.Composer.Width - 3, 1);
+      LEditW, 1);
     ABuf.ClearRect(TRect.Make(ALayout.Composer.X, ALayout.Composer.Y,
       ALayout.Composer.Width, 1));
     ABuf.SetString(ALayout.Composer.X, ALayout.Composer.Y, '❯',
       ThemeStyleText(AParams.FTheme));
+    if LHintW > 0 then
+      ABuf.SetString(ALayout.Composer.X + ALayout.Composer.Width - (LHintW - 1),
+        ALayout.Composer.Y, LHint, ThemeStyleDim(AParams.FTheme));
     LCursorArea := TRect.Make(ALayout.Composer.X, ALayout.Composer.Y,
       ALayout.Composer.Width, 1);
   end;

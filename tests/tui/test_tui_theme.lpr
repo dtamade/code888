@@ -1071,6 +1071,69 @@ begin
   CheckTrue(ColorEquals(S.Fg, Th.Popup.ButtonSelected), 'popup button selected fg');
 end;
 
+{ K14 量化链：truecolor 直通 / 256 索引 / 16 极性覆写 / 门关零变化 }
+procedure TestThemeQuantChain;
+var
+  Th: TTuiTheme;
+  C256, C16Dark, C16Light: TColor;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  CheckTrue(ColorEquals(ThemeQuantizeColor(Th.Primary, tclTrueColor, True), Th.Primary), 'truecolor passthrough');
+  C256 := ThemeQuantize256(Th.Primary);
+  CheckTrue(C256.Kind = ckIndexed, '256 is indexed');
+  CheckTrue(C256.Index >= 16, '256 in cube/gray');
+  C16Dark := ThemeQuantize16(Th.Primary, True);
+  CheckTrue((C16Dark.Kind = ckIndexed) and (C16Dark.Index < 16), '16 dark indexed');
+  C16Light := ThemeQuantize16(RgbColor(0, 0, 0), False);
+  CheckTrue((C16Light.Kind = ckIndexed) and (C16Light.Index <> 0), 'light polarity overrides black');
+  CheckTrue(ColorEquals(ThemeQuantizeColor(Th.Primary, tclUnknown, True), ThemeQuantize16(ThemeQuantize256(Th.Primary), True)), 'unknown chains via 16');
+end;
+
+procedure TestThemeQuantGate;
+var
+  Th, Q: TTuiTheme;
+begin
+  Th := TuiThemeBuild(ttTokyoNight);
+  SetThemeQuantGate(False);
+  CheckFalse(ThemeQuantGateEnabled, 'gate default off');
+  Q := ThemeQuantizeTheme(Th, tclAnsi16, True);
+  CheckTrue(ColorEquals(Q.Primary, Th.Primary), 'gate off preserves primary');
+  CheckTrue(ColorEquals(Q.Bg, Th.Bg), 'gate off preserves bg');
+  SetThemeQuantGate(True);
+  CheckTrue(ThemeQuantGateEnabled, 'gate on');
+  Q := ThemeQuantizeTheme(Th, tclAnsi16, True);
+  CheckTrue(Q.Primary.Kind = ckIndexed, 'gate on quantizes primary');
+  CheckTrue(ThemeValidate(Th) = '', 'existing theme still validates (zero change)');
+  SetThemeQuantGate(False);
+end;
+
+procedure TestThemeOscAdapt;
+var
+  Th, A: TTuiTheme;
+  Cur: TColor;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  CheckTrue(ThemePolarityFromOsc11('#000000'), 'osc black is dark');
+  CheckFalse(ThemePolarityFromOsc11('#ffffff'), 'osc white is light');
+  CheckTrue(ThemePolarityFromOsc11('garbage'), 'osc garbage falls back dark');
+  A := ThemeAdaptBgFromOsc11(Th, '#ffffff');
+  CheckTrue(ColorEquals(A.Bg, HexColor('#ffffff')), 'osc11 adapts bg');
+  A := ThemeAdaptBgFromOsc11(Th, 'garbage');
+  CheckTrue(ColorEquals(A.Bg, Th.Bg), 'osc11 garbage preserves bg');
+  Cur := ThemeCursorFromOsc12(Th, '#ff0000');
+  CheckTrue(ColorEquals(Cur, HexColor('#ff0000')), 'osc12 cursor takes terminal');
+  Cur := ThemeCursorFromOsc12(Th, 'garbage');
+  CheckTrue(ColorEquals(Cur, Th.Primary), 'osc12 garbage falls back primary (via theme)');
+end;
+
+procedure TestThemeQuantDetect;
+begin
+  CheckTrue(ThemeColorLevelForTerm('xterm-256color', 256) = tclAnsi256, '256 term');
+  CheckTrue(ThemeColorLevelForTerm('xterm', 16) = tclAnsi16, '16 colors');
+  CheckTrue(ThemeColorLevelForTerm('xterm-truecolor', 256) = tclTrueColor, 'truecolor term');
+  CheckTrue(ThemeColorLevelForTerm('', 0) = tclUnknown, 'unknown falls back');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui theme (M13 S1)');
   T.Test('theme builds (M13 S1)', @TestThemeBuild);
@@ -1151,6 +1214,10 @@ begin
   T.Test('theme rail active distinct (Rail)', @TestThemeValidateRailActiveDistinct);
   T.Test('theme line/rail five hues (LineRail)', @TestThemeLineRailFiveHues);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
+  T.Test('theme quant chain (K14)', @TestThemeQuantChain);
+  T.Test('theme quant gate rollout (K14)', @TestThemeQuantGate);
+  T.Test('theme osc11/12 adapt (K14)', @TestThemeOscAdapt);
+  T.Test('theme color detect (K14)', @TestThemeQuantDetect);
 
   if not T.Run then
     Halt(1);

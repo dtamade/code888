@@ -1,4 +1,6 @@
 # 完整整改超越计划（FINAL 落盘）
+> 档案声明：本文件为历史计划档案（只读备查，不是指执行依据）。现行执行单源为 `docs/remediation.md`，进度权威为 `docs/plans/ROADMAP.md`。
+>
 
 > 状态：**FINAL（2026-09-12 落盘）** · 前身 `surpass-gap-plan.md`（分刀收口记录）· 本文件是超越的验收口径与防退化契约。
 > 进度权威：[`ROADMAP.md`](./ROADMAP.md) §8（套件/条目数只在那里登记，本文件不复制数字）。

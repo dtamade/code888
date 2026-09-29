@@ -40,6 +40,9 @@ type
     slTerminated
   );
 
+  { K6 耐久确认模式（pure 判定源；执行仍经既有 FlushPersist 落盘路径） }
+  TAckMode = (amFireAndForget, amAwaitAck);
+
   ESessionError = class(ECore);
   EBudgetExhausted = class(ESessionError)
   private
@@ -205,6 +208,8 @@ type
     procedure EnablePersist(const AHome, AWorkspaceKey: string);
     procedure DisablePersist;
     procedure FlushPersist;
+    { K6 耐久确认薄路径（pure 查询 + 既有 FlushPersist 复用；不新增落盘语义） }
+    function FlushAndAck(AMode: TAckMode): Boolean;
 
     { 消息轨 }
     procedure AppendMessage(const Msg: TMessage);
@@ -287,6 +292,14 @@ function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string; out 
 function RenameSession(const AHome, AWorkspaceKey, ASessionId, ANewTitle: string): Boolean;
 function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer;
 function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string; ALoaded: Integer): Boolean;
+{ K6 耐久纯规则（无 IO/无锁/无时钟；TSession.FlushAndAck 仅委托） }
+function AckNeedsSync(AMode: TAckMode): Boolean;
+function BarrierNeedsSync(APendingLines: Integer; AMetaDirty, AForceSync: Boolean): Boolean;
+function AckQuery(AMode: TAckMode; APendingLines: Integer; AMetaDirty, AForceSync: Boolean): Boolean;
+{ 目录 OwnerOnly 纯检查（mode 位 → bool；执行侧权限仍经既有 MkdirAll/落盘） }
+function IsOwnerOnlyMode(AModeBits: LongWord): Boolean;
+{ Fork 许可表（23 稳定 EK_* 许可；未知 kind 不默许；复制路径本刀不动） }
+function IsForkAdmittedKind(const AKind: string): Boolean;
 
 implementation
 
@@ -368,6 +381,64 @@ end;
 function IsBlankEventLine(const S: string): Boolean; inline;
 begin
   Result := TStringView.FromStr(S).Trim.IsEmpty;
+end;
+
+{ K6 耐久纯规则：无状态、无 IO；执行路径（FlushPendingOutside/FlushPersist）
+  语义不动，本节仅作查询与门测断言源 }
+function AckNeedsSync(AMode: TAckMode): Boolean; inline;
+begin
+  Result := AMode = amAwaitAck;
+end;
+
+function BarrierNeedsSync(APendingLines: Integer; AMetaDirty,
+  AForceSync: Boolean): Boolean; inline;
+begin
+  if AForceSync then
+    Exit(True);
+  if AMetaDirty then
+    Exit(True);
+  Result := APendingLines > 0;
+end;
+
+function AckQuery(AMode: TAckMode; APendingLines: Integer; AMetaDirty,
+  AForceSync: Boolean): Boolean; inline;
+begin
+  Result := AckNeedsSync(AMode) and
+    BarrierNeedsSync(APendingLines, AMetaDirty, AForceSync);
+end;
+
+function IsOwnerOnlyMode(AModeBits: LongWord): Boolean; inline;
+begin
+  { Unix 低 6 位 = group/other（八进制 077 = 十六进制 $03F） }
+  Result := (AModeBits and $03F) = 0;
+end;
+
+function IsForkAdmittedKind(const AKind: string): Boolean;
+begin
+  if (AKind = EK_MESSAGE_APPENDED) or
+     (AKind = EK_TOOL_CALL_UPDATED) or
+     (AKind = EK_TOOL_RESULT_APPENDED) or
+     (AKind = EK_META_COMPACTED) or
+     (AKind = EK_BUDGET_UPDATED) or
+     (AKind = EK_BUDGET_WARNING) or
+     (AKind = EK_TURN_FINISHED) or
+     (AKind = EK_SESSION_STATE) or
+     (AKind = EK_SESSION_MOVED) or
+     (AKind = EK_PLAN_APPROVED) or
+     (AKind = EK_PLAN_DENIED) or
+     (AKind = EK_WORKSPACE_CHANGED) or
+     (AKind = EK_WORKSPACE_OP_FAILED) or
+     (AKind = EK_USER_MESSAGE_QUEUED) or
+     (AKind = EK_USER_MESSAGE_PROMOTED) or
+     (AKind = EK_USER_MESSAGE_STEERED) or
+     (AKind = EK_USER_MESSAGE_INTERJECTED) or
+     (AKind = EK_JOB_STARTED) or
+     (AKind = EK_JOB_FINISHED) or
+     (AKind = EK_CHECKPOINT_CREATED) or
+     (AKind = EK_CHECKPOINT_ROLLED_BACK) or
+     (AKind = EK_MEMORY_RECALLED) then
+    Exit(True);
+  Result := False;
 end;
 
 constructor EBudgetExhausted.CreateEx(const AMsg: string; ATokens, ATools: Int64);
@@ -962,6 +1033,28 @@ begin
   if not Need then
     Exit;
   FlushPendingOutside(True);
+end;
+
+{ K6 确认薄路径：查询真才走既有强制刷盘；查询假即零 IO（掉电语义不变） }
+function TSession.FlushAndAck(AMode: TAckMode): Boolean;
+var
+  LPending: Integer;
+  LDirty: Boolean;
+begin
+  if not FPersist then
+    Exit(False);
+  FMu.Acquire;
+  try
+    LPending := Length(FPendingLines);
+    LDirty := FMetaDirty;
+  finally
+    FMu.Release;
+  end;
+  { AwaitAck + 脏才 Sync；FireAndForget 或干净即零 IO（Barrier 脏谓词） }
+  if not AckQuery(AMode, LPending, LDirty, False) then
+    Exit(False);
+  FlushPersist;
+  Result := True;
 end;
 
 procedure TSession.AppendMessage(const Msg: TMessage);

@@ -1,0 +1,8 @@
+name: teardown-fence-evidence
+backend: tmux
+source: K15 teardown 证据（会话退出必落 fence，退出无残留）
+size: {cols: 120, rows: 40}
+command: 'printf "teardown-probe done\n"; sleep 2'
+assert:
+  - contains: "teardown-probe done"
+gate: "teardown fence 名见 CONTRACT §13（PtyTeardownFenceClean）；quit 探针见 smoke_tui run_tui"

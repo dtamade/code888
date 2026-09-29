@@ -1,0 +1,10 @@
+name: pixels-small-80x24
+backend: tmux
+source: scripts/check-tui-pixels.sh (small)
+size: {cols: 80, rows: 24}
+command: 'printf "╭─%sx%s─╮\n│ ◇ mermaid   [Copy Source] │\n│ file://tmp/test.txt │\n╰──────────╯\n"; sleep 2'
+assert:
+  - contains: "mermaid"
+  - contains: "Copy Source"
+  - contains: "file://"
+  - first_line_contains: "╭"

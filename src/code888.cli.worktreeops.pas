@@ -16,7 +16,7 @@ function CliWorktreeApply(const ARest: array of string): Integer;
 implementation
 
 uses
-  code888.workspace,
+  code888.workspace.core,
   code888.workspace.worktree,
   code888.workspace.worktree.store,
   code888.cli.format,

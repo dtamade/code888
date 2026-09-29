@@ -112,6 +112,8 @@ function InputWantsBackground(const AInputJson: string): Boolean;
 function JobValidateInput(const AInputJson: string; out AErr: string): Boolean;
 { 后台回执 tool 结果文面（单源，turn 与测试共用） }
 function JobStartedText(const AId: string): string;
+{ K11 journal 兼容（D32 落轨即 journal 条目；执行语义零改，薄接线） }
+function JobJournalCovers(const AKind: string): Boolean;
 
 implementation
 
@@ -163,6 +165,13 @@ function JobStartedText(const AId: string): string;
 begin
   Result := 'job ' + AId +
     ' started in background; its result will be delivered automatically';
+end;
+
+{ K11：jobs 落轨 kind 即 journal 覆盖（D32 job_started/finished 拒内存态
+  结果，天然为 journal 条目；本函数为 workflow.Covers 的薄认领，不改执行） }
+function JobJournalCovers(const AKind: string): Boolean;
+begin
+  Result := (AKind = EK_JOB_STARTED) or (AKind = EK_JOB_FINISHED);
 end;
 
 function JobPromptOf(const AInputJson: string): string;

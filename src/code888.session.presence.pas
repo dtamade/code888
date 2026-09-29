@@ -42,6 +42,8 @@ function PresenceList(const AHome: string;
   ANowSec: Int64): TPresenceEntryArray;
 { 删注册（下次读侧重建；缺失亦 True） }
 function PresenceDrop(const AHome: string): Boolean;
+{ K6 确认薄别名（pure，与 core 屏障同语义；presence 无 meta 脏位） }
+function PresenceBarrierNeedsSync(AHasPending, AForceSync: Boolean): Boolean;
 
 implementation
 
@@ -280,6 +282,11 @@ begin
       Exit(False);
   end;
   Result := True;
+end;
+
+function PresenceBarrierNeedsSync(AHasPending, AForceSync: Boolean): Boolean; inline;
+begin
+  Result := AHasPending or AForceSync;
 end;
 
 end.

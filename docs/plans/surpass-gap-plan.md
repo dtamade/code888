@@ -1,4 +1,6 @@
 # 追赶与超越计划（catchup-and-surpass，分刀收口记录）
+> 档案声明：本文件为历史计划档案（只读备查，不是指执行依据）。现行执行单源为 `docs/remediation.md`，进度权威为 `docs/plans/ROADMAP.md`。
+>
 
 > 对照登记：design-conventions §7（新增 D31–D36 见 §2）· reference-codebases §3 全主题（codex #40523 / opencode packages / grok-build SOURCE_REV 7d67dea，2026-09-12 三仓实证）· 本计划是差距反思的落地文件。
 > 状态：**全 18 刀已收口（2026-09-12，Wave 1–4 DONE，见 §3 + ROADMAP §8）**；验收口径与防退化契约以 [`surpass-final.md`](./surpass-final.md)（FINAL）为准，本文件保留分刀明细备查。

@@ -14,6 +14,7 @@ uses
   nextpas.core.platform.env,
   nextpas.core.process,
   nextpas.core.process.sandbox,
+  nextpas.core.image.base,
   nextpas.core.test,
   nextpas.core.text.conv,
   nextpas.core.async.cancellation,
@@ -2849,6 +2850,282 @@ begin
   CheckEqual('', McpAuthHeader(A), 'non-bearer refused');
 end;
 
+{ ── K3 生产级：init 状态机 ─────────────────────────────────────────── }
+procedure TestMcpInitMachine;
+var
+  D: TMcpServerDef;
+begin
+  McpClear;
+  try
+    CheckFalse(McpInitBegin('ghost'), 'unknown begin refused');
+    CheckFalse(McpInitComplete('ghost'), 'unknown complete refused');
+    CheckTrue(McpInitState('ghost') = misNotStarted, 'unknown reads not-started');
+    D := K61Def('init1');
+    CheckTrue(McpRegisterServer(D), 'register');
+    CheckTrue(McpInitState('init1') = misNotStarted, 'fresh not-started');
+    CheckEqual(0, McpInitGeneration('init1'), 'fresh generation 0');
+    CheckFalse(McpIsReady('init1'), 'not ready before init');
+    CheckFalse(McpInitFinish('init1'), 'finish before begin refused');
+    CheckFalse(McpInitComplete('init1'), 'complete before begin refused');
+    CheckTrue(McpInitBegin('init1'), 'begin ok');
+    CheckTrue(McpInitState('init1') = misStarting, 'starting');
+    CheckEqual(1, McpInitGeneration('init1'), 'generation 1');
+    CheckFalse(McpInitBegin('init1'), 'double begin refused');
+    CheckFalse(McpInitComplete('init1'), 'complete without handshake refused');
+    CheckTrue(McpInitAddHandshake('init1', 'ep1'), 'handshake 1');
+    CheckTrue(McpInitAddHandshake('init1', 'ep1'), 'handshake dedupe ok');
+    CheckEqual(1, McpHandshakeCount('init1'), 'one handshake');
+    CheckTrue(McpInitFinish('init1'), 'finish ok');
+    CheckTrue(McpInitState('init1') = misFinished, 'finished');
+    CheckFalse(McpIsReady('init1'), 'finished not ready');
+    CheckTrue(McpInitComplete('init1'), 'complete ok');
+    CheckTrue(McpIsReady('init1'), 'ready after complete');
+    CheckFalse(McpInitBegin('init1'), 'begin after complete refused');
+    { retry generation: finish -> begin bumps generation }
+    D := K61Def('init2');
+    CheckTrue(McpRegisterServer(D), 'register 2');
+    CheckTrue(McpInitBegin('init2'), 'begin 2');
+    CheckTrue(McpInitAddHandshake('init2', 'ep'), 'handshake 2');
+    CheckTrue(McpInitFinish('init2'), 'finish 2');
+    CheckTrue(McpInitBegin('init2'), 're-begin from finished ok');
+    CheckEqual(2, McpInitGeneration('init2'), 'generation 2');
+    CheckTrue(McpInitState('init2') = misStarting, 'starting again');
+  finally
+    McpClear;
+  end;
+end;
+
+{ ── K3 生产级：server__tool 限定名 ─────────────────────────────────── }
+procedure TestMcpToolName;
+var
+  S, Tl: string;
+begin
+  CheckEqual('s__deploy', McpToolName('s', 'deploy'), 'qualified');
+  CheckEqual('', McpToolName('', 'deploy'), 'empty server refused');
+  CheckEqual('', McpToolName('s', ''), 'empty tool refused');
+  CheckEqual('', McpToolName('a__b', 't'), 'server with sep refused');
+  CheckEqual('', McpToolName('s', 'a__b'), 'tool with sep refused');
+  CheckTrue(McpSplitToolName('s__deploy', S, Tl), 'split ok');
+  CheckEqual('s', S, 'split server');
+  CheckEqual('deploy', Tl, 'split tool');
+  CheckTrue(McpSplitToolName('a___b', S, Tl), 'single underscores ok');
+  CheckEqual('a', S, 'split a');
+  CheckEqual('_b', Tl, 'split _b');
+  CheckFalse(McpSplitToolName('plain', S, Tl), 'no sep malformed');
+  CheckFalse(McpSplitToolName('__t', S, Tl), 'empty server malformed');
+  CheckFalse(McpSplitToolName('s__', S, Tl), 'empty tool malformed');
+  CheckFalse(McpSplitToolName('a__b__c', S, Tl), 'two seps malformed');
+  CheckFalse(McpSplitToolName('a____b', S, Tl), 'escaped-looking malformed');
+end;
+
+{ ── K3 生产级：不可达退避（fake clock） ────────────────────────────── }
+procedure TestMcpBackoff;
+begin
+  McpClear;
+  try
+    CheckFalse(McpCoolingDown('nobody', 100000), 'unknown never cooling');
+    CheckFalse(McpNoteUnreachable('', 100000), 'empty name refused');
+    CheckTrue(McpNoteUnreachable('flaky', 100000), 'note ok');
+    CheckTrue(McpCoolingDown('flaky', 100000), 'cooling at t0');
+    CheckTrue(McpCoolingDown('flaky', 100000 + 59999), 'cooling inside window');
+    CheckFalse(McpCoolingDown('flaky', 100000 + 60000), 'cooldown elapsed');
+    CheckFalse(McpCoolingDown('flaky', 100000 + 60001), 'reachable after cooldown');
+    { re-note restarts the window }
+    CheckTrue(McpNoteUnreachable('flaky', 200000), 're-note ok');
+    CheckTrue(McpCoolingDown('flaky', 200000 + 59999), 'window restarted');
+    { lease expiry: lazily cleaned, treated as reachable }
+    CheckFalse(McpCoolingDown('flaky', 200000 + 600000), 'lease expired');
+    CheckFalse(McpCoolingDown('flaky', 200000 + 600001), 'stays reachable');
+    { clock skew (past timestamp) stays cooling, fail-closed }
+    CheckTrue(McpNoteUnreachable('skew', 500000), 'note skew');
+    CheckTrue(McpCoolingDown('skew', 499999), 'negative age cooling');
+  finally
+    McpClear;
+  end;
+end;
+
+{ ── K3 生产级：OAuth 状态机（纯迁移 + 薄寄存，无传输） ───────────────── }
+procedure TestMcpOAuth;
+var
+  D: TMcpServerDef;
+begin
+  { 纯函数面：不碰全局 }
+  CheckTrue(McpOAuthCan(mosIdle, moeBegin), 'idle begin allowed');
+  CheckFalse(McpOAuthCan(mosIdle, moeTokenGranted), 'idle grant refused');
+  CheckFalse(McpOAuthCan(mosAuthPending, moeTokenGranted), 'auth grant refused');
+  CheckTrue(McpOAuthCan(mosTokenPending, moeTokenDenied), 'token deny allowed');
+  CheckTrue(McpOAuthCan(mosReady, moeRefresh), 'ready refresh allowed');
+  CheckFalse(McpOAuthCan(mosReady, moeBegin), 'ready begin refused');
+  CheckTrue(McpOAuthCan(mosReady, moeReset), 'reset always allowed');
+  CheckTrue(McpOAuthStep(mosIdle, moeBegin) = mosAuthPending, 'step begin');
+  CheckTrue(McpOAuthStep(mosIdle, moeTokenGranted) = mosIdle,
+    'illegal step unchanged');
+  CheckTrue(McpOAuthStep(mosAuthPending, moeAuthCodeReceived) = mosTokenPending,
+    'step code');
+  CheckTrue(McpOAuthStep(mosTokenPending, moeTokenGranted) = mosReady,
+    'step grant');
+  CheckTrue(McpOAuthStep(mosTokenPending, moeTokenDenied) = mosFailed,
+    'step deny');
+  CheckTrue(McpOAuthStep(mosReady, moeRefresh) = mosAuthPending,
+    'step refresh');
+  CheckTrue(McpOAuthStep(mosFailed, moeReset) = mosIdle, 'step reset');
+  { 薄寄存面：只认注册服务器 }
+  McpClear;
+  try
+    CheckTrue(McpOAuthState('ghost') = mosIdle, 'unknown reads idle');
+    CheckFalse(McpOAuthBegin('ghost'), 'unknown begin refused');
+    D := K61Def('oauth1');
+    CheckTrue(McpRegisterServer(D), 'register');
+    CheckTrue(McpOAuthState('oauth1') = mosIdle, 'fresh idle');
+    CheckFalse(McpOAuthGotCode('oauth1'), 'code before begin refused');
+    CheckFalse(McpOAuthTokenOk('oauth1'), 'grant before code refused');
+    CheckTrue(McpOAuthBegin('oauth1'), 'begin ok');
+    CheckTrue(McpOAuthState('oauth1') = mosAuthPending, 'auth pending');
+    CheckFalse(McpOAuthBegin('oauth1'), 'double begin refused');
+    CheckTrue(McpOAuthGotCode('oauth1'), 'code ok');
+    CheckTrue(McpOAuthState('oauth1') = mosTokenPending, 'token pending');
+    CheckTrue(McpOAuthTokenOk('oauth1'), 'grant ok');
+    CheckTrue(McpOAuthState('oauth1') = mosReady, 'ready');
+    CheckTrue(McpOAuthRefresh('oauth1'), 'refresh ok');
+    CheckTrue(McpOAuthState('oauth1') = mosAuthPending, 're-auth pending');
+    CheckTrue(McpOAuthReset('oauth1'), 'reset ok');
+    CheckTrue(McpOAuthState('oauth1') = mosIdle, 'idle after reset');
+    { 拒绝路：Failed 可重 Begin }
+    CheckTrue(McpOAuthBegin('oauth1'), 're-begin ok');
+    CheckTrue(McpOAuthGotCode('oauth1'), 're-code ok');
+    CheckTrue(McpOAuthTokenFail('oauth1'), 'deny ok');
+    CheckTrue(McpOAuthState('oauth1') = mosFailed, 'failed');
+    CheckTrue(McpOAuthBegin('oauth1'), 'begin from failed ok');
+    CheckFalse(McpOAuthReset('ghost'), 'unknown reset refused');
+  finally
+    McpClear;
+  end;
+end;
+
+{ ── K3 生产级：配置 diff（纯函数） ───────────────────────────────────── }
+procedure TestMcpDiff;
+var
+  Diff: TMcpConfigDiff;
+begin
+  CheckTrue(McpDiffConfigs('[]', '[]', Diff), 'empty diff ok');
+  CheckEqual(0, Length(Diff.Added), 'empty added');
+  CheckEqual(0, Length(Diff.Removed), 'empty removed');
+  CheckEqual(0, Length(Diff.Changed), 'empty changed');
+  CheckTrue(McpDiffConfigs('[]',
+    '[{"name":"a","command":"c","url":""}]', Diff), 'add ok');
+  CheckEqual(1, Length(Diff.Added), 'one added');
+  CheckEqual('a', Diff.Added[0], 'added name');
+  CheckEqual(0, Length(Diff.Removed), 'no removed');
+  CheckTrue(McpDiffConfigs('[{"name":"a","command":"c","url":""}]',
+    '[]', Diff), 'remove ok');
+  CheckEqual(1, Length(Diff.Removed), 'one removed');
+  CheckEqual('a', Diff.Removed[0], 'removed name');
+  CheckTrue(McpDiffConfigs('[{"name":"a","command":"c1","url":""}]',
+    '[{"name":"a","command":"c2","url":""}]', Diff), 'change ok');
+  CheckEqual(1, Length(Diff.Changed), 'one changed');
+  CheckEqual('a', Diff.Changed[0], 'changed name');
+  CheckTrue(McpDiffConfigs('[{"name":"a","command":"c","url":"u1"}]',
+    '[{"name":"a","command":"c","url":"u2"}]', Diff), 'url change ok');
+  CheckEqual(1, Length(Diff.Changed), 'url changed');
+  CheckTrue(McpDiffConfigs('[{"name":"a","command":"c","url":"u"}]',
+    '[{"name":"a","command":"c","url":"u"}]', Diff), 'identical ok');
+  CheckEqual(0, Length(Diff.Changed), 'identical no change');
+  CheckTrue(McpDiffConfigs(
+    '[{"name":"keep","command":"k","url":""},{"name":"old","command":"o","url":""}]',
+    '[{"name":"keep","command":"k","url":""},{"name":"new","command":"n","url":""}]',
+    Diff), 'mixed ok');
+  CheckEqual(1, Length(Diff.Added), 'mixed added');
+  CheckEqual('new', Diff.Added[0], 'mixed added name');
+  CheckEqual(1, Length(Diff.Removed), 'mixed removed');
+  CheckEqual('old', Diff.Removed[0], 'mixed removed name');
+  CheckFalse(McpDiffConfigs('not json', '[]', Diff), 'bad old refused');
+  CheckFalse(McpDiffConfigs('[]', '{"name":"a"}', Diff), 'non-array refused');
+  CheckFalse(McpDiffConfigs('[{"command":"c"}]', '[]', Diff),
+    'nameless refused');
+  CheckFalse(McpDiffConfigs(
+    '[{"name":"a","command":"c"},{"name":"a","command":"d"}]', '[]', Diff),
+    'duplicate refused');
+end;
+
+{ ── K3 生产级：图标配额（version 单源） ──────────────────────────────── }
+procedure TestMcpIconQuota;
+var
+  Sizes: array of Int64;
+  Reason: string;
+  I: Integer;
+begin
+  SetLength(Sizes, 0);
+  CheckTrue(McpCheckIconQuota(Sizes, Reason), 'empty ok');
+  CheckEqual('', Reason, 'empty no reason');
+  SetLength(Sizes, 2);
+  Sizes[0] := 100;
+  Sizes[1] := 200;
+  CheckTrue(McpCheckIconQuota(Sizes, Reason), 'small ok');
+  SetLength(Sizes, CODE888_MCP_ICON_MAX_COUNT + 1);
+  for I := 0 to High(Sizes) do
+    Sizes[I] := 10;
+  CheckFalse(McpCheckIconQuota(Sizes, Reason), 'too many refused');
+  CheckTrue(Pos('too many', Reason) > 0, 'count reason named');
+  SetLength(Sizes, 1);
+  Sizes[0] := CODE888_MCP_ICON_MAX_BYTES + 1;
+  CheckFalse(McpCheckIconQuota(Sizes, Reason), 'oversize refused');
+  CheckTrue(Pos('too large', Reason) > 0, 'size reason named');
+  SetLength(Sizes, 1);
+  Sizes[0] := CODE888_MCP_ICON_MAX_BYTES;
+  CheckTrue(McpCheckIconQuota(Sizes, Reason), 'per-icon boundary ok');
+  SetLength(Sizes, CODE888_MCP_ICON_MAX_COUNT);
+  for I := 0 to High(Sizes) do
+    Sizes[I] := CODE888_MCP_ICON_MAX_BYTES;
+  CheckTrue(McpCheckIconQuota(Sizes, Reason), 'full quota boundary ok');
+  SetLength(Sizes, 1);
+  Sizes[0] := -1;
+  CheckFalse(McpCheckIconQuota(Sizes, Reason), 'negative refused');
+end;
+
+{ ── K3 生产级：disabled_tools 登记 + JSON 往返 ───────────────────────── }
+procedure TestMcpDisabled;
+var
+  L: TStringArray;
+  J: string;
+begin
+  McpClear;
+  try
+    CheckEqual(0, Length(McpListDisabled), 'fresh empty');
+    CheckFalse(McpDisableTool('', 't'), 'empty server refused');
+    CheckFalse(McpDisableTool('s', ''), 'empty tool refused');
+    CheckFalse(McpIsDisabled('s', 't'), 'absent not disabled');
+    CheckTrue(McpDisableTool('s1', 'deploy'), 'disable ok');
+    CheckTrue(McpIsDisabled('s1', 'deploy'), 'disabled reads back');
+    CheckTrue(McpDisableTool('s1', 'deploy'), 'dedupe ok');
+    L := McpListDisabled;
+    CheckEqual(1, Length(L), 'one entry');
+    CheckEqual('s1__deploy', L[0], 'qualified name');
+    CheckTrue(McpDisableTool('s1', 'lint'), 'second ok');
+    CheckTrue(McpEnableTool('s1', 'deploy'), 'enable ok');
+    CheckFalse(McpIsDisabled('s1', 'deploy'), 'enabled reads back');
+    CheckTrue(McpIsDisabled('s1', 'lint'), 'other kept');
+    CheckTrue(McpEnableTool('s1', 'ghost'), 'enable absent idempotent');
+    CheckFalse(McpEnableTool('', 't'), 'enable malformed refused');
+    J := McpExportDisabled;
+    CheckTrue(McpImportDisabled(J), 'export/import roundtrip');
+    CheckTrue(McpIsDisabled('s1', 'lint'), 'roundtrip kept');
+    CheckTrue(McpDecodeDisabled('[]', L), 'empty array ok');
+    CheckEqual(0, Length(L), 'empty decodes empty');
+    CheckTrue(McpDecodeDisabled('["a__b","c__d"]', L), 'pair decodes');
+    CheckEqual(2, Length(L), 'pair length');
+    CheckEqual('a__b', L[0], 'pair first');
+    CheckFalse(McpDecodeDisabled('not json', L), 'bad json refused');
+    CheckFalse(McpDecodeDisabled('{"a":1}', L), 'non-array refused');
+    CheckFalse(McpDecodeDisabled('[""]', L), 'empty entry refused');
+    CheckFalse(McpDecodeDisabled('[1]', L), 'non-string refused');
+    CheckTrue(McpDisableTool('s9', 't9'), 'guard entry');
+    CheckFalse(McpImportDisabled('bad json'), 'bad import refused');
+    CheckTrue(McpIsDisabled('s9', 't9'), 'failed import keeps registry');
+  finally
+    McpClear;
+  end;
+end;
+
 function K61StubInvoke(const ACtx: TToolContext; const AInput: TJsonValue;
   out AResult: TToolResult): Boolean;
 begin
@@ -2942,6 +3219,115 @@ begin
   CheckEqual(Ord(pcNet), Ord(Spec.Class_), 'pcNet verdict');
   CheckTrue(Assigned(FindTool(TOOL_IMAGE_GENERATE)), 'invoke bound');
   ClearTools;
+end;
+
+{ ── K13：校验链五级门（最小 PNG fixture逐级断言；截断/BMP/GIF 经头探语义） ─ }
+function K13PngFixture(AWidth, AHeight: Integer): TBytes;
+var
+  CrcTab: array[0..255] of LongWord;
+  C: LongWord;
+  Body, Ihdr, Empty: TBytes;
+
+  procedure PutU32(var B: TBytes; V: LongWord);
+  begin
+    SetLength(B, Length(B) + 4);
+    B[High(B) - 3] := Byte(V shr 24);
+    B[High(B) - 2] := Byte(V shr 16);
+    B[High(B) - 1] := Byte(V shr 8);
+    B[High(B)] := Byte(V);
+  end;
+
+  function CrcOf(const B: TBytes): LongWord;
+  var
+    K: Integer;
+  begin
+    Result := $FFFFFFFF;
+    for K := 0 to High(B) do
+      Result := CrcTab[(Result xor B[K]) and $FF] xor (Result shr 8);
+    Result := Result xor $FFFFFFFF;
+  end;
+
+  procedure AddChunk(const ATag: string; const AData: TBytes);
+  var
+    L, M: Integer;
+  begin
+    L := Length(Result);
+    SetLength(Result, L + 12 + Length(AData));
+    Result[L] := Byte(Length(AData) shr 24);
+    Result[L + 1] := Byte(Length(AData) shr 16);
+    Result[L + 2] := Byte(Length(AData) shr 8);
+    Result[L + 3] := Byte(Length(AData));
+    for M := 1 to 4 do
+      Result[L + 3 + M] := Byte(ATag[M]);
+    for M := 0 to High(AData) do
+      Result[L + 8 + M] := AData[M];
+    C := CrcOf(Copy(Result, L + 4, 4 + Length(AData)));
+    Result[L + 8 + Length(AData)] := Byte(C shr 24);
+    Result[L + 9 + Length(AData)] := Byte(C shr 16);
+    Result[L + 10 + Length(AData)] := Byte(C shr 8);
+    Result[L + 11 + Length(AData)] := Byte(C);
+  end;
+
+var
+  CI, CJ: Integer;
+begin
+  for CI := 0 to 255 do
+  begin
+    C := CI;
+    for CJ := 0 to 7 do
+      if (C and 1) = 1 then
+        C := $EDB88320 xor (C shr 1)
+      else
+        C := C shr 1;
+    CrcTab[CI] := C;
+  end;
+  SetLength(Result, 8);
+  Result[0] := 137; Result[1] := 80; Result[2] := 78; Result[3] := 71;
+  Result[4] := 13; Result[5] := 10; Result[6] := 26; Result[7] := 10;
+  SetLength(Ihdr, 13);
+  Ihdr[0] := Byte(AWidth shr 24); Ihdr[1] := Byte(AWidth shr 16);
+  Ihdr[2] := Byte(AWidth shr 8); Ihdr[3] := Byte(AWidth);
+  Ihdr[4] := Byte(AHeight shr 24); Ihdr[5] := Byte(AHeight shr 16);
+  Ihdr[6] := Byte(AHeight shr 8); Ihdr[7] := Byte(AHeight);
+  Ihdr[8] := 8; Ihdr[9] := 2; Ihdr[10] := 0; Ihdr[11] := 0; Ihdr[12] := 0;
+  AddChunk('IHDR', Ihdr);
+  { IDAT 空载荷经 zlib 空块（0x78 0x01 0x01 0x00 0x00 0xFF 0xFF 0x00 0x00 0x00 0x01)；
+    头探只读 IHDR，IDAT 内容不影响门测 }
+  SetLength(Body, 11);
+  Body[0] := $78; Body[1] := $01; Body[2] := $01; Body[3] := $00; Body[4] := $00;
+  Body[5] := $FF; Body[6] := $FF; Body[7] := $00; Body[8] := $00;
+  Body[9] := $00; Body[10] := $01;
+  AddChunk('IDAT', Body);
+  SetLength(Empty, 0);
+  AddChunk('IEND', Empty);
+end;
+
+procedure TestMediaInspectGates;
+var
+  V: TImageInspectVerdict;
+  D: string;
+  Png, Trunc, Gif: TBytes;
+  I: Integer;
+  GS: string;
+begin
+  Png := K13PngFixture(4, 4);
+  CheckTrue(ImageInspectBytes(Png, V, D), 'png passes');
+  CheckTrue(V = iivOk, 'verdict ok');
+  CheckEqual('png', D, 'detail names format');
+  SetLength(Trunc, 0);
+  CheckFalse(ImageInspectBytes(Trunc, V, D), 'empty refused');
+  CheckTrue(V = iivSniffFail, 'empty sniff fail');
+  CheckFalse(ImageInspectBytes(Copy(Png, 0, 10), V, D), 'truncated header refused');
+  CheckTrue(V = iivTruncated, 'truncated verdict');
+  GS := 'GIF89a' + #1#0#1#0#128#0#0;
+  SetLength(Gif, Length(GS));
+  for I := 1 to Length(GS) do
+    Gif[I - 1] := Byte(GS[I]);
+  CheckTrue(ImageInspectBytes(Gif, V, D),
+    'minimal gif header probes');
+  CheckTrue(V = iivOk, 'gif verdict ok');
+  CheckFalse(ImageInspectBytes(Copy(Gif, 0, 4), V, D),
+    'gif prefix alone refused');
 end;
 
 procedure TestMemoryDefaultOff;
@@ -4058,6 +4444,109 @@ begin
   end;
 end;
 
+{ K12 close: 域归一原子（www/大小写/尾缀收敛；坏条整批失败无部分）。 }
+procedure TestK12DomainsAtomic;
+var
+  NA, NE: TStringArray;
+begin
+  CheckEqual('example.com', FetchNormalizeDomain('  WWW.Example.COM./ '), 'normalize');
+  CheckEqual('example.com', SearchNormalizeDomain('www.example.com/'), 'search forwards');
+  CheckTrue(FetchDomainsNormalizeAtomic(
+    TStringArray.Create('Example.COM', 'docs.rs'),
+    TStringArray.Create('Evil.com/'), NA, NE), 'atomic ok');
+  CheckEqual(2, Length(NA), 'allowed kept');
+  CheckEqual(1, Length(NE), 'excluded kept');
+  CheckFalse(FetchDomainsNormalizeAtomic(
+    TStringArray.Create('///'), nil, NA, NE), 'bad entry fails batch');
+  CheckEqual(0, Length(NA), 'fail closed no partial');
+end;
+
+{ K12 close: DNS 后验（字面量快拒 + allow_local 仅显式回环；公名解出私网仍拒）。 }
+procedure TestK12DnsPostcheck;
+begin
+  CheckFalse(FetchDnsPostcheckAllows('10.0.0.5', [], False), 'literal fast reject');
+  CheckFalse(FetchDnsPostcheckAllows('10.0.0.5', [], True), 'literal non-explicit still reject');
+  CheckTrue(FetchDnsPostcheckAllows('localhost', [], True), 'explicit localhost with flag');
+  CheckFalse(FetchDnsPostcheckAllows('localhost', [], False), 'explicit without flag reject');
+  CheckTrue(FetchDnsPostcheckAllows('example.com', ['93.184.216.34'], False), 'public resolves pass');
+  CheckFalse(FetchDnsPostcheckAllows('example.com', [], False), 'no ips fail closed');
+  CheckFalse(FetchDnsPostcheckAllows('example.com', ['10.0.0.5'], False), 'public to private reject');
+  CheckFalse(FetchDnsPostcheckAllows('example.com', ['127.0.0.1'], True), 'public to loopback still reject');
+  CheckTrue(FetchDnsPostcheckAllows('localhost', ['127.0.0.1'], True), 'explicit to loopback passes');
+  CheckFalse(FetchDnsPostcheckAllows('localhost', ['10.0.0.5'], True), 'explicit to private still reject');
+  CheckTrue(SearchWebGateAllows('localhost', ['127.0.0.1'], True), 'search forwards gate');
+end;
+
+{ K12 close: TTL 缓存（完整内联可缓存；截断/产物永不缓存；过期失效；满逐出最旧）。 }
+procedure TestK12Cache;
+var
+  C: TFetchCache;
+  B: string;
+begin
+  C := FetchCacheInit(60, 2);
+  CheckTrue(FetchCacheShouldCache(False, False), 'complete inline caches');
+  CheckFalse(FetchCacheShouldCache(True, False), 'truncated never caches');
+  CheckFalse(FetchCacheShouldCache(False, True), 'artifact never caches');
+  FetchCachePut(C, 'https://a/', 'hello', False, False, 1000);
+  CheckTrue(FetchCacheGet(C, 'https://a/', 2000, B) and (B = 'hello'), 'hit in ttl');
+  CheckFalse(FetchCacheGet(C, 'https://a/', 70000, B), 'expired');
+  FetchCachePut(C, 'https://b/', 'trunc', True, False, 2000);
+  CheckFalse(FetchCacheGet(C, 'https://b/', 2500, B), 'truncated not stored');
+  FetchCachePut(C, 'https://b/', 'b', False, False, 2000);
+  FetchCachePut(C, 'https://c/', 'c', False, False, 3000);
+  FetchCachePut(C, 'https://d/', 'd', False, False, 4000);
+  CheckFalse(FetchCacheGet(C, 'https://a/', 4500, B), 'oldest evicted');
+  CheckTrue(FetchCacheGet(C, 'https://d/', 4500, B), 'newest kept');
+end;
+
+{ K12 close: 溢出分流（截断或超预算即产物；否则内联）。 }
+procedure TestK12Spill;
+begin
+  CheckTrue(FetchOverflowToArtifact(100, 10, False), 'over budget spills');
+  CheckFalse(FetchOverflowToArtifact(5, 10, False), 'in budget inline');
+  CheckTrue(FetchOverflowToArtifact(5, 10, True), 'truncated spills');
+end;
+
+{ K13 close: 五级门（固件： sniff/allow/probe/上限/转码；阈值单源；L4 纯谓词）。 }
+procedure TestK13Gates;
+var
+  D: TBytes;
+  V: TImageInspectVerdict;
+  Detail: string;
+begin
+  CheckEqual(16777216, kImageMaxPixels, '16MP bomb limit');
+  CheckTrue(Pos('png', ImageGateThresholdsText) > 0, 'thresholds list allow-list');
+  CheckTrue(ImageAllowListed(ifPng), 'png allowed');
+  CheckFalse(ImageAllowListed(ifQoi), 'qoi denied');
+  CheckTrue(ImagePixelsExceedsCap(5000, 5000), '25MP exceeds');
+  CheckFalse(ImagePixelsExceedsCap(100, 100), 'small passes');
+  CheckTrue(ImagePixelsExceedsCap(0, 10), 'invalid fails closed');
+  D := ReadFile('tests/tools/fixtures/image/valid.png');
+  CheckTrue(ImageInspectBytes(D, V, Detail) and (V = iivOk), 'valid png ok, got=' + Detail);
+end;
+
+procedure TestK13Fixtures;
+var
+  D: TBytes;
+  V: TImageInspectVerdict;
+  Detail: string;
+  Dir: string;
+begin
+  Dir := 'tests/tools/fixtures/image';
+  D := ReadFile(PathJoinN([Dir, 'notimage.bin']));
+  CheckFalse(ImageInspectBytes(D, V, Detail), 'sniff fails');
+  CheckEqual(Ord(iivSniffFail), Ord(V), 'sniff verdict');
+  D := ReadFile(PathJoinN([Dir, 'denied.qoi']));
+  CheckFalse(ImageInspectBytes(D, V, Detail), 'format denied');
+  CheckEqual(Ord(iivFormatDenied), Ord(V), 'denied verdict, got=' + Detail);
+  D := ReadFile(PathJoinN([Dir, 'truncated.png']));
+  CheckFalse(ImageInspectBytes(D, V, Detail), 'truncated fails');
+  CheckEqual(Ord(iivTruncated), Ord(V), 'truncated verdict, got=' + Detail);
+  D := ReadFile(PathJoinN([Dir, 'large.bmp']));
+  CheckFalse(ImageInspectBytes(D, V, Detail), 'large fails closed');
+  CheckTrue((V = iivTruncated) or (V = iivTooLarge), 'large verdict fenced');
+end;
+
 { ── E3 路径锁 ───────────────────────────────────────────────────────────── }
 
 procedure TestFlockModeOf;
@@ -4968,10 +5457,18 @@ begin
   T.Test('K6.1 mcp prompts', @TestMcpPrompts);
   T.Test('K6.1 mcp elicit fail-closed', @TestMcpElicitFailClosed);
   T.Test('K6.1 mcp auth header', @TestMcpAuthHeader);
+  T.Test('K3 mcp init state machine', @TestMcpInitMachine);
+  T.Test('K3 mcp tool qualified name', @TestMcpToolName);
+  T.Test('K3 mcp unreachable backoff', @TestMcpBackoff);
+  T.Test('K3 mcp oauth flow', @TestMcpOAuth);
+  T.Test('K3 mcp config diff', @TestMcpDiff);
+  T.Test('K3 mcp icon quota', @TestMcpIconQuota);
+  T.Test('K3 mcp disabled roundtrip', @TestMcpDisabled);
   T.Test('K6.1 registry meta', @TestRegistryMeta);
   T.Test('K6.9 media schema', @TestMediaSchema);
   T.Test('K6.9 media fail-closed', @TestMediaFailClosed);
   T.Test('K6.9 media registered', @TestMediaRegistered);
+  T.Test('K13 media inspect gates', @TestMediaInspectGates);
   T.Test('K6.2 memory default off', @TestMemoryDefaultOff);
   T.Test('K6.2 memory chunk', @TestMemoryChunk);
   T.Test('K6.2 memory recall loop', @TestMemoryRecallLoop);
@@ -5066,6 +5563,12 @@ begin
   T.Test('K3 fetch full-access bypass', @TestK3FetchFullAccessBypass);
   T.Test('K3 fetch configured caps', @TestK3FetchConfiguredCaps);
   T.Test('K4 sandbox unavailable refuses', @TestK4SandboxUnavailableRefuses);
+  T.Test('K12 domains atomic', @TestK12DomainsAtomic);
+  T.Test('K12 dns postcheck', @TestK12DnsPostcheck);
+  T.Test('K12 cache', @TestK12Cache);
+  T.Test('K12 spill', @TestK12Spill);
+  T.Test('K13 gates', @TestK13Gates);
+  T.Test('K13 fixtures', @TestK13Fixtures);
   T.Test('K2.1 jsonscalar single source', @TestK21JsonScalarSingleSource);
   T.Test('K3 fetch preregistered spec', @TestK3FetchRegistered);
   T.Test('E3 flock mode', @TestFlockModeOf);

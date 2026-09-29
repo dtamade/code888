@@ -24,7 +24,7 @@ type
   { 六值封闭枚举，与 CONTRACT §2 一致 }
   THookType = (htPreToolUse, htPostToolUse, htSessionStart,
                htSessionEnd, htBudgetExhausted, htWorkspaceEvent,
-               htPreCompact, htPostCompact);
+               htPreCompact, htPostCompact, htTurnInterrupt);
 
   { 回调入参：只读；Event 即 protocol 通道（Kind≡事件名，Payload≡data） }
   THookContext = record
@@ -154,6 +154,8 @@ function HookPayloadBudgetExhausted(const AReason: string): string;
 { Wave 3 刀 9：压缩观测段（pre 审 veto 用；post 纯通知） }
 function HookPayloadCompact(const AReason: string; AHeadMsgs, ATotalMsgs: Integer;
   AEstTokens: Int64): string;
+{ M10 S6：中断观测段（observe-only；载荷 session_id + source） }
+function HookPayloadTurnInterrupt(const ASessionId, ASource: string): string;
 
 implementation
 
@@ -235,6 +237,18 @@ begin
   B.Key('head_msgs'); B.Int(AHeadMsgs);
   B.Key('total_msgs'); B.Int(ATotalMsgs);
   B.Key('est_tokens'); B.Int(AEstTokens);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function HookPayloadTurnInterrupt(const ASessionId, ASource: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(96);
+  B.BeginObject;
+  B.Key('session_id'); B.Str(ASessionId);
+  B.Key('source'); B.Str(ASource);
   B.EndObject;
   Result := B.ToString;
 end;

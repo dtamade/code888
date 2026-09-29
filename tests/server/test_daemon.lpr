@@ -1289,6 +1289,34 @@ begin
   CheckTrue(Pos('tui=', S) > 0, 'tui error face listed');
   CheckTrue(Pos('server=', S) > 0, 'server error face listed');
   CheckTrue(Pos('otel: not implemented', S) > 0, 'otel documented out');
+  CheckTrue(Pos('hooks=THookRegistry.GateLastError', S) > 0, 'hooks face listed');
+  CheckTrue(Pos('turn=TTurnRunner.LastError', S) > 0, 'turn face listed');
+  CheckTrue(Pos('session=TSessionEventPhase', S) > 0, 'session phase face listed');
+end;
+
+procedure TestK17NotificationTyped;
+var
+  K: TDiagNotificationKind;
+  Faces: string;
+  Count, P: Integer;
+begin
+  CheckEqual('progress', DiagNotificationToStr(tnProgress), 'progress wire');
+  CheckEqual('terminal', DiagNotificationToStr(tnTerminal), 'terminal wire');
+  CheckEqual('cancelled', DiagNotificationToStr(tnCancelled), 'cancelled wire');
+  CheckTrue(TryStrToDiagNotification('error', K) and (K = tnError), 'error roundtrip');
+  CheckFalse(TryStrToDiagNotification('bogus', K), 'unknown rejected');
+  CheckEqual('', DiagNotificationLine(tnLog, ''), 'empty message no line');
+  CheckTrue(Pos('kind=log message=hi', DiagNotificationLine(tnLog, 'hi')) > 0, 'line shape');
+  Faces := DiagNotificationSendFaces;
+  Count := 0;
+  P := 1;
+  while P <= Length(Faces) do
+  begin
+    if Faces[P] = ',' then Inc(Count);
+    Inc(P);
+  end;
+  CheckEqual(4, Count, 'five send faces');
+  CheckEqual(Ord(High(TDiagNotificationKind)) - Ord(Low(TDiagNotificationKind)) + 1, 5, 'five kinds frozen');
 end;
 
 { C6：长 turn 不饿死读帧/控制请求（turn 执行层池分离门测）。
@@ -2980,6 +3008,7 @@ begin
   T.Test('K6.6 crash dump write versioned', @TestK66DumpWrite);
   T.Test('K6.6 crash path traversal refused', @TestK66DumpTraversal);
   T.Test('K6.6 diag snapshot lists errors', @TestK66Snapshot);
+  T.Test('K17 notification typed+lockstep', @TestK17NotificationTyped);
   T.Test('server token resolve edges (B124)', @TestResolveServerToken);
   T.Test('table narrow counters (P0-2)', @TestDaemonTableNarrow);
   T.Test('gate exact match (P2-4)', @TestGateExactMatch);

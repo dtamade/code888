@@ -1,5 +1,10 @@
 unit code888.tools.exec;
 
+{**
+ * tools.exec — Exec/取消令牌单源（取消令牌桥直达 TChild Kill + core.thread.intf TToolContext.Cancel；命令风险门见 permission）。
+ */}
+
+
 {$I nextpas.core.settings.inc}
 
 interface

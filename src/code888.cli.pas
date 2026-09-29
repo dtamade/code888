@@ -13,7 +13,7 @@ interface
 uses
   code888.config,
   code888.session,
-  code888.workspace,
+  code888.workspace.core,
   code888.workspace.permission,
   code888.workspace.worktree,
   code888.workspace.worktree.store,

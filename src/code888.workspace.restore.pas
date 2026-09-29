@@ -5,7 +5,7 @@ unit code888.workspace.restore;
  *
  * 职责：LoadSession 之后的编排——实例化 TWorkspace（注入真实 TAttachFunc）、
  * Attach 主仓根（Session.Root，meta.root 已填回）、按会话绑定（BoundWorktreeId）
- * 经注册表只读查询恢复托管树绑定（woBindWorktree 显式 Path 注入）。
+ * 经注册表只读查询恢复托管树绑定（code888.workspace.core.woBindWorktree 显式 Path 注入）。
  *
  * 边界：
  *   - 绑定失效 → 保持主仓根 + ANote 显式告知（不静默）；不改退出码语义
@@ -23,11 +23,11 @@ interface
 
 uses
   code888.session,
-  code888.workspace,
+  code888.workspace.core,
   code888.workspace.worktree;
 
 { 会话 → 工作树恢复装配。
-  成功 → Ws 就绪（wsBoundMain；绑定存活 → wsBoundWorktree + 逻辑根=托管树路径），
+  成功 → Ws 就绪（code888.workspace.core.wsBoundMain；绑定存活 → code888.workspace.core.wsBoundWorktree + 逻辑根=托管树路径），
   调用方负责 Free；ANote = 成功路径附注（绑定失效降级等，可为空）；
   失败 → False + AError（root 空 / 非 git / git 打开失败）。 }
 function RestoreSessionWorkspace(const Sess: TSession; out Ws: TWorkspace;
@@ -88,7 +88,7 @@ begin
   end;
   Ws := TWorkspace.Create(nil, @AttachFuncOpenRepository);
   Cmd := Default(TWorkspaceCommand);
-  Cmd.Op := woAttach;
+  Cmd.Op := code888.workspace.core.woAttach;
   Cmd.Path := Sess.Root;
   if not Ws.Dispatch(Cmd) then
   begin
@@ -102,7 +102,7 @@ begin
   end;
   { 决策 B（刀 2）：绑定恢复——注册表（<root>/.code888/worktrees.json）只读查询：
     恢复场景不执行 worktree op，不需要完整 lifecycle，Store.Find 即足（对齐 YAGNI）；
-    绑定存活 → BindWorktree 注入托管树路径（woBindWorktree 显式 Path 优先，
+    绑定存活 → BindWorktree 注入托管树路径（code888.workspace.core.woBindWorktree 显式 Path 优先，
     M7×D19 刀 2 契约微扩）；失效（已删除/GC）→ 不 bind、保持主仓根，
     note 显式告知不静默 }
   if Sess.BoundWorktreeId <> '' then
@@ -112,10 +112,10 @@ begin
       if Store.Find(Sess.BoundWorktreeId, Entry) then
       begin
         Cmd := Default(TWorkspaceCommand);
-        Cmd.Op := woBindWorktree;
+        Cmd.Op := code888.workspace.core.woBindWorktree;
         Cmd.TargetId := Entry.Id;
         Cmd.Path := Entry.Path;
-        if not Ws.Dispatch(Cmd) or (Ws.State <> wsBoundWorktree) then
+        if not Ws.Dispatch(Cmd) or (Ws.State <> code888.workspace.core.wsBoundWorktree) then
         begin
           AError := 'bind failed for bound worktree ' + Entry.Id;
           Ws.Free;

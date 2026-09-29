@@ -16,6 +16,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.net.base,
   nextpas.core.path,
   nextpas.core.json,
   nextpas.core.json.value,
@@ -231,8 +232,43 @@ function FetchHostFromUrl(const AUrl: string): TNetEndpoint;
 function FetchUrlAllowed(const AUrl: string; const Ctx: TPermissionContext): Boolean;
 { K4-1：permission 三档 → core 沙箱五档纯映射（声明见实现节注释） }
 function SandboxProfileForPermission(AProfile: TPermissionProfile): TSandboxProfile;
+{ K4 extends：自定义档位基线 + extends 链 + restrict_network 显式开关。
+  纯记录拼装，无 IO：Base=纯映射单源；Extends 原样携带（core 侧解析，未知档
+  core 侧 fail-closed）；RestrictNetwork 缺省按 Base 的 core 策略
+  （PolicyForProfile.RestrictNetwork），显式 True/False 覆盖。 }
+type
+  TSandboxExtends = record
+    Base: TPermissionProfile;  { 纯映射基线 }
+    Extends: string;          { 自定义档名（空=无；core 侧解析） }
+    RestrictNetwork: Boolean; { 显式开关 }
+    HasRestrictNetwork: Boolean; { False=缺省跟 Base }
+  end;
+function SandboxExtendsForPermission(const AExt: TSandboxExtends): TSandboxPolicy;
+{ K4 close: deny 查询 + restrict_network 谓词 + consent 门 + hook 写拒锁。
+  纯函数无 IO，fail-closed。对照 grok-build xai-grok-sandbox profiles.rs
+  （deny 内核列 + restrict_network + extends）/ child_net 命名空间锁 /
+  pager consent.rs can_accept（legible 才可接受）。 }
+function SandboxDenyHit(const APolicy: TSandboxPolicy; const APath: string): Boolean;
+function SandboxPolicyRestrictsNetwork(const APolicy: TSandboxPolicy): Boolean;
+function SandboxRestrictNetworkEffective(const AExt: TSandboxExtends): Boolean;
+{ consent 可读性门：标题 ≤78 列 / 正文 ≤2000B 且 ≤12 行 / 正文非空。
+  列数按字节近似（UTF-8 高估即更严，fail-closed）；空标题拒。 }
+function ConsentLegible(const ATitle, ABody: string): Boolean;
+function ConsentCanAccept(AAllowed, ANeedConfirm, ALegiblePainted: Boolean): Boolean;
+{ hook 写拒：除 full-access(off) 外强制；锁 = 强制且路径命中保护名。
+  对照 hook_write_deny profile_enforces_hook_write_deny（Devbox|Off 豁免；
+  本仓 devbox 无映射，仅 full-access 豁免）。 }
+function HookWriteDenyEnforced(AProfile: TPermissionProfile): Boolean;
+function HookWriteDenyLocked(AProfile: TPermissionProfile; const APath: string;
+  const AProtectedNames: TStringArray): Boolean;
 { deny 条目匹配：支持 host / host:port / scheme://host[:port] }
 function NetEndpointMatchesEntry(const Ep: TNetEndpoint; const Entry: string): Boolean;
+{ K12 SSRF 字面量内网门（纯判定，无 DNS、无 IO）：host 为 IPv4/IPv6 字面量
+  且落内网/环回/链路本地/未指定/组播/保留段即 True（DNS 名即 False，
+  名字走 allowlist 域控，不走本门）。对照 grok-build web_fetch ssrf.rs
+  check_ssrf（DNS 解析后拦内网）；本门为解析前字面量快拒，DNS 后验为后继
+  （需传输面，见 remediation K12）。 }
+function NetHostIsLiteralIntranet(const AHost: string): Boolean;
 { 合并 CallInput / Spec.Input 得到 path 候选；空 schema 对象视为空 }
 function PathCandidate(const Spec: TToolSpec; const Ctx: TPermissionContext): string;
 { 合并得到 Exec 命令行候选 }
@@ -338,6 +374,82 @@ begin
   else
     Result := sbpWorkspace;
   end;
+end;
+
+function SandboxExtendsForPermission(const AExt: TSandboxExtends): TSandboxPolicy;
+var
+  LBase: TSandboxProfile;
+begin
+  LBase := SandboxProfileForPermission(AExt.Base);
+  Result := PolicyForProfile(LBase, '', '');
+  if AExt.HasRestrictNetwork then
+    Result.RestrictNetwork := AExt.RestrictNetwork;
+end;
+
+{ K4 close 纯谓词实现：deny 命中即禁网/锁查询，无 IO。 }
+function SandboxDenyHit(const APolicy: TSandboxPolicy; const APath: string): Boolean;
+var
+  I: Integer;
+  P: string;
+begin
+  P := Trim(APath);
+  if P = '' then
+    Exit(True);
+  for I := 0 to High(APolicy.Deny) do
+    if (APolicy.Deny[I] <> '') and PathWithinRoot(APolicy.Deny[I], P) then
+      Exit(True);
+  Result := False;
+end;
+
+function SandboxPolicyRestrictsNetwork(const APolicy: TSandboxPolicy): Boolean;
+begin
+  Result := APolicy.RestrictNetwork;
+end;
+
+function SandboxRestrictNetworkEffective(const AExt: TSandboxExtends): Boolean;
+begin
+  if AExt.HasRestrictNetwork then
+    Exit(AExt.RestrictNetwork);
+  Result := PolicyForProfile(SandboxProfileForPermission(AExt.Base), '', '').RestrictNetwork;
+end;
+
+function ConsentLegible(const ATitle, ABody: string): Boolean;
+var
+  I, Rows: Integer;
+  T: string;
+begin
+  T := Trim(ATitle);
+  if (T = '') or (System.Length(T) > 78) then
+    Exit(False);
+  if System.Length(ABody) > 2000 then
+    Exit(False);
+  if Trim(ABody) = '' then
+    Exit(False);
+  Rows := 1;
+  for I := 1 to System.Length(ABody) do
+    if ABody[I] = #10 then
+      Inc(Rows);
+  Result := Rows <= 12;
+end;
+
+function ConsentCanAccept(AAllowed, ANeedConfirm, ALegiblePainted: Boolean): Boolean;
+begin
+  Result := AAllowed and ANeedConfirm and ALegiblePainted;
+end;
+
+function HookWriteDenyEnforced(AProfile: TPermissionProfile): Boolean;
+begin
+  Result := AProfile <> ppFullAccess;
+end;
+
+function HookWriteDenyLocked(AProfile: TPermissionProfile; const APath: string;
+  const AProtectedNames: TStringArray): Boolean;
+begin
+  if not HookWriteDenyEnforced(AProfile) then
+    Exit(False);
+  if Trim(APath) = '' then
+    Exit(True);
+  Result := IsProtectedMetadataPath(APath, AProtectedNames);
 end;
 
 { MakeToolSpec 空串会归一成空 JSON 对象；裁决侧视为无有效输入 }
@@ -1031,6 +1143,59 @@ begin
   if (EPort <> '') and (Ep.Port <> EPort) then
     Exit;
   Result := True;
+end;
+
+{ K12 SSRF 字面量内网门实现：只认严格字面量（core net.base 单源），
+  名字/DNS 一律 False（走域控）；v4 私有 10/8、172.16/12、192.168/16 +
+  环回 127/8 + 链路本地 169.254/16 + 未指定 0.0.0.0 + 组播 224/4 +
+  保留 240/4 + CGNAT 100.64/10；v6 环回 ::1 + 未指定 :: + 链路本地 fe80::/10 +
+  唯一本地 fc00::/7 + 组播 ff00::/8 + 文档 2001:db8::/32。 }
+function NetHostIsLiteralIntranet(const AHost: string): Boolean;
+var
+  H: string;
+  Octs: TBytes;
+  B: TBytes;
+  W0: Word;
+begin
+  Result := False;
+  H := Trim(AHost);
+  if H = '' then
+    Exit;
+  if (H = 'localhost') or (H = 'localhost.') then
+    Exit(True);
+  if NetTryParseIPv4(H, Octs) then
+  begin
+    if Length(Octs) <> 4 then
+      Exit(True);
+    if Octs[0] = 10 then Exit(True);
+    if (Octs[0] = 172) and (Octs[1] >= 16) and (Octs[1] <= 31) then Exit(True);
+    if (Octs[0] = 192) and (Octs[1] = 168) then Exit(True);
+    if Octs[0] = 127 then Exit(True);
+    if (Octs[0] = 169) and (Octs[1] = 254) then Exit(True);
+    if (Octs[0] = 0) and (Octs[1] = 0) and (Octs[2] = 0) and (Octs[3] = 0) then Exit(True);
+    if (Octs[0] >= 224) and (Octs[0] <= 239) then Exit(True);
+    if Octs[0] >= 240 then Exit(True);
+    if (Octs[0] = 100) and (Octs[1] >= 64) and (Octs[1] <= 127) then Exit(True);
+    Exit(False);
+  end;
+  if not NetIsIPv6Literal(H) then
+    Exit(False);
+  if not NetTryParseIPv6(H, B) then
+    Exit(True);
+  if Length(B) <> 16 then
+    Exit(True);
+  W0 := (Word(B[0]) shl 8) or Word(B[1]);
+  if (B[0] = 0) and (B[1] = 0) and (B[2] = 0) and (B[3] = 0) and
+     (B[4] = 0) and (B[5] = 0) and (B[6] = 0) and (B[7] = 0) and
+     (B[8] = 0) and (B[9] = 0) and (B[10] = 0) and (B[11] = 0) and
+     (B[12] = 0) and (B[13] = 0) and (B[14] = 0) and
+     ((B[15] = 0) or (B[15] = 1)) then
+    Exit(True);
+  if (W0 and $FFC0) = $FE80 then Exit(True);
+  if (W0 and $FE00) = $FC00 then Exit(True);
+  if (B[0] = $FF) then Exit(True);
+  if (W0 = $2001) and (B[2] = $0D) and (B[3] = $B8) then Exit(True);
+  Result := False;
 end;
 
 function CheckNetAllowlist(const CallInput: string;

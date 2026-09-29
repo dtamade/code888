@@ -9,7 +9,7 @@ unit code888.cli.parse;
 interface
 
 uses
-  code888.workspace,
+  code888.workspace.core,
   code888.cli.base;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;

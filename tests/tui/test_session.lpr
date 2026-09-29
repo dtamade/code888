@@ -53,6 +53,9 @@ uses
   code888.tui.sessiontree,
   code888.tui.foldpersist,
   code888.tui.session.clipboard,
+  code888.tui.session.view.permission,
+  code888.tui.session.view.plan,
+  code888.tui.session.view.question,
   code888.tui.statusproc,
   code888.tui.review,
   tuitest.fakeport,
@@ -1780,6 +1783,70 @@ begin
   { 空按无槽：吞键，编辑器不插字符。 }
   N := Sess.ApplyEvent(KeyCharEvent(Ord('s'), [kmCtrl]).Key, Fx);
   CheckEqual('', Sess.EditorContent, 'noop pop leaves the editor alone');
+  Sess.Free;
+end;
+
+{ t13x：narrow 合并行也有 arm 面（70x20：Hint/Status 双空，确认/召回提示
+  落合并行右侧，`❯` + 输入优先——LAYOUT §2.4 一行两用）。 }
+procedure TestEscArmMergedRowNarrow;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('esmnar'));
+  Sess.SetNowSeconds(500.0);
+  { 静默基线：无 arm 无槽时合并行无提示串（锁不泄漏）。 }
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 70, 20), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('再按一次', AllText(B)) = 0, 'idle narrow has no arm hint');
+  CheckTrue(Pos('召回草稿', AllText(B)) = 0, 'idle narrow has no recall hint');
+  B.Free;
+  Sess.ApplyEvent(KeyCharEvent(Ord('d'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('r'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(Sess.EscArmActive, 'armed');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 70, 20), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('再按一次', AllText(B)) > 0, 'arm hint on narrow merged row');
+  CheckTrue(Pos('dr', AllText(B)) > 0, 'input keeps priority on merged row');
+  B.Free;
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(Sess.EscHasStash, 'cleared draft is stashed');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 70, 20), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('召回草稿', AllText(B)) > 0, 'recall hint on narrow merged row');
+  B.Free;
+  Sess.Free;
+end;
+
+{ t13x：short 合并行也有 arm 面（90x10：状态并入 composer 行，同一缝）。
+  与 narrow 共缝但几何不同（Status 为空 vs Hint 为空），各钉一版。 }
+procedure TestEscArmMergedRowShort;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('esmsh'));
+  Sess.SetNowSeconds(600.0);
+  Sess.ApplyEvent(KeyCharEvent(Ord('d'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('r'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(Sess.EscArmActive, 'armed');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 90, 10), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('再按一次', AllText(B)) > 0, 'arm hint on short merged row');
+  CheckTrue(Pos('dr', AllText(B)) > 0, 'input keeps priority on merged row');
+  B.Free;
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(Sess.EscHasStash, 'cleared draft is stashed');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 90, 10), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('召回草稿', AllText(B)) > 0, 'recall hint on short merged row');
+  B.Free;
   Sess.Free;
 end;
 
@@ -7325,6 +7392,44 @@ begin
   Sess.Free;
 end;
 
+{ K4 close: TUI 三视图 view-model（permission/plan/question 薄装配 + consent 门）。 }
+procedure TestK4PermView;
+var
+  M: TPermViewModel;
+begin
+  M := MakePermViewModel('Exec', 'rm -rf /tmp', True, True, True);
+  CheckEqual('确认 · Exec', PermViewTitle(M), 'perm title');
+  CheckTrue(PermViewLegible(M), 'perm legible');
+  CheckTrue(PermViewCanAccept(M), 'perm accepts when all true');
+  M.LegiblePainted := False;
+  CheckFalse(PermViewCanAccept(M), 'perm illegible never accepts');
+  M := MakePermViewModel('Exec', '', True, True, True);
+  CheckFalse(PermViewLegible(M), 'empty reason illegible');
+end;
+
+procedure TestK4PlanView;
+var
+  M: TPlanViewModel;
+begin
+  M := MakePlanViewModel('plan', 'step1', True, True, True);
+  CheckTrue(PlanViewLegible(M), 'plan legible');
+  CheckTrue(PlanViewCanAccept(M), 'plan accepts');
+  M.NeedConfirm := False;
+  CheckFalse(PlanViewCanAccept(M), 'plan no-confirm needs no accept');
+end;
+
+procedure TestK4QuestionView;
+var
+  M: TQuestionViewModel;
+begin
+  M := MakeQuestionViewModel('q', 'pick one', 2, 1, True, True, True);
+  CheckTrue(QuestionViewSelectionOk(M), 'selection in range');
+  CheckTrue(QuestionViewCanAccept(M), 'question accepts');
+  M.Selected := 5;
+  CheckFalse(QuestionViewSelectionOk(M), 'selection out of range');
+  CheckFalse(QuestionViewCanAccept(M), 'bad selection never accepts');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -7399,6 +7504,8 @@ begin
   T.Test('esc arm expiry (t13w)', @TestEscArmExpiry);
   T.Test('esc arm disarmed by other key (t13w)', @TestEscArmDisarmedByOtherKey);
   T.Test('stash toggle ctrl+s (t13w)', @TestStashToggle);
+  T.Test('esc arm merged row narrow (t13x)', @TestEscArmMergedRowNarrow);
+  T.Test('esc arm merged row short (t13x)', @TestEscArmMergedRowShort);
   T.Test('esc arm predicate (t13w)', @TestEscArmPredicate);
   T.Test('sel esc op predicate (t13v)', @TestSelEscOpPredicate);
   T.Test('esc clears selection first (t13v)', @TestEscClearsComposerSelection);
@@ -7475,6 +7582,9 @@ begin
   T.Test('review restore ok (t15)', @TestReviewRestoreOk);
   T.Test('review restore fail (t15)', @TestReviewRestoreFail);
   T.Test('review session accept memory (t15)', @TestReviewSessionAccept);
+  T.Test('K4 perm view', @TestK4PermView);
+  T.Test('K4 plan view', @TestK4PlanView);
+  T.Test('K4 question view', @TestK4QuestionView);
 
   if not T.Run then
     Halt(1);

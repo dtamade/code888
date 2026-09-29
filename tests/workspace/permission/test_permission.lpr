@@ -2141,6 +2141,134 @@ begin
   CheckTrue(IsEmptySandboxPolicy(Pol), 'deny strips both cols');
 end;
 
+{ K4 extends：基线跟纯映射、显式开关覆盖双向、空 Extends 透传；未知档名
+  原样携带（core 侧 fail-closed，本单元不断言 core 解析） }
+procedure TestK4SandboxExtends;
+var
+  E: TSandboxExtends;
+  Pol: TSandboxPolicy;
+begin
+  E.Base := ppWorkspace;
+  E.Extends := '';
+  E.RestrictNetwork := False;
+  E.HasRestrictNetwork := False;
+  Pol := SandboxExtendsForPermission(E);
+  CheckTrue(Pol.RestrictNetwork, 'default follows base policy');
+  E.HasRestrictNetwork := True;
+  E.RestrictNetwork := False;
+  Pol := SandboxExtendsForPermission(E);
+  CheckFalse(Pol.RestrictNetwork, 'explicit false overrides');
+  E.RestrictNetwork := True;
+  Pol := SandboxExtendsForPermission(E);
+  CheckTrue(Pol.RestrictNetwork, 'explicit true overrides');
+  E.Base := ppReadOnly;
+  E.HasRestrictNetwork := False;
+  Pol := SandboxExtendsForPermission(E);
+  CheckEqual(Ord(sbpReadOnly), Ord(SandboxProfileForPermission(E.Base)), 'base stays pure map');
+  E.Base := ppUnspecified;
+  E.HasRestrictNetwork := False;
+  Pol := SandboxExtendsForPermission(E);
+  CheckTrue(Pol.RestrictNetwork, 'unspec base inherits workspace network fence');
+end;
+
+{ K12 SSRF 字面量内网门：v4 私有/环回/链路本地/未指定/组播/保留/CGNAT 全拒；
+  公网放行；DNS 名/localhost 语义：localhost 视为环回拒，普通名 False 走域控；
+  v6 环回/未指定/链路本地/唯一本地/组播/文档拒，公网 v6 放行；空串 False。 }
+procedure TestK12SsrfLiteral;
+begin
+  CheckTrue(NetHostIsLiteralIntranet('10.0.0.5'), 'rfc1918 10/8');
+  CheckTrue(NetHostIsLiteralIntranet('172.16.0.1'), 'rfc1918 172.16/12 lo');
+  CheckTrue(NetHostIsLiteralIntranet('172.31.255.255'), 'rfc1918 172.16/12 hi');
+  CheckTrue(NetHostIsLiteralIntranet('192.168.1.1'), 'rfc1918 192.168/16');
+  CheckTrue(NetHostIsLiteralIntranet('127.0.0.1'), 'loopback');
+  CheckTrue(NetHostIsLiteralIntranet('169.254.169.254'), 'link local');
+  CheckTrue(NetHostIsLiteralIntranet('0.0.0.0'), 'unspecified');
+  CheckTrue(NetHostIsLiteralIntranet('224.0.0.1'), 'multicast');
+  CheckTrue(NetHostIsLiteralIntranet('240.0.0.1'), 'reserved');
+  CheckTrue(NetHostIsLiteralIntranet('100.64.0.1'), 'cgnat');
+  CheckTrue(NetHostIsLiteralIntranet('localhost'), 'localhost loopback');
+  CheckTrue(NetHostIsLiteralIntranet('::1'), 'v6 loopback');
+  CheckTrue(NetHostIsLiteralIntranet('::'), 'v6 unspecified');
+  CheckTrue(NetHostIsLiteralIntranet('fe80::1'), 'v6 link local');
+  CheckTrue(NetHostIsLiteralIntranet('fc00::1'), 'v6 unique local');
+  CheckTrue(NetHostIsLiteralIntranet('ff02::1'), 'v6 multicast');
+  CheckTrue(NetHostIsLiteralIntranet('2001:db8::1'), 'v6 documentation');
+  CheckFalse(NetHostIsLiteralIntranet('8.8.8.8'), 'public v4 passes');
+  CheckFalse(NetHostIsLiteralIntranet('1.1.1.1'), 'public v4 passes 2');
+  CheckFalse(NetHostIsLiteralIntranet('172.15.0.1'), '172.15 not private');
+  CheckFalse(NetHostIsLiteralIntranet('172.32.0.1'), '172.32 not private');
+  CheckFalse(NetHostIsLiteralIntranet('example.com'), 'dns name passes to domain gate');
+  CheckFalse(NetHostIsLiteralIntranet('2606:4700:4700::1111'), 'public v6 passes');
+  CheckFalse(NetHostIsLiteralIntranet(''), 'empty passes');
+end;
+
+{ K4 close: deny 查询（deny-wins 前缀命中；空路径 fail-closed 真）。 }
+procedure TestK4DenyHit;
+var
+  Pol: TSandboxPolicy;
+begin
+  Pol := PolicyForProfile(sbpWorkspace, '/work', '');
+  SetLength(Pol.Deny, 1);
+  Pol.Deny[0] := '/work/secret';
+  CheckTrue(SandboxDenyHit(Pol, '/work/secret/a.txt'), 'deny prefix hit');
+  CheckFalse(SandboxDenyHit(Pol, '/work/public/a.txt'), 'deny miss');
+  CheckTrue(SandboxDenyHit(Pol, ''), 'empty path denied');
+  Pol.Deny := nil;
+  CheckFalse(SandboxDenyHit(Pol, '/work/secret'), 'empty deny list passes');
+end;
+
+{ K4 close: restrict_network 谓词（策略直读 + extends 缺省跟 Base + 显式覆盖）。 }
+procedure TestK4RestrictNetwork;
+var
+  Pol: TSandboxPolicy;
+  E: TSandboxExtends;
+begin
+  Pol := PolicyForProfile(sbpOff, '/work', '');
+  CheckFalse(SandboxPolicyRestrictsNetwork(Pol), 'off allows network');
+  Pol := PolicyForProfile(sbpWorkspace, '/work', '');
+  CheckTrue(SandboxPolicyRestrictsNetwork(Pol), 'workspace restricts');
+  E.Base := ppWorkspace;
+  E.Extends := '';
+  E.HasRestrictNetwork := False;
+  CheckTrue(SandboxRestrictNetworkEffective(E), 'extends default follows base');
+  E.HasRestrictNetwork := True;
+  E.RestrictNetwork := False;
+  CheckFalse(SandboxRestrictNetworkEffective(E), 'extends explicit false opens');
+  E.RestrictNetwork := True;
+  CheckTrue(SandboxRestrictNetworkEffective(E), 'extends explicit true fences');
+end;
+
+{ K4 close: consent 可读性 + 可接受门（legible 才可 accept，三布尔与）。 }
+procedure TestK4Consent;
+begin
+  CheckTrue(ConsentLegible('confirm', 'body line'), 'short legible');
+  CheckFalse(ConsentLegible('', 'body'), 'empty title illegible');
+  CheckFalse(ConsentLegible('t', ''), 'empty body illegible');
+  CheckFalse(ConsentLegible('t', 'a'#10'b'#10'c'#10'd'#10'e'#10'f'#10'g'#10'h'#10'i'#10'j'#10'k'#10'l'#10'm'),
+    'body over 12 rows illegible');
+  CheckTrue(ConsentCanAccept(True, True, True), 'all true accepts');
+  CheckFalse(ConsentCanAccept(False, True, True), 'denied never accepts');
+  CheckFalse(ConsentCanAccept(True, False, True), 'no-confirm needs no accept');
+  CheckFalse(ConsentCanAccept(True, True, False), 'illegible never accepts');
+end;
+
+{ K4 close: hook 写拒锁（full-access 豁免；其余档命中保护名即锁，空路径锁）。 }
+procedure TestK4HookLock;
+var
+  Names: TStringArray;
+begin
+  SetLength(Names, 2);
+  Names[0] := '.git';
+  Names[1] := '.code888';
+  CheckFalse(HookWriteDenyEnforced(ppFullAccess), 'full-access exempts hook deny');
+  CheckTrue(HookWriteDenyEnforced(ppWorkspace), 'workspace enforces');
+  CheckTrue(HookWriteDenyEnforced(ppReadOnly), 'read-only enforces');
+  CheckTrue(HookWriteDenyLocked(ppWorkspace, '.git/hooks/x', Names), 'protected locks');
+  CheckFalse(HookWriteDenyLocked(ppWorkspace, 'src/a.pas', Names), 'normal passes');
+  CheckFalse(HookWriteDenyLocked(ppFullAccess, '.git/hooks/x', Names), 'exempt never locks');
+  CheckTrue(HookWriteDenyLocked(ppWorkspace, '', Names), 'empty locks fail-closed');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -2255,6 +2383,12 @@ begin
   T.Test('K3 fetch port kept', @TestK3FetchPortKept);
   T.Test('K3 fetch bad scheme', @TestK3FetchBadScheme);
   T.Test('K4 sandbox profile map', @TestK4SandboxProfileMap);
+  T.Test('K4 sandbox extends restrict override', @TestK4SandboxExtends);
+  T.Test('K4 deny hit', @TestK4DenyHit);
+  T.Test('K4 restrict network', @TestK4RestrictNetwork);
+  T.Test('K4 consent gate', @TestK4Consent);
+  T.Test('K4 hook lock', @TestK4HookLock);
+  T.Test('K12 ssrf literal intranet gate', @TestK12SsrfLiteral);
   T.Test('K1.1 unspecified warns', @TestK11UnspecifiedWarns);
   T.Test('K1.3a redact secrets', @TestK13aRedactSecrets);
   if not T.Run then

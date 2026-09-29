@@ -40,7 +40,7 @@
 
 | 输入 | 预期 |
 |------|------|
-| 枚举成员 | 恰好包含 PreToolUse、PostToolUse、SessionStart、SessionEnd、BudgetExhausted、WorkspaceEvent |
+| 枚举成员 | 恰好包含 PreToolUse、PostToolUse、SessionStart、SessionEnd、BudgetExhausted、WorkspaceEvent、PreCompact、PostCompact、TurnInterrupt |
 
 **TC-COMPILE-004**：`HookContext` 字段
 
@@ -111,6 +111,12 @@
 | 输入 | 预期 |
 |------|------|
 | `event='StatusChanged'` 等 | WorkspaceEvent 回调可读取 `ctx.event` |
+
+**TC-DOMAIN-006**：TurnInterrupt 可触发（M10 S6）
+
+| 输入 | 预期 |
+|------|------|
+| 触发 `turn_interrupt`（载荷 `session_id` + `source`） | 中断回调收到 Kind 与载荷；与其它类型互不干扰；门 Stop/超时沿既有 fail-closed 语义 |
 
 **TC-FUNC-005**：HookContext 数据传递
 

@@ -1,4 +1,6 @@
 > 对标对象：用户指定对标对象为 grok-build，本轮以它为准（指定，不另选）。
+> 档案声明：本文件为历史计划档案（只读备查，不是指执行依据）。现行执行单源为 `docs/remediation.md`，进度权威为 `docs/plans/ROADMAP.md`。
+>
 
 ## 1. 问题（已核验源码，grok-build对照标[不确定]）
 - P0-G1 session.core AppendEvent临界区内持锁做同步IO加无界增长，每事件阻塞turn及UI。

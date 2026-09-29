@@ -1,0 +1,39 @@
+# K15 harness 裁决书（tmux / pty 二选一）
+
+> 状态：已裁决（2026-09-29）。结论：**复用 tmux 链**（缺省建议）。
+> 前置：remediation K15（开工前裁决）+ K14（本回合已落地）。
+
+## 1. 对照
+
+| 维度 | grok-build `xai-grok-pager-pty-harness`（实读） | codex | opencode |
+|------|-----------------------------------------------|-------|----------|
+| 后端 | 真 PTY（`pty_e2e/*.rs` 45 YAML 级场景 + mock inference server + env 指向 mock） | tmux `capture-pane`（像素双轨见 K123 注释 `paint_diagram_affordances`） | 无此域（tui 未测真终端） |
+| 场景 | per-用例一文件（clipboard/config/queue/persistence/stall…） | 盒角/affordance 三像素 | 无 |
+| 成本 | Rust harness 自建（mock server + content controller + turn expectation） | 脚本链（本仓既有 `check-tui-pixels/resize.sh` 同形） | 无 |
+
+性能/UI 维度锚 grok-build：场景粒度（per-场景一 YAML）借 grok；后端不借
+（本仓既有 tmux 脚本链已绿，复用零新增依赖）。
+
+## 2. 二选一
+
+| 维度 | A 真 pty（`pty.fork` 自建，如 `smoke_tui.py`） | B 复用 tmux 链（`check-tui-pixels/resize.sh`） |
+|------|-----------------------------------------------|-----------------------------------------------|
+| 保真 | 高（winsize ioctl + 分块注入 + SGR 鼠标，如 smoke 轮 5/8.7） | 中（capture-pane 文本层，无 SGR 时序） |
+| 成本 | 高（每场景一 PTY 进程 + 时序调参，如 8.4b 3.6s settled） | 低（`tmux new-session -d -x W -y H` + sleep + 断言） |
+| 现状 | `smoke_tui.py` 32 轮全绿（真 pty 已有，不重建） | `check-tui-pixels.sh` 三尺寸 + `check-tui-resize.sh` 三跳全绿 |
+| 维护 | 时序脆弱（loadavg 18-30 下 settled 参数逐轮调） | 稳定（字节断言，无时序） |
+
+## 3. 裁决：取 B（复用 tmux 链）
+
+- 场景库 YAML + harness 脚本走 tmux（与既有双轨同后端，CI 零新增依赖）。
+- 真 pty 路（`smoke_tui.py`）保留：交互时序面（SS3 分块/SGR 鼠标/bracketed
+  paste）仍由它覆盖，场景库 YAML 注明 `backend: tmux` vs `backend: pty-smoke`
+  分工，不重复建设。
+- 三证据（stall/teardown/reader 分离）经 tmux 场景 + `tui.loop` 门测覆盖，
+  名见 `docs/tui/CONTRACT.md §13`。
+
+## 4. 落点
+
+- `tests/tui/pty/*.yaml`（场景库，覆盖既有三脚本全场景 + 三证据）。
+- `scripts/run-pty-scenes.sh`（tmux harness，任一红即停指名场景）。
+- `Makefile: check-tui-pty` 接入；`docs/tui/CONTRACT.md §13` 冻结名。

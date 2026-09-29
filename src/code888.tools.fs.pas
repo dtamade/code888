@@ -1,5 +1,10 @@
 unit code888.tools.fs;
 
+{**
+ * tools.fs — 文件工具（读/写/编辑；PathWithinRoot 门控；检索 glob 经 core.fs.glob，禁第二套）。
+ */}
+
+
 {$I nextpas.core.settings.inc}
 
 interface

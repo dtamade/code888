@@ -203,6 +203,10 @@ type
       AOnDone: TProcDone; AOnDoneCtx: Pointer): TTurnMachine;
     { K74：装续跑段包裹（宿主用它把线程侧路由装回续跑段） }
     procedure SetTurnSegment(AProc: TProcSegment; AOwner, AData: Pointer);
+    { H-E 反哺候选落位：装关停期许可谓词（nil = 永许，默认；见
+      TTurnAllowedFn，定义在 code888.runtime.turn）。server 由 TRuntime
+      主面装回调（阈值与泵门同源），runtime 仍零 `uses server`。 }
+    procedure SetTurnAllowed(AFn: TTurnAllowedFn);
   end;
 
 implementation
@@ -1081,6 +1085,12 @@ procedure TRuntimeCluster.SetTurnSegment(AProc: TProcSegment; AOwner,
 begin
   if FCTurnRunner <> nil then
     FCTurnRunner.SetSegment(AProc, AOwner, AData);
+end;
+
+procedure TRuntimeCluster.SetTurnAllowed(AFn: TTurnAllowedFn);
+begin
+  if FCTurnRunner <> nil then
+    FCTurnRunner.SetAllowed(AFn);
 end;
 
 end.
