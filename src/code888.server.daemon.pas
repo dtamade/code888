@@ -1132,7 +1132,10 @@ begin
           on E: TObject do
           begin
             { B11：socket 已死即停写（收尾中止/半开对端常见；旧代码逃逸异常）。
-              写线程无错可报上游——一律 Break，Done 照常置位。 }
+              写线程无错可报上游——一律 Break，Done 照常置位。
+              H-G：已出队但写不出去的帧按整帧记 PumpLost（与 reactor 泵
+              W 未定口径同形，异常 path 无部分送达可言）。 }
+            OutStatPumpLost(Int64(Length(F)));
             Break;
           end;
         end;

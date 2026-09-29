@@ -817,6 +817,105 @@ begin
   RunConnWriter(GWriterCtx);
 end;
 
+{ H-G：死连接 writer 写失败落桶——Write 首调即抛错（对端已走模拟），已出队
+  帧按整帧记 PumpLost（与 reactor 泵 W 未定口径同形），Flushed 零动。
+  单线程直调 RunConnWriter，entry-relative 差值，无 socket 无线程。 }
+type
+  TFakeDeadConn = class(TInterfacedObject, ITcpStream)
+  public
+    function Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+    function Write(const ABuf; const ACount: SizeUInt): SizeUInt;
+    procedure Close;
+    function LocalAddr: TNetAddress;
+    function RemoteAddr: TNetAddress;
+    procedure Shutdown;
+    procedure SetNoDelay(const AValue: Boolean);
+    procedure SetKeepAlive(const AValue: Boolean);
+    procedure SetReadDeadline(const ADeadline: TDeadline);
+    procedure SetWriteDeadline(const ADeadline: TDeadline);
+    procedure SetCancelToken(const AToken: INetCancelToken);
+  end;
+
+function TFakeDeadConn.Read(var ABuf; const ACount: SizeUInt): SizeUInt;
+begin
+  Result := 0;
+end;
+
+function TFakeDeadConn.Write(const ABuf; const ACount: SizeUInt): SizeUInt;
+begin
+  Result := 0;
+  raise ENetworkError.Create('dead peer');
+end;
+
+procedure TFakeDeadConn.Close;
+begin
+end;
+
+function TFakeDeadConn.LocalAddr: TNetAddress;
+begin
+  Result := Default(TNetAddress);
+end;
+
+function TFakeDeadConn.RemoteAddr: TNetAddress;
+begin
+  Result := Default(TNetAddress);
+end;
+
+procedure TFakeDeadConn.Shutdown;
+begin
+end;
+
+procedure TFakeDeadConn.SetNoDelay(const AValue: Boolean);
+begin
+end;
+
+procedure TFakeDeadConn.SetKeepAlive(const AValue: Boolean);
+begin
+end;
+
+procedure TFakeDeadConn.SetReadDeadline(const ADeadline: TDeadline);
+begin
+end;
+
+procedure TFakeDeadConn.SetWriteDeadline(const ADeadline: TDeadline);
+begin
+end;
+
+procedure TFakeDeadConn.SetCancelToken(const AToken: INetCancelToken);
+begin
+end;
+
+procedure TestWriterDeadConnPumpLossCounted;
+var
+  Fake: TFakeDeadConn;
+  FakeIntf: ITcpStream;
+  Sink: IConnSink;
+  Done: IEvent;
+  Ctx: TWriterCtx;
+  D0, D1: TConnDelivery;
+  Frame: string;
+begin
+  Frame := 'dead-frame-1';
+  Fake := TFakeDeadConn.Create;
+  FakeIntf := Fake as ITcpStream;
+  Sink := TConnSink.Create(4);
+  Done := Event;
+  CheckTrue(Sink.TryEnqueue(Frame), 'dead-conn fixture enqueued');
+  D0 := ConnDeliveryStats;
+  Ctx.Sink := Sink;
+  Ctx.Conn := FakeIntf;
+  Ctx.Done := Done;
+  RunConnWriter(Ctx);
+  D1 := ConnDeliveryStats;
+  CheckEqual(D0.PumpLostBytes + Int64(Length(Frame)), D1.PumpLostBytes,
+    'dequeued-but-unwritten frame lands in PumpLost');
+  CheckEqual(D0.FlushedBytes, D1.FlushedBytes, 'nothing flushed to dead peer');
+  CheckTrue(Done.IsSet, 'writer still signals done');
+  FakeIntf := nil;
+  Sink := nil;
+  Done := nil;
+end;
+
 { B11：卡死 writer 收尾有界——一轮宽限未排空 → Shutdown 中止 Write →
   Done 置位，全程 < 两轮宽限（旧序列无限 Wait，同一情形永挂）。
   注：本用例必耗时一轮宽限（5s，CODE888_SERVER_WRITER_DRAIN_MS），系行使
@@ -2976,6 +3075,7 @@ begin
   T.Test('auth gate over tcp', @TestDaemonAuthGate);
   T.Test('uds control + shutdown', @TestDaemonUdsControl);
   T.Test('stuck writer teardown bounded (B11)', @TestDaemonStuckWriterTeardownBounded);
+  T.Test('dead-conn writer pump loss counted (H-G)', @TestWriterDeadConnPumpLossCounted);
   T.Test('K6.6 crash dump text shape', @TestK66DumpText);
   T.Test('K6.6 crash dump write versioned', @TestK66DumpWrite);
   T.Test('K6.6 crash path traversal refused', @TestK66DumpTraversal);

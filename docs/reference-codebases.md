@@ -726,6 +726,17 @@ core 反哺候选（本刀不动）：`SubmitCounted: Boolean` 复用 `TryPublis
 **code888 选择（H-F）**：三池丢弃各落一数——turn 池前后 `Submitted/Completed` 快照经既有 `ShutdownDropCount` 纯算记 `TurnDropped`，dispatch 池前后 `DrainSubmitted/DrainDone` 同形记 `DrainDropped`，续跑池无提交/完成计数故直接记 `Wait` 返回余量为 `AsyncDropped`（三者阈值同源：预算耗尽仍未排空即丢弃）。借 codex 逐项枚举（差值有归属不静默）；借 grok 被取消仍计数（丢弃是终态计数）；**拒** 逐任务 shed 响应（H-C 已拒：core 无排队枚举，理由沿用）；**拒** 续跑泵任务提交/完成全生命周期计数（完成点散在各续跑段，改动面进 runtime，本刀 server 单模块装不下；残留余量口径已够关停对账）。
 落到实现：三计数 + 三快照字段 + 收尾三处接线 + 边缘门测 + 空载关停零丢弃断言（server 单模块，零行为变化，只加计数；不碰 core/provider/runtime/TUI）。
 
+### 3.40 回退 writer 泵损落桶（2026-09-29，H-G 冻结轮）
+
+问题：同一事件“已出队但对端已走”，reactor 泵按整帧记 `PumpLost`（`daemon.pas:2356/2363` 两分支），旧 `RunConnWriter`（`:1120-1141`，直连/回退路 `GConn.Write`）异常即 `Break` 不记。差额 `Enqueued-Flushed` 在回退路无桶可归，C11 送达闭环只覆盖健康 reactor 路。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 出站写失败归属 | 音频帧满/关走 `try_send` 分桶（`realtime_conversation.rs:746-754`：`Full` 记 warn 丢弃、`Closed` 回错），原因分桶不混 | 发布失败走 `Scope.close` 错误分支（`server.ts:128`），静默吞帧不存在 | `send` 失败 `expect` 即崩（`replay_events.rs:146`），无“写失败不记账”的中间态 |
+
+**code888 选择（H-G）**：`RunConnWriter` 异常分支按整帧记 `PumpLost`（与 reactor 泵 `W 未定按整帧记` 同口径；成功分支 `Flushed` 已在 `:1130`）。借 codex 原因分桶（写失败有去处）；借 F9 口径（已出队未送达即泵损）；**拒** 区分异常种类（socket 死因在收尾中止/半开对端间无可操作差异，多一桶即多一处配对负担）；**拒** 顺手改 `CloseConnWriter` 时序（B11 有界收尾已绿，不动）。
+落到实现：异常分支加一笔 `OutStatPumpLost` + 死连接直调门测（server 单模块，零行为变化，只补桶；不碰 core/provider/runtime/TUI）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）
