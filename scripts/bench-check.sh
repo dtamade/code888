@@ -79,13 +79,13 @@ runtime.Compact.prune-plan:6750
 # O(n²) 级结构回归仍触发）。按新基线收紧属后续调参任务，不在本轮范围。
 # 注：export 原表值 5000 在共享高噪声机上误报（实测 653→2910µs，4.5× 抖动）；
 # 本轮按 3 轮最差 2910µs ×5 放宽到 15000（见上 t18b 补齐条），紧门 6000 仍挡 ≥2× 结构性回归。
+# 补刀验收：原 perf-harness 段同名 :5000 条目已删（解析取首行会误取旧值，放宽意图落空；现全表仅 t18b :15000 一处）。
 # JoinLines 为 tools.search 实现私函数，本钉经公开调用方 ToolGlob 驱动（见
 # bench_phase1.lpr 注释）；fixture 1901 文件总量在 2000 文件帽内（900 非命中
 # + 1001 命中），超帽截断由 test-tools 钉子 TestGlobFilesCapTruncates 覆盖；
 # 全命中排序线性化属 core 反哺任务，不在本文件范围）。
 tools.Glob.10k-files:325000
 tools.JoinLines.10k:330000
-tui.SessionExport.markdown-10k:5000
 # 并发调度四刀（D37/E1-E3）：200ms 门窗 bench_sched 5 轮最差值 ×5
 #（证据 /tmp/schedf-r[1-5] + bench_phase1 全套两轮交叉：
 # decide 最差 897.8ns→5；gate-fast 最差 44.27µs→225；

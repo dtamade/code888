@@ -1374,6 +1374,7 @@ procedure TestK66DumpTraversal;
 begin
   CheckEqual('', CrashDumpPath('/tmp/b', '../evil'), 'dotdot refused');
   CheckEqual('', CrashDumpPath('/tmp/b', 'a/b'), 'slash refused');
+  CheckEqual('', CrashDumpPath('/tmp/b', 'a\b'), 'backslash refused');
   CheckEqual('', CrashDumpPath('', 'x'), 'empty base refused');
   CheckEqual('', CrashDumpPath('/tmp/b', ''), 'empty id refused');
   CheckFalse(CrashDumpWrite('/tmp/b', '../evil', 't'), 'traversal no write');
