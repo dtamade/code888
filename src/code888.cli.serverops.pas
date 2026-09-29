@@ -24,6 +24,7 @@ uses
   nextpas.core.exception,
   nextpas.core.fs,
   nextpas.core.path,
+  nextpas.core.text.conv,
   code888.session,
   code888.server.facade,
   code888.cli.parse,
@@ -70,8 +71,15 @@ begin
     end;
   end;
   if (DUds = '') and (not IsLoopbackAddress(DAddr)) then
+  begin
+    if Trim(DToken) = '' then
+    begin
+      WriteLn(StdErr, 'error: server daemon refusing non-loopback without token');
+      Exit(1);
+    end;
     WriteLn(StdErr, 'code888 daemon: listening non-loopback ' + DAddr +
       ': auth token in ' + PathJoinN([Code888Home, 'server.auth']));
+  end;
   if DUds <> '' then
   begin
     DDir := PathDir(DUds);

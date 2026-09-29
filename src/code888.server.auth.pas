@@ -57,8 +57,8 @@ var
   P: string;
   Info: TFileInfo;
 begin
-  { 1. env 显式密码最优先 }
-  if GetEnv('CODE888_SERVER_PASSWORD') <> '' then
+  { 1. env 显式密码最优先；全空白视为缺失，fail-closed }
+  if Trim(GetEnv('CODE888_SERVER_PASSWORD')) <> '' then
     Exit(Trim(GetEnv('CODE888_SERVER_PASSWORD')));
   P := AHome + '/server.auth';
   if Exists(P) then

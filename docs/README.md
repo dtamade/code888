@@ -36,9 +36,9 @@
 | [vendor-protocols.md](./plans/vendor-protocols.md) | 协议适配器登记 |
 | [core-http-gap.md](./plans/core-http-gap.md) / [core-tui-gap.md](./plans/core-tui-gap.md) | core 缺口 |
 | [env-secrets-draft.md](./plans/env-secrets-draft.md) | 密钥 env 草案 |
-| [surpass-gap-plan.md](./plans/surpass-gap-plan.md) | 追赶与超越分刀排期 + 18 刀收口记录 |
-| [surpass-final.md](./plans/surpass-final.md) | **完整整改超越计划 FINAL（验收口径 + 防退化契约）** |
-| [remediation-grok-gap-plan.md](./plans/remediation-grok-gap-plan.md) | 对标 grok-build 残留差距整改 Plan（K1–K5 可执行，不重复 18 刀） |
+| [surpass-gap-plan.md](./archive/plans/surpass-gap-plan.md) | 追赶与超越分刀排期 + 18 刀收口记录（档案） |
+| [surpass-final.md](./archive/plans/surpass-final.md) | **完整整改超越计划 FINAL（验收口径 + 防退化契约，档案）** |
+| [remediation-grok-gap-plan.md](./archive/plans/remediation-grok-gap-plan.md) | 对标 grok-build 残留差距整改 Plan（K1–K5 可执行，不重复 18 刀，档案） |
 
 ## 模块四件套
 

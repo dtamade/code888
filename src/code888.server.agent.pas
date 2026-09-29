@@ -162,6 +162,8 @@ type
     FAuthToken: string;
     FAuthed: Boolean;
     FSubKinds: TStringArray;
+    { M14 R2: 跟随会话过滤表（空 = 全会话；非空 = 只收表内 sessionId，per-connection 私有）。 }
+    FSubSessionIds: TStringArray;
     { 订阅表专用递归锁：事件过滤在池线程（turn hook）执行，subscribe/
       unsubscribe 在连接线程执行；hook 回调本身可发生在 FTableMut 持锁
       上下文（BindEntry/ReloadEntry 锁内 BindSession），故不能共用表锁
@@ -176,6 +178,7 @@ type
     FReloadIoMsTotal: Int64;
     FReloadLockMsTotal: Int64;
     function HasSubKind(const AKind: string): Boolean;
+    function HasSubSession(const ASessId: string): Boolean;
     function FindDocUnlocked(const AUri: string): Integer;
     function FindDoc(const AUri: string): Integer;
     function GetOpenDocText(const AUri: string; out AText: string): Boolean;
@@ -288,6 +291,8 @@ type
     { C9 修复：装配方（daemon）写入本连接所属 daemon 的停机事件；
       code888/control/shutdown 优先用它停**本** daemon 的 accept 循环。 }
     property StopEvent: IEvent read FStopEvent write FStopEvent;
+    { M14 R2: 跟随标记（置过 sessionIds 过滤即跟随连接，只读，不得 cancel）。 }
+    function IsFollower: Boolean;
     { M12 S14: 异步 turn——在当前（池任务）线程执行 Handle 并响应入 FSink。
       daemon 读到 turn/run 时提交池任务调本方法（读循环不阻塞）。 }
     { AAsyncTurn=True ⇒ 本次 turn 交给了可挂起机器，调用方**不要**把 C7 延迟
@@ -630,6 +635,21 @@ begin
   for I := 0 to High(FSubKinds) do
     if FSubKinds[I] = AKind then
       Exit(True);
+end;
+
+function TAgentServer.HasSubSession(const ASessId: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(FSubSessionIds) do
+    if FSubSessionIds[I] = ASessId then
+      Exit(True);
+end;
+
+function TAgentServer.IsFollower: Boolean;
+begin
+  Result := Length(FSubSessionIds) > 0;
 end;
 
 type
@@ -1346,8 +1366,9 @@ function TAgentServer.HandleEventSub(const AMsg: TJsonRpcMessage;
   const P: TJsonValue): Boolean;
 var
   IdV, Idx: TJsonValue;
-  I, J, N: Integer;
+  I, J, N, M: Integer;
   Kind: string;
+  SessId: string;
 begin
   Result := False;
   if AMsg.Method = 'code888/event/subscribe' then
@@ -1372,6 +1393,24 @@ begin
           end;
         end;
         SetLength(FSubKinds, N);
+      end;
+      { M14 R2: 跟随会话维覆盖写；缺省/空数组 = 全会话，保持向后兼容 }
+      FSubSessionIds := [];
+      IdV := P.ObjectGet('sessionIds');
+      if IdV.IsValid and (IdV.Kind = jnkArray) then
+      begin
+        SetLength(FSubSessionIds, IdV.ArrayLen);
+        M := 0;
+        for I := 0 to IdV.ArrayLen - 1 do
+        begin
+          Idx := IdV.ArrayGet(I);
+          if Idx.IsValid and (Idx.Kind = jnkString) then
+          begin
+            FSubSessionIds[M] := Idx.AsStr.ToString;
+            Inc(M);
+          end;
+        end;
+        SetLength(FSubSessionIds, M);
       end;
     finally
       FSubMut.Release;
@@ -1401,8 +1440,26 @@ begin
               Break;
             end;
         end
-      else
+      else if not (IdV.IsValid and (IdV.Kind = jnkArray)) then
         SetLength(FSubKinds, 0);
+      IdV := P.ObjectGet('sessionIds');
+      if IdV.IsValid and (IdV.Kind = jnkArray) and (IdV.ArrayLen > 0) then
+        for I := 0 to IdV.ArrayLen - 1 do
+        begin
+          Idx := IdV.ArrayGet(I);
+          if not (Idx.IsValid and (Idx.Kind = jnkString)) then
+            Continue;
+          SessId := Idx.AsStr.ToString;
+          for J := 0 to High(FSubSessionIds) do
+            if FSubSessionIds[J] = SessId then
+            begin
+              FSubSessionIds[J] := FSubSessionIds[High(FSubSessionIds)];
+              SetLength(FSubSessionIds, Length(FSubSessionIds) - 1);
+              Break;
+            end;
+        end
+      else if not (IdV.IsValid and (IdV.Kind = jnkArray)) then
+        SetLength(FSubSessionIds, 0);
     finally
       FSubMut.Release;
     end;
@@ -1516,7 +1573,7 @@ begin
     B.Key('subscribed');
     FSubMut.Acquire;
     try
-      B.Bool(Length(FSubKinds) > 0);
+      B.Bool((Length(FSubKinds) > 0) or (Length(FSubSessionIds) > 0));
     finally
       FSubMut.Release;
     end;
@@ -2462,6 +2519,19 @@ begin
   IdV := P.ObjectGet('sessionId');
   if IdV.IsValid and (IdV.Kind = jnkString) then
     SessId := IdV.AsStr.ToString;
+  { M14 R2: 跟随连接只读先行——置过 sessionIds 过滤的连接任何 session 域
+    写操作（run/cancel/bind/unbind）一律拒绝，不触 runtime；读操作放行。
+    先于 SessId/Find 判定，否则跟随者用不存在的 sessionId 只能拿到
+    unknown session，漏掉只读语义（test_http follow 用例锁定）。 }
+  if IsFollower and ((AMsg.Method = 'code888/turn/run') or
+     (AMsg.Method = 'code888/turn/cancel') or
+     (AMsg.Method = 'code888/session/bind') or
+     (AMsg.Method = 'code888/session/unbind')) then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'follower connection is read-only', AResponse, AHasResponse);
+    Exit;
+  end;
   if SessId = '' then
   begin
     if AMsg.Method = 'code888/state/get' then
@@ -2666,11 +2736,13 @@ begin
   if FWriteFn = nil then
     Exit;
   { M12 后置刀: per-connection 订阅过滤——白名单非空且不含该 kind 则丢弃。
+    M14 R2: 跟随会话维合取——sessionIds 非空且不含该 sessionId 则丢弃。
     专用递归锁：事件在池线程（turn hook）产生，subscribe/initialize 在连接
     线程写 FSubKinds；hook 回调可发生在 FTableMut 持锁上下文，故不能共用表锁。 }
   FSubMut.Acquire;
   try
-    SubOK := (Length(FSubKinds) = 0) or HasSubKind(AKind);
+    SubOK := ((Length(FSubKinds) = 0) or HasSubKind(AKind)) and
+      ((Length(FSubSessionIds) = 0) or HasSubSession(ASessId));
   finally
     FSubMut.Release;
   end;

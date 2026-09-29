@@ -100,15 +100,15 @@ warn() { echo "WARN-DRIFT: $1"; }
 #  声明行跨两行时 awk 止于首个 ^end; 会吞掉后续注释——实现段改从实现体内同名函数起取）
 is_thin_forward() {
   file="$1"; fn="$2"
-  impl=$(awk 'BEGIN{p=0} /^implementation/{p=1} p==1 && index($0, "function '"$fn"'")>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' "$file")
+  impl=$(awk 'BEGIN{p=0} /^implementation/{p=1} p==1 && index($0, "function "fn)>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' fn="$fn" "$file")
   [ -z "$impl" ] && return 1
-  code=$(echo "$impl" | tail -n +2 | grep -vE "^\s*(begin|end;)" | grep -vE "Result := JsonScalar|Result := TryJsonScalarStr" | grep -vE "^\s*(\{.*\})?\s*$|^\s*$|^\s*//" | grep -vE "^\s*ADefault: " | head -n 5)
+  code=$(echo "$impl" | tail -n +2 | grep -vE "^\s*(begin|end;)" | grep -vE "Result := .*JsonScalar.*|Result := TryJsonScalarStr" | grep -vE "^\s*(\{.*\})?\s*$|^\s*$|^\s*//" | grep -vE "^\s*function |^\s*procedure " | grep -vE "^\s*ADefault: |^[^:]*:=(True|False);" | head -n 5)
   [ -z "$code" ]
 }
 for f in "$SRC"/code888.tools.*.pas "$SRC"/code888.workspace.permission.pas; do
   [ -f "$f" ] || continue
   case "$f" in *shared.jsonscalar.pas) continue ;; esac
-  for fn in StrField GetStrField NumField TryJsonStrField; do
+  for fn in StrField GetStrField NumField TryJsonStrField LspStrField LspIntField; do
     strip "$f" | grep -qE "function $fn\(" || continue
     if is_thin_forward "$f" "$fn"; then
       continue

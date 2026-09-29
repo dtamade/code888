@@ -3,9 +3,9 @@
 >
 
 > 状态：**FINAL（2026-09-12 落盘）** · 前身 `surpass-gap-plan.md`（分刀收口记录）· 本文件是超越的验收口径与防退化契约。
-> 进度权威：[`ROADMAP.md`](./ROADMAP.md) §8（套件/条目数只在那里登记，本文件不复制数字）。
-> 决策权威：[`design-conventions.md`](../design-conventions.md) §7（D31–D36）+ 各模块 CONTRACT。
-> 三仓对照索引：[`reference-codebases.md`](../reference-codebases.md) §3（codex / opencode / grok-build，2026-09-12 实证）。
+> 进度权威：[`ROADMAP.md`](../../plans/ROADMAP.md) §8（套件/条目数只在那里登记，本文件不复制数字）。
+> 决策权威：[`design-conventions.md`](../../design-conventions.md) §7（D31–D36）+ 各模块 CONTRACT。
+> 三仓对照索引：[`reference-codebases.md`](../../reference-codebases.md) §3（codex / opencode / grok-build，2026-09-12 实证）。
 > 纪律：一次主攻一个模块（ROADMAP §1.2）；core 反哺先开 worktree（AGENTS.md §7）。
 
 ## 0. 超越定义（可测量，不是口号）

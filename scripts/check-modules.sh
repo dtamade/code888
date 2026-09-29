@@ -11,7 +11,7 @@
 #      审批口径：RTL_EXEMPT 由 guard 任务定义，本脚本变量为唯一真相源；
 #      新增豁免须同步更新本变量 + docs/plans/layer-mapping.md §7 附录并注明理由/轮次；
 #      行为判定以本脚本 exit code 为准，grep 仅辅助。
-#   4. core 门面 TC-DEP —— http 仅 provider；git.libgit2 注册不入 cli/tui/server；
+#   4. core 门面 TC-DEP —— http 出站仅 provider，入站仅 server.http；git.libgit2 注册不入 cli/tui/server；
 #      git 不入 protocol/config/hooks/cli/server/tools/permission；
 #      core.tui 仅 tui；fs 不入 protocol/permission（见 core_denied()，与 bridge §7.1 对齐）
 #   5. tui 四子域 allowlist —— core/view/session/feature（见 tui_denied()；
@@ -285,8 +285,8 @@ core_denied() {
   unit="$1"; dep="$2"
   case "$dep" in
     nextpas.core.http*)
-      # 出站唯一 provider（D18）+ tools.fetch 唯一收敛（K3；借 opencode fetch 形，拒云 relay）
-      case "$unit" in code888.provider*|code888.tools.fetch) return 1 ;; esac
+      # 出站唯一 provider（D18）+ tools.fetch 唯一收敛（K3）+ server.http 入站（M14 R1/R2 inbound only）
+      case "$unit" in code888.provider*|code888.tools.fetch|code888.server.http|code888.server.web) return 1 ;; esac
       return 0 ;;
     nextpas.core.git.libgit2*)
       # factory 注册归 workspace.git / runtime / worktree / session 侧持有；
@@ -496,5 +496,40 @@ if [ "$fail" -eq 0 ]; then
 fi
 if [ "$fail" -eq 0 ]; then
   echo "check-modules: K16c fat bridge confined (RegisterFatBridge only in tools.assemble)"
+fi
+
+# N2 全局垫片只减不增：tools.pas/registry.pas 新增 deprecated 转发即红
+# （28 处 REMOVAL_IN next-round 存量冻结；删除轮次见 docs/tools/CONTRACT.md §14.2）。
+depbefore=$(grep -c "deprecated 'use " "$SRC/code888.tools.pas" 2>/dev/null || echo 0)
+if [ "$depbefore" -gt 28 ]; then
+  echo "N2-SHIM-GROWTH: tools.pas deprecated forwarding grew past 28 ($depbefore)"
+  fail=1
+fi
+
+# T2 脏标/渲染单源守护（C1/C4/C5）：
+# (a) 旧 QWord 口 TuiMarkDirty( 在 src 仅 dirty.pas 自身定义可出现
+#     （anim 窄口已迁 core MarkRowDirty；render 图片直写走 TuiMarkDirtyFull；
+#     注释行除外；tests/tui/test_dirty.lpr 旧口单元测试豁免）。
+dirtyhits=$(grep -rn --include='*.pas' 'TuiMarkDirty(' "$SRC" 2>/dev/null | grep -v 'src/code888.tui.dirty.pas' | grep -v 'TuiMarkDirtyFull' | grep -v -E "\{[^}]*TuiMarkDirty|//.*TuiMarkDirty|\(\*.*TuiMarkDirty" | head -5)
+if [ -n "$dirtyhits" ]; then
+  printf '%s\n' "$dirtyhits" | while IFS= read -r line; do echo "T2-DIRTY-SINGLE-SOURCE: $line"; done
+  fail=1
+fi
+# (b) 反色转发壳 StyleInverted 在 src 零命中（单源 render.row.RenderRowInvertStyle；
+#     注释行除外）。
+inverthits=$(grep -rn --include='*.pas' -w 'StyleInverted' "$SRC" 2>/dev/null | grep -v -E "\{[^}]*StyleInverted|//.*StyleInverted|\(\*.*StyleInverted" | head -5)
+if [ -n "$inverthits" ]; then
+  printf '%s\n' "$inverthits" | while IFS= read -r line; do echo "T2-INVERT-SINGLE-SOURCE: $line"; done
+  fail=1
+fi
+# (c) 滚动旧三参 Render 重载复活即红（主题必须显传；注释行除外）。
+scrollhits=$(grep -rn --include='*.pas' 'TuiThemeBuild(ttGrokNight)' "$SRC/code888.tui.scroll.pas" 2>/dev/null | grep -v -E "\{[^}]*TuiThemeBuild|//.*TuiThemeBuild|\(\*.*TuiThemeBuild" | head -5)
+if [ -n "$scrollhits" ]; then
+  printf '%s\n' "$scrollhits" | while IFS= read -r line; do echo "T2-EXPLICIT-THEME: $line"; done
+  fail=1
+fi
+
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: T2 dirty/invert/theme single-source (anim Full, no StyleInverted, explicit theme)"
 fi
 exit "$fail"

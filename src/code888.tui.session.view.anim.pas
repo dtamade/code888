@@ -28,8 +28,14 @@ function SessionViewShimmer(AFrame: QWord): Single;
 function SessionViewAnimGate(AAnimEnabled, AScrollDrag,
   ATurnActive: Boolean): Boolean;
 
-{ t17b：dirty 窄口（直写 cell 后的行标记唯一入口）。 }
-procedure SessionViewMarkDirty(ABuf: TBuffer; AY: Integer);
+{ t17b：dirty 窄口（直写 cell 后的行标记唯一入口）。
+  T2 单源：QWord fast-path（行 <64，直达 core 兼容窗）+
+  显式集合（任意高度权威；core MarkRowDirty 私有，外部直写走本口显式记账，
+  与 core IsRowDirty/ClearDirtyRows 同口径）。
+  旧调用只标 fast-path（`TuiMarkDirty`）在高屏（≥64）漏标（C1）；
+  本口经 `TuiMarkDirtyFull` 全高度记账。调用方须持有 `TTuiDirtySet`
+  上下文（见签名）；composer cursor 行由 composer 口直标（见该单元）。 }
+procedure SessionViewMarkDirty(ABuf: TBuffer; var ASet: TTuiDirtySet; AY: Integer);
 
 { shimmer 扫描带纯函数（band=5；末端钳制文本长；与旧内联逐字节一致）。 }
 procedure SessionViewShimmerBand(AShimmer: Single; ATextLen: Integer;
@@ -67,9 +73,9 @@ begin
   Result := AAnimEnabled and (not AScrollDrag) and ATurnActive;
 end;
 
-procedure SessionViewMarkDirty(ABuf: TBuffer; AY: Integer);
+procedure SessionViewMarkDirty(ABuf: TBuffer; var ASet: TTuiDirtySet; AY: Integer);
 begin
-  TuiMarkDirty(ABuf, AY);
+  TuiMarkDirtyFull(ABuf, ASet, AY);
 end;
 
 procedure SessionViewShimmerBand(AShimmer: Single; ATextLen: Integer;

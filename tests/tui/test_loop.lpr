@@ -2514,6 +2514,27 @@ begin
   CheckTrue(CODE888_TUI_TICK_IDLE_MS = 2000, 'reader probe: 2000ms idle value');
 end;
 
+{ T2 C2：resize 记因纯函数——空原因不覆盖旧账；窄宽自愈判定；文本携原因与尺寸 }
+procedure TestResizeNotePure;
+var
+  N: TLoopResizeNote;
+begin
+  N := Default(TLoopResizeNote);
+  CheckTrue(LoopResizeNoteText(N) = '', 'empty note renders empty');
+  CheckTrue(LoopResizeIsNarrow(1), 'width1 narrow self-heal');
+  CheckTrue(not LoopResizeIsNarrow(80), 'width80 normal path');
+  LoopRecordResizeError(N, 80, 24, '');
+  CheckTrue(not N.Noted, 'empty reason records nothing');
+  LoopRecordResizeError(N, 1, 24, 'boom');
+  CheckTrue(N.Noted, 'noted after error');
+  CheckEqual(1, N.Width, 'note keeps width');
+  CheckEqual(24, N.Height, 'note keeps height');
+  CheckTrue(Pos('boom', LoopResizeNoteText(N)) > 0, 'note text carries reason');
+  CheckTrue(Pos('1x24', LoopResizeNoteText(N)) > 0, 'note text carries geometry');
+  LoopRecordResizeError(N, 80, 24, '');
+  CheckEqual(1, N.Width, 'empty reason does not overwrite width');
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -2565,6 +2586,7 @@ begin
   T.Test('pty stall evidence (K15)', @TestPtyLoopStallDetected);
   T.Test('pty teardown fence (K15)', @TestPtyTeardownFenceClean);
   T.Test('pty reader separation (K15)', @TestPtyReaderSeparated);
+  T.Test('resize note pure (T2 C2)', @TestResizeNotePure);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

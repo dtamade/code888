@@ -175,7 +175,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 | [../design-conventions.md](../design-conventions.md) | **§0 公理 + D27** |
 | [DESIGN-FROM-GROK.md](../archive/tui/DESIGN-FROM-GROK.md) | 可选 UX 附录（非依赖） |
 | [../plans/core-tui-gap.md](../plans/core-tui-gap.md) | core.tui 缺口与反哺 |
-| [../plans/five-phase-94597a70dc7fd57702f1cff5ad13ade0.md](../plans/five-phase-94597a70dc7fd57702f1cff5ad13ade0.md) | five-phase 验收口径（§10/§12/§13） |
+| [five-phase-94597a70dc7fd57702f1cff5ad13ade0.md](../archive/plans/five-phase-94597a70dc7fd57702f1cff5ad13ade0.md) | five-phase 验收口径（§10/§12/§13，档案） |
 
 ## 10. 边界白名单与 sunset（t19 落约；Plan §11/§13 可执行口径）
 
@@ -253,6 +253,33 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   `PtyReaderSeparated`（idle 门值 + 读写分离）。
 - 既有脚本保留理由：三脚本不删除（场景库 `source:` 注明出处；`smoke_tui.py`
   仍为真 pty 交互时序唯一执行方：SS3 分块/SGR 鼠标/bracketed paste）。
+
+## 14. T2 脏区/渲染正确性（2026-09-30 落地）
+
+> 对照：grok 全 buffer 逐 cell diff（无行级跳过）→ 本仓脏行单源 + 全高度权威。
+> 本节冻结 T2 五项的完成语义；门测名单见 `test-gap-matrix.md` T2 行。
+
+- **脏标单源**（C1）：`SessionViewMarkDirty` 只标 core 全高度脏字
+  （`TBuffer.MarkRowDirty`，任意 AY≥0 生效；nil/负值/超容 fail-closed）；
+  旧 QWord 兼容口 `TuiMarkDirty` 不再经 anim 口（≥64 行漏标关闭）；
+  图片直写仍走 `TuiMarkDirtyFull`（QWord fast-path + `TTuiDirtySet` 权威）；
+  全仓旧口调用清零由 `scripts/check-modules.sh` T2(a) 门断言（定义宿主
+  `dirty.pas` 除外，注释除外，`test_dirty` 旧口单元测试豁免）。
+- **resize 记因**（C2）：自愈语义保持（窄宽 `CellAt=nil` 按不等处理），
+  `loop.HandleEvent evResize` 异常落账 `TLoopResizeNote{Noted,Width,Height,Reason}`
+ （空原因不覆盖旧账），`ResizeNoteForTest` 只读探针可查；
+  `LoopResizeIsNarrow(<2 列)` 自愈判定纯函数。
+- **图片 LRU**（C3）：`TTuiHalfSlot + TuiHalfCacheFind/Store`
+  （容量走 version 单源 `CODE888_TUI_IMAGE_LRU_CAP=4`，round-robin 逐出，
+  失败亦缓存）；`DoRender` 未命中解码后入槽、命中镜像恢复零重解
+  （`SettlePlace` 与 `LCurrHalf` 读镜像，语义与单槽一致）；
+  `ClearCache/Create` 重置槽与游标。
+- **主题显传**（C4）：`TuiScrollCtrl.Render` 只留四参形（主题必须显传）；
+  旧三参重载已删，`REMOVAL_IN 0.2.0`（与 `CODE888_PERMISSION_DEPRECATION_DUE`
+  同版号族；调用方 `session.pas:2497` 早已显传，零调用点改动）。
+- **反色单源**（C5）：反色唯一实现 `render.row.RenderRowInvertStyle`；
+  `render.StyleInverted` 转发壳已删（调用方 `view.slash` 直调 render.row）；
+  全仓复活由 T2(b) 门断言。
 
 ---
 

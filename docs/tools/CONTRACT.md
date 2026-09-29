@@ -536,6 +536,18 @@ Runtime 编排（`code888.runtime`）：
 | FetchUrl | error quad：deny/超时具名；billing：字节计入 OutputTokens |
 | image_generate | error quad：无提供方 fail-closed；model_output：图像输出非空 |
 
+### 14.2 全局垫片删除轮次（N2，2026-09-30）
+
+> `code888.tools` 门面全局表（`Register/Find/List/Clear/RegisterPhase3Tools` 8 函数）与
+> `registry` 旧全局（`Register*/Find*/List*/Clear/SetMeta/GetMeta/GetDefaultRegistry` 11 函数）与
+> 胖 `TToolContext` 直调 19 函数，`REMOVAL_IN next-round`（`src/code888.tools.pas:50-119` 28 处）。
+> 删除前提（任一未满足即保留）：① `runtime.subagent:1117,1169` 的 `FindToolSpec/FindTool` 经
+> 实例 `RequireToolSpec/RequireToolInvoke` 改写；② `server.agent:2724` 同上；③ `runtime.ports:710`
+> 与 `runtime.cluster:907` 的 `RegisterPhase3Tools` 经实例 `RegisterPhase3ToolsTo` 改写；
+> ④ `tests/tools/test_tools.lpr` 全局用例经实例改写。删除后全局表初始化 `GDefault` 一并移除，
+> 全量走 `CreateToolRegistry` 实例隔离。guard：`check-modules.sh` 拦截 `tools.pas` 新增
+> `deprecated` 转发（只减不增）。
+
 ---
 
 本文件作为 tools 层稳定契约。S1-S10 深化结论已纳入。

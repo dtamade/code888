@@ -31,7 +31,27 @@ uses
   code888.tui.img,
   code888.tui.theme,
   code888.tui.dirty,
-  code888.tui.render.row;
+  code888.tui.render.row,
+  code888.version;
+
+type
+  { T2 半块解码 LRU 槽（容量走 version 单源 CODE888_TUI_IMAGE_LRU_CAP；
+    空槽 BlockIndex=-1；失败亦缓存，fail-closed 不反复试解）。 }
+  TTuiHalfSlot = record
+    BlockIndex: Integer;
+    Valid: Boolean;
+    Cols: Integer;
+    Rows: Integer;
+    Cells: TTuiHalfCells;
+  end;
+  PTTuiDirtySet = ^TTuiDirtySet;
+
+{ LRU 原语（纯过程；空表/负块号 fail-closed；DoRender 与门测共用同一条实现）。 }
+function TuiHalfCacheFind(const ASlots: array of TTuiHalfSlot;
+  ABlock: Integer): Integer;
+procedure TuiHalfCacheStore(var ASlots: array of TTuiHalfSlot;
+  var ANext: Integer; ABlock: Integer; AValid: Boolean;
+  ACols, ARows: Integer; const ACells: TTuiHalfCells);
 
 type
   { 按块 Kind 的样式表 + 行特征样式（VIEWS.md §2.2 diff/header/note） }
@@ -67,13 +87,16 @@ type
     FLastSticky: Boolean;            { 滞留帧含 sticky 首行（下标换算用） }
     FLastGen: Int64;                 { 滞留帧模型世代（失配即过期，不映射） }
     FLastRow0: Int64;                { 滞留帧视口首行（滚动后失配，不映射） }
-    { 刀 55：半块像素解码缓存（单槽按块索引；ipHalfBlock 协议时
-      每帧行循环命中同一图片块不重复解码） }
-    FHalfBlock: Integer;               { 已解码块索引；-1 无效 }
-    FHalfValid: Boolean;               { 解码+缩放成功 }
-    FHalfCols: Integer;                { cell 网格宽 }
-    FHalfRows: Integer;                { cell 网格高 }
-    FHalfCells: TTuiHalfCells;         { 行序 fg/bg 颜色对 }
+    { 刀 55：半块像素解码缓存（T2 LRU：CAP 槽 round-robin，
+      块切换命中零重解；ipHalfBlock 协议时每帧行循环命中同一图片块
+      不重复解码；失败亦缓存，fail-closed 不反复试解） }
+    FHalfBlock: Integer;               { 当前镜像块索引；-1 无效 }
+    FHalfValid: Boolean;               { 当前镜像解码+缩放成功 }
+    FHalfCols: Integer;                { 当前镜像 cell 网格宽 }
+    FHalfRows: Integer;                { 当前镜像 cell 网格高 }
+    FHalfCells: TTuiHalfCells;         { 当前镜像行序 fg/bg 颜色对 }
+    FHalfCache: array of TTuiHalfSlot; { LRU 槽（len=CAP，空槽 BlockIndex=-1） }
+    FHalfNext: Integer;                { round-robin 逐出游标 }
     { t04：末帧选区哈希复用统计（门测锁定每行每帧≤1次；计数器本身
       为 Int64 加法，零堆分配；稳态语义见 DoRender LSelHash 单点复用） }
     FLastHashRows: Integer;            { 末帧视口行数 }
@@ -150,6 +173,9 @@ type
     procedure ClearCache;
     function DirtyIsMarked(AY: Integer): Boolean;
     procedure ClearDirtyMarks;
+    { T2：composer cursor 行显式记账的集合出口（frame 经此传 ASet；
+      脏语义与图片直写同一 FDirty，单源）。 }
+    function DirtySet: PTTuiDirtySet;
     { t04 门测探针（只读零分配）：末帧行数 / 末帧选区哈希求值次数。
       不变量 LastFrameHashEvals <= LastFrameRows（单点复用证据）。 }
     property LastFrameRows: Integer read FLastHashRows;
@@ -162,8 +188,8 @@ function DefaultRenderTheme(const T: TTuiTheme): TRenderTheme;
 { 按块 Kind 取样式 }
 function StyleForKind(const ATheme: TRenderTheme; AKind: TScrollbackKind): TStyle;
 
-{ 反色：交换前景/背景（选区/命中高亮用） }
-function StyleInverted(const A: TStyle): TStyle;
+{ T2 反色单源：反色唯一实现是 render.row.RenderRowInvertStyle，
+  本单元不再设转发壳（C5；调用方直调 render.row）。 }
 
 { 选区区间哈希（纯函数；行选区缓存键。实现委托 core checksum.fnv64
   增量步进，零堆分配；仅缓存比较用，值不落盘不跨进程比较） }
@@ -310,10 +336,42 @@ begin
   end;
 end;
 
-{ 反色：交换前景/背景（单源 render.row） }
-function StyleInverted(const A: TStyle): TStyle;
+{ 反色：交换前景/背景（单源 render.row，见接口注） }
+
+{ T2 LRU 原语实现（线性扫 CAP=4 槽；Store 只在 Find 未命中后调用，
+  故无重复块；round-robin 逐出）。 }
+function TuiHalfCacheFind(const ASlots: array of TTuiHalfSlot;
+  ABlock: Integer): Integer;
+var
+  I: Integer;
 begin
-  Result := RenderRowInvertStyle(A);
+  if ABlock < 0 then
+    Exit(-1);
+  for I := 0 to System.Length(ASlots) - 1 do
+    if ASlots[I].BlockIndex = ABlock then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure TuiHalfCacheStore(var ASlots: array of TTuiHalfSlot;
+  var ANext: Integer; ABlock: Integer; AValid: Boolean;
+  ACols, ARows: Integer; const ACells: TTuiHalfCells);
+var
+  LCap: Integer;
+begin
+  LCap := System.Length(ASlots);
+  if (LCap <= 0) or (ABlock < 0) then
+    Exit;
+  if (ANext < 0) or (ANext >= LCap) then
+    ANext := 0;
+  ASlots[ANext].BlockIndex := ABlock;
+  ASlots[ANext].Valid := AValid;
+  ASlots[ANext].Cols := ACols;
+  ASlots[ANext].Rows := ARows;
+  ASlots[ANext].Cells := ACells;
+  ANext := ANext + 1;
+  if ANext >= LCap then
+    ANext := 0;
 end;
 
 { 围栏状态机单步：'```' 行翻转并取语言（DoRender 行循环与 SeedFence 共用同一条
@@ -388,12 +446,18 @@ begin
 end;
 
 constructor TScrollbackRenderer.Create;
+var
+  I: Integer;
 begin
   inherited Create;
   FRow0 := -1;
   FCacheCount := 0;
   FFlowBlock := -1;
   FHalfBlock := -1;
+  System.SetLength(FHalfCache, CODE888_TUI_IMAGE_LRU_CAP);
+  for I := 0 to System.Length(FHalfCache) - 1 do
+    FHalfCache[I].BlockIndex := -1;
+  FHalfNext := 0;
   FLastCount := 0;
   FLastRow0 := -1;
   FLastHashRows := 0;
@@ -410,10 +474,15 @@ begin
 end;
 
 procedure TScrollbackRenderer.ClearCache;
+var
+  I: Integer;
 begin
   FCacheCount := 0;
   FRow0 := -1;
   FHalfBlock := -1;
+  for I := 0 to System.Length(FHalfCache) - 1 do
+    FHalfCache[I].BlockIndex := -1;
+  FHalfNext := 0;
   FLastCount := 0;
   FLastRow0 := -1;
   FLastHashRows := 0;
@@ -433,6 +502,11 @@ end;
 procedure TScrollbackRenderer.ClearDirtyMarks;
 begin
   TuiDirtyClear(FDirty);
+end;
+
+function TScrollbackRenderer.DirtySet: PTTuiDirtySet;
+begin
+  Result := @FDirty;
 end;
 
 function TScrollbackRenderer.MapViewRow(ARow: Integer; AGen: Int64;
@@ -546,6 +620,8 @@ procedure TScrollbackRenderer.DoRender(AModel: TScrollbackModel; ARow0: Int64;
 var
   LView: array of TScrollbackViewLine;
   LCount, I: Integer;
+  { T2：当前行 LRU 槽下标（<0 未命中）；行循环内按块 Find。 }
+  LSlot: Integer;
   LKind: TScrollbackKind;
   LStyle: TStyle;
   LSame: Boolean;
@@ -739,14 +815,29 @@ begin
       LImg := AModel.BlockAt(LView[I].BlockIndex).Image;
       if LImg.FitCols > 0 then
       begin
-        { 刀 55：ipHalfBlock 半块解码（单槽缓存，块切换时重解；
-          成功 → 占位空格走像素路径，失败 → 保持元数据降级） }
-        if (not AImagePixels) and (FHalfBlock <> LView[I].BlockIndex) then
+        { 刀 55 + T2 LRU：ipHalfBlock 半块解码（命中零重解；
+          未命中解码后入槽；成功 → 占位空格走像素路径，
+          失败 → 保持元数据降级） }
+        if not AImagePixels then
         begin
-          FHalfBlock := LView[I].BlockIndex;
-          FHalfValid := TuiImageHalfBlockFromPng(LImg.Bytes,
-            kTuiImageMaxCols, kTuiImageMaxRows,
-            FHalfCols, FHalfRows, FHalfCells);
+          LSlot := TuiHalfCacheFind(FHalfCache, LView[I].BlockIndex);
+          if LSlot < 0 then
+          begin
+            FHalfBlock := LView[I].BlockIndex;
+            FHalfValid := TuiImageHalfBlockFromPng(LImg.Bytes,
+              kTuiImageMaxCols, kTuiImageMaxRows,
+              FHalfCols, FHalfRows, FHalfCells);
+            TuiHalfCacheStore(FHalfCache, FHalfNext, FHalfBlock,
+              FHalfValid, FHalfCols, FHalfRows, FHalfCells);
+          end
+          else
+          begin
+            FHalfBlock := LView[I].BlockIndex;
+            FHalfValid := FHalfCache[LSlot].Valid;
+            FHalfCols := FHalfCache[LSlot].Cols;
+            FHalfRows := FHalfCache[LSlot].Rows;
+            FHalfCells := FHalfCache[LSlot].Cells;
+          end;
         end;
         if AImagePixels or ((not AImagePixels) and FHalfValid) then
         begin

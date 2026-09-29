@@ -83,6 +83,18 @@ end;
 - **禁止**把 raw body 当作本接口。  
 - 适配器内部若需缓冲 HTTP body：用 **`nextpas.core.io.IStream`**（`BytesStream` / `ReadAll` 等），**禁止** `Classes.TStream` / `TStringStream`。
 
+### 2.2b 推送缝冻结（K70，2026-09-27；N7 收敛 2026-09-30）
+
+> 缝接口（`src/code888.provider.pas:113-135`）：`ILLMDeltaSink.OnDelta/OnStreamEnd` +
+> `ILLMPumpSubmit.Submit` + `ILLMCompletionPush.StartPush` + `StartPushCompletion`。
+> 冻结语义：`StartPush` 注册后立即返回（False = 无推送能力，调用方回退拉模型）；
+> 推送与拉互斥（`StartPush` 后不得再调 `NextDelta`，`FPushed` 闩住二次 `StartPush`）；
+> `OnStreamEnd` 恰一次（正常尾/取消/传输错都算，`AErr` 非空即错误收尾，活性契约）；
+> 推送线程非 turn 执行线程，二者不得互等；有界背压（累积有上限，让出优先于堆积）。
+> 跟随只读（M14 R2）：置过 `sessionIds` 过滤的连接为跟随者，`turn/run/cancel` 与
+> `session/bind/unbind` 一律 `-32602` 只读拒绝，不触 runtime（`agent.pas` 会话域前置，
+> `test_http follow` 锁定：不存在的 sessionId 亦先报只读而非 unknown session）。
+
 ### 2.3 TLLMProvider
 
 ```pascal
@@ -284,3 +296,10 @@ end;
 - runtime / session / cli **禁止** `uses` core.http（http 仅 `provider.http`）  
 
 **拒绝：** 公开 raw body 当协议；runtime 拼 tool args；无附录的「感觉映射」；仅 `SetScripted` 跳过请求构建；拉 full `nextpas.core.http` 进 surface。
+
+### 9.2 扩展纪律（D3，N9 收敛 2026-09-30）
+
+> 新增第 4 协议只加 mapper，零生产代码。`test_mapper_extend` 为扩展门：
+> 三产品 mapper（responses/chat/anthropic 经 `reqmapping`）共享 `array of TMessage`
+> 输入形；第 4 测试替身经本地名键注册表接入，不碰产品代码。
+> 采样裁决（adopt/defer、重试顶、抖动、doom 隔离、服务端透传）同门锁定。

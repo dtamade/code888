@@ -40,6 +40,9 @@ type
     FLinks: TLoopLinkOverlay;
     FFold: TLoopFoldSync;
     FPump: TLoopStatePump;
+    { T2 resize 记因：最近一次 UpdateViewport 异常的原因与尺寸
+      （自愈语义不变：仍 RequestRedraw，下帧 render 按不等处理自愈）。 }
+    FResizeNote: TLoopResizeNote;
     function EffectToPort(const E: TTuiEffect): Boolean;
     { S24/K94 换绑同步缝：Resume/NewSession 经桥 NewBound 后镜像已就绪，
       此处经与 OnTick 同一 PumpSnapshot 缝同步换装，下帧 Render 即见，
@@ -77,12 +80,18 @@ type
       必须打真对象——本刀的门测价值全在「core 问出来的那个答案」上，重实现
       一遍判据等于没测。 }
     function QuitEventForTest(const Ev: TEvent): Boolean;
+    { T2 resize 记因只读探针（单测直驱用；空串 = 无异常记账）。 }
+    function ResizeNoteForTest: string;
     constructor Create(ASession: TuiSession; ABridge: IRuntimePort;
       const ATheme: TTuiTheme);
     destructor Destroy; override;
   end;
 
 implementation
+
+uses
+  { 体-only：异常基类（resize 记因 on E 分支；接口不直连异常面）。 }
+  nextpas.core.exception;
 
 constructor TuiAppLoop.Create(ASession: TuiSession; ABridge: IRuntimePort;
   const ATheme: TTuiTheme);
@@ -109,6 +118,11 @@ end;
 function TuiAppLoop.QuitEventForTest(const Ev: TEvent): Boolean;
 begin
   Result := IsQuitEvent(Ev);
+end;
+
+function TuiAppLoop.ResizeNoteForTest: string;
+begin
+  Result := LoopResizeNoteText(FResizeNote);
 end;
 
 function TuiAppLoop.IsQuitEvent(const Ev: TEvent): Boolean;
@@ -317,10 +331,15 @@ begin
       end;
     evResize:
       begin
+        { T2：自愈语义保持（窄宽下帧 render 按不等处理自愈），异常落账
+          不再静默吞掉——原因与尺寸进 FResizeNote，探针可查。 }
         if FSession <> nil then
         try
           FSession.UpdateViewport(Ev.Resize.Width, Ev.Resize.Height);
         except
+          on E: Exception do
+            LoopRecordResizeError(FResizeNote, Ev.Resize.Width,
+              Ev.Resize.Height, E.Message);
         end;
         FCache.RequestRedraw;
       end;

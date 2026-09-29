@@ -181,7 +181,8 @@ begin
   end;
 end;
 
-{ S42 单源见 code888.tui.tree.tokens（本包装保持既有调用面） }
+{ N4：保留调用面包装（体内仅一行委托 tree.tokens，禁自算阈值；
+  见 check-duplication 规则 3；S42 口径见 shared.tokens）。 }
 function FormatTokensCompact(const AValue: Int64): string;
 begin
   Result := code888.tui.tree.tokens.FormatTokensCompact(AValue);

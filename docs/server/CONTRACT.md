@@ -326,6 +326,15 @@ function ParseIdentityParams(const P: TJsonValue;
 - **入口**：CLI `export --session! [--out] [--raw] [--share-link]`（脱敏默认开；退出 0/1/2/3）+ server `code888/session/export`（§4.2；server 侧三态只读 env）。
 - 门测：`test_session` **+8**（JSON 对/env 对/Bearer+PEM/干净一致/脱敏往返/raw 保留/缺席 fail-closed/三态骨架）+ `test_agent` **+1**（导出 RPC：默认脱敏/缺席 -32602/link 拒）+ `test_phase1` **+2**（export 解析/守卫；另 zsh 快照随补全词表同步）。
 
+## 9.4 同端口 HTTP 承载 Freeze（M14 R1/R2，2026-09-30 落地）
+
+- **形态**：与 TCP daemon 同进程双监听（同 router 装配，独立 `ListenAndServe`；首字节 sniff 合流需 core 新门面，未立前不做，保持 inbound only + 禁 `http.impl.*`/`http.ext.*` 直链，禁出站 client，禁 QUIC-UDP 直连）。
+- **路由**：`/healthz` + `/readyz` 免鉴权（`HealthCheckMiddleware`）；`/rpc` 走 `THttpAgentBridge.HandleRpcJson`（Decode → `TAgentServer.Handle` → Encode，与 TCP LSP 帧同语义）；`/ws` 双向承载 JSON-RPC（鉴权失败静默 `Exit` + `Origin: null` 拒）；`/event` SSE 首帧 `server.connected`（鉴权失败 401）；`/ui/*` 见 `server.web`（自持三页 + PWA 壳，无外域）。
+- **鉴权双通道 fail-closed**：`Authorization: Bearer <token>` 经 `core.text.strings.StringsCutPrefix` 单源剥离（禁 `System.Copy` 直调；空/短串/大小写不匹配一律 miss）回落 `?auth_token=`；服务端 `AAuthToken <> ''` 且不等即 `/rpc` 401 `-32001` / `/ws` 静默断 / `/event` 401；`server.auth` 空白 token 视为缺失；`cli.serverops` 非回环无 token 拒启。
+- **跟随语义**：`code888/event/subscribe{sessionIds:[...]}` 覆盖写跟随集，`IsFollower` 恒真；`run/cancel/bind/unbind` 四写操作一律 `-32602` 只读，读放行；门在 session 域统一入口先于 `Find`（防 `unknown session` 掩盖只读语义）。
+- **事件驱动**：`ServerHttpOptions`（`Production` + threaded 回退 epoll）为生产缺省单源；`NewServerHttpServer` 同规则强制（经 `http.base` 复出枚举，不直链 `impl`）。
+- **门测**：`test_http` **8** 绿（往返/坏帧/未授权/装配/跟随 + 取消拒/三页装配/Bearer 单源 fail-closed/事件驱动缺省）。
+
 ## 10. 相关文档
 
 | 文档 | 说明 |

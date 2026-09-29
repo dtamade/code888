@@ -4,7 +4,7 @@
 
 > **硬标准**：模块化 · 非常灵活 · 性能非常高（design-conventions §0.1）。
 > **当前站位**：M1–M13 主链完成（全量 739 绿 / 13 目标 / 41 套件）；无 NEXT 模块；
-> 已有模块化守护 `make check-modules`；剩余增量队列见 [ROADMAP §4](./ROADMAP.md#4-推荐下一刀现在)。
+> 已有模块化守护 `make check-modules`；剩余增量队列见 [ROADMAP §4](../../plans/ROADMAP.md#4-推荐下一刀现在)。
 > 本文件是推进路线草稿，确认后以 ROADMAP §4 为权威开工。
 
 ## 0. 三轴守护补完（先让三条标准可机器守护）

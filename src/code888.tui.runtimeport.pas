@@ -227,7 +227,8 @@ uses
   code888.tui.img,
   code888.version;
 
-{ 词法根内判定经 cells 本地单源（core.path 纯串；inline 零开销，无 IO 无异常）。 }
+{ N4：保留 inline 转发（调用面 tests/tui/test_loop TestTuiPathWithinRoot 锁定；
+  体内仅一行委托 CellPathWithinRoot，禁展开第二实现；见 check-duplication 规则 7）。 }
 function TuiPathWithinRoot(const ARoot, APath: string): Boolean; inline;
 begin
   Result := CellPathWithinRoot(ARoot, APath);

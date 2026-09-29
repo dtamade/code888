@@ -267,6 +267,8 @@ test-server: dirs check-core
 	$(BIN_DIR)/test_daemon
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_superset $(SERVER_TEST_DIR)/test_superset.lpr
 	$(BIN_DIR)/test_superset
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_http $(SERVER_TEST_DIR)/test_http.lpr
+	$(BIN_DIR)/test_http
 
 # version 常量单源门测（pin：值漂移即红）
 test-version: dirs check-core

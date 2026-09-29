@@ -33,6 +33,11 @@ function FoldLimitFor(const ABlock: TScrollbackBlock;
 function HasDiffMarkers(const ABlock: TScrollbackBlock): Boolean;
 procedure DecorateFirstSegment(const ABlock: TScrollbackBlock;
   var AView: TScrollbackViewLine);
+{ T3：折叠上限单点求值（FoldLimitFor 的调用点收敛：上限>0 且超限才折叠；
+  与行循环内联判据逐分支一致；LFoldThis/LMaxRows 由此落账）。 }
+function ViewportFoldBudget(ABlockIdx: Integer;
+  const ABlock: TScrollbackBlock;
+  const AFold: TScrollbackFoldOptions; out ALimit: Integer): Boolean;
 { S46：请求窗边框纯函数（门测直调）：顶行（header fitting 到 AWidth 显示列，
   恰满）、底行（恰满）、上方边框行计数（命中链扣减）。 }
 function ChromeTopText(const ASummary: string; AState: TReqSpanState;
@@ -280,6 +285,17 @@ begin
   end;
 end;
 
+{ T3：上限只算一次（行循环原三处 FoldLimitFor 调用收敛于此；0=不折叠）。
+  注：块无 BlockIndex 字段，调用方传 LBlock（块表下标）作展开判定键。 }
+function ViewportFoldBudget(ABlockIdx: Integer;
+  const ABlock: TScrollbackBlock;
+  const AFold: TScrollbackFoldOptions; out ALimit: Integer): Boolean;
+begin
+  ALimit := FoldLimitFor(ABlock, AFold);
+  Result := (ALimit > 0) and (ABlock.RowCount > ALimit) and
+    (not AFold.IsExpanded(ABlockIdx));
+end;
+
 class function TScrollbackViewportFacade.Build(AViewRow0: Int64; AHeight: Integer;
   const ABlocks: array of TScrollbackBlock;
   const ALayout: TScrollbackLayout;
@@ -411,11 +427,8 @@ begin
     LMaxRows := 0;
     LFoldLimit := 0;
     LFoldThis := False;
-    if (not AFold.IsExpanded(LBlock)) and
-      (FoldLimitFor(ABlocks[LBlock], AFold) > 0) and
-      (ABlocks[LBlock].RowCount > FoldLimitFor(ABlocks[LBlock], AFold)) then
+    if ViewportFoldBudget(LBlock, ABlocks[LBlock], AFold, LFoldLimit) then
     begin
-      LFoldLimit := FoldLimitFor(ABlocks[LBlock], AFold);
       LMaxRows := LFoldLimit;
       LFoldThis := True;
     end;

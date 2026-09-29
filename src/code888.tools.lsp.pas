@@ -32,6 +32,7 @@ uses
   nextpas.core.process,
   nextpas.core.process.base,
   code888.protocol,
+  code888.shared.jsonscalar,
   code888.tools.base;
 
 const
@@ -1748,22 +1749,17 @@ end;
 
 { ── 工具入口 ── }
 
+{ N3：委托 shared.jsonscalar 单源（一行转发；坏类型默认语义与单源一致）。 }
 function LspStrField(const AInput: TJsonValue; const AName,
   ADefault: string): string;
 begin
-  if AInput.IsObject and AInput.ObjectHas(AName) then
-    Result := AInput.ObjectGet(AName).AsStr.ToString
-  else
-    Result := ADefault;
+  Result := JsonScalarStr(AInput, AName, ADefault);
 end;
 
 function LspIntField(const AInput: TJsonValue; const AName: string;
   ADefault: Integer): Integer;
 begin
-  if AInput.IsObject and AInput.ObjectHas(AName) then
-    Result := Integer(AInput.ObjectGet(AName).AsInt)
-  else
-    Result := ADefault;
+  Result := Integer(JsonScalarInt(AInput, AName, ADefault));
 end;
 
 function LspResolveScope(const ACtx: TToolContext; const AInput: TJsonValue;

@@ -42,6 +42,9 @@ const
   CODE888_FOLD_MAX_COUNT = 512;
   CODE888_TUI_IMAGE_MAX_COLS = 40;
   CODE888_TUI_IMAGE_MAX_ROWS = 24;
+  // T2：半块解码 LRU 槽数（复用单源：同屏多图轮替不重解；round-robin 逐出；
+  // 语义见 tui.render TuiHalfCacheFind/Store；改值先改 pin，见 version CONTRACT §5）
+  CODE888_TUI_IMAGE_LRU_CAP = 4;
   CODE888_GIT_CFG_CACHE_CAP = 16;
   // K1.1: 缺键档位迁移截止（ppUnspecified 兼容旧语义至该版本，其后按 read-only 收紧；
   // 改值先改 pin，见 version CONTRACT §5）
