@@ -38,7 +38,7 @@ uses
   code888.runtime,
   code888.runtime.env,
   code888.session,
-  code888.workspace,
+  code888.workspace.core,
   code888.cli.format,
   code888.cli.support;
 

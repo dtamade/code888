@@ -1,5 +1,10 @@
 unit code888.tools.base;
 
+{**
+ * tools.base — 工具基座类型单源（TToolContext/TExecCtx/TNetCtx + 工具名常量 + TToolProgress；禁第二套上下文）。
+ */}
+
+
 {$I nextpas.core.settings.inc}
 
 interface

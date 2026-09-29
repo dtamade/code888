@@ -1036,7 +1036,7 @@ end;
 
 
 
-{ COMPAT：t16 旧守卫别名薄转 Guard 面（一版过渡，下一 Phase 移除）。 }
+{ COMPAT：t16 旧守卫别名薄转 Guard 面（一版过渡，REMOVAL_IN t18b 移除）。 }
 
 
 

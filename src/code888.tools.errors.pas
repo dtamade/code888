@@ -1,5 +1,10 @@
 unit code888.tools.errors;
 
+{**
+ * tools.errors — 工具错误结果构造单源（tool 名 + LogicalRoot + 输入片段；detail 面向模型可行动）。
+ */}
+
+
 {$I nextpas.core.settings.inc}
 
 interface

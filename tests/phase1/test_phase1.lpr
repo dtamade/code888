@@ -40,7 +40,7 @@ uses
   code888.tools,
   code888.config,
   code888.workspace.permission,
-  code888.workspace,
+  code888.workspace.core,
   code888.workspace.git,
   code888.workspace.worktree,
   code888.workspace.worktree.store,
@@ -552,9 +552,9 @@ begin
 end;
 
 { M7×D19 恢复语义闭环(刀 1+2):会话 → 工作树恢复装配。
-  ① 真实 git 仓库 attach 成功 → wsBoundMain + 逻辑根；② root 空 → 明确报错；
+  ① 真实 git 仓库 attach 成功 → code888.workspace.core.wsBoundMain + 逻辑根；② root 空 → 明确报错；
   ③ 非 git 目录 → attach failed（EGitError 通道）；
-  ④ 绑定恢复：主仓 + 真实托管树 + 会话 bind 事件 → wsBoundWorktree + 逻辑根=托管树；
+  ④ 绑定恢复：主仓 + 真实托管树 + 会话 bind 事件 → code888.workspace.core.wsBoundWorktree + 逻辑根=托管树；
   ⑤ 绑定失效（store 无此 id）→ 主仓降级 + note 显式告知 }
 procedure TestRestoreSessionWorkspace;
 var
@@ -584,7 +584,7 @@ begin
   Sess := TSession.Create('s-restore-ok', RepoPath);
   try
     CheckTrue(RestoreSessionWorkspace(Sess, Ws, Err, Note), 'attach ok: ' + Err);
-    CheckTrue(Ws.State = wsBoundMain, 'state wsBoundMain');
+    CheckTrue(Ws.State = code888.workspace.core.wsBoundMain, 'state wsBoundMain');
     CheckEqual(RepoPath, Ws.Root, 'logical root = repo path');
     Ws.Free;
   finally
@@ -614,7 +614,7 @@ begin
   end;
 
   { ④ 绑定恢复：主仓 + 真实托管树 + 会话 bind 事件 →
-    wsBoundWorktree + 逻辑根=托管树 + active 绑定 id }
+    code888.workspace.core.wsBoundWorktree + 逻辑根=托管树 + active 绑定 id }
   Inc(Seq);
   RepoPath := PathJoinN([GetTempDir, 'code888_restore_main_' + IntToStr(Seq)]);
   if Exists(RepoPath) then RemoveAll(RepoPath);
@@ -651,7 +651,7 @@ begin
   try
     CheckEqual(WtId, Sess.BoundWorktreeId, 'bound id loaded from events');
     CheckTrue(RestoreSessionWorkspace(Sess, Ws, Err, Note), 'restore ok: ' + Err);
-    CheckTrue(Ws.State = wsBoundWorktree, 'state wsBoundWorktree');
+    CheckTrue(Ws.State = code888.workspace.core.wsBoundWorktree, 'state wsBoundWorktree');
     CheckEqual(WtPath, Ws.Root, 'logical root = worktree path');
     CheckEqual(WtId, Ws.ActiveWorktree, 'active worktree id');
     Ws.Free;
@@ -673,7 +673,7 @@ begin
   try
     CheckEqual('ghost-wt', Sess.BoundWorktreeId, 'ghost bound id loaded');
     CheckTrue(RestoreSessionWorkspace(Sess, Ws, Err, Note), 'restore ok: ' + Err);
-    CheckTrue(Ws.State = wsBoundMain, 'degraded to wsBoundMain');
+    CheckTrue(Ws.State = code888.workspace.core.wsBoundMain, 'degraded to wsBoundMain');
     CheckTrue(Note <> '', 'note present: ' + Note);
     Ws.Free;
   finally

@@ -9,6 +9,11 @@ unit code888.session.index;
  * 损坏/缺失：读侧自动全量重建（`ListSessions` + 回写，旧档无索引自动重建）；
  * 查找：id/title 大小写不敏感子串（内存过滤，小库毫秒级）。
  *
+ * K7 纯切片（本单元单源，无 IO）：`FtsTokenize`（ASCII 回退分词）、
+ * `FtsScoreBM25Lite`（对数无关近似打分）、`FtsNeedsRebuild`（损坏谓词）、
+ * `FtsCapHits`/`FtsShouldUseIndex`（召回/定位阈）与两遍压缩
+ * `DefaultTwoPassPolicy`/`TwoPassSelect`/`TwoPassAssemble`（先选后装）。
+ *
  * 经 session 门面用 ListSessions/TryPeekSessionMeta/MetaToJSON（不直连 core
  * 实现细节）；IO 经 core.fs/json（session.core 同面）。
  *}
@@ -25,6 +30,18 @@ uses
 const
   kSessionIndexVersion = 1;
   kSessionIndexFile = 'index.json';
+  { K7 FTS 阈（pure 切片单源；选路建议，不改真源） }
+  kFtsRecallMax = 50;
+  kFtsMinTokenLen = 2;
+  kFtsIndexUseThreshold = 100;
+
+type
+  { K7 两遍压缩策略（与 runtime.compact 溢出保留 12 同口径；执行不动） }
+  TTwoPassPolicy = record
+    KeepLast: Integer;
+    MaxHeadChars: Integer;
+    PruneTools: Boolean;
+  end;
 
 { 索引路径（sessions/<wkey>/index.json；空参即 ''） }
 function SessionIndexPath(const AHome, AWorkspaceKey: string): string;
@@ -41,6 +58,19 @@ function SessionIndexDrop(const AHome, AWorkspaceKey: string): Boolean;
 { 索引查找（id/title 子串，大小写不敏感；空 query 即全量索引列表） }
 function SessionIndexFind(const AHome, AWorkspaceKey, AQuery: string;
   AIncludeHidden: Boolean = False): TSessionMetaArray;
+{ K7 FTS 纯切片（无 IO；分词为 ASCII 回退，见 CONTRACT §6.6.2） }
+function FtsTokenize(const S: string): TStringArray;
+function FtsScoreBM25Lite(ATermFreq, ADocLen: Integer; AAvgLen: Double;
+  ADocCount, ADocFreq: Integer): Double;
+function FtsNeedsRebuild(AVersion, AExpectedVersion: Integer;
+  AParseOk: Boolean): Boolean;
+function FtsCapHits(ATotal: Integer): Integer;
+function FtsShouldUseIndex(ASessionCount: Integer): Boolean;
+{ K7 两遍压缩纯切片（先选后装；执行语义不动） }
+function DefaultTwoPassPolicy: TTwoPassPolicy;
+function TwoPassSelect(AMsgCount, AKeepLast: Integer): Integer;
+function TwoPassAssemble(const ASummary: string; AKept,
+  ADropped: Integer): string;
 
 implementation
 
@@ -244,6 +274,124 @@ begin
       Inc(N);
     end;
   SetLength(Result, N);
+end;
+
+{ K7 FTS 纯切片：ASCII 回退分词（core text 无词法 facade；小写/alnum/最小长） }
+function FtsTokenize(const S: string): TStringArray;
+var
+  I, N: Integer;
+  C: Char;
+  Cur: string;
+  procedure FlushTok;
+  begin
+    if Length(Cur) >= kFtsMinTokenLen then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := Cur;
+      Inc(N);
+    end;
+    Cur := '';
+  end;
+begin
+  Result := nil;
+  N := 0;
+  Cur := '';
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if (C >= 'A') and (C <= 'Z') then
+      C := Chr(Ord(C) + 32);
+    if ((C >= 'a') and (C <= 'z')) or ((C >= '0') and (C <= '9')) then
+      Cur := Cur + C
+    else
+      FlushTok;
+  end;
+  FlushTok;
+end;
+
+const
+  kFtsBm25K1 = 1.2;
+  kFtsBm25B = 0.75;
+
+{ K7 BM25-lite：对数无关线性近似（无 Math 依赖；非法输入即 0，不抛） }
+function FtsScoreBM25Lite(ATermFreq, ADocLen: Integer; AAvgLen: Double;
+  ADocCount, ADocFreq: Integer): Double;
+var
+  Idf, LenNorm, Avg: Double;
+begin
+  Result := 0.0;
+  if ATermFreq <= 0 then
+    Exit;
+  if (ADocLen < 0) or (ADocCount <= 0) or (ADocFreq < 0) then
+    Exit;
+  Avg := AAvgLen;
+  if Avg <= 0.0 then
+    Avg := ADocLen;
+  if Avg <= 0.0 then
+    Avg := 1.0;
+  Idf := (ADocCount - ADocFreq + 0.5) / (ADocFreq + 0.5);
+  if Idf < 0.0 then
+    Idf := 0.0;
+  LenNorm := 1.0 - kFtsBm25B + kFtsBm25B * (ADocLen / Avg);
+  if LenNorm <= 0.0 then
+    LenNorm := 1.0;
+  Result := Idf * (ATermFreq * (kFtsBm25K1 + 1.0)) /
+    (ATermFreq + kFtsBm25K1 * LenNorm);
+end;
+
+function FtsNeedsRebuild(AVersion, AExpectedVersion: Integer;
+  AParseOk: Boolean): Boolean; inline;
+begin
+  if not AParseOk then
+    Exit(True);
+  Result := AVersion <> AExpectedVersion;
+end;
+
+function FtsCapHits(ATotal: Integer): Integer; inline;
+begin
+  if ATotal <= 0 then
+    Exit(0);
+  if ATotal > kFtsRecallMax then
+    Exit(kFtsRecallMax);
+  Result := ATotal;
+end;
+
+function FtsShouldUseIndex(ASessionCount: Integer): Boolean; inline;
+begin
+  Result := ASessionCount >= kFtsIndexUseThreshold;
+end;
+
+function DefaultTwoPassPolicy: TTwoPassPolicy;
+begin
+  Result.KeepLast := 12;
+  Result.MaxHeadChars := 0;
+  Result.PruneTools := True;
+end;
+
+function TwoPassSelect(AMsgCount, AKeepLast: Integer): Integer; inline;
+begin
+  if AMsgCount < 0 then
+    AMsgCount := 0;
+  if AKeepLast < 0 then
+    AKeepLast := 0;
+  if AKeepLast >= AMsgCount then
+    Exit(0);
+  Result := AMsgCount - AKeepLast;
+end;
+
+function TwoPassAssemble(const ASummary: string; AKept,
+  ADropped: Integer): string;
+var
+  LKept, LDrop: Integer;
+begin
+  LKept := AKept;
+  if LKept < 0 then
+    LKept := 0;
+  LDrop := ADropped;
+  if LDrop < 0 then
+    LDrop := 0;
+  Result := 'summary:' + IntToStr(Length(ASummary)) + ' chars|kept:' +
+    IntToStr(LKept) + '|dropped:' + IntToStr(LDrop);
 end;
 
 end.

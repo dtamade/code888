@@ -1,0 +1,34 @@
+# Third-party notices (lightweight)
+
+code888 itself is Apache-2.0 (see `LICENSE`). This file lists the only two
+external inputs the build consumes, with their provenance and obligations.
+
+## 1. nextpas.core (source dependency, pinned)
+
+- Origin: see `NEXTPAS_CORE.pin` (`origin=` + `rev=` + `date=`; rev authoritative).
+- Role: all low-level capability facades (`nextpas.core.*`); code888 never
+  vendors core sources — `make test` compiles them from the pinned checkout.
+- License: as declared in the pinned core tree (`core/LICENSE`); the release
+  tarball (`make package`) embeds `NEXTPAS_CORE.pin` so any artifact maps
+  back to an exact core revision.
+- Obligation: none beyond attribution; no core code is copied into this repo.
+
+## 2. Free Pascal Compiler (toolchain, not distributed)
+
+- Required: FPC 3.3.1+ (CI asserts the `3.3.1` prefix; see `.github/workflows/ci.yml`).
+- Role: build tool only; no FPC sources or binaries ship with code888.
+- Obligation: none.
+
+## 3. Reference codebases (design only, never compiled in)
+
+- `~/projects/codex`, `~/projects/opencode`, `~/projects/grok-build` are
+  read-only design references per `docs/reference-codebases.md`. No source
+  from them is vendored, linked, or compiled into code888; re-implemented
+  ideas are original Pascal written against `nextpas.core` facades.
+- Obligation: none.
+
+## 4. No other bundled software
+
+- No vendored crates/packages, fonts, themes, or binaries ship in this repo.
+  If a future change vendors anything, it must be added here with license
+  text before merge (enforced by review, see `docs/design-conventions.md`).

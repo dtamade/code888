@@ -1,4 +1,6 @@
 > 对标对象：自动选定grok-build xai-grok-pager为主对标对象，理由是其为本仓指定的TUI性能与体验锚且同为三区+Action/Effect dispatch结构可直接对标会话/渲染/回滚全链，辅以opencode与codex作组件拆分与类型化专项对照。
+> 档案声明：本文件为历史计划档案（只读备查，不是指执行依据）。现行执行单源为 `docs/remediation.md`，进度权威为 `docs/plans/ROADMAP.md`。
+>
 
 # 完善前端TUI框架体系整改计划（修订版R2：会话/渲染/回滚/输入/事件泵/运行边界全链）
 

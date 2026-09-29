@@ -1,0 +1,8 @@
+name: resize-80x24-to-120x40
+backend: tmux
+source: scripts/check-tui-resize.sh (80->120)
+size: {cols: 80, rows: 24}
+resize: {cols: 120, rows: 40}
+command: 'printf "╭─%sx%s─╮\n│ resize test │\n╰──────────╯\n"; sleep 2'
+assert:
+  - contains: "╭"

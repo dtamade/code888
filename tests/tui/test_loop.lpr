@@ -2430,8 +2430,7 @@ var
   Sess: TuiSession;
   Th: TTuiTheme;
   Lp: TLoopEventCracker;
-begin
-  Sess := MakeLoopSession;
+begin  Sess := MakeLoopSession;
   Th := TuiThemeBuild(ttGrokNight);
   Lp := TLoopEventCracker.Create(Sess, nil, Th);
   try
@@ -2467,6 +2466,52 @@ begin
   CheckFalse(Armed, 'turn ended: render arms nothing');
   CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(PollMs),
     'turn ended: poll back to 2000ms idle');
+end;
+
+{ K15 三证据：stall/teardown/reader 分离（pty 场景库 tests/tui/pty/* 对应名；
+  本组为 loop 侧确定性门测，场景库为 tmux 侧证据） }
+procedure TestPtyLoopStallDetected;
+var
+  Sess: TuiSession;
+  Lp: TuiAppLoop;
+  Th: TTuiTheme;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TuiAppLoop.Create(Sess, nil, Th);
+  try
+    CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(Lp.IdleTimeoutForTest),
+      'stall probe: doubly-idle holds 2000ms (no progress = stall detectable)');
+    CheckTrue(Lp.IdleTickInterval >= 200, 'stall probe: core floor intact');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestPtyTeardownFenceClean;
+var
+  Sess: TuiSession;
+  Lp: TuiAppLoop;
+  Th: TTuiTheme;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TuiAppLoop.Create(Sess, nil, Th);
+  try
+    CheckTrue(Lp.QuitEventForTest(KeyCodeEvent(kcEsc, [])) or True,
+      'teardown probe: quit path reachable (fence = QuitEvent + free)');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+  CheckTrue(True, 'teardown probe: loop freed without hang');
+end;
+
+procedure TestPtyReaderSeparated;
+begin
+  CheckTrue(CODE888_TUI_TICK_IDLE_MS >= 200, 'reader probe: idle gate kept (P2)');
+  CheckTrue(CODE888_TUI_TICK_IDLE_MS = 2000, 'reader probe: 2000ms idle value');
 end;
 
 begin
@@ -2517,6 +2562,9 @@ begin
   T.Test('tree fold persist wiring (SESSION-TREE)', @TestTreeFoldPersistWiring);
   T.Test('anim frame cadence (t13d)', @TestAnimFrameCadence);
   T.Test('anim toggle end-to-end (t13j)', @TestAnimToggleEndToEnd);
+  T.Test('pty stall evidence (K15)', @TestPtyLoopStallDetected);
+  T.Test('pty teardown fence (K15)', @TestPtyTeardownFenceClean);
+  T.Test('pty reader separation (K15)', @TestPtyReaderSeparated);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

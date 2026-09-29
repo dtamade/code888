@@ -4,7 +4,7 @@ unit code888.tools.assemble;
  * tools.assemble — Phase 3 必达集装配单源（tools-reg 装配者）。
  * RegisterPhase3ToolsTo 为唯一装配入口；门面 code888.tools 仅窄转发。
  * 窄槽为主路：Exec 域经 RegisterExecInvoke，Net 域经 RegisterNetInvoke；
- * 胖槽经 RegisterFatBridge 补一轮同语义旧签名（旧调用方直达，下一轮删除）。
+ * 胖槽经 RegisterFatBridge 补一轮同语义旧签名（旧调用方直达，REMOVAL_IN t18b 删除）。
  * 零拷贝：const 注册表引用 + TOwnedJson 视图透传；nil 表 fail-closed False。
  * 资源异常路径完整：AReg=nil 即 False；单项失败记 False 继续注册余项。
  * 分层：仅依赖 base/impl/reg + protocol/core；禁回指 tools 门面；
@@ -332,8 +332,7 @@ begin
   if not AReg.RegisterNetInvoke(TOOL_IMAGE_GENERATE, 'Generate images from a text prompt (bounded; fail-closed without an image provider; voice is a successor)', TOwnedJson(B.ToString), pcNet, seNetwork, @AssembleImageGenerateNet, FetchCap) then Result := False;
   { 一轮兼容胖桥：窄槽为主路，胖槽补同语义旧签名（双重载取胖重载；
     单签名即原生胖实现；Assemble* 包装的取被包装胖实现）；
-    旧调用方（runtime turn/FindTool）经胖槽直达，下一轮删除；
-    REMOVAL_IN next-round。 }
+    旧调用方（runtime turn/FindTool）经胖槽直达，REMOVAL_IN t18b 删除。 }
   if not AReg.RegisterFatBridge(TOOL_READFILE, TToolInvoke(@code888.tools.fs.ToolReadFile)) then Result := False;
   if not AReg.RegisterFatBridge(TOOL_LISTDIR, TToolInvoke(@code888.tools.fs.ToolListDir)) then Result := False;
   if not AReg.RegisterFatBridge(TOOL_GITSTATUS, TToolInvoke(@code888.tools.git.ToolGitStatus)) then Result := False;

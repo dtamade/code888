@@ -14,7 +14,7 @@ uses
   nextpas.core.test,
   nextpas.core.text,
   nextpas.core.time.cpu,
-  code888.workspace,
+  code888.workspace.core,
   code888.workspace.worktree,
   code888.workspace.worktree.store,
   code888.workspace.worktree.util,
@@ -940,11 +940,11 @@ begin
       GAttachResult := True;
       Ok := WS.Dispatch(MakeAttachCommand(RepoDir));
       CheckTrue(Ok, 'attach');
-      CheckTrue(WS.State = wsBoundMain, 'bound_main');
+      CheckTrue(WS.State = code888.workspace.core.wsBoundMain, 'bound_main');
 
       Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat', '', 'linked'));
       CheckTrue(Ok, 'create worktree');
-      CheckTrue(WS.State = wsCreatingWT, 'creating_wt');
+      CheckTrue(WS.State = code888.workspace.core.wsCreatingWT, 'creating_wt');
 
       WS.PopEvent(E); { attached }
       WS.PopEvent(E); { progress start }
@@ -955,12 +955,12 @@ begin
       CheckTrue(E.Kind = wekWorktreeReady, 'ready event');
       Ok := WS.Dispatch(MakeBindWorktreeCommand(E.WorktreeId));
       CheckTrue(Ok, 'bind');
-      CheckTrue(WS.State = wsBoundWorktree, 'bound_worktree');
+      CheckTrue(WS.State = code888.workspace.core.wsBoundWorktree, 'bound_worktree');
       CheckTrue(Pos('.code888', WS.Root) > 0, 'root in managed dir');
 
       Ok := WS.Dispatch(MakeRemoveWorktreeCommand);
       CheckTrue(Ok, 'remove');
-      CheckTrue(WS.State = wsBoundMain, 'back to bound_main');
+      CheckTrue(WS.State = code888.workspace.core.wsBoundMain, 'back to bound_main');
     finally
       WS.Free;
     end;

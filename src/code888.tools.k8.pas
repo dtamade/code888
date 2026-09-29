@@ -1,0 +1,304 @@
+unit code888.tools.k8;
+
+{**
+ * tools.k8 — K8 tool runtime contract pure slice.
+ *
+ * Three layers (doc only, no new wire):
+ *   typed-impl = Pascal records + pure ctors/checks in this unit;
+ *   wire       = protocol TToolSpec/TToolResult/TToolStreamItem shape (unchanged);
+ *   routing    = registry + sched channel mapping (unchanged, consumed read-only).
+ * Reference-codebase ruling (codex/opencode/grok-build): typed errors with
+ * quad fields and explicit terminal stream item are adopted; dynamic exception
+ * shape sniffing is rejected (fail-closed typed checks instead).
+ * Pure functions, no IO, no threads; core facades only.
+ * TToolContext is not touched here (additive-only constraint).
+ */}
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base,
+  code888.protocol,
+  code888.tools.base;
+
+type
+  { Error quad (kind/detail/source/details). kind names the failure family,
+    detail is model-actionable, source names the emitting tool/layer,
+    details carries optional extra context (may be empty for short errors). }
+  TToolError = record
+    Kind: string;
+    Detail: string;
+    Source: string;
+    Details: string;
+  end;
+
+function MakeToolError(const AKind, ADetail, ASource,
+  ADetails: string): TToolError;
+{ Minimal check: Kind/Detail/Source non-empty, else False with reason. }
+function CheckErrorQuad(const AErr: TToolError; out AReason: string): Boolean;
+
+{ [Progress,Terminal] 3-ctor for TToolStreamItem. }
+function MakeStreamProgress(const AMsg: string; APct: Integer): TToolStreamItem;
+function MakeStreamTerminalOk: TToolStreamItem;
+function MakeStreamTerminalErr(const AErr: string): TToolStreamItem;
+{ No-Terminal-is-protocol-error: stream without tskTerminal is malformed. }
+function CheckStreamHasTerminal(const AItems: array of TToolStreamItem): Boolean;
+
+{ TypedExtensions open registry (name-keyed, same-name overwrite). }
+type
+  TTypedExtension = record
+    Name: string;
+    Version: string;
+    Taxonomy: string;
+  end;
+
+function RegisterTypedExtension(const AExt: TTypedExtension): Boolean;
+function FindTypedExtension(const AName: string;
+  out AExt: TTypedExtension): Boolean;
+function ListTypedExtensionNames: TStringArray;
+procedure ClearTypedExtensions;
+
+{ merge_defaults: Timeout 0 means unset and takes Defaults.Timeout;
+  bools are explicit and kept as-is. }
+function MergeCapabilitiesDefaults(const AUser,
+  ADefaults: TToolCapabilities): TToolCapabilities;
+{ Capabilities decl check: Timeout must be >= 0. }
+function CheckCapabilitiesDeclared(const ACap: TToolCapabilities;
+  out AReason: string): Boolean;
+
+{ Billing 4-part (input/output/cache/tool-calls). }
+type
+  TToolBilling = record
+    InputTokens: Int64;
+    OutputTokens: Int64;
+    CacheTokens: Int64;
+    ToolCalls: Int64;
+  end;
+
+function ZeroBilling: TToolBilling;
+function AddBilling(const A, B: TToolBilling): TToolBilling;
+
+{ BehaviorVersion unknown-hard-error: only Known passes. }
+type
+  TBehaviorVersion = record
+    Major: Integer;
+    Minor: Integer;
+  end;
+
+function KnownBehaviorVersion: TBehaviorVersion;
+function CheckBehaviorVersion(const AVer: TBehaviorVersion;
+  out AReason: string): Boolean;
+
+{ ToolSearchIndex swappable backend (fn pointer; nil = no index). }
+type
+  TToolSearchBackendFn = function(const AQuery: string): TStringArray;
+
+procedure SetToolSearchBackend(AFn: TToolSearchBackendFn);
+function SearchTools(const AQuery: string): TStringArray;
+
+{ MCP model_output never-empty (whitespace-only counts as empty). }
+function CheckMcpModelOutput(const AOutput: string;
+  out AReason: string): Boolean;
+
+implementation
+
+var
+  GExts: array of TTypedExtension = nil;
+  GSearchBackend: TToolSearchBackendFn = nil;
+
+function MakeToolError(const AKind, ADetail, ASource,
+  ADetails: string): TToolError;
+begin
+  Result.Kind := AKind;
+  Result.Detail := ADetail;
+  Result.Source := ASource;
+  Result.Details := ADetails;
+end;
+
+function CheckErrorQuad(const AErr: TToolError; out AReason: string): Boolean;
+begin
+  if AErr.Kind = '' then
+  begin
+    AReason := 'tool error kind is empty';
+    Exit(False);
+  end;
+  if AErr.Detail = '' then
+  begin
+    AReason := 'tool error detail is empty';
+    Exit(False);
+  end;
+  if AErr.Source = '' then
+  begin
+    AReason := 'tool error source is empty';
+    Exit(False);
+  end;
+  AReason := '';
+  Result := True;
+end;
+
+function MakeStreamProgress(const AMsg: string; APct: Integer): TToolStreamItem;
+begin
+  Result := Default(TToolStreamItem);
+  Result.Kind := tskProgress;
+  Result.ProgressMsg := AMsg;
+  Result.ProgressPct := APct;
+end;
+
+function MakeStreamTerminalOk: TToolStreamItem;
+begin
+  Result := Default(TToolStreamItem);
+  Result.Kind := tskTerminal;
+  Result.TerminalOk := True;
+  Result.TerminalError := '';
+end;
+
+function MakeStreamTerminalErr(const AErr: string): TToolStreamItem;
+begin
+  Result := Default(TToolStreamItem);
+  Result.Kind := tskTerminal;
+  Result.TerminalOk := False;
+  Result.TerminalError := AErr;
+end;
+
+function CheckStreamHasTerminal(const AItems: array of TToolStreamItem): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(AItems) do
+    if AItems[I].Kind = tskTerminal then
+      Exit(True);
+  Result := False;
+end;
+
+function RegisterTypedExtension(const AExt: TTypedExtension): Boolean;
+var
+  I: Integer;
+begin
+  if AExt.Name = '' then
+    Exit(False);
+  for I := 0 to High(GExts) do
+    if GExts[I].Name = AExt.Name then
+    begin
+      GExts[I] := AExt;
+      Exit(True);
+    end;
+  SetLength(GExts, Length(GExts) + 1);
+  GExts[High(GExts)] := AExt;
+  Result := True;
+end;
+
+function FindTypedExtension(const AName: string;
+  out AExt: TTypedExtension): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GExts) do
+    if GExts[I].Name = AName then
+    begin
+      AExt := GExts[I];
+      Exit(True);
+    end;
+  AExt := Default(TTypedExtension);
+  Result := False;
+end;
+
+function ListTypedExtensionNames: TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(GExts));
+  for I := 0 to High(GExts) do
+    Result[I] := GExts[I].Name;
+end;
+
+procedure ClearTypedExtensions;
+begin
+  SetLength(GExts, 0);
+end;
+
+function MergeCapabilitiesDefaults(const AUser,
+  ADefaults: TToolCapabilities): TToolCapabilities;
+begin
+  Result := AUser;
+  if Result.Timeout = 0 then
+    Result.Timeout := ADefaults.Timeout;
+end;
+
+function CheckCapabilitiesDeclared(const ACap: TToolCapabilities;
+  out AReason: string): Boolean;
+begin
+  if ACap.Timeout < 0 then
+  begin
+    AReason := 'capabilities timeout must be >= 0';
+    Exit(False);
+  end;
+  AReason := '';
+  Result := True;
+end;
+
+function ZeroBilling: TToolBilling;
+begin
+  Result := Default(TToolBilling);
+end;
+
+function AddBilling(const A, B: TToolBilling): TToolBilling;
+begin
+  Result.InputTokens := A.InputTokens + B.InputTokens;
+  Result.OutputTokens := A.OutputTokens + B.OutputTokens;
+  Result.CacheTokens := A.CacheTokens + B.CacheTokens;
+  Result.ToolCalls := A.ToolCalls + B.ToolCalls;
+end;
+
+function KnownBehaviorVersion: TBehaviorVersion;
+begin
+  Result.Major := 1;
+  Result.Minor := 0;
+end;
+
+function CheckBehaviorVersion(const AVer: TBehaviorVersion;
+  out AReason: string): Boolean;
+var
+  K: TBehaviorVersion;
+begin
+  K := KnownBehaviorVersion;
+  if (AVer.Major <> K.Major) or (AVer.Minor <> K.Minor) then
+  begin
+    AReason := 'unknown behavior version';
+    Exit(False);
+  end;
+  AReason := '';
+  Result := True;
+end;
+
+procedure SetToolSearchBackend(AFn: TToolSearchBackendFn);
+begin
+  GSearchBackend := AFn;
+end;
+
+function SearchTools(const AQuery: string): TStringArray;
+begin
+  Result := nil;
+  if not Assigned(GSearchBackend) then
+    Exit;
+  Result := GSearchBackend(AQuery);
+end;
+
+function CheckMcpModelOutput(const AOutput: string;
+  out AReason: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to Length(AOutput) do
+    if AOutput[I] > ' ' then
+    begin
+      AReason := '';
+      Exit(True);
+    end;
+  AReason := 'mcp model_output must not be empty';
+  Result := False;
+end;
+
+end.

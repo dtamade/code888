@@ -5,6 +5,10 @@
 # 基准：nextpas.core.bench
 
 FPC      ?= fpc
+# 发行 flags 分离（K18c）：dev 默认 = 调试友好（-O1 -gl -Sg，可断言/行号/堆栈）；
+# dist（发布二进制加固）= 去符号 + 优化：make code888 FPC_MODE="-MObjFPC -Sh -O2 -Xs -XX"
+# （-Xs 去符号/-XX 智能链接；加固说明：默认 dev 构建保留符号便于崩溃转储定位，
+# dist 构建经 release-check.sh 全门后执行，不改变默认行为）。
 FPC_MODE := -MObjFPC -Sh -O1 -gl -Sg
 
 ROOT     := $(abspath .)
@@ -108,6 +112,8 @@ test-session: dirs check-core
 test-provider: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_provider $(PROV_TEST_DIR)/test_provider.lpr
 	$(BIN_DIR)/test_provider
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_mapper_extend $(PROV_TEST_DIR)/test_mapper_extend.lpr
+	$(BIN_DIR)/test_mapper_extend
 
 # M4 workspace/permission 模块门测（无 IO 裁决）
 test-permission: dirs check-core
@@ -136,6 +142,8 @@ test-phase2: test-provider
 test-tools: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tools $(TOOLS_TEST_DIR)/test_tools.lpr
 	$(BIN_DIR)/test_tools
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_k8 $(TOOLS_TEST_DIR)/test_k8.lpr
+	$(BIN_DIR)/test_k8
 
 # Wave 2 刀 5 runtime steer 门测（stCurrent 重定向 / stNext 排队 / 取消保留）
 test-runtime: dirs check-core
@@ -157,6 +165,10 @@ test-runtime: dirs check-core
 	$(BIN_DIR)/test_retry
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_sched $(RUNTIME_TEST_DIR)/test_sched.lpr
 	$(BIN_DIR)/test_sched
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_workflow $(RUNTIME_TEST_DIR)/test_workflow.lpr
+	$(BIN_DIR)/test_workflow
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_coord $(RUNTIME_TEST_DIR)/test_coord.lpr
+	$(BIN_DIR)/test_coord
 
 # M10 hooks 注册表门测
 test-hooks: dirs check-core
@@ -379,6 +391,10 @@ check-tui-pixels:
 check-tui-resize:
 	sh scripts/check-tui-resize.sh
 
+# K15 — PTY 场景库（tmux 后端 9 跑 + pty-smoke 3 索引；量测 ~10s）
+check-tui-pty:
+	sh scripts/run-pty-scenes.sh
+
 # K121 — 阈自适应生成器（80ms 中位数×5；量测 ~45s）
 gen-bench-thresholds: bench-tui
 	@BENCH_MIN_MS=80 $(BIN_DIR)/bench_tui 2>/dev/null | sh scripts/gen-bench-thresholds.sh
@@ -423,7 +439,7 @@ install: code888
 
 package: code888
 	@mkdir -p $(BUILD)
-	GZIP=-n tar --sort-name --owner=0 --group=0 --mtime='$(REPRO_MTIME)' -czf $(PACKAGE) -C $(BIN_DIR) code888 -C $(ROOT) LICENSE CHANGELOG.md NEXTPAS_CORE.pin 2>/dev/null || GZIP=-n tar --sort=name --owner=0 --group=0 --mtime='$(REPRO_MTIME)' -czf $(PACKAGE) -C $(BIN_DIR) code888 -C $(ROOT) LICENSE CHANGELOG.md NEXTPAS_CORE.pin
+	GZIP=-n tar --sort-name --owner=0 --group=0 --mtime='$(REPRO_MTIME)' -czf $(PACKAGE) -C $(BIN_DIR) code888 -C $(ROOT) LICENSE CHANGELOG.md THIRD-PARTY-NOTICES NEXTPAS_CORE.pin 2>/dev/null || GZIP=-n tar --sort=name --owner=0 --group=0 --mtime='$(REPRO_MTIME)' -czf $(PACKAGE) -C $(BIN_DIR) code888 -C $(ROOT) LICENSE CHANGELOG.md THIRD-PARTY-NOTICES NEXTPAS_CORE.pin
 	@ls -l $(PACKAGE)
 
 # 发布验收常驻门：重型（前置 test-full = 轻门 + bench-check/smoke-tui/check-idle-cpu/check-server-e2e，不重复单列重型）+ 入口构建 + version/--help 双跑一致 + 安装路径冒烟

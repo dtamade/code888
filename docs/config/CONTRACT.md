@@ -36,6 +36,33 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 - **M9 S5（已落地 · 2026-08-15）**：`Create(ALayers)` 层链正式加入 **env overlay 层**——core `LoadFromEnv` 注入（`CODE888_` 前缀 + `__` 分段映射，见 `plans/env-secrets-draft.md` §3），位于层链最顶层（覆盖一切文件值）。实现：`TConfig.Rebuild` merge 完全部文件层后调用 `FCfg.LoadFromEnv('CODE888_')`；core（反哺 `8da14a304`）返回成功映射的 key 集供层来源登记。
 - **M9 S6（已落地 · 2026-08-15）**：`GetOrigin(key)` 来源层查询——返回 `'env'` / 层文件路径 / `'default'`；`Origins` 列出全部来源层（生效优先级序）。层标签即稳定指纹（路径/env，不触发 IO 追溯——契约 §4 #9）。
 
+## 3. K5 close 纯谓词（2026-09-29 落地）
+
+> 对照：grok-build `xai-grok-config/{signed_policy,version_overrides,fs_atomic,loader,config_layers}.rs`。
+> code888 取纯判定形状；签名验算经 `core.crypto.ed25519` 单源（K0b：缺面则恒 False，
+> 不自研 crypto）；原子写执行经 `core.fs.WriteAtomic`（tmp+fsync+rename），此处仅输入谓词。
+
+- **签名 requirements**：`TConfigSigRequirements{RequireSigned, KeyId, PubKey(32B), AllowUnsigned}`；
+  缺省迁移期 `{False,'',nil,True}`（无签放行，有签必验）；期满 `{True,…}` 收紧另立版号。
+  `ConfigSigGate`——有签则 `SigValid`，无签则 `(not RequireSigned) or AllowUnsigned`；
+  坏签恒 False（fail-closed）。`ConfigSigVerify`——长度错（key≠32/sig≠64/空消息）即 False，
+  否则 `Ed25519Verify`，异常 False。
+- **version_overrides**：`TVersionOverride{MinVersion, MaxVersion, Key, Value}`；
+  `VersionOverrideApplies`——空 Key/空版本 False；`[Min,Max]` 闭区间（空端无界），
+  坏 semver False。`ApplyVersionOverrides`——坏版本/坏条/空 Key 整批 False 无部分；
+  按 `MinVersion` 升序稳定合并，命中补丁逐 key 覆盖；`version_overrides/campaigns/
+  auth_provider/model_providers` 及其子键一律剥离（不可重注）。
+- **坏层 warn 跳过**：`ConfigLayerWarnSkip(Err, IsExplicit)`——无错 False；显式层坏 False
+  （fail，不跳过）；发现层坏 True（warn 跳过）。显式 `--config` 坏仍 `EConfigError` 不变。
+- **原子写谓词**：`ConfigAtomicWriteAllowed(Path, DataLen)`——空路径/负长/尾分隔符 False；
+  执行经 `WriteAtomic`（tmp+fsync+rename，崩溃不留截断）。
+- **回滚下限**：`ConfigRollbackAllowed(Current, Target, Floor)`——三者须合法 semver 且
+  `Floor ≤ Target ≤ Current`，否则 False。
+- **deep_merge 语义**：扁平键模型下表按 key 合并、数组整值替换（数组为单扁平值，
+  top 整串覆盖即替换；与 core `MergeFrom` 逐 key 覆盖同义）。
+  `ConfigDeepMergeKeys`——base 全抄 + top 逐 key 覆盖；键值长度错整批 False。
+  `ConfigSemVerCompare`——`v` 前缀/`-`/`+` 后缀容忍，1-3 段数字，余者 False。
+
 ## 4. 不变量
 
 1. 配置必须从 TOML 解析（`nextpas.core.toml` / `nextpas.core.config`；实现 unit `code888.config`）

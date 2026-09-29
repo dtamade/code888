@@ -438,12 +438,14 @@ if [ "$fail" -eq 0 ]; then
   echo "check-modules: programs/tests/benchmarks RTL 干净（豁免：$RTL_EXEMPT）"
 fi
 
-# 退役面守护（runtime-caller-migrate + 图像降级落地）：Bridge*8 / SetSandboxMode /
+# 退役面守护（runtime-caller-migrate + 图像降级落地 + K16c 垫片删除）：Bridge*8 / SetSandboxMode /
 # PlaceImageEncoded 在 src/programs 零命中（生产调用方走主面 + 五端口，图像走元数据
 # 降级；精确词匹配，RegisterFatBridge 等含 Bridge 子串的合法名不受影响；
 # 判据见 docs/runtime/CONTRACT.md §3.8）。
-# 例外：src/code888.runtime.pas 内 SetSandboxMode 的 deprecated 声明+转发实现
-# （REMOVAL_IN next-round）是 sanctioned 垫片，允许存在；其他文件的调用点仍拦截。
+# K16c 收口：TRuntime 31 deprecated 转发 + workspace ws*/wo* 19 别名已删除；
+# 下列标识在 src/programs/tests/benchmarks 零命中（注释行除外，考古注释允许点名）。
+# TRuntime 旧面经 Assembly 端口名拦截（SetPermissionContext 等在 ports/cluster/env/budget
+# 仍为合法实现名，故只拦 `Rt.SetX(` 直调形——经 Assembly 端口的合法调用不受影响）。
 for rid in ConfigureBridge BridgeExecRequest CreateBridgeProvider BridgeProviderName BridgeCompareProvider BridgeCompareExec BridgeInstallProvider BridgeOptimizeOnce SetSandboxMode PlaceImageEncoded; do
   if [ "$rid" = "SetSandboxMode" ]; then
     hits=$(grep -rn --include='*.pas' --include='*.lpr' -w "$rid" "$SRC" "$ROOT/programs" 2>/dev/null | grep -v 'src/code888.runtime.pas' | head -5)
@@ -459,5 +461,40 @@ done
 
 if [ "$fail" -eq 0 ]; then
   echo "check-modules: retired surface gone (Bridge*8/SetSandboxMode/PlaceImageEncoded zero hits)"
+fi
+
+# K16c 收口：已删除面复活即红 ————————————————————————————————
+# (a) TRuntime 旧直调面：`Rt.SetX(` 形（31 个已删方法任一复活即红；Assembly 端口
+#     同名实现合法，不在此列；注释行除外）。
+for rid in SetPermissionContext SetToolContext PrepareDecisionContext SetLogicalRoot SetMaxToolRounds SetBudgetLimits SetBudgetWarnThreshold SetDoomLoopThreshold SetProviderRetryPolicy BuildRetryPolicy SetCompactionBudget SetCompactionOptions GetCompactionOptions SetCompactionKnobs SetCompactionTokenBudget SetCompactionAuto SetCompactionProvider SetCheckpointPerPrompt SetCheckpointHost SetAssistantStreamCallback SetTurnRestartCallback SetRetryNoteCallback SetHookRegistry ApplyConfig EnablePhase3Tools SetApprovalStore SetConfirmCallback GetApprovalStore EnableSessionPersist; do
+  hits=$(grep -rn --include='*.pas' --include='*.lpr' -E "(Rt|FRuntime|ARuntime|LOldRuntime|Rt2)\.$rid\s*\(" "$SRC" "$ROOT/programs" "$ROOT/tests" "$ROOT/benchmarks" 2>/dev/null | grep -v -E "\{[^}]*$rid|//.*$rid|\(\*.*$rid" | head -5)
+  if [ -n "$hits" ]; then
+    printf '%s\n' "$hits" | while IFS= read -r line; do echo "RETIRED-SURFACE: $line"; done
+    fail=1
+  fi
+done
+# (b) workspace ws*/wo* 别名：裸标识在 src/programs/tests/benchmarks 零命中
+#     （定义宿主 code888.workspace.core.pas 自身除外；core 限定引用合法；注释行除外）。
+for rid in wsDetached wsAttaching wsBoundMain wsCreatingWT wsBoundWorktree wsApplying wsNeedsResolve wsRemoving wsGone woAttach woTrust woCreateWorktree woBindWorktree woApply woSyncDirty woRemoveWorktree woRefreshStatus woCancelOp; do
+  hits=$(grep -rn --include='*.pas' --include='*.lpr' -w "$rid" "$SRC" "$ROOT/programs" "$ROOT/tests" "$ROOT/benchmarks" 2>/dev/null | grep -v 'src/code888.workspace.core.pas' | grep -v 'code888\.workspace\.core\.' | grep -v -E "\{[^}]*$rid|//.*$rid|\(\*.*$rid" | head -5)
+  if [ -n "$hits" ]; then
+    printf '%s\n' "$hits" | while IFS= read -r line; do echo "RETIRED-SURFACE: $line"; done
+    fail=1
+  fi
+done
+
+# K16c: RegisterFatBridge 新增调用点守护 —— 胖桥唯一合法宿主为 tools.assemble
+# （REMOVAL_IN t18b；新增业务逻辑引用即红，一行转发到单源豁免 = assemble 自身）。
+fathits=$(grep -rn --include='*.pas' --include='*.lpr' 'RegisterFatBridge' "$SRC" "$ROOT/programs" "$ROOT/tests" "$ROOT/benchmarks" 2>/dev/null | grep -v 'src/code888.tools.assemble.pas' | grep -v 'src/code888.tools.registry.pas' | grep -v -E "\{[^}]*RegisterFatBridge|//.*RegisterFatBridge|\(\*.*RegisterFatBridge" | head -5)
+if [ -n "$fathits" ]; then
+  printf '%s\n' "$fathits" | while IFS= read -r line; do echo "RETIRED-SURFACE: $line"; done
+  fail=1
+fi
+
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: K16c retired shims gone (TRuntime*31/ws-wo*19 zero hits)"
+fi
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: K16c fat bridge confined (RegisterFatBridge only in tools.assemble)"
 fi
 exit "$fail"

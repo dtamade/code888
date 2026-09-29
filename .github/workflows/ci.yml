@@ -16,11 +16,11 @@ jobs:
           git clone "$origin" ../nextPas
           git -C ../nextPas checkout "$rev"
           make NEXTPAS_CORE="$PWD/../nextPas/core" check-core
-      - name: Install FPC 3.3.1
+      - name: Install FPC 3.3.1 (pinned major; bump one minor at a time, re-run full gates after bump)
         run: |
           sudo apt-get update -y
           sudo apt-get install -y fpc
-          fpc -v
+          fpc -v | grep -q '^Free Pascal Compiler version 3\.3\.1' || { echo "FPC-PIN: expected 3.3.1 prefix"; fpc -v; exit 1; }
       - name: make test
         run: make test
       - name: make bench-check

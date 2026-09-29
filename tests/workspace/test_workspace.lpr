@@ -11,7 +11,7 @@ uses
   nextpas.core.test,
   code888.protocol,
   code888.hooks,
-  code888.workspace,
+  code888.workspace.core,
   wstest.attach;
 
 var
@@ -165,15 +165,15 @@ var
   I: Integer;
   States: array[0..8] of TWorktreeState;
 begin
-  States[0] := wsDetached;
-  States[1] := wsAttaching;
-  States[2] := wsBoundMain;
-  States[3] := wsCreatingWT;
-  States[4] := wsBoundWorktree;
-  States[5] := wsApplying;
-  States[6] := wsNeedsResolve;
-  States[7] := wsRemoving;
-  States[8] := wsGone;
+  States[0] := code888.workspace.core.wsDetached;
+  States[1] := code888.workspace.core.wsAttaching;
+  States[2] := code888.workspace.core.wsBoundMain;
+  States[3] := code888.workspace.core.wsCreatingWT;
+  States[4] := code888.workspace.core.wsBoundWorktree;
+  States[5] := code888.workspace.core.wsApplying;
+  States[6] := code888.workspace.core.wsNeedsResolve;
+  States[7] := code888.workspace.core.wsRemoving;
+  States[8] := code888.workspace.core.wsGone;
   for I := 0 to 8 do
   begin
     Str := WorktreeStateToStr(States[I]);
@@ -200,15 +200,15 @@ var
   I: Integer;
   Ops: array[0..8] of TWorkspaceOp;
 begin
-  Ops[0] := woAttach;
-  Ops[1] := woTrust;
-  Ops[2] := woCreateWorktree;
-  Ops[3] := woBindWorktree;
-  Ops[4] := woApply;
-  Ops[5] := woSyncDirty;
-  Ops[6] := woRemoveWorktree;
-  Ops[7] := woRefreshStatus;
-  Ops[8] := woCancelOp;
+  Ops[0] := code888.workspace.core.woAttach;
+  Ops[1] := code888.workspace.core.woTrust;
+  Ops[2] := code888.workspace.core.woCreateWorktree;
+  Ops[3] := code888.workspace.core.woBindWorktree;
+  Ops[4] := code888.workspace.core.woApply;
+  Ops[5] := code888.workspace.core.woSyncDirty;
+  Ops[6] := code888.workspace.core.woRemoveWorktree;
+  Ops[7] := code888.workspace.core.woRefreshStatus;
+  Ops[8] := code888.workspace.core.woCancelOp;
   for I := 0 to 8 do
   begin
     Str := WorkspaceOpToStr(Ops[I]);
@@ -258,62 +258,62 @@ end;
 
 procedure TestCanDispatchAttach;
 begin
-  CheckTrue(CanDispatch(woAttach, wsDetached), 'attach from detached');
-  CheckFalse(CanDispatch(woAttach, wsBoundMain), 'attach from bound_main');
-  CheckFalse(CanDispatch(woAttach, wsBoundWorktree), 'attach from bound_wt');
+  CheckTrue(CanDispatch(code888.workspace.core.woAttach, code888.workspace.core.wsDetached), 'attach from detached');
+  CheckFalse(CanDispatch(code888.workspace.core.woAttach, code888.workspace.core.wsBoundMain), 'attach from bound_main');
+  CheckFalse(CanDispatch(code888.workspace.core.woAttach, code888.workspace.core.wsBoundWorktree), 'attach from bound_wt');
 end;
 
 procedure TestCanDispatchTrust;
 begin
-  CheckTrue(CanDispatch(woTrust, wsBoundMain), 'trust from bound_main');
-  CheckTrue(CanDispatch(woTrust, wsBoundWorktree), 'trust from bound_wt');
-  CheckFalse(CanDispatch(woTrust, wsDetached), 'trust from detached');
-  CheckFalse(CanDispatch(woTrust, wsApplying), 'trust from applying');
+  CheckTrue(CanDispatch(code888.workspace.core.woTrust, code888.workspace.core.wsBoundMain), 'trust from bound_main');
+  CheckTrue(CanDispatch(code888.workspace.core.woTrust, code888.workspace.core.wsBoundWorktree), 'trust from bound_wt');
+  CheckFalse(CanDispatch(code888.workspace.core.woTrust, code888.workspace.core.wsDetached), 'trust from detached');
+  CheckFalse(CanDispatch(code888.workspace.core.woTrust, code888.workspace.core.wsApplying), 'trust from applying');
 end;
 
 procedure TestCanDispatchCreateWorktree;
 begin
-  CheckTrue(CanDispatch(woCreateWorktree, wsBoundMain), 'create from bound_main');
-  CheckFalse(CanDispatch(woCreateWorktree, wsDetached), 'create from detached');
-  CheckFalse(CanDispatch(woCreateWorktree, wsBoundWorktree), 'create from bound_wt');
+  CheckTrue(CanDispatch(code888.workspace.core.woCreateWorktree, code888.workspace.core.wsBoundMain), 'create from bound_main');
+  CheckFalse(CanDispatch(code888.workspace.core.woCreateWorktree, code888.workspace.core.wsDetached), 'create from detached');
+  CheckFalse(CanDispatch(code888.workspace.core.woCreateWorktree, code888.workspace.core.wsBoundWorktree), 'create from bound_wt');
 end;
 
 procedure TestCanDispatchBindWorktree;
 begin
-  CheckTrue(CanDispatch(woBindWorktree, wsBoundMain), 'bind from bound_main');
-  CheckTrue(CanDispatch(woBindWorktree, wsBoundWorktree), 'bind from bound_wt');
-  CheckTrue(CanDispatch(woBindWorktree, wsCreatingWT), 'bind from creating_wt');
-  CheckFalse(CanDispatch(woBindWorktree, wsDetached), 'bind from detached');
+  CheckTrue(CanDispatch(code888.workspace.core.woBindWorktree, code888.workspace.core.wsBoundMain), 'bind from bound_main');
+  CheckTrue(CanDispatch(code888.workspace.core.woBindWorktree, code888.workspace.core.wsBoundWorktree), 'bind from bound_wt');
+  CheckTrue(CanDispatch(code888.workspace.core.woBindWorktree, code888.workspace.core.wsCreatingWT), 'bind from creating_wt');
+  CheckFalse(CanDispatch(code888.workspace.core.woBindWorktree, code888.workspace.core.wsDetached), 'bind from detached');
 end;
 
 procedure TestCanDispatchApply;
 begin
-  CheckTrue(CanDispatch(woApply, wsBoundMain), 'apply from bound_main');
-  CheckTrue(CanDispatch(woApply, wsBoundWorktree), 'apply from bound_wt');
-  CheckTrue(CanDispatch(woApply, wsNeedsResolve), 'apply from needs_resolve');
-  CheckFalse(CanDispatch(woApply, wsDetached), 'apply from detached');
+  CheckTrue(CanDispatch(code888.workspace.core.woApply, code888.workspace.core.wsBoundMain), 'apply from bound_main');
+  CheckTrue(CanDispatch(code888.workspace.core.woApply, code888.workspace.core.wsBoundWorktree), 'apply from bound_wt');
+  CheckTrue(CanDispatch(code888.workspace.core.woApply, code888.workspace.core.wsNeedsResolve), 'apply from needs_resolve');
+  CheckFalse(CanDispatch(code888.workspace.core.woApply, code888.workspace.core.wsDetached), 'apply from detached');
 end;
 
 procedure TestCanDispatchSyncDirty;
 begin
-  CheckTrue(CanDispatch(woSyncDirty, wsBoundMain), 'syncdirty from bound_main');
-  CheckTrue(CanDispatch(woSyncDirty, wsBoundWorktree), 'syncdirty from bound_wt');
-  CheckFalse(CanDispatch(woSyncDirty, wsDetached), 'syncdirty from detached');
+  CheckTrue(CanDispatch(code888.workspace.core.woSyncDirty, code888.workspace.core.wsBoundMain), 'syncdirty from bound_main');
+  CheckTrue(CanDispatch(code888.workspace.core.woSyncDirty, code888.workspace.core.wsBoundWorktree), 'syncdirty from bound_wt');
+  CheckFalse(CanDispatch(code888.workspace.core.woSyncDirty, code888.workspace.core.wsDetached), 'syncdirty from detached');
 end;
 
 procedure TestCanDispatchRemoveWorktree;
 begin
-  CheckTrue(CanDispatch(woRemoveWorktree, wsBoundWorktree), 'remove from bound_wt');
-  CheckFalse(CanDispatch(woRemoveWorktree, wsBoundMain), 'remove from bound_main');
-  CheckFalse(CanDispatch(woRemoveWorktree, wsDetached), 'remove from detached');
+  CheckTrue(CanDispatch(code888.workspace.core.woRemoveWorktree, code888.workspace.core.wsBoundWorktree), 'remove from bound_wt');
+  CheckFalse(CanDispatch(code888.workspace.core.woRemoveWorktree, code888.workspace.core.wsBoundMain), 'remove from bound_main');
+  CheckFalse(CanDispatch(code888.workspace.core.woRemoveWorktree, code888.workspace.core.wsDetached), 'remove from detached');
 end;
 
 procedure TestCanDispatchRefreshStatus;
 begin
-  CheckTrue(CanDispatch(woRefreshStatus, wsBoundMain), 'refresh from bound_main');
-  CheckTrue(CanDispatch(woRefreshStatus, wsBoundWorktree), 'refresh from bound_wt');
-  CheckTrue(CanDispatch(woRefreshStatus, wsGone), 'refresh from gone');
-  CheckFalse(CanDispatch(woRefreshStatus, wsDetached), 'refresh from detached');
+  CheckTrue(CanDispatch(code888.workspace.core.woRefreshStatus, code888.workspace.core.wsBoundMain), 'refresh from bound_main');
+  CheckTrue(CanDispatch(code888.workspace.core.woRefreshStatus, code888.workspace.core.wsBoundWorktree), 'refresh from bound_wt');
+  CheckTrue(CanDispatch(code888.workspace.core.woRefreshStatus, code888.workspace.core.wsGone), 'refresh from gone');
+  CheckFalse(CanDispatch(code888.workspace.core.woRefreshStatus, code888.workspace.core.wsDetached), 'refresh from detached');
 end;
 
 procedure TestCanDispatchCancelOpAlways;
@@ -322,19 +322,19 @@ var
   AllStates: array[0..8] of TWorktreeState;
   I: Integer;
 begin
-  AllStates[0] := wsDetached;
-  AllStates[1] := wsAttaching;
-  AllStates[2] := wsBoundMain;
-  AllStates[3] := wsCreatingWT;
-  AllStates[4] := wsBoundWorktree;
-  AllStates[5] := wsApplying;
-  AllStates[6] := wsNeedsResolve;
-  AllStates[7] := wsRemoving;
-  AllStates[8] := wsGone;
+  AllStates[0] := code888.workspace.core.wsDetached;
+  AllStates[1] := code888.workspace.core.wsAttaching;
+  AllStates[2] := code888.workspace.core.wsBoundMain;
+  AllStates[3] := code888.workspace.core.wsCreatingWT;
+  AllStates[4] := code888.workspace.core.wsBoundWorktree;
+  AllStates[5] := code888.workspace.core.wsApplying;
+  AllStates[6] := code888.workspace.core.wsNeedsResolve;
+  AllStates[7] := code888.workspace.core.wsRemoving;
+  AllStates[8] := code888.workspace.core.wsGone;
   for I := 0 to 8 do
   begin
     S := AllStates[I];
-    CheckTrue(CanDispatch(woCancelOp, S),
+    CheckTrue(CanDispatch(code888.workspace.core.woCancelOp, S),
       'cancel from ' + WorktreeStateToStr(S));
   end;
 end;
@@ -346,7 +346,7 @@ var
   C: TWorkspaceCommand;
 begin
   C := MakeAttachCommand('/repo/path');
-  CheckTrue(C.Op = woAttach, 'op attach');
+  CheckTrue(C.Op = code888.workspace.core.woAttach, 'op attach');
   CheckEqual(C.Path, '/repo/path', 'path');
   CheckEqual(C.Materializer, 'auto', 'default materializer');
 end;
@@ -356,7 +356,7 @@ var
   C: TWorkspaceCommand;
 begin
   C := MakeCreateWorktreeCommand('feat', 'main', 'linked');
-  CheckTrue(C.Op = woCreateWorktree, 'op create');
+  CheckTrue(C.Op = code888.workspace.core.woCreateWorktree, 'op create');
   CheckEqual(C.Name, 'feat', 'name');
   CheckEqual(C.Ref, 'main', 'ref');
   CheckEqual(C.Materializer, 'linked', 'materializer');
@@ -375,7 +375,7 @@ var
   C: TWorkspaceCommand;
 begin
   C := MakeBindWorktreeCommand('wt-1');
-  CheckTrue(C.Op = woBindWorktree, 'op bind');
+  CheckTrue(C.Op = code888.workspace.core.woBindWorktree, 'op bind');
   CheckEqual(C.TargetId, 'wt-1', 'target id');
 end;
 
@@ -384,7 +384,7 @@ var
   C: TWorkspaceCommand;
 begin
   C := MakeApplyCommand(amPatch);
-  CheckTrue(C.Op = woApply, 'op apply');
+  CheckTrue(C.Op = code888.workspace.core.woApply, 'op apply');
   CheckTrue(C.ApplyMode = amPatch, 'apply mode patch');
 end;
 
@@ -442,7 +442,7 @@ begin
   WS := TWorkspace.Create;
   try
     S := WS.Snapshot;
-    CheckTrue(S.State = wsDetached, 'initial state detached');
+    CheckTrue(S.State = code888.workspace.core.wsDetached, 'initial state detached');
     CheckEqual(S.Root, '', 'initial root empty');
     CheckTrue(S.Trust = tlUntrusted, 'initial trust untrusted');
     CheckEqual(S.ActiveWorktree, '', 'initial active wt empty');
@@ -462,7 +462,7 @@ begin
   try
     Ok := WS.Dispatch(MakeAttachCommand('/repo'));
     CheckFalse(Ok, 'stub attach fails');
-    CheckTrue(WS.State = wsDetached, 'stays detached');
+    CheckTrue(WS.State = code888.workspace.core.wsDetached, 'stays detached');
     CheckTrue(WS.EventCount = 1, 'one event');
     WS.PopEvent(E);
     CheckTrue(E.Kind = wekWorktreeOpFailed, 'op failed event');
@@ -486,7 +486,7 @@ begin
     { stub lifecycle -> CreateWorktree fails }
     Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
     CheckFalse(Ok, 'stub create fails');
-    CheckTrue(WS.State = wsBoundMain, 'back to bound_main');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundMain, 'back to bound_main');
     WS.PopEvent(E); { attached event }
     WS.PopEvent(E); { op failed event }
     CheckTrue(E.Kind = wekWorktreeOpFailed, 'op failed');
@@ -513,7 +513,7 @@ begin
     Ok := WS.Dispatch(MakeAttachCommand('/my/repo'));
     CheckTrue(Ok, 'attach ok');
     CheckTrue(GAttachCallCount = 1, 'attach called once');
-    CheckTrue(WS.State = wsBoundMain, 'state bound_main');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundMain, 'state bound_main');
     CheckEqual(WS.Root, '/my/repo', 'root set');
     S := WS.Snapshot;
     CheckEqual(S.GitRoot, '/my/repo', 'git root set');
@@ -537,7 +537,7 @@ begin
   try
     Ok := WS.Dispatch(MakeAttachCommand('/bad/path'));
     CheckFalse(Ok, 'attach fails');
-    CheckTrue(WS.State = wsDetached, 'stays detached');
+    CheckTrue(WS.State = code888.workspace.core.wsDetached, 'stays detached');
     CheckEqual(WS.Root, '', 'root stays empty');
   finally
     WS.Free;
@@ -587,7 +587,7 @@ begin
     CheckEqual(LC.LastCreateName, 'feat', 'name passed');
     CheckEqual(LC.LastCreateRef, 'main', 'ref passed');
     CheckEqual(LC.LastCreateMat, 'linked', 'materializer passed');
-    CheckTrue(WS.State = wsCreatingWT, 'state creating_wt');
+    CheckTrue(WS.State = code888.workspace.core.wsCreatingWT, 'state creating_wt');
     WS.PopEvent(E);
     CheckTrue(E.Kind = wekWorktreeProgress, 'progress start');
     CheckEqual(0, E.Percent, 'start 0');
@@ -601,7 +601,7 @@ begin
     { Bind worktree }
     Ok := WS.Dispatch(MakeBindWorktreeCommand('wt-mock-1'));
     CheckTrue(Ok, 'bind ok');
-    CheckTrue(WS.State = wsBoundWorktree, 'state bound_worktree');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundWorktree, 'state bound_worktree');
     CheckEqual(WS.ActiveWorktree, 'wt-mock-1', 'active wt set');
     CheckEqual(WS.Root, PathJoinN([GetTempDir, 'code888', 'worktrees', 'wt-mock-1']), 'root = wt path');
     WS.PopEvent(E);
@@ -631,7 +631,7 @@ begin
     { Unbind -> back to main }
     Ok := WS.Dispatch(MakeBindWorktreeCommand(''));
     CheckTrue(Ok, 'unbind ok');
-    CheckTrue(WS.State = wsBoundMain, 'state bound_main');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundMain, 'state bound_main');
     CheckEqual(WS.ActiveWorktree, '', 'active wt cleared');
     CheckEqual(WS.Root, '/repo', 'root back to git root');
     WS.PopEvent(E);
@@ -644,7 +644,7 @@ end;
 
 { M7×D19 刀 2：woBindWorktree 显式 Path 注入（恢复已有托管树，不经过
   CreateWorktree）。① Path 注入 → 逻辑根=托管树 path；② 无 Path 且无
-  pending → 逻辑根保持主仓根（契约退路）；两者均 wsBoundWorktree。 }
+  pending → 逻辑根保持主仓根（契约退路）；两者均 code888.workspace.core.wsBoundWorktree。 }
 procedure TestBindWorktreeRestorePath;
 var
   WS: TWorkspace;
@@ -660,12 +660,12 @@ begin
 
     { ① 显式 Path 注入：恢复场景不 CreateWorktree，pending 为空，Path 直接落地 }
     C := Default(TWorkspaceCommand);
-    C.Op := woBindWorktree;
+    C.Op := code888.workspace.core.woBindWorktree;
     C.TargetId := 'wt-restore';
     C.Path := '/var/wt/restored';
     Ok := WS.Dispatch(C);
     CheckTrue(Ok, 'restore bind ok');
-    CheckTrue(WS.State = wsBoundWorktree, 'state bound_worktree');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundWorktree, 'state bound_worktree');
     CheckEqual(WS.ActiveWorktree, 'wt-restore', 'active wt set');
     CheckEqual(WS.Root, '/var/wt/restored', 'root = injected path');
 
@@ -673,11 +673,11 @@ begin
     Ok := WS.Dispatch(MakeBindWorktreeCommand(''));
     CheckTrue(Ok, 'unbind ok');
     C := Default(TWorkspaceCommand);
-    C.Op := woBindWorktree;
+    C.Op := code888.workspace.core.woBindWorktree;
     C.TargetId := 'wt-lazy';
     Ok := WS.Dispatch(C);
     CheckTrue(Ok, 'lazy bind ok');
-    CheckTrue(WS.State = wsBoundWorktree, 'state bound_worktree 2');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundWorktree, 'state bound_worktree 2');
     CheckEqual(WS.Root, '/repo', 'root stays main (no path, no pending)');
   finally
     WS.Free;
@@ -705,7 +705,7 @@ begin
     CheckTrue(Ok, 'apply ok');
     CheckTrue(LC.ApplyCallCount = 1, 'lifecycle apply called');
     CheckTrue(LC.LastApplyMode = amCommits, 'apply mode passed');
-    CheckTrue(WS.State = wsBoundWorktree, 'back to bound_worktree');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundWorktree, 'back to bound_worktree');
     WS.PopEvent(E);
     CheckTrue(E.Kind = wekWorktreeProgress, 'progress start');
     CheckEqual(0, E.Percent, 'start 0');
@@ -740,7 +740,7 @@ begin
 
     Ok := WS.Dispatch(MakeApplyCommand(amCommits));
     CheckFalse(Ok, 'apply fails');
-    CheckTrue(WS.State = wsNeedsResolve, 'state needs_resolve');
+    CheckTrue(WS.State = code888.workspace.core.wsNeedsResolve, 'state needs_resolve');
     WS.PopEvent(E);
     CheckTrue(E.Kind = wekWorktreeProgress, 'progress start');
     CheckEqual(0, E.Percent, 'start 0');
@@ -771,7 +771,7 @@ begin
 
     Ok := WS.Dispatch(MakeApplyCommand(amCommits));
     CheckFalse(Ok, 'apply fails');
-    CheckTrue(WS.State = wsBoundWorktree, 'back to bound_worktree');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundWorktree, 'back to bound_worktree');
     WS.PopEvent(E);
     CheckTrue(E.Kind = wekWorktreeProgress, 'progress start');
     CheckEqual(0, E.Percent, 'start 0');
@@ -802,7 +802,7 @@ begin
     CheckTrue(Ok, 'remove ok');
     CheckTrue(LC.RemoveCallCount = 1, 'lifecycle remove called');
     CheckEqual(LC.LastRemoveId, 'wt-mock-1', 'removed correct id');
-    CheckTrue(WS.State = wsBoundMain, 'back to bound_main');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundMain, 'back to bound_main');
     CheckEqual(WS.ActiveWorktree, '', 'active wt cleared');
     CheckEqual(WS.Root, '/repo', 'root back to git root');
   finally
@@ -951,7 +951,7 @@ begin
     WS.Dispatch(MakeAttachCommand('/repo'));
     WS.ClearEvents;
 
-    Ok := WS.Dispatch(MakeCommand(woSyncDirty));
+    Ok := WS.Dispatch(MakeCommand(code888.workspace.core.woSyncDirty));
     CheckFalse(Ok, 'syncdirty fails (L3 disabled)');
     WS.PopEvent(E);
     CheckTrue(E.Kind = wekWorktreeOpFailed, 'op failed');
@@ -996,12 +996,12 @@ begin
     { 无在途 -> 幂等 no-op }
     Ok := WS.Dispatch(MakeCancelOpCommand);
     CheckTrue(Ok, 'cancel no-op ok');
-    CheckTrue(WS.State = wsDetached, 'stays detached');
+    CheckTrue(WS.State = code888.workspace.core.wsDetached, 'stays detached');
 
     WS.Dispatch(MakeAttachCommand('/repo'));
     Ok := WS.Dispatch(MakeCancelOpCommand);
     CheckTrue(Ok, 'cancel from bound_main no-op');
-    CheckTrue(WS.State = wsBoundMain, 'stays bound_main');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundMain, 'stays bound_main');
   finally
     WS.Free;
   end;
@@ -1019,12 +1019,12 @@ begin
   try
     WS.Dispatch(MakeAttachCommand('/repo'));
     WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
-    CheckTrue(WS.State = wsCreatingWT, 'in creating_wt');
+    CheckTrue(WS.State = code888.workspace.core.wsCreatingWT, 'in creating_wt');
 
     { Cancel -> 中止 + 清理半成品 }
     Ok := WS.Dispatch(MakeCancelOpCommand);
     CheckTrue(Ok, 'cancel ok');
-    CheckTrue(WS.State = wsBoundMain, 'back to bound_main');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundMain, 'back to bound_main');
     CheckTrue(LC.RemoveCallCount >= 1, 'cleanup called on pending wt');
   finally
     WS.Free;
@@ -1051,7 +1051,7 @@ begin
     { Cancel from bound_worktree is no-op }
     Ok := WS.Dispatch(MakeCancelOpCommand);
     CheckTrue(Ok, 'cancel ok');
-    CheckTrue(WS.State = wsBoundWorktree, 'stays bound_worktree');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundWorktree, 'stays bound_worktree');
   finally
     WS.Free;
   end;
@@ -1265,24 +1265,24 @@ begin
     { Attach }
     Ok := WS.Dispatch(MakeAttachCommand('/repo'));
     CheckTrue(Ok, 'attach');
-    CheckTrue(WS.State = wsBoundMain, 'bound_main');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundMain, 'bound_main');
 
     { Create + Bind worktree }
     Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
     CheckTrue(Ok, 'create');
     Ok := WS.Dispatch(MakeBindWorktreeCommand('wt-mock-1'));
     CheckTrue(Ok, 'bind');
-    CheckTrue(WS.State = wsBoundWorktree, 'bound_worktree');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundWorktree, 'bound_worktree');
 
     { Apply commits }
     Ok := WS.Dispatch(MakeApplyCommand(amCommits));
     CheckTrue(Ok, 'apply');
-    CheckTrue(WS.State = wsBoundWorktree, 'bound_worktree');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundWorktree, 'bound_worktree');
 
     { Remove worktree }
     Ok := WS.Dispatch(MakeRemoveWorktreeCommand);
     CheckTrue(Ok, 'remove');
-    CheckTrue(WS.State = wsBoundMain, 'back to bound_main');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundMain, 'back to bound_main');
 
     { Unbind is illegal from BoundMain (no active worktree) }
     { Remove is illegal from BoundMain }
@@ -1309,7 +1309,7 @@ begin
     WS.Dispatch(MakeAttachCommand('/repo'));
     Ok := WS.Dispatch(MakeCreateWorktreeCommand('feat', 'main', 'linked'));
     CheckFalse(Ok, 'create raises->dispatch fails');
-    CheckTrue(WS.State = wsBoundMain, 'state rolled back to bound_main');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundMain, 'state rolled back to bound_main');
     CheckEqual(3, WS.EventCount, 'attached + progress start + op failed');
     WS.PopEvent(E);
     CheckTrue(E.Kind = wekAttached, 'attached event');

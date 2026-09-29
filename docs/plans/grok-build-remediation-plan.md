@@ -1,4 +1,6 @@
 # grok-build 对标整改 Plan（可执行）
+> 档案声明：本文件为历史计划档案（只读备查，不是指执行依据）。现行执行单源为 `docs/remediation.md`，进度权威为 `docs/plans/ROADMAP.md`。
+>
 
 > 来源：上一阶段基于事实的深度反思全部结论。本 Plan 覆盖该反思的每一项 E/M/D/A/P/S/R/C 与 grok delta，无遗漏（覆盖矩阵见 §12）。
 > 纪律：按模块开发（一次主攻一个 registry 模块，先 CONTRACT 再实现再 `tests/<module>` 绿）；core 反哺先 `git worktree add` 新 worktree，core main 干净才合，最后清理 worktree；测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`。

@@ -12,8 +12,8 @@ unit code888.workspace;
  * 权限裁决直用 workspace.permission（迁移清单见 docs/plans/facade-callers.md）。
  * 性能/资源/异常语义由 core 单元承载，本门面零拷贝 inline 透传（实现侧 inline，零调用开销）。
  * B113 决议类推：薄转发全部保留（cli/restore/worktree 经此门面消费，直连 core 违背分层）。
- * P2 收敛：ws*/wo* 手工枚举别名 deprecated 保留一轮（仍可用），新代码直用 code888.workspace.core 同名值。
- * 删除轮次：ws*/wo* 下一轮删除（REMOVAL_IN next-round），其余 am*/rec*/tl*/rk*/wek* 与函数为稳定薄转发无下线项。
+ * K16c 收口：ws*/wo* 兼容别名已删除（调用方直用 code888.workspace.core 同名值）；
+ * 其余 am*/rec*/tl*/rk*/wek* 与函数为稳定薄转发无下线项。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -43,28 +43,9 @@ type
   TAttachFunc = code888.workspace.core.TAttachFunc;
   TWorkspace = code888.workspace.core.TWorkspace;
 
-// —— 枚举值透传（core）：Pascal 枚举标识符不随类型别名透传，
-// ws*/wo* deprecated 保留一轮（新代码直用 core 同名值）；am*/rec*/tl*/rk*/wek* 仍经本门面（薄转发；零拷贝常量单源）
+{ ws*/wo* 兼容别名已删除（K16c 收口）：调用方直用 code888.workspace.core 同名值；
+  am*/rec*/tl*/rk*/wek* 仍经本门面薄转发（零拷贝常量单源）。 }
 const
-  wsDetached: TWorktreeState = code888.workspace.core.wsDetached deprecated 'use code888.workspace.core.wsDetached (facade compat, retained one round; REMOVAL_IN next-round)';
-  wsAttaching: TWorktreeState = code888.workspace.core.wsAttaching deprecated 'use code888.workspace.core.wsAttaching (facade compat, retained one round; REMOVAL_IN next-round)';
-  wsBoundMain: TWorktreeState = code888.workspace.core.wsBoundMain deprecated 'use code888.workspace.core.wsBoundMain (facade compat, retained one round; REMOVAL_IN next-round)';
-  wsCreatingWT: TWorktreeState = code888.workspace.core.wsCreatingWT deprecated 'use code888.workspace.core.wsCreatingWT (facade compat, retained one round; REMOVAL_IN next-round)';
-  wsBoundWorktree: TWorktreeState = code888.workspace.core.wsBoundWorktree deprecated 'use code888.workspace.core.wsBoundWorktree (facade compat, retained one round; REMOVAL_IN next-round)';
-  wsApplying: TWorktreeState = code888.workspace.core.wsApplying deprecated 'use code888.workspace.core.wsApplying (facade compat, retained one round; REMOVAL_IN next-round)';
-  wsNeedsResolve: TWorktreeState = code888.workspace.core.wsNeedsResolve deprecated 'use code888.workspace.core.wsNeedsResolve (facade compat, retained one round; REMOVAL_IN next-round)';
-  wsRemoving: TWorktreeState = code888.workspace.core.wsRemoving deprecated 'use code888.workspace.core.wsRemoving (facade compat, retained one round; REMOVAL_IN next-round)';
-  wsGone: TWorktreeState = code888.workspace.core.wsGone deprecated 'use code888.workspace.core.wsGone (facade compat, retained one round; REMOVAL_IN next-round)';
-
-  woAttach: TWorkspaceOp = code888.workspace.core.woAttach deprecated 'use code888.workspace.core.woAttach (facade compat, retained one round; REMOVAL_IN next-round)';
-  woTrust: TWorkspaceOp = code888.workspace.core.woTrust deprecated 'use code888.workspace.core.woTrust (facade compat, retained one round; REMOVAL_IN next-round)';
-  woCreateWorktree: TWorkspaceOp = code888.workspace.core.woCreateWorktree deprecated 'use code888.workspace.core.woCreateWorktree (facade compat, retained one round; REMOVAL_IN next-round)';
-  woBindWorktree: TWorkspaceOp = code888.workspace.core.woBindWorktree deprecated 'use code888.workspace.core.woBindWorktree (facade compat, retained one round; REMOVAL_IN next-round)';
-  woApply: TWorkspaceOp = code888.workspace.core.woApply deprecated 'use code888.workspace.core.woApply (facade compat, retained one round; REMOVAL_IN next-round)';
-  woSyncDirty: TWorkspaceOp = code888.workspace.core.woSyncDirty deprecated 'use code888.workspace.core.woSyncDirty (facade compat, retained one round; REMOVAL_IN next-round)';
-  woRemoveWorktree: TWorkspaceOp = code888.workspace.core.woRemoveWorktree deprecated 'use code888.workspace.core.woRemoveWorktree (facade compat, retained one round; REMOVAL_IN next-round)';
-  woRefreshStatus: TWorkspaceOp = code888.workspace.core.woRefreshStatus deprecated 'use code888.workspace.core.woRefreshStatus (facade compat, retained one round; REMOVAL_IN next-round)';
-  woCancelOp: TWorkspaceOp = code888.workspace.core.woCancelOp deprecated 'use code888.workspace.core.woCancelOp (facade compat, retained one round; REMOVAL_IN next-round)';
 
   amCommits: TApplyMode = code888.workspace.core.amCommits;
   amPatch: TApplyMode = code888.workspace.core.amPatch;

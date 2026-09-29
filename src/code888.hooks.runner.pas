@@ -1,5 +1,10 @@
 unit code888.hooks.runner;
 
+{**
+ * hooks.runner — 外部执行器单槽运行器（M10 S5 外部执行器调度面；TSingleSlotRunner 单槽计时/执行原语，TRunnerWakeChannel 唤醒通道）。
+ */}
+
+
 {$I nextpas.core.settings.inc}
 
 interface

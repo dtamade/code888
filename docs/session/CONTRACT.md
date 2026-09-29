@@ -295,6 +295,42 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
   - rewind checkpoint = `prompt_index` 多域（会话 / 预算 / sandbox state 分域）——仍后移
   - rewind 前不扩展 `events.jsonl` 语义（fork 物理复制不新增事件类型，保持语义冻结）  
 
+### 6.6 事件相位冻结（K6；`code888.session.phase` 单源）
+
+- 相位枚举 `TSessionEventPhase`（input/infer/tool/budget/compact/workspace/session/job/turn_end/unknown）序冻结；
+  映射覆盖全部 `EK_*` 常量，未登记 kind 显式归 `unknown`（不断言、不丢弃，wire 兼容未来 kind）。
+- 冻结规则：任何成员增删改序必须先修订本节，再改单元（门测序数钉住，改即红）。
+- 消费者（K8 工具契约错误 kind 输入、K17 事件相位）只读本单元，不自建第二套分类。
+- 本刀不碰 `code888.session.phase`（冻结保持；新增语义只进 `session.core`/`session.index`/`session.presence` 纯函数）。
+
+### 6.6.1 耐久与确认（K6 会话耐久；`code888.session.core` + `session.presence` 薄面）
+
+- 掉电契约：`events.jsonl` 追加写 + 按 `EventSyncBatch` 攒批 `Sync` 为唯一耐久点；`meta.json`/fork 拷贝经 `WriteAtomic`（临时文件 + rename，半写不可见）；历史行永不就地改写（压缩/回滚均为追加 marker + 内存 fold）。本刀不改落盘路径、不引入 actor 模型。
+- 确认模式 `TAckMode = (amFireAndForget, amAwaitAck)`：`amFireAndForget` = 批量刷盘（`FlushPendingOutside(False)`，Sync 按批攒）；`amAwaitAck` = 本次必达盘（`FlushPendingOutside(True)`）。纯判定 `AckNeedsSync(AMode)`（AwaitAck 即 True）。
+- 屏障为脏文件谓词（pure）：`BarrierNeedsSync(APendingLines, AMetaDirty, AForceSync)` = `(APendingLines > 0) or AMetaDirty or AForceSync`；仅脏时 Sync（干净 + 非强制即零 IO）。组合查询 `AckQuery(AMode, APendingLines, AMetaDirty, AForceSync)` = `AckNeedsSync and BarrierNeedsSync`。
+- 确认路径 `TSession.FlushAndAck(AMode)`（thin）：`AckQuery` 真即 `FlushPersist`（强制 Sync）并返 True，否则零 IO 返 False；失败语义与 `FlushPersist` 一致（`ESessionOpFailed` + 恢复建议）。`session.presence.PresenceBarrierNeedsSync(AHasPending, AForceSync)` 为同语义薄别名（presence 无 meta 脏位）。
+- 目录 OwnerOnly 为纯检查（pure，无 IO）：`IsOwnerOnlyMode(AModeBits)` = 低 6 位（group/other，掩码 `$03F` 即八进制 `077`）零位。执行侧仍经既有 `MkdirAll` + 落盘权限，纯检查只作门测与调用前断言，不替代 umask/acl。
+- Fork 许可表（pure，不改复制路径）：`IsForkAdmittedKind(AKind)` 对 23 个稳定 `EK_*` 返 True，未知 kind 返 False（wire 兼容未来 kind 但 fork 不默许携带；真源 `events.jsonl` 复制逻辑本刀不动，谓词仅作调用前/门测断言）。
+
+### 6.6.2 FTS 纯切片（K7；`code888.session.index` 单源，无 SQLite）
+
+- 分词 `FtsTokenize(S)`（pure）：core `text.*` 无词法分词 facade，故用文档化 ASCII 回退——小写归一 + 非 `[a-z0-9]` 切分 + 长度 `< kFtsMinTokenLen(=2)` 丢弃；空串即空数组。core 出分词 facade 后可替换实现，契约（小写/alnum/最小长度）不变。
+- 打分 `FtsScoreBM25Lite(ATermFreq, ADocLen, AAvgLen, ADocCount, ADocFreq)`（pure，无 `Math` 依赖）：BM25-lite 对数无关线性近似（`k1=1.2, b=0.75` 单源常量；`idf=(N-df+0.5)/(df+0.5)`，`lenNorm=1-b+b*dl/avg`，`score=idf*(tf*(k1+1))/(tf+k1*lenNorm)`；非法输入（`tf<=0`/负数/零平均）即 0，不抛）。非完整 BM25（无 `ln`，不断言跨实现可比），仅作召回排序启发。
+- 损坏重建谓词（pure）：`FtsNeedsRebuild(AVersion, AExpectedVersion, AParseOk)` = `(AVersion <> AExpectedVersion) or (not AParseOk)`；`SessionIndexList` 既有“读失败即 `SessionIndexRebuild`”分支与该谓词同真值（旧档无索引自动重建不变）。
+- 召回与定位阈：`kFtsRecallMax = 50`（`FtsCapHits(ATotal)` 上帽）；`kFtsIndexUseThreshold = 100`（`FtsShouldUseIndex(ASessionCount)` = `>= 100` 时走索引路径，否则直扫亦可；阈值仅作调用方选路建议，不改真源）。
+
+### 6.6.3 两遍压缩纯切片（K7；`code888.session.index` 单源，`runtime.compact` 语义不动）
+
+- 策略 `TTwoPassPolicy{KeepLast, MaxHeadChars, PruneTools}` + `DefaultTwoPassPolicy`（`KeepLast=12, MaxHeadChars=0(=不限), PruneTools=True`；与 `runtime.compact` 溢出保留 12 同口径）。
+- 选择 `TwoPassSelect(AMsgCount, AKeepLast)`（pure）：`KeepFrom = max(0, AMsgCount - max(0, AKeepLast))`（头部 `[0,KeepFrom)` 可压，尾部保留；空轨/超量即 0/钳制，不抛）。
+- 装配 `TwoPassAssemble(ASummary, AKept, ADropped)`（pure）：`'summary:<n> chars|kept:<k>|dropped:<d>'` 形审计串（`n` 为摘要字符数；负数钳 0；空摘要仍带计数，不编造内容）。两遍即“先选后装”，本刀不改 `TSession.Compact`/`FoldKeep*` 执行语义。
+
+### 6.6.4 S1 压力与 HeapTrc 门（F4；`TSSEBridge` 不在 session 域）
+
+- `TSSEBridge` 锁竞争面归 `provider.http`，session 域不引桥、不造测试替身（分层：session 落盘仅 `fs+json+git+sync`，禁 `http`）。
+- session 侧压力门为 HeapTrc 零泄漏应力：`tests/session/test_session.lpr` 常驻 `TestS1HeapStress`——默认 `1000` 追加 `× 4` 线程（`CODE888_SESS_STRESS_N` 可调；`<=0` 即回落默认；上限钳 `100000` 防误配），真实 `TSession` 路径（内存轨 + `FlushAndAck` 查询形），终态计数精确 + meta 可解析；`-gh` 构建下 `unfreed` 须为 0（HeapTrc 门由调用方构建旗标触发，测试本体不绑 `-gh`）。
+- `benchmarks/session/bench_session_index.lpr` 本刀不建（非平凡：索引当前与直扫同量级，真分页/mmap 后继见 §6.2.1；建空 bench 即测试剧场）。
+
 ---
 
 本文件作为 session 层稳定契约。后续所有模块契约都必须与此对齐。

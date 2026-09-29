@@ -1,4 +1,6 @@
 # 对标 grok-build 残留差距整改 Plan（可执行）
+> 档案声明：本文件为历史计划档案（只读备查，不是指执行依据）。现行执行单源为 `docs/remediation.md`，进度权威为 `docs/plans/ROADMAP.md`。
+>
 
 > 依据：本机实际代码（2026-09-22 现状）+ `docs/plans/surpass-final.md` FINAL（2026-09-12，18 刀已收口）+ `docs/plans/ROADMAP.md`（模块序权威）+ `docs/module-registry.md` + `docs/nextpas-core-bridge.md` + `AGENTS.md`。
 > 本 Plan 只做 FINAL 之后仍被代码证实的残留差距，不重复 18 刀，不碰 FINAL §5 非目标与触发条件未满足项。

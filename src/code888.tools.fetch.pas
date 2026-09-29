@@ -87,6 +87,44 @@ function FetchGateCheck(const AUrl: string; const ACtx: TToolContext;
   返回的临时接口在 Get 前释放（TInterfacedObject 引用计数），见 K3 门测修。 }
 procedure SetFetchTransportFactory(AFactory: TFetchTransportFactory);
 
+{ K12 close: 域控原子归一 + SSRF DNS 后验 + TTL 缓存 + 溢出分流。
+  纯函数无 IO/网络，fail-closed；DNS 解析由传输面经 core 面完成，此处仅对
+  已解析 IP 做后验。对照 grok-build web_fetch domain.rs/ssrf.rs/cache.rs/overflow.rs。 }
+function FetchNormalizeDomain(const ARaw: string): string;
+function FetchDomainsNormalizeAtomic(const AAllowed, AExcluded: TStringArray;
+  out ANormAllowed, ANormExcluded: TStringArray): Boolean;
+{ 显式本地主机：localhost / 127/8 字面量 / ::1（去括号/尾点/zone；其余 False）。 }
+function FetchIsExplicitLocalHost(const AHost: string): Boolean;
+{ 回环字面量：127/8 或 ::1（含映射形 ::ffff:127.x）；其余 False。 }
+function FetchResolvedIsLoopback(const AIP: string): Boolean;
+{ DNS 后验：字面量快拒 + 解析后验双门；无解析 IP 即拒；allow_local 仅放显式回环。 }
+function FetchDnsPostcheckAllows(const AHost: string;
+  const AResolvedIPs: array of string; AAllowLocal: Boolean): Boolean;
+{ TTL 缓存：仅完整内联文本可缓存，截断/产物永不缓存；时间外置毫秒。 }
+type
+  TFetchCacheEntry = record
+    Url: string;
+    Body: string;
+    InsertedMs: Int64;
+  end;
+  TFetchCache = record
+    Entries: array of TFetchCacheEntry;
+    TTLMs: Int64;
+    MaxEntries: Integer;
+  end;
+const
+  kFetchCacheTTLMs = 60000;
+  kFetchCacheMaxEntries = 32;
+function FetchCacheInit(ATTLSec, AMaxEntries: Integer): TFetchCache;
+function FetchCacheShouldCache(AWasTruncated, AHasArtifact: Boolean): Boolean;
+procedure FetchCachePut(var ACache: TFetchCache; const AUrl, ABody: string;
+  AWasTruncated, AHasArtifact: Boolean; ANowMs: Int64);
+function FetchCacheGet(const ACache: TFetchCache; const AUrl: string;
+  ANowMs: Int64; out ABody: string): Boolean;
+{ 溢出分流：截断或超内联预算即落产物；否则内联。 }
+function FetchOverflowToArtifact(ABodyBytes, AInlineBudget: Integer;
+  AWasTruncated: Boolean): Boolean;
+
 implementation
 
 uses
@@ -333,6 +371,230 @@ begin
   { 旧入口一轮 deprecated 转发（零拷贝投影后走窄主路；语义恒等） }
   LNet := NetCtxFromToolCtx(ACtx);
   Result := ToolFetchUrl(LNet, AInput, AResult);
+end;
+
+{ ---- K12 close 纯函数 ---- }
+
+function FetchNormalizeDomain(const ARaw: string): string;
+var
+  S: string;
+begin
+  S := Trim(ARaw);
+  while (System.Length(S) > 0) and (S[System.Length(S)] = '/') do
+    SetLength(S, System.Length(S) - 1);
+  while (System.Length(S) > 0) and (S[System.Length(S)] = '.') do
+    SetLength(S, System.Length(S) - 1);
+  S := Trim(S);
+  if (System.Length(S) > 4) and (Copy(S, 1, 4) = 'www.') then
+    S := Copy(S, 5, System.Length(S) - 4)
+  else if (System.Length(S) > 4) and (Copy(LowerCase(S), 1, 4) = 'www.') then
+    S := Copy(S, 5, System.Length(S) - 4);
+  Result := LowerCase(S);
+end;
+
+function FetchDomainsNormalizeAtomic(const AAllowed, AExcluded: TStringArray;
+  out ANormAllowed, ANormExcluded: TStringArray): Boolean;
+var
+  I: Integer;
+  N: string;
+begin
+  ANormAllowed := nil;
+  ANormExcluded := nil;
+  for I := 0 to High(AAllowed) do
+  begin
+    if Trim(AAllowed[I]) = '' then
+      Continue;
+    N := FetchNormalizeDomain(AAllowed[I]);
+    if N = '' then
+      Exit(False);
+    SetLength(ANormAllowed, System.Length(ANormAllowed) + 1);
+    ANormAllowed[High(ANormAllowed)] := N;
+  end;
+  for I := 0 to High(AExcluded) do
+  begin
+    if Trim(AExcluded[I]) = '' then
+      Continue;
+    N := FetchNormalizeDomain(AExcluded[I]);
+    if N = '' then
+      Exit(False);
+    SetLength(ANormExcluded, System.Length(ANormExcluded) + 1);
+    ANormExcluded[High(ANormExcluded)] := N;
+  end;
+  Result := True;
+end;
+
+function StripBrackets(const S: string): string;
+begin
+  if (System.Length(S) >= 2) and (S[1] = '[') and
+    (S[System.Length(S)] = ']') then
+    Result := Copy(S, 2, System.Length(S) - 2)
+  else
+    Result := S;
+end;
+
+function FetchIsExplicitLocalHost(const AHost: string): Boolean;
+var
+  H, T: string;
+  P: Integer;
+  V: Int64;
+begin
+  H := LowerCase(Trim(AHost));
+  while (System.Length(H) > 0) and (H[System.Length(H)] = '.') do
+    SetLength(H, System.Length(H) - 1);
+  H := StripBrackets(Trim(H));
+  P := Pos('%', H);
+  if P > 0 then
+    H := Copy(H, 1, P - 1);
+  if H = 'localhost' then
+    Exit(True);
+  if Copy(H, 1, 4) = '127.' then
+  begin
+    T := Copy(H, 5, System.Length(H));
+    if (T <> '') and TryStrToInt(T, V) then
+    begin
+      if (V < 0) or (V > 255) then
+      begin
+        { 127.x 仅首段判定不够时仍走字面量内网门；此处显式主机要求 127/8 前缀即真 }
+      end;
+      Exit(True);
+    end;
+    if Pos('.', T) > 0 then
+      Exit(True);
+    Exit(False);
+  end;
+  if (H = '::1') or (H = '::ffff:127.0.0.1') then
+    Exit(True);
+  Result := False;
+end;
+
+function FetchResolvedIsLoopback(const AIP: string): Boolean;
+var
+  H: string;
+begin
+  H := LowerCase(Trim(StripBrackets(Trim(AIP))));
+  if Copy(H, 1, 4) = '127.' then
+    Exit(True);
+  if (H = '::1') or (H = '::ffff:127.0.0.1') then
+    Exit(True);
+  Result := False;
+end;
+
+function FetchDnsPostcheckAllows(const AHost: string;
+  const AResolvedIPs: array of string; AAllowLocal: Boolean): Boolean;
+var
+  I: Integer;
+  H: string;
+begin
+  H := Trim(AHost);
+  if H = '' then
+    Exit(False);
+  if NetHostIsLiteralIntranet(H) then
+  begin
+    if not (AAllowLocal and FetchIsExplicitLocalHost(H)) then
+      Exit(False);
+    { 字面量显式回环仍须过解析后验：私网 IP 永不经旗放行。 }
+  end
+  else if System.Length(AResolvedIPs) = 0 then
+    Exit(False);
+  for I := 0 to High(AResolvedIPs) do
+  begin
+    if Trim(AResolvedIPs[I]) = '' then
+      Exit(False);
+    if NetHostIsLiteralIntranet(Trim(AResolvedIPs[I])) then
+    begin
+      if not AAllowLocal then
+        Exit(False);
+      if not FetchIsExplicitLocalHost(H) then
+        Exit(False);
+      if not FetchResolvedIsLoopback(Trim(AResolvedIPs[I])) then
+        Exit(False);
+    end;
+  end;
+  Result := True;
+end;
+
+function FetchCacheInit(ATTLSec, AMaxEntries: Integer): TFetchCache;
+begin
+  Result.Entries := nil;
+  if ATTLSec <= 0 then
+    Result.TTLMs := kFetchCacheTTLMs
+  else
+    Result.TTLMs := Int64(ATTLSec) * 1000;
+  if AMaxEntries <= 0 then
+    Result.MaxEntries := kFetchCacheMaxEntries
+  else
+    Result.MaxEntries := AMaxEntries;
+end;
+
+function FetchCacheShouldCache(AWasTruncated, AHasArtifact: Boolean): Boolean;
+begin
+  Result := (not AWasTruncated) and (not AHasArtifact);
+end;
+
+procedure FetchCachePut(var ACache: TFetchCache; const AUrl, ABody: string;
+  AWasTruncated, AHasArtifact: Boolean; ANowMs: Int64);
+var
+  I, Oldest: Integer;
+begin
+  if Trim(AUrl) = '' then
+    Exit;
+  if not FetchCacheShouldCache(AWasTruncated, AHasArtifact) then
+    Exit;
+  for I := 0 to High(ACache.Entries) do
+    if ACache.Entries[I].Url = AUrl then
+    begin
+      ACache.Entries[I].Body := ABody;
+      ACache.Entries[I].InsertedMs := ANowMs;
+      Exit;
+    end;
+  if (ACache.MaxEntries > 0) and
+    (System.Length(ACache.Entries) >= ACache.MaxEntries) then
+  begin
+    Oldest := 0;
+    for I := 1 to High(ACache.Entries) do
+      if ACache.Entries[I].InsertedMs < ACache.Entries[Oldest].InsertedMs then
+        Oldest := I;
+    ACache.Entries[Oldest].Url := AUrl;
+    ACache.Entries[Oldest].Body := ABody;
+    ACache.Entries[Oldest].InsertedMs := ANowMs;
+    Exit;
+  end;
+  SetLength(ACache.Entries, System.Length(ACache.Entries) + 1);
+  ACache.Entries[High(ACache.Entries)].Url := AUrl;
+  ACache.Entries[High(ACache.Entries)].Body := ABody;
+  ACache.Entries[High(ACache.Entries)].InsertedMs := ANowMs;
+end;
+
+function FetchCacheGet(const ACache: TFetchCache; const AUrl: string;
+  ANowMs: Int64; out ABody: string): Boolean;
+var
+  I: Integer;
+begin
+  ABody := '';
+  if Trim(AUrl) = '' then
+    Exit(False);
+  for I := 0 to High(ACache.Entries) do
+    if ACache.Entries[I].Url = AUrl then
+    begin
+      if (ANowMs - ACache.Entries[I].InsertedMs < ACache.TTLMs) and
+        (ANowMs >= ACache.Entries[I].InsertedMs) then
+      begin
+        ABody := ACache.Entries[I].Body;
+        Exit(True);
+      end;
+      Exit(False);
+    end;
+  Result := False;
+end;
+
+function FetchOverflowToArtifact(ABodyBytes, AInlineBudget: Integer;
+  AWasTruncated: Boolean): Boolean;
+begin
+  if AWasTruncated then
+    Exit(True);
+  if AInlineBudget <= 0 then
+    AInlineBudget := MAX_TOOL_OUTPUT_BYTES;
+  Result := ABodyBytes > AInlineBudget;
 end;
 
 end.

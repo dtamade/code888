@@ -53,6 +53,9 @@ uses
   code888.tui.sessiontree,
   code888.tui.foldpersist,
   code888.tui.session.clipboard,
+  code888.tui.session.view.permission,
+  code888.tui.session.view.plan,
+  code888.tui.session.view.question,
   code888.tui.statusproc,
   code888.tui.review,
   tuitest.fakeport,
@@ -7389,6 +7392,44 @@ begin
   Sess.Free;
 end;
 
+{ K4 close: TUI 三视图 view-model（permission/plan/question 薄装配 + consent 门）。 }
+procedure TestK4PermView;
+var
+  M: TPermViewModel;
+begin
+  M := MakePermViewModel('Exec', 'rm -rf /tmp', True, True, True);
+  CheckEqual('确认 · Exec', PermViewTitle(M), 'perm title');
+  CheckTrue(PermViewLegible(M), 'perm legible');
+  CheckTrue(PermViewCanAccept(M), 'perm accepts when all true');
+  M.LegiblePainted := False;
+  CheckFalse(PermViewCanAccept(M), 'perm illegible never accepts');
+  M := MakePermViewModel('Exec', '', True, True, True);
+  CheckFalse(PermViewLegible(M), 'empty reason illegible');
+end;
+
+procedure TestK4PlanView;
+var
+  M: TPlanViewModel;
+begin
+  M := MakePlanViewModel('plan', 'step1', True, True, True);
+  CheckTrue(PlanViewLegible(M), 'plan legible');
+  CheckTrue(PlanViewCanAccept(M), 'plan accepts');
+  M.NeedConfirm := False;
+  CheckFalse(PlanViewCanAccept(M), 'plan no-confirm needs no accept');
+end;
+
+procedure TestK4QuestionView;
+var
+  M: TQuestionViewModel;
+begin
+  M := MakeQuestionViewModel('q', 'pick one', 2, 1, True, True, True);
+  CheckTrue(QuestionViewSelectionOk(M), 'selection in range');
+  CheckTrue(QuestionViewCanAccept(M), 'question accepts');
+  M.Selected := 5;
+  CheckFalse(QuestionViewSelectionOk(M), 'selection out of range');
+  CheckFalse(QuestionViewCanAccept(M), 'bad selection never accepts');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -7541,6 +7582,9 @@ begin
   T.Test('review restore ok (t15)', @TestReviewRestoreOk);
   T.Test('review restore fail (t15)', @TestReviewRestoreFail);
   T.Test('review session accept memory (t15)', @TestReviewSessionAccept);
+  T.Test('K4 perm view', @TestK4PermView);
+  T.Test('K4 plan view', @TestK4PlanView);
+  T.Test('K4 question view', @TestK4QuestionView);
 
   if not T.Run then
     Halt(1);

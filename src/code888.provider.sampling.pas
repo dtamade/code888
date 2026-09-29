@@ -43,6 +43,32 @@ function SamplingPolicyNames: specialize TArray<string>;
 function SamplingEffectiveOptions(const APolicyName: string;
   const ABase: TCompletionOptions): TCompletionOptions;
 
+{ ── K10 layered sampling contract ─────────────────────────────────────
+  Pascal sync adaptation ruling: request_compression DEFER (sync path keeps
+  full request, no incremental streaming compression), prewarm ADOPT (warm
+  connection before first token). Retry top clamps max retries; jitter is
+  deterministic 10pct integer math (no floats); doom state is per-attempt
+  value isolation (record copy, no shared counter); server Retry-After is
+  passed through with 10s cap. Pure, no IO. }
+type
+  TSamplingLayer = (slRequest, slCompression, slPrewarm);
+  TAdaptRuling = (arAdopt, arDefer);
+
+function SamplingLayerRuling(ALayer: TSamplingLayer): TAdaptRuling;
+function SamplingRequestCompressionRuling: TAdaptRuling;
+function SamplingPrewarmRuling: TAdaptRuling;
+function AdaptRulingToStr(ARuling: TAdaptRuling): string;
+function SamplingLayerToStr(ALayer: TSamplingLayer): string;
+{ Retry top: negative clamps to 0. }
+function SamplingRetryTop(AMaxRetries: Integer): Integer;
+{ Deterministic jitter: base +/-10pct hashed by attempt (no floats). }
+function SamplingJitterMs(ABaseMs: Int64; AAttempt: Integer): Int64;
+{ Doom per-attempt isolation: value copy (mutating result never touches base). }
+function SamplingDoomIsolated(const ABase: TCompletionOptions;
+  AAttempt: Integer): TCompletionOptions;
+{ Server signal passthrough: <0 stays -1 (no signal), else capped at 10s. }
+function SamplingServerSignal(ARetryAfterMs: Int64): Int64;
+
 implementation
 
 { EInvalidArgument 经 nextpas.core.base（interface 段已引，无它依赖）。 }
@@ -160,6 +186,86 @@ begin
   P := NewSamplingPolicy(APolicyName);
   Result := ABase;
   P.Apply(Result);
+end;
+
+function SamplingLayerRuling(ALayer: TSamplingLayer): TAdaptRuling;
+begin
+  case ALayer of
+    slPrewarm: Result := arAdopt;
+  else
+    Result := arDefer;
+  end;
+end;
+
+function SamplingRequestCompressionRuling: TAdaptRuling;
+begin
+  Result := arDefer;
+end;
+
+function SamplingPrewarmRuling: TAdaptRuling;
+begin
+  Result := arAdopt;
+end;
+
+function AdaptRulingToStr(ARuling: TAdaptRuling): string;
+begin
+  if ARuling = arAdopt then
+    Result := 'adopt'
+  else
+    Result := 'defer';
+end;
+
+function SamplingLayerToStr(ALayer: TSamplingLayer): string;
+begin
+  case ALayer of
+    slRequest: Result := 'request';
+    slCompression: Result := 'request_compression';
+  else
+    Result := 'prewarm';
+  end;
+end;
+
+function SamplingRetryTop(AMaxRetries: Integer): Integer;
+begin
+  if AMaxRetries < 0 then
+    Result := 0
+  else
+    Result := AMaxRetries;
+end;
+
+function SamplingJitterMs(ABaseMs: Int64; AAttempt: Integer): Int64;
+var
+  Delta, RangeSpan: Int64;
+  U: QWord;
+begin
+  if ABaseMs <= 0 then
+    Exit(ABaseMs);
+  if AAttempt < 0 then
+    AAttempt := 0;
+  Delta := ABaseMs div 10;
+  RangeSpan := Delta * 2 + 1;
+  U := QWord(AAttempt) * QWord(2654435761) xor QWord(ABaseMs) *
+    QWord(6364136223846793005);
+  Result := ABaseMs - Delta + Int64(U mod QWord(RangeSpan));
+  if Result < 0 then
+    Result := 0;
+end;
+
+function SamplingDoomIsolated(const ABase: TCompletionOptions;
+  AAttempt: Integer): TCompletionOptions;
+begin
+  if AAttempt < 0 then
+    AAttempt := 0;
+  Result := ABase;
+end;
+
+function SamplingServerSignal(ARetryAfterMs: Int64): Int64;
+begin
+  if ARetryAfterMs < 0 then
+    Exit(-1);
+  if ARetryAfterMs > 10000 then
+    Exit(10000);
+  Result := ARetryAfterMs;
 end;
 
 end.

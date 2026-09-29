@@ -28,6 +28,20 @@ function CrashDumpText(const AClassName, AMessage, ATs: string): string;
 function CrashDumpPath(const ABase, AId: string): string;
 { 落盘（False=base 非法/不可写，不抛；True 即路径有效） }
 function CrashDumpWrite(const ABase, AId, AText: string): Boolean;
+{ K17 通知类型化（grok ToolNotification 最小义：类型枚举 + send_* 锁步）。
+  枚举冻结：tnProgress/tnTerminal/tnLog/tnError/tnCancelled 五值；
+  发送端五面（SendProgress/SendTerminal/SendLog/SendError/SendCancelled）
+  与枚举一一锁步（DiagNotificationSendFaces 长度恒 = 5，见门测锁步断言）。
+  wire 不变：本单元只出纯文本行，不做传输。 }
+type
+  TDiagNotificationKind = (tnProgress, tnTerminal, tnLog, tnError, tnCancelled);
+
+function DiagNotificationToStr(AKind: TDiagNotificationKind): string;
+function TryStrToDiagNotification(const S: string; out AKind: TDiagNotificationKind): Boolean;
+{ 发送面清单（五面，与枚举同序；改枚举必须同步改本清单，否则锁步门测即红） }
+function DiagNotificationSendFaces: string;
+{ 通知行（纯函数：kind=xxx + message；message 为空即 ''，不抛） }
+function DiagNotificationLine(AKind: TDiagNotificationKind; const AMessage: string): string;
 { 诊断快照（版本行 + 已登记模块错误码面清单；纯文本，多行） }
 function DiagSnapshot: string;
 
@@ -85,14 +99,53 @@ begin
   Result := True;
 end;
 
+function DiagNotificationToStr(AKind: TDiagNotificationKind): string;
+begin
+  case AKind of
+    tnProgress: Result := 'progress';
+    tnTerminal: Result := 'terminal';
+    tnLog: Result := 'log';
+    tnError: Result := 'error';
+    tnCancelled: Result := 'cancelled';
+  end;
+end;
+
+function TryStrToDiagNotification(const S: string; out AKind: TDiagNotificationKind): Boolean;
+begin
+  Result := True;
+  if S = 'progress' then AKind := tnProgress
+  else if S = 'terminal' then AKind := tnTerminal
+  else if S = 'log' then AKind := tnLog
+  else if S = 'error' then AKind := tnError
+  else if S = 'cancelled' then AKind := tnCancelled
+  else Result := False;
+end;
+
+function DiagNotificationSendFaces: string;
+begin
+  Result := 'SendProgress,SendTerminal,SendLog,SendError,SendCancelled';
+end;
+
+function DiagNotificationLine(AKind: TDiagNotificationKind; const AMessage: string): string;
+begin
+  if AMessage = '' then
+    Result := ''
+  else
+    Result := 'kind=' + DiagNotificationToStr(AKind) + ' message=' + AMessage;
+end;
+
 function DiagSnapshot: string;
 begin
-  { 错误码可查面：各模块 LastError/分类码入口清单（wire 不变，只汇清单） }
+  { 错误码可查面：各模块 LastError/分类码入口清单（wire 不变，只汇清单；
+    K17：全模块覆盖——hooks 门错误 + turn 机内错误 + session 相位面 + 既有四面） }
   Result := Code888VersionLine + #10 +
     'errors: tui=TRuntimeBridge.LastErrorCode/Text' + #10 +
     'errors: tools=TToolResult.Error(阶段前缀)' + #10 +
     'errors: runtime=ESessionOpFailed/ERuntimeError(具名)' + #10 +
     'errors: server=JSON-RPC error object(code/message)' + #10 +
+    'errors: hooks=THookRegistry.GateLastError(门裁决)' + #10 +
+    'errors: turn=TTurnRunner.LastError(机内兜底)' + #10 +
+    'errors: session=TSessionEventPhase(ClassifySessionEventPhase)' + #10 +
     'crashdir: <base>/crashes/<id>.txt' + #10 +
     'otel: not implemented (K6.6 documents, no agent)';
 end;

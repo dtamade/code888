@@ -118,6 +118,27 @@ begin
   CheckEqual('0.2.0', CODE888_PERMISSION_DEPRECATION_DUE, 'perm due 0.2.0');
 end;
 
+procedure TestMcpBackoffPins;
+begin
+  { K3: MCP 不可达退避阈值 pin（锚 grok-build 60s cooldown / 600s lease）；
+    改值先改 pin（version CONTRACT §5） }
+  CheckTrue(CODE888_MCP_COOLDOWN_MS = 60000, 'mcp cooldown 60s');
+  CheckTrue(CODE888_MCP_LEASE_MS = 600000, 'mcp lease 600s');
+  CheckTrue(CODE888_MCP_COOLDOWN_MS < CODE888_MCP_LEASE_MS, 'cooldown < lease');
+end;
+
+procedure TestMcpIconPins;
+begin
+  { K3: MCP 图标摄取配额 pin（锚 grok-build 8 图/每图 64KB/总量 512KB）；
+    改值先改 pin（version CONTRACT §5） }
+  CheckTrue(CODE888_MCP_ICON_MAX_COUNT = 8, 'mcp icons 8');
+  CheckTrue(CODE888_MCP_ICON_MAX_BYTES = 64 * 1024, 'mcp icon 64KB');
+  CheckTrue(CODE888_MCP_ICON_TOTAL_MAX_BYTES = 512 * 1024, 'mcp icons total 512KB');
+  CheckTrue(CODE888_MCP_ICON_TOTAL_MAX_BYTES =
+    CODE888_MCP_ICON_MAX_COUNT * CODE888_MCP_ICON_MAX_BYTES,
+    'total = count * per-icon');
+end;
+
 procedure TestThemeModal;
 begin
   CheckTrue(CODE888_TUI_THEME_EPS = 1e-9, 'theme eps');
@@ -125,6 +146,19 @@ begin
   CheckTrue(CODE888_TUI_MODAL_ACT_COUNT = 7, 'modal actions 7');
   CheckEqual('┌', CODE888_TUI_MERMAID_FRAME_TL, 'frame TL');
   CheckEqual('─', CODE888_TUI_MERMAID_FRAME_H, 'frame H');
+end;
+
+procedure TestWorkflowQuantPins;
+begin
+  { K11 常量护栏 pin（锚 grok MAX_WORKFLOW_PHASES=64/MAX_HOST_CALLS=10000；
+    MAX_PARALLEL 收敛 8=team/jobs/sched 上限；改值先改 pin） }
+  CheckTrue(CODE888_WORKFLOW_MAX_PHASES = 64, 'workflow phases 64');
+  CheckTrue(CODE888_WORKFLOW_MAX_PARALLEL = 8, 'workflow parallel 8');
+  CheckTrue(CODE888_WORKFLOW_MAX_HOST_CALLS = 10000, 'workflow host 10000');
+  CheckTrue(CODE888_WORKFLOW_JOURNAL_MAX_BYTES = Int64(64) * 1024 * 1024, 'journal 64MiB');
+  { K14 rollout/吞吐 pin（默认关零视觉变化；吞吐 ≤2000µs） }
+  CheckTrue(CODE888_TUI_QUANT_ROLLOUT = 0, 'quant rollout off');
+  CheckTrue(CODE888_TUI_QUANT_THROUGHPUT_MAX_US = 2000, 'quant throughput 2000us');
 end;
 
 var
@@ -143,6 +177,9 @@ begin
   T.Test('token divisors', @TestTokenDivisors);
   T.Test('provider server', @TestProviderServer);
   T.Test('permission deprecation due', @TestPermissionDeprecationDue);
+  T.Test('mcp backoff pins', @TestMcpBackoffPins);
+  T.Test('mcp icon pins', @TestMcpIconPins);
   T.Test('theme modal', @TestThemeModal);
+  T.Test('workflow quant pins', @TestWorkflowQuantPins);
   if not T.Run then Halt(1);
 end.

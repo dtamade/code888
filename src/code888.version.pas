@@ -58,6 +58,16 @@ const
   CODE888_IDE_INJECT_MAX_ITEMS = 64;
   CODE888_LLM_RETRY_CAP_MS = 10000;
   CODE888_SSE_ERR_BODY_CAP = 1048576;
+  // K3 MCP 生产级：不可达退避（锚 grok-build xai-grok-mcp：60s cooldown / 600s lease；
+  // 改值先改 pin，见 version CONTRACT §5；语义见 tools.mcp McpNoteUnreachable/McpCoolingDown）
+  CODE888_MCP_COOLDOWN_MS = 60000;
+  CODE888_MCP_LEASE_MS = 600000;
+  // K3 MCP 生产级：图标摄取配额（锚 grok-build xai-grok-mcp owned_clients/icon：
+  // 8 图/每图 64KB/总量 512KB；改值先改 pin，见 version CONTRACT §5；
+  // 语义见 tools.mcp McpCheckIconQuota）
+  CODE888_MCP_ICON_MAX_COUNT = 8;
+  CODE888_MCP_ICON_MAX_BYTES = 64 * 1024;
+  CODE888_MCP_ICON_TOTAL_MAX_BYTES = 512 * 1024;
   CODE888_SSE_ERR_SETTLE_MS = 5000;
   // SSE idle 看门狗：超此毫秒无块即终端错误（缺省；总 10min 上限内，防滴流挂死）
   CODE888_SSE_IDLE_TIMEOUT_MS = 120000;
@@ -229,6 +239,18 @@ const
   CODE888_TUI_MERMAID_FRAME_BR = '┘';
   CODE888_TUI_MERMAID_FRAME_H = '─';
   CODE888_TUI_MERMAID_FRAME_V = '│';
+  // K11 workflow 常量护栏单源（锚 grok xai-workflow：MAX_WORKFLOW_PHASES=64 /
+  // MAX_HOST_CALLS=10000；MAX_PARALLEL 收敛为 8=team/jobs/sched agent 上限，
+  // 拒 grok 1024——Pascal 每 agent 一 OS 线程，50 即 50 线程起步；
+  // 改值先改 pin，见 version CONTRACT §5）
+  CODE888_WORKFLOW_MAX_PHASES = 64;
+  CODE888_WORKFLOW_MAX_PARALLEL = 8;
+  CODE888_WORKFLOW_MAX_HOST_CALLS = 10000;
+  CODE888_WORKFLOW_JOURNAL_MAX_BYTES = Int64(64) * 1024 * 1024;
+  // K14 主题量化 rollout 单源（0=关=既有视觉不变，1=开；弱终端才量化；
+  // 改值先改 pin，见 version CONTRACT §5）
+  CODE888_TUI_QUANT_ROLLOUT = 0;
+  CODE888_TUI_QUANT_THROUGHPUT_MAX_US = 2000;
 
 function Code888VersionLine: string;
 

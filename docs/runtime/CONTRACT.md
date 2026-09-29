@@ -365,6 +365,44 @@ function GetState: SessionSnapshot;
   旧门面名为落地记录。`Bridge*` 垫片已删除；`deprecated` 垫片保留一轮
   （`REMOVAL_IN next-round`），调用方迁完即删。
 
+### 3.9 Workflow 编排域（K11，默认关）
+
+> 裁决见 [`workflow-script-ruling.md`](workflow-script-ruling.md)（取拒脚本
+> DSL=数据驱动编排；三仓对照强制已写）。对照 grok-build
+> `crates/codegen/xai-workflow`（借 journal/host/parallel/pause/validate/护栏，
+> 拒 Rhai 引擎）+ codex（借无脚本装配）+ opencode（借分级思想，拒 fiber 调度）。
+
+- **开关**：`WorkflowEnabled=False` 默认关（`SetWorkflowEnabled` 显式开）；
+  关时 workflow 面不可装配，老 jobs/subagent 路零行为变化（D32 不退化）。
+- **确定性子集**：编排即数据（`TWorkflowMeta{Name,Description,Phases[]}`），
+  无解释器、无 wall-clock；`WorkflowValidateMeta/ScriptText` 先行（禁
+  `eval/sleep/exit/timestamp` 等价物 + `now(/gettick/datetime/wall-clock`）。
+- **host 请求通道**（CONTRACT 名冻结，`WorkflowHostKindToStr` 单源）：
+  `SpawnAgent/ReserveAgentCalls/Phase/Log/Telemetry/BudgetQuery/
+  RenderTemplate/ScratchFile/GitDiffSince`（`ScratchFile` 含写读，
+  `ReleaseAgentCalls` 为 Reserve 配对内部种）。
+- **parallel() 预算预留**：`ParallelSpawn` 先 `ReserveAgentCalls(N)` 再逐个
+  `SpawnAgent`；N=0 空转 True，N>`CODE888_WORKFLOW_MAX_PARALLEL` 拒；
+  任一失败即 False（已 Reserve 不自动释放，显式 `ReleaseAgentCalls`）。
+- **journal**（`TWorkflowJournal` 锁守卫内存 + 调用方 `AppendEvent` 落轨）：
+  条目 `seq/kind/hash/value`（`hash=Fnv1a64Hex(kind+value)`）；
+  `Record`（超 `CODE888_WORKFLOW_JOURNAL_MAX_BYTES=64MiB` 拒）、
+  `Replay`（seq 越界/kind 失配/hash 失配即 False=分叉）、
+  `Covers`（jobs 落轨 `job_started/finished` + 8 通道 + pause 种即 True）、
+  `Prune(keep)`（仅留尾部，seq 重编，返回裁掉数）。
+  落轨载荷 `WorkflowJournalToEventPayload`（`kind=workflow_journal`）。
+- **pause/await_user**：`Pause(kind,msg)/AwaitUser(msg)` 置位 + 落 `pause` 条；
+  置位期间全部 host 调用拒（False）；`Resume` 清位。
+- **常量护栏**（单源 `code888.version`）：`CODE888_WORKFLOW_MAX_PHASES=64` /
+  `CODE888_WORKFLOW_MAX_PARALLEL=8`（=team/jobs/sched agent 上限，拒 grok
+  1024）/ `CODE888_WORKFLOW_MAX_HOST_CALLS=10000` / journal 64MiB。
+  超帽一律 False（fail-closed 具名，`WorkflowValidateMeta` 先行拒 Phase 数）。
+- **Jobs 兼容**：`TJobRegistry` 落轨 `job_started/finished` 即 journal 条目
+  （`JobJournalCovers` 认领，执行语义零改，D32）；workflow 超 800 行才拆
+  host/journal/run（当前单文件，不拆）。
+- 门测：`tests/runtime/test_workflow.lpr`（开关默认关 + 通道名 + validate 禁令 +
+  journal record/replay/covers/prune + parallel 预留 + pause + 三护栏 + jobs 认领）。
+
 ## 4. 与 Session 交界（D21）
 
 | 职责 | runtime | session |
@@ -445,6 +483,7 @@ function GetState: SessionSnapshot;
 | [../protocol/CONTRACT.md](../protocol/CONTRACT.md) | Message / Event / D20 |
 | [../provider/CONTRACT.md](../provider/CONTRACT.md) | TLLMProvider / D18 |
 | [../design-conventions.md](../design-conventions.md) | D1、D21 |
+| [workflow-script-ruling.md](workflow-script-ruling.md) | K11 脚本三选一裁决（拒脚本 DSL） |
 
 ---
 

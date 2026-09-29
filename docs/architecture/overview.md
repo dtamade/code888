@@ -99,28 +99,26 @@ protocol / version / shared（零 code888 依赖）
 4. 通用缺口 **反哺 core**  
 5. 对照仓（codex/opencode/grok-build）**不是**依赖；**是**关键设计必对照对象  
 
-## 4. 模块一览（2026-08 基线）
+## 4. 模块一览（状态见 ROADMAP §1.3；门测数见 ROADMAP §8，本表不复制数字）
 
-状态：**DONE** · **NEXT** · QUEUED · 增量（详见 [`ROADMAP.md`](../plans/ROADMAP.md) §1.3）；门测数见 [`testing.md`](../testing.md)。
+状态口径：**DONE**（详见 [`ROADMAP.md`](../plans/ROADMAP.md) §1.3）；门测数见 [`ROADMAP.md`](../plans/ROADMAP.md) §8。
 
 | 模块 | 平面 | 状态 | 门测 |
 |------|------|------|-----:|
-| protocol | Protocol | **DONE** | 50 |
-| session | 中间 | **DONE** | 36 |
-| provider | 中间 | **DONE（D28）** | 60 |
-| workspace/permission | 中间 | **DONE** | 60 |
-| workspace/git | 中间 | Status DONE / Diff·Log 占位 | 19 |
-| workspace（父编排层） | 中间 | **DONE** | 50 |
-| workspace/worktree | 中间 | **DONE（S1–S38）** | 49 |
-| tools | 中间 | **DONE（S1–S10）** | 38 |
-| runtime | Runtime | 增量（S11–S16） | — |
-| config | 中间 | **DONE（S1–S4）** | 17 |
-| hooks | 中间 | 增量（S1–S3） | 19 |
-| cli | Surface | 增量 | — |
-| server | Surface | **DONE（S1–S14）** | 52* |
-| tui | Surface | 状态见 ROADMAP §1.3 M13（S1–S44 全 DONE） | 见 §8 |
-
-\* server = rpc 9 + transport 7 + agent 29 + daemon 7（历史计数）。套件/条目数以 [`plans/ROADMAP.md`](../plans/ROADMAP.md) §8 为唯一记录。
+| protocol | Protocol | **DONE** | 见 §8 |
+| session | 中间 | **DONE** | 见 §8 |
+| provider | 中间 | **DONE（D28）** | 见 §8 |
+| workspace/permission | 中间 | **DONE** | 见 §8 |
+| workspace/git | 中间 | **DONE** | 见 §8 |
+| workspace（父编排层） | 中间 | **DONE** | 见 §8 |
+| workspace/worktree | 中间 | **DONE（S1–S38）** | 见 §8 |
+| tools | 中间 | **DONE（S1–S12）** | 见 §8 |
+| runtime | Runtime | **DONE（S11–S16）** | 见 §8 |
+| config | 中间 | **DONE（S1–S6）** | 见 §8 |
+| hooks | 中间 | **DONE（S1–S5 + 外部执行器）** | 见 §8 |
+| cli | Surface | **DONE** | 见 §8 |
+| server | Surface | **DONE（S1–S16）** | 见 §8 |
+| tui | Surface | 状态见 ROADMAP §1.3 M13 | 见 §8 |
 
 ## 5. 相关
 

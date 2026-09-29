@@ -4,6 +4,8 @@ program test_config;
 
 uses
   nextpas.core.base,
+  nextpas.core.bytes.ops,
+  nextpas.core.crypto.ed25519,
   nextpas.core.fs,
   nextpas.core.os.env,
   nextpas.core.path,
@@ -740,6 +742,120 @@ begin
   end;
 end;
 
+{ K5 close: 签名门（坏签恒拒；无签按 Require/Allow 两阶段）。 }
+procedure TestK5SigGate;
+var
+  R: TConfigSigRequirements;
+begin
+  R := DefaultConfigSigRequirements;
+  CheckTrue(ConfigSigGate(R, False, False), 'migration unsigned passes');
+  CheckTrue(ConfigSigGate(R, True, True), 'valid sig passes');
+  CheckFalse(ConfigSigGate(R, True, False), 'bad sig never passes');
+  R.RequireSigned := True;
+  R.AllowUnsigned := False;
+  CheckFalse(ConfigSigGate(R, False, False), 'required unsigned fails closed');
+  CheckTrue(ConfigSigGate(R, True, True), 'required valid passes');
+  CheckFalse(ConfigSigGate(R, True, False), 'required bad fails');
+end;
+
+{ K5 close: Ed25519 验签（core 单源；长度错即 False；往返真/篡改假）。 }
+procedure TestK5SigVerify;
+var
+  Priv, Pub, Msg, Sig, Bad: TBytes;
+begin
+  CheckFalse(ConfigSigVerify(nil, StringToBytes('m'), StringToBytes('s')), 'empty key fails');
+  SetLength(Priv, 32);
+  FillChar(Priv[0], 32, 1);
+  Pub := Ed25519PublicKeyFromPrivate(Priv);
+  Msg := StringToBytes('code888-config');
+  CheckTrue(Ed25519Sign(Priv, Msg, Sig), 'core sign ok');
+  CheckTrue(ConfigSigVerify(Pub, Msg, Sig), 'roundtrip verifies');
+  Bad := Copy(Sig, 0, System.Length(Sig));
+  Bad[0] := Byte(Bad[0] xor $FF);
+  CheckFalse(ConfigSigVerify(Pub, Msg, Bad), 'tampered fails closed');
+end;
+
+{ K5 close: semver 比较（坏版本 False fail-closed）。 }
+procedure TestK5SemVer;
+var
+  C: Integer;
+begin
+  CheckTrue(ConfigSemVerCompare('1.8.0', '1.7.0', C) and (C > 0), 'newer greater');
+  CheckTrue(ConfigSemVerCompare('1.7.0', '1.7.0', C) and (C = 0), 'equal zero');
+  CheckTrue(ConfigSemVerCompare('1.7.0', '1.8.0', C) and (C < 0), 'older less');
+  CheckFalse(ConfigSemVerCompare('oops', '1.0.0', C), 'bad left fails');
+  CheckFalse(ConfigSemVerCompare('1.0.0', '', C), 'empty right fails');
+end;
+
+{ K5 close: version_overrides（版本门 + 升序覆盖 + 剥离键 + 坏条整批失败）。 }
+procedure TestK5VersionOverrides;
+var
+  BaseK, BaseV, OutK, OutV: TStringArray;
+  O: array of TVersionOverride;
+begin
+  BaseK := TStringArray.Create('agent.max_rounds');
+  BaseV := TStringArray.Create('5');
+  SetLength(O, 2);
+  O[0].MinVersion := '1.7.0';
+  O[0].MaxVersion := '';
+  O[0].Key := 'agent.max_rounds';
+  O[0].Value := '7';
+  O[1].MinVersion := '1.8.0';
+  O[1].MaxVersion := '';
+  O[1].Key := 'agent.max_rounds';
+  O[1].Value := '9';
+  CheckTrue(ApplyVersionOverrides('1.8.0', BaseK, BaseV, O, OutK, OutV), 'apply ok');
+  CheckEqual('9', OutV[0], 'ascending min wins');
+  CheckTrue(ApplyVersionOverrides('1.7.0', BaseK, BaseV, O, OutK, OutV), 'old applies first only');
+  CheckEqual('7', OutV[0], 'old value');
+  O[1].Key := 'version_overrides';
+  CheckTrue(ApplyVersionOverrides('1.8.0', BaseK, BaseV, O, OutK, OutV), 'strip key skipped');
+  CheckEqual('7', OutV[0], 'strip keeps base patch');
+  O[0].MinVersion := 'oops';
+  CheckFalse(ApplyVersionOverrides('1.8.0', BaseK, BaseV, O, OutK, OutV), 'bad semver fails batch');
+end;
+
+{ K5 close: 坏层 warn 跳过（显式失败， idéia 发现跳过）。 }
+procedure TestK5WarnSkip;
+begin
+  CheckFalse(ConfigLayerWarnSkip('', False), 'no error no skip');
+  CheckFalse(ConfigLayerWarnSkip('toml parse fail', True), 'explicit fails closed');
+  CheckTrue(ConfigLayerWarnSkip('toml parse fail', False), 'discovered warn-skips');
+end;
+
+{ K5 close: 原子写谓词（空路径/负长/目录拒）。 }
+procedure TestK5Atomic;
+begin
+  CheckTrue(ConfigAtomicWriteAllowed('/tmp/a.toml', 10), 'file passes');
+  CheckFalse(ConfigAtomicWriteAllowed('', 10), 'empty path fails');
+  CheckFalse(ConfigAtomicWriteAllowed('/tmp/a.toml', -1), 'negative fails');
+  CheckFalse(ConfigAtomicWriteAllowed('/tmp/dir/', 10), 'dir fails');
+end;
+
+{ K5 close: 回滚下限（floor ≤ target ≤ current；坏版本拒）。 }
+procedure TestK5Rollback;
+begin
+  CheckTrue(ConfigRollbackAllowed('1.9.0', '1.8.0', '1.7.0'), 'in range passes');
+  CheckFalse(ConfigRollbackAllowed('1.9.0', '1.6.0', '1.7.0'), 'below floor fails');
+  CheckFalse(ConfigRollbackAllowed('1.8.0', '1.9.0', '1.7.0'), 'above current fails');
+  CheckFalse(ConfigRollbackAllowed('oops', '1.8.0', '1.7.0'), 'bad current fails');
+end;
+
+{ K5 close: deep_merge（表按 key 合并，数组整值替换因单值；长度错整批失败）。 }
+procedure TestK5DeepMerge;
+var
+  BK, BV, TK, TV, OK, OV: TStringArray;
+begin
+  BK := TStringArray.Create('a', 'arr');
+  BV := TStringArray.Create('1', '[1]');
+  TK := TStringArray.Create('arr');
+  TV := TStringArray.Create('[2]');
+  CheckTrue(ConfigDeepMergeKeys(BK, BV, TK, TV, OK, OV), 'merge ok');
+  CheckEqual('[2]', OV[1], 'array replaced whole');
+  CheckEqual('1', OV[0], 'base table key kept');
+  CheckFalse(ConfigDeepMergeKeys(BK, TStringArray.Create('1'), TK, TV, OK, OV), 'length mismatch fails');
+end;
+
 begin
   T := TTestSuite.Create('code888.config');
   T.Test('config load + getters (M9 S1)', @TestLoadAndGetters);
@@ -766,6 +882,14 @@ begin
   T.Test('env prefix external ignored (M9 S5)', @TestEnvPrefixExternalIgnored);
   T.Test('get origin layers (M9 S6)', @TestGetOriginLayers);
   T.Test('get origin after reload (M9 S6)', @TestGetOriginAfterReload);
+  T.Test('K5 sig gate', @TestK5SigGate);
+  T.Test('K5 sig verify', @TestK5SigVerify);
+  T.Test('K5 semver', @TestK5SemVer);
+  T.Test('K5 version overrides', @TestK5VersionOverrides);
+  T.Test('K5 warn skip', @TestK5WarnSkip);
+  T.Test('K5 atomic', @TestK5Atomic);
+  T.Test('K5 rollback', @TestK5Rollback);
+  T.Test('K5 deep merge', @TestK5DeepMerge);
 
   if not T.Run then
     Halt(1);
