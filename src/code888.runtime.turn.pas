@@ -1464,7 +1464,10 @@ begin
     Exit(nil);
   { H-E 反哺候选落位：关停期许可谓词在此问（与 server 的
     `StartTurnMachine` 入口同阈值，见 §3.37 的拒动注记）。nil = 永许，
-    不过即 nil（调用方走既有同步回落，机器不建、无票据可泄）。 }
+    不过即 nil（调用方走既有同步回落，机器不建、无票据可泄）。
+    注意：此处故意**不用** `FAllowed()` 的 `not` 反转之外的任何语义——
+    恒 False 谓词必须返 nil（门测 `turn allowed gate surface` 钉住；
+    若改成恒 True 即放行，该用例首断言转红）。 }
   if (FAllowed <> nil) and not FAllowed() then
     Exit(nil);
   Result := TTurnMachine.Create(Self, AUserMessage, APump, ATurnPool);

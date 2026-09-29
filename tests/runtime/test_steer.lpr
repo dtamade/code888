@@ -11,6 +11,7 @@ program test_steer;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.thread.init,
   nextpas.core.base,
   nextpas.core.exception,
   nextpas.core.json,
@@ -18,6 +19,9 @@ uses
   nextpas.core.json.value,
   nextpas.core.test,
   nextpas.core.text.conv,
+  nextpas.core.thread,
+  nextpas.core.time,
+  nextpas.core.time.cpu,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -722,25 +726,87 @@ begin
   Result := True;
 end;
 
+var
+  GatePumpSubmitted: Boolean;
+
+type
+  { 拒收探针泵：deny 路径下零调用（门漏判即第一个被摸到）；放行路径下
+    转交真池（fake completion 有推送面，泵吞任务 = turn 永挂 Inferring，
+    正是 H-E 要消灭的语义——探针泵永不吞）。 }
+  TGatProbePump = class(TInterfacedObject, ILLMPumpSubmit)
+  private
+    FPool: IThreadPool;
+  public
+    constructor Create(APool: IThreadPool);
+    procedure Submit(AProc: TPumpProc; AData: Pointer);
+  end;
+
+constructor TGatProbePump.Create(APool: IThreadPool);
+begin
+  inherited Create;
+  FPool := APool;
+end;
+
+procedure TGatProbePump.Submit(AProc: TPumpProc; AData: Pointer);
+begin
+  GatePumpSubmitted := True;
+  FPool.SubmitDirect(AData, AProc);
+end;
+
+{ 有界等 turn 回 Idle（异步泵续跑在池线程上；超时即红，不永等）。 }
+function WaitTurnIdle(ARt: TRuntime; ATimeoutMs: Int64): Boolean;
+var
+  T0: Int64;
+begin
+  T0 := GetTickCount64;
+  repeat
+    if ARt.GetState.State = 'Idle' then
+      Exit(True);
+    MsSleep(5);
+  until GetTickCount64 - T0 > UInt64(ATimeoutMs);
+  Result := ARt.GetState.State = 'Idle';
+end;
+
 procedure TestTurnAllowedGate;
 var
   Rt: TRuntime;
   Sess: TSession;
+  Pump: ILLMPumpSubmit;
+  Pool: IThreadPool;
+  Started: Boolean;
 begin
-  { H-E 反哺候选落位：`SetTurnAllowed` 装配面存在且可逆（TRuntime 主面 →
+  { H-E 反哺候选落位：`SetTurnAllowed` 真拒收分支（TRuntime 主面 →
     簇 → runner，阈值与 server 泵门同源；runtime 仍零 `uses server`）。
-    本组只钉装配面：真拒收分支由 server 侧既有门测覆盖（test_agent H-E
-    三组），此处不建真机器、不碰真关停时序。 }
+    deny 落在 `Create` 之前——无机器、无票据、泵与池零触碰，故断言可
+    直写；放行路径走真池（fake completion 有推送面：探针泵若吞任务，
+    turn 永挂 Inferring，正是 H-E 要消灭的语义——故探针泵只转交不吞，
+    有界等回 Idle）。server 侧另有关停时序门测（test_agent H-E 三组）。 }
   Sess := TSession.Create('steer-allowed');
   Rt := TRuntime.Create;
+  Pool := ThreadPool(2);
   try
     Rt.SetProvider(TFakeProvider.Create('reply'));
     Rt.BindSession(Sess, False);
-    Rt.SetTurnAllowed(@AllowAllowed);
+    Pump := TGatProbePump.Create(Pool);
+    { 拒绝：起没起成 + 泵零触碰（门漏判即泵先被摸到）。 }
+    GatePumpSubmitted := False;
     Rt.SetTurnAllowed(@DenyAllowed);
+    Started := Rt.RunTurnMachine('hi deny', Pump, Pool, nil, nil);
+    CheckFalse(Started, 'denied gate starts nothing');
+    CheckFalse(GatePumpSubmitted, 'denied gate never touches pump');
+    { 允许：同形走通，异步续跑回 Idle（fake 零延迟）。 }
+    Rt.SetTurnAllowed(@AllowAllowed);
+    Started := Rt.RunTurnMachine('hi allow', Pump, Pool, nil, nil);
+    CheckTrue(Started, 'allowed gate runs the turn');
+    CheckTrue(WaitTurnIdle(Rt, 30000), 'allowed turn returns to idle');
+    CheckTrue(GatePumpSubmitted, 'allowed path uses the pump');
+    { 回永许：装配可逆（默认关，行为与现状逐字一致）。 }
     Rt.SetTurnAllowed(nil);
-    CheckTrue(True, 'allowed surface present and reversible');
+    Started := Rt.RunTurnMachine('hi default', Pump, Pool, nil, nil);
+    CheckTrue(Started, 'cleared gate runs the turn');
+    CheckTrue(WaitTurnIdle(Rt, 30000), 'default turn returns to idle');
   finally
+    Pool.Shutdown;
     Rt.Free;
     Sess.Free;
   end;
