@@ -58,6 +58,42 @@ begin
   Result := DecodeJsonRpcMessage(Payload);
 end;
 
+{ H-J RED 夹具：可控滴灌 `ReadFn` + 注入时钟。`MemReadDrip` 每次返回至多
+  1 字节（首字节为合法帧头前缀，之后永不到完整帧，输入耗尽即 EOF）；
+  `TransportTestClock` 恒返回 frame 窗口之外（frame 层到期），
+  `TransportTestClockIdle` 恒返回 idle 窗口之外（idle 层到期）。时钟值经
+  `TTransportReadProgress` 注入，产品路传 `nil` 即 `GetTickCount64` 实钟。 }
+var
+  GDripSeeded: Boolean;
+
+function MemReadDrip(var ABuf; const ACount: SizeUInt): SizeUInt;
+begin
+  if not GDripSeeded then
+  begin
+    GInBuf := Copy(FramePayload('{"jsonrpc":"2.0","id":1,"method":"echo"}'), 1, 20);
+    GInPos := 1;
+    GDripSeeded := True;
+  end;
+  if GInPos > Length(GInBuf) then
+  begin
+    Result := 0;
+    Exit;
+  end;
+  Move(GInBuf[GInPos], ABuf, 1);
+  Inc(GInPos);
+  Result := 1;
+end;
+
+function TransportTestClock: QWord;
+begin
+  Result := QWord(kTransportFrameTimeoutMs) + 1;
+end;
+
+function TransportTestClockIdle: QWord;
+begin
+  Result := QWord(kTransportIdleTimeoutMs) + 1;
+end;
+
 procedure TestRequestRoundtrip;
 var
   D: TJsonRpcDecodeResult;
@@ -197,9 +233,8 @@ begin
   CheckEqual('"a"', D.Msg.Result, 'echo works after handler error');
 end;
 
-{ H-I RED：半包 EOF 与坏帧头有数可查——内存 IO 直驱循环，entry-relative
-  差值，单线程确定性。语义断言逐字保留（无响应），计数断言引用尚不存
-  在的 `TransportReadStats` 快照（红态缺符号编译失败）。 }
+{ H-I：半包 EOF 记一笔——头到体半截逢 EOF，循环 Break，无响应，
+  `TruncatedFrames` +1、`MalformedFrames` 零动。 }
 procedure TestTruncatedFrameAtEofCounted;
 var
   D0, D1: TTransportReadStats;
@@ -232,6 +267,47 @@ begin
   CheckEqual(D0.TruncatedFrames, D1.TruncatedFrames, 'malformed never touches truncated');
 end;
 
+{ H-J RED：frame 层慢滴到期——首字节到后 body 按 1 字节/次滴灌且时钟已越
+  frame 窗口，循环必须结束（无响应），`TruncatedFrames` +1；引用尚不存在
+  的 `TTransportReadProgress` + `TransportReadFrameProgress`（红态缺符号
+  编译失败）。idle 层空转到期同理（无任何字节，时钟越 idle 窗口即结束，
+  残留为空故两桶零动）。内存 IO 直驱 + 可控滴灌 `ReadFn` + 注入时钟，
+  entry-relative 差值，单线程确定性。 }
+procedure TestFrameDeadlineKillsSlowDrip;
+var
+  D0, D1: TTransportReadStats;
+  P: TTransportReadProgress;
+  Resp: TJsonRpcDecodeResult;
+begin
+  ResetMemIo('');
+  P := TransportReadProgressInit(@TransportTestClock);
+  D0 := TransportReadStats;
+  RunJsonRpcLoopProgress(MakeJsonRpcIo(@MemReadDrip, @MemWrite),
+    @EchoHandler, P);
+  D1 := TransportReadStats;
+  Resp := TakeResponse;
+  CheckEqual(-1, Resp.ErrorCode, 'slow drip draws no response (semantics pinned)');
+  CheckEqual(D0.TruncatedFrames + 1, D1.TruncatedFrames, 'slow drip counted truncated');
+end;
+
+procedure TestIdleDeadlineKillsQuietConn;
+var
+  D0, D1: TTransportReadStats;
+  P: TTransportReadProgress;
+  Resp: TJsonRpcDecodeResult;
+begin
+  ResetMemIo('');
+  P := TransportReadProgressInit(@TransportTestClockIdle);
+  D0 := TransportReadStats;
+  RunJsonRpcLoopProgress(MakeJsonRpcIo(@MemRead, @MemWrite),
+    @EchoHandler, P);
+  D1 := TransportReadStats;
+  Resp := TakeResponse;
+  CheckEqual(-1, Resp.ErrorCode, 'quiet conn draws no response (semantics pinned)');
+  CheckEqual(D0.TruncatedFrames, D1.TruncatedFrames, 'clean idle never touches truncated');
+  CheckEqual(D0.MalformedFrames, D1.MalformedFrames, 'clean idle never touches malformed');
+end;
+
 begin
   T := TTestSuite.Create('code888 server transport (M12 S2)');
   T.Test('request roundtrip', @TestRequestRoundtrip);
@@ -245,6 +321,8 @@ begin
   T.Test('handler error isolated -32603', @TestHandlerErrorIsolated);
   T.Test('truncated frame at eof counted (H-I)', @TestTruncatedFrameAtEofCounted);
   T.Test('malformed header counted (H-I)', @TestMalformedHeaderCounted);
+  T.Test('frame deadline kills slow drip (H-J)', @TestFrameDeadlineKillsSlowDrip);
+  T.Test('idle deadline kills quiet conn (H-J)', @TestIdleDeadlineKillsQuietConn);
   if not T.Run then
     Halt(1);
 end.

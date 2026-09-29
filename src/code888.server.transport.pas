@@ -18,6 +18,7 @@ uses
   nextpas.core.sync,
   nextpas.core.sync.base,
   nextpas.core.text.conv,
+  nextpas.core.time,
   code888.server.rpc;
 
 type
@@ -53,6 +54,34 @@ type
 procedure OutStatTransportTruncated;
 procedure OutStatTransportMalformed;
 function TransportReadStats: TTransportReadStats;
+
+{ H-J：循环内双 deadline（帧/idle 两层，无新线程无 timer，`GetTickCount64`
+  ms 时钟经 `nextpas.core.time` facade。progress 记录由调用方持有、随
+  `Buffer/FramePos` 原样回传；`AClock=nil` 即实钟。门测锚点）。 }
+type
+  TTransportClockFn = function: QWord;
+  TTransportReadProgress = record
+    Clock: TTransportClockFn; { nil = GetTickCount64 }
+    FrameStartMs: QWord;      { 当前帧首字节到达时刻；0 = 尚未起算 }
+    LastByteMs: QWord;        { 任一字节到达时刻；0 = 连接尚无字节 }
+    FrameBytes: Int64;        { 当前帧已累积字节（含头） }
+  end;
+
+const
+  { 帧 deadline：首字节到后完整帧未到即关环路（慢滴必到期；完整帧到才重装，
+    碎字节不续命）。idle deadline：连接建立后任一字节未到即关环路（空连接
+    占线程亦到期）。双层取严，单位 ms。 }
+  kTransportFrameTimeoutMs = 30000;
+  kTransportIdleTimeoutMs = 300000;
+
+function TransportReadProgressInit(const AClock: TTransportClockFn): TTransportReadProgress;
+function TransportReadFrameProgress(const AIo: TJsonRpcIo;
+  var ABuffer: string; var AFramePos: Integer;
+  var AProgress: TTransportReadProgress;
+  out APayload: string; out AEOF: Boolean; out AFatal: Boolean): Boolean;
+procedure RunJsonRpcLoopProgress(const AIo: TJsonRpcIo;
+  const AHandler: TJsonRpcHandler; var AProgress: TTransportReadProgress;
+  const AUserData: Pointer = nil);
 
 { 读一帧：成功 → True + Payload；EOF（无更多数据）→ False + AEOF；
   坏帧 → False + AFatal。ABuffer/AFramePos 为跨调用缓冲状态（调用方
@@ -113,6 +142,103 @@ begin
   finally
     TrMu.Release;
   end;
+end;
+
+{ H-J：progress 实体（调用方持有；`AClock=nil` 即实钟。`NowMs` 单点取时，
+  两层共用同一次采样，零额外调用）。 }
+function ProgressNowMs(const AProgress: TTransportReadProgress): QWord;
+begin
+  if Assigned(AProgress.Clock) then
+    Result := AProgress.Clock()
+  else
+    Result := QWord(GetTickCount64);
+end;
+
+function SaturatedAddMs(const ABase, ADelta: QWord): QWord;
+begin
+  { hub-sdk `checked_add` 同形：溢出饱和到 High，避免回绕误判未到期。 }
+  if ADelta >= High(QWord) - ABase then
+    Result := High(QWord)
+  else
+    Result := ABase + ADelta;
+end;
+
+function TransportReadProgressInit(const AClock: TTransportClockFn): TTransportReadProgress;
+begin
+  Result.Clock := AClock;
+  Result.FrameStartMs := 0;
+  { idle 从建立起算：LastByte 取建立时刻（实钟）或 0（注入钟由调用方推进；
+    门测时钟恒越窗口，0 即到期，无需首字节）。 }
+  if Assigned(AClock) then
+    Result.LastByteMs := 0
+  else
+    Result.LastByteMs := GetTickCount64;
+  Result.FrameBytes := 0;
+end;
+
+function TransportReadFrameProgress(const AIo: TJsonRpcIo;
+  var ABuffer: string; var AFramePos: Integer;
+  var AProgress: TTransportReadProgress;
+  out APayload: string; out AEOF: Boolean; out AFatal: Boolean): Boolean;
+var
+  Chunk: array[0..4095] of Byte;
+  N: SizeUInt;
+  NowMs: QWord;
+begin
+  Result := False;
+  AEOF := False;
+  AFatal := False;
+  repeat
+    { 先查缓冲里是否已有完整帧（含上次多读的剩余） }
+    if TryReadFrame(ABuffer, AFramePos, APayload, AFatal) then
+    begin
+      { 完整帧到达即重装 frame 层（碎字节不续命）；idle 层逐字节已在下刷。 }
+      AProgress.FrameStartMs := 0;
+      AProgress.FrameBytes := 0;
+      Exit(True);
+    end;
+    if AFatal then
+    begin
+      OutStatTransportMalformed;
+      Exit(False);
+    end;
+    { 双 deadline 取严：帧层（首字节起算）与 idle 层（任一字节起算）任一到期
+      即关环路。到期走 H-I 同路：残留非空记 Truncated，不断链外行为。 }
+    NowMs := ProgressNowMs(AProgress);
+    if (AProgress.FrameStartMs <> 0) and
+      (NowMs - AProgress.FrameStartMs >= QWord(kTransportFrameTimeoutMs)) then
+    begin
+      AEOF := True;
+      if Length(ABuffer) - AFramePos + 1 > 0 then
+        OutStatTransportTruncated;
+      Exit(False);
+    end;
+    if (AProgress.LastByteMs <> 0) and
+      (NowMs - AProgress.LastByteMs >= QWord(kTransportIdleTimeoutMs)) then
+    begin
+      AEOF := True;
+      if Length(ABuffer) - AFramePos + 1 > 0 then
+        OutStatTransportTruncated;
+      Exit(False);
+    end;
+    N := AIo.ReadFn(Chunk, SizeOf(Chunk));
+    if N = 0 then
+    begin
+      AEOF := True;
+      if Length(ABuffer) - AFramePos + 1 > 0 then
+        OutStatTransportTruncated;
+      Exit(False);
+    end;
+    { 字节到达：idle 层任何字节即重装（取本次采样，零额外时钟调用）；
+      frame 层首字节起算（0→首字节时刻），累积字节但不重装。 }
+    NowMs := ProgressNowMs(AProgress);
+    AProgress.LastByteMs := NowMs;
+    if AProgress.FrameStartMs = 0 then
+      AProgress.FrameStartMs := NowMs;
+    Inc(AProgress.FrameBytes, Int64(N));
+    SetLength(ABuffer, Length(ABuffer) + Integer(N));
+    Move(Chunk, ABuffer[Length(ABuffer) - Integer(N) + 1], N);
+  until False;
 end;
 
 procedure CopyJsonRpcId(const ASrc: TJsonRpcMessage; var ADst: TJsonRpcMessage);
@@ -194,6 +320,19 @@ end;
 procedure RunJsonRpcLoop(const AIo: TJsonRpcIo; const AHandler: TJsonRpcHandler;
   const AUserData: Pointer);
 var
+  P: TTransportReadProgress;
+begin
+  { 无 deadline 旧入口：progress 实钟初始化，语义与旧循环逐字一致
+    （clean EOF 静默、坏帧 Break、无响应）；deadline 常量下实钟永不到期
+    除非真 park——既有 11 个断言即回归锚。 }
+  P := TransportReadProgressInit(nil);
+  RunJsonRpcLoopProgress(AIo, AHandler, P, AUserData);
+end;
+
+procedure RunJsonRpcLoopProgress(const AIo: TJsonRpcIo;
+  const AHandler: TJsonRpcHandler; var AProgress: TTransportReadProgress;
+  const AUserData: Pointer);
+var
   Payload, IdForErr: string;
   Buffer: string;
   FramePos: Integer;
@@ -207,8 +346,9 @@ begin
   FramePos := 1;
   while not Stop do
   begin
-    if not TransportReadFrame(AIo, Buffer, FramePos, Payload, AEOF, AFatal) then
-      Break;                        { EOF / 坏帧：连接结束 }
+    if not TransportReadFrameProgress(AIo, Buffer, FramePos, AProgress,
+      Payload, AEOF, AFatal) then
+      Break;                        { EOF / 坏帧 / deadline：连接结束 }
     D := DecodeJsonRpcMessage(Payload);
     if not D.Ok then
     begin
