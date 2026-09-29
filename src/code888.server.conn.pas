@@ -85,6 +85,10 @@ procedure OutStatDropClosed;
 procedure OutStatDetachOrphan(const ALostBytes: Int64);
 procedure OutStatPumpLost(const ABytes: Int64);
 procedure OutStatSlowDrop(const ABytes: Int64);
+{ H-H：关后迟到分桶（TryEnqueue 返 False 后调：Sink 已关即跳过，DropClosed
+  已在 TryEnqueue 内部记；未关才记 SlowDrop。失败后查仍有 TOCTOU 窗口，
+  不变量为“至多记一次”。调用方须在 TryEnqueue 失败分支内调。门测锚点）。 }
+procedure OutStatSlowDropUnlessClosed(const ASink: IConnSink; const ABytes: Int64);
 function ConnDeliveryStats: TConnDelivery;
 
 var
@@ -161,6 +165,16 @@ begin
   finally
     DelivMu.Release;
   end;
+end;
+
+procedure OutStatSlowDropUnlessClosed(const ASink: IConnSink; const ABytes: Int64);
+begin
+  { 已关即跳过：DropClosed 已在 TryEnqueue 的 csrClosed 分支记过。
+    失败后查仍有 TOCTOU 窗口（满后恰好关即两边都不记），不变量退为
+    “至多记一次”，只影响可观测计数。 }
+  if (ASink <> nil) and ASink.IsClosed then
+    Exit;
+  OutStatSlowDrop(ABytes);
 end;
 
 function ConnDeliveryStats: TConnDelivery;

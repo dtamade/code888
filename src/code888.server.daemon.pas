@@ -906,7 +906,8 @@ begin
       Result := ACount
     else
     begin
-      OutStatSlowDrop(Int64(Length(S)));
+      { H-H：关后迟到分桶——已关跳过（DropClosed 已记），未关才记 SlowDrop。 }
+      OutStatSlowDropUnlessClosed(GCurSink, Int64(Length(S)));
       Result := 0;
     end;
   end
@@ -990,7 +991,8 @@ begin
   F := MakeTurnShed(AWaiter.Msg, AReason);
   if (AWaiter.Sink <> nil) and (Length(F) > 0) then
     if not AWaiter.Sink.TryEnqueue(F) then
-      OutStatSlowDrop(Int64(Length(F)));
+      { H-H：关后迟到分桶（同上）。 }
+      OutStatSlowDropUnlessClosed(AWaiter.Sink, Int64(Length(F)));
   WakeAcceptPoller;
   if AWaiter.Server <> nil then
     AWaiter.Server.ReleaseInFlight;

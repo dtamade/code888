@@ -737,6 +737,17 @@ core 反哺候选（本刀不动）：`SubmitCounted: Boolean` 复用 `TryPublis
 **code888 选择（H-G）**：`RunConnWriter` 异常分支按整帧记 `PumpLost`（与 reactor 泵 `W 未定按整帧记` 同口径；成功分支 `Flushed` 已在 `:1130`）。借 codex 原因分桶（写失败有去处）；借 F9 口径（已出队未送达即泵损）；**拒** 区分异常种类（socket 死因在收尾中止/半开对端间无可操作差异，多一桶即多一处配对负担）；**拒** 顺手改 `CloseConnWriter` 时序（B11 有界收尾已绿，不动）。
 落到实现：异常分支加一笔 `OutStatPumpLost` + 死连接直调门测（server 单模块，零行为变化，只补桶；不碰 core/provider/runtime/TUI）。
 
+### 3.41 关后迟到入队分桶（2026-09-29，H-H 冻结轮）
+
+问题：关后迟到入队被记两遍——`TConnSink.TryEnqueue` 内部 `csrClosed` 分支已记 `DropClosed`（`conn.pas:212-219`）并返 `False`，6 处出站调用方见 `False` 即记 `SlowDrop`（`daemon.pas:914-919/1000-1002`、`agent.pas:2222/2591/2609/2691`）。一帧同时进两个“从未入队”桶；摘除越频繁字节账越脏。`D^.Inbox` 系 core 直调，不在此列。
+
+| | codex | opencode | grok-build |
+|--|-------|----------|------------|
+| 关闭与满分桶 | `Full` 与 `Closed` 分两 `Err` 臂文案隔离（`code-mode-host/src/peer.rs:404-419`） | 无界队列以构造消灭满桶 + 关闭走类型化哨兵（`pty.ts:225-252`，有界前提不同不照搬） | `try_send` 三向匹配遥测分桶（`leader/server.rs:1976-2003`：满记 `channel_full`、关记 `channel_closed`） |
+
+**code888 选择（H-H）**：调用点失败后查 `IsClosed` 再分桶（`conn.pas` 新增 `OutStatSlowDropUnlessClosed`：已关即跳过，`DropClosed` 已在内部记；未关才记 `SlowDrop`）。借三家关闭/满分桶；**拒** 三态返回值（动 `IConnSink` 签名 + 6 处 + 测试替身，为纯统计口径不值）；**拒** `DropClosed` 移出 `TryEnqueue`（推翻 F5/C11 单点计数，未来调用点漏记更隐蔽）。诚实边界：失败后查仍有 TOCTOU 窗口（满后恰好关即两边都不记），不变量从“恰记一次”退为“至多记一次”，只影响可观测计数。收尾钩子异常路径经行号实证无 `raise` 原文，本轮不出刀（备忘，不占编号）。
+落到实现：一 helper + 6 处同形调用 + 开关双态门测（server 单模块，零行为变化，只正桶；不碰 core/provider/runtime/TUI）。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）

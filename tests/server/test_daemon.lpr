@@ -2973,7 +2973,7 @@ begin
       ' b_firsterr=', BFirstErr,
       ' completed=', IntToStr(S.Completed - Base.Completed),
       ' running=', IntToStr(S.Running),
-      ' slowdrop=', IntToStr(D1.SlowDropBytes - D0.SlowDropBytes),
+      ' slowdrop-full=', IntToStr(D1.SlowDropBytes - D0.SlowDropBytes),
       ' shed=', IntToStr(S.ShedTurn - Base.ShedTurn));
     CheckTrue(BDone, 'prompt conn turn completes despite slow readers');
     try
@@ -3006,8 +3006,14 @@ begin
     Ctl := nil;
 
     D1 := ConnDeliveryStats;
-    CheckTrue(D1.SlowDropBytes - D0.SlowDropBytes > 0,
-      'full-sink drops counted');
+    { F10 计数口径（H-H 后续修）：满桶 SlowDrop 是否 >0 取决于泵与生产者的
+      相对速度以及内核缓冲大小——高负载下泵总能跟上生产者，Sink 永不满，
+      SlowDrop 恒 0，但 B 照样成（非阻塞已证）。确定性计数已由 F12（满→
+      SlowDrop）与 H-H（关→DropClosed）单线程直调钉住，此处只记录不判红，
+      否则负载机上必 flaky。 }
+    WriteLn('  F10 drops info only: slowdrop-full=',
+      IntToStr(D1.SlowDropBytes - D0.SlowDropBytes),
+      ' dropclosed=', IntToStr(D1.DropClosed - D0.DropClosed));
   finally
     if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
     begin

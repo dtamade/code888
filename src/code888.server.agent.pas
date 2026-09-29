@@ -2225,7 +2225,8 @@ begin
     F := FramePayload(EncodeJsonRpcMessage(AResponse));
     if Length(F) > 0 then
       if not Srv.FSink.TryEnqueue(F) then
-        OutStatSlowDrop(Int64(Length(F)));
+        { H-H：关后迟到分桶（daemon 同形）。 }
+        OutStatSlowDropUnlessClosed(Srv.FSink, Int64(Length(F)));
   end;
   { C7：异步路的端到端延迟在**机器终态**这里收口（首段早已返回，不能用
     turn 任务帧里的 T0 记账）。同步路不经本函数，由 turn 任务自己记。 }
@@ -2594,7 +2595,8 @@ begin
         F := FramePayload(EncodeJsonRpcMessage(AResponse));
         if Length(F) > 0 then
           if not FSink.TryEnqueue(F) then
-            OutStatSlowDrop(Int64(Length(F)));
+            { H-H：关后迟到分桶（daemon 同形）。 }
+            OutStatSlowDropUnlessClosed(FSink, Int64(Length(F)));
       end;
     except
       on E: TObject do
@@ -2612,7 +2614,8 @@ begin
             F := FramePayload(EncodeJsonRpcMessage(AResponse));
             if Length(F) > 0 then
               if not FSink.TryEnqueue(F) then
-                OutStatSlowDrop(Int64(Length(F)));
+                { H-H：关后迟到分桶（daemon 同形）。 }
+                OutStatSlowDropUnlessClosed(FSink, Int64(Length(F)));
           end;
         end;
       end;
@@ -2694,7 +2697,8 @@ begin
     if FSink <> nil then
     begin
       if not FSink.TryEnqueue(F) then
-        OutStatSlowDrop(Int64(Length(F)));
+        { H-H：关后迟到分桶（daemon 同形）。 }
+        OutStatSlowDropUnlessClosed(FSink, Int64(Length(F)));
     end
     else
       FWriteFn(F[1], SizeUInt(Length(F)));

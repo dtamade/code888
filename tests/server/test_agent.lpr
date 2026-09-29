@@ -3234,6 +3234,32 @@ begin
   CheckEqual(D0.PumpLostBytes, D1.PumpLostBytes, 'shed full never touches PumpLost');
 end;
 
+{ H-H：关后迟到分桶——关着的 Sink 直调 shed：DropClosed +1，SlowDrop 零动；
+  满着的 Sink：SlowDrop +字节，DropClosed 零动。单线程确定性，
+  entry-relative 差值。 }
+procedure TestTurnWaitShedClosedDropsDropClosed;
+var
+  Sink: IConnSink;
+  W: TTurnWaiter;
+  D0, D1: TConnDelivery;
+  S0, S1: Int64;
+begin
+  Sink := TConnSink.Create(4);
+  Sink.Close;
+  W.Server := nil;
+  W.Msg := MakeJsonRpcRequest('9', 'code888/turn/run', '{}');
+  W.Sink := Sink;
+  W.DeadlineMs := 0;
+  D0 := ConnDeliveryStats;
+  S0 := TurnStats.ShedTurn;
+  TurnWaitShedLocked(W, 'test closed');
+  D1 := ConnDeliveryStats;
+  S1 := TurnStats.ShedTurn;
+  CheckEqual(S0 + 1, S1, 'shed counted');
+  CheckEqual(D0.DropClosed + 1, D1.DropClosed, 'closed late frame in DropClosed only');
+  CheckEqual(D0.SlowDropBytes, D1.SlowDropBytes, 'no double count in SlowDrop');
+end;
+
 { H-D：摘除孤儿余量全记——有在飞分支同样上报 Sink 余量（此前只报 Pending
   长度，turn 中掉线漏记出站余量）。纯算直调 + 构造摘除前条件断言表达式；
   确定性形状：entry-relative 差值，零并发零关停。 }
@@ -3835,6 +3861,7 @@ begin
   T.Test('drain done counter edges (H-C)', @TestDrainDoneCounterEdges);
   T.Test('detach orphan lost bytes arithmetic (H-D)', @TestDetachOrphanLostBytesArithmetic);
   T.Test('turn wait shed full drops slowdrop (F12)', @TestTurnWaitShedFullDropsSlowDrop);
+  T.Test('turn wait shed closed drops dropclosed (H-H)', @TestTurnWaitShedClosedDropsDropClosed);
   T.Test('out sink cap single source (H2)', @TestOutSinkCapSingleSource);
   if not T.Run then
     Halt(1);
