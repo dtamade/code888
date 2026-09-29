@@ -1,7 +1,8 @@
 program test_hooks;
 {**
- * M10 hooks 注册表门测：覆盖 docs/hooks/tests/focused-gate.md 33 TC 分组。
+ * M10 hooks 注册表门测：覆盖 docs/hooks/tests/focused-gate.md 34 TC 分组。
  * 触发均用替身（Fire），无真实 LLM / 无工具执行。
+ * M10 S6 中断事件：htTurnInterrupt + HookPayloadTurnInterrupt。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -597,6 +598,9 @@ begin
   CheckEqual(3, Ord(htSessionEnd), 'htSessionEnd ordinal');
   CheckEqual(4, Ord(htBudgetExhausted), 'htBudgetExhausted ordinal');
   CheckEqual(5, Ord(htWorkspaceEvent), 'htWorkspaceEvent ordinal');
+  CheckEqual(6, Ord(htPreCompact), 'htPreCompact ordinal');
+  CheckEqual(7, Ord(htPostCompact), 'htPostCompact ordinal');
+  CheckEqual(8, Ord(htTurnInterrupt), 'htTurnInterrupt ordinal');
 end;
 
 { ── TC-FUNC-001：Register 返回 HookId ──────────────────────────────── }
@@ -753,6 +757,91 @@ begin
     H.Fire(htWorkspaceEvent, MakeEvent('e3', 't', 'test', 'StatusChanged', '{"k":1}'), nil);
     CheckEqual('{"k":1}', GPayloadSeen, 'payload passthrough');
   finally
+    H.Free;
+  end;
+end;
+
+{ ── M10 S6：htTurnInterrupt 中断事件 ─────────────────────────────── }
+procedure TestTurnInterruptFire;
+var
+  H: THookRegistry;
+  S: TSession;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  S := TSession.Create('s_hooks_int', '/tmp');
+  try
+    H.RegisterHook(htTurnInterrupt, @CbKind, 'int-kind');
+    H.RegisterHook(htTurnInterrupt, @CbPayload, 'int-payload');
+    H.Fire(htTurnInterrupt, MakeEvent('e', 't', 'test', 'turn_interrupt',
+      TOwnedJson(HookPayloadTurnInterrupt('s1', 'cancel'))), S);
+    CheckEqual(1, Length(GKindSeen), 'one kind');
+    CheckEqual('turn_interrupt', GKindSeen[0], 'interrupt kind');
+    CheckTrue(Pos('s1', GPayloadSeen) > 0, 'payload carries session');
+    CheckTrue(Pos('cancel', GPayloadSeen) > 0, 'payload carries source');
+    ClearObserved;
+    H.Fire(htPreToolUse, MakeEvent('e2', 't', 'test', 'tool_use', '{}'), S);
+    CheckEqual(0, Length(GKindSeen), 'interrupt isolated from pre_tool_use');
+  finally
+    S.Free;
+    H.Free;
+  end;
+end;
+
+procedure TestTurnInterruptPayloadShape;
+var
+  Doc: IJsonDocument;
+begin
+  CheckTrue(TryJsonParse(HookPayloadTurnInterrupt('s9', 'request_cancel'), Doc),
+    'interrupt payload parses');
+  CheckEqual('s9', Doc.Root.ObjectGet('session_id').AsStr.ToString,
+    'interrupt.session_id');
+  CheckEqual('request_cancel', Doc.Root.ObjectGet('source').AsStr.ToString,
+    'interrupt.source');
+end;
+
+procedure TestTurnInterruptGateStop;
+var
+  H: THookRegistry;
+  R: THookFireResult;
+begin
+  ClearObserved;
+  H := THookRegistry.Create;
+  try
+    H.SetTrustedSources(['config']);
+    H.RegisterGateHook(htTurnInterrupt, @GateCbStop, gkStop, '', 'config', 5);
+    H.RegisterHook(htTurnInterrupt, @CbA, 'obs');
+    R := H.Fire(htTurnInterrupt, MakeEvent('e', 't', 'runtime',
+      'turn_interrupt', TOwnedJson('{}')), nil);
+    CheckEqual(Ord(hfrStop), Ord(R), 'stop gate → hfrStop');
+    CheckTrue(Pos('A', LogJoined) = 0, 'observe suppressed after stop');
+  finally
+    H.Free;
+  end;
+end;
+
+procedure TestTurnInterruptGateTimeout;
+var
+  H: THookRegistry;
+  Impl: THookExecutor;
+  Ev: TEvent;
+  R: THookFireResult;
+begin
+  H := THookRegistry.Create;
+  Impl := THookExecutorImpl.Create(4096, 30);
+  try
+    H.SetTrustedSources(['config']);
+    H.RegisterGateHook(htTurnInterrupt, @GateCbSlow, gkStop, '', 'config', 0);
+    SetExternalExecutor(Impl);
+    Ev := MakeEvent('e', 't', 'runtime', 'turn_interrupt', TOwnedJson('{}'));
+    R := H.Fire(htTurnInterrupt, Ev, nil);
+    CheckEqual(Ord(hfrBlocked), Ord(R), 'interrupt timeout → hfrBlocked');
+    CheckTrue(Pos('timed out after', H.GateLastError) > 0,
+      'interrupt timeout text');
+    platform_thread_sleep_ms(250);
+  finally
+    SetExternalExecutor(nil);
+    Impl := nil;
     H.Free;
   end;
 end;
@@ -1153,7 +1242,10 @@ begin
   T.Test('hooks post after complete (TC-DOMAIN-002)', @TestPostAfterComplete);
   T.Test('hooks session start/end (TC-DOMAIN-003)', @TestSessionStartEnd);
   T.Test('hooks budget + workspace event (TC-DOMAIN-004/005)', @TestBudgetAndWorkspaceEvent);
-  T.Test('hooks session passthrough (TC-FUNC-005b)', @TestSessionPassthrough);
+  T.Test('hooks turn interrupt fire (M10 S6)', @TestTurnInterruptFire);
+  T.Test('hooks turn interrupt payload shape (M10 S6)', @TestTurnInterruptPayloadShape);
+  T.Test('hooks turn interrupt gate stop (M10 S6)', @TestTurnInterruptGateStop);
+  T.Test('hooks turn interrupt gate timeout fail-closed (M10 S6)', @TestTurnInterruptGateTimeout);  T.Test('hooks session passthrough (TC-FUNC-005b)', @TestSessionPassthrough);
   T.Test('hooks deregister edge (TC-EDGE-001/002)', @TestDeregisterEdge);
   T.Test('hooks empty data/kind (TC-EDGE-003/004)', @TestEmptyDataAndKind);
   T.Test('hooks many registers (TC-EDGE-005)', @TestManyRegisters);

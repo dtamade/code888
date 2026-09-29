@@ -776,6 +776,12 @@ begin
     Exit;
   if not FCluster.CancelAllowedByPreference then
     Exit;
+  { M10 S6：中断事件——取消生效前先落盘再 Fire(htTurnInterrupt)；
+    observe-only（裁决忽略，取消必行）；transcript 先行 Flush }
+  if FSession.PersistEnabled then
+    FSession.FlushPersist;
+  FireHook(htTurnInterrupt, 'turn_interrupt',
+    HookPayloadTurnInterrupt(FSession.Id, 'cancel'));
   FCluster.CancelSync;
   if FSession.PersistEnabled then
     FSession.FlushPersist;
@@ -788,6 +794,11 @@ begin
     Exit;
   if not FCluster.CancelAllowedByPreference then
     Exit;
+  { M10 S6：同 Cancel，来源记 request_cancel；线程安全路径不 Flush
+    （落盘由 turn 侧/后续 Cancel 承担），只读快照投递 }
+  if FSession <> nil then
+    FireHook(htTurnInterrupt, 'turn_interrupt',
+      HookPayloadTurnInterrupt(FSession.Id, 'request_cancel'));
   FCluster.RequestCancel;
 end;
 

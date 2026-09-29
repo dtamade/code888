@@ -275,6 +275,15 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
    内的完整操作）。真拆的话新单元约 61 行、会话侧多付 24 行、省下 14 行
    ⇒ **净增约 71 行**，且 public 转发仍要留在会话侧（`loop` 调的就是它），
    收益打折。**刀 10 至此收口。**
+11. **M10 hooks 中断事件 S6（2026-09-29）—— `htTurnInterrupt`**：codex 中断钩子
+    对照（中断前落 transcript、超时归一），只借事件语义，不抄其 command/MCP
+    双 handler。新事件枚举末尾追加（序号 8 冻结）+ `HookPayloadTurnInterrupt`
+    单源（`session_id` + `source='cancel'|'request_cancel'`；runtime 无 turn-id
+    字符串面，不自造）；触发点 `TRuntime.Cancel` / `RequestCancel` 偏好门通过后、
+    取消生效前（无绑定会话不触发）；observe-only（裁决忽略，取消必行）；
+    `Cancel` 路径 Fire 前先 `FlushPersist`（`RequestCancel` 线程安全路径不 Flush）。
+    门：test-hooks 44/0（含新增 4 项：触发/载荷形状/门 Stop/超时 fail-closed）、
+    test-runtime 20/0、check-modules、docs-check 全绿。
 ```
 
 ---

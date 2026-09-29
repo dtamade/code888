@@ -16,6 +16,9 @@ type HookType = enum {
   SessionEnd
   BudgetExhausted
   WorkspaceEvent
+  PreCompact
+  PostCompact
+  TurnInterrupt
 }
 
 type HookContext = record
@@ -89,6 +92,21 @@ procedure SetExternalExecutor(AExecutor: THookExecutor);
 
 1. ✅ **module-registry 审查**：调度单元 = `nextpas.core.thread`（同步原语：平台线程 + 同步 channel + 有界等待），**非** `core.async`（事件循环，等待皆回调式，主线程无法同步等 gate 结果）；registry hooks 行已更新。
 2. ✅ 本小节「PREVIEW → 落地」：CONTRACT 版本升格（本文件）+ ROADMAP §8 登记 + 门测 6 项（EXEC-ORDER / EXEC-GATE block+stop / EXEC-TIMEOUT / EXEC-DISPATCH / EXEC-SHUTDOWN）。
+
+### 3.3 中断事件（M10 S6 落地）
+
+> 对照：codex 中断钩子（中断前落 transcript、输入带 session/turn/permission-mode、超时归一）。
+> 本仓只借事件语义，不抄其 command/MCP 双 handler（执行面复用 §3.2 现有 executor）。
+
+- **事件**：`htTurnInterrupt`（Kind `turn_interrupt`，枚举末尾追加，序号 8 冻结）。
+- **触发点**：`TRuntime.Cancel` / `TRuntime.RequestCancel` 偏好门通过后、取消生效前；
+  无绑定会话时不触发（无只读上下文可传）。
+- **载荷**：`HookPayloadTurnInterrupt` 单源（`session_id` + `source='cancel'|'request_cancel'`；
+  runtime 无 turn-id 字符串面，不自造——来源字段即区分）。
+- **observe-only**：裁决忽略，取消必行（用户取消不可被 veto 困住）；
+  门回调仍走既有超时分级（默认 5s，可按注册覆盖），超时 fail-closed。
+- **落盘**：`Cancel` 路径 Fire 前先 `FlushPersist`（钩子看到已落盘 transcript，
+  既有取消后 Flush 保留）；`RequestCancel` 线程安全路径不 Flush（由 turn 侧承担）。
 
 ## 4. 不变量
 

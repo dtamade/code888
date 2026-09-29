@@ -8,7 +8,7 @@
 
 本门确保：
 
-- 六种 `HookType` 齐全且可注册
+- 九种 `HookType` 齐全且可注册
 - 注册/注销、同类型顺序、Pre 先于执行体可观测
 - 回调不可阻塞主流程语义；单回调异常隔离
 - 事件经 protocol `Event` 语义传递；无直接 git/chdir/工具执行
@@ -40,7 +40,7 @@
 
 | 输入 | 预期 |
 |------|------|
-| 枚举成员 | 恰好包含 PreToolUse、PostToolUse、SessionStart、SessionEnd、BudgetExhausted、WorkspaceEvent |
+| 枚举成员 | 恰好包含 PreToolUse、PostToolUse、SessionStart、SessionEnd、BudgetExhausted、WorkspaceEvent、PreCompact、PostCompact、TurnInterrupt |
 
 **TC-COMPILE-004**：`HookContext` 字段
 
@@ -111,6 +111,12 @@
 | 输入 | 预期 |
 |------|------|
 | `event='StatusChanged'` 等 | WorkspaceEvent 回调可读取 `ctx.event` |
+
+**TC-DOMAIN-006**：TurnInterrupt 可触发（M10 S6）
+
+| 输入 | 预期 |
+|------|------|
+| 触发 `turn_interrupt`（载荷 `session_id` + `source`） | 中断回调收到 Kind 与载荷；与其它类型互不干扰；门 Stop/超时沿既有 fail-closed 语义 |
 
 **TC-FUNC-005**：HookContext 数据传递
 
@@ -247,10 +253,10 @@
 | 测试类别 | 用例 ID | 数量 | 优先级 |
 |----------|---------|------|--------|
 | 编译 | TC-COMPILE-001…005 | 5 | P0 |
-| 核心功能 / 领域 | TC-FUNC-* / TC-DOMAIN-* | 10 | P0 |
+| 核心功能 / 领域 | TC-FUNC-* / TC-DOMAIN-* | 11 | P0 |
 | 边界 | TC-EDGE-001…007 | 7 | P1 |
 | 错误 / 不变量 / 依赖 | TC-ERR-* / TC-INV-* / TC-DEP-* | 11 | P0/P1 |
-| **合计** | — | **33** | — |
+| **合计** | — | **34** | — |
 
 ## 覆盖对照
 
