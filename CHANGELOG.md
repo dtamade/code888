@@ -1,11 +1,24 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `1d9c110`，2026-09-29；最近 50 条），重新生成：
+> 本文件为离线快照（HEAD `2f6417f`，2026-09-30；最近 50 条），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段）。
 
-## 快照（HEAD 1d9c110，2026-09-29）
+## 快照（HEAD 2f6417f，2026-09-30）
 
+- 2f6417f 2026-09-29 feat(tui): 状态行到货消毒 K107（FinishRun 入库先 RedactSecrets）
+- 45710ee 2026-09-29 Merge branch 'lane/server-harden' into main (H-I)
+- e1423dd 2026-09-29 docs(server): H-E2 行归位 H-G 之后
+- b9aa97e 2026-09-29 feat(server): H-I transport truncated/malformed read buckets
+- 0e750f9 2026-09-29 fix(bench,docs,tests): 补刀收敛：阈值去重/PERFORMANCE同步/注册表补登记/backslash用例
+- a5c6ef1 2026-09-29 Merge branch 'review/remediation-k0-k19': close K0-K18 remediation rows
+- 2e81cba 2026-09-29 feat(remediation): close K0-K18 rows with tests and contract updates
+- c51184c 2026-09-29 feat(server): H-H detach-path closed-sink single bucket
+- 6eea78f 2026-09-29 docs(roadmap): §8 补 H-E2 流水
+- 13475a7 2026-09-29 refactor(tui): kHintNoClip 具名整串哨兵 + 拒收门测注记
+- 9e94d1c 2026-09-29 feat(server): H-E2 泵门回调装配 runtime
+- a3eb37c 2026-09-29 feat(runtime): 拒收分支真门测（探针泵+真池）
+- 893659e 2026-09-29 docs(roadmap,changelog): §8 补 S6 收口行 + 快照滚动到 1d9c110
 - 1d9c110 2026-09-29 feat(server): H-G land fallback writer pump loss
 - 214c4fc 2026-09-29 docs(tui): CONTRACT§10 组合边界注册escarm（12单元+1/同族41文件）
 - fc43e20 2026-09-29 feat(hooks): 中断事件 htTurnInterrupt（M10 S6）
@@ -43,16 +56,3 @@
 - 9f454ba 2026-09-28 feat(server): F11 count decode-fail frames + HasError guard
 - ea1dce6 2026-09-28 fix(tui): t13r 发布层呈现配置装配面接线 —— 六个「schema 合法、生产零读取点」的键
 - 020d228 2026-09-28 fix(tui): t13q composer 剪贴板补成双向，Ctrl+C 补成三级阶梯
-- 6f9d77b 2026-09-28 feat(server): BUF read-prefix compaction and writable disarm
-- d39c554 2026-09-28 feat(server): SHUT shutdown phase machine
-- 2fccb58 2026-09-28 fix(tui): t13p 选区按块身份 + 行内容指纹锚定 —— 内容一变，选区不再指向别人的话
-- 759a417 2026-09-28 fix(tui): t13o Esc 真把 composer 清掉 —— 一条用户完全看不见的半动作
-- 1fb0865 2026-09-28 fix(tui): t13n Esc 清选区 —— 有选区时 Esc 不再空按
-- 1cec60c 2026-09-28 fix(tui): t13m 拖选到视口边缘自动滚屏 —— 长 scrollback 终于能靠拖选选中
-- 6226952 2026-09-28 fix(tui): t13l 双击 CJK 选连续一段，不再逐字
-- 503e964 2026-09-28 fix(tui): t13k 选区的字节↔显示列换算补齐 —— 双击 CJK 之前会多选后面几个字符
-- e1cfbe3 2026-09-28 fix(tui): t13j /animations 命令面落地 —— 动画开关从「只能改代码」变成一条 slash 命令
-- c13e47b 2026-09-28 feat(server): F10 slow-client outbound policy
-- d0c8ef9 2026-09-28 fix(tui): t13i 动画行数预算退役 —— 三仓一致卡节拍不卡行数
-- 385f7cf 2026-09-28 fix(tui): t13h 围栏状态机补基 —— 滚进代码块中段语法高亮不再整块消失
-- 9575a4a 2026-09-28 fix(tui): t13g 复核 overlay 光标换算 + 模态按可用高度钳制
