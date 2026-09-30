@@ -221,7 +221,7 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 |------|------|
 | `provider` **实现内部** `uses nextpas.core.http` | 私有细节，不导出为 code888 公开 HTTP API |
 | `server` **实现内部** `uses nextpas.core.http` inbound only（M14 R1/R2） | R1：`http.base/intf/server/router/sse` + `http.middleware.healthcheck`；R2：`+ http.websocket`（阻塞 `UpgradeWebSocket` 先行）+ `http.static`（`ServeVfs` 同端口 `/ui`）+ `vfs.embedded/os`；经 `NewHttpServer/NewRouter` 装配；禁 `http.impl.*`/`http.ext.*` 直链，禁出站 client，禁 QUIC-UDP 直连；agent 语义留 server |
-| `server` R3 relay 出站（NEXT，未实现） | 出站 WSS 常驻只经 core 新门面（worktree 反哺 + pin 升级后接入，见 R3 plan L2）；本刀之前禁出站 client 直写、禁 `http.impl.*` 直链、禁 QUIC-UDP 直连 |
+| `server` R3 relay 出站第一跳（`server.relay.dial`，已实现） | 出站只经 `ConnectWebSocket` facade（`server.relay.dial` 唯一，`test_http` 回环 17/17；禁 `http.impl.*` 直链、禁 QUIC-UDP 直连；回环 serve 走 `THttpServer` 全栈；core pin ≥ 0bb30d6 WsAppendChunk 去 inline） |
 | `code888.tools.fetch` **唯一**实现内部 `uses` core.http（K3 落地；借 opencode fetch 形，拒云 relay；裁决经 `StrategyNet` pcNet 三道闸） | 经 Tool + `PermissionClass` 暴露能力，不暴露全局客户端 |
 | Phase 1–2：各实现直接 `NewHttpClient` + options | 无独立 transport 模块亦可 |
 | **可选后期** `code888.transport`（或等价） | **仅**策略/工厂：装配 `THttpClientOptions`、持有/产出 **core 的 `IHttpClient`**；**零**新 Get/Post 协议接口 |
