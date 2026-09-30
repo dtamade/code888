@@ -23,6 +23,16 @@ type
   TuiCommandMetaArray = array of TuiCommandMeta;
   TuiSlashGroupArray = array of TuiSlashGroup;
 
+  { T11 — slash 注册表：第三方命令运行时注册面（默认关）。
+    Entries 初值 = 15 内置命令（经 TuiSlashCommands 装载，行为不变）；
+    Open=False 默认关（第三方注册默认关；翻开 Open 的热更装配面本刀 defer，
+    见 docs/tui/CONTRACT.md §20）。Entries 内 Name 唯一非空且具 / 前缀，
+    由 SlashRegister 守门。 }
+  TSlashRegistry = record
+    Entries: TuiCommandMetaArray;
+    Open: Boolean;
+  end;
+
 { 全命令表（渲染序 = 分组序；**与 TTuiCommand 枚举是集合相等关系、不是顺序
   相等**——表按 sgSession/sgRun/sgView/sgSettings 分组展示，枚举按历史追加序。
   不变式「每个枚举成员在表里恰好一次」由 tests/tui/test_slash.lpr 钉住。） }
@@ -52,6 +62,18 @@ function TuiSlashDescFits(ALCol: Integer; const ADesc: string;
   AWidth: Integer; ASelected: Boolean): Boolean;
 function TuiSlashDescClipped(const ADesc: string; ALCol,
   AWidth: Integer): string;
+
+{ T11 注册表面（只增；既有 15 命令枚举/表/行为不变）。
+  Register：重名/空名// 前缀缺失 → False 拒绝（表不变），成功 True；
+  Unregister：内置 15 命令不可注销 → False，第三方命中摘除 True，无命中 False；
+  Lookup：命中返回下标，未命中 -1。 }
+function SlashRegistryInit: TSlashRegistry;
+function SlashRegister(var AReg: TSlashRegistry;
+  const AMeta: TuiCommandMeta): Boolean;
+function SlashUnregister(var AReg: TSlashRegistry;
+  const AName: string): Boolean;
+function SlashLookup(const AReg: TSlashRegistry;
+  const AName: string): Integer;
 
 implementation
 
@@ -175,6 +197,65 @@ function TuiSlashDescClipped(const ADesc: string; ALCol,
   AWidth: Integer): string;
 begin
   Result := System.Copy(ADesc, 1, AWidth - ALCol - 2);
+end;
+
+{ T11 注册表实现（纯函数 + var 形参原地改表，无 IO；Open 门由热更装配面消费，
+  本刀 defer，故 Register/Unregister 只守内容门，不判 Open）。 }
+
+function SlashRegistryInit: TSlashRegistry;
+begin
+  Result.Entries := TuiSlashCommands;
+  Result.Open := False;
+end;
+
+function SlashLookup(const AReg: TSlashRegistry;
+  const AName: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to System.Length(AReg.Entries) - 1 do
+    if AReg.Entries[I].Name = AName then
+      Exit(I);
+  Result := -1;
+end;
+
+function SlashRegister(var AReg: TSlashRegistry;
+  const AMeta: TuiCommandMeta): Boolean;
+var
+  L: Integer;
+begin
+  Result := False;
+  if System.Length(AMeta.Name) = 0 then
+    Exit;
+  if AMeta.Name[1] <> '/' then
+    Exit;
+  if SlashLookup(AReg, AMeta.Name) >= 0 then
+    Exit;
+  L := System.Length(AReg.Entries);
+  System.SetLength(AReg.Entries, L + 1);
+  AReg.Entries[L] := AMeta;
+  Result := True;
+end;
+
+function SlashUnregister(var AReg: TSlashRegistry;
+  const AName: string): Boolean;
+var
+  C: TuiCommandMetaArray;
+  I, J: Integer;
+begin
+  Result := False;
+  { 内置 15 命令不可注销（按名比对 TuiSlashCommands 表） }
+  C := TuiSlashCommands;
+  for I := 0 to System.Length(C) - 1 do
+    if C[I].Name = AName then
+      Exit;
+  J := SlashLookup(AReg, AName);
+  if J < 0 then
+    Exit;
+  for I := J to System.Length(AReg.Entries) - 2 do
+    AReg.Entries[I] := AReg.Entries[I + 1];
+  System.SetLength(AReg.Entries, System.Length(AReg.Entries) - 1);
+  Result := True;
 end;
 
 end.

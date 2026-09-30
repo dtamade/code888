@@ -1,8 +1,8 @@
-{ K4 TUI question 反问视图 view-model（薄）。
-  持有什么：标题/正文 + 选项数/选中 + 门控三布尔。
-  不持什么：作答采集（tools.question provider）、渲染 buffer。
-  纯度：选中合法 + 可读 + 可接受均为纯函数；门控经 permission 单源。 }
-unit code888.tui.session.view.question;
+{ K4 TUI question 反问视图（T4 薄转发；真源见 view.approval）。
+  deprecated 'use view.approval (REMOVAL_IN 0.2.0)' — 新代码直用
+  code888.tui.session.view.approval（TApprovalKind=apQuestion）；本单元仅兼容转发，
+  下一轮（0.2.0）移除。渲染仍走 view.confirm。 }
+unit code888.tui.session.view.question deprecated 'use view.approval (REMOVAL_IN 0.2.0)';
 
 {$I nextpas.core.settings.inc}
 
@@ -10,7 +10,7 @@ interface
 
 uses
   nextpas.core.base,
-  code888.workspace.permission;
+  code888.tui.session.view.approval;
 
 type
   TQuestionViewModel = record
@@ -26,11 +26,22 @@ type
 function MakeQuestionViewModel(const ATitle, ABody: string;
   AOptionCount, ASelected: Integer;
   AAllowed, ANeedConfirm, ALegiblePainted: Boolean): TQuestionViewModel;
+  deprecated 'use view.approval (REMOVAL_IN 0.2.0)';
 function QuestionViewSelectionOk(const AModel: TQuestionViewModel): Boolean;
+  deprecated 'use view.approval (REMOVAL_IN 0.2.0)';
 function QuestionViewLegible(const AModel: TQuestionViewModel): Boolean;
+  deprecated 'use view.approval (REMOVAL_IN 0.2.0)';
 function QuestionViewCanAccept(const AModel: TQuestionViewModel): Boolean;
+  deprecated 'use view.approval (REMOVAL_IN 0.2.0)';
 
 implementation
+
+function ToApproval(const AModel: TQuestionViewModel): TApprovalViewModel;
+begin
+  Result := MakeApprovalViewModel(apQuestion, AModel.Title, AModel.Body,
+    AModel.OptionCount, AModel.Selected,
+    AModel.Allowed, AModel.NeedConfirm, AModel.LegiblePainted);
+end;
 
 function MakeQuestionViewModel(const ATitle, ABody: string;
   AOptionCount, ASelected: Integer;
@@ -47,20 +58,17 @@ end;
 
 function QuestionViewSelectionOk(const AModel: TQuestionViewModel): Boolean;
 begin
-  if AModel.OptionCount <= 0 then
-    Exit(False);
-  Result := (AModel.Selected >= 0) and (AModel.Selected < AModel.OptionCount);
+  Result := ApprovalSelectionOk(ToApproval(AModel));
 end;
 
 function QuestionViewLegible(const AModel: TQuestionViewModel): Boolean;
 begin
-  Result := ConsentLegible(AModel.Title, AModel.Body);
+  Result := ApprovalLegible(ToApproval(AModel));
 end;
 
 function QuestionViewCanAccept(const AModel: TQuestionViewModel): Boolean;
 begin
-  Result := QuestionViewSelectionOk(AModel) and
-    ConsentCanAccept(AModel.Allowed, AModel.NeedConfirm, AModel.LegiblePainted);
+  Result := ApprovalCanAccept(ToApproval(AModel));
 end;
 
 end.

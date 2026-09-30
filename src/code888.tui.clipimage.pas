@@ -31,11 +31,17 @@ var
 { 读系统剪贴板图片字节；无图 / 工具不可用 / 读失败 → 空数组（不抛） }
 function ReadClipboardImageBytes: TBytes;
 
+{ T4 去向注记（见 docs/tui/view-ruling.md 剪贴板单出口节）：传输链 keep；
+  单步复用 code888.tui.cliptext.ClipRunChain（超时走 version 单源
+  CODE888_TUI_CLIP_READ_MS，失败空串继续下一后端，不抛不重试）。
+  本链沿用既有四腿（Wayland png/jpeg → X11 png/jpeg），T4 不补 macOS 腿、
+  不改语义；只取 CLIPBOARD 选区，PRIMARY 支持与否待 T6 书面裁决。
+  REMOVAL_IN：无（keep 冻结）。 }
+
 implementation
 
 uses
-  nextpas.core.exception,
-  nextpas.core.process;
+  code888.tui.cliptext;
 
 { AnsiString → 原始字节（StdOut 为 raw Move 聚合，逐字节拷回） }
 function StrToBytes(const S: string): TBytes;
@@ -50,20 +56,10 @@ begin
 end;
 
 function TryCapture(const ABin: string; const AArgs: array of string): TBytes;
-var
-  Outp: TProcessOutput;
 begin
-  Result := nil;
-  try
-    Outp := Run(ABin, AArgs);
-    if ProcessSucceeded(Outp) then
-      Result := StrToBytes(Outp.StdOut);
-  except
-    on E: ECore do
-      Result := nil;   { 工具不存在/管道故障 → 尝试下一链 }
-    on E: ENextPasError do
-      Result := nil;
-  end;
+  { T4：单步委托 ClipRunChain 公共（超时/失败契约见 cliptext；空串→空数组
+    继续下一后端，不抛不重试，零语义变更）。 }
+  Result := StrToBytes(ClipRunChain(ABin, AArgs));
 end;
 
 function ChainRead: TBytes;
@@ -76,7 +72,8 @@ begin
   Result := TryCapture('wl-paste', ['-t', 'image/jpeg']);
   if System.Length(Result) > 0 then
     Exit;
-  { X11：xclip 输出到 stdout }
+  { X11：xclip 输出到 stdout。只取 clipboard 选区，不碰 primary
+    （PRIMARY 支持与否待 T6 书面裁决，见 docs/tui/view-ruling.md）。 }
   Result := TryCapture('xclip',
     ['-selection', 'clipboard', '-t', 'image/png', '-o']);
   if System.Length(Result) > 0 then

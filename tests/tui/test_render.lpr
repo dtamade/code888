@@ -21,6 +21,7 @@ uses
   code888.tui.scrollback.model,
   code888.tui.scrollback.types,
   code888.tui.render,
+  code888.tui.render.row,
   code888.tui.img,
   code888.tui.selection,
   code888.tui.syntax,
@@ -887,6 +888,49 @@ begin
   CheckTrue(SelRunsHash(A) <> SelRunsHash(B), 'count change rewrites');
 end;
 
+{ T2 C3：半块 LRU 原语——空表未命中/负块号未命中/存取命中/
+  round-robin 逐出最旧（与 DoRender 共用同一条实现）。 }
+procedure TestHalfLru;
+var
+  S: array of TTuiHalfSlot;
+  N, I: Integer;
+  Cells: TTuiHalfCells;
+begin
+  SetLength(S, 4);
+  for I := 0 to High(S) do
+    S[I].BlockIndex := -1;
+  N := 0;
+  Cells := nil;
+  CheckEqual(-1, TuiHalfCacheFind(S, 3), 'empty miss');
+  CheckEqual(-1, TuiHalfCacheFind(S, -1), 'negative block miss');
+  TuiHalfCacheStore(S, N, 3, True, 40, 24, Cells);
+  TuiHalfCacheStore(S, N, 5, False, 40, 24, Cells);
+  CheckEqual(0, TuiHalfCacheFind(S, 3), 'stored hit slot0');
+  CheckEqual(1, TuiHalfCacheFind(S, 5), 'stored hit slot1');
+  CheckEqual(2, N, 'cursor advanced');
+  TuiHalfCacheStore(S, N, 7, True, 40, 24, Cells);
+  TuiHalfCacheStore(S, N, 9, True, 40, 24, Cells);
+  TuiHalfCacheStore(S, N, 11, True, 40, 24, Cells);
+  CheckEqual(-1, TuiHalfCacheFind(S, 3), 'oldest evicted');
+  CheckEqual(0, TuiHalfCacheFind(S, 11), 'newest stored at slot0');
+  CheckTrue(TuiHalfCacheFind(S, 5) >= 0, 'others kept');
+  CheckTrue(TuiHalfCacheFind(S, 7) >= 0, 'others kept');
+  CheckTrue(TuiHalfCacheFind(S, 9) >= 0, 'others kept');
+end;
+
+{ T2 C5：反色单源——render.row 实现交换前景/背景 }
+procedure TestInvertSingleSource;
+var
+  A, B: TStyle;
+begin
+  A := Default(TStyle);
+  A.Fg := RgbColor(10, 20, 30);
+  A.Bg := RgbColor(200, 210, 220);
+  B := RenderRowInvertStyle(A);
+  CheckTrue(ColorEquals(B.Fg, A.Bg), 'invert fg takes bg');
+  CheckTrue(ColorEquals(B.Bg, A.Fg), 'invert bg takes fg');
+end;
+
 { t04 单入口内聚：Render 规范形每行每帧选区哈希恰一次（比较与回填复用）；
   未命中帧与命中帧均成立；命中帧零重写 }
 procedure TestSingleEntryHashOnce;
@@ -937,6 +981,8 @@ begin
   T.Test('chrome dim flip (D2)', @TestChromeDimFlip);
   T.Test('sel runs hash core single-source', @TestSelRunsHash);
   T.Test('single entry hash once (t04)', @TestSingleEntryHashOnce);
+  T.Test('half lru hit evict (T2 C3)', @TestHalfLru);
+  T.Test('invert single source (T2 C5)', @TestInvertSingleSource);
   { t13h 补一条真覆盖洞：TestSyntaxColoring 一直只声明、从未注册进 T.Test
     —— 整条「围栏 → tokenize → 分色」渲染链**零活门测**，所以滚进代码块中段
     语法高亮整块消失这件事没人发现。两条一起注册。 }

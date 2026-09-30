@@ -33,6 +33,11 @@ function FormatPieRow(const ACap: string; AWidth: Integer; const ABar, APct: str
   AShowData: Boolean; AValue: Double): string;
 function BuildPieRows(const P: TMermaidPie; out ARows: TStringArray): Boolean;
 function TuiMermaidRender(const ASrc: string): TMermaidArt;
+{ T12 三重封顶（单源 CODE888_TUI_MERMAID_MAX_COLS/ROWS/PIXELS；同步渲染
+  裁决见 tui CONTRACT T12，worker 线程/子进程书面 defer）：
+  超限 fail-closed（渲染入口 TooWide 落源），只增上限钳制，不换既有语义。 }
+function TuiMermaidLimitsOk(ACols, ARows: Integer): Boolean;
+function TuiMermaidRowsLimitsOk(const ARows: array of string): Boolean;
 
 implementation
 
@@ -1192,6 +1197,31 @@ end;
 
 { ── 渲染入口 ───────────────────────────────────────────────────────── }
 
+{ T12：三重封顶钳制——列/行/像素三上限任一超即 False（调用方 TooWide 落源）。 }
+function TuiMermaidLimitsOk(ACols, ARows: Integer): Boolean;
+begin
+  if (ACols <= 0) or (ARows <= 0) then
+    Exit(False);
+  if ACols > CODE888_TUI_MERMAID_MAX_COLS then
+    Exit(False);
+  if ARows > CODE888_TUI_MERMAID_MAX_ROWS then
+    Exit(False);
+  Result := Int64(ACols) * Int64(ARows) <=
+    Int64(CODE888_TUI_MERMAID_MAX_PIXELS);
+end;
+
+function TuiMermaidRowsLimitsOk(const ARows: array of string): Boolean;
+var
+  I, LW, LH: Integer;
+begin
+  LH := System.Length(ARows);
+  LW := 0;
+  for I := 0 to System.Length(ARows) - 1 do
+    if Integer(StringDisplayWidth(ARows[I])) > LW then
+      LW := Integer(StringDisplayWidth(ARows[I]));
+  Result := TuiMermaidLimitsOk(LW, LH);
+end;
+
 function TuiMermaidRender(const ASrc: string): TMermaidArt;
 var
   LKind: TMermaidKind;
@@ -1224,6 +1254,9 @@ begin
         if not LayoutFlowchart(G, C) then
           Exit(FallbackArt(ASrc, True));
         LLines := CvToLines(C);
+        { T12：三重封顶——成功产物仍过上限钳，超限 TooWide 落源。 }
+        if not TuiMermaidRowsLimitsOk(LLines) then
+          Exit(FallbackArt(ASrc, True));
         Result.OK := True;
         Result.Rows := LLines;
         Result.NodeHits := CollectNodeHits(G);   { 刀 47：节点命中 span }
@@ -1239,6 +1272,9 @@ begin
         if not LayoutFlowchart(G, C) then
           Exit(FallbackArt(ASrc, True));
         LLines := CvToLines(C);
+        { T12：三重封顶——成功产物仍过上限钳，超限 TooWide 落源。 }
+        if not TuiMermaidRowsLimitsOk(LLines) then
+          Exit(FallbackArt(ASrc, True));
         Result.OK := True;
         Result.Rows := LLines;
         Result.NodeHits := CollectNodeHits(G);   { 刀 47：节点命中 span }
@@ -1254,6 +1290,9 @@ begin
         if not LayoutFlowchart(G, C) then
           Exit(FallbackArt(ASrc, True));
         LLines := CvToLines(C);
+        { T12：三重封顶——成功产物仍过上限钳，超限 TooWide 落源。 }
+        if not TuiMermaidRowsLimitsOk(LLines) then
+          Exit(FallbackArt(ASrc, True));
         Result.OK := True;
         Result.Rows := LLines;
         Result.NodeHits := CollectNodeHits(G);   { 刀 47：节点命中 span }
@@ -1269,6 +1308,9 @@ begin
         if not LayoutFlowchart(G, C) then
           Exit(FallbackArt(ASrc, True));
         LLines := CvToLines(C);
+        { T12：三重封顶——成功产物仍过上限钳，超限 TooWide 落源。 }
+        if not TuiMermaidRowsLimitsOk(LLines) then
+          Exit(FallbackArt(ASrc, True));
         Result.OK := True;
         Result.Rows := LLines;
         Result.NodeHits := CollectNodeHits(G);   { 刀 47：节点命中 span }
@@ -1283,6 +1325,9 @@ begin
         if not LayoutSequence(Q, C) then
           Exit(FallbackArt(ASrc, True));
         LLines := CvToLines(C);
+        { T12：三重封顶——成功产物仍过上限钳，超限 TooWide 落源。 }
+        if not TuiMermaidRowsLimitsOk(LLines) then
+          Exit(FallbackArt(ASrc, True));
         Result.OK := True;
         Result.Rows := LLines;
         Result.NodeHits := CollectNodeHits(G);   { 刀 47：节点命中 span }
@@ -1293,6 +1338,9 @@ begin
         if not ParsePie(ASrc, LPie) then
           Exit(FallbackArt(ASrc, False));
         if not BuildPieRows(LPie, LLines) then
+          Exit(FallbackArt(ASrc, True));
+        { T12：三重封顶——pie 行产物同样过上限钳。 }
+        if not TuiMermaidRowsLimitsOk(LLines) then
           Exit(FallbackArt(ASrc, True));
         Result.OK := True;
         Result.Rows := LLines;

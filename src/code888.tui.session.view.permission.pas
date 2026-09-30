@@ -1,8 +1,8 @@
-{ K4 TUI permission 审批视图 view-model（薄）。
-  持有什么：审批展示文本 + 门控三布尔（Allowed/NeedConfirm/LegiblePainted）。
-  不持什么：裁决（permission.Decide）、渲染 buffer（调用方 view.confirm 绘制）。
-  纯度：标题/可读/可接受均为纯函数；可接受经 permission.ConsentCanAccept 单源。 }
-unit code888.tui.session.view.permission;
+{ K4 TUI permission 审批视图（T4 薄转发；真源见 view.approval）。
+  deprecated 'use view.approval (REMOVAL_IN 0.2.0)' — 新代码直用
+  code888.tui.session.view.approval（TApprovalKind=apPermission）；本单元仅兼容转发，
+  下一轮（0.2.0）移除。渲染仍走 view.confirm。 }
+unit code888.tui.session.view.permission deprecated 'use view.approval (REMOVAL_IN 0.2.0)';
 
 {$I nextpas.core.settings.inc}
 
@@ -10,7 +10,7 @@ interface
 
 uses
   nextpas.core.base,
-  code888.workspace.permission;
+  code888.tui.session.view.approval;
 
 type
   TPermViewModel = record
@@ -23,12 +23,23 @@ type
 
 function MakePermViewModel(const ATool, AReason: string;
   AAllowed, ANeedConfirm, ALegiblePainted: Boolean): TPermViewModel;
+  deprecated 'use view.approval (REMOVAL_IN 0.2.0)';
 function PermViewTitle(const AModel: TPermViewModel): string;
+  deprecated 'use view.approval (REMOVAL_IN 0.2.0)';
 function PermViewBody(const AModel: TPermViewModel): string;
+  deprecated 'use view.approval (REMOVAL_IN 0.2.0)';
 function PermViewLegible(const AModel: TPermViewModel): Boolean;
+  deprecated 'use view.approval (REMOVAL_IN 0.2.0)';
 function PermViewCanAccept(const AModel: TPermViewModel): Boolean;
+  deprecated 'use view.approval (REMOVAL_IN 0.2.0)';
 
 implementation
+
+function ToApproval(const AModel: TPermViewModel): TApprovalViewModel;
+begin
+  Result := MakeApprovalViewModel(apPermission, AModel.Tool, AModel.Reason,
+    0, -1, AModel.Allowed, AModel.NeedConfirm, AModel.LegiblePainted);
+end;
 
 function MakePermViewModel(const ATool, AReason: string;
   AAllowed, ANeedConfirm, ALegiblePainted: Boolean): TPermViewModel;
@@ -42,23 +53,22 @@ end;
 
 function PermViewTitle(const AModel: TPermViewModel): string;
 begin
-  Result := '确认 · ' + AModel.Tool;
+  Result := ApprovalTitle(ToApproval(AModel));
 end;
 
 function PermViewBody(const AModel: TPermViewModel): string;
 begin
-  Result := AModel.Reason;
+  Result := ApprovalBody(ToApproval(AModel));
 end;
 
 function PermViewLegible(const AModel: TPermViewModel): Boolean;
 begin
-  Result := ConsentLegible(PermViewTitle(AModel), PermViewBody(AModel));
+  Result := ApprovalLegible(ToApproval(AModel));
 end;
 
 function PermViewCanAccept(const AModel: TPermViewModel): Boolean;
 begin
-  Result := ConsentCanAccept(AModel.Allowed, AModel.NeedConfirm,
-    AModel.LegiblePainted);
+  Result := ApprovalCanAccept(ToApproval(AModel));
 end;
 
 end.

@@ -34,6 +34,7 @@ uses
   code888.tui.app.status,
   code888.tui.loop,
   code888.tui.loop.services,
+  code888.tui.mermaid,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -2514,6 +2515,108 @@ begin
   CheckTrue(CODE888_TUI_TICK_IDLE_MS = 2000, 'reader probe: 2000ms idle value');
 end;
 
+{ T2 C2：resize 记因纯函数——空原因不覆盖旧账；窄宽自愈判定；文本携原因与尺寸 }
+procedure TestResizeNotePure;
+var
+  N: TLoopResizeNote;
+begin
+  N := Default(TLoopResizeNote);
+  CheckTrue(LoopResizeNoteText(N) = '', 'empty note renders empty');
+  CheckTrue(LoopResizeIsNarrow(1), 'width1 narrow self-heal');
+  CheckTrue(not LoopResizeIsNarrow(80), 'width80 normal path');
+  LoopRecordResizeError(N, 80, 24, '');
+  CheckTrue(not N.Noted, 'empty reason records nothing');
+  LoopRecordResizeError(N, 1, 24, 'boom');
+  CheckTrue(N.Noted, 'noted after error');
+  CheckEqual(1, N.Width, 'note keeps width');
+  CheckEqual(24, N.Height, 'note keeps height');
+  CheckTrue(Pos('boom', LoopResizeNoteText(N)) > 0, 'note text carries reason');
+  CheckTrue(Pos('1x24', LoopResizeNoteText(N)) > 0, 'note text carries geometry');
+  LoopRecordResizeError(N, 80, 24, '');
+  CheckEqual(1, N.Width, 'empty reason does not overwrite width');
+end;
+
+{ T12：resize 16ms 合并纯函数——窗内合并取最新（返 True=吞掉），
+  窗外放行（返 False，pending 保持旧值供调用方先冲）；窄宽记因保持。 }
+procedure TestResizeCoalesce;
+var
+  LPend, LNew: TLoopResizeNote;
+  LHas: Boolean;
+begin
+  CheckEqual(16, CODE888_TUI_RESIZE_MERGE_MS, 'merge window single-source 16ms');
+  LPend := Default(TLoopResizeNote);
+  LHas := False;
+  { 首事件：无 pending → 建锚放行 }
+  LNew := Default(TLoopResizeNote);
+  LNew.Width := 120; LNew.Height := 40;
+  CheckFalse(LoopResizeCoalesce(LPend, LHas, LNew, 1000), 'first event passes');
+  CheckTrue(LHas, 'anchor built');
+  CheckEqual(120, LPend.Width, 'anchor keeps width');
+  CheckEqual(40, LPend.Height, 'anchor keeps height');
+  { 窗内风暴：5ms/10ms 间隔全吞，pending 恒取最新 }
+  LNew.Width := 130; LNew.Height := 41;
+  CheckTrue(LoopResizeCoalesce(LPend, LHas, LNew, 1005), 'storm +5ms swallowed');
+  CheckEqual(130, LPend.Width, 'storm keeps latest width');
+  LNew.Width := 140; LNew.Height := 42;
+  CheckTrue(LoopResizeCoalesce(LPend, LHas, LNew, 1010), 'storm +10ms swallowed');
+  CheckEqual(140, LPend.Width, 'storm keeps newest width');
+  CheckEqual(42, LPend.Height, 'storm keeps newest height');
+  { 窗内边界 15ms 仍吞（1000→1015 滑动锚下 1010→1025 差 15） }
+  LNew.Width := 150; LNew.Height := 43;
+  CheckTrue(LoopResizeCoalesce(LPend, LHas, LNew, 1025), 'within 15ms swallowed');
+  CheckEqual(150, LPend.Width, 'boundary keeps latest');
+  { 窗外边界：差值恰 16ms 即放行（<16 才吞） }
+  LNew.Width := 160; LNew.Height := 44;
+  CheckFalse(LoopResizeCoalesce(LPend, LHas, LNew, 1041), 'exactly 16ms passes');
+  CheckEqual(150, LPend.Width, 'pass keeps old pending for flush-first');
+  CheckEqual(43, LPend.Height, 'pass keeps old pending height');
+  { 窄宽记因保持：窗内窄宽事件合并后仍携窄尺寸
+    （滑动锚在 1025，1035 差 10ms 仍在窗内） }
+  LNew.Width := 1; LNew.Height := 24;
+  CheckTrue(LoopResizeCoalesce(LPend, LHas, LNew, 1035), 'narrow within window swallowed');
+  CheckEqual(1, LPend.Width, 'narrow width kept in pending');
+  CheckTrue(LoopResizeIsNarrow(LPend.Width), 'narrow still self-heal path');
+end;
+
+{ T12：mermaid 三重封顶——列/行/像素任一超限即 False（fail-closed）；
+  同步渲染语义不变（小图仍 OK），worker 线程/子进程书面 defer。 }
+procedure TestMermaidLimits;
+var
+  A: TMermaidArt;
+  LRows: array of string;
+  I: Integer;
+begin
+  CheckEqual(200, CODE888_TUI_MERMAID_MAX_COLS, 'cols cap single-source 200');
+  CheckEqual(60, CODE888_TUI_MERMAID_MAX_ROWS, 'rows cap single-source 60');
+  CheckEqual(48000, CODE888_TUI_MERMAID_MAX_PIXELS, 'pixels cap single-source 48000');
+  CheckTrue(TuiMermaidLimitsOk(100, 40), 'normal size passes');
+  CheckTrue(TuiMermaidLimitsOk(200, 60), 'boundary 200x60 passes');
+  CheckFalse(TuiMermaidLimitsOk(201, 10), 'cols over rejected');
+  CheckFalse(TuiMermaidLimitsOk(100, 61), 'rows over rejected');
+  CheckFalse(TuiMermaidLimitsOk(0, 10), 'zero cols rejected');
+  CheckFalse(TuiMermaidLimitsOk(10, 0), 'zero rows rejected');
+  { 行产物钳：61 行×10 列超行帽；10 行×201 列超列帽 }
+  SetLength(LRows, 61);
+  for I := 0 to 60 do
+    LRows[I] := '0123456789';
+  CheckFalse(TuiMermaidRowsLimitsOk(LRows), '61 rows rejected');
+  SetLength(LRows, 10);
+  for I := 0 to 9 do
+  begin
+    LRows[I] := '';
+    while System.Length(LRows[I]) < 201 do
+      LRows[I] := LRows[I] + '0123456789';
+  end;
+  CheckFalse(TuiMermaidRowsLimitsOk(LRows), '201 cols rejected');
+  SetLength(LRows, 10);
+  for I := 0 to 9 do
+    LRows[I] := 'ok row';
+  CheckTrue(TuiMermaidRowsLimitsOk(LRows), 'small rows pass');
+  { 既有语义不变：最小图仍同步渲染成功（裁决=同步+封顶，worker defer） }
+  A := TuiMermaidRender('graph TD'#10'  A --> B');
+  CheckTrue(A.OK, 'minimal graph still renders synchronously');
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -2565,6 +2668,9 @@ begin
   T.Test('pty stall evidence (K15)', @TestPtyLoopStallDetected);
   T.Test('pty teardown fence (K15)', @TestPtyTeardownFenceClean);
   T.Test('pty reader separation (K15)', @TestPtyReaderSeparated);
+  T.Test('resize note pure (T2 C2)', @TestResizeNotePure);
+  T.Test('resize coalesce 16ms (T12 P2)', @TestResizeCoalesce);
+  T.Test('mermaid triple caps (T12 P2)', @TestMermaidLimits);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

@@ -497,4 +497,49 @@ fi
 if [ "$fail" -eq 0 ]; then
   echo "check-modules: K16c fat bridge confined (RegisterFatBridge only in tools.assemble)"
 fi
+
+# T2 脏标/渲染单源守护（C1/C4/C5）：
+# (a) 旧 QWord 口 TuiMarkDirty( 在 src 仅 dirty.pas 自身定义可出现
+#     （anim 窄口已迁 core MarkRowDirty；render 图片直写走 TuiMarkDirtyFull；
+#     注释行除外；tests/tui/test_dirty.lpr 旧口单元测试豁免）。
+dirtyhits=$(grep -rn --include='*.pas' 'TuiMarkDirty(' "$SRC" 2>/dev/null | grep -v 'src/code888.tui.dirty.pas' | grep -v 'TuiMarkDirtyFull' | grep -v -E "\{[^}]*TuiMarkDirty|//.*TuiMarkDirty|\(\*.*TuiMarkDirty" | head -5)
+if [ -n "$dirtyhits" ]; then
+  printf '%s\n' "$dirtyhits" | while IFS= read -r line; do echo "T2-DIRTY-SINGLE-SOURCE: $line"; done
+  fail=1
+fi
+# (b) 反色转发壳 StyleInverted 在 src 零命中（单源 render.row.RenderRowInvertStyle；
+#     注释行除外）。
+inverthits=$(grep -rn --include='*.pas' -w 'StyleInverted' "$SRC" 2>/dev/null | grep -v -E "\{[^}]*StyleInverted|//.*StyleInverted|\(\*.*StyleInverted" | head -5)
+if [ -n "$inverthits" ]; then
+  printf '%s\n' "$inverthits" | while IFS= read -r line; do echo "T2-INVERT-SINGLE-SOURCE: $line"; done
+  fail=1
+fi
+# (c) 滚动旧三参 Render 重载复活即红（主题必须显传；注释行除外）。
+scrollhits=$(grep -rn --include='*.pas' 'TuiThemeBuild(ttGrokNight)' "$SRC/code888.tui.scroll.pas" 2>/dev/null | grep -v -E "\{[^}]*TuiThemeBuild|//.*TuiThemeBuild|\(\*.*TuiThemeBuild" | head -5)
+if [ -n "$scrollhits" ]; then
+  printf '%s\n' "$scrollhits" | while IFS= read -r line; do echo "T2-EXPLICIT-THEME: $line"; done
+  fail=1
+fi
+
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: T2 dirty/invert/theme single-source (anim Full, no StyleInverted, explicit theme)"
+fi
+
+# T4 命名收敛守护（见 docs/tui/view-ruling.md）：
+# (a) approval 泛化真源必须存在（旧 permission/plan/question 三单元仅兼容转发）。
+if [ ! -f "$SRC/code888.tui.session.view.approval.pas" ]; then
+  echo "T4-APPROVAL-SINGLE-SOURCE: src/code888.tui.session.view.approval.pas 缺失（旧 permission/plan/question 真源）"
+  fail=1
+fi
+# (b) 新增业务逻辑禁直引旧三单元（src/programs；三兼容单元自身 + 注释行除外；
+#     tests 现存 K4 门测引用不在此列）。新代码直用 view.approval。
+t4hits=$(grep -rn --include='*.pas' --include='*.lpr' -E 'session\.view\.(permission|plan|question)' "$SRC" "$ROOT/programs" 2>/dev/null | grep -v 'src/code888.tui.session.view.permission.pas' | grep -v 'src/code888.tui.session.view.plan.pas' | grep -v 'src/code888.tui.session.view.question.pas' | grep -v 'src/code888.tui.session.view.approval.pas' | grep -v -E "\{[^}]*session\.view\.(permission|plan|question)|//.*session\.view\.(permission|plan|question)|\(\*.*session\.view\.(permission|plan|question)" | head -5)
+if [ -n "$t4hits" ]; then
+  printf '%s\n' "$t4hits" | while IFS= read -r line; do echo "T4-VIEW-APPROVAL: $line"; done
+  fail=1
+fi
+
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)"
+fi
 exit "$fail"

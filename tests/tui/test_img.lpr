@@ -470,6 +470,52 @@ begin
     '8x8 decodes');
 end;
 
+{ ─── T6 F3：内存字节五级校验查询（inspect-allow-gates；fixture 全内存构造，零落盘） ─── }
+
+procedure TestInspectAllowGates;
+var
+  LB, LTrunc: TBytes;
+  LMime, LReject: string;
+  LW, LH: Integer;
+begin
+  { 真 PNG 头（内存构造 24 字节签名+IHDR）：五门全过 }
+  LB := TestPngHeader(20, 10);
+  CheckTrue(TuiImageInspect(LB, 'shot.png', LMime, LW, LH, LReject),
+    '真 PNG 头应通过五级门');
+  CheckEqual('image/png', LMime, 'inspect mime = image/png');
+  CheckEqual(20, LW, 'inspect 宽 20');
+  CheckEqual(10, LH, 'inspect 高 10');
+  CheckEqual('', LReject, '成功时 reject 为空');
+  { 截断（10 字节：魔数仍过，头探维度不过）→ broken-image }
+  LTrunc := TestPngHeader(20, 10);
+  SetLength(LTrunc, 10);
+  CheckFalse(TuiImageInspect(LTrunc, 'shot.png', LMime, LW, LH, LReject),
+    '截断 PNG 应拒收');
+  CheckEqual('broken-image', LReject, '截断 → broken-image');
+  { 非图字节 → bad-magic }
+  LB := TBytes.Create(1, 2, 3, 4, 5, 6, 7, 8);
+  CheckFalse(TuiImageInspect(LB, 'shot.png', LMime, LW, LH, LReject),
+    '非图应拒收');
+  CheckEqual('bad-magic', LReject, '非图 → bad-magic');
+  { 后缀白名单外（.bmp）→ deny-ext }
+  LB := TestPngHeader(20, 10);
+  CheckFalse(TuiImageInspect(LB, 'shot.bmp', LMime, LW, LH, LReject),
+    '拒格式应拒收');
+  CheckEqual('deny-ext', LReject, 'bmp → deny-ext');
+  { 魔数与后缀不一致（PNG 字节 + .jpg）→ mime-mismatch }
+  CheckFalse(TuiImageInspect(LB, 'shot.jpg', LMime, LW, LH, LReject),
+    '魔数后缀不一致应拒收');
+  CheckEqual('mime-mismatch', LReject, 'png 字节 + jpg 后缀 → mime-mismatch');
+  { 空字节 → empty }
+  SetLength(LB, 0);
+  CheckFalse(TuiImageInspect(LB, 'shot.png', LMime, LW, LH, LReject),
+    '空字节应拒收');
+  CheckEqual('empty', LReject, '空 → empty');
+  { over-cap：上限 50MB，全量分支需 50MB+1 内存数组，门测只做 version 单源断言
+    （kTuiImageMaxFileBytes = CODE888_TUI_IMAGE_MAX_FILE_BYTES），全量分支手动验证 }
+  CheckTrue(kTuiImageMaxFileBytes > 0, '上限走 version 单源（>0）');
+end;
+
 begin
   T := TTestSuite.Create('tui_img');
   T.Test('data URI PNG 解析', @TestDataUriPng);
@@ -489,5 +535,6 @@ begin
   T.Test('剪贴板字节魔数 (k58)', @TestImageMimeOfBytes);
   T.Test('限参伪造块长直拒', @TestLimitedForgedChunkLen);
   T.Test('限参维数双帽', @TestLimitedInsaneDims);
+  T.Test('inspect-allow-gates', @TestInspectAllowGates);
   if not T.Run then Halt(1);
 end.

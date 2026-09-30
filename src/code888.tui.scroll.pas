@@ -87,9 +87,8 @@ type
     function PageDown(const ARegion: TuiScrollRegion): Int64;
     function Clamped(const ARegion: TuiScrollRegion): Int64;
 
-    { 渲染：track '│' + thumb '█'（槽位 rect；1 列宽；字形与 modal/设计一致） }
-    procedure Render(ABuf: TBuffer; const ATrack: TRect;
-      const ARegion: TuiScrollRegion); overload; deprecated 'use Render(ATheme: TTuiTheme)';
+    { 渲染：track '│' + thumb '█'（槽位 rect；1 列宽；字形与 modal/设计一致）。
+      T2：主题必须显传（C4；旧三参重载已删，REMOVAL_IN 0.2.0 落 CONTRACT §10）。 }
     procedure Render(ABuf: TBuffer; const ATrack: TRect;
       const ARegion: TuiScrollRegion; const ATheme: TTuiTheme); overload;
 
@@ -188,12 +187,6 @@ end;
 function TuiScrollCtrl.Clamped(const ARegion: TuiScrollRegion): Int64;
 begin
   Result := Bar(ARegion).Clamped;
-end;
-
-procedure TuiScrollCtrl.Render(ABuf: TBuffer; const ATrack: TRect;
-  const ARegion: TuiScrollRegion);
-begin
-  Render(ABuf, ATrack, ARegion, TuiThemeBuild(ttGrokNight));
 end;
 
 procedure TuiScrollCtrl.Render(ABuf: TBuffer; const ATrack: TRect;

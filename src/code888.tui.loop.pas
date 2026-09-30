@@ -40,6 +40,13 @@ type
     FLinks: TLoopLinkOverlay;
     FFold: TLoopFoldSync;
     FPump: TLoopStatePump;
+    { T2 resize 记因：最近一次 UpdateViewport 异常的原因与尺寸
+      （自愈语义不变：仍 RequestRedraw，下帧 render 按不等处理自愈）。 }
+    FResizeNote: TLoopResizeNote;
+    { T12 resize 合并 pending：16ms 窗内只记不渲，窗外先冲旧再渲新；
+      慢 tick 下多帧合并天然降级为最新一帧（不补中间帧）。 }
+    FResizePending: TLoopResizeNote;
+    FHasResizePending: Boolean;
     function EffectToPort(const E: TTuiEffect): Boolean;
     { S24/K94 换绑同步缝：Resume/NewSession 经桥 NewBound 后镜像已就绪，
       此处经与 OnTick 同一 PumpSnapshot 缝同步换装，下帧 Render 即见，
@@ -77,12 +84,18 @@ type
       必须打真对象——本刀的门测价值全在「core 问出来的那个答案」上，重实现
       一遍判据等于没测。 }
     function QuitEventForTest(const Ev: TEvent): Boolean;
+    { T2 resize 记因只读探针（单测直驱用；空串 = 无异常记账）。 }
+    function ResizeNoteForTest: string;
     constructor Create(ASession: TuiSession; ABridge: IRuntimePort;
       const ATheme: TTuiTheme);
     destructor Destroy; override;
   end;
 
 implementation
+
+uses
+  { 体-only：异常基类（resize 记因 on E 分支；接口不直连异常面）。 }
+  nextpas.core.exception;
 
 constructor TuiAppLoop.Create(ASession: TuiSession; ABridge: IRuntimePort;
   const ATheme: TTuiTheme);
@@ -109,6 +122,11 @@ end;
 function TuiAppLoop.QuitEventForTest(const Ev: TEvent): Boolean;
 begin
   Result := IsQuitEvent(Ev);
+end;
+
+function TuiAppLoop.ResizeNoteForTest: string;
+begin
+  Result := LoopResizeNoteText(FResizeNote);
 end;
 
 function TuiAppLoop.IsQuitEvent(const Ev: TEvent): Boolean;
@@ -298,6 +316,10 @@ procedure TuiAppLoop.HandleEvent(const Ev: TEvent);
 var
   Fx: array[0..3] of TTuiEffect;
   N, I: Integer;
+  { T12 resize 合并局量（evResize 分支专用；其余分支不动）。 }
+  LResizeNew, LOldPending: TLoopResizeNote;
+  LResizeNow: QWord;
+  LOldHadPending: Boolean;
 begin
   { S45：一切外部输入都可能改变画面 → 下帧重渲；mkMoved 以会话判定为准。 }
   if (Ev.Kind = evMouse) and (Ev.Mouse.Kind = mkMoved) then
@@ -317,10 +339,46 @@ begin
       end;
     evResize:
       begin
+        { T12 16ms 合并 + T2 记因保持：窗内只记 pending 不 UpdateViewport；
+          窗外先冲旧 pending 再处理新事件（各带 T2 记因）；慢 tick 下多帧
+          合并天然降级为最新一帧，不补中间帧。尾帧保障：Render 侧每全量帧
+          按 Frame.Buffer 实际尺寸 UpdateViewport，故悬空 pending 永不滞留
+          旧尺寸。自愈语义不变（窄宽下帧 render 按不等处理自愈），异常落账
+          不静默。 }
         if FSession <> nil then
-        try
-          FSession.UpdateViewport(Ev.Resize.Width, Ev.Resize.Height);
-        except
+        begin
+          LResizeNew := Default(TLoopResizeNote);
+          LResizeNew.Width := Ev.Resize.Width;
+          LResizeNew.Height := Ev.Resize.Height;
+          LResizeNow := ElapsedMs;
+          LOldHadPending := FHasResizePending;
+          LOldPending := FResizePending;
+          if LoopResizeCoalesce(FResizePending, FHasResizePending,
+            LResizeNew, LResizeNow) then
+          begin
+            { 窗内吞掉：pending 已取最新，只等下次窗外事件/后续帧冲刷。 }
+          end
+          else
+          begin
+            if LOldHadPending then
+            try
+              FSession.UpdateViewport(LOldPending.Width, LOldPending.Height);
+            except
+              on E: Exception do
+                LoopRecordResizeError(FResizeNote, LOldPending.Width,
+                  LOldPending.Height, E.Message);
+            end;
+            try
+              FSession.UpdateViewport(Ev.Resize.Width, Ev.Resize.Height);
+            except
+              on E: Exception do
+                LoopRecordResizeError(FResizeNote, Ev.Resize.Width,
+                  Ev.Resize.Height, E.Message);
+            end;
+            FResizePending := LResizeNew;
+            FResizePending.AtMs := LResizeNow;
+            FHasResizePending := True;
+          end;
         end;
         FCache.RequestRedraw;
       end;

@@ -63,6 +63,20 @@ function ShimmerScan(AFrame: QWord; APeriod: Double = 2.0): Single;
 { 呼吸明暗（流式光标 ▍；1s 周期 cos 明暗） }
 function BreathingT(AFrame: QWord; APeriod: Double = 1.0): Single;
 
+{ T13 ReducedMotion 开关（默认关；开后各 RM 节拍函数取静态回退值，
+  关闭零成本——调用方 anim 口据此短路，不推进帧）。 }
+function ReducedMotionEnabled: Boolean;
+procedure SetReducedMotion(AEnabled: Boolean);
+
+{ MotionAllowed = 非 Reduced 即 True（节拍门谓词；与 AAnimEnabled 同层装配）。 }
+function MotionAllowed: Boolean;
+
+{ RM 静态回退节拍（Reduced 时恒返中性值：spinner 恒 0 即首帧静态字形；
+  shimmer 恒 0.0 即无扫描带；breathing 恒 0.5 即半亮常显）。 }
+function SpinnerFrameRM(AFrame: QWord): Integer;
+function ShimmerScanRM(AFrame: QWord; APeriod: Double = 2.0): Single;
+function BreathingTRM(AFrame: QWord; APeriod: Double = 1.0): Single;
+
 implementation
 
 uses
@@ -124,6 +138,46 @@ begin
   { 循环呼吸：0 暗 → 半周期最亮 → 周期末回暗（0.5*(1-cos 2πt)）}
   Result := 0.5 * (1.0 - Cos(2.0 * PI_VALUE *
     MotionFrame(AFrame, APeriod * kMotionFps, 0.0)));
+end;
+
+var
+  { T13 ReducedMotion 全局开关（默认关；只经 SetReducedMotion 改写）。 }
+  GReducedMotion: Boolean = False;
+
+function ReducedMotionEnabled: Boolean;
+begin
+  Result := GReducedMotion;
+end;
+
+procedure SetReducedMotion(AEnabled: Boolean);
+begin
+  GReducedMotion := AEnabled;
+end;
+
+function MotionAllowed: Boolean;
+begin
+  Result := not GReducedMotion;
+end;
+
+function SpinnerFrameRM(AFrame: QWord): Integer;
+begin
+  if GReducedMotion then
+    Exit(0);
+  Result := SpinnerFrame(AFrame);
+end;
+
+function ShimmerScanRM(AFrame: QWord; APeriod: Double): Single;
+begin
+  if GReducedMotion then
+    Exit(0.0);
+  Result := ShimmerScan(AFrame, APeriod);
+end;
+
+function BreathingTRM(AFrame: QWord; APeriod: Double): Single;
+begin
+  if GReducedMotion then
+    Exit(0.5);
+  Result := BreathingT(AFrame, APeriod);
 end;
 
 end.

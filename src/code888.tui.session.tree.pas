@@ -13,6 +13,10 @@
   纯度：零 I/O——数据由会话注入（SetTreeSessions），改过滤串只从**源**重算。
   决策仍单源在 `code888.tui.session.input`（KeyOp/MouseOp/SearchKeyOp 纯函数）
   与 `code888.tui.sessiontree`（命中/过滤/分组/视口纯函数），本单元只执行。
+
+  T4 三树命名冻结（见 docs/tui/view-ruling.md 三树命名节）：本单元 = 会话内
+  树控制器借用（TTreeCtl 借 FScrollCtrl 实例，不新建滚动数学）；不改名不改逻辑；
+  REMOVAL_IN：无（keep 冻结）。
 }
 unit code888.tui.session.tree;
 

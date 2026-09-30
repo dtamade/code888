@@ -322,7 +322,7 @@ begin
       ALayout.Composer.Width, 1);
   end;
   code888.tui.session.composer.SessionComposerRender(AParams.FEditor, ABuf,
-    LEditorArea, LCursorArea, AParams.FTheme);
+    LEditorArea, LCursorArea, AParams.FTheme, AParams.FRenderer.DirtySet^);
 end;
 
 procedure TFrameCtl.ConfirmBox(ABuf: TBuffer; const ALayout: TSessionLayout;

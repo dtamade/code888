@@ -23,10 +23,12 @@ const
 
 type
   { 候选来源类别 }
-  TCompletionSource = (csCommand, csPath, csSession, csPrompt);
+  { T5 F1 @文件词新增 csFile（插 csPath 之后，既有序稳定） }
+  TCompletionSource = (csCommand, csPath, csFile, csSession, csPrompt);
 
   { 当前输入词的补全类型 }
-  TCompletionKind = (ckNone, ckCommand, ckPath, ckSession);
+  { T5 F1 @文件词新增 ckFile（插 ckPath 之后，既有枚举序稳定） }
+  TCompletionKind = (ckNone, ckCommand, ckPath, ckFile, ckSession);
 
   { 单条候选（Text = 补全写入文本；Detail = 右侧元信息） }
   TCompletionEntry = record
@@ -50,7 +52,9 @@ type
   TSessionEntryArray = array of TSessionEntry;
   { S33 补全交互装配（值语义；session 私有交互态，不入 reducer）。
     Open/Sel = 面板开关与选中；Entries = 当前候选；Dirs/DirBase/
-    DirPending/DirSent = 目录基缓存机；Sessions = 最近会话源。 }
+    DirPending/DirSent = 目录基缓存机；Sessions = 最近会话源；
+    FileNames = @文件词候选（bridge 经 core.fs.glob 注入，会话根相对路径串；
+    complete 单元不做 IO，只做纯匹配）。 }
   TSessionCompletionBox = record
     Open: Boolean;
     Sel: Integer;
@@ -60,6 +64,7 @@ type
     DirPending: Boolean;
     DirSent: Boolean;
     Sessions: TSessionEntryArray;
+    FileNames: array of string;
   end;
 
 { 补全装配初值（关；选中 0；其余空）。 }
@@ -75,7 +80,8 @@ procedure TuiCompletionBoxRebuild(var ABox: TSessionCompletionBox;
   const AText: string; ASlashMode: Boolean);
 
 { token 切分：从 caret 左侧取连续非空白词（字节偏移）；
-  kind 判定：行首首词以 '/' 开头 = 命令；词含 '/' 或以 . ~ 开头 = 路径；
+  kind 判定：词首 '@' = 文件（ALen>=2；单 '@' 零噪音 ckNone，行首与否无关）；
+  行首首词以 '/' 开头 = 命令；词含 '/' 或以 . ~ 开头 = 路径；
   其余 = 会话（是否弹由调用方按命中数阈值决定）。 }
 procedure TuiCompletionToken(const AText: string; ACaret: Integer;
   out AKind: TCompletionKind; out AStart, ALen: Integer);
@@ -92,12 +98,26 @@ function TuiCompletionSubstringReady(APrefixHits: Integer; ALastKeyMs,
 function TuiCompletionBuildPathThrottled(const AFilter: string;
   const ADirs: TDirEntryArray; ALastKeyMs, ANowMs: QWord): TCompletionEntryArray;
 
+{ 文件词候选：@文件词两腿（前缀恒前、零命中兜底子串，与路径腿同契约）；
+  AFiles 为相对路径串（调用方经 core.fs.glob 注入，complete 单元不做 IO）；
+  候选 Source=csFile，Detail='file'；写出即完整相对路径，不补尾部 '/'。 }
+procedure TuiCompletionBuildFile(const AFilter: string;
+  const AFiles: array of string; var AOut: TCompletionEntryArray;
+  var ACount: Integer);
+
 { 构建候选：按 kind 取源 → filter → 匹配 + 排序。
   排序：命令（表序代分组序）→ 路径（前缀恒前，子串仅前缀零命中兜底）→
+  文件（与路径腿同契约，前缀恒前 + 子串兜底）→
   会话（输入序 = 最近更新序）；同级前缀优先。 }
+{ T5 F1：FPC open array 不支持默认形参 = nil，故用重载保持旧调用零改动；
+  旧五参签名保留调新六参。 }
 function TuiCompletionBuild(AKind: TCompletionKind; const AFilter: string;
   const ACommands: TuiCommandMetaArray; const ADirs: TDirEntryArray;
-  const ASessions: TSessionEntryArray): TCompletionEntryArray;
+  const ASessions: TSessionEntryArray): TCompletionEntryArray; overload;
+function TuiCompletionBuild(AKind: TCompletionKind; const AFilter: string;
+  const ACommands: TuiCommandMetaArray; const ADirs: TDirEntryArray;
+  const ASessions: TSessionEntryArray;
+  const AFiles: array of string): TCompletionEntryArray; overload;
 { 路径 token 切分纯函数（目录基 = token 内最后一个 '/' 之前含分隔符；
   const 文本零拷贝；无 '/' 边缘语义与调用方旧内联循环逐字节一致）。 }
 procedure TuiCompletionSplitPath(const AText: string; AStart, ALen: Integer;
@@ -177,6 +197,7 @@ begin
   ABox.DirPending := False;
   ABox.DirSent := False;
   ABox.Sessions := nil;
+  ABox.FileNames := nil;
 end;
 
 procedure SessionCompleteClose(var ABox: TSessionCompletionBox);
@@ -236,6 +257,15 @@ begin
         else
           ABox.Entries := TuiCompletionBuild(ckPath, LFilter,
             Default(TuiCommandMetaArray), ABox.Dirs, ABox.Sessions);
+      end;
+    ckFile:
+      begin
+        { T5 F1：filter = token 去首 '@'；候选经 ckFile；文件列表由 bridge
+          经 core.fs.glob 注入（会话根相对路径），存 ABox.FileNames。 }
+        LFilter := System.Copy(AText, LS + 1, LL - 1);
+        ABox.Entries := TuiCompletionBuild(ckFile, LFilter,
+          Default(TuiCommandMetaArray), Default(TDirEntryArray),
+          ABox.Sessions, ABox.FileNames);
       end;
     ckSession:
       begin
@@ -317,6 +347,15 @@ begin
   ALen := LEnd - AStart + 1;
   if ALen = 0 then
     Exit;
+  { T5 F1 @文件词：词首 '@'（行首与否无关）；ALen=1 单 '@' 零噪音 ckNone }
+  if AText[AStart] = '@' then
+  begin
+    if ALen >= 2 then
+      AKind := ckFile
+    else
+      AKind := ckNone;
+    Exit;
+  end;
   LIsFirst := TuiIsFirstWord(AText, AStart);
   if (AText[AStart] = '/') and LIsFirst then
     AKind := ckCommand
@@ -502,6 +541,48 @@ begin
   TuiCompletionPathSubstring(NFilter, ADirs, AOut, ACount);
 end;
 
+{ T5 F1 @文件词两腿：前缀恒前、零命中兜底子串，与路径腿同契约 }
+procedure TuiCompletionBuildFile(const AFilter: string;
+  const AFiles: array of string; var AOut: TCompletionEntryArray;
+  var ACount: Integer);
+var
+  NFilter: string;
+  LI: Integer;
+  LPrefixHits: Integer;
+begin
+  NFilter := System.LowerCase(AFilter);
+  LPrefixHits := 0;
+  for LI := 0 to System.Length(AFiles) - 1 do
+  begin
+    if ACount >= System.Length(AOut) then
+      Break;
+    if TuiPrefixNorm(NFilter, AFiles[LI]) then
+    begin
+      AOut[ACount].Source := csFile;
+      AOut[ACount].Text := AFiles[LI];
+      AOut[ACount].Detail := 'file';
+      Inc(ACount);
+      Inc(LPrefixHits);
+    end;
+  end;
+  if LPrefixHits > 0 then
+    Exit;
+  for LI := 0 to System.Length(AFiles) - 1 do
+  begin
+    if ACount >= System.Length(AOut) then
+      Break;
+    if TuiPrefixNorm(NFilter, AFiles[LI]) then
+      Continue;
+    if TuiSubstringNorm(NFilter, AFiles[LI]) then
+    begin
+      AOut[ACount].Source := csFile;
+      AOut[ACount].Text := AFiles[LI];
+      AOut[ACount].Detail := 'file';
+      Inc(ACount);
+    end;
+  end;
+end;
+
 function TuiCompletionSubstringReady(APrefixHits: Integer; ALastKeyMs,
   ANowMs: QWord): Boolean;
 begin
@@ -585,7 +666,8 @@ end;
 
 function TuiCompletionBuild(AKind: TCompletionKind; const AFilter: string;
   const ACommands: TuiCommandMetaArray; const ADirs: TDirEntryArray;
-  const ASessions: TSessionEntryArray): TCompletionEntryArray;
+  const ASessions: TSessionEntryArray;
+  const AFiles: array of string): TCompletionEntryArray; overload;
 var
   LCount: Integer;
 begin
@@ -600,6 +682,8 @@ begin
       TuiCompletionBuildCommand(AKind, AFilter, ACommands, Result, LCount);
     ckPath:
       TuiCompletionBuildPath(AFilter, ADirs, Result, LCount);
+    ckFile:
+      TuiCompletionBuildFile(AFilter, AFiles, Result, LCount);
     ckSession:
       begin
         TuiCompletionBuildSession(AFilter, ASessions, Result, LCount);
@@ -610,6 +694,18 @@ begin
   SetLength(Result, LCount);
 end;
 
+function TuiCompletionBuild(AKind: TCompletionKind; const AFilter: string;
+  const ACommands: TuiCommandMetaArray; const ADirs: TDirEntryArray;
+  const ASessions: TSessionEntryArray): TCompletionEntryArray; overload;
+var
+  LNoFiles: array of string;
+begin
+  { 旧五参兼容：无文件注入即空文件列表 }
+  LNoFiles := nil;
+  Result := TuiCompletionBuild(AKind, AFilter, ACommands, ADirs,
+    ASessions, LNoFiles);
+end;
+
 procedure TuiCompletionApply(const AText: string; AStart, ALen: Integer;
   const AEntry: TCompletionEntry; out ANewText: string; out ANewCaret: Integer);
 var
@@ -617,8 +713,8 @@ var
   LStart: Integer;
 begin
   LStart := AStart;
-  { 路径补全：保留「最后一个 '/' 之前」的目录基（./ src/ 等），只换文件段 }
-  if AEntry.Source = csPath then
+  { 路径/文件补全：保留「最后一个 '/' 之前」的目录基，只换文件段 }
+  if AEntry.Source in [csPath, csFile] then
     for LI := AStart + ALen - 1 downto AStart do
       if AText[LI] = '/' then
       begin

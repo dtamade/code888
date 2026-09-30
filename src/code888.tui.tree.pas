@@ -1,3 +1,6 @@
+{ T4 三树命名冻结（见 docs/tui/view-ruling.md 三树命名节）：本单元 = 响应派生索引
+  只读（TSessionResponseTree 投影/导航/tokens，不持会话）；不改名不改逻辑；
+  REMOVAL_IN：无（keep 冻结）。 }
 unit code888.tui.tree;
 
 {**

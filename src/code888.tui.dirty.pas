@@ -25,7 +25,10 @@ type
 procedure TuiMarkDirty(ABuf: TBuffer; AY: Integer); inline;
 
 { 全高度：QWord fast-path（行 <64）+ 显式集合（任意 AY≥0）。
-  render/session 直写 cell 后的迁移目标。 }
+  render/session 直写 cell 后的迁移目标。
+  注：core TBuffer.MarkRowDirty 为私有（SetString 系内部标脏）；
+  外部直写（cursor 反转 / ▀ cell 直写）走本口显式记账，
+  与 core IsRowDirty/ClearDirtyRows 同口径。 }
 procedure TuiMarkDirtyFull(ABuf: TBuffer; var ASet: TTuiDirtySet; AY: Integer);
 
 { 显式集合原语：Ensure 按高度预扩（只增不减）；Mark 标记任意 AY≥0

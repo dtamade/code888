@@ -1,0 +1,8 @@
+name: huge-output-truncate-tail
+backend: tmux
+source: T12 超大输出截断（2000 行突发只留视口尾；mermaid 三重封顶同类 fail-closed 思想）
+size: {cols: 120, rows: 40}
+command: 'for i in $(seq 1 2000); do printf "flood-$i\n"; done; printf "output-end flood-2000\n"; sleep 2'
+assert:
+  - contains: "output-end"
+  - contains: "flood-2000"
