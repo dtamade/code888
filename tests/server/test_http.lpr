@@ -32,6 +32,7 @@ uses
   code888.server.gate,
   code888.server.http,
   code888.server.web,
+  code888.server.relay,
   code888.session,
   code888.session.core,
   code888.protocol;
@@ -216,6 +217,23 @@ begin
   finally
     LGates.Free;
   end;
+end;
+
+procedure TestRelayTicketWindows;
+begin
+  CheckTrue(RelayTicketCheck(1000, 900, False) = rtvOk, 'ticket in window');
+  CheckTrue(RelayTicketCheck(1000, 300, False) = rtvExpired, 'ticket expired');
+  CheckTrue(RelayTicketCheck(1000, 900, True) = rtvRevoked, 'ticket revoked');
+  CheckTrue(RelayRotateAccepts(1000, 800), 'rotate window accepts');
+  CheckTrue(not RelayRotateAccepts(1000, 600), 'rotate window closed');
+end;
+
+procedure TestRelayBackoffHeartbeat;
+begin
+  CheckEqual(Int64(1), Int64(RelayBackoffSec(0)), 'backoff 0');
+  CheckEqual(Int64(2), Int64(RelayBackoffSec(1)), 'backoff 1');
+  CheckEqual(Int64(60), Int64(RelayBackoffSec(10)), 'backoff capped');
+  CheckTrue(RelayHeartbeatKeepsAlive(50, 15), 'heartbeat keeps alive');
 end;
 
 procedure TestWebAssembly;
@@ -426,6 +444,8 @@ begin
   T.Test('router assembly', @TestRouterAssembly);
   T.Test('follow filter + cancel refused', @TestFollowFilter);
   T.Test('resume dedup gate (R3 L1b)', @TestResumeDedupGate);
+  T.Test('relay ticket windows (R3 L2)', @TestRelayTicketWindows);
+  T.Test('relay backoff heartbeat (R3 L2)', @TestRelayBackoffHeartbeat);
   T.Test('web assembly', @TestWebAssembly);
   T.Test('bearer single-source fail-closed', @TestBearerSingleSource);
   T.Test('server http options event-driven', @TestServerHttpOptionsEventDriven);
