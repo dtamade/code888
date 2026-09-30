@@ -29,7 +29,8 @@ uses
   nextpas.core.json.value,
   code888.session.migration,
   code888.session.index,
-  code888.session.presence;
+  code888.session.presence,
+  code888.session.cursor;
 
 var
   T: TTestSuite;
@@ -144,6 +145,29 @@ begin
   finally
     LSrc.Free;
   end;
+end;
+
+procedure TestEventCursorFind;
+var
+  Home, WKey: string;
+  Src: TSession;
+  K2, K3: Integer;
+begin
+  Home := GetTempDir + 'code888-cursor-' + IntToStr(GetTickCount64);
+  Src := TSession.Create('src', '/proj/a');
+  Src.EnablePersist(Home, '');
+  { RecordMessage：AppendMessage 只进内存，message_appended 事件由它落盘 }
+  Src.RecordMessage(MakeTextMessage('m1', mrUser, 'hi'), 'unit');
+  Src.RecordMessage(MakeTextMessage('m2', mrAssistant, 'yo'), 'unit');
+  Src.RecordMessage(MakeTextMessage('m3', mrUser, 'more'), 'unit');
+  Src.SaveMeta;
+  Src.Free;
+  WKey := EncodeWorkspaceKey('/proj/a');
+  K2 := SessionEventCursorFind(Home, WKey, 'src', 'm2');
+  K3 := SessionEventCursorFind(Home, WKey, 'src', 'm3');
+  CheckTrue(K2 > 0, 'cursor m2 found');
+  CheckTrue(K3 > K2, 'cursor m3 after m2');
+  CheckEqual(Int64(0), Int64(SessionEventCursorFind(Home, WKey, 'src', 'no-such-msg')), 'cursor unknown is 0');
 end;
 
 procedure TestSnapshotImmutableDeep;
@@ -4659,6 +4683,7 @@ begin
   T := TTestSuite.Create('code888.session');
   T.Test('FUNC create append order', @TestCreateAndAppend);
   T.Test('FUNC fork to branch point (M12 §4.2 knife-18)', @TestForkSession);
+  T.Test('FUNC event cursor find (R3 L1a)', @TestEventCursorFind);
   T.Test('INV snapshot immutable', @TestSnapshotImmutableDeep);
   T.Test('FUNC budget reserve/commit/release', @TestBudgetReserveCommitRelease);
   T.Test('FUNC budget pure rules (B102)', @TestBudgetPureRules);
