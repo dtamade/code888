@@ -7,9 +7,16 @@ program test_http;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.thread.init,
   nextpas.core.base,
   nextpas.core.json,
   nextpas.core.test,
+  nextpas.core.net,
+  nextpas.core.net.intf,
+  nextpas.core.thread.intf,
+  nextpas.core.platform.thread,
+  nextpas.core.time.base,
+  nextpas.core.time.deadline,
   nextpas.core.http.base,
   nextpas.core.http.intf,
   nextpas.core.http.server,
@@ -187,6 +194,167 @@ begin
   CheckTrue(LOpts.Backend <> tsbThreaded, 'production options ban threaded');
 end;
 
+{ M14 同端口：首包动词判定纯函数。 }
+procedure TestHttpPrefixIsMethod;
+begin
+  CheckTrue(HttpPrefixIsMethod('GET /healthz HTTP/1.1'), 'get');
+  CheckTrue(HttpPrefixIsMethod('POST /rpc HTTP/1.1'), 'post');
+  CheckTrue(HttpPrefixIsMethod('PUT /x HTTP/1.1'), 'put');
+  CheckTrue(HttpPrefixIsMethod('DELETE /x HTTP/1.1'), 'delete');
+  CheckTrue(HttpPrefixIsMethod('HEAD /x HTTP/1.1'), 'head');
+  CheckTrue(HttpPrefixIsMethod('OPTIONS /x HTTP/1.1'), 'options');
+  CheckTrue(HttpPrefixIsMethod('PATCH /x HTTP/1.1'), 'patch');
+  CheckTrue(HttpPrefixIsMethod('get /healthz HTTP/1.1'), 'lowercase folded');
+  CheckTrue(not HttpPrefixIsMethod('{"jsonrpc":"2.0"'), 'lsp frame rejected');
+  CheckTrue(not HttpPrefixIsMethod(''), 'empty rejected');
+  CheckTrue(not HttpPrefixIsMethod('GE'), 'short rejected');
+end;
+
+{ M14 同端口：回环上 sniff 区分 HTTP 与 LSP 帧。 }
+procedure TestConnSniffHttpLoopback;
+var
+  LListener: ITcpListener;
+  LClient, LServer: ITcpStream;
+  LSniff: string;
+  LReq: string;
+begin
+  LListener := TcpListen('127.0.0.1', 0);
+  try
+    LReq := 'GET /healthz HTTP/1.1'#13#10'Host: 127.0.0.1'#13#10#13#10;
+    LServer := nil;
+    LClient := TcpConnect('127.0.0.1', LListener.LocalAddr.Port);
+    try
+      LClient.Write(LReq[1], SizeUInt(Length(LReq)));
+      LServer := LListener.Accept;
+      try
+        CheckTrue(ConnSniffHttp(LServer, LSniff), 'http sniffed');
+        CheckTrue(Pos('GET ', LSniff) = 1, 'prefix replays verb');
+      finally
+        LServer.Close;
+      end;
+    finally
+      LClient.Close;
+    end;
+    LReq := 'Content-Length: 2'#13#10#13#10'{}';
+    LServer := nil;
+    LClient := TcpConnect('127.0.0.1', LListener.LocalAddr.Port);
+    try
+      LClient.Write(LReq[1], SizeUInt(Length(LReq)));
+      LServer := LListener.Accept;
+      try
+        CheckTrue(not ConnSniffHttp(LServer, LSniff), 'lsp not sniffed');
+      finally
+        LServer.Close;
+      end;
+    finally
+      LClient.Close;
+    end;
+  finally
+    LListener.Close;
+  end;
+end;
+
+type
+  PServeTask = ^TServeTask;
+  TServeTask = record
+    Conn: ITcpStream;
+    Handler: IHttpHandler;
+    Opts: THttpServerOptions;
+    Prefix: string;
+  end;
+
+function ServeTaskProc(AData: Pointer): Pointer; cdecl;
+var
+  LArgs: PServeTask;
+begin
+  Result := nil;
+  LArgs := PServeTask(AData);
+  try
+    try
+      ServeHttpConn(LArgs^.Conn, LArgs^.Handler, LArgs^.Opts, LArgs^.Prefix);
+    finally
+      try
+        LArgs^.Conn.Close;
+      except
+        on E: TObject do
+          ;
+      end;
+    end;
+  finally
+    Dispose(LArgs);
+  end;
+end;
+
+{ M14 同端口：整包 drained 前缀经 ServeHttpConn 立刻答 200，不碰静默内层。
+  回归锚：旧行为在此阻塞等凑满读缓冲，客户端只见超时零字节。 }
+procedure TestServeHttpConnLoopback;
+const
+  REQ = 'GET /healthz HTTP/1.1'#13#10'Host: 127.0.0.1'#13#10 +
+    'Connection: close'#13#10#13#10;
+var
+  LGates: TSessionGateTable;
+  LRouter: IHttpRouter;
+  LListener: ITcpListener;
+  LClient, LServer: ITcpStream;
+  LChunk: array[0..4095] of Byte;
+  N: SizeUInt;
+  LSniff, LPiece, LResp: string;
+  LArgs: PServeTask;
+  LThread: TPlatformThreadHandle;
+  LDummy: Pointer;
+begin
+  LGates := TSessionGateTable.Create;
+  try
+    LRouter := NewServerHttpRouter('/tmp/code888-http-test', LGates, '');
+    LListener := TcpListen('127.0.0.1', 0);
+    try
+      LServer := nil;
+      LClient := TcpConnect('127.0.0.1', LListener.LocalAddr.Port);
+      LClient.Write(REQ[1], SizeUInt(Length(REQ)));
+      LServer := LListener.Accept;
+      CheckTrue(ConnSniffHttp(LServer, LSniff), 'sniff http');
+      New(LArgs);
+      LArgs^.Conn := LServer;
+      LArgs^.Handler := LRouter;
+      LArgs^.Opts := ServerHttpOptions;
+      LArgs^.Prefix := LSniff;
+      LServer := nil;
+      CheckTrue(platform_thread_create(LThread, @ServeTaskProc, LArgs) = 0,
+        'serve thread spawned');
+      try
+        LClient.SetReadDeadline(TDeadline.After(TDuration.FromSeconds(5)));
+        LResp := '';
+        try
+          repeat
+            N := LClient.Read(LChunk[0], SizeOf(LChunk));
+            if N = 0 then
+              Break;
+            SetString(LPiece, PAnsiChar(@LChunk[0]), Integer(N));
+            LResp := LResp + LPiece;
+          until Pos(#13#10#13#10, LResp) > 0;
+        except
+          on E: Exception do
+            ;
+        end;
+        CheckTrue(Pos(' 200 ', LResp) > 0, 'healthz answers 200, got: ' + Copy(LResp, 1, 64));
+      finally
+        LArgs := nil;
+        platform_thread_join(LThread, LDummy);
+        try
+          LClient.Close;
+        except
+          on E: TObject do
+            ;
+        end;
+      end;
+    finally
+      LListener.Close;
+    end;
+  finally
+    LGates.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 
@@ -200,6 +368,9 @@ begin
   T.Test('web assembly', @TestWebAssembly);
   T.Test('bearer single-source fail-closed', @TestBearerSingleSource);
   T.Test('server http options event-driven', @TestServerHttpOptionsEventDriven);
+  T.Test('http prefix is method', @TestHttpPrefixIsMethod);
+  T.Test('conn sniff http loopback', @TestConnSniffHttpLoopback);
+  T.Test('serve http conn loopback', @TestServeHttpConnLoopback);
   if not T.Run then
     Halt(1);
 end.

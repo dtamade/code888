@@ -247,7 +247,7 @@ sequenceDiagram
 | `session` | 无直接依赖（推荐） | 经 runtime `GetState` | 禁止 server 直写消息轨 |
 | `workspace` / `tools` / `hooks` | 禁止直达 | — | 一律经 runtime |
 | `tui` | 无依赖 | — | 同为 Surface，互不调用 |
-| `nextpas.core` | → 使用 | json / process / socket + http inbound only（M14 R1/R2：`http.base/intf/server/router/sse` + `http.middleware.healthcheck` + `http.websocket` + `http.static` + `vfs.embedded/os`，经 `NewHttpServer/NewRouter` 装配；同进程双监听，未做首字节 sniff 合流） | 通用能力可反哺 |
+| `nextpas.core` | → 使用 | json / process / socket + http inbound only（M14 R1/R2：`http.base/intf/server/router/sse` + `http.middleware.healthcheck` + `http.websocket` + `http.static` + `vfs.embedded/os`，经 `NewHttpServer/NewRouter` 装配；同端口合流经 `ServeAcceptedHttpConn` 门面转交，禁 `http.impl.*` 直链） | 通用能力可反哺 |
 
 ### 5.2 依赖方向约束
 
