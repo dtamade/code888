@@ -1,11 +1,15 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `2f6417f`，2026-09-30；最近 50 条），重新生成：
+> 本文件为离线快照（HEAD `256394e`，2026-09-30；最近 50 条），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段）。
 
-## 快照（HEAD 2f6417f，2026-09-30）
+## 快照（HEAD 256394e，2026-09-30）
 
+- 256394e 2026-09-30 feat(convergence): land W1 TUI-T2 C1-C5 + W2 M14 R1/R2 http bearer fail-closed
+- 8e57a32 2026-09-30 feat(server): H-K reactor first-frame timeout observable
+- 57f3255 2026-09-30 feat(server): H-J transport read deadlines against slow-drip
+- 8055bf7 2026-09-30 docs(roadmap,changelog): §8 补 K107 收口行 + 快照滚动到 2f6417f
 - 2f6417f 2026-09-29 feat(tui): 状态行到货消毒 K107（FinishRun 入库先 RedactSecrets）
 - 45710ee 2026-09-29 Merge branch 'lane/server-harden' into main (H-I)
 - e1423dd 2026-09-29 docs(server): H-E2 行归位 H-G 之后
@@ -52,7 +56,3 @@
 - 81bd924 2026-09-28 docs(tui): 订正 t13s 的「机制未明异常」——它就是本刀修的那个缺陷
 - 174fca4 2026-09-28 fix(tui): t13s Ctrl+C 路由闸 —— 阶梯在真终端里收不到这个键
 - efe0c3f 2026-09-28 feat(server): H1 inject root boundary delimiter guard
-- 3867678 2026-09-28 feat(server): F12 wait-shed full drops SlowDrop bucket
-- 9f454ba 2026-09-28 feat(server): F11 count decode-fail frames + HasError guard
-- ea1dce6 2026-09-28 fix(tui): t13r 发布层呈现配置装配面接线 —— 六个「schema 合法、生产零读取点」的键
-- 020d228 2026-09-28 fix(tui): t13q composer 剪贴板补成双向，Ctrl+C 补成三级阶梯

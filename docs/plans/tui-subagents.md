@@ -1,5 +1,8 @@
 # Subagents 数据源（S32 首项）— 计划
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 状态：**DONE（2026-08-11）**。登记：ROADMAP M13 S32+ 首项。
 > 背景：S15 子代理面板渲染已就绪（状态点/名称/耗时），但数据源诚实留空——runtime 无 subagent 概念。
 

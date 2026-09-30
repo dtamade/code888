@@ -1,5 +1,8 @@
 # git 变更随迁立项书——move 三段式（capture→apply→discard）capability 侦察
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 状态：**立项侦察完成（2026-08-26 刀 96）**——三家对照深读 + core 能力盘点 +
 > code888 触点面自查 + v1 方向草案。本文档是变更随迁弧线的唯一入口；
 > 后续实现刀按 §5 刀序推进并回填状态。

@@ -1,5 +1,8 @@
 # D29 OS sandbox 预研契约（draft）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 对照登记：design-conventions §7 **D29** · reference-codebases **§3.10**（sandbox 档位）。
 > 预研日期：2026-08-16。本文件先钉死门面边界；实现排期见 §6（**已于 2026-08-16 全部收口**，见 §6 勾选 + ROADMAP §8 登记）。
 

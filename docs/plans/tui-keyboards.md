@@ -1,5 +1,8 @@
 # 键盘流录制测试 + ESC 解析实证（S32+ 收尾）— 计划
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 状态：**DONE（2026-08-11）**。登记：ROADMAP M13 S32+。
 > 背景：输入链路（字节 → core 词法 → TuiMapKey → 会话状态机）此前只被 smoke_tui 隐式覆盖，
 > 无确定性矩阵；且 S30 曾记录「core ESC 单段写入解析缺陷（[B 需拆段注入）」待反哺。

@@ -1,5 +1,8 @@
 # 密钥与环境变量契约（M9 config 边缘 · 契约级）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > **契约级约定（2026-08-14 升级）**：本文件从「非实现草案」升级为 **config 模块契约的组成部分**；
 > 正式 schema 权威仍为 `config/CONTRACT`（TOML D9），本文件钉死 **env 层**语义。
 > **已落地（2026-08-15）**：M9 S5 env overlay（`TConfig.Rebuild` → `FCfg.LoadFromEnv('CODE888_')`）+

@@ -1,5 +1,8 @@
 # 三仓实读对标基线（tri-baseline）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 方法：只读实证（ls/head/sed/grep），不 `uses` 对照仓，不改对照仓。
 > 对标对象以本文件为准；后续关键设计引用本基线节号，不另行实读举证。
 > 核验日期 2026-09-24；本仓基线为 detached HEAD `f4cf89f`（`git log --oneline -5` 首行）。

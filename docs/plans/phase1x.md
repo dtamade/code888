@@ -1,5 +1,8 @@
 # code888 Phase 1.x — 会话落盘（窄 DoD）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > **状态：DONE（2026-07-31）· 产品里程碑 1.x**  
 > **主模块：`session`（ROADMAP M2）**；cli `-r`/`-c`/`-s` 已接线。  
 > 上游：[`ROADMAP.md`](./ROADMAP.md) §1 · D19 / D23  

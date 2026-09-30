@@ -1,5 +1,8 @@
 # workspace/tools 子域 allowlist（ws-tools-allowlist）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 来源：`docs/plans/five-phase-89ebc79139045f9fdf4351c9433fa4b6.md` §3
 > （`workspace.*禁引tools.*`，`tools.*禁引workspace.*`，`workspace内部…只向core单向依赖`，
 > `tools内部各Tool*只向registry/converters/base依赖`）。

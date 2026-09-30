@@ -1,5 +1,8 @@
 # 内置提示词补全（prompt library）— 设计文档
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 状态：**DONE（2026-08-11）**。登记：ROADMAP M13 S34。
 > 动机（用户突发需求）：输入框键入单个意图词（如「行」「重构」）时，
 > 从**内置提示词库**联想出完整任务提示，Tab/Enter 一条采纳——多国语言支持。

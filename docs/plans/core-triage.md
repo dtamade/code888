@@ -1,5 +1,8 @@
 # Core 反哺分诊（首轮，2026-09-16）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 归属权威：`docs/nextpas-core-bridge.md` §5（反哺规则）+ §6（反哺流程）。
 > 本轮只做裁决与回写：**不改 `src/`、不碰 `nextPas/core`**（后继任务按 §7 串行执行）。
 > 对标声明：本次只读核验本仓与 core 源码行证据，未引入 opencode / codex / grok-build 的具体形态断言。

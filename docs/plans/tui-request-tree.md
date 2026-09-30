@@ -1,5 +1,8 @@
 # 请求树渲染设计（已决策 · 2026-09-05 用户拍板）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 地位：TUI 渲染方向权威；细节短表（节点类型/圈交互/键位/门测）待出，不阻塞方向。
 > 对照入口：`reference-codebases.md` §3；复用 substrate：快照派生、折叠态、S43 子树搜索/mouse、对话对比。
 

@@ -1,5 +1,8 @@
 # M7×D19 恢复语义闭环 预研契约（draft）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 对照登记：design-conventions §7 **D19**（绑定缓存）· **D15/D23**（分桶/会话恢复命令）· session CONTRACT §3.8（resume 固化 sandbox/profile）· reference-codebases **§3.1**（会话/resume 对照）。
 > 预研日期：2026-08-16。本文件先钉死现状盘点、闭环定义与分刀排期；实现按刀收口，每刀完成后更新本文件 + ROADMAP §8。
 

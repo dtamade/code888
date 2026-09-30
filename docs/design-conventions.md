@@ -323,6 +323,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 | D27 | TUI：Agent 只经 runtime；呈现只经 **nextpas.core.tui** 并强制反哺；Phase6 三区+slash+picker（产品骨架可参考 grok，**实现不依赖 grok**；见 CONTRACT + 可选 archive/tui/DESIGN-FROM-GROK） |
 | D28 | 真 Provider：在 **core.http+json** 上 **自写**协议适配（无厂商 SDK）；Phase2 必达 OpenAI 兼容（completions 流式+非流式）+ Anthropic Messages；可扩展 responses/Gemini/Grok…（见 provider CONTRACT + [`plans/vendor-protocols.md`](./plans/vendor-protocols.md)） |
 | D29 | OS sandbox：**nextpas.core.process 子进程包裹门面（bwrap 优先）**，code888 不直接调平台 API；Phase 排期 = M8 runtime 编排完备后（对照 codex sandbox/execpolicy · grok SandboxStartup 内核级隔离；**先冻结门面决策**，杜绝日后旁路平台 API 违反 core-only；反哺候选登记 [`nextpas-core-bridge.md`](./nextpas-core-bridge.md) §6） |
+| D30 | 空号（注销：§7 决策表 D29 直跳 D31，无 D30 决策；本行书面注销以闭合编号） |
 | D31 | steer 语义：admit→promote 双阶段，promote 后模型可见；取消保留未消费输入（见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md) §3.1） |
 | D32 | 后台任务归属：后台结果必须回注事件轨（内存态结果不算完成；见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md)） |
 | D33 | 权限规则层：M11 override → 静态+learned pattern 规则（last-match-wins）→ 档位底线 → class 策略；allow 不得放宽 read-only 档；审计可导出（见 [`workspace/permission/CONTRACT.md`](./workspace/permission/CONTRACT.md) §4.9） |
@@ -339,7 +340,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 
 1. **总纲**：`design-conventions` + `module-registry` + `architecture/overview`  
 2. **桥接与参考**：`nextpas-core-bridge` + `reference-codebases`  
-3. **决策表 D1–D28 冻结**（§7；D29 为后续新增）  
+3. **决策表 D1–D37 冻结**（§7；D30 空号已注销）  
 4. **14 模块四件套**：README + CONTRACT + ARCHITECTURE + `tests/focused-gate`（非占位）  
 5. **最小可编译空壳**：属 Phase 1（**已 DONE**；见 [`archive/plans/phase1.md`](./archive/plans/phase1.md)）
 
@@ -354,7 +355,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 
 | Phase | 状态（见 ROADMAP） | 焦点 |
 | ----- | ------------------ | ---- |
-| 0 | DONE | 文档契约 + D1–D28 |
+| 0 | DONE | 文档契约 + D1–D37（D30 注销） |
 | 1 | DONE | 空壳：protocol + Fake + runtime 空转 + cli version/help |
 | **1.x** | **DONE** | 会话落盘 `events.jsonl` + CLI `-r`（[`phase1x.md`](./plans/phase1x.md)）（主模块 **M2**） |
 | 2 | **DONE（D28）** | mock：OpenAI 兼容 + Claude 流式；无工具闭环（[`phase2.md`](./plans/phase2.md)）（主模块 **M3**） |

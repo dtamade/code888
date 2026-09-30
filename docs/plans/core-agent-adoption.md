@@ -1,5 +1,8 @@
 # core.agent 复用与反哺对照报告（B197）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 用户决策（2026-09-10）：复用 `nextpas.core.agent` 为主；core 不好或不正确时必须反哺（性能与优雅为准绳）；允许开 agent 子模块。
 > 本报告只读对照产物，不改产品行为。两路侦察证据见下；落地顺序见 §5。
 

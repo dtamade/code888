@@ -1,5 +1,8 @@
 # 消息流图片渲染面（刀 23）— 设计定案
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 状态：**设计定案（2026-08-18）**；实现进行中。登记：next-plans 刀 4。
 > 背景：core 已有图形管线（`image_cap` 能力探测 + `image_mgr` 槽位/限流/放置 + `buffer.PlaceImage` RGBA 路径 + `terminal` EndFrame 全接线），但**无终端图形渲染面**——消息流里 LLM 输出的图片只有引用、不可见。
 

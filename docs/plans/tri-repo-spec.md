@@ -1,5 +1,8 @@
 # code888 三仓对照修订规格书（tri-repo-compare 产出）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 ## 总纲
 
 code888 凭 Pascal 单语言 + nextpas.core 唯一 facade + 模块 registry + 门测纪律的独特组合，已在加权预算(output×4+input×1)、fail-closed 门档、Sync可失败持久化、池级 flock 与非阻塞控制面超越三家；本次精选 8 主题中经验证可信的增量深化为文档与代码方向修订，不开新模块、不违反 core-only、不与 ROADMAP 冲突，P0 控制在 5 条以内。

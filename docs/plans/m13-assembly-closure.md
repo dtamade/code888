@@ -1,5 +1,8 @@
 # M13 装配一致性收口判定（刀 8–14，2026-08-17）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > **状态**：进程存档（收口工作流记录，非权威）。已落地状态以 ROADMAP.md §1.3/§8 + module-registry 为准。
 > **主题**：cli analyze / TUI NewBound / server BindEntry **三入口装配语义一致**——config 全键、信任档位、工具面、逻辑根、canonical 防护五个维度全部同源；server 工具面从 cli 暴露；收口过程中发现并修复两处真实缺陷。
 

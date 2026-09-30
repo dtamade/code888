@@ -1,5 +1,8 @@
 # 分层守护映射表（guard ↔ registry）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 权威：本表是 `scripts/check-modules.sh` 内 `layer()` 数字与 `module-registry.md` 内 L1/L2/L3 的唯一对照；行为判定以脚本 exit code 为准。
 > 范围：守护口径对齐 + 双模过渡（physical-guard-decision）：`src/*.pas` 平铺为现行真源（Mode A），目标目录布局仅登记不搬（Mode B 规划，见 [`physical-isolation-decision.md`](./physical-isolation-decision.md)）；不改产品语义。
 > 对齐：[`../module-registry.md`](../module-registry.md) · [`../nextpas-core-bridge.md`](../nextpas-core-bridge.md) §7.1。

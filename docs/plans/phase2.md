@@ -1,5 +1,8 @@
 # code888 Phase 2 — 真 Provider（mock 流式 · 窄 DoD）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > **状态：DONE（D28 · 2026-07-31）** — 双协议 mock + `ILLMTransport` + `IHttpTransport` 包装 + idle/Cancel + **多轮 tool 出站原生 wire**；真公网 socket 仍非默认 CI。  
 > 上游：[`ROADMAP.md`](./ROADMAP.md) · D18 / D22 / D28 · [`vendor-protocols.md`](./vendor-protocols.md)  
 > 契约：[`../provider/CONTRACT.md`](../provider/CONTRACT.md) · [`../runtime/CONTRACT.md`](../runtime/CONTRACT.md)  

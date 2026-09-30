@@ -1,5 +1,8 @@
 # Provider 协议适配器登记（骑在 nextpas.core.http 上）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > **公理**：无厂商 SDK；协议自写；传输只 `nextpas.core.http` + `nextpas.core.json`。  
 > 契约：[`../provider/CONTRACT.md`](../provider/CONTRACT.md) D18/D22/D28。  
 > **实现排期：** Phase 2 → [`phase2.md`](./phase2.md) · 总进度 [`ROADMAP.md`](./ROADMAP.md)。

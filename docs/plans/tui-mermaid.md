@@ -1,5 +1,8 @@
 # 消息流 mermaid 渲染面（刀 24）— 设计定案
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 状态：**已实现（2026-08-18）**。登记：next-plans 刀 5（✅DONE）。
 > 背景：差距面「mermaid 渲染·大」（刀 23 收口登记）。消息流中 LLM 输出的 ` ```mermaid ` 围栏目前以源码文本呈现，不可读。
 

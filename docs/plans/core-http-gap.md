@@ -1,5 +1,8 @@
 # nextpas.core.http × code888 能力对照
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > **只读审计**（[phase1.md](../archive/plans/phase1.md) §7）· 2026-07-30  
 > 源：`~/projects/nextPas/core/docs/http/{README,CONTRACT}.md` + `core/src/nextpas.core.http*.pas`  
 > 消费方：code888 **provider**（D18 / D22 / D28）、可选 tools FetchUrl  

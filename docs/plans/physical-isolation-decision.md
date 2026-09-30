@@ -1,5 +1,8 @@
 # 物理隔离决策（双模过渡，不搬文件）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 状态：**规划决策 + 路径登记**，本轮**不交付**物理隔离、不宣称超越。
 > 行为判定以 `sh scripts/check-modules.sh` exit code 为准；本轮零搬文件。
 > 输入：[`grok-build-baseline.md`](./grok-build-baseline.md) §2–§3；映射单源见 [`layer-mapping.md`](./layer-mapping.md) §1。

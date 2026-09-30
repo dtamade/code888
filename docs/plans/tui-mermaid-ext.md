@@ -1,5 +1,8 @@
 # mermaid 渲染横向扩展（刀 25）— 设计定案
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 状态：**已实现（2026-08-18 刀 25 + 刀 26 + 刀 27 + 刀 28 + 刀 29 + 2026-08-19 刀 30/31/32/34/35 + 2026-08-20 刀 36/37/38/39 收口，commit 见 ROADMAP §8）**；登记：next-plans 刀 6/7/8/9/10（挂账清项）。
 > 背景：刀 24 收口挂账多项全部兑现：classDiagram / erDiagram / subgraph 分组 / direction 四轨 / **自环边** / **反向边多母线分层** / **跨组·同组反向组合** / **subgraph 内自环让位组框** / **多母线标签碰撞** / **同母线同位标签错位** / **跨层标签宽度差异** / **嵌套 subgraph** / **affordance 行** / **render_mermaid 设置** / **标签弱化样式** / **LR/RL 自环在侧化**。另核验：sequence 激活条 **grok 亦无**（`"activate" | "deactivate"` 与 create/destroy/title 同列整行跳过）→ 双向挂账平账；er PK-FK、class namespace/click/style **grok 亦文本/亦跳过** → 平账。
 

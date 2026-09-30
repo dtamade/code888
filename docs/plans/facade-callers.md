@@ -1,5 +1,8 @@
 # facade 调用方清单与迁移（facade-trim）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 来源：`docs/plans/five-phase-89ebc79139045f9fdf4351c9433fa4b6.md` §6
 > （`protocol/workspace门面加“新代码直用子域”注，ws*/wo*定删除轮次并附facade-callers.md迁移清单`）。
 > 行为判定以 `sh scripts/check-modules.sh` exit code 为准，本文只注映射；调用方本轮不改代码，仅迁移清单落盘。

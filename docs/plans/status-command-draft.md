@@ -1,5 +1,8 @@
 # K103 立项：command 型状态行（状态行域收官刀）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 裁决（2026-09-08）：**已落地转正**——实现为 `code888.tui.statusproc`
 > + launch 装配接线 + config 键通道，本文件转档案保留设计过程。
 

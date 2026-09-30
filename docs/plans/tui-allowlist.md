@@ -1,5 +1,8 @@
 # TUI 四子域 allowlist（tui-allowlist）
 
+> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+
+
 > 来源：`docs/plans/five-phase-89ebc79139045f9fdf4351c9433fa4b6.md` §3
 > （`core(app/loop/port/facade/launch)←view(...)←session(session.*)←feature(...)；逆链必红`）。
 > 行为判定以 `scripts/check-modules.sh`（`tui_denied()`/`tui_dom()`）exit code 为准，本文只注映射。
