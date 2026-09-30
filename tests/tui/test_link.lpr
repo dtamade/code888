@@ -27,8 +27,15 @@ begin
 end;
 
 function MakeBuf(const ARow1: string): TBuffer;
+var
+  LWidth: Integer;
 begin
-  Result := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 6), TCell(CELL_EMPTY));
+  { 宽随行长：长 TMPDIR 下绝对路径行可达 100 列以上，固定 100 列会截断候选
+    （TMPDIR 指向 build/tmp 兜底时必现 abs path exists 红）。 }
+  LWidth := Length(ARow1) + 16;
+  if LWidth < 100 then
+    LWidth := 100;
+  Result := TBuffer.CreateFilled(TRect.Make(0, 0, LWidth, 6), TCell(CELL_EMPTY));
   if ARow1 <> '' then
     Result.SetString(0, 0, ARow1, StyleDefault);
 end;
