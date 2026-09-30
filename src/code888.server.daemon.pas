@@ -162,6 +162,12 @@ function ConnShedInbox: Int64;
   ReactorDetachConn 之前（FPC 单遍先声明后使用），此处为公开声明。） }
 function DetachOrphanLostBytes(const APending: string;
   const ASinkRemainder: Int64): Int64;
+{ R3 L3b-server：租户级送达等式纯算（字节守恒；DropClosed 为帧数口径，
+  以 0 字节参与等式，帧数面由 `ConnDeliveryStats.DropClosed` 可查——双面
+  表达见 R3 spec §6。门测直驱，零 IO 零线程）。 }
+function TenantDeliveryBalanced(AEnqueuedBytes, AFlushedBytes: Int64;
+  ADropClosedFrames: Integer; APumpLostBytes, ASlowDropBytes,
+  ADetachLostBytes: Int64): Boolean;
 { H-K：首帧超时判定纯算（首字节时刻 + 超时窗 + 当前时刻 → 是否到期；干净空闲
   （无残留）永不到期。调用方 sweep 复核用，门测直驱，零 IO 零线程）。 }
 function FirstFrameTimedOut(const AFirstByteAtMs, ANowMs: QWord;
@@ -2247,6 +2253,15 @@ function DetachOrphanLostBytes(const APending: string;
   const ASinkRemainder: Int64): Int64;
 begin
   Result := Int64(Length(APending)) + ASinkRemainder;
+end;
+
+{ R3 L3b-server 实体（同上注释；FPC 单遍，实体置同位置）。 }
+function TenantDeliveryBalanced(AEnqueuedBytes, AFlushedBytes: Int64;
+  ADropClosedFrames: Integer; APumpLostBytes, ASlowDropBytes,
+  ADetachLostBytes: Int64): Boolean;
+begin
+  Result := AEnqueuedBytes = AFlushedBytes + APumpLostBytes +
+    ASlowDropBytes + ADetachLostBytes;
 end;
 
 { H-K：首帧超时判定纯算实体（H-D 同形：无 IO 无锁；`NowMs < FirstByte` 视为
