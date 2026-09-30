@@ -191,6 +191,16 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
   渲染仍走 `view.confirm`；`question` 另有 `SelectionOk`（选项数>0 且选中界内）。
   全纯函数，无 IO；非法输入 fail-closed。
 
+### 4.11 git 风险叶拆分（N5；`code888.workspace.permission.gitrisk` 单源）
+
+- `TGitCommandRisk`/`TGitCommandInfo`/`TGitConfigStatus`/`TGitTargetStatus`（+数组）与
+  `ExecCommandPrincipal`/`GitCommandInfo`/`GitCommandRisk`/`GitConfigEntryIsExecRisk`
+  实现单源 = `code888.workspace.permission.gitrisk`（ws-base 叶，纯字符串判定，无 IO；
+  仅 `nextpas.core.*`，永不反指 `workspace.permission`）；本单元仅类型别名 + `inline` 薄转发，
+  `StrategyExec` 语义不变（`case` 标签用全限定 `gitrisk.gr*`——typed const 不可作 case 标签，
+  故本单元不设值别名，值引用仍为 `gr*`/`gcs*` 全局标识）。
+- 保留/拆分：签名恒同；21 只读动词表 + 危险选项表随实现下沉 gitrisk 叶；门测定点不变。
+
 ## 5. 错误契约
 
 - `PermissionDenied` / `decision.reason` 必须包含 **工具名** 与 **class**（审计需要名；裁决逻辑仍不靠名）

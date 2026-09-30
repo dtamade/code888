@@ -37,6 +37,7 @@ uses
   nextpas.core.time.cpu,
   code888.workspace.core,
   code888.workspace.permission,
+  code888.workspace.worktree.guard,
   code888.workspace.worktree.store,
   code888.workspace.worktree.util;
 
@@ -139,7 +140,8 @@ type
     FRegImpl: IWorktreeRegistry;
     FExtImpl: IWorktreeLifecycleExt;
     function EnsureManagedBase: string;
-    function IsPathInManagedBase(const APath: string): Boolean;
+    function RepoRootForGuard: string; inline;
+    function IsPathInManagedBase(const APath: string): Boolean; inline;
     function AcquireLock(out ALockFile: IFile): Boolean;
     function CheckCancelled(const AOp: string;
       out AFailed: TWorktreeOpFailed): Boolean;
@@ -806,50 +808,17 @@ begin
   end;
 end;
 
-function TWorktreeExtImpl.IsEnospcError(const AMsg: string): Boolean;
-var
-  Lower: string;
+function TWorktreeExtImpl.IsEnospcError(const AMsg: string): Boolean; inline;
 begin
-  Lower := LowerCase(AMsg);
-  Result := (Pos('no space left on device', Lower) > 0) or
-            (Pos('enospc', Lower) > 0) or
-            (Pos('disk full', Lower) > 0);
+  Result := code888.workspace.worktree.guard.IsEnospcError(AMsg);
 end;
 
-function TWorktreeExtImpl.DiskFreeBytes(const APath: string): Int64;
-var
-  Out: TProcessOutput;
-  Lines: string;
-  P, StartP, Col, FieldStart: Integer;
-  NumStr: string;
+function TWorktreeExtImpl.DiskFreeBytes(const APath: string): Int64; inline;
 begin
-  Result := -1;
-  try
-    Out := RunIn(DfExecutablePath, ['-B1', APath], FOwner.FRepoRoot);
-    if Out.ExitCode <> 0 then Exit;
-    Lines := Out.Stdout;
-    P := Pos(#10, Lines);
-    if P = 0 then Exit;
-    StartP := P + 1;
-    P := StartP;
-    while (P <= Length(Lines)) and (Lines[P] = ' ') do Inc(P);
-    Col := 0;
-    while P <= Length(Lines) do
-    begin
-      Inc(Col);
-      FieldStart := P;
-      while (P <= Length(Lines)) and (Lines[P] <> ' ') and (Lines[P] <> #10) do Inc(P);
-      if Col = 4 then
-      begin
-        NumStr := Copy(Lines, FieldStart, P - FieldStart);
-        Result := StrToInt64Def(NumStr, -1);
-        Exit;
-      end;
-      while (P <= Length(Lines)) and (Lines[P] = ' ') do Inc(P);
-      if (P > Length(Lines)) or (Lines[P] = #10) then Exit;
-    end;
-  except
-  end;
+  if FOwner <> nil then
+    Result := code888.workspace.worktree.guard.DiskFreeBytes(FOwner.RepoRootForGuard, APath)
+  else
+    Result := -1;
 end;
 
 function TWorktreeExtImpl.PruneStaleGitWorktrees: Integer;
@@ -949,57 +918,20 @@ begin
   Result := FManagedBase;
 end;
 
-{ 存在性稳定规范化：存在段走 PathAbs（解析 symlink），不存在尾段原样拼接。
-  新 core PathAbs 基于 realpath，存在与否结果基不同，双边直调会误判。 }
-function ResolveGuardPath(const APath: string): string;
-var
-  P, Suffix, Base: string;
+{ 守卫纯面薄转发（实现单源 worktree.guard；基址经 EnsureManagedBase 组装） }
+function ResolveGuardPath(const APath: string): string; inline;
 begin
-  P := PathNormalize(APath);
-  if not PathIsAbs(P) then
-    P := PathNormalize(PathJoin([GetCwd, P]));
-  Suffix := '';
-  while (P <> '') and not Exists(P) do
-  begin
-    Base := PathBase(P);
-    if Suffix = '' then
-      Suffix := Base
-    else
-      Suffix := PathJoin([Base, Suffix]);
-    P := PathDir(P);
-    if P = '' then
-      Exit(PathNormalize(APath));
-  end;
-  if P = '' then
-    Exit(PathNormalize(APath));
-  Result := PathAbs(P);
-  if Suffix <> '' then
-    Result := PathJoin([Result, Suffix]);
+  Result := code888.workspace.worktree.guard.ResolveGuardPath(APath);
 end;
 
-{ S1 安全：检查路径解析后仍在托管目录内
-  防护路径遍历（../../etc/passwd）和 symlink 逃逸 }
-function TWorktreeLifecycle.IsPathInManagedBase(const APath: string): Boolean;
-var
-  Managed, Resolved: string;
+function TWorktreeLifecycle.RepoRootForGuard: string; inline;
 begin
-  Result := False;
-  Managed := EnsureManagedBase;
-  Resolved := ResolveGuardPath(APath);
-  Managed := ResolveGuardPath(Managed);
+  Result := FRepoRoot;
+end;
 
-  { 前缀检查（复用 permission.PathStartsWithRoot：精确或带分隔符前缀） }
-  if not PathStartsWithRoot(Managed, Resolved) then
-  begin
-    { S1 symlink 防护：若路径是 symlink，检查目标不逃逸 }
-    if IsSymlink(APath) then
-    begin
-      { symlink 在托管目录内创建指向外部 = 逃逸，拒绝 }
-      Exit(False);
-    end;
-    Exit(False);
-  end;
-  Result := True;
+function TWorktreeLifecycle.IsPathInManagedBase(const APath: string): Boolean; inline;
+begin
+  Result := code888.workspace.worktree.guard.IsPathInManagedBase(EnsureManagedBase, APath);
 end;
 
 { S2 跨进程 advisory lock：获取 .code888/worktrees/.lock 独占锁

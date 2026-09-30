@@ -161,7 +161,8 @@ tui_denied() {
 
 # ws/tools 子域（清单见 docs/plans/ws-tools-allowlist.md；ws 8 单元 + tools 22 单元全覆盖，
 # 另预留 tools.assemble/tools.converters 给 tools-assemble/toolctx 阶段）
-# ws-base(3)：permission/worktree.util/worktree.store（叶，零 ws.* 依赖）
+# ws-base(5)：permission/worktree.util/worktree.store/permission.gitrisk/worktree.guard
+# （叶，base 内聚：permission→gitrisk、guard→permission/util 合法；→core/ops/facade 红）
 # ws-core(2)：workspace.core/workspace.git（core 零 ws 依赖；git 仅读 base 叶 + core 类型）
 # ws-ops(2)：worktree/restore（装配者，可组装全域；无环由 facade/base/core 不反指 ops 保证）
 # ws-facade(1)：workspace（薄转发，仅 core）
@@ -172,7 +173,7 @@ tui_denied() {
 # tools-facade(1)：tools（聚合顶，允全向；由下三域禁回指保证无环）
 wstools_dom() {
   case "$1" in
-    code888.workspace.permission|code888.workspace.worktree.util|code888.workspace.worktree.store) echo ws-base ;;
+    code888.workspace.permission|code888.workspace.worktree.util|code888.workspace.worktree.store|code888.workspace.permission.gitrisk|code888.workspace.worktree.guard) echo ws-base ;;
     code888.workspace.core|code888.workspace.git) echo ws-core ;;
     code888.workspace.worktree|code888.workspace.restore) echo ws-ops ;;
     code888.workspace) echo ws-facade ;;
@@ -190,7 +191,8 @@ wstools_dom() {
 # 同层互用默认合法，但跨域互引禁令先于同层判定（脚本先判 wstools_denied 再落 layer 朝内）。
 # 值面经 runtime 门面注入（InjectToolContextPerTool 盖章进 TToolContext/TNetCtx），
 # tools 不直调 permission Decide；git 句柄经同一门面注入 GitRepo（tools 拥有端口类型）。
-# ws 域内：base 叶仅叶内聚（零 ws 依赖）；core 零 ws 依赖；git 仅 base 叶 + core；
+# ws 域内：base 叶仅叶内聚（base→base 合法，tools-base 同形；→core/ops/facade 红）；
+# core 零 ws 依赖；git 仅 base 叶 + core；
 # ops 装配者允全域；facade 薄转发仅 core（防门面膨胀）。
 # tools 域内：base 仅 base 内聚；reg 允 base/impl/reg 禁 facade；
 # impl 允 base/impl 禁 reg/facade；facade 聚合允全向。
@@ -208,7 +210,10 @@ wstools_denied() {
       ;;
   esac
   case "$unit" in
-    code888.workspace.permission|code888.workspace.worktree.util|code888.workspace.worktree.store)
+    code888.workspace.permission|code888.workspace.worktree.util|code888.workspace.worktree.store|code888.workspace.permission.gitrisk|code888.workspace.worktree.guard)
+      case "$dep" in
+        code888.workspace.permission|code888.workspace.worktree.util|code888.workspace.worktree.store|code888.workspace.permission.gitrisk|code888.workspace.worktree.guard) return 1 ;;
+      esac
       case "$dep" in code888.workspace*) return 0 ;; esac
       return 1 ;;
   esac

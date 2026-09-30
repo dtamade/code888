@@ -237,6 +237,16 @@ end;
   修复：TWorkspaceSnapshot 加三个 pending 字段 + Snapshot 填充 +
   BindWorktree 路径补清空 pending（原 unbind 清、bind 不清）
 
+### S39 守卫纯面拆分（N5；`code888.workspace.worktree.guard` 单源）
+
+- `ResolveGuardPath` + 托管前缀双参判定 `IsPathInManagedBase(AManagedBase, APath)` +
+  `IsEnospcError` + `DiskFreeBytes(ARepoRoot, APath)` 实现单源 =
+  `code888.workspace.worktree.guard`（ws-base 叶；仅 `nextpas.core.*` + `permission`
+  前缀原语 + `worktree.util` 工具路径单源，永不反指 `worktree`）；
+  `TWorktreeLifecycle.IsPathInManagedBase` 经 `EnsureManagedBase` 组装基址后委托，
+  `TWorktreeExtImpl.IsEnospcError`/`DiskFreeBytes` 仅 `inline` 薄转发（含 `FOwner=nil` 守卫）。
+- 保留/拆分：实例方法签名恒同（纯面为新增双参形）；S1/S20 语义不变；门测定点不变。
+
 ## 6. 开发契约
 
 - 改前读本 CONTRACT

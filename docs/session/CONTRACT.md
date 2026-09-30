@@ -331,6 +331,17 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - session 侧压力门为 HeapTrc 零泄漏应力：`tests/session/test_session.lpr` 常驻 `TestS1HeapStress`——默认 `1000` 追加 `× 4` 线程（`CODE888_SESS_STRESS_N` 可调；`<=0` 即回落默认；上限钳 `100000` 防误配），真实 `TSession` 路径（内存轨 + `FlushAndAck` 查询形），终态计数精确 + meta 可解析；`-gh` 构建下 `unfreed` 须为 0（HeapTrc 门由调用方构建旗标触发，测试本体不绑 `-gh`）。
 - `benchmarks/session/bench_session_index.lpr` 本刀不建（非平凡：索引当前与直扫同量级，真分页/mmap 后继见 §6.2.1；建空 bench 即测试剧场）。
 
+### 6.6.5 纯规则叶拆分（N5；`code888.session.pure` 单源）
+
+- 纯规则（`TSessionLife`/`TAckMode`/`TSessionBudget` + `ESessionError`/`EBudgetExhausted` +
+  `SessionSummaryFromMessages`/`BudgetTokensRemainingOf`/`BudgetToolsRemainingOf`/`CheckBudgetFit`/
+  `EmptySessionBudget`/`SessionLifeToStr`/`IsValidSessionId`/`AckNeedsSync`/`BarrierNeedsSync`/
+  `AckQuery`/`IsOwnerOnlyMode`/`IsForkAdmittedKind`）实现单源 = `code888.session.pure`
+  （L1 叶，无 IO/无锁/无时钟；仅 `nextpas.core.*` + `code888.protocol.types`，
+  永不反指 `session.core`）；`session.core` 仅类型别名 + `inline` 薄转发，
+  门面 `code888.session` 签名零变化。
+- 保留/拆分：签名恒同；`kMetaLastUserBytes=288` 随实现下沉 pure 叶；门测定点不变。
+
 ---
 
 本文件作为 session 层稳定契约。后续所有模块契约都必须与此对齐。
