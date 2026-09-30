@@ -331,14 +331,13 @@ function TuiMsgFromLegacy(AAction: TTuiAction; AArg: Int64; const AArgStr: strin
   ANowSec >= 0 = 滚动输入流模式（taScrollBy/taScrollToRow 进流，16ms 分帧）。 }
 function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect; ANowSec: Double = -1): Integer;
-function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
-  AArg: Int64; const AArgStr: string; { COMPAT(t10): 旧弱类型载荷 deprecated，用 TTuiMsg+TuiDispatchMsg；TODO(t18a): t15-t17/t18a 迁移后移除 }
-  out AEffects: array of TTuiEffect; ANowSec: Double = -1): Integer; deprecated 'use TuiDispatchMsg with TTuiMsg';
 
 { 滚动流推进（刀 20，纯函数）：按 16ms cadence 分帧逼近 Target（半视口/帧
   上限）；剩余 ≤ 1 cadence → 落地。返回 offset 是否变化。loop 每 tick 调；
   流结束（Active=false）后不再推进。 }
 function TuiAdvanceScroll(var AState: TTuiState; ANowSec: Double): Boolean;
+{ B14：模态子态清零单源（Open/Close 共用；Root/Sel 归属调用方） }
+procedure ResetModalState(var AModal: TTuiModalState);
 
 implementation
 
@@ -1345,17 +1344,6 @@ begin
       end;
     taNone: ; { 无动作 }
   end;
-end;
-
-{ COMPAT(t10)：旧弱类型入口一版转发（deprecated；语义恒等经 TuiMsgFromLegacy） }
-function TuiDispatch(var AState: TTuiState; const AAction: TTuiAction;
-  AArg: Int64; const AArgStr: string; { COMPAT(t10) }
-  out AEffects: array of TTuiEffect; ANowSec: Double = -1): Integer;
-var
-  LMsg: TTuiMsg;
-begin
-  LMsg := TuiMsgFromLegacy(AAction, AArg, AArgStr);
-  Result := TuiDispatchMsg(AState, LMsg, AEffects, ANowSec);
 end;
 
 end.

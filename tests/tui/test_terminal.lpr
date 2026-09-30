@@ -3,6 +3,7 @@ program test_terminal;
 {$mode objfpc}{$H+}
 
 uses
+  nextpas.core.base,
   nextpas.core.test,
   nextpas.core.tui.color,
   code888.tui.terminal,
@@ -146,6 +147,115 @@ begin
   CheckTrue(Pos('Primary=', S) > 0, 'preview carries primary field');
 end;
 
+{ U6 doctor 分级矩阵：tmux 无 DCS 优先；SSH 受限次之；颜色钳制；
+  tmux 传统键鼠；直连全能力 none }
+procedure TestTermDoctorMatrix;
+var
+  Caps: TTermCaps;
+begin
+  Caps.Colors := tclAnsi256;
+  Caps.Keyboard := tkLegacy;
+  Caps.Osc := toLimited;
+  CheckTrue(TuiTermDoctorDiagnose(Caps, True, False) = tdiTmuxNoDCS,
+    'tmux without dcs reports first');
+  CheckTrue(TuiTermDoctorDiagnose(Caps, True, True) = tdiTmuxNoDCS,
+    'tmux+ssh still reports tmux first');
+  CheckTrue(TuiTermDoctorDiagnose(Caps, False, True) = tdiOsc52Blocked,
+    'ssh limited osc reports blocked');
+  Caps.Colors := tclAnsi16;
+  Caps.Keyboard := tkLegacy;
+  Caps.Osc := toFull;
+  CheckTrue(TuiTermDoctorDiagnose(Caps, False, False) = tdiTrueColorClamp,
+    '16-color direct reports clamp');
+  Caps.Colors := tclTrueColor;
+  Caps.Keyboard := tkLegacy;
+  Caps.Osc := toFull;
+  CheckTrue(TuiTermDoctorDiagnose(Caps, True, False) = tdiMouseMode,
+    'tmux legacy keys reports mouse mode');
+  Caps.Colors := tclTrueColor;
+  Caps.Keyboard := tkKitty;
+  Caps.Osc := toFull;
+  CheckTrue(TuiTermDoctorDiagnose(Caps, False, False) = tdiNone,
+    'direct full caps reports none');
+end;
+
+{ U6 fix 干跑 + 恢复序列：none 必 false（不碰 live 契约）；
+  恢复序列非空且含三语义标记 }
+procedure TestTermDoctorFixDryRun;
+var
+  S: string;
+begin
+  CheckFalse(TuiTermDoctorFixable(tdiNone),
+    'none unfixable (never touch live)');
+  CheckTrue(TuiTermDoctorFixable(tdiTmuxNoDCS), 'tmux dcs peer fixable');
+  CheckTrue(TuiTermDoctorFixable(tdiTrueColorClamp), 'truecolor peer fixable');
+  CheckTrue(TuiTermDoctorFixable(tdiMouseMode), 'mouse peer fixable');
+  CheckTrue(TuiTermDoctorFixable(tdiOsc52Blocked), 'osc52 peer fixable');
+  S := TuiTermRestoreSeq;
+  CheckTrue(S <> '', 'restore seq non-empty');
+  CheckTrue(Pos('1049', S) > 0, 'restore leaves alt screen (?1049l)');
+  CheckTrue(Pos('?25h', S) > 0, 'restore shows cursor');
+  CheckTrue(Pos('0m', S) > 0, 'restore resets attrs (sgr 0)');
+end;
+
+{ U6 接线：Guard.Enter→Leave 后归档 RestoreSeq（与 TuiTermRestoreSeq 同源） }
+procedure TestGuardRestoreOnLeave;
+var
+  G: TTuiTerminalGuard;
+  S: string;
+begin
+  G.Init;
+  G.Enter;
+  G.Leave;
+  S := G.RestoreText;
+  CheckTrue(S <> '', 'leave archives restore seq');
+  CheckTrue((Pos('1049', S) > 0) or (Pos('?25h', S) > 0) or (Pos('0m', S) > 0),
+    'restore carries alt-screen/cursor/sgr marker');
+  CheckTrue(S = TuiTermRestoreSeq, 'archived seq equals RestoreSeq');
+  G.Done;
+end;
+
+{ U6 接线：未 Enter 即 Leave 不归档（空；不误触生产序列） }
+procedure TestGuardRestoreEmptyWithoutEnter;
+var
+  G: TTuiTerminalGuard;
+begin
+  G.Init;
+  G.Leave;
+  CheckTrue(G.RestoreText = '', 'leave without enter archives nothing');
+  CheckFalse(G.FEntered, 'still not entered');
+  G.Done;
+  CheckTrue(G.RestoreText = '', 'done without enter keeps empty');
+end;
+
+{ U6 接线：4 issue 各对等一条 tmux 持久配置命令文本 }
+procedure TestFixCommandsPeers;
+var
+  C: TStringArray;
+begin
+  C := TuiTermDoctorFixCommands(tdiTmuxNoDCS);
+  CheckEqual(Int64(1), Int64(System.Length(C)), 'tmux dcs one command');
+  CheckTrue(Pos('allow-passthrough', C[0]) > 0, 'dcs peer is allow-passthrough');
+  C := TuiTermDoctorFixCommands(tdiTrueColorClamp);
+  CheckEqual(Int64(1), Int64(System.Length(C)), 'truecolor one command');
+  CheckTrue(Pos('terminal-overrides', C[0]) > 0, 'clamp peer is terminal-overrides');
+  C := TuiTermDoctorFixCommands(tdiMouseMode);
+  CheckEqual(Int64(1), Int64(System.Length(C)), 'mouse one command');
+  CheckTrue(Pos('mouse', C[0]) > 0, 'mouse peer enables mouse');
+  C := TuiTermDoctorFixCommands(tdiOsc52Blocked);
+  CheckEqual(Int64(1), Int64(System.Length(C)), 'osc52 one command');
+  CheckTrue(Pos('set-clipboard', C[0]) > 0, 'osc52 peer is set-clipboard');
+end;
+
+{ U6 接线：tdiNone 回空数组（不碰 live 契约） }
+procedure TestFixCommandsNoneEmpty;
+var
+  C: TStringArray;
+begin
+  C := TuiTermDoctorFixCommands(tdiNone);
+  CheckEqual(Int64(0), Int64(System.Length(C)), 'none yields no commands');
+end;
+
 { T7 QuantGate 阶段：当前阶段与门语义一致（0=关=原样返回） }
 procedure TestQuantGateStage;
 var
@@ -167,6 +277,12 @@ begin
   Suite.Test('probe-degrade-matrix (T7)', @TestProbeDegradeMatrix);
   Suite.Test('auto-custom-preview (T7)', @TestAutoCustomPreview);
   Suite.Test('quant-gate-stage (T7)', @TestQuantGateStage);
+  Suite.Test('doctor matrix (U6)', @TestTermDoctorMatrix);
+  Suite.Test('doctor fix dry-run + restore (U6)', @TestTermDoctorFixDryRun);
+  Suite.Test('guard leave archives restore (U6 wiring)', @TestGuardRestoreOnLeave);
+  Suite.Test('guard leave without enter archives nothing (U6 wiring)', @TestGuardRestoreEmptyWithoutEnter);
+  Suite.Test('fix commands peers (U6 wiring)', @TestFixCommandsPeers);
+  Suite.Test('fix commands none empty (U6 wiring)', @TestFixCommandsNoneEmpty);
   if not Suite.Run then
     Halt(1);
 end.

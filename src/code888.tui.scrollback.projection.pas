@@ -83,6 +83,13 @@ function ScrollbackViewToLogical(const ABlocks: array of TScrollbackBlock;
   var ALayout: TScrollbackLayout; AViewRow0: Int64; ARow, AX: Integer;
   out ALogicalLine, ACol: Integer): Boolean;
 
+{ U7a checkpoint：冻结稳定前缀，只重渲 tail（越界钳制，纯函数） }
+procedure ScrollbackCheckpointTail(AStableCount, ATotal: Integer;
+  out TailFirst, TailCount: Integer);
+{ U7a 冻结判据：世代一致且稳定边界合法（与 ScrollbackBuildSnapshot 世代守卫同源） }
+function ScrollbackCheckpointIsFrozen(AStableCount, ATotal: Integer;
+  AKnownGen, ACurrentGen: Int64): Boolean;
+
 implementation
 
 uses
@@ -1045,6 +1052,7 @@ procedure ScrollbackBuildSnapshot(const ASnap: TSessionSnapshot;
   const AThink, ATail: string; var AGen: Int64);
 var
   I, LCount, LBefore, LKeep, LKeepBlocks, LFirstNew, LAddedRows, K, LB: Integer;
+  LTailFirst, LTailCount: Integer;
   LStreamAll: string;
   LNewCnt: array of Integer;
   LToolIndex: TToolUseIndex;
@@ -1083,7 +1091,9 @@ begin
     (System.Length(ASnap.Messages) >= AProj.Count) then
   begin
     LKeep := AProj.KeepPrefix(ASnap);
-    if LKeep = AProj.Count then
+    { 稳定边界经 CheckpointTail 单源钳制，增量仅重建 tail 段 }
+    ScrollbackCheckpointTail(LKeep, System.Length(ASnap.Messages), LTailFirst, LTailCount);
+    if LTailFirst = AProj.Count then
     begin
       if (System.Length(ABlocks) > 0) and
         (ABlocks[System.Length(ABlocks) - 1].MessageId = '__stream__') then
@@ -1092,17 +1102,17 @@ begin
         ABlocks[System.Length(ABlocks) - 1] := Default(TScrollbackBlock);
         System.SetLength(ABlocks, System.Length(ABlocks) - 1);
       end;
-      LKeepBlocks := AProj.KeepBlockCount(LKeep);
+      LKeepBlocks := AProj.KeepBlockCount(LTailFirst);
       if LKeepBlocks = System.Length(ABlocks) then
       begin
         LCount := System.Length(ABlocks);
         LFirstNew := LCount;
         LAddedRows := 0;
-        K := System.Length(ASnap.Messages) - LKeep;
+        K := LTailCount;
         System.SetLength(LNewCnt, K);
         for LB := 0 to K - 1 do
           LNewCnt[LB] := 0;
-        for I := LKeep to System.Length(ASnap.Messages) - 1 do
+        for I := LTailFirst to System.Length(ASnap.Messages) - 1 do
         begin
           if LCount + 8 >= System.Length(ABlocks) then
             System.SetLength(ABlocks, LCount + 32);
@@ -1111,7 +1121,7 @@ begin
             EnsureToolIndex;
           ProjectMessageIndexed(ASnap, I, ALayout.WrapWidth, ABlocks, LCount,
             AMermaid.ShowAfford, AMermaid.FoldKeys, LToolIndex);
-          LNewCnt[I - LKeep] := LCount - LBefore;
+          LNewCnt[I - LTailFirst] := LCount - LBefore;
           for LB := LBefore to LCount - 1 do
           begin
             ALayout.RecomputeBlockRow(ABlocks, LB);
@@ -1131,7 +1141,7 @@ begin
         ALayout.ShiftOffsets(LFirstNew, ABlocks);
         ALayout.IncTotal(LAddedRows);
         Inc(AGen);
-        AProj.ExtendSuffix(ASnap, LKeep, LNewCnt);
+        AProj.ExtendSuffix(ASnap, LTailFirst, LNewCnt);
         Exit;
       end;
     end;
@@ -1256,6 +1266,27 @@ begin
   if ACol < 0 then
     ACol := 0;
   Result := True;
+end;
+
+{ U7a checkpoint 实现：稳定前缀冻结，只重渲 tail；越界钳制 fail-closed }
+procedure ScrollbackCheckpointTail(AStableCount, ATotal: Integer;
+  out TailFirst, TailCount: Integer);
+begin
+  if ATotal < 0 then
+    ATotal := 0;
+  if AStableCount < 0 then
+    AStableCount := 0;
+  if AStableCount > ATotal then
+    AStableCount := ATotal;
+  TailFirst := AStableCount;
+  TailCount := ATotal - TailFirst;
+end;
+
+function ScrollbackCheckpointIsFrozen(AStableCount, ATotal: Integer;
+  AKnownGen, ACurrentGen: Int64): Boolean;
+begin
+  Result := (AKnownGen = ACurrentGen) and (ATotal >= 0) and
+    (AStableCount >= 0) and (AStableCount <= ATotal);
 end;
 
 end.

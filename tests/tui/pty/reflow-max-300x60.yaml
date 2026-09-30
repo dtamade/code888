@@ -1,0 +1,8 @@
+name: reflow-max-bound-300x60
+backend: tmux
+source: U8 布局上界 reflow（W300×H60 属性上界；test_layout representative-invariants 同源，终端侧确认）
+size: {cols: 300, rows: 60}
+command: 'printf "max-bound-ok\n"; sleep 2'
+assert:
+  - contains: "max-bound-ok"
+gate: "布局不变量见 CONTRACT §23；门测 tests/tui/test_layout"

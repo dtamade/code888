@@ -89,6 +89,7 @@ uses
   code888.version,
   code888.tui.port,
   code888.tui.session,
+  code888.tui.settings,
   code888.session,
   code888.tui.runtimeport,
   code888.tui.loop,
@@ -270,6 +271,10 @@ begin
     不会被帧覆盖掉。 }
   if LPres.Problem <> '' then
     WriteLn(StdErr, 'warning: ', LPres.Problem);
+  { 设置注册表生产消费：默认播种后查文档联动门（全文档故正常零输出零噪音） }
+  EnsureDefaultSettings;
+  if SettingsUndocumentedCount(DefaultSettings) > 0 then
+    WriteLn(StdErr, 'warning: settings registry has undocumented entries');
   Sess.ConfigureStatusCommand(LPres.LineCommand, GetCwd, LPres.LineRefreshSec);
   Sess.UpdateViewport(Sess.State.View.Width, Sess.State.View.Height);
   Sess.ApplyClipboard(LPres.Clipboard);

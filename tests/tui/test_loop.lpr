@@ -2617,6 +2617,195 @@ begin
   CheckTrue(A.OK, 'minimal graph still renders synchronously');
 end;
 
+{ U3 启动消毒纯面：首个 Esc 起至尾全丢弃；无 Esc 零丢弃（正常输入无损） }
+procedure TestLoopStartupTypeahead;
+var
+  E: array of Byte;
+  N: Integer;
+begin
+  E := nil;
+  CheckEqual(Int64(0), Int64(LoopFilterStartupTypeahead(E)),
+    'empty startup buffer drops nothing');
+  CheckEqual(Int64(0),
+    Int64(LoopFilterStartupTypeahead([Ord('h'), Ord('i')])),
+    'printable startup input kept');
+  CheckEqual(Int64(5),
+    Int64(LoopFilterStartupTypeahead([Ord('h'), 27, 91, 77, 32, 33])),
+    'ghost from first esc dropped with tail');
+  N := LoopFilterStartupTypeahead([27, 91, 50, 48, 126]);
+  CheckEqual(Int64(5), Int64(N), 'leading esc drops whole buffer');
+end;
+
+{ U3 噪声表：X10/SGR 鼠标 + XTWINOPS 判真；SGR 合法序列与可打印判假 }
+procedure TestLoopNoiseSeq;
+begin
+  CheckTrue(LoopIsNoiseSeq([27, 91, 77, 32, 33, 34]), 'x10 mouse noise');
+  CheckTrue(LoopIsNoiseSeq([27, 91, 60, 48, 59, 77]), 'sgr mouse noise');
+  CheckTrue(LoopIsNoiseSeq([27, 91, 56, 59, 59, 116]), 'xtwinops 8t noise');
+  CheckTrue(LoopIsNoiseSeq([27, 91, 49, 56, 116]), 'xtwinops 18t noise');
+  CheckFalse(LoopIsNoiseSeq([27, 91, 49, 109]), 'sgr bold is not noise');
+  CheckFalse(LoopIsNoiseSeq([27, 91, 56]), 'bare csi-digit prefix is not noise');
+  CheckFalse(LoopIsNoiseSeq([Ord('h'), Ord('i')]), 'printable is not noise');
+  CheckFalse(LoopIsNoiseSeq([27]), 'lone esc too short');
+end;
+
+{ U3 接线：启动窗内噪声粘贴剥离（真对象锚点 + 与 evPaste 同源函数）。
+  core PasteText 只读无公开 setter（见 U3-U6-resilience §2），粘贴文本以参数
+  注入；HandleEvent 同一调用点走读见 §2（代码证据）。 }
+procedure TestStartupPasteStripWindow;
+var
+  Sess: TuiSession;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  Anchor: QWord;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TLoopEventCracker.Create(Sess, nil, Th);
+  try
+    Lp.FireInit;
+    Anchor := Lp.StartupMsForTest;
+    CheckEqual('hello',
+      Lp.StartupPasteForTest(Chr(27) + '[Mhello', Anchor + 100),
+      'x10 noise stripped inside window (object probe)');
+    CheckEqual('0;10;20Mworld',
+      Lp.StartupPasteForTest(Chr(27) + '[<0;10;20Mworld', Anchor + 500),
+      'sgr mouse stripped inside window (object probe)');
+    CheckEqual('hello',
+      LoopStartupPasteFiltered(Chr(27) + '[Mhello', Anchor, Anchor + 100),
+      'x10 noise stripped inside window (pure function)');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
+{ U3 接线：窗外/非噪声/短串零行为变化（边界 1500ms 含内、不含外）。 }
+procedure TestStartupPastePassthrough;
+var
+  Sess: TuiSession;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  Anchor: QWord;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TLoopEventCracker.Create(Sess, nil, Th);
+  try
+    Lp.FireInit;
+    Anchor := Lp.StartupMsForTest;
+    CheckEqual(Chr(27) + '[Mhello',
+      Lp.StartupPasteForTest(Chr(27) + '[Mhello', Anchor + 2000),
+      'outside window untouched');
+    CheckEqual(Chr(27) + '[Mhello',
+      Lp.StartupPasteForTest(Chr(27) + '[Mhello', Anchor + 1501),
+      '1501ms outside window untouched');
+    CheckEqual('hello',
+      LoopStartupPasteFiltered(Chr(27) + '[Mhello', Anchor, Anchor + 1500),
+      '1500ms boundary still inside window');
+    CheckEqual('hi',
+      Lp.StartupPasteForTest('hi', Anchor + 100),
+      'printable inside window untouched');
+    CheckEqual(Chr(27) + '[1m',
+      Lp.StartupPasteForTest(Chr(27) + '[1m', Anchor + 100),
+      'legal sgr inside window untouched');
+    CheckEqual('ab',
+      Lp.StartupPasteForTest('ab', Anchor + 100),
+      'short text untouched');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
+{ U3 首键窗生产接线：窗内首个裸 Esc 吞键记因（arm 不触发）；第二按直通 arm。
+  真入口 FireInit→FireEvent（cracker 只开可见性，不重实现分派）。 }
+procedure TestStartupGhostEscSwallowedOnce;
+var
+  Sess: TuiSession;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  CheckEqual('ab', Sess.EditorContent, 'ghost: composer seeded');
+  Lp := TLoopEventCracker.Create(Sess, nil, Th);
+  try
+    Lp.FireInit;
+    CheckEqual('', Lp.ResizeNoteForTest, 'ghost: no note before first key');
+    Lp.FireEvent(KeyCodeEvent(kcEsc, []));
+    CheckTrue(Pos('startup', Lp.ResizeNoteForTest) > 0,
+      'ghost: swallowed with note');
+    CheckEqual('ab', Sess.EditorContent, 'ghost: text kept');
+    CheckFalse(Sess.EscArmActive, 'ghost: arm untouched (KeyOp mutual exclusion)');
+    Lp.FireEvent(KeyCodeEvent(kcEsc, []));
+    CheckTrue(Sess.EscArmActive, 'ghost: second esc arms (window closed)');
+    CheckEqual('ab', Sess.EditorContent, 'ghost: arm keeps text');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
+{ U3 首键窗一次闩：首键非 Esc 即放行并关窗，后续 Esc 直通（不记因，正常 arm）。 }
+procedure TestStartupGhostFirstKeyPassThrough;
+var
+  Sess: TuiSession;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TLoopEventCracker.Create(Sess, nil, Th);
+  try
+    Lp.FireInit;
+    Lp.FireEvent(KeyCharEvent(Ord('x'), []));
+    CheckEqual('x', Sess.EditorContent, 'passthrough: first key typed');
+    CheckEqual('', Lp.ResizeNoteForTest, 'passthrough: no startup note');
+    Lp.FireEvent(KeyCodeEvent(kcEsc, []));
+    CheckEqual('', Lp.ResizeNoteForTest,
+      'passthrough: esc after window not swallowed');
+    CheckTrue(Sess.EscArmActive, 'passthrough: esc arms normally');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
+{ U3 首键窗裸态守卫：picker 开时首个 Esc 归 picker（关闭），不吞不记因。 }
+procedure TestStartupGhostPickerGuard;
+var
+  Sess: TuiSession;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  Metas: TSessionMetaArray;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  FillLoopSnapWithMsg(Snap, 'g1');
+  Sess.SetSnapshot(Snap);
+  System.SetLength(Metas, 1);
+  Metas[0].Id := 's-one';
+  Metas[0].MessageCount := 4;
+  Sess.SetRecentPicker(Metas);
+  CheckTrue(Sess.State.Recent.Open, 'guard: picker open');
+  Lp := TLoopEventCracker.Create(Sess, nil, Th);
+  try
+    Lp.FireInit;
+    Lp.FireEvent(KeyCodeEvent(kcEsc, []));
+    CheckEqual('', Lp.ResizeNoteForTest, 'guard: picker esc not swallowed');
+    CheckFalse(Sess.State.Recent.Open, 'guard: picker consumed esc');
+  finally
+    Snap := Default(TSessionSnapshot);
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -2671,6 +2860,13 @@ begin
   T.Test('resize note pure (T2 C2)', @TestResizeNotePure);
   T.Test('resize coalesce 16ms (T12 P2)', @TestResizeCoalesce);
   T.Test('mermaid triple caps (T12 P2)', @TestMermaidLimits);
+  T.Test('startup typeahead filter (U3)', @TestLoopStartupTypeahead);
+  T.Test('startup noise table (U3)', @TestLoopNoiseSeq);
+  T.Test('startup paste stripped inside window (U3 wiring)', @TestStartupPasteStripWindow);
+  T.Test('startup paste passthrough outside window (U3 wiring)', @TestStartupPastePassthrough);
+  T.Test('startup ghost esc swallowed once (U3 wiring)', @TestStartupGhostEscSwallowedOnce);
+  T.Test('startup ghost first-key passthrough (U3 wiring)', @TestStartupGhostFirstKeyPassThrough);
+  T.Test('startup ghost picker guard (U3 wiring)', @TestStartupGhostPickerGuard);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

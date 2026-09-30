@@ -1,0 +1,4 @@
+╭─x─╮
+│ ◇ mermaid   [Copy Source] │
+│ file://tmp/test.txt │
+╰──────────╯

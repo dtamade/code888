@@ -1,0 +1,4 @@
+[img-A halfframe]
+[img-B halfframe]
+[img-C halfframe]
+[img-D halfframe]

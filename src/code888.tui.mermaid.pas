@@ -166,8 +166,16 @@ function FormatPieRow(const ACap: string; AWidth: Integer; const ABar, APct: str
 function BuildPieRows(const P: TMermaidPie; out ARows: TStringArray): Boolean;
 function TuiMermaidLimitsOk(ACols, ARows: Integer): Boolean;
 function TuiMermaidRowsLimitsOk(const ARows: array of string): Boolean;
+{ U2 后台 worker 决策纯面（只读决策，不改执行路径；同步路径保留为回退）。 }
+function MermaidWorkerShouldOffload(ACols, ARows: Integer;
+  ASrcBytes: Int64): Boolean;
+function MermaidWorkerTimeoutMs(ACols, ARows: Integer): Integer;
+function MermaidInputRefused(ACols, ARows: Integer): Boolean;
 
 implementation
+
+uses
+  nextpas.core.text.width;
 
 function CollectNodeHits(const G: TMermaidGraph): TNodeHitArray;
 begin
@@ -175,7 +183,34 @@ begin
 end;
 
 function TuiMermaidRender(const ASrc: string): TMermaidArt;
+var
+  LLines: TStringArray;
+  I, LEff, LW, LMaxW: Integer;
 begin
+  if ASrc <> '' then
+  begin
+    { 源行按显示列估计，单行以画布宽封顶：标签截断至 kMermaidLabelWidth，
+      源行字节长无法预测列数；注释/空行零画布贡献，跳过以免误伤 }
+    LLines := code888.tui.mermaid.model.SplitSrcLines(ASrc);
+    LEff := 0;
+    LMaxW := 0;
+    for I := 0 to System.Length(LLines) - 1 do
+    begin
+      if code888.tui.mermaid.model.TrimStr(
+        code888.tui.mermaid.model.StripComment(LLines[I])) = '' then
+        Continue;
+      Inc(LEff);
+      LW := Integer(StringDisplayWidth(LLines[I]));
+      if LW > kMermaidMaxWidth then
+        LW := kMermaidMaxWidth;
+      if LW > LMaxW then
+        LMaxW := LW;
+    end;
+    if (LEff > 0) and (LMaxW > 0) then
+      if MermaidWorkerShouldOffload(LMaxW, LEff,
+        Int64(System.Length(ASrc))) then
+        Exit(code888.tui.mermaid.model.FallbackArt(ASrc, True));
+  end;
   Result := code888.tui.mermaid.render.TuiMermaidRender(ASrc);
 end;
 
@@ -420,6 +455,48 @@ end;
 function TuiMermaidRowsLimitsOk(const ARows: array of string): Boolean;
 begin
   Result := code888.tui.mermaid.render.TuiMermaidRowsLimitsOk(ARows);
+end;
+
+const
+  { U2 worker 单源：输入上限 64KiB（锚 grok RenderLimits::default 64*1024）；
+    超时三档按像素分级（小档锚 grok RENDER_TIMEOUT 3s，大档锚 OPEN 20s，
+    中档为本仓插值；分级阈值与毫秒值皆以此处为准）。 }
+  kMermaidWorkerMaxSrcBytes = 64 * 1024;
+  kMermaidWorkerTimeoutSmallMs = 3000;
+  kMermaidWorkerTimeoutMidMs = 10000;
+  kMermaidWorkerTimeoutLargeMs = 20000;
+  kMermaidWorkerPixelsSmall = 2000;
+  kMermaidWorkerPixelsMid = 8000;
+
+{ 超封顶或源码超 64KiB 即 offload（封顶判据复用 TuiMermaidLimitsOk 单源）。 }
+function MermaidWorkerShouldOffload(ACols, ARows: Integer;
+  ASrcBytes: Int64): Boolean;
+begin
+  if ASrcBytes > Int64(kMermaidWorkerMaxSrcBytes) then
+    Exit(True);
+  Result := not TuiMermaidLimitsOk(ACols, ARows);
+end;
+
+{ 按像素档返回超时毫秒（档位单调非减；非法维度按小档预算）。 }
+function MermaidWorkerTimeoutMs(ACols, ARows: Integer): Integer;
+var
+  LPixels: Int64;
+begin
+  if (ACols <= 0) or (ARows <= 0) then
+    Exit(kMermaidWorkerTimeoutSmallMs);
+  LPixels := Int64(ACols) * Int64(ARows);
+  if LPixels <= Int64(kMermaidWorkerPixelsSmall) then
+    Result := kMermaidWorkerTimeoutSmallMs
+  else if LPixels <= Int64(kMermaidWorkerPixelsMid) then
+    Result := kMermaidWorkerTimeoutMidMs
+  else
+    Result := kMermaidWorkerTimeoutLargeMs;
+end;
+
+{ 上限拒绝判据：与 TuiMermaidLimitsOk 同源（调同一单源，不复制阈值）。 }
+function MermaidInputRefused(ACols, ARows: Integer): Boolean;
+begin
+  Result := not TuiMermaidLimitsOk(ACols, ARows);
 end;
 
 end.

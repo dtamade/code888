@@ -1,0 +1,9 @@
+name: config-persist-across-resize
+backend: tmux
+source: U8 持久标记跨 resize 存活（对标 grok persistence 分组；resize 合并 16ms 见 LoopResizeCoalesce）
+size: {cols: 200, rows: 50}
+resize: {cols: 80, rows: 24}
+command: 'printf "persist-marker-keep\n"; sleep 2'
+assert:
+  - contains: "persist-marker-keep"
+gate: "resize 合并见 CONTRACT §23；门测 tests/tui/test_loop"

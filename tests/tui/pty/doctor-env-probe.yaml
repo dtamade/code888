@@ -1,0 +1,8 @@
+name: doctor-env-detect-probe
+backend: tmux
+source: U6 终端诊查环境探测（tmux/TERM 环境值可读；分级判据见 terminal TuiTermDoctorDiagnose，门测 tests/tui/test_terminal）
+size: {cols: 120, rows: 40}
+command: 'printf "doctor-probe-done TERM=$TERM\n"; sleep 2'
+assert:
+  - contains: "doctor-probe-done"
+gate: "doctor 分级见 docs/tui/U3-U6-resilience.md；门测 tests/tui/test_terminal"

@@ -1,0 +1,8 @@
+name: osc8-link-text-probe
+backend: tmux
+source: U8 OSC8 超链接文本留存（转义包裹下文本可见；link 检测见 code888.tui.link）
+size: {cols: 120, rows: 40}
+command: 'printf "\033]8;;https://example.com\007osc8-link-text\033]8;;\007\n"; sleep 2'
+assert:
+  - contains: "osc8-link-text"
+gate: "OSC8 检测见 code888.tui.link；门测 tests/tui/test_link"

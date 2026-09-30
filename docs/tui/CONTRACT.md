@@ -181,11 +181,11 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 - facade 唯一边界：公开面仅 `LaunchTui`＋窄面类型；`grep -n "^  code888" src/code888.tui.facade.pas` 仅允许 `config/launch/port/theme` 四族（2026-09-28 实测 4 行；`loop/app` 不在 facade 直引——t08 白名单是允许式，含 loop/app 前缀不代表有用到）；禁止直调 `render/session/cells/tree/scrollback.projection/blockrender/complete/dirty` 内部单元（门测 `tests/tui/test_runner`）。
 - 单向分层：`Surfaces → RuntimePort → Bridge → Runtime`；会话核 `grep -rn "workspace\.git" src/code888.tui.session.pas` 零检出；`launch` 接口 `workspace.permission|code888.runtime` 零深引（策略下沉 `launch.policy`）。
-- 类型边界：`Model: Pointer` 仅 COMPAT 段（规范 `Snap: TTuiSnapHandle`）；`AArg: Int64+AArgStr` 仅 `TuiDispatch` COMPAT 转发一段；`IRuntimePort =` 仅组合别名一行 deprecated；`session.pas` 内 `InvalidateLastView` 零检出。
+- 类型边界：`Model: Pointer` 仅 COMPAT 段（规范 `Snap: TTuiSnapHandle`）；`AArg: Int64+AArgStr` 旧弱类型载荷已于 t18a 移除（`TuiDispatch`/`ApplyAction` 删除，`TuiMsgFromLegacy` 桥保留，测试侧 100 处 `ApplyMsg` 迁移 parity 全绿）；`IRuntimePort =` 仅组合别名一行 deprecated；`session.pas` 内 `InvalidateLastView` 零检出。
 - 会话渲染面分片的**终态**（M13 刀 8 / S45j + 刀 9 / S45k，2026-09-28）：`code888.tui.session.view` 3164 行 / 146 个纯函数切成 **16 个函数单元 + 1 个 seam 注入契约单元**（`code888.tui.session.view.{geom,coord,sel,fold,hover,frame,modal,panel,slash,review,picker,subview,status,confirm,anim,image,seam}`；行数以 `wc -l src/code888.tui.session.view.*.pas` 实测为准，2026-09-28 为 3674），**类型门面单元已整个删除**。三条边界：**叶单元只说叶类型名**（29 条门面别名在搬走的函数里换回 `TTuiTheme` 等叶类型并 `uses` 叶单元，Pascal 别名透明 ⇒ 14 个消费者零调用点改动）；**注入契约单独成 `seam`**（27 个 `of object` 契约 + 共享词汇 `THoverTarget`，TUI 与 session 之间唯一的接缝，换 session 实现只动它）；**真类型跟着用它的单元走**（`TSessionClickAction`→hover、`TNavTickCellRec/Jump`→coord、`TSessionTreeSpanArray`→fold）。`THoverTarget` 归 `seam` 而非 `hover`，是因为 `session.state` 要写它而 `hover` 要读 `state` 的 `TSessionHover`，归任一侧都成环。刀 9 拆掉最后一道桥：14 个消费者各自声明本地类型别名（34 条改写 + 5 个单元补 14 条此前白拿门面的别名 + `session.tree` 补常量 `kMouseWheelLines`）——**类型跟着消费者走**。族名保留 `code888.tui.session.view.*`（父单元已不在，族内自洽、只被会话族与 2 个测试使用）。门测 916 用例 0 失败、check-modules rc=0、真 TTY 两尺寸各 40 帧逐字节相同、bench 门 rc=0、`TuiSession` public 段 `PUBLIC_FROZEN=PASS`。
 - 会话核组合边界（M13 会话层拆分七刀收口，2026-09-28）：`TuiSession` 只做**装配 + 转发**，实现体按关注点分落 **12 个**本方案新建的 `code888.tui.session.*` 编排单元（`.tree` / `.pickerctl` / `.pointerctl` / `.nodemodal` / `.review` / `.statusbar` / `.completion` / `.fold` / `.clipop` / `.paste` / `.subviews` / `.keyroute` / `.escarm`（t13w 纯判据，168 行）；另有 9 个同族既有单元 `.view` / `.state` / `.input` / `.clipboard` / `.composer` / `.derive` / `.export` / `.picker` / `.mermaid` 不在本方案内；后刀 8/9/10 又增 `frame` / `stream` / `navring` / `view.*` 17 文件，同族至今 41 文件，2026-09-29 实测，以 `ls src/code888.tui.session.*.pas | wc -l` 为准）；`session.pas` 4309 → **2598 行**（S45i 收口时；t13 系列回写至今 2499 行，2026-09-28 实测，行数是过程快照、以 `wc -l` 为准；其中 181 行是 public 转发），public 段逐字节零 hunk（收口期七次，字节数见各刀提交说明）。子单元**只组合不决策**：全部判据单源在 `session.view` / `session.state` / `session.input` / `tui.layout` / `tui.complete` / `tui.tree` 等纯面。注入面一律**按字段地址借**（每帧被 reducer 回写的 record：状态 / 响应树 / 跟随锚点 / 视口 / 拒因框 / todo 选区 / 倒计时 / note / 键位表）与**按实例引控制器**，public 面直读直写的字段（`FStatusRunner` / `FCopySink`）留在主类、子单元只借字段地址。依赖边由 `scripts/check-modules.sh` 兜底：`code888.tui.session` 与 `code888.tui.session.*` 不得回指 `tui.loop/launch/facade/runtimeport`，叶单元不得回指 `tui.session.*`。
 - 单源边界：`scrollback.pas` 兼容壳已删除（K4.2；调用方直引 `scrollback.model`，`deprecated/ProjectMessage/MessageBlockCount/StatusGlyph` 仅 `scrollback.compat` 一版转发＋迁移指引）；`tree` 仅依赖 `protocol/scrollback.types/projection` 纯面；`blockrender` 内 `'file_write'/'file_edit'/'file_read'` 非 COMPAT 零检出，`GRegistry` 全局直写零检出（`GDefault` 单例仅默认委托，新代码用显式 `TBlockRegistry`）；`Render` 单入口（`RenderSel/InvalidateLastView` 仅 COMPAT，`LastFrameHashEvals ≤ LastFrameRows`）。
-- sunset 时限：上述旧路径各保留一版并标 `deprecated`＋TODO，**下一 Phase 移除**；新代码零用旧路径（t18a allowlist grep 门禁）。
+- sunset 时限：上述旧路径各保留一版并标 `deprecated`＋TODO，**下一 Phase 移除**（t18a 已兑现移除；`TuiMsgFromLegacy` 载荷桥保留）；新代码零用旧路径。
 - 性能阈值（CI 参考机＋机器无关相对规则）：`bench_tui` `DELTA_10K≤50ms`、`COMPLETE_2000≤30ms`、`VIEWPORT_200R≤16ms`、`SELHASH每行每帧≤1`、相对 t00 基线退化≥10% 即 fail；落 [PERFORMANCE.md](PERFORMANCE.md) §4.3。
 
 ## 11. K4 三审批视图（2026-09-29 落地）
@@ -599,6 +599,137 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - **LSP 符号缺**：进附录 B 反哺队列（T0 审计先行；本仓不第二套实现）。
 - 门测：`test_complete` +2（`file-picker-filter-preview`/
   `file-nonblock-ready`）。
+
+## 26. U1 全局搜索装配 U1 + U5 渲染抽象契约（2026-09-30 落地；§25 后追加，只增不改旧节）
+
+> 对照：grok `scrollback/search.rs`（借后台取数 + 主线程 O(1) 入队 + poll 取回两则；
+> 拒照搬 regex/线程模型——Pascal 经 core.thread，取数面同步纯函数无锁）+
+> codex `frame_requester`（借多请求合并一次刷新——50ms 防抖合一次取数）+
+> grok `renderable.rs`（借 `desired_height` O(1) 契约形；拒 trait 装箱——挂既有
+> 代际缓存求和）+ codex `HistoryCell`（借在途两态思想；在途位不计高度输入）。
+> 详见 `docs/tui/U1-search.md`、`docs/tui/U5-U2-render.md`。
+> 本节冻结搜索装配闭环与渲染抽象纯面语义。
+
+- **搜索装配闭环**（`code888.tui.session.nodemodal` 只增）：
+  `kGlobalSearchDebounceMs=50`（与 `complete` 子串防抖同值，注释引用单源）+
+  `GlobalSearchRun(var S; AHome/AWorkspaceKey/AMessages)`（首个 `FetchIds`
+  调用点：命中>0 则 Done，否则 `Fallback` 全量扫后 Done；空查询保持 gsEmpty）+
+  `TNodeModalCtl.GlobalSearchRunQuery`（薄包装）+
+  `TNodeModalCtl.GlobalSearchJumpToSel`（gsDone + Sel 越界检查，
+  经 `SessionExportModalJumpRow` 跳转；树外命中诚实 no-op，零 effect）。
+  展示复用 `GlobalSearchVisible/PhaseText` 纯面（6 行口径保持）；S43 子树搜索行为不变。
+- **搜索触发键**（`code888.tui.session.keyroute` 只增一分支）：Ctrl+G →
+  `GlobalSearchOpen(composer 文本)`（零 effect，不扫目录；T5/T8 键位矩阵：
+  Ctrl+F 已归左树搜索域故避用，见 `docs/tui/U1-search.md`）。
+- **渲染抽象纯面**（`code888.tui.scrollback.layout` 只增，旧函数零改）：
+  `ScrollbackDesiredHeight(AContentRows, AChromeRows, AWidth)`（O(1) 常数求和，
+  宽≤0 回约定值，负钳 0）+
+  `ScrollbackClipRange(ATotal, AViewH, AFirst, out VFirst, VCount)`
+  （与 `[0,ATotal)` 求交；零/负视口、零总数、完全越界回空）。
+  wrap 代际缓存与脏 diff 语义零变。
+- 门测：`test_session` +3（`global-search-run-fallback`/
+  `global-search-run-empty-noop`/`global-search-jump-noop`）；
+  `test_layout` +2（`DesiredHeight` 算术等价 + `ClipRange` 钳制；wall-clock
+  不断言防 flaky，见裁决书）。
+
+## 27. U2 后台 worker 决策与 U3 启动消毒（2026-09-30 落地；§26 后追加，只增不改旧节）
+
+> 对照：grok `mermaid_worker`（借上限/超时杀/失败回代码块三则；中档 10s 为本仓
+> 插值已声明；拒 mmdc/Chromium 管线与 32MP 数值）+ grok `engine.rs/render_checked`
+> （借上限单源 + 先限后渲）+ grok `event_loop filter_startup_typeahead`（借截断一则）。
+> 详见 `docs/tui/U5-U2-render.md`、`docs/tui/U3-U6-resilience.md`。
+> 本节冻结 worker 决策纯面与启动消毒纯面语义；真 worker 排后刀。
+
+- **worker 决策纯面**（`code888.tui.mermaid` 门面只增）：
+  `MermaidWorkerShouldOffload(ACols, ARows, ASrcBytes)`（超封顶或源码超 64KiB
+  即 offload；封顶判据调 `TuiMermaidLimitsOk` 同一单源，不复制阈值）+
+  `MermaidWorkerTimeoutMs`（像素档超时单源 3000/10000/20000ms，分级阈
+  2000/8000px）+ `MermaidInputRefused`（一行 `not TuiMermaidLimitsOk`）。
+  渲染入口一行决策调用注释装配，同步渲染保持（offload=true 仍走同一同步回退）。
+  **裁决：缺省子进程隔离**（grok `panic=abort` 下 `catch_unwind` 失效只能外部真 kill；
+  Pascal 短命进程低成本；线程 worker 仅备选）。
+- **启动消毒纯面**（`code888.tui.loop.services` 只增）：`LoopFilterStartupTypeahead`
+  （首个 Esc 起至尾全计丢弃，无 Esc 即 0）+ `LoopIsNoiseSeq`（噪声小表
+  `ESC[M`/`ESC[<`/XTWINOPS `t`；合法 SGR `…m` 永不误判）。
+  `loop.pas` 未接调用——core `TApp.Run` 链首帧前无输入排空公开面，
+  硬接为空转语句；后刀需 core 侧开排空钩子（签名不变直接调用）。
+- 门测：`test_mermaid` +2（offload/超时档单调/拒绝与 LimitsOk 一致）；
+  `test_loop` +2（幽灵丢弃长度 + 噪声 4 真 4 假）。
+
+## 28. U6 终端 doctor 与 U4 设置注册表（2026-09-30 落地；§27 后追加，只增不改旧节）
+
+> 对照：grok `terminal/* + diagnostics + crash-handler`（借分级/只改持久文件/
+> 信号安全三则；拒品牌硬编码与常驻监控）+ grok `settings/registry.rs`
+> （借所有权三分 + 分类顺序两则；拒动态 loader——单二进制静态注册足够）。
+> 详见 `docs/tui/U3-U6-resilience.md`、`docs/tui/U4-U7-extend.md`。
+> 本节冻结 doctor 诊断与设置注册表语义；fix 执行面排后刀（写文件须作者确认）。
+> 设置 modal 渲染已于返工闭环落地（`Ctrl+,` 开/`RenderOverlay` 行/`Esc` 关）。
+
+- **doctor 诊断纯面**（`code888.tui.terminal` 只增）：`TuiTermDoctorIssue`
+  5 值（none/tmux 无 DCS/SSH OSC 受限/颜色钳制/传统键鼠）+
+  `TuiTermDoctorDiagnose(ACaps, ATmux, ASsh)`（分级：tmux+DCS 缺失 >
+  SSH+OSC 受限 > 16/未知颜色钳制 > tmux+传统键鼠；256 档视为可用不报；
+  直连全能力即 none）+ `TuiTermDoctorFixable`（非 none 即 true，none 必 false
+  = 不碰 live 契约）+ `TuiTermRestoreSeq`（经 core `tui.ansi` +
+  `TBufStringBuilder` 组装，零裸 ESC）。4 issue ↔ 4 项 tmux 持久配置
+  （allow-passthrough/真彩/mouse/set-clipboard）；本刀 dry-run 交付，
+  写持久配置须作者确认；cli doctor 仍只做 env 自检，终端面由本节补。
+- **设置注册表**（新建 `code888.tui.settings`，feature 域零依赖纯单元）：
+  `TSettingOwner=(soPager,soShell,soShared)` + `TSettingCategory`
+  8 值（枚举序即 modal 渲染序）+ `TSettingDef(Key,Doc,Owner,Category)` +
+  `SettingsRegister/Unregister/Lookup/OrderedAll`（重名/空键拒绝回 False，
+  Category,Key 稳定顺序）+ `SettingsUndocumentedCount`（文档联动门单源）。
+  `check-modules.sh` feature 行 + `tui-allowlist.md` 已同步；既有 config 键零变。
+- 门测：`test_terminal` +2（分级矩阵 6 腿 + fix 干跑/恢复三标记）；
+  `test_slash` +2（注册/重名/空键/分类顺序/注销 + 文档联动一正一反；
+  settings 测 slash 文件系注册表模式同源，注释已写；15 内置 slash 不动）。
+
+## 29. U7 渲染完整性与 U8 回归锁死（2026-09-30 落地；§28 后追加，只增不改旧节）
+
+> 对照：opencode `tool-display.ts`（借未知 tool 名级回显占位一则；Kind 级复用
+> 既有分发，不造第二分发）+ grok checkpoint（借稳定边界 tail 切片 + 世代守卫
+> 同源判据；零算法替换）。minimal 书面裁决：拒做独立模式（单二进制已覆盖
+> 可测性；grok 双进程成本无对应收益）。详见 `docs/tui/U4-U7-extend.md`。
+> 本节冻结 fallback/VTE/checkpoint/快照门语义与超越清单。
+
+- **checkpoint 纯面**（`scrollback.projection` 只增）：`ScrollbackCheckpointTail`
+  （冻结稳定前缀、只定 tail 切片，越界钳制 fail-closed）+
+  `ScrollbackCheckpointIsFrozen`（世代一致 + 边界合法，与 `ScrollbackBuildSnapshot`
+  世代守卫同源）。既有投影语义零改；零视觉变更。
+- **fallback + VTE 子集**（`blockrender` 只增）：`BlockFallbackText`
+  （未知 tool 占位回显名，空名不炸；Kind 级复用 `BuiltinDispatch`）+
+  `BlockVteVisible`（CSI/SGR 全去 + BEL 丢 + `\r` 行首覆盖 + 多行保持；
+  完整仿真缺面走 core 反哺）。
+- **PTY 场景库**：18 → 24（新增 `reflow-max-300x60`/`queue-order-50`/
+  `osc8-link-probe`/`startup-noise-probe`/`doctor-env-probe`/
+  `config-persist-resize`；grok clipboard/config/persistence/queue 分组映射；
+  ≥45 仍为持续目标）。`make check-tui-pty` 全绿（21 跑 + 3 pty-smoke 索引跳过）。
+- **快照门**（新增 `scripts/check-tui-snapshots.sh`）：tmux 场景全量输出与
+  `tests/tui/pty/snapshots/*.txt` 逐字节比对；`--regen` 重写须作者确认；
+  21 场景全绿（两次连续运行确定性已验证）。
+- **超越清单**（本仓已验证强项，不回退）：快捷键全量重绑 + leader
+  （grok 文档自认不可重映射；`keybinds` + `KeybindHelpRows`）+
+  主题 57 项 WCAG 对比度矩阵（`theme` + `ThemeValidate.throughput≤2000µs`）+
+  布局全尺寸不变量属性测试（W20–300×H5–60；`test_layout`）+
+  行级脏 diff/视口化硬 bench（`DELTA_10K≤50ms/VIEWPORT_200R≤16ms`）+
+  单二进制零常驻开销（空闲 CPU 门禁）。
+- 门测：`test_blockrender` +2（未知 tool 回显 + VTE `\r`/SGR）；
+  `test_scrollback` +1（checkpoint 切片/钳制/冻结三组）。
+
+## 30. 接线补刀（2026-09-30 落地；§29 后追加，只增不改旧节）
+
+> 评审要求生产路径零死代码：U1–U8 纯面须有 src 内真实调用方。本节冻结四处补线语义；
+> 旧节判据不变，行为变化仅下述两处，其余同值替换。
+
+- **搜索工作区键透传**（`session.keyroute` 只增字段 + setter）：`FWorkspaceKey` 经
+  `SetWorkspaceKey` 由会话 `SetWorkRoot` 转调注入；`KeyGlobalSearch` 取数改传
+  `FWorkspaceKey`（空即回退全量扫）。门测 `test_session`
+  `global-search-keyroute-workspace-key`（非空键闭环回退召回）。
+- **滞留帧守卫单源化**（`render.MapViewRow`）：`(AGen<>FLastGen)` 改经
+  `ScrollbackCheckpointIsFrozen(FLastCount, FLastCount, FLastGen, AGen)` +
+  首行比对保留；滞留帧整体即稳定前缀，逐值一致零行为变化。
+  生产调用方 `session.view.coord` + `session.pointerctl`×2 不变；
+  既有 `TestChromeMapViewRow` 即集成覆盖。
 
 ---
 

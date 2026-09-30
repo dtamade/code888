@@ -186,6 +186,14 @@ type
     var AHasPending: Boolean; const ANew: TLoopResizeNote;
     ANowMs: QWord): Boolean;
 
+  { U3 启动消毒纯面（首帧前一次性判定，启动后不再调用；对照 grok
+    event_loop filter_startup_typeahead，借截断一则）。
+    LoopFilterStartupTypeahead = 应丢弃的前缀长度：首个 Esc 起至尾全计
+    丢弃（残留半序列与粘连后字节同属启动竞态）；无 Esc 即 0，正常输入
+    零丢弃。LoopIsNoiseSeq = CSI/X10/XT 噪声判定（下表前缀 + t 收尾）。 }
+  function LoopFilterStartupTypeahead(const ABytes: array of Byte): Integer;
+  function LoopIsNoiseSeq(const ASeq: array of Byte): Boolean;
+
 implementation
 
 { ── TLoopRenderCache ── }
@@ -387,6 +395,44 @@ begin
     Exit(True);
   end;
   Result := False;
+end;
+
+{ ── U3 启动消毒（首帧前一次性；调用点留后刀，见 docs/tui/U3-U6-resilience.md） ── }
+
+const
+  { 噪声小表：X10 鼠标 ESC [ M / SGR 鼠标 ESC [ < / XTWINOPS 收尾 't'。
+    CSI 噪声全以 ESC [ 开头；SGR 合法序列（…m 收尾）不在此表。 }
+  LoopNoiseX10: array[0..2] of Byte = (27, 91, 77);
+  LoopNoiseSgrMouse: array[0..2] of Byte = (27, 91, 60);
+  LoopNoiseXtTerm: Byte = 116;
+
+function LoopFilterStartupTypeahead(const ABytes: array of Byte): Integer;
+var
+  N, I: Integer;
+begin
+  N := System.Length(ABytes);
+  for I := 0 to N - 1 do
+    if ABytes[I] = 27 then
+      Exit(N - I);
+  Result := 0;
+end;
+
+function LoopIsNoiseSeq(const ASeq: array of Byte): Boolean;
+var
+  N: Integer;
+begin
+  Result := False;
+  N := System.Length(ASeq);
+  if N < 3 then
+    Exit;
+  if (ASeq[0] <> 27) or (ASeq[1] <> 91) then
+    Exit;
+  if (ASeq[2] = LoopNoiseX10[2]) or (ASeq[2] = LoopNoiseSgrMouse[2]) then
+    Exit(True);
+  { XTWINOPS 窗操作（8;…t / 18t / 20t）：数字起 t 收；t 收尾防 SGR 误伤。 }
+  if (N >= 4) and (ASeq[2] >= Ord('0')) and (ASeq[2] <= Ord('9')) and
+     (ASeq[N - 1] = LoopNoiseXtTerm) then
+    Exit(True);
 end;
 
 { ── TLoopLinkOverlay ── }

@@ -194,6 +194,14 @@
   `BENCH_MIN_MS=80 build/bin/bench_tui`（渲染路径基线同轮复核）。
 - **回写规则**：数字只追加到本节下列表（场景×中位数×轮数×日期×机器指纹），
   不改 §4.1 等价路径结论；任一端未达 5 轮即标 `[未验证]` 不得当事实。
+- **本侧基线（U8 回写，2026-09-30；渲染路径端，非完整 App 全链路）**：
+  `BENCH_MIN_MS` 缺省 200 一轮 `make bench-tui` 全绿；
+  t18b 硬门 `DELTA_10K 0ms PASS(≤50ms)` / `COMPLETE_2000 0ms PASS(≤30ms)` /
+  `SELHASH 200/200 PASS(≤1/行)` / `VIEWPORT_200R 0ms PASS(≤16ms)`；
+  代表项 `viewport-100k 149.94µs/op` / `viewport-200r 182.71µs/op` /
+  `ThemeValidate 315.06µs/op(≤2000µs)`；机器指纹 core `8d8d9d96` +
+  fpc 3.3.1 + 44 核 + 64GB + tmux 3.5a（证据 `{SCRATCH}/u8-bench.log`）。
+  grok-build 同条件端到端数：**`[未验证]`**（未达 5 轮，不列数字）。
 
 ## 5. 里程碑顺序（M13 切片）
 

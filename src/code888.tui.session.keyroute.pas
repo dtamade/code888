@@ -132,6 +132,8 @@ type
       条数；域外继续落后一段）。AHome = 会话家目录（抽屉预览用，每键现取）。 }
     function KeyOp(const AHome: string; const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect): Integer;
+    { U1：工作区键注入（会话 SetWorkRoot 转调；搜索索引复用，真源不动） }
+    procedure SetWorkspaceKey(const AKey: string);
 
   private
     FState: PTuiState;
@@ -152,6 +154,8 @@ type
     FNowSec: TKeyRouteNowSecFn; { t13w：arm TTL 用钟（@GetNowSeconds 同形） }
     FDispatch: TDispatchMsgFn;
     FJumpToRootPos: TJumpToRootPosFn;
+    { U1：工作区键（SetWorkRoot 注入；搜索取数经 session.index 只读复用，真源不动） }
+    FWorkspaceKey: string;
 
     { 每段域体同形：返回值 = effect 条数；AHandled = 本域是否接管本键
       （原内联的 Exit(...) 折成这一对出参，分支体逐字不动）。 }
@@ -180,6 +184,12 @@ type
       进槽/取回/清空全是会话侧瞬态 + 编辑器直写（经 ReplaceContent 单步
       undo + SyncComposer，不走 dispatch 文本双写）。 }
     function KeyEscArm(const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+    { U1 全局搜索闭环：Ctrl+G 开搜+即时取数；gsDone/gsLoading 接管 ↑/↓/Enter/Esc }
+    function KeyGlobalSearch(const AHome: string; const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+    { 设置展示开关：Ctrl+, 翻转；开时 Esc 关；其余键正交穿透 }
+    function KeySettings(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     function KeyEditorGlobal(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
@@ -268,6 +278,12 @@ begin
   inherited Destroy;
 end;
 
+{ U1：工作区键注入（会话 SetWorkRoot 转调；空即回退全量扫） }
+procedure TKeyRouteCtl.SetWorkspaceKey(const AKey: string);
+begin
+  FWorkspaceKey := AKey;
+end;
+
 function TKeyRouteCtl.KeyOp(const AHome: string; const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect): Integer;
 var
@@ -308,6 +324,14 @@ begin
     本段只接「落回阶梯命中 etComposer」的 Esc（空闲 + 草稿非空）与 Ctrl+S，
     其余键只做解标记（grok `pending.shortcut.matches else clear` 同形）。 }
   Result := KeyEscArm(AEv, AEffects, LHandled);
+  if LHandled then
+    Exit;
+  { U1 全局搜索段：选区/arm 之后、编辑器前导航之前（具焦点浮层已在上游吞键）。 }
+  { 设置段置搜索段之前：共存时后开（Ctrl+, 常晚于 Ctrl+G）优先 Esc 关。 }
+  Result := KeySettings(AEv, AEffects, LHandled);
+  if LHandled then
+    Exit;
+  Result := KeyGlobalSearch(AHome, AEv, AEffects, LHandled);
   if LHandled then
     Exit;
   Result := KeyPreEdit(AEv, AEffects, LHandled);
@@ -722,6 +746,92 @@ begin
       end;
     ssePass:
       AHandled := False;
+  end;
+end;
+
+{ 设置展示开关（U4 HelpRows 装配）：Ctrl+, 翻转展示态；开时裸 Esc 关；
+  其余键正交穿透（搜索态/编辑器/滚动零影响）。键位 Ctrl+, 全仓无
+  Ord(',')+kmCtrl 占用；模态开时上游 KeyNodeModal 吞键（与 Ctrl+G 同路，
+  先关模态再按）。 }
+function TKeyRouteCtl.KeySettings(const AEv: TKeyEvent;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+begin
+  Result := 0;
+  AHandled := False;
+  if (AEv.Code = kcChar) and (AEv.Modifiers = [kmCtrl]) and
+    (AEv.Ch = Ord(',')) then
+  begin
+    FNodeModal.SettingsToggle;
+    AHandled := True;
+    Exit(0);
+  end;
+  if not FNodeModal.SettingsIsOpen then
+    Exit(0);
+  if (AEv.Code = kcEsc) and (AEv.Modifiers = []) then
+  begin
+    FNodeModal.SettingsClose;
+    AHandled := True;
+    Exit(0);
+  end;
+end;
+
+{ U1 全局搜索闭环：Ctrl+G 开搜+即时取数；gsDone/gsLoading 接管 ↑/↓/Enter/Esc。
+  取数消息源为树节点 SearchText（快照正文派生，节点序即命中下标，可直跳）；
+  FState 无消息数组故传树派生，树空则传 nil；工作区键经 SetWorkspaceKey 由
+  会话 SetWorkRoot 注入（空即回退全量扫，索引只读复用真源不动）。 }
+function TKeyRouteCtl.KeyGlobalSearch(const AHome: string;
+  const AEv: TKeyEvent; out AEffects: array of TTuiEffect;
+  out AHandled: Boolean): Integer;
+var
+  LMsgs: array of string;
+  LI: Integer;
+  LPhase: TGlobalSearchPhase;
+begin
+  Result := 0;
+  AHandled := False;
+  if (AEv.Code = kcChar) and (AEv.Modifiers = [kmCtrl]) and
+    ((AEv.Ch = Ord('g')) or (AEv.Ch = Ord('G'))) then
+  begin
+    FNodeModal.GlobalSearchOpen(FState^.Composer.Input.Text);
+    LMsgs := nil;
+    if (PTree <> nil) and (System.Length(PTree^.Nodes) > 0) then
+    begin
+      System.SetLength(LMsgs, System.Length(PTree^.Nodes));
+      for LI := 0 to System.Length(PTree^.Nodes) - 1 do
+        LMsgs[LI] := PTree^.Nodes[LI].SearchText;
+    end;
+    FNodeModal.GlobalSearchRunQuery(AHome, FWorkspaceKey, LMsgs);
+    AHandled := True;
+    Exit(0);
+  end;
+  LPhase := FNodeModal.GlobalSearchState.Phase;
+  if LPhase = gsEmpty then
+    Exit(0);
+  if (AEv.Code = kcEsc) and (AEv.Modifiers = []) then
+  begin
+    FNodeModal.GlobalSearchClose;
+    AHandled := True;
+    Exit(0);
+  end;
+  if (LPhase <> gsDone) and (LPhase <> gsLoading) then
+    Exit(0);
+  if (AEv.Code = kcUp) and (AEv.Modifiers = []) then
+  begin
+    FNodeModal.GlobalSearchMove(-1);
+    AHandled := True;
+    Exit(0);
+  end;
+  if (AEv.Code = kcDown) and (AEv.Modifiers = []) then
+  begin
+    FNodeModal.GlobalSearchMove(1);
+    AHandled := True;
+    Exit(0);
+  end;
+  if (AEv.Code = kcEnter) and (AEv.Modifiers = []) then
+  begin
+    FNodeModal.GlobalSearchJumpToSel(AEffects);
+    AHandled := True;
+    Exit(0);
   end;
 end;
 

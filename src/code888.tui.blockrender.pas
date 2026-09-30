@@ -99,6 +99,11 @@ function RenderImageBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 { mermaid 围栏块：透传模型行 + 保留 blhNoWrap hint }
 function RenderMermaidBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
 
+{ U7b：未知 tool 通用占位文本（含 tool 名回显，纯串不炸） }
+function BlockFallbackText(const AToolName: string): string;
+{ U7b：VTE 子集可视文本（去 CSI/SGR + 光标移动忽略 + \r 行首覆盖，纯串处理） }
+function BlockVteVisible(const AText: string): string;
+
 implementation
 
 uses
@@ -291,10 +296,26 @@ begin
 end;
 
 function RenderToolBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
+var
+  I: Integer;
 begin
+  Result := nil;
+  { 空行坏元数据只产占位行，不碰 Lines[0] }
+  if (AB.ToolName <> '') and (System.Length(AB.Lines) = 0) then
+  begin
+    SetLength(Result, 1);
+    Result[0].Text := BlockFallbackText(AB.ToolName);
+    Result[0].Hint := blhDim;
+    Exit;
+  end;
   { sbToolCall 首行 '▶ name' 头弱化；D5 结果块摘要行（Lines[0]，ToolName
     非空）同律弱化；结果行默认（S5 按 Kind Soft） }
-  Result := LinesAsFlow(AB);
+  SetLength(Result, System.Length(AB.Lines));
+  for I := 0 to System.Length(AB.Lines) - 1 do
+  begin
+    Result[I].Text := BlockVteVisible(AB.Lines[I].Chars);
+    Result[I].Hint := blhNormal;
+  end;
   if (System.Length(Result) > 0) and ((AB.Kind = sbToolCall) or
     ((AB.Kind = sbToolResult) and (AB.ToolName <> ''))) then
     Result[0].Hint := blhDim;
@@ -456,6 +477,90 @@ procedure RegisterBlockRenderer(AKind: TScrollbackKind;
   const ASubKind: string; ARenderer: TBlockRenderProc);
 begin
   RegisterBlockRenderer(AKind, CompatStrToSubKind(ASubKind), ARenderer);
+end;
+
+{ U7b 未知 tool 通用 fallback：坏元数据不炸整会话，只产占位行文本。
+  Kind 级 fallback 已有 BuiltinDispatch 全覆盖（DispatchBlockIn 复用），
+  此处只补 tool 名级回显，不造第二 Kind 分发。 }
+function BlockFallbackText(const AToolName: string): string;
+begin
+  if AToolName = '' then
+    Result := '◇ unknown tool · 原文已保留'
+  else
+    Result := '◇ ' + AToolName + ' · 未知工具原文直显';
+end;
+
+{ U7b VTE 子集：CSI 全去（SGR/光标移动同形）+ BEL 丢弃 + \r 行首覆盖。
+  完整终端仿真缺面走 core 反哺注记，此处只做命令输出可读子集。 }
+function BlockVteVisible(const AText: string): string;
+var
+  NoCsi: string;
+  I, J, K, O, Start: Integer;
+  Chunk, Seg, Buf: string;
+begin
+  NoCsi := '';
+  I := 1;
+  while I <= System.Length(AText) do
+  begin
+    if AText[I] = #27 then
+    begin
+      if (I + 1 <= System.Length(AText)) and (AText[I + 1] = '[') then
+      begin
+        J := I + 2;
+        while (J <= System.Length(AText)) and
+          not (AText[J] in ['A'..'Z', 'a'..'z']) do
+          Inc(J);
+        if J <= System.Length(AText) then
+          I := J + 1
+        else
+          I := J;
+        Continue;
+      end;
+      if I + 1 <= System.Length(AText) then
+        I := I + 2
+      else
+        Inc(I);
+      Continue;
+    end;
+    if AText[I] = #7 then
+    begin
+      Inc(I);
+      Continue;
+    end;
+    NoCsi := NoCsi + AText[I];
+    Inc(I);
+  end;
+  Result := '';
+  Start := 1;
+  for I := 1 to System.Length(NoCsi) + 1 do
+    if (I > System.Length(NoCsi)) or (NoCsi[I] = #10) then
+    begin
+      Chunk := System.Copy(NoCsi, Start, I - Start);
+      Start := I + 1;
+      if (System.Length(Chunk) > 0) and
+        (Chunk[System.Length(Chunk)] = #13) then
+        System.Delete(Chunk, System.Length(Chunk), 1);
+      Buf := '';
+      K := 1;
+      O := 1;
+      while O <= System.Length(Chunk) + 1 do
+        if (O > System.Length(Chunk)) or (Chunk[O] = #13) then
+        begin
+          Seg := System.Copy(Chunk, K, O - K);
+          K := O + 1;
+          for J := 1 to System.Length(Seg) do
+            if J <= System.Length(Buf) then
+              Buf[J] := Seg[J]
+            else
+              Buf := Buf + Seg[J];
+          O := O + 1;
+        end
+        else
+          Inc(O);
+      if Result <> '' then
+        Result := Result + #10;
+      Result := Result + Buf;
+    end;
 end;
 
 initialization

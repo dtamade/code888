@@ -13,15 +13,21 @@ unit code888.tui.terminal;
 interface
 
 uses
+  nextpas.core.base,
+  nextpas.core.text.builder,
+  nextpas.core.tui.ansi,
   nextpas.core.tui.terminal,
   code888.tui.theme;
 
 type
   TTuiTerminalGuard = object
     FEntered: Boolean;
+    { Leave 时归档的恢复序列（RestoreSeq 进生产调用；发射由 core 负责）。 }
+    FRestore: string;
     constructor Init;
     procedure Enter;
     procedure Leave;
+    function RestoreText: string;
     destructor Done;
   end;
 
@@ -66,11 +72,34 @@ function TuiTermProbeOf(const ATermEnv: string; AColorCount: Integer;
 function TuiTermColorLevel(const AProbe: TTermProbe): TTermColorLevel;
 function TuiTermCapsOf(const AProbe: TTermProbe): TTermCaps;
 
+type
+  { U6 终端 doctor 诊断面（T7 探测矩阵的报告层；对照 grok diagnostics
+    分级一则）。fix 本刀零执行：dry-run 语义，见 TuiTermDoctorFixable。 }
+  TuiTermDoctorIssue = (tdiNone, tdiTmuxNoDCS, tdiTrueColorClamp,
+    tdiMouseMode, tdiOsc52Blocked);
+
+{ 分级诊断（结合 T7 既有 Caps 字段 + tmux/SSH 环境位；纯函数无 IO）。
+  优先级：tmux 下 DCS 缺失 > SSH 下 OSC52 受限 > 颜色钳制 >
+  tmux 下传统键鼠协议；直连全能力即 tdiNone。 }
+function TuiTermDoctorDiagnose(const ACaps: TTermCaps; ATmux,
+  ASsh: Boolean): TuiTermDoctorIssue;
+{ fix 可否：仅 4  concrete issue 各对等一项 tmux 持久配置，其余 false。
+  tdiNone 必 false = 不碰 live server 契约；写文件在后刀，须作者确认。 }
+function TuiTermDoctorFixable(AIssue: TuiTermDoctorIssue): Boolean;
+{ 各 issue 对等的 tmux 持久配置命令文本（dry-run 文本，不写文件；
+  tdiNone 回空数组；执行面后刀，须作者确认）。 }
+function TuiTermDoctorFixCommands(AIssue: TuiTermDoctorIssue): TStringArray;
+{ 异常退出恢复序列（预计算；ShowCursor + LeaveAltScreen + ResetAttrs，
+  经 core.tui.ansi 组装，无裸 ESC；对照 grok crash-handler 信号安全一则，
+  本刀只产序列与归档语义，不做常驻监控）。 }
+function TuiTermRestoreSeq: string;
+
 implementation
 
 constructor TTuiTerminalGuard.Init;
 begin
   FEntered := False;
+  FRestore := '';
 end;
 
 procedure TTuiTerminalGuard.Enter;
@@ -84,7 +113,13 @@ procedure TTuiTerminalGuard.Leave;
 begin
   if not FEntered then
     Exit;
+  FRestore := TuiTermRestoreSeq;
   FEntered := False;
+end;
+
+function TTuiTerminalGuard.RestoreText: string;
+begin
+  Result := FRestore;
 end;
 
 destructor TTuiTerminalGuard.Done;
@@ -182,6 +217,74 @@ begin
     Result.Osc := toLimited
   else
     Result.Osc := toFull;
+end;
+
+{ ── U6 doctor/恢复（纯面；fix 执行面本刀零实现） ── }
+
+function TuiTermDoctorDiagnose(const ACaps: TTermCaps; ATmux,
+  ASsh: Boolean): TuiTermDoctorIssue;
+begin
+  if ATmux and (ACaps.Osc = toLimited) then
+    Exit(tdiTmuxNoDCS);
+  if ASsh and (ACaps.Osc = toLimited) then
+    Exit(tdiOsc52Blocked);
+  { 256 档可用不报；仅 16/未知视为需持久配置提级。 }
+  if (ACaps.Colors = tclAnsi16) or (ACaps.Colors = tclUnknown) then
+    Exit(tdiTrueColorClamp);
+  if ATmux and (ACaps.Keyboard = tkLegacy) then
+    Exit(tdiMouseMode);
+  Result := tdiNone;
+end;
+
+function TuiTermDoctorFixable(AIssue: TuiTermDoctorIssue): Boolean;
+begin
+  { 4 issue ↔ 4 项 tmux 持久配置（allow-passthrough / terminal-overrides
+    真彩 / mouse on / set-clipboard）；执行面后刀。 }
+  Result := AIssue <> tdiNone;
+end;
+
+function TuiTermDoctorFixCommands(AIssue: TuiTermDoctorIssue): TStringArray;
+begin
+  Result := nil;
+  case AIssue of
+    tdiTmuxNoDCS:
+      begin
+        SetLength(Result, 1);
+        Result[0] := 'set-option -g allow-passthrough on';
+      end;
+    tdiTrueColorClamp:
+      begin
+        SetLength(Result, 1);
+        Result[0] := 'set-option -ga terminal-overrides ",*:Tc"';
+      end;
+    tdiMouseMode:
+      begin
+        SetLength(Result, 1);
+        Result[0] := 'set-option -g mouse on';
+      end;
+    tdiOsc52Blocked:
+      begin
+        SetLength(Result, 1);
+        Result[0] := 'set-option -g set-clipboard on';
+      end;
+    tdiNone: ;
+  end;
+end;
+
+function TuiTermRestoreSeq: string;
+var
+  B: TBufStringBuilder;
+begin
+  { 预计算一次，下次启动前重放归档；record 配对 Init/Done（core 同式）。 }
+  B.Init(32);
+  try
+    AnsiShowCursor(B);
+    AnsiLeaveAltScreen(B);
+    AnsiSgrReset(B);
+    Result := B.ToString;
+  finally
+    B.Done;
+  end;
 end;
 
 end.

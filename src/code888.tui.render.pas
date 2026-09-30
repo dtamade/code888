@@ -248,7 +248,9 @@ function SelRunsHash(const ARuns: array of TScrollbackSelRun): QWord;
 implementation
 
 uses
-  nextpas.core.checksum.fnv64;
+  nextpas.core.checksum.fnv64,
+  { U7a：滞留帧有效性经 checkpoint 冻结判据单源（view 内聚，禁回指 session 聚合） }
+  code888.tui.scrollback.projection;
 
 function DefaultRenderTheme(const T: TTuiTheme): TRenderTheme;
 begin
@@ -804,8 +806,11 @@ begin
   Result := False;
   AAdjusted := ARow;
   AChromeBlock := -1;
-  { 滞留过期（模型重排后未重渲 / 滚动后首行已变）→ 不映射，走旧路径 }
-  if (AGen <> FLastGen) or (ARow0 <> FLastRow0) then
+  { 滞留过期（模型重排后未重渲 / 滚动后首行已变）→ 不映射，走旧路径。
+    世代一致性经 ScrollbackCheckpointIsFrozen 单源：滞留帧整体即稳定前缀
+    （stable=total=末帧行数，计数恒非负），首行比对保留。 }
+  if (not ScrollbackCheckpointIsFrozen(FLastCount, FLastCount, FLastGen, AGen)) or
+    (ARow0 <> FLastRow0) then
     Exit;
   { LView 不含 sticky 行；调用方 AY 含 sticky 行（滚动区系），先换算 }
   LIdx := ARow;

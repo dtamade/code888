@@ -795,6 +795,15 @@ Wave 0  T0 基线审计 + T1 文档地基 —— 无前置，低风险，全后�
 | D1 | T1 | allowlist 重登记 + 档案声明绿 |
 | D2 | T1/T12 | 缺口矩阵 + 每刀名单 |
 | O1–O6 | T12/T13 | bench/属性/矩阵锁死 |
+| B0 | U0 | §0 四数 = 实测 + 脏文件落定 + docs-check 绿 |
+| U1 | U1 | `GlobalSearchFetchIds` 有调用点 + 非阻塞/回退/三态绿 |
+| U2 | U2 | worker 裁决 + 超时/上限/回退绿 |
+| U3 | U3 | 幽灵输入/噪声过滤绿 |
+| U4 | U4 | 注册表 + 文档联动门绿 |
+| U5 | U5 | O(1) 高度 + 裁剪绿，bench 零回归 |
+| U6 | U6 | doctor 分级 + fix 干跑 + 恢复序列绿 |
+| U7 | U7 | checkpoint/VTE/fallback 绿 + minimal 裁决书面 |
+| U8/S1–S3 | U8 | 场景/快照/实测三绿 + 超越清单进 CONTRACT/README |
 
 ## 6. 最终验收流程（与 T14 一致，此处为执行口令）
 

@@ -500,11 +500,6 @@ type
     { AB8 模态 dispatch 回调（view ModalActionDispatch 装配注入；零新语义）。 }
     function DispatchCb(const AMsg: TTuiMsg;
       out AEffects: array of TTuiEffect): Integer;
-    procedure ModalCloseScrollCb(ARoot: Integer);
-    procedure ModalDiffCandsCb(ARoot: Integer);
-    { 直接执行 action（无事件映射；测试/内部用） }
-    function ApplyAction(AAction: TTuiAction; AArg: Int64; const AArgStr: string;
-      out AEffects: array of TTuiEffect): Integer; deprecated 'use ApplyMsg with TTuiMsg'; { COMPAT(t17a): 旧弱类型载荷 deprecated，用 ApplyMsg+TTuiMsg；TODO(t18a): 迁移后移除 }
 
     { 按当前状态绘制到 ABuf（终端画面；内部同步布局/宽度） }
     procedure Render(ABuf: TBuffer);
@@ -1543,6 +1538,8 @@ end;
 procedure TuiSession.SetWorkRoot(const ARoot: string);
 begin
   FWorkRoot := ARoot;
+  if FKeyRouteCtl <> nil then
+    FKeyRouteCtl.SetWorkspaceKey(ARoot);
 end;
 
 { t15：复核只读桥注入（单纯引用持有，零拷贝；nil 切回 fail-closed） }
@@ -2233,14 +2230,6 @@ begin
   Result := FPointerCtl.ScanLinks(ABuf, ATheme, ARoot, AHome, AOverlay);
 end;
 
-function TuiSession.ApplyAction(AAction: TTuiAction; AArg: Int64;
-  const AArgStr: string; out AEffects: array of TTuiEffect): Integer; deprecated 'use ApplyMsg with TTuiMsg';
-begin
-  { COMPAT(t17a)：旧弱类型入口一版转发（deprecated；经 Msg 规范路）。
-    会话内真路为 ApplyMsg；外部存量调用（loop/测试）逐批迁移，见 t18a。 }
-  Result := ApplyMsg(TuiMsgFromLegacy(AAction, AArg, AArgStr), AEffects);
-end;
-
 { t17a 输入面委托（编辑三件套直达 core editor；True=已消费）。
   AText 为 Msg.Text 引用零拷；逐码点插入（多串直达同旧路）。 }
 
@@ -2248,16 +2237,6 @@ function TuiSession.DispatchCb(const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect): Integer;
 begin
   Result := TuiDispatchMsg(FState, AMsg, AEffects, ScrollNowSec);
-end;
-
-procedure TuiSession.ModalCloseScrollCb(ARoot: Integer);
-begin
-  FNodeModalCtl.CloseScroll(ARoot);
-end;
-
-procedure TuiSession.ModalDiffCandsCb(ARoot: Integer);
-begin
-  FNodeModalCtl.DiffCands(ARoot);
 end;
 
 function TuiSession.MsgDispatchCb(const AMsg: TTuiMsg; ANowSec: Double;

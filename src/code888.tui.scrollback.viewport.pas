@@ -317,6 +317,9 @@ var
   LBlockLineAcc: Integer;
   LSegIdx: Integer;
   LWrapWidth: Integer;
+  LClipFirst, LClipCount, LTotalCapped: Integer;
+  LSpanRows: Int64;
+  LSpanNeed: Integer;
   function LocFindBlock(ARow0: Int64; out AB, AW: Integer): Boolean;
   begin
     Result := ALayout.FindBlockForRow(ARow0, ABlocks, AB, AW);
@@ -324,6 +327,15 @@ var
 begin
   Result := 0;
   if AHeight <= 0 then
+    Exit;
+  if ALayout.TotalRows > Int64(High(Integer)) then
+    LTotalCapped := High(Integer)
+  else if ALayout.TotalRows < 0 then
+    LTotalCapped := 0
+  else
+    LTotalCapped := Integer(ALayout.TotalRows);
+  ScrollbackClipRange(LTotalCapped, AHeight, AViewRow0, LClipFirst, LClipCount);
+  if LClipCount = 0 then
     Exit;
   LWrapWidth := ALayout.WrapWidth;
   if not LocFindBlock(AViewRow0, LBlock, LWithin) then
@@ -370,6 +382,20 @@ begin
       LWithin := 0;
       Continue;
     end;
+    { 内容+边框高度经 DesiredHeight 单源求和，替代手写 +2 }
+    LSpanNeed := 0;
+    if (LSpanIdx >= 0) and not AFold.TreeSpans[LSpanIdx].Collapsed and
+      (AFold.TreeSpans[LSpanIdx].BlockTo >=
+        AFold.TreeSpans[LSpanIdx].BlockFrom) and
+      (LBlock = AFold.TreeSpans[LSpanIdx].BlockFrom) and (LWithin = 0) then
+    begin
+      LSpanRows := SpanContentRows(ABlocks, AFold.TreeSpans[LSpanIdx].BlockFrom,
+        AFold.TreeSpans[LSpanIdx].BlockTo);
+      if LSpanRows > Int64(High(Integer) - 2) then
+        LSpanNeed := High(Integer)
+      else
+        LSpanNeed := ScrollbackDesiredHeight(Integer(LSpanRows), 2, LWrapWidth);
+    end;
     { S46：展开 span 内容可见 → 请求窗边框，均为纯视图行（不占逻辑行、
       不碰 LBlockLineAcc）。顶行：仅 span 顶在视口内（LWithin = 0 进 From）
       且整窗能放下（R1：放不下时舍顶保内容+底，见跟随尾）；底行：span 尾块
@@ -379,8 +405,7 @@ begin
         AFold.TreeSpans[LSpanIdx].BlockFrom) and
       (LBlock = AFold.TreeSpans[LSpanIdx].BlockFrom) and (LWithin = 0) and
       (LWrapWidth >= 12) and
-      (SpanContentRows(ABlocks, AFold.TreeSpans[LSpanIdx].BlockFrom,
-        AFold.TreeSpans[LSpanIdx].BlockTo) + 2 <= LRowsLeft) and
+      (LSpanNeed <= LRowsLeft) and
       (LRowsLeft > 0) and (Result < System.Length(ALines)) then
     begin
       ALines[Result].BlockIndex := LBlock;

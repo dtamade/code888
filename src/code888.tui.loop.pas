@@ -47,6 +47,10 @@ type
       慢 tick 下多帧合并天然降级为最新一帧（不补中间帧）。 }
     FResizePending: TLoopResizeNote;
     FHasResizePending: Boolean;
+    { U3 启动窗锚点（ElapsedMs 时钟；evPaste 噪声剥离仅窗内生效）。 }
+    FStartupMs: QWord;
+    { U3 首键窗一次闩：首个 evKey 即置位（吞/放均关窗，后续键直通）。 }
+    FStartupKeyDone: Boolean;
     function EffectToPort(const E: TTuiEffect): Boolean;
     { S24/K94 换绑同步缝：Resume/NewSession 经桥 NewBound 后镜像已就绪，
       此处经与 OnTick 同一 PumpSnapshot 缝同步换装，下帧 Render 即见，
@@ -86,10 +90,20 @@ type
     function QuitEventForTest(const Ev: TEvent): Boolean;
     { T2 resize 记因只读探针（单测直驱用；空串 = 无异常记账）。 }
     function ResizeNoteForTest: string;
+    { U3 启动窗只读探针（OnInit 锚定的 ElapsedMs；单测算窗用）。 }
+    function StartupMsForTest: QWord;
+    { U3 启动粘贴过滤探针（与 evPaste 同一函数；ANowMs 显示喂时钟）。 }
+    function StartupPasteForTest(const AText: string; ANowMs: QWord): string;
     constructor Create(ASession: TuiSession; ABridge: IRuntimePort;
       const ATheme: TTuiTheme);
     destructor Destroy; override;
   end;
+
+{ U3 启动粘贴过滤（纯函数；evPaste 与单测同源）。
+  窗内（ANowMs-AStartupMs<=1500ms）且首 3 字节命中 LoopIsNoiseSeq
+  （X10/SGR-mouse 前缀）时剥离该 3 字节前缀；其余原样返回。 }
+function LoopStartupPasteFiltered(const AText: string;
+  AStartupMs, ANowMs: QWord): string;
 
 implementation
 
@@ -108,6 +122,8 @@ begin
   FLinks := TLoopLinkOverlay.Create;
   FFold := TLoopFoldSync.Create;
   FPump := TLoopStatePump.Create;
+  FStartupMs := 0;
+  FStartupKeyDone := False;
 end;
 
 destructor TuiAppLoop.Destroy;
@@ -127,6 +143,36 @@ end;
 function TuiAppLoop.ResizeNoteForTest: string;
 begin
   Result := LoopResizeNoteText(FResizeNote);
+end;
+
+function TuiAppLoop.StartupMsForTest: QWord;
+begin
+  Result := FStartupMs;
+end;
+
+function TuiAppLoop.StartupPasteForTest(const AText: string;
+  ANowMs: QWord): string;
+begin
+  Result := LoopStartupPasteFiltered(AText, FStartupMs, ANowMs);
+end;
+
+{ U3 启动窗内噪声粘贴剥离（首 3 字节 X10/SGR-mouse 前缀；余部照粘）。 }
+function LoopStartupPasteFiltered(const AText: string;
+  AStartupMs, ANowMs: QWord): string;
+var
+  Head: array[0..2] of Byte;
+begin
+  Result := AText;
+  if (ANowMs - AStartupMs) > QWord(1500) then
+    Exit;
+  if Length(AText) < 3 then
+    Exit;
+  Head[0] := Byte(AText[1]);
+  Head[1] := Byte(AText[2]);
+  Head[2] := Byte(AText[3]);
+  if not LoopIsNoiseSeq(Head) then
+    Exit;
+  Result := Copy(AText, 4, Length(AText) - 3);
 end;
 
 function TuiAppLoop.IsQuitEvent(const Ev: TEvent): Boolean;
@@ -165,6 +211,9 @@ begin
     ≥ 标称 fps 的不变式，且不多画（grok AnimationConfig::tick_interval
     同式 1000/fps）。只在动画门开时经 RequestAnimationFrame 生效。 }
   AnimTickInterval := CODE888_TUI_TICK_ANIM_MS;
+  { U3 启动窗锚点：首帧前记 ElapsedMs，evPaste 噪声剥离以此算窗。 }
+  FStartupMs := ElapsedMs;
+  FStartupKeyDone := False;
   if (FBridge <> nil) and FBridge.PollSnapshot(Snap) then
   begin
     FSession.SetSnapshot(Snap);
@@ -324,6 +373,8 @@ var
   LResizeNew, LOldPending: TLoopResizeNote;
   LResizeNow: QWord;
   LOldHadPending: Boolean;
+  { U3 首键窗丢弃量（0=放行，>0=吞键；LoopFilterStartupTypeahead 纯面返回值）。 }
+  LDrop: Integer;
 begin
   { S45：一切外部输入都可能改变画面 → 下帧重渲；mkMoved 以会话判定为准。 }
   if (Ev.Kind = evMouse) and (Ev.Mouse.Kind = mkMoved) then
@@ -333,13 +384,36 @@ begin
   case Ev.Kind of
     evKey:
       begin
-        N := FSession.ApplyEvent(Ev.Key, Fx);
-        for I := 0 to N - 1 do
-          EffectToPort(Fx[I]);
+        { U3 首键窗：窗内首个裸 Esc 即启动幽灵（鼠标/XT 幽灵到不了 evKey，
+          core 已解析为 evMouse/能力应答；gsEmpty 首键前恒成立，只查可观测
+          覆层）。字节按 core 解析重构 [27] 调纯面，记因走 resize 同道。 }
+        LDrop := 0;
+        if not FStartupKeyDone then
+        begin
+          FStartupKeyDone := True;
+          if (FSession <> nil) and ((ElapsedMs - FStartupMs) <= QWord(1500)) and
+            (Ev.Key.Code = kcEsc) and (Ev.Key.Modifiers = []) and
+            (not FSession.State.Recent.Open) and
+            (FSession.State.Modal.Root = '') and
+            (not FSession.ConfirmOpen) and (not FSession.CompletionOpen) and
+            (not FSession.ReviewOpen) and
+            (not FSession.PickerRenameMode) and (not FSession.PickerMoveMode) then
+            LDrop := LoopFilterStartupTypeahead([27]);
+        end;
+        if LDrop > 0 then
+          LoopRecordResizeError(FResizeNote, 0, 0, 'startup ghost Esc swallowed')
+        else
+        begin
+          N := FSession.ApplyEvent(Ev.Key, Fx);
+          for I := 0 to N - 1 do
+            EffectToPort(Fx[I]);
+        end;
       end;
     evPaste:
       begin
-        FSession.PasteToComposer(Terminal.PasteText);
+        { U3 启动消毒：窗内噪声前缀剥离后粘余部；窗外/非噪声原样。 }
+        FSession.PasteToComposer(
+          LoopStartupPasteFiltered(Terminal.PasteText, FStartupMs, ElapsedMs));
       end;
     evResize:
       begin

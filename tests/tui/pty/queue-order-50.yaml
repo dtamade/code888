@@ -1,0 +1,10 @@
+name: queue-order-burst-50
+backend: tmux
+source: U8 输入队列保序（50 行突发首尾俱全；对标 grok queue 分组；读侧 capture 与写侧分离）
+size: {cols: 120, rows: 40}
+command: 'for i in $(seq 1 50); do printf "queue-ord-$i\n"; done; printf "queue-ord-done\n"; sleep 2'
+assert:
+  - contains: "queue-ord-1"
+  - contains: "queue-ord-50"
+  - contains: "queue-ord-done"
+gate: "队列保序为终端侧探针；TUI 侧门测 tests/tui/test_loop"

@@ -41,6 +41,11 @@ function WrappedRowCount(const ALine: TAnsiLine; AWidth: Integer;
 function SliceByWidth(const AStr: PAnsiChar; ALen: Integer;
   AStart: Integer; AWidth: Integer): Integer;
 function NoWrapAt(const ABlock: TScrollbackBlock; ALine: Integer): Boolean;
+{ U5 渲染抽象收敛：高度期望 O(1) 契约 + 部分可见裁剪（只新增，不改旧语义）。 }
+function ScrollbackDesiredHeight(AContentRows, AChromeRows: Integer;
+  AWidth: Integer): Integer;
+procedure ScrollbackClipRange(ATotal, AViewH: Integer; AFirst: Int64;
+  out VFirst, VCount: Integer);
 
 implementation
 
@@ -56,6 +61,48 @@ function NoWrapAt(const ABlock: TScrollbackBlock; ALine: Integer): Boolean;
 begin
   Result := (ALine >= 0) and (ALine < System.Length(ABlock.LineHints)) and
     (ABlock.LineHints[ALine] = blhNoWrap);
+end;
+
+{ U5 高度期望 O(1)：内容行取 wrap 代际缓存行数，装饰行覆盖 accent 列 +
+  padding + vpad 组装，不扫行；宽仅契约对齐，非法回退约定值且不影响高度。 }
+function ScrollbackDesiredHeight(AContentRows, AChromeRows: Integer;
+  AWidth: Integer): Integer;
+var
+  LContent, LChrome: Integer;
+begin
+  if AWidth <= 0 then
+    AWidth := kDefaultWrapWidth; { 非法宽回退约定值；高度与宽无关，取值仅防契约空洞 }
+  LContent := AContentRows;
+  if LContent < 0 then
+    LContent := 0;
+  LChrome := AChromeRows;
+  if LChrome < 0 then
+    LChrome := 0;
+  Result := LContent + LChrome;
+end;
+
+{ U5 部分可见裁剪：视口区间与 [0, ATotal) 求交；零/负视口或完全越界回空。 }
+procedure ScrollbackClipRange(ATotal, AViewH: Integer; AFirst: Int64;
+  out VFirst, VCount: Integer);
+var
+  LLo, LHi: Int64;
+begin
+  VFirst := 0;
+  VCount := 0;
+  if (ATotal <= 0) or (AViewH <= 0) then
+    Exit;
+  if AFirst >= Int64(ATotal) then
+    Exit;
+  LLo := AFirst;
+  if LLo < 0 then
+    LLo := 0;
+  LHi := AFirst + Int64(AViewH);
+  if LHi > Int64(ATotal) then
+    LHi := Int64(ATotal);
+  if LHi <= LLo then
+    Exit;
+  VFirst := Integer(LLo);
+  VCount := Integer(LHi - LLo);
 end;
 
 function SliceByWidth(const AStr: PAnsiChar; ALen: Integer;

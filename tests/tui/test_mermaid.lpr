@@ -1632,6 +1632,65 @@ begin
   CheckEqual('plain', DecodeEntities('plain'), 'no entity passthrough');
 end;
 
+{ U2 worker 决策纯面：超封顶 offload=true；正常小图 false；
+  拒绝判据与 LimitsOk 同源一致（同一输入两函数同判）。 }
+procedure TestMermaidWorkerOffload;
+begin
+  CheckTrue(MermaidWorkerShouldOffload(201, 10, 100), 'cols over cap offloads');
+  CheckTrue(MermaidWorkerShouldOffload(80, 61, 100), 'rows over cap offloads');
+  CheckTrue(not MermaidWorkerShouldOffload(80, 20, 100),
+    'small diagram stays sync');
+  CheckTrue(MermaidWorkerShouldOffload(80, 20, 65537),
+    'src over 64KiB offloads even when small');
+  CheckTrue(not MermaidWorkerShouldOffload(80, 20, 65536),
+    'src at 64KiB cap stays sync');
+  CheckTrue(MermaidInputRefused(201, 10), 'refused over cols cap');
+  CheckTrue(not MermaidInputRefused(80, 20), 'small not refused');
+  CheckTrue(MermaidInputRefused(201, 10) = (not TuiMermaidLimitsOk(201, 10)),
+    'refused agrees with LimitsOk (over)');
+  CheckTrue(MermaidInputRefused(80, 20) = (not TuiMermaidLimitsOk(80, 20)),
+    'refused agrees with LimitsOk (small)');
+  CheckTrue(MermaidInputRefused(0, 20) = (not TuiMermaidLimitsOk(0, 20)),
+    'refused agrees with LimitsOk (illegal)');
+end;
+
+{ U2 超时档单调性：像素越大超时越大（单调非减）；非法维度回小档。 }
+procedure TestMermaidWorkerTimeout;
+var
+  TSmall, TMid, TLarge: Integer;
+begin
+  TSmall := MermaidWorkerTimeoutMs(10, 10);
+  TMid := MermaidWorkerTimeoutMs(100, 30);
+  TLarge := MermaidWorkerTimeoutMs(200, 60);
+  CheckTrue(TSmall <= TMid, 'timeout monotonic small<=mid');
+  CheckTrue(TMid <= TLarge, 'timeout monotonic mid<=large');
+  CheckTrue(TSmall > 0, 'timeout positive');
+  CheckTrue(MermaidWorkerTimeoutMs(0, 20) = TSmall,
+    'illegal dims fall back to small tier');
+  CheckTrue(MermaidWorkerTimeoutMs(10, 10) = MermaidWorkerTimeoutMs(10, 10),
+    'same input same timeout (deterministic)');
+end;
+
+{ B-wire 门面早期分支：超限大图经 ShouldOffload 直接 TooWide 落源，
+  跳过重型 parse/layout（与三重封顶语义一致） }
+procedure TestFacadeOffloadFallback;
+var
+  A: TMermaidArt;
+  LSrc: string;
+  I: Integer;
+begin
+  LSrc := 'graph TD';
+  for I := 1 to 70 do
+    LSrc := LSrc + #10 + '  N' + IntToStr(I) + ' --> M' + IntToStr(I) + ' ' +
+      Dupe('x', 280);
+  CheckTrue(MermaidWorkerShouldOffload(300, 71,
+    Int64(System.Length(LSrc))), 'wired dims refuse');
+  A := TuiMermaidRender(LSrc);
+  CheckTrue(not A.OK, 'facade offload fallback not ok');
+  CheckTrue(A.TooWide, 'facade offload too-wide source box');
+  CheckTrue(System.Length(A.Rows) > 0, 'facade offload rows non-empty');
+end;
+
 begin
   T := TTestSuite.Create('tui mermaid (k29)');
   T.Test('kind of', @TestKindOf);
@@ -1667,6 +1726,9 @@ begin
   T.Test('chinese width', @TestChineseWidth);
   T.Test('split lines single-pass', @TestSplitSrcLines);
   T.Test('decode entities table', @TestDecodeEntities);
+  T.Test('worker offload/refuse (U2)', @TestMermaidWorkerOffload);
+  T.Test('worker timeout tiers (U2)', @TestMermaidWorkerTimeout);
+  T.Test('facade offload fallback (B-wire)', @TestFacadeOffloadFallback);
 
   if not T.Run then
     Halt(1);

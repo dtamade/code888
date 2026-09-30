@@ -92,6 +92,10 @@ type
     ErrMsg: string;
   end;
 
+const
+  { U1 防抖沿 T5 口径：与 complete.pas TUI_COMPLETE_SUBSTRING_DEBOUNCE_MS=50 同值 }
+  kGlobalSearchDebounceMs = 50;
+
 function GlobalSearchInit: TGlobalSearchState;
 procedure GlobalSearchSetQuery(var S: TGlobalSearchState; const AQuery: string);
 procedure GlobalSearchDone(var S: TGlobalSearchState;
@@ -105,6 +109,10 @@ function GlobalSearchFallback(const AMessages: array of string;
   const AQuery: string): TGlobalSearchHits;
 function GlobalSearchFetchIds(const AHome, AWorkspaceKey,
   AQuery: string): TGlobalSearchHits;
+{ U1 取数装配：按 S.Query 调 FetchIds，命中>0 则 Done，否则 Fallback 全量扫后
+  Done（空亦 Done 由展示面画空态；空查询保持 gsEmpty 不进取数） }
+procedure GlobalSearchRun(var S: TGlobalSearchState; const AHome,
+  AWorkspaceKey: string; const AMessages: array of string);
 
 type
   TNodeModalCtl = class
@@ -145,6 +153,19 @@ type
     procedure GlobalSearchError(const AErr: string);
     procedure GlobalSearchMove(ADelta: Integer);
     function GlobalSearchState: TGlobalSearchState;
+    { U1 取数薄包装：按当前 Query 跑 GlobalSearchRun（空查询 no-op） }
+    procedure GlobalSearchRunQuery(const AHome, AWorkspaceKey: string;
+      const AMessages: array of string);
+    { U1 跳转：gsDone 且 Sel 合法时经 FDispatch 滚到命中行；hits 为会话/
+      消息位置非节点号，仅落入树节点范围才跳，否则诚实 no-op 不硬跳 }
+    procedure GlobalSearchJumpToSel(out AEffects: array of TTuiEffect);
+
+    { 设置展示态（HelpRows 装配：Ctrl+, 开关，Esc 关；与搜索态正交，
+      状态放本类不进 session.state） }
+    procedure SettingsOpen;
+    procedure SettingsClose;
+    procedure SettingsToggle;
+    function SettingsIsOpen: Boolean;
 
     { S44 对话对比 }
     procedure RebuildDiffTarget;
@@ -196,6 +217,7 @@ type
     FCache: TSessionModalCache;
     FHit: TSessionModalHit;
     FGlobalSearch: TGlobalSearchState;
+    FSettingsOpen: Boolean;
 
   public
     { 单击根查询三回调（view ClickAction 装配注入；原为会话的 public 面，
@@ -214,7 +236,8 @@ uses
   nextpas.core.tui.style,
   nextpas.core.text.conv,
   code888.session,
-  code888.session.index;
+  code888.session.index,
+  code888.tui.settings;
 
 constructor TNodeModalCtl.Create(AState: PTuiState;
   ATree: PTSessionResponseTree; AModel: TSessionModel;
@@ -559,6 +582,65 @@ begin
     System.SetLength(Result, N);
 end;
 
+{ U1 取数装配（FetchIds 首个调用点）：索引命中>0 直接 Done，否则回退
+  Fallback 全量扫后 Done；空查询保持 gsEmpty（与 SetQuery 空语义一致）。 }
+procedure GlobalSearchRun(var S: TGlobalSearchState; const AHome,
+  AWorkspaceKey: string; const AMessages: array of string);
+var
+  LIds, LBack: TGlobalSearchHits;
+begin
+  if Trim(S.Query) = '' then
+  begin
+    S := GlobalSearchInit;
+    Exit;
+  end;
+  LIds := GlobalSearchFetchIds(AHome, AWorkspaceKey, S.Query);
+  if System.Length(LIds) > 0 then
+    GlobalSearchDone(S, LIds)
+  else
+  begin
+    LBack := GlobalSearchFallback(AMessages, S.Query);
+    GlobalSearchDone(S, LBack);
+  end;
+end;
+
+procedure TNodeModalCtl.GlobalSearchRunQuery(const AHome, AWorkspaceKey: string;
+  const AMessages: array of string);
+begin
+  GlobalSearchRun(FGlobalSearch, AHome, AWorkspaceKey, AMessages);
+end;
+
+{ U1 跳转闭环：hits 为会话级位置/消息下标，非树节点号，会话→树映射未立
+  前仅做越界守卫（相位/空/游标/树空/节点越界/坏块一律 no-op 零 effect），
+  命中恰落节点范围才经 ModalJumpRow 同源行号滚动；绝不硬编码假跳转。 }
+procedure TNodeModalCtl.GlobalSearchJumpToSel(out AEffects: array of TTuiEffect);
+var
+  LHit, LNode: Integer;
+  LRow: Int64;
+begin
+  if FGlobalSearch.Phase <> gsDone then
+    Exit;
+  if System.Length(FGlobalSearch.Hits) = 0 then
+    Exit;
+  if (FGlobalSearch.Sel < 0) or
+    (FGlobalSearch.Sel >= System.Length(FGlobalSearch.Hits)) then
+    Exit;
+  LHit := FGlobalSearch.Hits[FGlobalSearch.Sel];
+  if FTree = nil then
+    Exit;
+  if (LHit < 0) or (LHit >= System.Length(FTree^.Nodes)) then
+    Exit;
+  LNode := LHit;
+  if FTree^.Nodes[LNode].BlockFirst < 0 then
+    Exit;
+  if FModel = nil then
+    Exit;
+  LRow := SessionExportModalJumpRow(FTree^, FModel, LNode);
+  if not Assigned(FDispatch) then
+    Exit;
+  FDispatch(TuiMsgScrollToRow(LRow), AEffects);
+end;
+
 procedure TNodeModalCtl.GlobalSearchOpen(const AQuery: string);
 begin
   GlobalSearchSetQuery(FGlobalSearch, AQuery);
@@ -587,6 +669,28 @@ end;
 function TNodeModalCtl.GlobalSearchState: TGlobalSearchState;
 begin
   Result := FGlobalSearch;
+end;
+
+{ 设置展示态三薄方法 + 只读查询（仿 GlobalSearchOpen/Close 形状；
+  类字段零初值即 False，构造期免显式复位） }
+procedure TNodeModalCtl.SettingsOpen;
+begin
+  FSettingsOpen := True;
+end;
+
+procedure TNodeModalCtl.SettingsClose;
+begin
+  FSettingsOpen := False;
+end;
+
+procedure TNodeModalCtl.SettingsToggle;
+begin
+  FSettingsOpen := not FSettingsOpen;
+end;
+
+function TNodeModalCtl.SettingsIsOpen: Boolean;
+begin
+  Result := FSettingsOpen;
 end;
 
 { S44 按候选选中算一次差异并进结果区：空候选/游标越界 → no-op 留在 picker；
@@ -782,14 +886,80 @@ begin
 end;
 
 { S22 对话模态（TREE.md §3.2）：子树节点摘要 + 动作栏；覆盖层绘制，
-  输入在 ApplyEvent 拦截（↑↓/Enter/Esc）。数据全部来自 FTree（零计算）。 }
+  输入在 ApplyEvent 拦截（↑↓/Enter/Esc）。数据全部来自 FTree（零计算）。
+  U1 追加：Phase<>gsEmpty 时在模态覆盖层后追加一行 PhaseText（首命中可选），
+  行位取 Scrollback 底上一行（模态盒底与 Bottom 间 1 行空隙，不重叠）。 }
 procedure TNodeModalCtl.RenderOverlay(ABuf: TBuffer;
   const ALayout: TSessionLayout);
+var
+  LText: string;
+  LVis: TGlobalSearchHits;
+  LX, LY, LContentW: Integer;
+  LRows: TSettingsHelpRows;
+  LShow, LI, LRowY: Integer;
 begin
   { 整块单源见 session.view（ModalRender 纯编排；与旧内联逐字节一致；
     根下标与动作数经 export 现解，与旧 RootNode/ActCount 同源）。 }
-  SessionViewModalRender(ABuf, ALayout, FState^.Modal, FCache,
-    FTree^, FModel, FTheme);
+  if (FState <> nil) and (FTree <> nil) then
+    SessionViewModalRender(ABuf, ALayout, FState^.Modal, FCache,
+      FTree^, FModel, FTheme);
+  if (FGlobalSearch.Phase = gsEmpty) and (not FSettingsOpen) then
+    Exit;
+  LX := Integer(ALayout.Scrollback.X) + 1;
+  LY := Integer(ALayout.Scrollback.Bottom) - 1;
+  if LY < Integer(ALayout.Scrollback.Y) then
+    Exit;
+  if (LX < 0) or (LY < 0) or (LX >= ABuf.Width) or (LY >= ABuf.Height) then
+    Exit;
+  LContentW := Integer(ALayout.Scrollback.Width) - 2;
+  if LX + LContentW > ABuf.Width then
+    LContentW := ABuf.Width - LX;
+  if LContentW < 1 then
+    Exit;
+  if FGlobalSearch.Phase <> gsEmpty then
+  begin
+    LText := GlobalSearchPhaseText(FGlobalSearch);
+    if FGlobalSearch.Phase = gsDone then
+    begin
+      LVis := GlobalSearchVisible(FGlobalSearch, 6);
+      if System.Length(LVis) > 0 then
+        LText := LText + ' · #' + IntToStr(LVis[0]);
+    end;
+    SessionViewModalPopupRow(ABuf, LX, LY, LText, LContentW, False, False,
+      FTheme);
+  end;
+  if not FSettingsOpen then
+    Exit;
+  { 设置行：搜索行之上向上叠（底行让给搜索态；gsEmpty 时占底行），
+    上限 8 + 超量一行省略号，上越界即停保 modal 盒。 }
+  LRows := SettingsHelpRows(DefaultSettings);
+  LShow := System.Length(LRows);
+  if LShow > 8 then
+    LShow := 8;
+  for LI := 0 to LShow - 1 do
+  begin
+    if FGlobalSearch.Phase <> gsEmpty then
+      LRowY := LY - 1 - LI
+    else
+      LRowY := LY - LI;
+    if LRowY < Integer(ALayout.Scrollback.Y) then
+      Break;
+    if (LRowY < 0) or (LRowY >= ABuf.Height) then
+      Continue;
+    SessionViewModalPopupRow(ABuf, LX, LRowY, LRows[LI], LContentW,
+      False, False, FTheme);
+  end;
+  if System.Length(LRows) > 8 then
+  begin
+    if FGlobalSearch.Phase <> gsEmpty then
+      LRowY := LY - 1 - LShow
+    else
+      LRowY := LY - LShow;
+    if (LRowY >= Integer(ALayout.Scrollback.Y)) and (LRowY >= 0) and
+      (LRowY < ABuf.Height) then
+      SessionViewModalPopupRow(ABuf, LX, LRowY, '…', LContentW,
+        False, False, FTheme);
+  end;
 end;
 
 function TNodeModalCtl.CacheSearchCount: Integer;

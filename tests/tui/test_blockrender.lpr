@@ -285,6 +285,51 @@ begin
   CheckTrue(SubKindOf(B) = bskText, 'user kind not mermaid');
 end;
 
+{ U7 fallback/VTE：未知 tool 不炸 + 回显名；SGR 去除 + \r 覆盖 }
+procedure TestBlockFallbackUnknown;
+var
+  S: string;
+begin
+  S := BlockFallbackText('frobnicate');
+  CheckTrue(Pos('frobnicate', S) > 0, 'fallback echoes tool name');
+  S := BlockFallbackText('');
+  CheckTrue(System.Length(S) > 0, 'empty name still text');
+  S := BlockFallbackText('x');
+  CheckTrue(System.Length(S) > 0, 'single char no crash');
+end;
+
+procedure TestBlockVteSubset;
+begin
+  CheckEqual('red', BlockVteVisible(#27'[31mred'#27'[0m'), 'sgr stripped');
+  CheckEqual('progress 99%', BlockVteVisible('progress 10%'#13'progress 99%'),
+    'cr overwrite');
+  CheckEqual('XYc', BlockVteVisible('abc'#13'XY'), 'cr partial overwrite');
+  CheckEqual('a' + #10 + 'b', BlockVteVisible(#27'[2K' + 'a' + #10 + 'b'),
+    'cursor-erase ignored');
+end;
+
+{ B-wire RenderToolBlock 接线：空行坏元数据 → fallback 占位行；
+  SGR 行经 VTE 可视化后透传，Hint 律不变 }
+procedure TestRenderToolBlockWiring;
+var
+  F: TBlockRenderLineArray;
+  B: TScrollbackBlock;
+begin
+  B := Default(TScrollbackBlock);
+  B.Kind := sbToolResult;
+  B.ToolName := 'frobnicate';
+  SetLength(B.Lines, 0);
+  F := RenderToolBlock(B);
+  CheckEqual(1, System.Length(F), 'empty meta one fallback row');
+  CheckEqual(BlockFallbackText('frobnicate'), F[0].Text, 'fallback text wired');
+  B := MakeBlock(sbToolResult, '', ['Read x · 2 lines',
+    #27'[31mred'#27'[0m']);
+  B.ToolName := 'ReadFile';
+  F := RenderToolBlock(B);
+  CheckTrue(F[0].Hint = blhDim, 'typed summary still dim');
+  CheckEqual('red', F[1].Text, 'vte visible wired on body');
+end;
+
 begin
   T := TTestSuite.Create('tui block render (M13 S14a + t05 enum registry)');
   T.Test('subkind detect', @TestSubKind);
@@ -297,6 +342,9 @@ begin
   T.Test('toolname summary dim (D5)', @TestToolNameSummaryDim);
   T.Test('empty block', @TestEmpty);
   T.Test('mermaid subkind + renderer (K24)', @TestMermaid);
+  T.Test('fallback unknown tool (U7)', @TestBlockFallbackUnknown);
+  T.Test('vte subset (U7)', @TestBlockVteSubset);
+  T.Test('toolblock fallback+vte wiring (B-wire)', @TestRenderToolBlockWiring);
 
   if not T.Run then
     Halt(1);

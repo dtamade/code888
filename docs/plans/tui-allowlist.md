@@ -75,3 +75,5 @@
    `uses code888.tui.launch`），脚本须非 `0` 且报 `TUI-SUB-DEP`；还原后重跑须 `0`。
 3. `make test-tui` 绿；`time sh scripts/check-modules.sh` 与
    `docs/plans/layer-mapping.md` §8 基线差 `≤20%`（TUI 热路径零改，脚本仅增 `case` 分支）。
+
+- `feature` 增补：`code888.tui.settings`（U4 设置注册表，feature 域纯单元，供 view/modal 消费）

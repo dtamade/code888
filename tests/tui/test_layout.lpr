@@ -19,7 +19,8 @@ uses
   nextpas.core.test,
   nextpas.core.tui.base,
   nextpas.core.text.conv,
-  code888.tui.layout;
+  code888.tui.layout,
+  code888.tui.scrollback.layout;
 
 var
   T: TTestSuite;
@@ -418,6 +419,60 @@ begin
   CheckTrue(L.HeightClass = hcTall, '48 -> tall threshold');
 end;
 
+{ U5 渲染抽象收敛：高度期望 O(1) 纯算术等价 + 钳制。
+  常数时间不断言 wall-clock（防 flaky）：以算术等价式证明无逐行扫描——
+  大 entry 与小 entry 的高度差恒等于行数差，与内容规模无关。 }
+procedure TestScrollbackDesiredHeight;
+begin
+  CheckEqual(Int64(15), Int64(ScrollbackDesiredHeight(10, 5, 80)),
+    'content+chrome arithmetic');
+  CheckEqual(Int64(100005), Int64(ScrollbackDesiredHeight(100000, 5, 80)),
+    'large entry same arithmetic (O(1), no scan)');
+  CheckEqual(Int64(99990),
+    Int64(ScrollbackDesiredHeight(100000, 5, 80) -
+      ScrollbackDesiredHeight(10, 5, 80)),
+    'delta equals row delta (no per-row cost)');
+  CheckEqual(Int64(15), Int64(ScrollbackDesiredHeight(10, 5, 0)),
+    'illegal width falls back, height unchanged');
+  CheckEqual(Int64(15), Int64(ScrollbackDesiredHeight(10, 5, -3)),
+    'negative width falls back, height unchanged');
+  CheckEqual(Int64(10), Int64(ScrollbackDesiredHeight(10, -4, 80)),
+    'negative chrome clamped to 0');
+  CheckEqual(Int64(5), Int64(ScrollbackDesiredHeight(-7, 5, 80)),
+    'negative content clamped to 0');
+  CheckEqual(Int64(0), Int64(ScrollbackDesiredHeight(-7, -4, 80)),
+    'both negative clamped to 0');
+end;
+
+{ U5 部分可见裁剪：越界钳制 + 零/负视口回空。 }
+procedure TestScrollbackClipRange;
+var
+  VF, VC: Integer;
+begin
+  ScrollbackClipRange(100, 20, 10, VF, VC);
+  CheckEqual(Int64(10), Int64(VF), 'normal first');
+  CheckEqual(Int64(20), Int64(VC), 'normal count');
+  ScrollbackClipRange(100, 20, 90, VF, VC);
+  CheckEqual(Int64(90), Int64(VF), 'tail clamped first');
+  CheckEqual(Int64(10), Int64(VC), 'tail clamped count');
+  ScrollbackClipRange(100, 20, 100, VF, VC);
+  CheckEqual(Int64(0), Int64(VF), 'first==total returns empty first');
+  CheckEqual(Int64(0), Int64(VC), 'first==total returns empty count');
+  ScrollbackClipRange(100, 20, 150, VF, VC);
+  CheckEqual(Int64(0), Int64(VC), 'first beyond total returns empty');
+  ScrollbackClipRange(100, 20, -5, VF, VC);
+  CheckEqual(Int64(0), Int64(VF), 'negative first clamped to 0');
+  CheckEqual(Int64(15), Int64(VC), 'negative first partial count');
+  ScrollbackClipRange(100, 20, -50, VF, VC);
+  CheckEqual(Int64(0), Int64(VC), 'viewport fully above returns empty');
+  ScrollbackClipRange(100, 0, 10, VF, VC);
+  CheckEqual(Int64(0), Int64(VC), 'zero viewport returns empty');
+  ScrollbackClipRange(100, -3, 10, VF, VC);
+  CheckEqual(Int64(0), Int64(VC), 'negative viewport returns empty');
+  ScrollbackClipRange(0, 20, 0, VF, VC);
+  CheckEqual(Int64(0), Int64(VC), 'zero total returns empty');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui layout (M13 S9)');
   T.Test('breakpoint matrix (M13 S9)', @TestMatrix);
@@ -429,6 +484,8 @@ begin
   T.Test('tree assembly (SESSION-TREE)', @TestLayoutTree);
   T.Test('tree full-size scan (SESSION-TREE)', @TestTreeScan);
   T.Test('representative invariants (T12 O1)', @TestRepresentativeInvariants);
+  T.Test('scrollback desired height O(1) (U5)', @TestScrollbackDesiredHeight);
+  T.Test('scrollback clip range (U5)', @TestScrollbackClipRange);
 
   if not T.Run then
     Halt(1);

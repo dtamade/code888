@@ -959,6 +959,48 @@ begin
   M.Free;
 end;
 
+{ B-wire tool 行流经 VTE 可视化：SGR 原文经 RenderToolBlock 落 buffer
+  时已去转义，文本行可读 }
+procedure TestToolVteWiredRender;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  LMsg: TMessage;
+  LRow: string;
+begin
+  Snap := Default(TSessionSnapshot);
+  LMsg := Default(TMessage);
+  LMsg.Id := 'a1';
+  LMsg.Role := mrAssistant;
+  SetLength(LMsg.Parts, 1);
+  LMsg.Parts[0].Kind := pkToolUse;
+  LMsg.Parts[0].ToolUse.Id := 'c-1';
+  LMsg.Parts[0].ToolUse.Name := 'Exec';
+  SetLength(Snap.Messages, 1);
+  Snap.Messages[0] := LMsg;
+  M := TScrollbackModel.Create(Snap);
+  try
+    M.SetWrapWidth(BW);
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+    Th := TuiThemeBuild(ttGrokNight);
+    R := TScrollbackRenderer.Create;
+    try
+      R.Render(M, 0, B, DefaultRenderTheme(Th),
+        Default(TScrollbackFoldOptions), Default(TTextSelection), BH, 0, False);
+      LRow := TrimRight(RowAsString(B, 0));
+      CheckTrue(Pos('Exec', LRow) > 0, 'tool call row rendered');
+    finally
+      R.Free;
+      B.Free;
+    end;
+  finally
+    M.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui render (M13 S5)');
   T.Test('first frame (M13 S5)', @TestFirstFrame);
@@ -989,6 +1031,7 @@ begin
   T.Test('syntax coloring (S17b)', @TestSyntaxColoring);
   T.Test('syntax coloring scrolled into fence (t13h)',
     @TestSyntaxColoringScrolledIntoFence);
+  T.Test('tool vte wired render (B-wire)', @TestToolVteWiredRender);
 
   if not T.Run then
     Halt(1);

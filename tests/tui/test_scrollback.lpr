@@ -1224,6 +1224,70 @@ begin
   CheckTrue(StatusIsChanged('conflicted'), 'conflicted changed');
 end;
 
+{ U7 checkpoint：冻结稳定前缀只重渲 tail + 越界钳制 }
+procedure TestCheckpointTail;
+var
+  First, Count: Integer;
+begin
+  ScrollbackCheckpointTail(70, 100, First, Count);
+  CheckEqual(70, First, 'tail first at stable boundary');
+  CheckEqual(30, Count, 'tail count remainder');
+  ScrollbackCheckpointTail(200, 100, First, Count);
+  CheckEqual(100, First, 'over-stable clamps to total');
+  CheckEqual(0, Count, 'clamped tail empty');
+  ScrollbackCheckpointTail(-5, 100, First, Count);
+  CheckEqual(0, First, 'negative stable clamps 0');
+  CheckEqual(100, Count, 'negative stable full tail');
+  ScrollbackCheckpointTail(0, 0, First, Count);
+  CheckEqual(0, First, 'empty total first 0');
+  CheckEqual(0, Count, 'empty total count 0');
+  CheckTrue(ScrollbackCheckpointIsFrozen(70, 100, 7, 7), 'same gen frozen');
+  CheckFalse(ScrollbackCheckpointIsFrozen(70, 100, 7, 8), 'gen drift unfrozen');
+  CheckFalse(ScrollbackCheckpointIsFrozen(200, 100, 7, 7), 'over-boundary unfrozen');
+end;
+
+{ B-wire 视口裁剪接入：完全越界 row0 → 0 行；checkpoint 接入点：
+  增量 tail 重建后行数与全量一致 }
+procedure TestViewportClipOutOfRange;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  V: array of TScrollbackViewLine;
+  N: Integer;
+begin
+  AddTextMsg(Snap, 'u1', mrUser, 'l1'#10'l2'#10'l3');
+  M := TScrollbackModel.Create(Snap);
+  try
+    SetLength(V, 40);
+    N := M.ViewportLinesFold(M.TotalRows + 100, 40,
+      Default(TScrollbackFoldOptions), V, Default(TTextSelection));
+    CheckEqual(0, N, 'out-of-range row0 clips to zero rows');
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TestCheckpointIncrementalTail;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  LFull: Int64;
+begin
+  AddTextMsg(Snap, 'u1', mrUser, 'l1');
+  AddTextMsg(Snap, 'a1', mrAssistant, 'r1');
+  M := TScrollbackModel.Create(Snap);
+  try
+    LFull := M.TotalRows;
+    CheckTrue(LFull > 0, 'baseline rows');
+    AddTextMsg(Snap, 'u2', mrUser, 'l2');
+    M.ProjectSnapshot(Snap);
+    CheckTrue(M.TotalRows > LFull, 'incremental tail grows rows');
+    CheckEqual(3, M.BlockCount, 'tail blocks appended');
+  finally
+    M.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui scrollback (M13 S12)');
   T.Test('projection kinds (M13 S4)', @TestProjectionKinds);
@@ -1261,6 +1325,9 @@ begin
   T.Test('k73 interleaved think blocks', @TestK73InterleavedThinkBlocks);
   T.Test('wrap zero fallback (K126)', @TestWrapZeroFallback);
   T.Test('status glyph matrix (B18)', @TestStatusGlyphMatrix);
+  T.Test('checkpoint tail/frozen (U7)', @TestCheckpointTail);
+  T.Test('viewport clip out-of-range (B-wire)', @TestViewportClipOutOfRange);
+  T.Test('checkpoint incremental tail (B-wire)', @TestCheckpointIncrementalTail);
 
   if not T.Run then
     Halt(1);

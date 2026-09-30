@@ -284,6 +284,14 @@ module-registry：`tui` 允许依赖 `nextpas.core.tui`；实现阶段可只读 
 | 0 | 契约 + 文档 + gate（当前） |
 | 6 | **D27** 完整 TUI 产品面落地 |
 
+### 6.6 对标超越清单（U8 固化；明细以 CONTRACT §29 为准，不复述）
+
+- 快捷键全量重绑 + leader（对照仓文档自认不可重映射）
+- 主题 57 项 WCAG 对比度矩阵 + 吞吐阈
+- 布局全尺寸不变量属性测试（W20–300×H5–60）
+- 行级脏 diff / 视口化硬 bench + 空闲 CPU 门禁
+- 单二进制零常驻开销
+
 ---
 
 本文件作为 tui 层导航。公开 API 以 [CONTRACT.md](CONTRACT.md) 为准。

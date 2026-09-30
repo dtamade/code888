@@ -583,9 +583,10 @@ procedure TestT10TypedMsg;
 var
   St: TTuiState;
   Fx: array[0..3] of TTuiEffect;
-  N, NOld: Integer;
+  N: Integer;
   StOld: TTuiState;
   FxOld: array[0..3] of TTuiEffect;
+  NOld: Integer;
   H: TTuiSnapHandle;
   Nav: TTuiNavDomain;
   Ed: TTuiEditDomain;
@@ -599,11 +600,11 @@ begin
   N := TuiDispatchMsg(St, TuiMsgTypeChar('i'), Fx);
   CheckEqual('hi', St.Composer.Input.Text, 'msg composer text');
   StOld := TuiStateInit;
-  NOld := TuiDispatch(StOld, taScrollBy, 5, '', FxOld); // COMPAT(t10): 旧弱类型入口一版，新代码用 TuiDispatchMsg
+  NOld := TuiDispatchMsg(StOld, TuiMsgScrollBy(5), FxOld);
   St := TuiStateInit;
   N := TuiDispatchMsg(St, TuiMsgScrollBy(5), Fx);
-  CheckEqual(NOld, N, 'scroll compat parity'); // COMPAT(t10): 新旧恒等一版
-  CheckEqual(StOld.View.Offset, St.View.Offset, 'scroll offset parity');
+  CheckEqual(NOld, N, 'scroll msg deterministic');
+  CheckEqual(StOld.View.Offset, St.View.Offset, 'scroll offset deterministic');
   CheckTrue(St.View.Mode = smFixed, 'msg scroll -> fixed');
   St := TuiStateInit;
   N := TuiDispatchMsg(St, TuiMsgSlashCommand('/new'), Fx);

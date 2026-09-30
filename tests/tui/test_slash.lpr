@@ -7,7 +7,8 @@ program test_slash;
 uses
   nextpas.core.test,
   code888.tui.app,
-  code888.tui.slash;
+  code888.tui.slash,
+  code888.tui.settings;
 
 var
   T: TTestSuite;
@@ -157,6 +158,125 @@ begin
   CheckEqual(-1, SlashLookup(R, '/nosuch'), 'lookup misses unknown');
 end;
 
+{ U4 设置注册表测 slash 文件是因注册表模式同源（slash T11 重名拒绝/查表同族风格复用） }
+procedure TestSettingsRegisterOrder;
+var
+  R: TSettingsRegistry;
+  D: TSettingDef;
+  All: TSettingDefArray;
+begin
+  R := SettingsRegistryInit;
+  CheckEqual(0, System.Length(R.Entries), 'settings init empty');
+  D.Key := 'theme'; D.Doc := '主题'; D.Owner := soPager; D.Category := scAppearance;
+  CheckTrue(SettingsRegister(R, D), 'register theme');
+  D.Key := 'theme'; D.Doc := '重复'; D.Owner := soPager; D.Category := scAppearance;
+  CheckFalse(SettingsRegister(R, D), 'duplicate key rejected');
+  CheckEqual(1, System.Length(R.Entries), 'dup leaves table intact');
+  D.Key := ''; D.Doc := '空'; D.Owner := soPager; D.Category := scAppearance;
+  CheckFalse(SettingsRegister(R, D), 'empty key rejected');
+  D.Key := 'mouse'; D.Doc := '鼠标'; D.Owner := soShared; D.Category := scMouse;
+  CheckTrue(SettingsRegister(R, D), 'register mouse');
+  D.Key := 'editor'; D.Doc := '编辑器'; D.Owner := soShell; D.Category := scEditor;
+  CheckTrue(SettingsRegister(R, D), 'register editor');
+  CheckEqual(0, SettingsLookup(R, 'theme'), 'lookup theme idx 0');
+  CheckEqual(-1, SettingsLookup(R, 'nosuch'), 'lookup miss -1');
+  All := SettingsOrderedAll(R);
+  CheckEqual(3, System.Length(All), 'ordered count 3');
+  CheckTrue(All[0].Category = scAppearance, 'appearance first');
+  CheckTrue(All[1].Category = scMouse, 'mouse second');
+  CheckTrue(All[2].Category = scEditor, 'editor third');
+  CheckTrue(SettingsUnregister(R, 'mouse'), 'unregister hit');
+  CheckEqual(-1, SettingsLookup(R, 'mouse'), 'lookup miss after unregister');
+  CheckFalse(SettingsUnregister(R, 'nosuch'), 'unregister miss false');
+end;
+
+procedure TestSettingsUndocumentedGate;
+var
+  R: TSettingsRegistry;
+  D: TSettingDef;
+begin
+  R := SettingsRegistryInit;
+  D.Key := 'a'; D.Doc := '有文档'; D.Owner := soShared; D.Category := scSession;
+  CheckTrue(SettingsRegister(R, D), 'register documented');
+  CheckEqual(0, SettingsUndocumentedCount(R), 'all documented -> 0');
+  D.Key := 'b'; D.Doc := ''; D.Owner := soShared; D.Category := scAdvanced;
+  CheckTrue(SettingsRegister(R, D), 'register undocumented');
+  CheckEqual(1, SettingsUndocumentedCount(R), 'one missing doc -> 1');
+end;
+
+{ U4 默认播种幂等（生产装配每次启动调 EnsureDefaultSettings，不翻倍） }
+procedure TestSettingsEnsureDefaultsIdempotent;
+var
+  R: TSettingsRegistry;
+  N1, N2, G1, G2: Integer;
+begin
+  R := SettingsRegistryInit;
+  N1 := SettingsEnsureDefaults(R);
+  CheckTrue(N1 >= 8, 'defaults register at least 8');
+  N2 := SettingsEnsureDefaults(R);
+  CheckEqual(N1, N2, 'second ensure adds nothing');
+  CheckEqual(N1, System.Length(R.Entries), 'return equals table size');
+  G1 := EnsureDefaultSettings;
+  G2 := EnsureDefaultSettings;
+  CheckEqual(G1, G2, 'global ensure idempotent');
+  CheckTrue(G1 >= 8, 'global defaults at least 8');
+end;
+
+{ U4 默认全文档（launch 文档门正常零输出零噪音的生产前提） }
+procedure TestSettingsDefaultsDocumented;
+var
+  D: TSettingsRegistry;
+begin
+  EnsureDefaultSettings;
+  D := DefaultSettings;
+  CheckTrue(System.Length(D.Entries) >= 8, 'defaults present');
+  CheckEqual(0, SettingsUndocumentedCount(D), 'defaults fully documented');
+  CheckTrue(SettingsLookup(D, 'tui.theme') >= 0, 'tui.theme registered');
+end;
+
+{ U4 展示纯面：行数=表项数，分类序与 OrderedAll 同源，行含键与文档 }
+procedure TestSettingsHelpRowsOrder;
+var
+  D: TSettingsRegistry;
+  Rows: TSettingsHelpRows;
+  I: Integer;
+  Found: Boolean;
+begin
+  EnsureDefaultSettings;
+  D := DefaultSettings;
+  Rows := SettingsHelpRows(D);
+  CheckEqual(System.Length(D.Entries), System.Length(Rows), 'one row per entry');
+  CheckTrue(System.Pos('[外观]', Rows[0]) = 1, 'appearance first');
+  CheckTrue(System.Pos('tui.animations', Rows[0]) > 0, 'animations before theme');
+  CheckTrue(System.Pos('[高级]',
+    Rows[System.Length(Rows) - 1]) = 1, 'advanced last');
+  Found := False;
+  for I := 0 to System.Length(Rows) - 1 do
+  begin
+    CheckTrue(System.Pos(' - ', Rows[I]) > 0, 'row carries key and doc');
+    if System.Pos('tui.theme', Rows[I]) > 0 then
+      Found := True;
+  end;
+  CheckTrue(Found, 'theme row present');
+end;
+
+{ launch 警告分支纯判据：默认 Undocumented=0 不告（零噪音），缺文档则告 }
+procedure TestSettingsWarningBranch;
+var
+  D: TSettingsRegistry;
+  R: TSettingsRegistry;
+  Def: TSettingDef;
+begin
+  EnsureDefaultSettings;
+  D := DefaultSettings;
+  CheckFalse(SettingsUndocumentedCount(D) > 0, 'defaults stay silent');
+  R := SettingsRegistryInit;
+  Def.Key := 'tui.x'; Def.Doc := ''; Def.Owner := soShared;
+  Def.Category := scAdvanced;
+  CheckTrue(SettingsRegister(R, Def), 'register undocumented');
+  CheckTrue(SettingsUndocumentedCount(R) > 0, 'undocumented trips warning');
+end;
+
 begin
   T := TTestSuite.Create('tui slash (M13 S18)');
   T.Test('command table', @TestTable);
@@ -164,6 +284,12 @@ begin
   T.Test('fuzzy match', @TestMatch);
   T.Test('tab complete', @TestTab);
   T.Test('registry-reject-dup (T11)', @TestRegistryRejectDup);
+  T.Test('settings register/order (U4)', @TestSettingsRegisterOrder);
+  T.Test('settings undocumented gate (U4)', @TestSettingsUndocumentedGate);
+  T.Test('settings defaults idempotent (U4)', @TestSettingsEnsureDefaultsIdempotent);
+  T.Test('settings defaults documented (U4)', @TestSettingsDefaultsDocumented);
+  T.Test('settings help rows order (U4)', @TestSettingsHelpRowsOrder);
+  T.Test('settings warning branch (U4)', @TestSettingsWarningBranch);
 
   if not T.Run then
     Halt(1);

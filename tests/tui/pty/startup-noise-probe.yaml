@@ -1,0 +1,8 @@
+name: startup-noise-filter-probe
+backend: tmux
+source: U3 启动噪声容忍（CSI/X10 噪声字节后稳定行仍完整；过滤判据见 loop.services LoopIsNoiseSeq，门测 tests/tui/test_loop）
+size: {cols: 120, rows: 40}
+command: 'printf "\033[M\033[<0;10;20Mstartup-stable-line\n"; sleep 2'
+assert:
+  - contains: "startup-stable-line"
+gate: "噪声过滤见 docs/tui/U3-U6-resilience.md；门测 tests/tui/test_loop"

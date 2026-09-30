@@ -52,6 +52,7 @@ uses
   code888.tui.session.derive,
   code888.tui.session.state,
   code888.tui.session.nodemodal,
+  code888.tui.settings,
   code888.tui.sessiontree,
   code888.tui.foldpersist,
   code888.tui.session.clipboard,
@@ -863,8 +864,8 @@ begin
   SInfo := Default(TTuiStatusInfo);
   Sess.UpdateStatus(SInfo);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
   Sess.Render(B);
   CheckTrue(Sess.State.Subview = svTodo, 'subview todo');
   CheckTrue(Pos('暂无待办', RowText(B, 25)) > 0, 'todo empty state');
@@ -899,10 +900,10 @@ begin
   Sess := TuiSession.Create(Th);
   Sess.SetSnapshot(MakeSnap('hello tui'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
   Sess.Render(B);
   CheckTrue(Sess.State.Subview = svSubagents, 'subview subagents');
   CheckTrue(Pos('无运行子代理', RowText(B, 25)) > 0,
@@ -924,9 +925,9 @@ begin
   Sess.SetSnapshot(MakeSnap('hello tui'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   { 空态 }
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
   Sess.Render(B);
   CheckTrue(Sess.State.Subview = svPlan, 'subview plan');
   CheckTrue(Pos('暂无计划', RowText(B, 25)) > 0, 'plan empty state');
@@ -956,7 +957,7 @@ begin
   Sess := TuiSession.Create(Th);
   Sess.SetSnapshot(MakeSnap('hello tui'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
-  Sess.ApplyAction(taTypeChar, 0, '/', Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('/'), Fx);
   Sess.Render(B);
   CheckTrue(Pos('╭', RowAsString(B, 0)) = 1, 'request window top (S46)');
   CheckTrue(Pos('hello tui', RowAsString(B, 1)) > 0,
@@ -1086,7 +1087,7 @@ end;
 procedure ScrollStreamSetup(out Sess: TuiSession; out Fx: array of TTuiEffect);
 begin
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
-  Sess.ApplyAction(taLayout, 30, '', Fx);
+  Sess.ApplyMsg(TuiMsgLayout(30), Fx);
   Sess.NowSeconds := 0.5;
 end;
 
@@ -1097,7 +1098,7 @@ var
   Fx: array[0..3] of TTuiEffect;
 begin
   ScrollStreamSetup(Sess, Fx);
-  Sess.ApplyAction(taScrollBy, 45, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollBy(45), Fx);
   CheckTrue(Sess.ScrollStreamActive, 'push activates stream');
   CheckEqual(0, Sess.State.View.Offset, 'push does not jump');
   { 同刻推进（elapsed=0）→ 不动 }
@@ -1121,9 +1122,9 @@ var
   Fx: array[0..3] of TTuiEffect;
 begin
   ScrollStreamSetup(Sess, Fx);
-  Sess.ApplyAction(taScrollBy, 10, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollBy(10), Fx);
   Sess.NowSeconds := 0.53;  { gap 0.03 < 0.08 }
-  Sess.ApplyAction(taScrollBy, 5, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollBy(5), Fx);
   CheckTrue(Sess.State.View.Offset = 0, 'merge does not jump');
   Sess.AdvanceScrollStream(1.0);
   CheckEqual(15, Sess.State.View.Offset, 'same-dir merges target');
@@ -1139,11 +1140,11 @@ var
   Fx: array[0..3] of TTuiEffect;
 begin
   ScrollStreamSetup(Sess, Fx);
-  Sess.ApplyAction(taScrollBy, 45, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollBy(45), Fx);
   Sess.AdvanceScrollStream(0.516);  { flush 15，未 flush 30 }
   CheckEqual(15, Sess.State.View.Offset, 'pre-reverse flushed 15');
   Sess.NowSeconds := 0.53;
-  Sess.ApplyAction(taScrollBy, -50, '', Fx);  { 反向 → 新流 Target = 15-50 → 0 }
+  Sess.ApplyMsg(TuiMsgScrollBy(-50), Fx);  { 反向 → 新流 Target = 15-50 → 0 }
   CheckEqual(15, Sess.State.View.Offset, 'reverse opens new stream');
   Sess.AdvanceScrollStream(1.0);
   CheckEqual(0, Sess.State.View.Offset, 'unflushed delta dropped (grok semantics)');
@@ -1157,9 +1158,9 @@ var
   Fx: array[0..3] of TTuiEffect;
 begin
   ScrollStreamSetup(Sess, Fx);
-  Sess.ApplyAction(taScrollBy, 10, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollBy(10), Fx);
   Sess.NowSeconds := 0.6;  { gap 0.1 > 0.08 }
-  Sess.ApplyAction(taScrollBy, 5, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollBy(5), Fx);
   Sess.AdvanceScrollStream(1.0);
   CheckEqual(5, Sess.State.View.Offset, 'gap breaks stream, old target dropped');
   Sess.Free;
@@ -1172,7 +1173,7 @@ var
   Fx: array[0..3] of TTuiEffect;
 begin
   ScrollStreamSetup(Sess, Fx);
-  Sess.ApplyAction(taScrollBy, 100, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollBy(100), Fx);
   Sess.AdvanceScrollStream(0.516);  { 1 cadence }
   CheckEqual(15, Sess.State.View.Offset, 'single frame capped at half viewport');
   Sess.AdvanceScrollStream(1.0);
@@ -1188,12 +1189,12 @@ var
 begin
   ScrollStreamSetup(Sess, Fx);
   Sess.AnimationsEnabled := False;
-  Sess.ApplyAction(taScrollBy, 5, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollBy(5), Fx);
   CheckTrue(not Sess.ScrollStreamActive, 'disabled: no stream');
   CheckEqual(5, Sess.State.View.Offset, 'disabled: scrollBy instant');
-  Sess.ApplyAction(taScrollBy, -2, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollBy(-2), Fx);
   CheckEqual(3, Sess.State.View.Offset, 'disabled: negative instant');
-  Sess.ApplyAction(taScrollToRow, 50, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollToRow(50), Fx);
   CheckEqual(50, Sess.State.View.Offset, 'disabled: toRow instant');
   Sess.Free;
 end;
@@ -1205,13 +1206,13 @@ var
   Fx: array[0..3] of TTuiEffect;
 begin
   ScrollStreamSetup(Sess, Fx);
-  Sess.ApplyAction(taScrollToRow, 40, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollToRow(40), Fx);
   CheckTrue(Sess.ScrollStreamActive, 'toRow activates stream');
   CheckEqual(0, Sess.State.View.Offset, 'toRow does not jump');
   Sess.AdvanceScrollStream(1.0);
   CheckEqual(40, Sess.State.View.Offset, 'toRow lands exact');
   Sess.NowSeconds := 1.5;
-  Sess.ApplyAction(taScrollToRow, -1, '', Fx);  { 负 → 顶 }
+  Sess.ApplyMsg(TuiMsgScrollToRow(-1), Fx);  { 负 → 顶 }
   Sess.AdvanceScrollStream(2.0);
   CheckEqual(0, Sess.State.View.Offset, 'toRow negative -> top');
   Sess.Free;
@@ -1225,9 +1226,9 @@ var
   Fx: array[0..3] of TTuiEffect;
 begin
   ScrollStreamSetup(Sess, Fx);
-  Sess.ApplyAction(taScrollToRow, 40, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollToRow(40), Fx);
   Sess.NowSeconds := 0.53;  { gap 0.03 < 0.08，同 burst }
-  Sess.ApplyAction(taScrollToRow, 60, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollToRow(60), Fx);
   CheckTrue(Sess.State.View.Offset = 0, 'burst does not jump');
   Sess.AdvanceScrollStream(1.0);
   CheckEqual(60, Sess.State.View.Offset, 'burst: last jump wins');
@@ -1235,9 +1236,9 @@ begin
   Sess.Free;
   { 回跳当前位 → 取消在飞，画面不动 }
   ScrollStreamSetup(Sess, Fx);
-  Sess.ApplyAction(taScrollToRow, 40, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollToRow(40), Fx);
   Sess.NowSeconds := 0.53;
-  Sess.ApplyAction(taScrollToRow, 0, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollToRow(0), Fx);
   CheckTrue(not Sess.ScrollStreamActive, 'jump-to-current cancels stream');
   Sess.AdvanceScrollStream(1.0);
   CheckEqual(0, Sess.State.View.Offset, 'cancelled stream stays');
@@ -1251,12 +1252,12 @@ var
   Fx: array[0..3] of TTuiEffect;
 begin
   ScrollStreamSetup(Sess, Fx);
-  Sess.ApplyAction(taScrollBy, 45, '', Fx);
-  Sess.ApplyAction(taScrollTop, 0, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollBy(45), Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taScrollTop), Fx);
   CheckTrue(not Sess.ScrollStreamActive, 'scrollTop breaks stream');
   CheckEqual(0, Sess.State.View.Offset, 'scrollTop instant');
-  Sess.ApplyAction(taScrollBy, 45, '', Fx);
-  Sess.ApplyAction(taScrollBottom, 0, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollBy(45), Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taScrollBottom), Fx);
   CheckTrue(not Sess.ScrollStreamActive, 'scrollBottom breaks stream');
   CheckTrue(Sess.State.View.Mode = smFollow, 'scrollBottom -> follow');
   { 断流后推进不得复活旧流 }
@@ -2039,10 +2040,10 @@ begin
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   Sess.SetSnapshot(MakeSnap('opt'));
   { 真实流：用户先敲入劣质提示词（editor 原文） }
-  Sess.ApplyAction(taTypeChar, 0, '帮我写个函数', Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('帮我写个函数'), Fx);
   CheckEqual('帮我写个函数', Sess.EditorContent, 'original text typed');
   { 再执行 /optimize 带参（参数 = 待优化文本） }
-  N := Sess.ApplyAction(taSlashCommand, 0, '/optimize 帮我写个函数', Fx);
+  N := Sess.ApplyMsg(TuiMsgSlashCommand('/optimize 帮我写个函数'), Fx);
   CheckTrue((N = 1) and (Fx[0].Kind = efOptimizePrompt), 'optimize effect');
   CheckEqual('帮我写个函数', Fx[0].Payload, 'optimize payload');
   CheckTrue(Sess.State.Composer.Optimizing, 'optimizing flag on');
@@ -2059,12 +2060,12 @@ begin
   Sess.ApplyEvent(K, Fx);
   CheckEqual('帮我写个函数', Sess.EditorContent, 'one undo restores original');
   { 再失败：原文保留 + hint }
-  Sess.ApplyAction(taSlashCommand, 0, '/optimize 再试一次', Fx);
+  Sess.ApplyMsg(TuiMsgSlashCommand('/optimize 再试一次'), Fx);
   Sess.SetOptimizeResult('', False);
   CheckEqual('帮我写个函数', Sess.EditorContent, 'failed keeps text');
   CheckTrue(Sess.State.Composer.OptimizeHint <> '', 'failed hint set');
   { 空参数：dispatch 提示无效果 }
-  N := Sess.ApplyAction(taSlashCommand, 0, '/optimize', Fx);
+  N := Sess.ApplyMsg(TuiMsgSlashCommand('/optimize'), Fx);
   CheckEqual(0, N, 'no effect for empty optimize');
   CheckTrue(Sess.State.Composer.OptimizeHint <> '', 'empty-input hint');
   Sess.Free;
@@ -2112,12 +2113,12 @@ begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
   try
-    Sess.ApplyAction(taTypeChar, 0, 'hello world', Fx);
+    Sess.ApplyMsg(TuiMsgTypeChar('hello world'), Fx);
     CheckEqual('hello world', Sess.EditorContent, 'typed text');
     { Delete 键：普通模式经过 TuiMapKey 让位 → editor.DeleteForward }
     Sess.ApplyEvent(KeyCodeEvent(kcDelete, []).Key, Fx);
     CheckEqual('hello world', Sess.EditorContent, 'delete at end is noop');
-    Sess.ApplyAction(taComposerMove, -1, '', Fx);
+    Sess.ApplyMsg(TuiMsgComposerMove(-1), Fx);
     Sess.ApplyEvent(KeyCodeEvent(kcDelete, []).Key, Fx);
     CheckEqual('hello worl', Sess.EditorContent, 'delete key removes char');
     { Ctrl+Backspace：让位 → editor.DeleteWordBackward }
@@ -2141,25 +2142,25 @@ begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
   try
-    Sess.ApplyAction(taTypeChar, 0, 'hello world', Fx);
+    Sess.ApplyMsg(TuiMsgTypeChar('hello world'), Fx);
     { Home 无修饰 → 让位 editor 行首 }
     Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
-    Sess.ApplyAction(taTypeChar, 0, 'X', Fx);
+    Sess.ApplyMsg(TuiMsgTypeChar('X'), Fx);
     CheckEqual('Xhello world', Sess.EditorContent, 'home moves to line start');
     { End 无修饰 → 行尾 }
     Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
-    Sess.ApplyAction(taTypeChar, 0, 'Y', Fx);
+    Sess.ApplyMsg(TuiMsgTypeChar('Y'), Fx);
     CheckEqual('Xhello worldY', Sess.EditorContent, 'end moves to line end');
     { Ctrl+Right 词移动：行首 → 'world' 前 }
     Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
     Sess.ApplyEvent(KeyCodeEvent(kcRight, [kmCtrl]).Key, Fx);
-    Sess.ApplyAction(taTypeChar, 0, 'Q', Fx);
+    Sess.ApplyMsg(TuiMsgTypeChar('Q'), Fx);
     CheckEqual('Xhello QworldY', Sess.EditorContent, 'ctrl+right moves by word');
     { Ctrl+Left 词移动：行首 → 行尾 → 词首 }
     Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
     Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
     Sess.ApplyEvent(KeyCodeEvent(kcLeft, [kmCtrl]).Key, Fx);
-    Sess.ApplyAction(taTypeChar, 0, 'R', Fx);
+    Sess.ApplyMsg(TuiMsgTypeChar('R'), Fx);
     CheckEqual('Xhello RQworldY', Sess.EditorContent, 'ctrl+left moves by word');
     { Ctrl+Delete 前向删词：'Xhello QRworldY' 行首删到 'world' 词首 }
     Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
@@ -3070,7 +3071,7 @@ begin
   CheckTrue(Pos('▍', R) = 0, 'cursor off when disabled');
   { 新内容指示：fixed 视口 + 新行到达 → ▼ N new }
   Sess.AnimationsEnabled := True;
-  Sess.ApplyAction(taScrollTop, 0, '', Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taScrollTop), Fx);
   Sess.NowSeconds := 0;
   Sess.Render(B);
   L := Default(TAnsiLineArray);
@@ -3080,7 +3081,7 @@ begin
   Sess.Render(B);
   CheckTrue(Pos('▼ 1 new', RowAsString(B, 0)) > 0, 'unseen indicator');
   { 回底 → 指示消失，增量消费 }
-  Sess.ApplyAction(taScrollBottom, 0, '', Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taScrollBottom), Fx);
   Sess.Render(B);
   CheckTrue(Pos('▼', RowAsString(B, 0)) = 0, 'indicator gone when follow');
   B.Free;
@@ -3137,14 +3138,14 @@ begin
   { 容器模式：快捷键提示并入状态行（RenderHint 容器模式折叠） }
   CheckTrue(Pos('Enter', RowAsString(B, 23)) > 0, 'hint merged in status row');
   { 输入 '/' → 分组列表弹出层盖 scrollback 底部（提示 24/组头 23/命令 22 起） }
-  Sess.ApplyAction(taTypeChar, 0, '/', Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('/'), Fx);
   Sess.Render(B);
   CheckTrue(Pos('resume', RowAsString(B, 27)) > 0, 'overlay lists commands');
   CheckTrue(Pos('/', RowAsString(B, 26)) = 0, 'group header row (no slash)');
   CheckTrue(Pos('Esc', RowAsString(B, 28)) > 0, 'overlay hint row');
   CheckTrue(Pos('❯', RowAsString(B, 22)) > 0, 'composer input preserved');
   { fuzzy 过滤：h → 只剩 /help }
-  Sess.ApplyAction(taTypeChar, 0, 'h', Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('h'), Fx);
   Sess.Render(B);
   CheckTrue(Pos('help', RowAsString(B, 27)) > 0, 'filter h matches help');
   CheckTrue(Pos('quit', RowAsString(B, 27)) = 0, 'filter h excludes quit');
@@ -3175,7 +3176,7 @@ begin
   CheckTrue(Pos('Enter', RowAsString(B, 8)) = 0, 'no hint row on narrow');
   CheckTrue(Pos('❯', RowAsString(B, 9)) > 0, 'composer merged row 9');
   { slash 弹出：short 档（scrollback 高 9 ≥ 3）提示行 + 组列表截断显示 }
-  Sess.ApplyAction(taTypeChar, 0, '/', Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('/'), Fx);
   Sess.Render(B);
   CheckTrue(Pos('Esc', RowAsString(B, 8)) > 0, 'slash hint on narrow');
   CheckTrue(Pos('resume', RowAsString(B, 7)) > 0, 'slash overlay works on narrow');
@@ -3223,7 +3224,7 @@ begin
   CheckTrue(Pos('hello tui', RowAsString(B, 1)) > 0, 'narrow: full main column');
   B.Free;
   { /panels 关闭 → wide 屏仍无面板 }
-  Sess.ApplyAction(taTogglePanels, 0, '', Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taTogglePanels), Fx);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('Budget', RowAsString(B, 1)) = 0, 'panels off hides side');
@@ -3261,7 +3262,7 @@ begin
   CheckTrue(Pos('more', RowAsString(B, 9)) > 0, 'fold summary row 9');
   CheckTrue(Pos('r10', RowAsString(B, 10)) = 0, 'tail rows hidden');
   { 展开视口首行块 }
-  Sess.ApplyAction(taScrollTop, 0, '', Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taScrollTop), Fx);
   Sess.Render(B);
   CheckTrue(Sess.ToggleFoldAtRow0, 'toggle first block');
   Sess.Render(B);
@@ -3328,7 +3329,7 @@ begin
   LFound := -1;
   for LJ := 0 to 60 do
   begin
-    Sess.ApplyAction(taScrollToRow, LJ, '', Fx);
+    Sess.ApplyMsg(TuiMsgScrollToRow(LJ), Fx);
     LS := 0;
     while (LS < 8) and Sess.ScrollStreamActive do
     begin
@@ -3350,7 +3351,7 @@ begin
   CheckTrue((Pos('BRAVO-12', AllAsString(B)) > 0) <> LBefore,
     'row0 block fold state flipped');
   { 第一个根没被误折：滚回顶部，其 40 行正文仍在 }
-  Sess.ApplyAction(taScrollToRow, -1, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollToRow(-1), Fx);
   LS := 0;
   while (LS < 8) and Sess.ScrollStreamActive do
   begin
@@ -3425,11 +3426,11 @@ var
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
-  Sess.ApplyAction(taTypeChar, 0, 'a', Fx);
-  Sess.ApplyAction(taTypeChar, 0, 'b', Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('a'), Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('b'), Fx);
   { Shift+Enter → 换行（editor 消费，不触发发送） }
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, [kmShift]).Key, Fx);
-  Sess.ApplyAction(taTypeChar, 0, 'c', Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('c'), Fx);
   CheckEqual('ab' + LineEnding + 'c', Sess.EditorContent, 'multiline content');
   { Enter（无修饰）→ 发送完整多行文本 }
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
@@ -3448,8 +3449,8 @@ var
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
-  Sess.ApplyAction(taTypeChar, 0, 'x', Fx);
-  Sess.ApplyAction(taTypeChar, 0, 'y', Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('x'), Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('y'), Fx);
   CheckEqual('xy', Sess.EditorContent, 'typed xy');
   { Ctrl+Z → undo }
   Sess.ApplyEvent(KeyCharEvent(Ord('z'), [kmCtrl]).Key, Fx);
@@ -3461,7 +3462,7 @@ begin
   CheckEqual('x', Sess.EditorContent, 'redo x');
   { Ctrl+A 全选 + 输入覆盖选区 }
   Sess.ApplyEvent(KeyCharEvent(Ord('a'), [kmCtrl]).Key, Fx);
-  Sess.ApplyAction(taTypeChar, 0, 'z', Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('z'), Fx);
   CheckEqual('z', Sess.EditorContent, 'select-all overwrite');
   Sess.Free;
 end;
@@ -3481,9 +3482,9 @@ begin
   Sess.Render(B);
   CheckTrue(Pos('❯', RowAsString(B, 22)) > 0, 'single-line input row 22');
   { 两行输入 → 输入区变 2 行（28 状态 / 29 底边保持，顶边/输入上移） }
-  Sess.ApplyAction(taTypeChar, 0, 'a', Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('a'), Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, [kmShift]).Key, Fx);
-  Sess.ApplyAction(taTypeChar, 0, 'b', Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('b'), Fx);
   Sess.Render(B);
   CheckTrue(Pos('a', RowAsString(B, 21)) > 0, 'line1 at 21');
   CheckTrue(Pos('b', RowAsString(B, 22)) > 0, 'line2 at 22');
@@ -3502,7 +3503,7 @@ var
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
-  Sess.ApplyAction(taTypeChar, 0, 'ls', Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('ls'), Fx);
   N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual(1, N, 'enter effect');
   CheckTrue(Fx[0].Kind = efRunRequest, 'run request');
@@ -3535,7 +3536,7 @@ var
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
-  Sess.ApplyAction(taScrollBy, 5, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollBy(5), Fx);
   CheckTrue(Sess.State.View.Mode = smFixed, 'now fixed');
   Sess.ApplyEvent(KeyCodeEvent(kcEnd, [kmCtrl]).Key, Fx);
   CheckTrue(Sess.State.View.Mode = smFollow, 'ctrl+end -> follow');
@@ -3553,7 +3554,7 @@ begin
   Sess := TuiSession.Create(Th);
   { 刀 20：滚动进流分帧——动作间推进模拟真实时序（同刻连发 = 合并流，
     反向清零，对齐 grok-build mouse.rs）}
-  Sess.ApplyAction(taScrollBy, 5, '', Fx);
+  Sess.ApplyMsg(TuiMsgScrollBy(5), Fx);
   Sess.AdvanceScrollStream(1.0);
   Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
   Sess.AdvanceScrollStream(1.0);
@@ -3562,7 +3563,7 @@ begin
   Sess.AdvanceScrollStream(1.0);
   CheckTrue(Sess.State.View.Offset = 5, 'down scrolls one line');
   { 有内容时 ↑↓ 属于编辑器（多行光标），不滚动 }
-  Sess.ApplyAction(taTypeChar, 0, 'abc', Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('abc'), Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
   Sess.AdvanceScrollStream(1.0);
   CheckTrue(Sess.State.View.Offset = 5, 'typed: up stays (editor owns)');
@@ -3581,17 +3582,17 @@ begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
   try
-    Sess.ApplyAction(taTypeChar, 0, 'aa', Fx);
+    Sess.ApplyMsg(TuiMsgTypeChar('aa'), Fx);
     Sess.ApplyEvent(KeyCodeEvent(kcEnter, [kmShift]).Key, Fx);  { 换行 }
-    Sess.ApplyAction(taTypeChar, 0, 'bb', Fx);
+    Sess.ApplyMsg(TuiMsgTypeChar('bb'), Fx);
     CheckEqual('aa'#10'bb', Sess.EditorContent, 'shift+enter builds two lines');
     { ↑ → 光标回上一行 → 键入 X 落在第一行 }
     Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
-    Sess.ApplyAction(taTypeChar, 0, 'X', Fx);
+    Sess.ApplyMsg(TuiMsgTypeChar('X'), Fx);
     CheckEqual('aaX'#10'bb', Sess.EditorContent, 'up moves caret to line 1');
     { ↓ → 光标回末行 → 键入 Y 落在第二行 }
     Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
-    Sess.ApplyAction(taTypeChar, 0, 'Y', Fx);
+    Sess.ApplyMsg(TuiMsgTypeChar('Y'), Fx);
     CheckEqual('aaX'#10'bbY', Sess.EditorContent, 'down moves caret to line 2');
   finally
     Sess.Free;
@@ -3636,7 +3637,7 @@ var
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
-  Sess.ApplyAction(taTypeChar, 0, '/', Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('/'), Fx);
   CheckTrue(Sess.State.Composer.SlashMode, 'slash on');
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   CheckFalse(Sess.State.Composer.SlashMode, 'slash off');
@@ -4991,7 +4992,7 @@ begin
   CheckTrue(Sess.ModalOpenRoot('u1'), 'nodiff u1 opens');
   CheckEqual(6, Sess.ModalActCount, 'nodiff count 6');
   { 无失败双根 → diff 仅 count=7 可达（D2 尾部连续隐藏）——直调开 picker（同 ③ 范式） }
-  Sess.ApplyAction(taModalAction, kModalActDiff, '', Fx);
+  Sess.ApplyMsg(TuiMsgModalAction(kModalActDiff), Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual(1, Sess.ModalDiffItemCount, 'nodiff one keep');
   ST := Sess.ModalDiffStatsGetter;
@@ -5018,7 +5019,7 @@ begin
   CheckTrue(Sess.ModalOpenRoot('u1'), 'duo u1 opens');
   CheckEqual(6, Sess.ModalActCount, 'duo count 6');
   { 双空无失败 → diff UI 不可达（count=6）——直调开 picker }
-  Sess.ApplyAction(taModalAction, kModalActDiff, '', Fx);
+  Sess.ApplyMsg(TuiMsgModalAction(kModalActDiff), Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual(0, Sess.ModalDiffItemCount, 'duo empty items');
   Sess.Render(B);
@@ -5035,7 +5036,7 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Sess.ModalOpenRoot('u1'), 'single opens');
-  Sess.ApplyAction(taModalAction, kModalActDiff, '', Fx);
+  Sess.ApplyMsg(TuiMsgModalAction(kModalActDiff), Fx);
   CheckTrue(Sess.State.Modal.DiffOpen, 'single diff opens');
   CheckEqual(0, Sess.ModalDiffCandidateCount, 'single root zero candidates');
   Sess.Render(B);
@@ -5288,7 +5289,7 @@ begin
   Sess.Render(B);
   CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens');
   Fx[0].Kind := efNone;
-  Sess.ApplyAction(taModalAction, kModalActCopy, '', Fx);
+  Sess.ApplyMsg(TuiMsgModalAction(kModalActCopy), Fx);
   CheckEqual(1, System.Length(Cap.Texts), 'modal copy emitted');
   CheckEqual(Sess.ModalCopyPayload, Cap.Texts[0], 'modal copy sink payload');
   Sess.Free;
@@ -5891,7 +5892,7 @@ begin
   Sess.Render(B);
   CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens');
   Fx[0].Kind := efNone;
-  Sess.ApplyAction(taModalAction, kModalActCopy, '', Fx);
+  Sess.ApplyMsg(TuiMsgModalAction(kModalActCopy), Fx);
   CheckEqual(0, System.Length(Cap.Texts), 'over-cap emits nothing');
   CheckEqual('已取消：超 100000 字节上限', Sess.CopyHint,
     'cap-cancel hint visible');
@@ -6135,7 +6136,7 @@ begin
   CheckTrue(Pos('◇ mermaid', LJoined) > 0, 'auto shows affordance row');
   CheckTrue(Sess.RenderMermaidMode = rmAuto, 'default mode auto');
   { /mermaid 无参 → off：reducer 状态 + effect 载荷 }
-  N := Sess.ApplyAction(taSlashCommand, 0, '/mermaid', Fx);
+  N := Sess.ApplyMsg(TuiMsgSlashCommand('/mermaid'), Fx);
   CheckTrue(N = 1, 'one effect');
   CheckTrue(Fx[0].Kind = efMermaidSetting, 'effect is mermaid setting');
   CheckEqual('off', Fx[0].Payload, 'toggle payload off');
@@ -6156,7 +6157,7 @@ begin
   Sess.ApplyMouse(mkUp, mbLeft, 15, 9, 0);
   CheckEqual('', Sess.MermaidCopyPayload, 'off click no hit');
   { 再 /mermaid 无参 → auto：恢复 }
-  N := Sess.ApplyAction(taSlashCommand, 0, '/mermaid', Fx);
+  N := Sess.ApplyMsg(TuiMsgSlashCommand('/mermaid'), Fx);
   CheckEqual('auto', Fx[0].Payload, 'toggle payload auto');
   CheckTrue(Sess.RenderMermaidMode = rmAuto, 'mode auto after toggle');
   Sess.ApplyRenderMermaid(Fx[0].Payload);
@@ -6172,13 +6173,13 @@ begin
   CheckEqual('graph TD'#10'  A --> B'#10, Sess.MermaidCopyPayload,
     'auto click hits again');
   { 带参三值：off / on（≡auto 显示）/ 非法 → auto }
-  N := Sess.ApplyAction(taSlashCommand, 0, '/mermaid off', Fx);
+  N := Sess.ApplyMsg(TuiMsgSlashCommand('/mermaid off'), Fx);
   CheckEqual('off', Fx[0].Payload, 'explicit off');
   CheckTrue(Sess.RenderMermaidMode = rmOff, 'explicit off mode');
-  N := Sess.ApplyAction(taSlashCommand, 0, '/mermaid on', Fx);
+  N := Sess.ApplyMsg(TuiMsgSlashCommand('/mermaid on'), Fx);
   CheckEqual('on', Fx[0].Payload, 'explicit on');
   CheckTrue(Sess.RenderMermaidMode = rmOn, 'explicit on mode');
-  N := Sess.ApplyAction(taSlashCommand, 0, '/mermaid yes', Fx);
+  N := Sess.ApplyMsg(TuiMsgSlashCommand('/mermaid yes'), Fx);
   CheckEqual('auto', Fx[0].Payload, 'invalid -> auto');
   CheckTrue(Sess.RenderMermaidMode = rmAuto, 'invalid mode auto');
   Sess.Free;
@@ -6199,35 +6200,35 @@ begin
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   try
     { 无参循环：builtin → off }
-    N := Sess.ApplyAction(taSlashCommand, 0, '/status', Fx);
+    N := Sess.ApplyMsg(TuiMsgSlashCommand('/status'), Fx);
     CheckTrue(N = 1, 'one effect');
     CheckTrue(Fx[0].Kind = efStatusNote, 'effect is status note');
     CheckTrue(Sess.StatusLineMode = slmOff, 'toggle -> off');
     CheckTrue(Pos('off', Fx[0].Payload) > 0, 'note says off');
     { 再无参：off → builtin；段集保持未设置（渲染层默认全套兜底） }
-    N := Sess.ApplyAction(taSlashCommand, 0, '/status', Fx);
+    N := Sess.ApplyMsg(TuiMsgSlashCommand('/status'), Fx);
     CheckTrue(Sess.StatusLineMode = slmBuiltin, 'toggle back -> builtin');
     CheckEqual(Int64(0), Int64(System.Length(Sess.StatusLineItems)),
       'unset items stay empty (renderer full-set fallback)');
     CheckTrue(Pos('status', Fx[0].Payload) > 0, 'note names mode');
     { 显式 off / on }
-    Sess.ApplyAction(taSlashCommand, 0, '/status off', Fx);
+    Sess.ApplyMsg(TuiMsgSlashCommand('/status off'), Fx);
     CheckTrue(Sess.StatusLineMode = slmOff, 'explicit off');
-    Sess.ApplyAction(taSlashCommand, 0, '/status on', Fx);
+    Sess.ApplyMsg(TuiMsgSlashCommand('/status on'), Fx);
     CheckTrue(Sess.StatusLineMode = slmBuiltin, 'explicit on');
     { 段集显式：宽容解析 + 非法段跳过 }
-    Sess.ApplyAction(taSlashCommand, 0, '/status cwd,budget', Fx);
+    Sess.ApplyMsg(TuiMsgSlashCommand('/status cwd,budget'), Fx);
     CheckTrue(Sess.StatusLineMode = slmBuiltin, 'items arg -> builtin');
     CheckEqual(Int64(2), Int64(System.Length(Sess.StatusLineItems)),
       'two segments');
     CheckTrue(Sess.StatusLineItems[0] = slCwd, 'first cwd');
     CheckTrue(Sess.StatusLineItems[1] = slBudget, 'second budget');
-    Sess.ApplyAction(taSlashCommand, 0, '/status cwd,bogus,timer', Fx);
+    Sess.ApplyMsg(TuiMsgSlashCommand('/status cwd,bogus,timer'), Fx);
     CheckEqual(Int64(2), Int64(System.Length(Sess.StatusLineItems)),
       'unknown skipped');
     CheckTrue(Sess.StatusLineItems[1] = slTimer, 'lenient keeps timer');
     { 全未知：保持现段集 + 提示带合法名单 }
-    Sess.ApplyAction(taSlashCommand, 0, '/status bogus1,bogus2', Fx);
+    Sess.ApplyMsg(TuiMsgSlashCommand('/status bogus1,bogus2'), Fx);
     CheckEqual(Int64(2), Int64(System.Length(Sess.StatusLineItems)),
       'all-unknown keeps items');
     CheckTrue(Pos('state', Fx[0].Payload) > 0, 'hint lists valid names');
@@ -6264,11 +6265,11 @@ begin
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   try
     { /status command token 合法（reducer 唯一真源，K102 范式） }
-    Sess.ApplyAction(taSlashCommand, 0, '/status command', Fx);
+    Sess.ApplyMsg(TuiMsgSlashCommand('/status command'), Fx);
     CheckTrue(Sess.StatusLineMode = slmBuiltin, 'items -> builtin');
     CheckEqual(1, System.Length(Sess.StatusLineItems), '/status command items');
     CheckTrue(Sess.StatusLineItems[0] = slCommand, 'single command');
-    Sess.ApplyAction(taSlashCommand, 0, '/status state,command', Fx);
+    Sess.ApplyMsg(TuiMsgSlashCommand('/status state,command'), Fx);
     CheckEqual(2, System.Length(Sess.StatusLineItems), 'two segs');
     CheckTrue(Sess.StatusLineItems[1] = slCommand, 'second command');
     { 渲染段：CommandSeg 空跳过，非空即现，顺序保持 }
@@ -6732,7 +6733,7 @@ begin
   { 模态拷贝：剪贴板 IO 无出队（此前不置 Result，未定义计数） }
   Sess := MakeTreeSession;
   CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opened');
-  N := Sess.ApplyAction(taModalAction, kModalActCopy, '', Fx);
+  N := Sess.ApplyMsg(TuiMsgModalAction(kModalActCopy), Fx);
   CheckEqual(0, N, 'modal copy reports zero effects');
   Sess.Free;
 end;
@@ -6756,8 +6757,8 @@ begin
   LT[2].Status := 'completed'; LT[2].Content := 'third'; LT[2].Priority := 'medium';
   Sess.UpdateTodo(LT);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
   CheckTrue(Sess.State.Subview = svTodo, 'in todo subview');
   { 初选首行 }
   CheckEqual(0, Sess.TodoSel, 'initial selection first');
@@ -6790,9 +6791,9 @@ begin
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   Sess.SetSnapshot(MakeSnap('hello tui'));
   Sess.UpdateTodo(LT);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
-  Sess.ApplyAction(taTypeChar, 0, 'x', Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('x'), Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   CheckEqual(0, Sess.TodoSel, 'non-empty composer keeps selection');
   Sess.Free;
@@ -6800,8 +6801,8 @@ begin
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   Sess.SetSnapshot(MakeSnap('hello tui'));
   Sess.UpdateTodo(LT);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
   CheckEqual(2, Sess.TodoSel, 'at last before shrink');
   System.SetLength(LT, 1);
@@ -6815,8 +6816,8 @@ begin
   LT[0].Status := 'completed'; LT[0].Content := 'a'; LT[0].Priority := 'medium';
   LT[1].Status := 'cancelled'; LT[1].Content := 'b'; LT[1].Priority := 'medium';
   Sess.UpdateTodo(LT);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
@@ -6836,8 +6837,8 @@ begin
     LT[I].Priority := 'medium';
   end;
   Sess.UpdateTodo(LT);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
-  Sess.ApplyAction(taSubviewNext, 0, '', Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
+  Sess.ApplyMsg(TuiMsgSimple(taSubviewNext), Fx);
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
@@ -7644,6 +7645,338 @@ begin
   CheckEqual('2 个匹配', GlobalSearchPhaseText(S), 'done-count text');
 end;
 
+{ U1：Run 取数装配——空 home 索引未命中，回退 Fallback 全量扫召回
+  （Run 内首个 GlobalSearchFetchIds 调用点，空 home 即回退分支） }
+procedure TestGlobalSearchRunFallback;
+var
+  S: TGlobalSearchState;
+  Msgs: array of string;
+  Ctl: TNodeModalCtl;
+  St: TGlobalSearchState;
+begin
+  System.SetLength(Msgs, 4);
+  Msgs[0] := 'fix build error';
+  Msgs[1] := 'BUILD passed';
+  Msgs[2] := 'unrelated note';
+  Msgs[3] := 'rebuild cache';
+  S := GlobalSearchInit;
+  GlobalSearchSetQuery(S, 'build');
+  CheckTrue(S.Phase = gsLoading, 'run precondition loading');
+  GlobalSearchRun(S, '', '', Msgs);
+  CheckTrue(S.Phase = gsDone, 'run lands done');
+  CheckEqual('build', S.Query, 'run keeps query');
+  CheckEqual(3, System.Length(S.Hits), 'run fallback hits 3');
+  CheckEqual(0, S.Hits[0], 'run hit 0');
+  CheckEqual(1, S.Hits[1], 'run hit 1 case-insensitive');
+  CheckEqual(3, S.Hits[2], 'run hit 3 substring');
+  { 薄包装同路：ctl RunQuery 空 home 亦回退召回 }
+  Ctl := TNodeModalCtl.Create(nil, nil, nil, nil,
+    TuiThemeBuild(ttGrokNight), nil, nil, nil, nil, nil, nil, nil, nil, nil);
+  try
+    Ctl.GlobalSearchOpen('build');
+    Ctl.GlobalSearchRunQuery('', '', Msgs);
+    St := Ctl.GlobalSearchState;
+    CheckTrue(St.Phase = gsDone, 'ctl run lands done');
+    CheckEqual(3, System.Length(St.Hits), 'ctl run fallback hits 3');
+  finally
+    Ctl.Free;
+  end;
+end;
+
+{ U1：Run 空/白查询 no-op（保持 gsEmpty，不进取数） }
+procedure TestGlobalSearchRunEmptyNoop;
+var
+  S: TGlobalSearchState;
+  Msgs: array of string;
+begin
+  System.SetLength(Msgs, 1);
+  Msgs[0] := 'hello';
+  S := GlobalSearchInit;
+  GlobalSearchSetQuery(S, '');
+  GlobalSearchRun(S, '', '', Msgs);
+  CheckTrue(S.Phase = gsEmpty, 'empty run stays empty');
+  CheckEqual(0, System.Length(S.Hits), 'empty run zero hits');
+  S := GlobalSearchInit;
+  GlobalSearchSetQuery(S, '   ');
+  GlobalSearchRun(S, '', '', Msgs);
+  CheckTrue(S.Phase = gsEmpty, 'blank run stays empty');
+  CheckEqual(0, System.Length(S.Hits), 'blank run zero hits');
+end;
+
+{ U1：JumpToSel 越界/空态 no-op（零 effect，不崩；会话→树映射未立前
+  树外命中诚实 no-op，见 U1-search.md） }
+procedure TestGlobalSearchJumpNoop;
+var
+  Ctl: TNodeModalCtl;
+  Fx: array[0..3] of TTuiEffect;
+  Ids: array of Integer;
+begin
+  Ctl := TNodeModalCtl.Create(nil, nil, nil, nil,
+    TuiThemeBuild(ttGrokNight), nil, nil, nil, nil, nil, nil, nil, nil, nil);
+  try
+    Fx[0].Kind := efNone;
+    Ctl.GlobalSearchJumpToSel(Fx);
+    CheckTrue(Fx[0].Kind = efNone, 'empty jumps no-op');
+    Ctl.GlobalSearchOpen('build');
+    Fx[0].Kind := efNone;
+    Ctl.GlobalSearchJumpToSel(Fx);
+    CheckTrue(Fx[0].Kind = efNone, 'loading jumps no-op');
+    System.SetLength(Ids, 0);
+    Ctl.GlobalSearchFinish(Ids);
+    Fx[0].Kind := efNone;
+    Ctl.GlobalSearchJumpToSel(Fx);
+    CheckTrue(Fx[0].Kind = efNone, 'done-empty jumps no-op');
+    System.SetLength(Ids, 1);
+    Ids[0] := 9999;
+    Ctl.GlobalSearchFinish(Ids);
+    Fx[0].Kind := efNone;
+    Ctl.GlobalSearchJumpToSel(Fx);
+    CheckTrue(Fx[0].Kind = efNone, 'out-of-node jumps no-op');
+  finally
+    Ctl.Free;
+  end;
+end;
+
+{ U1 生产闭环 a：session.ApplyEvent 送 Ctrl+G → Open+即时 Run（树派生回退召回）。 }
+procedure TestGlobalSearchKeyRouteCtrlG;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
+  CheckEqual('bash', Sess.EditorContent, 'query in composer before ctrl+g');
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('g'), [kmCtrl]).Key, Fx);
+  CheckEqual(0, N, 'ctrl+g run is pure state zero effect');
+  CheckEqual('bash', Sess.EditorContent, 'run keeps composer text');
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens after run');
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('个匹配', AllText(B)) > 0, 'run lands done with fallback hits');
+  Sess.Free;
+  B.Free;
+end;
+
+{ U1 生产闭环 b：Ctrl+G 后 ↓ 移选 + Enter 经 JumpToSel 跳树内命中（纯状态滚动）。 }
+procedure TestGlobalSearchKeyRouteMoveJump;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  S: TSessionSnapshot;
+  A: array of TMessage;
+begin
+  System.SetLength(A, 3);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  System.SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart('hello alpha');
+  A[1].Id := 'u2'; A[1].Role := mrUser;
+  System.SetLength(A[1].Parts, 1); A[1].Parts[0] := MakeTextPart('hello beta');
+  A[2].Id := 'u3'; A[2].Role := mrUser;
+  System.SetLength(A[2].Parts, 1); A[2].Parts[0] := MakeTextPart('done');
+  S := Default(TSessionSnapshot);
+  S.Messages := A;
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('e'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('l'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('l'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('o'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('g'), [kmCtrl]).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual('hello', Sess.EditorContent, 'move keeps composer text');
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  Sess.AdvanceScrollStream(1.0);
+  CheckTrue(Sess.State.View.Mode = smFixed, 'jump leaves follow');
+  CheckEqual(1, Sess.State.View.Offset, 'move down selects second hit row 1');
+  Sess.Free;
+  B.Free;
+end;
+
+{ U1 生产闭环 c：RenderOverlay 搜索态含 PhaseText；窄窗截断不越界。 }
+procedure TestGlobalSearchKeyRouteRender;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('g'), [kmCtrl]).Key, Fx);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens for overlay');
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 20), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('个匹配', AllText(B)) > 0, 'narrow overlay keeps phase text');
+  CheckTrue(Pos('#2', AllText(B)) > 0, 'first visible hit suffix shown');
+  Sess.Free;
+  B.Free;
+end;
+
+{ U1 生产闭环 d：Esc 关搜索（空 composer 直达）+ 空查询 Ctrl+G 保持空态。 }
+procedure TestGlobalSearchKeyRouteEscClose;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('g'), [kmCtrl]).Key, Fx);
+  Sess.ClearComposer;
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens after close');
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('个匹配', AllText(B)) = 0, 'esc closes search overlay');
+  CheckTrue(Pos('搜索中', AllText(B)) = 0, 'closed shows no loading text');
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual('', Sess.State.Modal.Root, 'esc closes modal');
+  Sess.ApplyEvent(KeyCharEvent(Ord('g'), [kmCtrl]).Key, Fx);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal reopens on empty query');
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('个匹配', AllText(B)) = 0, 'empty query stays empty');
+  Sess.Free;
+  B.Free;
+end;
+
+{ U1 生产闭环 e：工作区键透传——SetWorkRoot 注入 keyroute 后 Ctrl+G 仍闭环
+  （索引缺席回退召回；非空键直达 FetchIds，空索引回退，不断言索引命中）。 }
+procedure TestGlobalSearchKeyRouteWorkspaceKey;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Sess := MakeTreeSession;
+  Sess.SetSessionHome('/tmp/gs-home-probe-absent');
+  Sess.SetWorkRoot('/tmp/gs-ws-probe-absent');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('g'), [kmCtrl]).Key, Fx);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens with workspace key set');
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('个匹配', AllText(B)) > 0, 'workspace key still lands done via fallback');
+  Sess.Free;
+  B.Free;
+end;
+
+{ settings modal 装配（HelpRows 真实消费）：Ctrl+, 开后渲染含外观行；
+  Esc 关后行消失；与搜索态正交共存。 }
+procedure TestSettingsModalOpenRender;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  { launch 播种同源：生产由 LaunchTui 调 EnsureDefaultSettings，门测显式播种 }
+  EnsureDefaultSettings;
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  N := Sess.ApplyEvent(KeyCharEvent(Ord(','), [kmCtrl]).Key, Fx);
+  CheckEqual(0, N, 'ctrl+, toggle emits no effect');
+  { U1 同路：先开展示态后开模态，行只在 RenderOverlay 被调时可见 }
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens for settings overlay');
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('[外观]', AllText(B)) > 0, 'settings open renders category row');
+  CheckTrue(Pos('tui.theme', AllText(B)) > 0, 'settings open renders key row');
+  Sess.Free;
+  B.Free;
+end;
+
+procedure TestSettingsModalEscClose;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  EnsureDefaultSettings;
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyEvent(KeyCharEvent(Ord(','), [kmCtrl]).Key, Fx);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens for esc close');
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('tui.theme', AllText(B)) > 0, 'settings rows visible before esc');
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('tui.theme', AllText(B)) = 0, 'esc closes settings rows');
+  CheckTrue(Pos('[外观]', AllText(B)) = 0, 'esc closes category rows');
+  { 首按 Esc 关模态（上游 KeyNodeModal 内层优先），再按关 settings 态；
+    重开模态验 settings 态已关而非仅随模态隐藏 }
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal reopens after double esc');
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('tui.theme', AllText(B)) = 0, 'settings state closed not hidden');
+  Sess.Free;
+  B.Free;
+end;
+
+procedure TestSettingsModalOrthogonalSearch;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  EnsureDefaultSettings;
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('g'), [kmCtrl]).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord(','), [kmCtrl]).Key, Fx);
+  CheckTrue(Sess.ModalOpenRoot('u1'), 'modal opens with both overlays');
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('个匹配', AllText(B)) > 0, 'search row coexists');
+  CheckTrue(Pos('tui.theme', AllText(B)) > 0, 'settings rows coexist');
+  Sess.Free;
+  B.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -7806,6 +8139,17 @@ begin
   T.Test('global-search-recall-fallback (T9)', @TestGlobalSearchRecallFallback);
   T.Test('global-search-statemachine (T9)', @TestGlobalSearchStateMachine);
   T.Test('subagent-tri-state (T9/F7)', @TestSubagentTriState);
+  T.Test('global-search-run-fallback (U1)', @TestGlobalSearchRunFallback);
+  T.Test('global-search-run-empty-noop (U1)', @TestGlobalSearchRunEmptyNoop);
+  T.Test('global-search-jump-noop (U1)', @TestGlobalSearchJumpNoop);
+  T.Test('global-search-keyroute-ctrlg (U1)', @TestGlobalSearchKeyRouteCtrlG);
+  T.Test('global-search-keyroute-move-jump (U1)', @TestGlobalSearchKeyRouteMoveJump);
+  T.Test('global-search-keyroute-render (U1)', @TestGlobalSearchKeyRouteRender);
+  T.Test('global-search-keyroute-esc-close (U1)', @TestGlobalSearchKeyRouteEscClose);
+  T.Test('global-search-keyroute-workspace-key (U1)', @TestGlobalSearchKeyRouteWorkspaceKey);
+  T.Test('settings-modal-open-render', @TestSettingsModalOpenRender);
+  T.Test('settings-modal-esc-close', @TestSettingsModalEscClose);
+  T.Test('settings-modal-orthogonal-search', @TestSettingsModalOrthogonalSearch);
 
   if not T.Run then
     Halt(1);
