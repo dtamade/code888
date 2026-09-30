@@ -651,10 +651,11 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - **启动消毒纯面**（`code888.tui.loop.services` 只增）：`LoopFilterStartupTypeahead`
   （首个 Esc 起至尾全计丢弃，无 Esc 即 0）+ `LoopIsNoiseSeq`（噪声小表
   `ESC[M`/`ESC[<`/XTWINOPS `t`；合法 SGR `…m` 永不误判）。
-  `loop.pas` 未接调用——core `TApp.Run` 链首帧前无输入排空公开面，
-  硬接为空转语句；后刀需 core 侧开排空钩子（签名不变直接调用）。
+  生产接线：`loop.pas` `evKey` 首键窗幽灵 Esc 吞键（1500ms 窗 + 模态/confirm/补全/review/改名/移动全关才吞，
+  记因走 resize 同道）+ `evPaste` 窗内噪声前缀剥离（`LoopStartupPasteFiltered`）。
+  后刀 core 侧排空钩子仍为可选增强（签名不变直接调用）。
 - 门测：`test_mermaid` +2（offload/超时档单调/拒绝与 LimitsOk 一致）；
-  `test_loop` +2（幽灵丢弃长度 + 噪声 4 真 4 假）。
+  `test_loop` 57/0/0（含启动窗幽灵吞键 + 粘贴消毒 + resize 合并 + mermaid 封顶集成项）。
 
 ## 28. U6 终端 doctor 与 U4 设置注册表（2026-09-30 落地；§27 后追加，只增不改旧节）
 
@@ -670,7 +671,8 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   `TuiTermDoctorDiagnose(ACaps, ATmux, ASsh)`（分级：tmux+DCS 缺失 >
   SSH+OSC 受限 > 16/未知颜色钳制 > tmux+传统键鼠；256 档视为可用不报；
   直连全能力即 none）+ `TuiTermDoctorFixable`（非 none 即 true，none 必 false
-  = 不碰 live 契约）+ `TuiTermRestoreSeq`（经 core `tui.ansi` +
+  = 不碰 live 契约）+ `TuiTermDoctorFixCommands`（每 issue 一条 tmux 命令文本面，
+  dry-run 只回文本不写文件；none 回空数组）+ `TuiTermRestoreSeq`（经 core `tui.ansi` +
   `TBufStringBuilder` 组装，零裸 ESC）。4 issue ↔ 4 项 tmux 持久配置
   （allow-passthrough/真彩/mouse/set-clipboard）；本刀 dry-run 交付，
   写持久配置须作者确认；cli doctor 仍只做 env 自检，终端面由本节补。
@@ -680,7 +682,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   `SettingsRegister/Unregister/Lookup/OrderedAll`（重名/空键拒绝回 False，
   Category,Key 稳定顺序）+ `SettingsUndocumentedCount`（文档联动门单源）。
   `check-modules.sh` feature 行 + `tui-allowlist.md` 已同步；既有 config 键零变。
-- 门测：`test_terminal` +2（分级矩阵 6 腿 + fix 干跑/恢复三标记）；
+- 门测：`test_terminal` 12/0/0（分级矩阵 + fix 干跑/恢复三标记 + `FixCommands` 对等/空数组 + `Guard.Leave` 归档/未进无归档）；
   `test_slash` +2（注册/重名/空键/分类顺序/注销 + 文档联动一正一反；
   settings 测 slash 文件系注册表模式同源，注释已写；15 内置 slash 不动）。
 
@@ -718,8 +720,8 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 ## 30. 接线补刀（2026-09-30 落地；§29 后追加，只增不改旧节）
 
-> 评审要求生产路径零死代码：U1–U8 纯面须有 src 内真实调用方。本节冻结四处补线语义；
-> 旧节判据不变，行为变化仅下述两处，其余同值替换。
+> 评审要求生产路径零死代码：U1–U8 纯面须有 src 内真实调用方。本节冻结二处补线语义；
+> 旧节判据不变，行为变化仅下述两处，其余同值替换（其余接线语义见 §27–§29）。
 
 - **搜索工作区键透传**（`session.keyroute` 只增字段 + setter）：`FWorkspaceKey` 经
   `SetWorkspaceKey` 由会话 `SetWorkRoot` 转调注入；`KeyGlobalSearch` 取数改传
