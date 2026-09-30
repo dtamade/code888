@@ -1,11 +1,14 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `3b45337`，2026-09-30；最近 50 条），重新生成：
+> 本文件为离线快照（HEAD `6ae6dd0`，2026-09-30；最近 50 条），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段）。
 
-## 快照（HEAD 3b45337，2026-09-30）
+## 快照（HEAD 6ae6dd0，2026-09-30）
 
+- 6ae6dd0 2026-09-30 merge(server): land M14 same-port HTTP handoff
+- 3aa690f 2026-09-30 feat(server): same-port HTTP handoff on live daemon (M14)
+- e470e20 2026-09-30 docs(changelog,roadmap,remediation): sync snapshot to 3b45337 + U-series/CONTRACT-sync §8 rows + stale-line closure (E1/E3)
 - 3b45337 2026-09-30 merge(docs): tui CONTRACT U3接线/FixCommands/§30同步 (landing/tui-contract-sync-20260930)
 - 97ff7f4 2026-09-30 docs(tui): CONTRACT同步U3接线/FixCommands/§30二处
 - b73dd15 2026-09-30 feat(tui): land U-series U0-U8 onto main (search/worker/startup/settings/render/doctor)
@@ -53,6 +56,3 @@
 - 092c357 2026-09-29 docs(server): H-D contract one-knife-one-row
 - 64db781 2026-09-29 feat(server): H-D detach orphan counts sink remainder
 - 25d2d2e 2026-09-29 docs(tui,roadmap): 会话层冻结归档+§8升序+快照滚动到合入日
-- bfd9aca 2026-09-28 docs(tui,roadmap): 会话层冻结归档+§8升序+快照滚动到合入日
-- 10d61e1 2026-09-28 docs(server): CONTRACT超长行按刀拆分，一刀一行
-- 24f8f30 2026-09-28 docs(tui): t13u 面板三态与文档漂移收口 —— 判改文档，行为零改动
