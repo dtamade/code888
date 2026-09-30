@@ -108,6 +108,7 @@ end;
 function CaptureChangeSnapshot(const AMgr: IGitManager; const ADir: string): TChangeSnapshot;
 var
   RepoRoot, Scope, Rel: string;
+  ProbeScope: string;
   Repo: IGitRepository;
   Ext: IGitRepositoryExt;
   Opt: TGitDiffOptions;
@@ -135,6 +136,57 @@ begin
   RepoRoot := AMgr.DiscoverRepository(ADir);
   if RepoRoot = '' then
     raise ESessionOpFailed.CreateEx('capture: not a git repository', 'capture');
+  { 与 ResolveProjectKeys 同源守卫：宿主 worktree 暂存下误判时回填自建仓；
+    ADir 自身 gitfile 看目标存在性（悬空直判非仓，有效独立项自成仓）；
+    纯上浮（ADir 下无自建仓）一律按非仓分型，不采纳宿主上浮根。 }
+  if (PathTrimSep(RepoRoot) <> PathTrimSep(ADir)) and
+    IsFile(PathJoin2(PathTrimSep(ADir), '.git')) and
+    (code888.session.project.WorktreeIdentityRoot(PathJoin2(PathTrimSep(ADir), '.git')) = '') then
+    { ADir 自身 gitfile：悬空直判非仓，有效独立项自成仓 }
+    if code888.session.project.GitfileTargetExists(PathJoin2(PathTrimSep(ADir), '.git')) then
+      RepoRoot := PathTrimSep(ADir)
+    else
+      raise ESessionOpFailed.CreateEx('capture: not a git repository', 'capture')
+  else if (PathTrimSep(RepoRoot) <> PathTrimSep(ADir)) and
+    not (DirectoryExists(PathJoin2(PathTrimSep(ADir), '.git')) or
+      IsFile(PathJoin2(PathTrimSep(ADir), '.git'))) and
+    (PathDir(PathTrimSep(ADir)) <> PathTrimSep(RepoRoot)) then
+  begin
+    ProbeScope := PathDir(PathTrimSep(ADir));
+    while ProbeScope <> '' do
+    begin
+      if DirectoryExists(PathJoin2(ProbeScope, '.git')) then
+        Break;
+      if IsFile(PathJoin2(ProbeScope, '.git')) then
+      begin
+        { gitfile 祖先：worktree 归身份根（有效）/悬空（无效）；独立项
+          自成仓；宿主 worktree gitfile 自身不回填。任一有效即停，
+          悬空继续向上找自建仓，找不到才判非仓。 }
+        if code888.session.project.WorktreeIdentityRoot(PathJoin2(ProbeScope, '.git')) <> '' then
+          Break;
+        if code888.session.project.GitfileTargetExists(PathJoin2(ProbeScope, '.git')) then
+          Break;
+      end;
+      if PathDir(ProbeScope) = ProbeScope then
+      begin
+        ProbeScope := '';
+        Break;
+      end;
+      ProbeScope := PathDir(ProbeScope);
+    end;
+    if ProbeScope <> '' then
+    begin
+      if (PathTrimSep(ProbeScope) = PathTrimSep(RepoRoot)) or
+        IsFile(PathJoin2(ProbeScope, '.git')) then
+        { 边界即上浮根（宿主 .git 目录）或任一 gitfile 祖先：不回填，
+          沿用上浮根走宿主仓面；纯暂存的宿主误判到此已无自建仓可回填，
+          按非仓分型 }
+        raise ESessionOpFailed.CreateEx('capture: not a git repository', 'capture');
+      RepoRoot := ProbeScope;
+    end
+    else
+      raise ESessionOpFailed.CreateEx('capture: not a git repository', 'capture');
+  end;
   Scope := PathRelative(RepoRoot, PathTrimSep(ADir));
   Repo := AMgr.OpenRepository(RepoRoot);
   Ext := Repo as IGitRepositoryExt;

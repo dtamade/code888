@@ -41,6 +41,8 @@ type
 
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution;
 function IsIndependentGitfileDir(const ARoot: string): Boolean;
+{ gitfile 目标存在性：悬空（目标不存在）vs 有效；K95 负例/独立项共用单源 }
+function GitfileTargetExists(const AGitFile: string): Boolean;
 { worktree 主根归一（B125 门测直驱；实现零改动） }
 function WorktreeIdentityRoot(const AGitFile: string): string;
 
@@ -112,9 +114,29 @@ begin
   Result := True;
 end;
 
+{ gitfile 目标存在性：gitdir 指向的目录存在即有效，否则悬空 }
+function GitfileTargetExists(const AGitFile: string): Boolean;
+var
+  S, GD: string;
+begin
+  Result := False;
+  if not IsFile(AGitFile) then
+    Exit;
+  S := Trim(ReadFileText(AGitFile));
+  if Copy(S, 1, 7) <> 'gitdir:' then
+    Exit;
+  GD := Trim(Copy(S, 8));
+  if GD = '' then
+    Exit;
+  if not PathIsAbs(GD) then
+    GD := PathJoin2(PathDir(AGitFile), GD);
+  Result := DirectoryExists(GD) or IsFile(PathJoin2(GD, 'HEAD')) or
+    IsFile(PathJoin2(GD, 'config'));
+end;
+
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution;
 var
-  RepoRoot, IdentRoot: string;
+  RepoRoot, IdentRoot, TrimRoot, TrimRepo, ProbeDir: string;
 begin
   Result.DirectoryKey := EncodeWorkspaceKey(ARoot);
   Result.ProjectKey := '';
@@ -124,6 +146,76 @@ begin
   RepoRoot := AMgr.DiscoverRepository(ARoot);
   if RepoRoot <> '' then
   begin
+    { 发现面宿主误判守卫：测试暂存落在仓内（TMPDIR 指向仓下）时，
+      libgit2 上浮命中宿主仓而非暂存自建仓；此时返回全局桶
+      （K90/K91/K95/K98 在 TMPDIR 仓内时必现；across_fs=0 + 无 ceiling，
+      仓外判定权下沉产品侧）。判据：ARoot 下逐级向上首个含 .git 的
+      目录即自建仓边界——边界存在则以边界为准，不采纳更远的上浮根。 }
+    TrimRoot := PathTrimSep(ARoot);
+    TrimRepo := PathTrimSep(RepoRoot);
+    if (TrimRepo <> TrimRoot) then
+    begin
+      { 自建仓边界扫描：ARoot 下逐级向上首个 .git（目录或 worktree gitfile）
+        即归属边界；worktree gitfile 的归属以 WorktreeIdentityRoot 判定，
+        宿主误判（边界落在上浮根之下）才落全局桶。 }
+      ProbeDir := TrimRoot;
+      while ProbeDir <> '' do
+      begin
+        if DirectoryExists(PathJoin2(ProbeDir, '.git')) or
+          IsFile(PathJoin2(ProbeDir, '.git')) then
+          Break;
+        if PathDir(ProbeDir) = ProbeDir then
+        begin
+          ProbeDir := '';
+          Break;
+        end;
+        ProbeDir := PathDir(ProbeDir);
+      end;
+      if ProbeDir <> '' then
+      begin
+        if IsFile(PathJoin2(ProbeDir, '.git')) then
+          { gitfile 边界：先判目标存在性——悬空 gitfile（目标不存在）直接
+            落全局桶（K95 负例；不采纳更远的上浮根）；有效目标才看身份：
+            worktree 归其身份根，独立 gitfile（submodule 等）自成项目；
+            宿主 worktree gitfile 自身（身份根与 ARoot 互不包含）是宿主
+            误判，落全局桶。 }
+          IdentRoot := WorktreeIdentityRoot(PathJoin2(ProbeDir, '.git'))
+        else
+          IdentRoot := '';
+        if (ProbeDir = TrimRoot) and IsFile(PathJoin2(ProbeDir, '.git')) then
+        begin
+          if IdentRoot <> '' then
+          begin
+            Result.IdentityRoot := IdentRoot;
+            Result.ProjectKey := EncodeWorkspaceKey(IdentRoot);
+          end
+          else if GitfileTargetExists(PathJoin2(ProbeDir, '.git')) and
+            IsIndependentGitfileDir(TrimRoot) then
+          begin
+            Result.IdentityRoot := TrimRoot;
+            Result.ProjectKey := EncodeWorkspaceKey(TrimRoot);
+          end
+          else
+            Exit;
+          Exit;
+        end;
+        if IdentRoot = '' then
+          if IsIndependentGitfileDir(TrimRoot) then
+            IdentRoot := TrimRoot
+          else if DirectoryExists(PathJoin2(ProbeDir, '.git')) then
+            IdentRoot := ProbeDir
+          else
+            Exit
+        else if (Pos(TrimRoot, IdentRoot) <> 1) and (Pos(IdentRoot, TrimRoot) <> 1) then
+          { 身份根与 ARoot 互不包含：宿主误判，落全局桶 }
+          Exit;
+        Result.IdentityRoot := IdentRoot;
+        Result.ProjectKey := EncodeWorkspaceKey(IdentRoot);
+        Exit;
+      end
+      else
+        Exit;
+    end;
     IdentRoot := WorktreeIdentityRoot(PathJoin2(RepoRoot, '.git'));
     if IdentRoot = '' then
       if IsIndependentGitfileDir(ARoot) then
