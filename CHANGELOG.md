@@ -1,11 +1,23 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `256394e`，2026-09-30；最近 50 条），重新生成：
+> 本文件为离线快照（HEAD `3b45337`，2026-09-30；最近 50 条），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段）。
 
-## 快照（HEAD 256394e，2026-09-30）
+## 快照（HEAD 3b45337，2026-09-30）
 
+- 3b45337 2026-09-30 merge(docs): tui CONTRACT U3接线/FixCommands/§30同步 (landing/tui-contract-sync-20260930)
+- 97ff7f4 2026-09-30 docs(tui): CONTRACT同步U3接线/FixCommands/§30二处
+- b73dd15 2026-09-30 feat(tui): land U-series U0-U8 onto main (search/worker/startup/settings/render/doctor)
+- efa0fbd 2026-09-30 fix(tui): keep lane tail-flush on main loop body
+- 47e2365 2026-09-30 merge(main): T0-T14 lane preserving N5/N2 guards
+- 110946b 2026-09-30 feat(n5): split lsp.codec + subagent.seeds + turn.filelane behavior-preserving
+- cc1aaaa 2026-09-30 feat(n10-n11): wire bench THR fast bodies + stability asserts
+- c9a7008 2026-09-30 feat(n5): split 3 pure seams behavior-preserving
+- 7e10960 2026-09-30 feat(tui): cherry-pick T12 resize-coalesce + mermaid triple caps
+- d5aa428 2026-09-30 merge(tui): T0-T14 对标整改全落地+补刀（基于 H-K 主线，保留 H-K 四文件原样）
+- d71642f 2026-09-30 feat(tui): T0-T14 对标整改全落地+补刀（脏标单源/结构收敛/@词搜索/图像主题/审批键位注册/性能无障碍+门测与契约）
+- 37a3435 2026-09-30 docs(n1): close E1-E4 docs single-source (D30注销+Phase行+CHANGELOG+32档档案横幅)
 - 256394e 2026-09-30 feat(convergence): land W1 TUI-T2 C1-C5 + W2 M14 R1/R2 http bearer fail-closed
 - 8e57a32 2026-09-30 feat(server): H-K reactor first-frame timeout observable
 - 57f3255 2026-09-30 feat(server): H-J transport read deadlines against slow-drip
@@ -44,15 +56,3 @@
 - bfd9aca 2026-09-28 docs(tui,roadmap): 会话层冻结归档+§8升序+快照滚动到合入日
 - 10d61e1 2026-09-28 docs(server): CONTRACT超长行按刀拆分，一刀一行
 - 24f8f30 2026-09-28 docs(tui): t13u 面板三态与文档漂移收口 —— 判改文档，行为零改动
-- bc3d778 2026-09-28 feat(server): H-C bounded drain before pool shutdown with drop accounting
-- 209809d 2026-09-28 chore(core): pin 跟到含 ClearSelection 反哺的 core main（t13v，check-core-pin PASS）
-- 04b0c2d 2026-09-28 fix(tui): t13t keybinds.<动作> 接线 —— 显式空=解绑，四键一次灌齐
-- 7316b8d 2026-09-28 feat(server): F11 decode-fail semantics frozen
-- 60b00e6 2026-09-28 feat(server): H-B submit gate with paired rollback after pool shutdown
-- 85f77b2 2026-09-28 fix(tui): t13v composer 选区有了 Esc 清 —— 两格阶梯，单按不再丢草稿
-- aa32df3 2026-09-28 feat(server): H-A conn sink pending bytes under instance lock
-- c82bd06 2026-09-28 feat(server): H5 frame separator CRLF-only pinned
-- c3257a7 2026-09-28 feat(server): H2 out-sink default cap single source
-- 81bd924 2026-09-28 docs(tui): 订正 t13s 的「机制未明异常」——它就是本刀修的那个缺陷
-- 174fca4 2026-09-28 fix(tui): t13s Ctrl+C 路由闸 —— 阶梯在真终端里收不到这个键
-- efe0c3f 2026-09-28 feat(server): H1 inject root boundary delimiter guard
