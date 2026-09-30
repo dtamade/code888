@@ -28,6 +28,7 @@ uses
   code888.server.conn,
   code888.server.transport,
   code888.server.diag,
+  code888.server.http,
   nextpas.core.thread.intf,
   { H-E：NewPoolPump 缝要 ILLMPumpSubmit（provider 为低层单元，不反向
     uses daemon，无循环依赖；TPoolPump 类体仍留实现段）。 }
@@ -1433,15 +1434,59 @@ type
     Token: string;
     Cfg: TConfig;
     ToolsEnabled: Boolean;
+    HttpRouter: ICode888HttpHandler;
   end;
   PTConnArgs = ^TConnArgs;
 
-procedure ServeConnDirect(AData: Pointer);
+{ M14: H1 会话是阻塞驱动，转交前把连接切回阻塞（best-effort；失败即走 LSP 原路，不抛错）。 }
+procedure ConnSetBlocking(const AConn: ITcpStream; const ABlocking: Boolean);
+var
+  LRt: ITcpStreamRuntime;
 begin
-  ServeAgentConnection(PTConnArgs(AData)^.Conn, PTConnArgs(AData)^.Home,
-    PTConnArgs(AData)^.Gates, PTConnArgs(AData)^.Token, PTConnArgs(AData)^.Cfg,
-    PTConnArgs(AData)^.ToolsEnabled);
-  Dispose(PTConnArgs(AData));
+  LRt := nil;
+  try
+    AConn.QueryInterface(ITcpStreamRuntime, LRt);
+  except
+    Exit;
+  end;
+  if LRt = nil then
+    Exit;
+  try
+    LRt.SetBlocking(ABlocking);
+  except
+    on E: TObject do
+      ;
+  end;
+end;
+
+procedure ServeConnDirect(AData: Pointer);
+var
+  LArgs: PTConnArgs;
+  LRouter: ICode888HttpHandler;
+  LSniff: string;
+begin
+  LArgs := PTConnArgs(AData);
+  try
+    { M14: 同端口 sniff——HTTP 走 server.http 桥接同连接服务（复用连接线程，
+      无新线程）；余下走 LSP 帧。 }
+    if (LArgs^.HttpRouter <> nil) and ConnSniffHttp(LArgs^.Conn, LSniff) then
+    begin
+      LRouter := LArgs^.HttpRouter;
+      LArgs^.HttpRouter := nil;
+      ConnSetBlocking(LArgs^.Conn, True);
+      try
+        ServeHttpConn(LArgs^.Conn, LRouter, ServerHttpOptions, LSniff);
+      finally
+        LRouter := nil;
+      end;
+      Exit;
+    end;
+    ServeAgentConnection(LArgs^.Conn, LArgs^.Home,
+      LArgs^.Gates, LArgs^.Token, LArgs^.Cfg,
+      LArgs^.ToolsEnabled);
+  finally
+    Dispose(LArgs);
+  end;
 end;
 
 { 每连接任务提交（M12 S12/C1：Accept 循环与 poller 回调共用单源）。
@@ -1449,7 +1494,8 @@ end;
   所有连接共享同一 Gates（M12 S13 同 session 串行）。 }
 procedure SubmitAcceptedConn(const Pool: IThreadPool;
   const Gates: TSessionGateTable; const AConn: ITcpStream; const AHome: string;
-  const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean);
+  const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
+  const AHttpRouter: ICode888HttpHandler = nil);
 var
   Args: PTConnArgs;
 begin
@@ -1460,6 +1506,7 @@ begin
   Args^.Token := AAuthToken;
   Args^.Cfg := ACfg;
   Args^.ToolsEnabled := AToolsEnabled;
+  Args^.HttpRouter := AHttpRouter;
   Pool.SubmitDirect(Args, @ServeConnDirect);
 end;
 
@@ -1476,12 +1523,26 @@ type
 procedure ServeConnSlotDirect(AData: Pointer);
 var
   Slot: PConnSlotArgs;
+  LRouter: ICode888HttpHandler;
+  LSniff: string;
 begin
   Slot := PConnSlotArgs(AData);
   try
-    ServeAgentConnection(Slot^.Args^.Conn, Slot^.Args^.Home,
-      Slot^.Args^.Gates, Slot^.Args^.Token, Slot^.Args^.Cfg,
-      Slot^.Args^.ToolsEnabled);
+    if (Slot^.Args^.HttpRouter <> nil) and ConnSniffHttp(Slot^.Args^.Conn, LSniff) then
+    begin
+      LRouter := Slot^.Args^.HttpRouter;
+      Slot^.Args^.HttpRouter := nil;
+      ConnSetBlocking(Slot^.Args^.Conn, True);
+      try
+        ServeHttpConn(Slot^.Args^.Conn, LRouter, ServerHttpOptions, LSniff);
+      finally
+        LRouter := nil;
+      end;
+    end
+    else
+      ServeAgentConnection(Slot^.Args^.Conn, Slot^.Args^.Home,
+        Slot^.Args^.Gates, Slot^.Args^.Token, Slot^.Args^.Cfg,
+        Slot^.Args^.ToolsEnabled);
   finally
     Dispose(Slot^.Args);
     try
@@ -1501,7 +1562,8 @@ end;
 function TrySubmitAcceptedConn(const Pool: IThreadPool;
   const Gates: TSessionGateTable; const AConn: ITcpStream; const AHome: string;
   const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
-  const ConnGate: ITcpServerConnGate; const SchedGate: TSchedGate): Boolean;
+  const ConnGate: ITcpServerConnGate; const SchedGate: TSchedGate;
+  const AHttpRouter: ICode888HttpHandler = nil): Boolean;
 var
   Args: PTConnArgs;
   Slot: PConnSlotArgs;
@@ -1567,6 +1629,7 @@ begin
     Args^.Token := AAuthToken;
     Args^.Cfg := ACfg;
     Args^.ToolsEnabled := AToolsEnabled;
+    Args^.HttpRouter := AHttpRouter;
     New(Slot);
     Slot^.Args := Args;
     Slot^.Gate := ConnGate;
@@ -1574,7 +1637,7 @@ begin
   end
   else
     SubmitAcceptedConn(Pool, Gates, AConn, AHome, AAuthToken, ACfg,
-      AToolsEnabled);
+      AToolsEnabled, AHttpRouter);
   Result := True;
 end;
 
@@ -1620,6 +1683,7 @@ type
     Token: string;
     Cfg: TConfig;
     ToolsEnabled: Boolean;
+    HttpRouter: ICode888HttpHandler;
     Server: TAgentServer;
     Sink: IConnSink;
     Pending: string;
@@ -1653,7 +1717,8 @@ function ReactorAttachConn(var APoller: TPlatformPoller;
   const AConn: ITcpStream; const ARt: ITcpStreamRuntime; const AFd: PtrUInt;
   const AHome: string; const AAuthToken: string; const ACfg: TConfig;
   const AToolsEnabled: Boolean; const ConnGate: ITcpServerConnGate;
-  const SchedGate: TSchedGate; const AStopEv: IEvent = nil): Boolean; forward;
+  const SchedGate: TSchedGate; const AStopEv: IEvent = nil;
+  const AHttpRouter: ICode888HttpHandler = nil): Boolean; forward;
 procedure ReactorOnReadable(var APoller: TPlatformPoller;
   const Ctx: PReactorConn; const Pool: IThreadPool;
   const StopEv: IEvent); forward;
@@ -1662,6 +1727,8 @@ procedure ReactorUntrackConn(const Ctx: PReactorConn); forward;
 procedure ReactorDetachAll(var APoller: TPlatformPoller); forward;
 procedure ReactorDetachConn(var APoller: TPlatformPoller;
   const Ctx: PReactorConn); forward;
+procedure ReactorDetachToHttp(var APoller: TPlatformPoller;
+  const Ctx: PReactorConn; const Pool: IThreadPool); forward;
 procedure ReactorPumpConn(var APoller: TPlatformPoller;
   const Ctx: PReactorConn; const ATouchPoller: Boolean); forward;
 procedure ReactorSweepAll(var APoller: TPlatformPoller); forward;
@@ -1697,7 +1764,8 @@ function RunAcceptPollerLoop(const Lr: ITcpListenerRuntime;
   const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
   const Pool: IThreadPool; const Gates: TSessionGateTable;
   const StopEv: IEvent; const ConnGate: ITcpServerConnGate;
-  const SchedGate: TSchedGate): Boolean;
+  const SchedGate: TSchedGate;
+  const AHttpRouter: ICode888HttpHandler = nil): Boolean;
 var
   Poller: TPlatformPoller;
   Entries: array[0..63] of TPlatformPollEntry;
@@ -1797,12 +1865,12 @@ begin
               end;
               if (Rt = nil) or (Fd = 0) then
                 TrySubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken,
-                  ACfg, AToolsEnabled, ConnGate, SchedGate)
+                  ACfg, AToolsEnabled, ConnGate, SchedGate, AHttpRouter)
               else if not ReactorAttachConn(Poller, Pool, Gates, Conn, Rt, Fd,
                 AHome, AAuthToken, ACfg, AToolsEnabled, ConnGate,
-                SchedGate, StopEv) then
+                SchedGate, StopEv, AHttpRouter) then
                 TrySubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken,
-                  ACfg, AToolsEnabled, ConnGate, SchedGate);
+                  ACfg, AToolsEnabled, ConnGate, SchedGate, AHttpRouter);
               Inc(Batch);
             end;
           end
@@ -1851,7 +1919,7 @@ procedure RunAcceptPollLoop(const Lr: ITcpListenerRuntime; const AHome: string;
   const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
   const Pool: IThreadPool; const Gates: TSessionGateTable;
   const StopEv: IEvent; const ConnGate: ITcpServerConnGate;
-  const SchedGate: TSchedGate);
+  const SchedGate: TSchedGate; const AHttpRouter: ICode888HttpHandler = nil);
 var
   Conn: ITcpStream;
 begin
@@ -1860,7 +1928,7 @@ begin
     Conn := nil;
     if (Lr <> nil) and (Lr.TryAccept(Conn) = tarAccepted) then
       TrySubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken, ACfg,
-        AToolsEnabled, ConnGate, SchedGate)
+        AToolsEnabled, ConnGate, SchedGate, AHttpRouter)
     else
     begin
       { 无连接：等到 50ms 节拍或 shutdown 置位（立即返回）}
@@ -1890,6 +1958,7 @@ var
   Lr: ITcpListenerRuntime;
   SockRt: ITcpSocketRuntime;
   ConnGate: ITcpServerConnGate;
+  HttpRouter: ICode888HttpHandler;
   { H-F：关停丢弃配对快照（收尾三处前后快照，ShutdownDropCount 纯算记入；
     只在 finally 收尾段用，热路零影响）。 }
   HFPreBench, HFPostBench: TReactorBench;
@@ -1910,6 +1979,8 @@ begin
   end;
   Gates := TSessionGateTable.Create;
   StopEv := Event;
+  { M14: 同端口 router 与 TCP 门闩同生命周期（Gates.Free 之前有效）。 }
+  HttpRouter := NewServerHttpRouter(AHome, Gates, AAuthToken);
   GStopEvent := StopEv;
   { SHUT：每段入口复位 Running（同进程多段先后起停时，上一段的 Done 不污染
     下一段门测；推进单调，复位只走直接赋值——复位点唯一，在此一处）。 }
@@ -1937,11 +2008,11 @@ begin
         (SockRt.NativeSocketHandle <> 0) and
         RunAcceptPollerLoop(Lr, SockRt, AHome, AAuthToken, ACfg,
           AToolsEnabled, Pool, Gates, StopEv, ConnGate,
-          SharedSchedGate) then
+          SharedSchedGate, HttpRouter) then
         { poller 路径已跑完整循环 }
       else
         RunAcceptPollLoop(Lr, AHome, AAuthToken, ACfg, AToolsEnabled,
-          Pool, Gates, StopEv, ConnGate, SharedSchedGate);
+          Pool, Gates, StopEv, ConnGate, SharedSchedGate, HttpRouter);
     except
       on E: ENetworkError do
         { fallback 阻塞 Accept 路径（Lr=nil 理论不可达）中的 listener 错误
@@ -2034,7 +2105,8 @@ function ReactorAttachConn(var APoller: TPlatformPoller;
   const AConn: ITcpStream; const ARt: ITcpStreamRuntime; const AFd: PtrUInt;
   const AHome: string; const AAuthToken: string; const ACfg: TConfig;
   const AToolsEnabled: Boolean; const ConnGate: ITcpServerConnGate;
-  const SchedGate: TSchedGate; const AStopEv: IEvent = nil): Boolean;
+  const SchedGate: TSchedGate; const AStopEv: IEvent = nil;
+  const AHttpRouter: ICode888HttpHandler = nil): Boolean;
 var
   Ctx: PReactorConn;
   Reason: string;
@@ -2094,6 +2166,7 @@ begin
   Ctx^.Token := AAuthToken;
   Ctx^.Cfg := ACfg;
   Ctx^.ToolsEnabled := AToolsEnabled;
+  Ctx^.HttpRouter := AHttpRouter;
   Ctx^.SlotGate := ConnGate;
   Ctx^.Sink := nil;
   Ctx^.Server := nil;
@@ -2188,8 +2261,7 @@ end;
 procedure ReactorDetachConn(var APoller: TPlatformPoller;
   const Ctx: PReactorConn);
 begin
-  ReactorUntrackConn(Ctx);
-  { C5 缺陷 D：仅在 poller 仍开着时 remove（关停 DetachAll 时 poller 已
+  ReactorUntrackConn(Ctx);  { C5 缺陷 D：仅在 poller 仍开着时 remove（关停 DetachAll 时 poller 已
     close，跳过——fd 随 poller 关闭一并消失，无需再摘） }
   if GReactorPollerOpen then
     platform_poller_remove(APoller, Ctx^.Fd);
@@ -2252,6 +2324,82 @@ begin
   if Ctx^.Drain <> nil then
     DrainRefRelease(Ctx^.Drain);
   Dispose(Ctx);
+end;
+
+{ M14: HTTP 会话任务（执行池跑完 H1；reactor 只摘除，见 DetachToHttp）。 }
+type
+  PHttpSessArgs = ^THttpSessArgs;
+  THttpSessArgs = record
+    Stream: ITcpStream;
+    Router: ICode888HttpHandler;
+    Prefix: string;
+  end;
+
+procedure RunHttpSessDirect(AData: Pointer);
+var
+  LArgs: PHttpSessArgs;
+begin
+  LArgs := PHttpSessArgs(AData);
+  try
+    try
+      ServeHttpConn(LArgs^.Stream, LArgs^.Router, ServerHttpOptions, LArgs^.Prefix);
+    finally
+      try
+        LArgs^.Stream.Close;
+      except
+        on E: TObject do
+          ;
+      end;
+    end;
+  finally
+    Dispose(LArgs);
+  end;
+end;
+
+{ M14: reactor 连接转 HTTP——poller 摘除 + LSP 上下文收尾（FreeDeferred、
+  归还在途位、drain 引用释放与 DetachConn 同序），随后把 H1 会话交执行池
+  跑完（prefix 重放首包）。reactor 只做摘除不跑会话；转交后连接归 H1
+  所有，不再回挂。 }
+procedure ReactorDetachToHttp(var APoller: TPlatformPoller;
+  const Ctx: PReactorConn; const Pool: IThreadPool);
+var
+  LRouter: ICode888HttpHandler;
+  LBuf: string;
+  LArgs: PHttpSessArgs;
+begin
+  LRouter := Ctx^.HttpRouter;
+  Ctx^.HttpRouter := nil;
+  LBuf := Ctx^.Buf;
+  ReactorUntrackConn(Ctx);
+  if GReactorPollerOpen then
+    platform_poller_remove(APoller, Ctx^.Fd);
+  { M14: H1 会话是阻塞驱动，转交前把连接切回阻塞（reactor 挂接时置
+    非阻塞；阻塞只影响本连接的执行池 worker，reactor 不受影响）。 }
+  ConnSetBlocking(Ctx^.Stream, True);
+  if Ctx^.Server <> nil then
+    try
+      Ctx^.Server.FreeDeferred;
+    except
+      on E: TObject do
+        ;
+    end;
+  if Ctx^.SlotGate <> nil then
+    try
+      Ctx^.SlotGate.Leave;
+    except
+      on E: TObject do
+        ;
+    end;
+  if Ctx^.Drain <> nil then
+    DrainRefRelease(Ctx^.Drain);
+  Ctx^.Drain := nil;
+  Ctx^.Server := nil;
+  New(LArgs);
+  LArgs^.Stream := Ctx^.Stream;
+  LArgs^.Router := LRouter;
+  LArgs^.Prefix := LBuf;
+  Dispose(Ctx);
+  Pool.SubmitDirect(LArgs, @RunHttpSessDirect);
 end;
 
 { C4：reactor 出站泵（写侧归 reactor：帧/turn 任务只 Enqueue 出站 Sink，
@@ -2733,6 +2881,19 @@ begin
       StatsMu.Release;
     end;
     Ctx^.Buf := Ctx^.Buf + Copy(PAnsiChar(@Chunk[0]), 1, N);
+    { M14: 同端口 HTTP 首包直判——首读即含完整请求行且为 HTTP 动词时，
+      本连接转 HTTP（prefix 重放进 H1 transport），不再走 LSP 成帧。
+      判据只看首包（Ctx^.Pos=1 且 Buf 为空时的一次），后续包不重判；
+      非 HTTP 首包才进 LSP 帧。reactor 单线程内判定，无锁。 }
+    if (Ctx^.Pos = 1) and (Length(Ctx^.Buf) >= 4) and (Ctx^.HttpRouter <> nil) then
+    begin
+      if HttpPrefixIsMethod(Ctx^.Buf) then
+      begin
+        ReactorDetachToHttp(APoller, Ctx, Pool);
+        Exit;
+      end;
+      Ctx^.HttpRouter := nil;
+    end;
     repeat
       Fatal := False;
       if not TryReadFrame(Ctx^.Buf, Ctx^.Pos, Payload, Fatal) then

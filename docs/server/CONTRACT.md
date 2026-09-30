@@ -328,12 +328,12 @@ function ParseIdentityParams(const P: TJsonValue;
 
 ## 9.4 同端口 HTTP 承载 Freeze（M14 R1/R2，2026-09-30 落地）
 
-- **形态**：与 TCP daemon 同进程双监听（同 router 装配，独立 `ListenAndServe`；首字节 sniff 合流需 core 新门面，未立前不做，保持 inbound only + 禁 `http.impl.*`/`http.ext.*` 直链，禁出站 client，禁 QUIC-UDP 直连）。
+- **形态**：TCP daemon 同端口合流（首字节 sniff 为 HTTP 动词即转 H1 会话，余下走 LSP 帧；全程无新线程）。转交经 core `http.server` 新门面 `ServeAcceptedHttpConn`（sniff 消费段 prefix 重放落 core，禁 `http.impl.*` 直链）；禁出站 client，禁 QUIC-UDP 直连。
 - **路由**：`/healthz` + `/readyz` 免鉴权（`HealthCheckMiddleware`）；`/rpc` 走 `THttpAgentBridge.HandleRpcJson`（Decode → `TAgentServer.Handle` → Encode，与 TCP LSP 帧同语义）；`/ws` 双向承载 JSON-RPC（鉴权失败静默 `Exit` + `Origin: null` 拒）；`/event` SSE 首帧 `server.connected`（鉴权失败 401）；`/ui/*` 见 `server.web`（自持三页 + PWA 壳，无外域）。
 - **鉴权双通道 fail-closed**：`Authorization: Bearer <token>` 经 `core.text.strings.StringsCutPrefix` 单源剥离（禁 `System.Copy` 直调；空/短串/大小写不匹配一律 miss）回落 `?auth_token=`；服务端 `AAuthToken <> ''` 且不等即 `/rpc` 401 `-32001` / `/ws` 静默断 / `/event` 401；`server.auth` 空白 token 视为缺失；`cli.serverops` 非回环无 token 拒启。
 - **跟随语义**：`code888/event/subscribe{sessionIds:[...]}` 覆盖写跟随集，`IsFollower` 恒真；`run/cancel/bind/unbind` 四写操作一律 `-32602` 只读，读放行；门在 session 域统一入口先于 `Find`（防 `unknown session` 掩盖只读语义）。
-- **事件驱动**：`ServerHttpOptions`（`Production` + threaded 回退 epoll）为生产缺省单源；`NewServerHttpServer` 同规则强制（经 `http.base` 复出枚举，不直链 `impl`）。
-- **门测**：`test_http` **8** 绿（往返/坏帧/未授权/装配/跟随 + 取消拒/三页装配/Bearer 单源 fail-closed/事件驱动缺省）。
+- **事件驱动**：`ServerHttpOptions`（`Production` + threaded 回退 epoll）为生产缺省单源；`NewServerHttpServer` 同规则强制（经 `http.base` 复出枚举，不直链 `impl`）。H1 会话是阻塞驱动：转交前连接切回阻塞（只影响本连接执行池 worker，reactor 不受影响）；reactor 只做摘除不跑会话。
+- **门测**：`test_http` **11** 绿（往返/坏帧/未授权/装配/跟随 + 取消拒/三页装配/Bearer 单源 fail-closed/事件驱动缺省 + 动词判定/sniff 回环/同连接 200 回环）。
 
 ## 10. 相关文档
 
