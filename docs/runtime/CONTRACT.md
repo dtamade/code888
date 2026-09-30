@@ -159,6 +159,12 @@ function GetState: SessionSnapshot;
   `AgentCap.Parallel = False` 元数据暂未翻转（tools 模块触碰，同上留待后刀）。
 - 门测：`tests/runtime/test_team.lpr` **15 用例**（纯函数 3 + opts 5 +
   调度 5 + turn 接线 2；并行重叠以 300ms 睡眠/550ms 线证明）。
+- **纯种子叶拆分**：`code888.runtime.subagent.seeds` 拥有纯实现
+ （`ParseForkTurns` / `BuildSubagentSeedMessages` / `DefaultSubagentRunOpts` /
+  `PlanAuditPayload` / `SubagentConfirmReason` / `SubagentInvokeNotFoundPart` /
+  `SubagentDenyText` + `kForkMaxMsgs` / `kForkDefaultRecent`）；
+  `code888.runtime.subagent` 仅保留类型别名（含 `sfNone/sfRecent/sfAll` 透传）+
+  `inline` 薄转发，签名与行为不变；`kTeamMaxMembers` 留父单元（team 装配用）。
 
 ### 3.3 后台任务（Wave 2 刀 7，D32）
 
@@ -484,6 +490,17 @@ function GetState: SessionSnapshot;
 | [../provider/CONTRACT.md](../provider/CONTRACT.md) | TLLMProvider / D18 |
 | [../design-conventions.md](../design-conventions.md) | D1、D21 |
 | [workflow-script-ruling.md](workflow-script-ruling.md) | K11 脚本三选一裁决（拒脚本 DSL） |
+
+### 3.10 turn.filelane 文件 lane 叶拆分（E3 双门单源）
+
+- `TTurnFileLane`（GateHeld/PathHeld/PathMode 三元）+ `FileLaneAcquire`/`FileLaneRelease`
+  实现单源 = `code888.runtime.turn.filelane`（turn 协议叶；仅 `nextpas.core.*` +
+  `protocol/sched/flock/registry/truncate/hooks`，永不反指 `runtime.turn`）；
+  `TTurnRunner` 仅 `FFileLane` 聚合态 + `inline` 薄转发（`AcquireFileLane/ReleaseFileLane`
+  签名恒同）+ `TurnFileLaneHookFire` plain-proc 钩子桥（`TProcSegment` 同形）；
+  `RunOneToolCall` 调用序不变（权限/确认 → lane）。
+- 保留/拆分：双门语义逐字一致（file 通道位 + 同路径锁；拒绝具名 `esExecuting` +
+  hook；路径拒绝归还通道位）；门测定点不变（`test_sched` E3 + `test_coord`）。
 
 ---
 

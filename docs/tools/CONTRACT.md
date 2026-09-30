@@ -548,6 +548,17 @@ Runtime 编排（`code888.runtime`）：
 > 全量走 `CreateToolRegistry` 实例隔离。guard：`check-modules.sh` 拦截 `tools.pas` 新增
 > `deprecated` 转发（只减不增）。
 
+### 14.3 lsp.codec 纯叶拆分（2026-09-30）
+
+> `code888.tools.lsp.codec`（tools-impl 叶）：成帧/组包/解析/格式化纯面下沉
+> （`LspLanguageForFile/LspOperationFromStr-ToStr/LspFrameEncode-Decode/
+> LspBuildRequest-Notify/ViewStr/LspParseResponse/UriToRel/LspParseSymbols-
+> Locations-Calls-Diagnostics/LspSeverityToStr/FormatLspSymbols-Locations-
+> Calls/FormatDiagnosticsBlock` + `TLspOperation/TLspSymbol/TLspLocation/
+> TLspCall/TLspDiagnostic` + `kLspMaxItems` 单源）；`code888.tools.lsp` 仅
+> 类型别名 + inline 薄转发，IO/传输/管理器/工具入口语义不动；`check-modules.sh`
+> tools-impl 登记 `lsp.codec`（14 叶）。
+
 ---
 
 本文件作为 tools 层稳定契约。S1-S10 深化结论已纳入。

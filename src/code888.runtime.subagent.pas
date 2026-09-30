@@ -30,6 +30,7 @@ uses
   code888.protocol,
   code888.provider,
   code888.runtime.steer,
+  code888.runtime.subagent.seeds,
   code888.tools.base,
   code888.tools.exec,
   code888.workspace.permission;
@@ -83,7 +84,8 @@ type
     主 turn 继续——S32 既有语义保持） }
   TSubagentOutcome = (soOk, soAbort, soFoldError);
 
-  TMessageArray = array of TMessage;
+  { 纯种子下沉 seeds 叶（本单元仅别名 + inline 转发；实现单源 seeds） }
+  TMessageArray = code888.runtime.subagent.seeds.TMessageArray;
 
   { 子代理编排宿主端口（刀 78）——消费方定义，runtime 实现适配。
     分组：推理 / 重试策略 / 取消 / 事件通知 / 会话资源 / 工具裁决审批 / 预算。
@@ -216,42 +218,37 @@ function RunSubagentText(const AH: ISubagentHost; const AInput: string;
   worker 线程永不弹 TUI 确认）。
   预算继承 = 共享账户实扣（经宿主 BudgetDeduct）+ max_rounds 单成员轮次帽。 }
 const
-  { fork 上下文继承上限（防 all 爆窗） }
-  kForkMaxMsgs = 50;
-  { 单 team 成员上限（与 steer 盒 cap 同量级） }
+  { fork 上下文继承上限（单源 seeds；防 all 爆窗） }
+  kForkMaxMsgs = code888.runtime.subagent.seeds.kForkMaxMsgs;
+  { 单 team 成员上限（与 steer 盒 cap 同量级；team 装配自用，seeds 未用） }
   kTeamMaxMembers = 8;
-  { bare 'recent' 缺 N 时的默认条数 }
-  kForkDefaultRecent = 5;
+  { bare 'recent' 缺 N 时的默认条数（单源 seeds） }
+  kForkDefaultRecent = code888.runtime.subagent.seeds.kForkDefaultRecent;
 
 type
-  TSubagentFork = (sfNone, sfRecent, sfAll);
+  { 纯种子类型下沉 seeds 叶（本单元仅别名；枚举值透传见下 const 节） }
+  TSubagentFork = code888.runtime.subagent.seeds.TSubagentFork;
+
+{ 枚举值透传（seeds 单源；Pascal 枚举标识符不随类型别名透传） }
+const
+  sfNone: TSubagentFork = code888.runtime.subagent.seeds.sfNone;
+  sfRecent: TSubagentFork = code888.runtime.subagent.seeds.sfRecent;
+  sfAll: TSubagentFork = code888.runtime.subagent.seeds.sfAll;
 
 { 解析 fork_turns：'none'（默认；非法回落）| 'all' | 'recent:N'（N>0，
   上限 kForkMaxMsgs；bare 'recent' 取默认条数） }
 procedure ParseForkTurns(const S: string; out AMode: TSubagentFork;
-  out AN: Integer);
+  out AN: Integer); inline;
 { 种子消息装配（纯函数）：继承上下文只读前缀（重编 sactx 序号 id 防碰撞）
   + 末尾 user prompt（id 'sa0'） }
 function BuildSubagentSeedMessages(const APrompt: string;
   const AParent: array of TMessage; AMode: TSubagentFork;
-  AN: Integer): TMessageArray;
+  AN: Integer): TMessageArray; inline;
 
 type
-  TSubagentRunOpts = record
-    Parent: TMessageArray;
-    MaxRounds: Integer;      { 0=宿主默认（JSON max_rounds 优先于本字段） }
-    Mailbox: TSteerBox;      { nil=无消息通道 }
-    Cancel: ICancellationToken; { nil=仅宿主取消 }
-    AllowConfirm: Boolean;
-    { Wave 4 刀 14：plan 只读模式（JSON mode:"plan" 优先于本字段；写工具
-      仅 plans/ 落笔，其余一律拒，见 tools.planmode 纯门） }
-    PlanMode: Boolean;
-    { Wave 4 刀 15：explore 分级（JSON tier:"explore" 或 mode:"explore" 优先；
-      纯侦察：只读工具行，其余一律拒，见 ExploreAllowsTool） }
-    ExploreTier: Boolean;
-  end;
+  TSubagentRunOpts = code888.runtime.subagent.seeds.TSubagentRunOpts;
 
-function DefaultSubagentRunOpts: TSubagentRunOpts;
+function DefaultSubagentRunOpts: TSubagentRunOpts; inline;
 { 完整入口（RunSubagentText = 默认 opts 薄包装，行为逐行一致） }
 function RunSubagentOpts(const AH: ISubagentHost; const AInput: string;
   const AOpts: TSubagentRunOpts; out AOut: string; out AOk: Boolean): Boolean;
@@ -325,11 +322,13 @@ type
   批准 → (call_id, tool)；拒绝 → (call_id, tool, feedback)。
   字段序与既有落盘形状逐字节一致，转调方只换构造不换文面） }
 function PlanAuditPayload(const ACallId, AToolName, AFeedback: string;
-  AApproved: Boolean): string;
+  AApproved: Boolean): string; inline;
 
 { 审批+执行前置单源（与 turn.pas RunOneToolCall 同语义；turn 待迁入防双轨漂移） }
-function SubagentConfirmReason(ANeedPolicy: Boolean): string;
-function SubagentInvokeNotFoundPart(const ACall: TToolCall): TPart;
+function SubagentConfirmReason(ANeedPolicy: Boolean): string; inline;
+function SubagentInvokeNotFoundPart(const ACall: TToolCall): TPart; inline;
+{ B69/B81 文面镜像：与 hooks.ConfirmDenyMessage 逐字一致，本层不 trim }
+function SubagentDenyText(const AToolName, AFeedback: string): string; inline;
 { True=已决断（APart 已填，调用方 Continue），False=放行执行 }
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
@@ -371,7 +370,6 @@ function SubagentNetSliceOf(const AH: ISubagentHost): TNetCtx;
 implementation
 
 uses
-  nextpas.core.json.builder,
   nextpas.core.text.conv,
   nextpas.core.thread,
   code888.runtime.retry,
@@ -477,23 +475,10 @@ begin
 end;
 
 function PlanAuditPayload(const ACallId, AToolName, AFeedback: string;
-  AApproved: Boolean): string;
-var
-  B: IJsonBuilder;
+  AApproved: Boolean): string; inline;
 begin
-  if AApproved then
-    B := JsonBuilder(64)
-  else
-    B := JsonBuilder(128);
-  B.BeginObject;
-  B.Key('call_id'); B.Str(ACallId);
-  B.Key('tool'); B.Str(AToolName);
-  if not AApproved then
-  begin
-    B.Key('feedback'); B.Str(AFeedback);
-  end;
-  B.EndObject;
-  Result := B.ToString;
+  Result := code888.runtime.subagent.seeds.PlanAuditPayload(ACallId, AToolName,
+    AFeedback, AApproved);
 end;
 
 constructor TSubagentRegistry.Create(AIdFn: TSubagentIdFn; ANowFn: TSubagentNowFn);
@@ -754,83 +739,22 @@ end;
 { ── Wave 2 刀 6: fork 解析 + 种子装配 ──────────────────────────────────── }
 
 procedure ParseForkTurns(const S: string; out AMode: TSubagentFork;
-  out AN: Integer);
-var
-  T, NStr: string;
-  N64: Int64;
+  out AN: Integer); inline;
 begin
-  AMode := sfNone;
-  AN := 0;
-  T := LowerCase(Trim(S));
-  if T = 'all' then
-  begin
-    AMode := sfAll;
-    Exit;
-  end;
-  if T = 'recent' then
-  begin
-    AMode := sfRecent;
-    AN := kForkDefaultRecent;
-    Exit;
-  end;
-  if (Copy(T, 1, 7) = 'recent:') then
-  begin
-    NStr := Trim(Copy(T, 8, Length(T) - 7));
-    if TryStrToInt(NStr, N64) and (N64 > 0) then
-    begin
-      AMode := sfRecent;
-      if N64 > kForkMaxMsgs then
-        AN := kForkMaxMsgs
-      else
-        AN := Integer(N64);
-    end;
-  end;
+  code888.runtime.subagent.seeds.ParseForkTurns(S, AMode, AN);
 end;
 
 function BuildSubagentSeedMessages(const APrompt: string;
   const AParent: array of TMessage; AMode: TSubagentFork;
-  AN: Integer): TMessageArray;
-var
-  Take, Start, I: Integer;
+  AN: Integer): TMessageArray; inline;
 begin
-  Result := nil;
-  Take := 0;
-  Start := 0;
-  case AMode of
-    sfAll:
-      begin
-        Take := Length(AParent);
-        if Take > kForkMaxMsgs then
-          Take := kForkMaxMsgs;
-        Start := Length(AParent) - Take;
-      end;
-    sfRecent:
-      begin
-        Take := AN;
-        if Take <= 0 then
-          Take := 0
-        else if Take > kForkMaxMsgs then
-          Take := kForkMaxMsgs;
-        if Take > Length(AParent) then
-          Take := Length(AParent);
-        Start := Length(AParent) - Take;
-      end;
-  end;
-  SetLength(Result, Take + 1);
-  for I := 0 to Take - 1 do
-  begin
-    Result[I] := AParent[Start + I];
-    Result[I].Id := 'sactx' + IntToStr(I);
-  end;
-  Result[Take] := MakeTextMessage('sa0', mrUser, APrompt);
+  Result := code888.runtime.subagent.seeds.BuildSubagentSeedMessages(APrompt,
+    AParent, AMode, AN);
 end;
 
-function DefaultSubagentRunOpts: TSubagentRunOpts;
+function DefaultSubagentRunOpts: TSubagentRunOpts; inline;
 begin
-  Result := Default(TSubagentRunOpts);
-  Result.AllowConfirm := True;
-  Result.PlanMode := False;
-  Result.ExploreTier := False;
+  Result := code888.runtime.subagent.seeds.DefaultSubagentRunOpts;
 end;
 
 function SubagentCancelFired(const AH: ISubagentHost;
@@ -846,26 +770,20 @@ begin
   Result := RunSubagentOpts(AH, AInput, DefaultSubagentRunOpts, AOut, AOk);
 end;
 
-function SubagentConfirmReason(ANeedPolicy: Boolean): string;
+function SubagentConfirmReason(ANeedPolicy: Boolean): string; inline;
 begin
-  if ANeedPolicy then
-    Result := 'permission policy requires confirmation'
-  else
-    Result := 'tool capability requires confirmation';
+  Result := code888.runtime.subagent.seeds.SubagentConfirmReason(ANeedPolicy);
 end;
 
-function SubagentInvokeNotFoundPart(const ACall: TToolCall): TPart;
+function SubagentInvokeNotFoundPart(const ACall: TToolCall): TPart; inline;
 begin
-  Result := MakeToolResultPart(
-    MakeToolResultError(ACall.Id, esExecuting, 'tool invoke not found'));
+  Result := code888.runtime.subagent.seeds.SubagentInvokeNotFoundPart(ACall);
 end;
 
 { B69/B81 文面镜像：与 hooks.ConfirmDenyMessage 逐字一致，本层不 trim }
-function SubagentDenyText(const AToolName, AFeedback: string): string;
+function SubagentDenyText(const AToolName, AFeedback: string): string; inline;
 begin
-  Result := 'user denied: ' + AToolName;
-  if AFeedback <> '' then
-    Result := Result + ' (feedback: ' + AFeedback + ')';
+  Result := code888.runtime.subagent.seeds.SubagentDenyText(AToolName, AFeedback);
 end;
 
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;

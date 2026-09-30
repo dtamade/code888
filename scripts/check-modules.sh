@@ -168,7 +168,7 @@ tui_denied() {
 # ws-facade(1)：workspace（薄转发，仅 core）
 # tools-base(8)：base/errors/truncate/fuzzy/graph/mcp/validate/converters（中性叶，仅 base 内聚）
 # tools-reg(2)：registry/assemble（装配者，可组装 base/impl/reg；禁反指 facade）
-# tools-impl(13)：exec/fetch/fs/git/lsp/media/memory/meta/patch/planmode/question/search/skill
+# tools-impl(14)：exec/fetch/fs/git/lsp/lsp.codec/media/memory/meta/patch/planmode/question/search/skill
 #   （叶协作，仅 base/impl；禁回指 reg/facade）
 # tools-facade(1)：tools（聚合顶，允全向；由下三域禁回指保证无环）
 wstools_dom() {
@@ -179,7 +179,7 @@ wstools_dom() {
     code888.workspace) echo ws-facade ;;
     code888.tools.base|code888.tools.errors|code888.tools.truncate|code888.tools.fuzzy|code888.tools.graph|code888.tools.mcp|code888.tools.validate|code888.tools.converters) echo tools-base ;;
     code888.tools.registry|code888.tools.assemble) echo tools-reg ;;
-    code888.tools.exec|code888.tools.fetch|code888.tools.fs|code888.tools.git|code888.tools.lsp|code888.tools.media|code888.tools.memory|code888.tools.meta|code888.tools.patch|code888.tools.planmode|code888.tools.question|code888.tools.search|code888.tools.skill) echo tools-impl ;;
+    code888.tools.exec|code888.tools.fetch|code888.tools.fs|code888.tools.git|code888.tools.lsp|code888.tools.lsp.codec|code888.tools.media|code888.tools.memory|code888.tools.meta|code888.tools.patch|code888.tools.planmode|code888.tools.question|code888.tools.search|code888.tools.skill) echo tools-impl ;;
     code888.tools) echo tools-facade ;;
     *) echo other ;;
   esac
@@ -253,12 +253,12 @@ wstools_denied() {
       return 1 ;;
   esac
   case "$unit" in
-    code888.tools.exec|code888.tools.fetch|code888.tools.fs|code888.tools.git|code888.tools.lsp|code888.tools.media|code888.tools.memory|code888.tools.meta|code888.tools.patch|code888.tools.planmode|code888.tools.question|code888.tools.search|code888.tools.skill)
+    code888.tools.exec|code888.tools.fetch|code888.tools.fs|code888.tools.git|code888.tools.lsp|code888.tools.lsp.codec|code888.tools.media|code888.tools.memory|code888.tools.meta|code888.tools.patch|code888.tools.planmode|code888.tools.question|code888.tools.search|code888.tools.skill)
       case "$dep" in
         code888.tools.base|code888.tools.errors|code888.tools.truncate|code888.tools.fuzzy|code888.tools.graph|code888.tools.mcp|code888.tools.validate|code888.tools.converters) return 1 ;;
       esac
       case "$dep" in
-        code888.tools.exec|code888.tools.fetch|code888.tools.fs|code888.tools.git|code888.tools.lsp|code888.tools.media|code888.tools.memory|code888.tools.meta|code888.tools.patch|code888.tools.planmode|code888.tools.question|code888.tools.search|code888.tools.skill) return 1 ;;
+        code888.tools.exec|code888.tools.fetch|code888.tools.fs|code888.tools.git|code888.tools.lsp|code888.tools.lsp.codec|code888.tools.media|code888.tools.memory|code888.tools.meta|code888.tools.patch|code888.tools.planmode|code888.tools.question|code888.tools.search|code888.tools.skill) return 1 ;;
       esac
       case "$dep" in code888.tools*) return 0 ;; esac
       return 1 ;;

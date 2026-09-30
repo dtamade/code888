@@ -32,7 +32,8 @@ uses
   code888.runtime.sched,
   code888.runtime.subagent,
   code888.runtime.jobs,
-  code888.runtime.request;
+  code888.runtime.request,
+  code888.runtime.turn.filelane;
 
 type
   { K2 能力正交拆分：TTurnRunner 只依赖小接口，TRuntime 侧聚合实现。
@@ -167,6 +168,9 @@ type
       const ATools: array of TToolSpec): TRequestMachine;
   end;
 
+  { 文件 lane 持有三元下沉 filelane 叶（本单元仅别名；实现单源 filelane） }
+  TTurnFileLane = code888.runtime.turn.filelane.TTurnFileLane;
+
   TTurnRunner = class
   private
     { K2：runner 只持有小能力接口；构造期经 QueryInterface 解析，缺失即 fail-fast }
@@ -189,11 +193,8 @@ type
       runner 长于任一 turn，机器经 FRunner 读，故只需装配一次。
       nil = 永许（默认关，行为与现状逐字一致）。 }
     FAllowed: TTurnAllowedFn;
-    { E3：文件 lane 双门持有（AcquireFileLane 占位，ReleaseFileLane 归还；
-      跨 RunOneToolCall 调用对：通道位 + 路径锁位） }
-    FFileGateHeld: Boolean;
-    FFilePathHeld: string;
-    FFilePathMode: TPathLockMode;
+    { E3：文件 lane 双门持有下沉 filelane 叶（本单元仅持聚合态；占位/归还经 filelane 单源） }
+    FFileLane: TTurnFileLane;
     function BuildVisibleTools(out ATools: TToolSpecArray): Integer;
     function RunOneToolCall(const ACall: TToolCall; out APart: TPart;
       var AHookStop: Boolean): Boolean;
@@ -211,10 +212,10 @@ type
       False=已落具名错 part，调用方直接返回 True）。
       通道门经 SchedGate.Enter（file 通道，turn 取消可打断）；
       路径锁经 PathLocks.Acquire（同路径串行，写独占）；
-      任一拒绝归还已占位，不进 Invoke。 }
+      任一拒绝归还已占位，不进 Invoke。实现单源 filelane，本方法仅 inline 薄转发。 }
     function AcquireFileLane(const ACall: TToolCall;
-      const AInput: TJsonValue; out APart: TPart): Boolean;
-    procedure ReleaseFileLane;
+      const AInput: TJsonValue; out APart: TPart): Boolean; inline;
+    procedure ReleaseFileLane; inline;
   public
     constructor Create(AHost: ITurnHost);
     { 同步驱动（K74 之前的行为面，语义逐字不变）：内部起一台 TTurnMachine
@@ -653,110 +654,40 @@ begin
   Result := True;
 end;
 
-{ E3：文件 lane 双门实现。注意 PrepareToolCall 已做权限/确认/pre-hook/
-  校验，此处只做并发准入；拒绝落 esExecuting 错 part + hook（与执行错
-  同形，调用方可重试）。run_agent 早退（上方分支已 Exit），此处 ACall
-  必为非 agent 工具。file 通道工具走双门（通道位 + 同路径锁）；
-  其余工具（Exec/Net/Meta）只走各自通道位（路径锁仅文件 lane）。 }
-function TTurnRunner.AcquireFileLane(const ACall: TToolCall;
-  const AInput: TJsonValue; out APart: TPart): Boolean;
+{ E3 文件 lane 双门薄转发（实现单源 filelane；判定序与文面逐字一致。
+  注意 PrepareToolCall 已做权限/确认/pre-hook/校验，此处只做并发准入；
+  run_agent 早退（上方分支已 Exit），此处 ACall 必为非 agent 工具）。 }
+procedure TurnFileLaneHookFire(AHookCtx: Pointer; AType: THookType;
+  const AKind, APayload: string);
 var
-  Ch: TSchedChannel;
-  Gate: TSchedGate;
-  Tbl: TPathLockTable;
-  Mode: TPathLockMode;
-  Kind: TPathExtractKind;
-  LockPath: string;
-  GateReason, LockReason: string;
-  GateHeld: Boolean;
-  CancelSrc: ICancellationSource;
-  CancelTok: ICancellationToken;
-  Spec: TToolSpec;
-  ToolRes: TToolResult;
+  R: TTurnRunner;
 begin
-  Result := False;
-  APart := Default(TPart);
-  FFileGateHeld := False;
-  FFilePathHeld := '';
-  Ch := SchedChannelOf(ACall.Name, pcRead, seFilesystem);
-  Gate := FTeam.SchedGate;
-  Tbl := FTeam.PathLocks;
-  GateHeld := False;
-  { 通道位（file 通道；无路径工具同样占通道位，防通道超配） }
-  if (Ch = scFile) and (Gate <> nil) then
-  begin
-    CancelTok := nil;
-    CancelSrc := FSub.TurnCancel;
-    if CancelSrc <> nil then
-      CancelTok := CancelSrc.Token;
-    if Gate.Enter(scFile, 1, -1, CancelTok, GateReason) <> sdRun then
-    begin
-      ToolRes := MakeToolResultError(ACall.Id, esExecuting, GateReason);
-      TruncateToolResult(ToolRes);
-      APart := MakeToolResultPart(ToolRes);
-      FHook.FireHook(htPostToolUse, 'tool_result',
-        HookPayloadToolResult(ACall.Name, ToolRes));
-      Exit(False);
-    end;
-    GateHeld := True;
-    FFileGateHeld := True;
-  end;
-  { 同路径锁（仅 file 通道有路径工具；无路径/提取失败跳过） }
-  Kind := PathExtractKindOf(ACall.Name);
-  LockPath := '';
-  if Kind = pekSingle then
-    LockPath := PathExtractSingle(AInput)
-  else if Kind = pekPatchFirst then
-    LockPath := PathExtractPatchFirst(AInput);
-  if (LockPath <> '') and (Tbl <> nil) then
-  begin
-    if RegistryFindSpec(ACall.Name, Spec) then
-      Mode := PathLockModeOf(ACall.Name, not Spec.Capabilities.IsReadOnly)
-    else
-      Mode := PathLockModeOf(ACall.Name, False);
-    CancelTok := nil;
-    CancelSrc := FSub.TurnCancel;
-    if CancelSrc <> nil then
-      CancelTok := CancelSrc.Token;
-    if Tbl.Acquire(LockPath, Mode, -1, CancelTok, LockReason) <> pldHold then
-    begin
-      if GateHeld then
-      begin
-        Gate.Leave(scFile, 1);
-        FFileGateHeld := False;
-      end;
-      ToolRes := MakeToolResultError(ACall.Id, esExecuting, LockReason);
-      TruncateToolResult(ToolRes);
-      APart := MakeToolResultPart(ToolRes);
-      FHook.FireHook(htPostToolUse, 'tool_result',
-        HookPayloadToolResult(ACall.Name, ToolRes));
-      Exit(False);
-    end;
-    FFilePathHeld := LockPath;
-    FFilePathMode := Mode;
-  end;
-  Result := True;
+  R := TTurnRunner(AHookCtx);
+  if R <> nil then
+    R.FHook.FireHook(AType, AKind, APayload);
 end;
 
-procedure TTurnRunner.ReleaseFileLane;
+function TTurnRunner.AcquireFileLane(const ACall: TToolCall;
+  const AInput: TJsonValue; out APart: TPart): Boolean; inline;
 var
   Gate: TSchedGate;
   Tbl: TPathLockTable;
+  CancelSrc: ICancellationSource;
+  CancelTok: ICancellationToken;
 begin
-  if FFilePathHeld <> '' then
-  begin
-    Tbl := FTeam.PathLocks;
-    if Tbl <> nil then
-      Tbl.Release(FFilePathHeld, FFilePathMode);
-    FFilePathHeld := '';
-  end;
-  if FFileGateHeld then
-  begin
-    Gate := FTeam.SchedGate;
-    if Gate <> nil then
-      Gate.Leave(scFile, 1);
-    FFileGateHeld := False;
-  end;
+  Gate := FTeam.SchedGate;
+  Tbl := FTeam.PathLocks;
+  CancelTok := nil;
+  CancelSrc := FSub.TurnCancel;
+  if CancelSrc <> nil then
+    CancelTok := CancelSrc.Token;
+  Result := FileLaneAcquire(FFileLane, ACall, AInput, Gate, Tbl, CancelTok,
+    @TurnFileLaneHookFire, Self, APart);
+end;
+
+procedure TTurnRunner.ReleaseFileLane; inline;
+begin
+  FileLaneRelease(FFileLane, FTeam.SchedGate, FTeam.PathLocks);
 end;
 
 procedure TTurnRunner.SnapshotParentMsgs(out AParent: TMessageArray);
