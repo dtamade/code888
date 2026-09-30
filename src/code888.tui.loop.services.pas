@@ -164,12 +164,27 @@ type
     Width: Integer;
     Height: Integer;
     Reason: string;
+    { T12 resize 合并锚点（ms，TApp.ElapsedMs 时钟；记因路径不动它，
+      合并路径由 LoopResizeCoalesce 维护；Default 即 0）。 }
+    AtMs: QWord;
   end;
 
   function LoopResizeIsNarrow(AWidth: Integer): Boolean;
   procedure LoopRecordResizeError(var ANote: TLoopResizeNote;
     AWidth, AHeight: Integer; const AReason: string);
   function LoopResizeNoteText(const ANote: TLoopResizeNote): string;
+  { T12 resize 16ms 合并（纯函数；窗单源 CODE888_TUI_RESIZE_MERGE_MS）：
+    - 无 pending：建锚（APending:=ANew，AtMs:=ANowMs，AHasPending:=True），
+      返 False=放行（调用方直渲 ANew）。
+    - 有 pending 且窗内（ANowMs-APending.AtMs < 16ms）：取最新尺寸
+      （APending:=ANew，AtMs 滑动到 ANowMs），返 True=吞掉（调用方只记
+      pending 不 UpdateViewport）。
+    - 有 pending 且窗外：APending 保持旧值（供调用方先冲旧 pending），
+      返 False=放行（调用方冲旧、渲新、重建锚）。
+    慢 tick 下多帧事件天然合并为最新一帧（降级，不补帧）。 }
+  function LoopResizeCoalesce(var APending: TLoopResizeNote;
+    var AHasPending: Boolean; const ANew: TLoopResizeNote;
+    ANowMs: QWord): Boolean;
 
 implementation
 
@@ -352,6 +367,26 @@ begin
     Exit('');
   Result := 'resize ' + IntToStr(ANote.Width) + 'x' +
     IntToStr(ANote.Height) + ': ' + ANote.Reason;
+end;
+
+function LoopResizeCoalesce(var APending: TLoopResizeNote;
+  var AHasPending: Boolean; const ANew: TLoopResizeNote;
+  ANowMs: QWord): Boolean;
+begin
+  if not AHasPending then
+  begin
+    APending := ANew;
+    APending.AtMs := ANowMs;
+    AHasPending := True;
+    Exit(False);
+  end;
+  if (ANowMs - APending.AtMs) < QWord(CODE888_TUI_RESIZE_MERGE_MS) then
+  begin
+    APending := ANew;
+    APending.AtMs := ANowMs;
+    Exit(True);
+  end;
+  Result := False;
 end;
 
 { ── TLoopLinkOverlay ── }

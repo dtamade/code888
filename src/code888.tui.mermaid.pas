@@ -164,6 +164,8 @@ function ParsePie(const ASrc: string; out P: TMermaidPie): Boolean;
 function FormatPieRow(const ACap: string; AWidth: Integer; const ABar, APct: string;
   AShowData: Boolean; AValue: Double): string;
 function BuildPieRows(const P: TMermaidPie; out ARows: TStringArray): Boolean;
+function TuiMermaidLimitsOk(ACols, ARows: Integer): Boolean;
+function TuiMermaidRowsLimitsOk(const ARows: array of string): Boolean;
 
 implementation
 
@@ -408,6 +410,16 @@ end;
 function BuildPieRows(const P: TMermaidPie; out ARows: TStringArray): Boolean;
 begin
   Result := code888.tui.mermaid.render.BuildPieRows(P, ARows);
+end;
+
+function TuiMermaidLimitsOk(ACols, ARows: Integer): Boolean;
+begin
+  Result := code888.tui.mermaid.render.TuiMermaidLimitsOk(ACols, ARows);
+end;
+
+function TuiMermaidRowsLimitsOk(const ARows: array of string): Boolean;
+begin
+  Result := code888.tui.mermaid.render.TuiMermaidRowsLimitsOk(ARows);
 end;
 
 end.
