@@ -23,7 +23,7 @@
 
 ---
 
-## 1. 域矩阵（9 子域；`tests/session/test_session.lpr` 单文件 130 用例）
+## 1. 域矩阵（9 子域；`tests/session/test_session.lpr` 单文件 132 用例）
 
 ### D-core：消息轨 / Load-List / Budget / 绑定 / 快照（约 57）
 
@@ -84,7 +84,7 @@
 ### D-presence：活跃注册（4）
 
 `TestK610PresenceRound`, `TestK610PresenceCorrupt`, `TestK610PresenceStale`,
-`TestW1PresenceConcurrentTouch`（诚实并发：后写胜出不崩 + 帽；真锁后移）
+`TestW1PresenceTouchHonest`（串行 upsert 语义）/`TestW1PresenceCapTrims`（5000→4096 纯裁剪直驱）/`TestW1PresenceParallelTouch`（4 线程真并发，后写胜出不崩；真锁后移）
 （W1：注释诚实化；W2：屏障委托 pure；W3 S6：删文件单源）
 
 ### D-pure-phase：纯规则 + 相位冻结（9+）
@@ -95,11 +95,11 @@
 `TestW2BarrierAliasEqualsPure`, `TestW2SessionMetaHasMessages`
 （W2：fork 许可 = 相位已知谓词，单源）
 
-### D-W1：耐久与口径（4）
+### D-W1：耐久与口径（6）
 
 `TestW1TornTailHeals`（尾行截断 + 文件无换行结尾即丢尾自愈）,
 `TestW1TornTailMidFileStillCorrupt`（中段/完整坏行仍 Corrupt）,
-`TestW1WindowVsTotalSemantics`（窗口 vs 全量口径；`DiskHasMoreEvents` 传全量）,
+`TestW1WindowVsTotalSemantics`（400 阈下全量语义 + 2300 截窗 hazard：窗口 < 全量；`DiskHasMoreEvents` 传窗口真、传全量假；server 游标禁传窗口）,
 `TestS1HeapStress`（见下）
 
 ---
@@ -109,18 +109,18 @@
 - 默认 `1000` 追加 `× 4` 线程（`CODE888_SESS_STRESS_N` 可调；`<=0` 回落默认；上限钳 `100000`）
 - 真实 `TSession` 路径（内存轨 + `FlushAndAck` 查询形），终态计数精确 + meta 可解析
 - `-gh` 构建下 `unfreed` 须为 0（HeapTrc 门由调用方构建旗标触发，测试本体不绑 `-gh`）
-- 接线确认：`make test-session` 全量包含本用例（130 之一）；`test-full` 收尾复跑见 §4
+- 接线确认：`make test-session` 全量包含本用例（132 之一）；`test-full` 收尾复跑见 §4
 
 ## 3. 依赖与守卫门
 
 - `sh scripts/check-modules.sh` exit 0（含 W2 三守卫：S2 层环、C1 写侧、S20 单入口）
 - 写侧 `WriteFileText` 在 `session.index`/`session.checkpoint` 零命中（派生缓存全 `WriteAtomic`）
 - `docs-check` exit 0；`type Session = record` 字面在 `docs/session/` 实现文档零命中（仅本行自指）
-- shard 头注 123→130 与 `grep -c "T.Test("` 一致（本轮 130；新增用例同步改数）
+- shard 头注 123→132 与 `grep -c "T.Test("` 一致（本轮 132；新增用例同步改数）
 
 ## 4. 收尾复跑
 
-- `make test-session` 全量绿（130，失败 0）→ `make test-runtime test-tui test-server` 受影响面绿
+- `make test-session` 全量绿（132，失败 0）→ `make test-runtime test-tui test-server` 受影响面绿
   → 全量 `make test` 收尾一次（日常增量，收尾扩大范围）
 - 性能：500 会话 `ListSessions` 墙钟不劣于基线 10%（`docs/plans/verify/timing-baseline.txt` 口径复测）
 - 兼容：旧档（无 `last_user_text`/`rounds`/`parent_session_id`/`project_id`）Load 宽容；

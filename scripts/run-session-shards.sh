@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# session 分片跑器（N6/W6）：全量单进程跑一次（130 用例）为权威；分片逐片复核仅指名，
+# session 分片跑器（N6/W6）：全量单进程跑一次（132 用例）为权威；分片逐片复核仅指名，
 # 不作绿门（CkTempHome 用 Random(1000000) 取名，多进程复跑存在跨片目录碰撞，
 # 同名 session 目的是隔离，复跑反而把残留计入本片；见 `index one: expected 1 actual 2`）。
 # 用法：sh scripts/run-session-shards.sh [bin]；单入口 `make test-session` 保留。

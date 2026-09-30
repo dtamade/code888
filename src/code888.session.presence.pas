@@ -43,6 +43,8 @@ function PresenceList(const AHome: string;
   ANowSec: Int64): TPresenceEntryArray;
 { 删注册（下次读侧重建；缺失亦 True） }
 function PresenceDrop(const AHome: string): Boolean;
+{ W1 超帽裁剪纯函数（无 IO：upsert 新条目前先调；超帽丢最旧，门测直驱） }
+procedure PresenceTrimForInsert(var AEntries: TPresenceEntryArray);
 { K6 确认薄别名（pure，与 core 屏障同语义；presence 无 meta 脏位） }
 function PresenceBarrierNeedsSync(AHasPending, AForceSync: Boolean): Boolean;
 
@@ -65,6 +67,13 @@ begin
   if AHome = '' then
     Exit('');
   Result := PathJoin(PathJoin(AHome, 'sessions'), kPresenceFile);
+end;
+
+procedure PresenceTrimForInsert(var AEntries: TPresenceEntryArray);
+begin
+  { W1 超帽丢最旧：Touch/Leave 后调均可；空数组 no-op；只裁超额部分 }
+  while Length(AEntries) >= kPresenceMaxEntries do
+    Delete(AEntries, 0, 1);
 end;
 
 function PresenceRead(const APath: string;
@@ -186,8 +195,7 @@ begin
     end;
   if not LFound then
   begin
-    if Length(Cur) >= kPresenceMaxEntries then
-      Delete(Cur, 0, 1);
+    PresenceTrimForInsert(Cur);
     SetLength(Cur, Length(Cur) + 1);
     Cur[High(Cur)] := AEntry;
   end;

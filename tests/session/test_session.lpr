@@ -1822,8 +1822,9 @@ begin
   end;
 end;
 
-{ W1 presence 并发 Touch 诚实行为：后写胜出不崩，数量帽生效（真锁后移） }
-procedure TestW1PresenceConcurrentTouch;
+{ W1 presence Touch 串行语义：upsert 去重 + 心跳覆盖（并发安全性见
+  TestW1PresenceParallelTouch；超帽裁剪见 TestW1PresenceCapTrims） }
+procedure TestW1PresenceTouchHonest;
 var
   Home: string;
   E: TPresenceEntry;
@@ -1844,7 +1845,6 @@ begin
     CheckTrue(PresenceTouch(Home, E), 'heartbeat upsert');
     L := PresenceList(Home, 0);
     CheckEqual(5, Length(L), 'no dup');
-    CheckTrue(Length(L) <= kPresenceMaxEntries, 'cap holds');
   finally
     try
       RemoveAll(Home);
@@ -1853,23 +1853,137 @@ begin
   end;
 end;
 
-{ W1 窗/全量口径：EventCount 为窗口，SnapshotOf.EventCount/meta 为全量；
-  DiskHasMoreEvents 传窗口值在截窗下为假阳性调用，本用例锁定全量口径语义 }
+{ W1 超帽裁剪纯函数直驱：超帽丢最旧（本用例 5000→4096，若裁剪缺失即红）；
+  空数组 no-op；恰帽值不裁 }
+procedure TestW1PresenceCapTrims;
+var
+  Arr: TPresenceEntryArray;
+  I: Integer;
+begin
+  SetLength(Arr, 0);
+  PresenceTrimForInsert(Arr);
+  CheckEqual(0, Length(Arr), 'empty no-op');
+  SetLength(Arr, kPresenceMaxEntries);
+  for I := 0 to High(Arr) do
+    Arr[I].Id := 'k' + IntToStr(I);
+  PresenceTrimForInsert(Arr);
+  CheckEqual(kPresenceMaxEntries - 1, Length(Arr), 'at cap trims one');
+  CheckEqual('k1', Arr[0].Id, 'oldest dropped');
+  SetLength(Arr, kPresenceMaxEntries + 904);
+  for I := 0 to High(Arr) do
+    Arr[I].Id := 'm' + IntToStr(I);
+  PresenceTrimForInsert(Arr);
+  CheckEqual(kPresenceMaxEntries - 1, Length(Arr), 'over cap trims to cap-1');
+  CheckEqual('m905', Arr[0].Id, 'oldest 905 dropped');
+end;
+
+{ W1 真并发 Touch：4 线程 × 10 互异 id 同 home；后写胜出不崩（真锁后移），
+  断言：无异常、列表可解析、条目数 ≤ 40、每条 id 均在预期集内 }
+type
+  TW1PresStress = record
+    Home: string;
+    Base: Integer;
+    N: Integer;
+  end;
+  PW1PresStress = ^TW1PresStress;
+
+procedure W1PresTouchProc(AData: Pointer);
+var
+  D: PW1PresStress absolute AData;
+  I: Integer;
+  E: TPresenceEntry;
+begin
+  E.WorkspaceKey := 'wk';
+  E.UpdatedAt := '2026-10-01T00:00:00Z';
+  for I := 0 to D^.N - 1 do
+  begin
+    E.Id := 'p' + IntToStr(D^.Base + I);
+    PresenceTouch(D^.Home, E);
+  end;
+end;
+
+procedure TestW1PresenceParallelTouch;
+var
+  Home: string;
+  Pool: IThreadPool;
+  Data: array[0..3] of TW1PresStress;
+  L: TPresenceEntryArray;
+  I, J: Integer;
+  Known: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-presp-' + IntToStr(Random(1000000)));
+  for I := 0 to 3 do
+  begin
+    Data[I].Home := Home;
+    Data[I].Base := I * 10;
+    Data[I].N := 10;
+  end;
+  Pool := ThreadPool(4);
+  try
+    for I := 0 to 3 do
+      Pool.SubmitDirect(@Data[I], @W1PresTouchProc);
+    Pool.WaitAll;
+  finally
+    Pool.Shutdown;
+    Pool := nil;
+  end;
+  L := PresenceList(Home, 0);
+  CheckTrue((Length(L) >= 1) and (Length(L) <= 40), 'parses, last-wins bounded');
+  for I := 0 to High(L) do
+  begin
+    Known := False;
+    for J := 0 to 39 do
+      if L[I].Id = 'p' + IntToStr(J) then
+      begin
+        Known := True;
+        Break;
+      end;
+    CheckTrue(Known, 'id in expected set');
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ W1 窗/全量口径：400 追加（阈下）定全量语义 + 2300 追加（纯内存零落盘，
+  约 2s）定截窗 hazard 语义；EventCount 为窗口值，SnapshotOf.EventCount 为全量；
+  DiskHasMoreEvents 传全量即假——server reload 游标必须传全量。 }
 procedure TestW1WindowVsTotalSemantics;
 var
   Home, WKey: string;
   S: TSession;
   Snap: TSessionSnapshot;
+  I: Integer;
 begin
   Home := PathJoin2(GetTempDir, 'code888-wint-' + IntToStr(Random(1000000)));
   WKey := EncodeWorkspaceKey('/ws/wint');
   S := CreatePersistedSession(Home, '/ws/wint', 'wint1');
   try
-    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'hello'), 'test');
+    for I := 1 to 400 do
+      S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'm' + IntToStr(I)), 'test');
+    S.FlushPersist;
     Snap := S.SnapshotOf('');
-    CheckEqual(Int64(S.EventCount), Int64(Snap.EventCount), 'small session window=total');
-    CheckTrue(DiskHasMoreEvents(Home, WKey, 'wint1', Snap.EventCount) = False,
-      'total passed => no more');
+    CheckEqual(Int64(400), Int64(S.EventCount), 'below trim threshold, window intact');
+    CheckEqual(Int64(400), Int64(Snap.EventCount), 'below threshold, total equals window');
+    CheckTrue(not DiskHasMoreEvents(Home, WKey, 'wint1', Snap.EventCount),
+      'total value => no more (reload cursor)');
+  finally
+    S.Free;
+  end;
+  { 截窗 hazard 面（纯内存会话零 IO：EventCount 窗口 < FEventTotal 全量时，
+    传窗口值即假阳性真——server reload 游标禁传窗口值，见 CONTRACT 口径节） }
+  S := CreatePersistedSession(Home, '/ws/wint', 'wint2');
+  try
+    for I := 1 to 2300 do
+      S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'n' + IntToStr(I)), 'test');
+    Snap := S.SnapshotOf('');
+    CheckTrue((S.EventCount >= 2000) and (S.EventCount <= 2256), 'memory window bounded');
+    CheckTrue(S.EventCount < Snap.EventCount, 'window strictly below total');
+    CheckEqual(Int64(2300), Int64(Snap.EventCount), 'memory total exact');
+    S.FlushPersist;
+    CheckTrue(not DiskHasMoreEvents(Home, WKey, 'wint2', Snap.EventCount),
+      'persisted total => no more (reload cursor)');
   finally
     S.Free;
   end;
@@ -4957,7 +5071,9 @@ begin
   T.Test('brief Err distinguishes failure from empty', @TestTryFindBriefErrVsEmpty);
   T.Test('W1 torn tail heals prefix', @TestW1TornTailHeals);
   T.Test('W1 torn tail mid-file corrupt', @TestW1TornTailMidFileStillCorrupt);
-  T.Test('W1 presence concurrent touch honest', @TestW1PresenceConcurrentTouch);
+  T.Test('W1 presence touch honest serial', @TestW1PresenceTouchHonest);
+  T.Test('W1 presence cap trims oldest', @TestW1PresenceCapTrims);
+  T.Test('W1 presence parallel touch last-wins', @TestW1PresenceParallelTouch);
   T.Test('W1 window vs total semantics', @TestW1WindowVsTotalSemantics);
   T.Test('K6 phase enum frozen ordinals', @TestPhaseOrdinalsFrozen);
   T.Test('K6 phase str roundtrip', @TestPhaseStrRoundtrip);
