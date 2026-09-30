@@ -56,7 +56,10 @@ var
   GSuite: IBenchSuite;
   GResults: IBenchResults;
 
-{ git 夹具用 /usr/bin/git（一次性建仓，不计入计时） }
+{ git 夹具用 /usr/bin/git（一次性建仓，不计入计时）。
+  独占进程目录（TempDir 唯一后缀）：共享 TMPDIR 下多进程同跑固定名
+  会互删 fixture（RemoveAll 竞争），DiffEx warmup 见悬空 HEAD 即
+  `EGitError: Resolve revspec HEAD~1` 误红；唯一目录根除该竞争。 }
 procedure BenchGitOk(const ADir: string; const AArgs: array of string);
 var
   Out: TProcessOutput;
@@ -70,10 +73,8 @@ procedure MakeGitBenchRepo;
 var
   SeedPath: string;
 begin
-  GRepoPath := nextpas.core.fs.PathJoin([GetTempDir, 'code888_bench_git']);
-  nextpas.core.fs.RemoveAll(GRepoPath);
-  nextpas.core.fs.MkdirAll(GRepoPath);
-  BenchGitOk(GRepoPath, ['init']);
+  GRepoPath := nextpas.core.fs.TempDir('', 'code888_bench_git');
+  BenchGitOk(GRepoPath, ['init', '-b', 'bench']);
   BenchGitOk(GRepoPath, ['config', 'user.name', 'Code888 Bench']);
   BenchGitOk(GRepoPath, ['config', 'user.email', 'bench@example.invalid']);
   SeedPath := nextpas.core.fs.PathJoin([GRepoPath, 'seed.txt']);
@@ -213,9 +214,7 @@ var
   C: TConfig;
   Dir, L1, L2, L3: string;
 begin
-  Dir := nextpas.core.fs.PathJoin([GetTempDir, 'code888_bench_cfg']);
-  nextpas.core.fs.RemoveAll(Dir);
-  nextpas.core.fs.MkdirAll(Dir);
+  Dir := nextpas.core.fs.TempDir('', 'code888_bench_cfg');
   L1 := nextpas.core.fs.PathJoin([Dir, 'base.toml']);
   L2 := nextpas.core.fs.PathJoin([Dir, 'user.toml']);
   L3 := nextpas.core.fs.PathJoin([Dir, 'local.toml']);
@@ -318,9 +317,7 @@ var
   Lines: nextpas.core.base.TStringArray;
   Truncated: Boolean;
 begin
-  GGlobRoot := nextpas.core.fs.PathJoin([GetTempDir, 'code888_bench_glob10k']);
-  nextpas.core.fs.RemoveAll(GGlobRoot);
-  nextpas.core.fs.MkdirAll(GGlobRoot);
+  GGlobRoot := nextpas.core.fs.TempDir('', 'code888_bench_glob10k');
   for I := 1 to 900 do
   begin
     P := nextpas.core.fs.PathJoin([GGlobRoot, 'file_' + IntToStr(I) + '.dat']);
