@@ -109,6 +109,8 @@ function TrySessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;
  （Err<>''=失败，Err=''且空=成功无命中） }
 function SessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;
   AIncludeHidden: Boolean = False): TSessionBriefArray;
+{ W2 会话非空谓词薄转发（picker/左树同口径；实现单源 core） }
+function SessionMetaHasMessages(const M: TSessionMeta): Boolean; inline;
 { W2 FTS 纯阈值薄转发（nodemodal 经门面取用，不直连 index；实现单源 index） }
 function FtsCapHits(ATotal: Integer): Integer; inline;
 function FtsShouldUseIndex(ASessionCount: Integer): Boolean; inline;
@@ -367,6 +369,11 @@ end;
 function FtsShouldUseIndex(ASessionCount: Integer): Boolean; inline;
 begin
   Result := code888.session.index.FtsShouldUseIndex(ASessionCount);
+end;
+
+function SessionMetaHasMessages(const M: TSessionMeta): Boolean; inline;
+begin
+  Result := code888.session.core.SessionMetaHasMessages(M);
 end;
 
 end.
