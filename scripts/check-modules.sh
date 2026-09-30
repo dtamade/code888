@@ -21,6 +21,9 @@
 #      tools-base/tools-reg/tools-impl/tools-facade（见 wstools_denied()；
 #      清单见 docs/plans/ws-tools-allowlist.md；ws→tools 一律红、
 #      tools→ws 仅 permission 例外、base 叶仅 base 内聚、impl 禁回指 reg/facade、逆链一律红）
+#   7. session 单源收敛（W2）—— index 低层禁直连门面（只许 session.core）；
+#      消息轨写侧仅 runtime + session.core 定义 + checkpoint 内部（server/tui/cli
+#      新增直写即红）；TUI 全局搜索禁直调 index 全量表（经门面 TrySessionFindBrief）
 # 用法: scripts/check-modules.sh [repo-root]  (默认取脚本所在目录的上级)
 set -u
 
@@ -554,5 +557,30 @@ fi
 
 if [ "$fail" -eq 0 ]; then
   echo "check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)"
+fi
+
+# W2 session 单源收敛守护（见 docs/session/CONTRACT.md §6.6 + docs/remediation.md W2）：
+# (a) S2 层环：code888.session.index 禁 uses 门面 code888.session（只许 session.core 等低层）。
+s2hits=$(grep -n "^  code888\.session;" "$SRC/code888.session.index.pas" 2>/dev/null | head -5)
+if [ -n "$s2hits" ]; then
+  echo "S2-LAYER-RING: src/code888.session.index.pas 直连门面 code888.session（低层禁依赖高层，只许 session.core）"
+  fail=1
+fi
+# (b) C1 写侧：消息轨直写仅允许 session.core 定义 + runtime 写侧 + checkpoint 内部；
+#     server/tui/cli/workspace 新增直写即红（注释行除外）。
+c1hits=$(grep -rn --include='*.pas' -E '\.(RecordMessage|AppendMessage|DropRolledBack)\b' "$SRC" 2>/dev/null | grep -v -E "src/code888\.session\.core\.pas|src/code888\.runtime\..*\.pas|src/code888\.session\.checkpoint\.pas|src/code888\.runtime\.pas" | grep -v -E "\{[^}]*\.(RecordMessage|AppendMessage|DropRolledBack)|//.*\.(RecordMessage|AppendMessage|DropRolledBack)|\(\*.*\.(RecordMessage|AppendMessage|DropRolledBack)" | head -5)
+if [ -n "$c1hits" ]; then
+  printf '%s\n' "$c1hits" | while IFS= read -r line; do echo "C1-NO-DIRECT-WRITE: $line"; done
+  fail=1
+fi
+# (c) S20 单入口：TUI 禁直调 SessionIndexList/SessionIndexFind（经门面 TrySessionFindBrief）。
+s20hits=$(grep -rn --include='*.pas' -E 'SessionIndex(List|Find)\(' "$SRC/code888.tui."*.pas 2>/dev/null | grep -v -E "\{[^}]*SessionIndex(List|Find)|//.*SessionIndex(List|Find)|\(\*.*SessionIndex(List|Find)" | head -5)
+if [ -n "$s20hits" ]; then
+  printf '%s\n' "$s20hits" | while IFS= read -r line; do echo "S20-SINGLE-ENTRY: $line"; done
+  fail=1
+fi
+
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: W2 session single-source (index no facade cycle, no direct track writes, TUI via facade)"
 fi
 exit "$fail"

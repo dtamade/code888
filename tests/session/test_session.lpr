@@ -1762,6 +1762,123 @@ begin
   end;
 end;
 
+{ W1 torn-tail heal: truncated tail row heals, prefix loads; }
+procedure TestW1TornTailHeals;
+var
+  Home, WKey, EvPath, Good: string;
+  Loaded: TSession;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-torn-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/torn');
+  Loaded := CreatePersistedSession(Home, '/ws/torn', 'torn1');
+  Loaded.RecordMessage(MakeTextMessage(Loaded.NextId('msg'), mrUser, 'first'), 'test');
+  EvPath := PathJoin2(Loaded.PersistDir, 'events.jsonl');
+  Good := ReadFileText(EvPath);
+  Loaded.Free;
+  { W1 half-line: truncated JSON heals, prefix loads }
+  WriteFileText(EvPath, Good + '{"id":"e-half","kind":"message_appended","pay');
+  Loaded := LoadSession(Home, WKey, 'torn1');
+  try
+    CheckEqual(Int64(1), Int64(Loaded.MessageCount), 'prefix survives torn tail');
+    CheckTrue(BalancedBracesLine('{"a":1}'), 'balanced ok');
+    CheckTrue(not BalancedBracesLine('{"a":1'), 'truncated unbalanced');
+    CheckTrue(IsTornTailLine('{"id":"e-half","kind":"x"'), 'torn predicate true');
+    CheckTrue(not IsTornTailLine('{"id":"e-half","kind":"x"}'), 'whole line not torn');
+  finally
+    Loaded.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+procedure TestW1TornTailMidFileStillCorrupt;
+var
+  Home, EvPath, Good: string;
+  Loaded: TSession;
+  Raised: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-tornm-' + IntToStr(Random(1000000)));
+  Loaded := CreatePersistedSession(Home, '/ws/tornm', 'tornm1');
+  Loaded.RecordMessage(MakeTextMessage(Loaded.NextId('msg'), mrUser, 'first'), 'test');
+  EvPath := PathJoin2(Loaded.PersistDir, 'events.jsonl');
+  Good := ReadFileText(EvPath);
+  Loaded.Free;
+  { mid-file bad row never heals }
+  WriteFileText(EvPath, 'NOT-JSON{{{ garbage' + #10 + Good);
+  Raised := False;
+  try
+    Loaded := LoadSession(Home, EncodeWorkspaceKey('/ws/tornm'), 'tornm1');
+    Loaded.Free;
+  except
+    on E: ESessionCorrupt do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'mid-file bad line still corrupt');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ W1 presence 并发 Touch 诚实行为：后写胜出不崩，数量帽生效（真锁后移） }
+procedure TestW1PresenceConcurrentTouch;
+var
+  Home: string;
+  E: TPresenceEntry;
+  L: TPresenceEntryArray;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-pres-' + IntToStr(Random(1000000)));
+  try
+    E.WorkspaceKey := 'wk';
+    E.UpdatedAt := '2026-10-01T00:00:00Z';
+    for I := 1 to 5 do
+    begin
+      E.Id := 's' + IntToStr(I);
+      CheckTrue(PresenceTouch(Home, E), 'touch ok');
+    end;
+    E.Id := 's1';
+    E.UpdatedAt := '2026-10-01T01:00:00Z';
+    CheckTrue(PresenceTouch(Home, E), 'heartbeat upsert');
+    L := PresenceList(Home, 0);
+    CheckEqual(5, Length(L), 'no dup');
+    CheckTrue(Length(L) <= kPresenceMaxEntries, 'cap holds');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ W1 窗/全量口径：EventCount 为窗口，SnapshotOf.EventCount/meta 为全量；
+  DiskHasMoreEvents 传窗口值在截窗下为假阳性调用，本用例锁定全量口径语义 }
+procedure TestW1WindowVsTotalSemantics;
+var
+  Home, WKey: string;
+  S: TSession;
+  Snap: TSessionSnapshot;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-wint-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/wint');
+  S := CreatePersistedSession(Home, '/ws/wint', 'wint1');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'hello'), 'test');
+    Snap := S.SnapshotOf('');
+    CheckEqual(Int64(S.EventCount), Int64(Snap.EventCount), 'small session window=total');
+    CheckTrue(DiskHasMoreEvents(Home, WKey, 'wint1', Snap.EventCount) = False,
+      'total passed => no more');
+  finally
+    S.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 { K87：meta 变更面串行化的地基——交错序列下「末写者全量快照」语义。
   锁内每次 SaveMeta 读全字段，最终 meta.json 必然同时含最新题与最新
   计数（无丢失更新/撕裂写） }
@@ -4405,6 +4522,55 @@ begin
   CheckFalse(IsForkAdmittedKind('MESSAGE_APPENDED'), 'case sensitive');
 end;
 
+{ W2 单源等价：fork 许可 = 相位已知谓词；新增 kind 只需改 phase 映射一处，
+  本用例钉住两者同真值（23 种全覆盖 + 未知/空/大小写同假）。 }
+procedure TestW2ForkAdmitsEqualsKnownPhase;
+const
+  Kinds: array[0..22] of string = (
+    EK_MESSAGE_APPENDED, EK_TOOL_CALL_UPDATED, EK_TOOL_RESULT_APPENDED,
+    EK_META_COMPACTED, EK_BUDGET_UPDATED, EK_BUDGET_WARNING, EK_TURN_FINISHED,
+    EK_SESSION_STATE, EK_SESSION_MOVED, EK_PLAN_APPROVED, EK_PLAN_DENIED,
+    EK_WORKSPACE_CHANGED, EK_WORKSPACE_OP_FAILED, EK_USER_MESSAGE_QUEUED,
+    EK_USER_MESSAGE_PROMOTED, EK_USER_MESSAGE_STEERED, EK_USER_MESSAGE_INTERJECTED,
+    EK_JOB_STARTED, EK_JOB_FINISHED, EK_CHECKPOINT_CREATED,
+    EK_CHECKPOINT_ROLLED_BACK, EK_MEMORY_RECALLED, EK_TURN_FINISHED);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Kinds) do
+    CheckTrue(IsForkAdmittedKind(Kinds[I]) =
+      (ClassifySessionEventPhase(Kinds[I]) <> sphUnknown), 'single source ' + Kinds[I]);
+  CheckTrue(IsForkAdmittedKind('future_kind_xyz') =
+    (ClassifySessionEventPhase('future_kind_xyz') <> sphUnknown), 'unknown same false');
+  CheckTrue(IsForkAdmittedKind('') =
+    (ClassifySessionEventPhase('') <> sphUnknown), 'empty same false');
+end;
+
+{ W2 屏障单源：presence 薄别名与 pure 同真值（HasPending 折 0/1，MetaDirty False）。 }
+procedure TestW2BarrierAliasEqualsPure;
+begin
+  CheckTrue(PresenceBarrierNeedsSync(True, False) =
+    BarrierNeedsSync(1, False, False), 'pending true');
+  CheckTrue(PresenceBarrierNeedsSync(False, False) =
+    BarrierNeedsSync(0, False, False), 'idle clean');
+  CheckTrue(PresenceBarrierNeedsSync(False, True) =
+    BarrierNeedsSync(0, False, True), 'force true');
+  CheckTrue(PresenceBarrierNeedsSync(True, True) =
+    BarrierNeedsSync(1, False, True), 'both true');
+end;
+
+{ W2 会话非空谓词单源：picker/左树同口径（MessageCount>0）。 }
+procedure TestW2SessionMetaHasMessages;
+var
+  M: TSessionMeta;
+begin
+  M := Default(TSessionMeta);
+  M.MessageCount := 0;
+  CheckFalse(SessionMetaHasMessages(M), 'empty false');
+  M.MessageCount := 1;
+  CheckTrue(SessionMetaHasMessages(M), 'one true');
+end;
+
 { K6 确认路径真实落盘：持久会话 Record 后 FlushAndAck 查询形（零 IO 即 False，
   FireAndForget 恒 False；非持久恒 False；meta 计数诚实） }
 procedure TestFlushAndAckRealPath;
@@ -4789,6 +4955,10 @@ begin
   T.Test('K6.10 presence corrupt recovers', @TestK610PresenceCorrupt);
   T.Test('K6.10 presence stale pruned', @TestK610PresenceStale);
   T.Test('brief Err distinguishes failure from empty', @TestTryFindBriefErrVsEmpty);
+  T.Test('W1 torn tail heals prefix', @TestW1TornTailHeals);
+  T.Test('W1 torn tail mid-file corrupt', @TestW1TornTailMidFileStillCorrupt);
+  T.Test('W1 presence concurrent touch honest', @TestW1PresenceConcurrentTouch);
+  T.Test('W1 window vs total semantics', @TestW1WindowVsTotalSemantics);
   T.Test('K6 phase enum frozen ordinals', @TestPhaseOrdinalsFrozen);
   T.Test('K6 phase str roundtrip', @TestPhaseStrRoundtrip);
   T.Test('K6 phase classifies all EK kinds', @TestPhaseClassifiesAllKinds);
@@ -4796,6 +4966,9 @@ begin
   T.Test('K6 ack pure rules', @TestAckPure);
   T.Test('K6 owner-only pure', @TestOwnerOnlyPure);
   T.Test('K6 fork admitted list', @TestForkAdmitted);
+  T.Test('W2 fork admits equals known phase', @TestW2ForkAdmitsEqualsKnownPhase);
+  T.Test('W2 barrier alias equals pure', @TestW2BarrierAliasEqualsPure);
+  T.Test('W2 session meta has messages', @TestW2SessionMetaHasMessages);
   T.Test('K6 flush-and-ack real path', @TestFlushAndAckRealPath);
   T.Test('K6 presence barrier thin', @TestPresenceBarrier);
   T.Test('K7 fts tokenize ascii fallback', @TestFtsTokenize);

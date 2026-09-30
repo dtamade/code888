@@ -17,6 +17,7 @@ uses
   nextpas.core.text.builder,
   nextpas.core.text.view,
   code888.session.core,
+  code888.session.export,
   code888.session.project;
 
 type
@@ -133,21 +134,10 @@ begin
   Result.UntrackedPaths := nil;
   if AMgr = nil then
     raise ESessionOpFailed.CreateEx('capture: no git manager', 'capture');
-  RepoRoot := AMgr.DiscoverRepository(ADir);
-  if RepoRoot = '' then
+  { W3 S8 单源：同源守卫收口 project.ResolveScopeRepoRoot；悬空 gitfile 即非仓分型 }
+  if not code888.session.project.ResolveScopeRepoRoot(AMgr, ADir, RepoRoot) then
     raise ESessionOpFailed.CreateEx('capture: not a git repository', 'capture');
-  { 与 ResolveProjectKeys 同源守卫：宿主 worktree 暂存下误判时回填自建仓；
-    ADir 自身 gitfile 看目标存在性（悬空直判非仓，有效独立项自成仓）；
-    纯上浮（ADir 下无自建仓）一律按非仓分型，不采纳宿主上浮根。 }
   if (PathTrimSep(RepoRoot) <> PathTrimSep(ADir)) and
-    IsFile(PathJoin2(PathTrimSep(ADir), '.git')) and
-    (code888.session.project.WorktreeIdentityRoot(PathJoin2(PathTrimSep(ADir), '.git')) = '') then
-    { ADir 自身 gitfile：悬空直判非仓，有效独立项自成仓 }
-    if code888.session.project.GitfileTargetExists(PathJoin2(PathTrimSep(ADir), '.git')) then
-      RepoRoot := PathTrimSep(ADir)
-    else
-      raise ESessionOpFailed.CreateEx('capture: not a git repository', 'capture')
-  else if (PathTrimSep(RepoRoot) <> PathTrimSep(ADir)) and
     not (DirectoryExists(PathJoin2(PathTrimSep(ADir), '.git')) or
       IsFile(PathJoin2(PathTrimSep(ADir), '.git'))) and
     (PathDir(PathTrimSep(ADir)) <> PathTrimSep(RepoRoot)) then
@@ -204,16 +194,7 @@ begin
     Rel := D.Files[I].NewPath;
     if Rel = '' then
       Rel := D.Files[I].OldPath;
-    if TrackN >= TrackCap then
-    begin
-      if TrackCap = 0 then
-        TrackCap := 8
-      else
-        TrackCap := TrackCap * 2;
-      SetLength(Result.TrackedPaths, TrackCap);
-    end;
-    Result.TrackedPaths[TrackN] := Rel;
-    Inc(TrackN);
+    code888.session.project.AppendStrGrow(Result.TrackedPaths, TrackN, TrackCap, Rel);
   end;
   if TrackN <> TrackCap then
     SetLength(Result.TrackedPaths, TrackN);
@@ -324,16 +305,7 @@ begin
         if Bytes[LenB - 1] <> 10 then
           Builder.AppendStr('\ No newline at end of file' + #10);
       end;
-      if UntrackN >= UntrackCap then
-      begin
-        if UntrackCap = 0 then
-          UntrackCap := 8
-        else
-          UntrackCap := UntrackCap * 2;
-        SetLength(Result.UntrackedPaths, UntrackCap);
-      end;
-      Result.UntrackedPaths[UntrackN] := Rel;
-      Inc(UntrackN);
+      code888.session.project.AppendStrGrow(Result.UntrackedPaths, UntrackN, UntrackCap, Rel);
     end;
   end;
   if UntrackN <> UntrackCap then
@@ -345,7 +317,7 @@ end;
 
 procedure ApplyChangeSnapshot(const AMgr: IGitManager; const ADir: string; const ASnap: TChangeSnapshot);
 var
-  RepoRoot, WorkRoot, Rel, B64Acc, Line, BPath: string;
+  RepoRoot, WorkRoot, Rel, B64Acc, BPath: string;
   Repo: IGitRepository;
   Ext: IGitRepositoryExt;
   Opt: TGitStatusFilter;
@@ -354,7 +326,7 @@ var
   LSet: specialize TSwissTableStr<Boolean>;
   LIsTracked: Boolean;
   Lines: TStringArray;
-  LCap, LCnt, LStart: Integer;
+  LCnt: Integer;
   Txt: IStringBuilder;
   TextPatch: string;
   BinPaths: TStringArray;
@@ -396,27 +368,9 @@ begin
     LSet.Free;
   end;
   LCnt := 0;
-  LCap := 0;
-  LStart := 1;
-  for I := 1 to System.Length(ASnap.Patch) + 1 do
-    if (I > System.Length(ASnap.Patch)) or (ASnap.Patch[I] = #10) then
-    begin
-      Line := Copy(ASnap.Patch, LStart, I - LStart);
-      if (System.Length(Line) > 0) and (Line[System.Length(Line)] = #13) then
-        SetLength(Line, System.Length(Line) - 1);
-      if LCnt >= LCap then
-      begin
-        if LCap = 0 then
-          LCap := 64
-        else
-          LCap := LCap * 2;
-        SetLength(Lines, LCap);
-      end;
-      Lines[LCnt] := Line;
-      Inc(LCnt);
-      LStart := I + 1;
-    end;
-  SetLength(Lines, LCnt);
+  { W3 S7 单源：行切分收口 export.SplitSessionLines（去 #13 同语义） }
+  Lines := code888.session.export.SplitSessionLines(ASnap.Patch);
+  LCnt := System.Length(Lines);
   Txt := MakeStringBuilder(SizeUInt(System.Length(ASnap.Patch) + 64));
   BinN := 0;
   BinCap := 0;

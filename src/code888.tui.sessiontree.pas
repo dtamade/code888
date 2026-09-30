@@ -460,8 +460,8 @@ begin
   N := 0;
   for I := 0 to System.High(AMetas) do
   begin
-    if AMetas[I].MessageCount <= 0 then
-      Continue;   { 空会话无恢复价值（与 picker 同口径） }
+    if not SessionMetaHasMessages(AMetas[I]) then
+      Continue;   { 空会话无恢复价值（与 picker 同口径，谓词单源 core） }
     LLoaded := AMetas[I].Id = ACurrentId;
     LSources[N].Meta := AMetas[I];
     LSources[N].FirstUser := '';
