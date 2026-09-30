@@ -17,7 +17,7 @@
   tui —— **DONE（收口判定 2026-08-15）**：Phase 6 验收过（三区+slash+picker+子树搜索+对话对比；门测与真 TTY 冒烟见 §8；M13 唯一挂账=空闲 CPU 已于 2026-08-15 S45 闭环（0.07%，§4.2），2026-08-17 复核 0.000% + 可重复脚本 check-idle-cpu（刀 11）
   测试数 / 修订流水唯一权威 = §8（本页不复制数字）
 
-下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT（M13 tui 已收口 2026-08-15，不再列为候选）；增量队列已清空（M5 git / M11 cli 均收口 2026-08-15）；M9 config S5/S6 深化收口（2026-08-15：env overlay + GetOrigin 来源溯源，见 §1.3 M9 / §8）。
+下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前 NEXT = **M14 server 远程接入 R3**（R1/R2 DONE 2026-09-30，R3 按 `docs/superpowers/specs/2026-09-30-r3-hub-relay-design.md` 待落实现 plan）；增量队列见 §4。
 ```
 
 | 原则 | 落地 |
@@ -68,6 +68,7 @@
 | **M11** | `cli` | **DONE（收口 2026-08-15）** | **增量收口**：--config（M9 冻结退出码 3）+ analyze 真跑 + --tools 装配 + Exec 真执行；**收口点（2026-08-14）**：--format 非交互输出面 / --allow·--deny 权限规则参数 / doctor·completion 运维子命令 / 退出码 4·5 档；**收尾核对（2026-08-15）**：code888.cli 14 命令枚举全分发（无桩/无 NotImplemented 分支）+ docs/cli 对齐（README 枚举 4→14、CONTRACT §4 补 `server schema` 行）；test-phase1 77 绿 + **B154 worktree 入口（2026-09-10：枚举 14→18，living docs 同步见 B156，详 §8）** | 随 session/runtime |
 | **M12** | `server` | **DONE（S1-S16：+后置刀四件 + superset 行 2026-08-31）** | LSP/JSON-RPC 池；**后置刀（2026-08-15 收口）**：daemon 鉴权（env 密码或首启 secret 0600 + code888/auth 常量时间比较）、通知订阅退订（per-connection 白名单 + initialize 声明）、UDS 控制面（control/ping|status|shutdown + 非阻塞轮询停机）、generate-schema（静态 JsonBuilder + cli `server schema`）；**S16 superset 行（2026-08-31）**：`TSupersetRow/TChildSummary` 纯函数 `BuildSupersetRow`（首条 user 80ch UTF-8 截断，`CODE888_SERVER_PREVIEW_CHARS=80`）+ `SessionChildSummary` 计数源 + `control/status` `sessions: TSupersetRow[]` + `state/get` 列表同行 + 单游标 `?cursor=base64(lastActiveAt+id)&limit=64`（`CODE888_SERVER_LIST_LIMIT=64`），缺失回退 `DisplayTitle=id` | D24 |
 | **M13** | `tui` | **DONE（收口 2026-08-15）** | 真终端三区 TUI：slash/会话 picker/子树搜索/对话对比（D10/D27）；门测与真TTY冒烟见 §8；性能关闸 §4.1 + bench-check 常驻；空闲CPU 5.5%→0.07%（S45）；详见 CLOSEOUT-M13/SLICES/TREE。**收口后深化** 刀24-88见 §8 流水：mermaid 多轨/自环/组框/标签/affordance（24-39/51-52/59）、状态行可配（40）、鼠标hover/坐标（44-46）、图交互折叠（47）、剪贴板OSC52（48/53）、半块像素（54-55）、图片wire/占位/直粘（56-58/60）、picker/流式/思考/韧性/计时/拆分等（62-88）；每刀辨别+pty/tmux E2E | ≈ phase6 |
+| **M14** | `server` 远程接入 | **增量（R1/R2 DONE 2026-09-30，R3 NEXT）** | R1 同端口 HTTP 承载 fail-closed + R2 WS/跟随/续传/自持 web/PWA 壳 DONE（W2，`test_http` 绿，见 §8）；R3 多租户 hub 中继 NEXT：首版 WSS 出站常驻，QUIC 后继，`(tenant,sessionId)` 路由，设计见 `docs/superpowers/specs/2026-09-30-r3-hub-relay-design.md` | Phase 8 |
 
 **状态：** `DONE` · `DONE（限定）` · `增量` · `增量（限定）` · `增量（S1-SN 全 DONE）`（五词规范见 [`../design-conventions.md`](../design-conventions.md) §6.3；QUEUED / NEXT 仅限本表内部口径与 §2 Phase 表）
 
@@ -94,6 +95,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 | 5 hooks | **M10**（+ permission 加固） |
 | 6 TUI | **M13 收口 2026-08-15** |
 | 7 反哺 | core gap，穿插 |
+| 8 远程接入 | **M14**：R1/R2 DONE（同端口 HTTP + WS/跟随/web/PWA），R3 NEXT（多租户 hub 中继最小闭环，见 R3 spec） |
 
 详文 `phase1x.md` / `phase2.md` 仍然有效 = **该里程碑的验收清单**；日常开工按 **§1.3 当前 NEXT 模块**。
 
@@ -131,7 +133,9 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 
 ## 4. 推荐下一刀（现在）
 
-下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前无 NEXT（M13 tui 已收口 2026-08-15，不再列为候选）。
+下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前 NEXT = **M14 R3 多租户 hub 中继**（R1/R2 DONE，见 §8 2026-09-30 W2）。
+
+**R3 阶段（Phase 8，状态：NEXT，未开始）**：愿景 = 注册用户凭 API key 从开发机接入公网 hub，手机 PWA 与外部 web 回连自己机子；服务谁 = 多租户个人旗舰用户。范围边界 = 本期做薄 hub 路由管控 + 内核出站 WSS 常驻 + `(tenant,sessionId)` 路由 + 续传去重 + 按租户限流审计 + PWA 三页；不做 = QUIC 首版（后继）、原生 APP（后继）、hub 存 agent 状态。阶段依赖 = R1/R2 骨架已 DONE，`resume` 刀（L1a session 索引 → L1b server 去重）先于 `relay` 刀。里程碑 = 多租户最小闭环一轮绿（注册/接入/路由/问答/审批）+ 洪泛按租户 `retryable:true`（2 租户 × 128 并发，A 超限时 B 成功率 100%）+ `tests/server` 全绿 + 真 daemon live e2e；`bench_quic` 仅见证（`make bench-quic`，8 streams x 16384B，3 次重跑）。变更记录 = 2026-09-30 由 R1/R2 收口新增 R3，原因见 R3 spec 审查（QUIC 不可达拆后继、六单元拆序）。
 
 剩余增量队列（按依赖序；M8 四刀 / M11 收口点 / M10 S4-S5 / M5 首刀 / M12 后置刀 / M13 tui 收口 / **M10 外部执行器落地** / **env-secrets 前缀漂移**均已收口，2026-08-14~16，见 §8，不再列出）：
 
