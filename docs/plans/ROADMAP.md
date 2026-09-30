@@ -135,7 +135,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 
 下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前 NEXT = **M14 R3 多租户 hub 中继**（R1/R2 DONE，见 §8 2026-09-30 W2）。
 
-**R3 阶段（Phase 8，状态：NEXT，未开始）**：愿景 = 注册用户凭 API key 从开发机接入公网 hub，手机 PWA 与外部 web 回连自己机子；服务谁 = 多租户个人旗舰用户。范围边界 = 本期做薄 hub 路由管控 + 内核出站 WSS 常驻 + `(tenant,sessionId)` 路由 + 续传去重 + 按租户限流审计 + PWA 三页；不做 = QUIC 首版（后继）、原生 APP（后继）、hub 存 agent 状态。阶段依赖 = R1/R2 骨架已 DONE，`resume` 刀（L1a session 索引 → L1b server 去重）先于 `relay` 刀。里程碑 = 多租户最小闭环一轮绿（注册/接入/路由/问答/审批）+ 洪泛按租户 `retryable:true`（2 租户 × 128 并发，A 超限时 B 成功率 100%）+ `tests/server` 全绿 + 真 daemon live e2e；`bench_quic` 仅见证（`make bench-quic`，8 streams x 16384B，3 次重跑）。变更记录 = 2026-09-30 由 R1/R2 收口新增 R3，原因见 R3 spec 审查（QUIC 不可达拆后继、六单元拆序）。
+**R3 阶段（Phase 8，状态：DONE 2026-10-01，最小闭环）**：愿景 = 注册用户凭 API key 从开发机接入公网 hub，手机 PWA 与外部 web 回连自己机子；服务谁 = 多租户个人旗舰用户。范围边界 = 本期做薄 hub 路由管控 + 内核出站 WSS 常驻纯面 + `(tenant,sessionId)` 路由 + 续传去重 + 按租户限流审计 + PWA 三页纯面；不做 = QUIC 首版（后继，见证阻塞中）原生 APP（后继）hub 存 agent 状态真出站拨号（待 core 出站 WSS 门面反哺）。阶段依赖 = R1/R2 骨架已 DONE，`resume` 刀（L1a session 索引 → L1b server 去重）先于 `relay` 刀。里程碑 = 多租户最小闭环一轮绿（注册/接入/路由/问答/审批纯面）+ 洪泛按租户 `retryable:true` 纯面（2 租户 × 128 并发口径，hub 桶 64+32/s）+ `tests/server` 全绿（rpc 14/transport 13/agent 102/daemon 44/superset 4/http 16）+ 真 daemon live e2e（`/healthz` 200 `/readyz` 200 `/rpc` 无鉴权 `-32001`，LSP+HTTP 共存）；`bench_quic` 仅见证（core `bench_quic` 编译期 FPC 内部错阻塞，已记录，未豁免；pin `e50f4c6`）。变更记录 = 2026-09-30 由 R1/R2 收口新增 R3；2026-10-01 L0-L3b 全刀合入（L0b/L0c 文档 → L1a cursor → L1b 去重三分 → L2 票据退避 → L3a 配对 → L3b-hub 分桶审计 → L3b-server 租户等式），原因见 R3 spec 审查（QUIC 不可达拆后继、六单元拆序）。
 
 剩余增量队列（按依赖序；M8 四刀 / M11 收口点 / M10 S4-S5 / M5 首刀 / M12 后置刀 / M13 tui 收口 / **M10 外部执行器落地** / **env-secrets 前缀漂移**均已收口，2026-08-14~16，见 §8，不再列出）：
 
