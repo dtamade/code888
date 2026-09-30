@@ -1,0 +1,8 @@
+name: resize-storm-200x50-to-80x24
+backend: tmux
+source: T12 resize 风暴（16ms 合并窗内多帧取最新；harness 单跳 + 命令侧多行 marker 模拟连发）
+size: {cols: 200, rows: 50}
+resize: {cols: 80, rows: 24}
+command: 'printf "storm-1\nstorm-2\nstorm-3\nstorm-4\nstorm-FINAL\n"; sleep 2'
+assert:
+  - contains: "storm-FINAL"

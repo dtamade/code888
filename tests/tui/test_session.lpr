@@ -26,6 +26,7 @@ uses
   nextpas.core.fs,
   nextpas.core.path,
   code888.session,
+  code888.session.index,
   code888.protocol,
   code888.tools,
   code888.tui.theme,
@@ -50,12 +51,14 @@ uses
   code888.tui.session.escarm,
   code888.tui.session.derive,
   code888.tui.session.state,
+  code888.tui.session.nodemodal,
   code888.tui.sessiontree,
   code888.tui.foldpersist,
   code888.tui.session.clipboard,
   code888.tui.session.view.permission,
   code888.tui.session.view.plan,
   code888.tui.session.view.question,
+  code888.tui.session.view.approval,
   code888.tui.statusproc,
   code888.tui.review,
   tuitest.fakeport,
@@ -7430,6 +7433,217 @@ begin
   CheckFalse(QuestionViewCanAccept(M), 'bad selection never accepts');
 end;
 
+{ T10：沙箱档位面——三档名/描述非空互异 + CanAccept 档位门控差异
+  （合法模型三档全接受；LegiblePainted 挂空旗模型仅 Full 拒收 = 加严实质）。 }
+procedure TestT10TierSwitch;
+var
+  M, Legal, Spoof: TApprovalViewModel;
+begin
+  CheckEqual('read-only', ApprovalTierName(atReadOnly), 'tier name ro');
+  CheckEqual('workbench', ApprovalTierName(atWorkbench), 'tier name wb');
+  CheckEqual('full', ApprovalTierName(atFull), 'tier name full');
+  CheckTrue(ApprovalTierDesc(atReadOnly) <> '', 'tier desc ro non-empty');
+  CheckTrue(ApprovalTierDesc(atWorkbench) <> '', 'tier desc wb non-empty');
+  CheckTrue(ApprovalTierDesc(atFull) <> '', 'tier desc full non-empty');
+  CheckTrue(ApprovalTierDesc(atReadOnly) <> ApprovalTierDesc(atWorkbench),
+    'tier desc ro/wb differ');
+  CheckTrue(ApprovalTierDesc(atWorkbench) <> ApprovalTierDesc(atFull),
+    'tier desc wb/full differ');
+  { 旧构造默认 atReadOnly（零行为变更）。 }
+  M := MakeApprovalViewModel(apPermission, 't', 'b', 0, -1, True, True, True);
+  CheckTrue(M.Tier = atReadOnly, 'make defaults to read-only');
+  { 合法模型：三档全接受。 }
+  Legal := MakeApprovalViewModel(apPermission, 't', 'b', 0, -1,
+    True, True, True);
+  CheckTrue(ApprovalCanAccept(Legal), 'legal read-only accepts');
+  CheckTrue(ApprovalCanAccept(ApprovalWithTier(Legal, atWorkbench)),
+    'legal workbench accepts');
+  CheckTrue(ApprovalCanAccept(ApprovalWithTier(Legal, atFull)),
+    'legal full accepts');
+  { 空旗模型（Body='' 实不可读，旗仍 True）：低档信旗接受，Full 重算拒收。 }
+  Spoof := MakeApprovalViewModel(apPermission, 't', '', 0, -1,
+    True, True, True);
+  CheckTrue(ApprovalCanAccept(Spoof), 'spoofed read-only trusts flag');
+  CheckTrue(ApprovalCanAccept(ApprovalWithTier(Spoof, atWorkbench)),
+    'spoofed workbench trusts flag');
+  CheckFalse(ApprovalCanAccept(ApprovalWithTier(Spoof, atFull)),
+    'spoofed full re-verifies legibility');
+end;
+
+{ T10：hunk 策略键——稳定（同输入同键）+ 区分（Path/Accepted 任一不同即异键）。 }
+procedure TestT10HunkPolicyKey;
+var
+  A, B: TApprovalHunkPolicy;
+  K1, K2: string;
+begin
+  A.Path := 'src/a.pas';
+  A.Accepted := True;
+  K1 := ApprovalHunkPolicyKey(A);
+  K2 := ApprovalHunkPolicyKey(A);
+  CheckTrue(K1 <> '', 'hunk key non-empty');
+  CheckEqual(K1, K2, 'hunk key stable');
+  CheckTrue(Pos('src/a.pas', K1) > 0, 'hunk key carries path');
+  B.Path := 'src/a.pas';
+  B.Accepted := False;
+  CheckTrue(ApprovalHunkPolicyKey(B) <> K1, 'hunk key differs by accepted');
+  B.Path := 'src/b.pas';
+  B.Accepted := True;
+  CheckTrue(ApprovalHunkPolicyKey(B) <> K1, 'hunk key differs by path');
+end;
+
+{ T10：fail-closed 探针——非法组合全 True（必落 read-only 展示），合法 False。 }
+{ T4 补刀：复制出口决策三分支纯函数直测（无 IO；TClipOpCtl.Copy 的判据单源）。
+  reject = 不合格（超限/空/cmNone）附取消 hint；sink = 合格且有钩子附送达 hint；
+  core = 合格无钩子，hint 空待真发射回填。 }
+procedure TestCopyDecideBranches;
+var
+  LHint: string;
+  LBig: string;
+begin
+  CheckTrue(code888.tui.session.clipboard.TuiCopyDecide(cmOSC52, 'x', False, LHint) = ckeCore, 'eligible no sink goes core');
+  CheckEqual('', LHint, 'core branch defers hint');
+  CheckTrue(code888.tui.session.clipboard.TuiCopyDecide(cmOSC52, 'x', True, LHint) = ckeSink, 'eligible with sink');
+  CheckTrue(LHint <> '', 'sink branch carries delivered hint');
+  SetLength(LBig, CODE888_TUI_OSC52_MAX_BYTES + 1);
+  FillChar(LBig[1], System.Length(LBig), 'x');
+  CheckTrue(code888.tui.session.clipboard.TuiCopyDecide(cmOSC52, LBig, True, LHint) = ckeReject, 'over cap rejected even with sink');
+  CheckTrue(LHint <> '', 'reject branch carries cancel hint');
+  CheckTrue(code888.tui.session.clipboard.TuiCopyDecide(cmNone, 'x', True, LHint) = ckeReject, 'cmNone rejected');
+  CheckTrue(code888.tui.session.clipboard.TuiCopyDecide(cmOSC52, '', True, LHint) = ckeReject, 'empty rejected');
+end;
+
+procedure TestT10FailClosed;
+var
+  M: TApprovalViewModel;
+begin
+  M := MakeApprovalViewModel(apPermission, 't', 'b', 0, -1, False, True, True);
+  CheckTrue(ApprovalFailClosed(M), 'denied allowed is refused');
+  M := MakeApprovalViewModel(apPermission, 't', 'b', 0, -1, True, True, False);
+  CheckTrue(ApprovalFailClosed(M), 'illegible flag is refused');
+  M := MakeApprovalViewModel(apPermission, 't', 'b', 0, -1,
+    False, False, False);
+  CheckTrue(ApprovalFailClosed(M), 'all illegal is refused');
+  M := MakeApprovalViewModel(apPermission, 't', 'b', 0, -1, True, True, True);
+  CheckFalse(ApprovalFailClosed(M), 'legal is not refused');
+  { 探针只看 Allowed/LegiblePainted：NeedConfirm=False 不触发（既有语义保持）。 }
+  M := MakeApprovalViewModel(apPermission, 't', 'b', 0, -1, True, False, True);
+  CheckFalse(ApprovalFailClosed(M), 'need-confirm alone is not refused');
+end;
+
+{ T9：全局搜索回退面——Fallback 子串命中/空 query 空 hits/上限截断 }
+procedure TestGlobalSearchRecallFallback;
+var
+  Msgs: array of string;
+  Hits: TGlobalSearchHits;
+  I: Integer;
+begin
+  System.SetLength(Msgs, 4);
+  Msgs[0] := 'fix build error';
+  Msgs[1] := 'BUILD passed';
+  Msgs[2] := 'unrelated note';
+  Msgs[3] := 'rebuild cache';
+  Hits := GlobalSearchFallback(Msgs, 'build');
+  CheckEqual(3, System.Length(Hits), 'fallback hits 3 lines');
+  CheckEqual(0, Hits[0], 'hit line 0');
+  CheckEqual(1, Hits[1], 'hit line 1 case-insensitive');
+  CheckEqual(3, Hits[2], 'hit line 3 substring');
+  Hits := GlobalSearchFallback(Msgs, '');
+  CheckEqual(0, System.Length(Hits), 'empty query empty hits');
+  Hits := GlobalSearchFallback(Msgs, '   ');
+  CheckEqual(0, System.Length(Hits), 'blank query empty hits');
+  { 上限截断：60 行全命中 → FtsCapHits 截断到 kFtsRecallMax }
+  System.SetLength(Msgs, 60);
+  for I := 0 to 59 do
+    Msgs[I] := 'needle ' + IntToStr(I);
+  Hits := GlobalSearchFallback(Msgs, 'needle');
+  CheckEqual(kFtsRecallMax, System.Length(Hits), 'fallback capped at recall max');
+  CheckEqual(0, Hits[0], 'capped first');
+  CheckEqual(kFtsRecallMax - 1, Hits[kFtsRecallMax - 1], 'capped last');
+end;
+
+{ T9：全局搜索状态机——SetQuery→Done/Fail/SelMove 钳界/Visible 切片 }
+procedure TestGlobalSearchStateMachine;
+var
+  S: TGlobalSearchState;
+  Ids: array of Integer;
+  Vis: TGlobalSearchHits;
+  I: Integer;
+begin
+  S := GlobalSearchInit;
+  CheckTrue(S.Phase = gsEmpty, 'init empty');
+  GlobalSearchSetQuery(S, '');
+  CheckTrue(S.Phase = gsEmpty, 'empty query stays empty');
+  CheckEqual(0, System.Length(S.Hits), 'empty query zero hits');
+  GlobalSearchSetQuery(S, 'build');
+  CheckTrue(S.Phase = gsLoading, 'query enters loading');
+  CheckEqual('build', S.Query, 'query kept');
+  { Done 落 hits；空 hits 仍 gsDone（展示面画空态） }
+  System.SetLength(Ids, 8);
+  for I := 0 to 7 do
+    Ids[I] := I * 10;
+  GlobalSearchDone(S, Ids);
+  CheckTrue(S.Phase = gsDone, 'done after fetch');
+  CheckEqual(8, System.Length(S.Hits), 'done keeps hits');
+  CheckEqual(30, S.Hits[3], 'hits passthrough');
+  CheckEqual(0, S.Sel, 'done resets sel');
+  GlobalSearchSelMove(S, 99);
+  CheckEqual(7, S.Sel, 'sel clamps at tail');
+  GlobalSearchSelMove(S, -99);
+  CheckEqual(0, S.Sel, 'sel clamps at head');
+  GlobalSearchSelMove(S, 3);
+  CheckEqual(3, S.Sel, 'sel moves inside');
+  { 可视切片：8 hits 选尾，上限 6 → 末 6 行（picker 6 行口径） }
+  GlobalSearchSelMove(S, 99);
+  Vis := GlobalSearchVisible(S, 6);
+  CheckEqual(6, System.Length(Vis), 'visible capped at 6');
+  CheckEqual(20, Vis[0], 'visible window ends at sel');
+  CheckEqual(70, Vis[5], 'visible tail');
+  GlobalSearchSelMove(S, -99);
+  Vis := GlobalSearchVisible(S, 6);
+  CheckEqual(0, Vis[0], 'visible head at sel 0');
+  CheckEqual(50, Vis[5], 'visible first page tail');
+  { 空 Done 仍 gsDone；非 Done 态 SelMove/Visible 惰性 }
+  System.SetLength(Ids, 0);
+  GlobalSearchDone(S, Ids);
+  CheckTrue(S.Phase = gsDone, 'empty done still done');
+  CheckEqual(0, System.Length(S.Hits), 'empty done zero hits');
+  GlobalSearchSelMove(S, 1);
+  CheckEqual(0, S.Sel, 'sel inert on empty done');
+  GlobalSearchSetQuery(S, 'x');
+  GlobalSearchSelMove(S, 1);
+  CheckEqual(0, S.Sel, 'sel inert while loading');
+  Vis := GlobalSearchVisible(S, 6);
+  CheckEqual(0, System.Length(Vis), 'visible empty off done');
+  GlobalSearchFail(S, 'io');
+  CheckTrue(S.Phase = gsError, 'fail phase');
+  CheckEqual('io', S.ErrMsg, 'fail keeps errmsg');
+  CheckEqual(0, System.Length(S.Hits), 'fail clears hits');
+  GlobalSearchSelMove(S, 1);
+  CheckEqual(0, S.Sel, 'sel inert on error');
+end;
+
+{ T9/F7：子代理面板三态——PhaseText 五分支文案断言 }
+procedure TestSubagentTriState;
+var
+  S: TGlobalSearchState;
+  Ids: array of Integer;
+begin
+  S := GlobalSearchInit;
+  CheckEqual('搜索会话内容 · 输入关键字', GlobalSearchPhaseText(S), 'empty text');
+  GlobalSearchSetQuery(S, 'build');
+  CheckEqual('搜索中…', GlobalSearchPhaseText(S), 'loading text');
+  GlobalSearchFail(S, 'timeout');
+  CheckEqual('搜索失败：timeout', GlobalSearchPhaseText(S), 'error text');
+  System.SetLength(Ids, 0);
+  GlobalSearchDone(S, Ids);
+  CheckEqual('无匹配 · 换个关键字', GlobalSearchPhaseText(S), 'done-empty text');
+  System.SetLength(Ids, 2);
+  Ids[0] := 1;
+  Ids[1] := 3;
+  GlobalSearchDone(S, Ids);
+  CheckEqual('2 个匹配', GlobalSearchPhaseText(S), 'done-count text');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -7535,6 +7749,7 @@ begin
   T.Test('clipboard emission (K48)', @TestClipboardEmission);
   T.Test('modal enter defaults to copy (B6)', @TestModalEnterDefaultsToCopy);
   T.Test('clipboard eligible (K48)', @TestClipboardEligible);
+  T.Test('copy decide branches (T4补刀)', @TestCopyDecideBranches);
   T.Test('clipboard dcs passthrough (K53)', @TestClipboardDcsPassthrough);
   T.Test('mermaid adjacent selection copy (K49)', @TestMermaidAdjacentSelectionCopy);
   T.Test('unmapped rows no ghost selection (K49)', @TestUnmappedRowsNoGhostSelection);
@@ -7585,6 +7800,12 @@ begin
   T.Test('K4 perm view', @TestK4PermView);
   T.Test('K4 plan view', @TestK4PlanView);
   T.Test('K4 question view', @TestK4QuestionView);
+  T.Test('tier-switch (T10)', @TestT10TierSwitch);
+  T.Test('hunk-policy-key (T10)', @TestT10HunkPolicyKey);
+  T.Test('fail-closed (T10)', @TestT10FailClosed);
+  T.Test('global-search-recall-fallback (T9)', @TestGlobalSearchRecallFallback);
+  T.Test('global-search-statemachine (T9)', @TestGlobalSearchStateMachine);
+  T.Test('subagent-tri-state (T9/F7)', @TestSubagentTriState);
 
   if not T.Run then
     Halt(1);

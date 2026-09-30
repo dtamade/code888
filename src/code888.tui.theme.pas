@@ -151,6 +151,31 @@ function ThemeAdaptBgFromOsc11(const T: TTuiTheme;
 function ThemeCursorFromOsc12(const T: TTuiTheme;
   const AOsc12Hex: string): TColor;
 
+{ T7 auto 跟随 + 用户覆写 + 实时预览（只增；既有 5 主题 token 不动）。
+  对照 grok terminal_default（借 OSC11 极性跟随思想，拒 ratatui 类型）+
+  opencode（借 token 经当前主题取色）。
+  auto 极性唯一信号为 OSC11（Probe 无关：键盘/OSC/色数只影响量化与降级，
+  不影响 hue 选择；且 terminal↔theme 双向 interface uses 在 FPC 下成环，
+  故本函数只取 OSC11 hex，Probe→主题组合由调用方完成，见 CONTRACT §18）。 }
+function TuiThemeAuto(const AOsc11Hex: string): TTuiThemeId;
+
+type
+  { 用户覆写三字段（toFg 映射 Text；纯函数，无全局可变槽） }
+  TTuiThemeField = (toBg, toFg, toPrimary);
+  TTuiThemeOverride = record
+    Field: TTuiThemeField;
+    Value: TColor;
+  end;
+
+function TuiThemeApplyOverrides(const ABase: TTuiTheme;
+  const AOverrides: array of TTuiThemeOverride): TTuiTheme;
+{ 实时预览一行（Bg/Fg/Primary hex；hex 经 core ColorToHex——禁 SysUtils
+  IntToHex，见实现注释；索引/复位色亦有确定串，纯函数）。 }
+function TuiThemePreviewText(const ATheme: TTuiTheme): string;
+{ QuantGate 两阶段版号（只读上报 CODE888_TUI_QUANT_ROLLOUT；0=关=原样返回，
+  非零预留告警→强制；默认仍关，见 CONTRACT §18）。 }
+function ThemeQuantStage: Integer;
+
 implementation
 
 uses
@@ -1079,6 +1104,57 @@ begin
   if TryParseHexColor(AOsc12Hex, C) and (C.Kind = ckRgb) then
     Exit(C);
   Result := T.Primary;
+end;
+
+{ ── T7 auto/覆写/预览/门版号 ── }
+
+function TuiThemeAuto(const AOsc11Hex: string): TTuiThemeId;
+begin
+  { 空回退当前默认 ttGrokNight；暗→ttGrokNight；亮→ttCatppuccinMocha。
+    五主题全暗底，Bg 相对亮度实测：mocha 0.01402 最高，其次 atelier 0.01229 /
+    obsidian 0.01220 / tokyo 0.01143 / grok-night 0.00901——亮跟随取名义最亮者；
+    坏值经 ThemePolarityFromOsc11 回暗（保既有视觉）。 }
+  if AOsc11Hex = '' then
+    Exit(ttGrokNight);
+  if ThemePolarityFromOsc11(AOsc11Hex) then
+    Exit(ttGrokNight);
+  Result := ttCatppuccinMocha;
+end;
+
+function TuiThemeApplyOverrides(const ABase: TTuiTheme;
+  const AOverrides: array of TTuiThemeOverride): TTuiTheme;
+var
+  I, F: Integer;
+begin
+  Result := ABase;
+  for I := 0 to High(AOverrides) do
+  begin
+    F := Ord(AOverrides[I].Field);
+    if (F < Ord(Low(TTuiThemeField))) or (F > Ord(High(TTuiThemeField))) then
+      Continue; { 越界 ordinal 忽略 }
+    case TTuiThemeField(F) of
+      toBg:
+        Result.Bg := AOverrides[I].Value;
+      toFg:
+        Result.Text := AOverrides[I].Value;
+      toPrimary:
+        Result.Primary := AOverrides[I].Value;
+    end;
+  end;
+end;
+
+function TuiThemePreviewText(const ATheme: TTuiTheme): string;
+begin
+  { hex 经 core tui.color ColorToHex（RGB→#rrggbb 确定串；禁 SysUtils IntToHex）。 }
+  Result := 'Bg=' + ColorToHex(ATheme.Bg) + ' Fg=' + ColorToHex(ATheme.Text) +
+    ' Primary=' + ColorToHex(ATheme.Primary);
+end;
+
+function ThemeQuantStage: Integer;
+begin
+  { 单源 CODE888_TUI_QUANT_ROLLOUT（当前 0=关）；两阶段语义书面化于 CONTRACT §18，
+    本刀不改默认（GThemeQuantGate 初值 False 保持）。 }
+  Result := CODE888_TUI_QUANT_ROLLOUT;
 end;
 
 end.

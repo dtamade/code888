@@ -1,5 +1,9 @@
 { 刀 8（S45j）—— 文本选区判据窄口。
 
+  T4 去向（见 docs/tui/view-ruling.md TUI view 裁决表 #6）：merge→selection；
+  sel 自述零持有全转发，叶 `code888.tui.selection` 为真源；本单元一行转发保持，
+  不改逻辑；REMOVAL_IN：无（keep 薄转发，调用方 pointerctl/keyroute 经此不直调叶）。
+
   持有什么：**什么都不持**。八件全是薄转发到 `code888.tui.selection` 的
     纯面（归一化 / 取文本 / 起选 / 扩选 / 清空 / 取词 / 取行 / 位点；取词
     取行走**列**口径，见下）。

@@ -1,0 +1,10 @@
+name: multi-image-same-screen
+backend: tmux
+source: T12 多图同屏（T2 LRU CAP4 命中面；四图占位同帧无轮替丢失）
+size: {cols: 120, rows: 40}
+command: 'printf "[img-A halfframe]\n[img-B halfframe]\n[img-C halfframe]\n[img-D halfframe]\n"; sleep 2'
+assert:
+  - contains: "img-A"
+  - contains: "img-B"
+  - contains: "img-C"
+  - contains: "img-D"

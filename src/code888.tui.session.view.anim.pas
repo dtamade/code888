@@ -13,6 +13,7 @@ interface
 uses
   code888.tui.dirty,
   code888.tui.motion,
+  nextpas.core.base,
   nextpas.core.tui.buffer;
 
 { t17b：motion 窄口（session 动画帧/ spinner /呼吸/shimmer 唯一入口）。 }
@@ -44,6 +45,14 @@ procedure SessionViewShimmerBand(AShimmer: Single; ATextLen: Integer;
 { 呼吸光标可见判定纯函数（文本+1 列仍在区间内；与旧内联逐字节一致）。 }
 function SessionViewStatusCursorOn(const AText: string; AAvail: Integer): Boolean;
 
+{ T13 新消息 fade 纯函数（首 300ms 线性 0→1；终态恒全亮，对比度矩阵不受影响；
+  装配点为 scrollback 新块首帧年龄 → 不透明度，后刀消费）。 }
+function TuiMotionFade(AAgeMs: Integer): Single;
+
+{ T13 新内容指示文本纯函数（N≤0 或闪灭相 → 空串，调用方按节拍显隐；
+  装配点为 follow 锚 `▼N new` 行，后刀消费；静态回底提示仍在 view.panel）。 }
+function TuiNewCountText(AN: Integer; AFlashOn: Boolean): string;
+
 implementation
 
 function SessionViewAnimFrame(ANowSec: Double): QWord;
@@ -59,11 +68,17 @@ end;
 
 function SessionViewBreathing(AFrame: QWord): Single;
 begin
+  { T13 ReducedMotion 短路：中性半亮静态值，不推进帧（spinner 首帧静态装配留后刀）。 }
+  if ReducedMotionEnabled then
+    Exit(0.5);
   Result := BreathingT(AFrame);
 end;
 
 function SessionViewShimmer(AFrame: QWord): Single;
 begin
+  { T13 ReducedMotion 短路：无扫描带静态值，不推进帧。 }
+  if ReducedMotionEnabled then
+    Exit(0.0);
   Result := ShimmerScan(AFrame);
 end;
 
@@ -90,6 +105,23 @@ end;
 function SessionViewStatusCursorOn(const AText: string; AAvail: Integer): Boolean;
 begin
   Result := System.Length(AText) + 1 < AAvail;
+end;
+
+function TuiMotionFade(AAgeMs: Integer): Single;
+begin
+  { 300ms 锚线性 ease：负年龄钳 0，≥300ms 恒 1.0（只用于首 300ms）。 }
+  if AAgeMs <= 0 then
+    Exit(0.0);
+  if AAgeMs >= 300 then
+    Exit(1.0);
+  Result := AAgeMs / 300;
+end;
+
+function TuiNewCountText(AN: Integer; AFlashOn: Boolean): string;
+begin
+  if (AN <= 0) or (not AFlashOn) then
+    Exit('');
+  Result := '▼' + IntToStr(AN) + ' new';
 end;
 
 end.

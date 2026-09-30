@@ -1,5 +1,9 @@
 { 刀 8（S45j）—— 复核（review）纯面：状态机判据 + hunk 搬运 + 行渲染。
 
+  T4 去向（见 docs/tui/view-ruling.md TUI view 裁决表 #18）：merge→review（叶）；
+  模型/编排在 `code888.tui.session.review` + 叶 `code888.tui.review`，视图侧
+  只留调用；本单元不改逻辑；REMOVAL_IN：无（keep 薄调用层）。
+
   持有什么：**什么都不持**。复核态按 `var` 传入（与 `code888.tui.review` 的
     原实现同形）。
   不持什么：差异查询（由桥注入）、overlay 绘制（属 `session.review`）。

@@ -1,8 +1,5 @@
 # TUI 四子域 allowlist（tui-allowlist）
 
-> **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
-
-
 > 来源：`docs/plans/five-phase-89ebc79139045f9fdf4351c9433fa4b6.md` §3
 > （`core(app/loop/port/facade/launch)←view(...)←session(session.*)←feature(...)；逆链必红`）。
 > 行为判定以 `scripts/check-modules.sh`（`tui_denied()`/`tui_dom()`）exit code 为准，本文只注映射。
@@ -21,6 +18,7 @@
   `session.export`、`session.input`、`session.mermaid`、`session.picker`、
   `session.state`、`session.view`（聚合口）+ `session.clipop/pickerctl/pointerctl/keyroute/stream/tree/review/statusbar/subviews/frame/fold/escarm/navring/loop.services直连`（S 切片下沉，聚合内聚）
 - `session.view(20 二级)`：`seam/frame/coord/geom/hover/sel/anim/confirm/modal/picker/slash/status/subview/image/question/plan/permission/review/panel/fold`（T4 裁决对象，见 `docs/tui/view-ruling.md`；单源委托保留，纯透传壳删除）
+- `session.view.approval` 新增（T4 泛化真源；`question/plan/permission` 各一行转发 + deprecated，REMOVAL_IN 0.2.0；渲染仍走 `view.confirm`）
 - `feature(18+mermaid6)`：`mermaid`、`mermaid.canvas`、`mermaid.draw`、`mermaid.graph`、
   `mermaid.layout`、`mermaid.model`、`mermaid.render`、`syntax`、`complete`、`slash`、
   `motion`、`statusproc`、`theme`、`img`、`link`、`keybinds`、`escape`、`clipimage`（+ `cliptext` 文链伴生，按实现归 feature）

@@ -131,10 +131,34 @@ function SessionPickerTitleRow(const AMetas: TSessionMetaArray;
   ADeleteArmSel: Integer; ADeleteFailHint: Boolean; const AFilter: string;
   ASel: Integer): string;
 
+const
+  { T5 收尾文件 picker 可视行数 = 6（grok 三套补全下拉 MAX_VISIBLE_ROWS=6 同口径，
+    与 nodemodal.GlobalSearchVisible 默认 6 行同值；补全面板 PICKER_COMPLETE_MAX=10
+    是补全形态，不复用）。 }
+  kFilePickerVisRows = 6;
+
+{ T5 收尾全局文件 picker 纯面（复用会话 picker，不复制）。
+  过滤判据复用 TuiPickerRowMatches（文件无标题列，标题传 ''；不用
+  TuiPickerFilteredIndices 双数组版——其按 ALowerTitles[LI] 取下标，
+  空标题数组会越界）；分组单组全 0（display 经 TuiPickerDisplayModel
+  传全 0 组数组复用）；行标题 = 全路径（TuiPickerDisplayTitle 空标题
+  回落）；行 meta = 目录前缀（core.fs.path 纯串，零 IO）；预览由调用方
+  经 core.fs 读入后调 view.picker.SessionViewPickerPreviewRows 既有绘制
+  （本纯面不做 IO，本刀只锁过滤/分组/行文本）。 }
+function TuiFilePickerFilteredIndices(const ALowerFiles: array of string;
+  const AFilterLower: string): TSessionPickerIndexArray;
+{ 单组分组序列纯构造（全 0；与 Filtered 等长；调用方整体赋回后调
+  TuiPickerDisplayModel 复用显示行模型）。 }
+function TuiFilePickerGroups(ACount: Integer): TSessionPickerIndexArray;
+{ 文件行 meta 纯串（目录前缀；bare 文件名回 ''；core.fs.path FsPathDir
+  纯串，'.' 回落 ''）。 }
+function TuiFilePickerMetaText(const APath: string): string;
+
 implementation
 
 uses
-  nextpas.core.text.conv;
+  nextpas.core.text.conv,
+  nextpas.core.fs.path;
 
 function TuiPickerDayNum(const ADatePart: string): Int64;
 var
@@ -514,6 +538,55 @@ begin
     ARenameMode, ARenameTarget, ARenameFail, ARenameId, AEditorText,
     AMoveMode, AMoveTarget, AMoveFail, AMoveId, AEditorText,
     AMoveWithChanges, ADeleteArmSel, ADeleteFailHint, AFilter, ASel);
+end;
+
+function TuiFilePickerFilteredIndices(const ALowerFiles: array of string;
+  const AFilterLower: string): TSessionPickerIndexArray;
+var
+  LI, LN: Integer;
+begin
+  Result := nil;
+  if AFilterLower = '' then
+  begin
+    System.SetLength(Result, System.Length(ALowerFiles));
+    for LI := 0 to System.Length(ALowerFiles) - 1 do
+      Result[LI] := LI;
+    Exit;
+  end;
+  LN := 0;
+  for LI := 0 to System.Length(ALowerFiles) - 1 do
+    if TuiPickerRowMatches(ALowerFiles[LI], '', AFilterLower) then
+      Inc(LN);
+  System.SetLength(Result, LN);
+  LN := 0;
+  for LI := 0 to System.Length(ALowerFiles) - 1 do
+    if TuiPickerRowMatches(ALowerFiles[LI], '', AFilterLower) then
+    begin
+      Result[LN] := LI;
+      Inc(LN);
+    end;
+end;
+
+function TuiFilePickerGroups(ACount: Integer): TSessionPickerIndexArray;
+var
+  LI: Integer;
+begin
+  Result := nil;
+  if ACount <= 0 then
+    Exit;
+  System.SetLength(Result, ACount);
+  for LI := 0 to ACount - 1 do
+    Result[LI] := 0;
+end;
+
+function TuiFilePickerMetaText(const APath: string): string;
+begin
+  Result := '';
+  if APath = '' then
+    Exit;
+  Result := FsPathDir(APath);
+  if Result = '.' then
+    Result := '';
 end;
 
 end.

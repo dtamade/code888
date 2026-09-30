@@ -8,6 +8,10 @@ unit code888.tui.img;
  * 对齐 opencode attachment.url；渲染面把解码字节经半块 ▀ 真彩直写挂到
  * 消息流占位块（kitty f=100 原生直传待 core P5 回接：TImageManager.Resolve
  * 上层队列，终端 EndFrame 侧消费）。
+ * T6 决议保持：只读 CLIPBOARD 不碰 PRIMARY——PRIMARY 是 X11 中键选中即覆写
+ * 的瞬态选择，误读会把框选文本当图片源；CLIPBOARD 才是显式复制语义。
+ * kitty f=100 回接状态：core P5 前占位（本单元只产 data URI + 半块 cell，
+ * 传输经 core TImageManager.Resolve；多格式解码/头探经 image.dispatch 单源）。
  * 尺寸适配锚 grok-build `fit_image_to_cells`（cell 宽高比 0.5）。
  *}
 
@@ -120,11 +124,29 @@ function TuiStripPlaceholder(const AText, APlaceholder: string): string;
   刀 58 剪贴板位图直粘的字节判定面（与路径后缀白名单同族）。 }
 function TuiImageMimeOfBytes(const AData: TBytes): string;
 
+{ T3 A6：占位符附件读取 → data URI（单个路径；失败 False，调用方剥占位符）。
+  下沉自 runtimeport.RunTurnAsync 内嵌 LoadRef（桥只编排，IO 判据归 img 面；
+  行为零变：后缀白名单 + 存在性 + 上限 + 空文件拒收 + 读异常吞 False）。 }
+function TuiLoadImageRefUri(const APath: string; out AUri: string): Boolean;
+
+{ T6 F3：内存字节五级校验查询（纯函数，零 IO；fixture 用内存字节构造）。
+  按序设门，任一拒收即 False + AReject 原因串：
+  (1)后缀 allow-list（TuiImageMimeOfPath='' → 'deny-ext'）；
+  (2)空字节（Length=0 → 'empty'）；
+  (3)上限（Length>CODE888_TUI_IMAGE_MAX_FILE_BYTES → 'over-cap'，version 单源）；
+  (4)魔数（TuiImageMimeOfBytes='' → 'bad-magic'，与后缀 mime 不一致 → 'mime-mismatch'）；
+  (5)头探维度（core image.dispatch.ImageProbeInfo 只探头不全解码；
+  失败 → 'broken-image'）。成功 True + AReject=''。 }
+function TuiImageInspect(const AData: TBytes; const APath: string;
+  out AMime: string; out AWidth, AHeight: Integer;
+  out AReject: string): Boolean;
+
 implementation
 
 uses
   nextpas.core.encoding,
   nextpas.core.exception,
+  nextpas.core.fs,
   nextpas.core.checksum.fnv64,
   nextpas.core.image.dispatch,
   nextpas.core.image.base,
@@ -517,6 +539,85 @@ begin
      (AData[8] = Ord('W')) and (AData[9] = Ord('E')) and
      (AData[10] = Ord('B')) and (AData[11] = Ord('P')) then
     Exit('image/webp');
+end;
+
+function TuiLoadImageRefUri(const APath: string; out AUri: string): Boolean;
+var
+  LMime: string;
+  LB: TBytes;
+begin
+  Result := False;
+  AUri := '';
+  LMime := TuiImageMimeOfPath(APath);
+  if (LMime = '') or (not FileExists(APath))
+     or (FileSize(APath) > kTuiImageMaxFileBytes) then
+    Exit;
+  try
+    LB := ReadFile(APath);
+  except
+    on E: EIOError do Exit;
+    on E: EArgumentError do Exit;
+  end;
+  if System.Length(LB) = 0 then
+    Exit;
+  AUri := 'data:' + LMime + ';base64,' + Base64Encode(LB);
+  Result := True;
+end;
+
+function TuiImageInspect(const AData: TBytes; const APath: string;
+  out AMime: string; out AWidth, AHeight: Integer;
+  out AReject: string): Boolean;
+var
+  LPathMime, LBytesMime: string;
+  LInfo: TImageInfo;
+begin
+  AMime := '';
+  AWidth := 0;
+  AHeight := 0;
+  AReject := '';
+  Result := False;
+  { (1)后缀 allow-list }
+  LPathMime := TuiImageMimeOfPath(APath);
+  if LPathMime = '' then
+  begin
+    AReject := 'deny-ext';
+    Exit;
+  end;
+  { (2)空字节 }
+  if System.Length(AData) = 0 then
+  begin
+    AReject := 'empty';
+    Exit;
+  end;
+  { (3)上限（version 单源，防超大字节内存风暴） }
+  if System.Length(AData) > kTuiImageMaxFileBytes then
+  begin
+    AReject := 'over-cap';
+    Exit;
+  end;
+  { (4)魔数 + 后缀一致性 }
+  LBytesMime := TuiImageMimeOfBytes(AData);
+  if LBytesMime = '' then
+  begin
+    AReject := 'bad-magic';
+    Exit;
+  end;
+  if LBytesMime <> LPathMime then
+  begin
+    AReject := 'mime-mismatch';
+    Exit;
+  end;
+  { (5)头探维度：core image.dispatch.ImageProbeInfo 只探头不全解码
+    （core WI-11 头快道：六格式经后端 *ProbeDims 单源，零全解码回退，永不抛） }
+  if not ImageProbeInfo(AData, LInfo) then
+  begin
+    AReject := 'broken-image';
+    Exit;
+  end;
+  AMime := LPathMime;
+  AWidth := LInfo.Width;
+  AHeight := LInfo.Height;
+  Result := True;
 end;
 
 end.

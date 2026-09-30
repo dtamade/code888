@@ -76,7 +76,8 @@ TMotionPalette = record  ... end;
 
 **落点一栏是 t13i 实测的真相**：全仓逐帧变样式的只有状态行，所以前三个动画
 （流式光标 / 状态 shimmer / spinner）**同处一行**、共用一个动画门；后两个
-（新消息 fade / 新内容指示）**尚未实现为动画**（`▼ N new` 只有静态文本）。三行
+（新消息 fade / 新内容指示）**纯函数已落地**（`TuiMotionFade` / `TuiNewCountText`，
+见本节表；渲染装配留后刀），`▼ N new` 静态回底提示仍在 `view.panel`。三行
 同时动的极限就是 1，`kMotionMaxRows` 自然永不触发——这正是它被退役的实测依据。
 
 | 动画 | 触发 | 表现 | 落点 | 状态 |
@@ -84,8 +85,8 @@ TMotionPalette = record  ... end;
 | 流式光标 | 流式输出中 | `▍` 呼吸（1s 周期 cos 明暗） | 状态行 | ✅ 已实现 |
 | 状态 shimmer | running | 状态文本微光扫描（2s 周期，band=5；codex shimmer 语义） | 状态行 | ✅ 已实现 |
 | 运行中 spinner | 工具运行 | `⠋⠙⠹⠸⠼⠴⠦⠧` 8 帧字符动画（无真彩回退） | 状态行 | ✅ 已实现 |
-| 新消息 fade | 消息块进入 | accent 30% → 正常（2s ease-in-out） | — | ❌ 未实现 |
-| 新内容指示 | follow 时新行到达 | `▼ N new` 闪 2 次后静态 | — | ❌ 未实现（静态文本在） |
+| 新消息 fade | 消息块进入 | 首 300ms 线性 0→1（终态恒全亮，对比度矩阵不受影响） | anim `TuiMotionFade` 纯函数（scrollback 首帧年龄装配留后刀） | ✅ 纯函数已落地（T13） |
+| 新内容指示 | follow 时新行到达 | `▼N new`（调用方按节拍显隐；闪 2 次后静态由装配点定） | anim `TuiNewCountText` 纯函数（`▼N new` 行装配留后刀；静态回底提示仍在 view.panel） | ✅ 纯函数已落地（T13） |
 
 ### 1.4 性能（与 S5 增量框架）
 

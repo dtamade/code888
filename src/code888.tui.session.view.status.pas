@@ -1,5 +1,9 @@
 { 刀 8（S45j）—— 状态行纯绘制面：整框、文本区间、截断与工作台后缀。
 
+  T4 去向（见 docs/tui/view-ruling.md TUI view 裁决表 #12）：merge→app.status；
+  状态条拼装与应用状态行同源，视图侧只留调用（调用方 `session.statusbar`）；
+  本单元不改逻辑；REMOVAL_IN：无（keep 薄绘制面）。
+
   持有什么：**什么都不持**。预览文本与行模型由形参传入
     （`session.statusbar` 装配后传入）。
   不持什么：预览文本的**组装**（单源在 `session.state` 的

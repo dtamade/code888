@@ -215,10 +215,6 @@ begin
   if FSession <> nil then
   begin
     FSession.UpdateViewport(Frame.Buffer.Width, Frame.Buffer.Height);
-    { T12 尾帧冲刷：全量帧已按 Buffer 地面真值同步视口，悬空 pending
-      至此收敛，直接清位（evResize 常带 RequestRedraw，故吞掉的 pending
-      至多滞留一帧；空闲跳过帧尺寸与缓存一致，无 pending 可滞）。 }
-    FHasResizePending := False;
     FSession.SetImageProtocol(Terminal.ImageProtocol);
     FSession.Render(Frame.Buffer);
     if FBridge <> nil then
@@ -346,9 +342,9 @@ begin
         { T12 16ms 合并 + T2 记因保持：窗内只记 pending 不 UpdateViewport；
           窗外先冲旧 pending 再处理新事件（各带 T2 记因）；慢 tick 下多帧
           合并天然降级为最新一帧，不补中间帧。尾帧保障：Render 侧每全量帧
-          按 Frame.Buffer 实际尺寸 UpdateViewport 并清 pending（地面真值），
-          故悬空 pending 永不滞留旧尺寸。自愈语义不变（窄宽下帧 render
-          按不等处理自愈），异常落账不静默。 }
+          按 Frame.Buffer 实际尺寸 UpdateViewport，故悬空 pending 永不滞留
+          旧尺寸。自愈语义不变（窄宽下帧 render 按不等处理自愈），异常落账
+          不静默。 }
         if FSession <> nil then
         begin
           LResizeNew := Default(TLoopResizeNote);

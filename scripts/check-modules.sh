@@ -537,4 +537,22 @@ fi
 if [ "$fail" -eq 0 ]; then
   echo "check-modules: T2 dirty/invert/theme single-source (anim Full, no StyleInverted, explicit theme)"
 fi
+
+# T4 命名收敛守护（见 docs/tui/view-ruling.md）：
+# (a) approval 泛化真源必须存在（旧 permission/plan/question 三单元仅兼容转发）。
+if [ ! -f "$SRC/code888.tui.session.view.approval.pas" ]; then
+  echo "T4-APPROVAL-SINGLE-SOURCE: src/code888.tui.session.view.approval.pas 缺失（旧 permission/plan/question 真源）"
+  fail=1
+fi
+# (b) 新增业务逻辑禁直引旧三单元（src/programs；三兼容单元自身 + 注释行除外；
+#     tests 现存 K4 门测引用不在此列）。新代码直用 view.approval。
+t4hits=$(grep -rn --include='*.pas' --include='*.lpr' -E 'session\.view\.(permission|plan|question)' "$SRC" "$ROOT/programs" 2>/dev/null | grep -v 'src/code888.tui.session.view.permission.pas' | grep -v 'src/code888.tui.session.view.plan.pas' | grep -v 'src/code888.tui.session.view.question.pas' | grep -v 'src/code888.tui.session.view.approval.pas' | grep -v -E "\{[^}]*session\.view\.(permission|plan|question)|//.*session\.view\.(permission|plan|question)|\(\*.*session\.view\.(permission|plan|question)" | head -5)
+if [ -n "$t4hits" ]; then
+  printf '%s\n' "$t4hits" | while IFS= read -r line; do echo "T4-VIEW-APPROVAL: $line"; done
+  fail=1
+fi
+
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)"
+fi
 exit "$fail"

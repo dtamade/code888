@@ -106,6 +106,30 @@ function BuildStatusPayload(const ACwd, ASessionId, ATrigger: string): string; o
   用于 Spawn 前的 EnvironmentVariables 过滤后 Env 替换。 }
 function FilterEnv(const AEnv: TStringArray): TStringArray;
 
+type
+  { T11 — status leaf 契约：Raw（serde 层装配入参）→ Resolved（纯文本结果）两层书面化。
+  四散面（app.status 拼装 / statusproc 执行 / session.statusbar 装配 /
+  session.view.status 绘制）收敛于此：装配侧产 Raw，渲染侧消费 Resolved 文本并
+  经当前主题取色（ThemeStyleFocus/Dim）；Resolved 不带颜色字段——statusproc 现无
+  core tui.style 依赖，加 TStyle 字段属重载，故只定文本 + AnimOn 透传。
+  StatusResolve 与 session.view.status.SessionViewStatusBodyText 同语义（截断预留
+  动画 7 列 + 动画开时缀 ' ' + Spin）；同源内联于此而不用 uses 引入 view.status——
+  feature→session.* 为 check-modules tui_denied 红线（且 leaf 调 view 属分层倒置），
+  语义漂移由门测 status-raw-resolved 钉住。其余三单元（app.status /
+  session.statusbar / view.status）指向本契约，逻辑不动（范围限定：本刀只动此二单元）。 }
+  TStatusRaw = record
+    Text: string;
+    Spin: string;
+    AnimOn: Boolean;
+  end;
+  TStatusResolved = record
+    Body: string;
+    AnimOn: Boolean;
+  end;
+
+{ 纯函数：Raw→Resolved（截断 + 动画后缀；与 SessionViewStatusBodyText 同源，见上注释） }
+function StatusResolve(const ARaw: TStatusRaw; AAvail: Integer): TStatusResolved;
+
 { 生产执行一发：/bin/sh -c + 进程组 + 超时/上限钳制；grok 退出码语义——
   有展示文本则 AErr 空，空输出且失败才报 'exit N'/'timed out'/'failed'。
   APayload 非空时 stdin 管道写入 JSON（D1），空则 stNull；BASH_ENV/ENV 已过滤（D3）。
@@ -256,6 +280,21 @@ begin
     Result[N] := AEnv[I];
     Inc(N);
   end;
+end;
+
+function StatusResolve(const ARaw: TStatusRaw; AAvail: Integer): TStatusResolved;
+var
+  LBody: string;
+begin
+  { 与 session.view.status.SessionViewStatusBodyText 同语义内联（见接口注释）：
+    截断预留动画 7 列 + 动画开时缀 ' ' + Spin；空态透传（'' → ''）。 }
+  LBody := ARaw.Text;
+  if System.Length(LBody) > AAvail - 7 then
+    LBody := System.Copy(LBody, 1, AAvail - 7);
+  if ARaw.AnimOn then
+    LBody := LBody + ' ' + ARaw.Spin;
+  Result.Body := LBody;
+  Result.AnimOn := ARaw.AnimOn;
 end;
 
 function StatusCmdExecute(const ACmd, ARootDir: string;

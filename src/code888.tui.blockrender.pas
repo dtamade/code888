@@ -82,9 +82,10 @@ function UnregisterBlockRenderer(AKind: TScrollbackKind;
 { 分发：块 → (SubKind, 渲染器)；未命中 → 内置默认 }
 function DispatchBlock(const AB: TScrollbackBlock): TBlockDispatch;
 
-{ COMPAT 一版：旧串注册转发，下一 Phase 移除 }
+{ COMPAT 一版：旧串注册转发，T4 去向删除，REMOVAL_IN 0.2.0
+  （见 docs/tui/view-ruling.md COMPAT 删版号节） }
 procedure RegisterBlockRenderer(AKind: TScrollbackKind;
-  const ASubKind: string; ARenderer: TBlockRenderProc); overload; deprecated 'use enum RegisterBlockRenderer with TBlockSubKind';
+  const ASubKind: string; ARenderer: TBlockRenderProc); overload; deprecated 'use enum RegisterBlockRenderer with TBlockSubKind (REMOVAL_IN 0.2.0)';
 
 { 内置渲染器（注册即用；注册表未命中时由 DispatchBlock 兜底） }
 function RenderTextBlock(const AB: TScrollbackBlock): TBlockRenderLineArray;
@@ -124,8 +125,10 @@ begin
   Result := False;
 end;
 
-{ diff 特征判定单源 viewport.HasDiffMarkers（本单元仅 types，不自研第二实现） }
-function HasDiffMarkers(const AB: TScrollbackBlock): Boolean;
+{ diff 特征判定单源 viewport.HasDiffMarkers（本单元仅转发，不自研第二实现；
+  T3 A4 边界冻结：投影（消息→块）与视口（块→行）装饰判据以 viewport 为单源，
+  本转发保留一版 + deprecated 删版号，见 docs/tui/view-ruling.md） }
+function HasDiffMarkers(const AB: TScrollbackBlock): Boolean; deprecated 'use viewport.HasDiffMarkers (REMOVAL_IN 0.2.0)';
 begin
   Result := code888.tui.scrollback.viewport.HasDiffMarkers(AB);
 end;
@@ -158,7 +161,7 @@ begin
       else
         Exit(bskText);
     sbToolResult:
-      if HasDiffMarkers(AB) then
+      if code888.tui.scrollback.viewport.HasDiffMarkers(AB) then
         Exit(bskDiff)
       else
         Exit(bskTool);

@@ -1,0 +1,9 @@
+name: stall-teardown-chain
+backend: tmux
+source: T12 stall-teardown 链（K15 双证据同屏串联；门测 tests/tui/test_loop PtyLoopStallDetected/PtyTeardownFenceClean）
+size: {cols: 120, rows: 40}
+command: 'printf "stall-probe tick\nstall-probe tick\nteardown-probe done\n"; sleep 2'
+assert:
+  - contains: "stall-probe tick"
+  - contains: "teardown-probe done"
+gate: "stall/teardown 双名见 CONTRACT §13；门测 tests/tui/test_loop"

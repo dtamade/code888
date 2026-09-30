@@ -2,11 +2,11 @@
 
 | 缺口 | 任务 | 门测名（新增 ≥1 有名单） |
 |------|------|--------------------------|
-| ≥64 行动画脏标（C1） | T2 | `test_dirty`: anim narrow marks full height（`TestAnimFullTallMarks`）+ composer cursor tall marks（`TestComposerCursorTallMarks`） |
-| resize 窄宽记因（C2） | T2 | `test_loop`: resize note pure（`TestResizeNotePure`） |
-| 多图同屏 LRU 命中（C3） | T2 | `test_render`: half lru hit evict（`TestHalfLru`） |
-| 主题显传（C4） | T2 | `test_scroll`: explicit theme honored（`TestExplicitThemeHonored`） |
-| 反色单源（C5） | T2 | `test_render`: invert single source（`TestInvertSingleSource`） |
+| ≥64 行动画脏标（C1） | T2 | `test_dirty`: anim-full-tall-marks |
+| resize 窄宽记因（C2） | T2 | `test_loop`: resize-narrow-records-reason |
+| 多图同屏 LRU 命中（C3） | T2 | `test_render`: image-lru-second-hit-no-redecode |
+| 主题显传（C4） | T2 | `test_scroll`: render-requires-explicit-theme |
+| 反色单源（C5） | T2 | `test_render` 或 `test_slash`: invert-single-source |
 | 全局 `@` 文件词 + 文件 picker + 非阻塞（F1） | T5 | `test_complete`: at-file-recall；`test_session`: file-picker-filter-preview |
 | 全局会话搜索 + 空/加载/错误三态（F10/F7） | T9 | `test_session`: global-search-recall-fallback；subagent-tri-state |
 | 图像五级门 + kitty/上限（F3） | T6 | `test_img`: inspect-gates + quota |
