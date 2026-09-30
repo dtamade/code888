@@ -579,6 +579,35 @@ begin
   end;
 end;
 
+{ T11 status-raw-resolved：Raw→Resolved 两层转换（截断/动画后缀/空态；
+  口径与 session.view.status.SessionViewStatusBodyText 同源，见 statusproc 接口注释） }
+procedure TestStatusRawResolved;
+var
+  Raw: TStatusRaw;
+  Res: TStatusResolved;
+begin
+  Raw.Text := 'hello'; Raw.Spin := 'x'; Raw.AnimOn := False;
+  Res := StatusResolve(Raw, 40);
+  CheckEqual('hello', Res.Body, 'short text passes through');
+  CheckFalse(Res.AnimOn, 'anim flag passthrough off');
+
+  Raw.AnimOn := True;
+  Res := StatusResolve(Raw, 40);
+  CheckEqual('hello x', Res.Body, 'anim appends spin suffix');
+  CheckTrue(Res.AnimOn, 'anim flag passthrough on');
+
+  Raw.Text := '0123456789abcdef'; Raw.Spin := 'x'; Raw.AnimOn := False;
+  Res := StatusResolve(Raw, 10);
+  CheckEqual('012', Res.Body, 'long text truncated to avail-7');
+  Raw.AnimOn := True;
+  Res := StatusResolve(Raw, 10);
+  CheckEqual('012 x', Res.Body, 'truncated plus spin suffix');
+
+  Raw.Text := ''; Raw.Spin := ''; Raw.AnimOn := False;
+  Res := StatusResolve(Raw, 40);
+  CheckEqual('', Res.Body, 'empty raw resolves empty');
+end;
+
 begin
   GFake := TFakeStarter.Create;
   T := TTestSuite.Create('code888.tui.statusproc (K103)');
@@ -603,6 +632,7 @@ begin
   T.Test('stdin JSON piped (K106-D1)', @TestStdinJsonPiped);
   T.Test('FilterEnv pure (K106-D3)', @TestFilterEnvPure);
   T.Test('BASH_ENV hygiene (K106-D3)', @TestEnvHygieneReal);
+  T.Test('status-raw-resolved (T11)', @TestStatusRawResolved);
   if not T.Run then
     Halt(1);
 end.

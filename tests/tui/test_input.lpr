@@ -164,6 +164,112 @@ begin
     'unbound action matches nothing in the custom table');
 end;
 
+{ T8 leader 序列：默认 Unbound → 前缀 False；设 Leader 后两键命中/错序 False。
+  调用方 keyroute 不动（默认键位零变，leader 默认关）；超时丢弃 Pending 由
+  调用方既有时钟执行，本门测只钉纯函数语义。 }
+procedure TestLeaderSequence;
+var
+  Binds: TKeybindMap;
+  Seq: array of TKeyEvent;
+  Act: TTuiAction;
+begin
+  Binds := DefaultKeybinds;
+  CheckFalse(KeybindLeaderIsPrefix(Binds, K16Key(kcChar, Ord('b'), True)),
+    'default leader unbound -> no prefix');
+  SetLength(Seq, 2);
+  Seq[0] := K16Key(kcChar, Ord('b'), True);
+  Seq[1] := K16Key(kcChar, 3, True);
+  CheckFalse(KeybindLeaderMatch(Binds, Seq, Act),
+    'default leader unbound -> sequence misses');
+  CheckTrue(TrySetKeybind(Binds, 'leader', 'ctrl+b'), 'leader set accepted');
+  CheckTrue(KeybindLeaderIsPrefix(Binds, K16Key(kcChar, Ord('b'), True)),
+    'leader prefix hits');
+  CheckTrue(KeybindLeaderIsPrefix(Binds, K16Key(kcChar, Ord('B'), True)),
+    'leader prefix case-insensitive');
+  CheckFalse(KeybindLeaderIsPrefix(Binds, K16Key(kcChar, Ord('x'), False)),
+    'other key not prefix');
+  CheckTrue(KeybindLeaderMatch(Binds, Seq, Act), 'leader sequence hits');
+  CheckTrue(Act = taCancel, 'sequence resolves cancel');
+  Seq[0] := K16Key(kcChar, Ord('x'), False);
+  CheckFalse(KeybindLeaderMatch(Binds, Seq, Act), 'wrong first key misses');
+  Seq[0] := K16Key(kcChar, Ord('b'), True);
+  Seq[1] := K16Key(kcChar, Ord('x'), False);
+  CheckFalse(KeybindLeaderMatch(Binds, Seq, Act), 'unbound second key misses');
+  SetLength(Seq, 1);
+  Seq[0] := K16Key(kcChar, Ord('b'), True);
+  CheckFalse(KeybindLeaderMatch(Binds, Seq, Act), 'single key is no sequence');
+  CheckTrue(TrySetKeybind(Binds, 'leader', ''), 'leader unbind accepted');
+  CheckFalse(KeybindLeaderIsPrefix(Binds, K16Key(kcChar, Ord('b'), True)),
+    'leader unbound again -> no prefix');
+end;
+
+{ T8 全量重绑往返：四动作 Set → MapText → 动作名/键值回查一致。 }
+procedure TestRebindRoundtrip;
+var
+  Binds: TKeybindMap;
+  Txt: string;
+  LAct: TKeybindAction;
+  LSpec: TKeySpec;
+
+  function SameSpec(const A, B: TKeySpec): Boolean;
+  begin
+    Result := (A.Code = B.Code) and (A.Ch = B.Ch) and (A.Ctrl = B.Ctrl) and
+      (A.Alt = B.Alt) and (A.Unbound = B.Unbound);
+  end;
+
+begin
+  CheckTrue(KeybindActionAll[0] = kbaCancel, 'all[0] cancel');
+  CheckTrue(KeybindActionAll[1] = kbaSubviewNext, 'all[1] subview_next');
+  CheckTrue(KeybindActionAll[2] = kbaScrollTop, 'all[2] scroll_top');
+  CheckTrue(KeybindActionAll[3] = kbaScrollBottom, 'all[3] scroll_bottom');
+  Binds := DefaultKeybinds;
+  CheckTrue(TrySetKeybind(Binds, 'cancel', 'ctrl+x'), 'set cancel');
+  CheckTrue(TrySetKeybind(Binds, 'subview_next', 'x'), 'set subview_next');
+  CheckTrue(TrySetKeybind(Binds, 'scroll_top', 'alt+home'), 'set scroll_top');
+  CheckTrue(TrySetKeybind(Binds, 'scroll_bottom', 'ctrl+end'),
+    'set scroll_bottom');
+  Txt := KeybindMapText(Binds);
+  CheckEqual('cancel=ctrl+x' + #10 + 'subview_next=x' + #10 +
+    'scroll_top=alt+home' + #10 + 'scroll_bottom=ctrl+end', Txt,
+    'map text shape');
+  CheckTrue(TryParseKeybindAction('cancel', LAct), 'name parses back');
+  CheckTrue(LAct = kbaCancel, 'name resolves cancel');
+  CheckTrue(TryParseKeybindAction('scroll_top', LAct), 'name parses back');
+  CheckTrue(LAct = kbaScrollTop, 'name resolves scroll_top');
+  CheckTrue(ParseKeybindValue('ctrl+x', LSpec), 'value parses back');
+  CheckTrue(SameSpec(LSpec, Binds.Cancel), 'cancel spec roundtrips');
+  CheckTrue(ParseKeybindValue('x', LSpec), 'value parses back');
+  CheckTrue(SameSpec(LSpec, Binds.SubviewNext), 'subview_next roundtrips');
+  CheckTrue(ParseKeybindValue('alt+home', LSpec), 'value parses back');
+  CheckTrue(SameSpec(LSpec, Binds.ScrollTop), 'scroll_top roundtrips');
+  CheckTrue(ParseKeybindValue('ctrl+end', LSpec), 'value parses back');
+  CheckTrue(SameSpec(LSpec, Binds.ScrollBottom), 'scroll_bottom roundtrips');
+end;
+
+{ T8 帮助视图：默认表下 6 行（标题 + 四动作 + leader 默认关）；
+  解绑动作行文案锁定为 `动作名 = 已解绑`。 }
+procedure TestHelpView;
+var
+  Binds: TKeybindMap;
+  Rows: TKeybindHelpRows;
+begin
+  Binds := DefaultKeybinds;
+  Rows := KeybindHelpRows(Binds);
+  CheckEqual(6, Length(Rows), 'default help row count');
+  CheckEqual('Keybinds (快捷键)', Rows[0], 'title row');
+  CheckEqual('cancel = ctrl+c', Rows[1], 'cancel row');
+  CheckEqual('subview_next = tab', Rows[2], 'subview_next row');
+  CheckEqual('scroll_top = ctrl+home', Rows[3], 'scroll_top row');
+  CheckEqual('scroll_bottom = ctrl+end', Rows[4], 'scroll_bottom row');
+  CheckEqual('leader = 已解绑 (默认关)', Rows[5], 'leader default-off row');
+  CheckTrue(TrySetKeybind(Binds, 'cancel', ''), 'unbind cancel');
+  CheckTrue(TrySetKeybind(Binds, 'leader', 'ctrl+b'), 'set leader');
+  Rows := KeybindHelpRows(Binds);
+  CheckEqual(6, Length(Rows), 'row count stable after change');
+  CheckEqual('cancel = 已解绑', Rows[1], 'unbound row text');
+  CheckEqual('leader = ctrl+b', Rows[5], 'leader bound row text');
+end;
+
 var Suite: TTestSuite;
 begin
   Suite := TTestSuite.Create('tui-input-fail-closed');
@@ -176,5 +282,8 @@ begin
   Suite.Test('KeybindOverrideReroute (k16)', @TestKeybindOverrideReroute);
   Suite.Test('KeybindUnbind (t13t)', @TestKeybindUnbind);
   Suite.Test('UnbindFallsThroughClean (t13t)', @TestUnbindFallsThroughClean);
+  Suite.Test('LeaderSequence (T8)', @TestLeaderSequence);
+  Suite.Test('RebindRoundtrip (T8)', @TestRebindRoundtrip);
+  Suite.Test('HelpView (T8)', @TestHelpView);
   if not Suite.Run then Halt(1);
 end.

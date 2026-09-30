@@ -27,6 +27,7 @@ unit code888.tui.loop.services;
 interface
 
 uses
+  nextpas.core.base,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -151,6 +152,39 @@ type
     否则保持原值（他方节拍/自定义不误清）。纯函数可独立测试。 }
   function LoopArbitrateTick(AScrollActive, ARetryActive: Boolean;
     ACurrentMs: Integer): Integer;
+
+type
+  { T2 resize 记因：evResize 自愈语义保持（窄宽 CellAt=nil 按不等处理，
+    见 render RowTextEquals），但错误不再静默吞掉——最近一次异常的原因
+    与尺寸记入 TLoopResizeNote（值语义，loop 持有，探针只读）。
+    LoopResizeIsNarrow = 极窄宽自愈判定（宽 < 2 即走自愈路径，不抛）；
+    LoopRecordResizeError = 异常落账（空原因 fail-closed 不覆盖旧账）。 }
+  TLoopResizeNote = record
+    Noted: Boolean;
+    Width: Integer;
+    Height: Integer;
+    Reason: string;
+    { T12 resize 合并锚点（ms，TApp.ElapsedMs 时钟；记因路径不动它，
+      合并路径由 LoopResizeCoalesce 维护；Default 即 0）。 }
+    AtMs: QWord;
+  end;
+
+  function LoopResizeIsNarrow(AWidth: Integer): Boolean;
+  procedure LoopRecordResizeError(var ANote: TLoopResizeNote;
+    AWidth, AHeight: Integer; const AReason: string);
+  function LoopResizeNoteText(const ANote: TLoopResizeNote): string;
+  { T12 resize 16ms 合并（纯函数；窗单源 CODE888_TUI_RESIZE_MERGE_MS）：
+    - 无 pending：建锚（APending:=ANew，AtMs:=ANowMs，AHasPending:=True），
+      返 False=放行（调用方直渲 ANew）。
+    - 有 pending 且窗内（ANowMs-APending.AtMs < 16ms）：取最新尺寸
+      （APending:=ANew，AtMs 滑动到 ANowMs），返 True=吞掉（调用方只记
+      pending 不 UpdateViewport）。
+    - 有 pending 且窗外：APending 保持旧值（供调用方先冲旧 pending），
+      返 False=放行（调用方冲旧、渲新、重建锚）。
+    慢 tick 下多帧事件天然合并为最新一帧（降级，不补帧）。 }
+  function LoopResizeCoalesce(var APending: TLoopResizeNote;
+    var AHasPending: Boolean; const ANew: TLoopResizeNote;
+    ANowMs: QWord): Boolean;
 
 implementation
 
@@ -307,6 +341,52 @@ begin
      (ACurrentMs = CODE888_TUI_TICK_RETRY_MS) then
     Exit(-1);
   Result := ACurrentMs;
+end;
+
+{ T2：极窄宽（<2 列）走自愈路径——render 侧 CellAt=nil 按不等处理，
+  loop 侧不视为错误，不记账。 }
+function LoopResizeIsNarrow(AWidth: Integer): Boolean;
+begin
+  Result := AWidth < 2;
+end;
+
+procedure LoopRecordResizeError(var ANote: TLoopResizeNote;
+  AWidth, AHeight: Integer; const AReason: string);
+begin
+  if AReason = '' then
+    Exit;
+  ANote.Noted := True;
+  ANote.Width := AWidth;
+  ANote.Height := AHeight;
+  ANote.Reason := AReason;
+end;
+
+function LoopResizeNoteText(const ANote: TLoopResizeNote): string;
+begin
+  if not ANote.Noted then
+    Exit('');
+  Result := 'resize ' + IntToStr(ANote.Width) + 'x' +
+    IntToStr(ANote.Height) + ': ' + ANote.Reason;
+end;
+
+function LoopResizeCoalesce(var APending: TLoopResizeNote;
+  var AHasPending: Boolean; const ANew: TLoopResizeNote;
+  ANowMs: QWord): Boolean;
+begin
+  if not AHasPending then
+  begin
+    APending := ANew;
+    APending.AtMs := ANowMs;
+    AHasPending := True;
+    Exit(False);
+  end;
+  if (ANowMs - APending.AtMs) < QWord(CODE888_TUI_RESIZE_MERGE_MS) then
+  begin
+    APending := ANew;
+    APending.AtMs := ANowMs;
+    Exit(True);
+  end;
+  Result := False;
 end;
 
 { ── TLoopLinkOverlay ── }

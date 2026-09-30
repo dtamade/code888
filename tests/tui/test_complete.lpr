@@ -9,6 +9,7 @@ uses
   nextpas.core.text.conv,
   nextpas.core.time,
   code888.tui.complete,
+  code888.tui.session.picker,
   code888.tui.slash;
 
 var
@@ -247,6 +248,75 @@ begin
   CheckEqual('tests/', R[1].Text, 'substring dir');
 end;
 
+{ T5 F1 @文件词召回：token→ckFile；前缀命中；子串兜底；写出保留基 }
+procedure TestAtFileRecall;
+var
+  K: TCompletionKind;
+  S, L: Integer;
+  Files: array of string;
+  R: TCompletionEntryArray;
+  NT: string;
+  NC: Integer;
+  E: TCompletionEntry;
+  B: TSessionCompletionBox;
+begin
+  TuiCompletionToken('@re', 3, K, S, L);
+  CheckTrue(K = ckFile, 'at-file token kind');
+  CheckTrue((S = 1) and (L = 3), 'at-file range');
+
+  TuiCompletionToken('see @re', 7, K, S, L);
+  CheckTrue(K = ckFile, 'mid-text at-file kind');
+  CheckTrue((S = 5) and (L = 3), 'mid-text at-file range');
+
+  SetLength(Files, 3);
+  Files[0] := 'readme.md';
+  Files[1] := 'src/main.pas';
+  Files[2] := 'docs/guide.md';
+
+  R := TuiCompletionBuild(ckFile, 're', EmptyCmds, EmptyDirs, EmptySess, Files);
+  CheckTrue(System.Length(R) = 1, 'prefix re hits readme only');
+  CheckEqual('readme.md', R[0].Text, 'file text');
+  CheckTrue(R[0].Source = csFile, 'file source');
+  CheckEqual('file', R[0].Detail, 'file detail');
+
+  R := TuiCompletionBuild(ckFile, 'dm', EmptyCmds, EmptyDirs, EmptySess, Files);
+  CheckTrue(System.Length(R) = 1, 'substring dm fallback');
+  CheckEqual('readme.md', R[0].Text, 'substring file text');
+  CheckTrue(R[0].Source = csFile, 'substring file source');
+
+  E.Source := csFile;
+  E.Text := 'readme.md';
+  E.Detail := 'file';
+  TuiCompletionApply('see @docs/re', 5, 8, E, NT, NC);
+  CheckEqual('see @docs/readme.md', NT, 'file apply keeps base');
+  CheckEqual(19, NC, 'file caret after entry');
+
+  TuiCompletionBoxInit(B);
+  B.FileNames := Files;
+  TuiCompletionBoxRebuild(B, 'see @re', False);
+  CheckTrue(B.Open, 'rebuild opens for at-file');
+  CheckEqual('readme.md', B.Entries[0].Text, 'rebuild file text');
+end;
+
+{ T5 F1 单字符 @ 零噪音：token→ckNone；面板不开 }
+procedure TestAtSingleQuiet;
+var
+  K: TCompletionKind;
+  S, L: Integer;
+  B: TSessionCompletionBox;
+begin
+  TuiCompletionToken('@', 1, K, S, L);
+  CheckTrue(K = ckNone, 'single at quiet');
+  CheckTrue((S = 1) and (L = 1), 'single at range');
+
+  TuiCompletionToken('see @', 5, K, S, L);
+  CheckTrue(K = ckNone, 'mid-text single at quiet');
+
+  TuiCompletionBoxInit(B);
+  TuiCompletionBoxRebuild(B, '@', False);
+  CheckTrue(not B.Open, 'single at no popup');
+end;
+
 { t06 性能：2000 条目 filter 'doc'（与 bench_tui 同分布）单次构建 ≤30ms }
 procedure TestPerf2000;
 const
@@ -279,6 +349,91 @@ begin
   CheckTrue(T1 - T0 <= kMaxMs, '2000 entries single build <=30ms');
 end;
 
+{ T5 收尾 file-picker-filter-preview：过滤/单组/display 跟随复用/meta 非空/可视 6 }
+procedure TestFilePickerFilterPreview;
+var
+  Files: array of string;
+  Idx, Groups: TSessionPickerIndexArray;
+  Total, SelRow: Integer;
+  LI: Integer;
+begin
+  SetLength(Files, 4);
+  Files[0] := 'readme.md';
+  Files[1] := 'src/main.pas';
+  Files[2] := 'src/util.pas';
+  Files[3] := 'docs/guide.md';
+
+  Idx := TuiFilePickerFilteredIndices(Files, '');
+  CheckTrue(System.Length(Idx) = 4, 'empty filter all files');
+  CheckTrue((Idx[0] = 0) and (Idx[3] = 3), 'empty filter identity');
+
+  Idx := TuiFilePickerFilteredIndices(Files, 'src');
+  CheckTrue(System.Length(Idx) = 2, 'src hits two paths');
+  CheckTrue((Idx[0] = 1) and (Idx[1] = 2), 'src mapping');
+
+  Idx := TuiFilePickerFilteredIndices(Files, 'dm');
+  CheckTrue(System.Length(Idx) = 1, 'substring dm fallback');
+  CheckTrue(Idx[0] = 0, 'dm maps readme');
+
+  Idx := TuiFilePickerFilteredIndices(Files, 'zz');
+  CheckTrue(System.Length(Idx) = 0, 'no hit empty');
+
+  { 分组单组 + display 复用（全 0 组数组进 TuiPickerDisplayModel） }
+  Idx := TuiFilePickerFilteredIndices(Files, 'src');
+  Groups := TuiFilePickerGroups(System.Length(Idx));
+  CheckTrue(System.Length(Groups) = 2, 'groups same length');
+  for LI := 0 to System.Length(Groups) - 1 do
+    CheckTrue(Groups[LI] = 0, 'single group all zero');
+  TuiPickerDisplayModel(Groups, 1, Total, SelRow);
+  CheckTrue(Total = 3, 'one header + two rows');
+  CheckTrue(SelRow = 2, 'sel row follows');
+
+  { 可视 6：常量口径 + ClampTop 6 窗钳制 }
+  CheckTrue(kFilePickerVisRows = 6, 'visible rows 6 (grok MAX_VISIBLE_ROWS)');
+  CheckTrue(TuiPickerClampTop(0, 20, kFilePickerVisRows) = 0, 'top stays');
+  CheckTrue(TuiPickerClampTop(99, 20, kFilePickerVisRows) = 14, 'top clamps 6-window');
+
+  { 行文本复用：标题 = 全路径（空标题回落）；meta = 目录前缀非空 }
+  CheckEqual('src/main.pas',
+    TuiPickerDisplayTitle('', 'src/main.pas'), 'row title full path');
+  CheckEqual('src', TuiFilePickerMetaText('src/main.pas'), 'meta dir prefix');
+  CheckEqual('docs', TuiFilePickerMetaText('docs/guide.md'), 'meta docs');
+  CheckEqual('', TuiFilePickerMetaText('readme.md'), 'bare name no meta');
+end;
+
+{ T5 收尾 file-nonblock-ready：2000 条目 filter 正确性 + ckFile 就绪同步重建 Open；
+  耗时不断言（bench 覆盖）；防抖 50ms 语义经 TuiCompletionSubstringReady 既有门保持 }
+procedure TestFileNonblockReady;
+var
+  Files: array of string;
+  Idx: TSessionPickerIndexArray;
+  B: TSessionCompletionBox;
+  LI: Integer;
+begin
+  SetLength(Files, 2000);
+  for LI := 0 to 1999 do
+  begin
+    if LI mod 2 = 0 then
+      Files[LI] := 'document_' + IntToStr(LI) + '.md'
+    else
+      Files[LI] := 'random_' + IntToStr(LI) + '.txt';
+  end;
+  Idx := TuiFilePickerFilteredIndices(Files, 'document_');
+  CheckTrue(System.Length(Idx) = 1000, '2000 files filter 1000 hits');
+  CheckTrue((Idx[0] = 0) and (Idx[999] = 1998), 'mapping keeps order');
+
+  TuiCompletionBoxInit(B);
+  B.FileNames := Files;
+  TuiCompletionBoxRebuild(B, 'see @document_', False);
+  CheckTrue(B.Open, 'rebuild opens when FileNames ready');
+  CheckEqual('document_0.md', B.Entries[0].Text, 'rebuild first hit');
+
+  CheckTrue(TuiCompletionSubstringReady(0, 1000, 1050),
+    'debounce 50ms gate kept');
+  CheckTrue(not TuiCompletionSubstringReady(0, 1000, 1049),
+    'debounce 49ms still deferred');
+end;
+
 begin
   T := TTestSuite.Create('tui completion pure functions');
   T.Test('token split kinds', @TestToken);
@@ -288,9 +443,13 @@ begin
   T.Test('prompt candidates merged (S34)', @TestBuildPrompt);
   T.Test('path output bounded', @TestBuildPathBounded);
   T.Test('apply overwrite', @TestApply);
+  T.Test('at-file recall (T5 F1)', @TestAtFileRecall);
+  T.Test('at single quiet (T5 F1)', @TestAtSingleQuiet);
   T.Test('throttle gate (t06)', @TestThrottleGate);
   T.Test('throttled path build (t06)', @TestThrottledPath);
   T.Test('2000 entries <=30ms (t06)', @TestPerf2000);
+  T.Test('file-picker-filter-preview', @TestFilePickerFilterPreview);
+  T.Test('file-nonblock-ready', @TestFileNonblockReady);
   if not T.Run then
     Halt(1);
 end.

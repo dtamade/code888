@@ -342,6 +342,82 @@ begin
     end;
 end;
 
+{ T12 O1 产品化：代表尺寸不变量（全尺寸扫描的快速代表锁；至少 6 代表
+  尺寸 + 断点/高度类边界；断言走 TuiLayout/TuiLayoutTree 公开接口）。 }
+procedure TestRepresentativeInvariants;
+var
+  LSum: Integer;
+
+  procedure CheckOne(W, H: Integer);
+  var
+    L, T: TTuiLayout;
+  begin
+    L := TuiLayout(W, H, True);
+    T := TuiLayoutTree(W, H, True, True);
+    { 互不重叠 }
+    CheckTrue(Disjoint(L.Scrollback, L.Hint), 'sb/hint at ' + IntToStr(W) + 'x' + IntToStr(H));
+    CheckTrue(Disjoint(L.Scrollback, L.Status), 'sb/status at ' + IntToStr(W) + 'x' + IntToStr(H));
+    CheckTrue(Disjoint(L.Scrollback, L.Composer), 'sb/composer at ' + IntToStr(W) + 'x' + IntToStr(H));
+    CheckTrue(Disjoint(L.Scrollback, L.Workbench), 'sb/wb at ' + IntToStr(W) + 'x' + IntToStr(H));
+    CheckTrue(Disjoint(L.Scrollback, L.Subview), 'sb/subview at ' + IntToStr(W) + 'x' + IntToStr(H));
+    CheckTrue(Disjoint(L.Hint, L.Status), 'hint/status at ' + IntToStr(W) + 'x' + IntToStr(H));
+    CheckTrue(Disjoint(L.Hint, L.Composer), 'hint/composer at ' + IntToStr(W) + 'x' + IntToStr(H));
+    CheckTrue(Disjoint(L.Status, L.Composer), 'status/composer at ' + IntToStr(W) + 'x' + IntToStr(H));
+    { 纵向和 = 全高 + 底贴屏幕底 }
+    if L.Workbench.Height > 0 then
+    begin
+      LSum := L.TopPad + L.Scrollback.Height + L.Hint.Height + L.Workbench.Height;
+      CheckTrue(L.Workbench.Bottom = H, 'wb at bottom ' + IntToStr(W) + 'x' + IntToStr(H));
+    end
+    else
+    begin
+      LSum := L.TopPad + L.Scrollback.Height + L.Status.Height + L.Composer.Height;
+      CheckTrue(L.Composer.Bottom = H, 'composer at bottom ' + IntToStr(W) + 'x' + IntToStr(H));
+    end;
+    CheckTrue(LSum = H, 'vertical sum at ' + IntToStr(W) + 'x' + IntToStr(H));
+    { 横向不越界 }
+    CheckTrue(L.Scrollback.Width <= W, 'sb width at ' + IntToStr(W) + 'x' + IntToStr(H));
+    CheckTrue(L.Composer.Width <= W, 'composer width at ' + IntToStr(W) + 'x' + IntToStr(H));
+    { 左树：无或固定 32 列；有则左贴且与主列不抢占 }
+    CheckTrue((T.Tree.Width = 0) or (T.Tree.Width = 32), 'tree 0-or-32 at ' + IntToStr(W) + 'x' + IntToStr(H));
+    if T.Tree.Width > 0 then
+    begin
+      CheckEqual(0, T.Tree.X, 'tree at left ' + IntToStr(W) + 'x' + IntToStr(H));
+      CheckTrue(T.Tree.Right <= T.Scrollback.X, 'tree left of sb ' + IntToStr(W) + 'x' + IntToStr(H));
+      if T.Workbench.Height > 0 then
+        LSum := T.TopPad + T.Scrollback.Height + T.Hint.Height + T.Workbench.Height
+      else
+        LSum := T.TopPad + T.Scrollback.Height + T.Status.Height + T.Composer.Height;
+      CheckTrue(LSum = H, 'tree vertical sum at ' + IntToStr(W) + 'x' + IntToStr(H));
+    end;
+  end;
+
+var
+  L: TTuiLayout;
+begin
+  { 6 代表尺寸：极窄短 / 窄屏 / 普通宽 / 三列挤压 / 宽屏 / 高屏 }
+  CheckOne(20, 5);
+  CheckOne(70, 24);
+  CheckOne(120, 24);
+  CheckOne(152, 24);
+  CheckOne(200, 40);
+  CheckOne(200, 60);
+  { 边界：最大角 / 宽阈 / 高阈 / 窄阈 / 短并行 }
+  CheckOne(300, 60);
+  CheckOne(121, 24);
+  CheckOne(120, 48);
+  CheckOne(80, 16);
+  CheckOne(90, 10);
+  { 断点/高度类边界定格 }
+  L := TuiLayout(80, 16, True);
+  CheckTrue(L.Breakpoint = bpNormal, '80 -> normal (not narrow)');
+  CheckTrue(L.HeightClass = hcNormal, '16 -> normal (not short)');
+  L := TuiLayout(121, 24, True);
+  CheckTrue(L.Breakpoint = bpWide, '121 -> wide threshold');
+  L := TuiLayout(120, 48, False);
+  CheckTrue(L.HeightClass = hcTall, '48 -> tall threshold');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui layout (M13 S9)');
   T.Test('breakpoint matrix (M13 S9)', @TestMatrix);
@@ -352,6 +428,7 @@ begin
   T.Test('three-column budget (SESSION-TREE)', @TestColumnBudget);
   T.Test('tree assembly (SESSION-TREE)', @TestLayoutTree);
   T.Test('tree full-size scan (SESSION-TREE)', @TestTreeScan);
+  T.Test('representative invariants (T12 O1)', @TestRepresentativeInvariants);
 
   if not T.Run then
     Halt(1);

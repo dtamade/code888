@@ -124,12 +124,46 @@ begin
   CheckEqual('st', TuiSlashTabComplete('st', ''), 'no selection keeps filter');
 end;
 
+{ T11 registry-reject-dup：注册/重名拒绝/注销/内置保护（15 内置行为不变） }
+procedure TestRegistryRejectDup;
+var
+  R: TSlashRegistry;
+  M: TuiCommandMeta;
+begin
+  R := SlashRegistryInit;
+  CheckEqual(15, System.Length(R.Entries), 'init loads 15 builtins');
+  CheckFalse(R.Open, 'registry closed by default');
+  { 非法注册一律拒绝且表不变 }
+  M.Name := ''; M.Group := sgView; M.Icon := '*'; M.Desc := 'empty';
+  CheckFalse(SlashRegister(R, M), 'empty name rejected');
+  M.Name := 'noslash';
+  CheckFalse(SlashRegister(R, M), 'missing slash prefix rejected');
+  M.Name := '/status';
+  CheckFalse(SlashRegister(R, M), 'duplicate builtin rejected');
+  CheckEqual(15, System.Length(R.Entries), 'rejections leave table intact');
+  { 第三方注册成功 → 可查 → 重注拒绝 → 可注销 }
+  M.Name := '/myplug'; M.Group := sgView; M.Icon := '*'; M.Desc := 'third party';
+  CheckTrue(SlashRegister(R, M), 'third-party registers');
+  CheckEqual(16, System.Length(R.Entries), 'table grows by one');
+  CheckEqual(15, SlashLookup(R, '/myplug'), 'lookup hits new entry');
+  CheckFalse(SlashRegister(R, M), 're-register same name rejected');
+  CheckTrue(SlashUnregister(R, '/myplug'), 'third-party unregisters');
+  CheckEqual(-1, SlashLookup(R, '/myplug'), 'lookup misses after unregister');
+  CheckEqual(15, System.Length(R.Entries), 'table back to 15');
+  { 内置保护 + 未知名 }
+  CheckFalse(SlashUnregister(R, '/status'), 'builtin cannot unregister');
+  CheckFalse(SlashUnregister(R, '/nosuch'), 'unknown cannot unregister');
+  CheckEqual(15, System.Length(R.Entries), 'builtin protection keeps table');
+  CheckEqual(-1, SlashLookup(R, '/nosuch'), 'lookup misses unknown');
+end;
+
 begin
   T := TTestSuite.Create('tui slash (M13 S18)');
   T.Test('command table', @TestTable);
   T.Test('table/enum parity (t13j)', @TestTableEnumParity);
   T.Test('fuzzy match', @TestMatch);
   T.Test('tab complete', @TestTab);
+  T.Test('registry-reject-dup (T11)', @TestRegistryRejectDup);
 
   if not T.Run then
     Halt(1);

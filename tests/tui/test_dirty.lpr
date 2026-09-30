@@ -7,7 +7,13 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
-  code888.tui.dirty;
+  nextpas.core.tui.color,
+  nextpas.core.tui.style,
+  nextpas.core.tui.widget.input_editor,
+  code888.tui.dirty,
+  code888.tui.theme,
+  code888.tui.session.view.anim,
+  code888.tui.session.composer;
 
 procedure TestNegativeNoOp;
 var
@@ -132,6 +138,58 @@ begin
   end;
 end;
 
+{ T2 C1：anim 窄口全高度权威——cursor 行 ≥64 时旧 QWord 口漏标，
+  此处经 TuiMarkDirtyFull 显式集合记账（TuiDirtyIsMarked 读权威集）。 }
+procedure TestAnimFullTallMarks;
+var
+  B: TBuffer;
+  S: TTuiDirtySet;
+begin
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 10, 200), CELL_EMPTY);
+  S := Default(TTuiDirtySet);
+  try
+    B.ClearDirtyRows;
+    SessionViewMarkDirty(B, S, 100);
+    CheckTrue(TuiDirtyIsMarked(S, 100), 'row100 marked via explicit set');
+    CheckTrue(not TuiDirtyIsMarked(S, 101), 'row101 clean');
+    SessionViewMarkDirty(B, S, 5);
+    CheckTrue(TuiDirtyIsMarked(S, 5), 'row5 marked');
+    CheckTrue((B.DirtyRows and QWord(1)) = 0, 'row5 caller prose only');
+    SessionViewMarkDirty(nil, S, 7);
+    CheckTrue(not TuiDirtyIsMarked(S, 7), 'nil buffer marks nothing');
+    TuiDirtyClear(S);
+    SessionViewMarkDirty(B, S, -1);
+    CheckTrue(not TuiDirtyIsMarked(S, 0), 'negative marks nothing');
+  finally
+    B.Free;
+  end;
+end;
+
+{ T2 C1b：composer 光标反转 cell 经同一窄口——高屏（≥64）光标行
+  同样走全高度脏字（驱动真 SessionComposerRender，不重实现标脏逻辑）。 }
+procedure TestComposerCursorTallMarks;
+var
+  B: TBuffer;
+  Ed: IInputEditor;
+  Th: TTuiTheme;
+  Area: TRect;
+  S: TTuiDirtySet;
+begin
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 10, 200), CELL_EMPTY);
+  Ed := TInputEditor.New;
+  Th := TuiThemeBuild(ttGrokNight);
+  S := Default(TTuiDirtySet);
+  try
+    TuiDirtyClear(S);
+    Area := TRect.Make(0, 100, 10, 1);
+    SessionComposerRender(Ed, B, Area, Area, Th, S);
+    CheckTrue(TuiDirtyIsMarked(S, 100), 'cursor row100 marked via composer path');
+    CheckTrue(not TuiDirtyIsMarked(S, 101), 'row101 clean');
+  finally
+    B.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -141,6 +199,8 @@ begin
   T.Test('tall explicit set marks any height', @TestTallMark);
   T.Test('tall grow-on-demand and clear reuse', @TestTallGrowClear);
   T.Test('full bridge fast-path plus explicit set', @TestMarkDirtyFull);
+  T.Test('anim narrow marks full height (T2 C1)', @TestAnimFullTallMarks);
+  T.Test('composer cursor tall marks (T2 C1)', @TestComposerCursorTallMarks);
   if not T.Run then
     Halt(1);
 end.

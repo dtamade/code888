@@ -11,7 +11,7 @@ interface
 
 uses
   code888.tui.layout,
-  code888.tui.render,
+  code888.tui.render.row,
   code888.tui.scroll,
   code888.tui.session.input,
   code888.tui.session.view.panel,
@@ -104,7 +104,8 @@ begin
       Inc(Result, System.Length(LSeg));
     end;
     LSeg := System.Copy(AName, LByte, 1);
-    ABuf.SetString(ACol, ARow, LSeg, StyleInverted(ThemeStyleText(ATheme)));
+    { T2 反色单源：直调 render.row（render.StyleInverted 转发壳已删，C5）。 }
+    ABuf.SetString(ACol, ARow, LSeg, RenderRowInvertStyle(ThemeStyleText(ATheme)));
     Inc(ACol, System.Length(LSeg));
     Inc(Result, System.Length(LSeg));
     LPrev := LByte + 1;

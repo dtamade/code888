@@ -1046,29 +1046,6 @@ var
   LText, LUri, LDetail: string;
   I, LKept: Integer;
 
-  { 单个占位符附件读取 → data URI；失败 False（调用方剥占位符） }
-  function LoadRef(const APath: string; out AUri: string): Boolean;
-  var
-    LMime2: string;
-    LB: TBytes;
-  begin
-    Result := False;
-    LMime2 := TuiImageMimeOfPath(APath);
-    if (LMime2 = '') or (not FileExists(APath))
-       or (FileSize(APath) > kTuiImageMaxFileBytes) then
-      Exit;
-    try
-      LB := ReadFile(APath);
-    except
-      on E: EIOError do Exit;
-      on E: EArgumentError do Exit;
-    end;
-    if Length(LB) = 0 then
-      Exit;
-    AUri := 'data:' + LMime2 + ';base64,' + Base64Encode(LB);
-    Result := True;
-  end;
-
 begin
   try
     { 刀 57：占位符 → 读文件 → data URI 图文消息（锚 grok
@@ -1083,7 +1060,7 @@ begin
       SetLength(Msg.Parts, 1);
       LKept := 0;
       for I := 0 to Length(Refs) - 1 do
-        if LoadRef(Refs[I].Path, LUri) then
+        if TuiLoadImageRefUri(Refs[I].Path, LUri) then
         begin
           Inc(LKept);
           SetLength(Msg.Parts, LKept + 1);

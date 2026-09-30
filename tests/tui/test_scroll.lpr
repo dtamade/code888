@@ -8,6 +8,7 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
+  nextpas.core.tui.color,
   nextpas.core.tui.widget.scrollbar,
   code888.tui.theme,
   code888.tui.scroll;
@@ -101,6 +102,25 @@ begin
   B.Free;
 end;
 
+{ T2 C4：主题必须显传——thumb 取给定主题的弹窗手柄色（非隐藏默认） }
+procedure TestExplicitThemeHonored;
+var
+  B: TBuffer;
+  T: TRect;
+  Th: TTuiTheme;
+  LTS: Integer;
+begin
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 10, 5), TCell(CELL_EMPTY));
+  T := TRect.Make(9, 0, 1, 5);
+  Th := TuiThemeBuild(ttObsidian);
+  C.Render(B, T, Region(50, 5, 0), Th);
+  LTS := C.ThumbStart(Region(50, 5, 0), 5);
+  CheckTrue((LTS >= 0) and (LTS < 5), 'thumb inside track');
+  CheckTrue(ColorEquals(B.CellAt(9, LTS)^.Fg,
+    ThemeStylePopupThumb(Th).Fg), 'thumb uses explicit theme');
+  B.Free;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -112,6 +132,7 @@ begin
   T.Test('drag mapping (S21)', @TestDragMapping);
   T.Test('page/clamp (S21)', @TestPage);
   T.Test('render hidden (S21)', @TestRenderHidden);
+  T.Test('explicit theme honored (T2 C4)', @TestExplicitThemeHonored);
   if not T.Run then
     Halt(1);
   C.Free;

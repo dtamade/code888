@@ -2783,6 +2783,26 @@ begin
   end;
 end;
 
+{ H-K RED（可观测行）：首帧超时判定纯算——残留+超时即到期，干净空闲
+  （无残留）永不到期，时钟回拨（Now < First）不误杀。引用尚不存在的
+  `kReactorFirstFrameTimeoutMs` 常量与 `FirstFrameTimedOut` 纯函数（红态缺
+  符号编译失败）。零 IO 零线程，单线程确定性。 }
+procedure TestFirstFrameTimedOutPure;
+var
+  T0: Int64;
+begin
+  T0 := kReactorFirstFrameTimeoutMs;
+  CheckTrue(T0 > 0, 'first frame timeout is positive');
+  CheckTrue(FirstFrameTimedOut(1000, 1000 + QWord(T0), True),
+    'residue past window expires');
+  CheckFalse(FirstFrameTimedOut(1000, 1000 + QWord(T0) - 1, True),
+    'residue inside window survives');
+  CheckFalse(FirstFrameTimedOut(1000, 1000 + QWord(T0), False),
+    'clean idle never expires');
+  CheckFalse(FirstFrameTimedOut(2000, 1000, True),
+    'clock skew never kills');
+end;
+
 { F9 / goal: detach-pump drop accounting. Frames dequeued by the pump
   that then fail to write (peer gone) vanish without any count: they are
   no longer in the sink, never credited flushed. Each such byte must land
@@ -3123,6 +3143,7 @@ begin
   T.Test('gate expire and cap (P2-4)', @TestGateExpireAndCap);
   T.Test('gate busy kept (P2-4)', @TestGateBusyKept);
   T.Test('gate large map (P2-4)', @TestGateLargeMap);
+  T.Test('first frame timeout pure (H-K)', @TestFirstFrameTimedOutPure);
   if not T.Run then
     Halt(1);
   GTestGates.Free;

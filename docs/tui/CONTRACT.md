@@ -120,7 +120,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 实现可分 **P6a→P6b→P6c**；**目标面以本表 + 本 CONTRACT 为准**。
 
-### 4.2 明确后移（非 Phase 6 阻塞）
+### 4.2 明确后移（非 Phase 6 阻塞；T4 补刀注：其中 `@` 文件引用已由 §17/§25 部分交付、slash 注册表已由 §21 部分交付，本表剩余项仍后移，以后节为准）
 
 - Vim mode 全套（可配置预留）  
 - `@` 文件引用、外部编辑器  
@@ -253,6 +253,351 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   `PtyReaderSeparated`（idle 门值 + 读写分离）。
 - 既有脚本保留理由：三脚本不删除（场景库 `source:` 注明出处；`smoke_tui.py`
   仍为真 pty 交互时序唯一执行方：SS3 分块/SGR 鼠标/bracketed paste）。
+
+## 14. T2 脏区/渲染正确性（2026-09-30 落地）
+
+> 对照：grok 全 buffer 逐 cell diff（无行级跳过）→ 本仓脏行单源 + 全高度权威。
+> 本节冻结 T2 五项的完成语义；门测名单见 `test-gap-matrix.md` T2 行。
+
+- **脏标单源**（C1）：`SessionViewMarkDirty` 只标 core 全高度脏字
+  （`TBuffer.MarkRowDirty`，任意 AY≥0 生效；nil/负值/超容 fail-closed）；
+  旧 QWord 兼容口 `TuiMarkDirty` 不再经 anim 口（≥64 行漏标关闭）；
+  图片直写仍走 `TuiMarkDirtyFull`（QWord fast-path + `TTuiDirtySet` 权威）；
+  全仓旧口调用清零由 `scripts/check-modules.sh` T2(a) 门断言（定义宿主
+  `dirty.pas` 除外，注释除外，`test_dirty` 旧口单元测试豁免）。
+- **resize 记因**（C2）：自愈语义保持（窄宽 `CellAt=nil` 按不等处理），
+  `loop.HandleEvent evResize` 异常落账 `TLoopResizeNote{Noted,Width,Height,Reason}`
+ （空原因不覆盖旧账），`ResizeNoteForTest` 只读探针可查；
+  `LoopResizeIsNarrow(<2 列)` 自愈判定纯函数。
+- **图片 LRU**（C3）：`TTuiHalfSlot + TuiHalfCacheFind/Store`
+  （容量走 version 单源 `CODE888_TUI_IMAGE_LRU_CAP=4`，round-robin 逐出，
+  失败亦缓存）；`DoRender` 未命中解码后入槽、命中镜像恢复零重解
+  （`SettlePlace` 与 `LCurrHalf` 读镜像，语义与单槽一致）；
+  `ClearCache/Create` 重置槽与游标。
+- **主题显传**（C4）：`TuiScrollCtrl.Render` 只留四参形（主题必须显传）；
+  旧三参重载已删，`REMOVAL_IN 0.2.0`（与 `CODE888_PERMISSION_DEPRECATION_DUE`
+  同版号族；调用方 `session.pas:2497` 早已显传，零调用点改动）。
+- **反色单源**（C5）：反色唯一实现 `render.row.RenderRowInvertStyle`；
+  `render.StyleInverted` 转发壳已删（调用方 `view.slash` 直调 render.row）；
+  全仓复活由 T2(b) 门断言。
+
+## 15. T3/T4 结构收敛（2026-09-30 落地）
+
+> 对照：grok 全 buffer cell diff 大而全单仓 → 本仓投影/视口/桥三权分立 + 薄转发一版 deprecated。
+> 本节冻结 T3 拆分与 T4 收敛的完成语义；裁决表明细见 `docs/tui/view-ruling.md`。
+
+- **投影/视口边界**（A4）：`scrollback.projection` = 消息→块（投影：折叠跨度/摘要/行数帽输入）；
+  `scrollback.viewport` = 块→行（视口：`FoldLimitFor/HasDiffMarkers/DecorateFirstSegment/Chrome*` 唯一真源）；
+  `blockrender.HasDiffMarkers` 仅一行转发 + `deprecated 'use viewport.HasDiffMarkers (REMOVAL_IN 0.2.0)'`，
+  内部 `SubKindOf` 已直调 viewport 真源；projection 内零装饰判据（grep 为证）。
+- **渲染拆分**（A5）：`render.pas DoRender` 拆为方法
+  `DecodeHalfCached/CollectImageRow/PaintImageRow/PlaceImages/SettleTrackedBlock`（零语义变更；
+  图片 LRU/脏标/主题面行为与 T2 一致）。
+- **桥只编排**（A6）：`runtimeport.pas` 方法只持锁编排 + 会话装配，值面/状态机下沉 `cells.pas`，
+  附件 IO 判据下沉 `img.TuiLoadImageRefUri`；行数封顶 1800 行（现状 1696，超限触发再拆；`wc -l` 复核）。
+- **中枢扇出**（A1）：`session.pas` 中枢只做装配与转发，重逻辑已下沉 S45b–h 子域
+  （`pickerctl/pointerctl/nodemodal/review/statusbar/completion/fold/clipop`）；
+  新代码直用子域，旧直引逐个迁转发（`session.pas:37-88` uses 逐行认领见源码分组注释）。
+- **审批泛化**（A2 核心）：`session.view.approval` 为 `permission/plan/question/confirm` 同构四视图泛化真源
+  （`TApprovalKind + ApprovalCanAccept` 经 `ConsentCanAccept` 单源）；旧三单元各留兼容记录与函数转发 +
+  `deprecated 'use view.approval (REMOVAL_IN 0.2.0)'`；渲染仍走 `view.confirm`。
+- **三树/剪贴板/COMPAT**（A3/A7/A9）：三树不改名、归属注释冻结（响应派生索引/左栏会话导航/会话内树控制器）；
+  剪贴板纯决策单源 `session.clipboard` + 编排出口 `session.clipop` + 传输链 `ClipRunChain` 公共；
+  COMPAT 三处删版号全定 `REMOVAL_IN 0.2.0`；`render.InvalidateLastView` 转正（fold 切换手动作废仍需）。
+- **收敛标准**：单源委托保留 / 纯透传壳删除并回（一行转发 + deprecated）/ 同构视图合并泛化 /
+  改名仅当名错且调用方 ≤3 处否则注释冻结。
+
+## 16. T9 全局会话内容搜索与子代理面板三态（2026-09-30 落地）
+
+> 对照：grok 后台 `nucleo` 非阻塞历史搜索 + 三套补全下拉 `MAX_VISIBLE_ROWS=6` →
+> 本仓索引只读复用 + picker 6 行可视口径（T5 同口径，不复制第二套）。
+> 本节冻结 T9 搜索/面板语义；状态机单源见 `code888.tui.session.nodemodal`，
+> 门测 `test_session` `global-search-*`/`subagent-tri-state`。
+
+- **触发与展示在 TUI**：`TGlobalSearchState{Query, Hits, Sel, Phase, ErrMsg}` +
+  纯面 `GlobalSearchInit/SetQuery/Done/Fail/SelMove/Visible/PhaseText`
+  （S43 子树搜索行为保持；全局搜索只增状态机，不接渲染键路——接入点为
+  `GlobalSearchPhaseText/GlobalSearchVisible`，由后续装配，本刀锁定）。
+- **索引只读复用 session.index（真源不动）**：`GlobalSearchFetchIds`
+  经 `SessionIndexList` 取全量 + `FtsShouldUseIndex` 达阈值才调
+  `SessionIndexFind`（hits 为全量表位置整型透传，会话内消息行号由调用方映射）。
+- **无索引回退全量扫**：阈值未达/查询非法即返回空数组，调用方回退
+  `GlobalSearchFallback`（纯函数：大小写折叠子串、逐消息一行一 hit、
+  上限 `FtsCapHits`）；空 query → `gsEmpty` 零 hits。
+- **三态文案**：`gsEmpty→'搜索会话内容 · 输入关键字'` /
+  `gsLoading→'搜索中…'` / `gsError→'搜索失败：'+ErrMsg` /
+  `gsDone+空→'无匹配 · 换个关键字'` / `gsDone+非空→'N 个匹配'`。
+- **可视上限**：`GlobalSearchVisible(S, AMax)` 返回选中锚定可视切片，
+  6 行口径与补全 picker 一致；`SelMove` 仅 gsDone 且 hits 非空才动（钳界）。
+
+## 19. T6 图像链 F3（2026-09-30 落地）
+
+> 对照：grok overlay 几何 + 剪贴粘贴 + 50MB cap（借五级门形状与上限口径；
+> 拒自写解码——编解码经 core `image.dispatch` 单源）。
+> 本节冻结 F3 消费侧完成语义；门测 `test_img` `inspect-allow-gates`。
+
+- **五级门**（`TuiImageInspect`，纯查询零 IO，内存字节构造门测；按序任一拒收即 False + `AReject`）：
+  1. 后缀 allow-list（`TuiImageMimeOfPath='' → 'deny-ext'`；白名单 png/jpeg/gif/webp，与出站一致）
+  2. 空字节（`Length=0 → 'empty'`）
+  3. 上限（`Length>CODE888_TUI_IMAGE_MAX_FILE_BYTES → 'over-cap'`；version 单源 50MB）
+  4. 魔数（`TuiImageMimeOfBytes='' → 'bad-magic'`；与后缀 mime 不一致 → `'mime-mismatch'`）
+  5. 头探维度（core `image.dispatch.ImageProbeInfo` 只探头不全解码；失败 → `'broken-image'`）
+  成功 `True + AReject=''`，`AMime` 为后缀 mime，宽高为头探维度。
+- **上限 version 单源**：`CODE888_TUI_IMAGE_MAX_FILE_BYTES`（50MB）/ `CODE888_TUI_IMAGE_MAX_BYTES`（64MiB）/
+  `CODE888_TUI_IMAGE_{MAX_COLS=40,MAX_ROWS=24,LRU_CAP=4}`；改值先改 pin（见 version CONTRACT §5）。
+- **kitty f=100**：core P5 前占位——本单元只产 data URI + 半块 cell，传输经 core `TImageManager.Resolve`
+  （`img.pas` 头注释）；多格式解码经 `ImageDecode`、头探经 `ImageProbeInfo`，零自写解码。
+- **PRIMARY 决议（保持）**：只读 CLIPBOARD 不碰 PRIMARY——PRIMARY 是 X11 中键选中即覆写的瞬态选择，
+  误读会把框选文本当图片源；CLIPBOARD 才是显式复制语义（读链见 `cliptext`）。
+
+## 17. T5 @文件词 F1 一期（2026-09-30 落地；§15 后追加，只增不改旧节）
+
+> 对照：grok `@///shell` 三套补全下拉（借 `@` 文件词形；拒后台 nucleo——本刀同步两腿确定性语义，
+> 与路径腿同契约）。
+> 本节冻结 `@` 文件词一期完成语义；门测 `test_complete at-file-recall/at-single-quiet`。
+
+- **token 规则**：词首字符为 `@` 即文件词（行首与否无关）；`ALen>=2` 为 `ckFile`，
+  `ALen=1` 单 `@` 为 `ckNone` 零噪音；`TCompletionKind=(ckNone,ckCommand,ckPath,ckFile,ckSession)`
+ （`ckFile` 插 `ckPath` 之后，既有枚举序稳定）。
+- **filter 规则**：`filter=token 去首 '@'`（`System.Copy(AText,LS+1,LL-1)`）；
+  `Rebuild` 的 `ckFile` 分支用该 filter 经 `TuiCompletionBuild(ckFile,...)` 重建。
+- **注入面**：`ABox.FileNames: array of string`（初值 nil；记录加字段兼容）；
+  调用方（bridge）经 `core.fs.glob` 注入会话根相对路径串；`complete` 单元不做 IO。
+- **排序**：`TuiCompletionBuildFile` 复用 `TuiPrefixNorm/TuiSubstringNorm` 两腿，
+  前缀恒前、零命中兜底子串，与路径腿同契约；候选 `Source=csFile`（插 `csPath` 之后）、`Detail='file'`，
+  不补尾部 `/`（写出即完整相对路径）。
+- **写出**：`TuiCompletionApply` 中 `csFile` 与 `csPath` 同语义（保留目录基只换文件段，
+  `in [csPath,csFile]`）。
+- **新源默认开**：只增候选，不改既有排序口径；`ckSession` 分支保持不变（含 S34 提示词并入）。
+
+## 18. T7 主题与终端协商（2026-09-30 落地；§17 后追加，只增不改旧节）
+
+> 对照：codex `terminal_palette`（借 TrueColor/256/16 三档 + 最近邻；
+> 拒 supports_color 运行时探测——本层纯函数，环境由调用方经
+> `nextpas.core.os.env` 注入）+ grok `terminal_default`（借 OSC11 极性跟随 +
+> 弱终端 Indexed 化思想；拒 ratatui 类型）+ tmux 真彩透传（tmux 内颜色不降档）。
+> 本节冻结 T7 探测/降级/auto/覆写/预览/门阶段语义；门测 `test_terminal`
+> `probe-degrade-matrix/auto-custom-preview/quant-gate-stage`。
+
+- **探测规则**（`code888.tui.terminal.TuiTermProbeOf`，纯函数无 IO）：
+  `TrueColor = ColorCount>=16777216 或 TERM 含 24bit/truecolor`（大小写不敏感）；
+  `Kitty = KittyEnv 非空`；`Tmux = TmuxEnv 非空或 TERM 以 tmux 开头`
+  （大小写不敏感）；`ColorCount 钳 ≥0`；`Term` 存原样供
+  `ThemeColorLevelForTerm` 复判。
+- **颜色档**（`TuiTermColorLevel`）：`Probe.TrueColor` 短路真彩；其余复用
+  `ThemeColorLevelForTerm(Probe.Term, Probe.ColorCount)` 单行为源；
+  tmux 内不降档（tmux 支持真彩透传），kitty 不影响颜色档（只影响键盘面）。
+- **降级矩阵**（`TuiTermCapsOf → TTermCaps`，键/真彩/OSC 各自降级）：
+  `Colors` 经上条；`Keyboard = Kitty?tkKitty:tkLegacy`；
+  `Osc = Tmux?toLimited:toFull`（tmux 下 OSC52 剪贴板/OSC11 背景透传受限，
+  故限 OSC 通道；颜色通道不受影响）。
+- **auto 跟随**（`code888.tui.theme.TuiThemeAuto(AOsc11Hex)`）：
+  空串回当前默认 `ttGrokNight`；极性经 `ThemePolarityFromOsc11`（坏值回暗保
+  既有视觉）：暗→`ttGrokNight`，亮→`ttCatppuccinMocha`（五主题全暗底，
+  Bg 亮度实测 mocha 0.01402 最高为名义最亮）；Probe 的键/OSC/色数只影响
+  量化与降级，不参与 hue 选择（且 terminal↔theme 双向 interface uses 在
+  FPC 下成环，故组合由调用方完成）。
+- **用户覆写**（`TuiThemeApplyOverrides(ABase, AOverrides)` 纯函数，无全局可变槽）：
+  三字段 `TTuiThemeField=(toBg, toFg→Text, toPrimary)`；ordinal 越界忽略；
+  覆写后 hard 门（`ThemeValidate`）由调用方复核，门测锁定保持。
+- **实时预览**（`TuiThemePreviewText` 纯串）：`'Bg=<hex> Fg=<hex> Primary=<hex>'`
+  （hex 经 core `tui.color.ColorToHex`，禁 `SysUtils.IntToHex`；选型理由：
+  `ColorToHex` 为 RGB/索引/复位全覆盖确定串，`/theme` 预览行直接可贴）。
+- **QuantGate 两阶段**（`ThemeQuantStage` 只读上报
+  `CODE888_TUI_QUANT_ROLLOUT=0`；门控语义书面化，默认仍关）：
+  阶段 0=关（`ThemeQuantizeTheme` 原样返回，既有 5 主题视觉零变化）；
+  非零预留 1=告警/2=强制（未启用，启用须先改 pin 见 version CONTRACT §5，
+  再显式 `SetThemeQuantGate(True)`；PTY 像素场景锁见 T12）。
+- **既有 5 主题 token 不变**：本刀只增（探测/降级/auto/覆写/预览/阶段上报），
+  `TuiThemeBuild` 五分支零改动；`ThemeValidate.throughput ≤2000µs` 保持
+  （预览/覆写/auto 皆纯函数不进 Validate 热路径）。
+- 门测：`test_terminal` +3（`probe-degrade-matrix/auto-custom-preview/quant-gate-stage`）。
+
+## 20. T8 快捷键 F6：leader 序列 + 全量重绑 + 帮助视图（2026-09-30 落地；§18 后追加，只增不改旧节）
+
+> 对照：grok `actions/defaults.rs ActionDef` + `key!` 宏 + `shortcuts_help`
+> （借「动作→键表 + 帮助视图」形；拒默认开 leader——本仓 leader 默认
+> Unbound，显式设才生效）+ opencode keybinds（借动作→键表义）。
+> 本节冻结 T8 leader/重绑/帮助语义；§4.1「拒 leader 序列」旧文到此被本节
+> 取代（旧节文字不动，语义以后节为准）；门测 `test_input`
+> `LeaderSequence (T8)/RebindRoundtrip (T8)/HelpView (T8)`。
+
+- **leader 语义**：`TKeybindMap.Leader: TKeySpec` 默认解绑（Unbound=True 即
+  默认关；`keybinds.leader` 经 `TrySetKeybind` 可设，空串 = 解绑回默认关——
+  与四动作 `t13t` 显式空同形）；两键序列（首键 == Leader 且次键命中四动作
+  任一绑定 → 该动作）；纯函数 `KeybindLeaderIsPrefix/KeybindLeaderMatch`
+  无时钟——超时由调用方 `session.keyroute` 既有时钟丢弃 Pending
+  （`TLeaderState{Pending, SinceMs}` 由调用方自持，本刀 keyroute 不动）。
+- **全量表**：`KeybindActionAll[0..3]`（cancel/subview_next/scroll_top/
+  scroll_bottom，与既有枚举同序；leader 是前缀键不是动作，不在表中）；
+  反查 `KeybindSpecText`（`ParseKeybindValue` 的逆：Unbound → 空串）+
+  `KeybindMapText`（四行 `动作名=键名字串`，LF 分隔；往返门测 Set → Text →
+  `TryParseKeybindAction`/`ParseKeybindValue` 回查）。
+- **帮助行口径**：`KeybindHelpRows` 纯函数（标题行 + 四动作行
+  `动作名 = 键名/已解绑` + leader 行，未设 leader 行文
+  `leader = 已解绑 (默认关)`；默认表下 6 行；装配点为调用方既有 modal 壳——
+  `code888.tui.modal` 几何 + session.view 装配，本函数只产行文本，不碰渲染面）。
+- **默认键位零变**：`DefaultKeybinds` 四动作值不变（cancel=ctrl+c /
+  subview_next=tab / scroll_top=ctrl+home / scroll_bottom=ctrl+end）；
+  leader 默认 Unbound；`TuiMapKeyBinds`/`MatchKeybind` 既有语义不变。
+
+## 21. T11 slash 注册表与状态行 leaf 契约（2026-09-30 落地；§20 后追加，只增不改旧节）
+
+> 对照：codex/opencode/grok-build 三家 slash 插件面（借“内置表 + 第三方注册默认关 +
+> 重名拒绝 + 内置保护”形状；拒照抄异语言公开 API——本仓注册表只增
+> `TSlashRegistry/SlashRegistryInit/SlashRegister/SlashUnregister/SlashLookup`，
+> 既有 15 命令枚举/表/行为不变）。
+> 本节冻结 T11 注册表语义、status leaf 两层、热更 defer；门测 `test_slash`
+> `registry-reject-dup` + `test_statusproc` `status-raw-resolved`。
+
+- **注册表语义**（`code888.tui.slash`）：
+  `TSlashRegistry = record Entries: TuiCommandMetaArray; Open: Boolean end`；
+  `SlashRegistryInit` 经 `TuiSlashCommands` 装载 15 内置命令，`Open=False`
+  默认关（第三方注册默认关）；`SlashRegister` 重名/空名// 前缀缺失→`False`
+  拒绝（表不变），成功 `True`；`SlashUnregister` 内置 15 命令不可注销→`False`，
+  第三方命中摘除 `True`，无命中 `False`；`SlashLookup` 命中下标/未命中 `-1`。
+- **leaf 两层**（`code888.tui.statusproc` 纯面）：
+  `TStatusRaw{Text, Spin, AnimOn}`（serde 层装配入参）→
+  `TStatusResolved{Body, AnimOn}`（纯文本结果）经 `StatusResolve` 纯函数
+  （截断预留动画 7 列 + 动画开缀 `' '+Spin`，与
+  `session.view.status.SessionViewStatusBodyText` 同语义内联——feature→session
+  为 `check-modules.sh` 红线，故不用 uses 跨调，漂移由门测钉住）；
+  渲染面消费 `Resolved.Body` 并经当前主题 `ThemeStyleFocus/Dim` 取色，
+  `Resolved` 不带颜色字段；四散面（app.status/session.statusbar/view.status）
+  收敛指向本 leaf，逻辑不动。
+- **热更 defer**：插件热更管道（翻开 `Open` 的装配面）本刀**书面 defer、零实现**；
+  `Register/Unregister` 只守内容门，不判 `Open`。
+
+## 22. T10 审批与沙箱 TUI（2026-09-30 落地；§21 后追加，只增不改旧节）
+
+> 对照：grok `consent can_accept` 三与门形状（借三与门语义；拒第二套判据）+
+> permission 既有三档（借档位语义；本面只增展示档，不改裁决）。
+> 本节冻结 T10 档位/hunk 键/fail-closed 语义；门测 `test_session`
+> `tier-switch/hunk-policy-key/fail-closed`。
+
+- **档位三档**（`code888.tui.session.view.approval` 纯面）：
+  `TApprovalTier=(atReadOnly, atWorkbench, atFull)`（0 值 `atReadOnly` 最安全，
+  `Default()` 即回落只读）+ `ApprovalTierName`（`read-only/workbench/full` 稳定英文键）
+  + `ApprovalTierDesc`（中英双语文案，非空互异）+ 记录字段 `Tier`（记录加字段兼容）
+  + `ApprovalWithTier` 显式开档（纯拷贝置档）。
+- **展示分级 + Full 加严**：`atReadOnly/atWorkbench` 复用 `ConsentCanAccept`
+  三与门（`Allowed and NeedConfirm and LegiblePainted`，consent 三与门保持）；
+  `atFull` 加 `Allowed and LegiblePainted` 字面（已在三与门内，防未来漂移）并
+  重算 `ApprovalLegible`（不信任 `LegiblePainted` 单旗，即加严实质）；
+  `apQuestion` 的 `SelectionOk` 先行不变；`NeedConfirm` 既有语义保持（仍在三与门内）。
+- **既有三档语义保持**：permission 侧 `ppReadOnly/ppWorkspace/ppFullAccess` 裁决语义不动；
+  本面只增展示档，不改 `Decide`；执行仍经窄口（`IRunPort`），TUI 不自执行。
+- **新档位默认关→显式开**：`MakeApprovalViewModel` 签名不变、内填 `Tier:=atReadOnly`
+  （旧三兼容单元转发零改、零行为变更）；高档须经 `ApprovalWithTier` 显式开；
+  删版号 `REMOVAL_IN 0.2.0` 同族（与 T4 旧三单元同版号）。
+- **hunk 键**（TUI 只产键、存储经 permission）：`TApprovalHunkPolicy{Path, Accepted}` +
+  `ApprovalHunkPolicyKey` 纯函数（`'hunk|'+Path+'|0/1'`，末位分隔、旗位无 `|` 故无碰撞；
+  同输入同键，`Path/Accepted` 任一不同即异键）；TUI 侧只产键不写盘，持久化经 permission 存储面。
+- **fail-closed**：`ApprovalFailClosed` 纯函数（`Allowed=False 或 LegiblePainted=False → True`；
+  `True` = 拒绝态，调用方据此强制 `Tier` 展示为 `atReadOnly`，非法必落 read-only）；
+  `NeedConfirm` 不进探针（调用方既有语义，保持在 `CanAccept` 内）。
+- 门测：`test_session` +3（`tier-switch/hunk-policy-key/fail-closed`）。
+
+## 23. T12 性能与回归锁死（2026-09-30 落地；§22 后追加，只增不改旧节）
+
+> 对照：grok `RESIZE_DEBOUNCE 16ms` + `edit_highlight/mermaid off-thread` +
+> 子进程隔离（`mermaid/src/lib.rs` 三重封顶 `render_checked + RenderLimits +
+> MAX_OUTPUT_MEGAPIXELS`）。
+> 本节冻结 T12 resize 合并/mermaid 封顶/场景库/实测方法语义；门测
+> `test_loop` `resize-coalesce-16ms/mermaid-triple-caps` +
+> `test_layout` `representative-invariants`。
+
+- **resize 16ms 合并**（`code888.tui.loop.services` 纯函数 +
+  `code888.tui.loop` `HandleEvent evResize` 分支调用）：
+  `LoopResizeCoalesce(var APending: TLoopResizeNote; var AHasPending: Boolean;
+  const ANew: TLoopResizeNote; ANowMs: QWord): Boolean`（`ANowMs` 取
+  `TApp.ElapsedMs` 时钟）；窗单源 `CODE888_TUI_RESIZE_MERGE_MS=16`——窗内
+  合并取最新返 `True`=吞掉（只记 pending 不 `UpdateViewport`），窗外返
+  `False`=放行（先冲旧 pending 再处理新事件，各带 T2 记因）；慢 tick 下
+  多帧合并天然降级为最新一帧（不补中间帧）；尾帧保障为 Render 侧每全量帧
+  按 `Frame.Buffer` 实际尺寸 `UpdateViewport`（悬空 pending 永不滞留旧尺寸）；
+  T2 记因语义保持（窄宽自愈 + 异常落账 + `ResizeNoteForTest` 探针）。
+- **mermaid 裁决 = 同步渲染 + 三重封顶**（`code888.tui.mermaid.render`
+  `TuiMermaidLimitsOk/TuiMermaidRowsLimitsOk`，门面 `code888.tui.mermaid`
+  relay）：上限走 version 单源 `CODE888_TUI_MERMAID_MAX_COLS=200` /
+  `CODE888_TUI_MERMAID_MAX_ROWS=60` / `CODE888_TUI_MERMAID_MAX_PIXELS=48000`
+  （既有 `CODE888_MERMAID_MAX_WIDTH/NODES/EDGES/CELLS` 不动，本刀只增外层
+  钳制，不换解析/布局/绘制语义）；渲染入口六分支成功产物仍过上限钳，
+  超限 `TooWide` 落源 fail-closed；worker（线程/子进程二选一）本刀
+  **书面 defer、零实现**（缺省建议沿 grok 子进程隔离思想，待后刀裁决）。
+- **PTY 场景库**（`tests/tui/pty/*.yaml` 12 → 18，经
+  `scripts/run-pty-scenes.sh` + `make check-tui-pty` 全绿）：新增
+  `resize-storm`（16ms 窗内连发取最新）/ `reflow-narrow`（20×10 极端窄宽）/
+  `multi-image`（四图同屏）/ `stall-teardown-chain`（K15 双证据串联）/
+  `reader-burst`（reader 分离突发版）/ `huge-output`（2000 行突发视口尾存活）；
+  45 级全量（remediation P3）与像素双轨（Playwright）本刀书面 defer。
+- **全链路实测方法**（`PERFORMANCE.md` §4.4）：方法 + 必跑场景集 +
+  机器留痕命令先行，数字待实测回写（未达 5 轮标 `[未验证]`，不虚构）。
+- **布局不变量产品化**（T12 O1；`test_layout`
+  `representative-invariants`）：6 代表尺寸 + 5 边界（断点/高度类阈值定格），
+  断言走 `TuiLayout/TuiLayoutTree` 公开接口（互不重叠/纵向和=全高/底贴屏/
+  横向不越界/左树 0-or-32）。
+
+## 24. T13 无障碍与动效收尾（2026-09-30 落地；§23 后追加，只增不改旧节）
+
+> 对照：codex `motion.rs`（借“按调用点分别指定静态回退”——无字形 / 静态 `•` /
+> 纯文本三套；拒单一全局回退）+ opencode `⋯`/`[⋯]` 两套（同形佐证）。
+> 本节冻结 ReducedMotion / fade / `▼N new` 纯面语义与无障碍裁决；门测
+> `test_motion` `reduced-motion-static-fallback`/`fade-newcount`。
+
+- **ReducedMotion 开关**（`code888.tui.motion` 只增）：
+  `GReducedMotion: Boolean=False`（只经 `SetReducedMotion` 改写）+
+  `ReducedMotionEnabled`（读）+ `MotionAllowed`（非 Reduced 即 True，节拍门谓词）+
+  RM 节拍 `SpinnerFrameRM/ShimmerScanRM/BreathingTRM`（Reduced 时恒返中性值：
+  spinner 恒 0 即首帧静态字形 / shimmer 恒 0.0 即无扫描带 / breathing 恒 0.5
+  即半亮常显；关时直通原函数零语义变更）。
+- **anim 口短路两处**（`code888.tui.session.view.anim` 仅此两处行为变更）：
+  `SessionViewBreathing` → Reduced 时 0.5，`SessionViewShimmer` → Reduced 时 0.0
+  （静态回退，不推进帧；spinner 首帧静态装配留后刀）；既有 15fps 节拍保持。
+- **fade / `▼N new` 纯函数**（同上 anim 单元只增，不接渲染）：
+  `TuiMotionFade(AAgeMs)`（首 300ms 线性 0→1，负年龄钳 0，≥300ms 恒 1.0；
+  终态恒全亮，对比度矩阵不受影响；装配点为 scrollback 新块首帧年龄，后刀消费）+
+  `TuiNewCountText(AN, AFlashOn)`（N≤0 或闪灭相 → 空串，否则 `'▼'+N+' new'`；
+  闪由调用方按节拍显隐；静态回底提示仍在 `view.panel.SessionViewUnseenText`）。
+- **无障碍差距书面裁决**：screen-reader / IME 走 core 反哺队列（T0 已确认
+  core 未见，本仓不自建第二套）；本刀只落 `ReducedMotion` + 文本可读性
+  （fade 仅首 300ms 且终态全亮，对比度 57 项矩阵不受影响；选区与动画零重叠
+  既有结论保持，见 UX.md §5）。
+- **默认动效不变**：ReducedMotion 默认关，显式开；关闭零成本由门测静态回退断言锁定。
+- 门测：`test_motion` +2（`reduced-motion-static-fallback`/`fade-newcount`）。
+
+## 25. T5 文件 picker 与历史非阻塞收尾（2026-09-30 落地；§24 后追加，只增不改旧节）
+
+> 对照：grok 三套补全下拉 `MAX_VISIBLE_ROWS=6` + 后台 `nucleo` 非阻塞历史搜索
+> （借 6 行可视口径 + “注入侧后台、TUI 侧内存 filter”分工形；
+> 拒第二套过滤/分组/预览实现——本刀只复用会话 picker 纯面）。
+> 本节冻结 T5 收尾三子项语义；门测 `test_complete`
+> `file-picker-filter-preview`/`file-nonblock-ready`。
+
+- **文件 picker 纯面**（`code888.tui.session.picker` 只增，不碰会话既有语义）：
+  `TuiFilePickerFilteredIndices(ALowerFiles, AFilterLower)`（判据复用
+  `TuiPickerRowMatches`，文件无标题列故标题传 `''`；不用
+  `TuiPickerFilteredIndices` 双数组版——其按 `ALowerTitles[LI]` 取下标，
+  空标题数组会越界）+ `TuiFilePickerGroups(ACount)`（单组全 0，与 Filtered
+  等长；display 经 `TuiPickerDisplayModel` 传全 0 组数组复用，组头一行 +
+  条目随后）+ `TuiFilePickerMetaText(APath)`（目录前缀纯串，bare 文件名回
+  `''`，经 core `fs.path.FsPathDir`，`'.'` 回落 `''`，零 IO）。
+- **行文本与可视口径**：行标题 = 全路径（`TuiPickerDisplayTitle` 空标题回落，
+  不另起行函数）；可视 `kFilePickerVisRows=6`（与 `GlobalSearchVisible`
+  默认 6 行同口径；补全面板 `PICKER_COMPLETE_MAX=10` 是补全形态，不复用）；
+  滚动跟随复用 `TuiPickerDisplayModel`（窗无关）+ `TuiPickerClampTop(…, 6)`
+  （窗参数化；`TuiPickerFollowTop` 为会话 10 行窗特化，本面不用）。
+- **预览装配点**：纯面不做 IO；调用方经 core.fs 读入行后调
+  `view.picker.SessionViewPickerPreviewRows` 既有绘制（与
+  `SessionViewPickerListRows` 同框装配；本刀只锁过滤/分组/行文本）。
+- **非阻塞语义**：文件列表注入侧后台（glob 经 bridge，`DirPending/DirSent`
+  两态机同族——见 `complete` `ckPath` 分支）；TUI 侧 `ckFile` 分支保持同步
+  （`FileNames` 已注入就绪，内存 filter + 50ms 防抖
+  `TUI_COMPLETE_SUBSTRING_DEBOUNCE_MS` 保持，`TuiCompletionSubstringReady`
+  既有门）；门测只断言 2000 条目正确性 + `Open`，不断言耗时。
+- **LSP 符号缺**：进附录 B 反哺队列（T0 审计先行；本仓不第二套实现）。
+- 门测：`test_complete` +2（`file-picker-filter-preview`/
+  `file-nonblock-ready`）。
 
 ---
 

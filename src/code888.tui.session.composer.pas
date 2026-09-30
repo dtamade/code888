@@ -19,19 +19,21 @@ uses
   nextpas.core.tui.cell,
   nextpas.core.text.utf8,
   nextpas.core.tui.widget.input_editor,
+  code888.tui.dirty,
   code888.tui.theme,
-  code888.tui.layout,
-  code888.tui.session.view.anim;
+  code888.tui.layout;
 
 type
   TSessionTheme = code888.tui.theme.TTuiTheme;
 
 
 { 输入框渲染（AEditorArea = 输入区；ACursorArea = 光标合法区；
-  Ansi 明写双分支几何由调用方传入；脏行标记经 view 转接面）。 }
+  Ansi 明写双分支几何由调用方传入；脏行标记经 TuiMarkDirtyFull 全高度记账
+  （T2 C1：cursor 行 ≥64 时旧 QWord 口漏标；core MarkRowDirty 私有，
+  外部直写走本口 ASet 显式记账，与 IsRowDirty 同口径）。 }
 procedure SessionComposerRender(AEditor: IInputEditor;
   ABuf: TBuffer; const AEditorArea, ACursorArea: TRect;
-  const ATheme: TSessionTheme);
+  const ATheme: TSessionTheme; var ASet: TTuiDirtySet);
 { 逐码点插入（多串直达；覆盖写调用方先 Clear；与 DispatchMsgToEditor/
   taSlashTab 旧内联循环逐字节一致）。 }
 procedure SessionComposerInsertText(AEditor: IInputEditor; const AText: string);
@@ -58,7 +60,7 @@ implementation
 
 procedure SessionComposerRender(AEditor: IInputEditor;
   ABuf: TBuffer; const AEditorArea, ACursorArea: TRect;
-  const ATheme: TSessionTheme);
+  const ATheme: TSessionTheme; var ASet: TTuiDirtySet);
 var
   LCur: TPosition;
   LCell: TCell;
@@ -73,7 +75,7 @@ begin
       LCell.Fg := ATheme.Text;
       LCell.Bg := ATheme.Primary;
       ABuf.CellAt(LCur.X, LCur.Y)^ := LCell;
-      SessionViewMarkDirty(ABuf, LCur.Y);
+      TuiMarkDirtyFull(ABuf, ASet, LCur.Y);
     end;
   end;
 end;

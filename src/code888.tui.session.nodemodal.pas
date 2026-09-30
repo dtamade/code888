@@ -79,6 +79,34 @@ type
   { 根块折叠切换（折叠面；单击命中折叠摘要行时展开，返回切换后折叠态） }
   TFoldRootFn = function(AId: string): Boolean of object;
 
+  { T9 全局会话内容搜索（状态机面；触发与展示在 TUI，索引经 session.index
+    只读复用，真源不动。渲染/键路不接：接入点由后续装配（PhaseText +
+    Visible 纯面），本刀锁定状态机 + 门测；类侧仅持 FGlobalSearch 状态）。 }
+  TGlobalSearchPhase = (gsEmpty, gsLoading, gsDone, gsError);
+  TGlobalSearchHits = array of Integer;
+  TGlobalSearchState = record
+    Query: string;
+    Hits: TGlobalSearchHits;
+    Sel: Integer;
+    Phase: TGlobalSearchPhase;
+    ErrMsg: string;
+  end;
+
+function GlobalSearchInit: TGlobalSearchState;
+procedure GlobalSearchSetQuery(var S: TGlobalSearchState; const AQuery: string);
+procedure GlobalSearchDone(var S: TGlobalSearchState;
+  const AIds: array of Integer);
+procedure GlobalSearchFail(var S: TGlobalSearchState; const AErr: string);
+procedure GlobalSearchSelMove(var S: TGlobalSearchState; ADelta: Integer);
+function GlobalSearchVisible(const S: TGlobalSearchState;
+  AMax: Integer): TGlobalSearchHits;
+function GlobalSearchPhaseText(const S: TGlobalSearchState): string;
+function GlobalSearchFallback(const AMessages: array of string;
+  const AQuery: string): TGlobalSearchHits;
+function GlobalSearchFetchIds(const AHome, AWorkspaceKey,
+  AQuery: string): TGlobalSearchHits;
+
+type
   TNodeModalCtl = class
   public
     constructor Create(AState: PTuiState; ATree: PTSessionResponseTree;
@@ -108,6 +136,15 @@ type
     function SearchHits(out V: array of Integer): Integer;
     function SearchSelIndex: Integer;
     procedure SearchJump(out AEffects: array of TTuiEffect);
+
+    { T9 全局搜索状态机（薄透传；渲染/键路由调用方既有模态通道复用，
+      本刀不接；展示接入点见 GlobalSearchPhaseText/GlobalSearchVisible 纯面） }
+    procedure GlobalSearchOpen(const AQuery: string);
+    procedure GlobalSearchClose;
+    procedure GlobalSearchFinish(const AIds: array of Integer);
+    procedure GlobalSearchError(const AErr: string);
+    procedure GlobalSearchMove(ADelta: Integer);
+    function GlobalSearchState: TGlobalSearchState;
 
     { S44 对话对比 }
     procedure RebuildDiffTarget;
@@ -158,6 +195,7 @@ type
     FFoldRoot: TFoldRootFn;
     FCache: TSessionModalCache;
     FHit: TSessionModalHit;
+    FGlobalSearch: TGlobalSearchState;
 
   public
     { 单击根查询三回调（view ClickAction 装配注入；原为会话的 public 面，
@@ -173,7 +211,10 @@ type
 implementation
 
 uses
-  nextpas.core.tui.style;
+  nextpas.core.tui.style,
+  nextpas.core.text.conv,
+  code888.session,
+  code888.session.index;
 
 constructor TNodeModalCtl.Create(AState: PTuiState;
   ATree: PTSessionResponseTree; AModel: TSessionModel;
@@ -200,6 +241,7 @@ begin
   FFoldRoot := AFoldRoot;
   SessionModalCacheInit(FCache);
   SessionModalHitInit(FHit);
+  FGlobalSearch := GlobalSearchInit;
 end;
 
 destructor TNodeModalCtl.Destroy;
@@ -351,6 +393,200 @@ begin
   SessionModalSearchClose(FState^.Modal);
   FDispatch(TuiMsgSimple(taModalClose), AEffects);
   FDispatch(TuiMsgScrollToRow(LRow), AEffects);
+end;
+
+{ T9 全局搜索状态机纯面（数据源装配见 GlobalSearchFetchIds，经 session.index
+  只读复用，真源不动；渲染/键路不接，接入点由后续装配，本刀锁定状态机）。 }
+function GlobalSearchInit: TGlobalSearchState;
+begin
+  Result.Query := '';
+  Result.Hits := nil;
+  Result.Sel := 0;
+  Result.Phase := gsEmpty;
+  Result.ErrMsg := '';
+end;
+
+procedure GlobalSearchSetQuery(var S: TGlobalSearchState; const AQuery: string);
+begin
+  if Trim(AQuery) = '' then
+  begin
+    S := GlobalSearchInit;
+    Exit;
+  end;
+  S.Query := AQuery;
+  S.Hits := nil;
+  S.Sel := 0;
+  S.Phase := gsLoading;
+  S.ErrMsg := '';
+end;
+
+procedure GlobalSearchDone(var S: TGlobalSearchState;
+  const AIds: array of Integer);
+var
+  LI: Integer;
+begin
+  { 空 hits 仍 gsDone，由展示面画空态（见 GlobalSearchPhaseText）。 }
+  System.SetLength(S.Hits, System.Length(AIds));
+  for LI := 0 to System.Length(AIds) - 1 do
+    S.Hits[LI] := AIds[LI];
+  S.Sel := 0;
+  S.Phase := gsDone;
+  S.ErrMsg := '';
+end;
+
+procedure GlobalSearchFail(var S: TGlobalSearchState; const AErr: string);
+begin
+  S.Hits := nil;
+  S.Sel := 0;
+  S.Phase := gsError;
+  S.ErrMsg := AErr;
+end;
+
+procedure GlobalSearchSelMove(var S: TGlobalSearchState; ADelta: Integer);
+var
+  LNew: Integer;
+begin
+  if (S.Phase <> gsDone) or (System.Length(S.Hits) = 0) then
+    Exit;
+  LNew := S.Sel + ADelta;
+  if LNew < 0 then
+    LNew := 0;
+  if LNew > System.Length(S.Hits) - 1 then
+    LNew := System.Length(S.Hits) - 1;
+  S.Sel := LNew;
+end;
+
+function GlobalSearchVisible(const S: TGlobalSearchState;
+  AMax: Integer): TGlobalSearchHits;
+var
+  LCount, LStart, LTake, LI: Integer;
+begin
+  Result := nil;
+  { 可视上限与补全 picker 同口径：grok 三套补全下拉 MAX_VISIBLE_ROWS=6，
+    本面默认亦按 6 行（调用方传 AMax；此处只切片不定值）。 }
+  if (S.Phase <> gsDone) or (AMax <= 0) then
+    Exit;
+  LCount := System.Length(S.Hits);
+  if LCount = 0 then
+    Exit;
+  LStart := S.Sel - AMax + 1;
+  if LStart > LCount - AMax then
+    LStart := LCount - AMax;
+  if LStart < 0 then
+    LStart := 0;
+  LTake := LCount - LStart;
+  if LTake > AMax then
+    LTake := AMax;
+  System.SetLength(Result, LTake);
+  for LI := 0 to LTake - 1 do
+    Result[LI] := S.Hits[LStart + LI];
+end;
+
+function GlobalSearchPhaseText(const S: TGlobalSearchState): string;
+begin
+  case S.Phase of
+    gsEmpty:
+      Result := '搜索会话内容 · 输入关键字';
+    gsLoading:
+      Result := '搜索中…';
+    gsError:
+      Result := '搜索失败：' + S.ErrMsg;
+    gsDone:
+      if System.Length(S.Hits) = 0 then
+        Result := '无匹配 · 换个关键字'
+      else
+        Result := IntToStr(System.Length(S.Hits)) + ' 个匹配';
+  end;
+end;
+
+function GlobalSearchFallback(const AMessages: array of string;
+  const AQuery: string): TGlobalSearchHits;
+var
+  LNeedle: string;
+  LCap, LI, N: Integer;
+begin
+  Result := nil;
+  LNeedle := LowerCase(Trim(AQuery));
+  if LNeedle = '' then
+    Exit;
+  LCap := FtsCapHits(System.Length(AMessages));
+  N := 0;
+  System.SetLength(Result, System.Length(AMessages));
+  for LI := 0 to System.Length(AMessages) - 1 do
+    if Pos(LNeedle, LowerCase(AMessages[LI])) > 0 then
+    begin
+      Result[N] := LI;
+      N := N + 1;
+      if N >= LCap then
+        Break;
+    end;
+  System.SetLength(Result, N);
+end;
+
+{ 数据源装配（只读复用 session.index，真源不动）：会话数达阈值才走索引，
+  否则返回空数组由调用方回退 GlobalSearchFallback 全量扫。索引返回会话级
+  meta，整型 hits 为其在全量表中的位置透传，会话内消息行号由调用方映射。 }
+function GlobalSearchFetchIds(const AHome, AWorkspaceKey,
+  AQuery: string): TGlobalSearchHits;
+var
+  LAll, LFound: TSessionMetaArray;
+  LI, LJ, N: Integer;
+begin
+  Result := nil;
+  if (Trim(AHome) = '') or (Trim(AWorkspaceKey) = '') or
+    (Trim(AQuery) = '') then
+    Exit;
+  LAll := SessionIndexList(AHome, AWorkspaceKey, True);
+  if not FtsShouldUseIndex(System.Length(LAll)) then
+    Exit;
+  LFound := SessionIndexFind(AHome, AWorkspaceKey, AQuery, True);
+  N := 0;
+  System.SetLength(Result, FtsCapHits(System.Length(LFound)));
+  for LI := 0 to System.Length(LFound) - 1 do
+  begin
+    for LJ := 0 to System.Length(LAll) - 1 do
+      if LAll[LJ].Id = LFound[LI].Id then
+      begin
+        if N < System.Length(Result) then
+          Result[N] := LJ;
+        N := N + 1;
+        Break;
+      end;
+    if N >= System.Length(Result) then
+      Break;
+  end;
+  if N < System.Length(Result) then
+    System.SetLength(Result, N);
+end;
+
+procedure TNodeModalCtl.GlobalSearchOpen(const AQuery: string);
+begin
+  GlobalSearchSetQuery(FGlobalSearch, AQuery);
+end;
+
+procedure TNodeModalCtl.GlobalSearchClose;
+begin
+  FGlobalSearch := GlobalSearchInit;
+end;
+
+procedure TNodeModalCtl.GlobalSearchFinish(const AIds: array of Integer);
+begin
+  GlobalSearchDone(FGlobalSearch, AIds);
+end;
+
+procedure TNodeModalCtl.GlobalSearchError(const AErr: string);
+begin
+  GlobalSearchFail(FGlobalSearch, AErr);
+end;
+
+procedure TNodeModalCtl.GlobalSearchMove(ADelta: Integer);
+begin
+  GlobalSearchSelMove(FGlobalSearch, ADelta);
+end;
+
+function TNodeModalCtl.GlobalSearchState: TGlobalSearchState;
+begin
+  Result := FGlobalSearch;
 end;
 
 { S44 按候选选中算一次差异并进结果区：空候选/游标越界 → no-op 留在 picker；

@@ -107,6 +107,10 @@ procedure SetConnMaxOutCap(AMax: Integer);
   值，否则默认；0/负值语义与 SetConnMaxOutCap 的归零一致）。 }
 const
   kDefaultOutCap = 256;
+  { H-K：reactor 首帧超时（建连后首字节未到、或首字节到后完整帧未到即摘除；
+    frame/idle 同窗，单位 ms。sweep 复核点即 prune，无新 timer。纯算门测
+    在此常量上钉边界值；真机注入另刀）。 }
+  kReactorFirstFrameTimeoutMs = 30000;
 function NewOutSinkCap: Integer;
 { K74：异步 turn 放行开关（见实现处说明） }
 procedure SetAsyncTurnEnabled(AValue: Boolean);
@@ -157,6 +161,10 @@ function ConnShedInbox: Int64;
   ReactorDetachConn 之前（FPC 单遍先声明后使用），此处为公开声明。） }
 function DetachOrphanLostBytes(const APending: string;
   const ASinkRemainder: Int64): Int64;
+{ H-K：首帧超时判定纯算（首字节时刻 + 超时窗 + 当前时刻 → 是否到期；干净空闲
+  （无残留）永不到期。调用方 sweep 复核用，门测直驱，零 IO 零线程）。 }
+function FirstFrameTimedOut(const AFirstByteAtMs, ANowMs: QWord;
+  const AHasResidue: Boolean): Boolean;
 procedure TurnStatShed;
 procedure TurnStatInternalError;
 { H-F：关停丢弃数落盘（turn 池前后 Submitted/Completed 经 ShutdownDropCount
@@ -2166,6 +2174,15 @@ function DetachOrphanLostBytes(const APending: string;
   const ASinkRemainder: Int64): Int64;
 begin
   Result := Int64(Length(APending)) + ASinkRemainder;
+end;
+
+{ H-K：首帧超时判定纯算实体（H-D 同形：无 IO 无锁；`NowMs < FirstByte` 视为
+  时钟回拨即未到期——回绕/回拨不误杀。门测直驱）。 }
+function FirstFrameTimedOut(const AFirstByteAtMs, ANowMs: QWord;
+  const AHasResidue: Boolean): Boolean;
+begin
+  Result := AHasResidue and (ANowMs >= AFirstByteAtMs) and
+    (ANowMs - AFirstByteAtMs >= QWord(kReactorFirstFrameTimeoutMs));
 end;
 
 procedure ReactorDetachConn(var APoller: TPlatformPoller;

@@ -1,6 +1,9 @@
 { SESSION-TREE.md §3-§6 纯函数树模型：短名/截断/状态/排序/过滤/行文。
   只读 meta，不扫目录，不持 Session；列表数据源走
-  ISnapshotPort.ListRecent（调用方注入），本单元零 I/O。 }
+  ISnapshotPort.ListRecent（调用方注入），本单元零 I/O。
+  T4 三树命名冻结（见 docs/tui/view-ruling.md 三树命名节）：本单元 = 左栏
+  会话导航只读（只读 meta 镜像，不承载对话语义）；不改名不改逻辑；
+  REMOVAL_IN：无（keep 冻结）。 }
 unit code888.tui.sessiontree;
 
 {$mode objfpc}{$H+}

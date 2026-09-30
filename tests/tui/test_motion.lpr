@@ -1,13 +1,14 @@
 program test_motion;
 
-{ M13 S16a — 动画纯函数层门测：帧推进/缓动/色板缓存/spinner/预算。}
+{ M13 S16a — 动画纯函数层门测：帧推进/缓动/色板缓存/spinner/预算/ReducedMotion/fade。}
 
 {$I nextpas.core.settings.inc}
 
 uses
   nextpas.core.test,
   nextpas.core.tui.color,
-  code888.tui.motion;
+  code888.tui.motion,
+  code888.tui.session.view.anim;
 
 var
   T: TTestSuite;
@@ -80,6 +81,42 @@ begin
       'scan range invariant');
 end;
 
+{ ReducedMotion 静态回退：开后三 RM 函数恒值 + MotionAllowed False；关后恢复 }
+procedure TestReducedMotion;
+begin
+  SetReducedMotion(False);
+  CheckTrue(MotionAllowed, 'motion allowed by default');
+  CheckTrue(SpinnerFrameRM(7) = SpinnerFrame(7), 'rm off spinner passthrough');
+  SetReducedMotion(True);
+  CheckTrue(ReducedMotionEnabled, 'rm flag on');
+  CheckTrue(not MotionAllowed, 'motion denied under reduced');
+  CheckEqual(0, SpinnerFrameRM(0), 'rm spinner static frame 0');
+  CheckEqual(0, SpinnerFrameRM(7), 'rm spinner static any frame');
+  CheckTrue(Abs(ShimmerScanRM(11)) < 1e-6, 'rm shimmer static 0.0');
+  CheckTrue(Abs(ShimmerScanRM(29)) < 1e-6, 'rm shimmer static any frame');
+  CheckTrue(Abs(BreathingTRM(3) - 0.5) < 1e-6, 'rm breathing static 0.5');
+  CheckTrue(Abs(BreathingTRM(7) - 0.5) < 1e-6, 'rm breathing static any frame');
+  SetReducedMotion(False);
+  CheckTrue(MotionAllowed, 'motion restored');
+  CheckEqual(3, SpinnerFrameRM(3), 'spinner restored');
+  CheckTrue(BreathingTRM(7) > 0.9, 'breathing restored');
+end;
+
+{ fade/▼N 三态：fade 0/150/300/999 + NewCount 0/1/99 文案 }
+procedure TestFadeNewCount;
+begin
+  CheckTrue(Abs(TuiMotionFade(0)) < 1e-6, 'fade 0ms = 0');
+  CheckTrue(Abs(TuiMotionFade(-5)) < 1e-6, 'fade negative clamped');
+  CheckTrue(Abs(TuiMotionFade(150) - 0.5) < 1e-6, 'fade 150ms = 0.5');
+  CheckTrue(Abs(TuiMotionFade(300) - 1.0) < 1e-6, 'fade 300ms = 1');
+  CheckTrue(Abs(TuiMotionFade(999) - 1.0) < 1e-6, 'fade clamped at 1');
+  CheckTrue(TuiNewCountText(0, True) = '', 'newcount 0 empty');
+  CheckTrue(TuiNewCountText(-2, True) = '', 'newcount negative empty');
+  CheckTrue(TuiNewCountText(1, True) = '▼1 new', 'newcount 1 text');
+  CheckTrue(TuiNewCountText(99, True) = '▼99 new', 'newcount 99 text');
+  CheckTrue(TuiNewCountText(5, False) = '', 'newcount flash-off hidden');
+end;
+
 begin
   T := TTestSuite.Create('tui motion (M13 S16a)');
   T.Test('frame advance', @TestFrame);
@@ -87,6 +124,8 @@ begin
   T.Test('palette cache', @TestPalette);
   T.Test('spinner frames', @TestSpinner);
   T.Test('shimmer + breath', @TestScan);
+  T.Test('reduced-motion-static-fallback', @TestReducedMotion);
+  T.Test('fade-newcount', @TestFadeNewCount);
   if not T.Run then
     Halt(1);
 end.

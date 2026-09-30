@@ -46,6 +46,19 @@ var
   （不抛不重试，与 clipimage 同一失败契约） }
 function ReadClipboardText: string;
 
+{ T4 ClipRunChain：剪贴板传输链公共单步（见 docs/tui/view-ruling.md 剪贴板单出口节）。
+  单后端一次尝试：RunTimeout（deadline 走 code888.version 单源
+  CODE888_TUI_CLIP_READ_MS）→ 成功取 StdOut；工具缺失/管道故障/超 deadline/
+  空输出 → 空串（调用方继续下一后端，不抛不重试）。
+  去向：keep（传输链）；cliptext 文本链与 clipimage 位图链复用同一函数
+  （Wayland→X11→macOS 同形；位图链沿用既有四腿，T4 不补腿不改语义）。
+  上限：本函数不截断；粘贴体积上限走 version 单源（文本
+  CODE888_TUI_CLIP_PASTE_MAX_BYTES 由 session.paste.PasteExternalText 拒绝式
+  执行；位图 CODE888_TUI_IMAGE_MAX_FILE_BYTES 由粘贴编排面执行）。
+  PRIMARY：本链只取 CLIPBOARD 选区，绝不回退 PRIMARY；支持与否待 T6 书面裁决。
+  REMOVAL_IN：无（keep 冻结）。 }
+function ClipRunChain(const ABin: string; const AArgs: array of string): string;
+
 implementation
 
 uses
@@ -66,7 +79,7 @@ begin
     Delete(Result, System.Length(Result), 1);
 end;
 
-function TryCapture(const ABin: string; const AArgs: array of string): string;
+function ClipRunChain(const ABin: string; const AArgs: array of string): string;
 var
   Outp: TProcessOutput;
 begin
@@ -87,19 +100,20 @@ end;
 function ChainRead: string;
 begin
   Result := '';
-  { Wayland：wl-paste 按类型取（与 clipimage 同一形状） }
-  Result := TryCapture('wl-paste', ['-t', 'text/plain']);
+  { Wayland：wl-paste 按类型取（与 clipimage 同一形状，共用 ClipRunChain） }
+  Result := ClipRunChain('wl-paste', ['-t', 'text/plain']);
   if Result <> '' then
     Exit;
-  { X11：xclip 输出到 stdout。只取 clipboard 选区，不碰 primary。 }
-  Result := TryCapture('xclip',
+  { X11：xclip 输出到 stdout。只取 clipboard 选区，不碰 primary
+    （PRIMARY 支持与否待 T6 书面裁决，见 docs/tui/view-ruling.md）。 }
+  Result := ClipRunChain('xclip',
     ['-selection', 'clipboard', '-t', 'text/plain', '-o']);
   if Result <> '' then
     Exit;
   { macOS：-Prefer txt 对齐框架 API 的「要纯文本」语义（锚 grok-build
     xai-grok-shared/src/clipboard.rs:902-911）。写出侧 core Detect 已含
     pbcopy，读入侧补上同一条腿才对称。 }
-  Result := TryCapture('pbpaste', ['-Prefer', 'txt']);
+  Result := ClipRunChain('pbpaste', ['-Prefer', 'txt']);
 end;
 
 function ReadClipboardText: string;

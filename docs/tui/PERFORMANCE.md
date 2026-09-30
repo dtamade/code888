@@ -164,6 +164,37 @@
 - 零拷贝/复用证据（性能改动必备）：快照整体赋值＋版本交换引用换出；流尾分段追加只存引用＋容量倍增均摊 O(1)；投影前缀复用串引用计数+1＋单次批量预分配；`ToolUse` 索引排序交换引用＋二分零拷贝；选区哈希 `core checksum.fnv64` 增量步进零堆；`TTuiMsg` ordinal 联合体同址 8 字节零堆（string 不进 union）；`TLoopRenderCache.TryIdleSkip` 零拷贝跳过；`TBlockRegistry.DispatchBlockIn` 无全局直写；facet `const` 串/开放数组零拷贝只读。
 - 资源异常路径：托管数组异常自动终结；缓存仅成功后更新、失败滞旧下次重走全量；nil 会话/端口 fail-closed；buffer 尺寸失配回落全量重渲；缓存重建失败吞异常无悬垂（nil＋不可重放，下帧全量重建）；优化失败分类码＋诊断串落内存日志（`TTuiBridgeErr`，UI 经 `LastErrorCode/LastErrorText` 可诊断，不吞错）。
 
+### 4.4 全链路实测方法（T12 P1 立项；数字待实测回写，不虚构）
+
+> 口径边界（§4.1 K4.3 延续）：§4.1 全部对比为**等价渲染路径同机对比**，
+> 比的是“渲染路径本身”。本节立的是**完整 App 全链路**（事件循环 +
+> 业务装配 + 端到端输入→渲染延迟）与 grok-build 同条件对比的方法；
+> 实测数回写前本节只有方法 + 场景 + 机器留痕命令，**无任何数字结论**。
+
+- **方法**：同机 + 同屏面积（120×40）+ 同编译级（release `-O2`，见
+  `Makefile` dist flags）+ 真 pty（`scripts/run-pty-scenes.sh` tmux 后端
+  或 `scripts/smoke_tui.py` 真交互时序面，二选一注明）；被测两端为完整
+  App 进程（code888 `tui` 子命令 vs grok-build pager），输入脚本同一份
+  （按键/粘贴/resize 序列复用 `tests/tui/pty/*.yaml` 同名场景）；延迟取
+  端到端输入→首帧像素稳定（`tmux capture-pane` 轮询 `first_line_contains`
+  命中时刻减注入时刻），每场景 ≥5 轮取中位数；空闲基线同 §4.2
+  `check-idle-cpu` 口径先行扣除。
+- **场景**（全链路必跑集，映射 `tests/tui/pty/`）：resize 风暴
+  （`resize-storm.yaml`：200×50→80×24，16ms 合并窗内只记不渲断言）/
+  极端窄宽 reflow（`reflow-narrow.yaml`：20×10，窄宽自愈）/
+  多图同屏（`multi-image.yaml`：四图占位同帧）/
+  stall-teardown 链（`stall-teardown-chain.yaml`）/
+  reader 突发（`reader-burst.yaml`）/
+  超大输出尾（`huge-output.yaml`：2000 行突发，视口尾存活）。
+- **机器留痕命令**（实测当轮原文粘贴，不转述）：
+  `git -C <nextPas> rev-parse HEAD`（core pin）+
+  `fpc -iV`（编译器版本）+
+  `nproc && free -m | head -2`（CPU/内存）+
+  `tmux -V`（pty 后端版本）+
+  `BENCH_MIN_MS=80 build/bin/bench_tui`（渲染路径基线同轮复核）。
+- **回写规则**：数字只追加到本节下列表（场景×中位数×轮数×日期×机器指纹），
+  不改 §4.1 等价路径结论；任一端未达 5 轮即标 `[未验证]` 不得当事实。
+
 ## 5. 里程碑顺序（M13 切片）
 
 1. **S2 渲染管线压测** ✅ DONE：`benchmarks/tui/bench_tui.lpr` + `make bench-tui`；实测打字帧 2.08µs（62× 超 grok）、全屏 67.5µs（2.1× 超）；SetString/DrawPatches 基线落 §4.1

@@ -42,6 +42,9 @@ const
   CODE888_FOLD_MAX_COUNT = 512;
   CODE888_TUI_IMAGE_MAX_COLS = 40;
   CODE888_TUI_IMAGE_MAX_ROWS = 24;
+  // T2：半块解码 LRU 槽数（复用单源：同屏多图轮替不重解；round-robin 逐出；
+  // 语义见 tui.render TuiHalfCacheFind/Store；改值先改 pin，见 version CONTRACT §5）
+  CODE888_TUI_IMAGE_LRU_CAP = 4;
   CODE888_GIT_CFG_CACHE_CAP = 16;
   // K1.1: 缺键档位迁移截止（ppUnspecified 兼容旧语义至该版本，其后按 read-only 收紧；
   // 改值先改 pin，见 version CONTRACT §5）
@@ -153,6 +156,14 @@ const
     整除 shimmer(2s)/breathing(1s) 周期，两个连续场会永久停在相位 0。
     66ms × 15fps = 0.99 帧/拍，恰好不整除任何周期。 }
   CODE888_TUI_TICK_ANIM_MS = 1000 div CODE888_MOTION_FPS;
+  { T12：resize 16ms 合并窗（单源；锚 grok RESIZE_DEBOUNCE 16ms；
+    loop.services LoopResizeCoalesce 窗内合并取最新、窗外放行）。 }
+  CODE888_TUI_RESIZE_MERGE_MS = 16;
+  { T12：mermaid 同步渲染三重封顶（单源；渲染入口钳制超限 fail-closed
+    截断/拒收；worker 线程/子进程书面 defer，见 tui CONTRACT T12）。 }
+  CODE888_TUI_MERMAID_MAX_COLS = 200;
+  CODE888_TUI_MERMAID_MAX_ROWS = 60;
+  CODE888_TUI_MERMAID_MAX_PIXELS = 48000;
   CODE888_TUI_MERMAID_GAP_X = 3;
   CODE888_TUI_MERMAID_GAP_Y = 2;
   CODE888_TUI_MERMAID_SEQ_GAP = 2;

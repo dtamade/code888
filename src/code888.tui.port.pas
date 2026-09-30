@@ -170,7 +170,8 @@ type
     procedure SaveTreeFoldJson(const AJson: string);
   end;
 
-  { t09 COMPAT：旧组合别名一版（deprecated；新代码直用四窄口；下一 Phase 移除）。
+  { t09 COMPAT：旧组合别名一版（deprecated；新代码直用四窄口）。
+    T4 去向：删除，REMOVAL_IN 0.2.0（见 docs/tui/view-ruling.md COMPAT 删版号节）。
     FPC 单继承限制：此处为全量方法组合接口（四窄口并集），非多重继承。 }
   IRuntimePort = interface
     ['{7A1B2C3D-4E5F-4605-8A2B-0D1E2F304095}']
@@ -201,7 +202,7 @@ type
     function GetSessionHome: string;
     property SessionRoot: string read GetSessionRoot;
     property SessionHome: string read GetSessionHome;
-  end deprecated 'use IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort';
+  end deprecated 'use IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort (REMOVAL_IN 0.2.0)';
 
 implementation
 

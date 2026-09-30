@@ -1,0 +1,7 @@
+name: reflow-extreme-narrow-20x10
+backend: tmux
+source: T12 极端窄宽 reflow（W20×H5-60 属性下界；窄宽自愈 CellAt=nil 按不等处理）
+size: {cols: 20, rows: 10}
+command: 'printf "narrow-reflow-ok\n0123456789ABCDEFGHIJ wrap probe\n"; sleep 2'
+assert:
+  - contains: "narrow-reflow-ok"
