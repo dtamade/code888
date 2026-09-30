@@ -1,11 +1,24 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `6ae6dd0`，2026-09-30；最近 50 条），重新生成：
+> 本文件为离线快照（HEAD `ebe05e0`，2026-10-01；最近 50 条），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段）。
 
-## 快照（HEAD 6ae6dd0，2026-09-30）
+## 快照（HEAD ebe05e0，2026-10-01）
 
+- ebe05e0 2026-10-01 merge(server): land R3 L3a pair schema+code
+- 5d167f3 2026-10-01 feat(server): R3 L3a pair schema+code windows
+- f3d97d6 2026-10-01 merge(fix): host-misdetect guards for in-repo TMPDIR (landing/session-tmpdir-guards-20261001)
+- 371a860 2026-10-01 fix(session): host-misdetect guards for in-repo TMPDIR (boundary scan + dangling-gitfile + capture carveouts)
+- cb6f265 2026-10-01 merge(server): land R3 L0+L1a+L1b+L2 relay base
+- e6b8ad3 2026-10-01 feat(server): R3 L2 relay ticket windows+backoff
+- 2bf351e 2026-09-30 feat(server): R3 L1b resume dedup+absent codes
+- 343ff2d 2026-09-30 merge(fix): test_link MakeBuf width follows row length (landing/tui-link-width-20260930)
+- 6e08b90 2026-09-30 fix(tui): test_link MakeBuf width follows row length (long TMPDIR no longer truncates abs-path candidate)
+- 7e86acc 2026-09-30 feat(session): R3 L0+L1a cursor index read path
+- 66d00ba 2026-09-30 merge(docs): roll snapshot to 6ae6dd0 + M14 handoff §8 row + pin e50f4c6e note (landing/m14-docsync-20260930)
+- 681121e 2026-09-30 docs(changelog,roadmap,remediation): roll snapshot to 6ae6dd0 + M14 handoff §8 row + pin e50f4c6e note
+- dd52ce4 2026-09-30 feat(server): freeze R3 hub-relay spec+plan+roadmap
 - 6ae6dd0 2026-09-30 merge(server): land M14 same-port HTTP handoff
 - 3aa690f 2026-09-30 feat(server): same-port HTTP handoff on live daemon (M14)
 - e470e20 2026-09-30 docs(changelog,roadmap,remediation): sync snapshot to 3b45337 + U-series/CONTRACT-sync §8 rows + stale-line closure (E1/E3)
@@ -43,16 +56,3 @@
 - fc43e20 2026-09-29 feat(hooks): 中断事件 htTurnInterrupt（M10 S6）
 - 153854a 2026-09-29 docs(tui): ARCH 会话核行补 t13w（escarm/41 文件/2540 行/222 方法）
 - 12f943e 2026-09-29 docs(roadmap): §8 补 H-E/F13/t13x/runtime 四条流水
-- 32d4654 2026-09-29 feat(runtime): H-E 反哺候选落位 SetTurnAllowed
-- 941952f 2026-09-29 feat(tui): t13x narrow/short 合并行 arm 面
-- 9342c49 2026-09-29 feat(server): H-F land shutdown drop counts
-- 46f1cae 2026-09-29 feat(server): F13 retire blocking Enqueue dead code
-- c69c92c 2026-09-29 feat(server): H-E pump-face shutdown submit gate
-- e4bef92 2026-09-29 docs(changelog): 快照滚动到 613810f（漂移收口，最近 50 条）
-- 613810f 2026-09-29 docs(tui): 漂移收口——facade 四族/loop 快道/Shift+C/行号
-- 2b3a6aa 2026-09-29 docs(changelog): 快照滚动到 be66226（t13w 合入，最近 50 条）
-- be66226 2026-09-29 fix(tui): t13w Esc 双击确认 + 草稿 stash
-- ccda108 2026-09-29 feat(release): 发布收敛 worktree 验证收口
-- 092c357 2026-09-29 docs(server): H-D contract one-knife-one-row
-- 64db781 2026-09-29 feat(server): H-D detach orphan counts sink remainder
-- 25d2d2e 2026-09-29 docs(tui,roadmap): 会话层冻结归档+§8升序+快照滚动到合入日
