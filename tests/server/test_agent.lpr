@@ -3271,6 +3271,18 @@ begin
   CheckEqual(0, DetachOrphanLostBytes('', 0), 'clean detach reports nothing');
 end;
 
+{ R3 L3b-server：租户级送达等式——每租户 Enqueued = Flushed + PumpLost +
+  SlowDrop + DetachLost（DropClosed 为帧数口径，以 0 字节参与等式，帧数面
+  另由 `ConnDeliveryStats.DropClosed` 可查——双面表达见 R3 spec §6）。
+  纯算直调，零 IO 零线程。 }
+procedure TestTenantDeliveryEquation;
+begin
+  CheckTrue(TenantDeliveryBalanced(100, 60, 2, 10, 22, 8), 'balanced tenant ledger');
+  CheckFalse(TenantDeliveryBalanced(100, 60, 2, 10, 22, 7), 'short byte detected');
+  CheckFalse(TenantDeliveryBalanced(100, 60, 2, 10, 22, 9), 'over byte detected');
+  CheckTrue(TenantDeliveryBalanced(0, 0, 5, 0, 0, 0), 'idle tenant balanced');
+end;
+
 { H-C：关停排队有界排空——Shutdown 前 WaitAllTimeout 有界等，超时剩余走
   Shutdown 丢弃，丢弃数 = Submitted-Completed 差值（core 无排队枚举 API，
   逐任务 shed 响应不在本刀）。单线程确定性（真池 + 事件门控，不碰真关停）。 }
@@ -3860,6 +3872,7 @@ begin
   T.Test('shutdown drop count arithmetic (H-C)', @TestShutdownDropCountArithmetic);
   T.Test('drain done counter edges (H-C)', @TestDrainDoneCounterEdges);
   T.Test('detach orphan lost bytes arithmetic (H-D)', @TestDetachOrphanLostBytesArithmetic);
+  T.Test('tenant delivery equation (R3 L3b-server)', @TestTenantDeliveryEquation);
   T.Test('turn wait shed full drops slowdrop (F12)', @TestTurnWaitShedFullDropsSlowDrop);
   T.Test('turn wait shed closed drops dropclosed (H-H)', @TestTurnWaitShedClosedDropsDropClosed);
   T.Test('out sink cap single source (H2)', @TestOutSinkCapSingleSource);
