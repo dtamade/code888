@@ -3095,6 +3095,34 @@ begin
     SetConnMaxOutCap(0);
   end;
 end;
+
+{ F12 daemon 镜像：等位 shed 满桶记账归桶（与 test_agent F12 同体，单线程直调）。
+  满着的 cap-1 Sink 直调 TurnWaitShedLocked：ShedTurn +1，SlowDrop 按字节增，
+  PumpLost 零动。F10 集成形只记录不判红（泵速/内核缓冲竞态必 flaky），
+  确定性计数由本用例钉住。 }
+procedure TestTurnWaitShedFullDropsSlowDropDaemon;
+var
+  Sink: IConnSink;
+  W: TTurnWaiter;
+  D0, D1: TConnDelivery;
+  S0, S1: Int64;
+begin
+  Sink := TConnSink.Create(1);
+  CheckTrue(Sink.TryEnqueue('fill'), 'fill cap-1 sink');
+  W.Server := nil;
+  W.Msg := MakeJsonRpcRequest('9', 'code888/turn/run', '{}');
+  W.Sink := Sink;
+  W.DeadlineMs := 0;
+  D0 := ConnDeliveryStats;
+  S0 := TurnStats.ShedTurn;
+  TurnWaitShedLocked(W, 'test full');
+  D1 := ConnDeliveryStats;
+  S1 := TurnStats.ShedTurn;
+  CheckEqual(S0 + 1, S1, 'shed counted');
+  CheckTrue(D1.SlowDropBytes - D0.SlowDropBytes > 0, 'shed full drops SlowDrop');
+  CheckEqual(D0.PumpLostBytes, D1.PumpLostBytes, 'shed full never touches PumpLost');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -3117,6 +3145,7 @@ begin
   T.Test('turn no internal error on shutdown (F7)', @TestTurnNoInternalErrorOnShutdown);
   T.Test('detach pump loss counted (F9)', @TestDetachPumpLossCounted);
   T.Test('slow reader does not stall pool (F10)', @TestSlowReaderDoesNotStallPool);
+  T.Test('turn wait shed full drops slowdrop (F12 daemon mirror)', @TestTurnWaitShedFullDropsSlowDropDaemon);
   T.Test('shutdown phase advances monotonically (SHUT)', @TestShutdownPhaseAdvancesMonotonically);
   T.Test('read buf compacts and writable disarms (BUF)', @TestReadBufCompactsAndWritableDisarms);
   T.Test('decode failures counted (F11)', @TestDecodeFailCounted);

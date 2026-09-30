@@ -39,7 +39,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-turn bench-turn-real bench-reactor bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples
+	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
 
@@ -107,6 +107,7 @@ test-protocol: dirs check-core
 test-session: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_session $(SESS_TEST_DIR)/test_session.lpr
 	$(BIN_DIR)/test_session
+	@sh scripts/run-session-shards.sh $(BIN_DIR)/test_session || true  # 复核 INFO-only：权威门为上行二进制全量；分片逐片复核，多进程复跑残留即 INFO 跳过，不判红
 
 # M3 provider 模块门测（mock 双协议；默认无公网）
 test-provider: dirs check-core
@@ -294,8 +295,8 @@ test-worktree-store: dirs check-core
 test: test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples check-modules check-duplication docs-check check-core-negatives
 	@sh scripts/gen-test-count.sh --check
 
-# 重门：轻门 + 重型（bench-check 双轨 + smoke-tui + check-idle-cpu + check-server-e2e；耗时抖动仅此承担）
-test-full: test bench-check smoke-tui check-idle-cpu check-server-e2e
+# 重门：轻门 + 重型（bench-check 双轨 + smoke-tui + check-idle-cpu + check-server-e2e + stress 钉子；耗时抖动仅此承担）
+test-full: test bench-check smoke-tui check-idle-cpu check-server-e2e stress-setmeta check-cancel-feeder
 
 # 分层审查回归门测（逐单元审计实锤修复钉子测试）
 test-review: dirs check-core
@@ -322,27 +323,36 @@ bench-sched: dirs check-core
 # N 个 session 各发一个异步 turn，采样 turn 池 PoolPending/PoolStarted 峰值；
 # 读数取自 core 池自身计数器。可选参：BENCH_TURN_N 并发数 BENCH_TURN_DELAY_MS
 # fake 延迟 BENCH_TURN_POOL 池上限）
+# N11：TBench 快体（turn.Stats.snapshot + turn.Gate.acquire-release）随二进制
+# 同发，iters 行走 bench-check 双层门；重型波形秒级波动不进门，
+# bench-check 以 BENCH_FAST=1 跳波形只跑快体。
 TURN_BENCH_DIR = $(ROOT)/benchmarks/turn
-bench-turn: dirs check-core
+bench-turn-bin: dirs check-core
 	$(FPC) $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -Fu$(SERVER_TEST_DIR) \
 	-o$(BIN_DIR)/bench_turn $(TURN_BENCH_DIR)/bench_turn.lpr
+bench-turn: bench-turn-bin
 	$(BIN_DIR)/bench_turn
 
 # 真实出站 HTTP 路径的并发 turn 基准（C8.1/goal）：turn 经 core 真实 H1 客户端
 # 打本地 SSE 端点 ⇒ 真实 feeder 线程被创建，分别报 turn 池 / feeder / 进程 OS
 # 线程三层峰值。可选参：BENCH_N 并发 BENCH_DELAY_MS 帧间延迟 BENCH_POOL 池上限）
-bench-turn-real: dirs check-core
+# N11：TBench 快体（turn.Feeder.live-read + turn.AsyncPending.snapshot）同上，
+# 本地 SSE 端点，不触公网；bench-check 以 BENCH_FAST=1 只跑快体。
+bench-turn-real-bin: dirs check-core
 	$(FPC) $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -Fu$(SERVER_TEST_DIR) -Fu$(TURN_BENCH_DIR) 	-o$(BIN_DIR)/bench_turn_real $(TURN_BENCH_DIR)/bench_turn_real.lpr
+bench-turn-real: bench-turn-real-bin
 	$(BIN_DIR)/bench_turn_real
 
 # reactor 高并发基准（C1-C5 架构答卷：1 reactor + 固定池承载 N 并发连接，
 # 线程数有界；对比 grok-build 912 线程。可选参：连接数 每连接请求数 池上限）
+# N11：TBench 快体（reactor.Pool.peak-workers）同上；bench-check 以 BENCH_FAST=1 只跑快体。
 REACTOR_BENCH_DIR = $(ROOT)/benchmarks/reactor
-bench-reactor: dirs check-core
+bench-reactor-bin: dirs check-core
 	$(FPC) $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) \
 		-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) \
 		-o$(BIN_DIR)/bench_reactor $(REACTOR_BENCH_DIR)/bench_reactor.lpr
+bench-reactor: bench-reactor-bin
 	$(BIN_DIR)/bench_reactor $(or $(REACTOR_CONNS),256) $(or $(REACTOR_REQS),4) $(or $(REACTOR_WORKERS),8)
 
 # M13 S2 — TUI 渲染管线基准（buffer diff / ANSI 后端，同上隔离）
@@ -358,9 +368,12 @@ bench-tui: dirs check-core
 # BENCH_REPEAT：同窗重复跑取最优（默认 3；高负载机单轮毛刺即红，重复取最优
 # 降误报；仍挡持续性结构回归——真回归每轮都红）。
 BENCH_REPEAT ?= 3
-bench-check: bench-phase1 bench-tui
+bench-check: bench-phase1 bench-tui bench-turn-bin bench-turn-real-bin bench-reactor-bin
 	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) sh scripts/bench-repeat.sh $(BIN_DIR)/bench_phase1
 	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) sh scripts/bench-repeat.sh $(BIN_DIR)/bench_tui
+	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) BENCH_FAST=1 sh scripts/bench-repeat.sh $(BIN_DIR)/bench_turn
+	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) BENCH_FAST=1 sh scripts/bench-repeat.sh $(BIN_DIR)/bench_turn_real
+	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) BENCH_FAST=1 sh scripts/bench-repeat.sh $(BIN_DIR)/bench_reactor
 
 bench: bench-phase1 bench-tui
 
@@ -379,6 +392,16 @@ check-idle-cpu: code888
 # UDS 完整握手 + shutdown 优雅关停退出码；量测 ~25s）
 check-server-e2e: code888
 	python3 scripts/check_server_e2e.py
+
+# N11 — SetMeta 跨进程并发压测（P0-G5 钉子：8 进程 × 20 key 零丢更新，
+# meta_version == 总写次数；量测 ~30s；只走真实 SetMeta 路径，不触公网）
+stress-setmeta: dirs check-core
+	sh scripts/stress_setmeta.sh 8 20
+
+# N11 — 取消秒返 + feeder 零滞留钉子（P0：预取消 RetryWait <1s 即返 +
+# 失败注入后桥/feeder 计数归零；量测 ~60s；本地路径，不触公网）
+check-cancel-feeder: dirs check-core
+	sh scripts/check_cancel_feeder.sh
 
 # K99/K100 — picker 变更随迁 pty E2E（迁移落位 + 源恢复 + 桶迁移 +
 # session_moved changes 审计；量测 ~40s）

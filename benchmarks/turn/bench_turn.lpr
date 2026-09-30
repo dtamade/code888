@@ -44,8 +44,11 @@ uses
   nextpas.core.time,
   nextpas.core.time.base,
   nextpas.core.text,
+  nextpas.core.text.conv,
   nextpas.core.json,
   nextpas.core.process,
+  nextpas.core.bench,
+  nextpas.core.bench.base,
   code888.server.rpc,
   code888.server.transport,
   code888.server.agent,
@@ -181,6 +184,77 @@ begin
   end;
 end;
 
+{ ── TBench 快体（CI 门测）：turn 准入/可观测纯路径 ──
+  重型 RunWave 走真实 daemon + 多连接，秒级波动大，不进 bench-check；
+  此处两快体钉住 turn 路径的纯开销，输出 iters 行经 bench-check.sh 双层门：
+  turn.Stats.snapshot（C7/C8 可观测快照：TurnStats 锁读一次取齐）；
+  turn.Gate.acquire-release（同会话串行门：Acquire+Release 往返）。 }
+procedure BenchTurnStatsSnapshot(const ACtx: IBenchContext);
+var
+  I: Integer;
+  S: TTurnStats;
+  Acc: Int64;
+begin
+  Acc := 0;
+  for I := 1 to 200 do
+  begin
+    S := TurnStats;
+    Acc := Acc + S.Submitted + S.Completed + S.PoolPending + S.PoolStarted;
+  end;
+  BenchBlackBoxInt64(Acc);
+  ACtx.SetBytes(200 * 64);
+end;
+
+procedure BenchTurnGateAcquireRelease(const ACtx: IBenchContext);
+var
+  G: TSessionGateTable;
+  I: Integer;
+begin
+  G := TSessionGateTable.Create;
+  try
+    for I := 1 to 200 do
+    begin
+      G.Acquire('bench-turn-gate');
+      G.Release('bench-turn-gate');
+    end;
+    BenchBlackBoxInt64(200);
+  finally
+    G.Free;
+  end;
+  ACtx.SetBytes(200 * 16);
+end;
+
+function BenchMinDuration: TDuration;
+var
+  Ms: Int64;
+begin
+  if TryStrToInt64(GetEnvironmentVariable('BENCH_MIN_MS'), Ms) and (Ms >= 1) then
+    Result := TDuration.FromMilliseconds(Ms)
+  else
+    Result := TDuration.FromMilliseconds(100);
+end;
+
+function BenchFastOnly: Boolean;
+begin
+  Result := GetEnvironmentVariable('BENCH_FAST') = '1';
+end;
+
+procedure RunBenchSuite;
+var
+  Suite: IBenchSuite;
+  Results: IBenchResults;
+begin
+  Suite := TBenchSuite.Create('turn');
+  Suite
+    .SetMinDuration(BenchMinDuration)
+    .SetMinSamples(10)
+    .DisableMemoryTracking
+    .Add('turn.Stats.snapshot', @BenchTurnStatsSnapshot)
+    .Add('turn.Gate.acquire-release', @BenchTurnGateAcquireRelease);
+  Results := Suite.Run;
+  Results := nil;
+end;
+
 { 注意：0 是**有效取值**（池上限 0 = 生产默认自适应），不能当成「未设置」。
   早先的写法把 '0' 排除在外，导致 BENCH_TURN_POOL=0 静默回退到默认 64，
   测出来的「生产默认」其实是注入了 64 的结果。 }
@@ -198,10 +272,22 @@ end;
 var
   N, DelayMs, PoolCap: Int64;
 begin
-  N := ArgInt('BENCH_TURN_N', 64);
-  DelayMs := ArgInt('BENCH_TURN_DELAY_MS', 300);
-  PoolCap := ArgInt('BENCH_TURN_POOL', 64);
+  { BENCH_FAST=1（bench-check）：跳过秒级重型波形，只跑 TBench 快体；
+    手动跑（无此变量）：重型波形 + 快体全量。 }
+  if BenchFastOnly then
+  begin
+    WriteLn('bench_turn fast mode: heavy wave skipped, TBench suite only');
+    RunBenchSuite;
+    WriteLn;
+  end
+  else
+  begin
+    N := ArgInt('BENCH_TURN_N', 64);
+    DelayMs := ArgInt('BENCH_TURN_DELAY_MS', 300);
+    PoolCap := ArgInt('BENCH_TURN_POOL', 64);
 
-  RunWave(N, DelayMs, PoolCap);
-  WriteLn;
+    RunWave(N, DelayMs, PoolCap);
+    RunBenchSuite;
+    WriteLn;
+  end;
 end.

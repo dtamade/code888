@@ -4561,7 +4561,8 @@ begin
 end;
 
 { S1 压力可调应力（默认总量 1000 × 4 线程；env CODE888_SESS_STRESS_N 调总量，
-  1..100000 钳制；持久真路径，终态 meta 计数精确；-gh 下 unfreed 须 0） }
+  1..100000 钳制；持久真路径，终态 meta 计数精确；N11 堆增量断言 64KB
+ （GetFPCHeapStatus 体前后差值，-gh unfreed 兼容）） }
 type
   TS1Stress = record
     S: TSession;
@@ -4607,12 +4608,18 @@ var
   Total, PerThread, Expected: Integer;
   M: TSessionMeta;
   Err: string;
+  H0, H1: TFPCHeapStatus;
+  HeapDelta: Int64;
 begin
   Total := S1StressTotal;
   PerThread := Total div 4;
   if PerThread < 1 then
     PerThread := 1;
   Expected := 4 * PerThread;
+  { N11 堆断言：GetFPCHeapStatus 为 System 内禀（零 uses，不触 RTL 禁令），
+    -gh 下悬垂即报 unfreed，本断言与之兼容（只读已用字节差值，不干预管理器）。
+    基线取 stress 体前后，池 Shutdown + S.Free 之后采样，泄漏即增量为正。 }
+  H0 := GetFPCHeapStatus;
   Home := PathJoin2(GetTempDir, 'code888-s1-' + IntToStr(Random(1000000)));
   S := CreatePersistedSession(Home, '/ws/s1', 's1st');
   Data.S := S;
@@ -4626,10 +4633,19 @@ begin
   Pool.Shutdown;
   Pool := nil;
   S.Free;
+  H1 := GetFPCHeapStatus;
   CheckTrue(TryPeekSessionMeta(Home, EncodeWorkspaceKey('/ws/s1'),
     's1st', M, Err), 'stress meta parses: ' + Err);
   CheckEqual(Int64(Expected), Int64(M.EventCount), 'stress event count exact');
   CheckEqual(Int64(Expected), Int64(M.MessageCount), 'stress msg count exact');
+  HeapDelta := Int64(H1.CurrHeapUsed) - Int64(H0.CurrHeapUsed);
+  WriteLn('  S1 heap: used ', H0.CurrHeapUsed, ' -> ', H1.CurrHeapUsed,
+    ' delta=', HeapDelta);
+  if (H0.CurrHeapSize = 0) and (H1.CurrHeapSize = 0) then
+    WriteLn('  S1 heap probe unavailable, skip leak assert')
+  else
+    CheckTrue(HeapDelta <= 65536, 'heap delta bounded 64KB, got ' +
+      IntToStr(HeapDelta));
   try
     RemoveAll(Home);
   except

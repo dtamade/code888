@@ -33,9 +33,12 @@ uses
   nextpas.core.time,
   nextpas.core.time.base,
   nextpas.core.text,
+  nextpas.core.text.conv,
   nextpas.core.json,
   nextpas.core.process,
   nextpas.core.fs.util,
+  nextpas.core.bench,
+  nextpas.core.bench.base,
   code888.server.rpc,
   code888.server.transport,
   code888.server.agent,
@@ -45,6 +48,7 @@ uses
   code888.server.auth,
   code888.server.gate,
   code888.provider,
+  code888.provider.http,
   test_daemon_fixture,
   bench_mockllm;
 
@@ -71,6 +75,70 @@ begin
   end;
   if N > 0 then
     Result := Integer(N);
+end;
+
+{ ── TBench 快体（CI 门测）：出站 feeder + 续跑泵可观测纯路径 ──
+  重型 RunReal 走真实 H1+SSE+多连接，秒级波动大，不进 bench-check；
+  此处两快体钉住等模型段的纯读数开销，输出 iters 行经 bench-check.sh 双层门：
+  turn.Feeder.live-read（C8.1 出站 feeder 在飞数：SSEFeederLiveCount 轮询）；
+  turn.AsyncPending.snapshot（K74 续跑/泵池在飞数：TurnStats 锁读一次取齐）。 }
+procedure BenchFeederLiveRead(const ACtx: IBenchContext);
+var
+  I: Integer;
+  Acc: Int64;
+begin
+  Acc := 0;
+  for I := 1 to 200 do
+    Acc := Acc + SSEFeederLiveCount + TurnStats.FeederLive;
+  BenchBlackBoxInt64(Acc);
+  ACtx.SetBytes(200 * 8);
+end;
+
+procedure BenchAsyncPendingSnapshot(const ACtx: IBenchContext);
+var
+  I: Integer;
+  S: TTurnStats;
+  Acc: Int64;
+begin
+  Acc := 0;
+  for I := 1 to 200 do
+  begin
+    S := TurnStats;
+    Acc := Acc + S.AsyncPending + S.AsyncStarted;
+  end;
+  BenchBlackBoxInt64(Acc);
+  ACtx.SetBytes(200 * 16);
+end;
+
+function BenchMinDuration: TDuration;
+var
+  Ms: Int64;
+begin
+  if TryStrToInt64(GetEnvironmentVariable('BENCH_MIN_MS'), Ms) and (Ms >= 1) then
+    Result := TDuration.FromMilliseconds(Ms)
+  else
+    Result := TDuration.FromMilliseconds(100);
+end;
+
+function BenchFastOnly: Boolean;
+begin
+  Result := GetEnvironmentVariable('BENCH_FAST') = '1';
+end;
+
+procedure RunBenchSuite;
+var
+  Suite: IBenchSuite;
+  Results: IBenchResults;
+begin
+  Suite := TBenchSuite.Create('turn-real');
+  Suite
+    .SetMinDuration(BenchMinDuration)
+    .SetMinSamples(10)
+    .DisableMemoryTracking
+    .Add('turn.Feeder.live-read', @BenchFeederLiveRead)
+    .Add('turn.AsyncPending.snapshot', @BenchAsyncPendingSnapshot);
+  Results := Suite.Run;
+  Results := nil;
 end;
 
 function ArgInt(const AName: string; ADefault: Int64): Int64;
@@ -227,9 +295,21 @@ end;
 var
   N, DelayMs, PoolCap: Int64;
 begin
-  N := ArgInt('BENCH_N', 128);
-  DelayMs := ArgInt('BENCH_DELAY_MS', 20);
-  PoolCap := ArgInt('BENCH_POOL', 0);
-  RunReal(N, DelayMs, PoolCap);
-  WriteLn;
+  { BENCH_FAST=1（bench-check）：跳过秒级重型真实波形，只跑 TBench 快体；
+    手动跑（无此变量）：重型波形 + 快体全量。本地 SSE 端点，不触公网。 }
+  if BenchFastOnly then
+  begin
+    WriteLn('bench_turn_real fast mode: heavy wave skipped, TBench suite only');
+    RunBenchSuite;
+    WriteLn;
+  end
+  else
+  begin
+    N := ArgInt('BENCH_N', 128);
+    DelayMs := ArgInt('BENCH_DELAY_MS', 20);
+    PoolCap := ArgInt('BENCH_POOL', 0);
+    RunReal(N, DelayMs, PoolCap);
+    RunBenchSuite;
+    WriteLn;
+  end;
 end.

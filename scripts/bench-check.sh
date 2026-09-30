@@ -110,6 +110,17 @@ server.MultiSession.gate-combo:8100
 tui.Delta.append-10k:1200
 tui.Render.viewport-200r:1200
 tui.SessionExport.markdown-10k:15000
+# turn/reactor 快体（N11：bench_turn/bench_turn_real/bench_reactor 重型波形
+# 秒级波动不进门，快体经 TBench 输出 iters 行走本双层门；BENCH_FAST=1 跳波形）。
+# 依据：200ms 门窗本机 4 轮最差值 ×5（证据本轮 bench_turn/real/reactor fast 日志）：
+# stats 最差 68.02→350；gate 最差 189.83→950；feeder 最差 68.72→350；
+# asyncpend 最差 57.63→300；peak-workers 最差 48.92→250。
+# 表值余量 5.0×，有效 FAIL 门 2.0×（表值×0.40），挡 ≥2× 级结构性回归。
+turn.Stats.snapshot:350
+turn.Gate.acquire-release:950
+turn.Feeder.live-read:350
+turn.AsyncPending.snapshot:300
+reactor.Pool.peak-workers:250
 "
 fail=0
 matched=0

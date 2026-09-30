@@ -36,8 +36,11 @@ uses
   nextpas.core.thread.pool,
   nextpas.core.sync,
   nextpas.core.fs.util,
+  nextpas.core.os.env,
   nextpas.core.os.procinfo,
   nextpas.core.text.conv,
+  nextpas.core.bench,
+  nextpas.core.bench.base,
   code888.server.rpc,
   code888.server.transport,
   code888.server.conn,
@@ -81,6 +84,57 @@ begin
     Result := Integer(N);
 end;
 
+{ ── TBench 快体（CI 门测）：连接池/三事上限可观测纯路径 ──
+  重型波形（256 连接真实 daemon）秒级波动大，不进 bench-check；
+  此快体钉住池上界读数的纯开销，输出 iters 行经 bench-check.sh 双层门：
+  reactor.Pool.peak-workers（C4/C9 池已启动 worker + 三事快照一次取齐）。 }
+procedure BenchReactorPeakWorkers(const ACtx: IBenchContext);
+var
+  BI: Integer;
+  BAcc: Int64;
+  BRB: TReactorBench;
+begin
+  BAcc := 0;
+  for BI := 1 to 200 do
+  begin
+    BAcc := BAcc + ConnPoolStartedWorkers;
+    BRB := ReactorBenchStats;
+    BAcc := BAcc + BRB.Frames + BRB.DrainActivePeak + BRB.WatchPeak;
+  end;
+  BenchBlackBoxInt64(BAcc);
+  ACtx.SetBytes(200 * 32);
+end;
+
+function BenchMinDuration: TDuration;
+var
+  BMs: Int64;
+begin
+  if TryStrToInt64(GetEnvironmentVariable('BENCH_MIN_MS'), BMs) and (BMs >= 1) then
+    Result := TDuration.FromMilliseconds(BMs)
+  else
+    Result := TDuration.FromMilliseconds(100);
+end;
+
+function BenchFastOnly: Boolean;
+begin
+  Result := GetEnvironmentVariable('BENCH_FAST') = '1';
+end;
+
+procedure RunBenchSuite;
+var
+  BSuite: IBenchSuite;
+  BResults: IBenchResults;
+begin
+  BSuite := TBenchSuite.Create('reactor');
+  BSuite
+    .SetMinDuration(BenchMinDuration)
+    .SetMinSamples(10)
+    .DisableMemoryTracking
+    .Add('reactor.Pool.peak-workers', @BenchReactorPeakWorkers);
+  BResults := BSuite.Run;
+  BResults := nil;
+end;
+
 var
   Conns: array of ITcpStream;
   Rts: array of ITcpStreamRuntime;
@@ -103,6 +157,15 @@ var
   ShutdownFrame: string;
 
 begin
+  { BENCH_FAST=1（bench-check）：跳过秒级重型波形，只跑 TBench 快体；
+    手动跑（无此变量）：重型波形 + 快体全量。 }
+  if BenchFastOnly then
+  begin
+    WriteLn('bench_reactor fast mode: heavy wave skipped, TBench suite only');
+    RunBenchSuite;
+    WriteLn;
+    Halt(0);
+  end;
   NConn := 256;
   NReq := 4;
   MaxWorkers := 8;
@@ -265,6 +328,7 @@ begin
     ' sweepN=', RB1.SweepCount - RB0.SweepCount,
     ' sweepAvg=', (RB1.SweepConns - RB0.SweepConns) div
       ((RB1.SweepCount - RB0.SweepCount) + 1));
+  RunBenchSuite;
   OK := (Total >= NConn * NReq) and (Peak > 0) and
     (Peak <= MaxWorkers + 24);   { 1 reactor + 池上限 + client/杂项余量 }
   if OK then
