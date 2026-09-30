@@ -32,6 +32,7 @@ uses
   code888.server.gate,
   code888.server.http,
   code888.server.web,
+  code888.server.pair,
   code888.server.relay,
   code888.session,
   code888.session.core,
@@ -246,6 +247,25 @@ begin
   CheckTrue(Pos('manifest', WebIndexHtml) > 0, 'pwa manifest linked');
 end;
 
+procedure TestPairSchemaVersion;
+begin
+  CheckEqual('r3v1', PairSchemaVersion, 'pair schema frozen');
+  CheckTrue(PairCodeTtlSec = 300, 'pair code ttl');
+  CheckTrue(PairCodeLen = 6, 'pair code single-use short');
+end;
+
+procedure TestPairIssueAccept;
+var
+  LCode: string;
+  LIssued: Int64;
+begin
+  LIssued := 1000;
+  CheckTrue(PairIssueCode(LIssued, LCode) and (LCode <> ''), 'issue code');
+  CheckTrue(PairAcceptCode(LCode, LIssued + 100, LIssued), 'accept in window');
+  CheckTrue(not PairAcceptCode(LCode, LIssued + 400, LIssued), 'reject after ttl');
+  CheckTrue(not PairAcceptCode('------', LIssued + 100, LIssued), 'reject malformed');
+end;
+
 procedure TestBearerSingleSource;
 var
   LHeaders: IHttpHeaders;
@@ -447,6 +467,8 @@ begin
   T.Test('relay ticket windows (R3 L2)', @TestRelayTicketWindows);
   T.Test('relay backoff heartbeat (R3 L2)', @TestRelayBackoffHeartbeat);
   T.Test('web assembly', @TestWebAssembly);
+  T.Test('pair schema version (R3 L3a)', @TestPairSchemaVersion);
+  T.Test('pair issue accept (R3 L3a)', @TestPairIssueAccept);
   T.Test('bearer single-source fail-closed', @TestBearerSingleSource);
   T.Test('server http options event-driven', @TestServerHttpOptionsEventDriven);
   T.Test('http prefix is method', @TestHttpPrefixIsMethod);
