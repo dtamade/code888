@@ -9,7 +9,9 @@ program test_http;
 uses
   nextpas.core.thread.init,
   nextpas.core.base,
+  nextpas.core.fs,
   nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.test,
   nextpas.core.net,
   nextpas.core.net.intf,
@@ -17,6 +19,7 @@ uses
   nextpas.core.platform.thread,
   nextpas.core.time.base,
   nextpas.core.time.deadline,
+  nextpas.core.time,
   nextpas.core.http.base,
   nextpas.core.http.intf,
   nextpas.core.http.server,
@@ -29,7 +32,9 @@ uses
   code888.server.gate,
   code888.server.http,
   code888.server.web,
-  code888.session;
+  code888.session,
+  code888.session.core,
+  code888.protocol;
 
 procedure TestRpcBridgeRoundtrip;
 var
@@ -150,6 +155,61 @@ begin
       CheckTrue(LDec.Ok, 'follower error envelope decodes');
       CheckEqual(-32602, LDec.Msg.Error.Code, 'follower cancel code');
       CheckTrue(LDec.Msg.Error.Message <> '', 'follower error message');
+      CheckTrue(Pos('"code":"readonly"', LDec.Msg.Error.Data) > 0, 'follower readonly data code');
+    finally
+      LServer.Free;
+    end;
+  finally
+    LGates.Free;
+  end;
+end;
+
+procedure TestResumeDedupGate;
+var
+  LServer: TAgentServer;
+  LGates: TSessionGateTable;
+  LDec: TJsonRpcDecodeResult;
+  LResp: TJsonRpcMessage;
+  LHas: Boolean;
+  LStop: Boolean;
+  LHome: string;
+  LSess: TSession;
+begin
+  LHome := GetTempDir + 'code888-resume-l1b-' + IntToStr(GetTickCount64);
+  LGates := TSessionGateTable.Create;
+  try
+    LSess := TSession.Create('rsess', '/proj/a');
+    LSess.EnablePersist(LHome, '');
+    LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'hi'), 'unit');
+    LSess.RecordMessage(MakeTextMessage('rm2', mrAssistant, 'yo'), 'unit');
+    LSess.SaveMeta;
+    LSess.Free;
+    LServer := TAgentServer.Create(LHome, nil, LGates, nil, '', nil);
+    try
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('0',
+          'code888/session/load', '{"id":"rsess"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'load session first');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('1',
+          'code888/turn/run', '{"sessionId":"rsess","text":"hi","replay":{"cursor":2,"isReplay":true}}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'replay cursor accepted');
+      CheckTrue(Pos('"deduped":true', LResp.Result) > 0, 'replay marked deduped');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('2',
+          'code888/turn/run', '{"sessionId":"rsess","text":"hi","replay":{"cursor":99,"isReplay":true}}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'fresh cursor runs turn, not deduped');
+      CheckTrue(Pos('"deduped"', LResp.Result) = 0, 'fresh run has no deduped flag');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('2',
+          'code888/turn/run', '{"sessionId":"nope","text":"hi"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkError), 'absent session refused');
+      CheckEqual(-32602, LResp.Error.Code, 'absent code');
+      CheckTrue(Pos('"code":"absent"', LResp.Error.Data) > 0, 'absent data code');
     finally
       LServer.Free;
     end;
@@ -365,6 +425,7 @@ begin
   T.Test('rpc bridge unauthorized', @TestRpcBridgeUnauthorized);
   T.Test('router assembly', @TestRouterAssembly);
   T.Test('follow filter + cancel refused', @TestFollowFilter);
+  T.Test('resume dedup gate (R3 L1b)', @TestResumeDedupGate);
   T.Test('web assembly', @TestWebAssembly);
   T.Test('bearer single-source fail-closed', @TestBearerSingleSource);
   T.Test('server http options event-driven', @TestServerHttpOptionsEventDriven);
