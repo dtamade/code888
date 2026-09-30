@@ -1,11 +1,13 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `ce035ac`，2026-10-01；最近 50 条），重新生成：
+> 本文件为离线快照（HEAD `0d48521`，2026-10-01；最近 50 条），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段）。
 
-## 快照（HEAD ce035ac，2026-10-01）
+## 快照（HEAD 0d48521，2026-10-01）
 
+- 0d48521 2026-10-01 merge(docs): roll snapshot to ce035ac + R3 Phase 8 DONE §8 row (landing/docsync-ce035ac-20261001)
+- b4d92d6 2026-10-01 docs(changelog,roadmap,remediation): roll snapshot to ce035ac + R3 Phase 8 DONE §8 row
 - ce035ac 2026-10-01 docs(roadmap): mark R3 Phase 8 DONE minimal loop
 - 91877a2 2026-10-01 merge(docs): roll snapshot to 9e30559 + R3 L3b §8 row (landing/docsync-9e30559-20261001)
 - abb5881 2026-10-01 docs(changelog,roadmap): roll snapshot to 9e30559 + R3 L3b §8 row
@@ -54,5 +56,3 @@
 - 2e81cba 2026-09-29 feat(remediation): close K0-K18 rows with tests and contract updates
 - c51184c 2026-09-29 feat(server): H-H detach-path closed-sink single bucket
 - 6eea78f 2026-09-29 docs(roadmap): §8 补 H-E2 流水
-- 13475a7 2026-09-29 refactor(tui): kHintNoClip 具名整串哨兵 + 拒收门测注记
-- 9e94d1c 2026-09-29 feat(server): H-E2 泵门回调装配 runtime
