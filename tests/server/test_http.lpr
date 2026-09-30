@@ -34,6 +34,7 @@ uses
   code888.server.web,
   code888.server.pair,
   code888.server.relay,
+  code888.server.relay.dial,
   code888.session,
   code888.session.core,
   code888.protocol;
@@ -308,6 +309,14 @@ begin
   CheckTrue(not HttpPrefixIsMethod('GE'), 'short rejected');
 end;
 
+{ R3 relay-dial：出站 ConnectWebSocket 回环——裸 Upgrade 桩建连发一帧收一帧。
+  第一跳真拨号证据：同一二进制内 serve + dial 闭环（桩无 token 守卫，
+  守卫由产品门测覆盖）；公网 wss 形态同函数（换 url + token 头）。 }
+procedure TestRelayDialLoopback;
+begin
+  CheckTrue(RelayDialLoopbackOk('127.0.0.1', 0), 'dial loopback roundtrip');
+end;
+
 { M14 同端口：回环上 sniff 区分 HTTP 与 LSP 帧。 }
 procedure TestConnSniffHttpLoopback;
 var
@@ -466,6 +475,7 @@ begin
   T.Test('resume dedup gate (R3 L1b)', @TestResumeDedupGate);
   T.Test('relay ticket windows (R3 L2)', @TestRelayTicketWindows);
   T.Test('relay backoff heartbeat (R3 L2)', @TestRelayBackoffHeartbeat);
+  T.Test('relay dial loopback (R3 dial)', @TestRelayDialLoopback);
   T.Test('web assembly', @TestWebAssembly);
   T.Test('pair schema version (R3 L3a)', @TestPairSchemaVersion);
   T.Test('pair issue accept (R3 L3a)', @TestPairIssueAccept);
