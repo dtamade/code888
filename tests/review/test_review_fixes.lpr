@@ -16,7 +16,7 @@ uses
   code888.cli.base,
   code888.cli.format,
   code888.cli.parse,
-  code888.tui.tree.tokens,
+  code888.shared.tokens,
   code888.server.auth,
   code888.tui.motion,
   code888.tui.session.view.geom;
@@ -146,14 +146,14 @@ begin
   CheckEqual('abc', ClipToWidthEllipsis('abc', 10), 'no cut');
 end;
 
-{ token 紧凑串语义钉（server.superset 本地拷贝的 parity 由
-  test_superset + test_tree 同向量双钉，此处只钉单源语义） }
+{ token 紧凑串语义钉（G15 中间层 tree.tokens 已删；
+  此处只钉单源语义，parity 由 test_superset + test_tree 双钉） }
 procedure TestTokensSingle;
 begin
-  CheckEqual('1.05K', code888.tui.tree.tokens.FormatTokensCompact(1050), 'closeout 1050');
-  CheckEqual('1000K', code888.tui.tree.tokens.FormatTokensCompact(999999), 'carry 999999');
-  CheckEqual('0', code888.tui.tree.tokens.FormatTokensCompact(-5), 'negative clamp');
-  CheckEqual('0', code888.tui.tree.tokens.FormatTokensCompact(0), 'zero');
+  CheckEqual('1.05K', code888.shared.tokens.FormatTokensCompact(1050), 'closeout 1050');
+  CheckEqual('1000K', code888.shared.tokens.FormatTokensCompact(999999), 'carry 999999');
+  CheckEqual('0', code888.shared.tokens.FormatTokensCompact(-5), 'negative clamp');
+  CheckEqual('0', code888.shared.tokens.FormatTokensCompact(0), 'zero');
 end;
 
 { 鉴权 token 形态 }

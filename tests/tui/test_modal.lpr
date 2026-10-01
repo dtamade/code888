@@ -305,6 +305,50 @@ begin
   CheckEqual(0, L.ViewH, 'empty content -> view 0');
 end;
 
+{ G12 模态键路零分配：Modal* 五函数复用单例，直驱真实函数 200 轮，
+  暖机后控制器创建数零增长（旧实现每调用一次 Create 一次，此处红）。 }
+procedure TestModalKeyRoadZeroAlloc;
+var
+  I: Integer;
+  Start, After: Integer;
+  L: TModalGeom;
+  T: TRect;
+  B: TBuffer;
+  Th: TTuiTheme;
+begin
+  Th := TuiThemeBuild(ttTokyoNight);
+  L := G(80, 56, 8, 100);
+  T := ModalTrackRect(L);
+  { 暖机：单例在此建成 }
+  ModalClampOffset(100, 8, 50);
+  ModalThumbStart(100, 8, 8, 50);
+  ModalThumbSize(100, 8, 8);
+  ModalHit(L, 100, 8, 50, T.X, T.Y + 3);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 80, 24), TCell(CELL_EMPTY));
+  try
+    ModalRenderTrack(B, L, 100, 50, Th);
+  finally
+    B.Free;
+  end;
+  Start := TuiScrollCtrlCreationsForTest;
+  for I := 1 to 200 do
+  begin
+    CheckEqual(Int64(50), ModalClampOffset(100, 8, 50), 'clamp stable under reuse');
+    CheckEqual(ModalThumbStart(100, 8, 8, 50), ModalThumbStart(100, 8, 8, 50), 'thumb start stable');
+    CheckEqual(ModalThumbSize(100, 8, 8), ModalThumbSize(100, 8, 8), 'thumb size stable');
+    CheckTrue(ModalHit(L, 100, 8, 50, T.X, T.Y + 3) = shThumb, 'hit stable');
+  end;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 80, 24), TCell(CELL_EMPTY));
+  try
+    for I := 1 to 50 do
+      ModalRenderTrack(B, L, 100, 50, Th);
+  finally
+    B.Free;
+  end;
+  After := TuiScrollCtrlCreationsForTest;
+  CheckEqual(Int64(Start), Int64(After), 'modal key road zero new controllers');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -318,6 +362,7 @@ begin
   T.Test('geom empty', @TestGeomEmpty);
   T.Test('thumb math = core', @TestThumbEqualsCore);
   T.Test('clamp offset', @TestClamp);
+  T.Test('modal key road zero alloc (G12)', @TestModalKeyRoadZeroAlloc);
   T.Test('hit zones', @TestHitZones);
   T.Test('hit hidden', @TestHitHidden);
   T.Test('render hidden', @TestRenderHidden);

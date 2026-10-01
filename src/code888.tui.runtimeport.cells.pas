@@ -168,6 +168,9 @@ function CellPathWithinRoot(const ARoot, APath: string): Boolean; inline;
 function CellResolveListDirBase(const ARoot, ABase: string): string;
 { 迁移目标规整下沉（trim→绝对化→去尾分隔符） }
 function CellNormalizeMoveDstRoot(const APath: string): string;
+{ 末条用户文本下沉（G14 第二刀：只搬家不改签名；纯扫描，无锁无 IO；
+  ContinueRun 的取值单源，桥仅编排委托）。 }
+function CellLastUserText(ASession: TSession): string;
 
 implementation
 
@@ -773,6 +776,28 @@ begin
   Result := FsPathAbs(Trim(APath));
   if System.Length(Result) > 1 then
     Result := FsPathTrimSep(Result);
+end;
+
+function CellLastUserText(ASession: TSession): string;
+var
+  LI, LP: Integer;
+  M: TMessage;
+begin
+  { G14 第二刀：自 runtimeport 原样下沉；只搬家不改签名。 }
+  Result := '';
+  if ASession = nil then
+    Exit;
+  for LI := ASession.MessageCount - 1 downto 0 do
+  begin
+    M := ASession.GetMessage(LI);
+    if M.Role <> mrUser then
+      Continue;
+    for LP := 0 to High(M.Parts) do
+      if M.Parts[LP].Kind = pkText then
+        Result := Result + M.Parts[LP].Text;
+    if Result <> '' then
+      Break;
+  end;
 end;
 
 end.

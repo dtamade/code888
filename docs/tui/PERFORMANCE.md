@@ -73,6 +73,7 @@
 | **ThemeValidate吞吐（T10）** | **≤2000µs/op** | **394µs/op**（2000µs阈，余量5.07×） | — | **5.07×超** |
 
 > 阈来源：T10 2000µs = 实测394µs×5≈1970取整2000（PERFORMANCE§4.1 自适应，浮点µs取整防抖，bench-check按µs取整，gen-bench-thresholds校验余量≥1.20×）；手工阈关闸，生成器预警。
+> 口径统一（G16，零阈值改动）：执行真相 = `scripts/bench-check.sh` THR 表（5 轮 min×5，B115 `c5ef7a7`，有效 FAIL=THR×0.40 / WARN=THR×0.25）+ t18b ms 硬门（`bench_tui.lpr:82-90` 50/30/16ms）；K121 生成器（中位数×5）仅漂移预警，永不作为执行门；`ThemeValidate 1480` = B115 由 2000 按 min×5 收紧（`c5ef7a7`），与本表验收目标 2000µs/op 并存（验收目标是产品线，1480 是回归触发线）。
 > 备注：`provider.Fake.ChatCompletion.deltas` / `tui.DiffInto.multi-dirty10` / `tui.Buffer.SetString.single-cell` / `tui.Scrollback.viewport-10k` / `tui.AnsiParse.CSI-only` 已由 B134 补齐阈值（`scripts/bench-check.sh` 550/50/215/25000/35，见 §4.1b），不再是 no-threshold 探针。
 > grok-build 实测方法：ratatui 0.29 `Buffer::diff`（grok 渲染路径等价：全 buffer 逐 cell 比较
 > + 每帧 diff Vec 分配），同机 release。打字帧 grok 无行级跳过——无论内容变几行都扫全屏，
@@ -194,6 +195,7 @@
   `BENCH_MIN_MS=80 build/bin/bench_tui`（渲染路径基线同轮复核）。
 - **回写规则**：数字只追加到本节下列表（场景×中位数×轮数×日期×机器指纹），
   不改 §4.1 等价路径结论；任一端未达 5 轮即标 `[未验证]` 不得当事实。
+- **像素双轨裁决（G26，书面拒 + 理由）**：拒接 Playwright 第二轨。理由：① 本仓像素回归已有 tmux 三尺寸字节断言（`check-tui-pixels.sh` 盒角/mermaid/OSC8）+ 45 场景快照逐字节比对（`check-tui-snapshots.sh`），与 grok-build `paint_diagram_affordances` 三像素同效；② Playwright 轨测的是浏览器字体光栅，与终端 cell 语义无关，属不同被测物；③ 浏览器二进制 + 字体栈引入不可复现漂移源（CI 无 pin）。Firefox 手动轨保留为 CI 外可选（脚本内注释），不进门。
 - **本侧基线（U8 回写，2026-09-30；渲染路径端，非完整 App 全链路）**：
   `BENCH_MIN_MS` 缺省 200 一轮 `make bench-tui` 全绿；
   t18b 硬门 `DELTA_10K 0ms PASS(≤50ms)` / `COMPLETE_2000 0ms PASS(≤30ms)` /
@@ -202,6 +204,15 @@
   `ThemeValidate 315.06µs/op(≤2000µs)`；机器指纹 core `8d8d9d96` +
   fpc 3.3.1 + 44 核 + 64GB + tmux 3.5a（证据 `{SCRATCH}/u8-bench.log`）。
   grok-build 同条件端到端数：**`[未验证]`**（未达 5 轮，不列数字）。
+- **G26 回写（2026-09-30；PTY 45 场景 + bench 锁死；渲染路径端，非完整 App 全链路）**：
+  场景库 24→**45**（`tests/tui/pty/*.yaml` 45 个：tmux 后端 42 跑 + pty-smoke 3 索引；`run-pty-scenes.sh` 42 PASS；快照 `check-tui-snapshots.sh` 42 PASS，逐字节）；
+  新增 21 场景（三组：终端/主题锁 7、stall/teardown/reader/reflow 极端 7、G17/G18/G21/G22/G25 功能面 7）；
+  脏行 sweep 新 bench `tui.DiffInto.dirty-sweep`（1/10/40 脏行同帧，THR 3500µs，80ms 窗 314µs PASS）；
+  本轮 80ms 窗同机数：`viewport-200r 175.59µs` / `viewport-100k 155.92µs` / `stream-append 1.53ms` /
+  `multi-dirty10 53.35µs` / `dirty-sweep 314.21µs` / `ThemeValidate 307.07µs(≤1480/2000)` /
+  t18b 四门全 PASS；20 iters 行；机器指纹 core `297a6fd5`（main 在途，主仓 pin `8d8d9d96` 不变，取数口径见 §4.1b 基座注）+
+  fpc 3.3.1 + 44 核 + 64GB + tmux 3.5a（证据 goal scratch `g26-bench-tui-80ms.log` + `g26-fingerprint.txt`）。
+  完整 App 全链路 grok-build 端到端数：仍**`[未验证]`**（未达 5 轮，不列数字；方法见本节上）。
 
 ## 5. 里程碑顺序（M13 切片）
 

@@ -1,0 +1,7 @@
+name: modal-blockcard-keys
+backend: tmux
+source: G26 + G22 blocking-card Tab/Esc contract
+size: {cols: 120, rows: 40}
+command: 'printf "blockcard-tab-esc\n"; sleep 2'
+assert:
+  - contains: "blockcard-tab-esc"

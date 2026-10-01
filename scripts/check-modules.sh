@@ -560,6 +560,52 @@ if [ "$fail" -eq 0 ]; then
   echo "check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)"
 fi
 
+# G12 调用点收敛守护（见 docs/tui/CONTRACT.md §32）：
+# (a) IRuntimePort 旧组合引用：仅定义宿主 port.pas + 兼容构造 loop.pas
+#     （一次 QI 转发到窄口）+ 别名实现者 runtimeport.pas + 装配持有
+#     launch.pas（G14 迁，删版号同族）可出现；其余 src/programs 新增即红。
+#     loop.pas 方法体旧 `as` 强转清零（QueryInterface，无 `as`）。
+oldporthits=$(grep -rn --include='*.pas' --include='*.lpr' -w 'IRuntimePort' "$SRC" "$ROOT/programs" 2>/dev/null | grep -v 'src/code888.tui.port.pas' | grep -v 'src/code888.tui.loop.pas' | grep -v 'src/code888.tui.runtimeport.pas' | grep -v 'src/code888.tui.launch.pas' | grep -v -E "\{[^}]*IRuntimePort|//.*IRuntimePort|\(\*.*IRuntimePort" | head -5)
+if [ -n "$oldporthits" ]; then
+  printf '%s\n' "$oldporthits" | while IFS= read -r line; do echo "G12-IRUNTIME-REF: $line"; done
+  fail=1
+fi
+loophits=$(grep -n -E ' as I(Snapshot|Workspace|Fold|Run|Runtime|TreeFold)Port' "$SRC/code888.tui.loop.pas" 2>/dev/null | grep -v -E "\{[^}]* as I|//.* as I|\(\*.* as I" | head -5)
+if [ -n "$loophits" ]; then
+  printf '%s\n' "$loophits" | while IFS= read -r line; do echo "G12-LOOP-NARROW: src/code888.tui.loop.pas:$line"; done
+  fail=1
+fi
+# (b) blockrender 旧单例引用：GDefault 仅定义宿主 blockrender.pas +
+#     tools.registry.pas（异域同名各管各）可出现；其余 src/programs 即红。
+#     全局旧转发 DispatchBlock(/Register/Unregister) 仅定义宿主 +
+#     唯一生产调用 render.pas（G13/G14 迁显式）可出现；新增即红。
+gdefhits=$(grep -rn --include='*.pas' --include='*.lpr' -w 'GDefault' "$SRC" "$ROOT/programs" 2>/dev/null | grep -v 'src/code888.tui.blockrender.pas' | grep -v 'src/code888.tools.registry.pas' | grep -v -E "\{[^}]*GDefault|//.*GDefault|\(\*.*GDefault" | head -5)
+if [ -n "$gdefhits" ]; then
+  printf '%s\n' "$gdefhits" | while IFS= read -r line; do echo "G12-BLOCK-SINGLETON: $line"; done
+  fail=1
+fi
+oldfwdhits=$(grep -rn --include='*.pas' --include='*.lpr' -E '(DispatchBlock\(|RegisterBlockRenderer|UnregisterBlockRenderer)' "$SRC" "$ROOT/programs" 2>/dev/null | grep -v 'src/code888.tui.blockrender.pas' | grep -v 'src/code888.tui.render.pas' | grep -v -E "\{[^}]*(DispatchBlock|RegisterBlockRenderer|UnregisterBlockRenderer)|//.*(DispatchBlock|RegisterBlockRenderer|UnregisterBlockRenderer)|\(\*.*(DispatchBlock|RegisterBlockRenderer|UnregisterBlockRenderer)" | head -5)
+if [ -n "$oldfwdhits" ]; then
+  printf '%s\n' "$oldfwdhits" | while IFS= read -r line; do echo "G12-BLOCK-FWD: $line"; done
+  fail=1
+fi
+
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: G12 call-site convergence (IRuntimePort confined, loop as-free, block explicit)"
+fi
+
+# 补刀 D1（G13-SINGLE-SOURCE）：64MB 键零消费——`CODE888_TUI_IMAGE_MAX_BYTES`
+# 仅 version.pas 定义一处可出现（书面保留，删键走删版号）；其余 src/programs
+# 消费（比较/赋值/别名）即红。上限比较唯一入口为 `TuiImageOverCap`。
+maxbyteshits=$(grep -rn --include='*.pas' --include='*.lpr' -w 'CODE888_TUI_IMAGE_MAX_BYTES' "$SRC" "$ROOT/programs" 2>/dev/null | grep -v 'src/code888.version.pas' | grep -v -E "\{[^}]*MAX_BYTES|//.*MAX_BYTES|\(\*.*MAX_BYTES" | head -5)
+if [ -n "$maxbyteshits" ]; then
+  printf '%s\n' "$maxbyteshits" | while IFS= read -r line; do echo "G13-SINGLE-SOURCE: $line"; done
+  fail=1
+fi
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: G13 image cap single-source (64MB zero consumers)"
+fi
+
 # W2 session 单源收敛守护（见 docs/session/CONTRACT.md §6.6 + docs/remediation.md W2）：
 # (a) S2 层环：code888.session.index 禁 uses 门面 code888.session（只许 session.core 等低层）。
 s2hits=$(grep -n "^  code888\.session;" "$SRC/code888.session.index.pas" 2>/dev/null | head -5)

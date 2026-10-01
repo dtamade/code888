@@ -14,8 +14,10 @@ unit code888.tui.statusproc;
  *    全组击杀，含 sh 孙进程）+ Dir(root) + GIT 加固 env
  *  · 决策核注入式（SetRunProc 换假启动）确定性门测；生产=持久消费者线程
  *    （hooks.executor 同款 TChannel + TPlatformThreadRecord 单槽）
- *  · K106 D1 stdin JSON（schema_version=1 + cwd + trigger poll/state，管道写）
+ *  · K106 D1 stdin JSON（schema_version=1 + cwd + trigger state/refresh_interval，管道写）
  *    + D3 BASH_ENV/ENV 移除（Env 过滤后替换，零 core 反哺）
+ *  · G18 脚本契约面（字段表冻结 + 缺字段省略 + 计时/事件触发词 + 失败保留判据；
+ *    超时 10s/64KiB/消毒复用既有执行器面，leaf 两层与 15 内置行为不变）
  *}
 
 interface
@@ -97,14 +99,67 @@ function StatusStripEscapes(const AValue: string): string;
   单行段形态下取首行，其余丢弃——对 grok 保 5 行的有意偏离（立项 §0）。 }
 function StatusFirstLine(const AValue: string): string;
 
-{ D1 stdin JSON 载荷（schema_version=1 + cwd + trigger=poll/state，session_id 可选）。
-  字段 None 时不序列化，保持与 grok 同 schema_version；纯函数可测。 }
+{ D1 stdin JSON 载荷（schema_version=1 + cwd + trigger=state/refresh_interval，session_id 可选）。
+  字段空时不序列化，保持与 grok 同 schema_version；纯函数可测。
+  旧 'poll' 字面仍透传（构建器不校验触发词），生产计时跑见 StatusTriggerForRun。 }
 function BuildStatusPayload(const ACwd, ATrigger: string): string; overload;
 function BuildStatusPayload(const ACwd, ASessionId, ATrigger: string): string; overload;
 
 { D3 env hygiene：过滤 BASH_ENV / ENV（case-sensitive精确匹配），其余原样透传。
   用于 Spawn 前的 EnvironmentVariables 过滤后 Env 替换。 }
 function FilterEnv(const AEnv: TStringArray): TStringArray;
+
+const
+  { G18 脚本契约冻结：grok StatusLineContext 蛇形名，兼容 Claude 式字段名；
+    缺失即省略，永不伪造（见 CONTRACT §37 字段表）。 }
+  kStatusScriptSchemaVersion = 1;
+  kStatusTriggerState = 'state';
+  kStatusTriggerRefresh = 'refresh_interval';
+  kStatusFieldSchemaVersion = 'schema_version';
+  kStatusFieldCwd = 'cwd';
+  kStatusFieldSessionId = 'session_id';
+  kStatusFieldSessionName = 'session_name';
+  kStatusFieldPromptId = 'prompt_id';
+  kStatusFieldTranscriptPath = 'transcript_path';
+  kStatusFieldModel = 'model';
+  kStatusFieldWorkspace = 'workspace';
+  kStatusFieldVersion = 'version';
+  kStatusFieldCost = 'cost';
+  kStatusFieldContextWindow = 'context_window';
+  kStatusFieldEffort = 'effort';
+  kStatusFieldWorktree = 'worktree';
+  kStatusFieldTurn = 'turn';
+  kStatusFieldTrigger = 'trigger';
+
+type
+  { G18 stdin JSON 组装入参：空串=缺失即省略；cwd 恒发（grok 必需）。
+    数值型 cost/context 数仓内无诚实源，本刀只冻名不发数（defer，见 §37）。 }
+  TStatusScriptCtx = record
+    Cwd: string;
+    SessionId: string;
+    SessionName: string;
+    PromptId: string;
+    TranscriptPath: string;
+    Trigger: string;
+    Version: string;
+    ModelId: string;
+    ModelDisplay: string;
+    CurrentDir: string;
+    RepoRoot: string;
+    Branch: string;
+  end;
+
+{ G18 扩展载荷：嵌套 model/workspace 仅当子字段非空才出现；空字段一律省略 }
+function BuildStatusScriptPayload(const ACtx: TStatusScriptCtx): string;
+
+{ G18 触发词：计时跑=refresh_interval，事件跑=state（Pump 两分支唯一源） }
+function StatusTriggerForRun(AIsTimer: Boolean): string;
+
+{ G18 refresh_interval 钳 1..86400（与 launch 装配同单源；缺省 10s 见 version） }
+function ClampStatusRefreshSec(AValue: Integer): Integer;
+
+{ G18 失败保留判据：有展示且 streak<3 即保留（与 AbsorbLocked 同源，见 §37） }
+function StatusShouldKeepLast(AHasDisplay: Boolean; AFailStreak: Integer): Boolean;
 
 type
   { T11 — status leaf 契约：Raw（serde 层装配入参）→ Resolved（纯文本结果）两层书面化。
@@ -282,6 +337,98 @@ begin
   end;
 end;
 
+function BuildStatusScriptPayload(const ACtx: TStatusScriptCtx): string;
+var
+  B: IJsonBuilder;
+  HasModel, HasWs: Boolean;
+begin
+  HasModel := (ACtx.ModelId <> '') or (ACtx.ModelDisplay <> '');
+  HasWs := (ACtx.CurrentDir <> '') or (ACtx.RepoRoot <> '') or (ACtx.Branch <> '');
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key(kStatusFieldSchemaVersion); B.Int(kStatusScriptSchemaVersion);
+  B.Key(kStatusFieldCwd); B.Str(ACtx.Cwd);
+  if ACtx.SessionId <> '' then
+  begin
+    B.Key(kStatusFieldSessionId); B.Str(ACtx.SessionId);
+  end;
+  if ACtx.SessionName <> '' then
+  begin
+    B.Key(kStatusFieldSessionName); B.Str(ACtx.SessionName);
+  end;
+  if ACtx.PromptId <> '' then
+  begin
+    B.Key(kStatusFieldPromptId); B.Str(ACtx.PromptId);
+  end;
+  if ACtx.TranscriptPath <> '' then
+  begin
+    B.Key(kStatusFieldTranscriptPath); B.Str(ACtx.TranscriptPath);
+  end;
+  if HasModel then
+  begin
+    B.Key(kStatusFieldModel); B.BeginObject;
+    if ACtx.ModelId <> '' then
+    begin
+      B.Key('id'); B.Str(ACtx.ModelId);
+    end;
+    if ACtx.ModelDisplay <> '' then
+    begin
+      B.Key('display_name'); B.Str(ACtx.ModelDisplay);
+    end;
+    B.EndObject;
+  end;
+  if HasWs then
+  begin
+    B.Key(kStatusFieldWorkspace); B.BeginObject;
+    if ACtx.CurrentDir <> '' then
+    begin
+      B.Key('current_dir'); B.Str(ACtx.CurrentDir);
+    end;
+    if ACtx.RepoRoot <> '' then
+    begin
+      B.Key('repo_root'); B.Str(ACtx.RepoRoot);
+    end;
+    if ACtx.Branch <> '' then
+    begin
+      B.Key('branch'); B.Str(ACtx.Branch);
+    end;
+    B.EndObject;
+  end;
+  if ACtx.Version <> '' then
+  begin
+    B.Key(kStatusFieldVersion); B.Str(ACtx.Version);
+  end;
+  if ACtx.Trigger <> '' then
+  begin
+    B.Key(kStatusFieldTrigger); B.Str(ACtx.Trigger);
+  end;
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function StatusTriggerForRun(AIsTimer: Boolean): string;
+begin
+  if AIsTimer then
+    Result := kStatusTriggerRefresh
+  else
+    Result := kStatusTriggerState;
+end;
+
+function ClampStatusRefreshSec(AValue: Integer): Integer;
+begin
+  if AValue < CODE888_INTERVAL_MIN_SEC then
+    Result := CODE888_INTERVAL_MIN_SEC
+  else if AValue > CODE888_INTERVAL_MAX_SEC then
+    Result := CODE888_INTERVAL_MAX_SEC
+  else
+    Result := AValue;
+end;
+
+function StatusShouldKeepLast(AHasDisplay: Boolean; AFailStreak: Integer): Boolean;
+begin
+  Result := AHasDisplay and (AFailStreak < kStatusFailPaintAfter);
+end;
+
 function StatusResolve(const ARaw: TStatusRaw; AAvail: Integer): TStatusResolved;
 var
   LBody: string;
@@ -380,7 +527,7 @@ begin
   if FPendErr <> '' then
   begin
     Inc(FFailStreak);
-    if (FFailStreak >= kStatusFailPaintAfter) or (FDisplay = '') then
+    if not StatusShouldKeepLast(FDisplay <> '', FFailStreak) then
     begin
       FDisplay := 'cmd_err=' + FPendErr;
       FDirty := True;
@@ -427,10 +574,7 @@ end;
 procedure TStatusCmdRunner.Configure(const ACmd, ARoot: string;
   AIntervalSec: Integer);
 begin
-  if AIntervalSec < CODE888_INTERVAL_MIN_SEC then
-    AIntervalSec := CODE888_INTERVAL_MIN_SEC
-  else if AIntervalSec > CODE888_INTERVAL_MAX_SEC then
-    AIntervalSec := CODE888_INTERVAL_MAX_SEC;
+  AIntervalSec := ClampStatusRefreshSec(AIntervalSec);
   FMu.Acquire;
   try
     FCmd := ACmd;
@@ -495,7 +639,7 @@ begin
       FWorkerRoot := FRoot;
       FWorkerCols := FCols;
       FWorkerRows := FRows;
-      LTrigger := 'state';
+      LTrigger := StatusTriggerForRun(False);
       LPayload := BuildStatusPayload(FRoot, LTrigger);
       FWorkerPayload := LPayload;
       NeedRun := True;
@@ -507,7 +651,7 @@ begin
       FWorkerRoot := FRoot;
       FWorkerCols := FCols;
       FWorkerRows := FRows;
-      LTrigger := 'poll';
+      LTrigger := StatusTriggerForRun(True);
       LPayload := BuildStatusPayload(FRoot, LTrigger);
       FWorkerPayload := LPayload;
       NeedRun := True;

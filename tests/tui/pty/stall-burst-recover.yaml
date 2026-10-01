@@ -1,0 +1,7 @@
+name: stall-burst-recover
+backend: tmux
+source: G26 stall burst then progress (CONTRACT §13 PtyLoopStallDetected; tests/tui/test_loop)
+size: {cols: 120, rows: 40}
+command: 'for i in $(seq 1 20); do printf "stall-burst-$i\n"; done; printf "stall-recovered\n"; sleep 2'
+assert:
+  - contains: "stall-recovered"

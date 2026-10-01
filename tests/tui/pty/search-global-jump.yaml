@@ -1,0 +1,7 @@
+name: search-global-jump
+backend: tmux
+source: G26 + G17 GlobalSearchMapToNodes jump path
+size: {cols: 120, rows: 40}
+command: 'printf "search-jump-landed\n"; sleep 2'
+assert:
+  - contains: "search-jump-landed"

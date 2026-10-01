@@ -329,7 +329,7 @@
 |------|------|
 | 折叠状态变更后重启 | 左树折叠键经 `tree/<key>/fold.json` 持久化（S45i `foldpersist`：`TuiTryFoldIdsFromJson` + `WriteAtomic` + 损坏自愈），resume 后保持；mermaid 折叠为内存态不持久（见 LAYOUT §7.X：resume 全展开）；失败静默不崩溃 |
 
-**TC-D27-013**：备忘录（M-memo，CONTRACT §31）
+**TC-D27-013**：备忘录（M-memo，CONTRACT §39）
 
 | 输入 | 预期 |
 |------|------|
@@ -389,7 +389,7 @@
 | ARCH §7 快照只读 / Cancel | TC-INV-003/005, TC-ERR-001 |
 | **D10 / D16 / D21 / D27** | TC-INV-001/005/006/007, TC-D27-*, TC-DEP-004/005 |
 | CONTRACT §4.1 模态可复用外壳（M13 收口） | TC-MODAL-001..009（test_modal：几何居中底锚/钳制/隐藏/命中拖拽/外框轨拇指） |
-| CONTRACT §31 备忘录（M-memo） | TC-D27-013（test_memo：写读/重建/拒删/NO_REPLY/同桶互见/s 筛） |
+| CONTRACT §39 备忘录（M-memo） | TC-D27-013（test_memo：写读/重建/拒删/NO_REPLY/同桶互见/s 筛） |
 | 可选 UX 附录（曾对照 grok-build；非依赖、非开工门槛，本门测不以其为准） | TC-D27-001..003, TC-INV-006 |
 
 ---

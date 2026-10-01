@@ -86,6 +86,8 @@ type
     { 跳到第 APos 个根的正文首行；返回派发的 effect 条数。 }
     function JumpToRoot(const AParams: TNavRingParams; APos: Integer;
       out AEffects: array of TTuiEffect): Integer;
+    { D3 单 tick 命中：视口坐标 → tick（-1 未命中；纯面见 session.state）。 }
+    function TickAt(const ANav: TSessionNavRing; AX, AY: Integer): Integer;
   end;
 
 implementation
@@ -178,6 +180,12 @@ begin
     Exit;
   LRow := AParams.FModel.BlockStartRow(LTree^.Nodes[LNode].BlockFirst);
   Result := AParams.FDispatch(TuiMsgScrollToRow(LRow), AEffects);
+end;
+
+function TNavRingCtl.TickAt(const ANav: TSessionNavRing; AX, AY: Integer): Integer;
+begin
+  { D3 单 tick 命中下沉（G14 第一刀：只搬家不改签名；纯面仍在 session.state）。 }
+  Result := SessionNavTickAt(ANav, AX, AY);
 end;
 
 end.

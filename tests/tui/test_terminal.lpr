@@ -256,6 +256,119 @@ begin
   CheckEqual(Int64(0), Int64(System.Length(C)), 'none yields no commands');
 end;
 
+{ G19 探测矩阵 + 降级表：默认关保持 + 显式开细化 + 三通道文本 }
+procedure TestProbeExDegradeMatrix;
+var
+  Ex, ExOn, ExMo: TTermExtProbe;
+  P: TTermProbe;
+  Caps, KittyCaps, TmuxCaps: TTermCaps;
+  D: TTermDegrade;
+begin
+  Ex := TuiTermExtProbeInit;
+  CheckFalse(Ex.Enabled, 'ext probe default off');
+  CheckTrue(TuiTermKeyProtoOf(Ex) = tkpLegacy, 'disabled ext stays legacy');
+  P := TuiTermProbeOf('xterm-256color', 256, '', '');
+  Caps := TuiTermCapsOf(P);
+  CheckTrue(TuiTermCapsKeyProto(Caps, Ex) = tkpLegacy, 'base legacy kept when off');
+  P := TuiTermProbeOf('xterm-kitty', 256, '1', '');
+  KittyCaps := TuiTermCapsOf(P);
+  CheckTrue(TuiTermCapsKeyProto(KittyCaps, Ex) = tkpKitty, 'base kitty kept when off (K14)');
+  ExOn := TuiTermExtProbeEnable(Ex, '', 'xterm-kitty', 'csi-u');
+  CheckTrue(ExOn.Enabled, 'explicit enable turns on');
+  CheckTrue(TuiTermKeyProtoOf(ExOn) = tkpKitty, 'kitty hint refines to kitty');
+  CheckTrue(TuiTermCapsKeyProto(Caps, ExOn) = tkpKitty, 'legacy base refined by kitty hint');
+  ExMo := TuiTermExtProbeEnable(Ex, '', '', 'modifyOtherKeys');
+  CheckTrue(TuiTermKeyProtoOf(ExMo) = tkpModifyOther, 'modifyOther hint refines');
+  D := TuiTermDegradeOf(Caps, Ex);
+  CheckEqual('legacy SS3', D.Key, 'legacy key degrade text');
+  CheckEqual('256 indexed (quantize)', D.Color, '256 color degrade text');
+  CheckEqual('full OSC52/11', D.Osc, 'direct osc degrade text');
+  D := TuiTermDegradeOf(KittyCaps, ExOn);
+  CheckEqual('full kitty CSI-u', D.Key, 'kitty key degrade text');
+  P := TuiTermProbeOf('tmux-256color', 256, '', '/tmp/tmux-1');
+  TmuxCaps := TuiTermCapsOf(P);
+  D := TuiTermDegradeOf(TmuxCaps, Ex);
+  CheckTrue(Pos('limited', D.Osc) > 0, 'tmux osc degrade mentions limited');
+end;
+
+{ G19 doctor 分级 + JSON 机读面：分级 0/1/2 + 稳定键 + 字段 + 转义同源 }
+procedure TestDoctorSeverityJson;
+var
+  Caps: TTermCaps;
+  S: string;
+begin
+  CheckEqual(Int64(0), Int64(TuiTermDoctorSeverity(tdiNone)), 'none severity 0');
+  CheckEqual(Int64(1), Int64(TuiTermDoctorSeverity(tdiTrueColorClamp)), 'clamp severity 1');
+  CheckEqual(Int64(1), Int64(TuiTermDoctorSeverity(tdiMouseMode)), 'mouse severity 1');
+  CheckEqual(Int64(2), Int64(TuiTermDoctorSeverity(tdiTmuxNoDCS)), 'tmux severity 2');
+  CheckEqual(Int64(2), Int64(TuiTermDoctorSeverity(tdiOsc52Blocked)), 'osc52 severity 2');
+  CheckEqual('none', TuiTermDoctorIssueName(tdiNone), 'none key');
+  CheckEqual('tmux-no-dcs', TuiTermDoctorIssueName(tdiTmuxNoDCS), 'tmux key');
+  CheckEqual('truecolor-clamp', TuiTermDoctorIssueName(tdiTrueColorClamp), 'clamp key');
+  CheckEqual('mouse-mode', TuiTermDoctorIssueName(tdiMouseMode), 'mouse key');
+  CheckEqual('osc52-blocked', TuiTermDoctorIssueName(tdiOsc52Blocked), 'osc52 key');
+  Caps.Colors := tclTrueColor;
+  Caps.Keyboard := tkKitty;
+  Caps.Osc := toFull;
+  S := TuiTermDoctorRowText(Caps, False, False);
+  CheckTrue(Pos('ok:', S) = 1, 'direct full row starts ok:');
+  Caps.Colors := tclAnsi16;
+  Caps.Keyboard := tkLegacy;
+  Caps.Osc := toFull;
+  S := TuiTermDoctorRowText(Caps, False, False);
+  CheckTrue(Pos('warn:', S) = 1, 'clamp row starts warn:');
+  Caps.Colors := tclAnsi256;
+  Caps.Keyboard := tkLegacy;
+  Caps.Osc := toLimited;
+  S := TuiTermDoctorRowText(Caps, True, False);
+  CheckTrue(Pos('fail:', S) = 1, 'tmux row starts fail:');
+  Caps.Colors := tclTrueColor;
+  Caps.Keyboard := tkKitty;
+  Caps.Osc := toFull;
+  S := TuiTermDoctorToJson(Caps, False, False);
+  CheckTrue(Pos('"issue":"none"', S) > 0, 'json none issue');
+  CheckTrue(Pos('"severity":0', S) > 0, 'json none severity');
+  CheckTrue(Pos('"fixable":false', S) > 0, 'json none unfixable');
+  CheckTrue(Pos('"commands":[]', S) > 0, 'json none empty commands');
+  CheckTrue(Pos('"colors":"truecolor"', S) > 0, 'json colors token');
+  CheckTrue(Pos('"keyboard":"kitty"', S) > 0, 'json keyboard token');
+  Caps.Colors := tclAnsi256;
+  Caps.Keyboard := tkLegacy;
+  Caps.Osc := toLimited;
+  S := TuiTermDoctorToJson(Caps, True, False);
+  CheckTrue(Pos('"issue":"tmux-no-dcs"', S) > 0, 'json tmux issue');
+  CheckTrue(Pos('"severity":2', S) > 0, 'json tmux severity');
+  CheckTrue(Pos('"fixable":true', S) > 0, 'json tmux fixable');
+  CheckTrue(Pos('allow-passthrough', S) > 0, 'json commands peer text');
+  CheckTrue(Pos('"tmux":true', S) > 0, 'json tmux flag');
+  Caps.Colors := tclAnsi16;
+  Caps.Keyboard := tkLegacy;
+  Caps.Osc := toFull;
+  S := TuiTermDoctorToJson(Caps, False, False);
+  CheckTrue(Pos('terminal-overrides', S) > 0, 'json clamp peer text');
+  CheckTrue(Pos('\"', S) > 0, 'json quotes escaped');
+end;
+
+{ G19 fix 预览 + tmux/ssh 建议文本：对等命令 + 确认句 + 空面 }
+procedure TestFixPreviewHints;
+var
+  S: string;
+begin
+  S := TuiTermDoctorFixPreview(tdiNone);
+  CheckTrue(Pos('nothing to persist', S) > 0, 'none preview no action');
+  S := TuiTermDoctorFixPreview(tdiTmuxNoDCS);
+  CheckTrue(Pos('allow-passthrough', S) > 0, 'preview carries tmux command');
+  CheckTrue(Pos('作者确认', S) > 0, 'preview requires author confirm');
+  CheckTrue(Pos('不写任何文件', S) > 0, 'preview dry-run no file write');
+  CheckTrue(TuiTermDoctorTmuxHint(tdiNone) = '', 'none tmux hint empty');
+  CheckTrue(Pos('allow-passthrough', TuiTermDoctorTmuxHint(tdiTmuxNoDCS)) > 0, 'tmux hint dcs');
+  CheckTrue(Pos('terminal-overrides', TuiTermDoctorTmuxHint(tdiTrueColorClamp)) > 0, 'tmux hint clamp');
+  CheckTrue(Pos('mouse', TuiTermDoctorTmuxHint(tdiMouseMode)) > 0, 'tmux hint mouse');
+  CheckTrue(Pos('set-clipboard', TuiTermDoctorTmuxHint(tdiOsc52Blocked)) > 0, 'tmux hint osc52');
+  CheckTrue(TuiTermDoctorSshWrapHint(False) = '', 'no ssh no hint');
+  CheckTrue(Pos('OSC52', TuiTermDoctorSshWrapHint(True)) > 0, 'ssh hint mentions OSC52');
+end;
+
 { T7 QuantGate 阶段：当前阶段与门语义一致（0=关=原样返回） }
 procedure TestQuantGateStage;
 var
@@ -283,6 +396,9 @@ begin
   Suite.Test('guard leave without enter archives nothing (U6 wiring)', @TestGuardRestoreEmptyWithoutEnter);
   Suite.Test('fix commands peers (U6 wiring)', @TestFixCommandsPeers);
   Suite.Test('fix commands none empty (U6 wiring)', @TestFixCommandsNoneEmpty);
+  Suite.Test('probe-ex-degrade-matrix (G19)', @TestProbeExDegradeMatrix);
+  Suite.Test('doctor-severity-json (G19)', @TestDoctorSeverityJson);
+  Suite.Test('fix-preview-hints (G19)', @TestFixPreviewHints);
   if not Suite.Run then
     Halt(1);
 end.

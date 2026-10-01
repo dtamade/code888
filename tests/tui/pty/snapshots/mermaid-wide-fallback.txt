@@ -1,0 +1,1 @@
+mermaid-too-wide-box

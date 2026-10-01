@@ -6,7 +6,7 @@
 > 范围：只做守护口径落盘，不改 `src/` 语义与物理布局（平铺 `src/*.pas` 不动，unit 名不变）。
 > 61 单元：`modal` 为模态可复用外壳（view 叶，仅 `theme/scroll` + core.tui，无滚动自研）。
 
-## 1. 四子域清单（104 文件全覆盖，2026-10-01 实测含 M-memo 3 单元；分组口径同 §2 守护矩阵）
+## 1. 四子域清单（104 文件全覆盖，2026-10-01 实测含 M-memo 3 单元；101 基线见 G16 2026-09-30 实测；分组口径同 §2 守护矩阵）
 
 - `core(12+2)`：`code888.tui.app`、`app.status`、`app.view`、`loop`、`loop.services`、
   `port`、`facade`、`launch`、`launch.policy`、`runtimeport`、`runtimeport.cells`、`foldpersist`
@@ -16,15 +16,15 @@
   `scroll`、`scrollback.compat`、`scrollback.layout`、`scrollback.mermaid`、
   `scrollback.model`、`scrollback.projection`、`scrollback.types`、`scrollback.viewport`、
   `selection`、`terminal`、`tree`、`tree.nav`、`tree.tokens`（+ `sessiontree.view` 左栏绘制叶，按实现归 view）
-- `session(10+15)`：`session`、`session.clipboard`、`session.composer`、`session.derive`、
+- `session(10+18)`：`session`、`session.clipboard`、`session.composer`、`session.derive`、
   `session.export`、`session.input`、`session.mermaid`、`session.picker`、
-  `session.state`、`session.view`（聚合口）+ `session.clipop/pickerctl/pointerctl/keyroute/stream/tree/review/statusbar/subviews/frame/fold/escarm/navring/memoctl/loop.services直连`（S 切片下沉，聚合内聚）
+  `session.state`、`session.view`（聚合口）+ `session.clipop/pickerctl/pointerctl/keyroute/stream/tree/review/statusbar/subviews/frame/fold/escarm/navring/paste/completion/nodemodal/memoctl/loop.services直连`（S 切片下沉，聚合内聚；G16 补登记 `paste/completion/nodemodal` 三单元，`ls` 实测 101；M-memo 新增 `memoctl`）
 - `session.view(20 二级)`：`seam/frame/coord/geom/hover/sel/anim/confirm/modal/picker/slash/status/subview/image/question/plan/permission/review/panel/fold`（T4 裁决对象，见 `docs/tui/view-ruling.md`；单源委托保留，纯透传壳删除）
 - `session.view.approval` 新增（T4 泛化真源；`question/plan/permission` 各一行转发 + deprecated，REMOVAL_IN 0.2.0；渲染仍走 `view.confirm`）
 - `feature(18+mermaid6)`：`mermaid`、`mermaid.canvas`、`mermaid.draw`、`mermaid.graph`、
   `mermaid.layout`、`mermaid.model`、`mermaid.render`、`syntax`、`complete`、`slash`、
   `motion`、`statusproc`、`theme`、`img`、`link`、`keybinds`、`escape`、`clipimage`（+ `cliptext` 文链伴生，按实现归 feature）
-- 总数：`ls src/code888.tui.* | wc -l` = 99（`wc -l` 合计约 41212 行；最大 `session:2540/runtimeport:1696/app:1361/mermaid.draw:1365/projection:1261/theme:1084`）；基线冻结见 `docs/tui/T0-baseline.md`。
+- 总数：`ls src/code888.tui.* | wc -l` = 101（G16 实测；`wc -l` 合计约 43863 行；最大 `session:2519/runtimeport:1674`）；基线冻结见 `docs/tui/T0-baseline.md`。
 
 归属注：`foldpersist` 为 `port` 底座归 `core-base`；`memo` codec 纯面与
 `memostore` 落盘桥同列归 `core-base`（M-memo 新增，仅依 `port/foldpersist`

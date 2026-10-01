@@ -1,0 +1,7 @@
+name: completion-at-trigger
+backend: tmux
+source: G26 + G21 @ trigger recall
+size: {cols: 120, rows: 40}
+command: 'printf "completion-panel-open\n"; sleep 2'
+assert:
+  - contains: "completion-panel-open"

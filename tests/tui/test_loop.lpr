@@ -2806,6 +2806,95 @@ begin
   end;
 end;
 
+{ G23 通知：OSC 标题消毒 + 序列组装（空即 no-op）+ tmux DCS 透传。
+  锚 codex terminal_title.rs（OSC 0 + BEL 收尾 + 不可信文本消毒 + 240 截断）。 }
+procedure TestLoopNotifyTitleSeq;
+var
+  S: string;
+begin
+  CheckEqual('hi', LoopNotifySanitizeTitle('  hi  '), 'whitespace collapsed');
+  CheckEqual('', LoopNotifySanitizeTitle(#27#7), 'controls-only stripped');
+  CheckEqual('', LoopNotifyTitleSeq('', False), 'empty title no-op');
+  S := LoopNotifyTitleSeq('hi', False);
+  CheckTrue((System.Copy(S, 1, 4) = #27']0;') and
+    (S[System.Length(S)] = #7), 'OSC 0 BEL framed');
+  CheckTrue(Pos('hi', S) > 0, 'title carried');
+  S := LoopNotifyTitleSeq('hi', True);
+  CheckTrue((System.Copy(S, 1, 7) = #27'Ptmux;') and (S[8] = #27),
+    'tmux DCS wrapped');
+end;
+
+{ G23 通知：BEL focus-gated 真值表（grok 未知终端 fail-closed 保守姿态；
+  失焦才响；默认关由调用方显式开，本纯面只判门）。 }
+procedure TestLoopNotifyBelGated;
+begin
+  CheckFalse(LoopNotifyBelGated(False, False), 'disabled never rings');
+  CheckFalse(LoopNotifyBelGated(False, True), 'disabled focused silent');
+  CheckFalse(LoopNotifyBelGated(True, True), 'focused silent');
+  CheckTrue(LoopNotifyBelGated(True, False), 'unfocused rings');
+end;
+
+{ G12 调用点收敛：loop 经四窄口 + 树折叠窄口持有桥，直驱真对象首帧
+  接线（FireInit → 快照注回 + 树键注回 + 只读列表同源三注）。
+  旧 `as` 强转逐个删除后，同一 Fake 经五窄口 QI 仍全链路绿。 }
+procedure TestLoopNarrowPortsWiring;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  Metas: TSessionMetaArray;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  FillLoopSnapWithMsg(Snap, 'narrow1');
+  Fake.PreloadedSnap := Snap;
+  Fake.ServePreloaded := True;
+  Snap := Default(TSessionSnapshot);
+  System.SetLength(Metas, 1);
+  Metas[0] := Default(TSessionMeta);
+  Metas[0].Id := 'narrow1';
+  Metas[0].Title := '窄口会话';
+  Metas[0].MessageCount := 1;
+  Fake.RecentMetas := Metas;
+  System.SetLength(Fake.TreeFoldKeys, 1);
+  Fake.TreeFoldKeys[0] := 'proj';
+  { 具名接口经 GetInterface 直写（`as` 临时终结在过程尾即悬垂，既有教训）。 }
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run narrow QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap narrow QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold narrow QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work narrow QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'treefold narrow QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  RunIf := nil;
+  SnapIf := nil;
+  FoldIf := nil;
+  WorkIf := nil;
+  TreeIf := nil;
+  try
+    Lp.FireInit;
+    CheckEqual(Int64(1), Int64(Fake.ListRecentCalls), 'recent via narrow port');
+    { OnTick 全泵经同组窄口：快照分支落 Status（含 SessionId）。 }
+    FillLoopSnapWithMsg(Snap, 'narrow1');
+    Fake.PreloadedSnap := Snap;
+    Fake.ServePreloaded := True;
+    Snap := Default(TSessionSnapshot);
+    Lp.FireTick;
+    CheckEqual('narrow1', Sess.State.Status.SessionId, 'snap via narrow port');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -2867,6 +2956,9 @@ begin
   T.Test('startup ghost esc swallowed once (U3 wiring)', @TestStartupGhostEscSwallowedOnce);
   T.Test('startup ghost first-key passthrough (U3 wiring)', @TestStartupGhostFirstKeyPassThrough);
   T.Test('startup ghost picker guard (U3 wiring)', @TestStartupGhostPickerGuard);
+  T.Test('narrow ports wiring (G12)', @TestLoopNarrowPortsWiring);
+  T.Test('notify title seq (G23)', @TestLoopNotifyTitleSeq);
+  T.Test('notify bel gated (G23)', @TestLoopNotifyBelGated);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

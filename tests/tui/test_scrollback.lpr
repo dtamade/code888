@@ -16,6 +16,7 @@ uses
   code888.tui.scrollback.model,
   code888.tui.scrollback.types,
   code888.tui.scrollback.projection,
+  code888.tui.scrollback.viewport,
   code888.tui.selection,
   tuitest.pngheader;
 
@@ -594,6 +595,50 @@ begin
   CheckTrue(S.BlockIndex = 0, 'sticky = user block');
   CheckTrue(Pos('user q', S.Text) > 0, 'sticky shows user first line');
   M.Free;
+end;
+
+{ G23 sticky 等价：双模型同快照同行 sticky 确定一致 + 文本即 user 首行
+  （存量 StickyHeader 语义；fold 不参与；anchor_on_fold 见 notify-ruling）。 }
+procedure TestG23StickyEquiv;
+var
+  Snap: TSessionSnapshot;
+  M1, M2: TScrollbackModel;
+  S1, S2: TScrollbackViewLine;
+begin
+  AddTextMsg(Snap, 'u1', mrUser, 'user q');
+  AddTextMsg(Snap, 'a1', mrAssistant, 'row1'#10'row2');
+  M1 := TScrollbackModel.Create(Snap);
+  M2 := TScrollbackModel.Create(Snap);
+  try
+    S1 := M1.StickyHeader(2);
+    S2 := M2.StickyHeader(2);
+    CheckEqual(S1.BlockIndex, S2.BlockIndex, 'sticky deterministic');
+    CheckEqual(S1.Text, S2.Text, 'sticky text deterministic');
+    CheckTrue(S1.BlockIndex = 0, 'sticky = user block');
+    CheckTrue(Pos('user q', S1.Text) > 0, 'sticky first line');
+  finally
+    M1.Free;
+    M2.Free;
+  end;
+end;
+
+{ G23 display 收敛：缺省 tab_width=4/indicator=true/dim=0.5/buttons=false；
+  Tab 展开与可展标记纯面（dim/buttons 消费面 defer，见 notify-ruling）。 }
+procedure TestG23DisplayOpts;
+var
+  O: TScrollbackDisplayOptions;
+begin
+  O := ScrollbackDisplayDefaults;
+  CheckEqual(4, O.TabWidth, 'tab default');
+  CheckTrue(O.ExpandableIndicator, 'indicator default');
+  CheckTrue((O.DimAccent > 0.49) and (O.DimAccent < 0.51), 'dim default');
+  CheckTrue(not O.SelectionButtons, 'buttons default off');
+  CheckEqual('a    b', ScrollbackExpandTabs('a'#9'b', 4), 'tab expands');
+  CheckEqual('a'#9'b', ScrollbackExpandTabs('a'#9'b', 0), 'tab passthrough');
+  CheckEqual('', ScrollbackExpandableMark(False, True, False, O),
+    'not foldable');
+  CheckTrue(ScrollbackExpandableMark(True, True, False, O) <> '',
+    'collapsed marks');
 end;
 
 { 刀 24 mermaid 围栏投影：闭合围栏 → art 行替换 + blhNoWrap（窄宽不折）；
@@ -1310,6 +1355,8 @@ begin
   T.Test('fold tool result (M13 S12)', @TestFoldToolResult);
   T.Test('fold group (M13 S12)', @TestFoldGroup);
   T.Test('sticky header (M13 S12)', @TestSticky);
+  T.Test('sticky equiv deterministic (G23)', @TestG23StickyEquiv);
+  T.Test('display opts defaults (G23)', @TestG23DisplayOpts);
   T.Test('flow decoration (M13 S14b)', @TestFlowDecoration);
   T.Test('mermaid projection (K24)', @TestMermaidProjection);
   T.Test('mermaid affordance hit (K37)', @TestMermaidAffordanceHit);

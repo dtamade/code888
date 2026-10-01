@@ -60,6 +60,7 @@ uses
   code888.tui.session.view.plan,
   code888.tui.session.view.question,
   code888.tui.session.view.approval,
+  code888.tui.session.statusbar,
   code888.tui.statusproc,
   code888.tui.review,
   code888.tui.filepane,
@@ -5635,6 +5636,16 @@ begin
   CheckEqual(3, SessionRetryDecayS(3000, 101.0, 100.0), 'clock regression guarded');
 end;
 
+{ G23 turn 进度：纯文本（非活跃即空；秒截断；默认状态行不自动拼接，
+  显式开，故此处只直测纯面）。 }
+procedure TestG23TurnProgress;
+begin
+  CheckEqual('', SessionTurnProgressText(False, 12.0), 'idle empty');
+  CheckEqual('', SessionTurnProgressText(True, -1.0), 'negative clamped empty');
+  CheckEqual('working 0s', SessionTurnProgressText(True, 0.2), 'zero sec');
+  CheckEqual('working 12s', SessionTurnProgressText(True, 12.7), 'truncated');
+end;
+
 { K84：picker 重命名——Ctrl+R 进子模态（编辑器预填当前题）→ 编辑 →
   Enter 提交回调收 (Id, 新题) 且列表即时刷新；Esc 取消；失败瞬态提示
   保持模式。opencode DialogSessionRename 锚（预填+confirm/cancel） }
@@ -7740,6 +7751,107 @@ begin
   end;
 end;
 
+{ G17：hits→树节点映射纯函数——范围过滤保序，nil/空/越界/负数/零计数即空 }
+procedure TestGlobalSearchMapToNodes;
+var
+  Hits, Mapped: TGlobalSearchHits;
+begin
+  System.SetLength(Hits, 5);
+  Hits[0] := 0; Hits[1] := 2; Hits[2] := 9999; Hits[3] := -1; Hits[4] := 4;
+  Mapped := GlobalSearchMapToNodes(Hits, 5);
+  CheckEqual(3, System.Length(Mapped), 'mapped keeps 3 in-range');
+  CheckEqual(0, Mapped[0], 'mapped[0]');
+  CheckEqual(2, Mapped[1], 'mapped[1]');
+  CheckEqual(4, Mapped[2], 'mapped[2]');
+  Hits := nil;
+  Mapped := GlobalSearchMapToNodes(Hits, 5);
+  CheckEqual(0, System.Length(Mapped), 'nil maps empty');
+  System.SetLength(Hits, 2);
+  Hits[0] := 0; Hits[1] := 1;
+  Mapped := GlobalSearchMapToNodes(Hits, 0);
+  CheckEqual(0, System.Length(Mapped), 'zero nodes maps empty');
+  Mapped := GlobalSearchMapToNodes(Hits, -3);
+  CheckEqual(0, System.Length(Mapped), 'negative count maps empty');
+end;
+
+{ G17：范围外显式无结果态——映射空时 PhaseTextMapped 显式（非静默），Jump 仍零 effect 不滚动 }
+procedure TestGlobalSearchMappedNoResult;
+var
+  S: TGlobalSearchState;
+  Ids: array of Integer;
+  T: string;
+  Ctl: TNodeModalCtl;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  S := GlobalSearchInit;
+  GlobalSearchSetQuery(S, 'build');
+  System.SetLength(Ids, 2);
+  Ids[0] := 9999; Ids[1] := 10000;
+  GlobalSearchDone(S, Ids);
+  T := GlobalSearchPhaseTextMapped(S, 5);
+  CheckTrue(Pos('视图外', T) > 0, 'out-of-range shows explicit');
+  CheckTrue(Pos('2 个匹配', T) > 0, 'explicit keeps count');
+  System.SetLength(Ids, 2);
+  Ids[0] := 1; Ids[1] := 3;
+  GlobalSearchDone(S, Ids);
+  T := GlobalSearchPhaseTextMapped(S, 5);
+  CheckEqual('2 个匹配', T, 'in-range delegates to count');
+  { Jump 侧：树外命中仍零 effect（非静默由展示面承担，见上） }
+  Ctl := TNodeModalCtl.Create(nil, nil, nil, nil,
+    TuiThemeBuild(ttGrokNight), nil, nil, nil, nil, nil, nil, nil, nil, nil);
+  try
+    System.SetLength(Ids, 1);
+    Ids[0] := 9999;
+    Ctl.GlobalSearchFinish(Ids);
+    Fx[0].Kind := efNone;
+    Ctl.GlobalSearchJumpToSel(Fx);
+    CheckTrue(Fx[0].Kind = efNone, 'out-of-range jumps no scroll');
+    CheckTrue(Pos('视图外', GlobalSearchPhaseTextMapped(Ctl.GlobalSearchState, 5)) > 0,
+      'ctl out-of-range explicit');
+  finally
+    Ctl.Free;
+  end;
+end;
+
+{ G17：命中跳转经映射+ModalJumpRow 同源——回退域内命中仍滚动（纯状态零 effect 断 View） }
+procedure TestGlobalSearchMappedJump;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('g'), [kmCtrl]).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  Sess.AdvanceScrollStream(1.0);
+  CheckTrue(Sess.State.View.Mode = smFixed, 'mapped jump leaves follow');
+  Sess.Free;
+  B.Free;
+end;
+
+{ 补刀 B-D1：部分命中落视图外时 Enter 目标 == 高亮项（所见即所跳；
+  高亮项越界即 -1 不跳，绝不钳到其他节点）。纯函数级，直接驱动
+  GlobalSearchJumpNode（JumpToSel 同源调用）。 }
+procedure TestGlobalSearchJumpPartialOut;
+var
+  Hits: TGlobalSearchHits;
+begin
+  System.SetLength(Hits, 2);
+  Hits[0] := 1; Hits[1] := 9999;
+  CheckEqual(1, GlobalSearchJumpNode(Hits, 0, 5), 'highlight in-range jumps itself');
+  CheckEqual(-1, GlobalSearchJumpNode(Hits, 1, 5), 'highlight out-of-range no jump');
+  CheckEqual(-1, GlobalSearchJumpNode(Hits, 2, 5), 'sel past end no jump');
+  CheckEqual(-1, GlobalSearchJumpNode(Hits, -1, 5), 'negative sel no jump');
+  CheckEqual(-1, GlobalSearchJumpNode(Hits, 0, 0), 'zero nodes no jump');
+  CheckEqual(-1, GlobalSearchJumpNode(nil, 0, 5), 'nil hits no jump');
+end;
+
 { U1 生产闭环 a：session.ApplyEvent 送 Ctrl+G → Open+即时 Run（树派生回退召回）。 }
 procedure TestGlobalSearchKeyRouteCtrlG;
 var
@@ -8581,6 +8693,7 @@ begin
   T.Test('retry note status line (K83)', @TestK83RetryNoteStatusLine);
   T.Test('preview countdown (K88)', @TestK88PreviewCountdown);
   T.Test('decay delegates single source (K2.4b)', @TestK24bDecayDelegatesSingleSource);
+  T.Test('turn progress text (G23)', @TestG23TurnProgress);
   T.Test('picker rename modal (K84)', @TestK84PickerRename);
   T.Test('picker move modal (K93)', @TestK93PickerMoveModal);
   T.Test('copy hint cap exceeded (K50)', @TestCopyHintCapExceeded);
@@ -8633,6 +8746,10 @@ begin
   T.Test('global-search-run-fallback (U1)', @TestGlobalSearchRunFallback);
   T.Test('global-search-run-empty-noop (U1)', @TestGlobalSearchRunEmptyNoop);
   T.Test('global-search-jump-noop (U1)', @TestGlobalSearchJumpNoop);
+  T.Test('global-search-map-to-nodes (G17)', @TestGlobalSearchMapToNodes);
+  T.Test('global-search-mapped-no-result (G17)', @TestGlobalSearchMappedNoResult);
+  T.Test('global-search-mapped-jump (G17)', @TestGlobalSearchMappedJump);
+  T.Test('global-search-jump-partial-out (B-D1)', @TestGlobalSearchJumpPartialOut);
   T.Test('global-search-keyroute-ctrlg (U1)', @TestGlobalSearchKeyRouteCtrlG);
   T.Test('global-search-keyroute-move-jump (U1)', @TestGlobalSearchKeyRouteMoveJump);
   T.Test('global-search-keyroute-render (U1)', @TestGlobalSearchKeyRouteRender);

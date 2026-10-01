@@ -94,11 +94,25 @@ type
 
   end;
 
+{ G12 零分配探针（只读）：本进程累计创建的控制器数。模态键路复用单例后，
+  首个暖机之后重复调用 Modal* 不得再增长（门测 test_modal 零分配项直驱）。 }
+function TuiScrollCtrlCreationsForTest: Integer;
+
 implementation
+
+{ G12 创建计数（单调，只增；TUI 单线程，调用方暖机后取差值断言零新增）。 }
+var
+  GScrollCtrlCreations: Integer = 0;
+
+function TuiScrollCtrlCreationsForTest: Integer;
+begin
+  Result := GScrollCtrlCreations;
+end;
 
 constructor TuiScrollCtrl.Create;
 begin
   inherited Create;
+  Inc(GScrollCtrlCreations);
   FBar := TScrollbar.New;
 end;
 

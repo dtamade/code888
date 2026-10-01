@@ -112,7 +112,6 @@ uses
   code888.tui.session.export,
   code888.tui.session.picker,
   code888.version,
-  code888.tui.session.view.anim,
   code888.tui.session.view.coord,
   code888.tui.session.view.fold,
   code888.tui.session.view.frame,
@@ -120,8 +119,7 @@ uses
     `code888.tui.session.frame` 而在本类零引用（`tools/dead_uses.py`
     实测 0/7 与 0/17 命中），故摘除——留着的 `uses` 死条目会让下一次
     「这单元到底依赖谁」只能靠人肉读。 }
-  code888.tui.session.view.seam,
-  code888.tui.session.view.slash;
+  code888.tui.session.view.seam;
 
 { 会话窄口别名（TSession* 经 view facet 转出口；与叶单元直引同 underlying
   类型，兼容；瘦身未走藏 uses 路线，字段改名保留减少 churn）。 }
@@ -1168,7 +1166,7 @@ end;
 
 function TuiSession.StreamTailActive: Boolean;
 begin
-  Result := SessionStreamTailActive(FStream);
+  Result := FStreamCtl.IsActive(FStream);
 end;
 
 function TuiSession.ScrollbackBlockCount: Integer;
@@ -2646,7 +2644,7 @@ end;
   判定单源见 session.state（TickAt 纯面，内聚可见门 + 换算）。 }
 function TuiSession.CircleTickAt(AX, AY: Integer): Integer;
 begin
-  Result := SessionNavTickAt(FNav, AX, AY);
+  Result := FNavRingCtl.TickAt(FNav, AX, AY);
 end;
 
 { D3：绝对跳根（NavigateRoot 同形：钳制 + BlockStartRow + 如实 effect 数；
@@ -2689,7 +2687,7 @@ end;
 { 动画帧号：秒 × 帧率（AppLoop OnTick 以秒注入时钟；t17b 经 view 转接面，不直调 motion） }
 function TuiSession.AnimFrame: QWord;
 begin
-  Result := SessionViewAnimFrame(FClock.NowSec);
+  Result := FFrameCtl.AnimFrame(FClock);
 end;
 
 { 时长直调 app 级 TuiFormatDuration（timer 同源，零拷贝值语义） }
@@ -2795,16 +2793,15 @@ end;
 procedure TuiSession.RenderSlashOverlay(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
-  { 整块单源见 session.view（SlashOverlayRender 纯编排；与旧内联逐字节一致）。 }
-  SessionViewSlashOverlayRender(ABuf, ALayout, FState.Slash.Filter,
+  { 整块单源仍在 view.slash（经 frame.SlashOverlay 转发；与旧内联逐字节一致）。 }
+  FFrameCtl.SlashOverlay(ABuf, ALayout, FState.Slash.Filter,
     FState.Slash.Sel, FTheme);
 end;
 
 procedure TuiSession.RenderSlashMenu(ABuf: TBuffer; const ALayout: TSessionLayout);
 begin
-  { 整块单源见 session.view（SlashMenuRender 纯编排；与旧内联逐字节一致；
-    窄档回退覆盖层内聚其中）。 }
-  SessionViewSlashMenuRender(ABuf, ALayout, FState.Composer.SlashMode,
+  { 整块单源仍在 view.slash（经 frame.SlashMenu 转发；窄档回退覆盖层内聚其中）。 }
+  FFrameCtl.SlashMenu(ABuf, ALayout, FState.Composer.SlashMode,
     FState.Slash.Filter, FState.Slash.Sel, FTheme);
 end;
 

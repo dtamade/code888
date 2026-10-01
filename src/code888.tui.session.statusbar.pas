@@ -106,9 +106,14 @@ type
     FEscHint: TEscHintFn;
   end;
 
+{ G23 turn 进度纯文本（事件触发面：turn 起止沿由调用方显式开后组装，
+  非每帧；非活跃/负窗即空；秒截断；默认状态行不自动拼接）。 }
+function SessionTurnProgressText(AActive: Boolean; AElapsedSec: Double): string;
+
 implementation
 
 uses
+  nextpas.core.text.conv,
   nextpas.core.tui.base,
   nextpas.core.tui.style;
 
@@ -235,6 +240,19 @@ begin
   LView.CopyHintUntil := LUntil;
   LView.NowSec := PClock^.NowSec;
   Result := SessionStatusPreviewText(FState^.StatusLine.Mode, LView);
+end;
+
+function SessionTurnProgressText(AActive: Boolean; AElapsedSec: Double): string;
+var
+  LSec: Int64;
+begin
+  Result := '';
+  if not AActive then
+    Exit;
+  if AElapsedSec < 0 then
+    Exit;
+  LSec := Trunc(AElapsedSec);
+  Result := 'working ' + IntToStr(LSec) + 's';
 end;
 
 procedure TStatusBarCtl.RenderLine(ABuf: TBuffer;
