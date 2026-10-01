@@ -442,6 +442,11 @@ def main() -> int:
         # "print(i)/quit" 路径 token → 列不存在的目录 → ENotFoundError 崩
         # 或被当普通消息提交、永不退出（旧 run_tui 无崩溃检测还静默吞掉）。
         # 修正：先 Enter 提交粘贴内容（进消息区），再在空 composer 上 /quit。
+        # 余量（2026-10-01 实抓）：Enter→/quit 间隔 2.0s 在共享高负载机
+        # （loadavg 18-30，单键帧排空约 1-2s，见 8.4b/8.6b 注释）下偶发
+        # composer 未落定 → /quit 被当聊天提交吞掉 → 终屏断言 flaky 红；
+        # 与产品语义无关（孤立复现粘贴链全绿 + 终屏含文本 + exit 0）。
+        # 取 8.4b/8.6b 同口径 3.5s 余量（Enter 后 2.5s→/quit 6.0s）。
         temp_home79 = tempfile.mkdtemp(prefix="code888-smoke79-")
         print("PHASE round7.9", flush=True)
         paste_payload = "for i in range(3):\n    print(i)"
@@ -450,7 +455,7 @@ def main() -> int:
             [
                 (1.5, b"\x1b[200~" + paste_payload.encode() + b"\x1b[201~"),
                 (2.5, b"\n"),            # 提交粘贴内容 → 消息区
-                (4.5, b"/quit\n"),
+                (6.0, b"/quit\n"),
             ],
         )
         s79 = "\n".join(render_screen(d79))

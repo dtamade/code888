@@ -318,6 +318,12 @@ type
     { SESSION-TREE：最近一帧主列左缘（左树在场 = 32，否则 0）。消息绘制
       起点与鼠标命中都以此为基准——树带内的点击不命中消息文本。 }
     FMainX: Integer;
+    { L5 宽高分流：上一帧整屏尺寸（TuiSizeClassChanged 判据输入；0 = 首帧，
+      首帧按宽高皆变处理；仅变高不重钉锚点、不重排 wrap）。 }
+    FLastFrameW, FLastFrameH: Integer;
+    { L4 抽屉旧盒（关闭后擦除一次：视口只重绘内容行，从未绘制的行上
+      抽屉像素会残留；擦除样式取主题底色，不碰布局）。 }
+    FDrawerErase: TRect;
     { S33 输入框自动补全装配单源见 complete 切面（TSessionCompletionBox
       值语义；session 私有交互态，不入 reducer；目录条目由桥注入）。 }
     { S45g 自动补全整块已下沉 `code888.tui.session.completion`
@@ -464,6 +470,8 @@ type
       out AGroups: TSessionSlashGroupArray; out ASelIdx: Integer);
     procedure RenderSlashMenu(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RenderSlashOverlay(ABuf: TBuffer; const ALayout: TSessionLayout);
+    { L4 窄屏抽屉覆盖层（dim + ModalGeom 左钉盒 + 树内容复用；布局不动） }
+    procedure RenderDrawer(ABuf: TBuffer; const ALayout: TSessionLayout);
     { S26 picker 小写列缓存重建（FPicker.Metas 全量变更后调用；等长同步） }
     procedure RebuildPickerLowerCache;
   public
@@ -738,6 +746,8 @@ type
     procedure RestoreTreeFold(const AKeys: TuiFoldIdArray);
     { 左树可视判定（布局宽够且未被三列挤压掉；键路与渲染同判据） }
     function TreeVisible: Boolean;
+    { L4 抽屉开关探针（瞬态，不进 reducer；门测断言开/关） }
+    function DrawerIsOpen: Boolean;
     { Wave 4 刀 13：变更复核 overlay（/review 开；y/s/n/Esc + j/k/space；
       恢复经 OnReviewRestore 钩子（桥侧 reverse-patch 落盘），失败行内消息驻留） }
     procedure OpenReviewDiff;
@@ -1855,6 +1865,11 @@ begin
   Result := FTreeCtl.Visible;
 end;
 
+function TuiSession.DrawerIsOpen: Boolean;
+begin
+  Result := FTreeCtl.DrawerOpen;
+end;
+
 function TuiSession.TreeCursorProject: Integer;
 begin
   Result := FTreeCtl.CursorProject;
@@ -2841,6 +2856,32 @@ begin
   RenderComposer(ABuf, ALayout);
 end;
 
+procedure TuiSession.RenderDrawer(ABuf: TBuffer; const ALayout: TSessionLayout);
+var
+  LG: TModalGeom;
+  LInner: TRect;
+begin
+  { L4 窄屏抽屉：dim 覆盖 + ModalGeom 左钉盒 + 树内容复用。TTuiLayout 是
+    record 值语义，本方法只写 cell、不动布局（never-squeeze 的结构保证，
+    门测断言前后 Scrollback 等值）；宽屏走内联树，本分支不可达（Render
+    已自动关抽屉）。盒几何与 Recent/补全浮层同形（ModalGeom 单源）。
+    dim 先盖整块主列（盒区随后由盒边框/树内容/底栏全画覆盖，盒绘制恒新鲜）；
+    关闭擦除：旧盒区回底色一次（视口只重绘内容行，盒区超出内容行的像素
+    不会被视口/工作台/导航环重绘），不碰布局，像素级自愈。 }
+  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y,
+    kTreeW + 2, ALayout.Scrollback.Height, FTreeCtl.DrawerTotal);
+  LG.X := ALayout.Scrollback.X;
+  { dim 先盖整块主列（盒区随后由盒边框/树内容/底栏全画覆盖；盒绘制无
+    RowTextEquals 跳过，恒新鲜，无需先清）。 }
+  ABuf.FillRect(ALayout.Scrollback, ' ', StyleFgBg(FTheme.Dim, FTheme.Bg));
+  ModalRenderBox(ABuf, LG, ' 会话 ', FTheme);
+  LInner := TRect.Make(LG.X + 1, LG.Y + 3, LG.ContentW, LG.ViewH);
+  FTreeCtl.RenderDrawerContent(ABuf, LInner);
+  ModalRenderFooter(ABuf, LG, ' Enter=恢复 Esc=关闭 ', True, FTheme);
+  FDrawerErase := TRect.Make(LG.X, LG.Y, LG.BoxW, LG.BoxH);
+end;
+
 procedure TuiSession.FrameOverlaysCb(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
@@ -2848,10 +2889,26 @@ begin
     RenderModal(ABuf, ALayout)
   else if FState.Recent.Open then
     RenderRecentPicker(ABuf, ALayout)
-  else if FCompletionCtl.IsOpen then
-    RenderCompletion(ABuf, ALayout)
+  else if FTreeCtl.DrawerOpen then
+    RenderDrawer(ABuf, ALayout)
   else
-    RenderSlashMenu(ABuf, ALayout);
+  begin
+    { 抽屉关闭擦除（两步，先擦后画）：盒区先回底色，再画 slash/补全浮层。
+      视口内容行由视口重绘；视口段按 FCacheText 缓存跳过“文本未变”的行——
+      但盒内旧字不是视口文本（dim 底/旧盒），缓存键仍是消息文本故会正常重画。
+      先擦除保证盒区干净（盒区超出内容行的像素视口段不画），浮层随后正常画。
+      收敛说明：关后首帧视口段可能按文本缓存跳过重画（抽屉帧的缓存行号键
+      未推进），生产 loop 逐帧 Render 下至多一帧即收敛；门测显式 Render 两次。 }
+    if (FDrawerErase.Width > 0) and (FDrawerErase.Height > 0) then
+    begin
+      ABuf.FillRect(FDrawerErase, ' ', StyleBg(FTheme.Bg));
+      FDrawerErase := Default(TRect);
+    end;
+    if FCompletionCtl.IsOpen then
+      RenderCompletion(ABuf, ALayout)
+    else
+      RenderSlashMenu(ABuf, ALayout);
+  end;
   FSubviewCtl.RenderSubview(ABuf, ALayout);
   if FConfirm.Open then
     RenderConfirmBox(ABuf, ALayout);
@@ -2863,9 +2920,22 @@ begin
 end;
 
 procedure TuiSession.Render(ABuf: TBuffer);
+var
+  LWChanged, LHChanged: Boolean;
 begin
   { 帧装配单源见 session.view（FrameRender 纯装配；布局+落账+段顺序，
-    段绘制经六回调注入：nav/viewport/tree/scroll/panels/overlays）。 }
+    段绘制经六回调注入：nav/viewport/tree/scroll/panels/overlays）。
+    L5 宽高分流判据（TuiSizeClassChanged，布局层纯函数）：变宽作废跟随余量
+    即 repin（SessionFollowInvalidate 只清 Slack，滞留/世代保持，下帧重收敛）；
+    wrap 重算不由本分支触发——每帧无条件调 SetWrapWidth，其内部同宽早退
+    （scrollback.model 幂等），变宽才 RecomputeTotal + 世代递增，仅变高保持
+    偏移不重排。 }
+  TuiSizeClassChanged(FLastFrameW, ABuf.Width, FLastFrameH, ABuf.Height,
+    LWChanged, LHChanged);
+  if LWChanged then
+    SessionFollowInvalidate(FFollow);
+  FLastFrameW := ABuf.Width;
+  FLastFrameH := ABuf.Height;
   SessionViewFrameRender(ABuf, ABuf.Width, ABuf.Height, FState.PanelsVisible,
     True, FEditor.LineCount, FViewport, FPointerCtl.ScrollStateP^, FModel,
     FRenderer, FUnseen,

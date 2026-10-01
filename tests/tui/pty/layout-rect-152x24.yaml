@@ -1,0 +1,7 @@
+name: layout-rect-152x24-triple
+backend: tmux
+source: L2 布局 rect 回归（152x24 三列挤压档；真帧探针 layout_rect_probe 驱动 shipped TuiLayoutTree，树 32 + 主列 84 + 右栏 35，与 test_layout 预算装配 pin 同源）
+size: {cols: 152, rows: 24}
+command: 'build/bin/layout_rect_probe 152 24; sleep 1'
+assert:
+  - contains: "layout-rect W=152 H=24 tree=0,32 main=32,84 side=117,35"

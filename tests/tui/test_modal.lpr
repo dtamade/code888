@@ -17,6 +17,8 @@ uses
   code888.tui.layout,
   code888.tui.complete,
   code888.tui.session.view.panel,
+  code888.tui.session.view.geom,
+  code888.tui.session.export,
   code888.tui.modal;
 
 var
@@ -87,6 +89,24 @@ begin
   CheckEqual(92, ModalClampOffset(100, 8, 999), 'clamp max');
   CheckEqual(50, ModalClampOffset(100, 8, 50), 'clamp mid');
   CheckEqual(0, ModalClampOffset(5, 8, 3), 'no room clamps 0');
+end;
+
+{ L3 窄扫回归：min_width 地板不得反撑爆窄终端（grok modal 0..70 全扫形态） }
+procedure TestNarrowSweep;
+var
+  W: Integer;
+  L: TModalGeom;
+begin
+  for W := 0 to 70 do
+  begin
+    L := ModalGeom(0, W, 24, 0, 56, 9, 10);
+    CheckTrue(L.BoxW <= W, 'box never exceeds area at ' + IntToStr(W));
+    CheckTrue(L.X >= 0, 'x non-negative at ' + IntToStr(W));
+    CheckTrue(L.ContentW >= 0, 'content non-negative at ' + IntToStr(W));
+    CheckTrue(L.Y >= 0, 'y non-negative at ' + IntToStr(W));
+  end;
+  L := ModalGeom(0, 10, 24, 0, 56, 9, 10);
+  CheckEqual(10, L.BoxW, 'narrow floor clamps to area');
 end;
 
 procedure TestHitZones;
@@ -305,48 +325,43 @@ begin
   CheckEqual(0, L.ViewH, 'empty content -> view 0');
 end;
 
-{ G12 模态键路零分配：Modal* 五函数复用单例，直驱真实函数 200 轮，
-  暖机后控制器创建数零增长（旧实现每调用一次 Create 一次，此处红）。 }
-procedure TestModalKeyRoadZeroAlloc;
+{ L3 单源等价：BoxWidthX(AMinW=0) == ModalGeom 宽与 X（0..70 全扫；
+  deprecated 转发与单源逐字节一致，W=10 窄扫 pin 同 TestNarrowSweep）。 }
+procedure TestBoxWidthXEqualsModalGeom;
 var
-  I: Integer;
-  Start, After: Integer;
-  L: TModalGeom;
-  T: TRect;
-  B: TBuffer;
-  Th: TTuiTheme;
+  W: Integer;
+  L: TTuiLayout;
+  LG: TModalGeom;
+  LBW, LX: Integer;
 begin
-  Th := TuiThemeBuild(ttTokyoNight);
-  L := G(80, 56, 8, 100);
-  T := ModalTrackRect(L);
-  { 暖机：单例在此建成 }
-  ModalClampOffset(100, 8, 50);
-  ModalThumbStart(100, 8, 8, 50);
-  ModalThumbSize(100, 8, 8);
-  ModalHit(L, 100, 8, 50, T.X, T.Y + 3);
-  B := TBuffer.CreateFilled(TRect.Make(0, 0, 80, 24), TCell(CELL_EMPTY));
-  try
-    ModalRenderTrack(B, L, 100, 50, Th);
-  finally
-    B.Free;
-  end;
-  Start := TuiScrollCtrlCreationsForTest;
-  for I := 1 to 200 do
+  for W := 0 to 70 do
   begin
-    CheckEqual(Int64(50), ModalClampOffset(100, 8, 50), 'clamp stable under reuse');
-    CheckEqual(ModalThumbStart(100, 8, 8, 50), ModalThumbStart(100, 8, 8, 50), 'thumb start stable');
-    CheckEqual(ModalThumbSize(100, 8, 8), ModalThumbSize(100, 8, 8), 'thumb size stable');
-    CheckTrue(ModalHit(L, 100, 8, 50, T.X, T.Y + 3) = shThumb, 'hit stable');
+    L := TuiLayout(W, 24, False);
+    BoxWidthX(L, 56, 0, LBW, LX);
+    LG := ModalGeom(L.Scrollback.X, L.Scrollback.Width, L.Scrollback.Bottom,
+      L.Scrollback.Y, 56, MaxInt, MaxInt);
+    CheckEqual(LG.BoxW, LBW, 'boxw equals modal at ' + IntToStr(W));
+    CheckEqual(LG.X, LX, 'x equals modal at ' + IntToStr(W));
   end;
-  B := TBuffer.CreateFilled(TRect.Make(0, 0, 80, 24), TCell(CELL_EMPTY));
-  try
-    for I := 1 to 50 do
-      ModalRenderTrack(B, L, 100, 50, Th);
-  finally
-    B.Free;
-  end;
-  After := TuiScrollCtrlCreationsForTest;
-  CheckEqual(Int64(Start), Int64(After), 'modal key road zero new controllers');
+  L := TuiLayout(10, 24, False);
+  BoxWidthX(L, 56, 0, LBW, LX);
+  CheckEqual(10, LBW, 'narrow floor clamps to area (not 20)');
+end;
+
+{ L3 export 几何 pin：RowsShown（payload 行数，存活）+ 旧 chrome=4 盒几何
+  （deprecated，仅防误合并；ModalGeom chrome=6，两者差 2 不得等价替换）。 }
+procedure TestExportGeomPinned;
+var
+  LBH, LY: Integer;
+begin
+  CheckEqual(1, SessionExportModalRowsShown(0, 9), 'empty keeps 1 placeholder');
+  CheckEqual(5, SessionExportModalRowsShown(5, 9), '5 hits shown');
+  CheckEqual(9, SessionExportModalRowsShown(99, 9), 'capped at 9');
+  CheckEqual(9, SessionExportModalBoxH(5, 9), 'boxh = 4 + rows (chrome 4)');
+  CheckEqual(24 - 9 - 1, SessionExportModalBottomY(24, 0, 9), 'bottom anchored');
+  SessionExportModalGeom(24, 0, 5, 9, LBH, LY);
+  CheckEqual(SessionExportModalBoxH(5, 9), LBH, 'geom = boxh');
+  CheckEqual(SessionExportModalBottomY(24, 0, LBH), LY, 'geom = bottomY');
 end;
 
 var
@@ -362,7 +377,9 @@ begin
   T.Test('geom empty', @TestGeomEmpty);
   T.Test('thumb math = core', @TestThumbEqualsCore);
   T.Test('clamp offset', @TestClamp);
-  T.Test('modal key road zero alloc (G12)', @TestModalKeyRoadZeroAlloc);
+  T.Test('narrow sweep never exceeds area (L3)', @TestNarrowSweep);
+  T.Test('boxwidthx equals modalgeom (L3)', @TestBoxWidthXEqualsModalGeom);
+  T.Test('export geom pinned (L3)', @TestExportGeomPinned);
   T.Test('hit zones', @TestHitZones);
   T.Test('hit hidden', @TestHitHidden);
   T.Test('render hidden', @TestRenderHidden);

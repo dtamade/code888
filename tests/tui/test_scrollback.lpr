@@ -18,6 +18,7 @@ uses
   code888.tui.scrollback.projection,
   code888.tui.scrollback.viewport,
   code888.tui.selection,
+  code888.tui.layout,
   tuitest.pngheader;
 
 var
@@ -1176,6 +1177,31 @@ begin
   end;
 end;
 
+{ L5 宽高分流结构锁：仅变高 → TuiSizeClassChanged 判宽未变 → 调用方跳过
+  SetWrapWidth → 行数不动（宽变才重排）。驱动 shipped 判据 + 模型行数。 }
+procedure TestHeightOnlyKeepsWrap;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  LW, LH: Boolean;
+begin
+  AddTextMsg(Snap, 'u1', mrUser, '一二三四五六七八九十一二三四五六七八九十');
+  M := TScrollbackModel.Create(Snap);
+  try
+    M.SetWrapWidth(10);
+    CheckEqual(4, M.BlockAt(0).RowCount, '10 -> 4 rows baseline');
+    CheckTrue(TuiSizeClassChanged(80, 80, 24, 40, LW, LH), 'size changed');
+    CheckTrue((not LW) and LH, 'height-only keeps wrap');
+    CheckEqual(4, M.BlockAt(0).RowCount, 'no rewrap on height-only');
+    CheckTrue(TuiSizeClassChanged(80, 120, 24, 24, LW, LH), 'size changed');
+    CheckTrue(LW and (not LH), 'width change rewraps');
+    M.SetWrapWidth(20);
+    CheckEqual(2, M.BlockAt(0).RowCount, '20 -> 2 rows after width change');
+  finally
+    M.Free;
+  end;
+end;
+
 { K66 流式尾块：SetStreamTail(AThink, AText) 非空 → 重投影追加"进行中
   assistant 块"——thinking 段 Title='thinking' 行在前、空行分隔、答案行
   '▌' 光标缀尾；增长同块替换；清空 → 恢复基线 }
@@ -1348,6 +1374,7 @@ begin
   T.Test('tool todo checklist (D5)', @TestToolTodoChecklist);
   T.Test('tool unknown name (D5)', @TestToolUnknownName);
   T.Test('wrap row count (M13 S4)', @TestWrapRowCount);
+  T.Test('height-only keeps wrap (L5)', @TestHeightOnlyKeepsWrap);
   T.Test('empty cases (M13 S4)', @TestEmptyCases);
   T.Test('viewport huge 100k (M13 S4)', @TestViewportHuge);
   T.Test('ansi tool output (M13 S4)', @TestAnsiToolOutput);

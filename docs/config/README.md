@@ -1,6 +1,6 @@
 # config/README.md
 
-> **状态**：M9 DONE（S1-S6：值校验 schema + env overlay + GetOrigin 来源溯源） · 门测 `make test-config` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
+> **状态**：M9 DONE（S1-S6：值校验 schema + env overlay + GetOrigin 来源溯源；D-series：文档 truth + allowlist 策略 + 项目层 denylist/双视图 + 语义诚实化 + 62 门测绿） · 门测 `make test-config` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/config — 配置导航（Phase 0）
 
 ## 1. 模块职责
@@ -85,10 +85,11 @@ type TConfig = class
   function GetFloat(const Key: string; ADefault: Double = 0.0): Double; // 生产消费：provider 限流键
   function GetStrArray(const Key: string): TStringArray;
   function ToJson: string; // 保留：调试/bench 出口（C14）
-  procedure Watch(const OnChange: TConfigChangeEvent); // 重复 Watch=幂等换回调；无 Unwatch（C10）
+  procedure Watch(const OnChange: TConfigChangeEvent); // 重复 Watch=幂等换回调；Watch(nil) 即 Unwatch（C10）
+  procedure Unwatch; // 停监听（释 watcher + 清回调；C10）
   function CheckReload: Boolean; // 轮询一次；坏 TOML 返回 False 且保持旧配置
   function GetOrigin(const Key: string): string; // 'env' / 层路径 / 'default'
-  function Origins: TStringArray; // 现状恒前置 'env'；空 env 去 'env' 为候选（C11）
+  function Origins: TStringArray; // 空 env 不含 'env'，只返文件层（C11 已落地）
 end;
 
 type TConfigChangeEvent = procedure(ASender: TObject);
@@ -141,7 +142,8 @@ TOML 解析由 `nextpas.core.config`（+ `nextpas.core.config.watcher` 热重载
 | `GetStr/GetInt/GetBool/GetFloat` | 强类型 Getter（缺失回缺省，不抛错） | dot-notation 取值 |
 | `GetStrArray` | `function GetStrArray(const Key: string): TStringArray` | 数组整值读 |
 | `ToJson` | `function ToJson: string` | 通用 JSON 出口（保留，调试/bench） |
-| `Watch` | `procedure Watch(const OnChange: TConfigChangeEvent)` | 启动监听（只盯顶层）；重复 Watch 幂等换回调 |
+| `Watch` | `procedure Watch(const OnChange: TConfigChangeEvent)` | 启动监听（只盯顶层）；重复 Watch 幂等换回调；`Watch(nil)` 即 `Unwatch` |
+| `Unwatch` | `procedure Unwatch` | 停监听（释 watcher + 清回调；C10） |
 | `CheckReload` | `function CheckReload: Boolean` | 手动轮询一次；坏 TOML → False + 保持旧配置 |
 | `GetOrigin/Origins` | 来源查询 + 层清单 | `'env'` / 层路径 / `'default'` |
 | `Validate/DiscoverConfigLayers` | 值校验 + 层发现 | schema 校验 / 纯函数层发现 |
@@ -159,9 +161,10 @@ type TConfig = class
   function GetStrArray(const AKey: string): TStringArray;
   function ToJson: string;
   procedure Watch(const AOnChange: TConfigChangeEvent);
+  procedure Unwatch;
   function CheckReload: Boolean;
   function GetOrigin(const AKey: string): string;
-  function Origins: TStringArray;
+  function Origins: TStringArray; // 空 env 不含 'env'（C11）
 end;
 
 type TConfigChangeEvent = procedure(ASender: TObject);

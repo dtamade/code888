@@ -11,6 +11,10 @@ program test_layout;
  *  6) 含树装配（TuiLayoutTree）
  *  7) 含树全尺寸扫描：右栏只缩不涨 + 各列拼满整宽 + 装配 == 预算
  *  8) 工作台动态高度（S19）
+ *  9) 预算装配 pin（净宽单源）：无树分支消费预算 + 五档 pin（127/130/141/152/161） + PanelsVisible 语义
+ *  双向引用（本文件不重复建门）：面板栈内容 → test_session TestSidePanels；
+ *  短合并行拼装 → test_session t13x 两例；折叠阈值 → TestFoldRender + viewport 单元；
+ *  开关切换 → test_app PanelsVisible 三例。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -78,20 +82,22 @@ begin
   CheckEqual(1, L.Composer.Height, 'bottom single row');
 end;
 
-{ TuiTrySide 边界：公式权威（sideW=min(W div 3,44) ≥ 24 且主列 ≥ 80） }
+{ TuiTrySide 边界：净宽单源公式（sideW=min(W div 3,44) ≥ 24 且 W-1-sideW-2*Pad ≥ 80） }
 procedure TestTrySide;
 var
   W: Integer;
 begin
   CheckTrue(not TuiTrySide(70), '70 narrow');
   CheckTrue(not TuiTrySide(79), '79 narrow');
-  CheckTrue(not TuiTrySide(80), '80: sideW=26 but main=53 < 80');
-  CheckTrue(not TuiTrySide(105), '105: main=69 < 80');
-  CheckTrue(not TuiTrySide(120), '120: main=79 < 80');
-  CheckTrue(TuiTrySide(121), '121: main=80 fits');
+  CheckTrue(not TuiTrySide(80), '80: sideW=26 but content=49 < 80');
+  CheckTrue(not TuiTrySide(105), '105: content=64 < 80');
+  CheckTrue(not TuiTrySide(120), '120: content=75 < 80');
+  CheckTrue(not TuiTrySide(121), '121: content=76 < 80 (net gate)');
+  CheckTrue(not TuiTrySide(126), '126: content=79 < 80');
+  CheckTrue(TuiTrySide(127), '127: content=80 fits');
   CheckTrue(TuiTrySide(130), '130 fits');
   CheckTrue(TuiTrySide(200), '200 fits');
-  for W := 121 to 300 do
+  for W := 127 to 300 do
     if not TuiTrySide(W) then
       CheckTrue(False, 'side fits at ' + IntToStr(W));
   CheckTrue(TuiTrySide(300), '300 fits');
@@ -119,6 +125,10 @@ begin
       CheckTrue(Disjoint(L.Hint, L.Workbench), 'hint/workbench');
       CheckTrue(Disjoint(L.Status, L.Composer), 'status/composer');
       CheckTrue(Disjoint(L.Status, L.Side), 'status/side');
+      CheckTrue(Disjoint(L.Composer, L.Side), 'composer/side');
+      CheckTrue(Disjoint(L.Hint, L.Side), 'hint/side');
+      CheckTrue(Disjoint(L.Workbench, L.Side), 'workbench/side');
+      CheckTrue(Disjoint(L.Subview, L.Side), 'subview/side');
       if L.Workbench.Height > 0 then
       begin
         { 容器模式：外框贴底，内部（自上而下）= 顶边 + 输入区 + 状态行 +
@@ -191,8 +201,8 @@ procedure TestTryTree;
 begin
   CheckTrue(not TuiTryTree(70), '70 narrow no tree');
   CheckTrue(not TuiTryTree(120), '120 normal no tree');
-  CheckTrue(not TuiTryTree(121 - 1), '120 still no tree');
-  CheckTrue(TuiTryTree(121), '121 wide tree alone fits');
+  CheckTrue(not TuiTryTree(126), '126 still no tree');
+  CheckTrue(TuiTryTree(127), '127 wide tree alone fits');
   CheckTrue(TuiTryTree(200), '200 tree fits');
   CheckTrue(not TuiTryTree(79), '79 narrow');
 end;
@@ -398,16 +408,17 @@ var
 var
   L: TTuiLayout;
 begin
-  { 6 代表尺寸：极窄短 / 窄屏 / 普通宽 / 三列挤压 / 宽屏 / 高屏 }
+  { 6 代表尺寸：极窄短 / 窄屏 / 经典 80x24 / 普通宽 / 三列挤压 / 宽屏 / 高屏 }
   CheckOne(20, 5);
   CheckOne(70, 24);
+  CheckOne(80, 24);
   CheckOne(120, 24);
   CheckOne(152, 24);
   CheckOne(200, 40);
   CheckOne(200, 60);
   { 边界：最大角 / 宽阈 / 高阈 / 窄阈 / 短并行 }
   CheckOne(300, 60);
-  CheckOne(121, 24);
+  CheckOne(127, 24);
   CheckOne(120, 48);
   CheckOne(80, 16);
   CheckOne(90, 10);
@@ -415,10 +426,77 @@ begin
   L := TuiLayout(80, 16, True);
   CheckTrue(L.Breakpoint = bpNormal, '80 -> normal (not narrow)');
   CheckTrue(L.HeightClass = hcNormal, '16 -> normal (not short)');
-  L := TuiLayout(121, 24, True);
-  CheckTrue(L.Breakpoint = bpWide, '121 -> wide threshold');
+  L := TuiLayout(127, 24, True);
+  CheckTrue(L.Breakpoint = bpWide, '127 -> wide threshold');
   L := TuiLayout(120, 48, False);
   CheckTrue(L.HeightClass = hcTall, '48 -> tall threshold');
+end;
+
+{ 净宽单源回归门：无树分支消费预算 + 五档 pin + PanelsVisible 语义。
+  阈值 127（净宽单源；121-126 无右栏，见 LAYOUT §2.1）。
+  面板栈内容规则（顺序/空隐藏）见 test_session TestSidePanels 双向引用；
+  短合并行行内拼装见 test_session t13x 两例；折叠阈值见 TestFoldRender + viewport 单元。 }
+procedure TestBudgetAssemblyPin;
+var
+  W: Integer;
+  L: TTuiLayout;
+  Bd: TColumnBudget;
+begin
+  for W := 20 to 300 do
+  begin
+    Bd := TuiColumnBudget(W, True, False);
+    L := TuiLayoutTree(W, 24, True, False);
+    CheckEqual(Bd.SideW, L.Side.Width, 'treeless assembly consumes budget at ' + IntToStr(W));
+  end;
+  L := TuiLayoutTree(121, 24, True, True);
+  CheckEqual(0, L.Tree.Width, '121 below net gate: no tree');
+  CheckEqual(0, L.Side.Width, '121 below net gate: no side');
+  CheckEqual(121, L.Scrollback.Width, '121 single column takes all');
+  L := TuiLayoutTree(127, 24, True, True);
+  CheckEqual(32, L.Tree.Width, '127 tree');
+  CheckEqual(0, L.Side.Width, '127 side dropped');
+  CheckEqual(95, L.Scrollback.Width, '127 main 95');
+  L := TuiLayoutTree(130, 24, True, True);
+  CheckEqual(32, L.Tree.Width, '130 tree');
+  CheckEqual(0, L.Side.Width, '130 side dropped');
+  CheckEqual(98, L.Scrollback.Width, '130 main 98');
+  L := TuiLayoutTree(141, 24, True, True);
+  CheckEqual(32, L.Tree.Width, '141 tree');
+  CheckEqual(24, L.Side.Width, '141 side 24');
+  CheckEqual(84, L.Scrollback.Width, '141 main 84');
+  L := TuiLayoutTree(152, 24, True, True);
+  CheckEqual(32, L.Tree.Width, '152 tree');
+  CheckEqual(35, L.Side.Width, '152 side 35');
+  CheckEqual(84, L.Scrollback.Width, '152 main 84');
+  L := TuiLayoutTree(161, 24, True, True);
+  CheckEqual(32, L.Tree.Width, '161 tree');
+  CheckEqual(44, L.Side.Width, '161 side 44');
+  CheckEqual(84, L.Scrollback.Width, '161 main 84');
+  L := TuiLayoutTree(121, 24, True, False);
+  CheckEqual(0, L.Side.Width, '121 below net gate: no side');
+  CheckEqual(0, L.Tree.Width, '121 treeless no tree');
+  L := TuiLayoutTree(127, 24, True, False);
+  CheckEqual(42, L.Side.Width, '127 treeless net side 42');
+  L := TuiLayout(200, 24, False);
+  CheckEqual(0, L.Side.Width, 'side unwanted -> none');
+  L := TuiLayoutTree(200, 24, False, True);
+  CheckEqual(0, L.Side.Width, 'tree-only keeps no side');
+  CheckEqual(32, L.Tree.Width, 'tree-only keeps tree');
+end;
+
+{ L5 宽高分流判据：变宽才重算 wrap + 重钉锚点，仅变高保持偏移不重排。 }
+procedure TestSizeClassChanged;
+var
+  LW, LH: Boolean;
+begin
+  CheckTrue(not TuiSizeClassChanged(120, 120, 24, 24, LW, LH), 'same size no change');
+  CheckTrue(not LW and not LH, 'same size flags false');
+  CheckTrue(TuiSizeClassChanged(120, 121, 24, 24, LW, LH), 'width change detected');
+  CheckTrue(LW and not LH, 'width only');
+  CheckTrue(TuiSizeClassChanged(120, 120, 24, 25, LW, LH), 'height change detected');
+  CheckTrue(not LW and LH, 'height only keeps wrap (no rewrap)');
+  CheckTrue(TuiSizeClassChanged(120, 200, 24, 60, LW, LH), 'both change');
+  CheckTrue(LW and LH, 'both flags');
 end;
 
 { U5 渲染抽象收敛：高度期望 O(1) 纯算术等价 + 钳制。
@@ -570,6 +648,8 @@ begin
   T.Test('three-column budget (SESSION-TREE)', @TestColumnBudget);
   T.Test('tree assembly (SESSION-TREE)', @TestLayoutTree);
   T.Test('tree full-size scan (SESSION-TREE)', @TestTreeScan);
+  T.Test('budget assembly pin (L1)', @TestBudgetAssemblyPin);
+  T.Test('size class changed (L5)', @TestSizeClassChanged);
   T.Test('representative invariants (T12 O1)', @TestRepresentativeInvariants);
   T.Test('scrollback desired height O(1) (U5)', @TestScrollbackDesiredHeight);
   T.Test('scrollback clip range (U5)', @TestScrollbackClipRange);

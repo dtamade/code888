@@ -77,6 +77,11 @@ function SlashLookup(const AReg: TSlashRegistry;
 
 implementation
 
+uses
+  nextpas.core.text.width;
+
+{ 截断口径单源（L3）：显示列收敛，中文不断半（与 session.view.geom ClipToWidth 同口径）。 }
+
 function TuiSlashCommands: TuiCommandMetaArray;
 { B14：追加式构造——增删命令只加减一行 Add，无下标越界位（旧 SetLength(12)
   硬编码下标，顺序即展示序，门测钉住 12 项全字段）。 }
@@ -165,22 +170,28 @@ end;
 function TuiSlashGroupTitleText(AGroup: TuiSlashGroup; AWidth: Integer): string;
 begin
   Result := '  ' + TuiSlashGroupName(AGroup);
-  if System.Length(Result) > AWidth then
-    Result := System.Copy(Result, 1, AWidth);
+  if AWidth <= 0 then
+    Exit('');
+  if Integer(StringDisplayWidth(Result)) > AWidth then
+    Result := TruncateToWidth(Result, AWidth);
 end;
 
 function TuiSlashHintText(AWidth: Integer): string;
 begin
   Result := '↑↓ 选择 · Tab 补全 · Enter 执行 · Esc 关闭';
-  if System.Length(Result) > AWidth then
-    Result := System.Copy(Result, 1, AWidth);
+  if AWidth <= 0 then
+    Exit('');
+  if Integer(StringDisplayWidth(Result)) > AWidth then
+    Result := TruncateToWidth(Result, AWidth);
 end;
 
 function TuiSlashEmptyText(AWidth: Integer): string;
 begin
   Result := 'no matching commands';
-  if System.Length(Result) > AWidth then
-    Result := System.Copy(Result, 1, AWidth);
+  if AWidth <= 0 then
+    Exit('');
+  if Integer(StringDisplayWidth(Result)) > AWidth then
+    Result := TruncateToWidth(Result, AWidth);
 end;
 
 function TuiSlashFilterText(const AFilter: string): string;

@@ -194,6 +194,11 @@ begin
   LBlk := AModel.BlockAt(LBlock);
   if TuiMermaidAffordHit(LBlk, LLocal, LCol) >= 0 then
     Exit(htMermaidButton);
+  { 链接 span = buffer 绝对列（含 ALeftX；link.pas LColOf 系回扫 buffer），
+    命中须用原始 AX；mermaid/node span = 逻辑文本列，须用 LCol。
+    首段 LCol+ALeftX=AX 等价，wrap 续段 LCol=AX-ALeftX+k*WrapWidth，
+    用 LCol（+ALeftX）必错（漏命中/误命中），有树时裸 LCol 整体左偏 32。
+    故两系不可统一：链接走 buffer 列，mermaid/选区走逻辑列。 }
   LRow := AY + AViewTop;
   LI := SessionHoverLinkAt(ASpans, LRow, AX);
   if LI >= 0 then
@@ -277,7 +282,7 @@ begin
     Exit;
   end;
   if not SessionViewLocatePos(ARow0, AViewH, AModel, ARenderer,
-    0, AHover.BtnRow, LBlock, LLocal, LCol) then
+    AScroll.X, AHover.BtnRow, LBlock, LLocal, LCol, AScroll.X) then
   begin
     AHover.BtnRow := -1;
     Exit;
@@ -326,7 +331,7 @@ begin
   for Y := 0 to AScroll.Height - 1 do
   begin
     if not SessionViewLocatePos(ARow0, AViewH, AModel, ARenderer,
-      0, Y, LBlock, LLocal, LCol) then
+      AScroll.X, Y, LBlock, LLocal, LCol, AScroll.X) then
       Continue;
     LBlk := AModel.BlockAt(LBlock);
     for I := 0 to System.Length(LBlk.MermaidNodeHits) - 1 do

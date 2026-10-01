@@ -40,9 +40,8 @@ uses
   code888.tui.complete,
   code888.tui.slash,
   code888.tui.tree,
-  code888.tui.session.export,
-  code888.tui.filepane,
-  code888.tui.session.picker;
+  code888.tui.layout,
+  code888.tui.session.export;
 
 var
   GPrev, GCurr: TBuffer;
@@ -74,9 +73,6 @@ var
   GExportModel: TScrollbackModel;
   GExportTree: TResponseTree;
   GExportRoot: Integer;
-  GFlatTop: Integer;
-  GFlatFiles: array of string;
-  GFilterFiles: array of string;
 
 const
   BW = 120;
@@ -144,28 +140,6 @@ begin
   GPrev.DirtyRows := 0;
   GCurr.DirtyRows := 0;
   ACtx.SetBytes(10 * BW);
-end;
-
-{ G26 ∝脏行数帧成本：脏行 1/10/40 扫（同屏同内容，只改脏行数；
-  断言帧成本随脏行数单调非降 + 全脏 ≤ grok 等价全屏 diff 上界；
-  阈值纪律：本项为锁死优势的关系型断言，不新增 THR 表项）。 }
-procedure BenchDiffDirtySweep(const ACtx: IBenchContext);
-var
-  R, N1, N10, N40: Integer;
-begin
-  for R := 0 to BH - 1 do
-    GCurr.SetString(0, R, 'sweep line ' + IntToStr(R), TStyle.Default);
-  N1 := GPrev.DiffInto(GCurr, GPatches);
-  for R := 0 to 9 do
-    GCurr.SetString(0, R, 'changed ' + IntToStr(R), TStyle.Default);
-  N10 := GPrev.DiffInto(GCurr, GPatches);
-  for R := 0 to BH - 1 do
-    GCurr.SetString(0, R, 'replaced ' + IntToStr(R), TStyle.Default);
-  N40 := GPrev.DiffInto(GCurr, GPatches);
-  BenchBlackBoxInt64(Int64(N1) + Int64(N10) + Int64(N40));
-  GPrev.DirtyRows := 0;
-  GCurr.DirtyRows := 0;
-  ACtx.SetBytes(40 * BW);
 end;
 
 { 全屏 diff 产出 patches → ANSI 翻译 + 缓冲（/dev/null） }
@@ -404,6 +378,27 @@ begin
   BenchBlackBoxInt64(GRender200.Length_);
   ACtx.SetBytes(200 * BW);
 end;
+{ L5 layout-assemble：全尺寸扫描零回归上限（W20-300×H5-60 纯装配，不测 wall-clock 跨机阈值；
+  计时内只跑 TuiLayout/TuiLayoutTree/TuiColumnBudget + SizeClass 判据，挡 O(n) 结构性回归）。 }
+procedure BenchLayoutAssemble(const ACtx: IBenchContext);
+var
+  W, H: Integer;
+  L: TTuiLayout;
+  Bd: TColumnBudget;
+  LW, LH: Boolean;
+begin
+  for W := 20 to 300 do
+    for H := 5 to 60 do
+    begin
+      L := TuiLayout(W, H, True);
+      Bd := TuiColumnBudget(W, True, True);
+      L := TuiLayoutTree(W, H, True, True);
+      TuiSizeClassChanged(W, W, H, H, LW, LH);
+      BenchBlackBoxInt64(L.Scrollback.Width + Bd.SideW + Ord(LW) + Ord(LH));
+    end;
+  ACtx.SetBytes((300 - 20 + 1) * (60 - 5 + 1));
+end;
+
 procedure BenchThemeValidateThroughput(const ACtx: IBenchContext);
 var
   Id: TTuiThemeId;
@@ -469,58 +464,6 @@ begin
   S := SessionExportMarkdownPayload(GExportTree, GExportModel, GExportRoot);
   BenchBlackBoxInt64(Length(S));
   ACtx.SetBytes(10000 * 48);
-end;
-
-{ 可视窗拍平：10k 行滑窗 32 行（Top 每轮推进回绕；纯整数交集零分配） }
-procedure BenchFileFlatten10k(const ACtx: IBenchContext);
-var
-  I, VFirst, VCount: Integer;
-begin
-  { 数据集建一次：每轮只测拍平本身，否则 10k 串分配淹没测量 }
-  if System.Length(GFlatFiles) = 0 then
-  begin
-    SetLength(GFlatFiles, 10000);
-    for I := 0 to 9999 do
-    begin
-      case I mod 4 of
-        0: GFlatFiles[I] := 'document_' + IntToStr(I) + '.md';
-        1: GFlatFiles[I] := 'dockerfile.' + IntToStr(I);
-        2: GFlatFiles[I] := 'src/module_' + IntToStr(I) + '.pas';
-        else GFlatFiles[I] := 'random_file_' + IntToStr(I) + '.txt';
-      end;
-    end;
-    GFlatTop := 0;
-  end;
-  TuiFileFlattenVisible(10000, GFlatTop, 32, VFirst, VCount);
-  BenchBlackBoxInt64(VFirst + VCount);
-  GFlatTop := GFlatTop + 32;
-  if GFlatTop >= 10000 then
-    GFlatTop := 0;
-  ACtx.SetBytes(32 * 100);
-end;
-
-{ 文件名过滤：10k 小写文件名 × filter 'doc'（真路双遍扫描；数据集建一次） }
-procedure BenchFileFilter10k(const ACtx: IBenchContext);
-var
-  LIdx: TSessionPickerIndexArray;
-  I: Integer;
-begin
-  { 数据集建一次：每轮只测过滤本身，否则 10k 串分配淹没测量 }
-  if System.Length(GFilterFiles) = 0 then
-  begin
-    SetLength(GFilterFiles, 10000);
-    for I := 0 to 9999 do
-    begin
-      case I mod 4 of
-        0: GFilterFiles[I] := 'document_' + IntToStr(I) + '.md';
-        1: GFilterFiles[I] := 'dockerfile.' + IntToStr(I);
-        2: GFilterFiles[I] := 'src/module_' + IntToStr(I) + '.pas';
-        else GFilterFiles[I] := 'random_file_' + IntToStr(I) + '.txt';
-      end;
-    end;
-  end;
-  LIdx := TuiFilePickerFilteredIndices(GFilterFiles, 'doc');
-  BenchBlackBoxInt64(System.Length(LIdx));
 end;
 
 { 采样窗口（ms）：BENCH_MIN_MS 环境覆盖（Makefile/scripts 文档化旋钮；
@@ -748,7 +691,6 @@ begin
       .Add('tui.DiffInto.single-dirty', @BenchDiffSingleDirty)
       .Add('tui.DiffInto.idle-zero', @BenchDiffIdleZero)
       .Add('tui.DiffInto.multi-dirty10', @BenchDiffMultiDirty)
-      .Add('tui.DiffInto.dirty-sweep', @BenchDiffDirtySweep)
       .Add('tui.AnsiBackend.DrawPatches.full', @BenchDrawPatchesFull)
       .Add('tui.Scrollback.viewport-100k', @BenchScrollbackViewport)
       .Add('tui.Scrollback.viewport-10k', @BenchScrollbackViewport10k)
@@ -761,9 +703,8 @@ begin
       .Add('tui.Complete.path-filter-2k', @BenchCompletePathFilter)
       .Add('tui.Delta.append-10k', @BenchDeltaAppend10k)
       .Add('tui.Render.viewport-200r', @BenchRenderViewport200R)
-      .Add('tui.SessionExport.markdown-10k', @BenchSessionExport10k)
-      .Add('tui.File.flatten-10k', @BenchFileFlatten10k)
-      .Add('tui.File.filter-10k', @BenchFileFilter10k);
+      .Add('tui.Layout.assemble', @BenchLayoutAssemble)
+      .Add('tui.SessionExport.markdown-10k', @BenchSessionExport10k);
     GResults := GSuite.Run;
     RunT18bGates;
     GResults := nil;

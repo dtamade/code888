@@ -83,14 +83,15 @@ procedure ProjectMessage(...); // 仅 scrollback.compat 一版 deprecated 转发
 | `scrollback.projection` | 投影单源 | Model 仅编排委托；tree 经此派生 |
 | `TSessionSnapshot`（port 别名） | 外来只读镜像 | 定义在 session CONTRACT，经门面透传，零拷贝别名 |
 
-### 3.2 屏幕分区（逻辑，非强制 API）
+### 3.2 屏幕分区（逻辑，非强制 API；几何以 `LAYOUT.md §3-§4` + `code888.tui.layout` 为准）
 
 | 区域 | 数据来源 | 更新时机 |
 |------|----------|----------|
-| 消息轨区 | `snapshot.messages` | RenderState / 新消息 |
-| 状态栏 | `snapshot.state` / budget | 状态变化 |
-| 输入区 | 本地编辑缓冲 | KeyPress |
+| 消息轨区（含左树/右栏装饰扩展） | `snapshot.messages` + `TuiLayoutTree` rect 集 | RenderState / 新消息 |
+| 状态栏（容器内状态行；short 并入 composer） | `snapshot.state` / budget | 状态变化 |
+| 输入区（容器内输入区；工作台容器 + 提示行 + 子视图区） | 本地编辑缓冲 | KeyPress |
 | 逻辑根提示 | `snapshot.root` | 绑定变化后的快照 |
+| 顶部留白（tall=1） | 布局断点 | 高度档变化 |
 
 ## 4. 数据流
 
@@ -274,6 +275,7 @@ event_loop (nextpas.core.tui App)
 
 | 子系统 | 职责 | 单源/边界 |
 |--------|------|-----------|
+| layout（断点/列预算/rect 装配） | 宽×高断点 + 三列预算 + 工作台纵向分轨；纯函数零 IO | `code888.tui.layout` 唯一装配入口 `TuiLayoutTree`（消费见 `LAYOUT.md §3-§4`）；渲染只消费 rect |
 | scrollback（Model＋projection/layout/viewport/mermaid/types） | 块类型、滚动、折叠、选中；Model 仅编排委托 | `scrollback.projection` 唯一门面；旧四垫片仅 `scrollback.compat` 一版 deprecated 转发（下一 Phase 移除） |
 | tree/nav | 响应树派生＋导航环 | 仅依赖 `protocol/scrollback.types/projection` 纯面 |
 | blockrender | 块→行流分发 | `TBlockSubKind` 枚举＋`TBlockRegistry` 显式注入；旧 string 注册仅 COMPAT 一版 |

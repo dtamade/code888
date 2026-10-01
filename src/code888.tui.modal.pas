@@ -89,6 +89,9 @@ function ModalGeom(AScrollX, AScrollW, AScrollBottom, AScrollY: Integer;
 var
   LVis, LAvail: Integer;
 begin
+  { 浮层几何单源（L3）：BoxWidthX/CenterBox/BottomBox 语义收敛到本函数；
+    宽按 min(主列,AMaxW) 钳制，最窄 kModalMinW，最后 .min(主列) 防
+    min_width 反撑爆窄终端（grok compute_modal_dims 形态，本仓 Pascal 纯面）。 }
   Result.BoxW := AScrollW;
   if Result.BoxW > AMaxW then
     Result.BoxW := AMaxW;
@@ -119,8 +122,12 @@ begin
   Result.NeedScroll := AContentN > LVis;
   Result.BoxH := LVis + kModalChromeH;
   Result.ContentW := Result.BoxW - 2;
+  if Result.ContentW < 0 then
+    Result.ContentW := 0;
   if Result.NeedScroll then
     Dec(Result.ContentW);
+  if Result.ContentW < 0 then
+    Result.ContentW := 0;
   Result.Y := AScrollBottom - Result.BoxH - 1;
   if Result.Y < AScrollY then
     Result.Y := AScrollY;

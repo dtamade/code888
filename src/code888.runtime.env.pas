@@ -154,7 +154,8 @@ begin
   if ACfg = nil then
     Result := ppUnspecified
   else
-    Result := ParsePermissionProfile(ACfg.GetStr('permission.profile'));
+    { D4 安全门双视图：信任档位判定走无 env 视图（文件层为准）。 }
+    Result := ParsePermissionProfile(ACfg.GetStrWithoutEnv('permission.profile', ''));
 end;
 
 function ExecContextText(const AProfile, AMode: string): string;

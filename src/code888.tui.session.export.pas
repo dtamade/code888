@@ -103,20 +103,20 @@ function SessionExportSearchTitle(const ARootId, AQuery: string): string;
 function SessionExportSearchQueryLine(const AQuery: string; AHitN: Integer): string;
 function SessionExportDiffStatsLine(const AStats: TuiDiffStats): string;
 function SessionExportSubtreeFooterText(const AStats: TSubtreeStats): string;
-{ 模态列表几何纯函数群（RenderModal 三段共用；const 零拷贝）。
-  RowsShown = 命中/候选/记录行数钳制（cap 封顶，下限 1 空态占位行）；
-  BoxH = 框高（4 + 行数：标题/查询+统计/分隔+动作）；
-  BottomY = 底锚 Y（Bottom-H-1，上缘钳制）；
-  JumpOn = 跳转动作可用（HitN>0；调用方据此选 style，主题判定留 hub）；
-  DialogTitle/DiffResultTitle/DiffPickerTitle/CandCountText = 各段静态标题
-  （未截断原文，截断仍由调用方 ClipToWidth 单点执行）。 }
+{ 模态列表几何纯函数群（payload 行数侧存活；屏幕盒几何侧已收敛）。
+  RowsShown = 命中/候选/记录行数钳制（cap 封顶，下限 1 空态占位行），存活；
+  BoxH/BottomY/Geom = 旧 chrome=4 屏幕盒几何（零调用者；存量 view.modal 四段
+  已走 ModalGeom chrome=6），仅deprecated 保留防外部引用断裂，新代码一律走
+  ModalGeom（4→6 系视觉变更，不得静默等价合并）。REMOVAL_IN 0.2.0。 }
 function SessionExportModalRowsShown(AHitN, ACap: Integer): Integer;
 function SessionExportModalBoxH(AHitN, ACap: Integer): Integer;
+  deprecated 'use ModalGeom (REMOVAL_IN 0.2.0)';
 function SessionExportModalBottomY(AScrollBottom, AScrollY, ABoxH: Integer): Integer;
-{ 模态列表盒几何一口（BoxH + 底锚 Y；搜索/对比结果/候选三段共用；
-  与 RenderModal 三段旧内联两赋值逐字节一致）。 }
+  deprecated 'use ModalGeom (REMOVAL_IN 0.2.0)';
+{ 模态列表盒几何一口（旧 chrome=4；零调用者；见上）。 }
 procedure SessionExportModalGeom(AScrollBottom, AScrollY, AHitN, ACap: Integer;
   out ABoxH, AY: Integer);
+  deprecated 'use ModalGeom (REMOVAL_IN 0.2.0)';
 function SessionExportModalJumpOn(AHitN: Integer): Boolean;
 function SessionExportDialogTitle(const ARootId: string): string;
 function SessionExportDiffResultTitle: string;

@@ -317,7 +317,8 @@ type
 
 { 跟随锚点初值（无滞留；余量 0；世代 -1 = 首帧必清）。 }
 procedure SessionFollowInit(var AAnchor: TSessionFollowAnchor);
-{ 几何变更作废（滞留手动作废；余量清零；世代保持——下帧重收敛）。 }
+{ 几何变更作废（余量清零；滞留 ChromeRows 与世代 Gen 保持——下帧重收敛；
+  调用方 Render 只在变宽时调本函数，仅变高保持余量）。 }
 procedure SessionFollowInvalidate(var AAnchor: TSessionFollowAnchor);
 { 跟随行上限纯函数（逻辑行 + 边框滞留 − 收敛余量 − 视口高；<0 归零；
   与 ViewRow0 旧内联公式逐字节一致）。 }

@@ -105,6 +105,16 @@ type
 
     { ── 渲染面：整列逐帧落账（含退场清理）── }
     procedure Render(ABuf: TBuffer; const ALayout: TSessionLayout);
+
+    { ── 窄屏抽屉（L4）：Tree rect 为空时的 dim 覆盖层。瞬态开关（不进
+      reducer，与 FTreeSearch 同原则）；布局 rect 不动（never-squeeze）；
+      内容复用 TreeRenderPanel；Esc 关 / Tab 环内吞 / Ctrl+B 开关；
+      宽屏回内联即自动关。 }
+    function DrawerOpen: Boolean;
+    procedure SetDrawerOpen(AValue: Boolean);
+    function DrawerRect: TRect;
+    function DrawerTotal: Integer;
+    procedure RenderDrawerContent(ABuf: TBuffer; const ADrawer: TRect);
   private
     { 会话镜像（只读 meta 派生，loop 注入）——渲染/命中/导航一律用可见子集 }
     FTreeSessions: TTreeSessionArray;
@@ -117,6 +127,8 @@ type
     FTreeCurrentId: string;        { 当前会话 Id（Loaded 与 no-op 恢复判据） }
     FTreeSearch: Boolean;          { 搜索框聚焦（瞬时交互态） }
     FTreeRect: TRect;              { 最近一帧左树 rect（键路/视口判据） }
+    FDrawerOpen: Boolean;          { 窄屏抽屉开关（瞬态；宽屏回内联自动清零） }
+    FDrawerRect: TRect;            { 抽屉内容区（导航/渲染行数判据；布局外） }
     FTreeHit: TTreeHit;            { 指针命中面（渲染与决策共用同一份） }
     FTreeScroll: TSessionScrollState;  { 树内滚动条拖拽态（几何全委托 FScrollCtrl） }
     FState: PTuiState;             { 会话 reducer 状态（只读借用，不转移所有权） }
@@ -239,12 +251,51 @@ begin
   Result := System.Length(FTreeSessions);
 end;
 
-{ 内容视口行数 = 左树 rect 高 - chrome 4 行（工具栏/空/搜索/空） }
+{ 内容视口行数 = 左树 rect 高 - chrome 4 行（工具栏/空/搜索/空）；
+  抽屉开时按抽屉内容区行数（布局 rect 为空，导航/跟随不断）。 }
 function TTreeCtl.VisRows: Integer;
 begin
-  Result := FTreeRect.Height - kTreeChromeRows;
+  if FDrawerOpen then
+    Result := FDrawerRect.Height - kTreeChromeRows
+  else
+    Result := FTreeRect.Height - kTreeChromeRows;
   if Result < 0 then
     Result := 0;
+end;
+
+{ L4 抽屉判据/渲染（见接口注记）。内容区由调用方（会话浮层段）按 ModalGeom
+  给入；导航（NavPrev/NavNext/FollowVisible）经 VisRows 自动跟抽屉行数。 }
+function TTreeCtl.DrawerOpen: Boolean;
+begin
+  Result := FDrawerOpen;
+end;
+
+procedure TTreeCtl.SetDrawerOpen(AValue: Boolean);
+begin
+  FDrawerOpen := AValue;
+  if not AValue then
+    FDrawerRect := Default(TRect);
+end;
+
+function TTreeCtl.DrawerRect: TRect;
+begin
+  Result := FDrawerRect;
+end;
+
+function TTreeCtl.DrawerTotal: Integer;
+begin
+  Result := TreeRowsTotal(FTreeProjects, FTreeSessions);
+end;
+
+procedure TTreeCtl.RenderDrawerContent(ABuf: TBuffer; const ADrawer: TRect);
+begin
+  FDrawerRect := ADrawer;
+  if VisRows < 1 then
+    Exit;
+  FollowVisible;
+  TreeRenderPanel(ABuf, ADrawer, FTreeProjects, FTreeSessions,
+    FState^.Tree.Filter, FState^.Tree.Sel, FTreeTop, FTreeHit, FTreeSearch,
+    FTheme);
 end;
 
 function TTreeCtl.BandRect: TRect;
@@ -384,7 +435,7 @@ function TTreeCtl.SearchKeyOp(ASlashMenu, ACompletionOpen: Boolean;
   out AHandled: Boolean): Integer;
 begin
   AHandled := False;
-  case SessionTreeSearchKeyOp(FTreeSearch, Visible and
+  case SessionTreeSearchKeyOp(FTreeSearch, (Visible or FDrawerOpen) and
     (not ASlashMenu) and (not ACompletionOpen), FState^.Tree.Filter, AEv) of
     { 注意：本方法返回值 = **effect 条数**（loop 按 N 逐条发），不是
       「要重渲」。纯状态分支必须回 0 —— 回 1 会让 loop 去发一条从未写进
@@ -459,7 +510,7 @@ var
   LProj: Integer;
 begin
   AHandled := False;
-  case SessionTreeKeyOp(Visible and (FState^.Composer.Input.Text = '') and
+  case SessionTreeKeyOp((Visible or FDrawerOpen) and (FState^.Composer.Input.Text = '') and
     (not ASlashMenu) and (not ACompletionOpen), AEv,
     System.Length(FTreeSessions)) of
     troUp:
@@ -535,7 +586,58 @@ function TTreeCtl.KeyOp(ACompletionOpen: Boolean; const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
 var
   LSlash: Boolean;
+
+  function IsDrawerToggle: Boolean;
+  begin
+    Result := (AEv.Code = kcChar) and (AEv.Modifiers = [kmCtrl]) and
+      ((AEv.Ch = Ord('b')) or (AEv.Ch = Ord('B')));
+  end;
+
 begin
+  { L4 抽屉键路（Tree rect 为空时才有意义；宽屏 Ctrl+B 落后续键路，
+    不吞编辑器 readline 键）。开时：搜索段先行（聚焦中 Esc 先退聚焦），
+    随后 Esc 关 / Tab 环内吞 / Ctrl+B 关，其余走树搜索/导航（强制 active，
+    光标即 reducer 同一个 Tree.Sel）；Enter 成功恢复即顺手关。 }
+  if FDrawerOpen then
+  begin
+    LSlash := FState^.Mode = tmSlashMenu;
+    Result := SearchKeyOp(LSlash, ACompletionOpen, AEv, AEffects, AHandled);
+    if AHandled then
+      Exit;
+    if (AEv.Code = kcEsc) and (AEv.Modifiers = []) then
+    begin
+      FDrawerOpen := False;
+      FDrawerRect := Default(TRect);
+      AHandled := True;
+      Exit(0);
+    end;
+    if AEv.Code in [kcTab, kcBackTab] then
+    begin
+      AHandled := True;
+      Exit(0);
+    end;
+    if IsDrawerToggle then
+    begin
+      FDrawerOpen := False;
+      FDrawerRect := Default(TRect);
+      AHandled := True;
+      Exit(0);
+    end;
+    Result := NavKeyOp(LSlash, ACompletionOpen, AEv, AEffects, AHandled);
+    if AHandled and (AEv.Code = kcEnter) and (AEv.Modifiers = []) and
+      (Result > 0) then
+    begin
+      FDrawerOpen := False;
+      FDrawerRect := Default(TRect);
+    end;
+    Exit;
+  end;
+  if IsDrawerToggle and (FTreeRect.Width = 0) then
+  begin
+    FDrawerOpen := True;
+    AHandled := True;
+    Exit(0);
+  end;
   LSlash := FState^.Mode = tmSlashMenu;
   Result := SearchKeyOp(LSlash, ACompletionOpen, AEv, AEffects, AHandled);
   if AHandled then
@@ -678,10 +780,17 @@ begin
   if ALayout.Tree.Width = 0 then
   begin
     { 树退场（缩窄终端）清 hover + 退搜索焦点，避免下一帧宽屏时残留高亮、
-      或树不在场却仍吞键盘。 }
+      或树不在场却仍吞键盘。抽屉开时不退场（覆盖层自带键盘域）。 }
     FTreeHit := Default(TTreeHit);
     FTreeSearch := False;
     Exit;
+  end;
+  { 宽屏回内联：抽屉自动关（覆盖层只在窄屏有意义；状态不进 reducer，
+    与视口同帧自愈）。 }
+  if FDrawerOpen then
+  begin
+    FDrawerOpen := False;
+    FDrawerRect := Default(TRect);
   end;
   if VisRows < 1 then
     Exit;

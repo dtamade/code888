@@ -438,6 +438,20 @@ begin
   end;
   if Cfg <> nil then
   begin
+    { D4 项目层 denylist：自动发现链中的项目层命中禁键即错（退出码 3）。
+      覆写语义需在 Validate 之前裁决：禁键命中即拒，不看合并后有效值
+      （无辜回退键不豁免——声明即错）。显式 --config 与用户层放行。
+      迁移：禁键改放用户层或显式层。 }
+    if (ProjCfg <> '') and (Cfg.LayerIndexOf(ProjCfg) >= 0) then
+    begin
+      Err := ValidateProjectLayerKeys(Cfg.LayerKeys(Cfg.LayerIndexOf(ProjCfg)));
+      if Length(Err) > 0 then
+      begin
+        for I := 0 to High(Err) do
+          WriteLn(StdErr, 'error: config: ', Err[I]);
+        Exit(3);
+      end;
+    end;
     Err := Cfg.Validate(BuildCliConfigSchema);
     if Length(Err) > 0 then
     begin

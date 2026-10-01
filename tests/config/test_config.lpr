@@ -61,12 +61,13 @@ begin
   end;
 end;
 
-{ 文件缺失 / 坏 TOML → EConfigError }
+{ 文件缺失 / 坏 TOML / 目录路径 → EConfigError }
 procedure TestLoadErrors;
 var
   Raised: Boolean;
   C: TConfig;
   P: string;
+  D: string;
 begin
   P := PathJoinN([GetTempDir, 'code888-cfg-no-such-dir', 'does-not-exist.toml']);
   Raised := False;
@@ -90,6 +91,19 @@ begin
       Raised := True;
   end;
   CheckTrue(Raised, 'bad toml raises EConfigError');
+
+  { D2/C3：目录路径作明确错误（不做目录合并） }
+  D := PathJoinN([CfgBase(), 'adir']);
+  MkdirAll(D, PermDirDefault);
+  Raised := False;
+  try
+    C := TConfig.Create(D);
+    C.Free;
+  except
+    on E: EConfigError do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'directory path raises EConfigError');
 end;
 
 { Watch 热重载：变化触发回调 + 新值生效；无变化不触发 }
@@ -1262,6 +1276,103 @@ begin
   end;
 end;
 
+{ === D3：allowlist 策略双表一致（CONTRACT §12 取舍书面钉住） ===
+  精确键 + 前缀 allow；限流/熔断/ fallback 关闭；session 全前缀保留。 }
+procedure TestEnvAllowlistPolicy;
+begin
+  { 精确键 }
+  CheckTrue(EnvOverlayAllowed('permission.profile'), 'exact permission.profile');
+  CheckTrue(EnvOverlayAllowed('model.small_provider'), 'exact small provider');
+  CheckTrue(EnvOverlayAllowed('clipboard'), 'exact clipboard');
+  CheckTrue(EnvOverlayAllowed('render_mermaid'), 'exact render mermaid');
+  { 前缀 }
+  CheckTrue(EnvOverlayAllowed('provider.retry_max'), 'retry prefix');
+  CheckTrue(EnvOverlayAllowed('tools.exec_timeout_ms'), 'tools prefix');
+  CheckTrue(EnvOverlayAllowed('hooks.tool_gate'), 'hooks prefix');
+  CheckTrue(EnvOverlayAllowed('keybinds.cancel'), 'keybinds prefix');
+  CheckTrue(EnvOverlayAllowed('status_line'), 'status_line bare');
+  CheckTrue(EnvOverlayAllowed('status_line_command'), 'status_line prefix');
+  { 关闭：限流/熔断/ fallback 只走文件层 }
+  CheckFalse(EnvOverlayAllowed('provider.rate_per_second'), 'rate closed');
+  CheckFalse(EnvOverlayAllowed('provider.rate_burst'), 'burst closed');
+  CheckFalse(EnvOverlayAllowed('provider.throttle_max_wait_ms'), 'throttle closed');
+  CheckFalse(EnvOverlayAllowed('provider.hedge_delay_ms'), 'hedge closed');
+  CheckFalse(EnvOverlayAllowed('provider.fallback'), 'fallback closed');
+  { session 全前缀保留（契约例） }
+  CheckTrue(EnvOverlayAllowed('session.project_roots'), 'session roots');
+  CheckTrue(EnvOverlayAllowed('session.max_budget'), 'session contract example');
+end;
+
+{ === D4：项目层 denylist（谓词 + 键表校验） === }
+procedure TestProjectLayerDenied;
+var
+  Err: TStringArray;
+begin
+  CheckTrue(ProjectLayerDeniedKey('permission.profile'), 'deny profile');
+  CheckTrue(ProjectLayerDeniedKey('TOOLS.SANDBOX'), 'deny sandbox case-insensitive');
+  CheckTrue(ProjectLayerDeniedKey('tools.sandbox_writable'), 'deny writable');
+  CheckTrue(ProjectLayerDeniedKey('model.small_provider'), 'deny routing');
+  CheckTrue(ProjectLayerDeniedKey('hooks.tool_gate'), 'deny gate');
+  CheckTrue(ProjectLayerDeniedKey('hooks.trusted_sources'), 'deny trust roots');
+  CheckFalse(ProjectLayerDeniedKey('agent.max_rounds'), 'allow budgets');
+  CheckFalse(ProjectLayerDeniedKey('tools.exec_timeout_ms'), 'allow timeouts');
+  CheckFalse(ProjectLayerDeniedKey('session.project_roots'), 'allow roots');
+  CheckFalse(ProjectLayerDeniedKey(''), 'empty not denied');
+  Err := ValidateProjectLayerKeys(TStringArray.Create('a', 'permission.profile', 'tools.sandbox'));
+  CheckEqual(2, Length(Err), 'two denied reported');
+  CheckTrue(Pos('denied in project layer', Err[0]) > 0, 'deny reason in error');
+  Err := ValidateProjectLayerKeys(TStringArray.Create('agent.max_rounds'));
+  CheckEqual(0, Length(Err), 'operational keys pass');
+end;
+
+{ === D4：安全门双视图（env 置顶展示 vs 文件层安全判定） === }
+procedure TestWithoutEnvView;
+var
+  P: string;
+  C: TConfig;
+begin
+  UnsetEnv('CODE888_AGENT__NAME');
+  SetEnv('CODE888_AGENT__NAME', 'env-name');
+  P := PathJoinN([CfgBase(), 'noenv.toml']);
+  WriteFileText(P, '[agent]' + #10 + 'name = "file-name"' + #10, PermDefault);
+  try
+    C := TConfig.Create(P);
+    try
+      CheckEqual('env-name', C.GetStr('agent.name'), 'merged view sees env');
+      CheckEqual('file-name', C.GetStrWithoutEnv('agent.name', 'fb'), 'file view ignores env');
+      CheckEqual('env', C.GetOrigin('agent.name'), 'origin still env');
+      CheckEqual('fb', C.GetStrWithoutEnv('missing.key', 'fb'), 'missing returns default');
+    finally
+      C.Free;
+    end;
+  finally
+    UnsetEnv('CODE888_AGENT__NAME');
+  end;
+end;
+
+{ === D4：层角色定位（下标 + 键清单 + 越界） === }
+procedure TestLayerKeysIndex;
+var
+  L1, L2: string;
+  C: TConfig;
+begin
+  L1 := PathJoinN([CfgBase(), 'idx1.toml']);
+  L2 := PathJoinN([CfgBase(), 'idx2.toml']);
+  WriteFileText(L1, 'a = 1' + #10 + 'b = 2' + #10, PermDefault);
+  WriteFileText(L2, 'a = 9' + #10, PermDefault);
+  C := TConfig.Create([L1, L2]);
+  try
+    CheckEqual(0, C.LayerIndexOf(L1), 'base index');
+    CheckEqual(1, C.LayerIndexOf(L2), 'top index');
+    CheckEqual(-1, C.LayerIndexOf('no-such-layer'), 'unknown index');
+    CheckEqual(2, Length(C.LayerKeys(0)), 'base two keys');
+    CheckEqual(1, Length(C.LayerKeys(1)), 'top one key');
+    CheckEqual(0, Length(C.LayerKeys(99)), 'oob empty');
+  finally
+    C.Free;
+  end;
+end;
+
 { === C2/C17 补齐：version 装配两例（命中覆盖 + 坏条剥离保可用） === }
 procedure TestApplyVersionHit;
 var
@@ -1424,6 +1535,111 @@ begin
   end;
 end;
 
+{ === D5：扁平诚实名同义（alias 等价） + /version 剥离 === }
+procedure TestFlatMergeAliasVerStrip;
+var
+  BK, BV, TK, TV, OK1, OV1, OK2, OV2: TStringArray;
+  P: string;
+  C: TConfig;
+  I: Integer;
+  Same: Boolean;
+begin
+  BK := TStringArray.Create('a', 'arr');
+  BV := TStringArray.Create('1', '[1]');
+  TK := TStringArray.Create('arr');
+  TV := TStringArray.Create('[2]');
+  CheckTrue(ConfigFlatMergeKeys(BK, BV, TK, TV, OK1, OV1), 'flat merge ok');
+  CheckTrue(ConfigDeepMergeKeys(BK, BV, TK, TV, OK2, OV2), 'deep merge ok');
+  Same := (Length(OK1) = Length(OK2)) and (Length(OV1) = Length(OV2));
+  for I := 0 to High(OK1) do
+    Same := Same and (OK1[I] = OK2[I]) and (OV1[I] = OV2[I]);
+  CheckTrue(Same, 'alias equivalent');
+  P := PathJoinN([CfgBase(), 'verstrip.toml']);
+  WriteFileText(P,
+    'agent.max_rounds = 5' + #10 +
+    '[version]' + #10 +
+    'tag = "1.8.0"' + #10 +
+    '[version_overrides.patch1]' + #10 +
+    'min_version = "1.7.0"' + #10 +
+    'key = "agent.max_rounds"' + #10 +
+    'value = "7"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckTrue(C.ApplyVersion('1.8.0'), 'apply ok');
+    CheckEqual('7', C.GetStr('agent.max_rounds'), 'patched value');
+    CheckEqual('default', C.GetOrigin('version.tag'), 'version section stripped');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === D8：首坏文案脱敏（坏 TOML 含疑似密钥行：带路径行列，无明文回显） === }
+procedure TestBadTomlErrorRedacted;
+var
+  P, Msg: string;
+  C: TConfig;
+begin
+  P := PathJoinN([CfgBase(), 'bad_secret.toml']);
+  WriteFileText(P, 'provider.api_key = "sk-secret-abcdef123456' + #10, PermDefault);
+  Msg := '';
+  try
+    C := TConfig.Create(P);
+    C.Free;
+  except
+    on E: EConfigError do
+      Msg := E.Message;
+  end;
+  CheckTrue(Msg <> '', 'bad toml raises');
+  CheckTrue(Pos(P, Msg) > 0, 'error carries layer path');
+  CheckTrue(Pos('sk-secret-abcdef123456', Msg) = 0, 'secret not echoed in error');
+end;
+
+{ === D2 补齐：快速连续保存抖动收敛（EDGE-005） ===
+  连续 12 次写合法文件（值各异），每次轮询；最终排空后值收敛到最后一次内容，
+  回调 ≥1，不崩溃。wall-clock 预算 <5s（含 TSleep 轮询）。 }
+procedure TestWatchJitterConverges;
+var
+  P: string;
+  C: TConfig;
+  I: Integer;
+begin
+  P := PathJoinN([CfgBase(), 'jitter.toml']);
+  MkdirAll(PathDir(P), PermDirDefault);
+  WriteFileText(P,
+    '[agent]' + #10 +
+    'max_rounds = 100' + #10, PermDefault);
+  C := TConfig.Create(P);
+  GReloadCount := 0;
+  try
+    C.Watch(@OnChangeCb);
+    for I := 1 to 12 do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+      WriteFileText(P,
+        '[agent]' + #10 +
+        'max_rounds = ' + IntToStr(100 + I) + #10 +
+        'extra = "jitter-' + IntToStr(I) + '"' + #10, PermDefault);
+      C.CheckReload;
+    end;
+    { 排空：确保最后一次写入被 watcher 命中 }
+    for I := 0 to 20 do
+    begin
+      if C.GetInt('agent.max_rounds', -1) = 112 then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+      WriteFileText(P,
+        '[agent]' + #10 +
+        'max_rounds = 112' + #10 +
+        'extra = "jitter-12"' + #10, PermDefault);
+      C.CheckReload;
+    end;
+    CheckEqual(Int64(112), C.GetInt('agent.max_rounds'), 'jitter converges to last write');
+    CheckTrue(GReloadCount > 0, 'jitter fired callback at least once');
+  finally
+    C.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888.config');
   T.Test('config load + getters (M9 S1)', @TestLoadAndGetters);
@@ -1481,6 +1697,13 @@ begin
   T.Test('watch nil is unwatch (C2/C10)', @TestWatchNilIsUnwatch);
   T.Test('check reload fast stable (C2/C5)', @TestCheckReloadFastWhenStable);
   T.Test('mutual exclusion (C2/C19)', @TestMutualEx);
+  T.Test('watch jitter converges (D2)', @TestWatchJitterConverges);
+  T.Test('env allowlist policy (D3)', @TestEnvAllowlistPolicy);
+  T.Test('project layer denied (D4)', @TestProjectLayerDenied);
+  T.Test('without env view (D4)', @TestWithoutEnvView);
+  T.Test('layer keys index (D4)', @TestLayerKeysIndex);
+  T.Test('flat merge alias + version strip (D5)', @TestFlatMergeAliasVerStrip);
+  T.Test('bad toml error redacted (D8)', @TestBadTomlErrorRedacted);
 
   if not T.Run then
     Halt(1);

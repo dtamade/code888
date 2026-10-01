@@ -22,20 +22,25 @@ interface
 
 uses
   code888.tui.layout,
+  code888.tui.modal,
   code888.tui.scroll,
   nextpas.core.text,
   nextpas.core.text.width,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer;
 
+{ L3 浮层几何单源：BoxWidthX/CenterBox/BottomBox 宽度语义委托 ModalGeom
+  （min(主列,AMaxW) → kModalMinW 地板 → .min(主列) 防反撑爆 + X 居中）；
+  本三件仅保留 AMinW 兼容地板与 Y 定位（CenterBox 居中/BottomBox 底锚，
+  ModalGeom 只有底锚无居中），零自有钳制。REMOVAL_IN 0.2.0。 }
 procedure BoxWidthX(const ALayout: TTuiLayout; AMaxW, AMinW: Integer;
-  out ABoxW, AX: Integer);
+  out ABoxW, AX: Integer); deprecated 'use ModalGeom (REMOVAL_IN 0.2.0)';
 
 function CenterBox(const ALayout: TTuiLayout; AMaxW, ABoxH: Integer;
-  AMinW: Integer = 0): TRect;
+  AMinW: Integer = 0): TRect; deprecated 'use ModalGeom (REMOVAL_IN 0.2.0)';
 
 function BottomBox(const ALayout: TTuiLayout; AMaxW, ABoxH: Integer;
-  AMinW: Integer = 0): TRect;
+  AMinW: Integer = 0): TRect; deprecated 'use ModalGeom (REMOVAL_IN 0.2.0)';
 
 function ClipToWidth(const S: string; AWidth: Integer): string;
 
@@ -45,15 +50,23 @@ implementation
 
 procedure BoxWidthX(const ALayout: TTuiLayout; AMaxW, AMinW: Integer;
   out ABoxW, AX: Integer);
+var
+  LG: TModalGeom;
 begin
-  ABoxW := ALayout.Scrollback.Width;
-  if ABoxW > AMaxW then
-    ABoxW := AMaxW;
+  { 浮层几何单源委托（L3）：宽度与 X 居中语义与 ModalGeom 同源；AMinW 仅作
+    兼容地板（ModalGeom 地板为 kModalMinW=20；AMinW=0 调用与 ModalGeom 逐字节
+    一致，W=10 窄扫已 pin）。 }
+  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, AMaxW, MaxInt, MaxInt);
+  ABoxW := LG.BoxW;
+  AX := LG.X;
   if ABoxW < AMinW then
+  begin
     ABoxW := AMinW;
-  AX := ALayout.Scrollback.X + (ALayout.Scrollback.Width - ABoxW) div 2;
-  if AX < ALayout.Scrollback.X then
-    AX := ALayout.Scrollback.X;
+    AX := ALayout.Scrollback.X + (ALayout.Scrollback.Width - ABoxW) div 2;
+    if AX < ALayout.Scrollback.X then
+      AX := ALayout.Scrollback.X;
+  end;
 end;
 
 function CenterBox(const ALayout: TTuiLayout; AMaxW, ABoxH: Integer;
