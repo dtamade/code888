@@ -17,7 +17,9 @@
 5. **错误隔离** — 路径非法、非仓库、句柄已关闭等一律 `EGitError`
 6. **CLI fallback 边界** — 主路径经 **core.git**（其内可为 libgit2）；CLI 仅 core 内明确 fallback，本模块不另开旁路
 
-**不做**：
+**不做**（`Apply` 两义消歧：worktree 生命周期 `Apply(AMode)` 主源见
+[worktree CONTRACT](../worktree/CONTRACT.md)，跨目录落盘 `ApplyChangeSnapshot`
+主源见 [session-migration](../../session-migration/CONTRACT.md)，两处互链）：
 
 - worktree create/bind/remove（属 [worktree/](../worktree/README.md)）
 - 权限裁决（属 [permission/](../permission/README.md)）
@@ -47,7 +49,7 @@ function OpenRepository(path: string): IGitRepository;
 **所有权**：
 
 - 实例**拥有**底层句柄；调用方负责 `Close`
-- `Close` 后任何方法 → `EGitError`
+- `Close` 冻结为幂等 no-op：第二次 `Close` 为 no-op，不抛；`Close` 后其余方法 → `EGitError`
 - **不可跨线程共享**同一实例（core.git / 底层绑定约束；门面不内置大锁作为默认）
 
 ### 2.2 GitStatusEntry
@@ -130,7 +132,7 @@ end;
 | `repo.Status` | 返回 `GitStatusEntry` 数组 |
 | `repo.Diff(ref)` | 相对 ref 的 `GitDiff` |
 | `repo.Log(count)` | 最近 `count` 条 `GitCommit` |
-| `repo.Close` | 释放句柄；幂等 Close 可允许第二次 no-op 或第二次仍安全 |
+| `repo.Close` | 释放句柄；冻结为幂等 no-op（第二次 no-op，不抛） |
 | `repo.IsOpen` | 查询是否仍可用 |
 
 完整不变量见 **[CONTRACT.md](CONTRACT.md)**。架构见 **[ARCHITECTURE.md](ARCHITECTURE.md)**。
@@ -178,11 +180,12 @@ except
 end;
 ```
 
-### 4.4 Close 后再用
+### 4.4 Close 后再用（`Close` 冻结为幂等 no-op：第二次 `Close` 不抛；其余方法再调必错）
 
 ```pascal
 repo.Close;
-// repo.Status  → 必须 EGitError（Closed）
+// repo.Status  → 必须 EGitError（Closed，前缀 closed:）
+// repo.Close   → 冻结为幂等 no-op，不抛
 ```
 
 ### 4.5 Commit ID 约定
@@ -193,7 +196,7 @@ commits := repo.Log(1);
 // 仅含 0-9a-f
 ```
 
-### 4.6 不做的事（反例）
+### 4.6 不做的事（反例） + 依赖方向注记（git 门面两种 uses 面：interface 纯 core.git 系；implementation 另有 `GitMainRoot` CLI 兜底三件 + worktree.util，T5 消 CLI 后回退）
 
 ```pascal
 // ❌ 在 git 模块内 CreateWorktree
@@ -223,26 +226,20 @@ workspace 父 / tools / worktree（只读查询）
 | `runtime` | 间接 | 只经 WorkspaceCommand / 工具 |
 | `nextpas.core.git` | ↓ | 底层绑定；通用能力反哺 |
 
-**依赖方向**：
+**依赖方向**（`GitMainRoot` CLI 兜底现状如实，T5 消 CLI 后回退；详见 [CONTRACT](CONTRACT.md) §1）：
 
-- 本模块 **允许** nextpas.core.git
+- 本模块 interface 段**允许** nextpas.core.git 系；implementation 段另有 `nextpas.core.path/process/text` + `code888.workspace.worktree.util`（CLI 兜底所致）
 - **禁止**依赖 runtime / session / tools / permission 实现
 - **禁止**向上拥有 Workspace cwd
 
-### 5.1 补丁规则
+### 5.1 补丁规则（`GitMainRoot` CLI 兜底现状：`src/code888.workspace.git.pas:100-104`
+`uses nextpas.core.path/process/text + code888.workspace.worktree.util`，见
+[CONTRACT](CONTRACT.md) §1；T5 消 CLI 后回退，届时修订）
 
 1. 先读 [CONTRACT.md](CONTRACT.md)
 2. 只加门面方法/结构字段，不塞 agent 工作流
 3. 新错误类型应落在 `EGitError` 族
 4. 若能力与 agent 无关 → 反哺 `nextpas.core.git`
-
-### 5.2 反哺候选（core.git 缺口）
-
-| 缺口 | 影响 | 临时处理 |
-|------|------|----------|
-| `git_diff_*` 未绑定到 facade | `Diff(ref)` 无法返回 hunks | 返回空 `GitDiff`（不崩溃）；core 补 diff facade 后填充 |
-| `IGitCommit` 无 `ParentOID(idx)` / revwalk | `Log(count)` 无法遍历历史 | 仅返回 HEAD commit（1 条）；core 补 revwalk 后扩展 |
-| `DateTimeToStr` 未登记为本模块依赖 | `GitCommit.Date` 无法格式化 | 留空；时间信息由 `AuthorString` 携带 |
 
 ---
 
@@ -254,7 +251,8 @@ workspace 父 / tools / worktree（只读查询）
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 门面位置、数据流、邻接、不变量 |
 | [tests/focused-gate.md](tests/focused-gate.md) | Open/Status/Diff/Log/Close 门测 |
 | [../README.md](../README.md) | 父编排与逻辑根 |
-| [../worktree/README.md](../worktree/README.md) | lifecycle；本模块只读配合 |
+| [../worktree/README.md](../worktree/README.md) | lifecycle `Apply(AMode)` 主源（消歧对端） |
+| [../../session-migration/README.md](../../session-migration/README.md) | `ApplyChangeSnapshot` 主源（消歧对端） |
 | [../permission/README.md](../permission/README.md) | 裁决边界（互不侵入） |
 | [../../design-conventions.md](../../design-conventions.md) | D11：只 uses core.git，不直链 libgit2 |
 | [../../nextpas-core-bridge.md](../../nextpas-core-bridge.md) | core.git 路径与反哺 |

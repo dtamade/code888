@@ -252,7 +252,7 @@ begin
     SetLength(Result.TrackedPaths, TrackN);
   FillChar(StsFilter, SizeOf(StsFilter), 0);
   StsFilter.IncludeUntracked := True;
-  Sts := Repo.StatusEntries(StsFilter);
+  Sts := Ext.StatusDetailed(StsFilter);
   UntrackN := System.Length(Result.UntrackedPaths);
   UntrackCap := UntrackN;
   if UntrackCap = 0 then
@@ -276,8 +276,33 @@ begin
       Bytes := ReadFile(AbsP);
       if System.Length(Bytes) > CODE888_SESSION_PATCH_MAX_BYTES then
         raise ESessionOpFailed.CreateEx('capture: untracked file too large (>10MB): ' + Rel, 'capture-too-large');
+      { T6 二进制对称冻结：untracked 二进制与 tracked 二进制同策略——
+        走 CBinPatchMark/CBinDeleteMark base64 全量段（apply 剥离直接落盘），
+        不再直接拒。段头与 tracked 同形（标记恒在 I+3，空内容走文本腿）；
+        文本腿保持 unified patch 不变。 }
       if BytesContainNul(Bytes) then
-        raise ESessionOpFailed.CreateEx('capture: binary untracked file: ' + Rel, 'capture-binary');
+      begin
+        B64 := Base64Encode(Bytes);
+        Builder.AppendStr('diff --git a/' + Rel + ' b/' + Rel + #10 + 'new file mode 100644' + #10 + '--- /dev/null' + #10);
+        Builder.AppendStr(CBinPatchMark + IntToStr(System.Length(Bytes)) + ' ' + IntToStr(System.Length(B64)) + #10);
+        BI := 1;
+        while BI <= System.Length(B64) do
+        begin
+          Builder.AppendStr(Copy(B64, BI, 76) + #10);
+          BI := BI + 76;
+        end;
+        if UntrackN >= UntrackCap then
+        begin
+          if UntrackCap = 0 then
+            UntrackCap := 8
+          else
+            UntrackCap := UntrackCap * 2;
+          SetLength(Result.UntrackedPaths, UntrackCap);
+        end;
+        Result.UntrackedPaths[UntrackN] := Rel;
+        Inc(UntrackN);
+        Continue;
+      end;
       Builder.AppendStr('diff --git a/' + Rel + ' b/' + Rel + #10 + 'new file mode 100644' + #10 + '--- /dev/null' + #10 + '+++ b/' + Rel + #10);
       LenB := System.Length(Bytes);
       if LenB > 0 then
@@ -347,7 +372,7 @@ begin
   Ext := Repo as IGitRepositoryExt;
   FillChar(Opt, SizeOf(Opt), 0);
   Opt.IncludeUntracked := True;
-  Sts := Repo.StatusEntries(Opt);
+  Sts := Ext.StatusDetailed(Opt);
   LSet := specialize TSwissTableStr<Boolean>.Create(System.Length(ASnap.TrackedPaths) + System.Length(ASnap.UntrackedPaths) + 16);
   try
     for I := 0 to System.Length(ASnap.TrackedPaths) - 1 do
@@ -368,7 +393,8 @@ begin
     LSet.Free;
   end;
   LCnt := 0;
-  { W3 S7 单源：行切分收口 export.SplitSessionLines（去 #13 同语义） }
+  { W3 S7 + T7 单源：行切分收口 export.SplitSessionLines（去 #13 同语义，
+  单次预分配线性；migration 内同形循环已收口，T7 预分配要求由该单源满足） }
   Lines := code888.session.export.SplitSessionLines(ASnap.Patch);
   LCnt := System.Length(Lines);
   Txt := MakeStringBuilder(SizeUInt(System.Length(ASnap.Patch) + 64));

@@ -237,6 +237,59 @@ if [ -f "$SRC/code888.runtime.pas" ]; then
   fi
 fi
 
+# 11. git 工具重复（T4/G5/G14 工具侧）：workspace.git 为真源，
+# tools.base/tools.git 仅透明别名；新增平行枚举即红，8 串/hunk 六字段漂移即红。
+# allowlist（工具侧 git 标识）：类型 TToolGitStatusKind/TToolGitStatusEntry/
+# TToolGitStatusEntries/TToolGitDiffHunk/TToolGitDiff/IToolGitRepository，
+# 函数 ToolGitStatusKindToStr/ToolGitStatus/ToolGitDiff，
+# 常量 TOOL_GITSTATUS/TOOL_GITDIFF；其余 TToolGit*/IToolGit*/ToolGit*/TOOL_GIT* 即红。
+# IToolGitRepository 本轮仅 Status/Diff（T4 书面 defer），新增方法即红
+# （透传须先改 docs/tools/CONTRACT.md 4.4 裁决表）。
+for f in "$SRC/code888.tools.base.pas" "$SRC/code888.tools.git.pas"; do
+  [ -f "$f" ] || continue
+  body=$(strip "$f")
+  hits=$(echo "$body" | grep -oE "(TToolGit|IToolGit|ToolGit|TOOL_GIT)[A-Za-z0-9_]*" | sort -u)
+  for h in $hits; do
+    case "$h" in
+      TToolGitStatusKind|TToolGitStatusEntry|TToolGitStatusEntries|TToolGitDiffHunk|TToolGitDiff|IToolGitRepository|ToolGitStatusKindToStr|ToolGitStatus|ToolGitDiff|TOOL_GITSTATUS|TOOL_GITDIFF) ;;
+      *)
+        echo "DRIFT: $f 新增平行 git 枚举/实现 $h（T4：workspace.git 为真源，工具侧仅透明别名）"
+        fail=1 ;;
+    esac
+  done
+done
+# 8 状态串逐字同序（函数体内序列比对；注释已剥离）
+ws_strings=$(awk '/function GitStatusKindToStr/,/^end;/' "$SRC/code888.workspace.git.pas" | grep -oE "Result := '[a-z]+'" | tr '\n' ' ')
+tool_strings=$(awk '/function ToolGitStatusKindToStr/,/^end;/' "$SRC/code888.tools.base.pas" | grep -oE "Result := '[a-z]+'" | tr '\n' ' ')
+if [ "$ws_strings" != "$tool_strings" ]; then
+  echo "DRIFT: git 状态串漂移（workspace.git=[$ws_strings] tools.base=[$tool_strings]，T4 要求逐字同序）"
+  fail=1
+fi
+# hunk 六字段同形（两边 record 块须各含 6 字段）
+ws_hunk=$(awk '/TGitDiffHunk = record/,/end;/' "$SRC/code888.workspace.git.pas")
+tool_hunk=$(awk '/TToolGitDiffHunk = record/,/end;/' "$SRC/code888.tools.base.pas")
+for fld in OldStart OldCount NewStart NewCount Header Lines; do
+  if ! echo "$ws_hunk" | grep -q "$fld"; then
+    echo "DRIFT: workspace.git TGitDiffHunk 缺字段 $fld（真源异常）"
+    fail=1
+  fi
+  if ! echo "$tool_hunk" | grep -q "$fld"; then
+    echo "DRIFT: tools.base TToolGitDiffHunk 缺字段 $fld（须与真源同形）"
+    fail=1
+  fi
+done
+# IToolGitRepository 方法面：本轮仅 Status/Diff，新增即红
+iface=$(awk '/IToolGitRepository = interface/,/end;/' "$SRC/code888.tools.base.pas")
+mets=$(echo "$iface" | grep -oE "function [A-Za-z0-9_]+" | awk '{print $2}' | sort -u)
+for m in $mets; do
+  case "$m" in
+    Status|Diff) ;;
+    *)
+      echo "DRIFT: IToolGitRepository 新增方法 $m（T4 书面 defer，透传须先改 CONTRACT 4.4）"
+      fail=1 ;;
+  esac
+done
+
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"
 fi

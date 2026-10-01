@@ -10,7 +10,8 @@
 
 - `IGitRepository` / `GitStatusEntry` / `GitDiff` / `GitCommit` 可编译且字段齐全
 - Open/Status/Diff/Log/Close 行为符合所有权与 Closed 不变量
-- Commit ID 40 hex；仓库不存在 → `EGitError`
+- Commit ID 冻结为小写 40hex；仓库不存在 → `EGitError`
+- `Close` 冻结为幂等 no-op（第二次 no-op，不抛；其余方法再调 → `EGitError`）
 - 无 chdir、无 worktree lifecycle、无按工具名分支
 - 主路径为 core.git 门面语义；不把 CLI 当隐式默认；禁止直链 libgit2
 
@@ -77,11 +78,11 @@
 |------|------|
 | 至少 1 commit 的仓库 `Log(1)` | 长度 1；`id/message/author/date` 可读 |
 
-**TC-FUNC-005**：Commit ID 40 hex
+**TC-FUNC-005**：Commit ID 冻结为小写 40hex
 
 | 输入 | 预期 |
 |------|------|
-| `Log` 首条 `id` | Length=40；字符集 `[0-9a-f]`（或文档规定的大小写归一） |
+| `Log` 首条 `id` | Length=40；字符集 `[0-9a-f]`（冻结小写，与 core `OIDString` 对齐） |
 
 **TC-FUNC-006**：Close 释放
 
@@ -95,11 +96,11 @@
 |------|------|
 | 构造/读取一条 entry | `index` 与 `workdir` 两字段均可读 |
 
-**TC-FUNC-008**：Diff 空变更
+**TC-FUNC-008**：Diff 空变更（干净树空 hunks：实现 `TestCompileTypes` 空数组不断言 + `tests/workspace/git/test_git.lpr` 尚无干净树 `Diff('HEAD')` 机器门；本用例即该缺口的编号占位，T3 落地机器门）
 
 | 输入 | 预期 |
 |------|------|
-| 干净树 Diff | hunks 为空数组（非 nil 崩溃） |
+| 干净树 `Diff('HEAD')` | hunks 为空数组（非 nil 崩溃） |
 
 **TC-FUNC-009**：DiffEx 参数化（M5+，2026-08-15）
 
@@ -112,6 +113,18 @@
 | 输入 | 预期 |
 |------|------|
 | 两 commit 仓库 `Blame('seed.txt')` | `Path` 正确；hunks≥1；`FinalCommitId` 40-hex；`OrigPath` 非空；不存在路径 → 空 hunks 不异常 |
+
+**TC-FUNC-011**：Discover（实现 `TestGitDiscoverFindsRepo/TestGitDiscoverNonRepo`；空入参/初始化失败/core 异常 → `''`/False，不抛）
+
+| 输入 | 预期 |
+|------|------|
+| 仓内路径 `GitDiscoverRepository` / `GitIsRepository` | 非空根 / True；仓外/空串/不存在 → `''` / False |
+
+**TC-FUNC-012**：MainRoot（实现 `TestGitMainRoot`；B158 linked worktree 回主仓根，非仓回空）
+
+| 输入 | 预期 |
+|------|------|
+| 主仓自查 / linked 树 / 非仓 `GitMainRoot` | 自返 / 主仓根 / `''` |
 
 ---
 
@@ -135,11 +148,11 @@
 |------|------|
 | `Diff('not-a-ref-xyz')` | `EGitError` |
 
-**TC-EDGE-004**：重复 Close
+**TC-EDGE-004**：重复 Close（冻结为幂等 no-op：实现 `TestDoubleCloseSafe`；第二次不抛）
 
 | 输入 | 预期 |
 |------|------|
-| Close 两次 | 第二次幂等或安全 EGitError；不双重释放崩溃 |
+| Close 两次 | 第二次 no-op，不抛；不双重释放崩溃 |
 
 **TC-EDGE-005**：超大 count Log
 
@@ -177,7 +190,9 @@
 |------|------|
 | 任意 EGitError | Message 非空，可供 OpFailed/ToolResult 使用 |
 
-### 4.2 不变量
+### 4.2 不变量（机器门编号：`TC-INV-001..005` 由 `check-modules.sh` 书面覆盖 +
+抽查命令，不悬空——`NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-modules`；
+`TC-INV-002` 另有 `grep -rn "CreateWorktree\|Apply(\|RemoveWorktree\|BindWorktree" src/code888.workspace.git.pas` 零命中抽查）
 
 **TC-INV-001**：句柄所有权
 
@@ -209,7 +224,9 @@
 |------|------|
 | Diff 返回类型 | 为 `GitDiff` 记录，非 `string` 终端输出作为唯一返回 |
 
-### 4.3 依赖
+### 4.3 依赖（机器门编号：`TC-DEP-001..003` 由 `check-modules.sh` 书面覆盖 +
+抽查命令，不悬空——`NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-modules`；
+`TC-DEP-001` 另有 `sed -n '12,18p;100,104p' src/code888.workspace.git.pas` uses 穷举抽查）
 
 **TC-DEP-001**：只 uses nextpas.core.git（禁直链 libgit2）
 
@@ -236,12 +253,12 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 4 | P0 |
-| 核心功能 | TC-FUNC | 10 | P0 |
+| 核心功能 | TC-FUNC | 12 | P0 |
 | 边界测试 | TC-EDGE | 6 | P1 |
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 3 | P1 |
-| **合计** | — | **31** | — |
+| **合计** | — | **33** | — |
 
 ### 覆盖对照
 
@@ -254,7 +271,9 @@
 | 只做门面不做 lifecycle/裁决 | TC-INV-002/004, TC-DEP-002/003 |
 | 不 chdir / 不拥有逻辑根 | TC-INV-003 |
 | D11 只 uses core.git + 结构类型 | TC-FUNC-003, TC-INV-005, TC-DEP-001 |
-| ARCHITECTURE 句柄状态机 | TC-FUNC-006, TC-EDGE-004, TC-ERR-002 |
+| ARCHITECTURE 句柄状态机（Close 幂等 no-op 冻结） | TC-FUNC-006, TC-EDGE-004, TC-ERR-002 |
+| Discover/MainRoot 只读发现面 | TC-FUNC-011/012 |
+| TC-INV/DEP 机器门 | 由 `check-modules` 书面覆盖 + 抽查命令（§4.2/§4.3，不悬空） |
 
 ---
 

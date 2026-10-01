@@ -2554,6 +2554,7 @@ var
   Snap, Empty: TChangeSnapshot;
   Raised: Boolean;
   S: string;
+  GotBin: TBytes;
 begin
   Home := PathJoin2(GetTempDir, 'code888-k98g-' + IntToStr(Random(1000000)));
   if Exists(Home) then RemoveAll(Home);
@@ -2584,19 +2585,18 @@ begin
     end;
     CheckTrue(Raised, 'non-git raises');
 
-    { untracked 含 NUL → 二进制分型 }
+    { untracked 含 NUL → 二进制对称：与 tracked 同走 base64 段，不再拒；
+      段头四行后跟 base64（标记在 I+3），apply 剥离往返字节精确 }
     WriteFileText(PathJoin2(RepoDir, 'bin.dat'), RawByteString('x'#0'y'));
-    Raised := False;
-    try
-      CaptureChangeSnapshot(Mgr, RepoDir);
-    except
-      on E: ESessionOpFailed do
-      begin
-        Raised := True;
-        CheckEqual('capture-binary', E.RecoveryHint, 'binary recovery hint');
-      end;
-    end;
-    CheckTrue(Raised, 'binary untracked raises');
+    Snap := CaptureChangeSnapshot(Mgr, RepoDir);
+    CheckTrue(Pos('GIT binary patch code888-v1', Snap.Patch) > 0, 'untracked binary base64 section');
+    CheckTrue(Pos('bin.dat', Snap.Patch) > 0, 'untracked binary path in patch');
+    K98SeedRepo(DstDir, 'base' + #10);
+    ApplyChangeSnapshot(Mgr, DstDir, Snap);
+    GotBin := ReadFile(PathJoin2(DstDir, 'bin.dat'));
+    CheckEqual(Int64(3), Int64(System.Length(GotBin)), 'untracked binary length lands exact');
+    CheckTrue((System.Length(GotBin) = 3) and (GotBin[0] = Byte(Ord('x'))) and
+      (GotBin[1] = 0) and (GotBin[2] = Byte(Ord('y'))), 'untracked binary roundtrips exact bytes');
     DeleteFile(PathJoin2(RepoDir, 'bin.dat'));
 
     { scope 过滤：会话目录=sub 时 sub 外改动不入 patch }

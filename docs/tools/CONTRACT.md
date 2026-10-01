@@ -223,6 +223,29 @@ tools 不直调 permission `Decide`；git 句柄经同一门面注入 `GitRepo`
 
 创建/绑定/apply worktree 等 **生命周期** 以 `WorkspaceCommand` 为主路径；是否再包一层 Tool 给模型，**后移**决策。D25 最小集 **不含** Worktree* Tool 必达项。
 
+### 4.4 T4 工具收敛裁决（remediation G5/G14，2026-10-01）
+
+- **真源裁决**：`workspace.git`（`TGitStatusKind`/`TGitDiffHunk`/`GitStatusKindToStr`）为语义真源；
+  `tools.base`（`TToolGitStatusKind`/`TToolGitDiffHunk`/`ToolGitStatusKindToStr`）为透明别名，书面保留，调用点零改。
+  代码级一行转发不可行：`check-modules.sh` 的 `layer()` 下 workspace/tools 同层，
+  但 `wstools_denied()` 禁 `tools→workspace`（仅 `→workspace.permission` 例外）且禁 `ws→tools`，
+  `core_denied()` 另禁 `tools→core.git`；任一方向加 `uses` 即红。故保持平行别名：
+  枚举序数与 8 状态串（`none/new/modified/deleted/renamed/typechange/conflicted/ignored`）须逐字同序，
+  漂移由 `check-duplication.sh` 规则 11 守（新增平行枚举即红）+ `test_tools` 等价门测守。
+- **缺能力裁决**（`IToolGitRepository` 本轮不增方法，不扩业务；JSON 形状不变）：
+
+  | 能力 | 去向 | 理由 | 触发条件 |
+  |------|------|------|----------|
+  | `DiffEx`（路径过滤+unified） | 书面 defer | 须先有 workspace 句柄适配供给（现状 `FToolCtx.GitRepo` 恒 nil，`InjectToolContextPerTool` 不盖章 git 句柄）+ `ToolGitDiff` 输入 schema 扩展；本刀只做委托/转发 | 适配器落地 + 输入 schema 扩展时透传 `DiffEx` |
+  | `Log` | 书面 defer | 非 Phase 3 最小集；无模型面输入/输出契约 | `GitLog` 工具立项时透传 `workspace.git.Log` |
+  | `Blame` | 书面 defer | 同上 | `GitBlame` 工具立项时透传 |
+  | `IsClean` | 书面 defer | 可由 `Status` 空派生，但无独立工具契约；语义以 `workspace.git.IsClean` 为准 | `GitStatus` 需干净谓词输出时透传 |
+  | `Discover` | 书面 defer | 属装配/发现面，非工具执行面 | 工具需仓库发现时经 runtime 门面注入，不在工具内直调 |
+
+- **JSON 冻结**：`GitStatus` 输出 `[{path,index,workdir}]`，`GitDiff` 输出 hunk 六字段
+  （`old_start/old_count/new_start/new_count/header/lines`）；本刀零形状变更。
+  process 侧重复（`RunIn` 超时等）归 T7，本刀只守 git 工具重复。
+
 ## 5. 输出截断（S4，对照 opencode ToolOutputStore）
 
 ```pascal

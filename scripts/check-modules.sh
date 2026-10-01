@@ -560,6 +560,15 @@ if [ "$fail" -eq 0 ]; then
   echo "check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)"
 fi
 
+# T2/T3 git 旧口守护（见 docs/plans/git-change-remediation.md T2：workspace.git 经
+# StatusDetailed/DiffWorkingTreeEx/DiffWithOptions 单源；旧口 StatusEntries(
+# /DiffWorkingTree(/DiffEx( 在 src/code888.workspace.git.pas 零调用。
+# 注释行与 compat 转发除外；core 内实现与其他消费方不受此限）。
+githits=$(grep -n -E 'StatusEntries\(|DiffWorkingTree\(|Ext\.DiffEx\(' "$SRC/code888.workspace.git.pas" 2>/dev/null | grep -v -E "\{[^}]*StatusEntries|\{[^}]*DiffWorkingTree|\{[^}]*DiffEx|//.*StatusEntries|//.*DiffWorkingTree|//.*DiffEx|\(\*.*StatusEntries|\(\*.*DiffWorkingTree|\(\*.*DiffEx" | head -5)
+if [ -n "$githits" ]; then
+  printf '%s\n' "$githits" | while IFS= read -r line; do echo "GIT-OLD-API: src/code888.workspace.git.pas:$line"; done
+  fail=1
+fi
 # G12 调用点收敛守护（见 docs/tui/CONTRACT.md §32）：
 # (a) IRuntimePort 旧组合引用：仅定义宿主 port.pas + 兼容构造 loop.pas
 #     （一次 QI 转发到窄口）+ 别名实现者 runtimeport.pas + 装配持有
@@ -628,6 +637,7 @@ if [ -n "$s20hits" ]; then
 fi
 
 if [ "$fail" -eq 0 ]; then
+  echo "check-modules: git new API single-source (StatusDetailed/DiffWorkingTreeEx/DiffWithOptions, no legacy calls)"
   echo "check-modules: W2 session single-source (index no facade cycle, no direct track writes, TUI via facade)"
 fi
 exit "$fail"

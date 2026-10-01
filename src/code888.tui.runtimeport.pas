@@ -223,13 +223,15 @@ uses
   nextpas.core.fs,
   nextpas.core.fs.path,
   nextpas.core.path,
-  nextpas.core.git,
+  nextpas.core.git.base,
+  nextpas.core.git.factory,
   nextpas.core.errors,
   nextpas.core.encoding,
   nextpas.core.exception,
   nextpas.core.text.conv,
   code888.tui.img,
-  code888.version;
+  code888.version,
+  code888.workspace.git;
 
 { N4：保留 inline 转发（调用面 tests/tui/test_loop TestTuiPathWithinRoot 锁定；
   体内仅一行委托 CellPathWithinRoot，禁展开第二实现；见 check-duplication 规则 7）。 }
@@ -525,9 +527,10 @@ begin
 end;
 
 { t14a 只读仓储 free 缝（桥方法仅编排委托；per-call 本地 manager 无共享态无锁；
-  仅 core git 只读面 Discover/Open/DiffWorkingTree，不触 workspace 写路径与
-  runtime/provider；空参/异常全收敛，不抛；零拷贝证据=单次 SetLength + 逐 hunk
-  Copy（O(hunks)，无逐 hunk 重配 O(n²)；Lines 引用拷贝 O(total)）） }
+  经 workspace.git 门面 StatusDetailed/DiffWorkingTreeEx 只读面，
+  不触 workspace 写路径与 runtime/provider；空参/异常全收敛，不抛；
+  零拷贝证据=单次 SetLength + 逐 hunk Copy（O(hunks)，无逐 hunk 重配 O(n²)；
+  Lines 引用拷贝 O(total)）） }
 function BridgeDiscoverRepo(const AStartPath: string): string;
 var
   Mgr: IGitManager;
@@ -566,11 +569,9 @@ end;
 function BridgeQueryDiff(const AWorkRoot, ARef: string;
   out AHunks: TWorkspaceDiffHunkArray; out AError: string): Boolean;
 var
-  Mgr: IGitManager;
-  Repo: IGitRepository;
-  Ext: IGitRepositoryExt;
-  D: TGitDiff;
-  LRepoPath, LRef: string;
+  WRepo: IGitRepository;
+  WD: code888.workspace.git.TGitDiff;
+  LRef, LRepoPath: string;
   FI, HI, N, Total: Integer;
 begin
   AHunks := nil;
@@ -584,27 +585,9 @@ begin
   LRef := ARef;
   if LRef = '' then
     LRef := 'HEAD';
+  { T5：经 workspace.git 门面（发现 + Diff 只读面）；失败收敛为 AError，不抛 }
   try
-    Mgr := NewGitManager;
-    if Mgr = nil then
-    begin
-      AError := 'git manager unavailable';
-      Exit;
-    end;
-    if not Mgr.Initialize then
-    begin
-      AError := 'git manager init failed';
-      Exit;
-    end;
-  except
-    on E: Exception do
-    begin
-      AError := 'git manager init failed';
-      Exit;
-    end;
-  end;
-  try
-    LRepoPath := Mgr.DiscoverRepository(AWorkRoot);
+    LRepoPath := GitDiscoverRepository(AWorkRoot);
   except
     on E: Exception do
     begin
@@ -618,7 +601,7 @@ begin
     Exit;
   end;
   try
-    Repo := Mgr.OpenRepository(LRepoPath);
+    WRepo := OpenRepository(LRepoPath);
   except
     on E: Exception do
     begin
@@ -626,14 +609,13 @@ begin
       Exit;
     end;
   end;
-  if Repo = nil then
+  if (WRepo = nil) or (not WRepo.IsOpen) then
   begin
     AError := 'open failed: ' + LRepoPath;
     Exit;
   end;
   try
-    Ext := Repo as IGitRepositoryExt;
-    D := Ext.DiffWorkingTree(LRef);
+    WD := WRepo.Diff(LRef);
   except
     on E: Exception do
     begin
@@ -642,26 +624,26 @@ begin
     end;
   end;
   Total := 0;
-  for FI := 0 to Length(D.Files) - 1 do
-    for HI := 0 to Length(D.Files[FI].Hunks) - 1 do
-      if Length(D.Files[FI].Hunks[HI].Lines) > 0 then
+  for FI := 0 to Length(WD.Files) - 1 do
+    for HI := 0 to Length(WD.Files[FI].Hunks) - 1 do
+      if Length(WD.Files[FI].Hunks[HI].Lines) > 0 then
         Inc(Total);
   SetLength(AHunks, Total);
   N := 0;
-  for FI := 0 to Length(D.Files) - 1 do
-    for HI := 0 to Length(D.Files[FI].Hunks) - 1 do
+  for FI := 0 to Length(WD.Files) - 1 do
+    for HI := 0 to Length(WD.Files[FI].Hunks) - 1 do
     begin
-      if Length(D.Files[FI].Hunks[HI].Lines) = 0 then
+      if Length(WD.Files[FI].Hunks[HI].Lines) = 0 then
         Continue;
-      AHunks[N].FileOld := D.Files[FI].OldPath;
-      AHunks[N].FileNew := D.Files[FI].NewPath;
-      AHunks[N].OldStart := D.Files[FI].Hunks[HI].OldStart;
-      AHunks[N].OldCount := D.Files[FI].Hunks[HI].OldCount;
-      AHunks[N].NewStart := D.Files[FI].Hunks[HI].NewStart;
-      AHunks[N].NewCount := D.Files[FI].Hunks[HI].NewCount;
-      AHunks[N].Header := D.Files[FI].Hunks[HI].Header;
-      AHunks[N].Lines := Copy(D.Files[FI].Hunks[HI].Lines, 0,
-        Length(D.Files[FI].Hunks[HI].Lines));
+      AHunks[N].FileOld := WD.Files[FI].OldPath;
+      AHunks[N].FileNew := WD.Files[FI].NewPath;
+      AHunks[N].OldStart := WD.Files[FI].Hunks[HI].OldStart;
+      AHunks[N].OldCount := WD.Files[FI].Hunks[HI].OldCount;
+      AHunks[N].NewStart := WD.Files[FI].Hunks[HI].NewStart;
+      AHunks[N].NewCount := WD.Files[FI].Hunks[HI].NewCount;
+      AHunks[N].Header := WD.Files[FI].Hunks[HI].Header;
+      AHunks[N].Lines := Copy(WD.Files[FI].Hunks[HI].Lines, 0,
+        Length(WD.Files[FI].Hunks[HI].Lines));
       Inc(N);
     end;
   AError := '';

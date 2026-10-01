@@ -46,6 +46,9 @@ const
   // 语义见 tui.render TuiHalfCacheFind/Store；改值先改 pin，见 version CONTRACT §5）
   CODE888_TUI_IMAGE_LRU_CAP = 4;
   CODE888_GIT_CFG_CACHE_CAP = 16;
+  { git CLI 兜底统一超时（复用单源：worktree/git 全部 RunIn 经此；锚 codex 5s 偏短不取，
+    取 15s 容大仓 prune/diff；改值先改 pin，见 version CONTRACT §5） }
+  CODE888_GIT_CLI_TIMEOUT_MS = 15000;
   // K1.1: 缺键档位迁移截止（ppUnspecified 兼容旧语义至该版本，其后按 read-only 收紧；
   // 改值先改 pin，见 version CONTRACT §5）
   CODE888_PERMISSION_DEPRECATION_DUE = '0.2.0';

@@ -38,13 +38,15 @@ Surfaces → Runtime → Workspace 父（编排 / 逻辑根 / cwd）
 | Status | 索引 + workdir 双视角 `GitStatusEntry` |
 | Diff / DiffEx | 结构化 `GitDiff.hunks`，非终端染色串；DiffEx = 树间参数化（`--unified=N` / 路径过滤，M5+ 2026-08-15） |
 | Blame | 逐行归属，透传 core `TGitBlame`（M5+ 2026-08-15） |
-| Log/Commit | `GitCommit` 列表；OID 40 位 hex |
+| Log/Commit | `GitCommit` 列表；OID 冻结为小写 40hex（全长，与 core `OIDString` 对齐） |
 | 错误映射 | core.git 错误 → `EGitError` |
 | 线程边界文档化 | 单实例不跨线程共享（默认） |
 
 **禁止**：
 
-- CreateWorktree / Apply / Remove / Bind
+- CreateWorktree / Remove / Bind（本模块无 `Apply`；`Apply` 两义消歧：
+  worktree 生命周期 `Apply(AMode)` 主源见 [worktree CONTRACT](../worktree/CONTRACT.md)，
+  跨目录落盘 `ApplyChangeSnapshot` 主源见 [session-migration](../../session-migration/CONTRACT.md)，两处互链）
 - Decide / 白名单 / 看工具名
 - 修改进程 cwd
 - 在门面内实现「智能提交」「自动 stash」等 agent 策略
@@ -68,7 +70,7 @@ type GitDiff = record
 end;
 
 type GitCommit = record
-  id      : string;    // 40 hex
+  id      : string;    // 冻结为小写 40hex（全长 OID，与 core OIDString 对齐）
   message : string;
   author  : string;
   date    : string;
@@ -220,7 +222,7 @@ stateDiagram-v2
     Closed --> Closed : Open 失败（抛 EGitError，无实例或立即不可用）
     Open --> Open : Status / Diff / Log
     Open --> Closed : Close
-    Closed --> Closed : Close 幂等（可选）
+    Closed --> Closed : Close 冻结为幂等 no-op（第二次 no-op，不抛）
     Open --> Faulted : 底层致命错误（可选实现）
     Faulted --> Closed : Close
     note right of Open
@@ -244,11 +246,11 @@ stateDiagram-v2
 1. **只暴露 core.git 之上的门面 + 结构类型**（Status/Diff/Commit）；不泄漏 libgit2 类型
 2. 公开失败路径使用 **`EGitError`**（或子类），不泄露无包装裸错误作为契约
 3. `IGitRepository` **委托** core 句柄（对外不暴露底层指针）
-4. **`Close` 后不可再使用**（再调 → EGitError）
+4. `Close` 冻结为幂等 no-op：第二次 `Close` 为 no-op，不抛；`Close` 后其余方法再调 → `EGitError`（前缀 `closed:`）
 
 ### 7.2 数据约定
 
-5. **Commit ID** = 40 字符十六进制字符串（全长 OID）
+5. Commit ID 冻结为小写 40hex（全长 OID，与 core `OIDString` 对齐）
 6. `GitDiff` 以 hunk 结构为准，不以 ANSI 文本为准
 7. `Status` 同时表达 index 与 workdir 两侧 kind
 
@@ -256,7 +258,7 @@ stateDiagram-v2
 
 8. **不 chdir**；不拥有逻辑根（逻辑根 = 父绑定树）
 9. **不**因 Cancel Agent / Cancel Workspace 自动 Close 以外的策略（Close 由调用方生命周期管理）
-10. **不**实现 isolation/apply_mode（worktree）
+10. **不**实现 isolation/apply_mode（worktree）；`Apply` 两义消歧见 §2（worktree `Apply(AMode)` ↔ session-migration `ApplyChangeSnapshot`，各指对方主源）
 11. **不**看工具名做 Status 过滤（permission 才裁决）
 
 ### 7.4 工程

@@ -64,8 +64,9 @@ var
 
 { git 夹具用 /usr/bin/git（一次性建仓，不计入计时）。
   独占进程目录（TempDir 唯一后缀）：共享 TMPDIR 下多进程同跑固定名
-  会互删 fixture（RemoveAll 竞争），DiffEx warmup 见悬空 HEAD 即
-  `EGitError: Resolve revspec HEAD~1` 误红；唯一目录根除该竞争。 }
+  会互删 fixture（RemoveAll 竞争，实测隔壁 worktree 并发 bench 即撞），
+  DiffEx warmup 见悬空 HEAD 即 `EGitError: Resolve revspec HEAD~1` 误红；
+  唯一目录根除该竞争。回填上游 c7e0d01 同语义（本仓基线 e8e6efd 之前，未含该修）。 }
 procedure BenchGitOk(const ADir: string; const AArgs: array of string);
 var
   Out: TProcessOutput;
@@ -169,6 +170,20 @@ begin
   begin
     B := GRepo.Blame('seed.txt');
     BenchBlackBoxInt64(Length(B.Hunks));
+  end;
+  ACtx.SetBytes(20 * 64);
+end;
+
+{ T7：Status 全量扫描回归钉子（与 DiffEx/Blame 同夹具；IsClean 经同口复用，不另设 bench） }
+procedure BenchGitStatus(const ACtx: IBenchContext);
+var
+  I: Integer;
+  E: TGitStatusEntryArray;
+begin
+  for I := 1 to 20 do
+  begin
+    E := GRepo.Status;
+    BenchBlackBoxInt64(Length(E));
   end;
   ACtx.SetBytes(20 * 64);
 end;
@@ -810,6 +825,7 @@ begin
       .Add('runtime.RunTurn.FoldStreamDeltas', @BenchRuntimeEmptyTurn)
       .Add('git.DiffEx.two-file', @BenchGitDiffEx)
       .Add('git.Blame.small', @BenchGitBlame)
+      .Add('git.Status.small', @BenchGitStatus)
       .Add('session.Compact.1000-msgs', @BenchSessionCompact)
       .Add('permission.Decide.exec-hot', @BenchPermissionDecide)
       .Add('config.Reload.3layer', @BenchConfigReload)
