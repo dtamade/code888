@@ -4508,6 +4508,25 @@ begin
   CheckTrue(FetchOverflowToArtifact(5, 10, True), 'truncated spills');
 end;
 
+{ T2 fixture 固化：相对 CWD 改为相对仓根（经 ParamStr(0) 上溯 Makefile 标记；回退 CWD，保证 make 与直跑一致）。 }
+function FixtureImageDir: string;
+var
+  D, Parent: string;
+begin
+  { 仅 core.path 门面 + System.ParamStr（无 SysUtils，守 check-modules RTL 禁令）。 }
+  D := PathDir(ParamStr(0));
+  while (D <> '') and (not Exists(PathJoin(D, 'Makefile'))) do
+  begin
+    Parent := PathNormalize(PathJoin(D, '..'));
+    if (Parent = '') or (Parent = D) then
+      Break;
+    D := Parent;
+  end;
+  if (D = '') or (not Exists(PathJoin(D, 'Makefile'))) then
+    Exit('tests/tools/fixtures/image');
+  Result := PathJoin(D, 'tests/tools/fixtures/image');
+end;
+
 { K13 close: 五级门（固件： sniff/allow/probe/上限/转码；阈值单源；L4 纯谓词）。 }
 procedure TestK13Gates;
 var
@@ -4522,7 +4541,7 @@ begin
   CheckTrue(ImagePixelsExceedsCap(5000, 5000), '25MP exceeds');
   CheckFalse(ImagePixelsExceedsCap(100, 100), 'small passes');
   CheckTrue(ImagePixelsExceedsCap(0, 10), 'invalid fails closed');
-  D := ReadFile('tests/tools/fixtures/image/valid.png');
+  D := ReadFile(PathJoinN([FixtureImageDir, 'valid.png']));
   CheckTrue(ImageInspectBytes(D, V, Detail) and (V = iivOk), 'valid png ok, got=' + Detail);
 end;
 
@@ -4533,7 +4552,7 @@ var
   Detail: string;
   Dir: string;
 begin
-  Dir := 'tests/tools/fixtures/image';
+  Dir := FixtureImageDir;
   D := ReadFile(PathJoinN([Dir, 'notimage.bin']));
   CheckFalse(ImageInspectBytes(D, V, Detail), 'sniff fails');
   CheckEqual(Ord(iivSniffFail), Ord(V), 'sniff verdict');
