@@ -15,7 +15,18 @@ uses
 
 var
   T: TTestSuite;
+  OK: Boolean;
   GFixtureSeq: Integer;
+  { 进程独占夹具根（TempDir 唯一后缀）：共享 TMPDIR 下多进程同跑时
+    序列计数器都从 0 起，固定名夹具互删（与 bench_phase1 同类竞争）；
+    唯一根目录根除该竞争，进程结束时整体移除。 }
+  GFixtureBase: string;
+
+{ 夹具路径：统一落在进程独占根下 }
+function FxPath(const AName: string): string;
+begin
+  Result := PathJoin([GFixtureBase, AName]);
+end;
 
 { 夹具：创建临时空 git 仓库，返回仓库路径 }
 function MakeFixtureRepo: string;
@@ -23,7 +34,7 @@ var
   Mgr: IGitManager;
 begin
   Inc(GFixtureSeq);
-  Result := PathJoin([GetTempDir, 'code888_git_' + IntToStr(GFixtureSeq)]);
+  Result := FxPath('code888_git_' + IntToStr(GFixtureSeq));
   MkdirAll(Result, PermDirDefault);
   Mgr := NewGitManager;
   Mgr.Initialize;
@@ -43,7 +54,7 @@ end;
 function MakeChangedRepo: string;
 begin
   Inc(GFixtureSeq);
-  Result := PathJoin([GetTempDir, 'code888_git_' + IntToStr(GFixtureSeq)]);
+  Result := FxPath('code888_git_' + IntToStr(GFixtureSeq));
   MkdirAll(Result, PermDirDefault);
   GitOk(Result, ['init']);
   GitOk(Result, ['config', 'user.name', 'Code888 Tester']);
@@ -61,7 +72,7 @@ end;
 function MakeTwoCommitRepo: string;
 begin
   Inc(GFixtureSeq);
-  Result := PathJoin([GetTempDir, 'code888_git_' + IntToStr(GFixtureSeq)]);
+  Result := FxPath('code888_git_' + IntToStr(GFixtureSeq));
   MkdirAll(Result, PermDirDefault);
   GitOk(Result, ['init']);
   GitOk(Result, ['config', 'user.name', 'Code888 Tester']);
@@ -105,7 +116,7 @@ var
   TmpDir: string;
   Raised: Boolean;
 begin
-  TmpDir := PathJoin([GetTempDir, 'code888_git_norepo']);
+  TmpDir := FxPath('code888_git_norepo');
   MkdirAll(TmpDir, PermDirDefault);
   try
     try
@@ -496,7 +507,7 @@ var
   TmpFile: string;
   Raised: Boolean;
 begin
-  TmpFile := PathJoin([GetTempDir, 'code888_git_file.txt']);
+  TmpFile := FxPath('code888_git_file.txt');
   WriteFileText(TmpFile, 'not a dir');
   try
     try
@@ -614,7 +625,7 @@ procedure TestGitDiscoverNonRepo;
 var
   TmpDir: string;
 begin
-  TmpDir := PathJoin([GetTempDir, 'code888_git_plainsub']);
+  TmpDir := FxPath('code888_git_plainsub');
   MkdirAll(TmpDir, PermDirDefault);
   try
     CheckEqual('', GitDiscoverRepository(TmpDir), 'discover misses outside repo');
@@ -635,7 +646,7 @@ begin
   RepoPath := MakeChangedRepo;
   try
     CheckEqual(RepoPath, GitMainRoot(RepoPath), 'main root returns itself');
-    WtPath := PathJoin([GetTempDir, 'code888_gitwt_' + IntToStr(GFixtureSeq)]);
+    WtPath := FxPath('code888_gitwt_' + IntToStr(GFixtureSeq));
     GitOk(RepoPath, ['worktree', 'add', '--detach', WtPath, 'HEAD']);
     try
       CheckEqual(RepoPath, GitMainRoot(WtPath), 'linked worktree resolves to main root');
@@ -650,6 +661,7 @@ end;
 
 begin
   GFixtureSeq := 0;
+  GFixtureBase := TempDir('', 'code888_gitbase');
   T := TTestSuite.Create('code888.workspace.git');
   T.Test('Compile types', @TestCompileTypes);
   T.Test('Open non-repo', @TestOpenNonRepo);
@@ -678,6 +690,8 @@ begin
   T.Test('Discover finds repo', @TestGitDiscoverFindsRepo);
   T.Test('Discover non-repo fail-closed', @TestGitDiscoverNonRepo);
   T.Test('Main root normalization (B158)', @TestGitMainRoot);
-  if not T.Run then
+  OK := T.Run;
+  RemoveAll(GFixtureBase);
+  if not OK then
     Halt(1);
 end.
