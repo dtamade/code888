@@ -17,7 +17,7 @@
   tui —— **DONE（收口判定 2026-08-15；收口后深化见 §8：M-memo 备忘录 2026-10-01）**：Phase 6 验收过（三区+slash+picker+子树搜索+对话对比；门测与真 TTY 冒烟见 §8；M13 唯一挂账=空闲 CPU 已于 2026-08-15 S45 闭环（0.07%，§4.2），2026-08-17 复核 0.000% + 可重复脚本 check-idle-cpu（刀 11）
   测试数 / 修订流水唯一权威 = §8（本页不复制数字）
 
-下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前 NEXT = **M14 server 远程接入 R3**（R1/R2 DONE 2026-09-30，R3 按 `docs/superpowers/specs/2026-09-30-r3-hub-relay-design.md` 待落实现 plan）；增量队列见 §4。
+下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前 NEXT = **M14 server 远程接入 R3**（R1/R2 DONE 2026-09-30，R3 按 `docs/superpowers/specs/2026-09-30-r3-hub-relay-design.md` 待落实现 plan）；增量队列见 §4。codeServer888 重构主源已冻结（见 §5 `[codeServer888.md](./codeServer888.md)` 行），L0–L6 按其 §12 排期，一次一刀。
 ```
 
 | 原则 | 落地 |
@@ -68,7 +68,7 @@
 | **M11** | `cli` | **DONE（收口 2026-08-15）** | **增量收口**：--config（M9 冻结退出码 3）+ analyze 真跑 + --tools 装配 + Exec 真执行；**收口点（2026-08-14）**：--format 非交互输出面 / --allow·--deny 权限规则参数 / doctor·completion 运维子命令 / 退出码 4·5 档；**收尾核对（2026-08-15）**：code888.cli 14 命令枚举全分发（无桩/无 NotImplemented 分支）+ docs/cli 对齐（README 枚举 4→14、CONTRACT §4 补 `server schema` 行）；test-phase1 77 绿 + **B154 worktree 入口（2026-09-10：枚举 14→18，living docs 同步见 B156，详 §8）** | 随 session/runtime |
 | **M12** | `server` | **DONE（S1-S16：+后置刀四件 + superset 行 2026-08-31）** | LSP/JSON-RPC 池；**后置刀（2026-08-15 收口）**：daemon 鉴权（env 密码或首启 secret 0600 + code888/auth 常量时间比较）、通知订阅退订（per-connection 白名单 + initialize 声明）、UDS 控制面（control/ping|status|shutdown + 非阻塞轮询停机）、generate-schema（静态 JsonBuilder + cli `server schema`）；**S16 superset 行（2026-08-31）**：`TSupersetRow/TChildSummary` 纯函数 `BuildSupersetRow`（首条 user 80ch UTF-8 截断，`CODE888_SERVER_PREVIEW_CHARS=80`）+ `SessionChildSummary` 计数源 + `control/status` `sessions: TSupersetRow[]` + `state/get` 列表同行 + 单游标 `?cursor=base64(lastActiveAt+id)&limit=64`（`CODE888_SERVER_LIST_LIMIT=64`），缺失回退 `DisplayTitle=id` | D24 |
 | **M13** | `tui` | **DONE（收口 2026-08-15；深化 M-memo 备忘录 2026-10-01，见 §8）** | 真终端三区 TUI：slash/会话 picker/子树搜索/对话对比（D10/D27）；门测与真TTY冒烟见 §8；性能关闸 §4.1 + bench-check 常驻；空闲CPU 5.5%→0.07%（S45）；详见 CLOSEOUT-M13/SLICES/TREE。**收口后深化** 刀24-88见 §8 流水：mermaid 多轨/自环/组框/标签/affordance（24-39/51-52/59）、状态行可配（40）、鼠标hover/坐标（44-46）、图交互折叠（47）、剪贴板OSC52（48/53）、半块像素（54-55）、图片wire/占位/直粘（56-58/60）、picker/流式/思考/韧性/计时/拆分等（62-88）；每刀辨别+pty/tmux E2E | ≈ phase6 |
-| **M14** | `server` 远程接入 | **增量（R1/R2 DONE 2026-09-30，R3 NEXT）** | R1 同端口 HTTP 承载 fail-closed + R2 WS/跟随/续传/自持 web/PWA 壳 DONE（W2，`test_http` 绿，见 §8）；R3 多租户 hub 中继 NEXT：首版 WSS 出站常驻，QUIC 后继，`(tenant,sessionId)` 路由，设计见 `docs/superpowers/specs/2026-09-30-r3-hub-relay-design.md` | Phase 8 |
+| **M14** | `server` 远程接入 | **增量（R1/R2 DONE 2026-09-30，R3 NEXT）** | R1 同端口 HTTP 承载 fail-closed + R2 WS/跟随/续传/自持 web/PWA 壳 DONE（W2，`test_http` 绿，见 §8）；R3 多租户 hub 中继 NEXT：首版 WSS 出站常驻，QUIC 后继，`(tenant,sessionId)` 路由，设计见 `docs/superpowers/specs/2026-09-30-r3-hub-relay-design.md`；重构主源 `[codeServer888.md](./codeServer888.md)`（2026-10-02 冻结：单机唯一引擎 + hub 可选传输 + 多设备首版 + 工具四层管控，L0–L6 待排期） | Phase 8 |
 
 **状态：** `DONE` · `DONE（限定）` · `增量` · `增量（限定）` · `增量（S1-SN 全 DONE）`（五词规范见 [`../design-conventions.md`](../design-conventions.md) §6.3；QUEUED / NEXT 仅限本表内部口径与 §2 Phase 表）
 
@@ -133,7 +133,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 
 ## 4. 推荐下一刀（现在）
 
-下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前 NEXT = **M14 R3 多租户 hub 中继**（R1/R2 DONE，见 §8 2026-09-30 W2）。
+下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前 NEXT = **M14 R3 多租户 hub 中继**（R1/R2 DONE，见 §8 2026-09-30 W2）。codeServer888 重构顺序按主源 §12：L0 命名冻结 → L1 只读面 → L2 短命令 RPC → L3 双端闭环 → L4 bench 钉数 → L5 hub 可选传输 → L6 工具调用管控；一次一刀，不并行开工。
 
 **R3 阶段（Phase 8，状态：DONE 2026-10-01，最小闭环）**：愿景 = 注册用户凭 API key 从开发机接入公网 hub，手机 PWA 与外部 web 回连自己机子；服务谁 = 多租户个人旗舰用户。范围边界 = 本期做薄 hub 路由管控 + 内核出站 WSS 常驻纯面 + `(tenant,sessionId)` 路由 + 续传去重 + 按租户限流审计 + PWA 三页纯面；不做 = QUIC 首版（后继，见证阻塞中）原生 APP（后继）hub 存 agent 状态真出站拨号（待 core 出站 WSS 门面反哺）。阶段依赖 = R1/R2 骨架已 DONE，`resume` 刀（L1a session 索引 → L1b server 去重）先于 `relay` 刀。里程碑 = 多租户最小闭环一轮绿（注册/接入/路由/问答/审批纯面）+ 洪泛按租户 `retryable:true` 纯面（2 租户 × 128 并发口径，hub 桶 64+32/s）+ `tests/server` 全绿（rpc 14/transport 13/agent 102/daemon 44/superset 4/http 16）+ 真 daemon live e2e（`/healthz` 200 `/readyz` 200 `/rpc` 无鉴权 `-32001`，LSP+HTTP 共存）；`bench_quic` 仅见证（core `bench_quic` 编译期 FPC 内部错阻塞，已记录，未豁免；pin `e50f4c6`）。变更记录 = 2026-09-30 由 R1/R2 收口新增 R3；2026-10-01 L0-L3b 全刀合入（L0b/L0c 文档 → L1a cursor → L1b 去重三分 → L2 票据退避 → L3a 配对 → L3b-hub 分桶审计 → L3b-server 租户等式），原因见 R3 spec 审查（QUIC 不可达拆后继、六单元拆序）。
 
@@ -322,6 +322,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 | [tui-autocomplete.md](./tui-autocomplete.md) | M13 S33 | 输入补全设计 |
 | [tui-keyboards.md](./tui-keyboards.md) | M13 S32+/S38 | 键位审计档案 |
 | [tui-subagents.md](./tui-subagents.md) | M13 S32 | 子代理面板设计 |
+| [codeServer888.md](./codeServer888.md) | M14 重构主源 | 本机唯一编码 agent 引擎：入口变薄 + 发现拉起 + hub 可选传输 + 多设备首版 + 工具四层管控 + §9d 同步映射 + §10 改名 + L0–L6（2026-10-02 冻结） |
 
 ---
 
@@ -1175,3 +1176,5 @@ Sustained=1, AsyncStarted=44, AsyncPending=128`。**排队已与 N 解耦**
 - 2026-10-01：**M2 session W7 补刀收口（`8d92d40`，9 门测 132→141）** —— 单快照（TUI 经门面 ListSessions 单快照内存过滤）+ torn 落盘截断（愈合后追加无粘连）+ staging 按检查点隔离 + 归档预检无半搬迁 + 未知 kind 真路径拒绝 + 坏载荷带行号 + 析构全吞。**门**：`test_session` **141**/0/0 + `check-modules` 236 单元 + `check-duplication` + `docs-check` 全绿。session 范围。
 - 2026-10-01：**provider K42/K43 并行夹具竞争修复（`1eb1675`，测试-only）** —— 并行跑下固定名 `code888_k42*` 夹具互删致 `ENotFoundError: atomic write failed`；修法：进程独占根 `ProvFixtureBase` 收敛三处 `LBase`，跑后整体移除。**门**：并行多轮 182/0/0 + 全量 `make test` 2373/0/0。provider 范围。
 - 2026-10-01：**server-e2e 读竞修复（测试 harness-only）** —— `RpcClient` 原先 sleep 固定时长后读到超时为止，负载下事件帧+响应帧分两批到达只读到第一批，偶发 `create: no session_start event` 误红；修法：按帧数收敛 `_read_frames(want, idle_rounds=3)`（`session/create` 按 `want=2`）。**门**：`check_server_e2e.py` 多轮全绿 + `make test-full` e2e 腿绿。server 范围（测试基建，不进产品）。
+- 2026-10-02：**codeServer888 重构主源冻结（文档-only，未提交）** —— 单主源 `[codeServer888.md](./codeServer888.md)` §0–§12：术语冻结 + 入口变薄/发现拉起/内核冻结三切口 + hub 可选三档（`hub.enabled` 默认关，`auto|wss|quic|tcp`）+ 多设备首版（可看可排队，不做合并）+ 工具四层管控与 §5b 执行上限（512MB/60s/64KiB）+ §9d 节→CONTRACT→门测映射表。**门**：`make docs-check` 绿 + `check-duplication` exit 0（旧名仅 §0 声明与 §10 对照表）。文档范围。
+- 2026-10-02：**ROADMAP 接 codeServer888 北极星（文档-only，未提交）** —— §0 站位 + §1.3 M14 行 + §4 下一刀写死 L0→L6 顺序（命名冻结 → 只读面 → 短命令 RPC → 双端闭环 → bench 钉数 → hub 可选传输 → 工具调用管控，一次一刀）+ §5 索引登记主源行。**门**：`make docs-check` 绿。文档范围。

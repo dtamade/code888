@@ -28,14 +28,14 @@ Protocol（最稳，纯数据）
 nextpas.core.*
 ```
 
-同一结构的图式（Mermaid，兼容 GitHub 渲染）：
+同一结构的图式（Mermaid，兼容 GitHub 渲染；唯一引擎部署视图见主源 `plans/codeServer888.md` §0）：
 
 ```mermaid
 flowchart LR
-  subgraph SFC["Surfaces（入口）"]
+  subgraph SFC["Surfaces（入口，默认薄客户端）"]
     Cli["cli"]
     Tui["tui"]
-    Server["server"]
+    Server["codeServer888<br/>唯一常驻引擎"]
   end
   Rt["runtime"]
   subgraph MID["能力层（横切）"]
@@ -49,14 +49,16 @@ flowchart LR
   Proto["protocol"]
   Core["nextpas.core.*"]
   Plat["平台 / libgit2 / OS"]
+  Hub["codehub888<br/>公网薄hub（可选）"]
 
-  Cli --> Rt
-  Tui --> Rt
+  Cli --> Server
+  Tui --> Server
   Server --> Rt
   Rt --> MID
   MID --> Proto
   Proto --> Core
   Core --> Plat
+  Server --> Hub
 ```
 
 ### MID 先后顺序（横切规则）

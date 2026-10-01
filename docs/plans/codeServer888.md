@@ -1,0 +1,212 @@
+# codeServer888 重构主源（本机唯一编码 agent 引擎）
+
+> 状态：规划冻结，L5 多设备友好与 hub 可选传输已并入，待按 §12 分阶段落地。
+> 日期：2026-10-02。
+> 一事一主源：本文件是 codeServer888 重构的唯一主源，不另起日期后缀文档。
+> 北极星仍是 `docs/plans/ROADMAP.md`，本文件只登记，不替代 ROADMAP。
+> 基线：`docs/architecture/overview.md` §1 两层五平面、`docs/module-registry.md`、
+> `docs/plans/ROADMAP.md` §1.3 M14、`docs/superpowers/specs/2026-09-30-r3-hub-relay-design.md`、
+> `docs/plans/concurrency-scheduling-draft.md`、`docs/plans/grok-build-baseline.md`、
+> `docs/plans/physical-isolation-decision.md`。
+
+## §0 术语冻结
+
+| 名 | 指 | 备注 |
+|---|---|---|
+| `codeServer888` | 本机唯一常驻引擎进程 | 本重构的目标进程，唯一名 |
+| `code888` | 客户端命令（tui 渲染、cli 解析） | 默认连 `codeServer888`，`--local` 保留直跑 |
+| `codehub888` | 公网薄 hub | 注册、票据、路由、限流、审计，不存 agent 真相 |
+
+`daemon hub / engine888 / codeEngine888 / codeAgent888` 一律作废，只在 §10 对照表出现一次。
+全仓改名达标线：除 §10 外零残留。
+
+```mermaid
+flowchart LR
+  TUI["code888 tui/cli"] --> CS["codeServer888<br/>唯一常驻引擎"]
+  IDE["VSCode"] --> CS
+  CS --> H["codehub888<br/>公网薄hub"]
+```
+
+## §1 目标形态
+
+本机常驻一个 `codeServer888`，所有入口连它，真相只在它里面一份。
+
+* 引擎进程唯一：Accept 循环 + 连接任务 + turn 池 + 出站队列 + `TSessionGateTable`。
+* 引擎实例按 Session：每 Session 独立 `TRuntime`，同 Session 跨连接串行，不同 Session 并行。
+* 客户端变薄：TUI 留渲染和窄口命令，CLI 解析后走 RPC，不再各带内嵌引擎。
+* 远端复用同一路由：`codeServer888` 经可配传输接 `codehub888`（默认 WSS，见 §5），路由键 `(tenant,sessionId)`，手机 PWA 与远端 Web 回连自己机子。
+* 专注编码：工具、权限、工作树、提示词全部按编码域做深，不做通用平台抽象。
+
+## §2 非目标
+
+* `writer888 / work888 / Team888` 不进本期，记后继档案。
+* 团队常驻自触发、成员互 @ 自由讨论、团队级共识协议不做。团队保持单发扇出：上限 8、按装配序回填、跑完即散。
+* QUIC 首版、原生 APP、hub 存 agent 真相、出站拨号不做，按 R3 既定后继走。
+* `runtime` 状态机、`session` 落轨格式、`protocol` 类型不重写，只加字段。
+* 不搬 `src/` 物理布局，双模过渡约束见 `physical-isolation-decision.md`。
+
+## §3 切口
+
+### §3a 入口变薄
+
+* TUI：`LaunchTui` 主循环保留，走快照轮询 + 事件订阅连 `codeServer888`，`--local` 直跑保留。
+* CLI：短命令先走 RPC（`session list / state / export / permission rules`），`analyze` 最后切；`doctor` 加 hub 探活行。
+* VSCode：单窗口 stdio 保留，多窗口经 UDS/TCP 共享同一进程。
+
+### §3b 发现拉起
+
+* UDS 固定路径探活，`server.auth` 0600 复用，`control/ping` + `readyz` 就绪后再连。
+* 无进程自动拉起，双 TUI 同时拉起以 pid 文件互斥，僵尸 socket 清理后重建。
+* 版本握手不一致拒绝启动并报明确错误码，token 缺失按现有三源解析失败即拒。
+
+### §3c 内核冻结清单
+
+* `runtime` 装配语义、`session` append-only、`protocol` 纯数据、`sched` 三层门（全局门 → 通道门 → 会话 FIFO 门，定义见 concurrency-scheduling-draft §3.2 三层结构）、`workspace` 逻辑根、`tools` 编码专用集全部原地复用。
+* 依赖只朝内，`workspace → tools` 禁令、`tools → workspace` 仅 `workspace.permission` 中性类型例外，判据以 `scripts/check-modules.sh` exit code 为准。
+
+## §4 模块顺序
+
+一次主攻一个 registry 模块，先读 CONTRACT，再实现，再 `tests/<module>` 门测绿，再下一模块。
+通用能力下沉 `nextpas.core`，缺口走 git worktree 反哺，不在 code888 手写第二套。
+三仓对照短表：codex 同 workspace 双进程、opencode 同仓 server+cli、grok-build 同 workspace leader 独立进程。借布局思想，不抄包名与 API。
+
+## §5 传输（hub 可选，三档可配）
+
+`hub.enabled=false` 为默认：本机全功能，不拨出站。`hub.enabled=true` 才建出站常驻，只做透传；hub 断线只影响远端，本地 turn、取消、steer 不停。
+
+| 档位 | 链路 | 默认形态 |
+|---|---|---|
+| 本地 | TUI/CLI 连 `codeServer888` | UDS 长连接 + 长度帧 JSON-RPC 优先，TCP 127.0.0.1 回退 |
+| 本地 | VSCode | 单窗口 stdio，多窗口 UDS/TCP |
+| 本地 | 健康检查 | HTTP `healthz / readyz`，同端口嗅探 |
+| 远端 `hub.transport=auto` | 开发机到 hub | 默认 WSS：443 穿透最稳，心跳 + 指数退避，cursor 续传；QUIC 可用再议 |
+| 远端 `hub.transport=wss` | 开发机到 hub | 显式锁定 WSS，长连接常驻 |
+| 远端 `hub.transport=quic` | 开发机到 hub | 后继 opt-in：失败回落 WSS；core 门面未到前不进默认路径 |
+| 远端 `hub.transport=tcp` | 局域网自托管 | 仅限局域网，不进公网默认 |
+| 远端 | 浏览器到 hub | WSS 优先，WebTransport 后继 |
+
+配置单源进 config schema：`hub.enabled / hub.url / hub.transport=auto|wss|quic|tcp / hub.heartbeat / hub.backoff`，env overlay `CODE888_` 可覆，`GetOrigin` 可溯。
+
+底座只经 `core http.server/router/websocket/sse` + `net tcp/uds` + `platform_poller` 门面，不直链 `http.impl.*`。
+
+## §5a hub 安全与可观测增量
+
+* 票据三源：env → 文件 0600 → 首启生成，TTL 600s，轮换双窗口 300s，每次路由查撤销表。
+* 出站 relay 队列有界：满而丢按租户记账，超限 `-32002` 带 `retryable:true`。
+* 统计按传输分列：握手耗时、重连次数、`isReplay` 去重数进租户级统计。
+* 安全默认：公网只出站不起入站，`127.0.0.1` 默认绑定，`Origin:null` 拒绝，TLS 必校验。
+
+## §5b 工具执行上限（OOM 防线配置）
+
+* `tools.exec_mem_limit_mb` 缺省 512MB：单 `Exec` 子进程堆上限，Linux 走 `RLIMIT_AS` / cgroup 切片，Windows 走 Job Objects，macOS 走 `RLIMIT_AS`；超限内核杀子进程，引擎收结构化错误继续服务。
+* `tools.exec_cpu_limit_s` 缺省 60s：单 `Exec` CPU 时间上限，超时走进程组杀含孙进程。
+* 单次输出 64KiB 截断全平台同值：超限截断加 `truncated:true`，`events.jsonl` 只记截断后结果。现 `tools/CONTRACT.md` §5 仍为 51200（50KB），以本主源 64KiB 为准，差异按 L6 对齐 tools（见 §9d 行），双值并存期验收以本主源为准。
+* 并发乘法封顶：`max_exec_concurrent × exec_mem_limit ≤ RAM × 0.6`，转 D37 进程执行通道配额（`Exec` 映射执行通道，见 runtime CONTRACT §3.8 待补行），超限排队再 shed。
+* 并发乘法封顶：`max_exec_concurrent × exec_mem_limit ≤ RAM × 0.6`，转 D37 进程执行通道配额，超限排队再 shed。
+* `doctor` 显隐生效值：当前平台哪几层是内核强制、哪几层是裁决层。
+
+## §6 双端同会话（多设备首版：可看可排队，不做合并）
+
+本地与远端同开一个 `sessionId` 时，共用同一真相，写串行，看并行。多写合并（OT/CRDT）不做，以单写排队代替。
+
+* 执行：同会话单 `TRuntime`，先到先跑，后到排队，排队位、预计等待、主动取消三信号给等待端；队满按 D37 具名 shed 带 `retryable`。
+* 取消：`cancel` 并发打断当前 turn，两端同见中止标记。
+* 输入：两端 `steer` 进同一输入盒按到达序消费，回显实际生效序。
+* 审批：tool confirm 先到为准，后到回明确拒绝码。
+* 跟随者改排队可写：读放行，写进排队（满才具名 shed），仅审批后到回明确拒绝码；现 server CONTRACT §9.4 `IsFollower` 恒真四写全拒按本主源改排队语义（见 §9d 行）。
+* 观看：同一 `events.jsonl`，同一快照，`presence` 三字段与 `superset` 首条一致。送达按连接独立记账，慢端只丢自己的字节。
+* 设备：每设备独立票据，丢设备只吊销一块；hub 出站断开时远端 presence 变 stale，重连一次补齐零重放。
+
+## §6a 多设备首版验收增量
+
+* 手机改标题，本地即时跟随。
+* 远端断线期间本地写三条，远端重连一次补齐，`isReplay` 去重数为零重放。
+* 门测矩阵：WSS 必绿，TCP 局域网绿，QUIC 只见证不卡门；§9b 四场景在 WSS 下全绿。
+
+## §6b 工具调用四层管控（生杀权在引擎）
+
+客户端只表达意图，四层裁决全部在 `codeServer888` 内闭环，冒烟与测试走同一条 `ToolExec` 链，不开旁路。
+
+* 准入：全局 16/144，agent lane 8/48（server 现 C3 `scMeta` 8/32 按本主源对齐为 8/48，见 §9d 行），`Exec` 走进程执行通道（= 执行通道，待 runtime CONTRACT §3.8 补映射行）；会话多只涨队列深度，不涨线程数（门在池前，排队者不占运行位）。
+* 裁决：permission 三档 `read-only / workspace / full-access` + `Exec` 主名白名单 + 网域 allowlist；冒烟与全量测试默认 `workspace` 档，高风险进审批。
+* 执行：超时杀 + 进程组回收 + 64KiB 输出帽 + §5b 内存帽与 CPU 帽 + `bwrap` 默认禁网、私有 `/tmp`、仅逻辑根可写；引擎主进程 OOM 分数调低，子进程调高。
+* 观测：租户级 `TurnStats` + 池 `PoolPending` + 出站送达等式 + SHUT 阶段机；慢连接停读不踢，关停先刷再摘。
+
+## §7 可观测
+
+* 路由可查：三分码按 `absent/forbidden/readonly` 区分，跟随门先于查找。
+* 送达可算：每连接 `Enqueued = Flushed + DropClosed + PumpLost + SlowDrop + DetachLost`。
+* turn 可量：租户级 `TurnStats` + 池 `PoolPending` + feeder 存活数。
+* 关停有序：SHUT 阶段机等位排空 → dispatch 池 → turn 池 → 摘除 → 续跑池 → 门表释放，丢弃数可查。
+
+## §8 对标 grok-build
+
+只对 grok-build 一对一，同数据、预热、多轮统计、固定优化、CPU 亲和、环境留痕。
+口径三项：turn 吞吐、reactor 三事上限、TUI 帧成本。端到端 agent 延迟大头仍是 LLM 首 token 与工具执行，调度对比只量调度器自身成本。
+
+## §9 验收
+
+### §9a 门测矩阵
+
+`check-modules + check-duplication + docs-check` 任一红即停；`tests/<module>` focused-gate 子集绿；`make test` 聚合绿。
+
+### §9b e2e 四场景
+
+1. 双端同发 turn：一跑一排，排空自动跑，排队位可见。
+2. 双端同点审批：一准一拒，后到有明确码。
+3. 一端断线一端写：重连 cursor 续传，`isReplay` 去重，补齐延迟可查；远端断线期间三条本地写一次补齐零重放为必过项。
+4. 洪泛 shed：160 并发下具名 shed，短帧与 cancel 不饿死；出站 relay 队列满时按租户 shed，本地 turn 不受影响。
+
+### §9c bench 三口径
+
+`bench_turn / bench_reactor / bench_sched` 回归，阈值文件零改动，真 TTY 对跑逐字节一致；内存帽杀伤门测一条：超限子进程被杀回明确码，引擎继续服务。
+
+### §9d 文档同步清单（节 → CONTRACT → 门测）
+
+| 主源节 | 落到哪些 CONTRACT/ARCH | 门测名 |
+|---|---|---|
+| §0 术语 + §10 改名 | `architecture/overview.md` 入口图、`module-registry.md` server 行、`cli/server/tui` 三份 ARCH、`docs/cli/README` 命令表、ROADMAP §1.3 M14 | `check-duplication` 全仓旧名零残留、`docs-check` |
+| §3a 入口变薄 | `docs/cli/CONTRACT.md` 分发表、`docs/tui/CONTRACT.md` 快照订阅面、`docs/server/CONTRACT.md` 会话映射 | `test-rpc`、`test-superset`、`test-tui-session` |
+| §3b 发现拉起 | `docs/server/CONTRACT.md` 控制面（`control/ping`、`readyz`）、`docs/config/CONTRACT.md` 三源解析 | `test-daemon`、`test-config` |
+| §5 + §5a hub 传输 | `docs/config/CONTRACT.md` 五键 schema、`docs/server/CONTRACT.md` relay 面、`docs/server/diag-coverage.md` | `test-transport`、`test-http`、`test-config` |
+| §5b 执行上限 | `docs/config/CONTRACT.md` 两键、`docs/tools/CONTRACT.md` 执行面（现 51200 按 §5b 对齐 64KiB）、`docs/cli/CONTRACT.md` doctor 行 | `test-tools`、`test-config`、内存帽杀伤门测 |
+| §6 + §6a 双端多设备 | `docs/server/CONTRACT.md` 去重三分码 + 跟随者排队语义（现 §9.4 全拒按 §6 改）、`docs/session/CONTRACT.md` cursor 索引 | `test-agent`（E4 多会话）、`test-daemon` 四场景 |
+| §6b 四层管控 | `docs/tools/CONTRACT.md`（Exec 行补三档引用 + 冒烟默认 `workspace` 档）、`docs/workspace/permission/CONTRACT.md`（三档真源）、`docs/runtime/CONTRACT.md` 调度节（补 `Exec`→执行通道映射） | `test-tools`、`test-permission`、`test-sched` |
+| §7 可观测 | `docs/server/diag-coverage.md`、`docs/server/CONTRACT.md` 关停序列 | `test-daemon`、`test-agent` |
+
+代码与文档同一次任务内闭环：实现落哪个模块，对应 CONTRACT 与 focused-gate 同批绿。
+
+证据格式：每层记录命令、通过数、失败数、跳过数，先落盘再进下一层。
+
+## §10 改名对照
+
+| 旧名 | 新名 | 说明 |
+|---|---|---|
+| daemon hub | `codeServer888` | 作废 |
+| engine888 | `codeServer888` | 作废 |
+| codeEngine888 | `codeServer888` | 作废 |
+| codeAgent888 | `codeServer888` | 作废 |
+
+## §11 风险表
+
+| 风险 | 守法 |
+|---|---|
+| 单进程 crash 带走全会话 | append-only 日志 + 重载恢复，重启重建 |
+| 双写排队被当卡死 | 排队位、预计等待、主动取消三信号 |
+| 审批竞态静默吞 | 后到明确拒绝码，不静默 |
+| steer 排序惊喜 | 回显合并后生效序 |
+| 票据撤销窗口 | 每次路由查撤销表，审计可追 |
+| 长 turn 占满池 | dispatch/turn 双池分离，短帧与 cancel 保活 |
+| 子进程堆吃光整机 | §5b 内存帽：超限内核只杀子进程；并发乘法封顶；引擎 OOM 分数调低 |
+| 单次输出撑爆内存 | 64KiB 截断加标记，会话落轨不二次膨胀 |
+| 死循环空转烧 CPU | 超时杀 + 进程组回收 + CPU 帽 + doom-loop 问询 |
+
+## §12 分阶段 DoD
+
+* L0 命名冻结：本文件落盘，全仓旧名除 §10 外零残留。
+* L1 只读面：TUI 经 UDS 跑通列表、快照、订阅。
+* L2 短命令 RPC：CLI 无 turn 命令先走 RPC，`analyze` 不动。
+* L3 双端闭环：§9b 四场景全绿（含 §6a 多设备两项） + §9a 门测绿。旧 R3 spec 最小闭环 DONE（2026-10-01 L0–L3b）不等价本主源 L3–L5：旧闭环缺 UDS 只读面、短命令 RPC、`auto/wss` 双端闭环绿、`tcp` 局域网绿、五键 + `doctor` 行，差集按本主源补齐才算 L3–L5 DONE。
+* L4 bench 钉数：§9c 三口径绿 + §8 对标报告落盘。
+* L5 hub 可选传输：`hub.enabled` 默认关本地全功能全绿；`auto/wss` 双端闭环绿；`tcp` 局域网绿；`quic` 只见证；config 五键 + `doctor` 探活行落地。
+* L6 工具调用管控：§5b 两键 + `doctor` 生效值行落地；§6b 四层全绿；内存帽杀伤门测绿；`core.process` 缺口走 worktree 反哺（`MemoryLimitBytes` 纯数据字段），code888 只传数据不手写平台调用。
