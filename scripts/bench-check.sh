@@ -48,6 +48,13 @@ git.Blame.small:12650
 session.Compact.1000-msgs:18500
 permission.Decide.exec-hot:3054
 config.Reload.3layer:8600
+# C15真热bench：check=未命中廉价 stat（200× miss；实测 6.91ms/op=6910µs，
+# 含 Create+Watch 一次性装配摊薄后仍远超旧缺省 500；按实测×5 取 35000，
+# 紧门 14000（=35000×0.40）挡 ≥2× 结构性回归；旧缺省 500 误设已修正）。
+# rebuild=命中全 merge（20× 顶层改+CheckReload+三层重建；实测 32.93ms/op=32930µs，
+# 按实测×5 取 165000，紧门 66000；8600 旧值误设已修正；旧 Reload.3layer 名保留一版）。
+config.HotReload.check:35000
+config.HotReload.rebuild:165000
 server.JsonRpc.roundtrip:9550
 # B134：5 个无阈值项补齐（此前 no-threshold 即放行，结构性回归不可见）。
 # 依据：300ms 门窗 5 轮最差值 ×5（证据 b134-phase1/tui-r[1-5].log + b131 门窗样本）：

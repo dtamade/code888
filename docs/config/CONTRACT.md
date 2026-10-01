@@ -6,8 +6,8 @@
 
 管理 TOML 配置加载、热重载、模块级配置隔离。
 
-> **边界声明（2026-08-14 对照登记）**：企业托管 / 签名策略（MDM、requirements.toml、Ed25519 签名等——对照 codex 企业策略面）当前 **N/A**（非缺口，属明确后移）；本 CONTRACT 不因缺文档被误读为缺能力。
-> **core 反哺候选**：keyring / secure-string facade（密钥持有与脱敏展示）、日志脱敏 sanitizer（url/key 字段）——登记 `nextpas-core-bridge.md` §6.4，落地前不建 code888 平行实现。
+> **边界声明（2026-08-14 对照登记，C22 拒绝书）**：企业托管 / 签名策略（MDM、requirements.toml、Ed25519 签名全套、campaigns 远端源/dismiss/kill-switch——对照 codex 企业策略面与 grok-build campaigns）当前 **N/A**（非缺口，属明确后移，现阶段不做）。理由：单二进制无 PKI 分发/轮换/principal/expiry/sidecar 三件套，路线图无阶段；`{file:}` 秘密文件待 keyring/脱敏前置（见 §18）。本 CONTRACT 不因缺文档被误读为缺能力。
+> **core 反哺候选**：keyring / secure-string facade（密钥持有与脱敏展示）、日志脱敏 sanitizer——登记 `nextpas-core-bridge.md` §6.6（C4：原指针已修到 §6.6 redact 提案）；0600 已落地实处为 `code888.server.auth`（严格 0600，权限过宽拒绝启动）。落地前不建 code888 平行实现。
 
 ## 2. 公开类型（M9 S1 落地）
 
@@ -17,6 +17,7 @@ type TConfig = class
   function GetStr(const Key: string; const Default: string = ''): string;
   function GetInt(const Key: string; Default: Int64 = 0): Int64;
   function GetBool(const Key: string; Default: Boolean = False): Boolean;
+  function GetFloat(const Key: string; ADefault: Double = 0.0): Double;  // C1：生产消费 provider 限流键（assemble 经适配器读 rate_per_second/burst）
   function GetStrArray(const Key: string): TStringArray;
   function ToJson: string;
   procedure Watch(const OnChange: TConfigChangeEvent);  // 热重载回调
@@ -35,6 +36,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 - **M9 S3**：自动发现 `DiscoverConfigLayers(candidates)` 纯函数（按序返回存在的文件，缺失静默跳过）；cli 组合 用户级 `<Code888Home>/config.toml` → 项目级 `<cwd>/.code888/config.toml` → 显式 `--config`（最高优先）；无 `--config` 时自动加载发现的层，坏层 → 退出码 3。
 - **M9 S5（已落地 · 2026-08-15）**：`Create(ALayers)` 层链正式加入 **env overlay 层**——core `LoadFromEnv` 注入（`CODE888_` 前缀 + `__` 分段映射，见 `plans/env-secrets-draft.md` §3），位于层链最顶层（覆盖一切文件值）。实现：`TConfig.Rebuild` merge 完全部文件层后调用 `FCfg.LoadFromEnv('CODE888_')`；core（反哺 `8da14a304`）返回成功映射的 key 集供层来源登记。
 - **M9 S6（已落地 · 2026-08-15）**：`GetOrigin(key)` 来源层查询——返回 `'env'` / 层文件路径 / `'default'`；`Origins` 列出全部来源层（生效优先级序）。层标签即稳定指纹（路径/env，不触发 IO 追溯——契约 §4 #9）。
+- **C3 分层栈诚实化**：实际两形态——形态 A 显式独占（`--config` 替换语义冻结，`src/code888.cli.pas:388-433` 现状） / 形态 B 自动发现 `[用户,项目]` + env 顶；profile/defaults 为后移候选，不占栈图。目录路径作明确错误（`EConfigError`，不做目录合并）。
 
 ## 3. K5 close 纯谓词（2026-09-29 落地）
 
@@ -65,21 +67,97 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 
 ## 4. 不变量
 
-1. 配置必须从 TOML 解析（`nextpas.core.toml` / `nextpas.core.config`；实现 unit `code888.config`）
-2. 热重载必须触发 ConfigCallback（成功重载才触发；坏 TOML 保持旧配置不回调）
+1. 配置必须从 TOML 解析（`nextpas.core.config`；实现 unit `code888.config`）
+2. 热重载成功才触发回调（全层合并成功；坏 TOML 快照恢复旧配置，不回调）
 3. 缺失 key 返回缺省值，不抛错
-4. 文件缺失/坏 TOML 加载 → `EConfigError`
+4. 文件缺失/坏 TOML/目录路径加载 → `EConfigError`
 5. 任何层改动必须先读此 CONTRACT
-6. 配置加载不可阻塞 Agent
+6. 配置加载不可阻塞 Agent（C5 轮询形状：`Watch` 非阻塞注册 + `CheckReload` 短临界轮询；watcher 只盯顶层；合并成功才发射回调；真多线程门测 defer，见 §9）
 7. **M9 S4**：`Validate(ASchema, AStrict)` 值校验——已存在的坏类型/越界/非法枚举 → 返回错误；缺失非必填不报错（不变量 3 保持）；`AStrict` 时 schema 外未知键报错；显式违规不静默
 8. **环境变量优先于文件**（2026-08-14 登记）：env overlay 层（M9 S5）覆盖一切文件层；不确定时不得「现场拍板」
-9. **每层稳定指纹**（2026-08-14 登记）：各层来源打稳定指纹（路径/内容哈希），用于冲突检测与 `GetOrigin` 审计；指纹计算不触发 IO 追溯（纯已加载数据）
+9. **每层稳定指纹**（2026-08-14 登记）：各层来源打稳定指纹（路径/env，不触发 IO 追溯——纯已加载数据，供 `GetOrigin` 审计；内容哈希为候选，见 §11）
 
 ## 5. 开发契约
 
 - 任何改动前必须先读此 CONTRACT
 - 补丁只能在现有模块里加字段/方法，绝不跨模块塞逻辑
 - 核心能力若在 nextpas.core 更合适，必须反哺
+
+## 6. 错误形状（C8：已落地）
+
+- `Validate` 返回 `"<key>: <reason>"`（`missing required` / `expected int|number|bool` / `out of range [Min,Max]` / `invalid value (expected one of: …)` / `does not match pattern` / `invalid pattern` / `unknown key`），**附加实际值**（截断 120 字，密钥键经脱敏面 `ConfigRedactValue` 掩码后四位以外）；前缀 `<key>: <reason>` 保持，附加 `; got "…"` 后缀（调用方打印容忍后缀）。
+- 首坏层定位已有：`Rebuild` 任一层失败即 `EConfigError('config load failed: ' + LayerPath + ': ' + CoreErr)`；行列透出视 core span 面，未落地前保持路径 + 原因。
+- 重载错误查询 `GetLastErr` 已落地（纯内存，不触发 IO；成功不清除）；`CheckReload` except 内快照恢复 + `Result:=False`，不回调，失败原因记 `FLastErr`。
+
+## 7. 并发冻结（C9：线程亲和）
+
+- 冻结为**线程亲和**（二选一已决，不加锁）：`TConfig` 非线程安全；跨线程各建实例（各 `Create` 一份，不共享），无 `Clone` 方法（跨线程模式为分别构造，不是实例拷贝）。
+- 回调异常不回滚已合并配置：发射在 `CheckReload` 合并成功后，独立 try 记因（`FLastErr`）不丢配置；门测 `TC-ERR-004` 按此断言（`callback throw keeps new` 绿）。
+
+## 8. 监听生命周期（C10）
+
+- 重复 `Watch` 为**幂等换回调**：`FOnChange` 直接替换，`FWatcher` 只建一次，不泄漏双监听。
+- `Watch(nil)` 即 `Unwatch` 语义（停监听，不抛错）。
+- `Unwatch` 已落地（释 watcher + 清回调 + 清 flag；只增不改，旧单 `Watch` 行为不变）。
+
+## 9. 轮询与非阻塞（C5 形状 + C14 生产裁决）
+
+- 轮询形状：`Watch` 非阻塞注册（只盯顶层）+ `CheckReload` 短临界轮询——先问 watcher（廉价），命中才快照 + `Rebuild` 全层合并 + 失败回滚；合并成功才发射回调。查询（Getter/`GetOrigin`/`Origins`/`Validate`）无 IO 追溯（纯已加载数据）。
+- 小文件时限断言已落地（`check reload fast stable`：无变化轮询 <500ms）；真多线程门测 defer（Pascal 池成本，书面理由，C5）。
+- 生产接线裁决（C14）：daemon/TUI 长驻**零生产调用** `Watch/CheckReload`（现状仅测试兑现），缺省 **defer**（不改长驻循环；间隔若接线走 version 单源，缺省建议 1000ms；默认关 + 显式开）。
+- 闲置出口去留（C14）：`ToJson` 保留（调试/bench 出口）；`Origins` 保留（审计/冲突排查，按 §10）；`GetOrigin` 单生产调用（`launch` 排错面）保持。
+
+## 10. 热路径与 Origins（C11：已落地）
+
+- `Origins` 空 env 不含（只返文件层；调用方改判 `GetOrigin`，全仓零生产调用 `Origins`，`launch.pas:199` 只用 `GetOrigin`，故无碍）。
+- `LayerVersion` 内容指纹已落地（层路径 + 已加载内容长度，不触发 IO；越界返空）。
+- 热路径现状：`CheckReload` 命中路径全量 `Clone` + 全层重读 + env 全扫（保守快照，原位 watcher 语义下）；未命中零拷贝未做（watcher 独立实例 + 分层 mtime 短路 defer，书面理由见 remediation C11）；小文件成本 bench 留痕（`config.HotReload.check/rebuild` 双项 + 实测阈值，C15）。
+
+## 11. 哨兵约定（C12：已落地）
+
+- 现状（`src/code888.runtime.config.pas` + `src/code888.config.pas:35-43`）：可选整型以 `-1` 为未配哨兵；重试三元组各判各设（缺失跳过，不补 0，保持协作件缺省，走两阶段版号注明）；fetch 超时/容量以 `0` 为未配（走内置缺省）；`GetBool/GetStr` 缺省各键自带；`TConfigRule` 浮点 bounds 字段已落地（`MinF/MaxF: Double` + `HasFloatBounds`，只增；`True` 走浮点上下限，`False` 沿用 Min/Max 整型复用）。
+
+## 12. env allowlist（C16：已落地）
+
+- `EnvOverlayAllowed` 纯谓词 + `Rebuild` 注入后过滤：非 allow 键从合并视图删除，丢弃数记 `FEnvDropped`（`GetEnvDropped` 可查）。allow 集：精确键（`permission.profile/model.small_provider/clipboard/render_mermaid/session.project_roots`）+ 前缀（`agent./session./provider.retry_/tools./hooks./status_line*/keybinds.`）；`session.*` 全前缀允许（M9 S5 env 契约例 `CODE888_SESSION__MAX_BUDGET`，门测锁定）。既有 allow 键行为不变。
+
+## 13. version 装配与剥离（C17）
+
+- `TConfig.ApplyVersion` 已接入（方法，非 `Rebuild/Validate` 内自动装配）：经 `GetKeys` 前缀扫 `version_overrides.` 段还原条目（目标键读 `key` 子键，分组键为补丁名），`ApplyVersionOverrides` 按 Min 升序合并命中补丁后回写；strip 键同步剥离合并视图与各文件层（`GetOrigin` 一致）；坏条剥离保可用并记 `FLastErr`，返 True。
+- 剥离语义已在纯函数层冻结：`version_overrides/campaigns/auth_provider/model_providers` 及其子键一律剥离（不可重注）；装配后生效，版号注明迁移（`/version` 段从保留变补丁 + 剥离）。
+- campaigns 拒绝书：远端源/dismiss/kill-switch 三件套缺，路线图无阶段，现阶段不做。
+- 扁平简化声明：扁平键模型下表按 key 合并、数组整值替换（与 core `MergeFrom` 逐 key 覆盖同义），非递归合并，不称超越。
+
+## 14. 余壳去向（C18：设计 defer + 注销）
+
+- 签名：`ConfigSigGate/Verify` 保留谓词；钥管理（分发/轮换/principal/expiry/sidecar 0600 落盘比对/Verdict/kill-switch）设计先行、集成 defer；缺省迁移期放行不变（无签放行，有签必验；坏签恒 False）。`KeyId` 已删（死字段，全仓零引用，门测 `K5 sig gate` 绿）。
+- 原子写：`ConfigAtomicWriteAllowed` 已删（零调用谓词收敛，全仓 grep 零调用确认；原子写执行经 core.fs.WriteAtomic）。
+- loader：`ConfigLayerWarnSkip` 纯函数语义保持（发现层可跳过，显式 fail）；`Discover` 产出接线为后续（显式仍 fail，`cli.pas` 分支；跳过记因可查）。
+- 合并：`ConfigDeepMergeKeys/MergeOneKey` 保留（扁平简化；大小写归一见 C7）。
+- 回滚：保留谓词 + marker 落盘 defer 书。`on E: TObject` 已收窄为 `on E: Exception`（`nextpas.core.errors` 重导出，无新 RTL）。
+
+## 15. 层标签与互斥（C19：互斥已落地，标签候选）
+
+- 互斥组已落地：`TConfigRule.MutualEx`（缺省空；同组两键同时存在即 `Validate` 报错，声明即错）。存在性含数组（core `Has` 不见 `arr.0` 下标条目，`GetKeys` 点边界前缀扫补齐；显式空数组无条目读作缺席）。
+- 无名层现状保持（`ALayers` 顺序即语义，无单调断言）。轻量层标签（`system|managed|user|project|cli` 可选，不改现有重载签名）+ 单调断言（错序 `EConfigError`）为候选，不抄九层枚举；既有无标签链行为不变。
+
+## 16. 运行时 fail-closed（C20）
+
+- `ApplyRuntimeConfig`（`src/code888.runtime.config.pas:74-80`）未知 `tools.sandbox` → `sbpOff`（fail-closed）；`bwrap` 兼容 `sbpWorkspace`（旧档位）；其余走 `TryParseSandboxProfile` 五档解析。
+- `DescribeExecRequest`（`src/code888.runtime.cluster.pas`）同源展示：`bwrap`→`workspace`；缺省 `none` 显式回 `none`（五档 off 的旧名，与运行时语义一致）；未知→`off`。
+- `System.Copy/Length/Trim` 为 FPC 固有免 uses 调用（guard 不拦，C20 白名单）。
+- config 对 protocol 为**约定无代码依赖**（类型/约定引用，不 `uses`）；正式 core 依赖为 `config + config.watcher + regex/text.conv + ed25519 + fs/path`（bridge §4 已同步）。
+
+## 17. 超越清单（C21：真伪分账）
+
+- 真项（产品化）：坏下层保旧全量（含 watcher 回滚 + 循环内断言 + 阳性恢复，门测 `ReloadBadBaseKeepsOld` 硬钉）+ `Origins` 不触发 IO（层标签即稳定指纹）。
+- 半真（注范围）：`GetOrigin` 最简接口（缺哈希/禁用层）+ env 置顶（缺 allowlist，联动 §12；现无 requirements，诚实注范围）。
+- 伪项改称简化：扁平合并为模型简化（§13），回滚谓词为判定形状（§14），不称超越。
+
+## 18. 秘密与运营（C22 defer + §1 拒绝书）
+
+- `{file:}` 秘密文件候选排队（keyring/脱敏前置落地后进队；借 opencode 原则，不实现）。
+- campaigns/MDM 书面拒绝见 §1（远端源/dismiss/kill-switch 三件套缺，单二进制无 PKI，路线图无阶段）。
 
 ---
 
