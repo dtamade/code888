@@ -748,7 +748,7 @@ type
     function ReviewRowCount: Integer; { 测试：当前 overlay 行数 }
     function ReviewKeyEvent(AKey: TReviewKey;
       out AEffects: array of TTuiEffect): Integer;
-    { M-memo 备忘录 overlay（/memo 开；n/T/p/a/d// /Esc + y 确认；
+    { M-memo 备忘录 overlay（/memo 开；n/T/p/a/d///s /Esc + y/Enter 确认；
       落盘经 memostore，失败行内提示驻留） }
     procedure OpenMemo;
     procedure CloseMemo;

@@ -763,7 +763,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   n/T/p/a/d///s 键，过滤 Enter 退出但保留过滤串（筛后浏览，与左树搜索同形），
   重开 overlay 清过滤串（列表恒回满）；新建空走 NO_REPLY 拒收）。
 - **并发**：双实例同桶末写者胜（index.json 为派生台账、无锁；条目文件写一次 +
-  删除全文+哈希双保险收窄窗口；同 id 冲突需同秒同 tick，见 memostore 注）。
+  删除全文+哈希双保险收窄窗口；同 id 冲突需同秒同 tick）。
 - **右栏/workbench/自动沉淀**：一期书面 defer（RIGHT-TABS 零实现、
   workbench 无归属、自动 flush 为 opt-in 后刀）。
 

@@ -403,14 +403,18 @@ function MemoSessionIndices(const AEntries: array of TMemoEntry;
   const ASessionId: string): TMemoIndexArray;
 var
   I, LK: Integer;
+  LSid: string;
 begin
   Result := nil;
   LK := 0;
+  { 查询串先归一（与写入/读入侧 MemoNormalizeSessionRef 对齐）；
+    归一后空即全量，命中数封顶 kMemoMaxCount（UI 真路另行无帽，见 memoctl） }
+  LSid := MemoNormalizeSessionRef(ASessionId);
   for I := 0 to System.High(AEntries) do
   begin
     if LK >= kMemoMaxCount then
       Break;
-    if (ASessionId = '') or (AEntries[I].SessionRef = ASessionId) then
+    if (LSid = '') or (AEntries[I].SessionRef = LSid) then
     begin
       System.SetLength(Result, LK + 1);
       Result[LK] := I;
@@ -426,6 +430,7 @@ var
 begin
   Result := nil;
   LK := 0;
+  { 命中数封顶 kMemoMaxCount（UI 真路另行无帽，见 memoctl.VisibleRows） }
   for I := 0 to System.High(AEntries) do
   begin
     if LK >= kMemoMaxCount then

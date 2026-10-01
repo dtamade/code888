@@ -108,6 +108,12 @@ begin
   { 非法备注归一：含 / 即空，不污染正文 }
   CheckEqual('', MemoNormalizeSessionRef('a/b'), 'slash session invalid');
   CheckEqual('', MemoNormalizeSessionRef('a..b'), 'dotdot session invalid');
+  CheckEqual('', MemoNormalizeSessionRef('a\b'), 'backslash session invalid');
+  CheckEqual('', MemoNormalizeSessionRef('.'), 'single dot session invalid');
+  CheckEqual('s-aaa', MemoNormalizeSessionRef('  s-aaa  '),
+    'session trims spaces');
+  CheckEqual('', MemoNormalizeSessionRef('a' + Chr(1) + 'b'),
+    'control char session invalid');
   CheckTrue(MemoIsValidSessionRef(''), 'empty session valid');
   CheckTrue(MemoIsValidSessionRef('s-20261001T000000-1'), 'normal session valid');
 end;
@@ -128,16 +134,22 @@ begin
   LIdx := MemoFilterIndices(LE, 's-aaa');
   CheckEqual(1, System.Length(LIdx), 'session text hits one');
   CheckEqual(0, LIdx[0], 'session text hits first');
-  { 会话来源筛：空即全量，非空精确相等 }
+  { 会话来源筛：空即全量，非空精确相等（查询串先归一） }
   LIdx := MemoSessionIndices(LE, '');
   CheckEqual(3, System.Length(LIdx), 'empty session matches all');
   LIdx := MemoSessionIndices(LE, 's-bbb');
   CheckEqual(1, System.Length(LIdx), 'session filter hits one');
   CheckEqual(1, LIdx[0], 'session filter hits second');
+  LIdx := MemoSessionIndices(LE, '  s-bbb  ');
+  CheckEqual(1, System.Length(LIdx), 'session query trims');
+  LIdx := MemoSessionIndices(LE, 's-bb');
+  CheckEqual(0, System.Length(LIdx), 'session filter exact not prefix');
   LIdx := MemoSessionIndices(LE, 's-missing');
   CheckEqual(0, System.Length(LIdx), 'unknown session matches none');
   CheckTrue(MemoMatchesEx('x', '', 'm-9', 's-aaa', 's-aaa'),
     'ex matches session');
+  CheckTrue(MemoMatchesEx('x', '', 'm-9', 's-aaa', 'S-AAA'),
+    'ex folds session case');
 end;
 
 procedure TestCodecBadJson;
@@ -771,6 +783,13 @@ begin
       Sess.SetMemoSession('s-aaa');
       Key(kcChar, Ord('s'));
       CheckEqual(1, Sess.MemoRowCount, 'a session view shows one');
+      { 筛开时瞬态空会话不丢筛意：空时掩码停筛，回到非空仍筛 }
+      Sess.SetMemoSession('');
+      CheckFalse(Sess.MemoSessionOnly, 'empty masks session view');
+      CheckEqual(2, Sess.MemoRowCount, 'empty masks filter off');
+      Sess.SetMemoSession('s-aaa');
+      CheckTrue(Sess.MemoSessionOnly, 'back to a restores view');
+      CheckEqual(1, Sess.MemoRowCount, 'back to a restores one');
       Key(kcChar, Ord('s'));
       Sess.CloseMemo;
       { 无会话备注时 s 给提示不切空视图 }
@@ -780,6 +799,15 @@ begin
       Key(kcChar, Ord('s'));
       CheckFalse(Sess.MemoSessionOnly, 'no session stays off');
       CheckEqual(2, Sess.MemoRowCount, 'no session keeps all');
+      { 会话筛 + 过滤串叠加：AND 语义，空态报组合文案 }
+      Sess.SetMemoSession('s-aaa');
+      Key(kcChar, Ord('s'));
+      Key(kcChar, Ord('/'));
+      TypeStr('zzz-no-match');
+      CheckEqual(0, Sess.MemoRowCount, 'session+filter misses');
+      Key(kcEsc, 0);
+      CheckEqual(1, Sess.MemoRowCount, 'esc clears filter keeps session');
+      Key(kcChar, Ord('s'));
       Sess.CloseMemo;
     finally
       Sess.Free;

@@ -1,5 +1,5 @@
 { M-memo —— 备忘录 overlay 控制器（组合面）：开合/列表/新建/置顶/
-  归档/删除确认/搜索的**编排面**。
+  归档/删除确认/搜索/会话筛的**编排面**。
 
   归属：S45g 同形（review 控制器形状）。TuiSession 持有本控制器实例，
   loop 经会话 public 方法装配（MemoOpen/Close/IsOpen/RowCount/KeyEvent/
@@ -136,9 +136,9 @@ end;
 
 procedure TMemoCtl.SetMemoSession(const ASessionId: string);
 begin
+  { 只落归一后备注，不清筛意：空会话时 MemoSessionOnly getter 掩码自动停筛，
+    后续回到非空会话筛意仍在（瞬态空快照不丢用户意图） }
   FSessionId := MemoNormalizeSessionRef(ASessionId);
-  if FSessionId = '' then
-    FSessionOnly := False;
   if FOpen then
     ClampSel;
 end;
@@ -188,6 +188,7 @@ begin
       FEntries[I].CreatedAt := '';
       FEntries[I].UpdatedAt := '';
       FEntries[I].TopicHint := '';
+      FEntries[I].SessionRef := '';
       FEntries[I].Pinned := False;
       FEntries[I].Archived := False;
       FEntries[I].Hash := 0;
@@ -282,6 +283,8 @@ function TMemoCtl.EmptyText: string;
 begin
   if FHome = '' then
     Result := '备忘录无盘可用（home 未注入）'
+  else if (Trim(FFilter) <> '') and MemoSessionOnly then
+    Result := '本会话 + 过滤无匹配 · 清过滤或 s 看全部'
   else if MemoSessionOnly then
   begin
     if System.Length(FEntries) = 0 then
