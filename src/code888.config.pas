@@ -107,6 +107,13 @@ type
     function GetLastErr: string;
     { C16：最近一次 Rebuild 丢弃的非 allow env 键数查询（只增） }
     function GetEnvDropped: Integer;
+    { D4 安全门双视图：无 env 只读视图（纯文件层自顶向下，不触发 IO）；
+      安全判定（sandbox/permission）走此视图，展示仍 env 置顶（GetOrigin 不变）。 }
+    function GetStrWithoutEnv(const AKey, ADefault: string): string;
+    { D4 层角色定位：层路径 → 层下标（未命中 -1）；供项目层 denylist 联动。 }
+    function LayerIndexOf(const APath: string): Integer;
+    { D4 层键清单：指定层已加载键（越界/空层返空，不触发 IO）。 }
+    function LayerKeys(AIndex: Integer): TStringArray;
     property Path: string read TopLayer;
   end;
 
@@ -124,6 +131,15 @@ function ConfigRedactValue(const AKey, AValue: string): string;
   精确键 + 前缀通配（agent.*/provider.retry_*/tools.*/hooks.*/status_line*/
   keybinds.*/session.project_roots）；其余丢弃。大小写不敏感。 }
 function EnvOverlayAllowed(const AKey: string): Boolean;
+
+{ D4 项目层 denylist 纯谓词：低信任层（版本库可提交的项目层）不可碰
+  信任档位/隔离逃逸/路由身份/信任根六键（借 codex denylist 原则，不抄其层链）。
+  精确键大小写不敏感；其余放行。纯函数无 IO。 }
+function ProjectLayerDeniedKey(const AKey: string): Boolean;
+
+{ D4 项目层键表校验：命中禁键逐条报 `<key>: denied in project layer`
+  （空=通过）。调用方提供项目层键表（见 LayerKeys），用户层/显式层不调用。 }
+function ValidateProjectLayerKeys(const AKeys: TStringArray): TStringArray;
 
 { K5 close: 签名 requirements + version_overrides + 坏层跳过 +
   回滚下限 + deep_merge 语义。纯函数无 IO，fail-closed。
@@ -159,6 +175,10 @@ function ConfigRollbackAllowed(const ACurrent, ATarget, AFloor: string): Boolean
 { 扁平 deep_merge：base 全抄 + top 逐 key 覆盖（表合并；数组整值替换因数组为单值）。
   C18 收敛注：扁平简化——与 core MergeFrom 逐 key 覆盖同义，不做递归表合并；
   MergeOneKey 保留（大小写归一见 C7）。 }
+{ D5 诚实名：扁平逐 key 合并（非递归）首选名；旧名 ConfigDeepMergeKeys 保留为 alias
+  （CONTRACT 冻结名兼容），新代码用本名。 }
+function ConfigFlatMergeKeys(const ABaseKeys, ABaseVals, ATopKeys, ATopVals: TStringArray;
+  out AOutKeys, AOutVals: TStringArray): Boolean;
 function ConfigDeepMergeKeys(const ABaseKeys, ABaseVals, ATopKeys, ATopVals: TStringArray;
   out AOutKeys, AOutVals: TStringArray): Boolean;
 
@@ -169,6 +189,10 @@ uses
   nextpas.core.errors,
   nextpas.core.fs,
   nextpas.core.path;
+
+{ D5：version_overrides 前缀常量（单点引用，禁 18/19 magic number）。 }
+const
+  VERSION_OVERRIDES_PREFIX = 'version_overrides.';
 
 { C17 前置：ApplyVersion 方法体在 interface 段之后、OverrideStripKey 实现之前，
   此处前置声明供其调用。 }
@@ -236,6 +260,34 @@ begin
      (System.Copy(K, 1, 9) = 'keybinds.') then
     Exit(True);
   Result := False;
+end;
+
+{ D4 项目层禁键表（精确六键）：信任档位 permission.profile /
+  隔离 tools.sandbox + tools.sandbox_writable / 路由身份 model.small_provider /
+  信任根 hooks.tool_gate + hooks.trusted_sources。大小写不敏感精确匹配。 }
+function ProjectLayerDeniedKey(const AKey: string): Boolean;
+var
+  K: string;
+begin
+  K := LowerCase(Trim(AKey));
+  Result := (K = 'permission.profile') or (K = 'tools.sandbox') or
+    (K = 'tools.sandbox_writable') or (K = 'model.small_provider') or
+    (K = 'hooks.tool_gate') or (K = 'hooks.trusted_sources');
+end;
+
+function ValidateProjectLayerKeys(const AKeys: TStringArray): TStringArray;
+var
+  I, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  for I := 0 to High(AKeys) do
+    if ProjectLayerDeniedKey(AKeys[I]) then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := AKeys[I] + ': denied in project layer';
+      Inc(N);
+    end;
 end;
 
 constructor TConfig.Create(const APath: string);
@@ -384,8 +436,9 @@ begin
     Result[I + 1] := FLayers[I];
 end;
 
-{ C11：层版本指纹——层路径 + 已加载内容长度（ToJson 长度），不触发 IO 追溯；
-  越界返回 ''。 }
+{ C11/D5：层版本指纹——层路径 + 已加载内容长度（ToJson 长度），不触发 IO 追溯；
+  越界返回 ''。局限书面：长度指纹非内容哈希（同长度不同内容同版），仅判“变过”，
+  高频轮询勿调（每次全量 ToJson）；内容哈希升级仅候选（core 能力未确认前不实现）。 }
 function TConfig.LayerVersion(AIndex: Integer): string;
 var
   J: string;
@@ -439,9 +492,10 @@ begin
   for I := 0 to High(Keys) do
   begin
     LK := LowerCase(Keys[I]);
-    if System.Copy(LK, 1, 18) <> 'version_overrides.' then
+    if System.Copy(LK, 1, System.Length(VERSION_OVERRIDES_PREFIX)) <> VERSION_OVERRIDES_PREFIX then
       Continue;
-    Rest := System.Copy(Keys[I], 19, System.Length(Keys[I]) - 18);
+    Rest := System.Copy(Keys[I], System.Length(VERSION_OVERRIDES_PREFIX) + 1,
+      System.Length(Keys[I]) - System.Length(VERSION_OVERRIDES_PREFIX));
     P := Pos('.', Rest);
     if P <= 0 then
       Continue;
@@ -474,7 +528,8 @@ begin
     else if LK = 'key' then
       O[OIdx].Key := FCfg.GetString(Keys[I], '');
   end;
-  BK := FCfg.GetKeys;
+  { D5 单次 GetKeys：上文 Keys 即全量快照（其间无 FCfg 写），直接复用。 }
+  BK := Copy(Keys, 0, System.Length(Keys));
   SetLength(BV, System.Length(BK));
   for I := 0 to High(BK) do
     BV[I] := FCfg.GetString(BK[I], '');
@@ -485,7 +540,7 @@ begin
       if OverrideStripKey(BK[I]) then
         StripKey(BK[I]);
     for I := 0 to High(Keys) do
-      if LowerCase(System.Copy(LowerCase(Keys[I]), 1, 18)) = 'version_overrides.' then
+      if System.Copy(LowerCase(Keys[I]), 1, System.Length(VERSION_OVERRIDES_PREFIX)) = VERSION_OVERRIDES_PREFIX then
         StripKey(Keys[I]);
     FLastErr := 'apply version: bad override entry stripped, config kept usable';
     Exit(True);
@@ -496,7 +551,7 @@ begin
     if OverrideStripKey(BK[I]) then
       StripKey(BK[I]);
   for I := 0 to High(Keys) do
-    if System.Copy(LowerCase(Keys[I]), 1, 18) = 'version_overrides.' then
+    if System.Copy(LowerCase(Keys[I]), 1, System.Length(VERSION_OVERRIDES_PREFIX)) = VERSION_OVERRIDES_PREFIX then
       StripKey(Keys[I]);
   Result := True;
 end;
@@ -511,6 +566,40 @@ end;
 function TConfig.GetEnvDropped: Integer;
 begin
   Result := FEnvDropped;
+end;
+
+{ D4：无 env 视图——跳过合并视图（含 env 顶），只扫文件层实例
+  自顶（高优先级）向下；命中即返，否则缺省。纯已加载数据，不触发 IO。 }
+function TConfig.GetStrWithoutEnv(const AKey, ADefault: string): string;
+var
+  I: Integer;
+begin
+  for I := High(FFileLayerCfg) downto 0 do
+    if (FFileLayerCfg[I] <> nil) and FFileLayerCfg[I].Has(AKey) then
+      Exit(FFileLayerCfg[I].GetString(AKey, ADefault));
+  Result := ADefault;
+end;
+
+{ D4：层路径精确定位（大小写敏感，路径语义）；未命中 -1。纯内存。 }
+function TConfig.LayerIndexOf(const APath: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FLayers) do
+    if FLayers[I] = APath then
+      Exit(I);
+  Result := -1;
+end;
+
+{ D4：指定层键清单（已加载快照，不触发 IO）；越界/空层返空。 }
+function TConfig.LayerKeys(AIndex: Integer): TStringArray;
+begin
+  Result := nil;
+  if (AIndex < 0) or (AIndex > High(FFileLayerCfg)) then
+    Exit;
+  if FFileLayerCfg[AIndex] = nil then
+    Exit;
+  Result := FFileLayerCfg[AIndex].GetKeys;
 end;
 
 destructor TConfig.Destroy;
@@ -659,6 +748,8 @@ var
   F: Double;
   B: Boolean;
   Keys: TStringArray;
+  { D7 memo：单次 GetKeys 快照（本函数只读 FCfg，其间无写，可复用）。 }
+  AllKeys: TStringArray;
   Known: Boolean;
   Line: string;
 
@@ -675,20 +766,19 @@ var
   end;
 
   { C19：存在性含数组——core Has 不见 `arr.0` 下标条目，GetKeys 点边界
-    前缀扫补齐（`key.` 前缀；显式空数组无条目，读作缺席，见 CONTRACT C19 注）。 }
+    前缀扫补齐（`key.` 前缀；显式空数组无条目，读作缺席，见 CONTRACT C19 注）。
+    D7：扫外层 AllKeys 快照，不再逐次 GetKeys。 }
   function KeyPresent(const AKey: string): Boolean;
   var
     LK, Pfx: string;
     K2: Integer;
-    All: TStringArray;
   begin
     if FCfg.Has(AKey) then
       Exit(True);
-    All := FCfg.GetKeys;
     LK := LowerCase(AKey);
     Pfx := LK + '.';
-    for K2 := 0 to High(All) do
-      if System.Copy(LowerCase(All[K2]), 1, System.Length(Pfx)) = Pfx then
+    for K2 := 0 to High(AllKeys) do
+      if System.Copy(LowerCase(AllKeys[K2]), 1, System.Length(Pfx)) = Pfx then
         Exit(True);
     Result := False;
   end;
@@ -696,6 +786,7 @@ var
 begin
   Result := nil;
   N := 0;
+  AllKeys := FCfg.GetKeys;
   { C19：互斥组——同组两键同时存在即错（声明即错，不新增 Create 重载；
     层标签部分 defer 书面，代码零改）。 }
   for I := 0 to High(ASchema) do
@@ -839,10 +930,10 @@ begin
         ;
     end;
   end;
-  { 严格模式：schema 外的未知键 }
+  { 严格模式：schema 外的未知键（D7：复用 AllKeys 快照）。 }
   if AStrict then
   begin
-    Keys := FCfg.GetKeys;
+    Keys := AllKeys;
     for I := 0 to High(Keys) do
     begin
       Known := False;
@@ -1020,8 +1111,11 @@ begin
   K := LowerCase(Trim(AKey));
   Result := (K = 'version_overrides') or (K = 'campaigns') or
     (K = 'auth_provider') or (K = 'model_providers') or
-    (Copy(K, 1, 18) = 'version_overrides.') or (Copy(K, 1, 10) = 'campaigns.') or
-    (Copy(K, 1, 14) = 'auth_provider.') or (Copy(K, 1, 17) = 'model_providers.');
+    (K = 'version') or
+    (Copy(K, 1, System.Length(VERSION_OVERRIDES_PREFIX)) = VERSION_OVERRIDES_PREFIX) or
+    (Copy(K, 1, 10) = 'campaigns.') or
+    (Copy(K, 1, 14) = 'auth_provider.') or (Copy(K, 1, 17) = 'model_providers.') or
+    (Copy(K, 1, 8) = 'version.');
 end;
 
 procedure MergeOneKey(var AKeys, AVals: TStringArray; const AKey, AVal: string);
@@ -1152,6 +1246,12 @@ begin
   for I := 0 to High(ATopKeys) do
     MergeOneKey(AOutKeys, AOutVals, ATopKeys[I], ATopVals[I]);
   Result := True;
+end;
+
+function ConfigFlatMergeKeys(const ABaseKeys, ABaseVals, ATopKeys, ATopVals: TStringArray;
+  out AOutKeys, AOutVals: TStringArray): Boolean;
+begin
+  Result := ConfigDeepMergeKeys(ABaseKeys, ABaseVals, ATopKeys, ATopVals, AOutKeys, AOutVals);
 end;
 
 { C18：ConfigRollbackAllowed 保留（回滚下限谓词；marker 落盘 defer，见 bridge）。 }

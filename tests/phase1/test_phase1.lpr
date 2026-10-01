@@ -46,6 +46,7 @@ uses
   code888.workspace.worktree.store,
   code888.workspace.restore,
   code888.cli,
+  code888.cli.support,
   code888.tui.launch,
   code888.tui.launch.policy,
   code888.tui.keybinds,
@@ -503,6 +504,36 @@ begin
       'profile key read-only');
   finally
     Cfg.Free;
+  end;
+end;
+
+{ D4 安全门双视图：env 置顶展示，但信任档位判定走文件层（env 覆盖不提权）。 }
+procedure TestPermissionProfileWithoutEnv;
+var
+  Cfg: TConfig;
+  CfgPath: string;
+  NameAnsi, ValAnsi: AnsiString;
+begin
+  CfgPath := PathJoinN([CfgBase(), 'profile-noenv.toml']);
+  MkdirAll(PathDir(CfgPath), PermDirDefault);
+  WriteFileText(CfgPath,
+    '[permission]' + #10 +
+    'profile = "read-only"' + #10, PermDefault);
+  NameAnsi := 'CODE888_PERMISSION__PROFILE';
+  ValAnsi := 'full-access';
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(ValAnsi));
+  try
+    Cfg := TConfig.Create(CfgPath);
+    try
+      CheckEqual('full-access', Cfg.GetStr('permission.profile'),
+        'merged view sees env');
+      CheckTrue(PermissionProfileFromConfig(Cfg) = ppReadOnly,
+        'safety view keeps file layer (no env escalation)');
+    finally
+      Cfg.Free;
+    end;
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
   end;
 end;
 
@@ -1259,6 +1290,40 @@ begin
 end;
 
 { M9 S3: 无 --config 旗标时自动发现用户级配置 }
+{ D3：schema↔allowlist 双表一致（CONTRACT §12 取舍书面钉住）——遍历 live schema，
+  闭集 7 键 env 关闭，其余 32 键 env 放行；任一漂移即红。 }
+procedure TestEnvAllowlistSchemaConsistency;
+var
+  S: TConfigSchema;
+  I: Integer;
+  ClosedCount, AllowedCount: Integer;
+  function IsClosedKey(const K: string): Boolean;
+  begin
+    Result := (K = 'provider.rate_per_second') or (K = 'provider.rate_burst') or
+      (K = 'provider.throttle_max_wait_ms') or (K = 'provider.hedge_delay_ms') or
+      (K = 'provider.fallback') or (K = 'runtime.doom_loop_threshold') or
+      (K = 'share');
+  end;
+begin
+  S := BuildCliConfigSchema;
+  CheckEqual(39, Length(S), 'schema 39 keys');
+  ClosedCount := 0;
+  AllowedCount := 0;
+  for I := 0 to High(S) do
+    if IsClosedKey(LowerCase(S[I].Key)) then
+    begin
+      CheckFalse(EnvOverlayAllowed(S[I].Key), 'closed: ' + S[I].Key);
+      Inc(ClosedCount);
+    end
+    else
+    begin
+      CheckTrue(EnvOverlayAllowed(S[I].Key), 'allowed: ' + S[I].Key);
+      Inc(AllowedCount);
+    end;
+  CheckEqual(7, ClosedCount, 'seven closed keys');
+  CheckEqual(32, AllowedCount, 'thirty-two allowed keys');
+end;
+
 procedure TestCliAutoDiscoverConfig;
 var
   Home: string;
@@ -10248,6 +10313,7 @@ begin
   T.Test('cli worktree in-tree root (B158)', @TestWorktreeCliInsideWorktree);
   T.Test('runtime default perm ctx factory (M13 assemble)', @TestBuildDefaultPermissionContext);
   T.Test('runtime permission profile from config (M13/D-Deep7)', @TestPermissionProfileFromConfig);
+  T.Test('permission profile without env view (D4)', @TestPermissionProfileWithoutEnv);
   T.Test('server trusted profile warning (B79)', @TestTrustedServerProfileWarning);
   T.Test('cli restore session workspace (M7xD19 knife-1)', @TestRestoreSessionWorkspace);
   T.Test('cli doctor (M11)', @TestCliM11Doctor);
@@ -10259,6 +10325,7 @@ begin
   T.Test('cli daemon options strict (B164)', @TestParseServerDaemonOptions);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
+  T.Test('env allowlist schema consistency (D3)', @TestEnvAllowlistSchemaConsistency);
   T.Test('cli session bad home fail-closed (B168)', @TestCliSessionBadHome);
   T.Test('cli analyze mid-turn persist fail-closed (B171)', @TestCliAnalyzeMidTurnPersistFailClosed);
   T.Test('cli render_mermaid schema (K38)', @TestCliRenderMermaidSchema);

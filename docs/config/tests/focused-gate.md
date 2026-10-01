@@ -1,8 +1,8 @@
 # focused-gate.md
 
-> code888/config — 单元门测试（Phase 0 + M9 S1-S6 + K5 close）
+> code888/config — 单元门测试（Phase 0 + M9 S1-S6 + K5 close + C2/C7-C12/C16-C19）
 > 与 [CONTRACT.md](../CONTRACT.md) §2–§4 同构（C2）。实现以 `src/code888.config.pas` 为准；gate 行超出 `tests/config/test_config.lpr`
-> 当前 32 注册项的部分标钩子/去向（§6 缺口去向表），不虚构门测绿。
+> 当前 62 注册项（`tests/config/test_config.lpr` 实测；§6 去向全兑现 + D3/D4/D5/D8 增量 6 项，不虚构门测绿）。
 
 ## 目标
 
@@ -43,7 +43,7 @@
 
 | 输入 | 预期 |
 |------|------|
-| 引用 `TConfig`、`TConfigChangeEvent`、`GetStr`/`GetInt`/`GetBool`/`GetFloat`/`GetStrArray`、`ToJson`、`Watch`/`CheckReload`、`GetOrigin`/`Origins`、`Validate`/`DiscoverConfigLayers`/`SchemaRule`、K5 谓词（`ConfigSigGate/Verify`、`ConfigSemVerCompare`、`VersionOverrideApplies`/`ApplyVersionOverrides`、`ConfigLayerWarnSkip`、`ConfigAtomicWriteAllowed`、`ConfigRollbackAllowed`、`ConfigDeepMergeKeys`） | 均可解析；与 CONTRACT §2–§3 一致（旧 record 形状零残留） |
+| 引用 `TConfig`、`TConfigChangeEvent`、`GetStr`/`GetInt`/`GetBool`/`GetFloat`/`GetStrArray`、`ToJson`、`Watch`/`Unwatch`/`CheckReload`、`GetOrigin`/`Origins`（空 env 不含 `env`）、`Validate`/`DiscoverConfigLayers`/`SchemaRule`（含 `MutualEx`）、`LayerVersion`/`ApplyVersion`/`GetLastErr`/`GetEnvDropped`、`ConfigRedactValue`/`EnvOverlayAllowed`、K5 谓词（`ConfigSigGate/Verify`、`ConfigSemVerCompare`、`VersionOverrideApplies`/`ApplyVersionOverrides`、`ConfigLayerWarnSkip`、`ConfigRollbackAllowed`、`ConfigDeepMergeKeys`；`ConfigAtomicWriteAllowed` 已删见 TC-K5-006） | 均可解析；与 CONTRACT §2–§3 一致（旧 record 形状零残留） |
 
 **TC-COMPILE-003**：无非法上层业务 uses
 
@@ -97,13 +97,13 @@
 
 | 输入 | 预期 |
 |------|------|
-| 数值键正常读；字符串键读浮点 | 正常值返回；坏型回缺省（lpr 待补，见 §6 去向 G14） |
+| 数值键正常读；字符串键读浮点 | 正常值返回；坏型回缺省（`TestGetFloatOkAndBad` 绿） |
 
 **TC-FUNC-007**：`Origins` 层清单 + `GetOrigin`（M9 S6）
 
 | 输入 | 预期 |
 |------|------|
-| 多层 + env 覆盖 | `GetOrigin` 报 `'env'` / 层路径 / `'default'`；`Origins` 列清单（空 env 去 `'env'` 为候选，见 CONTRACT §10） |
+| 多层 + env 覆盖 | `GetOrigin` 报 `'env'` / 层路径 / `'default'`；`Origins` 列清单（空 env 不含 `'env'`，`TestOriginsEmptyEnv` 绿，见 CONTRACT §10） |
 
 **TC-DOMAIN-001**：仅 TOML 作为主源
 
@@ -144,9 +144,9 @@
 | TC-SCHEMA-006 缺失非必填 | 仅必填 | 空数组（缺省语义保持） |
 | TC-SCHEMA-007 strict 未知键 | schema 外键 + `AStrict=True` | 1 错，含 `unknown key` |
 | TC-SCHEMA-008 缺省保持 | 缺失键 Getter | 缺省值不断言为校验错 |
-| TC-SCHEMA-009 Pattern 正/坏则 | `Pattern` 匹配与不匹配 | 匹配过，不匹配报 `does not match pattern`（lpr 待补，见 §6 去向 G15） |
-| TC-SCHEMA-010 cvFloat 正/坏型 | 数值 vs 字符串 | 数值过（含范围），坏型报 `expected number`（lpr 待补，见 §6） |
-| TC-SCHEMA-011 cvStrArray 空 vs 缺失 | 空数组 vs 缺键 | 不校验元素类型；缺失非必填不报错（lpr 待补，见 §6） |
+| TC-SCHEMA-009 Pattern 正/坏则 | `Pattern` 匹配与不匹配 | 匹配过，不匹配报 `does not match pattern`（`TestPatternOkAndBad` 绿） |
+| TC-SCHEMA-010 cvFloat 正/坏型 | 数值 vs 字符串 | 数值过（含范围），坏型报 `expected number`（`TestFloatBounds` + `TestGetFloatOkAndBad` 绿） |
+| TC-SCHEMA-011 cvStrArray 空 vs 缺失 | 空数组 vs 缺键 | 不校验元素类型；缺失非必填不报错（`TestStrArrayEmptyVsMissing` 绿） |
 
 ### 2.4 K5 八行（CONTRACT §3）
 
@@ -157,7 +157,7 @@
 | TC-K5-003 semver | `1.8.0` vs `1.7.0` / 相等 / 坏版 | 大小/相等正确；坏版 False |
 | TC-K5-004 version_overrides | 命中覆盖 / 旧版首项 / strip 键跳过 / 坏条整批 False | 逐 key 覆盖；strip 键剥离；坏条无部分 |
 | TC-K5-005 坏层 warn 跳过 | 无错 / 显式坏 / 发现坏 | False / False（fail）/ True（warn 跳过） |
-| TC-K5-006 原子写谓词 | 合法路径 / 空路径 / 负长 / 尾分隔符 | True / False / False / False |
+| TC-K5-006 原子写谓词已删（C18） | `TestK5AtomicRemoved`：无谓词可调，配置照常加载 | 已删；执行经 `core.fs.WriteAtomic` |
 | TC-K5-007 回滚下限 | 范围内 / 低于 floor / 高于 current / 坏版 | True / False / False / False |
 | TC-K5-008 deep_merge | 表键保留 + 数组整值替换 / 长度错 | 合并正确；长度错整批 False |
 
@@ -193,13 +193,73 @@
 
 | 输入 | 预期 |
 |------|------|
-| Watch 期间连续多次写合法文件 | 最终配置收敛到最后一次成功内容；回调次数 ≥1；不崩溃（防抖断言，lpr 真抖动待补，见 §6） |
+| Watch 期间连续多次写合法文件 | 最终配置收敛到最后一次成功内容；回调次数 ≥1；不崩溃（`TestWatchJitterConverges` 绿，246ms） |
 
 **TC-EDGE-006**：path 为目录（C3 裁决：明确错误）
 
 | 输入 | 预期 |
 |------|------|
 | 目录路径传给 `TConfig.Create` | 抛 `EConfigError`（不做目录合并；旧合并 gate 行已删） |
+
+**TC-UNWATCH-001**：`Unwatch` 停监听（C10 已落地）
+
+| 输入 | 预期 |
+|------|------|
+| `Watch` 后 `Unwatch`，再改文件并 `CheckReload` | 无回调；`CheckReload` 返回 False（`TestUnwatchStopsCallback` 绿） |
+
+**TC-UNWATCH-002**：`Watch(nil)` 即 `Unwatch`
+
+| 输入 | 预期 |
+|------|------|
+| `Watch(cb)` 后 `Watch(nil)` | 停监听，不抛错；`CheckReload` 返回 False（`TestWatchNilIsUnwatch` 绿） |
+
+**TC-VERSION-001**：`ApplyVersion` 命中覆盖 + strip 剥离（C17）
+
+| 输入 | 预期 |
+|------|------|
+| `version_overrides` 命中补丁 / 坏条 | 命中回写，strip 键剥离视图与各层；坏条剥离保可用并记 `GetLastErr`（`TestApplyVersionHit/BadStripped` 绿） |
+
+**TC-MUTEX-001**：互斥组（C19）
+
+| 输入 | 预期 |
+|------|------|
+| 同组两键并存 / 单键 | 并存报 `mutually exclusive`，单键通过（`TestMutualEx` 绿） |
+
+**TC-ALLOW-001**：env allowlist（C16）
+
+| 输入 | 预期 |
+|------|------|
+| allow 键 env 注入 / 非 allow 键 | allow 生效，丢弃计数 `GetEnvDropped` 可查（`TestEnvAllowlist` 绿） |
+
+**TC-DENY-001**：项目层 denylist（D4）
+
+| 输入 | 预期 |
+|------|------|
+| 六禁键谓词 / 运营键 / 键表校验 | 禁键 True（含大小写），运营键 False；键表命中逐条 `denied in project layer`（`TestProjectLayerDenied` 绿） |
+
+**TC-NOENV-001**：安全门双视图（D4）
+
+| 输入 | 预期 |
+|------|------|
+| 文件值 + env 覆盖同键 | 合并视图见 env，`GetStrWithoutEnv` 见文件值，`GetOrigin` 仍 `'env'`（`TestWithoutEnvView` 绿） |
+
+**TC-LAYER-001**：层角色定位（D4）
+
+| 输入 | 预期 |
+|------|------|
+| 双层下标 / 未知路径 / 越界 | 下标 0/1，未知 -1，越界空（`TestLayerKeysIndex` 绿） |
+
+**TC-ALLOW-002**：allowlist 策略双表一致（D3）
+
+| 输入 | 预期 |
+|------|------|
+| 精确键 + 前缀 + 限流关闭 + session 保留 | 与 CONTRACT §12 取舍一致（`TestEnvAllowlistPolicy` 绿） |
+
+**TC-ORIGIN-001**：`Origins` 空 env（C11）+ `LayerVersion` 指纹
+
+| 输入 | 预期 |
+|------|------|
+| 空 env 多层 / 越界 | 只返文件层；`LayerVersion` 越界返空（`TestOriginsEmptyEnv` 绿） |
 
 **TC-EDGE-007**：重复 `Watch`（C10 冻结：幂等换回调）
 
@@ -237,11 +297,17 @@
 |------|------|
 | 已 Loaded+Watch，写入非法 TOML 后 `CheckReload` | 返回 False；保留旧配置；不得用半成品替换；不触发成功回调 |
 
+**TC-ERR-005**：首坏文案脱敏（D8）
+
+| 输入 | 预期 |
+|------|------|
+| 含疑似密钥行的坏 TOML | `EConfigError` 含层路径，不含密钥明文与源码整行（`TestBadTomlErrorRedacted` 绿） |
+
 **TC-ERR-004**：回调内抛错不丢配置（C9）
 
 | 输入 | 预期 |
 |------|------|
-| 回调故意抛错 | 配置仍为新值（记因不回滚）；Agent 主路径不因回调崩溃而永久卡死（lpr 待补，见 §6） |
+| 回调故意抛错 | 配置仍为新值（记因不回滚）；Agent 主路径不因回调崩溃而永久卡死（`TestCallbackThrowsKeepsNew` 绿） |
 
 ### 4.2 不变量
 
@@ -302,10 +368,10 @@
 | 测试类别 | 用例 ID 范围 | 数量 | 优先级 |
 |----------|--------------|------|--------|
 | 编译 | TC-COMPILE-001…004 | 4 | P0 |
-| 核心功能 / 领域 / S5 / S4 / K5 | TC-FUNC-* / TC-DOMAIN-* / TC-S5-* / TC-SCHEMA-* / TC-K5-* | 30 | P0 |
+| 核心功能 / 领域 / S5 / S4 / K5 / 增量 | TC-FUNC-* / TC-DOMAIN-* / TC-S5-* / TC-SCHEMA-* / TC-K5-* / TC-UNWATCH-* / TC-VERSION-* / TC-MUTEX-* / TC-ALLOW-* / TC-ORIGIN-* / TC-DENY-* / TC-NOENV-* / TC-LAYER-* | 37 | P0 |
 | 边界 | TC-EDGE-001…008 | 8 | P1 |
-| 错误 / 不变量 / 依赖 | TC-ERR-* / TC-INV-* / TC-DEP-* | 12 | P0/P1 |
-| **合计** | — | **54** | — |
+| 错误 / 不变量 / 依赖 | TC-ERR-* / TC-INV-* / TC-DEP-* | 13 | P0/P1 |
+| **合计** | — | **62** | — |
 
 ## 覆盖对照（与 CONTRACT §2–§4 同构）
 
@@ -313,12 +379,14 @@
 |------|--------|---------|
 | CONTRACT §2 | `TConfig` class + 强类型 Getter（含 `GetFloat`） | TC-COMPILE-002, TC-FUNC-001…007 |
 | CONTRACT §2 | `ToJson`（保留，调试/bench） | TC-FUNC-001（`ToJson` 含标题断言） |
-| CONTRACT §2 | `Watch`/`CheckReload`（C10 幂等） | TC-FUNC-004…005, TC-EDGE-007 |
+| CONTRACT §2 | `Watch`/`CheckReload`/`Unwatch`（C10 幂等；`Watch(nil)` 即 `Unwatch`） | TC-FUNC-004…005, TC-EDGE-007, TC-UNWATCH-001…002 |
+| CONTRACT §12 | env allowlist 取舍（D3） | TC-ALLOW-001, TC-ALLOW-002 |
+| CONTRACT §15.1 | 项目层 denylist + 双视图（D4） | TC-DENY-001, TC-NOENV-001, TC-LAYER-001 |
 | CONTRACT §2 | `Validate`（S4 + `Pattern`/`cvFloat`/`cvStrArray`） | TC-SCHEMA-001…011 |
 | CONTRACT §2 | `DiscoverConfigLayers`（S3） | TC-DOMAIN-001（发现语义）+ lpr `discover layers` |
 | CONTRACT §2 | S5 env overlay | TC-S5-001…004 |
 | CONTRACT §2 | S6 `GetOrigin`/`Origins` | TC-FUNC-007 |
-| CONTRACT §3 | K5 八谓词 | TC-K5-001…008 |
+| CONTRACT §3 | K5 七谓词 + 原子谓词已删 | TC-K5-001…005, TC-K5-006（已删）, TC-K5-007…008 |
 | CONTRACT 不变量 #1 | 必须从 TOML 解析 | TC-DOMAIN-001, TC-INV-002 |
 | CONTRACT 不变量 #2 | 成功才回调；失败保旧 | TC-FUNC-004, TC-INV-001, TC-ERR-003 |
 | CONTRACT 不变量 #3 | 缺失回缺省 | TC-FUNC-003, TC-SCHEMA-006/008 |
@@ -332,32 +400,30 @@
 | ARCHITECTURE §6 | 重载失败保留旧值 | TC-ERR-003 |
 | ARCHITECTURE §7 命名空间 | 模块前缀（生产真键） | TC-DOMAIN-002 |
 | design-conventions D9 | 配置 = TOML | TC-DOMAIN-001, TC-INV-002 |
-| CONTRACT §9/§10 | 轮询 defer / 空 env 候选 | TC-INV-003, TC-FUNC-007（注候选） |
-| CONTRACT §6–§8 | 错误附加值后续 / 并发亲和 / Watch 语义 | TC-ERR-004, TC-EDGE-007（注后续） |
+| CONTRACT §9/§10 | 轮询 defer / 空 env 不含 `env`（已落地） | TC-INV-003, TC-FUNC-007 |
+| CONTRACT §6–§8 | 错误附加值（已落地） / 首坏脱敏（D8） / 并发亲和 / Watch 语义 | TC-ERR-004, TC-ERR-005, TC-EDGE-007, TC-UNWATCH-001…002 |
 
 ## 6. 缺口去向（CG3 十五项，每项有去向）
 
 | # | 缺口 | 去向 |
 |---|------|------|
-| G01 | 空 TOML | gate 行 TC-EDGE-001；lpr 待补（C2 名单候选） |
-| G02 | 仅表头无键 | gate 行 TC-EDGE-002；lpr 待补 |
-| G03 | 超长 key 路径 | gate 行 TC-EDGE-003；lpr 待补 |
-| G04 | unicode 值 | gate 行 TC-EDGE-004；lpr 待补 |
-| G05 | 目录路径 | gate 行 TC-EDGE-006（C3 明确错误）；lpr 待补一例 `EConfigError` |
-| G06 | 重复 Watch | gate 行 TC-EDGE-007（C10 幂等冻结）；lpr 待补 |
-| G07 | 回调抛错隔离 | gate 行 TC-ERR-004（C9 记因不回滚）；lpr 待补 |
+| G01 | 空 TOML | gate 行 TC-EDGE-001；`TestEmptyToml` 绿（已兑现） |
+| G02 | 仅表头无键 | gate 行 TC-EDGE-002；`TestHeaderOnlyToml` 绿（已兑现） |
+| G03 | 超长 key 路径 | gate 行 TC-EDGE-003；`TestLongKey` 绿（已兑现） |
+| G04 | unicode 值 | gate 行 TC-EDGE-004；`TestUnicodeValue` 绿（已兑现） |
+| G05 | 目录路径 | gate 行 TC-EDGE-006（C3 明确错误）；`TestLoadErrors` 目录分支绿（已兑现） |
+| G06 | 重复 Watch | gate 行 TC-EDGE-007（C10 幂等冻结）；`TestRepeatWatch` 绿（已兑现） |
+| G07 | 回调抛错隔离 | gate 行 TC-ERR-004（C9 记因不回滚）；`TestCallbackThrowsKeepsNew` 绿（已兑现） |
 | G08 | 非阻塞 | gate 行 TC-INV-003；真多线程/时限门测书面 defer（CONTRACT §9，C5/C14） |
-| G09 | Getter 无副作用（双读一致） | gate 行 TC-EDGE-008 / TC-INV-004；lpr 待补 |
+| G09 | Getter 无副作用（双读一致） | gate 行 TC-EDGE-008 / TC-INV-004；`TestGetDoubleRead` 绿（已兑现） |
 | G10 | DEP-001 无工具执行 | gate 行 TC-DEP-001；静态审查 + `check-modules` 引用 |
 | G11 | DEP-002 无 LLM HTTP | gate 行 TC-DEP-002；静态审查（无 `uses http`） |
 | G12 | DEP-003 依赖朝内 | gate 行 TC-DEP-003；`check-modules` 门禁引用 |
 | G13 | DEP-004 密钥不写工作区 | gate 行 TC-DEP-004；写路径审查 |
-| G14 | COMPILE-003/004 + `GetFloat`/`Origins` | gate 行 TC-COMPILE-003…004 / TC-FUNC-006…007；`GetFloat` lpr 待补，`Origins` 空 env 候选注 CONTRACT §10 |
-| G15 | DOMAIN 部分键 + `Pattern`/`cvFloat`/`cvStrArray`/env + EDGE-005 真抖动 | gate 行 TC-DOMAIN-002 / TC-SCHEMA-009…011 / TC-S5-* / TC-EDGE-005；`Pattern`/浮点/数组变体与真抖动（21 次收敛）lpr 待补，C10/C9/C7/C3 冻结项留钩子 |
+| G14 | COMPILE-003/004 + `GetFloat`/`Origins` | gate 行 TC-COMPILE-003…004 / TC-FUNC-006…007；`TestGetFloatOkAndBad` + `TestOriginsEmptyEnv` 绿（已兑现） |
+| G15 | DOMAIN 部分键 + `Pattern`/浮点/数组/env + EDGE-005 真抖动 | 前三者 `TestPatternOkAndBad`/`TestFloatBounds`/`TestStrArrayEmptyVsMissing`/S5 四例绿（已兑现）；EDGE-005 真抖动待 D2（G05 同） |
 
-> lpr 现状 32 注册项覆盖：S1 加载/错误/热重载/坏重载保旧、S2 分层三例 + 监听保底 + 坏底保旧、S3 发现、S4
-> 类型/越界/枚举/必填/可选/strict/缺省、S5 四例、S6 两例、K5 八例。G01–G09/G14–G15 中标「lpr 待补」者为 gate 先行、
-> 实现随后，不视为已绿。
+> lpr 现状 62 注册项覆盖：60 项 + D5/D8（`TestFlatMergeAliasVerStrip/TestBadTomlErrorRedacted`）。G01–G15 去向全兑现。
 
 ---
 

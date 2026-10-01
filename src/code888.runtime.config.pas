@@ -74,9 +74,11 @@ begin
     未知值 fail-closed 走 off 还是拒绝由 cli schema 守——此处未知→workspace
     保守？不：未知一律 off（不包装最保守为 none；见 ParseSandboxMode 旧语义）。
     bwrap 布尔兼容：'bwrap'=workspace（旧档位），其余走 profile 解析。 }
-  if ACfg.GetStr('tools.sandbox', 'none') = 'bwrap' then
+  { D4 安全门双视图：隔离档位判定走无 env 视图（文件层为准），env 仍经
+    allowlist 进合并视图供展示；未知值 fail-closed 走 off 不变。 }
+  if ACfg.GetStrWithoutEnv('tools.sandbox', 'none') = 'bwrap' then
     AEnv.SetSandboxProfile(sbpWorkspace)
-  else if not TryParseSandboxProfile(ACfg.GetStr('tools.sandbox', 'none'),
+  else if not TryParseSandboxProfile(ACfg.GetStrWithoutEnv('tools.sandbox', 'none'),
     SandboxProfileTmp) then
     AEnv.SetSandboxProfile(sbpOff)
   else

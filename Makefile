@@ -178,7 +178,7 @@ test-hooks: dirs check-core
 
 # M9 config 门测
 test-config: dirs check-core
-	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_config $(TEST_DIR)/../config/test_config.lpr
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_config tests/config/test_config.lpr
 	$(BIN_DIR)/test_config
 
 test-tui: dirs check-core

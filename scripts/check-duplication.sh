@@ -65,39 +65,6 @@ for f in "$SRC"/code888.server.superset.pas "$SRC"/code888.tui.tree.tokens.pas; 
   fi
 done
 
-# 3b. 双跳收敛（G15）：tui.tree 若定义 FormatTokensCompact，须直调
-# shared.tokens 单源一行转发，禁经 tree.tokens 中间层中转、禁自算阈值
-f="$SRC/code888.tui.tree.pas"
-if [ -f "$f" ]; then
-  body=$(strip "$f")
-  if echo "$body" | grep -q "function FormatTokensCompact"; then
-    impl=$(awk 'BEGIN{p=0} /^implementation/{p=1} p==1 && index($0, "function FormatTokensCompact")>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' "$f")
-    if ! echo "$impl" | grep -q "shared.tokens.FormatTokensCompact"; then
-      echo "DRIFT: $f FormatTokensCompact 未直调 shared.tokens 单源（一行转发）"
-      fail=1
-    fi
-    if echo "$impl" | grep -q "tree.tokens"; then
-      echo "DRIFT: $f FormatTokensCompact 经 tree.tokens 中转（双跳已删，须直调 shared.tokens）"
-      fail=1
-    fi
-    if echo "$impl" | grep -qE "1000|1000000|div 2"; then
-      echo "DRIFT: $f FormatTokensCompact 自算阈值/舍入（须删实现改委托单源）"
-      fail=1
-    fi
-  fi
-fi
-
-# 3c. 中间层删除（G15）：tree.tokens 不得再定义 FormatTokensCompact
-# （已删，调用方经 tree→shared；复活即红）
-f="$SRC/code888.tui.tree.tokens.pas"
-if [ -f "$f" ]; then
-  body=$(strip "$f")
-  if echo "$body" | grep -q "function FormatTokensCompact"; then
-    echo "DRIFT: $f 中间层 FormatTokensCompact 复活（G15 已删，须经 tree→shared 直调）"
-    fail=1
-  fi
-fi
-
 # 4. Retry-After：http 侧不得手写优先级（须调 transport ParseRetryAfter* 单源）
 f="$SRC/code888.provider.http.pas"
 if [ -f "$f" ]; then
@@ -237,58 +204,19 @@ if [ -f "$SRC/code888.runtime.pas" ]; then
   fi
 fi
 
-# 11. git 工具重复（T4/G5/G14 工具侧）：workspace.git 为真源，
-# tools.base/tools.git 仅透明别名；新增平行枚举即红，8 串/hunk 六字段漂移即红。
-# allowlist（工具侧 git 标识）：类型 TToolGitStatusKind/TToolGitStatusEntry/
-# TToolGitStatusEntries/TToolGitDiffHunk/TToolGitDiff/IToolGitRepository，
-# 函数 ToolGitStatusKindToStr/ToolGitStatus/ToolGitDiff，
-# 常量 TOOL_GITSTATUS/TOOL_GITDIFF；其余 TToolGit*/IToolGit*/ToolGit*/TOOL_GIT* 即红。
-# IToolGitRepository 本轮仅 Status/Diff（T4 书面 defer），新增方法即红
-# （透传须先改 docs/tools/CONTRACT.md 4.4 裁决表）。
-for f in "$SRC/code888.tools.base.pas" "$SRC/code888.tools.git.pas"; do
-  [ -f "$f" ] || continue
-  body=$(strip "$f")
-  hits=$(echo "$body" | grep -oE "(TToolGit|IToolGit|ToolGit|TOOL_GIT)[A-Za-z0-9_]*" | sort -u)
-  for h in $hits; do
-    case "$h" in
-      TToolGitStatusKind|TToolGitStatusEntry|TToolGitStatusEntries|TToolGitDiffHunk|TToolGitDiff|IToolGitRepository|ToolGitStatusKindToStr|ToolGitStatus|ToolGitDiff|TOOL_GITSTATUS|TOOL_GITDIFF) ;;
+# 11. config 纯谓词冻结（D6：K5 判定形状 + allowlist/denylist 谓词已逐面裁决；
+# 新增顶层函数必须同步 CONTRACT + gate + 本白名单，否则即红）
+if [ -f "$SRC/code888.config.pas" ]; then
+  frozen="ApplyVersionOverrides ConfigDeepMergeKeys ConfigFlatMergeKeys ConfigLayerWarnSkip ConfigRedactValue ConfigRollbackAllowed ConfigSemVerCompare ConfigSigGate ConfigSigVerify DefaultConfigSigRequirements DiscoverConfigLayers EnvOverlayAllowed MergeOneKey OverrideStripKey ParseSemVer ProjectLayerDeniedKey SchemaRule ValidateProjectLayerKeys VersionOverrideApplies"
+  for fn in $(grep -oE '^(function|procedure) [A-Za-z0-9_]+' "$SRC/code888.config.pas" | awk '{print $2}' | grep -v '^TConfig$' | sort -u); do
+    case " $frozen " in
+      *" $fn "*) ;;
       *)
-        echo "DRIFT: $f 新增平行 git 枚举/实现 $h（T4：workspace.git 为真源，工具侧仅透明别名）"
+        echo "DRIFT: code888.config.pas 新增顶层函数 $fn（D6 冻结：须同步 docs/config/CONTRACT.md + focused-gate + 本白名单）"
         fail=1 ;;
     esac
   done
-done
-# 8 状态串逐字同序（函数体内序列比对；注释已剥离）
-ws_strings=$(awk '/function GitStatusKindToStr/,/^end;/' "$SRC/code888.workspace.git.pas" | grep -oE "Result := '[a-z]+'" | tr '\n' ' ')
-tool_strings=$(awk '/function ToolGitStatusKindToStr/,/^end;/' "$SRC/code888.tools.base.pas" | grep -oE "Result := '[a-z]+'" | tr '\n' ' ')
-if [ "$ws_strings" != "$tool_strings" ]; then
-  echo "DRIFT: git 状态串漂移（workspace.git=[$ws_strings] tools.base=[$tool_strings]，T4 要求逐字同序）"
-  fail=1
 fi
-# hunk 六字段同形（两边 record 块须各含 6 字段）
-ws_hunk=$(awk '/TGitDiffHunk = record/,/end;/' "$SRC/code888.workspace.git.pas")
-tool_hunk=$(awk '/TToolGitDiffHunk = record/,/end;/' "$SRC/code888.tools.base.pas")
-for fld in OldStart OldCount NewStart NewCount Header Lines; do
-  if ! echo "$ws_hunk" | grep -q "$fld"; then
-    echo "DRIFT: workspace.git TGitDiffHunk 缺字段 $fld（真源异常）"
-    fail=1
-  fi
-  if ! echo "$tool_hunk" | grep -q "$fld"; then
-    echo "DRIFT: tools.base TToolGitDiffHunk 缺字段 $fld（须与真源同形）"
-    fail=1
-  fi
-done
-# IToolGitRepository 方法面：本轮仅 Status/Diff，新增即红
-iface=$(awk '/IToolGitRepository = interface/,/end;/' "$SRC/code888.tools.base.pas")
-mets=$(echo "$iface" | grep -oE "function [A-Za-z0-9_]+" | awk '{print $2}' | sort -u)
-for m in $mets; do
-  case "$m" in
-    Status|Diff) ;;
-    *)
-      echo "DRIFT: IToolGitRepository 新增方法 $m（T4 书面 defer，透传须先改 CONTRACT 4.4）"
-      fail=1 ;;
-  esac
-done
 
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"

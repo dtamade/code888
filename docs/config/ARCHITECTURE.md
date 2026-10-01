@@ -55,7 +55,7 @@
 | 隔离 | 按模块前缀划分配置域 |
 | 桥接 core | 封装 `nextpas.core.config(.watcher)`，不复制通用解析器 |
 | 分层栈 | 与 README §2.0 一致：形态 A 显式独占 / 形态 B `[用户,项目]` + env 顶；profile/defaults 后移（C3） |
-| 来源溯源 | `GetOrigin(key)` 报生效层（'env'/层路径/'default'）+ `Origins` 层清单（现状恒前置 'env'，空 env 去留见 CONTRACT §11，C11） |
+| 来源溯源 | `GetOrigin(key)` 报生效层（'env'/层路径/'default'）+ `Origins` 层清单（空 env 不含 'env'，只返文件层，见 CONTRACT §10，C11） |
 
 **禁止列表**：
 
@@ -66,6 +66,7 @@
 | 热重载改值不回调 | 违反 CONTRACT 不变量 #2 |
 | 在 config 内执行工具 / 调 LLM / chdir / git | 跨平面、跨模块 |
 | 跨模块平铺键名 | 破坏命名空间隔离 |
+| 项目层设信任/隔离/路由键 | 低信任层（版本库可提交）不可碰凭据/出口/身份（D4 denylist 六键） |
 | 直接暴露并鼓励调用方改解析树 | 绕过强类型 Getter 契约 |
 | 密钥业务落盘到工作区 | 密钥生命周期由配置注入，provider 不存储 |
 
@@ -84,9 +85,10 @@ type TConfig = class
   function GetStrArray(const AKey: string): TStringArray;
   function ToJson: string;
   procedure Watch(const AOnChange: TConfigChangeEvent);
+  procedure Unwatch;
   function CheckReload: Boolean;
   function GetOrigin(const AKey: string): string;
-  function Origins: TStringArray;
+  function Origins: TStringArray; // 空 env 不含 'env'（C11）
 end;
 
 type TConfigChangeEvent = procedure(ASender: TObject);
