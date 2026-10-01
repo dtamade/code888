@@ -19,6 +19,8 @@ uses
   nextpas.core.test,
   nextpas.core.tui.base,
   nextpas.core.text.conv,
+  nextpas.core.tui.widget.file_tree,
+  code888.tui.filepane,
   code888.tui.layout,
   code888.tui.scrollback.layout;
 
@@ -473,6 +475,91 @@ begin
   CheckEqual(Int64(0), Int64(VC), 'zero total returns empty');
 end;
 
+{ FM-F file-flatten-window：拍平只算可视（与 ScrollbackClipRange 同语义） +
+  根指纹命中即零重排 }
+procedure TestFileFlattenWindow;
+var
+  VF, VC: Integer;
+  SF, SC: Integer;
+  F0, F1: QWord;
+begin
+  TuiFileFlattenVisible(100, 20, 10, VF, VC);
+  ScrollbackClipRange(100, 10, 20, SF, SC);
+  CheckEqual(Int64(SF), Int64(VF), 'first matches cliprange');
+  CheckEqual(Int64(SC), Int64(VC), 'count matches cliprange');
+
+  TuiFileFlattenVisible(100, 90, 20, VF, VC);
+  CheckEqual(Int64(90), Int64(VF), 'tail clamped first');
+  CheckEqual(Int64(10), Int64(VC), 'tail clamped count');
+  TuiFileFlattenVisible(100, 100, 20, VF, VC);
+  CheckEqual(Int64(0), Int64(VC), 'first==total empty');
+  TuiFileFlattenVisible(100, -5, 20, VF, VC);
+  CheckEqual(Int64(0), Int64(VF), 'negative top clamped');
+  CheckEqual(Int64(15), Int64(VC), 'negative top partial');
+  TuiFileFlattenVisible(100, 10, 0, VF, VC);
+  CheckEqual(Int64(0), Int64(VC), 'zero viewport empty');
+  TuiFileFlattenVisible(100, 10, -3, VF, VC);
+  CheckEqual(Int64(0), Int64(VC), 'negative viewport empty');
+  TuiFileFlattenVisible(0, 20, 0, VF, VC);
+  CheckEqual(Int64(0), Int64(VC), 'zero total empty');
+  TuiFileFlattenVisible(100000, 99995, 32, VF, VC);
+  CheckEqual(Int64(99995), Int64(VF), '10k tail first');
+  CheckEqual(Int64(5), Int64(VC), '10k tail count');
+
+  F0 := FileRootFingerprint(12345, [0, 1, 2]);
+  F1 := FileRootFingerprint(12345, [0, 1, 2]);
+  CheckTrue(F0 = F1, 'same root+expanded same fingerprint');
+  CheckTrue(FileRootFingerprint(12346, [0, 1, 2]) <> F0, 'mtime differs');
+  CheckTrue(FileRootFingerprint(12345, [0, 1]) <> F0, 'expanded differs');
+end;
+
+{ FM-B filetree-state-assemble：模型行 → core 状态（条目直挂深度 0，
+  目录在前 + 尾 '/' + 当前 ' ●' + 空名 ' ?'，折叠旗进节点，
+  越界钳界，空表零节点） }
+procedure TestFileTreeStateAssemble;
+var
+  Names: array of string;
+  IsDir: array of Boolean;
+  Collapsed: array of string;
+  EmptyCollapsed: array of string;
+  St: TFileTreeState;
+begin
+  SetLength(Names, 3);
+  Names[0] := 'b.pas';
+  Names[1] := 'src';
+  Names[2] := 'a.pas';
+  SetLength(IsDir, 3);
+  IsDir[0] := False;
+  IsDir[1] := True;
+  IsDir[2] := False;
+  SetLength(Collapsed, 1);
+  Collapsed[0] := 'src';
+  FilePaneFileTreeState('proj', Names, IsDir, Collapsed, 1, St);
+  CheckTrue(System.Length(St.Nodes) = 3, 'three nodes no root');
+  CheckTrue(St.Nodes[0].IsDir, 'dirs first');
+  CheckTrue(Pos('src/', string(St.Nodes[0].Name)) > 0, 'dir tail slash');
+  CheckFalse(St.Nodes[0].Expanded, 'collapsed flag lands');
+  CheckTrue(Pos('●', string(St.Nodes[0].Name)) > 0, 'selected dot');
+  CheckTrue(St.Selected = 0, 'sel follows meta index');
+
+  FilePaneFileTreeState('proj', Names, IsDir, Collapsed, 99, St);
+  CheckTrue(St.Selected = 1, 'oob clamps to meta tail sorted pos');
+  FilePaneFileTreeState('proj', Names, IsDir, EmptyCollapsed, -1, St);
+  CheckTrue(St.Selected = 2, 'neg clamps to meta head sorted tail');
+
+  SetLength(Names, 1);
+  Names[0] := '';
+  SetLength(IsDir, 1);
+  IsDir[0] := False;
+  FilePaneFileTreeState('proj', Names, IsDir, EmptyCollapsed, 0, St);
+  CheckTrue(Pos('?', string(St.Nodes[0].Name)) > 0, 'empty name failed row');
+
+  Names := nil;
+  IsDir := nil;
+  FilePaneFileTreeState('proj', Names, IsDir, EmptyCollapsed, 0, St);
+  CheckTrue(System.Length(St.Nodes) = 0, 'empty table zero nodes');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui layout (M13 S9)');
   T.Test('breakpoint matrix (M13 S9)', @TestMatrix);
@@ -486,6 +573,8 @@ begin
   T.Test('representative invariants (T12 O1)', @TestRepresentativeInvariants);
   T.Test('scrollback desired height O(1) (U5)', @TestScrollbackDesiredHeight);
   T.Test('scrollback clip range (U5)', @TestScrollbackClipRange);
+  T.Test('file-flatten-window (FM-F)', @TestFileFlattenWindow);
+  T.Test('filetree-state-assemble (FM-B)', @TestFileTreeStateAssemble);
 
   if not T.Run then
     Halt(1);

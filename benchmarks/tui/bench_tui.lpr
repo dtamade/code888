@@ -40,7 +40,9 @@ uses
   code888.tui.complete,
   code888.tui.slash,
   code888.tui.tree,
-  code888.tui.session.export;
+  code888.tui.session.export,
+  code888.tui.filepane,
+  code888.tui.session.picker;
 
 var
   GPrev, GCurr: TBuffer;
@@ -72,6 +74,9 @@ var
   GExportModel: TScrollbackModel;
   GExportTree: TResponseTree;
   GExportRoot: Integer;
+  GFlatTop: Integer;
+  GFlatFiles: array of string;
+  GFilterFiles: array of string;
 
 const
   BW = 120;
@@ -444,6 +449,58 @@ begin
   ACtx.SetBytes(10000 * 48);
 end;
 
+{ 可视窗拍平：10k 行滑窗 32 行（Top 每轮推进回绕；纯整数交集零分配） }
+procedure BenchFileFlatten10k(const ACtx: IBenchContext);
+var
+  I, VFirst, VCount: Integer;
+begin
+  { 数据集建一次：每轮只测拍平本身，否则 10k 串分配淹没测量 }
+  if System.Length(GFlatFiles) = 0 then
+  begin
+    SetLength(GFlatFiles, 10000);
+    for I := 0 to 9999 do
+    begin
+      case I mod 4 of
+        0: GFlatFiles[I] := 'document_' + IntToStr(I) + '.md';
+        1: GFlatFiles[I] := 'dockerfile.' + IntToStr(I);
+        2: GFlatFiles[I] := 'src/module_' + IntToStr(I) + '.pas';
+        else GFlatFiles[I] := 'random_file_' + IntToStr(I) + '.txt';
+      end;
+    end;
+    GFlatTop := 0;
+  end;
+  TuiFileFlattenVisible(10000, GFlatTop, 32, VFirst, VCount);
+  BenchBlackBoxInt64(VFirst + VCount);
+  GFlatTop := GFlatTop + 32;
+  if GFlatTop >= 10000 then
+    GFlatTop := 0;
+  ACtx.SetBytes(32 * 100);
+end;
+
+{ 文件名过滤：10k 小写文件名 × filter 'doc'（真路双遍扫描；数据集建一次） }
+procedure BenchFileFilter10k(const ACtx: IBenchContext);
+var
+  LIdx: TSessionPickerIndexArray;
+  I: Integer;
+begin
+  { 数据集建一次：每轮只测过滤本身，否则 10k 串分配淹没测量 }
+  if System.Length(GFilterFiles) = 0 then
+  begin
+    SetLength(GFilterFiles, 10000);
+    for I := 0 to 9999 do
+    begin
+      case I mod 4 of
+        0: GFilterFiles[I] := 'document_' + IntToStr(I) + '.md';
+        1: GFilterFiles[I] := 'dockerfile.' + IntToStr(I);
+        2: GFilterFiles[I] := 'src/module_' + IntToStr(I) + '.pas';
+        else GFilterFiles[I] := 'random_file_' + IntToStr(I) + '.txt';
+      end;
+    end;
+  end;
+  LIdx := TuiFilePickerFilteredIndices(GFilterFiles, 'doc');
+  BenchBlackBoxInt64(System.Length(LIdx));
+end;
+
 { 采样窗口（ms）：BENCH_MIN_MS 环境覆盖（Makefile/scripts 文档化旋钮；
   缺省/非法 → 100ms 旧行为）。长窗口降负载抖动与量化噪声。 }
 function BenchMinDuration: TDuration;
@@ -681,7 +738,9 @@ begin
       .Add('tui.Complete.path-filter-2k', @BenchCompletePathFilter)
       .Add('tui.Delta.append-10k', @BenchDeltaAppend10k)
       .Add('tui.Render.viewport-200r', @BenchRenderViewport200R)
-      .Add('tui.SessionExport.markdown-10k', @BenchSessionExport10k);
+      .Add('tui.SessionExport.markdown-10k', @BenchSessionExport10k)
+      .Add('tui.File.flatten-10k', @BenchFileFlatten10k)
+      .Add('tui.File.filter-10k', @BenchFileFilter10k);
     GResults := GSuite.Run;
     RunT18bGates;
     GResults := nil;

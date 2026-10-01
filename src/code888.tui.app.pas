@@ -316,6 +316,8 @@ function TuiMsgTreeToggleProject(const AKey: string): TTuiMsg; inline;
 function TuiMsgTreeSelAt(AIndex: Int64): TTuiMsg; inline;
 { SESSION-TREE 搜索：设过滤串（Text 载荷；空串 = 清空）}
 function TuiMsgTreeFilterSet(const AFilter: string): TTuiMsg; inline;
+function TuiMsgFilePaneNext: TTuiMsg; inline;
+function TuiMsgFilePanePrev: TTuiMsg; inline;
 function TuiMsgTypeChar(const ACh: string): TTuiMsg; inline;
 function TuiMsgSlashTab(const AName: string): TTuiMsg; inline;
 function TuiMsgSlashCommand(const ACmd: string): TTuiMsg; inline;
@@ -645,6 +647,18 @@ begin
   Result := Default(TTuiMsg);
   Result.Action := taTreeFilterSet;
   Result.Text := AFilter;
+end;
+
+function TuiMsgFilePaneNext: TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taFilePaneNext;
+end;
+
+function TuiMsgFilePanePrev: TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taFilePanePrev;
 end;
 
 function TuiMsgTypeChar(const ACh: string): TTuiMsg;
@@ -1139,6 +1153,9 @@ begin
       end;
     taTogglePanels:
       AState.PanelsVisible := not AState.PanelsVisible;
+    taFilePaneNext, taFilePanePrev:
+      { FM-A：页签切换落会话文件窗控制器（reducer 不持页签态；
+        会话侧 ApplyMsg 转调，与左树 NavKeyOp 同构）。 } ;
     taToggleFold:
       if LArg >= 0 then
       begin

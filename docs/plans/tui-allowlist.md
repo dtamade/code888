@@ -77,3 +77,4 @@
    `docs/plans/layer-mapping.md` §8 基线差 `≤20%`（TUI 热路径零改，脚本仅增 `case` 分支）。
 
 - `feature` 增补：`code888.tui.settings`（U4 设置注册表，feature 域纯单元，供 view/modal 消费）
+- `feature` 增补：`code888.tui.filepane`（FM 文件面薄适配，feature 域纯单元：模型 + 装配，零通用树库；供 session.frame/panel 消费，渲染经 core `widget.file_tree`）
