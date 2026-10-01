@@ -267,6 +267,11 @@ const
   // 改值先改 pin，见 version CONTRACT §5）
   CODE888_TUI_QUANT_ROLLOUT = 0;
   CODE888_TUI_QUANT_THROUGHPUT_MAX_US = 2000;
+  // FM-G/FM-F 文件预览与拍平配额（复用单源：filepane 文本预览封顶 +
+  // 可视窗拍平上限共用；改值先改 pin，见 version CONTRACT §5）
+  CODE888_TUI_FILE_PREVIEW_MAX_ROWS = 32;
+  CODE888_TUI_FILE_PREVIEW_MAX_BYTES = 32768;
+  CODE888_TUI_FILE_FLATTEN_MAX = 100000;
 
 function Code888VersionLine: string;
 

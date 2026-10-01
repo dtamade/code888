@@ -281,14 +281,26 @@ function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string; out 
 function RenameSession(const AHome, AWorkspaceKey, ASessionId, ANewTitle: string): Boolean;
 function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer;
 function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string; ALoaded: Integer): Boolean;
+{ W1 torn-tail 半行判定与配平检查（纯谓词，无 IO；实现见 IsBlankEventLine 附近） }
+function IsTornTailLine(const S: string): Boolean;
+function BalancedBracesLine(const S: string): Boolean;
+{ W1 窗/全量口径：EventCount/GetEvent 为内存窗口（最新 2000），
+  SnapshotOf.EventCount/meta.event_count/FEventTotal/NextId 为 WAL 全量。
+  DiskHasMoreEvents 的 ALoaded 必须传全量口径（SnapshotOf.EventCount/meta.event_count/
+  FEventTotal/WAL 行数），禁传 EventCount 窗口值（截窗会话会误判历史不完整而反复
+  reload）。Server 跨连接 reload 判定传 SnapshotOf.EventCount 全量。 }
 { K6 耐久纯规则（无 IO/无锁/无时钟；TSession.FlushAndAck 仅委托） }
 function AckNeedsSync(AMode: TAckMode): Boolean; inline;
 function BarrierNeedsSync(APendingLines: Integer; AMetaDirty, AForceSync: Boolean): Boolean; inline;
 function AckQuery(AMode: TAckMode; APendingLines: Integer; AMetaDirty, AForceSync: Boolean): Boolean; inline;
 { 目录 OwnerOnly 纯检查（mode 位 → bool；执行侧权限仍经既有 MkdirAll/落盘） }
 function IsOwnerOnlyMode(AModeBits: LongWord): Boolean; inline;
-{ Fork 许可表（23 稳定 EK_* 许可；未知 kind 不默许；复制路径本刀不动） }
+{ Fork 许可谓词（单源委托 pure→phase 相位映射；未知 kind 不默许；复制路径不动） }
 function IsForkAdmittedKind(const AKind: string): Boolean; inline;
+{ W2 会话非空谓词单源（picker/左树同口径：空会话无恢复价值；MessageCount 为内存窗口径） }
+function SessionMetaHasMessages(const M: TSessionMeta): Boolean; inline;
+{ W3 S6 删文件单源（空 path 即 False；缺失亦 True；删败 False；异常 False） }
+function DropFileIfExists(const APath: string): Boolean;
 
 implementation
 
@@ -330,6 +342,50 @@ begin
   Result := TStringView.FromStr(S).Trim.IsEmpty;
 end;
 
+{ 花括号配平检查（字符串/转义感知；纯谓词，无 IO） }
+function BalancedBracesLine(const S: string): Boolean;
+var
+  I: Integer;
+  Depth: Integer;
+  InStr, Esc: Boolean;
+  C: Char;
+begin
+  Depth := 0;
+  InStr := False;
+  Esc := False;
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if InStr then
+    begin
+      if Esc then
+        Esc := False
+      else if C = '\' then
+        Esc := True
+      else if C = '"' then
+        InStr := False;
+      Continue;
+    end;
+    if C = '"' then
+      InStr := True
+    else if C = '{' then
+      Inc(Depth)
+    else if C = '}' then
+    begin
+      Dec(Depth);
+      if Depth < 0 then
+        Exit(False);
+    end;
+  end;
+  Result := (Depth = 0) and not InStr;
+end;
+
+function IsTornTailLine(const S: string): Boolean;
+begin
+  Result := (Length(S) > 0) and (S[1] = '{') and not IsBlankEventLine(S) and
+    not BalancedBracesLine(S);
+end;
+
 { K6 耐久纯规则薄转发（实现单源 pure） }
 function AckNeedsSync(AMode: TAckMode): Boolean; inline;
 begin
@@ -356,6 +412,28 @@ end;
 function IsForkAdmittedKind(const AKind: string): Boolean; inline;
 begin
   Result := code888.session.pure.IsForkAdmittedKind(AKind);
+end;
+
+function SessionMetaHasMessages(const M: TSessionMeta): Boolean; inline;
+begin
+  Result := M.MessageCount > 0;
+end;
+
+function DropFileIfExists(const APath: string): Boolean;
+begin
+  Result := False;
+  if APath = '' then
+    Exit;
+  try
+    if not FileExists(APath) then
+      Exit(True);
+    if not DeleteFile(APath) then
+      Exit(False);
+  except
+    on E: Exception do
+      Exit(False);
+  end;
+  Result := True;
 end;
 
 constructor ESessionOpFailed.CreateEx(const AMsg, ARecovery: string);
@@ -508,7 +586,10 @@ begin
   EnsurePersistDir;
 end;
 
-{ P0 锁外落盘：WAL 行装配纯函数（锁外调用，无 IO；EventToJSON+换行） }
+{ P0 锁外落盘：WAL 行装配纯函数（锁外调用，无 IO；EventToJSON+换行）
+  耐久二分（锚 grok NotCommitted/Committed）：短写/IO 异常在 Sync 前发生即
+  NotCommitted（整批回队可重试，未达盘）；Sync 成功后 meta 写失败即 Committed
+  （事件已达盘不回队，仅标脏下次补 meta） }
 function TSession.AssembleWALLine(const Ev: TEvent): string;
 begin
   Result := EventToJSON(Ev) + #10;
@@ -1640,6 +1721,8 @@ var
   RD: IFile;
   P: string;
   WasShrunk: Boolean;
+  EndsNewline: Boolean;
+  LastB: Byte;
 begin
   Result := 0;
   if (not FPersist) or (FPersistDir = '') then
@@ -1647,9 +1730,20 @@ begin
   P := EventsPath;
   if not Exists(P) then
     Exit;
+  EndsNewline := True;
   RD := Open(P, [fmRead]);
   try
     Sz := RD.Size;
+    if Sz > 0 then
+    begin
+      LastB := 0;
+      try
+        if RD.ReadAt(LastB, 1, Sz - 1) = 1 then
+          EndsNewline := (LastB = 10);
+      except
+        EndsNewline := True;
+      end;
+    end;
   finally
     RD := nil;
   end;
@@ -1681,6 +1775,11 @@ begin
       LineNo := I + 1;
       if IsBlankEventLine(Lines[I]) then
         Continue;
+      (* W1 torn-tail 愈合：尾行截断形且文件不以换行结尾（真半写）即丢尾自愈，
+        仅加载前缀；以换行结尾的完整坏行与中段坏行仍 Corrupt fail-closed *)
+      if (I = High(Lines)) and (not EndsNewline) and IsTornTailLine(Lines[I]) and
+        not TryEventFromJSON(Lines[I], Ev, Err) then
+        Break;
       if not TryEventFromJSON(Lines[I], Ev, Err) then
         raise ESessionCorrupt.CreateAtLine(
           'SessionCorrupt: bad event JSON: ' + Err, LineNo);
@@ -1723,6 +1822,10 @@ var
   Lines: TStringArray;
   UseDisk: Boolean;
   P: string;
+  EndsNewline: Boolean;
+  RF: IFile;
+  RSz: Int64;
+  RLast: Byte;
 
   procedure ApplyEv(const AEv: TEvent);
   begin
@@ -1774,6 +1877,7 @@ begin
     非持久或无文件回退内存窗口 }
   UseDisk := False;
   Lines := nil;
+  EndsNewline := True;
   if FPersist and (FPersistDir <> '') then
   begin
     P := PathJoin2(FPersistDir, 'events.jsonl');
@@ -1782,6 +1886,22 @@ begin
       begin
         Lines := ReadFileLines(P);
         UseDisk := True;
+        try
+          RF := Open(P, [fmRead]);
+          try
+            RSz := RF.Size;
+            if RSz > 0 then
+            begin
+              RLast := 0;
+              if RF.ReadAt(RLast, 1, RSz - 1) = 1 then
+                EndsNewline := (RLast = 10);
+            end;
+          finally
+            RF := nil;
+          end;
+        except
+          EndsNewline := True;
+        end;
       end;
     except
       on E: ESessionOpFailed do
@@ -1804,6 +1924,12 @@ begin
   begin
     for I := 0 to High(Lines) do
     begin
+      (* W1 torn-tail 愈合（锚 grok）：尾行截断形且文件不以换行结尾（真半写）
+        即丢尾自愈，仅加载前缀；以换行结尾的完整坏行与中段坏行仍 Corrupt fail-closed。
+        TryEventFromJSON 无副作用（out 参数先清零，失败不留残值），预检安全。 *)
+      if (I = High(Lines)) and (not EndsNewline) and IsTornTailLine(Lines[I]) and
+        not TryEventFromJSON(Lines[I], Ev, Err) then
+        Break;
       if IsBlankEventLine(Lines[I]) then
         Continue;
       LineNo := I + 1;
@@ -2224,6 +2350,9 @@ begin
         Continue;
       if not TryEventFromJSON(Lines[I], Ev, Err) then
         raise ESessionCorrupt.CreateAtLine('SessionCorrupt: bad event JSON: ' + Err, I + 1);
+      { W5 白名单断言：非许可 kind 不默许携带（复制路径不动，行为收紧为显式失败） }
+      if not IsForkAdmittedKind(Ev.Kind) then
+        raise ESessionOpFailed.Create('SessionOpFailed: fork rejects kind ' + Ev.Kind);
       if Ev.Kind = EK_MESSAGE_APPENDED then
       begin
         Doc := JsonParse(string(Ev.Payload));

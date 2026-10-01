@@ -161,7 +161,12 @@ $CODE888_HOME/sessions/<workspace-key>/<session-id>/
 ### 6.3 持久化 API 边界（已实现）
 
 ```pascal
-procedure AppendEvent(...);           // 锁内零IO仅内存入队+WAL行装配，锁外 FlushPendingOutside 批量刷盘
+// TSession 方法（code888.session.core.pas:205-242；历史文档曾误写成自由过程）
+procedure TSession.AppendEvent(const Ev: TEvent);   // 锁内零IO仅内存入队+WAL行装配，锁外 FlushPendingOutside 批量刷盘
+procedure TSession.RecordMessage(const Msg: TMessage; const ASource: string); // 原子：消息轨 + message_appended
+procedure TSession.SaveMeta;                       // meta.json 经 core.json 编解码
+function  TSession.SnapshotOf(const StateName: string): TSessionSnapshot;  // 深拷贝
+// 自由函数（Load/List/Fork 等）
 function  LoadSession(home, workspaceKey, sessionId): TSession;
 function  LoadSessionById(home, sessionId): TSession;  // 跨 workspace 扫描（CLI -r）
 function  ListSessions(home, workspaceKey): TSessionMetaArray; // updated_at 降序
@@ -172,9 +177,6 @@ function  ForkSession(home, sourceId, beforeMessageId): TSession; // 刀 18：�
 function  NewSessionId: string;       // s-YYYYMMDDTHHMMSS-<tick>
 function  ListSessionsRecent(home, workspaceKey, limit): TSessionMetaArray;
 function  TryPeekSessionMeta(...): Boolean; // 只读 meta，不重放 events
-procedure RecordMessage(msg; source); // 原子：消息轨 + message_appended
-procedure SaveMeta(...);              // meta.json 经 core.json 编解码
-function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 ```
 
 - **Append-only 经 `FlushPendingOutside` 锁外批量刷盘**：`AppendEvent` 锁内仅序号分配+`AssembleWALLine`+内存入队+`FPendingLines`入队+`FMetaDirty`（零IO）；锁外 steal→单次批量 Write→按 `EventSyncBatch` 攒批 Sync（`FlushPersist`/`DisablePersist`/`Terminate`/meta 路径强制 Sync，对标 grok durable append）；失败整批回队下次重试，一律转 `ESessionOpFailed`+recovery（`ECore`/`ENextPasError`/foreign 全路径回队，资源异常路径完整）
@@ -289,7 +291,13 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - rewind 文件快照、feedback、compaction_checkpoints 目录结构  
 - state_db 类二级索引（可学 codex，等列表规模需要再加）  
 - CLI 旗标语义已 **D23** 冻结（见 [`../cli/CONTRACT.md`](../cli/CONTRACT.md) §6）；本模块提供 Load/List/「最近」序（`meta.json` 更新时间）  
-- 按**标题**模糊 resume（grok 能力）**后移**  
+- 按**标题**模糊 resume（grok 能力）**后移**
+- 真指针 fork（`history_base` + 环 lineage 防环）与冷 `.zst` 压缩**后移**：本轮 fork 保持物理复制（O(n)，跨 root 简单），meta `parent_session_id` 溯源保留；白名单谓词作调用前断言
+- 增量追尾重放（`LoadEventsSince/ApplyEventsSince` 真实现）**后移**：server 跨连接 reload 判定保持 `CountEventLinesOnDisk` 全量口径（W1 口径冻结），预留接口形状不变
+- 真分页/mmap/增量 diff 索引**后移**：`index.json` 保持整读整写派生缓存（正确性 + 自愈件）；`content_hash` 去重与独立 FTS crate（租约/bootstrap）后移
+- opencode 三段式 revert（stage/clear/commit preview）**后移**：本轮保持 `RollbackTurns/RollbackTo` + pre-rollback 点
+- 固定 prompt 模板（结构 + 合并旧总结 + 工具截断）**后移**：两遍压缩保持先选后装纯切片，执行语义不动
+- 拒绝项冻结（W4/W5）：opencode 弱耐久/仅 title LIKE/分享绑远端、codex 纯 flush 无 sync/日期分桶/双历史模式、grok 多 lane 全量/prefire 双遍——一律不学，理由见 `docs/remediation.md` W4-5  
 - **fork / rewind 先决清单（2026-08-14 细化，fork 已刀 18 落地）**：
   - **fork 已定案落地（2026-08-17）**：分支点 = `message_appended` 事件 payload 的 `message.id`（§6.2 字段级预留落定）；`ForkSession` 物理复制父 `events.jsonl` 到分支点（含）为新会话（D19 单一 Event 真源，父演进不影响子），meta `parent_session_id` 溯源；server `code888/session/load` 加 `beforeMessageId` 参数接线（响应 `{id,parent}`）；共同依赖 **M8 runtime 编排四刀已全绿（2026-08-14）**——清单满足
   - rewind checkpoint = `prompt_index` 多域（会话 / 预算 / sandbox state 分域）——仍后移
@@ -310,7 +318,9 @@ function  SnapshotOf(...): TSessionSnapshot;  // 深拷贝
 - 屏障为脏文件谓词（pure）：`BarrierNeedsSync(APendingLines, AMetaDirty, AForceSync)` = `(APendingLines > 0) or AMetaDirty or AForceSync`；仅脏时 Sync（干净 + 非强制即零 IO）。组合查询 `AckQuery(AMode, APendingLines, AMetaDirty, AForceSync)` = `AckNeedsSync and BarrierNeedsSync`。
 - 确认路径 `TSession.FlushAndAck(AMode)`（thin）：`AckQuery` 真即 `FlushPersist`（强制 Sync）并返 True，否则零 IO 返 False；失败语义与 `FlushPersist` 一致（`ESessionOpFailed` + 恢复建议）。`session.presence.PresenceBarrierNeedsSync(AHasPending, AForceSync)` 为同语义薄别名（presence 无 meta 脏位）。
 - 目录 OwnerOnly 为纯检查（pure，无 IO）：`IsOwnerOnlyMode(AModeBits)` = 低 6 位（group/other，掩码 `$03F` 即八进制 `077`）零位。执行侧仍经既有 `MkdirAll` + 落盘权限，纯检查只作门测与调用前断言，不替代 umask/acl。
-- Fork 许可表（pure，不改复制路径）：`IsForkAdmittedKind(AKind)` 对 23 个稳定 `EK_*` 返 True，未知 kind 返 False（wire 兼容未来 kind 但 fork 不默许携带；真源 `events.jsonl` 复制逻辑本刀不动，谓词仅作调用前/门测断言）。
+- Fork 许可谓词（pure 委托 phase，不改复制路径）：`IsForkAdmittedKind(AKind)` = `ClassifySessionEventPhase(AKind) <> sphUnknown`（相位映射为单源，未知 kind 返 False；wire 兼容未来 kind 但 fork 不默许携带；真源 `events.jsonl` 复制逻辑不动，谓词仅作调用前/门测断言）。
+- W2 内建裁决：`System.Length/High/SetLength/Copy/Delete/Pos/Chr/Ord/IntToStr` 等 FPC 语言内禀 + `LowerCase/Trim` 字符串内禀为惯例豁免（`uses` 合规已满足 core-only；`Classes/SysUtils` 显式引用仍零容忍，由 `scripts/check-modules.sh` 锁定）。core 出词法/路径 facade 后再委托替换。
+- W2 search 单入口：TUI 全局搜索经门面 `TrySessionFindBrief` 三字段投影（`index.SessionIndexFind/List` 保留全量表单源，TUI 不直调）；`FtsShouldUseIndex/FtsCapHits` 纯阈值经门面薄转发。
 
 ### 6.6.2 FTS 纯切片（K7；`code888.session.index` 单源，无 SQLite）
 

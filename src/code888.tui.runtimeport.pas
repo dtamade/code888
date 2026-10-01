@@ -76,6 +76,8 @@ type
     FErrCode: TTuiBridgeErr;
     FErrLog: array of string;
     FErrCount: Integer;
+    { FM-J：最近一次 ListDir 的 IO 失败粘滞（成功清零；loop 即查即用）。 }
+    FListDirFailed: Boolean;
     FQuit: Boolean;
     FPool: IThreadPool;
     { 优化通道分组（S33b：独立版本队列，不占 turn 锁；provider 由 runtime 持有） }
@@ -124,6 +126,8 @@ type
     destructor Destroy; override;
     { S33：补全目录条目（只读单层；隐藏剔除；会话根内） }
     function ListDir(const ABase: string): TDirEntryArray;
+    { FM-J：最近一次 ListDir 失败粘滞读数（见字段注）。 }
+    function ListDirFailed: Boolean;
     { IRuntimePort }
     procedure RunRequest(const AText: string);
     procedure CancelRun;
@@ -1644,23 +1648,42 @@ var
   LPath: string;
 begin
   Result := Default(TDirEntryArray);
+  FListDirFailed := False;
   LPath := TuiResolveListDirBase(FRoot, ABase);
   { S39+：目录不存在/无权限 → 空候选（fail-soft）——此前 ENotFoundError
     从补全路径穿透到主循环直接崩 TUI（真机：composer 文本后按 '/' 形成
-    "cx/" 路径 token → opendir cx/ 抛未捕获异常） }
+    "cx/" 路径 token → opendir cx/ 抛未捕获异常）；
+    FM-J：失败同时置 ListDirFailed 粘滞（文件窗整页失败占位用；
+    补全侧仍视空，与旧行为一致）。 }
   try
     LAll := FsReadDir(LPath);
   except
     on E: ECore do
+    begin
+      FListDirFailed := True;
       Exit;  { S39 fail-soft：任何 FsReadDir 异常均为空候选，不穿透主循环 }
+    end;
     on E: ENextPasError do
+    begin
+      FListDirFailed := True;
       Exit;  { 同上（新 core 异常根；c/ 不存在即此分支） }
+    end;
   end;
   LN := 0;
   for LI := 0 to Length(LAll) - 1 do
   begin
+    { FM-J：空名损坏行透传（补全两侧跳过，文件窗失败行展示——
+      此处不丢，判据下沉消费侧）。 }
     if LAll[LI].Name = '' then
+    begin
+      if LN >= kMaxEntries then
+        Break;
+      SetLength(Result, LN + 1);
+      Result[LN].Name := '';
+      Result[LN].IsDir := False;
+      Inc(LN);
       Continue;
+    end;
     if LAll[LI].Name[1] = '.' then
       Continue;                 { 隐藏文件/目录剔除 }
     if LN >= kMaxEntries then
@@ -1670,6 +1693,11 @@ begin
     Result[LN].IsDir := LAll[LI].IsDir;
     Inc(LN);
   end;
+end;
+
+function TRuntimeBridge.ListDirFailed: Boolean;
+begin
+  Result := FListDirFailed;
 end;
 
 end.

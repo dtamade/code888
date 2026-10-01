@@ -97,21 +97,22 @@ Workspace (worktree 生命周期；session 不持有物理树)
 
 | 入口 | 说明 |
 |------|------|
-| `Session.Create(id)` / 等价构造 | 创建会话，messages 空，合理初始 state |
-| `session.GetState()` | 返回 immutable `SessionSnapshot` |
-| `session.AppendMessage(msg)` | 追加消息；历史不原地改写 |
+| `TSession.Create(AId, ARoot)` | 创建会话，messages 空，合理初始 state |
+| `session.SnapshotOf(StateName)`（历史别名 `GetState()`） | 返回 immutable `SessionSnapshot` |
+| `session.RecordMessage(msg, source)`（历史别名 `AppendMessage(msg)`） | 追加消息；历史不原地改写 |
+| `session.AppendEvent(ev)` | 追加事件；锁内入队 + 锁外刷盘 |
 | `session.BindWorktree(id)` | 一对一绑定；更新逻辑根 |
 | `session.UnbindWorktree()` | 解绑；可 Suspended |
 | `session.Compact()` | 显式压缩 Meta 路径 |
 | Budget 扣减 / `AtomicRelease` | 与取消路径配合 |
-| `EventQueue` Enqueue / Read | 有序事实 |
+| `session.GetEvent(Index)` / `EventCount`（历史别名 `EventQueue Read`） | 有序事实 |
 
-> 运行时对外常用的 `GetState()` 也出现在 runtime CONTRACT；runtime 委托 session 生成快照。
+> 运行时对外常用的 `SnapshotOf()` 也出现在 runtime CONTRACT；runtime 委托 session 生成快照（历史别名 `GetState()`）。
 
 ### 3.2 公开类型速查
 
 ```pascal
-type Session = record
+type TSession = class              // 实现为 class（与 code888.session.core.pas:111 对齐；早期文档笔误为 record）
   id          : string
   messages    : array of Message     // 历史追加为主
   context     : Context

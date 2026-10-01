@@ -28,6 +28,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.bytes.ops,
   nextpas.core.exception,
   nextpas.core.fs,
   nextpas.core.json,
@@ -408,8 +409,9 @@ begin
   Err := '';
   try
     MkdirAll(CheckpointDir(CP.Id));
-    WriteFileText(PathJoin2(CheckpointDir(CP.Id), 'meta.json'),
-      CheckpointToJSON(CP));
+    { W1 原子发布：崩溃不断半写（与 meta.json K1 同形） }
+    WriteAtomic(PathJoin2(CheckpointDir(CP.Id), 'meta.json'),
+      StringToBytes(CheckpointToJSON(CP)));
   except
     on E: Exception do
     begin
@@ -452,7 +454,8 @@ begin
       end;
     end;
     B.EndArray;
-    WriteFileText(IndexPath, B.ToString);
+    { W1 原子发布：索引为派生缓存，崩溃不断半写；读侧缺失/损坏仍重建 }
+    WriteAtomic(IndexPath, StringToBytes(B.ToString));
   except
     on E: Exception do
     begin

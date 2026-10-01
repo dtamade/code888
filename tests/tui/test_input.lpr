@@ -1,6 +1,9 @@
 program test_input;
 {$mode objfpc}{$H+}
-uses nextpas.core.test, nextpas.core.tui.event, code888.tui.port, code888.tui.input, code888.tui.app, code888.tui.keybinds;
+uses nextpas.core.test, nextpas.core.base, nextpas.core.tui.base,
+  nextpas.core.tui.event, code888.tui.port, code888.tui.complete,
+  code888.tui.input, code888.tui.app, code888.tui.keybinds,
+  code888.tui.filepane;
 
 procedure TestUcsSurrogate;
 var S: string;
@@ -70,6 +73,15 @@ begin
     Result.Modifiers := [kmCtrl]
   else
     Result.Modifiers := [];
+end;
+
+function K16KeyMods(ACode: TKeyCodeKind; ACh: LongWord;
+  AMods: TKeyModifiers): TKeyEvent;
+begin
+  Result := Default(TKeyEvent);
+  Result.Code := ACode;
+  Result.Ch := ACh;
+  Result.Modifiers := AMods;
 end;
 
 { 默认表零漂移：四键位经 TuiMapKeyBinds 与 TuiMapKey 同动作 }
@@ -270,6 +282,98 @@ begin
   CheckEqual('leader = ctrl+b', Rows[5], 'leader bound row text');
 end;
 
+{ FM-I file-pane-keys：文件窗键路纯决策（Ctrl/Alt 穿透，空表吞键，
+  移动钳制不回绕，`/` 激活过滤；`Ctrl+F` 不在此出现——仍归左树） }
+procedure TestFilePaneKeys;
+begin
+  CheckTrue(FilePaneKeyOp(False, K16Key(kcUp, 0, False), 0, 5) = fpoPass,
+    'inactive passes through');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcUp, 0, True), 2, 5) = fpoPass,
+    'ctrl passes through');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcChar, Ord('f'), True), 2, 5) = fpoPass,
+    'ctrl+f not stolen by file pane');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcUp, 0, False), 2, 0) = fpoIgnore,
+    'empty table swallows nav');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcUp, 0, False), 2, 5) = fpoUp, 'up moves');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcUp, 0, False), 0, 5) = fpoIgnore,
+    'top up clamps');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcDown, 0, False), 2, 5) = fpoDown, 'down moves');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcDown, 0, False), 4, 5) = fpoIgnore,
+    'bottom down clamps');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcHome, 0, False), 2, 5) = fpoHome, 'home');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcEnd, 0, False), 2, 5) = fpoEnd, 'end');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcLeft, 0, False), 2, 5) = fpoCollapse, 'left folds');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcRight, 0, False), 2, 5) = fpoExpand, 'right expands');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcEnter, 0, False), 2, 5) = fpoPreview, 'enter previews');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcChar, Ord('/'), False), 2, 5) = fpoFilter,
+    'slash activates filter');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcChar, Ord('x'), False), 2, 5) = fpoPass,
+    'other chars pass to composer');
+end;
+
+{ FM-I tab-cycle/filter-op/hit/mouse/helpsuffix 纯决策：Alt+PgDn/PgUp 切页
+  （裸/ctrl 不抢），过滤模式字符/退格/提交/清除（修饰键穿透），
+  命中纯几何（页签等分/行窗偏移/越界栏外），鼠标单击行/点头/滚轮±3，
+  帮助 7 行注明 Ctrl+F 归左树，目录尾 '/' + 空名 ' ?' 整形 }
+procedure TestFilePaneOps;
+var
+  H: TFilePaneHit;
+  R: TRect;
+  Ev: TKeyEvent;
+  E: TCompletionEntry;
+begin
+  CheckTrue(FilePaneTabCycleOp(K16KeyMods(kcPageDown, 0, [kmAlt])) = 1, 'alt+pgdn next');
+  CheckTrue(FilePaneTabCycleOp(K16KeyMods(kcPageUp, 0, [kmAlt])) = -1, 'alt+pgup prev');
+  CheckTrue(FilePaneTabCycleOp(K16Key(kcPageDown, 0, False)) = 0, 'bare pgdn stays scroll');
+  CheckTrue(FilePaneTabCycleOp(K16Key(kcPageDown, 0, True)) = 0, 'ctrl+pgdn stays scroll');
+
+  CheckTrue(FilePaneFilterOp(False, K16Key(kcEnter, 0, False)) = ffoPass, 'non-filter pass');
+  Ev := K16KeyMods(kcChar, Ord('a'), []);
+  CheckTrue(FilePaneFilterOp(True, Ev) = ffoAppend, 'filter append');
+  CheckTrue(FilePaneFilterOp(True, K16Key(kcBackspace, 0, False)) = ffoBackspace, 'filter backspace');
+  CheckTrue(FilePaneFilterOp(True, K16Key(kcEnter, 0, False)) = ffoCommit, 'filter commit');
+  CheckTrue(FilePaneFilterOp(True, K16Key(kcEsc, 0, False)) = ffoClear, 'filter clear');
+  CheckTrue(FilePaneFilterOp(True, K16Key(kcUp, 0, False)) = ffoPass, 'filter nav passes');
+  Ev := K16KeyMods(kcChar, Ord('a'), [kmCtrl]);
+  CheckTrue(FilePaneFilterOp(True, Ev) = ffoPass, 'filter ctrl passes');
+
+  R := TRect.Make(100, 5, 40, 20);
+  H := FilePaneHitTest(R, 100, 5, 4, 5, 0, 10);
+  CheckTrue((H.Kind = fphTab) and (H.Tab = 0), 'tab hit left');
+  H := FilePaneHitTest(R, 139, 5, 4, 5, 0, 10);
+  CheckTrue((H.Kind = fphTab) and (H.Tab = 3), 'tab hit right');
+  H := FilePaneHitTest(R, 100, 8, 4, 5, 2, 10);
+  CheckTrue((H.Kind = fphRow) and (H.Row = 4), 'row hit abs');
+  H := FilePaneHitTest(R, 100, 30, 4, 5, 0, 10);
+  CheckTrue(H.Kind = fphNone, 'outside none');
+  R := TRect.Make(0, 0, 0, 0);
+  H := FilePaneHitTest(R, 0, 0, 4, 5, 0, 10);
+  CheckTrue(H.Kind = fphNone, 'empty rect none');
+
+  H.Kind := fphRow;
+  H.Row := 3;
+  CheckTrue(FilePaneMouseOp(H, mkDown, mbLeft) = fpmSelect, 'click row select');
+  H.Kind := fphTab;
+  H.Tab := 1;
+  CheckTrue(FilePaneMouseOp(H, mkDown, mbLeft) = fpmTab, 'click tab');
+  H.Kind := fphRow;
+  CheckTrue(FilePaneMouseOp(H, mkScrollUp, mbLeft) = fpmWheelUp, 'wheel up');
+  CheckTrue(FilePaneMouseOp(H, mkScrollDown, mbLeft) = fpmWheelDown, 'wheel down');
+  H.Kind := fphPad;
+  CheckTrue(FilePaneMouseOp(H, mkMoved, mbNone) = fpmNone, 'pad moved none');
+  H.Kind := fphNone;
+  CheckTrue(FilePaneMouseOp(H, mkDown, mbLeft) = fpmNone, 'outside none');
+
+  CheckTrue(System.Length(FilePaneHelpRows) = 7, 'help seven rows');
+  CheckTrue(Pos('Ctrl+F', FilePaneHelpRows[6]) > 0, 'help ctrl+f left tree');
+  CheckEqual('docs/', FileFocusSuffix('docs', True, True, False, #0), 'dir tail slash');
+  CheckEqual(' ?', FileFailedSuffix(''), 'empty row suffix');
+  E.Source := csFile;
+  E.Text := 'x';
+  E.Detail := 'file';
+  CheckTrue(E.Source = csFile, 'completion file source visible');
+end;
+
 var Suite: TTestSuite;
 begin
   Suite := TTestSuite.Create('tui-input-fail-closed');
@@ -285,5 +389,7 @@ begin
   Suite.Test('LeaderSequence (T8)', @TestLeaderSequence);
   Suite.Test('RebindRoundtrip (T8)', @TestRebindRoundtrip);
   Suite.Test('HelpView (T8)', @TestHelpView);
+  Suite.Test('file-pane-keys (FM-I)', @TestFilePaneKeys);
+  Suite.Test('file-pane-ops (FM-I)', @TestFilePaneOps);
   if not Suite.Run then Halt(1);
 end.

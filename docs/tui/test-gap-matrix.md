@@ -7,7 +7,7 @@
 | 多图同屏 LRU 命中（C3） | T2 | `test_render`: half lru hit evict (T2 C3) |
 | 主题显传（C4） | T2 | `test_scroll`: explicit theme honored (T2 C4) |
 | 反色单源（C5） | T2 | `test_render` 或 `test_slash`: invert-single-source |
-| 全局 `@` 文件词 + 文件 picker + 非阻塞（F1） | T5 | `test_complete`: at-file-recall；`test_complete`: file-picker-filter-preview |
+| 全局 `@` 文件词 + 文件 picker + 非阻塞（F1） | T5 | `test_complete`: at-file-recall；`test_complete`: file-picker-filter-preview；FM 附章（FM-6/FM-8 精度同步）：`test_session`: side-tab-titles/file-pane-tab-cycle/file-pane-session-wire/file-pane-fingerprint-skip/file-pane-sort-once/change-groups-counts/change-hunks-aggregate/file-empty-error-placeholder/file-changes-failed-placeholder/file-hidden-switch；`test_layout`: filetree-state-assemble/file-flatten-window；`test_complete`: file-sort-group-hidden/file-generation-fence/file-names-generation-gate/file-preview-caps/file-range-clamp/file-filter-range-tail；`test_input`: file-pane-keys/file-pane-ops；`test_tui_theme`: file-git-colors |
 | 全局会话搜索 + 空/加载/错误三态（F10/F7） | T9 | `test_session`: global-search-recall-fallback；subagent-tri-state |
 | 图像五级门 + kitty/上限（F3） | T6 | `test_img`: inspect-gates + quota |
 | auto 跟随 + 自定义 + 预览 + 终端降级（F5/F9） | T7 | `test_tui_theme`: auto-custom-preview；`test_terminal`: probe-degrade-matrix |

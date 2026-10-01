@@ -306,8 +306,12 @@ begin
       begin
         RefreshSessionLists;
       end;
-    efNeedDirList: FSession.SetCompletionDirs(E.Payload,
-      FBridge.ListDir(E.Payload));
+    efNeedDirList:
+      begin
+        { FM-J：失败粘滞即查即用（成功清零；补全侧仍视空，行为不变）。 }
+        FSession.SetCompletionDirs(E.Payload,
+          FBridge.ListDir(E.Payload), FBridge.ListDirFailed);
+      end;
     efOptimizePrompt: FBridge.OptimizePrompt(E.Payload);
     efMermaidSetting: FSession.ApplyRenderMermaid(E.Payload);
     efStatusNote: FSession.SetCopyHint(E.Payload);
@@ -352,6 +356,8 @@ begin
     FFold, LFoldPort, FBridge.SessionHome, FBridge.SessionRoot);
   { 换绑后当前会话 Id 变了（SetSnapshot 落账）→ 左树重算 Loaded/未加载。 }
   RefreshSessionTree;
+  { FM-H：换绑附带刷新变更页（DiffQuery 只读，失败收敛空）。 }
+  FSession.RefreshChanges;
 end;
 
 procedure TuiAppLoop.RefreshSessionLists;

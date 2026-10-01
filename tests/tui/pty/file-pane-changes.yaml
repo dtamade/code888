@@ -1,0 +1,10 @@
+# FM 文件管理器 Wave 5：变更页右栏宽屏呈现
+name: file-pane-changes-wide-200x60
+backend: tmux
+source: FM 变更页右栏（宽屏 200x60 右栏常显）
+size: {cols: 200, rows: 60}
+command: 'printf "M src/m.pas +3 -1\nA new/a.pas +5 -0\nD old/d.pas +0 -2\n"; sleep 2'
+assert:
+  - contains: "M src/m.pas"
+  - contains: "A new/a.pas"
+  - contains: "D old/d.pas"

@@ -39,7 +39,7 @@ protocol            workspace（逻辑根；不持有物理树）
 与 [CONTRACT.md](CONTRACT.md) 一致；此处强调架构角色。
 
 ```pascal
-type Session = record
+type TSession = class              // 实现为 class（与 code888.session.core.pas:111 对齐；早期文档笔误为 record）
   id         : string                      // 会话唯一标识
   messages   : array of Message            // 消息历史（追加为主）
   context    : Context                     // 当前上下文信息
@@ -216,10 +216,10 @@ flowchart LR
 
 | 调用方 | 接口 | 方向 | 说明 |
 |--------|------|------|------|
-| runtime | `GetState()` | → session | 只读 `SessionSnapshot` |
+| runtime | `SnapshotOf()`（历史别名 `GetState()`） | → session | 只读 `SessionSnapshot` |
 | runtime | `RunTurn()` 协作 | → session | 追加消息、消耗 Budget、触发压缩 |
-| runtime | `AppendMessage(msg)` | → session | 消息轨追加 |
-| runtime | `EventQueue.Read()` | ← session | 读事件驱动 FSM |
+| runtime | `RecordMessage(msg, source)`（历史别名 `AppendMessage(msg)`） | → session | 消息轨追加 |
+| runtime | `AppendEvent(ev)` + `GetEvent()`（历史别名 `EventQueue Enqueue/Read`） | → session | 写事件 / 读事件驱动 FSM |
 | tools | `Permissions.Query()` | → session | 执行前权限视图 |
 | hooks | `EventQueue.Enqueue()` | → session | 写入钩子相关事实 |
 
@@ -237,18 +237,18 @@ flowchart LR
 
 | 调用方 | 接口 | 方向 | 说明 |
 |--------|------|------|------|
-| tui | `GetState()` | ← session | 只读渲染 |
+| tui | `SnapshotOf()`（历史别名 `GetState()`） | ← session | 只读渲染 |
 | tui | `RenderSnapshot` | → tui | 在 tui 模块内完成 |
 | server | 经 runtime 快照/事件 | ← | 推 LSP 通知；不直写 session |
 
 ### 5.4 依赖方向约束
 
 ```
-runtime ──(GetState / RunTurn)──→ session ──(类型)──→ protocol
+runtime ──(SnapshotOf / RunTurn)──→ session ──(类型)──→ protocol
                                                     ──(bind)──→ workspace
 tools ──(PermissionQuery)──→ session
-hooks ──(EventEnqueue)──→ session
-tui / server ──(GetState 只读)──→ session
+hooks ──(AppendEvent)──→ session
+tui / server ──(SnapshotOf 只读)──→ session
 ```
 
 - session **只依赖** protocol（类型）与 workspace（绑定）

@@ -1,10 +1,10 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `5bc7bcc`，2026-10-01；最近 50 条），重新生成：
-> `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段）。
+> 本文件为离线快照（HEAD `42e2b4c+c9dafb1合并`，2026-10-01；最近 50 条），重新生成：
+> `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚）。
 
-## 快照（HEAD 5bc7bcc，2026-10-01）
+## 快照（HEAD 42e2b4c+c9dafb1合并，2026-10-01）
 
 - 5bc7bcc 2026-10-01 docs(roadmap,remediation): bench/test fixture-race §8 rows + final review deviation note
 - 1254d88 2026-10-01 fix(tests): per-process unique fixture roots for test_git/test_worktree (kill shared-TMPDIR RemoveAll race)
@@ -19,6 +19,11 @@
 - abb5881 2026-10-01 docs(changelog,roadmap): roll snapshot to 9e30559 + R3 L3b §8 row
 - 9e30559 2026-10-01 merge(server): land R3 L3b-server tenant equation
 - d50bb42 2026-10-01 feat(server): R3 L3b-server tenant delivery equation
+- cc79b1d 2026-10-01 docs(session): durable ListSessions baseline + fresh skeptic evidence
+- 9cb86d8 2026-10-01 fix(session): skeptic-panel gaps closeout
+- e31da6c 2026-10-01 fix(session): re-pin core 0bb30d6 (WsAppendChunk de-inline, FPC miscompile fix)
+- 6ce4fc1 2026-10-01 fix(session): pin core 297a6fd + facade SessionMetaHasMessages forward (foldpersist build)
+- f6ad3a2 2026-10-01 feat(session): W0-W6 closeout收口
 - e8e6efd 2026-10-01 merge(docs): roll snapshot to ebe05e0 + link/session-guard/R3-L0-L3a §8 rows (landing/docsync-ebe05e0-20261001)
 - 6458395 2026-10-01 docs(changelog,roadmap,remediation): roll snapshot to ebe05e0 + link/session-guard/R3-L0-L3a §8 rows
 - ebe05e0 2026-10-01 merge(server): land R3 L3a pair schema+code
@@ -56,3 +61,11 @@
 - 2f6417f 2026-09-29 feat(tui): 状态行到货消毒 K107（FinishRun 入库先 RedactSecrets）
 - 45710ee 2026-09-29 Merge branch 'lane/server-harden' into main (H-I)
 - e1423dd 2026-09-29 docs(server): H-E2 行归位 H-G 之后
+- b9aa97e 2026-09-29 feat(server): H-I transport truncated/malformed read buckets
+- 0e750f9 2026-09-29 fix(bench,docs,tests): 补刀收敛：阈值去重/PERFORMANCE同步/注册表补登记/backslash用例
+- a5c6ef1 2026-09-29 Merge branch 'review/remediation-k0-k19': close K0-K18 remediation rows
+- 2e81cba 2026-09-29 feat(remediation): close K0-K18 rows with tests and contract updates
+- c51184c 2026-09-29 feat(server): H-H detach-path closed-sink single bucket
+- 6eea78f 2026-09-29 docs(roadmap): §8 补 H-E2 流水
+- 13475a7 2026-09-29 refactor(tui): kHintNoClip 具名整串哨兵 + 拒收门测注记
+- 9e94d1c 2026-09-29 feat(server): H-E2 泵门回调装配 runtime

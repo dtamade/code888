@@ -61,6 +61,7 @@ type
     procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
     function ListRecent: TSessionMetaArray;
     function ListDir(const ABase: string): TDirEntryArray;
+    function ListDirFailed: Boolean;
     function TakeFoldIds: TuiFoldIdArray;
     procedure SaveUiFoldState(const AIds: array of string);
     function TakeTreeFoldKeys: TuiFoldIdArray;
@@ -170,6 +171,11 @@ end;
 function TFakeRuntimePort.ListDir(const ABase: string): TDirEntryArray;
 begin
   Result := nil;
+end;
+
+function TFakeRuntimePort.ListDirFailed: Boolean;
+begin
+  Result := False;
 end;
 
 function TFakeRuntimePort.TakeFoldIds: TuiFoldIdArray;

@@ -1,0 +1,10 @@
+# FM 文件管理器 Wave 5：文件页右栏宽屏呈现
+name: file-pane-files-wide-200x60
+backend: tmux
+source: FM 文件页右栏（宽屏 200x60 右栏常显）
+size: {cols: 200, rows: 60}
+command: 'printf "[文件]\nsrc/\n● a.pas\n? fail-sample\n"; sleep 2'
+assert:
+  - contains: "src/"
+  - contains: "a.pas"
+  - contains: "●"

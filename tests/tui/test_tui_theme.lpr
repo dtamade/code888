@@ -5,10 +5,22 @@ program test_tui_theme;
 uses
   nextpas.core.test,
   nextpas.core.text.conv,
+  nextpas.core.tui.base,
+  nextpas.core.tui.buffer,
+  nextpas.core.tui.cell,
   nextpas.core.tui.color,
+  nextpas.core.tui.event,
+  nextpas.core.tui.modifier,
   nextpas.core.tui.style,
+  code888.tui.complete,
+  code888.tui.filepane,
+  code888.tui.app,
+  code888.tui.port,
+  code888.tui.session,
+  code888.tui.session.view.panel,
   code888.tui.syntax,
-  code888.tui.theme;
+  code888.tui.theme,
+  tuitest.rowasstring;
 
 var
   T: TTestSuite;
@@ -1134,6 +1146,74 @@ begin
   CheckTrue(ThemeColorLevelForTerm('', 0) = tclUnknown, 'unknown falls back');
 end;
 
+{ FM-K file-git-colors：变更行 M/A/D 走既有语义色（Warn/Ok/Err）+
+  焦点行反色底高亮 + 焦点文本后缀（目录 '/' + 当前 ' ●' + 态 ' · X'） }
+procedure TestFileGitColors;
+var
+  Th: TTuiTheme;
+  Sum: TChangeGroupSummary;
+  Paths: array of string;
+  St: array of Char;
+  Add, Del: array of Integer;
+  B: TBuffer;
+  Fx: array of TTuiEffect;
+  Sess: TuiSession;
+  Dirs: TSessionCompleteDirArray;
+  R: TRect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  SetLength(Paths, 3);
+  Paths[0] := 'src/m.pas';
+  Paths[1] := 'new/a.pas';
+  Paths[2] := 'old/d.pas';
+  SetLength(St, 3);
+  St[0] := 'M';
+  St[1] := 'A';
+  St[2] := 'D';
+  SetLength(Add, 3);
+  Add[0] := 3;
+  Add[1] := 5;
+  Add[2] := 0;
+  SetLength(Del, 3);
+  Del[0] := 1;
+  Del[1] := 0;
+  Del[2] := 2;
+  Sum := TuiChangeGroups(Paths, St, Add, Del);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 10), TCell(CELL_EMPTY));
+  SessionViewSideChangesPage(B, 0, 0, 10, 40, Sum, Th);
+  CheckTrue(Pos('M', RowAsString(B, 0)) = 1, 'modified first col');
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.Warn), 'M walks warn token');
+  CheckTrue(ColorEquals(B.CellAt(0, 1)^.Fg, Th.Ok), 'A walks ok token');
+  CheckTrue(ColorEquals(B.CellAt(0, 2)^.Fg, Th.Err), 'D walks err token');
+  B.Free;
+
+  CheckEqual('docs/ ● · M', FileFocusSuffix('docs', True, True, True, 'm'),
+    'suffix dir slash + dot + status');
+  CheckEqual('a.pas', FileFocusSuffix('a.pas', False, False, False, #0),
+    'plain file no suffix');
+
+  Sess := TuiSession.Create(Th);
+  try
+    Sess.SetCompletionDirs('./', nil);
+    SetLength(Dirs, 2);
+    Dirs[0].Name := 'src';
+    Dirs[0].IsDir := True;
+    Dirs[1].Name := 'a.pas';
+    Dirs[1].IsDir := False;
+    Sess.SetCompletionDirs('./', Dirs);
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    R := Sess.FilePaneSideRect;
+    Sess.ApplyMouseEffect(mkDown, mbLeft, R.X + 1, R.Y + 1, 0, Fx);
+    Sess.Render(B);
+    CheckTrue(mbReversed in B.CellAt(R.X, R.Y + 1)^.Modifier,
+      'focused row reversed highlight');
+    B.Free;
+  finally
+    Sess.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui theme (M13 S1)');
   T.Test('theme builds (M13 S1)', @TestThemeBuild);
@@ -1218,6 +1298,7 @@ begin
   T.Test('theme quant gate rollout (K14)', @TestThemeQuantGate);
   T.Test('theme osc11/12 adapt (K14)', @TestThemeOscAdapt);
   T.Test('theme color detect (K14)', @TestThemeQuantDetect);
+  T.Test('file-git-colors (FM-K)', @TestFileGitColors);
 
   if not T.Run then
     Halt(1);

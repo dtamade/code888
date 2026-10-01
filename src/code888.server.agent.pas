@@ -45,7 +45,9 @@ type
     FSess: TSession;
     FRt: TRuntime;
     FHooks: THookRegistry;
-    FLoadedEvents: Integer;   { M12 S13: 本实例已从磁盘加载的事件数（reload 判定） }
+    FLoadedEvents: Integer;   { M12 S13: 本实例已从磁盘加载的事件数（reload 判定；
+      W1 口径：必须为 SnapshotOf 全量（SnapshotOf.EventCount），禁传 TSession.EventCount
+      内存窗口值（截窗 2000 会话会误判历史不完整而反复 reload） }
   public
     property Id: string read FId;
     property Sess: TSession read FSess;
@@ -979,7 +981,8 @@ begin
     Local.FId := AId;
     Local.FSess := OpenOrCreateSession(FHome, ARoot, AId);
     Local.FRt := TRuntime.Create;
-    Local.FLoadedEvents := Local.FSess.EventCount;
+    { W1 全量口径：SnapshotOf.EventCount 为 WAL 全量；EventCount 为 2000 内存窗口，禁传 }
+    Local.FLoadedEvents := Local.FSess.SnapshotOf('').EventCount;
     BindLocal(Local, AExplicitIdentity);
     HasLocal := True;
   except
@@ -1131,7 +1134,8 @@ begin
     NewLocal.FId := Id;
     NewLocal.FSess := OpenOrCreateSession(FHome, Root, Id);
     NewLocal.FRt := TRuntime.Create;
-    NewLocal.FLoadedEvents := NewLocal.FSess.EventCount;
+    { W1 全量口径：见 BindEntry 上方注释 }
+    NewLocal.FLoadedEvents := NewLocal.FSess.SnapshotOf('').EventCount;
     BindLocal(NewLocal, AExplicitIdentity);
   except
     FreeLocal(NewLocal);
@@ -1886,7 +1890,8 @@ begin
           FEntries[N].FId := OutId;
           FEntries[N].FSess := Sess;
           FEntries[N].FRt := Rt;
-          FEntries[N].FLoadedEvents := Sess.EventCount;
+          { W1 全量口径：见 BindEntry 上方注释 }
+          FEntries[N].FLoadedEvents := Sess.SnapshotOf('').EventCount;
           BindEntry(N);
         end;
       finally
