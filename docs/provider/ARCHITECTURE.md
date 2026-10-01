@@ -1,7 +1,7 @@
 # provider ARCHITECTURE.md
 
 > 契约真源：[CONTRACT.md](CONTRACT.md)  
-> 映射：[mappings/openai-compat.md](./mappings/openai-compat.md) · [mappings/anthropic-messages.md](./mappings/anthropic-messages.md)
+> 映射：[mappings/openai-compat.md](./mappings/openai-compat.md) · [mappings/anthropic-messages.md](./mappings/anthropic-messages.md) · [mappings/opencode-gateway.md](./mappings/opencode-gateway.md)
 
 ## 1. 位置
 
