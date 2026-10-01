@@ -190,6 +190,7 @@ test-tui: dirs check-core
 	$(BIN_DIR)/test_render
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_layout tests/tui/test_layout.lpr
 	$(BIN_DIR)/test_layout
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/layout_rect_probe tests/tui/layout_rect_probe.lpr
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_link tests/tui/test_link.lpr
 	$(BIN_DIR)/test_link
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_img tests/tui/test_img.lpr

@@ -1,6 +1,6 @@
 # TUI 响应式布局与交互设计（M13 · LAYOUT）
 
-> 状态：活跃（设计 v2，2026-08-09，一审修订）· 实现切片见 §10 · 变更走 git + 本文件先行
+> 状态：活跃（设计 v2 基线 + S19/S20/三列/左树增量已合入实现，2026-10-01 回写）· 实现切片见 §10 · 变更走 git + 本文件先行
 > 权威实现落点：`code888.tui.layout`（断点/面板/选区纯函数）+ core.tui 渲染管线（S2–S5）
 > 关联：CONTRACT §4（契约同步见 §9）· docs/nextpas-core-bridge.md · docs/tui/PERFORMANCE.md
 > 视图系统（面板/块渲染器/子代理）：`VIEWS.md`（本文件是布局层，VIEWS 是内容层）
@@ -37,7 +37,9 @@
 | `wide` | `W ≥ 80 且可容纳侧栏` | **尝试**启用右栏；实际启用由 `TuiTrySide` 判定（§3 要点），`bpWide` 只是尝试标志 |
 
 说明（P2-1）：不设硬编码 160 断点——「宽屏」由容纳判定 `sideW = min(W div 3, 44)`、
-`sideW ≥ 24`、`主列 = W − 1 − sideW ≥ 80` 唯一决定（W ≥ 105 起可用）。语义单一，无双重标准。
+`sideW ≥ 24`、`主列净宽 = W − 1 − sideW − 2×2 ≥ 80` 唯一决定（W ≥ 127 起可用；
+`W=121 → sideW=40/主列净宽=76<80`、`W=126 → 79<80` 为反例，`W=127 → 42/80` 恰好放下，
+见门测 `test_layout` 容纳边界）。净宽口径与 `TuiColumnBudget` 同式单源，语义单一，无双重标准。
 
 ### 2.2 高度档
 
@@ -57,10 +59,13 @@ W=200 H=60  → wide+tall       宽屏：主列 + 右栏（tall 需 H≥48，§2
 W=90  H=10  → normal+short    宽不足 + 矮：无面板、底部单行
 ```
 
-### 2.4 short 底部合并行（P2-4）
+### 2.4 short 底部合并行（P2-4 + t13x 合并行真相）
 
-一行两用，从左到右：`❯ prompt + 输入文本` 优先，右侧 `state 缩略`；
-总宽不足 40 列时只保留 `❯ prompt`（截断输入）；中间用空白分隔，不叠加。
+一行两用，从左到右：`❯` + 输入文本优先，右侧留 arm/召回后缀（与 Hint 分支同判据顺序：
+arm 确认优先，其次空文有槽召回；实现 `session.frame.pas:286-310 TFrameCtl.Composer` 合并行分支，
+串单源在 escarm，`ClipToWidth` 显示列收敛）；编辑器区保底 `kMergedMinEdit=8` 列，
+行过窄时无提示、只剩 `❯` + 输入（t13x 门测 `70` 列窄/短两例锁定，`test_session`）。
+布局只保底行（`Composer.Height=1` 贴底），行内拼装归帧实现，门测见 `test_session` 双向引用。
 
 ## 3. 布局结构（TTuiLayout 记录）
 
@@ -68,23 +73,36 @@ W=90  H=10  → normal+short    宽不足 + 矮：无面板、底部单行
 TTuiLayout = record
   Scrollback: TRect;   { 消息列表区 }
   Side: TRect;         { 右栏面板；不可用为空矩形（W=0） }
-  Status: TRect;       { 状态条；short 为空（并入 composer） }
-  Composer: TRect;     { 输入行 }
-  Hint: TRect;         { composer 提示行；narrow/short 为空 }
+  Tree: TRect;         { 左会话树；仅 wide 且 TreeWanted，不可用为空矩形（W=0） }
+  Status: TRect;       { 状态条（容器内状态行）；short 为空（并入 composer） }
+  Composer: TRect;     { 输入区（容器内）；short/narrow = 单行无边框 }
+  Workbench: TRect;    { 工作台容器外框（含边框）；narrow/short 为空 }
+  Subview: TRect;      { 子视图内容区（切换条下方）；narrow/short 为空 }
+  Hint: TRect;         { workbench 提示行；narrow/short 为空 }
+  PadL, PadR: Integer; { 留白诊断字段（narrow=0，其余=2）；换行宽度以 Scrollback.Width 为准 }
   Breakpoint: TTuiBreakpoint;   { bpNarrow/bpNormal/bpWide }
   HeightClass: TTuiHeightClass; { hcShort/hcNormal/hcTall }
   TopPad: Integer;     { tall：1 }
 end;
 ```
 
-生成函数：`TuiLayout(W, H, Options) → TTuiLayout`（纯函数，无 IO、无状态）。
+> `PadL/PadR` 去向（L6 书面保留）：诊断只写字段，渲染与换行不读（换行走 `Scrollback.Width`，净宽口径已在列预算内扣掉）；
+> 保留理由是门测点断 + 诊断可读，删除会丢 `narrow=0/余=2` 的可观测性。`MainX/SideX` 同理为诊断保留恒值/装配中间值。
+
+生成函数：`TuiLayout(W, H, SideWanted, InputLines=1) → TTuiLayout` /
+`TuiLayoutTree(W, H, SideWanted, TreeWanted, InputLines=1) → TTuiLayout`（纯函数，无 IO、无状态）。
 
 - 要点：
 - `Side` 只在 `可容纳（TuiTrySide 判定）且 SideWanted` 时非空。
-- `Status`/`Composer`/`Hint` 永远不重叠、Sum(高) + TopPad = H（可断言）。
+- 纵向和双模式：容器模式 `TopPad + Scrollback + Hint + Workbench = H`；
+  降级模式（narrow/short 无容器）`TopPad + Scrollback + Status + Composer = H`；
+  容器内自上而下 = 顶边 + 输入区 + 状态行 + 切换条 + 子视图区 + 底边（门测 `test_layout` 全尺寸扫描锁定）。
 - `Breakpoint` 字段仅供诊断/测试（布局渲染只消费 rect；bpWide = 容纳判定成功，
   与 §2.1 语义一致）。
 - 不变量可全尺寸扫描断言（门测，§10 S9）。
+- 宽高分流（L5）：变宽才需重算 wrap + 重钉逻辑行锚点（`TuiSizeClassChanged` 纯判据），
+  仅变高保持偏移不重排；`repin` 单一契约 = 宽变重钉逻辑行、高变保持偏移、modal 居中钳制
+  （状态在调用方 model/viewport，布局层无状态）。
 
 ## 4. 右栏面板（wide 专属）
 
@@ -96,6 +114,14 @@ end;
 > 帧装配单源 `SessionViewFrameRender` 收 `ATreeWanted`，布局走 `TuiLayoutTree`：
 > 树占主列左 32 列、主列区 rect 右移收窄、右栏不动；`Tree` 为空矩形时左树段
 > 零成本跳过，窄屏主列不右移。
+> 窄屏抽屉（L4，已落地）：`Tree` 为空矩形是几何真相（不占列、不挤主列），peek 能力由覆盖层实现——
+> 树以全屏 dim 底 + `ModalGeom` 左钉盒（`kTreeW+2` 宽，与 Recent/补全浮层同形，
+> 不进布局 rect —— `TTuiLayout` 值语义只写 cell 不动布局）覆盖主列，`Ctrl+B` 开关、
+> 开时 `Esc` 关 / `Tab` 环内吞（树本身无 Tab 环，`SESSION-TREE.md §6`）、`Enter` 复用树恢复语义
+> （成功恢复顺手关）；宽屏回内联自动关；开关是会话瞬态（不进 reducer，与视口同帧自愈）；
+> 内容复用 `TreeRenderPanel`（导航经 `VisRows` 自动跟抽屉行数，光标即 reducer 同一个 `Tree.Sel`）；
+> 关闭擦除：旧盒区回底色一次 + 关后首帧可能需再渲一帧收敛（视口文本缓存行号键，生产 loop 逐帧即收敛）。
+> 几何仍由布局判据驱动（`TuiTryTree/TuiColumnBudget`），抽屉开关是交互态，与 rect 单源不冲突。
 >
 > **主列左缘（`Scrollback.X`）是消息域的唯一列基准**（左树在场 = 32，否则 0）：
 > - 绘制：`TScrollbackRenderer.Render(..., ALeftX, AColWidth)` → 行拼装
@@ -105,8 +131,14 @@ end;
 >   整屏宽折行——否则文本会折进右栏被面板盖住。
 > - 命中：悬停 / 单击 / 选区起落的 buffer 列先减左缘再查模型
 >   （`SessionViewLocatePos` 收 `ALeftX`）；左缘之下的点击不命中消息。
->   链接 span 与导航环仍用绝对 buffer 列（它们的记录本就是 buffer 坐标）。
+>   链接 span 是 buffer 绝对列（含左缘偏移，`link.pas` 回扫 buffer），命中用原始 AX；
+>   mermaid/node span 是逻辑文本列，命中用 LCol（wrap 续段 `LCol=AX-ALeftX+k*WrapWidth`，
+>   用 LCol 必错；有树裸 LCol 左偏 32）。两系并存是存储语义决定的，不是漂移。
 > - 左缘随帧落账（`TuiSession.FMainX`，`FrameViewportCb` 内），首帧前为 0。
+> - 钳制选择表（fail-safe 有意，非漂移）：非法换行宽（`W≤1` + 滚动条）回退约定宽 100
+>  （`scrollback.model`，防窄到 0/负时重排爆炸）；折叠摘要宽 `Width-8` 下钳 16（窄屏保可读标题）；
+>   高度在 Make 前由分轨分支保证非负（`TestScan W20-300×H5-60` 锁定）；窄阈值三分工
+>   （事件层 `<2` / 内容层 `<16×<8` / 树层 `<8`）；浮层字面（56/64/76）收敛见 L3。
 
 ### 4.1 布局
 
@@ -163,7 +195,7 @@ end;
 > 以 §10 为准，本节已向它对齐。
 
 对比（v3 超越点）：opencode 固定侧栏宽 42（窄屏不可用）；我们的弹性宽度
-`min(W div 3, 44) ≥ 24` 让 105 列以上即可用 24 列窄栏——同样三态信号，
+`min(W div 3, 44) ≥ 24` 让 127 列以上即可用窄栏——同样三态信号，
 但**宽度弹性**是我们超越 opencode 的点。
 
 ### 4.5 与三仓对照
@@ -180,17 +212,19 @@ end;
 三列同开时宽度只够两列，**谁让谁**由 `TuiColumnBudget` 单源定：
 
 ```text
-1. 非 wide（TuiTrySide 失败）      → 全不给，单列
+1. 非 wide（TuiTrySide 净宽门失败）  → 全不给，单列
 2. 树 wanted 且 TuiTryTree(整宽)    → TreeW = 32      （导航先占）
 3. 右栏 = clamp(剩余 − 1 − 80 − 2×2, 24, min(W div 3, 44))
    给得出 → SideW 取之（只缩不涨）；给不出 → SideW = 0（整块不给）
+   （单列门与本函数同式单源：主列净宽 = W − 1 − sideW − 2×2 ≥ 80；
+   无树时同样消费预算，121–126 无右栏单列，见门测容纳边界）
 4. MainW = 剩余 − 1 − SideW（无右栏时 = 整宽），再由装配扣掉左树 32
 ```
 
 | W | 树 | 主列 | 右栏 | 说明 |
 |---|----|------|------|------|
-| ≤ 120 | — | W | 0 | 非 wide（`bpNormal`） |
-| 121–140 | 32 | W−32 | 0 | 树与右栏放不下 80 净宽，右栏整块让出 |
+| ≤ 126 | — | W | 0 | 非 wide（`bpNormal`） |
+| 127–140 | 32 | W−32 | 0 | 树与右栏放不下 80 净宽，右栏整块让出 |
 | 141–160 | 32 | 84 | W−117 | 右栏从 24 长到 43 |
 | ≥ 161 | 32 | W−77 | 44 | 右栏到顶，与旧行为一致 |
 
@@ -248,11 +282,12 @@ kFoldGroupMax       = 10;  { 连续同 kind 块 ≥ 10 折叠为 ▸ N more（gr
 - 折叠状态属于 `TTuiState`（`FoldSet`），与消息模型解耦——模型保持纯内容。
 - 展开交互：scrollback 焦点下 `Enter`（焦点模型 §6）。
 
-### 5.2 slash 菜单（P0-4 修复）
+### 5.2 slash 菜单（P0-4 修复 + 双路径真相）
 
-- slash 菜单**不再是 composer 第二行**——改为覆盖 scrollback 底部的弹出层
-  （1-2 行，渲染时覆盖，不占布局 rect）。
-- 弹出层位置 = `scrollback 底部 2 行`（若 scrollback 高度 < 3 则占满其下沿）。
+- slash 菜单双路径（实现 `session.view.slash.pas:276-280 SessionViewSlashMenuRender` 单源分支）：
+  工作台激活（`Subview.Height > 0`）→ 内嵌子视图区（`Subview` rect 内，不遮消息区）；
+  否则（narrow/short 无容器）→ 覆盖 scrollback 底部 3 行弹出层（`Scrollback.Bottom-3` 起，不占布局 rect）。
+- 弹出层位置（覆盖支） = `scrollback 底部 3 行`（若 scrollback 高度 < 3 则占满其下沿）。
 - 菜单内容 = 过滤输入 + 匹配命令列表；列表超出行数可翻页（PageUp/Down）。
 - 弹出层打开时 **composer 输入状态保留**（对齐 codex view_stack：composer 不因
   弹层销毁，Esc 关闭后恢复输入，bottom_pane/mod.rs:222-226）——S7 迁移时确认。
@@ -749,7 +784,7 @@ composer 点击定位（P0-3）：core `TInputState` 只有字符→列（`Curso
 |---|--------|----------|
 | 1 | **全尺寸属性测试**：W∈[20,300]×H∈[5,60] 机器断言布局不变量 | 三仓均无布局不变量测试（grok 无测试；codex renderable_tests 仅单例） |
 | 2 | **纯函数布局 + 纯状态机选择**（可单测、可重入、时钟注入） | grok 直接改 terminal 状态；codex 渲染耦合测量 |
-| 3 | **弹性面板宽 min(W div 3, 44) ≥ 24**——105 列起可用 24 列窄栏 | opencode 固定 42（窄屏不可用）；codex Half 无下界 |
+| 3 | **弹性面板宽 min(W div 3, 44) ≥ 24**——127 列起可用窄栏（净宽口径） | opencode 固定 42（窄屏不可用）；codex Half 无下界 |
 | 4 | **折叠与虚拟滚动正交**：TotalRows 不变 + 前缀和 O(1) 定位 | codex TranscriptAreaRenderable 每帧重算 overflow（rendering.rs:82-87） |
 | 5 | **选择行为编译期防漂移**（三态枚举约束）**+ 坐标纯函数可测** | grok 枚举防漂移但无纯状态机；codex 无模式概念 |
 
@@ -764,9 +799,17 @@ composer 点击定位（P0-3）：core `TInputState` 只有字符→列（`Curso
 
 
 
+## L6 卫生与 tall 收益（本轮书面）
+
+- 死码：`kComposerH` 已删（容器化残留零读方）；`MainX` 恒 0 / `SideX` 装配中间值书面保留为诊断字段；
+  `PadL/PadR` 只写诊断字段书面保留（换行走 `Scrollback.Width`，净宽已在预算内扣除）。
+- 三 `*.layout.pas` 同名隔离：屏分区（`tui.layout`）/ wrap 行号（`scrollback.layout`）/ mermaid rank 盒
+  （`mermaid.layout`）仅名字碰撞，零共享代码，不改名（改名需 deprecated 一版，收益不足）。
+-Tall 收益书面 defer：可视行缓存 / 折叠摘要行数随高度放大不进本轮，后续任务另立项。
+
 ## 12. 未决问题（实现时定，不阻塞设计）
 
-1. 拖拽边缘自动滚屏：做（T1 后）还是裁剪——实现时按成本定。
+1. 拖拽边缘自动滚屏：已落地（t13m，见 §7.2；本条关闭）。
 2. 四击选块是否值得做（成本/收益）。
 3. 释放即复制的防误触：是否需要「复制后状态行反馈」（建议要，1 行提示）。
 4. 选择模式切换入口：slash 命令（`/selection word_select`）还是设置文件——

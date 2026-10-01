@@ -27,6 +27,7 @@ uses
   code888.tui.session.state,
   code888.tui.session.view.coord,
   code888.tui.session.view.fold,
+  code888.tui.session.view.geom,
   code888.tui.session.view.hover,
   code888.tui.session.view.panel,
   code888.tui.session.view.seam,
@@ -172,8 +173,8 @@ begin
   Result := 'Enter 发送 · Esc 取消 · Ctrl+L 回底 · / 命令 · Ctrl+C 中断';
   if AWidth <= 0 then
     Exit('');
-  if System.Length(Result) > AWidth then
-    Result := System.Copy(Result, 1, AWidth);
+  { 截断口径单源（L3）：显示列收敛。 }
+  Result := ClipToWidth(Result, AWidth);
 end;
 
 procedure SessionViewNavRingPaint(ABuf: TBuffer; const ALayout: TTuiLayout;

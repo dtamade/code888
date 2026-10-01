@@ -829,12 +829,12 @@ begin
   Result := FScroll.DragHit <> shNone;
 end;
 
-{ 视口坐标 → 块 + 块内逻辑行 + 列（模态/hover 共用单源映射）。 }
+{ 视口坐标 → 块 + 块内逻辑行 + 列（模态/hover 共用单源映射；左缘必传主列基线）。 }
 function TPointerCtl.LocatePos(AX, AY: Integer; out ABlock, ALocal,
   ACol: Integer): Boolean;
 begin
   Result := SessionViewLocatePos(ViewRow0(FViewport^.H), FViewport^.H,
-    FModel, FRenderer, AX, AY, ABlock, ALocal, ACol);
+    FModel, FRenderer, AX, AY, ABlock, ALocal, ACol, PMainX^);
 end;
 
 { 鼠标入口（effect 版）：先按最近一帧左树 rect 判带——带内事件整体归树

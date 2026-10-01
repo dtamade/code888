@@ -711,6 +711,95 @@ begin
   Sess.Free;
 end;
 
+{ buffer 行文本定位（ASCII 子串首行；URL 命中行不预设，走 shipped 渲染真值）。 }
+function FindRowWithText(const B: TBuffer; const AText: string): Integer;
+var
+  R, C: Integer;
+  Cell: PCell;
+  S: string;
+begin
+  Result := -1;
+  for R := 0 to B.Height - 1 do
+  begin
+    S := '';
+    for C := 0 to B.Width - 1 do
+    begin
+      Cell := B.CellAt(C, R);
+      if (Cell <> nil) and (Cell^.Glyph.Len = 1) then
+        S := S + Chr(Cell^.Glyph.Bytes[0])
+      else
+        S := S + ' ';
+    end;
+    if Pos(AText, S) > 0 then
+      Exit(R);
+  end;
+end;
+
+function MkOneTreeMeta: TSessionMetaArray;
+var
+  A: TSessionMetaArray;
+begin
+  SetLength(A, 1);
+  A[0] := Default(TSessionMeta);
+  A[0].Id := 's0';
+  A[0].Title := 't0';
+  A[0].MessageCount := 1;
+  A[0].WorkspaceKey := 'proj0';
+  A[0].Root := '/home/u/proj0';
+  A[0].UpdatedAt := '2026-09-24T10:00:00Z';
+  Result := A;
+end;
+
+{ L1 链接命中基线（有树 200 宽）：span 系 buffer 绝对列（含左树 32 偏移），
+  命中须用原始 AX——裸 LCol 比较整体左偏 32 会全灭。树带同行不是链接。 }
+procedure TestLinkHoverTreeOffset;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  R: Integer;
+begin
+  Sess := MakeSession('see https://example.com/x now');
+  Sess.SetTreeSessions(MkOneTreeMeta);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 40), TCell(CELL_EMPTY));
+  SimulateLoopFrame(Sess, B);
+  CheckTrue(Sess.TreeVisible, 'tree-link: wide viewport shows tree');
+  R := FindRowWithText(B, 'https://example.com/x');
+  CheckTrue(R >= 0, 'tree-link: url row painted');
+  { 树带先行：消息 hover 保持 htNone（树走自己的 hover 轨） }
+  Sess.ApplyMouse(mkMoved, mbNone, 6, R, 7000);
+  CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'tree-link: tree band no link');
+  { 主列左缘 32：URL 文本列 4 → buffer 列 38 命中 }
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 32 + 6, R, 7010),
+    'tree-link: offset link redraws');
+  CheckEqual(Ord(htLink), Ord(Sess.HoverTarget), 'tree-link: offset link target');
+  B.Free;
+  Sess.Free;
+end;
+
+{ L1 链接命中基线（无树 wrap 续段）：80 列主列 + 80 个 P 首段，
+  短 URL 整串落第二段（buffer 列 0..12）。同屏列首段行无链接——
+  LCol 口径在此误命中（LCol=5 ∈ [0,12)），续段 LCol=85 则漏命中。 }
+procedure TestLinkHoverWrapSegment;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  R: Integer;
+begin
+  Sess := MakeSession(StringOfChar('P', 80) + 'https://a.co');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 80, 30), TCell(CELL_EMPTY));
+  SimulateLoopFrame(Sess, B);
+  R := FindRowWithText(B, 'https://a.co');
+  CheckTrue(R > 0, 'wrap-link: url lands on continuation row');
+  CheckFalse(Sess.ApplyMouse(mkMoved, mbNone, 5, R - 1, 7100),
+    'wrap-link: same screen col on first segment no redraw');
+  CheckEqual(Ord(htNone), Ord(Sess.HoverTarget), 'wrap-link: first segment no link');
+  CheckTrue(Sess.ApplyMouse(mkMoved, mbNone, 5, R, 7110),
+    'wrap-link: continuation segment redraws');
+  CheckEqual(Ord(htLink), Ord(Sess.HoverTarget), 'wrap-link: continuation hit');
+  B.Free;
+  Sess.Free;
+end;
+
 { 刀 47：mermaid 节点 hover——mkMoved 命中节点盒（整盒 = 命中区）→
   htMermaidNode + 重渲；渲染期全量重写节点 span（命中盒加粗、其余剥粗
   自愈）；节点内移动不重渲；同行跨节点移动重渲（FHoverNodeIdx 记账）；
@@ -1040,6 +1129,8 @@ begin
   T.Test('mermaid hover state + highlight (k44)', @TestHoverMermaid);
   T.Test('tall-mode mouse view mapping (k45)', @TestTallMouseMapping);
   T.Test('link hover state + scan highlight (k46)', @TestLinkHover);
+  T.Test('link hover tree offset (L1)', @TestLinkHoverTreeOffset);
+  T.Test('link hover wrap segment (L1)', @TestLinkHoverWrapSegment);
   T.Test('mermaid node hover + highlight (k47)', @TestNodeHover);
   T.Test('mid-session drag export (k49)', @TestMidSessionDragExport);
   T.Test('scrolled selection highlight (t13e)', @TestScrolledSelectionHighlight);

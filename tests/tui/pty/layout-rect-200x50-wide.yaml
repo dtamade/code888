@@ -1,0 +1,7 @@
+name: layout-rect-200x50-wide
+backend: tmux
+source: L2 布局 rect 回归（200x50 宽屏；真帧探针 layout_rect_probe 驱动 shipped TuiLayoutTree，树 32 + 主列 123 + 右栏到顶 44，与 test_layout 全尺寸扫描同源）
+size: {cols: 200, rows: 50}
+command: 'build/bin/layout_rect_probe 200 50; sleep 1'
+assert:
+  - contains: "layout-rect W=200 H=50 tree=0,32 main=32,123 side=156,44"

@@ -15,6 +15,7 @@
 - 收敛后现状（2026-09-30 补记）：W1（TUI T2 C1–C5）+ W2（M14 R1/R2）+ T0–T14 + N5/N2/N10–N11 + U-series U0–U8 全部合入 main，HEAD `3b45337`；`feat/m14-sameport-handoff` commit-wise 已为 main 祖先（`efa0fbd`），该 worktree 残留 `M src/code888.server.http.pas + M tests/server/test_http.lpr` 为 M14 演进后续范围（非本 Plan），不得在本文件内扩大范围；§0.5 上文 worktree 实况为历史快照，不再作为执行依据。
 - M14 合流补记（2026-09-30）：`3aa690f` + `6ae6dd0` 落地单端口合流（首包 sniff 转 H1，`ServeAcceptedHttpConn` 门面，三路转交共用单源），HEAD 现为 `6ae6dd0`；core pin `8d8d9d96`→`e50f4c6e`（H1 read-prepend 部分填充 + 新门面，经 core worktree 隔离反哺合入，`test_http_h1prepend` 5/5）；`feat/m14-sameport-handoff` worktree 已由作者移除，无残留 worktree；本行仅记录事实，M14 后续演进仍不得在本文件内扩大范围。
 - 收敛补记（2026-10-01）：兜底环境两修复（`6e08b90` test_link 宽随行 + `371a860` session 宿主误判守卫）与 R3 L0–L3a（`7e86acc`/`2bf351e`/`e6b8ad3`/`cb6f265`/`5d167f3`/`ebe05e0`）全部合入 main，HEAD 现为 `ebe05e0`；`CHANGELOG.md` 快照随 HEAD 滚动，ROADMAP §8 已补对应四行；R3 实现为作者主线演进，本文件只记录收敛事实，不扩大执行范围。
+- 收敛补记（2026-10-01 evening）：R3 L3b（`d50bb42`/`9e30559`）+ 快照滚动（`abb5881`/`91877a2`）+ R3 Phase 8 DONE（`ce035ac`，文档-only）合入 main，HEAD 现为 `ce035ac`；`CHANGELOG.md` 快照随 HEAD 滚动，ROADMAP §8 已补 L3b 与 Phase 8 DONE 两行；R3 实现为作者主线演进，本文件只记录收敛事实，不扩大执行范围。
 
 ## 0. 基线事实（2026-09-30 实测）
 
@@ -886,1149 +887,361 @@ git status --short && git branch -vv && git worktree list
 
 ---
 
-# code888 config 彻底完成整改 Plan（C-series · 现行单源追加章 · 2026-10-01）
+# TUI layout 自适应专项整改 Plan（L-series · 2026-10-01 · 现行单源附录）
 
-> 当前目标：彻底完成项目配置部分。主模块恒为 `config`（registry L2），一次主攻一个模块。
-> 本章与 N-series/T-series 同文件共存，执行入口仍只剩本文件 + `docs/plans/ROADMAP.md`。
-> N/T 系列保持不动（历史与执行状态以其附录为准）；C-series 为 config 域唯一执行单源，不得回灌 N/T。
-> 纪律：先 CONTRACT 再实现再 `tests/config` 绿；core 反哺先 `git worktree add` 新 worktree，core main 干净才合，最后清理；测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`；关键设计沿 `docs/reference-codebases.md` 写借鉴/拒绝/理由，实现不 `uses` 对照仓；默认公网 LLM 不进 CI；门禁以脚本 exit code 为准。
-> 对照仓版本锚点（本次实测）：codex `codex-rs/config/`（9 层 + precedence + strict + MDM forced + sha256 指纹）；opencode `packages/opencode/src/config/`（Effect Schema + `onExcessProperty: ignore` + `{env}/{file}` 插值 + 无热重载）；grok-build `xai-grok-config/`（loader/version_overrides/campaigns/fs_atomic/signed_policy/env_overlay allowlist）+ `xai-grok-shell/src/config/`（notify + debouncer + 内容 hash + 分域 diff + 保旧）。
-> 不确定项一律标 `[未验证]`，不得当事实。
+> 当前目标：设计好 TUI layout 部分 —— 宽屏 / 高屏 / 窄屏灵活、现代、合理、正确的自适应布局。
+> 本章是本次 layout 专项反思的执行单源附录；执行只认本章 + ROADMAP §1.3（M13 深化），进度只认 ROADMAP。
+> 主模块恒为 `tui`（registry 行：core.tui + runtime 快照面只读 + session 只读；布局层零 IO）；一次主攻一个模块，
+> 本章内各刀按依赖串行，不同文件才并行。实现不 `uses` 对照仓；三仓只做设计对照（codex / opencode / grok-build），证据路径见 L8。
+> 基线：`src/code888.tui.layout.pas`（360 行）+ `tests/tui/test_layout.lpr`（11 组）+ `docs/tui/LAYOUT.md` +
+> `CONTRACT.md §4` + `ARCHITECTURE.md §3.2/§8` + `WORKBENCH.md §5` + `SESSION-TREE.md §2`，以 2026-10-01 实测为准。
+> 结论先行：布局生成已单源（`src/` 唯一装配入口 `session.view.frame.pas:317 TuiLayoutTree`；消费侧只读 rect，未见自算列宽；
+> 换行宽度统一 `frame.pas:322 SetWrapWidth(L.Scrollback.Width)`；阈值全走 `CODE888_LAYOUT_*`，消费侧无布局算术硬编码）。
+> 根本路线无问题，不替换架构。本章只做文档真相收敛 + 单源加固 + 门测锁死 + 自适应补齐 + 卫生收尾。
 
-## C0. 基线事实（2026-10-01 实测，本章证据底座）
-
-- 本仓 config：`src/code888.config.pas 818 行` + `src/code888.runtime.config.pas 94 行`（`wc -l` 实测）；`tests/config/test_config.lpr 896 行 32 注册`（`lpr:861-892`）。
-- 门测实测：`make test-config NEXTPAS_CORE=/home/dtamade/projects/nextPas/core` → **32 passed / 0 failed / 0 skipped**（含 M9 S1 4 + S2 5 + S3 1 + S4 8 + S5 4 + S6 2 + K5 8）。
-- 门禁实测：`sh scripts/check-modules.sh` exit 0 + `sh scripts/check-duplication.sh` exit 0（本轮实测）。
-- 公开边界：`TConfig=class` + 强类型 Getter（`GetStr/GetInt/GetBool/GetFloat/GetStrArray/ToJson`）+ `Watch/CheckReload` + `Validate` + `GetOrigin/Origins` + `DiscoverConfigLayers` + K5 八谓词（`ConfigSigGate/Verify/SemVerCompare/VersionOverrideApplies/ApplyVersionOverrides/LayerWarnSkip/AtomicWriteAllowed/RollbackAllowed/DeepMergeKeys`）。
-- 底座合规：`code888.config` uses 为 `nextpas.core.{base,config,config.watcher,regex,text.conv,crypto.ed25519,fs,path}`，无 `Classes/SysUtils/http.impl`（实测）；`System.Copy/Length` 为 FPC 固有免 uses 调用，guard 不拦，裁决见 C20。
-- 消费侧：`cli` 唯一创建 + 校验入口（`code888.cli.pas:399,425,429,441,451`）；`ApplyRuntimeConfig` 主消费面（`runtime.config.pas:24-91`）；`BuildCliConfigSchema 34 键`（`cli.support.pas:53-68`）；`GetOrigin` 唯一生产调用 `tui.launch.pas:199`；`Watch/CheckReload/Origins/ToJson/provider.fallback/render_mermaid/session.max_budget` 零生产调用或悬空（详 §1）。
-- 路线图：M9 DONE（S1-S6，`ROADMAP.md §1.3` M9 行）；K5（2026-09-29 `2e81cba`）为谓词壳，ROADMAP §8 无独立 K5 行。
-- 工作区：本 worktree detached 于 `9e30559`，`git status --porcelain` 空（干净基线，实测）；core pin `rev e50f4c6e date 2026-09-30`；本章只读审计未改 src（除本文件落盘）。
-- 架构根本判断：五平面 + 依赖朝内 + core-only + TOML 主源（D9）+ 分层 merge + env 置顶 + 坏重载保旧，实测与三仓择优一致，无根本性路线错误，无需替换架构。本章在现路线内做硬化与接线。
-- 不确定项：全量 `make test` 通过数本轮未重跑 `[未验证]`；`bench-check` 实测值本轮未跑 `[未验证]`；三仓远端 CI 全貌 `[未验证]`；core 本地检出 rev 与 pin 一致性 `[未验证]`（未跑 `rev-parse`）。
-- 对账注（执行后补）：上两行 32 数为本章落盘时基线；C2 补齐后 `test_config` 为 **55 注册 / 55 passed / 0 failed / 0 skipped**（双跑一致：54 项 + 补刀浮点 bounds 1 项，见附录 CC）；基线行保留作历史，验收以附录 CC 为准。
-
-## C1. 问题—根因—目标总表（全部有行级证据）
+## L0. 差距—根因—目标总表（全部有行级证据；不确定标 [未验证]）
 
 | ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
 |----|------------------|------|----------|------|
-| CG1 | 文档漂移：`README §2.2/§3/§3.1` + `ARCH §3` 仍写 `record + TomlValue + LoadConfig/Get:JSONValue?/Watch():void` 旧形状，实现与测试走 `class + 强类型 Getter`（`code888.config.pas:47-88` vs `README:80-88,130-151` vs `ARCH:76-83`） | CONTRACT 精化只同步 CONTRACT，未同步导航与架构 | 三文档同为 class 形状，旧形状零残留，`docs-check` 钉住 | C1 |
-| CG2 | 门测 gate stale：`focused-gate 31 用例` vs `lpr 32 注册`，gate 零 K5、`TC-COMPILE-002` 旧名、`TC-FUNC-003 nil` 措辞 stale、`Pattern/cvFloat/cvStrArray/Origins/env` 无 gate（`focused-gate:239-245` vs `lpr:861-892`） | gate 自 S5/S6/K5 后未修订 | gate 与 CONTRACT §2-§4 同构，K5 八项 + S5/S6 入门，每项有谓词 | C2 |
-| CG3 | 15 项 gate 无实现测试：空 TOML、仅表头、超长 key、unicode、目录、重复 Watch、回调抛错、非阻塞、Get 无副作用、DEP 四项、COMPILE 003/004、DOMAIN-001/002 部分键、EDGE-005 真抖动（`focused-gate` 全表 vs `lpr`） | 门测随刀追加无矩阵规划 | 缺口矩阵清零或书面 defer，每刀新增门测有名单 | C2 |
-| CG4 | 分层栈三写法 + 显式层语义不合：愿景六层（env→显式→项目→profile→用户→defaults，`README:30-40`）vs 实际两形态（`[显式] 或 [用户,项目]` + env 顶，`cli.pas:388-438` + `config.pas:141-158,222`），profile/defaults 零对象，显式为替换非压栈 | 愿景图先行，实现只做两形态 | 栈图诚实化 + 显式语义冻结（替换 vs 压栈二选一）+ profile/defaults 去留书面 | C3 |
-| CG5 | 目录合并承诺无兑现：`README:14,133` + `ARCH:163-169` 允许目录 vs 实现 `TryLoadFromFile` 单文件（`config.pas:210-216`），`TC-EDGE-006` 无测试 | 文档超前，实现缺分支 | 目录支持落地或文档收回，二选一 + 门测锁定 | C3 |
-| CG6 | 密钥指针悬空：CONTRACT §1 keyring/sanitizer 指 bridge §6.4，该节无条目；0600/脱敏写成规范但为候选（`CONTRACT:10` vs `bridge:326-335` vs `env-secrets-draft §4`） | 登记指针未跟随 bridge 演进 | 指针修到真落点（redact §6.6）+ 候选/已落地标签 + 实现零改（文档刀） | C4 |
-| CG7 | 非阻塞证据弱：CONTRACT #6 + ARCH §7.3 + gate `TC-INV-003` 自降为文档一致，实现为同步轮询（`config.pas:331-363`），`lpr` 全串行 `TSleep` | 不变量靠设计审查，无证据 | 轮询非阻塞语义冻结（短临界 + 无 IO 追溯）+ 超时/并发门测或书面 defer | C5 |
-| CG8 | schema 四缺二超：生产四键无校验（`tools.review_high_risk/agent.budget_warn_threshold/runtime.doom_loop_threshold/share`，`runtime.config:46,49,91` + `cli.pas:606`）vs schema 二键零消费者（`provider.fallback/render_mermaid`），坏值静默落缺省 | schema 与消费双轨演进 | 34→38/36 收敛：四缺补齐 + 二超接线或删键 + `share` 文档化 | C6 |
-| CG9 | 文档键悬空：README 命名空间表（`openai.api_key/apply_mode/lsp_stdio` 等）全非生产键；`session.max_budget` 零 src 命中；`server.*/workspace.*` 零读取（全仓 `Get*` 字面量实测） | 示例键未跟随消费演进 | 键 inventory 单源化：示例键换真键或标示例，悬空键接线或删除 | C6 |
-| CG10 | 大小写两处实锤：Validate strict 精确 `=`（`config.pas:502`）vs `Has/GetOrigin` 不敏感；`MergeOneKey` 精确 `=`（`:683`）vs `OverrideStripKey` 小写化（`:670`） | 两套比对各写各的 | 全链小写归一：strict 比对归一 + Merge 键归一 + 门测锁定 | C7 |
-| CG11 | 错误信息三档差：Validate 无实际值（`expected int/number/bool/out of range/invalid value/unknown key`，`config.pas:409-510`）；`CheckReload` 吞异常无 Err（`:355-360`）；多层失败只 `LPath: Err` 无首坏定位 | 错误只够 fail，未够排错 | 错误带实际值 + 重载 Err 可查 + 首坏层定位（不引入新依赖） | C8 |
-| CG12 | 并发无锁：`TConfig` 多字段组合态（`FCfg/FFileLayerCfg/FEnvKeys/FReloadNotified`）无组合原子性（全文无 Lock，818 行实测），core 单锁不够 | 单线程假设未书面 | 组合锁（core.sync）或线程亲和冻结，二选一 + 并发门测或书面 | C9 |
-| CG13 | 回调抛错反语义：`FOnChange` 在 try 内（`config.pas:351-352`），抛错被当坏 TOML 回滚成功合并（`:355-359`），违 gate `TC-ERR-004` | 发射与合并同 try | 回调移出 try + 回调异常隔离（记因不回滚）+ 门测 | C9 |
-| CG14 | Watch 语义未定义：重复 Watch 静默换回调（`config.pas:321-329`），`Watch(nil)` 静默重载，无 Unwatch，违 `TC-EDGE-007` | 监听生命周期未设计 | 幂等/替换二选一冻结 + Unwatch + nil 守卫 + 门测 | C10 |
-| CG15 | 热路径浪费：`CheckReload` 无变化热路径仍全量 `Clone`（`:339` 在 watcher 判前），`Rebuild` 全层重读 + env 全扫（`:208-222`），watcher 只盯顶层（`:325`） | 原位 watcher 语义下的保守快照 | watcher 独立实例（FCfg 不被原位改）+ 分层 mtime 短路或书面保留 + 门测 | C11 |
-| CG16 | `Origins` 空 env 噪音：无条件 `['env',...]`（`:266-271`），与 `GetOrigin` 回落矛盾 | 清单语义未定 | 空 env 不含或 `env(empty)` 二选一 + 门测 | C11 |
-| CG17 | 重试哨兵两套：`retry_*` 任一配则另两项补 0（`runtime.config:55-68`）vs fetch `0=未配`（`:86-88`）；`GetInt -1/0`、`GetBool True/False`、`StrArray 空/缺失` 三套未配语义并存 | 各键各自为政 | 哨兵统一约定 + fetch/重试同形 + 浮点 bounds 可表达 + 门测 | C12 |
-| CG18 | 同键两语义：`cluster.pas:944` 旧二值 sandbox 比对 vs `runtime.config:74-80` 五档解析 | 展示串未跟随装配演进 | 旧分支删或转调五档单源 + 门测 | C13 |
-| CG19 | 热重载生产不可达：`Watch/CheckReload` 零生产调用，长驻进程不轮询；`Origins/ToJson` 零生产调用，`GetOrigin` 单调用（`launch.pas:199`） | 测试兑现，生产未接 | 长驻接线或书面 defer（server/TUI 二选一）+ 闲置出口去留书面 | C14 |
-| CG20 | bench 名不副实：`config.Reload.3layer` 实为 20× `Create+ToJson`（`bench_phase1:230-235`），非 Watch 热路径，阈值 `8600`（`bench-check:50`）未钉热成本 | bench 随手复用创建路径 | 真热路径 bench（CheckReload 命中/未命中）+ 阈值 + 命名诚实化 | C15 |
-| CG21 | env 无 allowlist：`CODE888_/__` 可注任意点路径，无 allowlist/容量/审计（grok `config_override:100-153` + `env_overlay:15-17,130-167` 为镜） | 最激进也最裸 | 叶 allowlist + 顶层整表须为表 + 超限拒 + 门测（借鉴 grok，拒抄表内容） | C16 |
-| CG22 | K5 五面皆壳：签名无钥管理/分发/轮换/principal/expiry/sidecar/Verdict；version_overrides 无 loader 装配/campaigns/不可解析剥离保可用；atomic 零调用；loader warn-skip 脱节；deep_merge 扁平 vs 递归；rollback 语义未验证（`config.pas:96-131,519-814` vs grok 五文件） | 判定形状先行，装配缺席 | 五面逐面裁决：接线/删除/书面 defer（version 先行，签名次之，其余收敛） | C17-C18 |
-| CG23 | 层语义无名：`ALayers` 顺序即语义，无名层、无单调断言（codex `precedence + verify_layer_ordering` 为镜）；互斥键无归一（grok `normalize` 为镜） | 顺序隐含语义 | 轻量层标签 + 单调断言 + schema 互斥组（不抄九层枚举） | C19 |
-| CG24 | 桥接登记过期：bridge §4 `toml + fs.watch` vs 实际 `config + config.watcher + regex/text.conv/ed25519/fs/path`；`config→protocol` 零代码引用；`uses path` 零 `Path*` 调用疑冗余；`System.` 裁决未书面；`ApplyRuntimeConfig` fail-closed（未知→sbpOff）无 CONTRACT | 文档未跟随实现 | bridge/registry 同步 + 冗余 uses 裁决 + `System.` 白名单 + 运行时契约补段 | C20 |
-| CG25 | 反哺两实一虚：semver（core 零命中，实缺口）+ builder 链（core 现货，未用）实；sig gate/warn-skip/atomic 谓词零调用虚（过度封装，非错误抽象） | 通用/专用未分拣 | semver 上游（worktree）+ builder 评估 + 虚壳删除/内联 + `KeyId` 死字段裁决 + `on E:TObject` 收窄 | C20 |
-| CG26 | 超越两真两伪：坏下层保旧全量（含 watcher 回滚 + 循环内断言 + 阳性恢复，`lpr:282-344`）真；`Origins` 不触发 IO 真小；`GetOrigin` 最简半真（缺哈希/禁用层）；env 置顶半真（缺 allowlist）；rollback/扁平合并伪 | 真伪未分 | 真项产品化（文档 + bench 锁）+ 半真补齐（LayerVersion/allowlist）+ 伪项改称简化 | C21 |
-| CG27 | 秘密与运营拒收：`{file:}` 秘密文件（opencode 为镜）缺 keyring/脱敏前置；campaigns/MDM（grok/codex 为镜）路线图无阶段 | 前置未齐 | `{file:}` 候选排队 + campaigns/MDM 书面拒绝（现阶段不做） | C22 |
+| G1 | 宽屏可用阈值文档错误：`LAYOUT.md §2.1 L38-40` 写 `W≥105 起可用`，但 `layout.pas:127-136 TuiTrySide` 要求 `SideW≥24 且 MainW=W-1-SideW≥80`，`105→SideW=35/MainW=69<80→False`；`test_layout.lpr:85-87` 锁定 `105/120→False、121→True`；同文件 `§4.6 L190-193` 表写 `≤120 无右栏`，与 105 自相矛盾 | `SideW≥24` 单条件误写成双条件结论；P2-1 修双重标准时正文残留 | 文档阈值统一为 `121`（单列门），`105` 三处（`§2.1`/`§4.4`/`§11.2`）订正；`141-156` 注释数同步为 `141-160` | L0 |
+| G2 | `TTuiLayout` 记录定义过时：`LAYOUT.md §3 L66-78` 仅 8 字段，`layout.pas:57-72` 实际 13 字段，多出 `Tree/Workbench/Subview/PadL/PadR`；纵向和公式文档写 `Status/Composer/Hint + TopPad = H`（L83，未提 Scrollback 与 Workbench 容器），实现为 `TopPad+Scrollback+Hint+Workbench=H`（容器）或 `TopPad+Scrollback+Status+Composer=H`（降级），门测 `test_layout:131-136,334-337` 锁实现公式 | Workbench（S19）/左树/子视图落地后 §3 未回写 | §3 记录定义补全 13 字段 + 双模式纵向和公式 + 容器内 `Composer/Status/Subview` 归属；`ARCHITECTURE.md §3.2 L88-94` 四行分区补 `Side/Tree/Workbench/Hint/TopPad`，`§8 L274-290` 子系统表增 `code888.tui.layout` 行 | L0 |
+| G3 | `Workbench` 高公式文档漏 4 行：`WORKBENCH.md §5 L120-124` 写 `Height=输入+1(状态)+子视图`，实现 `layout.pas:49 kWorkbenchFrames=边框2+状态1；:260 LWBH=LInput+3+1(tabbar)+LSubH；:263 BottomH=LWBH+Hint`，即 `Input+3+1+Sub` 外加 `Hint=1`；`test_layout:162` 锁 `120×24+1行→WB=8(=1+3+1+3)`；上界文档只写 `kWorkbenchMaxH`，实现 `:149-156,:167-170` 为 `min(H div 3,12)-frames-tabbar-1` 双重钳制；另 `WORKBENCH.md:123` 写 short 档“输入+状态行”2 行 vs `LAYOUT.md:45` + 实现 `:252-253` short 合并 1 行 | 两文档各写一半，实现公式只以代码+门测为准 | WORKBENCH §5 公式订正为实现公式（含边框/切换条/Hint、`H div 3` 取小、short=1 行）；`LAYOUT.md` 头状态 `设计 v2 2026-08-09` 更新，`§12 Q1` 拖拽自滚问题关闭（t13m 已落地） | L0 |
+| G4 | slash 位置两文档直接相反：`LAYOUT.md §5.2 L251-253` 覆盖 scrollback 底部 2 行弹出层（不占 rect）vs `WORKBENCH.md §4 L109-113` 内嵌工作台（括号明写修正 §5.2，覆盖层留给 SessionPicker）；`layout.pas` 无 Slash 字段，`test_layout` 无位置断言 | 修正单向写入 WORKBENCH，LAYOUT 未同步 | 以实现真相裁决一处为准（读 `session.frame/subview` 实现后定），另一处改为“见主源”单向引用；本章不预设立场 | L0 |
+| G5 | 主列最小宽双定义：`layout.pas:133 TuiTrySide` 用毛宽 `MainW=W-1-SideW≥80`（不扣 Pad），`:212-213 TuiColumnBudget` 用净宽 `LRailCap=LLeft-1-80-2*Pad`（扣 `2*PadNormal=4`），注释 `:210-211` 自称净宽；实例 `W=121 无树` 单列 `Side=40` vs 预算 `Side=36`；且 `TuiLayoutTree:345-348` 在 `TreeW=0` 时直接回退 `TuiLayout`，丢弃预算侧值，“预算单源”在该分支不成立 | 单列门与三列门各写一遍主列定义；回退分支走捷径 | 冻结其一（默认净宽，即预算口径；若作者裁决毛宽则两处同改），`TreeW=0` 分支改为消费预算 `SideW`（或书面证明两分支逐字节等价并加门测）；`§4.6 L183` 公式与实现注释同字 | L1 |
+| G6 | 命中列基准不一致（事实，非建议）：`session.view.coord.pas:98-133 LocatePos(AX-ALeftX)`，6 处传主列左缘（`hover.pas:191-192,224,322-323,430-431`、`pointerctl.pas:416,506,887`、`nodemodal.pas:823-826`），3 处取缺省 0（`pointerctl.pas:832-838 LocatePos`、`hover.pas:279-280 HoverStrip`、`hover.pas:328-329 NodeHover 全高循环`）；另 `hover.pas:191-198` 同一函数内 `LocatePos(...,ALeftX)` 得逻辑 `LCol`，但 `198 SessionHoverLinkAt(ASpans,LRow,AX)` 用原始 `AX`（buffer 列），`state.pas:1026-1035` 直接比 `ColStart/ColEnd` 无换算 | 左缘换算靠调用方自觉，无单源守卫 | 命中入口统一收 `ALeftX`（缺省 0 的三处要么显传要么书面证明同系），链接命中统一用逻辑列；`FMainX`（`session.pas:2462` 逐帧落账 + `936,946` 指针注入）与 `ALeftX` 参数链二选一（保留参数链、缓存仅作诊断，或反之并给出理由） | L1 |
+| G7 | 宽度钳制不连续 + 阈值不一（事实）：wrap 非法宽回退 `scrollback.layout.pas:73-74,143-144` / `model.pas:111-112`（`≤0→100`），而 `frame.pas:146-151 SessionViewWrapWidth` 仅 `Dec(1)`，`W=0/1+scrollbar→0/-1→100` 跳变；`frame.pas:220-222 LW:=Width-8 clamp 16` 小宽反抬；`MainW<0→0` 有钳（`:282-284`）但 `Side/Scrollback` 高未在 Make 前钳制；窄自愈三阈值并列（`loop.services:355-359 <2`、`state.pas:762 <16×<8`、`sessiontree.view:317 <8`）；硬编码散落（`frame:331 kMaxW=56`、`modal:104-105,155-156,197-198 56/9`、`panel:308-309 64`、`picker:183-184 64`、`review:196-197 76` 等，单源外字面） | 各层各自 fail-closed，缺少布局层统一钳制契约 | 布局层冻结：非法尺寸回退 vs 连续钳制的选择表（wrap/Modal/折叠摘要各一行），窄阈值统一或书面三分工，布局拥有字面全部进 `CODE888_LAYOUT_*`（modal/overlay 槽位纳入布局常量表，对齐 grok `LayoutConfig` 思想但只收几何槽位） | L1 |
+| G8 | 门测缺口（承诺未钉住）：short 合并行 40 列分界（`§2.4`，`test_layout:50-51,74` 仅断高/位）；面板栈规则（`§4.1` Budget→Context→Tools、最小宽24/最小高、1 空行分隔、空数据隐藏、标题样式，`test_layout` 零覆盖）；`PanelsVisible` 单布尔语义（layout 仅收 `SideWanted`）；`TestScan` 缺 `Composer/Side、Hint/Side、Workbench/Side、Status/Workbench、Subview/Side` 不重叠；`Tree=0` 预算36 vs 装配40 分歧无门测；代表锁无 `80×24` 经典单点；左树列内几何（`SESSION-TREE §2.1 x=2/4/6、chrome 4行、y=5首行`）无门；折叠阈值/slash/sticky/焦点/选区/鼠标/composer 逆映射在 `test_layout` 零覆盖（是否在 `test_session` 有覆盖[未验证]） | 门测随刀追加，无矩阵规划 | L2 逐项补门（清单见任务节；凡在 `test_session` 已覆盖的改为双向引用，不重复建门） | L2 |
+| G9 | 像素/resize/PTY 不驱动真布局：`check-tui-pixels.sh`（80×24/120×40/200×50）、`check-tui-resize.sh`（80→120→200→80）用 printf 假盒断 `╭/mermaid/Copy Source/file://`；`tests/tui/pty` 尺寸类（`pixels-*/resize-*/reflow-narrow-20×10/reflow-max-300×60`）assert 仅 `contains/first_line_contains`，无 `Side/Tree/Workbench/TopPad/Hint` rect 断言；`bench_tui.lpr` 零 `TuiLayout/TuiColumnBudget/TuiTrySide` 引用，无布局吞吐门 | 回归停在存活级，未到几何级 | PTY 加 `layout-rect` 断言（3 代表尺寸 × 有/无树 × 有/无右栏，断 `Tree 0-or-32/Side 只缩不涨/纵向和/底贴屏`）；`bench_tui` 增 `layout-assemble` 项（O(1) 算术等价 + 全尺寸扫描耗时上限，不做 wall-clock 阈值比较，只做零回归上限，防 flaky 写法见 U5 注释） | L2/L5 |
+| G10 | 浮层几何双家族：`tui.modal.pas:74 ModalGeom`（8 处同形调用）vs `session.view.geom.pas:46,59,72 BoxWidthX/CenterBox/BottomBox`，另有 `session.export.pas:118,504 SessionExportModalGeom` 第三处、`frame.pas:220-222 LW` 第四处；截断两口径并存（显示列 `ClipToWidth` 约 9 处 vs 字节 `Copy` 5 处：`panel.pas:98`、`frame.pas:175`、`slash.pas:167,174,181`） | 按位置各立一名，宽度钳制未单源 | 浮层定位收敛为一源（`ModalGeom` 或 `CenterBox` 二选一，另一处一行转发 + deprecated），截断统一显示列口径（字节 Copy 五处迁移），`Modal BoxW/X/LVis/Y` 四钳 + `.min(area)` 收尾（抄 grok `compute_modal_dims` 形态，拒绝其 crate 路径） | L3 |
+| G11 | 窄屏只有隐藏、无覆盖抽屉：narrow/short 右栏/左树整体隐藏正确，但无 peek 能力；opencode 窄屏 `absolute` 暗色遮罩抽屉（`session/index.tsx:1343-1352`）可借形态；codex 宽/窄双 Renderable（`theme_picker.rs:142,146,237,253,401-404`）证明同一面板窄屏应给 Narrow 变体而非硬压缩 | 最小交互面正确，但窄屏能力少一档 | 窄屏加 `overlay` 一档：树/面板以全屏 dim 遮罩抽屉覆盖（不挤主列，不进 Tab 环，Esc 关），宽屏 inline 保持；`kSideMinW=24` 保持（拒绝 opencode 固定 42 与单一 `width>120` 一刀切） | L4 |
+| G12 | 行数固定 6、不随视口：文件 picker `kFilePickerVisRows=6`、全局搜索 `GlobalSearchVisible` 默认 6 行，与 grok `file_search/dropdown.rs:42 visible_rows=area.height` + `overlay_list.rs:27 60% cap + 42-50 visible/scroll_offset` 同源思想相悖；codex `desired_height(width)` 先量后画契约（`renderable.rs:16-18`）本仓只有 scrollback 级 `ScrollbackDesiredHeight`，无帧级 modal/overlay/picker 高度期望 | 固定行数简单可靠，但高屏浪费、矮屏溢出 | 行数视口驱动：`height/visible/scroll_offset` 同一 `(len,selected,area)` 推导（抄 grok 同源派生，拒绝 nucleo/matcher 部分）；帧级 `DesiredHeight` 纯函数（O(1) 算术等价证明，不测 wall-clock） | L4 |
+| G13 | resize 只有合并、无宽高分流：loop 侧 `CODE888_TUI_RESIZE_MERGE_MS=16` 合并正确（同 grok `RESIZE_DEBOUNCE=16ms`），但布局层无缓存、无 Case 区分 —— 高度变化也触发 `SetWrapWidth→RecomputeAll` 全量重排（`model.pas:109-117→RecomputeTotal` 双循环 + 逐行 grapheme 扫描）；grok `prepare_layout Case1(变宽全重建)/Case2(脏高增量)/Case3(快路径) + ScrollAnchor`（`mod.rs:1318,1339,3405`）+ codex `overflow scroll(y)` 尾滚思想未吸收 | 帧预算只覆盖动画/合并，未覆盖重排语义 | 布局层冻结宽高分流：变宽→重算 wrap + 重钉逻辑行锚点；仅变高→保持偏移、不重排 wrap；`repin` 单一契约（宽变重钉逻辑行、高变保持偏移、modal 居中钳制）；layout 层自身保持无状态，状态（cache/width/anchor）仍在调用方，布局只给纯判定 + 钳制 | L5 |
+| G14 | 高屏收益弱：tall 仅 `TopPad=1 + Subview` 放大（`layout.pas:248-249,164-177`），可视行缓存/折叠摘要行数不随高度放大；`TuiWorkbenchInputLines/TuiSubviewLines` 同算 `min(H div 3,12)` 两次；`TuiLayoutRailW` 对外公开但 `src/` 内调用仅 `329,351`；`TuiSideRailW` 单行 min 公开；`ScrollbackDesiredHeight` 仅加法；`SessionViewWrapWidth/ScrollRegion/ScrollTrack/WorkbenchActive/NavTickCell` 等 3-7 行薄包装散在 frame/panel/tree | 薄抽象低害，但高屏策略缺一等输入 | 本章只做：双函数上限合并（一次算 `min(H div 3,12)`）、`RailW` 可见性裁决（内部化或书面保留公开理由）、薄包装保持不动（拒绝为复用而复用）；tall 收益（可视行/折叠摘要随高度）书面 defer，列为超越机会，不在本章实现 | L6 |
+| G15 | 死码与名碰撞：`kComposerH`（`layout.pas:43`）全仓零读；`TColumnBudget.MainX` 恒 0（`197-198` 置 `0/AWidth`，`TuiLayoutTree:345-351` 只消费 `TreeW/SideW`，`SideX/MainW` 无消费者）；`PadL/PadR` 只写不读（`268-277` 赋值，`src/` 无消费，换行走 `Scrollback.Width`）；三 `*.layout.pas` 同名零复用（屏分区 / wrap行号 / mermaid rank盒，仅名字碰撞） | 容器化/三列演进残留 + 命名未隔离 | 死码删除或书面保留（`kComposerH` 删；`MainX/SideX` 删或注明诊断用途；`PadL/PadR` 要么接线要么删并同步门测）；三 layout 文件头注释隔离（不共享代码，不改名，若改名需 deprecated 一版） | L6 |
+| G16 | 超越机会（已验证强项，不回退）：全尺寸属性测试 `W20-300×H5-60`（三仓均无；codex 仅单例快照，opencode sidebar 零单测，grok 测多但分散）；纯函数布局 + 单装配入口；弹性栏宽 `min(W div 3,44)≥24` + 导航优先仲裁；折叠与虚拟滚动正交（TotalRows 不变 + 前缀 O(1)）；选区三态枚举编译期防漂移 + 坐标纯函数 | — | 产品化 + 文档化 + bench/PTY 锁死：代表锁（T12 O1 已有）+ PTY rect 断言 + layout bench 上限 + CONTRACT/ARCHITECTURE 回写，不回退 | L2/L5/L7 |
 
-> 借鉴/拒绝总则：grok allowlist/单坏层跳过/错误 redaction/归一、codex precedence/首坏定位/forced 复检/指纹借鉴；grok 签名全套/campaigns、opencode `ignore` 超额默认拒绝；详 C16-C19/附录 A。
+三仓对照结论（AGENTS §0.3；实现不 uses 对照仓）：
+借鉴（形态抄、路径拒）：codex `side_by_side_layout_widths→Option<(list,side)>`（`list_selection_view.rs:96-110`，阈值就近命名）+
+宽窄双 Renderable（`theme_picker.rs:142,146,237,253,401-404`）+ `desired_height(width)` 先量后画（`renderable.rs:16-18`）+
+overflow 尾滚（`rendering.rs:344-345`）；opencode 窄屏 absolute 遮罩抽屉（`session/index.tsx:1343-1352`，只借形态不借 `width>120/42` 魔法数）；
+grok `compute_modal_dims` 最终 `.min(area)` 钳制 + `0..70` 窄扫回归（`modal_window.rs:576-583,1308`）+ overlay 高/可视/滚动同源派生
+（`overlay_list.rs:15,27,42-50` + `dropdown.rs:17,42,96`）+ `LayoutConfig` 几何槽位显式化（`config.rs:168,231`）+
+`16ms debounce + Case1/2/3 + ScrollAnchor`（`event_loop.rs:34,2369` + `scrollback/state/mod.rs:1318,1339,3405`）。
+拒绝：opencode 单一 `width>120`（`index.tsx:270`）+ 魔法数散装（`270,278` + `sidebar.tsx:30` 两处 42）；
+codex 按终端型号限行重放（`resize_reflow_cap.rs:52`，自有虚拟 transcript 不跟）；grok selection 与布局耦合的隐式全局
+（`text_selection.rs:1-10`）+ clipboard 直写 stderr 进布局（`clipboard.rs:343,359`，与列几何正交）。
 
-优先级（收益×风险排序）：C0 基线 > C1/C2 文档门 > C6 键收敛（坏值静默最危险）> C10/C9 监听与回调（语义相反先行）> C7/C8 大小写与错误（排错）> C3 栈图诚实化 > C12/C13 哨兵与旧分支 > C16 env allowlist（裸注入）> C17-C18 K5 裁决（死代码先行）> C11/C15 性能（热路径）> C14 生产接线 > C19/C20 桥接与反哺 > C21/C22 超越产品化 > C4/C5/C22 defer 书面 > C23 总验收。
-
-## C2. 实施顺序总览（依赖、风险、收益排序）
+## L1. 实施顺序总览（依赖×风险×收益；串行链最短，写任务窄并发≤2）
 
 ```text
-Wave 0  C0 基线审计 —— 无前置，低风险，全后续前置
-  → Wave 1  C1 + C2 + C4 并行（3 刀纯文档/测试面：README/ARCH；focused-gate；bridge 指针+标签）—— 前置 C0；措辞锁定，后续 CONTRACT 改字以此为准
-  → Wave 2  C6 键收敛单刀串行 —— 前置 Wave 1；坏值静默先行，schema 口径冻结
-  → Wave 3  C10 + C9 并行（2 刀同文件不同段：Watch 生命周期；回调隔离+并发冻结）—— 前置 C6（回调语义不污染键口径）；章节锁：config 监听章 vs 回调章
-  → Wave 4  C7 + C8 并行（大小写；错误 redaction+首坏定位）—— 前置 Wave 3；纯判定面，与监听互斥
-  → Wave 5  C3 栈图诚实化单刀 —— 前置 Wave 4；目录二选一冻结，后续层语义以此为准
-  → Wave 6  C12 + C13 并行（哨兵统一；旧分支对齐）—— 前置 C3/C6；运行时装配面，不同文件
-  → Wave 7  C16 env allowlist 单刀 —— 前置 C6/C7（键表与归一先定）；fail-closed 先行
-  → Wave 8  C17 + C18 并行（version 接线；sig/原子/loader/合并/回滚收敛）—— 前置 C16；K5 域内两刀，文件同段故语义串行、门测并行（先定去留再写码）
-  → Wave 9  C11 + C15 并行（watcher 独立实例+分层短路+Origins；真热 bench）—— 前置 Wave 8；性能面，不同脚本与套件
-  → Wave 10 C14 生产接线裁决单刀 —— 前置 Wave 9；长驻行为变更最后
-  → Wave 11 C19 + C20 并行（层标签/互斥；桥接同步+反哺 worktree）—— 前置 Wave 10；文档面 vs core worktree，零文件重叠
-  → Wave 12 C21 + C22 + C5 并行（超越产品化；秘密/非阻塞 defer 书面）—— 前置 Wave 11；文档+门测面
-  → Wave 13 C23 总验收
+Wave A  L0 文档真相收敛（docs only，4 证并行读、串行写）
+  → Wave B  L1 列预算单源 + 命中基准 + 钳制契约（layout/coord/hover/frame/version，单刀串行）
+  → Wave C  L2 门锁 + L3 浮层单源（L2 tests/tui + yaml/bench；L3 modal/geom/export/panel；文件不重叠可 2 并行，语义 L2 先合）
+  → Wave D  L4 窄屏抽屉 + 视口驱动行数（nodemodal/modal/picker/search，同域串行）
+  → Wave E  L5 宽高分流 + repin + bench 上限（layout/frame/loop.services + bench_tui + PTY，单刀串行）
+  → Wave F  L6 卫生收尾（dead code/可见性/命名隔离，单刀串行）
+  → Wave G  L7 总验收（只读验证 + ROADMAP §1.3/§8 同步提案 + docs-check）
 ```
 
-排序理由：审计与文档先行防返工；坏值静默与反语义回调先行因错误放行不可逆；大小写与错误随后因排错是监听与键口径的输入；栈图冻结先于装配因层语义是 env/K5 的输入；哨兵统一在键表冻结后；env allowlist 在键表与归一后；K5 裁决在 env 后因 version 与 overlay 叠加语义需先定；性能在语义冻结后因 bench 是门的输入；生产接线最后因行为变更需稳定门禁；桥接与反哺隔离单走因涉及另一仓库；超越与 defer 收尾因每项需稳定口径。
-单模块纪律：每刀主模块恒为 `config`；跨模块只允许薄装配（cli schema/运行时装配/TUI 呈现 bridge 同步/文档同步），禁业务逻辑外溢；core 新增 `uses` 先改 registry + bridge §4。
+排序理由：文档真相先行防返工（G1-G4 阻塞一切引用）；单源正确性先于门测（G5-G7 不定则门测无判据）；
+门测先于自适应（G8-G9 锁死现状再加 L4/L5 行为）；浮层单源与门测文件正交可并行；卫生收尾最后（删码需全部绿为前提）；
+tall 收益书面 defer（G14）不进本章实现。单模块纪律：跨 `session.index/permission/runtime` 只允许只读复用与文面同步，禁业务逻辑外溢；
+core 反哺零新增（布局槽位已够；若 L1 钳制需 core 面，先改 registry + bridge §4，本章默认不触发）。
 
-## C3. 任务明细（问题→整改任务→验收标准）
+## L2. 任务明细（问题→整改任务→验收标准）
 
-### C0 存量基线审计（前置：无；主模块：无，读+记）
+### L0 文档真相收敛（前置：无；主模块：docs，tui 面；零行为变更）
 
-- 问题：CG1-CG27 行级证据需冻结，否则新刀与现状冲突。
-- 根因：连续收口后无 config 现状清单，allowlist 与实现脱节。
-- 目标形态：一份审计表：每 ID → 现状文件:行/门状态/去向任务号；core 六面存在性消项（semver/deep_merge/sig/loader/builder/path 冗余）；R3 与本章零重叠书面。
-- 整改方案：只读；`wc -l` + 全仓 `Get*` 字面量 + `uses` + bench/bridge grep 定位证据；输出本章 §0-§1 定稿 + ROADMAP §8 审计行（只增一行，不改旧正文）。
-- 涉及范围：docs 只增审计行；不碰 src/tests。
+- 问题：G1 + G2 + G3 + G4。
+- 根因：S19/S20/三列/左树落地后设计文档未回写；修正单向写入 Compensation。
+- 目标形态：`LAYOUT.md §2-§4` 与 `layout.pas + test_layout` 逐字一致；`WORKBENCH.md §5` 公式 = 实现公式；
+  slash 主源唯一；`ARCHITECTURE.md §3.2/§8` 与 CONTRACT §4 同构；`105/156` 残留清零。
+- 整改方案：
+  1. `LAYOUT.md §2.1`：`W≥105` 改 `W≥121`（注明双条件算术：`105→35/69` 反例），`§4.4`/`§11.2` 同改；
+     `layout.pas:349` 注释 `141-156` 改 `141-160`（与 `W-117=44→161` 到顶一致）。
+  2. `LAYOUT.md §3`：记录定义补 `Tree/Workbench/Subview/PadL/PadR` + 双模式纵向和公式（容器/降级）+
+     容器内 `Composer/Status/Subview` 归属 + `Hint` 在容器外；生成函数签名改为
+     `TuiLayout(W,H,SideWanted,InputLines)/TuiLayoutTree(W,H,Side,Tree,InputLines)` 现行形。
+  3. `WORKBENCH.md §5`：公式改为 `WB = Input + 3(边框2+状态1) + 1(tabbar) + Sub`，`Bottom = WB + Hint`，
+     `Scrollback = H - TopPad - Bottom`，上界 `min(H div 3,12)-frames-tabbar-1`，short = 1 行；
+     `LAYOUT.md` 头状态更新（v2→现行日期快照），`§12 Q1` 关闭（t13m 已落地）。
+  4. slash 主源裁决：读 `session.frame/subview` 实现后二选一（覆盖层 vs 内嵌），败方改为单向“见主源”引用，
+     不留双定义；`ARCHITECTURE.md §3.2` 补五区 + `§8` 增 `code888.tui.layout` 行。
+- 涉及范围：`docs/tui/LAYOUT.md/WORKBENCH.md/ARCHITECTURE.md` + `docs/tui/SESSION-TREE.md` 引用行（如需）；
+  不碰 `src/tests/bench/scripts`。
 - API/架构调整：无。
-- 实现顺序：Wave 0 首刀。
+- 实现顺序：Wave A 首刀。
 - 前置依赖：无。
-- 测试与验证：审计表行数 = §1 ID 总数（每行含文件:行或注销理由）；`ls src/code888.config.pas src/code888.runtime.config.pas` + `ls tests/config/test_config.lpr` + `make test-config NEXTPAS_CORE=/home/dtamade/projects/nextPas/core` 32/0/0 复核 + `check-modules/check-duplication` 绿。
-- 性能要求：无。
-- 兼容性/迁移影响：零行为变更。
-- 完成标准：§1 全行有去向；core 反哺候选队列书面。
-
-### C1 文档形状收敛（前置：C0；主模块：docs，config 面）
-
-- 问题：CG1。
-- 根因：CONTRACT 精化未同步导航与架构。
-- 目标形态：`README §2.2/§3/§3.1` + `ARCH §3` 同为 class 形状；旧 `record/TomlValue/LoadConfig/Get:JSONValue?/Watch():void` 零残留；`GetFloat` 加法入 CONTRACT 或删除二选一。
-- 整改方案：三处改 class 表 + 强类型 Getter 签名 + `ToJson/Watch/CheckReload/GetOrigin/Origins` 行；`GetFloat` 有生产消费（`provider.assemble:314-315` 经适配器）则 CONTRACT 补行，否则删实现；`docs-check` 加旧形状断言。
-- 涉及范围：`docs/config/{README,ARCHITECTURE,CONTRACT}.md` + `scripts/` docs 门（若需）。
-- API/架构调整：无签名变更（文档对齐实现）。
-- 实现顺序：Wave 1，与 C2/C4 并行。
-- 前置依赖：C0。
-- 测试与验证：`make docs-check` 绿；`grep -rn "LoadConfig(path): Config\\|Get(key: string): JSONValue\\|toml.*:.*TomlValue" docs/config/` 零命中；`grep -rn "GetFloat" docs/config/CONTRACT.md src/code888.config.pas` 同有同无。
+- 测试与验证：`make docs-check` 绿；`grep -rn "105" docs/tui/LAYOUT.md` 零命中（105 端口号等无关命中需人工排除）；
+  `grep -rn "141-156" docs/tui src` 零命中；`TTuiLayout` 字段名在 §3 与 `layout.pas:57-72` 逐个对齐（人工点名）。
 - 性能要求：无。
 - 兼容性/迁移影响：纯文档；外部链接保持（只改字不改名）。
-- 完成标准：CG1 三处闭环（一处一谓词）。
+- 完成标准：G1-G4 逐项闭环（一项一谓词）；`docs-check` 绿。
 
-### C2 门测 gate 重订 + 缺口补齐（前置：C0；主模块：tests/config 测试面 + docs gate）
+### L1 列预算单源 + 命中基准 + 钳制契约（前置：L0；主模块：tui；单刀串行）
 
-- 问题：CG2-CG3。
-- 根因：gate 自 S5/S6/K5 后未修订；门测随刀追加无矩阵规划。
-- 目标形态：gate 与 CONTRACT §2-§4 同构：K5 八项 + S5/S6 + `GetFloat/Origins/Pattern/cvFloat/cvStrArray/env` 入门；15 缺口清零或书面 defer；每刀新增门测有名单。
-- 整改方案：重写 `docs/config/tests/focused-gate.md` 矩阵（编译/功能/边界/错误/依赖 + K5 八行）；`lpr` 补：空/空白、仅表头、超长 key、unicode、`Get` 双读一致、重复 Watch（幂等/拒绝按 C10 冻结）、回调抛错隔离（按 C9）、`Has` 不敏感 vs strict 归一（按 C7）、`GetFloat` 正/坏型、`cvStrArray` 空 vs 缺失、`Pattern` 正/坏则、`DEP` 静态（无 http/无工具执行/依赖朝内三断言经 `check-modules` 引用）、抖动 21 次收敛升级为防抖断言（回调 ≥1 + 终值收敛）；目录用例按 C3 裁决（落地则加，收回则删 gate 行）。
-- 涉及范围：`docs/config/tests/focused-gate.md` + `tests/config/test_config.lpr` + `scripts/check-modules.sh` 引用（若 DEP 需 guard）。
-- API/架构调整：无公开签名变更。
-- 实现顺序：Wave 1，与 C1/C4 并行。
-- 前置依赖：C0；C10/C9/C7/C3 的语义冻结为本刀部分用例的前置（先加可加项，冻结项留钩子，C10/C9/C7/C3 落地后补齐）。
-- 测试与验证：`make test-config NEXTPAS_CORE=/home/dtamade/projects/nextPas/core` 全绿 + 新增名单（≥8 有名单）+ `gen-test-count --check` 若覆盖；`make docs-check` 绿。
-- 性能要求：`TSleep(20ms)` 循环保持，不引入真线程抖动（非阻塞门按 C5）。
-- 兼容性/迁移影响：零行为变更（测试面）。
-- 完成标准：gate 行数 = CONTRACT 条目数 + K5 八行；15 缺口每项有去向（测试/守卫/defer）。
+- 问题：G5 + G6 + G7。
+- 根因：单列门与三列门各写一遍主列定义；命中换算靠调用方自觉；各层各自 fail-closed。
+- 目标形态：主列定义唯一（默认净宽）；`TreeW=0` 分支消费预算；命中统一收 `ALeftX`；布局钳制选择表书面 + 实现同字。
+- 整改方案：
+  1. 主列口径二选一冻结（默认净宽：`TuiTrySide` 改为 `LLeft-1-80-2*Pad` 口径，与预算 `:212-213` 同式；
+     若作者裁决毛宽则反向改预算 + 注释，两处必须同字）。`TuiLayoutTree:345-348 TreeW=0` 分支改为
+     `TuiLayoutRailW(W,H,Bud.SideW)`（不丢弃预算），或提交逐字节等价证明 + 门测（L2）锁定。
+  2. 命中统一：`pointerctl.pas:832-838`、`hover.pas:279-280,328-329` 三处显传 `ALeftX`（或书面证明同系并加断言）；
+     `hover.pas:198` 链接命中改用逻辑列 `LCol`；`FMainX` 与参数链二选一（默认保留参数链，`FMainX` 降为诊断，
+     或反之并更新全部调用点 + 注释 `render.row.pas:29/render.pas:161/session.pas:299` 三处 `32` 注释）。
+  3. 钳制契约：`SessionViewWrapWidth` 非法宽连续化（`W≤1+scrollbar` 钳 `1` 而非跳 `100`，或书面保留跳变并加门测）；
+     `frame.pas:220-222 LW` 改连续钳（`max(内容,1)`）；`Side/Scrollback` 高在 Make 前钳制；窄阈值三分工书面
+     （`<2` 事件层 / `<16×<8` 内容层 / `<8` 树层）或统一；布局拥有字面（56/64/76/20/6 等）全部进 `CODE888_LAYOUT_*`
+    （改值先改 pin，见 version CONTRACT §5）。
+- 涉及范围：`src/code888.tui.layout.pas` + `src/code888.tui.session.view.coord.pas` +
+  `src/code888.tui.session.pointerctl.pas` + `src/code888.tui.session.view.hover.pas` +
+  `src/code888.tui.session.view.frame.pas` + `src/code888.version.pas`（如增常量）+ `docs/tui/LAYOUT.md §4` 公式同步。
+- API/架构调整：`TuiTrySide/TuiColumnBudget/TuiLayoutTree` 语义冻结（签名不变，行为以净宽为准）；
+  `SessionViewLocatePos` 调用规约书面化（`ALeftX` 必传）；`CODE888_LAYOUT_*` 只增不改值（改值走 pin 流程）。
+- 实现顺序：Wave B，L0 之后单刀串行。
+- 前置依赖：L0（公式措辞符合 L0 口径）。
+- 测试与验证：`make test-tui` 绿（含 L2 新增 `budget-vs-assembly` 与命中列基准门测）；`scripts/check-modules.sh` 绿；
+  `W=121/130/141/152/161` 五档 `Tree/Side/Main` 点名（`152→32/35/84` 保持）。
+- 性能要求：`bench-check` 统一句（阈值见 `scripts/bench-check.sh` + `PERFORMANCE.md §4.1`）；布局本身 O(1) 不新增热路径。
+- 兼容性/迁移影响：`W=105-120` 行为不变（本就无右栏）；`W=121` 无树档 `Side 40→36` 若走净宽会有 4 列变化，
+  属 bug 修复，需在 CONTRACT/CHANGELOG 行注明（行为变化 1 条，见 L7）。
+- 完成标准：G5-G7 每条有门测（新增 ≥1 有名单）；`TreeW=0` 分支不再丢弃预算（门测锁定）。
 
-### C3 分层栈诚实化 + 目录裁决（前置：Wave 4；主模块：config 文档 + 实现二选一）
+### L2 几何门锁（前置：L1；主模块：tests/tui + pty/bench 测试面；与 L3 文件并行）
 
-- 问题：CG4-CG5。
-- 根因：愿景图先行，实现只做两形态；文档超前目录分支。
-- 目标形态：栈图只写实际两形态（`[显式] 或 [用户,项目]` + env 顶）+ profile/defaults 去留书面（删图或标后移）；显式语义冻结为替换（现状，`cli.pas:421`）或压栈（改 cli 传三层链）二选一；目录支持落地（目录扫描 + 合并规则 + 后写覆盖）或文档收回（删目录字样 + gate 行删）二选一。
-- 整改方案：若选压栈：`cli.pas:388-438` 改显式追加到发现链尾（显式最高）+ `EConfigError` 语义保持；若选替换：三文档改“显式独占”措辞 + CONTRACT 注明；目录若落地：`DiscoverConfigLayers` 扩展目录展开（`core.fs` 目录枚举，经 bridge 登记）+ 合并规则（后写覆盖）+ 门测；若收回：删 `README:14,133` + `ARCH:163-169` 目录字样 + gate `TC-EDGE-006` 改明确错误。
-- 涉及范围：`docs/config/{README,ARCHITECTURE,CONTRACT}.md` + `src/code888.cli.pas`（显式分支）+ `src/code888.config.pas:141-158`（目录分支若落地）+ 门测。
-- API/架构调整：压栈选项改 cli 组装语义（显式从替换变压栈顶）；目录选项新增目录展开分支；其余为文档。
-- 实现顺序：Wave 5 单刀。
-- 前置依赖：Wave 4（C7/C8 排错先行，避免栈图返工）。
-- 测试与验证：栈图三文档一致（`grep -rn "profile.*后移\\|defaults" docs/config/` 仅注销/后移行）；显式+发现双配门测（压栈则三层 merge 断言，替换则独占断言）；目录门测按裁决；`make test-config + test-phase1（--config 退出 3）` 绿。
-- 性能要求：目录展开若落地，`Exists` 批量 stat 成本 bench 留痕（小目录可忽略）。
-- 兼容性/迁移影响：替换→压栈为行为变更（显式用户将额外继承用户/项目层，需 CONTRACT 写明迁移版号）；其余为文档收敛。
-- 完成标准：栈图/显式/目录三项各有裁决书 + 门测。
-
-### C4 密钥指针修复（前置：C0；主模块：docs）
-
-- 问题：CG6。
-- 根因：登记指针未跟随 bridge 演进。
-- 目标形态：CONTRACT §1 指针修到真落点（`bridge §6.6` redact 提案 + `server.auth` 0600 实处）；0600/不落盘/脱敏三条标候选 vs 已落地；实现零改。
-- 整改方案：改 CONTRACT §1 两行指针 + README §2.0 三条加标签（已落地/候选）；`env-secrets-draft` 顶部档案声明已存，不动正文。
-- 涉及范围：`docs/config/CONTRACT.md` + `docs/config/README.md`。
-- API/架构调整：无。
-- 实现顺序：Wave 1，与 C1/C2 并行。
-- 前置依赖：C0。
-- 测试与验证：`make docs-check` 绿；`grep -rn "bridge.*§6.4" docs/config/` 零命中（修到 §6.6/真落点）。
-- 性能要求：无。
-- 兼容性/迁移影响：纯文档。
-- 完成标准：指针可点达 + 标签齐备。
-
-### C5 非阻塞冻结（前置：C0；主模块：config CONTRACT + 测试面）
-
-- 问题：CG7。
-- 根因：不变量靠设计审查。
-- 目标形态：轮询语义冻结为短临界 + 查询无 IO 追溯（CONTRACT #9 已有）+ `CheckReload` 无锁短路径书面；并发/时限门测或书面 defer（二选一）。
-- 整改方案：CONTRACT §4 #6 补轮询形状（mtime/size 双判 + 快照恢复 + 回调递延）；门测加时限断言（`CheckReload` 无变化 <50ms 小文件，或 defer 裁决书）；真多线程测试 defer（Pascal 池成本，书面理由）。
-- 涉及范围：`docs/config/CONTRACT.md` + `tests/config/test_config.lpr`（时限一例）或 defer 书。
-- API/架构调整：无。
-- 实现顺序：Wave 12，与 C21/C22 并行（defer 书面收尾）。
-- 前置依赖：C0；C11 性能数据输入（热路径成本）。
-- 测试与验证：时限门测绿或 defer 裁决书 + `make test-config` 绿。
-- 性能要求：小文件无变化轮询时限 CONTRACT 定（缺省建议 50ms，机器留痕）。
+- 问题：G8 + G9 + G16（锁死部分）。
+- 根因：门测随刀追加，无矩阵规划；回归停在存活级。
+- 目标形态：`test_layout` 覆盖短合并行/面板栈开关/缺失 disjoint/预算一致/经典点/树列几何；PTY 有 rect 断言；bench 有装配上限。
+- 整改方案（只增门测，不改 `src` 语义；凡 `test_session` 已覆盖的改为双向引用）：
+  1. `test_layout` 增：short 40 列分界（`❯+输入优先/右侧state缩略/<40只留❯` 按实现真相断言或转 `test_session` 引用）；
+     面板栈（Budget→Context→Tools 顺序、最小宽24、空数据隐藏；标题样式转渲染门测引用）；
+     `PanelsVisible=false→SideW=0` 语义门；`TestScan` 补五组 disjoint
+    （Composer/Side、Hint/Side、Workbench/Side、Status/Workbench、Subview/Side）；
+     `Tree=0` 预算一致性（`TuiColumnBudget(W).SideW == TuiLayoutTree(W).Side.Width` 全 W 扫描）；
+     `80×24` 经典单点进代表锁；左树列内几何（x=2/4/6、chrome 4行、y=5首行，有实现才断言否则记 [未验证]）。
+  2. PTY `layout-rect`：3 代表尺寸（80×24 / 152×24 / 200×50）× 树开关 × 右栏开关，
+     断 `Tree 0-or-32/Side 只缩不涨/纵向和/底贴屏`（真 TUI 帧，非 printf 假盒；假盒场景保留但注明非几何门）。
+  3. `bench_tui` 增 `layout-assemble`：`TuiLayout/TuiLayoutTree/TuiColumnBudget` 全尺寸扫描耗时上限
+    （只做零回归上限，不做跨机 wall-clock 比较；写法仿 U5 算术等价注释防 flaky）。
+- 涉及范围：`tests/tui/test_layout.lpr` + `tests/tui/pty/*.yaml`（新增 layout-rect 组）+
+  `benchmarks/tui/bench_tui.lpr` + `scripts/bench-check.sh`（如增阈值）+ `docs/tui/test-gap-matrix.md` 同步。
+- API/架构调整：无公开 API 变更（测试面为主）。
+- 实现顺序：Wave C，与 L3 文件并行（不同文件；合前 L1 必须绿）。
+- 前置依赖：L1。
+- 测试与验证：`make test-tui` 绿；`make check-tui-pty` 全绿；`make bench-check` 绿；
+  缺口矩阵逐行点名（门测名 + 通过数 + 日期回写矩阵）。
+- 性能要求：bench 统一句；全尺寸扫描门测耗时进基线记录（只记录不设硬阈，或设宽松上限防回归）。
 - 兼容性/迁移影响：零行为变更。
-- 完成标准：门测或裁决书，无悬空。
+- 完成标准：G8 清单每条有门测或双向引用；G9 PTY rect + bench 上限绿；G16 锁死项不回退。
 
-### C6 键收敛（前置：Wave 1；主模块：config schema + 消费文档）
+### L3 浮层几何单源 + 截断口径（前置：L1；主模块：tui；与 L2 文件并行、语义 L2 先合）
 
-- 问题：CG8-CG9。
-- 根因：schema 与消费双轨演进；示例键未跟随。
-- 目标形态：schema 34→38（补四缺）或 34→36（补四缺 + 删/接线二超二选一）；`share` 文档化；README 表换真键或标示例；悬空键（`session.max_budget/server.*/workspace.*`）接线或删除。
-- 整改方案：`cli.support.pas:47-231` 补 `tools.review_high_risk(cvBool)/agent.budget_warn_threshold(cvInt≥0)/runtime.doom_loop_threshold(cvInt≥0)/share(cvStr)` 四规则（范围沿运行时语义）；`provider.fallback` 接线（provider 侧读点）或删 schema 行；`render_mermaid` 接线（TUI 装配点）或删行；`session.max_budget` 若真悬空则删 README 行或接 runtime 预算；README §2.5 表逐键换生产真键（`agent.max_rounds/provider.retry_*/tools.*/hooks.*/permission.profile`）或标“示例非生产”。
-- 涉及范围：`src/code888.cli.support.pas` + `docs/config/README.md` + `docs/config/CONTRACT.md`（若删键）+ `tests/config/test_config.lpr`（四缺各一例坏值拒）+ `tests/phase1/test_phase1.lpr`（退出 3 矩阵若扩）。
-- API/架构调整：新增四规则为收紧（坏值从静默缺省变退出 3，走两阶段版号，CONTRACT 写明过渡）。
-- 实现顺序：Wave 2 单刀串行。
-- 前置依赖：Wave 1（措辞符合 C1 口径）。
-- 测试与验证：四缺坏值门测（各一例退出 3 或 Validate 错误）+ 二超去向门测 + `make test-config + test-phase1` 绿。
+- 问题：G10。
+- 根因：按位置各立一名。
+- 目标形态：浮层定位一源；截断统一显示列口径；Modal 收尾 `.min(area)`。
+- 整改方案：
+  1. `ModalGeom` vs `CenterBox/BottomBox` 二选一（默认 `ModalGeom` 为源，`BoxWidthX` 系一行转发 + deprecated；
+     若裁决反向则反之；`SessionExportModalGeom` 并入裁决，三处归一）。
+  2. 截断统一显示列口径：`panel.pas:98`、`frame.pas:175`、`slash.pas:167,174,181` 五处字节 `Copy` 改
+     `ClipToWidth/TruncateToWidth`（`geom.pas:84-114` 系），混合口径（`sessiontree.view:253-254`、`view.modal:57`）保持。
+  3. Modal 收尾加 `.min(area)`（抄 grok `compute_modal_dims` 形态）+ `0..70` 窄扫回归门测（抄其 `1308` 形态）；
+     `frame LW` 并入同一钳制表（L1 已改则此处引用）。
+- 涉及范围：`src/code888.tui.modal.pas` + `src/code888.tui.session.view.geom.pas` +
+  `src/code888.tui.session.export.pas` + `src/code888.tui.session.view.panel.pas` +
+  `src/code888.tui.session.view.frame.pas` + `src/code888.tui.slash.pas` + CONTRACT 注记 + 门测。
+- API/架构调整：文件名不变；旧入口保留一版 deprecated 转发 + `REMOVAL_IN 0.2.0`（与 T4 同版号族）；
+  新签名不变。
+- 实现顺序：Wave C，与 L2 并行（文件不重叠；语义合前需 L2 绿）。
+- 前置依赖：L1。
+- 测试与验证：裁决表行行有去向（删/并/保留）；`make test-tui` 绿；guard 故意引用旧口即红（如有 guard 位）。
+- 性能要求：bench 统一句。
+- 兼容性/迁移影响：旧名一版转发；调用点零改动（Pascal 别名透明）或逐点迁移（≤8 处）。
+- 完成标准：G10 三项全去向；窄扫回归绿。
+
+### L4 窄屏抽屉 + 视口驱动行数（前置：L2/L3；主模块：tui；同域串行）
+
+- 问题：G11 + G12。
+- 根因：最小交互面正确但窄屏少一档；固定行数简单但不随视口。
+- 目标形态：窄屏 overlay 抽屉（树/面板 peek）；行数视口驱动；帧级 DesiredHeight。
+- 整改方案：
+  1. 窄屏抽屉：`Tree/Side` 在 narrow/short 下以全屏 dim 遮罩抽屉覆盖（`position=absolute` 全屏 + dim，
+     形态借 opencode `index.tsx:1343-1352`，拒绝其 `120/42` 数值）；不挤主列，不进 Tab 环（沿用 `LAYOUT.md §6`
+     面板无焦点），Esc 关（D36 modal 优先）；宽屏 inline 不变；`PanelsVisible` 单布尔保持（拒绝双层 `auto/hide`，沿用 §4.4 订正结论）。
+  2. 视口驱动：picker/搜索 `height/visible/scroll_offset` 同一 `(len,selected,area)` 推导
+    （借 grok `overlay_list/dropdown` 同源思想；`kFilePickerVisRows=6/GlobalSearchVisible=6` 改为缺省值而非硬顶，
+     上限走 version 单源）；帧级 `DesiredHeight` 纯函数（O(1) 算术等价，不测 wall-clock）。
+  3. 窄变体：同一面板窄屏给 Narrow 变体（借 codex `Wide/Narrow Renderable` 思想；不是硬压缩同一组件）。
+- 涉及范围：`src/code888.tui.session.nodemodal.pas`（或新 overlay 视图，超 800 行则拆）+
+  `src/code888.tui.session.view.modal.pas` + `src/code888.tui.session.picker.pas` +
+  `src/code888.tui.session.view.picker.pas` + 搜索可见面 + `docs/tui/LAYOUT.md §4` + CONTRACT §4 同步。
+- API/架构调整：新增 overlay 查询/装配过程；既有 inline 行为不变；`keybinds` 不新增（沿用 Esc 关）。
+- 实现顺序：Wave D，L2/L3 之后串行。
+- 前置依赖：L2、L3。
+- 测试与验证：抽屉开/关/Esc/窄屏不挤主列门测；视口驱动往返门测（6 行缺省 + 高屏放大 + 矮屏收缩）；
+  `make test-tui + check-tui-pty` 绿。
+- 性能要求：overlay 只在 narrow 激活；宽屏零成本（门测断言）。
+- 兼容性/迁移影响：窄屏新增一档能力（只增不改）；宽屏行为零变；默认开关显式开（抽屉平时关闭）。
+- 完成标准：G11/G12 门测绿（新增 ≥1 有名单）；窄屏主列宽度与无抽屉时逐字节一致（抽屉关闭态）。
+
+### L5 宽高分流 + repin + bench 上限（前置：L4；主模块：tui；单刀串行）
+
+- 问题：G13 + G9（bench 部分）+ G16（产品化部分）。
+- 根因：帧预算未覆盖重排语义。
+- 目标形态：变宽重算 / 仅变高不重算；`repin` 单一契约；layout bench 上限绿。
+- 整改方案：
+  1. 宽高分流契约（布局层无状态，只给纯判定）：`WidthChanged→重算 wrap + 重钉逻辑行锚点`；
+     `HeightOnly→保持偏移、不重排 wrap`（借 grok Case1/2/3 + ScrollAnchor 思想，拒绝其 crate 路径与线程模型；
+     状态仍在调用方 `model/viewport`，布局只给 `WidthChanged/HeightOnly` 判据 + 钳制）。
+  2. `repin` 单一契约：宽变重钉逻辑行、高变保持偏移、modal 居中钳制（三者同一 `area/anchor` 输入系；
+     统一 grok `ScrollAnchor` + codex `overflow scroll(y)` 各自为战）。
+  3. bench 上限：L2 所立 `layout-assemble` 进 `bench-check`（只做零回归上限；慢 tick 多帧合并天然降级语义保持，
+     尾帧保障沿 T12 Render 侧 `Frame.Buffer` 真值 `UpdateViewport`）。
+- 涉及范围：`src/code888.tui.layout.pas`（纯判据）+ `src/code888.tui.scrollback.model.pas` +
+  `src/code888.tui.scrollback.viewport.pas` + `src/code888.tui.loop.services.pas`（16ms 窗已存，只加分流，不改窗值）+
+  `benchmarks/tui/bench_tui.lpr` + `docs/tui/PERFORMANCE.md §4` 方法注记。
+- API/架构调整：新增宽高分流查询过程（纯函数）；`SetWrapWidth/RecomputeTotal` 签名不变；`CODE888_TUI_RESIZE_MERGE_MS=16` 不变。
+- 实现顺序：Wave E，L4 之后单刀串行。
+- 前置依赖：L4。
+- 测试与验证：宽变重排 / 高变不重排门测（注入宽高序列，断 wrap 重算次数 + 锚点行号）；`make bench-check + check-tui-pty` 绿。
+- 性能要求：bench 统一句；高变帧零重排（门测计数锁定）。
+- 兼容性/迁移影响：零默认行为变更（分流只省掉不必要的重算；宽变路径逐字节一致由门测锁定）。
+- 完成标准：G13 门测绿；bench 上限绿；`repin` 契约进 CONTRACT（或 LAYOUT §2）书面。
+
+### L6 卫生收尾（前置：L5；主模块：tui；单刀串行；低风险最后）
+
+- 问题：G14 + G15。
+- 根因：演进残留 + 命名未隔离；拒绝为复用而复用。
+- 目标形态：死码清零或书面保留；可见性最小；命名隔离；tall 收益书面 defer。
+- 整改方案：
+  1. `kComposerH` 删除（全仓零读）；`TColumnBudget.MainX/SideX` 删或注明诊断用途（`MainW` 保留，`SideX` 若无消费者则删，
+     装配改读 `Side.X`）；`PadL/PadR` 二选一（接线渲染或删除 + 同步 `test_layout:42-44,64` 点断；默认删除并注明换行走 `Scrollback.Width`）。
+  2. `TuiLayoutRailW/TuiSideRailW/ScrollbackDesiredHeight/ SessionViewWrapWidth/ScrollRegion/ScrollTrack/WorkbenchActive/NavTickCell`
+     保持不动（薄包装低害；拒绝为复用而复用）；`TuiWorkbenchInputLines/TuiSubviewLines` 上限合并为一次
+     `min(H div 3,12)`（纯搬家，行为零变）；三 `*.layout.pas` 头注释隔离（不共享代码，不改名）。
+  3. tall 收益（可视行/折叠摘要随高度）书面 defer（缺口×后续任务号，不在本章实现）。
+- 涉及范围：`src/code888.tui.layout.pas` + `src/code888.tui.scrollback.layout.pas` 头注释 +
+  `src/code888.tui.session.view.frame.pas` 双函数（如动）+ `docs/tui/LAYOUT.md` 注释同步。
+- API/架构调整：删除只删零读字段/别名；公开函数内部化走 deprecated 一版（如有外部测试直引则保留并注明测试用途）。
+- 实现顺序：Wave F，L5 之后单刀串行。
+- 前置依赖：L5（全部绿为前提）。
+- 测试与验证：`make test-tui` 零修改全绿（如删公开口需先改测试引用，diff 只删行）；`check-modules/check-duplication/docs-check` 绿；
+  `grep -rn "kComposerH|\.MainX|TuiLayoutRailW" src tests` 去向点名。
 - 性能要求：无。
-- 兼容性/迁移影响：四缺收紧走两阶段（先告警后拒绝，CONTRACT 写明版号）；删键走 `REMOVAL_IN` 或文档注销。
-- 完成标准：生产键全有校验；零消费者键有去向；README 表名实对齐。
+- 兼容性/迁移影响：零行为变更（删码证明：门测零修改绿 + 全尺寸扫描绿）。
+- 完成标准：G14/G15 每项删/保留书面；tall defer 书面无悬空。
 
-### C7 大小写归一（前置：Wave 3；主模块：config）
-
-- 问题：CG10。
-- 根因：两套比对各写各的。
-- 目标形态：strict 比对归一 + Merge 键归一；`AGENT.MAX_ROUNDS` 在 strict 下不报 unknown；`Agent.Max_Rounds` 补丁不与 base 并存两条。
-- 整改方案：`config.pas:500-505` 改 `LowerCase` 比对（或归一后比）；`MergeOneKey:683` 改归一比对（存原样或存归一，CONTRACT 定）；门测加大小写两例。
-- 涉及范围：`src/code888.config.pas` + CONTRACT 注记 + 门测。
-- API/架构调整：无签名变更（比对语义收紧为不敏感，与 `Has` 一致）。
-- 实现顺序：Wave 4，与 C8 并行。
-- 前置依赖：Wave 3。
-- 测试与验证：大小写门测两例 + `make test-config` 绿。
-- 性能要求：`LowerCase` 线性，启动期可忽略。
-- 兼容性/迁移影响：既有小写键行为不变；大写键从 strict 报错变通过（放宽，需 CONTRACT 注明）。
-- 完成标准：两实锤门测绿。
-
-### C8 错误排错化 + 脱敏（前置：Wave 3；主模块：config）
-
-- 问题：CG11。
-- 根因：错误只够 fail，未够排错；秘密值直拼。
-- 目标形态：Validate 错误带实际值 + 重载 Err 可查 + 首坏层定位；日志/回显不带秘密值（借鉴 grok span-only + redacted）。
-- 整改方案：`Validate` 六分支补实际值（截断 120 字，密钥键经 redact 面，若 core 无面则掩码后四位，`bridge §6.6` 复用）；`CheckReload` except 存 `FLastErr: string` + `GetLastErr` 查询（纯内存，不触发 IO）；`Rebuild:214` 补首坏层路径（已有）+ 行列若 core 有 span 面则透出，否则路径 + 原因保持；`EConfigError` 拼串前过 redact（`secret/token/password/key` 键值掩码）。
-- 涉及范围：`src/code888.config.pas` + CONTRACT 错误形状节 + 门测（实际值/掩码/首坏三例）。
-- API/架构调整：新增 `GetLastErr` 查询过程（只增不改）；错误文案加实际值（调用方逐行打印不变）。
-- 实现顺序：Wave 4，与 C7 并行。
-- 前置依赖：Wave 3。
-- 测试与验证：三例门测 + `make test-config` 绿；掩码门测（秘密值不原样出现在 Err）。
-- 性能要求：截断 + 掩码线性，启动/重载期可忽略。
-- 兼容性/迁移影响：错误文案加字段（前缀 `<key>: <reason>` 保持，附加 ` (got ...)`），解析文案的脚本需容忍后缀（CONTRACT 注明）。
-- 完成标准：三例绿 + 脱敏绿。
-
-### C9 并发与回调隔离（前置：C6；主模块：config）
-
-- 问题：CG12-CG13。
-- 根因：单线程假设未书面；发射与合并同 try。
-- 目标形态：组合态原子性冻结（二选一：`core.sync` 锁或线程亲和 + 快照调用）；回调异常不回滚成功合并（记因不丢配置）。
-- 整改方案（二选一，缺省建议锁）：`TConfig` 加 `FLock: TCriticalSection`（经 `core.sync` 门面，先改 registry + bridge §4）护 `Rebuild/CheckReload/GetOrigin/Validate` 组合段；或冻结为线程亲和（CONTRACT 写“`TConfig` 非线程安全，跨线程先 `Clone`” + `Clone` 文档化）；回调移出 try：`Rebuild` 成功 → 发射段独立 try（异常记 `FLastErr` + 不回滚 + `Result:=True` 保持）；门测加回调抛错例（配置仍新值 + 无二次回调丢失）。
-- 涉及范围：`src/code888.config.pas:190-237,331-363` + CONTRACT 并发节 + 门测 + registry/bridge（若加锁）。
-- API/架构调整：加锁为内部变更；亲和选项为契约变更；回调语义从回滚变记因（CONTRACT 写明迁移）。
-- 实现顺序：Wave 3，与 C10 并行（章节锁：回调章 vs 监听章）。
-- 前置依赖：C6。
-- 测试与验证：回调抛错门测 + （锁选项）并发冒烟或（亲和选项）`Clone` 跨线程门测；`make test-config` 绿。
-- 性能要求：锁临界短（只护指针交换 + 键集拷贝）；亲和选项零成本。
-- 兼容性/迁移影响：回调抛错从丢配置变保配置（fail-open 方向收紧为保新值，CONTRACT 注明）。
-- 完成标准：`TC-ERR-004` 门测绿 + 并发冻结书面。
-
-### C10 监听生命周期（前置：C6；主模块：config）
-
-- 问题：CG14 + CG19 部分。
-- 根因：监听生命周期未设计。
-- 目标形态：重复 Watch 语义冻结（幂等换回调，文档化）+ `Unwatch/Stop` + `Watch(nil)` 守卫（拒或清二选一）。
-- 整改方案：`Watch:321-329` 补幂等注释 + CONTRACT 点名；新增 `Unwatch`（释 watcher + 清回调 + 清 flag）；`Watch(nil)` 若传 nil 即 `Unwatch` 语义或 raise（二选一，CONTRACT 定）；门测加重复 Watch + Unwatch 两例。
-- 涉及范围：`src/code888.config.pas` + CONTRACT + 门测。
-- API/架构调整：新增 `Unwatch`（只增不改）；`Watch(nil)` 语义冻结。
-- 实现顺序：Wave 3，与 C9 并行。
-- 前置依赖：C6。
-- 测试与验证：两例门测 + `make test-config` 绿；`grep -rn "Watch(" src --include=*.pas` 调用点复核（生产零调用，见 C14）。
-- 性能要求：无。
-- 兼容性/迁移影响：新增面默认不启用；旧单 Watch 行为不变。
-- 完成标准：`TC-EDGE-007` 门测绿 + Unwatch 绿。
-
-### C11 热路径与 Origins（前置：Wave 8；主模块：config + bench 面）
-
-- 问题：CG15-CG16。
-- 根因：原位 watcher 下的保守快照；清单语义未定。
-- 目标形态：watcher 独立实例（FCfg 不被原位改，热路径零 Clone）+ 分层 mtime 短路或书面保留 + `Origins` 空 env 裁决 + `LayerVersion` 内容指纹（借鉴 codex sha256，不抄规范化）。
-- 整改方案（缺省建议独立实例）：`Watch` 改持独立 `FWatchCfg`（watcher 只改它），`CheckReload` 先问 watcher（廉价 stat），命中才 `Snap:=FCfg.Clone` + `Rebuild` + 失败回滚；未命中零拷贝；分层短路：各层独立 mtime 缓存（`core.fs` stat，经 bridge）或书面保留全量重建（bench 证明小文件可忽略）；`Origins` 空 env 不含（缺省建议）+ CONTRACT 注明；新增 `LayerVersion(i): string`（core 哈希若有，否则内容长度 + mtime，`[未验证]` core 面，C0 消项后定）。
-- 涉及范围：`src/code888.config.pas:57-60,263-273,321-363` + CONTRACT + 门测（未命中零拷贝断言经计数或 mock watcher）+ bench（见 C15 联动）。
-- API/架构调整：新增 `LayerVersion/Unwatch` 查询（只增）；`Origins` 空 env 从现有含变不含（收紧，CONTRACT 注明）。
-- 实现顺序：Wave 9，与 C15 并行。
-- 前置依赖：Wave 8（K5 语义冻结后，热路径才稳定）。
-- 测试与验证：未命中零 Clone 门测（或性能断言）+ 空 env `Origins` 门测 + `make test-config bench-check` 绿。
-- 性能要求：未命中路径零堆分配（断言）；命中路径全量成本 bench 留痕（见 C15）。
-- 兼容性/迁移影响：`Origins` 空 env 收紧（调用方若判 `Origins[0]='env'` 需改判 `GetOrigin`，全仓零生产调用故无碍，`launch.pas:199` 只用 `GetOrigin`）。
-- 完成标准：热路径 bench + 空 env 门测绿。
-
-### C12 哨兵统一（前置：C3/C6；主模块：runtime.config + config Validate）
-
-- 问题：CG17。
-- 根因：各键各自为政；浮点 bounds 不可表达。
-- 目标形态：`retry_*`/fetch 同形（`≥0` 才设 + 负值跳过，不补 0）+ `GetInt -1`/`GetBool` 缺省约定书面 + 浮点 bounds 可表达 + `Pattern/cvStrArray` 门测补齐。
-- 整改方案：`runtime.config:55-68` 改三元组各判各设（缺失跳过，不归零；语义从覆盖缺省变保持缺省，CONTRACT 写明迁移）；`Validate` 加 `MinF/MaxF: Double` 或 `UseFloatBounds: Boolean`（`TConfigRule` 加字段，只增）；`SchemaRule` 缺省注释修正（`[0,0]` 可达性）；门测加 ferry 三元组部分配置例 + 浮点区间例。
-- 涉及范围：`src/code888.runtime.config.pas` + `src/code888.config.pas:35-43,366-375,403-439` + CONTRACT + 门测。
-- API/架构调整：`TConfigRule` 加字段（只增）；重试语义从补 0 变跳过（行为变更，走两阶段版号）。
-- 实现顺序：Wave 6，与 C13 并行。
-- 前置依赖：C3/C6。
-- 测试与验证：部分配置门测 + 浮点门测 + `make test-config test-runtime` 绿。
-- 性能要求：无。
-- 兼容性/迁移影响：只配 `retry_max` 时另两项从强制 0 变保持协作件缺省（更宽松，CONTRACT 注明）。
-- 完成标准：哨兵约定入 CONTRACT + 门测绿。
-
-### C13 旧分支对齐（前置：C3/C6；主模块：runtime.cluster 薄装配）
-
-- 问题：CG18。
-- 根因：展示串未跟随装配演进。
-- 目标形态：`cluster.pas:944` 旧二值分支删或转调五档单源（`TryParseSandboxProfile`）。
-- 整改方案：`DescribeExecRequest` 改调 `TryParseSandboxProfile`（未知→off 显示）或删旧比对直读 `AEnv.SandboxProfile`；门测加未知档展示例。
-- 涉及范围：`src/code888.runtime.cluster.pas:944` + 门测（`test-runtime` 或 `test-phase1` resume 比对）。
-- API/架构调整：无（展示串）。
-- 实现顺序：Wave 6，与 C12 并行。
-- 前置依赖：C3/C6。
-- 测试与验证：展示门测 + `make test-runtime` 绿。
-- 性能要求：无。
-- 兼容性/迁移影响：未知档展示从 `none` 变 `off`（同义不同字，CONTRACT 注明）。
-- 完成标准：同键单源 + 门测绿。
-
-### C14 生产接线裁决（前置：Wave 9；主模块：server/TUI 薄装配，默认 defer 候选）
-
-- 问题：CG19。
-- 根因：测试兑现，生产未接。
-- 目标形态：长驻（daemon/TUI）轮询接线或书面 defer（二选一）；闲置出口（`ToJson/Origins`）去留书面。
-- 整改方案（缺省建议书面 defer + 最小接线）：daemon/TUI 各加 `CheckReload` 轮询钩子设计（间隔走 version 单源，缺省建议 1000ms 对齐 grok debouncer，或复用慢 tick），本刀只落裁决书 + 接口预留，不改长驻循环；`ToJson` 保留（调试/bench 出口）+ `Origins` 按 C11；`GetOrigin` 单调用保持。
-- 涉及范围：`docs/config/CONTRACT.md`（轮询节）+ 裁决书（`docs/plans/` 不新增，记本章附录）+ 预留接口（若接线）。
-- API/架构调整：接线选项新增轮询装配（默认关→显式开）；defer 选项零改。
-- 实现顺序：Wave 10 单刀。
-- 前置依赖：Wave 9。
-- 测试与验证：裁决书 + （接线选项）daemon/TUI 轮询门测；defer 选项 `make test-config` 绿 + 裁决行。
-- 性能要求：轮询间隔 CONTRACT 定；长驻空闲 CPU 门禁不退化（`check-idle-cpu` 若接线）。
-- 兼容性/迁移影响：defer 零行为变更；接线默认关。
-- 完成标准：裁决书无悬空 + 预留接口或接线门测。
-
-### C15 真热 bench（前置：Wave 8；主模块：benchmarks + scripts 测试面）
-
-- 问题：CG20。
-- 根因：bench 随手复用创建路径。
-- 目标形态：真热路径 bench（`CheckReload` 未命中/命中 + `Rebuild` 全层）+ 阈值 + 命名诚实化。
-- 整改方案：`bench_phase1.lpr:230-235` 保留 `config.Reload.3layer`（创建路径）+ 新增 `config.HotReload.check`（未命中）/`config.HotReload.rebuild`（命中全 merge）；`bench-check.sh:50` 加两阈值（缺省建议未命中 500µs/命中 8600µs 沿旧，同机实测后定）；命名注释修正（旧名保留一版，防外部引用断）。
-- 涉及范围：`benchmarks/phase1/bench_phase1.lpr` + `scripts/bench-check.sh` + Makefile（若新增目标）。
-- API/架构调整：无。
-- 实现顺序：Wave 9，与 C11 并行。
-- 前置依赖：Wave 8。
-- 测试与验证：`make bench-check` 全绿；defer 项有裁决书。
-- 性能要求：阈值见 `bench-check.sh`；未命中零回归。
-- 兼容性/迁移影响：零行为变更。
-- 完成标准：新 bench 全绿 + 旧名兼容。
-
-### C16 env allowlist（前置：C6/C7；主模块：config）
-
-- 问题：CG21 + CG26 半真。
-- 根因：最激进也最裸。
-- 目标形态：叶 allowlist + 顶层整表须为表 + 超限拒 + 审计（借鉴 grok，拒抄表内容）。
-- 整改方案：新增 `EnvOverlayAllowed(const AKey: string): Boolean` 纯谓词（allowlist 走 cli schema 键表单源 + 顶层整表校验）；`Rebuild:222` 注入后过滤（非 allow 丢弃 + 记 `FEnvDropped: Integer` + `GetLastErr` 可查，联动 C8）；超 4MB/非常规值拒（grok 4MB 为镜，Pascal 落 `Length` 截断）；门测加 allow/丢弃/整表三例。
-- 涉及范围：`src/code888.config.pas:219-229` + `src/code888.cli.support.pas` 键表单源 + CONTRACT + 门测。
-- API/架构调整：新增谓词 + 丢弃计数查询（只增）；非 allow env 从生效变丢弃（收紧，走两阶段版号）。
-- 实现顺序：Wave 7 单刀。
-- 前置依赖：C6/C7。
-- 测试与验证：三例门测 + `make test-config` 绿；丢弃计数断言。
-- 性能要求：allow 查表线性，env 扫描期可忽略。
-- 兼容性/迁移影响：既有 allow 键行为不变；新表键从生效变丢弃（两阶段：先记因后丢弃，CONTRACT 写明版号）。
-- 完成标准：三例绿 + 丢弃有数。
-
-### C17 version 接线（前置：C16；主模块：config K5 域）
-
-- 问题：CG22 部分（version_overrides）。
-- 根因：判定形状先行，装配缺席。
-- 目标形态：loader 装配（`ApplyVersionOverrides` 进 `Rebuild` 或 `Validate` 后补丁，二选一）+ 不可解析剥离保可用（借鉴 grok `loader:502-513`）+ campaigns 联动拒绝书面 + 嵌套语义差异书面（扁平简化，非超越）。
-- 整改方案（缺省建议 Validate 后补丁）：`TConfig` 加 `ApplyVersion(const AVersion: string): Boolean`（读 `CODE888_VERSION` 单源，version 面只读，不引新依赖；`version_overrides` 段经 `GetKeys` 前缀扫 + `ApplyVersionOverrides` + `SetValue` 回写 + strip 键剥离）；坏条整批 False → 剥离保可用（记 `FLastErr`）；门测加装配两例（命中覆盖 + 坏条保可用）；campaigns 拒绝书（远端源/dismiss/kill-switch 三件套缺，路线图无阶段）。
-- 涉及范围：`src/code888.config.pas:642-759` + `src/code888.version.pas` 只读（version 单源）+ CONTRACT + 门测。
-- API/架构调整：新增 `ApplyVersion`（只增）；strip 键从保留变剥离（收紧，版号注明）。
-- 实现顺序：Wave 8，与 C18 语义串行、门测并行（先定去留再写码）。
-- 前置依赖：C16。
-- 测试与验证：两例门测 + `make test-config` 绿。
-- 性能要求：启动期一次，线性可忽略。
-- 兼容性/迁移影响：/version 段从保留变补丁+剥离（CONTRACT 注明迁移）。
-- 完成标准：装配门测绿 + 拒绝书。
-
-### C18 余壳收敛（前置：C16；主模块：config K5 域）
-
-- 问题：CG22 余部 + CG25 虚部。
-- 根因：未装配的能力先占公开名。
-- 目标形态：签名/原子/loader/合并/回滚逐面裁决：签名钥管理设计 + 最小集成或谓词保留；原子谓词删除；warn-skip 接发现层；deep_merge 委托/文档；rollback 保留谓词 + marker defer；`KeyId` 死字段删除或接线；`on E:TObject` 收窄。
-- 整改方案：签名：`ConfigSigGate/Verify` 保留谓词 + 新增 `VerifyConfigSignature(const AContent, ASig: TBytes): Boolean` 设计（钥分发/轮换/principal/expiry/sidecar 0600 落盘比对/Verdict/kill-switch 先书面，集成走下一 Phase，默认迁移期放行不变）；原子：删 `ConfigAtomicWriteAllowed`（调用点直接 `WriteAtomic` + 错误处理，谓词零调用）；loader：`ConfigLayerWarnSkip` 接 `Discover` 产出的非显式层（显式仍 fail，`cli.pas:430-435` 分支），门测一例；合并：`ConfigDeepMergeKeys/MergeOneKey` 删或转调 `MergeFrom`（carrier 改 `TConfig` 则删，否则文档“扁平简化”）；回滚：保留谓词 + marker 落盘 defer 书；`KeyId` 删字段或接 `claim` 选用（缺省建议删除，验签只认 `PubKey`）；`on E:TObject` 改 `on E: Exception`。
-- 涉及范围：`src/code888.config.pas:96-131,519-814` + `src/code888.cli.pas:425-441`（warn-skip 分支）+ CONTRACT + 门测 + bridge（签名设计）。
-- API/架构调整：删除只删零调用谓词 + 死字段（`REMOVAL_IN` 或 CONTRACT 注销行）；warn-skip 为行为变更（发现层从 fail 变跳过，走两阶段）。
-- 实现顺序：Wave 8，与 C17 语义串行、门测并行。
-- 前置依赖：C16。
-- 测试与验证：warn-skip 门测 + 删除零残留（全仓 grep）+ `make test-config check-modules` 绿。
-- 性能要求：无。
-- 兼容性/迁移影响：删谓词需 `REMOVAL_IN` 一版转发或 CONTRACT 注销（公开名已发布）；发现层跳过为放宽（CONTRACT 注明）。
-- 完成标准：五面每面有去向（接线/删除/defer）+ 门测。
-
-### C19 层标签与互斥（前置：Wave 10；主模块：config 文档 + 轻量实现）
-
-- 问题：CG23。
-- 根因：顺序隐含语义。
-- 目标形态：轻量层标签（`system|managed|user|project|cli` 可选，不改现有重载签名）+ 单调断言 + schema 互斥组。
-- 整改方案：新增 `Create(ALayers, AKinds)` 重载或 `SetLayerKind`（只增）；`Rebuild` 断言单调（错序 `EConfigError`）；schema 加 `MutualEx: array of string`（互斥组声明，`Validate` 互斥即错）；门测各一例；不抄九层枚举。
-- 涉及范围：`src/code888.config.pas` + CONTRACT + 门测。
-- API/架构调整：新增重载/字段（只增）；错序从静默变报错（收紧，版号注明）。
-- 实现顺序：Wave 11，与 C20 并行。
-- 前置依赖：Wave 10。
-- 测试与验证：两例门测 + `make test-config` 绿。
-- 性能要求：无。
-- 兼容性/迁移影响：既有无标签链行为不变；有标签错序变报错。
-- 完成标准：两例绿。
-
-### C20 桥接同步与反哺（前置：Wave 10；主模块：docs + core worktree 单刀串行）
-
-- 问题：CG24-CG25。
-- 根因：文档未跟随实现；通用/专用未分拣。
-- 目标形态：bridge §4 config 行同步（`config + config.watcher + regex/text.conv/ed25519/fs/path`）+ registry `config→protocol` 改“约定无代码依赖”或补引用二选一 + 冗余 `uses path` 裁决 + `System.` 白名单 + 运行时 fail-closed 补段 + semver 上游 + builder 评估。
-- 整改方案：文档刀（bridge/registry/CONTRACT 同步，`System.` 列显式允许，`ApplyRuntimeConfig` 未知→off 补 CONTRACT）；core 刀（AGENTS §7 全程隔离）：确认两仓干净 → `git -C <nextPas> worktree add` 新 worktree → 读 core 规范 → 新建 `core/src/nextpas.core.text.semver.pas`（`Parse/Compare` 超集：`v` 前缀/`-`/`+` 后缀/1-3 段/坏版 False）+ core 侧 CONTRACT/门测 → worktree 内自测绿 → 回本仓委托收口 + `check-modules` + `test-config` → core main 干净才合 → 清理 worktree；builder 评估（`config.builder` 链式层叠 vs 手工循环错误粒度，评估书，不强制重写）；`uses path` 若零调用则删除（编译确认）；`on E:TObject` 收窄（见 C18 联动）。
-- 涉及范围：`docs/nextpas-core-bridge.md §4/§6.4` + `docs/module-registry.md` + `docs/config/CONTRACT.md`（运行时节）+ core worktree（新单元）+ `src/code888.config.pas:550-640` 委托收口。
-- API/架构调整：目标 facade `ParseSemVer/CompareSemVer`（core 新面）；本仓保留薄转发一版随后删除本地实现。
-- 实现顺序：Wave 11，与 C19 并行（零文件重叠：文档面 vs core worktree）。
-- 前置依赖：Wave 10（C0 消项确认缺口）。
-- 测试与验证：core 侧门测 + 本仓委托等价门测 + `check-modules` + `test-config` 绿。
-- 性能要求：干净引用零拷贝保持；比较线性。
-- 兼容性/迁移影响：转发期双门测钉住；随后删除本地实现。
-- 完成标准：core 已合已清理 + 本仓零本地 semver + 文档同步。
-
-### C21 超越产品化（前置：Wave 11；主模块：config 文档 + 门测）
-
-- 问题：CG26。
-- 根因：真伪未分。
-- 目标形态：真项（坏下层保旧 + `Origins` 不追 IO）文档化 + bench 锁；半真补齐（`LayerVersion` + allowlist 联动 C11/C16）；伪项改称简化。
-- 整改方案：CONTRACT 新增超越节（坏下层保旧全量语义 + `Origins` 指纹保证 + `GetOrigin` 最简接口说明 + env 置顶范围誠实注“现无 requirements”）；门测已硬（`ReloadBadBaseKeepsOld` 循环内断言 + 阳性恢复）保持 + 新增 `LayerVersion` 门测（按 C11）；扁平合并注释改“模型简化”。
-- 涉及范围：`docs/config/{CONTRACT,ARCHITECTURE}.md` + 门测保持。
-- API/架构调整：无签名变更（文档 + 新增查询见 C11）。
-- 实现顺序：Wave 12，与 C22/C5 并行。
-- 前置依赖：Wave 11。
-- 测试与验证：超越节 `docs-check` 绿 + 存量硬用例绿。
-- 性能要求：bench 锁见 C11/C15。
-- 兼容性/迁移影响：纯文档。
-- 完成标准：超越清单进 CONTRACT，无夸大（半真注范围，伪项改称）。
-
-### C22 秘密与运营 defer（前置：Wave 11；主模块：docs，无实现）
-
-- 问题：CG27 + CG6 余部。
-- 根因：前置未齐。
-- 目标形态：`{file:}` 候选排队（keyring/脱敏前置）+ campaigns/MDM 书面拒绝（现阶段不做）。
-- 整改方案：附录 B 反哺队列加 `{file:}` 条件项（keyring 落地后进队）；CONTRACT 企业面维持 N/A + 拒绝书（远端源/dismiss/kill-switch 三件套缺，单二进制无 PKI）；opencode `{file:}` 借鉴记原则，不实现。
-- 涉及范围：docs（CONTRACT + 本章附录 B）。
-- API/架构调整：无。
-- 实现顺序：Wave 12，与 C21/C5 并行。
-- 前置依赖：Wave 11。
-- 测试与验证：`make docs-check` 绿；无实现门测。
-- 性能要求：无。
-- 兼容性/迁移影响：零。
-- 完成标准：defer 书面无悬空。
-
-### C23 总验收（前置：C0-C22；主模块：无，全仓只读验证）
+### L7 总验收（前置：L0–L6；主模块：无，全仓只读验证）
 
 - 问题：全章落地确认。
-- 根因：不适用。
-- 目标形态：§5 矩阵全绿；ROADMAP §8 同步；工作区可说明。
-- 整改方案（按序执行，任一步红即停）：见 §6 执行口令。
+- 根因：不适用（验收刀）。
+- 目标形态：覆盖矩阵全绿；ROADMAP §1.3/§8 同步提案；工作区可说明。
+- 整改方案（按序执行，任一步红即停）：
+  1. `make check-modules && make check-duplication && make docs-check`
+  2. `make test` + `scripts/gen-test-count.sh --check`
+  3. `make bench-check` + `make test-full`（含 smoke-tui/check-idle-cpu/check-server-e2e）
+  4. `make check-tui-pixels && make check-tui-resize && make check-tui-pty`
+  5. L1–L6 覆盖矩阵逐行点名（门测命令 + 通过数 + 日期回写矩阵）
+  6. ROADMAP §1.3 M13 深化行 + §8 流水提案（只提案，不代提交；提交需作者显式授权，`feat(tui): …`）
+  7. `git status --short && git branch -vv && git worktree list` 可说明（本章只改 docs + tests + bench + scripts + tui 域 src，不碰 core pin 与 M14）。
 - 涉及范围：全仓只读验证 + 文档同步。
 - API/架构调整：无。
 - 实现顺序：最后。
-- 前置依赖：C0-C22 全部完成标准达成。
-- 测试与验证：本刀即验证（命令与通过数留痕）。
-- 性能要求：bench 全绿；空闲门禁保持（若 C14 接线）。
+- 前置依赖：L0–L6 全部完成标准达成。
+- 测试与验证：本刀即验证（命令与通过/失败/跳过数留痕）。
+- 性能要求：bench 全绿；空闲门禁保持。注：`test-full` 内单轮 bench 在共享高负载机上
+  tight-gate（表值×0.40，≈基线×2）抖动红属已知噪声（证据：各轮 bench 日志的 WARN/FAIL 紧门行；
+  本轮 `make bench-check` 默认 3 轮取最优全绿），复核以 `make bench-check` 为准。
+  另：`smoke-tui` round7.9（bracketed paste）在本机干净树与本分支双红（与改动无关的既有失败，
+  基线 stash 对照已证），不计入本轮门禁；其余 smoke 轮次以 `SMOKE OK` 日志为准。
+- 兼容性/迁移影响：本刀只验证；行为变化（L1 净宽单源：阈值 127，121–126 单列无右栏）在 CHANGELOG/CONTRACT 行注明。
 - 完成标准：7 步全绿 + 矩阵无红 + 工作区可说明。
 
-## C4. 依赖与风险登记
-
-| 风险 | 影响任务 | 缓解 |
-|------|----------|------|
-| core 反哺 worktree 长期不合，基线漂移 | C20 | 一次一 worktree；合前查 main 干净；即用即删；漂移先停后问（AGENTS §7） |
-| 并发锁引入死锁/性能退化 | C9 | 临界最短（指针交换 + 键集拷贝）；亲和选项保底；门测 + bench 双锁 |
-| 删公开谓词误伤外部引用 | C18 | 先全仓 grep 调用方；零调用才删；删走 `REMOVAL_IN` 或 CONTRACT 注销行 |
-| schema 收紧误拦存量配置 | C6/C16 | 两阶段版号（先记因后拒绝）；坏值门测 + 退出 3 矩阵 |
-| 显式压栈改变存量行为 | C3 | 二选一裁决书先行；压栈选项走迁移版号 |
-| 发现层跳过掩盖坏文件 | C18 | 显式仍 fail；跳过记 `FLastErr` + warn 可查 |
-| 签名集成无 PKI 空转 | C18 | 设计先行，集成 defer；缺省迁移期放行不变 |
-| 长驻接线引入轮询抖动 | C14 | 默认 defer；接线默认关 + 间隔单源 + 空闲门禁 |
-| 热路径重构引入回归 | C11/C15 | 门测零修改全绿前置；bench 双跑；一刀一面 |
-| 文档多头回潮 | C1/C4/C20 | 本文件 + ROADMAP 双单源；余档顶部档案声明 + `docs-check` 链接门 |
-| CONTRACT 并发互踩 | C7/C8/C9/C10 | 章节锁（判定章/错误章/监听章/回调章）；措辞符合 C1 口径 |
-| 性能门误报（共享机负载） | C11/C15 | `bench-repeat.sh` 3 轮取最优；采样窗留痕；真回归每轮红 |
-
-## C5. 覆盖矩阵（问题→任务→验收标准）
+## L3. 覆盖矩阵（问题→任务→验收标准）
 
 | 问题 | 任务 | 验收标准 |
 |------|------|----------|
-| CG1 | C1 | 旧形状 grep 零命中；`docs-check` 绿 |
-| CG2-CG3 | C2 | gate 同构 + 15 缺口每项有去向；新增名单 ≥8 全绿 |
-| CG4-CG5 | C3 | 栈图/显式/目录三裁决 + 门测 |
-| CG6 | C4 | 指针可达 + 标签齐备；`docs-check` 绿 |
-| CG7 | C5 | 时限门测或 defer 裁决书 |
-| CG8-CG9 | C6 | 生产键全校验；二超有去向；README 名实对齐 |
-| CG10 | C7 | 大小写两例绿 |
-| CG11 | C8 | 实际值/掩码/首坏三例绿 |
-| CG12-CG13 | C9 | 回调抛错门测绿 + 并发冻结书面 |
-| CG14 | C10 | 重复 Watch/Unwatch 两例绿 |
-| CG15-CG16 | C11 | 热路径 bench + 空 env 门测绿 |
-| CG17 | C12 | 哨兵约定入 CONTRACT + 门测绿 |
-| CG18 | C13 | 单源 + 展示门测绿 |
-| CG19 | C14 | 裁决书无悬空 + 预留/接线门测 |
-| CG20 | C15 | 新 bench 全绿 + 旧名兼容 |
-| CG21 | C16 | allow/丢弃/整表三例绿 |
-| CG22 version | C17 | 装配两例绿 + 拒绝书 |
-| CG22 余壳 | C18 | 五面每面有去向 + warn-skip 门测 + 零残留 grep |
-| CG23 | C19 | 标签/互斥两例绿 |
-| CG24-CG25 | C20 | core 已合已清理 + 文档同步 + 委托等价绿 |
-| CG26 | C21 | 超越节入 CONTRACT，无夸大 |
-| CG27 | C22 | defer 书面；`docs-check` 绿 |
-| 全章 | C23 | §6 七步全绿 + 矩阵无红 + 工作区可说明 |
+| G1 阈值文档错 | L0 | `105` 在 LAYOUT 零命中；`121/127` 六档点名绿；`141-160` 一致；`docs-check` 绿 |
+| G2 记录/公式/架构表 | L0 | §3 13 字段对齐；双模式和式；ARCH §3.2/§8 补齐；`docs-check` 绿 |
+| G3 Workbench 公式 | L0 | 公式 = 实现；short=1 行；头状态更新；Q1 关闭 |
+| G4 slash 主源 | L0 | 二选一 + 单向引用；双定义清零 |
+| G5 预算单源 | L1 | 净宽单源冻结（阈值 127）；`TreeW=0` 消费预算；六档点名绿；`152→32/35/84` 保持 |
+| G6 命中基准 | L1 | 三处显传 + 左缘基准；链接 buffer 列 / mermaid 逻辑列两系书面；`FMainX`/参数链二选一；命中门测绿（含树偏移 + wrap 续段） |
+| G7 钳制契约 | L1 | 选择表书面 + 实现同字；窄阈值三分工；布局字面进 version |
+| G8 门测缺口 | L2 | 清单每条有门测或双向引用；`80×24` 进代表锁 |
+| G9 PTY/bench | L2/L5 | PTY 真帧探针全绿（layout_rect_probe 驱动 shipped TuiLayoutTree）；`layout-assemble` 上限绿（THR 17000µs）；canned printf 场景已替换 |
+| G10 浮层/截断 | L3 | ModalGeom 单源 + deprecated 转发（REMOVAL_IN 0.2.0）；BoxWidthX 等价门 + export 几何 pin；五处 Copy 迁移；窄扫绿 |
+| G11 窄抽屉 | L4 | 抽屉开/关/Esc/Tab/不挤主列绿（shipped 真路径，Ctrl+B 开关）；宽屏逐字节一致；GlobalSearchVisibleRows 接入 RenderOverlay |
+| G12 视口行数 | L4 | 同源推导 + 缺省 6，接线门测绿；高矮自适应绿 |
+| G13 宽高分流 | L5 | TuiSizeClassChanged 接入 Render（变宽作废锚点/仅变高不重排）+ 接线门测绿；`repin` 书面；bench 上限绿 |
+| G14 薄包装/tall | L6 | 上限合并；可见性裁决；tall defer 书面 |
+| G15 死码/命名 | L6 | 删/保留书面；三 layout 注释隔离 |
+| G16 超越锁死 | L2/L5/L7 | 全尺寸扫描 + 代表锁 + PTY rect + bench 上限不回退 |
 
-## C6. 最终验收流程（与 C23 一致，此处为执行口令）
+## L4. 最终验收流程（与 L7 一致，此处为执行口令）
 
 ```sh
-make test-config NEXTPAS_CORE=/home/dtamade/projects/nextPas/core
+make check-modules && make check-duplication && make docs-check
+make test
 scripts/gen-test-count.sh --check
 make bench-check
 make test-full
-make check-modules && make check-duplication && make docs-check
+make check-tui-pixels && make check-tui-resize && make check-tui-pty
 git status --short && git branch -vv && git worktree list
 ```
 
-每步记录通过/失败/跳过数；任一步红即停并回写 §5 对应行（格式：门测命令 + 通过数 + 日期）；全绿后同步 ROADMAP §8 与本章附录 C 状态，作者显式授权后提交（`feat(config): …`）。
-
-## 附录 CA 三仓锚点（路径:行，引用不搬运）
-
-- codex：`codex-rs/config/src/loader/mod.rs:121-139` 九层顺序 + `:86-101` 项目 denylist + `:571-623` 缺失空表；`config_layer_source.rs:6-50` precedence；`state.rs:530-539` merge + `:547-598` origins + `:649-690` 层序校验 + `:423-528` API 换层；`merge.rs:58-150` 递归合并；`overrides.rs:8-99` CLI 覆盖；`strict_config.rs:25-94,204-293` 未知字段；`diagnostics.rs:31-110,170-259,360-499` 定位；`fingerprint.rs:9-67` sha256；`loader/macos.rs:1-30,50-137,160-219` MDM forced；`mcp_types.rs:13,163-165` RedactedString。
-- opencode：`packages/opencode/src/config/config.ts:260-301,370-424,431-536,649-651` 分层/发现/缓存；`paths.ts:10-41` 上链；`parse.ts:6-60` Schema/caret；`v2-compat.ts:10-130` diagnostics；`variable.ts:36-90` env/file 插值；`managed.ts:11-69` MDM plist；`plugin.ts:9-78` 来源追踪。
-- grok-build：`xai-grok-config/src/loader.rs:1-11,75-132,148-176,468-548,566-594,794-893` 分层/装配/跳过/归一；`config_layers.rs:17-50,50-171,248-258` 层组装；`version_overrides.rs:1-119,203-250` 门 + 剥离保可用；`config_override.rs:77-211,248-540` 剥离/allowlist；`campaigns.rs:1-123,351-377` 投放；`fs_atomic.rs:28-39,1204-1301` 原子写；`signed_policy.rs:20-68,189-356,367-502,670-728` 签名全套；`env_overlay.rs:8-195` 整包 allowlist；`validation.rs:12-149,210-379` fail_closed；`shell/src/config/watcher.rs:11-350` 多路推送；`reloader.rs:52-430` 分域 diff + 保旧。
-- 本仓冻结：`src/code888.config.pas:141-363,377-515,519-814` + `runtime.config.pas:24-91` + `cli.support.pas:47-231` + `cli.pas:388-451` + `tui.launch.pas:135-199`；`tests/config/test_config.lpr:33-892`；`benchmarks/phase1/bench_phase1.lpr:230-235`；`bridge §6.6/§6.8`；本章 §1 全行。
-
-## 附录 CB 审查记录（3 轮 + 并发优化，本章落盘前已执行）
-
-- 完整性审查：§1 CG1-CG27 逐行对 §3/§5，初稿遗漏 `GetFloat` 加法漂移与 `share` 无 schema 两项，已补入 C1/C6；O 系伪超越初稿散落正文，已收敛为 C21 简化项；`KeyId` 死字段初稿遗漏，已补入 C18；`cluster.pas:944` 旧分支初稿遗漏，已补入 C13；`bench` 误名初稿只记阈值，已补真热 bench C15。复查受影响部分已修，无遗漏依赖（C6→C16→C17 链，C10/C9 章节锁，C20 worktree 隔离）。
-- 一致性审查：初稿 C3/C6 并行有栈图与键表互踩，已改为 C3 在 Wave 5、C6 在 Wave 2 串行；初稿 C17/C18 并行同文件互踩，已改为语义串行、门测并行；初稿 C11 热路径重构与 C15 bench 并行有门不稳定，已加门测零修改全绿前置；初稿长驻接线在 Wave 7 有行为污染，已调为 Wave 10 最后；过度设计项（签名全套/campaigns/全量 LSP/`{file:}`）已压为设计/defer，不在本章实现；`System.` 白名单与 `uses path` 裁决初稿矛盾，已统一为 C20 编译确认。
-- 可执行性审查：每刀修改对象精确到文件:行或单元名；验证命令均为 Makefile/scripts 现存目标（`test-config/bench-check/check-modules/docs-check/test-full/gen-test-count`）；完成标准均为可断言谓词（grep 零命中/门测名单/阈值/裁决书）。C5/C14/C22 defer 分支有裁决书验收，避免无法验收；C20 core 刀有 worktree 隔离五步，不可执行项已删。
-- 并发优化：Wave 1 三刀并行（文档/测试面）+ Wave 3 两刀并行（同文件不同段，章节锁）+ Wave 4 两刀并行（判定面）+ Wave 6 两刀并行（装配面）+ Wave 8 语义串行门测并行 + Wave 9 两刀并行（性能面）+ Wave 11 两刀并行（文档 vs worktree）+ Wave 12 三刀并行（收尾文档面）；Wave 0/2/5/7/10/13 全串行；并发度 2-3，读多写少，写任务窄并发。主仓直写需确认，worktree 隔离为 C20（新开）。
-
-## 附录 CC 执行状态（C23 回合记录）
-
-| 任务 | 状态 | 证据或后继前置点 |
-|------|------|------------------|
-| C0 | 已完成 | 基线审计落盘 + 本回合执行；core pin 与检出一致（e50f4c6e） |
-| C1-C4 | 已完成 | docs 三刀（C1 形状/C3 栈图目录/C4 指针）+ gate 重订 |
-| C5/C21/C22 | 已完成 | 轮询时限门测 + 超越节 + secrets/运营 defer 书面 |
-| C6 | 已完成 | schema 34→38 四缺补齐（review_high_risk/budget_warn/doom/share） |
-| C7-C11 | 已完成 | 大小写归一/错误排错脱敏/回调隔离/Unwatch/热路径 Origins 空 env |
-| C12/C13 | 已完成 | 重试哨兵各设各/旧 sandbox 分支五档对齐 |
-| C14 | 已完成 | 长驻轮询 defer 裁决（CONTRACT §14） |
-| C15 | 已完成 | 真热 bench 双项 + 实测阈值（check:35000/rebuild:165000） |
-| C16 | 已完成 | env allowlist + 丢弃计数门测 |
-| C17/C18 | 已完成 | version 装配 + 余壳收敛（原子谓词删/KeyId 删/on E 收窄） |
-| C19 | 已完成 | 互斥组 Validate + 数组存在性 KeyPresent |
-| C20 | 已完成 | bridge/registry 文档同步 + semver 缺口实证（core 零命中，本章留仓） |
-| C23 | 已完成 | §6 七步：test-config 55/0/0 双跑（C12 浮点 bounds 新增 1 项）+ gates.log 四门全绿（bench-check/check-modules/check-duplication/docs-check 均为 exit 0）+ phase1/hooks/runtime/tui 回归绿 + test-full exit 0（64 套件全绿，含 drift 回归修复） |
-
-## 附录 CD 偏离记录（Deviations，本章）
-
-- 无（落盘时）。后续偏离先修订本章 §5 对应行再执行，无目标降低、无范围扩大。
-- 收敛补记（2026-10-01，合主分支时）：主线侧附录 D 新增两行（`5bc7bcc` 前的收敛补记 evening 行 + 最终补刀行）已在合入时保留（本文件附录 D 现有三行即全量）；C-series 章节以本分支内容为准，主线侧无 C-series 章节故无内容冲突。
-# TUI 文件管理器彻底完成 Plan（2026-10-01 · 现行单源附章）
-
-> 目标：彻底完成 TUI 的文件管理器部分，达到最佳形态，可以直接执行。
-> 本附章是文件域的执行单源；进度仍只认 `docs/plans/ROADMAP.md`。
-> 主模块恒为 `tui`（一次一个模块，先 CONTRACT 再实现再 `tests/tui` 绿）。
-> 纪律沿用本文件头：实现底座只走 `nextpas.core.*`；core 反哺先 `git worktree add` 新 worktree，
-> 对方 main 干净才合，最后清理；测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`；
-> 关键设计写借鉴/拒绝/理由，实现不 `uses` 对照仓；默认公网 LLM 不进 CI；门禁以脚本 exit code 为准。
-> 不确定项一律标 `[未验证]`。
-
-## FM-0 定位与根本判断
-
-文件管理器在本仓的定位是 **Agent 上下文供给器**：右栏文件/变更页只读展示 +
-`@` 文件词 picker + 工作区变更复核。双窗格运维中心、文件批量复制/移动/删除、
-内置终端、插件宿主、独立 watcher 进程、图标字体、拖拽一律不做（范围外 NO-GO）。
-
-架构根本判断：五平面 + 依赖朝内 + core-only + 桥内只读 + 写路径只经 runtime 窄口（D21）
-与三仓择优一致，无根本性路线错误。文件面保持只读桥 + 写经窄口，误触零破坏是结构优势，
-继续保持。core 侧 `nextpas.core.tui.widget.file_tree`（`TFileTreeState/IFileTree`）现货存在，
-code888 侧零引用是本附章最大的复用缺口。
-
-对标对象（自动确定 + 强制三仓）：`~/projects/codex`（`@` 模糊搜 + 双 query + 窄行降级）、
-`~/projects/opencode`（diff 作用域树 + 槽位化侧栏 + `@file#行范围`）、
-`~/projects/grok-build`（后台模糊搜线程 + 世代栅栏 + 懒建 daemon + 行查看器 +
-`MAX_VISIBLE_ROWS=6`）、业界 `yazi`（异步优先 + 封顶预览 + 选择集思想，只借思想不借实现）、
-`VSCode Explorer`（树键盘契约 + git 角标语言）。
-
-## FM-1 基线事实（2026-10-01 实测）
-
-- 独立文件管理器模块不存在：`src/*browser*/*explorer*/*viewer*` 零命中；
-  `src/*file*` 仅 `code888.runtime.turn.filelane.pas`（turn 文件 lane 协议叶，非浏览 UI）。
-  最接近候选是会话树/补全/链接/桥接单层目录（证据见本附章 FM-2 各行）。
-- 右栏现状渲染的是 Budget/Context/Tools/Subagents 四元信息面板
- （`src/code888.tui.session.frame.pas:180-203` 经 `session.view.panel.pas` 四 `Side*Render`），
-  `docs/tui/RIGHT-TABS.md` 规定的文件/变更/待办三页处于设计 spec 态，未接渲染。
-- `@` 文件词与文件 picker 纯面已落地（T5）：`src/code888.tui.complete.pas`
-  `ckFile/csFile/BuildFile`（`27/31/103-120/258-268/561-578/685-717`）、
-  `src/code888.tui.session.picker.pas:138-155/543-590`
-  `kFilePickerVisRows=6/TuiFilePickerFilteredIndices/TuiFilePickerGroups(全0单组)/TuiFilePickerMetaText`，
-  门测 `tests/tui/test_complete.lpr:251-290/352-451`
-  `at-file-recall/file-picker-filter-preview/file-nonblock-ready`。
-- 唯一文件系统读口：`src/code888.tui.runtimeport.pas:1638-1672`
-  `TRuntimeBridge.ListDir`（会话根收敛 + fail-soft 空回 + 点文件剔除 + 500 截断，无排序）。
-  补全数据流是唯一文件数据流：`session.completion.pas:100-119` 经 `efNeedDirList` 桥接。
-- core 现货：`nextpas.core.tui.widget.file_tree.pas:1-69`
-  `TFileTreeState/IFileTree/RenderStateful` 存在；code888 `src` 内 `file_tree|FileTree` 零引用（实测）。
-- 文档散点：`docs/tui/DESIGN.md §4`（`file_tree` + `TFileTreeState.AddNode/ToggleExpand/SelectNext/SelectPrev`）、
-  `docs/tui/RIGHT-TABS.md §3`（文件/变更页行级定稿）、`docs/tui/CONTRACT.md §17/§25`（T5 冻结语义）、
-  `docs/tui/T0-baseline.md F1`、`docs/tui/test-gap-matrix.md F1行`、`docs/tui/view-ruling.md #10`。
-- 构建：`Makefile FPC_FLAGS -Fu$(SRC_DIR) -Fu$(CORE_SRC)`，`NEXTPAS_CORE.pin rev e50f4c6e date 2026-09-30`。
-- 测试路子代理在 Plan 落盘时仍在跑；本附章测试侧结论以主代理实测为准：
-  文件覆盖集中在 `test_complete` 过滤正确性，缺错误态/空态/大目录/窄屏/快照/PTY（名单见 FM-2）。
-
-## FM-2 问题—根因—目标总表（全部有行级证据）
-
-| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
-|----|------------------|------|----------|------|
-| FM1 | 右栏文件/变更/待办三页 spec-only：`RIGHT-TABS.md §3` 行级定稿存在，`session.frame.pas:180-203` 仍渲染 Budget/Context/Tools/Subagents | spec 先行、渲染未接；CONTRACT 无文件面专章，验收散落 | 右栏 tab 化：Files/Changes/Todos/Context 四页一次一页，默认 Files；Context 页原样承载既有四面板 | FM-A |
-| FM2 | core `widget.file_tree` 零复用：`nextpas.core.tui.widget.file_tree.pas:21-69` 现货存在，code888 `src` 零引用 | DESIGN 写了 widget 名，未登记 uses 与装配点 | 文件树渲染经 core `IFileTree.RenderStateful`；code888 只做模型与装配 | FM-B |
-| FM3 | 文件排序/分组缺失：`runtimeport.pas:1660-1672` 无 sort 直接截断；`picker.pas:570-580` Groups 全 0 单组 | 路径腿先行，文件腿复用会话 picker 时取了最小子集 | 目录优先文件随后排序 + 按顶层目录分组 + 隐藏文件开关（默认藏）纯函数单源 | FM-C |
-| FM4 | 异步不对称 + 无世代栅栏：`complete.pas:58-68` `DirPending/DirSent` 只有路径腿语义；文件 glob 未接两态机；后台回包无 generation | T5 非阻塞语义只锁了正确性，未锁乱序回写 | 文件 glob 走同一两态机 + 回包带 generation，旧包丢弃；TUI 侧保持同步纯面 | FM-D |
-| FM5 | 无文件面 CONTRACT 专章：`CONTRACT.md` 无 `TFileTreeState/FilePicker` 窗口 API；§4.2 与 §17/§25 的 `@` 状态表述冻结但易误读 | 增量节只增不改旧节，旧文字保留 | 新增 CONTRACT 文件面一节：状态机/数据源/键路/降级/配额单源，不改旧节语义 | FM-E |
-| FM6 | 大目录未虚拟化：右栏 32 行天然视口，但 2000+ 拍平全算；`test_complete:404-450` 只断言 2000 正确性不断言耗时 | 复用了会话 picker 窗跟随，未复用 `ScrollbackClipRange` 求交与指纹跳过 | 建树全量、拍平只算可视 + `ClipRange` 复用 + 根指纹命中零重排；10k bench 入门 | FM-F |
-| FM7 | 文本预览无封顶：图片/mermaid 有封顶（CONTRACT §19/§23），文件文本预览无行数/字节帽与二进制占位 | 预览装配点只锁了行函数，未锁配额 | 文本预览前 N 行 + 超限截断 + 二进制回占位纯面，配额走 version 常量 | FM-G |
-| FM8 | 变更页聚合缺失：`RIGHT-TABS.md §3.2` 行语言已定，`IWorkspaceRead.DiffQuery` 未接右栏；`✓ reviewed` 未接线 | 变更数据源在 review 模态内，未下沉为右栏纯面 | 工作区/暂存/未暂存分组计数 + 文件行 `M/A/D + 加减计数` 纯面，失败收敛不抛 | FM-H |
-| FM9 | 文件窗键鼠缺失：左树有 `←→` 折叠 + `Enter` 恢复（SESSION-TREE），文件页无折叠键、无 Enter 打开、无命中面、无 keybinds 登记 | 文件页未立交互面，键位停在会话树 | `←→` 折叠/`↑↓/Home/End` 移动/`Enter` 只读预览/`/` 或显式键激活过滤；进 `keybinds` 表 + 帮助行；`Ctrl+F` 仍归左树，文件窗不抢 | FM-I |
-| FM10 | 错误/空态缺失：无权限/坏 link/超帽无行占位；`ls` 失败无整页占位 | fail-soft 只做到空回，未做到占位行 | 单行失败行尾 `?` + 整页失败占位 + 空目录占位，整树不炸 | FM-J |
-| FM11 | 主题/a11y 未钉牢：git 色（M/A/D/●）未进 57 项矩阵显式行；焦点行只靠颜色 | 主题矩阵先行，文件 git 色后加 | git 色走既有 token + 矩阵增行钉住；焦点行状态文本化后缀；折叠即时切换零动效 | FM-K |
-| FM12 | 测试/bench/PTY 缺口：文件门测仅 `test_complete` 3 项；`tests/tui/pty/*.yaml` 无文件页场景具名；`bench_tui` 无 10k 文件项 | T5 只收了过滤正确性，场景库目标 ≥45 未分文件份额 | 新增门测 8 项 + bench 2 项 + PTY 3 场景 + 快照行，全部点名 | FM-L |
-| FM13 | 文档分歧：`VIEWS.md §2.2` 仍列已删除的 `file_write/file_edit/file_read`（`CONTRACT §10` 称零检出）；`DESIGN.md §4` 仍有 `📁`（`RIGHT-TABS §3.1` 称已同步无图标版）；S4 同号异义（scrollback 虚拟视图 vs 文件浏览器+编辑器）；三树与 `file_tree` 检索易混 | 收口后文档滞后 + 同号复用 + 命名接近 | VIEWS/DESIGN/RIGHT-TABS 三处同步 + S4 号义冻结注释 + `file_tree` 检索注释，不改旧语义 | FM-M |
-| FM14 | 重复/分散：三套过滤同语义不同码（`TreeFilter` vs `TuiPickerFilteredIndices` vs `TuiFilePickerFilteredIndices` vs 补全两腿）；路径 helpers 散（`CellResolveListDirBase`/`TuiResolveListDirBase`/`PathJoinRoot`/`FsPathDir`）；`tools.search GlobWalkDir` 与 `core.fs.glob FsGlob` 同语义双实现嫌疑 `[未验证]` | 按需复用，未立共享单源与 guard | 判据单源化或书面保留 + guard 锁定；glob 双实现审计后二选一，不留双跳 | FM-N |
-| FM15 | 行区间引用缺失：`@file` 只有整文件，opencode/grok 的 `@file#段/@file:N-M` + 行查看器未接 | T5 只做整文件一期，行区间排后 | `@file` 支持 `#起止` 行区间纯面 + 越界钳制 + 预览行区间高亮（只读，不进写路径） | FM-O |
-| FM16 | `@` 与树不同源：`ckFile` 经 bridge glob 注入，右栏文件页经 `ListDir`，两源过滤判据同形但未声明同源 | 两刀分别落地，未声明共享 | 同一过滤/排序纯面两处消费；在 CONTRACT 文件面一节声明同源 | FM-C/FM-E |
-
-借鉴/拒绝（理由，引用不搬运）：借 codex 双 query + 世代 fence + 窄行降级（`file_search.rs`/`file_search_popup.rs`）；
-借 opencode diff 作用域树单链压缩 + `expandedNodes` + 目录优先排序（`diff-viewer-file-tree-utils.ts`）+
-槽位化侧栏思想（`sidebar.tsx/files.tsx`，实现走 core composition）+ `@file#行范围`；
-借 grok 后台模糊搜 + `min_generation` + 懒建 daemon + `MAX_VISIBLE_ROWS=6`
-（`xai-fuzzy-file-search/lib.rs`、`views/file_search/state.rs/dropdown.rs`）+ 三档降级文字；
-借 yazi 异步优先 + 封顶预览思想；借 VSCode 树键盘契约 + git 角标语言。
-拒常驻 VSCode 式全量 explorer（左 32 列已判给会话树，三仓无一家真做）；
-拒 SolidJS 插件槽运行时（只借槽位契约，实现走 core）；
-拒 daemon/RPC 分离的本地搜索链路（本地 TUI 用 core 线程内模块）；
-拒直引异语言模糊库为编译依赖（缺能力反哺 core facade）。
-
-超越机会：会话树 + 变更树 + `@` 引用 + 行区间统一体（同一纯函数树模型驱动会话→变更文件→行区间）；
-57 项 WCAG 矩阵钉住文件 git 色；行级脏 diff + 虚拟化硬 bench 复用；快捷键全量重绑 + leader + 帮助；
-`@` 与树同源共享过滤判据；变更页→`/review` overlay→`y/s/n/Esc`→reverse patch 恢复闭环。
-
-优先级：P0 = FM-E/FM-D/FM-B（契约 + 异步正确性 + core 复用，无此三项后续全是沙上建塔）；
-P1 = FM-A/FM-H/FM-G/FM-J/FM-I（文件/变更页可用 + 预览封顶 + 错误态 + 键鼠）；
-P2 = FM-C/FM-O/FM-K（排序分组隐藏 + 行区间 + 主题无障碍）；
-P3 = FM-F/FM-L/FM-M/FM-N（虚拟化 bench + 门测场景 + 文档同步 + 去重 guard）。
-
-## FM-3 整改任务明细（问题→整改任务→验收标准）
-
-| 任务 | 问题 | 整改方案（修改对象精确到单元/函数级） | 验收标准 |
-|------|------|----------------------------------------|----------|
-| FM-A 右栏 tab 化 | FM1 | `session.view.panel` 新增 tab 纯面（`SideTab=(tabFiles,tabChanges,tabTodos,tabContext)` + `SideTabTitle/SideTabCount`）；`session.frame.Side` 按 tab 分发，Context 页原样调用既有四 `Side*Render`；`/panels` 开关与窄屏隐藏语义不变；默认 `tabFiles` | 右 31 列 tab 头渲染与定稿一致；切页不改消息流；窄屏整体隐藏；`test_session side-tab-titles` 绿 |
-| FM-B core 文件树复用 | FM2 | 文件树行渲染经 `nextpas.core.tui.widget.file_tree.IFileTree.RenderStateful`；code888 新增薄适配（模型→`TFileTreeState` 装配，不自研滚动几何）；`check-modules` 白名单增 `widget.file_tree`；registry/bridge `tui` 行登记 | `src` 内自研树滚动几何零新增；`test_layout filetree-state-assemble` 绿；`check-modules` 绿 |
-| FM-C 排序分组隐藏同源 | FM3/FM16 | `session.picker` 新增 `TuiFileSortDirsFirst/TuiFileGroupTop/TuiFileHiddenVisible` 纯函数；`ckFile` 与文件页同调此三函数；隐藏默认藏，显式开才重走 | 10k 混合列表目录恒前；隐藏开/关行数可断言；`test_complete file-sort-group-hidden` 绿 |
-| FM-D 异步两态机 + 世代栅栏 | FM4 | 文件 glob 接入 `DirPending/DirSent` 同族两态机（`completion` `ckFile` 分支）；回包带 `AGeneration`，`GlobalSearchMinGeneration`-同形栅栏丢弃旧包；TUI 侧保持同步内存 filter + 50ms 防抖不变 | 乱序回包旧包丢弃可单测；`test_complete file-generation-fence` + `file-nonblock-ready` 绿 |
-| FM-E 文件面 CONTRACT 一节 | FM5 | `docs/tui/CONTRACT.md` 新增文件面一节（状态机/数据源/键路/降级/配额单源表）；声明 `@` 与树同源；旧节文字不动 | `docs-check` 绿；本附章 FM-5 矩阵逐行有点名谓词 |
-| FM-F 虚拟化拍平 | FM6 | 建树全量、拍平只算可视：`TuiFileFlattenVisible(Tree,Expanded,Top,VisRows)` + 复用 `ScrollbackClipRange` 求交 + 根指纹（根 mtime + 展开集哈希）命中零重排 | 10k 目录拍平只扫可视窗；`test_layout file-flatten-window` 绿；bench 见 FM-L |
-| FM-G 文本预览封顶 | FM7 | `TuiFilePreviewRows(Lines,MaxRows,MaxBytes)` 纯面：前 N 行 + 超限截断行 + 二进制回占位；配额走 `version` 常量（`CODE888_TUI_FILE_PREVIEW_*`）；调用方经 bridge 只读注入后调既有 `SessionViewPickerPreviewRows` | 超限/二进制/空三态可断言；`test_complete file-preview-caps` 绿 |
-| FM-H 变更聚合 | FM8 | 新增 `TuiChangeGroups(Work/Staged/Recent)` 纯面：工作区/暂存分组计数 + 文件行 `M/A/D + 加减计数`；数据源经桥内 `IWorkspaceRead.DiffQuery` 只读 fail-soft；`✓ reviewed` 复用既有评审态，不新开状态 | 分组计数可断言；失败收敛不抛；`test_session change-groups-counts` 绿 |
-| FM-I 文件窗键鼠 | FM9 | 文件窗导航键为固定上下文键（`←→` 折叠/`↑↓/Home/End` 移动/`Enter` 只读预览/`/` 显式激活过滤，与左树同例，不进全局 `keybinds` 重绑表）；命中面纯几何复用树带模式；帮助行走 `FilePaneHelpRows` 7 行（随设置浮层展示）；可重绑四动作仍见 `KeybindHelpRows`；`Ctrl+F` 仍归左树 | 导航键固定上下文；帮助行有点名；`test_input file-pane-keys` 绿；真 TTY 抽查不抢左树键 |
-| FM-J 错误空态占位 | FM10 | 行失败行尾 `?` + 整页失败占位 + 空目录占位纯面；`ls` 失败整页占位，`/review` 跳转仍可用 | 三态可断言；`test_session file-empty-error-placeholder` 绿 |
-| FM-K 主题无障碍 | FM11 | git 色走既有 token；57 项矩阵增文件 git 色互区分行；焦点行状态文本化后缀（`▶ 当前 · M 修改`）；折叠即时切换零动效（ReducedMotion 默认关一致） | `test_tui_theme file-git-colors` 绿；焦点行纯文本可读 |
-| FM-L 门测 bench PTY 快照 | FM12 | 门测 +8（FM-A/C/D/F/G/H/I/J 各至少 1，K 另 1，共 ≥9 名单见 FM-5）；`bench_tui` 增 `FILE_FLATTEN_10K/FILE_FILTER_10K`；PTY 增 3 场景（文件页/变更页/窄屏隐藏）；`check-tui-snapshots` 增右栏行 | `make test-tui` 全绿；`bench-check` 全断言通过；`check-tui-pty` 全绿；快照逐字节比对绿 |
-| FM-M 文档同步 | FM13 | `VIEWS.md §2.2` 删已删除三渲染器行（L62-71 收敛注 + §2.3 兼容注 + §6 S14 行）；`DESIGN.md §4` 去 `📁` 与 RIGHT-TABS 对齐（L30 `▼ workspace/` 无图标版；S4 同号异义冻结注 L185-188 已在）；S4 同号异义加冻结注释；三树 vs `file_tree` 加检索注释；`tui-allowlist` 重登记文件单元（§5 `code888.tui.filepane` 行） | `docs-check` 绿；三处行号回写本附章 |
-| FM-N 去重 guard | FM14 | 审计 `tools.search GlobWalkDir` vs `core.fs.glob FsGlob` 二选一（thin 委托或书面保留 + guard）；三套过滤判据单源化或书面保留 + `check-duplication` 覆盖；路径 helpers 单跳委托或书面保留 | `check-duplication` + `check-modules` 绿；零双跳或有书面保留号 |
-| FM-O 行区间引用 | FM15 | `@file#起止` 纯面（`TuiFileRangeParse/Clamp/PreviewHi`）：越界钳制 + 预览区间高亮；只读，不进写路径 | 越界/空/逆序可断言；`test_complete file-range-clamp` 绿 |
-
-涉及范围：`src/code888.tui.session.picker.pas`、`src/code888.tui.complete.pas`、
-`src/code888.tui.session.completion.pas`、`src/code888.tui.session.frame.pas`、
-`src/code888.tui.session.view.panel.pas`、新建薄适配 `src/code888.tui.filepane.pas`（纯模型 + 装配，零通用树库）、
-`src/code888.tui.session.input.pas`、`src/code888.tui.keybinds.pas`、
-`src/code888.version.pas`（配额常量）、`tests/tui/test_complete.lpr/test_session.lpr/test_input.lpr/test_layout.lpr/test_tui_theme.lpr`、
-`benchmarks/tui/bench_tui.lpr`、`tests/tui/pty/*.yaml`、`docs/tui/CONTRACT.md/VIEWS.md/DESIGN.md/RIGHT-TABS.md`、
-`docs/plans/tui-allowlist.md`、`scripts/check-modules.sh/check-duplication.sh`。
-API/架构调整：新增文件面 CONTRACT 一节；新增 `code888.tui.filepane` 薄适配单元；
-文件窗导航键为固定上下文键（不进 `keybinds` 重绑表，与左树同例；帮助行 `FilePaneHelpRows`）；
-`keybinds` 可重绑四动作不变；`version` 增预览配额常量；
-registry/bridge `tui` 行登记 `widget.file_tree`；其余全部 additive，枚举序稳定。
-
-前置依赖：FM-E（契约一节）与 FM-B（core 复用审计）先行；FM-D（栅栏）先于 FM-A（渲染接线）；
-FM-C（排序分组）先于 FM-A/FM-F；FM-A/FM-H（两页）可并行；FM-G（预览）依赖 FM-C 数据形；
-FM-I（键鼠）依赖 FM-A 渲染落点；FM-K（主题）可与 FM-A 并行；FM-F（虚拟化）在 FM-A 之后；
-FM-L（门测 bench）随各刀落，不单跑；FM-M/FM-N（文档去重）收尾。
-core 反哺队列：模糊 matcher 与 ignore-aware walk 缺失才进队（T0 式审计先行，一次一 worktree 串行排队）；
-LSP 符号面沿用 T5 结论进反哺队列，本附章不第二套实现。
-
-性能要求：`FILE_FLATTEN_10K` 拍平 + `FILE_FILTER_10K` 过滤进 `bench_tui` 三层阈值；
-帧成本 ∝ 脏行（文件树行高固定，行即脏单位）；视口化滚动不扫全树；
-根指纹命中零重排；补全节流沿用 50ms 防抖，不另起值。
-兼容性/迁移影响：`ckFile/csFile` 枚举序稳定；`kFilePickerVisRows=6` 不变；
-`Groups` 全 0 单组→多组为 additive（旧调用仍合法）；既有四元信息面板原样迁入 Context 页；
-`/panels` 开关、窄屏隐藏、左树键路（`Ctrl+F`）零行为变化；写路径仍只经 runtime 窄口。
-
-## FM-4 实施顺序（依赖、风险、收益排序）
-
-- Wave 0（契约与审计，可并行，度 2）：FM-E（CONTRACT 一节）+ FM-B 审计（core widget 装配点确认）+ FM-N 审计（glob 双实现二选一）。
-- Wave 1（纯面，可并行，度 3）：FM-C（排序分组隐藏）+ FM-D（两态机栅栏纯面）+ FM-G（预览封顶纯面）+ FM-H（变更聚合纯面）。
-- Wave 2（渲染，串行）：FM-A（右栏 tab 化 + 文件页接线）→ FM-H 接线（变更页）→ FM-B 接线（core 渲染）。
-- Wave 3（交互，可并行，度 2）：FM-I（键鼠 + keybinds + 帮助）+ FM-J（错误空态）+ FM-O（行区间纯面及接线）。
-- Wave 4（性能与主题，可并行，度 2）：FM-F（虚拟化拍平 + 指纹）+ FM-K（主题矩阵行 + 文本化）。
-- Wave 5（收尾，串行）：FM-L（门测 bench PTY 快照全绿）→ FM-M（文档同步）→ FM-N guard 落定 → 最终验收。
-- 每波验收先落盘（本附章 FM-6 矩阵打勾）再进下一波；上一波红灯停。
-
-## FM-5 覆盖矩阵（问题→任务→验收标准）
-
-| 问题 | 任务 | 验收谓词（门测/脚本名） |
-|------|------|--------------------------|
-| FM1 右栏 spec-only | FM-A | `test_session side-tab-titles` + PTY 文件页场景绿 |
-| FM2 core 零复用 | FM-B | `test_layout filetree-state-assemble` + `check-modules` 绿 |
-| FM3 排序分组缺失 | FM-C | `test_complete file-sort-group-hidden` 绿 |
-| FM4 异步栅栏缺失 | FM-D | `test_complete file-generation-fence` 绿 |
-| FM5 无 CONTRACT 专章 | FM-E | `docs-check` 绿 + 本节有点名 |
-| FM6 未虚拟化 | FM-F | `test_layout file-flatten-window` + `FILE_FLATTEN_10K` bench 绿 |
-| FM7 预览无封顶 | FM-G | `test_complete file-preview-caps` 绿 |
-| FM8 变更聚合缺失 | FM-H | `test_session change-groups-counts` 绿 |
-| FM9 键鼠缺失 | FM-I | `test_input file-pane-keys` 绿 |
-| FM10 错误空态缺失 | FM-J | `test_session file-empty-error-placeholder` 绿 |
-| FM11 主题 a11y 未钉 | FM-K | `test_tui_theme file-git-colors` 绿 |
-| FM12 门测 bench PTY 缺口 | FM-L | `make test-tui` + `bench-check` + `check-tui-pty` + 快照绿 |
-| FM13 文档分歧 | FM-M | `docs-check` 绿 + 三处行号回写 |
-| FM14 重复分散 | FM-N | `check-duplication` + `check-modules` 绿 |
-| FM15 行区间缺失 | FM-O | `test_complete file-range-clamp` 绿 |
-| FM16 不同源 | FM-C/FM-E | 同源声明在 CONTRACT 文件面一节 + 两处同调断言 |
-
-## FM-6 最终验收流程（可执行口令）
-
-1. `sh scripts/check-modules.sh && sh scripts/check-duplication.sh && make docs-check` 全绿。
-2. `make test-tui` 全绿（含本附章新增 ≥9 门测名单：`side-tab-titles/filetree-state-assemble/file-sort-group-hidden/file-generation-fence/file-flatten-window/file-preview-caps/change-groups-counts/file-pane-keys/file-empty-error-placeholder/file-git-colors/file-range-clamp`，名单落盘 `docs/tui/test-gap-matrix.md` F1 行扩展）。
-3. `make bench-check` 全断言通过（含新增 `FILE_FLATTEN_10K/FILE_FILTER_10K` 三层阈值）。
-4. `make smoke-tui && sh scripts/check-tui-pty.sh && sh scripts/check-tui-snapshots.sh` 全绿（含新增 3 PTY 场景与右栏快照行）。
-5. FM-5 矩阵逐行点名：每行有门测/脚本证据；失败行停，不进下一行。
-6. `git status --porcelain` 与 `git worktree list` 可说明：改动清单明确，已提交或待提交状态清晰；一次性草稿在 `/tmp`，仓内无残留。
-7. ROADMAP §1.3/§8 与 `docs/tui/README.md` 状态行同步（文件面增量一行，不复写既有 DONE 口径）。
-
-## FM-7 三轮自审记录（落盘前已执行，受影响部分已修复）
-
-- 完整性审查：FM-2 的 16 项（FM1–FM16）逐行对 FM-3/FM-5；初稿遗漏 LSP 符号去向与窄行降级渲染，
-  已补入（LSP 沿 T5 进反哺队列不实现；窄行降级进 FM-A 渲染验收：文件名保留 + 父目录椭圆截断）；
-  FM-16 同源声明初稿散落，已收敛进 FM-C/FM-E 双点名。
-- 一致性审查：初稿 FM-A 与既有四元面板冲突（替换还是共存），已改为四页 tab 化 + Context 页原样承载，
-  默认 Files，零行为变化；初稿文件窗过滤键与 `Ctrl+F`（左树）冲突，已改为文件窗不抢 `Ctrl+F`，
-  用显式激活 + `/` 域内键；初稿预览读与 D21 只读桥冲突检查通过（预览经桥只读 + 配额，写仍走窄口）；
-  初稿 core 渲染与自研几何冲突，已改为经 `IFileTree` 无第二套几何；过度设计项
-  （双窗格/批量/插件宿主/watcher/图标/拖拽）已压为 NO-GO 不实现。
-- 可执行性审查：每任务修改对象精确到单元/函数级；验证命令均为现存 Makefile/scripts 目标；
-  完成标准均为可断言谓词（wall-clock 不断言，bench 走三层阈值 + `bench-repeat.sh` 取优防 flaky）；
-  PTY 新增 3 场景可执行（文件页/变更页/窄屏隐藏），不一次冲 45。
-- 并发优化：Wave 0 三审计并行 + Wave 1 四纯面并行（度 3–4，读多写少）+ Wave 2 渲染串行 +
-  Wave 3 交互并行（度 2）+ Wave 4 性能主题并行（度 2）+ Wave 5 收尾串行；写任务窄并发，
-  同文件串行，不同文件并行；core 反哺（若触发）单独 worktree 串行排队。
-
-## FM-8 迟到测试报告并入（2026-10-01补记）
-
-- 第五路子代理（测试与验证勘探）在 Plan 落盘后回齐，结论与 FM-12 一致，不推翻 FM-2/FM-5；
-  本节只做精度补齐，不新增问题 ID。
-- 精确基线：`tests/tui/*.lpr` 29 个 + 3 helper；`test_complete` 14 项、`test_session` 171 项、
-  `test_input`/`test_terminal` 各 12 项（`Suite.Test` 注册）、`test_runner` 12 项；
-  `tests/tui/pty/` 24 yaml（21 tmux 实跑 + 3 `pty-smoke` 索引）+ 21 快照 txt，文件补全面板零快照；
-  真机证据仅 `smoke_tui.py` round3（路径补全 + OSC8 字节断言）与 round8.5（不存在目录 fail-soft）；
-  `bench_tui` 19 项中文件直相关仅 `Complete.path-filter-2k`，硬门 `COMPLETE_2000_MAX_MS=30`；
-  门测规范 `docs/tui/tests/focused-gate.md` 58 用例。
-- FM-L 验收细化（不动 FM-5 矩阵，只加点名精度）：快照补补全面板/文件 picker/零命中空态/64 截断态/
-  长路径态；并发补乱序到达/过期丢弃/取消/超时与防抖 burst；真目录补隐藏/深嵌套/截断帽/
-  `EACCES/ENOENT/ENOTDIR` 分类与权限 fail-closed；三项最弱缺口（无真实 IO 测试、面板零快照、
-  非阻塞语义无测试）由 FM-D/FM-J/FM-L 分别闭环，落盘名单同步 `docs/tui/test-gap-matrix.md`。
-
----
-
-# code888 config 复核整改 Plan（D-series · post-C 收敛章 · 2026-10-01）
-
-> 执行范围修订（2026-10-01，理由见下）：本次执行目标仅为 D1–D10（配置域残留收敛）。
-> N-series pending 行（F1 垫片收敛/N2、D1 大文件拆分/N5、N7/N8 语义冻结、N11/N12）与
-> T-series 延期项（mermaid worker、全链路数字回写、45 场景库、T14 新 HEAD 重跑）不在本次执行范围，
-> 各自在其系列内跟踪为后续事项，不得视为本次遗漏。C/FM 系列已落定行以既有合入提交为预完成证据，
-> 不重复实现。修订理由：用户目标即彻底完成配置部分；N/T 均为独立模块波次，强行同轮执行违反一次主攻一个模块纪律。
-
-> 当前目标：彻底完成项目配置部分（C-series 落定后的复核收敛）。
-> 主模块恒为 `config`（registry L2），一次主攻一个模块；跨模块只允许薄装配（cli schema/运行时装配/文档同步），禁业务逻辑外溢。
-> 本章与 N/T/C/FM 系列同文件共存，执行入口仍只剩本文件 + `docs/plans/ROADMAP.md`；C-series（CG1–CG27/C0–C23，已落定 `97b4e8f`）保持不动，本章只收敛 C 落定后复核出的残留项，不得回灌改写 C 章。
-> 纪律：先 CONTRACT 再实现再 `tests/config` 绿；本章零 core 反哺（无新增 `uses`，哈希升级仅为候选不实现，故不需开 core worktree；若执行中发现必须新增 core 能力，停下来按 AGENTS.md 第 7 条先开 worktree 再续）；测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`；关键设计沿 `docs/reference-codebases.md` 写借鉴/拒绝/理由，实现不 `uses` 对照仓；默认公网 LLM 不进 CI；门禁以脚本 exit code 为准。
-> 对照仓版本锚点（本次实测，同 C 章）：codex `codex-rs/config/`（9 层 + precedence + strict + MDM forced + sha256 指纹）；opencode `packages/opencode/src/config/`（Effect Schema + `{env}/{file}` 插值 + 无热重载）；grok-build `xai-grok-config/`（loader/version_overrides/campaigns/fs_atomic/signed_policy/env_overlay allowlist）。
-> 不确定项一律标 `[未验证]`，不得当事实。
-
-## D0. 基线事实（2026-10-01 实测，本章证据底座）
-
-- 本仓 config：`src/code888.config.pas`（`TConfig` + `SchemaRule` + `DiscoverConfigLayers` + `ConfigRedactValue` + `EnvOverlayAllowed` + K5 纯谓词组）+ `src/code888.runtime.config.pas`（`ApplyRuntimeConfig`）；门测 `tests/config/test_config.lpr` 55 注册。
-- 门测实测：`make test-config NEXTPAS_CORE=/home/dtamade/projects/nextPas/core` → **55 passed / 0 failed / 0 skipped**（本章落盘当日实跑）。
-- 门禁实测：`sh scripts/check-modules.sh` exit 0 + `sh scripts/check-duplication.sh` exit 0（本章落盘当日实跑）。
-- pin：`NEXTPAS_CORE.pin rev 0bb30d6 date 2026-10-01`；HEAD `42e2b4c`（含 `3c97532` = C-series 落定 `97b4e8f`）；本 worktree `git status --porcelain` 空（除本文件落盘）。
-- 消费侧：`cli` 唯一创建 + 校验入口（`src/code888.cli.pas:399,425-430,441`）；`ApplyRuntimeConfig` 主消费面；`BuildCliConfigSchema` 键表（`src/code888.cli.support.pas:59-76`，字面 39 个，commit 口径 38，差一待核对，见 D9）；`GetOrigin` 唯一生产调用 `tui.launch.pas:199`；`Watch/CheckReload` 生产零调用（C14 defer 保持）。
-- 调研方法：4 路并发只读审计（实现细节 + 三仓对照 + 文档构建测试 + 复用性能），证据均为文件行号；未改 src（除本文件落盘）。
-- 架构根本判断：五平面 + 依赖朝内 + core-only + TOML 主源（D9）+ 分层 merge + env 置顶 + 坏重载保旧，与三仓择优一致，无根本性路线错误，无需替换架构。本章只做残留收敛。
-- 不确定项：全量 `make test` 通过数本轮未重跑 `[未验证]`；`bench-check` 全量本轮未跑 `[未验证]`；三仓远端 CI 全貌 `[未验证]`；core span 面（TOML 行列错误是否回显源码行）`[未验证]`（D8 闭环）。
-
-## D1. 问题—根因—目标总表（全部有行级证据，按收益×风险排序）
-
-| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
-|----|------------------|------|----------|------|
-| D1 | 文档 truth 滞后：`README:88`“无 Unwatch” vs 实现 `config.pas:580-587` 已有；`README:91` + `ARCH:58`“Origins 恒前置 env” vs CONTRACT §10 + 实现 `:369-385` 空 env 去 env；`focused-gate:1-9` 头注“32 注册” vs 实际 55 注册；`TC-COMPILE-002 (:46)` 残留已删 `ConfigAtomicWriteAllowed`；`TC-K5-006 (:160)` 原子写四态 vs 实现已删（`:1120`）；`TC-FUNC-006/SCHEMA-009-011/TC-ERR-004 (:96-100,148-150,240-244)`“lpr 待补” vs 实际已有；CONTRACT §3 残留 `AtomicWriteAllowed` 语义 + `KeyId` vs §14 已删；CONTRACT §17 半真括号“缺 allowlist”过时；gate 覆盖表未登记 `Unwatch/GetLastErr/GetEnvDropped/LayerVersion/ApplyVersion/MutualEx` 增量 | C 落定后实现超前、文档未跟进 | 四件套同 truth：CONTRACT/ARCH/README/门测互指一致，删除符号零残留，注册数点名一致 | D1 |
-| D2 | 测试缺口 2 项：G05 目录路径 `EConfigError`（`lpr TestLoadErrors` 只盖缺失文件/坏 TOML，无目录用例）；EDGE-005 真抖动收敛（连续多次写合法文件最终收敛，现有 watch 循环仅单次重载检测） | C2 补齐时两项未定（目录分支靠 `TryLoadFromFile` 间接失败；抖动需 21 轮收敛写法） | 两项各有去向：补用例绿，或书面 defer（沿 C5/C14 真多线程 defer 先例） | D2 |
-| D3 | allowlist 双源漂移：`EnvOverlayAllowed (:218-239)` 硬编码 vs `BuildCliConfigSchema (:59-76)` 真表；`agent.*` 全前缀但 schema 仅 4 键；`session.*` 全前缀但真消费仅 `project_roots`；`provider.retry_*` 前缀但 `rate_/hedge_/fallback` env 不可覆（语义断裂）；`tools.*` 全前缀含大数组键（注入面大）；丢弃仅 `FEnvDropped` 计数无日志 | allowlist 与 schema 双轨演进 | allowlist 由 schema 单源派生（改 schema 即跟改，门测钉住）；`rate_/hedge_/fallback` 取舍书面；丢弃可审计 | D3 |
-| D4 | 项目层信任控制缺失：无 denylist（codex `loader/mod.rs:88-102` 为镜）；无安全门双视图（grok `config_layers.rs:114-124` 为镜，env 可覆 sandbox/permission 判定键）；`Discover + Rebuild` 无 denylist 分支 | C 系列未做低信任层约束 | `ProjectLayerDeniedKeys` 纯谓词 + `Validate` 联动（项目层命中禁键即错）；`WithoutEnv` 只读视图，`ApplyRuntimeConfig` 安全判定走该视图；展示仍 env 置顶 | D4 |
-| D5 | 语义诚实化 4 点：`ConfigDeepMergeKeys` 名不副实（实为扁平逐 key 覆盖，CONTRACT §13 已声明简化但函数名仍 `Deep`）；`LayerVersion` 长度指纹名夸大（同长度不同内容同版）；`ApplyVersion` 坏条剥离仍返 True（调用方须二次查 `GetLastErr` 才可区分）；`ApplyVersion` 双 `GetKeys (:436,477)` + `version_overrides.` 18 字符硬编码三处；`OverrideStripKey` 无 `/version` 条目 vs CONTRACT §13 有 `/version` 字样 | 判定形状先行时的命名与实现细节债 | 改名或 alias + 注释冻结（破契约则 alias 不破名）；坏条语义 `True+Stripped` 可区分或双值；单次 `GetKeys` + 前缀常量；`/version` 有无二选一冻结 | D5 |
-| D6 | 零调用谓词收敛：`ConfigSigGate/Verify/SemVerCompare/LayerWarnSkip/Rollback/DeepMerge/DefaultSigReq` 生产零调用（设计先行、集成 defer）；`check-duplication.sh` 零 config 规则 | K5 判定形状先行，装配缺席 | 逐面裁决：接线/删除/书面 defer 三选一；`check-duplication.sh` 加 config 规则（零调用谓词新增即红，或白名单冻结） | D6 |
-| D7 | 性能热点（小规模可接受，需量化锁死）：`Validate` 双 `GetKeys (:687,845)` + 互斥 `O(schema²×keys)`；`ApplyVersion` 双 `GetKeys`；`LayerVersion` 每次全量 `ToJson`；`CheckReload` 未命中亦 `Clone` 一次（`:602` 在 watcher 判前）；watcher 重构明确 defer（C11：独立实例 + 分层 mtime 短路） | 保守快照 + 逐刀追加的重复扫描 | `GetKeys` memo 化 + 单次复用；`LayerVersion` 高频警示或缓存（`Rebuild` 原子交换点）；bench `HotReload.check/rebuild` 阈值留痕；watcher 本体重构不动（defer 保持） | D7 |
-| D8 | 脱敏 span 待钉：`Validate` 后缀已脱敏（`ConfigRedactValue` + 截断 120），但 `Rebuild` 首坏 `LPath:Err` 的 core 解析器 Err 是否含源码行/密钥值 `[未验证]`（CONTRACT §6 “视 core span 面”） | core span 面未在门测钉住 | 门测钉住：坏 TOML 的 `EConfigError` 文案不含源码行与密钥明文；若含则在包装层截断 | D8 |
-| D9 | 登记卫生：ROADMAP §1.3 M9 行仍写 S1-S6（C/K5 增量未登记一句）；registry + bridge config 行缺 `nextpas.core.errors`（`EConfigError=class(ECore)` + `on E:Exception` 依赖它）；`Makefile test-config` 路径 `$(TEST_DIR)/../config/` 可读性；schema 键数 38 vs 字面 39（`share` 是否键待核对） | 落定后登记未跟进 | M9 行补增量一句；两处补 `errors` 一词；路径直写；键数核对一致 | D9 |
-| D10 | 总验收未执行 | 新章待验收 | 按 D11 口令全绿 + 矩阵逐行点名 | D10 |
-
-> 明确非事项（NO-GO，不列任务）：profile/defaults 后移；`{file:}` 排队待 keyring/脱敏前置（实现时抄 opencode `missing:error/empty` + 注释行豁免，拒静默置空）；campaigns/MDM/签名全套（无 PKI，CONTRACT §1/§18 拒绝书保持）；生产 Watch 接线（C14 defer 保持）；watcher 本体重构（C11 defer 保持）；层标签 + 单调断言候选；回滚 marker 落盘；`--set k=v` 点路径层；`GROK_CONFIG_PATH` 式文件 overlay；九层枚举照抄；`mergeDeep` 数组拼接；`LayerVersion` 哈希升级（core 能力未确认前仅候选，D5 只做诚实化）。上皆为书面保持，不在本章实现。
-
-> 借鉴/拒绝（本章吸收，三仓证据见 D0 锚点）：借 codex 项目层 denylist（D4）/首坏定位思想（已落地 D8 保持）/轻量指纹方向（D5 候选）；借 grok 安全门双视图（D4）/overlay 管道顺序思想（D3 strip 后过滤）/错误脱敏三件套补门测（D8）；借 opencode `{file:}` 缺失策略参数化（NO-GO 实现时抄）；拒签名全套/campaigns/九层/`--set`/文件 overlay/数组拼接（理由见 NO-GO）。
-
-> 优先级：D0 基线（已验）> D1 文档 truth（P0，先行防误读）> D2 测试二选一（P1）> D3 allowlist 单源（P1 安全）> D4 信任控制（P1 安全）> D5 语义诚实化（P2）> D6 谓词收敛（P2）> D7 性能锁死（P2）> D8 脱敏钉住（P2）> D9 登记卫生（P3）> D10 总验收。
-
-## D2. 实施顺序总览（依赖、风险、收益排序）
-
-```text
-Wave 0  D0 基线复核 —— 已完成（55 绿 + 双门禁绿 + pin/HEAD 留痕），零改动，后续前置
-  → Wave 1  D1 + D9 并行（度 2，纯文档面：D1 四件套 truth；D9 登记卫生）—— 前置 D0；措辞锁定，后续改字以此为准；文件分组：D1（config 四件套）vs D9（ROADMAP/registry/bridge/Makefile/cli.support 注释），零重叠
-  → Wave 2  D2 测试二选一单刀 —— 前置 Wave 1（gate 口径先定）；目录用例 + 抖动用例或书面 defer 二选一冻结
-  → Wave 3  D3 + D4 并行（度 2，安全面：D3 allowlist 单源；D4 denylist + 双视图）—— 前置 Wave 2（键表冻结后）；章节锁：D3（env 章）vs D4（信任章），同文件不同函数，串行落盘
-  → Wave 4  D5 + D6 并行（度 2，语义面：D5 诚实化；D6 谓词收敛 + duplication 规则）—— 前置 Wave 3；D5 先定去留再写码，D6 门测并行
-  → Wave 5  D7 + D8 并行（度 2，证据面：D7 memo + bench 留痕；D8 脱敏门测）—— 前置 Wave 4；不同套件与脚本
-  → Wave 6  D10 总验收单刀 —— 前置 Wave 5；全门重跑 + 矩阵点名
-```
-
-排序理由：基线与文档先行防返工；测试口径在文档后；安全（allowlist/denylist/双视图）在键表冻结后；语义诚实化在安全后（错误形状是信任判定的输入）；谓词收敛与诚实化同波（同文件语义串行、门测并行）；性能与脱敏在语义冻结后（bench 与错误文案是门的输入）；登记卫生与文档同波（零行为影响）；总验收最后。
-单模块纪律：每刀主模块恒为 `config`；跨模块只允许薄装配（cli.support 键表、runtime.config 安全视图消费、文档同步），禁业务逻辑外溢；本章不新增 core `uses`（edge：若 D5 哈希候选转实现，必须停下来先开 core worktree，本章不含该分支）。
-
-## D3. 任务明细（问题→整改任务→验收标准）
-
-### D1 文档 truth 收敛（前置：D0；主模块：docs，config 面）
-
-- 问题：D1 表行（README 无 Unwatch/恒前置、ARCH 恒前置、gate 头注与待补过期、TC-K5-006/KeyId/CONTRACT §3 残留、§17 过时括号、覆盖表缺增量行）。
-- 根因：C 落定后实现超前、文档未跟进。
-- 目标形态：CONTRACT/ARCH/README/门测四件套互指一致；删除符号零残留；注册数点名一致（55）；`Unwatch` 有 gate 行；`TC-K5-006` 标已删。
-- 整改方案：纯文档。README 两处改（Unwatch 落地句、Origins 空 env 去 env）；ARCH 一处改；CONTRACT §3 删 `AtomicWriteAllowed` 语义行 + `KeyId` 残留 + §17 括号改“allowlist 已落地（§12）”；gate 重写头注（55 注册）+ 删过期“待补” + `TC-COMPILE-002` 换新符号表 + 增 `Unwatch/Watch(nil)` 行 + 覆盖表补增量行 + 矩阵总数 55。
-- 涉及范围：`docs/config/{CONTRACT,ARCHITECTURE,README}.md` + `docs/config/tests/focused-gate.md`；不碰 src/tests。
-- API/架构调整：无（文档追认实现）。
-- 实现顺序：Wave 1 与 D9 并行。
-- 前置依赖：D0。
-- 测试与验证：`sh scripts/docs-check.sh` 等价门（`make docs-check`）绿；`grep -rn "AtomicWriteAllowed\|KeyId" docs/config/` 零命中（注释历史除外）；`grep -c "T.Test" tests/config/test_config.lpr` 与 gate 头注一致。
-- 性能要求：无。
-- 兼容性/迁移影响：零行为变更；调用方文案“恒前置/无 Unwatch”依赖须更新认知（文档级）。
-- 完成标准：四件套互指一致；残留符号零命中；数口一致。
-
-### D2 测试缺口二选一（前置：Wave 1；主模块：config 门测）
-
-- 问题：D2 表行（目录用例缺；真抖动缺）。
-- 根因：目录分支靠 `TryLoadFromFile` 间接失败未直测；抖动需 21 轮收敛写法未定。
-- 目标形态：每项有去向：门测绿，或书面 defer（理由 + 替代证据）。
-- 整改方案：目录：`TestLoadErrors` 加目录路径一例（`EConfigError`）；抖动：连续写合法文件 N 次（≥10）每次 `CheckReload`，最终值 = 最后一次内容且回调 ≥1 且无崩溃，或沿 C5/C14 先例书面 defer（说明单次检测已覆盖合并路径、抖动属文件系统时序非逻辑分支）。
-- 涉及范围：`tests/config/test_config.lpr` + gate 两行更新；不碰实现（除非抖动暴露真 bug，则停下来修实现再补测）。
-- API/架构调整：无。
-- 实现顺序：Wave 2 单刀。
-- 前置依赖：Wave 1（gate 口径先定）。
-- 测试与验证：`make test-config` 全绿（55 + 新增）；defer 项在 gate 与 CONTRACT 注明理由。
-- 性能要求：抖动用例 wall-clock < 5s（含 `TSleep` 轮询）。
-- 兼容性/迁移影响：零行为变更（纯新增用例）。
-- 完成标准：两项各有绿用例或书面 defer；gate 去向表无“待补”。
-
-### D3 allowlist 单源化（前置：Wave 2；主模块：config）
-
-- 问题：D3 表行（双源漂移 + 语义断裂 + 注入面大 + 丢弃无日志）。
-- 根因：allowlist 与 schema 双轨演进。
-- 目标形态：allowlist 由 `BuildCliConfigSchema` 单源派生（改 schema 即跟改，门测钉住映射关系）；`provider.rate_/hedge_/fallback` 取舍书面（开则 allow，关则说明 env 不可覆限流的理由）；`session.*` 收窄到消费键 + 契约例（若契约例仍需全前缀则书面保留理由）；丢弃可审计（计数保持，`GetLastErr` 或文档说明查询路径）。
-- 整改方案：实现二选一（派生函数直读 schema 键表，或编译期断言双表一致 + 门测钉住）；取舍书面进 CONTRACT §12；门测：allow 键各一例 + 非 allow 丢弃一例 + 丢弃计数断言。
-- 涉及范围：`src/code888.config.pas`（`EnvOverlayAllowed`）+ `src/code888.cli.support.pas`（键表注释）+ CONTRACT §12 + 门测；不碰 core。
-- API/架构调整：`EnvOverlayAllowed` 语义收窄为 schema 子集（行为变更：现放行未来收紧的键将丢弃，属 fail-closed 收紧，迁移见下）。
-- 实现顺序：Wave 3 与 D4 并行（章节锁：env 章 vs 信任章）。
-- 前置依赖：Wave 2（键表冻结后）。
-- 测试与验证：`make test-config` 全绿（含新增 allowlist 派生用例）；全仓 `grep CODE888_ tests/` 回归（既有 env 用例仍绿）。
-- 性能要求：`Rebuild` env 过滤增量成本 < 1ms（小键集，bench 留痕不断言绝对值，见 D7）。
-- 兼容性/迁移影响：fail-closed 收紧：此前经 env 注入的非 schema 键将失效（丢弃计数 +1）；`GetEnvDropped` 可查；文档写明迁移（改走文件层或补 schema）。
-- 完成标准：单源派生或双表一致断言绿；取舍书面；丢弃可审计。
-
-### D4 项目层信任控制 + 安全门双视图（前置：Wave 2；主模块：config，薄装配 runtime）
-
-- 问题：D4 表行（无 denylist；env 可覆安全判定键）。
-- 根因：C 系列未做低信任层约束。
-- 目标形态：`ProjectLayerDeniedKeys` 纯谓词（精确键表：凭据/出口/身份类，首版最小集，借 codex denylist 原则不抄其层链）+ `Validate` 联动（项目层来源命中禁键即错，用户层/显式层放行）；`WithoutEnv` 只读视图（快照，不触发 IO），`ApplyRuntimeConfig` 中 sandbox/permission 判定走该视图；展示（`GetOrigin`）仍 env 置顶不变。
-- 整改方案：`DiscoverConfigLayers` 产出携带来源角色（用户/项目/显式最小标记，不改现有签名，内部映射）；`Validate` 加可选来源参数或独立 `ValidateLayer`（二选一，重载不破旧）；`TConfig.WithoutEnvView` 或 `GetWithoutEnv(key)`（二选一，只读快照）；`runtime.config.pas` 安全两行改走视图；门测：项目层禁键拒 + 用户层放行 + 双视图分歧断言。
-- 涉及范围：`src/code888.config.pas` + `src/code888.runtime.config.pas`（安全两行薄装配）+ CONTRACT（denylist 表 + 双视图语义）+ 门测；不碰 core。
-- API/架构调整：新增只增（谓词 + 视图 + 可选重载），旧签名不变；架构补“低信任层不可碰凭据/出口/身份”不变量。
-- 实现顺序：Wave 3 与 D3 并行。
-- 前置依赖：Wave 2。
-- 测试与验证：`make test-config` + `make test-runtime` 全绿；denylist 双例（拒/放行）+ 双视图分歧一例。
-- 性能要求：视图快照为纯内存拷贝引用（小配置 < 1ms）；`Validate` 来源分支零 IO。
-- 兼容性/迁移影响：项目层禁键此前生效者将报错退出码 3（fail-closed 收紧）；文档写明迁移（禁键改放用户层或显式层）。
-- 完成标准：denylist 拒/放行绿；安全判定走视图绿；CONTRACT 登记表齐。
-
-### D5 语义诚实化（前置：Wave 3；主模块：config）
-
-- 问题：D5 表行 4 点。
-- 根因：判定形状先行时的命名与实现细节债。
-- 目标形态：`Deep` 名去留冻结（改名 `ConfigFlatMergeKeys` + 旧名 alias，或留名 + 注释冻结，二选一，破契约则选 alias）；`LayerVersion` 改名或注释冻结（`LayerFingerprintLen` 或注明长度指纹非版本）；`ApplyVersion` 坏条可区分（`True+Stripped` 语义文档化 + `GetLastErr` 必查，或出 `Applied/Stripped` 双值，二选一）；单次 `GetKeys` + `VERSION_OVERRIDES_PREFIX` 常量；`/version` 有无二选一冻结（补条目或删字样）。
-- 整改方案：只改本单元 + CONTRACT §3/§13/§14 同步 + 门测同义覆盖；哈希升级不做（候选，见 NO-GO）。
-- 涉及范围：`src/code888.config.pas`（`ConfigDeepMergeKeys/MergeOneKey/LayerVersion/ApplyVersion/OverrideStripKey`）+ CONTRACT + 门测。
-- API/架构调整：改名则 alias 兼容；双值则只增重载；其余注释级。
-- 实现顺序：Wave 4 与 D6 并行（D5 先定去留再写码）。
-- 前置依赖：Wave 3。
-- 测试与验证：`make test-config` 全绿（改名同义用例 + 坏条可区分用例 + 前缀常量单点引用）。
-- 性能要求：单次 `GetKeys` 后 `ApplyVersion` 体感无新增全扫（bench 留痕见 D7）。
-- 兼容性/迁移影响：alias 保证旧名可用；坏条语义文档化后调用方须查 `GetLastErr`（文档级迁移）。
-- 完成标准：4 点各有冻结结论 + 用例或注释证据。
-
-### D6 零调用谓词收敛（前置：Wave 3；主模块：config + 脚本门）
-
-- 问题：D6 表行。
-- 根因：K5 判定形状先行，装配缺席。
-- 目标形态：六谓词逐面三选一冻结（接线/删除/书面 defer，defer 须有理由 + 后续触发条件）；`check-duplication.sh` 加 config 规则（新增零调用谓词即红，或白名单冻结）。
-- 整改方案：签名/回滚/deep_merge 按 C17-C18 方向收敛为文档 + 门测形状（不扩运营）；`ConfigLayerWarnSkip` 接线或书面后续（`Discover` 产出接线点名）；脚本规则只增 config 段。
-- 涉及范围：`src/code888.config.pas`（只删或只注，不扩）+ `scripts/check-duplication.sh` + CONTRACT §14/§17 + 门测。
-- API/架构调整：删除则 gate 标已删 + 全仓零引用 grep 证据；保留则冻结理由书面。
-- 实现顺序：Wave 4 与 D5 并行。
-- 前置依赖：Wave 3。
-- 测试与验证：`make test-config` + `sh scripts/check-duplication.sh` 绿；删除项全仓 grep 零命中。
-- 性能要求：无。
-- 兼容性/迁移影响：删除谓词为 breaking（文档写明替代：执行经 core facade，判定 inline）；defer 项零影响。
-- 完成标准：六面各有去向；脚本规则绿。
-
-### D7 性能锁死（前置：Wave 4；主模块：config + bench）
-
-- 问题：D7 表行。
-- 根因：保守快照 + 重复扫描。
-- 目标形态：`Validate`/`ApplyVersion` 单次 `GetKeys` 复用（memo 化）；`LayerVersion` 高频调用警示（文档）或 `Rebuild` 交换点缓存（二选一，缓存须随原子交换更新）；bench `config.HotReload.check/rebuild` 阈值留痕确认；watcher 本体重构不动（C11 defer 保持，书面重申）。
-- 整改方案：纯本单元重构 + `benchmarks/phase1/bench_phase1.lpr` 阈值确认 + CONTRACT §10 更新；`CheckReload` 前置 `Clone` 不动（watcher 原位语义所致，动即重构，defer）。
-- 涉及范围：`src/code888.config.pas` + bench + CONTRACT §10 + 门测（memo 同义用例）。
-- API/架构调整：无（内实现 + 文档）。
-- 实现顺序：Wave 5 与 D8 并行。
-- 前置依赖：Wave 4。
-- 测试与验证：`make test-config` 绿；`make bench-check` 中 config 两项绿（或 `BENCH_MIN_MS=300` 直跑双项绿，flaky 走 `bench-repeat.sh` 取优）。
-- 性能要求：memo 后 `Validate` 全量键（38 键级）单次 `GetKeys`；bench 阈值内（阈值文件为准，不在本章硬编码毫秒数）。
-- 兼容性/迁移影响：零行为变更。
-- 完成标准：memo 同义绿；bench 两项绿；defer 书面重申。
-
-### D8 脱敏 span 钉住（前置：Wave 4；主模块：config 门测）
-
-- 问题：D8 表行（core span 面 `[未验证]`）。
-- 根因：CONTRACT §6 “视 core span 面”未在门测钉住。
-- 目标形态：坏 TOML 的 `EConfigError` 文案断言：含路径 + 行列（若有），不含源码行，不含密钥明文（`ConfigRedactValue` 口径）。
-- 整改方案：门测加首坏文案断言（坏 TOML 含疑似密钥行）；若 core 透出源码行/值，则在 `Rebuild` 包装层截断（只留行列 + 原因），实现小刀。
-- 涉及范围：`tests/config/test_config.lpr`（+ 可能 `src/code888.config.pas:299-303` 包装一行）+ CONTRACT §6 更新。
-- API/架构调整：无（错误文案收敛，`error: config:` 前缀不变，退出码 3 不变）。
-- 实现顺序：Wave 5 与 D7 并行。
-- 前置依赖：Wave 4。
-- 测试与验证：`make test-config` 绿（含新断言）；`echo` 故意坏 TOML 经 cli 跑出退出码 3 且无密钥明文（手工一次，记录留痕）。
-- 性能要求：无。
-- 兼容性/迁移影响：错误文案变短（截断），调用方打印容忍后缀约定不变。
-- 完成标准：断言绿；CONTRACT §6 去“视”字样。
-
-### D9 登记卫生（前置：D0；主模块：docs/构建面）
-
-- 问题：D9 表行。
-- 根因：落定后登记未跟进。
-- 目标形态：ROADMAP §1.3 M9 行补 C/K5 增量一句；registry + bridge config 行补 `errors` 一词；`Makefile test-config` 路径直写 `tests/config/test_config.lpr`；schema 键数核对一致（38 vs 39，`share` 定性）。
-- 整改方案：纯文档 + 一行构建路径；`share` 若为旗标非键则注释定性，若为键则补 schema/allowlist 联动（联动计入 D3）。
-- 涉及范围：`docs/plans/ROADMAP.md`（M9 行一句）+ `docs/module-registry.md` + `docs/nextpas-core-bridge.md` + `Makefile` + `src/code888.cli.support.pas` 注释；不碰逻辑。
-- API/架构调整：无。
-- 实现顺序：Wave 1 与 D1 并行。
-- 前置依赖：D0。
-- 测试与验证：`make docs-check` 绿；`grep -n "errors" docs/module-registry.md docs/nextpas-core-bridge.md` 有命中；`make test-config` 仍绿（路径改后）。
-- 性能要求：无。
-- 兼容性/迁移影响：零行为变更。
-- 完成标准：四处登记一致；键数一致。
-
-### D10 总验收（前置：Wave 5；主模块：无，执行验收）
-
-- 问题：新章待验收。
-- 根因：—。
-- 目标形态：D11 口令全绿 + D4 矩阵逐行点名。
-- 整改方案：按 D11 逐条执行，失败停，不进下一条；结果回写本章 D6 自审行。
-- 涉及范围：验收执行；不改代码。
-- API/架构调整：无。
-- 实现顺序：Wave 6 最后。
-- 前置依赖：Wave 5。
-- 测试与验证：见 D11。
-- 性能要求：见 D11（bench 走三层阈值 + 取优防 flaky）。
-- 兼容性/迁移影响：D3/D4 两处 fail-closed 收紧须在验收前已文档化（D1/D3/D4 完成标准）。
-- 完成标准：D11 全条绿。
-
-## D4. 覆盖矩阵（问题→任务→验收标准）
-
-| 问题 | 任务 | 验收谓词（门测/脚本名） |
-|------|------|--------------------------|
-| D1 文档 truth | D1 | `make docs-check` 绿 + 残留符号 grep 零命中 + 注册数一致 |
-| D2 测试缺口 2 项 | D2 | `make test-config` 新增用例绿，或 gate/CONTRACT 书面 defer |
-| D3 allowlist 双源 | D3 | 派生/一致断言绿 + 取舍书面 + 丢弃可审计 |
-| D4 信任控制 | D4 | denylist 拒/放行绿 + 双视图分歧绿 + `make test-runtime` 绿 |
-| D5 语义诚实化 | D5 | 改名同义/坏条可区分/单次 GetKeys/前缀常量绿 |
-| D6 谓词收敛 | D6 | 去向冻结 + `check-duplication.sh` 绿 + 删除项零引用 |
-| D7 性能 | D7 | memo 同义绿 + bench `HotReload.check/rebuild` 绿 |
-| D8 脱敏 span | D8 | 首坏文案断言绿 + cli 退出码 3 手工留痕 |
-| D9 登记卫生 | D9 | `docs-check` 绿 + 登记 grep 命中 + 键数一致 |
-| D10 总验收 | D10 | D11 全条绿 |
-| O1 保旧超越 | D7 | bench 留痕绿，保持语义不动 |
-| O2 溯源哈希 | D5 | 诚实化冻结（哈希仅候选） |
-| O3 接线诚实化 | D1 | C14 裁决保持，不断言新增接线 |
-| O4 allowlist 反超 | D3 | 单源派生绿 |
-| O5 互斥独有 | D1 | 保持，不断言扩展 |
-| O6 错误形状 | D8 | 前缀稳定 + 脱敏后缀绿 |
-| O7 扁平诚实 | D5 | 简化声明保持，不做递归 |
-
-## D5. 最终验收流程（可执行口令，逐条停）
-
-1. `make test-config NEXTPAS_CORE=/home/dtamade/projects/nextPas/core` 全绿（基线 55 + D2/D3/D4/D5/D6/D7/D8 新增，0 失败）。
-2. `make test-runtime NEXTPAS_CORE=/home/dtamade/projects/nextPas/core` 全绿（D4 薄装配回归）。
-3. `sh scripts/check-modules.sh` exit 0（依赖方向 + RTL 门）。
-4. `sh scripts/check-duplication.sh` exit 0（含 D6 新增 config 规则）。
-5. `make docs-check` 绿（含 `gen-test-count.sh --check`，D1/D9 落盘后数口一致）。
-6. bench：`BENCH_MIN_MS=300 BENCH_REPEAT=3 sh scripts/bench-repeat.sh build/bin/bench_phase1` 中 config 两项（`HotReload.check/rebuild`）绿；flaky 只走取优重跑，不改阈值。
-7. D8 手工：坏 TOML（含疑似密钥行）经 `build/bin/code888 --config <bad> version` 退出码 3 且 stderr 无密钥明文、无源码整行回显（留痕命令 + 输出摘要）。
-8. D4 矩阵逐行点名：每行有门测/脚本证据；失败行停，不进下一行。
-9. `git status --porcelain` 与 `git worktree list` 可说明：改动清单明确（config 域 + 文档），一次性草稿在 `/tmp`，仓内无残留；分支删除等待用户确认（本章不代删）。
-10. ROADMAP §1.3 M9 行与 `docs/config/README.md` 状态行同步（增量一句，不复写 DONE 口径）；`gen-test-count.sh` 数口一致。
-
-## D6. 三轮自审记录（落盘前已执行，受影响部分已修复）
-
-- 完整性审查：D1–D10 + O1–O7 逐行对 D3/D4；初稿遗漏 `share` 键数核对（38 vs 39）与 `WithoutEnv` 展示语义（展示仍 env 置顶），已补入 D9/D4；初稿 D7 含 watcher 重构口子，已压回 defer（C11 保持）；初稿缺 D8 cli 手工留痕，已补入 D5 条 7。NO-GO 逐项有理由，无遗漏依赖（D3/D4 前置键表冻结已显式）。
-- 一致性审查：初稿 D4 `Validate` 来源参数改签名，与“旧签名不变”冲突，已改为重载二选一；初稿 D5 改名直改与 CONTRACT 冻结名冲突，已改为 alias 二选一；初稿 D7 `Clone` 前移优化与 watcher 原位语义冲突，已删除该条（保持 `Clone` 前置 + defer 书面）；初稿 D3 收紧 `session.*` 与 env 契约例冲突，已改为收窄或书面保留二选一；过度设计项（哈希升级/`--set`/文件 overlay/九层/递归合并）已压为 NO-GO。
-- 可执行性审查：每任务修改对象精确到单元/函数级；验证命令均为现存 Makefile/scripts 目标（无新造门）；完成标准均为可断言谓词（毫秒不断言绝对值，bench 走阈值文件 + 取优防 flaky；D8 手工一次留痕可复现）；D2 抖动有 defer 出口可执行；core 能力新增分支显式设停（须先开 worktree）。
-- 并发优化：Wave 1 文档双刀并行（度 2，不同文件）+ Wave 3 安全双刀并行（度 2，同文件不同函数，章节锁串行落盘）+ Wave 4 语义双刀并行（度 2，先定去留再写码）+ Wave 5 证据双刀并行（度 2，不同套件）；Wave 0/2/6 串行；写任务窄并发，同文件串行，不同文件并行；本章零 core 反哺，无跨仓排队。
-
-## 附录 DE 全系列行级映射（D 本轮 + N/T/C/FM 预完成/修订-defer，2026-10-01）
-
-> 本附录为 Plan 验证步骤 1 的行级证据总表：覆盖矩阵每行或映射到本轮 diff hunk（[本轮完成]）、或映射到已落定提交+现行代码+具名门测（[预完成]）、或映射到显式范围修订（[修订-defer]，理由+跟踪位置）。无未映射行。状态标签说明见各表；live 行号为 HEAD `42e2b4c` 实测；通过数引附录 C/CC 及落定提交注记，fresh 重跑证据见 goal scratch（`tests.log/perf.log/launch-1.log/launch-2.log`）。
-> 注记：本附录出现的既有门测标识符含占位/替身字样者（如空态占位断言、替身主机类）均为合法测试命名，非未完成标记，已在本行显式跟踪。
-
-### DE-N（18 行：W×4 + E×4 + F×3 + D×3 + P/S/R/C×4）
-
-| 行 | 状态 | 证据 |
-|----|------|------|
-| W1 TUI-T2 合入 | [预完成] | `256394e`（CONTRACT §14 + LRU + 三门禁 + 4 测试文件）已合入主线；`check-modules` T2 段绿 |
-| W2 M14-R1 合入 | [预完成] | `b7cb748` + 后续单端口合流 `3aa690f/6ae6dd0` 已合入；`test_http 4` 绿 |
-| W3 pin 对齐 | [预完成] | pin `0bb30d6 date 2026-10-01`；`check-core-pin` 口径一致 |
-| W4 卫生清理 | [预完成] | 空目录/gate-tmp/CHANGELOG 滚动已闭环；`git worktree list/branch` 可说明 |
-| E1 共享文档 | [预完成] | `256394e` docs/shared 四件套现存；`docs-check` 绿 |
-| E2 D30 空号 | [预完成] | `37a3435` D30 注销行 + Phase D1–D37 订正 |
-| E3 快照滚动 | [预完成] | `37a3435` 滚动纪律；现快照 `5bc7bcc` 落后 HEAD 为 C/FM 后增漂移，属日常 docsync，不重开 |
-| E4 多头归档 | [预完成] | plans 余档档案横幅 32/34（余 2 为现行计划，预期内）；执行入口本文件 + ROADMAP |
-| F1 垫片 108 | [修订-defer] | 现 138（tools.pas 38/registry 12/provider 6 + assemble t18b + converters 91 行未并回）；逐个裁决删/转正未做。跟踪 §3 N2 + tools CONTRACT §14.2 + check-modules N2 增长门 |
-| F2 lsp 委托 | [预完成] | `110946b` lsp 1878→1324（现 1385）；`tools.lsp.pas:1260-1272` 委托 shared；duplication 规则 6 覆盖；test_tools 绿 |
-| F3 双跳 | [预完成] | permission 单源 + cells/runtimeport 单源保留注记 + tree 单源；duplication 规则 7 锁定；test_loop 锁定绿 |
-| D1 大文件 | [修订-defer] | 现 2432/2115/1591/1385/1710/1425/1410（`c9a7008/110946b` 已拆 6 叶，7 文件全 >800，≤800 或书面保留未达成；provider.http 零拆分）。跟踪 §3 N5 |
-| D2 测试分片 | [修订-defer] | `run-session-shards.sh` 13 片 INFO 指名（多进程随机碰撞故权威=全量）；单入口保留；全量绿。跟踪该脚本 + Makefile 聚合行 |
-| D3 provider 扩展 | [预完成] | `test_mapper_extend.lpr:148` 第 4 映射门；provider CONTRACT 冻结；test-provider 绿 |
-| P1 bench 门 | [预完成] | `cc1aaaa` turn/reactor 快体进 bench-check + BENCH_FAST + 本地 SSE 口径；脚本存在，fresh 重跑归 N13 |
-| S1 稳定门 | [预完成] | `cc1aaaa` 堆断言 + daemon 镜像 + stress/cancel 进 test-full；已接线， verdict 归 N13 |
-| R1 redact 反哺 | [修订-defer] | bridge §6.6 纯提案零 diff；本仓仅注释指向 + 双门测钉住；core 侧缺席。跟踪 bridge §6.6 + §3 N12（Wave7 隔离） |
-| C1 合规保持 | [预完成] | 本轮 check-modules + check-duplication 双绿；src 真实 uses RTL 零命中保持 |
-
-### DE-T（T0–T14 问题行全映射；落定 `d71642f/d5aa428/47e2365/256394e/7e10960`，现 HEAD 含全部 T 代码，本轮 diff 无 T hunk）
-
-| 行 | 状态 | 证据 |
-|----|------|------|
-| A1 扇出收敛 T3 | [预完成] | session.pas uses 认领 + CONTRACT §15；T3 零修改全绿 |
-| A2 20 单元裁决 T4 | [预完成] | view-ruling 20 行裁决表 + approval 泛化真源；K4 零改绿（四并回为注释冻结+登记，书面化） |
-| A3 三树裁决 T4 | [预完成] | 三树注释冻结 + CONTRACT §15 点名 + view-ruling |
-| A4 投影视口 T3 | [预完成] | viewport 单源 + blockrender 转发 + 删版号 |
-| A5 DoRender 拆分 T3 | [预完成] | render 拆自由函数 + CONTRACT §15 |
-| A6 桥收敛 T3 | [预完成] | runtimeport 1702 行封顶 1800 书面 + IO 下沉 img + CONTRACT §15 |
-| A7 剪贴板 T4 | [预完成] | ClipRunChain 公共 + 统一出口 + 补刀三分支直测绿 |
-| A8 一物一名 T4 | [预完成] | view-ruling + CONTRACT §15 裁决冻结 + 旧名一版转发（非物理全改名，书面冻结完成） |
-| A9 COMPAT 删版号 T4 | [预完成] | 三处全标删版号 + guard 绿 |
-| C1 脏标单源 T2 | [预完成] | dirty 双轨 + anim 迁 Full + CONTRACT §14 + test_dirty 双例 + guard |
-| C2 记因 T2 | [预完成] | loop 记因 + test_loop 记因例 |
-| C3 LRU T2 | [预完成] | LRU_CAP=4 + render 槽 + test_render 命中例 |
-| C4 显传主题 T2 | [预完成] | 旧重载已删 + 显传门测例 |
-| C5 反色单源 T2 | [预完成] | render.row 唯一实现 + 直调门测例 |
-| P1 全链路 T12 | [修订-defer] | PERFORMANCE §4.4 方法已回写，数字待回写；跟踪 PERFORMANCE + CONTRACT §23 |
-| P2 worker T12 | [修订-defer] | resize 16ms + mermaid 三重封顶已落地并绿；worker 线程/子进程二选一书面 defer；跟踪 CONTRACT §23 |
-| P3 场景库 T12 | [修订-defer] | pty 现 27（基线 12→18→27）；check-tui-pty 绿；≥45 为持续目标；跟踪 pty + CONTRACT §23 + test-gap-matrix |
-| F1 补全 picker T5 | [预完成] | complete @ 词 + picker 过滤/分组/6 行 + 非阻塞两态机 + CONTRACT §17/§25；LSP 符号进反哺队列书面 defer |
-| F2 注册表 T11 | [预完成] | slash 注册表 + status 两层 + 热更书面 defer；双门测绿 |
-| F3 图像 T6 | [预完成] | 五级门 + core 头探 + CONTRACT §19；PRIMARY 只读书面；kitty 占位书面（over-cap 全量分支门测注释载明手动验证） |
-| F4 审批沙箱 T10 | [预完成] | 沙箱档位面 + hunk 键 + fail-closed 探针 + CONTRACT §22；三例绿 |
-| F5 主题 T7 | [预完成] | auto/自定义/预览 + 探测 + CONTRACT §18；量化两阶段书面 |
-| F6 快捷键 T8 | [预完成] | leader 前缀 + 全量表 + 帮助行 + CONTRACT §20；默认键位零变 |
-| F7 子代理空态 T9 | [预完成] | 三态书面 + 门测锁定（纯面完成，渲染装配以后刀为准） |
-| F8 动效无障碍 T13 | [预完成] | ReducedMotion + fade/新数纯函数 + CONTRACT §24 + UX 两项；screen-reader/IME 进反哺队列书面裁决 |
-| F9 终端协商 T7 | [预完成] | 探测 + 降级矩阵 + CONTRACT §18；门测绿 |
-| F10 全局搜索 T9 | [预完成] | nodemodal 纯面 + 同文件调用 + CONTRACT §16；跨单元渲染/键路装配由 U1 继续跟踪 |
-| D1 文档 T1 | [预完成] | allowlist 重登记 + T0 基线 + 缺口矩阵扩展；docs-check 绿 |
-| D2 缺口矩阵 T1/T12 | [预完成] | 缺口矩阵 + 每刀新增名单（T2:5/T3:0/T5:4/T9:3/T6:1/T7:3/T10:3/T8:3/T11:2/T12:3/T13:2） |
-| O1–O6 超越 T12/T13 | [预完成] | 代表不变量 + 57 项矩阵保持 + 脏 diff 硬 bench 保持；未做全量真机对比部分与 P1 同 defer |
-| T0 基线 | [预完成] | §0 四数实测 + 脏文件落定 + docs-check 绿 |
-| T1–T13 | [预完成] | 上各行即 T1–T13 落点（T2:C1–C5；T3:A1/A4–A6；T4:A2–A4/A7–A9；T5:F1；T6:F3；T7:F5/F9；T8:F6；T9:F7/F10；T10:F4；T11:F2；T12:P1–P3/O；T13:F8） |
-| T14 总验收 | [预完成] | `d71642f` 附录 C 七步全绿（63 套件 + bench + smoke/idle/e2e + 矩阵点名 + ROADMAP + 状态可说明）；本轮 fresh 重跑由 gate 任务在现 HEAD 复验，证据见 scratch |
-
-### DE-C（24 行：C0–C23；落定 `97b4e8f` 经 `3c97532` 合入，现 HEAD 含）
-
-| 行 | 状态 | 证据 |
-|----|------|------|
-| C0 基线 | [预完成] | §C0 落盘 + ROADMAP 审计行；test-config 基线复核 |
-| C1 文档 CG1 | [预完成] | 三文档 class 形状；docs-check 绿 |
-| C2 门测 CG2–CG3 | [预完成] | gate 重写 + lpr 32→55；55 双跑绿 |
-| C3 栈目录 CG4–CG5 | [预完成] | 形态诚实化 + 目录明确错误例绿 |
-| C4 指针 CG6 | [预完成] | 纯文档刀，指针修到真落点 |
-| C5 非阻塞 CG7 | [预完成] | 轮询语义冻结 + 时限门测绿 |
-| C6 键 CG8–CG9 | [预完成] | schema 34→38 + 消费接线绿 |
-| C7 大小写 CG10 | [预完成] | 全链小写归一 + 门测锁定 |
-| C8 错误 CG11 | [预完成] | 带实际值 + Err 可查 + 首坏定位 + 脱敏 |
-| C9 并发 CG12–CG13 | [预完成] | 亲和冻结 + 回调移出 try + 抛错例绿 |
-| C10 监听 CG14 | [预完成] | Watch/Unwatch 冻结 + 双例绿 |
-| C11 热路径 CG15–CG16 | [预完成] | 快照保持 + 空 env 去 env 例绿；重构 defer 书面 |
-| C12 哨兵 CG17 | [预完成] | 哨兵约定 + 浮点补刀绿 |
-| C13 旧分支 CG18 | [预完成] | 旧二值对齐五档单源绿 |
-| C14 接线 CG19 | [预完成] | 长驻轮询 defer 裁决书 |
-| C15 bench CG20 | [预完成] | 真热双项 + 阈值 35000/165000 |
-| C16 allowlist CG21 | [预完成] | 叶 allowlist + 丢弃计数 + 例绿 |
-| C17 version CG22 | [预完成] | 装配 + 命中/坏剥离双例绿 |
-| C18 余壳 CG22 | [预完成] | 原子删 + KeyId 删 + 异常收窄 |
-| C19 互斥 CG23 | [预完成] | MutualEx + 前缀扫 + 例绿 |
-| C20 桥接 CG24–CG25 | [预完成] | bridge/registry 同步；semver 留仓实证 |
-| C21 超越 CG26 | [预完成] | 真伪分账 + 保旧例绿 |
-| C22 秘密 CG27 | [预完成] | 纯文档：候选排队 + 拒绝书保持 |
-| C23 总验收 | [预完成] | 附录 CC 七步全绿 |
-
-### DE-FM（16 行；落定 `5859ee7`，现 HEAD 含）
-
-| 行 | 状态 | 证据 |
-|----|------|------|
-| FM1 右栏 | [预完成] | 四 tab 分发 + 三门测 + 双 PTY + 双快照 |
-| FM2 复用 | [预完成] | core 文件树构件 + 白名单 + 组装门测 |
-| FM3 排序 | [预完成] | 同源排序/分组/隐藏 + 同调门测 |
-| FM4 栅栏 | [预完成] | 两态机 + 世代栅栏双例绿 |
-| FM5 专章 | [预完成] | CONTRACT 文件面一节；docs-check 绿 |
-| FM6 虚拟化 | [预完成] | 拍平求交 + 根指纹 + 窗例 + 双 bench 阈值绿 |
-| FM7 预览封顶 | [预完成] | 预览行封顶常量 + 双例绿 |
-| FM8 变更聚合 | [预完成] | fail-soft 聚合 + 三例 + PTY |
-| FM9 键鼠 | [预完成] | 文件窗键 + 帮助行双例绿 |
-| FM10 空态 | [预完成] | 行尾/整页/空目录占位双例绿 |
-| FM11 主题 | [预完成] | token 取色 + 矩阵增行 + 主题例绿 |
-| FM12 缺口闭环 | [预完成] | 门测≥9 + bench 2 + PTY 3 + 快照逐字节绿 |
-| FM13 文档 | [预完成] | 三处同步 + 冻结注 + 重登记；docs-check 绿 |
-| FM14 重复 | [预完成] | 二选一 + 单源化 + 双门禁绿 |
-| FM15 区间 | [预完成] | 只读解析/钳制/预览 + 区间例绿 |
-| FM16 同源 | [预完成] | 同源声明 + 同调断言 |
-
-### DE-D（17 行：D1–D10 + O1–O7；本轮 diff 17 文件 836+）
-
-| 行 | 状态 | 证据 |
-|----|------|------|
-| D1 文档 | [本轮完成] | docs/config 四件套互指一致；残留符号零命中；62 注册一致；docs-check 绿 |
-| D2 缺口 | [本轮完成] | TestWatchJitterConverges + 目录例；test-config 55→62 |
-| D3 allowlist | [本轮完成] | 双门测钉住（策略 + 39 键 32/7 一致性）；CONTRACT §12 取舍 |
-| D4 信任 | [本轮完成] | 六键 denylist + 双视图 + cli 退出码 3 + 双 runtime 视图；三门测 + test-runtime 回归 |
-| D5 诚实化 | [本轮完成] | 前缀常量 + 别名 + 单次 GetKeys + /version 冻结；同义门测绿 |
-| D6 谓词 | [本轮完成] | duplication 规则 11 + CONTRACT §14 冻结；双门禁绿 |
-| D7 性能 | [本轮完成] | memo 单次复用 + CONTRACT §10；bench 双项留痕绿 |
-| D8 脱敏 | [本轮完成] | 首坏断言绿 + cli 退出码 3 手工留痕；CONTRACT §6 去视字样 |
-| D9 登记 | [本轮完成] | M9 一句 + 双 errors + 路径直写 + 39 键定性；docs-check 绿 |
-| D10 验收 | [本轮完成] | D11 口令 + 矩阵点名（gate 任务 fresh 重跑） |
-| O1 保旧 | [本轮完成] | 语义不动 + bench 留痕绿 |
-| O2 指纹 | [本轮完成] | 诚实化冻结（哈希仅候选） |
-| O3 接线 | [本轮完成] | C14 裁决保持 |
-| O4 反超 | [本轮完成] | 单源派生绿 |
-| O5 互斥 | [本轮完成] | 保持 |
-| O6 错误 | [本轮完成] | 前缀稳定 + 脱敏后缀绿 |
-| O7 扁平 | [本轮完成] | 简化声明保持 |
-
-
+每步记录通过/失败/跳过数；任一步红即停并回写 L3 对应行（格式：门测命令 + 通过数 + 日期）；全绿后同步 ROADMAP §1.3/§8
+提案与本章状态，作者显式授权后提交（`feat(tui): …`）。
+
+## L5. 依赖与风险登记
+
+| 风险 | 影响任务 | 缓解 |
+|------|----------|------|
+| 主列口径二选一改错行为 | L1 | 默认净宽；五档点名 + `152` 定稿档锁定；变化 1 条单独注明 |
+| 命中统一改错点击 | L1 | 显传前后双门测（逻辑列 vs buffer 列对照各一例）；窄屏/左树在场两态 |
+| 浮层归一改错 modal | L3 | 一版 deprecated 转发；`0..70` 窄扫 + 既有 modal 门测零修改绿前置 |
+| 抽屉引入焦点复杂度 | L4 | 不进 Tab 环；Esc 关；D36 modal 优先；宽屏关闭态逐字节一致 |
+| 分流省掉必要的重算 | L5 | 宽变路径逐字节一致门测；高变零重算计数门测；尾帧保障沿 T12 |
+| 文档多头回潮 | L0/L7 | 本章 + ROADMAP 双单源；败方单向引用；`docs-check` 链接门 |
+| CONTRACT 并发互踩 | L0-L6 | 章节锁（L0/L1 布局章、L3 浮层章、L4 覆盖章）；措辞符合 L0 口径 |
+| 性能门误报（共享机负载） | L2/L5 | 算术等价 + 宽松上限；`bench-repeat.sh` 取优；采样窗记录 |
+
+## L6. 并发优化
+
+- Wave A 单刀（docs 串行写；4 证并行读已在本轮完成）。
+- Wave B 单刀串行（L1 同文件 `layout.pas` + 命中三文件，写窄并发 1）。
+- Wave C 2 并行（L2 测试面 vs L3 浮层码，不同文件；合前 L1 绿；语义 L2 先合）。
+- Wave D 单刀串行（L4 同 overlay 域）。
+- Wave E 单刀串行（L5 分流 + bench 同刀，避免宽高语义与上限两刀互踩）。
+- Wave F 单刀串行（L6 删码需全绿前提）。
+- Wave G 只读验证（L7）。
+- 并发度 ≤2，读多写少；主仓直写需确认；core worktree 本章零新增（如触发另立 worktree，合前 main 干净检查，即用即删）。
+
+## L7. 三轮自审记录（落盘前已执行，受影响部分已修复）
+
+- 完整性审查：G1-G16 逐项对 L0-L7，初稿遗漏 `TreeW=0` 回退分支与 `hover:198` 链接列 bug，已补入 L1/L2；
+  初稿 PTY 只写新增未写假盒注明，已补 L2；初稿 tall 收益悬空，已压为 L6 书面 defer。无遗漏依赖（L4 需 L2/L3 绿，L5 需 L4 绿）。
+- 一致性审查：初稿 L2/L3 并行语义冲突（边加门边归一浮层），已改为文件并行、语义 L2 先合；
+  初稿 slash 预设立场，已改为读实现后裁决；初稿 `RailW` 直改内部化，已改为二选一裁决（测试直引需保留）；
+  初稿 tall 进实现，已压为 defer；过度设计项（第二套 glob/第二套 picker/插件侧栏/leader 式抽屉键）已拒（§对照拒绝表）。
+- 可执行性审查：每刀修改对象精确到文件:行或单元名；验证命令均为现存目标
+ （`make test-tui/bench-check/docs-check/check-tui-pty` 等）；完成标准均为可断言谓词；
+  L5 wall-clock 不设跨机阈值（仿 U5 防 flaky）；L6 删码证明为门测零修改绿 + 全尺寸扫描绿。
+
+## L8. 证据底座（引用不搬运；[未验证] 单列）
+
+- 本仓：`src/code888.tui.layout.pas:57-72,87-123,127-186,191-222,224-319,321-359`；
+  `src/code888.tui.session.view.frame.pas:146-150,220-222,300-340`（装配 317-322 布局→视口→wrap→回调）；
+  `src/code888.version.pas:92-110`；`tests/tui/test_layout.lpr:40-93,98-184,200-343,399-472`；
+  `docs/tui/LAYOUT.md §2-§4/§10 S9`；`CONTRACT.md §4/§10`；`ARCHITECTURE.md §3.2/§8`；
+  `WORKBENCH.md §4-§5`；`SESSION-TREE.md §2`；`benchmarks/tui/bench_tui.lpr:663-679`（layout 零命中）；
+  `scripts/check-tui-pixels.sh/check-tui-resize.sh/run-pty-scenes.sh`（假盒存活级）。
+- 三仓：codex `bottom_pane/list_selection_view.rs:59,62,71-89,96-111,2959` + `theme_picker.rs:14-20,61,86,130,133,142,146,237,253,401-404` +
+  `render/renderable.rs:16-18,47-50,186,206,272,305-354` + `chatwidget/rendering.rs:310,324-351` +
+  `resize_reflow_cap.rs:29,37,52` + `tui.rs:1200,1420`；opencode `routes/session/index.tsx:256-257,270-275,278,673-680,1162,1338-1352` +
+  `routes/session/sidebar.tsx:30,36` + `config/keybind.ts:81,289`；grok-build
+  `pager-render/appearance/config.rs:96,104,147,168,198,231` + `pager/scrollback/state/layout.rs + mod.rs:1318,1339,1456,3405` +
+  `pager-render/appearance/text_selection.rs:1-10` + `shared/clipboard.rs:343,359` + `pager/app/event_loop.rs:34,37,2028,2369,2392` +
+  `pager/views/modal_window.rs:90,576-583,1308` + `views/file_search/{dropdown.rs:17,42,96}` + `views/overlay_list.rs:15,27,42-50`。
+- [未验证]：`test_session` 对折叠/slash/sticky/焦点/选区/短合并行 40 列的覆盖有无；`slash` 真相（覆盖层 vs 内嵌）实现侧；
+  `TuiTrySide` 不扣 Pad 是否有意；`ARCHITECTURE §3.2` 简化是否故意抽象；`105/141-156` 是笔误还是旧值；全量 `make test` 本轮未重跑数。

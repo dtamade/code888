@@ -113,15 +113,16 @@
     glyph 锚 grok minimal todo.rs：`□` 待办 · `▶` 进行中 · `✓` 完成 · `✗` 取消。
   - plan（刀 22）：`plan` 工具提交的最近计划全文（声明式，无批准 gate；
     approve/revise 循环属行为层待需求驱动）。
-- slash **内嵌工作台**（不遮消息区——修正 LAYOUT.md §5.2 覆盖层方案：
-  覆盖层保留给 SessionPicker 等全局模态；slash 改工作台内嵌）。
+- slash 双路径以 `LAYOUT.md §5.2` 为主源（工作台激活时内嵌子视图区，否则覆盖 scrollback 底部）：
+  本节“内嵌”指激活支；覆盖层保留给 SessionPicker 等全局模态 + 无容器时的 slash 回退支。
 
 ## 5. 布局影响（LAYOUT.md 增量）
 
 - 底部区：`Composer` rect 语义升级为 `Workbench` rect（动态高）。
-- `Workbench.Height = 输入行数 + 1 + 子视图行数`，上界 `kWorkbenchMaxH`
-  （建议 1/3 屏）；超出 → 子视图内部滚动（core list 自带）。
-- short 档：子视图折叠（仅输入 + 状态行）；narrow 档：去边框（§2）。
+- `Workbench.Height = 输入行数 + 3（边框 2 + 状态行 1） + 1（切换条） + 子视图行数`，
+  `Bottom = Workbench + Hint(1)`，`Scrollback = H − TopPad − Bottom`（实现 `layout.pas:260,263,318`，门测 `120×24+1行→WB=8`）；
+  上界 `min(H div 3, kWorkbenchMaxH=12) − frames − tabbar − 1` 双重钳制；超出 → 子视图内部滚动（core list 自带）。
+- short 档：子视图折叠（底部合并 1 行，无容器）；narrow 档：去边框单行输入（§2）。
 - scrollback 高 = H − TopPad − WorkbenchH（随输入行增长实时压缩）。
 - 门测扩展：布局不变量加入 Workbench 动态高（§10 S9 属性测试补场景）。
 

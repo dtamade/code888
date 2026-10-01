@@ -23,6 +23,7 @@ uses
   code888.tui.scroll,
   code888.tui.session.export,
   code888.tui.session.state,
+  code888.tui.session.view.geom,
   code888.tui.session.view.modal,
   code888.tui.session.view.subview,
   code888.tui.theme,
@@ -131,9 +132,8 @@ end;
 
 function SessionViewPanelTitleText(const ATitle: string; AWidth: Integer): string;
 begin
-  Result := ATitle;
-  if System.Length(Result) > AWidth then
-    Result := System.Copy(Result, 1, AWidth);
+  { 截断口径单源（L3）：显示列收敛，中文不断半（字节 Copy 已迁走）。 }
+  Result := ClipToWidth(ATitle, AWidth);
 end;
 
 function SessionViewUnseenText(AUnseen: Integer): string;

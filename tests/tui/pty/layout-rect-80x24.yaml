@@ -1,0 +1,7 @@
+name: layout-rect-80x24-classic
+backend: tmux
+source: L2 布局 rect 回归（80x24 经典尺寸；真帧探针 layout_rect_probe 驱动 shipped TuiLayoutTree，单列主列 80）
+size: {cols: 80, rows: 24}
+command: 'build/bin/layout_rect_probe 80 24; sleep 1'
+assert:
+  - contains: "layout-rect W=80 H=24 tree=0,0 main=0,80 side=0,0"

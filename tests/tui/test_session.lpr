@@ -744,8 +744,165 @@ begin
   B.Free;
 end;
 
-{ S45b 左栏折叠态：键路/鼠标两条折叠入口各发一条 efTreeFoldSave（载荷 =
-  归一后的折叠集 JSON）；RestoreTreeFold 首帧前注回并重算项目分组。 }
+{ L4 窄屏抽屉覆盖层（shipped Render/ApplyEvent 真路径）：Ctrl+B 开（dim 覆盖
+  + 树工具栏出现 + 内联树仍隐藏）、Esc 关（零 effect）、Tab 环内吞（子视图
+  不动、抽屉仍开）、主列不挤压（关后消息回 x=0 未移位）、宽屏内联不变
+  （Ctrl+B 不截胡、树仍在主列左 32）。 }
+procedure TestDrawerOpenNarrow;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  I, LFound: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('main column text'));
+  Sess.SetTreeSessions(MkTreeMetas(4));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 20), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckFalse(Sess.TreeVisible, 'drawer: narrow hides inline tree');
+  CheckFalse(Sess.DrawerIsOpen, 'drawer: closed initially');
+  LFound := -1;
+  for I := 0 to 11 do
+    if ColOf(B, I, 'main column text') = 0 then
+    begin
+      LFound := I;
+      Break;
+    end;
+  CheckTrue(LFound >= 0, 'drawer: narrow message at x=0');
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), [kmCtrl]).Key, Fx);
+  CheckTrue(Sess.DrawerIsOpen, 'drawer: ctrl+b opens');
+  Sess.Render(B);
+  CheckTrue(Pos('Agents', AllText(B)) > 0, 'drawer: tree toolbar painted');
+  CheckFalse(Sess.TreeVisible, 'drawer: inline tree stays hidden');
+  Sess.Free;
+  B.Free;
+end;
+
+procedure TestDrawerEscClose;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('main column text'));
+  Sess.SetTreeSessions(MkTreeMetas(4));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 20), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), [kmCtrl]).Key, Fx);
+  Sess.Render(B);
+  CheckTrue(Sess.DrawerIsOpen, 'drawer-esc: open precondition');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual(0, N, 'drawer-esc: close emits no effects');
+  CheckFalse(Sess.DrawerIsOpen, 'drawer-esc: esc closes');
+  Sess.Render(B);
+  CheckTrue(Pos('Agents', AllText(B)) = 0, 'drawer-esc: toolbar gone');
+  Sess.Free;
+  B.Free;
+end;
+
+procedure TestDrawerTabSwallowed;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  LSub: TTuiSubview;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('main column text'));
+  Sess.SetTreeSessions(MkTreeMetas(4));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 20), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), [kmCtrl]).Key, Fx);
+  Sess.Render(B);
+  CheckTrue(Sess.DrawerIsOpen, 'drawer-tab: open precondition');
+  LSub := Sess.State.Subview;
+  Sess.ApplyEvent(KeyCodeEvent(kcTab, []).Key, Fx);
+  Sess.Render(B);
+  CheckTrue(Sess.DrawerIsOpen, 'drawer-tab: tab keeps drawer open');
+  CheckTrue(Sess.State.Subview = LSub, 'drawer-tab: subview untouched');
+  CheckTrue(Pos('Agents', AllText(B)) > 0, 'drawer-tab: toolbar still painted');
+  Sess.Free;
+  B.Free;
+end;
+
+procedure TestDrawerNeverSqueeze;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  I, R, LFound: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('main column text'));
+  Sess.SetTreeSessions(MkTreeMetas(4));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 20), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  R := -1;
+  for I := 0 to 11 do
+    if ColOf(B, I, 'main column text') = 0 then
+    begin
+      R := I;
+      Break;
+    end;
+  CheckTrue(R >= 0, 'drawer-squeeze: message row found');
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), [kmCtrl]).Key, Fx);
+  Sess.Render(B);
+  { 抽屉盒盖住消息行：盒区只要不再是消息文本即成立（盒边框/树内容/dim 底
+    任一覆盖皆可，不钉死任一像素真相；布局未动由关后同位恢复证明）。 }
+  CheckTrue(Pos('main column text', RowSlice(B, R, 0, 31)) = 0,
+    'drawer-squeeze: drawer covers the message row');
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  Sess.Render(B);
+  { 关后首帧：视口文本缓存的行号键在抽屉帧未推进，首帧可能跳过重画——
+    再渲一帧收敛（生产 loop 逐帧 Render，残留至多一帧；此处显式收敛后断言）。 }
+  Sess.Render(B);
+  LFound := -1;
+  for I := 0 to 11 do
+    if ColOf(B, I, 'main column text') >= 0 then
+    begin
+      LFound := I;
+      Break;
+    end;
+  CheckTrue(LFound >= 0, 'drawer-squeeze: message repainted after close');
+  CheckEqual(0, ColOf(B, LFound, 'main column text'),
+    'drawer-squeeze: message restored unshifted at x=0');
+  Sess.Free;
+  B.Free;
+end;
+
+procedure TestDrawerWideInlineUnchanged;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  I, LFound: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('main column text'));
+  Sess.SetTreeSessions(MkTreeMetas(4));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 40), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.TreeVisible, 'drawer-wide: inline tree visible');
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), [kmCtrl]).Key, Fx);
+  CheckFalse(Sess.DrawerIsOpen, 'drawer-wide: ctrl+b falls through');
+  Sess.Render(B);
+  CheckTrue(Sess.TreeVisible, 'drawer-wide: inline tree kept');
+  LFound := -1;
+  for I := 0 to 11 do
+  begin
+    if ColOf(B, I, 'main column text') >= 32 then
+    begin
+      LFound := I;
+      Break;
+    end;
+  end;
+  CheckTrue(LFound >= 0, 'drawer-wide: message right of the tree column');
+  Sess.Free;
+  B.Free;
+end;
 procedure TestSessionTreeFoldPersist;
 var
   Sess: TuiSession;
@@ -7637,6 +7794,67 @@ begin
   CheckEqual(0, S.Sel, 'sel inert on error');
 end;
 
+{ L4 视口驱动行数：缺省 6，高屏放大、矮屏收缩（同一 (len,sel,area) 推导的行数面） }
+procedure TestGlobalSearchVisibleRows;
+begin
+  CheckEqual(6, GlobalSearchVisibleRows(0), 'non-positive area keeps default');
+  CheckEqual(6, GlobalSearchVisibleRows(8), 'short area keeps default');
+  CheckEqual(6, GlobalSearchVisibleRows(10), 'below 20 keeps default');
+  CheckEqual(10, GlobalSearchVisibleRows(24), 'tall area grows to cap');
+  CheckEqual(10, GlobalSearchVisibleRows(60), 'high area capped');
+  CheckEqual(1, GlobalSearchVisibleRows(1, 1), 'min 1 row');
+end;
+
+{ L4 接线：RenderOverlay 的可视上限表达式（GlobalSearchVisible +
+  GlobalSearchVisibleRows(Scrollback.Height)）走 shipped 组合——12 命中、
+  选中末位时矮区只露 6、高区露 10（缺省 6 不变）。 }
+procedure TestGlobalSearchRowsWired;
+var
+  S: TGlobalSearchState;
+  Ids: array of Integer;
+  I: Integer;
+begin
+  System.SetLength(Ids, 12);
+  for I := 0 to 11 do
+    Ids[I] := I;
+  S := GlobalSearchInit;
+  GlobalSearchSetQuery(S, 'build');
+  GlobalSearchDone(S, Ids);
+  S.Sel := 11;
+  CheckEqual(6, System.Length(GlobalSearchVisible(S,
+    GlobalSearchVisibleRows(10))), 'short area shows 6');
+  CheckEqual(10, System.Length(GlobalSearchVisible(S,
+    GlobalSearchVisibleRows(30))), 'tall area shows 10');
+end;
+
+{ L5 宽高分流（shipped Render 路径）：仅变高不重排（Generation 不变，
+  偏移保持），变宽重算 wrap（Generation 递增）+ 重钉锚点。 }
+procedure TestResizeSplit;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  G0, G1: Int64;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap(StringOfChar('x', 110)));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  G0 := Sess.Model.Generation;
+  B.Free;
+  { 仅变高：wrap 不变，不重排 }
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 40), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  G1 := Sess.Model.Generation;
+  CheckEqual(G0, G1, 'height-only keeps wrap (no rewrap)');
+  B.Free;
+  { 变宽：wrap 100→120，重算 }
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 40), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Sess.Model.Generation > G1, 'width change rewraps');
+  Sess.Free;
+  B.Free;
+end;
+
 { T9/F7：子代理面板三态——PhaseText 五分支文案断言 }
 procedure TestSubagentTriState;
 var
@@ -8628,6 +8846,11 @@ begin
   T.Test('session tree mouse (SESSION-TREE)', @TestSessionTreeMouse);
   T.Test('session tree search (SESSION-TREE)', @TestSessionTreeSearch);
   T.Test('session tree main column (SESSION-TREE)', @TestSessionTreeMainColumn);
+  T.Test('drawer open narrow (L4)', @TestDrawerOpenNarrow);
+  T.Test('drawer esc close (L4)', @TestDrawerEscClose);
+  T.Test('drawer tab swallowed (L4)', @TestDrawerTabSwallowed);
+  T.Test('drawer never squeeze (L4)', @TestDrawerNeverSqueeze);
+  T.Test('drawer wide inline unchanged (L4)', @TestDrawerWideInlineUnchanged);
   T.Test('session tree fold persist (SESSION-TREE)', @TestSessionTreeFoldPersist);
   T.Test('status animation (M13 S16b)', @TestStatusAnimation);
   T.Test('subview tab cycle (S20)', @TestSubviewTab);
@@ -8742,6 +8965,9 @@ begin
   T.Test('fail-closed (T10)', @TestT10FailClosed);
   T.Test('global-search-recall-fallback (T9)', @TestGlobalSearchRecallFallback);
   T.Test('global-search-statemachine (T9)', @TestGlobalSearchStateMachine);
+  T.Test('global-search-visible-rows (L4)', @TestGlobalSearchVisibleRows);
+  T.Test('global-search-rows-wired (L4)', @TestGlobalSearchRowsWired);
+  T.Test('resize width-height split (L5)', @TestResizeSplit);
   T.Test('subagent-tri-state (T9/F7)', @TestSubagentTriState);
   T.Test('global-search-run-fallback (U1)', @TestGlobalSearchRunFallback);
   T.Test('global-search-run-empty-noop (U1)', @TestGlobalSearchRunEmptyNoop);

@@ -104,6 +104,7 @@ procedure GlobalSearchFail(var S: TGlobalSearchState; const AErr: string);
 procedure GlobalSearchSelMove(var S: TGlobalSearchState; ADelta: Integer);
 function GlobalSearchVisible(const S: TGlobalSearchState;
   AMax: Integer): TGlobalSearchHits;
+function GlobalSearchVisibleRows(AAreaH: Integer; ADefault: Integer = 6): Integer;
 function GlobalSearchPhaseText(const S: TGlobalSearchState): string;
 function GlobalSearchFallback(const AMessages: array of string;
   const AQuery: string): TGlobalSearchHits;
@@ -519,6 +520,29 @@ begin
   System.SetLength(Result, LTake);
   for LI := 0 to LTake - 1 do
     Result[LI] := S.Hits[LStart + LI];
+end;
+
+{ L4 视口驱动行数：缺省 ADefault 行（=6，grok MAX_VISIBLE_ROWS 同口径），
+  高屏按可视区放大、矮屏收缩；行数/可视/滚动同一 (len,sel,area) 推导，
+  此处只给行数，窗口切片仍走 GlobalSearchVisible。 }
+function GlobalSearchVisibleRows(AAreaH: Integer; ADefault: Integer = 6): Integer;
+begin
+  if ADefault < 1 then
+    ADefault := 1;
+  if AAreaH <= 0 then
+    Exit(ADefault);
+  Result := AAreaH - 2;
+  if Result < 1 then
+    Result := 1;
+  if Result > ADefault + 4 then
+    Result := ADefault + 4;
+  if Result > ADefault then
+  begin
+    if AAreaH >= 20 then
+      { 高屏才放大，矮屏保持缺省 }
+    else
+      Result := ADefault;
+  end;
 end;
 
 function GlobalSearchPhaseText(const S: TGlobalSearchState): string;
@@ -982,7 +1006,10 @@ begin
       LText := GlobalSearchPhaseText(FGlobalSearch);
     if FGlobalSearch.Phase = gsDone then
     begin
-      LVis := GlobalSearchVisible(FGlobalSearch, 6);
+      { L4 视口驱动行数：可视上限随 Scrollback 高度走（缺省 6），与
+        GlobalSearchVisibleRows 单源；硬编码 6 已收敛。 }
+      LVis := GlobalSearchVisible(FGlobalSearch,
+        GlobalSearchVisibleRows(Integer(ALayout.Scrollback.Height)));
       if System.Length(LVis) > 0 then
         LText := LText + ' · #' + IntToStr(LVis[0]);
     end;

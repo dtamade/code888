@@ -40,7 +40,7 @@ const
   kMainMinW = CODE888_LAYOUT_MAIN_MIN_W;
   kHShort = CODE888_LAYOUT_H_SHORT;
   kHTall = CODE888_LAYOUT_H_TALL;
-  kComposerH = CODE888_LAYOUT_COMPOSER_H;
+  { kComposerH 已删除（L6：WORKBENCH 容器化后输入高动态化，旧 COMPOSER_H=2 零读方）。 }
   kStatusH = CODE888_LAYOUT_STATUS_H;
   kHintH = CODE888_LAYOUT_HINT_H;
   kShortMergedH = CODE888_LAYOUT_SHORT_MERGED_H;
@@ -75,8 +75,10 @@ type
   装配层（TuiLayoutTree）只把它铺成 rect，不再自己挤宽度。 }
   TColumnBudget = record
     TreeW: Integer;      { 左树宽；0 = 不给 }
-    MainX, MainW: Integer;  { 主列区（未扣左树） }
-    SideX, SideW: Integer;  { 右栏；SideW=0 = 不给 }
+    MainX: Integer;      { 诊断保留恒 0：主列恒从 0 起，树偏移由装配 TuiShiftMain 落 rect }
+    MainW: Integer;      { 主列区宽（未扣左树；三列时 = SideX） }
+    SideX: Integer;      { 右栏左缘（诊断；装配读 SideW + 主列 Right，不直读本字段） }
+    SideW: Integer;      { 右栏；SideW=0 = 不给 }
   end;
 
 { 列预算单源（导航优先于装饰，LAYOUT §4 三列仲裁）：
@@ -90,7 +92,10 @@ function TuiColumnBudget(AWidth: Integer; ASideWanted,
 { 右栏目标宽（单源）：min(W div 3, kSideMaxW) }
 function TuiSideRailW(AWidth: Integer): Integer;
 
-{ 右栏容纳判定：sideW = min(W div 3, kSideMaxW) ≥ kSideMinW 且 主列 ≥ kMainMinW }
+{ 右栏容纳判定（单列门，净宽口径，与列预算同源）：sideW = min(W div 3, kSideMaxW) ≥ kSideMinW 且
+  主列净宽 MainContent = W - kSideGap - sideW - 2*kPadNormal ≥ kMainMinW。
+  净宽与 TuiColumnBudget:212-213 同式——单源定义。阈值 W ≥ 127
+  （127 → 42/80 恰好放下；121 → 76 < 80 不放），见门测容纳边界。 }
 function TuiTrySide(AWidth: Integer): Boolean;
 
 { 左树容纳判定（SESSION-TREE.md §2）：仅 wide 且主列扣 32 后仍 ≥ kMainMinW；
@@ -122,6 +127,11 @@ function TuiLayoutRailW(AWidth, AHeight, ARailW,
 function TuiLayoutTree(AWidth, AHeight: Integer; ASideWanted, ATreeWanted: Boolean;
   AInputLines: Integer = 1): TTuiLayout;
 
+{ L5 宽高分流判据（纯函数，布局层无状态）：变宽才需重算 wrap + 重钉锚点，
+  仅变高保持偏移不重排。状态仍在调用方 model/viewport，本函数只给判据。 }
+function TuiSizeClassChanged(AOldW, ANewW, AOldH, ANewH: Integer;
+  out AWidthChanged, AHeightChanged: Boolean): Boolean;
+
 implementation
 
 function TuiTrySide(AWidth: Integer): Boolean;
@@ -131,7 +141,7 @@ begin
   if AWidth < kWBreakNarrow then
     Exit(False);
   SideW := TuiSideRailW(AWidth);
-  MainW := AWidth - kSideGap - SideW;
+  MainW := AWidth - kSideGap - SideW - 2 * kPadNormal;
   Result := (SideW >= kSideMinW) and (MainW >= kMainMinW);
 end;
 
@@ -207,8 +217,8 @@ begin
   if ATreeWanted and TuiTryTree(AWidth) then
     Result.TreeW := kTreeW;
 
-  { 右栏从剩余宽度里取（只缩不涨）；主列「够宽」按**内容**算：kMainMinW
-    是留白内的净宽，宽屏另有 kPadNormal 两侧留白要扣掉 }
+  { 右栏从剩余宽度里取（只缩不涨）；主列「够宽」按**内容净宽**算：kMainMinW
+    是留白内的净宽，宽屏另有 kPadNormal 两侧留白要扣掉——与单列门同式单源。 }
   LLeft := AWidth - Result.TreeW;
   LRailCap := LLeft - kSideGap - kMainMinW - 2 * kPadNormal;
   if LRailCap > LRailWant then
@@ -343,10 +353,14 @@ var
   LRailW: Integer;
 begin
   Bud := TuiColumnBudget(AWidth, ASideWanted, ATreeWanted);
-  { 列预算为空（窄屏/普通宽）：走无树单源，右栏判定与 TuiLayout 一致 }
+  { 列预算为空（窄屏/普通宽）：消费预算侧宽，单源不丢弃。
+    无树时预算 SideW 即单列净宽口径（121–126 无右栏单列）。 }
   if Bud.TreeW = 0 then
-    Exit(TuiLayout(AWidth, AHeight, ASideWanted, AInputLines));
-  { 三列同开：右栏可能比单列时窄（141-156 区间收窄换树），纵向轨跟着重算 }
+  begin
+    LRailW := Bud.SideW;
+    Exit(TuiLayoutRailW(AWidth, AHeight, LRailW, AInputLines));
+  end;
+  { 三列同开：右栏可能比单列时窄（141-160 区间收窄换树），纵向轨跟着重算 }
   LRailW := Bud.SideW;
   Result := TuiLayoutRailW(AWidth, AHeight, LRailW, AInputLines);
   Result.Tree := TRect.Make(0, Result.Scrollback.Top, Bud.TreeW,
@@ -357,6 +371,14 @@ begin
   TuiShiftMain(Result.Workbench);
   TuiShiftMain(Result.Subview);
   TuiShiftMain(Result.Hint);
+end;
+
+function TuiSizeClassChanged(AOldW, ANewW, AOldH, ANewH: Integer;
+  out AWidthChanged, AHeightChanged: Boolean): Boolean;
+begin
+  AWidthChanged := AOldW <> ANewW;
+  AHeightChanged := AOldH <> ANewH;
+  Result := AWidthChanged or AHeightChanged;
 end;
 
 end.
