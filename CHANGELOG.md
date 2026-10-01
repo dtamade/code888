@@ -1,11 +1,18 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `ebe05e0`，2026-10-01；最近 50 条），重新生成：
+> 本文件为离线快照（HEAD `cc79b1d`，2026-10-01；最近 50 条），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段）。
 
-## 快照（HEAD ebe05e0，2026-10-01）
+## 快照（HEAD cc79b1d，2026-10-01）
 
+- cc79b1d 2026-10-01 docs(session): durable ListSessions baseline + fresh skeptic evidence
+- 9cb86d8 2026-10-01 fix(session): skeptic-panel gaps closeout
+- e31da6c 2026-10-01 fix(session): re-pin core 0bb30d6 (WsAppendChunk de-inline, FPC miscompile fix)
+- 6ce4fc1 2026-10-01 fix(session): pin core 297a6fd + facade SessionMetaHasMessages forward (foldpersist build)
+- f6ad3a2 2026-10-01 feat(session): W0-W6 closeout收口
+- e8e6efd 2026-10-01 merge(docs): roll snapshot to ebe05e0 + link/session-guard/R3-L0-L3a §8 rows (landing/docsync-ebe05e0-20261001)
+- 6458395 2026-10-01 docs(changelog,roadmap,remediation): roll snapshot to ebe05e0 + link/session-guard/R3-L0-L3a §8 rows
 - ebe05e0 2026-10-01 merge(server): land R3 L3a pair schema+code
 - 5d167f3 2026-10-01 feat(server): R3 L3a pair schema+code windows
 - f3d97d6 2026-10-01 merge(fix): host-misdetect guards for in-repo TMPDIR (landing/session-tmpdir-guards-20261001)
@@ -49,10 +56,3 @@
 - 6eea78f 2026-09-29 docs(roadmap): §8 补 H-E2 流水
 - 13475a7 2026-09-29 refactor(tui): kHintNoClip 具名整串哨兵 + 拒收门测注记
 - 9e94d1c 2026-09-29 feat(server): H-E2 泵门回调装配 runtime
-- a3eb37c 2026-09-29 feat(runtime): 拒收分支真门测（探针泵+真池）
-- 893659e 2026-09-29 docs(roadmap,changelog): §8 补 S6 收口行 + 快照滚动到 1d9c110
-- 1d9c110 2026-09-29 feat(server): H-G land fallback writer pump loss
-- 214c4fc 2026-09-29 docs(tui): CONTRACT§10 组合边界注册escarm（12单元+1/同族41文件）
-- fc43e20 2026-09-29 feat(hooks): 中断事件 htTurnInterrupt（M10 S6）
-- 153854a 2026-09-29 docs(tui): ARCH 会话核行补 t13w（escarm/41 文件/2540 行/222 方法）
-- 12f943e 2026-09-29 docs(roadmap): §8 补 H-E/F13/t13x/runtime 四条流水
