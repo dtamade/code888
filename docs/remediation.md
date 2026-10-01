@@ -1249,3 +1249,216 @@ git status --short && git branch -vv && git worktree list
   `pager/views/modal_window.rs:90,576-583,1308` + `views/file_search/{dropdown.rs:17,42,96}` + `views/overlay_list.rs:15,27,42-50`。
 - [未验证]：`test_session` 对折叠/slash/sticky/焦点/选区/短合并行 40 列的覆盖有无；`slash` 真相（覆盖层 vs 内嵌）实现侧；
   `TuiTrySide` 不扣 Pad 是否有意；`ARCHITECTURE §3.2` 简化是否故意抽象；`105/141-156` 是笔误还是旧值；全量 `make test` 本轮未重跑数。
+
+
+----
+
+# git 变更管理残留收口 Plan（H-series · 现行单源追加章 · 2026-10-01）
+
+> 当前目标：彻底完成项目的 git 变更管理部分。前置事实：`docs/plans/git-change-remediation.md` 的 T0–T9 已于本 worktree HEAD `3bf88c7` 落地并合入（facade 分片 + 新 API + 语义硬化 + 工具收敛 + 发现收口 + 随迁硬化 + 超时 bench + 闭环裁决）。
+> 本章是 T0–T9 落地后的残留收口唯一执行单源，只覆盖本轮实测确认的残留差距 G16–G27；T0–T9 历史以 `git log -- docs/plans/git-change-remediation.md` 与 HEAD `3bf88c7` 为准，不在本章重做。执行只认本章 + `docs/plans/ROADMAP.md`。
+> 主模块恒为 `workspace/git`（registry L3），一次主攻一个模块（先 CONTRACT 再实现再 `tests/workspace/git` 绿；`session`/`tools`/`permission`/`worktree` 各刀主模块唯一，跨模块只允许薄装配）。纪律沿用：core 反哺先 `git worktree add` 新 worktree，对方 main 干净才合，最后清理；测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`；关键设计沿 `docs/reference-codebases.md` 写借鉴/拒绝/理由，实现不 `uses` 对照仓；默认公网 LLM 不进 CI；门禁以脚本 exit code 为准。
+> 对照仓版本锚点（沿用 T0–T9 实测）：`codex 92bc601ad`、`opencode b471c2b449`、`grok-build f0e3be11`；远端 CI 全貌 `[未验证]`。不确定项一律标 `[未验证]`。
+> 架构根本判断：只读门面（`workspace/git`）+ 写归属分离（worktree lifecycle 管 worktree 写、`session.migration` 管随迁写、`runtime.hosts` 管 checkpoint 写，各经 core 直调 + 共享 helper）无根本性路线错误，不把门面升级为全量写服务（写流安全域不同，合并只会制造大泥球）。本章在现路线内做单源化与接线收口。
+
+## H0. 基线事实（2026-10-01 实测，本章证据底座）
+
+- 本 worktree：HEAD `3bf88c7`（detached），`git status --porcelain` 空（干净基线，实测）；worktree 共 10 个，本章不代删分支/worktree；`NEXTPAS_CORE.pin rev 0bb30d67662c301dc344e26592b9b6b41d7c7c51 date 2026-10-01`。
+- 本轮实测门：`NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-git` **40/0/0** + `check-modules` 绿（含 git 新 API 单源行）+ `check-duplication` 绿 + `make docs-check` 绿（`ttest_entries=2335`）。全量 `make test` 本轮未重跑 `[未验证]`。
+- git 主文件（`wc -l` 实测）：`workspace.git 587` / `tools.base 290` / `tools.git 120` / `permission.gitrisk 392` / `session.migration 657` / `worktree 2125` / `runtime.hosts 1121` / `runtimeport 1666`；门测 `test_git.lpr 40 注册`（`grep -c T.Test(` 实测；focused-gate 矩阵宣称 33，口径差见 G16）。
+- 已落地（T0–T9，不在本章重做）：`Files` 一等分片 + 扁平 `Hunks` 兼容（`workspace.git.pas:44-57,326-363` 预分配双写）；全迁 `StatusDetailed/DiffWorkingTreeEx/DiffWithOptions`（`311-315,375,400`，旧口零调用 guard 绿）；`IsClean` 三句冻结 + 三细分门测；`Log` 空/错二分 + 四前缀（`not-a-repository/closed/invalid-ref/backend`）；工具侧平行别名书面保留（`tools.base.pas:53-90` 注释载明 layer 双禁，`check-duplication` 规则 11 + 等价门测守护）；`GitMainRoot` 零进程纯 Path（`554-578`）；`GitRunIn` 统一 15s 熔断（`worktree.pas:229-234`，`CODE888_GIT_CLI_TIMEOUT_MS=15000`）；`BenchGitStatus` 已注册（`bench_phase1.lpr:828`）；随迁 10MB 熔断（`CODE888_SESSION_PATCH_MAX_BYTES`，`version.pas:34`）；TUI 行帽 `kReviewMaxRows=400/kReviewMaxPreview=12`（`tui.review.pas:39-40`）；闭环裁决书（`git/CONTRACT.md §6`）+ `CurrentBranch` 薄透。
+
+## H1. 问题—根因—目标总表（全部有行级证据）
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| G16 | 文档漂移：`git/README §4.6/§5.2` 仍写 implementation 另有 `path/process/text + worktree.util（CLI 兜底所致）`，与实现（`workspace.git.pas:118-121` 仅 `fs/path/text`，零进程）矛盾；`focused-gate TC-FUNC-008` 自述“尚无干净树机器门”，而 `test_git.lpr:669,1041 TestDiffEmptyCleanTree` 已存在；gate 矩阵 33 vs 注册 40 口径未说明 | 收口后文档未联动 | README/CONTRACT/gate 三处与实现一致；33=规范 ID 数、40=注册数，一句话说明 | T10 |
+| G17 | `Log.Date` 恒空：`CommitDateStr` 恒返 `''`（`workspace.git.pas:238-248`，自注反哺候选）；门测仅 `C.Date := ''`（`test_git.lpr:110`）；`AuthorString` 携带时间但 `Date` 无契约 | core 缺时间格式化门面，仓内不许第二套格式化 | core 有则委托（补 `uses` 登记 + registry/bridge 同步），core 无则 CONTRACT 书面留空 + 反哺队列号，不在仓内自写 | T11 |
+| G18 | bench 有项无门：`git.Status.small` 已注册（`bench_phase1.lpr:828` + `BenchGitStatus:178-189`）但 `scripts/bench-check.sh:46-47` 仅 `DiffEx/Blame` 两阈值；结构性回归不可见 | bench 与阈值双轨演进 | 三项阈值齐全（或书面 defer 一项），口径以脚本为准 | T12 |
+| G19 | 直调残留 + Discover 双通道：`session.migration:181,368,371,505,508`、`runtime.hosts:361-367`、`runtime.env:120-126`、`session.project:153,248` 裸调 `AMgr.Discover/Open`；`tui.runtimeport:541-548 BridgeDiscoverRepo` 自建 `NewGitManager`，而 `:590,604 BridgeQueryDiff` 已走门面；`OpenCoreRepository`（`workspace.git.pas:519-526`）为 B154 lifecycle 保留但去留未书面冻结 | 门面未收编装配路径；历史直调惯性 | 逐点裁决表（删/经门面/书面保留），`OpenCoreRepository` 去留冻结，TUI 只经桥只读面 | T14 |
+| G20 | gitfile 身份双实现：`session.project.WorktreeIdentityRoot`（`:54,62-101`，bare `xxx.git` 兼容）vs `workspace.git.WorktreeIdentityRootOfGitFile`（`:126-160`，仅 `.git` 前缀 + for-downto）；伴生 `IsIndependentGitfileDir/ResolveScopeRepoRoot` 与 migration 内联守卫（`:140-178`）同源不同边 | 同源解析两处各写各的 | 真源唯一（`workspace.git` 纯 Path 零依赖版），`session.project` 一行转发，行为零变 | T13 |
+| G21 | worktree CLI 逻辑重复 + L2 全量：`rev-parse HEAD` ×4（`worktree.pas:672,766,1242,1359`）、checkout 双胞胎（`:1228-1236` vs `:1346-1354`）、`DoThreeWayMerge` N×3 `show/show/merge-file`（`:1648,1660,1672`）串行、L2 `diff base..HEAD` 全量无 scope（`:1948`）；执行经 `GitRunIn` 单点已收敛（好），逻辑未收敛 | CLI 兜底群先收执行口、后收逻辑 | `HeadOid/CheckoutRef/DiffNameOnly/ShowToTmp` 命名操作收敛 + L2 加 scope/上限（或书面 defer），`rev-parse` 四处合一 | T15 |
+| G22 | facade 无 cap：`Diff/DiffEx` 全量返回无上限；10MB 熔断只在 migration（`version.pas:34` + 五处判），行帽只在 TUI（`kReviewMaxRows/Preview`）；无 `DIFF_SIZE_EXCEEDED`（grok）/`splitGitPatch + 10MB 累计熔断 + 截断丢尾 + 空占位`（opencode）对等语义 | cap 在消费侧各立一门 | facade 侧裁决：在形不变下加 `capped` 显式语义（或书面“cap 归消费方”+ 三处 cap 表互链），大 patch 行为可断言 | T16 |
+| G23 | 高频 Status 无合并：每次全量 `StatusDetailed` 扫描，无 in-flight 合并/TTL（codex `status.rs:20-79` 同仓合并、grok `git_gate` 快照 TTL/epoch）；ARCH “调用方节流”无 helper | 正确性优先时欠的性能债 | 做或书面 defer 二选一（defer 须有触发条件 + 高频调用点清单），不在本章偷加缓存语义 | T17 |
+| G24 | Apply 冲突归因粗：错误仅 `apply/apply-dirty/apply-conflict/discard`（`migration.pas:367-507`），无文件级三态（codex `apply.rs:353-595 applied/skipped/conflicted` + `--check` 预检 + `--3way`）；`--check` 零写树预检缺席 | 失败面停在二分 | 文件级归因细化（至少冲突路径集）+ `--check` 式预检裁决（做或 defer），错误码不 breaking | T18 |
+| G25 | branch 信息单薄：仅 `CurrentBranch` 薄透（`workspace.git.pas:485-497`），CONTRACT 明确不做默认分支回退链；缺 `merge_base` 上游感知（codex `branch.rs:66-118`）、`defaultBranch` 顺序（opencode）、`ahead/behind/upstream/remote_url`（grok） | 回退链是装配策略，门面未定去向 | 闭环裁决续篇：回退链/`merge_base`/`recent_commits` 逐项透传或 defer（defer 须有触发条件），不 silently 塞写操作 | T19 |
+| G26 | gitrisk 待复核非待实现：`-c/--config-env/--git-dir/--work-tree` 已 fail-closed（`gitrisk.pas:253-256` 注释），`-C<dir>` 附加形已建模（`:287-294` + `GitStaticPathOperand/JoinCTarget`），缺机器门测逐项锁定 | 实现先行、门测未跟上 | 覆盖度复核 + 逐项门测（`-c/--config-env/--git-dir/--work-tree/--exec-path/-C/-C<dir>/grep -O/alias`），不扩 IO | T20 |
+| G27 | 消息级 undo 缺席：opencode `session/revert.ts`（`revert{messageID,partID}` + `unrevert` + 快照隔离）、grok `checkpoint + restore_git_checkpoint` 软恢复；本仓仅 turn 级 `RollbackTurns/RollbackTo`（经 `hosts.RestoreTracked/CheckoutPaths`），无消息/part 粒度 | 粒度停在 turn 级 | 裁决：turn 级保持 + 消息级做或 defer（defer 须有触发条件 + 与 checkpoint 映射书面），不扩范围 | T19 |
+
+三仓借鉴落点（路径见附录 A）：codex `operations.rs:110-151`（`-c safe.bareRepository=explicit + core.hooksPath=/dev/null` + `GIT_OPTIONAL_LOCKS=0` + 5s 超时 + 进程组杀死）→ T15 超时三件（超时/输出帽/杀组）对齐核查；`status.rs` 同仓合并 → T17；`apply.rs --check/--3way + 三态` → T18；`worktree.rs:36-178` 零 git 解析回链 → T13 已采纳思想；opencode `vcs.ts splitGitPatch/batchPatches + 10MB` → T16；`snapshot` 隔离 + `pathspec-file-nul` + `check-ignore` 先行 → T18 大仓精确域参考；`revert` 按 hash 分组批量 checkout + 逐文件回退 → T18 discard 参考；`move-session.ts` 三段式 → 已落地，保持；grok `exec_risk.rs:234-443` → T20 复核基线（已对齐 21/5/-C，差全局覆盖门测）；`discard{scope} + stash_before_destructive_op` → T18 守卫形状参考；`DIFF_SIZE_EXCEEDED + include_patch/content 开关` → T16。
+拒绝项保持：codex baseline 删 `.git` 重建（用户仓破坏性，拒）、status 只返 bool（文件级清单不可丢，拒）、opencode `Vcs.apply` 只看 exit code（弱于三态，拒）、grok 常驻线程/fail-open（拒）；commit/stash/push/merge/rebase 进只读门面（拒，T8 书面 defer 保持）。
+
+优先级（收益×风险）：T10 文档 + T12 bench（防返工/锁回归先行）> T11 Date（语义诚实化）> T13 身份单源（错误引用不可逆先行）> T14 直调（消费 T13 目标）> T15 worktree 去重（逻辑合并）> T16 cap（大仓安全）> T17/T18（性能与归因）> T19/T20（闭环与风控门测）> T21 总验收。
+
+## H2. 实施顺序总览（依赖、风险、收益排序）
+
+```text
+Wave 0  T10 文档同步 + T12 bench阈值 并行 —— 无前置；文件零重叠（docs vs benchmarks/scripts）
+  → Wave 1  T11 Date —— 前置 T10（CONTRACT 措辞以 T10 为准；core 反哺按需新 worktree）
+  → Wave 2  T13 身份单源 —— 前置 T10；真源定后 T14 才可消费
+  → Wave 3  T14 直调收口 —— 前置 T13；逐点裁决表先行，改码随后
+  → Wave 4  T15 worktree 去重 —— 前置 T10；单刀串行（同文件）
+  → Wave 5  T16 facade cap —— 前置 T10；形不变，语义先行
+  → Wave 6  T17 Status合并裁决 + T18 Apply三态 并行 —— 前置 T16；文件不重叠（workspace.git vs session.migration；T17 若做缓存则只碰 git，禁碰 migration）
+  → Wave 7  T19 闭环续篇 + T20 gitrisk门测 并行 —— 前置 T16；文件不重叠（docs vs permission）
+  → Wave 8  T21 总验收
+```
+
+排序理由：文档与阈值先行防返工；Date 在措辞冻结后；身份真源先于直调消费；worktree 逻辑合并独立；cap 在语义稳定后；Status/Apply 并行因文件分离；闭环最后因需全量事实；验收收尾。
+单模块纪律：每刀主模块唯一；跨模块只允许薄装配（一行转发/接线/文面同步），禁业务逻辑外溢；同文件刀全串行（T13→T14→T16→T17 同涉 `workspace.git` 按序，禁并行）。
+
+## H3. 任务明细（问题→整改任务→验收标准）
+
+### T10 文档同步（前置：无；主模块：docs）
+
+- 问题：G16。根因：收口后文档未联动。目标形态：README/CONTRACT/gate 与实现一致。
+- 整改方案：① `docs/workspace/git/README.md §4.6/§5.2` 改“CLI 兜底现状”段为零进程现状（`implementation uses fs/path/text` + `GitMainRoot` 纯 Path + worktree.util 零引用，行号实指）；② `focused-gate TC-FUNC-008` 删“尚无机器门”句，改指 `TestDiffEmptyCleanTree`；③ gate 矩阵下加一句话：33=规范 ID 数，40=实现注册数（含 CurrentBranch、四前缀、IsClean 细分、文件归因），差值逐项可指名。
+- 涉及范围：`docs/workspace/git/{README,CONTRACT,ARCHITECTURE}.md` + `tests/focused-gate.md`；不碰 src/tests。
+- API/架构调整：无。实现顺序：Wave 0，与 T12 并行。 前置依赖：无。
+- 测试与验证：`make docs-check` 绿；`grep -rn "CLI 兜底" docs/workspace/git/README.md` 零命中；gate 差值说明存在。
+- 性能要求：无。兼容性/迁移影响：纯文档，链接只改字不改名。完成标准：G16 三处一致 + docs-check 绿。
+
+### T11 Date 诚实化（前置：T10；主模块：workspace/git；core 反哺按 AGENTS §7 另开 worktree）
+
+- 问题：G17。根因：core 缺时间门面，仓内禁第二套格式化。目标形态：委托或书面留空 + 反哺队列号。
+- 整改方案：查 core `time` 面有无 `FormatDateTime/DateTimeToStr`（有则委托 + 补 `uses` 登记 + registry/bridge/CONTRACT 同步 + 门测断言非空；无则 CONTRACT 书面留空 + 反哺队列号，`CommitDateStr` 保留诚实 `''`）。
+- 涉及范围：`src/code888.workspace.git.pas:238-248,466` + CONTRACT + 门测 +（若委托）registry/bridge。
+- API/架构调整：只增不改（`Date` 由空变值走过渡版号注明）。实现顺序：Wave 1。前置依赖：T10。
+- 测试与验证：`NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-git` 绿；Date 断言 exactly 一种（非空或恒空二选一有门测）。
+- 性能要求：bench 统一句（阈值见 `scripts/bench-check.sh`，零改动）。兼容性/迁移影响：调用方（log 展示）空值容忍保持。完成标准：G17 二选一落定，无第三态。
+
+### T12 bench 阈值补齐（前置：无；主模块：benchmarks/scripts 测试面）
+
+- 问题：G18。根因：bench 与阈值双轨。目标形态：`git.Status.small` 有阈值或书面 defer。
+- 整改方案：`scripts/bench-check.sh` 补 `git.Status.small` 行（3 轮实测取最优 × 系数，方法沿现有两行；`bench-repeat.sh` 3 轮），或书面 defer（defer 须有触发条件 + 本章 §H5 登记）。
+- 涉及范围：`scripts/bench-check.sh` + `benchmarks/phase1/bench_phase1.lpr:177-189,828`（阈值行 only，不改 bench 逻辑）。API/架构调整：无。实现顺序：Wave 0，与 T10 并行。前置依赖：无。
+- 测试与验证：`make bench-check` 绿；故意 2× 慢化即红（抽查）。
+- 性能要求：阈值零改动纪律（改阈值须实测 + 留痕）。兼容性/迁移影响：无。完成标准：G18 三项对齐或 defer 书面。
+
+### T13 身份归一（前置：T10；主模块：workspace/git；session.project 一行转发豁免）
+
+- 问题：G20。根因：同源两写。目标形态：`WorktreeIdentityRootOfGitFile` 为真源，`session.project.WorktreeIdentityRoot` 一行转发。
+- 整改方案：逐边对齐（bare 兼容/for-downto vs LastPos/悬空语义，实测为准不猜测）+ 全仓 `grep WorktreeIdentityRoot` 调用点复核 + 门测（craft gitfile 十四断言沿 B125 扩展）。
+- 涉及范围：`src/code888.workspace.git.pas:122-160` + `src/code888.session.project.pas:54-260`（仅转发）+ 门测。API/架构调整：转发透明，行为零变。实现顺序：Wave 2。前置依赖：T10。
+- 测试与验证：`make test-git test-session` 绿；变异任一边即红。
+- 性能要求：纯 Path，零进程保持。兼容性/迁移影响：调用点零改。完成标准：G20 全仓实现唯一 + 转发单测绿。
+
+### T14 直调收口（前置：T13；主模块：session；runtime/tui/restore 薄装配豁免）
+
+- 问题：G19。根因：装配路径未收编。目标形态：逐点裁决表无悬空。
+- 整改方案：逐点去向（删/经门面/书面保留）：`migration:181,368,371,505,508`、`hosts:361-367`、`env:120-126`、`project:153,248`、`runtimeport:541-548`（`BridgeDiscoverRepo` 经 `GitDiscoverRepository` 或书面理由）、`restore:59,157`（B154 lifecycle 保留则冻结）；`OpenCoreRepository` 去留冻结（删或仅 lifecycle 装配专用 + `check-modules` cli 禁直连保持）；TUI 只经桥 `DiffQuery/RepoDiscover` 只读面。
+- 涉及范围：上列文件（仅删转发放行，禁业务逻辑）+ CONTRACT + guard。API/架构调整：删除只删纯透传/旁路；保留者注明理由 + 删版号。实现顺序：Wave 3。前置依赖：T13。
+- 测试与验证：`make test-git test-session test-workspace test-permission` 绿 + linked worktree 回归（`TestGitMainRoot`）+ 直调 `grep` 复查绿。
+- 性能要求：发现面 bench 统一句。兼容性/迁移影响：调用点零改或别名透明。完成标准：G19 每点有去向，`uses` 穷举与实现一致。
+
+### T15 worktree 去重（前置：T10；主模块：workspace/worktree）
+
+- 问题：G21。根因：先收执行口、后收逻辑。目标形态：`HeadOid/CheckoutRef/DiffNameOnly/ShowToTmp` 命名操作 + L2 scope/上限。
+- 整改方案：四处 `rev-parse HEAD` 合一；checkout 双胞胎合一；`DoThreeWayMerge` N×3 加批/上限或书面 defer；L2 全量加 `Paths` scope/上限（沿 `DiffWorkingTreeEx Paths` 同族）或书面 defer；codex 三件（hooks pinning/`GIT_OPTIONAL_LOCKS`/杀组）对齐核查（缺则补，不在仓内第二套进程实现）。
+- 涉及范围：`src/code888.workspace.worktree.pas`（`:672,766,1080,1199,1228,1242,1346,1359,1648,1660,1672,1948,2008` 周边）+ CONTRACT/PERFORMANCE 同步。API/架构调整：无公开 API 变更。实现顺序：Wave 4 单刀。前置依赖：T10。
+- 测试与验证：`make test-worktree` 绿 + 超时探针（fake hang 收束，沿 15s）+ L2 scope 场景门测。
+- 性能要求：阈值零改动；N×3 上限 CONTRACT 定值。兼容性/迁移影响：零行为变更（超时只换执行位置不换语义）。完成标准：G21 合一 + scope/上限绿或 defer 书面。
+
+### T16 facade cap 裁决（前置：T10；主模块：workspace/git）
+
+- 问题：G22。根因：cap 在消费侧。目标形态：形不变 + `capped` 语义显式（或书面分工 + 三处互链）。
+- 整改方案：二选一：① `TGitDiff` 加 `Capped: Boolean`（只增不改，超限截断丢尾 + 空占位，沿 opencode `splitGitPatch` 语义简化版）；② 书面“cap 归消费方”（migration 10MB + TUI 行帽 + facade 不设帽三处互链 + 大 patch 行为门测）。本刀定一种，无第三态。
+- 涉及范围：`src/code888.workspace.git.pas` + CONTRACT + 门测。API/架构调整：只增不改。实现顺序：Wave 5。前置依赖：T10。
+- 测试与验证：`make test-git` 绿 + 大 diff 截断/占位门测；JSON 形状不变（工具面零改）。
+- 性能要求：超限路径 bench 不回归正常路径。兼容性/迁移影响：旧调用点零改（`Capped=False` 即旧语义）。完成标准：G22 二选一落定 + 门测绿。
+
+### T17 Status 合并裁决（前置：T16；主模块：workspace/git）
+
+- 问题：G23。根因：性能债。目标形态：做或书面 defer（须有触发条件 + 高频调用点清单）。
+- 整改方案：若做：同仓 in-flight 合并（沿 codex `status.rs` 语义：同仓并发复用 + 完成清理，不做跨仓 TTL，避免语义膨胀）；若 defer：高频点（statusbar/picker/bridge）清单 + 触发阈值书面。禁偷加跨进程缓存。
+- 涉及范围：`src/code888.workspace.git.pas`（若做）+ CONTRACT/PERFORMANCE + 门测（并发复用断言）。API/架构调整：无公开语义变更。实现顺序：Wave 6，与 T18 并行（章节锁：T17 只写 git 章）。前置依赖：T16。
+- 测试与验证：`make test-git` 绿 + 并发合并门测（若做）或清单书面（若 defer）。
+- 性能要求：bench 零回归；合并命中率可观测（计数或日志，不进公开 API）。兼容性/迁移影响：零行为变更。完成标准：G23 做或 defer 书面，无悬空。
+
+### T18 Apply 归因细化（前置：T16；主模块：session）
+
+- 问题：G24。根因：失败面停在二分。目标形态：冲突路径集 + 预检裁决。
+- 整改方案：`ApplyChangeSnapshot` 冲突归因到路径集（`apply-conflict` 错误带路径，不 breaking 现有码）；`--check` 式零写预检做或 defer（defer 须有触发条件）；`--3way` 思想仅参考（libgit2 整包校验已实证，不另起第二套合并）。
+- 涉及范围：`src/code888.session.migration.pas:343-491` + 门测 + E2E（`make e2e-move-changes`）。API/架构调整：错误码只增路径信息，不改码值。实现顺序：Wave 6，与 T17 并行。前置依赖：T16。
+- 测试与验证：`make test-session` 绿 + `make e2e-move-changes` 绿 + 冲突路径断言 + 辨别红恢复一轮。
+- 性能要求：10MB 熔断保持。兼容性/迁移影响：错误消费者（TUI 提示）文案兼容。完成标准：G24 路径集绿 + 预检去向书面。
+
+### T19 闭环续篇（前置：T16；主模块：docs；实现薄透传豁免）
+
+- 问题：G25/G27。根因：回退链是装配策略未定去向；粒度停在 turn 级。目标形态：逐项透传或 defer，无悬空。
+- 整改方案：① branch 续篇落 CONTRACT 附录：默认分支回退链（codex 三级 vs opencode 顺序二选一，装配侧实现，门面不实现）+ `merge_base`/`recent_commits`/`diff-to-remote`/`show/stats` 逐项透传或 defer；② undo 粒度：turn 级保持 + 消息级做或 defer（映射到 checkpoint `RollbackTurns/RollbackTo` 书面）；③ 写操作 defer 保持（T8 不动）。
+- 涉及范围：docs + 薄透传（如有）+ 门测。API/架构调整：新增只读查询只增不改；写零新增。实现顺序：Wave 7，与 T20 并行。前置依赖：T16。
+- 测试与验证：裁决每项有去向；只读透出门测绿；defer 项有触发条件。
+- 性能要求：bench 统一句。兼容性/迁移影响：零默认行为变更。完成标准：G25/G27 无悬空。
+
+### T20 gitrisk 门测补齐（前置：T16；主模块：workspace/permission）
+
+- 问题：G26。根因：实现先行门测未跟上。目标形态：逐项机器门测锁定，不扩 IO。
+- 整改方案：补断言：`-c/--config-env/--git-dir/--work-tree/--exec-path` fail-closed + `-C/-C<dir>` 良性与非静态 fail-closed + `grep -O` 特判 + 唯一缩写前缀碰撞（`--text` vs `--textconv`）+ config 条目谓词（`GitConfigEntryIsExecRisk`）；对照 grok `exec_risk.rs:234-443` 逐项打钩。
+- 涉及范围：`src/code888.workspace.permission.gitrisk.pas`（门测 only，逻辑不动）+ `tests/` 门测。API/架构调整：无。实现顺序：Wave 7，与 T19 并行。前置依赖：T16。
+- 测试与验证：`make test-permission` 绿；变异任一谓词即红。
+- 性能要求：纯函数，零 IO 保持。兼容性/迁移影响：无。完成标准：G26 逐项绿。
+
+### T21 总验收（前置：T10–T20；主模块：无，全仓只读验证）
+
+- 问题：全章落地确认。根因：不适用。目标形态：§H5 矩阵全绿；ROADMAP §8 同步；工作区可说明。
+- 整改方案：按 §H6 执行口令按序执行，任一步红即停。涉及范围：全仓只读验证 + 文档同步。API/架构调整：无。实现顺序：最后。前置依赖：T10–T20 全部完成标准达成。
+- 测试与验证：本刀即验证（命令 + 通过/失败/跳过留痕）。性能要求：bench 全绿。兼容性/迁移影响：本刀只验证。完成标准：§H6 全绿 + 矩阵无红 + 工作区可说明。
+
+## H4. 依赖与风险登记
+
+| 风险 | 影响任务 | 缓解 |
+|------|----------|------|
+| CONTRACT 并发互踩（同涉 `workspace.git`） | T13/T16/T17 | 章节锁 + Wave 2→5→6 全串行，禁同文件并行 |
+| core 反哺 worktree 长期不合，基线漂移 | T11 | 一次一 worktree；合前查 main 干净；即用即删；漂移先停后问（AGENTS §7） |
+| `Log.Date` 由空变值误伤展示方 | T11 | 先 grep 全仓 `\.Date` 调用方；过渡版号书面；空值容忍保持 |
+| 转发删除误伤调用方 | T13/T14 | 先 grep 全仓调用方；删前门测绿；`REMOVAL_IN` 书面 |
+| cap 收紧引发随迁失败面扩大 | T16/T18 | 两阶段版号（先告警后拒绝）；E2E 载荷覆盖大 patch/二进制 |
+| 性能门误报（共享机负载） | T12 | `bench-repeat.sh` 3 轮取最优；阈值零改动纪律 |
+| 文档多头回潮 | T10 | 本章 + ROADMAP 双单源；`git-change-remediation.md` 头部加“残留见本章”一行（不改旧正文） |
+
+## H5. 覆盖矩阵（问题→任务→验收标准）
+
+| 问题 | 任务 | 验收标准 |
+|------|------|----------|
+| G16 文档漂移 | T10 | CLI 兜底零残留；TC-FUNC-008 指真门测；33/40 说明落字；docs-check 绿 |
+| G17 Date 恒空 | T11 | 委托或书面二选一；Date 门测绿 |
+| G18 bench 缺阈值 | T12 | `git.Status.small` 有阈值或 defer 书面；bench-check 绿 |
+| G19 直调残留 | T14 | 逐点有去向；linked 回归绿；`uses` 穷举一致 |
+| G20 身份双实现 | T13 | 真源唯一 + 转发；test-git/test-session 绿 |
+| G21 worktree 重复/L2 全量 | T15 | 命名操作合一；scope/上限绿或 defer；test-worktree 绿 |
+| G22 facade 无 cap | T16 | `Capped` 或书面分工二选一；大 diff 门测绿 |
+| G23 Status 无合并 | T17 | 做或 defer 书面；test-git 绿 |
+| G24 Apply 归因粗 | T18 | 冲突路径集绿；E2E 绿；预检去向书面 |
+| G25 branch 单薄 | T19 | 逐项透传或 defer；无悬空 |
+| G26 gitrisk 待复核 | T20 | 逐项门测绿；零 IO |
+| G27 undo 粒度 | T19 | turn 保持 + 消息级去向书面 |
+
+## H6. 最终验收流程（与 T21 一致，此处为执行口令）
+
+```sh
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-modules && NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-duplication && make docs-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-git test-workspace test-worktree test-session test-permission test-tools
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-tui
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make bench-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make e2e-move-changes
+git status --short && git branch -vv && git worktree list
+```
+
+每步记录通过/失败/跳过数；任一步红即停并回写 §H5 对应行（格式：门测命令 + 通过数 + 日期）；全绿后同步 ROADMAP §8 与本章状态，作者显式授权后提交（`feat(git): …`）。worktree/分支删除等待用户确认，不自行执行 `git worktree remove`。
+
+## 附录 H-A 三仓锚点（路径:行，引用不搬运）
+
+- codex：`codex-rs/git-utils/src/operations.rs:110-151` 前置 `-c`/hooks pinning；`status.rs:20-79` 同仓 in-flight 合并；`info.rs:89-92,413-429` 并行采集 + 5s 超时 + `GIT_OPTIONAL_LOCKS=0`；`apply.rs:42-123,353-595` `--check/--3way` + 三态解析；`branch.rs:66-118` 上游感知 merge_base；`worktree.rs:36-178` 零 git 回链；`fsmonitor.rs:40-120` 三段判定。
+- opencode：`packages/opencode/src/project/vcs.ts:88-199,208-210,312-314,373-399` 分片四段 + 整包优先 + 10MB 熔断 + 占位；`packages/core/src/git.ts` capture/apply/discard；`packages/core/src/control-plane/move-session.ts` 三段式 + 三错误分型（已落地，保持）；`packages/opencode/src/snapshot/index.ts:66-200,400-526` 隔离 + alternates + 分组批量 checkout；`packages/opencode/src/session/revert.ts:38-129` 消息级 undo。
+- grok-build：`crates/codegen/xai-grok-workspace/src/permission/exec_risk.rs:234-443` 21 动词 + 危险选项 + 缩写前缀 + `-C` 词法链 + config 判定（T20 复核基线）；`xai-grok-workspace/src/session/git.rs` 状态/差异/commit/sync/discard/stash/rewind 全面（只借鉴契约形状，不搬实现）；`xai-fast-worktree/src/git/safety.rs` 删除六问 + 统一 git_command 环境钉死。
+- 本仓冻结：`docs/nextpas-core-bridge.md §4-§5` + `docs/module-registry.md §1` 分层；K97 整包校验探针 + K101 `WorkdirPatchText` 单源；T8 闭环裁决书（CONTRACT §6）。
+
+## 附录 H-B 审查记录（3 轮 + 并发优化，落盘前已执行，受影响部分已修复）
+
+- 完整性审查：G16–G27 逐行对 §H3/§H5，初稿遗漏 G26（gitrisk 复核写成实现项，已改为门测补齐、逻辑不动）与 G18（bench 只写补阈值、缺 defer 分支，已补二选一）；G25 初稿只写“补默认分支”，已收敛为逐项透传或 defer（防 silently 塞写操作）；T10–T21 无遗漏依赖；§H5 每行有谓词。
+- 一致性审查：初稿 T13/T14 并行（同涉 session.project + workspace.git），已改为 Wave 2→3 串行；初稿 T16/T17 并行（同改 `workspace.git.pas`），已改为 Wave 5→6 串行；初稿 T11 在 T10 之前（CONTRACT 措辞输入未冻结），已调 Wave 1；过度设计项（门面升级全量写服务、跨进程 Status 缓存、自写 commit/stash/push、第二套 test/bench 框架）已压为书面 defer + 反哺排队，不在本章实现。
+- 可执行性审查：每刀修改对象精确到文件:行或单元名；验证命令均为 Makefile/scripts 现存目标（含 `NEXTPAS_CORE` 必备前缀，裸 make 必红已在 H0 注记）；完成标准均为可断言谓词（门测名单 + guard/场景数）；T15/T16/T17/T18 defer 分支有裁决书验收，避免无法验收。
+- 并发优化：Wave 0 两刀并行（docs vs benchmarks，不同文件）+ Wave 6 两刀并行（git vs session，不同文件）+ Wave 7 两刀并行（docs vs permission，不同文件）；Wave 1/2/3/4/5/8 全串行；并发度 2，读多写少，写任务窄并发。主仓直写需确认，core 反哺 worktree 隔离（T11 按需新开）。
+
+本文件为 session 收口最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
