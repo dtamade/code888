@@ -68,15 +68,16 @@ procedure RegisterBlockRenderer(AKind: TScrollbackKind;
 | thinking | sbAgent + IsThink 标记（K68：纯思考块；混文本块恒展开） | `···` 首行 Dim；内容弱化；折叠摘要 `… Thought for X.Xs（Enter 展开）`（grok collapsed 头锚；时长缺测回退 `… Thought`） | >2 行 |
 | tool | sbToolCall/sbToolResult（默认工具） | `▶ name` 头 Dim；结果 Soft | >8 行/组 |
 | diff | sbToolResult + 内容含 diff 标记 | `-` 行 DiffDel 色、`+` 行 DiffAdd 色、`@@` 行 DiffInfo；头 `▶ diff` | >8 行 |
-| file_write | sbToolCall + Title=write | `✎ write: path` 头 | 头仅 1 行 |
-| file_edit | sbToolCall + Title=edit | `✎ edit: path` 头（多块间留空） | 头仅 1 行 |
-| file_read | sbToolCall + Title=read | `▸ read: path` 头 | 头仅 1 行 |
+
+> 收敛注：`file_write/file_edit/file_read` 三渲染器已删除（与 `CONTRACT.md §10` 非 COMPAT 零检出对齐），文件类统一走 tool 通用渲染器。
 
 ### 2.3 SubKind 判定（模型侧，S4 增量）
 
 - 投影时从工具名推断 SubKind 写进 `TScrollbackBlock.Title`
   （Title 字段已存在）：`write→file_write`、`edit→file_edit`、
   `read→file_read`、其他→''（tool 通用）。
+  兼容注：该三值仅旧构造兼容（渲染统一走 tool 通用渲染器，不建独立渲染器，
+  与 §2.2 收敛注 + `CONTRACT.md §10` 非 COMPAT 零检出对齐）。
 - diff 判定在**渲染器分发**（内容特征，不进模型）：
   结果行 `---`/`+++`/`@@` 前缀占比 ≥ 1 行且工具为 bash/git 类 → diff 渲染器。
 - 思考判定：part 类型（pkThinking，协议已有）→ 块 IsThink 标记
@@ -170,7 +171,7 @@ scrollback 块 ──→ 块渲染器（注册表分发）──→ 行流 ─�
 
 | 切片 | 内容 | 门测 |
 |------|------|------|
-| S14 块渲染器体系 | 注册表 + 内置渲染器（text/tool/diff/file_write/file_edit/file_read/thinking）+ SubKind 投影（S4 增量）+ 覆盖层统一机制（slash/picker） | 每渲染器行流断言（样式标记/折叠/空块）；注册表分发（未命中→默认）；diff 特征识别 |
+| S14 块渲染器体系 | 注册表 + 内置渲染器（text/tool/diff/thinking）+ SubKind 投影（S4 增量，`file_write/file_edit/file_read` 三值仅旧构造兼容，渲染走 tool 通用）+ 覆盖层统一机制（slash/picker） | 每渲染器行流断言（样式标记/折叠/空块）；注册表分发（未命中→默认）；diff 特征识别 |
 | S15 子代理面板 | TSubagentInfo 投影 + SubagentsPanel 渲染 + 空态隐藏 | 面板行流/状态点/截断/空态断言 |
 
 切片独立绿门；S14 依赖 S12（折叠通用化作用于行流）与 S10（会话接入）；

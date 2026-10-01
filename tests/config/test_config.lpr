@@ -823,13 +823,20 @@ begin
   CheckTrue(ConfigLayerWarnSkip('toml parse fail', False), 'discovered warn-skips');
 end;
 
-{ K5 close: 原子写谓词（空路径/负长/目录拒）。 }
-procedure TestK5Atomic;
+{ C18：原子写谓词已删——执行经 core.fs.WriteAtomic；此处沿用 warn-skip 行为不断言删除面。 }
+procedure TestK5AtomicRemoved;
+var
+  P: string;
+  C: TConfig;
 begin
-  CheckTrue(ConfigAtomicWriteAllowed('/tmp/a.toml', 10), 'file passes');
-  CheckFalse(ConfigAtomicWriteAllowed('', 10), 'empty path fails');
-  CheckFalse(ConfigAtomicWriteAllowed('/tmp/a.toml', -1), 'negative fails');
-  CheckFalse(ConfigAtomicWriteAllowed('/tmp/dir/', 10), 'dir fails');
+  P := PathJoinN([CfgBase(), 'atomic_gone.toml']);
+  WriteFileText(P, 'a = 1' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckEqual(Int64(1), C.GetInt('a'), 'config loads without atomic predicate');
+  finally
+    C.Free;
+  end;
 end;
 
 { K5 close: 回滚下限（floor ≤ target ≤ current；坏版本拒）。 }
@@ -854,6 +861,567 @@ begin
   CheckEqual('[2]', OV[1], 'array replaced whole');
   CheckEqual('1', OV[0], 'base table key kept');
   CheckFalse(ConfigDeepMergeKeys(BK, TStringArray.Create('1'), TK, TV, OK, OV), 'length mismatch fails');
+end;
+
+{ === C2 补齐：空 TOML（零键，Getter 缺省 + strict 零错） === }
+procedure TestEmptyToml;
+var
+  P: string;
+  C: TConfig;
+  Err: TStringArray;
+begin
+  P := PathJoinN([CfgBase(), 'empty.toml']);
+  WriteFileText(P, '', PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckEqual('fb', C.GetStr('nope', 'fb'), 'empty returns default');
+    Err := C.Validate(BuildSampleSchema);
+    CheckEqual(1, Length(Err), 'empty reports required missing');
+    CheckTrue(Pos('missing required', Err[0]) > 0, 'required reason in error');
+    Err := C.Validate(nil, True);
+    CheckEqual(0, Length(Err), 'empty strict zero keys zero errors');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2 补齐：仅表头（[agent] 空表，子键缺省） === }
+procedure TestHeaderOnlyToml;
+var
+  P: string;
+  C: TConfig;
+begin
+  P := PathJoinN([CfgBase(), 'header_only.toml']);
+  WriteFileText(P, '[agent]' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckEqual(Int64(7), C.GetInt('agent.max_rounds', 7), 'header-only returns default');
+    CheckEqual('default', C.GetOrigin('agent.max_rounds'), 'header-only origin default');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2 补齐：超长 key（512 字符点路径，读写一致） === }
+procedure TestLongKey;
+var
+  P: string;
+  C: TConfig;
+  K: string;
+  I: Integer;
+begin
+  K := 'k';
+  for I := 1 to 511 do
+    K := K + 'x';
+  P := PathJoinN([CfgBase(), 'longkey.toml']);
+  WriteFileText(P, '"' + K + '" = "v"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckEqual('v', C.GetStr(K, 'fb'), 'long key roundtrip');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2 补齐：unicode 值（中文/emoji 读写一致） === }
+procedure TestUnicodeValue;
+var
+  P: string;
+  C: TConfig;
+begin
+  P := PathJoinN([CfgBase(), 'unicode.toml']);
+  WriteFileText(P, 'greet = "你好🌉"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckEqual('你好🌉', C.GetStr('greet', 'fb'), 'unicode roundtrip');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2 补齐：Get 双读一致（同 key 两次读同值） === }
+procedure TestGetDoubleRead;
+var
+  P: string;
+  C: TConfig;
+begin
+  P := PathJoinN([CfgBase(), 'double_read.toml']);
+  WriteFileText(P, '[agent]' + #10 + 'max_rounds = 5' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckEqual(C.GetInt('agent.max_rounds'), C.GetInt('agent.max_rounds'), 'double read consistent');
+    CheckEqual(C.GetStr('agent.missing', 'd'), C.GetStr('agent.missing', 'd'), 'double default consistent');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2/C10 补齐：重复 Watch 幂等（换回调不断链，重载仍单次发射） === }
+procedure TestRepeatWatch;
+var
+  P: string;
+  C: TConfig;
+  I: Integer;
+  Reloaded: Boolean;
+begin
+  P := PathJoinN([CfgBase(), 'repeat_watch.toml']);
+  WriteFileText(P, '[agent]' + #10 + 'max_rounds = 5' + #10, PermDefault);
+  C := TConfig.Create(P);
+  GReloadCount := 0;
+  try
+    C.Watch(@OnChangeCb);
+    C.Watch(@OnChangeCb);
+    Reloaded := False;
+    for I := 0 to 20 do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+      WriteFileText(P,
+        '[agent]' + #10 +
+        'max_rounds = 6' + #10 +
+        'extra = "repeat-watch-' + IntToStr(I) + '"' + #10, PermDefault);
+      if C.CheckReload then
+      begin
+        Reloaded := True;
+        Break;
+      end;
+    end;
+    CheckTrue(Reloaded, 'reload after repeat watch');
+    CheckEqual(1, GReloadCount, 'single callback after repeat watch');
+    CheckEqual(Int64(6), C.GetInt('agent.max_rounds'), 'new value after repeat watch');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure OnThrowCb(ASender: TObject);
+begin
+  Inc(GReloadCount);
+  raise EConfigError.Create('callback boom');
+end;
+
+{ === C2/C9 补齐：回调抛错保新值（Result True + 配置已新 + FLastErr 记因） === }
+procedure TestCallbackThrowsKeepsNew;
+var
+  P: string;
+  C: TConfig;
+  I: Integer;
+  Reloaded: Boolean;
+begin
+  P := PathJoinN([CfgBase(), 'throw_cb.toml']);
+  WriteFileText(P, '[agent]' + #10 + 'max_rounds = 5' + #10, PermDefault);
+  C := TConfig.Create(P);
+  GReloadCount := 0;
+  try
+    C.Watch(@OnThrowCb);
+    Reloaded := False;
+    for I := 0 to 20 do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+      WriteFileText(P,
+        '[agent]' + #10 +
+        'max_rounds = 8' + #10 +
+        'extra = "throw-cb-' + IntToStr(I) + '"' + #10, PermDefault);
+      if C.CheckReload then
+      begin
+        Reloaded := True;
+        Break;
+      end;
+    end;
+    CheckTrue(Reloaded, 'reload reported true despite callback throw');
+    CheckEqual(Int64(8), C.GetInt('agent.max_rounds'), 'new value kept after callback throw');
+    CheckEqual(1, GReloadCount, 'throwing callback ran once');
+    CheckTrue(Pos('boom', C.GetLastErr) > 0, 'callback error recorded');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2 补齐：GetFloat 正值 + 坏型缺省 === }
+procedure TestGetFloatOkAndBad;
+var
+  P: string;
+  C: TConfig;
+begin
+  P := PathJoinN([CfgBase(), 'float.toml']);
+  WriteFileText(P, 'r = 1.5' + #10 + 's = "abc"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckEqual(1.5, C.GetFloat('r', 0.0), 1e-9);
+    CheckEqual(9.5, C.GetFloat('s', 9.5), 1e-9);
+    CheckEqual(9.5, C.GetFloat('missing', 9.5), 1e-9);
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2 补齐：cvStrArray 空数组 vs 缺失（空返零长，缺失返零长） === }
+procedure TestStrArrayEmptyVsMissing;
+var
+  P: string;
+  C: TConfig;
+begin
+  P := PathJoinN([CfgBase(), 'strarr.toml']);
+  WriteFileText(P, 'empty = []' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckEqual(0, Length(C.GetStrArray('empty')), 'empty array zero len');
+    CheckEqual(0, Length(C.GetStrArray('missing')), 'missing array zero len');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2 补齐：Pattern 正则命中 + 失配两例 === }
+procedure TestPatternOkAndBad;
+var
+  P: string;
+  C: TConfig;
+  S: TConfigSchema;
+  R: TConfigRule;
+  Err: TStringArray;
+begin
+  R := SchemaRule('code', cvStr);
+  R.Pattern := '^[a-z]+-[0-9]+$';
+  SetLength(S, 1);
+  S[0] := R;
+  P := PathJoinN([CfgBase(), 'pattern_ok.toml']);
+  WriteFileText(P, 'code = "ab-12"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(S);
+    CheckEqual(0, Length(Err), 'pattern match passes');
+  finally
+    C.Free;
+  end;
+  P := PathJoinN([CfgBase(), 'pattern_bad.toml']);
+  WriteFileText(P, 'code = "AB!!"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(S);
+    CheckEqual(1, Length(Err), 'pattern mismatch reported');
+    CheckTrue(Pos('pattern', Err[0]) > 0, 'pattern reason in error');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2/C12 补齐：浮点 bounds（HasFloatBounds 走 MinF/MaxF；未配沿用整型复用） === }
+procedure TestFloatBounds;
+var
+  P: string;
+  C: TConfig;
+  S: TConfigSchema;
+  R: TConfigRule;
+  Err: TStringArray;
+begin
+  R := SchemaRule('ratio', cvFloat);
+  R.HasFloatBounds := True;
+  R.MinF := 0.0;
+  R.MaxF := 1.0;
+  SetLength(S, 1);
+  S[0] := R;
+  P := PathJoinN([CfgBase(), 'floatb_ok.toml']);
+  WriteFileText(P, 'ratio = 0.5' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(S);
+    CheckEqual(0, Length(Err), 'float in bounds passes');
+  finally
+    C.Free;
+  end;
+  P := PathJoinN([CfgBase(), 'floatb_bad.toml']);
+  WriteFileText(P, 'ratio = 1.5' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(S);
+    CheckEqual(1, Length(Err), 'float out of bounds reported');
+    CheckTrue(Pos('out of range', Err[0]) > 0, 'float range reason in error');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2/C7 补齐：strict 大小写归一（AGENT.MAX_ROUNDS 不报 unknown） === }
+procedure TestStrictCaseInsensitive;
+var
+  P: string;
+  C: TConfig;
+  S: TConfigSchema;
+  Err: TStringArray;
+begin
+  P := PathJoinN([CfgBase(), 'strict_case.toml']);
+  WriteFileText(P, 'AGENT.MAX_ROUNDS = 5' + #10 +
+    'compaction.max_tokens = 10' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(BuildSampleSchema, True);
+    CheckEqual(0, Length(Err), 'uppercase schema key not unknown');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2/C8 补齐：错误文案带实际值（; got "..." 后缀） === }
+procedure TestErrorCarriesActual;
+var
+  P: string;
+  C: TConfig;
+  Err: TStringArray;
+begin
+  P := PathJoinN([CfgBase(), 'err_actual.toml']);
+  WriteFileText(P, 'agent.max_rounds = "abc"' + #10 +
+    'compaction.max_tokens = 100' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(BuildSampleSchema);
+    CheckEqual(1, Length(Err), 'one error');
+    CheckTrue(Pos('; got "abc"', Err[0]) > 0, 'actual value in error');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2/C8 补齐：密钥键掩码（后四位以外用 *，明文不出 Err） === }
+procedure TestErrorRedactsSecret;
+var
+  P: string;
+  C: TConfig;
+  S: TConfigSchema;
+  R: TConfigRule;
+  Err: TStringArray;
+begin
+  R := SchemaRule('provider.api_key', cvInt);
+  SetLength(S, 1);
+  S[0] := R;
+  P := PathJoinN([CfgBase(), 'redact.toml']);
+  WriteFileText(P, 'provider.api_key = "abcdef123456"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(S);
+    CheckEqual(1, Length(Err), 'one error');
+    CheckTrue(Pos('abcdef123456', Err[0]) = 0, 'secret not in plain');
+    CheckTrue(Pos('********3456', Err[0]) > 0, 'masked value in error');
+    CheckEqual('********3456', ConfigRedactValue('provider.api_key', 'abcdef123456'), 'redact pure fn');
+    CheckEqual('plain', ConfigRedactValue('agent.name', 'plain'), 'non-secret passthrough');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2/C11 补齐：Origins 空 env 只返文件层 === }
+procedure TestOriginsEmptyEnv;
+var
+  P: string;
+  C: TConfig;
+  O: TStringArray;
+begin
+  UnsetEnv(KEnvRound);
+  P := PathJoinN([CfgBase(), 'orig_empty_env.toml']);
+  WriteFileText(P, 'a = 1' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    O := C.Origins;
+    CheckEqual(1, Length(O), 'no env layer when unset');
+    CheckEqual(P, O[0], 'only file layer');
+    CheckTrue(Pos('#', C.LayerVersion(0)) > 0, 'layer version has fingerprint');
+    CheckEqual('', C.LayerVersion(9), 'layer version oob empty');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2/C16 补齐：allowlist 三例（谓词 + 丢弃计数 + 非 allow 不生效） === }
+procedure TestEnvAllowlist;
+var
+  P: string;
+  C: TConfig;
+begin
+  CheckTrue(EnvOverlayAllowed('agent.max_rounds'), 'agent prefix allowed');
+  CheckTrue(EnvOverlayAllowed('PERMISSION.PROFILE'), 'case-insensitive allowed');
+  CheckTrue(EnvOverlayAllowed('session.project_roots'), 'project roots allowed');
+  CheckTrue(EnvOverlayAllowed('session.max_budget'), 'session prefix kept per env contract');
+  CheckFalse(EnvOverlayAllowed('workspace.apply_mode'), 'unconsumed key dropped');
+  CheckFalse(EnvOverlayAllowed('evil.key'), 'unknown dropped');
+  CheckFalse(EnvOverlayAllowed(''), 'empty dropped');
+  SetEnv('CODE888_EVIL__KEY', '1');
+  SetEnv('CODE888_AGENT__VERBOSE', 'true');
+  P := PathJoinN([CfgBase(), 'allow_drop.toml']);
+  WriteFileText(P, 'x = 1' + #10, PermDefault);
+  try
+    C := TConfig.Create(P);
+    try
+      CheckEqual(1, C.GetEnvDropped, 'one evil key dropped');
+      CheckTrue(C.GetBool('agent.verbose'), 'allowed env still applies');
+      CheckEqual('default', C.GetOrigin('evil.key'), 'dropped key origin default');
+    finally
+      C.Free;
+    end;
+  finally
+    UnsetEnv('CODE888_EVIL__KEY');
+    UnsetEnv('CODE888_AGENT__VERBOSE');
+  end;
+end;
+
+{ === C2/C17 补齐：version 装配两例（命中覆盖 + 坏条剥离保可用） === }
+procedure TestApplyVersionHit;
+var
+  P: string;
+  C: TConfig;
+begin
+  P := PathJoinN([CfgBase(), 'apply_ver.toml']);
+  WriteFileText(P,
+    'agent.max_rounds = 5' + #10 +
+    '[version_overrides.patch1]' + #10 +
+    'min_version = "1.7.0"' + #10 +
+    'key = "agent.max_rounds"' + #10 +
+    'value = "7"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckTrue(C.ApplyVersion('1.8.0'), 'apply ok');
+    CheckEqual('7', C.GetStr('agent.max_rounds'), 'patched value');
+    CheckEqual('default', C.GetOrigin('version_overrides.patch1.key'), 'strip key peeled');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestApplyVersionBadStripped;
+var
+  P: string;
+  C: TConfig;
+begin
+  P := PathJoinN([CfgBase(), 'apply_ver_bad.toml']);
+  WriteFileText(P,
+    'agent.max_rounds = 5' + #10 +
+    '[version_overrides.bad]' + #10 +
+    'min_version = "oops"' + #10 +
+    'key = "agent.max_rounds"' + #10 +
+    'value = "7"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckTrue(C.ApplyVersion('1.8.0'), 'bad entry stripped keeps usable');
+    CheckEqual('5', C.GetStr('agent.max_rounds'), 'base value kept');
+    CheckTrue(C.GetLastErr <> '', 'strip reason recorded');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2/C18 补齐：warn-skip 沿用（发现层坏可跳过语义保持） === }
+procedure TestWarnSkipKept;
+begin
+  CheckFalse(ConfigLayerWarnSkip('', False), 'no error no skip kept');
+  CheckFalse(ConfigLayerWarnSkip('x', True), 'explicit fails kept');
+  CheckTrue(ConfigLayerWarnSkip('x', False), 'discovered skips kept');
+end;
+
+{ === C2/C10 补齐：Unwatch 两例（停监听后无回调 + Watch(nil) 即 Unwatch） === }
+procedure TestUnwatchStopsCallback;
+var
+  P: string;
+  C: TConfig;
+  I: Integer;
+begin
+  P := PathJoinN([CfgBase(), 'unwatch.toml']);
+  WriteFileText(P, '[agent]' + #10 + 'max_rounds = 5' + #10, PermDefault);
+  C := TConfig.Create(P);
+  GReloadCount := 0;
+  try
+    C.Watch(@OnChangeCb);
+    C.Unwatch;
+    for I := 0 to 3 do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+      WriteFileText(P,
+        '[agent]' + #10 +
+        'max_rounds = 9' + #10 +
+        'extra = "unwatch-' + IntToStr(I) + '"' + #10, PermDefault);
+      C.CheckReload;
+    end;
+    CheckEqual(0, GReloadCount, 'no callback after unwatch');
+    CheckEqual(False, C.CheckReload, 'check without watcher false');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestWatchNilIsUnwatch;
+var
+  P: string;
+  C: TConfig;
+begin
+  P := PathJoinN([CfgBase(), 'watch_nil.toml']);
+  WriteFileText(P, 'a = 1' + #10, PermDefault);
+  C := TConfig.Create(P);
+  GReloadCount := 0;
+  try
+    C.Watch(@OnChangeCb);
+    C.Watch(nil);
+    CheckEqual(False, C.CheckReload, 'nil watch stops watcher');
+    CheckEqual(0, GReloadCount, 'no callback after nil watch');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2/C5 补齐：时限断言（CheckReload 无变化 <500ms 小文件） === }
+procedure TestCheckReloadFastWhenStable;
+var
+  P: string;
+  C: TConfig;
+  T0, T1: Int64;
+begin
+  P := PathJoinN([CfgBase(), 'fast.toml']);
+  WriteFileText(P, 'a = 1' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    C.Watch(@OnChangeCb);
+    T0 := UnixNowMs;
+    CheckEqual(False, C.CheckReload, 'stable no reload');
+    T1 := UnixNowMs;
+    CheckTrue((T1 - T0) < 500, 'stable check under 500ms');
+  finally
+    C.Free;
+  end;
+end;
+
+{ === C2/C19 补齐：互斥组（同组两键并存即错；单键通过） === }
+procedure TestMutualEx;
+var
+  P: string;
+  C: TConfig;
+  S: TConfigSchema;
+  R: TConfigRule;
+  Err: TStringArray;
+begin
+  R := SchemaRule('tools.sandbox', cvStr);
+  R.MutualEx := 'sandbox-mode';
+  SetLength(S, 1);
+  S[0] := R;
+  R := SchemaRule('tools.exec_allowlist', cvStrArray);
+  R.MutualEx := 'sandbox-mode';
+  SetLength(S, 2);
+  S[1] := R;
+  P := PathJoinN([CfgBase(), 'mutex_both.toml']);
+  WriteFileText(P, 'tools.sandbox = "none"' + #10 +
+    'tools.exec_allowlist = ["ls"]' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(S);
+    CheckEqual(1, Length(Err), 'mutex pair reported');
+    CheckTrue(Pos('mutually exclusive', Err[0]) > 0, 'mutex reason in error');
+  finally
+    C.Free;
+  end;
+  P := PathJoinN([CfgBase(), 'mutex_single.toml']);
+  WriteFileText(P, 'tools.sandbox = "none"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(S);
+    CheckEqual(0, Length(Err), 'single mutex key passes');
+  finally
+    C.Free;
+  end;
 end;
 
 begin
@@ -887,9 +1455,32 @@ begin
   T.Test('K5 semver', @TestK5SemVer);
   T.Test('K5 version overrides', @TestK5VersionOverrides);
   T.Test('K5 warn skip', @TestK5WarnSkip);
-  T.Test('K5 atomic', @TestK5Atomic);
+  T.Test('K5 atomic removed (C18)', @TestK5AtomicRemoved);
   T.Test('K5 rollback', @TestK5Rollback);
   T.Test('K5 deep merge', @TestK5DeepMerge);
+  T.Test('empty toml (C2)', @TestEmptyToml);
+  T.Test('header only toml (C2)', @TestHeaderOnlyToml);
+  T.Test('long key (C2)', @TestLongKey);
+  T.Test('unicode value (C2)', @TestUnicodeValue);
+  T.Test('get double read (C2)', @TestGetDoubleRead);
+  T.Test('repeat watch idempotent (C2/C10)', @TestRepeatWatch);
+  T.Test('callback throw keeps new (C2/C9)', @TestCallbackThrowsKeepsNew);
+  T.Test('get float ok+bad (C2)', @TestGetFloatOkAndBad);
+  T.Test('float bounds (C2/C12)', @TestFloatBounds);
+  T.Test('strarray empty vs missing (C2)', @TestStrArrayEmptyVsMissing);
+  T.Test('pattern ok+bad (C2)', @TestPatternOkAndBad);
+  T.Test('strict case-insensitive (C2/C7)', @TestStrictCaseInsensitive);
+  T.Test('error carries actual (C2/C8)', @TestErrorCarriesActual);
+  T.Test('error redacts secret (C2/C8)', @TestErrorRedactsSecret);
+  T.Test('origins empty env (C2/C11)', @TestOriginsEmptyEnv);
+  T.Test('env allowlist (C2/C16)', @TestEnvAllowlist);
+  T.Test('apply version hit (C2/C17)', @TestApplyVersionHit);
+  T.Test('apply version bad stripped (C2/C17)', @TestApplyVersionBadStripped);
+  T.Test('warn skip kept (C2/C18)', @TestWarnSkipKept);
+  T.Test('unwatch stops callback (C2/C10)', @TestUnwatchStopsCallback);
+  T.Test('watch nil is unwatch (C2/C10)', @TestWatchNilIsUnwatch);
+  T.Test('check reload fast stable (C2/C5)', @TestCheckReloadFastWhenStable);
+  T.Test('mutual exclusion (C2/C19)', @TestMutualEx);
 
   if not T.Run then
     Halt(1);

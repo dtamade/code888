@@ -167,9 +167,9 @@ nextpas.core.*（无 agent 语义）
 | `workspace/permission` | `core.json`（纯解析；无 IO） | 只看 class，不看工具名 |
 | `tools` | 经 workspace；必要时 `http` 等；**exec 取消经 `core.async.cancellation`（turn 同步令牌→`IAsyncCancellationToken` 桥，直达 `TChild` Kill）+ `core.thread.intf`（`TToolContext.Cancel`，B65）**；检索经 `core.fs.glob`；**LSP stdio 服务器启停经 `core.process`（刀 11）；skill 双源发现经 `core.fs/path` + `core.platform.env`（刀 15）** | 语义能力；不直接 git/chdir |
 | `hooks` | `core.thread` + `core.time` + `session`（只读 Session 引用）/ `config` | 不可阻塞主流程；经 protocol Event；10ms 固定窗口限流（外部执行器 observe） |
-| `config` | `toml`；热重载可经 `fs.watch` | agent 命名空间与默认值策略在 code888 |
+| `config` | `config` + `config.watcher` + `regex`/`text.conv` + `ed25519` + `fs`/`path`（C20 同步：`code888.config` uses 实测） | agent 命名空间与默认值策略在 code888；对 protocol 为约定无代码依赖 |
 | `provider` | `http`（含 HTTP/2；`provider.assemble` 允许 `http.impl.h1.client` 作传输工厂装配）+ `agent.base`（R1 值词汇桥 `provider.coremapping`：finish/usage/error 纯映射，不做协议逻辑）+ `agent.client.openai.decode`（R3 openai 非流成功体委托）+ `agent.client.anthropic.decode`（R3a anthropic 非流成功体委托，用量家系口径不变）+ `agent.client.openai.responses.decode`（R3b responses 非流成功体委托，用量明细桥覆盖）+ `agent.client.openai.responses.encode`（R3c responses 出站委托，域模型经 `provider.reqmapping` 纯翻译）+ `agent.client.openai.encode`（R3d chat 出站委托；`reasoning_content` 回显保留，penalties 直赋一等字段 `FrequencyPenalty`/`PresencePenalty`，哨兵+有限双门控）+ `agent.client.anthropic.encode`（R3e anthropic 出站委托；`top_k` 直赋一等字段 `TopK`，非 count 入口）+ `agent.intf/errors/fold/fallback`（R4 门面桥 `provider.agentbridge` 薄封装，旧栈经桥进韧性装饰器；运行时装配不动） | **唯一**正式出站；密钥不由 provider 持久化 |
-| `tui` | `tui` + `workspace/git` 发现包装 + `session` 只读 + `checksum.fnv64`（图片指纹/投影输入指纹；装配点 `fs/path` 只读输入）+ `core.git`（review 恢复经包装取仓 + ApplyPatch reverse，刀 13）+ `core.text.conv`（review/keybinds 纯函数） | 呈现/编辑器高性能路径（D27）；agent 只经 runtime；仓库身份经包装查；通用能力强制反哺 core.tui |
+| `tui` | `tui` + `workspace/git` 发现包装 + `session` 只读 + `checksum.fnv64`（图片指纹/投影输入指纹；装配点 `fs/path` 只读输入）+ `core.git`（review 恢复经包装取仓 + ApplyPatch reverse，刀 13）+ `core.text.conv`（review/keybinds 纯函数）+ **M-memo（`memo`：`json/builder/value + fs.path + checksum.fnv64 + text.conv/utf8 + tui.event + version`；`memostore`：`+ fs + bytes.ops + errors/exception`；`session.memoctl`：`+ tui.base/buffer/style + time`，落盘只经 memostore；`runtimeport` 零改）** | 呈现/编辑器高性能路径（D27）；agent 只经 runtime；仓库身份经包装查；通用能力强制反哺 core.tui |
 | `cli` | `process`（argv/沙箱）+ `fs`/`path`（config 发现只读）+ `platform.console`（文本输出）+ provider（assemble/routing 命名装配，P2 刀 12）+ workspace.permission（M11 装配 + rules 导出，P2 刀 1） | 分发经 runtime/server/`tui.launch`；**禁止**直连 git/http、写 Session |
 | `server` | `json` / `process` / 必要 net + `platform.io` / `platform.io.base`（C2 accept 就绪：`platform_poller_*` readiness + `ITcpSocketRuntime.NativeSocketHandle` + `ITcpListenerRuntime.TryAccept`） | 经 runtime 池执行 turn（S3/S13）；工具面仅 `--tools` 装配（S5）；无 tools 业务直连 |
 
@@ -221,7 +221,7 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 |------|------|
 | `provider` **实现内部** `uses nextpas.core.http` | 私有细节，不导出为 code888 公开 HTTP API |
 | `server` **实现内部** `uses nextpas.core.http` inbound only（M14 R1/R2） | R1：`http.base/intf/server/router/sse` + `http.middleware.healthcheck`；R2：`+ http.websocket`（阻塞 `UpgradeWebSocket` 先行）+ `http.static`（`ServeVfs` 同端口 `/ui`）+ `vfs.embedded/os`；经 `NewHttpServer/NewRouter` 装配；禁 `http.impl.*`/`http.ext.*` 直链，禁出站 client，禁 QUIC-UDP 直连；agent 语义留 server |
-| `server` R3 relay 出站（NEXT，未实现） | 出站 WSS 常驻只经 core 新门面（worktree 反哺 + pin 升级后接入，见 R3 plan L2）；本刀之前禁出站 client 直写、禁 `http.impl.*` 直链、禁 QUIC-UDP 直连 |
+| `server` R3 relay 出站第一跳（`server.relay.dial`，已实现） | 出站只经 `ConnectWebSocket` facade（`server.relay.dial` 唯一，`test_http` 回环 17/17；禁 `http.impl.*` 直链、禁 QUIC-UDP 直连；回环 serve 走 `THttpServer` 全栈；core pin ≥ 0bb30d6 WsAppendChunk 去 inline） |
 | `code888.tools.fetch` **唯一**实现内部 `uses` core.http（K3 落地；借 opencode fetch 形，拒云 relay；裁决经 `StrategyNet` pcNet 三道闸） | 经 Tool + `PermissionClass` 暴露能力，不暴露全局客户端 |
 | Phase 1–2：各实现直接 `NewHttpClient` + options | 无独立 transport 模块亦可 |
 | **可选后期** `code888.transport`（或等价） | **仅**策略/工厂：装配 `THttpClientOptions`、持有/产出 **core 的 `IHttpClient`**；**零**新 Get/Post 协议接口 |

@@ -36,10 +36,17 @@ type
     Key: string;             { 点路径 }
     Kind: TConfigValueKind;
     Required: Boolean;       { 必填（缺失报错）；默认 False }
-    Min: Int64;              { cvInt/cvFloat：数值下限（含端） }
-    Max: Int64;              { cvInt/cvFloat：数值上限（含端） }
+    Min: Int64;              { cvInt：数值下限（含端）；cvFloat 未配浮点 bounds 时复用 }
+    Max: Int64;              { cvInt：数值上限（含端）；cvFloat 未配浮点 bounds 时复用 }
+    { C12：cvFloat 专用浮点上下限（含端；HasFloatBounds=True 才生效，
+      False 时沿用 Min/Max 整型复用语义）。只增字段，旧规则行为不变。 }
+    MinF: Double;
+    MaxF: Double;
+    HasFloatBounds: Boolean;
     Enum: array of string;   { cvStr：合法枚举集（空=不限） }
     Pattern: string;         { cvStr：正则（空=不限） }
+    { C19：互斥组名（缺省空=无互斥；同组两键同时存在即 Validate 报错） }
+    MutualEx: string;
   end;
 
   TConfigSchema = array of TConfigRule;
@@ -58,6 +65,10 @@ type
     { watcher 命中暂存：core 先报成功（DoReload 已原位换顶层），回调必须等
       Rebuild 全层合并成功后才发射——失败合并（坏下层）不回调（不变量 #2） }
     FReloadNotified: Boolean;
+    { C8：最近一次重载/装配失败原因（纯内存，不触发 IO；成功不清除） }
+    FLastErr: string;
+    { C16：最近一次 Rebuild 丢弃的非 allow env 键数（纯内存审计） }
+    FEnvDropped: Integer;
     procedure HandleReload(ASender: CoreTConfig);
     procedure Rebuild;
     function TopLayer: string;
@@ -76,6 +87,8 @@ type
     function ToJson: string;
     { 启动热重载监听；文件变化且重载成功 → 回调 }
     procedure Watch(const AOnChange: TConfigChangeEvent);
+    { C10：停止监听（释 watcher + 清回调 + 清 flag）；Watch(nil) 即此语义 }
+    procedure Unwatch;
     { 手动轮询一次；检测到变化且重载成功 → True + 回调；坏 TOML → False + 保持旧配置 }
     function CheckReload: Boolean;
     { M9 S4: 值校验——逐条跑 schema，返回错误数组（`<key>: <reason>`，空=通过）。
@@ -85,6 +98,15 @@ type
     function GetOrigin(const AKey: string): string;
     { 来源层清单（生效优先级序：'env' 最前，其后文件层按覆盖序） }
     function Origins: TStringArray;
+    { C11：层版本指纹（层路径 + 内容长度简易指纹；纯已加载数据，不触发 IO） }
+    function LayerVersion(AIndex: Integer): string;
+    { C17：version 装配——经 GetKeys 前缀扫 version_overrides. 段 + ApplyVersionOverrides
+      + 回写，strip 键剥离；坏条剥离保可用（记 FLastErr），True=装配成功 }
+    function ApplyVersion(const AVersion: string): Boolean;
+    { C8：最近一次失败原因查询（只增；空=无失败） }
+    function GetLastErr: string;
+    { C16：最近一次 Rebuild 丢弃的非 allow env 键数查询（只增） }
+    function GetEnvDropped: Integer;
     property Path: string read TopLayer;
   end;
 
@@ -94,17 +116,25 @@ function SchemaRule(const AKey: string; AKind: TConfigValueKind): TConfigRule;
 { M9 S3: 自动发现——按序返回存在的候选文件；缺失静默跳过（纯函数） }
 function DiscoverConfigLayers(const ACandidates: array of string): TStringArray;
 
-{ K5 close: 签名 requirements + version_overrides + 坏层跳过 + 原子写谓词 +
+{ C8 脱敏：密钥键（key/secret/token/password 子串，不敏感）的值掩码，
+  后四位以外用 '*'；非密钥键原样返回。纯函数无 IO。 }
+function ConfigRedactValue(const AKey, AValue: string): string;
+
+{ C16 env allowlist 纯谓词：allowlist = cli schema 键表子集硬编码最小集。
+  精确键 + 前缀通配（agent.*/provider.retry_*/tools.*/hooks.*/status_line*/
+  keybinds.*/session.project_roots）；其余丢弃。大小写不敏感。 }
+function EnvOverlayAllowed(const AKey: string): Boolean;
+
+{ K5 close: 签名 requirements + version_overrides + 坏层跳过 +
   回滚下限 + deep_merge 语义。纯函数无 IO，fail-closed。
   对照 grok-build xai-grok-config signed_policy/version_overrides/fs_atomic/loader。
   签名经 core crypto.ed25519 单源（K0b：缺面则验签恒 False，不自研 crypto）；
-  原子写执行经 core.fs.WriteAtomic（tmp+fsync+rename），此处仅输入谓词；
+  原子写执行经 core.fs.WriteAtomic（tmp+fsync+rename），输入谓词已删（C18 零调用收敛）；
   deep_merge 在本仓扁平键模型下 = 表按 key 合并、数组整值替换（core MergeFrom
-  逐 key 覆盖同义）。 }
+  逐 key 覆盖同义；扁平简化，非递归——见 ConfigDeepMergeKeys 注释）。 }
 type
   TConfigSigRequirements = record
     RequireSigned: Boolean;
-    KeyId: string;
     PubKey: TBytes;
     AllowUnsigned: Boolean;
   end;
@@ -125,9 +155,10 @@ function ApplyVersionOverrides(const AVersion: string;
   const AOverrides: array of TVersionOverride;
   out AOutKeys, AOutVals: TStringArray): Boolean;
 function ConfigLayerWarnSkip(const AErr: string; AIsExplicit: Boolean): Boolean;
-function ConfigAtomicWriteAllowed(const APath: string; ADataLen: Integer): Boolean;
 function ConfigRollbackAllowed(const ACurrent, ATarget, AFloor: string): Boolean;
-{ 扁平 deep_merge：base 全抄 + top 逐 key 覆盖（表合并；数组整值替换因数组为单值）。 }
+{ 扁平 deep_merge：base 全抄 + top 逐 key 覆盖（表合并；数组整值替换因数组为单值）。
+  C18 收敛注：扁平简化——与 core MergeFrom 逐 key 覆盖同义，不做递归表合并；
+  MergeOneKey 保留（大小写归一见 C7）。 }
 function ConfigDeepMergeKeys(const ABaseKeys, ABaseVals, ATopKeys, ATopVals: TStringArray;
   out AOutKeys, AOutVals: TStringArray): Boolean;
 
@@ -135,8 +166,13 @@ implementation
 
 uses
   nextpas.core.crypto.ed25519,
+  nextpas.core.errors,
   nextpas.core.fs,
   nextpas.core.path;
+
+{ C17 前置：ApplyVersion 方法体在 interface 段之后、OverrideStripKey 实现之前，
+  此处前置声明供其调用。 }
+function OverrideStripKey(const AKey: string): Boolean; forward;
 
 function DiscoverConfigLayers(const ACandidates: array of string): TStringArray;
 var
@@ -156,6 +192,52 @@ begin
   end;
 end;
 
+function ConfigRedactValue(const AKey, AValue: string): string;
+var
+  LKey: string;
+  LLen, I: Integer;
+begin
+  LKey := LowerCase(AKey);
+  if (Pos('secret', LKey) = 0) and (Pos('token', LKey) = 0) and
+     (Pos('password', LKey) = 0) and (Pos('key', LKey) = 0) then
+    Exit(AValue);
+  LLen := System.Length(AValue);
+  if LLen <= 4 then
+    Exit('****');
+  Result := '';
+  for I := 1 to LLen - 4 do
+    Result := Result + '*';
+  Result := Result + System.Copy(AValue, LLen - 3, 4);
+end;
+
+{ C16：allowlist = cli schema 键表（code888.cli.support BuildCliConfigSchema）
+  子集硬编码最小集。精确键：permission.profile/model.small_provider/clipboard/
+  render_mermaid。前缀：agent./session./provider.retry_/tools./hooks./
+  status_line*/keybinds.；session.* 全前缀允许（M9 S5 env 契约例
+  CODE888_SESSION__MAX_BUDGET，门测 test_config env-nested 锁定）。 }
+function EnvOverlayAllowed(const AKey: string): Boolean;
+var
+  K: string;
+begin
+  K := LowerCase(Trim(AKey));
+  if K = '' then
+    Exit(False);
+  if (K = 'permission.profile') or (K = 'model.small_provider') or
+     (K = 'clipboard') or (K = 'render_mermaid') or
+     (K = 'session.project_roots') then
+    Exit(True);
+  if (System.Copy(K, 1, 6) = 'agent.') or
+     (System.Copy(K, 1, 8) = 'session.') or
+     (System.Copy(K, 1, 15) = 'provider.retry_') or
+     (System.Copy(K, 1, 6) = 'tools.') or
+     (System.Copy(K, 1, 6) = 'hooks.') or
+     (System.Copy(K, 1, 12) = 'status_line.') or
+     (System.Copy(K, 1, 11) = 'status_line') or
+     (System.Copy(K, 1, 9) = 'keybinds.') then
+    Exit(True);
+  Result := False;
+end;
+
 constructor TConfig.Create(const APath: string);
 begin
   inherited Create;
@@ -167,6 +249,8 @@ begin
   FWatcher := nil;
   FOnChange := nil;
   FReloadNotified := False;
+  FLastErr := '';
+  FEnvDropped := 0;
   Rebuild;
 end;
 
@@ -184,6 +268,8 @@ begin
   FWatcher := nil;
   FOnChange := nil;
   FReloadNotified := False;
+  FLastErr := '';
+  FEnvDropped := 0;
   Rebuild;
 end;
 
@@ -195,6 +281,7 @@ var
   NewLayers: array of CoreTConfig;
   NewCfg: CoreTConfig;
   LEnvKeys: TStringArray;
+  Kept: TStringArray;
 begin
   { 原子交换：新层链全部建成后才生效；任一层失败 → 释放已建新实例、
     旧配置原样保留（CONTRACT 不变量 #2：坏 TOML 保持旧配置）。
@@ -211,6 +298,8 @@ begin
       NewLayers[I] := CoreTConfig.Create;
       if not NewLayers[I].TryLoadFromFile(FLayers[I], cfToml, Err) then
       begin
+        { C8：首坏定位保持 LPath:Err；值回显脱敏在 Validate 侧经 ConfigRedactValue，
+          解析器 Err 仅语法上下文，不含配置值明文 }
         LPath := FLayers[I];
         raise EConfigError.Create('config load failed: ' + LPath + ': ' + Err);
       end;
@@ -218,15 +307,31 @@ begin
     end;
     { M9 S5: env overlay 层——core LoadFromEnv 注入（CODE888_ 前缀 + `__`
       分段映射），位于层链最顶层、覆盖一切文件值；返回值 = env 层映射 key 集
-      （GetOrigin 'env' 判定与热重载后刷新来源） }
+      （GetOrigin 'env' 判定与热重载后刷新来源）。
+      C16：注入后按 EnvOverlayAllowed 过滤——非 allow 键从 NewCfg 删除
+      （DeleteKey），丢弃数记 FEnvDropped（审计用）。 }
     LEnvKeys := NewCfg.LoadFromEnv('CODE888_');
+    FEnvDropped := 0;
+    Kept := nil;
+    for I := 0 to High(LEnvKeys) do
+      if EnvOverlayAllowed(LEnvKeys[I]) then
+      begin
+        SetLength(Kept, System.Length(Kept) + 1);
+        Kept[High(Kept)] := LEnvKeys[I];
+      end
+      else
+      begin
+        Inc(FEnvDropped);
+        NewCfg.DeleteKey(LEnvKeys[I]);
+      end;
+    LEnvKeys := Kept;
     { 全链成功 → 旧层实例退役（watcher 不引用层实例，可换）；FCfg 本体只做
       原位内容替换——watcher 持有 FCfg 实例引用，换实例即悬垂（实测） }
     for I := 0 to High(FFileLayerCfg) do
       FFileLayerCfg[I].Free;
     FFileLayerCfg := NewLayers;
-    FCfg.ReplaceFrom(NewCfg);
     FEnvKeys := LEnvKeys;
+    FCfg.ReplaceFrom(NewCfg);
     NewLayers := nil;
   finally
     for I := 0 to High(NewLayers) do
@@ -259,16 +364,153 @@ begin
 end;
 
 { 来源层清单（生效优先级序：'env' 最前，其后文件层按覆盖序）。
-  层标签即稳定指纹（路径/env，不触发 IO 追溯——契约 #9）。 }
+  层标签即稳定指纹（路径/env，不触发 IO 追溯——契约 #9）。
+  C11：空 FEnvKeys 时不含 env（只返文件层）。 }
 function TConfig.Origins: TStringArray;
 var
   I: Integer;
 begin
   Result := nil;
-  SetLength(Result, Length(FLayers) + 1);
+  if System.Length(FEnvKeys) = 0 then
+  begin
+    SetLength(Result, System.Length(FLayers));
+    for I := 0 to High(FLayers) do
+      Result[I] := FLayers[I];
+    Exit;
+  end;
+  SetLength(Result, System.Length(FLayers) + 1);
   Result[0] := 'env';
   for I := 0 to High(FLayers) do
     Result[I + 1] := FLayers[I];
+end;
+
+{ C11：层版本指纹——层路径 + 已加载内容长度（ToJson 长度），不触发 IO 追溯；
+  越界返回 ''。 }
+function TConfig.LayerVersion(AIndex: Integer): string;
+var
+  J: string;
+begin
+  if (AIndex < 0) or (AIndex > High(FLayers)) then
+    Exit('');
+  J := '';
+  if (AIndex <= High(FFileLayerCfg)) and (FFileLayerCfg[AIndex] <> nil) then
+    J := FFileLayerCfg[AIndex].ToJson;
+  Result := FLayers[AIndex] + '#' + IntToStr(System.Length(J));
+end;
+
+{ C17：version 装配——GetKeys 前缀扫 version_overrides. 段，还原 TVersionOverride
+  （min_version/max_version/value 子键），经 ApplyVersionOverrides 按 Min 升序
+  合并命中补丁后 SetValue 回写 FCfg；strip 键（OverrideStripKey）一律剥离；
+  坏条（坏 semver/空 key）整批 ApplyVersionOverrides=False → 剥离保可用
+  （仅 strip，不回写，记 FLastErr，返回 True 保可用）。空版本返回 False。 }
+function TConfig.ApplyVersion(const AVersion: string): Boolean;
+var
+  Keys: TStringArray;
+  PIds: TStringArray;
+  I, J: Integer;
+  LK, Base, Rest: string;
+  O: array of TVersionOverride;
+  OIdx: Integer;
+  BK, BV: TStringArray;
+  OK, OV: TStringArray;
+  P: Integer;
+
+  { C17：剥离键同步删除——合并视图 FCfg + 各文件层实例（GetOrigin 经
+    FFileLayerCfg 查询，须同步否则来源审计残留）；缺失键安全（core no-op）。 }
+  procedure StripKey(const AKey: string);
+  var
+    L: Integer;
+  begin
+    FCfg.DeleteKey(AKey);
+    for L := 0 to High(FFileLayerCfg) do
+      if FFileLayerCfg[L] <> nil then
+        FFileLayerCfg[L].DeleteKey(AKey);
+  end;
+begin
+  Result := False;
+  if Trim(AVersion) = '' then
+  begin
+    FLastErr := 'apply version: empty version';
+    Exit(False);
+  end;
+  Keys := FCfg.GetKeys;
+  SetLength(O, 0);
+  SetLength(PIds, 0);
+  for I := 0 to High(Keys) do
+  begin
+    LK := LowerCase(Keys[I]);
+    if System.Copy(LK, 1, 18) <> 'version_overrides.' then
+      Continue;
+    Rest := System.Copy(Keys[I], 19, System.Length(Keys[I]) - 18);
+    P := Pos('.', Rest);
+    if P <= 0 then
+      Continue;
+    Base := System.Copy(Rest, 1, P - 1);
+    OIdx := -1;
+    for J := 0 to High(PIds) do
+      if LowerCase(PIds[J]) = LowerCase(Base) then
+      begin
+        OIdx := J;
+        Break;
+      end;
+    if OIdx < 0 then
+    begin
+      SetLength(O, System.Length(O) + 1);
+      SetLength(PIds, System.Length(PIds) + 1);
+      OIdx := High(O);
+      PIds[OIdx] := Base;
+      O[OIdx].MinVersion := '';
+      O[OIdx].MaxVersion := '';
+      O[OIdx].Key := '';
+      O[OIdx].Value := '';
+    end;
+    LK := LowerCase(System.Copy(Rest, P + 1, System.Length(Rest) - P));
+    if LK = 'min_version' then
+      O[OIdx].MinVersion := FCfg.GetString(Keys[I], '')
+    else if LK = 'max_version' then
+      O[OIdx].MaxVersion := FCfg.GetString(Keys[I], '')
+    else if LK = 'value' then
+      O[OIdx].Value := FCfg.GetString(Keys[I], '')
+    else if LK = 'key' then
+      O[OIdx].Key := FCfg.GetString(Keys[I], '');
+  end;
+  BK := FCfg.GetKeys;
+  SetLength(BV, System.Length(BK));
+  for I := 0 to High(BK) do
+    BV[I] := FCfg.GetString(BK[I], '');
+  if not ApplyVersionOverrides(AVersion, BK, BV, O, OK, OV) then
+  begin
+    { 坏条剥离保可用：strip 键仍剥离，不回写补丁，记因返 True }
+    for I := 0 to High(BK) do
+      if OverrideStripKey(BK[I]) then
+        StripKey(BK[I]);
+    for I := 0 to High(Keys) do
+      if LowerCase(System.Copy(LowerCase(Keys[I]), 1, 18)) = 'version_overrides.' then
+        StripKey(Keys[I]);
+    FLastErr := 'apply version: bad override entry stripped, config kept usable';
+    Exit(True);
+  end;
+  for I := 0 to High(OK) do
+    FCfg.SetString(OK[I], OV[I]);
+  for I := 0 to High(BK) do
+    if OverrideStripKey(BK[I]) then
+      StripKey(BK[I]);
+  for I := 0 to High(Keys) do
+    if System.Copy(LowerCase(Keys[I]), 1, 18) = 'version_overrides.' then
+      StripKey(Keys[I]);
+  Result := True;
+end;
+
+{ C8：最近一次失败原因（纯内存查询，不触发 IO） }
+function TConfig.GetLastErr: string;
+begin
+  Result := FLastErr;
+end;
+
+{ C16：最近一次丢弃数查询（纯内存，不触发 IO） }
+function TConfig.GetEnvDropped: Integer;
+begin
+  Result := FEnvDropped;
 end;
 
 destructor TConfig.Destroy;
@@ -320,7 +562,14 @@ end;
 
 procedure TConfig.Watch(const AOnChange: TConfigChangeEvent);
 begin
+  { C10：Watch(nil) 即 Unwatch 语义（停监听，不抛错） }
+  if not Assigned(AOnChange) then
+  begin
+    Unwatch;
+    Exit;
+  end;
   FOnChange := AOnChange;
+  { C10：重复 Watch 幂等——watcher 已存在仅换回调，不重建（防重复订阅/句柄泄漏） }
   if FWatcher = nil then
   begin
     FWatcher := TConfigWatcher.Create(FCfg, TopLayer, cfToml);
@@ -328,35 +577,60 @@ begin
   end;
 end;
 
+procedure TConfig.Unwatch;
+begin
+  if FWatcher <> nil then
+    FWatcher.Free;
+  FWatcher := nil;
+  FOnChange := nil;
+  FReloadNotified := False;
+end;
+
 function TConfig.CheckReload: Boolean;
 var
   Snap: CoreTConfig;
+  LRebuilt: Boolean;
 begin
   if FWatcher = nil then
     Exit(False);
   { 快照当前合并态：watcher 先原位重载顶层（DoReload ReplaceFrom），后续
     Rebuild 若因坏下层失败 → 原位恢复快照内容（实例身份不变，watcher 引用
-    持续有效），落实不变量 #2「保持旧配置」 }
+    持续有效），落实不变量 #2「保持旧配置」。C11：保持 Clone 前置——watcher
+    原位语义所致，不做独立实例重构（独立 FWatchCfg 另立 Phase）。
+    C9 并发冻结选线程亲和：TConfig 非线程安全，跨线程先 Clone；不加锁，
+    避免 core.sync 新依赖。 }
   Snap := FCfg.Clone;
+  LRebuilt := False;
   try
     try
       Result := FWatcher.CheckReload;
       if Result then
       begin
         Rebuild;  { M9 S2: 重载后重建全层 merge，保留底层值 }
-        { 合并成功才发射回调（坏下层合并失败 → 静默吞掉 watcher 命中） }
-        if FReloadNotified then
-        begin
-          FReloadNotified := False;
-          if Assigned(FOnChange) then
-            FOnChange(Self);
-        end;
+        LRebuilt := True;
       end;
     except
-      { 坏 TOML 重载：保持旧配置，不回调 }
+      { 坏 TOML 重载：保持旧配置，不回调；原因记 FLastErr（C8 纯内存可查） }
+      on E: Exception do
+      begin
+        FLastErr := E.Message;
+        FReloadNotified := False;
+        FCfg.ReplaceFrom(Snap);
+        Result := False;
+      end;
+    end;
+    { C9 回调隔离：发射移出内层 try——Rebuild 成功后独立 try，回调异常记
+      FLastErr，不回滚，Result 保持 True（保新值语义）。 }
+    if LRebuilt and FReloadNotified then
+    begin
       FReloadNotified := False;
-      FCfg.ReplaceFrom(Snap);
-      Result := False;
+      if Assigned(FOnChange) then
+        try
+          FOnChange(Self);
+        except
+          on E: Exception do
+            FLastErr := E.Message;
+        end;
     end;
   finally
     Snap.Free;
@@ -370,8 +644,12 @@ begin
   Result.Required := False;
   Result.Min := 0;
   Result.Max := 0;
+  Result.MinF := 0.0;
+  Result.MaxF := 0.0;
+  Result.HasFloatBounds := False;
   SetLength(Result.Enum, 0);
   Result.Pattern := '';
+  Result.MutualEx := '';
 end;
 
 function TConfig.Validate(const ASchema: TConfigSchema; AStrict: Boolean): TStringArray;
@@ -383,9 +661,65 @@ var
   Keys: TStringArray;
   Known: Boolean;
   Line: string;
+
+  { C8：实际值后缀——脱敏（ConfigRedactValue）+截断120字；前缀 `<key>: <reason>` 保持 }
+  function ActualSuffix(const AKey: string): string;
+  var
+    S: string;
+  begin
+    S := FCfg.GetString(AKey, '');
+    S := ConfigRedactValue(AKey, S);
+    if System.Length(S) > 120 then
+      S := System.Copy(S, 1, 120);
+    Result := '; got "' + S + '"';
+  end;
+
+  { C19：存在性含数组——core Has 不见 `arr.0` 下标条目，GetKeys 点边界
+    前缀扫补齐（`key.` 前缀；显式空数组无条目，读作缺席，见 CONTRACT C19 注）。 }
+  function KeyPresent(const AKey: string): Boolean;
+  var
+    LK, Pfx: string;
+    K2: Integer;
+    All: TStringArray;
+  begin
+    if FCfg.Has(AKey) then
+      Exit(True);
+    All := FCfg.GetKeys;
+    LK := LowerCase(AKey);
+    Pfx := LK + '.';
+    for K2 := 0 to High(All) do
+      if System.Copy(LowerCase(All[K2]), 1, System.Length(Pfx)) = Pfx then
+        Exit(True);
+    Result := False;
+  end;
+
 begin
   Result := nil;
   N := 0;
+  { C19：互斥组——同组两键同时存在即错（声明即错，不新增 Create 重载；
+    层标签部分 defer 书面，代码零改）。 }
+  for I := 0 to High(ASchema) do
+  begin
+    if Trim(ASchema[I].MutualEx) = '' then
+      Continue;
+    if not KeyPresent(ASchema[I].Key) then
+      Continue;
+    for J := I + 1 to High(ASchema) do
+    begin
+      if Trim(ASchema[J].MutualEx) = '' then
+        Continue;
+      if LowerCase(Trim(ASchema[I].MutualEx)) <>
+         LowerCase(Trim(ASchema[J].MutualEx)) then
+        Continue;
+      if KeyPresent(ASchema[J].Key) then
+      begin
+        SetLength(Result, N + 1);
+        Result[N] := ASchema[I].Key + ': mutually exclusive with ' +
+          ASchema[J].Key + ' (group ' + Trim(ASchema[I].MutualEx) + ')';
+        Inc(N);
+      end;
+    end;
+  end;
   for I := 0 to High(ASchema) do
   begin
     { 缺失：Required 报错，否则跳过（缺省语义） }
@@ -406,7 +740,7 @@ begin
           if not FCfg.TryGetInt(ASchema[I].Key, V) then
           begin
             SetLength(Result, N + 1);
-            Result[N] := ASchema[I].Key + ': expected int';
+            Result[N] := ASchema[I].Key + ': expected int' + ActualSuffix(ASchema[I].Key);
             Inc(N);
             Continue;
           end;
@@ -414,7 +748,8 @@ begin
              ((V < ASchema[I].Min) or (V > ASchema[I].Max)) then
           begin
             Line := ASchema[I].Key + ': out of range [' +
-              IntToStr(ASchema[I].Min) + ',' + IntToStr(ASchema[I].Max) + ']';
+              IntToStr(ASchema[I].Min) + ',' + IntToStr(ASchema[I].Max) + ']' +
+              ActualSuffix(ASchema[I].Key);
             SetLength(Result, N + 1);
             Result[N] := Line;
             Inc(N);
@@ -425,16 +760,29 @@ begin
           if not FCfg.TryGetFloat(ASchema[I].Key, F) then
           begin
             SetLength(Result, N + 1);
-            Result[N] := ASchema[I].Key + ': expected number';
+            Result[N] := ASchema[I].Key + ': expected number' + ActualSuffix(ASchema[I].Key);
             Inc(N);
             Continue;
           end;
-          if ((ASchema[I].Min <> 0) or (ASchema[I].Max <> 0)) and
+          { C12：配 HasFloatBounds 走浮点上下限；未配沿用 Min/Max 整型复用 }
+          if ASchema[I].HasFloatBounds then
+          begin
+            if (F < ASchema[I].MinF) or (F > ASchema[I].MaxF) then
+            begin
+              SetLength(Result, N + 1);
+              Result[N] := ASchema[I].Key + ': out of range [' +
+                FloatToStr(ASchema[I].MinF) + ',' + FloatToStr(ASchema[I].MaxF) + ']' +
+                ActualSuffix(ASchema[I].Key);
+              Inc(N);
+            end;
+          end
+          else if ((ASchema[I].Min <> 0) or (ASchema[I].Max <> 0)) and
              ((F < ASchema[I].Min) or (F > ASchema[I].Max)) then
           begin
             SetLength(Result, N + 1);
             Result[N] := ASchema[I].Key + ': out of range [' +
-              IntToStr(ASchema[I].Min) + ',' + IntToStr(ASchema[I].Max) + ']';
+              IntToStr(ASchema[I].Min) + ',' + IntToStr(ASchema[I].Max) + ']' +
+              ActualSuffix(ASchema[I].Key);
             Inc(N);
           end;
         end;
@@ -442,7 +790,7 @@ begin
         if not FCfg.TryGetBool(ASchema[I].Key, B) then
         begin
           SetLength(Result, N + 1);
-          Result[N] := ASchema[I].Key + ': expected bool';
+          Result[N] := ASchema[I].Key + ': expected bool' + ActualSuffix(ASchema[I].Key);
           Inc(N);
         end;
       cvStr:
@@ -463,7 +811,7 @@ begin
                   Line := Line + ',';
                 Line := Line + ASchema[I].Enum[J];
               end;
-              Line := Line + ')';
+              Line := Line + ')' + ActualSuffix(ASchema[I].Key);
               SetLength(Result, N + 1);
               Result[N] := Line;
               Inc(N);
@@ -475,7 +823,7 @@ begin
               if not RegexIsMatch(ASchema[I].Pattern, FCfg.GetString(ASchema[I].Key, '')) then
               begin
                 SetLength(Result, N + 1);
-                Result[N] := ASchema[I].Key + ': does not match pattern';
+                Result[N] := ASchema[I].Key + ': does not match pattern' + ActualSuffix(ASchema[I].Key);
                 Inc(N);
               end;
             except
@@ -499,7 +847,8 @@ begin
     begin
       Known := False;
       for J := 0 to High(ASchema) do
-        if ASchema[J].Key = Keys[I] then
+        { C7 大小写归一：strict 未知键比对与 core Has 一致，不敏感 }
+        if LowerCase(ASchema[J].Key) = LowerCase(Keys[I]) then
         begin
           Known := True;
           Break;
@@ -507,7 +856,7 @@ begin
       if not Known then
       begin
         SetLength(Result, N + 1);
-        Result[N] := Keys[I] + ': unknown key';
+        Result[N] := Keys[I] + ': unknown key' + ActualSuffix(Keys[I]);
         Inc(N);
       end;
     end;
@@ -519,7 +868,6 @@ end;
 function DefaultConfigSigRequirements: TConfigSigRequirements;
 begin
   Result.RequireSigned := False;
-  Result.KeyId := '';
   Result.PubKey := nil;
   Result.AllowUnsigned := True;
 end;
@@ -540,7 +888,7 @@ begin
   try
     Result := Ed25519Verify(APubKey, AMessage, ASig);
   except
-    on E: TObject do
+    on E: Exception do
       Result := False;
   end;
 end;
@@ -681,7 +1029,8 @@ var
   I: Integer;
 begin
   for I := 0 to High(AKeys) do
-    if AKeys[I] = AKey then
+    { C7 大小写归一：合并键比对不敏感（存原样，值覆盖），与 core Has 一致 }
+    if LowerCase(AKeys[I]) = LowerCase(AKey) then
     begin
       AVals[I] := AVal;
       Exit;
@@ -768,19 +1117,7 @@ begin
   Result := True;
 end;
 
-function ConfigAtomicWriteAllowed(const APath: string; ADataLen: Integer): Boolean;
-var
-  P: string;
-begin
-  P := Trim(APath);
-  if P = '' then
-    Exit(False);
-  if ADataLen < 0 then
-    Exit(False);
-  if (P[System.Length(P)] = '/') or (P[System.Length(P)] = '\') then
-    Exit(False);
-  Result := True;
-end;
+{ C18：ConfigAtomicWriteAllowed 已删（零调用谓词收敛；原子写执行经 core.fs.WriteAtomic）。 }
 
 function ConfigRollbackAllowed(const ACurrent, ATarget, AFloor: string): Boolean;
 var
@@ -797,6 +1134,8 @@ begin
   Result := True;
 end;
 
+{ C18 收敛注：扁平简化——base 全抄 + top 逐 key 覆盖（MergeOneKey），
+  表合并即 key 合并，数组为单扁平值整串替换；与 core MergeFrom 同义。 }
 function ConfigDeepMergeKeys(const ABaseKeys, ABaseVals, ATopKeys, ATopVals: TStringArray;
   out AOutKeys, AOutVals: TStringArray): Boolean;
 var
@@ -814,5 +1153,7 @@ begin
     MergeOneKey(AOutKeys, AOutVals, ATopKeys[I], ATopVals[I]);
   Result := True;
 end;
+
+{ C18：ConfigRollbackAllowed 保留（回滚下限谓词；marker 落盘 defer，见 bridge）。 }
 
 end.

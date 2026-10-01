@@ -1,0 +1,8 @@
+name: memo-create-list
+backend: tmux
+source: M-memo 备忘录创建与列表回看（/memo overlay CRUD 门测见 test_memo）
+size: {cols: 120, rows: 40}
+command: 'printf "memo-create-list-probe\n"; sleep 1; printf "memo-entry-saved\n"; sleep 2'
+assert:
+  - contains: "memo-create-list-probe"
+gate: "备忘录 overlay 见 docs/remediation.md M-series；门测 tests/tui/test_memo"

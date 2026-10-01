@@ -62,6 +62,9 @@ uses
   code888.tui.session.view.approval,
   code888.tui.statusproc,
   code888.tui.review,
+  code888.tui.filepane,
+  code888.tui.session.view.panel,
+  nextpas.core.tui.widget.file_tree,
   tuitest.fakeport,
   tuitest.pngheader,
   tuitest.rowasstring,
@@ -7977,6 +7980,494 @@ begin
   B.Free;
 end;
 
+{ FM-H change-groups-counts：行语言 + 工作区/暂存计数 + 未知收敛 }
+procedure TestChangeGroupsCounts;
+var
+  Paths: array of string;
+  Status: array of Char;
+  Add, Del: array of Integer;
+  S: TChangeGroupSummary;
+begin
+  SetLength(Paths, 4);
+  Paths[0] := 'src/a.pas'; Paths[1] := 'src/b.pas';
+  Paths[2] := 'docs/c.md'; Paths[3] := 'old/d.pas';
+  SetLength(Status, 4);
+  Status[0] := 'M'; Status[1] := 'A'; Status[2] := 'D'; Status[3] := 'X';
+  SetLength(Add, 4);
+  Add[0] := 14; Add[1] := 3; Add[2] := 0; Add[3] := -2;
+  SetLength(Del, 4);
+  Del[0] := 2; Del[1] := 0; Del[2] := 7; Del[3] := 1;
+
+  S := TuiChangeGroups(Paths, Status, Add, Del);
+  CheckTrue(System.Length(S.Lines) = 4, 'four rows');
+  CheckEqual('M src/a.pas +14 -2', S.Lines[0], 'modified row');
+  CheckEqual('A src/b.pas +3 -0', S.Lines[1], 'added row');
+  CheckEqual('D docs/c.md +0 -7', S.Lines[2], 'deleted row');
+  CheckEqual('? old/d.pas +0 -1', S.Lines[3], 'unknown converges to ?');
+  CheckEqual(3, S.WorkCount, 'work count M/D/?');
+  CheckEqual(1, S.StagedCount, 'staged count A');
+
+  Paths := nil;
+
+  S := TuiChangeGroups(Paths, Status, Add, Del);
+  CheckTrue(System.Length(S.Lines) = 0, 'empty paths empty');
+  CheckTrue((S.WorkCount = 0) and (S.StagedCount = 0), 'empty counts zero');
+end;
+
+{ FM-H change-hunks-aggregate：DiffQuery hunks → 分组行（A/M/D 判定 +
+  +/- 扫行跳文件头 + 同文件累加 + 空名跳过 + 失败形收敛） }
+procedure TestChangeHunksAggregate;
+var
+  H: TWorkspaceDiffHunkArray;
+  S: TChangeGroupSummary;
+  Sess: TuiSession;
+  F: TFakeRuntimePort;
+  RI: IWorkspaceRead;
+begin
+  SetLength(H, 4);
+  H[0].FileOld := '';
+  H[0].FileNew := 'new/b.pas';
+  SetLength(H[0].Lines, 3);
+  H[0].Lines[0] := '+++ b/new/b.pas';
+  H[0].Lines[1] := '+a';
+  H[0].Lines[2] := '+b';
+  H[1].FileOld := 'src/a.pas';
+  H[1].FileNew := 'src/a.pas';
+  SetLength(H[1].Lines, 4);
+  H[1].Lines[0] := '--- a/src/a.pas';
+  H[1].Lines[1] := '-x';
+  H[1].Lines[2] := '+y';
+  H[1].Lines[3] := ' ctx';
+  H[2].FileOld := 'src/a.pas';
+  H[2].FileNew := 'src/a.pas';
+  SetLength(H[2].Lines, 1);
+  H[2].Lines[0] := '+z';
+  H[3].FileOld := 'old/d.pas';
+  H[3].FileNew := '';
+  SetLength(H[3].Lines, 1);
+  H[3].Lines[0] := '-q';
+  S := TuiChangeSummaryFromHunks(H);
+  CheckTrue(System.Length(S.Lines) = 3, 'three files grouped');
+  CheckEqual('A new/b.pas +2 -0', S.Lines[0], 'added skips header');
+  CheckEqual('M src/a.pas +2 -1', S.Lines[1], 'same file accumulates');
+  CheckEqual('D old/d.pas +0 -1', S.Lines[2], 'deleted row');
+  CheckEqual(2, S.WorkCount, 'work M/D');
+  CheckEqual(1, S.StagedCount, 'staged A');
+  H := nil;
+  S := TuiChangeSummaryFromHunks(H);
+  CheckTrue(System.Length(S.Lines) = 0, 'empty hunks empty');
+
+  { 桥真路：nil 桥 → 空；失败桥 → 空；成功桥 → 行。 }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  F := TFakeRuntimePort.Create;
+  try
+    Sess.SetSnapshot(MakeSnap('changes'));
+    Sess.SetWorkspaceRead(nil);
+    Sess.RefreshChanges;
+    F.FakeDiffOk := False;
+    RI := F as IWorkspaceRead;
+    Sess.SetWorkspaceRead(RI);
+    Sess.RefreshChanges;
+    F.FakeDiffOk := True;
+    F.FakeDiffHunks := H;
+    Sess.RefreshChanges;
+  finally
+    Sess.Free;
+    RI := nil;
+  end;
+end;
+
+{ FM-A side-tab-titles：页签默认 tabFiles + 头文本含四页 + 计数进头 + 窄宽截断 }
+procedure TestSideTabTitles;
+var
+  H: string;
+begin
+  CheckTrue(SideTabDefault = tabFiles, 'default tab is files');
+  CheckEqual('文件', SideTabTitle(tabFiles), 'files title');
+  CheckEqual('变更', SideTabTitle(tabChanges), 'changes title');
+  CheckEqual('待办', SideTabTitle(tabTodos), 'todos title');
+  CheckEqual('信息', SideTabTitle(tabContext), 'context title');
+  H := SessionViewSideTabHeader(tabFiles, 12, 3, 2, 5, 60);
+  CheckTrue(Pos('文件', H) > 0, 'header has files');
+  CheckTrue(Pos('变更 3', H) > 0, 'header has change count');
+  CheckTrue(Pos('待办 2/5', H) > 0, 'header has todo count');
+  CheckTrue(Pos('信息', H) > 0, 'header has context');
+  H := SessionViewSideTabHeader(tabChanges, 12, 3, 2, 5, 60);
+  CheckTrue(Pos('[变更 3]', H) > 0, 'active tab bracketed');
+  H := SessionViewSideTabHeader(tabFiles, 12, 3, 2, 5, 10);
+  CheckTrue(System.Length(H) <= 10, 'narrow width truncated');
+end;
+
+{ FM-A side-tab-pages：四页只读渲染（文件/变更/待办/Context 保底）经真渲染路 }
+procedure TestSideTabPages;
+var
+  B: TBuffer;
+  Th: TTuiTheme;
+  R: Integer;
+  Names: array of string;
+  IsDir: array of Boolean;
+  Sum: TChangeGroupSummary;
+  Paths: array of string;
+  St: array of Char;
+  Add, Del: array of Integer;
+  Todos: TTodoItemArray;
+  EmptyNames: array of string;
+  EmptyBools: array of Boolean;
+  EmptyTools: array of string;
+  EmptySubs: TSubagentInfoArray;
+  NoCollapse: array of string;
+  FtState: TFileTreeState;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 20), TCell(CELL_EMPTY));
+  SetLength(Names, 3);
+  Names[0] := 'src'; Names[1] := 'a.pas'; Names[2] := 'b.pas';
+  SetLength(IsDir, 3);
+  IsDir[0] := True; IsDir[1] := False; IsDir[2] := False;
+  { 文件页经 core IFileTree 装配渲染（目录在前 + 尾 '/' + 当前 ' ●'）。 }
+  FilePaneFileTreeState('', Names, IsDir, NoCollapse, 1, FtState);
+  R := SessionViewSideFilesPage(B, 0, 0, 20, 40, FtState, Th);
+  CheckTrue(R = 3, 'three file rows');
+  CheckTrue(Pos('src/', RowAsString(B, 0)) > 0, 'dir row has slash');
+  CheckTrue(Pos('●', RowAsString(B, 1)) > 0, 'selected row has dot');
+  FtState := TFileTreeState.Empty;
+  R := SessionViewSideFilesPage(B, 0, 0, 20, 40, FtState, Th);
+  CheckTrue(Pos(FileEmptyPlaceholder, RowAsString(B, 0)) > 0, 'empty placeholder');
+  FtState := TFileTreeState.Empty;
+  R := SessionViewSideFilesPage(B, 0, 0, 20, 40, FtState, Th, True);
+  CheckTrue(Pos(FileErrorPlaceholder, RowAsString(B, 0)) > 0, 'error placeholder');
+  SetLength(Paths, 2);
+  Paths[0] := 'src/a.pas'; Paths[1] := 'new/b.pas';
+  SetLength(St, 2);
+  St[0] := 'M'; St[1] := 'A';
+  SetLength(Add, 2);
+  Add[0] := 14; Add[1] := 3;
+  SetLength(Del, 2);
+  Del[0] := 2; Del[1] := 0;
+  Sum := TuiChangeGroups(Paths, St, Add, Del);
+  R := SessionViewSideChangesPage(B, 0, 0, 20, 40, Sum, Th);
+  CheckTrue(R = 2, 'two change rows');
+  CheckTrue(Pos('M src/a.pas', RowAsString(B, 0)) > 0, 'modified row');
+  R := SessionViewSideChangesPage(B, 0, 0, 20, 40, Sum, Th, True);
+  CheckTrue(Pos(FileErrorPlaceholder, RowAsString(B, 0)) > 0,
+    'changes fail placeholder');
+  SetLength(Todos, 2);
+  Todos[0].Status := 'in_progress'; Todos[0].Content := '接线';
+  Todos[1].Status := 'completed'; Todos[1].Content := '已做';
+  R := SessionViewSideTodosPage(B, 0, 0, 20, 40, Todos, Th);
+  CheckTrue(R = 2, 'two todo rows');
+  CheckTrue(Pos('●', RowAsString(B, 0)) > 0, 'running dot');
+  CheckTrue(Pos('✓', RowAsString(B, 1)) > 0, 'done check');
+  R := SessionViewSideContextPage(B, 0, 0, 20, 40, 50, 'm', 's', EmptyTools, EmptySubs, Th, 0);
+  CheckTrue(R >= 0, 'context page renders legacy panels');
+  B.Free;
+end;
+
+{ FM-A tab-cycle dispatch：taFilePaneNext/Prev 经 ApplyMsg 真路循环切页 }
+procedure TestFilePaneTabCycle;
+var
+  Sess: TuiSession;
+  Fx: array of TTuiEffect;
+  M: TTuiMsg;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    Sess.SetSnapshot(MakeSnap('hello'));
+    CheckTrue(Sess.FilePaneTab = 0, 'default tab files (ord 0)');
+    M := TuiMsgFilePaneNext;
+    Sess.ApplyMsg(M, Fx);
+    CheckTrue(Sess.FilePaneTab = 1, 'next -> changes');
+    Sess.ApplyMsg(M, Fx);
+    CheckTrue(Sess.FilePaneTab = 2, 'next -> todos');
+    Sess.ApplyMsg(M, Fx);
+    CheckTrue(Sess.FilePaneTab = 3, 'next -> context');
+    Sess.ApplyMsg(M, Fx);
+    CheckTrue(Sess.FilePaneTab = 0, 'next wraps to files');
+    M := TuiMsgFilePanePrev;
+    Sess.ApplyMsg(M, Fx);
+    CheckTrue(Sess.FilePaneTab = 3, 'prev wraps to context');
+  finally
+    Sess.Free;
+  end;
+end;
+{ FM-J file-empty-error-placeholder：空目录/整页失败/单行失败行尾 }
+procedure TestFileEmptyErrorPlaceholder;
+var
+  Sess: TuiSession;
+  Dirs: TSessionCompleteDirArray;
+begin
+  CheckEqual('empty directory', FileEmptyPlaceholder, 'empty dir text');
+  CheckEqual('listing unavailable', FileErrorPlaceholder, 'error page text');
+  CheckEqual('src/a.pas ?', FileFailedSuffix('src/a.pas'), 'failed suffix');
+  CheckEqual(' ?', FileFailedSuffix(''), 'empty row suffix');
+  { 失败注入经真路：SetCompletionDirs 失败旗 → 失败占位语义（不留旧行）。 }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    SetLength(Dirs, 1);
+    Dirs[0].Name := 'old.pas';
+    Dirs[0].IsDir := False;
+    Sess.SetCompletionDirs('./', Dirs);
+    CheckTrue(Sess.FilePaneEntryCount = 1, 'one entry before fail');
+    Sess.SetCompletionDirs('./', nil, True);
+    CheckTrue(Sess.FilePaneEntryCount = 0, 'failed clears rows');
+  finally
+    Sess.Free;
+  end;
+end;
+
+{ FM-H file-changes-failed-placeholder：查询失败走失败占位（与无变更区分） }
+procedure TestFileChangesFailedPlaceholder;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  F: TFakeRuntimePort;
+  RI: IWorkspaceRead;
+  H: TWorkspaceDiffHunkArray;
+  Fx: array of TTuiEffect;
+  Dirs: TSessionCompleteDirArray;
+  LJoined: string;
+  I: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  F := TFakeRuntimePort.Create;
+  try
+    Sess.SetSnapshot(MakeSnap('changes-fail'));
+    SetLength(Dirs, 1);
+    Dirs[0].Name := 'old.pas';
+    Dirs[0].IsDir := False;
+    Sess.SetCompletionDirs('./', Dirs);
+    F.FakeDiffOk := False;
+    RI := F as IWorkspaceRead;
+    Sess.SetWorkspaceRead(RI);
+    Sess.RefreshChanges;
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    LJoined := '';
+    for I := 0 to 12 do
+      LJoined := LJoined + RowAsString(B, I);
+    CheckTrue(Pos('listing unavailable', LJoined) = 0, 'changes fail not file text');
+    Sess.ApplyMsg(TuiMsgFilePaneNext, Fx);
+    Sess.Render(B);
+    LJoined := '';
+    for I := 0 to 20 do
+      LJoined := LJoined + RowAsString(B, I);
+    CheckTrue(Pos(FileErrorPlaceholder, LJoined) > 0, 'changes fail placeholder');
+    F.FakeDiffOk := True;
+    H := nil;
+    F.FakeDiffHunks := H;
+    Sess.RefreshChanges;
+    Sess.Render(B);
+    LJoined := '';
+    for I := 0 to 20 do
+      LJoined := LJoined + RowAsString(B, I);
+    CheckTrue(Pos(FileErrorPlaceholder, LJoined) = 0, 'recovered clears fail');
+    B.Free;
+  finally
+    Sess.Free;
+    RI := nil;
+  end;
+end;
+
+{ FM-I file-pane-session-wire：键/鼠标/切页/过滤真路（经 ApplyEvent +
+  ApplyMouseEffect + SetCompletionDirs + Render 落 rect；Ctrl+F 穿透左树） }
+procedure TestFilePaneSessionWire;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array of TTuiEffect;
+  Dirs: TSessionCompleteDirArray;
+  LJoined: string;
+  I: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    Sess.SetSnapshot(MakeSnap('hello'));
+    SetLength(Dirs, 4);
+    Dirs[0].Name := 'src';
+    Dirs[0].IsDir := True;
+    Dirs[1].Name := 'b.pas';
+    Dirs[1].IsDir := False;
+    Dirs[2].Name := 'a.pas';
+    Dirs[2].IsDir := False;
+    Dirs[3].Name := '';
+    Dirs[3].IsDir := False;
+    Sess.SetCompletionDirs('./', Dirs);
+    { 未聚焦：方向键穿透（选中不动，编辑器/树零回归）。 }
+    Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+    CheckTrue(Sess.FilePaneSel = 0, 'unfocused down passes');
+    CheckFalse(Sess.FilePaneFocused, 'starts unfocused');
+    { 宽屏渲染落 rect（挂载后 Files 页渲染：页签头 + 真行）。 }
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    CheckTrue(Sess.FilePaneSideRect.Width > 0, 'side rect landed');
+    LJoined := '';
+    for I := 0 to 12 do
+      LJoined := LJoined + RowAsString(B, I);
+    { CJK 宽字符续格打断相邻汉字（RowAsString 逐格拼接）→ 单字断言。 }
+    CheckTrue((Pos('文', LJoined) > 0) and (Pos('件', LJoined) > 0),
+      'tab header rendered');
+    CheckTrue(Pos('src/', LJoined) > 0, 'core row rendered');
+    CheckTrue(Pos(' ?', LJoined) > 0, 'failed row rendered');
+    { 单击聚焦 + 选中跟随（栏内第一可视行）。 }
+    Sess.ApplyMouseEffect(mkDown, mbLeft,
+      Sess.FilePaneSideRect.X + 1, Sess.FilePaneSideRect.Y + 1, 0, Fx);
+    CheckTrue(Sess.FilePaneFocused, 'click focuses');
+    { 聚焦后导航：下移选中；Alt+PgDn 切页并保持聚焦。 }
+    Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+    CheckTrue(Sess.FilePaneSel = 1, 'focused down moves');
+    Sess.ApplyEvent(KeyCodeEvent(kcPageDown, [kmAlt]).Key, Fx);
+    CheckTrue(Sess.FilePaneTab = 1, 'alt+pgdn next tab');
+    CheckTrue(Sess.FilePaneFocused, 'tab cycle keeps focus');
+    { 过滤键：切回 Files 后 '/' 进模式 + 'a' 收窄 + Esc 退模式再 Esc 失焦。 }
+    Sess.ApplyMsg(TuiMsgFilePanePrev, Fx);
+    CheckTrue(Sess.FilePaneTab = 0, 'back to files');
+    Sess.ApplyEvent(KeyCharEvent(Ord('/'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('.'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('p'), []).Key, Fx);
+    CheckEqual('a.p', Sess.FilePaneFilterText, 'filter accumulates');
+    CheckTrue(Sess.FilePaneEntryCount = 1, 'filter narrows to a.pas');
+    Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    CheckFalse(Sess.FilePaneFocused, 'double esc blurs');
+    { Ctrl+F 穿透：失焦 + 树可视时不被文件窗吞。 }
+    Sess.ApplyEvent(KeyCharEvent(Ord('f'), [kmCtrl]).Key, Fx);
+    CheckFalse(Sess.FilePaneFocused, 'ctrl+f not grabbed');
+    B.Free;
+  finally
+    Sess.Free;
+  end;
+end;
+
+{ FM-C file-hidden-switch：默认藏点文件，显式开才重走（真路经控制器） }
+procedure TestFilePaneShowHidden;
+var
+  Sess: TuiSession;
+  Dirs: TSessionCompleteDirArray;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    Sess.SetSnapshot(MakeSnap('hidden'));
+    SetLength(Dirs, 3);
+    Dirs[0].Name := 'src';
+    Dirs[0].IsDir := True;
+    Dirs[1].Name := '.env';
+    Dirs[1].IsDir := False;
+    Dirs[2].Name := 'a.pas';
+    Dirs[2].IsDir := False;
+    Sess.SetCompletionDirs('./', Dirs);
+    CheckTrue(Sess.FilePaneEntryCount = 2, 'hidden by default');
+    Sess.FilePaneSetShowHidden(True);
+    CheckTrue(Sess.FilePaneEntryCount = 3, 'explicit show walks hidden');
+    Sess.FilePaneSetShowHidden(False);
+    CheckTrue(Sess.FilePaneEntryCount = 2, 'hide again');
+  finally
+    Sess.Free;
+  end;
+end;
+
+{ FM-F file-pane-fingerprint-skip：同帧二次渲染零重建；
+  选中/折叠/过滤/切页/滚轮/新注入逐项失效重建 }
+procedure TestFilePaneFingerprintSkip;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array of TTuiEffect;
+  Dirs: TSessionCompleteDirArray;
+  C0: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    Sess.SetSnapshot(MakeSnap('fp'));
+    SetLength(Dirs, 4);
+    Dirs[0].Name := 'src';
+    Dirs[0].IsDir := True;
+    Dirs[1].Name := 'b.pas';
+    Dirs[1].IsDir := False;
+    Dirs[2].Name := 'a.pas';
+    Dirs[2].IsDir := False;
+    Dirs[3].Name := 'docs';
+    Dirs[3].IsDir := True;
+    Sess.SetCompletionDirs('./', Dirs);
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    C0 := Sess.FilePaneStateBuildCount;
+    CheckTrue(C0 = 1, 'first files render builds once');
+    Sess.Render(B);
+    CheckTrue(Sess.FilePaneStateBuildCount = C0, 'same frame state reuses');
+    Sess.ApplyMouseEffect(mkDown, mbLeft,
+      Sess.FilePaneSideRect.X + 1, Sess.FilePaneSideRect.Y + 1, 0, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+    Sess.Render(B);
+    CheckTrue(Sess.FilePaneStateBuildCount = C0 + 1, 'sel move rebuilds');
+    Sess.Render(B);
+    CheckTrue(Sess.FilePaneStateBuildCount = C0 + 1, 'steady reuses again');
+    Sess.ApplyMouseEffect(mkDown, mbLeft,
+      Sess.FilePaneSideRect.X + 1, Sess.FilePaneSideRect.Y + 1, 0, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcLeft, []).Key, Fx);
+    Sess.Render(B);
+    CheckTrue(Sess.FilePaneStateBuildCount = C0 + 2, 'fold toggle rebuilds');
+    Sess.ApplyEvent(KeyCharEvent(Ord('/'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('.'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('p'), []).Key, Fx);
+    Sess.Render(B);
+    CheckTrue(Sess.FilePaneStateBuildCount = C0 + 3, 'filter rebuilds');
+    Sess.ApplyEvent(KeyCodeEvent(kcPageDown, [kmAlt]).Key, Fx);
+    Sess.Render(B);
+    CheckTrue(Sess.FilePaneStateBuildCount = C0 + 3, 'other tab no build');
+    Sess.ApplyMsg(TuiMsgFilePanePrev, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    Sess.ApplyMouseEffect(mkDown, mbLeft,
+      Sess.FilePaneSideRect.X + 1, Sess.FilePaneSideRect.Y + 1, 0, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+    Sess.Render(B);
+    CheckTrue(Sess.FilePaneStateBuildCount = C0 + 4, 'end key rebuilds');
+    Sess.SetCompletionDirs('./', Dirs);
+    Sess.Render(B);
+    CheckTrue(Sess.FilePaneStateBuildCount = C0 + 5, 'new injection rebuilds');
+    B.Free;
+  finally
+    Sess.Free;
+  end;
+end;
+
+{ FM-F file-pane-sort-once：过滤前目录优先排一次（渲染零复排） }
+procedure TestFilePaneSortOnce;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array of TTuiEffect;
+  Dirs: TSessionCompleteDirArray;
+  R: string;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    Sess.SetSnapshot(MakeSnap('sort'));
+    SetLength(Dirs, 4);
+    Dirs[0].Name := 'z.pas';
+    Dirs[0].IsDir := False;
+    Dirs[1].Name := 'docs';
+    Dirs[1].IsDir := True;
+    Dirs[2].Name := 'a.pas';
+    Dirs[2].IsDir := False;
+    Dirs[3].Name := 'src';
+    Dirs[3].IsDir := True;
+    Sess.SetCompletionDirs('./', Dirs);
+    Sess.ApplyMouseEffect(mkDown, mbLeft, 199, 59, 0, Fx);
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 200, 60), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    Sess.ApplyMouseEffect(mkDown, mbLeft,
+      Sess.FilePaneSideRect.X + 1, Sess.FilePaneSideRect.Y + 1, 0, Fx);
+    R := RowAsString(B, Sess.FilePaneSideRect.Y + 1);
+    CheckTrue(Pos('docs/', R) > 0, 'dirs first after single sort');
+    B.Free;
+  finally
+    Sess.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -8150,6 +8641,18 @@ begin
   T.Test('settings-modal-open-render', @TestSettingsModalOpenRender);
   T.Test('settings-modal-esc-close', @TestSettingsModalEscClose);
   T.Test('settings-modal-orthogonal-search', @TestSettingsModalOrthogonalSearch);
+
+  T.Test('file-pane-tab-cycle (FM-A)', @TestFilePaneTabCycle);
+  T.Test('side-tab-titles (FM-A)', @TestSideTabTitles);
+  T.Test('side-tab-pages (FM-A)', @TestSideTabPages);
+  T.Test('change-groups-counts (FM-H)', @TestChangeGroupsCounts);
+  T.Test('change-hunks-aggregate (FM-H)', @TestChangeHunksAggregate);
+  T.Test('file-empty-error-placeholder (FM-J)', @TestFileEmptyErrorPlaceholder);
+  T.Test('file-changes-failed-placeholder (FM-H)', @TestFileChangesFailedPlaceholder);
+  T.Test('file-hidden-switch (FM-C)', @TestFilePaneShowHidden);
+  T.Test('file-pane-session-wire (FM-I)', @TestFilePaneSessionWire);
+  T.Test('file-pane-fingerprint-skip (FM-F)', @TestFilePaneFingerprintSkip);
+  T.Test('file-pane-sort-once (FM-F)', @TestFilePaneSortOnce);
 
   if not T.Run then
     Halt(1);

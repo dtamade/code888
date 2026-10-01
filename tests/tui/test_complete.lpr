@@ -5,12 +5,18 @@ program test_complete;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.base,
   nextpas.core.test,
   nextpas.core.text.conv,
   nextpas.core.time,
+  code888.tui.app,
   code888.tui.complete,
+  code888.tui.filepane,
+  code888.tui.session.completion,
   code888.tui.session.picker,
-  code888.tui.slash;
+  code888.tui.slash,
+  code888.tui.theme,
+  code888.version;
 
 var
   T: TTestSuite;
@@ -434,6 +440,258 @@ begin
     'debounce 49ms still deferred');
 end;
 
+{ FM-C file-sort-group-hidden：目录恒前 + 组内 CompareText 序 +
+  顶层分组首现编号 + 隐藏开关 }
+procedure TestFileSortGroupHidden;
+var
+  Names: array of string;
+  IsDir: array of Boolean;
+  Idx, Grp, Vis: TFileIndexArray;
+begin
+  SetLength(Names, 6);
+  Names[0] := 'README.md';   Names[1] := 'src';    Names[2] := 'docs';
+  Names[3] := 'apple.txt';   Names[4] := 'Zebra.md'; Names[5] := '.hidden';
+  SetLength(IsDir, 6);
+  IsDir[0] := False; IsDir[1] := True;  IsDir[2] := True;
+  IsDir[3] := False; IsDir[4] := False; IsDir[5] := False;
+
+  Idx := TuiFileSortDirsFirst(Names, IsDir);
+  CheckTrue(System.Length(Idx) = 6, 'sort keeps all');
+  CheckTrue((Idx[0] = 2) and (Idx[1] = 1), 'dirs first CompareText order');
+  { 文件组 CompareText 序（不分大小写；'.' $2E 先于字母，故 .hidden 首） }
+  CheckTrue((Idx[2] = 5) and (Idx[3] = 3) and (Idx[4] = 0) and (Idx[5] = 4),
+    'files follow CompareText order');
+
+  SetLength(Names, 5);
+  Names[0] := 'src/main.pas'; Names[1] := 'src/util.pas';
+  Names[2] := 'docs/guide.md'; Names[3] := 'readme.md';
+  Names[4] := 'src/nested/deep.pas';
+  Grp := TuiFileGroupTop(Names);
+  CheckTrue(System.Length(Grp) = 5, 'groups same length');
+  CheckTrue((Grp[0] = 0) and (Grp[1] = 0) and (Grp[4] = 0), 'same top dir same group');
+  CheckTrue(Grp[2] = 1, 'second top dir second group');
+  CheckTrue(Grp[3] <> Grp[0], 'bare name own group');
+
+  SetLength(Names, 4);
+  Names[0] := 'readme.md'; Names[1] := '.hidden';
+  Names[2] := 'src/.secret'; Names[3] := 'src/main.pas';
+  Vis := TuiFileHiddenVisible(Names, False);
+  CheckTrue(System.Length(Vis) = 2, 'hidden filtered by default');
+  CheckTrue((Vis[0] = 0) and (Vis[1] = 3), 'visible mapping');
+  Vis := TuiFileHiddenVisible(Names, True);
+  CheckTrue(System.Length(Vis) = 4, 'show-hidden keeps all');
+end;
+
+{ FM-D file-generation-fence：旧包丢弃 + 初值 0，同包/新包放行 }
+procedure TestFileGenerationFence;
+var
+  B: TSessionCompletionBox;
+  Names: array of string;
+begin
+  CheckTrue(FileGlobGenerationFence(3, 5), 'stale generation dropped');
+  CheckTrue(not FileGlobGenerationFence(5, 5), 'same generation passes');
+  CheckTrue(not FileGlobGenerationFence(7, 5), 'new generation passes');
+  CheckTrue(FileGlobGenerationFence(-1, 0), 'negative stale dropped');
+
+  TuiCompletionBoxInit(B);
+  CheckTrue(B.FileGeneration = 0, 'generation init zero');
+  CheckTrue(not FileGlobGenerationFence(B.FileGeneration, B.FileGeneration),
+    'init generation passes fence');
+end;
+
+{ FM-D SetFileNames 接线：旧包丢弃不重算、新包落账推进世代（经 TCompletionCtl 真路；
+  构造需 state/editor/nil-sync 三件——nil editor 时 Compute 读 FEditor.Content
+  会 AV，故本门测只用 SetFileNames 的栅栏分支可达面：先把世代抬到 5，
+  旧包 3 必丢（False，不触 Compute）；同包/新包分支走纯面等价路径断言，
+  真落账面由会话级门测覆盖） }
+procedure TestFileNamesGenerationGate;
+var
+  St: TTuiState;
+  Ctl: TCompletionCtl;
+  Names: array of string;
+begin
+  St := TuiStateInit;
+  Ctl := TCompletionCtl.Create(@St, nil, Default(TTuiTheme), nil);
+  try
+    SetLength(Names, 2);
+    Names[0] := 'src/a.pas';
+    Names[1] := 'src/b.pas';
+    CheckTrue(Ctl.SetFileNames(Names, 5), 'gen 5 accepted');
+    CheckTrue(not Ctl.SetFileNames(Names, 3), 'stale gen 3 dropped');
+    CheckTrue(Ctl.SetFileNames(Names, 5), 'same gen 5 passes');
+    CheckTrue(Ctl.SetFileNames(Names, 9), 'new gen 9 accepted');
+  finally
+    Ctl.Free;
+  end;
+end;
+
+{ FM-G file-preview-caps：行帽 + 截断行 + 单行字节帽 + 二进制占位 + 空 }
+procedure TestFilePreviewCaps;
+var
+  Lines, OutLines: TStringArray;
+  LI: Integer;
+begin
+  { 行帽：33 行输入取 32 + 截断行。 }
+  SetLength(Lines, 33);
+  for LI := 0 to 32 do
+    Lines[LI] := 'line ' + IntToStr(LI + 1);
+  OutLines := TuiFilePreviewRows(Lines,
+    CODE888_TUI_FILE_PREVIEW_MAX_ROWS, CODE888_TUI_FILE_PREVIEW_MAX_BYTES);
+  CheckTrue(System.Length(OutLines) =
+    CODE888_TUI_FILE_PREVIEW_MAX_ROWS + 1, 'rows cap + truncated line');
+  CheckEqual('line 32', OutLines[31], 'last kept line');
+  CheckEqual('… truncated', OutLines[32], 'truncation marker');
+
+  { 恰帽：32 行无截断行。 }
+  SetLength(Lines, 32);
+  for LI := 0 to 31 do
+    Lines[LI] := 'r' + IntToStr(LI);
+  OutLines := TuiFilePreviewRows(Lines,
+    CODE888_TUI_FILE_PREVIEW_MAX_ROWS, CODE888_TUI_FILE_PREVIEW_MAX_BYTES);
+  CheckTrue(System.Length(OutLines) = 32, 'exact cap no marker');
+
+  { 单行字节帽：超长行截到 MaxBytes。 }
+  SetLength(Lines, 1);
+  Lines[0] := 'abcdefghij';
+  OutLines := TuiFilePreviewRows(Lines, 32, 4);
+  CheckTrue(System.Length(OutLines) = 1, 'one line kept');
+  CheckEqual('abcd', OutLines[0], 'line truncated to bytes');
+
+  { 二进制：NUL 即整面占位。 }
+  SetLength(Lines, 2);
+  Lines[0] := 'ok';
+  Lines[1] := 'a' + #0 + 'b';
+  OutLines := TuiFilePreviewRows(Lines, 32, 32768);
+  CheckTrue(System.Length(OutLines) = 1, 'binary single placeholder');
+  CheckEqual('<binary>', OutLines[0], 'binary marker');
+
+  { 空：回空数组。 }
+  Lines := nil;
+  OutLines := TuiFilePreviewRows(Lines, 32, 32768);
+  CheckTrue(System.Length(OutLines) = 0, 'empty returns empty');
+end;
+
+{ FM-O file-range-clamp：N-M/N,/单个N + 越界钳制 + 逆序交换 + 非法空 }
+procedure TestFileRangeClamp;
+var
+  F, T: Integer;
+begin
+  TuiFileRangeParse('src/a.pas#3-7', 100, F, T);
+  CheckTrue((F = 3) and (T = 7), 'N-M range');
+
+  TuiFileRangeParse('src/a.pas#7-3', 100, F, T);
+  CheckTrue((F = 3) and (T = 7), 'reversed swapped');
+
+  TuiFileRangeParse('src/a.pas#5', 100, F, T);
+  CheckTrue((F = 5) and (T = 5), 'single line');
+
+  TuiFileRangeParse('src/a.pas#5,', 100, F, T);
+  CheckTrue((F = 5) and (T = 100), 'N-comma to end');
+
+  TuiFileRangeParse('src/a.pas#1-9999', 10, F, T);
+  CheckTrue((F = 1) and (T = 10), 'upper clamped');
+
+  TuiFileRangeParse('src/a.pas#0-3', 10, F, T);
+  CheckTrue((F = 1) and (T = 3), 'lower clamped');
+
+  TuiFileRangeParse('src/a.pas', 100, F, T);
+  CheckTrue((F = 0) and (T = 0), 'no hash no range');
+
+  TuiFileRangeParse('src/a.pas#', 100, F, T);
+  CheckTrue((F = 0) and (T = 0), 'empty spec no range');
+
+  TuiFileRangeParse('src/a.pas#x-y', 100, F, T);
+  CheckTrue((F = 0) and (T = 0), 'illegal no range');
+
+  TuiFileRangeParse('we#ird.pas#2-4', 100, F, T);
+  CheckTrue((F = 2) and (T = 4), 'last hash wins');
+
+  TuiFileRangeParse('src/a.pas#3-7', 0, F, T);
+  CheckTrue((F = 0) and (T = 0), 'zero max no range');
+
+  TuiFileRangeClamp(F, T, 10);
+  CheckTrue((F = 0) and (T = 0), 'clamp keeps empty empty');
+  F := 9; T := 2;
+  TuiFileRangeClamp(F, T, 10);
+  CheckTrue((F = 2) and (T = 9), 'clamp swaps reversed');
+  F := -5; T := 999;
+  TuiFileRangeClamp(F, T, 10);
+  CheckTrue((F = 1) and (T = 10), 'clamp pins bounds');
+end;
+
+{ FM-O file-filter-range-tail：区间后缀剥除后匹配 + 含 '#' 文件名 + 空名跳过 +
+  csFile 写出保留区间归一 + 路径腿空名跳过 }
+procedure TestFileFilterRangeTail;
+var
+  LBase, LSpec: string;
+  OutArr: TCompletionEntryArray;
+  Cnt: Integer;
+  Files: array of string;
+  Dirs: TDirEntryArray;
+  E: TCompletionEntry;
+  NT: string;
+  NC: Integer;
+begin
+  CheckTrue(TuiFileRangeTail('@docs/re#3-5', LBase, LSpec), 'tail split');
+  CheckEqual('@docs/re', LBase, 'tail base');
+  CheckEqual('3-5', LSpec, 'tail spec');
+  CheckTrue(not TuiFileRangeTail('@docs/re', LBase, LSpec), 'no tail');
+  CheckEqual('@docs/re', LBase, 'no tail base passthrough');
+  CheckTrue(TuiFileRangeTail('we#ird.pas#2-4', LBase, LSpec), 'hash name tail');
+  CheckEqual('we#ird.pas', LBase, 'hash name base');
+  CheckTrue(not TuiFileRangeTail('@#3', LBase, LSpec), 'empty base kept');
+  CheckEqual('@#3', LBase, 'empty base passthrough');
+  CheckTrue(TuiFileRangeTail('@a#', LBase, LSpec), 'trailing hash split');
+  CheckEqual('', LSpec, 'trailing hash empty spec');
+  CheckEqual('src/a.pas', TuiFileFilterBase('src/a.pas#3-7'), 'filter base');
+  CheckEqual('src/a.pas', TuiFileFilterBase('src/a.pas'), 'filter no tail same');
+
+  { 区间后缀剥除后匹配：filter 带区间仍命中。 }
+  SetLength(Files, 2);
+  Files[0] := 'docs/readme.md';
+  Files[1] := 'src/a.pas';
+  SetLength(OutArr, 64);
+  Cnt := 0;
+  TuiCompletionBuildFile('docs/re#3-5', Files, OutArr, Cnt);
+  CheckTrue(Cnt = 1, 'range tail matches base');
+  CheckEqual('docs/readme.md', OutArr[0].Text, 'range candidate path');
+
+  { 空名跳过：文件腿 + 路径腿均不收空名。 }
+  SetLength(Files, 2);
+  Files[0] := '';
+  Files[1] := 'docs/readme.md';
+  Cnt := 0;
+  TuiCompletionBuildFile('', Files, OutArr, Cnt);
+  CheckTrue(Cnt = 1, 'file leg skips empty');
+  SetLength(Dirs, 2);
+  Dirs[0].Name := '';
+  Dirs[0].IsDir := False;
+  Dirs[1].Name := 'docs';
+  Dirs[1].IsDir := True;
+  Cnt := 0;
+  System.SetLength(OutArr, 64);
+  OutArr := TuiCompletionBuild(ckPath, '', EmptyCmds, Dirs, EmptySess);
+  CheckTrue(System.Length(OutArr) = 1, 'path leg skips empty');
+
+  { csFile 写出保留区间：逆序归一 + 零值保留 + 文件名 '#' 不误杀。
+    候选为全路径（FM-C 同源），'@' 保留，无双写。 }
+  E.Source := csFile;
+  E.Text := 'src/a.pas';
+  E.Detail := 'file';
+  TuiCompletionApply('see @src/a#7-3', 5, 10, E, NT, NC);
+  CheckEqual('see @src/a.pas#3-7', NT, 'apply keeps normalized range');
+  CheckTrue(NC = 18, 'caret after suffix');
+  TuiCompletionApply('see @src/a#0', 5, 8, E, NT, NC);
+  CheckEqual('see @src/a.pas#1', NT, 'zero clamps to one');
+  TuiCompletionApply('see @src/a#', 5, 7, E, NT, NC);
+  CheckEqual('see @src/a.pas#', NT, 'trailing hash raw kept');
+  TuiCompletionApply('see @we#ird', 5, 7, E, NT, NC);
+  CheckEqual('see @src/a.pas', NT, 'hash name no range');
+  E.Source := csPath;
+  TuiCompletionApply('run ./sm', 5, 4, E, NT, NC);
+  CheckTrue(Pos('#', NT) = 0, 'path write adds no range');
+end;
+
 begin
   T := TTestSuite.Create('tui completion pure functions');
   T.Test('token split kinds', @TestToken);
@@ -450,6 +708,12 @@ begin
   T.Test('2000 entries <=30ms (t06)', @TestPerf2000);
   T.Test('file-picker-filter-preview', @TestFilePickerFilterPreview);
   T.Test('file-nonblock-ready', @TestFileNonblockReady);
+  T.Test('file-sort-group-hidden (FM-C)', @TestFileSortGroupHidden);
+  T.Test('file-generation-fence (FM-D)', @TestFileGenerationFence);
+  T.Test('file-names-generation-gate (FM-D)', @TestFileNamesGenerationGate);
+  T.Test('file-preview-caps (FM-G)', @TestFilePreviewCaps);
+  T.Test('file-range-clamp (FM-O)', @TestFileRangeClamp);
+  T.Test('file-filter-range-tail (FM-J/FM-O)', @TestFileFilterRangeTail);
   if not T.Run then
     Halt(1);
 end.

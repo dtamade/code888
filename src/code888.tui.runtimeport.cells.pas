@@ -519,7 +519,7 @@ begin
   LN := 0;
   for LI := 0 to High(LAll) do
   begin
-    if (LAll[LI].MessageCount > 0) and not Seen(LAll[LI].Id) then
+    if SessionMetaHasMessages(LAll[LI]) and not Seen(LAll[LI].Id) then
     begin
       LOut[LN] := LAll[LI];
       Inc(LN);

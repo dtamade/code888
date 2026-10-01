@@ -21,6 +21,9 @@
 #      tools-base/tools-reg/tools-impl/tools-facade（见 wstools_denied()；
 #      清单见 docs/plans/ws-tools-allowlist.md；ws→tools 一律红、
 #      tools→ws 仅 permission 例外、base 叶仅 base 内聚、impl 禁回指 reg/facade、逆链一律红）
+#   7. session 单源收敛（W2）—— index 低层禁直连门面（只许 session.core）；
+#      消息轨写侧仅 runtime + session.core 定义 + checkpoint 内部（server/tui/cli
+#      新增直写即红）；TUI 全局搜索禁直调 index 全量表（经门面 TrySessionFindBrief）
 # 用法: scripts/check-modules.sh [repo-root]  (默认取脚本所在目录的上级)
 set -u
 
@@ -97,26 +100,27 @@ proto_denied() {
   esac
 }
 
-# tui 四子域（清单见 docs/plans/tui-allowlist.md；61 单元全覆盖无遗漏）
-# core(12)：app/app.status/app.view/loop/loop.services/port/facade/launch/
-#   launch.policy/runtimeport/runtimeport.cells/foldpersist
+# tui 四子域（清单见 docs/plans/tui-allowlist.md；单元全覆盖无遗漏）
+# core(14)：app/app.status/app.view/loop/loop.services/port/facade/launch/
+#   launch.policy/runtimeport/runtimeport.cells/foldpersist/memo/memostore
 # view(21)：blockrender/dirty/input/layout/modal/render/render.row/review/scroll/
 #   scrollback.*(7)/selection/terminal/tree/tree.nav/tree.tokens
 # session(10)：session/session.*(9)
-# feature(18)：mermaid/mermaid.*(6)/syntax/complete/slash/motion/statusproc/
-#   theme/img/link/keybinds/escape/clipimage（image 伴生，归 feature）
+# feature(19)：mermaid/mermaid.*(6)/syntax/complete/slash/motion/statusproc/
+#   theme/img/link/keybinds/escape/clipimage/filepane（image 伴生，归 feature；
+#   filepane 为 FM 文件面纯单元，归 feature）
 tui_dom() {
   case "$1" in
-    code888.tui.app|code888.tui.app.status|code888.tui.app.view|code888.tui.loop|code888.tui.loop.services|code888.tui.port|code888.tui.facade|code888.tui.launch|code888.tui.launch.policy|code888.tui.runtimeport|code888.tui.runtimeport.cells|code888.tui.foldpersist) echo core ;;
+    code888.tui.app|code888.tui.app.status|code888.tui.app.view|code888.tui.loop|code888.tui.loop.services|code888.tui.port|code888.tui.facade|code888.tui.launch|code888.tui.launch.policy|code888.tui.runtimeport|code888.tui.runtimeport.cells|code888.tui.foldpersist|code888.tui.memo|code888.tui.memostore) echo core ;;
     code888.tui.blockrender|code888.tui.dirty|code888.tui.input|code888.tui.layout|code888.tui.modal|code888.tui.render|code888.tui.render.row|code888.tui.review|code888.tui.scroll|code888.tui.scrollback.compat|code888.tui.scrollback.layout|code888.tui.scrollback.mermaid|code888.tui.scrollback.model|code888.tui.scrollback.projection|code888.tui.scrollback.types|code888.tui.scrollback.viewport|code888.tui.selection|code888.tui.terminal|code888.tui.tree|code888.tui.tree.nav|code888.tui.tree.tokens) echo view ;;
     code888.tui.session|code888.tui.session.*) echo session ;;
-    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage) echo feature ;;
+    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.filepane) echo feature ;;
     *) echo other ;;
   esac
 }
 
 # tui 子域 allowlist（回 0=命中禁止，调用方报错；回非0=允许；与 proto_denied 同形）
-# core-base(6)叶仅 base 内聚；app 中枢允 base/view/feature 禁 session/装配顶；
+# core-base(8)叶仅 base 内聚；app 中枢允 base/view/feature 禁 session/装配顶；
 # view 允 base/view/feature 禁 session/app/装配顶；session 允 base/app/view/
 # feature/session 禁装配顶(loop/loop.services/launch/facade/runtimeport)；
 # feature 允 base/view/feature 禁 session/app/装配顶；装配顶(loop/loop.services/
@@ -124,9 +128,9 @@ tui_dom() {
 tui_denied() {
   unit="$1"; dep="$2"
   case "$unit" in
-    code888.tui.port|code888.tui.foldpersist|code888.tui.app.status|code888.tui.app.view|code888.tui.launch.policy|code888.tui.runtimeport.cells)
+    code888.tui.port|code888.tui.foldpersist|code888.tui.memo|code888.tui.memostore|code888.tui.app.status|code888.tui.app.view|code888.tui.launch.policy|code888.tui.runtimeport.cells)
       case "$dep" in
-        code888.tui.port|code888.tui.foldpersist|code888.tui.app.status|code888.tui.app.view|code888.tui.launch.policy|code888.tui.runtimeport.cells) return 1 ;;
+        code888.tui.port|code888.tui.foldpersist|code888.tui.memo|code888.tui.memostore|code888.tui.app.status|code888.tui.app.view|code888.tui.launch.policy|code888.tui.runtimeport.cells) return 1 ;;
       esac
       return 0 ;;
   esac
@@ -151,7 +155,7 @@ tui_denied() {
       return 1 ;;
   esac
   case "$unit" in
-    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.settings)
+    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.filepane|code888.tui.settings)
       case "$dep" in code888.tui.session|code888.tui.session.*) return 0 ;; esac
       case "$dep" in code888.tui.app|code888.tui.loop|code888.tui.loop.services|code888.tui.launch|code888.tui.facade|code888.tui.runtimeport) return 0 ;; esac
       return 1 ;;
@@ -290,8 +294,8 @@ core_denied() {
   unit="$1"; dep="$2"
   case "$dep" in
     nextpas.core.http*)
-      # 出站唯一 provider（D18）+ tools.fetch 唯一收敛（K3）+ server.http 入站（M14 R1/R2 inbound only）
-      case "$unit" in code888.provider*|code888.tools.fetch|code888.server.http|code888.server.web) return 1 ;; esac
+      # 出站唯一 provider（D18）+ tools.fetch 唯一收敛（K3）+ server.http 入站（M14 R1/R2 inbound only）+ server.relay.dial 出站第一跳（R3 dial：只经 ConnectWebSocket facade，不直链 http.impl.*）
+      case "$unit" in code888.provider*|code888.tools.fetch|code888.server.http|code888.server.web|code888.server.relay.dial) return 1 ;; esac
       return 0 ;;
     nextpas.core.git.libgit2*)
       # factory 注册归 workspace.git / runtime / worktree / session 侧持有；
@@ -556,7 +560,7 @@ if [ "$fail" -eq 0 ]; then
   echo "check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)"
 fi
 
-# T2/T3 git 旧口守护（见 docs/remediation.md T2：workspace.git 经
+# T2/T3 git 旧口守护（见 docs/plans/git-change-remediation.md T2：workspace.git 经
 # StatusDetailed/DiffWorkingTreeEx/DiffWithOptions 单源；旧口 StatusEntries(
 # /DiffWorkingTree(/DiffEx( 在 src/code888.workspace.git.pas 零调用。
 # 注释行与 compat 转发除外；core 内实现与其他消费方不受此限）。
@@ -565,8 +569,29 @@ if [ -n "$githits" ]; then
   printf '%s\n' "$githits" | while IFS= read -r line; do echo "GIT-OLD-API: src/code888.workspace.git.pas:$line"; done
   fail=1
 fi
+# W2 session 单源收敛守护（见 docs/session/CONTRACT.md §6.6 + docs/remediation.md W2）：
+# (a) S2 层环：code888.session.index 禁 uses 门面 code888.session（只许 session.core 等低层）。
+s2hits=$(grep -n "^  code888\.session;" "$SRC/code888.session.index.pas" 2>/dev/null | head -5)
+if [ -n "$s2hits" ]; then
+  echo "S2-LAYER-RING: src/code888.session.index.pas 直连门面 code888.session（低层禁依赖高层，只许 session.core）"
+  fail=1
+fi
+# (b) C1 写侧：消息轨直写仅允许 session.core 定义 + runtime 写侧 + checkpoint 内部；
+#     server/tui/cli/workspace 新增直写即红（注释行除外）。
+c1hits=$(grep -rn --include='*.pas' -E '\.(RecordMessage|AppendMessage|DropRolledBack)\b' "$SRC" 2>/dev/null | grep -v -E "src/code888\.session\.core\.pas|src/code888\.runtime\..*\.pas|src/code888\.session\.checkpoint\.pas|src/code888\.runtime\.pas" | grep -v -E "\{[^}]*\.(RecordMessage|AppendMessage|DropRolledBack)|//.*\.(RecordMessage|AppendMessage|DropRolledBack)|\(\*.*\.(RecordMessage|AppendMessage|DropRolledBack)" | head -5)
+if [ -n "$c1hits" ]; then
+  printf '%s\n' "$c1hits" | while IFS= read -r line; do echo "C1-NO-DIRECT-WRITE: $line"; done
+  fail=1
+fi
+# (c) S20 单入口：TUI 禁直调 SessionIndexList/SessionIndexFind（经门面 TrySessionFindBrief）。
+s20hits=$(grep -rn --include='*.pas' -E 'SessionIndex(List|Find)\(' "$SRC/code888.tui."*.pas 2>/dev/null | grep -v -E "\{[^}]*SessionIndex(List|Find)|//.*SessionIndex(List|Find)|\(\*.*SessionIndex(List|Find)" | head -5)
+if [ -n "$s20hits" ]; then
+  printf '%s\n' "$s20hits" | while IFS= read -r line; do echo "S20-SINGLE-ENTRY: $line"; done
+  fail=1
+fi
 
 if [ "$fail" -eq 0 ]; then
   echo "check-modules: git new API single-source (StatusDetailed/DiffWorkingTreeEx/DiffWithOptions, no legacy calls)"
+  echo "check-modules: W2 session single-source (index no facade cycle, no direct track writes, TUI via facade)"
 fi
 exit "$fail"

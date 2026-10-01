@@ -25,8 +25,8 @@ var
   OK: Boolean;
   GFixtureSeq: Integer;
   { 进程独占夹具根（TempDir 唯一后缀）：共享 TMPDIR 下多进程同跑时
-    序列计数器都从 0 起，固定名夹具互删；唯一根目录根除该竞争，
-    进程结束时整体移除（回填主线同语义）。 }
+    序列计数器都从 0 起，固定名夹具互删（与 bench_phase1 同类竞争）；
+    唯一根目录根除该竞争，进程结束时整体移除。 }
   GFixtureBase: string;
 
 { 夹具路径：统一落在进程独占根下 }

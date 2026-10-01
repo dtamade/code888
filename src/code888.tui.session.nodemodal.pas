@@ -236,7 +236,7 @@ uses
   nextpas.core.tui.style,
   nextpas.core.text.conv,
   code888.session,
-  code888.session.index,
+  code888.tui.filepane,
   code888.tui.settings;
 
 constructor TNodeModalCtl.Create(AState: PTuiState;
@@ -546,23 +546,29 @@ begin
   System.SetLength(Result, N);
 end;
 
-{ 数据源装配（只读复用 session.index，真源不动）：会话数达阈值才走索引，
-  否则返回空数组由调用方回退 GlobalSearchFallback 全量扫。索引返回会话级
-  meta，整型 hits 为其在全量表中的位置透传，会话内消息行号由调用方映射。 }
+{ 数据源装配（W2 单入口：经门面 TrySessionFindBrief 三字段投影，会话数达阈值
+  才走索引，否则返回空数组由调用方回退 GlobalSearchFallback 全量扫。
+  全量表与阈值分支收口在门面/索引侧，本单元不自做 SessionIndexList 分支；
+  索引返回会话级 brief，整型 hits 为其在全量表中的位置透传，会话内消息行号
+  由调用方映射。 }
 function GlobalSearchFetchIds(const AHome, AWorkspaceKey,
   AQuery: string): TGlobalSearchHits;
 var
-  LAll, LFound: TSessionMetaArray;
+  LFound: TSessionBriefArray;
+  LAll: TSessionMetaArray;
+  LErr: string;
   LI, LJ, N: Integer;
 begin
   Result := nil;
   if (Trim(AHome) = '') or (Trim(AWorkspaceKey) = '') or
     (Trim(AQuery) = '') then
     Exit;
-  LAll := SessionIndexList(AHome, AWorkspaceKey, True);
+  LAll := ListSessions(AHome, AWorkspaceKey, True);
   if not FtsShouldUseIndex(System.Length(LAll)) then
     Exit;
-  LFound := SessionIndexFind(AHome, AWorkspaceKey, AQuery, True);
+  LFound := TrySessionFindBrief(AHome, AWorkspaceKey, AQuery, True, LErr);
+  if LErr <> '' then
+    Exit;
   N := 0;
   System.SetLength(Result, FtsCapHits(System.Length(LFound)));
   for LI := 0 to System.Length(LFound) - 1 do
@@ -896,6 +902,7 @@ var
   LVis: TGlobalSearchHits;
   LX, LY, LContentW: Integer;
   LRows: TSettingsHelpRows;
+  LFileRows: TStringArray;
   LShow, LI, LRowY: Integer;
 begin
   { 整块单源见 session.view（ModalRender 纯编排；与旧内联逐字节一致；
@@ -959,6 +966,21 @@ begin
       (LRowY < ABuf.Height) then
       SessionViewModalPopupRow(ABuf, LX, LRowY, '…', LContentW,
         False, False, FTheme);
+  end;
+  { FM-I：文件窗帮助行接在设置行之上（同向上叠；上越界即停保 modal 盒）。 }
+  LFileRows := FilePaneHelpRows;
+  for LI := 0 to System.Length(LFileRows) - 1 do
+  begin
+    if FGlobalSearch.Phase <> gsEmpty then
+      LRowY := LY - 1 - LShow - 1 - LI
+    else
+      LRowY := LY - LShow - 1 - LI;
+    if LRowY < Integer(ALayout.Scrollback.Y) then
+      Break;
+    if (LRowY < 0) or (LRowY >= ABuf.Height) then
+      Continue;
+    SessionViewModalPopupRow(ABuf, LX, LRowY, LFileRows[LI], LContentW,
+      False, False, FTheme);
   end;
 end;
 

@@ -50,6 +50,11 @@ var
   Keys: array of string;
   I: Integer;
 begin
+  { C6键收敛：补四缺 tools.review_high_risk(cvBool)/
+    agent.budget_warn_threshold(cvInt Min0)/
+    runtime.doom_loop_threshold(cvInt Min0)/share(cvStr)；
+    收紧走两阶段（现版告警→下版退出 3，版号见 docs/config/CONTRACT）；
+    provider.fallback/render_mermaid 有消费接线，保留不删。 }
   Keys := TStringArray.Create(
     'agent.max_rounds', 'agent.token_budget', 'agent.tool_budget',
     'agent.compaction_budget', 'provider.retry_max',
@@ -66,7 +71,9 @@ begin
     'status_line_command', 'status_line_refresh', 'status_line_padding',
     'session.project_roots', 'clipboard',
     'keybinds.cancel', 'keybinds.subview_next',
-    'keybinds.scroll_top', 'keybinds.scroll_bottom');
+    'keybinds.scroll_top', 'keybinds.scroll_bottom',
+    'tools.review_high_risk', 'agent.budget_warn_threshold',
+    'runtime.doom_loop_threshold', 'share');
   Result := nil;
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
@@ -214,6 +221,24 @@ begin
     end
     { P2（surpass-final §5 刀 12）：small 路提供方名（具名装配；坏名 fail-closed 由装配点拒） }
     else if Keys[I] = 'model.small_provider' then
+    begin
+      R := SchemaRule(Keys[I], cvStr);
+    end
+    { C6键收敛四缺接线（收紧走 Validate 自然生效，无新逻辑）：
+      tools.review_high_risk 开关布尔；两阈值非负整（Min0，上限不设）；
+      share 为 session.export 三态串（manual/auto/disabled），此处只收存在性，
+      取值校验由 ResolveShareMode fail-closed 守。 }
+    else if Keys[I] = 'tools.review_high_risk' then
+    begin
+      R := SchemaRule(Keys[I], cvBool);
+    end
+    else if (Keys[I] = 'agent.budget_warn_threshold') or
+            (Keys[I] = 'runtime.doom_loop_threshold') then
+    begin
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+    end
+    else if Keys[I] = 'share' then
     begin
       R := SchemaRule(Keys[I], cvStr);
     end

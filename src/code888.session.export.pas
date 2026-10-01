@@ -67,6 +67,9 @@ function ShareLinkAllowed(AMode: TShareMode; out AReason: string): Boolean;
   终态 core.text.redact 见 bridge §6.6。 }
 function SanitizeText(const S: string; out ACount: Integer): string;
 function SanitizeText(const S: string): string;
+{ W3 S7 行切分单源（去 #13，留空行由调用方跳过）；旧名 SplitExportLines 兼容保留一轮 }
+function SplitSessionLines(const S: string): TStringArray;
+function SplitExportLines(const S: string): TStringArray;
 
 { 全量导出。ASanitize=True 默认（fail-closed 向安全）；
   ADestination=edLink 先过三态门（恒拒，理由见 ShareLinkAllowed）。
@@ -439,8 +442,9 @@ end;
 
 { ── 全量导出 ────────────────────────────────────────────────────── }
 
-{ 行切分（去 #13，留空行由调用方跳过；单次预分配线性，无逐行 +1 增长） }
-function SplitExportLines(const S: string): TStringArray;
+{ W3 S7 单源：行切分（去 #13，留空行由调用方跳过；单次预分配线性）。
+  migration.Apply 同形循环已收口为本函数；读侧 ReadFileLines+Trim 跳空保持。 }
+function SplitSessionLines(const S: string): TStringArray;
 var
   I, Start, Idx, N: Integer;
   L: string;
@@ -465,6 +469,12 @@ begin
       Start := I + 1;
     end;
   end;
+end;
+
+{ 兼容保留一轮：旧名转发单源（新代码用 SplitSessionLines）。 }
+function SplitExportLines(const S: string): TStringArray; inline;
+begin
+  Result := SplitSessionLines(S);
 end;
 
 function ExportSessionToJson(const AHome, ASessId: string;

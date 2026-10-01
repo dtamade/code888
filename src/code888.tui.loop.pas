@@ -25,6 +25,7 @@ uses
   code888.tui.app.status,
   code888.tui.port,
   code888.tui.loop.services,
+  code888.session,
   code888.version;
 
 type
@@ -305,14 +306,25 @@ begin
       begin
         RefreshSessionLists;
       end;
-    efNeedDirList: FSession.SetCompletionDirs(E.Payload,
-      FBridge.ListDir(E.Payload));
+    efNeedDirList:
+      begin
+        { FM-J：失败粘滞即查即用（成功清零；补全侧仍视空，行为不变）。 }
+        FSession.SetCompletionDirs(E.Payload,
+          FBridge.ListDir(E.Payload), FBridge.ListDirFailed);
+      end;
     efOptimizePrompt: FBridge.OptimizePrompt(E.Payload);
     efMermaidSetting: FSession.ApplyRenderMermaid(E.Payload);
     efStatusNote: FSession.SetCopyHint(E.Payload);
     { S45b：折叠是用户动作，事件驱动落盘（每次切换一次写；tick 泵零开销） }
     efTreeFoldSave: (FBridge as ITreeFoldPort).SaveTreeFoldJson(E.Payload);
     efReviewOpen: FSession.OpenReviewDiff;
+    { M-memo：/memo 开备忘录 overlay（home/key 装配桥实现编码键后注入） }
+    efMemoOpen:
+      begin
+        FSession.SetMemoHome(FBridge.SessionHome,
+          code888.session.EncodeWorkspaceKey(FBridge.SessionRoot));
+        FSession.OpenMemo;
+      end;
     { t13o：reducer 清不到 core 的 IInputEditor（编辑器在 session 侧），
       真清由这里落地。 }
     efComposerClear: FSession.ClearComposer;
@@ -344,6 +356,8 @@ begin
     FFold, LFoldPort, FBridge.SessionHome, FBridge.SessionRoot);
   { 换绑后当前会话 Id 变了（SetSnapshot 落账）→ 左树重算 Loaded/未加载。 }
   RefreshSessionTree;
+  { FM-H：换绑附带刷新变更页（DiffQuery 只读，失败收敛空）。 }
+  FSession.RefreshChanges;
 end;
 
 procedure TuiAppLoop.RefreshSessionLists;

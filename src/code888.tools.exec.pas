@@ -29,6 +29,7 @@ function ToolExec(const ACtx: TToolContext; const AInput: TJsonValue; out AResul
 { Wave 4 刀 14 (D35)：高风险命令判定（纯函数；小写子串匹配，v1 模式集：
   rm -rf 系 / mkfs / dd 落盘 / fork 炸弹 / 关机重启 / drop database）。
   命中即须第二模型复核，不过审不执行。 }
+function ExecShellStartArgs(const AShell: string; const ACmd: string): TStringArray;
 function IsHighRiskCommand(const ACmd: string): Boolean;
 
 { D35 复核 verdict 解析（纯函数；保守：去空白转大写后以 APPROVE 开头
@@ -239,6 +240,39 @@ begin
     Result := AConfiguredMs;
 end;
 
+function ExecShellStartArgs(const AShell: string; const ACmd: string): TStringArray;
+var
+  L: string;
+begin
+  { T5 shell 启动表（纯函数；借 codex shell 分叉形，拒绝 zsh-fork 后端）：
+    posix 系经 -c；powershell 经 -NoProfile -Command；cmd 经 /c；
+    未知 shell 返回空数组（调用方 fail-closed）。绝不经 sh 隐式执行。 }
+  L := LowerCase(Trim(AShell));
+  if (L = 'zsh') or (L = 'bash') or (L = 'sh') then
+  begin
+    SetLength(Result, 2);
+    Result[0] := '-c';
+    Result[1] := ACmd;
+    Exit;
+  end;
+  if (L = 'powershell') or (L = 'pwsh') then
+  begin
+    SetLength(Result, 3);
+    Result[0] := '-NoProfile';
+    Result[1] := '-Command';
+    Result[2] := ACmd;
+    Exit;
+  end;
+  if L = 'cmd' then
+  begin
+    SetLength(Result, 2);
+    Result[0] := '/c';
+    Result[1] := ACmd;
+    Exit;
+  end;
+  Result := nil;
+end;
+
 function IsHighRiskCommand(const ACmd: string): Boolean;
 var
   L: string;
@@ -252,7 +286,13 @@ begin
     (Pos(':(){:|:&};:', L) > 0) or
     (Pos('shutdown', L) > 0) or (Pos('poweroff', L) > 0) or
     (Pos('reboot', L) > 0) or
-    (Pos('drop database', L) > 0);
+    (Pos('drop database', L) > 0) or
+    { T5 Windows 高危集（fail-closed 方向：命中即复核；旧直通视为漏洞修复） }
+    (Pos('del /s', L) > 0) or (Pos('del /f', L) > 0) or
+    (Pos('format ', L) > 0) or
+    (Pos('remove-item', L) > 0) or
+    (Pos('invoke-expression', L) > 0) or (Pos('iex ', L) > 0) or
+    (Pos('rd /s', L) > 0);
 end;
 
 function ParseReviewVerdict(const AText: string): Boolean;

@@ -355,7 +355,20 @@
 | TC-FLOCK-003 write exclusive | 写持有时读排队；释放后读可持 |
 | TC-FLOCK-004 write priority | 写等待期间新读不兼容；排空后写持有 |
 | TC-FLOCK-005 cancel timeout | 已取消/60ms 超时具名拒绝 |
-| TC-FLOCK-006 normalize | 尾斜杠与空白规范化 |
+| TC-FLOCK-006 normalize | 尾斜杠与空白规范化（+ T3：`a/../b`、`./x` 归一） |
+
+### 跨平台门测（tests/tools/test_tools.lpr，T3–T8，2026-10-01）
+
+| 用例 | 断言 |
+|------|------|
+| TC-OS-001 fuzzy dot backslash（`T.Test('T3 fuzzy dot backslash', @TestFuzzyDotBackslash)`） | `/.` 与 `\.` 均判忽略；普通路径保留 |
+| TC-OS-002 line ending leaf（`T.Test('T4 line ending leaf', @TestLineEndingLeaf)`） | detect（crlf/lf/cr/none，含 cr 写回/空串/混合首签）→ normalize → convert back 矩阵 |
+| TC-OS-003 patch eol preserve（`T.Test('T4 patch eol preserve', @TestPatchEolPreserve)`） | CRLF/LF/无尾换行/空串 Split+Join 往返保持 |
+| TC-OS-004 exec shell and risk（`T.Test('T5 exec shell and risk', @TestExecShellAndRisk)`） | shell 启动表（bash/zsh/sh/powershell/pwsh/cmd/未知+归一）与命令体透传；POSIX 高危保持 + Windows 高危集命中；良性放行 |
+| TC-OS-005 lsp uri and exe（`T.Test('T6 lsp uri and exe', @TestLspUriAndExe)`） | 空格/`#`/`%`/`?` 转义 + Windows 路径归一；相对/绝对归一 URI；空名空命中 |
+| TC-OS-006 fetch zone parked（`T.Test('T7 fetch zone parked', @TestFetchZoneParked)`） | 含 `%` 主机/IP 永不放行；私网字面量永拒；显式回环放行回归 |
+| TC-OS-007 patch devnull（`T.Test('T8 patch devnull', @TestPatchDevNull)`） | `/dev/null`、`dev/null`、`NUL`（大小写不敏感）同判空设备；后缀/空串反例 |
+| TC-OS-008 write preserves exec（`T.Test('T8 write preserves exec', @TestWritePreservesExecBit)`） | 覆盖写保留可执行位（core Stat 门面；新建走默认） |
 
 ---
 

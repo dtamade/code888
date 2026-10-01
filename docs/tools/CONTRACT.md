@@ -151,13 +151,13 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
 | **Grep** | Read | Parallel+Idempotent+ReadOnly | **Wave 1 刀 2** | 递归 literal 检索；点目录/二进制/超大跳过；文件数/结果数双帽 + 截断 marker；文件过滤走 core glob（禁第二套）；`rel:行: 文本` 行协议 |
 | **Glob** | Read | Parallel+Idempotent+ReadOnly | **Wave 1 刀 2** | 递归 glob（`**` 跨层，core.fs.glob `FsGlob` 委托）；点段统一过滤；结果帽 + marker |
 | **Question** | Meta | NeedsConfirm 经 policy（静态 False，同 Plan 范式） | **Wave 1 刀 3** | 单轮多问题（header/options/单多选，8 题/12 选项帽）；严格校验 + 规范答案 JSON；作答经 `TQuestionProvider` 注入（TUI 模态），无 provider headless 拒绝并记入结果 |
-| **ApplyPatch** | Write | 串行（Write） | **Wave 1 刀 4** | unified diff 解析 + 应用 + dry_run；精确匹配无 fuzz；新建/修改/删除；逐文件 IsPathSafe；32 文件/1MB 补丁帽；纯核 Parse/ApplyToLines 无 IO 直测 |
+| **ApplyPatch** | Write | 串行（Write） | **Wave 1 刀 4** | unified diff 解析 + 应用 + dry_run；精确匹配无 fuzz；新建/修改/删除；逐文件 IsPathSafe；32 文件/1MB 补丁帽；纯核 Parse/ApplyToLines 无 IO 直测；换行保留（`SplitPatchText` 记 AEOL，`JoinPatchLines` 按原文 AEOL 写回；CRLF 仓不再翻转；门测 `T4 patch eol preserve`） |
 | **Lsp** | Read | Parallel+Idempotent+ReadOnly | **Wave 3 刀 11** | 单工具 + operation 枚举（symbols/workspace_symbols/definition/references/callers/callees）；stdio JSON-RPC 直连语言服务器（Content-Length 成帧；didOpen 先行）；5 主流内置 + 候选回退（40+ 全表后移）；50 项帽 + marker |
 | **LspDiagnostics** | Read | Parallel+Idempotent+ReadOnly | **Wave 3 刀 11** | `textDocument/diagnostic` 拉取（3.17；不支持具名失败）→ `<diagnostics path>` 回注块（干净 `(clean)`）；didOpen 全文 1MB 帽 |
 | **WriteFile** | Write | 全部 false | **3 必达** | 写逻辑根下文件；策略串行（D6） |
 | **plan_exit** | Meta | 静态 NeedsConfirm=True | **Wave 4 刀 14** | plan 完工问询切 build（批准=切 build 标记；拒绝/无通道由裁决层 fail-closed；审计沿 plan 轨名区分；plan 只读模式放行） |
-| **skill** | Read | Parallel+Idempotent+ReadOnly | **Wave 4 刀 15** | 按需加载：`{name}` → SKILL.md 正文（项目 `.code888/skills` + 全局，项目优先去重；名大小写不敏感；64KB 帽；缺失/超限具名失败） |
-| **Exec** | Exec | NeedsConfirm+Streamable | **3 必达（桩可）** | **受控例外 / fallback**（D2），非主模型；须白名单；**Wave 4 刀 14 (D35)**：高风险命令（rm -rf 系/mkfs/dd 落盘/fork 炸弹/关机重启/drop database）先过第二模型复核（`ReviewHighRisk` 门 + `OnReviewCommand` 通道；无通道/故障/ verdict 不过一律 fail-closed；verdict 保守 `APPROVE` 开头；`tools.review_high_risk` 可配关，默认开） |
+| **skill** | Read | Parallel+Idempotent+ReadOnly | **Wave 4 刀 15** | 按需加载：`{name}` → SKILL.md 正文（项目 `.code888/skills` + 全局，项目优先去重；全局基经 `SkillGlobalBase` 回退链 CODE888_HOME→HOME→USERPROFILE→APPDATA，全空具名可诊断；名大小写不敏感；64KB 帽；缺失/超限具名失败） |
+| **Exec** | Exec | NeedsConfirm+Streamable | **3 必达（桩可）** | **受控例外 / fallback**（D2），非主模型；须白名单；**Wave 4 刀 14 (D35)**：高风险命令（rm -rf 系/mkfs/dd 落盘/fork 炸弹/关机重启/drop database + Windows 集 del /s·/f、format、rd /s、Remove-Item、Invoke-Expression/iex）先过第二模型复核（`ReviewHighRisk` 门 + `OnReviewCommand` 通道；无通道/故障/ verdict 不过一律 fail-closed；verdict 保守 `APPROVE` 开头；`tools.review_high_risk` 可配关，默认开）；shell 启动经 `ExecShellStartArgs` 纯表（posix→`-c`，powershell→`-NoProfile -Command`，cmd→`/c`，未知 fail-closed；绝不经 sh 隐式执行） |
 | **FetchUrl** | Net | 串行（Net） | **K3** | 取 URL 文本；input `{url, max_bytes?, timeout_ms?}`；裁决经 `StrategyNet` pcNet 三道闸（deny 先行→allowlist→档位底线，空表即拒，`full-access` 显式放行除外；与工具入口门复用同一 `FetchUrlAllowed`，双门同语义）+ 工具入口门二次复核（defense in depth：复核面 `NetAllowlist/NetDenylist/NetProfile` 由 `TToolContext` 携带，生产经 `InjectToolContextPerTool` 从同一裁决面盖章，直调无复核面即拒，无测试后门）；超时/字节按“显式输入 > 上下文配置 > 内置缺省”解析；传输经 `nextpas.core.http` 实现内（唯一收敛 `code888.tools.fetch`）；截断复用 S4 输出帽，取消经 `TToolContext.Cancel`；失败 fail-closed 具名错误。三仓：借 opencode fetch 单工具形，拒云 relay/self-host 前缀等服务端形态。 |
 | WorktreeCreate / Apply 等 | Meta 或专用 | 待定 | **后移** | 优先走 WorkspaceCommand，不一定暴露为 LLM Tool |
 
@@ -486,6 +486,23 @@ Runtime 编排（`code888.runtime`）：
 - 门测：`tests/tools/test_tools.lpr` K3 组（init/命名/退避既有 + OAuth/diff/
   配额/disabled 本刀新增）+ `tests/version` 配额 pin + `tests/server/
   test_agent.lpr` 空/非空装配两态。
+
+## 10.7 跨平台（T3–T8，2026-10-01 落地）
+
+> 平台差异经 `nextpas.core` 门面收敛，tools 侧零散 `IFDEF` 禁止新增（guard 见 T2）。
+> 本章冻结本轮已落地的跨平台语义；未列事项以各工具行 + fail-closed 为准。
+
+| 面 | 冻结语义 |
+|----|----------|
+| 路径比较 | `IsPathSafe` 词法经 `PathNormalize` + `PathWithinRoot`（兄弟前缀/退化根 fail-closed）；canonical 回退经 `PathJoin`（禁 `'/'` 手拼）；锁键经 `NormalizePath`（`PathNormalize` + `ToSlash` + 尾斜杠剥除；`a/../b`、`./x` 归一）；点段忽略含反斜杠形；遍历展示前缀归一斜杠形（`rel:行:文本` 展示协议刻意 `'/'`，与 Full 的 OS 分隔符分离） |
+| 遍历 | `WalkDir` / `GlobWalkDir` 缺省跳过链接目录（防循环与 root 外逃逸；判定异常跳过，fail-closed） |
+| 换行 | `DetectLineEnding` → `NormalizeToLF` → `ConvertBackToEOL` 单源（`tools.truncate` 纯叶，单次预分配线性）；补丁写回按原文 AEOL（crlf/lf/cr/none；新建文件走 LF）；门测 `T4 line ending leaf` + `T4 patch eol preserve` |
+| 编码 | UTF-8 模型面；UTF-16 亦拒（有意语义，具名错误保持） |
+| 执行 | shell 启动表见 Exec 行；Windows 高危集见 Exec 行；`TryLookPath` 经 core `pathresolve`（PATHEXT/盘符语义以 core 为准）；`bwrap` 缺席 fail-closed（mac/win 无替代隔离面，书面） |
+| LSP | 可执行查找经 `LspFindExeWithSuffixes`（PATH 经 `platform_env_get_str` 与 skill 同源；Windows 后缀表由调用方传入）；URI 经 `FilePathToUri` 单源（空格/`%`/`#`/盘符转义；`rootUri` 经 `JsonQuote` 组包）；POSIX 行为零变 |
+| 联网 | 字面量内网门以 `NetHostIsLiteralIntranet` 为准（10/8、172.16/12、192.168/16、回环、链路本地、未指定、组播、保留、CGNAT 全覆盖，无需 tools 侧第二表）；zone（含 `%`）主机与 IP 永不经 `allow_local` 放行；取消语义冻结（执行前已取消即拒；超时即取消） |
+| 文件 | 覆盖保留原 mode（经 core `Stat` 门面；新建/读失败走默认；Windows 语义以 core 为准；门测 `T8 write preserves exec`）；空设备单源（`/dev/null`、`dev/null`、`NUL` 大小写不敏感；`patch.IsDevNull` 与 `flock.PatchFirstPath` 同义） |
+| 全局发现 | 见 skill 行回退链 |
 
 ## 11. 错误契约- `ToolResult.error` 含阶段（与 protocol 一致）
 - 权限拒绝：permission 侧 `PermissionDenied`（含工具名 + class）；tools 可不 Invoke

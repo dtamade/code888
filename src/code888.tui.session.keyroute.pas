@@ -106,6 +106,9 @@ type
   { 根位置跳转窄口（要 FModel.BlockStartRow 算绝对行，属装配面）。 }
   TJumpToRootPosFn = function(APos: Integer;
     out AEffects: array of TTuiEffect): Integer of object;
+  { M-memo 备忘录键回调（会话侧 TMemoCtl.KeyEvent 同形；nil = 未就绪）。 }
+  TMemoKeyFn = function(const AEv: TKeyEvent;
+    out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer of object;
 
   TKeyRouteCtl = class
   public
@@ -113,7 +116,7 @@ type
       ATodoSel: PTSessionTodoSel; ATree: PTSessionResponseTree;
       AViewport: PTSessionViewport; AKeybinds: PTSessionKeybinds;
       AEditor: IInputEditor; ACompletion: TCompletionCtl;
-      ANodeModal: TNodeModalCtl; AReview: TReviewCtl;
+      ANodeModal: TNodeModalCtl; AReview: TReviewCtl; AMemoKey: TMemoKeyFn;
       APicker: TPickerCtl; ASessionTree: TTreeCtl; APaste: TPasteCtl;
       ASelection: PTSessionSelection; AEscArm: PTSessionEscArm;
       ADispatch: TDispatchMsgFn; AJumpToRootPos: TJumpToRootPosFn;
@@ -147,6 +150,10 @@ type
     FCompletion: TCompletionCtl;
     FNodeModal: TNodeModalCtl;
     FReview: TReviewCtl;
+    { M-memo 备忘录键回调（会话侧 TMemoCtl.KeyEvent 方法指针；构造后注入，
+      本单元不解释 TMemoCtl 类型——TObject 借用防 keyroute↔memoctl 成环；
+      nil = memo 未就绪，关态直通） }
+    FMemoKeyCb: TMemoKeyFn;
     FPicker: TPickerCtl;
     FSessionTree: TTreeCtl;
     FPaste: TPasteCtl;
@@ -187,6 +194,9 @@ type
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     { U1 全局搜索闭环：Ctrl+G 开搜+即时取数；gsDone/gsLoading 接管 ↑/↓/Enter/Esc }
     function KeyGlobalSearch(const AHome: string; const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+    { M-memo 备忘录段（overlay 开时独占；关时直通后续键路） }
+    function KeyMemo(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     { 设置展示开关：Ctrl+, 翻转；开时 Esc 关；其余键正交穿透 }
     function KeySettings(const AEv: TKeyEvent;
@@ -246,7 +256,8 @@ constructor TKeyRouteCtl.Create(AState: PTuiState;
   ATree: PTSessionResponseTree; AViewport: PTSessionViewport;
   AKeybinds: PTSessionKeybinds; AEditor: IInputEditor;
   ACompletion: TCompletionCtl; ANodeModal: TNodeModalCtl;
-  AReview: TReviewCtl; APicker: TPickerCtl; ASessionTree: TTreeCtl;
+  AReview: TReviewCtl; AMemoKey: TMemoKeyFn; APicker: TPickerCtl;
+  ASessionTree: TTreeCtl;
   APaste: TPasteCtl; ASelection: PTSessionSelection;
   AEscArm: PTSessionEscArm;
   ADispatch: TDispatchMsgFn;
@@ -263,6 +274,7 @@ begin
   FCompletion := ACompletion;
   FNodeModal := ANodeModal;
   FReview := AReview;
+  FMemoKeyCb := AMemoKey;
   FPicker := APicker;
   FSessionTree := ASessionTree;
   FPaste := APaste;
@@ -296,6 +308,10 @@ begin
   if LHandled then
     Exit;
   Result := KeyReview(AEv, AEffects, LHandled);
+  if LHandled then
+    Exit;
+  { M-memo：备忘录 overlay 开时独占（复核同形；关时直通，不吞键）。 }
+  Result := KeyMemo(AEv, AEffects, LHandled);
   if LHandled then
     Exit;
   Result := KeyNodeModal(AEv, AEffects, LHandled);
@@ -402,6 +418,18 @@ begin
   if SessionReviewKeyOf(True, AEv) = rkNone then
     Exit(0);
   Exit(FReview.KeyEvent(SessionReviewKeyOf(True, AEv), AEffects));
+end;
+
+{ M-memo 备忘录键路段（overlay 开时独占；本单元只调回调，
+  回调 nil 或关态 = 直通后续键路）。 }
+function TKeyRouteCtl.KeyMemo(const AEv: TKeyEvent;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+begin
+  AHandled := False;
+  Result := 0;
+  if not Assigned(FMemoKeyCb) then
+    Exit;
+  Result := FMemoKeyCb(AEv, AEffects, AHandled);
 end;
 
 { S22 对话模态键路：决策单源见 session.input（SessionModalKeyOp 纯决策）；

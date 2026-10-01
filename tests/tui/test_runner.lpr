@@ -9,13 +9,14 @@ uses
   nextpas.core.fs,
   code888.hooks.runner;
 
-{ t18b 聚合清单（Plan §9：27 lpr + test_modal + test_sessiontree = 29 lpr + 3 编译单元 = 32；声明前置，过程区仅复用）。 }
+{ t18b 聚合清单（Plan §9：27 lpr + test_modal + test_sessiontree + test_memo = 30 lpr + 3 编译单元 = 33；声明前置，过程区仅复用）。 }
 const
-  kTuiGateLprs: array[0..28] of string = (
+  kTuiGateLprs: array[0..29] of string = (
     'test_app.lpr', 'test_blockrender.lpr', 'test_complete.lpr',
     'test_dirty.lpr', 'test_foldpersist.lpr', 'test_img.lpr',
     'test_input.lpr', 'test_layout.lpr', 'test_link.lpr',
-    'test_loop.lpr', 'test_mermaid.lpr', 'test_modal.lpr', 'test_motion.lpr',
+    'test_loop.lpr', 'test_memo.lpr', 'test_mermaid.lpr',
+    'test_modal.lpr', 'test_motion.lpr',
     'test_promptlib.lpr', 'test_render.lpr', 'test_review.lpr',
     'test_runner.lpr', 'test_scroll.lpr', 'test_scrollback.lpr',
     'test_sel_session.lpr', 'test_selection.lpr', 'test_session.lpr',
@@ -517,7 +518,7 @@ begin
   end;
 end;
 
-{ 29 lpr 全在 + 均为真门测（TTestSuite + ≥1 T.Test + Halt(1) 失败信号，经剥注释防注释充数）。 }
+{ 30 lpr 全在 + 均为真门测（TTestSuite + ≥1 T.Test + Halt(1) 失败信号，经剥注释防注释充数）。 }
 procedure TestTuiGates27Lpr;
 var
   I: Integer;
@@ -539,7 +540,7 @@ begin
     CheckTrue(Pos('Halt(1)', LStripped) > 0, 't18b: fail signal: ' + kTuiGateLprs[I]);
     Inc(LFound);
   end;
-  CheckEqual(Int64(29), Int64(LFound), 't18b: 29 lpr gates aggregated');
+  CheckEqual(Int64(30), Int64(LFound), 't18b: 30 lpr gates aggregated');
 end;
 
 { 3 编译单元全在 + 可编译形状（unit + interface/implementation，经剥注释）。 }
@@ -579,7 +580,7 @@ begin
   T.Test('t13r launch presentation seam wired', @TestLaunchPresentationSeam);
   T.Test('t13t launch keybind seam catches literal', @TestLaunchKeybindSeamCatchesLiteral);
   T.Test('t13t launch keybind seam wired', @TestLaunchKeybindSeam);
-  T.Test('t18b 29 lpr gates aggregated', @TestTuiGates27Lpr);
+  T.Test('t18b 30 lpr gates aggregated', @TestTuiGates27Lpr);
   T.Test('t18b 3 helper units aggregated', @TestTuiGateHelpers3);
   if not T.Run then
     Halt(1);

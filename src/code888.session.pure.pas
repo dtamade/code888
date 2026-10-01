@@ -5,7 +5,9 @@ unit code888.session.pure;
  * 单职责：无 IO、无锁、无时钟、无状态；执行语义由 session.core 承载。
  * 目标拆分：原 code888.session.core 内纯函数下沉至此（L1 叶）；
  * session.core 仅薄转发（inline），调用方经门面零改动。
- * 纯依赖：nextpas.core.* + code888.protocol.types；永不 uses session.core。
+ * 纯依赖：nextpas.core.* + code888.protocol.types + code888.session.phase
+ * （相位映射单源；IsForkAdmittedKind 为其谓词，见下）；
+ * 永不 uses session.core。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -15,7 +17,8 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.text.utf8,
-  code888.protocol.types;
+  code888.protocol.types,
+  code888.session.phase;
 
 type
   TSessionLife = (
@@ -76,7 +79,7 @@ function BarrierNeedsSync(APendingLines: Integer; AMetaDirty, AForceSync: Boolea
 function AckQuery(AMode: TAckMode; APendingLines: Integer; AMetaDirty, AForceSync: Boolean): Boolean;
 { 目录 OwnerOnly 纯检查（mode 位 → bool；执行侧权限仍经既有 MkdirAll/落盘） }
 function IsOwnerOnlyMode(AModeBits: LongWord): Boolean;
-{ Fork 许可表（23 稳定 EK_* 许可；未知 kind 不默许；复制路径本刀不动） }
+{ Fork 许可谓词（单源委托 phase 相位映射；未知 kind 不默许；复制路径不动） }
 function IsForkAdmittedKind(const AKind: string): Boolean;
 
 implementation
@@ -222,30 +225,10 @@ end;
 
 function IsForkAdmittedKind(const AKind: string): Boolean;
 begin
-  if (AKind = EK_MESSAGE_APPENDED) or
-     (AKind = EK_TOOL_CALL_UPDATED) or
-     (AKind = EK_TOOL_RESULT_APPENDED) or
-     (AKind = EK_META_COMPACTED) or
-     (AKind = EK_BUDGET_UPDATED) or
-     (AKind = EK_BUDGET_WARNING) or
-     (AKind = EK_TURN_FINISHED) or
-     (AKind = EK_SESSION_STATE) or
-     (AKind = EK_SESSION_MOVED) or
-     (AKind = EK_PLAN_APPROVED) or
-     (AKind = EK_PLAN_DENIED) or
-     (AKind = EK_WORKSPACE_CHANGED) or
-     (AKind = EK_WORKSPACE_OP_FAILED) or
-     (AKind = EK_USER_MESSAGE_QUEUED) or
-     (AKind = EK_USER_MESSAGE_PROMOTED) or
-     (AKind = EK_USER_MESSAGE_STEERED) or
-     (AKind = EK_USER_MESSAGE_INTERJECTED) or
-     (AKind = EK_JOB_STARTED) or
-     (AKind = EK_JOB_FINISHED) or
-     (AKind = EK_CHECKPOINT_CREATED) or
-     (AKind = EK_CHECKPOINT_ROLLED_BACK) or
-     (AKind = EK_MEMORY_RECALLED) then
-    Exit(True);
-  Result := False;
+  { W2 单源：相位映射（phase.ClassifySessionEventPhase）为唯一真源；
+    fork 许可 = 已知相位谓词（sphUnknown 即未登记 kind，不默许）。
+    23 种 EK_* 覆盖由 TestPhaseClassifiesAllKinds 与 TestForkAdmitted 联钉。 }
+  Result := ClassifySessionEventPhase(AKind) <> sphUnknown;
 end;
 
 end.
