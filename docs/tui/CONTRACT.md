@@ -1124,6 +1124,94 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - **门测**：`test_mermaid` +3（`worker-exec-spec`/`src-bytes-fallback`/`timeout-kill`；
   旧 36 项保留）；先红证据为新标识编译红（`MermaidWorkerExecNewProcessGroup` 未找到），后绿 `39/0/0`。
 
+## 39. M-memo 备忘录（2026-10-01 落地；§38 后追加，只增不改旧节）
+
+> 对照：grok-build `xai-grok-memory/v2.rs` 不可变 `observations/_inbox/` +
+> `/memory` 模态（借每条一文件 + index 台账 + 哈希守卫删除形；
+> 拒 SQLite/FTS 技术直搬——台账为 `index.json` 派生缓存，禁 SQLite，D19）。
+> 本节冻结 memo 完成语义；门测 `test_memo` 29 项。
+
+- **命名**：恒叫 memo（`runtime.inbox` 已是 turn 待执行队列，不复用 inbox 名）。
+- **分桶**：`<home>/memo/<workspaceKey>/inbox/<id>.json` + `…/index.json`
+  （`{"v":1,"ids":[],"pinned":[],"archived":[]}`）；空 home/key 不落盘；
+  `''` 键落 `_default` 全局桶；跨会话恒定（todo 随会话，memo 跨会话，不混用）。
+- **不可变**：条目文件写一次，正文永不改写；置顶/归档只改 index。
+- **配额**：单条 `CODE888_TUI_MEMO_MAX_BYTES=65536` + 总量
+  `CODE888_TUI_MEMO_MAX_COUNT=1000` + `CODE888_TUI_MEMO_VERSION=1`
+  （version 单源）。
+- **删除**：读-比-删（全文 + fnv64 hex 双符，不符拒删；core 无 BLAKE3，
+  fnv64 + 全文比对双保险，不自研哈希）。
+- **入口**：slash `/memo`（16 内置，parity 门测钉住）→ `efMemoOpen` →
+  会话 `TMemoCtl` overlay（modal 几何单源；`TTuiEffectKind` 为内存序非持久化
+  ABI，`efMemoOpen` 插既有尾二值前，既有语义不动；Esc 分态：过滤态 Esc 清空
+  并退出过滤、编辑态 Esc 弃缓冲、确认态 Esc 取消确认、列表态 Esc 才关 overlay；
+  n/T/p/a/d// 键，过滤 Enter 退出但保留过滤串（筛后浏览，与左树搜索同形），
+  重开 overlay 清过滤串（列表恒回满）；新建空走 NO_REPLY 拒收）。
+- **并发**：双实例同桶末写者胜（index.json 为派生台账、无锁；条目文件写一次 +
+  删除全文+哈希双保险收窄窗口；同 id 冲突需同秒同 tick，见 memostore 注）。
+- **右栏/workbench/自动沉淀**：一期书面 defer（RIGHT-TABS 零实现、
+  workbench 无归属、自动 flush 为 opt-in 后刀）。
+
+## 40. FM 文件面（2026-10-01 落地；§39 后追加，只增不改旧节）
+
+> 对照：codex 双 query + 世代 fence + 窄行降级（借形；拒异语言库直引）+
+> opencode diff 作用域树单链压缩 + 目录优先排序 + `@file#行范围`（借形）+
+> grok 后台模糊搜 + `min_generation` + `MAX_VISIBLE_ROWS=6`（借形）+
+> yazi 异步优先 + 封顶预览（借思想）+ VSCode Explorer 树键盘契约 + git 角标语言（借语言）。
+> 本节为文件面单源（FM-E）；旧节文字不动，语义分歧以后节为准；
+> 门测名单见 `test-gap-matrix.md` F1 行扩展（FM-8 精度同步）。
+
+- **状态机**（纯面，`code888.tui.filepane` + 会话控制器 `session.filepane`）：
+  右栏页签 `SideTab=(tabFiles,tabChanges,tabTodos,tabContext)`，默认 `tabFiles`（FM-A；
+  挂载前旧四面板原样，挂载后页签分发，`Context` 页 = 既有四面板原样）；
+  目录两态机 `DirPending/DirSent` + 回包 `AGeneration` 栅栏（FM-D，同 `GlobalSearchMinGeneration` 形）；
+  展开集 + 过滤串 + 过滤模式 + 焦点 + 整页失败旗 + 可视窗 `Top/VisRows`（右栏 32 行天然视口）；
+  首帧渲染落账右栏 rect（事件路复用：键路可见门 + 鼠标带，未渲染穿透零回归）。
+- **数据源（只读桥，不抛）**：文件页经桥 `ListDir` 只读（会话根收敛 + fail-soft 空回，
+  失败置 `ListDirFailed` 粘滞 → 整页失败占位并清旧行，成功清旗；`@` 词经 bridge glob 注入 `FileNames`；
+  变更页经桥内 `IWorkspaceRead.DiffQuery` 只读聚合（`TuiChangeSummaryFromHunks`，
+  刷新点 = 会话切换泵 + 复核打开，失败/抛错收敛空）；预览经 bridge 只读注入后调既有行绘制。
+- **`@` 与树同源声明（FM16）**：`ckFile` 与文件页同调同一过滤/排序纯面
+  （`TuiFileSortDirsFirst/TuiFileHiddenVisible`，FM-C；`TuiFileGroupTop`
+  纯面已备单测，顶层组头渲染未接，文件页与补全均暂扁平）；
+  隐藏默认藏，显式开才重走（文件窗 `SetShowHidden`；补全腿不过滤隐藏，
+  注入序直出，判据分歧以本节为准，不留双跳）。
+  `ckFile` 匹配剥尾区间后缀（`TuiFileFilterBase`），写出保留区间并归一化
+  （`TuiCompletionApply` + `TuiFileRangeTail/Parse/Clamp`，FM-O）；
+  候选全路径替换 `@` 后整段（无双写），裸名候选保留目录基；空名损坏行两腿跳过。
+- **键路表**（FM-I；`Ctrl+F` 仍归左树，文件窗不抢；导航键固定上下文键，与左树同例，
+  不进全局 `keybinds` 重绑表——可重绑四动作见 `KeybindHelpRows`，文件窗帮助另见
+  `FilePaneHelpRows` 7 行，随设置浮层展示）：
+  `Alt+PgDn/PgUp` 切页（失焦亦可，附带聚焦）· `Esc` 逐层后退（过滤模式→失焦；
+  未聚焦穿透）· 聚焦 + `Files` 页内 `←/→` 折叠展开 · `↑/↓/Home/End` 移动
+  （钳制不回绕，滚轮 ±3 行）· `Enter` 只读预览（零 effect，不开 overlay）
+  · `/` 进过滤模式（留串增量改，`Enter` 留串退出，`Esc` 清串退出）；
+  非 `Files` 页无光标模型，方向键穿透。
+- **鼠标表**（FM-I；右栏带优先，栏内整体消费只读零 effect，栏外单击失焦）：
+  单击行选中 + 聚焦 ·点头切页 + 聚焦 · 滚轮 ±3 行 · 栏内移动吞键（防消息面误 hover）·
+  命中纯几何 `FilePaneHitTest`（页签等分/行窗偏移/越界栏外 `fphNone`），决策 `FilePaneMouseOp`。
+- **降级文字三档**（行级 fail-soft，整树不炸）：
+  1. 空态档 → 单行占位（空目录 / 零命中各一占位行；变更页无变更亦此档）；
+  2. 截断档 → 末行截断提示行（超帽截断，帽值见配额表）；
+  3. 失败档 → 单行失败行尾 `?`（空名 ` ?`） + 整页失败占位行（`ls`/glob 失败收敛不抛，`/review` 跳转仍可用）；
+  变更页失败（桥缺失/查询假阴/抛错）走失败占位并清旧行（`FChangesFailed`），
+  与“确无变更”空态区分，不复用空文案。
+- **配额单源表（走 `code888.version` 常量，改值先改 pin）**：
+  预览 `CODE888_TUI_FILE_PREVIEW_MAX_ROWS/MAX_BYTES` + 二进制回占位（常量实现时新增）；
+  拍平/过滤 bench 帽见 FM-F/FM-L；既有图片 `50MB/64MiB` 与 mermaid 封顶口径不变（§19/§23）。
+- **只读桥 + D21 写经窄口**：文件面读一律经桥内只读面（失败收敛不抛）；
+  任何写（打开编辑/接受变更等）仍只经 runtime 窄口（`IRunPort`），TUI 不自执行；
+  行渲染经 core `widget.file_tree`（`TFileTreeState/IFileTree.RenderStateful`），
+  code888 只做模型装配（`FilePaneFileTreeState`：条目直挂深度 0，目录尾 `/` +
+  当前 ` ●` + 空名 ` ?` 整形，折叠旗进节点，选中跟元下标），不自研滚动几何。
+  FM-F 性能形：`Refilter` 过滤前目录优先排一次（插入排序 sort-once
+  O(n²)，n≤桥 500 帽；渲染小窗复排有界 k≤视口行，
+  空名沉底）；渲染指纹（`FGen` + 条目数 + 选中 + 窗首 + 视口高 + 折叠集 +
+  过滤串字节）命中即复用缓存零重排（含同帧二次渲染；边界空按仍失效重建，
+  空按键有可见反馈）。
+  FM-K 主题形：变更行 `M/A/D` 走既有语义色（`Warn/Ok/Err`）；焦点行反色底
+  + 文本后缀（目录 `/` + 当前 ` ●` + 态 ` · X`）双通道可读；折叠即时切换零动效。
+
 ---
 
 本文件作为 tui 层稳定契约。

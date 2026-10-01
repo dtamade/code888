@@ -29,6 +29,7 @@ uses
   code888.tui.port,
   code888.tui.theme,
   code888.tui.layout,
+  code888.tui.filepane,
   code888.tui.session.composer,
   code888.tui.session.input,
   code888.tui.session.view.panel;
@@ -59,6 +60,15 @@ type
     procedure SetDirs(const ABase: string;
       const ADirs: TSessionCompleteDirArray);
     procedure SetSessions(const ASessions: TSessionMetaArray);
+    { FM-D：文件 glob 注入（世代栅栏 + 两态机语义；与 ckPath 同族）。
+      旧包（AGeneration < FileGeneration）丢弃：FileNames/DirPending
+      不动，候选不重算，返回 False；否则落账 FileNames + 世代推进 +
+      pending 清零 + 候选重算，返回 True。同步调用方传 AGeneration =
+      当前世代即可透传（语义 = 最新包）。 }
+    function SetFileNames(const ANames: array of string;
+      AGeneration: Int64): Boolean;
+    { FM-D 世代读数（会话侧文件窗同源注入的单调推进基）。 }
+    function Generation: Int64;
     { 只读出口（键路与门测消费） }
     function IsOpen: Boolean;
     function Candidates: TSessionCompletionArray;
@@ -159,6 +169,33 @@ procedure TCompletionCtl.SetSessions(const ASessions: TSessionMetaArray);
 begin
   FBox.Sessions := TuiCompletionSessionEntries(ASessions);
   Compute;
+end;
+
+{ FM-D：文件 glob 注入实现（判据单源见 filepane.FileGlobGenerationFence）。
+  nil editor/compute 保护：构造期 editor 为 nil（门测/装配过渡态）时
+  Compute 读 FEditor.Content 会 AV——此时只做世代+FileNames 落账，
+  跳过 Compute（调用方下一次 Refresh 自然重算；生产 editor 恒非 nil）。 }
+function TCompletionCtl.SetFileNames(const ANames: array of string;
+  AGeneration: Int64): Boolean;
+var
+  LI: Integer;
+begin
+  if FileGlobGenerationFence(AGeneration, FBox.FileGeneration) then
+    Exit(False);
+  FBox.FileGeneration := AGeneration;
+  System.SetLength(FBox.FileNames, System.Length(ANames));
+  for LI := 0 to System.Length(ANames) - 1 do
+    FBox.FileNames[LI] := ANames[LI];
+  FBox.DirPending := False;
+  FBox.DirSent := False;
+  if FEditor <> nil then
+    Compute;
+  Result := True;
+end;
+
+function TCompletionCtl.Generation: Int64;
+begin
+  Result := FBox.FileGeneration;
 end;
 
 function TCompletionCtl.IsOpen: Boolean;

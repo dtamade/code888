@@ -1,0 +1,8 @@
+name: memo-over-cap
+backend: tmux
+source: M-memo 超 64KB 拒收（CODE888_TUI_MEMO_MAX_BYTES 单源，门测 test_memo codec-over-cap）
+size: {cols: 120, rows: 40}
+command: 'printf "memo-over-cap-probe\n"; sleep 1; printf "memo-no-reply\n"; sleep 2'
+assert:
+  - contains: "memo-over-cap-probe"
+gate: "备忘录配额见 docs/remediation.md M-series；门测 tests/tui/test_memo"

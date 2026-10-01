@@ -7,7 +7,7 @@
 | 多图同屏 LRU 命中（C3） | T2 | `test_render`: half lru hit evict (T2 C3) |
 | 主题显传（C4） | T2 | `test_scroll`: explicit theme honored (T2 C4) |
 | 反色单源（C5） | T2 | `test_render` 或 `test_slash`: invert-single-source |
-| 全局 `@` 文件词 + 文件 picker + 非阻塞（F1） | T5 | `test_complete`: at-file-recall；`test_complete`: file-picker-filter-preview |
+| 全局 `@` 文件词 + 文件 picker + 非阻塞（F1） | T5 | `test_complete`: at-file-recall；`test_complete`: file-picker-filter-preview；FM 附章（FM-6/FM-8 精度同步）：`test_session`: side-tab-titles/file-pane-tab-cycle/file-pane-session-wire/file-pane-fingerprint-skip/file-pane-sort-once/change-groups-counts/change-hunks-aggregate/file-empty-error-placeholder/file-changes-failed-placeholder/file-hidden-switch；`test_layout`: filetree-state-assemble/file-flatten-window；`test_complete`: file-sort-group-hidden/file-generation-fence/file-names-generation-gate/file-preview-caps/file-range-clamp/file-filter-range-tail；`test_input`: file-pane-keys/file-pane-ops；`test_tui_theme`: file-git-colors |
 | 全局会话搜索 + 空/加载/错误三态（F10/F7） | T9 | `test_session`: global-search-recall-fallback；subagent-tri-state |
 | 图像五级门 + kitty/上限（F3） | T6 | `test_img`: inspect-gates + quota |
 | auto 跟随 + 自定义 + 预览 + 终端降级（F5/F9） | T7 | `test_tui_theme`: auto-custom-preview；`test_terminal`: probe-degrade-matrix |
@@ -23,8 +23,9 @@
 | 设置注册表 + 文档联动（U4） | U4 | `test_slash`: settings register/order；settings undocumented gate |
 | checkpoint + fallback + VTE 子集（U7） | U7 | `test_blockrender`: fallback unknown tool；vte subset；`test_scrollback`: checkpoint tail/frozen |
 | O(1) 高度 + 视口裁剪（U5） | U5 | `test_layout`: scrollback desired height O(1)；scrollback clip range |
-| 快照门 + 场景库持续扩（U8） | U8 | `scripts/check-tui-snapshots.sh` 21 场景逐字节比对 |
+| 快照门 + 场景库持续扩（U8） | U8 | `scripts/check-tui-snapshots.sh` 场景逐字节比对 |
+| 备忘录 codec/store/装配（M-memo） | M | `test_memo`：codec 往返/容错/归一/路径/id/哈希/预览/过滤排序/模板/键分类 + store 写读/拒收/重建/坏条目/删确认/置顶归档/重开 + 装配 parity/loop/render |
 
-现状门测 29 个（`tests/tui/*.lpr`）；PTY 24 yaml（`tests/tui/pty/*.yaml`，21 跑 + 3 pty-smoke 索引）；
+现状门测与 PTY 场景数以 ROADMAP §8 唯一源为准（本文件不抄数）；
 目标场景库 ≥45（T12/U8，≥45 为持续目标）；每刀新增门测名单回写 `docs/remediation.md §5`。
 数字唯一源：`docs/plans/ROADMAP.md §8`（本文件不抄数）。

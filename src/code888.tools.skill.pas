@@ -185,9 +185,15 @@ end;
 
 function SkillGlobalBase: string;
 begin
+  { T8 全局回退链（经 platform.env 单源）：CODE888_HOME → HOME → USERPROFILE →
+    APPDATA；全空返回 ''（调用方具名可诊断，不静默，见 DiscoverSkills）。 }
   Result := string(platform_env_get_str('CODE888_HOME'));
   if Result = '' then
     Result := string(platform_env_get_str('HOME'));
+  if Result = '' then
+    Result := string(platform_env_get_str('USERPROFILE'));
+  if Result = '' then
+    Result := string(platform_env_get_str('APPDATA'));
 end;
 
 procedure DiscoverInto(const ARoot: string; ASource: TSkillSource;

@@ -26,6 +26,7 @@ uses
   code888.server.agent.documents,
   code888.session.export,
   code888.version,
+  code888.session.cursor,
   code888.hooks,
   code888.session,
   code888.config,
@@ -44,7 +45,9 @@ type
     FSess: TSession;
     FRt: TRuntime;
     FHooks: THookRegistry;
-    FLoadedEvents: Integer;   { M12 S13: 本实例已从磁盘加载的事件数（reload 判定） }
+    FLoadedEvents: Integer;   { M12 S13: 本实例已从磁盘加载的事件数（reload 判定；
+      W1 口径：必须为 SnapshotOf 全量（SnapshotOf.EventCount），禁传 TSession.EventCount
+      内存窗口值（截窗 2000 会话会误判历史不完整而反复 reload） }
   public
     property Id: string read FId;
     property Sess: TSession read FSess;
@@ -978,7 +981,8 @@ begin
     Local.FId := AId;
     Local.FSess := OpenOrCreateSession(FHome, ARoot, AId);
     Local.FRt := TRuntime.Create;
-    Local.FLoadedEvents := Local.FSess.EventCount;
+    { W1 全量口径：SnapshotOf.EventCount 为 WAL 全量；EventCount 为 2000 内存窗口，禁传 }
+    Local.FLoadedEvents := Local.FSess.SnapshotOf('').EventCount;
     BindLocal(Local, AExplicitIdentity);
     HasLocal := True;
   except
@@ -1130,7 +1134,8 @@ begin
     NewLocal.FId := Id;
     NewLocal.FSess := OpenOrCreateSession(FHome, Root, Id);
     NewLocal.FRt := TRuntime.Create;
-    NewLocal.FLoadedEvents := NewLocal.FSess.EventCount;
+    { W1 全量口径：见 BindEntry 上方注释 }
+    NewLocal.FLoadedEvents := NewLocal.FSess.SnapshotOf('').EventCount;
     BindLocal(NewLocal, AExplicitIdentity);
   except
     FreeLocal(NewLocal);
@@ -1885,7 +1890,8 @@ begin
           FEntries[N].FId := OutId;
           FEntries[N].FSess := Sess;
           FEntries[N].FRt := Rt;
-          FEntries[N].FLoadedEvents := Sess.EventCount;
+          { W1 全量口径：见 BindEntry 上方注释 }
+          FEntries[N].FLoadedEvents := Sess.SnapshotOf('').EventCount;
           BindEntry(N);
         end;
       finally
@@ -2344,12 +2350,29 @@ begin
   ReleaseInFlight;
 end;
 
+{ R3 L1b：replay 去重 + 缺席三分码（只读纯面；执行与 gate 不变） }
+function ResumeReplayShouldDedup(ACursor: Integer; AIsReplay: Boolean): Boolean; inline;
+begin
+  Result := AIsReplay and (ACursor > 0);
+end;
+
+function ResumeAbsentDataCode(AFound: Boolean; AForbidden, AReadonly: Boolean): string; inline;
+begin
+  if not AFound then
+    Exit('absent');
+  if AForbidden then
+    Exit('forbidden');
+  if AReadonly then
+    Exit('readonly');
+  Result := '';
+end;
+
 function TAgentServer.HandleTurnRun(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
   const P: TJsonValue; const SessId: string;
   const Ent: TAgentEntryHandle): Boolean;
 var
-  TextV: TJsonValue;
+  TextV, ReplayV, CursorV, IsReplayV: TJsonValue;
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
   Text: string;
@@ -2357,6 +2380,8 @@ var
   Injected, IdeInjected, I: Integer;
   GateHeld, AsyncHanded: Boolean;
   ErrMsg: string;
+  LCursor: Integer;
+  LIsReplay: Boolean;
 begin
   Result := False;
   if AMsg.Method <> 'code888/turn/run' then
@@ -2375,6 +2400,32 @@ begin
   Text := BuildInjectedText(P, Ent, Text, Injected);
   { P2（surpass-final §5 刀 16）：IDE 上下文注入（空上下文零拷贝零行为变化） }
   Text := BuildIdeInjectedText(Text, IdeInjected);
+  { R3 L1b：replay 去重——只读判定先于 gate/执行；isReplay 且 cursor 行位命中
+    （经 L1a `SessionEventCursorFind`，与分支点同口径）即短路结果，不跑机器 }
+  LCursor := 0;
+  LIsReplay := False;
+  ReplayV := P.ObjectGet('replay');
+  if ReplayV.IsValid and (ReplayV.Kind = jnkObject) then
+  begin
+    CursorV := ReplayV.ObjectGet('cursor');
+    if CursorV.IsValid and (CursorV.Kind = jnkInt) then
+      LCursor := CursorV.AsInt;
+    IsReplayV := ReplayV.ObjectGet('isReplay');
+    if IsReplayV.IsValid and IsReplayV.IsBool then
+      LIsReplay := IsReplayV.AsBool;
+  end;
+  if ResumeReplayShouldDedup(LCursor, LIsReplay) then
+    if SessionEventCursorFind(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId,
+      'rm' + IntToStr(Int64(LCursor))) > 0 then
+    begin
+      B := JsonBuilder(16);
+      B.BeginObject;
+      B.Key('deduped');
+      B.Bool(True);
+      B.EndObject;
+      RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+      Exit;
+    end;
   GateHeld := False;
   AsyncHanded := False;
   if FGates <> nil then
@@ -2528,8 +2579,11 @@ begin
      (AMsg.Method = 'code888/session/bind') or
      (AMsg.Method = 'code888/session/unbind')) then
   begin
-    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-      'follower connection is read-only', AResponse, AHasResponse);
+    AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
+      'follower connection is read-only', '{"code":"' +
+      ResumeAbsentDataCode(True, False, True) + '"}');
+    CopyJsonRpcId(AMsg, AResponse);
+    AHasResponse := True;
     Exit;
   end;
   if SessId = '' then
@@ -2555,8 +2609,11 @@ begin
   Ent := Find(SessId);
   if Ent < 0 then
   begin
-    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-      'unknown session: ' + SessId, AResponse, AHasResponse);
+    AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
+      'unknown session: ' + SessId, '{"code":"' +
+      ResumeAbsentDataCode(False, False, False) + '"}');
+    CopyJsonRpcId(AMsg, AResponse);
+    AHasResponse := True;
     Exit;
   end;
   if HandleTurnCancel(AMsg, AResponse, AHasResponse, Ent) then

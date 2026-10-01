@@ -106,8 +106,9 @@ end;
 
 function FuzzyIsIgnoredPath(const ARel: string): Boolean;
 begin
+  { T3 点段单源：'/. ' 与 '\.' 均视为点段（含 Windows 分隔符）；首段点开头同理。 }
   Result := (ARel <> '') and
-    ((ARel[1] = '.') or (System.Pos('/.', ARel) > 0));
+    ((ARel[1] = '.') or (System.Pos('/.', ARel) > 0) or (System.Pos('\.', ARel) > 0));
 end;
 
 function FuzzyFilter(const AFilter: string; const AItems: array of string;

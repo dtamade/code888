@@ -78,6 +78,7 @@ LSP/JSON-RPC 请求
 | 隔离 | 不同 sessionId **禁止**共享可变 Session 状态 |
 | 与 D21 | 每个逻辑「agent 视图」仍是 runtime 持有**当前** Session；池负责切换/多实例（多 runtime 实例或单 runtime 切 Bind——实现二选一须在 ARCH 写死） |
 | Cancel | 按 sessionId 取消；不删 worktree、默认不删会话目录（D16/D19/D21） |
+| **R3 多租户路由增量（NEXT，未实现）** | 路由键扩展为 `(tenant,sessionId)`（本节现行单 `sessionId` 为 R1/R2 语义，R3 见 R3 spec 七节冻结）；改造链：`code888.session` 做 `events.jsonl` cursor 索引（append-only 不变）→ `code888.server.agent/gate` 做路由键 + `isReplay` 去重（归内核，hub 只透传）+ `TSessionGateTable` 串行保持 + `-32602` 三分（`data.code: absent/forbidden/readonly`），跟随门先于查找；设备票据校验面：TTL 600s + 每次路由查撤销 + 轮换双窗口 300s（存储面归 hub DB，见 `codehub888` CONTRACT §3-§4：分桶 64 + 32/s，审计保留 90d）；实现分刀 L1a（session 索引）→ L1b（server 去重）→ L2（relay 常驻），见 `docs/plans/r3-hub-relay-plan.md` |
 | **C1 连接层固定 worker 池（2026-09-25 冻结）** | `ServeAcceptLoop` 建池时读 `GConnMaxWorkers`（默认 0 自适应 core 按需启动；`SetConnMaxWorkers` 注入固定上限，负值归零；调用期解引）。连接任务（ServeConnDirect + writer + 异步 turn）全进此池，上限恒定不随连接涨；core 池惰性语义（容量上界与预创建解耦，空闲不预创建 futex 睡眠线程）。门测 TC-MS-002/003（test_daemon C1：真实 Accept 循环 3 连接并发 + 上限注入边界面）。拒绝连接数涨线程数涨（grok-build 912 线程实证，见草案 §9.1） |
 | **C2 poller 就绪 Accept（2026-09-25 冻结）** | `ServeAcceptLoop` 默认走 `RunAcceptPollerLoop` 就绪驱动：core `platform_poller_*` readiness（`nextpas.core.platform.io` + `.base`；`create→enable_wake→add[peReadable]→wait(-1)→drain_wake→wake→close`），listener 经 `ITcpListenerRuntime`（非阻塞 `TryAccept`）+ `ITcpSocketRuntime.NativeSocketHandle` 取 fd，`UserData=nil`，wake 条目 `Pointer(1)`，EINTR(=4) 重试；就绪后批量取连接（`ACCEPT_BATCH_MAX=64`，level-triggered 未清空立即再触发）；shutdown 经 `WakeAcceptPoller` 即时唤醒（eventfd 水平语义不丢唤醒）+ `StopEv` 收敛；poller 不可用（建/使能/挂接失败）回退旧 50ms 轮询（`RunAcceptPollLoop` 原语义）。TCP/UDS 同为 `TTcpListener` 类，路径统一，`QueryInterface` 失败即回退。门测 TC-MS-004（test_daemon C2：突发 16 连接全服务 + 排空）。 |
 | **C3 accept 背压（2026-09-26 冻结）** | `TrySubmitAcceptedConn` 单源（poller 批量与旧轮询共用）：`TTcpServerConnGate.TryEnter`（`SetConnMaxConns` 注入，默认 0 不限，负值归零，调用期解引；`ServeConnSlotDirect` 收尾 `Leave`，接口持有防悬垂）→ `SharedSchedGate.TryEnter(scMeta, 1)`（瞬时准入，提交后即 `Leave`；queue/reject 统一按 shed 处理）→ 提交；任一步失败关闭连接 + 归还 + 计数（`TAcceptStats{Accepted,ShedSched,ShedConns}` 快照读）；accept 线程永不阻塞（只用 `TryEnter`）。lane 取 `scMeta`（8/32 宽松档；握手前无工具身份，进 agent/net lane 名不副实/挪用配额，全局 16/144 照常生效）。握手前无回帧通道，信号由计数器 + diag 承载。门测 TC-MS-005/006（test_daemon C3：D37 占满 shed + MaxConns 超限关闭 + 注入边界）。 |
@@ -328,12 +329,12 @@ function ParseIdentityParams(const P: TJsonValue;
 
 ## 9.4 同端口 HTTP 承载 Freeze（M14 R1/R2，2026-09-30 落地）
 
-- **形态**：与 TCP daemon 同进程双监听（同 router 装配，独立 `ListenAndServe`；首字节 sniff 合流需 core 新门面，未立前不做，保持 inbound only + 禁 `http.impl.*`/`http.ext.*` 直链，禁出站 client，禁 QUIC-UDP 直连）。
+- **形态**：TCP daemon 同端口合流（首字节 sniff 为 HTTP 动词即转 H1 会话，余下走 LSP 帧；全程无新线程）。转交经 core `http.server` 新门面 `ServeAcceptedHttpConn`（sniff 消费段 prefix 重放落 core，禁 `http.impl.*` 直链）；禁出站 client，禁 QUIC-UDP 直连。
 - **路由**：`/healthz` + `/readyz` 免鉴权（`HealthCheckMiddleware`）；`/rpc` 走 `THttpAgentBridge.HandleRpcJson`（Decode → `TAgentServer.Handle` → Encode，与 TCP LSP 帧同语义）；`/ws` 双向承载 JSON-RPC（鉴权失败静默 `Exit` + `Origin: null` 拒）；`/event` SSE 首帧 `server.connected`（鉴权失败 401）；`/ui/*` 见 `server.web`（自持三页 + PWA 壳，无外域）。
 - **鉴权双通道 fail-closed**：`Authorization: Bearer <token>` 经 `core.text.strings.StringsCutPrefix` 单源剥离（禁 `System.Copy` 直调；空/短串/大小写不匹配一律 miss）回落 `?auth_token=`；服务端 `AAuthToken <> ''` 且不等即 `/rpc` 401 `-32001` / `/ws` 静默断 / `/event` 401；`server.auth` 空白 token 视为缺失；`cli.serverops` 非回环无 token 拒启。
 - **跟随语义**：`code888/event/subscribe{sessionIds:[...]}` 覆盖写跟随集，`IsFollower` 恒真；`run/cancel/bind/unbind` 四写操作一律 `-32602` 只读，读放行；门在 session 域统一入口先于 `Find`（防 `unknown session` 掩盖只读语义）。
-- **事件驱动**：`ServerHttpOptions`（`Production` + threaded 回退 epoll）为生产缺省单源；`NewServerHttpServer` 同规则强制（经 `http.base` 复出枚举，不直链 `impl`）。
-- **门测**：`test_http` **8** 绿（往返/坏帧/未授权/装配/跟随 + 取消拒/三页装配/Bearer 单源 fail-closed/事件驱动缺省）。
+- **事件驱动**：`ServerHttpOptions`（`Production` + threaded 回退 epoll）为生产缺省单源；`NewServerHttpServer` 同规则强制（经 `http.base` 复出枚举，不直链 `impl`）。H1 会话是阻塞驱动：转交前连接切回阻塞（只影响本连接执行池 worker，reactor 不受影响）；reactor 只做摘除不跑会话。
+- **门测**：`test_http` **11** 绿（往返/坏帧/未授权/装配/跟随 + 取消拒/三页装配/Bearer 单源 fail-closed/事件驱动缺省 + 动词判定/sniff 回环/同连接 200 回环）。
 
 ## 10. 相关文档
 

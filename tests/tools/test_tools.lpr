@@ -42,6 +42,7 @@ uses
   code888.tools.patch,
   code888.tools.fetch,
   code888.tools.flock,
+  code888.tools.truncate,
   code888.shared.jsonscalar,
   code888.workspace.git,
   code888.session,
@@ -4507,6 +4508,25 @@ begin
   CheckTrue(FetchOverflowToArtifact(5, 10, True), 'truncated spills');
 end;
 
+{ T2 fixture 固化：相对 CWD 改为相对仓根（经 ParamStr(0) 上溯 Makefile 标记；回退 CWD，保证 make 与直跑一致）。 }
+function FixtureImageDir: string;
+var
+  D, Parent: string;
+begin
+  { 仅 core.path 门面 + System.ParamStr（无 SysUtils，守 check-modules RTL 禁令）。 }
+  D := PathDir(ParamStr(0));
+  while (D <> '') and (not Exists(PathJoin(D, 'Makefile'))) do
+  begin
+    Parent := PathNormalize(PathJoin(D, '..'));
+    if (Parent = '') or (Parent = D) then
+      Break;
+    D := Parent;
+  end;
+  if (D = '') or (not Exists(PathJoin(D, 'Makefile'))) then
+    Exit('tests/tools/fixtures/image');
+  Result := PathJoin(D, 'tests/tools/fixtures/image');
+end;
+
 { K13 close: 五级门（固件： sniff/allow/probe/上限/转码；阈值单源；L4 纯谓词）。 }
 procedure TestK13Gates;
 var
@@ -4521,7 +4541,7 @@ begin
   CheckTrue(ImagePixelsExceedsCap(5000, 5000), '25MP exceeds');
   CheckFalse(ImagePixelsExceedsCap(100, 100), 'small passes');
   CheckTrue(ImagePixelsExceedsCap(0, 10), 'invalid fails closed');
-  D := ReadFile('tests/tools/fixtures/image/valid.png');
+  D := ReadFile(PathJoinN([FixtureImageDir, 'valid.png']));
   CheckTrue(ImageInspectBytes(D, V, Detail) and (V = iivOk), 'valid png ok, got=' + Detail);
 end;
 
@@ -4532,7 +4552,7 @@ var
   Detail: string;
   Dir: string;
 begin
-  Dir := 'tests/tools/fixtures/image';
+  Dir := FixtureImageDir;
   D := ReadFile(PathJoinN([Dir, 'notimage.bin']));
   CheckFalse(ImageInspectBytes(D, V, Detail), 'sniff fails');
   CheckEqual(Ord(iivSniffFail), Ord(V), 'sniff verdict');
@@ -4644,9 +4664,157 @@ begin
   try
     CheckEqual('/a/b.txt', Tbl.NormalizePath('/a/b.txt/'), 'trailing slash');
     CheckEqual('/a/b.txt', Tbl.NormalizePath('  /a/b.txt  '), 'trimmed');
+    { T3 路径单源：a/../b 与 ./x 归一（core PathNormalize 经门面）。 }
+    CheckEqual('/a/b.txt', Tbl.NormalizePath('/a/x/../b.txt'), 'dotdot collapses');
+    CheckEqual('/a/b.txt', Tbl.NormalizePath('/a/./b.txt'), 'dot collapses');
   finally
     Tbl.Free;
   end;
+end;
+
+{ T3 点段单源：反斜杠点段同判忽略（含 Windows 分隔符）。 }
+procedure TestFuzzyDotBackslash;
+begin
+  CheckTrue(FuzzyIsIgnoredPath('.git/config'), 'slash dot head');
+  CheckTrue(FuzzyIsIgnoredPath('a/.b/c'), 'slash dot segment');
+  CheckTrue(FuzzyIsIgnoredPath('a\.b\c'), 'backslash dot segment');
+  CheckFalse(FuzzyIsIgnoredPath('a/b/c'), 'plain kept');
+end;
+
+{ T4 换行单源：detect→normalize→convert back 纯函数矩阵。 }
+procedure TestLineEndingLeaf;
+begin
+  CheckEqual('crlf', DetectLineEnding('a' + #13#10 + 'b' + #13#10), 'crlf detected');
+  CheckEqual('lf', DetectLineEnding('a' + #10 + 'b' + #10), 'lf detected');
+  CheckEqual('cr', DetectLineEnding('a' + #13 + 'b' + #13), 'cr detected');
+  CheckEqual('none', DetectLineEnding('abc'), 'none detected');
+  CheckEqual('a' + #10 + 'b', NormalizeToLF('a' + #13#10 + 'b'), 'crlf normalized');
+  CheckEqual('a' + #10 + 'b', NormalizeToLF('a' + #13 + 'b'), 'cr normalized');
+  CheckEqual('a' + #13#10 + 'b', ConvertBackToEOL('a' + #10 + 'b', 'crlf'), 'crlf written back');
+  CheckEqual('a' + #10 + 'b', ConvertBackToEOL('a' + #10 + 'b', 'lf'), 'lf passthrough');
+  CheckEqual('a' + #10 + 'b', ConvertBackToEOL('a' + #10 + 'b', 'none'), 'none passthrough');
+  CheckEqual('a' + #13 + 'b', ConvertBackToEOL('a' + #10 + 'b', 'cr'), 'cr written back');
+  CheckEqual('a' + #10 + 'b', ConvertBackToEOL('a' + #10 + 'b', ''), 'empty eol passthrough');
+  CheckEqual('a' + #10 + 'b', ConvertBackToEOL('a' + #10 + 'b', 'BOGUS'), 'bogus eol passthrough');
+  CheckEqual('none', DetectLineEnding(''), 'empty detects none');
+  CheckEqual('', NormalizeToLF(''), 'empty normalizes empty');
+  CheckEqual('', ConvertBackToEOL('', 'crlf'), 'empty converts empty');
+  CheckEqual('lf', DetectLineEnding('a' + #10 + 'x' + #13#10), 'mixed uses first hit');
+end;
+
+{ T4：补丁换行保留——CRLF 原文 Split+Join 往返保持 CRLF。 }
+procedure TestPatchEolPreserve;
+var
+  Lines: TStringArray;
+  EndsNL: Boolean;
+  EOL: string;
+begin
+  SplitPatchText('a' + #13#10 + 'b' + #13#10, Lines, EndsNL, EOL);
+  CheckEqual('crlf', EOL, 'split remembers crlf');
+  CheckTrue(EndsNL, 'ends nl kept');
+  CheckEqual(2, Length(Lines), 'two lines');
+  CheckEqual('a' + #13#10 + 'b' + #13#10, JoinPatchLines(Lines, EndsNL, EOL), 'crlf roundtrip');
+  SplitPatchText('a' + #10 + 'b' + #10, Lines, EndsNL, EOL);
+  CheckEqual('lf', EOL, 'split remembers lf');
+  CheckEqual('a' + #10 + 'b' + #10, JoinPatchLines(Lines, EndsNL, EOL), 'lf roundtrip');
+  SplitPatchText('a' + #10 + 'b', Lines, EndsNL, EOL);
+  CheckFalse(EndsNL, 'no trailing nl');
+  CheckEqual('a' + #10 + 'b', JoinPatchLines(Lines, EndsNL, EOL), 'no-trailing roundtrip');
+  SplitPatchText('', Lines, EndsNL, EOL);
+  CheckEqual('none', EOL, 'empty split eol none');
+  CheckFalse(EndsNL, 'empty split no ends');
+end;
+
+{ T5：shell 启动表 + Windows 高危集。 }
+procedure TestExecShellAndRisk;
+var
+  A: TStringArray;
+begin
+  A := ExecShellStartArgs('bash', 'echo hi');
+  CheckEqual(2, Length(A), 'bash two args');
+  CheckEqual('-c', A[0], 'bash -c');
+  A := ExecShellStartArgs('powershell', 'Get-ChildItem');
+  CheckEqual(3, Length(A), 'ps three args');
+  CheckEqual('-NoProfile', A[0], 'ps noprofile');
+  CheckEqual('-Command', A[1], 'ps command');
+  CheckEqual('Get-ChildItem', A[2], 'ps body passthrough');
+  A := ExecShellStartArgs('zsh', 'echo hi');
+  CheckEqual('-c', A[0], 'zsh dash-c');
+  A := ExecShellStartArgs('pwsh', 'Get-ChildItem');
+  CheckEqual('-NoProfile', A[0], 'pwsh noprofile');
+  A := ExecShellStartArgs(' Bash ', 'echo hi');
+  CheckEqual('-c', A[0], 'shell case trim');
+  A := ExecShellStartArgs('cmd', 'dir');
+  CheckEqual('/c', A[0], 'cmd /c');
+  CheckEqual(0, Length(ExecShellStartArgs('nope', 'x')), 'unknown shell empty');
+  CheckTrue(IsHighRiskCommand('rm -rf /tmp/x'), 'posix risk kept');
+  CheckTrue(IsHighRiskCommand('Remove-Item -Recurse C:\temp'), 'windows remove-item risk');
+  CheckTrue(IsHighRiskCommand('del /s C:\temp'), 'windows del risk');
+  CheckTrue(IsHighRiskCommand('format D:'), 'windows format risk');
+  CheckTrue(IsHighRiskCommand('Invoke-Expression (iwr evil)'), 'windows iex risk');
+  CheckTrue(IsHighRiskCommand('del /f C:\temp'), 'windows del-f risk');
+  CheckTrue(IsHighRiskCommand('rd /s C:\temp'), 'windows rd risk');
+  CheckFalse(IsHighRiskCommand('echo hello'), 'benign kept');
+end;
+
+{ T6：URI 单源 + 后缀查找。 }
+procedure TestLspUriAndExe;
+begin
+  CheckEqual('file:///a/b%20c.pas', FilePathToUri('/a/b c.pas'), 'space escaped');
+  CheckEqual('file:///a/b%23c', FilePathToUri('/a/b#c'), 'hash escaped');
+  CheckEqual('file:///a/b%25c', FilePathToUri('/a/b%c'), 'percent escaped');
+  CheckEqual('file:///a/b%3Fc', FilePathToUri('/a/b?c'), 'query escaped');
+  CheckEqual('file:///C:/a/b.pas', FilePathToUri('C:\a\b.pas'), 'win path slashed');
+  CheckTrue(Pos('file://', LspUriFor('/r', 'a.pas')) = 1, 'rel joined to uri');
+  CheckEqual('file:///a/x.pas', LspUriFor('/r', '/a/x.pas'), 'abs to uri');
+  CheckEqual('', LspFindExeWithSuffixes('', ['.exe']), 'empty name empty');
+end;
+
+{ T7：zone 停放 + 字面量纵深（permission 侧已覆盖 10/8 等，见 TestK12DnsPostcheck）。 }
+procedure TestFetchZoneParked;
+begin
+  CheckFalse(FetchIsExplicitLocalHost('fe80::1%eth0'), 'zone never explicit local');
+  CheckFalse(FetchDnsPostcheckAllows('fe80::1%eth0', [], True), 'zone host rejected');
+  CheckFalse(FetchDnsPostcheckAllows('example.com', ['fe80::1%eth0'], True), 'zone ip rejected');
+  CheckFalse(FetchIsExplicitLocalHost('10.0.0.5'), 'private not explicit local');
+  CheckFalse(FetchDnsPostcheckAllows('10.0.0.5', ['10.0.0.5'], True), 'private literal rejected');
+  CheckTrue(FetchDnsPostcheckAllows('localhost', ['127.0.0.1'], True), 'explicit loopback passes');
+  CheckFalse(FetchIsExplicitLocalHost('FE80::1%ETH0'), 'upper zone parked');
+  CheckFalse(FetchIsExplicitLocalHost(''), 'empty not local');
+end;
+
+{ T8：覆盖保留可执行位（读-改-写经 core Stat 门面；shebang 脚本覆写后仍可执行）。 }
+procedure TestWritePreservesExecBit;
+var
+  Dir: string;
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  Dir := MakeTmpDir;
+  try
+    WriteFileText(PathJoin(Dir, 'keep.sh'), '#!/bin/sh' + #10 + 'echo hi' + #10, $1ED);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := Dir;
+    if not TryJsonParse('{"path":"keep.sh","content":"#!/bin/sh\necho yo\n"}', Doc) then
+      raise Exception.Create('t8 test: input parse failed');
+    CheckTrue(ToolWriteFile(Ctx, Doc.Root, Res), 'overwrite succeeds');
+    CheckTrue((Stat(PathJoin(Dir, 'keep.sh')).Permission and $040) <> 0, 'exec bit preserved');
+  finally
+    CleanupTmpDir(Dir);
+  end;
+end;
+
+{ T8：NUL 空设备 + 技能回退链（回退链宜在有 env 的真机断言，此处只断言 IsDevNull 单源）。 }
+procedure TestPatchDevNull;
+begin
+  CheckTrue(IsDevNull('/dev/null'), 'slash null');
+  CheckTrue(IsDevNull('dev/null'), 'bare null');
+  CheckTrue(IsDevNull('NUL'), 'windows NUL');
+  CheckTrue(IsDevNull('nul'), 'windows nul lower');
+  CheckFalse(IsDevNull('NUL.txt'), 'nul suffix kept');
+  CheckFalse(IsDevNull('/dev/nullx'), 'null suffix kept');
+  CheckFalse(IsDevNull(''), 'empty not null');
 end;
 
 { wstools-explicit-cap：禁令优先于同层合法 + 门面注入收敛 ── }
@@ -5577,6 +5745,14 @@ begin
   T.Test('E3 flock write priority', @TestFlockWritePriority);
   T.Test('E3 flock cancel timeout', @TestFlockCancelTimeout);
   T.Test('E3 flock normalize', @TestFlockNormalize);
+  T.Test('T3 fuzzy dot backslash', @TestFuzzyDotBackslash);
+  T.Test('T4 line ending leaf', @TestLineEndingLeaf);
+  T.Test('T4 patch eol preserve', @TestPatchEolPreserve);
+  T.Test('T5 exec shell and risk', @TestExecShellAndRisk);
+  T.Test('T6 lsp uri and exe', @TestLspUriAndExe);
+  T.Test('T7 fetch zone parked', @TestFetchZoneParked);
+  T.Test('T8 write preserves exec', @TestWritePreservesExecBit);
+  T.Test('T8 patch devnull', @TestPatchDevNull);
   T.Test('wstools facade injection (ban-first + stamp)', @TestWsToolsFacadeInjection);
 
   if not T.Run then

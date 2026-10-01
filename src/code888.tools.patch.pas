@@ -56,6 +56,10 @@ function ToolApplyPatch(const ACtx: TToolContext; const AInput: TJsonValue;
 { K2.1: 旧名保留一行转发（语义见 shared.jsonscalar） }
 function GetStrField(const AInput: TJsonValue; const AName: string): string;
 
+{ T8 单源：a//b/ 前缀剥离 + 空设备判定（含 Windows NUL，大小写不敏感）。 }
+function StripAB(const APath: string): string;
+function IsDevNull(const APath: string): Boolean;
+
 { 纯核：解析 unified diff（---/+++/@@；a//b/ 前缀剥离；\ No newline 容忍跳过） }
 function ParseUnifiedPatch(const APatch: string; out AFiles: TPatchFileArray;
   out AErr: string): Boolean;
@@ -63,10 +67,17 @@ function ParseUnifiedPatch(const APatch: string; out AFiles: TPatchFileArray;
 function ApplyPatchToLines(const AOrig: TStringArray; AOrigEndsNL: Boolean;
   const AFile: TPatchFile; out ANew: TStringArray; out ANewEndsNL: Boolean;
   out AErr: string): Boolean;
-{ 文本 <-> 行数组（含尾换行标记） }
+{ 文本 <-> 行数组（含尾换行标记 + 原换行种类；T4 换行保留：
+  SplitPatchText 记 AEOL（crlf/lf/cr/none，按首次命中；混合换行文件按首签归一写回，
+  属已知诚实边界）；JoinPatchLines 按 AEOL 写回；
+  旧双参重载保留一轮 deprecated 转发，走 LF 语义）。 }
 procedure SplitPatchText(const AText: string; out ALines: TStringArray;
-  out AEndsNL: Boolean);
-function JoinPatchLines(const ALines: TStringArray; AEndsNL: Boolean): string;
+  out AEndsNL: Boolean); overload;
+procedure SplitPatchText(const AText: string; out ALines: TStringArray;
+  out AEndsNL: Boolean; out AEOL: string); overload;
+function JoinPatchLines(const ALines: TStringArray; AEndsNL: Boolean): string; overload;
+function JoinPatchLines(const ALines: TStringArray; AEndsNL: Boolean;
+  const AEOL: string): string; overload;
 
 implementation
 
@@ -79,10 +90,11 @@ uses
   nextpas.core.text.conv,
   code888.shared.jsonscalar,
   code888.tools.errors,
-  code888.tools.fs;
+  code888.tools.fs,
+  code888.tools.truncate;
 
 function StripAB(const APath: string): string;
-begin
+begin  { iface declared above (T8) }
   if (Copy(APath, 1, 2) = 'a/') or (Copy(APath, 1, 2) = 'b/') then
     Result := Copy(APath, 3, MaxInt)
   else
@@ -91,7 +103,9 @@ end;
 
 function IsDevNull(const APath: string): Boolean;
 begin
-  Result := (APath = '/dev/null') or (APath = 'dev/null');
+  { T8 单源（含 Windows NUL 空设备；大小写不敏感，fail-closed 保持）。 }
+  Result := (APath = '/dev/null') or (APath = 'dev/null') or
+    (LowerCase(Trim(APath)) = 'nul');
 end;
 
 { @@ -a[,b] +c[,d] @@ 解析；缺省 count=1；非法 False }
@@ -167,11 +181,20 @@ end;
 procedure SplitPatchText(const AText: string; out ALines: TStringArray;
   out AEndsNL: Boolean);
 var
+  LEOL: string;
+begin
+  SplitPatchText(AText, ALines, AEndsNL, LEOL);
+end;
+
+procedure SplitPatchText(const AText: string; out ALines: TStringArray;
+  out AEndsNL: Boolean; out AEOL: string);
+var
   S: string;
   I, Start, N, Idx: Integer;
 begin
   ALines := nil;
   AEndsNL := False;
+  AEOL := DetectLineEnding(AText);
   if AText = '' then
     Exit;
   S := AText;
@@ -200,22 +223,44 @@ begin
 end;
 
 function JoinPatchLines(const ALines: TStringArray; AEndsNL: Boolean): string;
+begin
+  Result := JoinPatchLines(ALines, AEndsNL, 'lf');
+end;
+
+function JoinPatchLines(const ALines: TStringArray; AEndsNL: Boolean;
+  const AEOL: string): string;
 var
   B: IStringBuilder;
   I: Integer;
+  Sep, Tail: string;
 begin
   if Length(ALines) = 0 then
     Exit('');
-  { Builder 流式装配 8192 预分配，单次 WriteFileText 原子落盘 }
+  { T4 换行保留：分隔符与尾换行按原文 AEOL 写回；Builder 流式装配 8192 预分配。 }
+  if AEOL = 'crlf' then
+  begin
+    Sep := #13#10;
+    Tail := #13#10;
+  end
+  else if AEOL = 'cr' then
+  begin
+    Sep := #13;
+    Tail := #13;
+  end
+  else
+  begin
+    Sep := #10;
+    Tail := #10;
+  end;
   B := MakeStringBuilder(8192);
   for I := 0 to High(ALines) do
   begin
     if I > 0 then
-      B.AppendChar(#10);
+      B.AppendStr(Sep);
     B.AppendStr(ALines[I]);
   end;
   if AEndsNL then
-    B.AppendChar(#10);
+    B.AppendStr(Tail);
   Result := B.ToString;
 end;
 
@@ -475,6 +520,7 @@ var
   Err, Target, Full, Content: string;
   OrigLines, NewLines: TStringArray;
   OrigEnds, NewEnds: Boolean;
+  OrigEOL: string;
   FI: Integer;
   B: IJsonBuilder;
 begin
@@ -512,6 +558,7 @@ begin
       end
       else
       begin
+        OrigEOL := 'lf';
         if not FileExists(Full) then
           Exit(Fail('target not found: ' + Target));
         if FileSize(Full) > kPatchMaxFileBytes then
@@ -526,7 +573,7 @@ begin
         end;
         if Pos(#0, Content) > 0 then
           Exit(Fail('binary file refused: ' + Target));
-        SplitPatchText(Content, OrigLines, OrigEnds);
+        SplitPatchText(Content, OrigLines, OrigEnds, OrigEOL);
       end;
       if not ApplyPatchToLines(OrigLines, OrigEnds, Files[FI],
         NewLines, NewEnds, Err) then
@@ -547,7 +594,18 @@ begin
       begin
         try
           MkdirAll(PathDir(Full), PermDirDefault);
-          WriteFileText(Full, JoinPatchLines(NewLines, NewEnds), PermDefault);
+          { T8：覆盖保留原 mode（同 fs.WriteFile；新建走默认）。 }
+          if Exists(Full) then
+            try
+              WriteFileText(Full, JoinPatchLines(NewLines, NewEnds, OrigEOL), Stat(Full).Permission);
+            except
+              on E: ECore do
+                WriteFileText(Full, JoinPatchLines(NewLines, NewEnds, OrigEOL), PermDefault);
+              on E: ENextPasError do
+                WriteFileText(Full, JoinPatchLines(NewLines, NewEnds, OrigEOL), PermDefault);
+            end
+          else
+            WriteFileText(Full, JoinPatchLines(NewLines, NewEnds, OrigEOL), PermDefault);
         except
           on E: ECore do
             Exit(Fail('write failed: ' + Target));

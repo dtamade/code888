@@ -22,7 +22,18 @@ uses
 
 var
   T: TTestSuite;
+  OK: Boolean;
   GFixtureSeq: Integer;
+  { 进程独占夹具根（TempDir 唯一后缀）：共享 TMPDIR 下多进程同跑时
+    序列计数器都从 0 起，固定名夹具互删（与 bench_phase1 同类竞争）；
+    唯一根目录根除该竞争，进程结束时整体移除。 }
+  GFixtureBase: string;
+
+{ 夹具路径：统一落在进程独占根下 }
+function FxPath(const AName: string): string;
+begin
+  Result := PathJoin([GFixtureBase, AName]);
+end;
 
 { RunGit helper: run system git in ADir for setup operations not covered by core }
 procedure RunGit(const ADir: string; const AArgs: array of string);
@@ -41,7 +52,7 @@ var
   B: TBytes;
 begin
   Inc(GFixtureSeq);
-  Result := PathJoin([GetTempDir, 'code888_wt_' + IntToStr(GFixtureSeq)]);
+  Result := FxPath('code888_wt_' + IntToStr(GFixtureSeq));
   if Exists(Result) then RemoveAll(Result);
   MkdirAll(Result, PermDirDefault);
   Mgr := NewGitManager;
@@ -975,7 +986,7 @@ var
   TmpDir, SrcFile, DstFile: string;
 begin
   { 验证 core.fs.CloneFile facade 可用（CoW 优先回退普通复制） }
-  TmpDir := PathJoin([GetTempDir, 'code888_clone_test']);
+  TmpDir := FxPath('code888_clone_test');
   if DirectoryExists(TmpDir) then RemoveAll(TmpDir);
   try
     MkdirAll(TmpDir, PermDirDefault);
@@ -995,7 +1006,7 @@ var
   TmpDir, SrcTree, DstTree: string;
 begin
   { 验证 core.fs.CopyTree facade 递归复制（CoW 优先回退普通复制） }
-  TmpDir := PathJoin([GetTempDir, 'code888_copytree_test']);
+  TmpDir := FxPath('code888_copytree_test');
   if DirectoryExists(TmpDir) then RemoveAll(TmpDir);
   try
     SrcTree := PathJoin([TmpDir, 'src']);
@@ -2063,6 +2074,7 @@ end;
 
 begin
   GFixtureSeq := 0;
+  GFixtureBase := TempDir('', 'code888_wtbase');
   GAttachCallCount := 0;
   GAttachResult := True;
   GAttachError := '';
@@ -2120,6 +2132,8 @@ begin
   T.Test('store log event (S10)', @TestStoreLogEvent);
   T.Test('workspace integration', @TestWorkspaceIntegration);
   T.Test('random hex8 shape and uniqueness', @TestRandomHex8);
-  if not T.Run then
+  OK := T.Run;
+  RemoveAll(GFixtureBase);
+  if not OK then
     Halt(1);
 end.

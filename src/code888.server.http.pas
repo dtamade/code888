@@ -1,8 +1,8 @@
-{ M14 server.http — 同端口 HTTP 承载（R1 /rpc 鉴权 + R2 /ws + /event + /ui）。
+{ M14 server.http — 同端口 HTTP 承载（R1 /rpc鉴权 + R2 /ws + /event + /ui）。
   薄装配：core http.server + router + healthcheck + websocket（阻塞 Upgrade 先行）现货；
   agent 语义复用 TAgentServer.Handle；背压/关停沿用 daemon 既有门闩，不另建池。
-  同端口形态：与 TCP daemon 同进程双监听（同 router 装配，独立 ListenAndServe；
-  首字节 sniff 合流需 core 新门面，未立前不做，保持 inbound only + 禁 impl 直链）。 }
+  同端口合流：daemon 首包 sniff 为 HTTP 时经 ServeAcceptedHttpConn 跑完 H1
+  会话（core http.server 门面，prefix 重放落 core）；禁 impl 直链。 }
 unit code888.server.http;
 
 {$I nextpas.core.settings.inc}
@@ -11,6 +11,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.net.intf,
   nextpas.core.http.base,
   nextpas.core.http.intf,
   nextpas.core.http.server,
@@ -24,6 +25,8 @@ uses
   code888.server.gate;
 
 type
+  { daemon 侧合流缝：IHttpHandler 别名经本单元导出，daemon 不直链 core http.intf。 }
+  ICode888HttpHandler = nextpas.core.http.intf.IHttpHandler;
   { 每请求装配：连接级复用 Gates，请求级新建 TAgentServer 直写响应体。
     Method 语义与 TCP LSP 帧完全一致：Decode → Handle → Encode。 }
   THttpAgentBridge = class
@@ -42,6 +45,16 @@ function NewServerHttpServer(const AHandler: IHttpHandler;
   const AOptions: THttpServerOptions): IHttpServer;
 { 生产缺省：Production + 事件驱动（禁 threaded 回退意图的单源）。 }
 function ServerHttpOptions: THttpServerOptions;
+{ 同端口合流：已 Accept 且 sniff 为 HTTP 的连接，同连接线程跑完 H1 会话。
+  由 daemon 的 ServeConnDirect/ServeConnSlotDirect/reactor 转交调用；
+  连接阻塞面由调用方在转交前切好，无新线程。 }
+procedure ServeHttpConn(const AConn: ITcpStream; const AHandler: IHttpHandler;
+  const AOptions: THttpServerOptions; const APrefix: string);
+{ 首包动词判定（纯函数）：daemon 首包直判与回退 sniff 共用单源。 }
+function HttpPrefixIsMethod(const ABuf: string): Boolean;
+{ 非阻塞首段 sniff：HTTP 动词起首即 True 并带回已消费段；余下走 LSP 帧。
+  最多读 7 字节，无线程、无语义改动。 }
+function ConnSniffHttp(const AConn: ITcpStream; out ASniff: string): Boolean;
 
 implementation
 
@@ -222,6 +235,70 @@ begin
   Result := THttpServerOptions.Production;
   if Result.Backend = tsbThreaded then
     Result.Backend := tsbEpoll;
+end;
+
+{ 同上：daemon 首包 sniff 消费段经 core prefix 重放回流上。 }
+procedure ServeHttpConn(const AConn: ITcpStream; const AHandler: IHttpHandler;
+  const AOptions: THttpServerOptions; const APrefix: string);
+begin
+  ServeAcceptedHttpConn(AConn, AHandler, AOptions, APrefix);
+end;
+
+{ M14: 首包动词判定纯算——GET/POST/PUT/DELETE/HEAD/OPTIONS/PATCH 起首
+  （大小写折叠）；4 字节以下永假。 }
+function HttpPrefixIsMethod(const ABuf: string): Boolean;
+var
+  LHead: string;
+  I: Integer;
+begin
+  Result := False;
+  if Length(ABuf) < 4 then
+    Exit;
+  LHead := System.Copy(ABuf, 1, 8);
+  for I := 1 to Length(LHead) do
+    if (LHead[I] >= 'a') and (LHead[I] <= 'z') then
+      LHead[I] := AnsiChar(Ord(LHead[I]) - 32);
+  Result := (System.Copy(LHead, 1, 4) = 'GET ') or (System.Copy(LHead, 1, 5) = 'POST ') or
+    (System.Copy(LHead, 1, 4) = 'PUT ') or (System.Copy(LHead, 1, 7) = 'DELETE ') or
+    (System.Copy(LHead, 1, 5) = 'HEAD ') or (System.Copy(LHead, 1, 8) = 'OPTIONS ') or
+    (System.Copy(LHead, 1, 6) = 'PATCH ');
+end;
+
+{ M14: 首字节 sniff——HTTP 动词起首进 HTTP transport 同连接服务；余下走 LSP 帧。
+  判定经 TryRead 非阻塞读首段（连接线程内一次，最多 7 字节快照进 sniff
+  缓冲供 HTTP 侧重放），无线程、无语义改动。 }
+function ConnSniffHttp(const AConn: ITcpStream; out ASniff: string): Boolean;
+const
+  SNIFF_N = 7;
+var
+  LBuf: array[0..SNIFF_N - 1] of Byte;
+  LGot: SizeUInt;
+  LText: string;
+  LRt: ITcpStreamRuntime;
+  LR: TTcpStreamIOResult;
+begin
+  Result := False;
+  ASniff := '';
+  FillChar(LBuf[0], SNIFF_N, 0);
+  LRt := nil;
+  try
+    AConn.QueryInterface(ITcpStreamRuntime, LRt);
+  except
+    Exit;
+  end;
+  if LRt = nil then
+    Exit;
+  try
+    LR := LRt.TryRead(LBuf[0], SNIFF_N, LGot);
+  except
+    Exit;
+  end;
+  if (LR <> tsiorOk) or (LGot < 4) then
+    Exit;
+  SetString(LText, PAnsiChar(@LBuf[0]), Integer(LGot));
+  Result := HttpPrefixIsMethod(LText);
+  if Result then
+    ASniff := LText;
 end;
 
 end.

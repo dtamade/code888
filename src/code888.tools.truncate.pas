@@ -12,6 +12,14 @@ uses
 procedure TruncateToolResult(var AResult: TToolResult);
 function TruncationMarker(const AOmitted: Integer): string;
 
+{ T4 换行单源（纯函数）：detect→normalize→convert back。
+  - DetectLineEnding：按首次命中的换行定种类（crlf/lf/cr；无则 none）；混合输入以首签为准（调用方 Split 全文单 EOL 设计）。
+  - NormalizeToLF：CRLF→LF，孤立 CR→LF。
+  - ConvertBackToEOL：将 LF 按目标换行写回（crlf 添 CR，cr 全换 CR，余下原样）。 }
+function DetectLineEnding(const S: string): string;
+function NormalizeToLF(const S: string): string;
+function ConvertBackToEOL(const S, AEOL: string): string;
+
 implementation
 
 { POSIX 行数：'' → 0；否则换行符个数，末尾无换行再加一（末尾换行不
@@ -48,6 +56,98 @@ end;
 function TruncationMarker(const AOmitted: Integer): string;
 begin
   Result := '...[truncated: ' + IntToStr(AOmitted) + ' more bytes]';
+end;
+
+function DetectLineEnding(const S: string): string;
+var
+  I: Integer;
+begin
+  for I := 1 to Length(S) do
+    if S[I] = #10 then
+    begin
+      if (I > 1) and (S[I - 1] = #13) then
+        Exit('crlf');
+      Exit('lf');
+    end
+    else if S[I] = #13 then
+    begin
+      if (I < Length(S)) and (S[I + 1] = #10) then
+        Exit('crlf');
+      Exit('cr');
+    end;
+  Result := 'none';
+end;
+
+function NormalizeToLF(const S: string): string;
+var
+  I, O: Integer;
+begin
+  { 单次预分配线性：输出恒 ≤ 输入长。 }
+  SetLength(Result, Length(S));
+  O := 0;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] = #13 then
+    begin
+      if (I < Length(S)) and (S[I + 1] = #10) then
+        Inc(I);
+      Inc(O);
+      Result[O] := #10;
+    end
+    else
+    begin
+      Inc(O);
+      Result[O] := S[I];
+    end;
+    Inc(I);
+  end;
+  SetLength(Result, O);
+end;
+
+function ConvertBackToEOL(const S, AEOL: string): string;
+var
+  I, O: Integer;
+begin
+  if AEOL = 'crlf' then
+  begin
+    SetLength(Result, Length(S) * 2);
+    O := 0;
+    for I := 1 to Length(S) do
+      if S[I] = #10 then
+      begin
+        Inc(O);
+        Result[O] := #13;
+        Inc(O);
+        Result[O] := #10;
+      end
+      else if S[I] <> #13 then
+      begin
+        Inc(O);
+        Result[O] := S[I];
+      end;
+    SetLength(Result, O);
+    Exit;
+  end;
+  if AEOL = 'cr' then
+  begin
+    SetLength(Result, Length(S));
+    O := 0;
+    for I := 1 to Length(S) do
+      if S[I] = #10 then
+      begin
+        Inc(O);
+        Result[O] := #13;
+      end
+      else if S[I] <> #13 then
+      begin
+        Inc(O);
+        Result[O] := S[I];
+      end;
+    SetLength(Result, O);
+    Exit;
+  end;
+  Result := S;
 end;
 
 procedure TruncateToolResult(var AResult: TToolResult);

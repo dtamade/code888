@@ -76,7 +76,11 @@ type
     taTreeEnd,
     taTreeToggleProject,
     taTreeSelAt,
-    taTreeFilterSet
+    taTreeFilterSet,
+    { FM-A：右栏页签切换（末位追加，既有序号不动；Context 保底面经
+      页签态直达，不经窄口）。 }
+    taFilePaneNext,
+    taFilePanePrev
   );
 
   { t01 只读仓储面：复核 diff 经本面查询，不直连 workspace.git；
@@ -154,6 +158,9 @@ type
   IWorkspacePort = interface(IWorkspaceRead)
     ['{7A1B2C3D-4E5F-4604-8A2B-0D1E2F304094}']
     function ListDir(const ABase: string): TDirEntryArray;
+    { FM-J：最近一次 ListDir 是否命中 IO 失败（fail-soft 空回时置位；
+      单线程 loop 即查即用；成功调用清零）。 }
+    function ListDirFailed: Boolean;
     function WorkspaceInfo: TTuiWorkspaceInfo;
     function GetSessionRoot: string;
     function GetSessionHome: string;
@@ -197,6 +204,8 @@ type
     function DiffQuery(const AWorkRoot, ARef: string;
       out AHunks: TWorkspaceDiffHunkArray; out AError: string): Boolean;
     function ListDir(const ABase: string): TDirEntryArray;
+    { FM-J：同 IWorkspacePort.ListDirFailed（组合口径一致）。 }
+    function ListDirFailed: Boolean;
     function WorkspaceInfo: TTuiWorkspaceInfo;
     function GetSessionRoot: string;
     function GetSessionHome: string;

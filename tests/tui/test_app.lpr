@@ -475,6 +475,21 @@ begin
   CheckTrue((N = 1) and (Fx[0].Kind = efReviewOpen), 'review effect');
 end;
 
+{ M-memo：/memo 解析 + effect（生产 dispatch 真路径：reducer 发 efMemoOpen，
+  loop 转会话 OpenMemo；与 TestReviewSlash 同形） }
+procedure TestMemoSlash;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  CheckTrue(TuiCommandParse('/memo') = tcMemo, 'memo parsed');
+  CheckEqual('/memo', TuiCommandName(tcMemo), 'memo name');
+  St := TuiStateInit;
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/memo'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efMemoOpen), 'memo effect');
+end;
+
 { Dispatch：Enter 出队 run effect，composer 清空 }
 procedure TestEnterDispatch;
 var
@@ -749,6 +764,7 @@ begin
   T.Test('escape task over composer (wave4 knife13)', @TestEscapeTaskOverComposer);
   T.Test('escape composer and none (wave4 knife13)', @TestEscapeComposerAndNone);
   T.Test('review slash (wave4 knife13)', @TestReviewSlash);
+  T.Test('memo slash (M-memo)', @TestMemoSlash);
   T.Test('slash help/compact (M13 S37)', @TestSlashHelpCompact);
   T.Test('optimize dispatch (M13 S33b)', @TestOptimizeEffects);
   T.Test('panels toggle (M13 S11)', @TestPanelsToggle);

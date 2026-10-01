@@ -26,10 +26,11 @@ type
     ProjectKey: string;
     DirectoryKey: string;
   end;
+  TProjectDirPairArray = array of TProjectDirPair;
 
   TProjectRegistry = class
   private
-    FPairs: array of TProjectDirPair;
+    FPairs: TProjectDirPairArray;
     function IndexOfPair(const AProjectKey, ADirectoryKey: string): Integer;
   public
     constructor Create(const AMgr: IGitManager; const ARoots: TStringArray);
@@ -40,7 +41,15 @@ type
   end;
 
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution;
+function ResolveScopeRepoRoot(const AMgr: IGitManager; const ADir: string;
+  out ARepoRoot: string): Boolean;
+{ W3 S9 单源：Cap×2 追加（0→8 起步；调用方维护 N/Cap 配对） }
+procedure AppendPairGrow(var AArr: TProjectDirPairArray; var AN, ACap: Integer;
+  const AProjectKey, ADirectoryKey: string);
+procedure AppendStrGrow(var AArr: TStringArray; var AN, ACap: Integer; const AValue: string);
 function IsIndependentGitfileDir(const ARoot: string): Boolean;
+{ gitfile 目标存在性：悬空（目标不存在）vs 有效；K95 负例/独立项共用单源 }
+function GitfileTargetExists(const AGitFile: string): Boolean;
 { worktree 主根归一（B125 门测直驱；实现零改动） }
 function WorktreeIdentityRoot(const AGitFile: string): string;
 
@@ -112,9 +121,29 @@ begin
   Result := True;
 end;
 
+{ gitfile 目标存在性：gitdir 指向的目录存在即有效，否则悬空 }
+function GitfileTargetExists(const AGitFile: string): Boolean;
+var
+  S, GD: string;
+begin
+  Result := False;
+  if not IsFile(AGitFile) then
+    Exit;
+  S := Trim(ReadFileText(AGitFile));
+  if Copy(S, 1, 7) <> 'gitdir:' then
+    Exit;
+  GD := Trim(Copy(S, 8));
+  if GD = '' then
+    Exit;
+  if not PathIsAbs(GD) then
+    GD := PathJoin2(PathDir(AGitFile), GD);
+  Result := DirectoryExists(GD) or IsFile(PathJoin2(GD, 'HEAD')) or
+    IsFile(PathJoin2(GD, 'config'));
+end;
+
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution;
 var
-  RepoRoot, IdentRoot: string;
+  RepoRoot, IdentRoot, TrimRoot, TrimRepo, ProbeDir: string;
 begin
   Result.DirectoryKey := EncodeWorkspaceKey(ARoot);
   Result.ProjectKey := '';
@@ -124,6 +153,76 @@ begin
   RepoRoot := AMgr.DiscoverRepository(ARoot);
   if RepoRoot <> '' then
   begin
+    { 发现面宿主误判守卫：测试暂存落在仓内（TMPDIR 指向仓下）时，
+      libgit2 上浮命中宿主仓而非暂存自建仓；此时返回全局桶
+      （K90/K91/K95/K98 在 TMPDIR 仓内时必现；across_fs=0 + 无 ceiling，
+      仓外判定权下沉产品侧）。判据：ARoot 下逐级向上首个含 .git 的
+      目录即自建仓边界——边界存在则以边界为准，不采纳更远的上浮根。 }
+    TrimRoot := PathTrimSep(ARoot);
+    TrimRepo := PathTrimSep(RepoRoot);
+    if (TrimRepo <> TrimRoot) then
+    begin
+      { 自建仓边界扫描：ARoot 下逐级向上首个 .git（目录或 worktree gitfile）
+        即归属边界；worktree gitfile 的归属以 WorktreeIdentityRoot 判定，
+        宿主误判（边界落在上浮根之下）才落全局桶。 }
+      ProbeDir := TrimRoot;
+      while ProbeDir <> '' do
+      begin
+        if DirectoryExists(PathJoin2(ProbeDir, '.git')) or
+          IsFile(PathJoin2(ProbeDir, '.git')) then
+          Break;
+        if PathDir(ProbeDir) = ProbeDir then
+        begin
+          ProbeDir := '';
+          Break;
+        end;
+        ProbeDir := PathDir(ProbeDir);
+      end;
+      if ProbeDir <> '' then
+      begin
+        if IsFile(PathJoin2(ProbeDir, '.git')) then
+          { gitfile 边界：先判目标存在性——悬空 gitfile（目标不存在）直接
+            落全局桶（K95 负例；不采纳更远的上浮根）；有效目标才看身份：
+            worktree 归其身份根，独立 gitfile（submodule 等）自成项目；
+            宿主 worktree gitfile 自身（身份根与 ARoot 互不包含）是宿主
+            误判，落全局桶。 }
+          IdentRoot := WorktreeIdentityRoot(PathJoin2(ProbeDir, '.git'))
+        else
+          IdentRoot := '';
+        if (ProbeDir = TrimRoot) and IsFile(PathJoin2(ProbeDir, '.git')) then
+        begin
+          if IdentRoot <> '' then
+          begin
+            Result.IdentityRoot := IdentRoot;
+            Result.ProjectKey := EncodeWorkspaceKey(IdentRoot);
+          end
+          else if GitfileTargetExists(PathJoin2(ProbeDir, '.git')) and
+            IsIndependentGitfileDir(TrimRoot) then
+          begin
+            Result.IdentityRoot := TrimRoot;
+            Result.ProjectKey := EncodeWorkspaceKey(TrimRoot);
+          end
+          else
+            Exit;
+          Exit;
+        end;
+        if IdentRoot = '' then
+          if IsIndependentGitfileDir(TrimRoot) then
+            IdentRoot := TrimRoot
+          else if DirectoryExists(PathJoin2(ProbeDir, '.git')) then
+            IdentRoot := ProbeDir
+          else
+            Exit
+        else if (Pos(TrimRoot, IdentRoot) <> 1) and (Pos(IdentRoot, TrimRoot) <> 1) then
+          { 身份根与 ARoot 互不包含：宿主误判，落全局桶 }
+          Exit;
+        Result.IdentityRoot := IdentRoot;
+        Result.ProjectKey := EncodeWorkspaceKey(IdentRoot);
+        Exit;
+      end
+      else
+        Exit;
+    end;
     IdentRoot := WorktreeIdentityRoot(PathJoin2(RepoRoot, '.git'));
     if IdentRoot = '' then
       if IsIndependentGitfileDir(ARoot) then
@@ -133,6 +232,63 @@ begin
     Result.IdentityRoot := IdentRoot;
     Result.ProjectKey := EncodeWorkspaceKey(IdentRoot);
   end;
+end;
+
+{ W3 S8 单源：capture 域的同源守卫收口为一函数——返回 RepoRoot 并执行
+  gitfile 悬空/独立项判定；调用方只做分型 raise，不复刻分支骨架。 }
+function ResolveScopeRepoRoot(const AMgr: IGitManager; const ADir: string;
+  out ARepoRoot: string): Boolean;
+var
+  TrimDir: string;
+begin
+  Result := False;
+  ARepoRoot := '';
+  if (AMgr = nil) or (ADir = '') then
+    Exit;
+  ARepoRoot := AMgr.DiscoverRepository(ADir);
+  if ARepoRoot = '' then
+    Exit;
+  TrimDir := PathTrimSep(ADir);
+  if (PathTrimSep(ARepoRoot) <> TrimDir) and
+    IsFile(PathJoin2(TrimDir, '.git')) and
+    (WorktreeIdentityRoot(PathJoin2(TrimDir, '.git')) = '') then
+  begin
+    if GitfileTargetExists(PathJoin2(TrimDir, '.git')) then
+      ARepoRoot := TrimDir
+    else
+      Exit(False);
+  end;
+  Result := True;
+end;
+
+procedure AppendPairGrow(var AArr: TProjectDirPairArray; var AN, ACap: Integer;
+  const AProjectKey, ADirectoryKey: string);
+begin
+  if AN >= ACap then
+  begin
+    if ACap = 0 then
+      ACap := 8
+    else
+      ACap := ACap * 2;
+    SetLength(AArr, ACap);
+  end;
+  AArr[AN].ProjectKey := AProjectKey;
+  AArr[AN].DirectoryKey := ADirectoryKey;
+  Inc(AN);
+end;
+
+procedure AppendStrGrow(var AArr: TStringArray; var AN, ACap: Integer; const AValue: string);
+begin
+  if AN >= ACap then
+  begin
+    if ACap = 0 then
+      ACap := 8
+    else
+      ACap := ACap * 2;
+    SetLength(AArr, ACap);
+  end;
+  AArr[AN] := AValue;
+  Inc(AN);
 end;
 
 function TProjectRegistry.IndexOfPair(const AProjectKey, ADirectoryKey: string): Integer;
@@ -172,17 +328,7 @@ begin
       if LSet.ContainsKey(LKey) then
         Continue;
       LSet.Put(LKey, True);
-      if N >= Cap then
-      begin
-        if Cap = 0 then
-          Cap := 8
-        else
-          Cap := Cap * 2;
-        SetLength(FPairs, Cap);
-      end;
-      FPairs[N].ProjectKey := R.ProjectKey;
-      FPairs[N].DirectoryKey := R.DirectoryKey;
-      Inc(N);
+      AppendPairGrow(FPairs, N, Cap, R.ProjectKey, R.DirectoryKey);
     end;
     if N <> Cap then
       SetLength(FPairs, N);
@@ -205,18 +351,7 @@ begin
   Cap := 0;
   for I := 0 to High(FPairs) do
     if FPairs[I].ProjectKey = AProjectKey then
-    begin
-      if N >= Cap then
-      begin
-        if Cap = 0 then
-          Cap := 8
-        else
-          Cap := Cap * 2;
-        SetLength(Result, Cap);
-      end;
-      Result[N] := FPairs[I].DirectoryKey;
-      Inc(N);
-    end;
+      AppendStrGrow(Result, N, Cap, FPairs[I].DirectoryKey);
   if N <> Cap then
     SetLength(Result, N);
 end;
@@ -235,16 +370,7 @@ begin
       if not Seen.ContainsKey(FPairs[I].ProjectKey) then
       begin
         Seen.Put(FPairs[I].ProjectKey, True);
-        if N >= Cap then
-        begin
-          if Cap = 0 then
-            Cap := 8
-          else
-            Cap := Cap * 2;
-          SetLength(Result, Cap);
-        end;
-        Result[N] := FPairs[I].ProjectKey;
-        Inc(N);
+        AppendStrGrow(Result, N, Cap, FPairs[I].ProjectKey);
       end;
     if N <> Cap then
       SetLength(Result, N);

@@ -25,6 +25,7 @@ uses
   code888.tui.app.status,
   code888.tui.port,
   code888.tui.loop.services,
+  code888.session,
   code888.version;
 
 type
@@ -383,8 +384,10 @@ begin
       end;
     efNeedDirList:
       begin
+        { FM-J：失败粘滞即查即用（成功清零；补全侧仍视空，行为不变）。 }
         if FWork = nil then Exit;
-        FSession.SetCompletionDirs(E.Payload, FWork.ListDir(E.Payload));
+        FSession.SetCompletionDirs(E.Payload,
+          FWork.ListDir(E.Payload), FWork.ListDirFailed);
       end;
     efOptimizePrompt:
       if FRun <> nil then FRun.OptimizePrompt(E.Payload) else Exit;
@@ -394,6 +397,14 @@ begin
     efTreeFoldSave:
       if FTreeFold <> nil then FTreeFold.SaveTreeFoldJson(E.Payload) else Exit;
     efReviewOpen: FSession.OpenReviewDiff;
+    { M-memo：/memo 开备忘录 overlay（home/key 经工作窄口注入，G12 无 FBridge）。 }
+    efMemoOpen:
+      begin
+        if FWork = nil then Exit;
+        FSession.SetMemoHome(FWork.SessionHome,
+          code888.session.EncodeWorkspaceKey(FWork.SessionRoot));
+        FSession.OpenMemo;
+      end;
     { t13o：reducer 清不到 core 的 IInputEditor（编辑器在 session 侧），
       真清由这里落地。 }
     efComposerClear: FSession.ClearComposer;
@@ -435,6 +446,8 @@ begin
     FFold, FFoldPort, LHome, LRoot);
   { 换绑后当前会话 Id 变了（SetSnapshot 落账）→ 左树重算 Loaded/未加载。 }
   RefreshSessionTree;
+  { FM-H：换绑附带刷新变更页（DiffQuery 只读，失败收敛空）。 }
+  FSession.RefreshChanges;
 end;
 
 procedure TuiAppLoop.RefreshSessionLists;

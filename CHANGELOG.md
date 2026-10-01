@@ -1,11 +1,47 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `3b45337`，2026-09-30；最近 50 条），重新生成：
-> `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；滚动纪律：G28 总验收时同步滚动）。
+> 本文件为离线快照（HEAD `42e2b4c+c9dafb1合并`，2026-10-01；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
+> `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
 
-## 快照（HEAD 3b45337，2026-09-30）
+## 快照（HEAD 42e2b4c+c9dafb1合并，2026-10-01；含 G 轮 3b45337 基线，2026-09-30）
 
+- 5bc7bcc 2026-10-01 docs(roadmap,remediation): bench/test fixture-race §8 rows + final review deviation note
+- 1254d88 2026-10-01 fix(tests): per-process unique fixture roots for test_git/test_worktree (kill shared-TMPDIR RemoveAll race)
+- 7fe4410 2026-10-01 merge(fix): bench_phase1 unique fixture dirs + explicit init branch (landing/bench-fixture-race-20261001)
+- c7e0d01 2026-10-01 fix(bench): unique per-process fixture dirs + explicit init branch (kill RemoveAll race / HEAD~1 EGitError under shared TMPDIR)
+- a8a14ff 2026-10-01 merge(docs): roll snapshot to 0d48521 (landing/docsync-0d48521-20261001)
+- fe082b2 2026-10-01 docs(changelog): roll snapshot to 0d48521
+- 0d48521 2026-10-01 merge(docs): roll snapshot to ce035ac + R3 Phase 8 DONE §8 row (landing/docsync-ce035ac-20261001)
+- b4d92d6 2026-10-01 docs(changelog,roadmap,remediation): roll snapshot to ce035ac + R3 Phase 8 DONE §8 row
+- ce035ac 2026-10-01 docs(roadmap): mark R3 Phase 8 DONE minimal loop
+- 91877a2 2026-10-01 merge(docs): roll snapshot to 9e30559 + R3 L3b §8 row (landing/docsync-9e30559-20261001)
+- abb5881 2026-10-01 docs(changelog,roadmap): roll snapshot to 9e30559 + R3 L3b §8 row
+- 9e30559 2026-10-01 merge(server): land R3 L3b-server tenant equation
+- d50bb42 2026-10-01 feat(server): R3 L3b-server tenant delivery equation
+- cc79b1d 2026-10-01 docs(session): durable ListSessions baseline + fresh skeptic evidence
+- 9cb86d8 2026-10-01 fix(session): skeptic-panel gaps closeout
+- e31da6c 2026-10-01 fix(session): re-pin core 0bb30d6 (WsAppendChunk de-inline, FPC miscompile fix)
+- 6ce4fc1 2026-10-01 fix(session): pin core 297a6fd + facade SessionMetaHasMessages forward (foldpersist build)
+- f6ad3a2 2026-10-01 feat(session): W0-W6 closeout收口
+- e8e6efd 2026-10-01 merge(docs): roll snapshot to ebe05e0 + link/session-guard/R3-L0-L3a §8 rows (landing/docsync-ebe05e0-20261001)
+- 6458395 2026-10-01 docs(changelog,roadmap,remediation): roll snapshot to ebe05e0 + link/session-guard/R3-L0-L3a §8 rows
+- ebe05e0 2026-10-01 merge(server): land R3 L3a pair schema+code
+- 5d167f3 2026-10-01 feat(server): R3 L3a pair schema+code windows
+- f3d97d6 2026-10-01 merge(fix): host-misdetect guards for in-repo TMPDIR (landing/session-tmpdir-guards-20261001)
+- 371a860 2026-10-01 fix(session): host-misdetect guards for in-repo TMPDIR (boundary scan + dangling-gitfile + capture carveouts)
+- cb6f265 2026-10-01 merge(server): land R3 L0+L1a+L1b+L2 relay base
+- e6b8ad3 2026-10-01 feat(server): R3 L2 relay ticket windows+backoff
+- 2bf351e 2026-09-30 feat(server): R3 L1b resume dedup+absent codes
+- 343ff2d 2026-09-30 merge(fix): test_link MakeBuf width follows row length (landing/tui-link-width-20260930)
+- 6e08b90 2026-09-30 fix(tui): test_link MakeBuf width follows row length (long TMPDIR no longer truncates abs-path candidate)
+- 7e86acc 2026-09-30 feat(session): R3 L0+L1a cursor index read path
+- 66d00ba 2026-09-30 merge(docs): roll snapshot to 6ae6dd0 + M14 handoff §8 row + pin e50f4c6e note (landing/m14-docsync-20260930)
+- 681121e 2026-09-30 docs(changelog,roadmap,remediation): roll snapshot to 6ae6dd0 + M14 handoff §8 row + pin e50f4c6e note
+- dd52ce4 2026-09-30 feat(server): freeze R3 hub-relay spec+plan+roadmap
+- 6ae6dd0 2026-09-30 merge(server): land M14 same-port HTTP handoff
+- 3aa690f 2026-09-30 feat(server): same-port HTTP handoff on live daemon (M14)
+- e470e20 2026-09-30 docs(changelog,roadmap,remediation): sync snapshot to 3b45337 + U-series/CONTRACT-sync §8 rows + stale-line closure (E1/E3)
 - 3b45337 2026-09-30 merge(docs): tui CONTRACT U3接线/FixCommands/§30同步 (landing/tui-contract-sync-20260930)
 - 97ff7f4 2026-09-30 docs(tui): CONTRACT同步U3接线/FixCommands/§30二处
 - b73dd15 2026-09-30 feat(tui): land U-series U0-U8 onto main (search/worker/startup/settings/render/doctor)

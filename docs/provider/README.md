@@ -10,6 +10,7 @@
 - **映射附录（实现必遵）：**  
   - [mappings/openai-compat.md](./mappings/openai-compat.md)  
   - [mappings/anthropic-messages.md](./mappings/anthropic-messages.md)  
+  - [mappings/opencode-gateway.md](./mappings/opencode-gateway.md)（兼容网关，复用 openai_compat 换址）  
 - 工具 JSON **在适配器内**按 index 拼装  
 - Fake/Replay 与真适配同一形状；默认 mock、无公网 CI  
 

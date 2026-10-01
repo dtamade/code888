@@ -7,9 +7,19 @@ program test_http;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.thread.init,
   nextpas.core.base,
+  nextpas.core.fs,
   nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.test,
+  nextpas.core.net,
+  nextpas.core.net.intf,
+  nextpas.core.thread.intf,
+  nextpas.core.platform.thread,
+  nextpas.core.time.base,
+  nextpas.core.time.deadline,
+  nextpas.core.time,
   nextpas.core.http.base,
   nextpas.core.http.intf,
   nextpas.core.http.server,
@@ -22,7 +32,12 @@ uses
   code888.server.gate,
   code888.server.http,
   code888.server.web,
-  code888.session;
+  code888.server.pair,
+  code888.server.relay,
+  code888.server.relay.dial,
+  code888.session,
+  code888.session.core,
+  code888.protocol;
 
 procedure TestRpcBridgeRoundtrip;
 var
@@ -143,12 +158,84 @@ begin
       CheckTrue(LDec.Ok, 'follower error envelope decodes');
       CheckEqual(-32602, LDec.Msg.Error.Code, 'follower cancel code');
       CheckTrue(LDec.Msg.Error.Message <> '', 'follower error message');
+      CheckTrue(Pos('"code":"readonly"', LDec.Msg.Error.Data) > 0, 'follower readonly data code');
     finally
       LServer.Free;
     end;
   finally
     LGates.Free;
   end;
+end;
+
+procedure TestResumeDedupGate;
+var
+  LServer: TAgentServer;
+  LGates: TSessionGateTable;
+  LDec: TJsonRpcDecodeResult;
+  LResp: TJsonRpcMessage;
+  LHas: Boolean;
+  LStop: Boolean;
+  LHome: string;
+  LSess: TSession;
+begin
+  LHome := GetTempDir + 'code888-resume-l1b-' + IntToStr(GetTickCount64);
+  LGates := TSessionGateTable.Create;
+  try
+    LSess := TSession.Create('rsess', '/proj/a');
+    LSess.EnablePersist(LHome, '');
+    LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'hi'), 'unit');
+    LSess.RecordMessage(MakeTextMessage('rm2', mrAssistant, 'yo'), 'unit');
+    LSess.SaveMeta;
+    LSess.Free;
+    LServer := TAgentServer.Create(LHome, nil, LGates, nil, '', nil);
+    try
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('0',
+          'code888/session/load', '{"id":"rsess"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'load session first');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('1',
+          'code888/turn/run', '{"sessionId":"rsess","text":"hi","replay":{"cursor":2,"isReplay":true}}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'replay cursor accepted');
+      CheckTrue(Pos('"deduped":true', LResp.Result) > 0, 'replay marked deduped');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('2',
+          'code888/turn/run', '{"sessionId":"rsess","text":"hi","replay":{"cursor":99,"isReplay":true}}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'fresh cursor runs turn, not deduped');
+      CheckTrue(Pos('"deduped"', LResp.Result) = 0, 'fresh run has no deduped flag');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('2',
+          'code888/turn/run', '{"sessionId":"nope","text":"hi"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkError), 'absent session refused');
+      CheckEqual(-32602, LResp.Error.Code, 'absent code');
+      CheckTrue(Pos('"code":"absent"', LResp.Error.Data) > 0, 'absent data code');
+    finally
+      LServer.Free;
+    end;
+  finally
+    LGates.Free;
+  end;
+end;
+
+procedure TestRelayTicketWindows;
+begin
+  CheckTrue(RelayTicketCheck(1000, 900, False) = rtvOk, 'ticket in window');
+  CheckTrue(RelayTicketCheck(1000, 300, False) = rtvExpired, 'ticket expired');
+  CheckTrue(RelayTicketCheck(1000, 900, True) = rtvRevoked, 'ticket revoked');
+  CheckTrue(RelayRotateAccepts(1000, 800), 'rotate window accepts');
+  CheckTrue(not RelayRotateAccepts(1000, 600), 'rotate window closed');
+end;
+
+procedure TestRelayBackoffHeartbeat;
+begin
+  CheckEqual(Int64(1), Int64(RelayBackoffSec(0)), 'backoff 0');
+  CheckEqual(Int64(2), Int64(RelayBackoffSec(1)), 'backoff 1');
+  CheckEqual(Int64(60), Int64(RelayBackoffSec(10)), 'backoff capped');
+  CheckTrue(RelayHeartbeatKeepsAlive(50, 15), 'heartbeat keeps alive');
 end;
 
 procedure TestWebAssembly;
@@ -159,6 +246,25 @@ begin
   CheckTrue(LRouter <> nil, 'web router assembled');
   CheckTrue(Pos('/ui/', WebIndexHtml) > 0, 'index self-contained');
   CheckTrue(Pos('manifest', WebIndexHtml) > 0, 'pwa manifest linked');
+end;
+
+procedure TestPairSchemaVersion;
+begin
+  CheckEqual('r3v1', PairSchemaVersion, 'pair schema frozen');
+  CheckTrue(PairCodeTtlSec = 300, 'pair code ttl');
+  CheckTrue(PairCodeLen = 6, 'pair code single-use short');
+end;
+
+procedure TestPairIssueAccept;
+var
+  LCode: string;
+  LIssued: Int64;
+begin
+  LIssued := 1000;
+  CheckTrue(PairIssueCode(LIssued, LCode) and (LCode <> ''), 'issue code');
+  CheckTrue(PairAcceptCode(LCode, LIssued + 100, LIssued), 'accept in window');
+  CheckTrue(not PairAcceptCode(LCode, LIssued + 400, LIssued), 'reject after ttl');
+  CheckTrue(not PairAcceptCode('------', LIssued + 100, LIssued), 'reject malformed');
 end;
 
 procedure TestBearerSingleSource;
@@ -187,6 +293,175 @@ begin
   CheckTrue(LOpts.Backend <> tsbThreaded, 'production options ban threaded');
 end;
 
+{ M14 同端口：首包动词判定纯函数。 }
+procedure TestHttpPrefixIsMethod;
+begin
+  CheckTrue(HttpPrefixIsMethod('GET /healthz HTTP/1.1'), 'get');
+  CheckTrue(HttpPrefixIsMethod('POST /rpc HTTP/1.1'), 'post');
+  CheckTrue(HttpPrefixIsMethod('PUT /x HTTP/1.1'), 'put');
+  CheckTrue(HttpPrefixIsMethod('DELETE /x HTTP/1.1'), 'delete');
+  CheckTrue(HttpPrefixIsMethod('HEAD /x HTTP/1.1'), 'head');
+  CheckTrue(HttpPrefixIsMethod('OPTIONS /x HTTP/1.1'), 'options');
+  CheckTrue(HttpPrefixIsMethod('PATCH /x HTTP/1.1'), 'patch');
+  CheckTrue(HttpPrefixIsMethod('get /healthz HTTP/1.1'), 'lowercase folded');
+  CheckTrue(not HttpPrefixIsMethod('{"jsonrpc":"2.0"'), 'lsp frame rejected');
+  CheckTrue(not HttpPrefixIsMethod(''), 'empty rejected');
+  CheckTrue(not HttpPrefixIsMethod('GE'), 'short rejected');
+end;
+
+{ R3 relay-dial：出站 ConnectWebSocket 回环——裸 Upgrade 桩建连发一帧收一帧。
+  第一跳真拨号证据：同一二进制内 serve + dial 闭环（桩无 token 守卫，
+  守卫由产品门测覆盖）；公网 wss 形态同函数（换 url + token 头）。 }
+procedure TestRelayDialLoopback;
+begin
+  CheckTrue(RelayDialLoopbackOk('127.0.0.1', 0), 'dial loopback roundtrip');
+end;
+
+{ M14 同端口：回环上 sniff 区分 HTTP 与 LSP 帧。 }
+procedure TestConnSniffHttpLoopback;
+var
+  LListener: ITcpListener;
+  LClient, LServer: ITcpStream;
+  LSniff: string;
+  LReq: string;
+begin
+  LListener := TcpListen('127.0.0.1', 0);
+  try
+    LReq := 'GET /healthz HTTP/1.1'#13#10'Host: 127.0.0.1'#13#10#13#10;
+    LServer := nil;
+    LClient := TcpConnect('127.0.0.1', LListener.LocalAddr.Port);
+    try
+      LClient.Write(LReq[1], SizeUInt(Length(LReq)));
+      LServer := LListener.Accept;
+      try
+        CheckTrue(ConnSniffHttp(LServer, LSniff), 'http sniffed');
+        CheckTrue(Pos('GET ', LSniff) = 1, 'prefix replays verb');
+      finally
+        LServer.Close;
+      end;
+    finally
+      LClient.Close;
+    end;
+    LReq := 'Content-Length: 2'#13#10#13#10'{}';
+    LServer := nil;
+    LClient := TcpConnect('127.0.0.1', LListener.LocalAddr.Port);
+    try
+      LClient.Write(LReq[1], SizeUInt(Length(LReq)));
+      LServer := LListener.Accept;
+      try
+        CheckTrue(not ConnSniffHttp(LServer, LSniff), 'lsp not sniffed');
+      finally
+        LServer.Close;
+      end;
+    finally
+      LClient.Close;
+    end;
+  finally
+    LListener.Close;
+  end;
+end;
+
+type
+  PServeTask = ^TServeTask;
+  TServeTask = record
+    Conn: ITcpStream;
+    Handler: IHttpHandler;
+    Opts: THttpServerOptions;
+    Prefix: string;
+  end;
+
+function ServeTaskProc(AData: Pointer): Pointer; cdecl;
+var
+  LArgs: PServeTask;
+begin
+  Result := nil;
+  LArgs := PServeTask(AData);
+  try
+    try
+      ServeHttpConn(LArgs^.Conn, LArgs^.Handler, LArgs^.Opts, LArgs^.Prefix);
+    finally
+      try
+        LArgs^.Conn.Close;
+      except
+        on E: TObject do
+          ;
+      end;
+    end;
+  finally
+    Dispose(LArgs);
+  end;
+end;
+
+{ M14 同端口：整包 drained 前缀经 ServeHttpConn 立刻答 200，不碰静默内层。
+  回归锚：旧行为在此阻塞等凑满读缓冲，客户端只见超时零字节。 }
+procedure TestServeHttpConnLoopback;
+const
+  REQ = 'GET /healthz HTTP/1.1'#13#10'Host: 127.0.0.1'#13#10 +
+    'Connection: close'#13#10#13#10;
+var
+  LGates: TSessionGateTable;
+  LRouter: IHttpRouter;
+  LListener: ITcpListener;
+  LClient, LServer: ITcpStream;
+  LChunk: array[0..4095] of Byte;
+  N: SizeUInt;
+  LSniff, LPiece, LResp: string;
+  LArgs: PServeTask;
+  LThread: TPlatformThreadHandle;
+  LDummy: Pointer;
+begin
+  LGates := TSessionGateTable.Create;
+  try
+    LRouter := NewServerHttpRouter('/tmp/code888-http-test', LGates, '');
+    LListener := TcpListen('127.0.0.1', 0);
+    try
+      LServer := nil;
+      LClient := TcpConnect('127.0.0.1', LListener.LocalAddr.Port);
+      LClient.Write(REQ[1], SizeUInt(Length(REQ)));
+      LServer := LListener.Accept;
+      CheckTrue(ConnSniffHttp(LServer, LSniff), 'sniff http');
+      New(LArgs);
+      LArgs^.Conn := LServer;
+      LArgs^.Handler := LRouter;
+      LArgs^.Opts := ServerHttpOptions;
+      LArgs^.Prefix := LSniff;
+      LServer := nil;
+      CheckTrue(platform_thread_create(LThread, @ServeTaskProc, LArgs) = 0,
+        'serve thread spawned');
+      try
+        LClient.SetReadDeadline(TDeadline.After(TDuration.FromSeconds(5)));
+        LResp := '';
+        try
+          repeat
+            N := LClient.Read(LChunk[0], SizeOf(LChunk));
+            if N = 0 then
+              Break;
+            SetString(LPiece, PAnsiChar(@LChunk[0]), Integer(N));
+            LResp := LResp + LPiece;
+          until Pos(#13#10#13#10, LResp) > 0;
+        except
+          on E: Exception do
+            ;
+        end;
+        CheckTrue(Pos(' 200 ', LResp) > 0, 'healthz answers 200, got: ' + Copy(LResp, 1, 64));
+      finally
+        LArgs := nil;
+        platform_thread_join(LThread, LDummy);
+        try
+          LClient.Close;
+        except
+          on E: TObject do
+            ;
+        end;
+      end;
+    finally
+      LListener.Close;
+    end;
+  finally
+    LGates.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 
@@ -197,9 +472,18 @@ begin
   T.Test('rpc bridge unauthorized', @TestRpcBridgeUnauthorized);
   T.Test('router assembly', @TestRouterAssembly);
   T.Test('follow filter + cancel refused', @TestFollowFilter);
+  T.Test('resume dedup gate (R3 L1b)', @TestResumeDedupGate);
+  T.Test('relay ticket windows (R3 L2)', @TestRelayTicketWindows);
+  T.Test('relay backoff heartbeat (R3 L2)', @TestRelayBackoffHeartbeat);
+  T.Test('relay dial loopback (R3 dial)', @TestRelayDialLoopback);
   T.Test('web assembly', @TestWebAssembly);
+  T.Test('pair schema version (R3 L3a)', @TestPairSchemaVersion);
+  T.Test('pair issue accept (R3 L3a)', @TestPairIssueAccept);
   T.Test('bearer single-source fail-closed', @TestBearerSingleSource);
   T.Test('server http options event-driven', @TestServerHttpOptionsEventDriven);
+  T.Test('http prefix is method', @TestHttpPrefixIsMethod);
+  T.Test('conn sniff http loopback', @TestConnSniffHttpLoopback);
+  T.Test('serve http conn loopback', @TestServeHttpConnLoopback);
   if not T.Run then
     Halt(1);
 end.

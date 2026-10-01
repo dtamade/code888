@@ -9,7 +9,7 @@ for b in test_tui_theme test_scrollback test_render test_layout test_link test_i
          test_scroll test_modal test_sessiontree test_selection test_tree \
          test_tui_session test_tui_sel_session test_tui_blockrender test_tui_mermaid \
          test_tui_motion test_tui_syntax test_tui_slash test_tui_review test_complete \
-         test_promptlib test_app test_foldpersist test_loop test_statusproc \
+         test_promptlib test_app test_foldpersist test_memo test_loop test_statusproc \
          test_input test_runner test_terminal test_dirty; do
   if [ ! -x "$BIN_DIR/$b" ]; then
     echo "TUI-SHARD: SKIP $b (not built)"

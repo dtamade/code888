@@ -99,6 +99,10 @@ var
   B: IJsonBuilder;
   I: Integer;
 begin
+  { W3 S5 说明：包络三源（index/presence/checkpoint 的 {version,entries[]}
+    写/验形）经评审保持三处独立——回调式收口需匿名函数/方法指针重排，
+    在现有 FPC 体量与调用点下风险大于收益；原子发布已统一 WriteAtomic，
+    坏档语义统一 False+读侧重建。本注释为评审结论，后移项见 CONTRACT。 }
   Result := False;
   if APath = '' then
     Exit;
@@ -236,22 +240,9 @@ begin
 end;
 
 function SessionIndexDrop(const AHome, AWorkspaceKey: string): Boolean;
-var
-  LPath: string;
 begin
-  LPath := SessionIndexPath(AHome, AWorkspaceKey);
-  if LPath = '' then
-    Exit(False);
-  try
-    if not FileExists(LPath) then
-      Exit(True);
-    if not DeleteFile(LPath) then
-      Exit(False);
-  except
-    on E: Exception do
-      Exit(False);
-  end;
-  Result := True;
+  { W3 S6 单源：删文件收口 core.DropFileIfExists（空参 False；缺失即 True） }
+  Result := DropFileIfExists(SessionIndexPath(AHome, AWorkspaceKey));
 end;
 
 function SessionIndexFind(const AHome, AWorkspaceKey, AQuery: string;

@@ -208,8 +208,12 @@ type
     { B3a：confirm 应答（Payload 'approve' = 批准，其余 = 拒绝；末位追加，
       既有序号不动） }
     efAnswerConfirm,
-    { Wave 4 刀 13：/review 开变更复核 overlay（loop 侧直调 OpenReviewDiff） }
+    { Wave 4 刀 13：/review 开变更复核 overlay（loop 侧直调 OpenReviewDiff；
+      枚举为内存序、非持久化 ABI；新增插既有尾二值前，既有语义不动） }
     efReviewOpen,
+    { M-memo：/memo 开备忘录 overlay（loop 侧直调 MemoOpen；
+      枚举为内存序、非持久化 ABI；新增插既有尾二值前，既有语义不动） }
+    efMemoOpen,
     { S45b：左栏折叠态落盘（Payload = 归一后的折叠集 JSON，reducer 出、
       loop 转 ITreeFoldPort；工作区桶、跨会话恒定，故只在折叠这一用户
       动作上落盘，不进 tick 泵） }
@@ -249,7 +253,7 @@ type
   { t13j：tcAnimations 末位追加（既有序号不动）。}
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
     tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan,
-    tcMermaid, tcReview, tcAnimations);
+    tcMermaid, tcReview, tcAnimations, tcMemo);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -316,6 +320,8 @@ function TuiMsgTreeToggleProject(const AKey: string): TTuiMsg; inline;
 function TuiMsgTreeSelAt(AIndex: Int64): TTuiMsg; inline;
 { SESSION-TREE 搜索：设过滤串（Text 载荷；空串 = 清空）}
 function TuiMsgTreeFilterSet(const AFilter: string): TTuiMsg; inline;
+function TuiMsgFilePaneNext: TTuiMsg; inline;
+function TuiMsgFilePanePrev: TTuiMsg; inline;
 function TuiMsgTypeChar(const ACh: string): TTuiMsg; inline;
 function TuiMsgSlashTab(const AName: string): TTuiMsg; inline;
 function TuiMsgSlashCommand(const ACmd: string): TTuiMsg; inline;
@@ -367,7 +373,8 @@ begin
   else if LName = 'plan' then Result := tcPlan
   else if LName = 'mermaid' then Result := tcMermaid
   else if LName = 'review' then Result := tcReview
-  else if LName = 'animations' then Result := tcAnimations;
+  else if LName = 'animations' then Result := tcAnimations
+  else if LName = 'memo' then Result := tcMemo;
 end;
 
 function TuiCommandName(ACmd: TTuiCommand): string;
@@ -387,6 +394,7 @@ begin
     tcPlan: Result := '/plan';
     tcMermaid: Result := '/mermaid [auto|on|off]';
     tcReview: Result := '/review';
+    tcMemo: Result := '/memo';
     tcAnimations: Result := '/animations [on|off]';
     else Result := 'unknown';
   end;
@@ -647,6 +655,18 @@ begin
   Result.Text := AFilter;
 end;
 
+function TuiMsgFilePaneNext: TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taFilePaneNext;
+end;
+
+function TuiMsgFilePanePrev: TTuiMsg;
+begin
+  Result := Default(TTuiMsg);
+  Result.Action := taFilePanePrev;
+end;
+
 function TuiMsgTypeChar(const ACh: string): TTuiMsg;
 begin
   Result := Default(TTuiMsg);
@@ -868,6 +888,11 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
         { Wave 4 刀 13：/review 开变更复核 overlay（effect 经 loop 直调
           OpenReviewDiff；session-accept 记忆命中时只开空态提示行） }
         Push(efReviewOpen, '');
+      tcMemo:
+        { M-memo：/memo 开备忘录 overlay（effect 经 loop 转会话 memo 控制器；
+          reducer 只发效果，不持任何 memo 态——memo 态全在 memoctl 瞬态；
+          命令枚举末位，既有命令语义不动） }
+        Push(efMemoOpen, '');
       tcAnimations:
         { t13j：/animations [on|off]——动画运行时开关（UX §1.1）。无参 = 切换，
           带参 = 显式三态之外的二值（on/off）。范式对齐刀 38 /mermaid 与 K102
@@ -1139,6 +1164,9 @@ begin
       end;
     taTogglePanels:
       AState.PanelsVisible := not AState.PanelsVisible;
+    taFilePaneNext, taFilePanePrev:
+      { FM-A：页签切换落会话文件窗控制器（reducer 不持页签态；
+        会话侧 ApplyMsg 转调，与左树 NavKeyOp 同构）。 } ;
     taToggleFold:
       if LArg >= 0 then
       begin
