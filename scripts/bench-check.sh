@@ -48,6 +48,13 @@ git.Blame.small:12650
 session.Compact.1000-msgs:18500
 permission.Decide.exec-hot:3054
 config.Reload.3layer:8600
+# C15真热bench：check=未命中廉价 stat（200× miss；实测 6.91ms/op=6910µs，
+# 含 Create+Watch 一次性装配摊薄后仍远超旧缺省 500；按实测×5 取 35000，
+# 紧门 14000（=35000×0.40）挡 ≥2× 结构性回归；旧缺省 500 误设已修正）。
+# rebuild=命中全 merge（20× 顶层改+CheckReload+三层重建；实测 32.93ms/op=32930µs，
+# 按实测×5 取 165000，紧门 66000；8600 旧值误设已修正；旧 Reload.3layer 名保留一版）。
+config.HotReload.check:35000
+config.HotReload.rebuild:165000
 server.JsonRpc.roundtrip:9550
 # B134：5 个无阈值项补齐（此前 no-threshold 即放行，结构性回归不可见）。
 # 依据：300ms 门窗 5 轮最差值 ×5（证据 b134-phase1/tui-r[1-5].log + b131 门窗样本）：
@@ -96,6 +103,17 @@ sched.Decide.50-agents:5
 sched.Gate.fast-path:225
 sched.Gate.burst-50:46500
 sched.Flock.read-write:1680
+# T11 工具跨平台纯叶（零 IO/零网；经公开纯函数直驱；依据 100ms 门窗 3 轮最差值 ×5，
+# 上取整到 50µs/250µs/1ms 档；证据 {SCRATCH}/bench-leaf-r[1-3].log：
+# line-ending 最差 88.44µs→500；fuzzy 最差 56.53µs→300；exec 最差 343.69µs→1750；
+# patch 最差 56.96µs→300；lsp 最差 3.80ms→19000（PATH 全扫描 syscall 主导，内层 10 次）；
+# fetch 最差 172.95µs→900。表值余量 ≥5.0×，有效 FAIL 门 2.0×（表值×0.40），挡 ≥2× 级结构性回归）。
+tools.Leaf.line-ending:500
+tools.Leaf.fuzzy:300
+tools.Leaf.exec:1750
+tools.Leaf.patch:300
+tools.Leaf.lsp:19000
+tools.Leaf.fetch:900
 # E4/C1 端到端组合（server gate FIFO × sched 门全局峰值；4 会话 × 2 turn）：
 # 200ms 门窗 bench_sched 5 轮最差值 ×5（证据 /tmp/combo-r[1-5]：
 # 最差 1.62ms→8100；余量 5.0×，挡 ≥10× 级结构性回归；

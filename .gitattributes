@@ -1,0 +1,5 @@
+# T2 fixture 固化：图像/二进制门测资源禁 autocrlf 改写（跨平台漂移防护）。
+tests/tools/fixtures/image/*.png binary
+tests/tools/fixtures/image/*.bmp binary
+tests/tools/fixtures/image/*.qoi binary
+tests/tools/fixtures/image/*.bin binary
