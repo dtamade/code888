@@ -58,12 +58,15 @@ begin
   RetrySet := (RetryMax >= 0) or (RetryInit >= 0) or (RetryMaxD >= 0);
   if RetrySet then
   begin
+    { C12哨兵统一：三元组各判各设，缺失跳过不补 0（保持协作件缺省；
+      旧语义缺失补 0 会把未配维强制归零；迁移：只配任一维时另两维保持
+      TRuntimeRetry 缺省 2/2000/30000，不再归零）。 }
     if RetryMax < 0 then
-      RetryMax := 0;
+      RetryMax := ARetry.MaxRetries;
     if RetryInit < 0 then
-      RetryInit := 0;
+      RetryInit := ARetry.InitialDelayMs;
     if RetryMaxD < 0 then
-      RetryMaxD := 0;
+      RetryMaxD := ARetry.MaxDelayMs;
     ARetry.SetPolicy(Integer(RetryMax), RetryInit, RetryMaxD);
   end;
   AEnv.ApplyHookConfig(ACfg);

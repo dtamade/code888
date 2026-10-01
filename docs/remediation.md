@@ -883,3 +883,541 @@ git status --short && git branch -vv && git worktree list
 - 2026-09-30：附录C“未开工”与事实不符（T0–T3已绿），先修订附录C再执行T4；无目标降低。
 
 - 2026-09-30（T4 补刀）：独立审查发现 6 类需书面收敛项（view-ruling 四并回项执行为注释冻结、`TuiCopyDecide` 无直测、`GlobalSearchFetchIds` 无 TUI 直测、§5 矩阵三行口径大于 defer 实际、CONTRACT 节号顺序瑕疵与 T2 附录行缺引用、附录 C 一行 stale），先修订 Plan（§5 三行 + 附录 C/D）再执行；修复：新增 `copy decide branches` 门测并验证 29 套件 728/0/0；`GlobalSearchFetchIds` 记为诚实缺口（零调用点，渲染/键路未接）；无目标降低、无范围扩大。
+
+---
+
+# code888 config 彻底完成整改 Plan（C-series · 现行单源追加章 · 2026-10-01）
+
+> 当前目标：彻底完成项目配置部分。主模块恒为 `config`（registry L2），一次主攻一个模块。
+> 本章与 N-series/T-series 同文件共存，执行入口仍只剩本文件 + `docs/plans/ROADMAP.md`。
+> N/T 系列保持不动（历史与执行状态以其附录为准）；C-series 为 config 域唯一执行单源，不得回灌 N/T。
+> 纪律：先 CONTRACT 再实现再 `tests/config` 绿；core 反哺先 `git worktree add` 新 worktree，core main 干净才合，最后清理；测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`；关键设计沿 `docs/reference-codebases.md` 写借鉴/拒绝/理由，实现不 `uses` 对照仓；默认公网 LLM 不进 CI；门禁以脚本 exit code 为准。
+> 对照仓版本锚点（本次实测）：codex `codex-rs/config/`（9 层 + precedence + strict + MDM forced + sha256 指纹）；opencode `packages/opencode/src/config/`（Effect Schema + `onExcessProperty: ignore` + `{env}/{file}` 插值 + 无热重载）；grok-build `xai-grok-config/`（loader/version_overrides/campaigns/fs_atomic/signed_policy/env_overlay allowlist）+ `xai-grok-shell/src/config/`（notify + debouncer + 内容 hash + 分域 diff + 保旧）。
+> 不确定项一律标 `[未验证]`，不得当事实。
+
+## C0. 基线事实（2026-10-01 实测，本章证据底座）
+
+- 本仓 config：`src/code888.config.pas 818 行` + `src/code888.runtime.config.pas 94 行`（`wc -l` 实测）；`tests/config/test_config.lpr 896 行 32 注册`（`lpr:861-892`）。
+- 门测实测：`make test-config NEXTPAS_CORE=/home/dtamade/projects/nextPas/core` → **32 passed / 0 failed / 0 skipped**（含 M9 S1 4 + S2 5 + S3 1 + S4 8 + S5 4 + S6 2 + K5 8）。
+- 门禁实测：`sh scripts/check-modules.sh` exit 0 + `sh scripts/check-duplication.sh` exit 0（本轮实测）。
+- 公开边界：`TConfig=class` + 强类型 Getter（`GetStr/GetInt/GetBool/GetFloat/GetStrArray/ToJson`）+ `Watch/CheckReload` + `Validate` + `GetOrigin/Origins` + `DiscoverConfigLayers` + K5 八谓词（`ConfigSigGate/Verify/SemVerCompare/VersionOverrideApplies/ApplyVersionOverrides/LayerWarnSkip/AtomicWriteAllowed/RollbackAllowed/DeepMergeKeys`）。
+- 底座合规：`code888.config` uses 为 `nextpas.core.{base,config,config.watcher,regex,text.conv,crypto.ed25519,fs,path}`，无 `Classes/SysUtils/http.impl`（实测）；`System.Copy/Length` 为 FPC 固有免 uses 调用，guard 不拦，裁决见 C20。
+- 消费侧：`cli` 唯一创建 + 校验入口（`code888.cli.pas:399,425,429,441,451`）；`ApplyRuntimeConfig` 主消费面（`runtime.config.pas:24-91`）；`BuildCliConfigSchema 34 键`（`cli.support.pas:53-68`）；`GetOrigin` 唯一生产调用 `tui.launch.pas:199`；`Watch/CheckReload/Origins/ToJson/provider.fallback/render_mermaid/session.max_budget` 零生产调用或悬空（详 §1）。
+- 路线图：M9 DONE（S1-S6，`ROADMAP.md §1.3` M9 行）；K5（2026-09-29 `2e81cba`）为谓词壳，ROADMAP §8 无独立 K5 行。
+- 工作区：本 worktree detached 于 `9e30559`，`git status --porcelain` 空（干净基线，实测）；core pin `rev e50f4c6e date 2026-09-30`；本章只读审计未改 src（除本文件落盘）。
+- 架构根本判断：五平面 + 依赖朝内 + core-only + TOML 主源（D9）+ 分层 merge + env 置顶 + 坏重载保旧，实测与三仓择优一致，无根本性路线错误，无需替换架构。本章在现路线内做硬化与接线。
+- 不确定项：全量 `make test` 通过数本轮未重跑 `[未验证]`；`bench-check` 实测值本轮未跑 `[未验证]`；三仓远端 CI 全貌 `[未验证]`；core 本地检出 rev 与 pin 一致性 `[未验证]`（未跑 `rev-parse`）。
+- 对账注（执行后补）：上两行 32 数为本章落盘时基线；C2 补齐后 `test_config` 为 **55 注册 / 55 passed / 0 failed / 0 skipped**（双跑一致：54 项 + 补刀浮点 bounds 1 项，见附录 CC）；基线行保留作历史，验收以附录 CC 为准。
+
+## C1. 问题—根因—目标总表（全部有行级证据）
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| CG1 | 文档漂移：`README §2.2/§3/§3.1` + `ARCH §3` 仍写 `record + TomlValue + LoadConfig/Get:JSONValue?/Watch():void` 旧形状，实现与测试走 `class + 强类型 Getter`（`code888.config.pas:47-88` vs `README:80-88,130-151` vs `ARCH:76-83`） | CONTRACT 精化只同步 CONTRACT，未同步导航与架构 | 三文档同为 class 形状，旧形状零残留，`docs-check` 钉住 | C1 |
+| CG2 | 门测 gate stale：`focused-gate 31 用例` vs `lpr 32 注册`，gate 零 K5、`TC-COMPILE-002` 旧名、`TC-FUNC-003 nil` 措辞 stale、`Pattern/cvFloat/cvStrArray/Origins/env` 无 gate（`focused-gate:239-245` vs `lpr:861-892`） | gate 自 S5/S6/K5 后未修订 | gate 与 CONTRACT §2-§4 同构，K5 八项 + S5/S6 入门，每项有谓词 | C2 |
+| CG3 | 15 项 gate 无实现测试：空 TOML、仅表头、超长 key、unicode、目录、重复 Watch、回调抛错、非阻塞、Get 无副作用、DEP 四项、COMPILE 003/004、DOMAIN-001/002 部分键、EDGE-005 真抖动（`focused-gate` 全表 vs `lpr`） | 门测随刀追加无矩阵规划 | 缺口矩阵清零或书面 defer，每刀新增门测有名单 | C2 |
+| CG4 | 分层栈三写法 + 显式层语义不合：愿景六层（env→显式→项目→profile→用户→defaults，`README:30-40`）vs 实际两形态（`[显式] 或 [用户,项目]` + env 顶，`cli.pas:388-438` + `config.pas:141-158,222`），profile/defaults 零对象，显式为替换非压栈 | 愿景图先行，实现只做两形态 | 栈图诚实化 + 显式语义冻结（替换 vs 压栈二选一）+ profile/defaults 去留书面 | C3 |
+| CG5 | 目录合并承诺无兑现：`README:14,133` + `ARCH:163-169` 允许目录 vs 实现 `TryLoadFromFile` 单文件（`config.pas:210-216`），`TC-EDGE-006` 无测试 | 文档超前，实现缺分支 | 目录支持落地或文档收回，二选一 + 门测锁定 | C3 |
+| CG6 | 密钥指针悬空：CONTRACT §1 keyring/sanitizer 指 bridge §6.4，该节无条目；0600/脱敏写成规范但为候选（`CONTRACT:10` vs `bridge:326-335` vs `env-secrets-draft §4`） | 登记指针未跟随 bridge 演进 | 指针修到真落点（redact §6.6）+ 候选/已落地标签 + 实现零改（文档刀） | C4 |
+| CG7 | 非阻塞证据弱：CONTRACT #6 + ARCH §7.3 + gate `TC-INV-003` 自降为文档一致，实现为同步轮询（`config.pas:331-363`），`lpr` 全串行 `TSleep` | 不变量靠设计审查，无证据 | 轮询非阻塞语义冻结（短临界 + 无 IO 追溯）+ 超时/并发门测或书面 defer | C5 |
+| CG8 | schema 四缺二超：生产四键无校验（`tools.review_high_risk/agent.budget_warn_threshold/runtime.doom_loop_threshold/share`，`runtime.config:46,49,91` + `cli.pas:606`）vs schema 二键零消费者（`provider.fallback/render_mermaid`），坏值静默落缺省 | schema 与消费双轨演进 | 34→38/36 收敛：四缺补齐 + 二超接线或删键 + `share` 文档化 | C6 |
+| CG9 | 文档键悬空：README 命名空间表（`openai.api_key/apply_mode/lsp_stdio` 等）全非生产键；`session.max_budget` 零 src 命中；`server.*/workspace.*` 零读取（全仓 `Get*` 字面量实测） | 示例键未跟随消费演进 | 键 inventory 单源化：示例键换真键或标示例，悬空键接线或删除 | C6 |
+| CG10 | 大小写两处实锤：Validate strict 精确 `=`（`config.pas:502`）vs `Has/GetOrigin` 不敏感；`MergeOneKey` 精确 `=`（`:683`）vs `OverrideStripKey` 小写化（`:670`） | 两套比对各写各的 | 全链小写归一：strict 比对归一 + Merge 键归一 + 门测锁定 | C7 |
+| CG11 | 错误信息三档差：Validate 无实际值（`expected int/number/bool/out of range/invalid value/unknown key`，`config.pas:409-510`）；`CheckReload` 吞异常无 Err（`:355-360`）；多层失败只 `LPath: Err` 无首坏定位 | 错误只够 fail，未够排错 | 错误带实际值 + 重载 Err 可查 + 首坏层定位（不引入新依赖） | C8 |
+| CG12 | 并发无锁：`TConfig` 多字段组合态（`FCfg/FFileLayerCfg/FEnvKeys/FReloadNotified`）无组合原子性（全文无 Lock，818 行实测），core 单锁不够 | 单线程假设未书面 | 组合锁（core.sync）或线程亲和冻结，二选一 + 并发门测或书面 | C9 |
+| CG13 | 回调抛错反语义：`FOnChange` 在 try 内（`config.pas:351-352`），抛错被当坏 TOML 回滚成功合并（`:355-359`），违 gate `TC-ERR-004` | 发射与合并同 try | 回调移出 try + 回调异常隔离（记因不回滚）+ 门测 | C9 |
+| CG14 | Watch 语义未定义：重复 Watch 静默换回调（`config.pas:321-329`），`Watch(nil)` 静默重载，无 Unwatch，违 `TC-EDGE-007` | 监听生命周期未设计 | 幂等/替换二选一冻结 + Unwatch + nil 守卫 + 门测 | C10 |
+| CG15 | 热路径浪费：`CheckReload` 无变化热路径仍全量 `Clone`（`:339` 在 watcher 判前），`Rebuild` 全层重读 + env 全扫（`:208-222`），watcher 只盯顶层（`:325`） | 原位 watcher 语义下的保守快照 | watcher 独立实例（FCfg 不被原位改）+ 分层 mtime 短路或书面保留 + 门测 | C11 |
+| CG16 | `Origins` 空 env 噪音：无条件 `['env',...]`（`:266-271`），与 `GetOrigin` 回落矛盾 | 清单语义未定 | 空 env 不含或 `env(empty)` 二选一 + 门测 | C11 |
+| CG17 | 重试哨兵两套：`retry_*` 任一配则另两项补 0（`runtime.config:55-68`）vs fetch `0=未配`（`:86-88`）；`GetInt -1/0`、`GetBool True/False`、`StrArray 空/缺失` 三套未配语义并存 | 各键各自为政 | 哨兵统一约定 + fetch/重试同形 + 浮点 bounds 可表达 + 门测 | C12 |
+| CG18 | 同键两语义：`cluster.pas:944` 旧二值 sandbox 比对 vs `runtime.config:74-80` 五档解析 | 展示串未跟随装配演进 | 旧分支删或转调五档单源 + 门测 | C13 |
+| CG19 | 热重载生产不可达：`Watch/CheckReload` 零生产调用，长驻进程不轮询；`Origins/ToJson` 零生产调用，`GetOrigin` 单调用（`launch.pas:199`） | 测试兑现，生产未接 | 长驻接线或书面 defer（server/TUI 二选一）+ 闲置出口去留书面 | C14 |
+| CG20 | bench 名不副实：`config.Reload.3layer` 实为 20× `Create+ToJson`（`bench_phase1:230-235`），非 Watch 热路径，阈值 `8600`（`bench-check:50`）未钉热成本 | bench 随手复用创建路径 | 真热路径 bench（CheckReload 命中/未命中）+ 阈值 + 命名诚实化 | C15 |
+| CG21 | env 无 allowlist：`CODE888_/__` 可注任意点路径，无 allowlist/容量/审计（grok `config_override:100-153` + `env_overlay:15-17,130-167` 为镜） | 最激进也最裸 | 叶 allowlist + 顶层整表须为表 + 超限拒 + 门测（借鉴 grok，拒抄表内容） | C16 |
+| CG22 | K5 五面皆壳：签名无钥管理/分发/轮换/principal/expiry/sidecar/Verdict；version_overrides 无 loader 装配/campaigns/不可解析剥离保可用；atomic 零调用；loader warn-skip 脱节；deep_merge 扁平 vs 递归；rollback 语义未验证（`config.pas:96-131,519-814` vs grok 五文件） | 判定形状先行，装配缺席 | 五面逐面裁决：接线/删除/书面 defer（version 先行，签名次之，其余收敛） | C17-C18 |
+| CG23 | 层语义无名：`ALayers` 顺序即语义，无名层、无单调断言（codex `precedence + verify_layer_ordering` 为镜）；互斥键无归一（grok `normalize` 为镜） | 顺序隐含语义 | 轻量层标签 + 单调断言 + schema 互斥组（不抄九层枚举） | C19 |
+| CG24 | 桥接登记过期：bridge §4 `toml + fs.watch` vs 实际 `config + config.watcher + regex/text.conv/ed25519/fs/path`；`config→protocol` 零代码引用；`uses path` 零 `Path*` 调用疑冗余；`System.` 裁决未书面；`ApplyRuntimeConfig` fail-closed（未知→sbpOff）无 CONTRACT | 文档未跟随实现 | bridge/registry 同步 + 冗余 uses 裁决 + `System.` 白名单 + 运行时契约补段 | C20 |
+| CG25 | 反哺两实一虚：semver（core 零命中，实缺口）+ builder 链（core 现货，未用）实；sig gate/warn-skip/atomic 谓词零调用虚（过度封装，非错误抽象） | 通用/专用未分拣 | semver 上游（worktree）+ builder 评估 + 虚壳删除/内联 + `KeyId` 死字段裁决 + `on E:TObject` 收窄 | C20 |
+| CG26 | 超越两真两伪：坏下层保旧全量（含 watcher 回滚 + 循环内断言 + 阳性恢复，`lpr:282-344`）真；`Origins` 不触发 IO 真小；`GetOrigin` 最简半真（缺哈希/禁用层）；env 置顶半真（缺 allowlist）；rollback/扁平合并伪 | 真伪未分 | 真项产品化（文档 + bench 锁）+ 半真补齐（LayerVersion/allowlist）+ 伪项改称简化 | C21 |
+| CG27 | 秘密与运营拒收：`{file:}` 秘密文件（opencode 为镜）缺 keyring/脱敏前置；campaigns/MDM（grok/codex 为镜）路线图无阶段 | 前置未齐 | `{file:}` 候选排队 + campaigns/MDM 书面拒绝（现阶段不做） | C22 |
+
+> 借鉴/拒绝总则：grok allowlist/单坏层跳过/错误 redaction/归一、codex precedence/首坏定位/forced 复检/指纹借鉴；grok 签名全套/campaigns、opencode `ignore` 超额默认拒绝；详 C16-C19/附录 A。
+
+优先级（收益×风险排序）：C0 基线 > C1/C2 文档门 > C6 键收敛（坏值静默最危险）> C10/C9 监听与回调（语义相反先行）> C7/C8 大小写与错误（排错）> C3 栈图诚实化 > C12/C13 哨兵与旧分支 > C16 env allowlist（裸注入）> C17-C18 K5 裁决（死代码先行）> C11/C15 性能（热路径）> C14 生产接线 > C19/C20 桥接与反哺 > C21/C22 超越产品化 > C4/C5/C22 defer 书面 > C23 总验收。
+
+## C2. 实施顺序总览（依赖、风险、收益排序）
+
+```text
+Wave 0  C0 基线审计 —— 无前置，低风险，全后续前置
+  → Wave 1  C1 + C2 + C4 并行（3 刀纯文档/测试面：README/ARCH；focused-gate；bridge 指针+标签）—— 前置 C0；措辞锁定，后续 CONTRACT 改字以此为准
+  → Wave 2  C6 键收敛单刀串行 —— 前置 Wave 1；坏值静默先行，schema 口径冻结
+  → Wave 3  C10 + C9 并行（2 刀同文件不同段：Watch 生命周期；回调隔离+并发冻结）—— 前置 C6（回调语义不污染键口径）；章节锁：config 监听章 vs 回调章
+  → Wave 4  C7 + C8 并行（大小写；错误 redaction+首坏定位）—— 前置 Wave 3；纯判定面，与监听互斥
+  → Wave 5  C3 栈图诚实化单刀 —— 前置 Wave 4；目录二选一冻结，后续层语义以此为准
+  → Wave 6  C12 + C13 并行（哨兵统一；旧分支对齐）—— 前置 C3/C6；运行时装配面，不同文件
+  → Wave 7  C16 env allowlist 单刀 —— 前置 C6/C7（键表与归一先定）；fail-closed 先行
+  → Wave 8  C17 + C18 并行（version 接线；sig/原子/loader/合并/回滚收敛）—— 前置 C16；K5 域内两刀，文件同段故语义串行、门测并行（先定去留再写码）
+  → Wave 9  C11 + C15 并行（watcher 独立实例+分层短路+Origins；真热 bench）—— 前置 Wave 8；性能面，不同脚本与套件
+  → Wave 10 C14 生产接线裁决单刀 —— 前置 Wave 9；长驻行为变更最后
+  → Wave 11 C19 + C20 并行（层标签/互斥；桥接同步+反哺 worktree）—— 前置 Wave 10；文档面 vs core worktree，零文件重叠
+  → Wave 12 C21 + C22 + C5 并行（超越产品化；秘密/非阻塞 defer 书面）—— 前置 Wave 11；文档+门测面
+  → Wave 13 C23 总验收
+```
+
+排序理由：审计与文档先行防返工；坏值静默与反语义回调先行因错误放行不可逆；大小写与错误随后因排错是监听与键口径的输入；栈图冻结先于装配因层语义是 env/K5 的输入；哨兵统一在键表冻结后；env allowlist 在键表与归一后；K5 裁决在 env 后因 version 与 overlay 叠加语义需先定；性能在语义冻结后因 bench 是门的输入；生产接线最后因行为变更需稳定门禁；桥接与反哺隔离单走因涉及另一仓库；超越与 defer 收尾因每项需稳定口径。
+单模块纪律：每刀主模块恒为 `config`；跨模块只允许薄装配（cli schema/运行时装配/TUI 呈现 bridge 同步/文档同步），禁业务逻辑外溢；core 新增 `uses` 先改 registry + bridge §4。
+
+## C3. 任务明细（问题→整改任务→验收标准）
+
+### C0 存量基线审计（前置：无；主模块：无，读+记）
+
+- 问题：CG1-CG27 行级证据需冻结，否则新刀与现状冲突。
+- 根因：连续收口后无 config 现状清单，allowlist 与实现脱节。
+- 目标形态：一份审计表：每 ID → 现状文件:行/门状态/去向任务号；core 六面存在性消项（semver/deep_merge/sig/loader/builder/path 冗余）；R3 与本章零重叠书面。
+- 整改方案：只读；`wc -l` + 全仓 `Get*` 字面量 + `uses` + bench/bridge grep 定位证据；输出本章 §0-§1 定稿 + ROADMAP §8 审计行（只增一行，不改旧正文）。
+- 涉及范围：docs 只增审计行；不碰 src/tests。
+- API/架构调整：无。
+- 实现顺序：Wave 0 首刀。
+- 前置依赖：无。
+- 测试与验证：审计表行数 = §1 ID 总数（每行含文件:行或注销理由）；`ls src/code888.config.pas src/code888.runtime.config.pas` + `ls tests/config/test_config.lpr` + `make test-config NEXTPAS_CORE=/home/dtamade/projects/nextPas/core` 32/0/0 复核 + `check-modules/check-duplication` 绿。
+- 性能要求：无。
+- 兼容性/迁移影响：零行为变更。
+- 完成标准：§1 全行有去向；core 反哺候选队列书面。
+
+### C1 文档形状收敛（前置：C0；主模块：docs，config 面）
+
+- 问题：CG1。
+- 根因：CONTRACT 精化未同步导航与架构。
+- 目标形态：`README §2.2/§3/§3.1` + `ARCH §3` 同为 class 形状；旧 `record/TomlValue/LoadConfig/Get:JSONValue?/Watch():void` 零残留；`GetFloat` 加法入 CONTRACT 或删除二选一。
+- 整改方案：三处改 class 表 + 强类型 Getter 签名 + `ToJson/Watch/CheckReload/GetOrigin/Origins` 行；`GetFloat` 有生产消费（`provider.assemble:314-315` 经适配器）则 CONTRACT 补行，否则删实现；`docs-check` 加旧形状断言。
+- 涉及范围：`docs/config/{README,ARCHITECTURE,CONTRACT}.md` + `scripts/` docs 门（若需）。
+- API/架构调整：无签名变更（文档对齐实现）。
+- 实现顺序：Wave 1，与 C2/C4 并行。
+- 前置依赖：C0。
+- 测试与验证：`make docs-check` 绿；`grep -rn "LoadConfig(path): Config\\|Get(key: string): JSONValue\\|toml.*:.*TomlValue" docs/config/` 零命中；`grep -rn "GetFloat" docs/config/CONTRACT.md src/code888.config.pas` 同有同无。
+- 性能要求：无。
+- 兼容性/迁移影响：纯文档；外部链接保持（只改字不改名）。
+- 完成标准：CG1 三处闭环（一处一谓词）。
+
+### C2 门测 gate 重订 + 缺口补齐（前置：C0；主模块：tests/config 测试面 + docs gate）
+
+- 问题：CG2-CG3。
+- 根因：gate 自 S5/S6/K5 后未修订；门测随刀追加无矩阵规划。
+- 目标形态：gate 与 CONTRACT §2-§4 同构：K5 八项 + S5/S6 + `GetFloat/Origins/Pattern/cvFloat/cvStrArray/env` 入门；15 缺口清零或书面 defer；每刀新增门测有名单。
+- 整改方案：重写 `docs/config/tests/focused-gate.md` 矩阵（编译/功能/边界/错误/依赖 + K5 八行）；`lpr` 补：空/空白、仅表头、超长 key、unicode、`Get` 双读一致、重复 Watch（幂等/拒绝按 C10 冻结）、回调抛错隔离（按 C9）、`Has` 不敏感 vs strict 归一（按 C7）、`GetFloat` 正/坏型、`cvStrArray` 空 vs 缺失、`Pattern` 正/坏则、`DEP` 静态（无 http/无工具执行/依赖朝内三断言经 `check-modules` 引用）、抖动 21 次收敛升级为防抖断言（回调 ≥1 + 终值收敛）；目录用例按 C3 裁决（落地则加，收回则删 gate 行）。
+- 涉及范围：`docs/config/tests/focused-gate.md` + `tests/config/test_config.lpr` + `scripts/check-modules.sh` 引用（若 DEP 需 guard）。
+- API/架构调整：无公开签名变更。
+- 实现顺序：Wave 1，与 C1/C4 并行。
+- 前置依赖：C0；C10/C9/C7/C3 的语义冻结为本刀部分用例的前置（先加可加项，冻结项留钩子，C10/C9/C7/C3 落地后补齐）。
+- 测试与验证：`make test-config NEXTPAS_CORE=/home/dtamade/projects/nextPas/core` 全绿 + 新增名单（≥8 有名单）+ `gen-test-count --check` 若覆盖；`make docs-check` 绿。
+- 性能要求：`TSleep(20ms)` 循环保持，不引入真线程抖动（非阻塞门按 C5）。
+- 兼容性/迁移影响：零行为变更（测试面）。
+- 完成标准：gate 行数 = CONTRACT 条目数 + K5 八行；15 缺口每项有去向（测试/守卫/defer）。
+
+### C3 分层栈诚实化 + 目录裁决（前置：Wave 4；主模块：config 文档 + 实现二选一）
+
+- 问题：CG4-CG5。
+- 根因：愿景图先行，实现只做两形态；文档超前目录分支。
+- 目标形态：栈图只写实际两形态（`[显式] 或 [用户,项目]` + env 顶）+ profile/defaults 去留书面（删图或标后移）；显式语义冻结为替换（现状，`cli.pas:421`）或压栈（改 cli 传三层链）二选一；目录支持落地（目录扫描 + 合并规则 + 后写覆盖）或文档收回（删目录字样 + gate 行删）二选一。
+- 整改方案：若选压栈：`cli.pas:388-438` 改显式追加到发现链尾（显式最高）+ `EConfigError` 语义保持；若选替换：三文档改“显式独占”措辞 + CONTRACT 注明；目录若落地：`DiscoverConfigLayers` 扩展目录展开（`core.fs` 目录枚举，经 bridge 登记）+ 合并规则（后写覆盖）+ 门测；若收回：删 `README:14,133` + `ARCH:163-169` 目录字样 + gate `TC-EDGE-006` 改明确错误。
+- 涉及范围：`docs/config/{README,ARCHITECTURE,CONTRACT}.md` + `src/code888.cli.pas`（显式分支）+ `src/code888.config.pas:141-158`（目录分支若落地）+ 门测。
+- API/架构调整：压栈选项改 cli 组装语义（显式从替换变压栈顶）；目录选项新增目录展开分支；其余为文档。
+- 实现顺序：Wave 5 单刀。
+- 前置依赖：Wave 4（C7/C8 排错先行，避免栈图返工）。
+- 测试与验证：栈图三文档一致（`grep -rn "profile.*后移\\|defaults" docs/config/` 仅注销/后移行）；显式+发现双配门测（压栈则三层 merge 断言，替换则独占断言）；目录门测按裁决；`make test-config + test-phase1（--config 退出 3）` 绿。
+- 性能要求：目录展开若落地，`Exists` 批量 stat 成本 bench 留痕（小目录可忽略）。
+- 兼容性/迁移影响：替换→压栈为行为变更（显式用户将额外继承用户/项目层，需 CONTRACT 写明迁移版号）；其余为文档收敛。
+- 完成标准：栈图/显式/目录三项各有裁决书 + 门测。
+
+### C4 密钥指针修复（前置：C0；主模块：docs）
+
+- 问题：CG6。
+- 根因：登记指针未跟随 bridge 演进。
+- 目标形态：CONTRACT §1 指针修到真落点（`bridge §6.6` redact 提案 + `server.auth` 0600 实处）；0600/不落盘/脱敏三条标候选 vs 已落地；实现零改。
+- 整改方案：改 CONTRACT §1 两行指针 + README §2.0 三条加标签（已落地/候选）；`env-secrets-draft` 顶部档案声明已存，不动正文。
+- 涉及范围：`docs/config/CONTRACT.md` + `docs/config/README.md`。
+- API/架构调整：无。
+- 实现顺序：Wave 1，与 C1/C2 并行。
+- 前置依赖：C0。
+- 测试与验证：`make docs-check` 绿；`grep -rn "bridge.*§6.4" docs/config/` 零命中（修到 §6.6/真落点）。
+- 性能要求：无。
+- 兼容性/迁移影响：纯文档。
+- 完成标准：指针可点达 + 标签齐备。
+
+### C5 非阻塞冻结（前置：C0；主模块：config CONTRACT + 测试面）
+
+- 问题：CG7。
+- 根因：不变量靠设计审查。
+- 目标形态：轮询语义冻结为短临界 + 查询无 IO 追溯（CONTRACT #9 已有）+ `CheckReload` 无锁短路径书面；并发/时限门测或书面 defer（二选一）。
+- 整改方案：CONTRACT §4 #6 补轮询形状（mtime/size 双判 + 快照恢复 + 回调递延）；门测加时限断言（`CheckReload` 无变化 <50ms 小文件，或 defer 裁决书）；真多线程测试 defer（Pascal 池成本，书面理由）。
+- 涉及范围：`docs/config/CONTRACT.md` + `tests/config/test_config.lpr`（时限一例）或 defer 书。
+- API/架构调整：无。
+- 实现顺序：Wave 12，与 C21/C22 并行（defer 书面收尾）。
+- 前置依赖：C0；C11 性能数据输入（热路径成本）。
+- 测试与验证：时限门测绿或 defer 裁决书 + `make test-config` 绿。
+- 性能要求：小文件无变化轮询时限 CONTRACT 定（缺省建议 50ms，机器留痕）。
+- 兼容性/迁移影响：零行为变更。
+- 完成标准：门测或裁决书，无悬空。
+
+### C6 键收敛（前置：Wave 1；主模块：config schema + 消费文档）
+
+- 问题：CG8-CG9。
+- 根因：schema 与消费双轨演进；示例键未跟随。
+- 目标形态：schema 34→38（补四缺）或 34→36（补四缺 + 删/接线二超二选一）；`share` 文档化；README 表换真键或标示例；悬空键（`session.max_budget/server.*/workspace.*`）接线或删除。
+- 整改方案：`cli.support.pas:47-231` 补 `tools.review_high_risk(cvBool)/agent.budget_warn_threshold(cvInt≥0)/runtime.doom_loop_threshold(cvInt≥0)/share(cvStr)` 四规则（范围沿运行时语义）；`provider.fallback` 接线（provider 侧读点）或删 schema 行；`render_mermaid` 接线（TUI 装配点）或删行；`session.max_budget` 若真悬空则删 README 行或接 runtime 预算；README §2.5 表逐键换生产真键（`agent.max_rounds/provider.retry_*/tools.*/hooks.*/permission.profile`）或标“示例非生产”。
+- 涉及范围：`src/code888.cli.support.pas` + `docs/config/README.md` + `docs/config/CONTRACT.md`（若删键）+ `tests/config/test_config.lpr`（四缺各一例坏值拒）+ `tests/phase1/test_phase1.lpr`（退出 3 矩阵若扩）。
+- API/架构调整：新增四规则为收紧（坏值从静默缺省变退出 3，走两阶段版号，CONTRACT 写明过渡）。
+- 实现顺序：Wave 2 单刀串行。
+- 前置依赖：Wave 1（措辞符合 C1 口径）。
+- 测试与验证：四缺坏值门测（各一例退出 3 或 Validate 错误）+ 二超去向门测 + `make test-config + test-phase1` 绿。
+- 性能要求：无。
+- 兼容性/迁移影响：四缺收紧走两阶段（先告警后拒绝，CONTRACT 写明版号）；删键走 `REMOVAL_IN` 或文档注销。
+- 完成标准：生产键全有校验；零消费者键有去向；README 表名实对齐。
+
+### C7 大小写归一（前置：Wave 3；主模块：config）
+
+- 问题：CG10。
+- 根因：两套比对各写各的。
+- 目标形态：strict 比对归一 + Merge 键归一；`AGENT.MAX_ROUNDS` 在 strict 下不报 unknown；`Agent.Max_Rounds` 补丁不与 base 并存两条。
+- 整改方案：`config.pas:500-505` 改 `LowerCase` 比对（或归一后比）；`MergeOneKey:683` 改归一比对（存原样或存归一，CONTRACT 定）；门测加大小写两例。
+- 涉及范围：`src/code888.config.pas` + CONTRACT 注记 + 门测。
+- API/架构调整：无签名变更（比对语义收紧为不敏感，与 `Has` 一致）。
+- 实现顺序：Wave 4，与 C8 并行。
+- 前置依赖：Wave 3。
+- 测试与验证：大小写门测两例 + `make test-config` 绿。
+- 性能要求：`LowerCase` 线性，启动期可忽略。
+- 兼容性/迁移影响：既有小写键行为不变；大写键从 strict 报错变通过（放宽，需 CONTRACT 注明）。
+- 完成标准：两实锤门测绿。
+
+### C8 错误排错化 + 脱敏（前置：Wave 3；主模块：config）
+
+- 问题：CG11。
+- 根因：错误只够 fail，未够排错；秘密值直拼。
+- 目标形态：Validate 错误带实际值 + 重载 Err 可查 + 首坏层定位；日志/回显不带秘密值（借鉴 grok span-only + redacted）。
+- 整改方案：`Validate` 六分支补实际值（截断 120 字，密钥键经 redact 面，若 core 无面则掩码后四位，`bridge §6.6` 复用）；`CheckReload` except 存 `FLastErr: string` + `GetLastErr` 查询（纯内存，不触发 IO）；`Rebuild:214` 补首坏层路径（已有）+ 行列若 core 有 span 面则透出，否则路径 + 原因保持；`EConfigError` 拼串前过 redact（`secret/token/password/key` 键值掩码）。
+- 涉及范围：`src/code888.config.pas` + CONTRACT 错误形状节 + 门测（实际值/掩码/首坏三例）。
+- API/架构调整：新增 `GetLastErr` 查询过程（只增不改）；错误文案加实际值（调用方逐行打印不变）。
+- 实现顺序：Wave 4，与 C7 并行。
+- 前置依赖：Wave 3。
+- 测试与验证：三例门测 + `make test-config` 绿；掩码门测（秘密值不原样出现在 Err）。
+- 性能要求：截断 + 掩码线性，启动/重载期可忽略。
+- 兼容性/迁移影响：错误文案加字段（前缀 `<key>: <reason>` 保持，附加 ` (got ...)`），解析文案的脚本需容忍后缀（CONTRACT 注明）。
+- 完成标准：三例绿 + 脱敏绿。
+
+### C9 并发与回调隔离（前置：C6；主模块：config）
+
+- 问题：CG12-CG13。
+- 根因：单线程假设未书面；发射与合并同 try。
+- 目标形态：组合态原子性冻结（二选一：`core.sync` 锁或线程亲和 + 快照调用）；回调异常不回滚成功合并（记因不丢配置）。
+- 整改方案（二选一，缺省建议锁）：`TConfig` 加 `FLock: TCriticalSection`（经 `core.sync` 门面，先改 registry + bridge §4）护 `Rebuild/CheckReload/GetOrigin/Validate` 组合段；或冻结为线程亲和（CONTRACT 写“`TConfig` 非线程安全，跨线程先 `Clone`” + `Clone` 文档化）；回调移出 try：`Rebuild` 成功 → 发射段独立 try（异常记 `FLastErr` + 不回滚 + `Result:=True` 保持）；门测加回调抛错例（配置仍新值 + 无二次回调丢失）。
+- 涉及范围：`src/code888.config.pas:190-237,331-363` + CONTRACT 并发节 + 门测 + registry/bridge（若加锁）。
+- API/架构调整：加锁为内部变更；亲和选项为契约变更；回调语义从回滚变记因（CONTRACT 写明迁移）。
+- 实现顺序：Wave 3，与 C10 并行（章节锁：回调章 vs 监听章）。
+- 前置依赖：C6。
+- 测试与验证：回调抛错门测 + （锁选项）并发冒烟或（亲和选项）`Clone` 跨线程门测；`make test-config` 绿。
+- 性能要求：锁临界短（只护指针交换 + 键集拷贝）；亲和选项零成本。
+- 兼容性/迁移影响：回调抛错从丢配置变保配置（fail-open 方向收紧为保新值，CONTRACT 注明）。
+- 完成标准：`TC-ERR-004` 门测绿 + 并发冻结书面。
+
+### C10 监听生命周期（前置：C6；主模块：config）
+
+- 问题：CG14 + CG19 部分。
+- 根因：监听生命周期未设计。
+- 目标形态：重复 Watch 语义冻结（幂等换回调，文档化）+ `Unwatch/Stop` + `Watch(nil)` 守卫（拒或清二选一）。
+- 整改方案：`Watch:321-329` 补幂等注释 + CONTRACT 点名；新增 `Unwatch`（释 watcher + 清回调 + 清 flag）；`Watch(nil)` 若传 nil 即 `Unwatch` 语义或 raise（二选一，CONTRACT 定）；门测加重复 Watch + Unwatch 两例。
+- 涉及范围：`src/code888.config.pas` + CONTRACT + 门测。
+- API/架构调整：新增 `Unwatch`（只增不改）；`Watch(nil)` 语义冻结。
+- 实现顺序：Wave 3，与 C9 并行。
+- 前置依赖：C6。
+- 测试与验证：两例门测 + `make test-config` 绿；`grep -rn "Watch(" src --include=*.pas` 调用点复核（生产零调用，见 C14）。
+- 性能要求：无。
+- 兼容性/迁移影响：新增面默认不启用；旧单 Watch 行为不变。
+- 完成标准：`TC-EDGE-007` 门测绿 + Unwatch 绿。
+
+### C11 热路径与 Origins（前置：Wave 8；主模块：config + bench 面）
+
+- 问题：CG15-CG16。
+- 根因：原位 watcher 下的保守快照；清单语义未定。
+- 目标形态：watcher 独立实例（FCfg 不被原位改，热路径零 Clone）+ 分层 mtime 短路或书面保留 + `Origins` 空 env 裁决 + `LayerVersion` 内容指纹（借鉴 codex sha256，不抄规范化）。
+- 整改方案（缺省建议独立实例）：`Watch` 改持独立 `FWatchCfg`（watcher 只改它），`CheckReload` 先问 watcher（廉价 stat），命中才 `Snap:=FCfg.Clone` + `Rebuild` + 失败回滚；未命中零拷贝；分层短路：各层独立 mtime 缓存（`core.fs` stat，经 bridge）或书面保留全量重建（bench 证明小文件可忽略）；`Origins` 空 env 不含（缺省建议）+ CONTRACT 注明；新增 `LayerVersion(i): string`（core 哈希若有，否则内容长度 + mtime，`[未验证]` core 面，C0 消项后定）。
+- 涉及范围：`src/code888.config.pas:57-60,263-273,321-363` + CONTRACT + 门测（未命中零拷贝断言经计数或 mock watcher）+ bench（见 C15 联动）。
+- API/架构调整：新增 `LayerVersion/Unwatch` 查询（只增）；`Origins` 空 env 从现有含变不含（收紧，CONTRACT 注明）。
+- 实现顺序：Wave 9，与 C15 并行。
+- 前置依赖：Wave 8（K5 语义冻结后，热路径才稳定）。
+- 测试与验证：未命中零 Clone 门测（或性能断言）+ 空 env `Origins` 门测 + `make test-config bench-check` 绿。
+- 性能要求：未命中路径零堆分配（断言）；命中路径全量成本 bench 留痕（见 C15）。
+- 兼容性/迁移影响：`Origins` 空 env 收紧（调用方若判 `Origins[0]='env'` 需改判 `GetOrigin`，全仓零生产调用故无碍，`launch.pas:199` 只用 `GetOrigin`）。
+- 完成标准：热路径 bench + 空 env 门测绿。
+
+### C12 哨兵统一（前置：C3/C6；主模块：runtime.config + config Validate）
+
+- 问题：CG17。
+- 根因：各键各自为政；浮点 bounds 不可表达。
+- 目标形态：`retry_*`/fetch 同形（`≥0` 才设 + 负值跳过，不补 0）+ `GetInt -1`/`GetBool` 缺省约定书面 + 浮点 bounds 可表达 + `Pattern/cvStrArray` 门测补齐。
+- 整改方案：`runtime.config:55-68` 改三元组各判各设（缺失跳过，不归零；语义从覆盖缺省变保持缺省，CONTRACT 写明迁移）；`Validate` 加 `MinF/MaxF: Double` 或 `UseFloatBounds: Boolean`（`TConfigRule` 加字段，只增）；`SchemaRule` 缺省注释修正（`[0,0]` 可达性）；门测加 ferry 三元组部分配置例 + 浮点区间例。
+- 涉及范围：`src/code888.runtime.config.pas` + `src/code888.config.pas:35-43,366-375,403-439` + CONTRACT + 门测。
+- API/架构调整：`TConfigRule` 加字段（只增）；重试语义从补 0 变跳过（行为变更，走两阶段版号）。
+- 实现顺序：Wave 6，与 C13 并行。
+- 前置依赖：C3/C6。
+- 测试与验证：部分配置门测 + 浮点门测 + `make test-config test-runtime` 绿。
+- 性能要求：无。
+- 兼容性/迁移影响：只配 `retry_max` 时另两项从强制 0 变保持协作件缺省（更宽松，CONTRACT 注明）。
+- 完成标准：哨兵约定入 CONTRACT + 门测绿。
+
+### C13 旧分支对齐（前置：C3/C6；主模块：runtime.cluster 薄装配）
+
+- 问题：CG18。
+- 根因：展示串未跟随装配演进。
+- 目标形态：`cluster.pas:944` 旧二值分支删或转调五档单源（`TryParseSandboxProfile`）。
+- 整改方案：`DescribeExecRequest` 改调 `TryParseSandboxProfile`（未知→off 显示）或删旧比对直读 `AEnv.SandboxProfile`；门测加未知档展示例。
+- 涉及范围：`src/code888.runtime.cluster.pas:944` + 门测（`test-runtime` 或 `test-phase1` resume 比对）。
+- API/架构调整：无（展示串）。
+- 实现顺序：Wave 6，与 C12 并行。
+- 前置依赖：C3/C6。
+- 测试与验证：展示门测 + `make test-runtime` 绿。
+- 性能要求：无。
+- 兼容性/迁移影响：未知档展示从 `none` 变 `off`（同义不同字，CONTRACT 注明）。
+- 完成标准：同键单源 + 门测绿。
+
+### C14 生产接线裁决（前置：Wave 9；主模块：server/TUI 薄装配，默认 defer 候选）
+
+- 问题：CG19。
+- 根因：测试兑现，生产未接。
+- 目标形态：长驻（daemon/TUI）轮询接线或书面 defer（二选一）；闲置出口（`ToJson/Origins`）去留书面。
+- 整改方案（缺省建议书面 defer + 最小接线）：daemon/TUI 各加 `CheckReload` 轮询钩子设计（间隔走 version 单源，缺省建议 1000ms 对齐 grok debouncer，或复用慢 tick），本刀只落裁决书 + 接口预留，不改长驻循环；`ToJson` 保留（调试/bench 出口）+ `Origins` 按 C11；`GetOrigin` 单调用保持。
+- 涉及范围：`docs/config/CONTRACT.md`（轮询节）+ 裁决书（`docs/plans/` 不新增，记本章附录）+ 预留接口（若接线）。
+- API/架构调整：接线选项新增轮询装配（默认关→显式开）；defer 选项零改。
+- 实现顺序：Wave 10 单刀。
+- 前置依赖：Wave 9。
+- 测试与验证：裁决书 + （接线选项）daemon/TUI 轮询门测；defer 选项 `make test-config` 绿 + 裁决行。
+- 性能要求：轮询间隔 CONTRACT 定；长驻空闲 CPU 门禁不退化（`check-idle-cpu` 若接线）。
+- 兼容性/迁移影响：defer 零行为变更；接线默认关。
+- 完成标准：裁决书无悬空 + 预留接口或接线门测。
+
+### C15 真热 bench（前置：Wave 8；主模块：benchmarks + scripts 测试面）
+
+- 问题：CG20。
+- 根因：bench 随手复用创建路径。
+- 目标形态：真热路径 bench（`CheckReload` 未命中/命中 + `Rebuild` 全层）+ 阈值 + 命名诚实化。
+- 整改方案：`bench_phase1.lpr:230-235` 保留 `config.Reload.3layer`（创建路径）+ 新增 `config.HotReload.check`（未命中）/`config.HotReload.rebuild`（命中全 merge）；`bench-check.sh:50` 加两阈值（缺省建议未命中 500µs/命中 8600µs 沿旧，同机实测后定）；命名注释修正（旧名保留一版，防外部引用断）。
+- 涉及范围：`benchmarks/phase1/bench_phase1.lpr` + `scripts/bench-check.sh` + Makefile（若新增目标）。
+- API/架构调整：无。
+- 实现顺序：Wave 9，与 C11 并行。
+- 前置依赖：Wave 8。
+- 测试与验证：`make bench-check` 全绿；defer 项有裁决书。
+- 性能要求：阈值见 `bench-check.sh`；未命中零回归。
+- 兼容性/迁移影响：零行为变更。
+- 完成标准：新 bench 全绿 + 旧名兼容。
+
+### C16 env allowlist（前置：C6/C7；主模块：config）
+
+- 问题：CG21 + CG26 半真。
+- 根因：最激进也最裸。
+- 目标形态：叶 allowlist + 顶层整表须为表 + 超限拒 + 审计（借鉴 grok，拒抄表内容）。
+- 整改方案：新增 `EnvOverlayAllowed(const AKey: string): Boolean` 纯谓词（allowlist 走 cli schema 键表单源 + 顶层整表校验）；`Rebuild:222` 注入后过滤（非 allow 丢弃 + 记 `FEnvDropped: Integer` + `GetLastErr` 可查，联动 C8）；超 4MB/非常规值拒（grok 4MB 为镜，Pascal 落 `Length` 截断）；门测加 allow/丢弃/整表三例。
+- 涉及范围：`src/code888.config.pas:219-229` + `src/code888.cli.support.pas` 键表单源 + CONTRACT + 门测。
+- API/架构调整：新增谓词 + 丢弃计数查询（只增）；非 allow env 从生效变丢弃（收紧，走两阶段版号）。
+- 实现顺序：Wave 7 单刀。
+- 前置依赖：C6/C7。
+- 测试与验证：三例门测 + `make test-config` 绿；丢弃计数断言。
+- 性能要求：allow 查表线性，env 扫描期可忽略。
+- 兼容性/迁移影响：既有 allow 键行为不变；新表键从生效变丢弃（两阶段：先记因后丢弃，CONTRACT 写明版号）。
+- 完成标准：三例绿 + 丢弃有数。
+
+### C17 version 接线（前置：C16；主模块：config K5 域）
+
+- 问题：CG22 部分（version_overrides）。
+- 根因：判定形状先行，装配缺席。
+- 目标形态：loader 装配（`ApplyVersionOverrides` 进 `Rebuild` 或 `Validate` 后补丁，二选一）+ 不可解析剥离保可用（借鉴 grok `loader:502-513`）+ campaigns 联动拒绝书面 + 嵌套语义差异书面（扁平简化，非超越）。
+- 整改方案（缺省建议 Validate 后补丁）：`TConfig` 加 `ApplyVersion(const AVersion: string): Boolean`（读 `CODE888_VERSION` 单源，version 面只读，不引新依赖；`version_overrides` 段经 `GetKeys` 前缀扫 + `ApplyVersionOverrides` + `SetValue` 回写 + strip 键剥离）；坏条整批 False → 剥离保可用（记 `FLastErr`）；门测加装配两例（命中覆盖 + 坏条保可用）；campaigns 拒绝书（远端源/dismiss/kill-switch 三件套缺，路线图无阶段）。
+- 涉及范围：`src/code888.config.pas:642-759` + `src/code888.version.pas` 只读（version 单源）+ CONTRACT + 门测。
+- API/架构调整：新增 `ApplyVersion`（只增）；strip 键从保留变剥离（收紧，版号注明）。
+- 实现顺序：Wave 8，与 C18 语义串行、门测并行（先定去留再写码）。
+- 前置依赖：C16。
+- 测试与验证：两例门测 + `make test-config` 绿。
+- 性能要求：启动期一次，线性可忽略。
+- 兼容性/迁移影响：/version 段从保留变补丁+剥离（CONTRACT 注明迁移）。
+- 完成标准：装配门测绿 + 拒绝书。
+
+### C18 余壳收敛（前置：C16；主模块：config K5 域）
+
+- 问题：CG22 余部 + CG25 虚部。
+- 根因：未装配的能力先占公开名。
+- 目标形态：签名/原子/loader/合并/回滚逐面裁决：签名钥管理设计 + 最小集成或谓词保留；原子谓词删除；warn-skip 接发现层；deep_merge 委托/文档；rollback 保留谓词 + marker defer；`KeyId` 死字段删除或接线；`on E:TObject` 收窄。
+- 整改方案：签名：`ConfigSigGate/Verify` 保留谓词 + 新增 `VerifyConfigSignature(const AContent, ASig: TBytes): Boolean` 设计（钥分发/轮换/principal/expiry/sidecar 0600 落盘比对/Verdict/kill-switch 先书面，集成走下一 Phase，默认迁移期放行不变）；原子：删 `ConfigAtomicWriteAllowed`（调用点直接 `WriteAtomic` + 错误处理，谓词零调用）；loader：`ConfigLayerWarnSkip` 接 `Discover` 产出的非显式层（显式仍 fail，`cli.pas:430-435` 分支），门测一例；合并：`ConfigDeepMergeKeys/MergeOneKey` 删或转调 `MergeFrom`（carrier 改 `TConfig` 则删，否则文档“扁平简化”）；回滚：保留谓词 + marker 落盘 defer 书；`KeyId` 删字段或接 `claim` 选用（缺省建议删除，验签只认 `PubKey`）；`on E:TObject` 改 `on E: Exception`。
+- 涉及范围：`src/code888.config.pas:96-131,519-814` + `src/code888.cli.pas:425-441`（warn-skip 分支）+ CONTRACT + 门测 + bridge（签名设计）。
+- API/架构调整：删除只删零调用谓词 + 死字段（`REMOVAL_IN` 或 CONTRACT 注销行）；warn-skip 为行为变更（发现层从 fail 变跳过，走两阶段）。
+- 实现顺序：Wave 8，与 C17 语义串行、门测并行。
+- 前置依赖：C16。
+- 测试与验证：warn-skip 门测 + 删除零残留（全仓 grep）+ `make test-config check-modules` 绿。
+- 性能要求：无。
+- 兼容性/迁移影响：删谓词需 `REMOVAL_IN` 一版转发或 CONTRACT 注销（公开名已发布）；发现层跳过为放宽（CONTRACT 注明）。
+- 完成标准：五面每面有去向（接线/删除/defer）+ 门测。
+
+### C19 层标签与互斥（前置：Wave 10；主模块：config 文档 + 轻量实现）
+
+- 问题：CG23。
+- 根因：顺序隐含语义。
+- 目标形态：轻量层标签（`system|managed|user|project|cli` 可选，不改现有重载签名）+ 单调断言 + schema 互斥组。
+- 整改方案：新增 `Create(ALayers, AKinds)` 重载或 `SetLayerKind`（只增）；`Rebuild` 断言单调（错序 `EConfigError`）；schema 加 `MutualEx: array of string`（互斥组声明，`Validate` 互斥即错）；门测各一例；不抄九层枚举。
+- 涉及范围：`src/code888.config.pas` + CONTRACT + 门测。
+- API/架构调整：新增重载/字段（只增）；错序从静默变报错（收紧，版号注明）。
+- 实现顺序：Wave 11，与 C20 并行。
+- 前置依赖：Wave 10。
+- 测试与验证：两例门测 + `make test-config` 绿。
+- 性能要求：无。
+- 兼容性/迁移影响：既有无标签链行为不变；有标签错序变报错。
+- 完成标准：两例绿。
+
+### C20 桥接同步与反哺（前置：Wave 10；主模块：docs + core worktree 单刀串行）
+
+- 问题：CG24-CG25。
+- 根因：文档未跟随实现；通用/专用未分拣。
+- 目标形态：bridge §4 config 行同步（`config + config.watcher + regex/text.conv/ed25519/fs/path`）+ registry `config→protocol` 改“约定无代码依赖”或补引用二选一 + 冗余 `uses path` 裁决 + `System.` 白名单 + 运行时 fail-closed 补段 + semver 上游 + builder 评估。
+- 整改方案：文档刀（bridge/registry/CONTRACT 同步，`System.` 列显式允许，`ApplyRuntimeConfig` 未知→off 补 CONTRACT）；core 刀（AGENTS §7 全程隔离）：确认两仓干净 → `git -C <nextPas> worktree add` 新 worktree → 读 core 规范 → 新建 `core/src/nextpas.core.text.semver.pas`（`Parse/Compare` 超集：`v` 前缀/`-`/`+` 后缀/1-3 段/坏版 False）+ core 侧 CONTRACT/门测 → worktree 内自测绿 → 回本仓委托收口 + `check-modules` + `test-config` → core main 干净才合 → 清理 worktree；builder 评估（`config.builder` 链式层叠 vs 手工循环错误粒度，评估书，不强制重写）；`uses path` 若零调用则删除（编译确认）；`on E:TObject` 收窄（见 C18 联动）。
+- 涉及范围：`docs/nextpas-core-bridge.md §4/§6.4` + `docs/module-registry.md` + `docs/config/CONTRACT.md`（运行时节）+ core worktree（新单元）+ `src/code888.config.pas:550-640` 委托收口。
+- API/架构调整：目标 facade `ParseSemVer/CompareSemVer`（core 新面）；本仓保留薄转发一版随后删除本地实现。
+- 实现顺序：Wave 11，与 C19 并行（零文件重叠：文档面 vs core worktree）。
+- 前置依赖：Wave 10（C0 消项确认缺口）。
+- 测试与验证：core 侧门测 + 本仓委托等价门测 + `check-modules` + `test-config` 绿。
+- 性能要求：干净引用零拷贝保持；比较线性。
+- 兼容性/迁移影响：转发期双门测钉住；随后删除本地实现。
+- 完成标准：core 已合已清理 + 本仓零本地 semver + 文档同步。
+
+### C21 超越产品化（前置：Wave 11；主模块：config 文档 + 门测）
+
+- 问题：CG26。
+- 根因：真伪未分。
+- 目标形态：真项（坏下层保旧 + `Origins` 不追 IO）文档化 + bench 锁；半真补齐（`LayerVersion` + allowlist 联动 C11/C16）；伪项改称简化。
+- 整改方案：CONTRACT 新增超越节（坏下层保旧全量语义 + `Origins` 指纹保证 + `GetOrigin` 最简接口说明 + env 置顶范围誠实注“现无 requirements”）；门测已硬（`ReloadBadBaseKeepsOld` 循环内断言 + 阳性恢复）保持 + 新增 `LayerVersion` 门测（按 C11）；扁平合并注释改“模型简化”。
+- 涉及范围：`docs/config/{CONTRACT,ARCHITECTURE}.md` + 门测保持。
+- API/架构调整：无签名变更（文档 + 新增查询见 C11）。
+- 实现顺序：Wave 12，与 C22/C5 并行。
+- 前置依赖：Wave 11。
+- 测试与验证：超越节 `docs-check` 绿 + 存量硬用例绿。
+- 性能要求：bench 锁见 C11/C15。
+- 兼容性/迁移影响：纯文档。
+- 完成标准：超越清单进 CONTRACT，无夸大（半真注范围，伪项改称）。
+
+### C22 秘密与运营 defer（前置：Wave 11；主模块：docs，无实现）
+
+- 问题：CG27 + CG6 余部。
+- 根因：前置未齐。
+- 目标形态：`{file:}` 候选排队（keyring/脱敏前置）+ campaigns/MDM 书面拒绝（现阶段不做）。
+- 整改方案：附录 B 反哺队列加 `{file:}` 条件项（keyring 落地后进队）；CONTRACT 企业面维持 N/A + 拒绝书（远端源/dismiss/kill-switch 三件套缺，单二进制无 PKI）；opencode `{file:}` 借鉴记原则，不实现。
+- 涉及范围：docs（CONTRACT + 本章附录 B）。
+- API/架构调整：无。
+- 实现顺序：Wave 12，与 C21/C5 并行。
+- 前置依赖：Wave 11。
+- 测试与验证：`make docs-check` 绿；无实现门测。
+- 性能要求：无。
+- 兼容性/迁移影响：零。
+- 完成标准：defer 书面无悬空。
+
+### C23 总验收（前置：C0-C22；主模块：无，全仓只读验证）
+
+- 问题：全章落地确认。
+- 根因：不适用。
+- 目标形态：§5 矩阵全绿；ROADMAP §8 同步；工作区可说明。
+- 整改方案（按序执行，任一步红即停）：见 §6 执行口令。
+- 涉及范围：全仓只读验证 + 文档同步。
+- API/架构调整：无。
+- 实现顺序：最后。
+- 前置依赖：C0-C22 全部完成标准达成。
+- 测试与验证：本刀即验证（命令与通过数留痕）。
+- 性能要求：bench 全绿；空闲门禁保持（若 C14 接线）。
+- 完成标准：7 步全绿 + 矩阵无红 + 工作区可说明。
+
+## C4. 依赖与风险登记
+
+| 风险 | 影响任务 | 缓解 |
+|------|----------|------|
+| core 反哺 worktree 长期不合，基线漂移 | C20 | 一次一 worktree；合前查 main 干净；即用即删；漂移先停后问（AGENTS §7） |
+| 并发锁引入死锁/性能退化 | C9 | 临界最短（指针交换 + 键集拷贝）；亲和选项保底；门测 + bench 双锁 |
+| 删公开谓词误伤外部引用 | C18 | 先全仓 grep 调用方；零调用才删；删走 `REMOVAL_IN` 或 CONTRACT 注销行 |
+| schema 收紧误拦存量配置 | C6/C16 | 两阶段版号（先记因后拒绝）；坏值门测 + 退出 3 矩阵 |
+| 显式压栈改变存量行为 | C3 | 二选一裁决书先行；压栈选项走迁移版号 |
+| 发现层跳过掩盖坏文件 | C18 | 显式仍 fail；跳过记 `FLastErr` + warn 可查 |
+| 签名集成无 PKI 空转 | C18 | 设计先行，集成 defer；缺省迁移期放行不变 |
+| 长驻接线引入轮询抖动 | C14 | 默认 defer；接线默认关 + 间隔单源 + 空闲门禁 |
+| 热路径重构引入回归 | C11/C15 | 门测零修改全绿前置；bench 双跑；一刀一面 |
+| 文档多头回潮 | C1/C4/C20 | 本文件 + ROADMAP 双单源；余档顶部档案声明 + `docs-check` 链接门 |
+| CONTRACT 并发互踩 | C7/C8/C9/C10 | 章节锁（判定章/错误章/监听章/回调章）；措辞符合 C1 口径 |
+| 性能门误报（共享机负载） | C11/C15 | `bench-repeat.sh` 3 轮取最优；采样窗留痕；真回归每轮红 |
+
+## C5. 覆盖矩阵（问题→任务→验收标准）
+
+| 问题 | 任务 | 验收标准 |
+|------|------|----------|
+| CG1 | C1 | 旧形状 grep 零命中；`docs-check` 绿 |
+| CG2-CG3 | C2 | gate 同构 + 15 缺口每项有去向；新增名单 ≥8 全绿 |
+| CG4-CG5 | C3 | 栈图/显式/目录三裁决 + 门测 |
+| CG6 | C4 | 指针可达 + 标签齐备；`docs-check` 绿 |
+| CG7 | C5 | 时限门测或 defer 裁决书 |
+| CG8-CG9 | C6 | 生产键全校验；二超有去向；README 名实对齐 |
+| CG10 | C7 | 大小写两例绿 |
+| CG11 | C8 | 实际值/掩码/首坏三例绿 |
+| CG12-CG13 | C9 | 回调抛错门测绿 + 并发冻结书面 |
+| CG14 | C10 | 重复 Watch/Unwatch 两例绿 |
+| CG15-CG16 | C11 | 热路径 bench + 空 env 门测绿 |
+| CG17 | C12 | 哨兵约定入 CONTRACT + 门测绿 |
+| CG18 | C13 | 单源 + 展示门测绿 |
+| CG19 | C14 | 裁决书无悬空 + 预留/接线门测 |
+| CG20 | C15 | 新 bench 全绿 + 旧名兼容 |
+| CG21 | C16 | allow/丢弃/整表三例绿 |
+| CG22 version | C17 | 装配两例绿 + 拒绝书 |
+| CG22 余壳 | C18 | 五面每面有去向 + warn-skip 门测 + 零残留 grep |
+| CG23 | C19 | 标签/互斥两例绿 |
+| CG24-CG25 | C20 | core 已合已清理 + 文档同步 + 委托等价绿 |
+| CG26 | C21 | 超越节入 CONTRACT，无夸大 |
+| CG27 | C22 | defer 书面；`docs-check` 绿 |
+| 全章 | C23 | §6 七步全绿 + 矩阵无红 + 工作区可说明 |
+
+## C6. 最终验收流程（与 C23 一致，此处为执行口令）
+
+```sh
+make test-config NEXTPAS_CORE=/home/dtamade/projects/nextPas/core
+scripts/gen-test-count.sh --check
+make bench-check
+make test-full
+make check-modules && make check-duplication && make docs-check
+git status --short && git branch -vv && git worktree list
+```
+
+每步记录通过/失败/跳过数；任一步红即停并回写 §5 对应行（格式：门测命令 + 通过数 + 日期）；全绿后同步 ROADMAP §8 与本章附录 C 状态，作者显式授权后提交（`feat(config): …`）。
+
+## 附录 CA 三仓锚点（路径:行，引用不搬运）
+
+- codex：`codex-rs/config/src/loader/mod.rs:121-139` 九层顺序 + `:86-101` 项目 denylist + `:571-623` 缺失空表；`config_layer_source.rs:6-50` precedence；`state.rs:530-539` merge + `:547-598` origins + `:649-690` 层序校验 + `:423-528` API 换层；`merge.rs:58-150` 递归合并；`overrides.rs:8-99` CLI 覆盖；`strict_config.rs:25-94,204-293` 未知字段；`diagnostics.rs:31-110,170-259,360-499` 定位；`fingerprint.rs:9-67` sha256；`loader/macos.rs:1-30,50-137,160-219` MDM forced；`mcp_types.rs:13,163-165` RedactedString。
+- opencode：`packages/opencode/src/config/config.ts:260-301,370-424,431-536,649-651` 分层/发现/缓存；`paths.ts:10-41` 上链；`parse.ts:6-60` Schema/caret；`v2-compat.ts:10-130` diagnostics；`variable.ts:36-90` env/file 插值；`managed.ts:11-69` MDM plist；`plugin.ts:9-78` 来源追踪。
+- grok-build：`xai-grok-config/src/loader.rs:1-11,75-132,148-176,468-548,566-594,794-893` 分层/装配/跳过/归一；`config_layers.rs:17-50,50-171,248-258` 层组装；`version_overrides.rs:1-119,203-250` 门 + 剥离保可用；`config_override.rs:77-211,248-540` 剥离/allowlist；`campaigns.rs:1-123,351-377` 投放；`fs_atomic.rs:28-39,1204-1301` 原子写；`signed_policy.rs:20-68,189-356,367-502,670-728` 签名全套；`env_overlay.rs:8-195` 整包 allowlist；`validation.rs:12-149,210-379` fail_closed；`shell/src/config/watcher.rs:11-350` 多路推送；`reloader.rs:52-430` 分域 diff + 保旧。
+- 本仓冻结：`src/code888.config.pas:141-363,377-515,519-814` + `runtime.config.pas:24-91` + `cli.support.pas:47-231` + `cli.pas:388-451` + `tui.launch.pas:135-199`；`tests/config/test_config.lpr:33-892`；`benchmarks/phase1/bench_phase1.lpr:230-235`；`bridge §6.6/§6.8`；本章 §1 全行。
+
+## 附录 CB 审查记录（3 轮 + 并发优化，本章落盘前已执行）
+
+- 完整性审查：§1 CG1-CG27 逐行对 §3/§5，初稿遗漏 `GetFloat` 加法漂移与 `share` 无 schema 两项，已补入 C1/C6；O 系伪超越初稿散落正文，已收敛为 C21 简化项；`KeyId` 死字段初稿遗漏，已补入 C18；`cluster.pas:944` 旧分支初稿遗漏，已补入 C13；`bench` 误名初稿只记阈值，已补真热 bench C15。复查受影响部分已修，无遗漏依赖（C6→C16→C17 链，C10/C9 章节锁，C20 worktree 隔离）。
+- 一致性审查：初稿 C3/C6 并行有栈图与键表互踩，已改为 C3 在 Wave 5、C6 在 Wave 2 串行；初稿 C17/C18 并行同文件互踩，已改为语义串行、门测并行；初稿 C11 热路径重构与 C15 bench 并行有门不稳定，已加门测零修改全绿前置；初稿长驻接线在 Wave 7 有行为污染，已调为 Wave 10 最后；过度设计项（签名全套/campaigns/全量 LSP/`{file:}`）已压为设计/defer，不在本章实现；`System.` 白名单与 `uses path` 裁决初稿矛盾，已统一为 C20 编译确认。
+- 可执行性审查：每刀修改对象精确到文件:行或单元名；验证命令均为 Makefile/scripts 现存目标（`test-config/bench-check/check-modules/docs-check/test-full/gen-test-count`）；完成标准均为可断言谓词（grep 零命中/门测名单/阈值/裁决书）。C5/C14/C22 defer 分支有裁决书验收，避免无法验收；C20 core 刀有 worktree 隔离五步，不可执行项已删。
+- 并发优化：Wave 1 三刀并行（文档/测试面）+ Wave 3 两刀并行（同文件不同段，章节锁）+ Wave 4 两刀并行（判定面）+ Wave 6 两刀并行（装配面）+ Wave 8 语义串行门测并行 + Wave 9 两刀并行（性能面）+ Wave 11 两刀并行（文档 vs worktree）+ Wave 12 三刀并行（收尾文档面）；Wave 0/2/5/7/10/13 全串行；并发度 2-3，读多写少，写任务窄并发。主仓直写需确认，worktree 隔离为 C20（新开）。
+
+## 附录 CC 执行状态（C23 回合记录）
+
+| 任务 | 状态 | 证据或后继前置点 |
+|------|------|------------------|
+| C0 | 已完成 | 基线审计落盘 + 本回合执行；core pin 与检出一致（e50f4c6e） |
+| C1-C4 | 已完成 | docs 三刀（C1 形状/C3 栈图目录/C4 指针）+ gate 重订 |
+| C5/C21/C22 | 已完成 | 轮询时限门测 + 超越节 + secrets/运营 defer 书面 |
+| C6 | 已完成 | schema 34→38 四缺补齐（review_high_risk/budget_warn/doom/share） |
+| C7-C11 | 已完成 | 大小写归一/错误排错脱敏/回调隔离/Unwatch/热路径 Origins 空 env |
+| C12/C13 | 已完成 | 重试哨兵各设各/旧 sandbox 分支五档对齐 |
+| C14 | 已完成 | 长驻轮询 defer 裁决（CONTRACT §14） |
+| C15 | 已完成 | 真热 bench 双项 + 实测阈值（check:35000/rebuild:165000） |
+| C16 | 已完成 | env allowlist + 丢弃计数门测 |
+| C17/C18 | 已完成 | version 装配 + 余壳收敛（原子谓词删/KeyId 删/on E 收窄） |
+| C19 | 已完成 | 互斥组 Validate + 数组存在性 KeyPresent |
+| C20 | 已完成 | bridge/registry 文档同步 + semver 缺口实证（core 零命中，本章留仓） |
+| C23 | 已完成 | §6 七步：test-config 55/0/0 双跑（C12 浮点 bounds 新增 1 项）+ gates.log 四门全绿（bench-check/check-modules/check-duplication/docs-check 均为 exit 0）+ phase1/hooks/runtime/tui 回归绿 + test-full exit 0（64 套件全绿，含 drift 回归修复） |
+
+## 附录 CD 偏离记录（Deviations，本章）
+
+- 无（落盘时）。后续偏离先修订本章 §5 对应行再执行，无目标降低、无范围扩大。

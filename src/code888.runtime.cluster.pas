@@ -930,6 +930,8 @@ function TRuntimeCluster.DescribeExecRequest(const ACfgObj: TObject;
   const AEffectiveProfile: string; out AReqProfile, AReqMode: string): Boolean;
 var
   LCfg: TConfig;
+  LSandbox: string;
+  LProfile: TSandboxProfile;
 begin
   LCfg := TConfig(ACfgObj);
   if LCfg = nil then
@@ -941,10 +943,18 @@ begin
   AReqProfile := AEffectiveProfile;
   if AReqProfile = '' then
     AReqProfile := 'unspecified';
-  if LCfg.GetStr('tools.sandbox') = 'bwrap' then
-    AReqMode := 'bwrap'
+  { C13旧分支对齐：旧二值 bwrap/none 改五档解析，与 ApplyRuntimeConfig 同源；
+    bwrap 为旧档位别名=workspace；缺省 'none' 显式回 'none'（五档 off 的旧名，
+    与运行时语义一致），未知值→off 显示。 }
+  LSandbox := LCfg.GetStr('tools.sandbox', 'none');
+  if LSandbox = 'bwrap' then
+    AReqMode := 'workspace'
+  else if LowerCase(Trim(LSandbox)) = 'none' then
+    AReqMode := 'none'
+  else if not TryParseSandboxProfile(LSandbox, LProfile) then
+    AReqMode := 'off'
   else
-    AReqMode := 'none';
+    AReqMode := SandboxProfileToStr(LProfile);
   Result := True;
 end;
 

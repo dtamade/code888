@@ -238,6 +238,85 @@ begin
   ACtx.SetBytes(20 * 192);
 end;
 
+{ C15真热bench空回调：顶层文件 proc（全局过程，非嵌套，匹配
+  TConfigChangeEvent = procedure(ASender: TObject)）。 }
+procedure BenchHotNoopCb(ASender: TObject);
+begin
+end;
+
+{ C15真热bench：单层 Create 后手动 Watch 顶层，CheckReload 未命中
+  （热路径廉价 stat，零 Rebuild；旧 config.Reload.3layer 只测创建路径，
+  保留作创建基线）。注：Watch(nil) 即 Unwatch 语义，bench 必须传有效回调。 }
+procedure BenchConfigHotCheck(const ACtx: IBenchContext);
+var
+  I: Integer;
+  C: TConfig;
+  Dir, L1: string;
+begin
+  Dir := nextpas.core.fs.PathJoin([GetTempDir, 'code888_bench_cfg_hotcheck']);
+  nextpas.core.fs.RemoveAll(Dir);
+  nextpas.core.fs.MkdirAll(Dir);
+  L1 := nextpas.core.fs.PathJoin([Dir, 'top.toml']);
+  nextpas.core.fs.WriteFileText(L1,
+    '[a]' + LineEnding + 'k1 = "v"' + LineEnding);
+  C := TConfig.Create(L1);
+  try
+    C.Watch(@BenchHotNoopCb);
+    for I := 1 to 200 do
+    begin
+      if C.CheckReload then
+        raise Exception.Create('hotcheck bench: unexpected reload');
+      BenchBlackBoxInt64(I);
+    end;
+  finally
+    C.Free;
+    nextpas.core.fs.RemoveAll(Dir);
+  end;
+  ACtx.SetBytes(200 * 64);
+end;
+
+{ C15真热bench：顶层改后 CheckReload 命中走全层 merge（三层重读+env 扫描；
+  每轮顶层内容递增（k3 值 + 注释行数双变，保证 mtime+size 双变），
+  watcher 先原位换顶层再由 TConfig.Rebuild 重建全层；无 sleep）。 }
+procedure BenchConfigHotRebuild(const ACtx: IBenchContext);
+var
+  I, J: Integer;
+  C: TConfig;
+  Dir, L1, L2, L3, LPAD: string;
+begin
+  Dir := nextpas.core.fs.PathJoin([GetTempDir, 'code888_bench_cfg_hotrebuild']);
+  nextpas.core.fs.RemoveAll(Dir);
+  nextpas.core.fs.MkdirAll(Dir);
+  L1 := nextpas.core.fs.PathJoin([Dir, 'base.toml']);
+  L2 := nextpas.core.fs.PathJoin([Dir, 'user.toml']);
+  L3 := nextpas.core.fs.PathJoin([Dir, 'local.toml']);
+  nextpas.core.fs.WriteFileText(L1,
+    '[a]' + LineEnding + 'k1 = "base"' + LineEnding);
+  nextpas.core.fs.WriteFileText(L2,
+    '[a]' + LineEnding + 'k2 = "user"' + LineEnding);
+  nextpas.core.fs.WriteFileText(L3,
+    '[a]' + LineEnding + 'k3 = "local"' + LineEnding);
+  C := TConfig.Create([L1, L2, L3]);
+  try
+    C.Watch(@BenchHotNoopCb);
+    for I := 1 to 20 do
+    begin
+      LPAD := '';
+      for J := 1 to I do
+        LPAD := LPAD + '# pad ' + IntToStr(J) + LineEnding;
+      nextpas.core.fs.WriteFileText(L3,
+        '[a]' + LineEnding + 'k3 = "v' + IntToStr(I) + '"' + LineEnding + LPAD);
+      if not C.CheckReload then
+        raise Exception.Create('hotrebuild bench: reload expected');
+      BenchBlackBoxInt64(Length(C.ToJson));
+    end;
+  finally
+    C.Free;
+    nextpas.core.fs.RemoveAll(Dir);
+  end;
+  ACtx.SetBytes(20 * 192);
+end;
+
 procedure BenchServerJsonRpc(const ACtx: IBenchContext);
 var
   I: Integer;
@@ -608,6 +687,8 @@ begin
       .Add('session.Compact.1000-msgs', @BenchSessionCompact)
       .Add('permission.Decide.exec-hot', @BenchPermissionDecide)
       .Add('config.Reload.3layer', @BenchConfigReload)
+      .Add('config.HotReload.check', @BenchConfigHotCheck)
+      .Add('config.HotReload.rebuild', @BenchConfigHotRebuild)
       .Add('server.JsonRpc.roundtrip', @BenchServerJsonRpc)
       .Add('runtime.Steer.submit-drain', @BenchSteerSubmitDrain)
       .Add('runtime.Compact.prune-plan', @BenchCompactPrunePlan)
