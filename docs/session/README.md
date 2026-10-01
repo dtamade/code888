@@ -10,7 +10,7 @@ session 是 code888 的**会话管理核心**，位于五平面第 3 层（Sessi
 ```
 Surfaces (cli / tui / server)
     ↓
-Runtime  (状态机：RunTurn / Cancel / GetState)
+Runtime  (状态机：RunTurn / Cancel / SnapshotOf)
     ↓
 ★ session（消息轨 · Budget · 绑定 · 事件队列 · 快照）
     ↓ 类型
@@ -24,7 +24,7 @@ Workspace (worktree 生命周期；session 不持有物理树)
 - **消息轨维护**：历史以追加为主；压缩是显式 Meta 动作
 - **Budget 计数**：token 与工具调用次数；取消时原子释放
 - **绑定关系**：Session ↔ active worktree **至多一对一**；只记逻辑根
-- **快照接口**：`GetState()` → immutable `SessionSnapshot`（供 TUI/UI）
+- **快照接口**：`SnapshotOf()` → immutable `SessionSnapshot`（供 TUI/UI）
 - **事件队列**：`EventQueue` 向 runtime / hooks 提供有序事实流
 - **压缩入口**：`Compactor`；压缩保留 Meta，不静默篡改审计语义
 
@@ -64,7 +64,7 @@ Workspace (worktree 生命周期；session 不持有物理树)
 | `state` | 当前 AgentState |
 | `root` | **逻辑根** Path，非物理 worktree 路径 |
 
-不变量：`GetState()` 必须 immutable；与后续 Session 变更隔离。
+不变量：`SnapshotOf()` 必须 immutable；与后续 Session 变更隔离。
 
 ### 2.3 Budget
 
@@ -98,8 +98,8 @@ Workspace (worktree 生命周期；session 不持有物理树)
 | 入口 | 说明 |
 |------|------|
 | `TSession.Create(AId, ARoot)` | 创建会话，messages 空，合理初始 state |
-| `session.SnapshotOf(StateName)`（历史别名 `GetState()`） | 返回 immutable `SessionSnapshot` |
-| `session.RecordMessage(msg, source)`（历史别名 `AppendMessage(msg)`） | 追加消息；历史不原地改写 |
+| `session.SnapshotOf(StateName)`（runtime 侧旧名 `GetState()`；session 域唯一入口） | 返回 immutable `SessionSnapshot` |
+| `session.RecordMessage(msg, source)`（= `AppendMessage(msg)` + `message_appended` 事件；非别名） | 追加消息；历史不原地改写 |
 | `session.AppendEvent(ev)` | 追加事件；锁内入队 + 锁外刷盘 |
 | `session.BindWorktree(id)` | 一对一绑定；更新逻辑根 |
 | `session.UnbindWorktree()` | 解绑；可 Suspended |
@@ -107,7 +107,7 @@ Workspace (worktree 生命周期；session 不持有物理树)
 | Budget 扣减 / `AtomicRelease` | 与取消路径配合 |
 | `session.GetEvent(Index)` / `EventCount`（历史别名 `EventQueue Read`） | 有序事实 |
 
-> 运行时对外常用的 `SnapshotOf()` 也出现在 runtime CONTRACT；runtime 委托 session 生成快照（历史别名 `GetState()`）。
+> 运行时对外常用的 `SnapshotOf()` 也出现在 runtime CONTRACT；runtime 委托 session 生成快照（runtime 侧旧名 `GetState()`；session 域唯一入口为 `SnapshotOf`）。
 
 ### 3.2 公开类型速查
 
@@ -146,19 +146,17 @@ end;
 ### 4.1 创建与追加
 
 ```pascal
-var s := Session.Create('chat-001');
-s.budget := Budget.Create(10000, 50);
-
-s.AppendMessage(userMsg);
-s.AppendMessage(assistantMsg);
+var s := TSession.Create('chat-001', '/proj/a');
+s.RecordMessage(userMsg, 'demo');
+s.RecordMessage(assistantMsg, 'demo');
 // messages 只增不改；压缩另走 Compact
 ```
 
 ### 4.2 只读快照供 TUI
 
 ```pascal
-var snapshot: SessionSnapshot;
-snapshot := s.GetState();
+var snapshot: TSessionSnapshot;
+snapshot := s.SnapshotOf('');
 // 允许：TUI.RenderSnapshot(snapshot)
 // 禁止：通过 snapshot 写回 s.messages
 RenderSnapshot(snapshot);
@@ -217,7 +215,7 @@ ev := s.events.Read();  // FIFO
 | 直接文件系统/git 业务 | 物理树与 cwd 属 workspace |
 | 直接 tools / provider | 经 runtime |
 | 被 protocol 反向依赖 | 依赖只朝内 |
-| 快照可变写回 | GetState 必须 immutable |
+| 快照可变写回 | SnapshotOf 必须 immutable |
 
 ### 5.3 邻模块交互一览
 

@@ -46,6 +46,8 @@ type
     UpdatedAt: string;
   end;
   TSessionBriefArray = array of TSessionBrief;
+  { W7 全局搜索命中：全量表下标数组（会话→树映射未立前仅展示计数） }
+  TGlobalSearchSessionHits = array of Integer;
 
 // —— 类型透传（project）——
 type
@@ -114,6 +116,10 @@ function SessionMetaHasMessages(const M: TSessionMeta): Boolean; inline;
 { W2 FTS 纯阈值薄转发（nodemodal 经门面取用，不直连 index；实现单源 index） }
 function FtsCapHits(ATotal: Integer): Integer; inline;
 function FtsShouldUseIndex(ASessionCount: Integer): Boolean; inline;
+{ W7 全局搜索装配单源（nodemodal 经本门面取 hits；ListSessions 单快照 +
+  SessionIndexFind 同谓词内存过滤，不另读 index.json 派生缓存） }
+function GlobalSearchSessionHits(const AHome, AWorkspaceKey,
+  AQuery: string): TGlobalSearchSessionHits;
 
 // —— project 门面 ——
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution; inline;
@@ -138,6 +144,7 @@ implementation
 
 uses
   nextpas.core.exception,
+  nextpas.core.text.conv,
   code888.session.index;
 
 function Code888Home: string; inline;
@@ -374,6 +381,44 @@ end;
 function SessionMetaHasMessages(const M: TSessionMeta): Boolean; inline;
 begin
   Result := code888.session.core.SessionMetaHasMessages(M);
+end;
+
+function GlobalSearchSessionHits(const AHome, AWorkspaceKey,
+  AQuery: string): TGlobalSearchSessionHits;
+var
+  LAll: TSessionMetaArray;
+  LNeedle: string;
+  LI, N, LCap, LMatches: Integer;
+begin
+  Result := nil;
+  if (Trim(AHome) = '') or (Trim(AWorkspaceKey) = '') or
+    (Trim(AQuery) = '') then
+    Exit;
+  LAll := code888.session.core.ListSessions(AHome, AWorkspaceKey, True);
+  if not code888.session.index.FtsShouldUseIndex(System.Length(LAll)) then
+    Exit;
+  LNeedle := LowerCase(Trim(AQuery));
+  LMatches := 0;
+  for LI := 0 to System.Length(LAll) - 1 do
+    if (Pos(LNeedle, LowerCase(LAll[LI].Id)) > 0) or
+      (Pos(LNeedle, LowerCase(LAll[LI].Title)) > 0) then
+      Inc(LMatches);
+  LCap := code888.session.index.FtsCapHits(LMatches);
+  if LCap <= 0 then
+    Exit;
+  System.SetLength(Result, LCap);
+  N := 0;
+  for LI := 0 to System.Length(LAll) - 1 do
+  begin
+    if (Pos(LNeedle, LowerCase(LAll[LI].Id)) > 0) or
+      (Pos(LNeedle, LowerCase(LAll[LI].Title)) > 0) then
+    begin
+      Result[N] := LI;
+      Inc(N);
+      if N >= LCap then
+        Break;
+    end;
+  end;
 end;
 
 end.

@@ -1822,6 +1822,295 @@ begin
   end;
 end;
 
+{ W7 fork 白名单真路径：含非许可 kind 的事件轨走进 ForkSession 即显式失败，
+  且不建目标会话残留（复制路径不动，行为收紧 fail-closed）。 }
+procedure TestW7ForkRejectsUnknownKindRealPath;
+var
+  Home, WKey, EvPath, Good: string;
+  Src, Forked: TSession;
+  Raised: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-forkrej-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/forkrej');
+  Src := CreatePersistedSession(Home, '/ws/forkrej', 'fr1');
+  Src.RecordMessage(MakeTextMessage('m1', mrUser, 'hi'), 'test');
+  EvPath := PathJoin2(Src.PersistDir, 'events.jsonl');
+  Good := ReadFileText(EvPath);
+  Src.Free;
+  WriteFileText(EvPath, Good + '{"id":"e-future","kind":"future_kind_xyz"}' + #10);
+  Raised := False;
+  try
+    Forked := ForkSession(Home, 'fr1', 'm1');
+    Forked.Free;
+  except
+    on E: ESessionOpFailed do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'fork rejects unknown kind on real path');
+  CheckEqual(Int64(1), Int64(Length(ListSessions(Home, WKey, True))),
+    'no forked residue');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ W7 torn 对边：尾部截断 JSON 但以换行结尾（完整坏行）必须 Corrupt 不愈合。 }
+procedure TestW7TornTailWithNewlineStillCorrupt;
+var
+  Home, EvPath, Good: string;
+  Loaded: TSession;
+  Raised: Boolean;
+  ExpLine: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-tornnl-' + IntToStr(Random(1000000)));
+  Loaded := CreatePersistedSession(Home, '/ws/tornnl', 'tornnl1');
+  Loaded.RecordMessage(MakeTextMessage(Loaded.NextId('msg'), mrUser, 'first'), 'test');
+  EvPath := PathJoin2(Loaded.PersistDir, 'events.jsonl');
+  ExpLine := Length(ReadFileLines(EvPath)) + 1;
+  Good := ReadFileText(EvPath);
+  Loaded.Free;
+  WriteFileText(EvPath, Good + '{"id":"e-half","kind":"message_appended","pay' + #10);
+  Raised := False;
+  try
+    Loaded := LoadSession(Home, EncodeWorkspaceKey('/ws/tornnl'), 'tornnl1');
+    Loaded.Free;
+  except
+    on E: ESessionCorrupt do
+    begin
+      Raised := True;
+      CheckEqual(Int64(ExpLine), Int64(E.LineNo), 'corrupt carries line number');
+    end;
+  end;
+  CheckTrue(Raised, 'newline-terminated truncated tail still corrupt');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ W7 愈合后继续写：torn-load（落盘截断）→ RecordMessage → 重载，
+  前后缀消息均可见且文件仍以换行结尾（无粘连 Corrupt）。 }
+procedure TestW7TornHealThenAppend;
+var
+  Home, WKey, EvPath, Good, Tail: string;
+  Loaded: TSession;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-tornchain-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/tornchain');
+  Loaded := CreatePersistedSession(Home, '/ws/tornchain', 'tc1');
+  Loaded.RecordMessage(MakeTextMessage(Loaded.NextId('msg'), mrUser, 'first'), 'test');
+  EvPath := PathJoin2(Loaded.PersistDir, 'events.jsonl');
+  Good := ReadFileText(EvPath);
+  Loaded.Free;
+  WriteFileText(EvPath, Good + '{"id":"e-half","kind":"x"');
+  Loaded := LoadSession(Home, WKey, 'tc1');
+  try
+    CheckEqual(Int64(1), Int64(Loaded.MessageCount), 'prefix survives heal');
+    Loaded.RecordMessage(MakeTextMessage(Loaded.NextId('msg'), mrUser, 'second'), 'test');
+  finally
+    Loaded.Free;
+  end;
+  Loaded := LoadSession(Home, WKey, 'tc1');
+  try
+    CheckEqual(Int64(2), Int64(Loaded.MessageCount), 'post-heal append survives reload');
+    CheckEqual('first', Loaded.GetMessage(0).Parts[0].Text, 'prefix text intact');
+    CheckEqual('second', Loaded.GetMessage(1).Parts[0].Text, 'appended text intact');
+  finally
+    Loaded.Free;
+  end;
+  Tail := ReadFileText(EvPath);
+  CheckTrue((Length(Tail) > 0) and (Tail[Length(Tail)] = #10), 'file ends with newline');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ W7 坏 meta 宽容钉死：meta.json 损坏仍可 Load（空默认 + 事件重放），
+  与 CONTRACT 旧档宽容口径一致。 }
+procedure TestW7CorruptMetaTolerated;
+var
+  Home, WKey, MetaP: string;
+  S, Loaded: TSession;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-badmeta-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/badmeta');
+  S := CreatePersistedSession(Home, '/ws/badmeta', 'bm1');
+  S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'hi'), 'test');
+  MetaP := PathJoin2(S.PersistDir, 'meta.json');
+  S.Free;
+  WriteFileText(MetaP, '{{{not-json');
+  Loaded := LoadSession(Home, WKey, 'bm1');
+  try
+    CheckEqual(Int64(1), Int64(Loaded.MessageCount), 'events replay despite bad meta');
+    CheckEqual('', Loaded.Title, 'title falls back to default');
+  finally
+    Loaded.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ W7 配平谓词对抗直驱：字符串/转义感知、负深度、空行、非 JSON 行。 }
+procedure TestW7BalancedBracesAdversarial;
+begin
+  CheckTrue(BalancedBracesLine('{"a":"{ "}'), 'brace in string ignored');
+  CheckTrue(BalancedBracesLine('{"a":"b\"c"}'), 'escaped quote ignored');
+  CheckFalse(BalancedBracesLine('}{'), 'negative depth false');
+  CheckTrue(BalancedBracesLine(''), 'empty vacuously balanced');
+  CheckTrue(BalancedBracesLine('NOT-JSON'), 'no braces vacuously balanced');
+  CheckFalse(IsTornTailLine(''), 'empty not torn');
+  CheckFalse(IsTornTailLine('NOT-JSON'), 'non-brace head not torn');
+  CheckFalse(IsTornTailLine('   '), 'blank not torn');
+  CheckFalse(IsTornTailLine('{"id":"e-half","kind":"x"}'), 'whole line not torn');
+end;
+
+{ W7 presence 心跳覆盖值 + 空参守卫：同 id 二 Touch 以新值为准；
+  空 home/空 id 即 False。 }
+procedure TestW7PresenceOverwriteAndEmptyGuards;
+var
+  Home: string;
+  E: TPresenceEntry;
+  L: TPresenceEntryArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-presw7-' + IntToStr(Random(1000000)));
+  try
+    E.Id := 's1';
+    E.WorkspaceKey := 'wk';
+    E.UpdatedAt := '2026-10-01T00:00:00Z';
+    CheckTrue(PresenceTouch(Home, E), 'touch ok');
+    E.UpdatedAt := '2026-10-01T01:00:00Z';
+    CheckTrue(PresenceTouch(Home, E), 'heartbeat upsert');
+    L := PresenceList(Home, 0);
+    CheckEqual(1, Length(L), 'still one entry');
+    CheckEqual('2026-10-01T01:00:00Z', L[0].UpdatedAt, 'heartbeat value overwrites');
+    E.Id := '';
+    CheckFalse(PresenceTouch(Home, E), 'empty id false');
+    E.Id := 's2';
+    CheckFalse(PresenceTouch('', E), 'empty home false');
+    CheckFalse(PresenceLeave(Home, ''), 'leave empty id false');
+    CheckFalse(PresenceLeave('', 's1'), 'leave empty home false');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ W7 归档预检：第二个子孙目标已存在即整单 False，且首个子孙未被搬走
+  （无半搬迁）。 }
+procedure TestW7ArchiveTargetExistsNoHalfMove;
+var
+  Home, WKey: string;
+  P, C: TSession;
+  Mgr: TCheckpointManager;
+  Moved: TStringArray;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-ckpt-archhalf-' + IntToStr(Random(1000000)));
+  P := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-archp7');
+  try
+    WKey := P.WorkspaceKey;
+    P.RecordMessage(MakeTextMessage(P.NextId('m'), mrUser, 'hi'));
+    C := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-archc7a');
+    try
+      C.ParentSessionId := P.Id;
+      C.SaveMeta;
+    finally
+      C.Free;
+    end;
+    C := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-archc7b');
+    try
+      C.ParentSessionId := P.Id;
+      C.SaveMeta;
+    finally
+      C.Free;
+    end;
+    MkdirAll(PathJoin2(PathJoin2(PathJoin2(PathJoin2(
+      Home, 'sessions'), '_archived'), WKey), 'ckpt-archc7b'), PermDirDefault);
+    Mgr := TCheckpointManager.Create(P.PersistDir, P.Id, nil);
+    try
+      CheckFalse(Mgr.ArchiveSession(P, Moved, Err), 'blocked: ' + Err);
+      CheckTrue(Pos('archive target exists', Err) > 0, 'reason names target');
+      CheckEqual(0, Length(Moved), 'no ids on false');
+      CheckTrue(SessionExists(Home, WKey, 'ckpt-archc7a'), 'first child unmoved');
+      CheckTrue(SessionExists(Home, WKey, 'ckpt-archp7'), 'self unmoved');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    P.Free;
+  end;
+end;
+
+{ W7 检查点暂存隔离：Create 后无全局 staging 共享目录残留
+  （单检查点 staging-<id> 已随提交改名收走）。 }
+procedure TestW7CheckpointStagingIsolated;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-ckpt-stgis-' + IntToStr(Random(1000000)));
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-stg1');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'hi'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 'w7', CP, Err), 'create: ' + Err);
+      CheckFalse(DirectoryExists(PathJoin2(PathJoin2(
+        S.PersistDir, 'checkpoints'), 'staging')), 'no shared staging dir');
+      CheckTrue(DirectoryExists(PathJoin2(PathJoin2(
+        S.PersistDir, 'checkpoints'), CP.Id)), 'checkpoint dir committed');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+{ W7 消息载荷坏行带行号：message_appended 的 payload 非法即 Corrupt
+  且 LineNo 指向该行（与事件行坏同口径）。 }
+procedure TestW7PayloadCorruptHasLineNo;
+var
+  Home, EvPath, Good: string;
+  Loaded: TSession;
+  Raised: Boolean;
+  ExpLine: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-payline-' + IntToStr(Random(1000000)));
+  Loaded := CreatePersistedSession(Home, '/ws/payline', 'pl1');
+  Loaded.RecordMessage(MakeTextMessage(Loaded.NextId('msg'), mrUser, 'first'), 'test');
+  EvPath := PathJoin2(Loaded.PersistDir, 'events.jsonl');
+  ExpLine := Length(ReadFileLines(EvPath)) + 1;
+  Good := ReadFileText(EvPath);
+  Loaded.Free;
+  WriteFileText(EvPath, Good + '{"id":"e-bad","kind":"message_appended","payload":"%%%"}' + #10);
+  Raised := False;
+  try
+    Loaded := LoadSession(Home, EncodeWorkspaceKey('/ws/payline'), 'pl1');
+    Loaded.Free;
+  except
+    on E: ESessionCorrupt do
+    begin
+      Raised := True;
+      CheckEqual(Int64(ExpLine), Int64(E.LineNo), 'payload corrupt carries line');
+    end;
+  end;
+  CheckTrue(Raised, 'bad payload still corrupt');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 { W1 presence Touch 串行语义：upsert 去重 + 心跳覆盖（并发安全性见
   TestW1PresenceParallelTouch；超帽裁剪见 TestW1PresenceCapTrims） }
 procedure TestW1PresenceTouchHonest;
@@ -4640,20 +4929,27 @@ end;
   本用例钉住两者同真值（23 种全覆盖 + 未知/空/大小写同假）。 }
 procedure TestW2ForkAdmitsEqualsKnownPhase;
 const
-  Kinds: array[0..22] of string = (
+  { W7 去重：22 distinct kind，与 TestPhaseClassifiesAllKinds 同集合；
+    增删 kind 即红（总数断言钉住）。 }
+  Kinds: array[0..21] of string = (
     EK_MESSAGE_APPENDED, EK_TOOL_CALL_UPDATED, EK_TOOL_RESULT_APPENDED,
     EK_META_COMPACTED, EK_BUDGET_UPDATED, EK_BUDGET_WARNING, EK_TURN_FINISHED,
     EK_SESSION_STATE, EK_SESSION_MOVED, EK_PLAN_APPROVED, EK_PLAN_DENIED,
     EK_WORKSPACE_CHANGED, EK_WORKSPACE_OP_FAILED, EK_USER_MESSAGE_QUEUED,
     EK_USER_MESSAGE_PROMOTED, EK_USER_MESSAGE_STEERED, EK_USER_MESSAGE_INTERJECTED,
     EK_JOB_STARTED, EK_JOB_FINISHED, EK_CHECKPOINT_CREATED,
-    EK_CHECKPOINT_ROLLED_BACK, EK_MEMORY_RECALLED, EK_TURN_FINISHED);
+    EK_CHECKPOINT_ROLLED_BACK, EK_MEMORY_RECALLED);
 var
-  I: Integer;
+  I, J: Integer;
 begin
+  CheckEqual(22, Length(Kinds), 'kind total pinned');
   for I := 0 to High(Kinds) do
+  begin
+    for J := I + 1 to High(Kinds) do
+      CheckTrue(Kinds[I] <> Kinds[J], 'no dup ' + Kinds[I]);
     CheckTrue(IsForkAdmittedKind(Kinds[I]) =
       (ClassifySessionEventPhase(Kinds[I]) <> sphUnknown), 'single source ' + Kinds[I]);
+  end;
   CheckTrue(IsForkAdmittedKind('future_kind_xyz') =
     (ClassifySessionEventPhase('future_kind_xyz') <> sphUnknown), 'unknown same false');
   CheckTrue(IsForkAdmittedKind('') =
@@ -5071,6 +5367,15 @@ begin
   T.Test('brief Err distinguishes failure from empty', @TestTryFindBriefErrVsEmpty);
   T.Test('W1 torn tail heals prefix', @TestW1TornTailHeals);
   T.Test('W1 torn tail mid-file corrupt', @TestW1TornTailMidFileStillCorrupt);
+  T.Test('W7 fork rejects unknown kind real path', @TestW7ForkRejectsUnknownKindRealPath);
+  T.Test('W7 torn tail with newline still corrupt', @TestW7TornTailWithNewlineStillCorrupt);
+  T.Test('W7 torn heal then append no glue', @TestW7TornHealThenAppend);
+  T.Test('W7 corrupt meta tolerated', @TestW7CorruptMetaTolerated);
+  T.Test('W7 balanced braces adversarial', @TestW7BalancedBracesAdversarial);
+  T.Test('W7 presence overwrite and empty guards', @TestW7PresenceOverwriteAndEmptyGuards);
+  T.Test('W7 archive target exists no half move', @TestW7ArchiveTargetExistsNoHalfMove);
+  T.Test('W7 checkpoint staging isolated', @TestW7CheckpointStagingIsolated);
+  T.Test('W7 payload corrupt has line no', @TestW7PayloadCorruptHasLineNo);
   T.Test('W1 presence touch honest serial', @TestW1PresenceTouchHonest);
   T.Test('W1 presence cap trims oldest', @TestW1PresenceCapTrims);
   T.Test('W1 presence parallel touch last-wins', @TestW1PresenceParallelTouch);

@@ -546,9 +546,13 @@ begin
   try
     FlushPersist;
   except
+    { W7 析构期全吞：FPC 析构抛异常行为未定义；Flush 路径已把已知面
+      转 ESessionOpFailed（ECore 系），此处再收异类 foreign 保底。 }
     on E: ECore do
       ;
     on E: ENextPasError do
+      ;
+    on E: TObject do
       ;
   end;
   FEventFile := nil;
@@ -1723,6 +1727,26 @@ var
   WasShrunk: Boolean;
   EndsNewline: Boolean;
   LastB: Byte;
+
+  { W7 落盘截断：删 torn 后缀（不可解析字节），前缀不动。只读介质上失败
+    即退回纯内存愈合——该介质后续 append 同样失败，不形成粘连。 }
+  procedure HealTornTail(const APath, ATornLine: string; var ASize: Int64);
+  var
+    LTorn: Int64;
+  begin
+    LTorn := Length(ATornLine);
+    if (ASize <= 0) or (LTorn <= 0) or (LTorn > ASize) then
+      Exit;
+    try
+      Truncate(APath, ASize - LTorn);
+      ASize := ASize - LTorn;
+      FEventFile := nil;
+    except
+      on E: Exception do
+        ;
+    end;
+  end;
+
 begin
   Result := 0;
   if (not FPersist) or (FPersistDir = '') then
@@ -1775,11 +1799,17 @@ begin
       LineNo := I + 1;
       if IsBlankEventLine(Lines[I]) then
         Continue;
-      (* W1 torn-tail 愈合：尾行截断形且文件不以换行结尾（真半写）即丢尾自愈，
-        仅加载前缀；以换行结尾的完整坏行与中段坏行仍 Corrupt fail-closed *)
+      (* W1 torn-tail 愈合 + W7 落盘截断：尾行截断形且文件不以换行结尾
+        （真半写）即丢尾自愈，仅加载前缀；以换行结尾的完整坏行与中段坏行
+        仍 Corrupt fail-closed。仅内存 Break 会留 torn 字节在盘上，下次
+        append 粘连成中段坏行致 Corrupt，故同步截断落盘（只删不可解析的
+        torn 后缀；events.jsonl 全量保留承诺不受影响）。 *)
       if (I = High(Lines)) and (not EndsNewline) and IsTornTailLine(Lines[I]) and
         not TryEventFromJSON(Lines[I], Ev, Err) then
+      begin
+        HealTornTail(P, Lines[I], Sz);
         Break;
+      end;
       if not TryEventFromJSON(Lines[I], Ev, Err) then
         raise ESessionCorrupt.CreateAtLine(
           'SessionCorrupt: bad event JSON: ' + Err, LineNo);
@@ -1827,12 +1857,20 @@ var
   RSz: Int64;
   RLast: Byte;
 
-  procedure ApplyEv(const AEv: TEvent);
+  procedure ApplyEv(const AEv: TEvent; ALineNo: Integer);
   begin
     if AEv.Kind = EK_MESSAGE_APPENDED then
     begin
       if not TryMessageFromJSON(string(AEv.Payload), M, Err) then
-        raise ESessionCorrupt.Create('SessionCorrupt: message payload: ' + Err);
+      begin
+        { W7 行号：磁盘重放带行号（ALineNo>0），内存轨无行号沿旧文面 }
+        if ALineNo > 0 then
+          raise ESessionCorrupt.CreateAtLine(
+            'SessionCorrupt: message payload: ' + Err, ALineNo)
+        else
+          raise ESessionCorrupt.Create(
+            'SessionCorrupt: message payload: ' + Err);
+      end;
       SetLength(FMessages, N + 1);
       FMessages[N] := CloneMessage(M);
       Inc(N);
@@ -1936,13 +1974,13 @@ begin
       if not TryEventFromJSON(Lines[I], Ev, Err) then
         raise ESessionCorrupt.CreateAtLine(
           'SessionCorrupt: bad event JSON: ' + Err, LineNo);
-      ApplyEv(Ev);
+      ApplyEv(Ev, LineNo);
     end;
   end
   else
   begin
     for I := 0 to High(FEvents) do
-      ApplyEv(FEvents[I]);
+      ApplyEv(FEvents[I], 0);
   end;
   TrimMessagesLocked;
 end;

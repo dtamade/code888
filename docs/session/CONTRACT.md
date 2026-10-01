@@ -58,7 +58,8 @@ type ProjectRegistry = class       // K91：目录登记表（构建后只读=�
   function ProjectKeys: array of string                          // 首见序；''=全局桶
 end;
 
-// K91 meta 扩展：SessionMeta.projectId（写侧恒带；读侧宽容旧档无键 → 空）
+// K91 meta 扩展：`SessionMeta.ProjectId` 字段（Pascal 侧驼峰；JSON 键 `project_id`，
+// 写侧恒带；读侧宽容旧档无键 → 空）
 // TSession.SetProjectId(v)：懒回填出口——幂等同值零写；K87 锁内变更+SaveMeta
 ```
 
@@ -66,7 +67,7 @@ end;
 
 1. 历史追加为主；压缩是显式 Meta 动作  
 2. 一个 Session 至多绑定一个 active worktree  
-3. 快照 `GetState()` 必须是 immutable  
+3. 快照 `SnapshotOf()` 必须是 immutable  
 4. Budget 必须支持取消时原子释放资源  
 5. **持久化权威日志为 `events.jsonl`**（D7 / D19）；resume 以重放 Event 为主，Message 轨可派生  
 6. **会话目录按 workspace 逻辑根分桶**，不按易变进程 cwd 分桶（D15 / D19）  
@@ -184,10 +185,10 @@ function  TryPeekSessionMeta(...): Boolean; // 只读 meta，不重放 events
 - **Compact 存活 Load**：`RebuildMessagesFromEvents` 遇 `meta_compacted` 按 payload `kept` **截断消息轨后缀**；jsonl 全量保留；**多轮 compact + 压缩后续写** 链式 fold
 - **内存窗口 `SessionMemCap=2000` 按快照截断（`TrimEventsLocked`）**：`EventCount`/`GetEvent`/`SnapshotOf.EventCount` 仅内存窗口（最新 2000 事件），**不等于历史总数**；全量序号 `FEventTotal` 恒增，`meta.event_count`=`FEventTotal`、`NextId`/`FSeq` 均以它为源；`LoadEventsFromDisk` 增量游标（`FLoadedLines`/`FLoadedSize`，收缩重置）+落盘后同口径截窗，`FEventTotal`/`FSeq` 仍诚实；截窗会话历史完整性以 WAL（`events.jsonl` 全量）为准，导出经 WAL 回放无损（见 §6.3.3）
 - **AppendEvent / RecordMessage 锁外刷盘顺带刷 meta**：锁内 `SnapshotMetaLocked` 取样（`UpdatedAt` 临界区内），锁外 `WriteAtomic` 落盘；`event_count`=全量总数（不随窗口缩水）/`message_count`/`updated_at`/`title` 与 List/FindRecent/`-c` 一致
-- **meta.json 与 fork 拷贝原子写（K1）**：`SaveMeta` / `RenameSession` / fork `events.jsonl` 全量拷贝一律经 `nextpas.core.fs.WriteAtomic`（临时文件 + rename）；崩溃不断半写，失败抛 `ESessionOpFailed` 且旧文件仍可解析；`events.jsonl` 追加语义不动（append + 批量 Sync）  
+- **meta.json 与 fork 拷贝原子写（K1）**：`SaveMeta` / `RenameSession` / fork `events.jsonl` 全量拷贝一律经 `nextpas.core.fs.WriteAtomic`（临时文件 + rename）；崩溃不断半写，失败抛 `ESessionOpFailed` 且旧文件仍可解析；`events.jsonl` 追加语义不动（append + 批量 Sync）；**已知局限**：`WriteAtomic` 不 fsync 父目录——掉电极端下目录项可能丢失，该面无 core 门面可用时登记为 defer，不列本轮  
 - **Title seed**：`Title` 空时首条 user 文本（≤72）写入；人工 Title 不覆盖（对标 grok `generated_title_if_absent`）  
 - **摘要只读字段（`last_user_text` / `rounds`）**：`SnapshotMetaLocked` 锁内从消息轨派生——`rounds` = user 消息计数（一条 user 记一轮），`last_user_text` = 末条带 `pkText` 的 user 文本（UTF-8 安全截断 288 字节；纯工具轮无文本则上溯到上一条有文本的 user）。**写侧唯一派生点**、随既有 meta 落盘（`FlushPendingOutside` / `SaveMeta`），读侧 `ListSessions`/`ListSessionsRecent`/`ListRecent` 零 IO 同值，**不重放 events**。口径与 `message_count` 同为内存消息轨（2000 窗）。旧档缺键读侧得 `''` / `-1`（未供给），调用方据此省去对应段，不编造  
-- **id 安全**：拒空、`/` `\`、`..`、控制字符（路径穿越）  
+- **id 安全**：拒空、`/` `\`、`..`、控制字符（路径穿越）；合法字符集含 `:` 等跨平台保留字符——id 由 `NewSessionId` 生成（`s-…` 形），手工 `-s` 指定 exotic id 在 Windows 上可能不可建文件，调用方自负  
 - **Load 后 FSeq**：`FSeq := FEventTotal`（全量序号，不随 2000 窗口缩水），避免 NextId 与历史碰撞  
 - **LoadSessionById**：同 id 多 workspace-key 时取 `updated_at` **最新**桶  
 - **BudgetCommitReserved** → 可选 `budget_updated` Event（用量可观测）  
@@ -195,7 +196,7 @@ function  TryPeekSessionMeta(...): Boolean; // 只读 meta，不重放 events
 - **增量重放预研（2026-08-14 登记，P2）**：`LoadEventsSince(home, workspaceKey, id, afterSeq)` / `ApplyEventsSince(session, events)` —— 按 `afterSeq` 追尾重放，供多连接追尾（server S13 已有 reload 判定）与 resume 用量回放复用；**接口形状预留、不排期**（避免 server 侧重造）  
 - **Bind/UnbindWorktree** → `workspace_changed` Event；Load `ApplyBindFromEvents` 恢复绑定  
 - **Hidden**：meta.`hidden`；`ListSessions`/`FindRecent` 默认过滤（对标 grok `is_hidden`）  
-- **ForkSession（刀 18）**：物理复制父 `events.jsonl` 到分支点（含）为新会话；事件保留原 id/ts（可审计）；新会话内存状态经 `LoadSessionById` 重载——events 单一真源重建，与 Load 路径一致；同父 WKey 桶（父实际 workspace key）；分支点缺失 → `ESessionOpFailed`
+- **ForkSession（刀 18）**：物理复制父 `events.jsonl` 到分支点（含）为新会话；事件保留原 id/ts（可审计）；新会话内存状态经 `LoadSessionById` 重载——events 单一真源重建，与 Load 路径一致；同父 WKey 桶（父实际 workspace key）；分支点缺失 → `ESessionOpFailed`；源轨含非许可 kind（未知相位）→ `ESessionOpFailed`（白名单 `IsForkAdmittedKind` = 已知相位谓词，未知 kind 不默许携带）
 - **DeleteSession**：硬删会话目录（不碰 worktree 物理树）  
 - **CountEventLinesOnDisk**：磁盘非空行探针；**DiskHasMoreEvents 按全量语义**：优先 `meta.event_count`（=`FEventTotal`）>`ALoaded`，meta 缺失/损坏才回退行数探针；`ALoaded` 应传全量口径（meta/`FEventTotal`/WAL 行数），**禁传内存窗口 `EventCount` 作总数比较**（截窗会话会误判历史完整性）  
 - `LoadSession`：meta.json（core.json）+ 重放 events；坏行 → `ESessionCorrupt` **含 1-based 行号**  
@@ -214,7 +215,7 @@ function  TryPeekSessionMeta(...): Boolean; // 只读 meta，不重放 events
   git/工作区一律经注入 Host（nil = 轨迹模式：水位 + 事件，恢复标记
   `fs_restored=false`，诚实不装）。门面 `code888.session` 薄转发（B113）。
 - **检查点内容**：轨迹水位（`Seq/EventCount + MessageCount`）+ 脏文件快照
-  （staging 落盘后原子改名；`Existed=False` 恢复即删）+ hunk 增量 patch
+  （`staging-<检查点id>` 隔离落盘后原子改名；并发建点互不干扰；`Existed=False` 恢复即删）+ hunk 增量 patch
   （32KB 截帽 + `PatchTruncated`）+ `HeadOid/IndexDigest`（恢复不依赖
   index 精确重放）+ `checkpoint_created` 审计事件。
 - **回滚**：`RollbackTurns(N)` 按 user 消息数定界（codex 语义：超量 clamp
@@ -229,6 +230,8 @@ function  TryPeekSessionMeta(...): Boolean; // 只读 meta，不重放 events
 - **归档**：`ArchiveSession` 搬自身 + 同桶 parent 链子孙到
   `_archived/<wkey>/<id>`；成功即对传入会话 `DisablePersist`
   （析构不重建旧址；其余存活句柄调用方自负，与 `DeleteSession` 同约）。
+  全部目标预检通过才开搬：任一目标已存在即整单 `False` 且不搬任一项
+  （无半搬迁；W7 门测钉住）。
 - **索引**：`checkpoints.json` 是缓存（拒 SQLite，D19）——每点自带
   `meta.json`，索引缺失/损坏/失配即扫目录重建。
 - **每 prompt 落点**：runtime `cluster.RunTurn` 顶部（用户消息已 admit，
@@ -282,8 +285,8 @@ function  TryPeekSessionMeta(...): Boolean; // 只读 meta，不重放 events
 |------|--------|--------------|
 | 新建/Load | Surface 或启动器 | 返回 `Session` 值/句柄 |
 | Bind | runtime | （无强制 API；所有权在 runtime） |
-| RunTurn 中 AppendEvent | runtime | 追加 Event + 内存一致 |
-| GetState | runtime → SnapshotOf | 深快照 |
+| RunTurn 中 RecordMessage/AppendEvent | runtime | 追加消息/事件 + 内存一致 |
+| SnapshotOf | runtime 调用 session 快照入口 | 深快照 |
 | Cancel | runtime | 记 Event + SaveMeta；**不**删目录 |
 
 ### 6.5 明确后移（非 D19 必选）
