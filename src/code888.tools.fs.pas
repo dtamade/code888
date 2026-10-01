@@ -71,7 +71,7 @@ begin
       if DirPart = '' then DirPart := Root;
       if Exists(DirPart) or IsSymlink(DirPart) then
       begin
-        RealP := PathNormalize(PathRealPath(DirPart) + '/' + PathBase(P));
+        RealP := PathNormalize(PathJoin(PathRealPath(DirPart), PathBase(P)));
         if not PathWithinRoot(RealRoot, RealP) then Exit(False);
       end;
     end;
@@ -538,7 +538,19 @@ begin
   FullPath := PathNormalize(PathJoinN([ACtx.LogicalRoot, RelPath]));
   try
     MkdirAll(PathDir(FullPath), PermDirDefault);
-    WriteFileText(FullPath, Content, PermDefault);
+    { T8：覆盖保留原 mode（经 core Stat 门面读旧权限；新建/读失败走默认；
+      Windows 权限位语义以 core 为准，见 CONTRACT 跨平台章）。 }
+    if Exists(FullPath) then
+      try
+        WriteFileText(FullPath, Content, Stat(FullPath).Permission);
+      except
+        on E: ECore do
+          WriteFileText(FullPath, Content, PermDefault);
+        on E: ENextPasError do
+          WriteFileText(FullPath, Content, PermDefault);
+      end
+    else
+      WriteFileText(FullPath, Content, PermDefault);
     AResult := MakeToolResultOkText('', 'written ' + IntToStr(Length(Content)) + ' bytes');
     Result := True;
   except
