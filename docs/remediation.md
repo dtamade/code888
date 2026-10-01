@@ -884,3 +884,232 @@ git status --short && git branch -vv && git worktree list
 - 2026-09-30：附录C“未开工”与事实不符（T0–T3已绿），先修订附录C再执行T4；无目标降低。
 
 - 2026-09-30（T4 补刀）：独立审查发现 6 类需书面收敛项（view-ruling 四并回项执行为注释冻结、`TuiCopyDecide` 无直测、`GlobalSearchFetchIds` 无 TUI 直测、§5 矩阵三行口径大于 defer 实际、CONTRACT 节号顺序瑕疵与 T2 附录行缺引用、附录 C 一行 stale），先修订 Plan（§5 三行 + 附录 C/D）再执行；修复：新增 `copy decide branches` 门测并验证 29 套件 728/0/0；`GlobalSearchFetchIds` 记为诚实缺口（零调用点，渲染/键路未接）；无目标降低、无范围扩大。
+
+---
+
+# code888 TUI 备忘录（memo）专项 Plan（M-series · 2026-10-01 立项）
+
+> 目标：在 TUI 中交付一个可持久化、可书写的备忘录模块。命名裁决：叫 **memo**，不用 inbox（`runtime.inbox` 已是 turn 输入队列，`src/code888.runtime.inbox.pas:1-8`；新模块叫 inbox 必混淆）。
+> 单源归属：本文件附录 M-series 为执行单源，进度只认 `docs/plans/ROADMAP.md §8`（新起一行，不改旧正文）。N-series（内核）与 T-series（TUI 收口）已完成语义一律只增不改，本专项不重写旧节。
+> 主模块恒为 **tui**（一次一个模块纪律；session 零改动、D19 布局不动、protocol 不扩类）。跨模块只允许薄装配（registry 登记 + bridge §4 同步 + 文档同步），禁业务逻辑外溢。
+> 对照仓版本锚点以本次实测为准：codex（`codex-rs/tui/src/slash_command.rs:12-86`，无 memo）、opencode（`packages/opencode/src/session/todo.ts:1-72` + `packages/core/src/session/input.ts`，Todo 随会话、无跨会话 inbox）、grok-build（`crates/codegen/xai-grok-memory/src/v2.rs:133,170-234` 不可变 `observations/_inbox/` + `/memory` 模态，为主要借鉴）。实现不 `uses` 对照仓，不抄异语言公开 API。
+> 不确定项一律标 `[未验证]`，不得当事实。
+
+## M0. 基线事实（2026-10-01 实测，本专项证据底座）
+
+- TUI 无 memo/inbox/notes/草稿持久化：`src/` 内 `memo|inbox|notes|draft` grep 命中 17 行，无一是备忘录；最接近的两处均为纯内存瞬态（Esc 单槽 stash `session.pas:278,781` 明示不落盘；`FRetryNote` 快照派生态 `session.pas:322,767,1048-1060`）。
+- 唯一 TUI 持久是折叠态：codec `src/code888.tui.foldpersist.pas:175`（协议 `{"v":1,"folds":[]}` + 归一单源 `TuiFoldSetNormalize:88` + 容错 `TuiTryFoldIdsFromJson:125` + 帽 `kFoldMaxCount=512/kFoldMaxBytes=1MiB`）双桶（`sessions/<wsKey>/<sid>/ui.json` 会话桶经 `runtimeport.cells.pas:640-678` + `<home>/tree/<wsKey>/fold.json` 工作区桶经 `TreeFoldPersistPath:118`）。已知边界：崩溃窗口 + 双实例全量替换互覆盖（`docs/tui/TREE.md §3.1`）。
+- 会话 D19 冻结：`$CODE888_HOME/sessions/<workspace-key>/<sid>/{meta.json,events.jsonl,…}`（`docs/session/CONTRACT.md §6`），显式拒绝 SQLite（家目录与外置索引均禁，索引只是 `index.json` 派生缓存 `§6.2.1/§6.3`）。
+- 最接近的跨会话文本存储是 `tools.memory`（默认关）：`<base>/v1/chunks.json`（`src/code888.tools.memory.pas:30-31,283-367`，1000 chunks/500 字切段/2000 字 carry 帽），TUI 未接线。`todo` 只是事件内投影（`session.derive.pas:229-236`），无独立文件。`ScratchFile` 只是 journal 虚拟路径（`workflow.pas:642-654`），无文件写。
+- 右栏 tabs 零实现（`docs/tui/RIGHT-TABS.md` 有 spec，`src/` 内 `RightTab|RightPanel` 零检出）；workbench 无归属单元（容器逻辑散 `session.frame/layout/view.panel/subviews` 四处）。窄口现行四口 `IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort` + `ITreeFoldPort`（`src/code888.tui.port.pas:107-170`）；`runtimeport.pas:1696` 行数封顶 1800（T3 冻结，超限再拆）。
+- ROADMAP 口径差：§0 仍标 `NEXT = M14 R3`，§8 末行已是 `2026-10-01 M14 R3 Phase 8 DONE（ce035ac）`——按 §8 已无 NEXT，开工前以 §8 为准并订正 §0。
+- 原子写三件套现存：`WriteAtomic`（`session.core.pas:572-573` + `cells.pas:678,738`）+ fail-soft（坏文件→空集不崩）+ version 常量单源（`src/code888.version.pas:36-47`）。哈希面：`core.checksum.fnv64` 已登记（bridge §4，图片/投影指纹在用）；core 有无 BLAKE3 `[未验证]`，M0 审计。
+
+## M1. 问题—根因—目标总表（全部有行级证据）
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| G1 | memo 零起点：TUI 无备忘持久/书写入口（§M0） | 从未立项 | `/memo` 可写、可持久、可回看 | M1/M2/M3 |
+| G2 | `runtime.inbox` 已占 inbox 名（`runtime.inbox.pas:1-8` admit→promote 待执行队列） | 命名先占 | 新模块恒叫 memo，inbox 词只出现在对照文档 | M0 裁决+M1 |
+| G3 | RIGHT-TABS 有 spec 无实现（`RightTab` 零检出） | 未开工 | memo 一期不挂右栏，书面 defer | M3 |
+| G4 | WORKBENCH 无归属单元（四处散落） | 设计先行归属未定 | memo 一期走 modal 壳 + slash，不新开 workbench 接缝 | M3 |
+| G5 | foldpersist 双实例全量替换互覆盖 + 崩溃窗口（TREE §3.1） | 单文件全量替换语义 | memo 每条一文件，互覆盖窗口天然缩小；残余边界书面 | M2 |
+| G6 | Esc stash 单槽瞬态 + RetryNote 派生态（`session.pas:278,322`） | 草稿语义从未设计持久 | stash 保持瞬态不动；memo 为独立持久，书面分工 | M1/M3 |
+| G7 | `MermaidFoldKeys` 疑似漂移（focused-gate TC-D27-009 称经它持久，实现为 `FoldTree+ui.json`） | 文档与实现未对齐 `[未验证]` | M0 grep 核实；残留则注记，不扩大范围 | M0 |
+| R1 | ROADMAP §0 vs §8 NEXT 口径不一致 | §0 文案未随 §8 滚动 | §0 订正 + §8 新起 memo 行 | M0 |
+| R2 | 跨 tui+session 双写面踩“一次一个模块”红线 | 备忘天然跨视图与存储 | 主模块恒 tui；session 零改；D19 不动 | M0 定形 |
+| B1 | 收件箱不可变 + 生成物可推导（grok `v2.rs:180-234,302-364`） | — | inbox 只进；整理只改索引/归档，不改写正文 | M1/M2 |
+| B2 | 原子发布 + 配额（tempfile+fsync+noclobber，64KB 单条 `MAX_MANUAL_OBSERVATION_BYTES`） | — | WriteAtomic + 单条 64KB + 总量帽 version 单源 | M1/M2 |
+| B3 | 删除内容哈希守卫（grok `memory_forget.rs:20-30` BLAKE3） | — | 删除需读-比-删（哈希经 core 面，M0 确认有无） | M2/M3 |
+| B4 | flush 只存可复用知识禁瞬态（grok `flush.rs` 四节 + NO_REPLY） | — | memo 模板借四节形；自动沉淀一期 defer，只做手动 | M3 |
+| B5 | flush 水位 + 周期去重（grok `should_flush`） | — | 自动落盘一期 defer，书面 | M3 |
+| B6 | 暂存 0700 + symlink 拒绝 + 终态删（grok `goal_tracker.rs:220-267`） | — | 附件/草稿暂存同等处理；正文必 durable | M2 |
+| B7 | 注册表 + PID 裁剪防多实例（grok active_sessions） | — | 双实例边界书面 + 单条文件降低冲突 | M2 |
+| B8 | 认领制 + 单写者合并（codex memories README Phase1/2） | — | 整理为显式动作；后台合并 defer | M3 |
+| J1 | 拒 codex 全自动代写默认（consolidation 无审批） | 用户主权数据 | 默认显式可预览可撤销；自动整理 opt-in 且 diff 预览（一期 defer） | M3 |
+| J2 | 拒 opencode Todo 即备忘（`todo.ts` 绑 session_id，换会话即丢） | 会话绑定 | memo 按工作区桶跨会话恒定 + 全局桶；todo 保持随会话不混用 | M1 |
+| J3 | 拒 grok legacy 日志直写记忆树（v2 已用台账纠正） | 形态落后 | 直接做 v2 形态：文件载体 + `index.json` 台账，不走弯路 | M1 |
+| J4 | 拒存储技术直搬（git-baseline/Drizzle/rusqlite+FTS 均非 Pascal） | 语言底座不同 | IO/JSON 全走 `nextpas.core.*`；缺面走反哺，不回退 RTL | M1/M2 |
+| J5 | 拒 goal-scratch 退出即删用于正文 | 语义错配 | 正文 durable；暂存语义只给附件 | M2 |
+| O1 | 每条一文件超越 foldpersist 单文件全量替换 | — | 互覆盖窗口缩小，门测锁定 | M2 |
+| O2 | 文件载体 + `index.json` 派生缓存延续 D19 禁 SQLite 领先 | — | opencode SQLite 形态不跟，台账损坏自愈 | M1/M2 |
+| O3 | 复用既有口径（picker 6 行 + 50ms 防抖 + modal 几何单源） | — | 零第二套过滤/分组/预览/滚动实现 | M3 |
+
+优先级（收益×风险）：M0 单源与基线 > M1 codec 纯面 > M2 窄口与落盘 > M3 装配与交互 > M4 回归与文档。
+
+## M2. 实施顺序总览
+
+```text
+Wave 0  M0 单源与基线审计（只读+两行文档）—— 无前置，全后续前置
+  → Wave 1  M1 memo codec 纯面（新单元 tui.memo + version 常量 + test_memo 纯面段）—— 前置 M0；零 IO
+  → Wave 2  M2 存储窄口与落盘（IMemoPort + memostore bridge + test_memo 盘段）—— 前置 M1；session 零改
+  → Wave 3  M3 TUI 装配（/memo slash + modal + memoctl + 搜索 + 删除确认）—— 前置 M2；右栏/workbench/自动沉淀书面 defer
+  → Wave 4  M4 回归与文档收口（PTY + 快照 + bench + CONTRACT §31 + allowlist + ROADMAP §8）—— 前置 M3
+```
+
+排序理由：单源与命名先行防返工；codec 形状是端口与装配的输入；端口是装配的输入；回归收尾因每项需稳定门禁。
+并发说明：M0 内 4 路只读审计已并发完成；M1→M4 为真依赖链（codec→端口→装配→回归），不强行并行，写任务窄并发（一次一刀）。
+
+## M3. 任务明细（问题→整改任务→验收标准）
+
+### M0 单源与基线审计（前置：无；主模块：docs 薄装配）
+
+- 问题：G2/G7/R1/R2/R3 + 全后续输入冻结。
+- 根因：ROADMAP §0 文案滞后；memo 无归属；core 哈希/fsnc 面未确认；疑似漂移未核实。
+- 目标形态：单源归属书面（本文件 M-series + ROADMAP §8 新行）；§0 订正；命名 memo 冻结；core 面存在性消项；G7 核实结论。
+- 整改方案（只读为主）：`grep -rn MermaidFoldKeys src docs` 核实 G7；确认 core `checksum.fnv64` 可用性与有无 BLAKE3/fsnc 面 `[未验证→落定]`；ROADMAP §0 订正两行 + §8 增 memo 立项行（只增行，不改旧正文）；registry `tui` 行与 bridge §4 的 `core.fs/core.json` 登记意向书面（改表在 M1 动 `uses` 前一步执行）。
+- 涉及范围：`docs/plans/ROADMAP.md` 两处行级 + 本文件 M-series；不碰 src/tests。
+- API/架构调整：无（意向登记非实现）。
+- 实现顺序：Wave 0 首刀。
+- 前置依赖：无。
+- 测试与验证：`make docs-check` 绿；`grep -rn "MermaidFoldKeys" src | wc -l` 留痕；core 面结论一行落本节。
+- 性能要求：无。
+- 兼容性/迁移影响：零行为变更。
+- 完成标准：命名 memo 冻结；§0/§8 一致；core 面消项；G7 有结论（残留/无残留二选一）。
+
+### M1 memo codec 纯面（前置：M0；主模块：tui）
+
+- 问题：G1/G6/J2/J3/O2（P1/P4 复用裁决见下）。
+- 根因：无载体；Todo/memory 语义皆非备忘。
+- 目标形态：新单元 `code888.tui.memo` 纯函数零 IO：`TMemoEntry{id,created_at,updated_at,text,pinned,archived,topic_hint,hash}` + `MemoEntryToJson/TryMemoEntryFromJson` + `MemoSetNormalize`（跳空/去重保首/上限截断，复用 foldpersist 归一形）+ `MemoPersistPath/MemoIndexPath`（`<home>/memo/<workspaceKey>/inbox/<id>.json` + `…/index.json`；空 home/key 回空串不落盘，复用 `TreeFoldPersistPath` 守门形）+ `MemoIdNew`（`m-YYYYMMDDTHHMMSS-<tick>`，复用 `NewSessionId` 形）+ 模板 `MemoTemplateFourSections`（借 grok flush 四节形：Decisions/Technical context/Debugging/Problems + 空 NO_REPLY 惯例）。
+- 整改方案：只增新单元，不碰既有 tui 单元（立项时 101，落地后 104：+memo/memostore/memoctl；附带删 2 死常量 `kMemoVisRows/kMemoPreviewRows` + 2 死成员 `FEditTemplate/SetWorkRoot/Hint`——补刀收敛，见本节补刀记）；上限走 version 单源新增 `CODE888_TUI_MEMO_MAX_BYTES=65536`（锚 grok 64KB）+ `CODE888_TUI_MEMO_MAX_COUNT=1000`（锚 memory chunks）+ `CODE888_TUI_MEMO_VERSION=1`；分桶：工作区键桶跨会话恒定（借左树 fold.json 跨会话论证）+ `''` 全局桶（对齐 `ProjectResolution` 全局桶）；`tools.memory` 不接线（书面：memory 是 agent 自动管线默认关，memo 是用户主权显式数据默认开，主权不同）；protocol 不扩类（memo 独立桶不需要事件 kind，`LoadEventsSince` 预留不动）；JSON 存储 helper 不硬抽（各域语义不同，memo 只复用 WriteAtomic+fail-soft+归一三件套模式）；`port.pas` 不动（review 同形：`OpenReviewDiff` 亦由 loop 直调会话具体方法，无窄口；`TTuiEffectKind` 为内存序非持久化 ABI，新增插既有尾二值前——补刀订正原“末位”措辞）；`inbox` 子目录名为落盘布局段（CONTRACT §31 定义），G2“inbox 词只在对照文档”按布局段例外落定。
+- 涉及范围：新 `src/code888.tui.memo.pas` + `src/code888.version.pas` 三常量 + `tests/tui/test_memo.lpr` 纯面段 + registry/bridge §4 登记行（动 `uses` 前）。
+- API/架构调整：新增纯函数；既有签名零改；`check-modules.sh` tui 行同步。
+- 实现顺序：Wave 1。
+- 前置依赖：M0（命名 + core 面 + 登记意向）。
+- 测试与验证：坏 JSON/根非对象/缺键/非字符串跳过/去重保首/上限截断/1MiB 级坏文件拒收门测（对齐 foldpersist 容错姿势）；`make test-tui` 绿。
+- 性能要求：归一线性扫描（集小不引哈希，复用 foldpersist 注记）；2000 条目内存 filter bench 口径见 M4。
+- 兼容性/迁移影响：新顶层 `memo/` 零旧数据迁移；todo/scratch/memory 行为零变（书面分工）。
+- 完成标准：codec 门测绿；三常量 version 单源；`check-modules` 绿。
+
+### M2 存储窄口与落盘（前置：M1；主模块：tui）
+
+- 问题：G1/G5/B1/B2/B3/B6/B7/O1/O2/J4/J5。
+- 根因：无落盘路径；单文件全量替换有互覆盖窗口。
+- 目标形态：新窄口 `IMemoPort`（`port.pas` 只增：`MemoList/MemoTake/MemoSaveJson/MemoDelete/MemoArchive`，失败静默不崩，复用 `IFoldPort/ITreeFoldPort` 取回+写回形）+ 新 bridge 单元 `code888.tui.memostore`（IO 只在此：读经 `core.fs`、写经 `WriteAtomic` 原子发布、坏文件→空集 fail-soft、`index.json` 为派生缓存缺失/损坏即扫 inbox 重建复用 `session.index` 自愈形）；`runtimeport.pas` 零改（1696 行封顶，不碰）；删除走读-比-删（哈希经 M0 落定的 core 面 + 全文比对双保险，不自研哈希）。
+- 整改方案：每条一文件（`inbox/<id>.json` 只增不改写正文；置顶/归档只改索引或改名归档区，不改写正文——B1 不可变语义）；`index.json` 只存 id/更新序/pin/archive 位（可删可重建）；双实例残余边界书面（单条文件级冲突窗口 << foldpersist 单文件全量替换，O1 超越锁定）；附件暂存 0700 + symlink 拒绝 + 用后删（B6；正文永不进暂存，J5）。
+- 涉及范围：`src/code888.tui.port.pas` 只增 + 新 `src/code888.tui.memostore.pas` + `tests/tui/test_memo.lpr` 盘段（隔离 `CODE888_HOME` 双跑，真盘断言 `inbox/*.json` + 重建）。
+- API/架构调整：只增窄口；既有四口零改；`IRuntimePort` 不动。
+- 实现顺序：Wave 2。
+- 前置依赖：M1（codec 形状）。
+- 测试与验证：fake 端口纯测 + 真盘隔离双跑（写→读→坏文件自愈→删确认→重建）；`make test-tui` 绿 + `check-modules` 绿。
+- 性能要求：小库整读整写 ms 级（memory/index 同量级先例）；大库 bench 列后继（`index.json` 单 JSON 整读整写，10 万行定位列后继，不改真源）。
+- 兼容性/迁移影响：新目录零迁移；多实例语义只收紧不放宽（书面）。
+- 完成标准：落盘门测绿；`index.json` 删后重建绿；删除无哈希/全文确认拒删绿。
+
+### M3 TUI 装配与交互（前置：M2；主模块：tui）
+
+- 问题：G1/G3/G4/B4/B5/B8/J1 + F1/F2 衔接（补全/搜索口径复用）。
+- 根因：无入口；接缝不唯一处须避让。
+- 目标形态：slash `/memo`（`slash.pas` 15→16，`TuiSlashCommands` 增一行 + `table/enum parity` 门测同步更新；内置保护同 T11）+ 新编排单元 `code888.tui.session.memoctl`（S45b-h 子域同形：组合不决策，判据调 memo 纯面 + memostore 端口）+ modal 复用（`modal.pas` 几何单源，不新造框架；Esc 恒关 D36）+ 列表/预览/新建/置顶/归档/删除（删除需哈希二次确认，B3）+ 搜索复用（内存 filter + 50ms 防抖 + 6 行可视，`complete`/`GlobalSearchVisible` 同口径，不复制第二套）+ 模板新建（M1 四节模板，空 NO_REPLY）。
+- 整改方案：右栏 tabs 不接（G3 书面 defer：RIGHT-TABS 零实现，memo 不以不存在的页为前置）；workbench 不新开接缝（G4 书面 defer：容器归属未定前 memo 只走 modal）；自动沉淀/后台合并 defer（B5/B8/J1：turn 结束自动 flush 与整理合并一期零实现，显式动作先行）；键路一期只保 `/memo` + modal 内键（全局快捷键不抢 `Ctrl+F` 左树/`Ctrl+G` 搜索；若加键走 `keybinds` 登记，默认键位零变）。
+- 涉及范围：`tui.{slash,modal}` 只增 + 新 `tui.session.memoctl.pas` + `test_memo` 装配段 + `test_slash` parity 更新。
+- API/架构调整：新增 slash 枚举成员 + memoctl 查询过程；既有 15 命令行为不变，`/memo` 为第 16 内置（落地后 16，parity 钉住）。
+- 实现顺序：Wave 3。
+- 前置依赖：M2（端口）。
+- 测试与验证：CRUD/置顶/归档/删除确认/搜索 filter/空态三态门测；`make test-tui docs-check` 绿。
+- 性能要求：filter 防抖 50ms 保持；2000 条目正确性门测（耗时不断言防 flaky，复用 T5 注记）。
+- 兼容性/迁移影响：新命令只增；默认键位零变；todo `/todo` 行为不变（书面分工：todo 随会话，memo 跨会话）。
+- 完成标准：装配门测绿；parity 门测绿；defer 三项书面（右栏/workbench/自动沉淀）。
+
+### M4 回归与文档收口（前置：M3；主模块：tui 测试/文档面）
+
+- 问题：全专项落地确认 + D1/D2 类文档测试缺口。
+- 根因：不适用（收尾刀）。
+- 目标形态：PTY 场景 +24→27（新增 `memo-create-list`/`memo-corrupt-index`/`memo-over-cap`，经 `scripts/run-pty-scenes.sh` + `make check-tui-pty` 全绿；快照新增须作者确认 `--regen`，沿 U7 纪律）+ bench 口径（2000 条目 filter 正确性 + `index.json` 重建，`bench-check` 统一句，阈值见 `bench_tui` 现行）+ 文档（`docs/tui/CONTRACT.md` 只增 §31 冻结 memo 语义 + ARCHITECTURE + `tests/focused-gate.md` + allowlist 重登记 + RIGHT-TABS/WORKBENCH defer 注记行）+ ROADMAP §8 同步。
+- 整改方案：测试面为主，src 零语义改；harness 若需登记新 yaml 则同步脚本（以实测为准）；空闲门禁保持（`CODE888_TUI_TICK_IDLE_MS=2000`）。
+- 涉及范围：`tests/tui/pty/` + `benchmarks/tui` 口径 + docs；src 只许注释/文面同步。
+- API/架构调整：无。
+- 实现顺序：Wave 4 最后。
+- 前置依赖：M3。
+- 测试与验证：`make test-tui bench-check check-tui-pty docs-check check-modules` 全绿；快照两次连续运行确定性。
+- 性能要求：bench 统一句；空闲 CPU 门禁不退化。
+- 兼容性/迁移影响：只验证。
+- 完成标准：5 步全绿 + §M5 矩阵无红 + 工作区可说明。
+
+## M4. 依赖与风险登记
+
+| 风险 | 影响任务 | 缓解 |
+|------|----------|------|
+| core 哈希/fsnc 面缺失 | M2 删除确认 | M0 先审计；缺则 fnv64+全文比对双保险，不自研哈希，不在仓内第二套实现 |
+| slash 15→16 parity 漏更新 | M3 | `table/enum parity` 门测即红；M3 验收含 parity 绿 |
+| runtimeport 封顶 1800 误碰 | M2 | 新 memostore 单元隔离，runtimeport 零改，guard 看守 |
+| D19/session 误改 | M1/M2 | memo 顶层 `memo/` 独立桶；session 零改；改布局同步三处纪律不触发 |
+| 右栏/workbench 接缝诱惑 | M3 | 一期书面 defer；modal+slash 先行，不以不存在的页为前置 |
+| 双实例互覆盖 | M2 | 每条一文件缩小窗口；残余书面；`index.json` 可重建 |
+| 文档多头回潮 | M0/M4 | 本文件 M-series + ROADMAP §8 双单源；余档不动 |
+
+## M5. 覆盖矩阵（问题→任务→验收标准）
+
+| 问题 | 任务 | 验收标准 |
+|------|------|----------|
+| G1 | M1/M2/M3 | `/memo` 写→关→开回看绿 |
+| G2 | M0/M1 | 全仓新命名 memo；inbox 词只在对照文档 |
+| G3/G4 | M3 | defer 书面 + modal/slash 先行绿 |
+| G5/O1 | M2 | 每条一文件 + 重建门测绿 |
+| G6 | M1/M3 | stash 瞬态不动书面 + memo 独立持久绿 |
+| G7 | M0 | grep 结论落盘（二选一，无悬空） |
+| R1 | M0 | §0/§8 一致 + docs-check 绿 |
+| R2/R3 | M0 | 主模块 tui 冻结；session 零改 |
+| B1–B8 | M1/M2/M3 | 每条有落点（见 M1–M3 文） |
+| J1–J5 | M0–M3 | 每条拒绝书面 + 行为门测（默认显式/跨会话/文件台账/core 面/durable） |
+| O2/O3 | M1–M4 | 禁 SQLite 台账自愈绿；复用口径零第二套实现 |
+| P2/P3/P4/P5/P6/P7 | M0/M1 | 六项书面分工（不混用/不动/不接线/不扩类/不硬抽/不碰）+ 行为零变 |
+
+## M6. 最终验收流程（与 M4 一致，此处为执行口令）
+
+```sh
+make check-modules && make docs-check
+make test-tui
+make bench-check
+make check-tui-pty
+git status --short && git worktree list
+```
+
+每步记录通过/失败/跳过数；任一步红即停并回写 §M5 对应行（格式：门测命令 + 通过数 + 日期）；全绿后同步 ROADMAP §8 与本文件状态，作者显式授权后提交（`feat(tui): …`）。
+
+## 附录 E M-series 审查记录（3 轮 + 并发优化，落盘前已执行）
+
+- 完整性审查：§M1 全行有 M 落点；G7/P4–P7/J 系/O 系逐行对 §M3/§M5；初稿遗 G7 无结论与 P5 无交代，已补 M0（G7 grep 结论 + LoadEventsSince 不动书面）；O1 初稿只在正文，已收敛为 M2 门测锁死。
+- 一致性审查：M1 纯面零 IO vs M2 bridge IO 分离（foldpersist 同形，无冲突）；新 memostore 避开 runtimeport 1800 封顶；slash 15→16 与 parity 门测同步（M3 验收含）；version 新增常量非改值不触 pin（§5 改值纪律不触发）；memo 默认开 vs memory 默认关已书面主权区分；D19/session/protocol 三不动与 M1/M2 独立桶一致。过度设计项（自动沉淀/后台合并/右栏/workbench/全文 FTS/SQLite 台账）已压为书面 defer，不在本专项实现。
+- 可执行性审查：每刀修改对象精确到文件名级；验证命令均为 Makefile/scripts 现存目标（`test-tui/bench-check/check-tui-pty/docs-check/check-modules` 实测存在；PTY 现状 24 yaml + 21 快照）；完成标准均为可断言谓词。harness 新 yaml 登记方式以实测为准（M4 文已留分支）。
+- 并发优化：M0 内只读审计 4 路并发已执行；M1→M4 真依赖链全串行（codec→端口→装配→回归），写任务窄并发度 1；读操作（grep/读文件）默认并行。不为并行而并行。
+
+## 附录 F M-memo 补刀审查记录（2026-10-01 独立最终审查，本次执行）
+
+三路只读评审（Plan 落实/边界 API/回归性能各一 agent）+ 主线复核，共识结论与
+本次落点（只列有证据项；无证据臆测一律不收）：
+
+- 关键缺陷已修（门测钉住）：① 编辑/过滤退格按字节删，切断 CJK 留坏字节并可
+  经 SaveJson 落盘污染条目 → `MemoEraseLastChar`（`UTF8TrimLastChar` 单源，
+  与追加侧 `UTF8EncodeToStr` 按码点对称）+ `MemoPreview` 改
+  `UTF8SafeTruncate`（合法边界收敛），门测 `utf8 erase preview` 锁定；
+  ② 满 1000 cap 新存先写文件后被归一保首截断丢 id，回 True 用户见“已保存”
+  但重开不可见 + 孤儿文件 → `MemoStoreSaveJson` 先判后写（新 id 且表满拒收，
+  已在表 id 重存放行）+ memoctl 保存前配额提示，门测 `store full cap refuses`
+  锁定；③ `Reload` 空 home/IO 全败早退残留 `FOrder/FSel` 越界 → 早退统一清序，
+  重开清过滤串（与 Esc-清空语义对齐，列表恒回满），CONTRACT §31 同步。
+- 边界/API 已收敛：① `TTuiEffectKind`“末位”措辞不实（后有 `efTreeFoldSave`/
+  `efComposerClear`；枚举为内存序非持久化 ABI）→ 注释与 CONTRACT §31 改
+  “插既有尾二值前”；② `check-modules.sh`/`tui-allowlist.md` 计数漂移
+  （`core(12)`/`core-base(6)`/`61 单元` vs 实际 14/8）→ 同步；③ registry/bridge
+  未登记 memo 新增 core 面（违反“动 uses 先登记”纪律）→ 两表补登记；
+  ④ `slash.pas` 三处“15 内置”残留 → 16；⑤ `test-gap-matrix.md` 抄数
+  （29/24）→ 指 ROADMAP 唯一源 + 补 M-memo 行；⑥ `focused-gate.md`
+  TC-D27-009 `MermaidFoldKeys` 持久化旧文（实现仅内存，LAYOUT 称不持久）→
+  改左树 fold.json 真形 + 新增 TC-D27-013 memo 行；⑦ ROADMAP §8/M13 行补 memo
+  落地行（NEXT=M14 R3 不动，memo 为 tui 深化）；⑧ 死码收敛（`kMemoVisRows`/
+  `kMemoPreviewRows`/`FEditTemplate`/`SetWorkRoot`/`Hint` 删；`VisibleRows` 自写
+  循环保留——`MemoFilterIndices` 纯面仍为 codec 门测载体，不动）。
+- 评审指出的非关键项（书面收敛，不改行为）：`IMemoPort` 缺席——Plan M2 原文要
+  求 port 增窄口，实际 review 同形（`OpenReviewDiff` 亦 loop 直调会话具体方法，
+  无窄口）且 memostore 经 store 门测直驱已覆盖，`port.pas` 不动落定（remediation
+  M2 行同步）；`inbox` 子目录名——CONTRACT §31 定义布局段，G2 按布局段例外落定；
+  归档沉底换行（on 后选中行位指向另一条）——门测如实锁定该语义；
+  `bench_tui` 无 memo 项——memo 非热路径（关态零 IO/零分配既有证据），不进 bench。
+- 全绿门（本次实测）：`test_memo` 27/0 + `test_app` 31/0 + `test_slash` 11/0 +
+  `run-tui-shards.sh` 30/0（含 test_memo，脚本漏登记已补）+ `test_runner` 12/0 +
+  `check-modules` rc=0（233 单元）+ `check-duplication` + `docs-check` +
+  `gen-test-count --check` PASS + 快照门 run=24 全过；`run-session-shards.sh`
+  FAIL 系权威门二进制缺失（`build/bin/test_session` 未构建）+ 脚本自身注明
+  分片 INFO-only（权威=全量二进制），非 memo 回归。

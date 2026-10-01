@@ -6,17 +6,19 @@
 > 范围：只做守护口径落盘，不改 `src/` 语义与物理布局（平铺 `src/*.pas` 不动，unit 名不变）。
 > 61 单元：`modal` 为模态可复用外壳（view 叶，仅 `theme/scroll` + core.tui，无滚动自研）。
 
-## 1. 四子域清单（99 文件全覆盖，2026-09-30 实测；分组口径同 §2 守护矩阵）
+## 1. 四子域清单（104 文件全覆盖，2026-10-01 实测含 M-memo 3 单元；分组口径同 §2 守护矩阵）
 
-- `core(12)`：`code888.tui.app`、`app.status`、`app.view`、`loop`、`loop.services`、
+- `core(12+2)`：`code888.tui.app`、`app.status`、`app.view`、`loop`、`loop.services`、
   `port`、`facade`、`launch`、`launch.policy`、`runtimeport`、`runtimeport.cells`、`foldpersist`
+  （+ `memo` codec 纯面、`memostore` 落盘桥：M-memo 新增，同 core-base 内聚，
+  `port/foldpersist` 同列；`runtimeport` 零改，行数封顶 1800 保持）
 - `view(21+1)`：`blockrender`、`dirty`、`input`、`layout`、`modal`、`render`、`render.row`、`review`,
   `scroll`、`scrollback.compat`、`scrollback.layout`、`scrollback.mermaid`、
   `scrollback.model`、`scrollback.projection`、`scrollback.types`、`scrollback.viewport`、
   `selection`、`terminal`、`tree`、`tree.nav`、`tree.tokens`（+ `sessiontree.view` 左栏绘制叶，按实现归 view）
 - `session(10+15)`：`session`、`session.clipboard`、`session.composer`、`session.derive`、
   `session.export`、`session.input`、`session.mermaid`、`session.picker`、
-  `session.state`、`session.view`（聚合口）+ `session.clipop/pickerctl/pointerctl/keyroute/stream/tree/review/statusbar/subviews/frame/fold/escarm/navring/loop.services直连`（S 切片下沉，聚合内聚）
+  `session.state`、`session.view`（聚合口）+ `session.clipop/pickerctl/pointerctl/keyroute/stream/tree/review/statusbar/subviews/frame/fold/escarm/navring/memoctl/loop.services直连`（S 切片下沉，聚合内聚）
 - `session.view(20 二级)`：`seam/frame/coord/geom/hover/sel/anim/confirm/modal/picker/slash/status/subview/image/question/plan/permission/review/panel/fold`（T4 裁决对象，见 `docs/tui/view-ruling.md`；单源委托保留，纯透传壳删除）
 - `session.view.approval` 新增（T4 泛化真源；`question/plan/permission` 各一行转发 + deprecated，REMOVAL_IN 0.2.0；渲染仍走 `view.confirm`）
 - `feature(18+mermaid6)`：`mermaid`、`mermaid.canvas`、`mermaid.draw`、`mermaid.graph`、
@@ -24,14 +26,16 @@
   `motion`、`statusproc`、`theme`、`img`、`link`、`keybinds`、`escape`、`clipimage`（+ `cliptext` 文链伴生，按实现归 feature）
 - 总数：`ls src/code888.tui.* | wc -l` = 99（`wc -l` 合计约 41212 行；最大 `session:2540/runtimeport:1696/app:1361/mermaid.draw:1365/projection:1261/theme:1084`）；基线冻结见 `docs/tui/T0-baseline.md`。
 
-归属注：`foldpersist` 为 `port` 底座归 `core-base`；`app.status`/`app.view` 零依赖类型叶归
+归属注：`foldpersist` 为 `port` 底座归 `core-base`；`memo` codec 纯面与
+`memostore` 落盘桥同列归 `core-base`（M-memo 新增，仅依 `port/foldpersist`
+同列与 core 门面，`runtimeport` 零改）；`app.status`/`app.view` 零依赖类型叶归
 `core-base`；`launch.policy` 零依赖归 `core-base`；`runtimeport.cells` 仅依 `port/foldpersist`
 归 `core-base`；`clipimage` 为 `img` 管线伴生（仅 `session.view` 消费、无出站）归 `feature`；
 `scrollback.mermaid` 名含 mermaid 但实现依 `feature/mermaid`，按实现归 `view`（投影层）。
 
 ## 2. allowlist 矩阵（`tui_denied()` 可执行版）
 
-- `core-base(6)`（`port/foldpersist/app.status/app.view/launch.policy/runtimeport.cells`）：
+- `core-base(8)`（`port/foldpersist/memo/memostore/app.status/app.view/launch.policy/runtimeport.cells`）：
   仅允 `core-base` 内聚；`→view/session/feature/app/装配顶` 一律红（叶须守叶）。
 - `app(1)` 中枢：允 `core-base/view/feature`；禁 `→session.*` 与 `→装配顶`
   （`loop/loop.services/launch/facade/runtimeport`），防 `app↔session` 成环。

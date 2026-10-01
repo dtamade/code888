@@ -24,7 +24,7 @@ type
   TuiSlashGroupArray = array of TuiSlashGroup;
 
   { T11 — slash 注册表：第三方命令运行时注册面（默认关）。
-    Entries 初值 = 15 内置命令（经 TuiSlashCommands 装载，行为不变）；
+    Entries 初值 = 16 内置命令（经 TuiSlashCommands 装载，行为不变）；
     Open=False 默认关（第三方注册默认关；翻开 Open 的热更装配面本刀 defer，
     见 docs/tui/CONTRACT.md §20）。Entries 内 Name 唯一非空且具 / 前缀，
     由 SlashRegister 守门。 }
@@ -63,9 +63,9 @@ function TuiSlashDescFits(ALCol: Integer; const ADesc: string;
 function TuiSlashDescClipped(const ADesc: string; ALCol,
   AWidth: Integer): string;
 
-{ T11 注册表面（只增；既有 15 命令枚举/表/行为不变）。
+{ T11 注册表面（只增；既有 16 命令枚举/表/行为不变）。
   Register：重名/空名// 前缀缺失 → False 拒绝（表不变），成功 True；
-  Unregister：内置 15 命令不可注销 → False，第三方命中摘除 True，无命中 False；
+  Unregister：内置 16 命令不可注销 → False，第三方命中摘除 True，无命中 False；
   Lookup：命中返回下标，未命中 -1。 }
 function SlashRegistryInit: TSlashRegistry;
 function SlashRegister(var AReg: TSlashRegistry;
@@ -106,6 +106,7 @@ begin
   Add('/plan', sgView, '▤', '计划视图');
   Add('/mermaid', sgView, '◇', 'mermaid渲染');
   Add('/compact', sgSettings, '☰', '紧凑');
+  Add('/memo', sgSettings, '✎', '备忘录');
   Add('/animations', sgSettings, '✻', '动画开关');
   Add('/help', sgSettings, '?', '帮助');
   Add('/quit', sgSettings, '✕', '退出');
@@ -244,7 +245,7 @@ var
   I, J: Integer;
 begin
   Result := False;
-  { 内置 15 命令不可注销（按名比对 TuiSlashCommands 表） }
+  { 内置 16 命令不可注销（按名比对 TuiSlashCommands 表） }
   C := TuiSlashCommands;
   for I := 0 to System.Length(C) - 1 do
     if C[I].Name = AName then

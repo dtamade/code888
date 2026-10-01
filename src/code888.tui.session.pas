@@ -81,6 +81,8 @@ uses
   code888.tui.session.nodemodal,
   { S45g 复核 overlay / 状态条与 /status / 自动补全三块整块下沉。 }
   code888.tui.session.review,
+  { M-memo 备忘录 overlay 整块下沉（TMemoCtl；组合不决策，判据调 memo 纯面）。 }
+  code888.tui.session.memoctl,
   code888.tui.session.statusbar,
   code888.tui.session.completion,
   { S45h 折叠编排 / 剪贴板编排 / 输入域回写 / S20 子视图渲染四块整块下沉。 }
@@ -348,9 +350,16 @@ type
       绘制；差异查询/恢复钩子/动作派发三条口注入，不转移所有权）。 }
     FReviewCtl: TReviewCtl;
     FReviewSessionAccept: Boolean; { 本会话记住免问（session-accept 置位） }
+    { M-memo 备忘录 overlay 整块已下沉 `code888.tui.session.memoctl`
+      （TMemoCtl：开合/列表/新建/置顶/归档/删除确认/搜索整块；
+      home/key 经 SetMemoHome 注入，落盘经 memostore）。 }
+    FMemoCtl: TMemoCtl;
     { Wave 4 刀 13：resume transcript 预览（picker 选中驱动；id 缓存） }
     FSessionHome: string;          { loop 注入（''=无预览） }
     FWorkRoot: string;             { loop 注入（复核 diff 的仓发现起点） }
+    { M-memo 工作区键（loop 经 SetMemoHome 注入编码后键；FWorkRoot 是物理根，
+      memo 桶用编码键——两键分持，memo 不自行编码 UrlEncode） }
+    FWorkspaceKeyMemo: string;
     FWorkspaceRead: IWorkspaceRead; { t15：复核差异只读桥（loop 注入桥实现；nil=fail-closed） }
     FOnReviewRestore: TReviewRestoreFn; { t15：复核恢复钩子（loop 注入桥实现；nil=fail-closed） }
     { Wave 4 刀 13 resume 预览缓存已并入 picker 装配（PreviewId/PreviewLines）。 }
@@ -555,6 +564,9 @@ type
     function ModalNodes: Integer;
     function ModalSel: Integer;
     function TodoSel: Integer;   { B4 todo 选中下标（测试/渲染读） }
+    { M-memo 备忘录键回调（keyroute 注入窄口；memo 未开 = 直通） }
+    function MemoKeyCb(const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
 
     { 外部注入只读元信息（右栏数据源；dispatch 无关的展示数据） }
     procedure UpdateStatus(const AInfo: TTuiStatusInfo);
@@ -694,6 +706,15 @@ type
     function ReviewRowCount: Integer; { 测试：当前 overlay 行数 }
     function ReviewKeyEvent(AKey: TReviewKey;
       out AEffects: array of TTuiEffect): Integer;
+    { M-memo 备忘录 overlay（/memo 开；n/T/p/a/d// /Esc + y 确认；
+      落盘经 memostore，失败行内提示驻留） }
+    procedure OpenMemo;
+    procedure CloseMemo;
+    function MemoOpen: Boolean;
+    function MemoRowCount: Integer; { 测试：当前 overlay 可见行数 }
+    function MemoKeyEvent(const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+    procedure RenderMemoOverlay(ABuf: TBuffer; const ALayout: TSessionLayout);
     function ApplyReviewDecision(
       out AEffects: array of TTuiEffect): Integer;
     { AC2 复核装配回调（view Discover/Decide 注入；零新语义，纯转发）。 }
@@ -705,6 +726,8 @@ type
     { Wave 4 刀 13：transcript 预览（选中驱动加载 + id 缓存；测试直调） }
     procedure SetSessionHome(const AHome: string);
     procedure SetWorkRoot(const ARoot: string);
+    { M-memo：工作区编码键注入（loop 装配编码后键；memo 桶用此键） }
+    procedure SetMemoHome(const AHome, AKey: string);
     { t15：复核只读桥注入（loop 装配桥实现；nil=复核 fail-closed 无仓能力） }
     procedure SetWorkspaceRead(const AReader: IWorkspaceRead);
     { Wave 4 刀 16：全局键位表注入（launch 装配；默认 SessionViewDefaultKeybinds） }
@@ -961,6 +984,8 @@ begin
     @SyncComposerFromEditor);
   FReviewCtl := TReviewCtl.Create(@FState, FTheme, @ReviewQueryCb,
     @ApplyMsg, @FReviewSessionAccept, @FOnReviewRestore);
+  { M-memo 备忘录控制器：只借 reducer 状态指针 + 主题值；home/key 后注入。 }
+  FMemoCtl := TMemoCtl.Create(@FState, FTheme);
   { S45h 四个控制器构造（各自的自持态初值在它自己的构造里；注入面全是
     借用——状态/响应树/跟随锚点/时钟/倒计时/note 五处字段地址，四条跨
     关注点窄口：视口首行块索引 / reducer 派发 / 补全面板关闭 / 复制 hint
@@ -993,7 +1018,7 @@ begin
   FStreamCtl := TStreamCtl.Create;
   FKeyRouteCtl := TKeyRouteCtl.Create(@FState, @FConfirm, @FTodoSel, @FTree,
     @FViewport, @FKeybinds, FEditor, FCompletionCtl, FNodeModalCtl,
-    FReviewCtl, FPickerCtl, FTreeCtl, FPasteCtl,
+    FReviewCtl, @MemoKeyCb, FPickerCtl, FTreeCtl, FPasteCtl,
     FPointerCtl.SelectionP, @FEscArm, @ApplyMsg,
     @JumpToRootPos, @GetNowSeconds);
   { K65/K66/t16 流式装配初值（单源见 session.state Init）。 }
@@ -1014,6 +1039,7 @@ begin
   FFoldCtl.Free;
   FSubviewCtl.Free;
   FClipOpCtl.Free;
+  FMemoCtl.Free;
   FReviewCtl.Free;
   FCompletionCtl.Free;
   FNodeModalCtl.Free;
@@ -1533,6 +1559,8 @@ procedure TuiSession.SetSessionHome(const AHome: string);
 begin
   FSessionHome := AHome;
   FPickerCtl.InvalidatePreview;
+  if FMemoCtl <> nil then
+    FMemoCtl.SetMemoHome(FSessionHome, FWorkspaceKeyMemo);
 end;
 
 procedure TuiSession.SetWorkRoot(const ARoot: string);
@@ -1540,6 +1568,15 @@ begin
   FWorkRoot := ARoot;
   if FKeyRouteCtl <> nil then
     FKeyRouteCtl.SetWorkspaceKey(ARoot);
+end;
+
+{ M-memo：工作区编码键注入（loop 经 EncodeWorkspaceKey 换算后注入；
+  memo 桶用此键，不自行编码） }
+procedure TuiSession.SetMemoHome(const AHome, AKey: string);
+begin
+  FWorkspaceKeyMemo := AKey;
+  if FMemoCtl <> nil then
+    FMemoCtl.SetMemoHome(AHome, AKey);
 end;
 
 { t15：复核只读桥注入（单纯引用持有，零拷贝；nil 切回 fail-closed） }
@@ -1622,6 +1659,51 @@ procedure TuiSession.RenderReviewOverlay(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
   FReviewCtl.RenderOverlay(ABuf, ALayout);
+end;
+
+function TuiSession.MemoOpen: Boolean;
+begin
+  Result := (FMemoCtl <> nil) and FMemoCtl.IsOpen;
+end;
+
+function TuiSession.MemoRowCount: Integer;
+begin
+  if FMemoCtl = nil then
+    Exit(0);
+  Result := FMemoCtl.RowCount;
+end;
+
+procedure TuiSession.OpenMemo;
+begin
+  if FMemoCtl = nil then
+    Exit;
+  FMemoCtl.SetMemoHome(FSessionHome, FWorkspaceKeyMemo);
+  FMemoCtl.OpenMemo;
+end;
+
+procedure TuiSession.CloseMemo;
+begin
+  if FMemoCtl = nil then
+    Exit;
+  FMemoCtl.Close;
+end;
+
+function TuiSession.MemoKeyEvent(const AEv: TKeyEvent;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+begin
+  Result := 0;
+  AHandled := False;
+  if FMemoCtl = nil then
+    Exit;
+  Result := FMemoCtl.KeyEvent(AEv, AEffects, AHandled);
+end;
+
+procedure TuiSession.RenderMemoOverlay(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
+begin
+  if FMemoCtl = nil then
+    Exit;
+  FMemoCtl.RenderOverlay(ABuf, ALayout);
 end;
 
 { S33：自动补全面板（composer 上方；样式同 picker；候选行 = 文本+Detail；单源 CODE888_TUI_PICKER_COMPLETE_MAX） }
@@ -2190,6 +2272,19 @@ begin
   FKeyRouteCtl.KeyOp(FSessionHome, AEv, AEffects);
 end;
 
+{ M-memo 备忘录键回调（keyroute 注入；memo 未开 = 直通） }
+function TuiSession.MemoKeyCb(const AEv: TKeyEvent;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+begin
+  Result := 0;
+  AHandled := False;
+  if FMemoCtl = nil then
+    Exit;
+  if not FMemoCtl.IsOpen then
+    Exit;
+  Result := FMemoCtl.KeyEvent(AEv, AEffects, AHandled);
+end;
+
 { S19：editor 内容 → reducer 状态镜像（dispatch 只读 Text；slash 判定重建）。
   输入面见 code888.tui.session.input（SessionInputSyncComposer 单源；
   slash 互斥关面板留此）。 }
@@ -2501,6 +2596,9 @@ begin
     RenderConfirmBox(ABuf, ALayout);
   if FReviewCtl.IsOpen then
     RenderReviewOverlay(ABuf, ALayout);
+  { M-memo：备忘录 overlay 盖在复核之上（后开优先；Esc 恒关 D36 同形） }
+  if (FMemoCtl <> nil) and FMemoCtl.IsOpen then
+    RenderMemoOverlay(ABuf, ALayout);
 end;
 
 procedure TuiSession.Render(ABuf: TBuffer);

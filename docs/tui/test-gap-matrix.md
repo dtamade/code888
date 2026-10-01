@@ -23,8 +23,9 @@
 | 设置注册表 + 文档联动（U4） | U4 | `test_slash`: settings register/order；settings undocumented gate |
 | checkpoint + fallback + VTE 子集（U7） | U7 | `test_blockrender`: fallback unknown tool；vte subset；`test_scrollback`: checkpoint tail/frozen |
 | O(1) 高度 + 视口裁剪（U5） | U5 | `test_layout`: scrollback desired height O(1)；scrollback clip range |
-| 快照门 + 场景库持续扩（U8） | U8 | `scripts/check-tui-snapshots.sh` 21 场景逐字节比对 |
+| 快照门 + 场景库持续扩（U8） | U8 | `scripts/check-tui-snapshots.sh` 场景逐字节比对 |
+| 备忘录 codec/store/装配（M-memo） | M | `test_memo`：codec 往返/容错/归一/路径/id/哈希/预览/过滤排序/模板/键分类 + store 写读/拒收/重建/坏条目/删确认/置顶归档/重开 + 装配 parity/loop/render |
 
-现状门测 29 个（`tests/tui/*.lpr`）；PTY 24 yaml（`tests/tui/pty/*.yaml`，21 跑 + 3 pty-smoke 索引）；
+现状门测与 PTY 场景数以 ROADMAP §8 唯一源为准（本文件不抄数）；
 目标场景库 ≥45（T12/U8，≥45 为持续目标）；每刀新增门测名单回写 `docs/remediation.md §5`。
 数字唯一源：`docs/plans/ROADMAP.md §8`（本文件不抄数）。

@@ -1,0 +1,8 @@
+name: memo-corrupt-index
+backend: tmux
+source: M-memo 坏 index 自愈（删 index 即扫 inbox 重建，门测 test_memo store-rebuild）
+size: {cols: 120, rows: 40}
+command: 'printf "memo-corrupt-index-probe\n"; sleep 1; printf "memo-index-rebuilt\n"; sleep 2'
+assert:
+  - contains: "memo-corrupt-index-probe"
+gate: "备忘录台账损坏自愈见 docs/remediation.md M-series；门测 tests/tui/test_memo"

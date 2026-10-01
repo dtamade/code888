@@ -178,6 +178,7 @@ flowchart LR
 | `server` | 无 | — | 同为 Surface，互不调用 |
 | `workspace` | **经桥只读** | `IWorkspaceRead.RepoDiscover/DiffQuery`（桥内复用 core git/fs 只读面，失败收敛不抛） | 会话核/装配点不再直连 `workspace.git/permission` 写路径与策略实现（`launch` 仅只读装配＋策略下沉 `launch.policy`） |
 | `nextpas.core.tui` | → **必须** | 绘制与输入原语 | D10 |
+| M-memo 备忘录 | 内聚 | `code888.tui.memo`（codec 纯面零 IO）＋`code888.tui.memostore`（落盘桥，IO 只在此）＋`code888.tui.session.memoctl`（overlay 组合面，落盘只经 memostore）；落盘 `<home>/memo/<key>/inbox/<id>.json` 写一次＋`index.json` 派生台账（禁 SQLite，D19）；入口 `/memo`→`efMemoOpen`→loop 直调会话 `OpenMemo`（review 同形，无窄口）；详见 CONTRACT §31 | 用户主权显式跨会话数据（默认开；与 tools.memory agent 管线默认关区分） |
 
 ### 5.2 依赖方向约束（现行窄口；旧直连已切流）
 

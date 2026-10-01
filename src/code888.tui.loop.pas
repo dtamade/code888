@@ -25,6 +25,7 @@ uses
   code888.tui.app.status,
   code888.tui.port,
   code888.tui.loop.services,
+  code888.session,
   code888.version;
 
 type
@@ -313,6 +314,13 @@ begin
     { S45b：折叠是用户动作，事件驱动落盘（每次切换一次写；tick 泵零开销） }
     efTreeFoldSave: (FBridge as ITreeFoldPort).SaveTreeFoldJson(E.Payload);
     efReviewOpen: FSession.OpenReviewDiff;
+    { M-memo：/memo 开备忘录 overlay（home/key 装配桥实现编码键后注入） }
+    efMemoOpen:
+      begin
+        FSession.SetMemoHome(FBridge.SessionHome,
+          code888.session.EncodeWorkspaceKey(FBridge.SessionRoot));
+        FSession.OpenMemo;
+      end;
     { t13o：reducer 清不到 core 的 IInputEditor（编辑器在 session 侧），
       真清由这里落地。 }
     efComposerClear: FSession.ClearComposer;

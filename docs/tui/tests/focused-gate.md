@@ -327,7 +327,16 @@
 
 | 输入 | 预期 |
 |------|------|
-| 折叠状态变更后重启 | 折叠键经 `TTuiState.MermaidFoldKeys` 持久化，resume 后保持；失败静默不崩溃 |
+| 折叠状态变更后重启 | 左树折叠键经 `tree/<key>/fold.json` 持久化（S45i `foldpersist`：`TuiTryFoldIdsFromJson` + `WriteAtomic` + 损坏自愈），resume 后保持；mermaid 折叠为内存态不持久（见 LAYOUT §7.X：resume 全展开）；失败静默不崩溃 |
+
+**TC-D27-013**：备忘录（M-memo，CONTRACT §31）
+
+| 输入 | 预期 |
+|------|------|
+| `/memo` 开 overlay → n 新建 → 输入 → Enter；关→开 | 落盘 `<home>/memo/<key>/inbox/<id>.json` + `index.json` 台账；重开回看同一条 |
+| 坏 index / 坏条目 | 自愈（重建台账 / 占位空条目），不崩溃 |
+| d 删除 → Enter 确认 | 读-比-删（全文 + fnv64 hex 双符），不符拒删 |
+| 空存入 | NO_REPLY 拒收，不落盘 |
 
 **TC-D27-010**：子树统计（S42）
 
@@ -359,9 +368,9 @@
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 7 | P0 |
 | 依赖约束 | TC-DEP | 5 | P1 |
-| D27 产品/性能 | TC-D27 | 12 | P0/P1 |
+| D27 产品/性能 | TC-D27 | 13 | P0/P1 |
 | 模态外壳 | TC-MODAL | 9 | P0 |
-| **合计** | — | **58** | — |
+| **合计** | — | **59** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE / D27）
 
@@ -378,6 +387,7 @@
 | ARCH §7 快照只读 / Cancel | TC-INV-003/005, TC-ERR-001 |
 | **D10 / D16 / D21 / D27** | TC-INV-001/005/006/007, TC-D27-*, TC-DEP-004/005 |
 | CONTRACT §4.1 模态可复用外壳（M13 收口） | TC-MODAL-001..009（test_modal：几何居中底锚/钳制/隐藏/命中拖拽/外框轨拇指） |
+| CONTRACT §31 备忘录（M-memo） | TC-D27-013（test_memo：写读/重建/拒删/NO_REPLY） |
 | 可选 UX 附录（曾对照 grok-build；非依赖、非开工门槛，本门测不以其为准） | TC-D27-001..003, TC-INV-006 |
 
 ---
