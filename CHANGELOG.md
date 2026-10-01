@@ -1,11 +1,17 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `0d48521`，2026-10-01；最近 50 条），重新生成：
+> 本文件为离线快照（HEAD `5bc7bcc`，2026-10-01；最近 50 条），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段）。
 
-## 快照（HEAD 0d48521，2026-10-01）
+## 快照（HEAD 5bc7bcc，2026-10-01）
 
+- 5bc7bcc 2026-10-01 docs(roadmap,remediation): bench/test fixture-race §8 rows + final review deviation note
+- 1254d88 2026-10-01 fix(tests): per-process unique fixture roots for test_git/test_worktree (kill shared-TMPDIR RemoveAll race)
+- 7fe4410 2026-10-01 merge(fix): bench_phase1 unique fixture dirs + explicit init branch (landing/bench-fixture-race-20261001)
+- c7e0d01 2026-10-01 fix(bench): unique per-process fixture dirs + explicit init branch (kill RemoveAll race / HEAD~1 EGitError under shared TMPDIR)
+- a8a14ff 2026-10-01 merge(docs): roll snapshot to 0d48521 (landing/docsync-0d48521-20261001)
+- fe082b2 2026-10-01 docs(changelog): roll snapshot to 0d48521
 - 0d48521 2026-10-01 merge(docs): roll snapshot to ce035ac + R3 Phase 8 DONE §8 row (landing/docsync-ce035ac-20261001)
 - b4d92d6 2026-10-01 docs(changelog,roadmap,remediation): roll snapshot to ce035ac + R3 Phase 8 DONE §8 row
 - ce035ac 2026-10-01 docs(roadmap): mark R3 Phase 8 DONE minimal loop
@@ -50,9 +56,3 @@
 - 2f6417f 2026-09-29 feat(tui): 状态行到货消毒 K107（FinishRun 入库先 RedactSecrets）
 - 45710ee 2026-09-29 Merge branch 'lane/server-harden' into main (H-I)
 - e1423dd 2026-09-29 docs(server): H-E2 行归位 H-G 之后
-- b9aa97e 2026-09-29 feat(server): H-I transport truncated/malformed read buckets
-- 0e750f9 2026-09-29 fix(bench,docs,tests): 补刀收敛：阈值去重/PERFORMANCE同步/注册表补登记/backslash用例
-- a5c6ef1 2026-09-29 Merge branch 'review/remediation-k0-k19': close K0-K18 remediation rows
-- 2e81cba 2026-09-29 feat(remediation): close K0-K18 rows with tests and contract updates
-- c51184c 2026-09-29 feat(server): H-H detach-path closed-sink single bucket
-- 6eea78f 2026-09-29 docs(roadmap): §8 补 H-E2 流水

@@ -884,3 +884,5 @@ git status --short && git branch -vv && git worktree list
 - 2026-09-30：附录C“未开工”与事实不符（T0–T3已绿），先修订附录C再执行T4；无目标降低。
 
 - 2026-09-30（T4 补刀）：独立审查发现 6 类需书面收敛项（view-ruling 四并回项执行为注释冻结、`TuiCopyDecide` 无直测、`GlobalSearchFetchIds` 无 TUI 直测、§5 矩阵三行口径大于 defer 实际、CONTRACT 节号顺序瑕疵与 T2 附录行缺引用、附录 C 一行 stale），先修订 Plan（§5 三行 + 附录 C/D）再执行；修复：新增 `copy decide branches` 门测并验证 29 套件 728/0/0；`GlobalSearchFetchIds` 记为诚实缺口（零调用点，渲染/键路未接）；无目标降低、无范围扩大。
+
+- 2026-10-01（最终补刀）：独立审查确认三项在 scope 内缺口并修复：① `bench-check` round 2 误红——共享 TMPDIR 固定名夹具 RemoveAll 竞争 + `git init` 默认分支不确定，`bench_phase1` 三夹具改进程独占 `TempDir` + `init -b bench`（`c7e0d01`，bench 行为/阈值零改）；② 同类竞争在本仓门测——`test_git`/`test_worktree` 序列+固定名夹具改进程独占根 `FxPath` 收敛（测试-only，`test-git` 27/0/0 + `test-worktree` 53/0/0 + 并发双跑双绿）；③ CHANGELOG/ROADMAP 落后本轮两刀，已补 §8 两行并重滚快照。`test_session` 的 tick/随机弱唯一与 `test_agent` 三 toml 短窗口、`bench_turn/turn_real/reactor` 的 `/tmp` 硬编码因零故障证据且改动面超出补刀范围，记为已知容忍项不修；无目标降低、无范围扩大。
