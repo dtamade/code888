@@ -161,6 +161,18 @@ begin
   CheckTrue(CODE888_TUI_QUANT_THROUGHPUT_MAX_US = 2000, 'quant throughput 2000us');
 end;
 
+procedure TestFilePanePins;
+begin
+  { FM-G/FM-F：文件预览封顶 + 拍平上限 pin（filepane 纯面配额单源）；
+    改值先改 pin（version CONTRACT §5） }
+  CheckTrue(CODE888_TUI_FILE_PREVIEW_MAX_ROWS = 32, 'file preview 32 rows');
+  CheckTrue(CODE888_TUI_FILE_PREVIEW_MAX_BYTES = 32768, 'file preview 32KiB/line');
+  CheckTrue(CODE888_TUI_FILE_FLATTEN_MAX = 100000, 'file flatten 100K rows');
+  CheckTrue((CODE888_TUI_FILE_PREVIEW_MAX_ROWS > 0) and
+    (CODE888_TUI_FILE_PREVIEW_MAX_BYTES > 0) and
+    (CODE888_TUI_FILE_FLATTEN_MAX > 0), 'file caps positive');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -181,5 +193,6 @@ begin
   T.Test('mcp icon pins', @TestMcpIconPins);
   T.Test('theme modal', @TestThemeModal);
   T.Test('workflow quant pins', @TestWorkflowQuantPins);
+  T.Test('file pane caps pins (FM-G/FM-F)', @TestFilePanePins);
   if not T.Run then Halt(1);
 end.

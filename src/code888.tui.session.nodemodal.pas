@@ -237,6 +237,7 @@ uses
   nextpas.core.text.conv,
   code888.session,
   code888.session.index,
+  code888.tui.filepane,
   code888.tui.settings;
 
 constructor TNodeModalCtl.Create(AState: PTuiState;
@@ -896,6 +897,7 @@ var
   LVis: TGlobalSearchHits;
   LX, LY, LContentW: Integer;
   LRows: TSettingsHelpRows;
+  LFileRows: TStringArray;
   LShow, LI, LRowY: Integer;
 begin
   { 整块单源见 session.view（ModalRender 纯编排；与旧内联逐字节一致；
@@ -959,6 +961,21 @@ begin
       (LRowY < ABuf.Height) then
       SessionViewModalPopupRow(ABuf, LX, LRowY, '…', LContentW,
         False, False, FTheme);
+  end;
+  { FM-I：文件窗帮助行接在设置行之上（同向上叠；上越界即停保 modal 盒）。 }
+  LFileRows := FilePaneHelpRows;
+  for LI := 0 to System.Length(LFileRows) - 1 do
+  begin
+    if FGlobalSearch.Phase <> gsEmpty then
+      LRowY := LY - 1 - LShow - 1 - LI
+    else
+      LRowY := LY - LShow - 1 - LI;
+    if LRowY < Integer(ALayout.Scrollback.Y) then
+      Break;
+    if (LRowY < 0) or (LRowY >= ABuf.Height) then
+      Continue;
+    SessionViewModalPopupRow(ABuf, LX, LRowY, LFileRows[LI], LContentW,
+      False, False, FTheme);
   end;
 end;
 

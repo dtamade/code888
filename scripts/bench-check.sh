@@ -110,6 +110,13 @@ server.MultiSession.gate-combo:8100
 tui.Delta.append-10k:1200
 tui.Render.viewport-200r:1200
 tui.SessionExport.markdown-10k:15000
+# Wave5 文件面两刀（flatten 纯整数滑窗 + filter 10k 真路双遍扫描）：
+# 300ms 门窗本机 3 轮最差×5（证据 /tmp/filebench-r[1-3].log：
+# flatten 最差 40.2ns→0.21，上取整到 1；filter 最差 486.17µs→2431，
+# 上取整到 2500）。表值余量 ≥5.1×，紧门 ×0.40/×0.25 自动生效，
+# 挡 ≥2× 级结构性回归。
+tui.File.flatten-10k:1
+tui.File.filter-10k:2500
 # turn/reactor 快体（N11：bench_turn/bench_turn_real/bench_reactor 重型波形
 # 秒级波动不进门，快体经 TBench 输出 iters 行走本双层门；BENCH_FAST=1 跳波形）。
 # 依据：200ms 门窗本机 4 轮最差值 ×5（证据本轮 bench_turn/real/reactor fast 日志）：

@@ -883,3 +883,219 @@ git status --short && git branch -vv && git worktree list
 - 2026-09-30：附录C“未开工”与事实不符（T0–T3已绿），先修订附录C再执行T4；无目标降低。
 
 - 2026-09-30（T4 补刀）：独立审查发现 6 类需书面收敛项（view-ruling 四并回项执行为注释冻结、`TuiCopyDecide` 无直测、`GlobalSearchFetchIds` 无 TUI 直测、§5 矩阵三行口径大于 defer 实际、CONTRACT 节号顺序瑕疵与 T2 附录行缺引用、附录 C 一行 stale），先修订 Plan（§5 三行 + 附录 C/D）再执行；修复：新增 `copy decide branches` 门测并验证 29 套件 728/0/0；`GlobalSearchFetchIds` 记为诚实缺口（零调用点，渲染/键路未接）；无目标降低、无范围扩大。
+
+---
+
+# TUI 文件管理器彻底完成 Plan（2026-10-01 · 现行单源附章）
+
+> 目标：彻底完成 TUI 的文件管理器部分，达到最佳形态，可以直接执行。
+> 本附章是文件域的执行单源；进度仍只认 `docs/plans/ROADMAP.md`。
+> 主模块恒为 `tui`（一次一个模块，先 CONTRACT 再实现再 `tests/tui` 绿）。
+> 纪律沿用本文件头：实现底座只走 `nextpas.core.*`；core 反哺先 `git worktree add` 新 worktree，
+> 对方 main 干净才合，最后清理；测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`；
+> 关键设计写借鉴/拒绝/理由，实现不 `uses` 对照仓；默认公网 LLM 不进 CI；门禁以脚本 exit code 为准。
+> 不确定项一律标 `[未验证]`。
+
+## FM-0 定位与根本判断
+
+文件管理器在本仓的定位是 **Agent 上下文供给器**：右栏文件/变更页只读展示 +
+`@` 文件词 picker + 工作区变更复核。双窗格运维中心、文件批量复制/移动/删除、
+内置终端、插件宿主、独立 watcher 进程、图标字体、拖拽一律不做（范围外 NO-GO）。
+
+架构根本判断：五平面 + 依赖朝内 + core-only + 桥内只读 + 写路径只经 runtime 窄口（D21）
+与三仓择优一致，无根本性路线错误。文件面保持只读桥 + 写经窄口，误触零破坏是结构优势，
+继续保持。core 侧 `nextpas.core.tui.widget.file_tree`（`TFileTreeState/IFileTree`）现货存在，
+code888 侧零引用是本附章最大的复用缺口。
+
+对标对象（自动确定 + 强制三仓）：`~/projects/codex`（`@` 模糊搜 + 双 query + 窄行降级）、
+`~/projects/opencode`（diff 作用域树 + 槽位化侧栏 + `@file#行范围`）、
+`~/projects/grok-build`（后台模糊搜线程 + 世代栅栏 + 懒建 daemon + 行查看器 +
+`MAX_VISIBLE_ROWS=6`）、业界 `yazi`（异步优先 + 封顶预览 + 选择集思想，只借思想不借实现）、
+`VSCode Explorer`（树键盘契约 + git 角标语言）。
+
+## FM-1 基线事实（2026-10-01 实测）
+
+- 独立文件管理器模块不存在：`src/*browser*/*explorer*/*viewer*` 零命中；
+  `src/*file*` 仅 `code888.runtime.turn.filelane.pas`（turn 文件 lane 协议叶，非浏览 UI）。
+  最接近候选是会话树/补全/链接/桥接单层目录（证据见本附章 FM-2 各行）。
+- 右栏现状渲染的是 Budget/Context/Tools/Subagents 四元信息面板
+ （`src/code888.tui.session.frame.pas:180-203` 经 `session.view.panel.pas` 四 `Side*Render`），
+  `docs/tui/RIGHT-TABS.md` 规定的文件/变更/待办三页处于设计 spec 态，未接渲染。
+- `@` 文件词与文件 picker 纯面已落地（T5）：`src/code888.tui.complete.pas`
+  `ckFile/csFile/BuildFile`（`27/31/103-120/258-268/561-578/685-717`）、
+  `src/code888.tui.session.picker.pas:138-155/543-590`
+  `kFilePickerVisRows=6/TuiFilePickerFilteredIndices/TuiFilePickerGroups(全0单组)/TuiFilePickerMetaText`，
+  门测 `tests/tui/test_complete.lpr:251-290/352-451`
+  `at-file-recall/file-picker-filter-preview/file-nonblock-ready`。
+- 唯一文件系统读口：`src/code888.tui.runtimeport.pas:1638-1672`
+  `TRuntimeBridge.ListDir`（会话根收敛 + fail-soft 空回 + 点文件剔除 + 500 截断，无排序）。
+  补全数据流是唯一文件数据流：`session.completion.pas:100-119` 经 `efNeedDirList` 桥接。
+- core 现货：`nextpas.core.tui.widget.file_tree.pas:1-69`
+  `TFileTreeState/IFileTree/RenderStateful` 存在；code888 `src` 内 `file_tree|FileTree` 零引用（实测）。
+- 文档散点：`docs/tui/DESIGN.md §4`（`file_tree` + `TFileTreeState.AddNode/ToggleExpand/SelectNext/SelectPrev`）、
+  `docs/tui/RIGHT-TABS.md §3`（文件/变更页行级定稿）、`docs/tui/CONTRACT.md §17/§25`（T5 冻结语义）、
+  `docs/tui/T0-baseline.md F1`、`docs/tui/test-gap-matrix.md F1行`、`docs/tui/view-ruling.md #10`。
+- 构建：`Makefile FPC_FLAGS -Fu$(SRC_DIR) -Fu$(CORE_SRC)`，`NEXTPAS_CORE.pin rev e50f4c6e date 2026-09-30`。
+- 测试路子代理在 Plan 落盘时仍在跑；本附章测试侧结论以主代理实测为准：
+  文件覆盖集中在 `test_complete` 过滤正确性，缺错误态/空态/大目录/窄屏/快照/PTY（名单见 FM-2）。
+
+## FM-2 问题—根因—目标总表（全部有行级证据）
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| FM1 | 右栏文件/变更/待办三页 spec-only：`RIGHT-TABS.md §3` 行级定稿存在，`session.frame.pas:180-203` 仍渲染 Budget/Context/Tools/Subagents | spec 先行、渲染未接；CONTRACT 无文件面专章，验收散落 | 右栏 tab 化：Files/Changes/Todos/Context 四页一次一页，默认 Files；Context 页原样承载既有四面板 | FM-A |
+| FM2 | core `widget.file_tree` 零复用：`nextpas.core.tui.widget.file_tree.pas:21-69` 现货存在，code888 `src` 零引用 | DESIGN 写了 widget 名，未登记 uses 与装配点 | 文件树渲染经 core `IFileTree.RenderStateful`；code888 只做模型与装配 | FM-B |
+| FM3 | 文件排序/分组缺失：`runtimeport.pas:1660-1672` 无 sort 直接截断；`picker.pas:570-580` Groups 全 0 单组 | 路径腿先行，文件腿复用会话 picker 时取了最小子集 | 目录优先文件随后排序 + 按顶层目录分组 + 隐藏文件开关（默认藏）纯函数单源 | FM-C |
+| FM4 | 异步不对称 + 无世代栅栏：`complete.pas:58-68` `DirPending/DirSent` 只有路径腿语义；文件 glob 未接两态机；后台回包无 generation | T5 非阻塞语义只锁了正确性，未锁乱序回写 | 文件 glob 走同一两态机 + 回包带 generation，旧包丢弃；TUI 侧保持同步纯面 | FM-D |
+| FM5 | 无文件面 CONTRACT 专章：`CONTRACT.md` 无 `TFileTreeState/FilePicker` 窗口 API；§4.2 与 §17/§25 的 `@` 状态表述冻结但易误读 | 增量节只增不改旧节，旧文字保留 | 新增 CONTRACT 文件面一节：状态机/数据源/键路/降级/配额单源，不改旧节语义 | FM-E |
+| FM6 | 大目录未虚拟化：右栏 32 行天然视口，但 2000+ 拍平全算；`test_complete:404-450` 只断言 2000 正确性不断言耗时 | 复用了会话 picker 窗跟随，未复用 `ScrollbackClipRange` 求交与指纹跳过 | 建树全量、拍平只算可视 + `ClipRange` 复用 + 根指纹命中零重排；10k bench 入门 | FM-F |
+| FM7 | 文本预览无封顶：图片/mermaid 有封顶（CONTRACT §19/§23），文件文本预览无行数/字节帽与二进制占位 | 预览装配点只锁了行函数，未锁配额 | 文本预览前 N 行 + 超限截断 + 二进制回占位纯面，配额走 version 常量 | FM-G |
+| FM8 | 变更页聚合缺失：`RIGHT-TABS.md §3.2` 行语言已定，`IWorkspaceRead.DiffQuery` 未接右栏；`✓ reviewed` 未接线 | 变更数据源在 review 模态内，未下沉为右栏纯面 | 工作区/暂存/未暂存分组计数 + 文件行 `M/A/D + 加减计数` 纯面，失败收敛不抛 | FM-H |
+| FM9 | 文件窗键鼠缺失：左树有 `←→` 折叠 + `Enter` 恢复（SESSION-TREE），文件页无折叠键、无 Enter 打开、无命中面、无 keybinds 登记 | 文件页未立交互面，键位停在会话树 | `←→` 折叠/`↑↓/Home/End` 移动/`Enter` 只读预览/`/` 或显式键激活过滤；进 `keybinds` 表 + 帮助行；`Ctrl+F` 仍归左树，文件窗不抢 | FM-I |
+| FM10 | 错误/空态缺失：无权限/坏 link/超帽无行占位；`ls` 失败无整页占位 | fail-soft 只做到空回，未做到占位行 | 单行失败行尾 `?` + 整页失败占位 + 空目录占位，整树不炸 | FM-J |
+| FM11 | 主题/a11y 未钉牢：git 色（M/A/D/●）未进 57 项矩阵显式行；焦点行只靠颜色 | 主题矩阵先行，文件 git 色后加 | git 色走既有 token + 矩阵增行钉住；焦点行状态文本化后缀；折叠即时切换零动效 | FM-K |
+| FM12 | 测试/bench/PTY 缺口：文件门测仅 `test_complete` 3 项；`tests/tui/pty/*.yaml` 无文件页场景具名；`bench_tui` 无 10k 文件项 | T5 只收了过滤正确性，场景库目标 ≥45 未分文件份额 | 新增门测 8 项 + bench 2 项 + PTY 3 场景 + 快照行，全部点名 | FM-L |
+| FM13 | 文档分歧：`VIEWS.md §2.2` 仍列已删除的 `file_write/file_edit/file_read`（`CONTRACT §10` 称零检出）；`DESIGN.md §4` 仍有 `📁`（`RIGHT-TABS §3.1` 称已同步无图标版）；S4 同号异义（scrollback 虚拟视图 vs 文件浏览器+编辑器）；三树与 `file_tree` 检索易混 | 收口后文档滞后 + 同号复用 + 命名接近 | VIEWS/DESIGN/RIGHT-TABS 三处同步 + S4 号义冻结注释 + `file_tree` 检索注释，不改旧语义 | FM-M |
+| FM14 | 重复/分散：三套过滤同语义不同码（`TreeFilter` vs `TuiPickerFilteredIndices` vs `TuiFilePickerFilteredIndices` vs 补全两腿）；路径 helpers 散（`CellResolveListDirBase`/`TuiResolveListDirBase`/`PathJoinRoot`/`FsPathDir`）；`tools.search GlobWalkDir` 与 `core.fs.glob FsGlob` 同语义双实现嫌疑 `[未验证]` | 按需复用，未立共享单源与 guard | 判据单源化或书面保留 + guard 锁定；glob 双实现审计后二选一，不留双跳 | FM-N |
+| FM15 | 行区间引用缺失：`@file` 只有整文件，opencode/grok 的 `@file#段/@file:N-M` + 行查看器未接 | T5 只做整文件一期，行区间排后 | `@file` 支持 `#起止` 行区间纯面 + 越界钳制 + 预览行区间高亮（只读，不进写路径） | FM-O |
+| FM16 | `@` 与树不同源：`ckFile` 经 bridge glob 注入，右栏文件页经 `ListDir`，两源过滤判据同形但未声明同源 | 两刀分别落地，未声明共享 | 同一过滤/排序纯面两处消费；在 CONTRACT 文件面一节声明同源 | FM-C/FM-E |
+
+借鉴/拒绝（理由，引用不搬运）：借 codex 双 query + 世代 fence + 窄行降级（`file_search.rs`/`file_search_popup.rs`）；
+借 opencode diff 作用域树单链压缩 + `expandedNodes` + 目录优先排序（`diff-viewer-file-tree-utils.ts`）+
+槽位化侧栏思想（`sidebar.tsx/files.tsx`，实现走 core composition）+ `@file#行范围`；
+借 grok 后台模糊搜 + `min_generation` + 懒建 daemon + `MAX_VISIBLE_ROWS=6`
+（`xai-fuzzy-file-search/lib.rs`、`views/file_search/state.rs/dropdown.rs`）+ 三档降级文字；
+借 yazi 异步优先 + 封顶预览思想；借 VSCode 树键盘契约 + git 角标语言。
+拒常驻 VSCode 式全量 explorer（左 32 列已判给会话树，三仓无一家真做）；
+拒 SolidJS 插件槽运行时（只借槽位契约，实现走 core）；
+拒 daemon/RPC 分离的本地搜索链路（本地 TUI 用 core 线程内模块）；
+拒直引异语言模糊库为编译依赖（缺能力反哺 core facade）。
+
+超越机会：会话树 + 变更树 + `@` 引用 + 行区间统一体（同一纯函数树模型驱动会话→变更文件→行区间）；
+57 项 WCAG 矩阵钉住文件 git 色；行级脏 diff + 虚拟化硬 bench 复用；快捷键全量重绑 + leader + 帮助；
+`@` 与树同源共享过滤判据；变更页→`/review` overlay→`y/s/n/Esc`→reverse patch 恢复闭环。
+
+优先级：P0 = FM-E/FM-D/FM-B（契约 + 异步正确性 + core 复用，无此三项后续全是沙上建塔）；
+P1 = FM-A/FM-H/FM-G/FM-J/FM-I（文件/变更页可用 + 预览封顶 + 错误态 + 键鼠）；
+P2 = FM-C/FM-O/FM-K（排序分组隐藏 + 行区间 + 主题无障碍）；
+P3 = FM-F/FM-L/FM-M/FM-N（虚拟化 bench + 门测场景 + 文档同步 + 去重 guard）。
+
+## FM-3 整改任务明细（问题→整改任务→验收标准）
+
+| 任务 | 问题 | 整改方案（修改对象精确到单元/函数级） | 验收标准 |
+|------|------|----------------------------------------|----------|
+| FM-A 右栏 tab 化 | FM1 | `session.view.panel` 新增 tab 纯面（`SideTab=(tabFiles,tabChanges,tabTodos,tabContext)` + `SideTabTitle/SideTabCount`）；`session.frame.Side` 按 tab 分发，Context 页原样调用既有四 `Side*Render`；`/panels` 开关与窄屏隐藏语义不变；默认 `tabFiles` | 右 31 列 tab 头渲染与定稿一致；切页不改消息流；窄屏整体隐藏；`test_session side-tab-titles` 绿 |
+| FM-B core 文件树复用 | FM2 | 文件树行渲染经 `nextpas.core.tui.widget.file_tree.IFileTree.RenderStateful`；code888 新增薄适配（模型→`TFileTreeState` 装配，不自研滚动几何）；`check-modules` 白名单增 `widget.file_tree`；registry/bridge `tui` 行登记 | `src` 内自研树滚动几何零新增；`test_layout filetree-state-assemble` 绿；`check-modules` 绿 |
+| FM-C 排序分组隐藏同源 | FM3/FM16 | `session.picker` 新增 `TuiFileSortDirsFirst/TuiFileGroupTop/TuiFileHiddenVisible` 纯函数；`ckFile` 与文件页同调此三函数；隐藏默认藏，显式开才重走 | 10k 混合列表目录恒前；隐藏开/关行数可断言；`test_complete file-sort-group-hidden` 绿 |
+| FM-D 异步两态机 + 世代栅栏 | FM4 | 文件 glob 接入 `DirPending/DirSent` 同族两态机（`completion` `ckFile` 分支）；回包带 `AGeneration`，`GlobalSearchMinGeneration`-同形栅栏丢弃旧包；TUI 侧保持同步内存 filter + 50ms 防抖不变 | 乱序回包旧包丢弃可单测；`test_complete file-generation-fence` + `file-nonblock-ready` 绿 |
+| FM-E 文件面 CONTRACT 一节 | FM5 | `docs/tui/CONTRACT.md` 新增文件面一节（状态机/数据源/键路/降级/配额单源表）；声明 `@` 与树同源；旧节文字不动 | `docs-check` 绿；本附章 FM-5 矩阵逐行有点名谓词 |
+| FM-F 虚拟化拍平 | FM6 | 建树全量、拍平只算可视：`TuiFileFlattenVisible(Tree,Expanded,Top,VisRows)` + 复用 `ScrollbackClipRange` 求交 + 根指纹（根 mtime + 展开集哈希）命中零重排 | 10k 目录拍平只扫可视窗；`test_layout file-flatten-window` 绿；bench 见 FM-L |
+| FM-G 文本预览封顶 | FM7 | `TuiFilePreviewRows(Lines,MaxRows,MaxBytes)` 纯面：前 N 行 + 超限截断行 + 二进制回占位；配额走 `version` 常量（`CODE888_TUI_FILE_PREVIEW_*`）；调用方经 bridge 只读注入后调既有 `SessionViewPickerPreviewRows` | 超限/二进制/空三态可断言；`test_complete file-preview-caps` 绿 |
+| FM-H 变更聚合 | FM8 | 新增 `TuiChangeGroups(Work/Staged/Recent)` 纯面：工作区/暂存分组计数 + 文件行 `M/A/D + 加减计数`；数据源经桥内 `IWorkspaceRead.DiffQuery` 只读 fail-soft；`✓ reviewed` 复用既有评审态，不新开状态 | 分组计数可断言；失败收敛不抛；`test_session change-groups-counts` 绿 |
+| FM-I 文件窗键鼠 | FM9 | 文件窗导航键为固定上下文键（`←→` 折叠/`↑↓/Home/End` 移动/`Enter` 只读预览/`/` 显式激活过滤，与左树同例，不进全局 `keybinds` 重绑表）；命中面纯几何复用树带模式；帮助行走 `FilePaneHelpRows` 7 行（随设置浮层展示）；可重绑四动作仍见 `KeybindHelpRows`；`Ctrl+F` 仍归左树 | 导航键固定上下文；帮助行有点名；`test_input file-pane-keys` 绿；真 TTY 抽查不抢左树键 |
+| FM-J 错误空态占位 | FM10 | 行失败行尾 `?` + 整页失败占位 + 空目录占位纯面；`ls` 失败整页占位，`/review` 跳转仍可用 | 三态可断言；`test_session file-empty-error-placeholder` 绿 |
+| FM-K 主题无障碍 | FM11 | git 色走既有 token；57 项矩阵增文件 git 色互区分行；焦点行状态文本化后缀（`▶ 当前 · M 修改`）；折叠即时切换零动效（ReducedMotion 默认关一致） | `test_tui_theme file-git-colors` 绿；焦点行纯文本可读 |
+| FM-L 门测 bench PTY 快照 | FM12 | 门测 +8（FM-A/C/D/F/G/H/I/J 各至少 1，K 另 1，共 ≥9 名单见 FM-5）；`bench_tui` 增 `FILE_FLATTEN_10K/FILE_FILTER_10K`；PTY 增 3 场景（文件页/变更页/窄屏隐藏）；`check-tui-snapshots` 增右栏行 | `make test-tui` 全绿；`bench-check` 全断言通过；`check-tui-pty` 全绿；快照逐字节比对绿 |
+| FM-M 文档同步 | FM13 | `VIEWS.md §2.2` 删已删除三渲染器行（L62-71 收敛注 + §2.3 兼容注 + §6 S14 行）；`DESIGN.md §4` 去 `📁` 与 RIGHT-TABS 对齐（L30 `▼ workspace/` 无图标版；S4 同号异义冻结注 L185-188 已在）；S4 同号异义加冻结注释；三树 vs `file_tree` 加检索注释；`tui-allowlist` 重登记文件单元（§5 `code888.tui.filepane` 行） | `docs-check` 绿；三处行号回写本附章 |
+| FM-N 去重 guard | FM14 | 审计 `tools.search GlobWalkDir` vs `core.fs.glob FsGlob` 二选一（thin 委托或书面保留 + guard）；三套过滤判据单源化或书面保留 + `check-duplication` 覆盖；路径 helpers 单跳委托或书面保留 | `check-duplication` + `check-modules` 绿；零双跳或有书面保留号 |
+| FM-O 行区间引用 | FM15 | `@file#起止` 纯面（`TuiFileRangeParse/Clamp/PreviewHi`）：越界钳制 + 预览区间高亮；只读，不进写路径 | 越界/空/逆序可断言；`test_complete file-range-clamp` 绿 |
+
+涉及范围：`src/code888.tui.session.picker.pas`、`src/code888.tui.complete.pas`、
+`src/code888.tui.session.completion.pas`、`src/code888.tui.session.frame.pas`、
+`src/code888.tui.session.view.panel.pas`、新建薄适配 `src/code888.tui.filepane.pas`（纯模型 + 装配，零通用树库）、
+`src/code888.tui.session.input.pas`、`src/code888.tui.keybinds.pas`、
+`src/code888.version.pas`（配额常量）、`tests/tui/test_complete.lpr/test_session.lpr/test_input.lpr/test_layout.lpr/test_tui_theme.lpr`、
+`benchmarks/tui/bench_tui.lpr`、`tests/tui/pty/*.yaml`、`docs/tui/CONTRACT.md/VIEWS.md/DESIGN.md/RIGHT-TABS.md`、
+`docs/plans/tui-allowlist.md`、`scripts/check-modules.sh/check-duplication.sh`。
+API/架构调整：新增文件面 CONTRACT 一节；新增 `code888.tui.filepane` 薄适配单元；
+文件窗导航键为固定上下文键（不进 `keybinds` 重绑表，与左树同例；帮助行 `FilePaneHelpRows`）；
+`keybinds` 可重绑四动作不变；`version` 增预览配额常量；
+registry/bridge `tui` 行登记 `widget.file_tree`；其余全部 additive，枚举序稳定。
+
+前置依赖：FM-E（契约一节）与 FM-B（core 复用审计）先行；FM-D（栅栏）先于 FM-A（渲染接线）；
+FM-C（排序分组）先于 FM-A/FM-F；FM-A/FM-H（两页）可并行；FM-G（预览）依赖 FM-C 数据形；
+FM-I（键鼠）依赖 FM-A 渲染落点；FM-K（主题）可与 FM-A 并行；FM-F（虚拟化）在 FM-A 之后；
+FM-L（门测 bench）随各刀落，不单跑；FM-M/FM-N（文档去重）收尾。
+core 反哺队列：模糊 matcher 与 ignore-aware walk 缺失才进队（T0 式审计先行，一次一 worktree 串行排队）；
+LSP 符号面沿用 T5 结论进反哺队列，本附章不第二套实现。
+
+性能要求：`FILE_FLATTEN_10K` 拍平 + `FILE_FILTER_10K` 过滤进 `bench_tui` 三层阈值；
+帧成本 ∝ 脏行（文件树行高固定，行即脏单位）；视口化滚动不扫全树；
+根指纹命中零重排；补全节流沿用 50ms 防抖，不另起值。
+兼容性/迁移影响：`ckFile/csFile` 枚举序稳定；`kFilePickerVisRows=6` 不变；
+`Groups` 全 0 单组→多组为 additive（旧调用仍合法）；既有四元信息面板原样迁入 Context 页；
+`/panels` 开关、窄屏隐藏、左树键路（`Ctrl+F`）零行为变化；写路径仍只经 runtime 窄口。
+
+## FM-4 实施顺序（依赖、风险、收益排序）
+
+- Wave 0（契约与审计，可并行，度 2）：FM-E（CONTRACT 一节）+ FM-B 审计（core widget 装配点确认）+ FM-N 审计（glob 双实现二选一）。
+- Wave 1（纯面，可并行，度 3）：FM-C（排序分组隐藏）+ FM-D（两态机栅栏纯面）+ FM-G（预览封顶纯面）+ FM-H（变更聚合纯面）。
+- Wave 2（渲染，串行）：FM-A（右栏 tab 化 + 文件页接线）→ FM-H 接线（变更页）→ FM-B 接线（core 渲染）。
+- Wave 3（交互，可并行，度 2）：FM-I（键鼠 + keybinds + 帮助）+ FM-J（错误空态）+ FM-O（行区间纯面及接线）。
+- Wave 4（性能与主题，可并行，度 2）：FM-F（虚拟化拍平 + 指纹）+ FM-K（主题矩阵行 + 文本化）。
+- Wave 5（收尾，串行）：FM-L（门测 bench PTY 快照全绿）→ FM-M（文档同步）→ FM-N guard 落定 → 最终验收。
+- 每波验收先落盘（本附章 FM-6 矩阵打勾）再进下一波；上一波红灯停。
+
+## FM-5 覆盖矩阵（问题→任务→验收标准）
+
+| 问题 | 任务 | 验收谓词（门测/脚本名） |
+|------|------|--------------------------|
+| FM1 右栏 spec-only | FM-A | `test_session side-tab-titles` + PTY 文件页场景绿 |
+| FM2 core 零复用 | FM-B | `test_layout filetree-state-assemble` + `check-modules` 绿 |
+| FM3 排序分组缺失 | FM-C | `test_complete file-sort-group-hidden` 绿 |
+| FM4 异步栅栏缺失 | FM-D | `test_complete file-generation-fence` 绿 |
+| FM5 无 CONTRACT 专章 | FM-E | `docs-check` 绿 + 本节有点名 |
+| FM6 未虚拟化 | FM-F | `test_layout file-flatten-window` + `FILE_FLATTEN_10K` bench 绿 |
+| FM7 预览无封顶 | FM-G | `test_complete file-preview-caps` 绿 |
+| FM8 变更聚合缺失 | FM-H | `test_session change-groups-counts` 绿 |
+| FM9 键鼠缺失 | FM-I | `test_input file-pane-keys` 绿 |
+| FM10 错误空态缺失 | FM-J | `test_session file-empty-error-placeholder` 绿 |
+| FM11 主题 a11y 未钉 | FM-K | `test_tui_theme file-git-colors` 绿 |
+| FM12 门测 bench PTY 缺口 | FM-L | `make test-tui` + `bench-check` + `check-tui-pty` + 快照绿 |
+| FM13 文档分歧 | FM-M | `docs-check` 绿 + 三处行号回写 |
+| FM14 重复分散 | FM-N | `check-duplication` + `check-modules` 绿 |
+| FM15 行区间缺失 | FM-O | `test_complete file-range-clamp` 绿 |
+| FM16 不同源 | FM-C/FM-E | 同源声明在 CONTRACT 文件面一节 + 两处同调断言 |
+
+## FM-6 最终验收流程（可执行口令）
+
+1. `sh scripts/check-modules.sh && sh scripts/check-duplication.sh && make docs-check` 全绿。
+2. `make test-tui` 全绿（含本附章新增 ≥9 门测名单：`side-tab-titles/filetree-state-assemble/file-sort-group-hidden/file-generation-fence/file-flatten-window/file-preview-caps/change-groups-counts/file-pane-keys/file-empty-error-placeholder/file-git-colors/file-range-clamp`，名单落盘 `docs/tui/test-gap-matrix.md` F1 行扩展）。
+3. `make bench-check` 全断言通过（含新增 `FILE_FLATTEN_10K/FILE_FILTER_10K` 三层阈值）。
+4. `make smoke-tui && sh scripts/check-tui-pty.sh && sh scripts/check-tui-snapshots.sh` 全绿（含新增 3 PTY 场景与右栏快照行）。
+5. FM-5 矩阵逐行点名：每行有门测/脚本证据；失败行停，不进下一行。
+6. `git status --porcelain` 与 `git worktree list` 可说明：改动清单明确，已提交或待提交状态清晰；一次性草稿在 `/tmp`，仓内无残留。
+7. ROADMAP §1.3/§8 与 `docs/tui/README.md` 状态行同步（文件面增量一行，不复写既有 DONE 口径）。
+
+## FM-7 三轮自审记录（落盘前已执行，受影响部分已修复）
+
+- 完整性审查：FM-2 的 16 项（FM1–FM16）逐行对 FM-3/FM-5；初稿遗漏 LSP 符号去向与窄行降级渲染，
+  已补入（LSP 沿 T5 进反哺队列不实现；窄行降级进 FM-A 渲染验收：文件名保留 + 父目录椭圆截断）；
+  FM-16 同源声明初稿散落，已收敛进 FM-C/FM-E 双点名。
+- 一致性审查：初稿 FM-A 与既有四元面板冲突（替换还是共存），已改为四页 tab 化 + Context 页原样承载，
+  默认 Files，零行为变化；初稿文件窗过滤键与 `Ctrl+F`（左树）冲突，已改为文件窗不抢 `Ctrl+F`，
+  用显式激活 + `/` 域内键；初稿预览读与 D21 只读桥冲突检查通过（预览经桥只读 + 配额，写仍走窄口）；
+  初稿 core 渲染与自研几何冲突，已改为经 `IFileTree` 无第二套几何；过度设计项
+  （双窗格/批量/插件宿主/watcher/图标/拖拽）已压为 NO-GO 不实现。
+- 可执行性审查：每任务修改对象精确到单元/函数级；验证命令均为现存 Makefile/scripts 目标；
+  完成标准均为可断言谓词（wall-clock 不断言，bench 走三层阈值 + `bench-repeat.sh` 取优防 flaky）；
+  PTY 新增 3 场景可执行（文件页/变更页/窄屏隐藏），不一次冲 45。
+- 并发优化：Wave 0 三审计并行 + Wave 1 四纯面并行（度 3–4，读多写少）+ Wave 2 渲染串行 +
+  Wave 3 交互并行（度 2）+ Wave 4 性能主题并行（度 2）+ Wave 5 收尾串行；写任务窄并发，
+  同文件串行，不同文件并行；core 反哺（若触发）单独 worktree 串行排队。
+
+## FM-8 迟到测试报告并入（2026-10-01补记）
+
+- 第五路子代理（测试与验证勘探）在 Plan 落盘后回齐，结论与 FM-12 一致，不推翻 FM-2/FM-5；
+  本节只做精度补齐，不新增问题 ID。
+- 精确基线：`tests/tui/*.lpr` 29 个 + 3 helper；`test_complete` 14 项、`test_session` 171 项、
+  `test_input`/`test_terminal` 各 12 项（`Suite.Test` 注册）、`test_runner` 12 项；
+  `tests/tui/pty/` 24 yaml（21 tmux 实跑 + 3 `pty-smoke` 索引）+ 21 快照 txt，文件补全面板零快照；
+  真机证据仅 `smoke_tui.py` round3（路径补全 + OSC8 字节断言）与 round8.5（不存在目录 fail-soft）；
+  `bench_tui` 19 项中文件直相关仅 `Complete.path-filter-2k`，硬门 `COMPLETE_2000_MAX_MS=30`；
+  门测规范 `docs/tui/tests/focused-gate.md` 58 用例。
+- FM-L 验收细化（不动 FM-5 矩阵，只加点名精度）：快照补补全面板/文件 picker/零命中空态/64 截断态/
+  长路径态；并发补乱序到达/过期丢弃/取消/超时与防抖 burst；真目录补隐藏/深嵌套/截断帽/
+  `EACCES/ENOENT/ENOTDIR` 分类与权限 fail-closed；三项最弱缺口（无真实 IO 测试、面板零快照、
+  非阻塞语义无测试）由 FM-D/FM-J/FM-L 分别闭环，落盘名单同步 `docs/tui/test-gap-matrix.md`。
+

@@ -35,7 +35,7 @@
 
 ---
 
-## 2. Pin 测试（`make test-version` 12 条目）
+## 2. Pin 测试（`make test-version` 17 条目）
 
 | 条目 | 钉住内容 | 对应 CONTRACT |
 |------|----------|---------------|
@@ -50,7 +50,12 @@
 | scroll tick | 滚轮/提示/todo/节拍/picker/折叠版 | §2 |
 | token divisors | D1..D4 + 1000x 步进 | §3.4 |
 | provider server | 默认模型/列表/预览/排空 | §2 |
+| permission deprecation due | 缺键迁移截止 0.2.0 | §2 |
+| mcp backoff pins | 退避 60s/租约 600s + 有序 | §2 |
+| mcp icon pins | 图标 8/64KB/512KB + 总量等式 | §2 |
 | theme modal | eps/对比度下限/动作数/框线字形 | §2 |
+| workflow quant pins | K11/K14 常量护栏与 rollout | §2 |
+| file pane caps pins (FM-G/FM-F) | 预览 32 行/行 32KiB/拍平 100K + 全正 | §2 |
 
 ---
 

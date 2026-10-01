@@ -14,6 +14,7 @@ uses
   nextpas.core.fs.base,
   nextpas.core.text.conv,
   code888.session.core,
+  code888.tui.filepane,
   code888.tui.slash,
   code888.version;
 
@@ -54,7 +55,9 @@ type
     Open/Sel = 面板开关与选中；Entries = 当前候选；Dirs/DirBase/
     DirPending/DirSent = 目录基缓存机；Sessions = 最近会话源；
     FileNames = @文件词候选（bridge 经 core.fs.glob 注入，会话根相对路径串；
-    complete 单元不做 IO，只做纯匹配）。 }
+    complete 单元不做 IO，只做纯匹配）；
+    FileGeneration = 文件 glob 世代（FM-D；bridge 回包带 AGeneration，
+    FileGlobGenerationFence 栅栏丢弃旧包；本刀只加字段，不改注入链）。 }
   TSessionCompletionBox = record
     Open: Boolean;
     Sel: Integer;
@@ -65,6 +68,7 @@ type
     DirSent: Boolean;
     Sessions: TSessionEntryArray;
     FileNames: array of string;
+    FileGeneration: Int64;
   end;
 
 { 补全装配初值（关；选中 0；其余空）。 }
@@ -132,7 +136,8 @@ function TuiCompletionRowText(const AEntry: TCompletionEntry): string;
 { 面板框高纯函数（3 + N，上限 kMaxRows；与旧内联逐字节一致）。 }
 function TuiCompletionBoxHeight(AEntryN, AMaxRows: Integer): Integer;
 
-{ 补全写出：替换文本 [AStart, AStart+ALen) 为候选文本；返回新文本与 caret }
+{ 补全写出：替换文本 [AStart, AStart+ALen) 为候选文本；返回新文本与 caret；
+  FM-O：csFile 保留尾区间后缀（`#起止` 归一化回写）。 }
 procedure TuiCompletionApply(const AText: string; AStart, ALen: Integer;
   const AEntry: TCompletionEntry; out ANewText: string; out ANewCaret: Integer);
 
@@ -198,6 +203,9 @@ begin
   ABox.DirSent := False;
   ABox.Sessions := nil;
   ABox.FileNames := nil;
+  { FM-D 文件 glob 世代初值（两态机 + 栅栏语义见记录注释；旧调用零改动，
+    TuiCompletionBoxInit 整体赋初值唯一写点）。 }
+  ABox.FileGeneration := 0;
 end;
 
 procedure SessionCompleteClose(var ABox: TSessionCompletionBox);
@@ -261,7 +269,13 @@ begin
     ckFile:
       begin
         { T5 F1：filter = token 去首 '@'；候选经 ckFile；文件列表由 bridge
-          经 core.fs.glob 注入（会话根相对路径），存 ABox.FileNames。 }
+          经 core.fs.glob 注入（会话根相对路径），存 ABox.FileNames。
+          FM-D 两态机 + 栅栏语义（本刀只加字段 + 注释，不改注入链）：
+          文件 glob 走与 ckPath 同族的两态机（DirPending/DirSent 语义复用，
+          FileNames 就绪前保持 pending）；后台回包带 AGeneration，
+          落账前经 FileGlobGenerationFence(AGen, ABox.FileGeneration)
+          旧包丢弃（AGen < ACurGen），TUI 侧保持同步内存 filter +
+          50ms 防抖不变。 }
         LFilter := System.Copy(AText, LS + 1, LL - 1);
         ABox.Entries := TuiCompletionBuild(ckFile, LFilter,
           Default(TuiCommandMetaArray), Default(TDirEntryArray),
@@ -497,6 +511,9 @@ begin
     { 前缀腿先行：写满即停，保前缀优先 }
     if ACount >= System.Length(AOut) then
       Break;
+    { FM-J：空名损坏行不进候选（走文件窗失败行展示）。 }
+    if ADirs[LI].Name = '' then
+      Continue;
     if TuiPrefixNorm(NFilterLower, ADirs[LI].Name) then
     begin
       TuiPathEmit(ADirs[LI].Name, ADirs[LI].IsDir, AOut, ACount);
@@ -518,6 +535,8 @@ begin
     { 子串腿兜底：前缀腿已占满时整腿跳过 }
     if ACount >= System.Length(AOut) then
       Break;
+    if ADirs[LI].Name = '' then
+      Continue;
     if TuiPrefixNorm(NFilterLower, ADirs[LI].Name) then
       Continue;
     if TuiSubstringNorm(NFilterLower, ADirs[LI].Name) then
@@ -541,7 +560,9 @@ begin
   TuiCompletionPathSubstring(NFilter, ADirs, AOut, ACount);
 end;
 
-{ T5 F1 @文件词两腿：前缀恒前、零命中兜底子串，与路径腿同契约 }
+{ T5 F1 @文件词两腿：前缀恒前、零命中兜底子串，与路径腿同契约；
+  FM-O：filter 尾区间后缀（`#起止`，见 TuiFileRangeTail）剥除后匹配，
+  候选仍写完整相对路径（区间由写出侧保留）。 }
 procedure TuiCompletionBuildFile(const AFilter: string;
   const AFiles: array of string; var AOut: TCompletionEntryArray;
   var ACount: Integer);
@@ -550,12 +571,15 @@ var
   LI: Integer;
   LPrefixHits: Integer;
 begin
-  NFilter := System.LowerCase(AFilter);
+  NFilter := System.LowerCase(TuiFileFilterBase(AFilter));
   LPrefixHits := 0;
   for LI := 0 to System.Length(AFiles) - 1 do
   begin
     if ACount >= System.Length(AOut) then
       Break;
+    { FM-J：空名损坏行不进候选（走文件窗失败行展示，不在此成空行）。 }
+    if AFiles[LI] = '' then
+      Continue;
     if TuiPrefixNorm(NFilter, AFiles[LI]) then
     begin
       AOut[ACount].Source := csFile;
@@ -571,6 +595,8 @@ begin
   begin
     if ACount >= System.Length(AOut) then
       Break;
+    if AFiles[LI] = '' then
+      Continue;
     if TuiPrefixNorm(NFilter, AFiles[LI]) then
       Continue;
     if TuiSubstringNorm(NFilter, AFiles[LI]) then
@@ -711,10 +737,12 @@ procedure TuiCompletionApply(const AText: string; AStart, ALen: Integer;
 var
   LI: Integer;
   LStart: Integer;
+  LToken, LBase, LSpec, LSuffix: string;
+  LF, LT: Integer;
 begin
   LStart := AStart;
-  { 路径/文件补全：保留「最后一个 '/' 之前」的目录基，只换文件段 }
-  if AEntry.Source in [csPath, csFile] then
+  { 路径补全：保留「最后一个 '/' 之前」的目录基，只换文件段（候选裸名）。 }
+  if AEntry.Source = csPath then
     for LI := AStart + ALen - 1 downto AStart do
       if AText[LI] = '/' then
       begin
@@ -722,9 +750,61 @@ begin
         ALen := AStart + ALen - LStart;
         Break;
       end;
-  ANewText := System.Copy(AText, 1, LStart - 1) + AEntry.Text +
+  { 文件补全：候选为会话根相对全路径（FM-C 同源），'@' 为触发符保留：
+    全路径候选替换 '@' 后整段（无双写）；裸名候选保留目录基（旧行为）。
+    先跳 '@' 再按候选形态分支。 }
+  if AEntry.Source = csFile then
+  begin
+    if (ALen > 0) and (AStart >= 1) and
+      (AStart <= System.Length(AText)) and (AText[AStart] = '@') then
+    begin
+      LStart := AStart + 1;
+      ALen := ALen - 1;
+    end;
+    if System.Pos('/', AEntry.Text) > 0 then
+    begin
+      { 全路径：整段替换，目录基不保留（防 '@src/'+'src/x' 双写）。 }
+    end
+    else
+      for LI := LStart + ALen - 1 downto LStart do
+        if AText[LI] = '/' then
+        begin
+          ALen := (LStart + ALen) - (LI + 1);
+          LStart := LI + 1;
+          Break;
+        end;
+  end;
+  { FM-O：`@file#起止` 区间保留——候选只写路径，区间后缀归位；
+    逆序/零值归一化（行数未知，钳界取 Integer 上限；非法形回原文，
+    含 '#' 文件名不受影响）。 }
+  LSuffix := '';
+  if AEntry.Source = csFile then
+  begin
+    LToken := System.Copy(AText, LStart, ALen);
+    if TuiFileRangeTail(LToken, LBase, LSpec) then
+    begin
+      if LSpec = '' then
+        { 尾 '#' 输入进行态：保留 '#' 待续区间。 }
+        LSuffix := '#'
+      else
+      begin
+        TuiFileRangeParse('#' + LSpec, High(Integer), LF, LT);
+        if (LF = 0) and (LT = 0) then
+          LSuffix := '#' + LSpec
+        else
+        begin
+          TuiFileRangeClamp(LF, LT, High(Integer));
+          if LF = LT then
+            LSuffix := '#' + IntToStr(LF)
+          else
+            LSuffix := '#' + IntToStr(LF) + '-' + IntToStr(LT);
+        end;
+      end;
+    end;
+  end;
+  ANewText := System.Copy(AText, 1, LStart - 1) + AEntry.Text + LSuffix +
     System.Copy(AText, LStart + ALen, System.Length(AText));
-  ANewCaret := LStart - 1 + System.Length(AEntry.Text);
+  ANewCaret := LStart - 1 + System.Length(AEntry.Text) + System.Length(LSuffix);
 end;
 
 end.

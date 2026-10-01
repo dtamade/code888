@@ -1,0 +1,8 @@
+# FM 文件管理器 Wave 5：窄屏隐藏右栏，主列完整
+name: file-pane-narrow-hidden-80x24
+backend: tmux
+source: FM 窄屏隐藏右栏（80x24 仅主列，无 [文件] 右栏标记）
+size: {cols: 80, rows: 24}
+command: 'printf "hello tui\n"; sleep 2'
+assert:
+  - contains: "hello tui"

@@ -16,6 +16,7 @@ uses
   code888.tui.app,
   code888.tui.app.status,
   code888.tui.complete,
+  code888.tui.filepane,
   code888.tui.layout,
   code888.tui.modal,
   code888.tui.port,
@@ -30,7 +31,9 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.color,
-  nextpas.core.tui.style;
+  nextpas.core.tui.modifier,
+  nextpas.core.tui.style,
+  nextpas.core.tui.widget.file_tree;
 
 { S46 工作台容器判定纯函数（窄断点或矮高类 → 非工作台；const 布局零拷贝）。 }
 function SessionViewWorkbenchActive(const ALayout: TTuiLayout): Boolean;
@@ -79,6 +82,40 @@ function SessionViewSideToolsRender(ABuf: TBuffer; LX, LRow, ABottom, AWidth: In
 function SessionViewSideSubagentsRender(ABuf: TBuffer; LX, LRow, ABottom, AWidth: Integer;
   const ASubs: array of TSubagentInfo; const ATheme: TTuiTheme;
   ANowSec: Double): Integer;
+
+{ FM-A 右栏页签头纯面（默认 tabFiles；活动 Text BOLD + 非活动 Dim；
+  计数进头：变更 N / 待办 d/t；Context 页沿用既有标题语义）。
+  右栏只读展示，不承载对话语义，不改变消息流（RIGHT-TABS §1）。 }
+function SessionViewSideTabHeader(ATab: TSideTab; AFileN, AChangeN,
+  ATodoDone, ATodoTotal, AWidth: Integer): string;
+
+{ FM-A 右栏 Context 页（既有四面板原样承载：Budget → Context → Tools →
+  Subagents；与旧内联四段逐分支一致；默认 tab 之外的保底面）。 }
+function SessionViewSideContextPage(ABuf: TBuffer; LX, LY, ABottom, AWidth: Integer;
+  ABudgetPct: Integer; const AModel, ASessionId: string;
+  const ATools: array of string; const ASubs: array of TSubagentInfo;
+  const ATheme: TTuiTheme; ANowSec: Double): Integer;
+
+{ FM-A 右栏文件页（只读文件树行经 core IFileTree.RenderStateful：
+  行几何/折叠 glyph（[+]/[-]）/选中底/滚动裁剪归 core，
+  code888 只做模型装配（FilePaneFileTreeState：目录尾 '/' + 当前 ' ●'
+  + 空名 ' ?' 整形）；零条目时空/失败占位行；
+  数据源经桥 ListDir 只读）。 }
+function SessionViewSideFilesPage(ABuf: TBuffer; LX, LY, ABottom, AWidth: Integer;
+  var AState: TFileTreeState; const ATheme: TTuiTheme;
+  AHasError: Boolean = False): Integer;
+
+{ FM-A 右栏变更页（只读变更行：`M/A/D + 加减计数`，语义色字母；
+  空组占位行；失败与空区分（AFailed 走失败占位并清旧行）；
+  数据源经桥内 DiffQuery 只读）。 }
+function SessionViewSideChangesPage(ABuf: TBuffer; LX, LRow, ABottom, AWidth: Integer;
+  const ASummary: TChangeGroupSummary; const ATheme: TTuiTheme;
+  AFailed: Boolean = False): Integer;
+
+{ FM-A 右栏待办页（只读待办行：进行中 `●` + 题 Text BOLD，待办 `○` + 题 Text，
+  已完成 `✓` + 题 Dim；数据源走 Todo 面）。 }
+function SessionViewSideTodosPage(ABuf: TBuffer; LX, LRow, ABottom, AWidth: Integer;
+  const ATodos: TTodoItemArray; const ATheme: TTuiTheme): Integer;
 
 procedure SessionViewCompletionRender(ABuf: TBuffer;
   const ALayout: TTuiLayout; const ABox: TSessionCompletionBox;
@@ -288,6 +325,166 @@ begin
       Break;
     SessionViewSubagentRowRender(ABuf, LX, Result, AWidth, ASubs[LI],
       ATheme, ANowSec);
+    Inc(Result);
+  end;
+end;
+
+function SessionViewSideTabHeader(ATab: TSideTab; AFileN, AChangeN,
+  ATodoDone, ATodoTotal, AWidth: Integer): string;
+begin
+  Result := SideTabHeader(ATab, AFileN, AChangeN, ATodoDone, ATodoTotal, AWidth);
+end;
+
+function SessionViewSideContextPage(ABuf: TBuffer; LX, LY, ABottom, AWidth: Integer;
+  ABudgetPct: Integer; const AModel, ASessionId: string;
+  const ATools: array of string; const ASubs: array of TSubagentInfo;
+  const ATheme: TTuiTheme; ANowSec: Double): Integer;
+var
+  LRow: Integer;
+  LH: Integer;
+begin
+  LH := ABottom - LY;
+  if LH < 0 then
+    LH := 0;
+  SessionViewSideBudgetRender(ABuf, LX, LY, AWidth, LH, ABudgetPct, ATheme);
+  LRow := SessionViewSideBudgetNextRow(LY, LH);
+  LRow := SessionViewSideContextRender(ABuf, LX, LRow, ABottom, AWidth,
+    AModel, ASessionId, ATheme);
+  LRow := SessionViewSideToolsRender(ABuf, LX, LRow, ABottom, AWidth,
+    ATools, ATheme);
+  Result := SessionViewSideSubagentsRender(ABuf, LX, LRow, ABottom, AWidth,
+    ASubs, ATheme, ANowSec);
+end;
+
+function SessionViewSideFilesPage(ABuf: TBuffer; LX, LY, ABottom, AWidth: Integer;
+  var AState: TFileTreeState; const ATheme: TTuiTheme;
+  AHasError: Boolean = False): Integer;
+var
+  LWidget: IFileTree;
+  LAvail, LDone: Integer;
+begin
+  Result := LY;
+  if System.Length(AState.Nodes) = 0 then
+  begin
+    if SessionViewSidePanelFits(Result, ABottom) then
+    begin
+      if AHasError then
+        ABuf.SetString(LX, Result,
+          SessionViewSideLineText('', FileErrorPlaceholder, AWidth),
+          ThemeStyleDim(ATheme))
+      else
+        ABuf.SetString(LX, Result,
+          SessionViewSideLineText('', FileEmptyPlaceholder, AWidth),
+          ThemeStyleDim(ATheme));
+      Inc(Result);
+    end;
+    Exit;
+  end;
+  { 行渲染经 core（未选中 Dim，还原旧手动面观感；选中 Text 反色 + ' ●'
+    文本标记，双通道可读，见 FM-K）。 }
+  LWidget := TFileTree.New.WithStyle(ThemeStyleDim(ATheme)).WithDirStyle(
+    ThemeStyleDim(ATheme)).WithFileStyle(ThemeStyleDim(ATheme)
+    ).WithSelectedStyle(ThemeStyleText(ATheme).WithModifier([mbReversed]));
+  LWidget.RenderStateful(TRect.Make(LX, LY, AWidth, ABottom - LY), ABuf, AState);
+  LAvail := ABottom - LY;
+  if LAvail < 0 then
+    LAvail := 0;
+  LDone := System.Length(AState.Nodes);
+  if LDone > LAvail then
+    LDone := LAvail;
+  Result := LY + LDone;
+end;
+
+function SessionViewSideChangesPage(ABuf: TBuffer; LX, LRow, ABottom, AWidth: Integer;
+  const ASummary: TChangeGroupSummary; const ATheme: TTuiTheme;
+  AFailed: Boolean = False): Integer;
+var
+  LI: Integer;
+  LC: string;
+begin
+  Result := LRow;
+  { FM-H 失败与空区分：查询失败（桥缺失/假阴/抛错）走失败占位并清旧行，
+    不再复用“空目录”文案，避免失败与无变更同形误导。 }
+  if AFailed then
+  begin
+    if SessionViewSidePanelFits(Result, ABottom) then
+    begin
+      ABuf.SetString(LX, Result,
+        SessionViewSideLineText('', FileErrorPlaceholder, AWidth),
+        ThemeStyleErr(ATheme));
+      Inc(Result);
+    end;
+    Exit;
+  end;
+  if System.Length(ASummary.Lines) = 0 then
+  begin
+    if SessionViewSidePanelFits(Result, ABottom) then
+    begin
+      ABuf.SetString(LX, Result,
+        SessionViewSideLineText('', FileEmptyPlaceholder, AWidth),
+        ThemeStyleDim(ATheme));
+      Inc(Result);
+    end;
+    Exit;
+  end;
+  for LI := 0 to System.Length(ASummary.Lines) - 1 do
+  begin
+    if Result >= ABottom then
+      Break;
+    LC := ASummary.Lines[LI];
+    if (LC <> '') and (LC[1] = 'A') then
+      ABuf.SetString(LX, Result,
+        SessionViewSideLineText(LC, '—', AWidth), ThemeStyleOk(ATheme))
+    else if (LC <> '') and (LC[1] = 'D') then
+      ABuf.SetString(LX, Result,
+        SessionViewSideLineText(LC, '—', AWidth), ThemeStyleErr(ATheme))
+    else
+      ABuf.SetString(LX, Result,
+        SessionViewSideLineText(LC, '—', AWidth), ThemeStyleWarn(ATheme));
+    Inc(Result);
+  end;
+end;
+
+function SessionViewSideTodosPage(ABuf: TBuffer; LX, LRow, ABottom, AWidth: Integer;
+  const ATodos: TTodoItemArray; const ATheme: TTuiTheme): Integer;
+var
+  LI: Integer;
+  LText: string;
+begin
+  Result := LRow;
+  if System.Length(ATodos) = 0 then
+  begin
+    if SessionViewSidePanelFits(Result, ABottom) then
+    begin
+      ABuf.SetString(LX, Result,
+        SessionViewSideLineText('', FileEmptyPlaceholder, AWidth),
+        ThemeStyleDim(ATheme));
+      Inc(Result);
+    end;
+    Exit;
+  end;
+  for LI := 0 to System.Length(ATodos) - 1 do
+  begin
+    if Result >= ABottom then
+      Break;
+    if ATodos[LI].Status = 'in_progress' then
+    begin
+      LText := '● ' + ATodos[LI].Content;
+      ABuf.SetString(LX, Result,
+        SessionViewSideLineText(LText, '—', AWidth), ThemeStyleText(ATheme));
+    end
+    else if ATodos[LI].Status = 'completed' then
+    begin
+      LText := '✓ ' + ATodos[LI].Content;
+      ABuf.SetString(LX, Result,
+        SessionViewSideLineText(LText, '—', AWidth), ThemeStyleDim(ATheme));
+    end
+    else
+    begin
+      LText := '○ ' + ATodos[LI].Content;
+      ABuf.SetString(LX, Result,
+        SessionViewSideLineText(LText, '—', AWidth), ThemeStyleSoft(ATheme));
+    end;
     Inc(Result);
   end;
 end;

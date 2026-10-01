@@ -18,6 +18,7 @@ version 是全仓**魔法数字的唯一出处**：产品标识、区间钳制�
 | 工具/注入 | `CODE888_TOOL_*/TODO/PLAN/INJECT_*` | 工具输出 2000 行/50KB、exec 默认 2min 上限 1h、todo 64、plan 8192 字 |
 | 韧性 | `CODE888_LLM_RETRY_CAP_MS`、`CODE888_SSE_*` | 重试 10s 帽、SSE 错误体 1MiB/5s 收敛、idle 120s 看门狗 |
 | 渲染 | `CODE888_MERMAID_*/MOTION_*/LAYOUT_*/SCROLL_*/TICK_*/TOKENS_D*` | mermaid/动效/布局/滚动节拍/token 千分位 |
+| 文件面 | `CODE888_TUI_FILE_PREVIEW_MAX_ROWS/_MAX_BYTES/_FLATTEN_MAX` | 文本预览 32 行/单行 32KiB/拍平 100K（FM-G/FM-F，filepane 配额单源） |
 | 阈值 | `CODE888_PROVIDER_*/HOOKS_*/THEME_*` | 默认模型、hooks 容量/门限、主题对比度与细粒度双轨 |
 | 服务端 | `CODE888_SERVER_*` | 列表 64、预览 80 字、writer 排空 5s |
 | 字形 | `CODE888_TUI_MERMAID_FRAME_*`、`CODE888_TUI_MODAL_ACT_COUNT` | mermaid 框线、模态动作数 |

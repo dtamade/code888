@@ -67,9 +67,14 @@ uses
   code888.tui.foldpersist,
   code888.tui.complete,
   code888.tui.statusproc,
+  { FM 纯面直引（变更聚合/区间/帮助/命中判据；feature 域内单源）。 }
+  code888.tui.filepane,
   { S45c 左栏会话树整块（数据/键鼠/视口/整列渲染）已下沉本单元，
     本类只留一行转发；`code888.tui.sessiontree(.view)` 纯面由它消费。 }
   code888.tui.session.tree,
+  { FM-A 右栏文件窗整块（页签/展开/过滤/光标/指纹/世代六件自持态 +
+    键鼠视口渲染；`code888.tui.filepane` 纯面由它消费）。 }
+  code888.tui.session.filepane,
   { S45d `/resume` 抽屉整块（条目镜像/过滤/删除/重命名/迁移/预览/整列
     渲染）已下沉本单元；`code888.tui.session.picker` 纯面由它消费。 }
   code888.tui.session.pickerctl,
@@ -296,6 +301,20 @@ type
       树内滚动态九件 + 键鼠视口渲染全在本类之外同生共灭）。选中与过滤串
       仍在 reducer（FState.Tree），本类只留一行转发 + public 方法。 }
     FTreeCtl: TTreeCtl;
+    { FM-A 右栏文件窗整块（FFilePaneCtl：页签/展开/过滤/隐藏开关/光标/
+      世代自持态 + 键鼠视口渲染；选中仍在 completion.FileNames 派生，
+      本类只留一行转发 + public 方法）。 }
+    FFilePaneCtl: TFilePaneCtl;
+    { FM：文件窗首帧挂载（FM-A 渲染寄生修复：SetEntries 前挂载（默认 Files），
+      RenderSide dispatch 以挂载为准而非条目有无；旧条无 ListDir 回包
+      （门测/快照路）默认挂载，Render 有条目才经窗，无条目保底旧栈）。 }
+    FFilePaneMounted: Boolean;
+    { FM-H：变更聚合缓存（DiffQuery→TuiChangeSummaryFromHunks；
+      刷新点 = 会话切换泵 + 复核打开；失败收敛失败旗 + 空聚合（与无变更
+      区分占位），成功清旗，fail-soft 不抛）。 }
+    FChangeSummary: TFilePaneChangeSummary;
+    { FM-H：变更查询失败旗（失败与无变更区分占位用；成功/空桥清旗）。 }
+    FChangesFailed: Boolean;
     { SESSION-TREE：最近一帧主列左缘（左树在场 = 32，否则 0）。消息绘制
       起点与鼠标命中都以此为基准——树带内的点击不命中消息文本。 }
     FMainX: Integer;
@@ -497,6 +516,27 @@ type
     function MsgModalCb(const AMsg: TTuiMsg;
       out AEffects: array of TTuiEffect): Integer;
     procedure MsgSlashTabCb(const AMsg: TTuiMsg);
+    { FM-A：页签切换 dispatch 回调（view DispatchMsg 注入；动作
+      taFilePaneNext/Prev → 文件窗控制器循环切页，零 effect）。 }
+    function MsgFilePaneCb(const AMsg: TTuiMsg): Integer;
+    { FM-A：页签读数（测试用；返回 TSideTab 序数，0=tabFiles 默认）。 }
+    function FilePaneTab: Integer;
+    { FM-I/J：文件窗测试读数（选中/聚焦/条目数/过滤串/右栏 rect；
+      经控制器直读，会话零决策）。 }
+    function FilePaneSel: Integer;
+    function FilePaneFocused: Boolean;
+    function FilePaneEntryCount: Integer;
+    function FilePaneFilterText: string;
+    function FilePaneSideRect: TRect;
+    { FM-C：隐藏开关测试入口（默认藏，显式开才重走）。 }
+    procedure FilePaneSetShowHidden(AValue: Boolean);
+    function FilePaneShowHidden: Boolean;
+    { FM-F：装配构建计数读数（指纹命中复用不计数，测试用）。 }
+    function FilePaneStateBuildCount: Integer;
+    { FM-D/J：变更聚合刷新（DiffQuery 经 FWorkspaceRead 只读；
+      刷新点 = 会话切换泵 + 复核打开；失败收敛失败旗 + 空聚合（与无变更
+      区分占位），成功清旗，不抛）。 }
+    procedure RefreshChanges;
     { AB8 模态 dispatch 回调（view ModalActionDispatch 装配注入；零新语义）。 }
     function DispatchCb(const AMsg: TTuiMsg;
       out AEffects: array of TTuiEffect): Integer;
@@ -596,6 +636,8 @@ type
     function TreeMouseAt(AX, AY: Integer): Boolean;
     { 四类浮层开合（补全/抽屉/模态/确认）——树带命中的语境，随判据下传 }
     function TreeOverlays: TTreeOverlayState;
+    { FM-I：文件窗浮层语境（与树带同源四判据，见实现）。 }
+    function FilePaneOverlays: TFilePaneOverlayState;
     { 最近一帧左树带 rect（鼠标带判据/测试诊断共用同一份）}
     function TreeBandRect: TRect;
     { 左树鼠标事件处理（带内消费：返回需重渲）}
@@ -731,8 +773,10 @@ type
     function PreparePickerSubmit(AMove: Boolean; out ATarget: Integer;
       out ACur, ANew: string): Boolean;
     function PickerEditTextCommon: string;
-    { S33 自动补全数据注入（loop 经桥；只读镜像） }
-    procedure SetCompletionDirs(const ABase: string; const ADirs: TSessionCompleteDirArray);
+    { S33 自动补全数据注入（loop 经桥；只读镜像）；
+      FM-D/J：AFailed=True = 桥 ListDir 失败（整页失败占位，不留旧行）。 }
+    procedure SetCompletionDirs(const ABase: string;
+      const ADirs: TSessionCompleteDirArray; AFailed: Boolean = False);
     procedure SetCompletionSessions(const ASessions: TSessionMetaArray);
     function CompletionOpen: Boolean;
     { 当前补全候选（只读；测试/桥层检查面板内容） }
@@ -928,6 +972,9 @@ begin
     不转移所有权）；树内滚动条初值与命中面初值（显式落 -1，不靠零填充）
     在它自己的构造里。 }
   FTreeCtl := TTreeCtl.Create(@FState, FTheme, FScrollCtrl);
+  { FM-A 右栏文件窗控制器：注入主题（三者均不转移所有权）；
+    数据由 SetFilePaneEntries 注入，改过滤串只从源重算。 }
+  FFilePaneCtl := TFilePaneCtl.Create(FTheme);
   { S45e 指针控制器：注入 reducer 状态指针 / 只读投影源 / 渲染器 / 视口 /
     滚动控制器 / 左树派发口 / nav 环与主列左缘两个借用指针，以及五条跨
     关注点窄口（视口首行查询 / 根头点击 / 复制发射 / tick 跃迁 / 滚动
@@ -1020,6 +1067,7 @@ begin
   FPointerCtl.Free;
   FPickerCtl.Free;
   FTreeCtl.Free;
+  FFilePaneCtl.Free;
   FScrollCtrl.Free;
   FRenderer.Free;
   FModel.Free;
@@ -1176,6 +1224,11 @@ var
 begin
   { t13w：任何鼠标交互解 arm（与他键清同形；过期不清自有判据兜）。 }
   SessionEscArmDisarm(FEscArm);
+  { FM-I：右栏带优先（栏内整体归文件窗；栏外单击失焦，其余穿透）。 }
+  if (FFilePaneCtl <> nil) and FFilePaneCtl.MouseAt(FilePaneOverlays, AX, AY) then
+    Exit(FFilePaneCtl.ApplyMouse(AKind, AButton, AX, AY));
+  if (AKind = mkDown) and (FFilePaneCtl <> nil) then
+    FFilePaneCtl.Blur;
   Result := FPointerCtl.ApplyEffect(AKind, AButton, AX, AY, ANowMs,
     TreeOverlays, Fx);
 end;
@@ -1189,6 +1242,11 @@ function TuiSession.ApplyMouseEffect(AKind: TMouseEventKind;
 begin
   { t13w：同上，effect 版入口同样解 arm。 }
   SessionEscArmDisarm(FEscArm);
+  { FM-I：右栏带优先（同 ApplyMouse；effect 版经同一控制器只读零 effect）。 }
+  if (FFilePaneCtl <> nil) and FFilePaneCtl.MouseAt(FilePaneOverlays, AX, AY) then
+    Exit(FFilePaneCtl.ApplyMouse(AKind, AButton, AX, AY));
+  if (AKind = mkDown) and (FFilePaneCtl <> nil) then
+    FFilePaneCtl.Blur;
   Result := FPointerCtl.ApplyEffect(AKind, AButton, AX, AY, ANowMs,
     TreeOverlays, AEffects);
 end;
@@ -1586,6 +1644,8 @@ end;
 procedure TuiSession.OpenReviewDiff;
 begin
   FReviewCtl.OpenDiff;
+  { FM-H：复核打开附带刷新变更页（同一次差异查询语义，调用方各取所需）。 }
+  RefreshChanges;
 end;
 
 procedure TuiSession.CloseReview;
@@ -1724,6 +1784,18 @@ end;
 function TuiSession.TreeMouseAt(AX, AY: Integer): Boolean;
 begin
   Result := FTreeCtl.MouseAt(TreeOverlays, AX, AY);
+end;
+
+{ FM-I：文件窗浮层语境（与树带同源四判据，类型随 filepane 控制器走）。 }
+function TuiSession.FilePaneOverlays: TFilePaneOverlayState;
+var
+  LTree: TTreeOverlayState;
+begin
+  LTree := TreeOverlays;
+  Result.CompletionOpen := LTree.CompletionOpen;
+  Result.RecentOpen := LTree.RecentOpen;
+  Result.ModalOpen := LTree.ModalOpen;
+  Result.ConfirmOpen := LTree.ConfirmOpen;
 end;
 
 { 左树鼠标事件处理（带内消费：返回需重渲） }
@@ -1885,9 +1957,34 @@ end;
 
 { S33：目录条目注入（桥 ListDir 回调）→ 重建候选 }
 procedure TuiSession.SetCompletionDirs(const ABase: string;
-  const ADirs: TSessionCompleteDirArray);
+  const ADirs: TSessionCompleteDirArray; AFailed: Boolean = False);
+var
+  LI: Integer;
+  LNames: array of string;
+  LDirs: array of Boolean;
 begin
   FCompletionCtl.SetDirs(ABase, ADirs);
+  { FM-A/FM-D 文件窗同源注入：同一桥 ListDir 回包驱动文件窗条目
+    （世代 = completion FileGeneration + 1 单调推进；判据单源栅栏；
+    失败置整页失败旗，成功清旗——见 TFilePaneCtl.SetListError）。 }
+  if FFilePaneCtl = nil then
+    Exit;
+  if AFailed then
+  begin
+    FFilePaneMounted := True;
+    FFilePaneCtl.SetListError(True);
+    Exit;
+  end;
+  System.SetLength(LNames, System.Length(ADirs));
+  System.SetLength(LDirs, System.Length(ADirs));
+  for LI := 0 to System.Length(ADirs) - 1 do
+  begin
+    LNames[LI] := ADirs[LI].Name;
+    LDirs[LI] := ADirs[LI].IsDir;
+  end;
+  FFilePaneCtl.SetEntries(LNames, LDirs,
+    FCompletionCtl.Generation + 1);
+  FFilePaneMounted := True;
 end;
 
 { S33：最近会话注入（桥 ListRecent 同源）→ 参与会话候选。
@@ -2186,8 +2283,18 @@ end;
 
 function TuiSession.ApplyEvent(const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect): Integer;
+var
+  LHandled: Boolean;
 begin
-  FKeyRouteCtl.KeyOp(FSessionHome, AEv, AEffects);
+  { FM-I：文件窗优先（聚焦时导航/过滤/切页/Esc；失焦穿透零回归；
+    Ctrl 修饰穿透左树——判据单源见 filepane 纯面）。 }
+  if FFilePaneCtl <> nil then
+  begin
+    Result := FFilePaneCtl.KeyOp(FilePaneOverlays, AEv, AEffects, LHandled);
+    if LHandled then
+      Exit;
+  end;
+  Result := FKeyRouteCtl.KeyOp(FSessionHome, AEv, AEffects);
 end;
 
 { S19：editor 内容 → reducer 状态镜像（dispatch 只读 Text；slash 判定重建）。
@@ -2275,9 +2382,119 @@ begin
   SyncComposerFromEditor;
 end;
 
+{ FM-A：页签循环切换（Files → Changes → Todos → Context → Files；
+  会话私有交互态，不入 reducer；零 effect）。 }
+function TuiSession.MsgFilePaneCb(const AMsg: TTuiMsg): Integer;
+begin
+  Result := 0;
+  if FFilePaneCtl = nil then
+    Exit;
+  case AMsg.Action of
+    taFilePaneNext: FFilePaneCtl.NextTab;
+    taFilePanePrev: FFilePaneCtl.PrevTab;
+  end;
+end;
+
+function TuiSession.FilePaneTab: Integer;
+begin
+  if FFilePaneCtl = nil then
+    Exit(0);
+  Result := FFilePaneCtl.TabOrd;
+end;
+
+function TuiSession.FilePaneSel: Integer;
+begin
+  if FFilePaneCtl = nil then
+    Exit(0);
+  Result := FFilePaneCtl.Sel;
+end;
+
+function TuiSession.FilePaneFocused: Boolean;
+begin
+  if FFilePaneCtl = nil then
+    Exit(False);
+  Result := FFilePaneCtl.IsFocused;
+end;
+
+function TuiSession.FilePaneEntryCount: Integer;
+begin
+  if FFilePaneCtl = nil then
+    Exit(0);
+  Result := FFilePaneCtl.EntryCount;
+end;
+
+function TuiSession.FilePaneFilterText: string;
+begin
+  if FFilePaneCtl = nil then
+    Exit('');
+  Result := FFilePaneCtl.FilterText;
+end;
+
+function TuiSession.FilePaneSideRect: TRect;
+begin
+  if FFilePaneCtl = nil then
+    Exit(Default(TRect));
+  Result := FFilePaneCtl.SideRect;
+end;
+
+procedure TuiSession.FilePaneSetShowHidden(AValue: Boolean);
+begin
+  if FFilePaneCtl = nil then
+    Exit;
+  FFilePaneCtl.SetShowHidden(AValue);
+end;
+
+function TuiSession.FilePaneShowHidden: Boolean;
+begin
+  if FFilePaneCtl = nil then
+    Exit(False);
+  Result := FFilePaneCtl.ShowHidden;
+end;
+
+function TuiSession.FilePaneStateBuildCount: Integer;
+begin
+  if FFilePaneCtl = nil then
+    Exit(0);
+  Result := FFilePaneCtl.StateBuildCount;
+end;
+
+{ FM-H：变更聚合刷新实现（判据见字段注；聚合纯面见 filepane；
+  抛错fail-soft：复核侧弹 HOOK-THROW 语义，TUI 不抛）。 }
+procedure TuiSession.RefreshChanges;
+var
+  LHunks: TWorkspaceDiffHunkArray;
+  LErr: string;
+begin
+  FChangeSummary := Default(TFilePaneChangeSummary);
+  FChangesFailed := False;
+  if FWorkspaceRead = nil then
+  begin
+    { 空桥：聚合空但不置失败旗（与查询失败区分；旧面板语义延续）。 }
+    Exit;
+  end;
+  try
+    if not FWorkspaceRead.DiffQuery(FWorkRoot, 'HEAD', LHunks, LErr) then
+    begin
+      FChangesFailed := True;
+      Exit;
+    end;
+  except
+    on E: Exception do
+    begin
+      FChangesFailed := True;
+      Exit;
+    end;
+  end;
+  FChangeSummary := TuiChangeSummaryFromHunks(LHunks);
+end;
+
 function TuiSession.ApplyMsg(const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect): Integer;
 begin
+  { FM-A：页签切换短路（会话私有交互态，不入 reducer 纯面；零 effect）。
+    置于编辑直达之前：页签键与打字键正交，短路不吞编辑键。 }
+  if AMsg.Action in [taFilePaneNext, taFilePanePrev] then
+    Exit(MsgFilePaneCb(AMsg));
   { dispatch 装配单源见 session.view（DispatchMsg 纯装配；四分支+编辑直达
     经回调注入，与旧内联一致）。滚动时间基准取 ScrollNowSec 单源。 }
   Result := SessionViewDispatchMsg(AMsg,
@@ -2323,7 +2540,24 @@ end;
 { 右栏面板栈（LAYOUT §4.1/§4.2）：Budget → Context → Tools 垂直栈；
   每面板最小高（标题+1 行），放不下整块隐藏；数据 = TTuiStatusInfo + TTuiSideExt；单源 CODE888_TUI_PANEL_MIN_H }
 procedure TuiSession.RenderSide(ABuf: TBuffer; const ALayout: TSessionLayout);
+var
+  LTodo: TTodoItemArray;
 begin
+  { FM-A 右栏页签分发：文件窗挂载 + 右栏可见时经其渲染
+    （页签头 + 四页；Context 页 = 既有四面板原样；变更页 = RefreshChanges
+    缓存聚合；无条目 + 未失败经窗走空占位，旧面板零回归由 Context 页兜）；
+    未挂载（旧条无回包）→ 既有四面板原样；窄屏右栏为空矩形，
+    控制器早退 + 帧 Side 同判据（ALayout.Side.Width = 0）双保险，
+    消息流零改动。 }
+  if (FFilePaneCtl <> nil) and FFilePaneMounted and
+    FFilePaneCtl.Visible(ALayout) and (not FFilePaneCtl.IsContextTab) then
+  begin
+    LTodo := FState.Todo;
+    FFilePaneCtl.Render(ABuf, ALayout, LTodo, FChangeSummary, FChangesFailed,
+      FState.Status.BudgetPct, FState.Side.Model, FState.Status.SessionId,
+      FState.Side.RecentTools, FState.Side.Subagents, FClock.NowSec);
+    Exit;
+  end;
   FFrameCtl.Side(ABuf, ALayout, FrameParams);
 end;
 
