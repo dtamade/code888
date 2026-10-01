@@ -22,7 +22,6 @@ import time
 
 BIN = "build/bin/code888"
 SOCK_WAIT = 5.0
-RPC_WAIT = 0.4
 
 
 def frame(payload: str) -> bytes:
@@ -39,23 +38,42 @@ class RpcClient:
         self.s.settimeout(2)
         self.id = 0
 
-    def rpc(self, method: str, params=None) -> str:
+    def _read_frames(self, want: int, idle_rounds: int = 3) -> bytes:
+        """读到凑齐 want 个完整帧，或连续 idle_rounds 轮 0.2s 超时无新字节。
+
+        原先“sleep 0.4s 后读到超时为止”在读端恰被调度出去时，会把
+        分两批到达的事件帧+响应帧只读到第一批（第二批尚在出站队列），
+        造成偶发 `create: no session_start event` 误红；此处按帧数收敛，
+        数字仍小（want=1/2），无长等待风险。"""
+        import re
+
+        data = b""
+        quiet = 0
+        self.s.settimeout(0.2)
+        try:
+            while quiet < idle_rounds:
+                try:
+                    chunk = self.s.recv(65536)
+                except socket.timeout:
+                    quiet += 1
+                    continue
+                if not chunk:
+                    break
+                data += chunk
+                quiet = 0
+                if len(re.findall(rb"Content-Length:", data)) >= want:
+                    break
+        finally:
+            self.s.settimeout(2)
+        return data
+
+    def rpc(self, method: str, params=None, want: int = 1) -> str:
         self.id += 1
         req = {"jsonrpc": "2.0", "id": self.id, "method": method}
         if params is not None:
             req["params"] = params
         self.s.sendall(frame(json.dumps(req)))
-        time.sleep(RPC_WAIT)
-        data = b""
-        while True:
-            try:
-                chunk = self.s.recv(65536)
-            except socket.timeout:
-                break
-            if not chunk:
-                break
-            data += chunk
-        return data.decode(errors="replace").strip()
+        return self._read_frames(want).decode(errors="replace").strip()
 
     def close(self):
         self.s.close()
@@ -127,7 +145,8 @@ def daemon_handshake(sockpath: str, home: str) -> None:
         r = c.rpc("initialize")
         assert 'capabilities' in r, f"initialize failed: {r[:120]}"
 
-        r = c.rpc("code888/session/create", {"id": "e2e-1", "root": "/tmp"})
+        r = c.rpc("code888/session/create", {"id": "e2e-1", "root": "/tmp"},
+                  want=2)
         assert "session_start" in r, f"create: no session_start event: {r[:120]}"
         assert '"result":{"id":"e2e-1"' in r, f"create failed: {r[:120]}"
 
