@@ -738,12 +738,18 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 > 对照：grok-build `xai-grok-memory/v2.rs` 不可变 `observations/_inbox/` +
 > `/memory` 模态（借每条一文件 + index 台账 + 哈希守卫删除形；
 > 拒 SQLite/FTS 技术直搬——台账为 `index.json` 派生缓存，禁 SQLite，D19）。
-> 本节冻结 memo 完成语义；门测 `test_memo` 29 项。
+> 本节冻结 memo 完成语义；门测 `test_memo` 32 项。
 
 - **命名**：恒叫 memo（`runtime.inbox` 已是 turn 待执行队列，不复用 inbox 名）。
+- **归属**：备忘录属于项目工作区桶（`<home>/memo/<workspaceKey>/…`），
+  任何会话同桶互见；会话只做可选来源备注（`session_ref`），不改变分桶。
 - **分桶**：`<home>/memo/<workspaceKey>/inbox/<id>.json` + `…/index.json`
   （`{"v":1,"ids":[],"pinned":[],"archived":[]}`）；空 home/key 不落盘；
   `''` 键落 `_default` 全局桶；跨会话恒定（todo 随会话，memo 跨会话，不混用）。
+- **会话备注**：条目可选 `session_ref`（空值合法；新建时由快照自动盖当前
+  会话章，可经归一收敛为空；老数据缺键即空，零迁移）；文本过滤含会话
+  第四面；`s` 键切本会话筛（无备注时给提示不切空视图；重开保留筛态，
+  过滤串仍清零；异会话条目行尾 `@<session>` 标记）。
 - **不可变**：条目文件写一次，正文永不改写；置顶/归档只改 index。
 - **配额**：单条 `CODE888_TUI_MEMO_MAX_BYTES=65536` + 总量
   `CODE888_TUI_MEMO_MAX_COUNT=1000` + `CODE888_TUI_MEMO_VERSION=1`
@@ -754,7 +760,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   会话 `TMemoCtl` overlay（modal 几何单源；`TTuiEffectKind` 为内存序非持久化
   ABI，`efMemoOpen` 插既有尾二值前，既有语义不动；Esc 分态：过滤态 Esc 清空
   并退出过滤、编辑态 Esc 弃缓冲、确认态 Esc 取消确认、列表态 Esc 才关 overlay；
-  n/T/p/a/d// 键，过滤 Enter 退出但保留过滤串（筛后浏览，与左树搜索同形），
+  n/T/p/a/d///s 键，过滤 Enter 退出但保留过滤串（筛后浏览，与左树搜索同形），
   重开 overlay 清过滤串（列表恒回满）；新建空走 NO_REPLY 拒收）。
 - **并发**：双实例同桶末写者胜（index.json 为派生台账、无锁；条目文件写一次 +
   删除全文+哈希双保险收窄窗口；同 id 冲突需同秒同 tick，见 memostore 注）。

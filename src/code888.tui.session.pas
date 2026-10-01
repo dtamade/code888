@@ -757,6 +757,11 @@ type
     function MemoKeyEvent(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     procedure RenderMemoOverlay(ABuf: TBuffer; const ALayout: TSessionLayout);
+    { M-memo 会话关联（弱关联：归属项目桶，会话仅备注+筛判据；
+      SetSnapshot 快照换装自动落账；直调仅测试/装配补位） }
+    procedure SetMemoSession(const ASessionId: string);
+    function MemoSessionId: string;
+    function MemoSessionOnly: Boolean;
     function ApplyReviewDecision(
       out AEffects: array of TTuiEffect): Integer;
     { AC2 复核装配回调（view Discover/Decide 注入；零新语义，纯转发）。 }
@@ -1115,6 +1120,10 @@ begin
   { SESSION-TREE 左树：当前会话 Id 落账（Loaded 判据 + Enter 恢复 no-op；
     快照换装即更新，早于快跳早退）。 }
   FTreeCtl.SetCurrentId(ASnap.Id);
+  { M-memo 会话备注来源：快照换装即更新（归属仍是项目桶，仅备注+筛判据；
+    快跳即同会话，重复落账无害，早于快跳早退双路径覆盖）。 }
+  if FMemoCtl <> nil then
+    FMemoCtl.SetMemoSession(ASnap.Id);
   { t16 快跳单源见 session.state（FastPath 纯面：稳定 + 同世代 →
     零重投影，免全串比对/全量重排/树重建/视图复位）。 }
   if SessionStreamFastPath(FStream, ASnap, FModel.Generation) then
@@ -1764,6 +1773,27 @@ begin
   if FMemoCtl = nil then
     Exit;
   FMemoCtl.RenderOverlay(ABuf, ALayout);
+end;
+
+procedure TuiSession.SetMemoSession(const ASessionId: string);
+begin
+  if FMemoCtl = nil then
+    Exit;
+  FMemoCtl.SetMemoSession(ASessionId);
+end;
+
+function TuiSession.MemoSessionId: string;
+begin
+  if FMemoCtl = nil then
+    Exit('');
+  Result := FMemoCtl.MemoSessionId;
+end;
+
+function TuiSession.MemoSessionOnly: Boolean;
+begin
+  if FMemoCtl = nil then
+    Exit(False);
+  Result := FMemoCtl.MemoSessionOnly;
 end;
 
 { S33：自动补全面板（composer 上方；样式同 picker；候选行 = 文本+Detail；单源 CODE888_TUI_PICKER_COMPLETE_MAX） }
