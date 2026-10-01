@@ -8,7 +8,7 @@
 Surfaces (cli / tui / server)
     ↓
 Runtime / Tools / Hooks
-    ↓ GetState · AppendMessage · Events · Permissions
+    ↓ SnapshotOf · RecordMessage · Events · Permissions
 ★ session：Session · Budget · Snapshot · EventQueue · Compactor
     ↓ 类型              ↓ 绑定
 protocol            workspace（逻辑根；不持有物理树）
@@ -27,7 +27,7 @@ protocol            workspace（逻辑根；不持有物理树）
 | 消息轨维护 | 管理 `Message` 历史；追加为主；压缩是显式 Meta |
 | Budget 计数 | token 与工具次数；取消时原子释放 |
 | 绑定关系 | Session ↔ worktree 至多一对一；维护逻辑根 |
-| 快照接口 | `GetState()` → immutable `SessionSnapshot` |
+| 快照接口 | `SnapshotOf()` → immutable `SessionSnapshot` |
 | 事件队列 | `EventQueue` 有序事实，供 runtime/hooks |
 | 压缩策略 | `Compactor`；保留 Meta 与可审计标记 |
 | 权限集合 | 会话级 `Permissions`，供 tools 查询 |
@@ -114,12 +114,12 @@ flowchart TD
         WS[workspace 工作树域]
     end
 
-    CLI -->|GetState / 命令| RT
-    TUI -->|GetState / 命令| RT
-    HEADLESS -->|GetState / 命令| RT
+    CLI -->|SnapshotOf / 命令| RT
+    TUI -->|SnapshotOf / 命令| RT
+    HEADLESS -->|SnapshotOf / 命令| RT
 
-    RT -->|GetState| SNAP
-    RT -->|RunTurn / AppendMessage| S
+    RT -->|SnapshotOf| SNAP
+    RT -->|RunTurn / RecordMessage| S
     RT -->|CheckBudget| BUDGET
     RT -->|ReadEvent| EQ
 
@@ -174,14 +174,14 @@ sequenceDiagram
     participant Workspace as workspace
 
     Surface->>Runtime: RunTurn(userMessage)
-    Runtime->>Session: AppendMessage(userMessage)
+    Runtime->>Session: RecordMessage(userMessage)
     Session->>EventQ: Enqueue(MessageAppended)
     Runtime->>Budget: CheckAndReserve(tokens)
     Budget-->>Runtime: OK / BudgetExhausted
     Runtime->>Provider: ChatCompletion(messages, tools)
     Provider-->>Runtime: TStream (逐 chunk)
-    Runtime->>Session: AppendMessage(assistantMessage)
-    Runtime->>Session: GetState()
+    Runtime->>Session: RecordMessage(assistantMessage)
+    Runtime->>Session: SnapshotOf()
     Session-->>Runtime: SessionSnapshot
     Runtime->>Surface: RenderSnapshot / 推送
 
@@ -190,7 +190,7 @@ sequenceDiagram
         Tools->>Workspace: permission.Judge
         Workspace-->>Tools: allow / deny
         Tools-->>Runtime: ToolResult
-        Runtime->>Session: AppendMessage(toolResult)
+        Runtime->>Session: RecordMessage(toolResult)
         Runtime->>Budget: DeductToolCall()
     end
 ```
@@ -199,12 +199,12 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    A[任意上层] -->|GetState| B[Session]
+    A[任意上层] -->|SnapshotOf| B[Session]
     B -->|复制当前状态| C[SessionSnapshot]
     C -->|immutable| D[返回给调用方]
 ```
 
-`GetState()` 创建快照副本；调用方与 Session 后续修改隔离。
+`SnapshotOf()` 创建快照副本；调用方与 Session 后续修改隔离。
 
 ### 4.3 绑定与逻辑根
 
@@ -216,9 +216,9 @@ flowchart LR
 
 | 调用方 | 接口 | 方向 | 说明 |
 |--------|------|------|------|
-| runtime | `SnapshotOf()`（历史别名 `GetState()`） | → session | 只读 `SessionSnapshot` |
+| runtime | `SnapshotOf()`（runtime 侧旧名 `GetState()`；session 域唯一入口） | → session | 只读 `SessionSnapshot` |
 | runtime | `RunTurn()` 协作 | → session | 追加消息、消耗 Budget、触发压缩 |
-| runtime | `RecordMessage(msg, source)`（历史别名 `AppendMessage(msg)`） | → session | 消息轨追加 |
+| runtime | `RecordMessage(msg, source)`（= `AppendMessage(msg)` + `message_appended` 事件；非别名） | → session | 消息轨追加 |
 | runtime | `AppendEvent(ev)` + `GetEvent()`（历史别名 `EventQueue Enqueue/Read`） | → session | 写事件 / 读事件驱动 FSM |
 | tools | `Permissions.Query()` | → session | 执行前权限视图 |
 | hooks | `EventQueue.Enqueue()` | → session | 写入钩子相关事实 |
@@ -237,7 +237,7 @@ flowchart LR
 
 | 调用方 | 接口 | 方向 | 说明 |
 |--------|------|------|------|
-| tui | `SnapshotOf()`（历史别名 `GetState()`） | ← session | 只读渲染 |
+| tui | `SnapshotOf()`（runtime 侧旧名 `GetState()`；session 域唯一入口） | ← session | 只读渲染 |
 | tui | `RenderSnapshot` | → tui | 在 tui 模块内完成 |
 | server | 经 runtime 快照/事件 | ← | 推 LSP 通知；不直写 session |
 
@@ -308,7 +308,7 @@ stateDiagram-v2
 
 ### 7.3 快照
 
-7. **快照 immutable** — `GetState()` 与后续 Session 变更隔离
+7. **快照 immutable** — `SnapshotOf()` 与后续 Session 变更隔离
 8. **快照不含物理路径** — `root` 为逻辑根，避免陈旧物理路径泄漏
 
 ### 7.4 Budget
@@ -340,7 +340,7 @@ LoadSession(workspaceKey, id)
   → 读 meta.json
   → 按行重放 events.jsonl → 重建 Session（messages 可派生）
   → 读 bindings.json → 与 workspace 绑定校验（不 chdir）
-  → GetState() 只读快照供 TUI
+  → SnapshotOf() 只读快照供 TUI
 ```
 
 ```text

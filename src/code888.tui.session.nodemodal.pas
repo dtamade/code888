@@ -79,8 +79,8 @@ type
   { 根块折叠切换（折叠面；单击命中折叠摘要行时展开，返回切换后折叠态） }
   TFoldRootFn = function(AId: string): Boolean of object;
 
-  { T9 全局会话内容搜索（状态机面；触发与展示在 TUI，索引经 session.index
-    只读复用，真源不动。渲染/键路不接：接入点由后续装配（PhaseText +
+  { T9 全局会话内容搜索（状态机面；触发与展示在 TUI，全量表经门面单快照
+    内存过滤，真源不动。渲染/键路不接：接入点由后续装配（PhaseText +
     Visible 纯面），本刀锁定状态机 + 门测；类侧仅持 FGlobalSearch 状态）。 }
   TGlobalSearchPhase = (gsEmpty, gsLoading, gsDone, gsError);
   TGlobalSearchHits = array of Integer;
@@ -432,8 +432,10 @@ begin
   FDispatch(TuiMsgScrollToRow(LRow), AEffects);
 end;
 
-{ T9 全局搜索状态机纯面（数据源装配见 GlobalSearchFetchIds，经 session.index
-  只读复用，真源不动；渲染/键路不接，接入点由后续装配，本刀锁定状态机）。 }
+{ T9 全局搜索状态机纯面（数据源装配见 GlobalSearchFetchIds，经门面单快照
+  内存过滤，真源不动；渲染/键路不接，接入点由后续装配，本刀锁定状态机）。
+  位置有效性由 GlobalSearchJumpNode 原值范围复核保证，偏离即 -1 不跳，
+  绝不错跳。 }
 function GlobalSearchInit: TGlobalSearchState;
 begin
   Result.Query := '';
@@ -560,48 +562,23 @@ begin
   System.SetLength(Result, N);
 end;
 
-{ 数据源装配（W2 单入口：经门面 TrySessionFindBrief 三字段投影，会话数达阈值
-  才走索引，否则返回空数组由调用方回退 GlobalSearchFallback 全量扫。
-  全量表与阈值分支收口在门面/索引侧，本单元不自做 SessionIndexList 分支；
-  索引返回会话级 brief，整型 hits 为其在全量表中的位置透传，会话内消息行号
-  由调用方映射。位置有效性由 GlobalSearchJumpNode 原值范围复核保证，
-  偏离即 -1 不跳，绝不错跳。 }
+{ 数据源装配（W2 单入口 + W7 单快照 + G17 跳转守卫：经门面 GlobalSearchSessionHits
+  取全量表下标（门面内 ListSessions 单快照 + SessionIndexFind 同谓词内存过滤，
+  不另读 index.json 派生缓存）；阈值未达即返回空数组由调用方回退
+  GlobalSearchFallback 全量扫。hits 为全量表下标，会话→树映射未立前
+  仅展示计数。位置有效性由 GlobalSearchJumpNode 原值范围复核保证，
+  偏离即 -1 不跳，绝不错跳）。 }
 function GlobalSearchFetchIds(const AHome, AWorkspaceKey,
   AQuery: string): TGlobalSearchHits;
 var
-  LFound: TSessionBriefArray;
-  LAll: TSessionMetaArray;
-  LErr: string;
-  LI, LJ, N: Integer;
+  LFacade: TGlobalSearchSessionHits;
+  LI: Integer;
 begin
   Result := nil;
-  if (Trim(AHome) = '') or (Trim(AWorkspaceKey) = '') or
-    (Trim(AQuery) = '') then
-    Exit;
-  LAll := ListSessions(AHome, AWorkspaceKey, True);
-  SortSessionsByUpdatedDesc(LAll);
-  if not FtsShouldUseIndex(System.Length(LAll)) then
-    Exit;
-  LFound := TrySessionFindBrief(AHome, AWorkspaceKey, AQuery, True, LErr);
-  if LErr <> '' then
-    Exit;
-  N := 0;
-  System.SetLength(Result, FtsCapHits(System.Length(LFound)));
-  for LI := 0 to System.Length(LFound) - 1 do
-  begin
-    for LJ := 0 to System.Length(LAll) - 1 do
-      if LAll[LJ].Id = LFound[LI].Id then
-      begin
-        if N < System.Length(Result) then
-          Result[N] := LJ;
-        N := N + 1;
-        Break;
-      end;
-    if N >= System.Length(Result) then
-      Break;
-  end;
-  if N < System.Length(Result) then
-    System.SetLength(Result, N);
+  LFacade := GlobalSearchSessionHits(AHome, AWorkspaceKey, AQuery);
+  System.SetLength(Result, System.Length(LFacade));
+  for LI := 0 to System.Length(LFacade) - 1 do
+    Result[LI] := LFacade[LI];
 end;
 
 { U1 取数装配（FetchIds 首个调用点）：索引命中>0 直接 Done，否则回退

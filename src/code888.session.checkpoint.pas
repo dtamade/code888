@@ -103,10 +103,15 @@ type
     FHost: ICheckpointHost;
     function CheckpointsDir: string;
     function CheckpointDir(const AId: string): string;
+    { W7 单检查点暂存：staging-<id> 隔离并发 CreateCheckpoint 互抢
+     （旧全局 staging 同会话两线程互偷文件；名含 'staging-' 前缀，
+      IsValidCheckpointId 恒假，RebuildIndex 跳过）。 }
+    function StageDir(const ACheckpointId: string): string;
     function IndexPath: string;
     function CheckSession(ASession: TSession; out Err: string): Boolean;
     function SnapshotFiles(out AFiles: TCheckpointFileArray;
-      out ATruncated: Boolean; out Err: string): Boolean;
+      out ATruncated: Boolean; const ACheckpointId: string;
+      out Err: string): Boolean;
     function WriteCheckpointMeta(const CP: TCheckpoint; out Err: string): Boolean;
     function RebuildIndex(out Err: string): Boolean;
     function FindCheckpoint(const AId: string; out CP: TCheckpoint): Boolean;
@@ -351,8 +356,14 @@ begin
   Result := True;
 end;
 
+function TCheckpointManager.StageDir(const ACheckpointId: string): string;
+begin
+  Result := PathJoin2(CheckpointsDir, 'staging-' + ACheckpointId);
+end;
+
 function TCheckpointManager.SnapshotFiles(out AFiles: TCheckpointFileArray;
-  out ATruncated: Boolean; out Err: string): Boolean;
+  out ATruncated: Boolean; const ACheckpointId: string;
+  out Err: string): Boolean;
 var
   AbsList: TStringArray;
   I: Integer;
@@ -382,7 +393,7 @@ begin
     Rec.Size := 0;
     if Rec.Existed then
     begin
-      Dst := PathJoin2(PathJoin2(CheckpointsDir, 'staging'), Rel);
+      Dst := PathJoin2(StageDir(ACheckpointId), Rel);
       DstDir := ExtractFileDir(Dst);
       if DstDir <> '' then
         MkdirAll(DstDir);
@@ -521,11 +532,11 @@ begin
     end;
   end;
   { 快照文件先落 staging，再原子改名到终态（崩溃不留半点） }
-  if not SnapshotFiles(CP.Files, CP.FilesTruncated, Err) then
+  if not SnapshotFiles(CP.Files, CP.FilesTruncated, CP.Id, Err) then
     Exit(False);
   try
     MkdirAll(CheckpointDir(CP.Id));
-    Staged := PathJoin2(CheckpointsDir, 'staging');
+    Staged := StageDir(CP.Id);
     Final := PathJoin2(CheckpointDir(CP.Id), 'files');
     if DirectoryExists(Staged) then
     begin
@@ -988,16 +999,24 @@ begin
       end;
     end;
     MkdirAll(Bucket);
+    { W7 预检：全部目标不存在才开搬——中途 Exists 即返 False，不留半搬迁
+     （AMovedIds 随 False 丢弃，已搬残留是旧坑；磁盘错中途失败仍可能半搬，
+      单写者假设下仅此一处可达失败面已前移）。 }
+    for I := 0 to High(Ids) do
+    begin
+      if not IsValidSessionId(Ids[I]) then
+        Continue;
+      if Exists(PathJoin2(Bucket, Ids[I])) then
+      begin
+        Err := 'checkpoint: archive target exists: ' + Ids[I];
+        Exit(False);
+      end;
+    end;
     for I := 0 to High(Ids) do
     begin
       if not IsValidSessionId(Ids[I]) then
         Continue;
       DstBase := PathJoin2(Bucket, Ids[I]);
-      if Exists(DstBase) then
-      begin
-        Err := 'checkpoint: archive target exists: ' + Ids[I];
-        Exit(False);
-      end;
       Rename(PathJoin2(BucketDir, Ids[I]), DstBase);
       SetLength(AMovedIds, Length(AMovedIds) + 1);
       AMovedIds[High(AMovedIds)] := Ids[I];

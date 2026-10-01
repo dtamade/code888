@@ -629,10 +629,17 @@ if [ -n "$c1hits" ]; then
   printf '%s\n' "$c1hits" | while IFS= read -r line; do echo "C1-NO-DIRECT-WRITE: $line"; done
   fail=1
 fi
-# (c) S20 单入口：TUI 禁直调 SessionIndexList/SessionIndexFind（经门面 TrySessionFindBrief）。
+# (c) S20 单入口：TUI 禁直调 SessionIndexList/SessionIndexFind（经门面 TrySessionFindBrief）；
+#     禁 TUI 侧自做 ListSessions 全量表 + FtsShouldUseIndex 阈值选路（W7 起 GlobalSearchFetchIds
+#     在门面侧 ListSessions 单快照内存过滤，TUI 面禁 ListSessions/FtsShouldUseIndex）。
 s20hits=$(grep -rn --include='*.pas' -E 'SessionIndex(List|Find)\(' "$SRC/code888.tui."*.pas 2>/dev/null | grep -v -E "\{[^}]*SessionIndex(List|Find)|//.*SessionIndex(List|Find)|\(\*.*SessionIndex(List|Find)" | head -5)
 if [ -n "$s20hits" ]; then
   printf '%s\n' "$s20hits" | while IFS= read -r line; do echo "S20-SINGLE-ENTRY: $line"; done
+  fail=1
+fi
+s20bhits=$(grep -rn --include='*.pas' -E '\b(ListSessions|FtsShouldUseIndex)\(' "$SRC/code888.tui."*.pas 2>/dev/null | grep -v -E "\{[^}]*\b(ListSessions|FtsShouldUseIndex)|//.*\b(ListSessions|FtsShouldUseIndex)|\(\*.*\b(ListSessions|FtsShouldUseIndex)" | head -5)
+if [ -n "$s20bhits" ]; then
+  printf '%s\n' "$s20bhits" | while IFS= read -r line; do echo "S20B-TUI-NO-DIRECT-LIST: $line"; done
   fail=1
 fi
 
