@@ -269,6 +269,11 @@ end;
 
 var
   T: TTestSuite;
+  AllOK: Boolean;
+  { 进程独占夹具根（TempDir 唯一后缀）：共享 TMPDIR 下多进程同跑时
+    K42/K43 固定名 `code888_k42[_hook]`/`code888_k43` 互删致 ENotFoundError
+    误红；唯一根目录根除该竞争，进程结束时整体移除。 }
+  ProvFixtureBase: string;
 
 procedure TestSSEParseBasic;
 var
@@ -3275,7 +3280,7 @@ var
   LMgr: IGitManager;
   LRepo: IGitRepository;
 begin
-  Result := nextpas.core.fs.PathJoin([AParent, AName]);
+  Result := nextpas.core.fs.PathJoin([ProvFixtureBase, AParent, AName]);
   nextpas.core.fs.RemoveAll(Result);
   nextpas.core.fs.MkdirAll(Result);
   LMgr := NewGitManager;
@@ -3300,7 +3305,7 @@ begin
   CheckEqual(Ord(code888.runtime.env.ScanGitRepoConfigStatus('')), Ord(gcsUnknown), 'empty root');
   CheckEqual(Ord(code888.runtime.env.ScanGitRepoConfigStatus('   ')), Ord(gcsUnknown), 'blank root');
 
-  LBase := nextpas.core.fs.PathJoin([nextpas.core.fs.GetTempDir, 'code888_k42']);
+  LBase := nextpas.core.fs.PathJoin([ProvFixtureBase, 'code888_k42']);
   nextpas.core.fs.RemoveAll(LBase);
   nextpas.core.fs.MkdirAll(LBase);
   try
@@ -3364,7 +3369,7 @@ var
   Sess: TSession;
   Ctx: TPermissionContext;
 begin
-  LBase := nextpas.core.fs.PathJoin([nextpas.core.fs.GetTempDir, 'code888_k42_hook']);
+  LBase := nextpas.core.fs.PathJoin([ProvFixtureBase, 'code888_k42_hook']);
   nextpas.core.fs.RemoveAll(LBase);
   nextpas.core.fs.MkdirAll(LBase);
   try
@@ -3454,7 +3459,7 @@ var
   Spec: TToolSpec;
   Dec: TPermissionDecision;
 begin
-  LBase := nextpas.core.fs.PathJoin([nextpas.core.fs.GetTempDir, 'code888_k43']);
+  LBase := nextpas.core.fs.PathJoin([ProvFixtureBase, 'code888_k43']);
   nextpas.core.fs.RemoveAll(LBase);
   nextpas.core.fs.MkdirAll(LBase);
   try
@@ -7407,6 +7412,7 @@ begin
 end;
 
 begin
+  ProvFixtureBase := nextpas.core.fs.TempDir('', 'code888_provbase');
   T := TTestSuite.Create('code888.provider');
   T.Test('SSE parse basic', @TestSSEParseBasic);
   T.Test('SSE multiline spacing', @TestSSEMultilineSpacing);
@@ -7592,6 +7598,8 @@ begin
   T.Test('K3.3 estimate tokens', @TestK33EstimateTokens);
   T.Test('P0 cancel seconds-return', @TestP0CancelSecondReturn);
   T.Test('P0 feeder zero after failure', @TestP0FeederZeroAfterFailure);
-  if not T.Run then
+  AllOK := T.Run;
+  nextpas.core.fs.RemoveAll(ProvFixtureBase);
+  if not AllOK then
     Halt(1);
 end.
