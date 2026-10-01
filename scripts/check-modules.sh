@@ -100,9 +100,9 @@ proto_denied() {
   esac
 }
 
-# tui 四子域（清单见 docs/plans/tui-allowlist.md；61 单元全覆盖无遗漏）
-# core(12)：app/app.status/app.view/loop/loop.services/port/facade/launch/
-#   launch.policy/runtimeport/runtimeport.cells/foldpersist
+# tui 四子域（清单见 docs/plans/tui-allowlist.md；单元全覆盖无遗漏）
+# core(14)：app/app.status/app.view/loop/loop.services/port/facade/launch/
+#   launch.policy/runtimeport/runtimeport.cells/foldpersist/memo/memostore
 # view(21)：blockrender/dirty/input/layout/modal/render/render.row/review/scroll/
 #   scrollback.*(7)/selection/terminal/tree/tree.nav/tree.tokens
 # session(10)：session/session.*(9)
@@ -111,7 +111,7 @@ proto_denied() {
 #   filepane 为 FM 文件面纯单元，归 feature）
 tui_dom() {
   case "$1" in
-    code888.tui.app|code888.tui.app.status|code888.tui.app.view|code888.tui.loop|code888.tui.loop.services|code888.tui.port|code888.tui.facade|code888.tui.launch|code888.tui.launch.policy|code888.tui.runtimeport|code888.tui.runtimeport.cells|code888.tui.foldpersist) echo core ;;
+    code888.tui.app|code888.tui.app.status|code888.tui.app.view|code888.tui.loop|code888.tui.loop.services|code888.tui.port|code888.tui.facade|code888.tui.launch|code888.tui.launch.policy|code888.tui.runtimeport|code888.tui.runtimeport.cells|code888.tui.foldpersist|code888.tui.memo|code888.tui.memostore) echo core ;;
     code888.tui.blockrender|code888.tui.dirty|code888.tui.input|code888.tui.layout|code888.tui.modal|code888.tui.render|code888.tui.render.row|code888.tui.review|code888.tui.scroll|code888.tui.scrollback.compat|code888.tui.scrollback.layout|code888.tui.scrollback.mermaid|code888.tui.scrollback.model|code888.tui.scrollback.projection|code888.tui.scrollback.types|code888.tui.scrollback.viewport|code888.tui.selection|code888.tui.terminal|code888.tui.tree|code888.tui.tree.nav|code888.tui.tree.tokens) echo view ;;
     code888.tui.session|code888.tui.session.*) echo session ;;
     code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.filepane) echo feature ;;
@@ -120,7 +120,7 @@ tui_dom() {
 }
 
 # tui 子域 allowlist（回 0=命中禁止，调用方报错；回非0=允许；与 proto_denied 同形）
-# core-base(6)叶仅 base 内聚；app 中枢允 base/view/feature 禁 session/装配顶；
+# core-base(8)叶仅 base 内聚；app 中枢允 base/view/feature 禁 session/装配顶；
 # view 允 base/view/feature 禁 session/app/装配顶；session 允 base/app/view/
 # feature/session 禁装配顶(loop/loop.services/launch/facade/runtimeport)；
 # feature 允 base/view/feature 禁 session/app/装配顶；装配顶(loop/loop.services/
@@ -128,9 +128,9 @@ tui_dom() {
 tui_denied() {
   unit="$1"; dep="$2"
   case "$unit" in
-    code888.tui.port|code888.tui.foldpersist|code888.tui.app.status|code888.tui.app.view|code888.tui.launch.policy|code888.tui.runtimeport.cells)
+    code888.tui.port|code888.tui.foldpersist|code888.tui.memo|code888.tui.memostore|code888.tui.app.status|code888.tui.app.view|code888.tui.launch.policy|code888.tui.runtimeport.cells)
       case "$dep" in
-        code888.tui.port|code888.tui.foldpersist|code888.tui.app.status|code888.tui.app.view|code888.tui.launch.policy|code888.tui.runtimeport.cells) return 1 ;;
+        code888.tui.port|code888.tui.foldpersist|code888.tui.memo|code888.tui.memostore|code888.tui.app.status|code888.tui.app.view|code888.tui.launch.policy|code888.tui.runtimeport.cells) return 1 ;;
       esac
       return 0 ;;
   esac

@@ -143,6 +143,11 @@ const
   CODE888_TUI_PICKER_RECENT_VIS = 10;
   CODE888_TUI_PICKER_COMPLETE_MAX = 10;
   CODE888_TUI_FOLD_VERSION = 1;
+  { M-memo：备忘录上限三件（单源；锚 grok MAX_MANUAL_OBSERVATION_BYTES 64KB
+    单条 + memory 1000 条库容；条目不可变，置顶/归档只改 index.json）。 }
+  CODE888_TUI_MEMO_VERSION = 1;
+  CODE888_TUI_MEMO_MAX_BYTES = 65536;
+  CODE888_TUI_MEMO_MAX_COUNT = 1000;
   // TUI 循环与渲染几何（复用单源：流式 16ms / 倒计时 250ms / mermaid 列距 3 / 行距 2 / 序列间隙 2 / 内边 1 / token 千分位 1K/1M/1B/1T，锚 EVENTLOOP + LAYOUT + S42）
   CODE888_TUI_TICK_STREAM_MS = 16;
   CODE888_TUI_TICK_RETRY_MS = 250;

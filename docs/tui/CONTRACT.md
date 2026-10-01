@@ -733,7 +733,35 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   生产调用方 `session.view.coord` + `session.pointerctl`×2 不变；
   既有 `TestChromeMapViewRow` 即集成覆盖。
 
-## 31. FM 文件面（2026-10-01 落地；§30 后追加，只增不改旧节）
+## 31. M-memo 备忘录（2026-10-01 落地；§30 后追加，只增不改旧节）
+
+> 对照：grok-build `xai-grok-memory/v2.rs` 不可变 `observations/_inbox/` +
+> `/memory` 模态（借每条一文件 + index 台账 + 哈希守卫删除形；
+> 拒 SQLite/FTS 技术直搬——台账为 `index.json` 派生缓存，禁 SQLite，D19）。
+> 本节冻结 memo 完成语义；门测 `test_memo` 29 项。
+
+- **命名**：恒叫 memo（`runtime.inbox` 已是 turn 待执行队列，不复用 inbox 名）。
+- **分桶**：`<home>/memo/<workspaceKey>/inbox/<id>.json` + `…/index.json`
+  （`{"v":1,"ids":[],"pinned":[],"archived":[]}`）；空 home/key 不落盘；
+  `''` 键落 `_default` 全局桶；跨会话恒定（todo 随会话，memo 跨会话，不混用）。
+- **不可变**：条目文件写一次，正文永不改写；置顶/归档只改 index。
+- **配额**：单条 `CODE888_TUI_MEMO_MAX_BYTES=65536` + 总量
+  `CODE888_TUI_MEMO_MAX_COUNT=1000` + `CODE888_TUI_MEMO_VERSION=1`
+  （version 单源）。
+- **删除**：读-比-删（全文 + fnv64 hex 双符，不符拒删；core 无 BLAKE3，
+  fnv64 + 全文比对双保险，不自研哈希）。
+- **入口**：slash `/memo`（16 内置，parity 门测钉住）→ `efMemoOpen` →
+  会话 `TMemoCtl` overlay（modal 几何单源；`TTuiEffectKind` 为内存序非持久化
+  ABI，`efMemoOpen` 插既有尾二值前，既有语义不动；Esc 分态：过滤态 Esc 清空
+  并退出过滤、编辑态 Esc 弃缓冲、确认态 Esc 取消确认、列表态 Esc 才关 overlay；
+  n/T/p/a/d// 键，过滤 Enter 退出但保留过滤串（筛后浏览，与左树搜索同形），
+  重开 overlay 清过滤串（列表恒回满）；新建空走 NO_REPLY 拒收）。
+- **并发**：双实例同桶末写者胜（index.json 为派生台账、无锁；条目文件写一次 +
+  删除全文+哈希双保险收窄窗口；同 id 冲突需同秒同 tick，见 memostore 注）。
+- **右栏/workbench/自动沉淀**：一期书面 defer（RIGHT-TABS 零实现、
+  workbench 无归属、自动 flush 为 opt-in 后刀）。
+
+## 32. FM 文件面（2026-10-01 落地；§31 后追加，只增不改旧节）
 
 > 对照：codex 双 query + 世代 fence + 窄行降级（借形；拒异语言库直引）+
 > opencode diff 作用域树单链压缩 + 目录优先排序 + `@file#行范围`（借形）+
