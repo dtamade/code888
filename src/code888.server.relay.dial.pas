@@ -142,7 +142,14 @@ begin
       platform_thread_join(LThread, LDummy);
       Exit;
     end;
-    LPort := LHolder.IServ.LocalAddr.Port;
+    try
+      LPort := LHolder.IServ.LocalAddr.Port;
+    except
+      { Getter 抛异常也必须 Shutdown+join，否则 serve 线程泄漏。 }
+      LHolder.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      Exit;
+    end;
     if LPort = 0 then
     begin
       LHolder.IServ.Shutdown;
