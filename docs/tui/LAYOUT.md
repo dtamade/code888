@@ -115,7 +115,7 @@ end;
 > 树占主列左 32 列、主列区 rect 右移收窄、右栏不动；`Tree` 为空矩形时左树段
 > 零成本跳过，窄屏主列不右移。
 > 窄屏抽屉（L4，已落地）：`Tree` 为空矩形是几何真相（不占列、不挤主列），peek 能力由覆盖层实现——
-> 树以全屏 dim 底 + `ModalGeom` 左钉盒（`kTreeW+2` 宽，与 Recent/补全浮层同形，
+> 树以主列区（Scrollback）dim 底 + `ModalGeom` 左钉盒（`kTreeW+2` 宽，与 Recent/补全浮层同形，
 > 不进布局 rect —— `TTuiLayout` 值语义只写 cell 不动布局）覆盖主列，`Ctrl+B` 开关、
 > 开时 `Esc` 关 / `Tab` 环内吞（树本身无 Tab 环，`SESSION-TREE.md §6`）、`Enter` 复用树恢复语义
 > （成功恢复顺手关）；宽屏回内联自动关；开关是会话瞬态（不进 reducer，与视口同帧自愈）；

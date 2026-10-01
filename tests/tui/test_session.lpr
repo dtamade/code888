@@ -3549,6 +3549,23 @@ begin
   B.Free;
 end;
 
+{ L5 作废语义锁（Render 宽变分支直调的 shipped 函数）：Invalidate 只清 Slack，
+  滞留 ChromeRows 与世代 Gen 保持（下帧重收敛）；若改成连滞留/世代一起清，
+  高变帧会丢跟随上下文，本测试即红。 }
+procedure TestFollowInvalidateKeepsChromeAndGen;
+var
+  A: TSessionFollowAnchor;
+begin
+  SessionFollowInit(A);
+  A.ChromeRows := 3;
+  A.Slack := 2;
+  A.Gen := 41;
+  SessionFollowInvalidate(A);
+  CheckEqual(0, A.Slack, 'invalidate clears slack');
+  CheckEqual(3, A.ChromeRows, 'invalidate keeps chrome rows');
+  CheckEqual(41, A.Gen, 'invalidate keeps generation');
+end;
+
 { S46 P0-1 真收敛钉：高窗（10 行 > 视口 5）R1 舍顶 → 2E 高估 1 行；
   无收敛时底边框悬空 + 尾行被顶掉（B3=╰/B4 空）；收敛后贴底无空行 }
 procedure TestFollowTallConverge;
@@ -7828,7 +7845,9 @@ begin
 end;
 
 { L5 宽高分流（shipped Render 路径）：仅变高不重排（Generation 不变，
-  偏移保持），变宽重算 wrap（Generation 递增）+ 重钉锚点。 }
+  偏移保持），变宽重算 wrap（Generation 递增）+ 重钉锚点。
+  跳过机制注：Render 内无 rewrap 条件分支——每帧无条件调 SetWrapWidth，
+  高变跳过靠 scrollback.model 同宽幂等早退（删早退即高变也 Inc Gen，本测试即红）。 }
 procedure TestResizeSplit;
 var
   Sess: TuiSession;
@@ -8817,6 +8836,7 @@ begin
   T.Test('narrow+short bands (M13 S10)', @TestNarrowShort);
   T.Test('follow tail', @TestFollowTail);
   T.Test('follow tall converge (S46 P0-1)', @TestFollowTallConverge);
+  T.Test('follow invalidate keeps chrome+gen (L5)', @TestFollowInvalidateKeepsChromeAndGen);
   T.Test('follow two roots (S46 P0-1)', @TestFollowTwoRoots);
   T.Test('chrome bottom click (S46)', @TestChromeBottomClick);
   T.Test('fold stale falls back (S46 P1-1)', @TestFoldStaleFallsBack);

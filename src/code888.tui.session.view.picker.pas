@@ -3,7 +3,8 @@
   持有什么：**什么都不持**。条目镜像由 `session.pickerctl` 持有并传入。
   不持什么：抽屉的**开合 / 过滤串 / 选中**（在 reducer 与 `pickerctl`）。
 
-  纯度：条目布局与行高判据在本单元；通用弹层定位经 `geom` 的 `CenterBox`。
+  纯度：条目布局与行高判据在本单元；通用弹层定位走 modal 单元的 ModalGeom
+  单源（旧 geom CenterBox 仅 deprecated 转发，不再直调）。
 }
 unit code888.tui.session.view.picker;
 

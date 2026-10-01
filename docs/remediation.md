@@ -1152,8 +1152,12 @@ core 反哺零新增（布局槽位已够；若 L1 钳制需 core 面，先改 r
 - 性能要求：bench 全绿；空闲门禁保持。注：`test-full` 内单轮 bench 在共享高负载机上
   tight-gate（表值×0.40，≈基线×2）抖动红属已知噪声（证据：各轮 bench 日志的 WARN/FAIL 紧门行；
   本轮 `make bench-check` 默认 3 轮取最优全绿），复核以 `make bench-check` 为准。
-  另：`smoke-tui` round7.9（bracketed paste）在本机干净树与本分支双红（与改动无关的既有失败，
-  基线 stash 对照已证），不计入本轮门禁；其余 smoke 轮次以 `SMOKE OK` 日志为准。
+  另：`smoke-tui` round7.9（bracketed paste）此前在本机负载高峰偶发 flaky 红
+  （粘贴链孤立复现全绿：paste→composer→Enter→消息区均落盘 + exit 0，
+  干净树 stash 对照同红，证与本分支改动无关；根因为 Enter→/quit 仅 2.0s 间隔，
+  低于 8.4b/8.6b 实测的 2.5-4s 落定余量，composer 未落定时 /quit 被当聊天吞掉——
+  harness 时序余量问题，非产品语义问题）。已取 8.4b/8.6b 同口径收紧为 3.5s 间隔
+  （Enter 后 2.5s→/quit 6.0s，注释见 smoke_tui.py 轮 7.9），复核以 `SMOKE OK` 日志为准。
 - 兼容性/迁移影响：本刀只验证；行为变化（L1 净宽单源：阈值 127，121–126 单列无右栏）在 CHANGELOG/CONTRACT 行注明。
 - 完成标准：7 步全绿 + 矩阵无红 + 工作区可说明。
 

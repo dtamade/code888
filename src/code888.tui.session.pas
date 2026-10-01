@@ -2925,9 +2925,11 @@ var
 begin
   { 帧装配单源见 session.view（FrameRender 纯装配；布局+落账+段顺序，
     段绘制经六回调注入：nav/viewport/tree/scroll/panels/overlays）。
-    L5 宽高分流判据（TuiSizeClassChanged，布局层纯函数）：变宽才需重算
-    wrap + 重钉锚点（wrap 变即模型世代递增，SessionFollowNewGen 自动收敛；
-    此处显式作废跟随余量即 repin），仅变高保持偏移不重排。 }
+    L5 宽高分流判据（TuiSizeClassChanged，布局层纯函数）：变宽作废跟随余量
+    即 repin（SessionFollowInvalidate 只清 Slack，滞留/世代保持，下帧重收敛）；
+    wrap 重算不由本分支触发——每帧无条件调 SetWrapWidth，其内部同宽早退
+    （scrollback.model 幂等），变宽才 RecomputeTotal + 世代递增，仅变高保持
+    偏移不重排。 }
   TuiSizeClassChanged(FLastFrameW, ABuf.Width, FLastFrameH, ABuf.Height,
     LWChanged, LHChanged);
   if LWChanged then
