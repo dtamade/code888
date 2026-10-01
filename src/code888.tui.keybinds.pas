@@ -127,6 +127,25 @@ function KeybindHelpRows(const AMap: TKeybindMap): TKeybindHelpRows;
 function TuiMapKeyBinds(const AKey: TKeyEvent; AViewHeight: Integer;
   const ABinds: TKeybindMap): TTuiInputMap;
 
+{ G22 阻塞卡统一键盘契约（question/permission/取消：Tab 走行、Esc 逐级 park；
+  纯函数只产判据，复用 modal 壳不新造框架；装配点为调用方既有 confirm/复核/
+  模态段，默认键位零变）。 }
+type
+  { 三卡（grok BlockingCard 四型中 McpElicitation 本仓无对等面，记 N/A；
+    plan 批准循环属行为层待需求驱动，见 WORKBENCH §9）。 }
+  TBlockCardKind = (bcQuestion, bcPermission, bcCancel);
+  { Esc 逐级 park（有文本→回行；有选中→消选；其余→park 回 scrollback；
+    cancel 恒 park 即 KeepRunning：关面板不停 turn）。 }
+  TBlockCardEscStep = (besLeaveText, besClearSel, besPark);
+{ Tab/Shift+Tab 走行（行内循环回绕；count≤0 回 0 fail-closed）。 }
+function BlockCardRowNext(ACard: TBlockCardKind; ACount, ASel,
+  ADelta: Integer): Integer;
+{ Esc 逐级 park 判据（文本优先于选中，其余 park；cancel 恒 park）。 }
+function BlockCardEscStep(ACard: TBlockCardKind; AHasText,
+  AHasSel: Boolean): TBlockCardEscStep;
+{ G22 工作台帮助行（既有 6 行 + 三卡行；默认表下 9 行；调用方既有 modal 壳消费）。 }
+function KeybindHelpRowsWorkbench(const AMap: TKeybindMap): TKeybindHelpRows;
+
 implementation
 
 function KeybindActionName(AAction: TKeybindAction): string;
@@ -464,6 +483,42 @@ begin
     Exit;
   end;
   Result := TuiMapKey(AKey, AViewHeight);
+end;
+
+function BlockCardRowNext(ACard: TBlockCardKind; ACount, ASel,
+  ADelta: Integer): Integer;
+begin
+  if ACount <= 0 then
+    Exit(0);
+  Result := (ASel + ADelta) mod ACount;
+  if Result < 0 then
+    Result := Result + ACount;
+end;
+
+function BlockCardEscStep(ACard: TBlockCardKind; AHasText,
+  AHasSel: Boolean): TBlockCardEscStep;
+begin
+  if ACard = bcCancel then
+    Exit(besPark);
+  if AHasText then
+    Exit(besLeaveText);
+  if AHasSel then
+    Exit(besClearSel);
+  Result := besPark;
+end;
+
+function KeybindHelpRowsWorkbench(const AMap: TKeybindMap): TKeybindHelpRows;
+var
+  LBase: TKeybindHelpRows;
+  LI: Integer;
+begin
+  LBase := KeybindHelpRows(AMap);
+  System.SetLength(Result, System.Length(LBase) + 3);
+  for LI := 0 to System.Length(LBase) - 1 do
+    Result[LI] := LBase[LI];
+  Result[System.Length(LBase)] := 'question = Tab 走行 / Esc 逐级 park';
+  Result[System.Length(LBase) + 1] := 'permission = Tab 走行 / Esc 逐级 park';
+  Result[System.Length(LBase) + 2] := 'cancel = Esc park（关面板不停 turn）';
 end;
 
 end.

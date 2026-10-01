@@ -48,6 +48,7 @@ begin
   Result.UpdatedAt := Result.CreatedAt;
   Result.Text := AText;
   Result.TopicHint := 'hint';
+  Result.SessionRef := '';
   Result.Pinned := False;
   Result.Archived := False;
   Result.Hash := MemoHashOf(AText);
@@ -79,7 +80,76 @@ begin
   CheckEqual('m-20261001T000000-000001', LOut.Id, 'id survives');
   CheckEqual('hello memo 世界', LOut.Text, 'text survives');
   CheckEqual('hint', LOut.TopicHint, 'topic survives');
+  CheckEqual('', LOut.SessionRef, 'empty session survives');
   CheckTrue(LOut.Hash = MemoHashOf('hello memo 世界'), 'hash recomputed');
+end;
+
+procedure TestCodecSessionRef;
+var
+  LIn, LOut: TMemoEntry;
+  LErr: string;
+begin
+  { 会话备注往返：归属仍项目桶，备注随条目走 }
+  LIn := MakeEntry('m-20261001T000000-000021', 'session note');
+  LIn.SessionRef := 's-20261001T000000-1';
+  CheckTrue(TryMemoEntryFromJson(MemoEntryToJson(LIn), LOut, LErr),
+    'session roundtrip parses');
+  CheckEqual('s-20261001T000000-1', LOut.SessionRef, 'session survives');
+  { 老数据缺键兼容：无 session_ref 即空，不拒收 }
+  CheckTrue(TryMemoEntryFromJson(
+    '{"v":1,"id":"m-1","created_at":"t","text":"hi"}', LOut, LErr),
+    'legacy without session parses');
+  CheckEqual('', LOut.SessionRef, 'legacy session empty');
+  { 非字符串容忍：数字备注即空 }
+  CheckTrue(TryMemoEntryFromJson(
+    '{"v":1,"id":"m-1","created_at":"t","text":"hi","session_ref":123}',
+    LOut, LErr), 'numeric session tolerated');
+  CheckEqual('', LOut.SessionRef, 'non-string session ignored');
+  { 非法备注归一：含 / 即空，不污染正文 }
+  CheckEqual('', MemoNormalizeSessionRef('a/b'), 'slash session invalid');
+  CheckEqual('', MemoNormalizeSessionRef('a..b'), 'dotdot session invalid');
+  CheckEqual('', MemoNormalizeSessionRef('a\b'), 'backslash session invalid');
+  CheckEqual('', MemoNormalizeSessionRef('.'), 'single dot session invalid');
+  CheckEqual('s-aaa', MemoNormalizeSessionRef('  s-aaa  '),
+    'session trims spaces');
+  CheckEqual('', MemoNormalizeSessionRef('a' + Chr(1) + 'b'),
+    'control char session invalid');
+  CheckTrue(MemoIsValidSessionRef(''), 'empty session valid');
+  CheckTrue(MemoIsValidSessionRef('s-20261001T000000-1'), 'normal session valid');
+end;
+
+procedure TestFilterSession;
+var
+  LE: array of TMemoEntry;
+  LIdx: TMemoIndexArray;
+begin
+  System.SetLength(LE, 3);
+  LE[0] := MakeEntry('m-1', 'alpha');
+  LE[0].SessionRef := 's-aaa';
+  LE[1] := MakeEntry('m-2', 'beta');
+  LE[1].SessionRef := 's-bbb';
+  LE[2] := MakeEntry('m-3', 'gamma');
+  LE[2].SessionRef := '';
+  { 文本筛含会话第四面：搜会话串命中对应条目 }
+  LIdx := MemoFilterIndices(LE, 's-aaa');
+  CheckEqual(1, System.Length(LIdx), 'session text hits one');
+  CheckEqual(0, LIdx[0], 'session text hits first');
+  { 会话来源筛：空即全量，非空精确相等（查询串先归一） }
+  LIdx := MemoSessionIndices(LE, '');
+  CheckEqual(3, System.Length(LIdx), 'empty session matches all');
+  LIdx := MemoSessionIndices(LE, 's-bbb');
+  CheckEqual(1, System.Length(LIdx), 'session filter hits one');
+  CheckEqual(1, LIdx[0], 'session filter hits second');
+  LIdx := MemoSessionIndices(LE, '  s-bbb  ');
+  CheckEqual(1, System.Length(LIdx), 'session query trims');
+  LIdx := MemoSessionIndices(LE, 's-bb');
+  CheckEqual(0, System.Length(LIdx), 'session filter exact not prefix');
+  LIdx := MemoSessionIndices(LE, 's-missing');
+  CheckEqual(0, System.Length(LIdx), 'unknown session matches none');
+  CheckTrue(MemoMatchesEx('x', '', 'm-9', 's-aaa', 's-aaa'),
+    'ex matches session');
+  CheckTrue(MemoMatchesEx('x', '', 'm-9', 's-aaa', 'S-AAA'),
+    'ex folds session case');
 end;
 
 procedure TestCodecBadJson;
@@ -253,6 +323,8 @@ begin
     CharKey('j')) = mkDown, 'list j downs');
   CheckTrue(MemoKeyOf(True, False, False, False,
     CharKey('/')) = mkFilter, 'list slash filters');
+  CheckTrue(MemoKeyOf(True, False, False, False,
+    CharKey('s')) = mkSessionOnly, 'list s toggles session view');
   CheckTrue(MemoKeyOf(True, False, True, False,
     CharKey('y')) = mkDeleteYes, 'confirm y deletes');
   CheckTrue(MemoKeyOf(True, True, False, False,
@@ -639,6 +711,112 @@ begin
   end;
 end;
 
+procedure TestSessionMemoSessionAssoc;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  LHome: string;
+  Fx: array[0..3] of TTuiEffect;
+  LEv: nextpas.core.tui.event.TEvent;
+  LIds, LPin, LArch: TStringArray;
+  LBack: TMemoEntry;
+  LErr: string;
+
+  procedure Key(ACode: TKeyCodeKind; ACh: LongWord);
+  begin
+    LEv := KeyCodeEvent(ACode, []);
+    LEv.Key.Ch := ACh;
+    Sess.ApplyEvent(LEv.Key, Fx);
+  end;
+
+  procedure TypeStr(const S: string);
+  var
+    LJ: Integer;
+  begin
+    for LJ := 0 to Integer(UTF8CodePointCount(PByte(S),
+      System.Length(S))) - 1 do
+    begin
+      LEv := KeyCodeEvent(kcChar, []);
+      LEv.Key.Ch := UTF8CodePointAt(S, LJ);
+      Sess.ApplyEvent(LEv.Key, Fx);
+    end;
+  end;
+
+begin
+  { 会话关联：归属项目桶（两会话同桶互见），备注按会话筛 }
+  LHome := TestTmpRoot('memo-sessassoc');
+  try
+    Th := TuiThemeBuild(ttGrokNight);
+    Sess := TuiSession.Create(Th);
+    try
+      Sess.SetSessionHome(LHome);
+      Sess.SetMemoHome(LHome, 'wk-assoc');
+      { 会话 A 记一条 → 盘上带 A 备注 }
+      Sess.SetMemoSession('s-aaa');
+      Sess.OpenMemo;
+      Key(kcChar, Ord('n'));
+      TypeStr('note from a');
+      Key(kcEnter, 0);
+      CheckEqual(1, Sess.MemoRowCount, 'a saves one');
+      CheckTrue(MemoStoreReadIndex(LHome, 'wk-assoc', LIds, LPin, LArch),
+        'index reads after a');
+      CheckEqual(1, System.Length(LIds), 'index has one after a');
+      CheckTrue(TryMemoEntryFromJson(
+        MemoStoreTakeJson(LHome, 'wk-assoc', LIds[0]), LBack, LErr),
+        'a entry parses');
+      CheckEqual('s-aaa', LBack.SessionRef, 'a stamps session');
+      Sess.CloseMemo;
+      { 会话 B 记一条 → 同桶两条互见 }
+      Sess.SetMemoSession('s-bbb');
+      Sess.OpenMemo;
+      Key(kcChar, Ord('n'));
+      TypeStr('note from b');
+      Key(kcEnter, 0);
+      CheckEqual(2, Sess.MemoRowCount, 'b sees both');
+      { s 切本会话筛 → 只看 B；再切回看全部 }
+      Key(kcChar, Ord('s'));
+      CheckTrue(Sess.MemoSessionOnly, 'session view on');
+      CheckEqual(1, Sess.MemoRowCount, 'session view shows one');
+      Key(kcChar, Ord('s'));
+      CheckEqual(2, Sess.MemoRowCount, 'session view off shows all');
+      { 换回 A 切筛 → 只看 A }
+      Sess.SetMemoSession('s-aaa');
+      Key(kcChar, Ord('s'));
+      CheckEqual(1, Sess.MemoRowCount, 'a session view shows one');
+      { 筛开时瞬态空会话不丢筛意：空时掩码停筛，回到非空仍筛 }
+      Sess.SetMemoSession('');
+      CheckFalse(Sess.MemoSessionOnly, 'empty masks session view');
+      CheckEqual(2, Sess.MemoRowCount, 'empty masks filter off');
+      Sess.SetMemoSession('s-aaa');
+      CheckTrue(Sess.MemoSessionOnly, 'back to a restores view');
+      CheckEqual(1, Sess.MemoRowCount, 'back to a restores one');
+      Key(kcChar, Ord('s'));
+      Sess.CloseMemo;
+      { 无会话备注时 s 给提示不切空视图 }
+      Sess.SetMemoSession('');
+      Sess.OpenMemo;
+      CheckEqual(2, Sess.MemoRowCount, 'no session sees all');
+      Key(kcChar, Ord('s'));
+      CheckFalse(Sess.MemoSessionOnly, 'no session stays off');
+      CheckEqual(2, Sess.MemoRowCount, 'no session keeps all');
+      { 会话筛 + 过滤串叠加：AND 语义，空态报组合文案 }
+      Sess.SetMemoSession('s-aaa');
+      Key(kcChar, Ord('s'));
+      Key(kcChar, Ord('/'));
+      TypeStr('zzz-no-match');
+      CheckEqual(0, Sess.MemoRowCount, 'session+filter misses');
+      Key(kcEsc, 0);
+      CheckEqual(1, Sess.MemoRowCount, 'esc clears filter keeps session');
+      Key(kcChar, Ord('s'));
+      Sess.CloseMemo;
+    finally
+      Sess.Free;
+    end;
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
 procedure TestSessionMemoKeys2;
 var
   Sess: TuiSession;
@@ -898,6 +1076,8 @@ end;
 begin
   T := TTestSuite.Create('code888.tui.memo (M-memo)');
   T.Test('codec roundtrip', @TestCodecRoundtrip);
+  T.Test('codec session ref', @TestCodecSessionRef);
+  T.Test('filter session', @TestFilterSession);
   T.Test('codec bad json', @TestCodecBadJson);
   T.Test('codec over cap', @TestCodecTooLarge);
   T.Test('codec non-string tolerated', @TestCodecNonStringTolerated);
@@ -922,6 +1102,7 @@ begin
   T.Test('store rebuild deterministic', @TestStoreRebuildDeterministic);
   T.Test('slash memo parity', @TestSlashMemoParity);
   T.Test('session memo loop', @TestSessionMemoLoop);
+  T.Test('session memo session assoc', @TestSessionMemoSessionAssoc);
   T.Test('session memo keys2', @TestSessionMemoKeys2);
   T.Test('session memo edge', @TestSessionMemoEdge);
   T.Test('session memo home switch', @TestSessionMemoHomeSwitch);

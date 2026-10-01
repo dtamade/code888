@@ -47,10 +47,18 @@ type
   end;
 
 { 解析 data URI → 解码字节 + 元数据。
-  ARef 形如 `data:image/png;base64,<b64>`；前缀不匹配 / base64 非法 /
-  超长（> 64MB）→ False。ABytes 归调用方所有。 }
+  ARef 形如 `data:image/png;base64,<b64>`；五级门（对齐 TuiImageInspect，
+  G13-2：deny-ext/empty/over-cap/bad-magic/mime-mismatch/broken-image）
+  任一不过 → False。上限走 version 单源 50MB
+ （kTuiImageMaxFileBytes；64MB 本地键已删，见附录草稿 G13-1）。
+  ABytes 归调用方所有。生成网关 signature 不变。 }
 function TuiImageFromDataUri(const ARef: string; out AMime: string;
   out ABytes: TBytes; out AMeta: TTuiImageMeta): Boolean;
+{ G13 单源 guard 纯面（补刀 D1）：over-cap 比较唯一入口（默认 cap 传
+  version 单源；小 cap 仅门测边界用）。64MB 键零消费由门测 +
+  check-modules G13-SINGLE-SOURCE 双钉。 }
+function TuiImageOverCap(ALen: Int64;
+  ACap: Int64 = CODE888_TUI_IMAGE_MAX_FILE_BYTES): Boolean;
 
 { PNG 尺寸：IHDR 第 16/20 字节（大端）。非 PNG 签名或不足 24 字节 → False。
   渲染面只认 PNG（kitty f=100 直传）；其余格式降级文本。 }
@@ -228,13 +236,13 @@ end;
 function TuiImageFromDataUri(const ARef: string; out AMime: string;
   out ABytes: TBytes; out AMeta: TTuiImageMeta): Boolean;
 const
-  kMaxImageBytes = CODE888_TUI_IMAGE_MAX_BYTES;
   kPrefix = 'data:';
 var
   LSemi, LComma: Integer;
-  LHead, LEnc: string;
+  LHead, LEnc, LMime, LBytesMime: string;
   LBytes: TBytes;
   LW, LH: Integer;
+  LInfo: TImageInfo;
 begin
   AMime := '';
   ABytes := nil;
@@ -256,6 +264,14 @@ begin
   if not ((LEnc = 'base64') or (LEnc = 'BASE64')) then
     Exit;
 
+  { G13 (1)deny-ext：头 mime 须进后缀白名单。data URI 无路径，后缀由头
+    mime 派生 `x.<ext>` 经 TuiImageMimeOfPath 复判（白名单单源不分家；
+    `image/svg+xml`/`image/bmp` 等旧 True+Valid=False，现 False）。 }
+  LMime := LowerCase(LHead);
+  if TuiImageMimeOfPath('x.' + System.Copy(LMime, 7,
+    System.Length(LMime) - 6)) = '' then
+    Exit;
+
   LBytes := nil;
   try
     LBytes := Base64Decode(System.Copy(ARef, LComma + 1,
@@ -265,17 +281,33 @@ begin
       { 非法 base64（外来 data URI 可能损坏）→ 安全拒绝，不抛 }
       LBytes := nil;
   end;
+  { G13 (2)empty }
   if System.Length(LBytes) = 0 then
     Exit;
-  if System.Length(LBytes) > kMaxImageBytes then
+  { G13 (3)over-cap：version 单源 50MB（G13-1；64MB 本地键已删） }
+  if TuiImageOverCap(System.Length(LBytes)) then
     Exit;
 
-  AMime := LowerCase(LHead);
+  { G13 (4)bad-magic + mime-mismatch：魔数不明或与头 mime 不一致 → 拒
+    （旧不验魔数，非图/错配字节曾 True+Valid=False，现 False）。 }
+  LBytesMime := TuiImageMimeOfBytes(LBytes);
+  if LBytesMime = '' then
+    Exit;
+  if LBytesMime <> LMime then
+    Exit;
+  { G13 (5)broken-image：头探维度先行（core image.dispatch.ImageProbeInfo
+    只探头不全解码，永不抛；全解码仅按需在 G11 LRU）。截断等魔数过但
+    维度过不去的字节旧 True+Valid=False，现 False。 }
+  if not ImageProbeInfo(LBytes, LInfo) then
+    Exit;
+
+  AMime := LMime;
   AMeta.Mime := AMime;
   AMeta.ByteLen := System.Length(LBytes);
   AMeta.Hash := TuiImageHash64(LBytes);
-  { 只有 PNG 能 kitty f=100 直传；其余格式 → 元数据降级（Valid=False 时
-    Width/Height 可能仍由降级路径用；统一在此解析） }
+  { 只有 PNG 能 kitty f=100 直传（core P5 前占位，见附录草稿 G13-4）；
+    其余格式 → 元数据降级（Valid=False 时 Width/Height 保持 0，零可见变化；
+    inspect 侧维度照常返回，两门分工不变，见 G13-2）。统一在此解析。 }
   if AMime = 'image/png' then
   begin
     if TuiPngSize(LBytes, LW, LH) then
@@ -550,7 +582,7 @@ begin
   AUri := '';
   LMime := TuiImageMimeOfPath(APath);
   if (LMime = '') or (not FileExists(APath))
-     or (FileSize(APath) > kTuiImageMaxFileBytes) then
+     or TuiImageOverCap(FileSize(APath)) then
     Exit;
   try
     LB := ReadFile(APath);
@@ -590,7 +622,7 @@ begin
     Exit;
   end;
   { (3)上限（version 单源，防超大字节内存风暴） }
-  if System.Length(AData) > kTuiImageMaxFileBytes then
+  if TuiImageOverCap(System.Length(AData)) then
   begin
     AReject := 'over-cap';
     Exit;
@@ -618,6 +650,13 @@ begin
   AWidth := LInfo.Width;
   AHeight := LInfo.Height;
   Result := True;
+end;
+
+{ G13 单源 guard 纯面（补刀 D1）：over-cap 比较唯一入口。 }
+function TuiImageOverCap(ALen: Int64;
+  ACap: Int64 = CODE888_TUI_IMAGE_MAX_FILE_BYTES): Boolean;
+begin
+  Result := ALen > ACap;
 end;
 
 end.

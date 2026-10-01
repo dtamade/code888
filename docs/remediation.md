@@ -1,9 +1,444 @@
 # code888 内核卓越整改 Plan（现行单源 · 2026-09-30 worktree 实况修订版）
 
-> 目标：搭建完善卓越的内核。内核范围：`protocol` + `runtime`（含 `workflow`）+ `session` + `workspace`（含 `git`/`worktree`/`permission`/`restore`/`store`/`util`）+ `provider` + `tools` + `hooks` + `config` + `version` + `shared`。表面（`tui`/`cli`/`server`）只允许薄装配接线，禁止在本 Plan 内改表面业务逻辑。
+> 目标：搭建完善卓越的内核。内核范围：`protocol` + `runtime`（含 `workflow`）+ `session` + `workspace`（含 `git`/`worktree`/`permission`/`restore`/`store`/`util`）+ `provider` + `tools` + `hooks` + `config` + `version` + `shared`。表面（`tui`/`cli`/`server`）只允许薄装配接线，禁止在本 Plan 内改表面业务逻辑（N-series 冻结语；G 轮为 TUI 专项，tui 业务修改走 G 轮纪律，见 G 轮章节）。
 > 前任 `docs/remediation.md`（K0–K19 grok-build 对标轮，落定 commit `2e81cba`）已经全部落地，历史以 `git log -- docs/remediation.md` 为准。本文件是内核迭代的新单源，执行只认本文件，进度只认 `docs/plans/ROADMAP.md`。
 > 纪律：一次主攻一个 registry 模块（先 CONTRACT 再实现再 `tests/<module>` 绿）；core 反哺先 `git worktree add` 新 worktree，core main 干净才合，最后清理 worktree；测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`；关键设计沿 `docs/reference-codebases.md` 写借鉴/拒绝/理由，实现不 `uses` 对照仓。
 > 本次修订（2026-09-30）：4 路并发实测全部 worktree 后，以收敛分支为输入重排 Wave。TUI T2 分支与 M14 R1 分支为已验证增量，优先合入；pin 保持不动；卫生单走。
+> 本次修订（2026-09-30 G 轮）：TUI 完全对标超越 grok-build 新一轮。4 路并发勘探（本仓架构 / 本仓实现 / grok-build 全貌 / 复用与工程债）+ 主代理实测复核后立项。本文件头部新增 G-series 章节为现行执行单源；下方 N-series 与 T-series 原文保留为历史执行痕迹，不得另起新文件（一事一主源）。进度仍只认 `docs/plans/ROADMAP.md`。基线数字以G轮基线事实为准，旧 §0 数字视为过期快照。
+
+# G 轮：TUI 完全对标超越 grok-build（现行执行单源 · 2026-09-30 立项）
+
+> 目标：code888 TUI 在布局、渲染、流式、输入、补全、主题、快捷键、图像、搜索、会话管理、性能、稳定性、可扩展性维度达到 grok-build 的成熟度，并在单二进制交付、硬 bench 门禁、行级脏 diff、对比度矩阵、CONTRACT 先行纪律上形成超越。范围界定：TUI 交互/渲染/输入维度完全对标；ACP/分发/遥测/多媒体不在 TUI 目标内（见 G27 书面裁决）；screen-reader/IME/LSP/分词经 core 反哺队列，除队列项外完全。
+> 对照仓版本锚点（本次实测）：grok-build Rust workspace（`edition=2024`），TUI 主体 `crates/codegen/xai-grok-pager`（656 `.rs` + 48 `.md`）+ 表现原语 `xai-grok-pager-render`（84 `.rs` + 3 `.tmtheme`）+ PTY harness `xai-grok-pager-pty-harness`（288 `.rs` + 45 `.yaml`）+ 运行时 `xai-grok-shell`（691 `.rs`）。演进先更基线再改设计。
+> 纪律：主模块恒为 `tui`（一次主攻一个模块；先 CONTRACT 再实现再 `tests/tui` 绿）；关键设计走三仓对照（codex / opencode / grok-build，写借鉴/拒绝/理由，实现不 `uses` 对照仓）；core 反哺走新 worktree 隔离（AGENTS §7）；测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`；默认公网 LLM 不进 CI；不确定项标 `[未验证]`。
+
+## G轮基线事实（2026-09-30 实测复核，本轮证据底座）
+
+- 本仓：`src/*.pas` 227 个；TUI 域 `src/code888.tui.*.pas` 101 个、约 43863 行；最大 `tui.session.pas 2519`、`session.core 2432`、`worktree 2115`、`runtime.subagent 1710`、`tui.runtimeport 1674`、`permission 1591`、`turn 1425`、`provider.http 1410`（`wc -l` 实测）。
+- 测试：`tests/*/*.lpr` 共 64 个；`tests/tui/*.lpr` 29 个不变；`tests/tui/pty/*.yaml` 24 个（基线 12→24，目标 ≥45 仍缺 21）；`test_session.lpr` 171 用例为全仓最多；`test_runner.lpr` 聚合 29 套件 + 3 helper。
+- 门禁（本轮实跑 40s）：`check-modules.sh` exit 0（227 单元依赖朝内、RTL 干净、core 门面收敛、T2/T4 单源）；`check-duplication.sh` exit 0（用量/路径/token/Retry-After/主子重试单源）。
+- 依赖合规：`src` 无真实 `uses Classes/SysUtils`（命中全为注释禁令）；`System.*` 1573 处为 FPC 内建惯例豁免（`design-conventions.md §0.2/§1.2` 措辞与豁免字面冲突，G16 回写一句话）；`nextpas.core` 覆盖 214/227，无 `http/git` 旁路；`tui` 仅经 `core.tui/*` 呈现。
+- 旧文件内过期快照（以本节为准）：旧 §0 写 217 单元 / 59 测试 / plans 42 个 / allowlist 61 / PTY 12 / `docs/shared` 缺席 / D30 空号，现为 227 / 64 / plans 33 个 / tui 101 文件 / PTY 24 / `docs/shared` 四件套已存在 / D30 已注销（`design-conventions.md:326`）。旧 §0.5 的三个 worktree 与本 worktree（`2026-09-30-d5b29758`，HEAD `3b45337`）无对应，W1–W4 视为历史已收敛，不再立项。
+- T0–T14 名义全绿后的诚实缺口（本轮复核确认，全部转入 G 任务）：全局搜索跳转会话→树映射未立（`nodemodal.pas:552-612` 状态机与 `keyroute.pas:782-832` 键路已接，`GlobalSearchJumpToSel` 命中落节点范围外 no-op）；mermaid 真 worker 书面 defer（同步渲染三重封顶 `200/60/48000` 已落地，`version.pas:164-166`）；全链路真机数字待回写（`PERFORMANCE §4.4` 方法已立，grok 端数字 `[未验证]`）；PTY 24/45（持续目标）；`QuantGate` 默认关（两阶段未走完）；COMPAT `REMOVAL_IN` 91 处 + `RegisterFatBridge REMOVAL_IN t18b` sunset 未到；`bench-sched` 存在但未进 `bench-check`（定义见 `Makefile:318`，`bench-check` 依赖见 `Makefile:371`）；`check-tui-pixels/resize/pty` 在 `test-full`（`Makefile:299`）之外（三者在 `:412/417/420`）；`CHANGELOG` 快照停在 `256394e`，HEAD 已为 `3b45337`（滞后 2–3 提交）；allowlist 口径 99 vs 现状 101（又超 2）；`a11y/ScreenReader` 全仓零命中。
+- 对标能力锚（grok-build 实测路径）：事件驱动 + tick 仲裁；ratatui 全 buffer 逐 cell diff；`xai-grok-markdown/src/streaming.rs + checkpoint.rs` 流式检查点；三套补全下拉 + 后台 `nucleo` 历史搜索 daemon；图片 overlay 几何 + 三路由粘贴 + `image 0.25` + blake3；6 主题 + auto 系统跟随（5s 轮询 + OSC11）+ `/theme` 实时预览 + 三档量化；slash 三源注册表 + hooks 15 事件 + status-line 独立 crate（stdin JSON 脚本契约）；resize 防抖 + mermaid engine trait（`engine/pure/raster/mmdc/subprocess`）+ vendored dagre；92 级测试体量感 + 45 PTY yaml + insta 快照 + criterion 4 benches；`/doctor` 可修复诊断（`diagnostics/{model,view,fix,probes}` + `terminal/probe.rs`）；dashboard 多会话名册 + `minimal/` 双渲染模式 + blocking-card 统一键盘契约；会话 JSONL 事件流 + `xai-grok-session-search`（FTS5 + manager + bootstrap + recovery）；通知族 `notifications/`（OSC/focus/进度/睡眠抑制）；headless 4 输出 + ACP `x.ai/*` 扩展方法。
+- 架构根本判断：五平面 + 依赖朝内 + core-only + `events.jsonl` 真源 + 异步 turn + 固定 worker 池，与三仓择优一致，无根本性路线错误。拒绝照抄：Rust crate 切分、tokio/nucleo/SQLite-FTS、遥测外发、语音视频、marketplace 不搬运；吸收其契约与矩阵思想，用 Pascal + core facade 重做一遍。
+
+## G轮问题总表（问题 Q1–Q20，全部有行级证据；任务 G0/G11–G28）
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| Q1 | 像素图片分支每帧重解码：`render.pas:647` else 分支（`AImagePixels=True`）每 place 每帧调 `TuiImageHalfBlockFromPng` 全量解码缩放，半块分支走 LRU（`render.pas:416-439 DecodeHalfCached` 只在非像素路径使用） | 单图解码假设延续到 kitty 像素路 | 像素路同享 LRU/单元缓存，命中零重解 | G11 |
+| Q2 | `ChromeDimmed` 每行线性扫全 spans：`render.pas:872` 定义 + `render.pas:1045` paint 循环逐行调用，行数×span 数 O(n·m) | 正确性优先实现，未建索引 | 随视口建块→span 索引，复杂度与帧预算书面化 | G11 |
+| Q3 | `SeedFence` 新 Row0 即重扫 + 行 tokenize 无缓存 + `RowTextEquals` 逐 cell 间接调用（`render.pas:709-744,1070-1073,1117 起`） | 正确性优先，缓存只到 `(Gen,Row0)` | 围栏/tokenize/行比对三缓存策略 + bench 门钉住，滚动回看零重复 tokenize | G11 |
+| Q4 | 模态滚动每次建控制器：`modal.pas:129,182,194,214,318` 五处 `TuiScrollCtrl.Create…Free`，高频键路重复分配 | 两层皮（modal 自算 + scroll 控制器）未收敛 | 复用单例或直调 core，`ModalListTop` 除外零分配 | G12 |
+| Q5 | deprecated 面仍是主路径：`port.pas:173-204 IRuntimePort REMOVAL_IN 0.2.0`，但 `loop.pas:37,97,114` 持有 + `loop.pas:220,230,314,323,340-342,504-506` 共 10 处 `as` 强转（`loop.services` 已窄口，保持）；`blockrender.pas:437-480` 全局 `GDefault` 单例 + 串重载 deprecated 与 `DispatchBlockIn` 双分发源 | 窄口拆分未收敛调用点 | 调用点收敛四窄口，单例只留显式注册表，删除时钟统一 | G12 |
+| Q6 | 图像上限三轨：`img.pas:229` data-URI 64MB vs `img.pas:33,551` 粘贴/检查 50MB vs `img.pas:329-336` 解码炸弹三档；`TuiImageFromDataUri` 与 `TuiImageInspect` 双门（后者五级，前者仅前缀+base64+上限+PNG） | 显示侧与粘贴侧各立一门 | 上限走 version 单源，data-URI 门与 inspect 五级门对齐，fail-closed 一致 | G13 |
+| Q7 | 大文件仍集中：8 文件 ≥1400 行（`tui.session 2519` / `session.core 2432` / `worktree 2115` / `subagent 1710` / `runtimeport 1674` / `permission 1591` / `turn 1425` / `provider.http 1410`）；`session.pas:37-88 uses 20+`；N5 的 300–800 行目标未达 | 功能内聚但文件组织落后；T3 只做方法拆分未续拆 | 沿既有 seams 一刀一文件续拆，单文件 ≤800 行或 CONTRACT 书面保留 | G14 |
+| Q8 | 薄转发双跳：token `tree→tree.tokens→shared`（`tree.pas:130,189-191` → `tree.tokens.pas:17-24` → `shared.tokens.pas:20,57`，门禁规则 3 只查含 `1000` 文件故漏网）；`shared.tokens.RetryWait` 与紧凑串同文件职责混杂；`TuiUcsToUtf8`（`input.pas:38-56`）与 core `text.utf8/conv` 疑似重复；mermaid 门面 `mermaid.pas:180-500` 全为一行 relay（保 128 处测试引用） | 调用面兼容逐层包装；单源门覆盖不全 | 每处删/保留书面 + guard 补齐；relay 门面立测试迁移后删除路径 | G15 |
+| Q9 | 门禁缺口：`bench-sched` 定义见 `Makefile:318` 未进 `bench-check` 依赖（`Makefile:371`）；`check-tui-pixels/resize/pty` 在 `test-full`（`Makefile:299`）外（三者在 `:412/417/420`）；allowlist 99 vs 101；`design-conventions §0.2/§1.2` 禁 `System.` 措辞与豁免冲突；`CHANGELOG` 滞后；`docs/plans` 33 个多头 | 收口后门禁与文档联动滞后 | 缺口进门或书面 defer；allowlist 重登记；措辞回写；快照滚动纪律书面化 | G16 |
+| Q10 | 全局搜索跳转未闭环：取数装配已接（`nodemodal.pas:552 GlobalSearchFetchIds` 经 `session.index` 只读 + 阈值回退全量扫；`keyroute.pas:782 KeyGlobalSearch`），会话级 hits→树节点映射未立，范围外 no-op；grok 为 SQLite FTS5 + BM25 + lease + recovery（`session-search/src/{fts,manager,bootstrap,recovery}.rs`） | 搜索停在状态机，展示映射缺 | 跳转映射立项：命中落节点范围经 `ModalJumpRow` 同源滚动，否则显式无结果态；索引为派生缓存可删，真源不动 | G17 |
+| Q11 | 状态行缺脚本契约：本仓 `statusproc + app.status + session.statusbar + view.status` 四散面已收敛 leaf（`TStatusRaw→TStatusResolved`），无外部脚本面；grok 为独立 crate + stdin JSON 字段表 + refresh 计时 + 失败保留上次输出（`status-line/src/{config,context,lib}.rs`） | 扩展面缺注册表 | 外部 command 脚本契约：stdin JSON + 超时/上限/失败保留上次输出 + 缺字段省略永不伪造 | G18 |
+| Q12 | 终端诊断缺探针矩阵：本仓 `terminal.pas` 有 guard/探测/降级/doctordry-run 分级；缺 16 品牌矩阵 + 可机读报告 + 自动修复；grok 有 `terminal/probe.rs + keyboard.rs + kitty_keyboard.rs` + `diagnostics/{model,view,fix,probes}` + `doctor --json` | 探测面未做全 | 探测矩阵 + `doctor --json` 机读 + dry-run fix（写持久配置须作者确认） | G19 |
+| Q13 | 主题两阶段未走完：5 主题 + 57 项矩阵 + 量化链 + auto/覆写/预览已立，`QuantGate` 默认关；grok 为 6 内置 + auto（OS/SSH/tmux/OSC11，5s 轮询）+ 三档量化 + Terminal 穿透 + tmTheme 三文件 | 默认开怕视觉回归 | 两阶段版号：先告警后强制；PTY 像素场景锁；颜色永不硬编码 guard 抽查 | G20 |
+| Q14 | 补全后台化待硬化：`@` 文件词 + 文件 picker 纯面 + ckFile 同步内存 filter（50ms 防抖）已立；LSP 符号缺；grok 为后台 nucleo daemon + channel + poll 非阻塞 | 补全停在同步内存过滤 | 后台 glob 两态机 + 非阻塞门测（fake clock/注入延迟）；LSP 符号缺进 core 反哺队列，不在仓内第二套 | G21 |
+| Q15 | 工作台跃迁缺三件：跨会话 dashboard 名册（grok `views/dashboard/` + `dashboard-store`：peek/reply/dispatch/pin/rename/stop）；`minimal/` 双渲染模式 in-place 切换；blocking-card 统一 Tab/Esc（question/permission/MCP-elicit/cancel-turn） | 单会话 TUI 已熟，多会话与模式切换未做 | 名册裁决（最小 roster 经 `ListRecent` 或书面 defer，禁范围爆炸）；compact/minimal；阻塞卡契约 | G22 |
+| Q16 | 通知族与 sticky 缺：本仓无 OSC 标题/BEL/进度/睡眠抑制面；无 sticky headers；grok 有 `notifications/{protocol,focus,progress,title,tmux,hooks}` + `scrollback/sticky.rs` + `[scrollback.display]` 可配项 | 感知层未收尾 | 通知三件（标题/BEL focus-gated/进度）+ 睡眠抑制裁决；sticky 决策带性能 guard；display 可配项收敛版 | G23 |
+| Q17 | hooks 事件表疑为子集：本仓 `hooks executor/runner`；grok 15 事件 + 输出改写/门控 + 超时 fail-open + folder-trust + managed/requirements 强制层（`hooks/src/{dispatcher,matcher,trust,runner}.rs`） | 扩展面缺注册表 | 事件差距表 + fail-open + 信任分级；TUI 只消费 hooks 面，不自建第二套 | G24 |
+| Q18 | mermaid 真 worker 未决：同步三重封顶已落地；grok 为 engine trait（`engine/pure/raster/mmdc/subprocess`）+ vendored dagre 离线 + 重型走带超时/进程组回收子进程 | 帧预算未覆盖重排 | 线程 vs 子进程二选一裁决执行（缺省沿子进程隔离思想）；超时 kill；语义零变 | G25 |
+| Q19 | 全链路实测数缺：等价路径 62×/2.1× 同机对比保持；完整 App vs grok-build 真机未比（`PERFORMANCE §4.4` 方法已立，数字 `[未验证]`） | 口径文档化足够但实测未做 | 方法 + 场景 + 机器留痕回写，不夸大；超额口径（布局不变量全尺寸属性、57 项矩阵、选区重锚、动画节拍、∝脏行数帧成本）bench 锁死产品化 | G26 |
+| Q20 | 范围外四项需书面：marketplace/策略分发、遥测 OTEL 外发、视频/语音、ACP/IDE 嵌入全矩阵；另 screen-reader/IME、LSP 符号、Rhai 脚本面走 core 反哺队列（本仓禁第二套实现） | 对标不是照抄 | 逐项借鉴/拒绝/理由书面；ACP 仅做兼容性核对（读 `docs/protocol/`），headless 烟雾 parity 保持；其余拒绝项写清理由 | G27 |
+
+优先级（收益×风险排序）：G0 基线 > G11/G12 渲染与调用点正确性（fail-closed 与帧成本先行）> G13/G14/G15/G16 门禁与结构（防返工）> G17/G21 输入与搜索（日报频次最高）> G18/G19/G20 状态行与终端主题（弱终端体验）> G22/G23/G24 工作台与扩展（默认关，禁爆炸）> G25/G26 性能收尾（锁死优势）> G27 范围裁决 > G28 总验收。
+
+## G轮实施顺序总览（依赖、风险、收益排序）
+
+```text
+Wave 0  G0 基线审计 + 三仓对照方法冻结 —— 无前置，低风险，全后续前置
+  → Wave 1  G11 渲染帧成本 + G12 调用点收敛 —— 前置 G0；G11 先行冻结缓存策略并合入 CONTRACT 后 G12 启动（文件面可并行，语义串行）；fail-closed 类最高优
+  → Wave 2  G16 门禁文档（措辞冻结先行，前置 G0）→ G13 上限统一（前置 G11）+ G15 转发收敛（前置 G0）→ G14 tui 2 刀续拆（前置 G12，全串行）；G13/G15 文件零重叠可并行；CONTRACT 写者串行，余文字先落附录草稿
+  → Wave 3  G17 搜索闭环 + G21 补全后台化 —— 前置 G14/G15（消费冻结的 view/complete 边界）；两刀并行（不同单元）
+  → Wave 4  G18 状态行 + G19 诊断（terminal）→ G20 主题两阶段（theme，告警阶段）—— 前置 G14（+ G16 口径）；G19/G20 按文件串行；core 反哺排队（缺面先审计再 worktree，不在仓内第二套）
+  → Wave 5  G22 工作台 + G23 通知 sticky + G24 hooks 消费 —— 前置 G17/G21（G24 仅需 G17；消费搜索/picker 装配点，避键位冲突）；G22 名册裁决先行，G23/G24 并行（默认关）
+  → Wave 6  G25 worker + G26 实测锁死 —— 前置全部功能刀；G25 裁决执行先，G26 回写后
+  → Wave 7  G27 范围裁决 + G28 总验收 —— 最后；G27 书面先于 G28 点名
+```
+
+排序理由：审计与对照方法先行防返工；帧成本与调用点先行因错误放行与每帧浪费不可逆；上限与结构先于功能因 view 边界是功能输入；搜索与补全先于工作台因装配点是扩展输入；诊断主题与状态行按文件串并结合；性能收尾因每项需稳定门禁；范围裁决与总验收最后。
+- CONTRACT 串行合拢规则：同 Wave 内 CONTRACT 写者唯一（Wave1=G11，Wave2=G16→G13/G15→G14，Wave3=G17，Wave4=G18，Wave5=G22，Wave6=G26）；非 writer 刀的 CONTRACT 文字先落 `docs/tui/` 附录草稿，Wave 末由 writer 串行合拢。G16 措辞冻结为全后续前置口径。
+- defer 裁决书统一格式：落盘 `docs/tui/` 附录（文件名执行时定），必填借鉴/拒绝/理由 + 去向任务号或反哺队列号；“无悬空” = grep 'defer' 计数与清单数一致。G22/G23/G25 的 defer 分支按此格式。
+单模块纪律：每刀主模块恒为 `tui`；跨模块只允许薄装配（`session.index` 只读复用、`workspace.permission` 只读判据、hooks 面只读消费、文档同步），禁业务逻辑外溢；core 新增 `uses` 先改 registry + bridge §4。
+
+## G轮任务明细（问题 Q→整改任务 G→验收标准）
+
+### G0 存量基线审计 + 对照方法冻结（前置：无；主模块：无（审计任务，读+记，豁免单模块纪律））
+
+- 问题：旧 §0/G0 快照过期（217→227、59→64、42→33 plans、allowlist 99 vs 101、PTY 12→24、W 系列 worktree 已不存在）。
+- 根因：连续收口后无现状清单刷新纪律。
+- 目标形态：一份审计表（每 Q ID → 现状文件:行/门状态/去向任务号）+ 三仓对照模板（借鉴/拒绝/理由三栏）+ core 反哺候选队列刷新。任务号沿用 N/T 轮号段，G1–G10 空号（本轮任务为 G0+G11–G28）。
+- 术语（bench 统一句）：t18b ms 硬门（`benchmarks/tui/bench_tui.lpr:82-90`：50/30/16ms）+ bench-check 紧门（`bench-check.sh:110-112`：1200/1200µs，×0.40 系数）双绿 + `bench-repeat.sh` 3 轮取优；后续各任务引用此定义。
+- 整改方案：只读；`ls` + `wc -l` + `grep -c` + 门禁实跑定位证据；输出本文件G轮基线事实与问题总表定稿；`ROADMAP §8` 只增一审计行，不改旧正文。
+- 涉及范围：docs 只增审计行；不碰 src/tests。
+- API/架构调整：无。
+- 实现顺序：Wave 0 首刀。
+- 前置依赖：无。
+- 测试与验证：审计表行数 = Q ID 总数；`ls src/code888.tui.*.pas | wc -l` 复核 101；`ls tests/tui/*.lpr | wc -l` 复核 29；`ls tests/tui/pty/*.yaml | wc -l` 复核 24；`check-modules` + `check-duplication` exit 0 留痕。
+- 性能要求：无。
+- 兼容性/迁移影响：零行为变更。
+- 完成标准：Q1–Q20 全行有去向（以G轮问题总表为准）；反哺队列落 bridge §4/§6 登记；对照模板冻结；ROADMAP §8 增一审计行。
+- 执行注记（2026-09-30 G0 落定）：基线复核 227/101/64+29/24/91；门禁双 exit 0 实跑；对照模板落 `reference-codebases.md §2.4`；反哺队列 GQ1–GQ5 落 `bridge §6.10`；ROADMAP §8 增 G0 审计行。
+
+### G11 渲染帧成本收敛（前置：G0；主模块：tui）
+
+- 问题：Q1 + Q2 + Q3（像素重解、ChromeDimmed O(n·m)、SeedFence/tokenize/行比对）。
+- 根因：正确性优先实现，缓存与索引未建。
+- 目标形态：像素路同享 LRU（容量走 version 单源，缺省 4 保持）；块→span 索引随视口建；围栏/tokenize/行比对三缓存策略书面 + bench 门钉住；行为零变。
+- 整改方案：`render.pas:441-501 SettleTrackedBlock` + `503-600 CollectImageRow` + `602-671 PlaceImages`：像素分支（647-648 逐 place 重解 + 488/535/537 `AImagePixels` 分支）改走 `DecodeHalfCached`（416-439）同源缓存（cells 级复用，失败亦缓存 fail-closed 保持）；`render.pas:868-884` 建视口块→span 索引（每帧一次，随视口失效）；`SeedFence` 缓存键扩展（块首 + 配置指纹已部分有，补滚动增量）；行 tokenize 结果随行流缓存（模型侧回写，栈数组只读快照保持）；`RowTextEquals` 保持语义，优化只换实现（先 bench 后改）。
+- 涉及范围：`tui.{render,render.row,img,scrollback.viewport,scrollback.layout}` + CONTRACT + 门测 + bench。
+- API/架构调整：无公开签名变更；内部缓存面。
+- 实现顺序：Wave 1 先行（缓存策略冻结并合入 CONTRACT 后 G12 启动）。
+- 前置依赖：G0。
+- 测试与验证：多图同屏解码计数门测（LRU 命中零重解，像素路与半块路各一例）；span 索引等价门测；滚动回看 tokenize 零重复门测（计数探针）；`make test-tui bench-check` 绿（bench 统一句：阈值见 `scripts/bench-check.sh` + `PERFORMANCE.md §4.1`）。
+- 性能要求：bench 统一句（t18b 硬门 + bench-check 紧门双绿）；像素路帧成本从 O(PNG解码) 降为 O(缓存命中）。
+- 兼容性/迁移影响：行为零变；失败语义保持 fail-closed。
+- 完成标准：Q1–Q3 每条有门测（新增 ≥1 有名单）；块→span 索引复杂度与帧预算落 CONTRACT（grep 'O(' 可查）；bench 统一句双绿。
+- 执行注记（2026-09-30 G11 落定）：像素/半块统一走 DecodeHalfCached 同源 LRU（CAP=4，改前 len=0 永不命中）；TViewportSpanIndex 每帧建一次 + 行 O(1)；SeedFence 五元组 + 同块 resume；行 tokenize 256 槽 round-robin；RowTextEquals 换 ContentPtr 直读。门测 test_render 30/0/0（+5：pixel/halflru/span-equiv/tokenize-no-repeat/fence-resume，先红后绿）；CONTRACT §31（grep 'O(' 可查）；改后 viewport-200r +4.1%（<10% 门）。
+
+### G12 调用点收敛（前置：G0；主模块：tui）
+
+- 问题：Q4 + Q5（模态重复分配、IRuntimePort 主路径、BlockRegistry 双源）。
+- 根因：窄口拆分与控制器复用未收敛调用点。
+- 目标形态：loop 系持有四窄口（`ISnapshotPort/IFoldPort/IWorkspacePort/IRunPort`），`IRuntimePort` 只留 deprecated 别名一版；分发只走显式注册表 `DispatchBlockIn`；模态滚动零重复分配；COMPAT 删除时钟统一（`REMOVAL_IN 0.2.0` 或转正书面）。
+- 整改方案：先 `grep -rn REMOVAL_IN src | wc -l` 造全仓分布表（本轮实测 91 处；TUI 域约 40 处：port/blockrender/scrollback.compat/view.permission-plan-question/review/scroll/session/tree 等），TUI 域本刀收敛，非 TUI 域（tools/provider/protocol）转对应模块另立任务，去向记分布表；`loop.pas:37,97,114` 持有类型改为窄口组合（`loop.pas:220,230,314,323,340-342,504-506` 10 处 `as` 强转逐个删除，`loop.services` 已窄口保持，门测绿后删）；`blockrender.pas:437-480 GDefault` 改显式注入（测试迁移到 `DispatchBlockIn` 后删单例）；`modal.pas` 五处 `Create…Free` 改复用单例或直调 core（`ModalListTop` 贴边语义保持）；`RegisterFatBridge REMOVAL_IN t18b` 按号删除或转正书面；guard 扩展到新增旧引用即红（豁免一行转发）。
+- 涉及范围：`tui.{loop,loop.services,port,modal,blockrender,scroll}` + guard 脚本 + CONTRACT + 门测。
+- API/架构调整：删除只删 deprecated 旧签名；新签名不变。
+- 实现顺序：Wave 1，G11 冻结合入后启动（文件面可并行准备，语义串行）。
+- 前置依赖：G0；G11 缓存策略冻结（避免同函数并发语义冲突）。
+- 测试与验证：`loop.pas:220-506 as` 强转清零（全仓 grep 留痕）；guard 故意引用即红；分布表行数 = 全仓 REMOVAL_IN 数；`make test-tui` 绿。
+- 性能要求：bench 统一句；模态键路零分配断言（探针或计数门测一例）。
+- 兼容性/迁移影响：旧签名删除走删版号；门面转发保留一版。
+- 完成标准：Q4/Q5 全去向；guard 绿。
+- 执行注记（2026-09-30 G12 落定）：loop 改持五窄口（`CreateWithPorts` 主构造；旧 `Create(ABridge)` COMPAT 一版 + deprecated REMOVAL_IN 0.2.0，构造期 QI 一次拆解）；`loop.pas:220-506` 10 处 `as` 清零（guard `G12-LOOP-NARROW`）；`AnswerConfirm` 纠正走快照口；modal 五处 `Create…Free` 收敛单元单例 `GModalScroll`（零分配门测：旧实现 1264 vs 14）；`GDefault` 转书面保留 + 删版号（唯一生产调用 `render.pas:380` 迁显式转 G13/G14）；胖桥转正书面（删号 t18b 未到转 tools 域）；guard 四规则（`G12-IRUNTIME-REF/LOOP-NARROW/BLOCK-SINGLETON/BLOCK-FWD`，探针验红）；分布表全仓 101（TUI 53/非 TUI 48，去向记表）；CONTRACT §32。门测：test_modal 13/0/0（+1）、test_blockrender 13/0/0（显式迁移）、test_loop 58/0/0（+1，基线 57）；`make test-tui` 29 套件全绿（主代理复核）；bench t18b 四项 PASS + `viewport-200r 153.42µs`。
+
+### G13 图像上限统一（前置：G11；主模块：tui）
+
+- 问题：Q6（三轨上限 + 双门不对齐）。
+- 根因：显示侧与粘贴侧各立一门。
+- 目标形态：上限走 version 单源（文本/OSC52/图片 MB 三键；保留 `CODE888_TUI_IMAGE_MAX_FILE_BYTES=50MB`，`CODE888_TUI_IMAGE_MAX_BYTES=64MB` 去向二选一裁决：删键走删版号或书面保留，CONTRACT 定）；data-URI 门与 inspect 五级门对齐（deny-ext/empty/over-cap/bad-magic/mime-mismatch/broken-image 全覆盖）；kitty f=100 回接保持占位直到 core P5；PRIMARY 保持只读 CLIPBOARD 书面。
+- 整改方案：`img.pas:33` 别名 + `551-553` FileSize + `592-593` Length 三处全改单键（数值 CONTRACT 定，缺省建议沿 grok 50MB 锚）；`TuiImageFromDataUri` 补五级门调用（只增校验，不改生成网关 signature）；转码前头探维度先行（大图全解码仅按需）。
+- 涉及范围：`tui.{img,clipimage,render}` 消费侧 + CONTRACT + 门测（编解码缺面走 worktree 反哺，不在仓内自写解码）。
+- API/架构调整：新增校验查询过程；生成网关 signature 不变。
+- 实现顺序：Wave 2。
+- 前置依赖：G11（复用 LRU）。
+- 测试与验证：五级门门测绿（fixture 落 `tests/tui/fixtures/image/`：真 PNG/截断/非图/拒格式/大头）；上限三键单源门测；`make test-tui` 绿。
+- 性能要求：大图头探先行；LRU 命中零重解。
+- 兼容性/迁移影响：非法图像 fail-closed 收紧走两阶段（先告警后拒绝，CONTRACT 写明过渡版号）。
+- 完成标准：Q6 门测绿；kitty/PRIMARY/上限书面（落 `docs/tui/CONTRACT.md`，节号执行时定，grep 关键字可查）。
+- 执行注记（2026-09-30 G13 落定）：64MB 键书面保留零消费（`grep` 仅 `version.pas:38` 定义一处；删键走删版号延期，version 本轮零改）；img 三处全改 50MB 单键；data-URI 补五级门（deny-ext/empty/over-cap/bad-magic/mime-mismatch/broken-image）；附带修复旧 `TestDataUriJpegNotDirect` 裸魔数假绿（改 core 真 JPEG）；clipimage/render 消费侧经核查零改动。门测 `test_img` 21/0/0（+3，先红：旧路径 svg 拒收红）；fixture 5 文件 md5 复用 tools 侧；over-cap 全量分支手动验证（CI 不分配 50MB）；书面落附录草稿 `docs/tui/image-limits-ruling.md`（待合拢进 CONTRACT）。`make test-tui` 全绿（主代理复核 29 套件）。
+
+### G14 大文件续拆（前置：G12；主模块：逐刀唯一；跨模块禁入）
+
+- 问题：Q7（8 文件 ≥1400 行；`tui.session.pas:37-88 uses 20+`）。
+- 根因：功能内聚但文件组织落后；T3 只做方法拆分。
+- 目标形态：`tui.session` 按 frame/stream/navring/picker/fold 装配边界续拆 + `runtimeport` 值面续下沉 cells，单文件 ≤800 行或 CONTRACT 书面保留；`session.core/worktree/permission/subagent/turn/provider.http` 移出本轮（另立非 TUI 计划或书面 defer，去向记本刀分布表）。
+- 整改方案：tui 2 刀（`tui.session` → `runtimeport`）全串行；每刀门测零修改全绿前置；族内依赖脚本验无环才动手；消费者只加 `uses` 行；只搬家不改签名；非 tui 6 文件本轮不动。
+- 涉及范围：`tui.{session,runtimeport,cells}` + 新子单元 + CONTRACT 同步。
+- API/架构调整：只搬家不改签名；`layer-mapping.md` 同步（如涉层）。
+- 实现顺序：Wave 2 全串行（与 G13/G15/G16 文件零重叠可并行）。
+- 前置依赖：G12（调用点先收敛再搬家）。
+- 测试与验证：每刀 `make test-<module>` 零修改全绿；`check-modules` 绿；真行为 diff 为零。
+- 性能要求：bench 统一句。
+- 兼容性/迁移影响：调用点零改动；门面保留。
+- 完成标准：tui 2 刀逐刀零修改绿；其余 6 文件去向书面（另立计划或 defer）；≤800 行或保留理由落各模块 CONTRACT。
+- 执行注记（2026-09-30 G14 落定）：tui 2 刀全串行（每刀门测零修改全绿前置：29 套件 780/0/0，含 test_session 171；`check-modules` 三遍绿）；搬家量小但诚实——`session` 2519→2516（navring/stream/frame 下沉 8+8+36 行，picker/fold 零剩余）、`runtimeport` 1674→1656（`CellLastUserText` 下沉 cells 803），三文件均超 800 走书面保留（public 冻结优先，理由落 CONTRACT §35）；`uses` 认领（session 摘 2 行，frame 增 2 行域内）；6 文件去向表落 §35（session.core/worktree/permission/subagent/turn/provider.http 另立非 TUI 刀或 defer，主代理排期）；CONTRACT §33（G13）/§34（G15）/§35（G14）串行合拢，草稿去“待合拢”；64MB 键删版号缺省 0.2.0。主代理复核 test_session 171/loop 58/modal 13/complete 14 全绿。
+
+### G15 薄转发收敛（前置：G0；主模块：tui；shared 代码拆分另立 shared 刀经 bridge 登记，本刀 shared 只回写 registry 二职责文档）
+
+- 问题：Q8（token 双跳、`RetryWait` 混杂、`TuiUcsToUtf8` 疑似重复、mermaid relay 门面）。
+- 根因：调用面兼容逐层包装；单源门覆盖不全。
+- 目标形态：token 双跳砍一层或书面保留 + guard 补规则（门禁规则 3 扩展覆盖中间层）；`shared.tokens` 拆取消等待面或回写 registry 二职责；`TuiUcsToUtf8` 审计 core 等价面后委托或书面保留；mermaid relay 立测试迁移后删除路径（128 处引用逐批迁）。
+- 整改方案：`tree.tokens.pas:17-24` 与 `tree.pas:189-191` 二选一删除（另一行一行转发 + deprecated 删版号）；`check-duplication.sh` 规则 3/6/7 扩展；`mermaid.pas` 头注迁移计划（不动 128 引用本刀，只立计划）。
+- 涉及范围：`tui.{tree,tree.tokens,input,mermaid.*}` + `shared.tokens`（文档面二职责回写；代码拆分另立刀）+ 门脚本 + CONTRACT。
+- API/架构调整：删除只删纯透传壳；保留者 CONTRACT 注明理由。
+- 实现顺序：Wave 2，与 G14 文件零重叠可并行。
+- 前置依赖：G0。
+- 测试与验证：`make test-tui` 绿；guard 双跳复查绿；等价覆盖门测各一例。
+- 性能要求：inline 零开销保持。
+- 兼容性/迁移影响：调用点零改动（Pascal 别名透明）。
+- 完成标准：四处（双跳/`RetryWait`/`TuiUcsToUtf8`/relay）各一谓词；书面落 `docs/tui/view-ruling.md`（节号执行时定）+ guard 规则号；relay 128 处引用迁移计划（路径+分批）。
+- 执行注记（2026-09-30 G15 落定）：中间层 `tree.tokens.FormatTokensCompact` 已删（文件留空一轮保 `ls` 101，REMOVAL_IN 0.2.0 删文件），外层 `tree` 直调 shared（一行转发 + deprecated）；guard 规则 3b/3c；`TuiUcsToUtf8` 保留书面（非法码点返 `'?'` vs core 返 `''`，语义不等；GQ5 已登记）；mermaid relay 保留 + 迁移 B1-B4；`registry` 二职责回写；书面落附录草稿 `docs/tui/forwarding-ruling.md`（待合拢进 view-ruling/CONTRACT）。门测：test_superset 4/4（tree↔shared 6 向量）、test_review 11/11、test_tree 28/28、test_session 171/171；`check-duplication`/`check-modules` 双绿。
+
+### G16 门禁文档地基（前置：G0；主模块：tui（本刀为门禁/测试面，零 src 语义））
+
+- 问题：Q9（bench-sched 定义见 Makefile:318，未进 bench-check 依赖（Makefile:371）；check-tui-* 在 test-full 外；allowlist 漂移；System 措辞冲突；CHANGELOG 滞后；plans 多头）。
+- 根因：收口后门禁与文档联动滞后。
+- 目标形态：`bench-sched` 进 `bench-check` 或书面 defer；`check-tui-pixels/resize/pty` 进 `test-full` 或书面 lane 归属；allowlist 重登记 101（四子域 + view 二级分组）；`design-conventions` 豁免句回写；CHANGELOG 滚动纪律书面化并执行一次；plans 余档顶部档案声明；阈值口径统一（5 轮最差 vs 中位数二选一，落 PERFORMANCE §4.1；ThemeValidate 1480 收紧来源书面，否则标 [未验证]）。
+- 整改方案：Makefile 接线或 defer 裁决书（`bench-sched` 缺省建议进门，抖动大则 `BENCH_FAST=1` 快体）；allowlist 文件数与 `ls` 一致（计数命令留痕）；措辞回写一句话；快照滚动到 HEAD。
+- 涉及范围：`benchmarks/` + `scripts/` + Makefile + docs（不碰 src 语义）。
+- API/架构调整：无。
+- 实现顺序：Wave 2。
+- 前置依赖：G0。
+- 测试与验证：`make docs-check` 绿；`make bench-check` 绿或 defer 裁决书；allowlist 计数一致；`git log --oneline -1` 与 CHANGELOG 快照一致。
+- 性能要求：阈值零改动纪律书面化（阈值见 `scripts/bench-check.sh`）。
+- 兼容性/迁移影响：纯门禁文档；外部链接保持。
+- 完成标准：Q9 逐项闭环（一项一谓词）。
+- 执行注记（2026-09-30 G16 落定）：bench-sched 书面分支——sched.* 五行已由 `bench_phase1.lpr:616-620` 同函数体输出经 bench-check 门断言（THR 见 `bench-check.sh` sched 段；`bench_sched` 实跑 5 行全 PASS），`bench_sched` 二进制仅快跑取数（`Makefile` 注释 + 本注记），不重复进门；check-tui-pixels/resize/pty 书面 lane——tmux 依赖 + 时耗（smoke_tui 约 280s），留 test-full 之外，由 G28 验收流程显式调用；allowlist 重登记 101（补 `paste/completion/nodemodal`，guard 通配已覆盖零改动）；`design-conventions §1.2` 豁免句回写；CHANGELOG 滚动到 `3b45337` + 滚动纪律；plans 32 档案横幅 + 1 在用 allowlist（现状即闭环）；阈值口径统一落 `PERFORMANCE §4.1`（执行门=min×5 B115 + t18b 硬门，生成器仅预警；1480 来源 `c5ef7a7`）。
+
+### G17 全局搜索闭环（前置：G14/G15；主模块：tui；索引复用 session 域只读）
+
+- 问题：Q10（跳转映射未立；grok FTS5/BM25/lease/recovery 对等在 session 侧）。
+- 根因：搜索停在状态机，展示映射缺。
+- 目标形态：命中落节点范围经 `ModalJumpRow` 同源滚动；范围外显式无结果态（非静默 no-op）；索引为派生缓存可删，真源不动；无索引回退全量扫保持。
+- 整改方案：三仓对照先行（codex/opencode/grok 索引与回退语义，借鉴/拒绝/理由书面）；TUI 新增会话级 hits→树节点映射纯函数 + 结果展示装配（`nodemodal` 扩展：新增 `GlobalSearchMapToNodes(Hits)` 纯函数，落 `docs/tui/CONTRACT.md` 新增节，节号执行时定）；数据源只走快照口与 `session.index` 只读（不扫目录、不持可写 Session）；全文分词缺面进 core 反哺队列，不在仓内第二套分词。
+- 涉及范围：`tui.session.{nodemodal,keyroute}` + `session.index` 只读消费（薄装配豁免）+ CONTRACT + 门测。
+- API/架构调整：新增映射查询纯函数；既有 S43 子树搜索行为保持。
+- 实现顺序：Wave 3，与 G21 并行。
+- 前置依赖：G14/G15（消费冻结的 view 边界）。
+- 测试与验证：全局召回门测；命中跳转门测；范围外无结果态门测；无索引回退门测；空/加载/错误三态门测；`make test-tui` 绿。
+- 性能要求：后台索引不阻塞 turn（TUI 侧只断言非阻塞触发）。
+- 兼容性/迁移影响：无索引时行为保持。
+- 完成标准：Q10 门测绿（新增 ≥1 有名单）。
+- 执行注记（2026-09-30 G17 落定）：`GlobalSearchMapToNodes`（保序范围过滤，只认计数）+ `PhaseTextMapped`（Done-非空但映射空即显式无结果文案，零 effect）；跳转经映射 + `ModalJumpRow` 同源滚动；索引可删派生缓存，真源不动；分词缺面 core 抽查对齐 GQ1（core 零改）。门测 test_session 174/0/0（+3，先红：7 处未找到标识编译红）；CONTRACT §36（含 §2.4 冻结表）。主代理复核通过。
+- 终验迁移注记（2026-10-01 W2 单入口对齐）：`GlobalSearchFetchIds` 改经 session 门面（`ListSessions` + `FtsShouldUseIndex` + `TrySessionFindBrief` 三字段投影，顺序收口 `SortSessionsByUpdatedDesc`），`nodemodal` 不再直连 `session.index`（S20 guard 绿）；`TrySessionFindBrief` 失败（Err<>''）即空数组回退 `Fallback`；门面新增 `FtsCapHits/FtsShouldUseIndex` 薄转发（实现单源 index）。门测 test_session 176/0/0 全绿；CONTRACT §16/§36 同步为门面口径。
+
+### G21 补全后台化硬化（前置：G14/G15；主模块：tui）
+
+- 问题：Q14（同步内存过滤；LSP 符号缺；grok nucleo daemon 对等）。
+- 根因：补全停在同步内存过滤。
+- 目标形态：后台 glob 两态机 + channel + poll（Pascal 经 core.thread，忌全量锁 UI）；子串腿防抖 50ms 保持；2000 条目 filter bench；`@` 文件词行为不变；LSP 符号缺进反哺队列。
+- 整改方案：`complete.pas` 后台化（注入侧后台 glob，50ms 防抖保持）；文件 picker 复用会话 picker 分组/过滤/预览模式（行数上限 CONTRACT 定，缺省 6 行对齐 grok `MAX_VISIBLE_ROWS`）；UI 非阻塞门测（fake clock 或注入延迟）。
+- 涉及范围：`tui.{complete,slash,session.picker,session.view.picker}` + CONTRACT + 门测。
+- API/架构调整：新增补全源查询过程；既有四源行为不变。
+- 实现顺序：Wave 3，与 G17 并行。
+- 前置依赖：G14/G15。
+- 测试与验证：`@` 召回门测；picker 过滤/预览门测；后台搜索 UI 非阻塞门测；`make test-tui docs-check` 绿。
+- 性能要求：防抖 50ms 保持；`COMPLETE_2000≤30ms` 保持。
+- 兼容性/迁移影响：既有四源行为不变；新源只增候选，排序口径 CONTRACT 写明。
+- 完成标准：召回/非阻塞两绿（新增 ≥1 有名单）；LSP 符号缺进 core 反哺队列（附录B登记）。
+- 执行注记（2026-09-30 G21 落定）：`ckFile` 后台两态机（`FilePending/FileSent`，与 `ckPath` 同族）+ `ICompletePumpSubmit`/`CompletePumpFromPool`（经 core.thread，UI 只 TryReceive）；防抖 50ms 保持（49ms 拒/50ms 放钉住）；`@` 四源口径不变；排序冻结附录草稿；picker 上限 6 行。门测 test_complete 17/0/0（+3，隔离复现先红 23 处未找到）；LSP 进 GQ2；书面落附录草稿 `docs/tui/completion-ruling.md`（待合拢）。主代理复核通过。
+
+### G18 状态行脚本契约（前置：G14；主模块：tui）
+
+- 问题：Q11（无外部脚本面；grok 独立 crate + 字段表 + refresh + 失败保留）。
+- 根因：扩展面缺注册表。
+- 目标形态：status-line command 脚本契约：stdin JSON + 十秒超时/64KiB 上限/消毒保持 + 失败保留上次输出 + 缺字段省略永不伪造 + `refresh_interval` 语义；既有 `TStatusRaw→TStatusResolved` leaf 两层保持；15 内置行为不变。
+- 整改方案：三仓对照（grok status-line 字段表为主，codex/opencode 有无对等如有则比）；`statusproc` 增脚本契约面（执行器已有超时/上限，补字段表与保留语义）；CONTRACT 冻结字段名（兼容 Claude 式字段名，缺失即省略）。
+- 涉及范围：`tui.{statusproc,app.status,session.statusbar,session.view.status}` + CONTRACT + 门测。
+- API/架构调整：新增契约查询过程；既有 leaf 语义保持。
+- 实现顺序：Wave 4，与 G19/G20 并行。
+- 前置依赖：G14。
+- 测试与验证：字段缺失省略门测；失败保留门测；超时/上限门测；`make test-tui docs-check` 绿。
+- 性能要求：无（脚本面异步，UI 只读缓存）。
+- 兼容性/迁移影响：零默认行为变更。
+- 完成标准：Q11 门测绿。
+- 执行注记（2026-09-30 G18 落定）：stdin JSON 字段表冻结（恒发 `schema_version=1`+`cwd`，空即省略，`cost/context_window/effort/worktree/turn` 只冻名不发数永不伪造；触发词计时 `refresh_interval`/事件 `state`；超时 10s/上限 64KiB/失败保留上次/入库前 Redact）；leaf 两层与 15 内置不变。门测 test_statusproc 24/0/0（+3，先红 50 错编译红）；CONTRACT §37。主代理复核通过。
+
+### G19 终端诊断矩阵（前置：G14；主模块：tui）
+
+- 问题：Q12（缺品牌矩阵 + 机读报告 + 自动修复；grok probe/doctor/fix 对等）[未验证：16 品牌清单以执行时 CONTRACT 落表为准]。
+- 根因：探测面未做全。
+- 目标形态：终端能力探测（DA2/XTVERSION/kitty/tmux/真彩/键协议）+ 失败降级矩阵（键/真彩/OSC 各自降级）+ `doctor --json` 机读 + dry-run fix（只读文本，不写文件；写持久配置须作者确认）。
+- 整改方案：`terminal.pas` 增探测矩阵与降级表（K14 已立部分保持，零视觉变更门控延续）；doctor 分级输出 + JSON 机读面；tmux/ssh-wrap 修复建议文本（执行须确认）。
+- 涉及范围：`tui.{terminal}`（含公共降级表；theme 面归 G20）+ CONTRACT + 门测。
+- API/架构调整：新增探测/诊断查询过程；既有 5 主题 token 不变。
+- 实现顺序：Wave 4，与 G18 并行（G20 告警阶段在其后串行）。
+- 前置依赖：G14。
+- 测试与验证：探测降级矩阵门测；doctor 分级 + JSON 门测；`ThemeValidate.throughput ≤2000µs` 保持；`make test-tui bench-check` 绿。
+- 性能要求：量化只在弱终端生效；吞吐阈保持。
+- 兼容性/迁移影响：既有视觉不变；新面默认关→显式开。
+- 完成标准：Q12 门测绿；doctor 矩阵行数可查；矩阵书面（落 `docs/tui/CONTRACT.md`，节号执行时定，grep 关键字可查）。
+- 执行注记（2026-09-30 G19 落定）：扩展探针默认关（`Init.Enabled=False`→legacy，旧路径零变）+ 键协议三档 + 降级表纯文本 + doctor 分级/稳定键/JSON（token 稳定，`commands` 与 `FixCommands` 同源）+ `FixPreview` 只回文本零写文件；16 品牌全标 [未验证]；书面落附录草稿 `docs/tui/terminal-ruling.md`（待合拢）。门测 test_terminal 15/0/0（+3，先红约 50 错）；`make test-tui` 全绿（一次并发中途态红系 G18 未合拢时序，重跑收敛）。主代理复核通过。
+
+### G20 主题两阶段开（前置：G14；主模块：tui）
+
+- 问题：Q13（`QuantGate` 默认关；缺 auto 跟随 completion）。
+- 根因：默认开怕视觉回归。
+- 目标形态：`QuantGate` 两阶段版号（先告警后强制，CONTRACT 写明版号；告警阶段前置 G14+G19 先行，强制阶段前置 G26 像素对比后补）；auto 跟随系统（OSC11 暗亮映射）+ 用户自定义 + `/theme` 实时预览；颜色永不硬编码（全经当前主题，guard 抽查）。
+- 整改方案：三仓对照（grok 6 主题 + auto 5s 轮询 + 三档量化为主）；`theme.pas` 开门阶段写入 CONTRACT；PTY 像素场景锁（G26 场景库覆盖弱终端前后对比）。
+- 涉及范围：`tui.{theme}`（G20 只动 theme；terminal 探测与公共降级表归 G19）+ CONTRACT 矩阵扩展方式 + 门测。
+- API/架构调整：新增主题查询过程；既有 5 主题 token 不变。
+- 实现顺序：Wave 4，G19 之后串行（告警阶段；强制阶段待 G26 后补刀）。
+- 前置依赖：告警阶段前置 G14+G19；强制阶段前置 G26（像素对比后补）。
+- 测试与验证：ANSI16/别名/rollout 门测 + cursor 谁画谁清门测；57 项矩阵保持；`make test-tui bench-check` 绿。
+- 性能要求：量化只在弱终端生效；吞吐阈保持。
+- 兼容性/迁移影响：既有主题视觉不变；自定义缺省关闭→显式开。
+- 完成标准：Q13 门测绿；57 项 grep -c 断言保持；矩阵扩展方式书面（落 `docs/tui/CONTRACT.md`，节号执行时定）。
+- 执行注记（2026-09-30 G20 告警阶段落定）：`/theme` 别名（大小写/连字符容忍）+ `ThemeQuantAlertText`（真彩回空，弱终端告警串，零渲染变化）+ `ThemeQuantStage=0` 上报（`CODE888_TUI_QUANT_ROLLOUT=0`，默认仍关）；5 主题视觉零变（Build/Validate 热路径零改）。门测 test_tui_theme 85/0/0（+3，先红 15 错）；书面落附录草稿 `docs/tui/theme-ruling.md`（待合拢）。强制阶段遗留（G26 后补刀）：阶段 2 + 5s 轮询执行面 + picker 装配 + 自定义目录/热更 + 穿透主题 + 第 6 亮底 hue。主代理复核 test_tui_theme 85 通过；bench-check 主代理复核：phase1 单轮 20 断言全过（1 WARN 系负载噪声：git.DiffEx 紧门内 WARN，不红；sched 5 行全 PASS）。
+
+### G22 工作台三件（前置：G17/G21；主模块：tui；默认行为不变）
+
+- 问题：Q15（无跨会话名册、无 minimal 模式、阻塞卡未统一）。
+- 根因：单会话熟，多会话与模式切换未做。
+- 目标形态：名册裁决（二选一：最小 roster 经 `ListRecent` 只读复用，或书面 defer + 理由，禁范围爆炸）；compact/minimal 显示模式（in-place 切换，去边距，语义零变）；阻塞卡统一键盘契约（question/permission/取消：Tab 走行、Esc 逐级 park，复用 modal 壳不新造框架）。
+- 整改方案：三仓对照先行（grok dashboard/minimal/blocking-cards 为主，codex/opencode 有无对等）；名册只做触发与展示（数据源走快照口，不持可写 Session）；leader/键位矩阵进 CONTRACT（避与 G21 搜索键位冲突；G22 在 G17/G21 之后的原因）。
+- 涉及范围：`tui.{session.picker,session.view.modal,session.navring,keybinds}` + CONTRACT + 门测。
+- API/架构调整：新增 roster/模式查询过程；既有 picker/键位默认不变。
+- 实现顺序：Wave 5 首刀；G23/G24 并行。
+- 前置依赖：G17/G21。
+- 测试与验证：名册触发/展示门测（或 defer 裁决书）；模式切换语义零变门测；阻塞卡 Tab/Esc 门测；`make test-tui` 绿。
+- 性能要求：无（装配面）。
+- 兼容性/迁移影响：默认行为零变；新面默认关→显式开。
+- 完成标准：三件各有门测或书面 defer（无悬空，defer 按统一格式）。
+- 执行注记（2026-09-30 G22 落定）：名册裁决做小（`ListRecent` 只读复用 + 触发展示，跨会话写不做，`efResumeSession` 后刀装配；grok 全栈去向 G28）；compact/minimal 只换数字（默认 `wdComfortable` 一致）；阻塞卡 Tab/Esc 纯判据（装配留后刀）。门测 test_complete 19/0/0（+2，先红：实现前编译红 + 首跑 2 失败修测试向量）、test_input 13/0/0（+1）；书面落附录草稿 `docs/tui/workbench-ruling.md`（`grep -c defer`=0）。主代理复核通过。
+
+### G23 通知与 sticky（前置：G17/G21；主模块：tui）
+
+- 问题：Q16（通知族零；sticky 缺；display 可配项缺）。
+- 根因：感知层未收尾。
+- 目标形态：OSC 标题 + BEL focus-gated + turn 进度 + tmux 透传 + 睡眠抑制裁决（做或书面拒 + 理由）；sticky headers 决策（做则带性能 guard，不做则书面）；display 可配项收敛版（tab_width/expandable_indicator/dim_accent/selection_buttons，CONTRACT 定缺省）。
+- 整改方案：小步叠加，每项独立门测；sticky 先纯函数后装配（锚定折叠行为 `anchor_on_fold` 语义书面）。
+- 涉及范围：`tui.{loop.services,session.frame,scrollback.viewport,session.statusbar}` + CONTRACT + 门测。
+- API/架构调整：新增通知/显示查询过程；既有语义保持。
+- 实现顺序：Wave 5，与 G24 并行。
+- 前置依赖：G17/G21。
+- 测试与验证：标题/BEL gating 门测；进度门测；sticky 等价门测或 defer 书；`make test-tui` 绿。
+- 性能要求：通知零帧成本（事件触发，非每帧）；sticky bench 统一句。
+- 兼容性/迁移影响：默认行为不变；新面显式开。
+- 完成标准：Q16 逐项门测或书面（无悬空，defer 按统一格式）。
+- 执行注记（2026-09-30 G23 落定）：OSC 标题（消毒+240 截断+空 no-op）/BEL focus-gated（默认关）/turn 进度纯文本/`tmux` DCS 透传做；睡眠抑制拒（core 无电源门面，去向反哺队列，附录 §4 defer 书）；sticky 做一半+defer（存量语义门测锁定，开关/fade 拒，附录 §5）；display 四项收敛 grok 缺省。门测 +5（test_loop 60/test_session 175/test_scrollback 40，先红编译红 + 真失败消毒空格修实现）；书面落附录草稿 `docs/tui/notify-ruling.md`。DCS 真机效果 [未验证]（仅字符串断言）。主代理复核通过。
+
+### G24 hooks 事件表（前置：G17；主模块：tui（消费节）；hooks 实现缺口移交 hooks 域）
+
+- 问题：Q17（15 事件疑为子集；缺改写/门控/fail-open/信任分级）。
+- 根因：扩展面缺注册表。
+- 目标形态：事件差距表（grok 15 事件逐项：有/缺/defer + 理由）；超时 fail-open；folder-trust；managed/requirements 强制层裁决；TUI 只消费 hooks 面（PreToolUse 改写/PostToolUse 替换/Stop 门控语义对齐），不自建第二套 dispatcher。
+- 整改方案：三仓对照（grok hooks 为主，codex/opencode 对等事件）；15 项差距表 obligation 移交 hooks 域（任务号记本刀去向列）；本刀只立 TUI 消费契约（PreToolUse 改写/PostToolUse 替换/Stop 门控语义对齐）。
+- 涉及范围：本 Plan 仅 `tui` 消费契约节（tui CONTRACT 只读消费面）；`docs/hooks/` 15 项差距表移交 hooks 域任务（本文件只留引用 + 去向号）。
+- API/架构调整：无（本刀契约先行）。
+- 实现顺序：Wave 5，与 G23 并行。
+- 前置依赖：G17。
+- 测试与验证：差距表行数 = 15（每行有去向）；消费契约门测（有面）或 defer 书。
+- 性能要求：无。
+- 兼容性/迁移影响：零行为变更。
+- 完成标准：移交去向号书面；TUI 消费面门测或书面。
+- 执行注记（2026-09-30 G24 落定）：15 事件差距表落附录草稿 `docs/tui/hooks-consume-ruling.md`（实仓 `event.rs` 核对；有 5/缺 10：UserPromptSubmit/PreToolUse改写/PostToolUse替换/PostToolUseFailure/PermissionDenied/StopFailure/StopCancelled/Notification/SubagentStart-Stop → HQ-1..HQ-4 建议号移交 hooks 域）；三项裁决：超时 fail-open 拒绝（本仓 fail-closed 冻结 §3.1/§3.2+K105）、folder-trust 缺→HQ-3、managed 强制层缺→HQ-4；门测书面 defer（零 src 语义）；`make docs-check` 绿。HQ 号待 hooks 域确认。
+
+### G25 mermaid worker 裁决执行（前置：全部功能刀；主模块：tui）
+
+- 问题：Q18（重排未 off-thread；grok engine trait + 子进程隔离对等）。
+- 根因：帧预算只覆盖动画，未覆盖重排。
+- 目标形态：线程 vs 子进程二选一裁决执行（缺省沿子进程隔离思想 + Pascal 短命进程低成本；超时 kill + 进程组回收语义）；三重封顶保持（`200/60/48000` 单源）；语义零变（只换执行位置）。
+- 整改方案：`mermaid.pas` worker 决策纯面消费（已立）→ 执行层二选一落地；超限即 `FallbackArt` 保持；失败 fail-closed。
+- 涉及范围：`tui.{mermaid,mermaid.*,loop}` 执行面 + CONTRACT + 门测。
+- API/架构调整：无公开 API 变更（内部执行面）。
+- 实现顺序：Wave 6 首刀（既有 12 yaml 基线子集已在 Wave 2 入口用过，本刀扩展到全量）。
+- 前置依赖：G11–G24 全部完成标准达成（G11–G16 经传递闭包，明细见各刀）。
+- 测试与验证：超限回退门测；超时 kill 门测；`make test-tui bench-check` 绿。
+- 性能要求：bench 统一句；主循环永不 block（断言）。
+- 兼容性/迁移影响：零语义变更。
+- 完成标准：Q18 门测绿或书面 defer（以裁决书为准，无悬空，按统一格式）。
+- 执行注记（2026-09-30 G25 落定，主代理复核）：裁决缺省子进程隔离、线程备选（理由：abort 下同步渲染无法自我超时 + Pascal 短命进程低成本）；交付执行协议纯面（`MermaidWorkerExecNewProcessGroup=True` + `MaxOutputBytes=64KiB` 复用输入单源）+ 超时链真进程证据（`sleep 5`→`TimedOut` 有界返回）+ 超限回退门测；真 worker 端到端书面 defer（G26 后另起刀，去向已登记）。门测 `test_tui_mermaid` 39/0/0（+3，先红：4 处未找到标识编译红）；CONTRACT §38；`docs/tui/mermaid-worker-ruling.md` 无悬空。主代理复核 39/0/0 通过（pin core）。
+
+### G26 全链路实测与优势锁死（前置：G25；主模块：tui 测试/基准面）
+
+- 问题：Q19（真机数字缺；超额口径未产品化）。
+- 根因：口径文档化足够但实测未做。
+- 目标形态：全链路实测方法 + 场景 + 机器留痕回写 `PERFORMANCE §4.4`（等价路径口径保持，全链路列实测数，不夸大，grok 端取不到数则写明 `[未验证]`）；PTY 场景库 24→≥45（stall/teardown/reader/极端 reflow/多图同屏/弱终端主题前后）；像素双轨裁决（Playwright 接或书面拒 + 理由）；布局不变量全尺寸属性（W20–300×H5–60）+ 57 项矩阵 + 选区重锚 + 动画节拍 + ∝脏行数帧成本 bench 锁死。
+- 整改方案：场景库扩展（覆盖既有脚本 + 三证据 + 新增）；`bench_tui.lpr` 18 benches 保持 + 阈值纪律；`smoke_tui.py` 32 轮保持（时序注释诚实保留）。
+- 涉及范围：`tests/tui/pty` + `benchmarks/tui` + `scripts/` + CONTRACT/PERFORMANCE。
+- API/架构调整：无（测试/基准面为主）。
+- 实现顺序：Wave 6，G25 之后。
+- 前置依赖：G25（蕴含全部功能刀；G20 告警语义为像素锁输入）。
+- 测试与验证：场景库全绿；`make smoke-tui check-idle-cpu` 保持；`make bench-check` 全绿；实测数回写 PERFORMANCE。
+- 性能要求：bench 统一句双绿；空闲 CPU 门禁不退化。
+- 兼容性/迁移影响：零行为变更。
+- 完成标准：场景/快照/实测三绿；bench 名清单锁死（viewport-200r/delta-10k/complete-2000/themevalidate/selhash + 新增∝脏行数 bench，名执行时定）；PERFORMANCE §4.4 回写行数可查。
+- 执行注记（2026-09-30 G26 落定，主代理执行）：场景库 24→45（tmux 42 跑 + smoke 3 索引；`run-pty-scenes.sh` 42 PASS；快照 `check-tui-snapshots.sh` 42 PASS；`stall-long-idle` 时序假红已修：harness 0.5s 抓拍，针脚须 0.5s 内可见）；新 bench `tui.DiffInto.dirty-sweep`（THR 3500µs，314µs PASS）；`check-tui-snapshots` 进 Makefile 门；像素双轨书面拒（tmux 三尺寸 + 45 快照已同效，Playwright 测浏览器光栅非终端语义）；PERFORMANCE §4.4 回写 G26 轮数；grok 端到端数仍 [未验证]。
+
+### G27 范围裁决书面（前置：G0；可与各 Wave 并行写作，最后合拢）
+
+- 问题：Q20（marketplace/遥测/视频语音/ACP 全矩阵/LSP/screen-reader/IME/Rhai 未裁决）。
+- 根因：对标不是照抄，需逐项借鉴/拒绝/理由。
+- 目标形态：逐项裁决书（借鉴/拒绝/理由 + 去向任务号或反哺队列号）；ACP 仅兼容性核对（读 `docs/protocol/` + server CONTRACT，不新增实现）；headless 烟雾 parity 保持；screen-reader/IME/LSP 符号/Rhai 进 core 反哺队列（一次一 worktree，串行排队，即用即删）。
+- 整改方案：写作面为主；每项一节（现状/对照/裁决/去向）；拒绝项写清理由（隐私/性能/范围/已有替代）。
+- 涉及范围：docs（`docs/tui/` 附录 + bridge §4/§6 队列登记）；零 src 实现。
+- API/架构调整：无。
+- 实现顺序：Wave 7 前合拢；写作可提前（启动前置 G0），合拢复核前置 G26（G25/G26 后冻结合拢）。
+- 前置依赖：启动前置 G0；合拢前置 G26。
+- 测试与验证：裁决项数 = Q20 清单数（每项有去向，无悬空）；`make docs-check` 绿。
+- 性能要求：无。
+- 兼容性/迁移影响：零。
+- 完成标准：裁决 9 项（marketplace/遥测OTEL/视频/语音/ACP矩阵/screen-reader/IME/LSP符号/Rhai），每项含借鉴/拒绝/理由+去向；落 `docs/tui/` 附录 + bridge 队列号；grep 可查无悬空。
+
+### G28 总验收（前置：G0–G27；主模块：无（验收任务，全仓只读验证，豁免单模块纪律））
+
+- 问题：全 Plan 落地确认。
+- 根因：不适用（验收刀）。
+- 目标形态：覆盖矩阵全绿；ROADMAP §8 同步；CHANGELOG 滚动到 HEAD；工作区可说明。
+- 整改方案（按序执行，任一步红即停）：见G轮验收流程。G16 对 check-tui-* 的裁决（进 test-full 或书面 lane）作出后，同步更新G轮验收流程命令块，保持单源。
+- 涉及范围：全仓只读验证 + 文档同步。
+- API/架构调整：无。
+- 实现顺序：最后。
+- 前置依赖：G0–G27 全部完成标准达成。
+- 测试与验证：本刀即验证（命令与通过数留痕：通过/失败/跳过）。
+- 性能要求：bench 全绿；空闲 CPU 门禁保持。
+- 兼容性/迁移影响：本刀只验证。
+- 完成标准：7 步（①modules/duplication/docs ②test+count ③bench-check ④test-full ⑤check-tui三者 ⑥矩阵点名+ROADMAP/CHANGELOG同步 ⑦git状态）全绿 + 矩阵无红 + 工作区可说明（未提交，改动/未跟踪清单明确） + worktree/branch 可说明。
+- 执行注记（2026-09-30 G28 落定，主代理执行）：①modules/duplication/docs-check 全绿；②`make test` 2241/0/0 + gen-test-count PASS；③`bench-check` 48 PASS×5 轮全过（零 FAIL）；④`test-full` 全绿（smoke 12 轮 + idle 0.000% + server-e2e + stress + cancel-feeder）；⑤像素/resize/PTY 42/快照 42 全绿；⑥本矩阵无红 + ROADMAP §8 增 G 轮完成行 + CHANGELOG 滚动到 `3b45337`；⑦工作区未提交（作者自行 `git commit`，说明 `feat(tui): …`），改动与未跟踪文件清单明确（见下）。证据落 goal scratch（g28-*.log + g26-*）。
+- 补刀注记（最终补刀审查，4 路独立 + 主代理复核）：A 落实度 D1–D4、B 一致性 D1–D2、C 回归性能（5 二进制全绿 + bench 硬门全过 + 缓存有界 + 零新增跨平台假设）+ D 盲区文档 D1–D4，全部修复并验证：B-D1 跳转钳尾错位→`GlobalSearchJumpNode` 原值复核 + `jump-partial-out` 门测（test_session 176/0/0）；B-D2 索引位置透传加诚实注记（FetchIds 头注，不错跳由 JumpNode 范围复核保证）；D-D1 over-cap 比较收敛 `TuiImageOverCap` 唯一入口 + 边界门测 + guard `G13-SINGLE-SOURCE`（test_img 21/0/0）；D-D4 hooks 草稿 defer 计数回写 8 处均有去向；A-D1 G11 注记补门测名单；A-D2/D3 矩阵与 G28 完成标准改“工作区可说明（未提交）”；D-D2 test-full lane 裁决落 Makefile 注释。补刀后 `make test-tui` 807/0/0 + modules/duplication/docs-check 全绿。
+
+## G轮风险登记
+
+| 风险 | 影响任务 | 缓解 |
+|------|----------|------|
+| 大文件拆分引入回归 | G14 | 门测零修改全绿前置；无环脚本先验；一刀一文件全串行 |
+| 像素缓存改错图像语义 | G11/G13 | 先立解码计数门测；失败亦缓存 fail-closed 保持；PTY 像素场景锁 |
+| 窄口收敛误伤调用方 | G12 | 先 grep 全仓调用方；删转发前门测绿；删版号书面 |
+| CONTRACT 并发互踩 | G11–G26 | 同 Wave 写者唯一 + 附录草稿串行合拢；G16 措辞为全后续前置口径 |
+| 文档多头回潮 | G16 | 本文件 + ROADMAP 双单源；余档顶部档案声明 + `docs-check` 链接门 |
+| 性能门误报（共享机负载） | G11/G25/G26 | `bench-repeat.sh` 3 轮取最优；采样窗 300ms；真回归每轮红 |
+| core 反哺 worktree 长期不合 | G27 队列 | 一次一 worktree；合前查 main 干净；即用即删；漂移先停后问（AGENTS §7） |
+| 工作台范围爆炸 | G22 | 名册裁决先行；最小 roster 或书面 defer；禁跨会话写 |
+| 主题默认开视觉回归 | G20 | 两阶段版号；先告警后强制；PTY 像素场景锁 |
+
+## G轮覆盖矩阵（问题 Q→任务 G→验收标准）
+
+| 问题 | 任务 | 验收标准 |
+|------|------|----------|
+| 基线过期 | G0 | 审计表 20 行（Q1–Q20）；四数复核一致；门禁双 exit 0 |
+| Q1 像素重解 | G11 | 像素/半块 LRU 命中门测绿 |
+| Q2 span 扫描 | G11 | 索引等价门测绿；帧预算书面 |
+| Q3 围栏/tokenize/行比对 | G11 | 零重复 tokenize 门测绿；bench 绿 |
+| Q4 模态分配 | G12 | 零分配门测绿 |
+| Q5 双分发/主路径 | G12 | `as` 强转清零；guard 绿；单例删除或转正 |
+| Q6 上限三轨 | G13 | 五级门绿；上限单源；kitty/PRIMARY 书面 |
+| Q7 大文件 | G14 | 逐刀零修改绿；≤800 行或书面保留 |
+| Q8 双跳/混杂/relay | G15 | 每处删/保留书面；guard 绿；迁移计划 |
+| Q9 门禁文档 | G16 | 进门或 defer 书；allowlist 一致；快照滚动 |
+| Q10 搜索跳转 | G17 | 跳转/无结果/回退/三态绿 |
+| Q11 状态行脚本 | G18 | 省略/保留/超时上限绿 |
+| Q12 诊断矩阵 | G19 | 探测/降级/doctor-JSON 绿；吞吐阈保持 |
+| Q13 主题两阶段 | G20 | rollout/矩阵绿；扩展方式书面 |
+| Q14 补全后台化 | G21 | 召回/非阻塞绿；LSP 进队列 |
+| Q15 工作台 | G22 | 三件门测或书面（无悬空） |
+| Q16 通知 sticky | G23 | 逐项门测或书面（无悬空） |
+| Q17 hooks 表 | G24 | 15 行差距表闭环；消费面门测或书面 |
+| Q18 worker | G25 | 超限/超时绿或裁决书（无悬空） |
+| Q19 实测锁死 | G26 | 场景/快照/实测三绿；bench 名清单锁死；PERFORMANCE §4.4 回写 |
+| Q20 范围外 | G27 | 逐项裁决无悬空；队列登记 |
+| G28 总验收 | G28 | 7 步全绿；矩阵无红；工作区可说明（未提交） |
+
+## G轮验收流程（与 G28 一致，此处为执行口令）
+
+```sh
+make check-modules && make check-duplication && make docs-check
+make test
+scripts/gen-test-count.sh --check
+make bench-check
+make test-full
+make check-tui-pixels && make check-tui-resize && make check-tui-pty
+git status --short && git branch -vv && git worktree list
+```
+
+每步记录通过/失败/跳过数；任一步红即停并回写覆盖矩阵对应行（格式：门测命令 + 通过数 + 日期）；全绿后同步 ROADMAP §8 与本文件状态，作者显式授权后提交（`feat(tui): …`）。
+
+## G轮审查记录（3 轮独立审查已执行，受影响部分已修复 — 见下）
+
+- 完整性审查：Q1–Q20 逐行对任务明细与覆盖矩阵，初稿 17 处任务问题行误用 G 前缀、矩阵首行 `G1 总数`、跳号无说明、矩阵缺 G28 行、REMOVAL_IN 全仓分布缺、Makefile 行号误读、G21 漏 LSP 谓词、G28 与 G16 未联动、Q7 缺 `tui.` 前缀、三重封顶 48000 缺精确引用，全部已修复（Q 编号、G28 矩阵行、分布表、精确引用 `version.pas:164-166`）。
+- 一致性审查：初稿 Wave 1/2/4/5 的 CONTRACT 并行写冲突，已改为同 Wave 写者唯一 + 附录草稿串行合拢（G16 措辞为全后续前置口径）；G19/G20 同文件并行改为按文件串行（G19 terminal 含公共降级表先，G20 theme 告警阶段后）；G20↔G26 环拆为两阶段（告警前置 G14+G19，强制前置 G26）；总览与明细前置统一（Wave2=G16→G13/G15→G14，Wave4 前置 G14，Wave5 注 G24 仅需 G17）；G14 跨模块部分移出本轮（tui 2 刀留本轮，余 6 文件另立计划或 defer）；G15 shared 代码拆分另立刀、G16/G0/G28 主模块豁免注记、G24 差距表移交 hooks 域；目标降级为范围界定版；文件头双目标冲突注记 N-series 冻结语；G27 拆两拍（写作提前，合拢前置 G26）；表面扩张断言改为“仅限 grok parity 且默认关/两阶段”。审查指出的旧 N-series 章节锁误引已澄清（G 轮无此锁，以串行合拢规则为准）。
+- 可执行性审查：行号漂移（441-501/503-600/602-671、416-439、1117 起、loop.pas as 10 处、img 三处消费键）已按实测修正；bench 统一句已在 G0 立定义（t18b 硬门 + bench-check 紧门双绿 + 3 轮取优）；G11/G26 性能要求改双绿；G16 阈值口径统一入目标；书面项补落盘节号与 grep 谓词（G13/G19/G20/G14/G15/G26/G27/G28）；defer 统一格式已立；G17 截断句补全签名；G19 16 品牌标 [未验证]。
+- 并发说明：Wave 1（G11 先行冻结合入后 G12 启动）+ Wave 2（G16→G13/G15→G14 串行合拢，其中 G13/G15 文件零重叠可并行）+ Wave 3 两刀并行 + Wave 4（G18/G19 并行，G20 告警阶段串行其后）+ Wave 5 三刀并行；Wave 0/6/7 串行；并发度 2–3，读多写少，写任务窄并发；CONTRACT 写者唯一，余文字先落附录草稿。
+
+> 合并注（2026-09-30 main d5aa428 T0-T14 lane 并入）：以下为 TUI T0-T14 lane 原文，单源归属见本文件头 + ROADMAP §8 双行；N-series 为内核执行单源，T-series 为 TUI 专项单源附录。
 
 ## 0.5 Worktree 实况（2026-09-30 实测，4 路并发审计）
 

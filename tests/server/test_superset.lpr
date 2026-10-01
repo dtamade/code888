@@ -15,7 +15,6 @@ uses
   code888.protocol,
   code888.session,
   code888.shared.tokens,
-  code888.tui.tree.tokens,
   code888.server.superset,
   code888.tui.tree;
 
@@ -91,12 +90,14 @@ begin
   CheckEqual('1M', code888.shared.tokens.FormatTokensCompact(1000000), '1M');
   CheckEqual('1B', code888.shared.tokens.FormatTokensCompact(1000000000), '1B');
   CheckEqual('1T', code888.shared.tokens.FormatTokensCompact(1000000000000), '1T');
-  { 两处消费方与单源 parity：tui.tree.tokens 薄包装 + tui.tree 透传 }
-  CheckEqual(code888.shared.tokens.FormatTokensCompact(1500), code888.tui.tree.tokens.FormatTokensCompact(1500), 'tree.tokens parity 1500');
-  CheckEqual(code888.shared.tokens.FormatTokensCompact(1050), code888.tui.tree.tokens.FormatTokensCompact(1050), 'tree.tokens parity 1050');
-  CheckEqual(code888.shared.tokens.FormatTokensCompact(999999), code888.tui.tree.tokens.FormatTokensCompact(999999), 'tree.tokens parity carry');
+  { G15 删除等价门测：中间层 tree.tokens 已删；外层 tree 薄包装（deprecated
+    一轮）与单源 parity，边界全覆盖，驱动真实函数 }
   CheckEqual(code888.shared.tokens.FormatTokensCompact(1500), code888.tui.tree.FormatTokensCompact(1500), 'tui.tree parity 1500');
+  CheckEqual(code888.shared.tokens.FormatTokensCompact(1050), code888.tui.tree.FormatTokensCompact(1050), 'tui.tree parity 1050');
   CheckEqual(code888.shared.tokens.FormatTokensCompact(999999), code888.tui.tree.FormatTokensCompact(999999), 'tui.tree parity carry');
+  CheckEqual(code888.shared.tokens.FormatTokensCompact(0), code888.tui.tree.FormatTokensCompact(0), 'tui.tree parity zero');
+  CheckEqual(code888.shared.tokens.FormatTokensCompact(-5), code888.tui.tree.FormatTokensCompact(-5), 'tui.tree parity negative');
+  CheckEqual(code888.shared.tokens.FormatTokensCompact(1000000), code888.tui.tree.FormatTokensCompact(1000000), 'tui.tree parity 1M');
 end;
 
 procedure TestSessionChildSummary;

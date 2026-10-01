@@ -27,7 +27,7 @@ uses
   code888.tui.scrollback.projection,
   code888.tui.scrollback.types,
   code888.tui.tree.nav,
-  code888.tui.tree.tokens,
+  code888.shared.tokens,
   code888.version;
 
 type
@@ -126,8 +126,12 @@ function FilterExistingRootIds(const ATree: TResponseTree;
 function SubtreeStats(const ATree: TResponseTree; ARoot: Integer): TSubtreeStats;
 
 { S42：token 紧凑展示（对齐 codex helpers.rs：≥1000 就近舍入（0.5 进位，half-up）、
-  分级 K/M/B/T、后缀大写；999999 → '1000K' 属预期进位；负值钳 0） }
+  分级 K/M/B/T、后缀大写；999999 → '1000K' 属预期进位；负值钳 0）。
+  G15：双跳收敛后唯一薄包装（直调 shared.tokens 单源，中间层 tree.tokens 已删；
+  本包装 deprecated 一轮，新代码直调 shared，REMOVAL_IN 0.2.0 删除，
+  见 docs/tui/forwarding-ruling.md G15-1） }
 function FormatTokensCompact(const AValue: Int64): string;
+  deprecated 'use code888.shared.tokens.FormatTokensCompact (REMOVAL_IN 0.2.0)';
 
 { D3 全局圈导航纯逻辑单源见 code888.tui.tree.nav（本单元仅复用别名） }
 const
@@ -184,11 +188,12 @@ begin
   end;
 end;
 
-{ N4：保留调用面包装（体内仅一行委托 tree.tokens，禁自算阈值；
-  见 check-duplication 规则 3；S42 口径见 shared.tokens）。 }
+{ N4/G15：保留调用面包装（体内仅一行委托 shared.tokens 单源直调，禁自算阈值，
+  禁经 tree.tokens 中转（中间层已删）；见 check-duplication 规则 3/3b；
+  S42 口径见 shared.tokens；deprecated 一轮，REMOVAL_IN 0.2.0）。 }
 function FormatTokensCompact(const AValue: Int64): string;
 begin
-  Result := code888.tui.tree.tokens.FormatTokensCompact(AValue);
+  Result := code888.shared.tokens.FormatTokensCompact(AValue);
 end;
 
 { D3 单源见 code888.tui.tree.nav（本包装保持既有调用面） }

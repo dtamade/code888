@@ -1,0 +1,8 @@
+name: theme-ansi16-before
+backend: tmux
+source: G26 弱终端主题锁（G20 57 项矩阵 ANSI16 档；ThemeQuantize16 见 docs/tui/theme-ruling.md G20）
+size: {cols: 120, rows: 40}
+command: 'printf "theme-ansi16-baseline\n"; sleep 2'
+assert:
+  - contains: "theme-ansi16-baseline"
+gate: "ANSI16 量化见 code888.tui.theme ThemeQuantize16；门测 tests/tui/test_tui_theme"

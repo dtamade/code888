@@ -9,6 +9,7 @@ uses
   nextpas.core.time.base,
   nextpas.core.test,
   nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.os.env,
   code888.tui.statusproc;
 
@@ -608,6 +609,128 @@ begin
   CheckEqual('', Res.Body, 'empty raw resolves empty');
 end;
 
+{ G18 脚本契约：缺字段省略永不伪造（冻结字段名，空即省略） }
+procedure TestStatusScriptOmit;
+var
+  Ctx: TStatusScriptCtx;
+  J: string;
+  D: IJsonDocument;
+begin
+  CheckEqual('schema_version', kStatusFieldSchemaVersion, 'frozen schema_version');
+  CheckEqual('cwd', kStatusFieldCwd, 'frozen cwd');
+  CheckEqual('session_id', kStatusFieldSessionId, 'frozen session_id');
+  CheckEqual('session_name', kStatusFieldSessionName, 'frozen session_name');
+  CheckEqual('prompt_id', kStatusFieldPromptId, 'frozen prompt_id');
+  CheckEqual('transcript_path', kStatusFieldTranscriptPath, 'frozen transcript_path');
+  CheckEqual('model', kStatusFieldModel, 'frozen model');
+  CheckEqual('workspace', kStatusFieldWorkspace, 'frozen workspace');
+  CheckEqual('version', kStatusFieldVersion, 'frozen version');
+  CheckEqual('cost', kStatusFieldCost, 'frozen cost');
+  CheckEqual('context_window', kStatusFieldContextWindow, 'frozen context_window');
+  CheckEqual('effort', kStatusFieldEffort, 'frozen effort');
+  CheckEqual('worktree', kStatusFieldWorktree, 'frozen worktree');
+  CheckEqual('turn', kStatusFieldTurn, 'frozen turn');
+  CheckEqual('trigger', kStatusFieldTrigger, 'frozen trigger');
+  CheckEqual(1, kStatusScriptSchemaVersion, 'schema 1 anchor grok');
+
+  Ctx := Default(TStatusScriptCtx);
+  Ctx.Cwd := '/ws';
+  J := BuildStatusScriptPayload(Ctx);
+  D := JsonParse(J);
+  CheckFalse(D.HasError, 'empty ctx json valid');
+  CheckEqual(1, JsonIntField(D.Root, 'schema_version', 0), 'schema_version=1');
+  CheckEqual('/ws', JsonStrField(D.Root, 'cwd', ''), 'cwd kept');
+  CheckFalse(D.Root.ObjectHas('session_id'), 'empty session_id omitted');
+  CheckFalse(D.Root.ObjectHas('session_name'), 'empty session_name omitted');
+  CheckFalse(D.Root.ObjectHas('prompt_id'), 'empty prompt_id omitted');
+  CheckFalse(D.Root.ObjectHas('transcript_path'), 'empty transcript_path omitted');
+  CheckFalse(D.Root.ObjectHas('trigger'), 'empty trigger omitted');
+  CheckFalse(D.Root.ObjectHas('version'), 'empty version omitted');
+  CheckFalse(D.Root.ObjectHas('model'), 'empty model omitted');
+  CheckFalse(D.Root.ObjectHas('workspace'), 'empty workspace omitted');
+
+  Ctx.SessionId := 's-1';
+  Ctx.Trigger := kStatusTriggerRefresh;
+  Ctx.Version := '0.1.0';
+  Ctx.ModelId := 'm1';
+  Ctx.ModelDisplay := 'M 1';
+  Ctx.CurrentDir := '/ws';
+  Ctx.RepoRoot := '/ws';
+  Ctx.Branch := 'main';
+  J := BuildStatusScriptPayload(Ctx);
+  D := JsonParse(J);
+  CheckFalse(D.HasError, 'full ctx json valid');
+  CheckEqual('s-1', JsonStrField(D.Root, 'session_id', ''), 'session_id kept');
+  CheckEqual('refresh_interval', JsonStrField(D.Root, 'trigger', ''), 'refresh trigger kept');
+  CheckEqual('0.1.0', JsonStrField(D.Root, 'version', ''), 'version kept');
+  CheckTrue(D.Root.ObjectHas('model'), 'model present');
+  CheckEqual('m1', JsonStrField(D.Root.ObjectGet('model'), 'id', ''), 'model.id');
+  CheckEqual('M 1', JsonStrField(D.Root.ObjectGet('model'), 'display_name', ''), 'model.display_name');
+  CheckTrue(D.Root.ObjectHas('workspace'), 'workspace present');
+  CheckEqual('/ws', JsonStrField(D.Root.ObjectGet('workspace'), 'current_dir', ''), 'workspace.current_dir');
+  CheckEqual('/ws', JsonStrField(D.Root.ObjectGet('workspace'), 'repo_root', ''), 'workspace.repo_root');
+  CheckEqual('main', JsonStrField(D.Root.ObjectGet('workspace'), 'branch', ''), 'workspace.branch');
+end;
+
+{ G18 脚本契约：refresh 触发词 + 区间钳制 + 失败保留判据 + runner 集成 }
+procedure TestStatusRefreshKeep;
+var
+  R: TStatusCmdRunner;
+  S: string;
+begin
+  CheckEqual('state', kStatusTriggerState, 'frozen state');
+  CheckEqual('refresh_interval', kStatusTriggerRefresh, 'frozen refresh_interval');
+  CheckEqual('state', StatusTriggerForRun(False), 'event run trigger');
+  CheckEqual('refresh_interval', StatusTriggerForRun(True), 'timer run trigger');
+  CheckEqual(1, ClampStatusRefreshSec(0), 'clamp low');
+  CheckEqual(86400, ClampStatusRefreshSec(86401), 'clamp high');
+  CheckEqual(300, ClampStatusRefreshSec(300), 'passthrough');
+  CheckTrue(StatusShouldKeepLast(True, 0), 'keep streak 0');
+  CheckTrue(StatusShouldKeepLast(True, 2), 'keep streak 2');
+  CheckFalse(StatusShouldKeepLast(True, 3), 'paint at streak 3');
+  CheckFalse(StatusShouldKeepLast(False, 0), 'no display paints at 0');
+  CheckFalse(StatusShouldKeepLast(False, 2), 'no display paints at 2');
+  CheckEqual(3, kStatusFailPaintAfter, 'fail gate 3 anchor grok');
+
+  ResetFake(True, 'good', '');
+  R := TStatusCmdRunner.Create;
+  GFake.R := R;
+  try
+    R.SetRunProc(@GFake.Start);
+    R.Configure('x', '/ws', 1);
+    R.Pump(0, True); R.Pump(1, True);
+    CheckTrue(R.ConsumeDisplay(S) and (S = 'good'), 'last-good shown');
+    ResetFake(True, '', 'exit 3');
+    R.Pump(2, True); R.Pump(3, True);
+    CheckFalse(R.ConsumeDisplay(S), 'single failure keeps last output');
+  finally
+    GFake.R := nil;
+    R.Free;
+  end;
+end;
+
+{ G18 脚本契约：超时/上限（真实执行器：64KiB 精确截断 + 首行/消毒经真进程） }
+procedure TestRealScriptLimits;
+var
+  T, E: string;
+begin
+  CheckEqual(10000, kStatusCmdTimeoutMs, 'timeout 10s anchor grok');
+  CheckEqual(65536, kStatusCmdMaxBytes, 'cap 64KiB anchor grok');
+  CheckEqual(1, kStatusScriptSchemaVersion, 'schema 1');
+  CheckTrue(StatusCmdExecute(
+    'head -c 70000 /dev/zero | tr "\0" "a"', GetTempDir, T, E),
+    'runaway capped run completes');
+  CheckEqual(65536, System.Length(T), 'capped exactly 64KiB single line');
+  CheckEqual('', E, 'capped runaway no error');
+  CheckTrue(StatusCmdExecute('printf "first\nsecond\nthird"',
+    GetTempDir, T, E), 'multiline runs');
+  CheckEqual('first', T, 'first line wins via real executor');
+  CheckEqual('', E, 'multiline no error');
+  CheckTrue(StatusCmdExecute('printf "\033[32mOK\033[0m"',
+    GetTempDir, T, E), 'ansi runs');
+  CheckEqual('OK', T, 'escapes stripped via real executor');
+end;
+
 begin
   GFake := TFakeStarter.Create;
   T := TTestSuite.Create('code888.tui.statusproc (K103)');
@@ -633,6 +756,9 @@ begin
   T.Test('FilterEnv pure (K106-D3)', @TestFilterEnvPure);
   T.Test('BASH_ENV hygiene (K106-D3)', @TestEnvHygieneReal);
   T.Test('status-raw-resolved (T11)', @TestStatusRawResolved);
+  T.Test('script omit never fabricates (G18)', @TestStatusScriptOmit);
+  T.Test('refresh trigger + keep-last (G18)', @TestStatusRefreshKeep);
+  T.Test('real script limits 64KiB (G18)', @TestRealScriptLimits);
   if not T.Run then
     Halt(1);
 end.

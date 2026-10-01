@@ -1,10 +1,10 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `42e2b4c+c9dafb1合并`，2026-10-01；最近 50 条），重新生成：
-> `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚）。
+> 本文件为离线快照（HEAD `42e2b4c+c9dafb1合并`，2026-10-01；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
+> `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
 
-## 快照（HEAD 42e2b4c+c9dafb1合并，2026-10-01）
+## 快照（HEAD 42e2b4c+c9dafb1合并，2026-10-01；含 G 轮 3b45337 基线，2026-09-30）
 
 - 5bc7bcc 2026-10-01 docs(roadmap,remediation): bench/test fixture-race §8 rows + final review deviation note
 - 1254d88 2026-10-01 fix(tests): per-process unique fixture roots for test_git/test_worktree (kill shared-TMPDIR RemoveAll race)
@@ -69,3 +69,26 @@
 - 6eea78f 2026-09-29 docs(roadmap): §8 补 H-E2 流水
 - 13475a7 2026-09-29 refactor(tui): kHintNoClip 具名整串哨兵 + 拒收门测注记
 - 9e94d1c 2026-09-29 feat(server): H-E2 泵门回调装配 runtime
+- a3eb37c 2026-09-29 feat(runtime): 拒收分支真门测（探针泵+真池）
+- 893659e 2026-09-29 docs(roadmap,changelog): §8 补 S6 收口行 + 快照滚动到 1d9c110
+- 1d9c110 2026-09-29 feat(server): H-G land fallback writer pump loss
+- 214c4fc 2026-09-29 docs(tui): CONTRACT§10 组合边界注册escarm（12单元+1/同族41文件）
+- fc43e20 2026-09-29 feat(hooks): 中断事件 htTurnInterrupt（M10 S6）
+- 153854a 2026-09-29 docs(tui): ARCH 会话核行补 t13w（escarm/41 文件/2540 行/222 方法）
+- 12f943e 2026-09-29 docs(roadmap): §8 补 H-E/F13/t13x/runtime 四条流水
+- 32d4654 2026-09-29 feat(runtime): H-E 反哺候选落位 SetTurnAllowed
+- 941952f 2026-09-29 feat(tui): t13x narrow/short 合并行 arm 面
+- 9342c49 2026-09-29 feat(server): H-F land shutdown drop counts
+- 46f1cae 2026-09-29 feat(server): F13 retire blocking Enqueue dead code
+- c69c92c 2026-09-29 feat(server): H-E pump-face shutdown submit gate
+- e4bef92 2026-09-29 docs(changelog): 快照滚动到 613810f（漂移收口，最近 50 条）
+- 613810f 2026-09-29 docs(tui): 漂移收口——facade 四族/loop 快道/Shift+C/行号
+- 2b3a6aa 2026-09-29 docs(changelog): 快照滚动到 be66226（t13w 合入，最近 50 条）
+- be66226 2026-09-29 fix(tui): t13w Esc 双击确认 + 草稿 stash
+- ccda108 2026-09-29 feat(release): 发布收敛 worktree 验证收口
+- 092c357 2026-09-29 docs(server): H-D contract one-knife-one-row
+- 64db781 2026-09-29 feat(server): H-D detach orphan counts sink remainder
+- 25d2d2e 2026-09-29 docs(tui,roadmap): 会话层冻结归档+§8升序+快照滚动到合入日
+- bfd9aca 2026-09-28 docs(tui,roadmap): 会话层冻结归档+§8升序+快照滚动到合入日
+- 10d61e1 2026-09-28 docs(server): CONTRACT超长行按刀拆分，一刀一行
+- 24f8f30 2026-09-28 docs(tui): t13u 面板三态与文档漂移收口 —— 判改文档，行为零改动

@@ -77,7 +77,7 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
 ## 1. 开发信条（已锁定）
 
 1. **旗舰标准**：关键路径按一流 agent 产品做设计，不降级成脚本壳。  
-2. **底座唯一**：IO/网络/终端/git/配置解析 → 只 `uses nextpas.core.<facade>`；**禁止**引用 FPC RTL（Classes.TStream、SysUtils、System. 等）作为 app 代码路径。stream_adapter 存在于 core 内；code888 不得作为公开依赖使用。  
+2. **底座唯一**：IO/网络/终端/git/配置解析 → 只 `uses nextpas.core.<facade>`；**禁止**引用 FPC RTL（Classes.TStream、SysUtils、System. 等）作为 app 代码路径（豁免：FPC 编译器固有内建 `System.Length/Copy/SetLength/Pos` 等非 `uses` 调用，见 `nextpas-core-bridge.md` §2.2.1；门禁按剥离注释与字面量后的 `uses` 口径判定）。stream_adapter 存在于 core 内；code888 不得作为公开依赖使用。  
 3. **多仓对照择优**：关键设计执行 §0.3（codex / opencode / grok-build）。  
 4. **按模块开发（强制）**：一次主攻 **一个** registry 模块；CONTRACT → 实现 → 模块门测 → 再动下一模块。产品 Phase 只是多模块增量的**验收打包**，不是跨目录撒代码的借口。节奏见 [`plans/ROADMAP.md`](./plans/ROADMAP.md) §1。  
 5. **模块划分合理**：每层只暴露契约；补丁不跨模块塞逻辑；依赖只朝内。  

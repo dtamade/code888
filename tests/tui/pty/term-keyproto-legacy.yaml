@@ -1,0 +1,8 @@
+name: term-keyproto-legacy
+backend: tmux
+source: G26 终端面锁（G19 tkpLegacy 默认，TuiTermKeyProtoOf 关即 legacy；见 docs/tui/terminal-ruling.md）
+size: {cols: 120, rows: 40}
+command: 'printf "keyproto-legacy\n"; sleep 2'
+assert:
+  - contains: "keyproto-legacy"
+gate: "键协议三值见 docs/tui/terminal-ruling.md；门测 tests/tui/test_terminal"

@@ -74,13 +74,21 @@ function BlockSubKindToStr(ASubKind: TBlockSubKind): string;
 function DispatchBlockIn(const AReg: TBlockRegistry;
   const AB: TScrollbackBlock): TBlockDispatch;
 
-{ 默认单例委托（存量路径；新代码优先 DispatchBlockIn） }
+{ 默认单例委托（存量路径；新代码优先显式 TBlockRegistry + DispatchBlockIn）。
+  G12 去向：书面保留 + 删版号（单例 + 下三委托 + 串重载同版号族）。
+  保留理由：唯一生产调用方 render.pas:380 经 DispatchBlock 直连单例，
+  render 族属 G11/G13 范围本刀禁碰，迁显式注入转 G13/G14；
+  门测已迁 DispatchBlockIn（COMPAT 锁除外）。T4 去向删除，
+  REMOVAL_IN 0.2.0（见 docs/tui/view-ruling.md COMPAT 删版号节）。 }
 procedure RegisterBlockRenderer(AKind: TScrollbackKind;
   ASubKind: TBlockSubKind; ARenderer: TBlockRenderProc); overload;
+  deprecated 'use explicit TBlockRegistry.Register + DispatchBlockIn (REMOVAL_IN 0.2.0)';
 function UnregisterBlockRenderer(AKind: TScrollbackKind;
   ASubKind: TBlockSubKind): Boolean;
+  deprecated 'use explicit TBlockRegistry.Unregister (REMOVAL_IN 0.2.0)';
 { 分发：块 → (SubKind, 渲染器)；未命中 → 内置默认 }
 function DispatchBlock(const AB: TScrollbackBlock): TBlockDispatch;
+  deprecated 'use DispatchBlockIn with explicit registry (REMOVAL_IN 0.2.0)';
 
 { COMPAT 一版：旧串注册转发，T4 去向删除，REMOVAL_IN 0.2.0
   （见 docs/tui/view-ruling.md COMPAT 删版号节） }

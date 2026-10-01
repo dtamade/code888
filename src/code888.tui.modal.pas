@@ -71,6 +71,19 @@ const
   kModalMinW = 20;
   kModalChromeH = 6;
 
+{ G12 复用单例：Modal* 五函数原每次 Create…Free，键路高频重复分配；
+  控制器无状态（每次经 Bar() 全量配 Total/Visible/Offset），单例复用
+  零语义变更；首个暖机后零新增分配（门测零分配项直驱）。 }
+var
+  GModalScroll: TuiScrollCtrl = nil;
+
+function ModalShared: TuiScrollCtrl;
+begin
+  if GModalScroll = nil then
+    GModalScroll := TuiScrollCtrl.Create;
+  Result := GModalScroll;
+end;
+
 function ModalGeom(AScrollX, AScrollW, AScrollBottom, AScrollY: Integer;
   AMaxW, AMaxVisible, AContentN: Integer): TModalGeom;
 var
@@ -123,15 +136,8 @@ end;
 
 function ModalClampOffset(ATotal: Integer; AVisible: Integer;
   AOffset: Int64): Int64;
-var
-  C: TuiScrollCtrl;
 begin
-  C := TuiScrollCtrl.Create;
-  try
-    Result := C.Clamped(ModalRegion(ATotal, AVisible, AOffset));
-  finally
-    C.Free;
-  end;
+  Result := ModalShared.Clamped(ModalRegion(ATotal, AVisible, AOffset));
 end;
 
 function ModalListTop(ASel, AVisible, ATotal: Integer): Integer;
@@ -176,33 +182,19 @@ end;
 
 function ModalThumbStart(ATotal: Int64; AVisible, ATrackH: Integer;
   AOffset: Int64): Integer;
-var
-  C: TuiScrollCtrl;
 begin
-  C := TuiScrollCtrl.Create;
-  try
-    Result := C.ThumbStart(ModalRegion(ATotal, AVisible, AOffset), ATrackH);
-  finally
-    C.Free;
-  end;
+  Result := ModalShared.ThumbStart(ModalRegion(ATotal, AVisible, AOffset),
+    ATrackH);
 end;
 
 function ModalThumbSize(ATotal: Int64; AVisible, ATrackH: Integer): Integer;
-var
-  C: TuiScrollCtrl;
 begin
-  C := TuiScrollCtrl.Create;
-  try
-    Result := C.ThumbSize(ModalRegion(ATotal, AVisible, 0), ATrackH);
-  finally
-    C.Free;
-  end;
+  Result := ModalShared.ThumbSize(ModalRegion(ATotal, AVisible, 0), ATrackH);
 end;
 
 function ModalHit(const AGeom: TModalGeom; ATotal: Int64; AVisible: Integer;
   AOffset: Int64; AX, AY: Integer): TuiScrollHit;
 var
-  C: TuiScrollCtrl;
   T: TRect;
 begin
   Result := shNone;
@@ -211,12 +203,7 @@ begin
   T := ModalTrackRect(AGeom);
   if AX <> T.X then
     Exit;
-  C := TuiScrollCtrl.Create;
-  try
-    Result := C.Hit(ModalRegion(ATotal, AVisible, AOffset), T, AY);
-  finally
-    C.Free;
-  end;
+  Result := ModalShared.Hit(ModalRegion(ATotal, AVisible, AOffset), T, AY);
 end;
 
 procedure ModalRenderBox(ABuf: TBuffer; const AGeom: TModalGeom;
@@ -306,7 +293,6 @@ end;
 procedure ModalRenderTrack(ABuf: TBuffer; const AGeom: TModalGeom;
   ATotal: Int64; AOffset: Int64; const ATheme: TTuiTheme);
 var
-  C: TuiScrollCtrl;
   R: TuiScrollRegion;
   T: TRect;
   LTrack, LThumb: TStyle;
@@ -315,14 +301,9 @@ begin
   if (not AGeom.NeedScroll) or (AGeom.ViewH <= 0) then
     Exit;
   T := ModalTrackRect(AGeom);
-  C := TuiScrollCtrl.Create;
-  try
-    R := ModalRegion(ATotal, AGeom.ViewH, AOffset);
-    TS := C.ThumbStart(R, T.Height);
-    TSz := C.ThumbSize(R, T.Height);
-  finally
-    C.Free;
-  end;
+  R := ModalRegion(ATotal, AGeom.ViewH, AOffset);
+  TS := ModalShared.ThumbStart(R, T.Height);
+  TSz := ModalShared.ThumbSize(R, T.Height);
   LTrack := StyleFgBg(ATheme.Popup.Scrollbar, ATheme.Popup.Background);
   LThumb := StyleFgBg(ATheme.Popup.ScrollbarThumb, ATheme.Popup.Background);
   for I := 0 to T.Height - 1 do
@@ -331,5 +312,9 @@ begin
     else
       ABuf.SetString(T.X, T.Y + I, '│', LTrack);
 end;
+
+finalization
+  GModalScroll.Free;
+  GModalScroll := nil;
 
 end.

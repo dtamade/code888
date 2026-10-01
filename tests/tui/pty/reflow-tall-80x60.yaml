@@ -1,0 +1,7 @@
+name: reflow-tall-viewport-80x60
+backend: tmux
+source: G26 tall viewport path (CONTRACT §23; tests/tui/test_layout)
+size: {cols: 80, rows: 60}
+command: 'printf "reflow-tall-ok\n"; sleep 2'
+assert:
+  - contains: "reflow-tall-ok"

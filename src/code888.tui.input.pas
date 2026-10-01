@@ -5,6 +5,10 @@ unit code888.tui.input;
  *
  * 键位映射集中在本单元：改键位只动这里，session/loop 不受影响。
  * kcChar（UCS-4）转 UTF-8 文本交给 dispatch（taTypeChar）。
+ *
+ * G15：TuiUcsToUtf8 保留（core text.utf8.UTF8EncodeToStr 非等价：
+ * 非法码点 core 返 ''、本函数返 '?' fail-closed，语义不同故不委托；
+ * 书面保留见 docs/tui/forwarding-ruling.md G15-3，反哺队列 GQ5）。
  *}
 
 {$mode objfpc}{$H+}

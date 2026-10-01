@@ -65,6 +65,39 @@ for f in "$SRC"/code888.server.superset.pas "$SRC"/code888.tui.tree.tokens.pas; 
   fi
 done
 
+# 3b. 双跳收敛（G15）：tui.tree 若定义 FormatTokensCompact，须直调
+# shared.tokens 单源一行转发，禁经 tree.tokens 中间层中转、禁自算阈值
+f="$SRC/code888.tui.tree.pas"
+if [ -f "$f" ]; then
+  body=$(strip "$f")
+  if echo "$body" | grep -q "function FormatTokensCompact"; then
+    impl=$(awk 'BEGIN{p=0} /^implementation/{p=1} p==1 && index($0, "function FormatTokensCompact")>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' "$f")
+    if ! echo "$impl" | grep -q "shared.tokens.FormatTokensCompact"; then
+      echo "DRIFT: $f FormatTokensCompact 未直调 shared.tokens 单源（一行转发）"
+      fail=1
+    fi
+    if echo "$impl" | grep -q "tree.tokens"; then
+      echo "DRIFT: $f FormatTokensCompact 经 tree.tokens 中转（双跳已删，须直调 shared.tokens）"
+      fail=1
+    fi
+    if echo "$impl" | grep -qE "1000|1000000|div 2"; then
+      echo "DRIFT: $f FormatTokensCompact 自算阈值/舍入（须删实现改委托单源）"
+      fail=1
+    fi
+  fi
+fi
+
+# 3c. 中间层删除（G15）：tree.tokens 不得再定义 FormatTokensCompact
+# （已删，调用方经 tree→shared；复活即红）
+f="$SRC/code888.tui.tree.tokens.pas"
+if [ -f "$f" ]; then
+  body=$(strip "$f")
+  if echo "$body" | grep -q "function FormatTokensCompact"; then
+    echo "DRIFT: $f 中间层 FormatTokensCompact 复活（G15 已删，须经 tree→shared 直调）"
+    fail=1
+  fi
+fi
+
 # 4. Retry-After：http 侧不得手写优先级（须调 transport ParseRetryAfter* 单源）
 f="$SRC/code888.provider.http.pas"
 if [ -f "$f" ]; then

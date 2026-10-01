@@ -1,27 +1,17 @@
 unit code888.tui.tree.tokens;
 
 {**
- * 请求树 token 紧凑串薄包装（单源见 code888.shared.tokens；S42 half-up 口径不变）。
- * 保留既有调用面，tui.tree 与外部测试经此转调共享单元。
+ * 请求树 token 紧凑串薄包装（G15 已删除：双跳 tree→tree.tokens→shared 收敛为
+ * tree→shared 直调单源；本单元 FormatTokensCompact 定义已删，调用方经
+ * code888.tui.tree（deprecated 一轮）或直调 code888.shared.tokens。
+ * 本文件留空一轮保 `ls` 101 位（G16 冻结数）与既有 uses 链不断，
+ * REMOVAL_IN 0.2.0 删文件（届时 uses 方清零，见 docs/tui/forwarding-ruling.md G15-1）。
  *}
 
 {$mode objfpc}{$H+}
 
 interface
 
-uses
-  code888.shared.tokens;
-
-{ token 紧凑展示（对齐 codex helpers.rs：≥1000 就近舍入 half-up，分级 K/M/B/T；
-  999999 → '1000K' 属预期进位；负值钳 0） }
-function FormatTokensCompact(const AValue: Int64): string;
-
 implementation
-
-{ 薄包装转调共享单源，无第二套舍入/阈值逻辑 }
-function FormatTokensCompact(const AValue: Int64): string;
-begin
-  Result := code888.shared.tokens.FormatTokensCompact(AValue);
-end;
 
 end.

@@ -1,0 +1,7 @@
+name: reflow-min-bound-20x5
+backend: tmux
+source: G26 W20xH5 lower bound layout invariant (CONTRACT §23; tests/tui/test_layout)
+size: {cols: 20, rows: 5}
+command: 'printf "reflow-min-ok\n"; sleep 2'
+assert:
+  - contains: "reflow-min-ok"

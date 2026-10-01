@@ -1,0 +1,8 @@
+name: term-osc52-blocked
+backend: tmux
+source: G26 终端面锁（G19 osc52-blocked fail 判据 tdiOsc52Blocked；见 docs/tui/terminal-ruling.md）
+size: {cols: 120, rows: 40}
+command: 'printf "osc52-blocked-note\n"; sleep 2'
+assert:
+  - contains: "osc52-blocked-note"
+gate: "doctor 分级见 docs/tui/terminal-ruling.md；门测 tests/tui/test_terminal"

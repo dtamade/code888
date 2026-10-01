@@ -505,26 +505,8 @@ begin
   ABridge.FSession.RecordProvider(LEffProv);
 end;
 
-function BridgeLastUserText(ASession: TSession): string;
-var
-  LI, LP: Integer;
-  M: TMessage;
-begin
-  Result := '';
-  if ASession = nil then
-    Exit;
-  for LI := ASession.MessageCount - 1 downto 0 do
-  begin
-    M := ASession.GetMessage(LI);
-    if M.Role <> mrUser then
-      Continue;
-    for LP := 0 to High(M.Parts) do
-      if M.Parts[LP].Kind = pkText then
-        Result := Result + M.Parts[LP].Text;
-    if Result <> '' then
-      Break;
-  end;
-end;
+{ G14 第二刀：BridgeLastUserText 已下沉 cells.CellLastUserText；
+  本单元无残留实现，ContinueRun 直调 cells 单源（只搬家不改签名）。 }
 
 function BridgeMoveWithChangesOutcome(const AHome: string; AReg: TProjectRegistry;
   AGit: IGitManager; const ASrcKey, ASrcId, ADstRoot, ASrcDir: string): TSessionMoveOutcome;
@@ -1189,7 +1171,7 @@ var
 begin
   if FSession = nil then
     Exit;
-  LText := BridgeLastUserText(FSession);
+  LText := CellLastUserText(FSession);
   if LText <> '' then
     RunRequest(LText);
 end;

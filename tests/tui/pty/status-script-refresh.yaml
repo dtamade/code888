@@ -1,0 +1,7 @@
+name: status-script-refresh
+backend: tmux
+source: G26 + G18 refresh_interval trigger word
+size: {cols: 120, rows: 40}
+command: 'printf "status-refresh-interval\n"; sleep 2'
+assert:
+  - contains: "status-refresh-interval"

@@ -5,6 +5,7 @@ program test_complete;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.thread.init,
   nextpas.core.base,
   nextpas.core.test,
   nextpas.core.text.conv,
@@ -440,6 +441,116 @@ begin
     'debounce 49ms still deferred');
 end;
 
+{ G21 后台 glob 非阻塞：注入侧后台两态机 + channel/poll（fake clock/注入延迟驱动真实函数） }
+procedure TestBgFileNonblock;
+var
+  B: TSessionCompletionBox;
+  Files: array of string;
+  LI: Integer;
+begin
+  TuiCompletionBoxInit(B);
+  CheckTrue(not B.FilePending, 'init idle');
+  CheckTrue(not TuiCompletionBoxFileNeedsFetch(B), 'init no fetch');
+  TuiCompletionBoxRebuild(B, 'see @re', False);
+  CheckTrue(B.FilePending, 'first miss queues bg glob');
+  CheckTrue(TuiCompletionBoxFileNeedsFetch(B), 'needs fetch O(1)');
+  CheckTrue(not B.Open, 'pending nonblock closed');
+  CheckTrue(System.Length(B.Entries) = 0, 'pending no filter work');
+
+  CheckTrue(not TuiCompletionFilePoll(B, Files, False), 'not-ready poll miss');
+  CheckTrue(B.FilePending, 'still pending after miss');
+  CheckTrue(not B.Open, 'still closed');
+
+  TuiCompletionBoxFileMarkSent(B);
+  CheckTrue(not TuiCompletionBoxFileNeedsFetch(B), 'sent coalesces');
+  TuiCompletionBoxRebuild(B, 'see @re', False);
+  CheckTrue(B.FilePending, 'sent still pending');
+  CheckTrue(System.Length(B.Entries) = 0, 'sent still nonblock');
+
+  SetLength(Files, 2000);
+  for LI := 0 to 1999 do
+    if LI mod 2 = 0 then
+      Files[LI] := 'document_' + IntToStr(LI) + '.md'
+    else
+      Files[LI] := 'random_' + IntToStr(LI) + '.txt';
+  CheckTrue(TuiCompletionFilePoll(B, Files, True), 'ready poll takes');
+  CheckTrue(not B.FilePending, 'poll clears pending');
+  CheckTrue(not TuiCompletionBoxFileNeedsFetch(B), 'loaded no refetch');
+  TuiCompletionBoxRebuild(B, 'see @document_', False);
+  CheckTrue(B.Open, 'rebuild opens after bg ready');
+  CheckEqual('document_0.md', B.Entries[0].Text, 'bg first hit');
+
+  CheckTrue(not TuiCompletionSubstringReady(0, 1000, 1049), '49ms deferred kept');
+  CheckTrue(TuiCompletionSubstringReady(0, 1000, 1050), '50ms fires kept');
+
+  TuiCompletionBoxInit(B);
+  TuiCompletionBoxRebuild(B, 'see @re', False);
+  CheckTrue(B.FilePending, 'empty-load first queues');
+  SetLength(Files, 0);
+  TuiCompletionBoxSetFiles(B, Files);
+  CheckTrue(not B.FilePending, 'empty load clears pending');
+  CheckTrue(not TuiCompletionBoxFileNeedsFetch(B), 'empty loaded no refetch loop');
+  TuiCompletionBoxRebuild(B, 'see @re', False);
+  CheckTrue(not B.Open, 'empty loaded stays closed');
+  CheckTrue(not B.FilePending, 'empty loaded never requeues');
+end;
+
+{ G21 文件小写列缓存纯构造（复用会话 picker，不复制） }
+procedure TestFilePickerBuildLowerFiles;
+var
+  Files: array of string;
+  Lower: array of string;
+begin
+  SetLength(Files, 3);
+  Files[0] := 'ReadMe.MD';
+  Files[1] := 'Src/Main.PAS';
+  Files[2] := 'docs/Guide.md';
+  Lower := TuiFilePickerBuildLowerFiles(Files);
+  CheckTrue(System.Length(Lower) = 3, 'lower keeps length');
+  CheckEqual('readme.md', Lower[0], 'lower row 0');
+  CheckEqual('src/main.pas', Lower[1], 'lower row 1');
+  CheckEqual('docs/guide.md', Lower[2], 'lower row 2');
+end;
+
+{ G21 文件预览行数上限（缺省 6 行对齐 grok MAX_VISIBLE_ROWS） }
+procedure TestFilePickerPreviewCap;
+begin
+  CheckEqual(0, TuiFilePickerPreviewCap(0), 'cap 0');
+  CheckEqual(3, TuiFilePickerPreviewCap(3), 'cap 3');
+  CheckEqual(6, TuiFilePickerPreviewCap(6), 'cap 6');
+  CheckEqual(6, TuiFilePickerPreviewCap(7), 'cap 7 clamps');
+  CheckEqual(6, TuiFilePickerPreviewCap(2000), 'cap 2000 clamps');
+  CheckTrue(kFilePickerVisRows = 6, 'cap aligns grok MAX_VISIBLE_ROWS');
+end;
+
+{ G22 最小 roster + 密度（驱动真实函数；先红后绿） }
+procedure TestRosterFilterGroupsTitleCap;
+var
+  Ids: array of string;
+  Idx, Grp: TSessionPickerIndexArray;
+begin
+  SetLength(Ids, 3);
+  Ids[0] := 's-one';
+  Ids[1] := 's-two';
+  Ids[2] := 'x-old';
+  Idx := TuiRosterFilteredIndices(Ids, 's-');
+  CheckEqual(2, System.Length(Idx), 'roster filter keeps 2');
+  Grp := TuiRosterGroups(System.Length(Idx));
+  CheckEqual(System.Length(Idx), System.Length(Grp), 'roster groups same length');
+  CheckEqual(' roster [2] ', TuiRosterTitle(2), 'roster title shape');
+  CheckEqual(6, TuiRosterPreviewCap(99), 'roster cap clamps 6');
+end;
+
+procedure TestWorkbenchDensityDefault;
+begin
+  CheckEqual(6, WorkbenchDensityChrome(wdComfortable), 'comfortable chrome 6');
+  CheckEqual(1, WorkbenchDensityPad(wdComfortable), 'comfortable pad 1');
+  CheckEqual(0, WorkbenchDensityPad(wdCompact), 'compact pad 0');
+  CheckEqual(0, WorkbenchDensityPad(wdMinimal), 'minimal pad 0');
+  CheckTrue(WorkbenchDensityInnerW(60, wdCompact) >
+    WorkbenchDensityInnerW(60, wdComfortable), 'compact removes margins');
+end;
+
 { FM-C file-sort-group-hidden：目录恒前 + 组内 CompareText 序 +
   顶层分组首现编号 + 隐藏开关 }
 procedure TestFileSortGroupHidden;
@@ -708,6 +819,11 @@ begin
   T.Test('2000 entries <=30ms (t06)', @TestPerf2000);
   T.Test('file-picker-filter-preview', @TestFilePickerFilterPreview);
   T.Test('file-nonblock-ready', @TestFileNonblockReady);
+  T.Test('bg-file-nonblock (G21)', @TestBgFileNonblock);
+  T.Test('file-picker-lower (G21)', @TestFilePickerBuildLowerFiles);
+  T.Test('file-preview-cap (G21)', @TestFilePickerPreviewCap);
+  T.Test('roster-filter-groups-title-cap (G22)', @TestRosterFilterGroupsTitleCap);
+  T.Test('workbench-density-default (G22)', @TestWorkbenchDensityDefault);
   T.Test('file-sort-group-hidden (FM-C)', @TestFileSortGroupHidden);
   T.Test('file-generation-fence (FM-D)', @TestFileGenerationFence);
   T.Test('file-names-generation-gate (FM-D)', @TestFileNamesGenerationGate);

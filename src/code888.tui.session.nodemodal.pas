@@ -113,6 +113,20 @@ function GlobalSearchFetchIds(const AHome, AWorkspaceKey,
   Done（空亦 Done 由展示面画空态；空查询保持 gsEmpty 不进取数） }
 procedure GlobalSearchRun(var S: TGlobalSearchState; const AHome,
   AWorkspaceKey: string; const AMessages: array of string);
+{ G17 会话级 hits→树节点映射纯函数：范围过滤 [0,ANodeCount) 保序；
+  nil/空/ANodeCount<=0 即空；不扫目录、不碰树/模型，只认计数 }
+function GlobalSearchMapToNodes(const AHits: TGlobalSearchHits;
+  ANodeCount: Integer): TGlobalSearchHits;
+{ G17 跳转目标纯函数：取 Hits[Sel] 原值再做范围复核（所见即所跳；
+  高亮项落视图外即 -1 不跳，不钳到其他节点；-1 = 不跳）。
+  替换旧钳尾语义（见补刀 B-D1：展示窗切 Hits 原数组，钳尾会跳到非高亮项）。 }
+function GlobalSearchJumpNode(const AHits: TGlobalSearchHits; ASel,
+  ANodeCount: Integer): Integer;
+{ G17 显式无结果态纯面：非 gsDone 委托 PhaseText；Done+空委托（无匹配）；
+  Done+非空但映射空即显式视图外文本（非静默，仍零 effect 不滚动）；
+  映射非空委托（N 个匹配） }
+function GlobalSearchPhaseTextMapped(const S: TGlobalSearchState;
+  ANodeCount: Integer): string;
 
 type
   TNodeModalCtl = class
@@ -550,7 +564,8 @@ end;
   才走索引，否则返回空数组由调用方回退 GlobalSearchFallback 全量扫。
   全量表与阈值分支收口在门面/索引侧，本单元不自做 SessionIndexList 分支；
   索引返回会话级 brief，整型 hits 为其在全量表中的位置透传，会话内消息行号
-  由调用方映射。 }
+  由调用方映射。位置有效性由 GlobalSearchJumpNode 原值范围复核保证，
+  偏离即 -1 不跳，绝不错跳。 }
 function GlobalSearchFetchIds(const AHome, AWorkspaceKey,
   AQuery: string): TGlobalSearchHits;
 var
@@ -564,6 +579,7 @@ begin
     (Trim(AQuery) = '') then
     Exit;
   LAll := ListSessions(AHome, AWorkspaceKey, True);
+  SortSessionsByUpdatedDesc(LAll);
   if not FtsShouldUseIndex(System.Length(LAll)) then
     Exit;
   LFound := TrySessionFindBrief(AHome, AWorkspaceKey, AQuery, True, LErr);
@@ -616,13 +632,66 @@ begin
   GlobalSearchRun(FGlobalSearch, AHome, AWorkspaceKey, AMessages);
 end;
 
-{ U1 跳转闭环：hits 为会话级位置/消息下标，非树节点号，会话→树映射未立
-  前仅做越界守卫（相位/空/游标/树空/节点越界/坏块一律 no-op 零 effect），
-  命中恰落节点范围才经 ModalJumpRow 同源行号滚动；绝不硬编码假跳转。 }
+{ G17 hits→树节点映射纯函数（保序范围过滤；只认计数，不持树/模型）。 }
+function GlobalSearchMapToNodes(const AHits: TGlobalSearchHits;
+  ANodeCount: Integer): TGlobalSearchHits;
+var
+  LI, N: Integer;
+begin
+  Result := nil;
+  if ANodeCount <= 0 then
+    Exit;
+  N := 0;
+  System.SetLength(Result, System.Length(AHits));
+  for LI := 0 to System.Length(AHits) - 1 do
+    if (AHits[LI] >= 0) and (AHits[LI] < ANodeCount) then
+    begin
+      Result[N] := AHits[LI];
+      N := N + 1;
+    end;
+  System.SetLength(Result, N);
+end;
+
+{ G17 显式无结果态（非静默：Done+非空但全落视图外即诚实文本，仍零 effect）。 }
+function GlobalSearchPhaseTextMapped(const S: TGlobalSearchState;
+  ANodeCount: Integer): string;
+var
+  LMapped: TGlobalSearchHits;
+begin
+  if S.Phase <> gsDone then
+    Exit(GlobalSearchPhaseText(S));
+  if System.Length(S.Hits) = 0 then
+    Exit(GlobalSearchPhaseText(S));
+  LMapped := GlobalSearchMapToNodes(S.Hits, ANodeCount);
+  if System.Length(LMapped) = 0 then
+    Exit(IntToStr(System.Length(S.Hits)) + ' 个匹配 · 视图外无结果 · 换个关键字');
+  Result := GlobalSearchPhaseText(S);
+end;
+
+{ G17 跳转目标：Hits[Sel] 原值 + 范围复核（所见即所跳；
+  高亮项落视图外即 -1，绝不跳到非高亮项）。 }
+function GlobalSearchJumpNode(const AHits: TGlobalSearchHits; ASel,
+  ANodeCount: Integer): Integer;
+begin
+  Result := -1;
+  if (ASel < 0) or (ASel >= System.Length(AHits)) then
+    Exit;
+  if ANodeCount <= 0 then
+    Exit;
+  if (AHits[ASel] < 0) or (AHits[ASel] >= ANodeCount) then
+    Exit;
+  Result := AHits[ASel];
+end;
+
+{ G17 跳转闭环：经 GlobalSearchJumpNode 取原值目标（映射空/坏块/树空/
+  模型空/高亮落视图外一律显式无结果态（展示面 PhaseTextMapped 诚实文本），
+  本跳转零 effect 不滚动；命中经 ModalJumpRow 同源行号滚动；
+  绝不硬编码假跳转，绝不跳到非高亮项）。 }
 procedure TNodeModalCtl.GlobalSearchJumpToSel(out AEffects: array of TTuiEffect);
 var
-  LHit, LNode: Integer;
+  LNode: Integer;
   LRow: Int64;
+  LMapped: TGlobalSearchHits;
 begin
   if FGlobalSearch.Phase <> gsDone then
     Exit;
@@ -631,12 +700,16 @@ begin
   if (FGlobalSearch.Sel < 0) or
     (FGlobalSearch.Sel >= System.Length(FGlobalSearch.Hits)) then
     Exit;
-  LHit := FGlobalSearch.Hits[FGlobalSearch.Sel];
   if FTree = nil then
     Exit;
-  if (LHit < 0) or (LHit >= System.Length(FTree^.Nodes)) then
+  LMapped := GlobalSearchMapToNodes(FGlobalSearch.Hits,
+    System.Length(FTree^.Nodes));
+  if System.Length(LMapped) = 0 then
     Exit;
-  LNode := LHit;
+  LNode := GlobalSearchJumpNode(FGlobalSearch.Hits, FGlobalSearch.Sel,
+    System.Length(FTree^.Nodes));
+  if LNode < 0 then
+    Exit;
   if FTree^.Nodes[LNode].BlockFirst < 0 then
     Exit;
   if FModel = nil then
@@ -925,7 +998,11 @@ begin
     Exit;
   if FGlobalSearch.Phase <> gsEmpty then
   begin
-    LText := GlobalSearchPhaseText(FGlobalSearch);
+    if (FTree <> nil) then
+      LText := GlobalSearchPhaseTextMapped(FGlobalSearch,
+        System.Length(FTree^.Nodes))
+    else
+      LText := GlobalSearchPhaseText(FGlobalSearch);
     if FGlobalSearch.Phase = gsDone then
     begin
       LVis := GlobalSearchVisible(FGlobalSearch, 6);

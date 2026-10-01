@@ -172,6 +172,14 @@ function TuiThemeApplyOverrides(const ABase: TTuiTheme;
 { 实时预览一行（Bg/Fg/Primary hex；hex 经 core ColorToHex——禁 SysUtils
   IntToHex，见实现注释；索引/复位色亦有确定串，纯函数）。 }
 function TuiThemePreviewText(const ATheme: TTuiTheme): string;
+{ G20 /theme 别名（主题侧纯面；picker 装配留后刀，modal 禁碰）。
+  稳定小写名 + 大小写/连字符/下划线/空格容忍 + 短名；空/未知/auto 回 False
+  （auto 非具体主题，由调用方经 TuiThemeAuto 解析，不存盘为 Id）。 }
+function TuiThemeName(AId: TTuiThemeId): string;
+function TuiThemeIdOfAlias(const AName: string; out AId: TTuiThemeId): Boolean;
+{ G20 QuantGate 告警阶段纯文本（真彩回空；256/16/Unknown 回弱终端告警串；
+  只产文本，渲染不变；强制阶段等 G26 后补刀）。 }
+function ThemeQuantAlertText(ALevel: TTermColorLevel): string;
 { QuantGate 两阶段版号（只读上报 CODE888_TUI_QUANT_ROLLOUT；0=关=原样返回，
   非零预留告警→强制；默认仍关，见 CONTRACT §18）。 }
 function ThemeQuantStage: Integer;
@@ -1148,6 +1156,96 @@ begin
   { hex 经 core tui.color ColorToHex（RGB→#rrggbb 确定串；禁 SysUtils IntToHex）。 }
   Result := 'Bg=' + ColorToHex(ATheme.Bg) + ' Fg=' + ColorToHex(ATheme.Text) +
     ' Primary=' + ColorToHex(ATheme.Primary);
+end;
+
+{ ── G20 /theme 别名 + 告警阶段（零颜色字面量：只产名/布尔/告警串） ── }
+
+function TuiThemeName(AId: TTuiThemeId): string;
+begin
+  case AId of
+    ttGrokNight:
+      Exit('grok-night');
+    ttObsidian:
+      Exit('obsidian');
+    ttAtelier:
+      Exit('atelier');
+    ttCatppuccinMocha:
+      Exit('catppuccin-mocha');
+    ttTokyoNight:
+      Exit('tokyo-night');
+  end;
+  Result := 'grok-night';
+end;
+
+function TuiThemeNormAlias(const AName: string): string;
+var
+  I: Integer;
+  C: Char;
+begin
+  { 手工归一化（禁 SysUtils LowerCase：小写折叠 + 下划线/空格→连字符）。 }
+  Result := '';
+  for I := 1 to Length(AName) do
+  begin
+    C := AName[I];
+    if (C >= 'A') and (C <= 'Z') then
+      Result := Result + Chr(Ord(C) + 32)
+    else if (C = '_') or (C = ' ') then
+      Result := Result + '-'
+    else
+      Result := Result + C;
+  end;
+end;
+
+function TuiThemeIdOfAlias(const AName: string; out AId: TTuiThemeId): Boolean;
+var
+  N: string;
+begin
+  AId := ttGrokNight;
+  if AName = '' then
+    Exit(False);
+  N := TuiThemeNormAlias(AName);
+  if (N = 'grok-night') or (N = 'grok') then
+  begin
+    AId := ttGrokNight;
+    Exit(True);
+  end;
+  if N = 'obsidian' then
+  begin
+    AId := ttObsidian;
+    Exit(True);
+  end;
+  if N = 'atelier' then
+  begin
+    AId := ttAtelier;
+    Exit(True);
+  end;
+  if (N = 'catppuccin-mocha') or (N = 'catppuccin') or (N = 'mocha') then
+  begin
+    AId := ttCatppuccinMocha;
+    Exit(True);
+  end;
+  if (N = 'tokyo-night') or (N = 'tokyo') then
+  begin
+    AId := ttTokyoNight;
+    Exit(True);
+  end;
+  Result := False;
+end;
+
+function ThemeQuantAlertText(ALevel: TTermColorLevel): string;
+begin
+  { 告警阶段：只产文本，渲染不变（门关原样返回保持；强制等 G26 后补刀）。 }
+  case ALevel of
+    tclTrueColor:
+      Exit('');
+    tclAnsi256:
+      Exit('quantize warn: 256-color terminal, theme quantized to 256 indexed (stage 1 alert, rendering unchanged)');
+    tclAnsi16:
+      Exit('quantize warn: 16-color terminal, theme quantized to 16 indexed polarity-safe (stage 1 alert, rendering unchanged)');
+    tclUnknown:
+      Exit('quantize warn: unknown color capability, theme quantized to 16 indexed polarity-safe (stage 1 alert, rendering unchanged)');
+  end;
+  Result := '';
 end;
 
 function ThemeQuantStage: Integer;

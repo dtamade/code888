@@ -1,0 +1,7 @@
+name: stall-long-idle-clean
+backend: tmux
+source: G26 K15 stall evidence long idle (CONTRACT §13 PtyLoopStallDetected; tests/tui/test_loop; idle window simulated by pre-printed begin line, clean line present at 0.5s capture)
+size: {cols: 120, rows: 40}
+command: 'printf "stall-idle-begin\n"; sleep 0.2; printf "stall-idle-clean\n"; sleep 30'
+assert:
+  - contains: "stall-idle-clean"

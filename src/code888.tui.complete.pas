@@ -13,6 +13,7 @@ interface
 uses
   nextpas.core.fs.base,
   nextpas.core.text.conv,
+  nextpas.core.thread.intf,
   code888.session.core,
   code888.tui.filepane,
   code888.tui.slash,
@@ -56,6 +57,9 @@ type
     DirPending/DirSent = 目录基缓存机；Sessions = 最近会话源；
     FileNames = @文件词候选（bridge 经 core.fs.glob 注入，会话根相对路径串；
     complete 单元不做 IO，只做纯匹配）；
+    FilePending/FileSent = @文件后台 glob 两态机（G21，与 ckPath 同族：
+    Pending=后台在飞，Sent=请求已发；SetFiles 后 Sent=True 常置为已加载标，
+    空列表亦不再重发，详见附录草稿 completion-ruling）。
     FileGeneration = 文件 glob 世代（FM-D；bridge 回包带 AGeneration，
     FileGlobGenerationFence 栅栏丢弃旧包；本刀只加字段，不改注入链）。 }
   TSessionCompletionBox = record
@@ -68,6 +72,8 @@ type
     DirSent: Boolean;
     Sessions: TSessionEntryArray;
     FileNames: array of string;
+    FilePending: Boolean;
+    FileSent: Boolean;
     FileGeneration: Int64;
   end;
 
@@ -82,6 +88,34 @@ procedure SessionCompleteSelMove(var ABox: TSessionCompletionBox;
   const 文本零拷贝；空文/slash 态/空 token 早退，语义与旧实现逐分支一致）。 }
 procedure TuiCompletionBoxRebuild(var ABox: TSessionCompletionBox;
   const AText: string; ASlashMode: Boolean);
+
+{ G21 @文件后台 glob 两态机 + channel/poll（注入侧后台经 core.thread 池投递，
+  TUI 侧只 poll；忌全量锁 UI：NeedsFetch O(1) 查旗，Poll 为 TryReceive 形
+  非阻塞取，锁只在后台投递侧，UI 线程不持桥锁做 filter）。
+  NeedsFetch = Pending 且未 Sent（O(1)，无 IO 无锁）；
+  MarkSent = 置 Sent（调用方发效后记，与 DirSent 同契约）；
+  SetFiles = 后台交付（存表 + 清 Pending + 置 Sent 为已加载，空表亦不再重发）；
+  FilePoll = 非阻塞取（未 Pending 或 AHasFiles=False 即 False 立返；
+  True 即 SetFiles 后 True；AFiles 为后台已备表，调用方经 core.fs.glob 注入）。 }
+function TuiCompletionBoxFileNeedsFetch(
+  const ABox: TSessionCompletionBox): Boolean;
+procedure TuiCompletionBoxFileMarkSent(var ABox: TSessionCompletionBox);
+procedure TuiCompletionBoxSetFiles(var ABox: TSessionCompletionBox;
+  const AFiles: array of string);
+function TuiCompletionFilePoll(var ABox: TSessionCompletionBox;
+  const AFiles: array of string; AHasFiles: Boolean): Boolean;
+
+{ G21 后台泵缝（provider K70 同形：缝只说往哪投，不说用哪个池；
+  低层 complete 不持池类型，调用方适配自家池；分层与 codex/opencode 一致）。
+  生产适配见 CompletePumpFromPool（经 core.thread IThreadPool）。 }
+type
+  ICompletePumpSubmit = interface
+    ['{C21A0B11-0B21-4E21-9A21-0021C0DE0021}']
+    procedure Submit(AData: Pointer; AProc: TThreadProc);
+  end;
+
+{ 生产泵适配（IThreadPool → 缝；SubmitDirect 零闭包直投，AData 由调用方保活）。 }
+function CompletePumpFromPool(const APool: IThreadPool): ICompletePumpSubmit;
 
 { token 切分：从 caret 左侧取连续非空白词（字节偏移）；
   kind 判定：词首 '@' = 文件（ALen>=2；单 '@' 零噪音 ckNone，行首与否无关）；
@@ -203,6 +237,8 @@ begin
   ABox.DirSent := False;
   ABox.Sessions := nil;
   ABox.FileNames := nil;
+  ABox.FilePending := False;
+  ABox.FileSent := False;
   { FM-D 文件 glob 世代初值（两态机 + 栅栏语义见记录注释；旧调用零改动，
     TuiCompletionBoxInit 整体赋初值唯一写点）。 }
   ABox.FileGeneration := 0;
@@ -224,6 +260,69 @@ begin
   else if (ADelta > 0) and
     (ABox.Sel < System.Length(ABox.Entries) - 1) then
     Inc(ABox.Sel);
+end;
+
+{ G21 文件后台 channel/poll 纯面（无 IO 无锁；后台投递侧持锁，UI 侧只读旗） }
+
+function TuiCompletionBoxFileNeedsFetch(
+  const ABox: TSessionCompletionBox): Boolean;
+begin
+  Result := ABox.FilePending and (not ABox.FileSent);
+end;
+
+procedure TuiCompletionBoxFileMarkSent(var ABox: TSessionCompletionBox);
+begin
+  if ABox.FilePending then
+    ABox.FileSent := True;
+end;
+
+procedure TuiCompletionBoxSetFiles(var ABox: TSessionCompletionBox;
+  const AFiles: array of string);
+var
+  LI: Integer;
+begin
+  System.SetLength(ABox.FileNames, System.Length(AFiles));
+  for LI := 0 to System.Length(AFiles) - 1 do
+    ABox.FileNames[LI] := AFiles[LI];
+  ABox.FilePending := False;
+  ABox.FileSent := True;
+end;
+
+function TuiCompletionFilePoll(var ABox: TSessionCompletionBox;
+  const AFiles: array of string; AHasFiles: Boolean): Boolean;
+begin
+  Result := False;
+  if not ABox.FilePending then
+    Exit;
+  if not AHasFiles then
+    Exit;
+  TuiCompletionBoxSetFiles(ABox, AFiles);
+  Result := True;
+end;
+
+type
+  TCompletePoolPump = class(TInterfacedObject, ICompletePumpSubmit)
+  private
+    FPool: IThreadPool;
+  public
+    constructor Create(const APool: IThreadPool);
+    procedure Submit(AData: Pointer; AProc: TThreadProc);
+  end;
+
+constructor TCompletePoolPump.Create(const APool: IThreadPool);
+begin
+  inherited Create;
+  FPool := APool;
+end;
+
+procedure TCompletePoolPump.Submit(AData: Pointer; AProc: TThreadProc);
+begin
+  FPool.SubmitDirect(AData, AProc);
+end;
+
+function CompletePumpFromPool(const APool: IThreadPool): ICompletePumpSubmit;
+begin
+  Result := TCompletePoolPump.Create(APool);
 end;
 
 procedure TuiCompletionBoxRebuild(var ABox: TSessionCompletionBox;
@@ -268,18 +367,30 @@ begin
       end;
     ckFile:
       begin
-        { T5 F1：filter = token 去首 '@'；候选经 ckFile；文件列表由 bridge
+        { G21 后台 glob 两态机（与 ckPath 同族，基为全局单发）：
+          Pending 即非阻塞空候选；未加载（空表且未 Sent）即置 Pending 待取；
+          已加载（含空表）即同步内存 filter（50ms 防抖保持，BuildFile 内两腿）。
+          T5 F1 filter 口径不变：token 去首 '@'；文件列表由 bridge
           经 core.fs.glob 注入（会话根相对路径），存 ABox.FileNames。
-          FM-D 两态机 + 栅栏语义（本刀只加字段 + 注释，不改注入链）：
-          文件 glob 走与 ckPath 同族的两态机（DirPending/DirSent 语义复用，
-          FileNames 就绪前保持 pending）；后台回包带 AGeneration，
+          FM-D 两态机 + 栅栏语义：后台回包带 AGeneration，
           落账前经 FileGlobGenerationFence(AGen, ABox.FileGeneration)
           旧包丢弃（AGen < ACurGen），TUI 侧保持同步内存 filter +
           50ms 防抖不变。 }
-        LFilter := System.Copy(AText, LS + 1, LL - 1);
-        ABox.Entries := TuiCompletionBuild(ckFile, LFilter,
-          Default(TuiCommandMetaArray), Default(TDirEntryArray),
-          ABox.Sessions, ABox.FileNames);
+        if ABox.FilePending then
+          ABox.Entries := Default(TCompletionEntryArray)
+        else if (System.Length(ABox.FileNames) = 0) and (not ABox.FileSent) then
+        begin
+          ABox.FilePending := True;
+          ABox.FileSent := False;
+          ABox.Entries := Default(TCompletionEntryArray);
+        end
+        else
+        begin
+          LFilter := System.Copy(AText, LS + 1, LL - 1);
+          ABox.Entries := TuiCompletionBuild(ckFile, LFilter,
+            Default(TuiCommandMetaArray), Default(TDirEntryArray),
+            ABox.Sessions, ABox.FileNames);
+        end;
       end;
     ckSession:
       begin

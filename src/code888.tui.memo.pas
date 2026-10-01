@@ -33,13 +33,15 @@ uses
   code888.version;
 
 type
-  { 条目（内存 record；pinned/archived 由 index 合成，文件侧只读正文三件） }
+  { 条目（内存 record；pinned/archived 由 index 合成，文件侧只读正文三件；
+    SessionRef 为可选来源会话备注，空值合法，老数据缺键即空） }
   TMemoEntry = record
     Id: string;
     CreatedAt: string;
     UpdatedAt: string;   { v1 条目不可变，恒等于 CreatedAt；置顶/归档只改 index }
     Text: string;
     TopicHint: string;
+    SessionRef: string;  { 来源会话 id（归属仍是项目工作区桶，仅检索维度） }
     Pinned: Boolean;
     Archived: Boolean;
     Hash: QWord;         { 全文 fnv64（读时由正文重算，盘上 hash 键仅审计） }
@@ -50,8 +52,8 @@ type
 
   { 键分类（overlay 独占输入；mkNone = 本层不接，落后续键路） }
   TMemoKey = (mkNone, mkUp, mkDown, mkConfirm, mkNew, mkNewTemplate,
-    mkPin, mkArchive, mkDelete, mkDeleteYes, mkFilter, mkAppend, mkBackspace,
-    mkClose);
+    mkPin, mkArchive, mkDelete, mkDeleteYes, mkFilter, mkSessionOnly,
+    mkAppend, mkBackspace, mkClose);
 
 const
   { 协议版本 / 上限（version 单源；改值先改 pin，见 version CONTRACT §5） }
@@ -65,10 +67,12 @@ function MemoIdNew(const ATsCompact: string; ATick: QWord): string;
   单点亦拒：'.' + '.json' 虽无害，但与会话 IsValidSessionId 对齐） }
 function MemoIsValidId(const AId: string): Boolean;
 
-{ 序列化：条目 → {"v":1,"id":..,"created_at":..,"text":..,"topic_hint":..,"hash":".."} }
+{ 序列化：条目 → {"v":1,"id":..,"created_at":..,"text":..,"topic_hint":..,
+  "session_ref":..,"hash":".."}（session_ref 空亦写，显式归属项目桶） }
 function MemoEntryToJson(const AEntry: TMemoEntry): string;
 { 反序列化：容错（坏 JSON/根非对象 → False；缺键缺省；hash 键只审计，
-  记录 Hash 一律由正文重算；pinned/archived 键若在则采纳，否则 False） }
+  记录 Hash 一律由正文重算；pinned/archived 键若在则采纳，否则 False；
+  session_ref 缺键/非字符串即空，老数据零迁移） }
 function TryMemoEntryFromJson(const AJson: string; out AEntry: TMemoEntry;
   out AErr: string): Boolean;
 
@@ -91,10 +95,16 @@ function MemoPreview(const AText: string; AMaxBytes: Integer): string;
 { 退格：按码点删末字符（UTF8TrimLastChar 单源；空串回空串；
   与追加侧 UTF8EncodeToStr 按码点编码对称） }
 function MemoEraseLastChar(const S: string): string;
-{ 过滤：大小写折叠子串（text + topic_hint + id 三面；空 needle 全匹配） }
+{ 过滤：大小写折叠子串（text + topic_hint + id + session_ref 四面；
+  空 needle 全匹配） }
 function MemoMatches(const AText, ATopic, AId, ANeedle: string): Boolean;
+function MemoMatchesEx(const AText, ATopic, AId, ASessionRef,
+  ANeedle: string): Boolean;
 function MemoFilterIndices(const AEntries: array of TMemoEntry;
   const ANeedle: string): TMemoIndexArray;
+{ 会话来源过滤：空 ASessionId 即全量（弱关联默认视图）；非空即精确相等 }
+function MemoSessionIndices(const AEntries: array of TMemoEntry;
+  const ASessionId: string): TMemoIndexArray;
 { 排序：pinned 先 → created_at 降 → id 升（纯函数，返回下标序） }
 function MemoSortIndices(const AEntries: array of TMemoEntry): TMemoIndexArray;
 
@@ -102,6 +112,12 @@ function MemoSortIndices(const AEntries: array of TMemoEntry): TMemoIndexArray;
 function MemoTemplateFourSections: string;
 { 空模板判定：trim 空或与模板逐字一致 → 空（NO_REPLY：拒收不落盘） }
 function MemoIsBlank(const AText: string): Boolean;
+
+{ 来源会话备注合法：空值合法（无备注）；非空沿用会话 id 安全形
+  （复用 IsValidSessionId 形：无 / \、无 ..、无控制字符） }
+function MemoIsValidSessionRef(const ARef: string): Boolean;
+{ 备注归一：合法即 Trim 后原样，非法即空（落盘前收敛，不拒收正文） }
+function MemoNormalizeSessionRef(const ARef: string): string;
 
 { 键分类（overlay 开时独占；mmNew 下字符/退格归编辑，其余键见枚举） }
 function MemoKeyOf(AOpen: Boolean; AInEdit: Boolean; AInConfirm: Boolean;
@@ -156,6 +172,8 @@ begin
   B.Str(AEntry.Text);
   B.Key('topic_hint');
   B.Str(AEntry.TopicHint);
+  B.Key('session_ref');
+  B.Str(AEntry.SessionRef);
   B.Key('hash');
   B.Str(MemoHashHex(MemoHashOf(AEntry.Text)));
   B.EndObject;
@@ -199,6 +217,11 @@ begin
     AEntry.Text := Root.ObjectGet('text').AsStr.ToString;
   if Root.ObjectHas('topic_hint') and Root.ObjectGet('topic_hint').IsStr then
     AEntry.TopicHint := Root.ObjectGet('topic_hint').AsStr.ToString;
+  if Root.ObjectHas('session_ref') and Root.ObjectGet('session_ref').IsStr then
+    AEntry.SessionRef := MemoNormalizeSessionRef(
+      Root.ObjectGet('session_ref').AsStr.ToString)
+  else
+    AEntry.SessionRef := '';
   if Root.ObjectHas('pinned') and Root.ObjectGet('pinned').IsBool then
     AEntry.Pinned := Root.ObjectGet('pinned').AsBool;
   if Root.ObjectHas('archived') and Root.ObjectGet('archived').IsBool then
@@ -335,6 +358,71 @@ begin
   Result := False;
 end;
 
+function MemoMatchesEx(const AText, ATopic, AId, ASessionRef,
+  ANeedle: string): Boolean;
+var
+  LNeedle: string;
+begin
+  if MemoMatches(AText, ATopic, AId, ANeedle) then
+    Exit(True);
+  LNeedle := LowerCase(Trim(ANeedle));
+  if LNeedle = '' then
+    Exit(True);
+  if (ASessionRef <> '') and (Pos(LNeedle, LowerCase(ASessionRef)) > 0) then
+    Exit(True);
+  Result := False;
+end;
+
+function MemoIsValidSessionRef(const ARef: string): Boolean;
+var
+  I: Integer;
+begin
+  if ARef = '' then
+    Exit(True);
+  if (ARef = '.') or (ARef = '..') then
+    Exit(False);
+  if Pos('..', ARef) > 0 then
+    Exit(False);
+  for I := 1 to System.Length(ARef) do
+    if (ARef[I] = '/') or (ARef[I] = '\') or (Ord(ARef[I]) < 32) then
+      Exit(False);
+  Result := True;
+end;
+
+function MemoNormalizeSessionRef(const ARef: string): string;
+var
+  LTrim: string;
+begin
+  LTrim := Trim(ARef);
+  if not MemoIsValidSessionRef(LTrim) then
+    Exit('');
+  Result := LTrim;
+end;
+
+function MemoSessionIndices(const AEntries: array of TMemoEntry;
+  const ASessionId: string): TMemoIndexArray;
+var
+  I, LK: Integer;
+  LSid: string;
+begin
+  Result := nil;
+  LK := 0;
+  { 查询串先归一（与写入/读入侧 MemoNormalizeSessionRef 对齐）；
+    归一后空即全量，命中数封顶 kMemoMaxCount（UI 真路另行无帽，见 memoctl） }
+  LSid := MemoNormalizeSessionRef(ASessionId);
+  for I := 0 to System.High(AEntries) do
+  begin
+    if LK >= kMemoMaxCount then
+      Break;
+    if (LSid = '') or (AEntries[I].SessionRef = LSid) then
+    begin
+      System.SetLength(Result, LK + 1);
+      Result[LK] := I;
+      Inc(LK);
+    end;
+  end;
+end;
+
 function MemoFilterIndices(const AEntries: array of TMemoEntry;
   const ANeedle: string): TMemoIndexArray;
 var
@@ -342,12 +430,13 @@ var
 begin
   Result := nil;
   LK := 0;
+  { 命中数封顶 kMemoMaxCount（UI 真路另行无帽，见 memoctl.VisibleRows） }
   for I := 0 to System.High(AEntries) do
   begin
     if LK >= kMemoMaxCount then
       Break;
-    if MemoMatches(AEntries[I].Text, AEntries[I].TopicHint, AEntries[I].Id,
-      ANeedle) then
+    if MemoMatchesEx(AEntries[I].Text, AEntries[I].TopicHint, AEntries[I].Id,
+      AEntries[I].SessionRef, ANeedle) then
     begin
       System.SetLength(Result, LK + 1);
       Result[LK] := I;
@@ -510,6 +599,8 @@ begin
             Exit(mkDelete);
           Ord('/'):
             Exit(mkFilter);
+          Ord('s'), Ord('S'):
+            Exit(mkSessionOnly);
         else
           Exit(mkNone);
         end;

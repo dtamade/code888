@@ -112,7 +112,6 @@ uses
   code888.tui.session.export,
   code888.tui.session.picker,
   code888.version,
-  code888.tui.session.view.anim,
   code888.tui.session.view.coord,
   code888.tui.session.view.fold,
   code888.tui.session.view.frame,
@@ -120,8 +119,7 @@ uses
     `code888.tui.session.frame` 而在本类零引用（`tools/dead_uses.py`
     实测 0/7 与 0/17 命中），故摘除——留着的 `uses` 死条目会让下一次
     「这单元到底依赖谁」只能靠人肉读。 }
-  code888.tui.session.view.seam,
-  code888.tui.session.view.slash;
+  code888.tui.session.view.seam;
 
 { 会话窄口别名（TSession* 经 view facet 转出口；与叶单元直引同 underlying
   类型，兼容；瘦身未走藏 uses 路线，字段改名保留减少 churn）。 }
@@ -748,7 +746,7 @@ type
     function ReviewRowCount: Integer; { 测试：当前 overlay 行数 }
     function ReviewKeyEvent(AKey: TReviewKey;
       out AEffects: array of TTuiEffect): Integer;
-    { M-memo 备忘录 overlay（/memo 开；n/T/p/a/d// /Esc + y 确认；
+    { M-memo 备忘录 overlay（/memo 开；n/T/p/a/d///s /Esc + y/Enter 确认；
       落盘经 memostore，失败行内提示驻留） }
     procedure OpenMemo;
     procedure CloseMemo;
@@ -757,6 +755,11 @@ type
     function MemoKeyEvent(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     procedure RenderMemoOverlay(ABuf: TBuffer; const ALayout: TSessionLayout);
+    { M-memo 会话关联（弱关联：归属项目桶，会话仅备注+筛判据；
+      SetSnapshot 快照换装自动落账；直调仅测试/装配补位） }
+    procedure SetMemoSession(const ASessionId: string);
+    function MemoSessionId: string;
+    function MemoSessionOnly: Boolean;
     function ApplyReviewDecision(
       out AEffects: array of TTuiEffect): Integer;
     { AC2 复核装配回调（view Discover/Decide 注入；零新语义，纯转发）。 }
@@ -1115,6 +1118,10 @@ begin
   { SESSION-TREE 左树：当前会话 Id 落账（Loaded 判据 + Enter 恢复 no-op；
     快照换装即更新，早于快跳早退）。 }
   FTreeCtl.SetCurrentId(ASnap.Id);
+  { M-memo 会话备注来源：快照换装即更新（归属仍是项目桶，仅备注+筛判据；
+    快跳即同会话，重复落账无害，早于快跳早退双路径覆盖）。 }
+  if FMemoCtl <> nil then
+    FMemoCtl.SetMemoSession(ASnap.Id);
   { t16 快跳单源见 session.state（FastPath 纯面：稳定 + 同世代 →
     零重投影，免全串比对/全量重排/树重建/视图复位）。 }
   if SessionStreamFastPath(FStream, ASnap, FModel.Generation) then
@@ -1159,7 +1166,7 @@ end;
 
 function TuiSession.StreamTailActive: Boolean;
 begin
-  Result := SessionStreamTailActive(FStream);
+  Result := FStreamCtl.IsActive(FStream);
 end;
 
 function TuiSession.ScrollbackBlockCount: Integer;
@@ -1764,6 +1771,27 @@ begin
   if FMemoCtl = nil then
     Exit;
   FMemoCtl.RenderOverlay(ABuf, ALayout);
+end;
+
+procedure TuiSession.SetMemoSession(const ASessionId: string);
+begin
+  if FMemoCtl = nil then
+    Exit;
+  FMemoCtl.SetMemoSession(ASessionId);
+end;
+
+function TuiSession.MemoSessionId: string;
+begin
+  if FMemoCtl = nil then
+    Exit('');
+  Result := FMemoCtl.MemoSessionId;
+end;
+
+function TuiSession.MemoSessionOnly: Boolean;
+begin
+  if FMemoCtl = nil then
+    Exit(False);
+  Result := FMemoCtl.MemoSessionOnly;
 end;
 
 { S33：自动补全面板（composer 上方；样式同 picker；候选行 = 文本+Detail；单源 CODE888_TUI_PICKER_COMPLETE_MAX） }
@@ -2616,7 +2644,7 @@ end;
   判定单源见 session.state（TickAt 纯面，内聚可见门 + 换算）。 }
 function TuiSession.CircleTickAt(AX, AY: Integer): Integer;
 begin
-  Result := SessionNavTickAt(FNav, AX, AY);
+  Result := FNavRingCtl.TickAt(FNav, AX, AY);
 end;
 
 { D3：绝对跳根（NavigateRoot 同形：钳制 + BlockStartRow + 如实 effect 数；
@@ -2659,7 +2687,7 @@ end;
 { 动画帧号：秒 × 帧率（AppLoop OnTick 以秒注入时钟；t17b 经 view 转接面，不直调 motion） }
 function TuiSession.AnimFrame: QWord;
 begin
-  Result := SessionViewAnimFrame(FClock.NowSec);
+  Result := FFrameCtl.AnimFrame(FClock);
 end;
 
 { 时长直调 app 级 TuiFormatDuration（timer 同源，零拷贝值语义） }
@@ -2765,16 +2793,15 @@ end;
 procedure TuiSession.RenderSlashOverlay(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
-  { 整块单源见 session.view（SlashOverlayRender 纯编排；与旧内联逐字节一致）。 }
-  SessionViewSlashOverlayRender(ABuf, ALayout, FState.Slash.Filter,
+  { 整块单源仍在 view.slash（经 frame.SlashOverlay 转发；与旧内联逐字节一致）。 }
+  FFrameCtl.SlashOverlay(ABuf, ALayout, FState.Slash.Filter,
     FState.Slash.Sel, FTheme);
 end;
 
 procedure TuiSession.RenderSlashMenu(ABuf: TBuffer; const ALayout: TSessionLayout);
 begin
-  { 整块单源见 session.view（SlashMenuRender 纯编排；与旧内联逐字节一致；
-    窄档回退覆盖层内聚其中）。 }
-  SessionViewSlashMenuRender(ABuf, ALayout, FState.Composer.SlashMode,
+  { 整块单源仍在 view.slash（经 frame.SlashMenu 转发；窄档回退覆盖层内聚其中）。 }
+  FFrameCtl.SlashMenu(ABuf, ALayout, FState.Composer.SlashMode,
     FState.Slash.Filter, FState.Slash.Sel, FTheme);
 end;
 
