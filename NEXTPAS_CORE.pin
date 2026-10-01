@@ -1,7 +1,8 @@
 # nextpas.core 可复现 pin（单源；权威说明见 docs/nextpas-core-bridge.md §2.4）
 # 升级 core：git -C <nextPas> rev-parse HEAD 取全哈希后显式改 rev（禁分支名/缩写），date 取同提交 short 日期。
 origin=https://github.com/dtamade/nextPas.git
-# 2026-10-01 跟到 core main：WsAppendChunk 去内联（FPC 3.3.1 误编译修 WS 升级损坏）+
-# tlspas ArmNet 自持有防跨异步 IO 释放后使用，pin 随之跟到 0bb30d6。
+# 2026-10-01 跟到 core main：WsAppendChunk 去内联（FPC 3.3.1 误编译损坏 WS 升级；
+# 合并 fix/wsappend-inline-20261001）+ tlspas ArmNet 自持有防跨异步 IO 释放后使用，
+# pin 随之跟到 0bb30d6。工作树 session 收口已对此 HEAD 全量验证。
 rev=0bb30d67662c301dc344e26592b9b6b41d7c7c51
 date=2026-10-01

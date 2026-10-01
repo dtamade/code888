@@ -26,10 +26,11 @@ type
     ProjectKey: string;
     DirectoryKey: string;
   end;
+  TProjectDirPairArray = array of TProjectDirPair;
 
   TProjectRegistry = class
   private
-    FPairs: array of TProjectDirPair;
+    FPairs: TProjectDirPairArray;
     function IndexOfPair(const AProjectKey, ADirectoryKey: string): Integer;
   public
     constructor Create(const AMgr: IGitManager; const ARoots: TStringArray);
@@ -40,6 +41,12 @@ type
   end;
 
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution;
+function ResolveScopeRepoRoot(const AMgr: IGitManager; const ADir: string;
+  out ARepoRoot: string): Boolean;
+{ W3 S9 单源：Cap×2 追加（0→8 起步；调用方维护 N/Cap 配对） }
+procedure AppendPairGrow(var AArr: TProjectDirPairArray; var AN, ACap: Integer;
+  const AProjectKey, ADirectoryKey: string);
+procedure AppendStrGrow(var AArr: TStringArray; var AN, ACap: Integer; const AValue: string);
 function IsIndependentGitfileDir(const ARoot: string): Boolean;
 { gitfile 目标存在性：悬空（目标不存在）vs 有效；K95 负例/独立项共用单源 }
 function GitfileTargetExists(const AGitFile: string): Boolean;
@@ -227,6 +234,63 @@ begin
   end;
 end;
 
+{ W3 S8 单源：capture 域的同源守卫收口为一函数——返回 RepoRoot 并执行
+  gitfile 悬空/独立项判定；调用方只做分型 raise，不复刻分支骨架。 }
+function ResolveScopeRepoRoot(const AMgr: IGitManager; const ADir: string;
+  out ARepoRoot: string): Boolean;
+var
+  TrimDir: string;
+begin
+  Result := False;
+  ARepoRoot := '';
+  if (AMgr = nil) or (ADir = '') then
+    Exit;
+  ARepoRoot := AMgr.DiscoverRepository(ADir);
+  if ARepoRoot = '' then
+    Exit;
+  TrimDir := PathTrimSep(ADir);
+  if (PathTrimSep(ARepoRoot) <> TrimDir) and
+    IsFile(PathJoin2(TrimDir, '.git')) and
+    (WorktreeIdentityRoot(PathJoin2(TrimDir, '.git')) = '') then
+  begin
+    if GitfileTargetExists(PathJoin2(TrimDir, '.git')) then
+      ARepoRoot := TrimDir
+    else
+      Exit(False);
+  end;
+  Result := True;
+end;
+
+procedure AppendPairGrow(var AArr: TProjectDirPairArray; var AN, ACap: Integer;
+  const AProjectKey, ADirectoryKey: string);
+begin
+  if AN >= ACap then
+  begin
+    if ACap = 0 then
+      ACap := 8
+    else
+      ACap := ACap * 2;
+    SetLength(AArr, ACap);
+  end;
+  AArr[AN].ProjectKey := AProjectKey;
+  AArr[AN].DirectoryKey := ADirectoryKey;
+  Inc(AN);
+end;
+
+procedure AppendStrGrow(var AArr: TStringArray; var AN, ACap: Integer; const AValue: string);
+begin
+  if AN >= ACap then
+  begin
+    if ACap = 0 then
+      ACap := 8
+    else
+      ACap := ACap * 2;
+    SetLength(AArr, ACap);
+  end;
+  AArr[AN] := AValue;
+  Inc(AN);
+end;
+
 function TProjectRegistry.IndexOfPair(const AProjectKey, ADirectoryKey: string): Integer;
 var
   I: Integer;
@@ -264,17 +328,7 @@ begin
       if LSet.ContainsKey(LKey) then
         Continue;
       LSet.Put(LKey, True);
-      if N >= Cap then
-      begin
-        if Cap = 0 then
-          Cap := 8
-        else
-          Cap := Cap * 2;
-        SetLength(FPairs, Cap);
-      end;
-      FPairs[N].ProjectKey := R.ProjectKey;
-      FPairs[N].DirectoryKey := R.DirectoryKey;
-      Inc(N);
+      AppendPairGrow(FPairs, N, Cap, R.ProjectKey, R.DirectoryKey);
     end;
     if N <> Cap then
       SetLength(FPairs, N);
@@ -297,18 +351,7 @@ begin
   Cap := 0;
   for I := 0 to High(FPairs) do
     if FPairs[I].ProjectKey = AProjectKey then
-    begin
-      if N >= Cap then
-      begin
-        if Cap = 0 then
-          Cap := 8
-        else
-          Cap := Cap * 2;
-        SetLength(Result, Cap);
-      end;
-      Result[N] := FPairs[I].DirectoryKey;
-      Inc(N);
-    end;
+      AppendStrGrow(Result, N, Cap, FPairs[I].DirectoryKey);
   if N <> Cap then
     SetLength(Result, N);
 end;
@@ -327,16 +370,7 @@ begin
       if not Seen.ContainsKey(FPairs[I].ProjectKey) then
       begin
         Seen.Put(FPairs[I].ProjectKey, True);
-        if N >= Cap then
-        begin
-          if Cap = 0 then
-            Cap := 8
-          else
-            Cap := Cap * 2;
-          SetLength(Result, Cap);
-        end;
-        Result[N] := FPairs[I].ProjectKey;
-        Inc(N);
+        AppendStrGrow(Result, N, Cap, FPairs[I].ProjectKey);
       end;
     if N <> Cap then
       SetLength(Result, N);

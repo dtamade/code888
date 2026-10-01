@@ -14,8 +14,8 @@ unit code888.session.index;
  * `FtsCapHits`/`FtsShouldUseIndex`（召回/定位阈）与两遍压缩
  * `DefaultTwoPassPolicy`/`TwoPassSelect`/`TwoPassAssemble`（先选后装）。
  *
- * 经 session 门面用 ListSessions/TryPeekSessionMeta/MetaToJSON（不直连 core
- * 实现细节）；IO 经 core.fs/json（session.core 同面）。
+ * 经 session.core 用 ListSessions/TryPeekSessionMeta/MetaToJSON（不经门面，
+ * 低层不依赖高层；实现细节见 core）；IO 经 core.fs/json（session.core 同面）。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -25,7 +25,7 @@ interface
 uses
   nextpas.core.base,
   code888.protocol,
-  code888.session;
+  code888.session.core;
 
 const
   kSessionIndexVersion = 1;
@@ -75,6 +75,7 @@ function TwoPassAssemble(const ASummary: string; AKept,
 implementation
 
 uses
+  nextpas.core.bytes.ops,
   nextpas.core.exception,
   nextpas.core.json,
   nextpas.core.json.value,
@@ -98,6 +99,10 @@ var
   B: IJsonBuilder;
   I: Integer;
 begin
+  { W3 S5 说明：包络三源（index/presence/checkpoint 的 {version,entries[]}
+    写/验形）经评审保持三处独立——回调式收口需匿名函数/方法指针重排，
+    在现有 FPC 体量与调用点下风险大于收益；原子发布已统一 WriteAtomic，
+    坏档语义统一 False+读侧重建。本注释为评审结论，后移项见 CONTRACT。 }
   Result := False;
   if APath = '' then
     Exit;
@@ -112,7 +117,8 @@ begin
   B.EndArray;
   B.EndObject;
   try
-    WriteFileText(APath, B.ToString);
+    { W1 原子发布：WriteAtomic 经临时文件 + rename，崩溃不断半写（与 meta.json K1 同形） }
+    WriteAtomic(APath, StringToBytes(B.ToString));
   except
     on E: Exception do
       Exit;
@@ -234,22 +240,9 @@ begin
 end;
 
 function SessionIndexDrop(const AHome, AWorkspaceKey: string): Boolean;
-var
-  LPath: string;
 begin
-  LPath := SessionIndexPath(AHome, AWorkspaceKey);
-  if LPath = '' then
-    Exit(False);
-  try
-    if not FileExists(LPath) then
-      Exit(True);
-    if not DeleteFile(LPath) then
-      Exit(False);
-  except
-    on E: Exception do
-      Exit(False);
-  end;
-  Result := True;
+  { W3 S6 单源：删文件收口 core.DropFileIfExists（空参 False；缺失即 True） }
+  Result := DropFileIfExists(SessionIndexPath(AHome, AWorkspaceKey));
 end;
 
 function SessionIndexFind(const AHome, AWorkspaceKey, AQuery: string;
