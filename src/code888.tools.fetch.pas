@@ -435,16 +435,16 @@ end;
 function FetchIsExplicitLocalHost(const AHost: string): Boolean;
 var
   H, T: string;
-  P: Integer;
   V: Int64;
 begin
   H := LowerCase(Trim(AHost));
   while (System.Length(H) > 0) and (H[System.Length(H)] = '.') do
     SetLength(H, System.Length(H) - 1);
   H := StripBrackets(Trim(H));
-  P := Pos('%', H);
-  if P > 0 then
-    H := Copy(H, 1, P - 1);
+  { T7：zone 链路本地停放——含 '%' 的主机一律不视为显式本地（fe80::%eth0 类
+    永不经此旗放行；对照 DNS 后验同规则）。 }
+  if Pos('%', H) > 0 then
+    Exit(False);
   if H = 'localhost' then
     Exit(True);
   if Copy(H, 1, 4) = '127.' then
@@ -499,6 +499,11 @@ begin
   for I := 0 to High(AResolvedIPs) do
   begin
     if Trim(AResolvedIPs[I]) = '' then
+      Exit(False);
+    { T7：解析 IP 含 zone 即拒（无条件；zone 永不经 allow_local 放行。
+      NetHostIsLiteralIntranet 已覆盖 10/8、172.16/12、192.168/16、0.0.0.0、
+      ::、链路本地、组播、保留、CGNAT 全部字面量，无需 tools 侧第二表）。 }
+    if Pos('%', Trim(AResolvedIPs[I])) > 0 then
       Exit(False);
     if NetHostIsLiteralIntranet(Trim(AResolvedIPs[I])) then
     begin

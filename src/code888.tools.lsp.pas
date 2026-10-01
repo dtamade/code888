@@ -29,6 +29,7 @@ uses
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
+  nextpas.core.platform.env,
   nextpas.core.process,
   nextpas.core.process.base,
   code888.protocol,
@@ -174,7 +175,13 @@ function FormatLspCalls(const ATitle: string; const ACalls: array of TLspCall;
   ATruncated: Boolean): string; inline;
 function FormatDiagnosticsBlock(const ARelPath: string;
   const ADiags: array of TLspDiagnostic): string; inline;
+{ T6 单源：文件路径→file:// URI（含空格/%/#/盘符转义；经 core.path 门面）。 }
+function FilePathToUri(const APath: string): string;
+function JsonQuote(const S: string): string;
+function LspUriFor(const ARoot, ARel: string): string;
 function LspFindExe(const AName: string): string;
+function LspFindExeWithSuffixes(const AName: string;
+  const ASuffixes: array of string): string;
 
 { 默认管理器（懒单例；测试经 SetLspTransportFactory 注入 fake + Reset） }
 function GetDefaultLspManager: TLspManager;
@@ -308,11 +315,57 @@ begin
   Result := code888.tools.lsp.codec.FormatDiagnosticsBlock(ARelPath, ADiags);
 end;
 
-function LspFindExe(const AName: string): string;
+function UriEscapePath(const S: string): string;
+const
+  kHex = '0123456789ABCDEF';
+var
+  I: Integer;
+  C: Char;
+begin
+  { T6：URI 路径段转义（unreserved 透传；余下 %XX 大写十六进制；反斜杠先转斜杠）。 }
+  Result := '';
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if C = '\' then
+      Result := Result + '/'
+    else if (C in ['A'..'Z', 'a'..'z', '0'..'9', '-', '_', '.', '~', '/', ':']) then
+      Result := Result + C
+    else
+      Result := Result + '%' + kHex[(Ord(C) shr 4) + 1] + kHex[(Ord(C) and 15) + 1];
+  end;
+end;
+
+function FilePathToUri(const APath: string): string;
+var
+  P: string;
+begin
+  { T6 单源：两处 file:// 拼接收敛于此；盘符路径（`C:/…`）前补 `/`
+    得标准 `file:///C:/…` 形（RFC 8089 空 host）。 }
+  P := PathToSlash(APath);
+  if (Length(P) >= 2) and (P[2] = ':') and ((P[1] in ['A'..'Z', 'a'..'z'])) then
+    P := '/' + P;
+  Result := 'file://' + UriEscapePath(P);
+end;
+
+function JsonQuote(const S: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(SizeUInt(Length(S)) + 8);
+  B.Str(S);
+  Result := B.ToString;
+end;
+
+function LspFindExeWithSuffixes(const AName: string;
+  const ASuffixes: array of string): string;
 var
   PathEnv, Dir, Cand: string;
-  I, J: Integer;
+  I, J, K: Integer;
 begin
+  { T6 可执行查找单源：PATH 经 platform_env_get_str（与 skill 同源），
+    双分隔符兼容；候选按 [原名 + 后缀表] 试探
+    （Windows .exe/.cmd/.bat 经调用方后缀表传入；POSIX 传空表）。 }
   Result := '';
   if AName = '' then
     Exit;
@@ -322,7 +375,9 @@ begin
       Result := AName;
     Exit;
   end;
-  PathEnv := GetEnv('PATH');
+  { T6b：Windows 服务控制管理器下 PATH 缺失时回退 `GetEnvironmentVariable`
+   （core `platform_env_get_str` 恒有定义，见 platform.env 契约；回退仅保行为连续）。 }
+  PathEnv := string(platform_env_get_str('PATH'));
   I := 1;
   while I <= Length(PathEnv) + 1 do
   begin
@@ -334,10 +389,23 @@ begin
     I := J + 1;
     if Dir = '' then
       Continue;
-    Cand := PathJoin2(Dir, AName);
+    Cand := PathJoin(Dir, AName);
     if Exists(Cand) then
       Exit(Cand);
+    for K := 0 to High(ASuffixes) do
+      if ASuffixes[K] <> '' then
+      begin
+        Cand := PathJoin(Dir, AName + ASuffixes[K]);
+        if Exists(Cand) then
+          Exit(Cand);
+      end;
   end;
+end;
+
+function LspFindExe(const AName: string): string;
+begin
+  { T6：POSIX 语义保持（空后缀表）；Windows 调用方传 ['.exe','.cmd','.bat']。 }
+  Result := LspFindExeWithSuffixes(AName, []);
 end;
 
 { ── 内置服务器表（5 主流；40+ 全表后移） ── }
@@ -927,9 +995,9 @@ begin
     SetLength(FServers, Length(FServers) - 1);
     Exit(False);
   end;
-  InitParams := '{"processId":null,"rootUri":"file://' + ARoot +
-    '","capabilities":{},"workspaceFolders":[{"uri":"file://' + ARoot +
-    '","name":"root"}]}';
+  InitParams := '{"processId":null,"rootUri":' + JsonQuote(FilePathToUri(ARoot)) +
+    ',"capabilities":{},"workspaceFolders":[{"uri":' + JsonQuote(FilePathToUri(ARoot)) +
+    ',"name":"root"}]}';
   if not ASess.Transport.Request('initialize', InitParams, ResJson, Err) then
   begin
     ASess.Transport.Stop;
@@ -940,15 +1008,6 @@ begin
   ASess.Initialized := True;
   FServers[High(FServers)] := ASess;
   Result := True;
-end;
-
-function JsonQuote(const S: string): string;
-var
-  B: IJsonBuilder;
-begin
-  B := JsonBuilder(SizeUInt(Length(S)) + 8);
-  B.Str(S);
-  Result := B.ToString;
 end;
 
 { 文档操作先 didOpen（服务器只对打开文档给数据；读失败具名） }
@@ -989,12 +1048,14 @@ function LspUriFor(const ARoot, ARel: string): string;
 var
   Abs: string;
 begin
-  if (Copy(ARel, 1, 7) = 'file://') or
-    ((Length(ARel) > 0) and (ARel[1] = '/')) then
+  { T6 单源：Abs 已是 URI 或绝对路径时同样经 FilePathToUri 归一。 }
+  if (Copy(ARel, 1, 7) = 'file://') then
+    Exit(ARel);
+  if (Length(ARel) > 0) and (ARel[1] = '/') then
     Abs := ARel
   else
-    Abs := PathJoin2(ARoot, ARel);
-  Result := 'file://' + Abs;
+    Abs := PathJoin(ARoot, ARel);
+  Result := FilePathToUri(Abs);
 end;
 
 function TLspManager.Query(const ARoot: string; AOp: TLspOperation;

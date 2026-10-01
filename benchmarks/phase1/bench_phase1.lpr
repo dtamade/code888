@@ -41,8 +41,14 @@ uses
   code888.server.rpc,
   code888.server.gate,
   code888.tools.base,
+  code888.tools.exec,
+  code888.tools.fetch,
   code888.tools.flock,
-  code888.tools.search;
+  code888.tools.fuzzy,
+  code888.tools.lsp,
+  code888.tools.patch,
+  code888.tools.search,
+  code888.tools.truncate;
 
 var
   GFake: TLLMProvider;
@@ -381,6 +387,130 @@ begin
   ACtx.SetBytes(10000 * 16);
 end;
 
+{ ── T11 工具跨平台纯叶基准（零 IO/零网；经公开纯函数直驱；阈值见 bench-check.sh） ──
+  五项：换行 detect/normalize/convert（4KB CRLF 文本往返）；
+  模糊点段判定（FuzzyIsIgnoredPath 循环）；exec 分词 + shell 表 + 高危判定；
+  补丁 Split/Join 往返（CRLF 换行保留）；LSP URI 转义 + 后缀查找空命中。 }
+
+var
+  GLeafText: string;
+
+procedure MakeLeafFixture;
+var
+  I: Integer;
+begin
+  GLeafText := '';
+  SetLength(GLeafText, 4096);
+  for I := 1 to 4096 do
+    if (I mod 64 = 0) then
+      GLeafText[I] := #10
+    else if (I mod 64 = 63) then
+      GLeafText[I] := #13
+    else
+      GLeafText[I] := 'a';
+end;
+
+procedure BenchLeafLineEnding(const ACtx: IBenchContext);
+var
+  N: string;
+begin
+  if DetectLineEnding(GLeafText) <> 'crlf' then
+    raise Exception.Create('leaf bench: eol must detect crlf');
+  N := NormalizeToLF(GLeafText);
+  N := ConvertBackToEOL(N, 'crlf');
+  BenchBlackBoxInt64(Length(N));
+  ACtx.SetBytes(4096);
+end;
+
+procedure BenchLeafFuzzy(const ACtx: IBenchContext);
+var
+  I, Hits: Integer;
+begin
+  Hits := 0;
+  for I := 1 to 200 do
+  begin
+    if FuzzyIsIgnoredPath('src/.git/hooks/x') then Inc(Hits);
+    if FuzzyIsIgnoredPath('src/a\.b/c') then Inc(Hits);
+    if not FuzzyIsIgnoredPath('src/app/main.pas') then Inc(Hits);
+  end;
+  if Hits <> 600 then
+    raise Exception.Create('leaf bench: fuzzy gate must hold');
+  BenchBlackBoxInt64(Hits);
+  ACtx.SetBytes(200 * 32);
+end;
+
+procedure BenchLeafExec(const ACtx: IBenchContext);
+var
+  Toks: TStringArray;
+  A: TStringArray;
+  I: Integer;
+begin
+  for I := 1 to 50 do
+  begin
+    Toks := TokenizeCommandLine('git --git-dir="a b" status --porcelain');
+    if Length(Toks) <> 4 then
+      raise Exception.Create('leaf bench: tokenize must hold');
+    A := ExecShellStartArgs('powershell', 'Get-ChildItem');
+    if Length(A) <> 3 then
+      raise Exception.Create('leaf bench: shell table must hold');
+    if IsHighRiskCommand('echo hello') then
+      raise Exception.Create('leaf bench: benign must not be risky');
+  end;
+  BenchBlackBoxInt64(Length(Toks) + Length(A));
+  ACtx.SetBytes(50 * 64);
+end;
+
+procedure BenchLeafPatch(const ACtx: IBenchContext);
+var
+  Lines: TStringArray;
+  Ends: Boolean;
+  EOL, Out_: string;
+begin
+  SplitPatchText(GLeafText, Lines, Ends, EOL);
+  Out_ := JoinPatchLines(Lines, Ends, EOL);
+  if Length(Out_) = 0 then
+    raise Exception.Create('leaf bench: patch roundtrip must hold');
+  BenchBlackBoxInt64(Length(Out_));
+  ACtx.SetBytes(4096);
+end;
+
+procedure BenchLeafLsp(const ACtx: IBenchContext);
+var
+  U: string;
+  E: string;
+  I: Integer;
+begin
+  { 内层 10 次：PATH 全扫描 syscall 主导，50 次过重（单 op 约 8ms）；10 次仍钉线性。 }
+  for I := 1 to 10 do
+  begin
+    U := FilePathToUri('/a/b c/x#.pas');
+    if Pos('file://', U) <> 1 then
+      raise Exception.Create('leaf bench: uri must hold');
+    E := LspFindExeWithSuffixes('definitely-not-a-tool-xyz', ['.exe', '.cmd', '.bat']);
+    if E <> '' then
+      raise Exception.Create('leaf bench: missing exe must be empty');
+  end;
+  BenchBlackBoxInt64(Length(U));
+  ACtx.SetBytes(10 * 32);
+end;
+
+procedure BenchLeafFetch(const ACtx: IBenchContext);
+var
+  I, Hits: Integer;
+begin
+  Hits := 0;
+  for I := 1 to 100 do
+  begin
+    if not FetchIsExplicitLocalHost('10.0.0.5') then Inc(Hits);
+    if not FetchIsExplicitLocalHost('fe80::1%eth0') then Inc(Hits);
+    if FetchIsExplicitLocalHost('localhost') then Inc(Hits);
+  end;
+  if Hits <> 300 then
+    raise Exception.Create('leaf bench: fetch gate must hold');
+  BenchBlackBoxInt64(Hits);
+  ACtx.SetBytes(100 * 24);
+end;
+
 { ── 并发调度基准（D37/E1-E3；纯决策 + 门 + 路径锁；无真 agent/IO） ──────
   四项：纯决策 50 agent（SchedDecide 循环，进 8 跑 42 排）；
   门 TryEnter/Leave 快径（共享池语义：建池前准入，占位即还）；
@@ -590,6 +720,7 @@ begin
   GRt := TRuntime.Create;
   MakeGitBenchRepo;
   MakeGlobBenchRoot;
+  MakeLeafFixture;
   MakeJoinLinesFixture;
   try
     GSuite := TBenchSuite.Create('phase1');
@@ -608,6 +739,12 @@ begin
       .Add('server.JsonRpc.roundtrip', @BenchServerJsonRpc)
       .Add('runtime.Steer.submit-drain', @BenchSteerSubmitDrain)
       .Add('runtime.Compact.prune-plan', @BenchCompactPrunePlan)
+      .Add('tools.Leaf.line-ending', @BenchLeafLineEnding)
+      .Add('tools.Leaf.fuzzy', @BenchLeafFuzzy)
+      .Add('tools.Leaf.exec', @BenchLeafExec)
+      .Add('tools.Leaf.patch', @BenchLeafPatch)
+      .Add('tools.Leaf.lsp', @BenchLeafLsp)
+      .Add('tools.Leaf.fetch', @BenchLeafFetch)
       .Add('tools.Glob.10k-files', @BenchGlob10k)
       .Add('tools.JoinLines.10k', @BenchJoinLines10k)
       .Add('sched.Decide.50-agents', @BenchSchedDecide50)

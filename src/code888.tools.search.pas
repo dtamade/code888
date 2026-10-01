@@ -256,12 +256,20 @@ begin
     if (Entries[I].Name = '') or (Entries[I].Name[1] = '.') then
       Continue; { 点文件/点目录跳过 }
     Full := PathJoin(ADir, Entries[I].Name);
+    { Rel 为斜杠形展示协议（`rel:行:文本`），刻意用 '/'，与 Full 的 OS 分隔符分离；
+      ARel 入口已归一为斜杠形（见 SearchFiles）。 }
     if ARel = '' then
       Rel := Entries[I].Name
     else
       Rel := ARel + '/' + Entries[I].Name;
     if Entries[I].IsDir then
-      WalkDir(S, Full, Rel, ADepth + 1)
+    begin
+      { T3 symlink 策略冻结：缺省跳过链接目录（防循环与 root 外逃逸；
+        IsSymlink（lstat）失败返 False，下游 ReadDir 失败同样跳过，终态收敛跳过）。 }
+      if IsSymlink(Full) then
+        Continue;
+      WalkDir(S, Full, Rel, ADepth + 1);
+    end
     else
     begin
       Inc(S.FilesSeen);
@@ -302,7 +310,8 @@ begin
     Base := ARoot
   else
     Base := PathJoin(ARoot, ASubPath);
-  WalkDir(S, Base, ASubPath, 0);
+  { T3 单源：遍历展示前缀归一为斜杠形后再入 WalkDir。 }
+  WalkDir(S, Base, PathToSlash(ASubPath), 0);
   SetLength(S.Out, S.Count);
   Result := S.Out;
   ATruncated := S.MatchesCapped or S.FilesCapped;
@@ -378,7 +387,12 @@ begin
       Continue; { 点文件/点目录剪枝（可见结果与后过滤一致） }
     Full := PathJoin(ADir, Entries[I].Name);
     if Entries[I].IsDir then
-      GlobWalkDir(S, Full, ADepth + 1)
+    begin
+      { T3 symlink 策略冻结：同 WalkDir，缺省跳过链接目录。 }
+      if IsSymlink(Full) then
+        Continue;
+      GlobWalkDir(S, Full, ADepth + 1);
+    end
     else
     begin
       Inc(S.FilesSeen);

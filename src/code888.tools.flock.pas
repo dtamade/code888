@@ -96,11 +96,12 @@ function PathLockModeOf(const AToolName: string; AIsWrite: Boolean): TPathLockMo
 implementation
 
 uses
+  nextpas.core.path,
   nextpas.core.text.conv,
   nextpas.core.time;
 
 { 首个 +++ 路径（纯字符串扫描：'+++ b/x' → 'x'；'+++ x' → 'x'；
-  '/dev/null' 视为无路径 ''；无则 ''） }
+  '/dev/null'/NUL 视为无路径 ''（与 patch.IsDevNull 单源同义，大小写不敏感）；无则 ''） }
 function PatchFirstPath(const APatch: string): string;
 var
   I, J, LStart, LEnd: Integer;
@@ -126,7 +127,7 @@ begin
     J := Pos(#9, P);
     if J > 0 then
       P := Trim(Copy(P, 1, J - 1));
-    if (P = '/dev/null') or (P = 'dev/null') then
+    if (P = '/dev/null') or (P = 'dev/null') or (LowerCase(Trim(P)) = 'nul') then
       Continue;
     if (Length(P) > 2) and (P[1] = 'b') and (P[2] = '/') then
       P := Copy(P, 3, Length(P) - 2);
@@ -208,7 +209,9 @@ function TPathLockTable.NormalizePath(const APath: string): string;
 var
   L: Integer;
 begin
-  Result := Trim(APath);
+  { T3 路径单源：词法归一经 core PathNormalize，比较键经 ToSlash 统一分隔符
+    （含 Windows 反斜杠），尾斜杠剥除；a/../b 与 ./x 在此归一。 }
+  Result := PathToSlash(PathNormalize(Trim(APath)));
   L := Length(Result);
   while (L > 1) and (Result[L] = '/') do
     Dec(L);
