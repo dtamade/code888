@@ -387,7 +387,7 @@ begin
     Filter.IncludeIgnored := False;
     Filter.WorkingTreeOnly := False;
     Filter.IndexOnly := False;
-    Entries := ARepo.StatusEntries(Filter);
+    Entries := (ARepo as IGitRepositoryExt).StatusDetailed(Filter);
     Base := ExcludeTrailingPathDelimiter(ARepo.WorkDir);
     if Base = '' then
       Base := FRoot;
@@ -451,7 +451,7 @@ begin
     Filter.IncludeIgnored := False;
     Filter.WorkingTreeOnly := False;
     Filter.IndexOnly := True;
-    Entries := Repo.StatusEntries(Filter);
+    Entries := (Repo as IGitRepositoryExt).StatusDetailed(Filter);
     Staged := 0;
     Acc := '';
     for I := 0 to High(Entries) do
@@ -524,7 +524,7 @@ begin
     Filter.IncludeIgnored := False;
     Filter.WorkingTreeOnly := False;
     Filter.IndexOnly := False;
-    Entries := Repo.StatusEntries(Filter);
+    Entries := (Repo as IGitRepositoryExt).StatusDetailed(Filter);
     for I := 0 to High(Entries) do
       if Entries[I].Path = Rel then
       begin

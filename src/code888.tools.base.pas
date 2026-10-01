@@ -50,7 +50,14 @@ type
     out AApproved: Boolean): Boolean of object;
 
   { git 端口（tools 拥有；workspace 经适配供给，runtime 门面注入 GitRepo，
-    不反向依赖；wstools-explicit-cap 收敛点） }
+    不反向依赖；wstools-explicit-cap 收敛点）。
+    T4 裁决（remediation G5/G14）：workspace.git 为语义真源，
+    本单元 TToolGit* 为透明别名（书面保留，调用点零改）。
+    代码级一行转发不可行：check-modules wstools_denied 禁 tools 向 workspace
+    （仅 permission 例外）加 core_denied 禁 tools 向 core.git，
+    本单元加 uses workspace.git 或 core.git 即红；反向 ws 向 tools 亦红。
+    故保持平行别名：枚举序数与 8 状态串须与 workspace.git 逐字同序，
+    由 check-duplication 规则 11 加 test_tools 等价门测守护。 }
   TToolGitStatusKind = (tgskNone, tgskNew, tgskModified, tgskDeleted,
     tgskRenamed, tgskTypeChange, tgskConflicted, tgskIgnored);
   TToolGitStatusEntry = record
@@ -60,6 +67,9 @@ type
   end;
   TToolGitStatusEntries = array of TToolGitStatusEntry;
   TToolGitDiffHunk = record
+    { T4：字段与 workspace.git.TGitDiffHunk 同形（六字段冻结，
+      OldStart/OldCount/NewStart/NewCount/Header/Lines），
+      增减字段即 check-duplication 规则 11 红。 }
     OldStart: Integer;
     OldCount: Integer;
     NewStart: Integer;
@@ -74,6 +84,9 @@ type
     ['{7F3A9B1C-4D2E-4A5F-8C6D-1E2F3A4B5C6D}']
     function Status: TToolGitStatusEntries;
     function Diff(const ARef: string): TToolGitDiff;
+    { T4 缺能力裁决（书面 defer，不悬空；本轮不增方法，不扩业务）：
+      DiffEx（路径过滤加 unified）defer，Log defer，Blame defer，
+      IsClean defer，Discover defer；理由加触发条件见 tools CONTRACT 4.4。 }
   end;
 
   TToolContext = record
@@ -159,6 +172,8 @@ type
     Persisted: Boolean;  { 是否可持久化（跨会话复用；默认 False） }
   end;
 
+{ T4：须与 workspace.git.GitStatusKindToStr 逐字同串（8 串），
+  漂移即 check-duplication 规则 11 红；调用点零改。 }
 function ToolGitStatusKindToStr(K: TToolGitStatusKind): string;
 
 { 窄切片转换（单源；零拷贝：const 入参引用 + 引用计数直接赋值，无 Copy/堆分配；
@@ -259,6 +274,7 @@ end;
 
 function ToolGitStatusKindToStr(K: TToolGitStatusKind): string;
 begin
+  { T4：8 串与 workspace.git 真源逐字同序，单源守护见规则 11。 }
   case K of
     tgskNone: Result := 'none';
     tgskNew: Result := 'new';

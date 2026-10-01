@@ -3,7 +3,7 @@ unit code888.workspace.git;
 {**
  * workspace/git — nextpas.core.git 之上的只读结构化语义（D11）
  * 只 uses nextpas.core.git；不直链 libgit2；不 chdir；不 lifecycle。
- * Diff/Log 走 core IGitRepositoryExt（DiffWorkingTree/RevWalk）。
+ * Diff/Log 走 core IGitRepositoryExt（DiffWorkingTreeEx/DiffWithOptions/RevWalk）。
  *}
 {$I nextpas.core.settings.inc}
 
@@ -29,7 +29,8 @@ type
   end;
   TGitStatusEntryArray = array of TGitStatusEntry;
 
-  { Diff 结构（M5+：core.git 提供参数化 DiffEx；hunks 为空，Diff 抛 EGitError） }
+  { Diff 结构（T2 分片：Files 一等 + Hunks 扁平兼容视图；
+    Files[] 对齐 core TGitDiffFile 展示子集，不泄漏 libgit2 类型） }
   TGitDiffHunk = record
     OldStart: Integer;
     OldCount: Integer;
@@ -38,7 +39,20 @@ type
     Header: string;
     Lines: TStringArray;
   end;
+  { 文件分片：OldPath/NewPath/Status/Additions/Deletions/Hunks。
+    Status 复用 core.git.base TGitDiffStatus（facade 类型，非 libgit2）。 }
+  TGitDiffFile = record
+    OldPath: string;
+    NewPath: string;
+    Status: TGitDiffStatus;
+    Additions: Integer;
+    Deletions: Integer;
+    Hunks: array of TGitDiffHunk;
+  end;
+  TGitDiffFileArray = array of TGitDiffFile;
   TGitDiff = record
+    Files: TGitDiffFileArray;
+    { 扁平兼容视图：Files[].Hunks[] 拼接，新代码用 Files }
     Hunks: array of TGitDiffHunk;
   end;
 
@@ -62,6 +76,10 @@ type
     function Blame(const APath: string): TGitBlame;
     function Log(ACount: Integer): TGitCommitArray;
     function IsClean: Boolean;
+    { T8 只读透出：core IGitRepository.CurrentBranch 薄透；空仓返回 ''，
+      detached 返回 core 短名（libgit2 语义 'HEAD'），不抛；
+      Closed 句柄再调 → EGitError（前缀 closed:）。 }
+    function CurrentBranch: string;
     procedure Close;
   end;
 
@@ -81,9 +99,9 @@ function OpenCoreRepository(const APath: string): nextpas.core.git.IGitRepositor
 function GitDiscoverRepository(const AStartPath: string): string;
 function GitIsRepository(const APath: string): Boolean;
 
-{ B158: 主仓根归一——linked worktree 内启动时经 core.git 仓库 Path（gitdir 内
-  `/worktrees/` 段）回到主仓根（托管注册表只在主仓一份；在树内 list/create/remove
-  否则落空/嵌套），不 spawn git，不依赖其它 code888 单元。
+{ B158: 主仓根归一——linked worktree 内启动时经 gitfile 内
+  `/worktrees/` 段纯 Path 解析回到主仓根（托管注册表只在主仓一份；在树内
+  list/create/remove 否则落空/嵌套），不 spawn git，不依赖其它 code888 单元。
   失败/统一目录尾段非 .git（bare/子模块等）→ fail-soft 回发现根。
   对照 TUI K95 common dir 归一（`ResolveProjectKeys.IdentityRoot`），cli 经工厂复用。 }
 function GitMainRoot(const AStartPath: string): string;
@@ -98,10 +116,48 @@ function FlagToWorkdirKind(F: TGitStatusFlags): TGitStatusKind;
 implementation
 
 uses
+  nextpas.core.fs,
   nextpas.core.path,
-  nextpas.core.process,
-  nextpas.core.text,
-  code888.workspace.worktree.util;
+  nextpas.core.text;
+
+{ gitfile 主根归一（零进程/零 code888 依赖：与 session.project.WorktreeIdentityRoot
+  同源解析——gitdir: 行 + /worktrees/ 容器锚定；submodule 的 modules 路径无此
+  标记故不归一；悬空/非 gitfile 返回 '' 由调用方 fail-soft）。 }
+function WorktreeIdentityRootOfGitFile(const AGitFile: string): string;
+var
+  S, GD: string;
+  P, J: Integer;
+begin
+  Result := '';
+  if not IsFile(AGitFile) then
+    Exit;
+  S := Trim(ReadFileText(AGitFile));
+  if Copy(S, 1, 7) <> 'gitdir:' then
+    Exit;
+  GD := Trim(Copy(S, 8));
+  if GD = '' then
+    Exit;
+  if not PathIsAbs(GD) then
+    GD := PathJoin2(PathDir(AGitFile), GD);
+  GD := PathTrimSep(GD);
+  P := 0;
+  for J := Length(GD) - Length('/worktrees/') + 1 downto 1 do
+    if Copy(GD, J, Length('/worktrees/')) = '/worktrees/' then
+    begin
+      P := J;
+      Break;
+    end;
+  if (P < 5) or (Copy(GD, P - 4, 4) <> '.git') then
+    Exit;
+  for J := P + Length('/worktrees/') to Length(GD) do
+    if GD[J] = '/' then
+      Exit;
+  GD := Copy(GD, 1, P - 1);
+  if PathBase(GD) = '.git' then
+    Result := PathDir(GD)
+  else
+    Result := GD;
+end;
 
 var
   GManager: IGitManager;
@@ -115,7 +171,7 @@ begin
   if not GManager.Initialized then
   begin
     if not GManager.Initialize then
-      raise EGitError.Create('GitManager initialize failed');
+      raise EGitError.Create('backend: GitManager initialize failed');
   end;
 end;
 
@@ -210,13 +266,14 @@ type
     function Blame(const APath: string): TGitBlame;
     function Log(ACount: Integer): TGitCommitArray;
     function IsClean: Boolean;
+    function CurrentBranch: string;
     procedure Close;
   end;
 
 procedure TCode888GitRepository.EnsureOpen;
 begin
   if FClosed then
-    raise EGitError.Create('GitRepository closed');
+    raise EGitError.Create('closed: GitRepository closed');
 end;
 
 constructor TCode888GitRepository.Create(ACoreRepo: nextpas.core.git.IGitRepository);
@@ -245,16 +302,17 @@ end;
 
 function TCode888GitRepository.Status: TGitStatusEntryArray;
 var
+  Ext: nextpas.core.git.IGitRepositoryExt;
   CoreEntries: nextpas.core.git.base.TGitStatusEntryArray;
   Filter: TGitStatusFilter;
   I: Integer;
 begin
   EnsureOpen;
-  Filter.IncludeUntracked := True;
-  Filter.IncludeIgnored := False;
-  Filter.WorkingTreeOnly := False;
-  Filter.IndexOnly := False;
-  CoreEntries := FCoreRepo.StatusEntries(Filter);
+  { T2：经 StatusDetailed 单源；DefaultGitStatusFilter
+    （untracked 计入、ignored 不计入，双轴全扫）与 IsClean 同一单源。 }
+  Filter := DefaultGitStatusFilter;
+  Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
+  CoreEntries := Ext.StatusDetailed(Filter);
   Result := nil;
   SetLength(Result, Length(CoreEntries));
   for I := 0 to High(CoreEntries) do
@@ -268,22 +326,40 @@ end;
 procedure TCode888GitRepository.FlattenDiff(
   const CoreDiff: nextpas.core.git.TGitDiff; out ADiff: TGitDiff);
 var
-  F, H, N: Integer;
+  F, H, Total, Idx: Integer;
 begin
-  ADiff.Hunks := nil;
-  { 扁平化：core 按文件分组（Files[].Hunks[]），code888 契约只有 hunks 数组 }
+  { T2：Files 一等分片 + Hunks 扁平兼容视图；两次单次 SetLength 预分配 }
+  SetLength(ADiff.Files, Length(CoreDiff.Files));
+  Total := 0;
   for F := 0 to High(CoreDiff.Files) do
+    Total := Total + Length(CoreDiff.Files[F].Hunks);
+  SetLength(ADiff.Hunks, Total);
+  Idx := 0;
+  for F := 0 to High(CoreDiff.Files) do
+  begin
+    ADiff.Files[F].OldPath := CoreDiff.Files[F].OldPath;
+    ADiff.Files[F].NewPath := CoreDiff.Files[F].NewPath;
+    ADiff.Files[F].Status := CoreDiff.Files[F].Status;
+    ADiff.Files[F].Additions := CoreDiff.Files[F].Additions;
+    ADiff.Files[F].Deletions := CoreDiff.Files[F].Deletions;
+    SetLength(ADiff.Files[F].Hunks, Length(CoreDiff.Files[F].Hunks));
     for H := 0 to High(CoreDiff.Files[F].Hunks) do
     begin
-      N := Length(ADiff.Hunks);
-      SetLength(ADiff.Hunks, N + 1);
-      ADiff.Hunks[N].OldStart := CoreDiff.Files[F].Hunks[H].OldStart;
-      ADiff.Hunks[N].OldCount := CoreDiff.Files[F].Hunks[H].OldCount;
-      ADiff.Hunks[N].NewStart := CoreDiff.Files[F].Hunks[H].NewStart;
-      ADiff.Hunks[N].NewCount := CoreDiff.Files[F].Hunks[H].NewCount;
-      ADiff.Hunks[N].Header := CoreDiff.Files[F].Hunks[H].Header;
-      ADiff.Hunks[N].Lines := CoreDiff.Files[F].Hunks[H].Lines;
+      ADiff.Files[F].Hunks[H].OldStart := CoreDiff.Files[F].Hunks[H].OldStart;
+      ADiff.Files[F].Hunks[H].OldCount := CoreDiff.Files[F].Hunks[H].OldCount;
+      ADiff.Files[F].Hunks[H].NewStart := CoreDiff.Files[F].Hunks[H].NewStart;
+      ADiff.Files[F].Hunks[H].NewCount := CoreDiff.Files[F].Hunks[H].NewCount;
+      ADiff.Files[F].Hunks[H].Header := CoreDiff.Files[F].Hunks[H].Header;
+      ADiff.Files[F].Hunks[H].Lines := CoreDiff.Files[F].Hunks[H].Lines;
+      ADiff.Hunks[Idx].OldStart := CoreDiff.Files[F].Hunks[H].OldStart;
+      ADiff.Hunks[Idx].OldCount := CoreDiff.Files[F].Hunks[H].OldCount;
+      ADiff.Hunks[Idx].NewStart := CoreDiff.Files[F].Hunks[H].NewStart;
+      ADiff.Hunks[Idx].NewCount := CoreDiff.Files[F].Hunks[H].NewCount;
+      ADiff.Hunks[Idx].Header := CoreDiff.Files[F].Hunks[H].Header;
+      ADiff.Hunks[Idx].Lines := CoreDiff.Files[F].Hunks[H].Lines;
+      Inc(Idx);
     end;
+  end;
 end;
 
 function TCode888GitRepository.Diff(const ARef: string): TGitDiff;
@@ -292,14 +368,14 @@ var
   CoreDiff: nextpas.core.git.TGitDiff;
 begin
   EnsureOpen;
-  { core.git IGitRepositoryExt.DiffWorkingTree：tree-to-workdir_with_index，
-    非法 ref 由 core 抛 EGitError（TC-EDGE-003）。统一转 EGitError 以匹配测试对 EGitError 的精确捕获。 }
+  { T2：经 DiffWorkingTreeEx + DefaultGitDiffOptions；非法 ref 由 core 抛
+    EGitError，转 invalid-ref 前缀（TC-EDGE-003）。 }
   Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
   try
-    CoreDiff := Ext.DiffWorkingTree(ARef);
+    CoreDiff := Ext.DiffWorkingTreeEx(ARef, DefaultGitDiffOptions);
   except
-    on E: EGitError do raise;
-    on E: Exception do raise EGitError.Create(E.Message);
+    on E: EGitError do raise EGitError.Create('invalid-ref: ' + E.Message);
+    on E: Exception do raise EGitError.Create('backend: ' + E.Message);
   end;
   FlattenDiff(CoreDiff, Result);
 end;
@@ -321,10 +397,10 @@ begin
     LOpts.Paths[I] := APaths[I];
   Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
   try
-    CoreDiff := Ext.DiffEx(AOldRef, ANewRef, LOpts);
+    CoreDiff := Ext.DiffWithOptions(AOldRef, ANewRef, LOpts);
   except
-    on E: EGitError do raise;
-    on E: Exception do raise EGitError.Create(E.Message);
+    on E: EGitError do raise EGitError.Create('invalid-ref: ' + E.Message);
+    on E: Exception do raise EGitError.Create('backend: ' + E.Message);
   end;
   FlattenDiff(CoreDiff, Result);
 end;
@@ -352,12 +428,32 @@ begin
   if ACount <= 0 then
     Exit;
   Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
+  { T3：ACount<=0 返空保持；空仓无 HEAD 返空保持；其余 RevWalk 异常转
+    EGitError 前缀 backend（空与错可分）。过渡版号 v0.9：Log 失败由静默
+    空数组收紧为抛错。判据统一为 RevWalk 结果（不借 IsEmpty 探针：
+    坏 HEAD 下 IsEmpty 亦错/亦真，不可作空/错判据）。 }
   try
-    { RevWalk('', ACount)：'' 起点 = HEAD，新→旧 }
-    CoreCommits := Ext.RevWalk('', ACount);
+    { 'HEAD' 显式起点（libgit2/native 双后端一致；'' 在 native 拒）。新→旧 }
+    CoreCommits := Ext.RevWalk('HEAD', ACount);
   except
-    { 空仓库无 HEAD / 非法 HEAD -> 返回空（非异常）；core 可能抛 EGitError 或通用 Exception，统一收口 }
-    Exit;
+    on E: EGitError do
+    begin
+      if Pos('backend:', E.Message) = 1 then
+        raise;
+      { 空仓 RevWalk 返空不抛（libgit2 push_head 空仓返回 GIT_ITEROVER；
+        native 无 HEAD 抛错但 IsEmpty=True 可验）：此处 EGitError 须二分。
+        IsEmpty 探针自错（坏 HEAD）→ 直转 backend；IsEmpty=True → 返空；
+        否则抛 backend。 }
+      try
+        if FCoreRepo.IsEmpty then
+          Exit;
+      except
+        on E2: EGitError do raise EGitError.Create('backend: ' + E2.Message);
+        on E2: Exception do raise EGitError.Create('backend: ' + E2.Message);
+      end;
+      raise EGitError.Create('backend: ' + E.Message);
+    end;
+    on E: Exception do raise EGitError.Create('backend: ' + E.Message);
   end;
   SetLength(Result, Length(CoreCommits));
   for I := 0 to High(CoreCommits) do
@@ -373,9 +469,31 @@ begin
 end;
 
 function TCode888GitRepository.IsClean: Boolean;
+var
+  Ext: nextpas.core.git.IGitRepositoryExt;
 begin
+  { T3 冻结：untracked 计入 dirty、ignored 不计入、staged 计入。
+    实测 core IsClean 与默认 filter 不同口径（libgit2 后端 IsClean 经
+    Status 字符串表计入 ignored：ignored-only 时 Status=1/Detail=0/
+    IsClean=False），故显式组装 DefaultGitStatusFilter 走 StatusDetailed，
+    不直委托 core IsClean。 }
   EnsureOpen;
-  Result := FCoreRepo.IsClean;
+  Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
+  Result := Length(Ext.StatusDetailed(DefaultGitStatusFilter)) = 0;
+end;
+
+function TCode888GitRepository.CurrentBranch: string;
+begin
+  { T8 只读透出：core CurrentBranch 薄透；空仓 core 返回 ''；detached core
+    返回 'HEAD'（libgit2 短名语义），门面如实透传不改写；
+    core 抛错转 EGitError 前缀 backend（空与错可分）。 }
+  EnsureOpen;
+  try
+    Result := FCoreRepo.CurrentBranch;
+  except
+    on E: EGitError do raise EGitError.Create('backend: ' + E.Message);
+    on E: Exception do raise EGitError.Create('backend: ' + E.Message);
+  end;
 end;
 
 procedure TCode888GitRepository.Close;
@@ -391,10 +509,10 @@ var
 begin
   EnsureManager;
   if not GManager.IsRepository(APath) then
-    raise EGitError.Create('Not a git repository: ' + APath);
+    raise EGitError.Create('not-a-repository: ' + APath);
   CoreRepo := GManager.OpenRepository(APath);
   if CoreRepo = nil then
-    raise EGitError.Create('OpenRepository failed: ' + APath);
+    raise EGitError.Create('backend: OpenRepository failed: ' + APath);
   Result := TCode888GitRepository.Create(CoreRepo);
 end;
 
@@ -402,10 +520,10 @@ function OpenCoreRepository(const APath: string): nextpas.core.git.IGitRepositor
 begin
   EnsureManager;
   if not GManager.IsRepository(APath) then
-    raise EGitError.Create('Not a git repository: ' + APath);
+    raise EGitError.Create('not-a-repository: ' + APath);
   Result := GManager.OpenRepository(APath);
   if Result = nil then
-    raise EGitError.Create('OpenRepository failed: ' + APath);
+    raise EGitError.Create('backend: OpenRepository failed: ' + APath);
 end;
 
 function GitDiscoverRepository(const AStartPath: string): string;
@@ -435,32 +553,26 @@ end;
 
 function GitMainRoot(const AStartPath: string): string;
 var
-  Found, Raw, CommonAbs: string;
-  Out: TProcessOutput;
+  Found, GitFile, IdentRoot: string;
 begin
+  { T5 裁决：commondir 归一经 gitfile 纯 Path 解析（零进程，与 session.project
+    WorktreeIdentityRoot 同源，不 spawn git；core Discover 已含 commondir
+    回链，见 nextpas.core.git.libgit2.adapter.manager 153-157）。
+    linked worktree 内 <wt>/.git 为 gitfile（gitdir → 主仓 .git/worktrees/<id>），
+    归一为主仓根；主仓/非 gitfile 路径回发现根；悬空 gitfile 回发现根
+    （fail-soft，注册表按发现根读写为 B158 前行为）。 }
   Found := GitDiscoverRepository(AStartPath);
   Result := Found;
   if Found = '' then
     Exit;
   try
-    { git CLI 兜底路径与 worktree 物化一致（copy/cow/remove 同款 git 可执行单点）；
-      linked worktree 须 common-dir 语义，core 句柄 Path 不透传 gitdir 间接层，
-      纯 Path 解析在此断裂（B158 回归实证），故保留 CLI }
-    Out := RunIn(GitExecutablePath, ['rev-parse', '--git-common-dir'], Found);
-    if Out.ExitCode <> 0 then
-      Exit;
-    Raw := TextTrim(Out.Stdout);
-    if Raw = '' then
-      Exit;
-    { 相对输出（主仓内 `.git`）以执行目录 Found 为基准 absolutize }
-    if PathIsAbs(Raw) then
-      CommonAbs := Raw
-    else
-      CommonAbs := PathJoinN([Found, Raw]);
-    { 统一 gitdir 尾段为 .git → 上收一层得主仓根；
-      其余（bare/子模块 admin 等）保持发现根 fail-soft }
-    if PathBase(CommonAbs) = '.git' then
-      Result := PathDir(CommonAbs);
+    GitFile := PathJoinN([Found, '.git']);
+    if IsFile(GitFile) then
+    begin
+      IdentRoot := WorktreeIdentityRootOfGitFile(GitFile);
+      if IdentRoot <> '' then
+        Result := IdentRoot;
+    end;
   except
     { 探测失败不阻塞：注册表按发现根读写（B158 前行为） }
   end;

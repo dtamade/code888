@@ -10,8 +10,8 @@
  * EK_META_COMPACTED 决策事件推导计数；调用方装配见 session.pas）。
  *
  * 数据源（调用方薄装配，不在本单元）：workspace diff 经
- * workspace.git OpenCoreRepository → core DiffWorkingTree('HEAD')
- * （文件分组）；恢复经 core ApplyPatch(reverse)；transcript 经
+ * workspace.git 门面 OpenRepository → Diff('HEAD')（Files 文件分组）；
+ * 恢复经 core ApplyPatch(reverse)；transcript 经
  * session LoadSessionById。副作用一律调用方执行，本单元只算
  * 状态与文本（单测零 IO）。
  *

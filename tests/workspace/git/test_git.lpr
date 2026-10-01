@@ -15,7 +15,18 @@ uses
 
 var
   T: TTestSuite;
+  OK: Boolean;
   GFixtureSeq: Integer;
+  { 进程独占夹具根（TempDir 唯一后缀）：共享 TMPDIR 下多进程同跑时
+    序列计数器都从 0 起，固定名夹具互删（与 bench_phase1 同类竞争）；
+    唯一根目录根除该竞争，进程结束时整体移除。 }
+  GFixtureBase: string;
+
+{ 夹具路径：统一落在进程独占根下 }
+function FxPath(const AName: string): string;
+begin
+  Result := PathJoin([GFixtureBase, AName]);
+end;
 
 { 夹具：创建临时空 git 仓库，返回仓库路径 }
 function MakeFixtureRepo: string;
@@ -23,7 +34,7 @@ var
   Mgr: IGitManager;
 begin
   Inc(GFixtureSeq);
-  Result := PathJoin([GetTempDir, 'code888_git_' + IntToStr(GFixtureSeq)]);
+  Result := FxPath('code888_git_' + IntToStr(GFixtureSeq));
   MkdirAll(Result, PermDirDefault);
   Mgr := NewGitManager;
   Mgr.Initialize;
@@ -43,7 +54,7 @@ end;
 function MakeChangedRepo: string;
 begin
   Inc(GFixtureSeq);
-  Result := PathJoin([GetTempDir, 'code888_git_' + IntToStr(GFixtureSeq)]);
+  Result := FxPath('code888_git_' + IntToStr(GFixtureSeq));
   MkdirAll(Result, PermDirDefault);
   GitOk(Result, ['init']);
   GitOk(Result, ['config', 'user.name', 'Code888 Tester']);
@@ -61,7 +72,7 @@ end;
 function MakeTwoCommitRepo: string;
 begin
   Inc(GFixtureSeq);
-  Result := PathJoin([GetTempDir, 'code888_git_' + IntToStr(GFixtureSeq)]);
+  Result := FxPath('code888_git_' + IntToStr(GFixtureSeq));
   MkdirAll(Result, PermDirDefault);
   GitOk(Result, ['init']);
   GitOk(Result, ['config', 'user.name', 'Code888 Tester']);
@@ -87,15 +98,21 @@ procedure TestCompileTypes;
 var
   E: TGitStatusEntry;
   D: TGitDiff;
+  F: TGitDiffFile;
   C: TGitCommit;
 begin
   E.Path := 'x'; E.Index := gskNone; E.Workdir := gskNew;
   SetLength(D.Hunks, 0);
+  SetLength(D.Files, 0);
+  F.OldPath := 'a'; F.NewPath := 'b'; F.Additions := 1; F.Deletions := 0;
+  SetLength(F.Hunks, 0);
   C.Id := '0123456789abcdef0123456789abcdef01234567';
   C.Message := 'msg'; C.Author := 'a'; C.Date := '';
   CheckTrue(E.Path = 'x', 'status path roundtrip');
   CheckTrue((E.Index = gskNone) and (E.Workdir = gskNew), 'status sides');
   CheckTrue(Length(D.Hunks) = 0, 'empty diff no hunks');
+  CheckTrue(Length(D.Files) = 0, 'empty diff no files');
+  CheckTrue((F.OldPath = 'a') and (F.NewPath = 'b'), 'diff file paths');
   CheckTrue(Length(C.Id) = 40, 'commit id 40 chars');
   CheckTrue(Ord(gskConflicted) > Ord(gskNone), 'enum range');
 end;
@@ -105,7 +122,7 @@ var
   TmpDir: string;
   Raised: Boolean;
 begin
-  TmpDir := PathJoin([GetTempDir, 'code888_git_norepo']);
+  TmpDir := FxPath('code888_git_norepo');
   MkdirAll(TmpDir, PermDirDefault);
   try
     try
@@ -126,7 +143,7 @@ var
   Raised: Boolean;
 begin
   try
-    OpenRepository(PathJoin2(GetTempDir, 'code888_nonexistent_xyz_9999'));
+    OpenRepository(FxPath('code888_nonexistent_xyz_9999'));
     Raised := False;
   except
     on E: EGitError do
@@ -496,7 +513,7 @@ var
   TmpFile: string;
   Raised: Boolean;
 begin
-  TmpFile := PathJoin([GetTempDir, 'code888_git_file.txt']);
+  TmpFile := FxPath('code888_git_file.txt');
   WriteFileText(TmpFile, 'not a dir');
   try
     try
@@ -518,7 +535,7 @@ var
   Msg: string;
 begin
   try
-    OpenRepository(PathJoin2(GetTempDir, 'code888_nonexistent_xyz_9999'));
+    OpenRepository(FxPath('code888_nonexistent_xyz_9999'));
     Raised := False;
   except
     on E: EGitError do
@@ -614,13 +631,13 @@ procedure TestGitDiscoverNonRepo;
 var
   TmpDir: string;
 begin
-  TmpDir := PathJoin([GetTempDir, 'code888_git_plainsub']);
+  TmpDir := FxPath('code888_git_plainsub');
   MkdirAll(TmpDir, PermDirDefault);
   try
     CheckEqual('', GitDiscoverRepository(TmpDir), 'discover misses outside repo');
     CheckFalse(GitIsRepository(TmpDir), 'is-repository false outside repo');
     CheckFalse(GitIsRepository(''), 'is-repository false on empty');
-    CheckFalse(GitIsRepository(PathJoin2(GetTempDir, 'code888_nonexistent_xyz_9999')),
+    CheckFalse(GitIsRepository(FxPath('code888_nonexistent_xyz_9999')),
       'is-repository false on missing path');
   finally
     RemoveAll(TmpDir);
@@ -635,14 +652,356 @@ begin
   RepoPath := MakeChangedRepo;
   try
     CheckEqual(RepoPath, GitMainRoot(RepoPath), 'main root returns itself');
-    WtPath := PathJoin([GetTempDir, 'code888_gitwt_' + IntToStr(GFixtureSeq)]);
+    WtPath := FxPath('code888_gitwt_' + IntToStr(GFixtureSeq));
     GitOk(RepoPath, ['worktree', 'add', '--detach', WtPath, 'HEAD']);
     try
       CheckEqual(RepoPath, GitMainRoot(WtPath), 'linked worktree resolves to main root');
     finally
       GitOk(RepoPath, ['worktree', 'remove', '--force', WtPath]);
     end;
-    CheckEqual('', GitMainRoot(PathJoin2(GetTempDir, 'code888_nonexistent_xyz_9999')), 'non-repo empty');
+    CheckEqual('', GitMainRoot(FxPath('code888_nonexistent_xyz_9999')), 'non-repo empty');
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
+{ TC-FUNC-008：干净树空 diff — hunks 与 Files 双空不崩 }
+procedure TestDiffEmptyCleanTree;
+var
+  RepoPath: string;
+  Repo: code888.workspace.git.IGitRepository;
+  D: TGitDiff;
+begin
+  RepoPath := MakeTwoCommitRepo;
+  try
+    Repo := OpenRepository(RepoPath);
+    D := Repo.Diff('HEAD');
+    CheckEqual(0, Length(D.Hunks), 'clean tree flat hunks empty');
+    CheckEqual(0, Length(D.Files), 'clean tree files empty');
+    Repo.Close;
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
+{ T3 IsClean 三细分：staged-only 计入 / workdir-only 计入 / ignored-only 不计入 }
+procedure TestIsCleanStagedOnly;
+var
+  RepoPath: string;
+  Repo: code888.workspace.git.IGitRepository;
+begin
+  RepoPath := MakeFixtureRepo;
+  try
+    GitOk(RepoPath, ['config', 'user.name', 'Code888 Tester']);
+    GitOk(RepoPath, ['config', 'user.email', 'code888@example.invalid']);
+    WriteFileText(PathJoin([RepoPath, 'staged.txt']), 'staged data');
+    GitOk(RepoPath, ['add', 'staged.txt']);
+    Repo := OpenRepository(RepoPath);
+    CheckFalse(Repo.IsClean, 'staged-only not clean');
+    Repo.Close;
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
+procedure TestIsCleanWorkdirOnly;
+var
+  RepoPath: string;
+  Repo: code888.workspace.git.IGitRepository;
+begin
+  RepoPath := MakeTwoCommitRepo;
+  try
+    WriteFileText(PathJoin([RepoPath, 'seed.txt']),
+      'line1' + LineEnding + 'line2-WT' + LineEnding + 'line3' + LineEnding);
+    Repo := OpenRepository(RepoPath);
+    CheckFalse(Repo.IsClean, 'workdir-only not clean');
+    Repo.Close;
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
+procedure TestIsCleanIgnoredOnly;
+var
+  RepoPath: string;
+  Repo: code888.workspace.git.IGitRepository;
+begin
+  { .gitignore 已提交后，仅 ignored.txt（被忽略）不计入 dirty }
+  RepoPath := MakeFixtureRepo;
+  try
+    GitOk(RepoPath, ['config', 'user.name', 'Code888 Tester']);
+    GitOk(RepoPath, ['config', 'user.email', 'code888@example.invalid']);
+    WriteFileText(PathJoin([RepoPath, '.gitignore']), 'ignored.txt' + LineEnding);
+    GitOk(RepoPath, ['add', '.gitignore']);
+    GitOk(RepoPath, ['commit', '-m', 'ignore rule']);
+    WriteFileText(PathJoin([RepoPath, 'ignored.txt']), 'ignored data');
+    Repo := OpenRepository(RepoPath);
+    CheckTrue(Repo.IsClean, 'ignored-only still clean');
+    Repo.Close;
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
+{ T3 Log：空仓返空；多提交新→旧顺序；截断 ACount 生效 }
+procedure TestLogEmptyRepo;
+var
+  RepoPath: string;
+  Repo: code888.workspace.git.IGitRepository;
+  Commits: TGitCommitArray;
+begin
+  RepoPath := MakeFixtureRepo;
+  try
+    Repo := OpenRepository(RepoPath);
+    Commits := Repo.Log(10);
+    CheckEqual(0, Length(Commits), 'empty repo log empty, not error');
+    Repo.Close;
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
+procedure TestLogMultiOrderTruncate;
+var
+  RepoPath: string;
+  Repo: code888.workspace.git.IGitRepository;
+  All, One: TGitCommitArray;
+begin
+  RepoPath := MakeTwoCommitRepo;
+  try
+    Repo := OpenRepository(RepoPath);
+    All := Repo.Log(10);
+    CheckEqual(2, Length(All), 'two commits returned');
+    CheckTrue(All[0].Message <> '', 'newest message readable');
+    CheckTrue(All[1].Message <> '', 'older message readable');
+    CheckTrue(All[0].Id <> All[1].Id, 'commit ids distinct');
+    One := Repo.Log(1);
+    CheckEqual(1, Length(One), 'Log(1) truncates');
+    CheckEqual(All[0].Id, One[0].Id, 'truncate keeps newest-first head');
+    Repo.Close;
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
+{ T3 DiffEx 非法 ref 对 → EGitError 前缀 invalid-ref }
+procedure TestDiffExInvalidRefs;
+var
+  RepoPath: string;
+  Repo: code888.workspace.git.IGitRepository;
+  Raised: Boolean;
+  Msg: string;
+begin
+  RepoPath := MakeTwoCommitRepo;
+  try
+    Repo := OpenRepository(RepoPath);
+    try
+      Repo.DiffEx('not-a-ref-xyz', 'also-bad-ref', -1, []);
+      Raised := False;
+    except
+      on E: EGitError do
+      begin
+        Raised := True;
+        Msg := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'DiffEx invalid ref pair raises EGitError');
+    CheckTrue(Pos('invalid-ref:', Msg) = 1, 'DiffEx error prefix invalid-ref');
+    Repo.Close;
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
+{ G1 文件分片归因：两文件 diff 归因到文件（Files=2，路径/计数可分） }
+procedure TestDiffFileAttribution;
+var
+  RepoPath: string;
+  Repo: code888.workspace.git.IGitRepository;
+  D: TGitDiff;
+  I, SeedIdx, ExtraIdx: Integer;
+begin
+  RepoPath := MakeTwoCommitRepo;
+  try
+    Repo := OpenRepository(RepoPath);
+    D := Repo.DiffEx('HEAD~1', 'HEAD', -1, []);
+    CheckEqual(2, Length(D.Files), 'two files attributed');
+    SeedIdx := -1;
+    ExtraIdx := -1;
+    for I := 0 to High(D.Files) do
+    begin
+      if D.Files[I].NewPath = 'seed.txt' then
+        SeedIdx := I;
+      if D.Files[I].NewPath = 'extra.txt' then
+        ExtraIdx := I;
+    end;
+    CheckTrue((SeedIdx >= 0) and (ExtraIdx >= 0), 'both files attributed by path');
+    CheckTrue(Length(D.Files[SeedIdx].Hunks) >= 1, 'seed.txt carries hunks');
+    CheckTrue(Length(D.Files[ExtraIdx].Hunks) >= 1, 'extra.txt carries hunks');
+    CheckTrue((D.Files[SeedIdx].Additions + D.Files[SeedIdx].Deletions) > 0,
+      'seed counts nonzero');
+    CheckTrue(Length(D.Hunks) >= 2, 'flat view keeps both hunks');
+    Repo.Close;
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
+{ T3 错误前缀冻结：not-a-repository / closed / invalid-ref / backend 逐种一例 }
+procedure TestErrPrefixNotARepository;
+var
+  TmpDir: string;
+  Raised: Boolean;
+  Msg: string;
+begin
+  TmpDir := FxPath('code888_git_prefix_norepo');
+  MkdirAll(TmpDir, PermDirDefault);
+  try
+    try
+      OpenRepository(TmpDir);
+      Raised := False;
+    except
+      on E: EGitError do
+      begin
+        Raised := True;
+        Msg := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'non-repo raises');
+    CheckTrue(Pos('not-a-repository:', Msg) = 1, 'prefix not-a-repository');
+  finally
+    RemoveAll(TmpDir);
+  end;
+end;
+
+procedure TestErrPrefixClosed;
+var
+  RepoPath: string;
+  Repo: code888.workspace.git.IGitRepository;
+  Raised: Boolean;
+  Msg: string;
+begin
+  RepoPath := MakeFixtureRepo;
+  try
+    Repo := OpenRepository(RepoPath);
+    Repo.Close;
+    try
+      Repo.Status;
+      Raised := False;
+    except
+      on E: EGitError do
+      begin
+        Raised := True;
+        Msg := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'closed raises');
+    CheckTrue(Pos('closed:', Msg) = 1, 'prefix closed');
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
+procedure TestErrPrefixInvalidRef;
+var
+  RepoPath: string;
+  Repo: code888.workspace.git.IGitRepository;
+  Raised: Boolean;
+  Msg: string;
+begin
+  RepoPath := MakeChangedRepo;
+  try
+    Repo := OpenRepository(RepoPath);
+    try
+      Repo.Diff('not-a-ref-xyz');
+      Raised := False;
+    except
+      on E: EGitError do
+      begin
+        Raised := True;
+        Msg := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'invalid ref raises');
+    CheckTrue(Pos('invalid-ref:', Msg) = 1, 'prefix invalid-ref');
+    Repo.Close;
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
+procedure TestErrPrefixBackend;
+var
+  RepoPath: string;
+  Repo: code888.workspace.git.IGitRepository;
+  Raised: Boolean;
+  Msg: string;
+begin
+  { backend 前缀：HEAD 指向不存在分支（transplant）仓库 Log 走 backend 分支。
+    空仓返空已由 TestLogEmptyRepo 覆盖；此处非空仓（有提交对象）+ HEAD 解不出
+    → 必抛 backend，与空可分。
+    注：坏 HEAD 文件体（非法 oid）下 libgit2 IsEmpty 误报 True，不用此形。 }
+  RepoPath := MakeTwoCommitRepo;
+  try
+    WriteFileText(PathJoin([RepoPath, '.git', 'HEAD']),
+      'ref: refs/heads/ghost-branch-xyz' + LineEnding);
+    Repo := OpenRepository(RepoPath);
+    try
+      Repo.Log(10);
+      Raised := False;
+    except
+      on E: EGitError do
+      begin
+        Raised := True;
+        Msg := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'corrupt HEAD log raises EGitError');
+    CheckTrue(Pos('backend:', Msg) = 1, 'prefix backend');
+    Repo.Close;
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
+{ T8 只读透出：CurrentBranch 主仓名可读；detached 透传 core 短名不抛；
+  Closed 句柄再调 → EGitError 前缀 closed }
+procedure TestCurrentBranch;
+var
+  RepoPath, WtPath, Br: string;
+  Repo: code888.workspace.git.IGitRepository;
+  Raised: Boolean;
+  Msg: string;
+begin
+  RepoPath := MakeTwoCommitRepo;
+  try
+    Repo := OpenRepository(RepoPath);
+    Br := Repo.CurrentBranch;
+    CheckTrue(Br <> '', 'main repo branch readable');
+    WtPath := FxPath('code888_gitbr_' + IntToStr(GFixtureSeq));
+    GitOk(RepoPath, ['worktree', 'add', '--detach', WtPath, 'HEAD']);
+    try
+      Repo.Close;
+      Repo := OpenRepository(WtPath);
+      CheckEqual('HEAD', Repo.CurrentBranch, 'detached returns core short name');
+      Repo.Close;
+    finally
+      GitOk(RepoPath, ['worktree', 'remove', '--force', WtPath]);
+    end;
+    Repo := OpenRepository(RepoPath);
+    Repo.Close;
+    try
+      Br := Repo.CurrentBranch;
+      Raised := False;
+    except
+      on E: EGitError do
+      begin
+        Raised := True;
+        Msg := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'closed CurrentBranch raises');
+    CheckTrue(Pos('closed:', Msg) = 1, 'closed prefix');
   finally
     CleanupRepo(RepoPath);
   end;
@@ -650,6 +1009,7 @@ end;
 
 begin
   GFixtureSeq := 0;
+  GFixtureBase := TempDir('', 'code888_gitbase');
   T := TTestSuite.Create('code888.workspace.git');
   T.Test('Compile types', @TestCompileTypes);
   T.Test('Open non-repo', @TestOpenNonRepo);
@@ -678,6 +1038,21 @@ begin
   T.Test('Discover finds repo', @TestGitDiscoverFindsRepo);
   T.Test('Discover non-repo fail-closed', @TestGitDiscoverNonRepo);
   T.Test('Main root normalization (B158)', @TestGitMainRoot);
-  if not T.Run then
+  T.Test('Diff empty clean tree (TC-FUNC-008)', @TestDiffEmptyCleanTree);
+  T.Test('IsClean staged-only dirty', @TestIsCleanStagedOnly);
+  T.Test('IsClean workdir-only dirty', @TestIsCleanWorkdirOnly);
+  T.Test('IsClean ignored-only clean', @TestIsCleanIgnoredOnly);
+  T.Test('Log empty repo returns empty', @TestLogEmptyRepo);
+  T.Test('Log multi order and truncate', @TestLogMultiOrderTruncate);
+  T.Test('DiffEx invalid ref pair', @TestDiffExInvalidRefs);
+  T.Test('Diff file attribution', @TestDiffFileAttribution);
+  T.Test('Err prefix not-a-repository', @TestErrPrefixNotARepository);
+  T.Test('Err prefix closed', @TestErrPrefixClosed);
+  T.Test('Err prefix invalid-ref', @TestErrPrefixInvalidRef);
+  T.Test('Err prefix backend path', @TestErrPrefixBackend);
+  T.Test('CurrentBranch read-only (T8)', @TestCurrentBranch);
+  OK := T.Run;
+  RemoveAll(GFixtureBase);
+  if not OK then
     Halt(1);
 end.

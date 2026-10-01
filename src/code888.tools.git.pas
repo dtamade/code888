@@ -1,8 +1,10 @@
 unit code888.tools.git;
 
 {**
- * tools.git — git 只读工具面（经 workspace/git 原语；写操作走 worktree Apply 通道）。
- */}
+ * tools.git — git 只读工具面（经 IToolGitRepository 端口消费，
+ * 句柄由 runtime 门面注入；写操作走 worktree Apply 通道）。
+ * T4：JSON 形状冻结（Status {path,index,workdir}；Diff hunk 六字段）；
+ * DiffEx（路径过滤加 unified）书面 defer，见 tools CONTRACT 4.4。 }
 
 
 {$I nextpas.core.settings.inc}
@@ -17,7 +19,12 @@ uses
   code888.protocol,
   code888.tools.base;
 
+{ T4：Status JSON 形状冻结 {path,index,workdir}；
+  index/workdir 经 ToolGitStatusKindToStr（与 workspace.git 真源同串）。 }
 function ToolGitStatus(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+{ T4：Diff hunk 六字段冻结
+  （old_start/old_count/new_start/new_count/header/lines）；
+  ref 缺省空即工作区 diff；路径过滤加 unified 须 DiffEx，书面 defer。 }
 function ToolGitDiff(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 
 implementation

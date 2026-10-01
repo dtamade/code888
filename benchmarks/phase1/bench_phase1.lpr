@@ -56,7 +56,11 @@ var
   GSuite: IBenchSuite;
   GResults: IBenchResults;
 
-{ git 夹具用 /usr/bin/git（一次性建仓，不计入计时） }
+{ git 夹具用 /usr/bin/git（一次性建仓，不计入计时）。
+  独占进程目录（TempDir 唯一后缀）：共享 TMPDIR 下多进程同跑固定名
+  会互删 fixture（RemoveAll 竞争，实测隔壁 worktree 并发 bench 即撞），
+  DiffEx 见悬空 HEAD 即 EGitError 误红；唯一目录根除该竞争。
+  回填上游 c7e0d01 同语义（本仓基线 e8e6efd 之前，未含该修）。 }
 procedure BenchGitOk(const ADir: string; const AArgs: array of string);
 var
   Out: TProcessOutput;
@@ -70,10 +74,8 @@ procedure MakeGitBenchRepo;
 var
   SeedPath: string;
 begin
-  GRepoPath := nextpas.core.fs.PathJoin([GetTempDir, 'code888_bench_git']);
-  nextpas.core.fs.RemoveAll(GRepoPath);
-  nextpas.core.fs.MkdirAll(GRepoPath);
-  BenchGitOk(GRepoPath, ['init']);
+  GRepoPath := nextpas.core.fs.TempDir('', 'code888_bench_git');
+  BenchGitOk(GRepoPath, ['init', '-b', 'bench']);
   BenchGitOk(GRepoPath, ['config', 'user.name', 'Code888 Bench']);
   BenchGitOk(GRepoPath, ['config', 'user.email', 'bench@example.invalid']);
   SeedPath := nextpas.core.fs.PathJoin([GRepoPath, 'seed.txt']);
@@ -166,6 +168,20 @@ begin
   ACtx.SetBytes(20 * 64);
 end;
 
+{ T7：Status 全量扫描回归钉子（与 DiffEx/Blame 同夹具；IsClean 经同口复用，不另设 bench） }
+procedure BenchGitStatus(const ACtx: IBenchContext);
+var
+  I: Integer;
+  E: TGitStatusEntryArray;
+begin
+  for I := 1 to 20 do
+  begin
+    E := GRepo.Status;
+    BenchBlackBoxInt64(Length(E));
+  end;
+  ACtx.SetBytes(20 * 64);
+end;
+
 procedure BenchSessionCompact(const ACtx: IBenchContext);
 var
   I, J: Integer;
@@ -213,9 +229,7 @@ var
   C: TConfig;
   Dir, L1, L2, L3: string;
 begin
-  Dir := nextpas.core.fs.PathJoin([GetTempDir, 'code888_bench_cfg']);
-  nextpas.core.fs.RemoveAll(Dir);
-  nextpas.core.fs.MkdirAll(Dir);
+  Dir := nextpas.core.fs.TempDir('', 'code888_bench_cfg');
   L1 := nextpas.core.fs.PathJoin([Dir, 'base.toml']);
   L2 := nextpas.core.fs.PathJoin([Dir, 'user.toml']);
   L3 := nextpas.core.fs.PathJoin([Dir, 'local.toml']);
@@ -318,9 +332,7 @@ var
   Lines: nextpas.core.base.TStringArray;
   Truncated: Boolean;
 begin
-  GGlobRoot := nextpas.core.fs.PathJoin([GetTempDir, 'code888_bench_glob10k']);
-  nextpas.core.fs.RemoveAll(GGlobRoot);
-  nextpas.core.fs.MkdirAll(GGlobRoot);
+  GGlobRoot := nextpas.core.fs.TempDir('', 'code888_bench_glob10k');
   for I := 1 to 900 do
   begin
     P := nextpas.core.fs.PathJoin([GGlobRoot, 'file_' + IntToStr(I) + '.dat']);
@@ -605,6 +617,7 @@ begin
       .Add('runtime.RunTurn.FoldStreamDeltas', @BenchRuntimeEmptyTurn)
       .Add('git.DiffEx.two-file', @BenchGitDiffEx)
       .Add('git.Blame.small', @BenchGitBlame)
+      .Add('git.Status.small', @BenchGitStatus)
       .Add('session.Compact.1000-msgs', @BenchSessionCompact)
       .Add('permission.Decide.exec-hot', @BenchPermissionDecide)
       .Add('config.Reload.3layer', @BenchConfigReload)

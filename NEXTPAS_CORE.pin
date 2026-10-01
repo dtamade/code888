@@ -1,7 +1,7 @@
 # nextpas.core 可复现 pin（单源；权威说明见 docs/nextpas-core-bridge.md §2.4）
 # 升级 core：git -C <nextPas> rev-parse HEAD 取全哈希后显式改 rev（禁分支名/缩写），date 取同提交 short 日期。
 origin=https://github.com/dtamade/nextPas.git
-# 2026-09-30 跟到 core main：H1 read-prepend 部分填充 + ServeAcceptedHttpConn
-# 同端口合流门面经 worktree 安全合入 main，pin 随之跟到 e50f4c6e。
-rev=e50f4c6ee2353273f5c3c887d2b3248912468df3
-date=2026-09-30
+# 2026-10-01 跟到 core main：WsAppendChunk 去内联（FPC 3.3.1 误编译破坏 WS 升级，
+# 0bb30d6766 合 fix/wsappend-inline-20261001；git 门面无变动），pin 随之跟到 0bb30d6766。
+rev=0bb30d67662c301dc344e26592b9b6b41d7c7c51
+date=2026-10-01

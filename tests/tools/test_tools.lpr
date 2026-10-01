@@ -882,6 +882,115 @@ begin
   CheckTrue(Pos('git repository', Result.Error) > 0, 'error mentions git');
 end;
 
+{ T4 等价门测其一：状态串新旧对照 —— 工具别名 8 串须与 workspace 真源逐字同序
+  （序数透明；漂移即 check-duplication 规则 11 红的前置语义断言）。 }
+procedure TestT4ToolGitStatusKindEquivalence;
+var
+  K: Integer;
+begin
+  for K := 0 to 7 do
+    CheckEqual(GitStatusKindToStr(TGitStatusKind(K)),
+      ToolGitStatusKindToStr(TToolGitStatusKind(K)), 'kind ' + IntToStr(K));
+end;
+
+{ T4 等价门测其二：hunk 六字段新旧对照 + JSON 形状冻结。
+  Fake 仓经端口供给（不直连 workspace/core，不改 JSON 形状）。 }
+type
+  TT4FakeGitRepo = class(TInterfacedObject, IToolGitRepository)
+  public
+    function Status: TToolGitStatusEntries;
+    function Diff(const ARef: string): TToolGitDiff;
+  end;
+
+function TT4FakeGitRepo.Status: TToolGitStatusEntries;
+begin
+  Result := nil;
+end;
+
+function TT4FakeGitRepo.Diff(const ARef: string): TToolGitDiff;
+begin
+  Result := Default(TToolGitDiff);
+  SetLength(Result.Hunks, 1);
+  Result.Hunks[0].OldStart := 1;
+  Result.Hunks[0].OldCount := 3;
+  Result.Hunks[0].NewStart := 1;
+  Result.Hunks[0].NewCount := 4;
+  Result.Hunks[0].Header := '@@ -1,3 +1,4 @@';
+  SetLength(Result.Hunks[0].Lines, 2);
+  Result.Hunks[0].Lines[0] := ' context';
+  Result.Hunks[0].Lines[1] := '+added';
+end;
+
+procedure TestT4ToolGitDiffHunkEquivalence;
+var
+  ToolHunk: TToolGitDiffHunk;
+  WsHunk: TGitDiffHunk;
+  Ctx: TToolContext;
+  Repo: IToolGitRepository;
+  Input: TJsonValue;
+  Doc, OutDoc: IJsonDocument;
+  Res: TToolResult;
+  Arr, Hunk, Lines: TJsonValue;
+begin
+  { 记录六字段新旧对照 }
+  ToolHunk := Default(TToolGitDiffHunk);
+  ToolHunk.OldStart := 1;
+  ToolHunk.OldCount := 3;
+  ToolHunk.NewStart := 1;
+  ToolHunk.NewCount := 4;
+  ToolHunk.Header := '@@ -1,3 +1,4 @@';
+  SetLength(ToolHunk.Lines, 2);
+  ToolHunk.Lines[0] := ' context';
+  ToolHunk.Lines[1] := '+added';
+  WsHunk := Default(TGitDiffHunk);
+  WsHunk.OldStart := 1;
+  WsHunk.OldCount := 3;
+  WsHunk.NewStart := 1;
+  WsHunk.NewCount := 4;
+  WsHunk.Header := '@@ -1,3 +1,4 @@';
+  SetLength(WsHunk.Lines, 2);
+  WsHunk.Lines[0] := ' context';
+  WsHunk.Lines[1] := '+added';
+  CheckEqual(Int64(WsHunk.OldStart), Int64(ToolHunk.OldStart), 'old_start');
+  CheckEqual(Int64(WsHunk.OldCount), Int64(ToolHunk.OldCount), 'old_count');
+  CheckEqual(Int64(WsHunk.NewStart), Int64(ToolHunk.NewStart), 'new_start');
+  CheckEqual(Int64(WsHunk.NewCount), Int64(ToolHunk.NewCount), 'new_count');
+  CheckEqual(WsHunk.Header, ToolHunk.Header, 'header');
+  CheckEqual(Int64(Length(WsHunk.Lines)), Int64(Length(ToolHunk.Lines)), 'lines len');
+  { JSON 形状冻结：经 Fake 仓走 ToolGitDiff，hunk 六键齐全且值正确 }
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  Repo := TT4FakeGitRepo.Create;
+  Ctx.GitRepo := Repo;
+  try
+    TryJsonParse('{}', Doc);
+    CheckTrue(Assigned(Doc), 'parse ok');
+    Input := Doc.Root;
+    CheckTrue(ToolGitDiff(Ctx, Input, Res), 'diff ok');
+    CheckTrue(Res.Ok, 'result ok');
+    TryJsonParse(string(Res.Output), OutDoc);
+    CheckTrue(Assigned(OutDoc), 'output parses');
+    Arr := OutDoc.Root;
+    CheckTrue(Arr.IsArray, 'is array');
+    CheckEqual(Int64(1), Int64(Arr.ArrayLen), 'one hunk');
+    Hunk := Arr.ArrayGet(0);
+    CheckTrue(Hunk.IsObject, 'hunk object');
+    CheckEqual(Int64(1), Hunk.ObjectGet('old_start').AsInt, 'old_start json');
+    CheckEqual(Int64(3), Hunk.ObjectGet('old_count').AsInt, 'old_count json');
+    CheckEqual(Int64(1), Hunk.ObjectGet('new_start').AsInt, 'new_start json');
+    CheckEqual(Int64(4), Hunk.ObjectGet('new_count').AsInt, 'new_count json');
+    CheckEqual('@@ -1,3 +1,4 @@', Hunk.ObjectGet('header').AsStr.ToString, 'header json');
+    Lines := Hunk.ObjectGet('lines');
+    CheckTrue(Lines.IsArray, 'lines array');
+    CheckEqual(Int64(2), Int64(Lines.ArrayLen), 'two lines');
+    CheckEqual(' context', Lines.ArrayGet(0).AsStr.ToString, 'line0');
+    CheckEqual('+added', Lines.ArrayGet(1).AsStr.ToString, 'line1');
+  finally
+    Ctx.GitRepo := nil;
+    Repo := nil;
+  end;
+end;
+
 { ── WriteFile 测试 ──────────────────────────────────────────────────────── }
 
 procedure TestWriteFileOk;
@@ -5360,6 +5469,8 @@ begin
 
   { GitDiff }
   T.Test('gitdiff no repo', @TestGitDiffNoRepo);
+  T.Test('T4 git status kind equivalence (old/new)', @TestT4ToolGitStatusKindEquivalence);
+  T.Test('T4 git diff hunk equivalence (old/new)', @TestT4ToolGitDiffHunkEquivalence);
 
   { WriteFile }
   T.Test('writefile ok', @TestWriteFileOk);
