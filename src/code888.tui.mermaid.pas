@@ -16,6 +16,16 @@ unit code888.tui.mermaid;
  * 实现逐字搬移至 model/graph/canvas/layout/draw/render 六簇，零逻辑改动。
  * 门面存续理由：保 128 处测试引用 + 2 消费单元（scrollback.mermaid/types）
  * 零改；类型别名供外部 Tanpa 重写 uses 链。
+ *
+ * G15：relay 门面保留（书面保留，见 docs/tui/forwarding-ruling.md G15-4）。
+ * 测试迁移后删除路径（本刀不动引用，只立计划）：
+ * - 现状：tests/tui/test_mermaid.lpr 约 133 处 relay 入口引用 +
+ *   tests/tui/test_loop.lpr 约 18 处 mermaid 提及（`grep -c` 实测，remediation
+ *   128 为约数）；src 消费 2 单元（scrollback.mermaid/types）。
+ * - 分批：B1 测试先迁子单元直引（test_mermaid 按簇分批：model→graph→canvas→
+ *   layout→draw→render，一簇一提交）；B2 src 2 消费单元改直引子单元；
+ *   B3 门面删 relay 留类型别名一轮（deprecated）；B4 删文件（`ls` 计数 -1，
+ *   同步 G16 allowlist 登记）。每批 `make test-tui` 绿 + 双 guard 绿。
  *}
 
 {$mode objfpc}{$H+}{$modeswitch advancedrecords}
@@ -171,6 +181,10 @@ function MermaidWorkerShouldOffload(ACols, ARows: Integer;
   ASrcBytes: Int64): Boolean;
 function MermaidWorkerTimeoutMs(ACols, ARows: Integer): Integer;
 function MermaidInputRefused(ACols, ARows: Integer): Boolean;
+{ G25 执行协议纯面（只冻协议常量，不改执行路径；真 worker 仍书面 defer，
+  见 CONTRACT §38 与 docs/tui/mermaid-worker-ruling.md）。 }
+function MermaidWorkerExecNewProcessGroup: Boolean;
+function MermaidWorkerExecMaxOutputBytes: Int64;
 
 implementation
 
@@ -497,6 +511,19 @@ end;
 function MermaidInputRefused(ACols, ARows: Integer): Boolean;
 begin
   Result := not TuiMermaidLimitsOk(ACols, ARows);
+end;
+
+{ G25 执行协议：组回收恒开（core 超时走进程杀，析构/WaitGraceful 才走组杀；
+  后刀子进程链以此为准）；输出上限复用 64KiB 输入单源（见上 kMermaidWorker
+  MaxSrcBytes；独立子进程输出从不超同步产物上界，故不另起数值）。 }
+function MermaidWorkerExecNewProcessGroup: Boolean;
+begin
+  Result := True;
+end;
+
+function MermaidWorkerExecMaxOutputBytes: Int64;
+begin
+  Result := Int64(kMermaidWorkerMaxSrcBytes);
 end;
 
 end.

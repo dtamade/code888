@@ -34,7 +34,13 @@ type
   TuiAppLoop = class(TApp)
   private
     FSession: TuiSession;
-    FBridge: IRuntimePort;
+    { G12 调用点收敛：持有四窄口 + 树折叠窄口，不再持有旧组合别名；
+      方法体内 `as` 强转清零，装配期经构造一次 QI（QueryInterface，无 `as`）。 }
+    FRun: IRunPort;
+    FSnap: ISnapshotPort;
+    FFoldPort: IFoldPort;
+    FWork: IWorkspacePort;
+    FTreeFold: ITreeFoldPort;
     FTheme: TTuiTheme;
     FCache: TLoopRenderCache;
     FLinks: TLoopLinkOverlay;
@@ -94,8 +100,16 @@ type
     function StartupMsForTest: QWord;
     { U3 启动粘贴过滤探针（与 evPaste 同一函数；ANowMs 显示喂时钟）。 }
     function StartupPasteForTest(const AText: string; ANowMs: QWord): string;
+    { G12 窄口主构造：五窄口显式注入（nil 面 fail-closed 无操作）。 }
+    constructor CreateWithPorts(ASession: TuiSession; ARun: IRunPort;
+      ASnap: ISnapshotPort; AFold: IFoldPort; AWork: IWorkspacePort;
+      ATreeFold: ITreeFoldPort; const ATheme: TTuiTheme);
+    { COMPAT 一版：旧组合桥转发到窄口主构造（deprecated；新代码用
+      CreateWithPorts；launch 装配点经此直通；T4 去向删除，
+      REMOVAL_IN 0.2.0）。 }
     constructor Create(ASession: TuiSession; ABridge: IRuntimePort;
       const ATheme: TTuiTheme);
+      deprecated 'use CreateWithPorts with narrow ports (REMOVAL_IN 0.2.0)';
     destructor Destroy; override;
   end;
 
@@ -111,12 +125,58 @@ uses
   { 体-only：异常基类（resize 记因 on E 分支；接口不直连异常面）。 }
   nextpas.core.exception;
 
-constructor TuiAppLoop.Create(ASession: TuiSession; ABridge: IRuntimePort;
+constructor TuiAppLoop.CreateWithPorts(ASession: TuiSession;
+  ARun: IRunPort; ASnap: ISnapshotPort; AFold: IFoldPort;
+  AWork: IWorkspacePort; ATreeFold: ITreeFoldPort;
   const ATheme: TTuiTheme);
 begin
   inherited Create;
   FSession := ASession;
-  FBridge := ABridge;
+  FRun := ARun;
+  FSnap := ASnap;
+  FFoldPort := AFold;
+  FWork := AWork;
+  FTreeFold := ATreeFold;
+  FTheme := ATheme;
+  FCache := TLoopRenderCache.Create;
+  FLinks := TLoopLinkOverlay.Create;
+  FFold := TLoopFoldSync.Create;
+  FPump := TLoopStatePump.Create;
+  FStartupMs := 0;
+  FStartupKeyDone := False;
+end;
+
+constructor TuiAppLoop.Create(ASession: TuiSession; ABridge: IRuntimePort;
+  const ATheme: TTuiTheme);
+var
+  LRun: IRunPort;
+  LSnap: ISnapshotPort;
+  LFold: IFoldPort;
+  LWork: IWorkspacePort;
+  LTree: ITreeFoldPort;
+begin
+  inherited Create;
+  { 兼容构造一次 QI 拆 narrow（QueryInterface；任一缺席即 nil
+    fail-closed；nil 桥全 nil）。 }
+  if ABridge <> nil then
+  begin
+    if ABridge.QueryInterface(IRunPort, LRun) <> 0 then
+      LRun := nil;
+    if ABridge.QueryInterface(ISnapshotPort, LSnap) <> 0 then
+      LSnap := nil;
+    if ABridge.QueryInterface(IFoldPort, LFold) <> 0 then
+      LFold := nil;
+    if ABridge.QueryInterface(IWorkspacePort, LWork) <> 0 then
+      LWork := nil;
+    if ABridge.QueryInterface(ITreeFoldPort, LTree) <> 0 then
+      LTree := nil;
+  end;
+  FSession := ASession;
+  FRun := LRun;
+  FSnap := LSnap;
+  FFoldPort := LFold;
+  FWork := LWork;
+  FTreeFold := LTree;
   FTheme := ATheme;
   FCache := TLoopRenderCache.Create;
   FLinks := TLoopLinkOverlay.Create;
@@ -204,6 +264,7 @@ end;
 procedure TuiAppLoop.OnInit;
 var
   Snap: TSessionSnapshot;
+  LHome, LRoot: string;
 begin
   inherited OnInit;
   { t13d 动画节拍：core AnimTickInterval 默认 33ms（≈30fps），与本仓动画
@@ -214,20 +275,30 @@ begin
   { U3 启动窗锚点：首帧前记 ElapsedMs，evPaste 噪声剥离以此算窗。 }
   FStartupMs := ElapsedMs;
   FStartupKeyDone := False;
-  if (FBridge <> nil) and FBridge.PollSnapshot(Snap) then
+  if (FSnap <> nil) and FSnap.PollSnapshot(Snap) then
   begin
     FSession.SetSnapshot(Snap);
-    FFold.Restore(FSession, FBridge as IFoldPort,
-      FBridge.SessionHome, FBridge.SessionRoot, Snap);
+    if FWork <> nil then
+    begin
+      LHome := FWork.SessionHome;
+      LRoot := FWork.SessionRoot;
+    end
+    else
+    begin
+      LHome := '';
+      LRoot := '';
+    end;
+    FFold.Restore(FSession, FFoldPort, LHome, LRoot, Snap);
   end;
-  if FBridge <> nil then
+  if FWork <> nil then
   begin
-    FSession.SetSessionHome(FBridge.SessionHome);
-    FSession.SetWorkRoot(FBridge.SessionRoot);
+    FSession.SetSessionHome(FWork.SessionHome);
+    FSession.SetWorkRoot(FWork.SessionRoot);
     { S45b 左栏折叠态：工作区桶、跨会话恒定 → 首帧前注一次。换绑与
       turn 收尾的 RefreshSessionTree 不重复注入，否则会把用户刚折的行
       冲回展开态。 }
-    FSession.RestoreTreeFold((FBridge as ITreeFoldPort).TakeTreeFoldKeys);
+    if FTreeFold <> nil then
+      FSession.RestoreTreeFold(FTreeFold.TakeTreeFoldKeys);
     { SESSION-TREE 左树：首帧前注入只读 meta 镜像（否则首帧左栏空白，
       直到 /resume 或换绑才出内容）。只读面同 picker（§3）。 }
     RefreshSessionTree;
@@ -270,9 +341,9 @@ begin
     FHasResizePending := False;
     FSession.SetImageProtocol(Terminal.ImageProtocol);
     FSession.Render(Frame.Buffer);
-    if FBridge <> nil then
+    if FWork <> nil then
       FLinks.Scan(FSession, Frame.Buffer, FTheme,
-        FBridge.SessionRoot, FBridge.SessionHome)
+        FWork.SessionRoot, FWork.SessionHome)
     else
       FLinks.Scan(FSession, Frame.Buffer, FTheme, '', '');
   end
@@ -284,44 +355,59 @@ end;
 
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
 begin
+  { G12：全窄口 nil 即整效果无操作（兼容旧 `FBridge=nil` 早退语义）；
+    部分窄口缺席只禁对应分支，其余照走（fail-closed 逐分支）。 }
   Result := False;
-  if FBridge = nil then
+  if (FRun = nil) and (FSnap = nil) and (FFoldPort = nil) and
+     (FWork = nil) and (FTreeFold = nil) then
     Exit;
   case E.Kind of
-    efRunRequest: FBridge.RunRequest(E.Payload);
-    efCancelRun: FBridge.CancelRun;
+    efRunRequest: if FRun <> nil then FRun.RunRequest(E.Payload) else Exit;
+    efCancelRun: if FRun <> nil then FRun.CancelRun else Exit;
     efResumeSession:
       begin
-        FBridge.ResumeSession(E.Payload);
+        if FRun = nil then Exit;
+        FRun.ResumeSession(E.Payload);
         PullSwitchSnapshot;
       end;
     efNewSession:
       begin
-        FBridge.NewSession;
+        if FRun = nil then Exit;
+        FRun.NewSession;
         PullSwitchSnapshot;
       end;
-    efContinueRun: FBridge.ContinueRun;
+    efContinueRun: if FRun <> nil then FRun.ContinueRun else Exit;
     efListSessions:
       begin
         RefreshSessionLists;
       end;
-    efNeedDirList: FSession.SetCompletionDirs(E.Payload,
-      FBridge.ListDir(E.Payload));
-    efOptimizePrompt: FBridge.OptimizePrompt(E.Payload);
+    efNeedDirList:
+      begin
+        if FWork = nil then Exit;
+        FSession.SetCompletionDirs(E.Payload, FWork.ListDir(E.Payload));
+      end;
+    efOptimizePrompt:
+      if FRun <> nil then FRun.OptimizePrompt(E.Payload) else Exit;
     efMermaidSetting: FSession.ApplyRenderMermaid(E.Payload);
     efStatusNote: FSession.SetCopyHint(E.Payload);
     { S45b：折叠是用户动作，事件驱动落盘（每次切换一次写；tick 泵零开销） }
-    efTreeFoldSave: (FBridge as ITreeFoldPort).SaveTreeFoldJson(E.Payload);
+    efTreeFoldSave:
+      if FTreeFold <> nil then FTreeFold.SaveTreeFoldJson(E.Payload) else Exit;
     efReviewOpen: FSession.OpenReviewDiff;
     { t13o：reducer 清不到 core 的 IInputEditor（编辑器在 session 侧），
       真清由这里落地。 }
     efComposerClear: FSession.ClearComposer;
-    efAnswerConfirm: FBridge.AnswerConfirm(E.Payload = 'approve',
-      code888.tui.session.state.SessionConfirmFeedbackOf(E.Payload));
+    efAnswerConfirm:
+      if FSnap <> nil then
+        FSnap.AnswerConfirm(E.Payload = 'approve',
+          code888.tui.session.state.SessionConfirmFeedbackOf(E.Payload))
+      else
+        Exit;
     efQuit:
       begin
-        FFold.Sync(FSession, FBridge as IFoldPort);
-        FBridge.Quit;
+        if FRun = nil then Exit;
+        FFold.Sync(FSession, FFoldPort);
+        FRun.Quit;
         Quit;
       end;
     else Exit;
@@ -331,17 +417,22 @@ end;
 
 procedure TuiAppLoop.PullSwitchSnapshot;
 var
-  LSnapPort: ISnapshotPort;
-  LWork: IWorkspacePort;
-  LFoldPort: IFoldPort;
+  LHome, LRoot: string;
 begin
-  if FBridge = nil then
+  if FSnap = nil then
     Exit;
-  LSnapPort := FBridge as ISnapshotPort;
-  LWork := FBridge as IWorkspacePort;
-  LFoldPort := FBridge as IFoldPort;
-  FPump.PumpSnapshot(FSession, LSnapPort, LWork, ElapsedMs / 1000.0,
-    FFold, LFoldPort, FBridge.SessionHome, FBridge.SessionRoot);
+  if FWork <> nil then
+  begin
+    LHome := FWork.SessionHome;
+    LRoot := FWork.SessionRoot;
+  end
+  else
+  begin
+    LHome := '';
+    LRoot := '';
+  end;
+  FPump.PumpSnapshot(FSession, FSnap, FWork, ElapsedMs / 1000.0,
+    FFold, FFoldPort, LHome, LRoot);
   { 换绑后当前会话 Id 变了（SetSnapshot 落账）→ 左树重算 Loaded/未加载。 }
   RefreshSessionTree;
 end;
@@ -350,9 +441,9 @@ procedure TuiAppLoop.RefreshSessionLists;
 var
   LMetas: TSessionMetaArray;
 begin
-  if (FBridge = nil) or (FSession = nil) then
+  if (FSnap = nil) or (FSession = nil) then
     Exit;
-  LMetas := FBridge.ListRecent;
+  LMetas := FSnap.ListRecent;
   FSession.SetRecentPicker(LMetas);
   FSession.SetCompletionSessions(LMetas);
   FSession.SetTreeSessions(LMetas);
@@ -360,9 +451,9 @@ end;
 
 procedure TuiAppLoop.RefreshSessionTree;
 begin
-  if (FBridge = nil) or (FSession = nil) then
+  if (FSnap = nil) or (FSession = nil) then
     Exit;
-  FSession.SetTreeSessions(FBridge.ListRecent);
+  FSession.SetTreeSessions(FSnap.ListRecent);
 end;
 
 procedure TuiAppLoop.HandleEvent(const Ev: TEvent);
@@ -484,9 +575,6 @@ end;
 
 procedure TuiAppLoop.OnTick;
 var
-  LSnapPort: ISnapshotPort;
-  LWork: IWorkspacePort;
-  LFoldPort: IFoldPort;
   LHome, LRoot: string;
   LNow: Double;
   LNeed: Boolean;
@@ -495,36 +583,30 @@ begin
   inherited OnTick;
   if FSession = nil then
   begin
-    if (FBridge <> nil) and FBridge.QuitRequested then
+    if (FRun <> nil) and FRun.QuitRequested then
       Quit;
     Exit;
   end;
-  if FBridge <> nil then
+  if FWork <> nil then
   begin
-    LSnapPort := FBridge as ISnapshotPort;
-    LWork := FBridge as IWorkspacePort;
-    LFoldPort := FBridge as IFoldPort;
-    LHome := FBridge.SessionHome;
-    LRoot := FBridge.SessionRoot;
+    LHome := FWork.SessionHome;
+    LRoot := FWork.SessionRoot;
   end
   else
   begin
-    LSnapPort := nil;
-    LWork := nil;
-    LFoldPort := nil;
     LHome := '';
     LRoot := '';
   end;
   LNow := ElapsedMs / 1000.0;
-  LNeed := FPump.PumpHead(FSession, LSnapPort, LWork, LNow,
-    FFold, LFoldPort, LHome, LRoot);
+  LNeed := FPump.PumpHead(FSession, FSnap, FWork, LNow,
+    FFold, FFoldPort, LHome, LRoot);
   FCache.CachedSize(LCachedW, LCachedH);
   if (LCachedW > 0) and (LCachedH > 0) then
     FSession.UpdateViewport(LCachedW, LCachedH)
   else
     FSession.UpdateViewport(FSession.State.View.Width,
       FSession.State.View.Height);
-  if FPump.PumpTail(FSession, LSnapPort, LFoldPort, LNow, FFold) then
+  if FPump.PumpTail(FSession, FSnap, FFoldPort, LNow, FFold) then
     LNeed := True;
   { 左树增量面：turn 结束下降沿重读只读 ListRecent（当前会话元数据此刻
     才落盘）→ 当轮即见自己这行；其余节拍零 IO，空闲 CPU 不受影响。 }
@@ -551,7 +633,7 @@ begin
     IdleTickInterval := CODE888_TUI_TICK_IDLE_MS;
   if LNeed then
     FCache.RequestRedraw;
-  if (FBridge <> nil) and FBridge.QuitRequested then
+  if (FRun <> nil) and FRun.QuitRequested then
     Quit;
 end;
 

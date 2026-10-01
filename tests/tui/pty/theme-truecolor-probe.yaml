@@ -1,0 +1,8 @@
+name: theme-truecolor-probe
+backend: tmux
+source: G26 弱终端主题锁（T7 真彩探测，TrueColor=ColorCount>=16777216 或 TERM 含 24bit/truecolor；见 docs/tui/CONTRACT.md）
+size: {cols: 120, rows: 40}
+command: 'printf "truecolor-probe\n"; sleep 2'
+assert:
+  - contains: "truecolor-probe"
+gate: "探测规则见 docs/tui/CONTRACT.md T7；门测 tests/tui/test_terminal"

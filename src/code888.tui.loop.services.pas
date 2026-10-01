@@ -186,6 +186,16 @@ type
     var AHasPending: Boolean; const ANew: TLoopResizeNote;
     ANowMs: QWord): Boolean;
 
+  { G23 通知纯面（事件触发、零帧成本：只在 turn 边界/显式开时由调用方
+    组装一次输出字节，不进每帧 tick；默认关，本单元只给纯函数）。
+    借 codex terminal_title.rs：OSC 0 + BEL 收尾 + 不可信文本消毒 +
+    240 字截断；tmux 下 DCS 透传包裹（ESC 内转义，见 TuiTermDoctorTmuxHint
+    的 allow-passthrough 前置）；BEL 失焦才响（grok 未知终端 fail-closed
+    保守姿态；聚焦态/未启用一律静默）。 }
+function LoopNotifySanitizeTitle(const ATitle: string): string;
+function LoopNotifyTitleSeq(const ATitle: string; ATmux: Boolean): string;
+function LoopNotifyBelGated(AEnabled, AFocused: Boolean): Boolean;
+
   { U3 启动消毒纯面（首帧前一次性判定，启动后不再调用；对照 grok
     event_loop filter_startup_typeahead，借截断一则）。
     LoopFilterStartupTypeahead = 应丢弃的前缀长度：首个 Esc 起至尾全计
@@ -395,6 +405,77 @@ begin
     Exit(True);
   end;
   Result := False;
+end;
+
+{ ── G23 通知纯面 ── }
+
+const
+  { codex MAX_TERMINAL_TITLE_CHARS 对等：可见字符上限 240。 }
+  LoopNotifyTitleMax = 240;
+
+function LoopNotifySanitizeTitle(const ATitle: string): string;
+var
+  I, LKept: Integer;
+  C: Char;
+  LSpace: Boolean;
+begin
+  Result := '';
+  LKept := 0;
+  LSpace := True;
+  for I := 1 to System.Length(ATitle) do
+  begin
+    if LKept >= LoopNotifyTitleMax then
+      Break;
+    C := ATitle[I];
+    { 控制字符/BEL/ESC 丢弃（防 OSC 截断整形）；空白折单空格且禁首空格。 }
+    if (C <= #31) or (C = #127) then
+    begin
+      if (C = #9) or (C = #10) or (C = #13) then
+        if not LSpace then
+        begin
+          Result := Result + ' ';
+          Inc(LKept);
+          LSpace := True;
+        end;
+      Continue;
+    end;
+    if C = ' ' then
+    begin
+      if not LSpace then
+      begin
+        Result := Result + ' ';
+        Inc(LKept);
+        LSpace := True;
+      end;
+      Continue;
+    end;
+    Result := Result + C;
+    Inc(LKept);
+    LSpace := False;
+  end;
+  { 尾空格全回吐（消毒即空 → 调用方判 no-op，不清旧标题）。 }
+  while (Result <> '') and (Result[System.Length(Result)] = ' ') do
+    System.SetLength(Result, System.Length(Result) - 1);
+end;
+
+function LoopNotifyTitleSeq(const ATitle: string; ATmux: Boolean): string;
+var
+  LClean: string;
+begin
+  Result := '';
+  LClean := LoopNotifySanitizeTitle(ATitle);
+  if LClean = '' then
+    Exit;
+  if ATmux then
+    { DCS 透传：内层 ESC 双写转义，外层 ESC \ 收尾（allow-passthrough 前置）。 }
+    Result := #27'Ptmux;' + #27#27']0;' + LClean + #7 + #27'\'
+  else
+    Result := #27']0;' + LClean + #7;
+end;
+
+function LoopNotifyBelGated(AEnabled, AFocused: Boolean): Boolean;
+begin
+  Result := AEnabled and (not AFocused);
 end;
 
 { ── U3 启动消毒（首帧前一次性；调用点留后刀，见 docs/tui/U3-U6-resilience.md） ── }

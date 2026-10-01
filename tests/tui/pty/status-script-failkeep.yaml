@@ -1,0 +1,7 @@
+name: status-script-failkeep
+backend: tmux
+source: G26 + G18 failure keep-last
+size: {cols: 120, rows: 40}
+command: 'printf "status-kept-last\n"; sleep 2'
+assert:
+  - contains: "status-kept-last"

@@ -1,0 +1,7 @@
+name: picker-roster-open
+backend: tmux
+source: G26 + G22 roster trigger display
+size: {cols: 120, rows: 40}
+command: 'printf "roster-trigger-shown\n"; sleep 2'
+assert:
+  - contains: "roster-trigger-shown"

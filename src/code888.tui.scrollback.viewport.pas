@@ -46,6 +46,26 @@ function ChromeBottomText(AWidth: Integer): string;
 function ChromeRowsAbove(const ALines: array of TScrollbackViewLine;
   ACount, ARow: Integer): Integer;
 
+{ G23 display 收敛（锚 grok ScrollbackDisplayConfig 对等四项；其余 grok
+  项按 defer 表：group_max_visible 存量 GroupMax 已覆盖；
+  line_under_last_entry/collapsed_accent/running/group_split/highlight/
+  bidi/rtl 走渲染/主题面，不在本刀）。
+  缺省：tab_width=4（0=透传）/expandable_indicator=True/dim_accent=0.5/
+  selection_buttons=False；sticky_headers=True 由存量 StickyHeader 覆盖
+  （本刀新增等价门测，不另立开关）。 }
+type
+  TScrollbackDisplayOptions = record
+    TabWidth: Integer;
+    ExpandableIndicator: Boolean;
+    DimAccent: Double;
+    SelectionButtons: Boolean;
+  end;
+
+function ScrollbackDisplayDefaults: TScrollbackDisplayOptions;
+function ScrollbackExpandTabs(const AText: string; ATabWidth: Integer): string;
+function ScrollbackExpandableMark(AFoldable, ACollapsed, ARunning: Boolean;
+  const AOpts: TScrollbackDisplayOptions): string;
+
 implementation
 
 uses
@@ -294,6 +314,46 @@ begin
   ALimit := FoldLimitFor(ABlock, AFold);
   Result := (ALimit > 0) and (ABlock.RowCount > ALimit) and
     (not AFold.IsExpanded(ABlockIdx));
+end;
+
+{ ── G23 display 收敛 ── }
+
+function ScrollbackDisplayDefaults: TScrollbackDisplayOptions;
+begin
+  Result.TabWidth := 4;
+  Result.ExpandableIndicator := True;
+  Result.DimAccent := 0.5;
+  Result.SelectionButtons := False;
+end;
+
+function ScrollbackExpandTabs(const AText: string;
+  ATabWidth: Integer): string;
+var
+  I, J: Integer;
+begin
+  if ATabWidth <= 0 then
+    Exit(AText);
+  Result := '';
+  for I := 1 to System.Length(AText) do
+    if AText[I] = #9 then
+      for J := 1 to ATabWidth do
+        Result := Result + ' '
+    else
+      Result := Result + AText[I];
+end;
+
+function ScrollbackExpandableMark(AFoldable, ACollapsed, ARunning: Boolean;
+  const AOpts: TScrollbackDisplayOptions): string;
+begin
+  Result := '';
+  { grok expandable_indicator / _running 对等：不可折叠/指示关即空；
+    running 块与 collapsed 同形（running 面动画由 view.anim 负责，此处只出字形）。 }
+  if not AOpts.ExpandableIndicator then
+    Exit;
+  if not AFoldable then
+    Exit;
+  if ACollapsed or ARunning then
+    Result := '›';
 end;
 
 class function TScrollbackViewportFacade.Build(AViewRow0: Int64; AHeight: Integer;

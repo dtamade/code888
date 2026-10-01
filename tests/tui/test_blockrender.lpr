@@ -107,11 +107,11 @@ begin
     CheckEqual(Int64(0), Int64(R.Count), 'clear empties');
     D := R.Dispatch(MakeBlock(sbAgent, '', ['hi']));
     CheckEqual('hi', D.Renderer(MakeBlock(sbAgent, '', ['hi']))[0].Text, 'clear restores builtin');
-    { 显式注入与默认单例隔离：显式注册不污染全局 }
+    { 显式注入与内置默认隔离：显式注册不污染内置（nil 即内置，不触单例） }
     R.Register(sbUser, bskText, @CustomRender);
-    D := DispatchBlock(MakeBlock(sbUser, '', ['q']));
+    D := DispatchBlockIn(nil, MakeBlock(sbUser, '', ['q']));
     CheckEqual('q', D.Renderer(MakeBlock(sbUser, '', ['q']))[0].Text,
-      'explicit registry isolated from default');
+      'explicit registry isolated from builtin');
   finally
     FreeBlockRegistry(R);
   end;
@@ -120,23 +120,28 @@ end;
 
 procedure TestGlobalRegistry;
 var
+  R: TBlockRegistry;
   D: TBlockDispatch;
 begin
-  { t18a 新窄口：显式 Registry + DispatchBlockIn 单源；全局单例仅存量委托 }
-  RegisterBlockRenderer(sbUser, bskText, @CustomRender);
+  { G12 显式注入迁移：旧全局单例委托已 deprecated（REMOVAL_IN 0.2.0），
+    本测试改走显式 Registry + DispatchBlockIn；旧串 COMPAT 由下测试单锁。 }
+  R := CreateBlockRegistry;
   try
-    D := DispatchBlock(MakeBlock(sbUser, '', ['q']));
-    CheckEqual('custom:', D.Renderer(MakeBlock(sbUser, '', ['q']))[0].Text, 'global exact hit');
+    R.Register(sbUser, bskText, @CustomRender);
+    D := DispatchBlockIn(R, MakeBlock(sbUser, '', ['q']));
+    CheckEqual('custom:', D.Renderer(MakeBlock(sbUser, '', ['q']))[0].Text, 'explicit exact hit');
+    CheckTrue(R.Unregister(sbUser, bskText), 'explicit unregister');
+    D := DispatchBlockIn(R, MakeBlock(sbUser, '', ['q']));
+    CheckEqual('q', D.Renderer(MakeBlock(sbUser, '', ['q']))[0].Text,
+      'explicit fallback after unregister');
+    CheckFalse(R.Unregister(sbUser, bskText), 'explicit unregister miss');
   finally
-    CheckTrue(UnregisterBlockRenderer(sbUser, bskText), 'global unregister');
+    FreeBlockRegistry(R);
   end;
-  D := DispatchBlock(MakeBlock(sbUser, '', ['q']));
-  CheckEqual('q', D.Renderer(MakeBlock(sbUser, '', ['q']))[0].Text,
-    'global fallback after unregister');
-  CheckFalse(UnregisterBlockRenderer(sbUser, bskText), 'global unregister miss');
 end;
 
-{ COMPAT 一版：旧串注册转发（下一 Phase 移除）；新代码用枚举 + 显式 Registry + DispatchBlockIn }
+{ COMPAT 一版：旧串注册转发（下一 Phase 移除）；新代码用枚举 + 显式 Registry + DispatchBlockIn。
+  本测试为旧面唯一锁（全局单例 + 串重载 + 全局分发经此一处覆盖，其余测试已迁显式）。 }
 procedure TestCompatString;
 var
   D: TBlockDispatch;

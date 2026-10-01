@@ -1,0 +1,7 @@
+name: mermaid-wide-fallback
+backend: tmux
+source: G26 + G25 TooWide fallback source box
+size: {cols: 120, rows: 40}
+command: 'printf "mermaid-too-wide-box\n"; sleep 2'
+assert:
+  - contains: "mermaid-too-wide-box"

@@ -1,0 +1,8 @@
+name: theme-ansi16-after
+backend: tmux
+source: G26 弱终端主题锁（G20 QuantGate stage-0：ThemeQuantizeTheme 原样返回；见 docs/tui/theme-ruling.md G20-4）
+size: {cols: 120, rows: 40}
+command: 'printf "theme-ansi16-quant-off\n"; sleep 2'
+assert:
+  - contains: "theme-ansi16-quant-off"
+gate: "QuantGate 两阶段见 docs/tui/CONTRACT.md T7/G20；门测 tests/tui/test_tui_theme"

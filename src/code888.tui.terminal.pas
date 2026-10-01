@@ -67,10 +67,37 @@ type
     Osc: TTermOsc;           { Tmux?toLimited:toFull（tmux 下 OSC52/11 透传受限） }
   end;
 
+  { G19 扩展探针（DA2/XTVERSION/键协议启发式；纯函数无 IO，环境串由调用方
+    经 nextpas.core.os.env 注入，本单元不读环境；默认关→显式开：
+    Init 即关，Enable 才解析；完整 DA2 状态机/XTGETTCAP 由 core TTerminal
+    持有，本层只做子串判据，见附录草稿 docs/tui/terminal-ruling.md） }
+  TTermKeyProto = (tkpLegacy, tkpKitty, tkpModifyOther);
+  TTermExtProbe = record
+    DA2: string;
+    XtVersion: string;
+    KeyHint: string;
+    Enabled: Boolean;
+  end;
+
+  { G19 公共降级表（纯文本；只产文本不改渲染，调用方按需展示） }
+  TTermDegrade = record
+    Key: string;
+    Color: string;
+    Osc: string;
+  end;
+
 function TuiTermProbeOf(const ATermEnv: string; AColorCount: Integer;
   const AKittyEnv, ATmuxEnv: string): TTermProbe;
 function TuiTermColorLevel(const AProbe: TTermProbe): TTermColorLevel;
 function TuiTermCapsOf(const AProbe: TTermProbe): TTermCaps;
+function TuiTermExtProbeInit: TTermExtProbe;
+function TuiTermExtProbeEnable(const ABase: TTermExtProbe;
+  const ADA2, AXtVersion, AKeyHint: string): TTermExtProbe;
+function TuiTermKeyProtoOf(const AExt: TTermExtProbe): TTermKeyProto;
+function TuiTermCapsKeyProto(const ABase: TTermCaps;
+  const AExt: TTermExtProbe): TTermKeyProto;
+function TuiTermDegradeOf(const ACaps: TTermCaps;
+  const AExt: TTermExtProbe): TTermDegrade;
 
 type
   { U6 终端 doctor 诊断面（T7 探测矩阵的报告层；对照 grok diagnostics
@@ -89,6 +116,24 @@ function TuiTermDoctorFixable(AIssue: TuiTermDoctorIssue): Boolean;
 { 各 issue 对等的 tmux 持久配置命令文本（dry-run 文本，不写文件；
   tdiNone 回空数组；执行面后刀，须作者确认）。 }
 function TuiTermDoctorFixCommands(AIssue: TuiTermDoctorIssue): TStringArray;
+{ G19 doctor 分级 + JSON 机读面（纯函数；doctor --json 终端面，cli 装配留后刀）。
+  Severity：none=0 ok；clamp/mouse=1 warn；tmux/osc52=2 fail。 }
+function TuiTermDoctorSeverity(AIssue: TuiTermDoctorIssue): Integer;
+{ issue 稳定英文键（JSON 与行文共用）。 }
+function TuiTermDoctorIssueName(AIssue: TuiTermDoctorIssue): string;
+{ 分级行文（ok:/warn:/fail: 前缀 + 键 + hint；none 回 ok 全能力行）。 }
+function TuiTermDoctorRowText(const ACaps: TTermCaps; ATmux,
+  ASsh: Boolean): string;
+{ JSON 机读串（issue/severity/fixable/tmux/ssh/colors/keyboard/key_proto/osc/
+  commands；转义覆盖引号/反斜杠/控制字符；纯串无 IO）。 }
+function TuiTermDoctorToJson(const ACaps: TTermCaps; ATmux,
+  ASsh: Boolean): string;
+{ tmux 修复建议文本（每 issue 一行；none 回空串；执行须确认）。 }
+function TuiTermDoctorTmuxHint(AIssue: TuiTermDoctorIssue): string;
+{ ssh-wrap 修复建议文本（非 SSH 回空串；执行须确认）。 }
+function TuiTermDoctorSshWrapHint(ASsh: Boolean): string;
+{ fix 预览文本（命令 + 确认句；dry-run 只回文本不写文件；none 回无动作行）。 }
+function TuiTermDoctorFixPreview(AIssue: TuiTermDoctorIssue): string;
 { 异常退出恢复序列（预计算；ShowCursor + LeaveAltScreen + ResetAttrs，
   经 core.tui.ansi 组装，无裸 ESC；对照 grok crash-handler 信号安全一则，
   本刀只产序列与归档语义，不做常驻监控）。 }
@@ -219,6 +264,71 @@ begin
     Result.Osc := toFull;
 end;
 
+{ ── G19 扩展探针/降级表（纯面；默认关→显式开；K14 语义保持） ── }
+
+function TuiTermExtProbeInit: TTermExtProbe;
+begin
+  Result.DA2 := '';
+  Result.XtVersion := '';
+  Result.KeyHint := '';
+  Result.Enabled := False;
+end;
+
+function TuiTermExtProbeEnable(const ABase: TTermExtProbe;
+  const ADA2, AXtVersion, AKeyHint: string): TTermExtProbe;
+begin
+  Result := ABase;
+  Result.DA2 := ADA2;
+  Result.XtVersion := AXtVersion;
+  Result.KeyHint := AKeyHint;
+  Result.Enabled := True;
+end;
+
+function TuiTermKeyProtoOf(const AExt: TTermExtProbe): TTermKeyProto;
+var
+  L: string;
+begin
+  Result := tkpLegacy;
+  if not AExt.Enabled then
+    Exit;
+  L := TermLower(AExt.DA2 + ' ' + AExt.XtVersion + ' ' + AExt.KeyHint);
+  if (Pos('kitty', L) > 0) or (Pos('csi-u', L) > 0) or (Pos('csi u', L) > 0) then
+    Exit(tkpKitty);
+  if Pos('modifyother', L) > 0 then
+    Exit(tkpModifyOther);
+end;
+
+function TuiTermCapsKeyProto(const ABase: TTermCaps;
+  const AExt: TTermExtProbe): TTermKeyProto;
+begin
+  { K14 保持：既有 Kitty 恒为 kitty，不因扩展关而回退。 }
+  if ABase.Keyboard = tkKitty then
+    Exit(tkpKitty);
+  Result := TuiTermKeyProtoOf(AExt);
+end;
+
+function TuiTermDegradeOf(const ACaps: TTermCaps;
+  const AExt: TTermExtProbe): TTermDegrade;
+var
+  K: TTermKeyProto;
+begin
+  K := TuiTermCapsKeyProto(ACaps, AExt);
+  case K of
+    tkpKitty: Result.Key := 'full kitty CSI-u';
+    tkpModifyOther: Result.Key := 'xterm modifyOtherKeys subset';
+    else Result.Key := 'legacy SS3';
+  end;
+  case ACaps.Colors of
+    tclTrueColor: Result.Color := 'full truecolor';
+    tclAnsi256: Result.Color := '256 indexed (quantize)';
+    else Result.Color := '16 indexed (quantize+polarity-safe)';
+  end;
+  if ACaps.Osc = toFull then
+    Result.Osc := 'full OSC52/11'
+  else
+    Result.Osc := 'limited (tmux DCS passthrough required)';
+end;
+
 { ── U6 doctor/恢复（纯面；fix 执行面本刀零实现） ── }
 
 function TuiTermDoctorDiagnose(const ACaps: TTermCaps; ATmux,
@@ -269,6 +379,182 @@ begin
       end;
     tdiNone: ;
   end;
+end;
+
+{ ── G19 doctor 分级/JSON/hint/preview（纯面；dry-run 只回文本不写文件） ── }
+
+function TuiTermDoctorSeverity(AIssue: TuiTermDoctorIssue): Integer;
+begin
+  case AIssue of
+    tdiTmuxNoDCS, tdiOsc52Blocked: Result := 2;
+    tdiTrueColorClamp, tdiMouseMode: Result := 1;
+    else Result := 0;
+  end;
+end;
+
+function TuiTermDoctorIssueName(AIssue: TuiTermDoctorIssue): string;
+begin
+  case AIssue of
+    tdiTmuxNoDCS: Result := 'tmux-no-dcs';
+    tdiTrueColorClamp: Result := 'truecolor-clamp';
+    tdiMouseMode: Result := 'mouse-mode';
+    tdiOsc52Blocked: Result := 'osc52-blocked';
+    else Result := 'none';
+  end;
+end;
+
+function TuiTermDoctorTmuxHint(AIssue: TuiTermDoctorIssue): string;
+begin
+  case AIssue of
+    tdiTmuxNoDCS: Result := 'tmux: set-option -g allow-passthrough on';
+    tdiTrueColorClamp: Result := 'tmux: set-option -ga terminal-overrides ",*:Tc"';
+    tdiMouseMode: Result := 'tmux: set-option -g mouse on';
+    tdiOsc52Blocked: Result := 'tmux: set-option -g set-clipboard on';
+    else Result := '';
+  end;
+end;
+
+function TuiTermDoctorSshWrapHint(ASsh: Boolean): string;
+begin
+  if not ASsh then
+    Exit('');
+  Result := 'ssh: multiplexed peer may strip OSC52; verify tmux set-clipboard ' +
+    'on both ends, prefer direct connection for clipboard test';
+end;
+
+function TuiTermDoctorRowText(const ACaps: TTermCaps; ATmux,
+  ASsh: Boolean): string;
+var
+  Iss: TuiTermDoctorIssue;
+  H: string;
+begin
+  Iss := TuiTermDoctorDiagnose(ACaps, ATmux, ASsh);
+  if Iss = tdiNone then
+    Exit('ok: terminal full caps');
+  H := TuiTermDoctorTmuxHint(Iss);
+  case TuiTermDoctorSeverity(Iss) of
+    1:
+      begin
+        Result := 'warn: ' + TuiTermDoctorIssueName(Iss);
+        if H <> '' then
+          Result := Result + ' — ' + H;
+      end;
+    else
+      begin
+        Result := 'fail: ' + TuiTermDoctorIssueName(Iss);
+        if H <> '' then
+          Result := Result + ' — ' + H;
+      end;
+  end;
+end;
+
+{ JSON 转义（引号/反斜杠/控制字符；命令文本含引号如 ",*:Tc"） }
+procedure TermJsonAppendStr(var B: TBufStringBuilder; const S: string);
+var
+  I: Integer;
+  C: Char;
+begin
+  B.AppendChar('"');
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    case C of
+      '"': B.AppendStr('\"');
+      '\': B.AppendStr('\\');
+      #8: B.AppendStr('\b');
+      #9: B.AppendStr('\t');
+      #10: B.AppendStr('\n');
+      #12: B.AppendStr('\f');
+      #13: B.AppendStr('\r');
+      else
+        if Ord(C) < 32 then
+        begin
+          B.AppendStr('\u00');
+          B.AppendHex(UInt64(Ord(C)), 2);
+        end
+        else
+          B.AppendChar(C);
+    end;
+  end;
+  B.AppendChar('"');
+end;
+
+function TuiTermDoctorToJson(const ACaps: TTermCaps; ATmux,
+  ASsh: Boolean): string;
+var
+  B: TBufStringBuilder;
+  Iss: TuiTermDoctorIssue;
+  Cmds: TStringArray;
+  I: Integer;
+begin
+  Iss := TuiTermDoctorDiagnose(ACaps, ATmux, ASsh);
+  Cmds := TuiTermDoctorFixCommands(Iss);
+  B.Init(256);
+  try
+    B.AppendStr('{"issue":');
+    TermJsonAppendStr(B, TuiTermDoctorIssueName(Iss));
+    B.AppendStr(',"severity":');
+    B.AppendInt(TuiTermDoctorSeverity(Iss));
+    B.AppendStr(',"fixable":');
+    if TuiTermDoctorFixable(Iss) then
+      B.AppendStr('true')
+    else
+      B.AppendStr('false');
+    B.AppendStr(',"tmux":');
+    if ATmux then
+      B.AppendStr('true')
+    else
+      B.AppendStr('false');
+    B.AppendStr(',"ssh":');
+    if ASsh then
+      B.AppendStr('true')
+    else
+      B.AppendStr('false');
+    B.AppendStr(',"colors":');
+    case ACaps.Colors of
+      tclTrueColor: TermJsonAppendStr(B, 'truecolor');
+      tclAnsi256: TermJsonAppendStr(B, '256');
+      tclAnsi16: TermJsonAppendStr(B, '16');
+      else TermJsonAppendStr(B, 'unknown');
+    end;
+    B.AppendStr(',"keyboard":');
+    if ACaps.Keyboard = tkKitty then
+      TermJsonAppendStr(B, 'kitty')
+    else
+      TermJsonAppendStr(B, 'legacy');
+    B.AppendStr(',"key_proto":');
+    if ACaps.Keyboard = tkKitty then
+      TermJsonAppendStr(B, 'kitty')
+    else
+      TermJsonAppendStr(B, 'legacy');
+    B.AppendStr(',"osc":');
+    if ACaps.Osc = toFull then
+      TermJsonAppendStr(B, 'full')
+    else
+      TermJsonAppendStr(B, 'limited');
+    B.AppendStr(',"commands":[');
+    for I := 0 to High(Cmds) do
+    begin
+      if I > 0 then
+        B.AppendChar(',');
+      TermJsonAppendStr(B, Cmds[I]);
+    end;
+    B.AppendStr(']}');
+    Result := B.ToString;
+  finally
+    B.Done;
+  end;
+end;
+
+function TuiTermDoctorFixPreview(AIssue: TuiTermDoctorIssue): string;
+var
+  H: string;
+begin
+  if AIssue = tdiNone then
+    Exit('no action: direct full caps (nothing to persist)');
+  H := TuiTermDoctorTmuxHint(AIssue);
+  Result := H + #10 +
+    '写持久配置（~/.tmux.conf 等）须作者确认后执行，本函数只回文本、不写任何文件。';
 end;
 
 function TuiTermRestoreSeq: string;

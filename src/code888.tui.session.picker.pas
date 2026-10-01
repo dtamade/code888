@@ -153,6 +153,34 @@ function TuiFilePickerGroups(ACount: Integer): TSessionPickerIndexArray;
 { 文件行 meta 纯串（目录前缀；bare 文件名回 ''；core.fs.path FsPathDir
   纯串，'.' 回落 ''）。 }
 function TuiFilePickerMetaText(const APath: string): string;
+{ G21 文件小写列缓存纯构造（与元数组等长；const 零拷贝；调用方整体赋回后调
+  TuiFilePickerFilteredIndices；与 TuiPickerBuildLower 同契约，不复制判据）。 }
+function TuiFilePickerBuildLowerFiles(const AFiles: array of string): TStringArray;
+{ G21 文件预览行数上限纯函数（缺省 6 行对齐 grok MAX_VISIBLE_ROWS；
+  调用方经 core.fs 读入后截断至此数再调 view.picker 既有绘制）。 }
+function TuiFilePickerPreviewCap(ATotal: Integer): Integer;
+{ G22 最小 roster 纯面（复用会话 picker，不复制；数据源走快照口 ListRecent
+  调用方注入，零 I/O；跨会话写不做，提交走 efResumeSession 窄口后刀装配）。 }
+function TuiRosterFilteredIndices(const ALowerIds: array of string;
+  const AFilterLower: string): TSessionPickerIndexArray;
+{ 单组分组序列纯构造（全 0；与 Filtered 等长；经 TuiPickerDisplayModel 复用）。 }
+function TuiRosterGroups(ACount: Integer): TSessionPickerIndexArray;
+{ 名册标题行纯串（固定形 ' roster [N] '，截断留调用方单点）。 }
+function TuiRosterTitle(ACount: Integer): string;
+{ 名册预览行数上限（kFilePickerVisRows 同口径 6，不另起常量）。 }
+function TuiRosterPreviewCap(ATotal: Integer): Integer;
+{ G22 compact/minimal 显示密度（in-place 切换，去边距，语义零变；
+  0 值 wdComfortable 即既有视觉，默认关→显式开；只产数字，不碰渲染面）。 }
+type
+  TWorkbenchDensity = (wdComfortable, wdCompact, wdMinimal);
+{ chrome 高（Comfortable=6 与 kModalChromeH 同值；Compact=4；Minimal=2）。 }
+function WorkbenchDensityChrome(ADensity: TWorkbenchDensity): Integer;
+{ 边距（Comfortable=1；Compact/Minimal=0 去边距）。 }
+function WorkbenchDensityPad(ADensity: TWorkbenchDensity): Integer;
+{ 内容宽（盒宽 − 2×边距；Comfortable 另 −2 边框，NeedScroll 再 −1 还槽位，
+  与 ModalGeom.ContentW 同式；Compact/Minimal 去边框，边距即内容缩进）。 }
+function WorkbenchDensityInnerW(ABoxW: Integer; ADensity: TWorkbenchDensity;
+  ANeedScroll: Boolean = False): Integer;
 
 implementation
 
@@ -587,6 +615,106 @@ begin
   Result := FsPathDir(APath);
   if Result = '.' then
     Result := '';
+end;
+
+function TuiFilePickerBuildLowerFiles(const AFiles: array of string): TStringArray;
+var
+  LI: Integer;
+begin
+  Result := nil;
+  System.SetLength(Result, System.Length(AFiles));
+  for LI := 0 to System.Length(AFiles) - 1 do
+    Result[LI] := LowerCase(AFiles[LI]);
+end;
+
+function TuiFilePickerPreviewCap(ATotal: Integer): Integer;
+begin
+  Result := ATotal;
+  if Result < 0 then
+    Result := 0;
+  if Result > kFilePickerVisRows then
+    Result := kFilePickerVisRows;
+end;
+
+function TuiRosterFilteredIndices(const ALowerIds: array of string;
+  const AFilterLower: string): TSessionPickerIndexArray;
+var
+  LI, LN: Integer;
+begin
+  Result := nil;
+  if AFilterLower = '' then
+  begin
+    System.SetLength(Result, System.Length(ALowerIds));
+    for LI := 0 to System.Length(ALowerIds) - 1 do
+      Result[LI] := LI;
+    Exit;
+  end;
+  LN := 0;
+  for LI := 0 to System.Length(ALowerIds) - 1 do
+    if TuiPickerRowMatches(ALowerIds[LI], '', AFilterLower) then
+      Inc(LN);
+  System.SetLength(Result, LN);
+  LN := 0;
+  for LI := 0 to System.Length(ALowerIds) - 1 do
+    if TuiPickerRowMatches(ALowerIds[LI], '', AFilterLower) then
+    begin
+      Result[LN] := LI;
+      Inc(LN);
+    end;
+end;
+
+function TuiRosterGroups(ACount: Integer): TSessionPickerIndexArray;
+var
+  LI: Integer;
+begin
+  Result := nil;
+  if ACount <= 0 then
+    Exit;
+  System.SetLength(Result, ACount);
+  for LI := 0 to ACount - 1 do
+    Result[LI] := 0;
+end;
+
+function TuiRosterTitle(ACount: Integer): string;
+begin
+  Result := ' roster [' + IntToStr(ACount) + '] ';
+end;
+
+function TuiRosterPreviewCap(ATotal: Integer): Integer;
+begin
+  Result := ATotal;
+  if Result < 0 then
+    Result := 0;
+  if Result > kFilePickerVisRows then
+    Result := kFilePickerVisRows;
+end;
+
+function WorkbenchDensityChrome(ADensity: TWorkbenchDensity): Integer;
+begin
+  case ADensity of
+    wdCompact: Result := 4;
+    wdMinimal: Result := 2;
+  else
+    Result := 6;
+  end;
+end;
+
+function WorkbenchDensityPad(ADensity: TWorkbenchDensity): Integer;
+begin
+  if ADensity = wdComfortable then
+    Result := 1
+  else
+    Result := 0;
+end;
+
+function WorkbenchDensityInnerW(ABoxW: Integer; ADensity: TWorkbenchDensity;
+  ANeedScroll: Boolean): Integer;
+begin
+  Result := ABoxW - 2 * WorkbenchDensityPad(ADensity);
+  if ADensity = wdComfortable then
+    Dec(Result, 2);
+  if ANeedScroll then
+    Dec(Result);
 end;
 
 end.

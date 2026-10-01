@@ -270,6 +270,27 @@ begin
   CheckEqual('leader = ctrl+b', Rows[5], 'leader bound row text');
 end;
 
+{ G22 阻塞卡统一键盘契约（驱动真实函数；先红后绿） }
+procedure TestBlockCardNavPark;
+var
+  Rows: TKeybindHelpRows;
+begin
+  CheckEqual(1, BlockCardRowNext(bcQuestion, 3, 0, 1), 'tab walks row');
+  CheckEqual(0, BlockCardRowNext(bcQuestion, 3, 2, 1), 'tab wraps row');
+  CheckEqual(2, BlockCardRowNext(bcPermission, 3, 0, -1), 'shift+tab walks back');
+  CheckEqual(0, BlockCardRowNext(bcCancel, 0, 0, 1), 'empty fails closed');
+  CheckTrue(BlockCardEscStep(bcQuestion, True, False) = besLeaveText,
+    'text first parks to row');
+  CheckTrue(BlockCardEscStep(bcQuestion, False, True) = besClearSel,
+    'selection second clears');
+  CheckTrue(BlockCardEscStep(bcQuestion, False, False) = besPark,
+    'empty parks to scrollback');
+  CheckTrue(BlockCardEscStep(bcCancel, True, True) = besPark,
+    'cancel keeps running');
+  Rows := KeybindHelpRowsWorkbench(DefaultKeybinds);
+  CheckEqual(9, Length(Rows), 'workbench help 9 rows');
+end;
+
 var Suite: TTestSuite;
 begin
   Suite := TTestSuite.Create('tui-input-fail-closed');
@@ -285,5 +306,6 @@ begin
   Suite.Test('LeaderSequence (T8)', @TestLeaderSequence);
   Suite.Test('RebindRoundtrip (T8)', @TestRebindRoundtrip);
   Suite.Test('HelpView (T8)', @TestHelpView);
+  Suite.Test('BlockCardNavPark (G22)', @TestBlockCardNavPark);
   if not Suite.Run then Halt(1);
 end.

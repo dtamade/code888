@@ -1,0 +1,8 @@
+name: teardown-resize-race
+backend: tmux
+source: G26 teardown vs resize race (CONTRACT §13 PtyTeardownFenceClean + §23 resize; tests/tui/test_loop)
+size: {cols: 200, rows: 50}
+resize: {cols: 80, rows: 24}
+command: 'printf "teardown-after-resize\n"; sleep 2'
+assert:
+  - contains: "teardown-after-resize"

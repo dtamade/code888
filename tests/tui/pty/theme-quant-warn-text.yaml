@@ -1,0 +1,8 @@
+name: theme-quant-warn-text
+backend: tmux
+source: G26 弱终端主题锁（ThemeQuantAlertText 纯文本告警面，真彩回空；见 docs/tui/theme-ruling.md G20-4）
+size: {cols: 120, rows: 40}
+command: 'printf "quant-warn-textual\n"; sleep 2'
+assert:
+  - contains: "quant-warn-textual"
+gate: "告警文本见 code888.tui.theme ThemeQuantAlertText；门测 tests/tui/test_tui_theme"

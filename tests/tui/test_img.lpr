@@ -11,6 +11,9 @@ uses
   nextpas.core.checksum.crc32,
   nextpas.core.checksum.fnv64,
   nextpas.core.image.png,
+  nextpas.core.image.jpeg,
+  nextpas.core.image.gif,
+  code888.version,
   code888.tui.img,
   tuitest.pngheader;
 
@@ -63,13 +66,17 @@ end;
 
 procedure TestDataUriJpegNotDirect;
 var
-  LB: TBytes;
+  LB, LPix: TBytes;
   LMime: string;
   LMeta: TTuiImageMeta;
   LURI: string;
 begin
-  { JPEG：解析成功（元数据可读）但不可 kitty 直传（Valid=False）——降级 }
-  LB := TBytes.Create(Byte($FF), Byte($D8), Byte($FF), Byte($E0));
+  { JPEG：解析成功（元数据可读）但不可 kitty 直传（Valid=False）——降级。
+    G13：4 字节裸魔数探头过不去（broken-image），改经 core 现场编码真 JPEG
+    （禁测试作假，驱动真实 TuiImageFromDataUri）。 }
+  SetLength(LPix, 4);
+  LPix[0] := 255; LPix[1] := 0; LPix[2] := 0; LPix[3] := 255;
+  LB := JpegEncodeRgba(LPix, 1, 1, 75);
   LURI := 'data:image/jpeg;base64,' + Base64Encode(LB);
   CheckTrue(TuiImageFromDataUri(LURI, LMime, LB, LMeta), 'JPEG data URI 应解析成功');
   CheckFalse(LMeta.Valid, 'JPEG 不可直传（降级）');
@@ -516,6 +523,143 @@ begin
   CheckTrue(kTuiImageMaxFileBytes > 0, '上限走 version 单源（>0）');
 end;
 
+{ ─── G13 图像上限统一：上限单源 pin + 文件 fixture 五级门 + data-URI 五级门 ───
+  fixture 落 tests/tui/fixtures/image/（字节同 tests/tools/fixtures/image/
+  既有五文件复用，防跨模块引用故 tui 落一份）：真 PNG/截断/非图/拒格式/大头。
+  门测驱动真实 TuiImageInspect/TuiImageFromDataUri（文件字节经 core fs.ReadFile
+  读入；JPEG/GIF 真字节经 core 现场编码），禁测试作假。 }
+
+const
+  kImgFixtureDir = 'tests/tui/fixtures/image';
+
+{ G13 上限三键单源门测：图片字节上限走 version 单源 50MB（文本 64KB/OSC52
+  100KB 两键各自单源已立，见 paste.pas/clipboard.pas，本刀只钉图片键 + pin 值；
+  over-cap 全量分支（50MB+1 实数组）沿既有用例手动验证，不在 CI 分配内存）。 }
+procedure TestImageCapSingleSource;
+begin
+  CheckTrue(kTuiImageMaxFileBytes = CODE888_TUI_IMAGE_MAX_FILE_BYTES,
+    '别名单源：kTuiImageMaxFileBytes = version 键');
+  CheckTrue(CODE888_TUI_IMAGE_MAX_FILE_BYTES = Int64(50) * 1024 * 1024,
+    '图片上限 pin 50MB（锚 grok 50-MB cap）');
+  CheckTrue(CODE888_TUI_IMAGE_MAX_BYTES = 64 * 1024 * 1024,
+    '64MB 键书面保留值 pin（零消费，删键走删版号，见附录草稿 G13-1）');
+  CheckFalse(TuiImageOverCap(0), 'zero never over cap');
+  CheckFalse(TuiImageOverCap(CODE888_TUI_IMAGE_MAX_FILE_BYTES),
+    'cap boundary not over');
+  CheckTrue(TuiImageOverCap(CODE888_TUI_IMAGE_MAX_FILE_BYTES + 1),
+    'cap+1 over');
+  CheckTrue(TuiImageOverCap(CODE888_TUI_IMAGE_MAX_FILE_BYTES + 1, 10),
+    'small cap trips early (injectable, no 50MB alloc)');
+end;
+
+{ G13 文件 fixture 五级门：驱动真实 TuiImageInspect，verdict 全覆盖。 }
+procedure TestInspectFileFixtures;
+var
+  LB: TBytes;
+  LMime, LReject: string;
+  LW, LH: Integer;
+begin
+  { 真 PNG（1×1 真 IDAT）：五门全过，头探给实维度 }
+  LB := ReadFile(kImgFixtureDir + '/valid.png');
+  CheckTrue(TuiImageInspect(LB, 'valid.png', LMime, LW, LH, LReject),
+    '真 PNG 文件应通过五级门');
+  CheckEqual('image/png', LMime, 'fixture mime = image/png');
+  CheckEqual(1, LW, 'fixture 宽 1');
+  CheckEqual(1, LH, 'fixture 高 1');
+  CheckEqual('', LReject, '成功时 reject 为空');
+  { 截断（20B：魔数过，头探维度不过）→ broken-image }
+  LB := ReadFile(kImgFixtureDir + '/truncated.png');
+  CheckFalse(TuiImageInspect(LB, 'shot.png', LMime, LW, LH, LReject),
+    '截断 fixture 应拒收');
+  CheckEqual('broken-image', LReject, '截断 → broken-image');
+  { 非图 → bad-magic }
+  LB := ReadFile(kImgFixtureDir + '/notimage.bin');
+  CheckFalse(TuiImageInspect(LB, 'shot.png', LMime, LW, LH, LReject),
+    '非图 fixture 应拒收');
+  CheckEqual('bad-magic', LReject, '非图 → bad-magic');
+  { 拒格式（QOI 魔数真但白名单外）→ deny-ext }
+  LB := ReadFile(kImgFixtureDir + '/denied.qoi');
+  CheckFalse(TuiImageInspect(LB, 'shot.qoi', LMime, LW, LH, LReject),
+    '拒格式 fixture 应拒收');
+  CheckEqual('deny-ext', LReject, 'qoi → deny-ext');
+  { 大头（58B 自称 5000×5000 BMP，白名单外）→ deny-ext }
+  LB := ReadFile(kImgFixtureDir + '/large.bmp');
+  CheckFalse(TuiImageInspect(LB, 'shot.bmp', LMime, LW, LH, LReject),
+    '大头 fixture 应拒收');
+  CheckEqual('deny-ext', LReject, 'bmp → deny-ext');
+  { 文件字节配错后缀 → mime-mismatch（无新 fixture，复用真 PNG 字节） }
+  LB := ReadFile(kImgFixtureDir + '/valid.png');
+  CheckFalse(TuiImageInspect(LB, 'shot.jpg', LMime, LW, LH, LReject),
+    'PNG 字节配 jpg 后缀应拒收');
+  CheckEqual('mime-mismatch', LReject, 'png 字节 + jpg 后缀 → mime-mismatch');
+end;
+
+{ 文件字节裹 data URI（同字节双门对齐的证据面）。 }
+function FileDataUri(const ADir, AFile, AMime: string): string;
+begin
+  Result := 'data:' + AMime + ';base64,' +
+    Base64Encode(ReadFile(ADir + '/' + AFile));
+end;
+
+{ G13 data-URI 门与 inspect 五级门对齐：只增校验，网关 signature 不变；
+  旧 True（+Valid=False）现 False 的三处即收紧点；真图锁零变。 }
+procedure TestDataUriFiveGates;
+var
+  LPix, LBytes: TBytes;
+  LMime: string;
+  LMeta: TTuiImageMeta;
+  LURI: string;
+begin
+  { 真 PNG 文件字节 → True（零变锁定） }
+  LURI := FileDataUri(kImgFixtureDir, 'valid.png', 'image/png');
+  CheckTrue(TuiImageFromDataUri(LURI, LMime, LBytes, LMeta),
+    '真 PNG data URI 应解析成功');
+  CheckTrue(LMeta.Valid, '真 PNG 可直传');
+  CheckEqual(1, LMeta.Width, '真 PNG 宽 1');
+  { deny-ext：白名单外头 mime（svg/bmp）→ False（旧 True+Valid=False） }
+  LURI := FileDataUri(kImgFixtureDir, 'valid.png', 'image/svg+xml');
+  CheckFalse(TuiImageFromDataUri(LURI, LMime, LBytes, LMeta),
+    'svg 头 mime 应拒收（deny-ext）');
+  LURI := FileDataUri(kImgFixtureDir, 'valid.png', 'image/bmp');
+  CheckFalse(TuiImageFromDataUri(LURI, LMime, LBytes, LMeta),
+    'bmp 头 mime 应拒收（deny-ext）');
+  { bad-magic：非图字节配 png 头 → False（旧 True+Valid=False） }
+  LURI := FileDataUri(kImgFixtureDir, 'notimage.bin', 'image/png');
+  CheckFalse(TuiImageFromDataUri(LURI, LMime, LBytes, LMeta),
+    '非图字节应拒收（bad-magic）');
+  { mime-mismatch：真 PNG 字节配 jpeg 头 → False（旧 True+Valid=False） }
+  LURI := FileDataUri(kImgFixtureDir, 'valid.png', 'image/jpeg');
+  CheckFalse(TuiImageFromDataUri(LURI, LMime, LBytes, LMeta),
+    'PNG 字节配 jpeg 头应拒收（mime-mismatch）');
+  { broken-image：截断字节配 png 头（魔数过探头过不去）→ False
+   （旧 True+Valid=False） }
+  LURI := FileDataUri(kImgFixtureDir, 'truncated.png', 'image/png');
+  CheckFalse(TuiImageFromDataUri(LURI, LMime, LBytes, LMeta),
+    '截断字节应拒收（broken-image）');
+  { empty：空载荷 → False（既有行为保持） }
+  CheckFalse(TuiImageFromDataUri('data:image/png;base64,', LMime,
+    LBytes, LMeta), '空载荷应拒收（empty）');
+  { 真 JPEG（core 现场编码）：解析成功但不可直传（Valid=False，零变锁定） }
+  SetLength(LPix, 4);
+  LPix[0] := 255; LPix[1] := 0; LPix[2] := 0; LPix[3] := 255;
+  LBytes := JpegEncodeRgba(LPix, 1, 1, 75);
+  LURI := 'data:image/jpeg;base64,' + Base64Encode(LBytes);
+  CheckTrue(TuiImageFromDataUri(LURI, LMime, LBytes, LMeta),
+    '真 JPEG data URI 应解析成功');
+  CheckFalse(LMeta.Valid, 'JPEG 不可直传（降级保持）');
+  { 真 GIF（core 现场编码）：同上 }
+  LBytes := GifEncodeRgba(LPix, 1, 1);
+  LURI := 'data:image/gif;base64,' + Base64Encode(LBytes);
+  CheckTrue(TuiImageFromDataUri(LURI, LMime, LBytes, LMeta),
+    '真 GIF data URI 应解析成功');
+  CheckFalse(LMeta.Valid, 'GIF 不可直传（降级保持）');
+  { 真 JPEG 字节配 png 头 → False（mime-mismatch 实码流版） }
+  LBytes := JpegEncodeRgba(LPix, 1, 1, 75);
+  LURI := 'data:image/png;base64,' + Base64Encode(LBytes);
+  CheckFalse(TuiImageFromDataUri(LURI, LMime, LBytes, LMeta),
+    'JPEG 字节配 png 头应拒收（mime-mismatch）');
+end;
+
 begin
   T := TTestSuite.Create('tui_img');
   T.Test('data URI PNG 解析', @TestDataUriPng);
@@ -536,5 +680,8 @@ begin
   T.Test('限参伪造块长直拒', @TestLimitedForgedChunkLen);
   T.Test('限参维数双帽', @TestLimitedInsaneDims);
   T.Test('inspect-allow-gates', @TestInspectAllowGates);
+  T.Test('image-cap-single-source (G13)', @TestImageCapSingleSource);
+  T.Test('inspect-file-fixtures (G13)', @TestInspectFileFixtures);
+  T.Test('datauri-five-gates (G13)', @TestDataUriFiveGates);
   if not T.Run then Halt(1);
 end.

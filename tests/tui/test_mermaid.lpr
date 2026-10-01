@@ -10,6 +10,9 @@ uses
   nextpas.core.base,
   nextpas.core.text.conv,
   nextpas.core.text.width,
+  nextpas.core.process,
+  nextpas.core.process.base,
+  nextpas.core.time.base,
   code888.tui.mermaid;
 
 var
@@ -1691,6 +1694,57 @@ begin
   CheckTrue(System.Length(A.Rows) > 0, 'facade offload rows non-empty');
 end;
 
+{ G25 执行协议冻结：组回收恒开 + 输出上限复用 64KiB 单源 +
+  in-budget 产物上界 60 行×(200 列×4B+1) ≤ 上限（推导式，非同义反复）。 }
+procedure TestMermaidWorkerExecSpec;
+begin
+  CheckTrue(MermaidWorkerExecNewProcessGroup, 'exec freezes new-process-group');
+  CheckTrue(MermaidWorkerExecMaxOutputBytes = Int64(64 * 1024),
+    'exec output cap 64KiB single-source');
+  CheckTrue(Int64(60 * (200 * 4 + 1)) <= MermaidWorkerExecMaxOutputBytes,
+    'in-budget product fits cap (derivation)');
+end;
+
+{ G25 超限回退端到端：维度预算内（50 行×封顶列）但源码超 64KiB →
+  字节路径 offload，直回 TooWide 落源（与三重封顶语义一致）。 }
+procedure TestMermaidSrcBytesFallback;
+var
+  A: TMermaidArt;
+  LSrc: string;
+  I: Integer;
+begin
+  LSrc := 'graph TD';
+  for I := 1 to 50 do
+    LSrc := LSrc + #10 + '  N' + IntToStr(I) + '["' + Dupe('x', 1400) + '"]';
+  CheckTrue(System.Length(LSrc) > 65536, 'source exceeds 64KiB');
+  CheckTrue(MermaidWorkerShouldOffload(100, 50, Int64(System.Length(LSrc))),
+    'bytes path offloads with in-budget dims');
+  A := TuiMermaidRender(LSrc);
+  CheckTrue(not A.OK, 'src-bytes fallback not ok');
+  CheckTrue(A.TooWide, 'src-bytes fallback too-wide source box');
+  CheckTrue(System.Length(A.Rows) > 0, 'src-bytes fallback rows non-empty');
+end;
+
+{ G25 超时 kill 真进程：sleep 5 经 Timeout(300ms)+组回收链等待 →
+  TimedOut 且有界返回（宽松 4s 界，主循环永不 block 的执行侧证据）；
+  超时一律映射回退（fail-closed，见回退门测）。 }
+procedure TestMermaidWorkerTimeoutKill;
+var
+  LOut: TProcessOutput;
+  LStart, LDone: TInstant;
+  LMs: Int64;
+begin
+  LStart := TInstant.Now;
+  LOut := Command('/bin/sleep').Args(['5'])
+    .NewProcessGroup(MermaidWorkerExecNewProcessGroup)
+    .Timeout(TDuration.FromMilliseconds(300))
+    .Output;
+  LDone := TInstant.Now;
+  LMs := LDone.DurationSince(LStart).AsMilliseconds;
+  CheckTrue(LOut.TimedOut, 'sleep killed on timeout');
+  CheckTrue((LMs >= 0) and (LMs < 4000), 'bounded wait never blocks loop');
+end;
+
 begin
   T := TTestSuite.Create('tui mermaid (k29)');
   T.Test('kind of', @TestKindOf);
@@ -1729,6 +1783,9 @@ begin
   T.Test('worker offload/refuse (U2)', @TestMermaidWorkerOffload);
   T.Test('worker timeout tiers (U2)', @TestMermaidWorkerTimeout);
   T.Test('facade offload fallback (B-wire)', @TestFacadeOffloadFallback);
+  T.Test('worker exec spec (G25)', @TestMermaidWorkerExecSpec);
+  T.Test('src-bytes fallback (G25)', @TestMermaidSrcBytesFallback);
+  T.Test('timeout kill (G25)', @TestMermaidWorkerTimeoutKill);
 
   if not T.Run then
     Halt(1);

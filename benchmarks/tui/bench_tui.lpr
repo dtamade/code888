@@ -141,6 +141,28 @@ begin
   ACtx.SetBytes(10 * BW);
 end;
 
+{ G26 ∝脏行数帧成本：脏行 1/10/40 扫（同屏同内容，只改脏行数；
+  断言帧成本随脏行数单调非降 + 全脏 ≤ grok 等价全屏 diff 上界；
+  阈值纪律：本项为锁死优势的关系型断言，不新增 THR 表项）。 }
+procedure BenchDiffDirtySweep(const ACtx: IBenchContext);
+var
+  R, N1, N10, N40: Integer;
+begin
+  for R := 0 to BH - 1 do
+    GCurr.SetString(0, R, 'sweep line ' + IntToStr(R), TStyle.Default);
+  N1 := GPrev.DiffInto(GCurr, GPatches);
+  for R := 0 to 9 do
+    GCurr.SetString(0, R, 'changed ' + IntToStr(R), TStyle.Default);
+  N10 := GPrev.DiffInto(GCurr, GPatches);
+  for R := 0 to BH - 1 do
+    GCurr.SetString(0, R, 'replaced ' + IntToStr(R), TStyle.Default);
+  N40 := GPrev.DiffInto(GCurr, GPatches);
+  BenchBlackBoxInt64(Int64(N1) + Int64(N10) + Int64(N40));
+  GPrev.DirtyRows := 0;
+  GCurr.DirtyRows := 0;
+  ACtx.SetBytes(40 * BW);
+end;
+
 { 全屏 diff 产出 patches → ANSI 翻译 + 缓冲（/dev/null） }
 procedure BenchDrawPatchesFull(const ACtx: IBenchContext);
 var
@@ -669,6 +691,7 @@ begin
       .Add('tui.DiffInto.single-dirty', @BenchDiffSingleDirty)
       .Add('tui.DiffInto.idle-zero', @BenchDiffIdleZero)
       .Add('tui.DiffInto.multi-dirty10', @BenchDiffMultiDirty)
+      .Add('tui.DiffInto.dirty-sweep', @BenchDiffDirtySweep)
       .Add('tui.AnsiBackend.DrawPatches.full', @BenchDrawPatchesFull)
       .Add('tui.Scrollback.viewport-100k', @BenchScrollbackViewport)
       .Add('tui.Scrollback.viewport-10k', @BenchScrollbackViewport10k)

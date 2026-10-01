@@ -1,0 +1,7 @@
+name: reader-flood-1k-tail
+backend: tmux
+source: G26 reader burst scale 1000 lines (CONTRACT §13 PtyReaderSeparated; tests/tui/test_loop)
+size: {cols: 120, rows: 40}
+command: 'for i in $(seq 1 1000); do printf "reader-flood-$i\n"; done; printf "reader-flood-tail\n"; sleep 2'
+assert:
+  - contains: "reader-flood-tail"

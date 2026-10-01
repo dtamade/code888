@@ -319,9 +319,10 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   纯面 `GlobalSearchInit/SetQuery/Done/Fail/SelMove/Visible/PhaseText`
   （S43 子树搜索行为保持；全局搜索只增状态机，不接渲染键路——接入点为
   `GlobalSearchPhaseText/GlobalSearchVisible`，由后续装配，本刀锁定）。
-- **索引只读复用 session.index（真源不动）**：`GlobalSearchFetchIds`
-  经 `SessionIndexList` 取全量 + `FtsShouldUseIndex` 达阈值才调
-  `SessionIndexFind`（hits 为全量表位置整型透传，会话内消息行号由调用方映射）。
+- **索引只读经 session 门面（真源不动，W2 单入口）**：`GlobalSearchFetchIds`
+  经门面 `ListSessions` 取全量 + 门面 `FtsShouldUseIndex` 达阈值才调
+  门面 `TrySessionFindBrief`（hits 为全量表位置整型透传，会话内消息行号由调用方映射；
+  位置有效性由 `GlobalSearchJumpNode` 原值范围复核保证）。
 - **无索引回退全量扫**：阈值未达/查询非法即返回空数组，调用方回退
   `GlobalSearchFallback`（纯函数：大小写折叠子串、逐消息一行一 hit、
   上限 `FtsCapHits`）；空 query → `gsEmpty` 零 hits。
@@ -732,6 +733,396 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   首行比对保留；滞留帧整体即稳定前缀，逐值一致零行为变化。
   生产调用方 `session.view.coord` + `session.pointerctl`×2 不变；
   既有 `TestChromeMapViewRow` 即集成覆盖。
+
+## 31. G11 渲染帧成本收敛（2026-09-30 落地；§30 后追加，只增不改旧节）
+
+> 对照：grok 全 buffer 逐 cell diff 下逐行线性扫 span（借“首命中”语义；
+> 拒每行重扫——本仓每帧建一次视口索引）+ codex stable prefix（借“位置无关内容键”思想；
+> 拒整串比对——本仓 token 缓存以世代/块/行/段/语言/文本为键）+
+> grok `fit_image_to_cells`（借适配口径；拒像素/半块双解码路——本仓单源 LRU）。
+> 本节冻结像素 LRU 复用、span 索引复杂度与帧预算、围栏/tokenize/行比对缓存语义；
+> 行为零变，失败语义保持 fail-closed；门测 `test_render` G11 五项。
+
+- **像素 LRU 复用（Q1）**：像素/半块统一走 `DecodeHalfCached` 同源 LRU
+  （容量走 version 单源 `CODE888_TUI_IMAGE_LRU_CAP=4`，round-robin 逐出，
+  失败亦缓存 fail-closed 不反复试解；`FHalfCache` 在 `Create/ClearCache`
+  按单源容量分配，空槽 `BlockIndex=-1`）；`PlaceImages` 不再逐 place 重解
+  （`TuiImageHalfBlockFromPng` 只在 LRU 未命中时调用；`Half=False` place
+  不应出现，fail-closed 跳过，占位文本保留）；像素/半块同 cells
+  （`FitCols/Rows` 与解码格同源，居中公式同源，逐像素一致）；
+  失败语义：解码失败无 place（像素路空白行 / 半块路元数据行保持既有差，
+  由 `PaintImageRow` 占位分支锁定）；公开签名零变更
+  （`AImagePixels` 等参数保留作兼容，不再分支）。
+  计数探针 `HalfDecodeCount`（只读）：多图同屏连渲两帧解码数 == 图数。
+- **块→span 索引（Q2）**：`DoRender` 每帧建一次 `TViewportSpanIndex`
+  （视口块区间 `[FirstBlock,LastBlock]`，span 区间填充首命中优先，
+  与旧逐行扫逐项一致，门测 `span-index-equiv` 锁定；
+  区间超 `kTuiSpanIndexCap=4096` entries 回落空索引走旧逐行路，语义不变；
+  索引为帧内局部量，随视口重建，无跨帧滞留）。
+  复杂度：建索引 O(S+R)（S=span 数，R=区间长；请求窗典型不交叠）+
+  行查询 O(1)，帧总 O(V+S+R)（V=视口行），原逐行线性扫 O(V·S)。
+  帧预算：`VIEWPORT_200R≤16ms` 硬门（`benchmarks/tui/bench_tui.lpr:82-90`
+  `VIEWPORT_200R_MAX_MS=16`，相对 t00 基线退化≥10% 即 fail）+
+  `make bench-check` 紧门（`tui.Render.viewport-200r` 表值×0.40）双绿；
+  阈值文件（`bench_tui.lpr` 常量 + `scripts/bench-check.sh` THR 表）零改动。
+- **围栏增量（Q3a）**：`SeedFence` 缓存键扩展为五元组
+  （世代 Gen + 视口首行 Row0 + 块首 Block/Row + 配置指纹 WrapWidth；
+  世代已覆模型变更，指纹为双保险）；同块下滚命中 resume（只扫增量行，
+  O(delta)，探针 `FenceResumes`），同键全等复用零重扫（探针
+  `FenceCacheHits`），其余回全扫 O(块)（探针 `FenceFullScans`）；
+  跨块/世代变/换宽/上滚回全扫，与旧全扫逐行一致（t13h 既有测试 +
+  新增 `fence-scroll-resume` 锁定：计数 + 关键字着色双重断言）。
+- **行 tokenize 缓存（Q3b）**：renderer 侧 `kTuiTokenCacheCap=256` 槽
+  round-robin，随行流缓存同生命周期（`ClearCache` 重置；世代键自然失效）；
+  键 = 世代/块/逻辑行/段/语言/文本，空结果亦缓存 fail-closed；
+  `Tokens` 引用复用零拷贝；查找 O(Cap) 整数比较上界（文本只在键全等时比），
+  命中零 `TokenizeLine` 调用；行流行流 `FFlow` 只读快照保持
+  （不碰 `blockrender` 类型面——`TBlockRenderLine` 冻结，缓存为 renderer 侧
+  平行表，见 `render.pas` 实现注）。
+  滚动回看零重复：探针 `TokenizeCalls/Hits`（只读），重叠视口重访零新增
+  （门测 `tokenize-scrollback-no-repeat` 锁定：39/10/0 三帧增量）。
+- **行比对实现优化（Q3c）**：`RowTextEquals` 保持语义（行越界 False、
+  越界 cell（nil）False、多字节 glyph 按字节错位恒 False 等既有保守语义
+  逐分支一致），实现换 `ContentPtr` 行基址直读（`CellAt` 逐字调用消除，
+  越界判据与 `CellAt` 同式）；先 bench 后改：改前基线
+  `viewport-200r 156.40µs/op` + t18b `VIEWPORT_200R 0ms PASS(≤16ms)` /
+  `SELHASH 200/200 PASS(≤1/行)`（200ms 窗，2026-09-30），改后同机复核
+  （见本节“改后复核”行；退化≥10% 即回滚）。
+  改后复核（2026-09-30，同机同窗 `BENCH_MIN_MS=200`）：`viewport-200r 162.79µs/op`
+  （改前 156.40，+4.1% < 10% 相对门）+ t18b `VIEWPORT_200R 0ms PASS(≤16ms)` /
+  `SELHASH 200/200 PASS(≤1/行)` / `DELTA_10K 0ms PASS` / `COMPLETE_2000 0ms PASS`；
+  附带 `viewport-100k 147.70µs/op`（改前 145.47，+1.5%）、
+  `stream-append 1.44ms/op`（改前 1.86，改善）。
+- 门测：`test_render` +5（`pixel-lru-decode-count` / `half-lru-decode-count` /
+  `span-index-equiv` / `tokenize-scrollback-no-repeat` / `fence-scroll-resume`），
+  每条先写红断言验证其能红（像素 0 vs 2 / 半块 40 vs 2 / tokenize 增量 40 vs 10 /
+  fence 全扫 2 vs 1；span 项经变异（`rsDone→rsActive`）验证能红后恢复），再做绿。
+
+## 32. G12 调用点收敛（2026-09-30 落地；§31 后追加，只增不改旧节）
+
+> 对照：grok 全 buffer cell diff 大而全单仓 → 本仓投影/视口/桥三权分立 + 薄转发一版 deprecated（§15）。
+> 本节冻结 loop 窄口持有、block 单源分发、模态零分配、胖桥装配语义与
+> G12 guard 口径；行为零变（fail-closed 逐分支），失败语义保持。
+
+- **loop 窄口持有**（`code888.tui.loop`）：`TuiAppLoop` 持有四窄口 +
+  树折叠窄口（`FRun: IRunPort` / `FSnap: ISnapshotPort` /
+  `FFoldPort: IFoldPort` / `FWork: IWorkspacePort` /
+  `FTreeFold: ITreeFoldPort`），不再持有旧组合别名；方法体内 `as`
+  强转清零（`grep -n " as " src/code888.tui.loop.pas` 零命中为门）。
+  主构造为 `CreateWithPorts`（五窄口显式注入，nil 面 fail-closed）；
+  旧 `Create(ABridge: IRuntimePort)` 仅 COMPAT 一版转发
+  （`deprecated 'use CreateWithPorts … (REMOVAL_IN 0.2.0)'`，构造期
+  `QueryInterface` 一次拆解，无 `as`），供装配点 `launch` 直通。
+  `loop.services` 已窄口，保持不动。`IRuntimePort` 定义只留
+  `port.pas:176-205` deprecated 别名一版；其 grandfathered 用点共三处
+  （`loop` 兼容构造 + 别名实现者 `runtimeport` + 装配持有 `launch`），
+  随别名同版号删除，转 G14。
+  全 nil 即整效果无操作（兼容旧 `FBridge=nil` 早退）；部分缺席只禁
+  对应分支（`AnswerConfirm` 走快照口；`ListRecent` 走快照口；
+  `ListDir/SessionHome/SessionRoot` 走工作区口；树折叠两向走树折叠口）。
+- **block 显式单源**（`code888.tui.blockrender`）：分发单源为
+  `DispatchBlockIn`（显式 `TBlockRegistry`，nil 即内置）；全局单例
+  `GDefault` + 三委托（`Register/Unregister/DispatchBlock` 枚举形）+
+  串重载同版号书面保留，删版号 `REMOVAL_IN 0.2.0`。
+  保留理由：唯一生产调用方 `render.pas:380` 经全局分发直连单例，
+  render 族属 G11/G13 范围本刀禁碰，迁显式注入转 G13/G14；
+  门测已迁显式（旧面仅 `test_blockrender` COMPAT 一锁）。
+- **模态零分配**（`code888.tui.modal`）：`ModalClampOffset` /
+  `ModalThumbStart` / `ModalThumbSize` / `ModalHit` /
+  `ModalRenderTrack` 五处 `Create…Free` 收敛为单元单例复用
+  （控制器无状态，每次全量配参，零语义变更；`ModalListTop` 纯函数
+  贴边语义保持不动）。暖机后重复键路零新增控制器
+  （探针 `TuiScrollCtrlCreationsForTest`，`scroll.pas` 单调计数）。
+- **胖桥装配语义**（`tools.assemble.pas`）：`RegisterFatBridge`
+  `REMOVAL_IN t18b` 本刀不删，转正书面：只允许装配语义（窄槽为主路，
+  胖槽补同语义旧签名供 runtime turn 直达），不扩散；删除转 tools 域
+  另立任务（删号 t18b 未到）。guard K16c 围栏保持
+  （仅 `tools.assemble` 可出现）。
+- **G12 guard 口径**（`scripts/check-modules.sh`）：
+  `G12-IRUNTIME-REF`（`IRuntimePort` 祖父三处外新增即红）+
+  `G12-LOOP-NARROW`（`loop.pas` 旧 `as` 强转复活即红）+
+  `G12-BLOCK-SINGLETON`（`GDefault` 双宿主外新增即红）+
+  `G12-BLOCK-FWD`（全局旧转发单例宿主 + `render.pas` 唯一生产调用外
+  新增即红）；注释行不算调用点；tests 兼容锁不在此列。
+- **REMOVAL_IN 分布表**（本刀实测 101 行；Plan 预期 91，G0 基线 95，
+  本刀 +6 均为新增删版号注记——`blockrender` 三委托 +4、`loop` 兼容构造
+  +2，零旧债新增）：
+  TUI 域 53 行——本刀收敛 4 处（loop 窄口 + block 显式 + 模态单例 +
+  胖桥转正上三条去向），其余保持（`blockrender` 7（含新增删版号）+
+  `view.permission/plan/question` 20 转发 + `scrollback.compat` 6 转发 +
+  `tree` 4 + `port` 2 + `loop` 2（新增兼容构造注记）+ `tree.tokens`
+  删文件注 + `session` t18b 别名（转 G14）+ `scroll/render` 单源注 +
+  10 行 keep 注记无删号）；
+  非 TUI 域 48 行转对应模块另立任务（`tools.pas` 30 + `tools.registry`
+  11 转 tools 域（N2 28 处冻结延续）+ `provider.pas` 4 转 provider 域 +
+  `tools.assemble.pas` 2（上条转正）+ `protocol.pas` 1（`n/a` 无动作））。
+  行数以 `grep -rn REMOVAL_IN src | wc -l` 实测为准。
+- 门测：`test_loop` +1（`narrow ports wiring`：五窄口 QI → 真对象
+  `FireInit + FireTick` 全链路；先编译红（无 `CreateWithPorts`）后绿）+
+  `test_modal` +1（`modal key road zero alloc`：200 轮真函数 + 50 帧真渲染，
+  先红（暖机 14 → 1264）后绿）+ `test_blockrender` 显式迁移
+  （`DispatchBlockIn`，COMPAT 一锁保留）+ guard 探针三红（`G12probe`
+  故意引用 → `G12-IRUNTIME-REF/G12-BLOCK-SINGLETON/G12-BLOCK-FWD`
+  全红，删探针回绿）+ `grep -n " as " src/code888.tui.loop.pas` 零命中 +
+  `make test-tui` 全绿。
+
+## 33. G13 图像上限统一（2026-09-30 落地；§32 后追加，只增不改旧节）
+
+> 来源：`docs/remediation.md` G13（Q6：上限三轨 + 双门不对齐，前置 G11）。
+> 附录草稿 `docs/tui/image-limits-ruling.md` 已合拢，本节为准，草稿只留细节。
+> 本刀只改 `tui.img`（消费侧 `clipimage/render` 零改）；禁碰域
+> `tui.{loop,loop.services,port,modal,blockrender,scroll}` +
+> `scripts/check-modules.sh` 零触碰；`version.pas` 零改。
+
+- **G13-1 上限单键：50MB 单源，64MB 书面保留**——`version.pas:37-38`
+  双键并存中，保留 `CODE888_TUI_IMAGE_MAX_FILE_BYTES=50MB` 为唯一单源；
+  `CODE888_TUI_IMAGE_MAX_BYTES=64MB` 书面保留、零消费（`grep` 仅定义一处；
+  删键走 `deprecated + REMOVAL_IN` 一轮删版号，缺省与 T2/T4 同族 `0.2.0`）。
+  `img.pas` 内本地 `kMaxImageBytes` 删除，改直用 `kTuiImageMaxFileBytes` 别名；
+  `img.pas:33` 别名 / `TuiLoadImageRefUri` FileSize / `TuiImageInspect` Length
+  / `TuiImageFromDataUri:231` 四处全归 50MB。数值锚沿 grok
+  `try_read_image_from_path` 50-MB cap；文本/OSC52 两键各自单源已立不动。
+- **G13-2 `TuiImageFromDataUri` 对齐 inspect 五级门（只增校验）**——signature
+  不变；五门按序（deny-ext/empty/over-cap/bad-magic/mime-mismatch/broken-image，
+  任一拒收即 `False`，失败清零语义保持）：deny-ext 经
+  `TuiImageMimeOfPath('x.'+ext)` 复判（白名单单源仍在该函数；
+  svg/bmp 旧 True+Valid=False，现 False）；empty 解码后 Length=0；
+  over-cap `Length > kTuiImageMaxFileBytes`（唯一数值变化点，
+  50–64MB 窗口旧放行现拒绝）；bad-magic `TuiImageMimeOfBytes=''`；
+  mime-mismatch 魔数≠头（小写比）；broken-image 经 core
+  `image.dispatch.ImageProbeInfo`（WI-11 头快道，只探头不全解码，永不抛）。
+  唯一生产调用方 `scrollback.projection.pas:778` 零改；新拒收全落原 `else`
+  分支（`FitCols=0` 占位文本），与旧 True+Valid=False 同出口，渲染零变。
+  非 PNG 维度保持 0（填实会改元数据行 `?`→`WxH`，属可见变化故不填）；
+  PNG 维度仍经 `TuiPngSize`（IHDR 直读），探头只做门不换源。
+- **G13-3 头探先行**——双门均经 `ImageProbeInfo`（六格式 `*ProbeDims` 单源，
+  零全解码回退）；全解码唯一点仍为 G11 `DecodeHalfCached`（LRU 未命中时，
+  失败亦缓存 fail-closed）；`render.pas` 零改；`img.pas` uses 零新增
+ （`uses` 只走 nextpas.core facade）。
+- **G13-4 kitty f=100 保持占位直到 core P5（书面）**——本单元只产 data URI +
+  半块 cell，传输经 core `TImageManager.Resolve` 上层队列；`PlaceImages` 内
+  `Half=False` 分支保持 fail-closed 跳过。
+- **G13-5 PRIMARY 保持只读 CLIPBOARD（书面，T6 决议保持）**——读链只取
+  CLIPBOARD，不碰 PRIMARY（中键瞬态选择，误读会把框选当图片源）。
+- **G13-6 fail-closed 两阶段**——阶段 1（`0.1.0`，本轮，告警即降级）：
+  新增拒收返 `False`，显示侧元数据行可读告警、粘贴侧剥占位符（纪律允许的
+  唯一行为变化）；阶段 2（`0.2.0`，defer）：是否转硬拒绝、转哪侧由后刀定。
+- **G13-7 后刀候选（本轮不做，记分布表）**——粘贴侧 `TuiLoadImageRefUri`
+  读后加全门；`CODE888_TUI_IMAGE_MAX_BYTES` 删键；解码炸弹双帽
+  （`kTuiPngMaxSide/kTuiPngMaxPixels`）是否进 version 单源。均由主代理排期。
+- **门测与谓词**——fixture（`tests/tui/fixtures/image/`，5 文件复用 tools 侧
+  md5，落 tui 一份防跨模块引用）：`inspect-file-fixtures` + `datauri-five-gates`
+ （deny-ext/mismatch/broken 三红转绿，真 PNG/真 JPEG/真 GIF 保持 True 锁零变；
+  附带修复旧 `TestDataUriJpegNotDirect` 裸魔数假绿，改 core 真 JPEG）；
+  上限单源门测（别名=50MB pin + `test_version` 双值钉 + over-cap 全量分支手动验证，
+  CI 不分配 50MB）；LRU 复用 G11 门测零新增。`test_img` 21/0/0（+3，先红后绿）；
+  `make test-tui` 全绿。
+- **三仓对照**（借鉴/拒绝/理由，实现不 `uses` 三仓）：grok（50MB 锚/五级门/
+  占位符借鉴；拒自写解码，经 core 单源缺面走反哺）；codex（空失败不抛不重试/
+  拒绝不截断借鉴；拒中断键位形状）；opencode（data URI 网关形状借鉴；
+  拒照抄异语言公开 API，signature 不动）。
+
+## 34. G15 薄转发收敛（2026-09-30 落地；§33 后追加，只增不改旧节）
+
+> 来源：`docs/remediation.md` G15（Q8，前置 G0）。
+> 附录草稿 `docs/tui/forwarding-ruling.md` 已合拢，本节为准。
+> shared 代码拆分另立 shared 刀经 bridge 登记，本刀 shared 只回写 registry
+> 二职责文档，`shared.tokens.pas` 零代码改动。
+
+- **G15-1 token 双跳：删中间层，保外层直连**——`tree→tree.tokens→shared`
+  双跳中，删除中间层 `tree.tokens.FormatTokensCompact` 定义（文件留空一轮，
+  保 `ls` 101，`REMOVAL_IN 0.2.0` 删文件）；保留 `tree.FormatTokensCompact`，
+  改直调 `shared.tokens` 单源一行转发 + deprecated（外层调用方
+  `session.export` 零改动，零行为变化）。Guard：规则 3 原样 + 3b（tree 定义
+  须直调 shared、禁中转、禁自算）+ 3c（tree.tokens 复活即红），见
+  `scripts/check-duplication.sh`。门测：`test_superset` tree↔shared 等价
+  （删除前后一致）+ 双跳探针验红。
+- **G15-2 `shared.tokens.RetryWait` 保留书面**——同文件双职责（紧凑串 S42 +
+  取消等待 P0-G3 契约）；`docs/module-registry.md` 回写二职责；拆分另立刀。
+- **G15-3 `TuiUcsToUtf8` 保留书面（core 非等价）**——core
+  `text.utf8.UTF8EncodeToStr` 非法码点返 `''`，本函数（`input.pas:38-56`）
+  返 `'?'` fail-closed（`test_input` 两例钉住），替换即行为变化故不委托；
+  `input.pas` 头注 + 本节；反哺 GQ5 已登记。
+- **G15-4 mermaid relay 保留书面 + 迁移 B1-B4**——`mermaid.pas:180-500` 全为
+  一行 relay，引用约 128（`test_mermaid` relay 约 133 + `test_loop` 约 18；
+  src 消费 2 单元 `scrollback.mermaid/types`）；本刀不动 128 引用；迁移
+  B1 测试按簇迁直引 → B2 src 2 消费迁直引 → B3 门面删 relay 留别名 →
+  B4 删文件同步 allowlist，每批 `make test-tui` 绿 + 双 guard 绿；
+  头注迁移计划。shared 刀待办：`shared.tokens` 头注与 shared CONTRACT 消费方行
+  仍写 `tui.tree.tokens`，随 shared 刀一并更新。
+- **门测**：`test_superset` 4/4（6 向量）、`test_review` 11/11、
+  `test_tree` 28/28、`test_session` 171/171；
+  `check-duplication`/`check-modules` 双绿。
+- **三仓对照**（实现不 `uses` 三仓）：codex（紧凑串 half-up/K/M/B/T 口径、
+  门面 deprecated 一轮节奏借鉴）；opencode（门面保调用面 + B1-B4 分批借鉴，
+  拒一次性全迁）；grok-build（图型范围/fallback 借鉴，拒门面实现同文件）。
+
+## 35. G14 大文件续拆（2026-09-30 落地；Wave 2 写者串行收口，§34 后追加）
+
+> 来源：`docs/remediation.md` G14（Q7，前置 G12；Wave 2 全串行末刀）。
+> 范围只限 tui 2 刀；`session.core/worktree/permission/subagent/turn/
+> provider.http` 六文件本轮不动，去向见下分布表。禁碰
+> `render*.pas/img*/loop*/modal/blockrender/tree*`（G11/G12/G13/G15 范围，
+> 本轮零 hunk）；`uses` 只走 nextpas.core facade；
+> `layer-mapping.md` 本轮无涉层变更故零改（新方法均落既有 session 域 /
+> cells base，层数字不变）。
+
+- **第一刀 `tui.session` 2519→2516（-3，frame/stream/navring 装配边界续拆，
+  只搬家不改签名，消费者零改动）**——5 方法下沉既有子域，无新文件
+  （`ls` 101 保持，内聚优先、避免单方法碎单元）：
+  `navring.TickAt`（`CircleTickAt` 7 行，纯面 `session.state` TickAt，
+  零外部调用，D3 nav 系列覆盖）+ `stream.IsActive`（`StreamTailActive` 5 行，
+  纯面 `session.state`，`loop.services` 两处 + tests 覆盖）+
+  `frame.AnimFrame`（7 行，纯面 `view.anim`，零外部调用）+
+  `frame.SlashOverlay/SlashMenu`（8+9 行，纯面 `view.slash`，
+  `FrameOverlaysCb` 内调 SlashMenu，slash overlay/narrow+short 覆盖）；
+  picker/fold 边界零剩余实体（23 picker + 6 fold 方法此前已全委托
+  `FPickerCtl/FFoldCtl`，本轮核账确认，不造空转）。
+  `uses` 认领：`session` 删 2 行（`view.anim/view.slash`，搬后零命中故摘除；
+  注释内提及为误报，已 `grep -n` 核实）；`frame` 增 2 行
+  （`view.anim/view.slash`，session 域内合法）；其余零动（`coord/fold/frame`
+  仍被 `SetSnapshot/ViewRow0/ApplyMsg/Render` 持有不可删；`tree*/sessiontree*/foldpersist`
+  禁碰域零动；`core.time/cell/modifier/color/borders` 等 7 条死 uses 为 HEAD 既有，
+  非本刀新增，留待 hygiene 刀，本刀新增 0 条）。
+- **第二刀 `runtimeport` 1674→1656（-18，值面续下沉 cells，只搬家不改签名，
+  公有签名零动）**——`cells.CellLastUserText`（`BridgeLastUserText` 21 行原样
+  下沉，纯扫描无锁无 IO，`ContinueRun` 取值单源；内部调用 1 处直改 cells 单源，
+  原函数删行无残留）；`cells` 778→803（+25，3 行超 800，见下保留）。
+  未下沉面书面 defer（理由各一）：错误面（触桥 `FErr*/FErrLog` + 公有类型，
+  移 cells 需搬类型起别名或破签名）/ 并发守卫（触 `FLock+FBusy`，属锁编排非值面）
+  / git 只读（需 core.git + 115 行 `QueryDiff` 将撑爆 cells）/ 迁移 outcome
+  （需 session 域操作 + 异常族）。后刀若拆 cells，方向为
+  `cells.errors/cells.git`（另立计划，非本轮）。
+- **行数与保留（三处书面保留）**——`session` 2516 / `runtimeport` 1656 /
+  `cells` 803，均超 800，保留理由：① public 冻结优先于数字（`session` 181
+  public 转发 + 装配根 `SetSnapshot/Render/Frame*Cb/ApplyMsg` 必须留根，
+  删转发即破冻结；进一步压缩属独立 API 收敛评估，沿 `session-split-plan`
+  §6.2 结论）；② 装配留根（帧装配决策/快照重投影/派发缝留根，段绘制下沉，
+  `FrameOverlaysCb/Render` 留根已有 S45l 实测结论）；③ 值面内聚封顶（cells
+  再增即超更多，错误/锁/git 面移入将破 base 纯度或撑爆 cells，故封顶 803）。
+- **6 文件去向表（本轮不动，跨模块禁入，逐刀唯一）**——`session.core` 2432 →
+  session 域另立刀；`worktree` 2115 → workspace 域另立刀；`permission` 1591 →
+  workspace.permission 域另立刀；`subagent` 1710 → runtime 域另立刀；
+  `turn` 1425 → runtime 域另立刀；`provider.http` 1410 → provider 域另立刀
+  （另立非 TUI 计划或书面 defer 由主代理排期，本节注记即闭环）。
+- **门测与守卫（每刀零修改全绿前置，族内无环才动手，真行为 diff 零）**——
+  基线 `test-tui` 29 套件全绿（`test_session` 171）+ `check-modules` 绿 →
+  第一刀后 29 套件全绿（171）+ `check-modules` 绿 → 第二刀后 29 套件全绿
+  （171）+ `check-modules` 绿；新增门测零新增（边界均有既有门测覆盖：
+  D3 nav / 流式 tick / slash overlay / narrow+short / `ContinueRun` loop 侧 /
+  path parity，无覆盖则补一例—本轮核账全覆盖故零补）；bench 零触热路径，
+  阈值文件零改；`git diff` 本轮 6 文件仅搬家 + 注释（`session` 删 2 uses +
+  5 转发，`frame/navring/stream/cells` 增实现，`runtimeport` 删实现改 1 调用，
+  无语义改，禁碰文件零 hunk）。
+- **合拢**——G13/G15 附录草稿已合拢进 §33/§34（草稿头注改已合拢，文件保留保
+  链接，`docs-check` 绿为准）；本节为 G14 落盘 + Wave 2 写者串行收口
+  （G16→G13/G15→G14）。
+
+## 36. G17 全局搜索闭环（2026-09-30 落地；Wave 3 写者主节，§35 后追加）
+
+> 来源：`docs/remediation.md` G17（Q10，前置 G14/G15；与 G21 并行，不同单元）。
+> 三仓对照冻结表（`docs/reference-codebases.md` §2.4 口径；路径随上游演进，取证 2026-09-30）：
+>
+> | 维度 | codex | opencode | grok-build | code888 选择 |
+> |------|-------|----------|------------|--------------|
+> | 借鉴 | `codex-rs/file-search` nucleo 模糊匹配（`lib.rs:9-15` nucleo 注入 + `Pattern::new(CaseMatching::Ignore, Normalization::Smart)` 大小写折叠；`walker_worker` 后台 walk + `Injector` 投递，UI 线程只收快照） | `packages/opencode/src/tool/grep.ts` 经 `Ripgrep.Service` 的受限 grep（pattern 必填 + 权限 ask + 外部目录 gate + 上限 100 行，`empty→'No files found'` 显式空态） | `xai-grok-pager/src/scrollback/search.rs` 派生缓存 + 后台 `SearchDaemon` + `poll` 取回（`ScrollbackSearchIndex::sync` 按 `content_generation` 增量重建，`Arc<[IndexedEntry]>` 免克隆移交；`update_query` 主线程 O(1) 入队，`poll` 按 `request_generation` 丢弃过期结果；空/坏 regex 同步清零即显式态）+ `xai-grok-session-search/src/{fts,manager,bootstrap,recovery}.rs` 会话级 SQLite FTS5（`fts.rs:555` 标题权重 10/正文 1 的 BM25 + `ORDER BY rank`，`bootstrap` lease 互斥重建，`recovery` 坏库隔离+epoch，索引为可删派生缓存） | 借三则：grok 派生缓存可删（`session.index` index.json + `SessionIndexDrop` 下次读重建）+ 主线程 O(1) 入队语义（Ctrl+G 同步 `Run` 即时取数，零 effect 纯状态）+ 过期丢弃思想（`GlobalSearchRun` 按当前 Query 一次取数，不缓存跨查询结果）；codex 大小写折叠（`Fallback` LowerCase 子串）+ opencode 显式空态（`PhaseText` 空/错/ Done-空三文案 + 本节范围外显式态） |
+> | 拒绝 | nucleo 模糊评分排序（理由：全局搜索是精确召回→树内定位，不是文件 picker 模糊排序；第二套评分器无对应收益） | ripgrep 全文工具面（理由：G17 数据源只走快照口与 `session.index` 只读，不扫目录、不持可写 Session；工具 grep 属 tools 域） | FTS5/SQLite/regex/后台线程模型（理由：Pascal 经 core.thread，忌全量锁 UI；取数面保持同步纯函数；regex 误伤 CJK，仓内禁第二套分词/第二套索引实现） | — |
+> | 旗舰理由 | 会话级 hits→树节点映射纯函数 + 范围外显式无结果态 + 无索引回退全量扫：索引缺席行为保持，命中可定位， miss 可见（非静默 no-op）；全文分词缺面进 core 反哺队列（bridge §6.10 GQ1），不在仓内第二套分词 | — | — | — |
+>
+> 本节冻结映射纯函数与显式态语义；`keyroute` 键路零改（段位/签名不变）。
+
+- **映射纯函数**（`code888.tui.session.nodemodal` 只增）：
+  `GlobalSearchMapToNodes(AHits, ANodeCount)`（保序范围过滤 `[0,ANodeCount)`；
+  nil/空/`ANodeCount<=0` 即空；不扫目录、不碰树/模型，只认计数）。
+- **显式无结果态**（同单元只增）：
+  `GlobalSearchPhaseTextMapped(S, ANodeCount)`（非 gsDone 或 Done-空委托
+  `PhaseText`；Done-非空但映射空即 `'N 个匹配 · 视图外无结果 · 换个关键字'`
+  （含计数，非静默）；映射非空委托计数文案）。
+- **跳转闭环**（`TNodeModalCtl.GlobalSearchJumpToSel` 改内不改签名）：
+  经 `GlobalSearchJumpNode` 取 `Hits[Sel]` 原值再做范围复核（所见即所跳；
+  高亮项落视图外即 -1 不跳，绝不钳到其他节点；补刀 B-D1 修钳尾错位）；
+  映射空/坏块/树空/模型空/高亮越界一律零 effect 不滚动，
+  显式态由展示面承担）；命中经 `SessionExportModalJumpRow` 同源行号
+  `TuiMsgScrollToRow` 滚动（S43 同源）；绝不硬编码假跳转。
+- **展示装配**（`RenderOverlay` 搜索行改一行）：
+  树非空时经 `PhaseTextMapped`（树空/nil 委托旧 `PhaseText`）。
+- **数据源纪律**：只走快照口（树 `SearchText` 派生）与 session 门面
+  只读（`GlobalSearchFetchIds` 经门面 `ListSessions`/`TrySessionFindBrief` +
+  门面 `FtsShouldUseIndex` 阈值，未达阈值回退 `Fallback` 全量扫）；不扫目录、不持可写 Session；
+  索引为派生缓存可删（`SessionIndexDrop`），真源（meta.json）不动。
+- **core 反哺对齐**：全文分词缺面（`FtsTokenize` 为 ASCII 回退，CJK 无词法；
+  core `text.search` 仅 `ContainsLowerNeedle/IndexOfFold`，`unicode.segment`
+  仅 UAX 切分无全文分词 facade）已进 bridge §6.10 GQ1 队列；仓内禁第二套分词。
+- **门测**：`test_session` +3（`global-search-map-to-nodes`/
+  `global-search-mapped-no-result`/`global-search-mapped-jump`；旧 U1 七项保留）；
+  Q10 矩阵行（跳转/无结果/回退/三态）全绿。
+
+## 37. G18 状态行脚本契约（2026-09-30 落地；§36 后追加，只增不改旧节）
+
+> 来源：`docs/remediation.md` G18（Q11，前置 G14；Wave 4 写者主节；G19/G20 文字走附录草稿）。
+> 三仓对照冻结表（`docs/reference-codebases.md` §2.4 口径；路径随上游演进，取证 2026-09-30）：
+>
+> | 维度 | codex | opencode | grok-build | code888 选择 |
+> |------|-------|----------|------------|--------------|
+> | 借鉴 | N/A：`codex-rs/tui/src/status_indicator_widget.rs` 为内置忙碌指示（Working 头 + `fmt_elapsed_compact` + 中断 hint），无用户 command 型、无 stdin JSON、无脚本契约对等面 | N/A：`packages/tui/src/component/dialog-status.tsx` 为模态 Status 对话框（MCP/格式化器/插件），非持久状态行，无脚本契约对等面 | `crates/codegen/xai-grok-status-line/src/context.rs + config.rs + lib.rs + testdata/status_wire.json` 全套字段表（`StatusLineContext` snake_case + `STATUS_LINE_SCHEMA_VERSION=1` + `StatusLineTrigger{State, RefreshInterval}`）+ `crates/codegen/xai-grok-pager/src/app/status_line.rs + status_line/command.rs` 执行面（`COMMAND_TIMEOUT=10s` + `MAX_COMMAND_OUTPUT_BYTES=64KiB` + 有输出优先于退出码 + `BASH_ENV/ENV` 清除 + `COLUMNS/LINES` 行尺寸 + 进程组击杀 + `REFRESH_FAILURES_TO_PAINT=3` 刷新失败保留 + `refresh_interval/state` 触发词）+ `docs/user-guide/25-status-line.md`（缺字段省略永不伪造 + 计时跑复用上次 payload） | 借五则：蛇形字段名全冻（Claude 式兼容，缺失即省略）+ 10s/64KiB/3 门同值 + 退出码语义 + env 卫生 + 计时/事件触发词；其余执行器面复用既有 `StatusCmdExecute`，不第二套实现 |
+> | 拒绝 | 用户脚本面（理由：codex 无此面，无物可借） | 持久行面（理由：对话框与状态行非同构，不借形态） | 5 行块输出（理由：本仓段为单行拼装，取首行立项偏离保持）+ 直接 exec 优先后 sh -c 回退（理由：core 无 ENOEXEC 面，单消费者不反哺，统一 `/bin/sh -c`）+ 30s watchdog/superseded 槽位机（理由：D5 NO-GO，单槽布尔已够）+ wire/capability + 来源限制（理由：D6 NO-GO，见 status-command-draft §2）+ 全量数值字段即时组装（理由：runner 侧无诚实源，冻名不发数，永不伪造） | — |
+> | 旗舰理由 | — | — | — | 缺失即省略 + 失败保留上次输出 + 计时跑复用上次 payload：脚本读不到的数永远缺席而非零值，抖动端点不覆盖整夜好答案；数值缺面禁仓内第二套分词/第二套索引式实现 |
+>
+> 本节冻结脚本契约字段名、触发词、保留判据与 refresh 语义；leaf 两层与 15 内置行为不变。
+
+- **stdin JSON 字段表（`code888.tui.statusproc` 只增）**：冻结名 `schema_version/cwd/session_id/session_name/prompt_id/transcript_path/model/workspace/version/cost/context_window/effort/worktree/turn/trigger`（代码常量 `kStatusField*`，门测逐字锁定）；嵌套 `model{id,display_name}` + `workspace{current_dir,repo_root,branch}`（grok 子键同名）。组装唯一源 `BuildStatusScriptPayload(TStatusScriptCtx)`：`schema_version=1` + `cwd` 恒发，其余空串即省略（嵌套对象子字段全空即整对象省略）；数值型 `cost/context_window/effort/worktree/turn` 本刀只冻名不发数（runner 侧无诚实源，发零值即伪造，故 defer； plumbing 由后刀定）。旧两参 `BuildStatusPayload` 保持（构建器不校验触发词，旧 `poll` 字面仍透传；生产计时跑不再发射 `poll`）。
+- **触发词**：`StatusTriggerForRun(AIsTimer)` 唯一源（计时跑 `refresh_interval`，事件跑 `state`）；`Pump` 计时间隔分支经它（旧 `poll` 字面退出生产路径），`RequestRefresh` 分支经它（`state` 不变）。`kStatusTriggerState/kStatusTriggerRefresh` 常量冻结。
+- **超时/上限/消毒（执行器既有面复用，零新执行路径）**：`StatusCmdExecute` 保持 `/bin/sh -c` + `NewProcessGroup` 超时杀组 + `Timeout(kStatusCmdTimeoutMs=10000)` + `MaxOutput(kStatusCmdMaxBytes=65536)` + 首行裁剪 `StatusStripEscapes/FirstLine` + 入库前 `RedactSecrets` 到货消毒（`FinishRun` 内）；有输出优先于退出码保持。门测锁同值 + 真进程精确截断（单行 70KB 即 65536 + 首行/去转义经真进程）。
+- **失败保留上次输出**：纯判据 `StatusShouldKeepLast(AHasDisplay, AFailStreak)`（有展示且 streak<3 即保留；与 `AbsorbLocked` 同源，门测真值表钉住）；`AbsorbLocked` 改调它（语义逐分支一致：连续 3 败或无任何确认内容才画 `cmd_err=`，成功清 streak）；装配侧 `session.statusbar.UpdateStatus` 快照落账仍保留异步 `CommandSeg`（每 tick 不清空）。
+- **缺字段省略永不伪造**：组装侧空即省略（上条）+ 渲染侧空段跳过（`app.status` slCommand 分支 `CommandSeg=''` 即跳过，保持）+ 失败文案只在真失败时产出（成功空输出即空段，不回退 builtin，不臆造数字）。
+- **refresh_interval 语义**：钳 `1..86400` 缺省 `10s`（version 单源；纯面 `ClampStatusRefreshSec`，`Configure` 改调它，launch 装配既有钳制保持）；未配 command 或 `slmOff`/无 `slCommand` 即无计时器（`Pump` 活性门，隐藏≠烧进程）；端锚间隔（`FNextDue=finish+interval`）+ 在飞跳过欠账合并单次 + `RequestRefresh` dirty bypass（事件 1 帧内刷，忙时保留至空闲）；计时跑复用上次状态 payload（`FRoot` 现状，数为上次变更时快照，脚本自取新鲜值）。
+- **leaf 两层保持**：`TStatusRaw{Text,Spin,AnimOn}` → `TStatusResolved{Body,AnimOn}` 经 `StatusResolve` 零改（截断预留动画 7 列 + 动画后缀；与 `session.view.status.SessionViewStatusBodyText` 同源内联保持，feature→session 不跨调）。
+- **15 内置行为不变**：slash 注册表 15 内置零动；默认五段不含 `slCommand`（opt-in 零回归）；`app.status/session.statusbar/session.view.status` 本刀逻辑零改（拼装/装配/绘制既有语义即契约实现）。
+- **门测**：`test_statusproc` +3（`script-omit-never-fabricates`/`refresh-trigger-keep-last`/`real-script-limits-64KiB`；旧 21 项保留）；先红证据为新标识编译红（`TStatusScriptCtx` 未找到），后绿 `24/0/0`。
+
+## 38. G25 mermaid worker 裁决执行（2026-09-30 落地；§37 后追加，只增不改旧节）
+
+> 来源：`docs/remediation.md` G25（Q18，前置 G11–G24；Wave 6 首刀；CONTRACT 写者位，G26 只做测试/基准面）。
+> 三仓对照冻结表（`docs/reference-codebases.md` §2.4 口径；路径随上游演进，取证 2026-09-30）：
+>
+> | 维度 | grok-build | codex | opencode | code888 选择 |
+> |------|-----------|-------|----------|--------------|
+> | 借鉴 | `xai-grok-markdown/src/mermaid/{engine.rs,mermaid_worker.rs}` 三则：64KiB 输入上限（`RenderLimits::default 64*1024`）+ 超时按像素分级（`RENDER_TIMEOUT 3s` 终端档 / `OPEN 20s` open 档）+ 失败回退代码块；`subprocess` 面：超时 kill + 进程组回收 | N/A：无同形真 worker 面可借（TUI 侧无重型渲染子进程语义） | N/A：无同形真 worker 面可借（渲染为前端侧，无隔离执行语义） | 缺省沿 grok 子进程隔离思想：决策纯面（U2 已立）+ 执行协议纯面（本刀只增两常量函数）；真 worker 仍排后刀 |
+> | 拒绝 | mmdc/Chromium 光栅管线与 `MAX_OUTPUT_MEGAPIXELS 32` 数值（理由：本仓为 Unicode 盒绘图，三重封顶沿 `200/60/48000` 单源不变）+ `catch_unwind` 裸吞错（理由：Pascal 侧为异常隔离 + 超时杀，禁裸吞） | 整仓线程模型照搬（理由：本仓短命子进程低成本，且线程在 abort 下同样被带走） | 前端渲染线程照搬（理由：同上，无隔离性） | — |
+> | 旗舰理由 | — | — | — | 隔离性最强者为缺省：短命子进程天然复用失败回退语义；线程仅备选（`edit_highlight_worker` 式单线程 + mpsc + tick 轮询） |
+>
+> 本节冻结二选一裁决与执行协议纯面语义；真 worker 子进程面仍书面 defer，无悬空（去向见下）。
+
+- **裁决：缺省子进程隔离，线程为备选**（U5-U2-render.md §2 口径延续）：
+  理由一（沿 grok 思想）：`panic="abort"` 下 `catch_unwind` 为 no-op，引擎 panic 带走整 pager；
+  同步渲染无法自我超时，只有外部主体能执行 wall-clock kill（grok pager 重 exec 自身
+  `__mermaid-render`，父 `run_with_timeout` 杀死并回收整个进程组）。
+  理由二（Pascal 成本）：短命子进程在 Pascal 侧同样低成本，且天然复用既有失败回退代码块语义；
+  线程 worker 在 abort 下同样被带走，且超时杀不掉失控渲染。
+  备选（线程）去向：后刀轻量升级通道候选，不做缺省。
+- **三重封顶保持**（`version.pas:164-166` `200/60/48000` 单源，零变）：
+  超限即 `FallbackArt` 保持（`TooWide` 落源 fail-closed）；同步渲染路径保留为回退；语义零变（只换执行位置，后刀）。
+- **执行协议纯面**（`code888.tui.mermaid` 门面只增两函数，零执行路径）：
+  `MermaidWorkerExecNewProcessGroup: Boolean`（恒 `True`；core 超时走进程杀，
+  析构/`WaitGraceful` 才走组杀，后刀子进程链以此为准）+
+  `MermaidWorkerExecMaxOutputBytes: Int64`（复用 64KiB 输入单源 `kMermaidWorkerMaxSrcBytes`，
+  不另起数值；独立子进程输出从不超同步产物上界 `60 行×(200 列×4B+1B)≤65536`，推导式门测钉住）。
+- **真 worker 书面 defer（无悬空）**：子进程 spawn/超时 kill/失败回退端到端排后刀
+  （去向：G26 后另起刀；执行面拟落 `tui.{mermaid,mermaid.*,loop}` 最小必要改动，
+  优先不动 loop 系；§37 后追加，只增不改旧节纪律保持）。
+  本刀真交付：执行协议 + 超时链证据 + 回退门测（见下），非书面逃避。
+- **超时 kill 链证据**（core 设施已备，无缺口）：`nextpas.core.process[.child/.command]`
+  `ICommand.Timeout/NewProcessGroup/Output` + `IChild.WaitWithOutput`（超时 `TimedOut`
+  置位并 kill；`NewProcessGroup(True)` 建组供析构/`WaitGraceful` 组杀回收）——
+  门测以 `Command('/bin/sleep').Args(['5']).NewProcessGroup(True).Timeout(300ms).Output`
+  真进程驱动（`TimedOut` + 有界 `<4000ms` 返回，主循环永不 block 的执行侧证据）。
+- **主循环永不 block（断言）**：mermaid 渲染仍走同步路径（`ApplyMermaidFences` 经门面
+  `TuiMermaidRender`，调用链 `loop → session.SetSnapshot → scrollback.model` 零改）；
+  `TimeoutKill` 真进程门测以有界等待断言锁定（`0≤ms<4000`，300ms 超时档）；
+  无公开 API 变更；`uses` 只走 nextpas.core facade（门面 `implementation` 仅增
+  `nextpas.core.text.width` 既有；门测 `uses` 仅增 `process/process.base/time.base` facade）。
+- **门测**：`test_mermaid` +3（`worker-exec-spec`/`src-bytes-fallback`/`timeout-kill`；
+  旧 36 项保留）；先红证据为新标识编译红（`MermaidWorkerExecNewProcessGroup` 未找到），后绿 `39/0/0`。
 
 ---
 

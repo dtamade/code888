@@ -1001,6 +1001,274 @@ begin
   end;
 end;
 
+{ G11 双图快照 → 模型（两条 mrUser + pkImage 消息，各成 sbImage 块） }
+procedure FillTwoImageSnap(var ASnap: TSessionSnapshot; const APngA,
+  APngB: TBytes);
+var
+  LMsg: TMessage;
+begin
+  ASnap := Default(TSessionSnapshot);
+  SetLength(ASnap.Messages, 2);
+  LMsg := Default(TMessage);
+  LMsg.Id := 'i1';
+  LMsg.Role := mrUser;
+  SetLength(LMsg.Parts, 1);
+  LMsg.Parts[0].Kind := pkImage;
+  LMsg.Parts[0].ImageRef :=
+    'data:image/png;base64,' + Base64Encode(APngA);
+  ASnap.Messages[0] := LMsg;
+  LMsg := Default(TMessage);
+  LMsg.Id := 'i2';
+  LMsg.Role := mrUser;
+  SetLength(LMsg.Parts, 1);
+  LMsg.Parts[0].Kind := pkImage;
+  LMsg.Parts[0].ImageRef :=
+    'data:image/png;base64,' + Base64Encode(APngB);
+  ASnap.Messages[1] := LMsg;
+end;
+
+{ G11 像素路 LRU 命中零重解：两张不同真 PNG 同屏，像素模式连渲两帧；
+  HalfDecodeCount == 2（每图各解一次，次帧零新解），两帧像素逐行一致。
+  驱动真实 shipped 入口 R.Render（像素协议 True）+ 真实解码面。 }
+procedure TestPixelLruDecodeCount;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  LPixA, LPixB, LPngA, LPngB: TBytes;
+  LFirst, LSecond, LExp: string;
+  I: Integer;
+const
+  HalfGlyph = #$E2#$96#$80;
+begin
+  SetLength(LPixA, 16);
+  LPixA[0] := 255; LPixA[1] := 0; LPixA[2] := 0; LPixA[3] := 255;
+  LPixA[4] := 0; LPixA[5] := 255; LPixA[6] := 0; LPixA[7] := 255;
+  LPixA[8] := 0; LPixA[9] := 0; LPixA[10] := 255; LPixA[11] := 255;
+  LPixA[12] := 255; LPixA[13] := 255; LPixA[14] := 0; LPixA[15] := 255;
+  SetLength(LPixB, 16);
+  LPixB[0] := 255; LPixB[1] := 255; LPixB[2] := 255; LPixB[3] := 255;
+  LPixB[4] := 0; LPixB[5] := 0; LPixB[6] := 0; LPixB[7] := 255;
+  LPixB[8] := 128; LPixB[9] := 128; LPixB[10] := 128; LPixB[11] := 255;
+  LPixB[12] := 64; LPixB[13] := 0; LPixB[14] := 0; LPixB[15] := 255;
+  LPngA := PngEncodeRgba(LPixA, 2, 2);
+  LPngB := PngEncodeRgba(LPixB, 2, 2);
+  FillTwoImageSnap(Snap, LPngA, LPngB);
+  M := TScrollbackModel.Create(Snap);
+  M.SetWrapWidth(40);
+  CheckEqual(2, M.BlockCount, 'two image blocks');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 44), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  R.Render(M, 0, B, DefaultRenderTheme(Th),
+    Default(TScrollbackFoldOptions), Default(TTextSelection), 40, 0, True);
+  CheckEqual(2, R.HalfDecodeCount, 'pixel frame1 decodes once per image');
+  LExp := '';
+  for I := 1 to 40 do
+    LExp := LExp + HalfGlyph;
+  CheckEqual(LExp, RowAsString(B, 0), 'pixel image A painted');
+  CheckEqual(LExp, RowAsString(B, 20), 'pixel image B painted');
+  LFirst := '';
+  for I := 0 to 39 do
+    LFirst := LFirst + RowAsString(B, I);
+  R.Render(M, 0, B, DefaultRenderTheme(Th),
+    Default(TScrollbackFoldOptions), Default(TTextSelection), 40, 0, True);
+  CheckEqual(2, R.HalfDecodeCount, 'pixel frame2 zero new decodes (LRU hit)');
+  LSecond := '';
+  for I := 0 to 39 do
+    LSecond := LSecond + RowAsString(B, I);
+  CheckEqual(LFirst, LSecond, 'pixel frames identical');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
+{ G11 半块路 LRU 命中零重解：同上模型半块模式连渲两帧，计数同样 == 2。
+  改前 FHalfCache 零初始化（len=0 永不命中）→ 首帧即 40 次解码，先红。 }
+procedure TestHalfLruDecodeCount;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  LPixA, LPixB, LPngA, LPngB: TBytes;
+  LExp: string;
+  I: Integer;
+const
+  HalfGlyph = #$E2#$96#$80;
+begin
+  SetLength(LPixA, 16);
+  LPixA[0] := 255; LPixA[1] := 0; LPixA[2] := 0; LPixA[3] := 255;
+  LPixA[4] := 0; LPixA[5] := 255; LPixA[6] := 0; LPixA[7] := 255;
+  LPixA[8] := 0; LPixA[9] := 0; LPixA[10] := 255; LPixA[11] := 255;
+  LPixA[12] := 255; LPixA[13] := 255; LPixA[14] := 0; LPixA[15] := 255;
+  SetLength(LPixB, 16);
+  LPixB[0] := 255; LPixB[1] := 255; LPixB[2] := 255; LPixB[3] := 255;
+  LPixB[4] := 0; LPixB[5] := 0; LPixB[6] := 0; LPixB[7] := 255;
+  LPixB[8] := 128; LPixB[9] := 128; LPixB[10] := 128; LPixB[11] := 255;
+  LPixB[12] := 64; LPixB[13] := 0; LPixB[14] := 0; LPixB[15] := 255;
+  LPngA := PngEncodeRgba(LPixA, 2, 2);
+  LPngB := PngEncodeRgba(LPixB, 2, 2);
+  FillTwoImageSnap(Snap, LPngA, LPngB);
+  M := TScrollbackModel.Create(Snap);
+  M.SetWrapWidth(40);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 44), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  R.Render(M, 0, B, DefaultRenderTheme(Th),
+    Default(TScrollbackFoldOptions), Default(TTextSelection), 40, 0, False);
+  CheckEqual(2, R.HalfDecodeCount, 'half frame1 decodes once per image');
+  LExp := '';
+  for I := 1 to 40 do
+    LExp := LExp + HalfGlyph;
+  CheckEqual(LExp, RowAsString(B, 0), 'half image A painted');
+  CheckEqual(LExp, RowAsString(B, 20), 'half image B painted');
+  R.Render(M, 0, B, DefaultRenderTheme(Th),
+    Default(TScrollbackFoldOptions), Default(TTextSelection), 40, 0, False);
+  CheckEqual(2, R.HalfDecodeCount, 'half frame2 zero new decodes (LRU hit)');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
+{ G11 span 索引等价：Build+Lookup 与逐行线性扫逐项一致
+  （归属/无归属/间隙/越界/空表；弱化判定同值）。
+  旧 ChromeDimmed 未导出，其语义已单源收敛为 Indexed∘Linear（见 render 实现），
+  故 Lookup==Linear 蕴含弱化等价；另加手工弱化期望值锁定。 }
+procedure TestSpanIndexEquiv;
+var
+  Spans: array of TTreeFoldSpan;
+  View: array of TScrollbackViewLine;
+  Idx: TViewportSpanIndex;
+  B: Integer;
+begin
+  SetLength(Spans, 3);
+  Spans[0].BlockFrom := 0; Spans[0].BlockTo := 1;
+  Spans[0].Summary := 'a'; Spans[0].Collapsed := False;
+  Spans[0].State := rsDone;
+  Spans[1].BlockFrom := 2; Spans[1].BlockTo := 5;
+  Spans[1].Summary := 'b'; Spans[1].Collapsed := False;
+  Spans[1].State := rsActive;
+  Spans[2].BlockFrom := 7; Spans[2].BlockTo := 7;
+  Spans[2].Summary := 'c'; Spans[2].Collapsed := False;
+  Spans[2].State := rsDone;
+  { 块 6 为间隙（无归属），块 8 越出末窗 }
+  SetLength(View, 9);
+  for B := 0 to 8 do
+    View[B].BlockIndex := B;
+  BuildViewportSpanIndexFromView(View, 9, Spans, Idx);
+  CheckEqual(0, Idx.FirstBlock, 'index first block');
+  CheckEqual(8, Idx.LastBlock, 'index last block');
+  for B := 0 to 8 do
+    CheckEqual(SpanIndexOfBlock(Spans, B), ViewportSpanLookup(Idx, B),
+      'lookup==linear block ' + IntToStr(B));
+  CheckEqual(-1, ViewportSpanLookup(Idx, -1), 'negative block -1');
+  CheckEqual(-1, ViewportSpanLookup(Idx, 9), 'beyond range -1');
+  CheckEqual(-1, ViewportSpanLookup(Idx, 100), 'far beyond -1');
+  { 弱化手工期望：旧窗 done → 弱化；末窗 done/进行中 → 不弱化；无归属 → 不弱化 }
+  CheckTrue(ChromeDimmedIndexed(Spans, ViewportSpanLookup(Idx, 0)),
+    'old done window dimmed');
+  CheckTrue(ChromeDimmedIndexed(Spans, ViewportSpanLookup(Idx, 1)),
+    'old done window tail dimmed');
+  CheckFalse(ChromeDimmedIndexed(Spans, ViewportSpanLookup(Idx, 2)),
+    'active window bright');
+  CheckFalse(ChromeDimmedIndexed(Spans, ViewportSpanLookup(Idx, 7)),
+    'latest done window bright');
+  CheckFalse(ChromeDimmedIndexed(Spans, ViewportSpanLookup(Idx, 6)),
+    'gap block bright');
+  CheckFalse(ChromeDimmedIndexed(Spans, ViewportSpanLookup(Idx, 8)),
+    'ungrouped block bright');
+  { 空表：索引仍建（区间在），查询恒 -1，弱化恒 False }
+  SetLength(Spans, 0);
+  BuildViewportSpanIndexFromView(View, 9, Spans, Idx);
+  CheckEqual(-1, ViewportSpanLookup(Idx, 0), 'empty spans lookup -1');
+  CheckFalse(ChromeDimmedIndexed(Spans, -1), 'empty spans not dimmed');
+  CheckFalse(ChromeDimmedIndexed(Spans, 0), 'empty spans idx0 invalid');
+end;
+
+{ G11 滚动回看 tokenize 零重复（计数探针）：百行 bash 围栏，视口 40；
+  frame1 Row0=0（39 行新调用）→ frame2 Row0=10（只为新露出的 10 行新增）→
+  frame3 Row0=0（零新增，命中缓存）。驱动真实 R.Render 全路径。 }
+procedure TestTokenizeScrollbackNoRepeat;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  LText: string;
+  I, C1, C2, C3: Integer;
+begin
+  LText := '```bash';
+  for I := 1 to 100 do
+    LText := LText + #10 + 'echo line' + IntToStr(I);
+  LText := LText + #10 + '```';
+  M := MakeModel(LText);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  R.Render(M, 0, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
+  C1 := R.TokenizeCalls;
+  CheckEqual(39, C1, 'frame1 tokenizes 39 code rows');
+  R.Render(M, 10, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
+  C2 := R.TokenizeCalls;
+  CheckEqual(10, C2 - C1, 'frame2 only 10 new rows tokenized');
+  R.Render(M, 0, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
+  C3 := R.TokenizeCalls;
+  CheckEqual(C2, C3, 'frame3 scrollback zero new tokenize');
+  CheckTrue(R.TokenizeHits > 0, 'cache hits recorded');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
+{ G11 围栏同块滚动增量：60 行 bash 围栏，Row0=1 全扫一次；
+  Row0=5 同块下滚走 resume（FullScans 不增，Resumes=1），高亮与全扫一致；
+  回滚 Row0=1 走全扫。驱动真实 R.Render + 只读计数探针。 }
+procedure TestFenceScrollResume;
+var
+  M: TScrollbackModel;
+  R: TScrollbackRenderer;
+  B: TBuffer;
+  Th: TTuiTheme;
+  LText: string;
+  I, F1: Integer;
+begin
+  LText := '```bash'#10'if a; then echo b';
+  for I := 2 to 59 do
+    LText := LText + #10 + 'echo p' + IntToStr(I);
+  LText := LText + #10 + 'if x; then echo y'#10 + '```';
+  M := MakeModel(LText);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  Th := TuiThemeBuild(ttGrokNight);
+  R := TScrollbackRenderer.Create;
+  R.Render(M, 1, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
+  F1 := R.FenceFullScans;
+  CheckEqual(1, F1, 'frame1 one full scan');
+  CheckEqual(0, R.FenceResumes, 'frame1 no resume');
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkKeyword]),
+    'keyword colored after full scan');
+  R.Render(M, 5, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
+  CheckEqual(F1, R.FenceFullScans, 'scroll down no new full scan');
+  CheckEqual(1, R.FenceResumes, 'scroll down one resume');
+  { 行 5 为 'echo p5' 纯文本行：resume 状态正确 → 基础色（非关键字色） }
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.Text),
+    'plain row base style after resume');
+  { 大跨度同块下滚（Row0=60，关键字行）：resume 长增量仍与全扫一致 }
+  R.Render(M, 60, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
+  CheckEqual(F1, R.FenceFullScans, 'long scroll down no new full scan');
+  CheckEqual(2, R.FenceResumes, 'long scroll down second resume');
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkKeyword]),
+    'keyword still colored after long resume');
+  R.Render(M, 1, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
+  CheckEqual(F1 + 1, R.FenceFullScans, 'scroll up full rescan');
+  R.Free;
+  B.Free;
+  M.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui render (M13 S5)');
   T.Test('first frame (M13 S5)', @TestFirstFrame);
@@ -1032,6 +1300,12 @@ begin
   T.Test('syntax coloring scrolled into fence (t13h)',
     @TestSyntaxColoringScrolledIntoFence);
   T.Test('tool vte wired render (B-wire)', @TestToolVteWiredRender);
+  T.Test('pixel lru decode count (G11)', @TestPixelLruDecodeCount);
+  T.Test('half lru decode count (G11)', @TestHalfLruDecodeCount);
+  T.Test('span index equiv (G11)', @TestSpanIndexEquiv);
+  T.Test('tokenize scrollback no repeat (G11)',
+    @TestTokenizeScrollbackNoRepeat);
+  T.Test('fence scroll resume (G11)', @TestFenceScrollResume);
 
   if not T.Run then
     Halt(1);

@@ -59,6 +59,8 @@ type
       两层别名的合体）。 }
     procedure Remember(const AParams: TStreamParams;
       const ASnap: TSessionSnapshot);
+    { 流式尾活性查询下沉（G14 第一刀：只搬家不改签名；纯面仍在 session.state）。 }
+    function IsActive(const AStream: TSessionStreamState): Boolean;
   end;
 
 implementation
@@ -96,6 +98,12 @@ procedure TStreamCtl.Remember(const AParams: TStreamParams;
   const ASnap: TSessionSnapshot);
 begin
   SessionStreamRemember(AParams.PStream^, ASnap, AParams.FModel.Generation);
+end;
+
+function TStreamCtl.IsActive(const AStream: TSessionStreamState): Boolean;
+begin
+  { G14 第一刀：只搬家不改签名；纯面仍在 session.state。 }
+  Result := SessionStreamTailActive(AStream);
 end;
 
 end.

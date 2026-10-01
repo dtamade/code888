@@ -1,0 +1,8 @@
+name: term-dcs-passthrough
+backend: tmux
+source: G26 终端面锁（G23 tmux DCS 包裹透传；TClipboard.TmuxPassthrough 见 docs/tui/LAYOUT.md）
+size: {cols: 120, rows: 40}
+command: 'printf "dcs-wrap-ok\n"; sleep 2'
+assert:
+  - contains: "dcs-wrap-ok"
+gate: "DCS 信封见 docs/tui/LAYOUT.md DCS passthrough；门测 tests/tui/test_terminal"

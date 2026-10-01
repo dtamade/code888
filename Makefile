@@ -296,6 +296,7 @@ test: test-protocol test-session test-provider test-permission test-git test-wor
 	@sh scripts/gen-test-count.sh --check
 
 # 重门：轻门 + 重型（bench-check 双轨 + smoke-tui + check-idle-cpu + check-server-e2e + stress 钉子；耗时抖动仅此承担）
+# G16 lane 裁决：check-tui-pixels/resize/pty/snapshots 留 test-full 之外（tmux 依赖 + 时耗约 120s；由 G28 验收流程步骤⑤显式调用，不在日常重门重复跑）
 test-full: test bench-check smoke-tui check-idle-cpu check-server-e2e stress-setmeta check-cancel-feeder
 
 # 分层审查回归门测（逐单元审计实锤修复钉子测试）
@@ -314,7 +315,8 @@ bench-phase1: dirs check-core
 		-o$(BIN_DIR)/bench_phase1 $(BENCH_DIR)/bench_phase1.lpr
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_phase1
 
-# 并发调度专项基准（D37/E1-E3；快跑无 git 夹具；回归门仍以 bench_phase1 为准）
+# 并发调度专项基准（D37/E1-E3；快跑无 git 夹具；G16 结论见 docs/remediation.md：
+# sched.* 五行已由 bench_phase1 同函数体输出经 bench-check 门断言，本二进制仅快跑取数，不重复进门）
 bench-sched: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/bench_sched $(ROOT)/benchmarks/sched/bench_sched.lpr
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_sched
@@ -416,9 +418,13 @@ check-tui-pixels:
 check-tui-resize:
 	sh scripts/check-tui-resize.sh
 
-# K15 — PTY 场景库（tmux 后端 9 跑 + pty-smoke 3 索引；量测 ~10s）
+# K15 — PTY 场景库（G26 起 45 场景：tmux 后端 42 跑 + pty-smoke 3 索引；量测 ~60s）
 check-tui-pty:
 	sh scripts/run-pty-scenes.sh
+
+# G26 — PTY 快照逐字节比对（45 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
+check-tui-snapshots:
+	sh scripts/check-tui-snapshots.sh
 
 # K121 — 阈自适应生成器（80ms 中位数×5；量测 ~45s）
 gen-bench-thresholds: bench-tui

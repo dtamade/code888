@@ -1134,6 +1134,73 @@ begin
   CheckTrue(ThemeColorLevelForTerm('', 0) = tclUnknown, 'unknown falls back');
 end;
 
+{ G20 别名往返：稳定名 + 大小写/分隔符容忍 + 短名 + 空/未知/auto 拒绝 }
+procedure TestThemeAliasRoundtrip;
+var
+  Id, Got: TTuiThemeId;
+begin
+  for Id := Low(TTuiThemeId) to High(TTuiThemeId) do
+  begin
+    CheckTrue(TuiThemeIdOfAlias(TuiThemeName(Id), Got), 'alias roundtrip (' + IntToStr(Ord(Id)) + ')');
+    CheckTrue(Got = Id, 'alias roundtrip id matches');
+  end;
+  CheckTrue(TuiThemeIdOfAlias('Grok-Night', Got) and (Got = ttGrokNight), 'alias case-insensitive');
+  CheckTrue(TuiThemeIdOfAlias('grok_night', Got) and (Got = ttGrokNight), 'alias underscore tolerant');
+  CheckTrue(TuiThemeIdOfAlias('tokyo night', Got) and (Got = ttTokyoNight), 'alias space tolerant');
+  CheckTrue(TuiThemeIdOfAlias('mocha', Got) and (Got = ttCatppuccinMocha), 'alias short mocha');
+  CheckTrue(TuiThemeIdOfAlias('tokyo', Got) and (Got = ttTokyoNight), 'alias short tokyo');
+  CheckTrue(TuiThemeIdOfAlias('grok', Got) and (Got = ttGrokNight), 'alias short grok');
+  CheckFalse(TuiThemeIdOfAlias('', Got), 'alias empty rejected');
+  CheckFalse(TuiThemeIdOfAlias('no-such-theme', Got), 'alias unknown rejected');
+  CheckFalse(TuiThemeIdOfAlias('auto', Got), 'alias auto not an id');
+end;
+
+{ G20 告警阶段：真彩空 + 弱终端非空含档位词 + stage/gate 一致 + 关时渲染原样 }
+procedure TestThemeQuantAlertPhase;
+var
+  Th, Q: TTuiTheme;
+  S: string;
+begin
+  CheckEqual('', ThemeQuantAlertText(tclTrueColor), 'truecolor alert empty');
+  S := ThemeQuantAlertText(tclAnsi256);
+  CheckTrue((S <> '') and (Pos('256', S) > 0), '256 alert mentions level');
+  S := ThemeQuantAlertText(tclAnsi16);
+  CheckTrue((S <> '') and (Pos('16', S) > 0), '16 alert mentions level');
+  S := ThemeQuantAlertText(tclUnknown);
+  CheckTrue(S <> '', 'unknown alert non-empty');
+  CheckTrue(ThemeQuantStage = 0, 'stage off (CODE888_TUI_QUANT_ROLLOUT=0)');
+  CheckFalse(ThemeQuantGateEnabled, 'gate off matches stage');
+  Th := TuiThemeBuild(ttGrokNight);
+  Q := ThemeQuantizeTheme(Th, tclAnsi16, True);
+  CheckTrue(ColorEquals(Q.Primary, Th.Primary), 'stage off preserves primary');
+  CheckTrue(ColorEquals(Q.Bg, Th.Bg), 'stage off preserves bg');
+end;
+
+{ G20 auto/自定义/预览（主题侧直驱真实函数；terminal 侧 T7 门测保持） }
+procedure TestThemeAutoCustomPreview;
+var
+  Base, Ov: TTuiTheme;
+  R, Bad: TTuiThemeOverride;
+  S: string;
+begin
+  CheckTrue(TuiThemeAuto('') = ttGrokNight, 'auto empty falls back default');
+  CheckTrue(TuiThemeAuto('#000000') = ttGrokNight, 'auto dark follows grok-night');
+  CheckTrue(TuiThemeAuto('#ffffff') = ttCatppuccinMocha, 'auto light follows mocha');
+  Base := TuiThemeBuild(ttGrokNight);
+  R.Field := toPrimary;
+  R.Value := TuiThemeBuild(ttTokyoNight).Primary;
+  Ov := TuiThemeApplyOverrides(Base, [R]);
+  CheckTrue(ColorEquals(Ov.Primary, TuiThemeBuild(ttTokyoNight).Primary), 'override primary applied');
+  CheckTrue(ColorEquals(Ov.Bg, Base.Bg), 'override leaves bg untouched');
+  S := TuiThemePreviewText(Ov);
+  CheckTrue((Pos('Bg=', S) = 1) and (Pos('Primary=', S) > 0), 'preview carries fields');
+  { 越界 ordinal 忽略→等价原主题→hard 门保持（覆写后复核义务在调用方） }
+  FillChar(Bad, SizeOf(Bad), 255);
+  Ov := TuiThemeApplyOverrides(Base, [Bad]);
+  CheckTrue(ColorEquals(Ov.Primary, Base.Primary), 'out-of-range override ignored');
+  CheckTrue(ThemeValidate(Ov) = '', 'ignored override keeps hard gates');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui theme (M13 S1)');
   T.Test('theme builds (M13 S1)', @TestThemeBuild);
@@ -1218,6 +1285,9 @@ begin
   T.Test('theme quant gate rollout (K14)', @TestThemeQuantGate);
   T.Test('theme osc11/12 adapt (K14)', @TestThemeOscAdapt);
   T.Test('theme color detect (K14)', @TestThemeQuantDetect);
+  T.Test('theme alias roundtrip (G20)', @TestThemeAliasRoundtrip);
+  T.Test('theme quant alert phase (G20)', @TestThemeQuantAlertPhase);
+  T.Test('theme auto-custom-preview (G20)', @TestThemeAutoCustomPreview);
 
   if not T.Run then
     Halt(1);

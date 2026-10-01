@@ -57,6 +57,10 @@ server.JsonRpc.roundtrip:9550
 provider.Fake.ChatCompletion.deltas:550
 tui.Buffer.SetString.single-cell:50
 tui.DiffInto.multi-dirty10:215
+# G26 ∝脏行数帧成本锁死（1/10/40 脏行扫三 diff 同帧；80ms 门窗本机 695µs/op，
+# 取整上浮到 3500（≈5×，与 B134 同口径）；有效 FAIL 门 1400（表值×0.40），
+# 挡 ≥2× 级结构性回归；关系型断言（单调非降 + 全脏≤全屏 diff 上界）由门测锁定）。
+tui.DiffInto.dirty-sweep:3500
 tui.Scrollback.viewport-10k:25000
 tui.AnsiParse.CSI-only:35
 # P1（surpass-final §5）：steer 帧延迟 + prune 规划吞吐（200ms 门窗 5 轮最差值 ×5；

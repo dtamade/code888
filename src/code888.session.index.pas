@@ -14,8 +14,8 @@ unit code888.session.index;
  * `FtsCapHits`/`FtsShouldUseIndex`（召回/定位阈）与两遍压缩
  * `DefaultTwoPassPolicy`/`TwoPassSelect`/`TwoPassAssemble`（先选后装）。
  *
- * 经 session 门面用 ListSessions/TryPeekSessionMeta/MetaToJSON（不直连 core
- * 实现细节）；IO 经 core.fs/json（session.core 同面）。
+ * 经 session.core 用 ListSessions/TryPeekSessionMeta/MetaToJSON（不经门面，
+ * 低层不依赖高层；实现细节见 core）；IO 经 core.fs/json（session.core 同面）。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -25,7 +25,7 @@ interface
 uses
   nextpas.core.base,
   code888.protocol,
-  code888.session;
+  code888.session.core;
 
 const
   kSessionIndexVersion = 1;
@@ -75,6 +75,7 @@ function TwoPassAssemble(const ASummary: string; AKept,
 implementation
 
 uses
+  nextpas.core.bytes.ops,
   nextpas.core.exception,
   nextpas.core.json,
   nextpas.core.json.value,
@@ -112,7 +113,8 @@ begin
   B.EndArray;
   B.EndObject;
   try
-    WriteFileText(APath, B.ToString);
+    { W1 原子发布：WriteAtomic 经临时文件 + rename，崩溃不断半写（与 meta.json K1 同形） }
+    WriteAtomic(APath, StringToBytes(B.ToString));
   except
     on E: Exception do
       Exit;

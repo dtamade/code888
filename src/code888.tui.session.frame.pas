@@ -55,6 +55,8 @@ uses
   code888.tui.session.view.frame,
   code888.tui.session.view.geom,
   code888.tui.session.view.panel,
+  code888.tui.session.view.anim,
+  code888.tui.session.view.slash,
   code888.tui.theme,
   code888.tui.tree,
   nextpas.core.base,
@@ -139,6 +141,18 @@ type
     { B3a 确认模态盒（worker 阻塞待应答）。 }
     procedure ConfirmBox(ABuf: TBuffer; const ALayout: TSessionLayout;
       const AParams: TFrameParams);
+    { 动画帧号下沉（G14 第一刀：只搬家不改签名；纯面仍在 view.anim）。 }
+    function AnimFrame(const AClock: TSessionClock): QWord;
+    { slash 覆盖层下沉（G14 第一刀：只搬家不改签名；纯面仍在 view.slash；
+      取最小借用面，不取整 TFrameParams，避免 FrameParams 的 SyncSelection
+      副作用混入纯覆盖层路径）。 }
+    procedure SlashOverlay(ABuf: TBuffer; const ALayout: TSessionLayout;
+      const AFilter: string; ASel: Integer;
+      const ATheme: code888.tui.theme.TTuiTheme);
+    { slash 菜单下沉（G14 第一刀；窄档回退覆盖层内聚其中，同上最小借用）。 }
+    procedure SlashMenu(ABuf: TBuffer; const ALayout: TSessionLayout;
+      ASlashMode: Boolean; const AFilter: string; ASel: Integer;
+      const ATheme: code888.tui.theme.TTuiTheme);
   end;
 
 implementation
@@ -348,5 +362,27 @@ begin
     ModalRenderFooter(ABuf, LG, ' Enter=提交拒绝  Esc=直接拒绝 ', True, AParams.FTheme)
   else
     ModalRenderFooter(ABuf, LG, ' Enter=批准  Esc=拒绝 ', True, AParams.FTheme);
+end;
+
+function TFrameCtl.AnimFrame(const AClock: TSessionClock): QWord;
+begin
+  { G14 第一刀：只搬家不改签名；纯面仍在 view.anim。 }
+  Result := SessionViewAnimFrame(AClock.NowSec);
+end;
+
+procedure TFrameCtl.SlashOverlay(ABuf: TBuffer; const ALayout: TSessionLayout;
+  const AFilter: string; ASel: Integer;
+  const ATheme: code888.tui.theme.TTuiTheme);
+begin
+  { G14 第一刀：只搬家不改签名；整块单源仍在 view.slash。 }
+  SessionViewSlashOverlayRender(ABuf, ALayout, AFilter, ASel, ATheme);
+end;
+
+procedure TFrameCtl.SlashMenu(ABuf: TBuffer; const ALayout: TSessionLayout;
+  ASlashMode: Boolean; const AFilter: string; ASel: Integer;
+  const ATheme: code888.tui.theme.TTuiTheme);
+begin
+  { G14 第一刀：只搬家不改签名；窄档回退覆盖层内聚其中，同 view.slash。 }
+  SessionViewSlashMenuRender(ABuf, ALayout, ASlashMode, AFilter, ASel, ATheme);
 end;
 end.
