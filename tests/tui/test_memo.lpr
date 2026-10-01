@@ -165,6 +165,8 @@ begin
   CheckEqual('m-20261001T000000-000007', LId, 'id shape zero-padded');
   CheckTrue(MemoIsValidId(LId), 'fresh id valid');
   CheckFalse(MemoIsValidId(''), 'empty invalid');
+  CheckFalse(MemoIsValidId('.'), 'single dot invalid');
+  CheckFalse(MemoIsValidId('..'), 'double dot invalid');
   CheckFalse(MemoIsValidId('a/b'), 'slash invalid');
   CheckFalse(MemoIsValidId('a..b'), 'dotdot invalid');
 end;
@@ -503,6 +505,36 @@ begin
   end;
 end;
 
+procedure TestStoreRebuildDeterministic;
+var
+  LHome, LKey: string;
+  LIds: TStringArray;
+  I: Integer;
+  LNum: string;
+begin
+  { 重建确定性：超帽文件数下保留字典序前 1000（扫描全量、排序后截断，
+    不随 readdir 顺序漂移）；条目内容无需合法（扫描只认名）。 }
+  LHome := TestTmpRoot('memo-determ');
+  LKey := 'wk-det';
+  try
+    MkdirAll(MemoInboxDir(LHome, LKey));
+    for I := 0 to kMemoMaxCount + 1 do
+    begin
+      LNum := IntToStr(I);
+      while System.Length(LNum) < 4 do
+        LNum := '0' + LNum;
+      WriteFileText(MemoEntryPath(LHome, LKey, 'm-' + LNum), 'x');
+    end;
+    CheckTrue(MemoStoreRebuildIndex(LHome, LKey), 'rebuild ok');
+    LIds := MemoStoreListIds(LHome, LKey);
+    CheckEqual(kMemoMaxCount, System.Length(LIds), 'rebuilt capped');
+    CheckEqual('m-0000', LIds[0], 'keeps lexical head');
+    CheckEqual('m-0999', LIds[kMemoMaxCount - 1], 'drops lexical tail');
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
 { ---------- 装配 ---------- }
 
 procedure TestSlashMemoParity;
@@ -762,6 +794,39 @@ begin
   end;
 end;
 
+procedure TestSessionMemoHomeSwitch;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  LHomeA, LHomeB, LId: string;
+begin
+  { 切 home 即换桶：开着时当场重载，不展示旧桶残留 }
+  LHomeA := TestTmpRoot('memo-homea');
+  LHomeB := TestTmpRoot('memo-homeb');
+  try
+    Th := TuiThemeBuild(ttGrokNight);
+    Sess := TuiSession.Create(Th);
+    try
+      LId := 'm-20261001T000000-000011';
+      CheckTrue(MemoStoreSaveJson(LHomeA, 'wk-hs', LId,
+        MemoEntryToJson(MakeEntry(LId, 'home a note'))), 'homea save ok');
+      Sess.SetSessionHome(LHomeA);
+      Sess.SetMemoHome(LHomeA, 'wk-hs');
+      Sess.OpenMemo;
+      CheckEqual(1, Sess.MemoRowCount, 'homea lists one');
+      Sess.SetSessionHome(LHomeB);
+      Sess.SetMemoHome(LHomeB, 'wk-hs');
+      CheckEqual(0, Sess.MemoRowCount, 'homeb empty without reopen');
+      Sess.CloseMemo;
+    finally
+      Sess.Free;
+    end;
+  finally
+    RemoveAll(LHomeA);
+    RemoveAll(LHomeB);
+  end;
+end;
+
 procedure TestSessionMemoRender;
 var
   Sess: TuiSession;
@@ -800,6 +865,25 @@ begin
             Break;
           end;
         CheckTrue(LFound, 'memo overlay paints title');
+        { 过滤零命中渲染无匹配行（过滤行 + 空态行并存，不过滤时单空态行） }
+        LEv := KeyCodeEvent(kcChar, []);
+        LEv.Key.Ch := Ord('/');
+        Sess.ApplyEvent(LEv.Key, Fx);
+        LEv := KeyCodeEvent(kcChar, []);
+        LEv.Key.Ch := Ord('z');
+        Sess.ApplyEvent(LEv.Key, Fx);
+        Sess.Render(B);
+        LFound := False;
+        for LI := 0 to B.Height - 1 do
+          { CJK 宽格渲染逐格 insert（shared SessionViewModalPopupRow）：行内断言
+            按单字命中，不拼整串（'无匹配' 三字被空格隔成'无 匹 配'）。 }
+          if (Pos('无', RowAsString(B, LI)) > 0) and
+            (Pos('换', RowAsString(B, LI)) > 0) then
+          begin
+            LFound := True;
+            Break;
+          end;
+        CheckTrue(LFound, 'filtered empty paints no-match row');
       finally
         B.Free;
       end;
@@ -835,10 +919,12 @@ begin
   T.Test('store reopen', @TestStoreReopen);
   T.Test('store full cap refuses', @TestStoreFullCapRefuses);
   T.Test('store delete hash mismatch', @TestStoreDeleteHashMismatch);
+  T.Test('store rebuild deterministic', @TestStoreRebuildDeterministic);
   T.Test('slash memo parity', @TestSlashMemoParity);
   T.Test('session memo loop', @TestSessionMemoLoop);
   T.Test('session memo keys2', @TestSessionMemoKeys2);
   T.Test('session memo edge', @TestSessionMemoEdge);
+  T.Test('session memo home switch', @TestSessionMemoHomeSwitch);
   T.Test('session memo render', @TestSessionMemoRender);
   if not T.Run then
     Halt(1);

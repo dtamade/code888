@@ -984,8 +984,8 @@ begin
     @SyncComposerFromEditor);
   FReviewCtl := TReviewCtl.Create(@FState, FTheme, @ReviewQueryCb,
     @ApplyMsg, @FReviewSessionAccept, @FOnReviewRestore);
-  { M-memo 备忘录控制器：只借 reducer 状态指针 + 主题值；home/key 后注入。 }
-  FMemoCtl := TMemoCtl.Create(@FState, FTheme);
+  { M-memo 备忘录控制器：只取主题值；home/key 后注入，开合自持不借状态。 }
+  FMemoCtl := TMemoCtl.Create(FTheme);
   { S45h 四个控制器构造（各自的自持态初值在它自己的构造里；注入面全是
     借用——状态/响应树/跟随锚点/时钟/倒计时/note 五处字段地址，四条跨
     关注点窄口：视口首行块索引 / reducer 派发 / 补全面板关闭 / 复制 hint

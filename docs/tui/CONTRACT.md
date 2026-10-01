@@ -738,7 +738,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 > 对照：grok-build `xai-grok-memory/v2.rs` 不可变 `observations/_inbox/` +
 > `/memory` 模态（借每条一文件 + index 台账 + 哈希守卫删除形；
 > 拒 SQLite/FTS 技术直搬——台账为 `index.json` 派生缓存，禁 SQLite，D19）。
-> 本节冻结 memo 完成语义；门测 `test_memo` 27 项。
+> 本节冻结 memo 完成语义；门测 `test_memo` 29 项。
 
 - **命名**：恒叫 memo（`runtime.inbox` 已是 turn 待执行队列，不复用 inbox 名）。
 - **分桶**：`<home>/memo/<workspaceKey>/inbox/<id>.json` + `…/index.json`

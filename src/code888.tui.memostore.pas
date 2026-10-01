@@ -143,6 +143,8 @@ var
   I, LK: Integer;
   LStem: string;
 begin
+  { 全量扫描不截断（截断点后移到重建排序后，保证超帽时确定性保留字典序
+    前 kMemoMaxCount；扫描侧截断会使保留集随 readdir 顺序漂移） }
   Result := nil;
   LK := 0;
   try
@@ -157,8 +159,6 @@ begin
   end;
   for I := 0 to System.High(LEntries) do
   begin
-    if LK >= kMemoMaxCount then
-      Break;
     if LEntries[I].IsDir then
       Continue;
     if System.Length(LEntries[I].Name) <= 5 then
@@ -273,6 +273,9 @@ begin
     Exit(False);
   LIds := StoreScanIds(LInbox);
   StoreSortStr(LIds);
+  { 超帽截断保首（排序后截，确定性；正常路径 SaveJson 配额前置，至此恒不超） }
+  if System.Length(LIds) > kMemoMaxCount then
+    System.SetLength(LIds, kMemoMaxCount);
   { pin/arch 取旧表与存活集交集（删掉的条目不复活标记） }
   if MemoStoreReadIndex(AHome, AKey, LDummy, LOldPin, LOldArch) then
   begin

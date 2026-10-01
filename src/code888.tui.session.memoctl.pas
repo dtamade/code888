@@ -3,13 +3,14 @@
 
   归属：S45g 同形（review 控制器形状）。TuiSession 持有本控制器实例，
   loop 经会话 public 方法装配（MemoOpen/Close/IsOpen/RowCount/KeyEvent/
-  RenderOverlay），装配点 home/key 经 SetMemoHome/SetWorkspaceKey 注入。
+  RenderOverlay），装配点 home/key 经 SetMemoHome 注入。
 
   持有什么：一件 **memo 瞬态态**（FOpen / 列表缓存 FEntries / 可见序
   FOrder / 选中 FSel / 过滤 FFilter / 新建缓冲 FEdit / 删除确认
   FConfirm / 提示 FNote；条目正文只读缓存，写经 memostore 落盘后
   重载——内存永远是盘的投影，不做第二真源）。
-  不持有什么：reducer 状态（只读借用 FState 判开合，memo 自持开合）；
+  不持有什么：reducer 状态（开合 memo 自持 FOpen，不借用会话状态指针；
+    键路经 keyroute 方法指针回调，不反向依赖）；
     主题（构造期传值）；home/key（装配注入值语义）。
 
   纯度：行文本/空态/过滤/排序/键分类的决策单源在
@@ -38,11 +39,10 @@ uses
 type
   TSessionTheme = code888.tui.theme.TTuiTheme;
   TSessionLayout = code888.tui.layout.TTuiLayout;
-  PTuiState = ^TTuiState;
 
   TMemoCtl = class
   public
-    constructor Create(AState: PTuiState; const ATheme: TSessionTheme);
+    constructor Create(const ATheme: TSessionTheme);
     destructor Destroy; override;
 
     { 装配注入（值语义；home '' = 无盘可用→只读空态） }
@@ -60,7 +60,6 @@ type
     procedure RenderOverlay(ABuf: TBuffer; const ALayout: TSessionLayout);
 
   private
-    FState: PTuiState;
     FTheme: TSessionTheme;
     FHome: string;
     FKey: string;
@@ -91,10 +90,9 @@ uses
   nextpas.core.time,
   code888.tui.memostore;
 
-constructor TMemoCtl.Create(AState: PTuiState; const ATheme: TSessionTheme);
+constructor TMemoCtl.Create(const ATheme: TSessionTheme);
 begin
   inherited Create;
-  FState := AState;
   FTheme := ATheme;
   FHome := '';
   FKey := '';
@@ -119,6 +117,9 @@ procedure TMemoCtl.SetMemoHome(const AHome, AKey: string);
 begin
   FHome := AHome;
   FKey := AKey;
+  { 切 home 即换桶：开着时当场重载，不展示旧桶残留（关着时 OpenMemo 会载） }
+  if FOpen then
+    Reload;
 end;
 
 procedure TMemoCtl.Reload;
@@ -578,10 +579,11 @@ begin
     System.SetLength(LRows, System.Length(LRows) + 1);
     LRows[System.High(LRows)] := LLine;
   end;
-  if System.Length(LRows) = 0 then
+  if System.Length(LVis) = 0 then
   begin
-    System.SetLength(LRows, 1);
-    LRows[0] := EmptyText;
+    { 空集恒给空态行（过滤零命中时过滤行 + 无匹配行并存，不过滤时单空态行） }
+    System.SetLength(LRows, System.Length(LRows) + 1);
+    LRows[System.High(LRows)] := EmptyText;
   end;
   { 编辑态附行：新建缓冲逐行（模板多行，逐行展开） }
   if FInEdit then
@@ -631,16 +633,18 @@ begin
     LCur := 0;
   if LCur >= System.Length(LRows) then
     LCur := System.Length(LRows) - 1;
-  LTop := ModalListTop(LCur, LShow, System.Length(LRows));
   LSelIdx := -1;
   if System.Length(LVis) > 0 then
   begin
-    { 选中行映射：过滤行占首行时偏移 1 }
+    { 选中行映射：过滤行占首行时偏移 1；滚动顶部按显示选中行算（同值） }
     if Trim(FFilter) <> '' then
       LSelIdx := FSel + 1
     else
       LSelIdx := FSel;
   end;
+  if LSelIdx >= 0 then
+    LCur := LSelIdx;
+  LTop := ModalListTop(LCur, LShow, System.Length(LRows));
   for I := LTop to LTop + LShow - 1 do
   begin
     LHint := LRows[I];

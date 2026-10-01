@@ -1106,12 +1106,36 @@ git status --short && git worktree list
   M2 行同步）；`inbox` 子目录名——CONTRACT §31 定义布局段，G2 按布局段例外落定；
   归档沉底换行（on 后选中行位指向另一条）——门测如实锁定该语义；
   `bench_tui` 无 memo 项——memo 非热路径（关态零 IO/零分配既有证据），不进 bench。
-- 全绿门（本次实测）：`test_memo` 27/0 + `test_app` 31/0 + `test_slash` 11/0 +
+- 全绿门（本次实测）：`test_memo` 29/0 + `test_app` 31/0 + `test_slash` 11/0 +
   `run-tui-shards.sh` 30/0（含 test_memo，脚本漏登记已补）+ `test_runner` 12/0 +
-  `check-modules` rc=0（233 单元）+ `check-duplication` + `docs-check` +
+  `check-modules` rc=0（234 单元）+ `check-duplication` + `docs-check` +
   `gen-test-count --check` PASS + 快照门 run=24 全过；`run-session-shards.sh`
   FAIL 系权威门二进制缺失（`build/bin/test_session` 未构建）+ 脚本自身注明
   分片 INFO-only（权威=全量二进制），非 memo 回归。
+
+## 附录 G M-memo 深度审查修复记录（2026-10-01，落地分支对象）
+
+只读三单元 + 集成 diff + main 侧 FM 增量（`taFilePaneNext/Prev`、
+`SetCompletionDirs` 三参、`RefreshChanges`、`FILE_PREVIEW/FLATTEN` 配额），
+六项有证据修复（门测钉住，不改行为契约）：
+
+- 单点 id 拒收：`MemoIsValidId` 补拒 `'.'`（与会话 `IsValidSessionId` 对齐；
+  `'.json'` 隐患虽被 `<=5` 长度守卫兜住，判据仍收紧），门测补 `.`/`..` 断言。
+- 超帽重建漂移：`StoreScanIds` 扫描侧截断会使保留集随 `readdir` 顺序漂移 →
+  全量扫描、排序后截断保首（确定性字典序前 1000），门测
+  `store rebuild deterministic`（1002 文件 → 头 `m-0000` 尾 `m-0999`）锁定。
+- 野指针借用：`TMemoCtl` 构造借 `@FState` 从未解引用 → 删 `FState` 字段与
+  `AState` 形参（`Create(const ATheme)`），会话侧调用点同步；装配注释同步。
+- 切桶残留：`SetSessionHome`/`SetMemoHome` 只换值不重载，开着切桶展示旧桶 →
+  `SetMemoHome` 开态当场 `Reload`，门测 `session memo home switch` 锁定。
+- 空态行丢失：过滤零命中时空态行被过滤行挤掉（行数恒 1，空态不可见）→
+  空集恒补空态行；选中滚动顶部按显示选中行算（与高亮同值），门测 render 段
+  补零命中渲染断言（CJK 宽格逐格 insert，行内按单字命中）。
+- 注释漂移：`text.utf8` uses 注记、`SetWorkspaceKey` 注入注记同步。
+- main 侧 FM 增量零冲突：`taFilePaneNext/Prev` 纯 reducer 空分支、
+  `SetCompletionDirs` 三参（调用点同文件）、`RefreshChanges` 新方法、
+  `FILE_*` 常量、`filepane` 新 feature 域单元，均不碰 memo 符号；
+  `check-modules` 233→234 系 FM 所致，memo 零新增。
 # code888 config 彻底完成整改 Plan（C-series · 现行单源追加章 · 2026-10-01）
 
 > 当前目标：彻底完成项目配置部分。主模块恒为 `config`（registry L2），一次主攻一个模块。

@@ -15,7 +15,7 @@ unit code888.tui.memo;
  *   - 模板借 grok flush 四节形；空存入走 NO_REPLY（拒收 + 提示，不落盘）。
  *
  * 零 FPC RTL；只用 nextpas.core.json(.builder/.value) + fs.path +
- * checksum.fnv64 + text.conv + tui.event（键分类）与 version 单源。
+ * checksum.fnv64 + text.conv/utf8 + tui.event（键分类）与 version 单源。
  * 不依赖 tree/session：序列化对输入零解释。
  *}
 
@@ -61,7 +61,8 @@ const
 
 { Id："m-<compactTs>-<tick6>"（复用 NewSessionId 形；调用方供时钟，纯函数） }
 function MemoIdNew(const ATsCompact: string; ATick: QWord): string;
-{ Id 合法：非空、无 / \、无 ..、无控制字符（复用会话 id 安全形） }
+{ Id 合法：非空、无 / \、无 ..、无单点、无控制字符（复用会话 id 安全形；
+  单点亦拒：'.' + '.json' 虽无害，但与会话 IsValidSessionId 对齐） }
 function MemoIsValidId(const AId: string): Boolean;
 
 { 序列化：条目 → {"v":1,"id":..,"created_at":..,"text":..,"topic_hint":..,"hash":".."} }
@@ -128,6 +129,8 @@ var
   I: Integer;
 begin
   if AId = '' then
+    Exit(False);
+  if (AId = '.') or (AId = '..') then
     Exit(False);
   for I := 1 to System.Length(AId) do
     if (AId[I] = '/') or (AId[I] = '\') or (Ord(AId[I]) < 32) then
