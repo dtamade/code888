@@ -59,7 +59,9 @@ begin
   { C6键收敛：补四缺 tools.review_high_risk(cvBool)/
     agent.budget_warn_threshold(cvInt Min0)/
     runtime.doom_loop_threshold(cvInt Min0)/share(cvStr)；
-    D9核定：键表共39键（含share；share为cli export中继键，消费见cli.pas:606）；
+    D9核定：键表共46键（39 + L6 七键：hub.enabled/hub.url/hub.transport/
+    hub.heartbeat_s/hub.backoff_s/tools.exec_mem_limit_mb/
+    tools.exec_cpu_limit_s；share为cli export中继键，消费见cli.pas:606）；
     收紧走两阶段（现版告警→下版退出 3，版号见 docs/config/CONTRACT）；
     provider.fallback/render_mermaid 有消费接线，保留不删。 }
   Keys := TStringArray.Create(

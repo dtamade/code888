@@ -98,11 +98,11 @@ flowchart LR
 
 ## §5b 工具执行上限（OOM 防线配置）
 
-* `tools.exec_mem_limit_mb` 缺省 512MB（钳制 64..8192，0/超界启动拒）：code888 只填纯数据，经 `core.process` 落实（Linux `RLIMIT_AS` / cgroup 切片、Windows Job Objects、macOS `RLIMIT_AS` 只存在于 core 内）；超限内核杀子进程，引擎收结构化错误继续服务。OOM 为具名失败 part + hook，不静默；未落地前 `doctor` 显“未强制”。
+* `tools.exec_mem_limit_mb` 缺省 512MB（钳制 64..8192，0=缺省走 512；越界 daemon 启动拒 exit 3 + `ToolExec` pre-spawn 拒，子进程永不建）：code888 只填纯数据，经 `core.process` 落实（Linux `RLIMIT_AS` / cgroup 切片、Windows Job Objects、macOS `RLIMIT_AS` 只存在于 core 内）；超限内核杀子进程，引擎收结构化错误继续服务。OOM 为具名失败 part + hook，不静默；`doctor` 第 6 行显隐生效值（裁决层，内核强制落地为 core 反哺项，未到前无内核帽）。
 * `tools.exec_cpu_limit_s` 缺省 60s（钳制 5..3600，超时走进程组杀含孙进程）。
 * 单次输出 64KiB 截断全平台同值：超限截断加 `truncated:true`，`events.jsonl` 只记截断后结果。现 `tools/CONTRACT.md` §5 仍为 51200（50KB），差异按 L6 对齐 tools（见 §9d 行），双值并存期验收以 CONTRACT 为准、修订刀见 §9d（本主源只提需求，不替代 CONTRACT 权威）。
 * 并发乘法封顶：`max_exec_concurrent × exec_mem_limit ≤ RAM × 0.6`，转 D37 进程执行通道配额（`Exec` 映射执行通道，见 runtime CONTRACT §3.8 待补行），超限排队再 shed。
-* `doctor` 显隐生效值：当前平台哪几层是内核强制、哪几层是裁决层。
+* `doctor` 显隐生效值：第 6 行 `hub/exec limits` 报标量生效值（`hub.enabled/transport（auto 落定 wss）/heartbeat/backoff/exec_mem/exec_cpu`，越界标 `(invalid: …)`、nil 标 `(defaults)`）；只报不拦，daemon 启动门处 fail-closed 拦（exit 3）。
 
 ## §6 双端同会话（多设备首版：可看可排队，不做合并）
 
@@ -129,7 +129,7 @@ flowchart LR
 
 * 准入：全局 16/144，agent lane 8/48（server 现 C3 `scMeta` 8/32 按本主源对齐为 8/48，见 §9d 行），`Exec` 走进程执行通道（= 执行通道，待 runtime CONTRACT §3.8 补映射行）；会话多只涨队列深度，不涨线程数（门在池前，排队者不占运行位）。
 * 裁决：permission 三档 `read-only / workspace / full-access` + `Exec` 主名白名单 + 网域 allowlist；冒烟与全量测试默认 `workspace` 档，高风险进审批。
-* 执行：超时杀 + 进程组回收 + 64KiB 输出帽 + §5b 内存帽与 CPU 帽 + 沙箱经 `core.process.sandbox`（`BuildBwrapCommand` 纯组装 + `BwrapAvailable` 探测，不可用 fail-closed 拒绝；默认禁网、私有 `/tmp`、仅逻辑根可写）；引擎主进程 OOM 分数调低、子进程调高为 core 反哺候选，未到前 `doctor` 标“裁决层非内核强制”。
+* 执行：超时杀 + 进程组回收 + 64KiB 输出帽 + §5b 内存帽与 CPU 帽（裁决层：pre-spawn 拒 + 超时门合并；内核强制落地为 core 反哺项） + 沙箱经 `core.process.sandbox`（`BuildBwrapCommand` 纯组装 + `BwrapAvailable` 探测，不可用 fail-closed 拒绝；默认禁网、私有 `/tmp`、仅逻辑根可写）；引擎主进程 OOM 分数调低、子进程调高为 core 反哺候选。
 * 观测：租户级 `TurnStats` + 池 `PoolPending` + 出站送达等式 + SHUT 阶段机；慢连接停读不踢，关停先刷再摘。
 
 ## §7 可观测
