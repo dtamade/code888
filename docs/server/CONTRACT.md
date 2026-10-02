@@ -74,6 +74,7 @@ LSP/JSON-RPC 请求
 | 规则 | 说明 |
 |------|------|
 | 路由键 | **sessionId**（与 D19 目录 id 一致或可映射） |
+| 无 sessionId 的 `state/get` | 即列表面：`sessions` 数组 + superset 行（L1 codeServer888 薄客户端只读面即此两形；不另设 `session/list` 方法，门测 `test_agent` 命名） |
 | 无 sessionId | 可创建新 id 并在响应中返回；或返回错误——**实现须选一种并在帮助/初始化结果中固定**（推荐：initialize/自定义 create 时分配） |
 | 隔离 | 不同 sessionId **禁止**共享可变 Session 状态 |
 | 与 D21 | 每个逻辑「agent 视图」仍是 runtime 持有**当前** Session；池负责切换/多实例（多 runtime 实例或单 runtime 切 Bind——实现二选一须在 ARCH 写死） |

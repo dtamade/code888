@@ -77,9 +77,10 @@ const
   { 媒体通道 2/8（生成网关稀缺，单提供方） }
   kSchedMediaMaxRunning = 2;
   kSchedMediaMaxQueued = 8;
-  { 元操作通道 8/32（内存快路径，宽松） }
+  { 元操作通道 8/48（L6 codeServer888 §6b 修订刀：与 agent lane 对齐；
+    C3 瞬时准入在 turn 洪泛下被排队误伤成 shed 风暴，见 TestTurnSubmitShed） }
   kSchedMetaMaxRunning = 8;
-  kSchedMetaMaxQueued = 32;
+  kSchedMetaMaxQueued = 48;
   { turn 提交通道 8/136（E4/C10：运行位 = turn 池上限 POOL_CAP，同值收敛；
     排队 128 = C9 最大档 TIER_B 整档可候：8+128=136 ≥ 128，C9 两档零拒绝；
     超出（洪泛）具名 shed，可重试。排队是深度不是线程——线程恒 8。）

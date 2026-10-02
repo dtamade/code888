@@ -17,6 +17,7 @@ uses
   nextpas.core.json.types,
   nextpas.core.thread.intf,
   code888.protocol,
+  code888.shared.shell,
   code888.tools.base;
 
 function TokenizeCommandLine(const S: string): TStringArray;
@@ -241,36 +242,11 @@ begin
 end;
 
 function ExecShellStartArgs(const AShell: string; const ACmd: string): TStringArray;
-var
-  L: string;
 begin
-  { T5 shell 启动表（纯函数；借 codex shell 分叉形，拒绝 zsh-fork 后端）：
+  { T5 shell 启动表委托 `shared.shell.ShellStartArgs` 单源（X1）：
     posix 系经 -c；powershell 经 -NoProfile -Command；cmd 经 /c；
     未知 shell 返回空数组（调用方 fail-closed）。绝不经 sh 隐式执行。 }
-  L := LowerCase(Trim(AShell));
-  if (L = 'zsh') or (L = 'bash') or (L = 'sh') then
-  begin
-    SetLength(Result, 2);
-    Result[0] := '-c';
-    Result[1] := ACmd;
-    Exit;
-  end;
-  if (L = 'powershell') or (L = 'pwsh') then
-  begin
-    SetLength(Result, 3);
-    Result[0] := '-NoProfile';
-    Result[1] := '-Command';
-    Result[2] := ACmd;
-    Exit;
-  end;
-  if L = 'cmd' then
-  begin
-    SetLength(Result, 2);
-    Result[0] := '/c';
-    Result[1] := ACmd;
-    Exit;
-  end;
-  Result := nil;
+  Result := ShellStartArgs(AShell, ACmd);
 end;
 
 function IsHighRiskCommand(const ACmd: string): Boolean;

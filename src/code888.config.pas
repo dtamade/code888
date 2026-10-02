@@ -128,9 +128,17 @@ function DiscoverConfigLayers(const ACandidates: array of string): TStringArray;
 function ConfigRedactValue(const AKey, AValue: string): string;
 
 { C16 env allowlist 纯谓词：allowlist = cli schema 键表子集硬编码最小集。
-  精确键 + 前缀通配（agent.*/provider.retry_*/tools.*/hooks.*/status_line*/
+  精确键 + 前缀通配（agent.*/hub.*/provider.retry_*/tools.*/hooks.*/status_line*/
   keybinds.*/session.project_roots）；其余丢弃。大小写不敏感。 }
 function EnvOverlayAllowed(const AKey: string): Boolean;
+
+{ L6 codeServer888：hub/执行上限纯判定（CONTRACT §19）。无 IO，无 core 依赖；
+  越界一律返 False/空由调用方启动拒，不静默钳制吞错。 }
+function HubTransportNormalize(const S: string): string;
+function ClampHubHeartbeatS(V: Int64): Int64;
+function HubBackoffParse(const S: string; out AMinS, AMaxS: Int64): Boolean;
+function ExecMemMbResolve(V: Int64; out AOk: Boolean): Int64;
+function ExecCpuSResolve(V: Int64; out AOk: Boolean): Int64;
 
 { D4 项目层 denylist 纯谓词：低信任层（版本库可提交的项目层）不可碰
   信任档位/隔离逃逸/路由身份/信任根六键（借 codex denylist 原则，不抄其层链）。
@@ -236,7 +244,7 @@ end;
 
 { C16：allowlist = cli schema 键表（code888.cli.support BuildCliConfigSchema）
   子集硬编码最小集。精确键：permission.profile/model.small_provider/clipboard/
-  render_mermaid。前缀：agent./session./provider.retry_/tools./hooks./
+  render_mermaid。前缀：agent./hub./session./provider.retry_/tools./hooks./
   status_line*/keybinds.；session.* 全前缀允许（M9 S5 env 契约例
   CODE888_SESSION__MAX_BUDGET，门测 test_config env-nested 锁定）。 }
 function EnvOverlayAllowed(const AKey: string): Boolean;
@@ -251,6 +259,7 @@ begin
      (K = 'session.project_roots') then
     Exit(True);
   if (System.Copy(K, 1, 6) = 'agent.') or
+     (System.Copy(K, 1, 4) = 'hub.') or
      (System.Copy(K, 1, 8) = 'session.') or
      (System.Copy(K, 1, 15) = 'provider.retry_') or
      (System.Copy(K, 1, 6) = 'tools.') or
@@ -273,6 +282,82 @@ begin
   Result := (K = 'permission.profile') or (K = 'tools.sandbox') or
     (K = 'tools.sandbox_writable') or (K = 'model.small_provider') or
     (K = 'hooks.tool_gate') or (K = 'hooks.trusted_sources');
+end;
+
+{ L6 codeServer888 CONTRACT §19：hub/执行上限纯判定。无 IO、无 core 依赖；
+  小写归一（LowerCase/Trim 沿既有谓词）；越界返 False/空由调用方启动拒。 }
+function HubTransportNormalize(const S: string): string;
+var
+  K: string;
+begin
+  K := LowerCase(Trim(S));
+  if K = '' then
+    Exit('auto');
+  if (K = 'auto') or (K = 'wss') or (K = 'quic') or (K = 'tcp') then
+    Exit(K);
+  Result := '';
+end;
+
+function ClampHubHeartbeatS(V: Int64): Int64;
+begin
+  if V <= 0 then
+    Exit(15);
+  if V > 120 then
+    Exit(120);
+  Result := V;
+end;
+
+function HubBackoffParse(const S: string; out AMinS, AMaxS: Int64): Boolean;
+var
+  P: Integer;
+  A, B: string;
+  E1, E2: Integer;
+begin
+  Result := False;
+  AMinS := 0;
+  AMaxS := 0;
+  P := Pos(',', S);
+  if P = 0 then
+    Exit;
+  A := Trim(System.Copy(S, 1, P - 1));
+  B := Trim(System.Copy(S, P + 1, Length(S)));
+  Val(A, AMinS, E1);
+  Val(B, AMaxS, E2);
+  if (E1 <> 0) or (E2 <> 0) then
+    Exit;
+  if (AMinS <= 0) or (AMaxS <= 0) or (AMinS > AMaxS) then
+    Exit;
+  if AMaxS > 300 then
+    AMaxS := 300;
+  if AMinS > AMaxS then
+    AMinS := AMaxS;
+  Result := True;
+end;
+
+function ExecMemMbResolve(V: Int64; out AOk: Boolean): Int64;
+begin
+  if V = 0 then
+  begin
+    AOk := True;
+    Exit(512);
+  end;
+  AOk := (V >= 64) and (V <= 8192);
+  if AOk then
+    Exit(V);
+  Result := 0;
+end;
+
+function ExecCpuSResolve(V: Int64; out AOk: Boolean): Int64;
+begin
+  if V = 0 then
+  begin
+    AOk := True;
+    Exit(60);
+  end;
+  AOk := (V >= 5) and (V <= 3600);
+  if AOk then
+    Exit(V);
+  Result := 0;
 end;
 
 function ValidateProjectLayerKeys(const AKeys: TStringArray): TStringArray;

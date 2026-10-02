@@ -440,6 +440,22 @@ begin
   CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'unknown session -> -32602');
 end;
 
+{ L1 codeServer888 §6：无 sessionId 的 state/get 即列表面（sessions 数组 + superset 行）。
+  薄客户端 L1 只读面（列表/快照）即此两形，不新增 session/list 方法。 }
+procedure TestStateGetNoSessionLists;
+var
+  D: TJsonRpcDecodeResult;
+  Root, Sessions: TJsonValue;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"srv-list-1","root":"/tmp"}}');
+  CheckTrue(D.Ok, 'create ok');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/state/get","params":{}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'empty params lists');
+  Root := JsonParse(D.Msg.Result).Root;
+  Sessions := Root.ObjectGet('sessions');
+  CheckTrue(Sessions.IsValid and (Sessions.Kind = jnkArray) and (Sessions.ArrayLen > 0), 'sessions array non-empty');
+end;
+
 procedure TestStateGet;
 var
   D: TJsonRpcDecodeResult;
@@ -3778,6 +3794,7 @@ begin
   T.Test('turn missing sessionId -32602', @TestTurnRunMissingSessionId);
   T.Test('turn unknown session -32602', @TestTurnRunUnknownSession);
   T.Test('state get', @TestStateGet);
+  T.Test('state get no session lists (L1)', @TestStateGetNoSessionLists);
   T.Test('unknown method -32601', @TestUnknownMethod);
   T.Test('schema covers dispatched methods (B185)', @TestSchemaCoversDispatchedMethods);
   T.Test('merge order+sources (k16)', @TestMergeCommandsOrderSources);

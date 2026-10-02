@@ -286,7 +286,7 @@ function GetState: SessionSnapshot;
 - **D37 默认**（`DefaultSchedLimits`，调用方可覆盖单字段调优）：
   全局 `16` 运行 / `144` 排队（C10 由 64 上调，见下 E2）；agent 旗舰 lane `8/48`
   （单批 8 全跑，与 `kTeamMaxMembers` 同值；50 agents 进 8 跑 + 42 排）；
-  文件 `8/32`；执行 `4/16`；网络 `4/16`；媒体 `2/8`；元操作 `8/32`。
+  文件 `8/32`；执行 `4/16`（`Exec` 工具归本通道，L6 codeServer888 §6b 映射）；网络 `4/16`；媒体 `2/8`；元操作 `8/48`（L6 codeServer888 §6b 修订刀：与 agent lane 对齐，防 turn 洪泛误伤 C3 瞬时准入）。
 - **判定序**（`SchedDecide`）：同路径忙 → 全局满 → 通道满 → 运行；
   任一满位走队列位判定：有位排队（`sdQueue`），队列满拒绝（`sdReject`，
   fail-closed 具名，`SchedRejectReason` 落 tool_result/error，不静默丢）。

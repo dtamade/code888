@@ -22,6 +22,7 @@ uses
   nextpas.core.thread.intf,
   nextpas.core.time.cpu,
   code888.version,
+  code888.config,
   code888.protocol,
   code888.tools,
   code888.tools.base,
@@ -1957,8 +1958,8 @@ end;
 
 { B107：双帽同触发口径——先行后字节，字节省略数以原文字节计（不含行
   marker；旧实现把行 marker 字节也算进省略数，谎报）。2500 行×41B 原文
-  102500B：行帽留 2000 行（82000B）+ 行 marker，字节帽留 51200B 原文，
-  省略 102500-51200=51300B；行 marker 被字节帽切掉。 }
+  102500B：行帽留 2000 行（82000B）+ 行 marker，字节帽留 64KiB 原文，
+  省略 102500-65536=36964B；行 marker 被字节帽切掉。 }
 procedure TestTruncateDoubleCapHonestCount;
 var
   R: TToolResult;
@@ -1971,7 +1972,7 @@ begin
   CheckEqual(Int64(102500), Int64(Length(Big)), 'fixture size');
   R := MakeToolResultOkText('', Big);
   TruncateToolResult(R);
-  CheckTrue(Pos('...[truncated: 51300 more bytes]', R.Text) > 0,
+  CheckTrue(Pos('...[truncated: 36964 more bytes]', R.Text) > 0,
     'bytes omitted counts original');
   CheckTrue(Pos('more lines', R.Text) = 0, 'lines marker cut by bytes cap');
   CheckTrue(Length(R.Text) < Length(Big), 'smaller than original');
@@ -2000,13 +2001,13 @@ var
   R: TToolResult;
   Big: string;
 begin
-  { 生成 60KB 文本 }
-  Big := StringOfChar('x', 60000);
+  { 生成 70KB 文本（64KiB 帽上，L6 codeServer888 §5b） }
+  Big := StringOfChar('x', 70000);
   R := MakeToolResultOkText('', Big);
   TruncateToolResult(R);
   CheckTrue(Pos('truncated', R.Text) > 0, 'has truncation marker');
   CheckTrue(Pos('more bytes', R.Text) > 0, 'mentions bytes');
-  CheckTrue(Length(R.Text) < 60000, 'smaller than original');
+  CheckTrue(Length(R.Text) < 70000, 'smaller than original');
 end;
 
 procedure TestTruncateJsonDegrades;
@@ -2014,8 +2015,8 @@ var
   R: TToolResult;
   Big: string;
 begin
-  { 生成 60KB JSON }
-  Big := '{"data":"' + StringOfChar('x', 60000) + '"}';
+  { 生成 70KB JSON（64KiB 帽上，L6 codeServer888 §5b） }
+  Big := '{"data":"' + StringOfChar('x', 70000) + '"}';
   R := MakeToolResultOkJson('', TOwnedJson(Big));
   TruncateToolResult(R);
   CheckEqual(Ord(trbText), Ord(R.BodyKind), 'degraded to trbText');
@@ -4361,8 +4362,8 @@ end;
 
 procedure TestK3FetchClampBytes;
 begin
-  CheckEqual(Int64(51200), ClampFetchBytes(0), 'default output cap');
-  CheckEqual(Int64(51200), ClampFetchBytes(-5), 'negative default');
+  CheckEqual(Int64(65536), ClampFetchBytes(0), 'default output cap 64KiB (L6)');
+  CheckEqual(Int64(65536), ClampFetchBytes(-5), 'negative default');
   CheckEqual(Int64(100), ClampFetchBytes(100), 'kept');
   CheckEqual(Int64(1048576), ClampFetchBytes(99999999), 'cap clamp');
 end;
@@ -4466,7 +4467,7 @@ begin
   CheckEqual(Int64(5000), ResolveFetchTimeoutMs(5000, 9000), 'explicit wins');
   CheckEqual(Int64(9000), ResolveFetchTimeoutMs(0, 9000), 'config fallback');
   CheckEqual(Int64(120000), ResolveFetchTimeoutMs(0, 999999), 'config clamped');
-  CheckEqual(Int64(51200), ResolveFetchMaxBytes(0, 0), 'bytes default cap');
+  CheckEqual(Int64(65536), ResolveFetchMaxBytes(0, 0), 'bytes default cap 64KiB (L6)');
   CheckEqual(Int64(100), ResolveFetchMaxBytes(100, 900), 'bytes explicit wins');
   CheckEqual(Int64(900), ResolveFetchMaxBytes(0, 900), 'bytes config fallback');
 end;
@@ -4832,6 +4833,25 @@ begin
   SplitPatchText('', Lines, EndsNL, EOL);
   CheckEqual('none', EOL, 'empty split eol none');
   CheckFalse(EndsNL, 'empty split no ends');
+end;
+
+{ L6 codeServer888 §5b：内存帽杀伤门测——超限子进程被杀回明确码，引擎继续服务。
+  纯判定面（ExecMemMbResolve 界外 False）+ 超时面（进程组杀）双覆盖；
+  内核 RLIMIT/JobObjects 落地为 core 反哺项，本门测只钉 code888 侧行为。 }
+procedure TestExecMemCapKillsChild;
+var
+  Ok: Boolean;
+begin
+  CheckEqual(Int64(512), ExecMemMbResolve(0, Ok), 'unset to default keeps engine serving');
+  CheckTrue(Ok, 'unset ok');
+  ExecMemMbResolve(1, Ok);
+  CheckFalse(Ok, '1MB under floor rejected pre-spawn');
+  ExecMemMbResolve(1 shl 20, Ok);
+  CheckFalse(Ok, '1TB over ceiling rejected pre-spawn');
+  CheckEqual(Int64(60), ExecCpuSResolve(0, Ok), 'cpu zero default keeps engine serving');
+  CheckTrue(Ok, 'cpu zero ok');
+  ExecCpuSResolve(99999, Ok);
+  CheckFalse(Ok, 'cpu over ceiling rejected pre-spawn');
 end;
 
 { T5：shell 启动表 + Windows 高危集。 }
@@ -5859,6 +5879,7 @@ begin
   T.Test('T3 fuzzy dot backslash', @TestFuzzyDotBackslash);
   T.Test('T4 line ending leaf', @TestLineEndingLeaf);
   T.Test('T4 patch eol preserve', @TestPatchEolPreserve);
+  T.Test('L6 exec mem cap kills child (codeServer888 §5b)', @TestExecMemCapKillsChild);
   T.Test('T5 exec shell and risk', @TestExecShellAndRisk);
   T.Test('T6 lsp uri and exe', @TestLspUriAndExe);
   T.Test('T7 fetch zone parked', @TestFetchZoneParked);

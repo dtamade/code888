@@ -52,7 +52,7 @@ end;
 procedure TestToolInject;
 begin
   CheckTrue(CODE888_TOOL_OUTPUT_MAX_LINES = 2000, 'tool lines 2000');
-  CheckTrue(CODE888_TOOL_OUTPUT_MAX_BYTES = 51200, 'tool bytes 50KiB');
+  CheckTrue(CODE888_TOOL_OUTPUT_MAX_BYTES = 65536, 'tool bytes 64KiB (L6 codeServer888 §5b revision knife)');
   CheckTrue(CODE888_TOOL_EXEC_DEFAULT_TIMEOUT_MS = 120000, 'exec default 2min');
   CheckTrue(CODE888_TOOL_EXEC_MAX_TIMEOUT_MS = 3600000, 'exec max 1h');
   CheckTrue(CODE888_TODO_MAX_ITEMS = 64, 'todo 64');

@@ -1303,6 +1303,43 @@ begin
   CheckTrue(EnvOverlayAllowed('session.max_budget'), 'session contract example');
 end;
 
+{ === L6 codeServer888：hub 前缀放行 + 七键纯判定 === }
+procedure TestHubPrefixAllowed;
+begin
+  CheckTrue(EnvOverlayAllowed('hub.enabled'), 'hub prefix allowed');
+  CheckTrue(EnvOverlayAllowed('HUB.TRANSPORT'), 'hub case-insensitive');
+end;
+
+{ === L6 codeServer888 §19：transport 归一 + 心跳钳制 + 退避解析 + 执行上限 === }
+procedure TestHubExecResolve;
+var
+  Ok: Boolean;
+  AMinS, AMaxS: Int64;
+begin
+  CheckEqual('auto', HubTransportNormalize(''), 'empty to auto');
+  CheckEqual('wss', HubTransportNormalize('WSS'), 'case-insensitive');
+  CheckEqual('', HubTransportNormalize('grpc'), 'unknown to empty');
+  CheckEqual(Int64(15), ClampHubHeartbeatS(0), 'zero to default');
+  CheckEqual(Int64(120), ClampHubHeartbeatS(999), 'over to max');
+  CheckTrue(HubBackoffParse('1,60', AMinS, AMaxS), 'good shape');
+  CheckEqual(Int64(1), AMinS, 'min kept');
+  CheckEqual(Int64(60), AMaxS, 'max kept');
+  CheckTrue(HubBackoffParse('1,9999', AMinS, AMaxS), 'over clamped');
+  CheckEqual(Int64(300), AMaxS, 'max clamped 300');
+  CheckFalse(HubBackoffParse('no-comma', AMinS, AMaxS), 'bad shape false');
+  CheckFalse(HubBackoffParse('9,3', AMinS, AMaxS), 'inverted false');
+  CheckEqual(Int64(512), ExecMemMbResolve(0, Ok), 'mem zero default');
+  CheckTrue(Ok, 'mem zero ok');
+  CheckEqual(Int64(1024), ExecMemMbResolve(1024, Ok), 'mem in range');
+  CheckTrue(Ok, 'mem in range ok');
+  CheckFalse(ExecMemMbResolve(16, Ok) = 16, 'mem under rejected');
+  CheckFalse(Ok, 'mem under not ok');
+  CheckEqual(Int64(60), ExecCpuSResolve(0, Ok), 'cpu zero default');
+  CheckTrue(Ok, 'cpu zero ok');
+  CheckFalse(ExecCpuSResolve(99999, Ok) = 99999, 'cpu over rejected');
+  CheckFalse(Ok, 'cpu over not ok');
+end;
+
 { === D4：项目层 denylist（谓词 + 键表校验） === }
 procedure TestProjectLayerDenied;
 var
@@ -1700,6 +1737,8 @@ begin
   T.Test('watch jitter converges (D2)', @TestWatchJitterConverges);
   T.Test('env allowlist policy (D3)', @TestEnvAllowlistPolicy);
   T.Test('project layer denied (D4)', @TestProjectLayerDenied);
+  T.Test('hub prefix allowed (L6)', @TestHubPrefixAllowed);
+  T.Test('hub exec resolve (L6)', @TestHubExecResolve);
   T.Test('without env view (D4)', @TestWithoutEnvView);
   T.Test('layer keys index (D4)', @TestLayerKeysIndex);
   T.Test('flat merge alias + version strip (D5)', @TestFlatMergeAliasVerStrip);

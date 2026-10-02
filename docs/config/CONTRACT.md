@@ -122,7 +122,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 
 ## 12. env allowlist（C16：已落地）
 
-- `EnvOverlayAllowed` 纯谓词 + `Rebuild` 注入后过滤：非 allow 键从合并视图删除，丢弃数记 `FEnvDropped`（`GetEnvDropped` 可查）。allow 集：精确键（`permission.profile/model.small_provider/clipboard/render_mermaid/session.project_roots`）+ 前缀（`agent./session./provider.retry_/tools./hooks./status_line*/keybinds.`）；`session.*` 全前缀允许（M9 S5 env 契约例 `CODE888_SESSION__MAX_BUDGET`，门测锁定）。既有 allow 键行为不变。
+- `EnvOverlayAllowed` 纯谓词 + `Rebuild` 注入后过滤：非 allow 键从合并视图删除，丢弃数记 `FEnvDropped`（`GetEnvDropped` 可查）。allow 集：精确键（`permission.profile/model.small_provider/clipboard/render_mermaid/session.project_roots`）+ 前缀（`agent./hub./session./provider.retry_/tools./hooks./status_line*/keybinds.`）；`session.*` 全前缀允许（M9 S5 env 契约例 `CODE888_SESSION__MAX_BUDGET`，门测锁定）。既有 allow 键行为不变。
 - 取舍书面（D3）：`provider.rate_/hedge_/fallback` 关闭——限流/熔断/ fallback 键只走文件层（经 `Validate` + 退出码 3 门），env 仅覆重试三元组；理由 fail-closed（env 注入无 `Validate` 门，限流误配直接改变出站行为）。`session.*` 全前缀保留——M9 S5 契约例 + 门测锁定，收窄即 breaking。`tools.*` 全前缀保留——数组键 env 注入仍经 `Validate` 类型门（坏值退出码 3）。schema 新增键必须同步评审本节 allowlist（双表一致由 `TestEnvAllowlistPolicy` 钉住）。
 - 丢弃审计：`GetEnvDropped` 计数保持；`GetLastErr` 不记丢弃（丢弃非错误，属 fail-closed 过滤）。
 
@@ -172,6 +172,24 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 
 - `{file:}` 秘密文件候选排队（keyring/脱敏前置落地后进队；借 opencode 原则，不实现）。
 - campaigns/MDM 书面拒绝见 §1（远端源/dismiss/kill-switch 三件套缺，单二进制无 PKI，路线图无阶段）。
+
+## 19. hub 与执行上限键（L6 codeServer888）
+
+键表（schema 见 `code888.cli.support.BuildCliConfigSchema`，L6 cli 刀同步加键；双表一致由 `TestEnvAllowlistSchemaConsistency` 钉住）：
+
+| 键 | 类型 | 缺省 | 钳制/枚举 | env |
+|---|---|---|---|---|
+| `hub.enabled` | bool | false | — | `CODE888_HUB__ENABLED` |
+| `hub.url` | str | `""`（空即不拨） | — | `CODE888_HUB__URL` |
+| `hub.transport` | str enum | `auto` | `auto\|wss\|quic\|tcp`；`quic` 无门面时启动拒（退出 3） | `CODE888_HUB__TRANSPORT` |
+| `hub.heartbeat_s` | int | 15 | 1..120 | `CODE888_HUB__HEARTBEAT_S` |
+| `hub.backoff_s` | str | `"1,60"` | `min,max` 形，上限 ≤300s | `CODE888_HUB__BACKOFF_S` |
+| `tools.exec_mem_limit_mb` | int | 512 | 0=未配走缺省；显式值 64..8192，余者启动拒 | `CODE888_TOOLS__EXEC_MEM_LIMIT_MB` |
+| `tools.exec_cpu_limit_s` | int | 60 | 0=未配走缺省；显式值 5..3600，余者启动拒 | `CODE888_TOOLS__EXEC_CPU_LIMIT_S` |
+
+- allowlist：`hub.` 前缀放行（本地生效、无出站副作用；token 键走标准 env 实践，见 §12 D3 取舍：`hub.url/token` 经 env 与文件 secret 同源 S15 语义）；`tools.` 前缀既有放行不变。
+- 纯判定（`src/code888.config.pas`，check-duplication 规则 11 白名单）：`HubTransportNormalize`（小写去空，非四值返空）、`ClampHubHeartbeatS`（≤0→15，>120→120）、`HubBackoffParse`（`"min,max"` 解析，坏形 False，上限钳 300）、`ExecMemMbResolve`/`ExecCpuSResolve`（0→缺省返 True；界内返 True；余者返 False 由调用方启动拒）。
+- `GetOrigin` 对七键同形可用（env/层路径/default），门测锁定 env 源。
 
 ---
 

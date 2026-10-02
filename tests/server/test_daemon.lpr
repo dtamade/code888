@@ -31,6 +31,7 @@ uses
   code888.server.diag,
   code888.version,
   code888.server.auth,
+  code888.server.discover,
   code888.server.gate,
   code888.provider,
   code888.provider.fake,
@@ -38,6 +39,23 @@ uses
     / GListener / GHome / GTestGates）已提取到共享单元，供 test_daemon 与
     benchmarks/turn/bench_turn 共用，避免第二套。 }
   test_daemon_fixture;
+
+{ L1 codeServer888 §3b：发现落盘纯面（缺省路径/pid/0700/僵尸清理/就绪门）。 }
+procedure TestDiscoverPaths;
+begin
+  CheckEqual('', DiscoverDefaultSockPath(''), 'empty home empty sock');
+  CheckEqual('', DiscoverDefaultPidPath(''), 'empty home empty pid');
+  CheckTrue(Pos('codeServer888.sock', DiscoverDefaultSockPath('/h/.code888')) > 0, 'sock name');
+  CheckTrue(Pos('codeServer888.pid', DiscoverDefaultPidPath('/h/.code888')) > 0, 'pid name');
+  CheckTrue(DiscoverDirIsPrivate(False, False), '0700 private');
+  CheckFalse(DiscoverDirIsPrivate(True, False), 'group bit fails');
+  CheckFalse(DiscoverDirIsPrivate(False, True), 'other bit fails');
+  CheckTrue(DiscoverStaleCleanupWanted(False), 'dead ping cleanup');
+  CheckFalse(DiscoverStaleCleanupWanted(True), 'live ping untouched');
+  CheckTrue(DiscoverReadyToConnect(True, True), 'ping plus readyz');
+  CheckFalse(DiscoverReadyToConnect(True, False), 'no readyz no connect');
+  CheckFalse(DiscoverReadyToConnect(False, True), 'no ping no connect');
+end;
 
 { 后台服务一个连接（Accept → Serve → 返回）}
 procedure ServeConnTask;
@@ -3158,6 +3176,7 @@ begin
   T.Test('reconnect served', @TestDaemonReconnect);
   T.Test('auth gate over tcp', @TestDaemonAuthGate);
   T.Test('uds control + shutdown', @TestDaemonUdsControl);
+  T.Test('discover paths (L1 codeServer888 §3b)', @TestDiscoverPaths);
   T.Test('stuck writer teardown bounded (B11)', @TestDaemonStuckWriterTeardownBounded);
   T.Test('dead-conn writer pump loss counted (H-G)', @TestWriterDeadConnPumpLossCounted);
   T.Test('K6.6 crash dump text shape', @TestK66DumpText);

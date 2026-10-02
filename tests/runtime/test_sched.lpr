@@ -157,6 +157,16 @@ end;
 
 { ── E4 turn 提交通道（C10：daemon turn 提交准入，D37 同形） ─────────── }
 
+{ L6 codeServer888 §6b：元操作通道与 agent lane 对齐 8/48（C3 瞬时准入防 turn 洪泛误伤）。 }
+procedure TestMetaCapsAligned;
+var
+  L: TSchedLimits;
+begin
+  L := DefaultSchedLimits;
+  CheckEqual(Int64(8), Int64(L.MetaCaps.MaxRunning), 'meta running 8');
+  CheckEqual(Int64(48), Int64(L.MetaCaps.MaxQueued), 'meta queued 48');
+end;
+
 procedure TestTurnCapsFrozen;
 var
   L: TSchedLimits;
@@ -466,6 +476,7 @@ begin
   T.Test('gate cancel timeout', @TestGateCancelAndTimeout);
   T.Test('gate fifty peak', @TestGateFiftyConcurrentPeak);
   T.Test('gate shared runtimes', @TestGateSharedAcrossRuntimes);
+  T.Test('meta caps aligned 8/48 (L6)', @TestMetaCapsAligned);
   T.Test('turn caps frozen', @TestTurnCapsFrozen);
   T.Test('turn lane queue reject', @TestTurnLaneQueueReject);
   T.Test('turn default fits C9 tiers', @TestTurnDefaultFitsC9Tiers);
