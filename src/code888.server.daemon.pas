@@ -981,14 +981,16 @@ begin
   end;
 end;
 
-{ 构造具名 shed 错帧（-32002 turn_shed，可重试；与 C10 同形）。 }
+{ 构造具名 shed 错帧（-32002 turn_shed，可重试；与 C10 同形）。
+  L3 codeServer888 §6：data 带 source 键（local-d37 本地门 / tenant-relay
+  出站租户桶，同形不同源，调用方按 source 分流）。 }
 function MakeTurnShed(const AMsg: TJsonRpcMessage; const AReason: string): string;
 var
   R: TJsonRpcMessage;
 begin
   R := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
     'server busy; turn shed (retryable): ' + AReason,
-    '{"code":"turn_shed","retryable":true}');
+    '{"code":"turn_shed","retryable":true,"source":"local-d37"}');
   CopyJsonRpcId(AMsg, R);
   Result := FramePayload(EncodeJsonRpcMessage(R));
 end;
@@ -1266,7 +1268,7 @@ begin
   TurnStatShed;
   AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
     'server busy; turn shed (retryable): ' + AReason,
-    '{"code":"turn_shed","retryable":true}');
+    '{"code":"turn_shed","retryable":true,"source":"local-d37"}');
   CopyJsonRpcId(AMsg, AResponse);
 end;
 
@@ -1309,7 +1311,7 @@ begin
         TurnStatShed;
         AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
           'server busy; turn shed (retryable): ' + GateReason,
-          '{"code":"turn_shed","retryable":true}');
+          '{"code":"turn_shed","retryable":true,"source":"local-d37"}');
         CopyJsonRpcId(AMsg, AResponse);
         AHasResponse := True;
         Exit;

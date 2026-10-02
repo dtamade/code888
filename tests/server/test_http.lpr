@@ -37,6 +37,7 @@ uses
   code888.server.relay.dial,
   code888.session,
   code888.session.core,
+  code888.session.cursor,
   code888.protocol;
 
 procedure TestRpcBridgeRoundtrip;
@@ -126,7 +127,7 @@ begin
   end;
 end;
 
-procedure TestFollowFilter;
+procedure TestFollowerQueuesWrites;
 var
   LServer: TAgentServer;
   LGates: TSessionGateTable;
@@ -134,15 +135,16 @@ var
   LResp: TJsonRpcMessage;
   LHas: Boolean;
   LStop: Boolean;
+  LHome: string;
 begin
+  { L3 codeServer888 §6：跟随者排队可写——读放行，turn 写进同一门排队
+    （不再只读拒）；仅 bind/unbind 仍拒。未知会话走正常缺席码（absent，
+    非 readonly），存在会话的 cancel/turn 按正常路径执行。 }
+  LHome := GetTempDir + 'code888-follow-l3-' + IntToStr(GetTickCount64);
   LGates := TSessionGateTable.Create;
   try
-    LServer := TAgentServer.Create('/tmp/code888-http-test', nil, LGates, nil, '', nil);
+    LServer := TAgentServer.Create(LHome, nil, LGates, nil, '', nil);
     try
-      LDec := DecodeJsonRpcMessage(
-        EncodeJsonRpcMessage(MakeJsonRpcRequest('1',
-          'code888/event/subscribe', '{"sessionIds":["s1"]}')));
-      CheckTrue(LDec.Ok, 'decode envelope ok');
       LServer.Handle(DecodeJsonRpcMessage(
         EncodeJsonRpcMessage(MakeJsonRpcRequest('1',
           'code888/event/subscribe', '{"sessionIds":["s1"]}'))).Msg,
@@ -151,14 +153,44 @@ begin
       CheckTrue(LServer.IsFollower, 'follower flagged');
       LServer.Handle(DecodeJsonRpcMessage(
         EncodeJsonRpcMessage(MakeJsonRpcRequest('2',
-          'code888/turn/cancel', '{"sessionId":"s1"}'))).Msg,
+          'code888/turn/run', '{"sessionId":"nope","text":"hi"}'))).Msg,
         LResp, LHas, LStop);
-      CheckTrue(LHas and (LResp.Kind = rkError), 'follower cancel refused');
+      CheckTrue(LHas and (LResp.Kind = rkError), 'follower turn unknown session errors');
       LDec := DecodeJsonRpcMessage(EncodeJsonRpcMessage(LResp));
-      CheckTrue(LDec.Ok, 'follower error envelope decodes');
-      CheckEqual(-32602, LDec.Msg.Error.Code, 'follower cancel code');
-      CheckTrue(LDec.Msg.Error.Message <> '', 'follower error message');
-      CheckTrue(Pos('"code":"readonly"', LDec.Msg.Error.Data) > 0, 'follower readonly data code');
+      CheckTrue(LDec.Ok, 'follower turn error envelope decodes');
+      CheckEqual(-32602, LDec.Msg.Error.Code, 'follower turn normal-path code');
+      CheckTrue(Pos('"code":"absent"', LDec.Msg.Error.Data) > 0, 'follower turn absent not readonly');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('3',
+          'code888/turn/cancel', '{"sessionId":"nope"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkError), 'follower cancel unknown errors');
+      LDec := DecodeJsonRpcMessage(EncodeJsonRpcMessage(LResp));
+      CheckEqual(-32602, LDec.Msg.Error.Code, 'follower cancel normal-path code');
+      CheckTrue(Pos('"code":"absent"', LDec.Msg.Error.Data) > 0, 'follower cancel absent not readonly');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('4',
+          'code888/session/create', '{"id":"follow-q1","root":"/tmp"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'create session first');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('5',
+          'code888/turn/cancel', '{"sessionId":"follow-q1"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'follower cancel runs normal path');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('6',
+          'code888/turn/run', '{"sessionId":"follow-q1","text":"hi"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'follower turn queued and ran');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('7',
+          'code888/session/bind', '{"sessionId":"follow-q1","worktree_id":"w1"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkError), 'follower bind still refused');
+      LDec := DecodeJsonRpcMessage(EncodeJsonRpcMessage(LResp));
+      CheckEqual(-32602, LDec.Msg.Error.Code, 'follower bind code');
+      CheckTrue(Pos('"code":"readonly"', LDec.Msg.Error.Data) > 0, 'follower bind readonly kept');
     finally
       LServer.Free;
     end;
@@ -213,6 +245,57 @@ begin
       CheckTrue(LHas and (LResp.Kind = rkError), 'absent session refused');
       CheckEqual(-32602, LResp.Error.Code, 'absent code');
       CheckTrue(Pos('"code":"absent"', LResp.Error.Data) > 0, 'absent data code');
+    finally
+      LServer.Free;
+    end;
+  finally
+    LGates.Free;
+  end;
+end;
+
+{ L3 codeServer888 §6a/§9b-S3：一端断线一端写，重连 cursor 续传零重放。
+  链路三件全走 shipped 真路径：L1a SessionEventCursorFind 行位 → L1b
+  replay{cursor,isReplay} 去重 → deduped 真相短路；未知消息 cursor=0
+  即非去重正常跑（不静默吞）。 }
+procedure TestReconnectCursorResume;
+var
+  LServer: TAgentServer;
+  LGates: TSessionGateTable;
+  LResp: TJsonRpcMessage;
+  LHas: Boolean;
+  LStop: Boolean;
+  LHome, WKey: string;
+  LSess: TSession;
+  K: Integer;
+begin
+  LHome := GetTempDir + 'code888-reconnect-l3-' + IntToStr(GetTickCount64);
+  LSess := TSession.Create('rsess3', '/proj/a');
+  LSess.EnablePersist(LHome, '');
+  LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
+  LSess.RecordMessage(MakeTextMessage('rm2', mrAssistant, 'second'), 'unit');
+  LSess.SaveMeta;
+  LSess.Free;
+  WKey := EncodeWorkspaceKey('/proj/a');
+  K := SessionEventCursorFind(LHome, WKey, 'rsess3', 'rm2');
+  CheckTrue(K > 0, 'cursor row found for rm2');
+  CheckEqual(Int64(0), Int64(SessionEventCursorFind(LHome, WKey, 'rsess3', 'no-such')),
+    'unknown message cursor zero');
+  LGates := TSessionGateTable.Create;
+  try
+    LServer := TAgentServer.Create(LHome, nil, LGates, nil, '', nil);
+    try
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('0',
+          'code888/session/load', '{"id":"rsess3"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'load session first');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('1',
+          'code888/turn/run', '{"sessionId":"rsess3","text":"hi","replay":{"cursor":' +
+          IntToStr(K) + ',"isReplay":true}}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'reconnect cursor accepted');
+      CheckTrue(Pos('"deduped":true', LResp.Result) > 0, 'reconnect zero replay deduped');
     finally
       LServer.Free;
     end;
@@ -471,8 +554,9 @@ begin
   T.Test('rpc bridge bad frame', @TestRpcBridgeBadFrame);
   T.Test('rpc bridge unauthorized', @TestRpcBridgeUnauthorized);
   T.Test('router assembly', @TestRouterAssembly);
-  T.Test('follow filter + cancel refused', @TestFollowFilter);
+  T.Test('follow queues writes (L3)', @TestFollowerQueuesWrites);
   T.Test('resume dedup gate (R3 L1b)', @TestResumeDedupGate);
+  T.Test('reconnect cursor resume zero-replay (L3 S3)', @TestReconnectCursorResume);
   T.Test('relay ticket windows (R3 L2)', @TestRelayTicketWindows);
   T.Test('relay backoff heartbeat (R3 L2)', @TestRelayBackoffHeartbeat);
   T.Test('relay dial loopback (R3 dial)', @TestRelayDialLoopback);

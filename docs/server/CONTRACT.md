@@ -333,10 +333,11 @@ function ParseIdentityParams(const P: TJsonValue;
 - **形态**：TCP daemon 同端口合流（首字节 sniff 为 HTTP 动词即转 H1 会话，余下走 LSP 帧；全程无新线程）。转交经 core `http.server` 新门面 `ServeAcceptedHttpConn`（sniff 消费段 prefix 重放落 core，禁 `http.impl.*` 直链）；禁出站 client，禁 QUIC-UDP 直连。
 - **路由**：`/healthz` + `/readyz` 免鉴权（`HealthCheckMiddleware`）；`/rpc` 走 `THttpAgentBridge.HandleRpcJson`（Decode → `TAgentServer.Handle` → Encode，与 TCP LSP 帧同语义）；`/ws` 双向承载 JSON-RPC（鉴权失败静默 `Exit` + `Origin: null` 拒）；`/event` SSE 首帧 `server.connected`（鉴权失败 401）；`/ui/*` 见 `server.web`（自持三页 + PWA 壳，无外域）。
 - **鉴权双通道 fail-closed**：`Authorization: Bearer <token>` 经 `core.text.strings.StringsCutPrefix` 单源剥离（禁 `System.Copy` 直调；空/短串/大小写不匹配一律 miss）回落 `?auth_token=`；服务端 `AAuthToken <> ''` 且不等即 `/rpc` 401 `-32001` / `/ws` 静默断 / `/event` 401；`server.auth` 空白 token 视为缺失；`cli.serverops` 非回环无 token 拒启。
-- **跟随语义**：`code888/event/subscribe{sessionIds:[...]}` 覆盖写跟随集，`IsFollower` 恒真；`run/cancel/bind/unbind` 四写操作一律 `-32602` 只读，读放行；门在 session 域统一入口先于 `Find`（防 `unknown session` 掩盖只读语义）。
-- **过渡注记（codeServer888 §6，L3 修订刀）**：跟随者改排队可写（读放行、写进排队满才具名 shed、仅审批后到回明确拒绝码）；本节现行全拒在 L3 前按本主源执行，修订刀见 `plans/codeServer888.md` §9d。
+- **跟随语义（L3 codeServer888 §6 修订刀已落，2026-10-02）**：`code888/event/subscribe{sessionIds:[...]}` 覆盖写跟随集，`IsFollower` 恒真；读放行，`turn/run` 进同一门排队（满才具名 `-32002` shed，`data.source=local-d37`），`turn/cancel` 并发打断两端同见；仅 `bind/unbind`（连接归属管理）仍 `-32602` 只读；审批后到明确码待审批 RPC 刀（L3-open）。门测 `test_http`（`follow queues writes` + `reconnect cursor resume zero-replay`）。
+- **shed 同形不同源（L3 P1b）**：本地 D37 shed 与出站租户桶 shed 同为 `-32002` + `retryable:true`，`data.source` 注来源（`local-d37` / `tenant-relay`），调用方按源分流；门测 `test_daemon` C10 断言源键。
+- **排队三信号与恢复谓词（L3 P2a/P1c）**：`code888.server.signals` 纯面（排队位 + 预计等待 + 生效序回显判定，读数由调用方经 TurnStats/门表传入）+ `TSessionGateTable.QueueDepth` 在队深度读面（门测 `test_agent` 锁步）；`code888.server.diag.KillRecoveryAction`（已落盘重放 / 在飞取消标记 / 未准入丢弃，`kKillRecoveryRestoresQueue=False`，门测 `test_daemon`）。
 - **事件驱动**：`ServerHttpOptions`（`Production` + threaded 回退 epoll）为生产缺省单源；`NewServerHttpServer` 同规则强制（经 `http.base` 复出枚举，不直链 `impl`）。H1 会话是阻塞驱动：转交前连接切回阻塞（只影响本连接执行池 worker，reactor 不受影响）；reactor 只做摘除不跑会话。
-- **门测**：`test_http` **11** 绿（往返/坏帧/未授权/装配/跟随 + 取消拒/三页装配/Bearer 单源 fail-closed/事件驱动缺省 + 动词判定/sniff 回环/同连接 200 回环）。
+- **门测**：`test_http` **17→18** 绿（往返/坏帧/未授权/装配/跟随排队可写 + 重连 cursor 续传零重放 + 三页装配/Bearer 单源 fail-closed/事件驱动缺省 + 动词判定/sniff 回环/同连接 200 回环）。
 
 ## 10. 相关文档
 

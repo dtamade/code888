@@ -74,7 +74,9 @@ begin
     'keybinds.cancel', 'keybinds.subview_next',
     'keybinds.scroll_top', 'keybinds.scroll_bottom',
     'tools.review_high_risk', 'agent.budget_warn_threshold',
-    'runtime.doom_loop_threshold', 'share');
+    'runtime.doom_loop_threshold', 'share',
+    'hub.enabled', 'hub.url', 'hub.transport', 'hub.heartbeat_s',
+    'hub.backoff_s', 'tools.exec_mem_limit_mb', 'tools.exec_cpu_limit_s');
   Result := nil;
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
@@ -243,6 +245,48 @@ begin
     begin
       R := SchemaRule(Keys[I], cvStr);
     end
+    { L6 codeServer888 §5/§5b：hub 五键 + 执行两键（CONTRACT §19；
+      缺省与钳制见 config 纯判定 HubTransportNormalize/ClampHubHeartbeatS/
+      HubBackoffParse/ExecMemMbResolve/ExecCpuSResolve）。 }
+    else if Keys[I] = 'hub.enabled' then
+    begin
+      R := SchemaRule(Keys[I], cvBool);
+    end
+    else if Keys[I] = 'hub.url' then
+    begin
+      R := SchemaRule(Keys[I], cvStr);
+    end
+    else if Keys[I] = 'hub.transport' then
+    begin
+      R := SchemaRule(Keys[I], cvStr);
+      SetLength(R.Enum, 4);
+      R.Enum[0] := 'auto';
+      R.Enum[1] := 'wss';
+      R.Enum[2] := 'quic';
+      R.Enum[3] := 'tcp';
+    end
+    else if Keys[I] = 'hub.heartbeat_s' then
+    begin
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 1;
+      R.Max := 120;
+    end
+    else if Keys[I] = 'hub.backoff_s' then
+    begin
+      R := SchemaRule(Keys[I], cvStr);
+    end
+    else if Keys[I] = 'tools.exec_mem_limit_mb' then
+    begin
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+      R.Max := 8192;
+    end
+    else if Keys[I] = 'tools.exec_cpu_limit_s' then
+    begin
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+      R.Max := 3600;
+    end
     else
     begin
       R := SchemaRule(Keys[I], cvInt);
@@ -273,7 +317,7 @@ end;
 function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray;
 begin
   Result := nil;
-  SetLength(Result, 5);
+  SetLength(Result, 6);
   Result[0].Name := 'build binary';
   Result[0].Ok := DoctorBinaryPresent(AExePath);
   Result[0].Severe := True;
@@ -295,6 +339,12 @@ begin
   Result[4].Ok := FileExists(PathJoinN([ACwd, '.code888', 'config.toml']));
   if not Result[4].Ok then
     Result[4].Detail := PathJoinN([ACwd, '.code888', 'config.toml']) + ' not found (optional)';
+  { L6 codeServer888 §5b：hub/执行上限生效值行（未配显缺省；越界标未强制，
+    落地前只报不拦，见 §5b doctor 行）。 }
+  Result[5].Name := 'hub/exec limits';
+  Result[5].Ok := True;
+  Result[5].Detail := 'hub.enabled=false hub.transport=auto heartbeat=15s ' +
+    'exec_mem=512MB exec_cpu=60s (defaults; unforced until L6 lands)';
 end;
 
 function TrustedServerProfileWarning(const ACfg: TConfig): string;

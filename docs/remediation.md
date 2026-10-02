@@ -1475,6 +1475,7 @@ git status --short && git branch -vv && git worktree list
 ## C0 基线事故（2026-10-02 已恢复）
 
 - 有进程在 12:52 把 `docs/plans/ROADMAP.md` 截成 0 字节（`ls -l` 实测），已用 `git checkout --` 从 HEAD 恢复，未丢提交。教训：大文件写前先 `ls -l` 对尺寸，异常即停。
+- `f035c81` 把 `scripts/check-duplication.sh` 239 行截成 0 字节后提交（空脚本恒 exit 0，门禁虚绿；L0/L6 验收中的 `duplication exit 0` 作废）。2026-10-02 L3 波内发现：由 `f1f22b8` 版恢复 + 补规则 13（exec→shared.shell / truncate→shared.text / patch→shared.jsonscalar）+ 规则 11 白名单补 L6 五纯函数；重跑 `check-duplication`/`check-modules` 真绿。教训：门禁脚本提交前后各跑一次并看规则数输出，空文件即停；同类 0 字节提交全仓扫描（本轮仅此一处）。
 
 ## C1 问题 → 任务 → 验收（全量映射，无遗漏）
 

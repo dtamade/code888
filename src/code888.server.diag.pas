@@ -44,6 +44,19 @@ function DiagNotificationSendFaces: string;
 function DiagNotificationLine(AKind: TDiagNotificationKind; const AMessage: string): string;
 { 诊断快照（版本行 + 已登记模块错误码面清单；纯文本，多行） }
 function DiagSnapshot: string;
+{ L3 codeServer888 §6 kill-9 恢复谓词（纯面先行；真相重放 + 席位重建）。
+  启动时会话真相只从 events.jsonl 重载（已落盘即重放），在飞一律按取消/
+  重放处理（isReplay 去重兜底），排队位与出站余量不恢复（门席位随新
+  TSessionGateTable 重建）。本谓词即该策略的可断言形态；调用方为启动
+  恢复装配（见 daemon 收尾/装配注记）。 }
+type
+  TKillRecoveryAction = (kraReplay, kraCancelMark, kraDrop);
+
+{ 恢复分类：已落盘即重放；在飞未落盘即取消标记；排队未准入/出站余量即丢弃。 }
+function KillRecoveryAction(ACommitted, AWasInFlight: Boolean): TKillRecoveryAction;
+{ 排队位与出站余量不恢复（冻结 False；门席位重建代替恢复）。 }
+const
+  kKillRecoveryRestoresQueue = False;
 
 implementation
 
@@ -52,6 +65,15 @@ uses
   nextpas.core.text.conv,
   nextpas.core.fs,
   nextpas.core.path;
+
+function KillRecoveryAction(ACommitted, AWasInFlight: Boolean): TKillRecoveryAction;
+begin
+  if ACommitted then
+    Exit(kraReplay);
+  if AWasInFlight then
+    Exit(kraCancelMark);
+  Result := kraDrop;
+end;
 
 function CrashDumpText(const AClassName, AMessage, ATs: string): string;
 var

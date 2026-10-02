@@ -1139,12 +1139,14 @@ var
   I: Integer;
 begin
   Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64', '/nonexistent-cwd-64');
-  CheckEqual(5, Length(Diag), 'five rows, no core path row');
+  CheckEqual(6, Length(Diag), 'six rows, no core path row');
   CheckEqual('build binary', Diag[0].Name, 'row 1 binary');
   CheckEqual('openai key', Diag[1].Name, 'row 2 openai');
   CheckEqual('claude key', Diag[2].Name, 'row 3 claude');
   CheckEqual('user config', Diag[3].Name, 'row 4 user config');
   CheckEqual('project config', Diag[4].Name, 'row 5 project config');
+  CheckEqual('hub/exec limits', Diag[5].Name, 'row 6 hub exec limits (L6)');
+  CheckTrue(Diag[5].Ok, 'limits row reports defaults pre-land');
   for I := 0 to High(Diag) do
     CheckTrue(Diag[I].Name <> 'core path', 'no core path noise');
   CheckTrue(Diag[0].Ok, 'running binary ok');
@@ -1291,7 +1293,7 @@ end;
 
 { M9 S3: 无 --config 旗标时自动发现用户级配置 }
 { D3：schema↔allowlist 双表一致（CONTRACT §12 取舍书面钉住）——遍历 live schema，
-  闭集 7 键 env 关闭，其余 32 键 env 放行；任一漂移即红。 }
+  闭集 7 键 env 关闭，其余 39 键 env 放行（含 L6 hub5/exec2）；任一漂移即红。 }
 procedure TestEnvAllowlistSchemaConsistency;
 var
   S: TConfigSchema;
@@ -1306,7 +1308,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(39, Length(S), 'schema 39 keys');
+  CheckEqual(46, Length(S), 'schema 46 keys (39 + L6 hub5/exec2)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -1321,7 +1323,41 @@ begin
       Inc(AllowedCount);
     end;
   CheckEqual(7, ClosedCount, 'seven closed keys');
-  CheckEqual(32, AllowedCount, 'thirty-two allowed keys');
+  CheckEqual(39, AllowedCount, 'thirty-nine allowed keys (32 + L6 hub5/exec2)');
+end;
+
+{ === L6 codeServer888：七键 schema 面（存在性 + 钳制 + 枚举 + 计数 46） === }
+procedure TestHubExecSchemaKeys;
+var
+  S: TConfigSchema;
+  I, Found: Integer;
+  function FindRule(const K: string): TConfigRule;
+  var
+    J: Integer;
+  begin
+    for J := 0 to High(S) do
+      if LowerCase(S[J].Key) = K then
+        Exit(S[J]);
+    Result.Key := '';
+  end;
+begin
+  S := BuildCliConfigSchema;
+  CheckEqual(46, Length(S), 'seven keys in schema');
+  CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');
+  CheckEqual(4, Length(FindRule('hub.transport').Enum), 'transport enum four');
+  CheckEqual('auto', FindRule('hub.transport').Enum[0], 'transport default first');
+  CheckEqual(Int64(1), FindRule('hub.heartbeat_s').Min, 'heartbeat min');
+  CheckEqual(Int64(120), FindRule('hub.heartbeat_s').Max, 'heartbeat max');
+  CheckEqual(Int64(0), FindRule('tools.exec_mem_limit_mb').Min, 'mem min unset');
+  CheckEqual(Int64(8192), FindRule('tools.exec_mem_limit_mb').Max, 'mem max');
+  CheckEqual(Int64(3600), FindRule('tools.exec_cpu_limit_s').Max, 'cpu max');
+  Found := 0;
+  for I := 0 to High(S) do
+    if (LowerCase(S[I].Key) = 'hub.enabled') or
+       (LowerCase(S[I].Key) = 'hub.url') or
+       (LowerCase(S[I].Key) = 'hub.backoff_s') then
+      Inc(Found);
+  CheckEqual(3, Found, 'bool/url/backoff present');
 end;
 
 procedure TestCliAutoDiscoverConfig;
@@ -10326,6 +10362,7 @@ begin
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('env allowlist schema consistency (D3)', @TestEnvAllowlistSchemaConsistency);
+  T.Test('hub exec schema keys (L6)', @TestHubExecSchemaKeys);
   T.Test('cli session bad home fail-closed (B168)', @TestCliSessionBadHome);
   T.Test('cli analyze mid-turn persist fail-closed (B171)', @TestCliAnalyzeMidTurnPersistFailClosed);
   T.Test('cli render_mermaid schema (K38)', @TestCliRenderMermaidSchema);

@@ -2570,13 +2570,10 @@ begin
   IdV := P.ObjectGet('sessionId');
   if IdV.IsValid and (IdV.Kind = jnkString) then
     SessId := IdV.AsStr.ToString;
-  { M14 R2: 跟随连接只读先行——置过 sessionIds 过滤的连接任何 session 域
-    写操作（run/cancel/bind/unbind）一律拒绝，不触 runtime；读操作放行。
-    先于 SessId/Find 判定，否则跟随者用不存在的 sessionId 只能拿到
-    unknown session，漏掉只读语义（test_http follow 用例锁定）。 }
-  if IsFollower and ((AMsg.Method = 'code888/turn/run') or
-     (AMsg.Method = 'code888/turn/cancel') or
-     (AMsg.Method = 'code888/session/bind') or
+  { L3 codeServer888 §6 跟随者排队可写（server CONTRACT §9.4 修订刀已落）：
+    读放行，turn 写进同一门排队（满才具名 shed）；cancel 并发打断两端同见；
+    仅 bind/unbind（连接归属管理）仍拒；审批后到明确码待审批 RPC 刀。 }
+  if IsFollower and ((AMsg.Method = 'code888/session/bind') or
      (AMsg.Method = 'code888/session/unbind')) then
   begin
     AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,

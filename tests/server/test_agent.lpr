@@ -28,6 +28,7 @@ uses
   code888.server.daemon,
   code888.server.agent.documents,
   code888.server.gate,
+  code888.server.signals,
   code888.server.conn,
   code888.server.schema,
   code888.server.commands,
@@ -442,6 +443,45 @@ end;
 
 { L1 codeServer888 §6：无 sessionId 的 state/get 即列表面（sessions 数组 + superset 行）。
   薄客户端 L1 只读面（列表/快照）即此两形，不新增 session/list 方法。 }
+{ L3 codeServer888 §6 三信号纯面（排队位 + 预计等待 + 生效序回显判定）。 }
+procedure TestQueueSignalsPure;
+begin
+  CheckEqual(Int64(-1), QueuePosition(3, 3), 'admitted no queue');
+  CheckEqual(Int64(0), QueuePosition(4, 3), 'first waiter position zero');
+  CheckEqual(Int64(2), QueuePosition(6, 3), 'third waiter position two');
+  CheckEqual(Int64(0), QueueWaitEstimateMs(-1, 400), 'no queue no wait');
+  CheckEqual(Int64(0), QueueWaitEstimateMs(2, 0), 'no peak no wait');
+  CheckEqual(Int64(800), QueueWaitEstimateMs(2, 400), 'position times peak');
+  CheckEqual(Int64(7), SteerEffectiveOrder(4, 3), 'consumed plus queued');
+  CheckEqual(Int64(-1), SteerEffectiveOrder(-1, 3), 'bad input rejected');
+  CheckTrue(QueueSignalsReady(0, 0, True), 'all three ready');
+  CheckFalse(QueueSignalsReady(-1, 0, True), 'missing position not ready');
+  CheckFalse(QueueSignalsReady(0, 0, False), 'missing cancel not ready');
+end;
+
+{ L3 codeServer888 §6/§9b-S1：排队位可见——门在队深度读面直驱真门闩
+  （缺席 0 → 持有 1 → 释放 0），并与纯位置公式锁步（后来者位 = 深度-1）。 }
+procedure TestGateQueueDepthVisible;
+var
+  G: TSessionGateTable;
+begin
+  G := TSessionGateTable.Create;
+  try
+    CheckEqual(Int64(0), G.QueueDepth('q-none'), 'absent session depth zero');
+    G.Acquire('q-1');
+    try
+      CheckEqual(Int64(1), G.QueueDepth('q-1'), 'holder occupies one seat');
+      CheckEqual(Int64(0), G.QueueDepth('q-other'), 'other session unaffected');
+      CheckEqual(Int64(0), QueuePosition(1, 0), 'newcomer behind holder is first waiter');
+    finally
+      G.Release('q-1');
+    end;
+    CheckEqual(Int64(0), G.QueueDepth('q-1'), 'released seat drains');
+  finally
+    G.Free;
+  end;
+end;
+
 procedure TestStateGetNoSessionLists;
 var
   D: TJsonRpcDecodeResult;
@@ -3795,6 +3835,8 @@ begin
   T.Test('turn unknown session -32602', @TestTurnRunUnknownSession);
   T.Test('state get', @TestStateGet);
   T.Test('state get no session lists (L1)', @TestStateGetNoSessionLists);
+  T.Test('queue signals pure (L3)', @TestQueueSignalsPure);
+  T.Test('gate queue depth visible (L3 S1)', @TestGateQueueDepthVisible);
   T.Test('unknown method -32601', @TestUnknownMethod);
   T.Test('schema covers dispatched methods (B185)', @TestSchemaCoversDispatchedMethods);
   T.Test('merge order+sources (k16)', @TestMergeCommandsOrderSources);

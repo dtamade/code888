@@ -1412,8 +1412,19 @@ begin
   CheckTrue(Pos('session=TSessionEventPhase', S) > 0, 'session phase face listed');
 end;
 
-procedure TestK17NotificationTyped;
-var
+{ L3 codeServer888 §6 kill-9 恢复谓词（P1c）：已落盘即重放（在飞亦重放，
+  isReplay 去重兜底）；在飞未落盘即取消标记；排队未准入/出站余量即丢弃
+  （kKillRecoveryRestoresQueue 冻结 False，门席位重建代替恢复）。 }
+procedure TestKillRecoveryPredicate;
+begin
+  CheckTrue(KillRecoveryAction(True, False) = kraReplay, 'committed replays');
+  CheckTrue(KillRecoveryAction(True, True) = kraReplay, 'committed in-flight still replays');
+  CheckTrue(KillRecoveryAction(False, True) = kraCancelMark, 'uncommitted in-flight cancel-marked');
+  CheckTrue(KillRecoveryAction(False, False) = kraDrop, 'queued unadmitted dropped');
+  CheckFalse(kKillRecoveryRestoresQueue, 'queue position never restored');
+end;
+
+procedure TestK17NotificationTyped;var
   K: TDiagNotificationKind;
   Faces: string;
   Count, P: Integer;
@@ -2054,6 +2065,10 @@ begin
           begin
             CheckTrue(Pos('retryable', D.Msg.Error.Data) > 0,
               'shed error retryable (conn ' + IntToStr(K) + ')');
+            { L3 codeServer888 §6：shed 同形不同源——本地 D37 shed 必带
+              source=local-d37，出站租户桶带 source=tenant-relay。 }
+            CheckTrue(Pos('local-d37', D.Msg.Error.Data) > 0,
+              'shed source local-d37 (conn ' + IntToStr(K) + ')');
             Inc(ShedN);
           end
           else
@@ -3183,6 +3198,7 @@ begin
   T.Test('K6.6 crash dump write versioned', @TestK66DumpWrite);
   T.Test('K6.6 crash path traversal refused', @TestK66DumpTraversal);
   T.Test('K6.6 diag snapshot lists errors', @TestK66Snapshot);
+  T.Test('kill recovery predicate (L3 P1c)', @TestKillRecoveryPredicate);
   T.Test('K17 notification typed+lockstep', @TestK17NotificationTyped);
   T.Test('server token resolve edges (B124)', @TestResolveServerToken);
   T.Test('table narrow counters (P0-2)', @TestDaemonTableNarrow);

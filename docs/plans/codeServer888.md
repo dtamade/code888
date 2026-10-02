@@ -209,8 +209,8 @@ flowchart LR
 
 * L0 命名冻结：本文件落盘，全仓旧名除 §0 声明与 §10 对照表外零残留（门测 `check-duplication` 旧名规则 + `docs-check`）。
 * L1 只读面：TUI 经 UDS 跑通列表、快照、订阅（门测 `test-server` 内 `test_rpc`/`test_superset` + `test-tui` 内 `test_tui_session`；手动 `control/ping` + HTTP `/readyz` + `session list`）。
-* L2 短命令 RPC：CLI 无 turn 命令（`session list / state / export / permission rules`）先走 RPC（门测 `test-server` 内 `test_rpc`），`analyze` 不动。
-* L3 双端闭环：§9b 四场景全绿（含 §6a 多设备两项，门测 `test-server` 内 `test_agent`（4 会话 × 2 turn 真并发，见 concurrency-draft §5）/`test_daemon` 命名用例待建，L3） + §9a 门测绿。旧 R3 spec 最小闭环 DONE（2026-10-01 L0–L3b）不等价本主源 L3–L5：旧闭环缺 UDS 只读面、短命令 RPC、`auto/wss` 双端闭环绿、`tcp` 局域网绿、五键 + `doctor` 行，差集按本主源补齐才算 L3–L5 DONE。
+* L2 短命令 RPC（后继刀，未开工）：CLI 无 turn 命令（`session list / state / export / permission rules`）走 RPC 需先有传输通道（`cli` 经 UDS 连 daemon 发 `state/get` 列表形 + `control/status` 快照形，通道件待建）；`analyze` 不动（`--local` 直跑保留）。
+* L3 双端闭环：§9b 四场景全绿（含 §6a 多设备两项，门测 `test-server` 内 `test_agent`（4 会话 × 2 turn 真并发，见 concurrency-draft §5）/`test_daemon` 命名用例待建，L3） + §9a 门测绿。旧 R3 spec 最小闭环 DONE（2026-10-01 L0–L3b）不等价本主源 L3–L5：旧闭环缺 UDS 只读面、短命令 RPC、`auto/wss` 双端闭环绿、`tcp` 局域网绿、五键 + `doctor` 行，差集按本主源补齐才算 L3–L5 DONE。L3-open（2026-10-02 修订）：§9b-S2 审批竞态（双端同点审批一准一拒）需审批 RPC 注册表（pending 表 + 先到为准 + 后到明确码），server 现只有本地 `DefaultServerConfirm` 回调、无多端审批 wire 面，新建属跨模块面（runtime 确认扇出），不塞 L3，目标保留、另刀排期；S1/S3/S4 按本波命名门测钉住。
 * L4 bench 钉数：§9c 三口径绿（本地引擎成本，不卡 hub；落盘 `benchmarks/` 阈值行） + §8 对标报告落盘（`docs/plans/verify/`）。
 * 执行顺序（L 为稳定编号非执行序）：L0 → L6 → L1 → L2 → L3 → L4 → L5；L6（帽与映射）是 L3/L5 的前置依赖，一次一波，同波内独立文件可并行（见 remediation 章并发表）。
 * L5 hub 可选传输：`hub.enabled` 默认关本地全功能全绿（断言 `control/ping` + HTTP `/readyz` + `session list`）；`auto/wss` 双端闭环绿；`tcp` 局域网绿；`quic` 只见证（编译过不卡门、见证日志落盘，本期不验收）；config 五键 + `doctor` 探活行落地；断线时序（退避→重连→cursor 续传→`isReplay` 去重→审计）按本节验收；执行顺序 L6 先于 L5（无帽不多租户验收；L 仅为稳定编号非执行序）。

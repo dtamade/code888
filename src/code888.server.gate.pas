@@ -69,6 +69,9 @@ type
     destructor Destroy; override;
     procedure Acquire(const AId: string);
     procedure Release(const AId: string);
+    { L3 codeServer888 §6：在队深度读面（Next-Grant 钳零；条目缺席即 0）。
+      调用方经本读数 + signals.QueuePosition 算排队位回显；本函数只读不阻塞。 }
+    function QueueDepth(const AId: string): Int64;
     procedure SetLimits(AMaxEntries: Integer; AExpireMs: QWord);
     function EntryCount: Integer;
     function Contains(const AId: string): Boolean;
@@ -338,6 +341,42 @@ begin
       Inc(G^.Grant);
       { 持锁内广播：等待者全部唤醒自查排号（编辑器连接量级，广播成本可忽略） }
       G^.Cond.Broadcast;
+    finally
+      G^.Mut.Release;
+    end;
+  finally
+    UnrefGate(AId);
+  end;
+end;
+
+{ L3 codeServer888 §6：在队深度读面（见接口注记）。 }
+function TSessionGateTable.QueueDepth(const AId: string): Int64;
+var
+  Idx: Integer;
+  G: PSessionGate;
+begin
+  Result := 0;
+  FLock.Acquire;
+  try
+    if not FindIndexLocked(AId, Idx) then
+      Exit;
+    G := FItems[Idx].G;
+    if G <> nil then
+    begin
+      Inc(FItems[Idx].UseCount);
+      FItems[Idx].LastMs := QWord(GetTickCount64);
+    end;
+  finally
+    FLock.Release;
+  end;
+  if G = nil then
+    Exit;
+  try
+    G^.Mut.Acquire;
+    try
+      Result := G^.Next - G^.Grant;
+      if Result < 0 then
+        Result := 0;
     finally
       G^.Mut.Release;
     end;
