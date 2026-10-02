@@ -25,6 +25,7 @@ uses
   code888.server.rpc,
   code888.server.agent,
   code888.server.gate,
+  code888.server.approval,
   code888.server.conn,
   code888.server.transport,
   code888.server.diag,
@@ -42,7 +43,8 @@ uses
   AToolsEnabled = cli --tools（M12 S5 开工具面，刀 13）。 }
 procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string;
   const AGates: TSessionGateTable; const AAuthToken: string = '';
-  const ACfg: TConfig = nil; const AToolsEnabled: Boolean = False);
+  const ACfg: TConfig = nil; const AToolsEnabled: Boolean = False;
+  const AApprovals: TApprovalRegistry = nil);
 
 { writer 线程上下文（ServeAgentConnection 内装配；公开以便门测直驱 writer） }
 type
@@ -1383,7 +1385,7 @@ end;
 
 procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string;
   const AGates: TSessionGateTable; const AAuthToken: string; const ACfg: TConfig;
-  const AToolsEnabled: Boolean);
+  const AToolsEnabled: Boolean; const AApprovals: TApprovalRegistry);
 var
   Server: TAgentServer;
   Sink: IConnSink;
@@ -1406,7 +1408,8 @@ begin
     W^.Done := Done;
     GPool.SubmitDirect(W, @WriterThread);
   end;
-  Server := TAgentServer.Create(AHome, @ConnWrite, AGates, Sink, AAuthToken, ACfg);
+  Server := TAgentServer.Create(AHome, @ConnWrite, AGates, Sink, AAuthToken, ACfg,
+    AApprovals);
   if AToolsEnabled then
     Server.SetToolsEnabled(True);   { M12 S5: cli --tools 开工具面（刀 13） }
   try
@@ -1446,6 +1449,8 @@ type
     Conn: ITcpStream;
     Home: string;
     Gates: TSessionGateTable;
+    { S2：跨连接审批仲裁表（与 Gates 同生命周期，daemon 段共享；nil=各 server 自持）。 }
+    Approvals: TApprovalRegistry;
     Token: string;
     Cfg: TConfig;
     ToolsEnabled: Boolean;
@@ -1498,7 +1503,7 @@ begin
     end;
     ServeAgentConnection(LArgs^.Conn, LArgs^.Home,
       LArgs^.Gates, LArgs^.Token, LArgs^.Cfg,
-      LArgs^.ToolsEnabled);
+      LArgs^.ToolsEnabled, LArgs^.Approvals);
   finally
     Dispose(LArgs);
   end;
@@ -1510,7 +1515,8 @@ end;
 procedure SubmitAcceptedConn(const Pool: IThreadPool;
   const Gates: TSessionGateTable; const AConn: ITcpStream; const AHome: string;
   const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
-  const AHttpRouter: ICode888HttpHandler = nil);
+  const AHttpRouter: ICode888HttpHandler = nil;
+  const AApprovals: TApprovalRegistry = nil);
 var
   Args: PTConnArgs;
 begin
@@ -1522,6 +1528,7 @@ begin
   Args^.Cfg := ACfg;
   Args^.ToolsEnabled := AToolsEnabled;
   Args^.HttpRouter := AHttpRouter;
+  Args^.Approvals := AApprovals;
   Pool.SubmitDirect(Args, @ServeConnDirect);
 end;
 
@@ -1557,7 +1564,7 @@ begin
     else
       ServeAgentConnection(Slot^.Args^.Conn, Slot^.Args^.Home,
         Slot^.Args^.Gates, Slot^.Args^.Token, Slot^.Args^.Cfg,
-        Slot^.Args^.ToolsEnabled);
+        Slot^.Args^.ToolsEnabled, Slot^.Args^.Approvals);
   finally
     Dispose(Slot^.Args);
     try
@@ -1578,7 +1585,8 @@ function TrySubmitAcceptedConn(const Pool: IThreadPool;
   const Gates: TSessionGateTable; const AConn: ITcpStream; const AHome: string;
   const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
   const ConnGate: ITcpServerConnGate; const SchedGate: TSchedGate;
-  const AHttpRouter: ICode888HttpHandler = nil): Boolean;
+  const AHttpRouter: ICode888HttpHandler = nil;
+  const AApprovals: TApprovalRegistry = nil): Boolean;
 var
   Args: PTConnArgs;
   Slot: PConnSlotArgs;
@@ -1645,6 +1653,7 @@ begin
     Args^.Cfg := ACfg;
     Args^.ToolsEnabled := AToolsEnabled;
     Args^.HttpRouter := AHttpRouter;
+    Args^.Approvals := AApprovals;
     New(Slot);
     Slot^.Args := Args;
     Slot^.Gate := ConnGate;
@@ -1652,7 +1661,7 @@ begin
   end
   else
     SubmitAcceptedConn(Pool, Gates, AConn, AHome, AAuthToken, ACfg,
-      AToolsEnabled, AHttpRouter);
+      AToolsEnabled, AHttpRouter, AApprovals);
   Result := True;
 end;
 
@@ -1695,6 +1704,8 @@ type
     Pos: Integer;
     Home: string;
     Gates: TSessionGateTable;
+    { S2：跨连接审批仲裁表（与 Gates 同生命周期；nil=各 server 自持）。 }
+    Approvals: TApprovalRegistry;
     Token: string;
     Cfg: TConfig;
     ToolsEnabled: Boolean;
@@ -1729,6 +1740,7 @@ var
   循环体内调用；Track/Untrack 为在挂表，关停摘除用）。 }
 function ReactorAttachConn(var APoller: TPlatformPoller;
   const Pool: IThreadPool; const Gates: TSessionGateTable;
+  const AApprovals: TApprovalRegistry;
   const AConn: ITcpStream; const ARt: ITcpStreamRuntime; const AFd: PtrUInt;
   const AHome: string; const AAuthToken: string; const ACfg: TConfig;
   const AToolsEnabled: Boolean; const ConnGate: ITcpServerConnGate;
@@ -1778,6 +1790,7 @@ function RunAcceptPollerLoop(const Lr: ITcpListenerRuntime;
   const ASockRt: ITcpSocketRuntime; const AHome: string;
   const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
   const Pool: IThreadPool; const Gates: TSessionGateTable;
+  const AApprovals: TApprovalRegistry;
   const StopEv: IEvent; const ConnGate: ITcpServerConnGate;
   const SchedGate: TSchedGate;
   const AHttpRouter: ICode888HttpHandler = nil): Boolean;
@@ -1880,12 +1893,15 @@ begin
               end;
               if (Rt = nil) or (Fd = 0) then
                 TrySubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken,
-                  ACfg, AToolsEnabled, ConnGate, SchedGate, AHttpRouter)
-              else if not ReactorAttachConn(Poller, Pool, Gates, Conn, Rt, Fd,
+                  ACfg, AToolsEnabled, ConnGate, SchedGate, AHttpRouter,
+                  AApprovals)
+              else if not ReactorAttachConn(Poller, Pool, Gates, AApprovals,
+                Conn, Rt, Fd,
                 AHome, AAuthToken, ACfg, AToolsEnabled, ConnGate,
                 SchedGate, StopEv, AHttpRouter) then
                 TrySubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken,
-                  ACfg, AToolsEnabled, ConnGate, SchedGate, AHttpRouter);
+                  ACfg, AToolsEnabled, ConnGate, SchedGate, AHttpRouter,
+                  AApprovals);
               Inc(Batch);
             end;
           end
@@ -1933,6 +1949,7 @@ end;
 procedure RunAcceptPollLoop(const Lr: ITcpListenerRuntime; const AHome: string;
   const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
   const Pool: IThreadPool; const Gates: TSessionGateTable;
+  const AApprovals: TApprovalRegistry;
   const StopEv: IEvent; const ConnGate: ITcpServerConnGate;
   const SchedGate: TSchedGate; const AHttpRouter: ICode888HttpHandler = nil);
 var
@@ -1943,7 +1960,7 @@ begin
     Conn := nil;
     if (Lr <> nil) and (Lr.TryAccept(Conn) = tarAccepted) then
       TrySubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken, ACfg,
-        AToolsEnabled, ConnGate, SchedGate, AHttpRouter)
+        AToolsEnabled, ConnGate, SchedGate, AHttpRouter, AApprovals)
     else
     begin
       { 无连接：等到 50ms 节拍或 shutdown 置位（立即返回）}
@@ -1969,6 +1986,9 @@ procedure ServeAcceptLoop(const AListener: ITcpListener; const AHome: string;
 var
   Pool: IThreadPool;
   Gates: TSessionGateTable;
+  { S2：跨连接审批仲裁表（与 Gates 同生命周期：段入口建，收尾与门表同释；
+    本段全部连接共用，先到为准跨连接生效）。 }
+  Approvals: TApprovalRegistry;
   StopEv: IEvent;
   Lr: ITcpListenerRuntime;
   SockRt: ITcpSocketRuntime;
@@ -1993,6 +2013,7 @@ begin
     GAsyncPump := TPoolPump.Create(GAsyncPool);
   end;
   Gates := TSessionGateTable.Create;
+  Approvals := TApprovalRegistry.Create;
   StopEv := Event;
   { M14: 同端口 router 与 TCP 门闩同生命周期（Gates.Free 之前有效）。 }
   HttpRouter := NewServerHttpRouter(AHome, Gates, AAuthToken);
@@ -2022,12 +2043,13 @@ begin
       if (Lr <> nil) and (SockRt <> nil) and
         (SockRt.NativeSocketHandle <> 0) and
         RunAcceptPollerLoop(Lr, SockRt, AHome, AAuthToken, ACfg,
-          AToolsEnabled, Pool, Gates, StopEv, ConnGate,
+          AToolsEnabled, Pool, Gates, Approvals, StopEv, ConnGate,
           SharedSchedGate, HttpRouter) then
         { poller 路径已跑完整循环 }
       else
         RunAcceptPollLoop(Lr, AHome, AAuthToken, ACfg, AToolsEnabled,
-          Pool, Gates, StopEv, ConnGate, SharedSchedGate, HttpRouter);
+          Pool, Gates, Approvals, StopEv, ConnGate, SharedSchedGate,
+          HttpRouter);
     except
       on E: ENetworkError do
         { fallback 阻塞 Accept 路径（Lr=nil 理论不可达）中的 listener 错误
@@ -2100,6 +2122,7 @@ begin
     GAsyncPool := nil;
     ShutdownAdvanceTo(psAsyncDone);
     Gates.Free;
+    Approvals.Free;
     ShutdownAdvanceTo(psGatesFreed);
     ShutdownAdvanceTo(psDone);
   end;
@@ -2117,6 +2140,7 @@ end;
   True=已挂接（在途位由 ctx 持有，收尾 Leave）；False=未挂接（调用方回退）。 }
 function ReactorAttachConn(var APoller: TPlatformPoller;
   const Pool: IThreadPool; const Gates: TSessionGateTable;
+  const AApprovals: TApprovalRegistry;
   const AConn: ITcpStream; const ARt: ITcpStreamRuntime; const AFd: PtrUInt;
   const AHome: string; const AAuthToken: string; const ACfg: TConfig;
   const AToolsEnabled: Boolean; const ConnGate: ITcpServerConnGate;
@@ -2178,6 +2202,7 @@ begin
   Ctx^.Pos := 1;
   Ctx^.Home := AHome;
   Ctx^.Gates := Gates;
+  Ctx^.Approvals := AApprovals;
   Ctx^.Token := AAuthToken;
   Ctx^.Cfg := ACfg;
   Ctx^.ToolsEnabled := AToolsEnabled;
@@ -2208,7 +2233,7 @@ begin
   Ctx^.WatchWritable := False;
   Ctx^.PumpIdle := False;
   Ctx^.Server := TAgentServer.Create(AHome, @ReactorConnWrite, Gates, Ctx^.Sink,
-    AAuthToken, ACfg);
+    AAuthToken, ACfg, AApprovals);
   { C9 修复：本连接记下所属 daemon 的停机事件 → control/shutdown 停的是
     本 daemon 的 accept 循环，不依赖进程级全局。 }
   if AStopEv <> nil then

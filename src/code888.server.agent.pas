@@ -20,6 +20,7 @@ uses
   code888.server.rpc,
   code888.server.transport,
   code888.server.gate,
+  code888.server.approval,
   code888.server.conn,
   code888.server.ide,
   code888.server.commands,
@@ -167,6 +168,10 @@ type
     FSubKinds: TStringArray;
     { M14 R2: 跟随会话过滤表（空 = 全会话；非空 = 只收表内 sessionId，per-connection 私有）。 }
     FSubSessionIds: TStringArray;
+    { S2 审批仲裁表（daemon 作用域共享，各连接共用；nil 参即自持私有，
+      所有权随 FOwnApprovals；首决恒定，详见 approval 单元）。 }
+    FApprovals: TApprovalRegistry;
+    FOwnApprovals: Boolean;
     { 订阅表专用递归锁：事件过滤在池线程（turn hook）执行，subscribe/
       unsubscribe 在连接线程执行；hook 回调本身可发生在 FTableMut 持锁
       上下文（BindEntry/ReloadEntry 锁内 BindSession），故不能共用表锁
@@ -273,6 +278,12 @@ type
     function HandleSessionUnbind(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const SessId: string; const Ent: TAgentEntryHandle): Boolean;
+    { S2 双端审批仲裁（先到为准，后到明确码；跟随端可决，bind/unbind 外
+      唯一写面；key=`MakeApprovalKey(tool,input)`，session 域隔离）。 }
+    function HandleApprovalDecide(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue; const SessId: string;
+      const Ent: TAgentEntryHandle): Boolean;
     function HandleStateGet(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const SessId: string; const Ent: TAgentEntryHandle): Boolean;
@@ -286,10 +297,12 @@ type
       AGates = 跨连接 session 门闩表（M12 S13 同 session 串行）；nil = 不互斥。
       ASink = 连接出站队列（M12 S14 daemon 异步回投；设置后事件/异步响应入队）；
       nil = 直写 AWriteFn（cli stdio / 测试）。
-      ACfg = server 装配 config（nil=无；档位/白名单键提取用，不 owns）。 }
+      ACfg = server 装配 config（nil=无；档位/白名单键提取用，不 owns）。
+      AApprovalReg = 跨连接审批仲裁表（S2 先到为准；nil=自持私有，daemon 传共享例）。 }
     constructor Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn = nil;
       const AGates: TSessionGateTable = nil; const ASink: IConnSink = nil;
-      const AAuthToken: string = ''; const ACfg: TConfig = nil);
+      const AAuthToken: string = ''; const ACfg: TConfig = nil;
+      const AApprovalReg: TApprovalRegistry = nil);
     destructor Destroy; override;
     { C9 修复：装配方（daemon）写入本连接所属 daemon 的停机事件；
       code888/control/shutdown 优先用它停**本** daemon 的 accept 循环。 }
@@ -742,7 +755,7 @@ end;
 
 constructor TAgentServer.Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn;
   const AGates: TSessionGateTable; const ASink: IConnSink; const AAuthToken: string;
-  const ACfg: TConfig);
+  const ACfg: TConfig; const AApprovalReg: TApprovalRegistry);
 begin
   inherited Create;
   FHome := AHome;
@@ -762,6 +775,12 @@ begin
   FProviderOverride := nil;
   SetLength(FEntries, 0);
   GAgentNotifier := Self;
+  { S2：nil 参即自持私有表（stdio/单测）；daemon 传共享例（不 owns）。 }
+  FOwnApprovals := AApprovalReg = nil;
+  if FOwnApprovals then
+    FApprovals := TApprovalRegistry.Create
+  else
+    FApprovals := AApprovalReg;
 end;
 
 function TAgentServer.PermissionProfile: TPermissionProfile;
@@ -917,6 +936,9 @@ begin
     GAgentNotifier := nil;
   SetLength(FEntries, 0);
   FDocStore.Free;
+  if FOwnApprovals then
+    FApprovals.Free;
+  FApprovals := nil;
   if GAgentServerFreedMut = nil then
     GAgentServerFreedMut := Mutex;
   GAgentServerFreedMut.Acquire;
@@ -2036,6 +2058,82 @@ begin
   RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
 end;
 
+{ S2 双端审批仲裁：params {sessionId!, key!, approved!}（key=
+  MakeApprovalKey(tool,input)，调用方 opaque 非空串）。
+  首决 `{ok:true,first:true,approved}`；后到 `-32602` + data
+  `{"code":"approval-superseded","retryable":false,"approved":<首决>}`；
+  表满 `-32002` + `retryable:true`（fail-closed）。
+  跟随端可决（双端之第二端）；未知会话走 absent 三分码。 }
+function TAgentServer.HandleApprovalDecide(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue; const SessId: string;
+  const Ent: TAgentEntryHandle): Boolean;
+var
+  KeyV, ApprovedV: TJsonValue;
+  Key, Owner, WinnerBit, Data: string;
+  Approved, WinnerApproved: Boolean;
+  Outcome: TApprovalClaimOutcome;
+  B: IJsonBuilder;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/approval/decide' then
+    Exit;
+  Result := True;
+  Key := '';
+  KeyV := P.ObjectGet('key');
+  if KeyV.IsValid and (KeyV.Kind = jnkString) then
+    Key := KeyV.AsStr.ToString;
+  ApprovedV := P.ObjectGet('approved');
+  if (Key = '') or (not ApprovedV.IsValid) or (not ApprovedV.IsBool) then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'key and approved are required', AResponse, AHasResponse);
+    Exit;
+  end;
+  Approved := ApprovedV.AsBool;
+  if IsFollower then
+    Owner := 'follower'
+  else
+    Owner := 'leader';
+  Outcome := FApprovals.Claim(SessId, Key, Owner, Approved, WinnerApproved);
+  case Outcome of
+    acoFirst:
+      begin
+        B := JsonBuilder(32);
+        B.BeginObject;
+        B.Key('ok');
+        B.Bool(True);
+        B.Key('first');
+        B.Bool(True);
+        B.Key('approved');
+        B.Bool(Approved);
+        B.EndObject;
+        RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+      end;
+    acoSuperseded:
+      begin
+        if WinnerApproved then
+          WinnerBit := 'true'
+        else
+          WinnerBit := 'false';
+        Data := '{"code":"' + kApprovalSupersededCode +
+          '","retryable":false,"approved":' + WinnerBit + '}';
+        AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
+          'approval already decided by first end', Data);
+        CopyJsonRpcId(AMsg, AResponse);
+        AHasResponse := True;
+      end;
+  else
+    begin
+      AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
+        'server busy; approval table shed (retryable)',
+        '{"code":"approval-shed","retryable":true}');
+      CopyJsonRpcId(AMsg, AResponse);
+      AHasResponse := True;
+    end;
+  end;
+end;
+
 { M12 S8: 可选 files 注入——S7 文档表内已打开文档拼入 prompt；未打开跳过。
   开文档经 GetOpenDocText 锁内重读（didClose 并发安全）；未打开走磁盘回退
   （仅 root 内 file://）；单文件 32KB 截断 + 次 turn 总预算封顶；
@@ -2562,6 +2660,7 @@ begin
   Result := False;
   if (AMsg.Method <> 'code888/turn/run') and (AMsg.Method <> 'code888/turn/cancel') and
      (AMsg.Method <> 'code888/state/get') and
+     (AMsg.Method <> 'code888/approval/decide') and
      (AMsg.Method <> 'code888/session/bind') and
      (AMsg.Method <> 'code888/session/unbind') then
     Exit;
@@ -2620,6 +2719,8 @@ begin
   if HandleSessionUnbind(AMsg, AResponse, AHasResponse, SessId, Ent) then
     Exit;
   if HandleTurnRun(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
+    Exit;
+  if HandleApprovalDecide(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
     Exit;
   if HandleStateGet(AMsg, AResponse, AHasResponse, SessId, Ent) then
     Exit;

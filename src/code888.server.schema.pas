@@ -124,6 +124,12 @@ begin
     两形二选一，见 §9.2 结果形表 }
   WriteMethod(B, 'code888/state/get',
     [SF('sessionId', 'string', False)], 'StateSnapshot|SessionsList');
+  { S2 双端审批仲裁（先到为准，后到 -32602 + data.code=approval-superseded；
+    跟随端可决；key=MakeApprovalKey(tool,input)，session 域隔离；
+    位置钉死：state/get 之后、documents 之前）。 }
+  WriteMethod(B, 'code888/approval/decide',
+    [SF('sessionId', 'string', True), SF('key', 'string', True),
+     SF('approved', 'boolean', True)], 'ApprovalRace');
   { 文档 }
   WriteMethod(B, 'code888/documents', [], 'DocumentsList');
   WriteMethod(B, 'textDocument/didOpen',

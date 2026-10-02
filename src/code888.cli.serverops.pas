@@ -54,6 +54,7 @@ var
   DInfo: TFileInfo;
   DHubUrl, DHubTicket, DTenant: string;
   DRelay: TRelayLinkConfig;
+  DTransport, DTransportErr: string;
 begin
   DAddr := '127.0.0.1';
   DPort := 0;
@@ -71,6 +72,16 @@ begin
     Exit(1);
   end;
   DRelay := ResolveRelayOutbound(DHubUrl, DHubTicket, DTenant);
+  { L5 传输档启动门（config hub.transport 口径；quic 无门面即启动拒
+    退出码 3，不静默回落；core QUIC 门面未到前 AQuicAvailable 恒 False）。 }
+  DTransport := 'auto';
+  if ACfg <> nil then
+    DTransport := ACfg.GetStr('hub.transport', 'auto');
+  if not RelayTransportGate(DTransport, False, DTransportErr) then
+  begin
+    WriteLn(StdErr, 'error: server daemon ', DTransportErr);
+    Exit(3);
+  end;
   if RelayOutboundEnabled(DRelay.HubUrl) then
     WriteLn(StdErr, 'code888 daemon: relay outbound link ' + DRelay.HubUrl +
       ' tenant=' + DRelay.Tenant);

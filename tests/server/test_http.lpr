@@ -36,6 +36,7 @@ uses
   code888.server.relay,
   code888.server.relay.dial,
   code888.server.relay.link,
+  code888.server.approval,
   code888.cli.parse,
   code888.session,
   code888.session.core,
@@ -396,6 +397,26 @@ begin
     'daemon unknown still refused');
 end;
 
+{ L5 传输档：生效值 + 启动门纯面（auto→wss 缺省；quic 无门面启动拒；
+  未知串拒，不静默回落）。 }
+procedure TestRelayTransportGate;
+var
+  E: string;
+begin
+  CheckEqual('wss', RelayTransportEffective('auto'), 'auto resolves wss');
+  CheckEqual('wss', RelayTransportEffective(''), 'empty resolves wss');
+  CheckEqual('tcp', RelayTransportEffective('tcp'), 'tcp passes');
+  CheckEqual('quic', RelayTransportEffective('quic'), 'quic passes resolve');
+  CheckEqual('', RelayTransportEffective('grpc'), 'unknown resolves empty');
+  CheckTrue(RelayTransportGate('auto', False, E), 'auto gates open');
+  CheckTrue(RelayTransportGate('wss', False, E), 'wss gates open');
+  CheckTrue(RelayTransportGate('tcp', False, E), 'tcp gates open');
+  CheckTrue(not RelayTransportGate('quic', False, E), 'quic no-facade refused');
+  CheckTrue(E <> '', 'quic refusal carries reason');
+  CheckTrue(RelayTransportGate('quic', True, E), 'quic with facade passes');
+  CheckTrue(not RelayTransportGate('grpc', False, E), 'unknown refused');
+end;
+
 procedure TestRelayTicketWindows;
 begin
   CheckTrue(RelayTicketCheck(1000, 900, False) = rtvOk, 'ticket in window');
@@ -657,6 +678,7 @@ begin
   T.Test('relay link heartbeat tenant (L5)', @TestRelayLinkHeartbeatTenant);
   T.Test('relay link lifecycle absent (L5)', @TestRelayLinkLifecycleAbsent);
   T.Test('relay outbound parse (L5)', @TestRelayOutboundParse);
+  T.Test('relay transport gate (L5)', @TestRelayTransportGate);
   T.Test('web assembly', @TestWebAssembly);
   T.Test('pair schema version (R3 L3a)', @TestPairSchemaVersion);
   T.Test('pair issue accept (R3 L3a)', @TestPairIssueAccept);

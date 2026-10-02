@@ -50,6 +50,13 @@ function ResolveRelayOutboundWithEnv(const AFlagUrl, AFlagTicket, AFlagTenant,
 { 回退链：flag > env(CODE888_HUB__URL/TICKET/TENANT) > 缺席。 }
 function ResolveRelayOutbound(const AFlagUrl, AFlagTicket,
   AFlagTenant: string): TRelayLinkConfig;
+{ 传输生效值（纯函数；auto/空→wss 缺省；quic 透传由门裁，不静默回落；
+  未知串→''，由门拒）。 }
+function RelayTransportEffective(const ATransport: string): string;
+{ 传输启动门（纯函数；True=放行，False+AErr=启动拒退出码 3；
+  quic 无门面（AQuicAvailable=False）即拒，未知串即拒）。 }
+function RelayTransportGate(const ATransport: string; AQuicAvailable: Boolean;
+  out AErr: string): Boolean;
 { 确定性 jitter（0..499ms；同 attempt 同值，跨 attempt 散开，无 RNG）。 }
 function RelayLinkJitterMs(AAttempt: Integer): Integer;
 { 重拨等待（RelayBackoffSec*1000+jitter；attempt 越界由纯面钳制）。 }
@@ -133,6 +140,42 @@ begin
     AAttempt := 0;
   Result := Integer((Int64(AAttempt) * 2654435761 + 12345) mod
     Int64(kRelayLinkMaxJitterMs));
+end;
+
+{ L5 传输档（config hub.transport 口径：auto 缺省；quic 后继 opt-in，
+  core 门面未到前默认路径只有 WSS/TCP，见 codeServer888 §5）。 }
+function RelayTransportEffective(const ATransport: string): string;
+var
+  K: string;
+begin
+  K := Trim(ATransport);
+  if K = '' then
+    K := 'auto';
+  if K = 'auto' then
+    Exit('wss');
+  if (K = 'wss') or (K = 'quic') or (K = 'tcp') then
+    Exit(K);
+  Result := '';
+end;
+
+function RelayTransportGate(const ATransport: string; AQuicAvailable: Boolean;
+  out AErr: string): Boolean;
+var
+  Eff: string;
+begin
+  AErr := '';
+  Eff := RelayTransportEffective(ATransport);
+  if Eff = '' then
+  begin
+    AErr := 'unknown hub.transport (want auto|wss|quic|tcp)';
+    Exit(False);
+  end;
+  if (Eff = 'quic') and (not AQuicAvailable) then
+  begin
+    AErr := 'hub.transport=quic unavailable (no QUIC facade; use wss|tcp)';
+    Exit(False);
+  end;
+  Result := True;
 end;
 
 function RelayLinkBackoffMs(AAttempt: Integer): Int64;

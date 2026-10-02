@@ -1,0 +1,160 @@
+unit code888.server.approval;
+
+{**
+ * server/approval — 双端审批仲裁纯面（codeServer888 §9b-S2，server 单模块）。
+ *
+ * 先到为准，后到拿明确码：同一 (sessionId,key) 的首个 decide 记录裁决，
+ * 后到一律 `-32602` + `data.code=approval-superseded`（`retryable:false`，
+ * 附首决 `approved`），与 shed（`-32002` + `retryable:true`）正交。
+ *
+ * key 为运行时 `MakeApprovalKey(tool,input)`（`<tool>:<input_json>`），
+ * session 域隔离；owner 仅审计留痕，不上 wire（免引号注入）。
+ * 纯决策与锁分离：`ApprovalClaimPure` 零锁零 IO（门测直驱），
+ * `TApprovalRegistry` 加锁包装供 agent/daemon 共用。
+ *
+ * 有界：`kApprovalMaxEntries` 满时新 key 具名 shed（fail-closed，
+ * 与 F1 有界等位同哲学）；已决条目不淘汰（首决恒定）。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base,
+  nextpas.core.sync,
+  nextpas.core.sync.intf;
+
+const
+  kApprovalMaxEntries = 4096;
+  kApprovalSupersededCode = 'approval-superseded';
+
+type
+  TApprovalClaim = record
+    SessionId: string;
+    Key: string;
+    Owner: string;
+    Approved: Boolean;
+  end;
+  TApprovalClaimArray = array of TApprovalClaim;
+
+  TApprovalClaimOutcome = (acoFirst, acoSuperseded, acoShed);
+
+{ 首决仲裁（纯函数；调用方保证 ASessionId/AKey 非空，空即 acoShed）。
+  同 (session,key) 首个调用 acoFirst 并记录；后到 acoShed 仅当表满。 }
+function ApprovalClaimPure(var Claims: TApprovalClaimArray;
+  const ASessionId, AKey, AOwner: string; AApproved: Boolean;
+  ACap: Integer): TApprovalClaimOutcome;
+{ 首决查询（纯函数；命中 True + 首决 approved，未命中 False）。 }
+function ApprovalWinnerPure(const Claims: TApprovalClaimArray;
+  const ASessionId, AKey: string; out AApproved: Boolean): Boolean;
+
+type
+  { 跨连接共享仲裁表（daemon 作用域一例，各连接共用；nil 时各 server 自持）。 }
+  TApprovalRegistry = class
+  private
+    FMut: INativeMutex;
+    FClaims: TApprovalClaimArray;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    { 先到为准（首决记 Owner+Approved；后到经 AWinnerApproved 见首决）。 }
+    function Claim(const ASessionId, AKey, AOwner: string; AApproved: Boolean;
+      out AWinnerApproved: Boolean): TApprovalClaimOutcome;
+    function Decided(const ASessionId, AKey: string;
+      out AApproved: Boolean): Boolean;
+    function EntryCount: Integer;
+  end;
+
+implementation
+
+function ApprovalClaimPure(var Claims: TApprovalClaimArray;
+  const ASessionId, AKey, AOwner: string; AApproved: Boolean;
+  ACap: Integer): TApprovalClaimOutcome;
+var
+  N: Integer;
+  Winner: Boolean;
+begin
+  if (ASessionId = '') or (AKey = '') then
+    Exit(acoShed);
+  if ACap <= 0 then
+    ACap := kApprovalMaxEntries;
+  if ApprovalWinnerPure(Claims, ASessionId, AKey, Winner) then
+    Exit(acoSuperseded);
+  if Length(Claims) >= ACap then
+    Exit(acoShed);
+  N := Length(Claims);
+  SetLength(Claims, N + 1);
+  Claims[N].SessionId := ASessionId;
+  Claims[N].Key := AKey;
+  Claims[N].Owner := AOwner;
+  Claims[N].Approved := AApproved;
+  Result := acoFirst;
+end;
+
+function ApprovalWinnerPure(const Claims: TApprovalClaimArray;
+  const ASessionId, AKey: string; out AApproved: Boolean): Boolean;
+var
+  I: Integer;
+begin
+  AApproved := False;
+  for I := 0 to High(Claims) do
+    if (Claims[I].SessionId = ASessionId) and (Claims[I].Key = AKey) then
+    begin
+      AApproved := Claims[I].Approved;
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+constructor TApprovalRegistry.Create;
+begin
+  inherited Create;
+  FMut := Mutex;
+  SetLength(FClaims, 0);
+end;
+
+destructor TApprovalRegistry.Destroy;
+begin
+  SetLength(FClaims, 0);
+  FMut := nil;
+  inherited Destroy;
+end;
+
+function TApprovalRegistry.Claim(const ASessionId, AKey, AOwner: string;
+  AApproved: Boolean; out AWinnerApproved: Boolean): TApprovalClaimOutcome;
+begin
+  AWinnerApproved := False;
+  FMut.Acquire;
+  try
+    Result := ApprovalClaimPure(FClaims, ASessionId, AKey, AOwner, AApproved,
+      kApprovalMaxEntries);
+    if Result = acoSuperseded then
+      ApprovalWinnerPure(FClaims, ASessionId, AKey, AWinnerApproved);
+  finally
+    FMut.Release;
+  end;
+end;
+
+function TApprovalRegistry.Decided(const ASessionId, AKey: string;
+  out AApproved: Boolean): Boolean;
+begin
+  FMut.Acquire;
+  try
+    Result := ApprovalWinnerPure(FClaims, ASessionId, AKey, AApproved);
+  finally
+    FMut.Release;
+  end;
+end;
+
+function TApprovalRegistry.EntryCount: Integer;
+begin
+  FMut.Acquire;
+  try
+    Result := Length(FClaims);
+  finally
+    FMut.Release;
+  end;
+end;
+
+end.

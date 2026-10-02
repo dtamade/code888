@@ -155,12 +155,12 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 
 `check-modules + check-duplication + docs-check` 任一红即停；`tests/<module>` focused-gate 子集绿；`make test` 聚合绿。
 
-### §9b e2e 四场景
+### §9b e2e 四场景（状态 2026-10-02：S1/S2/S4 本地命名门测绿；S3 本地续传绿 + 远端三条写一次补齐零重放为真 hub 必过项另刀）
 
-1. 双端同发 turn：一跑一排，排空自动跑，排队位可见。
-2. 双端同点审批：一准一拒，后到有明确码。
-3. 一端断线一端写：重连 cursor 续传，`isReplay` 去重，补齐延迟可查；远端断线期间三条本地写一次补齐零重放为必过项。
-4. 洪泛 shed：160 并发下具名 shed，短帧与 cancel 不饿死；出站 relay 队列满时按租户 shed，本地 turn 不受影响。
+1. 双端同发 turn：一跑一排，排空自动跑，排队位可见（`test_agent: gate queue depth visible` + `queue signals pure`）。
+2. 双端同点审批：一准一拒，后到有明确码（`test_agent: approval race first wins` + `approval decide dual-end`，后到 `-32602 approval-superseded`）。
+3. 一端断线一端写：重连 cursor 续传，`isReplay` 去重，补齐延迟可查（`test_http: reconnect cursor resume zero-replay`；远端三条本地写一次补齐零重放需真 hub，另刀）；远端断线期间三条本地写一次补齐零重放为必过项。
+4. 洪泛 shed：160 并发下具名 shed，短帧与 cancel 不饿死（C10 + `data.source=local-d37` 断言）；出站 relay 队列满时按租户 shed（`tenant-relay` 源键已定，需真 hub 租户桶验证，另刀），本地 turn 不受影响。
 
 ### §9c bench 三口径
 
@@ -212,10 +212,10 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 * L0 命名冻结：本文件落盘，全仓旧名除 §0 声明与 §10 对照表外零残留（门测 `check-duplication` 旧名规则 + `docs-check`）。
 * L1 只读面：TUI 经 UDS 跑通列表、快照、订阅（门测 `test-server` 内 `test_rpc`/`test_superset` + `test-tui` 内 `test_tui_session`；手动 `control/ping` + HTTP `/readyz` + `session list`）。
 * L2 短命令 RPC（后继刀，未开工）：CLI 无 turn 命令（`session list / state / export / permission rules`）走 RPC 需先有传输通道（`cli` 经 UDS 连 daemon 发 `state/get` 列表形 + `control/status` 快照形，通道件待建）；`analyze` 不动（`--local` 直跑保留）。
-* L3 双端闭环：§9b 四场景全绿（含 §6a 多设备两项，门测 `test-server` 内 `test_agent`（4 会话 × 2 turn 真并发，见 concurrency-draft §5）/`test_daemon` 命名用例待建，L3） + §9a 门测绿。旧 R3 spec 最小闭环 DONE（2026-10-01 L0–L3b）不等价本主源 L3–L5：旧闭环缺 UDS 只读面、短命令 RPC、`auto/wss` 双端闭环绿、`tcp` 局域网绿、五键 + `doctor` 行，差集按本主源补齐才算 L3–L5 DONE。L3-open（2026-10-02 修订）：§9b-S2 审批竞态（双端同点审批一准一拒）需审批 RPC 注册表（pending 表 + 先到为准 + 后到明确码），server 现只有本地 `DefaultServerConfirm` 回调、无多端审批 wire 面，新建属跨模块面（runtime 确认扇出），不塞 L3，目标保留、另刀排期；S1/S3/S4 按本波命名门测钉住。
+* L3 双端闭环：§9b 四场景全绿（含 §6a 多设备两项，门测 `test-server` 内 `test_agent`（4 会话 × 2 turn 真并发，见 concurrency-draft §5）/`test_daemon` 命名用例待建，L3） + §9a 门测绿。旧 R3 spec 最小闭环 DONE（2026-10-01 L0–L3b）不等价本主源 L3–L5：旧闭环缺 UDS 只读面、短命令 RPC、`auto/wss` 双端闭环绿、`tcp` 局域网绿、五键 + `doctor` 行，差集按本主源补齐才算 L3–L5 DONE。S2 双端审批仲裁已闭环（2026-10-02）：`code888/approval/decide` 先到为准、后到 `-32602 approval-superseded`（`test_agent` pure/双端 RPC/schema 快照 25 冻结；daemon 段共享注册表跨连接生效）。§9b 四场景状态：S1 排队位可见（`gate queue depth` + `queue signals` 门测）/ S2 审批竞态（本波闭环）/ S3 断线续传（`reconnect cursor resume zero-replay`）/ S4 洪泛 shed（C10 + `data.source` 断言）。
 * L4 bench 钉数：§9c 三口径绿（本地引擎成本，不卡 hub；落盘 `benchmarks/` 阈值行） + §8 对标报告落盘（`docs/plans/verify/`）。
 * 执行顺序（L 为稳定编号非执行序）：L0 → L6 → L1 → L2 → L3 → L4 → L5；L6（帽与映射）是 L3/L5 的前置依赖，一次一波，同波内独立文件可并行（见 remediation 章并发表）。
-* L5 hub 可选传输：`hub.enabled` 默认关本地全功能全绿（断言 `control/ping` + HTTP `/readyz` + `session list`）；`auto/wss` 双端闭环绿；`tcp` 局域网绿；`quic` 只见证（编译过不卡门、见证日志落盘，本期不验收）；config 五键 + `doctor` 探活行落地；断线时序（退避→重连→cursor 续传→`isReplay` 去重→审计）按本节验收；执行顺序 L6 先于 L5（无帽不多租户验收；L 仅为稳定编号非执行序）。L5-open（2026-10-02 修订，先落本波可验收部分）：常驻 link 件 + 纯面 5 门测 + 解析/装配/缺席行为已落（`test_http` 23 绿）；`auto/wss` 双端闭环绿、`tcp` 局域网绿、`quic` 见证、真重连循环 e2e、`isReplay` 租户计数、审计落盘六项需真 hub 对端/局域网环境，另刀排期（见 server CONTRACT §9.4 出站 link 行 + remediation L5 缺口）。
+* L5 hub 可选传输：`hub.enabled` 默认关本地全功能全绿（断言 `control/ping` + HTTP `/readyz` + `session list`）；`auto/wss` 双端闭环绿；`tcp` 局域网绿；`quic` 只见证（编译过不卡门、见证日志落盘，本期不验收）；config 五键 + `doctor` 探活行落地；断线时序（退避→重连→cursor 续传→`isReplay` 去重→审计）按本节验收；执行顺序 L6 先于 L5（无帽不多租户验收；L 仅为稳定编号非执行序）。L5 状态（2026-10-02）：传输档纯面已闭环（`RelayTransportEffective/Gate`：auto→wss 缺省、quic 无门面启动拒退出码 3、未知串拒；`test_http relay transport gate`；serverops 接线）；常驻 link 件 + 纯面门测 + 解析/装配/缺席行为已落；`auto/wss` 真 hub 双端闭环、`tcp` 第二主机局域网、`quic` 真门面见证、真重连 e2e 时序、`isReplay` 租户级计数、hub 审计 DB 六项需真对端/组网/外部存储，另刀排期（见 server CONTRACT §9.4 出站 link 行）。
 * L6 工具调用管控：§5b 两键 + `doctor` 生效值行落地；§6b 四层全绿（`test-tools` + `test-permission` + `test-runtime` 内 `test_sched`）；内存帽杀伤门测绿（归 `tests/tools`）；`core.process` 缺口走 worktree 反哺（`MemoryLimitBytes` 纯数据字段，QUIC 门面缺口同列反哺、门面名与 pin 条件见 bridge §4，未到前默认路径只有 WSS/TCP），code888 只传数据不手写平台调用。
 
 本节 L0–L6 为 codeServer888 口径，区别于 `r3-hub-relay-plan.md` 旧口径 L0–L4（该文件冻结备查，现行排期以本节与 ROADMAP §4 为准）。

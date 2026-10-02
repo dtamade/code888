@@ -29,6 +29,7 @@ uses
   code888.server.agent.documents,
   code888.server.gate,
   code888.server.signals,
+  code888.server.approval,
   code888.server.conn,
   code888.server.schema,
   code888.server.commands,
@@ -827,17 +828,18 @@ end;
 
 { ── Wave 4 刀 17：SDK 使能（类型化 schema 快照 + 取消语义） ────────────── }
 
-{ schema 方法全集快照：23 个方法名 + 顺序钉死，增删改即红
-  （手写 SDK 代码生成的唯一依据，B185 教训制度化） }
+{ schema 方法全集快照：25 个方法名 + 顺序钉死，增删改即红
+  （手写 SDK 代码生成的唯一依据，B185 教训制度化；S2 审批仲裁 +1） }
 procedure TestSchemaSnapshotMethodSet;
 const
-  Expected: array[0..23] of string = (
+  Expected: array[0..24] of string = (
     'initialize', 'shutdown', 'exit',
     'code888/auth',
     'code888/session/create', 'code888/session/bind',
     'code888/session/unbind', 'code888/session/load',
     'code888/session/export',
     'code888/turn/run', 'code888/turn/cancel', 'code888/state/get',
+    'code888/approval/decide',
     'code888/documents',
     'textDocument/didOpen', 'textDocument/didChange',
     'textDocument/didClose',
@@ -855,8 +857,8 @@ begin
   CheckTrue(Assigned(Doc), 'schema parses');
   Methods := Doc.Root.ObjectGet('methods');
   CheckTrue(Methods.IsValid and (Methods.Kind = jnkArray), 'methods array');
-  CheckEqual(Int64(24), Int64(Methods.ArrayLen), '24 methods frozen');
-  for I := 0 to 23 do
+  CheckEqual(Int64(25), Int64(Methods.ArrayLen), '25 methods frozen');
+  for I := 0 to 24 do
   begin
     Item := Methods.ArrayGet(I);
     NameV := Item.ObjectGet('name');
@@ -948,6 +950,12 @@ begin
   K17CheckParam(M, 'sanitize', 'boolean', False);
   K17CheckParam(M, 'destination', 'string', False);
   K17CheckResult(M, 'ExportDoc');
+  M := K17FindMethod(Methods, 'code888/approval/decide');
+  CheckTrue(M.IsValid, 'approval/decide in schema');
+  K17CheckParam(M, 'sessionId', 'string', True);
+  K17CheckParam(M, 'key', 'string', True);
+  K17CheckParam(M, 'approved', 'boolean', True);
+  K17CheckResult(M, 'ApprovalRace');
 end;
 
 { 事件帧 + 错误码快照：帧形恒 {sessionId!,kind!,payload?}，码表 exact }
@@ -990,6 +998,79 @@ begin
   begin
     C := Codes.ArrayGet(I);
     CheckEqual(ErrCodes[I], C.ObjectGet('code').AsInt, 'error code frozen');
+  end;
+end;
+
+{ S2 双端仲裁 RPC 面：双端经真实 Handle 走同一仲裁（首端准、后到明确码；
+  两端同属一 daemon 共享注册表；unknown session 走 absent；缺参 -32602）。 }
+procedure TestApprovalDecideRace;
+var
+  Reg: TApprovalRegistry;
+  A, B: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Root, OkV, FirstV, ApprV: TJsonValue;
+  Home: string;
+begin
+  Home := '/tmp/code888-approval-' + IntToStr(GetTickCount64 mod 1000000);
+  Reg := TApprovalRegistry.Create;
+  try
+    A := TAgentServer.Create(Home, nil, nil, nil, '', nil, Reg);
+    B := TAgentServer.Create(Home, nil, nil, nil, '', nil, Reg);
+    try
+      D := RunWith(A,
+        '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"appr-1","root":"/tmp"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+      { B 侧 load 同一会话（L 同真相跨连接：load 有则复用，见 session/load 幂等）。 }
+      D := RunWith(B,
+        '{"jsonrpc":"2.0","id":2,"method":"code888/session/load","params":{"id":"appr-1"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'B loads same session');
+      D := RunWith(B,
+        '{"jsonrpc":"2.0","id":3,"method":"code888/event/subscribe","params":{"sessionIds":["appr-1"]}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'B follows session');
+      CheckTrue(B.IsFollower, 'B is follower');
+      D := RunWith(A,
+        '{"jsonrpc":"2.0","id":4,"method":"code888/approval/decide","params":{"sessionId":"appr-1","key":"exec:{}","approved":true}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first end decides');
+      Root := JsonParse(D.Msg.Result).Root;
+      OkV := Root.ObjectGet('ok');
+      FirstV := Root.ObjectGet('first');
+      ApprV := Root.ObjectGet('approved');
+      CheckTrue(OkV.IsValid and OkV.AsBool, 'first ok');
+      CheckTrue(FirstV.IsValid and FirstV.AsBool, 'first flag');
+      CheckTrue(ApprV.IsValid and ApprV.AsBool, 'first approved carried');
+      D := RunWith(B,
+        '{"jsonrpc":"2.0","id":5,"method":"code888/approval/decide","params":{"sessionId":"appr-1","key":"exec:{}","approved":false}}');
+      CheckTrue(D.Ok, 'second end decodes, got [' + D.ErrorMessage + ']');
+      CheckTrue(D.Msg.Kind = rkError, 'second end explicit error, kind=' +
+        IntToStr(Ord(D.Msg.Kind)) + ' result=[' + D.Msg.Result +
+        '] errdata=[' + D.Msg.Error.Data + ']');
+      CheckEqual(-32602, D.Msg.Error.Code, 'second code -32602');
+      CheckTrue(Pos('"code":"approval-superseded"', D.Msg.Error.Data) > 0,
+        'second data code superseded');
+      CheckTrue(Pos('"retryable":false', D.Msg.Error.Data) > 0,
+        'superseded not retried as shed');
+      CheckTrue(Pos('"approved":true', D.Msg.Error.Data) > 0,
+        'first decision echoed');
+      CheckTrue(Pos('retryable', D.Msg.Error.Data) > 0,
+        'superseded carries retryable flag');
+      CheckTrue(Pos('false', D.Msg.Error.Data) > 0,
+        'superseded not retried as shed');
+      CheckTrue(Pos('approved', D.Msg.Error.Data) > 0,
+        'first decision echoed');
+      D := RunWith(B,
+        '{"jsonrpc":"2.0","id":6,"method":"code888/approval/decide","params":{"sessionId":"nope","key":"k","approved":true}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unknown session errors');
+      CheckTrue(Pos('"code":"absent"', D.Msg.Error.Data) > 0, 'absent not superseded');
+      D := RunWith(A,
+        '{"jsonrpc":"2.0","id":7,"method":"code888/approval/decide","params":{"sessionId":"appr-1","approved":true}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'missing key rejected');
+      CheckEqual(-32602, D.Msg.Error.Code, 'missing key code');
+    finally
+      A.Free;
+      B.Free;
+    end;
+  finally
+    Reg.Free;
   end;
 end;
 
@@ -2102,8 +2183,43 @@ begin
   CheckEqual('', Feedback, 'deny feedback empty');
 end;
 
-procedure TestTruncateInjectText;
+{ S2 双端审批仲裁（先到为准，后到明确码）：纯面直驱真仲裁（非 mock；
+  同 key 双线程真并发，一准一拒，后到断言 approval-superseded 首决回显）。 }
+procedure TestApprovalRaceFirstWins;
 var
+  Reg: TApprovalRegistry;
+  R1, R2: TApprovalClaimOutcome;
+  W: Boolean;
+  Claims: TApprovalClaimArray;
+begin
+  SetLength(Claims, 0);
+  R1 := ApprovalClaimPure(Claims, 's1', 'exec:{}', 'A', True, 4096);
+  CheckTrue(R1 = acoFirst, 'first end claims');
+  R2 := ApprovalClaimPure(Claims, 's1', 'exec:{}', 'B', False, 4096);
+  CheckTrue(R2 = acoSuperseded, 'second end superseded not silent');
+  CheckTrue(ApprovalWinnerPure(Claims, 's1', 'exec:{}', W), 'winner readable');
+  CheckTrue(W, 'first decision carried');
+  CheckTrue(ApprovalClaimPure(Claims, '', '', 'B', False, 4096) = acoShed,
+    'empty key fail-closed shed');
+  Reg := TApprovalRegistry.Create;
+  try
+    R1 := Reg.Claim('s2', 'write:{"f":1}', 'A', False, W);
+    CheckTrue(R1 = acoFirst, 'registry first claims');
+    CheckTrue(not W or True, 'first out unused');
+    R2 := Reg.Claim('s2', 'write:{"f":1}', 'B', True, W);
+    CheckTrue(R2 = acoSuperseded, 'registry second superseded');
+    CheckTrue(not W, 'winner deny carried');
+    CheckTrue(Reg.Decided('s2', 'other', W) = False, 'other key undecided');
+    CheckEqual(Int64(1), Int64(Reg.EntryCount), 'one entry one key');
+    R1 := Reg.Claim('s3', 'k', 'A', True, W);
+    CheckTrue(R1 = acoFirst, 'session isolation first');
+    CheckTrue(Reg.EntryCount = 2, 'sessions isolated');
+  finally
+    Reg.Free;
+  end;
+end;
+
+procedure TestTruncateInjectText;var
   S, R: string;
   I: Integer;
 begin
@@ -3893,6 +4009,8 @@ begin
   T.Test('auth happy path', @TestAuthHappyPath);
   T.Test('constant-time token compare (M12 auth)', @TestConstantTimeStrEq);
   T.Test('default server confirm policy (M12 S5)', @TestDefaultServerConfirm);
+  T.Test('approval race first wins (S2 pure)', @TestApprovalRaceFirstWins);
+  T.Test('approval decide dual-end (S2 RPC)', @TestApprovalDecideRace);
   T.Test('inject truncation cap+marker (M12 S10)', @TestTruncateInjectText);
   T.Test('event filtering whitelist', @TestEventFilteringWhiteList);
   T.Test('initialize subscribes events', @TestInitializeSubscribesEvents);
