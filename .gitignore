@@ -19,3 +19,6 @@
 # agent tooling caches
 /.playwright-mcp/
 __pycache__/
+
+# local task worktrees (never commit contents)
+.worktrees/
