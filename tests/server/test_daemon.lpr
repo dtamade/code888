@@ -22,6 +22,8 @@ uses
   nextpas.core.time,
   nextpas.core.time.base,
   nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.json.types,
   code888.runtime.sched,
   code888.server.rpc,
   code888.server.transport,
@@ -33,6 +35,9 @@ uses
   code888.server.auth,
   code888.server.discover,
   code888.server.gate,
+  code888.server.client,
+  code888.server.udsrpc,
+  code888.server.superset,
   code888.provider,
   code888.provider.fake,
   { daemon 夹具（TClient / Client* / PoolClientOpen / TAcceptCfg / ServeAcceptTask
@@ -1056,6 +1061,136 @@ procedure UdsDaemonTask;
 begin
   RunAgentDaemonUds(GHome, GUdsPath, 'sekret-token');
   GUdsDone.SetEvent;
+end;
+
+{ L2 通道件 E2E（daemon 真值口径）。
+  列表形语义（S16 既有，不在本刀改）：SnapshotSessions 只读本连接内存，
+  跨连接新连列表为空——故不断言“通道新连见种子会话”（那是 L3 双端闭环题，
+  需共享注册表/磁盘合并设计，见本文件尾 L3 注记）；本测试钉住：
+  ① 同连列表非空含种子（列表形有效）；② 通道传输可达且包络合法
+  （sessions 数组存在）；③ 渲染纯面吃真实 daemon 载荷出种子行；
+  ④ status 快照形带 version/subscribed。
+  鉴权说明：daemon 以 'sekret-token' 启动（与既有 UdsDaemonTask 同值），
+  直连接口先 auth 再干活，通道件传同值；无 token 即 -32001 是既有门行为，
+  本测试不断言它（由 TestDaemonUdsControl 覆盖）。 }
+procedure TestL2UdsChannelStateList;
+const
+  L2_TOKEN = 'sekret-token';
+var
+  C: TClient;
+  I: Integer;
+  Res: TUdsRpcResult;
+  D: TJsonRpcDecodeResult;
+  Sessions: TJsonValue;
+  Txt, Err, DirectList: string;
+begin
+  GUdsPath := '/tmp/code888-l2-' + IntToStr(GetTickCount64) + '.sock';
+  GHome := '/tmp/code888-l2-home-' + IntToStr(GetTickCount64);
+  if Exists(GHome) then
+    RemoveAll(GHome);
+  MkdirAll(GHome);
+  GUdsDone := Event;
+  Pool.Submit(@UdsDaemonTask);
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  CheckTrue(C.Conn <> nil, 'l2 uds connect retried until ready');
+  if C.Conn = nil then
+  begin
+    CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l2 daemon loop exited after shutdown');
+    Exit;
+  end;
+  C.Buf := '';
+  C.Pos := 1;
+  { 同连：鉴权 + 造一种子会话 + 列表（内存有会话，列表形有效才非空） }
+  ClientSend(C,
+    '{"jsonrpc":"2.0","id":9,"method":"code888/auth","params":{"token":"' + L2_TOKEN + '"}}');
+  CheckTrue(ClientSend(C,
+    '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"l2-s1","root":"/tmp"}}') <> '',
+    'l2 seed session created over direct conn');
+  DirectList := ClientSend(C,
+    '{"jsonrpc":"2.0","id":11,"method":"code888/state/get","params":{}}');
+  D := DecodeJsonRpcMessage(DirectList);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l2 same-conn list ok');
+  Sessions := JsonParse(D.Msg.Result).Root.ObjectGet('sessions');
+  CheckTrue(Sessions.IsValid and (Sessions.Kind = jnkArray) and
+    (Sessions.ArrayLen > 0), 'l2 same-conn sessions non-empty');
+  CheckTrue(Pos('l2-s1', D.Msg.Result) > 0, 'l2 same-conn list carries seed');
+  ClientClose(C);
+  { 渲染纯面吃真实 daemon 载荷（非手编 JSON）：两形均出种子行 }
+  CheckTrue(DaemonListToJSON(D.Msg.Result, Txt, Err), 'l2 json renders: ' + Err);
+  CheckTrue(Pos('"source":"daemon"', Txt) > 0, 'l2 json source daemon');
+  CheckTrue(Pos('l2-s1', Txt) > 0, 'l2 json carries seeded session');
+  CheckTrue(DaemonListToPlain(D.Msg.Result, Txt, Err), 'l2 plain renders: ' + Err);
+  CheckTrue(Pos('l2-s1', Txt) > 0, 'l2 plain carries seeded session');
+  { 通道件（新连）：state/get 列表形——可达、成功、包络合法（数组存在；
+    非空不断言：跨连接内存域，见本过程头注） }
+  Res := UdsStateList(GUdsPath, L2_TOKEN);
+  CheckTrue(Res.Reached, 'l2 channel reached daemon');
+  CheckTrue(Res.Ok, 'l2 channel ok: ' + Res.ErrorMessage);
+  D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","id":"x","result":' + Res.ResultJson + '}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l2 result decodes');
+  Sessions := JsonParse(Res.ResultJson).Root.ObjectGet('sessions');
+  CheckTrue(Sessions.IsValid and (Sessions.Kind = jnkArray), 'l2 channel sessions array present');
+  { 通道件：control/status 快照形 }
+  Res := UdsControlStatus(GUdsPath, L2_TOKEN);
+  CheckTrue(Res.Reached and Res.Ok, 'l2 status ok: ' + Res.ErrorMessage);
+  CheckTrue(Pos('"version"', Res.ResultJson) > 0, 'l2 status has version');
+  CheckTrue(Pos('"subscribed"', Res.ResultJson) > 0, 'l2 status has subscribed');
+  { 收尾：直连 auth + shutdown 停 daemon；发完即关，ack 由循环退出见证 }
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  if C.Conn <> nil then
+  begin
+    C.Buf := '';
+    C.Pos := 1;
+    ClientSend(C,
+      '{"jsonrpc":"2.0","id":98,"method":"code888/auth","params":{"token":"' + L2_TOKEN + '"}}');
+    ClientSend(C, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(C);
+  end;
+  CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l2 daemon loop exited after shutdown');
+end;
+
+{ L2 缺席回退：socket 不存在 → Reached=False（调用方回退本地，不抛不硬错） }
+procedure TestL2UdsChannelAbsent;
+var
+  Res: TUdsRpcResult;
+begin
+  Res := UdsStateList('/tmp/code888-l2-absent-' + IntToStr(GetTickCount64) + '.sock', '');
+  CheckFalse(Res.Reached, 'absent socket not reached');
+  CheckFalse(Res.Ok, 'absent socket not ok');
+  CheckEqual('', Res.ResultJson, 'absent socket no result');
+end;
+
+{ L2 渲染纯面边：缺 sessions 数组即 False（fail-closed，不编造空列表） }
+procedure TestL2DaemonListRenderEdges;
+var
+  Txt, Err: string;
+begin
+  CheckFalse(DaemonListToPlain('{"nope":1}', Txt, Err), 'plain missing sessions false');
+  CheckTrue(Err <> '', 'plain edge has reason');
+  CheckFalse(DaemonListToJSON('not json', Txt, Err), 'json bad frame false');
+  CheckTrue(Err <> '', 'json edge has reason');
+  CheckTrue(DaemonListToPlain('{"sessions":[]}', Txt, Err), 'plain empty array ok');
+  CheckEqual('', Txt, 'plain empty renders empty (local parity)');
+  CheckTrue(DaemonListToJSON('{"sessions":[]}', Txt, Err), 'json empty array ok');
+  CheckEqual('{"items":[],"source":"daemon"}', Txt, 'json empty envelope');
 end;
 
 { UDS 客户端（复用 TClient 缓冲；连接重试等待 socket 就绪）}
@@ -3191,6 +3326,9 @@ begin
   T.Test('reconnect served', @TestDaemonReconnect);
   T.Test('auth gate over tcp', @TestDaemonAuthGate);
   T.Test('uds control + shutdown', @TestDaemonUdsControl);
+  T.Test('L2 uds channel state list + status (codeServer888 L2)', @TestL2UdsChannelStateList);
+  T.Test('L2 uds channel absent falls back (codeServer888 L2)', @TestL2UdsChannelAbsent);
+  T.Test('L2 daemon list render edges (codeServer888 L2)', @TestL2DaemonListRenderEdges);
   T.Test('discover paths (L1 codeServer888 §3b)', @TestDiscoverPaths);
   T.Test('stuck writer teardown bounded (B11)', @TestDaemonStuckWriterTeardownBounded);
   T.Test('dead-conn writer pump loss counted (H-G)', @TestWriterDeadConnPumpLossCounted);

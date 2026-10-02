@@ -3,11 +3,14 @@ unit code888.server.client;
 {**
  * server/client — 类型化 SDK 最小封装（K6.7，server 单模块；wire 不变）。
  *
- * 手拼 JSON-RPC 的类型化替代：请求构造（session/create、turn/run、
- * turn/cancel、state/get 四核心）+ 应答分类（result/error kind + code）。
+ * 手拼 JSON-RPC 的类型化替代：请求构造（code888/auth、session/create、
+ * turn/run、turn/cancel、state/get 单快照形 + 列表形、control/status）+
+ * 应答分类（result/error kind + code）。
  * 编解码一律经 `server.rpc` 单源（不自研第二 codec）；方法名/参数形以
  * `server.schema` 快照为准（漂移由 test_agent 钉住）；spawn-CLI 明确拒绝
  * （见 Plan K6.7：只做库封装，不做进程拉起）。
+ * 参数键与服务端同形（`sessionId` camelCase；L2 E2E 前 snake_case
+ * `session_id` 发出即 -32602，见 test_rpc 钉住）。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -29,10 +32,15 @@ type
   end;
 
 { 类型化请求构造（id 调用方给；params 经 JSON 构造非拼串） }
+function ClientAuth(const AId, AToken: string): string;
 function ClientSessionCreate(const AId: string): string;
 function ClientTurnRun(const AId, ASessionId, AText: string): string;
 function ClientTurnCancel(const AId, ASessionId: string): string;
 function ClientStateGet(const AId, ASessionId: string): string;
+{ L2：state/get 列表形（无 sessionId 即 sessions 数组；server §3.2） }
+function ClientStateList(const AId: string): string;
+{ L2：control/status 快照形（无 params；version/authed/sessions/subscribed） }
+function ClientControlStatus(const AId: string): string;
 
 { 应答分类（坏帧即 cakBadFrame，不抛） }
 function ClientClassify(const AResponseJson: string): TClientAnswer;
@@ -45,6 +53,18 @@ uses
 function EncodeReq(const AId, AMethod, AParams: string): string;
 begin
   Result := EncodeJsonRpcMessage(MakeJsonRpcRequest(AId, AMethod, AParams));
+end;
+
+function ClientAuth(const AId, AToken: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('token');
+  B.Str(AToken);
+  B.EndObject;
+  Result := EncodeReq(AId, 'code888/auth', B.ToString);
 end;
 
 function ClientSessionCreate(const AId: string): string;
@@ -63,7 +83,7 @@ var
 begin
   B := JsonBuilder(128);
   B.BeginObject;
-  B.Key('session_id');
+  B.Key('sessionId');
   B.Str(ASessionId);
   B.Key('text');
   B.Str(AText);
@@ -77,7 +97,7 @@ var
 begin
   B := JsonBuilder(64);
   B.BeginObject;
-  B.Key('session_id');
+  B.Key('sessionId');
   B.Str(ASessionId);
   B.EndObject;
   Result := EncodeReq(AId, 'code888/turn/cancel', B.ToString);
@@ -89,10 +109,21 @@ var
 begin
   B := JsonBuilder(64);
   B.BeginObject;
-  B.Key('session_id');
+  B.Key('sessionId');
   B.Str(ASessionId);
   B.EndObject;
   Result := EncodeReq(AId, 'code888/state/get', B.ToString);
+end;
+
+function ClientStateList(const AId: string): string;
+begin
+  Result := EncodeReq(AId, 'code888/state/get', '{}');
+end;
+
+function ClientControlStatus(const AId: string): string;
+begin
+  { status 无 params（schema 登记空参；handler 忽略 params） }
+  Result := EncodeReq(AId, 'code888/control/status', '');
 end;
 
 function ClientClassify(const AResponseJson: string): TClientAnswer;

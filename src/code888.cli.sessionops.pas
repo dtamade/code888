@@ -37,6 +37,9 @@ uses
   code888.session,
   code888.session.export,
   code888.cli.format,
+  code888.server.discover,
+  code888.server.udsrpc,
+  code888.server.superset,
   code888.cli.support;
 
 function CliResume(const SessId: string): Integer;
@@ -149,8 +152,40 @@ function CliSessionList(const Fmt: string): Integer;
 var
   Home, WKey: string;
   List: TSessionMetaArray;
+  { L2：RPC 优先、本地兜底（daemon 缺席/不可达 → 本地直读；连上后硬错不回退）。
+    daemon 列表口径（S16 既有）：本连接内存活会话（superset 行），非工作区
+    磁盘全集——跨连接新连列表可为空（L3 双端闭环题，不在本刀改 daemon）。 }
+  Sock, Tok, Txt, Err: string;
+  Res: TUdsRpcResult;
+  Rendered: Boolean;
 begin
   Home := Code888Home;
+  Sock := DiscoverDefaultSockPath(Home);
+  if Sock <> '' then
+  begin
+    Tok := UdsLocalToken(Home);
+    Res := UdsStateList(Sock, Tok);
+    if Res.Reached then
+    begin
+      if not Res.Ok then
+      begin
+        WriteLn(StdErr, 'error: session list: daemon: ', Res.ErrorMessage,
+          ' (code ', Res.ErrorCode, ')');
+        Exit(2);
+      end;
+      if Fmt = 'json' then
+        Rendered := DaemonListToJSON(Res.ResultJson, Txt, Err)
+      else
+        Rendered := DaemonListToPlain(Res.ResultJson, Txt, Err);
+      if not Rendered then
+      begin
+        WriteLn(StdErr, 'error: session list: daemon: ', Err);
+        Exit(2);
+      end;
+      WriteLn(Txt);
+      Exit(0);
+    end;
+  end;
   WKey := EncodeWorkspaceKey(GetCwd);
   List := ListSessions(Home, WKey);
   if Fmt = 'json' then

@@ -35,6 +35,18 @@ function Utf8Truncate(const S: string; AMaxChars: Integer): string;
 function BuildSupersetRow(const ASessId, AFirstUserText: string; const AChild: TChildSummary; ALastActiveAt: Int64; const AWorkspaceKey, AStatus: string): TSupersetRow;
 function SupersetRowToJson(const ARow: TSupersetRow): string;
 function SessionChildSummary(const ASessId: string): TChildSummary;
+{ L2：磁盘轻量 child（纯读 events.jsonl 行类计数；不持柄、不 reload、
+  不建 server、不碰 Code888Home 全局。坏档/缺席即零值——列表行照出，
+  计数诚实为 0）。 }
+function SessionDiskChildSummary(const AHome, AWorkspaceKey, ASessId: string): TChildSummary;
+
+{ L2：daemon state/get 列表结果 → CLI 输出（纯函数；缺 sessions 数组即 False）。
+  Plain 行 = `id  status  display_title`（daemon 行无 wall-clock 更新时间与
+  meta 计数，不冒充本地列；空列表返空串，与 SessionMetaToPlain 同口径）。
+  JSON 信封 = `{"items":<sessions 原样>,"source":"daemon"}`（行形与本地
+  meta 不同键，source 显式区分，见 cli CONTRACT）。 }
+function DaemonListToPlain(const AResultJson: string; out AText, AErr: string): Boolean;
+function DaemonListToJSON(const AResultJson: string; out AText, AErr: string): Boolean;
 
 implementation
 
@@ -42,6 +54,7 @@ uses
   nextpas.core.base,
   nextpas.core.exception,
   nextpas.core.json.builder,
+  nextpas.core.json.types,
   nextpas.core.text.conv,
   code888.protocol,
   code888.session,
@@ -187,6 +200,106 @@ begin
   finally
     S.Free;
   end;
+end;
+
+function SessionDiskChildSummary(const AHome, AWorkspaceKey, ASessId: string): TChildSummary;
+var
+  M: TSessionMeta;
+  Err: string;
+begin
+  { 缺省零值（Result 是 record：各字段显式清零，不依赖 Default 初始化口径） }
+  Result.AssistantLines := 0;
+  Result.ToolCount := 0;
+  Result.FailedCount := 0;
+  Result.TokenSummary := '0';
+  if (Trim(AHome) = '') or (Trim(AWorkspaceKey) = '') then
+    Exit;
+  { meta 只读 peek：坏档/缺席即零值（列表行照出）；message_count 即
+    assistant 行近似（W1 窗口口径下元信息诚实可用；tool/failed 细分需重放
+    events，磁盘行不付此成本，恒 0 并由行 status 区分活跃态）。 }
+  if not TryPeekSessionMeta(AHome, AWorkspaceKey, ASessId, M, Err) then
+    Exit;
+  if M.MessageCount > 0 then
+    Result.AssistantLines := M.MessageCount
+  else
+    Result.AssistantLines := 0;
+  Result.TokenSummary := '0';
+end;
+
+{ 行字串取值（缺键/非串返空；daemon 行恒带三键，容错只防坏帧） }
+function DaemonRowStr(const ARow: TJsonValue; const AKey: string): string;
+var
+  V: TJsonValue;
+begin
+  Result := '';
+  if not (ARow.IsValid and ARow.IsObject) then
+    Exit;
+  V := ARow.ObjectGet(AKey);
+  if V.IsValid and (V.Kind = jnkString) then
+    Result := V.AsStr.ToString;
+end;
+
+function DaemonListSessions(const AResultJson: string; out ASessions: TJsonValue;
+  out ADoc: IJsonDocument; out AErr: string): Boolean;
+var
+  Root: TJsonValue;
+begin
+  Result := False;
+  AErr := '';
+  ADoc := JsonParse(AResultJson);
+  if ADoc.HasError then
+  begin
+    AErr := 'daemon list: result is not JSON';
+    Exit;
+  end;
+  Root := ADoc.Root;
+  if not Root.IsObject then
+  begin
+    AErr := 'daemon list: result is not an object';
+    Exit;
+  end;
+  ASessions := Root.ObjectGet('sessions');
+  if not (ASessions.IsValid and (ASessions.Kind = jnkArray)) then
+  begin
+    AErr := 'daemon list: missing sessions array';
+    Exit;
+  end;
+  Result := True;
+end;
+
+function DaemonListToPlain(const AResultJson: string; out AText, AErr: string): Boolean;
+var
+  Sessions, Row: TJsonValue;
+  Doc: IJsonDocument;
+  I, N: Integer;
+begin
+  AText := '';
+  { ADoc 持有文档到函数结束——TJsonValue 是借视图（rpc.pas P8d 同例） }
+  if not DaemonListSessions(AResultJson, Sessions, Doc, AErr) then
+    Exit(False);
+  { ArrayLen 是 UInt32：先转 Integer 再下界循环（空数组直接跳过，无下溢） }
+  N := Integer(Sessions.ArrayLen);
+  for I := 0 to N - 1 do
+  begin
+    Row := Sessions.ArrayGet(UInt32(I));
+    if I > 0 then
+      AText := AText + #10;
+    AText := AText + DaemonRowStr(Row, 'id') + '  ' +
+      DaemonRowStr(Row, 'status') + '  ' + DaemonRowStr(Row, 'display_title');
+  end;
+  Result := True;
+end;
+
+function DaemonListToJSON(const AResultJson: string; out AText, AErr: string): Boolean;
+var
+  Sessions: TJsonValue;
+  Doc: IJsonDocument;
+begin
+  AText := '';
+  if not DaemonListSessions(AResultJson, Sessions, Doc, AErr) then
+    Exit(False);
+  AText := '{"items":' + JsonStringify(Sessions) + ',"source":"daemon"}';
+  Result := True;
 end;
 
 end.

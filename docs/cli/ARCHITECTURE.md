@@ -55,7 +55,7 @@ type
     ccSessionId,       // -s <id>
     ccDoctor,          // code888 doctor
     ccCompletion,      // code888 completion <shell>
-    ccSessionList,     // code888 session list（本地直读；远端 RPC 列表面为 L2 后续刀，见 codeServer888 §3a）
+    ccSessionList,     // code888 session list（L2：RPC 优先、本地兜底；daemon 可达走 state/get 列表形，JSON 信封带 source=daemon，不可达回退 D19 本地直读）
     ccExport,          // code888 export …
     ccWorktreeList,    // code888 worktree list
     ccWorktreeCreate,  // code888 worktree create …

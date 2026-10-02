@@ -289,6 +289,12 @@ type
       const SessId: string; const Ent: TAgentEntryHandle): Boolean;
     procedure SnapshotSessions(out SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
       out SnapCnt: Integer);
+    procedure MergeDiskSessions(const AHome: string;
+      var SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
+      var SnapCnt: Integer);
+    function SessionIdInSnap(const SnapIds: TStringArray;
+      const SnapCnt: Integer; const AId: string): Boolean;
+    function SessionHasHandle(const AId: string): Boolean;
     procedure AppendSupersetRows(const B: IJsonBuilder;
       const SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
       const SnapCnt: Integer; const LNow: Int64);
@@ -1543,6 +1549,11 @@ begin
       end;
       SnapTexts[I] := Text;
     end;
+    { L2：磁盘合并——本连接内存之外的会话（他连内存态/纯磁盘历史）同样列出。
+      先内存（最新真相优先），磁盘 meta 只补“内存无”者；内存有则内存赢。
+      总帽 CODE888_SERVER_LIST_LIMIT（64）钳住；超帽默丢最旧（cursor 分页另刀）。
+      锁内只读 meta（TryPeek 无持柄零 reload）；坏档（corrupt）跳过不炸列表。 }
+    MergeDiskSessions(FHome, SnapIds, SnapTexts, SnapWs, SnapStatus, SnapCnt);
   finally
     FTableMut.Release;
   end;
@@ -1558,11 +1569,107 @@ var
 begin
   for I := 0 to SnapCnt - 1 do
   begin
-    CChild := SessionChildSummary(SnapIds[I]);
+    { L2 磁盘合并行无本地内存句柄（SnapWs 有值）：child 走轻量磁盘计数
+      （SessionDiskChildSummary：纯读 events.jsonl/message 计数，不持柄、
+      不 reload/不建 server）；内存行（SnapWs='' 由调用方置 idle 哨兵除外）
+      走既有句柄路径。 }
+    if (SnapWs[I] <> '') and (not SessionHasHandle(SnapIds[I])) then
+      CChild := SessionDiskChildSummary(FHome, SnapWs[I], SnapIds[I])
+    else
+      CChild := SessionChildSummary(SnapIds[I]);
     CRow := BuildSupersetRow(SnapIds[I], SnapTexts[I], CChild, LNow,
       SnapWs[I], SnapStatus[I]);
     B.RawJson(SupersetRowToJson(CRow));
   end;
+end;
+
+{ L2 磁盘合并本体（SnapshotSessions 锁内调用；只读 meta 无持柄零 reload）。
+  <home>/sessions 下每 workspace-key 子目录逐一 ListSessions（含隐藏，
+  坏档由 ListSessions 容错跳过）；内存已见跳过（内存赢）；SnapWs 恒置
+  workspace-key（磁盘行恒有归属；内存 nil-Sess 行才用 '' + idle 哨兵，
+  两形不混）。 }
+procedure TAgentServer.MergeDiskSessions(const AHome: string;
+  var SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
+  var SnapCnt: Integer);
+var
+  Root: string;
+  Entries: TDirEntryArray;
+  I, J: Integer;
+  Metas: TSessionMetaArray;
+  M: TSessionMeta;
+begin
+  if Trim(AHome) = '' then
+    Exit;
+  Root := PathJoin2(AHome, 'sessions');
+  if not IsDir(Root) then
+    Exit;
+  Entries := ReadDir(Root);
+  for I := 0 to High(Entries) do
+  begin
+    if SnapCnt >= CODE888_SERVER_LIST_LIMIT then
+      Exit;
+    if not Entries[I].IsDir then
+      Continue;
+    if (Entries[I].Name = '.') or (Entries[I].Name = '..') then
+      Continue;
+    { 子目录 = workspace-key；枚举失败不炸列表（下一 key 继续） }
+    try
+      Metas := ListSessions(AHome, Entries[I].Name, True);
+    except
+      on E: Exception do
+        Continue;
+    end;
+    for J := 0 to High(Metas) do
+    begin
+      if SnapCnt >= CODE888_SERVER_LIST_LIMIT then
+        Exit;
+      M := Metas[J];
+      if SessionIdInSnap(SnapIds, SnapCnt, M.Id) then
+        Continue;
+      if SnapCnt >= Length(SnapIds) then
+      begin
+        SetLength(SnapIds, SnapCnt + 1);
+        SetLength(SnapTexts, SnapCnt + 1);
+        SetLength(SnapWs, SnapCnt + 1);
+        SetLength(SnapStatus, SnapCnt + 1);
+      end;
+      SnapIds[SnapCnt] := M.Id;
+      if M.LastUserText <> '' then
+        SnapTexts[SnapCnt] := M.LastUserText
+      else if M.Title <> '' then
+        SnapTexts[SnapCnt] := M.Title
+      else
+        SnapTexts[SnapCnt] := '';
+      SnapWs[SnapCnt] := M.WorkspaceKey;
+      if SnapWs[SnapCnt] = '' then
+        SnapWs[SnapCnt] := Entries[I].Name;
+      SnapStatus[SnapCnt] := 'idle';
+      Inc(SnapCnt);
+    end;
+  end;
+end;
+
+{ 快照 id 存在性（线性扫；快照恒 ≤64，短数组线性最简无索引负担） }
+function TAgentServer.SessionIdInSnap(const SnapIds: TStringArray;
+  const SnapCnt: Integer; const AId: string): Boolean;
+var
+  K: Integer;
+begin
+  Result := False;
+  for K := 0 to SnapCnt - 1 do
+    if SnapIds[K] = AId then
+      Exit(True);
+end;
+
+{ 本 server 内存有柄与否（nil-Sess 行也算有位——内存赢，不让磁盘覆盖） }
+function TAgentServer.SessionHasHandle(const AId: string): Boolean;
+var
+  K: Integer;
+begin
+  Result := False;
+  for K := 0 to High(FEntries) do
+    if FEntries[K].Id = AId then
+      Exit(True);
 end;
 
 function TAgentServer.HandleControl(const AMsg: TJsonRpcMessage;

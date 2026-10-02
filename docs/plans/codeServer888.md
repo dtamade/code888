@@ -211,7 +211,7 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 
 * L0 命名冻结：本文件落盘，全仓旧名除 §0 声明与 §10 对照表外零残留（门测 `check-duplication` 旧名规则 + `docs-check`）。
 * L1 只读面：TUI 经 UDS 跑通列表、快照、订阅（门测 `test-server` 内 `test_rpc`/`test_superset` + `test-tui` 内 `test_tui_session`；手动 `control/ping` + HTTP `/readyz` + `session list`）。
-* L2 短命令 RPC（后继刀，未开工）：CLI 无 turn 命令（`session list / state / export / permission rules`）走 RPC 需先有传输通道（`cli` 经 UDS 连 daemon 发 `state/get` 列表形 + `control/status` 快照形，通道件待建）；`analyze` 不动（`--local` 直跑保留）。
+* L2 短命令 RPC（首刀 `session list` 已落地 2026-10-03：`cli` 经 UDS 连 daemon 发 `state/get` 列表形 + `control/status` 快照形，通道件 `server.udsrpc` RPC 优先本地兜底，daemon 列表内存 + 磁盘合并 64 帽；`state / export / permission rules` 仍后继）；`analyze` 不动（`--local` 直跑保留）。
 * L3 双端闭环：§9b 四场景全绿（含 §6a 多设备两项，门测 `test-server` 内 `test_agent`（4 会话 × 2 turn 真并发，见 concurrency-draft §5）/`test_daemon` 命名用例待建，L3） + §9a 门测绿。旧 R3 spec 最小闭环 DONE（2026-10-01 L0–L3b）不等价本主源 L3–L5：旧闭环缺 UDS 只读面、短命令 RPC、`auto/wss` 双端闭环绿、`tcp` 局域网绿、五键 + `doctor` 行，差集按本主源补齐才算 L3–L5 DONE。S2 双端审批仲裁已闭环（2026-10-02）：`code888/approval/decide` 先到为准、后到 `-32602 approval-superseded`（`test_agent` pure/双端 RPC/schema 快照 25 冻结；daemon 段共享注册表跨连接生效）。§9b 四场景状态：S1 排队位可见（`gate queue depth` + `queue signals` 门测）/ S2 审批竞态（本波闭环）/ S3 断线续传（`reconnect cursor resume zero-replay`）/ S4 洪泛 shed（C10 + `data.source` 断言）。
 * L4 bench 钉数：§9c 三口径绿（本地引擎成本，不卡 hub；落盘 `benchmarks/` 阈值行） + §8 对标报告落盘（`docs/plans/verify/`）。
 * 执行顺序（L 为稳定编号非执行序）：L0 → L6 → L1 → L2 → L3 → L4 → L5；L6（帽与映射）是 L3/L5 的前置依赖，一次一波，同波内独立文件可并行（见 remediation 章并发表）。

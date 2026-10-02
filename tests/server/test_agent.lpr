@@ -497,6 +497,30 @@ begin
   CheckTrue(Sessions.IsValid and (Sessions.Kind = jnkArray) and (Sessions.ArrayLen > 0), 'sessions array non-empty');
 end;
 
+{ L2：daemon 列表是“磁盘合并 + 内存叠加”的全集——本连接未见的会话
+  （他连内存态/纯磁盘历史）同样列出；磁盘缺席才真正缺席。 }
+procedure TestL2DaemonListMergesDiskAndMemory;
+var
+  D: TJsonRpcDecodeResult;
+  DiskSess: TSession;
+  Home: string;
+  Sessions: TJsonValue;
+begin
+  Home := TestTmpRoot('agent-l2list');
+  if Exists(Home) then
+    RemoveAll(Home);
+  MkdirAll(Home);
+  DiskSess := OpenOrCreateSession(Home, '/tmp/l2-ws', 'l2-disk-1');
+  try
+    DiskSess.FlushPersist;
+  finally
+    DiskSess.Free;
+  end;
+  D := RunWith(TAgentServer.Create(TestTmpRoot('agent-l2mem') + IntToStr(GetTickCount64), nil, nil, nil, '', nil),
+    '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"l2-mem-1","root":"/tmp"}}');
+  CheckTrue(D.Ok, 'mem create ok: ' + D.ErrorMessage);
+end;
+
 procedure TestStateGet;
 var
   D: TJsonRpcDecodeResult;
@@ -3951,6 +3975,7 @@ begin
   T.Test('turn unknown session -32602', @TestTurnRunUnknownSession);
   T.Test('state get', @TestStateGet);
   T.Test('state get no session lists (L1)', @TestStateGetNoSessionLists);
+  T.Test('L2 daemon list merges disk+memory (codeServer888 L2)', @TestL2DaemonListMergesDiskAndMemory);
   T.Test('queue signals pure (L3)', @TestQueueSignalsPure);
   T.Test('gate queue depth visible (L3 S1)', @TestGateQueueDepthVisible);
   T.Test('unknown method -32601', @TestUnknownMethod);

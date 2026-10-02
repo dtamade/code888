@@ -227,7 +227,7 @@ begin
   D := DecodeJsonRpcMessage(ClientTurnRun('8', 's1', 'hi "q"'));
   CheckTrue(D.Ok, 'turn run decodes');
   CheckEqual('code888/turn/run', D.Msg.Method, 'method frozen');
-  CheckTrue(Pos('"session_id":"s1"', D.Msg.Params) > 0, 'session param');
+  CheckTrue(Pos('"sessionId":"s1"', D.Msg.Params) > 0, 'session param camelCase (server reads sessionId)');
   CheckTrue(Pos('hi \"q\"', D.Msg.Params) > 0, 'text escaped not spliced');
 end;
 
@@ -237,8 +237,38 @@ var
 begin
   D := DecodeJsonRpcMessage(ClientTurnCancel('9', 's1'));
   CheckTrue(D.Ok and (D.Msg.Method = 'code888/turn/cancel'), 'cancel method');
+  CheckTrue(Pos('"sessionId":"s1"', D.Msg.Params) > 0, 'cancel session camelCase');
   D := DecodeJsonRpcMessage(ClientStateGet('10', 's1'));
   CheckTrue(D.Ok and (D.Msg.Method = 'code888/state/get'), 'get method');
+  CheckTrue(Pos('"sessionId":"s1"', D.Msg.Params) > 0, 'get session camelCase');
+end;
+
+{ L2：auth/列表形/status 三构造器（方法 + 参数形钉住） }
+procedure TestL2ClientAuth;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := DecodeJsonRpcMessage(ClientAuth('a1', 'sekret-token'));
+  CheckTrue(D.Ok and (D.Msg.Method = 'code888/auth'), 'auth method');
+  CheckTrue(Pos('"token":"sekret-token"', D.Msg.Params) > 0, 'token param');
+end;
+
+procedure TestL2ClientStateList;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := DecodeJsonRpcMessage(ClientStateList('l1'));
+  CheckTrue(D.Ok and (D.Msg.Method = 'code888/state/get'), 'list method is state/get');
+  CheckEqual('{}', D.Msg.Params, 'list params empty object (no sessionId = list)');
+end;
+
+procedure TestL2ClientControlStatus;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := DecodeJsonRpcMessage(ClientControlStatus('s1'));
+  CheckTrue(D.Ok and (D.Msg.Method = 'code888/control/status'), 'status method');
+  CheckEqual('', D.Msg.Params, 'status has no params');
 end;
 
 procedure TestK67ClientClassify;
@@ -274,6 +304,9 @@ begin
   T.Test('K6.7 client session create', @TestK67ClientSessionCreate);
   T.Test('K6.7 client turn run params', @TestK67ClientTurnRun);
   T.Test('K6.7 client cancel/get', @TestK67ClientCancelGet);
+  T.Test('L2 client auth', @TestL2ClientAuth);
+  T.Test('L2 client state list shape', @TestL2ClientStateList);
+  T.Test('L2 client control status shape', @TestL2ClientControlStatus);
   T.Test('K6.7 client classify roundtrip', @TestK67ClientClassify);
   if not T.Run then
     Halt(1);
