@@ -1,0 +1,254 @@
+#!/usr/bin/env sh
+# 单源漂移守护（five-phase §12/§13-3 可执行版）
+# 规则：下列“旧双实现”一律只允许转调 core 单源（实现体内仅一行转发），
+# 新逻辑一律落单源 owner；注释与 tests/ 目录不计入（grep 前先剥离注释行）。
+# 用法: scripts/check-duplication.sh [repo-root]
+set -u
+
+ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
+SRC="$ROOT/src"
+fail=0
+
+# 剥离 // 行注释与 { } 块注释后输出（实现体判定用）
+strip() {
+  awk '
+    { buf = buf $0 "\n" }
+    END {
+      while (match(buf, /\{[^}]*\}/)) buf = substr(buf, 1, RSTART-1) substr(buf, RSTART+RLENGTH)
+      n = split(buf, lines, "\n")
+      for (i = 1; i <= n; i++) { sub(/\/\/.*$/, "", lines[i]); print lines[i] }
+    }
+  ' "$1"
+}
+
+# 1. 用量口径：旧 Map 仅转调 coremapping（实现体内不得自算三腿和/重算 Total）
+for f in "$SRC"/code888.provider.openai.pas "$SRC"/code888.provider.anthropic.pas; do
+  [ -f "$f" ] || continue
+  body=$(strip "$f")
+  # 旧 Map 若仍含 AsInt 累加/TotalTokens 重算而非经 Core*Usage* 转码，即漂移
+  if echo "$body" | grep -q "MapOpenAIUsage\|MapAnthropicUsage"; then
+    if echo "$body" | grep -qE "ObjectGet\('input_tokens'\)\.AsInt|ObjectGet\('cache_read" ; then
+      # anthropic 家系旧 Map 保留三腿和为有意兼容（coremapping 同口径注释），仅当 openai 侧自算才红
+      case "$f" in
+        *openai.pas*)
+          if ! echo "$body" | grep -q "CoreUsageToCode888Usage"; then
+            echo "DRIFT: $f 旧 Map 自算用量未转调 coremapping 单源"
+            fail=1
+          fi
+          ;;
+      esac
+    fi
+  fi
+done
+
+# 2. 路径前缀判定：IsPathSafe/RelPath 须经 PathWithinRoot（fail-closed 单源）
+for f in "$SRC"/code888.tools.fs.pas "$SRC"/code888.tools.search.pas; do
+  [ -f "$f" ] || continue
+  body=$(strip "$f")
+  if echo "$body" | grep -qE "function IsPathSafe|function RelPath"; then
+    if ! echo "$body" | grep -q "PathWithinRoot"; then
+      echo "DRIFT: $f 路径判定未复用 PathWithinRoot 单源"
+      fail=1
+    fi
+  fi
+done
+
+# 3. token 紧凑串：superset/tui.tree 不得自实现阈值（须直调 shared.tokens）
+for f in "$SRC"/code888.server.superset.pas "$SRC"/code888.tui.tree.tokens.pas; do
+  [ -f "$f" ] || continue
+  body=$(strip "$f")
+  if echo "$body" | grep -qE "1000|1000000|FormatTokensCompact"; then
+    if ! echo "$body" | grep -q "code888.shared.tokens"; then
+      echo "DRIFT: $f token 紧凑串未直调 shared.tokens 单源"
+      fail=1
+    fi
+  fi
+done
+
+# 4. Retry-After：http 侧不得手写优先级（须调 transport ParseRetryAfter* 单源）
+f="$SRC/code888.provider.http.pas"
+if [ -f "$f" ]; then
+  body=$(strip "$f")
+  if echo "$body" | grep -q "CaptureResponseMeta"; then
+    if ! echo "$body" | grep -q "ParseRetryAfter"; then
+      echo "DRIFT: $f CaptureResponseMeta 未调 transport Retry-After 单源"
+      fail=1
+    fi
+  fi
+fi
+
+# 5. 主子重试：subagent 宿主不得自实现退避（须经 runtime.retry 单源）
+f="$SRC/code888.runtime.subagent.pas"
+if [ -f "$f" ]; then
+  body=$(strip "$f")
+  if echo "$body" | grep -q "TTeamMemberHost"; then
+    if ! echo "$body" | grep -q "RetryShouldRetryFold\|RetryWait\|TRetryHostBase\|runtime.retry"; then
+      echo "DRIFT: $f 团队宿主重试未复用 runtime.retry 单源"
+      fail=1
+    fi
+  fi
+fi
+
+# K0.2 新增规则（6-10）：落地前 warn（单源未建），落地后转硬门；
+# 6/7/8/9/10 均已转硬门（K2.1/K2.2/K2.4a/K2.4b/K5.2 单源已落地，一行薄转发豁免）
+warn() { echo "WARN-DRIFT: $1"; }
+
+# 6. JSON 标量 helper：新实现一律落 code888.shared.jsonscalar（K2.1 单源）；
+# 注：core.json.JsonStrField 为通用值面（对象→标量，IsObject 守卫），
+# 与本族同语义；K2.1 不迁 core，仅收敛 code888 内四旧名
+# （一行转发不计实现：函数实现段仅 Result := JsonScalar*/TryJsonScalarStr 即豁免；
+#  声明行跨两行时 awk 止于首个 ^end; 会吞掉后续注释——实现段改从实现体内同名函数起取）
+is_thin_forward() {
+  file="$1"; fn="$2"
+  impl=$(awk 'BEGIN{p=0} /^implementation/{p=1} p==1 && index($0, "function "fn)>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' fn="$fn" "$file")
+  [ -z "$impl" ] && return 1
+  code=$(echo "$impl" | tail -n +2 | grep -vE "^\s*(begin|end;)" | grep -vE "Result := .*JsonScalar.*|Result := TryJsonScalarStr" | grep -vE "^\s*(\{.*\})?\s*$|^\s*$|^\s*//" | grep -vE "^\s*function |^\s*procedure " | grep -vE "^\s*ADefault: |^[^:]*:=(True|False);" | head -n 5)
+  [ -z "$code" ]
+}
+for f in "$SRC"/code888.tools.*.pas "$SRC"/code888.workspace.permission.pas; do
+  [ -f "$f" ] || continue
+  case "$f" in *shared.jsonscalar.pas) continue ;; esac
+  for fn in StrField GetStrField NumField TryJsonStrField LspStrField LspIntField; do
+    strip "$f" | grep -qE "function $fn\(" || continue
+    if is_thin_forward "$f" "$fn"; then
+      continue
+    fi
+    warn "$f 自实现 JSON 标量 helper $fn（K2.1 单源已落地，须删实现改委托）"
+    fail=1
+  done
+done
+
+# 7. 路径归一：实现只允许 core 单源（K2.2 已落地；一行转发豁免）
+for f in "$SRC"/code888.tui.*cells*.pas "$SRC"/code888.workspace.permission.pas; do
+  [ -f "$f" ] || continue
+  case "$f" in *shared.jsonscalar.pas) continue ;; esac
+  impl=$(awk 'BEGIN{p=0} /^implementation/{p=1} p==1 && (index($0, "function CellPathWithinRoot")>0 || index($0, "function PathWithinRoot")>0) {f=1} f==1{print} f==1 && $0=="end;"{exit}' "$f")
+  [ -z "$impl" ] && continue
+  code=$(echo "$impl" | tail -n +2 | grep -vE "^\s*(begin|end;)" | grep -vE "Result := .*PathWithinRoot" | grep -vE "^\s*(\{.*\})?\s*$|^\s*$|^\s*//" | grep -vE "^\s*(R|P|Result)( :=| =)" | head -n 5)
+  # 旧实现体含 Normalize/ExcludeTrailing 即自实现（非委托）
+  if echo "$impl" | grep -qE "PathNormalize|ExcludeTrailingPathDelimiter"; then
+    warn "$f 自实现路径归一（K2.2 已落地，须删实现改委托 core 单源）"
+    fail=1
+  fi
+done
+
+# 8. 取消令牌适配：单源为 tools.exec（K2.4a 已落地；runtime 侧仅薄转发豁免）
+# 薄转发判定：TTurnCancelAsyncView 实现体内不得出现自有状态（FSrc/FLocal/FCbs）
+# 与直接 WaitCancellation 调用（重实现逻辑即红）；FInner 纯转发通过
+for f in "$SRC"/*.pas; do
+  body=$(strip "$f")
+  if echo "$body" | grep -qE "CreateTurnCancelAdapter|TTurnCancelAsyncView"; then
+    case "$f" in
+      *code888.tools.exec.pas)
+        continue ;;
+      *code888.runtime.subagent.pas)
+        impl=$(awk 'BEGIN{p=0} /^implementation/{p=1} p==1 && index($0, "TTurnCancelAsyncView.")>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' "$f")
+        if echo "$impl" | grep -qE "FSrc|FLocal|FCbs|WaitCancellation"; then
+          echo "DRIFT: $f TTurnCancelAsyncView 重实现取消逻辑（须纯转发 tools.exec 单源，见 K2.4a）"
+          fail=1
+        fi
+        continue ;;
+      *)
+        echo "DRIFT: $f 新增取消令牌适配实现（须复用单源，见 K2.4a）"
+        fail=1 ;;
+    esac
+  fi
+done
+
+# 9. 倒数计时单源 = runtime.retry.RetryRemainNow（K2.4b 已落地；tui 秒域投影 + runtime.pas 纯转发豁免）
+# owner runtime.retry.pas 含真实算式豁免；tui.session.state.SessionRetryDecayS 须经单源折算
+# （含 RetryRemainNow，且禁直算 Rem := ARemainMs0 -）；runtime.pas.RetryRemainNow 须纯转发
+# （含 runtime.retry.RetryRemainNow，且禁 Elapsed 自算；合规时本规则静默，K5.2 删除由规则 10 跟踪）
+for f in "$SRC"/*.pas; do
+  body=$(strip "$f")
+  if echo "$body" | grep -qE "function .*RemainMs|procedure SetTick"; then
+    case "$f" in
+      *code888.runtime.retry.pas)
+        continue ;;
+      *code888.tui.session.state.pas)
+        impl=$(awk 'BEGIN{p=0} /^implementation/{p=1} p==1 && index($0, "function SessionRetryDecayS")>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' "$f")
+        if ! echo "$impl" | grep -q "RetryRemainNow"; then
+          echo "DRIFT: $f SessionRetryDecayS 未委托倒计时单源（须经 runtime.retry.RetryRemainNow，见 K2.4b）"
+          fail=1
+        elif echo "$impl" | grep -qE "Rem := ARemainMs0 -|ARemainMs0 - Round"; then
+          echo "DRIFT: $f SessionRetryDecayS 自算倒计时（须删实现改委托单源，见 K2.4b）"
+          fail=1
+        fi
+        continue ;;
+      *code888.runtime.pas)
+        impl=$(awk 'BEGIN{p=0} /^implementation/{p=1} p==1 && index($0, "function RetryRemainNow")>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' "$f")
+        if [ -z "$impl" ]; then
+          continue
+        fi
+        if ! echo "$impl" | grep -q "runtime.retry.RetryRemainNow"; then
+          echo "DRIFT: $f RetryRemainNow 未转发倒计时单源（须纯转发 runtime.retry，见 K2.4b）"
+          fail=1
+        elif echo "$impl" | grep -q "Elapsed"; then
+          echo "DRIFT: $f RetryRemainNow 自算倒计时（须删实现改纯转发，见 K2.4b）"
+          fail=1
+        fi
+        continue ;;
+      *)
+        echo "DRIFT: $f 新增倒数计时实现（须复用单槽原语，见 K2.4b）"
+        fail=1 ;;
+    esac
+  fi
+done
+
+# 10. 重试命名：runtime.pas 不得新增 Retry* 转发（K5.2 已落地硬门；须直引 runtime.retry）
+if [ -f "$SRC/code888.runtime.pas" ]; then
+  body=$(strip "$SRC/code888.runtime.pas")
+  if echo "$body" | grep -qE "function RetryNoteText|function Retry[A-Za-z]*Text"; then
+    warn "code888.runtime.pas 含 Retry* 转发（K5.2 已落地，删除改直引 runtime.retry）"
+    fail=1
+  fi
+fi
+
+# 11. config 纯谓词冻结（D6：K5 判定形状 + allowlist/denylist 谓词已逐面裁决；
+# 新增顶层函数必须同步 CONTRACT + gate + 本白名单，否则即红）
+if [ -f "$SRC/code888.config.pas" ]; then
+  frozen="ApplyVersionOverrides ClampHubHeartbeatS ConfigDeepMergeKeys ConfigFlatMergeKeys ConfigLayerWarnSkip ConfigRedactValue ConfigRollbackAllowed ConfigSemVerCompare ConfigSigGate ConfigSigVerify DefaultConfigSigRequirements DiscoverConfigLayers EnvOverlayAllowed ExecCpuSResolve ExecMemMbResolve HubBackoffParse HubTransportNormalize MergeOneKey OverrideStripKey ParseSemVer ProjectLayerDeniedKey SchemaRule ValidateProjectLayerKeys VersionOverrideApplies"
+  for fn in $(grep -oE '^(function|procedure) [A-Za-z0-9_]+' "$SRC/code888.config.pas" | awk '{print $2}' | grep -v '^TConfig$' | sort -u); do
+    case " $frozen " in
+      *" $fn "*) ;;
+      *)
+        echo "DRIFT: code888.config.pas 新增顶层函数 $fn（D6 冻结：须同步 docs/config/CONTRACT.md + focused-gate + 本白名单）"
+        fail=1 ;;
+    esac
+  done
+fi
+
+# 12. 旧名残留（codeServer888 L0：daemon hub/engine888/codeEngine888/codeAgent888
+# 豁免行号锚定主源 §0/§9d/§10 三处，改这三处后须重跑对号）
+# 仅允 docs/plans/codeServer888.md §0 声明与 §10 对照表；他处出现即红）
+for f in $(grep -rln -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/ 2>/dev/null); do
+  case "$f" in docs/plans/codeServer888.md) continue ;; esac
+  echo "DRIFT: $f 旧引擎名残留（仅允 docs/plans/codeServer888.md §0/§10）"
+  fail=1
+done
+# §0 声明行自身豁免：主源 §0/§10 内的作废列举不计（白名单本文件）
+if grep -n -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/plans/codeServer888.md | grep -v -E "^(20|171|188|189|190|191):" | grep -q .; then
+  grep -n -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/plans/codeServer888.md | grep -v -E "^(20|171|188|189|190|191):" | head -n 5
+  echo "DRIFT: docs/plans/codeServer888.md 旧名超出 §0/§10 豁免行"
+  fail=1
+fi
+
+# 13. shared 单源委托（codeServer888 L6 T-L6b：exec→shared.shell、
+# truncate→shared.text、patch→shared.jsonscalar；副本已删，调用方全走单源）
+if ! grep -q "code888.shared.shell" "$SRC/code888.tools.exec.pas"; then
+  echo "DRIFT: code888.tools.exec.pas 未委托 shared.shell 单源"
+  fail=1
+fi
+if ! grep -q "code888.shared.text" "$SRC/code888.tools.truncate.pas"; then
+  echo "DRIFT: code888.tools.truncate.pas 未委托 shared.text 单源"
+  fail=1
+fi
+if ! grep -q "code888.shared.jsonscalar" "$SRC/code888.tools.patch.pas"; then
+  echo "DRIFT: code888.tools.patch.pas 未委托 shared.jsonscalar 单源"
+  fail=1
+fi
+
+if [ "$fail" -eq 0 ]; then
+  echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"
+fi
+exit "$fail"
