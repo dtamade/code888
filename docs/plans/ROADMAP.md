@@ -17,7 +17,7 @@
   tui —— **DONE（收口判定 2026-08-15；收口后深化见 §8：M-memo 备忘录 2026-10-01）**：Phase 6 验收过（三区+slash+picker+子树搜索+对话对比；门测与真 TTY 冒烟见 §8；M13 唯一挂账=空闲 CPU 已于 2026-08-15 S45 闭环（0.07%，§4.2），2026-08-17 复核 0.000% + 可重复脚本 check-idle-cpu（刀 11）
   测试数 / 修订流水唯一权威 = §8（本页不复制数字）
 
-下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前 NEXT = **M14 server 远程接入 R3**（R1/R2 DONE 2026-09-30，R3 按 `docs/superpowers/specs/2026-09-30-r3-hub-relay-design.md` 待落实现 plan）；增量队列见 §4。codeServer888 重构主源已冻结（见 §5 `[codeServer888.md](./codeServer888.md)` 行），L0–L6 按其 §12 排期，一次一刀。
+下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前 NEXT = **M14 codeServer888 L0–L6**（R1/R2 DONE 2026-09-30，R3-spec 最小闭环 DONE 见 §8 2026-10-01 W2；新口径 L0–L6 排期见 codeServer888.md §12，旧口径 L0–L4 备查见 `r3-hub-relay-plan.md`）。增量队列见 §4。
 ```
 
 | 原则 | 落地 |
@@ -68,7 +68,7 @@
 | **M11** | `cli` | **DONE（收口 2026-08-15）** | **增量收口**：--config（M9 冻结退出码 3）+ analyze 真跑 + --tools 装配 + Exec 真执行；**收口点（2026-08-14）**：--format 非交互输出面 / --allow·--deny 权限规则参数 / doctor·completion 运维子命令 / 退出码 4·5 档；**收尾核对（2026-08-15）**：code888.cli 14 命令枚举全分发（无桩/无 NotImplemented 分支）+ docs/cli 对齐（README 枚举 4→14、CONTRACT §4 补 `server schema` 行）；test-phase1 77 绿 + **B154 worktree 入口（2026-09-10：枚举 14→18，living docs 同步见 B156，详 §8）** | 随 session/runtime |
 | **M12** | `server` | **DONE（S1-S16：+后置刀四件 + superset 行 2026-08-31）** | LSP/JSON-RPC 池；**后置刀（2026-08-15 收口）**：daemon 鉴权（env 密码或首启 secret 0600 + code888/auth 常量时间比较）、通知订阅退订（per-connection 白名单 + initialize 声明）、UDS 控制面（control/ping|status|shutdown + 非阻塞轮询停机）、generate-schema（静态 JsonBuilder + cli `server schema`）；**S16 superset 行（2026-08-31）**：`TSupersetRow/TChildSummary` 纯函数 `BuildSupersetRow`（首条 user 80ch UTF-8 截断，`CODE888_SERVER_PREVIEW_CHARS=80`）+ `SessionChildSummary` 计数源 + `control/status` `sessions: TSupersetRow[]` + `state/get` 列表同行 + 单游标 `?cursor=base64(lastActiveAt+id)&limit=64`（`CODE888_SERVER_LIST_LIMIT=64`），缺失回退 `DisplayTitle=id` | D24 |
 | **M13** | `tui` | **DONE（收口 2026-08-15；深化 M-memo 备忘录 2026-10-01，见 §8）** | 真终端三区 TUI：slash/会话 picker/子树搜索/对话对比（D10/D27）；门测与真TTY冒烟见 §8；性能关闸 §4.1 + bench-check 常驻；空闲CPU 5.5%→0.07%（S45）；详见 CLOSEOUT-M13/SLICES/TREE。**收口后深化** 刀24-88见 §8 流水：mermaid 多轨/自环/组框/标签/affordance（24-39/51-52/59）、状态行可配（40）、鼠标hover/坐标（44-46）、图交互折叠（47）、剪贴板OSC52（48/53）、半块像素（54-55）、图片wire/占位/直粘（56-58/60）、picker/流式/思考/韧性/计时/拆分等（62-88）；每刀辨别+pty/tmux E2E | ≈ phase6 |
-| **M14** | `server` 远程接入 | **增量（R1/R2 DONE 2026-09-30，R3 NEXT）** | R1 同端口 HTTP 承载 fail-closed + R2 WS/跟随/续传/自持 web/PWA 壳 DONE（W2，`test_http` 绿，见 §8）；R3 多租户 hub 中继 NEXT：首版 WSS 出站常驻，QUIC 后继，`(tenant,sessionId)` 路由，设计见 `docs/superpowers/specs/2026-09-30-r3-hub-relay-design.md`；重构主源 `[codeServer888.md](./codeServer888.md)`（2026-10-02 冻结：单机唯一引擎 + hub 可选传输 + 多设备首版 + 工具四层管控，L0–L6 待排期） | Phase 8 |
+| **M14** | `server` 远程接入 | **增量（R1/R2 DONE 2026-09-30，R3-spec 最小闭环 DONE 2026-10-01，codeServer888 L0–L6 NEXT）** | R1 同端口 HTTP 承载 fail-closed + R2 WS/跟随/续传/自持 web/PWA 壳 DONE（W2，`test_http` 绿，见 §8）；R3 多租户 hub 中继 spec 最小闭环 DONE（旧口径 L0–L3b，见 §8）；codeServer888 重构 `[codeServer888.md](./codeServer888.md)`（2026-10-02 冻结：单机唯一引擎 + hub 可选传输 + 多设备首版 + 工具四层管控，L0–L6 待排期，现行排期） | Phase 8 |
 
 **状态：** `DONE` · `DONE（限定）` · `增量` · `增量（限定）` · `增量（S1-SN 全 DONE）`（五词规范见 [`../design-conventions.md`](../design-conventions.md) §6.3；QUEUED / NEXT 仅限本表内部口径与 §2 Phase 表）
 
@@ -115,6 +115,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 | **5** hooks | **DONE（2026-08-15）** | M10 S1-S5（注册表 + 触发点接线 + S4 matcher 三档门 + S5 信任分层）；permission 六轮深化（2026-08-01 收口） | 见 §1.3 M10 |
 | **6** TUI | **DONE（2026-08-15）** | D27 三区+slash；呈现只 core.tui；33 套件全绿 + 真 TTY 冒烟 28 轮；收口判定通过（空闲 CPU 挂账 S45 闭环 0.07%，刀 11 复核 0.000% + 脚本） | 见 §1.3 M13 |
 | **7** 反哺 | LATER | core gap 收口，穿插 | — |
+| **8** 远程接入 | **M14：R1/R2 DONE + R3-spec 最小闭环 DONE（2026-10-01），codeServer888 L0–L6 NEXT** | 详文 R3 spec + `codeServer888.md`（主模块 M14，排期见 §4 与 codeServer888 §12） |
 
 > Phase 口径与 §1.3 冲突时以 §1.3 为准。
 
@@ -133,9 +134,9 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 
 ## 4. 推荐下一刀（现在）
 
-下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前 NEXT = **M14 R3 多租户 hub 中继**（R1/R2 DONE，见 §8 2026-09-30 W2）。codeServer888 重构顺序按主源 §12：L0 命名冻结 → L1 只读面 → L2 短命令 RPC → L3 双端闭环 → L4 bench 钉数 → L5 hub 可选传输 → L6 工具调用管控；一次一刀，不并行开工。
+下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前 NEXT = **M14 codeServer888 L0–L6**（R1/R2 DONE，R3-spec 最小闭环 DONE 见 §8 2026-10-01 W2）。codeServer888 重构顺序按主源 §12：L0 命名冻结 → L1 只读面 → L2 短命令 RPC → L3 双端闭环 → L4 bench 钉数（本地，不卡 hub）→ L5 hub 可选传输（依赖 L6 帽先行）→ L6 工具调用管控；一次一刀，不并行开工。
 
-**R3 阶段（Phase 8，状态：DONE 2026-10-01，最小闭环）**：愿景 = 注册用户凭 API key 从开发机接入公网 hub，手机 PWA 与外部 web 回连自己机子；服务谁 = 多租户个人旗舰用户。范围边界 = 本期做薄 hub 路由管控 + 内核出站 WSS 常驻纯面 + `(tenant,sessionId)` 路由 + 续传去重 + 按租户限流审计 + PWA 三页纯面；不做 = QUIC 首版（后继，见证阻塞中）原生 APP（后继）hub 存 agent 状态真出站拨号（待 core 出站 WSS 门面反哺）。阶段依赖 = R1/R2 骨架已 DONE，`resume` 刀（L1a session 索引 → L1b server 去重）先于 `relay` 刀。里程碑 = 多租户最小闭环一轮绿（注册/接入/路由/问答/审批纯面）+ 洪泛按租户 `retryable:true` 纯面（2 租户 × 128 并发口径，hub 桶 64+32/s）+ `tests/server` 全绿（rpc 14/transport 13/agent 102/daemon 44/superset 4/http 16）+ 真 daemon live e2e（`/healthz` 200 `/readyz` 200 `/rpc` 无鉴权 `-32001`，LSP+HTTP 共存）；`bench_quic` 仅见证（core `bench_quic` 编译期 FPC 内部错阻塞，已记录，未豁免；pin `e50f4c6`）。变更记录 = 2026-09-30 由 R1/R2 收口新增 R3；2026-10-01 L0-L3b 全刀合入（L0b/L0c 文档 → L1a cursor → L1b 去重三分 → L2 票据退避 → L3a 配对 → L3b-hub 分桶审计 → L3b-server 租户等式），原因见 R3 spec 审查（QUIC 不可达拆后继、六单元拆序）。
+**R3 阶段（Phase 8，状态：R3-spec 最小闭环 DONE 2026-10-01，codeServer888 L0–L6 NEXT）**：愿景 = 注册用户凭 API key 从开发机接入公网 hub，手机 PWA 与外部 web 回连自己机子；服务谁 = 多租户个人旗舰用户。范围边界 = 本期做薄 hub 路由管控 + 内核出站 WSS 常驻纯面 + `(tenant,sessionId)` 路由 + 续传去重 + 按租户限流审计 + PWA 三页纯面；不做 = QUIC 首版（后继，见证阻塞中）原生 APP（后继）hub 存 agent 状态真出站拨号（待 core 出站 WSS 门面反哺）。阶段依赖 = R1/R2 骨架已 DONE，`resume` 刀（L1a session 索引 → L1b server 去重）先于 `relay` 刀。里程碑 = 多租户最小闭环一轮绿（注册/接入/路由/问答/审批纯面）+ 洪泛按租户 `retryable:true` 纯面（2 租户 × 128 并发口径，hub 桶 64+32/s）+ `tests/server` 全绿（rpc 14/transport 13/agent 102/daemon 44/superset 4/http 16）+ 真 daemon live e2e（`/healthz` 200 `/readyz` 200 `/rpc` 无鉴权 `-32001`，LSP+HTTP 共存）；`bench_quic` 仅见证（core `bench_quic` 编译期 FPC 内部错阻塞，已记录，未豁免；pin `e50f4c6`）。变更记录 = 2026-09-30 由 R1/R2 收口新增 R3；2026-10-01 L0-L3b 全刀合入（L0b/L0c 文档 → L1a cursor → L1b 去重三分 → L2 票据退避 → L3a 配对 → L3b-hub 分桶审计 → L3b-server 租户等式），原因见 R3 spec 审查（QUIC 不可达拆后继、六单元拆序）。
 
 剩余增量队列（按依赖序；M8 四刀 / M11 收口点 / M10 S4-S5 / M5 首刀 / M12 后置刀 / M13 tui 收口 / **M10 外部执行器落地** / **env-secrets 前缀漂移**均已收口，2026-08-14~16，见 §8，不再列出）：
 
@@ -156,7 +157,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
    test-workspace 51 / phase1 89 / test-session 39 / test-tui 20 / check-modules 55）；
    **闭环七刀全收口，无模块挂账**（smoke-tui quit 时序 flake 属测试基建，记 §8）
 5. **并发调度 D37 —— 策略层冻结（2026-09-25）**：
-   新单元 `code888.runtime.sched`（纯函数：全局 16/64 + 六通道上限 +
+   新单元 `code888.runtime.sched`（纯函数：全局 16 运行 / 144 排队（C10 由 64 上调） + 六通道上限 +
    映射 + 排队/拒绝决策；执行接线为后继刀）+ `tests/runtime/test_sched.lpr`
    9 用例 + Makefile `test-runtime` 接线 + D37（design-conventions §7）+
    runtime CONTRACT §3.8 / tools CONTRACT §6 / 双 ARCH 指针；三仓对照
@@ -322,7 +323,8 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 | [tui-autocomplete.md](./tui-autocomplete.md) | M13 S33 | 输入补全设计 |
 | [tui-keyboards.md](./tui-keyboards.md) | M13 S32+/S38 | 键位审计档案 |
 | [tui-subagents.md](./tui-subagents.md) | M13 S32 | 子代理面板设计 |
-| [codeServer888.md](./codeServer888.md) | M14 重构主源 | 本机唯一编码 agent 引擎：入口变薄 + 发现拉起 + hub 可选传输 + 多设备首版 + 工具四层管控 + §9d 同步映射 + §10 改名 + L0–L6（2026-10-02 冻结） |
+| [codeServer888.md](./codeServer888.md) | M14 重构主源 | 本机唯一编码 agent 引擎（§0–§12 冻结，L5 依赖 L6 帽先行，门测名见 §9d 聚合目标形） |
+| [r3-hub-relay-plan.md](./r3-hub-relay-plan.md) | M14/Phase 8 | R3 实现 DAG（旧口径 L0–L4，冻结备查，现行排期以 codeServer888.md §12 为准） |
 
 ---
 
@@ -975,7 +977,7 @@ make test-session
 - 2026-09-23：**grok-build 对标整改收口（Waves 0–6 全刀 + R7/R9，commit `48535c8`）** —— 门禁聚合进 `make test`（K5.4）+ 共享原语去重（jsonscalar/路径/取消/计时/Budget）+ provider 收敛（基座/mapper 分离/背压可测/采样单源）+ TUI 拆分（mermaid 六簇/壳删除/hunk 身份/模糊检索）+ runtime/server 稳定（垫片删除/重试分层/压力门测）+ 能力补齐（MCP/记忆/FTS/journal/Agent/diag/类型化客户端/分享脱敏/生成网关/规模治理三件套）；R7 恢复 `session.project_roots` 装配腿（`e2e-move-changes` 重绿）；R9 关闭 provider HeapTrc 19-block 测试 teardown 残留（三套件 HeapTrc 净）；§11 十步全绿（56 套件 0 failed、bench 全过、idle 0.066%、server/e2e/tui 全过、压力 9 轮绿、docs/release 双 PASS）；详见 `docs/plans/grok-build-remediation-plan.md` §13 R7–R9旧先清后判 latch 语义）+ 复核发现与决策（AC2，Discover/Decide，cancel 直写 effect 槽）+ 导航环帧装配（AC3，NavFrame 入 state，三布尔列投影）+ dispatch 消息装配 ApplyMsg（AC4，DispatchMsg 六回调）+ 帧装配 Render（AC5，FrameRender 五回调）。验证：`make test` 56 套件 1717/0 EXIT=0 + `make bench-check` 全 PASS（BENCH_EXIT=0，t18b 四门 + 两次全部断言通过）+ `make release-check` PASS + `check-modules` 146 + `docs-check` + `check-duplication` + `git diff --check` 干净。提交：e662b9c/72b0176/75d1a56/b97030c/ca3940d（AC1-AC5 按块提交）。
 - 2026-09-24：**聚合计数分离自动化收口（testagg-count-auto）** —— 轻门 `make test` 仅聚合 `test-*`（20 目标/56 套件，去重 `test_*` 二进制；`bench/smoke/e2e` 零命中）+ 重门 `make test-full` = 轻门 + `bench-check`/`smoke-tui`/`check-idle-cpu`/`check-server-e2e` + `release-check` 改调 `test-full`（不重复单列 smoke/e2e）；新建 `scripts/gen-test-count.sh` 单源（`light_targets`/`light_binaries`/`ttest_entries` + `--check` 守轻重分离与 testing 无手写数）；`docs/testing.md` 去手写数（46/17 与 61 条退役，头注轻重边界 + §1/§5 同步）。验证：`sh scripts/gen-test-count.sh` 输出 `light_targets=20`/`light_binaries=56`/`ttest_entries=1817` + `--check` PASS + `make -n test/test-full/release-check` 干跑绿 + `make docs-check` 绿 + `git diff --check` 干净。
 - 2026-09-25：**并发地基与工具调度预研草案落盘（探讨转文档，未冻结）** —— 新 `docs/plans/concurrency-scheduling-draft.md`（请求侧高级 IO 队列模型 + 工具侧全局调度器加分资源通道 + 三仓对照实证路径 + core facade 候选 + 验收 SLO + 拒绝项）；runtime/tools CONTRACT 与 ARCH 各加预研指针小节（冻结语义零改动）；reference-codebases §3.14 + §6 修订行；§4 队列 + §5 索引登记。验证：`docs-check` 链路全过 + `check-modules` 172 绿。产品代码零改动。
-- 2026-09-25：**并发调度 D37 策略层冻结** —— 新 `src/code888.runtime.sched.pas`（纯函数零 IO 零线程：全局准入 + 六通道上限 + 映射 + 排队/拒绝决策）+ `tests/runtime/test_sched.lpr` 9 用例（默认/映射/放行/agent 通道/通道/全局/同路径/50 agent）全绿 + Makefile 接线 + D37（全局 16/64；agent 8/48、文件 8/32、执行 4/16、网络 4/16、媒体 2/8、元 8/32；超限排队，队列满拒绝）+ runtime CONTRACT §3.8 / tools 双文档指针 / runtime focused-gate TC-SCHED-001..009（46 用例）+ 草案转冻结。验证：test_sched 9/0 + docs-check + check-modules。执行接线（共享池、team/jobs 迁移）为后继刀。
+- 2026-09-25：**并发调度 D37 策略层冻结** —— 新 `src/code888.runtime.sched.pas`（纯函数零 IO 零线程：全局准入 + 六通道上限 + 映射 + 排队/拒绝决策）+ `tests/runtime/test_sched.lpr` 9 用例（默认/映射/放行/agent 通道/通道/全局/同路径/50 agent）全绿 + Makefile 接线 + D37（全局 16 运行 / 144 排队，C10 由 64 上调；agent 8/48、文件 8/32、执行 4/16、网络 4/16、媒体 2/8、元 8/32；超限排队，队列满拒绝）+ runtime CONTRACT §3.8 / tools 双文档指针 / runtime focused-gate TC-SCHED-001..009（46 用例）+ 草案转冻结。验证：test_sched 9/0 + docs-check + check-modules。执行接线（共享池、team/jobs 迁移）为后继刀。
 - 2026-09-25：**并发调度 E1 前景接线** —— `TSchedGate` 有状态门（mutex+condvar+运行/排队/峰值；TryEnter/Enter/Leave/Snapshot；取消/超时具名）+ 进程共享默认门 + turn 接线（team 批建池前整批占位 + 单 run_agent 占 1 位；拒绝逐条具名落错不回落；注入链 Runtime→Cluster→TurnHost→ITeamHost.SchedGate，桩 nil）+ test_sched 15/0 + runtime CONTRACT §3.8 E1 段/ARCH/D37 行/focused-gate TC-SCHED-010..015（52 用例）+ 草案状态行。验证：test_sched 15/0 + test-runtime 全绿 + docs-check + check-modules。后继刀：后台 jobs 迁移 + 文件 lane 路径锁。
 - 2026-09-25：**并发调度 E2 后台接线** —— jobs 注册表经共享门：StartJob 表满预检→门 TryEnter 非阻塞占位→建 team→装配；门满具名 agent 拒绝不排队；完成落轨释席位（RecordLocked）+ 淘汰/析构兜底；席位按任务存门引用，换门不串扰；cluster SetSchedGate 同步换 turn+Jobs 两门；门测 test_jobs +4（占位/落轨释/门满具名/表门两道/双注册表共享门）19/0。验证：test_jobs 19/0 + test-runtime 全绿 + docs-check + check-modules。后继刀：文件 lane 路径锁。
 - 2026-09-25：**并发调度 E3 文件 lane 双门** —— 新 `src/code888.tools.flock.pas`（tools-impl 叶：同路径串行 + 读共享写独占 + 写优先防饿死 + 有界表1024/等待64 + 取消超时具名 + 首个+++路径提取 + 进程共享默认表）+ turn 接线（AcquireFileLane/ReleaseFileLane：file通道位+同路径锁；任一拒绝归还具名；注入链追加SetPathLocks；桩nil）+ 门测 test_tools E3六项 200/0 + test_jobs +1 turn贯通 20/0 + tools CONTRACT§6.1/ARCH§4.2.1/runtime§3.8 E3段/D37行/双focused-gate（TC-FLOCK-001..006 + TC-JOB-GATE-005）。验证：test-runtime全绿 + test-tools 200/0 + docs-check + check-modules。并发调度四刀收口（D37/E1/E2/E3）。
@@ -1176,5 +1178,7 @@ Sustained=1, AsyncStarted=44, AsyncPending=128`。**排队已与 N 解耦**
 - 2026-10-01：**M2 session W7 补刀收口（`8d92d40`，9 门测 132→141）** —— 单快照（TUI 经门面 ListSessions 单快照内存过滤）+ torn 落盘截断（愈合后追加无粘连）+ staging 按检查点隔离 + 归档预检无半搬迁 + 未知 kind 真路径拒绝 + 坏载荷带行号 + 析构全吞。**门**：`test_session` **141**/0/0 + `check-modules` 236 单元 + `check-duplication` + `docs-check` 全绿。session 范围。
 - 2026-10-01：**provider K42/K43 并行夹具竞争修复（`1eb1675`，测试-only）** —— 并行跑下固定名 `code888_k42*` 夹具互删致 `ENotFoundError: atomic write failed`；修法：进程独占根 `ProvFixtureBase` 收敛三处 `LBase`，跑后整体移除。**门**：并行多轮 182/0/0 + 全量 `make test` 2373/0/0。provider 范围。
 - 2026-10-01：**server-e2e 读竞修复（测试 harness-only）** —— `RpcClient` 原先 sleep 固定时长后读到超时为止，负载下事件帧+响应帧分两批到达只读到第一批，偶发 `create: no session_start event` 误红；修法：按帧数收敛 `_read_frames(want, idle_rounds=3)`（`session/create` 按 `want=2`）。**门**：`check_server_e2e.py` 多轮全绿 + `make test-full` e2e 腿绿。server 范围（测试基建，不进产品）。
-- 2026-10-02：**codeServer888 重构主源冻结（文档-only，未提交）** —— 单主源 `[codeServer888.md](./codeServer888.md)` §0–§12：术语冻结 + 入口变薄/发现拉起/内核冻结三切口 + hub 可选三档（`hub.enabled` 默认关，`auto|wss|quic|tcp`）+ 多设备首版（可看可排队，不做合并）+ 工具四层管控与 §5b 执行上限（512MB/60s/64KiB）+ §9d 节→CONTRACT→门测映射表。**门**：`make docs-check` 绿 + `check-duplication` exit 0（旧名仅 §0 声明与 §10 对照表）。文档范围。
-- 2026-10-02：**ROADMAP 接 codeServer888 北极星（文档-only，未提交）** —— §0 站位 + §1.3 M14 行 + §4 下一刀写死 L0→L6 顺序（命名冻结 → 只读面 → 短命令 RPC → 双端闭环 → bench 钉数 → hub 可选传输 → 工具调用管控，一次一刀）+ §5 索引登记主源行。**门**：`make docs-check` 绿。文档范围。
+- 2026-10-02：**codeServer888 重构主源冻结（文档-only，`562c472` 已提交）** —— 单主源 `[codeServer888.md](./codeServer888.md)` §0–§12：术语冻结 + 入口变薄/发现拉起/内核冻结三切口 + hub 可选三档（`hub.enabled` 默认关，`auto|wss|quic|tcp`）+ 多设备首版（可看可排队，不做合并）+ 工具四层管控与 §5b 执行上限（512MB/60s/64KiB）+ §9d 节→CONTRACT→门测映射表。**门**：`make docs-check` 绿 + `check-duplication` exit 0（旧名仅 §0 声明与 §10 对照表）。文档范围。
+- 2026-10-02：**ROADMAP 接 codeServer888 北极星（文档-only，`562c472` 已提交）** —— §0 站位 + §1.3 M14 行 + §4 下一刀写死 L0→L6 顺序（命名冻结 → 只读面 → 短命令 RPC → 双端闭环 → bench 钉数 → hub 可选传输 → 工具调用管控，一次一刀）+ §5 索引登记主源行。**门**：`make docs-check` 绿。文档范围。
+- 2026-10-02：**停工 worktree 独价值合入（`1760a55` 已合 main）** —— 落地分支 5 提交：shared.shell/text 纯单元 X1 + CONTRACT；config D1-D10 cherry-pick `04954e6`；tui skeptic-8 cherry-pick `e4e2286` + 5-audit cherry-pick `3b365c1`；remediation H-series 章 + session 收口判语。9 个停工 worktree + 4 残留目录全部清理，`git worktree list` 仅剩主仓。**门**：`check-modules`/`check-duplication` exit 0 + `docs-check` 绿；`make test` 受全仓 core pin 漂移预置红（合入前后同红，非本合入引入）。多模块范围（shared/config/tui/remediation 一次收尾，属停工清理非常规排期）。
+- 2026-10-02：**runtime/design-conventions 对齐主源（文档-only，`860cf61` 已提交）** —— runtime ARCH §5.1/§7.2 与 CONTRACT 打架的只依赖论收敛到 registry 行为准；§6/D24 加唯一引擎演进指针。**门**：`make docs-check` 绿 + `check-duplication` exit 0。文档范围。

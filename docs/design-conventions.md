@@ -319,7 +319,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 | D21 | Runtime **持有**当前 Session；`RunTurnText`/`RunTurnMessage`；`GetState`=不可变深快照；`Cancel`=停 in-flight+Event+SaveMeta，**不**删树/不删会话目录（见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md)） |
 | D22 | **FakeProvider** + **ReplayProvider** 为正式 `TLLMProvider` 测试桩（禁默认真网）；SQL 兼容已落地：analyze/lsp 已真实现（M11/M12，退出码见 [`cli/CONTRACT.md`](./cli/CONTRACT.md)）；`version/help` 必达（见 provider/cli CONTRACT） |
 | D23 | CLI 会话旗标（全局，可与子命令组合）：**`-c/--continue`** 最近会话；**`-r/--resume id`** 仅已存在否则退出 1；**`-s/--session-id id`** 有则载无则建；三者互斥；version/help 忽略（见 [`cli/CONTRACT.md`](./cli/CONTRACT.md) §6） |
-| D24 | Server：**stdio + daemon 均入契约**；**一进程多 Session 池 + 显式 sessionId 路由**；扩展 method 前缀 `code888/*`；VSCode **CLI+LSP 双路径**（实现可分期）（见 [`server/CONTRACT.md`](./server/CONTRACT.md)；唯一引擎演进见 [`plans/codeServer888.md`](./plans/codeServer888.md)，`daemon hub` 旧名作废） |
+| D24 | Server：**stdio + daemon 均入契约**；**一进程多 Session 池 + 显式 sessionId 路由**；扩展 method 前缀 `code888/*`；VSCode **CLI+LSP 双路径**（实现可分期）（见 [`server/CONTRACT.md`](./server/CONTRACT.md)；唯一引擎演进见 [`plans/codeServer888.md`](./plans/codeServer888.md)，旧名对照见该文件 §10） |
 | D25 | Tools 目录：Phase3 **ReadFile/GitStatus/WriteFile/Exec(桩可)** 必达，**GitDiff 必达**（core.git diff/revwalk facade 已反哺收口，2026-08-15；见 [`ROADMAP`](./plans/ROADMAP.md) §1.3 M5），ListDir 建议，FetchUrl 占位(Net)；class 映射见 tools+permission CONTRACT；Exec=受控例外+白名单（D2/D6） |
 | D26 | worktree：**Apply L1+L2 同为 Phase4 必达**；isolation 默认 **none**（Subagent 同）；托管 **`.code888/worktrees/<id>/`**；materializer 默认 **auto**（linked 优先）；L3 dirty 仍默认关（见 [`workspace/worktree/CONTRACT.md`](./workspace/worktree/CONTRACT.md)） |
 | D27 | TUI：Agent 只经 runtime；呈现只经 **nextpas.core.tui** 并强制反哺；Phase6 三区+slash+picker（产品骨架可参考 grok，**实现不依赖 grok**；见 CONTRACT + 可选 archive/tui/DESIGN-FROM-GROK） |
@@ -332,7 +332,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 | D34 | 压缩可解释：每次压缩落决策事件（保留了哪几 turns、为什么；见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md)） |
 | D35 | review 门槛：高风险命令默认第二模型复核，可配关（见 [`tools/CONTRACT.md`](./tools/CONTRACT.md)） |
 | D36 | Esc 路由：modal > 运行中任务 > composer，写死顺序（见 [`tui/CONTRACT.md`](./tui/CONTRACT.md)） |
-| D37 | 调度策略：全局准入 + 分资源通道（agent 8/48、文件 8/32、执行 4/16、网络 4/16、媒体 2/8、元 8/32；全局 16/64）；超限排队，队列满拒绝（fail-closed 具名）；agent 数只定队列深度，不定线程数；E1 前景接线 + E2 后台接线 + E3 文件 lane 双门（通道位 + 同路径读共享写独占锁，写优先防饿死）+ 进程共享门与锁表（见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md) §3.8） |
+| D37 | 调度策略：全局准入 + 分资源通道（agent 8/48、文件 8/32、执行 4/16、网络 4/16、媒体 2/8、元 8/32；全局 16 运行 / 144 排队（C10 由 64 上调，见 runtime CONTRACT §3.8 E4：最深单通道排队 128 + 16 余量）；超限排队，队列满拒绝（fail-closed 具名）；agent 数只定队列深度，不定线程数；E1 前景接线 + E2 后台接线 + E3 文件 lane 双门（通道位 + 同路径读共享写独占锁，写优先防饿死）+ 进程共享门与锁表（见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md) §3.8） |
 
 ---
 

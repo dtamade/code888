@@ -87,7 +87,9 @@ protocol / version / shared（零 code888 依赖）
 
 | 从 | 到 | 契约 |
 |----|-----|------|
-| Surface | runtime | RunTurn / Cancel / GetState / CliCommand |
+| Surface | codeServer888（唯一常驻引擎，默认） | JSON-RPC/UDS：RunTurn / Cancel / GetState（`--local` 直跑为例外路径） |
+| Surface | runtime | RunTurn / Cancel / GetState / CliCommand（仅 `--local` 直跑） |
+| codeServer888 | runtime | 池化多实例执行 turn（每 Session 一 TRuntime） |
 | runtime | workspace | WorkspaceCommand |
 | runtime | provider | **TLLMProvider only**（其下 core.http） |
 | tui | core.tui | 呈现；agent 仍经 runtime |
