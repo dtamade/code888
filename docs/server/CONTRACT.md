@@ -193,7 +193,7 @@ function SessionChildSummary(const ASessId: string): TChildSummary; // code888.s
 #### 接口变更
 
 - `code888/control/status` → `{version, authed, sessions: TSupersetRow[], subscribed}`（`sessions` 由 `string[]` 升为 `TSupersetRow[]`，旧客户端忽略新增字段增量兼容）
-- `code888/state/get` → 列表分支同 `TSupersetRow[]`，单会话详情仍走 `state/get` 快照
+- `code888/state/get` → 列表分支同 `TSupersetRow[]`，单会话详情仍走 `state/get` 快照；daemon 常驻下单快照读按磁盘真相 reload（`DiskHasMoreEvents` + `ReloadEntry`，与 turn 路同判定同源；L3 S1-daemon 双端跨连接内存滞后的收敛点）
 - 控件/状态会话 schema 字段与上表一致：`id, display_title(80ch UTF-8 截断), childSummary{assistantLines,toolCount,failedCount,tokenSummary}, lastActiveAt, workspaceKey, status`
 
 #### 分页（single-cursor）

@@ -2731,6 +2731,14 @@ begin
   if FSink <> nil then
     FGates.Acquire(SessId);
   try
+    { L3 S1-daemon 双端同一快照：磁盘有更新（他端已落轨）即 reload，
+      与 turn 路同一判定同源（DiskHasMoreEvents + ReloadEntry），
+      本连接内存不滞后他端真相；无更新时零开销（只 stat 一次）。
+      门内执行（稳定读，不读半途态），锁序与 turn 路一致。 }
+    if (FSink <> nil) and (FGates <> nil) and
+       DiskHasMoreEvents(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId,
+         FEntries[Ent].LoadedEvents) then
+      ReloadEntry(Ent, False);
     Snapshot := FEntries[Ent].Rt.GetState;
   finally
     if FSink <> nil then

@@ -1365,6 +1365,403 @@ begin
   CheckTrue(Pool.WaitAllTimeout(10000000000), 'l23 direct serve drained');
 end;
 
+{ L3 S2-daemon 双端审批竞态（真 daemon 常驻循环 `RunAgentDaemonUds`，
+  跨连接共享一例 `TApprovalRegistry`，与生产同源；fixture 直驱任务
+  传 nil 注册表走私有路径，不覆盖本语义，故本测试必走常驻循环）。
+  A 端建会话 + 先决批准，B 端 load 同会话 + 订阅跟随 + 后决拒绝 →
+  后到 -32602 + `data.code=approval-superseded` + 首决回显
+ （`approved:true` + `retryable:false`）；两端全程开连接，
+  先决与后决是两条真连接上的先后帧。 }
+procedure TestL3DualEndApprovalRace;
+const
+  L3_TOKEN = 'sekret-token';
+var
+  CA, CB, CC: TClient;
+  I: Integer;
+  R: string;
+  D: TJsonRpcDecodeResult;
+  Root, OkV, FirstV, ApprV: TJsonValue;
+begin
+  GUdsPath := '/tmp/code888-l3d-' + IntToStr(GetTickCount64) + '.sock';
+  GHome := '/tmp/code888-l3d-home-' + IntToStr(GetTickCount64);
+  if Exists(GHome) then
+    RemoveAll(GHome);
+  MkdirAll(GHome);
+  GUdsDone := Event;
+  Pool.Submit(@UdsDaemonTask);
+  CA.Conn := nil;
+  for I := 1 to 100 do
+  begin
+    try
+      CA.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  CheckTrue(CA.Conn <> nil, 'l3d A connected');
+  if CA.Conn = nil then
+  begin
+    CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l3d daemon loop exited');
+    Exit;
+  end;
+  CA.Buf := '';
+  CA.Pos := 1;
+  ClientSend(CA,
+    '{"jsonrpc":"2.0","id":9,"method":"code888/auth","params":{"token":"' + L3_TOKEN + '"}}');
+  CheckTrue(ClientSend(CA,
+    '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"l3d-appr-1","root":"/tmp"}}') <> '',
+    'l3d A creates session');
+  { B 端第二条真连接：鉴权 + load 同会话 + 订阅跟随 }
+  try
+    CB.Conn := UnixConnect(GUdsPath);
+  except
+    on E: ENetworkError do
+      CB.Conn := nil;
+  end;
+  CheckTrue(CB.Conn <> nil, 'l3d B connected');
+  if CB.Conn = nil then
+  begin
+    ClientClose(CA);
+    CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l3d daemon loop exited');
+    Exit;
+  end;
+  CB.Buf := '';
+  CB.Pos := 1;
+  ClientSend(CB,
+    '{"jsonrpc":"2.0","id":9,"method":"code888/auth","params":{"token":"' + L3_TOKEN + '"}}');
+  CheckTrue(ClientSend(CB,
+    '{"jsonrpc":"2.0","id":11,"method":"code888/session/load","params":{"id":"l3d-appr-1"}}') <> '',
+    'l3d B loads same session');
+  R := ClientSend(CB,
+    '{"jsonrpc":"2.0","id":12,"method":"code888/event/subscribe","params":{"sessionIds":["l3d-appr-1"]}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l3d B follows session');
+  { A 端先决批准 }
+  R := ClientSend(CA,
+    '{"jsonrpc":"2.0","id":13,"method":"code888/approval/decide","params":{"sessionId":"l3d-appr-1","key":"l3d:exec-1","approved":true}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l3d first end decides');
+  Root := JsonParse(D.Msg.Result).Root;
+  OkV := Root.ObjectGet('ok');
+  FirstV := Root.ObjectGet('first');
+  ApprV := Root.ObjectGet('approved');
+  CheckTrue(OkV.IsValid and OkV.AsBool, 'l3d first ok');
+  CheckTrue(FirstV.IsValid and FirstV.AsBool, 'l3d first flag');
+  CheckTrue(ApprV.IsValid and ApprV.AsBool, 'l3d first approved carried');
+  { B 端后决拒绝 → 明确拒绝码 + 首决回显 }
+  R := ClientSend(CB,
+    '{"jsonrpc":"2.0","id":14,"method":"code888/approval/decide","params":{"sessionId":"l3d-appr-1","key":"l3d:exec-1","approved":false}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok, 'l3d second end decodes');
+  CheckTrue(D.Msg.Kind = rkError, 'l3d second end explicit error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'l3d second code -32602');
+  CheckTrue(Pos('"code":"approval-superseded"', D.Msg.Error.Data) > 0,
+    'l3d second data code superseded');
+  CheckTrue(Pos('"retryable":false', D.Msg.Error.Data) > 0,
+    'l3d superseded not retried as shed');
+  CheckTrue(Pos('"approved":true', D.Msg.Error.Data) > 0,
+    'l3d first decision echoed');
+  ClientClose(CA);
+  ClientClose(CB);
+  { 收尾：直连 auth + shutdown 停 daemon；发完即关，ack 由循环退出见证 }
+  CC.Conn := nil;
+  for I := 1 to 100 do
+  begin
+    try
+      CC.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  if CC.Conn <> nil then
+  begin
+    CC.Buf := '';
+    CC.Pos := 1;
+    ClientSend(CC,
+      '{"jsonrpc":"2.0","id":98,"method":"code888/auth","params":{"token":"' + L3_TOKEN + '"}}');
+    ClientSend(CC, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(CC);
+  end;
+  CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l3d daemon loop exited after shutdown');
+end;
+
+{ L3 S1-daemon 双端同发 turn（真 daemon 常驻循环，跨连接共享同一门闩表，
+  与生产同源）：A 端 3 turn + B 端 1 turn 同一会话“发完再收”
+  （SendAsync 只发不等，C10 同模式），4 响应全 rkResult 且带 assistant
+  文本（无 shed、无取消、无交错丢失），随后 state/get 快照经磁盘真相
+  重载见 messages=8（每 turn 用户+助手 2 条，同门闩串行累积；
+  跨连接内存域：快照读按磁盘真相 reload，本测即该语义的跨连接证据——
+  A 端 turn 由 B 端落轨后 A 端连接内存滞后，快照 reload 后 messages=8）。
+  分工诚实注记：本测试钉跨连接串行真相（同一 gate + 同一落轨，
+  并发下零丢失）；排队位/预计等待/主动取消三信号力学由 agent 面
+  `queue signals pure` + `gate queue depth visible` 钉住，不在本测试
+  用时序断言（fake 回复快，交叠与否不断言，只断言不变量）。 }
+procedure TestL3DualEndSameSessionQueue;
+const
+  L3_TOKEN = 'sekret-token';
+var
+  CA, CB, CC: TClient;
+  I: Integer;
+  Skip: Integer;
+  R: string;
+  D: TJsonRpcDecodeResult;
+  Root, Msgs: TJsonValue;
+begin
+  GUdsPath := '/tmp/code888-l3q-' + IntToStr(GetTickCount64) + '.sock';
+  GHome := '/tmp/code888-l3q-home-' + IntToStr(GetTickCount64);
+  if Exists(GHome) then
+    RemoveAll(GHome);
+  MkdirAll(GHome);
+  GUdsDone := Event;
+  Pool.Submit(@UdsDaemonTask);
+  CA.Conn := nil;
+  for I := 1 to 100 do
+  begin
+    try
+      CA.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  CheckTrue(CA.Conn <> nil, 'l3q A connected');
+  if CA.Conn = nil then
+  begin
+    CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l3q daemon loop exited');
+    Exit;
+  end;
+  CA.Buf := '';
+  CA.Pos := 1;
+  ClientSend(CA,
+    '{"jsonrpc":"2.0","id":9,"method":"code888/auth","params":{"token":"' + L3_TOKEN + '"}}');
+  CheckTrue(ClientSend(CA,
+    '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"l3q-s1","root":"/tmp"}}') <> '',
+    'l3q A creates session');
+  try
+    CB.Conn := UnixConnect(GUdsPath);
+  except
+    on E: ENetworkError do
+      CB.Conn := nil;
+  end;
+  CheckTrue(CB.Conn <> nil, 'l3q B connected');
+  if CB.Conn = nil then
+  begin
+    ClientClose(CA);
+    CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l3q daemon loop exited');
+    Exit;
+  end;
+  CB.Buf := '';
+  CB.Pos := 1;
+  ClientSend(CB,
+    '{"jsonrpc":"2.0","id":9,"method":"code888/auth","params":{"token":"' + L3_TOKEN + '"}}');
+  CheckTrue(ClientSend(CB,
+    '{"jsonrpc":"2.0","id":11,"method":"code888/session/load","params":{"id":"l3q-s1"}}') <> '',
+    'l3q B loads same session');
+  { 双端同发：A 3 turn + B 1 turn，只发不等（交叠与否不断言） }
+  SendAsync(CA,
+    '{"jsonrpc":"2.0","id":21,"method":"code888/turn/run","params":{"sessionId":"l3q-s1","text":"qa-1"}}');
+  SendAsync(CA,
+    '{"jsonrpc":"2.0","id":22,"method":"code888/turn/run","params":{"sessionId":"l3q-s1","text":"qa-2"}}');
+  SendAsync(CB,
+    '{"jsonrpc":"2.0","id":23,"method":"code888/turn/run","params":{"sessionId":"l3q-s1","text":"qb-1"}}');
+  SendAsync(CA,
+    '{"jsonrpc":"2.0","id":24,"method":"code888/turn/run","params":{"sessionId":"l3q-s1","text":"qa-3"}}');
+  { 逐条收终态：4 响应全成功且带 assistant（无 shed、无取消）；
+    中间事件/通知帧跳过（C10 同模式；跳过有界 64，防坏帧空转）。 }
+  for I := 1 to 3 do
+  begin
+    Skip := 0;
+    repeat
+      R := ClientRecv(CA);
+      if R = '' then
+        Break;
+      D := DecodeJsonRpcMessage(R);
+      Inc(Skip);
+    until (R = '') or (Skip > 64) or (D.Ok and (D.Msg.Kind in [rkResult, rkError]));
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l3q A turn result');
+    CheckTrue(Pos('assistant', D.Msg.Result) > 0, 'l3q A turn has assistant');
+  end;
+  Skip := 0;
+  repeat
+    R := ClientRecv(CB);
+    if R = '' then
+      Break;
+    D := DecodeJsonRpcMessage(R);
+    Inc(Skip);
+  until (R = '') or (Skip > 64) or (D.Ok and (D.Msg.Kind in [rkResult, rkError]));
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l3q B turn result');
+  CheckTrue(Pos('assistant', D.Msg.Result) > 0, 'l3q B turn has assistant');
+  { 串行累积：4 turn × 2 条 = 8 messages（同门闩串行，零丢失） }
+  R := ClientSend(CA,
+    '{"jsonrpc":"2.0","id":25,"method":"code888/state/get","params":{"sessionId":"l3q-s1"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l3q snapshot ok');
+  Root := JsonParse(D.Msg.Result).Root;
+  Msgs := Root.ObjectGet('messages');
+  CheckTrue(Msgs.IsValid and (Msgs.Kind = jnkInt), 'l3q messages field');
+  CheckEqual(Int64(8), Msgs.AsInt, 'l3q four turns accumulate eight messages');
+  ClientClose(CA);
+  ClientClose(CB);
+  { 收尾：直连 auth + shutdown 停 daemon；发完即关，ack 由循环退出见证 }
+  CC.Conn := nil;
+  for I := 1 to 100 do
+  begin
+    try
+      CC.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  if CC.Conn <> nil then
+  begin
+    CC.Buf := '';
+    CC.Pos := 1;
+    ClientSend(CC,
+      '{"jsonrpc":"2.0","id":98,"method":"code888/auth","params":{"token":"' + L3_TOKEN + '"}}');
+    ClientSend(CC, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(CC);
+  end;
+  CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l3q daemon loop exited after shutdown');
+end;
+
+{ L3 cancel 跨端打断（真 daemon 常驻循环）：慢 turn（fake 延迟挂在流上，
+  C9 同形 200ms 级）进行中，另一条真连接同会话 cancel → cancel 帧立即
+  响应 null（不被 turn 阻塞，两端皆见）；慢 turn 终态随后收敛为取消
+  标记（error 或 cancelled 结果，不抛 -32603 内部错、不挂死连接）。
+  分工注记：agent 面 `non-blocking cancel during turn` 钉单实例并发语义，
+  本测试钉跨连接的同一件事（两条真连接 + 全局 fake 注册表）。 }
+procedure TestL3DualEndCancelAcrossConns;
+const
+  L3_TOKEN = 'sekret-token';
+  L3_DELAY_MS = 1500;
+var
+  CA, CB, CC: TClient;
+  I: Integer;
+  SlowP: TFakeProvider;
+  R: string;
+  D: TJsonRpcDecodeResult;
+begin
+  GUdsPath := '/tmp/code888-l3c-' + IntToStr(GetTickCount64) + '.sock';
+  GHome := '/tmp/code888-l3c-home-' + IntToStr(GetTickCount64);
+  if Exists(GHome) then
+    RemoveAll(GHome);
+  MkdirAll(GHome);
+  SlowP := TFakeProvider.Create('l3c-slow');
+  SlowP.SetDelayMs(L3_DELAY_MS);
+  RegisterProvider('fake', SlowP);
+  try
+    GUdsDone := Event;
+    Pool.Submit(@UdsDaemonTask);
+    CA.Conn := nil;
+    for I := 1 to 100 do
+    begin
+      try
+        CA.Conn := UnixConnect(GUdsPath);
+        Break;
+      except
+        on E: ENetworkError do
+          TSleep.ForDuration(TDuration.FromMilliseconds(20));
+      end;
+    end;
+    CheckTrue(CA.Conn <> nil, 'l3c A connected');
+    if CA.Conn = nil then
+    begin
+      CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l3c daemon loop exited');
+      Exit;
+    end;
+    CA.Buf := '';
+    CA.Pos := 1;
+    ClientSend(CA,
+      '{"jsonrpc":"2.0","id":9,"method":"code888/auth","params":{"token":"' + L3_TOKEN + '"}}');
+    CheckTrue(ClientSend(CA,
+      '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"l3c-s1","root":"/tmp"}}') <> '',
+      'l3c A creates session');
+    try
+      CB.Conn := UnixConnect(GUdsPath);
+    except
+      on E: ENetworkError do
+        CB.Conn := nil;
+    end;
+    CheckTrue(CB.Conn <> nil, 'l3c B connected');
+    if CB.Conn = nil then
+    begin
+      ClientClose(CA);
+      CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l3c daemon loop exited');
+      Exit;
+    end;
+    CB.Buf := '';
+    CB.Pos := 1;
+    ClientSend(CB,
+      '{"jsonrpc":"2.0","id":9,"method":"code888/auth","params":{"token":"' + L3_TOKEN + '"}}');
+    CheckTrue(ClientSend(CB,
+      '{"jsonrpc":"2.0","id":11,"method":"code888/session/load","params":{"id":"l3c-s1"}}') <> '',
+      'l3c B loads same session');
+    { A 端发慢 turn 不等响应（只发不等，响应随后收） }
+    SendAsync(CA,
+      '{"jsonrpc":"2.0","id":21,"method":"code888/turn/run","params":{"sessionId":"l3c-s1","text":"slow work"}}');
+    TSleep.ForDuration(TDuration.FromMilliseconds(400));
+    { B 端同会话 cancel → 必须立即响应（不被 A 端慢 turn 阻塞） }
+    R := ClientSend(CB,
+      '{"jsonrpc":"2.0","id":22,"method":"code888/turn/cancel","params":{"sessionId":"l3c-s1"}}');
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l3c cancel responds while turn runs');
+    CheckTrue(Pos('null', D.Msg.Result) > 0, 'l3c cancel result null');
+    { A 端慢 turn 终态收敛（取消语义：非 -32603、非挂死；终态三种皆收——
+      取消结果帧/error 取消帧/连接级 EOF，EOF 亦为合法收敛——
+      事件/通知帧跳过有界 64）。 }
+    I := 0;
+    repeat
+      R := ClientRecv(CA);
+      if R = '' then
+        Break;
+      D := DecodeJsonRpcMessage(R);
+      Inc(I);
+    until (R = '') or (I > 64) or (D.Ok and (D.Msg.Kind in [rkResult, rkError]));
+    if D.Ok and (D.Msg.Kind = rkError) then
+      CheckTrue(D.Msg.Error.Code <> JSONRPC_INTERNAL_ERROR,
+        'l3c turn end is cancel not internal error');
+    CheckTrue((R = '') or (D.Ok and (D.Msg.Kind in [rkResult, rkError])),
+      'l3c turn converges (frame or orderly close)');
+    { 两端同见中止：B 端快照仍可读（连接与会话皆活） }
+    R := ClientSend(CB,
+      '{"jsonrpc":"2.0","id":23,"method":"code888/state/get","params":{"sessionId":"l3c-s1"}}');
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l3c snapshot readable after cancel');
+    ClientClose(CA);
+    ClientClose(CB);
+    CC.Conn := nil;
+    for I := 1 to 100 do
+    begin
+      try
+        CC.Conn := UnixConnect(GUdsPath);
+        Break;
+      except
+        on E: ENetworkError do
+          TSleep.ForDuration(TDuration.FromMilliseconds(20));
+      end;
+    end;
+    if CC.Conn <> nil then
+    begin
+      CC.Buf := '';
+      CC.Pos := 1;
+      ClientSend(CC,
+        '{"jsonrpc":"2.0","id":98,"method":"code888/auth","params":{"token":"' + L3_TOKEN + '"}}');
+      ClientSend(CC, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+      ClientClose(CC);
+    end;
+    CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l3c daemon loop exited after shutdown');
+  finally
+    EnsureFakeRegistered('fake-reply');
+  end;
+end;
+
 procedure TestL2UdsChannelAbsent;
 var
   Res: TUdsRpcResult;
@@ -3526,6 +3923,9 @@ begin
   T.Test('L2 uds channel state list + status (codeServer888 L2)', @TestL2UdsChannelStateList);
   T.Test('L2-2 uds channel session export (codeServer888 L2)', @TestL22UdsChannelSessionExport);
   T.Test('L2-3 uds channel state snapshot (codeServer888 L2)', @TestL23UdsChannelStateSnapshot);
+  T.Test('L3 dual-end approval race (codeServer888 L3 S2 daemon)', @TestL3DualEndApprovalRace);
+  T.Test('L3 dual-end same-session queue (codeServer888 L3 S1 daemon)', @TestL3DualEndSameSessionQueue);
+  T.Test('L3 dual-end cancel across conns (codeServer888 L3 cancel daemon)', @TestL3DualEndCancelAcrossConns);
   T.Test('L2 uds channel absent falls back (codeServer888 L2)', @TestL2UdsChannelAbsent);
   T.Test('L2 daemon list render edges (codeServer888 L2)', @TestL2DaemonListRenderEdges);
   T.Test('discover paths (L1 codeServer888 §3b)', @TestDiscoverPaths);
