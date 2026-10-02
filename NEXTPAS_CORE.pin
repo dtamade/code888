@@ -4,5 +4,5 @@ origin=https://github.com/dtamade/nextPas.git
 # 2026-10-01 跟到 core main：WsAppendChunk 去内联（FPC 3.3.1 误编译破坏 WS 升级，
 # 0bb30d6766 合 fix/wsappend-inline-20261001；git 门面无变动）+ tlspas ArmNet 自持有
 # 防跨异步 IO 释放后使用。工作树 session 收口已对此 HEAD 全量验证。
-rev=0bb30d67662c301dc344e26592b9b6b41d7c7c51
-date=2026-10-01
+rev=d18617d59c629e242051e8b4259941065c53dd23
+date=2026-10-02
