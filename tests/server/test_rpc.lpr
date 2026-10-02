@@ -271,6 +271,22 @@ begin
   CheckEqual('', D.Msg.Params, 'status has no params');
 end;
 
+{ L2-2：session/export 构造器（方法 + 三参形钉住） }
+procedure TestL2ClientSessionExport;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := DecodeJsonRpcMessage(ClientSessionExport('e1', 's9', True, 'file'));
+  CheckTrue(D.Ok and (D.Msg.Method = 'code888/session/export'), 'export method');
+  CheckTrue(Pos('"sessionId":"s9"', D.Msg.Params) > 0, 'export session camelCase');
+  CheckTrue(Pos('"sanitize":true', D.Msg.Params) > 0, 'export sanitize bool (not string)');
+  CheckTrue(Pos('"destination":"file"', D.Msg.Params) > 0, 'export destination file');
+  D := DecodeJsonRpcMessage(ClientSessionExport('e2', 's9', False, 'link'));
+  CheckTrue(D.Ok, 'export raw link decodes');
+  CheckTrue(Pos('"sanitize":false', D.Msg.Params) > 0, 'export raw maps sanitize false');
+  CheckTrue(Pos('"destination":"link"', D.Msg.Params) > 0, 'export destination link');
+end;
+
 procedure TestK67ClientClassify;
 var
   A: TClientAnswer;
@@ -307,6 +323,7 @@ begin
   T.Test('L2 client auth', @TestL2ClientAuth);
   T.Test('L2 client state list shape', @TestL2ClientStateList);
   T.Test('L2 client control status shape', @TestL2ClientControlStatus);
+  T.Test('L2-2 client session export shape', @TestL2ClientSessionExport);
   T.Test('K6.7 client classify roundtrip', @TestK67ClientClassify);
   if not T.Run then
     Halt(1);

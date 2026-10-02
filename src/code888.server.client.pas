@@ -41,6 +41,10 @@ function ClientStateGet(const AId, ASessionId: string): string;
 function ClientStateList(const AId: string): string;
 { L2：control/status 快照形（无 params；version/authed/sessions/subscribed） }
 function ClientControlStatus(const AId: string): string;
+{ L2-2：session/export 导出形（sessionId! + sanitize? + destination?；
+  destination 透传 'file'/'link'，非法值由 daemon 判 -32602） }
+function ClientSessionExport(const AId, ASessionId: string;
+  ASanitize: Boolean; const ADest: string): string;
 
 { 应答分类（坏帧即 cakBadFrame，不抛） }
 function ClientClassify(const AResponseJson: string): TClientAnswer;
@@ -124,6 +128,23 @@ function ClientControlStatus(const AId: string): string;
 begin
   { status 无 params（schema 登记空参；handler 忽略 params） }
   Result := EncodeReq(AId, 'code888/control/status', '');
+end;
+
+function ClientSessionExport(const AId, ASessionId: string;
+  ASanitize: Boolean; const ADest: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('sessionId');
+  B.Str(ASessionId);
+  B.Key('sanitize');
+  B.Bool(ASanitize);
+  B.Key('destination');
+  B.Str(ADest);
+  B.EndObject;
+  Result := EncodeReq(AId, 'code888/session/export', B.ToString);
 end;
 
 function ClientClassify(const AResponseJson: string): TClientAnswer;

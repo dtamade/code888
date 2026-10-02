@@ -153,7 +153,7 @@ LSP/JSON-RPC 请求
 | 请求 | `code888/commands/list` | **扩展面 Freeze（Wave 4 刀 16）**：三源合并命令表 `{commands:[{name,description,source}]}`，可选 `root`（有则叠加该根 skills，无则纯内置）；优先级 builtin > skill > mcp，同名先胜静默去重，256 上限；MCP prompts 预留（现恒空） |
 | 请求 | `code888/ide/context` | **扩展面 Freeze（Wave 4 刀 16）**：IDE 单向推送 selection/tab 引用 `{selections:[{path,startLine,startChar,endLine,endChar}],openTabs:[...],activeTab}`；全可选键，path 必需 + 行列 ≥1 整数，否则 -32602；成功 `{"ok":true}`（server 级存最近一次；P2 刀 16 起消费注入 turn，见下行；扩展本体仓外实现） |
 | 请求 | `code888/ide/context/get` | **扩展面 Freeze（Wave 4 刀 16）**：查询最近一次推送（未推送过 = 空上下文） |
-| 请求 | `code888/session/export` | **导出 Freeze（Wave 4 刀 18）**：脱敏全量导出 `{sessionId!, sanitize?=true, destination?=file}` → 导出文档 `ExportDoc`；缺席 -32602；`destination:"link"` 恒过分享三态门（`disabled`→配置禁用理由，余→无 relay 理由；公网 relay 列非目标） |
+| 请求 | `code888/session/export` | **导出 Freeze（Wave 4 刀 18）**：脱敏全量导出 `{sessionId!, sanitize?=true, destination?=file}` → 导出文档 `ExportDoc`；缺席 -32602；`destination:"link"` 恒过分享三态门（`disabled`→配置禁用理由，余→无 relay 理由；公网 relay 列非目标）；L2-2 起 CLI `export` 经 `server.udsrpc` 通道消费本方法（RPC 优先本地兜底，文案口径与本地同源） |
 | 通知 | `code888/progress` | 可选：阶段/百分比 |
 
 具体 JSON schema 实现期可细表；**不得**去掉 sessionId 路由键（池模式）。

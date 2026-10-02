@@ -47,6 +47,10 @@ function UdsRpcCall(const ASockPath, AToken, AReqJson: string): TUdsRpcResult;
   auth 帧固定 'uds-auth'，同连接顺序消费，无 id 复用风险）。 }
 function UdsStateList(const ASockPath, AToken: string): TUdsRpcResult;
 function UdsControlStatus(const ASockPath, AToken: string): TUdsRpcResult;
+{ L2-2：session/export 导出形（Doc 原文即 ResultJson；ADest 透传
+  'file'/'link'，与 ClientSessionExport 同值域）。 }
+function UdsSessionExport(const ASockPath, AToken, ASessionId: string;
+  ASanitize: Boolean; const ADest: string): TUdsRpcResult;
 
 implementation
 
@@ -248,6 +252,13 @@ end;
 function UdsControlStatus(const ASockPath, AToken: string): TUdsRpcResult;
 begin
   Result := UdsRpcCall(ASockPath, AToken, ClientControlStatus('uds-1'));
+end;
+
+function UdsSessionExport(const ASockPath, AToken, ASessionId: string;
+  ASanitize: Boolean; const ADest: string): TUdsRpcResult;
+begin
+  Result := UdsRpcCall(ASockPath, AToken,
+    ClientSessionExport('uds-1', ASessionId, ASanitize, ADest));
 end;
 
 end.

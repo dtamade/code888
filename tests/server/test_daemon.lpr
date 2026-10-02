@@ -1167,7 +1167,92 @@ begin
   CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l2 daemon loop exited after shutdown');
 end;
 
-{ L2 缺席回退：socket 不存在 → Reached=False（调用方回退本地，不抛不硬错） }
+{ L2-2 通道件 E2E（export 形）：同连 create → 通道 UdsSessionExport 取 Doc
+  （Reached/Ok 双真，Doc 含会话 id）；缺席 id 即 -32602 硬错（文案
+  'session not found'，CLI 按此子串映退出码 1）；destination=link 即
+  三态恒拒（文案 'refused'，CLI 映退出码 3）。daemon 方法面既有
+  （Wave 4 刀 18），本测试钉住通道传输 + 文案口径。 }
+procedure TestL22UdsChannelSessionExport;
+const
+  L2_TOKEN = 'sekret-token';
+var
+  C: TClient;
+  I: Integer;
+  Res: TUdsRpcResult;
+  D: TJsonRpcDecodeResult;
+begin
+  GUdsPath := '/tmp/code888-l22-' + IntToStr(GetTickCount64) + '.sock';
+  GHome := '/tmp/code888-l22-home-' + IntToStr(GetTickCount64);
+  if Exists(GHome) then
+    RemoveAll(GHome);
+  MkdirAll(GHome);
+  GUdsDone := Event;
+  Pool.Submit(@UdsDaemonTask);
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  CheckTrue(C.Conn <> nil, 'l22 uds connect retried until ready');
+  if C.Conn = nil then
+  begin
+    CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l22 daemon loop exited after shutdown');
+    Exit;
+  end;
+  C.Buf := '';
+  C.Pos := 1;
+  ClientSend(C,
+    '{"jsonrpc":"2.0","id":9,"method":"code888/auth","params":{"token":"' + L2_TOKEN + '"}}');
+  CheckTrue(ClientSend(C,
+    '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"l22-e1","root":"/tmp"}}') <> '',
+    'l22 seed session created over direct conn');
+  ClientSend(C,
+    '{"jsonrpc":"2.0","id":11,"method":"code888/turn/run","params":{"sessionId":"l22-e1","text":"export me"}}');
+  ClientClose(C);
+  { 通道件：export 取 Doc }
+  Res := UdsSessionExport(GUdsPath, L2_TOKEN, 'l22-e1', True, 'file');
+  CheckTrue(Res.Reached, 'l22 channel reached daemon');
+  CheckTrue(Res.Ok, 'l22 channel ok: ' + Res.ErrorMessage);
+  D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","id":"x","result":' + Res.ResultJson + '}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l22 doc result decodes');
+  CheckTrue(Pos('l22-e1', Res.ResultJson) > 0, 'l22 doc carries session id');
+  CheckTrue(Pos('export me', Res.ResultJson) > 0, 'l22 doc carries turn text');
+  { 缺席 id → -32602 + 'not found'（CLI 映退出码 1） }
+  Res := UdsSessionExport(GUdsPath, L2_TOKEN, 'l22-nope', True, 'file');
+  CheckTrue(Res.Reached and (not Res.Ok), 'l22 absent id hard error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, Res.ErrorCode, 'l22 absent id -32602');
+  CheckTrue(Pos('not found', Res.ErrorMessage) > 0, 'l22 absent id says not found');
+  { link 目的 → 恒拒（CLI 映退出码 3） }
+  Res := UdsSessionExport(GUdsPath, L2_TOKEN, 'l22-e1', True, 'link');
+  CheckTrue(Res.Reached and (not Res.Ok), 'l22 link refused hard error');
+  CheckTrue(Pos('refused', Res.ErrorMessage) > 0, 'l22 link says refused');
+  { 收尾：直连 auth + shutdown 停 daemon }
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  if C.Conn <> nil then
+  begin
+    C.Buf := '';
+    C.Pos := 1;
+    ClientSend(C,
+      '{"jsonrpc":"2.0","id":98,"method":"code888/auth","params":{"token":"' + L2_TOKEN + '"}}');
+    ClientSend(C, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(C);
+  end;
+  CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l22 daemon loop exited after shutdown');
+end;
 procedure TestL2UdsChannelAbsent;
 var
   Res: TUdsRpcResult;
@@ -3327,6 +3412,7 @@ begin
   T.Test('auth gate over tcp', @TestDaemonAuthGate);
   T.Test('uds control + shutdown', @TestDaemonUdsControl);
   T.Test('L2 uds channel state list + status (codeServer888 L2)', @TestL2UdsChannelStateList);
+  T.Test('L2-2 uds channel session export (codeServer888 L2)', @TestL22UdsChannelSessionExport);
   T.Test('L2 uds channel absent falls back (codeServer888 L2)', @TestL2UdsChannelAbsent);
   T.Test('L2 daemon list render edges (codeServer888 L2)', @TestL2DaemonListRenderEdges);
   T.Test('discover paths (L1 codeServer888 §3b)', @TestDiscoverPaths);

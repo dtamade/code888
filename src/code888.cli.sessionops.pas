@@ -42,6 +42,17 @@ uses
   code888.server.superset,
   code888.cli.support;
 
+{ 导出失败文案 → 退出码（本地直读与 daemon 远端同口径：拒→3，缺席→1，
+  其余→2；两端文案同源 ExportSessionToJson，子串判定单源于此）。 }
+function ExportErrToExit(const AErr: string): Integer;
+begin
+  if Pos('refused', AErr) > 0 then
+    Exit(3);
+  if Pos('not found', AErr) > 0 then
+    Exit(1);
+  Exit(2);
+end;
+
 function CliResume(const SessId: string): Integer;
 var
   Home: string;
@@ -248,13 +259,18 @@ begin
 end;
 
 { Wave 4 刀 18：脱敏导出实现（退出码：0 成；1 用法/缺席；2 损坏/落盘失败；
-  3 分享门拒绝）。脱敏默认开（--raw 显式关）；消毒失败零落盘。 }
+  3 分享门拒绝）。脱敏默认开（--raw 显式关）；消毒失败零落盘。
+  L2-2：RPC 优先、本地兜底（与 CliSessionList 同语义：daemon 缺席/不可达 →
+  本地直读；连上后硬错不回退，退出码按远端文案同口径映射）。 }
 function CliExport(const ARest: array of string;
   const AShareCfg: string): Integer;
 var
   SessId, OutPath, Doc, Err: string;
   Sanitize, ShareLink: Boolean;
   Dest: TExportDestination;
+  { L2-2：RPC 路径暂存 }
+  Sock, Tok, DestS: string;
+  Res: TUdsRpcResult;
 begin
   if not ParseExportOptions(ARest, SessId, OutPath, Sanitize, ShareLink, Err) then
   begin
@@ -264,15 +280,45 @@ begin
   Dest := edFile;
   if ShareLink then
     Dest := edLink;
+  Sock := DiscoverDefaultSockPath(Code888Home);
+  if Sock <> '' then
+  begin
+    if Dest = edLink then
+      DestS := 'link'
+    else
+      DestS := 'file';
+    Tok := UdsLocalToken(Code888Home);
+    Res := UdsSessionExport(Sock, Tok, SessId, Sanitize, DestS);
+    if Res.Reached then
+    begin
+      if not Res.Ok then
+      begin
+        WriteLn(StdErr, 'error: export: daemon: ', Res.ErrorMessage);
+        Exit(ExportErrToExit(Res.ErrorMessage));
+      end;
+      Doc := Res.ResultJson;
+      if OutPath <> '' then
+      begin
+        try
+          WriteFileText(OutPath, Doc);
+        except
+          on E: Exception do
+          begin
+            WriteLn(StdErr, 'error: export: cannot write ', OutPath);
+            Exit(2);
+          end;
+        end;
+        Exit(0);
+      end;
+      WriteLn(Doc);
+      Exit(0);
+    end;
+  end;
   if not ExportSessionToJson(Code888Home, SessId, Sanitize, Dest,
     EffectiveShareMode(AShareCfg), Doc, Err) then
   begin
     WriteLn(StdErr, 'error: export: ', Err);
-    if Pos('refused', Err) > 0 then
-      Exit(3);
-    if Pos('not found', Err) > 0 then
-      Exit(1);
-    Exit(2);
+    Exit(ExportErrToExit(Err));
   end;
   if OutPath <> '' then
   begin
