@@ -25,6 +25,7 @@ type
     ccDoctor,
     ccCompletion,
     ccSessionList,
+    ccSessionState,
     ccExport,
     ccWorktreeList,
     ccWorktreeCreate,

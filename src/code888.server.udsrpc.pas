@@ -51,6 +51,9 @@ function UdsControlStatus(const ASockPath, AToken: string): TUdsRpcResult;
   'file'/'link'，与 ClientSessionExport 同值域）。 }
 function UdsSessionExport(const ASockPath, AToken, ASessionId: string;
   ASanitize: Boolean; const ADest: string): TUdsRpcResult;
+{ L2-3：state/get 单快照形（ResultJson 即快照 Doc 原文；缺席 id 由 daemon
+  判 -32602 'unknown session'，调用方按文案映射退出码）。 }
+function UdsStateSnapshot(const ASockPath, AToken, ASessionId: string): TUdsRpcResult;
 
 implementation
 
@@ -259,6 +262,11 @@ function UdsSessionExport(const ASockPath, AToken, ASessionId: string;
 begin
   Result := UdsRpcCall(ASockPath, AToken,
     ClientSessionExport('uds-1', ASessionId, ASanitize, ADest));
+end;
+
+function UdsStateSnapshot(const ASockPath, AToken, ASessionId: string): TUdsRpcResult;
+begin
+  Result := UdsRpcCall(ASockPath, AToken, ClientStateGet('uds-1', ASessionId));
 end;
 
 end.

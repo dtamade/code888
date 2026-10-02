@@ -266,6 +266,7 @@ begin
   WriteLn('  analyze <prompt…>  Run a single analysis turn (uses session store)');
   WriteLn('  doctor           Environment self-check (--format json)');
   WriteLn('  session list     List sessions under the current workspace');
+  WriteLn('  session state --session <id>  Show one session snapshot (RPC-first when daemon up)');
   WriteLn('  export --session <id> [--out <file>] [--raw] [--share-link]');
   WriteLn('  permission rules   Print effective permission rules (D33 audit export)');
   WriteLn('                   Sanitized full-session export (sanitize on by default;');

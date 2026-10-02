@@ -34,6 +34,10 @@ function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
 function ParseExportOptions(const ARest: array of string; out ASession,
   AOut: string; out ASanitize, AShareLink: Boolean;
   out AErr: string): Boolean;
+{ L2-3：state 旗标纯解析（--session 必需；重复/空值/未知一律 False + AErr，
+  与 ParseExportOptions 同 strict 族）。 }
+function ParseStateOptions(const ARest: array of string; out ASession: string;
+  out AErr: string): Boolean;
 
 implementation
 
@@ -544,6 +548,16 @@ begin
         Rest[I - 2] := Positional[I];
       Exit;
     end;
+    if (PCount >= 2) and (Positional[1] = 'state') then
+    begin
+      { L2-3：session state 快照短命令（旗标细解析下沉 ParseStateOptions） }
+      Cmd := ccSessionState;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
     Cmd := ccUnknown;
     Result := 1;
     Exit;
@@ -705,6 +719,53 @@ begin
     Exit;
   end;
   ASanitize := not RawSeen;
+  if ASession = '' then
+  begin
+    AErr := '--session is required';
+    Exit;
+  end;
+  Result := True;
+end;
+
+{ L2-3：state 旗标纯解析（--session 必需；export 同 strict 族） }
+function ParseStateOptions(const ARest: array of string; out ASession: string;
+  out AErr: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  ASession := '';
+  AErr := '';
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--session' then
+    begin
+      if ASession <> '' then
+      begin
+        AErr := 'duplicate --session';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--session requires a value';
+        Exit;
+      end;
+      Inc(I);
+      if ARest[I] = '' then
+      begin
+        AErr := '--session requires a non-empty value';
+        Exit;
+      end;
+      ASession := ARest[I];
+    end
+    else
+    begin
+      AErr := 'unknown state flag: ' + ARest[I];
+      Exit;
+    end;
+    Inc(I);
+  end;
   if ASession = '' then
   begin
     AErr := '--session is required';

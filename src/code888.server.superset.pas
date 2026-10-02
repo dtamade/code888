@@ -47,6 +47,17 @@ function SessionDiskChildSummary(const AHome, AWorkspaceKey, ASessId: string): T
   meta 不同键，source 显式区分，见 cli CONTRACT）。 }
 function DaemonListToPlain(const AResultJson: string; out AText, AErr: string): Boolean;
 function DaemonListToJSON(const AResultJson: string; out AText, AErr: string): Boolean;
+{ L2-3：本地会话快照两形（CliSessionState 本地兜底渲染；Idle 静态态，
+  不建 runtime 不跑 turn）。
+  JSON = 本地 meta 全键（MetaToJSON 原样，与 session list 本地形同键系）；
+  Plain = `id <state> msgs=<message_count> events=<event_count>`（与远端
+  DaemonSnapshotToPlain 同列序，state 列本地恒 Idle）。 }
+function LocalSnapshotToJson(const ASessId, AWorkspaceKey: string): string;
+function LocalSnapshotToPlain(const ASessId, AWorkspaceKey: string): string;
+{ L2-3：daemon state/get 单快照 Doc → CLI plain 行（`id state msgs=N events=N`；
+  键缺失即 False；state 值恒为 daemon 运行时态字符串，原样回显不转义）。 }
+function DaemonSnapshotToPlain(const AResultJson, ASessionId: string;
+  out AText, AErr: string): Boolean;
 
 implementation
 
@@ -300,6 +311,95 @@ begin
     Exit(False);
   AText := '{"items":' + JsonStringify(Sessions) + ',"source":"daemon"}';
   Result := True;
+end;
+
+function DaemonSnapInt(const ARoot: TJsonValue; const AKey: string;
+  out AValue: Int64): Boolean;
+var
+  V: TJsonValue;
+begin
+  Result := False;
+  AValue := 0;
+  if not (ARoot.IsValid and ARoot.IsObject) then
+    Exit;
+  V := ARoot.ObjectGet(AKey);
+  if not (V.IsValid and (V.Kind = jnkInt)) then
+    Exit;
+  AValue := V.AsInt;
+  Result := True;
+end;
+
+function DaemonSnapshotToPlain(const AResultJson, ASessionId: string;
+  out AText, AErr: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root: TJsonValue;
+  State: string;
+  Msgs, Events: Int64;
+begin
+  AText := '';
+  AErr := '';
+  Doc := JsonParse(AResultJson);
+  if Doc.HasError then
+  begin
+    AErr := 'daemon snapshot: result is not JSON';
+    Exit(False);
+  end;
+  Root := Doc.Root;
+  if not Root.IsObject then
+  begin
+    AErr := 'daemon snapshot: result is not an object';
+    Exit(False);
+  end;
+  State := DaemonRowStr(Root, 'state');
+  if State = '' then
+  begin
+    AErr := 'daemon snapshot: missing state';
+    Exit(False);
+  end;
+  if not DaemonSnapInt(Root, 'messages', Msgs) then
+  begin
+    AErr := 'daemon snapshot: missing messages';
+    Exit(False);
+  end;
+  if not DaemonSnapInt(Root, 'events', Events) then
+  begin
+    AErr := 'daemon snapshot: missing events';
+    Exit(False);
+  end;
+  AText := ASessionId + ' ' + State + ' msgs=' + IntToStr(Msgs) +
+    ' events=' + IntToStr(Events);
+  Result := True;
+end;
+
+function LocalSnapshotToJson(const ASessId, AWorkspaceKey: string): string;
+var
+  M: TSessionMeta;
+  Err: string;
+begin
+  { 只读 peek（坏档/缺席即最小行，不抛——调用方先判存在性定退出码，
+    渲染层不抢存在性判定）。 }
+  if TryPeekSessionMeta(Code888Home, AWorkspaceKey, ASessId, M, Err) then
+    Result := MetaToJSON(M)
+  else
+  begin
+    M := Default(TSessionMeta);
+    M.Id := ASessId;
+    M.WorkspaceKey := AWorkspaceKey;
+    Result := MetaToJSON(M);
+  end;
+end;
+
+function LocalSnapshotToPlain(const ASessId, AWorkspaceKey: string): string;
+var
+  M: TSessionMeta;
+  Err: string;
+begin
+  if TryPeekSessionMeta(Code888Home, AWorkspaceKey, ASessId, M, Err) then
+    Result := M.Id + ' Idle msgs=' + IntToStr(M.MessageCount) +
+      ' events=' + IntToStr(M.EventCount)
+  else
+    Result := ASessId + ' Idle msgs=0 events=0';
 end;
 
 end.

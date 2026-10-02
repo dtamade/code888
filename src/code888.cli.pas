@@ -41,6 +41,7 @@ const
   ccDoctor = code888.cli.base.ccDoctor;
   ccCompletion = code888.cli.base.ccCompletion;
   ccSessionList = code888.cli.base.ccSessionList;
+  ccSessionState = code888.cli.base.ccSessionState;
   ccExport = code888.cli.base.ccExport;
   ccWorktreeList = code888.cli.base.ccWorktreeList;
   ccWorktreeCreate = code888.cli.base.ccWorktreeCreate;
@@ -563,6 +564,11 @@ begin
     WriteLn(StdErr, 'error: session list only supports --format plain|json');
     Exit(1);
   end;
+  if (Cmd = ccSessionState) and (Fmt = 'jsonl') then
+  begin
+    WriteLn(StdErr, 'error: session state only supports --format plain|json');
+    Exit(1);
+  end;
   if (Cmd = ccExport) and (Fmt <> 'plain') then
   begin
     WriteLn(StdErr, 'error: export takes no --format (single JSON document)');
@@ -587,6 +593,13 @@ begin
     else
       WriteLn(StdErr, 'error: session list takes no arguments');
     end;
+    Exit(1);
+  end;
+  { L2-3：session state 只收 --session 旗标（ParseStateOptions 再判；
+    纯位置参数误用给用法错，不进 RPC/落盘）。 }
+  if (Cmd = ccSessionState) and (Length(Rest) = 0) then
+  begin
+    WriteLn(StdErr, 'error: session state takes --session <id> (no positional args)');
     Exit(1);
   end;
   if (Cmd = ccCompletion) and (Length(Rest) > 1) then
@@ -631,6 +644,8 @@ begin
       Exit(CliCompletion(Rest));
     ccSessionList:
       Exit(CliSessionList(Fmt));
+    ccSessionState:
+      Exit(CliSessionState(Rest, Fmt));
     ccExport:
       begin
         if Cfg <> nil then

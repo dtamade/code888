@@ -17,6 +17,9 @@ function CliResume(const SessId: string): Integer;
 function CliContinue: Integer;
 function CliSessionId(const SessId: string): Integer;
 function CliSessionList(const Fmt: string): Integer;
+{ L2-3：session state 快照（--session 必需；Fmt=plain|json；缺席 1/损坏 2；
+  RPC 优先本地兜底，与 CliSessionList/CliExport 同语义）。 }
+function CliSessionState(const ARest: array of string; const Fmt: string): Integer;
 { Wave 4 刀 18：脱敏导出（ARest 旗标 + AShareCfg=配置 share 串，可空；
   脱敏默认开；--share-link 走三态门；--out 落盘否则 stdout） }
 function CliExport(const ARest: array of string;
@@ -344,6 +347,91 @@ begin
   Write(ExportPermRules(BuildAnalyzePermissionContext(AAllowCls, ADenyCls,
     AProfile, ACfg)));
   Result := 0;
+end;
+
+{ 快照失败文案 → 退出码（缺席 1，其余 2；与 ExportErrToExit 同族，
+  子串判定各自单源——本函数专属 state 文案，避免跨命令误映射）。 }
+function StateErrToExit(const AErr: string): Integer;
+begin
+  if (Pos('not found', AErr) > 0) or (Pos('unknown session', AErr) > 0) or
+    (Pos('sessionId is required', AErr) > 0) then
+    Exit(1);
+  Exit(2);
+end;
+
+{ L2-3：session state 快照短命令（state/get 单快照形 RPC 优先、本地兜底）。
+  本地形 = 内存运行时无 → 跨 workspace-key 全枚举定位（LoadSessionById，
+  与 CliExport 同路径）→ SnapshotOf('Idle') 元信息；未知 id → 1，
+  损坏/不可读 → 2。
+  远端形 = UdsStateSnapshot 经通道取快照 Doc（id/messages/events/state/
+  bound_worktree_id/sandbox_profile/sandbox_mode），原样打印 JSON。
+  缺席 id 的远端文案（'unknown session' / 'sessionId is required'）映 1，
+  其余硬错映 2（与 ExportErrToExit 同族，子串判定各自单源）。 }
+function CliSessionState(const ARest: array of string; const Fmt: string): Integer;
+var
+  SessId, Err, Sock, Tok, Txt: string;
+  Res: TUdsRpcResult;
+  Sess: TSession;
+begin
+  if not ParseStateOptions(ARest, SessId, Err) then
+  begin
+    WriteLn(StdErr, 'error: session state: ', Err);
+    Exit(1);
+  end;
+  Sock := DiscoverDefaultSockPath(Code888Home);
+  if Sock <> '' then
+  begin
+    Tok := UdsLocalToken(Code888Home);
+    Res := UdsStateSnapshot(Sock, Tok, SessId);
+    if Res.Reached then
+    begin
+      if not Res.Ok then
+      begin
+        WriteLn(StdErr, 'error: session state: daemon: ', Res.ErrorMessage);
+        { 远端缺席认文案认码值（-32602 'unknown session' /
+          'sessionId is required' / 本地同源 'not found'；daemon 方法面
+          发出，直驱/生产同源——缺席调用独占一条连接，帧必经方法面，
+          见 test_daemon L2-3 注释）。 }
+        Exit(StateErrToExit(Res.ErrorMessage));
+      end;
+      if Fmt = 'json' then
+        WriteLn('{"snapshot":', Res.ResultJson, ',"source":"daemon"}')
+      else
+      begin
+        if not DaemonSnapshotToPlain(Res.ResultJson, SessId, Txt, Err) then
+        begin
+          WriteLn(StdErr, 'error: session state: daemon: ', Err);
+          Exit(2);
+        end;
+        WriteLn(Txt);
+      end;
+      Exit(0);
+    end;
+  end;
+  try
+    Sess := LoadSessionById(Code888Home, SessId);
+  except
+    on E: ESessionNotFound do
+    begin
+      WriteLn(StdErr, 'error: session state: session not found: ', SessId);
+      Exit(1);
+    end;
+    on E: ESessionError do
+    begin
+      WriteLn(StdErr, 'error: session state: session unreadable: ', SessId);
+      Exit(2);
+    end;
+  end;
+  try
+    if Fmt = 'json' then
+      WriteLn('{"snapshot":', LocalSnapshotToJson(Sess.Id, Sess.WorkspaceKey),
+        ',"source":"local"}')
+    else
+      WriteLn(LocalSnapshotToPlain(Sess.Id, Sess.WorkspaceKey));
+    Exit(0);
+  finally
+    Sess.Free;
+  end;
 end;
 
 end.

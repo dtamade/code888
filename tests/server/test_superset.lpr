@@ -143,12 +143,69 @@ begin
   end;
 end;
 
+{ L2-3：本地快照两形（真会话驱动：OpenOrCreate + 两消息落盘 → peek
+  meta 全键 JSON 含 id，plain 行三段 msgs=2；与远端列同序）。 }
+procedure TestL23LocalSnapshotRenders;
+var
+  Home, WSKey: string;
+  S: TSession;
+  Msg: TMessage;
+  J, Txt: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-superset-l23');
+  if Exists(Home) then
+    RemoveAll(Home);
+  MkdirAll(Home);
+  platform_env_set('CODE888_HOME', PAnsiChar(AnsiString(Home)));
+  try
+    WSKey := EncodeWorkspaceKey(TestTmpRoot('ws-superset-l23'));
+    S := TSession.Create('sess-l23', TestTmpRoot('ws-superset-l23-raw'));
+    try
+      S.EnablePersist(Home, WSKey);
+      Msg := MakeMessage(S.NextId('msg'), mrUser, [MakeTextPart('hi')]);
+      S.RecordMessage(Msg);
+      Msg := MakeMessage(S.NextId('msg'), mrAssistant, [MakeTextPart('yo')]);
+      S.RecordMessage(Msg);
+      S.FlushPersist;
+    finally
+      S.Free;
+    end;
+    S := LoadSessionById(Home, 'sess-l23');
+    try
+      J := LocalSnapshotToJson(S.Id, S.WorkspaceKey);
+      CheckTrue(Pos('"id":"sess-l23"', J) > 0, 'local json carries id');
+      CheckTrue(Pos('"message_count":2', J) > 0, 'local json counts 2');
+      Txt := LocalSnapshotToPlain(S.Id, S.WorkspaceKey);
+      CheckTrue(Pos('sess-l23 Idle msgs=2 events=', Txt) = 1, 'local plain row head');
+    finally
+      S.Free;
+    end;
+  finally
+    platform_env_unset('CODE888_HOME');
+  end;
+end;
+
+{ L2-3：快照 plain 缺键即 False（fail-closed，不编造行）。 }
+procedure TestL23SnapshotPlainEdges;
+var
+  Txt, Err: string;
+begin
+  CheckFalse(DaemonSnapshotToPlain('{"messages":1,"events":1}', 's', Txt, Err), 'missing state false');
+  CheckTrue(Err <> '', 'missing state has reason');
+  CheckFalse(DaemonSnapshotToPlain('{"state":"Idle","events":1}', 's', Txt, Err), 'missing messages false');
+  CheckFalse(DaemonSnapshotToPlain('not json', 's', Txt, Err), 'bad frame false');
+  CheckTrue(DaemonSnapshotToPlain('{"state":"Idle","messages":0,"events":0}', 's0', Txt, Err), 'empty ok');
+  CheckEqual('s0 Idle msgs=0 events=0', Txt, 'empty row');
+end;
+
 begin
   T := TTestSuite.Create('code888.server.superset');
   T.Test('truncates 80 not split UTF8', @TestTruncates80_NotSplitUTF8);
   T.Test('child summary counts 2/1', @TestChildSummary_Counts);
   T.Test('token summary compact 1.5K', @TestTokenSummary_Compact);
   T.Test('session child summary 2/1 1.5K', @TestSessionChildSummary);
+  T.Test('L2-3 local snapshot renders (codeServer888 L2)', @TestL23LocalSnapshotRenders);
+  T.Test('L2-3 snapshot plain edges (codeServer888 L2)', @TestL23SnapshotPlainEdges);
   if not T.Run then
     Halt(1);
 end.

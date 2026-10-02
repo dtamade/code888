@@ -42,6 +42,7 @@ type
     ccDoctor,        // code888 doctor（M11：环境自检，退出 4）
     ccCompletion,    // code888 completion <shell>（M11：补全脚本，退出 5）
     ccSessionList,    // code888 session list（L2：RPC 优先、本地兜底；daemon 可达走 state/get 列表形 source=daemon，不可达回退 D19 本地直读）
+    ccSessionState,   // code888 session state --session <id>（L2-3：RPC 优先、本地兜底；daemon 可达走 state/get 单快照形 source=daemon，缺席 -32602 映退出 1；不可达回退跨 key 本地直读 source=local）
     ccExport,         // code888 export --session <id> [--out][--raw][--share-link]（刀 18：脱敏全量导出，脱敏默认开；link 恒拒；L2-2：RPC 优先本地兜底，走 session/export）
     ccWorktreeList,   // code888 worktree list（B154：cwd 仓库托管树列表）
     ccWorktreeCreate, // code888 worktree create <name> [--ref][--materializer]（B154）

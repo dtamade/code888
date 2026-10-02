@@ -292,6 +292,9 @@ type
     procedure MergeDiskSessions(const AHome: string;
       var SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
       var SnapCnt: Integer);
+    { L2-3：磁盘归属 key 查找（任一 workspace-key 下 SessionExists 即命中，
+      纯读零持柄；非法 id/空 home/目录缺席一律返空，不抛）。 }
+    function FindDiskWorkspaceKey(const AId: string): string;
     function SessionIdInSnap(const SnapIds: TStringArray;
       const SnapCnt: Integer; const AId: string): Boolean;
     function SessionHasHandle(const AId: string): Boolean;
@@ -413,6 +416,7 @@ implementation
 
 uses
   nextpas.core.exception,
+  nextpas.core.encoding,
   nextpas.core.fs,
   nextpas.core.json,
   nextpas.core.json.value,
@@ -2752,6 +2756,45 @@ begin
   RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
 end;
 
+{ L2-3 磁盘归属 key 查找本体（HandleSessionScoped 只读分支调用；
+  <home>/sessions 下每 workspace-key 子目录逐一 SessionExists，
+  命中即返 key 名；非法 id/空 home/目录缺席/枚举失败一律返空，不抛）。 }
+function TAgentServer.FindDiskWorkspaceKey(const AId: string): string;
+var
+  LRoot: string;
+  LEntries: TDirEntryArray;
+  LI: Integer;
+begin
+  Result := '';
+  if not IsValidSessionId(AId) then
+    Exit;
+  if Trim(FHome) = '' then
+    Exit;
+  LRoot := PathJoin2(FHome, 'sessions');
+  if not IsDir(LRoot) then
+    Exit;
+  try
+    LEntries := ReadDir(LRoot);
+  except
+    on E: Exception do
+      Exit;
+  end;
+  for LI := 0 to High(LEntries) do
+  begin
+    if not LEntries[LI].IsDir then
+      Continue;
+    if (LEntries[LI].Name = '.') or (LEntries[LI].Name = '..') then
+      Continue;
+    try
+      if SessionExists(FHome, LEntries[LI].Name, AId) then
+        Exit(LEntries[LI].Name);
+    except
+      on E: Exception do
+        Continue;
+    end;
+  end;
+end;
+
 function TAgentServer.HandleSessionScoped(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
   const P: TJsonValue): Boolean;
@@ -2760,6 +2803,7 @@ var
   SessId: string;
   Ent: TAgentEntryHandle;
   B: IJsonBuilder;
+  DWKey, DRoot: string;
   SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
   SnapCnt: Integer;
   LNow: Int64;
@@ -2810,6 +2854,47 @@ begin
     Exit;
   end;
   Ent := Find(SessId);
+  if Ent < 0 then
+  begin
+    { L2-3：快照读只加载磁盘真相，永不创建（仅 state/get 只读分支；
+      turn 系仍走门内 load 语义，不在此偷渡——turn/run 的未知 id 语义
+      保持 -32602，由其自有分支判定）。
+      磁盘命中（任一 workspace-key 下 SessionExists）→ 按归属 key 反解
+      root 后经 CreateOrGet 载入本连接，走同一快照路径；
+      磁盘缺席 → -32602 'unknown session'（不创建，会话数零增长）；
+      CreateOrGet 抛错（坏档等）→ 同码 -32602（文案带原因，
+      CLI 同映退出码 1，不编造快照）。 }
+    if AMsg.Method = 'code888/state/get' then
+    begin
+      DWKey := FindDiskWorkspaceKey(SessId);
+      if DWKey = '' then
+      begin
+        AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
+          'unknown session: ' + SessId, '{"code":"' +
+          ResumeAbsentDataCode(False, False, False) + '"}');
+        CopyJsonRpcId(AMsg, AResponse);
+        AHasResponse := True;
+        Exit;
+      end;
+      if DWKey = EncodeWorkspaceKey('') then
+        DRoot := ''
+      else
+        DRoot := UrlDecode(DWKey);
+      try
+        Ent := CreateOrGet(SessId, DRoot);
+      except
+        on E: Exception do
+        begin
+          AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
+            'unknown session: ' + SessId, '{"code":"' +
+            ResumeAbsentDataCode(False, False, False) + '"}');
+          CopyJsonRpcId(AMsg, AResponse);
+          AHasResponse := True;
+          Exit;
+        end;
+      end;
+    end;
+  end;
   if Ent < 0 then
   begin
     AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,

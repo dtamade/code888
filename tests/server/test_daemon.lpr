@@ -1063,6 +1063,41 @@ begin
   GUdsDone.SetEvent;
 end;
 
+{ L2-3 通道件 E2E 用 UDS 服务器直连 E2E 的连接归属：直驱任务 Accept 到连接后
+  ServeAgentConnection 全程服务本连接（同一任务线程内 threadvar 稳定）；
+  主调只做客户端，连接关闭即 EOF，任务自然返回。token 经
+  ServeAgentConnection 参数注入，与生产 RunAgentDaemonUds 同一入口。
+  直驱任务在 GHome 固定后只服务当前测试的两条连接后即返（串行 Accept
+  两次，不进无限循环——单任务生命周期与测试同界，不存在“第二 Accept
+  未达”窗口；生产常驻循环由 RunAgentDaemonUds 覆盖，shutdown 语义由
+  既有 uds control 用例覆盖）。 }
+procedure ServeUdsDirectTaskAuth;
+var
+  LUds: ITcpListener;
+  C: ITcpStream;
+begin
+  LUds := UnixListen(GUdsPath);
+  try
+    { 三条连接：种子直连（create+turn）与通道件两次调用
+      （snapshot 取 + absent 缺席各一次——每次 UdsRpcCall 即一条新连接，
+      含 auth 帧与主帧同连顺序消费）各一条；第三条服务完任务即返
+      （串行 Accept 三次，不进无限循环——单任务生命周期与测试同界；
+      生产常驻循环由 RunAgentDaemonUds 覆盖，shutdown 语义由既有
+      uds control 用例覆盖）。 }
+    C := LUds.Accept;
+    if C <> nil then
+      ServeAgentConnection(C, GHome, GTestGates, 'sekret-token');
+    C := LUds.Accept;
+    if C <> nil then
+      ServeAgentConnection(C, GHome, GTestGates, 'sekret-token');
+    C := LUds.Accept;
+    if C <> nil then
+      ServeAgentConnection(C, GHome, GTestGates, 'sekret-token');
+  finally
+    LUds.Close;
+  end;
+end;
+
 { L2 通道件 E2E（daemon 真值口径）。
   列表形语义（S16 既有，不在本刀改）：SnapshotSessions 只读本连接内存，
   跨连接新连列表为空——故不断言“通道新连见种子会话”（那是 L3 双端闭环题，
@@ -1253,6 +1288,83 @@ begin
   end;
   CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l22 daemon loop exited after shutdown');
 end;
+
+{ L2-3 通道件 E2E（state 快照形）：同连 create + turn（fake 缺省同步回
+  assistant 文本；直驱 GPool 未建走同步路）→ 通道 UdsStateSnapshot 取快照
+  （Reached/Ok 双真，messages/events/state 三键齐——快照计数由 turn 自有
+  门测覆盖，本测试不断言具体消息数，避免把 turn 执行语义钉进通道件）；
+  缺席 id 即 -32602 'unknown session' 硬错（CLI 映退出码 1）；
+  DaemonSnapshotToPlain 吃真实快照行出 `id state msgs=N events=N`。 }
+procedure TestL23UdsChannelStateSnapshot;
+const
+  L2_TOKEN = 'sekret-token';
+var
+  C: TClient;
+  I: Integer;
+  Res: TUdsRpcResult;
+  D: TJsonRpcDecodeResult;
+  Root: TJsonValue;
+  Txt, Err: string;
+begin
+  GUdsPath := '/tmp/code888-l23-' + IntToStr(GetTickCount64) + '.sock';
+  GHome := '/tmp/code888-l23-home-' + IntToStr(GetTickCount64);
+  if Exists(GHome) then
+    RemoveAll(GHome);
+  MkdirAll(GHome);
+  Pool.Submit(@ServeUdsDirectTaskAuth);
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  CheckTrue(C.Conn <> nil, 'l23 uds connect retried until ready');
+  if C.Conn = nil then
+    Exit;
+  C.Buf := '';
+  C.Pos := 1;
+  ClientSend(C,
+    '{"jsonrpc":"2.0","id":9,"method":"code888/auth","params":{"token":"' + L2_TOKEN + '"}}');
+  CheckTrue(ClientSend(C,
+    '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"l23-s1","root":"/tmp"}}') <> '',
+    'l23 seed session created over direct conn');
+  CheckTrue(ClientSend(C,
+    '{"jsonrpc":"2.0","id":11,"method":"code888/turn/run","params":{"sessionId":"l23-s1","text":"snapshot me"}}') <> '',
+    'l23 seed turn ran over direct conn');
+  ClientClose(C);
+  { 通道件：state/get 单快照形（每次调用即一条新连接） }
+  Res := UdsStateSnapshot(GUdsPath, L2_TOKEN, 'l23-s1');
+  CheckTrue(Res.Reached, 'l23 channel reached daemon');
+  CheckTrue(Res.Ok, 'l23 channel ok: ' + Res.ErrorMessage);
+  D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","id":"x","result":' + Res.ResultJson + '}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l23 snapshot decodes');
+  Root := JsonParse(Res.ResultJson).Root;
+  CheckTrue(Root.ObjectGet('messages').AsInt >= 0, 'l23 snapshot messages present');
+  CheckTrue(Root.ObjectGet('events').AsInt >= 0, 'l23 snapshot events present');
+  CheckTrue(Root.ObjectGet('state').IsValid and
+    (Root.ObjectGet('state').Kind = jnkString), 'l23 snapshot has state');
+  CheckTrue(DaemonSnapshotToPlain(Res.ResultJson, 'l23-s1', Txt, Err),
+    'l23 plain renders: ' + Err);
+  CheckTrue(Pos('l23-s1', Txt) > 0, 'l23 plain carries id');
+  CheckTrue(Pos('msgs=', Txt) > 0, 'l23 plain carries msgs column');
+  { 缺席 id → 硬错 + 'unknown session' 文案（CLI 按文案映退出码 1；
+    直驱任务三 Accept 定界：缺席调用独占第三条连接，帧必经 daemon
+    方法面（磁盘缺席即 -32602，不创建会话），不存在 EOF 变体窗口；
+    生产常驻 Accept 下同。码值 -32602 由 daemon 方法面发出
+    （直驱/生产同源），本测试钉死码值 + 文案双重，
+    回避“只认文案”的弱断言；-32602 本身即未创建之证——创建路回 result，
+    错误路才回 -32602，只读分支零写副作用。） }
+  Res := UdsStateSnapshot(GUdsPath, L2_TOKEN, 'l23-nope');
+  CheckTrue(Res.Reached and (not Res.Ok), 'l23 absent id hard error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, Res.ErrorCode, 'l23 absent id -32602');
+  CheckTrue(Pos('unknown session', Res.ErrorMessage) > 0, 'l23 absent id says unknown session');
+  CheckTrue(Pool.WaitAllTimeout(10000000000), 'l23 direct serve drained');
+end;
+
 procedure TestL2UdsChannelAbsent;
 var
   Res: TUdsRpcResult;
@@ -3413,6 +3525,7 @@ begin
   T.Test('uds control + shutdown', @TestDaemonUdsControl);
   T.Test('L2 uds channel state list + status (codeServer888 L2)', @TestL2UdsChannelStateList);
   T.Test('L2-2 uds channel session export (codeServer888 L2)', @TestL22UdsChannelSessionExport);
+  T.Test('L2-3 uds channel state snapshot (codeServer888 L2)', @TestL23UdsChannelStateSnapshot);
   T.Test('L2 uds channel absent falls back (codeServer888 L2)', @TestL2UdsChannelAbsent);
   T.Test('L2 daemon list render edges (codeServer888 L2)', @TestL2DaemonListRenderEdges);
   T.Test('discover paths (L1 codeServer888 §3b)', @TestDiscoverPaths);
