@@ -1762,11 +1762,92 @@ begin
   end;
 end;
 
+{ L2-4 通道件 E2E（permission/rules 查询形）：真 daemon 常驻循环
+  （UdsDaemonTask，nil config → ppUnspecified 生效档位）→ 通道
+  UdsPermissionRules 取 `{"rules":行协议}`（Reached/Ok 双真，
+  行协议首行 `profile: ...` + `profile_status: ...` 档位审计行，
+  与 CLI 本地形同源 ExportPermRules）；缺席 socket → Reached=False
+  （调用方回退本地，见 TestL2UdsChannelAbsent 同语义）。 }
+procedure TestL24UdsChannelPermissionRules;
+const
+  L4_TOKEN = 'sekret-token';
+var
+  C: TClient;
+  I: Integer;
+  Res: TUdsRpcResult;
+  D: TJsonRpcDecodeResult;
+  Root, Rules: TJsonValue;
+  Txt, Err: string;
+begin
+  GUdsPath := '/tmp/code888-l24-' + IntToStr(GetTickCount64) + '.sock';
+  GHome := '/tmp/code888-l24-home-' + IntToStr(GetTickCount64);
+  if Exists(GHome) then
+    RemoveAll(GHome);
+  MkdirAll(GHome);
+  GUdsDone := Event;
+  Pool.Submit(@UdsDaemonTask);
+  C.Conn := nil;
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  CheckTrue(C.Conn <> nil, 'l24 uds connect retried until ready');
+  if C.Conn = nil then
+  begin
+    CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l24 daemon loop exited');
+    Exit;
+  end;
+  C.Buf := '';
+  C.Pos := 1;
+  ClientClose(C);
+  { 通道件：permission/rules 查询形（auth 帧同连，UdsRpcCall 内） }
+  Res := UdsPermissionRules(GUdsPath, L4_TOKEN);
+  CheckTrue(Res.Reached, 'l24 channel reached daemon');
+  CheckTrue(Res.Ok, 'l24 channel ok: ' + Res.ErrorMessage);
+  D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","id":"x","result":' + Res.ResultJson + '}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l24 rules decode');
+  Root := JsonParse(Res.ResultJson).Root;
+  Rules := Root.ObjectGet('rules');
+  CheckTrue(Rules.IsValid and (Rules.Kind = jnkString), 'l24 rules string');
+  CheckTrue(Pos('profile: ', Rules.AsStr.ToString) = 1, 'l24 rules carry profile line');
+  CheckTrue(Pos('profile_status: ', Rules.AsStr.ToString) > 0, 'l24 rules carry profile status');
+  CheckTrue(DaemonRulesToText(Res.ResultJson, Txt, Err), 'l24 plain renders: ' + Err);
+  CheckTrue(Pos('profile: ', Txt) = 1, 'l24 plain carries profile line');
+  { 收尾：直连 auth + shutdown 停 daemon；发完即关，ack 由循环退出见证 }
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  if C.Conn <> nil then
+  begin
+    C.Buf := '';
+    C.Pos := 1;
+    ClientSend(C,
+      '{"jsonrpc":"2.0","id":98,"method":"code888/auth","params":{"token":"' + L4_TOKEN + '"}}');
+    ClientSend(C, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(C);
+  end;
+  CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l24 daemon loop exited after shutdown');
+end;
+
 procedure TestL2UdsChannelAbsent;
 var
   Res: TUdsRpcResult;
 begin
   Res := UdsStateList('/tmp/code888-l2-absent-' + IntToStr(GetTickCount64) + '.sock', '');
+  CheckFalse(Res.Reached, 'absent socket not reached');
   CheckFalse(Res.Reached, 'absent socket not reached');
   CheckFalse(Res.Ok, 'absent socket not ok');
   CheckEqual('', Res.ResultJson, 'absent socket no result');
@@ -3926,6 +4007,7 @@ begin
   T.Test('L3 dual-end approval race (codeServer888 L3 S2 daemon)', @TestL3DualEndApprovalRace);
   T.Test('L3 dual-end same-session queue (codeServer888 L3 S1 daemon)', @TestL3DualEndSameSessionQueue);
   T.Test('L3 dual-end cancel across conns (codeServer888 L3 cancel daemon)', @TestL3DualEndCancelAcrossConns);
+  T.Test('L2-4 uds channel permission rules (codeServer888 L2)', @TestL24UdsChannelPermissionRules);
   T.Test('L2 uds channel absent falls back (codeServer888 L2)', @TestL2UdsChannelAbsent);
   T.Test('L2 daemon list render edges (codeServer888 L2)', @TestL2DaemonListRenderEdges);
   T.Test('discover paths (L1 codeServer888 §3b)', @TestDiscoverPaths);

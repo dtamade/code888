@@ -130,6 +130,10 @@ begin
   WriteMethod(B, 'code888/approval/decide',
     [SF('sessionId', 'string', True), SF('key', 'string', True),
      SF('approved', 'boolean', True)], 'ApprovalRace');
+  { L2-4：daemon 生效档位查询（无参；响应 PermissionRules{rules:行协议}；
+    CLI permission rules RPC-first 消费本方法；位置钉死：approval 后、
+    documents 前）。 }
+  WriteMethod(B, 'code888/permission/rules', [], 'PermissionRules');
   { 文档 }
   WriteMethod(B, 'code888/documents', [], 'DocumentsList');
   WriteMethod(B, 'textDocument/didOpen',

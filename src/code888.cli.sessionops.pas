@@ -340,10 +340,43 @@ begin
   Result := 0;
 end;
 
-{ P2（surpass-final §5 刀 1）：permission rules 输出面实现 }
+{ P2（surpass-final §5 刀 1）：permission rules 输出面实现。
+  L2-4 RPC 优先、本地兜底：无 override 旗（--allow/--deny/--profile 均缺省）
+  且 daemon 可达 → 取 daemon 生效档位（`code888/permission/rules`，
+  daemon 自身 config 单源）；连上后硬错/渲染失败 → 退出 2（不回退）；
+  socket 缺席/不可达 → 本地同源计算；override 旗在场 → 走本地
+  （旗是本地审计意图，daemon 方法无参，静默吞旗是 bug——B176 同族）。 }
 function CliPermissionRules(const AAllowCls, ADenyCls: TPClassSet;
   const AProfile: TPermissionProfile; ACfg: TConfig): Integer;
+var
+  Sock, Tok, Txt, Err: string;
+  Res: TUdsRpcResult;
 begin
+  if (AAllowCls = []) and (ADenyCls = []) and (AProfile = ppUnspecified) then
+  begin
+    Sock := DiscoverDefaultSockPath(Code888Home);
+    if Sock <> '' then
+    begin
+      Tok := UdsLocalToken(Code888Home);
+      Res := UdsPermissionRules(Sock, Tok);
+      if Res.Reached then
+      begin
+        if not Res.Ok then
+        begin
+          WriteLn(StdErr, 'error: permission rules: daemon: ',
+            Res.ErrorMessage);
+          Exit(2);
+        end;
+        if not DaemonRulesToText(Res.ResultJson, Txt, Err) then
+        begin
+          WriteLn(StdErr, 'error: permission rules: daemon: ', Err);
+          Exit(2);
+        end;
+        Write(Txt);
+        Exit(0);
+      end;
+    end;
+  end;
   Write(ExportPermRules(BuildAnalyzePermissionContext(AAllowCls, ADenyCls,
     AProfile, ACfg)));
   Result := 0;

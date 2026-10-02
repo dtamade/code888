@@ -45,6 +45,8 @@ function ClientControlStatus(const AId: string): string;
   destination 透传 'file'/'link'，非法值由 daemon 判 -32602） }
 function ClientSessionExport(const AId, ASessionId: string;
   ASanitize: Boolean; const ADest: string): string;
+{ L2-4：permission/rules 查询形（无参；daemon 生效档位） }
+function ClientPermissionRules(const AId: string): string;
 
 { 应答分类（坏帧即 cakBadFrame，不抛） }
 function ClientClassify(const AResponseJson: string): TClientAnswer;
@@ -128,6 +130,12 @@ function ClientControlStatus(const AId: string): string;
 begin
   { status 无 params（schema 登记空参；handler 忽略 params） }
   Result := EncodeReq(AId, 'code888/control/status', '');
+end;
+
+{ L2-4：permission/rules 无 params（schema 登记空参；handler 忽略 params） }
+function ClientPermissionRules(const AId: string): string;
+begin
+  Result := EncodeReq(AId, 'code888/permission/rules', '');
 end;
 
 function ClientSessionExport(const AId, ASessionId: string;

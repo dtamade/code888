@@ -198,6 +198,19 @@ begin
   CheckEqual('s0 Idle msgs=0 events=0', Txt, 'empty row');
 end;
 
+{ L2-4：rules 文本抽取（rules 串即行协议；缺键/非串/坏帧即 False）。 }
+procedure TestL24RulesTextEdges;
+var
+  Txt, Err: string;
+begin
+  CheckTrue(DaemonRulesToText('{"rules":"profile: workspace\n"}', Txt, Err), 'rules ok');
+  CheckEqual('profile: workspace' + #10, Txt, 'rules text carried');
+  CheckFalse(DaemonRulesToText('{"norules":1}', Txt, Err), 'missing rules false');
+  CheckTrue(Err <> '', 'missing rules has reason');
+  CheckFalse(DaemonRulesToText('{"rules":7}', Txt, Err), 'non-string rules false');
+  CheckFalse(DaemonRulesToText('not json', Txt, Err), 'bad frame false');
+end;
+
 begin
   T := TTestSuite.Create('code888.server.superset');
   T.Test('truncates 80 not split UTF8', @TestTruncates80_NotSplitUTF8);
@@ -206,6 +219,7 @@ begin
   T.Test('session child summary 2/1 1.5K', @TestSessionChildSummary);
   T.Test('L2-3 local snapshot renders (codeServer888 L2)', @TestL23LocalSnapshotRenders);
   T.Test('L2-3 snapshot plain edges (codeServer888 L2)', @TestL23SnapshotPlainEdges);
+  T.Test('L2-4 rules text edges (codeServer888 L2)', @TestL24RulesTextEdges);
   if not T.Run then
     Halt(1);
 end.

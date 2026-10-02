@@ -247,6 +247,10 @@ type
     function HandleSessionExport(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue): Boolean;
+    { L2-4：daemon 生效档位查询（无参；daemon 自身 config 生效上下文经
+      ExportPermRows 行协议回 `{"rules":...}`；只读，follower 放行） }
+    function HandlePermissionRules(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean): Boolean;
     function HandleSessionCreate(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue): Boolean;
@@ -1884,6 +1888,31 @@ begin
   RespondResult(AMsg, Doc, AResponse, AHasResponse);
 end;
 
+{ L2-4：daemon 生效档位查询实现（`code888/permission/rules`，无参）。
+  口径 = daemon 自身装配单源（PermissionProfileFromConfig + 默认上下文，
+  与 SetToolsEnabled 装配同源；CLI 本地形走同一函数族，见 cli.support）。
+  CLI override 旗（--allow/--deny/--profile）是本地审计意图，不经 RPC
+  （见 CliPermissionRules），故本方法无参即完备，不收 override。 }
+function TAgentServer.HandlePermissionRules(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean): Boolean;
+var
+  B: IJsonBuilder;
+  Ctx: TPermissionContext;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/permission/rules' then
+    Exit;
+  Result := True;
+  Ctx := code888.runtime.env.BuildDefaultPermissionContext(
+    code888.runtime.env.PermissionProfileFromConfig(FConfig), FConfig);
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('rules');
+  B.Str(ExportPermRules(Ctx));
+  B.EndObject;
+  RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+end;
+
 function TAgentServer.HandleSessionCreate(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
   const P: TJsonValue): Boolean;
@@ -2972,6 +3001,8 @@ begin
     if HandleIdeContextGet(AMsg, AResponse, AHasResponse) then Exit;
     { Wave 4 刀 18：脱敏导出（本地读；link 恒过三态门 fail-closed） }
     if HandleSessionExport(AMsg, AResponse, AHasResponse, P) then Exit;
+    { L2-4：daemon 生效档位查询（无参只读；鉴权门在 Handle 头已过） }
+    if HandlePermissionRules(AMsg, AResponse, AHasResponse) then Exit;
     if HandleSessionCreate(AMsg, AResponse, AHasResponse, P) then Exit;
     if HandleSessionLoad(AMsg, AResponse, AHasResponse, P) then Exit;
     if HandleSessionScoped(AMsg, AResponse, AHasResponse, P) then Exit;

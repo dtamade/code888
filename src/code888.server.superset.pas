@@ -58,6 +58,10 @@ function LocalSnapshotToPlain(const ASessId, AWorkspaceKey: string): string;
   键缺失即 False；state 值恒为 daemon 运行时态字符串，原样回显不转义）。 }
 function DaemonSnapshotToPlain(const AResultJson, ASessionId: string;
   out AText, AErr: string): Boolean;
+{ L2-4：daemon permission/rules 结果 `{"rules":行协议}` → 行协议原文；
+  rules 键缺失/非串即 False（渲染失败 CLI 映退出码 2）。 }
+function DaemonRulesToText(const AResultJson: string;
+  out AText, AErr: string): Boolean;
 
 implementation
 
@@ -369,6 +373,36 @@ begin
   end;
   AText := ASessionId + ' ' + State + ' msgs=' + IntToStr(Msgs) +
     ' events=' + IntToStr(Events);
+  Result := True;
+end;
+
+function DaemonRulesToText(const AResultJson: string;
+  out AText, AErr: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root, Rules: TJsonValue;
+begin
+  AText := '';
+  AErr := '';
+  Doc := JsonParse(AResultJson);
+  if Doc.HasError then
+  begin
+    AErr := 'daemon rules: result is not JSON';
+    Exit(False);
+  end;
+  Root := Doc.Root;
+  if not Root.IsObject then
+  begin
+    AErr := 'daemon rules: result is not an object';
+    Exit(False);
+  end;
+  Rules := Root.ObjectGet('rules');
+  if not Rules.IsValid or (Rules.Kind <> jnkString) then
+  begin
+    AErr := 'daemon rules: missing rules';
+    Exit(False);
+  end;
+  AText := Rules.AsStr.ToString;
   Result := True;
 end;
 

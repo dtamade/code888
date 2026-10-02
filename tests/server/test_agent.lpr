@@ -852,11 +852,12 @@ end;
 
 { ── Wave 4 刀 17：SDK 使能（类型化 schema 快照 + 取消语义） ────────────── }
 
-{ schema 方法全集快照：25 个方法名 + 顺序钉死，增删改即红
-  （手写 SDK 代码生成的唯一依据，B185 教训制度化；S2 审批仲裁 +1） }
+{ schema 方法全集快照：26 个方法名 + 顺序钉死，增删改即红
+  （手写 SDK 代码生成的唯一依据，B185 教训制度化；S2 审批仲裁 +1；
+  L2-4 permission/rules +1，位置 approval 后/documents 前） }
 procedure TestSchemaSnapshotMethodSet;
 const
-  Expected: array[0..24] of string = (
+  Expected: array[0..25] of string = (
     'initialize', 'shutdown', 'exit',
     'code888/auth',
     'code888/session/create', 'code888/session/bind',
@@ -864,6 +865,7 @@ const
     'code888/session/export',
     'code888/turn/run', 'code888/turn/cancel', 'code888/state/get',
     'code888/approval/decide',
+    'code888/permission/rules',
     'code888/documents',
     'textDocument/didOpen', 'textDocument/didChange',
     'textDocument/didClose',
@@ -881,8 +883,8 @@ begin
   CheckTrue(Assigned(Doc), 'schema parses');
   Methods := Doc.Root.ObjectGet('methods');
   CheckTrue(Methods.IsValid and (Methods.Kind = jnkArray), 'methods array');
-  CheckEqual(Int64(25), Int64(Methods.ArrayLen), '25 methods frozen');
-  for I := 0 to 24 do
+  CheckEqual(Int64(26), Int64(Methods.ArrayLen), '26 methods frozen');
+  for I := 0 to 25 do
   begin
     Item := Methods.ArrayGet(I);
     NameV := Item.ObjectGet('name');
@@ -980,6 +982,9 @@ begin
   K17CheckParam(M, 'key', 'string', True);
   K17CheckParam(M, 'approved', 'boolean', True);
   K17CheckResult(M, 'ApprovalRace');
+  M := K17FindMethod(Methods, 'code888/permission/rules');
+  CheckTrue(M.IsValid, 'permission/rules in schema');
+  K17CheckResult(M, 'PermissionRules');
 end;
 
 { 事件帧 + 错误码快照：帧形恒 {sessionId!,kind!,payload?}，码表 exact }
@@ -1096,6 +1101,24 @@ begin
   finally
     Reg.Free;
   end;
+end;
+
+{ L2-4：daemon permission/rules（`code888/permission/rules` 无参只读）：
+  结果 `{"rules":行协议}`，行协议首行 `profile: ...` + 档位审计行
+  （与 CLI 本地形同源 ExportPermRules；follower 放行不另测——本方法
+  无 sessionId，不经 scope 门，无只读门可触）。 }
+procedure TestPermissionRulesDaemon;
+var
+  D: TJsonRpcDecodeResult;
+  Root, Rules: TJsonValue;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/permission/rules","params":{}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'rules ok');
+  Root := JsonParse(D.Msg.Result).Root;
+  Rules := Root.ObjectGet('rules');
+  CheckTrue(Rules.IsValid and (Rules.Kind = jnkString), 'rules string');
+  CheckTrue(Pos('profile: ', Rules.AsStr.ToString) = 1, 'rules carry profile line');
+  CheckTrue(Pos('profile_status: ', Rules.AsStr.ToString) > 0, 'rules carry profile status');
 end;
 
 { 取消 signal 语义：结果恒 null + 幂等（SDK 可依赖的冻结行为） }
@@ -4036,6 +4059,7 @@ begin
   T.Test('default server confirm policy (M12 S5)', @TestDefaultServerConfirm);
   T.Test('approval race first wins (S2 pure)', @TestApprovalRaceFirstWins);
   T.Test('approval decide dual-end (S2 RPC)', @TestApprovalDecideRace);
+  T.Test('permission rules daemon (L2-4)', @TestPermissionRulesDaemon);
   T.Test('inject truncation cap+marker (M12 S10)', @TestTruncateInjectText);
   T.Test('event filtering whitelist', @TestEventFilteringWhiteList);
   T.Test('initialize subscribes events', @TestInitializeSubscribesEvents);
