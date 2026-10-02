@@ -148,7 +148,7 @@ function RelayTransportEffective(const ATransport: string): string;
 var
   K: string;
 begin
-  K := Trim(ATransport);
+  K := LowerCase(Trim(ATransport));
   if K = '' then
     K := 'auto';
   if K = 'auto' then

@@ -68,7 +68,9 @@ function WorktreeEntriesToPlain(const AList: TWorktreeEntryArray): string;
 function ParseWorktreeMaterializer(const S: string; out M: string): Boolean;
 function ParseWorktreeApplyMode(const S: string; out M: TApplyMode): Boolean;
 function DoctorBinaryPresent(const AExePath: string): Boolean;
-function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray;
+function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray; overload;
+function BuildDoctorDiag(const AExePath, AHome, ACwd: string;
+  ACfg: TConfig): TDiagItemArray; overload;
 function DoctorRowText(const AItem: TDiagItem): string;
 function RunLspStdioServer(const ACfg: TConfig = nil;
   const AToolsEnabled: Boolean = False): Integer;
@@ -166,9 +168,15 @@ begin
   Result := code888.cli.support.DoctorBinaryPresent(AExePath);
 end;
 
-function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray;
+function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray; overload;
 begin
   Result := code888.cli.support.BuildDoctorDiag(AExePath, AHome, ACwd);
+end;
+
+function BuildDoctorDiag(const AExePath, AHome, ACwd: string;
+  ACfg: TConfig): TDiagItemArray; overload;
+begin
+  Result := code888.cli.support.BuildDoctorDiag(AExePath, AHome, ACwd, ACfg);
 end;
 
 function DoctorRowText(const AItem: TDiagItem): string;
@@ -618,7 +626,7 @@ begin
     ccServerSchema:
       Exit(CliServerSchema(Rest));
     ccDoctor:
-      Exit(CliDoctor(Fmt));
+      Exit(CliDoctor(Fmt, Cfg));
     ccCompletion:
       Exit(CliCompletion(Rest));
     ccSessionList:

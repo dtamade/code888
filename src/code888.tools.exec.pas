@@ -43,6 +43,20 @@ function ParseReviewVerdict(const AText: string): Boolean;
   cli schema 的纵深）。 }
 function ResolveExecTimeoutMs(AConfiguredMs: Int64): Int64;
 
+{ L6 codeServer888 §5b：执行上限裁决纯面（可直测；无 IO；判定委托 config
+  纯面单源 ExecMemMbResolve/ExecCpuSResolve，不在两处各写阈值）。
+  内存：ACtx.ExecMemLimitMb 经兆字节字节面 ExecMemLimitBytes 落 64..8192MB
+  判定——0→512M 缺省；界外 AOk=False 由调用方启动拒（pre-spawn，子进程
+  永不建）；界内 AMemMb。CPU：ACtx.ExecCpuLimitS 经 ExecCpuSResolve——
+  0→60s 缺省；界外 AOk=False 由调用方与超时门合并为进程组杀；界内 ACpuS。
+  内核 RLIMIT_AS/JobObjects 缺 core 门面前：cap 只走本裁决层（doctor 显隐
+  生效值）。阈值与 config §5b 两键同值（整数兆 1024*1024，见 §5b 两键，
+  不在两处各写一遍）。 }
+function ResolveExecMemCpuLimits(const ACtx: TExecCtx; out AMemMb, ACpuS: Int64;
+  out AMemOk, ACpuOk: Boolean): Boolean;
+{ §5b 内存帽字节面（可直测；0→512M 缺省字节；界外返 0 由调用方拒）。 }
+function ExecMemLimitBytes(AMemMb: Int64): Int64;
+
 { turn 同步令牌→异步桥测试缝：供语义门测直构造待测桥；
   生产仍经 ExecRun 内部构造，行为一致。 }
 function CreateTurnCancelAdapter(const ASrc: ICancellationToken): IAsyncCancellationToken;
@@ -56,6 +70,7 @@ uses
   nextpas.core.process,
   nextpas.core.process.sandbox,
   nextpas.core.time.base,
+  code888.config,
   code888.workspace.permission,
   code888.tools.errors;
 
@@ -188,6 +203,27 @@ begin
   end;
 end;
 
+function ResolveExecMemCpuLimits(const ACtx: TExecCtx; out AMemMb, ACpuS: Int64;
+  out AMemOk, ACpuOk: Boolean): Boolean;
+begin
+  { code888 侧只传数据（§12 L6：平台调用归 core）；判定走 config 纯面单源。 }
+  AMemMb := ExecMemMbResolve(ACtx.ExecMemLimitMb, AMemOk);
+  ACpuS := ExecCpuSResolve(ACtx.ExecCpuLimitS, ACpuOk);
+  Result := AMemOk and ACpuOk;
+end;
+
+function ExecMemLimitBytes(AMemMb: Int64): Int64;
+var
+  Ok: Boolean;
+  Eff: Int64;
+begin
+  { §5b 字节面：经 config 单源判定；界外返 0 由调用方 pre-spawn 拒。 }
+  Eff := ExecMemMbResolve(AMemMb, Ok);
+  if not Ok then
+    Exit(0);
+  Result := Eff * 1024 * 1024;
+end;
+
 function TokenizeCommandLine(const S: string): TStringArray;
 var
   I, N: Integer;
@@ -287,12 +323,16 @@ var
   BwrapPath: string;
   I: Integer;
   LTimeoutMs: Int64;
+  LMemMb, LCpuS: Int64;
+  LMemOk, LCpuOk: Boolean;
   LReviewOk: Boolean;
   Out: TProcessOutput;
   Item: TToolStreamItem;
   InputIsObj: Boolean;
 begin
   AResult := Default(TToolResult);
+  Out := Default(TProcessOutput);
+  Item := Default(TToolStreamItem);
   { B104：守卫自身 fail-closed——空 doc 上 IsObject 即 AV（Kind 直解引用），
     此处收拢为 False，走干净 'must be an object' 错误（snippet 通道已同期
     fail-closed），不杀 turn。 }
@@ -318,6 +358,20 @@ begin
   if Cmd = '' then
   begin
     AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'missing command');
+    Exit(False);
+  end;
+  { L6 codeServer888 §5b：上限裁决走窄片 §5b 两键（pre-spawn 启动拒；
+    内存界外子进程永不建；CPU 界外与超时门合并为进程组杀）。 }
+  if not ResolveExecMemCpuLimits(ACtx, LMemMb, LCpuS, LMemOk, LCpuOk) then
+  begin
+    if not LMemOk then
+      AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
+        'denied: tools.exec_mem_limit_mb out of range (want 64..8192MB): ' +
+        IntToStr(ACtx.ExecMemLimitMb))
+    else
+      AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
+        'denied: tools.exec_cpu_limit_s out of range (want 5..3600s): ' +
+        IntToStr(ACtx.ExecCpuLimitS));
     Exit(False);
   end;
   { Wave 4 刀 14 (D35)：高风险命令第二模型复核（默认开，TOML 可配关；
@@ -377,8 +431,13 @@ begin
   SetLength(Args, Length(Tokens) - 1);
   for I := 1 to High(Tokens) do Args[I-1] := Tokens[I];
   { B17：超时恒有界（三仓一致：codex 10s 默认过期 / opencode 2min 默认；
-    旧 0→无界 RunIn 与“0=core 默认”契约相悖，core RunIn 本无超时）。 }
+    旧 0→无界 RunIn 与“0=core 默认”契约相悖，core RunIn 本无超时）。
+    §5b CPU 帽并入超时门：ACtx.ExecCpuLimitS 界内 cap 与配置超时取严
+    （进程组杀含孙进程，见 ExecRun 超时通道），超时错文面不变。 }
   LTimeoutMs := ResolveExecTimeoutMs(ACtx.ExecTimeoutMs);
+  if (ACtx.ExecTimeoutMs > 0) and (LCpuS > 0) and
+    (Int64(LCpuS) * 1000 < LTimeoutMs) then
+    LTimeoutMs := Int64(LCpuS) * 1000;
   try
     if not IsEmptySandboxSpec(ACtx.Sandbox) then
     begin
@@ -412,15 +471,26 @@ begin
     end;
     { B17：异类异常收拢（B10 先例）：core 系之外逃逸会杀 turn（daemon 池 worker
       无 except，TurnTaskProc 仅 finally；TUI/CLI 亦无兜底）→ 落 tool_result，
-      turn 存活。on E: Exception 只认 core 系，故 TObject 全接。 }
+      turn 存活。AV/外部错（EAccessViolation 等）经类名收拢为具名 external 面，
+      不与 foreign（非 Exception 异类）混淆。on E: Exception 只认 core 系，
+      故 TObject 全接。 }
     on E: Exception do
     begin
-      AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'exec failed: ' + E.Message);
+      if (E.ClassName = 'EAccessViolation') or (E.ClassName = 'EExternal') or
+        (E.ClassName = 'EExternalException') or (Pos('EExternal', E.ClassName) = 1) then
+        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'exec failed: external: ' + E.ClassName + ': ' + E.Message)
+      else
+        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'exec failed: ' + E.Message);
       Exit(False);
     end;
+    { 非 Exception 异类（罕见；RTL 外部错亦可能走此臂）：类名具名前缀，
+      AV 家系同样收拢为 external 面，不吞错文。 }
     on E: TObject do
     begin
-      AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'exec failed: foreign: ' + CurrentExceptionMessage);
+      if (E.ClassName = 'EAccessViolation') or (Pos('EExternal', E.ClassName) = 1) then
+        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'exec failed: external: ' + E.ClassName + ': ' + CurrentExceptionMessage)
+      else
+        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'exec failed: foreign: ' + E.ClassName + ': ' + CurrentExceptionMessage);
       Exit(False);
     end;
   end;

@@ -91,6 +91,11 @@ begin
     钳制由工具侧 Resolve* 执行） }
   AEnv.SetFetchTimeout(ACfg.GetInt('tools.fetch_timeout_ms', 0));
   AEnv.SetFetchMaxBytes(ACfg.GetInt('tools.fetch_max_bytes', 0));
+  { L6 codeServer888 §5b：执行上限原值直达 env（0=未配走 Resolve 缺省；
+    界内/界外判定由 ToolExec 侧 ResolveExecMemCpuLimits + daemon 启动门执行，
+    此处存原值不钳制吞错）。 }
+  AEnv.SetExecMemLimitMb(ACfg.GetInt('tools.exec_mem_limit_mb', 0));
+  AEnv.SetExecCpuLimitS(ACfg.GetInt('tools.exec_cpu_limit_s', 0));
   { Wave 4 刀 14 (D35)：高风险复核总开关（默认开；关=高风险直行，
     仍受 permission/confirm 纵深约束） }
   AEnv.SetReviewHighRisk(ACfg.GetBool('tools.review_high_risk', True));

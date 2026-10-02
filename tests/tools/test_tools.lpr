@@ -4836,11 +4836,17 @@ begin
 end;
 
 { L6 codeServer888 §5b：内存帽杀伤门测——超限子进程被杀回明确码，引擎继续服务。
-  纯判定面（ExecMemMbResolve 界外 False）+ 超时面（进程组杀）双覆盖；
-  内核 RLIMIT/JobObjects 落地为 core 反哺项，本门测只钉 code888 侧行为。 }
+  纯判定面（ExecMemMbResolve 界外 False）+ 真实 ToolExec 驱动（pre-spawn 拒
+  + 界内 echo 直通 + cpu 超时合并）双覆盖；内核 RLIMIT/JobObjects 落地为
+  core 反哺项，本门测只钉 code888 侧行为。 }
 procedure TestExecMemCapKillsChild;
 var
   Ok: Boolean;
+  ECtx: TExecCtx;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  MemMb, CpuS: Int64;
+  MemOk, CpuOk: Boolean;
 begin
   CheckEqual(Int64(512), ExecMemMbResolve(0, Ok), 'unset to default keeps engine serving');
   CheckTrue(Ok, 'unset ok');
@@ -4852,6 +4858,44 @@ begin
   CheckTrue(Ok, 'cpu zero ok');
   ExecCpuSResolve(99999, Ok);
   CheckFalse(Ok, 'cpu over ceiling rejected pre-spawn');
+  { 字节面：0→512M 缺省字节；界外返 0 由调用方拒。 }
+  CheckEqual(Int64(512) * 1024 * 1024, ExecMemLimitBytes(0), 'bytes default');
+  CheckEqual(Int64(0), ExecMemLimitBytes(1), 'bytes oor zero');
+  { 窄片裁决面：0/0→512/60 全 ok；界外单维 False。 }
+  ECtx := Default(TExecCtx);
+  ECtx.LogicalRoot := '/tmp';
+  CheckTrue(ResolveExecMemCpuLimits(ECtx, MemMb, CpuS, MemOk, CpuOk), 'zero slice ok');
+  CheckEqual(Int64(512), MemMb, 'slice mem default');
+  CheckEqual(Int64(60), CpuS, 'slice cpu default');
+  ECtx.ExecMemLimitMb := 1;
+  CheckFalse(ResolveExecMemCpuLimits(ECtx, MemMb, CpuS, MemOk, CpuOk), 'slice mem oor');
+  CheckFalse(MemOk, 'slice mem flag');
+  { 真实 ToolExec 驱动：界内 echo 直通（子进程建成、引擎继续服务）。 }
+  ECtx := Default(TExecCtx);
+  ECtx.LogicalRoot := '/tmp';
+  ECtx.ExecMemLimitMb := 512;
+  ECtx.ExecCpuLimitS := 60;
+  TryJsonParse('{"command":"echo memcap-child-alive"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  CheckTrue(ToolExec(ECtx, Doc.Root, Res), 'in-range echo runs');
+  CheckTrue(Res.Ok, 'echo result ok');
+  CheckTrue(Pos('memcap-child-alive', string(Res.Text)) > 0, 'child output intact');
+  { 真实 ToolExec 驱动：内存界外 pre-spawn 拒（子进程永不建，具名拒收）。 }
+  ECtx.ExecMemLimitMb := 1;
+  ECtx.ExecCpuLimitS := 60;
+  TryJsonParse('{"command":"echo memcap-never-spawned"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse oor ok');
+  CheckFalse(ToolExec(ECtx, Doc.Root, Res), 'oor mem refused pre-spawn');
+  CheckFalse(Res.Ok, 'oor result not ok');
+  CheckTrue(Pos('tools.exec_mem_limit_mb', string(Res.Error)) > 0, 'oor names the key');
+  CheckTrue(Pos('memcap-never-spawned', string(Res.Text)) = 0, 'child never built');
+  { 真实 ToolExec 驱动：CPU 界外与超时门合并为 pre-spawn 拒（具名拒收）。 }
+  ECtx.ExecMemLimitMb := 512;
+  ECtx.ExecCpuLimitS := 99999;
+  TryJsonParse('{"command":"echo cpucap-never-spawned"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse cpu oor ok');
+  CheckFalse(ToolExec(ECtx, Doc.Root, Res), 'oor cpu refused pre-spawn');
+  CheckTrue(Pos('tools.exec_cpu_limit_s', string(Res.Error)) > 0, 'cpu oor names the key');
 end;
 
 { T5：shell 启动表 + Windows 高危集。 }

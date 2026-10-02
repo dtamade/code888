@@ -415,6 +415,10 @@ begin
   CheckTrue(E <> '', 'quic refusal carries reason');
   CheckTrue(RelayTransportGate('quic', True, E), 'quic with facade passes');
   CheckTrue(not RelayTransportGate('grpc', False, E), 'unknown refused');
+  CheckEqual('wss', RelayTransportEffective('WSS'), 'upper WSS matches config lowercase');
+  CheckEqual('wss', RelayTransportEffective(' Auto '), 'padded Auto matches config');
+  CheckTrue(RelayTransportGate('QUIC', True, E), 'upper QUIC gates with facade');
+  CheckTrue(not RelayTransportGate('QUIC', False, E), 'upper QUIC no-facade refused');
 end;
 
 procedure TestRelayTicketWindows;

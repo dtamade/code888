@@ -130,6 +130,12 @@ type
     Cancel: ICancellationToken;
     ReviewHighRisk: Boolean;
     OnReviewCommand: TCommandReviewFunc;
+    { L6 codeServer888 §5b：执行上限（0=未配走 Resolve 缺省：mem 512MB/cpu 60s；
+      由 runtime.config.ApplySandboxConfig 经 config 注入，见 §5b 两键。
+      位置固定尾部：record 布局冻结，旧单元 ppu 无需重编——§5b 两键恒零，
+      ToolExec 侧经 Resolve 缺省，零行为漂移）。 }
+    ExecMemLimitMb: Int64;
+    ExecCpuLimitS: Int64;
   end;
 
   { P1-B2 胖 context 拆窄：Net 切片（联网域窄记录）。
@@ -214,6 +220,9 @@ implementation
 
 function ExecCtxFromToolCtx(const ACtx: TToolContext): TExecCtx;
 begin
+  { Default 全清零：窄片尾部 §5b 两键恒零（旧胖签名冻结不进），
+    ToolExec 侧经 Resolve 走缺省；逐字段拷贝避免 record 布局假设。 }
+  Result := Default(TExecCtx);
   Result.LogicalRoot := ACtx.LogicalRoot;
   Result.GitRepo := ACtx.GitRepo;
   Result.OnProgress := ACtx.OnProgress;

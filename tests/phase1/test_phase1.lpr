@@ -1132,12 +1132,16 @@ begin
 end;
 
 { B64: doctor 行装配——无 core path 噪音行（静态链接下运行时恒 fail），
-  5 行固定顺序，二进制行严重性保持 }
+  6 行固定顺序，二进制行严重性保持；L6 §5/§5b 生效值行（nil 走缺省、
+  TOML 走配置、越界 Ok=False）。 }
 procedure TestCliDoctorDiag;
 var
   Diag: TDiagItemArray;
   I: Integer;
+  CfgPath: string;
+  Cfg: TConfig;
 begin
+  { nil 缺省：defaults 生效值 }
   Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64', '/nonexistent-cwd-64');
   CheckEqual(6, Length(Diag), 'six rows, no core path row');
   CheckEqual('build binary', Diag[0].Name, 'row 1 binary');
@@ -1147,12 +1151,63 @@ begin
   CheckEqual('project config', Diag[4].Name, 'row 5 project config');
   CheckEqual('hub/exec limits', Diag[5].Name, 'row 6 hub exec limits (L6)');
   CheckTrue(Diag[5].Ok, 'limits row reports defaults pre-land');
+  CheckTrue(Pos('hub.enabled=false', Diag[5].Detail) > 0, 'defaults disabled');
+  CheckTrue(Pos('hub.transport=wss', Diag[5].Detail) > 0, 'auto resolves wss');
+  CheckTrue(Pos('heartbeat=15s', Diag[5].Detail) > 0, 'heartbeat default');
+  CheckTrue(Pos('exec_mem=512MB', Diag[5].Detail) > 0, 'mem default');
+  CheckTrue(Pos('exec_cpu=60s', Diag[5].Detail) > 0, 'cpu default');
+  CheckTrue(Pos('(defaults)', Diag[5].Detail) > 0, 'nil marks defaults');
   for I := 0 to High(Diag) do
     CheckTrue(Diag[I].Name <> 'core path', 'no core path noise');
   CheckTrue(Diag[0].Ok, 'running binary ok');
   CheckTrue(Diag[0].Severe, 'binary stays severe');
   CheckFalse(Diag[1].Severe or Diag[2].Severe or Diag[3].Severe or
     Diag[4].Severe, 'rest non-severe');
+  { TOML 生效值：hub.enabled + transport + heartbeat + backoff + exec 两键 }
+  CfgPath := PathJoinN([CfgBase(), 'doctor-limits.toml']);
+  MkdirAll(PathDir(CfgPath), PermDirDefault);
+  WriteFileText(CfgPath,
+    '[hub]' + #10 +
+    'enabled = false' + #10 +
+    'transport = "tcp"' + #10 +
+    'heartbeat_s = 30' + #10 +
+    'backoff_s = "2,20"' + #10 +
+    '[tools]' + #10 +
+    'exec_mem_limit_mb = 1024' + #10 +
+    'exec_cpu_limit_s = 120' + #10, PermDefault);
+  Cfg := TConfig.Create(CfgPath);
+  try
+    Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64',
+      '/nonexistent-cwd-64', Cfg);
+    CheckTrue(Diag[5].Ok, 'configured limits ok');
+    CheckTrue(Pos('hub.transport=tcp', Diag[5].Detail) > 0, 'tcp surfaces');
+    CheckTrue(Pos('heartbeat=30s', Diag[5].Detail) > 0, 'heartbeat surfaces');
+    CheckTrue(Pos('backoff=2,20s', Diag[5].Detail) > 0, 'backoff surfaces');
+    CheckTrue(Pos('exec_mem=1024MB', Diag[5].Detail) > 0, 'mem surfaces');
+    CheckTrue(Pos('exec_cpu=120s', Diag[5].Detail) > 0, 'cpu surfaces');
+  finally
+    Cfg.Free;
+  end;
+  { 越界：transport 未知 + mem 地板下 + cpu 天花板上 → Ok=False 带 invalid }
+  CfgPath := PathJoinN([CfgBase(), 'doctor-limits-bad.toml']);
+  WriteFileText(CfgPath,
+    '[hub]' + #10 +
+    'transport = "grpc"' + #10 +
+    '[tools]' + #10 +
+    'exec_mem_limit_mb = 1' + #10 +
+    'exec_cpu_limit_s = 99999' + #10, PermDefault);
+  Cfg := TConfig.Create(CfgPath);
+  try
+    Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64',
+      '/nonexistent-cwd-64', Cfg);
+    CheckFalse(Diag[5].Ok, 'out-of-range limits not ok');
+    CheckTrue(Pos('(invalid:', Diag[5].Detail) > 0, 'invalid names listed');
+    CheckTrue(Pos('transport', Diag[5].Detail) > 0, 'transport flagged');
+    CheckTrue(Pos('exec_mem', Diag[5].Detail) > 0, 'mem flagged');
+    CheckTrue(Pos('exec_cpu', Diag[5].Detail) > 0, 'cpu flagged');
+  finally
+    Cfg.Free;
+  end;
 end;
 
 { B77: doctor 行文案——fail 只给严重项，非严重缺失走 warn（B64 狼来了延续） }

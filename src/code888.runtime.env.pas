@@ -41,6 +41,11 @@ type
     FReviewKeeper: IInterface;  { D35 复核器保活（方法指针悬垂防线） }
     FGitCfgCache: TGitTargetStatusArray;
     FExecTimeoutMs: Int64;
+    { L6 codeServer888 §5b：执行上限原值（tools.exec_mem_limit_mb/cpu_limit_s；
+      0=未配走 ToolExec 侧 Resolve 缺省 512MB/60s；钳制由工具侧裁决执行，
+      此处存原值；旧 TToolContext 冻结不扩，窄片经 ApplyExecLimits 覆盖） }
+    FExecMemLimitMb: Int64;
+    FExecCpuLimitS: Int64;
     { K3-3：fetch 配置帽（tools.fetch_timeout_ms/max_bytes；0=未配走内置缺省） }
     FFetchTimeoutMs: Int64;
     FFetchMaxBytes: Int64;
@@ -61,6 +66,12 @@ type
     procedure SetSandboxBwrap(AUse: Boolean);
     procedure SetSandboxProfile(AProfile: TSandboxProfile);
     procedure SetExecTimeout(AMs: Int64);
+    { L6 §5b：执行上限 setter（0=未配；OOR 存原值由 ToolExec pre-spawn 拒，
+      daemon 启动门先行 fail-closed，见 serverops） }
+    procedure SetExecMemLimitMb(AMb: Int64);
+    procedure SetExecCpuLimitS(ASecs: Int64);
+    { L6 §5b：窄片覆盖（存储非零即盖入 AExec；零值保留调用方原值） }
+    procedure ApplyExecLimits(var AExec: TExecCtx);
     procedure SetFetchTimeout(AMs: Int64);
     procedure SetFetchMaxBytes(AMs: Int64);
     procedure SetSandboxWritable(const AValue: TStringArray);
@@ -85,6 +96,9 @@ type
     function PermissionCanonicalRoot: string;
     function PermissionGitConfigStatus: TGitConfigStatus;
     property ExecTimeoutMs: Int64 read FExecTimeoutMs;
+    { L6 §5b：执行上限读数（0=未配） }
+    property ExecMemLimitMb: Int64 read FExecMemLimitMb;
+    property ExecCpuLimitS: Int64 read FExecCpuLimitS;
     property SandboxProfile: TSandboxProfile read FSandboxProfile;
     property SandboxProfileSet: Boolean read FSandboxProfileSet;
     property FetchTimeoutMs: Int64 read FFetchTimeoutMs;
@@ -268,6 +282,26 @@ begin
   FExecTimeoutMs := AMs;
 end;
 
+{ L6 §5b：执行上限 setter（0=未配走缺省；OOR 存原值，ToolExec 侧 pre-spawn 拒） }
+procedure TRuntimeEnv.SetExecMemLimitMb(AMb: Int64);
+begin
+  FExecMemLimitMb := AMb;
+end;
+
+procedure TRuntimeEnv.SetExecCpuLimitS(ASecs: Int64);
+begin
+  FExecCpuLimitS := ASecs;
+end;
+
+procedure TRuntimeEnv.ApplyExecLimits(var AExec: TExecCtx);
+begin
+  { 窄片覆盖：存储非零即盖入；零值保留调用方原值（未配走 Resolve 缺省）。 }
+  if FExecMemLimitMb <> 0 then
+    AExec.ExecMemLimitMb := FExecMemLimitMb;
+  if FExecCpuLimitS <> 0 then
+    AExec.ExecCpuLimitS := FExecCpuLimitS;
+end;
+
 { K3-3：fetch 配置帽 setter（0=未配；钳制由工具侧 Resolve* 执行，此处存原值） }
 procedure TRuntimeEnv.SetFetchTimeout(AMs: Int64);
 begin
@@ -320,6 +354,12 @@ var
   Pol: TSandboxPolicy;
 begin
   FToolCtx.ExecTimeoutMs := FExecTimeoutMs;
+  { L6 §5b：CPU 帽并入旧胖上下文超时门（显式超时与界内 CPU 取严；
+    未配超时（<=0）不动——窄片经 ApplyExecLimits 由 ToolExec 侧合并；
+    旧记录冻结不扩；OOR 由 daemon 启动门 fail-closed，见 serverops）。 }
+  if (FToolCtx.ExecTimeoutMs > 0) and (FExecCpuLimitS >= 5) and
+    (FExecCpuLimitS <= 3600) and (FExecCpuLimitS * 1000 < FToolCtx.ExecTimeoutMs) then
+    FToolCtx.ExecTimeoutMs := FExecCpuLimitS * 1000;
   { K3 联网裁决面 + 配置帽直达工具上下文（Decide 上下文盖章进 Invoke 上下文：
     FetchUrl 入口门复用同一 allowlist/denylist/profile 做二次复核；
     超时/字节按“显式 > 配置 > 缺省”解析）。 }

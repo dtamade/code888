@@ -55,6 +55,14 @@ var
   DHubUrl, DHubTicket, DTenant: string;
   DRelay: TRelayLinkConfig;
   DTransport, DTransportErr: string;
+  { L6 §5/§5b：hub/执行上限启动门暂存（fail-closed 退出码 3，不静默回落）。 }
+  DHubEnabled: Boolean;
+  DHubUrlCfg: string;
+  DHubHeartbeat: Int64;
+  DHubBackoff: string;
+  DBackMin, DBackMax: Int64;
+  DExecMem, DExecCpu: Int64;
+  DExecOk: Boolean;
 begin
   DAddr := '127.0.0.1';
   DPort := 0;
@@ -81,6 +89,51 @@ begin
   begin
     WriteLn(StdErr, 'error: server daemon ', DTransportErr);
     Exit(3);
+  end;
+  { L6 codeServer888 §5/§5b：hub/执行上限启动门（config 纯面单源判定；
+    越界一律启动拒退出码 3，不静默钳制吞错；缺省：enabled=false、
+    heartbeat=15s、backoff='1,60'、exec 0=未配走 Resolve 缺省）。 }
+  if ACfg <> nil then
+  begin
+    DHubEnabled := ACfg.GetBool('hub.enabled', False);
+    DHubUrlCfg := ACfg.GetStr('hub.url', '');
+    if DHubEnabled and (Trim(DHubUrlCfg) = '') then
+    begin
+      WriteLn(StdErr, 'error: server daemon hub.enabled requires hub.url');
+      Exit(3);
+    end;
+    DHubHeartbeat := ACfg.GetInt('hub.heartbeat_s', 15);
+    if (DHubHeartbeat < 1) or (DHubHeartbeat > 120) then
+    begin
+      WriteLn(StdErr, 'error: server daemon hub.heartbeat_s out of range ' +
+        '(want 1..120s): ' + IntToStr(DHubHeartbeat));
+      Exit(3);
+    end;
+    { 纯面单源钳制确认（范围内恒等；调用即接线，零调用收敛关闭）。 }
+    DHubHeartbeat := ClampHubHeartbeatS(DHubHeartbeat);
+    DHubBackoff := ACfg.GetStr('hub.backoff_s', '1,60');
+    if not HubBackoffParse(DHubBackoff, DBackMin, DBackMax) then
+    begin
+      WriteLn(StdErr, 'error: server daemon hub.backoff_s invalid ' +
+        '(want "min,max" secs, 0<min<=max, max<=300): ' + DHubBackoff);
+      Exit(3);
+    end;
+    DExecMem := ACfg.GetInt('tools.exec_mem_limit_mb', 0);
+    ExecMemMbResolve(DExecMem, DExecOk);
+    if not DExecOk then
+    begin
+      WriteLn(StdErr, 'error: server daemon tools.exec_mem_limit_mb out of ' +
+        'range (want 64..8192MB, 0=default 512MB): ' + IntToStr(DExecMem));
+      Exit(3);
+    end;
+    DExecCpu := ACfg.GetInt('tools.exec_cpu_limit_s', 0);
+    ExecCpuSResolve(DExecCpu, DExecOk);
+    if not DExecOk then
+    begin
+      WriteLn(StdErr, 'error: server daemon tools.exec_cpu_limit_s out of ' +
+        'range (want 5..3600s, 0=default 60s): ' + IntToStr(DExecCpu));
+      Exit(3);
+    end;
   end;
   if RelayOutboundEnabled(DRelay.HubUrl) then
     WriteLn(StdErr, 'code888 daemon: relay outbound link ' + DRelay.HubUrl +

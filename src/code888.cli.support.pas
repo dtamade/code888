@@ -20,7 +20,11 @@ function BuildCliConfigSchema: TConfigSchema;
 function BuildAnalyzePermissionContext(const AAllowCls, ADenyCls: TPClassSet;
   const AProfile: TPermissionProfile; const ACfg: TConfig): TPermissionContext;
 function DoctorBinaryPresent(const AExePath: string): Boolean;
-function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray;
+function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray; overload;
+{ L6 codeServer888 §5/§5b：hub/执行上限生效值行（ACfg=nil 走缺省；
+  越界 Ok=False 由调用方判严重性，见 CliDoctor）。 }
+function BuildDoctorDiag(const AExePath, AHome, ACwd: string;
+  ACfg: TConfig): TDiagItemArray; overload;
 function TrustedServerProfileWarning(const ACfg: TConfig): string;
 procedure WarnTrustedServerProfile(const ACfg: TConfig);
 function RunLspStdioServer(const ACfg: TConfig = nil;
@@ -37,10 +41,12 @@ uses
   nextpas.core.fs,
   nextpas.core.path,
   nextpas.core.process.sandbox,
+  nextpas.core.text.conv,
   code888.version,
   code888.runtime,
   code888.runtime.env,
   code888.server.facade,
+  code888.server.relay.link,
   code888.workspace.restore,
   code888.cli.format;
 
@@ -314,7 +320,22 @@ begin
   Result := FileExists(AExePath);
 end;
 
-function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray;
+function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray; overload;
+begin
+  Result := BuildDoctorDiag(AExePath, AHome, ACwd, nil);
+end;
+
+function BuildDoctorDiag(const AExePath, AHome, ACwd: string;
+  ACfg: TConfig): TDiagItemArray; overload;
+var
+  LHubEnabled: Boolean;
+  LTransportRaw, LTransportEff: string;
+  LHeartbeatRaw, LHeartbeatEff: Int64;
+  LBackoffRaw: string;
+  LBackMin, LBackMax: Int64;
+  LMemRaw, LMemEff, LCpuRaw, LCpuEff: Int64;
+  LTransportOk, LHeartbeatOk, LBackoffOk, LMemOk, LCpuOk: Boolean;
+  LBad: string;
 begin
   Result := nil;
   SetLength(Result, 6);
@@ -339,12 +360,86 @@ begin
   Result[4].Ok := FileExists(PathJoinN([ACwd, '.code888', 'config.toml']));
   if not Result[4].Ok then
     Result[4].Detail := PathJoinN([ACwd, '.code888', 'config.toml']) + ' not found (optional)';
-  { L6 codeServer888 §5b：hub/执行上限生效值行（未配显缺省；越界标未强制，
-    落地前只报不拦，见 §5b doctor 行）。 }
+  { L6 codeServer888 §5/§5b：hub/执行上限生效值行（config 纯面单源判定；
+    nil/未配走缺省：enabled=false、transport=auto、heartbeat=15s、
+    backoff='1,60'、mem=512MB、cpu=60s；越界 Ok=False 报不拦，
+    daemon 启动门 fail-closed 见 serverops）。 }
   Result[5].Name := 'hub/exec limits';
-  Result[5].Ok := True;
-  Result[5].Detail := 'hub.enabled=false hub.transport=auto heartbeat=15s ' +
-    'exec_mem=512MB exec_cpu=60s (defaults; unforced until L6 lands)';
+  LHubEnabled := (ACfg <> nil) and ACfg.GetBool('hub.enabled', False);
+  if ACfg = nil then
+    LTransportRaw := 'auto'
+  else
+    LTransportRaw := ACfg.GetStr('hub.transport', 'auto');
+  LTransportEff := HubTransportNormalize(LTransportRaw);
+  LTransportOk := LTransportEff <> '';
+  { 生效值：auto→wss 落定（与 RelayTransportEffective 同口径，不报 auto）；
+    未知串保留原值并标 invalid，由 daemon 启动门 fail-closed。 }
+  if LTransportOk and (LTransportEff = 'auto') then
+    LTransportEff := RelayTransportEffective(LTransportEff)
+  else if not LTransportOk then
+    LTransportEff := LTransportRaw;
+  if ACfg = nil then
+    LHeartbeatRaw := 15
+  else
+    LHeartbeatRaw := ACfg.GetInt('hub.heartbeat_s', 15);
+  LHeartbeatEff := ClampHubHeartbeatS(LHeartbeatRaw);
+  LHeartbeatOk := (LHeartbeatRaw >= 1) and (LHeartbeatRaw <= 120);
+  if ACfg = nil then
+    LBackoffRaw := '1,60'
+  else
+    LBackoffRaw := ACfg.GetStr('hub.backoff_s', '1,60');
+  LBackoffOk := HubBackoffParse(LBackoffRaw, LBackMin, LBackMax);
+  if ACfg = nil then
+    LMemRaw := 0
+  else
+    LMemRaw := ACfg.GetInt('tools.exec_mem_limit_mb', 0);
+  LMemEff := ExecMemMbResolve(LMemRaw, LMemOk);
+  if ACfg = nil then
+    LCpuRaw := 0
+  else
+    LCpuRaw := ACfg.GetInt('tools.exec_cpu_limit_s', 0);
+  LCpuEff := ExecCpuSResolve(LCpuRaw, LCpuOk);
+  Result[5].Ok := LTransportOk and LHeartbeatOk and LBackoffOk and
+    LMemOk and LCpuOk;
+  if LHubEnabled then
+    Result[5].Detail := 'hub.enabled=true'
+  else
+    Result[5].Detail := 'hub.enabled=false';
+  Result[5].Detail := Result[5].Detail +
+    ' hub.transport=' + LTransportEff +
+    ' heartbeat=' + IntToStr(LHeartbeatEff) + 's' +
+    ' backoff=' + IntToStr(LBackMin) + ',' + IntToStr(LBackMax) + 's' +
+    ' exec_mem=' + IntToStr(LMemEff) + 'MB' +
+    ' exec_cpu=' + IntToStr(LCpuEff) + 's';
+  if not Result[5].Ok then
+  begin
+    { 无 Trim 依赖：逐项拼接，首项无前导空格。 }
+    LBad := '';
+    if not LTransportOk then LBad := 'transport';
+    if not LHeartbeatOk then
+    begin
+      if LBad <> '' then LBad := LBad + ' ';
+      LBad := LBad + 'heartbeat';
+    end;
+    if not LBackoffOk then
+    begin
+      if LBad <> '' then LBad := LBad + ' ';
+      LBad := LBad + 'backoff';
+    end;
+    if not LMemOk then
+    begin
+      if LBad <> '' then LBad := LBad + ' ';
+      LBad := LBad + 'exec_mem';
+    end;
+    if not LCpuOk then
+    begin
+      if LBad <> '' then LBad := LBad + ' ';
+      LBad := LBad + 'exec_cpu';
+    end;
+    Result[5].Detail := Result[5].Detail + ' (invalid: ' + LBad + ')';
+  end
+  else if ACfg = nil then
+    Result[5].Detail := Result[5].Detail + ' (defaults)';
 end;
 
 function TrustedServerProfileWarning(const ACfg: TConfig): string;
