@@ -215,9 +215,8 @@ Session · Hooks · Tools · Workspace · Provider · Config
 Protocol (Message / Part / Event / ToolSpec)
 ```
 
-- runtime **只依赖** protocol + workspace（通过 WorkspaceCommand）
-- runtime **被** Surfaces / Session / Provider / Tools / Permission 调用
-- runtime **禁止**反向依赖 tools / workspace / session / provider（除通过 WorkspaceCommand 外）
+- runtime 依赖见 `module-registry.md` runtime 行（protocol + session + workspace 及经其的 tools/permission/provider 接口 + 已登记 core 门面）；业务语义只经 WorkspaceCommand 与小接口装配，不直写文件 IO、chdir、git
+- runtime **被** Surfaces 调用；session 由 runtime 持有/调用（D21），不反向持有 runtime
 
 ## 6. 状态机
 
@@ -315,7 +314,7 @@ stateDiagram-v2
 
 6. **只发命令**：Runtime 只发 WorkspaceCommand，不直接操作 workspace
 7. **不做 IO**：RunTurn 不得包含任何文件 IO、chdir、git 操作
-8. **依赖最小化**：仅依赖 protocol + workspace，不依赖 nextpas.core.fs / git / tui
+8. **依赖最小化**：依赖以 `module-registry.md` runtime 行为准（朝内经接口/门面）；RunTurn 不得包含文件 IO、chdir、git 直操作
 
 ### 7.3 GetState
 

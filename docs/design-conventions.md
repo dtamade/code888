@@ -208,6 +208,8 @@ Attach | Trust | CreateWorktree | BindWorktree(none|id) | Apply(commits|patch) |
 - LSP 模式：后台 `code888 server lsp --stdio`（推荐）
 - 插件应同时支持两种调用，避免强依赖
 
+> 后继演进：本机唯一常驻引擎 `codeServer888`（单窗口 stdio / 多窗口共享同一进程，见 `plans/codeServer888.md` §3a），本节 Phase 1 双路径保留为兼容基线。
+
 ### 模块要求
 
 - `cli` 必须支持 `--lsp`、`--daemon` 子命令
@@ -317,7 +319,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 | D21 | Runtime **持有**当前 Session；`RunTurnText`/`RunTurnMessage`；`GetState`=不可变深快照；`Cancel`=停 in-flight+Event+SaveMeta，**不**删树/不删会话目录（见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md)） |
 | D22 | **FakeProvider** + **ReplayProvider** 为正式 `TLLMProvider` 测试桩（禁默认真网）；SQL 兼容已落地：analyze/lsp 已真实现（M11/M12，退出码见 [`cli/CONTRACT.md`](./cli/CONTRACT.md)）；`version/help` 必达（见 provider/cli CONTRACT） |
 | D23 | CLI 会话旗标（全局，可与子命令组合）：**`-c/--continue`** 最近会话；**`-r/--resume id`** 仅已存在否则退出 1；**`-s/--session-id id`** 有则载无则建；三者互斥；version/help 忽略（见 [`cli/CONTRACT.md`](./cli/CONTRACT.md) §6） |
-| D24 | Server：**stdio + daemon 均入契约**；**一进程多 Session 池 + 显式 sessionId 路由**；扩展 method 前缀 `code888/*`；VSCode **CLI+LSP 双路径**（实现可分期）（见 [`server/CONTRACT.md`](./server/CONTRACT.md)） |
+| D24 | Server：**stdio + daemon 均入契约**；**一进程多 Session 池 + 显式 sessionId 路由**；扩展 method 前缀 `code888/*`；VSCode **CLI+LSP 双路径**（实现可分期）（见 [`server/CONTRACT.md`](./server/CONTRACT.md)；唯一引擎演进见 [`plans/codeServer888.md`](./plans/codeServer888.md)，`daemon hub` 旧名作废） |
 | D25 | Tools 目录：Phase3 **ReadFile/GitStatus/WriteFile/Exec(桩可)** 必达，**GitDiff 必达**（core.git diff/revwalk facade 已反哺收口，2026-08-15；见 [`ROADMAP`](./plans/ROADMAP.md) §1.3 M5），ListDir 建议，FetchUrl 占位(Net)；class 映射见 tools+permission CONTRACT；Exec=受控例外+白名单（D2/D6） |
 | D26 | worktree：**Apply L1+L2 同为 Phase4 必达**；isolation 默认 **none**（Subagent 同）；托管 **`.code888/worktrees/<id>/`**；materializer 默认 **auto**（linked 优先）；L3 dirty 仍默认关（见 [`workspace/worktree/CONTRACT.md`](./workspace/worktree/CONTRACT.md)） |
 | D27 | TUI：Agent 只经 runtime；呈现只经 **nextpas.core.tui** 并强制反哺；Phase6 三区+slash+picker（产品骨架可参考 grok，**实现不依赖 grok**；见 CONTRACT + 可选 archive/tui/DESIGN-FROM-GROK） |

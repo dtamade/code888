@@ -149,7 +149,7 @@ Protocol (Message / Part / Event / ToolSpec)
 | ↓ 下行 | permission | 查询 PermissionClass 裁决 |
 | ↓ 下行 | protocol | 使用 Message / Part / Event 类型 |
 
-**关键约束**：Runtime 依赖 protocol + workspace（module-registry L2），不直接依赖 nextpas.core.fs/git。**禁止** chdir、直接 git、文件 IO、权限存储、会话持久化。
+**关键约束**：Runtime 依赖以 `module-registry.md` runtime 行为准（朝内经接口/门面）。**禁止** chdir、直接 git、文件 IO、权限存储、会话持久化。
 
 ## 6. 开发指南
 
