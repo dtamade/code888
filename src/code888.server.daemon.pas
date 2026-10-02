@@ -75,17 +75,21 @@ procedure AgentHandlerDaemon(const AMsg: TJsonRpcMessage;
 
 { 常驻循环：TcpListen → Accept → ServeAgentConnection → 关连接。
   AAddr 如 '127.0.0.1'；APort=0 由系统分配。阻塞直到监听失败或
-  code888/control/shutdown（优雅关停：停止 Accept，存量连接自然结束）。 }
+  code888/control/shutdown（优雅关停：停止 Accept，存量连接自然结束）。
+  出站三参缺席即只入站（L5 relay link；回退 flag > env > 缺席，
+  resolve 在入口统一做，入站 poller 不动）。 }
 procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
   const AAuthToken: string = ''; const ACfg: TConfig = nil;
-  const AToolsEnabled: Boolean = False);
+  const AToolsEnabled: Boolean = False; const AHubUrl: string = '';
+  const AHubTicket: string = ''; const ATenant: string = '');
 
 { UDS 控制面入口（Unix：AF_UNIX + 0600 socket 文件；Windows 抛 unsupported）。
   复用同一 Accept 循环与鉴权语义；AUdsPath 所在目录权限由 cli 保证 0700
-  （借鉴 codex/grok-build 文件权限即访问控制）。 }
+  （借鉴 codex/grok-build 文件权限即访问控制）。出站三参与 TCP 同义。 }
 procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
   const AAuthToken: string = ''; const ACfg: TConfig = nil;
-  const AToolsEnabled: Boolean = False);
+  const AToolsEnabled: Boolean = False; const AHubUrl: string = '';
+  const AHubTicket: string = ''; const ATenant: string = '');
 
 { C1：连接层 Accept 主循环（TCP/UDS 共用；公开供门测直驱完整循环）。
   非阻塞 TryAccept + 50ms 事件节拍；每连接一个池任务（上限经
@@ -302,7 +306,10 @@ uses
   nextpas.core.net.server.base,
   { C8.1：SSEFeederLiveCount —— 出站 HTTP feeder 线程在飞数。provider.http 的
     interface 不引用任何 code888.server 单元，故此处引用无循环依赖。 }
-  code888.provider.http
+  code888.provider.http,
+  { L5 出站 link：relay.link 只引 relay 纯面 + core http facade，
+    无 daemon 反引，无循环（link 不引 daemon/facade/serverops）。 }
+  code888.server.relay.link
   { K74：ILLMPumpSubmit/TPumpProc 缝的单元由接口段引入（H-E 加 NewPoolPump
     缝需接口可见；实现段不再重复引，FPC 禁两段同单元）。 };
 
@@ -3024,22 +3031,35 @@ end;
 
 procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
   const AAuthToken: string; const ACfg: TConfig;
-  const AToolsEnabled: Boolean);
+  const AToolsEnabled: Boolean; const AHubUrl: string;
+  const AHubTicket: string; const ATenant: string);
 var
   L: ITcpListener;
 begin
   L := TcpListen(AAddr, APort);
-  ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
+  { L5 出站 link：缺席即 Start/Stop 双无操作，入站循环行为不变。 }
+  RelayLinkStart(ResolveRelayOutbound(AHubUrl, AHubTicket, ATenant));
+  try
+    ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
+  finally
+    RelayLinkStop;
+  end;
 end;
 
 procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
   const AAuthToken: string; const ACfg: TConfig;
-  const AToolsEnabled: Boolean);
+  const AToolsEnabled: Boolean; const AHubUrl: string;
+  const AHubTicket: string; const ATenant: string);
 var
   L: ITcpListener;
 begin
   L := UnixListen(AUdsPath);
-  ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
+  RelayLinkStart(ResolveRelayOutbound(AHubUrl, AHubTicket, ATenant));
+  try
+    ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
+  finally
+    RelayLinkStop;
+  end;
 end;
 
 end.

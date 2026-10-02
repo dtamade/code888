@@ -145,6 +145,8 @@ flowchart LR
 只对 grok-build 一对一，同数据、预热、多轮统计、固定优化、CPU 亲和、环境留痕。
 口径三项：turn 吞吐、reactor 三事上限、TUI 帧成本。端到端 agent 延迟大头仍是 LLM 首 token 与工具执行，调度对比只量调度器自身成本。
 
+L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-20261002.md`）：本机 44 核 bench-check 全绿（`BENCH_REPEAT=3` 取最优，基线=THR/5）；三口径实测：turn 吞吐（C8.1：`ceil(N/44)×单turn`，fake 300ms 下 N=256→1865ms，饱和约 137 turn/s）/ reactor 三事（F2：frames 恒等请求数、perWake=1、pumpPartial=0/watchPeak=0，三事跟得上不拆）/ TUI 帧成本（bench_tui 19 项 + t18b ms 硬门）。grok-build 侧无同机可跑二进制，本次为单边基线报告（同数据/预热/多轮/固定优化/CPU/环境六要素留痕），非双边胜负结论；`bench_turn_real` 为三口径外补充（H1+SSE 真实端点），FAST 快体绿不替代 `bench_turn` 波形结论。
+
 三仓对照（借布局不抄 API）：借 codex 出站穿透 + 双循环读写分离，借 opencode 同仓 server+cli 与调用点配额，借 grok-build leader 独立进程 + 三级准入 + 具名 shed；拒 P2P 直连（NAT 复杂度）、多 hub（真相分裂与审计分散）、入站监听（扩大攻击面）。对照仓实现细节见 `reference-codebases.md`，本期不新增 hub 专项实证行。
 
 ## §9 验收
@@ -213,7 +215,7 @@ flowchart LR
 * L3 双端闭环：§9b 四场景全绿（含 §6a 多设备两项，门测 `test-server` 内 `test_agent`（4 会话 × 2 turn 真并发，见 concurrency-draft §5）/`test_daemon` 命名用例待建，L3） + §9a 门测绿。旧 R3 spec 最小闭环 DONE（2026-10-01 L0–L3b）不等价本主源 L3–L5：旧闭环缺 UDS 只读面、短命令 RPC、`auto/wss` 双端闭环绿、`tcp` 局域网绿、五键 + `doctor` 行，差集按本主源补齐才算 L3–L5 DONE。L3-open（2026-10-02 修订）：§9b-S2 审批竞态（双端同点审批一准一拒）需审批 RPC 注册表（pending 表 + 先到为准 + 后到明确码），server 现只有本地 `DefaultServerConfirm` 回调、无多端审批 wire 面，新建属跨模块面（runtime 确认扇出），不塞 L3，目标保留、另刀排期；S1/S3/S4 按本波命名门测钉住。
 * L4 bench 钉数：§9c 三口径绿（本地引擎成本，不卡 hub；落盘 `benchmarks/` 阈值行） + §8 对标报告落盘（`docs/plans/verify/`）。
 * 执行顺序（L 为稳定编号非执行序）：L0 → L6 → L1 → L2 → L3 → L4 → L5；L6（帽与映射）是 L3/L5 的前置依赖，一次一波，同波内独立文件可并行（见 remediation 章并发表）。
-* L5 hub 可选传输：`hub.enabled` 默认关本地全功能全绿（断言 `control/ping` + HTTP `/readyz` + `session list`）；`auto/wss` 双端闭环绿；`tcp` 局域网绿；`quic` 只见证（编译过不卡门、见证日志落盘，本期不验收）；config 五键 + `doctor` 探活行落地；断线时序（退避→重连→cursor 续传→`isReplay` 去重→审计）按本节验收；执行顺序 L6 先于 L5（无帽不多租户验收；L 仅为稳定编号非执行序）。
+* L5 hub 可选传输：`hub.enabled` 默认关本地全功能全绿（断言 `control/ping` + HTTP `/readyz` + `session list`）；`auto/wss` 双端闭环绿；`tcp` 局域网绿；`quic` 只见证（编译过不卡门、见证日志落盘，本期不验收）；config 五键 + `doctor` 探活行落地；断线时序（退避→重连→cursor 续传→`isReplay` 去重→审计）按本节验收；执行顺序 L6 先于 L5（无帽不多租户验收；L 仅为稳定编号非执行序）。L5-open（2026-10-02 修订，先落本波可验收部分）：常驻 link 件 + 纯面 5 门测 + 解析/装配/缺席行为已落（`test_http` 23 绿）；`auto/wss` 双端闭环绿、`tcp` 局域网绿、`quic` 见证、真重连循环 e2e、`isReplay` 租户计数、审计落盘六项需真 hub 对端/局域网环境，另刀排期（见 server CONTRACT §9.4 出站 link 行 + remediation L5 缺口）。
 * L6 工具调用管控：§5b 两键 + `doctor` 生效值行落地；§6b 四层全绿（`test-tools` + `test-permission` + `test-runtime` 内 `test_sched`）；内存帽杀伤门测绿（归 `tests/tools`）；`core.process` 缺口走 worktree 反哺（`MemoryLimitBytes` 纯数据字段，QUIC 门面缺口同列反哺、门面名与 pin 条件见 bridge §4，未到前默认路径只有 WSS/TCP），code888 只传数据不手写平台调用。
 
 本节 L0–L6 为 codeServer888 口径，区别于 `r3-hub-relay-plan.md` 旧口径 L0–L4（该文件冻结备查，现行排期以本节与 ROADMAP §4 为准）。

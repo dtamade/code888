@@ -335,9 +335,10 @@ function ParseIdentityParams(const P: TJsonValue;
 - **鉴权双通道 fail-closed**：`Authorization: Bearer <token>` 经 `core.text.strings.StringsCutPrefix` 单源剥离（禁 `System.Copy` 直调；空/短串/大小写不匹配一律 miss）回落 `?auth_token=`；服务端 `AAuthToken <> ''` 且不等即 `/rpc` 401 `-32001` / `/ws` 静默断 / `/event` 401；`server.auth` 空白 token 视为缺失；`cli.serverops` 非回环无 token 拒启。
 - **跟随语义（L3 codeServer888 §6 修订刀已落，2026-10-02）**：`code888/event/subscribe{sessionIds:[...]}` 覆盖写跟随集，`IsFollower` 恒真；读放行，`turn/run` 进同一门排队（满才具名 `-32002` shed，`data.source=local-d37`），`turn/cancel` 并发打断两端同见；仅 `bind/unbind`（连接归属管理）仍 `-32602` 只读；审批后到明确码待审批 RPC 刀（L3-open）。门测 `test_http`（`follow queues writes` + `reconnect cursor resume zero-replay`）。
 - **shed 同形不同源（L3 P1b）**：本地 D37 shed 与出站租户桶 shed 同为 `-32002` + `retryable:true`，`data.source` 注来源（`local-d37` / `tenant-relay`），调用方按源分流；门测 `test_daemon` C10 断言源键。
+- **出站常驻 link（L5，移植自 `feat/outbound-wss-resident`，默认关闭）**：`code888.server.relay.link` 薄编排（`RelayLinkStart/Stop/Running/Stats` + `ResolveRelayOutbound[WithEnv]` + `RelayLinkJitterMs/BackoffMs/PingDue/TenantAllows` 纯面；单常驻线程 Connect→Read/Ping→可中断 BackoffSleep→15s 心跳；缺席空 url 即 `Start` 无操作，daemon 入站行为不变）；`RunAgentDaemon[Uds]` 出站三参（`AHubUrl/AHubTicket/ATenant`，缺席默认只入站）+ `cli.serverops` 三旗标（`--hub-url/--hub-ticket/--tenant`，`cli.parse` 双调同源 fail-closed）+ `check-modules` 白名单（仅 `ConnectWebSocket` facade + relay 纯面）；env 回退键按 config 口径为 `CODE888_HUB__URL/TICKET/TENANT`；门测 `test_http` 5 命名（backoff jitter/resolve chain/heartbeat tenant/lifecycle absent/outbound parse）。
 - **排队三信号与恢复谓词（L3 P2a/P1c）**：`code888.server.signals` 纯面（排队位 + 预计等待 + 生效序回显判定，读数由调用方经 TurnStats/门表传入）+ `TSessionGateTable.QueueDepth` 在队深度读面（门测 `test_agent` 锁步）；`code888.server.diag.KillRecoveryAction`（已落盘重放 / 在飞取消标记 / 未准入丢弃，`kKillRecoveryRestoresQueue=False`，门测 `test_daemon`）。
 - **事件驱动**：`ServerHttpOptions`（`Production` + threaded 回退 epoll）为生产缺省单源；`NewServerHttpServer` 同规则强制（经 `http.base` 复出枚举，不直链 `impl`）。H1 会话是阻塞驱动：转交前连接切回阻塞（只影响本连接执行池 worker，reactor 不受影响）；reactor 只做摘除不跑会话。
-- **门测**：`test_http` **17→18** 绿（往返/坏帧/未授权/装配/跟随排队可写 + 重连 cursor 续传零重放 + 三页装配/Bearer 单源 fail-closed/事件驱动缺省 + 动词判定/sniff 回环/同连接 200 回环）。
+- **门测**：`test_http` **17→23** 绿（往返/坏帧/未授权/装配/跟随排队可写 + 重连 cursor 续传零重放 + 出站 link 五件 + 三页装配/Bearer 单源 fail-closed/事件驱动缺省 + 动词判定/sniff 回环/同连接 200 回环）。
 
 ## 10. 相关文档
 

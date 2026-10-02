@@ -35,6 +35,8 @@ uses
   code888.server.pair,
   code888.server.relay,
   code888.server.relay.dial,
+  code888.server.relay.link,
+  code888.cli.parse,
   code888.session,
   code888.session.core,
   code888.session.cursor,
@@ -304,6 +306,96 @@ begin
   end;
 end;
 
+{ L5 出站 link：回退链/退避+jitter/心跳窗/租户透传（纯判定，零 IO）。
+  移植自 feat/outbound-wss-resident（11609d6），env 键已按 config 口径
+  改为 CODE888_HUB__*。 }
+procedure TestRelayLinkBackoffJitter;
+var
+  J0, J1, JNeg: Integer;
+  M0, M10: Int64;
+begin
+  J0 := RelayLinkJitterMs(0);
+  J1 := RelayLinkJitterMs(1);
+  JNeg := RelayLinkJitterMs(-3);
+  CheckTrue((J0 >= 0) and (J0 < kRelayLinkMaxJitterMs), 'jitter 0 in window');
+  CheckTrue((J1 >= 0) and (J1 < kRelayLinkMaxJitterMs), 'jitter 1 in window');
+  CheckTrue((JNeg >= 0) and (JNeg < kRelayLinkMaxJitterMs), 'jitter neg clamped');
+  CheckTrue(J0 <> J1, 'jitter spreads across attempts');
+  M0 := RelayLinkBackoffMs(0);
+  M10 := RelayLinkBackoffMs(10);
+  CheckTrue((M0 >= 1000) and (M0 < 1500), 'backoff 0 = 1s+jitter');
+  CheckTrue((M10 >= 60000) and (M10 < 60500), 'backoff 10 capped 60s+jitter');
+end;
+
+procedure TestRelayLinkResolveChain;
+var
+  C: TRelayLinkConfig;
+begin
+  C := ResolveRelayOutboundWithEnv('', '', '', '', '', '');
+  CheckTrue(not RelayOutboundEnabled(C.HubUrl), 'absent stays inbound-only');
+  C := ResolveRelayOutboundWithEnv('ws://h/ws', 't', 'tn', 'ws://e/ws', 'e', 'en');
+  CheckEqual('ws://h/ws', C.HubUrl, 'flag url wins');
+  CheckEqual('t', C.Ticket, 'flag ticket wins');
+  CheckEqual('tn', C.Tenant, 'flag tenant wins');
+  C := ResolveRelayOutboundWithEnv('', '', '', 'ws://e/ws', 'e', 'en');
+  CheckEqual('ws://e/ws', C.HubUrl, 'env url fallback');
+  CheckEqual('e', C.Ticket, 'env ticket fallback');
+  CheckEqual('en', C.Tenant, 'env tenant fallback');
+  C := ResolveRelayOutboundWithEnv('  ', ' ', ' ', 'ws://e/ws', 'e', 'en');
+  CheckEqual('ws://e/ws', C.HubUrl, 'blank flag falls back to env');
+end;
+
+procedure TestRelayLinkHeartbeatTenant;
+begin
+  CheckTrue(RelayLinkPingDue(0, 15000), 'ping due at 15s');
+  CheckTrue(not RelayLinkPingDue(1000, 15000), 'ping not due early');
+  CheckTrue(not RelayLinkPingDue(20000, 15000), 'clock skew never due');
+  CheckTrue(RelayTenantAllows('tn', 'tn'), 'same tenant allows');
+  CheckTrue(not RelayTenantAllows('a', 'b'), 'cross tenant refused');
+  CheckTrue(not RelayTenantAllows('', 'b'), 'empty issued refused');
+  CheckTrue(not RelayTenantAllows('', ''), 'empty pair refused');
+end;
+
+procedure TestRelayLinkLifecycleAbsent;
+begin
+  RelayLinkStop;
+  CheckTrue(not RelayLinkRunning, 'absent link not running');
+  RelayLinkStart(ResolveRelayOutboundWithEnv('', '', '', '', '', ''));
+  CheckTrue(not RelayLinkRunning, 'start absent stays stopped');
+  RelayLinkStop;
+end;
+
+{ L5 出站解析：authoritative 三旗标 + daemon 主解析跳过同源。 }
+procedure TestRelayOutboundParse;
+var
+  U, T, N, E: string;
+  A: string;
+  P: UInt16;
+  D, DE: string;
+begin
+  CheckTrue(ParseRelayOutboundOptions(['--hub-url', 'ws://h/ws',
+    '--hub-ticket', 't', '--tenant', 'tn'], U, T, N, E), 'outbound happy');
+  CheckEqual('ws://h/ws', U, 'url kept');
+  CheckEqual('t', T, 'ticket kept');
+  CheckEqual('tn', N, 'tenant kept');
+  CheckTrue(ParseRelayOutboundOptions([], U, T, N, E), 'outbound absent ok');
+  CheckTrue((U = '') and (T = '') and (N = ''), 'absent empties');
+  CheckTrue(not ParseRelayOutboundOptions(['--hub-url', 'a',
+    '--hub-url', 'b'], U, T, N, E), 'outbound dup refused');
+  CheckTrue(not ParseRelayOutboundOptions(['--hub-ticket'], U, T, N, E),
+    'outbound missing value refused');
+  CheckTrue(ParseServerDaemonOptions(['--port', '8080', '--hub-url',
+    'ws://h/ws', '--hub-ticket', 't', '--tenant', 'tn'], A, P, D, DE),
+    'daemon skips outbound flags');
+  CheckEqual(Int64(8080), Int64(P), 'daemon port intact');
+  CheckTrue(not ParseServerDaemonOptions(['--hub-url', 'a', '--hub-url',
+    'b'], A, P, D, DE), 'daemon dup hub-url refused');
+  CheckTrue(not ParseServerDaemonOptions(['--hub-url'], A, P, D, DE),
+    'daemon hub-url missing value refused');
+  CheckTrue(not ParseServerDaemonOptions(['--bogus'], A, P, D, DE),
+    'daemon unknown still refused');
+end;
+
 procedure TestRelayTicketWindows;
 begin
   CheckTrue(RelayTicketCheck(1000, 900, False) = rtvOk, 'ticket in window');
@@ -560,6 +652,11 @@ begin
   T.Test('relay ticket windows (R3 L2)', @TestRelayTicketWindows);
   T.Test('relay backoff heartbeat (R3 L2)', @TestRelayBackoffHeartbeat);
   T.Test('relay dial loopback (R3 dial)', @TestRelayDialLoopback);
+  T.Test('relay link backoff jitter (L5)', @TestRelayLinkBackoffJitter);
+  T.Test('relay link resolve chain (L5)', @TestRelayLinkResolveChain);
+  T.Test('relay link heartbeat tenant (L5)', @TestRelayLinkHeartbeatTenant);
+  T.Test('relay link lifecycle absent (L5)', @TestRelayLinkLifecycleAbsent);
+  T.Test('relay outbound parse (L5)', @TestRelayOutboundParse);
   T.Test('web assembly', @TestWebAssembly);
   T.Test('pair schema version (R3 L3a)', @TestPairSchemaVersion);
   T.Test('pair issue accept (R3 L3a)', @TestPairIssueAccept);

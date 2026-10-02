@@ -294,8 +294,8 @@ core_denied() {
   unit="$1"; dep="$2"
   case "$dep" in
     nextpas.core.http*)
-      # 出站唯一 provider（D18）+ tools.fetch 唯一收敛（K3）+ server.http 入站（M14 R1/R2 inbound only）+ server.relay.dial 出站第一跳（R3 dial：只经 ConnectWebSocket facade，不直链 http.impl.*）
-      case "$unit" in code888.provider*|code888.tools.fetch|code888.server.http|code888.server.web|code888.server.relay.dial) return 1 ;; esac
+      # 出站唯一 provider（D18）+ tools.fetch 唯一收敛（K3）+ server.http 入站（M14 R1/R2 inbound only）+ server.relay.dial 出站第一跳（R3 dial：只经 ConnectWebSocket facade，不直链 http.impl.*）+ server.relay.link 出站常驻（R3 L2：只经 ConnectWebSocket facade + relay 纯面，不扩 dial 为常驻）
+      case "$unit" in code888.provider*|code888.tools.fetch|code888.server.http|code888.server.web|code888.server.relay.dial|code888.server.relay.link) return 1 ;; esac
       return 0 ;;
     nextpas.core.git.libgit2*)
       # factory 注册归 workspace.git / runtime / worktree / session 侧持有；

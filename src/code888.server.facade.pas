@@ -16,14 +16,16 @@ uses
 { stdio 必达路径；AToolsEnabled = --tools 开工具面 }
 function RunLspStdioServer(const ACfg: TConfig = nil;
   const AToolsEnabled: Boolean = False): Integer;
-{ TCP daemon；APort=0 系统分配 }
+{ TCP daemon；APort=0 系统分配；出站三参缺席即只入站（R3 L2 relay link） }
 procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
   const AAuthToken: string = ''; const ACfg: TConfig = nil;
-  const AToolsEnabled: Boolean = False);
-{ UDS 控制面 }
+  const AToolsEnabled: Boolean = False; const AHubUrl: string = '';
+  const AHubTicket: string = ''; const ATenant: string = '');
+{ UDS 控制面（出站三参与 TCP 同义） }
 procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
   const AAuthToken: string = ''; const ACfg: TConfig = nil;
-  const AToolsEnabled: Boolean = False);
+  const AToolsEnabled: Boolean = False; const AHubUrl: string = '';
+  const AHubTicket: string = ''; const ATenant: string = '');
 { env → server.auth 0600 → 首启生成 }
 function ResolveServerToken(const AHome: string): string;
 { 静态 JSON-RPC 面 schema }
@@ -84,18 +86,20 @@ end;
 
 procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
   const AAuthToken: string; const ACfg: TConfig;
-  const AToolsEnabled: Boolean);
+  const AToolsEnabled: Boolean; const AHubUrl: string;
+  const AHubTicket: string; const ATenant: string);
 begin
   code888.server.daemon.RunAgentDaemon(AHome, AAddr, APort, AAuthToken,
-    ACfg, AToolsEnabled);
+    ACfg, AToolsEnabled, AHubUrl, AHubTicket, ATenant);
 end;
 
 procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
   const AAuthToken: string; const ACfg: TConfig;
-  const AToolsEnabled: Boolean);
+  const AToolsEnabled: Boolean; const AHubUrl: string;
+  const AHubTicket: string; const ATenant: string);
 begin
   code888.server.daemon.RunAgentDaemonUds(AHome, AUdsPath, AAuthToken,
-    ACfg, AToolsEnabled);
+    ACfg, AToolsEnabled, AHubUrl, AHubTicket, ATenant);
 end;
 
 function ResolveServerToken(const AHome: string): string;

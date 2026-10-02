@@ -27,6 +27,7 @@ uses
   nextpas.core.text.conv,
   code888.session,
   code888.server.facade,
+  code888.server.relay.link,
   code888.cli.parse,
   code888.cli.support;
 
@@ -51,6 +52,8 @@ var
   DAddr, DUds, DToken, DErr, DDir: string;
   DPort: UInt16;
   DInfo: TFileInfo;
+  DHubUrl, DHubTicket, DTenant: string;
+  DRelay: TRelayLinkConfig;
 begin
   DAddr := '127.0.0.1';
   DPort := 0;
@@ -61,6 +64,16 @@ begin
     WriteLn(StdErr, 'error: server daemon ', DErr);
     Exit(1);
   end;
+  { R3 L2 出站 link：flag > env > 缺席（缺席即只入站，行为与旧版一致）。 }
+  if not ParseRelayOutboundOptions(ARest, DHubUrl, DHubTicket, DTenant, DErr) then
+  begin
+    WriteLn(StdErr, 'error: server daemon ', DErr);
+    Exit(1);
+  end;
+  DRelay := ResolveRelayOutbound(DHubUrl, DHubTicket, DTenant);
+  if RelayOutboundEnabled(DRelay.HubUrl) then
+    WriteLn(StdErr, 'code888 daemon: relay outbound link ' + DRelay.HubUrl +
+      ' tenant=' + DRelay.Tenant);
   try
     DToken := ResolveServerToken(Code888Home);
   except
@@ -97,13 +110,15 @@ begin
     end;
     if ToolsWanted then
       WarnTrustedServerProfile(ACfg);
-    RunAgentDaemonUds(Code888Home, DUds, DToken, ACfg, ToolsWanted);
+    RunAgentDaemonUds(Code888Home, DUds, DToken, ACfg, ToolsWanted,
+      DHubUrl, DHubTicket, DTenant);
   end
   else
   begin
     if ToolsWanted then
       WarnTrustedServerProfile(ACfg);
-    RunAgentDaemon(Code888Home, DAddr, DPort, DToken, ACfg, ToolsWanted);
+    RunAgentDaemon(Code888Home, DAddr, DPort, DToken, ACfg, ToolsWanted,
+      DHubUrl, DHubTicket, DTenant);
   end;
   ACfg.Free;
   Exit(0);

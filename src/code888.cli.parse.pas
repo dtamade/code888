@@ -17,6 +17,10 @@ function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
 function StrToUInt16Safe(const S: string): UInt16;
 function ParseServerDaemonOptions(const ARest: array of string; out AAddr: string;
   out APort: UInt16; out AUds, AErr: string): Boolean;
+{ R3 L2 出站 link：--hub-url/--hub-ticket/--tenant 纯解析（缺席即不出站）。
+  只认三旗标，其余一律跳过（daemon 主解析仍 fail-closed 未知项）。 }
+function ParseRelayOutboundOptions(const ARest: array of string; out AHubUrl,
+  AHubTicket, ATenant, AErr: string): Boolean;
 function IsAnalyzeForeignFlag(const A: string): Boolean;
 function ParseWorktreeMaterializer(const S: string; out M: string): Boolean;
 function ParseWorktreeApplyMode(const S: string; out M: TApplyMode): Boolean;
@@ -76,6 +80,33 @@ function ParseServerDaemonOptions(const ARest: array of string; out AAddr: strin
 var
   I, J: Integer;
   AddrSeen, PortSeen, UdsSeen, ZeroOK: Boolean;
+  { R3 L2 出站三旗标：本解析只做形状校验（去重/非空/吞值），值归
+    ParseRelayOutboundOptions authoritative 解析（serverops 双调同源）。 }
+  HubSeen: array[0..2] of Boolean;
+
+  function SkipRelayFlag(const AFlag: string; AIdx: Integer): Boolean;
+  begin
+    Result := False;
+    if HubSeen[AIdx] then
+    begin
+      AErr := 'duplicate ' + AFlag;
+      Exit;
+    end;
+    if I >= High(ARest) then
+    begin
+      AErr := AFlag + ' requires a value';
+      Exit;
+    end;
+    Inc(I);
+    if ARest[I] = '' then
+    begin
+      AErr := AFlag + ' requires a non-empty value';
+      Exit;
+    end;
+    HubSeen[AIdx] := True;
+    Result := True;
+  end;
+
 begin
   AAddr := '127.0.0.1';
   APort := 0;
@@ -84,6 +115,9 @@ begin
   AddrSeen := False;
   PortSeen := False;
   UdsSeen := False;
+  HubSeen[0] := False;
+  HubSeen[1] := False;
+  HubSeen[2] := False;
   Result := False;
   I := 0;
   while I <= High(ARest) do
@@ -158,6 +192,21 @@ begin
       AUds := ARest[I];
       UdsSeen := True;
     end
+    else if ARest[I] = '--hub-url' then
+    begin
+      if not SkipRelayFlag('--hub-url', 0) then
+        Exit;
+    end
+    else if ARest[I] = '--hub-ticket' then
+    begin
+      if not SkipRelayFlag('--hub-ticket', 1) then
+        Exit;
+    end
+    else if ARest[I] = '--tenant' then
+    begin
+      if not SkipRelayFlag('--tenant', 2) then
+        Exit;
+    end
     else
     begin
       AErr := 'unknown option: ' + ARest[I];
@@ -173,11 +222,76 @@ begin
   Result := True;
 end;
 
+function ParseRelayOutboundOptions(const ARest: array of string; out AHubUrl,
+  AHubTicket, ATenant, AErr: string): Boolean;
+var
+  I: Integer;
+  UrlSeen, TicketSeen, TenantSeen: Boolean;
+
+  function TakeRelayValue(const AFlag: string; var ASeen: Boolean;
+    var AOut: string): Boolean;
+  begin
+    Result := False;
+    if ASeen then
+    begin
+      AErr := 'duplicate ' + AFlag;
+      Exit;
+    end;
+    if I >= High(ARest) then
+    begin
+      AErr := AFlag + ' requires a value';
+      Exit;
+    end;
+    Inc(I);
+    if ARest[I] = '' then
+    begin
+      AErr := AFlag + ' requires a non-empty value';
+      Exit;
+    end;
+    AOut := ARest[I];
+    ASeen := True;
+    Result := True;
+  end;
+
+begin
+  AHubUrl := '';
+  AHubTicket := '';
+  ATenant := '';
+  AErr := '';
+  UrlSeen := False;
+  TicketSeen := False;
+  TenantSeen := False;
+  Result := False;
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--hub-url' then
+    begin
+      if not TakeRelayValue('--hub-url', UrlSeen, AHubUrl) then
+        Exit;
+    end
+    else if ARest[I] = '--hub-ticket' then
+    begin
+      if not TakeRelayValue('--hub-ticket', TicketSeen, AHubTicket) then
+        Exit;
+    end
+    else if ARest[I] = '--tenant' then
+    begin
+      if not TakeRelayValue('--tenant', TenantSeen, ATenant) then
+        Exit;
+    end;
+    { 外域旗标跳过：未知项由 ParseServerDaemonOptions fail-closed。 }
+    Inc(I);
+  end;
+  Result := True;
+end;
+
 function IsAnalyzeForeignFlag(const A: string): Boolean;
 begin
   Result := (A = '--out') or (A = '--addr') or (A = '--port') or
     (A = '--uds') or (A = '--ref') or (A = '--materializer') or
-    (A = '--mode') or (A = '--stdio');
+    (A = '--mode') or (A = '--stdio') or (A = '--hub-url') or
+    (A = '--hub-ticket') or (A = '--tenant');
 end;
 
 function ParseWorktreeMaterializer(const S: string; out M: string): Boolean;
