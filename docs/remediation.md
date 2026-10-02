@@ -1462,3 +1462,75 @@ git status --short && git branch -vv && git worktree list
 - 并发优化：Wave 0 两刀并行（docs vs benchmarks，不同文件）+ Wave 6 两刀并行（git vs session，不同文件）+ Wave 7 两刀并行（docs vs permission，不同文件）；Wave 1/2/3/4/5/8 全串行；并发度 2，读多写少，写任务窄并发。主仓直写需确认，core 反哺 worktree 隔离（T11 按需新开）。
 
 本文件为 session 收口最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
+
+---
+
+# codeServer888 可施工化整改 Plan（2026-10-02，四路实证输入）
+
+> 目标：把 `docs/plans/codeServer888.md` 从规划冻结推到最佳形态和可施工。范围只含主源 L0–L6 落地，不碰内核业务重写。
+> 输入：四路并发实证（主源 MUST 审查 1 可施工/12 悬空/3 矛盾；跨文档 11 项存在性核验；三仓 relay 对照；复用审计 7 域）。
+> 纪律：一次一波（波内独立文件可并行，跨波串行）；CONTRACT 先行；core 缺口走 worktree 反哺；测试只认 `nextpas.core.test`。
+> 执行顺序（L 为稳定编号非执行序）：L0 → L6 → L1 → L2 → L3 → L4 → L5。L6 帽与映射是 L3/L5 的前置依赖。
+
+## C0 基线事故（2026-10-02 已恢复）
+
+- 有进程在 12:52 把 `docs/plans/ROADMAP.md` 截成 0 字节（`ls -l` 实测），已用 `git checkout --` 从 HEAD 恢复，未丢提交。教训：大文件写前先 `ls -l` 对尺寸，异常即停。
+
+## C1 问题 → 任务 → 验收（全量映射，无遗漏）
+
+| # | 问题（根因） | 整改任务 | 验收标准 |
+|---|---|---|---|
+| G1 | 主源 17 条 MUST 仅 L0 可施工（缺 CONTRACT 章节/函数名/门测名） | 本 Plan 即施工化：每波点名文件 + 函数/键 + 门测二进制 | 每波验收可逐项执行，无“待建”裸词 |
+| G2 | 64KiB vs 51200 双值（主源要 64KiB，tools 现 51200） | T-L6a：tools 修订刀（§5 + version/README + tools S4 三处同改 64KiB + `truncated:true`） | `test-tools` 绿 + 三处文档同值 |
+| G3 | shared.shell/text 零调用方（exec/truncate/patch 各存副本） | T-L6b：三处各改一行委托 + `check-duplication` 加 shell/text/truncate 规则 | 调用方全走单源 + 规则 13 绿 |
+| G4 | L5→L6 倒挂（无帽验收多租户） | 编号冻结，执行序 L6 先于 L5（主源 §12 已声明） | L5 验收前 L6 全绿 |
+| G5 | 跟随者全拒 vs 排队可写（§9.4 现行与 §6 打架） | T-L3a：server 修订刀改排队语义 + 过渡注记已落 | `test_daemon` 四场景绿 |
+| G6 | QUIC 三态分裂 | T-QUIC：§5 表/`transport=quic` 启动拒/§8 后继三处同口径“本期不验收”（主源已改） | `bench_quic` 只见证 |
+| P0a | `control/readyz` RPC 不存在（仅 HTTP `/readyz` + `ping/status/shutdown`） | 不新增 RPC，主源改字面复用 HTTP `/readyz`（已改 §3b/§9d/L1/L5） | grep `control/readyz` 全仓零命中 |
+| P0b | 七键零实现（hub 五键 + 执行两键） | T-L5a/T-L6c：config schema + `EnvOverlayAllowed` + Resolve/Clamp + GetOrigin + doctor 行 | `test-config` 绿 + doctor 显隐生效值 |
+| P0c | 门测名全是二进制名（无法点名执行） | 每波验收写全 `make <target>` 形（本章 §C3），命名用例在 L3/L5 建 | 验收命令可复制执行 |
+| P1a | 出站 dial 只有消费侧（常驻在分支躺着） | T-L5b：采用 `feat/outbound-wss-resident`（`relay.link` 薄编排保留），补改名/钳制/schema/GetOrigin/doctor 五件套 | 双端闭环绿 + tcp 局域网绿 |
+| P1b | 双 `-32002` 无 `data` 来源键 | T-L3b：定 `data.source: local-d37 \| tenant-relay` 键名，server CONTRACT 落 | shed 断言带源 |
+| P1c | kill -9 恢复无函数 | T-L3c：`server.diag` 转储 + 重启恢复谓词（真相重放 + 席位重建），L3 门测命名 | 重启恢复门测绿 |
+| P2a | 三信号无数据结构 | T-L3d：排队位算法 + 预计等待公式 + 生效序回显函数（server 域纯面先行） | 四场景断言三信号 |
+| P2b | bench 无数值目标 | T-L4：三口径阈值文件名 + 数值落 `benchmarks/`，对标报告落 `docs/plans/verify/` | 阈值零改动门绿 |
+
+## C2 波次（依赖序，跨波串行）
+
+- Wave 0（docs-only，可并行 2 路）：W0a 主源字面收尾（readyz/QUIC/L 序三处已改）+ W0b ROADMAP §8 补本章流水。验收：`make docs-check` 绿。
+- Wave 1（L0）：旧名规则 12 已落地；重跑对号 + 全仓零残留。验收：`check-duplication` exit 0。
+- Wave 2（L6 先行，config+tools+runtime 三刀串行）：T-L6c 七键（config）→ T-L6a 64KiB（tools）→ T-L6b 委托（exec/truncate/patch）→ scMeta 8/48 + Exec 映射（runtime/server）。验收：`test-config` + `test-tools` + `test-runtime` 绿 + 内存帽杀伤门测绿。
+- Wave 3（L1）：UDS 发现拉起（`server.discover` 纯面新建 + `cli.serverops` 复用 0700 检查）+ TUI 只读面。验收：`test-server`（`test_rpc`/`test_superset`）+ `test-tui`（`test_tui_session`）绿 + 手动三命令。
+- Wave 4（L2）：CLI 短命令 RPC。验收：`test-server`（`test_rpc`）绿，`analyze` 不动。
+- Wave 5（L3）：去重三分 + 跟随者排队 + P1b/P1c/P2a + 四场景命名用例。验收：`test-server`（`test_agent` 4 会话 × 2 turn + `test_daemon` 四场景）绿。
+- Wave 6（L4）：bench 阈值 + verify 报告。验收：三口径绿 + 阈值零改动。
+- Wave 7（L5）：采用分支 + 五件套 + 断线时序 + tcp 绿 + quic 见证。验收：双端闭环绿。
+
+## C3 最终验收流程（严格可执行）
+
+```sh
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-modules && NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-duplication && make docs-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-config test-tools test-runtime
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-server test-tui
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make bench-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make e2e-move-changes
+git status --short && git branch -vv && git worktree list
+```
+
+每步记录通过/失败/跳过数；任一步红即停并回写本章对应行；全绿后同步 ROADMAP §8 与本章状态，作者显式授权后提交。worktree/分支删除等待用户确认。
+
+## 附录 C-A 三仓锚点（codeServer888 专用，引用不搬运）
+
+- codex：`app-server-daemon/README.md:1-9,187-192` pid/lock/startup 三件 + `app-server/src/lib.rs:172-179,912-964` 出站路由 + `controller.rs:229-293` 配对撤销 + `exec-server/client_transport.rs:255-320` 会合续传 + `relay.v1.proto:5-43` resume/heartbeat。
+- opencode：`packages/opencode/src/server/server.ts:72-121` listen/端口回退 + `mdns.ts:6-18` + `handlers/event.ts:9-48` 首帧 connected/256/心跳。
+- grok-build：`leader/mod.rs:1-33` 单机唯一 + `file-lock` 选主 + `pager-bin:335-440 connect_or_spawn` + `hub-sdk/admission.rs:1-190` 三级门 + `demux.rs:110-555` per-session inbox + `-32016 retryable` 单源。
+- 本仓分支现货：`.worktrees/unblock-outbound-wss:feat/outbound-wss-resident:11609d6`（`relay.link.pas` 353 行，L5 采用起点）。
+
+## 附录 C-B 审查记录（3 轮 + 并发优化，已执行）
+
+- 完整性审查：G1–G6 + P0a–c + P1a–c + P2a–b 共 16 项逐行对 §C1，无遗漏；依赖无遗漏（L6 前置、分支采用、core 反哺三条均有波位）；验收项无遗漏（每行有门测形）。
+- 一致性审查：Wave 2 三刀串行（同涉 config/tools/runtime 不并行）；Wave 0 两路并行（docs vs ROADMAP 不同文件）；无过度设计（QUIC/P2P/多 hub/入站监听均书面拒，不建任务）；L 编号冻结、执行序单声明，无矛盾。
+- 可执行性审查：每刀修改对象到文件/函数/键级；验证命令均为现存 Makefile/scripts 目标；完成标准均为可断言谓词；kill -9/三信号/bench 数值三项以“纯面先行 + 命名门测”收敛，无无法验收项。
+- 并发优化：Wave 0（2 路并行）+ 波间全串行；Wave 2 内三刀因同涉 config schema 串行；总并发度 2，读多写少。core 反哺（MemoryLimitBytes/QUIC 门面）按需新开 worktree，不在本章波内。
+
+本章为 codeServer888 可施工化最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。

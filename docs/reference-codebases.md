@@ -318,20 +318,6 @@
 
 ### 3.12 git diff / revwalk（M5 首刀，2026-08-15）
 
-| | codex | opencode | grok-build |
-|--|-------|----------|------------|
-| diff 获取 | **gix（gitoxide）库** + `git apply` CLI 应用（无 git2/libgit2；2026-08-15 实证核验） | 进程 `git diff --unified=N`（File.Diff = {path, status, additions, deletions, patch}） | 进程 `git diff` + numstat/patch 解析（GitDiff RPC） |
-| hunk/行 | unified diff 生成仅服务 memories 变更检测（非 analytics） | 行级 patch 文本（自带前缀） | `xai-hunk-tracker` hunk 行解析 |
-| 历史遍历 | 库级无 revwalk（CLI 级有 `git log -n`/`rev-list --count`，2026-08-15 核验） | 无 `git log` 遍历（仅 `rev-list` 找根提交） | — |
-| 父链 | — | — | — |
-
-**code888（M5 首刀已落地，core merge `5f41c2e7c`）：**
-- 借鉴 opencode：**文件级 delta**（OldPath/NewPath/Status/Additions/Deletions）+ hunk 级结构（OldStart/OldCount/NewStart/NewCount/Header/Lines）——code888 `TGitDiff{File,Hunk}` 同构；hunk 行自带前缀字符（`' '`/`'+'`/`'-'`）对齐 opencode patch 语义。
-- 借鉴 codex：**库级路线**——codex 用 gix（gitoxide）库且 diff 应用走 `git apply` CLI；code888 更进一步，diff 获取与应用都走纯 libgit2 绑定（`git_diff_tree_to_workdir_with_index` 等），不 spawn CLI 当主路径（符合 D11）。
-- 借鉴 grok-build：**hunk 行解析**思路（`xai-hunk-tracker`；2026-08-15 实证核验修正——grok-build 实际有完整 diff/hunk 面，原「无参考面」记法有误）。
-- 拒绝：opencode/grok-build 的进程 CLI 主路径（多进程 + 解析开销 + 平台依赖）；codex 的 `git apply` CLI 应用侧（code888 无 CLI 主路径）。
-- 自定：revwalk 默认 `GIT_SORT_TOPOLOGICAL or GIT_SORT_TIME`（对齐 `git log` 新→旧；三家均无历史遍历可鉴——opencode 仅 `rev-list` 找根提交）；`RevWalk(ASpec, ALimit)` 起点支持任意 revspec（`''`=HEAD，非法 spec 抛 EGitError——门测 TC-EDGE-003）；`ParentOIDString(AIndex)` 越界返回 `''`（不抛错，供调用方判定根提交）；core 反哺附带修复 GetHeadCommit 的 TGitReference 泄漏（既有 bug，test_git unfreed 9→0）。
-
 ### 3.13 超越点实证核验（2026-08-15）
 
 > 方法：explore 子代理逐仓源码核验 ROADMAP §8 / 本文件声称的「三仓缺失/独有」点。
@@ -797,6 +783,10 @@ core 反哺候选（本刀不动）：`SubmitCounted: Boolean` 复用 `TryPublis
 
 **code888 选择（H-K）**：`TReactorConn` 加两时钟（`FirstByteAtMs/LastByteAtMs: QWord`，`GetTickCount64`，`nextpas.core.time` facade；`Attach` 置建立时刻，`OnReadable` 首字节/任一字节刷新——对照 H-J 同形、opencode 按消息重装）：sweep 加第三复核臂——`Now - FirstByte > kReactorFirstFrameTimeoutMs` 且**零完整帧产出**（`GReactorFrames` 无本连接贡献即 `Buf` 从未成帧；已成过帧的走正常路，不误伤长连接）即摘除（`ReactorDetachConn` 既有语义：刷出站 + 记账 + 关连接；干净摘除不算孤儿，走 H-D 同表达式）；帧内慢滴（有首字节、无完整帧、持续有碎字节）走 H-J 同口径：`Now - LastByte > frame 窗口` 即摘除（碎字节不续 frame 层，只续 idle 义——此处复用单窗口：`LastByte` 刷新但 `FirstByte` 不动，frame 窗口从首字节算，慢滴必到期）。借 codex 空闲驱逐 + 发 `ConnectionClosed`（此处即 `Detach` + 孤儿记账）；借 opencode `prune`/超龄重建（sweep 复核即 prune，无新 timer）；借 grok RTT-only（仅完整帧/字节进展重装对应层，空转不续命）。**拒** 新 timer/线程（sweep 即既有复核点，`SweepCount` 可观测何时复核过）；**拒** 字节率（bytes/sec 需除法与窗口平均，一刀只取“有无 + 超时”二值判定）；**拒** 首包注册超时另立名目（本路无注册语义，首帧即注册，同一窗口）；**拒** 摘除前回错（对端半死写不出去，H-J 同理已拒）。
 落到实现：daemon `TReactorConn` 加两 `QWord` + attach/onreadable 两处刷新 + sweep 第三臂 + `kReactorFirstFrameTimeoutMs` 单具名常量（frame/idle 同窗，单位 ms）+ `test_daemon` 1 门测（reactor 首帧超时摘除：建连后只发半截头、推进 sweep、连接摘除 + 孤儿记账配对；entry-relative 差值；红态缺符号编译失败）；`SweepCount` 即复核可观测（sweep 未跑则不断言摘除——复核点本身可观测，门测只直调复核函数）。（server 单模块；不碰 core/provider/runtime/TUI）。
+
+### 3.45 hub 中继 / 远端接入（M14 R3，2026-09-30，对照见 R3 spec）
+
+R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-hub-relay-design.md` §2）：借 codex 出站隧道穿透（443 出站常驻，心跳退避），借 opencode 分租户配额（容量 64 + refill 32/s），借 grok-build 单 dispatch 语义；拒厚 hub 存会话（hub 只做注册/票据/路由/限流/审计，不存第二真相源）。codeServer888 §8 三仓短表（codex 双进程 / opencode 同仓 server+cli / grok-build leader 独立进程，借布局不抄 API）与本节同源；hub 专项实证行本期不新增（L5 起点见 `.worktrees/unblock-outbound-wss:feat/outbound-wss-resident` 在册分支，动前先读）。
 
 ---
 

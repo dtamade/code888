@@ -219,6 +219,7 @@ if [ -f "$SRC/code888.config.pas" ]; then
 fi
 
 # 12. 旧名残留（codeServer888 L0：daemon hub/engine888/codeEngine888/codeAgent888
+# 豁免行号锚定主源 §0/§9d/§10 三处，改这三处后须重跑对号）
 # 仅允 docs/plans/codeServer888.md §0 声明与 §10 对照表；他处出现即红）
 for f in $(grep -rln -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/ 2>/dev/null); do
   case "$f" in docs/plans/codeServer888.md) continue ;; esac
@@ -226,8 +227,8 @@ for f in $(grep -rln -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/ 
   fail=1
 done
 # §0 声明行自身豁免：主源 §0/§10 内的作废列举不计（白名单本文件）
-if grep -n -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/plans/codeServer888.md | grep -v -E "^(20|170|187|188|189|190):" | grep -q .; then
-  grep -n -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/plans/codeServer888.md | grep -v -E "^(20|170|187|188|189|190):" | head -n 5
+if grep -n -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/plans/codeServer888.md | grep -v -E "^(20|171|188|189|190|191):" | grep -q .; then
+  grep -n -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/plans/codeServer888.md | grep -v -E "^(20|171|188|189|190|191):" | head -n 5
   echo "DRIFT: docs/plans/codeServer888.md 旧名超出 §0/§10 豁免行"
   fail=1
 fi

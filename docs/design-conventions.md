@@ -361,7 +361,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 | 1 | DONE | 空壳：protocol + Fake + runtime 空转 + cli version/help |
 | **1.x** | **DONE** | 会话落盘 `events.jsonl` + CLI `-r`（[`phase1x.md`](./plans/phase1x.md)）（主模块 **M2**） |
 | 2 | **DONE（D28）** | mock：OpenAI 兼容 + Claude 流式；无工具闭环（[`phase2.md`](./plans/phase2.md)）（主模块 **M3**） |
-| **2.x** | **DONE（2026-08-15）** | **M12 server** 后置刀四件（daemon 鉴权 / 订阅退订 / UDS 控制面 / generate-schema） |
+| **2.x** | **DONE（2026-08-15）** | **M12 server** 后置刀四件（鉴权 / 订阅退订 / UDS 控制面 / generate-schema，见 codeServer888 唯一引擎演进） |
 | 3 | DONE（见 ROADMAP §1.3 M4–M7；门测数见 ROADMAP §8） | tools **D25** 最小集（M4 + M6 + tools S1-S12 DONE；**GitDiff 必达收口**——core.git diff/revwalk facade 已反哺，2026-08-15） |
 | 4 | **DONE** | worktree + **Apply L1+L2（D26）**（M7 S1-S38，49 门测） |
 | 5 | **DONE（2026-08-15）** | 权限强化（六轮深化，2026-08-01 收口）+ hooks **S1-S5**（S4 matcher 三档门 / S5 信任分层） |

@@ -55,8 +55,8 @@ flowchart LR
 
 ### §3b 发现拉起
 
-* UDS 固定路径探活，`server.auth` 0600 复用，`control/ping` + `readyz` 就绪后再连。
-* 无进程自动拉起，双 TUI 同时拉起以 pid 文件互斥，僵尸 socket 清理后重建。
+* UDS 固定路径探活（缺省 `<Code888Home>/codeServer888.sock`，`Code888Home` 决议 env `CODE888_HOME` → `~/.code888/`，见 session CONTRACT §6.1；显式 `--uds` 覆盖；TCP 回退缺省 `127.0.0.1:0` 系统分配），`server.auth` 0600 复用，就绪后再连（不新增就绪 RPC；就绪语义复用 R1/R2 现有 HTTP `/readyz` 与 `control/status`）。
+* 无进程自动拉起，双 TUI 同时拉起以 pid 文件（`<Code888Home>/codeServer888.pid`）互斥 + `control/ping` 复核；僵尸 pid/socket（锁主 crash 残留）探活失败后删 pid + unlink socket 重建。
 * 版本握手不一致拒绝启动并报明确错误码，token 缺失按现有三源解析失败即拒。
 
 ### §3c 内核冻结清单
@@ -79,27 +79,27 @@ flowchart LR
 | 本地 | TUI/CLI 连 `codeServer888` | UDS 长连接 + 长度帧 JSON-RPC 优先，TCP 127.0.0.1 回退 |
 | 本地 | VSCode | 单窗口 stdio，多窗口 UDS/TCP |
 | 本地 | 健康检查 | HTTP `healthz / readyz`，同端口嗅探 |
-| 远端 `hub.transport=auto` | 开发机到 hub | 默认 WSS：443 穿透最稳，心跳 + 指数退避，cursor 续传；QUIC 可用再议 |
+| 远端 `hub.transport=auto` | 开发机到 hub | 默认 WSS：443 穿透最稳，心跳 + 指数退避，cursor 续传；出站唯一 `server.relay.dial` 经 `ConnectWebSocket` facade，禁 `http.impl.*`/QUIC 直连；QUIC 可用再议 |
 | 远端 `hub.transport=wss` | 开发机到 hub | 显式锁定 WSS，长连接常驻 |
 | 远端 `hub.transport=quic` | 开发机到 hub | 后继 opt-in：失败回落 WSS；core 门面未到前不进默认路径 |
 | 远端 `hub.transport=tcp` | 局域网自托管 | 仅限局域网，不进公网默认 |
 | 远端 | 浏览器到 hub | WSS 优先，WebTransport 后继 |
 
-配置单源进 config schema：`hub.enabled / hub.url / hub.transport=auto|wss|quic|tcp / hub.heartbeat / hub.backoff`，env overlay `CODE888_` 可覆，`GetOrigin` 可溯。
+配置单源进 config schema（L5，缺省 fail-closed）：`hub.enabled=false` / `hub.url=""`（空即不拨）/ `hub.transport=auto` / `hub.heartbeat_s=15` / `hub.backoff_s=1,60`（指数退避 1s 起 60s 封顶 + jitter）；钳制：`heartbeat_s` 1..120，`backoff` 上限 ≤300s，`transport=quic` 无门面时启动拒（退出码 3）不静默回落；env overlay `CODE888_HUB_*` 可覆，`GetOrigin` 可溯每键来源。
 
 底座只经 `core http.server/router/websocket/sse` + `net tcp/uds` + `platform_poller` 门面，不直链 `http.impl.*`。
 
 ## §5a hub 安全与可观测增量
 
-* 票据三源：env → 文件 0600 → 首启生成，TTL 600s，轮换双窗口 300s，每次路由查撤销表。
+* 票据三源：env `CODE888_HUB_TOKEN` → 文件 0600 → 首启生成，TTL 600s，轮换双窗口 300s，每次路由查撤销表（沿 server S15 三源语义）。
 * 出站 relay 队列有界：满而丢按租户记账，超限 `-32002` 带 `retryable:true`。
 * 统计按传输分列：握手耗时、重连次数、`isReplay` 去重数进租户级统计。
 * 安全默认：公网只出站不起入站，`127.0.0.1` 默认绑定，`Origin:null` 拒绝，TLS 必校验。
 
 ## §5b 工具执行上限（OOM 防线配置）
 
-* `tools.exec_mem_limit_mb` 缺省 512MB：code888 只填纯数据，经 `core.process` 落实（Linux `RLIMIT_AS` / cgroup 切片、Windows Job Objects、macOS `RLIMIT_AS` 只存在于 core 内）；超限内核杀子进程，引擎收结构化错误继续服务。OOM 为具名失败 part + hook，不静默；未落地前 `doctor` 显“未强制”。
-* `tools.exec_cpu_limit_s` 缺省 60s：单 `Exec` CPU 时间上限，超时走进程组杀含孙进程。
+* `tools.exec_mem_limit_mb` 缺省 512MB（钳制 64..8192，0/超界启动拒）：code888 只填纯数据，经 `core.process` 落实（Linux `RLIMIT_AS` / cgroup 切片、Windows Job Objects、macOS `RLIMIT_AS` 只存在于 core 内）；超限内核杀子进程，引擎收结构化错误继续服务。OOM 为具名失败 part + hook，不静默；未落地前 `doctor` 显“未强制”。
+* `tools.exec_cpu_limit_s` 缺省 60s（钳制 5..3600，超时走进程组杀含孙进程）。
 * 单次输出 64KiB 截断全平台同值：超限截断加 `truncated:true`，`events.jsonl` 只记截断后结果。现 `tools/CONTRACT.md` §5 仍为 51200（50KB），差异按 L6 对齐 tools（见 §9d 行），双值并存期验收以 CONTRACT 为准、修订刀见 §9d（本主源只提需求，不替代 CONTRACT 权威）。
 * 并发乘法封顶：`max_exec_concurrent × exec_mem_limit ≤ RAM × 0.6`，转 D37 进程执行通道配额（`Exec` 映射执行通道，见 runtime CONTRACT §3.8 待补行），超限排队再 shed。
 * `doctor` 显隐生效值：当前平台哪几层是内核强制、哪几层是裁决层。
@@ -108,13 +108,14 @@ flowchart LR
 
 本地与远端同开一个 `sessionId` 时，共用同一真相，写串行，看并行。多写合并（OT/CRDT）不做，以单写排队代替。
 
-* 执行：同会话单 `TRuntime`，先到先跑，后到排队，排队位、预计等待、主动取消三信号给等待端；排队满统一 `-32002 retryable`（工具内排队仍走 tool_result），出站 relay 队列满按租户 shed。
+* 执行：同会话单 `TRuntime`，先到先跑，后到排队（三信号：排队位 + 预计等待 + 主动取消；回显合并后生效序），排队满统一 `-32002 retryable`（工具内排队仍走 tool_result），出站 relay 队列满按租户 shed（码同形 `-32002` 不同源：本地 D37 vs 出站租户桶，`data` 注来源）。
 * 取消：`cancel` 并发打断当前 turn，两端同见中止标记。
 * 输入：两端 `steer` 进同一输入盒按到达序消费，回显实际生效序。
 * 审批：tool confirm 先到为准，后到回明确拒绝码。
 * 跟随者改排队可写：读放行，写进排队（满才具名 shed），仅审批后到回明确拒绝码；现 server CONTRACT §9.4 `IsFollower` 恒真四写全拒按本主源改排队语义（见 §9d 行）。
 * 观看：同一 `events.jsonl`，同一快照，`presence` 三字段与 `superset` 首条一致。送达按连接独立记账，慢端只丢自己的字节。
-* 设备：每设备独立票据，丢设备只吊销一块；hub 出站断开时远端 presence 变 stale，重连一次补齐零重放。
+*  Kill -9 语义：重启只恢复 `events.jsonl` 真相，在飞一律按取消/重放处理，`isReplay` 去重兜底；排队位与出站余量不恢复，门席位重建（`server.diag` 转储备查，L3）。
+* 设备：每设备独立票据，丢设备只吊销一块；hub 出站断开时序：退避重连 → cursor 续传 → `isReplay` 去重计数进租户统计 → 本地不受影响（门测 `test-server` 内命名用例，L5）；远端 presence 变 stale，重连一次补齐零重放。
 
 ## §6a 多设备首版验收增量
 
@@ -169,7 +170,7 @@ flowchart LR
 |---|---|---|
 | §0 术语 + §10 改名 | `architecture/overview.md` 入口图与 §2 交界表、`module-registry.md` server 行、`cli/server/tui` 三份 ARCH、`docs/cli/README` 命令表、ROADMAP §1.3 M14 | `check-duplication` 旧名规则（`daemon hub/engine888/codeEngine888/codeAgent888` 在 `docs/**` 仅允本文件 §0/§10） + `docs-check` |
 | §3a 入口变薄 | `docs/cli/CONTRACT.md` §4 命令表（短命令 RPC 语义待建，L2）、`docs/tui/CONTRACT.md`（快照订阅面待建，L1）、`docs/server/CONTRACT.md` 会话池方法面（`code888/session/*`，L1） | `test-server`（`test_rpc`/`test_superset`） + `test-tui`（`test_tui_session`） |
-| §3b 发现拉起 | `docs/server/CONTRACT.md` 控制面（`control/ping`、`readyz` 现有）、`docs/config/CONTRACT.md` 三源解析（待建，L5/L6） | `test-server`（`test_daemon`） + `test-config` |
+| §3b 发现拉起 | `docs/server/CONTRACT.md` 控制面（`control/ping` 现有 + HTTP `/readyz` 复用，不新增 RPC）、`docs/config/CONTRACT.md` 三源解析（待建，L5/L6） | `test-server`（`test_daemon`） + `test-config` |
 | §5 + §5a hub 传输 | `docs/config/CONTRACT.md` 五键 schema（待建，L5）、`docs/server/CONTRACT.md` relay 行（R3 现有）+ 出站 dial 面（待建，L5）、`docs/server/diag-coverage.md` | `test-server`（`test_transport`/`test_http`） + `test-config` |
 | §5b 执行上限 | `docs/config/CONTRACT.md` 两键（待建，L6）、`docs/tools/CONTRACT.md` 执行面（现 51200 按 §5b 修订刀对齐 64KiB + `version/README` 工具输出行 + `tools/ARCHITECTURE` S4 同改，L6）、`docs/cli/CONTRACT.md` doctor 行（生效值待建，L6） | `test-tools` + `test-config` + 内存帽杀伤门测（待建归 `tests/tools`，L6） |
 | §6 + §6a 双端多设备 | `docs/server/CONTRACT.md` 去重三分码（待建，L3）+ 跟随者排队语义（现 §9.4 全拒按 §6 修订刀，L3）、`docs/session/CONTRACT.md` cursor 索引（待建，旧 R3-spec L1a 口径） | `test-server`（`test_agent`：4 会话 × 2 turn 真并发，见 concurrency-draft §5；`test_daemon` 四场景 L3 命名用例待建） |
@@ -207,11 +208,12 @@ flowchart LR
 ## §12 分阶段 DoD
 
 * L0 命名冻结：本文件落盘，全仓旧名除 §0 声明与 §10 对照表外零残留（门测 `check-duplication` 旧名规则 + `docs-check`）。
-* L1 只读面：TUI 经 UDS 跑通列表、快照、订阅（门测 `test-server` 内 `test_rpc`/`test_superset` + `test-tui` 内 `test_tui_session`；手动 `control/ping + readyz + session list`）。
+* L1 只读面：TUI 经 UDS 跑通列表、快照、订阅（门测 `test-server` 内 `test_rpc`/`test_superset` + `test-tui` 内 `test_tui_session`；手动 `control/ping` + HTTP `/readyz` + `session list`）。
 * L2 短命令 RPC：CLI 无 turn 命令（`session list / state / export / permission rules`）先走 RPC（门测 `test-server` 内 `test_rpc`），`analyze` 不动。
 * L3 双端闭环：§9b 四场景全绿（含 §6a 多设备两项，门测 `test-server` 内 `test_agent`（4 会话 × 2 turn 真并发，见 concurrency-draft §5）/`test_daemon` 命名用例待建，L3） + §9a 门测绿。旧 R3 spec 最小闭环 DONE（2026-10-01 L0–L3b）不等价本主源 L3–L5：旧闭环缺 UDS 只读面、短命令 RPC、`auto/wss` 双端闭环绿、`tcp` 局域网绿、五键 + `doctor` 行，差集按本主源补齐才算 L3–L5 DONE。
 * L4 bench 钉数：§9c 三口径绿（本地引擎成本，不卡 hub；落盘 `benchmarks/` 阈值行） + §8 对标报告落盘（`docs/plans/verify/`）。
-* L5 hub 可选传输：`hub.enabled` 默认关本地全功能全绿（断言 `control/ping + readyz + session list`）；`auto/wss` 双端闭环绿；`tcp` 局域网绿；`quic` 只见证（编译过不卡门，见证日志落盘）；config 五键 + `doctor` 探活行落地；断线时序（退避→重连→cursor 续传→`isReplay` 去重→审计）按本节验收；L5 依赖 L6 帽先行（无帽不多租户验收）。
+* 执行顺序（L 为稳定编号非执行序）：L0 → L6 → L1 → L2 → L3 → L4 → L5；L6（帽与映射）是 L3/L5 的前置依赖，一次一波，同波内独立文件可并行（见 remediation 章并发表）。
+* L5 hub 可选传输：`hub.enabled` 默认关本地全功能全绿（断言 `control/ping` + HTTP `/readyz` + `session list`）；`auto/wss` 双端闭环绿；`tcp` 局域网绿；`quic` 只见证（编译过不卡门、见证日志落盘，本期不验收）；config 五键 + `doctor` 探活行落地；断线时序（退避→重连→cursor 续传→`isReplay` 去重→审计）按本节验收；执行顺序 L6 先于 L5（无帽不多租户验收；L 仅为稳定编号非执行序）。
 * L6 工具调用管控：§5b 两键 + `doctor` 生效值行落地；§6b 四层全绿（`test-tools` + `test-permission` + `test-runtime` 内 `test_sched`）；内存帽杀伤门测绿（归 `tests/tools`）；`core.process` 缺口走 worktree 反哺（`MemoryLimitBytes` 纯数据字段，QUIC 门面缺口同列反哺、门面名与 pin 条件见 bridge §4，未到前默认路径只有 WSS/TCP），code888 只传数据不手写平台调用。
 
 本节 L0–L6 为 codeServer888 口径，区别于 `r3-hub-relay-plan.md` 旧口径 L0–L4（该文件冻结备查，现行排期以本节与 ROADMAP §4 为准）。

@@ -1,5 +1,7 @@
 # R3 多租户 Hub 中继 — 实现 Plan（A 修订版）
 
+> 旧口径冻结备查：本文件 L0–L4 口径冻结于 2026-10-01，现行排期以 `codeServer888.md` §12（L0–L6）与 ROADMAP §4 为准；R3-spec 最小闭环 DONE 不等价 codeServer888 L3–L5（差集见 codeServer888 §12 L3）。
+
 日期：2026-09-30
 上游：`docs/superpowers/specs/2026-09-30-r3-hub-relay-design.md`（冻结七节）+ ROADMAP Phase 8/M14 R3（单源）
 原则：一次一模块（`resume` → `relay` → `web` → hub 侧），core 缺口只走 worktree 反哺，IO 只走 poller/reactor，TDD 红绿，门测 + live e2e 双收敛
