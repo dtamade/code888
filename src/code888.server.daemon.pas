@@ -1754,7 +1754,7 @@ const
 { C4：在挂表（reactor 单线程独占；关停时摘除全部在挂 ctx）。
   在飞帧任务持有 Server 引用（TAgentServer.Destroy 等 FInFlight 归零），
   故关停摘除只管连接面（刷出站 + poller_remove + Server.Free +
-  Leave + 关连接），帧任务由 GPool.Shutdown 等结束。 }
+  Leave + 关连接），帧任务由 GPool 有界 join（ShutdownTimeout，见 PoolShutdownBounded）等结束。 }
 var
   GReactorConns: array of PReactorConn;
 
@@ -1999,7 +1999,7 @@ end;
   默认全直通，行为不变）。
   C4：poller 路下每连接进 reactor（单 poller 多 fd；连接可读成帧交池，
   空闲连接零 worker 占用）；回退路保持每连接任务旧语义。
-  停止时 GPool.Shutdown 等存量连接（含 writer）结束，进程可干净退出。
+  停止时 GPool 有界 join（ShutdownTimeout）等存量连接（含 writer）结束，进程可干净退出。
   C1：池上限经 GConnMaxWorkers 固定（默认 0 自适应）；线程按需启动，
   空闲容量不预创建 futex 睡眠线程（core 池语义）。 }
 procedure ServeAcceptLoop(const AListener: ITcpListener; const AHome: string;
@@ -2291,7 +2291,7 @@ begin
     Ctx^.Server.SetTurnDoneHook(@DaemonTurnDone);
   end;
   { 关停收尾：循环退出时摘除全部在挂 ctx（EOF/错/关停同路）。存量 drain
-    任务由 GPool.Shutdown 等结束；Server 释放走 FreeDeferred（reactor 不
+    任务由 GPool 有界 join（ShutdownTimeout）等结束；Server 释放走 FreeDeferred（reactor 不
     等在飞，由最后退出的 drain/turn 任务释放——绝不阻塞 reactor）。 }
   ReactorTrackConn(Ctx);
   StatsMu.Acquire;
@@ -2865,7 +2865,7 @@ end;
 { C4：在挂表（reactor 单线程独占；关停时摘除全部在挂 ctx）。
   在飞帧任务持有 Server 引用（TAgentServer.Destroy 等 FInFlight 归零），
   故关停摘除只管连接面（刷出站 + poller_remove + Server.Free +
-  Leave + 关连接），帧任务由 GPool.Shutdown 等结束。 }
+  Leave + 关连接），帧任务由 GPool 有界 join（ShutdownTimeout，见 PoolShutdownBounded）等结束。 }
 
 procedure ReactorTrackConn(const Ctx: PReactorConn);
 var
