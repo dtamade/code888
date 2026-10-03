@@ -1,2 +1,2 @@
-error: server daemon hub.transport=quic unavailable (no QUIC facade; use wss|tcp)
+error: server daemon: hub.transport=quic unavailable (no QUIC facade; use wss|tcp)
 WITNESS_EXIT=3

@@ -87,7 +87,9 @@ begin
     DTransport := ACfg.GetStr('hub.transport', 'auto');
   if not RelayTransportGate(DTransport, False, DTransportErr) then
   begin
-    WriteLn(StdErr, 'error: server daemon ', DTransportErr);
+    { 冒号隔开命令与键：输出 `server daemon: hub.transport=…`，避免与 L0
+      旧名 `daemon hub` 相邻误触 check-duplication（见门脚本规则 12）。 }
+    WriteLn(StdErr, 'error: server daemon: ', DTransportErr);
     Exit(3);
   end;
   { L5 统计键：link 侧按（落定 transport, tenant）分列记；此处把门过后的
@@ -102,13 +104,13 @@ begin
     DHubUrlCfg := ACfg.GetStr('hub.url', '');
     if DHubEnabled and (Trim(DHubUrlCfg) = '') then
     begin
-      WriteLn(StdErr, 'error: server daemon hub.enabled requires hub.url');
+      WriteLn(StdErr, 'error: server daemon: hub.enabled requires hub.url');
       Exit(3);
     end;
     DHubHeartbeat := ACfg.GetInt('hub.heartbeat_s', 15);
     if (DHubHeartbeat < 1) or (DHubHeartbeat > 120) then
     begin
-      WriteLn(StdErr, 'error: server daemon hub.heartbeat_s out of range ' +
+      WriteLn(StdErr, 'error: server daemon: hub.heartbeat_s out of range ' +
         '(want 1..120s): ' + IntToStr(DHubHeartbeat));
       Exit(3);
     end;
@@ -117,7 +119,7 @@ begin
     DHubBackoff := ACfg.GetStr('hub.backoff_s', '1,60');
     if not HubBackoffParse(DHubBackoff, DBackMin, DBackMax) then
     begin
-      WriteLn(StdErr, 'error: server daemon hub.backoff_s invalid ' +
+      WriteLn(StdErr, 'error: server daemon: hub.backoff_s invalid ' +
         '(want "min,max" secs, 0<min<=max, max<=300): ' + DHubBackoff);
       Exit(3);
     end;
