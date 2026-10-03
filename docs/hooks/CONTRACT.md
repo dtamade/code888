@@ -76,8 +76,9 @@ type THookExecutor = interface
   // observe 回调投递：立即返回；执行器须保证同一次 Fire 内按注册序执行（FIFO）
   procedure Post(const ACb: THookCallback; const ACtx: THookContext);
   // 门（Tool/Stop）回调：投递并等待裁决，等待须有界；超时/异常/投递失败 → hfrBlocked
+  // ATimeoutMs：毫秒；>0 按此等待，<=0 走执行器实例默认（生产 5000ms）
   function  InvokeGate(const ACb: THookGateCallback;
-    const ACtx: THookContext): THookFireResult;
+    const ACtx: THookContext; ATimeoutMs: Int64): THookFireResult;
   // 优雅关闭：排空后返回；调用方须在 runtime 销毁前调用
   procedure Shutdown;
 end;
@@ -85,6 +86,16 @@ end;
 // 可选注册（单例）：nil/未设置 = 同步核（现状）
 procedure SetExternalExecutor(AExecutor: THookExecutor);
 ```
+
+- **超时分级（K105）**：`RegisterGateHook` 默认 `5s`（负值→5；`0`=显式走执行器默认，测试用）；
+  `RegisterStopGateHook` 非正→`600s`；`GateTimeoutSecOf` 可查注册值；
+  外部路径 `TimeoutSec<=0` 按执行器默认等待，`GateLastError` 记
+  `timed out after executor-default timeout (GATE_EXIT_CODE=2)`（不断言具体毫秒）；
+  具体值按注册记 `timed out after <ms>ms (GATE_EXIT_CODE=2)`。
+- **observe 限流**：外部路径同类型 `10ms` 窗内只裁决门、丢弃 observe 投递（紧循环合法丢弃，门测以 `15ms` 间隔绕过）。
+- **失败文案口径**：`GateLastError` 的 `timed out after` 前缀为 fail-closed 统一文案，
+  不区分决策阻断（`hdBlock`）与真实超时/异常/投递失败——三者同归 `hfrBlocked`，
+  调用方按拒绝处理即可，无需区分。
 
 不变量 #3a-#3e 已并入 §4 #3（2026-08-15 落地修订）。内置参考实现 `THookExecutorImpl`（`code888.hooks.executor`）：专用消费者线程保 FIFO + 有界任务队列 + gate 有界等待裁决（超时/异常/投递失败 → `hfrBlocked` fail-closed）+ Shutdown 排空后 join。设计详文见 [EXECUTOR.md](./EXECUTOR.md)。B21 加固：构造容量 `<1` 抛错、构造超时 `≤0` 回落默认、荒谬等待（溢出域）不投递直接拒绝。
 

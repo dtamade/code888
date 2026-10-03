@@ -256,7 +256,10 @@
 | 核心功能 / 领域 | TC-FUNC-* / TC-DOMAIN-* | 11 | P0 |
 | 边界 | TC-EDGE-001…007 | 7 | P1 |
 | 错误 / 不变量 / 依赖 | TC-ERR-* / TC-INV-* / TC-DEP-* | 11 | P0/P1 |
-| **合计** | — | **34** | — |
+| 门档 / 执行器（§5） | EXEC-* / K105 / K5.3 / B81 / B122 | 11 | P0 |
+| **合计** | — | **45** | — |
+
+> 计数口径：`tests/phase1/test_hooks.lpr` 的 `T.Test(` 注册条目数（=二进制 `passed` 条目数）；§5 为 M10 S4/S5 门档 + §3.2 执行器增量，原 34 为同步核时代计数。
 
 ## 覆盖对照
 
@@ -272,6 +275,11 @@
 | ARCHITECTURE §6 | 注册表生命周期 | TC-FUNC-002, TC-EDGE-007 |
 | ARCHITECTURE §5.1 | 依赖方向 | TC-COMPILE-005, TC-DEP-003 |
 | module-registry | protocol + runtime | TC-DEP-003 |
+| CONTRACT §3.1 门档 | matcher 预编译 + 三档门 + 来源信任 | 门匹配过滤 / 工具否决 / 停止截断 / 预编译大小写 / 信任策略 |
+| CONTRACT §3.2 执行器 | FIFO + fail-closed + 有界等待 + 排空 | EXEC-ORDER / EXEC-GATE block+stop / EXEC-TIMEOUT / EXEC-DISPATCH / EXEC-SHUTDOWN / EXEC-CAPACITY / EXEC-GATE-OVERFLOW / EXEC-TIMEOUT-DEFAULT / K5.3 burst FIFO |
+| CONTRACT §3.1 K105 | 5s/600s 分级 + 命令门 + 文案 | 超时分级 5s/600s / 异常 fail-closed / 超时 fail-closed / invoke-command 超时 |
+| CONTRACT 载荷单源 | B69/B81 拒文 + B122 wire 形 | confirm-deny 单源 / payload wire 形 |
+| CONTRACT §3.3 中断 | turn_interrupt observe-only | 中断触发 / 载荷形 / 门停止 / 门超时 |
 
 ---
 

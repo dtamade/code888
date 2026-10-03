@@ -30,12 +30,16 @@ type
   THookExecutor = interface
     procedure Post(const ACb: THookCallback; const ACtx: THookContext);
     function  InvokeGate(const ACb: THookGateCallback;
-      const ACtx: THookContext): THookFireResult;
+      const ACtx: THookContext; ATimeoutMs: Int64): THookFireResult;
     procedure Shutdown;
   end;
 
 procedure SetExternalExecutor(AExecutor: THookExecutor);   // 单例；nil = 同步核
 ```
+
+> `ATimeoutMs`（毫秒；`<=0`=执行器实例默认，`CODE888_HOOKS_GATE_TIMEOUT_MS`）为 K105
+> 分级超时落点：`Fire` 按条目 `TimeoutSec` 换算传入（`0` 透传执行器默认）；
+> 代码签名另有同名默认值（`=CODE888_HOOKS_GATE_TIMEOUT_MS`），调用兼容。
 
 ### 内部结构
 
@@ -58,8 +62,19 @@ THookExecutorImpl
 
 ### 并发边界（对应 #3d 跨线程只读）
 
-- `HookContext` 的 `Event` 在投递时**深拷贝为堆快照**（消费者线程释放），跨线程安全；主线程的 `AEv` 在 `Fire` 返回后释放不影响执行器。
+- `HookContext` 的 `Event` 在投递时取**不可变共享快照**（`Ctx^ := ACtx`；
+  `TEvent.Payload` 为不可变 string，managed 引用计数共享即跨线程安全，
+  非逐字节堆深拷贝——措辞以此为准）；主线程的 `AEv` 在 `Fire` 返回后释放不影响执行器。
 - `Session` 是只读引用（CONTRACT 已约定）；消费者线程按 `Session` 只读面访问。**契约要求**：无法保证只读安全时，回调实现方不得投递含 `Session` 的上下文（#3d 原样保留，内置实现不越权）。
+
+### 附：命令门（K105 `InvokeGateCommand`，执行器扩展面）
+
+- `THookExecutorImpl.InvokeGateCommand(ACmd, ATimeoutSec)`：经
+  `Command('/bin/sh').Arg('-c').Arg(ACmd).Timeout(...).NewProcessGroup.MaxOutput(64KiB)`
+  执行外部命令并统一杀组；超时/异常/投递失败 → `hfrBlocked`（fail-closed）。
+  退出码 `GATE_EXIT_CODE=2` 恒为拒绝信号；`0 + 非空 StdOut` 方为放行，
+  其余一律 `hfrBlocked`（`GateLastError` 记 `timed out after ...` 前缀）。
+  门测：`TestGateInvokeCommandTimeout`（K105）。同步核无此面，纯执行器扩展。
 
 ## 3. Fire 分发改写（接线，不重构同步核）
 
