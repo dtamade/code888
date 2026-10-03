@@ -1,7 +1,12 @@
 unit code888.hooks.runner;
 
 {**
- * hooks.runner — 外部执行器单槽运行器（M10 S5 外部执行器调度面；TSingleSlotRunner 单槽计时/执行原语，TRunnerWakeChannel 唤醒通道）。
+ * hooks.runner — 通用单槽运行器原语（generic TSingleSlotRunner<T> + TRunnerWakeChannel）。
+ * 同款模式收敛自 hooks.executor（TChannel + TPlatformThreadRecord 单消费者；
+ * dirty 合并 + Pump 活性门 + ConsumeDisplay 去重 + Shutdown 排空）。
+ * 当前消费：tests/tui/test_runner.lpr（单槽语义门测）；生产 tui.statusproc
+ * 携同构单槽实现（TStatusCmdRunner，未直接实例化本泛型——同模式双实现，
+ * 合并与否待 TUI 域裁决，本单元不擅自迁移）。
  */}
 
 

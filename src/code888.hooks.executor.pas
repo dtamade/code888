@@ -27,7 +27,9 @@ uses
   code888.version;
 
 type
-  { 投递上下文：THookContext 深拷贝堆快照（跨线程只读，#3d） }
+  { 投递上下文：THookContext 不可变共享快照（跨线程只读，#3d）。
+    TEvent.Payload 为不可变 string（TOwnedJson），managed 引用计数共享即安全；
+    Session 为只读引用（调用方保证只读面线程安全，否则不得投递含 session 项）。 }
   PExecCtx = ^THookContext;
 
   PExecGateSlot = ^TExecGateSlot;

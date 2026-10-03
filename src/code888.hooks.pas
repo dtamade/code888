@@ -386,11 +386,7 @@ begin
       Exit;
   if ATimeoutSec < 0 then
     ATimeoutSec := 5;
-  if ATimeoutSec = 0 then
-    { 0=显式使用执行器默认（测试用）；保留 0 存储以触发 FGateTimeoutNs 路径 }
-  else if (AGate = gkStop) and (ATimeoutSec = 5) then
-    { 保持兼容：显式 5 若是 stop 门，调用方可覆盖；但默认 stop 经 wrapper 走 600 }
-    ;
+  { 0=显式使用执行器默认（测试用）；保留 0 存储以触发 FGateTimeoutNs 路径 }
   Result := AddGate(AType, ACb, AGate, AMatcher, ASource, ATimeoutSec);
 end;
 
@@ -499,8 +495,11 @@ begin
       F := LExec.InvokeGate(GateSnap[I].GateCb, Ctx, LTimeoutMs);
       if F = hfrBlocked then
       begin
+        { LTimeoutMs<=0 = 走执行器默认超时（实例级，测试 30ms、生产 5000ms）：
+          注册表侧不知实例默认值，文案只写“执行器默认”不断言具体毫秒，
+          避免硬编码数字在生产下失实；'timed out after' 前缀保留供门测断言 }
         if LTimeoutMs <= 0 then
-          FLastGateError := 'timed out after 30ms (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')'
+          FLastGateError := 'timed out after executor-default timeout (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')'
         else
           FLastGateError := 'timed out after ' + IntToStr(LTimeoutMs) + 'ms (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')';
         Exit(hfrBlocked);
