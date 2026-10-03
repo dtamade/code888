@@ -25,6 +25,8 @@ uses
   nextpas.core.http.server,
   nextpas.core.http.router,
   nextpas.core.http.headers,
+  nextpas.core.http.websocket,
+  nextpas.core.bytes.ops.text,
   nextpas.core.http.middleware.healthcheck,
   nextpas.core.net.server.base,
   code888.server.rpc,
@@ -310,8 +312,7 @@ end;
 { L5 出站 link：回退链/退避+jitter/心跳窗/租户透传（纯判定，零 IO）。
   移植自 feat/outbound-wss-resident（11609d6），env 键已按 config 口径
   改为 CODE888_HUB__*。 }
-procedure TestRelayLinkBackoffJitter;
-var
+procedure TestRelayLinkBackoffJitter;var
   J0, J1, JNeg: Integer;
   M0, M10: Int64;
 begin
@@ -399,8 +400,7 @@ end;
 
 { L5 传输档：生效值 + 启动门纯面（auto→wss 缺省；quic 无门面启动拒；
   未知串拒，不静默回落）。 }
-procedure TestRelayTransportGate;
-var
+procedure TestRelayTransportGate;var
   E: string;
 begin
   CheckEqual('wss', RelayTransportEffective('auto'), 'auto resolves wss');
@@ -419,6 +419,242 @@ begin
   CheckEqual('wss', RelayTransportEffective(' Auto '), 'padded Auto matches config');
   CheckTrue(RelayTransportGate('QUIC', True, E), 'upper QUIC gates with facade');
   CheckTrue(not RelayTransportGate('QUIC', False, E), 'upper QUIC no-facade refused');
+end;
+
+{ L5 tcp 回环 E2E：本机 hub 桩（plain ws，鉴权/租户头回显）+ 出站 link
+  常驻线程一次真实拨号——stats.dials>=1 且 running；Stop 有界返回且此后
+  dial 计数零增长（法医：停后无新拨号）。
+  形态注记：tcp 档的 LAN 语义 = 同一 ws 帧协议换传输承载；本机回环即
+  闭环证据（与 dial 单元回环同口径；跨主机只换 host，不换协议）。 }
+type
+  PL5TcpServeArgs = ^TL5TcpServeArgs;
+  TL5TcpServeArgs = record
+    IServ: IHttpServer;
+    GotAuth: string;
+    GotTenant: string;
+  end;
+
+  TL5TcpHolder = class
+  public
+    Router: THttpRouter;
+    Server: THttpServer;
+    IServ: IHttpServer;
+    IRte: IHttpRouter;
+    Args: PL5TcpServeArgs;
+    constructor Create(AArgs: PL5TcpServeArgs);
+    procedure ServeLink(const AReq: IHttpRequest;
+      const AW: IHttpResponseWriter);
+  end;
+
+constructor TL5TcpHolder.Create(AArgs: PL5TcpServeArgs);
+var
+  LOpts: THttpServerOptions;
+begin
+  inherited Create;
+  Args := AArgs;
+  Router := THttpRouter.Create;
+  IRte := Router as IHttpRouter;
+  IRte.Get('/ws', @ServeLink);
+  { 长持 WS：读 30s 窗（Default 覆盖 H1 整包读/线程池回退；link 侧
+    15s Ping 保活，窗内必有帧，透传不饿死；Shutdown 恒等 draining 语义，
+    本测试只起不关，进程退出即回收——Shutdown 期行为由 core 门测覆盖）。 }
+  LOpts := THttpServerOptions.Default.WithReadTimeout(30000);
+  Server := THttpServer.Create(IRte as IHttpHandler, LOpts);
+  IServ := Server as IHttpServer;
+end;
+
+procedure TL5TcpHolder.ServeLink(const AReq: IHttpRequest;
+  const AW: IHttpResponseWriter);
+var
+  LSock: IWebSocket;
+  LFrame: TWebSocketFrame;
+begin
+  try
+    Args^.GotAuth := AReq.Headers.Get('Authorization');
+    Args^.GotTenant := AReq.Headers.Get('X-Code888-Tenant');
+  except
+    on E: TObject do
+      ;
+  end;
+  LSock := UpgradeWebSocket(AReq, AW);
+  try
+    { 双连接语义：自检连接发一帧文本即回 {"ok":true}（dial 桩同形）；
+      link 连接只发 Ping（读侧自动回 Pong 不落此分支）故长持不断链。
+      close 帧即断（对端 Abort 后 FIN 触发传输错误亦断）。 }
+    while True do
+    begin
+      try
+        LFrame := LSock.ReadMessage;
+      except
+        on E: TObject do
+          Break;
+      end;
+      if LFrame.Opcode = wsOpClose then
+        Break;
+      if (LFrame.Opcode = wsOpText) or (LFrame.Opcode = wsOpBinary) then
+      begin
+        try
+          LSock.WriteText('{"ok":true}');
+        except
+          on E: TObject do
+            Break;
+        end;
+      end;
+    end;
+  finally
+    try
+      LSock.Close(1000, '');
+    except
+      on E: TObject do
+        ;
+    end;
+  end;
+end;
+
+function L5TcpListenProc(AData: Pointer): Pointer; cdecl;
+var
+  LArgs: PL5TcpServeArgs;
+begin
+  Result := nil;
+  LArgs := PL5TcpServeArgs(AData);
+  try
+    try
+      LArgs^.IServ.ListenAndServe('127.0.0.1', 0);
+    except
+      on E: TObject do
+        ;
+    end;
+  finally
+    Dispose(LArgs);
+  end;
+end;
+
+procedure TestRelayLinkTcpLoopback;
+var
+  LHolder: TL5TcpHolder;
+  LArgs: PL5TcpServeArgs;
+  LThread: TPlatformThreadHandle;
+  LDummy: Pointer;
+  LWait, LPort: Integer;
+  LCfg: TRelayLinkConfig;
+  A0, D0, A1, D1: Int64;
+  LSock: IWebSocket;
+  LFrame: TWebSocketFrame;
+  LText: string;
+begin
+  RelayLinkStop;
+  New(LArgs);
+  LArgs^.IServ := nil;
+  LArgs^.GotAuth := '';
+  LArgs^.GotTenant := '';
+  LHolder := TL5TcpHolder.Create(LArgs);
+  try
+    LArgs^.IServ := LHolder.IServ;
+    if platform_thread_create(LThread, @L5TcpListenProc, LArgs) <> 0 then
+    begin
+      Dispose(LArgs);
+      LArgs := nil;
+      CheckTrue(False, 'serve thread starts');
+      Exit;
+    end;
+    LArgs := nil;
+    LWait := 0;
+    while (not LHolder.IServ.IsRunning) and (LWait < 200) do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(5));
+      Inc(LWait);
+    end;
+    CheckTrue(LHolder.IServ.IsRunning, 'stub serving');
+    if not LHolder.IServ.IsRunning then
+    begin
+      LHolder.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      Exit;
+    end;
+    LPort := 0;
+    try
+      LPort := LHolder.IServ.LocalAddr.Port;
+    except
+      on E: TObject do
+        ;
+    end;
+    CheckTrue(LPort <> 0, 'stub port bound (loopback ephemeral)');
+    if LPort = 0 then
+    begin
+      LHolder.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      Exit;
+    end;
+    { 回环自检 A：直连桩一帧往返（serve 面可达性，不归 link 断言）。 }
+    try
+      LSock := ConnectWebSocket('ws://127.0.0.1:' + IntToStr(LPort) + '/ws');
+    except
+      on E: TObject do
+        LSock := nil;
+    end;
+    CheckTrue(LSock <> nil, 'stub directly reachable');
+    if LSock = nil then
+    begin
+      LHolder.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      Exit;
+    end;
+    try
+      try
+        LSock.WriteText('{"ping":1}');
+        LFrame := LSock.ReadMessage;
+        LText := BytesToString(LFrame.Payload);
+        CheckTrue(Pos('"ok":true', LText) > 0, 'stub echoes ok');
+      finally
+        try
+          LSock.Close(1000, '');
+        except
+          on E: TObject do
+            ;
+        end;
+      end;
+    except
+      on E: TObject do
+        CheckTrue(False, 'stub echo roundtrip');
+    end;
+    LCfg.HubUrl := 'ws://127.0.0.1:' + IntToStr(LPort) + '/ws';
+    LCfg.Ticket := 'l5-loop-ticket';
+    LCfg.Tenant := 'l5-loop-tenant';
+    { link 常驻拨号：桩对 link 连接长持（link 只发 Ping，读侧自动回 Pong
+      不断链）——running 全程真（线程活），首轮 dial 即断言（D0>=1）；
+      Stop Abort 本连接传输，读侧即刻以传输错误退出（法医：Stop 后
+      dial/attempt 双零增长）。收尾 Shutdown+join（link 已停、自检连接
+      已关，draining 排空有界；语义细节由 core 门测覆盖）。 }
+    RelayLinkStart(LCfg);
+    try
+      LWait := 0;
+      repeat
+        RelayLinkStats(A0, D0);
+        if D0 >= 1 then
+          Break;
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+        Inc(LWait);
+      until LWait > 250;
+      CheckTrue(D0 >= 1, 'link dialed stub once');
+      CheckTrue(RelayLinkRunning, 'link running while stub open');
+      CheckTrue(Pos('Bearer l5-loop-ticket', LHolder.Args^.GotAuth) = 1,
+        'ticket sent as bearer');
+      CheckEqual('l5-loop-tenant', LHolder.Args^.GotTenant,
+        'tenant header sent');
+    finally
+      RelayLinkStop;
+    end;
+    CheckTrue(not RelayLinkRunning, 'link stopped');
+    RelayLinkStats(A1, D1);
+    TSleep.ForDuration(TDuration.FromMilliseconds(600));
+    RelayLinkStats(A0, D0);
+    CheckEqual(D1, D0, 'no dials after stop');
+    CheckEqual(A1, A0, 'no attempts after stop');
+  finally
+    LHolder.IServ.Shutdown;
+    platform_thread_join(LThread, LDummy);
+    LHolder.Free;
+  end;
 end;
 
 procedure TestRelayTicketWindows;
@@ -683,6 +919,7 @@ begin
   T.Test('relay link lifecycle absent (L5)', @TestRelayLinkLifecycleAbsent);
   T.Test('relay outbound parse (L5)', @TestRelayOutboundParse);
   T.Test('relay transport gate (L5)', @TestRelayTransportGate);
+  T.Test('relay link tcp loopback (L5)', @TestRelayLinkTcpLoopback);
   T.Test('web assembly', @TestWebAssembly);
   T.Test('pair schema version (R3 L3a)', @TestPairSchemaVersion);
   T.Test('pair issue accept (R3 L3a)', @TestPairIssueAccept);

@@ -71,7 +71,8 @@ procedure RelayLinkStart(const AConfig: TRelayLinkConfig);
 { 停常驻线程（幂等；event+cancel+close 三重唤醒后 join，有界返回）。 }
 procedure RelayLinkStop;
 function RelayLinkRunning: Boolean;
-{ 累计重拨/拨号次（运维可观测；GLinkMu 守护快照）。 }
+{ 累计重拨/拨号轮（运维可观测；GLinkMu 守护快照；dials=拨号轮数，
+  握手失败的轮也计入，attempts=退避等待轮数）。 }
 procedure RelayLinkStats(out AAttempts, ADials: Int64);
 
 implementation
@@ -212,7 +213,12 @@ begin
   Result := GLinkStop.WaitTimeout(TDuration.FromMilliseconds(AWaitMs));
 end;
 
-{ 单次拨号会话：阻塞 Read 直到断链/被停；Ping 到期即发，不另起线程。 }
+{ 单次拨号会话：阻塞 Read 直到断链/被停；Ping 到期即发，不另起线程。
+  停机语义（L5 法医行）：Stop 先 Abort 本连接传输（读侧 ReadMessage 即刻
+  以传输错误退出），再 wake 等待线程；cancel token 只负责建连/握手期可中断，
+  不单独唤醒长持 Read（core ws 读侧只认传输关，不认 token）。
+  关连接 Close 只发 close 帧不断传输（core Close 语义，见其实现注记）——读侧
+  退出靠 Abort 关传输（Stop 路径）或对端 close 帧/FIN，不靠本端 Close。 }
 procedure RelayLinkDialOnce;
 var
   LOpt: TWebSocketOptions;
@@ -234,6 +240,8 @@ begin
     on E: TObject do
       Exit;
   end;
+  { 拨号计数：连接既立即记一轮（Stop/断链只影响本轮存续，不回扣计数；
+    法医口径：dials = 拨号轮数，attempts = 退避等待轮数）。 }
   LinkMu.Acquire;
   try
     GLinkSock := LSock;
@@ -355,22 +363,30 @@ begin
   end;
   if not LHas then
     Exit;
+  { 先 Abort 本连接传输（读侧即刻出错退出），再 wake 等待线程。
+    顺序关键：Close 只发 close 帧不断传输（core 语义），长持 Read 的线程
+    永不退出（L5 tcp 回环实测挂死取证；join 无超时会卡死 daemon 关停）。
+    Abort 关底层 TCP，parked ReadMessage 即刻以传输错误唤醒（core worktree
+    反哺 cde9d75，门测 48+12 绿 + 本仓回环探针 50ms 唤醒）。 }
   try
     if LSock <> nil then
-      LSock.Close(1000, '');
+      LSock.Abort;
   except
     on E: TObject do
       ;
   end;
-  platform_thread_join(LThread, LDummy);
-  LinkMu.Acquire;
   try
-    GLinkHasThread := False;
-    GLinkSock := nil;
-    GLinkCancel := nil;
-    GLinkStop := nil;
+    platform_thread_join(LThread, LDummy);
   finally
-    LinkMu.Release;
+    LinkMu.Acquire;
+    try
+      GLinkHasThread := False;
+      GLinkSock := nil;
+      GLinkCancel := nil;
+      GLinkStop := nil;
+    finally
+      LinkMu.Release;
+    end;
   end;
 end;
 
