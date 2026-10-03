@@ -157,8 +157,8 @@ function GetState: SessionSnapshot;
   预算/重试事件/审批读写经 team 锁；stream observer 并发回调由 TUI 桥
   锁串行（`TRuntimeBridge.AppendStreamDelta`）。`run_agent` 的
   `AgentCap.Parallel = False` 元数据暂未翻转（tools 模块触碰，同上留待后刀）。
-- 门测：`tests/runtime/test_team.lpr` **15 用例**（纯函数 3 + opts 5 +
-  调度 5 + turn 接线 2；并行重叠以 300ms 睡眠/550ms 线证明）。
+- 门测：`tests/runtime/test_team.lpr` **16 用例**（纯函数 3 + opts 5 +
+  调度 5 + turn 接线 2 + K5.3 登记簿锤炼 1；并行重叠以 300ms 睡眠/550ms 线证明）。
 - **纯种子叶拆分**：`code888.runtime.subagent.seeds` 拥有纯实现
  （`ParseForkTurns` / `BuildSubagentSeedMessages` / `DefaultSubagentRunOpts` /
   `PlanAuditPayload` / `SubagentConfirmReason` / `SubagentInvokeNotFoundPart` /
@@ -191,8 +191,8 @@ function GetState: SessionSnapshot;
 - **线程**：注册表锁守卫；锁序恒为注册表锁 → session 锁；`WaitJob`
   锁外等待（成员回填只取 team 锁）；析构先中断再 `Shutdown`（调用方应
   先等待，否则阻塞至成员退出）。
-- 门测：`tests/runtime/test_jobs.lpr` **13 用例**（键判定 + 注册表 9 +
-  turn 接线 3）；protocol 稳定集 +2（`job_started/finished`，§2.9.1 登记）。
+- 门测：`tests/runtime/test_jobs.lpr` **20 用例**（D32 基线 13 + E2 四 + E3 一 +
+  截帽/turn 接线/K6.4 增量；构成明细见 §3.8 E3 门测块）；protocol 稳定集 +2（`job_started/finished`，§2.9.1 登记）。
 - **跨模块说明**：`EK_JOB_*` 常量与稳定集注册落在 protocol 模块（2 行
   additive，系 protocol CONTRACT §2.9.1 明示的扩类流程；knife 5 的
   `user_message_steered` 表行一并补齐）。
@@ -344,14 +344,17 @@ function GetState: SessionSnapshot;
   无路径工具只走通道位；通道拒绝不进路径锁；路径拒绝归还通道位。
   注入链追加 `SetPathLocks`（Runtime→Cluster→TurnHost→`ITeamHost.PathLocks`，
   调用期解引，nil 回落共享表；测试桩 nil）。
-- 门测：`tests/runtime/test_sched.lpr` **15 用例**
+- 门测：`tests/runtime/test_sched.lpr` **21 用例**
  （D37 九项：默认钉死 + 映射矩阵 + 放行 + agent 通道排队/拒绝 +
   通道排队/拒绝 + 全局优先 + 同路径串行 + 50 agent 进 8 跑 42 排；
   E1 六项：占位峰值 + 排队唤醒 + 队列满具名拒绝 + 取消/超时 +
-  50 并发峰值 + 双 runtime 共享门）；
-  `tests/runtime/test_jobs.lpr` **+4**（E2：占位/落轨释 + 门满具名 +
-  表门两道独立 + 双注册表共享门）+
-  **+1**（E3：turn 文件 lane 双门贯通，读后双席位归零）。
+  50 并发峰值 + 双 runtime 共享门；K79 一项：跨通道排队不挡运行位；
+  L6 一项：meta 8/48 对齐；E4 四项：turn 帽冻结 + 小帽排队拒绝 +
+  默认装下 C9 两档 + 门占位释放）；
+  `tests/runtime/test_jobs.lpr` **20 用例**（D32 九项：key 严格判定 +
+  启动/等待/超时/取消/转前台/回注幂等/表满/未知；E2 四项：占位/落轨释 +
+  门满具名 + 表门两道独立 + 双注册表共享门；E3 一项：turn 文件 lane
+  双门贯通读 + 双席位归零；截帽/turn 接线四项 + K6.4 两项）。
 ### 3.8 八方法 + 五端口（runtime-caller-migrate 落地）
 
 > 映射与迁移清单见 [`bridge-migration.md`](bridge-migration.md) §7–§8。

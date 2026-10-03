@@ -11,6 +11,9 @@ unit code888.runtime.coord;
  * Zero session/server deps (assert via check-modules: only core.base/protocol).
  * Reference ruling: single-writer admission is adopted from grok coordinator
  * bookkeeping; cross-session mailbox is rejected (members belong to one team).
+ * Bound semantics: Entries 含终态（done/failed）常驻为有界记账，MaxQueued
+ * 实为总量帽（含历史，不自动剪终态；需排队帽语义时调用方先剪终态，后刀补
+ * CoordPruneFinished——本轮只钉死语义，零行为改动）。
  */}
 
 {$I nextpas.core.settings.inc}

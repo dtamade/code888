@@ -207,6 +207,12 @@
 | TC-SCHED-013 gate cancel timeout | 已取消/60ms 超时具名拒绝 |
 | TC-SCHED-014 gate fifty peak | 50 并发峰值 ≤ agent 帽，排空零残留 |
 | TC-SCHED-015 gate shared runtimes | 双 runtime 共门：lane 满排队，文件通道仍可运行 |
+| TC-SCHED-016 cross-channel no-block (K79) | agent 排队时 file 运行位空闲直接 run；Enter 快径同理（排队深度≠运行占用） |
+| TC-SCHED-017 meta aligned (L6) | meta 8/48 与 agent lane 对齐（C3 瞬时准入防 turn 洪泛误伤） |
+| TC-SCHED-018 turn caps frozen (E4/C10) | turn 8/128；通道名 `turn`（运行位跟 turn 池走，排队位跟 C9 最大档走） |
+| TC-SCHED-019 turn lane queue/reject | 小帽 2 跑 + 2 排，第 5 个具名拒绝 |
+| TC-SCHED-020 turn fits C9 tiers | 默认 8 跑 + 128 排装下 C9 两档（136 ≥ 128，第 137 个才拒绝；全局 144 不先挡 turn） |
+| TC-SCHED-021 turn gate tryenter/leave | turn 小帽占位/拒绝具名/Leave 后恢复 |
 | TC-JOB-GATE-001 gate slot | 后台启动占 1 席位；WaitJob 落轨后归零 |
 | TC-JOB-GATE-002 gate full rejects | 门满具名 agent 拒绝 |
 | TC-JOB-GATE-003 table and gate distinct | 表满与门满两道独立拒绝（表优先 job table full） |
@@ -321,8 +327,8 @@
 | 错误处理 | TC-ERR | 4 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| 调度策略 | TC-SCHED | 15 | P0 |
-| **合计** | — | **52** | — |
+| 调度策略 | TC-SCHED | 21 | P0 |
+| **合计** | — | **58** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
@@ -345,6 +351,8 @@
 | CONTRACT §6 M8 S14 有界重试 | TC-ERR-005..010（phase1） |
 | CONTRACT §3.8 D37 调度策略 | TC-SCHED-001..009（test_sched：默认/映射/放行/agent 通道/通道/全局/同路径/50 agent） |
 | CONTRACT §3.8 E1 门与接线 | TC-SCHED-010..015（test_sched：占位峰值/排队唤醒/队列满具名/取消超时/50 并发峰值/共享门） |
+| CONTRACT §3.8 K79 跨通道 | TC-SCHED-016（test_sched：排队深度≠运行占用，跨通道排队不挡运行位） |
+| CONTRACT §3.8 L6/E4 通道 | TC-SCHED-017..021（test_sched：meta 对齐 + turn 冻结/小帽/装下 C9/门占位释放） |
 | CONTRACT §3.8 E2 后台接线 | TC-JOB-GATE-001..004（test_jobs：占位落轨释/门满具名/表门两道/双注册表共享门） |
 | CONTRACT §3.8 E3 文件 lane | TC-JOB-GATE-005（test_jobs：turn 双门贯通读+双席位归零） |
 
