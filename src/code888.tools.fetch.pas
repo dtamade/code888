@@ -351,7 +351,7 @@ begin
   end;
   { 截断：先裁 max_bytes（防内存风暴），再过 S4 全局帽单源。
     max_bytes 触发的 marker 必须在 TruncateToolResult 之前落定——全局帽
-    只在超 51200 时改写，200B 级用例 marker 原样保留（见 K3 门测）。 }
+    只在超 MAX_TOOL_OUTPUT_BYTES（64KiB）时改写，200B 级用例 marker 原样保留（见 K3 门测）。 }
   if Length(Body) > MaxB then
   begin
     SetLength(Body, MaxB);

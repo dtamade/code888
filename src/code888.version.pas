@@ -52,7 +52,7 @@ const
   // K1.1: 缺键档位迁移截止（ppUnspecified 兼容旧语义至该版本，其后按 read-only 收紧；
   // 改值先改 pin，见 version CONTRACT §5）
   CODE888_PERMISSION_DEPRECATION_DUE = '0.2.0';
-  // 工具/注入/韧性上限（复用单源：tools 50KB/2000行/64/8192 + exec 默认 2min（锚 opencode 2min；codex 10s 偏短不取），server 32KB/128KB，provider/http 10s/1MiB/5s）
+  // 工具/注入/韧性上限（复用单源：tools 64KiB/2000行/64/8192 + exec 默认 2min（锚 opencode 2min；codex 10s 偏短不取），server 32KB/128KB，provider/http 10s/1MiB/5s）
   CODE888_TOOL_OUTPUT_MAX_LINES = 2000;
   CODE888_TOOL_OUTPUT_MAX_BYTES = 65536;
   CODE888_TOOL_EXEC_DEFAULT_TIMEOUT_MS = 120000;

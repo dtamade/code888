@@ -192,7 +192,7 @@ Decide(spec, ctx) → Decision
 | S1 | 路径安全修复 | codex sandboxing | `IsPathSafe` 前缀边界 bug：`/repo-evil` 不得匹配 `/repo`；用 `PathStartsWithRoot` 式检查 |
 | S2 | ListToolSpecs / FindToolSpec | opencode ApplicationTools | 注册表完整查询 API |
 | S3 | Runtime 工具执行闭环 | codex orchestrator | `tool_use → Decide → Invoke → tool_result → re-infer` 循环 |
-| S4 | 输出截断 | opencode ToolOutputStore | MAX_LINES=2000 / MAX_BYTES=50KB（codeServer888 §5b 修订刀对齐 64KiB + `truncated:true`，L6）；JSON 截断降级 trbText |
+| S4 | 输出截断 | opencode ToolOutputStore | MAX_LINES=2000 / MAX_BYTES=64KiB（L6 codeServer888 §5b 修订刀已对齐 + `truncated:true`）；JSON 截断降级 trbText |
 | S5 | 并发调度 | codex parallel.rs | ThreadPool + SubmitDirect；PermissionClass 驱动 |
 | S6 | ToolExposure | codex ToolExposure | Direct/Deferred/Hidden 三级暴露 |
 | S7 | 进度流式 | grok ToolStream | TToolProgress + 回调 + nil 安全 |

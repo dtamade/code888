@@ -337,7 +337,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 | D34 | 压缩可解释：每次压缩落决策事件（保留了哪几 turns、为什么；见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md)） |
 | D35 | review 门槛：高风险命令默认第二模型复核，可配关（见 [`tools/CONTRACT.md`](./tools/CONTRACT.md)） |
 | D36 | Esc 路由：modal > 运行中任务 > composer，写死顺序（见 [`tui/CONTRACT.md`](./tui/CONTRACT.md)） |
-| D37 | 调度策略：全局准入 + 分资源通道（agent 8/48、文件 8/32、执行 4/16、网络 4/16、媒体 2/8、元 8/32；全局 16 运行 / 144 排队（C10 由 64 上调，见 runtime CONTRACT §3.8 E4：最深单通道排队 128 + 16 余量）；超限排队，队列满拒绝（fail-closed 具名）；agent 数只定队列深度，不定线程数；E1 前景接线 + E2 后台接线 + E3 文件 lane 双门（通道位 + 同路径读共享写独占锁，写优先防饿死）+ 进程共享门与锁表（见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md) §3.8） |
+| D37 | 调度策略：全局准入 + 分资源通道（agent 8/48、文件 8/32、执行 4/16、网络 4/16、媒体 2/8、元 8/48（L6 codeServer888 §6b 修订刀：与 agent lane 对齐）；全局 16 运行 / 144 排队（C10 由 64 上调，见 runtime CONTRACT §3.8 E4：最深单通道排队 128 + 16 余量）；超限排队，队列满拒绝（fail-closed 具名）；agent 数只定队列深度，不定线程数；E1 前景接线 + E2 后台接线 + E3 文件 lane 双门（通道位 + 同路径读共享写独占锁，写优先防饿死）+ 进程共享门与锁表（见 [`runtime/CONTRACT.md`](./runtime/CONTRACT.md) §3.8） |
 
 ---
 
