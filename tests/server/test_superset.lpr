@@ -15,6 +15,9 @@ uses
   code888.protocol,
   code888.session,
   code888.shared.tokens,
+  code888.shared.jsonscalar,
+  code888.shared.text,
+  code888.shared.shell,
   code888.server.superset,
   code888.tui.tree;
 
@@ -211,6 +214,95 @@ begin
   CheckFalse(DaemonRulesToText('not json', Txt, Err), 'bad frame false');
 end;
 
+{ D5 纯数据等价覆盖：shared 四单元在既有 test_superset 二进制内补用例（不新增 Makefile 目标；RetryWait 仅测 nil/非正零等待快返，不测时序）。 }
+procedure TestSharedTokensExtraBoundaries;
+begin
+  CheckEqual('999', code888.shared.tokens.FormatTokensCompact(999), '999 passthrough');
+  CheckEqual('1K', code888.shared.tokens.FormatTokensCompact(1000), '1000 -> 1K');
+  CheckFalse(code888.shared.tokens.RetryWait(nil, 0), 'RetryWait nil/0 absorbs False');
+  CheckFalse(code888.shared.tokens.RetryWait(nil, -5), 'RetryWait nil/negative absorbs False');
+end;
+
+procedure TestSharedJsonScalarDefaults;
+var
+  Doc: IJsonDocument;
+  V: string;
+begin
+  Doc := JsonParse('{"name":"a","n":7,"b":true}');
+  CheckTrue(not Doc.HasError, 'scalar fixture parses');
+  CheckEqual('a', JsonScalarStr(Doc.Root, 'name', 'def'), 'str hit');
+  CheckEqual('def', JsonScalarStr(Doc.Root, 'missing', 'def'), 'str missing default');
+  CheckEqual('def', JsonScalarStr(Doc.Root, 'n', 'def'), 'str wrong type default');
+  CheckEqual(Int64(7), JsonScalarInt(Doc.Root, 'n', -1), 'int hit');
+  CheckEqual(Int64(-1), JsonScalarInt(Doc.Root, 'name', -1), 'int wrong type default');
+  CheckTrue(JsonScalarBool(Doc.Root, 'b', False), 'bool hit');
+  CheckTrue(JsonScalarBool(Doc.Root, 'missing', True), 'bool missing default');
+  CheckTrue(TryJsonScalarStr('{"k":"v"}', 'k', V), 'text entry hit');
+  CheckEqual('v', V, 'text entry value');
+  CheckFalse(TryJsonScalarStr('{"k":7}', 'k', V), 'text entry wrong type false');
+  CheckFalse(TryJsonScalarStr('not json', 'k', V), 'text entry bad json false');
+  CheckFalse(TryJsonScalarStr('', 'k', V), 'text entry empty false');
+end;
+
+procedure TestSharedTextPure;
+begin
+  CheckEqual('lf', TextDetectLineEnding('a' + #10), 'detect lf');
+  CheckEqual('crlf', TextDetectLineEnding('a' + #13 + #10), 'detect crlf');
+  CheckEqual('cr', TextDetectLineEnding('a' + #13 + 'b'), 'detect cr');
+  CheckEqual('none', TextDetectLineEnding('abc'), 'detect none');
+  CheckEqual('a' + #10 + 'b' + #10 + 'c',
+    TextNormalizeToLF('a' + #13 + #10 + 'b' + #13 + 'c'), 'normalize CRLF+CR to LF');
+  CheckEqual('a' + #13 + #10 + 'b',
+    TextConvertBackToEOL('a' + #10 + 'b', 'crlf'), 'convert back crlf');
+  CheckEqual('a', StripOneTrailingNewline('a' + #10), 'strip LF');
+  CheckEqual('a', StripOneTrailingNewline('a' + #13 + #10), 'strip CRLF');
+  CheckTrue(HasUtf8Bom(#$EF + #$BB + #$BF + 'hi'), 'has BOM');
+  CheckFalse(HasUtf8Bom('hi'), 'no BOM');
+  CheckEqual('hi', StripUtf8Bom(#$EF + #$BB + #$BF + 'hi'), 'strip BOM');
+  CheckEqual('ascii', SniffTextKind('hi'), 'sniff ascii');
+  CheckEqual('utf8', SniffTextKind(#$C3 + #$A9), 'sniff utf8');
+  CheckEqual('binary', SniffTextKind('a' + #0 + 'b'), 'sniff binary on NUL');
+end;
+
+procedure TestSharedShellPure;
+var
+  A: TStringArray;
+begin
+  CheckEqual('bash', ShellKindNormalize(' Bash '), 'normalize trim+lower');
+  CheckTrue(IsKnownShell('bash'), 'known bash');
+  CheckFalse(IsKnownShell('fish'), 'unknown fish');
+  CheckFalse(IsKnownShell('git-bash'), 'git-bash not in known set');
+  CheckEqual('&', ShellChainSeparator('cmd'), 'cmd chains &');
+  CheckEqual(';', ShellChainSeparator('bash'), 'posix chains ;');
+  CheckEqual(';', ShellChainSeparator('fish'), 'unknown chains ; default');
+  CheckTrue(ShellHasUnixUtils('bash', 'linux'), 'bash linux has utils');
+  CheckFalse(ShellHasUnixUtils('bash', 'win32'), 'bash win32 no utils');
+  CheckTrue(ShellHasUnixUtils('git-bash', 'win32'), 'git-bash win32 has utils');
+  CheckFalse(ShellHasUnixUtils('cmd', 'linux'), 'cmd no utils');
+  CheckEqual('powershell', DefaultShellForPlatform('win32'), 'win32 default');
+  CheckEqual('zsh', DefaultShellForPlatform('darwin'), 'darwin default');
+  CheckEqual('sh', DefaultShellForPlatform('linux'), 'linux default');
+  CheckEqual('bash', SelectShellCascade('bash', 'sh', 'linux'), 'explicit wins');
+  CheckEqual('bash', SelectShellCascade('fish', 'bash', 'linux'), 'detected fallback');
+  CheckEqual('sh', SelectShellCascade('fish', 'fish', 'linux'), 'platform default');
+  A := SplitPathEnv('/a:/b;;/c');
+  CheckEqual(Int64(3), Int64(Length(A)), 'split 3 segs');
+  CheckEqual('/a', A[0], 'seg0');
+  CheckEqual('/b', A[1], 'seg1');
+  CheckEqual('/c', A[2], 'seg2');
+  CheckEqual('bash', ShellExeFor('bash'), 'exe bash');
+  CheckEqual('', ShellExeFor('fish'), 'exe unknown empty');
+  A := PosixShArgv('echo');
+  CheckEqual(Int64(3), Int64(Length(A)), 'posix argv 3');
+  CheckEqual('/bin/sh', A[0], 'posix sh path');
+  CheckEqual('-c', A[1], 'posix -c');
+  A := ShellStartArgs('bash', 'echo hi');
+  CheckEqual(Int64(2), Int64(Length(A)), 'bash start 2');
+  CheckEqual('-c', A[0], 'bash -c');
+  A := ShellStartArgs('fish', 'x');
+  CheckEqual(Int64(0), Int64(Length(A)), 'unknown start nil');
+end;
+
 begin
   T := TTestSuite.Create('code888.server.superset');
   T.Test('truncates 80 not split UTF8', @TestTruncates80_NotSplitUTF8);
@@ -220,6 +312,10 @@ begin
   T.Test('L2-3 local snapshot renders (codeServer888 L2)', @TestL23LocalSnapshotRenders);
   T.Test('L2-3 snapshot plain edges (codeServer888 L2)', @TestL23SnapshotPlainEdges);
   T.Test('L2-4 rules text edges (codeServer888 L2)', @TestL24RulesTextEdges);
+  T.Test('shared tokens extra boundaries (D5)', @TestSharedTokensExtraBoundaries);
+  T.Test('shared jsonscalar defaults (D5)', @TestSharedJsonScalarDefaults);
+  T.Test('shared text pure (D5)', @TestSharedTextPure);
+  T.Test('shared shell pure (D5)', @TestSharedShellPure);
   if not T.Run then
     Halt(1);
 end.

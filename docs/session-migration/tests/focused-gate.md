@@ -131,11 +131,11 @@
 |------|------|
 | 超 `CODE888_SESSION_PATCH_MAX_BYTES` patch/单文件 | 分型 `capture-too-large` |
 
-**TC-EDGE-003**：untracked 二进制拒（T6 裁决前现状）
+**TC-EDGE-003**：untracked 二进制对称（T6 已落地）
 
 | 输入 | 预期 |
 |------|------|
-| untracked 二进制文件 | 分型 `capture-binary`；对称策略由 T6 裁决后同步 |
+| untracked 二进制文件 | base64 全量段往返（`CBinPatchMark`），不再分型 `capture-binary`（该分型历史保留）；apply 剥离直接落盘 |
 
 **TC-EDGE-004**：discard 空清单早返
 

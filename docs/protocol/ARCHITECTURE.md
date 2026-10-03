@@ -45,15 +45,21 @@ Surfaces (cli / tui / server)
 ┌─────────────────────────────────────────────┐
 │              code888.protocol                 │  facade
 ├──────────────┬──────────────┬───────────────┤
-│ .types       │ .construct   │ .validate     │
-│  全部 type   │  Make*       │  Validate*    │
+│ .types       │ .validate    │ .fold         │
+│  全部 type   │  Validate*   │  流式折叠     │
+│  + Make*构造 │  + TryStr*   │  Init/Apply/  │
+│  + 枚举编解码 │              │  Finish/Fold  │
+│  + 派生投影   │              │               │
 ├──────────────┴──────────────┼───────────────┤
-│ .codec（JSON ↔ 域类型）      │  派生查询     │
+│ .codec（JSON ↔ 域类型）      │  （派生查询在  │
+│  + 事件构造                 │   types 内）   │
 └─────────────────────────────┴───────────────┘
          │
          ▼
   nextpas.core.json
 ```
+
+无 `code888.protocol.construct` 单元（见 CONTRACT §7；`uses` 之无法编译）。
 
 M1 可先单 unit，**语义边界**仍按上图，避免将来把 IO 塞进 types。
 

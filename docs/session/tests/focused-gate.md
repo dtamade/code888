@@ -25,7 +25,7 @@
 
 ## 1. 域矩阵（9 子域；`tests/session/test_session.lpr` 单文件 141 用例）
 
-### D-core：消息轨 / Load-List / Budget / 绑定 / 快照（约 57）
+### D-core：消息轨 / Load-List / Budget / 绑定 / 快照 / 只读 cursor（约 58）
 
 | 门测 | 断言 |
 |------|------|
@@ -44,6 +44,7 @@
 | bind persist / hidden / delete / K84 rename | `TestBindPersistInMeta`, `TestHiddenFilteredFromList`, `TestDeleteSessionRemovesDir`, `TestK84RenameSessionDisk` |
 | ERR corrupt line / readonly / blank lines | `TestCorruptLineNumber`, `TestAppendReadonlyFails`, `TestBlankLinesInEventsSkipped` |
 | K87 interleave / concurrent stress / terminated rename | `TestK87InterleavedMetaSnapshot`, `TestK87ConcurrentAppendTitleStress`, `TestK87RenameTerminatedRaises` |
+| R3 L1a 只读 cursor | `TestEventCursorFind`：`m2/m3` 行位递增、未知 id 即 0（CONTRACT §6.3 只读语义：物理行 1-based 含空白、0 不抛、遇坏即止、不愈合 torn-tail、非窗口下标） |
 
 ### D-checkpoint：多域检查点（20）
 
