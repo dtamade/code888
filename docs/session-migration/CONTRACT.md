@@ -65,7 +65,7 @@ function MoveSessionWithChanges(const AHome: string; const ARegistry: TProjectRe
 
 - 全族 `ESessionOpFailed`，`CreateEx(Msg, Recovery)` 第二参数即分型：
   `capture`（无 manager/非仓）、`capture-too-large`（四处 10MB 熔断）、
-  `capture-binary`（untracked 二进制）、`apply`（无 manager/非仓）、
+  `capture-binary`（历史保留：T6 前 untracked 二进制拒因，现对称 base64 全量段已不再触发）、`apply`（无 manager/非仓）、
   `apply-dirty`（目标触及路径脏，tracked/untracked 各一形）、
   `apply-conflict`（二进制段损坏/超限/写失败、`ApplyPatch` 失败转译）、
   `discard`（无 manager/非仓）。

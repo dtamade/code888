@@ -143,13 +143,32 @@
 | 输入 | 预期 |
 |------|------|
 | MakeEvent 五字段 | ValidateEvent：Id/Ts/Source/Kind 非空则通过；缺一失败 |
-| `IsStableEventKind` | P0 表内 kind → True；随意串 → False |
+| `IsStableEventKind` | P0 表内 kind → True（含 `checkpoint_created/rolled_back/plan_approved/plan_denied` 四新增；随意串 → False |
 
 ### TC-FUNC-012：Phase 缺省
 
 | 输入 | 预期 |
 |------|------|
 | 未设 Phase | mpNone；序列化可省略 phase 键 |
+
+### TC-FUNC-013：思考时长 + 折叠盖章 + 中断指纹（K68/K71/K73）
+
+| 输入 | 预期 |
+|------|------|
+| `MakeThinkingPart` 缺省 | `DurationMs=0`（未知）；`PartToJSON` 省 `duration_ms` 键；回读仍 0（旧存档兼容） |
+| `DurationMs=4200` | 编解码往返保真（`TestThinkDurationCodec`） |
+| `FoldStreamDeltas(...,AThinkMs)` | 单值仅盖首个 `pkThinking`；0 不盖（`TestFoldStampsThinkDuration`） |
+| `FoldStreamDeltas(...,AThinkMsList)` | 按序盖第 k 个 `pkThinking`（>0 才盖，短表余下不盖；`TestFoldStampsMultipleThinkDurations`） |
+| `StreamDeltasTransportBroken` | 含 `transport_error` 类 `sdkError` 即 True；确定性错误不重试（`TestStreamBreakDetect` 语义，runtime 唯一判定源） |
+
+### TC-FUNC-014：审批拒因 + 附带编解码（S10/S8）
+
+| 输入 | 预期 |
+|------|------|
+| `TConfirmCallback` | 含 `out AFeedback`（B69 拒因通道；''=无理由，批准恒 ''） |
+| `ToolCapabilitiesToJSON` 往返 | S8 默认往返一致 |
+| `ToolCallToJSON/ToolResultToJSON` | 单向附带工具存在（调试/投影用，无 TryFrom） |
+| `EmptyOwnedJsonObject/DefaultCompactKnobs/PartKindName` | 空对象/'{}'、压缩默认（尾 5 轮 + 近 10 条）、别名 = `PartKindToStr` |
 
 ---
 
@@ -300,19 +319,19 @@
 | 类别 | 前缀 | 约数 | 优先级 |
 |------|------|------|--------|
 | 编译/文档 | TC-COMPILE / TC-DOC | 7 | P0 |
-| 功能 | TC-FUNC | 12 | P0 |
+| 功能 | TC-FUNC | 14 | P0 |
 | 编解码 | TC-CODEC | 6 | P0 |
 | 边界 | TC-EDGE | 6 | P1 |
 | 错误 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
-| **合计** | — | **~40** | — |
+| **合计** | — | **~42** | — |
 
 ### 覆盖对照
 
 | CONTRACT | 用例 |
 |----------|------|
-| §2 类型 | COMPILE-003..006, FUNC-001..012 |
-| §3 API | FUNC + CODEC |
+| §2 类型（含 DurationMs/4 新增 kind/共享词表） | COMPILE-003..006, FUNC-001..012, FUNC-013..014 |
+| §3 API（含 Fold 重载/TransportBroken/附带编解码） | FUNC + CODEC |
 | §4 序列化 / 禁 tools | CODEC-001..002, FUNC-003 |
 | §5 错误 | ERR-*, CODEC-003..004 |
 | §6 不变量 | INV-* |

@@ -110,6 +110,7 @@ type TPart = record
   ToolUse    : TToolCall     // pkToolUse
   ToolResult : TToolResult   // pkToolResult
   ImageRef   : string        // pkImage：URL 或 data URI
+  DurationMs : Int64         // K68：思考窗口时长，仅 pkThinking 有效；0=未知（旧存档/无测量）
 end;
 ```
 
@@ -118,12 +119,12 @@ end;
 | Kind | 有效字段 | 其它字段 |
 |------|----------|----------|
 | `pkText` | `Text` | 须空/默认；`ValidatePart` 可强制清零 |
-| `pkThinking` | `Text` | 同上 |
+| `pkThinking` | `Text` + 可选 `DurationMs`（>0 才有意义；0=未知） | 同上 |
 | `pkToolUse` | `ToolUse`（Id/Name/Input/Status） | `Text`/`ImageRef` 空 |
 | `pkToolResult` | `ToolResult` | 同上 |
 | `pkImage` | `ImageRef` 非空（校验策略见 §5） | `Text` 空 |
 
-**JSON：** 每个 Part 对象 **必须** 有 `"kind"`。  
+**JSON：** 每个 Part 对象 **必须** 有 `"kind"`；`pkThinking` 的 `duration_ms` 仅 `>0` 才发（缺省键=旧版兼容，回读缺省即 0）。  
 **范围：** 仅五类。`file_ref` / 通用 media / audio / encrypted **后移**（扩展须改本文 + Dn）。
 
 ### 2.4 Message
@@ -351,6 +352,10 @@ end;
 | `job_finished` | 后台任务完成（Wave 2 刀 7，D32；output 截帽） | `{"id":"<job_id>","ok":Bool,"state":"done"\|"failed"\|"cancelled","output":"..."}` |
 | `user_message_interjected` | 插话抢占审计（Wave 2 刀 8；本体另行 RecordMessage） | `{"id":"<ij_id>","target":"interrupt","text":"..."}` |
 | `memory_recalled` | 记忆召回决策（K6.2；沿 D34 可解释模式） | `{"chunk_ids":["mem-1",...],"reason":"recall:<query> hits=<n>"}` |
+| `checkpoint_created` | 检查点创建（Wave 3 刀 10；本体 checkpoints 目录 + JSON 索引） | 检查点 id + 水位 |
+| `checkpoint_rolled_back` | 检查点回滚 marker（Wave 3 刀 10；供 Load fold，不改写 events.jsonl） | `drop_messages/kept/fs_restored/git_restored` |
+| `plan_approved` | plan 交互式批准审计（B68；仅用户经确认通道批准落盘） | 批准轨 |
+| `plan_denied` | plan 交互式拒绝审计（B69；含用户拒因） | 拒因轨 |
 
 **扩展：** 新 kind 必须改本文 + focused-gate + 消费方；**禁止**实现私自发明主路径 kind。  
 **未知 kind（读侧）：** session 可保留原始行（前向兼容）或按策略跳过并记警告——**写入侧** P0 只许上表。
@@ -426,24 +431,35 @@ function ApprovalStoreHas(const Store: TApprovalStore;
 function ApprovalStorePut(var Store: TApprovalStore;
   const AKey: string; AApproved: Boolean): Boolean;
 function EmptyApprovalStore: TApprovalStore;
-{ S10: 审批回调——由上层提供，返回用户决策 }
+{ S10: 审批回调——由上层提供，返回用户决策；B69 拒因通道：拒绝附理由
+  时经 AFeedback 回传（''=无理由；批准/静默实现恒置 ''） }
 type TConfirmCallback = function(const AToolName, AReason: string;
-  out AApproved: Boolean): Boolean;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
 
 function EmptyUsage: TTokenUsage;
 function EmptyBudget: TBudget;
+function EmptyOwnedJsonObject: TOwnedJson;  // 空对象 '{}' 构造（codec 空载荷回退同源）
+function PartKindName(const K: TPartKind): string;  // 兼容别名 = PartKindToStr，新代码用 PartKindToStr
+function DefaultCompactKnobs: TCompactKnobs;  // Wave 3 刀 9 压缩旋钮默认（尾 5 轮 + 近 10 条 + 剪枝开；预算关 = 零行为变化）
 ```
+
+> 跨面共享词表（零 code888 依赖，`types` 内聚，门面透传）：`TTurnCancelPreference(cpAlwaysStop/cpAlwaysContinue/cpAsk)`（Wave 2 刀 8 取消偏好，默认 `cpAlwaysStop`=现行语义）、`TCompactKnobs{TailTurns,PreserveRecent,PruneToolResults,TokenBudget,AutoCompact}`（Wave 3 刀 9 预算化压缩旋钮）、`TInt64Array`（K73 多段思考时长表）、`TToolSpecArray`（工具声明表）。归属裁定：纯数据词表寄 protocol，避免 runtime/tui 循环与重复；语义解释权在消费面（runtime/tui），protocol 只存形状与默认。
 
 ### 3.2 名称与枚举编解码
 
 ```pascal
-function PartKindToStr / TryStrToPartKind
+function PartKindToStr / TryStrToPartKind (+ PartKindName 兼容别名)
 function RoleToStr / TryStrToRole          // 失败 → False，不猜测
+function PhaseToStr / TryStrToPhase        // ''/'none' → mpNone；未知 → False（缺省兼容）
 function StreamDeltaKindToStr / TryStrToStreamDeltaKind
 function FinishReasonToStr / TryStrToFinishReason
 function ToolStatusToStr / TryStrToToolStatus
 function PermissionClassToStr / TryStrToPermissionClass
+function ToolResultBodyKindToStr / TryStrToToolResultBodyKind  // json | text | error
+function SideEffectToStr / TryStrToSideEffect                  // none | filesystem | process | network | session_meta
+function ToolExposureToStr / TryStrToToolExposure              // S6：direct | deferred | hidden
 function ErrorStagePrefix(Stage: TErrorStage): string  // '[Inferring]' 等
+function ErrorHasStagePrefix(const Err: string): Boolean  // 首段含三阶段前缀任一
 ```
 
 ### 3.3 校验
@@ -481,6 +497,12 @@ function InitAssistantBuild: TAssistantBuild;
 function ApplyStreamDelta(var B; const D: TStreamDelta; out Err): Boolean;
 function FinishAssistantMessage(const B; const Id; out M; out Err): Boolean;
 function FoldStreamDeltas(const Deltas; const Id; out M; out Err): Boolean;
+{ K68/K73：思考时长盖章重载——单值 AThinkMs（=0 不盖）仅盖首个 pkThinking；
+  列表 AThinkMsList 按序盖第 k 个 pkThinking（>0 才盖，短表余下不盖，向后兼容） }
+function FoldStreamDeltas(const Deltas; const Id; out M; out Err; AThinkMs: Int64): Boolean; overload;
+function FoldStreamDeltas(const Deltas; const Id; out M; out Err; const AThinkMsList: TInt64Array): Boolean; overload;
+{ K71：头后流中断判定——deltas 含 transport_error 类 sdkError 即 True（字符串指纹域，存档兼容；确定性错误绝不重试，runtime 整轮重试唯一判定源） }
+function StreamDeltasTransportBroken(const ADeltas: array of TStreamDelta): Boolean;
 ```
 
 **纪律：** Fake / 门测 / runtime **共用**此路径；禁止在测试里重实现折叠。
@@ -489,10 +511,13 @@ function FoldStreamDeltas(const Deltas; const Id; out M; out Err): Boolean;
 
 ```pascal
 function MessageToJSON / TryMessageFromJSON
-function PartToJSON / TryPartFromJSON
+function PartToJSON / TryPartFromJSON            // pkThinking 的 duration_ms 仅 >0 才发（K68，缺省兼容）
 function EventToJSON / TryEventFromJSON          // 一行 events.jsonl 的对象体
 function StreamDeltaToJSON / TryStreamDeltaFromJSON  // 测试/回放友好；非落盘权威
 function ToolSpecToJSON / TryToolSpecFromJSON
+function ToolCapabilitiesToJSON / TryToolCapabilitiesFromJSON  // S8 附带工具（能力声明往返）
+function ToolCallToJSON(const C: TToolCall): string            // 附带工具（单向；调试/投影用，无 TryFrom）
+function ToolResultToJSON(const R: TToolResult): string        // 附带工具（单向；同上）
 ```
 
 失败路径返回 False + 错误串；**不**抛业务异常作为主 API（实现若用异常须可映射到 False）。
@@ -518,7 +543,7 @@ function ToolSpecToJSON / TryToolSpecFromJSON
   "budget": { "tokens_used": 0, "tokens_limit": 0, "tools_used": 0, "tools_limit": 0 },
   "parts": [
     { "kind": "text", "text": "…" },
-    { "kind": "thinking", "text": "…" },
+    { "kind": "thinking", "text": "…", "duration_ms": 4200 },
     { "kind": "tool_use", "id": "call_1", "name": "ReadFile", "input": {}, "status": "pending" },
     { "kind": "tool_result", "id": "call_1", "ok": true, "body_kind": "text", "text": "…" },
     { "kind": "image", "image_ref": "https://…" }
@@ -526,7 +551,7 @@ function ToolSpecToJSON / TryToolSpecFromJSON
 }
 ```
 
-**禁止**顶层 `"tools": [...]`。
+**禁止**顶层 `"tools": [...]`。`thinking` 的 `duration_ms` 仅 `>0` 才出现（K68；缺省=0=未知，旧存档兼容）。
 
 ### 4.3 Event JSON（示意）
 

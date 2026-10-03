@@ -57,7 +57,7 @@ flowchart TD
 tracked 走 core `WorkdirPatchText` 单源连缀（`220-226`）+ `DiffWorkingTreeEx`
 文件清单（`200-219`）；二进制腿（空 hunk）追加 base64 全量段（`228-269`）；
 untracked 走 `StatusEntries` 清单逐文件读字节拼 `new file` hunk（`272-341`），
-NUL 即拒、二进制不对称现状见 CONTRACT §3.7（T6 裁决）。
+NUL 即 base64 全量段（T6 对称已落地，见 CONTRACT §3.7；旧“不对称拒”已作废）。
 
 ### 3.2 apply 双引擎
 
@@ -82,5 +82,5 @@ NUL 即拒、二进制不对称现状见 CONTRACT §3.7（T6 裁决）。
 1. 三段式顺序 capture→apply→Move→discard，破坏性最后。
 2. scope 相对化 + 宿主回填守卫 + index=preserve/untracked=remove + ignored 不动。
 3. 10MB 熔断 `CODE888_SESSION_PATCH_MAX_BYTES` 四处。
-4. 错误分型 capture/apply/apply-dirty/apply-conflict/discard。
+4. 错误分型 capture/capture-too-large/apply/apply-dirty/apply-conflict/discard（capture-binary 历史保留，现不再触发）。
 5. `Apply` 消歧互链（worktree 主源 ↔ 本模块主源）。

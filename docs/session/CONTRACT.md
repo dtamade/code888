@@ -178,12 +178,13 @@ function  ForkSession(home, sourceId, beforeMessageId): TSession; // 刀 18：�
 function  NewSessionId: string;       // s-YYYYMMDDTHHMMSS-<tick>
 function  ListSessionsRecent(home, workspaceKey, limit): TSessionMetaArray;
 function  TryPeekSessionMeta(...): Boolean; // 只读 meta，不重放 events
+function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessageId: string): Integer; // 只读 cursor（R3 L1a）：message id 所在磁盘物理行 1-based（含空白行，与 ForkSession Keep 同口径）；0=未找到/坏参/缺文件/读错（不抛，严格语义走 Fork/Load 抛错路径）
 ```
 
 - **Append-only 经 `FlushPendingOutside` 锁外批量刷盘**：`AppendEvent` 锁内仅序号分配+`AssembleWALLine`+内存入队+`FPendingLines`入队+`FMetaDirty`（零IO）；锁外 steal→单次批量 Write→按 `EventSyncBatch` 攒批 Sync（`FlushPersist`/`DisablePersist`/`Terminate`/meta 路径强制 Sync，对标 grok durable append）；失败整批回队下次重试，一律转 `ESessionOpFailed`+recovery（`ECore`/`ENextPasError`/foreign 全路径回队，资源异常路径完整）
 - **禁止**就地改写历史行；压缩 = `meta_compacted` Event（D7）
 - **Compact 存活 Load**：`RebuildMessagesFromEvents` 遇 `meta_compacted` 按 payload `kept` **截断消息轨后缀**；jsonl 全量保留；**多轮 compact + 压缩后续写** 链式 fold
-- **内存窗口 `SessionMemCap=2000` 按快照截断（`TrimEventsLocked`）**：`EventCount`/`GetEvent`/`SnapshotOf.EventCount` 仅内存窗口（最新 2000 事件），**不等于历史总数**；全量序号 `FEventTotal` 恒增，`meta.event_count`=`FEventTotal`、`NextId`/`FSeq` 均以它为源；`LoadEventsFromDisk` 增量游标（`FLoadedLines`/`FLoadedSize`，收缩重置）+落盘后同口径截窗，`FEventTotal`/`FSeq` 仍诚实；截窗会话历史完整性以 WAL（`events.jsonl` 全量）为准，导出经 WAL 回放无损（见 §6.3.3）
+- **内存窗口 `SessionMemCap=2000` 按快照截断（`TrimEventsLocked`）**：`EventCount`/`GetEvent` 仅内存窗口（最新 2000 事件），**不等于历史总数**；`SnapshotOf.EventCount` 为 WAL 全量（=`FEventTotal`，与 `SnapshotMetaLocked` 同口径）；全量序号 `FEventTotal` 恒增，`meta.event_count`=`FEventTotal`、`NextId`/`FSeq` 均以它为源；`LoadEventsFromDisk` 增量游标（`FLoadedLines`/`FLoadedSize`，收缩重置）+落盘后同口径截窗，`FEventTotal`/`FSeq` 仍诚实；截窗会话历史完整性以 WAL（`events.jsonl` 全量）为准，导出经 WAL 回放无损（见 §6.3.3）
 - **AppendEvent / RecordMessage 锁外刷盘顺带刷 meta**：锁内 `SnapshotMetaLocked` 取样（`UpdatedAt` 临界区内），锁外 `WriteAtomic` 落盘；`event_count`=全量总数（不随窗口缩水）/`message_count`/`updated_at`/`title` 与 List/FindRecent/`-c` 一致
 - **meta.json 与 fork 拷贝原子写（K1）**：`SaveMeta` / `RenameSession` / fork `events.jsonl` 全量拷贝一律经 `nextpas.core.fs.WriteAtomic`（临时文件 + rename）；崩溃不断半写，失败抛 `ESessionOpFailed` 且旧文件仍可解析；`events.jsonl` 追加语义不动（append + 批量 Sync）；**已知局限**：`WriteAtomic` 不 fsync 父目录——掉电极端下目录项可能丢失，该面无 core 门面可用时登记为 defer，不列本轮  
 - **Title seed**：`Title` 空时首条 user 文本（≤72）写入；人工 Title 不覆盖（对标 grok `generated_title_if_absent`）  
@@ -198,7 +199,8 @@ function  TryPeekSessionMeta(...): Boolean; // 只读 meta，不重放 events
 - **Hidden**：meta.`hidden`；`ListSessions`/`FindRecent` 默认过滤（对标 grok `is_hidden`）  
 - **ForkSession（刀 18）**：物理复制父 `events.jsonl` 到分支点（含）为新会话；事件保留原 id/ts（可审计）；新会话内存状态经 `LoadSessionById` 重载——events 单一真源重建，与 Load 路径一致；同父 WKey 桶（父实际 workspace key）；分支点缺失 → `ESessionOpFailed`；源轨含非许可 kind（未知相位）→ `ESessionOpFailed`（白名单 `IsForkAdmittedKind` = 已知相位谓词，未知 kind 不默许携带）
 - **DeleteSession**：硬删会话目录（不碰 worktree 物理树）  
-- **CountEventLinesOnDisk**：磁盘非空行探针；**DiskHasMoreEvents 按全量语义**：优先 `meta.event_count`（=`FEventTotal`）>`ALoaded`，meta 缺失/损坏才回退行数探针；`ALoaded` 应传全量口径（meta/`FEventTotal`/WAL 行数），**禁传内存窗口 `EventCount` 作总数比较**（截窗会话会误判历史完整性）  
+- **CountEventLinesOnDisk**：磁盘非空行探针；**DiskHasMoreEvents 按全量语义**：优先 `meta.event_count`（=`FEventTotal`）>`ALoaded`，meta 缺失/损坏才回退行数探针；`ALoaded` 应传全量口径（meta/`FEventTotal`/WAL 行数），**禁传内存窗口 `EventCount` 作总数比较**（截窗会话会误判历史完整性）
+- **只读 cursor（R3 L1a，`code888.session.cursor`）**：`SessionEventCursorFind` 仅 `ReadFileLines` + `TryEventFromJSON` + payload `id` 比对，零写盘（不截盘、不愈合 torn-tail）；返回命中行的磁盘物理行号（含空白行计数，与 `ForkSession` Keep 同口径），未找到/空参/非法 id/缺文件/读异常即 `0` 不抛；遇坏行即止（返回已见前缀，未见即 `0`），严格坏行语义仍走 `ForkSession`/`LoadSession` 的 `ESessionCorrupt(line)` 路径；行号非内存窗口下标，窗口外 id 仍可定位  
 - `LoadSession`：meta.json（core.json）+ 重放 events；坏行 → `ESessionCorrupt` **含 1-based 行号**  
 - `ListSessions` / `ListSessionsRecent`：扫 `meta.json`，按 `updated_at` **降序**；limit 截断（对标 grok recent）；`limit<=0` = 不限（返回全量降序，B105 落字）  
 - 物理 IO **只** `nextpas.core.fs` + `core.json`；**禁止** FPC `SysUtils`/`Classes`  
