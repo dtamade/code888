@@ -53,19 +53,28 @@ procedure ServeAcceptTask(AData: Pointer);
   gdb 取证循环健康 + StopEv 未置位）。 }
 procedure PoolReleaseBounded(var APool: IThreadPool; AConverged: Boolean);
 { 永生表收尾（套件末门测调用）：逐个有界回收，返回仍未收束数；绿跑永生表
-  为空，返回 0。调用方红 + fail-fast（Halt），进程退出前无悬挂 join。 }
+  为空，返回 0。仍未收束的池移入永生停放（见 TParkedPool：有意泄漏，
+  失败路径专用），调用方红 + fail-fast（Halt），进程退出前无悬挂 join——
+  Halt 会跑 unit finalization，受管数组里留卡死池会在终局释放里无界 join
+  挂死，停放后受管数组为空，退出又红又快。 }
 function AbandonedPoolsReap(ABoundNs: Int64): Int64;
 { 永生表深度（门测断言 abandon 入表/收尾清零用；纯读数）。 }
 function AbandonedPoolsDepth: Int64;
-{ 慢任务（abandon→reap 回收路直驱）：睡眠 7s，真 worker 跑真任务。7s >
-  诊断预算 5s 是实质条件（abandon 时任务必仍在跑，入表确定）。 }
-procedure SlowSevenSecondTask(AData: Pointer);
+{ 永生停放计数（reap 时仍卡死的池数；绿跑恒 0，失败路径专用诊断数）。 }
+function AbandonedPoolsParked: Int64;
+{ 慢任务（abandon→reap 回收路直驱）：睡眠 8s，真 worker 跑真任务。两用例
+  相邻注册、紧随执行（reap 距 abandon 约 5s 诊断窗 + ε）：诊断结束时任务
+  必仍在跑（8 > 5，睡眠只多不少 → 入表确定）；reap 窗内剩余约 3s 必收束。
+  reap 窗取 12s（余量 9s，覆盖高负载调度抖动；7s 任务 + 5s 窗余量仅 3s，
+  曾在 load 26+ 下误红；16s 则在相邻 reap 窗内算术上不可能结束）。 }
+procedure SlowEightSecondTask(AData: Pointer);
 { 认领确认：池有 worker 启动即任务已被认领（上限 5s，超时返 False）。 }
 function PoolTaskClaimed(const APool: IThreadPool): Boolean;
 
 implementation
 
 uses
+  nextpas.core.base,
   nextpas.core.errors,
   code888.server.rpc,
   code888.server.agent,
@@ -183,6 +192,19 @@ end;
 var
   GAbandonedPools: array of IThreadPool;
 
+{ 永生停放（reap 时仍卡死的池的归宿）：对象有意永不释放，其接口字段的
+  引用计数永不归零，池的 Destroy（含无界 Shutdown join）永不执行，进程
+  退出（Halt 照常跑 finalization）时 OS 直接回收，无悬挂 join。只走失败
+  路径（worker 在 abandon 诊断窗 + 整个套件时长 + reap 窗后仍不退出，即
+  永久卡死）；绿跑永不产生。对象故意 orphan（无头指针），计数只作诊断。 }
+type
+  TParkedPool = class
+    Pool: IThreadPool;
+  end;
+
+var
+  GParkedPools: Int64 = 0;
+
 { 有界销毁的诊断 join 预算（ns）：收敛等待由调用方的 WaitAllTimeout 承担，
   这里只给慢收尾多一轮机会；仍在跑即放弃（挂永生表），不等无限。 }
 const
@@ -209,12 +231,27 @@ end;
 function AbandonedPoolsReap(ABoundNs: Int64): Int64;
 var
   I: Integer;
+  LPark: TParkedPool;
 begin
   Result := 0;
   for I := 0 to High(GAbandonedPools) do
-    if (GAbandonedPools[I] <> nil) and
-       (not GAbandonedPools[I].ShutdownTimeout(ABoundNs)) then
+  begin
+    if GAbandonedPools[I] = nil then
+      Continue;
+    if GAbandonedPools[I].ShutdownTimeout(ABoundNs) then
+      GAbandonedPools[I] := nil
+    else
+    begin
+      { 仍卡死：引用先转入永生停放（计数 +1），再清空受管槽位。顺序不可
+        反：先清空会把引用计数归零，Destroy 的无界 join 当场挂死。 }
+      LPark := TParkedPool.Create;
+      LPark.Pool := GAbandonedPools[I];
+      GAbandonedPools[I] := nil;
+      Inc(GParkedPools);
+      { LPark 故意 orphan 永不释放，见 TParkedPool 注释。 }
       Inc(Result);
+    end;
+  end;
   if Result = 0 then
     SetLength(GAbandonedPools, 0);
 end;
@@ -224,9 +261,14 @@ begin
   Result := Length(GAbandonedPools);
 end;
 
-procedure SlowSevenSecondTask(AData: Pointer);
+function AbandonedPoolsParked: Int64;
 begin
-  TSleep.ForDuration(TDuration.FromMilliseconds(7000));
+  Result := GParkedPools;
+end;
+
+procedure SlowEightSecondTask(AData: Pointer);
+begin
+  TSleep.ForDuration(TDuration.FromMilliseconds(8000));
 end;
 
 function PoolTaskClaimed(const APool: IThreadPool): Boolean;
@@ -244,5 +286,18 @@ begin
   end;
   Result := APool.StartedWorkerCount >= 1;
 end;
+
+{ 终局兜底（套件末 reap 门测恒跑，此处正常为空）：reap 门测未跑（中途崩溃/
+  硬停）而永生表非空时，进程退出照常跑 finalization，受管接口释放会触发
+  无界 join 挂死。在此先有界回收 + 卡死停放（永不无界 join）；有动作即记
+  FATAL（退出码由崩溃/主入口 Halt 决定，此处只保证不挂死、不篡改退出码）。 }
+finalization
+  if Length(GAbandonedPools) > 0 then
+  begin
+    if AbandonedPoolsReap(kPoolReleaseJoinBudgetNs) <> 0 then
+      WriteLn(ErrOutput,
+        'FATAL: thread pool(s) still stuck at exit; parked forever ' +
+        '(parked=' + IntToStr(GParkedPools) + '), exiting without join');
+  end;
 
 end.
