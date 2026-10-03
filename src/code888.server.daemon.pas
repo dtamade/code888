@@ -3060,10 +3060,17 @@ procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
   const AHubTicket: string; const ATenant: string);
 var
   L: ITcpListener;
+  LRelay: TRelayLinkConfig;
 begin
   L := TcpListen(AAddr, APort);
-  { L5 出站 link：缺席即 Start/Stop 双无操作，入站循环行为不变。 }
-  RelayLinkStart(ResolveRelayOutbound(AHubUrl, AHubTicket, ATenant));
+  { L5 出站 link：缺席即 Start/Stop 双无操作，入站循环行为不变。
+    Transport 随 config hub.transport（nil 即 auto；落定由 link 侧算）。 }
+  LRelay := ResolveRelayOutbound(AHubUrl, AHubTicket, ATenant);
+  if ACfg <> nil then
+    LRelay.Transport := ACfg.GetStr('hub.transport', 'auto')
+  else
+    LRelay.Transport := 'auto';
+  RelayLinkStart(LRelay);
   try
     ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
   finally
@@ -3077,9 +3084,15 @@ procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
   const AHubTicket: string; const ATenant: string);
 var
   L: ITcpListener;
+  LRelay: TRelayLinkConfig;
 begin
   L := UnixListen(AUdsPath);
-  RelayLinkStart(ResolveRelayOutbound(AHubUrl, AHubTicket, ATenant));
+  LRelay := ResolveRelayOutbound(AHubUrl, AHubTicket, ATenant);
+  if ACfg <> nil then
+    LRelay.Transport := ACfg.GetStr('hub.transport', 'auto')
+  else
+    LRelay.Transport := 'auto';
+  RelayLinkStart(LRelay);
   try
     ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
   finally

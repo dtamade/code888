@@ -27,6 +27,7 @@ uses
   nextpas.core.http.headers,
   nextpas.core.http.websocket,
   nextpas.core.bytes.ops.text,
+  nextpas.core.sync,
   nextpas.core.http.middleware.healthcheck,
   nextpas.core.net.server.base,
   code888.server.rpc,
@@ -38,6 +39,8 @@ uses
   code888.server.relay,
   code888.server.relay.dial,
   code888.server.relay.link,
+  code888.server.relay.stats,
+  code888.server.relay.audit,
   code888.server.approval,
   code888.cli.parse,
   code888.session,
@@ -301,6 +304,12 @@ begin
         LResp, LHas, LStop);
       CheckTrue(LHas and (LResp.Kind = rkResult), 'reconnect cursor accepted');
       CheckTrue(Pos('"deduped":true', LResp.Result) > 0, 'reconnect zero replay deduped');
+      { L5 §5a：同一真路径即记租户级统计（本地引擎 transport=local，
+        hub 侧由 hub 记；审计 dedup 事件同记可查）。 }
+      CheckTrue(RelayStatsSnapshot(kRelayStatsLocalTransport,
+        '').IsReplayDeduped >= 1, 'isReplay dedup counted');
+      CheckTrue(RelayAuditSharedCountByKind(rakDedup) >= 1,
+        'dedup audited');
     finally
       LServer.Free;
     end;
@@ -529,6 +538,111 @@ begin
   end;
 end;
 
+{ 通配绑定监听（同桩类复用）：`0.0.0.0` 即 LAN 可达形态——LAN 对端拨的是
+  同一个 listener，帧协议与回环零差异；本门测经 127.0.0.1 拨通配 listener，
+  证明 stub + link 不锁死回环地址。跨物理主机只换 host（另刀组网）。 }
+function L5TcpWildcardProc(AData: Pointer): Pointer; cdecl;
+var
+  LArgs: PL5TcpServeArgs;
+begin
+  Result := nil;
+  LArgs := PL5TcpServeArgs(AData);
+  try
+    try
+      LArgs^.IServ.ListenAndServe('0.0.0.0', 0);
+    except
+      on E: TObject do
+        ;
+    end;
+  finally
+    Dispose(LArgs);
+  end;
+end;
+
+procedure TestRelayLinkWildcardBind;
+var
+  LHolder: TL5TcpHolder;
+  LArgs: PL5TcpServeArgs;
+  LThread: TPlatformThreadHandle;
+  LDummy: Pointer;
+  LWait, LPort: Integer;
+  LCfg: TRelayLinkConfig;
+  A0, D0: Int64;
+begin
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+  New(LArgs);
+  LArgs^.IServ := nil;
+  LArgs^.GotAuth := '';
+  LArgs^.GotTenant := '';
+  LHolder := TL5TcpHolder.Create(LArgs);
+  try
+    LArgs^.IServ := LHolder.IServ;
+    if platform_thread_create(LThread, @L5TcpWildcardProc, LArgs) <> 0 then
+    begin
+      Dispose(LArgs);
+      LArgs := nil;
+      CheckTrue(False, 'wildcard serve thread starts');
+      Exit;
+    end;
+    LArgs := nil;
+    LWait := 0;
+    while (not LHolder.IServ.IsRunning) and (LWait < 200) do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(5));
+      Inc(LWait);
+    end;
+    CheckTrue(LHolder.IServ.IsRunning, 'wildcard stub serving');
+    if not LHolder.IServ.IsRunning then
+    begin
+      LHolder.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      Exit;
+    end;
+    LPort := 0;
+    try
+      LPort := LHolder.IServ.LocalAddr.Port;
+    except
+      on E: TObject do
+        ;
+    end;
+    CheckTrue(LPort <> 0, 'wildcard port bound');
+    if LPort = 0 then
+    begin
+      LHolder.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      Exit;
+    end;
+    LCfg.HubUrl := 'ws://127.0.0.1:' + IntToStr(LPort) + '/ws';
+    LCfg.Ticket := 'l5-wild-ticket';
+    LCfg.Tenant := 'l5-wild-tenant';
+    LCfg.Transport := 'tcp';
+    RelayLinkStart(LCfg);
+    try
+      LWait := 0;
+      repeat
+        RelayLinkStats(A0, D0);
+        if D0 >= 1 then
+          Break;
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+        Inc(LWait);
+      until LWait > 250;
+      CheckTrue(D0 >= 1, 'link dialed wildcard listener once');
+      CheckTrue(RelayLinkRunning, 'link running on wildcard bind');
+      CheckEqual('l5-wild-tenant', LHolder.Args^.GotTenant,
+        'tenant header reaches wildcard listener');
+    finally
+      RelayLinkStop;
+    end;
+    CheckTrue(not RelayLinkRunning, 'link stopped');
+  finally
+    LHolder.IServ.Shutdown;
+    platform_thread_join(LThread, LDummy);
+    LHolder.Free;
+  end;
+end;
+
 procedure TestRelayLinkTcpLoopback;
 var
   LHolder: TL5TcpHolder;
@@ -541,8 +655,12 @@ var
   LSock: IWebSocket;
   LFrame: TWebSocketFrame;
   LText: string;
+  LKeyT, LKeyN: string;
+  LSnap: TRelayTenantStats;
 begin
   RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
   New(LArgs);
   LArgs^.IServ := nil;
   LArgs^.GotAuth := '';
@@ -620,6 +738,9 @@ begin
     LCfg.HubUrl := 'ws://127.0.0.1:' + IntToStr(LPort) + '/ws';
     LCfg.Ticket := 'l5-loop-ticket';
     LCfg.Tenant := 'l5-loop-tenant';
+    { tcp 键：承载仍是同一 ws 帧协议（LAN 只换 host），统计键走 tcp
+      证明传输分列键随配置走（缺省 wss 由落定函数 cover，见 gate 门测）。 }
+    LCfg.Transport := 'tcp';
     { link 常驻拨号：桩对 link 连接长持（link 只发 Ping，读侧自动回 Pong
       不断链）——running 全程真（线程活），首轮 dial 即断言（D0>=1）；
       Stop Abort 本连接传输，读侧即刻以传输错误退出（法医：Stop 后
@@ -641,6 +762,14 @@ begin
         'ticket sent as bearer');
       CheckEqual('l5-loop-tenant', LHolder.Args^.GotTenant,
         'tenant header sent');
+      { §5a 接线：同一轮拨号即记（transport, tenant）键统计 + 审计。 }
+      RelayLinkStatKey(LKeyT, LKeyN);
+      CheckEqual('tcp', LKeyT, 'stats key transport follows config');
+      CheckEqual('l5-loop-tenant', LKeyN, 'stats key tenant follows config');
+      LSnap := RelayStatsSnapshot(LKeyT, LKeyN);
+      CheckTrue(LSnap.Handshakes >= 1, 'handshake counted per tenant');
+      CheckTrue(RelayAuditHasKind(rakConnect, LKeyT, LKeyN),
+        'connect audited');
     finally
       RelayLinkStop;
     end;
@@ -655,6 +784,390 @@ begin
     platform_thread_join(LThread, LDummy);
     LHolder.Free;
   end;
+end;
+
+{ L5 断线时序本地半（§6：退避→重连→本地不受影响）：hub 缺席（拒连端口）
+  下 link 照常退避重拨、running 全程真、Stop 有界停；重连记数 + 审计。
+  cursor 续传零重放由 `reconnect cursor resume zero-replay` cover，
+  真 hub 双端时序见 hub route 门测 + 另刀。 }
+procedure TestRelayLinkRefusedRedial;
+var
+  LCfg: TRelayLinkConfig;
+  LWait: Integer;
+  A0, D0: Int64;
+  LSnap: TRelayTenantStats;
+begin
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+  { discard 端口本机恒无监听（拒连即时，不耗 2s 握手窗）。 }
+  LCfg.HubUrl := 'ws://127.0.0.1:9/ws';
+  LCfg.Ticket := '';
+  LCfg.Tenant := 'l5-refused-tenant';
+  LCfg.Transport := 'wss';
+  RelayLinkStart(LCfg);
+  try
+    LWait := 0;
+    repeat
+      RelayLinkStats(A0, D0);
+      if A0 >= 1 then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(50));
+      Inc(LWait);
+    until LWait > 100;
+    CheckTrue(A0 >= 1, 'refused port still backs off (attempts>=1)');
+    CheckTrue(RelayLinkRunning, 'link stays running while hub down');
+    LSnap := RelayStatsSnapshot('wss', 'l5-refused-tenant');
+    CheckTrue(LSnap.Reconnects >= 1, 'reconnect counted per tenant');
+    CheckTrue(RelayAuditSharedCountByKind(rakReconnect) >= 1,
+      'reconnect audited');
+  finally
+    RelayLinkStop;
+  end;
+  CheckTrue(not RelayLinkRunning, 'link stopped after refused redial');
+end;
+
+{ L5 hub 路由双端帧级（§6：同会话共用真相，写串行看并行——本门测取帧级：
+  两独立 ws 连接经 hub 桩按（tenant, session）路由一帧，越租拒绝。
+  引擎 turn 载荷经 link 转发为后继（link 本刀只保活，结果直接丢弃，
+  见 relay.link 注记），另刀排期。 }
+var
+  GHubRouteMu: INativeMutex;
+  GHubRouteHas: Boolean = False;
+  GHubRouteTenant: string = '';
+  GHubRouteSession: string = '';
+  GHubRoutePayload: string = '';
+
+function HubRouteMu: INativeMutex;
+begin
+  if GHubRouteMu = nil then
+    GHubRouteMu := Mutex;
+  Result := GHubRouteMu;
+end;
+
+type
+  PL5HubRouteArgs = ^TL5HubRouteArgs;
+  TL5HubRouteArgs = record
+    IServ: IHttpServer;
+  end;
+
+  TL5HubRouteHolder = class
+  public
+    Router: THttpRouter;
+    Server: THttpServer;
+    IServ: IHttpServer;
+    IRte: IHttpRouter;
+    constructor Create;
+    procedure ServeHub(const AReq: IHttpRequest;
+      const AW: IHttpResponseWriter);
+  end;
+
+constructor TL5HubRouteHolder.Create;
+begin
+  inherited Create;
+  Router := THttpRouter.Create;
+  IRte := Router as IHttpRouter;
+  IRte.Get('/hub', @ServeHub);
+  Server := THttpServer.Create(IRte as IHttpHandler,
+    THttpServerOptions.Default);
+  IServ := Server as IHttpServer;
+end;
+
+{ 帧协议（无空格外均原样）：`ROUTE <session> <payload>` 存邮箱回 `STORED`；
+  `WATCH <session>` 同租命中回 `MSG <session> <payload>`，越租/缺席回
+  `REFUSED <session>`。租户取 ws 握手 `X-Code888-Tenant` 头（与 link 同源）。 }
+procedure TL5HubRouteHolder.ServeHub(const AReq: IHttpRequest;
+  const AW: IHttpResponseWriter);
+var
+  LSock: IWebSocket;
+  LTenant, LLine, LVerb, LRest, LSession, LPayload: string;
+  LFrame: TWebSocketFrame;
+  LSpace: Integer;
+begin
+  try
+    LTenant := AReq.Headers.Get('X-Code888-Tenant');
+  except
+    on E: TObject do
+      LTenant := '';
+  end;
+  LSock := UpgradeWebSocket(AReq, AW);
+  try
+    while LSock.IsOpen do
+    begin
+      try
+        LFrame := LSock.ReadMessage;
+      except
+        on E: TObject do
+          Break;
+      end;
+      if LFrame.Opcode = wsOpClose then
+        Break;
+      if not ((LFrame.Opcode = wsOpText) or (LFrame.Opcode = wsOpBinary)) then
+        Continue;
+      LLine := BytesToString(LFrame.Payload);
+      LSpace := Pos(' ', LLine);
+      if LSpace = 0 then
+        Continue;
+      LVerb := Copy(LLine, 1, LSpace - 1);
+      LRest := Copy(LLine, LSpace + 1, Length(LLine));
+      if LVerb = 'ROUTE' then
+      begin
+        LSpace := Pos(' ', LRest);
+        if (LSpace = 0) or (LTenant = '') then
+          Continue;
+        LSession := Copy(LRest, 1, LSpace - 1);
+        LPayload := Copy(LRest, LSpace + 1, Length(LRest));
+        if (LSession = '') or (LPayload = '') then
+          Continue;
+        HubRouteMu.Acquire;
+        try
+          GHubRouteHas := True;
+          GHubRouteTenant := LTenant;
+          GHubRouteSession := LSession;
+          GHubRoutePayload := LPayload;
+        finally
+          HubRouteMu.Release;
+        end;
+        try
+          LSock.WriteText('STORED ' + LSession);
+        except
+          on E: TObject do
+            Break;
+        end;
+      end
+      else if LVerb = 'WATCH' then
+      begin
+        LSession := LRest;
+        HubRouteMu.Acquire;
+        try
+          if GHubRouteHas and (GHubRouteTenant = LTenant) and
+             (LTenant <> '') and (GHubRouteSession = LSession) then
+            LPayload := 'MSG ' + LSession + ' ' + GHubRoutePayload
+          else
+            LPayload := 'REFUSED ' + LSession;
+        finally
+          HubRouteMu.Release;
+        end;
+        try
+          LSock.WriteText(LPayload);
+        except
+          on E: TObject do
+            Break;
+        end;
+      end;
+    end;
+  finally
+    try
+      LSock.Close(1000, '');
+    except
+      on E: TObject do
+        ;
+    end;
+  end;
+end;
+
+function L5HubRouteListenProc(AData: Pointer): Pointer; cdecl;
+var
+  LArgs: PL5HubRouteArgs;
+begin
+  Result := nil;
+  LArgs := PL5HubRouteArgs(AData);
+  try
+    try
+      LArgs^.IServ.ListenAndServe('127.0.0.1', 0);
+    except
+      on E: TObject do
+        ;
+    end;
+  finally
+    Dispose(LArgs);
+  end;
+end;
+
+function L5HubRouteRound(const AUrl, ATenant, AText: string;
+  out AReply: string): Boolean;
+var
+  LSock: IWebSocket;
+  LFrame: TWebSocketFrame;
+  LOpt: TWebSocketOptions;
+begin
+  Result := False;
+  AReply := '';
+  LOpt := TWebSocketOptions.Default;
+  LOpt := LOpt.WithHeader('X-Code888-Tenant', ATenant);
+  try
+    LSock := ConnectWebSocket(AUrl, LOpt);
+  except
+    on E: TObject do
+      Exit;
+  end;
+  try
+    try
+      LSock.WriteText(AText);
+      LFrame := LSock.ReadMessage;
+      if not ((LFrame.Opcode = wsOpText) or (LFrame.Opcode = wsOpBinary)) then
+        Exit;
+      AReply := BytesToString(LFrame.Payload);
+      Result := True;
+    finally
+      try
+        LSock.Close(1000, '');
+      except
+        on E: TObject do
+          ;
+      end;
+    end;
+  except
+    on E: TObject do
+      ;
+  end;
+end;
+
+procedure TestRelayHubRouteDualEnd;
+var
+  LHolder: TL5HubRouteHolder;
+  LArgs: PL5HubRouteArgs;
+  LThread: TPlatformThreadHandle;
+  LDummy: Pointer;
+  LWait, LPort: Integer;
+  LUrl, LReply: string;
+begin
+  HubRouteMu.Acquire;
+  try
+    GHubRouteHas := False;
+    GHubRouteTenant := '';
+    GHubRouteSession := '';
+    GHubRoutePayload := '';
+  finally
+    HubRouteMu.Release;
+  end;
+  New(LArgs);
+  LArgs^.IServ := nil;
+  LHolder := TL5HubRouteHolder.Create;
+  try
+    LArgs^.IServ := LHolder.IServ;
+    if platform_thread_create(LThread, @L5HubRouteListenProc, LArgs) <> 0 then
+    begin
+      Dispose(LArgs);
+      CheckTrue(False, 'hub stub thread starts');
+      Exit;
+    end;
+    LArgs := nil;
+    LWait := 0;
+    while (not LHolder.IServ.IsRunning) and (LWait < 200) do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(5));
+      Inc(LWait);
+    end;
+    CheckTrue(LHolder.IServ.IsRunning, 'hub stub serving');
+    if not LHolder.IServ.IsRunning then
+    begin
+      LHolder.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      Exit;
+    end;
+    LPort := 0;
+    try
+      LPort := LHolder.IServ.LocalAddr.Port;
+    except
+      on E: TObject do
+        ;
+    end;
+    CheckTrue(LPort <> 0, 'hub stub port bound');
+    if LPort = 0 then
+    begin
+      LHolder.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      Exit;
+    end;
+    LUrl := 'ws://127.0.0.1:' + IntToStr(LPort) + '/hub';
+    { A 端存一帧（同会话路由键建立）。 }
+    CheckTrue(L5HubRouteRound(LUrl, 'hub-a', 'ROUTE s-hub-1 hello-hub',
+      LReply), 'device A stores');
+    CheckTrue(Pos('STORED s-hub-1', LReply) = 1, 'store acked, got: ' + LReply);
+    { B 端同租取回（一次补齐，载荷逐字节一致，零重放由帧级一次投递保证）。 }
+    CheckTrue(L5HubRouteRound(LUrl, 'hub-a', 'WATCH s-hub-1', LReply),
+      'device B watches');
+    CheckTrue(LReply = 'MSG s-hub-1 hello-hub', 'routed payload intact, got: ' +
+      LReply);
+    { 越租拒绝（租户隔离，空租户同拒由桩内 LTenant='' 短路 cover）。 }
+    CheckTrue(L5HubRouteRound(LUrl, 'hub-evil', 'WATCH s-hub-1', LReply),
+      'cross-tenant watch answers');
+    CheckTrue(Pos('REFUSED s-hub-1', LReply) = 1, 'cross-tenant refused, got: ' +
+      LReply);
+  finally
+    LHolder.IServ.Shutdown;
+    platform_thread_join(LThread, LDummy);
+    LHolder.Free;
+  end;
+end;
+
+{ L5 租户/传输分列统计纯面（§5a：握手耗时/重连/isReplay/shed 按键隔离，
+  缺席读零，64 键封顶溢出记数，既有键封顶后照常累加）。 }
+procedure TestRelayStatsTenantPure;
+var
+  T: TRelayStatsTable;
+  S: TRelayTenantStats;
+  I: Integer;
+begin
+  SetLength(T.Items, 0);
+  T.DroppedKeys := 0;
+  RelayStatsTableAddHandshake(T, 'wss', 'tn-a', 120);
+  RelayStatsTableAddHandshake(T, 'wss', 'tn-a', 80);
+  RelayStatsTableAddReconnect(T, 'wss', 'tn-a');
+  RelayStatsTableAddIsReplay(T, 'wss', 'tn-a');
+  RelayStatsTableAddShed(T, 'tcp', 'tn-b');
+  S := RelayStatsTableGet(T, 'wss', 'tn-a');
+  CheckEqual(Int64(2), S.Handshakes, 'handshakes accumulate');
+  CheckEqual(Int64(200), S.HandshakeMsTotal, 'handshake ms total');
+  CheckEqual(Int64(100), RelayStatsAvgHandshakeMs(S), 'avg handshake ms');
+  CheckEqual(Int64(1), S.Reconnects, 'reconnects counted');
+  CheckEqual(Int64(1), S.IsReplayDeduped, 'isReplay counted');
+  CheckEqual(Int64(0), S.ShedDropped, 'shed isolated per key');
+  S := RelayStatsTableGet(T, 'tcp', 'tn-b');
+  CheckEqual(Int64(1), S.ShedDropped, 'shed lands on tcp key');
+  CheckEqual(Int64(0), S.Handshakes, 'handshake isolated per key');
+  S := RelayStatsTableGet(T, 'wss', 'missing');
+  CheckEqual(Int64(0), S.Handshakes, 'absent key reads zero');
+  CheckEqual(Int64(0), RelayStatsAvgHandshakeMs(S), 'avg zero with no handshake');
+  CheckEqual(2, RelayStatsTableKeyCount(T), 'two keys');
+  for I := 0 to 70 do
+    RelayStatsTableAddHandshake(T, 'wss', 'overflow-' + IntToStr(I), 1);
+  CheckTrue(RelayStatsTableKeyCount(T) <= kRelayStatsMaxKeys, 'key cap holds');
+  CheckTrue(T.DroppedKeys > 0, 'overflow counted not silent');
+  RelayStatsTableAddReconnect(T, 'wss', 'tn-a');
+  S := RelayStatsTableGet(T, 'wss', 'tn-a');
+  CheckEqual(Int64(2), S.Reconnects, 'existing key accumulates past cap');
+end;
+
+{ L5 审计事件纯形（§5a/§6：kind/transport/tenant/detail 同形，Seq 自增，
+  256 条环形溢出丢最旧记数）。 }
+procedure TestRelayAuditPure;
+var
+  L: TRelayAuditLog;
+  E: TRelayAuditEvent;
+  I: Integer;
+begin
+  SetLength(L.Events, 0);
+  L.NextSeq := 0;
+  L.DroppedOldest := 0;
+  RelayAuditAppend(L, rakConnect, 'wss', 'tn', 'dial ok', 1000);
+  RelayAuditAppend(L, rakDedup, 'local', '', 'sess:cursor=3', 1001);
+  CheckEqual(2, RelayAuditCount(L), 'two events');
+  CheckEqual(Int64(1), RelayAuditCountByKind(L, rakConnect), 'connect counted');
+  CheckEqual(Int64(1), RelayAuditCountByKind(L, rakDedup), 'dedup counted');
+  CheckEqual(Int64(0), RelayAuditCountByKind(L, rakShed), 'shed zero');
+  CheckEqual('connect', RelayAuditKindName(rakConnect), 'kind name');
+  CheckEqual('dedup', RelayAuditKindName(rakDedup), 'dedup name');
+  E := L.Events[0];
+  CheckEqual(Int64(0), E.Seq, 'seq starts at 0');
+  CheckTrue(Pos('connect wss tn dial ok', RelayAuditFormat(E)) > 0,
+    'format carries shape');
+  for I := 0 to 300 do
+    RelayAuditAppend(L, rakRoute, 'wss', 'tn', 'x', QWord(2000 + I));
+  CheckTrue(RelayAuditCount(L) <= kRelayAuditCap, 'ring holds cap');
+  CheckTrue(L.DroppedOldest > 0, 'overflow drops oldest counted');
+  CheckTrue(L.Events[0].Seq > 0, 'oldest dropped advances');
 end;
 
 procedure TestRelayTicketWindows;
@@ -920,6 +1433,11 @@ begin
   T.Test('relay outbound parse (L5)', @TestRelayOutboundParse);
   T.Test('relay transport gate (L5)', @TestRelayTransportGate);
   T.Test('relay link tcp loopback (L5)', @TestRelayLinkTcpLoopback);
+  T.Test('relay stats tenant pure (L5)', @TestRelayStatsTenantPure);
+  T.Test('relay audit pure (L5)', @TestRelayAuditPure);
+  T.Test('relay link refused redial (L5)', @TestRelayLinkRefusedRedial);
+  T.Test('relay link wildcard bind (L5)', @TestRelayLinkWildcardBind);
+  T.Test('relay hub route dual-end (L5)', @TestRelayHubRouteDualEnd);
   T.Test('web assembly', @TestWebAssembly);
   T.Test('pair schema version (R3 L3a)', @TestPairSchemaVersion);
   T.Test('pair issue accept (R3 L3a)', @TestPairIssueAccept);

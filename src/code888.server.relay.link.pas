@@ -40,6 +40,9 @@ type
     HubUrl: string;
     Ticket: string;
     Tenant: string;
+    { 生效传输（config hub.transport 原值；空即 auto→wss，由
+      RelayTransportEffective 落定；仅统计/审计键用，不改拨号）。 }
+    Transport: string;
   end;
 
 { 缺席即不出站（空 url 即禁能；daemon 缺席时行为与旧版一致）。 }
@@ -74,6 +77,8 @@ function RelayLinkRunning: Boolean;
 { 累计重拨/拨号轮（运维可观测；GLinkMu 守护快照；dials=拨号轮数，
   握手失败的轮也计入，attempts=退避等待轮数）。 }
 procedure RelayLinkStats(out AAttempts, ADials: Int64);
+{ 本 link 统计键（transport 落定值 + tenant；供门测按精确键断言）。 }
+procedure RelayLinkStatKey(out ATransport, ATenant: string);
 
 implementation
 
@@ -86,7 +91,9 @@ uses
   nextpas.core.http.base,
   nextpas.core.http.websocket,
   nextpas.core.os.env,
-  code888.server.relay;
+  code888.server.relay,
+  code888.server.relay.stats,
+  code888.server.relay.audit;
 
 var
   GLinkMu: INativeMutex;
@@ -213,6 +220,29 @@ begin
   Result := GLinkStop.WaitTimeout(TDuration.FromMilliseconds(AWaitMs));
 end;
 
+{ 本 link 统计键：transport 取配置落定值（空即 auto→wss），tenant 取
+  配置租户（Trim；空即本地直连键）。拨号/统计/审计三处同键，不漂移。 }
+function LinkStatTransport: string;
+begin
+  Result := RelayTransportEffective(GLinkCfg.Transport);
+end;
+
+function LinkStatTenant: string;
+begin
+  Result := Trim(GLinkCfg.Tenant);
+end;
+
+procedure RelayLinkStatKey(out ATransport, ATenant: string);
+begin
+  LinkMu.Acquire;
+  try
+    ATransport := LinkStatTransport;
+    ATenant := LinkStatTenant;
+  finally
+    LinkMu.Release;
+  end;
+end;
+
 { 单次拨号会话：阻塞 Read 直到断链/被停；Ping 到期即发，不另起线程。
   停机语义（L5 法医行）：Stop 先 Abort 本连接传输（读侧 ReadMessage 即刻
   以传输错误退出），再 wake 等待线程；cancel token 只负责建连/握手期可中断，
@@ -225,6 +255,8 @@ var
   LSock: IWebSocket;
   LLastPingMs, LNowMs: QWord;
   LEmpty: TBytes;
+  LDialStartMs, LDialElapsedMs: Int64;
+  LStatTransport, LStatTenant: string;
 begin
   LOpt := TWebSocketOptions.Default;
   if GLinkCancel <> nil then
@@ -234,12 +266,23 @@ begin
       'Bearer ' + Trim(GLinkCfg.Ticket));
   if Trim(GLinkCfg.Tenant) <> '' then
     LOpt := LOpt.WithHeader(kRelayLinkTenantHeader, Trim(GLinkCfg.Tenant));
+  LStatTransport := LinkStatTransport;
+  LStatTenant := LinkStatTenant;
+  LDialStartMs := GetTickCount64;
   try
     LSock := ConnectWebSocket(GLinkCfg.HubUrl, LOpt);
   except
     on E: TObject do
       Exit;
   end;
+  LDialElapsedMs := GetTickCount64 - LDialStartMs;
+  if LDialElapsedMs < 0 then
+    LDialElapsedMs := 0;
+  { §5a 统计：握手耗时按（transport, tenant）分列记（失败轮不记，只记
+    attempts 侧重连；均值由 RelayStatsAvgHandshakeMs 派生）。 }
+  RelayStatsRecordHandshake(LStatTransport, LStatTenant, LDialElapsedMs);
+  RelayAuditEmit(rakConnect, LStatTransport, LStatTenant, 'dial ok',
+    QWord(GetTickCount64));
   { 拨号计数：连接既立即记一轮（Stop/断链只影响本轮存续，不回扣计数；
     法医口径：dials = 拨号轮数，attempts = 退避等待轮数）。 }
   LinkMu.Acquire;
@@ -274,6 +317,11 @@ begin
         LLastPingMs := LNowMs;
       end;
     end;
+    { 对端先断（非 Stop 路径）即记 disconnect（Stop 路径不记：停机是操作
+      意图，重连只记 attempts 侧；审计只记传输事实）。 }
+    if not LinkStopped then
+      RelayAuditEmit(rakDisconnect, LStatTransport, LStatTenant,
+        'peer closed', QWord(GetTickCount64));
   finally
     try
       LSock.Close(1000, '');
@@ -311,6 +359,11 @@ begin
     finally
       LinkMu.Release;
     end;
+    { §5a 重连次数按（transport, tenant）分列记（与 attempts 同步，
+      握手失败轮亦记：重拨等待即重连意图）。 }
+    RelayStatsRecordReconnect(LinkStatTransport, LinkStatTenant);
+    RelayAuditEmit(rakReconnect, LinkStatTransport, LinkStatTenant,
+      'backoff round', QWord(GetTickCount64));
     if LinkSleepInterruptible(LWaitMs) then
       Break;
   until False;

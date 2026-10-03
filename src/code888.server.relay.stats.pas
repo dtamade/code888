@@ -1,0 +1,297 @@
+unit code888.server.relay.stats;
+
+{**
+ * server/relay.stats — 出站租户/传输分列统计（L5 §5a，server 单模块）。
+ *
+ * 下层纯面：单记录累加与均值（无锁、无 IO，门测单线程直驱）。
+ * 上层注册表：键 = (transport effective, tenant)，mutex 守护，link 与
+ * agent 双生产者（link 记握手/重连，agent 记本地 isReplay 去重）。
+ * transport 取 RelayTransportEffective 落定值（wss/tcp/quic）；本地引擎
+ * 去重记 transport='local'（非出站，hub 侧去重由 hub 记，本表只收形状）。
+ * hub DB（90d、sqlite）归 codehub888 外部存储，本表为同形计数前置。
+ *
+ * 容量：键上限 64（租户少，超限新键忽略并记 DroppedKeys，不静默）。
+ * 自锁：注册表操作自带锁，调用方无需外锁；纯函数保持无锁。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base,
+  nextpas.core.sync;
+
+const
+  kRelayStatsMaxKeys = 64;
+  { 本地引擎去重 transport 键（非出站；与 wss/tcp/quic 出站键正交）。 }
+  kRelayStatsLocalTransport = 'local';
+
+type
+  { 单键累计（Handshakes>0 时 AvgHandshakeMs 有效）。 }
+  TRelayTenantStats = record
+    Handshakes: Int64;
+    HandshakeMsTotal: Int64;
+    Reconnects: Int64;
+    IsReplayDeduped: Int64;
+    ShedDropped: Int64;
+  end;
+
+  TRelayStatsEntry = record
+    Transport: string;
+    Tenant: string;
+    Stats: TRelayTenantStats;
+  end;
+
+  TRelayStatsTable = record
+    Items: array of TRelayStatsEntry;
+    DroppedKeys: Int64;
+  end;
+
+{ 单记录累加（纯函数，返回新值；调用方写回表）。 }
+function RelayStatsAddHandshake(const S: TRelayTenantStats;
+  AElapsedMs: Int64): TRelayTenantStats;
+function RelayStatsAddReconnect(const S: TRelayTenantStats): TRelayTenantStats;
+function RelayStatsAddIsReplay(const S: TRelayTenantStats): TRelayTenantStats;
+function RelayStatsAddShed(const S: TRelayTenantStats): TRelayTenantStats;
+{ 握手均时（ms；零握手即 0，不除零）。 }
+function RelayStatsAvgHandshakeMs(const S: TRelayTenantStats): Int64;
+
+{ 表级累加（纯表操作，无锁；键不存在即建；满时 DroppedKeys++ 并忽略新键，
+  既有键照常累加）。 }
+procedure RelayStatsTableAddHandshake(var T: TRelayStatsTable;
+  const ATransport, ATenant: string; AElapsedMs: Int64);
+procedure RelayStatsTableAddReconnect(var T: TRelayStatsTable;
+  const ATransport, ATenant: string);
+procedure RelayStatsTableAddIsReplay(var T: TRelayStatsTable;
+  const ATransport, ATenant: string);
+procedure RelayStatsTableAddShed(var T: TRelayStatsTable;
+  const ATransport, ATenant: string);
+{ 快照读（缺席即零值，不建键）。 }
+function RelayStatsTableGet(const T: TRelayStatsTable;
+  const ATransport, ATenant: string): TRelayTenantStats;
+function RelayStatsTableKeyCount(const T: TRelayStatsTable): Integer;
+
+{ 进程共享注册表（自锁；link/agent 双生产者，共一表）。 }
+procedure RelayStatsRecordHandshake(const ATransport, ATenant: string;
+  AElapsedMs: Int64);
+procedure RelayStatsRecordReconnect(const ATransport, ATenant: string);
+procedure RelayStatsRecordIsReplay(const ATransport, ATenant: string);
+procedure RelayStatsRecordShed(const ATransport, ATenant: string);
+function RelayStatsSnapshot(const ATransport,
+  ATenant: string): TRelayTenantStats;
+procedure RelayStatsReset;
+
+implementation
+
+var
+  GStatsMu: INativeMutex;
+  GStatsTable: TRelayStatsTable;
+
+function StatsMu: INativeMutex;
+begin
+  if GStatsMu = nil then
+    GStatsMu := Mutex;
+  Result := GStatsMu;
+end;
+
+function RelayStatsAddHandshake(const S: TRelayTenantStats;
+  AElapsedMs: Int64): TRelayTenantStats;
+begin
+  Result := S;
+  if AElapsedMs < 0 then
+    AElapsedMs := 0;
+  Inc(Result.Handshakes);
+  Result.HandshakeMsTotal := Result.HandshakeMsTotal + AElapsedMs;
+end;
+
+function RelayStatsAddReconnect(const S: TRelayTenantStats): TRelayTenantStats;
+begin
+  Result := S;
+  Inc(Result.Reconnects);
+end;
+
+function RelayStatsAddIsReplay(const S: TRelayTenantStats): TRelayTenantStats;
+begin
+  Result := S;
+  Inc(Result.IsReplayDeduped);
+end;
+
+function RelayStatsAddShed(const S: TRelayTenantStats): TRelayTenantStats;
+begin
+  Result := S;
+  Inc(Result.ShedDropped);
+end;
+
+function RelayStatsAvgHandshakeMs(const S: TRelayTenantStats): Int64;
+begin
+  if S.Handshakes <= 0 then
+    Exit(0);
+  Result := S.HandshakeMsTotal div S.Handshakes;
+end;
+
+function StatsFind(const T: TRelayStatsTable;
+  const ATransport, ATenant: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(T.Items) do
+    if (T.Items[I].Transport = ATransport) and
+       (T.Items[I].Tenant = ATenant) then
+      Exit(I);
+  Result := -1;
+end;
+
+function StatsEnsure(var T: TRelayStatsTable;
+  const ATransport, ATenant: string): Integer;
+begin
+  Result := StatsFind(T, ATransport, ATenant);
+  if Result >= 0 then
+    Exit;
+  if Length(T.Items) >= kRelayStatsMaxKeys then
+  begin
+    Inc(T.DroppedKeys);
+    Exit(-1);
+  end;
+  Result := Length(T.Items);
+  SetLength(T.Items, Result + 1);
+  T.Items[Result].Transport := ATransport;
+  T.Items[Result].Tenant := ATenant;
+  T.Items[Result].Stats.Handshakes := 0;
+  T.Items[Result].Stats.HandshakeMsTotal := 0;
+  T.Items[Result].Stats.Reconnects := 0;
+  T.Items[Result].Stats.IsReplayDeduped := 0;
+  T.Items[Result].Stats.ShedDropped := 0;
+end;
+
+procedure RelayStatsTableAddHandshake(var T: TRelayStatsTable;
+  const ATransport, ATenant: string; AElapsedMs: Int64);
+var
+  I: Integer;
+begin
+  I := StatsEnsure(T, ATransport, ATenant);
+  if I < 0 then
+    Exit;
+  T.Items[I].Stats := RelayStatsAddHandshake(T.Items[I].Stats, AElapsedMs);
+end;
+
+procedure RelayStatsTableAddReconnect(var T: TRelayStatsTable;
+  const ATransport, ATenant: string);
+var
+  I: Integer;
+begin
+  I := StatsEnsure(T, ATransport, ATenant);
+  if I < 0 then
+    Exit;
+  T.Items[I].Stats := RelayStatsAddReconnect(T.Items[I].Stats);
+end;
+
+procedure RelayStatsTableAddIsReplay(var T: TRelayStatsTable;
+  const ATransport, ATenant: string);
+var
+  I: Integer;
+begin
+  I := StatsEnsure(T, ATransport, ATenant);
+  if I < 0 then
+    Exit;
+  T.Items[I].Stats := RelayStatsAddIsReplay(T.Items[I].Stats);
+end;
+
+procedure RelayStatsTableAddShed(var T: TRelayStatsTable;
+  const ATransport, ATenant: string);
+var
+  I: Integer;
+begin
+  I := StatsEnsure(T, ATransport, ATenant);
+  if I < 0 then
+    Exit;
+  T.Items[I].Stats := RelayStatsAddShed(T.Items[I].Stats);
+end;
+
+function RelayStatsTableGet(const T: TRelayStatsTable;
+  const ATransport, ATenant: string): TRelayTenantStats;
+var
+  I: Integer;
+begin
+  I := StatsFind(T, ATransport, ATenant);
+  if I < 0 then
+  begin
+    Result.Handshakes := 0;
+    Result.HandshakeMsTotal := 0;
+    Result.Reconnects := 0;
+    Result.IsReplayDeduped := 0;
+    Result.ShedDropped := 0;
+    Exit;
+  end;
+  Result := T.Items[I].Stats;
+end;
+
+function RelayStatsTableKeyCount(const T: TRelayStatsTable): Integer;
+begin
+  Result := Length(T.Items);
+end;
+
+procedure RelayStatsRecordHandshake(const ATransport, ATenant: string;
+  AElapsedMs: Int64);
+begin
+  StatsMu.Acquire;
+  try
+    RelayStatsTableAddHandshake(GStatsTable, ATransport, ATenant, AElapsedMs);
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+procedure RelayStatsRecordReconnect(const ATransport, ATenant: string);
+begin
+  StatsMu.Acquire;
+  try
+    RelayStatsTableAddReconnect(GStatsTable, ATransport, ATenant);
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+procedure RelayStatsRecordIsReplay(const ATransport, ATenant: string);
+begin
+  StatsMu.Acquire;
+  try
+    RelayStatsTableAddIsReplay(GStatsTable, ATransport, ATenant);
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+procedure RelayStatsRecordShed(const ATransport, ATenant: string);
+begin
+  StatsMu.Acquire;
+  try
+    RelayStatsTableAddShed(GStatsTable, ATransport, ATenant);
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+function RelayStatsSnapshot(const ATransport,
+  ATenant: string): TRelayTenantStats;
+begin
+  StatsMu.Acquire;
+  try
+    Result := RelayStatsTableGet(GStatsTable, ATransport, ATenant);
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+procedure RelayStatsReset;
+begin
+  StatsMu.Acquire;
+  try
+    SetLength(GStatsTable.Items, 0);
+    GStatsTable.DroppedKeys := 0;
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+end.

@@ -1,0 +1,206 @@
+unit code888.server.relay.audit;
+
+{**
+ * server/relay.audit — 出站审计事件（L5 §5a/§6，server 单模块）。
+ *
+ * 下层纯形：事件形状 + 有界环形 + 计数 + 渲染（无锁、无 IO）。
+ * 上层共享日志：mutex 守护环形，link 与 agent 双生产者（link 记
+ * connect/disconnect/reconnect，agent 记 dedup/route）。
+ * hub DB（签发/撤销/接入/路由四类、保留 90d）归 codehub888 外部存储；
+ * 本日志为同形前置（kind/transport/tenant/ms/detail），门测断言
+ * 生命周期（connect→disconnect→reconnect 可查）。
+ *
+ * 容量：256 条环形（满时丢最旧，DroppedOldest 可查，不静默）。
+ * 自锁：共享日志操作自带锁；纯环形函数保持无锁。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base,
+  nextpas.core.sync;
+
+const
+  kRelayAuditCap = 256;
+
+type
+  TRelayAuditKind = (
+    rakConnect,
+    rakDisconnect,
+    rakReconnect,
+    rakRoute,
+    rakDedup,
+    rakShed
+  );
+
+  TRelayAuditEvent = record
+    Seq: Int64;
+    Ms: QWord;
+    Kind: TRelayAuditKind;
+    Transport: string;
+    Tenant: string;
+    Detail: string;
+  end;
+
+  TRelayAuditLog = record
+    Events: array of TRelayAuditEvent;
+    NextSeq: Int64;
+    DroppedOldest: Int64;
+  end;
+
+{ 追加一条（纯环形操作，无锁；Seq 自增；满时丢最旧一条并记数）。 }
+procedure RelayAuditAppend(var L: TRelayAuditLog; AKind: TRelayAuditKind;
+  const ATransport, ATenant, ADetail: string; AMs: QWord);
+{ 按 kind 计数（审计四类可查）。 }
+function RelayAuditCountByKind(const L: TRelayAuditLog;
+  AKind: TRelayAuditKind): Int64;
+function RelayAuditCount(const L: TRelayAuditLog): Integer;
+{ 单条渲染（`seq kind transport tenant detail`，无换行，Detail 原样）。 }
+function RelayAuditFormat(const E: TRelayAuditEvent): string;
+function RelayAuditKindName(AKind: TRelayAuditKind): string;
+
+{ 进程共享日志（自锁；link/agent 双生产者，共一环）。 }
+procedure RelayAuditEmit(AKind: TRelayAuditKind;
+  const ATransport, ATenant, ADetail: string; AMs: QWord);
+function RelayAuditSharedCountByKind(AKind: TRelayAuditKind): Int64;
+function RelayAuditSharedCount: Integer;
+function RelayAuditHasKind(AKind: TRelayAuditKind;
+  const ATransport, ATenant: string): Boolean;
+procedure RelayAuditReset;
+
+implementation
+
+var
+  GAuditMu: INativeMutex;
+  GAuditLog: TRelayAuditLog;
+
+function AuditMu: INativeMutex;
+begin
+  if GAuditMu = nil then
+    GAuditMu := Mutex;
+  Result := GAuditMu;
+end;
+
+function RelayAuditKindName(AKind: TRelayAuditKind): string;
+begin
+  Result := 'unknown';
+  case AKind of
+    rakConnect: Result := 'connect';
+    rakDisconnect: Result := 'disconnect';
+    rakReconnect: Result := 'reconnect';
+    rakRoute: Result := 'route';
+    rakDedup: Result := 'dedup';
+    rakShed: Result := 'shed';
+  end;
+end;
+
+procedure RelayAuditAppend(var L: TRelayAuditLog; AKind: TRelayAuditKind;
+  const ATransport, ATenant, ADetail: string; AMs: QWord);
+var
+  E: TRelayAuditEvent;
+  I: Integer;
+begin
+  E.Seq := L.NextSeq;
+  Inc(L.NextSeq);
+  E.Ms := AMs;
+  E.Kind := AKind;
+  E.Transport := ATransport;
+  E.Tenant := ATenant;
+  E.Detail := ADetail;
+  if Length(L.Events) >= kRelayAuditCap then
+  begin
+    for I := 1 to High(L.Events) do
+      L.Events[I - 1] := L.Events[I];
+    SetLength(L.Events, kRelayAuditCap - 1);
+    Inc(L.DroppedOldest);
+  end;
+  SetLength(L.Events, Length(L.Events) + 1);
+  L.Events[High(L.Events)] := E;
+end;
+
+function RelayAuditCountByKind(const L: TRelayAuditLog;
+  AKind: TRelayAuditKind): Int64;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(L.Events) do
+    if L.Events[I].Kind = AKind then
+      Inc(Result);
+end;
+
+function RelayAuditCount(const L: TRelayAuditLog): Integer;
+begin
+  Result := Length(L.Events);
+end;
+
+function RelayAuditFormat(const E: TRelayAuditEvent): string;
+begin
+  Result := IntToStr(E.Seq) + ' ' + RelayAuditKindName(E.Kind) + ' ' +
+    E.Transport + ' ' + E.Tenant + ' ' + E.Detail;
+end;
+
+procedure RelayAuditEmit(AKind: TRelayAuditKind;
+  const ATransport, ATenant, ADetail: string; AMs: QWord);
+begin
+  AuditMu.Acquire;
+  try
+    RelayAuditAppend(GAuditLog, AKind, ATransport, ATenant, ADetail, AMs);
+  finally
+    AuditMu.Release;
+  end;
+end;
+
+function RelayAuditSharedCountByKind(AKind: TRelayAuditKind): Int64;
+begin
+  AuditMu.Acquire;
+  try
+    Result := RelayAuditCountByKind(GAuditLog, AKind);
+  finally
+    AuditMu.Release;
+  end;
+end;
+
+function RelayAuditSharedCount: Integer;
+begin
+  AuditMu.Acquire;
+  try
+    Result := RelayAuditCount(GAuditLog);
+  finally
+    AuditMu.Release;
+  end;
+end;
+
+function RelayAuditHasKind(AKind: TRelayAuditKind;
+  const ATransport, ATenant: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  AuditMu.Acquire;
+  try
+    for I := 0 to High(GAuditLog.Events) do
+      if (GAuditLog.Events[I].Kind = AKind) and
+         (GAuditLog.Events[I].Transport = ATransport) and
+         (GAuditLog.Events[I].Tenant = ATenant) then
+        Exit(True);
+  finally
+    AuditMu.Release;
+  end;
+end;
+
+procedure RelayAuditReset;
+begin
+  AuditMu.Acquire;
+  try
+    SetLength(GAuditLog.Events, 0);
+    GAuditLog.NextSeq := 0;
+    GAuditLog.DroppedOldest := 0;
+  finally
+    AuditMu.Release;
+  end;
+end;
+
+end.

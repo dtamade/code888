@@ -434,6 +434,8 @@ uses
   code888.runtime.env,
   code888.server.auth,
   code888.server.superset,
+  code888.server.relay.stats,
+  code888.server.relay.audit,
   { H-E2：泵门回调装配（`PumpSubmitAllowed` 经 `TRuntime.SetTurnAllowed`
     注入 runtime，阈值与泵门同源；仅实现段引用，daemon 接口段 uses
     本单元接口，实现段反向引用无循环依赖）。 }
@@ -2656,6 +2658,12 @@ begin
     if SessionEventCursorFind(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId,
       'rm' + IntToStr(Int64(LCursor))) > 0 then
     begin
+      { L5 §5a：isReplay 去重数进租户级统计（本地引擎记 transport=local；
+        hub 侧去重由 hub 记，本表只收同形；审计记 dedup 事件可查）。 }
+      RelayStatsRecordIsReplay(kRelayStatsLocalTransport, '');
+      RelayAuditEmit(rakDedup, kRelayStatsLocalTransport, '',
+        SessId + ':cursor=' + IntToStr(Int64(LCursor)),
+        QWord(GetTickCount64));
       B := JsonBuilder(16);
       B.BeginObject;
       B.Key('deduped');

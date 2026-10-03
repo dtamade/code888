@@ -90,6 +90,9 @@ begin
     WriteLn(StdErr, 'error: server daemon ', DTransportErr);
     Exit(3);
   end;
+  { L5 统计键：link 侧按（落定 transport, tenant）分列记；此处把门过后的
+    原值带入（落定由 link 侧 RelayTransportEffective 算，与门同口径）。 }
+  DRelay.Transport := DTransport;
   { L6 codeServer888 §5/§5b：hub/执行上限启动门（config 纯面单源判定；
     越界一律启动拒退出码 3，不静默钳制吞错；缺省：enabled=false、
     heartbeat=15s、backoff='1,60'、exec 0=未配走 Resolve 缺省）。 }
