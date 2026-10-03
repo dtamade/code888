@@ -80,6 +80,9 @@ end;
 
 - `NextDelta=False`：正常耗尽（已发 message_end 或等价）。  
 - Cancel：协作取消；随后 error 或 message_end(frCancelled)。  
+- **D4 活流取消传导**：活流泵 `Cancel` 经传输缝 `ISSECancel` 探测面放行在飞
+  `RoundTrip`（桥取消令牌；`TSSEErrorReader.CancelSSE` 委托桥 `CancelTransport`），
+  feeder/桥计数回基线零滞留；无面（canned/fake 直通 reader）仅置完成侧旗，零回归。  
 - **禁止**把 raw body 当作本接口。  
 - 适配器内部若需缓冲 HTTP body：用 **`nextpas.core.io.IStream`**（`BytesStream` / `ReadAll` 等），**禁止** `Classes.TStream` / `TStringStream`。
 
@@ -91,6 +94,8 @@ end;
 > 推送与拉互斥（`StartPush` 后不得再调 `NextDelta`，`FPushed` 闩住二次 `StartPush`）；
 > `OnStreamEnd` 恰一次（正常尾/取消/传输错都算，`AErr` 非空即错误收尾，活性契约）；
 > 推送线程非 turn 执行线程，二者不得互等；有界背压（累积有上限，让出优先于堆积）。
+> 预取消的完成拒绝 `StartPush`（False；D4 `push pre-cancel refuses` 钉住），
+> 调用方回退拉路径仍得 `message_end(frCancelled)`。
 > 跟随只读（M14 R2）：置过 `sessionIds` 过滤的连接为跟随者，`turn/run/cancel` 与
 > `session/bind/unbind` 一律 `-32602` 只读拒绝，不触 runtime（`agent.pas` 会话域前置，
 > `test_http follow` 锁定：不存在的 sessionId 亦先报只读而非 unknown session）。
@@ -295,7 +300,16 @@ end;
 - `SetScriptedResponse` = 安装 `TScriptedLLMTransport`（仍 RoundTrip，**非旁路**）  
 - **`THttpLLMTransport`**：`TLLMHttpRequest` → core `IHttpRequest`（`THttpRequestBuilder`）→ **`IHttpTransport.RoundTrip`**（生产可注入真 H1；门测 `TCannedCoreHttpTransport`）  
 - **`TIdleGuardLLMTransport`**：对标 codex `stream_idle_timeout`；`ForceIdleFail` 门测可观测、不挂死  
-- **Replay** 注册名 `replay`：零网重放预录 StreamDelta  
+- **Replay** 注册名 `replay`：零网重放预录 StreamDelta；夹具
+  `tests/fixtures/provider_replay.json` 经 `TryParseReplayFixture` 装载
+  （全量形状：text/thinking/tool_use_start/delta/end/message_end/error；
+  未知 kind fail-closed），
+  门测 `D4 replay fixture loads` 钉住解析→重放→折叠同形，
+  `D4 replay tool frames` 钉住工具帧 start/delta/end 生命周期同形。  
+- **`ISSECancel`**（D4 供给侧）：活流读侧可选取消面（QI 探测，无面回落置旗）；
+  `TLSSECompletion.Cancel` 经本面调桥 `CancelTransport`，在飞 `RoundTrip`
+  即时放行，门测 `D4 live cancel probe/pre-read/mid-stream` 钉住
+  frCancelled 收束 + 桥/feeder 零滞留。  
 - runtime / session / cli **禁止** `uses` core.http（http 仅 `provider.http`）  
 
 **拒绝：** 公开 raw body 当协议；runtime 拼 tool args；无附录的「感觉映射」；仅 `SetScripted` 跳过请求构建；拉 full `nextpas.core.http` 进 surface。

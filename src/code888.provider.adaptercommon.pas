@@ -637,9 +637,24 @@ begin
 end;
 
 procedure TLSSECompletion.Cancel;
+var
+  LCancel: ISSECancel;
 begin
   FCancelled := True;
   FFinished := True;
+  { D4：活流取消传导——读侧若具 ISSECancel 面则放行在飞 RoundTrip
+    （canned/fake 无面即仅置旗，零回归；异常吞没，Cancel 永不抛）。 }
+  if FReader <> nil then
+  begin
+    LCancel := nil;
+    if FReader.QueryInterface(ISSECancel, LCancel) = 0 then
+      try
+        LCancel.CancelSSE;
+      except
+        on E: TObject do ;
+      end;
+    LCancel := nil;
+  end;
   FReader := nil;
 end;
 
