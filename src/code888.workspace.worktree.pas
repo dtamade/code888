@@ -1473,20 +1473,12 @@ begin
         recNone);
       Exit;
     end;
-  finally
-    { 释放锁（IFile 析构时 unlock + close） }
-    LockFile := nil;
-  end;
 
-  if Result then
-  begin
-    AId := ResolvedName;
-    FActiveName := ResolvedName;
-    FActivePath := APath;
-    FActiveBaseRef := ABaseRef;
-
-    { S4 持久化：upsert 注册表条目 }
-    if FStore <> nil then
+    { S4 持久化进锁：materialize 成功与 Upsert 同一临界区——锁外 Upsert 时
+      并发 Remove/GC 可插空删同名再建（A 删名、B 建重名同名、A Upsert 复写
+      复活删后条目）。Upsert 读失败 fail-closed（store 侧 False）→ Create
+      整体 False + 清理已落盘树（不留无登记 worktree）。 }
+    if Result then
     begin
       Entry.Id := ResolvedName;
       Entry.Path := APath;
@@ -1496,10 +1488,34 @@ begin
       Entry.LastAccessedAt := GetTickCount64;
       Entry.WtKind := wkMain;
       Entry.CreatorPid := CurrentPid;  { S14 liveness guard }
-      { S26 检查返回值：持久化失败记 WARN 不阻塞（worktree 已创建，元数据入盘失败可 RefreshOnBoot 恢复） }
-      if not FStore.Upsert(Entry) then
-        FStore.LogEvent('WARN', 'STORE_UPSERT_FAILED', Entry.Id, 'post create');
+      if (FStore = nil) or (not FStore.Upsert(Entry)) then
+      begin
+        AFailed := MakeFailed('CreateWorktree',
+          'registry upsert failed for ' + ResolvedName + ' (fail-closed: no unregistered tree left)',
+          recRetryWithForce);
+        if FStore <> nil then
+          FStore.LogEvent('ERROR', 'CREATE_STORE_UPSERT_FAILED', ResolvedName,
+            'post-materialize upsert failed; cleaning up');
+        CleanupAfterCancel(ResolvedName, APath);
+        Result := False;
+        APath := '';
+        ABaseRef := '';
+      end;
     end;
+  finally
+    { 释放锁（IFile 析构时 unlock + close） }
+    LockFile := nil;
+  end;
+
+  if Result then
+  begin
+    AId := ResolvedName;
+    { 注册表已在锁内 Upsert 成功；active 赋值在锁外顺延（进程内字段，
+      S7 post-cancel 清理经 CleanupAfterCancel 同步清 active）。 }
+    FActiveName := ResolvedName;
+    FActivePath := APath;
+    FActiveBaseRef := ABaseRef;
+    { 注册表已在锁内 Upsert 成功；此处仅记可观测日志，不再二次写盘。 }
 
     { S7 post-cancel 检测：materialize 成功但 token 已 trip
       对照 grok post-builder cancel 检测：builder 返回 Ok 但 token 已 trip 仍清理 }
@@ -1508,6 +1524,11 @@ begin
       FStore.LogEvent('WARN', 'CREATE_CANCELLED', ResolvedName,
         'post-materialize cancel; cleaned up');
       CleanupAfterCancel(ResolvedName, APath);
+      { post-cancel 清理删注册表条目 + 清 active：调用方看 Result=False，
+        AId 置空防误用悬空 id。 }
+      AId := '';
+      APath := '';
+      ABaseRef := '';
       Result := False;
       Exit;
     end;

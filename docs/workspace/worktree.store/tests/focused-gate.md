@@ -33,6 +33,7 @@
 | entry codec fail-closed | 空身份 False；其余缺失宽容；未知 kind→wkMain | §3.2–§3.3 |
 | meta and store path | 缺键空串；Set/Get 往返；键共存；路径形状 | §3.5/§2 |
 | touch miss | miss → False | §3.7 |
+| upsert load failure fail-closed | 坏文件 Upsert → False + 文件不被覆空表 | §3.6 |
 
 ---
 

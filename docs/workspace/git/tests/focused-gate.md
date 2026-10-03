@@ -88,7 +88,7 @@
 
 | 输入 | 预期 |
 |------|------|
-| `Close` 后 | 资源释放；再 `Status` → `EGitError` |
+| `Close` 后 | 资源释放；再 `Status/IsClean/Path/Blame/Log/CurrentBranch` → `EGitError`（前缀 `closed:`） |
 
 **TC-FUNC-007**：Status 含 index 与 workdir 字段
 

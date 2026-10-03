@@ -470,9 +470,19 @@ var
   Entries: TWorktreeEntryArray;
   I: Integer;
   Found: Boolean;
+  LoadOk: Boolean;
 begin
-  if not Load(Entries) then
-    SetLength(Entries, 0);
+  { fail-closed：读失败不再静默转空覆盖全表（读失败 + Save 成功即全表丢失
+    一条；读-改-写三步唯读可降级，写不可——写侧必须能证明没丢数据）。
+    覆盖与否由调用方观 Result 决定；此处 False 即"没动盘"，调用方按 S26
+    记 WARN，不吞无声。 }
+  LoadOk := Load(Entries);
+  if not LoadOk then
+  begin
+    LogEvent('WARN', 'STORE_UPSERT_LOAD_EX', AEntry.Id,
+      'upsert aborted: registry unreadable (no partial overwrite)');
+    Exit(False);
+  end;
   Found := False;
   for I := 0 to High(Entries) do
     if Entries[I].Id = AEntry.Id then

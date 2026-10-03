@@ -1365,6 +1365,31 @@ begin
   CheckFalse(Dec.Allowed, 'write allowlist miss denied');
 end;
 
+procedure TestProfileWorkspaceWriteAllowlistRelative;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+begin
+  { 写白名单相对条目按逻辑根解析：'src' 即 /work/proj/src }
+  CheckEqual('/work/proj/src', WriteAllowRoot('src', '/work/proj'),
+    'relative allowlist anchored at logical root');
+  CheckEqual('/work/proj/src', WriteAllowRoot('/work/proj/src', '/work/proj'),
+    'absolute allowlist unchanged');
+  CheckEqual('', WriteAllowRoot('', '/work/proj'), 'empty stays empty');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := '/work/proj';
+  Ctx.Profile := ppWorkspace;
+  SetLength(Ctx.WriteAllowlist, 1);
+  Ctx.WriteAllowlist[0] := 'src';
+  Spec := MakeSpec('WriteFile', pcWrite, '/work/proj/src/a.pas');
+  CheckTrue(Decide(Spec, Ctx).Allowed, 'relative allowlist hit allowed');
+  Spec := MakeSpec('WriteFile', pcWrite, '/work/proj/other/b.pas');
+  CheckFalse(Decide(Spec, Ctx).Allowed, 'relative allowlist miss denied');
+  { 相对调用路径同样命中：调用 'src/a.pas' 相对根解析后在白名单内 }
+  Spec := MakeSpec('WriteFile', pcWrite, 'src/a.pas');
+  CheckTrue(Decide(Spec, Ctx).Allowed, 'relative call path hits relative allowlist');
+end;
+
 procedure TestProfileWorkspaceExecWhiteListed;
 var
   Spec: TToolSpec;
@@ -2353,6 +2378,7 @@ begin
   T.Test('Profile read-only meta confirm', @TestProfileReadOnlyMetaConfirm);
   T.Test('Profile workspace write direct', @TestProfileWorkspaceWriteDirect);
   T.Test('Profile workspace write allowlist', @TestProfileWorkspaceWriteAllowlist);
+  T.Test('Profile workspace write allowlist relative', @TestProfileWorkspaceWriteAllowlistRelative);
   T.Test('Profile workspace exec allowlisted', @TestProfileWorkspaceExecWhiteListed);
   T.Test('Profile workspace net allowlisted', @TestProfileWorkspaceNetWhiteListed);
   T.Test('Profile workspace meta no confirm', @TestProfileWorkspaceMetaNoConfirm);

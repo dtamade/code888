@@ -180,6 +180,9 @@ procedure RegisterStrategy(const AClass: TPermissionClass;
 { 可测 helpers（README 公开入口；Decide 内部复用） }
 function CheckPath(const LogicalRoot, APath: string): Boolean;
 function CheckPath(const LogicalRoot, CanonicalRoot, APath: string): Boolean;
+{ 写白名单根归一：绝对条目原样；相对条目按逻辑根解析（config 写 'src'
+  即指根下 src）。公开供门测直钉，不进裁决主干之外的第二套解析。 }
+function WriteAllowRoot(const AEntry, ALogicalRoot: string): string;
 { 共享路径包含判断：slash 化拼写等于 ARoot 或以 'ARoot/' 为前缀。
   纯字符串无 IO；worktree 前缀判定复用本原语（P2-2）。
   fail-closed：空根仅空对空；'/' 根仅自等于自身（不展开为全盘覆盖）。
@@ -605,6 +608,21 @@ end;
 function CheckPath(const LogicalRoot, APath: string): Boolean;
 begin
   Result := CheckPath(LogicalRoot, '', APath);
+end;
+
+{ 写白名单根归一：绝对条目原样（归一由 CheckPath 内 PathWithinRoot 承担）；
+  相对条目按逻辑根解析（config 写 'src' 即指根下 src——与 CheckPath 相对路径
+  语义一致）。逻辑根空时相对条目无法锚定，按 CheckPath 无根语义退化为
+  相对路径字面比较（PathNormalize 折叠后前缀），不抛异常。 }
+function WriteAllowRoot(const AEntry, ALogicalRoot: string): string;
+begin
+  if Trim(AEntry) = '' then
+    Exit('');
+  if PathIsAbsolute(Trim(AEntry)) then
+    Exit(Trim(AEntry));
+  if Trim(ALogicalRoot) = '' then
+    Exit(PathNormalize(Trim(AEntry)));
+  Result := PathNormalize(PathJoin(PathNormalize(ALogicalRoot), PathNormalize(Trim(AEntry))));
 end;
 
 { 检查路径任一段是否命中受保护元数据名（.git/.code888 等）。
@@ -1244,10 +1262,13 @@ begin
   else if Length(Ctx.WriteAllowlist) > 0 then
   begin
     { D-Deep7: workspace 档写白名单（绝对路径前缀）。命中任一前缀即放行；
-      空表=根内全量（未启用 / full-access 语义）。对照 codex writable_roots。 }
+      空表=根内全量（未启用 / full-access 语义）。对照 codex writable_roots。
+      白名单条目按相对逻辑根解析：相对条目先接 LogicalRoot 再归一（与 CheckPath
+      相对路径语义一致——config 写 'src' 即指根下 src，不因条目相对被 CheckPath
+      当 cwd 相对而误拒）。绝对条目原样归一。 }
     for I := 0 to High(Ctx.WriteAllowlist) do
       if (Ctx.WriteAllowlist[I] <> '') and
-         CheckPath(Ctx.WriteAllowlist[I], P) then
+         CheckPath(WriteAllowRoot(Ctx.WriteAllowlist[I], Ctx.LogicalRoot), P) then
       begin
         Result := AllowedOk;
         Exit;

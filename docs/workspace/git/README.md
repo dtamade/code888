@@ -184,7 +184,7 @@ end;
 
 ```pascal
 repo.Close;
-// repo.Status  → 必须 EGitError（Closed，前缀 closed:）
+// repo.Status / IsClean / Path / Blame / Log / CurrentBranch → EGitError（Closed，前缀 closed:）
 // repo.Close   → 冻结为幂等 no-op，不抛
 ```
 

@@ -314,7 +314,7 @@
 | 档位解析 | 空→ppUnspecified（未启用）；三档大小写不敏感；非法→ppReadOnly（fail-closed） |
 | read-only 整类拒 | Write/Exec/Net deny（白名单命中与 trust=true 均不豁免）；Read/Meta need_confirm（trust 被覆盖） |
 | workspace 派生 | trust=true：Write 根内直放、Meta 免确认、Exec/Net 仍守白名单 |
-| 写白名单 | workspace：前缀内放行/外拒（对照 codex `writable_roots`） |
+| 写白名单 | workspace：前缀内放行/外拒（对照 codex `writable_roots`）；相对条目按逻辑根解析（`WriteAllowRoot`） |
 | full-access | 根内全量（无视写白名单）；**仍**拒 `.git` 等受保护元数据；Exec 仍守白名单 |
 | 优先级 | `--allow` 显式授权在 read-only 整类拒之上（deny override 仍最先）；缺省 ppUnspecified 兼容旧 64 门测 |
 

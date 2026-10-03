@@ -710,6 +710,20 @@ begin
   finally
     Sess.Free;
   end;
+
+  { ⑥ 注册表命中但托管树目录失踪 → 同 ghost 口径降级主仓根 + ANote（不悬空逻辑根） }
+  RemoveAll(WtPath);
+  Sess := LoadSession(Home, WKey, 's-bound');
+  try
+    CheckEqual(WtId, Sess.BoundWorktreeId, 'bound id still loaded after dir removed');
+    CheckTrue(RestoreSessionWorkspace(Sess, Ws, Err, Note), 'restore ok: ' + Err);
+    CheckTrue(Ws.State = code888.workspace.core.wsBoundMain, 'missing dir degraded to wsBoundMain');
+    CheckTrue(Note <> '', 'missing dir note present: ' + Note);
+    CheckEqual(RepoPath, Ws.Root, 'missing dir root = main root (not dangling)');
+    Ws.Free;
+  finally
+    Sess.Free;
+  end;
 end;
 
 { D19: session list 纯格式化（plain/JSON 含 bound_worktree_id）+ 命令解析 }

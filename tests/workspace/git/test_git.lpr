@@ -386,6 +386,7 @@ var
   RepoPath: string;
   Repo: IGitRepository;
   Raised: Boolean;
+  Msg: string;
 begin
   RepoPath := MakeFixtureRepo;
   try
@@ -396,9 +397,61 @@ begin
       Raised := False;
     except
       on E: EGitError do
+      begin
         Raised := True;
+        Msg := E.Message;
+      end;
     end;
     CheckTrue(Raised, 'Status after Close raises EGitError');
+    CheckTrue(Pos('closed:', Msg) = 1, 'Status closed prefix');
+    try
+      Repo.IsClean;
+      Raised := False;
+    except
+      on E: EGitError do
+      begin
+        Raised := True;
+        Msg := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'IsClean after Close raises EGitError');
+    CheckTrue(Pos('closed:', Msg) = 1, 'IsClean closed prefix');
+    try
+      Repo.Path;
+      Raised := False;
+    except
+      on E: EGitError do
+      begin
+        Raised := True;
+        Msg := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'Path after Close raises EGitError');
+    CheckTrue(Pos('closed:', Msg) = 1, 'Path closed prefix');
+    try
+      Repo.Blame('seed.txt');
+      Raised := False;
+    except
+      on E: EGitError do
+      begin
+        Raised := True;
+        Msg := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'Blame after Close raises EGitError');
+    CheckTrue(Pos('closed:', Msg) = 1, 'Blame closed prefix');
+    try
+      Repo.Log(1);
+      Raised := False;
+    except
+      on E: EGitError do
+      begin
+        Raised := True;
+        Msg := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'Log after Close raises EGitError');
+    CheckTrue(Pos('closed:', Msg) = 1, 'Log closed prefix');
   finally
     CleanupRepo(RepoPath);
   end;

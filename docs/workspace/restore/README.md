@@ -9,8 +9,8 @@
 
 核心职责：
 
-1. **主仓根恢复** — 以 `Session.Root` 为真源 Attach（`TWorkspace.Create` + `woAttach Path=Root`），失败映射为可用 `AError`。
-2. **绑定恢复** — 只读 `TWorktreeStore.Find(BoundWorktreeId)`，存活则 `woBindWorktree(TargetId+Path)` 注入托管树路径；失效则保持主仓根并附 `ANote` 显式告知。
+1. **主仓根恢复** — 以 `Session.Root` 原样 Attach（`TWorkspace.Create` + `woAttach Path=Root`），失败映射为可用 `AError`；注册表查询另用 `GitMainRoot` 归一后的主仓根（linked 树内恢复不读错位置）。
+2. **绑定恢复** — 只读 `TWorktreeStore.Find(BoundWorktreeId)`，存活且托管树目录存在则 `woBindWorktree(TargetId+Path)` 注入托管树路径；失效（未注册/目录失踪）则保持主仓根并附 `ANote` 显式告知。
 3. **只读查询** — 不注入完整 `IWorktreeLifecycle`，不执行 `CreateWorktree` / `Apply`；Store 只读，git 仅 `OpenRepository` 适配。
 4. **输出分离** — 成功返回 `TWorkspace`（调用方 `Free`），失败返回 `False + Error`；成功时 `ANote` 可携带降级提示。
 

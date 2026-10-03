@@ -96,7 +96,9 @@ end;
 
 - **注册表持久化（S4）**：`.code888/worktrees.json` JSON 存储（TWorktreeStore）
   Load/Save/Upsert/Delete/Find/List/Touch + RebuildFromDisk 兜底恢复。
-  CreateWorktree 成功 → Upsert；RemoveWorktree 成功 → Delete。
+  CreateWorktree 成功 → 锁内 Upsert（materialize 与 Upsert 同一 `.lock` 临界区——
+  锁外 Upsert 时并发 Remove/GC 可插空删同名再建致删后复活；Upsert 读失败
+  fail-closed → Create 整体失败 + 清理已落盘树，不留无登记 worktree）；RemoveWorktree 成功 → Delete。
   对照 opencode SQLite ~/.project-directories / grok SQLite ~/.grok/worktrees.db。
   超越：托管在仓库内（.code888/），自包含不依赖家目录；disk-scan 兜底。
   **B24 加固**：`ParseJson` 坏条目压实——解析失败槽位直接丢弃（此前留默认空

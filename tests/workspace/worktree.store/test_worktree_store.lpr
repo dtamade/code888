@@ -121,6 +121,35 @@ begin
   end;
 end;
 
+{ Upsert 读失败 fail-closed：注册表损坏（坏 JSON）时 Upsert 不静默覆空表。
+  损坏文件保持原样（仍坏、但条目数不丢——对比旧语义坏文件 + Upsert = 覆盖为空 +1）。 }
+procedure TestUpsertLoadFailureFailClosed;
+var
+  Store: TWorktreeStore;
+  E: TWorktreeEntry;
+  StorePath, Raw: string;
+begin
+  CleanFix;
+  try
+    Store := TWorktreeStore.Create(FixDir());
+    try
+      StorePath := Store.StorePath;
+      MkdirAll(PathDir(StorePath), PermDirDefault);
+      WriteFileText(StorePath, '{"version":1,"worktrees":[{broken', PermDefault);
+      E.Id := 'new'; E.Path := '/x'; E.BaseRef := 'b'; E.Materializer := 'linked';
+      E.CreatedAt := 1; E.LastAccessedAt := 2; E.WtKind := wkMain; E.CreatorPid := 0;
+      CheckTrue(not Store.Upsert(E), 'upsert on corrupt store fails closed');
+      Raw := ReadFileText(StorePath);
+      CheckTrue(Pos('{broken', Raw) > 0, 'corrupt store not overwritten');
+      CheckTrue(not Store.Find('new', E), 'failed upsert not visible');
+    finally
+      Store.Free;
+    end;
+  finally
+    RemoveAll(FixDir());
+  end;
+end;
+
 { P2-5 日志锁重试可观测：成功不丢行；锁路径被目录占用时重试+丢行均计数 }
 procedure TestLogRetryCounters;
 var
@@ -236,6 +265,7 @@ begin
   T.Test('entry codec fail-closed', @TestEntryCodecFailClosed);
   T.Test('meta and store path', @TestMetaStorePath);
   T.Test('touch miss', @TestTouchMiss);
+  T.Test('upsert load failure fail-closed', @TestUpsertLoadFailureFailClosed);
   T.Test('log retry counters', @TestLogRetryCounters);
   T.Test('meta version cas', @TestSetMetaVersionCas);
   T.Test('meta stress harness', @TestSetMetaStressHarness);

@@ -29,6 +29,8 @@ type IWorktreeRegistry = interface ... // List/Find/GC/GCEx/MaybeAutoGc/RefreshO
 4. **原子写**：`Save` 经 WriteAtomic（临时文件 + rename），半写不可见。
 5. **meta 缺键**：`GetMeta` 缺键/坏文件 → `''`，不抛异常。
 6. **失败语义**：`Load`/`Save` 异常 → 记 WARN 日志 + False（S35：caller 看返回值，不吞无声）。
+   `Upsert` 读失败 fail-closed：`Load` False 即直接 False + `STORE_UPSERT_LOAD_EX` WARN，
+   不静默覆空表（读失败 + Save 成功即全表丢失一条；读-改-写唯读可降级，写不可）。
 7. **GC 安全**：`Touch` miss → False；liveness 判定由调用方经 `worktree.util` 扫描（空扫描 False 熔断见 util CONTRACT §4）。
 8. **meta_version 兼容与迁移**：`GetMeta(meta_version)` 无文件/无键/非法（含负数钳 0）→ `'0'`（旧档缺省 0 兼容读）；首个 `SetMeta` 在锁内读旧版 OldVer（缺省/损坏按 0）→ NewVer=OldVer+1 落盘，损坏重建 OldVer 归 0 并记 DEBUG（META_PARSE_EX）。
 9. **SetMeta 原子 CAS**：`SetMeta` 持 `WORKTREE_META_LOCK_NAME` OpenLocked 排他锁（内核 flock 阻塞排队，用户态仅对瞬时失败指数退避重试，总预算 `WORKTREE_META_LOCK_MAX_WAIT_MS`），锁内仅读-改-写 + `WriteAtomic` 落盘（META_CAS/META_PARSE_EX 日志释锁后补记，不放大临界区）；并发 `SetMeta` 互斥序列化、零丢更新；每次版本 +1 并记 DEBUG（META_CAS，含 key/old_ver/new_ver/rebuilt）；预算耗尽/锁不可用才记 WARN（META_LOCK_EX，含 waited_ms），mkdir/save 异常记 WARN（META_SAVE_EX），均不抛异常。

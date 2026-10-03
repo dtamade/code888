@@ -72,6 +72,9 @@ end;
 
 // IGitRepository：本模块对外仓库句柄（内部委托 core.git，不暴露 libgit2 指针）
 //   Diff(ARef) / DiffEx(AOldRef, ANewRef, AUnified, APaths) / Blame(APath) / Log / Status / IsClean / Close
+//   错误收敛：Closed 句柄再调任一方法 → EGitError 前缀 closed:（EnsureOpen 前置）；
+//   Status / IsClean / Blame / Path 无 ref 参数，后端失败收敛 backend:（不套 invalid-ref）；
+//   Diff / DiffEx 非法 ref 收敛 invalid-ref:；其余后端失败收敛 backend:。
 
 // 纯函数：core TGitStatusFlags -> 双视角分类（表序即优先级，conflicted 首位；
 //   ignored 仅 workdir 侧可见；空集 -> gskNone）

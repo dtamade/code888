@@ -122,6 +122,7 @@ ToolSpec
 | `ParsePermissionProfile` | D-Deep7：档位词面解析（空→未启用；非法→read-only） |
 | `PermissionProfileToStr` | 档位词面输出 |
 | `CheckPath` | Read/Write 内部或测试暴露 |
+| `WriteAllowRoot` | 写白名单条目归一（相对按逻辑根解析，绝对原样） |
 | `CheckExecAllowlist` | Exec 内部 |
 | `CheckNetAllowlist` | Net 内部 |
 

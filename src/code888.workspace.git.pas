@@ -297,7 +297,16 @@ end;
 function TCode888GitRepository.Path: string;
 begin
   EnsureOpen;
-  Result := FCoreRepo.Path;
+  try
+    Result := FCoreRepo.Path;
+  except
+    on E: EGitError do
+      if (Pos('backend:', E.Message) = 1) or (Pos('closed:', E.Message) = 1) then
+        raise
+      else
+        raise EGitError.Create('backend: ' + E.Message);
+    on E: Exception do raise EGitError.Create('backend: ' + E.Message);
+  end;
 end;
 
 function TCode888GitRepository.Status: TGitStatusEntryArray;
@@ -309,10 +318,21 @@ var
 begin
   EnsureOpen;
   { T2：经 StatusDetailed 单源；DefaultGitStatusFilter
-    （untracked 计入、ignored 不计入，双轴全扫）与 IsClean 同一单源。 }
+    （untracked 计入、ignored 不计入，双轴全扫）与 IsClean 同一单源。
+    core 异常一律收敛 backend 前缀（Status 无 ref 参数，不用 invalid-ref；
+    Closed 已由 EnsureOpen 前置）。 }
   Filter := DefaultGitStatusFilter;
-  Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
-  CoreEntries := Ext.StatusDetailed(Filter);
+  try
+    Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
+    CoreEntries := Ext.StatusDetailed(Filter);
+  except
+    on E: EGitError do
+      if (Pos('backend:', E.Message) = 1) or (Pos('closed:', E.Message) = 1) then
+        raise
+      else
+        raise EGitError.Create('backend: ' + E.Message);
+    on E: Exception do raise EGitError.Create('backend: ' + E.Message);
+  end;
   Result := nil;
   SetLength(Result, Length(CoreEntries));
   for I := 0 to High(CoreEntries) do
@@ -412,8 +432,19 @@ begin
   EnsureOpen;
   Result.Path := APath;
   Result.Hunks := nil;
-  Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
-  Result := Ext.Blame(APath);   { core：空路径/无历史 -> 空 hunks 非异常 }
+  { core：空路径/无历史 -> 空 hunks 非异常；其余后端失败收敛 backend 前缀，
+    不向调用方泄漏裸异常（与 Diff/Log/CurrentBranch 同口径）。 }
+  try
+    Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
+    Result := Ext.Blame(APath);
+  except
+    on E: EGitError do
+      if (Pos('backend:', E.Message) = 1) or (Pos('closed:', E.Message) = 1) then
+        raise
+      else
+        raise EGitError.Create('backend: ' + E.Message);
+    on E: Exception do raise EGitError.Create('backend: ' + E.Message);
+  end;
 end;
 
 function TCode888GitRepository.Log(ACount: Integer): TGitCommitArray;
@@ -476,10 +507,19 @@ begin
     实测 core IsClean 与默认 filter 不同口径（libgit2 后端 IsClean 经
     Status 字符串表计入 ignored：ignored-only 时 Status=1/Detail=0/
     IsClean=False），故显式组装 DefaultGitStatusFilter 走 StatusDetailed，
-    不直委托 core IsClean。 }
+    不直委托 core IsClean。core 异常收敛 backend 前缀（与 Status 同口径）。 }
   EnsureOpen;
-  Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
-  Result := Length(Ext.StatusDetailed(DefaultGitStatusFilter)) = 0;
+  try
+    Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
+    Result := Length(Ext.StatusDetailed(DefaultGitStatusFilter)) = 0;
+  except
+    on E: EGitError do
+      if (Pos('backend:', E.Message) = 1) or (Pos('closed:', E.Message) = 1) then
+        raise
+      else
+        raise EGitError.Create('backend: ' + E.Message);
+    on E: Exception do raise EGitError.Create('backend: ' + E.Message);
+  end;
 end;
 
 function TCode888GitRepository.CurrentBranch: string;

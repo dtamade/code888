@@ -163,7 +163,7 @@ nextpas.core.*（无 agent 语义）
 | `workspace/git` | `git`（+ `git.base` 类型 + `git.libgit2` 仅 factory 注册；零其它 code888 依赖） | 结构化 Status/Diff/Commit/Blame/Log + 只读发现面；错误门面；不直调 libgit2 FFI |
 | `workspace/worktree` | `git`（worktree 原语） | lifecycle + isolation/apply_mode 策略在 code888 |
 | `workspace/worktree.util` | `platform.random`（OS 熵播种）+ `math.random`（TRandomGen 拉伸） | 短随机串（碰撞后缀）；禁自研 RNG/熵源；不依赖 crypto |
-| `workspace/restore` | `session`（只读） + `workspace` + `workspace/git` + `worktree.store`（只读） | M7×D19 恢复语义闭环：会话→工作树逻辑根重建（见 `workspace/restore/CONTRACT.md`） |
+| `workspace/restore` | `session`（只读） + `workspace` + `workspace/git` + `worktree.store`（只读） + `core.fs`（托管树目录存活检查 `DirectoryExists`，B158 归一配套） | M7×D19 恢复语义闭环：会话→工作树逻辑根重建（见 `workspace/restore/CONTRACT.md`） |
 | `workspace/permission` | `core.json`（纯解析；无 IO） | 只看 class，不看工具名 |
 | `tools` | 经 workspace；必要时 `http` 等；**exec 取消经 `core.async.cancellation`（turn 同步令牌→`IAsyncCancellationToken` 桥，直达 `TChild` Kill）+ `core.thread.intf`（`TToolContext.Cancel`，B65）**；检索经 `core.fs.glob`；**LSP stdio 服务器启停经 `core.process`（刀 11）；skill 双源发现经 `core.fs/path` + `core.platform.env`（刀 15）** | 语义能力；不直接 git/chdir |
 | `hooks` | `core.thread` + `core.time` + `session`（只读 Session 引用）/ `config` | 不可阻塞主流程；经 protocol Event；10ms 固定窗口限流（外部执行器 observe） |

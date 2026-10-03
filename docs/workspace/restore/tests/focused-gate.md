@@ -71,6 +71,12 @@
 |------|------|
 | `BoundWorktreeId=ghost`（Store Find 未命中） | `True`；`Ws.State=wsBoundMain`；`ANote` 含 `no longer registered` |
 
+**TC-FUNC-004b**：注册表命中但目录失踪降级
+
+| 输入 | 预期 |
+|------|------|
+| Store 命中但托管树目录已删 | `True`；`Ws.State=wsBoundMain`；`Ws.Root` 为主仓根（不悬空）；`ANote` 非空 |
+
 **TC-FUNC-005**：非 git 目录
 
 | 输入 | 预期 |
@@ -158,12 +164,12 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 6 | P0 |
+| 核心功能 | TC-FUNC | 7 | P0 |
 | 边界测试 | TC-EDGE | 3 | P1 |
 | 错误契约 | TC-ERR | 1 | P0 |
 | 不变量 | TC-INV | 3 | P0 |
 | 依赖约束 | TC-DEP | 2 | P1 |
-| **合计** | — | **18** | — |
+| **合计** | — | **19** | — |
 
 ### 覆盖对照
 
@@ -171,7 +177,7 @@
 |----------|----------|
 | CONTRACT 输入快照/输出逻辑根 | TC-FUNC-001/002/005 |
 | 只读 + 不落盘 + 不 chdir | TC-FUNC-006, TC-INV-001/002/003 |
-| 绑定存活/失效 | TC-FUNC-003/004 |
+| 绑定存活/失效/目录失踪 | TC-FUNC-003/004/004b |
 | 依赖方向 | TC-COMPILE-003, TC-DEP-001/002 |
 | ARCHITECTURE 数据流 | TC-FUNC-*/TC-ERR-001 |
 

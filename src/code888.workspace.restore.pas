@@ -45,6 +45,7 @@ implementation
 
 uses
   nextpas.core.exception,
+  nextpas.core.fs,
   nextpas.core.git,
   code888.workspace.git,
   code888.workspace.worktree.store;
@@ -71,6 +72,7 @@ end;
 function RestoreSessionWorkspace(const Sess: TSession; out Ws: TWorkspace;
   out AError, ANote: string): Boolean;
 var
+  MainRoot: string;
   Store: TWorktreeStore;
   Entry: TWorktreeEntry;
   Cmd: TWorkspaceCommand;
@@ -86,6 +88,13 @@ begin
     AError := 'session has no logical root (old metadata?)';
     Exit;
   end;
+  { B158 归一：Store 查询用主仓根（linked 树内 Sess.Root 指向托管树时注册表仍只在
+    主仓一份，此前托管树内恢复读错注册表位置致 ghost 误报）；Attach 仍用 Sess.Root
+    原样（worktree 内 isolation=none 会话的逻辑根即树内路径，归一 Attach 会篡改根语义）。
+    归一失败（非 gitfile/悬空）回 Sess.Root，Store 与 Attach 同址，行为退化为归一前。 }
+  MainRoot := GitMainRoot(Sess.Root);
+  if MainRoot = '' then
+    MainRoot := Sess.Root;
   Ws := TWorkspace.Create(nil, @AttachFuncOpenRepository);
   Cmd := Default(TWorkspaceCommand);
   Cmd.Op := code888.workspace.core.woAttach;
@@ -107,20 +116,29 @@ begin
     note 显式告知不静默 }
   if Sess.BoundWorktreeId <> '' then
   begin
-    Store := TWorktreeStore.Create(Sess.Root);
+    Store := TWorktreeStore.Create(MainRoot);
     try
       if Store.Find(Sess.BoundWorktreeId, Entry) then
       begin
-        Cmd := Default(TWorkspaceCommand);
-        Cmd.Op := code888.workspace.core.woBindWorktree;
-        Cmd.TargetId := Entry.Id;
-        Cmd.Path := Entry.Path;
-        if not Ws.Dispatch(Cmd) or (Ws.State <> code888.workspace.core.wsBoundWorktree) then
+        { 注册表命中仍需验托管树目录存活：条目在但目录被手删/GC 外删时，
+          Bind 成功即悬空逻辑根（Ws.Root 指向不存在目录）。目录失踪按 ghost
+          同口径降级主仓根 + ANote（调用方可观测），不抛错。 }
+        if (Entry.Path <> '') and not DirectoryExists(Entry.Path) then
+          ANote := 'bound worktree ' + Sess.BoundWorktreeId +
+            ' no longer on disk; restored on main root'
+        else
         begin
-          AError := 'bind failed for bound worktree ' + Entry.Id;
-          Ws.Free;
-          Ws := nil;
-          Exit;
+          Cmd := Default(TWorkspaceCommand);
+          Cmd.Op := code888.workspace.core.woBindWorktree;
+          Cmd.TargetId := Entry.Id;
+          Cmd.Path := Entry.Path;
+          if not Ws.Dispatch(Cmd) or (Ws.State <> code888.workspace.core.wsBoundWorktree) then
+          begin
+            AError := 'bind failed for bound worktree ' + Entry.Id;
+            Ws.Free;
+            Ws := nil;
+            Exit;
+          end;
         end;
       end
       else

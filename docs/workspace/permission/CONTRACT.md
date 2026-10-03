@@ -118,6 +118,8 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
   - `ppWorkspace` / `ppFullAccess` → Trusted=true（信任免除确认）
   - `ppUnspecified`（未启用）→ Trusted 原样（**兼容旧行为**；默认 DefaultPermissionContext 仍是 Trusted=false，fail-closed 不变）
 - **写白名单**：workspace 档可用 `write_allowlist` 收窄 Write 到指定绝对路径前缀（空=根内全量）；full-access 无视之（根内全量）。
+  白名单条目按相对逻辑根解析：相对条目（`src`）先接 `LogicalRoot` 再归一（`WriteAllowRoot`），
+  与 `CheckPath` 相对路径语义一致；绝对条目原样。
 - **映射裁决表（D-Deep7）**：
 
 | Profile | Read | Write | Exec | Net | Meta |
