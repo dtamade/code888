@@ -848,10 +848,11 @@ end;
 { K69：读侧装饰器——Read 直通管道；携带桥引用（保活 + 终端错误探测面）。
   泵 QueryInterface ISSEErrorAware 探测能力，无装饰 = 干净 EOF 语义。
   K74：同对象实现 ISSERetryHint——非 200 收敛后读侧可查 Retry-After 提示
-  P0：同对象实现 ISSEBridge 全量——settled/pending 计数经 QI 单一出口可观测 }
+  P0：同对象实现 ISSEBridge 全量——settled/pending 计数经 QI 单一出口可观测
+  D4：同对象实现 ISSECancel——Cancel 时放行在飞 RoundTrip（桥令牌），防滞留 }
 type
   TSSEErrorReader = class(TInterfacedObject, IReader, ISSEErrorAware,
-    ISSERetryHint, ISSEBridge)
+    ISSERetryHint, ISSEBridge, ISSECancel)
   private
     FRd: IReader;
     FBridgeRef: IInterface;   { 保活：泵存活期桥不析构 }
@@ -870,6 +871,7 @@ type
     function HasPendingData: Boolean;
     function IsSettledEmpty: Boolean;
     function IsDone: Boolean;
+    procedure CancelSSE;
   end;
 
 constructor TSSEErrorReader.Create(const ARd: IReader;
@@ -979,6 +981,19 @@ begin
   if FBridge = nil then
     Exit(True);
   Result := FBridge.IsDone;
+end;
+
+{ D4：活流取消传导——经桥取消令牌放行在飞 RoundTrip；桥已释放时空操作。
+  泵 Cancel 经 QI 探测本面，无装饰（fake/canned 直通 reader）即仅置旗。 }
+procedure TSSEErrorReader.CancelSSE;
+begin
+  if FBridge = nil then
+    Exit;
+  try
+    FBridge.CancelTransport;
+  except
+    on E: TObject do ;
+  end;
 end;
 
 type

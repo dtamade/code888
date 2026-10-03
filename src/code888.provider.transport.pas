@@ -81,6 +81,15 @@ type
     function LastRetryAfterMs: Int64;
   end;
 
+  { D4 活流取消传导：OpenSSE 读侧 reader 可选实现（QueryInterface 探测，
+    无能力 = 仅置完成侧取消旗，零回归）。泵 Cancel 时经本面放行在飞
+    RoundTrip（core 取消令牌），防管道与 feeder 线程滞留；canned/fake
+    无传输面时自然缺席。 }
+  ISSECancel = interface
+    ['{A7C88802-0D01-4F18-9B01-C0DE888F01C4}']
+    procedure CancelSSE;
+  end;
+
   { K63：字符串内存 reader（canned 流式响应用；逐段搬运不拷贝整串） }
   TStringLLMReader = class(TInterfacedObject, IReader)
   private

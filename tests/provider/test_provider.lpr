@@ -7411,6 +7411,343 @@ begin
     'feeder settled, no strand');
 end;
 
+{ D4 供给侧：活流取消传导（ISSECancel 探测面）+ 预取消语义 + replay 夹具。
+  只碰供给侧（transport/http/adaptercommon/replay），消费侧（server/turn）
+  只读不改；禁区（server/runtime 调度/Makefile/core）零触碰。 }
+
+function D4FindRepoRoot: string;
+var
+  D: string;
+  I: Integer;
+begin
+  Result := '';
+  { ① exe 路径上溯（make 直跑：build/bin 上两级即根） }
+  D := nextpas.core.fs.PathDir(nextpas.core.fs.ParamStr(0));
+  for I := 0 to 6 do
+  begin
+    if D = '' then
+      Break;
+    if nextpas.core.fs.Exists(
+      nextpas.core.fs.PathJoin([D, 'Makefile'])) then
+      Exit(D);
+    D := nextpas.core.fs.PathDir(D);
+  end;
+  { ② cwd 上溯（check-cancel-feeder 把二进制编进 $TMPD 再跑：
+    exe 侧无 Makefile，cwd 仍在仓内） }
+  D := nextpas.core.fs.GetCwd;
+  for I := 0 to 6 do
+  begin
+    if D = '' then
+      Exit;
+    if nextpas.core.fs.Exists(
+      nextpas.core.fs.PathJoin([D, 'Makefile'])) then
+      Exit(D);
+    D := nextpas.core.fs.PathDir(D);
+  end;
+end;
+
+procedure D4SettleToBaseline(ABaseBridge, ABaseFeeder: Integer);
+var
+  Tries: Integer;
+begin
+  Tries := 0;
+  while ((SSEBridgeLiveCount > ABaseBridge) or
+    (SSEFeederLiveCount > ABaseFeeder)) and (Tries < 200) do
+  begin
+    Sleep(10);
+    Inc(Tries);
+  end;
+  CheckEqual(Int64(ABaseBridge), Int64(SSEBridgeLiveCount),
+    'bridge settled after cancel');
+  CheckEqual(Int64(ABaseFeeder), Int64(SSEFeederLiveCount),
+    'feeder settled after cancel, no strand');
+end;
+
+{ D4①：活流读侧具 ISSECancel 面（http 装饰器实现，canned/fake 缺席即回落） }
+procedure TestD4LiveCancelProbe;
+var
+  CoreT: TCannedCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Status: Integer;
+  Rd: IReader;
+  Er: string;
+  CancelIf: ISSECancel;
+  BaseBridge, BaseFeeder: Integer;
+begin
+  BaseBridge := SSEBridgeLiveCount;
+  BaseFeeder := SSEFeederLiveCount;
+  CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK,
+    'data: {"choices":[{"delta":{"content":"x"}}]}' + #10#10);
+  HttpT := THttpLLMTransport.Create(CoreT as IHttpTransport);
+  ST := HttpT as ILLMStreamTransport;
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  CheckTrue(ST.OpenSSE(Req, Status, Rd, Er), 'opensse ok: ' + Er);
+  CheckEqual(Int64(200), Int64(Status), 'status 200');
+  CheckTrue(Rd <> nil, 'live reader handed out');
+  CancelIf := nil;
+  CheckTrue(Rd.QueryInterface(ISSECancel, CancelIf) = 0,
+    'live reader exposes ISSECancel');
+  try
+    CancelIf.CancelSSE;
+  except
+    CheckTrue(False, 'CancelSSE never raises');
+  end;
+  CancelIf := nil;
+  Rd := nil;
+  ST := nil;
+  D4SettleToBaseline(BaseBridge, BaseFeeder);
+end;
+
+{ D4②：预取消——活流完成侧 Cancel 先于首读，首帧即 frCancelled（零文本） }
+procedure TestD4LiveCancelPreRead;
+var
+  CoreT: TCannedCoreHttpTransport;
+  P: TOpenAICompatProvider;
+  Comp: ILLMCompletion;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  D: TStreamDelta;
+  BaseBridge, BaseFeeder: Integer;
+begin
+  BaseBridge := SSEBridgeLiveCount;
+  BaseFeeder := SSEFeederLiveCount;
+  CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK,
+    'data: {"choices":[{"delta":{"content":"should-not-see"}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}' + #10#10 +
+    'data: [DONE]' + #10#10);
+  P := TOpenAICompatProvider.Create('gpt-d4-precancel');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetTransport(THttpLLMTransport.Create(CoreT as IHttpTransport));
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Comp.Cancel;
+  CheckTrue(Comp.NextDelta(D), 'pre-cancel yields terminal frame');
+  CheckEqual(Ord(sdkMessageEnd), Ord(D.Kind), 'terminal is message_end');
+  CheckEqual(Ord(frCancelled), Ord(D.FinishReason), 'reason cancelled');
+  CheckTrue(D.Done, 'done set');
+  CheckFalse(Comp.NextDelta(D), 'stream exhausted after cancel end');
+  Comp := nil;
+  P.Free;
+  D4SettleToBaseline(BaseBridge, BaseFeeder);
+end;
+
+{ D4③：流中取消——首文本可达后 Cancel，后续零文本且 frCancelled 收束 }
+procedure TestD4LiveCancelMidStream;
+var
+  CoreT: TCannedCoreHttpTransport;
+  P: TOpenAICompatProvider;
+  Comp: ILLMCompletion;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  D: TStreamDelta;
+  SawText, SawCancelEnd: Boolean;
+  BaseBridge, BaseFeeder: Integer;
+begin
+  BaseBridge := SSEBridgeLiveCount;
+  BaseFeeder := SSEFeederLiveCount;
+  CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK,
+    'data: {"choices":[{"delta":{"content":"first"}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{"content":"second"}}]}' + #10#10 +
+    'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}' + #10#10 +
+    'data: [DONE]' + #10#10);
+  P := TOpenAICompatProvider.Create('gpt-d4-midcancel');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetTransport(THttpLLMTransport.Create(CoreT as IHttpTransport));
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  CheckTrue(Comp.NextDelta(D), 'first delta readable');
+  CheckEqual(Ord(sdkTextDelta), Ord(D.Kind), 'first is text');
+  CheckEqual('first', D.Text, 'first text intact');
+  SawText := True;
+  Comp.Cancel;
+  SawCancelEnd := False;
+  while Comp.NextDelta(D) do
+  begin
+    if D.Kind = sdkTextDelta then
+      CheckTrue(False, 'no more text after cancel (got "' + D.Text + '")');
+    if (D.Kind = sdkMessageEnd) and (D.FinishReason = frCancelled) then
+      SawCancelEnd := True;
+  end;
+  CheckTrue(SawText, 'had text before cancel');
+  CheckTrue(SawCancelEnd, 'cancelled end after mid-stream cancel');
+  Comp := nil;
+  P.Free;
+  D4SettleToBaseline(BaseBridge, BaseFeeder);
+end;
+
+{ D4④：replay 夹具——tests/fixtures/provider_replay.json 可解析、可重放、
+  与真适配器同一 ILLMCompletion 形状；畸形 fail-closed }
+procedure TestD4ReplayFixtureLoads;
+var
+  Root, FPath, Json: string;
+  Ds: TStreamDeltaArray;
+  Bad: TStreamDeltaArray;
+  P: TReplayProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err: string;
+begin
+  Root := D4FindRepoRoot;
+  CheckTrue(Root <> '', 'repo root found from exe path');
+  FPath := nextpas.core.fs.PathJoin([Root, 'tests', 'fixtures',
+    'provider_replay.json']);
+  CheckTrue(nextpas.core.fs.FileExists(FPath),
+    'replay fixture exists: ' + FPath);
+  CheckTrue(nextpas.core.fs.TryReadFileText(FPath, Json),
+    'replay fixture readable');
+  CheckTrue(TryParseReplayFixture(Json, Ds), 'fixture parses');
+  CheckEqual(Int64(2), Int64(Length(Ds)), 'two deltas');
+  CheckEqual(Ord(sdkTextDelta), Ord(Ds[0].Kind), 'first text');
+  CheckEqual('hello from replay', Ds[0].Text, 'fixture text');
+  CheckEqual(Ord(sdkMessageEnd), Ord(Ds[1].Kind), 'second end');
+  CheckEqual(Ord(frStop), Ord(Ds[1].FinishReason), 'stop reason');
+  CheckTrue(Ds[1].Done, 'done set');
+  P := TReplayProvider.Create(Ds);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'x');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckTrue(FoldStreamDeltas(Deltas, 'replay-fix', Asst, Err),
+    'fixture replays foldable: ' + Err);
+  CheckEqual('hello from replay', Asst.Parts[0].Text, 'replayed text');
+  Comp := nil;
+  P.Free;
+  CheckFalse(TryParseReplayFixture('not json', Bad), 'garbage rejected');
+  CheckFalse(TryParseReplayFixture('{}', Bad), 'missing deltas rejected');
+  CheckFalse(TryParseReplayFixture('{"deltas":[{"kind":"nope"}]}', Bad),
+    'unknown kind rejected');
+end;
+
+{ D4⑤：replay 工具帧——start/delta/end 全量形状可解析、可折叠（与适配器
+  index 桶 start/delta/end 生命周期同形；空参缺省 '{}'） }
+procedure TestD4ReplayToolFrames;
+var
+  Ds: TStreamDeltaArray;
+  P: TReplayProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err: string;
+  I: Integer;
+  FoundTool: Boolean;
+const
+  ToolJson =
+    '{"deltas":[' +
+    '{"kind":"tool_use_start","tool_id":"call_1","tool_name":"bash","tool_index":0},' +
+    '{"kind":"tool_use_delta","tool_id":"call_1","tool_name":"bash","tool_index":0,"tool_args_frag":"{\"a\":"},' +
+    '{"kind":"tool_use_delta","tool_id":"call_1","tool_name":"bash","tool_index":0,"tool_args_frag":"9}"},' +
+    '{"kind":"tool_use_end","tool_id":"call_1","tool_name":"bash","tool_index":0,"tool_input":"{\"a\":9}"},' +
+    '{"kind":"message_end","finish_reason":"tool_calls","done":true}]}';
+begin
+  CheckTrue(TryParseReplayFixture(ToolJson, Ds), 'tool frames parse');
+  CheckEqual(Int64(5), Int64(Length(Ds)), 'start+2delta+end+message_end');
+  CheckEqual(Ord(sdkToolUseStart), Ord(Ds[0].Kind), 'start kind');
+  CheckEqual('call_1', Ds[0].ToolId, 'start id');
+  CheckEqual('bash', Ds[0].ToolName, 'start name');
+  CheckEqual(Int64(0), Int64(Ds[0].ToolIndex), 'start index');
+  CheckEqual('{"a":', Ds[1].ToolArgsFrag, 'frag kept');
+  CheckEqual(Ord(frToolCalls), Ord(Ds[4].FinishReason), 'tool_calls end');
+  P := TReplayProvider.Create(Ds);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'x');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckTrue(FoldStreamDeltas(Deltas, 'replay-tool', Asst, Err),
+    'tool replay foldable: ' + Err);
+  FoundTool := False;
+  for I := 0 to High(Asst.Parts) do
+    if Asst.Parts[I].Kind = pkToolUse then
+    begin
+      FoundTool := True;
+      CheckEqual('bash', Asst.Parts[I].ToolUse.Name, 'fold name');
+    end;
+  CheckTrue(FoundTool, 'fold has tool_use part');
+  Comp := nil;
+  P.Free;
+end;
+
+{ D4⑥：推送预取消——Cancel 后的活流完成拒绝 StartPush（False），调用方
+  回退拉路径仍得 frCancelled（与 §2.2b 推拉互斥同源；确定性，无线程）。 }
+type
+  TD4NoopSink = class(TInterfacedObject, ILLMDeltaSink)
+  public
+    function OnDelta(const ADelta: TStreamDelta): Boolean;
+    function OnStreamEnd(const AErr: string): Boolean;
+  end;
+  TD4NoopPump = class(TInterfacedObject, ILLMPumpSubmit)
+  public
+    procedure Submit(AProc: TPumpProc; AData: Pointer);
+  end;
+
+function TD4NoopSink.OnDelta(const ADelta: TStreamDelta): Boolean;
+begin
+  Result := True;
+end;
+
+function TD4NoopSink.OnStreamEnd(const AErr: string): Boolean;
+begin
+  Result := False;
+end;
+
+procedure TD4NoopPump.Submit(AProc: TPumpProc; AData: Pointer);
+begin
+end;
+
+procedure TestD4PushPreCancelRefuses;
+var
+  CoreT: TCannedCoreHttpTransport;
+  P: TOpenAICompatProvider;
+  Comp: ILLMCompletion;
+  Pushable: ILLMCompletionPush;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  D: TStreamDelta;
+  BaseBridge, BaseFeeder: Integer;
+begin
+  BaseBridge := SSEBridgeLiveCount;
+  BaseFeeder := SSEFeederLiveCount;
+  CoreT := TCannedCoreHttpTransport.Create(HTTP_STATUS_OK,
+    'data: {"choices":[{"delta":{"content":"x"}}]}' + #10#10);
+  P := TOpenAICompatProvider.Create('gpt-d4-push-precancel');
+  P.SetAPIKey('sk-test');
+  P.SetStream(True);
+  P.SetTransport(THttpLLMTransport.Create(CoreT as IHttpTransport));
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Comp.Cancel;
+  CheckTrue(Comp.QueryInterface(ILLMCompletionPush, Pushable) = 0,
+    'live completion exposes push face');
+  CheckFalse(Pushable.StartPush(TD4NoopSink.Create as ILLMDeltaSink,
+    TD4NoopPump.Create as ILLMPumpSubmit), 'pre-cancelled push refused');
+  Pushable := nil;
+  CheckTrue(Comp.NextDelta(D), 'pull fallback yields terminal frame');
+  CheckEqual(Ord(sdkMessageEnd), Ord(D.Kind), 'terminal is message_end');
+  CheckEqual(Ord(frCancelled), Ord(D.FinishReason), 'reason cancelled');
+  Comp := nil;
+  P.Free;
+  D4SettleToBaseline(BaseBridge, BaseFeeder);
+end;
+
 begin
   ProvFixtureBase := nextpas.core.fs.TempDir('', 'code888_provbase');
   T := TTestSuite.Create('code888.provider');
@@ -7598,6 +7935,12 @@ begin
   T.Test('K3.3 estimate tokens', @TestK33EstimateTokens);
   T.Test('P0 cancel seconds-return', @TestP0CancelSecondReturn);
   T.Test('P0 feeder zero after failure', @TestP0FeederZeroAfterFailure);
+  T.Test('D4 live cancel probe', @TestD4LiveCancelProbe);
+  T.Test('D4 live cancel pre-read', @TestD4LiveCancelPreRead);
+  T.Test('D4 live cancel mid-stream', @TestD4LiveCancelMidStream);
+  T.Test('D4 replay fixture loads', @TestD4ReplayFixtureLoads);
+  T.Test('D4 replay tool frames', @TestD4ReplayToolFrames);
+  T.Test('D4 push pre-cancel refuses', @TestD4PushPreCancelRefuses);
   AllOK := T.Run;
   nextpas.core.fs.RemoveAll(ProvFixtureBase);
   if not AllOK then

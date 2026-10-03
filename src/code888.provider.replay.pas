@@ -33,7 +33,20 @@ type
 
 procedure EnsureReplayRegistered(const AText: string = 'replay-reply');
 
+{ D4 replay 夹具装载：tests/fixtures/provider_replay.json → delta 序列。
+  全量 StreamDelta 形状（text/thinking/tool_use_start/delta/end/message_end/
+  error），未知 kind 即 fail-closed False（不静默丢帧）。
+  工具帧键：tool_id/tool_name/tool_index + start/end 帧 tool_input（缺省 '{}'，
+  与 openai 桶空参同口径）/ delta 帧 tool_args_frag（缺省 ''）。 }
+function TryParseReplayFixture(const AJson: string;
+  out ADeltas: TStreamDeltaArray): Boolean;
+
 implementation
+
+uses
+  nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.text.conv;
 
 constructor TReplayProvider.Create(const ADeltas: array of TStreamDelta);
 var
@@ -112,6 +125,138 @@ begin
     Exit;
   P := TReplayProvider.FromAssistantText(AText);
   RegisterProvider('replay', P);
+end;
+
+function TryParseReplayFixture(const AJson: string;
+  out ADeltas: TStreamDeltaArray): Boolean;
+var
+  Doc: IJsonDocument;
+  Root, Arr, Item: TJsonValue;
+  I, N: Integer;
+  KindStr, TextStr, ReasonStr, CodeStr, MsgStr: string;
+  K: TStreamDeltaKind;
+  R: TFinishReason;
+  D: TStreamDelta;
+begin
+  Result := False;
+  ADeltas := nil;
+  Doc := JsonParse(AJson);
+  if Doc.HasError then
+    Exit;
+  Root := Doc.Root;
+  if not Root.IsObject then
+    Exit;
+  if not Root.ObjectHas('deltas') then
+    Exit;
+  Arr := Root.ObjectGet('deltas');
+  if not Arr.IsArray then
+    Exit;
+  N := Integer(Arr.ArrayLen);
+  SetLength(ADeltas, N);
+  for I := 0 to N - 1 do
+  begin
+    Item := Arr.ArrayGet(UInt32(I));
+    if not Item.IsObject then
+    begin
+      ADeltas := nil;
+      Exit;
+    end;
+    KindStr := LowerCase(string(Item.ObjectGet('kind').AsStr.ToString));
+    if not TryStrToStreamDeltaKind(KindStr, K) then
+    begin
+      ADeltas := nil;
+      Exit;
+    end;
+    D := EmptyStreamDelta;
+    case K of
+      sdkTextDelta, sdkThinkingDelta:
+        begin
+          D.Kind := K;
+          if Item.ObjectHas('text') then
+            TextStr := string(Item.ObjectGet('text').AsStr.ToString)
+          else
+            TextStr := '';
+          D.Text := TextStr;
+        end;
+      sdkMessageEnd:
+        begin
+          D.Kind := sdkMessageEnd;
+          if Item.ObjectHas('finish_reason') then
+          begin
+            ReasonStr := LowerCase(string(
+              Item.ObjectGet('finish_reason').AsStr.ToString));
+            if not TryStrToFinishReason(ReasonStr, R) then
+              R := frUnknown;
+          end
+          else
+            R := frUnknown;
+          D.FinishReason := R;
+          if Item.ObjectHas('done') and Item.ObjectGet('done').IsBool then
+            D.Done := Item.ObjectGet('done').AsBool
+          else
+            D.Done := True;
+        end;
+      sdkError:
+        begin
+          D.Kind := sdkError;
+          if Item.ObjectHas('code') then
+            CodeStr := string(Item.ObjectGet('code').AsStr.ToString)
+          else
+            CodeStr := 'replay_error';
+          if Item.ObjectHas('message') then
+            MsgStr := string(Item.ObjectGet('message').AsStr.ToString)
+          else
+            MsgStr := CodeStr;
+          { 夹具兼容双形态：message/code 与 ErrorCode/ErrorMessage 双键 }
+          if Item.ObjectHas('ErrorCode') then
+            CodeStr := string(Item.ObjectGet('ErrorCode').AsStr.ToString);
+          if Item.ObjectHas('ErrorMessage') then
+            MsgStr := string(Item.ObjectGet('ErrorMessage').AsStr.ToString);
+          D.ErrorCode := CodeStr;
+          D.ErrorMessage := MsgStr;
+          D.Done := True;
+        end;
+      sdkToolUseStart, sdkToolUseDelta, sdkToolUseEnd:
+        begin
+          D.Kind := K;
+          if Item.ObjectHas('tool_id') then
+            D.ToolId := string(Item.ObjectGet('tool_id').AsStr.ToString);
+          if Item.ObjectHas('tool_name') then
+            D.ToolName := string(Item.ObjectGet('tool_name').AsStr.ToString);
+          if Item.ObjectHas('tool_index') and
+            Item.ObjectGet('tool_index').IsInt then
+            D.ToolIndex := Integer(Item.ObjectGet('tool_index').AsInt);
+          if K = sdkToolUseDelta then
+          begin
+            if Item.ObjectHas('tool_args_frag') then
+              D.ToolArgsFrag := string(
+                Item.ObjectGet('tool_args_frag').AsStr.ToString)
+            else if Item.ObjectHas('arguments') then
+              D.ToolArgsFrag := string(
+                Item.ObjectGet('arguments').AsStr.ToString);
+          end
+          else if K = sdkToolUseEnd then
+          begin
+            if Item.ObjectHas('tool_input') then
+              D.ToolInput := TOwnedJson(string(
+                Item.ObjectGet('tool_input').AsStr.ToString))
+            else if Item.ObjectHas('input') then
+              D.ToolInput := TOwnedJson(string(
+                Item.ObjectGet('input').AsStr.ToString))
+            else
+              D.ToolInput := TOwnedJson('{}');
+          end;
+        end;
+    else
+      begin
+        { 未知 kind fail-closed，不静默丢帧 }
+        ADeltas := nil;
+        Exit;
+      end;
+    end;
+    ADeltas[I] := D;
+  end;
+  Result := True;
 end;
 
 end.
