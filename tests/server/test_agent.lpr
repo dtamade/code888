@@ -31,6 +31,7 @@ uses
   code888.server.signals,
   code888.server.approval,
   code888.server.conn,
+  code888.server.diag,
   code888.server.schema,
   code888.server.commands,
   code888.server.presence,
@@ -481,6 +482,58 @@ begin
   finally
     G.Free;
   end;
+end;
+
+{ D3 本地双端深化（S1 排队位两位等待者 + S2 表满 shed + S4/送达等式快照行）：
+  单线程确定性（gate 锁步直驱 + 纯算），零并发零 IO。
+  S2 表满用小 ACap=2 直驱 ApprovalClaimPure（注册表层硬编码 4096，不碰）；
+  送达等式行经 DiagDeliveryLine 纯构造 + ConnDeliveryBalanced 同口径配对。 }
+procedure TestD3DualEndLocalDeepen;
+var
+  G: TSessionGateTable;
+  Claims: TApprovalClaimArray;
+  W: Boolean;
+  R: TApprovalClaimOutcome;
+  D: TConnDelivery;
+begin
+  G := TSessionGateTable.Create;
+  try
+    G.Acquire('d3-s1');
+    try
+      CheckEqual(Int64(1), G.QueueDepth('d3-s1'), 'holder occupies one seat');
+      CheckEqual(Int64(0), QueuePosition(1, 0), 'first waiter position zero');
+      CheckEqual(Int64(1), QueuePosition(2, 0), 'second waiter position one');
+    finally
+      G.Release('d3-s1');
+    end;
+    CheckEqual(Int64(0), G.QueueDepth('d3-s1'), 'released seat drains');
+  finally
+    G.Free;
+  end;
+  SetLength(Claims, 0);
+  R := ApprovalClaimPure(Claims, 'd3', 'k1', 'A', True, 2);
+  CheckTrue(R = acoFirst, 'first key claims');
+  R := ApprovalClaimPure(Claims, 'd3', 'k1', 'B', False, 2);
+  CheckTrue(R = acoSuperseded, 'same key second superseded');
+  CheckTrue(ApprovalWinnerPure(Claims, 'd3', 'k1', W) and W, 'first decision carried');
+  R := ApprovalClaimPure(Claims, 'd3', 'k2', 'A', True, 2);
+  CheckTrue(R = acoFirst, 'second key claims within cap');
+  R := ApprovalClaimPure(Claims, 'd3', 'k3', 'A', True, 2);
+  CheckTrue(R = acoShed, 'over-cap key fail-closed shed');
+  D.EnqueuedBytes := 100;
+  D.FlushedBytes := 60;
+  D.DropClosed := 2;
+  D.DetachOrphan := 0;
+  D.DetachLostBytes := 8;
+  D.PumpLostBytes := 10;
+  D.SlowDropBytes := 22;
+  CheckTrue(ConnDeliveryBalanced(D), 'live record balances');
+  D.SlowDropBytes := 21;
+  CheckFalse(ConnDeliveryBalanced(D), 'short byte detected');
+  CheckTrue(Pos('balanced=true', DiagDeliveryLine(100, 60, 10, 22, 8)) > 0,
+    'delivery line balanced true');
+  CheckTrue(Pos('balanced=false', DiagDeliveryLine(100, 60, 10, 21, 8)) > 0,
+    'delivery line balanced false');
 end;
 
 procedure TestStateGetNoSessionLists;
@@ -4001,6 +4054,7 @@ begin
   T.Test('L2 daemon list merges disk+memory (codeServer888 L2)', @TestL2DaemonListMergesDiskAndMemory);
   T.Test('queue signals pure (L3)', @TestQueueSignalsPure);
   T.Test('gate queue depth visible (L3 S1)', @TestGateQueueDepthVisible);
+  T.Test('D3 dual-end local deepen (S1+S2+S4)', @TestD3DualEndLocalDeepen);
   T.Test('unknown method -32601', @TestUnknownMethod);
   T.Test('schema covers dispatched methods (B185)', @TestSchemaCoversDispatchedMethods);
   T.Test('merge order+sources (k16)', @TestMergeCommandsOrderSources);

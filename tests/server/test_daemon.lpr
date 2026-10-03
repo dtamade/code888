@@ -1725,6 +1725,17 @@ begin
       '{"jsonrpc":"2.0","id":23,"method":"code888/state/get","params":{"sessionId":"l3c-s1"}}');
     D := DecodeJsonRpcMessage(R);
     CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l3c snapshot readable after cancel');
+    { D3 本地双端深化（cancel 跨端中止标记可观测）：B 端快照 state 字段恒在，
+      取值收敛为 Cancelled/Working/Idle 三态之一（不断言具体态——fake 1500ms
+      下取消落在工具执行段时 state 经令牌直查见 runtime 注释；只钉可观测，
+      不钉竞态时序）。 }
+    CheckTrue(Pos('"state"', R) > 0, 'l3c snapshot carries state face');
+    { D3 最佳形态：跨端取消幂等——A 端再发 cancel 仍立即 null（两端同见
+      取消入口，确定性不断言时序）。 }
+    R := ClientSend(CA,
+      '{"jsonrpc":"2.0","id":24,"method":"code888/turn/cancel","params":{"sessionId":"l3c-s1"}}');
+    D := DecodeJsonRpcMessage(R);
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l3c second end cancel still null');
     ClientClose(CA);
     ClientClose(CB);
     CC.Conn := nil;

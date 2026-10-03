@@ -90,6 +90,12 @@ procedure OutStatSlowDrop(const ABytes: Int64);
   不变量为“至多记一次”。调用方须在 TryEnqueue 失败分支内调。门测锚点）。 }
 procedure OutStatSlowDropUnlessClosed(const ASink: IConnSink; const ABytes: Int64);
 function ConnDeliveryStats: TConnDelivery;
+{ D3 本地双端深化（S4/送达等式可观测）：活记录字节守恒纯算。
+  Enq = Flush + PumpLost + SlowDrop + DetachLost；DropClosed 为帧数口径
+  以 0 字节参与等式（帧数面由 ConnDeliveryStats.DropClosed 另查），与
+  daemon 侧 TenantDeliveryBalanced 同口径（租户桶 vs 全局桶之差仅在作用域）。
+  零 IO 零锁，门测直驱。 }
+function ConnDeliveryBalanced(const D: TConnDelivery): Boolean;
 
 var
   GDelivMu: INativeMutex;
@@ -191,6 +197,12 @@ begin
   finally
     DelivMu.Release;
   end;
+end;
+
+function ConnDeliveryBalanced(const D: TConnDelivery): Boolean;
+begin
+  Result := D.EnqueuedBytes = D.FlushedBytes + D.PumpLostBytes +
+    D.SlowDropBytes + D.DetachLostBytes;
 end;
 
 constructor TConnSink.Create(const ACapacity: SizeInt;

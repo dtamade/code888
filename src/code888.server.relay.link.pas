@@ -79,6 +79,11 @@ function RelayLinkRunning: Boolean;
 procedure RelayLinkStats(out AAttempts, ADials: Int64);
 { 本 link 统计键（transport 落定值 + tenant；供门测按精确键断言）。 }
 procedure RelayLinkStatKey(out ATransport, ATenant: string);
+{ D3 本地双端深化（S4/限额数据只收落定值）：本地 shed 落租户桶纯面。
+  hub 真对端路径不动；本地 D37 shed 发生时调用方以 (Transport 落定值,
+  tenant) 记 ShedDropped 一笔，供送达等式/限额可观测配对读。零 IO。
+  未知串落定为空即 no-op（启动门已拒，未知不建空 transport 桶）。 }
+procedure RelayLinkRecordLocalShed(const ATransport, ATenant: string);
 
 implementation
 
@@ -241,6 +246,16 @@ begin
   finally
     LinkMu.Release;
   end;
+end;
+
+procedure RelayLinkRecordLocalShed(const ATransport, ATenant: string);
+var
+  LEff: string;
+begin
+  LEff := RelayTransportEffective(ATransport);
+  if LEff = '' then
+    Exit;
+  RelayStatsRecordShed(LEff, Trim(ATenant));
 end;
 
 { 单次拨号会话：阻塞 Read 直到断链/被停；Ping 到期即发，不另起线程。

@@ -276,7 +276,9 @@ var
   LHome, WKey: string;
   LSess: TSession;
   K: Integer;
+  LShedBase: Int64;
 begin
+  LShedBase := RelayStatsSnapshot('wss', 'd3-local').ShedDropped;
   LHome := GetTempDir + 'code888-reconnect-l3-' + IntToStr(GetTickCount64);
   LSess := TSession.Create('rsess3', '/proj/a');
   LSess.EnablePersist(LHome, '');
@@ -311,6 +313,33 @@ begin
         '').IsReplayDeduped >= 1, 'isReplay dedup counted');
       CheckTrue(RelayAuditSharedCountByKind(rakDedup) >= 1,
         'dedup audited');
+      { D3 本地双端深化（S3 负向两件 + S4 本地 shed 落租户桶 + Transport 落定键）：
+        cursor=0/isReplay=false 显式非去重正常跑；本地 shed 以落定 Transport
+        键记 ShedDropped 一笔（hub 真发射不动，只收落定值与限额计数）。 }
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('2',
+          'code888/turn/run', '{"sessionId":"rsess3","text":"hi","replay":{"cursor":0,"isReplay":true}}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'cursor zero runs not deduped');
+      CheckTrue(Pos('"deduped"', LResp.Result) = 0, 'cursor zero has no deduped flag');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('3',
+          'code888/turn/run', '{"sessionId":"rsess3","text":"hi","replay":{"cursor":' +
+          IntToStr(K) + ',"isReplay":false}}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'isReplay false runs not deduped');
+      CheckTrue(Pos('"deduped"', LResp.Result) = 0, 'isReplay false has no deduped flag');
+      RelayLinkRecordLocalShed('auto', 'd3-local');
+      CheckTrue(RelayStatsSnapshot('wss', 'd3-local').ShedDropped = LShedBase + 1,
+        'local shed lands on effective transport key');
+      RelayLinkRecordLocalShed('', 'd3-local');
+      CheckTrue(RelayStatsSnapshot('wss', 'd3-local').ShedDropped = LShedBase + 2,
+        'empty transport resolves wss same key');
+      RelayLinkRecordLocalShed('grpc', 'd3-local');
+      CheckTrue(RelayStatsSnapshot('wss', 'd3-local').ShedDropped = LShedBase + 2,
+        'unknown transport no bucket growth');
+      CheckTrue(RelayStatsSnapshot('', 'd3-local').ShedDropped = 0,
+        'no empty transport bucket');
     finally
       LServer.Free;
     end;
