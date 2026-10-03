@@ -57,6 +57,9 @@ function TuiSlashTabComplete(const AFilter: string; const ASelect: string): stri
 function TuiSlashGroupTitleText(AGroup: TuiSlashGroup; AWidth: Integer): string;
 function TuiSlashHintText(AWidth: Integer): string;
 function TuiSlashEmptyText(AWidth: Integer): string;
+{ D2 未知命令友好行（TC-EDGE-003）：filter 为空沿旧空态行；非空则
+  带出原文 + /help 指引（不上送，见 app tcUnknown 空分支）；宽零回 ''。 }
+function TuiSlashUnknownText(const AFilter: string; AWidth: Integer): string;
 function TuiSlashFilterText(const AFilter: string): string;
 function TuiSlashDescFits(ALCol: Integer; const ADesc: string;
   AWidth: Integer; ASelected: Boolean): Boolean;
@@ -197,6 +200,18 @@ end;
 function TuiSlashFilterText(const AFilter: string): string;
 begin
   Result := '/ ' + AFilter;
+end;
+
+function TuiSlashUnknownText(const AFilter: string; AWidth: Integer): string;
+begin
+  if AFilter = '' then
+    Result := 'no matching commands'
+  else
+    Result := '未知命令：' + AFilter + '，试试 /help';
+  if AWidth <= 0 then
+    Exit('');
+  if Integer(StringDisplayWidth(Result)) > AWidth then
+    Result := TruncateToWidth(Result, AWidth);
 end;
 
 function TuiSlashDescFits(ALCol: Integer; const ADesc: string;

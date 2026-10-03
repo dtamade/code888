@@ -50,7 +50,7 @@ function SessionViewSlashOverlayBody(ABuf: TBuffer;
 
 procedure SessionViewSlashMenuHead(ABuf: TBuffer; var ARowBase: Integer;
   ATopRow, AHintRow, AWidth: Integer; AMatchedEmpty: Boolean;
-  const ATheme: TTuiTheme);
+  const AFilter: string; const ATheme: TTuiTheme);
 
 procedure SessionViewSlashMenuTail(ABuf: TBuffer; const AFilter, ASuffix: string;
   ATopRow, AHintRow, ARowBase, ASubX, ASubW: Integer; AShortBar: Boolean;
@@ -199,7 +199,7 @@ function SessionViewSlashOverlayBody(ABuf: TBuffer;
 begin
   Result := ARowBase;
   if System.Length(AMatched) = 0 then
-    ABuf.SetString(0, Result, TuiSlashEmptyText(AWidth),
+    ABuf.SetString(0, Result, TuiSlashUnknownText(AFilter, AWidth),
       ThemeStyleDim(ATheme))
   else
     Result := SessionViewSlashGroupRows(ABuf, AMatched, AGroups, ASelIdx,
@@ -208,7 +208,7 @@ end;
 
 procedure SessionViewSlashMenuHead(ABuf: TBuffer; var ARowBase: Integer;
   ATopRow, AHintRow, AWidth: Integer; AMatchedEmpty: Boolean;
-  const ATheme: TTuiTheme);
+  const AFilter: string; const ATheme: TTuiTheme);
 begin
   if AHintRow > ATopRow then
     ABuf.SetString(0, AHintRow, TuiSlashHintText(AWidth),
@@ -217,7 +217,7 @@ begin
   begin
     if ARowBase < AHintRow then
     begin
-      ABuf.SetString(0, ARowBase, TuiSlashEmptyText(AWidth),
+      ABuf.SetString(0, ARowBase, TuiSlashUnknownText(AFilter, AWidth),
         ThemeStyleDim(ATheme));
       Inc(ARowBase);
     end;
@@ -284,7 +284,7 @@ begin
   LHintRow := ALayout.Subview.Bottom - 1;
   LRowBase := LTopRow + 1;
   SessionViewSlashMenuHead(ABuf, LRowBase, LTopRow, LHintRow,
-    ALayout.Subview.Width, System.Length(LMatched) = 0, ATheme);
+    ALayout.Subview.Width, System.Length(LMatched) = 0, AFilter, ATheme);
   if System.Length(LMatched) <> 0 then
   begin
     LRowBase := SessionViewSlashGroupRows(ABuf, LMatched, LGroups, LSelIdx,

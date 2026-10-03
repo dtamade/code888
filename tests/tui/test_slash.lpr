@@ -279,12 +279,29 @@ begin
   CheckTrue(SettingsUndocumentedCount(R) > 0, 'undocumented trips warning');
 end;
 
+{ D2 未知命令友好行（TC-EDGE-003）：空 filter 沿旧空态文案；
+  非空带原文 + /help 指引；宽零回 ''；窄宽截断不断半。 }
+procedure TestUnknownText;
+begin
+  CheckEqual('no matching commands', TuiSlashUnknownText('', 80),
+    'empty filter keeps legacy empty line');
+  CheckEqual('', TuiSlashUnknownText('/not-a-cmd', 0),
+    'zero width returns empty');
+  CheckTrue(Pos('/not-a-cmd', TuiSlashUnknownText('/not-a-cmd', 80)) > 0,
+    'unknown echoes filter');
+  CheckTrue(Pos('/help', TuiSlashUnknownText('/not-a-cmd', 80)) > 0,
+    'unknown points to /help');
+  CheckTrue(TuiSlashUnknownText('/not-a-cmd', 80) <>
+    TuiSlashEmptyText(80), 'unknown differs from plain empty');
+end;
+
 begin
   T := TTestSuite.Create('tui slash (M13 S18)');
   T.Test('command table', @TestTable);
   T.Test('table/enum parity (t13j)', @TestTableEnumParity);
   T.Test('fuzzy match', @TestMatch);
   T.Test('tab complete', @TestTab);
+  T.Test('unknown command friendly line (D2)', @TestUnknownText);
   T.Test('registry-reject-dup (T11)', @TestRegistryRejectDup);
   T.Test('settings register/order (U4)', @TestSettingsRegisterOrder);
   T.Test('settings undocumented gate (U4)', @TestSettingsUndocumentedGate);

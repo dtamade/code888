@@ -34,6 +34,7 @@ uses
   code888.tui.app.status,
   code888.tui.loop,
   code888.tui.loop.services,
+  code888.tui.udssnap,
   code888.tui.mermaid,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
@@ -2895,6 +2896,46 @@ begin
   end;
 end;
 
+{ D2 L1 UDS 快照订阅面：纯路由判定 + 订阅请求形 +
+  缺席回退本地（拨不存在的 socket，零 daemon 可测；失败即硬错禁回退）。 }
+procedure TestD2UdsRoute;
+begin
+  CheckTrue(TuiUdsSnapRouteOf('', False, False) = urLocal,
+    'empty sock local');
+  CheckTrue(TuiUdsSnapRouteOf('', True, True) = urLocal,
+    'empty sock local even reached');
+  CheckTrue(TuiUdsSnapRouteOf('/tmp/x.sock', False, False) = urLocal,
+    'unreached falls back local');
+  CheckTrue(TuiUdsSnapRouteOf('/tmp/x.sock', True, True) = urDaemon,
+    'reached ok uses daemon');
+  CheckTrue(TuiUdsSnapRouteOf('/tmp/x.sock', True, False) = urHardError,
+    'reached fail is hard error not fallback');
+end;
+
+procedure TestD2UdsSubscribeReq;
+var
+  Req: string;
+begin
+  Req := TuiUdsSubscribeReq('tui-uds-1', 'sess-1');
+  CheckTrue(Pos('code888/event/subscribe', Req) > 0, 'subscribe method');
+  CheckTrue(Pos('sess-1', Req) > 0, 'subscribe carries session');
+  CheckTrue(Pos('sessionIds', Req) > 0, 'subscribe ids key');
+end;
+
+procedure TestD2UdsAbsentFallback;
+var
+  Res, Err: string;
+  R: TUdsSnapRoute;
+begin
+  R := TuiUdsFetchList('/tmp/code888-d2-absent-abcdef.sock', '', Res, Err);
+  CheckTrue(R = urLocal, 'absent list falls back local');
+  CheckEqual('', Err, 'fallback carries no error');
+  R := TuiUdsSubscribe('/tmp/code888-d2-absent-abcdef.sock', '', 'sess-1',
+    Err);
+  CheckTrue(R = urLocal, 'absent subscribe falls back local');
+  CheckEqual('', Err, 'subscribe fallback carries no error');
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -2959,6 +3000,9 @@ begin
   T.Test('narrow ports wiring (G12)', @TestLoopNarrowPortsWiring);
   T.Test('notify title seq (G23)', @TestLoopNotifyTitleSeq);
   T.Test('notify bel gated (G23)', @TestLoopNotifyBelGated);
+  T.Test('d2 uds route pure', @TestD2UdsRoute);
+  T.Test('d2 uds subscribe req', @TestD2UdsSubscribeReq);
+  T.Test('d2 uds absent fallback', @TestD2UdsAbsentFallback);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

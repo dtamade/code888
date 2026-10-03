@@ -52,7 +52,8 @@ function SessionViewTodoMoreAt(ARow, ABottom, ARemain: Integer): Boolean;
 { plan 空态纯函数（与旧内联逐字节一致）。 }
 function SessionViewPlanEmptyText: string;
 
-{ 子代理视图空态/行文本纯函数（行按宽-2 截断；与旧内联逐字节一致）。 }
+{ 子代理视图空态/行文本纯函数（行按显示列宽-2 截断，D2 起 CJK 安全；
+  ASCII 下与旧字节截断逐字节一致）。 }
 function SessionViewSubagentEmptyText: string;
 
 function SessionViewSubagentRowText(const AName: string; AWidth: Integer): string;
@@ -170,9 +171,9 @@ end;
 
 function SessionViewSubagentRowText(const AName: string; AWidth: Integer): string;
 begin
-  Result := AName;
-  if System.Length(Result) > AWidth - 2 then
-    Result := System.Copy(Result, 1, AWidth - 2);
+  { D2：显示列截断（旧 System.Copy 字节截断，CJK 下列数错位；
+    ASCII 下与旧逐字节一致，见 test_session 子代理 CJK 用例）。 }
+  Result := ClipToWidth(AName, AWidth - 2);
 end;
 
 function SessionViewSubagentMark(AStatus: TSubagentStatus): string;
@@ -207,7 +208,7 @@ begin
     ANowSec, ASub.StartedAt, ASub.DoneAt);
   LDur := TuiFormatDuration(LElapsed);
   LMaxName := SessionViewSubagentNameWidth(AWidth, System.Length(LDur));
-  LText := System.Copy(ASub.Name, 1, LMaxName);
+  LText := ClipToWidth(ASub.Name, LMaxName);
   ABuf.SetString(AX + 2, ARow, LText, ThemeStyleText(ATheme));
   ABuf.SetString(AX + AWidth - System.Length(LDur), ARow, LDur,
     ThemeStyleDim(ATheme));

@@ -363,8 +363,18 @@ begin
      (FWork = nil) and (FTreeFold = nil) then
     Exit;
   case E.Kind of
-    efRunRequest: if FRun <> nil then FRun.RunRequest(E.Payload) else Exit;
-    efCancelRun: if FRun <> nil then FRun.CancelRun else Exit;
+    efRunRequest:
+      begin
+        if FRun = nil then Exit;
+        FSession.ClearCancelNote;
+        FRun.RunRequest(E.Payload);
+      end;
+    efCancelRun:
+      begin
+        if FRun = nil then Exit;
+        FSession.NoteLocalCancel;
+        FRun.CancelRun;
+      end;
     efResumeSession:
       begin
         if FRun = nil then Exit;

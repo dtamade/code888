@@ -61,6 +61,13 @@ type
     与 `TCopyHintFn` 同形跨域窄口——渲染只读，不推进时钟）。 }
   TEscHintFn = procedure(out AArmed, AHasStash,
     AComposerEmpty: Boolean) of object;
+  { D2 双端跟随一致性只读投影（会话自持瞬态，状态条渲染面消费；
+    与 `TCopyHintFn` 同形跨域窄口——渲染只读，不推进时钟。
+    AQueuePos<=0 即无排队；三者全空即无跟随注记，零扰动。
+    数据源待 L1 长连接接通，本刀生产者为会话 setters（门测驱动），
+    daemon 事件到达后由 loop 经同 setters 注入，不改签名。 }
+  TFollowStateFn = procedure(out AQueuePos: Integer;
+    out AQueueWaitMs: Int64; out AStale, ACancelLocal: Boolean) of object;
 
   TStatusBarCtl = class
   public
@@ -68,7 +75,8 @@ type
       const ATheme: TSessionTheme; AClock: PTSessionClock;
       ARetry: PTSessionRetryCountdown; ARetryNote: PStrField;
       AScrollDragging: TScrollDraggingFn; AWorkbenchActive: TWorkbenchActiveFn;
-      ACopyHint: TCopyHintFn; AEscHint: TEscHintFn);
+      ACopyHint: TCopyHintFn; AEscHint: TEscHintFn;
+      AFollowState: TFollowStateFn);
     destructor Destroy; override;
 
     { 状态快照落账（loop 快照分支；K103 保留既有异步 CommandSeg） }
@@ -104,6 +112,7 @@ type
     FWorkbenchActive: TWorkbenchActiveFn;
     FCopyHint: TCopyHintFn;
     FEscHint: TEscHintFn;
+    FFollowState: TFollowStateFn;
   end;
 
 { G23 turn 进度纯文本（事件触发面：turn 起止沿由调用方显式开后组装，
@@ -122,7 +131,7 @@ constructor TStatusBarCtl.Create(AState: PTuiState;
   AClock: PTSessionClock; ARetry: PTSessionRetryCountdown;
   ARetryNote: PStrField; AScrollDragging: TScrollDraggingFn;
   AWorkbenchActive: TWorkbenchActiveFn; ACopyHint: TCopyHintFn;
-  AEscHint: TEscHintFn);
+  AEscHint: TEscHintFn; AFollowState: TFollowStateFn);
 begin
   inherited Create;
   FState := AState;
@@ -135,6 +144,7 @@ begin
   FWorkbenchActive := AWorkbenchActive;
   FCopyHint := ACopyHint;
   FEscHint := AEscHint;
+  FFollowState := AFollowState;
 end;
 
 destructor TStatusBarCtl.Destroy;
@@ -218,6 +228,16 @@ begin
     PRunner^.RequestRefresh;
 end;
 
+{ D2 跟随注记拼接纯函数（空段跳过，双空格分隔；const 零拷贝）。 }
+function FollowNoteJoin(const ABase, APart: string): string;
+begin
+  if APart = '' then
+    Exit(ABase);
+  if ABase = '' then
+    Exit(APart);
+  Result := ABase + '  ' + APart;
+end;
+
 { K83：状态行文本组装单源见 session.state（SessionStatusPreviewText
   值语义组装；RenderLine 消费 + 门测直测面）；本方法仅打包实例态。
   刀 40：off → 空（整行留白契约，布局 rect 恒在）；builtin → 段集拼装。
@@ -230,6 +250,9 @@ var
   LView: TSessionStatusPreview;
   LHint: string;
   LUntil: Double;
+  LQPos: Integer;
+  LQWait: Int64;
+  LStale, LCancelLocal: Boolean;
 begin
   FCopyHint(LHint, LUntil);
   LView.Status := FState^.Status;
@@ -238,6 +261,18 @@ begin
   LView.RetryRemainS := PRetry^.RemainS;
   LView.CopyHint := LHint;
   LView.CopyHintUntil := LUntil;
+  { D2 跟随注记尾缀（三者全空即 ''，下游零扰动；格式化宽度取 120 足容，
+    最终截断仍由渲染侧 StatusBodyText 按 AAvail 收敛）。 }
+  FFollowState(LQPos, LQWait, LStale, LCancelLocal);
+  LView.FollowNote := '';
+  if LQPos > 0 then
+    LView.FollowNote := SessionViewFollowQueueText(LQPos, LQWait, 120);
+  if LStale then
+    LView.FollowNote := FollowNoteJoin(LView.FollowNote,
+      SessionViewFollowStaleText(120));
+  if LCancelLocal then
+    LView.FollowNote := FollowNoteJoin(LView.FollowNote,
+      SessionViewCancelAttributionText(False, 120));
   LView.NowSec := PClock^.NowSec;
   Result := SessionStatusPreviewText(FState^.StatusLine.Mode, LView);
 end;

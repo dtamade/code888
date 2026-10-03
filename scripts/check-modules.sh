@@ -115,6 +115,10 @@ tui_dom() {
     code888.tui.blockrender|code888.tui.dirty|code888.tui.input|code888.tui.layout|code888.tui.modal|code888.tui.render|code888.tui.render.row|code888.tui.review|code888.tui.scroll|code888.tui.scrollback.compat|code888.tui.scrollback.layout|code888.tui.scrollback.mermaid|code888.tui.scrollback.model|code888.tui.scrollback.projection|code888.tui.scrollback.types|code888.tui.scrollback.viewport|code888.tui.selection|code888.tui.terminal|code888.tui.tree|code888.tui.tree.nav|code888.tui.tree.tokens) echo view ;;
     code888.tui.session|code888.tui.session.*) echo session ;;
     code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.filepane) echo feature ;;
+    # D2 L1 UDS 快照订阅客户端面：tui 域内唯一允许 uses server.* 的例外
+    #（见 docs/tui/tests/focused-gate.md TC-DEP-003 L1 注记；只读使用
+    # server.udsrpc/discover/rpc/client，不改 server 行为）
+    code888.tui.udssnap) echo feature ;;
     *) echo other ;;
   esac
 }
@@ -155,7 +159,7 @@ tui_denied() {
       return 1 ;;
   esac
   case "$unit" in
-    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.filepane|code888.tui.settings)
+    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.filepane|code888.tui.settings|code888.tui.udssnap)
       case "$dep" in code888.tui.session|code888.tui.session.*) return 0 ;; esac
       case "$dep" in code888.tui.app|code888.tui.loop|code888.tui.loop.services|code888.tui.launch|code888.tui.facade|code888.tui.runtimeport) return 0 ;; esac
       return 1 ;;
@@ -601,6 +605,20 @@ fi
 
 if [ "$fail" -eq 0 ]; then
   echo "check-modules: G12 call-site convergence (IRuntimePort confined, loop as-free, block explicit)"
+fi
+
+# D2 L1 例外收敛（见 docs/tui/tests/focused-gate.md TC-DEP-003 L1 注记）：
+# tui → server.* 仅 udssnap 一处可出现（UDS 快照订阅客户端面，只读使用
+# server.udsrpc/discover/rpc/client）；其余 tui 单元新增 server 引用即红。
+# 注释行不算引用；tests 下的门测引用不在此列（产品面 only）。
+tuidsshits=$(grep -rn --include='*.pas' 'code888\.server\.' "$SRC"/code888.tui.*.pas 2>/dev/null | grep -v 'src/code888.tui.udssnap.pas' | grep -v -E "\{[^}]*code888\.server\.|//.*code888\.server\.|\(\*.*code888\.server\." | head -5)
+if [ -n "$tuidsshits" ]; then
+  printf '%s\n' "$tuidsshits" | while IFS= read -r line; do echo "D2-TUI-SERVER-USES: $line"; done
+  fail=1
+fi
+
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: D2 tui-server single exception (udssnap only)"
 fi
 
 # 补刀 D1（G13-SINGLE-SOURCE）：64MB 键零消费——`CODE888_TUI_IMAGE_MAX_BYTES`

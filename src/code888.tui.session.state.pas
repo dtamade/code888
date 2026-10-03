@@ -44,7 +44,9 @@ type
   end;
   { K83/K88/刀 50 状态行组装输入（值语义快照；串引用零拷贝）。
     Status/Items = 基础段集（slmOff 由调用方先判）；RetryNote 非空即前插；
-    RetryRemainS >0 尾缀活倒数；CopyHint 非空且未过期最显著位前插。 }
+    RetryRemainS >0 尾缀活倒数；CopyHint 非空且未过期最显著位前插；
+    FollowNote 非空即尾缀（D2 双端跟随一致性：排队位/stale/取消归因，
+    无信号即 '' 零扰动）。 }
   TSessionStatusPreview = record
     Status: TTuiStatusInfo;
     Items: TStatusLineItemArray;
@@ -52,6 +54,7 @@ type
     RetryRemainS: Integer;
     CopyHint: string;
     CopyHintUntil: Double;
+    FollowNote: string;
     NowSec: Double;
   end;
   { 刀 44/45/46/47 鼠标 hover 装配（值语义；mkMoved 更新，渲染高亮消费）。
@@ -1136,6 +1139,8 @@ begin
   end;
   if (AView.CopyHint <> '') and (AView.NowSec < AView.CopyHintUntil) then
     Result := AView.CopyHint + '  ' + Result;
+  if AView.FollowNote <> '' then
+    Result := Result + '  ' + AView.FollowNote;
 end;
 
 end.

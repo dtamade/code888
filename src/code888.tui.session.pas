@@ -348,6 +348,13 @@ type
     { K88：倒计时衰减装配单源见 session.state（TSessionRetryCountdown
       值语义；FRetryNote 为快照派生薄镜，装配内 Note 同源）。 }
     FRetry: TSessionRetryCountdown;
+    { D2 双端跟随一致性瞬态（会话自持；排队位/远端 stale/本端取消 latch。
+      全空即无注记，状态条零扰动。生产者：门测 setters 直驱；
+      daemon 事件到达后由 loop 经同 setters 注入，不改签名。） }
+    FFollowQueuePos: Integer;
+    FFollowQueueWaitMs: Int64;
+    FFollowStale: Boolean;
+    FCancelLocal: Boolean;
     { 刀 37/47 模态命中 latch（TSessionModalHit 值语义；单击 latch，上次
       结果保持）已随 S45f 下沉 `code888.tui.session.nodemodal`。 }
     { 刀 44/46：hover 命中与上一帧链接 span 两件已随 S45e 下沉
@@ -862,6 +869,18 @@ type
     { t13w：arm/召回投影（状态条渲染面消费；只读，不推进时钟）。 }
     procedure EscHintProj(out AArmed, AHasStash,
       AComposerEmpty: Boolean);
+    { D2 双端跟随一致性写点（状态条渲染面消费；只读投影见下。
+      SetFollowQueue：APos<=0 即清排队；NoteLocalCancel 由 loop
+      efCancelRun 置位、efRunRequest 清除；对端事件由 daemon 到达后
+      经同 setters 注入。） }
+    procedure SetFollowQueue(APos: Integer; AWaitMs: Int64);
+    procedure SetFollowStale(AStale: Boolean);
+    procedure ClearFollow;
+    procedure NoteLocalCancel;
+    procedure ClearCancelNote;
+    { D2 跟随态只读投影（状态条窄口；与 TCopyHintFn 同形跨域窄口）。 }
+    procedure FollowStateProj(out AQueuePos: Integer;
+      out AQueueWaitMs: Int64; out AStale, ACancelLocal: Boolean);
     { 动画开关（UX §1.1；关闭退化为静态；装配属性桥） }
     property AnimationsEnabled: Boolean read GetAnimationsEnabled write SetAnimationsEnabled;
     { 刀 40：状态行设置（config `status_line`/`status_line_items` 注入；渲染消费）
@@ -1063,7 +1082,8 @@ begin
     @CopyToClipboard, @SetCopyHint);
   FStatusBarCtl := TStatusBarCtl.Create(@FState, @FStatusRunner, FTheme,
     @FClock, @FRetry, @FRetryNote, @FPointerCtl.ScrollDragging,
-    @FSubviewCtl.WorkbenchActive, @FClipOpCtl.HintProj, @EscHintProj);
+    @FSubviewCtl.WorkbenchActive, @FClipOpCtl.HintProj, @EscHintProj,
+    @FollowStateProj);
   { S45i 键路编排控制器：注入面全是借用——六处字段地址（状态 / 拒因框 /
     todo 选区 / 响应树 / 视口 / 键位表）+ 编辑器接口 + 六个已拆控制器实例
     + 两条窄口（reducer 派发 / 根位置跳转）。**顺序有约束**：它引用 S45c–S45h
@@ -2327,6 +2347,52 @@ begin
   AArmed := SessionEscArmActive(FEscArm, FClock.NowSec);
   AHasStash := FEscArm.HasStash;
   AComposerEmpty := FState.Composer.Input.Text = '';
+end;
+
+{ D2 双端跟随一致性写点/投影（排队位钳零；取消 latch 由 loop 置清）。 }
+procedure TuiSession.SetFollowQueue(APos: Integer; AWaitMs: Int64);
+begin
+  if APos <= 0 then
+  begin
+    FFollowQueuePos := 0;
+    FFollowQueueWaitMs := 0;
+  end
+  else
+  begin
+    FFollowQueuePos := APos;
+    FFollowQueueWaitMs := AWaitMs;
+  end;
+end;
+
+procedure TuiSession.SetFollowStale(AStale: Boolean);
+begin
+  FFollowStale := AStale;
+end;
+
+procedure TuiSession.ClearFollow;
+begin
+  FFollowQueuePos := 0;
+  FFollowQueueWaitMs := 0;
+  FFollowStale := False;
+end;
+
+procedure TuiSession.NoteLocalCancel;
+begin
+  FCancelLocal := True;
+end;
+
+procedure TuiSession.ClearCancelNote;
+begin
+  FCancelLocal := False;
+end;
+
+procedure TuiSession.FollowStateProj(out AQueuePos: Integer;
+  out AQueueWaitMs: Int64; out AStale, ACancelLocal: Boolean);
+begin
+  AQueuePos := FFollowQueuePos;
+  AQueueWaitMs := FFollowQueueWaitMs;
+  AStale := FFollowStale;
+  ACancelLocal := FCancelLocal;
 end;
 
 function TuiSession.GetAnimationsEnabled: Boolean;

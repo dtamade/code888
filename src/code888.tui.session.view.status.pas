@@ -40,7 +40,25 @@ procedure SessionViewStatusSpan(const ALayout: TTuiLayout; AWorkbench: Boolean;
 function SessionViewStatusBodyText(const APreview, ASpin: string;
   AAvail: Integer; AAnimOn: Boolean): string;
 
+{ D2 双端跟随一致性纯文案面（server CONTRACT §9.4 呈现侧；数据源待 L1
+  UDS 面接通，本刀只落文案 + 门测，零装配——无信号时一律回 '' 零扰动；
+  命名避开视口跟随词 smFollow/TreeFollow，统一用 跟随/排队位）。
+  QueueText：APos<=0 即 ''；宽零回 ''，显示列截断。 }
+function SessionViewFollowQueueText(APos: Integer; AWaitMs: Int64;
+  AWidth: Integer): string;
+function SessionViewFollowStaleText(AWidth: Integer): string;
+function SessionViewApprovalSupersededText(AFirstApproved: Boolean;
+  AWidth: Integer): string;
+function SessionViewCancelAttributionText(AByPeer: Boolean;
+  AWidth: Integer): string;
+function SessionViewShedRetryText(AWidth: Integer): string;
+function SessionViewSnapshotErrorText(AWidth: Integer): string;
+
 implementation
+
+uses
+  nextpas.core.base,
+  nextpas.core.text.width;
 
 procedure SessionViewStatusLineRender(ABuf: TBuffer; LX0, LXMax, LStatusY: Integer;
   const AText, ASpin: string; AAvail: Integer; AAnimOn: Boolean;
@@ -111,6 +129,76 @@ begin
   Result := SessionViewStatusTruncated(APreview, AAvail);
   if AAnimOn then
     Result := Result + ' ' + ASpin;
+end;
+
+function SessionViewFollowClip(const S: string; AWidth: Integer): string;
+begin
+  if AWidth <= 0 then
+    Exit('');
+  if Integer(StringDisplayWidth(S)) > AWidth then
+    Result := TruncateToWidth(S, AWidth)
+  else
+    Result := S;
+end;
+
+function SessionViewFollowQueueText(APos: Integer; AWaitMs: Int64;
+  AWidth: Integer): string;
+var
+  LWait: string;
+begin
+  if (APos <= 0) or (AWidth <= 0) then
+    Exit('');
+  if AWaitMs < 0 then
+    LWait := '预计 --'
+  else
+    LWait := '预计 ~' + IntToStr(AWaitMs div 1000) + 's';
+  Result := SessionViewFollowClip('排队 #' + IntToStr(APos) + ' · ' +
+    LWait + ' · Esc 取消排队', AWidth);
+end;
+
+function SessionViewFollowStaleText(AWidth: Integer): string;
+begin
+  if AWidth <= 0 then
+    Exit('');
+  Result := SessionViewFollowClip('远端 stale · 重连补齐中', AWidth);
+end;
+
+function SessionViewApprovalSupersededText(AFirstApproved: Boolean;
+  AWidth: Integer): string;
+begin
+  if AWidth <= 0 then
+    Exit('');
+  if AFirstApproved then
+    Result := SessionViewFollowClip(
+      '已被对端先决：同意（你的选择未生效）· approval-superseded', AWidth)
+  else
+    Result := SessionViewFollowClip(
+      '已被对端先决：拒绝（你的选择未生效）· approval-superseded', AWidth);
+end;
+
+function SessionViewCancelAttributionText(AByPeer: Boolean;
+  AWidth: Integer): string;
+begin
+  if AWidth <= 0 then
+    Exit('');
+  if AByPeer then
+    Result := SessionViewFollowClip('已取消（对端）', AWidth)
+  else
+    Result := SessionViewFollowClip('已取消（本端）', AWidth);
+end;
+
+function SessionViewShedRetryText(AWidth: Integer): string;
+begin
+  if AWidth <= 0 then
+    Exit('');
+  Result := SessionViewFollowClip('排队已满 · 稍后重试（local-d37）', AWidth);
+end;
+
+function SessionViewSnapshotErrorText(AWidth: Integer): string;
+begin
+  if AWidth <= 0 then
+    Exit('');
+  Result := SessionViewFollowClip('快照读取失败 · 显示旧帧', AWidth);
 end;
 
 end.

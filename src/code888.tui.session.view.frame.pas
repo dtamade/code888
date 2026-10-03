@@ -62,6 +62,10 @@ procedure SessionViewScrollTrack(const AScroll: TRect;
 { 提示行文本纯函数（常文 + 按宽截断；字节语义与旧内联一致）。 }
 function SessionViewHintText(AWidth: Integer): string;
 
+{ D2 主空态占位纯函数（TC-EDGE-001 文案层：messages=[] 时主列不再留白；
+  宽零回 ''，显示列截断；调用方 Dim 绘制）。 }
+function SessionViewEmptyMainText(AWidth: Integer): string;
+
 procedure SessionViewNavRingPaint(ABuf: TBuffer; const ALayout: TTuiLayout;
   const ANav: TSessionNavRing; const ACells: array of TNavTickCellRec;
   const ATheme: TTuiTheme);
@@ -177,6 +181,14 @@ begin
   Result := ClipToWidth(Result, AWidth);
 end;
 
+function SessionViewEmptyMainText(AWidth: Integer): string;
+begin
+  Result := '空会话 · 输入消息开始，或输入 /help 查看命令';
+  if AWidth <= 0 then
+    Exit('');
+  Result := ClipToWidth(Result, AWidth);
+end;
+
 procedure SessionViewNavRingPaint(ABuf: TBuffer; const ALayout: TTuiLayout;
   const ANav: TSessionNavRing; const ACells: array of TNavTickCellRec;
   const ATheme: TTuiTheme);
@@ -246,6 +258,12 @@ begin
     DefaultRenderTheme(ATheme), LFold, ASel, ALayout.Scrollback.Height,
     ALayout.Scrollback.Y, AImagePixels, ALayout.Scrollback.X,
     ALayout.Scrollback.Width);
+  { D2 主空态占位：零行时主列首行一句 Dim 指引（非空帧零扰动；
+    高度零由 Clip 隐式保，宽零文本函数回 ''）。 }
+  if AModel.TotalRows = 0 then
+    ABuf.SetString(ALayout.Scrollback.X, ALayout.Scrollback.Y,
+      SessionViewEmptyMainText(ALayout.Scrollback.Width),
+      ThemeStyleDim(ATheme));
   SessionUnseenNoteRender(AUnseen, SessionViewIsFollow(AView),
     AModel.TotalRows);
   if (not SessionViewIsFollow(AView)) and (AUnseen.Unseen > 0) then

@@ -1218,6 +1218,69 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   FM-K 主题形：变更行 `M/A/D` 走既有语义色（`Warn/Ok/Err`）；焦点行反色底
   + 文本后缀（目录 `/` + 当前 ` ●` + 态 ` · X`）双通道可读；折叠即时切换零动效。
 
+## 40. D2 TUI 打磨：空错边界态 + 跟随一致性文案 + L1 快照订阅客户端面（2026-10-04 落地；§39 后追加，只增不改旧节）
+
+> 对照：grok-build `no matching commands` 空态行（借空态不断言崩溃一则；
+> 拒其静默英文——本仓未知命令带原文 + `/help` 指引）+
+> grok `follow tail` 视口跟随（借名避让：本节跟随指双端同会话，不复用
+> `smFollow/TreeFollow` 视口语词）+
+> CLI `CliSessionList/CliSessionState`（借 RPC 优先本地兜底判定形；
+> 拒把「连上」当成功——只认终态分类）。
+> 本节冻结 D2 五项完成语义；旧节判据不变。
+
+- **未知 slash 友好行**（`code888.tui.slash.TuiSlashUnknownText` 纯函数）：
+  filter 空沿旧 `TuiSlashEmptyText`（`'no matching commands'`，逐字节一致）；
+  非空回 `'未知命令：<filter>，试试 /help'`（显示列截断，宽零回 `''`）；
+  overlay 空分支与 menu 空分支（menu 头新增 `AFilter` 形参，同址调用点已迁）
+  均经本函数；不上送语义不变（`app` `tcUnknown` 空分支）。
+  门测 `test_slash` `unknown command friendly line (D2)`。
+- **子代理行 CJK 安全截断**（`session.view.subview` 只改两处）：
+  `SessionViewSubagentRowText` 与行渲染名段改经 `ClipToWidth` 显示列截断
+  （宽零回 `''`）；ASCII 下与旧 `System.Copy` 字节截断逐字节一致，
+  CJK 不断半（`'甲乙丙丁戊'/8 → '甲乙丙'`，旧得 `'甲乙'`）。
+  门测 `test_session` `d2 subagent cjk truncation`。
+- **主空态占位**（`session.view.frame.SessionViewEmptyMainText` 纯函数 +
+  `SessionViewViewportRender` 一处装配）：`messages=[]`（`TotalRows=0`）时
+  主列首行一句 Dim 指引 `'空会话 · 输入消息开始，或输入 /help 查看命令'`
+  （宽零回 `''`，显示列截断）；非空帧零扰动（条件只在零行成立）。
+  门测 `test_session` `d2 empty main text`（纯面）+
+  `d2 empty main render`（零消息帧首部断言）。
+- **跟随一致性纯文案面**（`session.view.status` 六函数 + `statusbar`
+  `TFollowStateFn` 窄口 + 会话瞬态字段/setters/projector 接线已落地）：
+  `SessionViewFollowQueueText`（`APos<=0` 即 `''`，`'排队 #N · 预计 ~Ss · Esc 取消排队'`）、
+  `SessionViewFollowStaleText`（`'远端 stale · 重连补齐中'`）、
+  `SessionViewApprovalSupersededText`（同意/拒绝两式 + `approval-superseded` 码）、
+  `SessionViewCancelAttributionText`（对端/本端两式）、
+  `SessionViewShedRetryText`（`'排队已满 · 稍后重试（local-d37）'`）、
+  `SessionViewSnapshotErrorText`（`'快照读取失败 · 显示旧帧'`）；
+  宽零一律 `''`，无信号零扰动。**接线**：排队位/stale/**本端取消**三路已进
+  状态条尾缀（`FollowNoteJoin` 拼接，会话 setters + `FollowStateProj`，
+  loop `efCancelRun` 置本端 latch、`efRunRequest` 清；daemon 事件到达后
+  经同 setters 注入，不改签名）。**defer**：对端取消归因/先决码呈现/
+  shed 来源注记的 daemon 事件生产者 + 快照失败的端口级错误区分（`PollSnapshot`
+  False 含无更新语义，不可直接判错），待 L1 长连接/端口错误面后刀；
+  纯函数与门测先行，不虚构接线。
+  门测 `test_session` `d2 follow texts`（纯面）+ `d2 follow seam`
+  （setters → `StatusLinePreview` 尾缀 → clear 归零）。
+- **L1 快照订阅客户端面**（新建 `code888.tui.udssnap`，只读使用 server 面，
+  不改 server 行为）：`TuiUdsSnapRouteOf` 纯路由判定
+  （空路径/未达 → `urLocal`；达且终态 ok → `urDaemon`；达而硬错 →
+  `urHardError` 禁回退，与 `UdsRpcCall` 语义同源）+
+  `TuiUdsSubscribeReq` 订阅请求纯构造（`code888/event/subscribe{sessionIds}`，
+  经 `server.rpc` 单源编码）+
+  `TuiUdsFetchList/FetchSnapshot/Subscribe` 薄取数（UDS 短连接；
+  `urLocal` 时 `AErr=''`）。
+  口径边界：daemon `state/get` 只回摘要（见 `server.agent` `HandleStateGet`），
+  全量消息 UDS 直渲需服务端新方法（后刀，server 侧；D2 不碰）；
+  短连接订阅只做跟随集声明，长连接事件推送 + cursor 续传属后刀。
+  层边界：tui → server.* 仅本单元一处例外（`check-modules.sh`
+  `D2-TUI-SERVER-USES` 守卫 + focused-gate TC-DEP-003 L1 注记；server
+  禁回指，无环）。
+  门测 `test_loop` `d2 uds route pure` / `d2 uds subscribe req` /
+  `d2 uds absent fallback`（不存在的 socket，零 daemon 可测）。
+- **未碰**：`PERFORMANCE.md` 阈值与 `bench_tui.lpr` 常量（归 D8）、
+  server http 行为、Makefile、core；旧节文字零改。
+
 ---
 
 本文件作为 tui 层稳定契约。

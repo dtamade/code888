@@ -60,6 +60,9 @@ uses
   code888.tui.session.view.plan,
   code888.tui.session.view.question,
   code888.tui.session.view.approval,
+  code888.tui.session.view.subview,
+  code888.tui.session.view.frame,
+  code888.tui.session.view.status,
   code888.tui.session.statusbar,
   code888.tui.statusproc,
   code888.tui.review,
@@ -8817,6 +8820,115 @@ begin
   end;
 end;
 
+{ D2 子代理行 CJK 安全截断：ASCII 与旧字节截断逐字节一致；
+  CJK 按显示列截断不断半（旧 Copy 6 字节得 '甲乙'，现 6 列得 '甲乙丙'）。 }
+procedure TestD2SubagentCjk;
+begin
+  CheckEqual('abcdef', SessionViewSubagentRowText('abcdef', 8),
+    'ascii unchanged');
+  CheckEqual('甲乙丙', SessionViewSubagentRowText('甲乙丙丁戊', 8),
+    'cjk clipped by display columns not bytes');
+  CheckEqual('', SessionViewSubagentRowText('甲乙', 0),
+    'zero width empty');
+end;
+
+{ D2 主空态占位纯函数（TC-EDGE-001 文案层）。 }
+procedure TestD2EmptyMainText;
+begin
+  CheckEqual('', SessionViewEmptyMainText(0), 'zero width empty');
+  CheckEqual('空会话 · 输入消息开始，或输入 /help 查看命令',
+    SessionViewEmptyMainText(200), 'full text');
+  CheckEqual('空会话', SessionViewEmptyMainText(6), 'narrow clips by columns');
+end;
+
+{ D2 主空态渲染：零消息帧主列首部见占位（非空帧零扰动由既有测试覆盖）。 }
+procedure TestD2EmptyMainRender;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  SInfo: TTuiStatusInfo;
+  S: TSessionSnapshot;
+  RI: Integer;
+  Found: Boolean;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  S := Default(TSessionSnapshot);
+  Sess.SetSnapshot(S);
+  SInfo := Default(TTuiStatusInfo);
+  Sess.UpdateStatus(SInfo);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Found := False;
+  for RI := 0 to 12 do
+    if Pos('空会话', RowText(B, RI)) > 0 then
+    begin
+      Found := True;
+      Break;
+    end;
+  CheckTrue(Found, 'empty session shows placeholder');
+  Sess.Free;
+  B.Free;
+end;
+
+{ D2 双端跟随一致性纯文案面（server §9.4 呈现侧；无信号一律 '' 零扰动）。 }
+procedure TestD2FollowTexts;
+begin
+  CheckEqual('', SessionViewFollowQueueText(0, 5000, 80),
+    'no queue zero disturbance');
+  CheckEqual('', SessionViewFollowQueueText(2, 5000, 0),
+    'zero width empty');
+  CheckTrue(Pos('排队 #2', SessionViewFollowQueueText(2, 5000, 80)) > 0,
+    'queue pos');
+  CheckTrue(Pos('~5s', SessionViewFollowQueueText(2, 5000, 80)) > 0,
+    'queue wait');
+  CheckTrue(Pos('stale', SessionViewFollowStaleText(80)) > 0, 'stale');
+  CheckTrue(Pos('同意', SessionViewApprovalSupersededText(True, 80)) > 0,
+    'superseded agree');
+  CheckTrue(Pos('拒绝', SessionViewApprovalSupersededText(False, 80)) > 0,
+    'superseded reject');
+  CheckTrue(Pos('approval-superseded',
+    SessionViewApprovalSupersededText(True, 80)) > 0, 'superseded code');
+  CheckTrue(Pos('对端', SessionViewCancelAttributionText(True, 80)) > 0,
+    'cancel peer');
+  CheckTrue(Pos('本端', SessionViewCancelAttributionText(False, 80)) > 0,
+    'cancel self');
+  CheckTrue(Pos('local-d37', SessionViewShedRetryText(80)) > 0,
+    'shed source');
+  CheckTrue(Pos('旧帧', SessionViewSnapshotErrorText(80)) > 0,
+    'snapshot error');
+end;
+
+{ D2 跟随接线：setters → StatusLinePreview 尾缀 → clear 归零
+  （默认零扰动；daemon 事件到达后经同 setters 注入）。 }
+procedure TestD2FollowSeam;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  SInfo: TTuiStatusInfo;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  SInfo := Default(TTuiStatusInfo);
+  Sess.UpdateStatus(SInfo);
+  CheckTrue(Pos('排队', Sess.StatusLinePreview) = 0,
+    'default zero disturbance');
+  Sess.SetFollowQueue(2, 5000);
+  CheckTrue(Pos('排队 #2', Sess.StatusLinePreview) > 0, 'queue suffix');
+  Sess.SetFollowStale(True);
+  CheckTrue(Pos('stale', Sess.StatusLinePreview) > 0, 'stale suffix');
+  Sess.ClearFollow;
+  CheckTrue(Pos('排队', Sess.StatusLinePreview) = 0, 'clear removes queue');
+  CheckTrue(Pos('stale', Sess.StatusLinePreview) = 0, 'clear removes stale');
+  Sess.NoteLocalCancel;
+  CheckTrue(Pos('本端', Sess.StatusLinePreview) > 0, 'cancel note');
+  Sess.ClearCancelNote;
+  CheckTrue(Pos('本端', Sess.StatusLinePreview) = 0, 'cancel cleared');
+  Sess.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -8878,6 +8990,11 @@ begin
   T.Test('subview subagents empty state (S20)', @TestSubviewSubagents);
   T.Test('subview plan (k22)', @TestSubviewPlan);
   T.Test('slash embedded not covering (S20)', @TestSlashEmbedded);
+  T.Test('d2 subagent cjk truncation', @TestD2SubagentCjk);
+  T.Test('d2 empty main text', @TestD2EmptyMainText);
+  T.Test('d2 empty main render', @TestD2EmptyMainRender);
+  T.Test('d2 follow texts', @TestD2FollowTexts);
+  T.Test('d2 follow seam', @TestD2FollowSeam);
   T.Test('scroll wheel (S21)', @TestScrollWheel);
   T.Test('scroll track click/drag (S21)', @TestScrollTrack);
   T.Test('scrollbar auto hide (S21)', @TestScrollbarAutoHide);

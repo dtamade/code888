@@ -259,6 +259,11 @@
 |----------|------|
 | uses 图 | tui 不 uses server；server 不 uses tui |
 
+> **L1 例外（D2，2026-10-04）**：`code888.tui.udssnap` 一处允许只读使用
+> `server.udsrpc/discover/rpc/client`（L1 UDS 快照订阅客户端面，不改 server
+> 行为；见 `docs/tui/CONTRACT.md` §40）。server 仍禁回指 tui，无环。
+> 守卫：`scripts/check-modules.sh` `D2-TUI-SERVER-USES`（udssnap 外新增即红）。
+
 **TC-DEP-004**：反哺边界（D27 强制）
 
 | 验证方式 | 预期 |
