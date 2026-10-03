@@ -100,8 +100,8 @@ flowchart LR
 
 * `tools.exec_mem_limit_mb` 缺省 512MB（钳制 64..8192，0=缺省走 512；越界 daemon 启动拒 exit 3 + `ToolExec` pre-spawn 拒，子进程永不建）：code888 只填纯数据，经 `core.process` 落实（Linux `RLIMIT_AS` / cgroup 切片、Windows Job Objects、macOS `RLIMIT_AS` 只存在于 core 内）；超限内核杀子进程，引擎收结构化错误继续服务。OOM 为具名失败 part + hook，不静默；`doctor` 第 6 行显隐生效值（裁决层，内核强制落地为 core 反哺项，未到前无内核帽）。
 * `tools.exec_cpu_limit_s` 缺省 60s（钳制 5..3600，超时走进程组杀含孙进程）。
-* 单次输出 64KiB 截断全平台同值：超限截断加 `truncated:true`，`events.jsonl` 只记截断后结果。现 `tools/CONTRACT.md` §5 仍为 51200（50KB），差异按 L6 对齐 tools（见 §9d 行），双值并存期验收以 CONTRACT 为准、修订刀见 §9d（本主源只提需求，不替代 CONTRACT 权威）。
-* 并发乘法封顶：`max_exec_concurrent × exec_mem_limit ≤ RAM × 0.6`，转 D37 进程执行通道配额（`Exec` 映射执行通道，见 runtime CONTRACT §3.8 待补行），超限排队再 shed。
+* 单次输出 64KiB 截断全平台同值：超限截断加 `truncated:true`，`events.jsonl` 只记截断后结果。已按 L6 对齐为 64KiB（`tools/CONTRACT.md` §5 修订刀 f035c81，双值并存期结束），验收以 CONTRACT §5 为准（本主源只提需求，不替代 CONTRACT 权威）。
+* 并发乘法封顶：`max_exec_concurrent × exec_mem_limit ≤ RAM × 0.6`，转 D37 进程执行通道配额（`Exec` 映射执行通道，见 runtime CONTRACT §3.8 已落地 f035c81），超限排队再 shed。
 * `doctor` 显隐生效值：第 6 行 `hub/exec limits` 报标量生效值（`hub.enabled/transport（auto 落定 wss）/heartbeat/backoff/exec_mem/exec_cpu`，越界标 `(invalid: …)`、nil 标 `(defaults)`）；只报不拦，daemon 启动门处 fail-closed 拦（exit 3）。
 
 ## §6 双端同会话（多设备首版：可看可排队，不做合并）
@@ -127,7 +127,7 @@ flowchart LR
 
 客户端只表达意图，四层裁决全部在 `codeServer888` 内闭环，冒烟与测试走同一条 `ToolExec` 链，不开旁路。
 
-* 准入：全局 16/144，agent lane 8/48（server 现 C3 `scMeta` 8/32 按本主源对齐为 8/48，见 §9d 行），`Exec` 走进程执行通道（= 执行通道，待 runtime CONTRACT §3.8 补映射行）；会话多只涨队列深度，不涨线程数（门在池前，排队者不占运行位）。
+* 准入：全局 16/144，agent lane 8/48（server C3 `scMeta` 已按本主源对齐为 8/48，见 §9d 行），`Exec` 走进程执行通道（= 执行通道，映射已落地 runtime CONTRACT §3.8 f035c81）；会话多只涨队列深度，不涨线程数（门在池前，排队者不占运行位）。
 * 裁决：permission 三档 `read-only / workspace / full-access` + `Exec` 主名白名单 + 网域 allowlist；冒烟与全量测试默认 `workspace` 档，高风险进审批。
 * 执行：超时杀 + 进程组回收 + 64KiB 输出帽 + §5b 内存帽与 CPU 帽（裁决层：pre-spawn 拒 + 超时门合并；内核强制落地为 core 反哺项） + 沙箱经 `core.process.sandbox`（`BuildBwrapCommand` 纯组装 + `BwrapAvailable` 探测，不可用 fail-closed 拒绝；默认禁网、私有 `/tmp`、仅逻辑根可写）；引擎主进程 OOM 分数调低、子进程调高为 core 反哺候选。
 * 观测：租户级 `TurnStats` + 池 `PoolPending` + 出站送达等式 + SHUT 阶段机；慢连接停读不踢，关停先刷再摘。
@@ -174,9 +174,9 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 | §3a 入口变薄 | `docs/cli/CONTRACT.md` §4 命令表（短命令 RPC 语义已落地 2026-10-03，见 §12 L2，L2）、`docs/tui/CONTRACT.md`（快照订阅面待建，L1剩此面；§12 L1 未标已落地）、`docs/server/CONTRACT.md` 会话池方法面（`code888/session/*` + 无 id `state/get` 列表形已落地 2026-10-02 + `event/subscribe` 现有，L1） | `test-server`（`test_rpc`/`test_superset`） + `test-tui`（`test_tui_session`） |
 | §3b 发现拉起 | `docs/server/CONTRACT.md` 控制面（`control/ping` 现有 + HTTP `/readyz` 复用，不新增 RPC）、`docs/config/CONTRACT.md` 三源解析（待建，L5/L6） | `test-server`（`test_daemon`） + `test-config` |
 | §5 + §5a hub 传输 | `docs/config/CONTRACT.md` 五键 schema（已落地 2026-10-02，见 §19，L5）、`docs/server/CONTRACT.md` relay 行（R3 现有）+ 出站 dial 面纯面/link 件已落地 2026-10-02/2026-10-03（见 §12 L5 + CONTRACT §9.4，真 hub 双端另刀，L5）、`docs/server/diag-coverage.md` | `test-server`（`test_transport`/`test_http`） + `test-config` |
-| §5b 执行上限 | `docs/config/CONTRACT.md` 两键（待建，L6）、`docs/tools/CONTRACT.md` 执行面（现 51200 按 §5b 修订刀对齐 64KiB + `version/README` 工具输出行 + `tools/ARCHITECTURE` S4 同改，L6）、`docs/cli/CONTRACT.md` doctor 行（生效值待建，L6） | `test-tools` + `test-config` + 内存帽杀伤门测（待建归 `tests/tools`，L6） |
+| §5b 执行上限 | `docs/config/CONTRACT.md` 两键（已落地 f035c81，L6）、`docs/tools/CONTRACT.md` 执行面（64KiB 修订刀本轮收口 + `version/README` 工具输出行 + `tools/ARCHITECTURE` S4 同改，L6）、`docs/cli/CONTRACT.md` doctor 行（生效值行已落地 b91218d/37a4db6，L6） | `test-tools` + `test-config` + 内存帽杀伤门测（已落地 `tests/tools` `TestExecMemCapKillsChild`，L6） |
 | §6 + §6a 双端多设备 | `docs/server/CONTRACT.md` 去重三分码（本地 `isReplay` 去重 + `reconnect cursor resume zero-replay` 已落地，见 CONTRACT §9.4 + §12 L3；`tenant-relay` 租户桶另刀，L3）+ 跟随者排队语义（已落地 2026-10-02，见 CONTRACT §9.4 + §12 L3，L3）、`docs/session/CONTRACT.md` cursor 索引（待建，旧 R3-spec L1a 口径；本地续传 cursor 已落地见 §12 L3，L3） | `test-server`（`test_agent`：4 会话 × 2 turn 真并发，见 concurrency-draft §5；`test_daemon` 四场景 L3 命名用例本地三项已落地 2026-10-03，远端三条另刀，见 §12 L3） |
-| §6b 四层管控 | `docs/tools/CONTRACT.md`（Exec 行补三档引用 + 冒烟默认 `workspace` 档，L6）、`docs/workspace/permission/CONTRACT.md`（三档真源现有）、`docs/runtime/CONTRACT.md` 调度节（补 `Exec`→执行通道映射，L6）+ `docs/server/CONTRACT.md` C3（scMeta 8/32→8/48 修订刀 + `TestTurnSubmitShed` 重跑，L6） | `test-tools` + `test-permission` + `test-runtime`（`test_sched`） |
+| §6b 四层管控 | `docs/tools/CONTRACT.md`（Exec 行补三档引用 + 冒烟默认 `workspace` 档，L6）、`docs/workspace/permission/CONTRACT.md`（三档真源现有）、`docs/runtime/CONTRACT.md` 调度节（`Exec`→执行通道映射已落地 f035c81，L6）+ `docs/server/CONTRACT.md` C3（scMeta 8/32→8/48 修订刀本轮收口 + `TestTurnSubmitShed` 重跑，L6） | `test-tools` + `test-permission` + `test-runtime`（`test_sched`） |
 | §7 可观测 | `docs/server/diag-coverage.md`、`docs/server/CONTRACT.md` 关停序列 | `test-daemon`、`test-agent` |
 
 代码与文档同一次任务内闭环：实现落哪个模块，对应 CONTRACT 与 focused-gate 同批绿。

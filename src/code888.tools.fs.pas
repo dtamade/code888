@@ -389,7 +389,7 @@ begin
       Result := True;
       Exit;
     end;
-    { B12 有界读（opencode ReadTool 主锚；输出帽 2000行/50KB 早已同值对齐，
+    { B12 有界读（opencode ReadTool 主锚；输出帽 2000行/64KiB（L6 已对齐），
       本刀只补读侧缺口）：小文件全读（旧语义零回归，常驻 ≤ 输出帽）；
       超大文件 FileSize 预检后只读前 MAX-64 字节 + 同格式 marker
       （省略数 = 精确 size - kept；下游 TruncateToolResult 行截断照常）。
