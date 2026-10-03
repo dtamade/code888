@@ -62,6 +62,7 @@
 | tui | [`tui/`](./tui/) | D10, **D27**；专题 15 文件分类索引见 `tui/README.md` §6（活跃/历史/进程存档） |
 | cli | [`cli/`](./cli/) | **D22**, **D23** |
 | server | [`server/`](./server/) | **D24** |
+| shared | [`shared/`](./shared/) | 纯函数底座；Truth source-contract |
 | version | [`version/`](./version/) | 纯常量单源；Truth source-contract |
 | promptlib | [`promptlib/`](./promptlib/) | 内置提示词库；Truth source-contract |
 
@@ -106,5 +107,5 @@
 
 | 文档 | 用途 |
 |------|------|
-| [`glossary.md`](./glossary.md) | 术语表：D1–D28 / M1–M13 / S 编号 / 缩写 |
+| [`glossary.md`](./glossary.md) | 术语表：D1–D37 / M1–M14 / S 编号 / 缩写 |
 | [`user-guide.md`](./user-guide.md) | 用户手册：构建 / 命令 / 退出码 / 快速上手 |

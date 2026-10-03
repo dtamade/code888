@@ -48,7 +48,7 @@
 | D36 | Esc 路由：modal > 运行中任务 > composer，写死顺序 | tui CONTRACT |
 | D37 | 调度策略：全局准入 + 分资源通道；超限排队，队列满拒绝（fail-closed 具名） | runtime CONTRACT §3.8 |
 
-## 2. 模块编号（M1–M13）
+## 2. 模块编号（M1–M14）
 
 权威：[`plans/ROADMAP.md`](./plans/ROADMAP.md) §1.3（状态、依赖、里程碑）。M = 模块（registry 单元），开发主节奏按 M 序。
 
@@ -67,6 +67,7 @@
 | M11 | cli | 旗标/子命令分发 + 会话旗标 + analyze 真跑/--tools/Exec 真执行（D23） |
 | M12 | server | JSON-RPC/LSP 池 + 并发 + 鉴权/订阅/UDS/schema（D24） |
 | M13 | tui | 三区 + slash + picker + 子树搜索 + 对话对比（D10/D27，S1–S44 全 DONE；收口判定 2026-08-15） |
+| M14 | server 远程接入 | 本机唯一引擎 + 可选公网薄 hub（R1/R2 DONE，codeServer888 L0–L6 NEXT；见 `plans/codeServer888.md`） |
 
 ## 3. 深化编号（S）
 
@@ -81,6 +82,11 @@ S = 模块内「深化项」计数（某模块的 S1、S2…独立编号），�
 - runtime：S11–S16（预算/重试/压缩/观察者）
 - cli：S2（analyze --tools 装配）；analyze 真跑/--config 无独立 S 编号
 - protocol：S10（审批缓存 ApprovalStore）
+- K 系列：跨模块整改刀编号（一事一刀；见 ROADMAP §8 修订流水与各模块 CONTRACT）
+- C 系列：server 并发与送达门编号（C9 线程上界 / C10 提交准入 / C11 送达记账；见 server CONTRACT）
+- T 系列：TUI 对标整改编号（T0–T14，Wave 0–7；随迁 T1/T6 另见 session-migration CONTRACT）
+- N 系列：稳定性与 bench 门编号（N5/N7/N10–N11；见 remediation N 章与 tui PERFORMANCE）
+- U 系列：TUI 第二轮编号（U0–U8；见 ROADMAP §8 与 tui 相关 ruling）
 
 ## 4. 架构缩写
 
@@ -106,3 +112,8 @@ S = 模块内「深化项」计数（某模块的 S1、S2…独立编号），�
 | ApprovalStore | 审批缓存（工具级，protocol S10） |
 | P0–P9 | 质量/性能批次（ROADMAP §8 修订记录） |
 | MOC | Map of Content（本仓库文档索引入口 = 本 README 地图） |
+| codeServer888 | 本机唯一常驻引擎（M14；见 `plans/codeServer888.md` §0） |
+| codehub888 | 公网薄 hub（注册/票据/路由/限流/审计；见 `plans/codeServer888.md` §0） |
+| version | 纯常量单源（见 `version/CONTRACT.md`） |
+| shared | 纯函数底座（tokens/jsonscalar/shell/text；见 `shared/CONTRACT.md`） |
+| promptlib | 内置提示词库（见 `promptlib/CONTRACT.md`） |

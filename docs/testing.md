@@ -67,3 +67,6 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 - **重门**：`make test-full`（中门 + `bench-check`/`smoke-tui`/`check-idle-cpu`/`check-server-e2e`/`stress-setmeta`/`check-cancel-feeder`，见 Makefile `test-full` 行）；`make release-check`（重门 + 入口构建/version 双跑/安装冒烟，仅发布前跑）。
 - **基准**：`nextpas.core.bench`（不在快门/中门路径内，重型仅重门承担）；性能回归门 `make bench-check`（解析 bench 输出 + 阈值断言，阈值依据 PERFORMANCE.md；提交/发布前跑）。
 - **按范围选验证**：单模块改动跑该模块快门；跨模块/门面/运行时改动跑中门；发布前与公共接口变化时跑重门/发布门并扩大范围验证。
+- **G16 调用规则（TUI 四项留门外）**：`check-tui-pixels`/`check-tui-resize`/`check-tui-pty`/`check-tui-snapshots`不进日常门（tmux 依赖与分钟级耗时；见 Makefile `G16 lane` 裁决注）；调用时机为 G28 验收显式调用，日常回归不重复跑；本轮 Makefile/scripts 零改动。
+- **session 分片 fail-open 说明与修提案**：`make test-session`权威为全量单进程一次；`run-session-shards.sh`逐片复核仅 INFO（多进程复跑残留计入本片，见脚本头注），Makefile 再以 `|| true` 吞一次；分片红不判红门，门测只看全量；修提案（另刀）：待临时家目录唯一命名稳定后，去 `|| true` 并令分片非零即红，另补分片覆盖率断言；本轮脚本零改动，仅文档立约。
+- **bench 快体缺口提案**：`bench-check`双轨——`bench_phase1`/`bench_tui`全量进门，`bench_turn`/`bench_turn_real`/`bench_reactor`仅 `BENCH_FAST` 快体经 `iters` 行进门，重型波形只打印不进门；重复取最优降误报；阈值生成器仅预警永不为门；缺口提案（另刀）：重型定期跑留痕（`docs/plans/verify/` 日志加机器指纹）或书面延期触发条件；本轮阈值零改动。

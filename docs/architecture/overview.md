@@ -1,5 +1,6 @@
 # code888 架构总览
 
+> code888 架构总览 — 两层五平面 + MID 横切规则（状态/门测以 ROADMAP §1.3/§8 为准）。
 > **双公理**：① **Pascal 旗舰** agent；② 在 **nextpas.core** 上生长语义。  
 > **设计**：关键决策对照 codex / opencode / grok-build 择优（非依赖）。  
 > 路径与反哺：[`../nextpas-core-bridge.md`](../nextpas-core-bridge.md) · 对照：[`../reference-codebases.md`](../reference-codebases.md)。
@@ -123,12 +124,15 @@ protocol / version / shared（零 code888 依赖）
 | cli | Surface | **DONE** | 见 §8 |
 | server | Surface | **DONE（S1–S16）** | 见 §8 |
 | tui | Surface | 状态见 ROADMAP §1.3 M13 | 见 §8 |
+| shared | 中间 | **DONE** | 见 §8 |
+| version | 中间 | **DONE** | 见 §8 |
+| promptlib | Surface | **DONE** | 见 §8 |
 
 ## 5. 相关
 
 | 文档 | 用途 |
 |------|------|
-| [design-conventions.md](../design-conventions.md) | §0 公理、D1–D28 |
+| [design-conventions.md](../design-conventions.md) | §0 公理、D1–D37 |
 | [module-registry.md](../module-registry.md) | 依赖表（含 core） |
 | [nextpas-core-bridge.md](../nextpas-core-bridge.md) | 底座细则 |
 | [plans/vendor-protocols.md](../plans/vendor-protocols.md) | 协议适配器登记 |

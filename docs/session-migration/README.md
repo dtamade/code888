@@ -1,5 +1,6 @@
 # session.migration README.md
 
+> **状态**：DONE · 门测 `make e2e-move-changes` · 权威 CONTRACT · 进度 ROADMAP §1.3（M2 session 域 L3 叶）
 > code888/session.migration — 会话变更随迁三段式（capture → apply → Move → discard）
 > 位置注记：本四件套落 `docs/session-migration/`（与单元 `code888.session.migration`
 > 同名对照，避免与 `docs/session/` 会话核心混淆；`physical-isolation-decision`
