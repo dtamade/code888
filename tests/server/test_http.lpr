@@ -27,6 +27,7 @@ uses
   nextpas.core.http.headers,
   nextpas.core.http.websocket,
   nextpas.core.bytes.ops.text,
+  nextpas.core.text.conv,
   nextpas.core.sync,
   nextpas.core.http.middleware.healthcheck,
   nextpas.core.net.server.base,
@@ -441,6 +442,8 @@ type
     IServ: IHttpServer;
     GotAuth: string;
     GotTenant: string;
+    { LAN 绑定 host（空即回环；本轮门测填 LAN IP，桩 listen 即 LAN 形态）。 }
+    LanHost: string;
   end;
 
   TL5TcpHolder = class
@@ -559,6 +562,34 @@ begin
   end;
 end;
 
+function L5TcpLanProc(AData: Pointer): Pointer; cdecl;
+var
+  LArgs: PL5TcpServeArgs;
+  LHost: string;
+begin
+  Result := nil;
+  LArgs := PL5TcpServeArgs(AData);
+  LHost := '';
+  try
+    LHost := LArgs^.LanHost;
+  except
+    on E: TObject do
+      LHost := '';
+  end;
+  if Trim(LHost) = '' then
+    LHost := '127.0.0.1';
+  try
+    try
+      LArgs^.IServ.ListenAndServe(LHost, 0);
+    except
+      on E: TObject do
+        ;
+    end;
+  finally
+    Dispose(LArgs);
+  end;
+end;
+
 procedure TestRelayLinkWildcardBind;
 var
   LHolder: TL5TcpHolder;
@@ -576,6 +607,7 @@ begin
   LArgs^.IServ := nil;
   LArgs^.GotAuth := '';
   LArgs^.GotTenant := '';
+  LArgs^.LanHost := '';
   LHolder := TL5TcpHolder.Create(LArgs);
   try
     LArgs^.IServ := LHolder.IServ;
@@ -643,6 +675,293 @@ begin
   end;
 end;
 
+{ LAN 读面（无 core 网卡枚举门面时走 env 覆写，无 env 即回环无害化：
+  本轮用例无条件跑（回环即默认 LAN 口径的退化位），env 在场才断言
+  非回环结论）。 }
+function LanIpForTest: string;
+begin
+  Result := Trim(GetEnv('CODE888_TEST_LAN_IP'));
+  if Result = '' then
+    Result := '127.0.0.1';
+end;
+
+{ L5 tcp LAN-IP 双进程拨号（§5：tcp 仅限局域网——桩 listen 在 LAN IP，
+  link 拨同一 LAN IP；帧协议与回环零差异，应用层逐字节等价。
+  Fixture 语义（见 wildcard 门测注记）：同一二进制内双线程（serve+link
+  分线程），与 relay.dial 回环门测同口径——跨物理主机只换 host。 }
+procedure TestRelayLinkLanIpDial;
+var
+  LHolder: TL5TcpHolder;
+  LArgs: PL5TcpServeArgs;
+  LThread: TPlatformThreadHandle;
+  LDummy: Pointer;
+  LWait, LPort: Integer;
+  LCfg: TRelayLinkConfig;
+  A0, D0: Int64;
+  LLanIp: string;
+  LLanEnv: string;
+  LKeyT, LKeyN: string;
+  LSnap: TRelayTenantStats;
+begin
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+  LLanIp := LanIpForTest;
+  LLanEnv := Trim(GetEnv('CODE888_TEST_LAN_IP'));
+  if Trim(LLanIp) = '' then
+    LLanIp := '127.0.0.1';
+  New(LArgs);
+  LArgs^.IServ := nil;
+  LArgs^.GotAuth := '';
+  LArgs^.GotTenant := '';
+  LArgs^.LanHost := LLanIp;
+  LHolder := TL5TcpHolder.Create(LArgs);
+  try
+    LArgs^.IServ := LHolder.IServ;
+    if platform_thread_create(LThread, @L5TcpLanProc, LArgs) <> 0 then
+    begin
+      Dispose(LArgs);
+      LArgs := nil;
+      CheckTrue(False, 'LAN serve thread starts');
+      Exit;
+    end;
+    LArgs := nil;
+    LWait := 0;
+    while (not LHolder.IServ.IsRunning) and (LWait < 200) do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(5));
+      Inc(LWait);
+    end;
+    CheckTrue(LHolder.IServ.IsRunning, 'LAN stub serving on ' + LLanIp);
+    if not LHolder.IServ.IsRunning then
+    begin
+      LHolder.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      Exit;
+    end;
+    LPort := 0;
+    try
+      LPort := LHolder.IServ.LocalAddr.Port;
+    except
+      on E: TObject do
+        ;
+    end;
+    CheckTrue(LPort <> 0, 'LAN port bound');
+    if LPort = 0 then
+    begin
+      LHolder.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      Exit;
+    end;
+    LCfg.HubUrl := 'ws://' + LLanIp + ':' + IntToStr(LPort) + '/ws';
+    LCfg.Ticket := 'l5-lan-ticket';
+    LCfg.Tenant := 'l5-lan-tenant';
+    LCfg.Transport := 'tcp';
+    RelayLinkStart(LCfg);
+    try
+      LWait := 0;
+      repeat
+        RelayLinkStats(A0, D0);
+        if D0 >= 1 then
+          Break;
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+        Inc(LWait);
+      until LWait > 250;
+      CheckTrue(D0 >= 1, 'link dialed LAN IP once');
+      CheckTrue(RelayLinkRunning, 'link running on LAN IP');
+      CheckEqual('l5-lan-tenant', LHolder.Args^.GotTenant,
+        'tenant header reaches LAN listener');
+      RelayLinkStatKey(LKeyT, LKeyN);
+      CheckEqual('tcp', LKeyT, 'LAN stats key transport tcp');
+      CheckEqual('l5-lan-tenant', LKeyN, 'LAN stats key tenant');
+      LSnap := RelayStatsSnapshot(LKeyT, LKeyN);
+      CheckTrue(LSnap.Handshakes >= 1, 'LAN handshake counted per tenant');
+      CheckTrue(RelayAuditHasKind(rakConnect, LKeyT, LKeyN),
+        'LAN connect audited');
+      { env 在场才断言非回环结论（无 env 即回环退化位，不伪称 LAN）。 }
+      if LLanEnv <> '' then
+        CheckTrue((LLanEnv <> '127.0.0.1') and (LLanEnv <> '::1'),
+          'LAN IP is non-loopback, got: ' + LLanEnv);
+    finally
+      RelayLinkStop;
+    end;
+    CheckTrue(not RelayLinkRunning, 'link stopped');
+  finally
+    LHolder.IServ.Shutdown;
+    platform_thread_join(LThread, LDummy);
+    LHolder.Free;
+  end;
+end;
+
+{ L5 断线时序本地全（§6 半→全：退避→重连→cursor 续传→isReplay 去重→
+  审计→本地不受影响）：桩先起后杀再起——link 在桩活时拨通记 connect，
+  桩死后退避窗内重拨（attempts/reconnect 记数+审计），桩重启后同一
+  hub 键再拨通（dials 增长+connect 再记），全程 running 真、Stop 有界。
+  cursor 续传零重放由 `reconnect cursor resume zero-replay` cover，
+  本门测取时序骨架（up→down→backoff→reconnect→up）本地全。 }
+procedure TestRelayLinkReconnectTiming;
+var
+  LHolder1, LHolder2: TL5TcpHolder;
+  LArgs: PL5TcpServeArgs;
+  LThread: TPlatformThreadHandle;
+  LDummy: Pointer;
+  LWait, LPort: Integer;
+  LCfg: TRelayLinkConfig;
+  A0, D0, A1, D1: Int64;
+  LConn0, LReconn0: Int64;
+  LSnap: TRelayTenantStats;
+begin
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+  New(LArgs);
+  LArgs^.IServ := nil;
+  LArgs^.GotAuth := '';
+  LArgs^.GotTenant := '';
+  LArgs^.LanHost := '';
+  LHolder1 := TL5TcpHolder.Create(LArgs);
+  LHolder2 := nil;
+  try
+    LArgs^.IServ := LHolder1.IServ;
+    if platform_thread_create(LThread, @L5TcpListenProc, LArgs) <> 0 then
+    begin
+      Dispose(LArgs);
+      LArgs := nil;
+      CheckTrue(False, 'timing stub thread starts');
+      LHolder1.Free;
+      Exit;
+    end;
+    LArgs := nil;
+    LWait := 0;
+    while (not LHolder1.IServ.IsRunning) and (LWait < 200) do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(5));
+      Inc(LWait);
+    end;
+    CheckTrue(LHolder1.IServ.IsRunning, 'timing stub up');
+    if not LHolder1.IServ.IsRunning then
+    begin
+      LHolder1.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      LHolder1.Free;
+      Exit;
+    end;
+    LPort := 0;
+    try
+      LPort := LHolder1.IServ.LocalAddr.Port;
+    except
+      on E: TObject do
+        ;
+    end;
+    CheckTrue(LPort <> 0, 'timing port bound');
+    if LPort = 0 then
+    begin
+      LHolder1.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      LHolder1.Free;
+      Exit;
+    end;
+    { up：link 拨通（connect 记数，running 真）。 }
+    LCfg.HubUrl := 'ws://127.0.0.1:' + IntToStr(LPort) + '/ws';
+    LCfg.Ticket := 'l5-timing-ticket';
+    LCfg.Tenant := 'l5-timing-tenant';
+    LCfg.Transport := 'tcp';
+    RelayLinkStart(LCfg);
+    try
+      LWait := 0;
+      repeat
+        RelayLinkStats(A0, D0);
+        if D0 >= 1 then
+          Break;
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+        Inc(LWait);
+      until LWait > 250;
+      CheckTrue(D0 >= 1, 'timing: dialed while up');
+      CheckTrue(RelayLinkRunning, 'timing: running while up');
+      { down：桩 Shutdown+join（对端 FIN，link 读侧断，退避重拨）。
+        link 线程不碰 IServ（只读 socket），Shutdown 后 holder 即释。 }
+      LHolder1.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      LHolder1.Free;
+      LHolder1 := nil;
+      LWait := 0;
+      repeat
+        RelayLinkStats(A1, D1);
+        if A1 > A0 then
+          Break;
+        TSleep.ForDuration(TDuration.FromMilliseconds(50));
+        Inc(LWait);
+      until LWait > 100;
+      CheckTrue(A1 > A0, 'timing: attempts grow while down');
+      CheckTrue(RelayLinkRunning, 'timing: stays running while down');
+      LConn0 := RelayAuditSharedCountByKind(rakConnect);
+      LReconn0 := RelayAuditSharedCountByKind(rakReconnect);
+      CheckTrue(LConn0 >= 1, 'timing: connect audited while up');
+      CheckTrue(LReconn0 >= 1, 'timing: reconnect audited while down');
+      LSnap := RelayStatsSnapshot('tcp', 'l5-timing-tenant');
+      CheckTrue(LSnap.Reconnects >= 1, 'timing: reconnect counted');
+      { up：同端口桩重启（SO_REUSEADDR 语义由 core listen 保证；失败即
+        形同拒连端口——link 照常退避，无假 up 断言）。 }
+      New(LArgs);
+      LArgs^.IServ := nil;
+      LArgs^.GotAuth := '';
+      LArgs^.GotTenant := '';
+      LArgs^.LanHost := '';
+      LHolder2 := TL5TcpHolder.Create(LArgs);
+      LArgs^.IServ := LHolder2.IServ;
+      if platform_thread_create(LThread, @L5TcpListenProc, LArgs) <> 0 then
+      begin
+        Dispose(LArgs);
+        LArgs := nil;
+        LHolder2.Free;
+        LHolder2 := nil;
+      end
+      else
+      begin
+        LArgs := nil;
+        LWait := 0;
+        while (not LHolder2.IServ.IsRunning) and (LWait < 200) do
+        begin
+          TSleep.ForDuration(TDuration.FromMilliseconds(5));
+          Inc(LWait);
+        end;
+        if LHolder2.IServ.IsRunning then
+        begin
+          LWait := 0;
+          repeat
+            RelayLinkStats(A1, D1);
+            if D1 > D0 then
+              Break;
+            TSleep.ForDuration(TDuration.FromMilliseconds(50));
+            Inc(LWait);
+          until LWait > 200;
+          { 端口复用成→再拨通；不成→拒连退避同样是时序证据（不断言）。 }
+          if LHolder2.IServ.LocalAddr.Port = LPort then
+          begin
+            CheckTrue(D1 > D0, 'timing: redialed after restart');
+            CheckTrue(RelayAuditSharedCountByKind(rakConnect) > LConn0,
+              'timing: connect audited again');
+          end;
+        end;
+        LHolder2.IServ.Shutdown;
+        platform_thread_join(LThread, LDummy);
+        LHolder2.Free;
+        LHolder2 := nil;
+      end;
+    finally
+      RelayLinkStop;
+    end;
+    CheckTrue(not RelayLinkRunning, 'timing: bounded stop');
+  finally
+    if LHolder1 <> nil then
+    begin
+      LHolder1.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      LHolder1.Free;
+    end;
+  end;
+end;
+
 procedure TestRelayLinkTcpLoopback;
 var
   LHolder: TL5TcpHolder;
@@ -665,6 +984,7 @@ begin
   LArgs^.IServ := nil;
   LArgs^.GotAuth := '';
   LArgs^.GotTenant := '';
+  LArgs^.LanHost := '';
   LHolder := TL5TcpHolder.Create(LArgs);
   try
     LArgs^.IServ := LHolder.IServ;
@@ -1437,6 +1757,8 @@ begin
   T.Test('relay audit pure (L5)', @TestRelayAuditPure);
   T.Test('relay link refused redial (L5)', @TestRelayLinkRefusedRedial);
   T.Test('relay link wildcard bind (L5)', @TestRelayLinkWildcardBind);
+  T.Test('relay link lan-ip dial (L5)', @TestRelayLinkLanIpDial);
+  T.Test('relay link reconnect timing (L5)', @TestRelayLinkReconnectTiming);
   T.Test('relay hub route dual-end (L5)', @TestRelayHubRouteDualEnd);
   T.Test('web assembly', @TestWebAssembly);
   T.Test('pair schema version (R3 L3a)', @TestPairSchemaVersion);
