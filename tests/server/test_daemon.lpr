@@ -84,7 +84,6 @@ end;
 
 var
   Pool: IThreadPool;
-  GKeepAlive: IThreadPool;   { 仅在关停未收束时保活，避免无超时 join 挂死套件 }
 
 procedure TestDaemonCreateTurn;
 var
@@ -560,11 +559,7 @@ begin
     while (GetTickCount64 - K < 5000) and (not Stopped) do
       Stopped := Ctl.WaitAllTimeout(200000000);
     CheckTrue(Stopped, 'accept loop exited on fire-and-close shutdown');
-    if Stopped then
-      GKeepAlive := nil
-    else
-      GKeepAlive := Ctl;
-    Ctl := nil;
+    PoolReleaseBounded(Ctl, Stopped);
   finally
     { 关停必须落在 finally：断言转红会跳过主体收尾，而 accept 循环只认
       那条 RPC——不补发，帧退出时 Ctl 的无超时 join 会把「红」变成挂死。
@@ -588,11 +583,7 @@ begin
     end;
     if Ctl <> nil then
     begin
-      if Ctl.WaitAllTimeout(5000000000) then
-        GKeepAlive := nil
-      else
-        GKeepAlive := Ctl;
-      Ctl := nil;
+      PoolReleaseBounded(Ctl, Ctl.WaitAllTimeout(5000000000));
     end;
     SetConnMaxWorkers(0);
     SetConnMaxConns(0);
@@ -2281,12 +2272,8 @@ var
   SlowP, FastP: TFakeProvider;
   L: ITcpListener;
   ShutSent: Boolean;
-  { 关停未收束时**故意保活**该池：局部 Ctl 一释放，core 的 join 无超时，
-    accept 循环收不掉就会把「红」变成「整个套件挂死」。}
-  KeepAlive: IThreadPool;
 begin
   ShutSent := False;
-  KeepAlive := nil;
   SetConnMaxWorkers(POOL_N);      { dispatch 池小 }
   SetConnMaxTurnWorkers(POOL_N);  { turn 池小（修复后与 dispatch 独立） }
   SlowP := nil;
@@ -2392,11 +2379,9 @@ begin
       end;
     end;
     if Ctl <> nil then
-    begin
-      if not Ctl.WaitAllTimeout(10000000000) then
-        KeepAlive := Ctl;   { 未收束：保活，失败表现为红而非挂死 }
-      Ctl := nil;
-    end;
+      { 未收束进永生表（挂死修复）：旧 KeepAlive 语义由 PoolReleaseBounded
+        承担——正常释放 + 有界诊断 + 永不无超时 join。 }
+      PoolReleaseBounded(Ctl, Ctl.WaitAllTimeout(10000000000));
     { 还原快 fake（避免污染后续用例的 turn 速度） }
     if SlowP <> nil then
     begin
@@ -2444,10 +2429,11 @@ end;
   code888/control/shutdown，断言 accept 循环在有界时间内收束。**不重试**——
   重试会把「关停靠不住」这个真实结论掩盖掉。
 
-  关停未收束时**故意保活**该池（挂到模块变量 GKeepAlive）：局部 `Ctl`
-  析构走 core `TThreadPool.Shutdown` 的**无超时** `platform_thread_join`，
-  循环没收束就会把整个套件永久挂死——挂死只会掩盖上面那条红色断言。
-  保活让失败表现为一次干净的门测红。正常收束时立即置空，走正常析构。 }
+  关停未收束时进永生表（挂死修复，见 PoolReleaseBounded）：旧 GKeepAlive
+  语义（下个用例收尾释放）正是挂死本身——释放时任务若仍在跑，core 无超时
+  join 把套件永久挂死（C9 红 → C10 收尾释放长持 accept worker，gdb 取证
+  循环健康 + StopEv 未置位）。现失败只表现为干净的门测红，永不挂死；
+  永生表由套件末收尾门测统一有界回收。正常收束时直接释放。 }
   { 续跑/泵池 worker 两档持平容差（与 N 无关的第三颗钉子，见使用处注释）。
     泵池 8 宽（调用期 SetConnMaxAsyncWorkers(POOL_CAP)），实测两档恒 8；
     worker 只增不减留 4 作采样抖动余量（池按需启动，A 档峰值是采样读数）。 }
@@ -2689,15 +2675,12 @@ begin
     Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
     CheckTrue(Stopped, 'accept loop stopped within 5s after a single ' +
       'control/shutdown');
-    if Stopped then
-      GKeepAlive := nil
-    else
-      GKeepAlive := Ctl;
-    Ctl := nil;
+    PoolReleaseBounded(Ctl, Stopped);
   finally
     { 关停**必须**落在 finally 里。任一断言转红都会跳过后面的 shutdown，
       而 accept 循环唯一的停机信号就是那条 RPC —— 不发它，帧退出时 Ctl 的
-      **无超时** join 会把「红」变成「整个套件挂死」：实测负例
+      join 会把「红」变成「整个套件挂死」（旧 core 无超时 join；现
+      PoolReleaseBounded 有界诊断 + 永生表，挂死不可能）。实测负例
       （MAX_PENDING 压到 40）不是转红，而是 400s 门限超时，栈停在
       platform_thread_join ← TThreadPool.Shutdown ← Ctl 释放，worker 侧停在
       RunAcceptPollerLoop 的 platform_poller_wait。门必须能**红**，红得干净。}
@@ -2715,11 +2698,9 @@ begin
     end;
     if Ctl <> nil then
     begin
-      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
-        GKeepAlive := nil          { 已收束：正常释放，让 core 正常 join }
-      else
-        GKeepAlive := Ctl;         { 未收束：保活，失败表现为红而非挂死 }
-      Ctl := nil;
+      { 未收束进永生表（挂死修复）：旧注释的保活语义由 PoolReleaseBounded
+        承担——正常释放 + 有界诊断 + 永不无超时 join。 }
+      PoolReleaseBounded(Ctl, Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS));
     end;
     if SlowP <> nil then
     begin
@@ -2957,11 +2938,7 @@ begin
     Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
     CheckTrue(Stopped, 'accept loop stopped within 5s after a single ' +
       'control/shutdown');
-    if Stopped then
-      GKeepAlive := nil
-    else
-      GKeepAlive := Ctl;
-    Ctl := nil;
+    PoolReleaseBounded(Ctl, Stopped);
   finally
     if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
     begin
@@ -2976,11 +2953,7 @@ begin
     end;
     if Ctl <> nil then
     begin
-      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
-        GKeepAlive := nil
-      else
-        GKeepAlive := Ctl;
-      Ctl := nil;
+      PoolReleaseBounded(Ctl, Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS));
     end;
     if SlowP <> nil then
     begin
@@ -3069,11 +3042,7 @@ begin
     ShutSent := True;
     Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
     CheckTrue(Stopped, 'accept loop stopped after shutdown with waiters pending');
-    if Stopped then
-      GKeepAlive := nil
-    else
-      GKeepAlive := Ctl;
-    Ctl := nil;
+    PoolReleaseBounded(Ctl, Stopped);
 
     { 尾收：每连接恰一帧终态；运行中回结果，等位与即时 shed 回 -32002 }
     CompletedN := 0;
@@ -3143,11 +3112,7 @@ begin
     end;
     if Ctl <> nil then
     begin
-      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
-        GKeepAlive := nil
-      else
-        GKeepAlive := Ctl;
-      Ctl := nil;
+      PoolReleaseBounded(Ctl, Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS));
     end;
     if SlowP <> nil then
     begin
@@ -3229,11 +3194,7 @@ begin
     ShutSent := True;
     Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
     CheckTrue(Stopped, 'accept loop stopped after shutdown with turns running');
-    if Stopped then
-      GKeepAlive := nil
-    else
-      GKeepAlive := Ctl;
-    Ctl := nil;
+    PoolReleaseBounded(Ctl, Stopped);
 
     CompletedN := 0;
     ShedN := 0;
@@ -3291,11 +3252,7 @@ begin
     end;
     if Ctl <> nil then
     begin
-      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
-        GKeepAlive := nil
-      else
-        GKeepAlive := Ctl;
-      Ctl := nil;
+      PoolReleaseBounded(Ctl, Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS));
     end;
     if SlowP <> nil then
     begin
@@ -3345,11 +3302,7 @@ begin
     ShutSent := True;
     Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
     CheckTrue(Stopped, 'accept loop stopped');
-    if Stopped then
-      GKeepAlive := nil
-    else
-      GKeepAlive := Ctl;
-    Ctl := nil;
+    PoolReleaseBounded(Ctl, Stopped);
     CheckTrue(DaemonShutdownPhase = psDone, 'phase done after shutdown');
     CheckTrue(DaemonShutdownPhase = psDone, 're-entry returns done');
   finally
@@ -3366,11 +3319,7 @@ begin
     end;
     if Ctl <> nil then
     begin
-      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
-        GKeepAlive := nil
-      else
-        GKeepAlive := Ctl;
-      Ctl := nil;
+      PoolReleaseBounded(Ctl, Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS));
     end;
     SetConnMaxWorkers(0);
     SetConnMaxTurnWorkers(0);
@@ -3488,11 +3437,7 @@ begin
     ShutSent := True;
     Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
     CheckTrue(Stopped, 'accept loop stopped after buf/watch test');
-    if Stopped then
-      GKeepAlive := nil
-    else
-      GKeepAlive := Ctl;
-    Ctl := nil;
+    PoolReleaseBounded(Ctl, Stopped);
   finally
     if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
     begin
@@ -3507,11 +3452,7 @@ begin
     end;
     if Ctl <> nil then
     begin
-      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
-        GKeepAlive := nil
-      else
-        GKeepAlive := Ctl;
-      Ctl := nil;
+      PoolReleaseBounded(Ctl, Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS));
     end;
     if BigP <> nil then
     begin
@@ -3594,11 +3535,7 @@ begin
     ShutSent := True;
     Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
     CheckTrue(Stopped, 'accept loop stopped after decode-fail test');
-    if Stopped then
-      GKeepAlive := nil
-    else
-      GKeepAlive := Ctl;
-    Ctl := nil;
+    PoolReleaseBounded(Ctl, Stopped);
   finally
     if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
     begin
@@ -3613,11 +3550,7 @@ begin
     end;
     if Ctl <> nil then
     begin
-      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
-        GKeepAlive := nil
-      else
-        GKeepAlive := Ctl;
-      Ctl := nil;
+      PoolReleaseBounded(Ctl, Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS));
     end;
     SetAsyncTurnEnabled(True);
     SetConnMaxWorkers(0);
@@ -3644,6 +3577,46 @@ begin
     'clean idle never expires');
   CheckFalse(FirstFrameTimedOut(2000, 1000, True),
     'clock skew never kills');
+end;
+
+{ 关停挂死收尾门（套件末）：前面任一用例关停未收束进永生表的池，在此
+  统一有界回收；绿跑永生表为空，断言空过。回收不动说明 worker 真卡死
+  （非慢）：红 + fail-fast（Halt），进程退出前无悬挂 join——挂死只会把
+  红变成超时，此处把它变回又红又快的退出码。 }
+procedure TestAbandonedPoolsReaped;
+var
+  LStuck: Int64;
+begin
+  LStuck := AbandonedPoolsReap(5000000000);
+  CheckTrue(LStuck = 0, 'abandoned pools all joined within bound (stuck=' +
+    IntToStr(LStuck) + ')');
+  CheckEqual(Int64(0), AbandonedPoolsDepth, 'abandon table drained');
+  if LStuck <> 0 then
+  begin
+    WriteLn(ErrOutput,
+      'FATAL: abandoned pool workers never returned; halting instead of hanging');
+    Halt(1);
+  end;
+end;
+
+{ abandon→reap 回收路直驱：慢任务池（7s 睡眠，真 worker 跑真任务）在
+  未收束时进永生表（5s 诊断预算到期），套件继续跑，末尾 reap 时任务早已
+  结束、有界回收为 True。证明 abandon 不是 leak-and-forget：慢而不死的池
+  照样被收回，全程无无超时 join。7s > 5s 诊断预算是实质条件（任务在诊断
+  窗内必仍在跑，入表确定）；收尾 reap 距此数分钟，任务必已结束，回收确定。 }
+procedure TestAbandonedSlowPoolRejoined;
+var
+  LPool: IThreadPool;
+  LDepth0: Int64;
+begin
+  LDepth0 := AbandonedPoolsDepth;
+  LPool := CreateThreadPool(1);
+  LPool.SubmitDirect(nil, @SlowSevenSecondTask);
+  { 认领确认（上限 5s）：未被认领就 abandon 测的是空跑路径，无意义。 }
+  CheckTrue(PoolTaskClaimed(LPool), 'slow task claimed before abandon');
+  PoolReleaseBounded(LPool, False);
+  CheckTrue(LPool = nil, 'abandoned pool local released');
+  CheckEqual(LDepth0 + 1, AbandonedPoolsDepth, 'slow pool listed for reap');
 end;
 
 { F9 / goal: detach-pump drop accounting. Frames dequeued by the pump
@@ -3728,11 +3701,7 @@ begin
     ShutSent := True;
     Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
     CheckTrue(Stopped, 'accept loop stopped after fire-forget flood');
-    if Stopped then
-      GKeepAlive := nil
-    else
-      GKeepAlive := Ctl;
-    Ctl := nil;
+    PoolReleaseBounded(Ctl, Stopped);
 
     D1 := ConnDeliveryStats;
     WriteLn('  F9 detach-pump loss count: pumplost=',
@@ -3753,11 +3722,7 @@ begin
     end;
     if Ctl <> nil then
     begin
-      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
-        GKeepAlive := nil
-      else
-        GKeepAlive := Ctl;
-      Ctl := nil;
+      PoolReleaseBounded(Ctl, Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS));
     end;
     SetConnMaxWorkers(0);
     SetConnMaxTurnWorkers(0);
@@ -3891,11 +3856,7 @@ begin
     ShutSent := True;
     Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
     CheckTrue(Stopped, 'accept loop stopped after slow-reader test');
-    if Stopped then
-      GKeepAlive := nil
-    else
-      GKeepAlive := Ctl;
-    Ctl := nil;
+    PoolReleaseBounded(Ctl, Stopped);
 
     D1 := ConnDeliveryStats;
     { F10 计数口径（H-H 后续修）：满桶 SlowDrop 是否 >0 取决于泵与生产者的
@@ -3920,11 +3881,7 @@ begin
     end;
     if Ctl <> nil then
     begin
-      if Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS) then
-        GKeepAlive := nil
-      else
-        GKeepAlive := Ctl;
-      Ctl := nil;
+      PoolReleaseBounded(Ctl, Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS));
     end;
     if BigP <> nil then
     begin
@@ -4027,6 +3984,8 @@ begin
   T.Test('gate busy kept (P2-4)', @TestGateBusyKept);
   T.Test('gate large map (P2-4)', @TestGateLargeMap);
   T.Test('first frame timeout pure (H-K)', @TestFirstFrameTimedOutPure);
+  T.Test('abandoned slow pool rejoined at reap (SHUT)', @TestAbandonedSlowPoolRejoined);
+  T.Test('abandoned pools reaped bounded (SHUT)', @TestAbandonedPoolsReaped);
   if not T.Run then
     Halt(1);
   GTestGates.Free;

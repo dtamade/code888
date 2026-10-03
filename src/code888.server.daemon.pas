@@ -1116,6 +1116,28 @@ const
 const
   kShutdownDrainBudgetNs = 2000000000;
 
+{ 关停挂死修复：池 join 预算（ns；core ShutdownTimeout 用）。正常关停链
+  秒级收束（实测最慢约 11s 系高负载排空预算逐个到期），30s 只可能是 worker
+  卡死（任务永不返回）。到期不无超时 join——挂死比脏退更坏：无超时 join
+  把关停链永久钉死（门测套件挂死与生产退出挂死同源，gdb 取证）。到期走
+  fail-fast（Halt(1)，结构化 FATAL 先行）：引擎已楔死， supervised 重启
+  优于永久挂起。core 尚无 halt 门面，待有后替换（此处 Halt 无需 uses 子句，
+  不触发 RTL-LEAK 门）。 }
+const
+  kShutdownJoinBudgetNs = 30000000000;
+
+procedure PoolShutdownBounded(const APool: IThreadPool; const AName: string);
+begin
+  if APool = nil then
+    Exit;
+  if not APool.ShutdownTimeout(kShutdownJoinBudgetNs) then
+  begin
+    WriteLn(ErrOutput, 'FATAL: server shutdown: ' + AName +
+      ' pool join timed out after 30s (stuck worker); failing fast instead of hanging');
+    Halt(1);
+  end;
+end;
+
 { F1 等位准入的真正提交点——实体必须落在 TurnTaskProc **之后**
   （FPC preceding forward 解析要求被引用的例程先声明；此处若放实体，
   PTurnArgs/TurnTaskProc 尚未声明即编不过）。调用方持 TurnWaitMu，
@@ -2086,7 +2108,9 @@ begin
     HFPreBench := ReactorBenchStats;
     WaitPoolDrainBounded(Pool, kShutdownDrainBudgetNs);
     ShutdownAdvanceTo(psDispatchDone);
-    Pool.Shutdown;
+    { 挂死修复：有界 join（旧 Pool.Shutdown 无超时，worker 卡死即永久钉死
+      关停链；见 kShutdownJoinBudgetNs）。 }
+    PoolShutdownBounded(Pool, 'dispatch');
     HFPostBench := ReactorBenchStats;
     ReactorStatDrainDroppedBy(ShutdownDropCount(HFPreBench.DrainSubmitted,
       HFPreBench.DrainDone, HFPostBench.DrainSubmitted, HFPostBench.DrainDone));
@@ -2095,8 +2119,9 @@ begin
     HFPreTurn := TurnStats;
     if GPool <> nil then
       WaitPoolDrainBounded(GPool, kShutdownDrainBudgetNs);
+    { 挂死修复：turn 池有界 join（同上；GPool 卡死即本行 fail-fast）。 }
     if GPool <> nil then
-      GPool.Shutdown;
+      PoolShutdownBounded(GPool, 'turn');
     HFPostTurn := TurnStats;
     TurnStatDroppedBy(ShutdownDropCount(HFPreTurn.Submitted, HFPreTurn.Completed,
       HFPostTurn.Submitted, HFPostTurn.Completed));
@@ -2104,11 +2129,12 @@ begin
     ReactorDetachAll(GAcceptPoller);
     GPool := nil;
     ShutdownAdvanceTo(psDetached);
-    { K74：续跑/泵池**最后**关。core 的 TThreadPool.Shutdown 会把队列里
-      未派发的任务**静默丢弃**（只 FreeNode，不调用）；挂在流上的 turn 机器
-      正是等一个续跑任务——若池先关，那个续跑永远不会来，turn 永不收尾，
-      而 DetachAll 里的 Server.Destroy 又在等在飞归零 ⇒ 死锁。
-      故次序固定：DetachAll（等所有在飞 turn 收完）之后再关它。 }
+    { K74：续跑/泵池**最后**关。core 池关停把队列里未派发的任务**静默丢弃**
+      （只 FreeNode，不调用；ShutdownTimeout 全员 join 后同语义排空余量）；
+      挂在流上的 turn 机器正是等一个续跑任务——若池先关，那个续跑永远不会
+      来，turn 永不收尾，而 DetachAll 里的 Server.Destroy 又在等在飞归零
+      ⇒ 死锁。故次序固定：DetachAll（等所有在飞 turn 收完）之后再关它。
+      三池 join 皆有界（PoolShutdownBounded），卡死即 fail-fast 而非钉死。 }
     GAsyncPump := nil;
     { H-C：续跑池关停前有界排空（DetachAll 之后队列应空）。H-F：丢弃数 =
       Wait 返回余量（无提交/完成计数；预算内排空即 0；Wait 与 Shutdown 间
@@ -2116,8 +2142,9 @@ begin
     HFRemain := 0;
     if GAsyncPool <> nil then
       HFRemain := WaitPoolDrainBounded(GAsyncPool, kShutdownDrainBudgetNs);
+    { 挂死修复：续跑池有界 join（同上；最后关的次序不变，见 K74 注释）。 }
     if GAsyncPool <> nil then
-      GAsyncPool.Shutdown;
+      PoolShutdownBounded(GAsyncPool, 'async-pump');
     ReactorStatAsyncDroppedBy(HFRemain);
     GAsyncPool := nil;
     ShutdownAdvanceTo(psAsyncDone);
