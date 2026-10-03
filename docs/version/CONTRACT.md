@@ -40,4 +40,4 @@ function Code888VersionLine: string;  // 'code888 0.1.0 (phase6)'
 
 ## 6. Truth 升格记录
 
-- 2026-09-11：四件套补齐 + `make test-version` 12/12 绿 → Truth 由待定升格为 source-contract；新增 `uses` 解冻，但仍须遵守 §5 与改依赖纪律。
+- 2026-09-11：四件套补齐 + `make test-version` 17/17 绿 → Truth 由待定升格为 source-contract；新增 `uses` 解冻，但仍须遵守 §5 与改依赖纪律。
