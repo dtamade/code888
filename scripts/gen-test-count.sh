@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # 测试计数单源（见 docs/testing.md + docs/plans/ROADMAP.md §8）
 # 规则：轻门 `make test` 仅聚合 test-* 目标，不含 bench/smoke/e2e；
-# 重门 `make test-full` = 轻门 + 重型（bench-check/smoke-tui/check-idle-cpu/check-server-e2e）。
+# 重门 `make test-full` = 轻门 + 重型（bench-check/smoke-tui/check-idle-cpu/check-server-e2e/stress-setmeta/check-cancel-feeder）。
 # 计数法遵 design-conventions §6.3：T.Test( 注册条目数；套件 = 去重 test_* 二进制数。
 # 用法：sh scripts/gen-test-count.sh [--check]
 #   无参打印计数；--check 另校验轻重分离 + testing 无手写数字（红即 exit 1）。
@@ -26,14 +26,14 @@ light_n=$(printf '%s' "$light" | tr ' ' '\n' | grep -c '^test-')
 # 2. 轻门不得含重型（bench/smoke/e2e 系）
 testline=$(sed -n 's/^test:.*//p' "$MK"; sed -n '/^test:/p' "$MK")
 case "$testline" in
-  *bench-check*|*smoke-tui*|*smoke*|*check-idle*|*check-server*|*e2e*) bad "light ^test: must not contain bench/smoke/e2e" ;;
+  *bench-check*|*smoke-tui*|*smoke*|*check-idle*|*check-server*|*e2e*|*stress-setmeta*|*check-cancel-feeder*|*cancel-feeder*) bad "light ^test: must not contain bench/smoke/e2e/stress/cancel-feeder" ;;
 esac
 
-# 3. 重门存在且聚合重型四件
+# 3. 重门存在且聚合重型六件（含 stress-setmeta 与 check-cancel-feeder 两钉子）
 fullline=$(sed -n '/^test-full:/p' "$MK")
 [ -n "$fullline" ] || bad "test-full target missing in Makefile"
 case "$fullline" in *test*) :;; *) bad "test-full must depend on test";; esac
-for h in bench-check smoke-tui check-idle-cpu check-server-e2e; do
+for h in bench-check smoke-tui check-idle-cpu check-server-e2e stress-setmeta check-cancel-feeder; do
   case "$fullline" in *"$h"*) :;; *) bad "test-full missing heavy: $h";; esac
 done
 

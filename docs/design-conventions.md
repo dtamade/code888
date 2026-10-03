@@ -30,12 +30,14 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
 
 路径与反哺：[`nextpas-core-bridge.md`](./nextpas-core-bridge.md)。
 
-**§0.2.1 nextpas.core 维护义务（强制）**
+**§0.2.1 nextpas.core 维护义务（强制，对齐 AGENTS §7 worktree 流程）**
 
-开发过程中遇到的 `nextpas.core.*` 问题与缺口，**就地修复/完善**，不允许在 code888 侧绕过、手抄第二套或留 TODO：
+开发过程中遇到的 `nextpas.core.*` 问题与缺口，**就地修复/完善**，不允许在 code888 侧绕过、手抄第二套或留 TODO；反哺必须走 worktree 流程（权威见根目录 `AGENTS.md` §7）：
 
-- **发现 core bug**：立即在 `~/projects/nextPas/core` 修复 → 提交 → commit message 写清「问题现象 + 根因 + 修复点 + 复现/验证方式」；再回 code888 继续推进。
-- **core 能力缺失**（合法的底层能力，非 agent 概念）：自行完善 core（新增单元 / 扩展现有接口）→ 提交 → commit message 写清「为何放 core（§0.2 分层依据）+ 设计要点 + 与既有单元边界」；code888 侧再 `uses`。
+- **先开 worktree**：`git worktree add` 新 worktree → 在里面完成 + 自测 → 对方工作树干净才可安全合并回 core main（有未提交改动先停下来问）→ 最后清理新开的 worktree。
+- **禁止直接改 core main 工作树**：core 为共享仓，main 上摊改动会卡住所有依赖方（本仓 `make test` 直接编译 core 源码）。
+- **发现 core bug**：在新 worktree 内修复 → 提交 → commit message 写清「问题现象 + 根因 + 修复点 + 复现/验证方式」；再回 code888 继续推进。
+- **core 能力缺失**（合法的底层能力，非 agent 概念）：在新 worktree 内完善 core（新增单元 / 扩展现有接口）→ 提交 → commit message 写清「为何放 core（§0.2 分层依据）+ 设计要点 + 与既有单元边界」；code888 侧再 `uses`。
 - **禁止**：在 code888 侧实现本应属 core 的底层能力（第二套 http/io/json/fs/sync…）；用「绕过」掩盖 core 缺陷（如手写缓冲替代 IStream、自旋锁替代 sync.Mutex）。
 - **不允许的留白**：commit 里不得留「core 待修，先这么凑合」式代码；遇到即停、先修 core。
 
@@ -65,14 +67,13 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
 | 对照仓 API 形状 vs **已冻结 CONTRACT/Dn** | **CONTRACT/Dn**（改决策须显式修订） |
 | 三家互斥 | **择优**并文档化理由；默认不「三家平均糊弄」 |
 
-### 0.4 TUI 高级感量化基准（旗舰）
+### 0.4 TUI 高级感量化基准（旗舰，索引不复制数）
 
-> 根基准，真源在 `tui/WORKBENCH.md §3.4` / `tui/CONTRACT.md §5` / `tui/PERFORMANCE.md §4.1`，本节为索引。
+> 根基准，真源在 `tui/WORKBENCH.md §3.4` / `tui/CONTRACT.md §5` / `tui/PERFORMANCE.md §4.1`，本节只留指针，不复制项数与阈值。
 
-- **5 hue**：`ttGrokNight / ttObsidian / ttAtelier / ttCatppuccinMocha / ttTokyoNight`（`code888.tui.theme.pas` 单源 `TuiThemeBuild`）
-- **双轨 lift**：`Surface-Bg ≥0.025`（基础）+ `Surface-Bg ≥0.060` / `Border-Surface ≥0.030` / `RowFocus-Bg ≥0.045`（WORKBENCH §3.3 克制原则：accent 只用于边框/激活标签/选中行/光标，不铺大色块）
-- **WCAG**：`Text 7:1 / Soft 4.5:1 / Popup 3:1 / SyntaxPalette 1.01-1.15` 等硬门槛，`ThemeValidate` 统一校验
-- **57 项矩阵**：`T02 1.005-1.02 warn ×8 + T03 1.03-1.10 hard ×3 + T04 1.03/1.06/1.15 hard+1.01-1.08 warn ×17 + T05 1.01-1.08 ×4 + WCAG hard ×24 + T10 吞吐 2000µs` = **56 对比度 + 1 吞吐 = 57**；实测 `make test_tui 56/56`（对比度）+ `bench tui.ThemeValidate.throughput ≤2000µs`（吞吐）即 57 全绿
+- **色板**：真源见 `tui/WORKBENCH.md §3.4` 与 `code888.tui.theme.pas` 单源 `TuiThemeBuild`。
+- **lift 与 WCAG**：口径与硬门槛见 `tui/CONTRACT.md §5` 与 `WORKBENCH §3.3` 克制原则，校验经 `ThemeValidate`；本节不复制比值。
+- **主题矩阵**：项数、通过数与吞吐阈值见 `tui/PERFORMANCE.md §4.1`；门测目标与条目数见 [`plans/ROADMAP.md`](./plans/ROADMAP.md) §8，本节不复制数字。
 
 ## 1. 开发信条（已锁定）
 
@@ -116,6 +117,10 @@ code888/
 │   ├── provider/
 │   ├── tui/
 │   ├── cli/
+│   ├── server/
+│   ├── version/
+│   ├── shared/
+│   ├── promptlib/
 │   └── plans/
 ├── src/                       # 平铺 unit（nextpas 范式）
 │   ├── code888.protocol.*.pas
@@ -197,7 +202,7 @@ Attach | Trust | CreateWorktree | BindWorktree(none|id) | Apply(commits|patch) |
 
 ---
 
-## 6. VSCode 插件集成契约（Phase 1 新增）
+## 5.1 VSCode 插件集成契约（Phase 1 新增，旧重号 §6 之其一，现归 §5.1；§6 唯一指文档契约）
 
 > 必须考虑：VSCode 插件通过 CLI 或 LSP 调用 code888。
 > 插件调用方式必须与 Codex / Cursor 等一致。
@@ -350,23 +355,23 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 
 ---
 
-## 9. 实现 Phase 索引
+## 9. 实现 Phase 索引（摘要不复制状态与数字）
 
 > **进度与下一刀的权威：** [`plans/ROADMAP.md`](./plans/ROADMAP.md)。  
-> 本表仅摘要；DoD / 非目标 / 关闭单以 ROADMAP + `phaseN.md` 为准。
+> 本表只列 Phase 与焦点；状态、门测数、DoD / 非目标 / 关闭单以 ROADMAP + `phaseN.md` 为准，本节不复制。
 
-| Phase | 状态（见 ROADMAP） | 焦点 |
-| ----- | ------------------ | ---- |
-| 0 | DONE | 文档契约 + D1–D37（D30 注销） |
-| 1 | DONE | 空壳：protocol + Fake + runtime 空转 + cli version/help |
-| **1.x** | **DONE** | 会话落盘 `events.jsonl` + CLI `-r`（[`phase1x.md`](./plans/phase1x.md)）（主模块 **M2**） |
-| 2 | **DONE（D28）** | mock：OpenAI 兼容 + Claude 流式；无工具闭环（[`phase2.md`](./plans/phase2.md)）（主模块 **M3**） |
-| **2.x** | **DONE（2026-08-15）** | **M12 server** 后置刀四件（鉴权 / 订阅退订 / UDS 控制面 / generate-schema，见 codeServer888 唯一引擎演进） |
-| 3 | DONE（见 ROADMAP §1.3 M4–M7；门测数见 ROADMAP §8） | tools **D25** 最小集（M4 + M6 + tools S1-S12 DONE；**GitDiff 必达收口**——core.git diff/revwalk facade 已反哺，2026-08-15） |
-| 4 | **DONE** | worktree + **Apply L1+L2（D26）**（M7 S1-S38，49 门测） |
-| 5 | **DONE（2026-08-15）** | 权限强化（六轮深化，2026-08-01 收口）+ hooks **S1-S5**（S4 matcher 三档门 / S5 信任分层） |
-| 6 | DONE（见 ROADMAP §1.3 M13；门测数见 ROADMAP §8） | **D27** TUI（core.tui） |
-| 7 | LATER | 反哺 core 缺口收口 |
+| Phase | 焦点 |
+| ----- | ---- |
+| 0 | 文档契约 + 决策表（项号见 §7；空号注销见 §7 注） |
+| 1 | 空壳：protocol + Fake + runtime 空转 + cli version/help |
+| **1.x** | 会话落盘 `events.jsonl` + CLI `-r`（[`phase1x.md`](./plans/phase1x.md)）（主模块见 ROADMAP） |
+| 2 | mock：OpenAI 兼容 + Claude 流式；无工具闭环（[`phase2.md`](./plans/phase2.md)） |
+| **2.x** | server 后置刀四件（鉴权 / 订阅退订 / UDS 控制面 / generate-schema，见 codeServer888 唯一引擎演进） |
+| 3 | tools 最小集（决策见 §7 D25；状态与门测数见 ROADMAP） |
+| 4 | worktree + Apply 两层（决策见 §7 D26；切片与门测数见 ROADMAP） |
+| 5 | 权限强化 + hooks（切片见 ROADMAP） |
+| 6 | TUI（决策见 §7 D27；状态与门测数见 ROADMAP） |
+| 7 | 反哺 core 缺口收口 |
 
 定型史档案：[`plans/discussion-roadmap.md`](./plans/discussion-roadmap.md)。
 

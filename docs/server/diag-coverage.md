@@ -1,24 +1,26 @@
-# K17 LastError 全模块覆盖表（registry 模块清单）
+# server 诊断覆盖索引（registry 模块口径对照；语义真源见 server CONTRACT）
 
-| 模块 | 错误面 | 载体 |
+> 本文件只留覆盖对照与门测归属，不重定义语义：错误面/载体/快照字段以 `server/CONTRACT.md` 为准，门测数见 ROADMAP §8。
+
+| 模块 | 错误面（registry 口径） | 载体（CONTRACT 真源；门测归属见 ROADMAP §8，本表不复制数） |
 |------|--------|------|
-| tui | TRuntimeBridge.LastErrorCode/Text | DiagSnapshot `errors: tui=` |
-| tools | TToolResult.Error（阶段前缀） | DiagSnapshot `errors: tools=` |
-| runtime | ESessionOpFailed/ERuntimeError（具名） | DiagSnapshot `errors: runtime=` |
-| server | JSON-RPC error object (code/message) | DiagSnapshot `errors: server=` |
-| hooks | THookRegistry.GateLastError（门裁决） | DiagSnapshot `errors: hooks=` + 门测 |
-| turn | TTurnRunner.LastError（机内兜底） | DiagSnapshot `errors: turn=` + 门测 |
-| session | TSessionEventPhase（ClassifySessionEventPhase） | DiagSnapshot `errors: session=` + 相位冻结门测 |
-| 通知 | TDiagNotificationKind 五值 + Send 五面锁步 | DiagSnapshot 外纯面 + TestK17NotificationTyped |
-| 崩溃 | CrashDumpText/Path/Write + crashes/<id>.txt | TestK66DumpText/Write/Traversal |
-| telemetry | Mixpanel/Sentry/OTel/unified-log/sampling_log | OTel 不做（快照书面）；其余四件 defer（见 K18 保持/裁决） |
+| tui | `TRuntimeBridge.LastErrorCode/Text` | 语义见 server CONTRACT；快照 `errors: tui=` |
+| tools | `TToolResult.Error`（阶段前缀） | 语义见 server CONTRACT；快照 `errors: tools=` |
+| runtime | 具名错误（registry 口径） | 语义见 server CONTRACT；快照 `errors: runtime=` |
+| server | JSON-RPC error object (code/message) | 语义见 server CONTRACT；快照 `errors: server=` |
+| hooks | `THookRegistry.GateLastError`（门裁决，registry `hooks` 口径） | 语义见 server CONTRACT；快照 `errors: hooks=` |
+| runtime/turn | `TTurnRunner.LastError`（机内兜底；`turn` 为 runtime 域内执行面，非独立 registry 模块，术语对齐 registry） | 语义见 server CONTRACT；快照 `errors: turn=` |
+| session | `TSessionEventPhase`（registry `session` 口径） | 语义见 server CONTRACT；快照 `errors: session=` |
+| 通知 | 类型化通知（registry 口径） | 语义见 server CONTRACT 类型化通知节；快照外纯面 |
+| 崩溃 | 崩溃转储与快照清单（registry 口径） | 语义见 server CONTRACT 诊断节 |
+| telemetry | 采样与外部上报（registry 口径） | 取舍见 server CONTRACT；OTel 不做，以 CONTRACT 为准 |
 
-## server 可观测覆盖（codeServer888 §7 口径，主源 §9d 行指向本表）
+## server 可观测覆盖（codeServer888 §7 口径，主源 §9d 行指向本表；语义见 CONTRACT，本节只留指针）
 
-| 观测面 | 载体 / 口径 | 门测 |
-|--------|-------------|------|
-| 送达可算 | 每连接 `Enqueued = Flushed + DropClosed + PumpLost + SlowDrop + DetachLost`；租户级 `TenantDeliveryBalanced` 纯算零 IO；摘除孤儿余量经 `DetachOrphanLostBytes` 全记 | `test_agent` 租户等式 + 孤儿余量纯算 |
-| turn 可量 | 租户级 `TurnStats`（Submitted/Completed/Running/QueueDepth/延迟）+ 池 `PoolPending`/`PoolStarted` + `server.signals` 排队三信号 + `TSessionGateTable.QueueDepth` 在队深度 | `test_agent` 锁步 + 排队信号；`test_daemon` C7–C9 读数 |
-| SHUT 阶段机 | `ServeAcceptLoop` 三池（dispatch/turn/async-pump）经 `PoolShutdownBounded` 走 core `IThreadPool.ShutdownTimeout` 有界关停；`PoolReleaseBounded` + 永生表 + 套件末 `abandoned pools reaped bounded (SHUT)`；关停序列见 server CONTRACT §9.4 关停行 | `test_daemon` SHUT 两命名（含 slow-pool 回收直驱） |
-| relay 可审 | `server.relay.stats`（键=`(transport 落定值, tenant)`，64 键封顶溢出记数；握手耗时/重连/isReplay/shed + 均时）+ `server.relay.audit`（connect/disconnect/reconnect/route/dedup/shed 六形，256 条环形；hub DB 90d 归外部存储） | `test_http` stats/audit 纯面 + refused redial + hub route 双端 + reconnect 时序 |
-| 恢复谓词 | `server.diag.KillRecoveryAction`（已落盘重放 / 在飞取消标记 / 未准入丢弃，`kKillRecoveryRestoresQueue=False`） | `test_daemon` 恢复谓词 |
+| 观测面 | 指针 | 门测归属 |
+|--------|------|----------|
+| 送达可算 | 口径与等式见 server CONTRACT | `test_agent` |
+| turn 可量 | 统计面见 server CONTRACT | `test_agent`；`test_daemon` |
+| SHUT 阶段机 | 关停序列见 server CONTRACT §9.4 | `test_daemon` |
+| relay 可审 | 统计与审计面见 server CONTRACT | `test_http` |
+| 恢复谓词 | 判定见 server CONTRACT 诊断节 | `test_daemon` |

@@ -1,27 +1,21 @@
-# testing.md — code888 测试体系
+# testing.md — code888 测试体系（方法单源；数字单源见 ROADMAP §8）
 
-> 门测入口 `make test`（轻门：仅 `test-*` 单元门测 + 静态守护，
-> 不含 bench/smoke/e2e）；重门 `make test-full` = 轻门 +
-> `bench-check`/`smoke-tui`/`check-idle-cpu`/`check-server-e2e`。
-> 通过条目数唯一记录 = [`plans/ROADMAP.md`](./plans/ROADMAP.md) §8，
-> 本页不复制数字（计数以 `sh scripts/gen-test-count.sh` 输出为准
-> （计数法见 [`design-conventions.md`](./design-conventions.md) §6.3）。
+> 门测入口与分级见 §6；计数法见 [`design-conventions.md`](./design-conventions.md) §6.3；
+> 通过条目数唯一记录见 [`plans/ROADMAP.md`](./plans/ROADMAP.md) §8，本页不复制数字。
 > 测试框架唯一来源：`nextpas.core.test`（禁止手写第二套框架）。
 
 ## 1. 运行方式
 
 ```bash
-make test          # 轻门（编译 + 执行 + 断言汇总，不含重型）
-make test-full     # 重门 = 轻门 + bench-check/smoke-tui/check-idle-cpu/check-server-e2e
-make release-check # 发布重门 = test-full + 入口构建/version双跑/安装冒烟（发布前跑；迭代期用 make test）
-make test-<mod>    # 单模块，如 make test-session
-make test-phase1   # Phase 1 门测（条目数见 ROADMAP §8）
-make test-server   # server 门测（rpc/transport/agent/daemon）
+make test          # 中门（定义见 §6；日常跨模块改动跑本门）
+make test-full     # 重门（定义见 §6；仅发布前与公共接口变化时跑）
+make release-check # 发布重门（定义见 §6；仅发布前跑）
+make test-<mod>    # 快门（单模块，如 make test-session；改哪块验哪块）
 ```
 
 所有测试经由 `tests/<module>/<lpr>` 编译为 `build/bin/test_*` 运行；输出统一
-`N passed, 0 failed, 0 skipped`（N = 通过**用例数** = `T.Test(` 注册条目数，
-非断言数）。任一目标非 0 失败即门测红。
+`N passed, 0 failed, 0 skipped`（计数法单源见 [`design-conventions.md`](./design-conventions.md) §6.3，本节不重定义）。
+任一目标非 0 失败即门测红。
 
 ## 2. 清单（make test 顺序；条目数见 ROADMAP §8）
 
@@ -35,10 +29,12 @@ make test-server   # server 门测（rpc/transport/agent/daemon）
 | test-workspace | test_workspace | 工作树域：attach/应用/meta |
 | test-worktree | test_worktree | worktree 操作 |
 | test-tools | test_tools | 工具：注册/规格/结果回填 |
+| test-runtime | test_runtime / test_sched / test_coord 等 | 调度与编排：steer/jobs/team/interject/compact/checkpoint/plan/retry/**sched**/workflow/coord |
 | test-hooks | test_hooks | 钩子：PreToolUse/PostToolUse/生命周期 |
 | test-config | test_config | 配置加载/合并/默认值 |
-| test-tui | test_theme / test_scrollback / test_render / test_layout / test_scroll / test_selection / test_tree / test_session / test_sel_session / test_blockrender / test_motion / test_syntax / test_slash / test_complete / test_promptlib / test_app / test_foldpersist / test_loop | TUI：主题/渲染/布局/滚动/树/会话/子视图/动效/语法/补全/slash/工作台等 |
-| test-server | test_rpc / test_transport / test_agent / test_daemon | JSON-RPC 路由/transport 帧/方法处理与错误映射/daemon 生命周期 |
+| test-tui | test_theme / test_scrollback / test_render / test_layout / … / test_memo / … | TUI：主题/渲染/布局/滚动/树/会话/子视图/动效/语法/补全/slash/工作台/**memo**等 |
+| test-server | test_rpc / test_transport / test_agent / test_daemon / test_superset / test_http | JSON-RPC 路由/transport 帧/方法处理与错误映射/daemon 生命周期/superset 行/**http**承载 |
+| test-phase1 | test_phase1 | Phase 1 空壳门测 |
 | test-version | test_version | 常量单源 pin：身份/区间/容量/渲染/阈值 + 有序步进不变量 |
 | test-promptlib-contract | test_promptlib_contract | 词库契约结构面（消费侧 test_promptlib 另在 test-tui 内） |
 | test-worktree-util | test_worktree_util | 无状态工具函数契约面 |
@@ -63,5 +59,11 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 
 - 新模块门测放 `tests/<module>/`，注册进 Makefile `test-<mod>` 目标
 - 修改 CONTRACT 行为 → 先改测试再改实现（红→绿）
-- 基准：`nextpas.core.bench`（不在轻门路径内，重型仅 `make test-full`/`make release-check` 承担）；**性能回归门 `make bench-check`**（解析 bench 输出 + 阈值断言，阈值依据 PERFORMANCE.md §4.1，提交/发布前跑）
-- 轻重边界：迭代期用轻门 `make test`；发布前必须 `make release-check` PASS（Makefile 前置强制 `test-full`，重型由前置承担、不在脚本内重复单列）
+
+## 6. 三级门与按范围选验证（频繁全量降载单源）
+
+- **快门**：`make test-<mod>`（单模块；改哪块验哪块，日常默认）。
+- **中门**：`make test`（轻门 = 全部 `test-*` 单元门测 + `check-modules`/`check-duplication`/`docs-check`/`check-core-negatives` + `gen-test-count --check`；跨模块改动、改 `uses`/门面签名、改共享单源时跑）。
+- **重门**：`make test-full`（中门 + `bench-check`/`smoke-tui`/`check-idle-cpu`/`check-server-e2e`/`stress-setmeta`/`check-cancel-feeder`，见 Makefile `test-full` 行）；`make release-check`（重门 + 入口构建/version 双跑/安装冒烟，仅发布前跑）。
+- **基准**：`nextpas.core.bench`（不在快门/中门路径内，重型仅重门承担）；性能回归门 `make bench-check`（解析 bench 输出 + 阈值断言，阈值依据 PERFORMANCE.md；提交/发布前跑）。
+- **按范围选验证**：单模块改动跑该模块快门；跨模块/门面/运行时改动跑中门；发布前与公共接口变化时跑重门/发布门并扩大范围验证。
