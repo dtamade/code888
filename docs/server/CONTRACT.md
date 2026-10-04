@@ -354,6 +354,20 @@ function ParseIdentityParams(const P: TJsonValue;
 | [../design-conventions.md](../design-conventions.md) | VSCode 节、D24 |
 | [../reference-codebases.md](../reference-codebases.md) | 编辑器集成对照 |
 
+## 11. L1 只读面服务端冻结（D-UDS-L1，2026-10-04；只增不改旧节）
+
+- **摘要形权威**：`code888/state/get` 单快照形只回摘要（`HandleStateGet`
+  六字段），无 id 即列表形（`sessions` 数组 + superset 行，不另设
+  `session/list`）。L1 收尾不新增全量方法（裁决 A，见 TUI CONTRACT §40.1）。
+- **订阅声明语义**：`code888/event/subscribe` 覆盖写跟随集（`FSubKinds` +
+  `FSubSessionIds`，`FSubMut` 专用递归锁保持）；短连接调用只做声明，
+  长连接事件推送 + cursor 续传属后刀。编解码仍经 `server.rpc/client` 单源。
+- **后刀生产者清单（`TODO(L1-next)` 注记，不虚构接线）**：对端取消归因事件
+  生产者、排队先决码呈现生产者、shed 来源注记生产者——三处在源码以
+  `TODO(L1-next)` 标记，TUI 侧文案先行。
+- 门测：既有 `test_rpc/test_agent/test_daemon/test_superset` 零变；
+  daemon-backed 接线由 TUI 侧 `uds wired pollfollow` 复用本层 UDS 具柄。
+
 ---
 
 本文件作为 server 层稳定契约。

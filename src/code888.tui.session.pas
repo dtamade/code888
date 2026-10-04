@@ -355,6 +355,10 @@ type
     FFollowQueueWaitMs: Int64;
     FFollowStale: Boolean;
     FCancelLocal: Boolean;
+    { D-UDS-L1 UDS 错行瞬态（loop 跟随轮询注入；''=无错行，状态条零扰动。
+      置错只经 SetUdsError（硬错），清错只经 ClearUdsError（本地回退/走通），
+      与排队/stale latch 正交，不随 ClearFollow 清除。） }
+    FUdsError: string;
     { 刀 37/47 模态命中 latch（TSessionModalHit 值语义；单击 latch，上次
       结果保持）已随 S45f 下沉 `code888.tui.session.nodemodal`。 }
     { 刀 44/46：hover 命中与上一帧链接 span 两件已随 S45e 下沉
@@ -878,9 +882,15 @@ type
     procedure ClearFollow;
     procedure NoteLocalCancel;
     procedure ClearCancelNote;
+    { D-UDS-L1 UDS 错行写点/只读出口（状态条渲染面消费经下投影的 AUdsError；
+      空串即无错行）。 }
+    procedure SetUdsError(const AErr: string);
+    procedure ClearUdsError;
+    function UdsError: string;
     { D2 跟随态只读投影（状态条窄口；与 TCopyHintFn 同形跨域窄口）。 }
     procedure FollowStateProj(out AQueuePos: Integer;
-      out AQueueWaitMs: Int64; out AStale, ACancelLocal: Boolean);
+      out AQueueWaitMs: Int64; out AStale, ACancelLocal: Boolean;
+      out AUdsError: string);
     { 动画开关（UX §1.1；关闭退化为静态；装配属性桥） }
     property AnimationsEnabled: Boolean read GetAnimationsEnabled write SetAnimationsEnabled;
     { 刀 40：状态行设置（config `status_line`/`status_line_items` 注入；渲染消费）
@@ -2387,12 +2397,30 @@ begin
 end;
 
 procedure TuiSession.FollowStateProj(out AQueuePos: Integer;
-  out AQueueWaitMs: Int64; out AStale, ACancelLocal: Boolean);
+  out AQueueWaitMs: Int64; out AStale, ACancelLocal: Boolean;
+  out AUdsError: string);
 begin
   AQueuePos := FFollowQueuePos;
   AQueueWaitMs := FFollowQueueWaitMs;
   AStale := FFollowStale;
   ACancelLocal := FCancelLocal;
+  AUdsError := FUdsError;
+end;
+
+{ D-UDS-L1 UDS 错行写点（空串即清错，与 ClearUdsError 同效）。 }
+procedure TuiSession.SetUdsError(const AErr: string);
+begin
+  FUdsError := AErr;
+end;
+
+procedure TuiSession.ClearUdsError;
+begin
+  FUdsError := '';
+end;
+
+function TuiSession.UdsError: string;
+begin
+  Result := FUdsError;
 end;
 
 function TuiSession.GetAnimationsEnabled: Boolean;

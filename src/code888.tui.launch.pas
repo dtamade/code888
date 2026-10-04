@@ -93,7 +93,10 @@ uses
   code888.session,
   code888.tui.runtimeport,
   code888.tui.loop,
-  code888.tui.terminal;
+  code888.tui.terminal,
+  { D-UDS-L1：启动决议经 udssnap 薄 helper（装配顶聚合允许全向；
+    server 接触不出 udssnap，D2-TUI-SERVER-USES 守卫）。 }
+  code888.tui.udssnap;
 
 { COMPAT 一版转发（存量门测过渡，下一 Phase 移除） }
 function ConfirmTrustedProfile(const AProfile: TLaunchTrustedProfile;
@@ -307,6 +310,12 @@ begin
   try
     Lp := TuiAppLoop.Create(Sess, BrPort, Th);
     try
+      { D-UDS-L1 UDS 跟随链路一次决议（首帧前注入；显式路径优先，
+        否则缺省 Code888Home 下 codeServer888.sock，空即 --local；
+        token 只读不生成；失败 fail-closed 走本地，loop 内静默）。 }
+      Lp.SetUdsLink(
+        TuiUdsResolveSock('', Code888Home),
+        TuiUdsLocalToken(Code888Home));
       { S38+：请求 DECSET 2004 bracketed paste——终端粘贴整包落地
         （core 默认 off；开启后粘贴不再逐字符触发快捷键） }
       LO := Lp.TerminalOptions;

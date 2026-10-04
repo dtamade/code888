@@ -8929,6 +8929,33 @@ begin
   Sess.Free;
 end;
 
+{ D-UDS-L1 UDS 错行映射：置错行进状态条尾缀 → 清错行归零（纯面 + 接线；
+  明细 retained 在 UdsError 只读出口，状态条只渲染静态错行）。 }
+procedure TestDUDSSnapshotErrorMap;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  SInfo: TTuiStatusInfo;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  SInfo := Default(TTuiStatusInfo);
+  Sess.UpdateStatus(SInfo);
+  CheckEqual('', Sess.UdsError, 'default no error');
+  CheckTrue(Pos('旧帧', Sess.StatusLinePreview) = 0,
+    'default zero disturbance');
+  Sess.SetUdsError('uds: daemon: boom (code -32602)');
+  CheckTrue(Pos('旧帧', Sess.StatusLinePreview) > 0, 'error line shows');
+  CheckEqual('uds: daemon: boom (code -32602)', Sess.UdsError,
+    'detail retained');
+  Sess.ClearUdsError;
+  CheckEqual('', Sess.UdsError, 'cleared empty');
+  CheckTrue(Pos('旧帧', Sess.StatusLinePreview) = 0,
+    'cleared zero disturbance');
+  Sess.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -8995,6 +9022,7 @@ begin
   T.Test('d2 empty main render', @TestD2EmptyMainRender);
   T.Test('d2 follow texts', @TestD2FollowTexts);
   T.Test('d2 follow seam', @TestD2FollowSeam);
+  T.Test('uds snapshot error map', @TestDUDSSnapshotErrorMap);
   T.Test('scroll wheel (S21)', @TestScrollWheel);
   T.Test('scroll track click/drag (S21)', @TestScrollTrack);
   T.Test('scrollbar auto hide (S21)', @TestScrollbarAutoHide);

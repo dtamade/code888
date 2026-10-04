@@ -58,6 +58,11 @@ type
     FStartupMs: QWord;
     { U3 首键窗一次闩：首个 evKey 即置位（吞/放均关窗，后续键直通）。 }
     FStartupKeyDone: Boolean;
+    { D-UDS-L1 UDS 跟随链路（launch 经 SetUdsLink 一次注入；''=--local，
+      本地直跑零轮询。FUdsLastPollMs=0 即从未轮询，首 tick 即到点。） }
+    FUdsSock: string;
+    FUdsToken: string;
+    FUdsLastPollMs: QWord;
     function EffectToPort(const E: TTuiEffect): Boolean;
     { S24/K94 换绑同步缝：Resume/NewSession 经桥 NewBound 后镜像已就绪，
       此处经与 OnTick 同一 PumpSnapshot 缝同步换装，下帧 Render 即见，
@@ -105,6 +110,15 @@ type
     constructor CreateWithPorts(ASession: TuiSession; ARun: IRunPort;
       ASnap: ISnapshotPort; AFold: IFoldPort; AWork: IWorkspacePort;
       ATreeFold: ITreeFoldPort; const ATheme: TTuiTheme);
+    { D-UDS-L1 UDS 跟随链路注入（launch 装配点首帧前调用一次；空串即
+      --local，零轮询零噪音。会话 id 每 tick 取现绑快照，不在此快照。） }
+    procedure SetUdsLink(const ASockPath, AToken: string);
+    { D-UDS-L1 跟随轮询节流泵（OnTick 调用；到点才拨一次短连接组，
+      经 FPump.PumpUdsFollow 进 surfaces；TODO(L1-next): cursor 续传
+      接入点——当前按现绑会话 id 声明，无断线续传，事件流后刀）。 }
+    procedure PumpUdsLink;
+    { 只读探针（单测直驱用；空串 = 未注入即 --local）。 }
+    function UdsSockForTest: string;
     { COMPAT 一版：旧组合桥转发到窄口主构造（deprecated；新代码用
       CreateWithPorts；launch 装配点经此直通；T4 去向删除，
       REMOVAL_IN 0.2.0）。 }
@@ -124,7 +138,11 @@ implementation
 
 uses
   { 体-only：异常基类（resize 记因 on E 分支；接口不直连异常面）。 }
-  nextpas.core.exception;
+  nextpas.core.exception,
+  nextpas.core.text.conv,
+  { 体-only：UDS 跟随链路节流判据（装配顶聚合允许全向；server 接触不出
+    udssnap，D2-TUI-SERVER-USES 守卫）。 }
+  code888.tui.udssnap;
 
 constructor TuiAppLoop.CreateWithPorts(ASession: TuiSession;
   ARun: IRunPort; ASnap: ISnapshotPort; AFold: IFoldPort;
@@ -145,6 +163,9 @@ begin
   FPump := TLoopStatePump.Create;
   FStartupMs := 0;
   FStartupKeyDone := False;
+  FUdsSock := '';
+  FUdsToken := '';
+  FUdsLastPollMs := 0;
 end;
 
 constructor TuiAppLoop.Create(ASession: TuiSession; ABridge: IRuntimePort;
@@ -185,6 +206,40 @@ begin
   FPump := TLoopStatePump.Create;
   FStartupMs := 0;
   FStartupKeyDone := False;
+  FUdsSock := '';
+  FUdsToken := '';
+  FUdsLastPollMs := 0;
+end;
+
+{ D-UDS-L1 UDS 跟随链路注入 + 节流泵 + 只读探针（见接口注）。 }
+procedure TuiAppLoop.SetUdsLink(const ASockPath, AToken: string);
+begin
+  FUdsSock := ASockPath;
+  FUdsToken := AToken;
+  FUdsLastPollMs := 0;
+end;
+
+function TuiAppLoop.UdsSockForTest: string;
+begin
+  Result := FUdsSock;
+end;
+
+procedure TuiAppLoop.PumpUdsLink;
+var
+  LNowMs: QWord;
+  LSessId: string;
+begin
+  if FSession = nil then
+    Exit;
+  if Trim(FUdsSock) = '' then
+    Exit;
+  LNowMs := ElapsedMs;
+  if not TuiUdsPollDue(FUdsLastPollMs, LNowMs) then
+    Exit;
+  FUdsLastPollMs := LNowMs;
+  LSessId := FSession.State.Status.SessionId;
+  if FPump.PumpUdsFollow(FSession, FUdsSock, FUdsToken, LSessId) then
+    FCache.RequestRedraw;
 end;
 
 destructor TuiAppLoop.Destroy;
@@ -631,6 +686,9 @@ begin
       FSession.State.View.Height);
   if FPump.PumpTail(FSession, FSnap, FFoldPort, LNow, FFold) then
     LNeed := True;
+  { D-UDS-L1 UDS 跟随轮询（节流短连接组；空路径即 --local 零操作；
+    路由终态经 PumpUdsFollow 进跟随/状态面，渲染仍走本地桥）。 }
+  PumpUdsLink;
   { 左树增量面：turn 结束下降沿重读只读 ListRecent（当前会话元数据此刻
     才落盘）→ 当轮即见自己这行；其余节拍零 IO，空闲 CPU 不受影响。 }
   if FPump.ConsumeTurnEnded then

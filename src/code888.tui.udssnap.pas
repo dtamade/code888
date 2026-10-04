@@ -13,13 +13,24 @@
   口径边界（诚实注记，不虚构能力）：
     - daemon `state/get` 单快照形只回摘要（id/messages/events/state/
       bound_worktree_id/sandbox_*，见 server.agent HandleStateGet），
-      不含全量消息；全量消息经 UDS 快照直渲需服务端新方法，
-      属后刀（server 侧），D2 不碰 server http 行为；
-      本面 fetch 到的摘要供跟随/排队/状态面消费，渲染仍走本地桥。
-    - `code888/event/subscribe` 短连接调用只做覆盖写跟随集声明；
-      长连接事件推送（`code888/event` 帧持续消费 + cursor 续传）属后刀。
+      不含全量消息；D-UDS-L1 裁决 A：摘要即收尾终值，渲染仍走本地桥，
+      全量方法后刀另立任务（见 TUI CONTRACT §40.1）；
+      本面 fetch 到的摘要以路由终态消费到跟随/状态面（达且 ok 清错行与
+      stale，硬错置 UDS 错行），摘要字段无排队数据可供投影，不臆造消费。
+    - `code888/event/subscribe` 短连接调用只做覆盖写跟随集声明
+      （**订阅声明**，发后即关连接）；长连接**事件流**（`code888/event`
+      帧持续消费 + cursor 续传）属后刀。
+      TODO(L1-next): 事件流长连接消费（首帧快照 + 心跳 + cursor 续传 +
+      isReplay 去重，口径见 TUI CONTRACT §40.1）后刀，本单元保持短连接。
+    - 超时/不重试（见 TUI CONTRACT §40.1 超时表）：读写限时沿 `udsrpc`
+      `kUdsRead/WriteTimeoutMs=15s` 单源；缺席回本地不记错不重试循环；
+      硬错不重试不回退；跟随轮询节流为调用方时间戳比对
+      （`TuiUdsPollDue`，5000ms 状态面节律），本单元无 `Sleep/Retry`
+      循环、无常驻线程（`TThread` 零命中为门）。
     - 编解码一律经 server.rpc / server.client 单源，不自研第二 codec；
       本单元只读使用 server 面，不改 server 行为。
+      （`tui → server.*` 唯一例外，见 check-modules `D2-TUI-SERVER-USES`；
+      `launch/loop.services` 只调本单元薄 helper，不直引 server。）
 
   对照：CLI CliSessionList/CliSessionState（同语义 RPC 优先本地兜底）；
   借其判定形状，拒把「连上」当成功（只认终态分类）。
@@ -52,6 +63,29 @@ function TuiUdsFetchSnapshot(const ASockPath, AToken, ASessionId: string;
 function TuiUdsSubscribe(const ASockPath, AToken, ASessionId: string;
   out AErr: string): TUdsSnapRoute;
 
+{ 启动决议纯面（零 IO，可单测）：显式路径非空即它（`--uds` 覆盖），
+  否则缺省 `<AHome>/codeServer888.sock`（见 server.discover），
+  空 home 返空（调用方 fail-closed 走本地）。 }
+function TuiUdsResolveSock(const AExplicitSock, AHome: string): string;
+
+{ 只读 token 薄包装（env → `<home>/server.auth` 只读，不生成不落盘；
+  server 接触面唯一收口，launch/loop 不直调 server.udsrpc）。 }
+function TuiUdsLocalToken(const AHome: string): string;
+
+{ 跟随轮询节流纯判据（零 IO，可单测）：从未轮询（ALastMs=0）或距上次
+  ≥5000ms 即 True；单调时钟相减，首轮恒 True。 }
+function TuiUdsPollDue(ALastMs, ANowMs: QWord): Boolean;
+
+{ 跟随轮询一次（短连接组；语义见单元头）：列表取数 + 有会话 id 时快照取数
+  + 有 id 时订阅声明；三路最差路由获胜（硬错 > daemon > 本地），
+  AErr 为硬错文案 `'; '` 拼接，urLocal 时 `AErr=''`。 }
+function TuiUdsPollFollow(const ASockPath, AToken, ASessionId: string;
+  out AListJson, ASnapJson, AErr: string): TUdsSnapRoute;
+
+const
+  { 跟随轮询节流窗（状态面节律；TuiUdsPollDue 唯一消费处）。 }
+  kUdsFollowPollMs = 5000;
+
 implementation
 
 uses
@@ -60,6 +94,7 @@ uses
   nextpas.core.json.builder,
   code888.server.rpc,
   code888.server.client,
+  code888.server.discover,
   code888.server.udsrpc;
 
 function TuiUdsSnapRouteOf(const ASockPath: string; AReached,
@@ -151,6 +186,91 @@ begin
   if Result = urHardError then
     AErr := 'uds: daemon: ' + Res.ErrorMessage +
       ' (code ' + IntToStr(Res.ErrorCode) + ')';
+end;
+
+function TuiUdsResolveSock(const AExplicitSock, AHome: string): string;
+begin
+  if Trim(AExplicitSock) <> '' then
+    Exit(Trim(AExplicitSock));
+  Result := DiscoverDefaultSockPath(AHome);
+end;
+
+function TuiUdsLocalToken(const AHome: string): string;
+begin
+  Result := code888.server.udsrpc.UdsLocalToken(AHome);
+end;
+
+function TuiUdsPollDue(ALastMs, ANowMs: QWord): Boolean;
+begin
+  if ALastMs = 0 then
+    Exit(True);
+  Result := (ANowMs - ALastMs) >= QWord(kUdsFollowPollMs);
+end;
+
+function TuiUdsPollFollow(const ASockPath, AToken, ASessionId: string;
+  out AListJson, ASnapJson, AErr: string): TUdsSnapRoute;
+var
+  LTmp, LE: string;
+  R: TUdsSnapRoute;
+
+  procedure JoinErr(const APart: string);
+  begin
+    if APart = '' then
+      Exit;
+    if AErr <> '' then
+      AErr := AErr + '; ';
+    AErr := AErr + APart;
+  end;
+
+begin
+  AListJson := '';
+  ASnapJson := '';
+  AErr := '';
+  if Trim(ASockPath) = '' then
+    Exit(urLocal);
+  Result := urLocal;
+  R := TuiUdsFetchList(ASockPath, AToken, LTmp, LE);
+  case R of
+    urDaemon:
+      begin
+        AListJson := LTmp;
+        Result := urDaemon;
+      end;
+    urHardError:
+      begin
+        JoinErr(LE);
+        Result := urHardError;
+      end;
+  end;
+  if Trim(ASessionId) = '' then
+    Exit(Result);
+  R := TuiUdsFetchSnapshot(ASockPath, AToken, ASessionId, LTmp, LE);
+  case R of
+    urDaemon:
+      begin
+        ASnapJson := LTmp;
+        if Result = urLocal then
+          Result := urDaemon;
+      end;
+    urHardError:
+      begin
+        JoinErr(LE);
+        Result := urHardError;
+      end;
+  end;
+  R := TuiUdsSubscribe(ASockPath, AToken, ASessionId, LE);
+  case R of
+    urDaemon:
+      begin
+        if Result = urLocal then
+          Result := urDaemon;
+      end;
+    urHardError:
+      begin
+        JoinErr(LE);
+        Result := urHardError;
+      end;
+  end;
 end;
 
 end.

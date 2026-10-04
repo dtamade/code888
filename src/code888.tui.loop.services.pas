@@ -136,6 +136,11 @@ type
     { 尾泵（命令/倒计时/优化/问询 + 折叠落盘；viewport 与 Tick 胶水留 loop）。 }
     function PumpTail(ASession: TuiSession; ASnapPort: ISnapshotPort;
       AFoldPort: IFoldPort; ANowSec: Double; AFold: TLoopFoldSync): Boolean;
+    { D-UDS-L1 跟随轮询泵（UDS 短连接组一次；路由终态进 surfaces，见单元头
+      口径：daemon 清错行 + 清 stale，硬错置错行禁回退，本地静默清错行；
+      摘要字段无排队数据可投影，不臆造消费；返回是否需重渲）。 }
+    function PumpUdsFollow(ASession: TuiSession; const ASockPath, AToken,
+      ASessionId: string): Boolean;
     property TurnStartedAt: Double read FTurnStartedAt;
     property WasRunning: Boolean read FWasRunning;
     { turn 结束下降沿（turn 刚落回 idle 的那一拍为真，读走即清 → 一轮
@@ -205,6 +210,10 @@ function LoopNotifyBelGated(AEnabled, AFocused: Boolean): Boolean;
   function LoopIsNoiseSeq(const ASeq: array of Byte): Boolean;
 
 implementation
+
+uses
+  nextpas.core.text.conv,
+  code888.tui.udssnap;
 
 { ── TLoopRenderCache ── }
 
@@ -675,6 +684,54 @@ begin
   ASession.UpdateTodo(code888.tui.session.derive.TuiTodoFromSnapshot(Snap));
   ASession.UpdatePlan(code888.tui.session.derive.TuiPlanFromSnapshot(Snap));
   ASession.RequestStatusRefresh;
+end;
+
+{ D-UDS-L1 跟随轮询泵（见接口注）：短连接组经 udssnap 单源，server 接触
+  不出 udssnap（D2-TUI-SERVER-USES 守卫）；nil 会话/空路径 fail-closed
+  （空路径即 --local，静默清错行无操作）。 }
+function TLoopStatePump.PumpUdsFollow(ASession: TuiSession;
+  const ASockPath, AToken, ASessionId: string): Boolean;
+var
+  LList, LSnap, LErr: string;
+  R: TUdsSnapRoute;
+begin
+  Result := False;
+  if ASession = nil then
+    Exit;
+  if Trim(ASockPath) = '' then
+  begin
+    if ASession.UdsError <> '' then
+    begin
+      ASession.ClearUdsError;
+      Result := True;
+    end;
+    Exit;
+  end;
+  R := TuiUdsPollFollow(ASockPath, AToken, ASessionId, LList, LSnap, LErr);
+  case R of
+    urDaemon:
+      begin
+        if ASession.UdsError <> '' then
+        begin
+          ASession.ClearUdsError;
+          Result := True;
+        end;
+        ASession.SetFollowStale(False);
+      end;
+    urHardError:
+      begin
+        ASession.SetUdsError(LErr);
+        Result := True;
+      end;
+    urLocal:
+      begin
+        if ASession.UdsError <> '' then
+        begin
+          ASession.ClearUdsError;
+          Result := True;
+        end;
+      end;
+  end;
 end;
 
 function TLoopStatePump.PumpAux(ASession: TuiSession;
