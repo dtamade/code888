@@ -703,7 +703,9 @@ if [ "$fail" -eq 0 ]; then
 fi
 
 # T10 目标 8 双 guard（见 docs/remediation.md 目标 8 章 T10）：
-# (a) D37 数字 guard：读源码常量（全局 16/144、agent 8/48、turn 8/128）+
+# (a) D37 数字 guard：读源码常量（全局 16/144、agent 8/48、turn 128 排队；
+#     turn 运行位取 version 护栏 CODE888_TURN_POOL_CAP，值 8 由
+#     test_version/test_sched 双向钉死，此处只锁单源不断言字面量）+
 #     映射存在（SchedChannelOf 名例外 run_agent→agent / image_generate→media +
 #     判定序全局优先）。50 进 8 跑 42 排等行为由 test_sched 锁定，脚本只锁
 #     常量与映射存在，不断言 bench 数值。
@@ -714,11 +716,16 @@ d37const() {
     fail=1
   fi
 }
+# T2 单源：turn 运行位恒等于 version 护栏（值 8 由 test_version/test_sched 双向钉死，
+# 此处只锁“取常量”不断言字面量，防护栏改值时门测与脚本互斥）。
+if ! grep -qE "^  kSchedTurnMaxRunning = CODE888_TURN_POOL_CAP;" "$SCHEDF"; then
+  echo "D37-NUM: code888.runtime.sched.pas: kSchedTurnMaxRunning 须取 CODE888_TURN_POOL_CAP（T2 单源）"
+  fail=1
+fi
 d37const kSchedGlobalMaxRunning 16
 d37const kSchedGlobalMaxQueued 144
 d37const kSchedAgentMaxRunning 8
 d37const kSchedAgentMaxQueued 48
-d37const kSchedTurnMaxRunning 8
 d37const kSchedTurnMaxQueued 128
 if ! grep -q "run_agent" "$SCHEDF" || ! grep -q "image_generate" "$SCHEDF"; then
   echo "D37-MAP: code888.runtime.sched.pas: SchedChannelOf 名例外缺失（run_agent→agent / image_generate→media）"
@@ -729,7 +736,7 @@ if ! grep -q "ARunningGlobal >= ALimits.GlobalMaxRunning" "$SCHEDF"; then
   fail=1
 fi
 if [ "$fail" -eq 0 ]; then
-  echo "check-modules: D37 frozen (16/144, 8/48, 8/128 + name exceptions + global-first order)"
+  echo "check-modules: D37 frozen (16/144, 8/48, turn128 + turn-run=T2 guard + name exceptions + global-first order)"
 fi
 
 # (b) 池接线 guard：src/ 非注册表 ThreadPool( 白名单（T3 名单 + 过渡期一行）。

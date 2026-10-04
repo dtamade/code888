@@ -397,7 +397,6 @@ uses
   nextpas.core.text.conv,
   nextpas.core.thread,
   code888.runtime.retry,
-  code888.runtime.sched,
   code888.tools,
   code888.tools.errors,
   code888.tools.planmode,
