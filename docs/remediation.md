@@ -1760,6 +1760,14 @@ git status --short && git branch -vv && git worktree list
 - 测试与验证：本刀即验证。性能要求：bench 全绿。兼容性/迁移影响：本刀只验证。
 - 完成标准：§R6 全绿 + 矩阵无红 + 工作区可说明（改动清单明确或已提交——提交需作者显式授权，本章不代提交；
   worktree/分支删除等待用户确认）。
+- 执行记录（2026-10-04，`NEXTPAS_CORE=<core-pin-34e7968 worktree>/core`，证据见 goal scratch `gate-*.log`）：
+  `check-modules`/`check-duplication`/`docs-check` 全 exit 0；`test-provider` 188→200/0/0 +
+  `test_mapper_extend` 3/0/0 + runtime 十一套件 + `test_config` 64/0/0 + `test_review_fixes` 11/0/0；
+  `bench_turn`（含 `turn.Retry.always-fail` 585µs PASS）绿；已提交 `e0114ac`
+ （分支 `r-series-provider-resilience`，18 文件 +1412/−92，工作区干净）。
+  未闭环两项（环境阻塞，非本章回归）：全量 `bench-check` 两次红于不同的既有紧门
+  （sched/server/git/session/permission，本章零触及；共享机 load 80–100，turn 域每次全绿；阈值零改动）；
+  `test-full` 未跑（机器被 sibling 全门禁占据；quiet-machine waiter 已挂载，绿后以新提交同步本行与 ROADMAP §8）。
 
 ## R4 波次（依赖序；跨波串行；波内并行仅 Wave 3）
 
