@@ -31,6 +31,8 @@ uses
   code888.provider,
   code888.provider.fake,
   code888.runtime,
+  code888.runtime.pool,
+  code888.runtime.sched,
   code888.runtime.subagent,
   code888.runtime.steer,
   code888.hooks,
@@ -466,6 +468,42 @@ end;
 
 { ── turn 接线 ───────────────────────────────────────────────────────────── }
 
+{ T3 注册表规则：经表建池者析构时释条目（Shutdown 后的池不可复用，
+  下段同名重建新池；直建分支无条目）。 }
+procedure TestTeamDestroyReleasesRegistryEntry;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Team: TSubagentTeam;
+  PReg: TPoolRegistry;
+begin
+  PReg := TPoolRegistry.Create;
+  try
+    SetTeamPoolRegistry(PReg);
+    try
+      Team := MakeTeam(H, G, R, fmToolThenText, 2);
+      HostRef := H; { interface guard: refcount owns H }
+      try
+        CheckTrue(PReg.FindPool('team:default') <> nil, 'team pool registered');
+        Team.Free;
+        Team := nil;
+        CheckTrue(PReg.FindPool('team:default') = nil, 'destroy releases entry');
+      finally
+        Team.Free;
+        R.Free;
+        G.Free;
+        ClearTools;
+      end;
+    finally
+      SetTeamPoolRegistry(nil);
+    end;
+  finally
+    PReg.Free;
+  end;
+end;
+
 const
   ALPHA_IN = '{"prompt":"alpha-task"}';
   BETA_IN = '{"prompt":"beta-task"}';
@@ -817,6 +855,7 @@ begin
   T.Test('team wait timeout', @TestTeamWaitTimeout);
   T.Test('team interrupt', @TestTeamInterrupt);
   T.Test('team send message', @TestTeamSendMessage);
+  T.Test('team destroy releases registry entry', @TestTeamDestroyReleasesRegistryEntry);
   T.Test('turn fan-out two agents', @TestTurnFanout);
   T.Test('turn mixed batch serial', @TestTurnMixedSerial);
   T.Test('K5.3 registry hammer', @TestK53RegistryHammer);

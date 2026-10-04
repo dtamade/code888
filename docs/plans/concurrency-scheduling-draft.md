@@ -1,6 +1,10 @@
 # 并发地基与工具调度预研（DRAFT，未冻结）
 
 > **档案。执行入口只剩 docs/remediation.md + docs/plans/ROADMAP.md，本档不指导开工。**
+> T1 注记（2026-10-04，目标 8）：头旧数（test_sched 15/test_jobs +5/bench 四项）已过期，
+> 现状为 test_sched 25（21+4：T3 注册表 3 项 + T6 快照 1 项）/test_jobs 20/bench 五阈值 + combo；
+> §8“收敛为一个进程级池”措辞已由 C6 实证修正为“管理收敛 + 按长度分离”（见 remediation 目标 8 章 T1）；
+> §8/§9 余文备查，执行见 remediation 目标 8 章。
 
 
 > 状态：D37 冻结（2026-09-25）+ E1 前景接线（2026-09-25）+ E2 后台接线（2026-09-25）

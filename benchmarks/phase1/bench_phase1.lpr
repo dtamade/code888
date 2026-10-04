@@ -34,6 +34,7 @@ uses
   code888.provider.fake,
   code888.runtime,
   code888.runtime.sched,
+  code888.runtime.pool,
   code888.runtime.steer,
   code888.runtime.compact,
   code888.workspace.git,
@@ -792,6 +793,42 @@ begin
   ACtx.SetBytes(8 * 16);
 end;
 
+{ ── T6 poolReuse（注册表聚合快照读数开销；快体） ──
+  与 bench_sched 同函数体（快跑采样用 bench_sched；回归门以本文件为准）。
+  建池 + 2 任务 + 快照一次取齐；功能门：快照名/峰值/命中/排空四断言。 }
+procedure PoolReuseNopProc(AData: Pointer);
+begin
+end;
+
+procedure BenchPoolReuseSnap(const ACtx: IBenchContext);
+var
+  Reg: TPoolRegistry;
+  Pool: IThreadPool;
+  Snap: TPoolSnap;
+begin
+  Reg := TPoolRegistry.Create;
+  try
+    Pool := Reg.RegisterPool('bench:reuse', 2, plcTurn);
+    Reg.NoteTask('bench:reuse');
+    Reg.NoteTask('bench:reuse');
+    Pool.SubmitDirect(nil, @PoolReuseNopProc);
+    Pool.WaitAll;
+    Reg.Snapshot('bench:reuse', Snap);
+    if Snap.Name <> 'bench:reuse' then
+      raise Exception.Create('poolReuse bench: snap name');
+    if Snap.MaxWorkers <> 2 then
+      raise Exception.Create('poolReuse bench: snap cap');
+    if (Snap.HitRate < 0) or (Snap.HitRate > 1.0) then
+      raise Exception.Create('poolReuse bench: hit rate range');
+    if Snap.DrainLeft <> 0 then
+      raise Exception.Create('poolReuse bench: drain residue');
+    BenchBlackBoxInt64(Trunc(Snap.HitRate * 1000) + Snap.Peak);
+  finally
+    Reg.Free;
+  end;
+  ACtx.SetBytes(2 * 16);
+end;
+
 { 采样窗口（ms）：BENCH_MIN_MS 环境覆盖（Makefile/scripts 文档化旋钮；
   缺省/非法 → 100ms 旧行为）。长窗口降负载抖动与量化噪声。 }
 function BenchMinDuration: TDuration;
@@ -846,7 +883,8 @@ begin
       .Add('sched.Gate.fast-path', @BenchSchedGateFast)
       .Add('sched.Gate.burst-50', @BenchSchedGateBurst50)
       .Add('sched.Flock.read-write', @BenchFlockReadWrite)
-      .Add('server.MultiSession.gate-combo', @BenchServerGateSchedCombo);
+      .Add('server.MultiSession.gate-combo', @BenchServerGateSchedCombo)
+      .Add('sched.Pool.poolReuse', @BenchPoolReuseSnap);
     GResults := GSuite.Run;
     GResults := nil;
   finally

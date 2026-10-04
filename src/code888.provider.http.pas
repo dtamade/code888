@@ -64,6 +64,18 @@ function SSEBridgeLiveCount: Integer;
 { feeder 句柄池在途计数（create+1/join-1；可 join 池持有，线程归零可观测） }
 function SSEFeederLiveCount: Integer;
 
+{ T2 feeder 有界（目标 8）：在飞 feeder 上限与具名 shed。
+  默认 64（C9 TIER_B 档 turn 上限 128 的一半；feeder 与 turn 1:1 配对，64 即
+  允许半数 turn 同时在建流；turn 池 8 的慢路径下 feeder 排空更快，不卡门）。
+  0 = 不限（兜底逃生，供门测对照与紧急放行；生产缺省恒有界）。
+  满时 OpenSSE 不建流、不占位，返具名错（fail-closed 可重试，-32016 同族）。 }
+const
+  kFeederDefaultMaxWorkers = 64;
+
+function FeederMaxWorkers: Integer;
+function FeederLivePeak: Integer;
+procedure SetFeederMaxWorkers(AMax: Integer);
+
 type
   TCannedCoreHttpTransport = class(TInterfacedObject, IHttpTransport)
   private
@@ -188,6 +200,8 @@ var
   GFeederMu: INativeMutex;
   GFeederHandles: array of TPlatformThreadHandle;
   GFeederLive: Integer;
+  GFeederPeak: Integer;
+  GFeederMaxWorkers: Integer = kFeederDefaultMaxWorkers;
 
 { 保活证明：当前存活桥计数（Create+1/Destroy-1；读侧持有期间不归零） }
 function SSEBridgeLiveCount: Integer;
@@ -226,7 +240,82 @@ begin
     N := Length(GFeederHandles);
     SetLength(GFeederHandles, N + 1);
     GFeederHandles[N] := H;
+    { T2 计数归一：取位已 +1，此处只记句柄不重复计数（峰值在取位时已记）。 }
+  finally
+    GFeederMu.Release;
+  end;
+end;
+
+{ T2 feeder 准入：非阻塞试取位（满即 False，不占位）。0=不限恒 True。
+  取位成功即占位计数（GFeederLive+1），由 feeder 退出自清归还；
+  create 失败路径由 FeederReleaseSlot 归还（bridge 侧无退出自清）。 }
+function FeederTryAcquire: Boolean;
+begin
+  Result := True;
+  if GFeederMu = nil then
+    Exit;
+  GFeederMu.Acquire;
+  try
+    if (GFeederMaxWorkers > 0) and (GFeederLive >= GFeederMaxWorkers) then
+      Exit(False);
     Inc(GFeederLive);
+    if GFeederLive > GFeederPeak then
+      GFeederPeak := GFeederLive;
+  finally
+    GFeederMu.Release;
+  end;
+end;
+
+{ T2 占位归还（仅 create 失败路径；feeder 正常退出走 ClearFeederOnExit 自清）。 }
+procedure FeederReleaseSlot;
+begin
+  if GFeederMu = nil then
+    Exit;
+  GFeederMu.Acquire;
+  try
+    Dec(GFeederLive);
+    if GFeederLive < 0 then
+      GFeederLive := 0;
+  finally
+    GFeederMu.Release;
+  end;
+end;
+
+function FeederMaxWorkers: Integer;
+begin
+  if GFeederMu = nil then
+    Exit(kFeederDefaultMaxWorkers);
+  GFeederMu.Acquire;
+  try
+    Result := GFeederMaxWorkers;
+  finally
+    GFeederMu.Release;
+  end;
+end;
+
+function FeederLivePeak: Integer;
+begin
+  if GFeederMu = nil then
+    Exit(0);
+  GFeederMu.Acquire;
+  try
+    Result := GFeederPeak;
+  finally
+    GFeederMu.Release;
+  end;
+end;
+
+procedure SetFeederMaxWorkers(AMax: Integer);
+begin
+  if GFeederMu = nil then
+    Exit;
+  GFeederMu.Acquire;
+  try
+    if AMax < 0 then
+      AMax := 0;
+    GFeederMaxWorkers := AMax;
+    if (AMax > 0) and (GFeederPeak > AMax) then
+      GFeederPeak := AMax;
   finally
     GFeederMu.Release;
   end;
@@ -1267,8 +1356,23 @@ begin
   Args^.Core := FCore;
   Args^.HttpReq := BuildHttpRequest(Req, Bridge as TSSEBridge, Token);
   Args^.Bridge := Bridge as TSSEBridge;
+  { T2 feeder 有界：建流前试取位，满即具名 shed（不建流、不占位、不建线程）。
+    取位与 SetFeederHandle 配对：取位后 create 失败即归还（FeederPoolRemove(nil)
+    为无操作，需显式归还——此处以 ReleaseFeederSlot 占位计数配对）。 }
+  if not FeederTryAcquire then
+  begin
+    Dispose(Args);
+    AErr := 'http transport: feeder busy, retryable';
+    Bridge.Finish(AErr);
+    Bridge := nil;
+    Rd := nil;
+    Exit;
+  end;
+  { 占位计数：SetFeederHandle 的 FeederPoolAdd(Th) 只在 create 成功后执行；
+    取位成功但 create 失败时归还占位（bridge 侧无 feeder 退出自清）。 }
   if platform_thread_create(Th, @SSEFeederProc, Args) <> 0 then
   begin
+    FeederReleaseSlot;
     Dispose(Args);
     AErr := 'http transport: sse feeder spawn failed';
     Bridge.Finish(AErr);   { 封口管道，防读侧悬挂 }

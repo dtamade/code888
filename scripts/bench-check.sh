@@ -101,6 +101,12 @@ sched.Flock.read-write:1680
 # 最差 1.62ms→8100；余量 5.0×，挡 ≥10× 级结构性回归；
 # 口径 = 8 turn 全完成 + 峰值 ≤8 + 排空零残留，单 op 含义见 PERFORMANCE §4.1b）。
 server.MultiSession.gate-combo:8100
+# T6 poolReuse（目标 8：注册表聚合快照读数开销；bench_phase1 主落点，
+# bench_sched 同函数体镜像快跑采样）：200ms 门窗 bench_sched 5 轮最差值 ×5
+#（本机实测 712.84µs/2.16ms/479.15µs/972.12µs/1.26ms，最差 2.16ms→10800；
+# 窗内含池首建 + worker 首起，stddev 大，5× 余量覆盖）。
+# 表值余量 5.0×，有效 FAIL 门 2.0×（表值×0.40），挡 ≥2× 级结构性回归。
+sched.Pool.poolReuse:10800
 # t18b 新增 bench 套件项（此前 no-threshold 即放行，相对门在 bench_tui 内 t18b-gate；
 # 此处补双层硬门挡 ≥2× 级结构性回归。依据：300ms 门窗本机 3 轮实测（共享机，
 # 高噪声：delta 182–230µs、viewport 151–230µs、export 653–2910µs）；
@@ -124,6 +130,9 @@ tui.F.fallback-scan:50000
 tui.F.session-diff:50000
 # turn/reactor 快体（N11：bench_turn/bench_turn_real/bench_reactor 重型波形
 # 秒级波动不进门，快体经 TBench 输出 iters 行走本双层门；BENCH_FAST=1 跳波形）。
+# T10 分级（目标 8）：重型波形走 `make bench-slow` 手动档（全波形 + bench_sched
+# 全量，输出 build/bench-slow.log，参考阈值 benchmarks/bench-slow-thresholds.txt
+# 备查）；本默认门只跑快体，行为零变化。
 # 依据：200ms 门窗本机 4 轮最差值 ×5（证据本轮 bench_turn/real/reactor fast 日志）：
 # stats 最差 68.02→350；gate 最差 189.83→950；feeder 最差 68.72→350；
 # asyncpend 最差 57.63→300；peak-workers 最差 48.92→250。

@@ -967,6 +967,13 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 | GQ4 | 图像多格式面（G13，上限统一后） | `tui.img` 消费侧 | 待审计，缺则排队 |
 | GQ5 | `TuiUcsToUtf8` vs `core.text.*` 等价面审计（G15） | `tui.input` | 有则委托，无则立项 |
 
+### 6.11 目标 8 T8 连接复用 defer（B 分支，2026-10-04）
+
+> 只写文档，零代码（`docs/remediation.md` 目标 8 章 T8 B 分支）。
+
+- 现货结论（T0 只读确认）：core 有 `http.pool`（`pool.base/intf/pas` 三单元），但 `http.pool.intf` 头注显式禁新消费者（`do not add new IHttpPool consumers without owner review (locked by test_http_source_contracts)`，单 owner 拓扑）——本仓走 B 分支，不自建第二套池。
+- 重入条件：core 侧 owner 开放新消费者评审，或某 bench 行出现可量握手热点（同路由复用命中可测）时，另立单模块刀走 A 分支（装配单源持有 + `PoolHit` 计数 + 门测 entry-relative 差值），反哺纪律按 §6.1–§6.3（core 改动先开 worktree）。
+
 ---
 
 ## 7. 双仓协作检查清单

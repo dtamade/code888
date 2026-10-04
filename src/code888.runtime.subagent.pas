@@ -29,6 +29,8 @@ uses
   nextpas.core.agent.resilience,
   code888.protocol,
   code888.provider,
+  code888.runtime.pool,
+  code888.runtime.sched,
   code888.runtime.steer,
   code888.runtime.subagent.seeds,
   code888.tools.base,
@@ -279,13 +281,17 @@ type
     RegIdx: Integer;
   end;
 
-  { team 一次性装配（Spawn 单次；成员结果按装配序确定性回填，与完成序无关） }
+  { team 一次性装配（Spawn 单次；成员结果按装配序确定性回填，与完成序无关）。
+    T3 池注册表：建池经 RegisterPool('team:<id>' 或调用方命名，plcTeam)，
+    同值搬运行为零变；关停语义（Shutdown 兜底）不变。 }
   TSubagentTeam = class
   private
     FHost: ISubagentHost;
     FReg: TSubagentRegistry;
     FMu: INativeMutex;
     FPool: IThreadPool;
+    FPoolName: string;
+    FPoolFromRegistry: Boolean;
     FCount: Integer;
     FSpawned: Boolean;
     FInputs: array of string;
@@ -1574,6 +1580,8 @@ end;
 
 constructor TSubagentTeam.Create(AHost: ISubagentHost;
   AReg: TSubagentRegistry; AWorkerCount: Integer);
+var
+  LReg: TPoolRegistry;
 begin
   inherited Create;
   FHost := AHost;
@@ -1581,17 +1589,35 @@ begin
   FMu := Mutex;
   if AWorkerCount <= 0 then
     AWorkerCount := 4;
-  FPool := ThreadPool(AWorkerCount);
+  { T3 建池单源：具名注册表（plcTeam；同值搬运，行为零变）。
+    注册表实例由调用方经 SetTeamPoolRegistry 注入；nil 即直建（过渡期，
+    T4 server 采用后全量经表，届时直建分支删除）。 }
+  LReg := TeamPoolRegistry;
+  FPoolName := 'team:default';
+  FPoolFromRegistry := LReg <> nil;
+  if FPoolFromRegistry then
+    FPool := LReg.RegisterPool(FPoolName, AWorkerCount, plcTeam)
+  else
+    FPool := ThreadPool(AWorkerCount);
 end;
 
 destructor TSubagentTeam.Destroy;
 var
   I: Integer;
+  LReg: TPoolRegistry;
 begin
   { 调用方应先 WaitAll；此处 Shutdown 兜底阻塞至成员退出 }
   if FPool <> nil then
     FPool.Shutdown;
   FPool := nil;
+  { 注册表规则：Shutdown 后的池不可复用；经表建池者析构时释条目，
+    下段同名重建新池（直建分支无条目，Missing 即 no-op）。 }
+  if FPoolFromRegistry then
+  begin
+    LReg := TeamPoolRegistry;
+    if LReg <> nil then
+      LReg.ReleasePool(FPoolName);
+  end;
   for I := 0 to High(FBoxes) do
     FBoxes[I].Free;
   for I := 0 to High(FCtxs) do

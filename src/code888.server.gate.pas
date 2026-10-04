@@ -25,6 +25,10 @@ uses
   nextpas.core.time;
 
 const
+  { T7 冻结（2026-10-04，目标 8）：值不动，只冻语义。
+    10000 条目容 256 并发洪泛 + 余量；0 = 永不过期（超限宁超限不断
+    correctness，见 server/CONTRACT.md T7 行）。改任一值即改多会话
+    形状假设，先改 CONTRACT 再改值。 }
   GATE_DEFAULT_MAX_ENTRIES = 10000;
   GATE_DEFAULT_EXPIRE_MS: QWord = 0;
   GATE_PERF_ENTRIES = 1000;

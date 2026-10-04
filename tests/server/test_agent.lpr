@@ -2800,6 +2800,215 @@ begin
   Job^.Done^ := True;
 end;
 
+{ T7 N 路形状（目标 8）：N=16 会话 × 三 lane 混合 + 三元同断言。
+  同会话二次提交串行（同 id 次 turn 等首 turn 完成）× 跨会话并行（16 首 turn
+  并行进入）× agent lane 峰值恒定 ≤8 + 排空零残留（Completed==16 + 排空）。
+  本门为形状证据非洪泛证据（总量 16 < C9 TIER_A 64；C9 档仍为洪泛证据）。
+  lane 混合：16 会话分三 lane（agent run_agent / file ReadFile / meta state/get
+  风味：以 tool 名映射 SchedChannelOf 选门 lane；首 turn 全部并行进入 provider，
+  次 turn 同会话串行（仅 agent lane 会话设次 turn，其余 file/meta 单 turn）。
+  门 lane 由本测试的 sched 门 Enter 选 lane（与 turn 内 file lane 双门正交，
+  此处 file/meta 只定门 lane，不跑工具执行）。
+  C5-B 保持：同连接 FIFO 语义零改（TC-MS-008/008a 点名，不在本用例重测）。 }
+type
+  PN16Job = ^TN16Job;
+  TN16Job = record
+    Server: TAgentServer;
+    Gate: TSchedGate;
+    SessionId: string;
+    ToolName: string;
+    Text: string;
+    IsSecond: Boolean;
+    Done: PBoolean;
+    AfterRelease: PBoolean;
+    ReleasedFlag: PBoolean;
+  end;
+
+procedure ServeN16Job(AData: Pointer);
+var
+  Job: PN16Job;
+  R: TJsonRpcMessage;
+  DR: TJsonRpcDecodeResult;
+  Has, Stop: Boolean;
+  Reason: string;
+  Ch: TSchedChannel;
+begin
+  Job := PN16Job(AData);
+  { 门 lane 由 tool 名映射 SchedChannelOf 选 lane（与 turn 内 file lane 双门
+    正交，此处只定门 lane，不跑工具执行；SchedChannelOf 名例外：
+    run_agent→agent、image_generate→media，其余按 class/side 回落——
+    此处三名分别落 agent/file/meta 三 lane；ReadFile 必须配 seFilesystem
+    才能落 file（seNone 会回落到 meta，导致 file+meta 并成 10 宽挤爆
+    meta 运行位 8，是 N16 首 turn 等不满 16 的挂起根因）。 }
+  if Job^.ToolName = 'ReadFile' then
+    Ch := SchedChannelOf(Job^.ToolName, pcRead, seFilesystem)
+  else
+    Ch := SchedChannelOf(Job^.ToolName, pcRead, seNone);
+  if Ch = scAgent then
+    Ch := scAgent
+  else if Ch = scFile then
+    Ch := scFile
+  else
+    Ch := scMeta;
+  if Job^.Gate.Enter(Ch, 1, -1, nil, Reason) <> sdRun then
+  begin
+    Job^.Done^ := True;
+    Exit;
+  end;
+  try
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":1,"method":"code888/turn/run","params":{"sessionId":"' +
+      Job^.SessionId + '","text":"' + Job^.Text + '"}}');
+    Job^.Server.Handle(DR.Msg, R, Has, Stop);
+    if Job^.IsSecond then
+      Job^.AfterRelease^ := Job^.ReleasedFlag^;
+  finally
+    Job^.Gate.Leave(Ch, 1);
+  end;
+  Job^.Done^ := True;
+end;
+
+procedure TestMultiSessionShapeN16;
+const
+  N16 = 16;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Gate: TSchedGate;
+  Servers: array[0..N16 - 1] of TAgentServer;
+  Blocks: array[0..N16 - 1] of TBlockProvider;
+  Pool: IThreadPool;
+  Jobs: array[0..N16 + 5] of TN16Job;
+  I, S, JobN: Integer;
+  R_, Q_, P_: Integer;
+  Sid: string;
+  Dones: array[0..N16 + 5] of Boolean;
+  AfterR: array[0..N16 - 1] of Boolean;
+  Released: array[0..N16 - 1] of Boolean;
+  LaneOf: array[0..N16 - 1] of string;
+  SecondCount, DoneCount: Integer;
+begin
+  Home := '/tmp/code888-agent-n16-' + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Gate := TSchedGate.Create(DefaultSchedLimits);
+  try
+    { lane 混合：0-5 agent（run_agent）/ 6-10 file（ReadFile）/ 11-15 meta；
+      每 lane ≥2 会话（实 6/5/5）。 }
+    for S := 0 to N16 - 1 do
+    begin
+      if S <= 5 then
+        LaneOf[S] := 'run_agent'
+      else if S <= 10 then
+        LaneOf[S] := 'ReadFile'
+      else
+        LaneOf[S] := 'state_get';
+      Blocks[S] := TBlockProvider.Create;
+      Servers[S] := TAgentServer.Create(Home, nil, Gates);
+      Servers[S].SetProviderOverride(Blocks[S]);
+      Sid := 'n16-' + IntToStr(S);
+      HandleFrame(Servers[S],
+        '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"' +
+        Sid + '","root":"/tmp"}}');
+      AfterR[S] := False;
+      Released[S] := False;
+    end;
+    Pool := ThreadPool(N16 + 6);
+    JobN := 0;
+    { 首 turn 16（每会话 1）。分阶段提交：先 16 首 turn 占满全局 16 运行位
+      （6A+5F+5M，各 lane 均 ≤8），等 16 全部进入 provider 后再交 6 次 turn。
+      次 turn 若与首 turn 同批 eager 提交会抢占全局运行位再 parked 在
+      session gate 上，而被抢位-angle turn 在全局门后排队永不到达 provider，
+      主线程等不满 16 Called 即成环形等待（实测 Called 卡 14，全局 16 满、
+      门后排 6）。分阶段提交即生产语义（次 turn 到达时首 turn 已持有门），
+      不削弱「同会话串行 × 跨会话并行」形状证据。 }
+    for I := 0 to N16 - 1 do
+    begin
+      S := I;
+      Jobs[JobN].Server := Servers[S];
+      Jobs[JobN].Gate := Gate;
+      Jobs[JobN].SessionId := 'n16-' + IntToStr(S);
+      Jobs[JobN].ToolName := LaneOf[S];
+      Jobs[JobN].Text := 'first';
+      Jobs[JobN].IsSecond := False;
+      Jobs[JobN].Done := @Dones[JobN];
+      Jobs[JobN].AfterRelease := @AfterR[S];
+      Jobs[JobN].ReleasedFlag := @Released[S];
+      Dones[JobN] := False;
+      Pool.SubmitDirect(@Jobs[JobN], @ServeN16Job);
+      Inc(JobN);
+    end;
+    { 等 16 首 turn 全部进入 provider（跨会话并行证据）。 }
+    I := 0;
+    while I < 10000 do
+    begin
+      DoneCount := 0;
+      for S := 0 to N16 - 1 do
+        if Blocks[S].Called then
+          Inc(DoneCount);
+      if DoneCount >= N16 then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    DoneCount := 0;
+    for S := 0 to N16 - 1 do
+      if Blocks[S].Called then
+        Inc(DoneCount);
+    CheckEqual(Int64(N16), Int64(DoneCount), 'sixteen first turns entered (cross-session parallel)');
+    { 首 turn 已全部持有各自会话门（阻塞在 provider），此时再交 6 次 turn
+      （同会话串行证据；全局门已满故次 turn 在门后排队，不占运行位）。 }
+    for S := 0 to 5 do
+    begin
+      Jobs[JobN].Server := Servers[S];
+      Jobs[JobN].Gate := Gate;
+      Jobs[JobN].SessionId := 'n16-' + IntToStr(S);
+      Jobs[JobN].ToolName := LaneOf[S];
+      Jobs[JobN].Text := 'second';
+      Jobs[JobN].IsSecond := True;
+      Jobs[JobN].Done := @Dones[JobN];
+      Jobs[JobN].AfterRelease := @AfterR[S];
+      Jobs[JobN].ReleasedFlag := @Released[S];
+      Dones[JobN] := False;
+      Pool.SubmitDirect(@Jobs[JobN], @ServeN16Job);
+      Inc(JobN);
+    end;
+    { 短等待：次 turn 必须尚未完成（等首 turn 释放 gate，同会话串行）。 }
+    CheckFalse(Pool.WaitAllTimeout(300000000), 'second turns wait (same-session serial)');
+    for S := 0 to N16 - 1 do
+    begin
+      Released[S] := True;
+      Blocks[S].Release;
+    end;
+    CheckTrue(Pool.WaitAllTimeout(30000000000), 'all turns complete');
+    SecondCount := 0;
+    for I := 0 to JobN - 1 do
+    begin
+      CheckTrue(Dones[I], 'turn done');
+      if Jobs[I].IsSecond then
+        Inc(SecondCount);
+    end;
+    CheckEqual(Int64(6), Int64(SecondCount), 'six second turns');
+    for S := 0 to 5 do
+      CheckTrue(AfterR[S], 'second turn ran after first released');
+    { agent lane 峰值恒 ≤8；三 lane 排空零残留。 }
+    Gate.SnapshotChannel(scAgent, R_, Q_, P_);
+    CheckTrue(P_ <= 8, 'agent peak within cap');
+    CheckEqual(Int64(0), Int64(R_), 'agent drained running');
+    CheckEqual(Int64(0), Int64(Q_), 'agent drained queued');
+    Gate.SnapshotChannel(scFile, R_, Q_, P_);
+    CheckEqual(Int64(0), Int64(R_), 'file drained running');
+    CheckEqual(Int64(0), Int64(Q_), 'file drained queued');
+    Gate.SnapshotChannel(scMeta, R_, Q_, P_);
+    CheckEqual(Int64(0), Int64(R_), 'meta drained running');
+    CheckEqual(Int64(0), Int64(Q_), 'meta drained queued');
+  finally
+    for S := 0 to N16 - 1 do
+      Servers[S].Free;
+    Gate.Free;
+    Gates.Free;
+  end;
+end;
+
 procedure TestMultiSessionCombo;
 var
   Home: string;
@@ -4106,6 +4315,7 @@ begin
   T.Test('turn/cancel idempotent (M12 S6)', @TestTurnCancelIdempotent);
    T.Test('same-session serialized across servers (M12 S13)', @TestSameSessionSerialized);
    T.Test('multi-session combo gate+FIFO+peak (E4)', @TestMultiSessionCombo);
+   T.Test('multi-session shape N16 mixed lanes (T7)', @TestMultiSessionShapeN16);
    T.Test('non-blocking cancel during turn (M12 S14)', @TestNonBlockingCancel);
   T.Test('async turn error responds -32603 (M12 S14)', @TestAsyncTurnErrorResponds);
    T.Test('tool events pushed (M12 S5)', @TestToolEventsPushed);

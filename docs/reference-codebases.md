@@ -344,7 +344,7 @@
 |--|-------|----------|------------|
 | 请求并发 | 异步任务派发 + 阻塞池隔离；并行开关随调用携带 | 调用点配额（文件 8、远端 4）+ 异步队列 | 统一异步运行时 + epoll；子代理准入 32 并发，超限排队，可配拒绝 |
 | 工具调度 | 逐调用派发，无单一全局队列；关键区单许可锁 | 按路径单许可锁；无单一全局队列 | 分区限流：按路径 FIFO + 独占防饿死；媒体按批次按名限流；通知有界队列 |
-| 线程 containment | task 模型，会话非线程 | Effect 纤程，会话非线程 | **漏**：每 session 一 8MB 栈 OS 线程（`ses-*`，`spawn.rs:2616`）；每 AgentView 一 `edit-hl` 线程（无 Drop 回收）；阻塞池 16/池闲置不退（`keep-alive = MAX`）；实测单进程 912 线程 / VmRSS 3GB |
+| 线程 containment | task 模型，会话非线程 | Effect 纤程，会话非线程 | **漏**：每 session 一 8MB 栈 OS 线程（`ses-*`，`spawn.rs:2616`）；每 AgentView 一 `edit-hl` 线程（无 Drop 回收；2026-09-25 活体快照，现单全局 worker）；阻塞池 16/池闲置不退（`keep-alive = MAX`）；实测单进程 912 线程 / VmRSS 3GB |
 | 资源池 | — | — | 两层 MCP 池（agent 级常驻 + session 级复用，代际切换）；MvpAgent 单例复用跨 WebSocket 重连 |
 | 连接 accept | 双循环（processor + outbound，`OutboundControlEvent` 协调，不共享可变状态） | 平台托底（`node:http` + Effect `listenEffect`，无手写 accept 循环） | 单循环 `tokio::select!` 四路（cancel + accept + 事件 + 响应），每连接独立 task |
 | io_uring | 数据路径无采用证据 | 无对应项 | 仅沙箱拒绝列表，无数据路径采用 |

@@ -21,7 +21,8 @@ uses
   nextpas.core.base,
   nextpas.core.sync,
   nextpas.core.thread.intf,
-  code888.protocol;
+  code888.protocol,
+  code888.runtime.pool;
 
 type
   { 资源通道：agent 旗舰 lane 在首位；文件读/写互斥面、进程执行、
@@ -39,7 +40,7 @@ type
     MaxQueued: Integer;
   end;
 
-  { 全局 + 六通道上限（值语义；DefaultSchedLimits 为冻结默认） }
+  { 全局 + 七通道上限（值语义；DefaultSchedLimits 为冻结默认） }
   TSchedLimits = record
     GlobalMaxRunning: Integer;
     GlobalMaxQueued: Integer;
@@ -81,7 +82,8 @@ const
     C3 瞬时准入在 turn 洪泛下被排队误伤成 shed 风暴，见 TestTurnSubmitShed） }
   kSchedMetaMaxRunning = 8;
   kSchedMetaMaxQueued = 48;
-  { turn 提交通道 8/136（E4/C10：运行位 = turn 池上限 POOL_CAP，同值收敛；
+  { turn 提交通道 8/136（E4/C10：运行位 8 = 门侧准入上限（池侧 worker
+    按需启动，0=自适应；门限流在先，池扩容在后）；
     排队 128 = C9 最大档 TIER_B 整档可候：8+128=136 ≥ 128，C9 两档零拒绝；
     超出（洪泛）具名 shed，可重试。排队是深度不是线程——线程恒 8。）
     冻结口径：运行位跟 turn 池走，排队位跟 C9 最大档走，两处单源有主，
@@ -196,6 +198,12 @@ type
 { 进程共享默认门（D37 限额；机器资源保护须全局，per-runtime 门拦不住
   跨会话并发；宿主默认返回此实例，测试用自建实例隔离） }
 function SharedSchedGate: TSchedGate;
+
+{ T3 池注册表注入面（team/server 建池单源；nil=过渡期直建。
+  server 三池已进表；team 仍过渡期直建，全量经表后删除直建分支）。
+  进程共享单例（与 SharedSchedGate 同生命周期语义；测试自建实例隔离）。 }
+function TeamPoolRegistry: TPoolRegistry;
+procedure SetTeamPoolRegistry(AReg: TPoolRegistry);
 
 implementation
 
@@ -635,10 +643,21 @@ end;
 
 var
   GSharedGate: TSchedGate = nil;
+  GTeamPoolReg: TPoolRegistry = nil;
 
 function SharedSchedGate: TSchedGate;
 begin
   Result := GSharedGate;
+end;
+
+function TeamPoolRegistry: TPoolRegistry;
+begin
+  Result := GTeamPoolReg;
+end;
+
+procedure SetTeamPoolRegistry(AReg: TPoolRegistry);
+begin
+  GTeamPoolReg := AReg;
 end;
 
 initialization

@@ -18,6 +18,7 @@ uses
   nextpas.core.thread,
   nextpas.core.thread.intf,
   code888.protocol,
+  code888.runtime.pool,
   code888.runtime.sched;
 
 var
@@ -313,6 +314,129 @@ begin
   end;
 end;
 
+{ ── T3 池注册表（建池单源 + 快照三指标；只做建池与快照，不做调度决策） ── }
+
+procedure TestPoolRegistrySingleSource;
+var
+  Reg: TPoolRegistry;
+  P1, P2: IThreadPool;
+  Snap: TPoolSnap;
+begin
+  Reg := TPoolRegistry.Create;
+  try
+    P1 := Reg.RegisterPool('team:default', 8, plcTeam);
+    P2 := Reg.RegisterPool('team:default', 8, plcTeam);
+    CheckTrue(P1 = P2, 'same name/cap/class reuses pool');
+    CheckEqual(Int64(1), Int64(Reg.PoolCount), 'one entry');
+    Reg.Snapshot('team:default', Snap);
+    CheckTrue(Snap.Name = 'team:default', 'snap name');
+    CheckEqual(Int64(8), Int64(Snap.MaxWorkers), 'snap cap');
+    CheckEqual(Int64(0), Int64(Snap.DrainLeft), 'drain empty');
+    CheckEqual(Int64(1), Int64(Ord(Reg.FindPool('nope') = nil)), 'missing passthrough nil');
+  finally
+    Reg.Free;
+  end;
+end;
+
+procedure TestPoolRegistryMismatchRejects;
+var
+  Reg: TPoolRegistry;
+  P1, P2: IThreadPool;
+begin
+  Reg := TPoolRegistry.Create;
+  try
+    { 同名异上限 = 按新配重建（daemon 调用期解引：C1 门测逐段注入不同
+      上限，复用旧池即上限注入失效而挂死；旧池在飞由 SHUT 编排先排空）。 }
+    P1 := Reg.RegisterPool('turn:main', 8, plcTurn);
+    P2 := Reg.RegisterPool('turn:main', 4, plcTurn);
+    CheckTrue(P1 <> P2, 'cap change rebuilds pool');
+    { 长度类不一致仍拒绝（防跨长度混池，C6）。 }
+    try
+      Reg.RegisterPool('turn:main', 4, plcDispatch);
+      CheckTrue(False, 'class mismatch must raise');
+    except
+      on E: EInvalidArgument do
+        CheckTrue(True, 'class mismatch raises');
+    end;
+  finally
+    Reg.Free;
+  end;
+end;
+
+procedure TestPoolRegistryLengthClassFrozen;
+begin
+  { 跨长度必分池：枚举值冻结（dispatch/turn/pump/team/aux 五类；改序增类即红）。 }
+  CheckEqual('dispatch', PoolLengthClassToStr(plcDispatch), 'dispatch str');
+  CheckEqual('turn', PoolLengthClassToStr(plcTurn), 'turn str');
+  CheckEqual('pump', PoolLengthClassToStr(plcPump), 'pump str');
+  CheckEqual('team', PoolLengthClassToStr(plcTeam), 'team str');
+  CheckEqual('aux', PoolLengthClassToStr(plcAux), 'aux str');
+end;
+
+procedure PoolSnapNopProc(AData: Pointer);
+begin
+end;
+
+procedure TestPoolSnapThreeMetrics;
+var
+  Reg: TPoolRegistry;
+  Pool: IThreadPool;
+  Snap: TPoolSnap;
+begin
+  Reg := TPoolRegistry.Create;
+  try
+    Pool := Reg.RegisterPool('bench:reuse', 2, plcTurn);
+    Reg.NoteTask('bench:reuse');
+    Reg.NoteTask('bench:reuse');
+    Pool.SubmitDirect(nil, @PoolSnapNopProc);
+    Pool.WaitAll;
+    Reg.Snapshot('bench:reuse', Snap);
+    CheckTrue((Snap.Peak >= 1) and (Snap.Peak <= 2), 'peak within cap');
+    CheckTrue((Snap.HitRate > 0) and (Snap.HitRate <= 1.0), 'hit rate range');
+    CheckEqual(Int64(0), Int64(Snap.DrainLeft), 'drain empty');
+  finally
+    Reg.Free;
+  end;
+end;
+
+procedure TestPoolRegistryEdgeGuards;
+var
+  Reg: TPoolRegistry;
+  Pool: IThreadPool;
+  Snap: TPoolSnap;
+begin
+  Reg := TPoolRegistry.Create;
+  try
+    { 空名抛错 }
+    try
+      Reg.RegisterPool('', 2, plcAux);
+      CheckTrue(False, 'empty name must raise');
+    except
+      on E: EInvalidArgument do
+        CheckTrue(True, 'empty name raises');
+    end;
+    { 负上限钳零建池不抛 }
+    Pool := Reg.RegisterPool('edge:neg', -1, plcAux);
+    CheckTrue(Pool <> nil, 'negative clamped pool built');
+    CheckTrue(Reg.FindPool('edge:neg') <> nil, 'negative entry found');
+    { Missing 读/释/记 no-op，早退默认快照 }
+    CheckTrue(Reg.FindPool('edge:missing') = nil, 'missing find nil');
+    Reg.ReleasePool('edge:missing');
+    CheckEqual(Int64(1), Int64(Reg.PoolCount), 'missing release no-op');
+    Reg.NoteTask('edge:missing');
+    Reg.Snapshot('edge:missing', Snap);
+    CheckEqual(Int64(0), Int64(Snap.DrainLeft), 'missing snap drains zero');
+    { 零任务命中率恒 1.0 }
+    Reg.Snapshot('edge:neg', Snap);
+    CheckTrue(Snap.HitRate = 1.0, 'zero tasks hitrate 1.0');
+    Reg.ReleasePool('edge:neg');
+    CheckTrue(Reg.FindPool('edge:neg') = nil, 'released gone');
+    CheckEqual(Int64(0), Int64(Reg.PoolCount), 'empty again');
+  finally
+    Reg.Free;
+  end;
+end;
+
 { ── E1 有状态门 ─────────────────────────────────────────────────────────── }
 
 procedure TestGateTryEnter;
@@ -541,6 +665,11 @@ begin
   T.Test('turn lane queue reject', @TestTurnLaneQueueReject);
   T.Test('turn default fits C9 tiers', @TestTurnDefaultFitsC9Tiers);
   T.Test('turn gate tryenter leave', @TestTurnGateTryEnterLeave);
+  T.Test('pool registry single source', @TestPoolRegistrySingleSource);
+  T.Test('pool registry same-name recap rebuilds', @TestPoolRegistryMismatchRejects);
+  T.Test('pool registry length class frozen', @TestPoolRegistryLengthClassFrozen);
+  T.Test('pool snap three metrics', @TestPoolSnapThreeMetrics);
+  T.Test('pool registry edge guards', @TestPoolRegistryEdgeGuards);
   if not T.Run then
     Halt(1);
 end.

@@ -39,7 +39,7 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
+	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
 
@@ -326,9 +326,25 @@ bench-phase1: dirs check-core
 
 # 并发调度专项基准（D37/E1-E3；快跑无 git 夹具；G16 结论见 docs/remediation.md：
 # sched.* 五行已由 bench_phase1 同函数体输出经 bench-check 门断言，本二进制仅快跑取数，不重复进门）
-bench-sched: dirs check-core
+bench-sched-bin: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/bench_sched $(ROOT)/benchmarks/sched/bench_sched.lpr
+bench-sched: bench-sched-bin
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_sched
+
+# T10 bench 分级（目标 8）：重型波形手动档，不进默认门（秒级波动见 N11/C8.1 注记）。
+# 全波形（BENCH_FAST 为空）+ bench_sched 全量；输出落 build/bench-slow.log 备查；
+# 参考阈值见 benchmarks/bench-slow-thresholds.txt（备查，不进门）。
+bench-slow: bench-turn-bin bench-turn-real-bin bench-reactor-bin bench-sched-bin
+	@mkdir -p $(BUILD)
+	@echo "== bench_turn (full waveforms) ==" | tee $(BUILD)/bench-slow.log
+	@$(BIN_DIR)/bench_turn 2>&1 | tee -a $(BUILD)/bench-slow.log
+	@echo "== bench_turn_real (full waveforms, local SSE) ==" | tee -a $(BUILD)/bench-slow.log
+	@$(BIN_DIR)/bench_turn_real 2>&1 | tee -a $(BUILD)/bench-slow.log
+	@echo "== bench_reactor (256 conns) ==" | tee -a $(BUILD)/bench-slow.log
+	@$(BIN_DIR)/bench_reactor $(or $(REACTOR_CONNS),256) $(or $(REACTOR_REQS),4) $(or $(REACTOR_WORKERS),8) 2>&1 | tee -a $(BUILD)/bench-slow.log
+	@echo "== bench_sched (full) ==" | tee -a $(BUILD)/bench-slow.log
+	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_sched 2>&1 | tee -a $(BUILD)/bench-slow.log
+	@echo "bench-slow: log at $(BUILD)/bench-slow.log (reference only, not gated)"
 
 # 并发 turn 压测（C8 决策依据：实测 D37 的 kSchedGlobalMaxRunning=16 够不够用。
 # N 个 session 各发一个异步 turn，采样 turn 池 PoolPending/PoolStarted 峰值；

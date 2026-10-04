@@ -1,0 +1,8 @@
+# bench-slow 参考阈值（备查，不进门；目标 8 T10 分级）
+# 重型波形秒级波动，数值仅记录本轮实测基线，供人工判读，不进 bench-check。
+# 口径：全波形（BENCH_FAST 为空）+ bench_sched 全量；见 docs/tui/PERFORMANCE.md §4.1b。
+# 本轮机器：44 核共享机（高负载抖动见 N11/C8.1 注记）。
+bench_turn: full waveforms, local only, no public network
+bench_turn_real: full waveforms, local SSE endpoint, no public network
+bench_reactor: 256 conns x 4 reqs x 8 workers (default bench-slow args)
+bench_sched: full suite incl sched.Pool.poolReuse (reference: 5x 200ms window worst 2.16ms)
