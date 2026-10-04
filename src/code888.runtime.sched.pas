@@ -21,7 +21,8 @@ uses
   nextpas.core.base,
   nextpas.core.sync,
   nextpas.core.thread.intf,
-  code888.protocol;
+  code888.protocol,
+  code888.runtime.pool;
 
 type
   { 资源通道：agent 旗舰 lane 在首位；文件读/写互斥面、进程执行、
@@ -172,6 +173,11 @@ type
 { 进程共享默认门（D37 限额；机器资源保护须全局，per-runtime 门拦不住
   跨会话并发；宿主默认返回此实例，测试用自建实例隔离） }
 function SharedSchedGate: TSchedGate;
+
+{ T3 池注册表注入面（team/server 建池单源；nil=过渡期直建，T4 后全量经表）。
+  进程共享单例（与 SharedSchedGate 同生命周期语义；测试自建实例隔离）。 }
+function TeamPoolRegistry: TPoolRegistry;
+procedure SetTeamPoolRegistry(AReg: TPoolRegistry);
 
 implementation
 
@@ -558,10 +564,21 @@ end;
 
 var
   GSharedGate: TSchedGate = nil;
+  GTeamPoolReg: TPoolRegistry = nil;
 
 function SharedSchedGate: TSchedGate;
 begin
   Result := GSharedGate;
+end;
+
+function TeamPoolRegistry: TPoolRegistry;
+begin
+  Result := GTeamPoolReg;
+end;
+
+procedure SetTeamPoolRegistry(AReg: TPoolRegistry);
+begin
+  GTeamPoolReg := AReg;
 end;
 
 initialization

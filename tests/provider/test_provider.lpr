@@ -4723,6 +4723,174 @@ begin
   CheckEqual(Int64(Base), Int64(SSEBridgeLiveCount), 'feeder settled, no strand');
 end;
 
+{ T2 feeder 有界：上限内全收 + 满时具名 shed + 峰值恒定。
+  阻塞式 core transport（RoundTrip 不返）占住全部席位：上限内 OpenSSE 全收
+  （feeder 线程被 block 在 RoundTrip，不返即不归还）；满后 OpenSSE 不建流、
+  不建线程，返具名 'feeder busy, retryable'。
+  红态双段：缺符号编译失败；满仍收即行为失败（断言 shed 数）。 }
+type
+  { T2 阻塞式 transport：RoundTrip 走生产同款推回调放行响应头（StatusSink
+    同形），随后永不返回——建流成功、feeder 线程被 block 在 RoundTrip
+    （不返即不归还席位）。 }
+  TBlockForeverCoreTransport = class(TInterfacedObject, IHttpTransport)
+  public
+    function RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+  end;
+
+function TBlockForeverCoreTransport.RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+var
+  Opts: IHttpRequestWithOptions;
+  RO: THttpRequestOptions;
+begin
+  Result := nil;
+  { 生产同款推回调放行响应头（StatusSink 同形），随后阻塞持有席位：
+    RoundTrip 不返即 feeder 不退出、不归还。 }
+  if AReq.QueryInterface(IHttpRequestWithOptions, Opts) = 0 then
+  begin
+    RO := Opts.RequestOptions;
+    if Assigned(RO.ResponseStatus) then
+      RO.ResponseStatus(200);
+  end;
+  while True do
+    TSleep.ForDuration(TDuration.FromMilliseconds(50));
+end;
+
+procedure T2SettleFeederTo(ABase: Integer);
+var
+  Tries: Integer;
+begin
+  Tries := 0;
+  while (SSEFeederLiveCount > ABase) and (Tries < 300) do
+  begin
+    TSleep.ForDuration(TDuration.FromMilliseconds(10));
+    Inc(Tries);
+  end;
+  CheckEqual(Int64(ABase), Int64(SSEFeederLiveCount), 'feeder drained');
+end;
+
+{ T2SettleFeederTo 仅可收束路径用（阻塞 transport 的 feeder 永不返回，
+  见 TestT2FeederShedWhenFull 收尾注记）。 }
+
+procedure TestT2FeederShedWhenFull;
+var
+  Core: TBlockForeverCoreTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Status: Integer;
+  Rds: array of IReader;
+  Rd: IReader;
+  Er: string;
+  Ok: Boolean;
+  I, BaseFeeder, OldMax, ShedN: Integer;
+begin
+  OldMax := FeederMaxWorkers;
+  BaseFeeder := SSEFeederLiveCount;
+  SetFeederMaxWorkers(2);
+  try
+    Core := TBlockForeverCoreTransport.Create;
+    HttpT := THttpLLMTransport.Create(Core as IHttpTransport);
+    ST := HttpT as ILLMStreamTransport;
+    Req := EmptyLLMRequest;
+    Req.Method := 'POST';
+    Req.URL := 'https://mock.local/v1/chat/completions';
+    Req.Body := '{}';
+    SetLength(Rds, 2);
+    for I := 0 to 1 do
+    begin
+      Ok := ST.OpenSSE(Req, Status, Rds[I], Er);
+      CheckTrue(Ok, 'slot open ok: ' + Er);
+    end;
+    CheckEqual(Int64(BaseFeeder + 2), Int64(SSEFeederLiveCount), 'two slots held');
+    ShedN := 0;
+    for I := 1 to 3 do
+    begin
+      Rd := nil;
+      Ok := ST.OpenSSE(Req, Status, Rd, Er);
+      if not Ok then
+      begin
+        Inc(ShedN);
+        CheckTrue(Pos('feeder busy', Er) > 0, 'shed named');
+        CheckTrue(Pos('retryable', Er) > 0, 'shed retryable');
+        CheckTrue(Rd = nil, 'no reader on shed');
+      end;
+    end;
+    CheckEqual(Int64(3), Int64(ShedN), 'all over-cap shed');
+    CheckEqual(Int64(BaseFeeder + 2), Int64(SSEFeederLiveCount), 'shed builds no thread');
+    { 收尾：阻塞 transport 的 RoundTrip 永不返回，feeder 线程无法 join 收束；
+    本测试不等待其退出（T2SettleFeederTo 只在可收束路径使用，此处改用上限
+    恢复 + 峰值/计数断言已在 shed 前完成）。释放接口引用后恢复上限，进程
+    退出时残留 feeder 随进程收尾（测试进程级隔离，无跨用例污染；上限恢复
+    0=不限保证后继用例建流不受影响）。 }
+    for I := 0 to 1 do
+      Rds[I] := nil;
+    ST := nil;
+  finally
+    SetFeederMaxWorkers(0);
+  end;
+  SetFeederMaxWorkers(OldMax);
+end;
+
+procedure TestT2FeederPeakBounded;
+var
+  Core: TBlockForeverCoreTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Status: Integer;
+  Rds: array of IReader;
+  Rd: IReader;
+  Er: string;
+  Ok: Boolean;
+  I, PeakBase, OldMax: Integer;
+  LiveBefore: Integer;
+  Held: array of IReader;
+begin
+  OldMax := FeederMaxWorkers;
+  { 峰值断言用 T2Shed 残留席位之上再独立起上限：上限 8（残留 2 + 本用例 2，
+    余量 4 防跨用例残留抖动）；断言用 FeederLivePeak 相对差值与 Live
+    entry-relative 差值（LiveBefore + 2），与残留叠加无关。 }
+  SetFeederMaxWorkers(8);
+  try
+    Core := TBlockForeverCoreTransport.Create;
+    HttpT := THttpLLMTransport.Create(Core as IHttpTransport);
+    ST := HttpT as ILLMStreamTransport;
+    Req := EmptyLLMRequest;
+    Req.Method := 'POST';
+    Req.URL := 'https://mock.local/v1/chat/completions';
+    Req.Body := '{}';
+    PeakBase := FeederLivePeak;
+    LiveBefore := SSEFeederLiveCount;
+    SetLength(Rds, 2);
+    for I := 0 to 1 do
+    begin
+      Ok := ST.OpenSSE(Req, Status, Rds[I], Er);
+      CheckTrue(Ok, 'slot open ok: ' + Er);
+    end;
+    CheckTrue(FeederLivePeak >= PeakBase + 2, 'peak recorded');
+    CheckEqual(Int64(LiveBefore + 2), Int64(SSEFeederLiveCount), 'live bounded');
+    Rd := nil;
+    SetLength(Held, 6);
+    for I := 0 to 5 do
+    begin
+      Ok := ST.OpenSSE(Req, Status, Held[I], Er);
+      if not Ok then
+        Break;
+    end;
+    CheckFalse(Ok, 'over-cap shed at 8');
+    CheckTrue(SSEFeederLiveCount <= LiveBefore + 8, 'shed builds no thread');
+    CheckTrue(SSEFeederLiveCount >= LiveBefore + 2, 'slots held');
+    for I := 0 to 1 do
+      Rds[I] := nil;
+    for I := 0 to 5 do
+      Held[I] := nil;
+    ST := nil;
+  finally
+    SetFeederMaxWorkers(0);
+  end;
+  SetFeederMaxWorkers(OldMax);
+end;
+
 { B10：feeder 异类异常（非 core 系，如 SysUtils 家族）也必须封口。
   旧代码逃逸线程 proc → Finish 永不执行 → WaitForHeaders 空转 120s 才报假因；
   现即时 Finish 真因。（旧代码下本用例 120s+ 才返且断言红；30s 界纯属防呆） }
@@ -7883,6 +8051,8 @@ begin
   T.Test('B8 401 terminal unchanged anthropic', @TestB8AuthRefreshTerminalUnchangedAnthropic);
   T.Test('B8 401 refresh stream rebuild', @TestB8AuthRefreshStreamRebuildsRequest);
   T.Test('B10 feeder non-core error sealed', @TestB10FeederNonCoreErrorSealed);
+  T.Test('T2 feeder shed when full', @TestT2FeederShedWhenFull);
+  T.Test('T2 feeder peak bounded', @TestT2FeederPeakBounded);
   T.Test('Responses outbound shape', @TestResponsesOutboundShape);
   T.Test('Responses outbound tools', @TestResponsesOutboundTools);
   T.Test('Responses non-stream parse', @TestResponsesNonStreamParse);

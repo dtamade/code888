@@ -3,6 +3,7 @@ program test_tools;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.thread.init,
   nextpas.core.base,
   nextpas.core.exception,
   nextpas.core.fs,
@@ -18,6 +19,7 @@ uses
   nextpas.core.test,
   nextpas.core.text.conv,
   nextpas.core.async.cancellation,
+  nextpas.core.thread,
   nextpas.core.thread.cancel,
   nextpas.core.thread.intf,
   nextpas.core.time.cpu,
@@ -4766,6 +4768,121 @@ begin
   end;
 end;
 
+{ T5 flock 极端语义：独占等待者截流（写优先防饿死）+ 取消无 phantom 残留。
+  语义零改；两条等价门测直接驱动 TPathLockTable 真路径（grok
+  file_operation_lock.rs needs_wait/exclusive/cancel-撤销同形）。 }
+type
+  PFlockWriterCtx = ^TFlockWriterCtx;
+  TFlockWriterCtx = record
+    Tbl: TPathLockTable;
+    GotHold: Boolean;
+    Decision: TPathLockDecision;
+    CancelSrc: ICancellationSource;
+  end;
+
+procedure FlockWriterProc(AData: Pointer);
+var
+  C: PFlockWriterCtx;
+  Reason: string;
+  Tok: ICancellationToken;
+begin
+  C := PFlockWriterCtx(AData);
+  Tok := nil;
+  if C^.CancelSrc <> nil then
+    Tok := C^.CancelSrc.Token;
+  C^.Decision := C^.Tbl.Acquire('/a/b.txt', plmWrite, 30000, Tok, Reason);
+  C^.GotHold := C^.Decision = pldHold;
+end;
+
+procedure TestFlockWriterStarvationBlocked;
+var
+  Tbl: TPathLockTable;
+  Pool: IThreadPool;
+  Ctx: TFlockWriterCtx;
+  Reason: string;
+  E, W: Integer;
+  T0: UInt64;
+begin
+  { 读持有 + 写排队（WriteWaiters=1）时，后到读必须排队不得插队 }
+  Tbl := TPathLockTable.Create;
+  try
+    CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/a/b.txt', plmRead, Reason)), 'reader holds');
+    Ctx.Tbl := Tbl;
+    Ctx.GotHold := False;
+    Ctx.Decision := pldReject;
+    Ctx.CancelSrc := nil;
+    Pool := ThreadPool(1);
+    Pool.SubmitDirect(@Ctx, @FlockWriterProc);
+    T0 := GetTickCount64;
+    repeat
+      Tbl.Snapshot(E, W);
+      if W >= 1 then
+        Break;
+    until GetTickCount64 - T0 > 5000;
+    Tbl.Snapshot(E, W);
+    CheckTrue(W >= 1, 'writer queued (exclusive waiter ahead)');
+    CheckEqual(Ord(pldQueue), Ord(Tbl.TryAcquire('/a/b.txt', plmRead, Reason)), 'late reader queues behind writer');
+    Tbl.Release('/a/b.txt', plmRead);
+    Pool.WaitAll;
+    Pool.Shutdown;
+    Pool := nil;
+    CheckTrue(Ctx.GotHold, 'writer holds after drain');
+    Tbl.Release('/a/b.txt', plmWrite);
+    Tbl.Snapshot(E, W);
+    CheckEqual(Int64(0), Int64(E), 'no entries leaked');
+    CheckEqual(Int64(0), Int64(W), 'no waiters left');
+  finally
+    Tbl.Free;
+  end;
+end;
+
+procedure TestFlockCancelNoPhantom;
+var
+  Tbl: TPathLockTable;
+  Pool: IThreadPool;
+  Ctx: TFlockWriterCtx;
+  Src: ICancellationSource;
+  Reason: string;
+  E, W: Integer;
+  T0: UInt64;
+begin
+  { 排队写被取消后：计数归零无 phantom，后到读可直接持有 }
+  Tbl := TPathLockTable.Create;
+  try
+    CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/a/b.txt', plmRead, Reason)), 'reader holds');
+    Src := CreateCancellationSource;
+    Ctx.Tbl := Tbl;
+    Ctx.GotHold := False;
+    Ctx.Decision := pldHold;
+    Ctx.CancelSrc := Src;
+    Pool := ThreadPool(1);
+    Pool.SubmitDirect(@Ctx, @FlockWriterProc);
+    T0 := GetTickCount64;
+    repeat
+      Tbl.Snapshot(E, W);
+      if W >= 1 then
+        Break;
+    until GetTickCount64 - T0 > 5000;
+    Tbl.Snapshot(E, W);
+    CheckTrue(W >= 1, 'writer queued before cancel');
+    Src.Cancel;
+    Pool.WaitAll;
+    Pool.Shutdown;
+    Pool := nil;
+    CheckEqual(Ord(pldReject), Ord(Ctx.Decision), 'cancelled writer rejects');
+    CheckFalse(Ctx.GotHold, 'cancelled writer holds nothing');
+    Tbl.Snapshot(E, W);
+    CheckEqual(Int64(0), Int64(W), 'no phantom waiters after cancel');
+    Tbl.Release('/a/b.txt', plmRead);
+    CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/a/b.txt', plmRead, Reason)), 'read holds after cancel drain');
+    Tbl.Release('/a/b.txt', plmRead);
+    Tbl.Snapshot(E, W);
+    CheckEqual(Int64(0), Int64(E), 'no entries leaked');
+  finally
+    Tbl.Free;
+  end;
+end;
+
 procedure TestFlockNormalize;
 var
   Tbl: TPathLockTable;
@@ -5919,6 +6036,8 @@ begin
   T.Test('E3 flock write exclusive', @TestFlockWriteExclusive);
   T.Test('E3 flock write priority', @TestFlockWritePriority);
   T.Test('E3 flock cancel timeout', @TestFlockCancelTimeout);
+  T.Test('T5 flock writer starvation blocked', @TestFlockWriterStarvationBlocked);
+  T.Test('T5 flock cancel no phantom', @TestFlockCancelNoPhantom);
   T.Test('E3 flock normalize', @TestFlockNormalize);
   T.Test('T3 fuzzy dot backslash', @TestFuzzyDotBackslash);
   T.Test('T4 line ending leaf', @TestLineEndingLeaf);

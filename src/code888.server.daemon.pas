@@ -21,6 +21,7 @@ uses
   nextpas.core.sync,
   code888.version,
   code888.runtime.sched,
+  code888.runtime.pool,
   code888.config,
   code888.server.rpc,
   code888.server.agent,
@@ -344,6 +345,19 @@ threadvar
 { 单进程单池（RunAgentDaemon 建一次）；供处理器提交异步 turn 任务 }
 var
   GPool: IThreadPool;
+  GServerPoolReg: TPoolRegistry = nil;
+
+{ T4 进程池注册表（daemon 三池建池单源；与 runtime TeamPoolRegistry 同形，
+  server 侧独立实例：daemon 生命周期与 runtime 团队不同，不共表。
+  注册表对象生命周期 = 进程（GServerPoolReg 单例）；条目生命周期 = 段
+  （段收尾 SHUT 关池后释条目，下段重建——Shutdown 后的池不可复用）。
+  测试直连（GPool=nil 旧语义）不受影响。 }
+function ServerPoolRegistry: TPoolRegistry;
+begin
+  if GServerPoolReg = nil then
+    GServerPoolReg := TPoolRegistry.Create;
+  Result := GServerPoolReg;
+end;
 
 { K74 异步 turn：把「IThreadPool」适配成 K70 缝要的「泵面」。
   刻意做在 server 层而不是 provider 层——provider 是低层单元，给它加
@@ -2023,15 +2037,17 @@ var
   HFRemain: Int64;
 begin
   { C6：双池——Pool=短帧/连接任务（低延迟），GPool=长 turn 任务（独立，
-    长 turn 不再占用读帧 worker；dispatch 池始终空载） }
-  Pool := ThreadPool(GConnMaxWorkers);
-  GPool := ThreadPool(GTurnMaxWorkers);
+    长 turn 不再占用读帧 worker；dispatch 池始终空载）。
+    T4 建池单源：经进程池注册表（plcDispatch/plcTurn/plcPump；同值搬运，
+    关停编排原样；注册表只管建池与快照，不管调度）。 }
+  Pool := ServerPoolRegistry.RegisterPool('daemon:dispatch', GConnMaxWorkers, plcDispatch);
+  GPool := ServerPoolRegistry.RegisterPool('daemon:turn', GTurnMaxWorkers, plcTurn);
   { K74：续跑/泵池（跑「折叠已就绪」交接 + 推送面任务；不跑工具）。
     只在**已放行**时建：开关关着就不占着这批 worker 空转。关停时**最后**
     关——见 finally 段的次序注释。 }
   if GAsyncTurnEnabled then
   begin
-    GAsyncPool := ThreadPool(GAsyncMaxWorkers);
+    GAsyncPool := ServerPoolRegistry.RegisterPool('daemon:pump', GAsyncMaxWorkers, plcPump);
     GAsyncPump := TPoolPump.Create(GAsyncPool);
   end;
   Gates := TSessionGateTable.Create;
@@ -2148,6 +2164,13 @@ begin
     ReactorStatAsyncDroppedBy(HFRemain);
     GAsyncPool := nil;
     ShutdownAdvanceTo(psAsyncDone);
+    { T4：段收尾释注册表条目（三池 SHUT 已 Shutdown，上同）。
+      Shutdown 后的池不可复用（core 关后提交静默丢弃），不释即下段
+      同名同配复用拿到已关池、C4→C5 相邻段挂死实证；释后下段重建新池，
+      与 T4 前每段直建新池语义一致。 }
+    ServerPoolRegistry.ReleasePool('daemon:dispatch');
+    ServerPoolRegistry.ReleasePool('daemon:turn');
+    ServerPoolRegistry.ReleasePool('daemon:pump');
     Gates.Free;
     Approvals.Free;
     ShutdownAdvanceTo(psGatesFreed);

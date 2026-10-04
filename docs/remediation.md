@@ -22,7 +22,7 @@
 - 本仓：`src/*.pas` 217 个，总计约 105918 行；内核子集 52618 行（`protocol 3452` + `runtime 12970` + `session 6233` + `workspace 7384` + `provider 9452` + `tools 10640` + `hooks 1142` + `config 818` + `version 264` + `shared 263`，`wc -l` 实测）。
 - 内核大文件（`wc -l` 实测）：`session.core 2548` / `worktree 2183` / `permission 1888` / `tools.lsp 1882` / `subagent 1792` / `turn 1494` / `provider.http 1410` / `hosts 1121` / `cluster 1096`。
 - 测试：`tests/*/*.lpr` 59 个；内核分布为 `protocol 1` / `provider 2`（含 `test_mapper_extend`）/ `runtime 12` / `session 1` / `tools 2` / `workspace 2` / `config 1` / `phase1 2`。`session` 单文件覆盖 2548 行核心 + `checkpoint 1017` + `migration 625` + `export 617` + `index 397`。
-- 基准：`benchmarks/phase1`（20 用例）/ `benchmarks/tui`（19 用例）/ `benchmarks/sched` / `benchmarks/reactor` / `benchmarks/turn`（`bench_turn` + `bench_turn_real` 本地 SSE 端点 + 生产 `THttpLLMTransport`）。硬门只含 `phase1+tui`，`turn/sched/reactor` 未进 `bench-check`。
+- 基准：`benchmarks/phase1`（20 用例）/ `benchmarks/tui`（19 用例）/ `benchmarks/sched` / `benchmarks/reactor` / `benchmarks/turn`（`bench_turn` + `bench_turn_real` 本地 SSE 端点 + 生产 `THttpLLMTransport`）。硬门含 `phase1+tui` + sched 五阈值（含 `server.MultiSession.gate-combo`）+ turn/reactor 快体（`bench-check.sh:90-128` 实测；重型波形 `BENCH_FAST=1` 跳过，见目标 8 章 T10 分级）。
 - 文档：`CONTRACT.md` 19 个全存在，`ARCHITECTURE.md` 19 个全存在；~~`docs/shared` 目录缺席（`ls docs/shared` 无此目录，实测），`shared/tokens` + `shared/jsonscalar` 无文档域~~ → **已收敛（E1 关闭）：`docs/shared/{README,CONTRACT,ARCHITECTURE}.md` 现存**，`shared/tokens` + `shared/jsonscalar` 有文档域。
 - 决策编号：D1–D29 + D31–D37，D30 空号（`grep -n "^| D" docs/design-conventions.md` 实测，D29 后直接 D31）。`design-conventions.md §9` Phase 0 行写 D1–D28，与实际 D1–D37 不一致。
 - 兼容垫片：`grep -c deprecated|REMOVAL_IN` 全仓 108 处；其中 `tools.pas 38` / `tools.registry 12` / `provider.pas 6`（实测）。`tools.assemble` 12 个 `Assemble*Exec` 同形桥 + `tools.converters 91 行` + `RegisterFatBridge REMOVAL_IN t18b` 待删。
@@ -1535,3 +1535,373 @@ git status --short && git branch -vv && git worktree list
 - 并发优化：Wave 0（2 路并行）+ 波间全串行；Wave 2 内三刀因同涉 config schema 串行；总并发度 2，读多写少。core 反哺（MemoryLimitBytes/QUIC 门面）按需新开 worktree，不在本章波内。
 
 本章为 codeServer888 可施工化最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
+
+---
+
+# 目标 8 并发资源池与多会话形状整改 Plan（现行单源 · 2026-10-04 worktree 实况修订版）
+
+> 当前目标：8. 并发资源池与多会话形状：进程级池收敛＋多会话调度落定。
+> 本章为该目标的执行单源；执行只认本章 + `docs/plans/ROADMAP.md`，进度只认 ROADMAP §8。
+> 前置冻结不重做：D37 调度门（全局 16/144 六通道 + E1/E2/E3/E4 接线，`test_sched` 21 + `test_jobs` 20，见 `docs/runtime/CONTRACT.md` §3.8）、
+> 文件 lane 双门（`tools.flock` + E3 六项）、连接层 C1–C11/H/F/SHUT/BUF 全系列（见 `docs/server/CONTRACT.md` §3.2 表）均为已冻结实现，
+> 本章只收敛剩余的池复用与多会话形状，不重审、不重测已冻结语义（回归只跑现存门测）。
+> 纪律：一次主攻一个 registry 模块（先 CONTRACT 再实现再 `tests/<module>` 绿）；core 反哺先 `git worktree add` 新 worktree，
+> 对方 main 干净才合，最后清理；测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`；
+> 关键设计沿 `docs/reference-codebases.md` 写借鉴/拒绝/理由，实现不 `uses` 对照仓；默认公网 LLM 不进 CI；门禁以脚本 exit code 为准。
+> 不确定项一律标 `[未验证]`，不得当事实。
+
+## R0. 基线事实（2026-10-04 实测，本章证据底座）
+
+- 调度门已冻结：`src/code888.runtime.sched.pas:62-90`（全局 16/144、agent 8/48、文件 8/32、执行 4/16、网络 4/16、媒体 2/8、元 8/48、turn 8/128、`kSchedTurnEnterTimeoutMs=30000`）+
+  `TSchedGate`（`sched.pas:139-170`）+ 进程共享 `SharedSchedGate`（`:174,562`）+ `SharedPathLockTable`（`tools.flock.pas:90,470`，经 `runtime.hosts.pas:871,880` 注入）。
+- 执行池分散五处各自建池，无注册表：daemon dispatch 池 `ThreadPool(GConnMaxWorkers)` + turn 池 `ThreadPool(GTurnMaxWorkers)` + 续跑泵池 `ThreadPool(GAsyncMaxWorkers)`
+  （`server.daemon.pas:2027-2035` 三池同建，C6 分离形态）+ 子代理团每团一池 `ThreadPool(AWorkerCount)` 默认 4、上限 `kTeamMaxMembers=8`（`runtime.subagent.pas:1503,224`）+
+  TUI 桥 `ThreadPool(1)`（`tui.runtimeport.pas:722`）+ provider 内部 Hedge `ThreadPool(2)`（core 内生命周期，`provider.assemble.pas:268` 注释）。
+- feeder 线程无上限：`provider.http.pas:218-256`（`GFeederHandles` 数组 + `GFeederLive` 计数 + `FeederPoolAdd/Remove`，只有计数，无 cap、无排队、无 shed）。
+  C8.1 已点名：`PoolPending` 与 `FeederLive` 相乘才是真实线程成本（`server.daemon.pas:249-265` 注释）。
+- 会话是数据：每 session 独立 runtime 实例（`server.agent.pas:126 FGates: TSessionGateTable` + `FEntries[].FRt`），turn 线程是调用方池任务；
+  同会话 FIFO（`server.gate.pas:310 Acquire/333 Release`，`TSessionGateTable:44-80`，自旋锁短临界 + 懒建 + 空闲淘汰）+ 跨会话并行（不同条目）+
+  全局 agent lane 经 `SharedSchedGate` 收敛；组合门测 TC-MS-001（`test_agent` 4 会话 × 2 turn）+ 基准 `server.MultiSession.gate-combo` 阈 8100µs 已进硬门（`bench-check.sh:90-101`）。
+- 草案方向态：`docs/plans/concurrency-scheduling-draft.md:152,170-181`（§8 五池 + §9 多会话形状方向未冻结；§9 缺件句仍挂着）+
+  `:430-432` C6 方向修正（§8 原写“三处收敛为一个池”实测证伪：长 turn 与短分发挤一池即饥饿，收敛只能在同长度任务之间做，跨长度必分离）。
+- 文档债三处：draft 头旧数（`:6-14` 写 test_sched 15/test_jobs +5/bench 四项，现状为 21/20/五阈值）；本文件 P1 行“turn/sched/reactor 未进 bench-check”过期
+  （`bench-check.sh:90-128` 已含 sched 五阈值 + combo + turn/reactor 快体）；grok `edit-hl`“每视图一线程 307”快照过期（现为单全局 worker，`edit_highlight_worker.rs:97-134`）。
+- 数字冻结单道锁：`test_sched` 21 钉死 D37 全数字；`scripts/check-modules.sh:294-324` 无任何 D37 数字断言。
+- bench 口径：`bench_sched` 五项全进硬门；`bench_reactor` 重型 256 波形 `BENCH_FAST=1` 跳过（仅 `reactor.Pool.peak-workers` 阈 250 进门）；
+  `bench_turn` 重型 `RunWave` 同理跳过；`bench_turn_real` 阈值本轮未读 `[未验证]`。
+- core 登记缺口：草案 §8 声称现货 `http.pool`/`net.async.pool`/`mem.blockpool`/`slab`/`intern`，但 `module-registry.md` + `nextpas-core-bridge.md` §4 均未登记为正式依赖；
+  本工作区根无 `nextPas/` 检出，pin `34e7968e`（`NEXTPAS_CORE.pin:3-10`）侧符号存在性 `[未验证]`。
+- 工作区基线：本 worktree detached 于 `27e5bfc`，`git status --short` 空；`git worktree list` 计 10 个 worktree + 主仓（多步任务开工感知已执行，不进隔壁改文件）。
+- 架构根本判断：五平面 + 依赖朝内 + core-only + 会话是数据 + 门在池前 + 按长度分离（C6），实测与三仓择优一致，无根本性路线错误，无需替换架构。
+  唯一根本措辞问题见 G1：目标短语“收敛为一个进程级池”若按字面执行即重蹈 C6 饥饿，必须重定义为“管理收敛（注册表/上限/回收/观测/生命周期单源）+ 按长度分离（跨长度必分池）”。
+
+## R1. 问题—根因—目标总表（全部有行级证据）
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| G1 | 目标短语“进程级池收敛”按字面 = 收敛为一个池，与 C6 实测结论直接冲突（draft `:430-432` 已判该方向反了；C6 门测单池回退挂死，`server/CONTRACT` C6 行） | §8 初稿方向先于 C6 实证，措辞未随修正同步 | 收敛重定义并冻结：管理收敛（注册表/上限/回收/观测/生命周期单源）+ 按长度分离（dispatch vs turn vs 泵跨长度必分池；同长度任务之间才收敛） | T1 |
+| G2 | 执行池五处各自建池，无注册表、无统一上限/回收/观测（daemon 三池 `daemon.pas:2027-2035` + team 每团一池 `subagent.pas:1503` + TUI `Pool(1)` + Hedge core 内） | 按刀追加建池，无收敛拆分 | `code888.runtime.pool` 命名池注册表：建池单源（名/上限/用途长度类）+ 快照三指标 + 关停编序列入门；daemon 三池 + team 池先进表，TUI/Hedge 书面裁决去留 | T3/T4 |
+| G3 | feeder 线程无上限、无排队、无 shed（`provider.http.pas:218-256` 只有计数；C8.1 点名 `PoolPending × FeederLive` 为真实成本） | 活流桥接时只补了可观测（`FeederLive`），未补准入 | feeder 有界：上限 + 满时具名 shed（fail-closed 可重试）或书面证伪“core 侧已有界”；`FeederLive` 峰值进门测 | T2 |
+| G4 | 连接复用缺实现细则（草案 §8 借 grok 两层 MCP 池 + keepalive；bridge §4/registry 均未登记；code888 侧无复用门测） | 方向态无反哺项，core 现货存在性 `[未验证]` | 先只读确认 core 现货（`http.pool` 等在 pin `34e7968e` 是否存在），有则 thin 复用 + 门测（复用命中），无则书面 defer 不自建第二套池 | T8 |
+| G5 | 内存块/文档对象/上下文三池零实现且零 profiling 证据（草案 `:161-167` 方向态）；盲建即过度设计 | 方向先于实证 | profiling 门控：先热点剖析（bench + 分配计数），热路径才建小对象池（含高水位 + 超限直释不囤积）；不热则书面 defer | T9 |
+| G6 | 观测三指标只落实一角：峰值（burst-50 `P≤8`）+ 排空（`R=0/Q=0`）有门测，命中率/闲置回收/泄漏告警零门测（草案 `:167` 要求三指标） | 观测随刀追加，无矩阵规划 | 每注册池快照 `{峰值, 命中/复用率, 排空残留}` + 闲置回收语义 + 泄漏告警计数（`ShutdownDropCount` 同族），门测逐项钉住 | T6 |
+| G7 | 多会话形状只有 4×2 一点（`TestMultiSessionCombo` + `gate-combo` 4 会话×2 turn，`bench_sched:190-200`）；N>8、跨 lane 混合洪泛、三元同断言（同串行×跨并行×峰值恒定）无独立门测 | E4 先落最小证据，N 路未排期 | N 路形状门测：N=16 会话 × 跨 lane 混合（agent/file/meta）+ 三元同断言 + 峰值恒定（≤8）+ 排空零残留；沿用 C9 64/128 档形，不开 256 常态 | T7 |
+| G8 | gate 表上限/过期有实现（`gate.pas:76-80 SetLimits` + `QueueDepth:73`）但调参 + 信号回显接线未冻结（L3 codeServer888 §6 读面，TUI/信号后继） | 实现先于冻结 | 调参冻结（`GATE_DEFAULT_MAX_ENTRIES/EXPIRE_MS` 口径 + 超限宁超限不断 correctness 语义钉住）+ `QueueDepth` 读面文档冻结；回显接线后继书面 defer | T7 |
+| G9 | server gate × sched 门组合语义文档债：草案 §9“缺件”句仍挂着，但实现已有组合（bench combo + E4）；判定序/死锁自由/取消传播缺冻结文字 | 实现跑在文档前面 | 组合语义冻结：门序（session FIFO → 全局 lane）+ 死锁自由（排队者不占池位；accept/泵线程永不阻塞 `Enter`，只 `TryEnter`）+ 取消传播矩阵，CONTRACT 文字冻结 + 门测点名 | T7 |
+| G10 | 文档三处过期（R0 已列：draft 头旧数 + 本文件 P1 硬门句 + grok edit-hl 307 快照） | 收口后归档滞后 | 三处订正 + 本章为目标 8 单源（draft §8/§9 余文标注“执行见本章”，不动正文只加档案声明） | T1 |
+| G11 | 数字冻结只有 `test_sched` 单道锁，`check-modules.sh` 无 D37 数字断言（16/144、8/48、8/128、50 进 8 跑 42 排） | guard 只守方向不守数字 | `check-modules.sh` 增 D37 数字 guard（读源码常量断言，不复制数字二源；以 `test_sched` 为主锁，脚本为第二道） | T10 |
+| G12 | bench 重型波形不进门（reactor 256 / turn RunWave `BENCH_FAST=1` 跳过；`bench_turn_real` 阈值 `[未验证]`） | 重型波形在共享机上抖（C9/F2 实证 load~9 下超时/漂移），未做分级 | 分级冻结：快体进硬门（现状保持）+ 重型立 `bench-slow` 手动档（阈值文件落盘 + 方法留痕，不进 `bench-check` 默认门）或书面 defer，二选一裁决 | T10 |
+| G13 | TUI `Pool(1)` + complete 泵 + Hedge(2) 去留未裁决（UI 亲和 vs 注册表统一） | 边缘池未纳入收敛视野 | 一物一裁决：TUI 桥亲和单线程保持独立（书面豁免）/ complete 泵为调用方保活薄适配（零改）/ Hedge 归 core 内（零改）；裁决进 registry 注释 + CONTRACT 行 | T3 |
+| G14 | flock 已冻结，但 grok 式生产细节（独占排队者截流 + cancel 致 phantom 撤销，`file_operation_lock.rs:84-191`）在主仓的等价覆盖未点名 | E3 六项覆功能，极端语义未显式点名 |补两条等价门测（写者截流防饿死 + 取消无 phantom 残留）或书面证等价已覆，不改语义 | T5 |
+
+做对的保持项（零改动，guard 看守）：D37 门数字与判定序、flock 双门、会话是数据、gate FIFO（`gate.pas:310-353`）、C1–C11/H/F/SHUT/BUF 关停收尾（`FreeDeferred` + `RetainInFlight` + 有界 join + 阶段机）、
+门在池前（C3 瞬时准入提交后即 `Leave`）、C6 按长度分离、C8/C8.1 观测（`TurnStats` + `PoolPending/PoolStarted` + `FeederLive`）、F1 非阻塞准入 + 等位队列、C11 送达记账闭环。
+
+三仓借鉴落点（`reference-codebases.md` G 轮表 + 本轮独立复核，以本表为准；实现不 `uses` 对照仓）：
+借 grok 三级准入固定顺序 + 单 deadline + 单一 `-32016`（C3 三层门同形对齐）；借 grok 连接池 dedup + 在用不回收 + idle TTL/sweep（T8 细则）；
+借 grok 文件锁 FIFO + 独占截流 + cancel 撤销（T5）；借 grok 媒体分区 first-K（D37 六通道已同形，保持）；借 grok 通知三形态分级（后继候选，T10 书面冻结行，不在本章实现）；
+借 codex 有界 128 + 具名 `-32001` + 满丢 `warn` 三段式 shedding（C3/C10 已同形，保持）；借 codex 持久化单许可 + admitted 即承诺（H-B/H-C 已同形，保持）；
+借 codex 双循环读写分离（C4 已同形，保持）；借 opencode 调用点配额 8/4 按资源定数（D37 已同形，只借定数不借分散无门）。
+拒绝：codex 逐调用无界 `spawn`；opencode 无界 `AsyncQueue` + `offerUnsafe` 可丢压；grok per-session OS 线程 8MB + blocking `keep-alive=MAX` 闲置不退；
+leader 全 `unbounded` 通道；单一全局 FIFO（草案 §2.3 三家一致证据）。
+超越机会（本仓可写成门测/冻结文字的差异化）：管理收敛 + 按长度分离原则（C6，T1）；门在池前 + 排队者不占池位（T1/T7）；
+会话是数据 + 三件套进程级收敛（`SharedSchedGate` + `SharedPathLockTable` + session FIFO + 文件 lane，T7）；
+固定池内禁常驻阻塞任务（C4 根因，T3 注册表注释冻结）；释放不阻塞 reactor（C5-A，T4 采用时保持）；同连接 FIFO 保序但不串行执行（C5-B Inbox64 + 唯一 drain，T7 点名）；
+观测三指标 + 泄漏告警（T6）；C2→C6 accept 侧完整 shedding（保持；数字锁见 T10，行为由既有 C/H/F 门测锁死）。
+
+优先级（收益×风险排序）：T0 基线 > T1 重定义 + 文档真相（防按字面建错池，全后续前置）> T2 feeder 有界（唯一无界项，泄漏等价，风险最高）>
+T3/T4 注册表 + server 采用（结构收敛）> T5 flock 极端语义（小缺口，早闭环）> T6 观测三指标 + T7 N 路形状 + 组合冻结（可测性）>
+T8 连接复用（依赖 core 现货确认）/ T9 内存三池 profiling 门控（防过度设计）> T10 guards + bench 分级（锁死）> T11 总验收。
+
+## R2. 实施顺序总览（依赖、风险、收益排序）
+
+```text
+Wave 0  T0 基线审计（只读）—— 无前置；全后续的前置
+  → Wave 1  T1 文档真相（docs）+ T2 feeder 有界（provider）+ T5 flock 语义（tools）三路并行 —— 前置均为 T0；不同模块不同文件，并发度 3
+  → Wave 2  T3 池注册表（runtime）+ T9 profiling 门控（bench/docs）并行 —— 前置 T1（T3）/ T0（T9）；不同文件，并发度 2
+  → Wave 3  T4 server 三池进表（server）单刀 —— 前置 T3
+  → Wave 4  T6 观测三指标（runtime + bench）单刀 —— 前置 T3/T4
+  → Wave 5  T7 N 路形状 + 组合冻结（server tests/docs）单刀 —— 前置 T1/T4；三面同刀内串行
+  → Wave 6  T8 连接复用（provider/server）+ T10 guards + bench 分级（scripts/bench/docs）并行 —— 前置 T3（T8）/ T2–T7（T10）；不同文件，并发度 2
+  → Wave 7  T11 总验收 —— 前置全部；全绿后同步 ROADMAP §8，作者授权后提交
+```
+
+> 根因注记（2026-10-04 实测驱动，已定位并修复）：`test_daemon` 在 T4 落地后于
+> C4 之后挂起（C4 510ms 绿、C5 永不到；clean-base 12 连绿，T4 存在时 7 次挂起）。
+> 根因：SHUT 关停（`PoolShutdownBounded` → `ShutdownTimeout`）永久关闭池，
+> 而 T4 同名同配复用把已关池交还下段（C4→C5 同配 8/0 相邻），core 关后提交静默
+> 丢弃 → 客户端读侧永 block。修法：`TPoolRegistry.ReleasePool` + daemon 段收尾
+> 释三条目（下段重建新池，与 T4 前每段直建语义一致；recap-rebuild 保留作同段
+> 内异配安全网）。T3/T4/T6/T7/T10 按原计划全量落地；T8/T9 走计划内 B-defer
+> 分支（书面决议，非范围削减）。
+
+排序理由：审计与措辞先行防返工（G1 字面陷阱是最大风险）；T2/T5 只需 T0（与 T1 无文件重叠）故与 T1 同波三路并行，省一波；
+T9 只需 T0（bench/docs 只读 + 决议页）故与 T3 同波并行；server 采用在注册表之后（依赖方向）；观测在采用之后（快照以注册表口径为准）；
+N 路门测在组合冻结同波（语义与门测同源）；T8 只需 T3（与 T4–T7 的 server tests 无文件重叠，但为避与 T4/T6/T7 同改 server 代码/门测，排至 T7 之后）；
+T10 只需 T2–T7 的数字落定（与 T8/T9 无关）故与 T8 同波并行（scripts/bench/docs vs provider/server，不同文件）；收尾总验收。
+单模块纪律：每刀主模块唯一；跨模块只允许薄装配（快照读面/文面同步），禁止业务逻辑；T6/T7 分波串行（先后动 bench/门测与 server 门测，防同文件冲突）。
+
+## R3. 任务明细（问题→整改任务→验收标准）
+
+### T0 基线审计（前置：无；主模块：无，只读 + 落盘审计行）
+
+- 问题：G2–G9 现状无统一快照（池位点、feeder 上限、core 现货、热点、gate 调参），新刀必与现状冲突。
+- 根因：连续收口后无池域已立/剩余对照表。
+- 目标形态：一份审计表：每池 → 文件:行/上限/长度类/去留裁决；core 池符号在 pin `34e7968e` 存在性结论；热点剖析初值；gate 默认调参值。
+- 整改方案：只读；`grep` 池位点（`ThreadPool(` 全仓 + `FeederPool` + `TConnSink` cap）+ 在现有 core 检出（Makefile `NEXTPAS_CORE` 缺省 sibling 路径或显式覆盖）上只读查池符号存在性，不改 core；
+  需反哺时才按 AGENTS 规则 7 开新 worktree；bench 快跑取初值（`bench-check` 快体）+ 通读 `benchmarks/turn/bench_turn_real.lpr` 波形与阈值行（T10 分级前置）；
+  输出本章 R0 定稿 + ROADMAP §8 审计行（只增一行，不改旧正文）。
+- 涉及范围：docs 只增审计行；不碰 src/tests/bench。
+- API/架构调整：无。
+- 实现顺序：Wave 0 首刀。
+- 前置依赖：无。
+- 测试与验证：`sh scripts/check-modules.sh` exit 0 + `sh scripts/check-duplication.sh` exit 0 + `grep -c ThreadPool src/*.pas` 数复核 + core 符号查有结论（存在/缺席二选一，缺席即 T8 走 defer 分支）。
+- 性能要求：无（只读）。
+- 兼容性/迁移影响：零行为变更。
+- 完成标准：R1 全行有去向；core 现货结论落盘（T8 前置解除）；热点初值落盘（T9 前置解除）；审计行进 ROADMAP §8。
+
+### T1 目标重定义 + 文档真相（前置：T0；主模块：docs）
+
+
+- 问题：G1（字面陷阱）+ G10（三处过期）。
+- 根因：§8 初稿方向先于 C6 实证；收口后归档滞后。
+- 目标形态：收敛重定义冻结（管理收敛 + 按长度分离，C6 门测为证）；draft 头旧数订正为 21/20/五阈值；本文件 P1 硬门句订正为“sched 五阈值 + combo 已进硬门，重型波形见 T10 分级”；
+  grok edit-hl 快照注“307 为 2026-09-25 活体快照，现单全局 worker”；draft §8/§9 顶部加档案声明“执行见本章，余文备查”（不动正文）。
+- 整改方案：改 `docs/plans/concurrency-scheduling-draft.md` 头 + §6 C6 行措辞注（只加注，不改冻结行）+ 本文件 P1 行订正 + `reference-codebases.md` 对应行注；
+  ROADMAP §8 增目标 8 行（重定义一句话 + 本章指针，不改旧流水）。
+- 涉及范围：docs 5 文件；不碰 src/tests/bench。
+- API/架构调整：无（文字冻结，后续 T3/T7 的 CONTRACT 改字以此为准）。
+- 实现顺序：Wave 1，T0 之后。
+- 前置依赖：T0（措辞以审计表为准）。
+- 测试与验证：`make docs-check` 绿；`grep -rn "收敛为一个" docs/plans/concurrency-scheduling-draft.md` 仅剩历史行 + 重定义注；ROADMAP §8 有目标 8 行。
+- 性能要求：无。
+- 兼容性/迁移影响：纯文档；外部引用链接保持。
+- 完成标准：G1/G10 逐项闭环（一项一谓词）；后续刀的 CONTRACT 措辞与本刀一致（T11 抽查）。
+
+### T2 feeder 有界（前置：T0；主模块：provider）
+
+- 问题：G3（唯一无界线程项）。
+- 根因：活流桥接只补可观测未补准入。
+- 目标形态：feeder 上限（默认 = turn 池上限同值收敛或独立常量，二选一 T0 定；注入 `SetFeederMaxWorkers` 供门测）+ 满时具名 shed（fail-closed 可重试，`retryable:true` 同族，落 tool_result/error 不静默丢）+
+  `FeederLive` 峰值门测钉住；若 T0 证伪“core 侧已有界”（core 客户端自带界），则改为书面证伪 + 上限对齐 core 口径，不叠床加门。
+- 整改方案：`src/code888.provider.http.pas` 加 cap + `TryAcquire/Release`（复用 `core.sync` 既有原语，不新手写锁；sched gate 同形 `TryEnter` 优先）；
+  建流前取位、feeder 退出归还、`finally` 配对；满即具名错（不建流、不占位）；门测 `tests/provider/test_provider.lpr` +2（满 shed 具名 + 峰值恒定；红态缺符号/行为失败双段）。
+- 涉及范围：provider 实现 + provider 门测；不碰 runtime/server 语义。
+- API/架构调整：新增 `SetFeederMaxWorkers/FeederLivePeak`（provider 内聚；公开面仅测试/运维注入，不进 `TLLMProvider` 主面）。
+- 实现顺序：Wave 1，与 T1/T5 并行（不同模块；只需 T0，不需 T1 措辞）。
+- 前置依赖：T0（上限初值 + core 是否有界结论）。
+- 测试与验证：`make test-provider` 绿（含新增 2 项）+ `make test-runtime` 绿（无回归；feeder 为 provider 内聚，turn 语义零改）+ 全量 `make test` 绿（收尾 T11 复核，日常以两套件为准；命令以 Makefile 目标为准）。
+- 性能要求：单 turn 建流延迟零增加（快路径 `TryAcquire` 非阻塞）；`bench-check` 统一句（阈值零改动）。
+- 兼容性/迁移影响：大并发下新增具名 shed（此前无界恒收，改为有界 shed；fail-closed 可重试，客户端按 `retryable` 退避；wire 码沿用 `-32016` 同族，不新立码）。
+- 完成标准：feeder 峰值门测绿；`FeederLive` 在洪泛下恒 ≤ 上限；无 `Shutdown` 配对残留（`WaitAllTimeout` 有界收尾沿用既有语义）。
+
+### T3 池注册表（前置：T0/T1；主模块：runtime）
+
+- 问题：G2（无注册表）+ G13（去留未裁决）。
+- 根因：按刀追加建池。
+- 目标形态：新单元 `code888.runtime.pool`（命名池注册表：`Register(Name, MaxWorkers, LengthClass)` + `Acquire/Release` 薄面 + `Snapshot` 三指标初版 + 长度类枚举 `plcDispatch/plcTurn/plcPump/plcTeam/plcAux`；
+  跨长度必分池由注册表注释 + `check-modules` 章节锁冻结，不靠口头约定）+ team 池进表（同值搬运，行为零变；daemon 三池留待 T4）+
+  TUI/Hedge/complete 去留裁决书面（三行：TUI 亲和独立豁免 / complete 薄适配零改 / Hedge 归 core 零改）。
+- 整改方案：新建一单元 + `runtime.sched` 旁立（`uses` 仅 `core.thread.intf + core.sync`，已登记面，不新增 core 依赖；需新面则先改 registry + bridge §4；
+  如 `check-modules.sh` 有单元枚举需同步加白，以 `check-modules` 绿为准）；
+  注册表只做建池单源与快照，不做调度决策（决策仍归 `sched`，防两门打架）；team 侧 `TSubagentTeam` 建池经注册表（上限 `kTeamMaxMembers=8` 同值，行为零变）。
+- 涉及范围：runtime 新建一单元 + team 建池点；不碰 server 调度语义、不碰 TUI/Hedge 实现。
+- API/架构调整：新增 `code888.runtime.pool`（`TPoolRegistry` + `TPoolLengthClass` + `TPoolSnap`）；`module-registry.md` runtime 行 + bridge §4 同步登记（若有新 `uses`）。
+- 实现顺序：Wave 2，与 T9 并行（不同文件）。
+- 前置依赖：T0（位点表）+ T1（重定义措辞）。
+- 测试与验证：`make test-runtime` 绿（含注册表 3 项：建池单源/跨长度分池注释断言/快照初版）+ `check-modules` 绿 + `check-duplication` 绿。
+- 性能要求：注册表快照单锁读（`GStatsMu` 同形）；建池路径零额外阻塞。
+- 兼容性/迁移影响：同值搬运零行为变更；旧直调 `ThreadPool(` 位点逐个迁注册表，遗漏由 T10 池接线 guard 拦截（白名单：注册表实现内建池 + `tui.runtimeport.pas:722` TUI 豁免 + `tui.complete.pas` complete 薄适配 + core 内 Hedge；T10 落 guard 载体，此处只定名单）。
+- 完成标准：team 池经表建池（daemon 三池留待 T4）；`grep -rn 'ThreadPool(' src/` 仅剩白名单位点（复核谓词）；G13 三行裁决落盘（registry 注释 + CONTRACT 行）。
+
+### T4 server 三池进表（前置：T3；主模块：server）
+
+- 问题：G2 剩余（server 侧三池未进表）。
+- 根因：收敛分两步（runtime 先立表，server 后采用）。
+- 目标形态：`server.daemon.pas:2027-2035` 三池建池经注册表（`GConnMaxWorkers/GTurnMaxWorkers/GAsyncMaxWorkers` 值与语义逐字保持；关停编排 `WaitPoolDrainBounded + PoolShutdownBounded + 阶段机` 原样搬运）；
+  C5-A `FreeDeferred` + H-B/H-C 关后门 + F1 等位队列语义零改。
+- 整改方案：仅改三处建池调用点为注册表入口；关停顺序与阶段机不动；门测零新增（放行路由由既有 C6/C9/C10/H 全套件覆盖：`test_daemon` 全绿即回归锚）+
+  接线谓词：`grep -n 'Register\|PoolRegistry' src/code888.server.daemon.pas` 三处建池经表（值不动），改回直调即谓词红。
+- 涉及范围：server daemon 建池三行 + 注册表消费；不碰 turn 语义、不碰 reactor。
+- API/架构调整：无（调用点迁移；`SetConnMaxWorkers` 等注入签名恒同）。
+- 实现顺序：Wave 3 单刀（与 T5 已分波；T5 在 Wave 1）。
+- 前置依赖：T3（表已立）。
+- 测试与验证：`make test-server` 绿（`test_daemon` 全数 + `test_agent` 全数逐字绿，无新增即回归锚）+ 接线谓词绿 + `check-modules` 绿。
+- 性能要求：`bench-check` 统一句；C9 两档读数（`PoolStarted=8` 持平）零漂移。
+- 兼容性/迁移影响：零行为变更；运维注入值语义不变。
+- 完成标准：三池经表建池（谓词绿）；`test_daemon`/`test_agent` 全绿；C9/C10/F1 门测逐字绿。
+
+### T5 flock 极端语义（前置：T0；主模块：tools）
+
+- 问题：G14（phantom/截流未点名）。
+- 根因：E3 六项覆功能，极端语义未显式点名。
+- 目标形态：两条等价门测（独占排队者截流防写饿死 + 取消无 phantom 残留）或书面证等价已覆；语义零改。
+- 整改方案：`tests/tools/test_tools.lpr` +2（直驱 `flock`：独占等待者后到读排队 + 取消后同路径可立即重取）；实现零改（若门测红则修实现，不预设实现改动）。
+- 涉及范围：tools 门测（+ 实现iff红）；不碰 runtime/server。
+- API/架构调整：无。
+- 实现顺序：Wave 1，与 T1/T2 并行（不同模块；只需 T0）。
+- 前置依赖：T0。
+- 测试与验证：`make test-tools` 绿（含新增 2 项）+ `check-duplication` 绿。
+- 性能要求：无（纯语义门测）。
+- 兼容性/迁移影响：零。
+- 完成标准：两项绿或等价已覆书面证（门测注释 + CONTRACT §6.1 行）。
+
+### T6 观测三指标（前置：T3/T4；主模块：runtime；server tests/bench 薄装配豁免）
+
+- 问题：G6（三指标缺两角 + 闲置回收/泄漏告警零门测）。
+- 根因：观测随刀追加。
+- 目标形态：每注册池快照 `{Peak, HitRate(复用命中), DrainLeft(排空残留)}`（口径：线程池 `HitRate = 1 - 新起worker/任务数`（`StartedWorkerCount` 差值口径，worker 复用恒成立）；
+  连接复用（T8 如落地）为同路由复用命中，内存池（T9 如落地）为对象复用命中，本刀先落线程池口径，余两种预留字段零值）+
+  闲置回收语义（core 池惰性语义 + `ShutdownTimeout` 有界 join 沿用，不自建回收线程；断言：排空后 `PendingCount=0` + 关停丢弃配对，`StartedWorkerCount` 不预增）+
+  泄漏告警计数（关停丢弃 `ShutdownDropCount` 同族：`ShutdownDropped/DrainDropped/AsyncDropped` 已有，补池侧配对读面）；`TurnStats` + `ReactorBench` + `ConnDeliveryStats` 口径不动，只增注册表聚合读面。
+- 整改方案：注册表聚合快照（单锁一次取齐，`GStatsMu` 同形）+ `benchmarks/phase1/bench_phase1.lpr`（`bench-check` 实际跑的二进制）增 `poolReuse` 行 +
+  `benchmarks/sched/bench_sched.lpr` 同函数体镜像 + `scripts/bench-check.sh` 阈值行（5 轮最差 ×5 口径，与 combo 同口径）+ 门测 `test_sched` +2（命中 + 排空残留 `DrainLeft==0`；峰值已由 burst-50 覆盖）；
+  闲置回收只做语义冻结（core 惰性 + 有界 join），不建回收线程（拒第二套回收器）。
+- 涉及范围：runtime 注册表 + sched 门测 + bench 两文件 + bench-check 阈值行；server stats 只读消费。
+- API/架构调整：`TPoolSnap` 增两字段（`HitRate/DrainLeft`，余类预留零值）；`module-registry` 不动（无新 core 面）。
+- 实现顺序：Wave 4 单刀（与 T7 分波，防先后动 bench/门测与 server 门测冲突）。
+- 前置依赖：T3/T4（池已进表才有聚合口径）。
+- 测试与验证：`make test-runtime` 绿（含新增 2 项）+ `bench-check` 绿（含新增一行阈值，旧阈零改动）+ `make test-server` 绿（只读消费无回归）。
+- 性能要求：快照单锁；bench 新增行阈值按 5 轮最差 ×5 口径（与 combo 同口径）。
+- 兼容性/迁移影响：只增读面；旧计数器口径不动。
+- 完成标准：三指标逐池可读（线程池口径落定）；命中/排空门测绿；泄漏告警有数（关停丢弃配对读面）。
+
+### T7 N 路形状 + 组合冻结（前置：T1/T4；主模块：server；docs 同刀串行）
+
+- 问题：G7（N 路缺口）+ G8（调参未冻结）+ G9（组合文档债）。
+- 根因：E4 先落最小证据；实现跑在文档前面。
+- 目标形态：N 路门测（N=16 会话各提交 1 turn，总量 16 < C9 TIER_A 64：本门为形状证据非洪泛证据，C9 64/128 档仍为洪泛证据；
+  lane 混合：agent/file/meta 至少三 lane 各 ≥2 会话 + 三元同断言：同会话二次提交串行（同 id 次 turn 等待首 turn 完成）× 跨会话并行（16 首 turn 并行进入）× agent lane 峰值恒定 ≤8 + 排空零残留（`Completed==16` + `QueueDepth` 归零））+
+  gate 调参冻结（`GATE_DEFAULT_MAX_ENTRIES=10000/GATE_DEFAULT_EXPIRE_MS=0`（`gate.pas:28-29`）+ 超限宁超限不断 correctness + `QueueDepth` 读面）+
+  组合语义文字冻结（门序 session FIFO → 全局 lane；
+  死锁自由：排队者不占池位 + accept/泵线程永不阻塞 `Enter` 只 `TryEnter`；取消传播矩阵：turn 取消不波及后台 jobs（D32 沿用），`RequestCancel` 线程安全（S14 沿用）；
+  C5-B Inbox64 + 唯一 drain 语义保持：零改，TC-MS-008/008a 点名）+
+  回显接线后继书面 defer（TUI/信号，不在本章实现）。
+- 整改方案：`tests/server/test_agent.lpr` +1（N 路形状，会话语义形归 agent 文件为缺省；洪泛形才进 daemon，T0 确认缺省不变）+
+  `docs/server/CONTRACT.md` §3.2 E4 行增三段冻结文字 + `docs/session/CONTRACT.md` 交界行指针（只增文字，不改实现）+
+  `server.gate.pas` 调参常量注释冻结（值不动，只冻语义）。
+- 涉及范围：server 门测 + server/session CONTRACT 文字 + gate 注释；不碰调度决策实现。
+- API/架构调整：无（文字冻结 + 门测）。
+- 实现顺序：Wave 5 单刀（三面同刀内串行：实现注释 → 门测 → 文档）。
+- 前置依赖：T1（措辞）+ T4（池已进表，峰值口径稳定）。
+- 测试与验证：`make test-server` 绿（含新增 1 项；负例：测试注入将 agent lane 运行帽 8→2 → 新用例峰值断言红，还原即绿，沿 E4 小帽先例）+ `make docs-check` 绿。
+- 性能要求：N 路门测时长 bounded（总量 16，不开 256 常态；5s 关停活性门沿用；共享机高负载抖动按 C9 注记判读，不拿瞬态峰值当判据）。
+- 兼容性/迁移影响：零实现变更；草案 §9“缺件”句由本刀闭环（加“已闭环见本章”注）。
+- 完成标准：N 路门测绿 + 负例转红验证 + 组合文字冻结 + G8/G9 逐项闭环。
+
+### T8 连接复用（前置：T0 core 确认 + T3；主模块：server；provider 薄装配豁免）
+
+- 问题：G4（复用无细则）。
+- 根因：方向态无反哺项。
+- 目标形态（二选一，T0 定分支）：A（core 有现货）thin 复用 + 复用命中门测（`PoolHit` 计数 + 二轮同路由复用不断连）；B（core 无现货）书面 defer（不自建第二套池；反哺候选进 bridge §6 队列，不在本章实现）。
+- 整改方案：A 分支：provider 出站 `IHttpClient` 实例复用（装配单源持有，不每 turn 新建；provider 已登记 `http` 面，复用不新增 `uses`，新增则先改 registry + bridge；
+  复用命中计数器位点 T0 定（缺省 `provider.assemble` 装配单例复用计数，门测 entry-relative 差值））+ MCP 连接按级复用注释冻结；
+  B 分支：只写 docs（bridge §6 候选 + 本章 defer 行），零代码。
+- 涉及范围：A 分支：provider 装配 + server relay（如涉及）；B 分支：docs only。
+- API/架构调整：A 分支无公开面变化（装配内聚）；B 分支无。
+- 实现顺序：Wave 6，与 T10 并行（不同文件；与 T4/T6/T7 的 server 代码/门测错波，避同改冲突）。
+- 前置依赖：T0（core 现货结论）+ T3（复用计数进注册表口径如需）。
+- 测试与验证：A 分支：`make test-provider` 绿（含复用命中 1 项）+ `make test-server` 绿；B 分支：`make docs-check` 绿。
+- 性能要求：A 分支复用后握手次数下降（门测计数证，非墙钟口径）；`bench-check` 统一句。
+- 兼容性/迁移影响：A 分支零 wire 变更；B 分支零变更。
+- 完成标准：A/B 有且仅一分支落地；无第二套池；反哺候选如有则进 bridge 队列（worktree 纪律另行，不在本章波内）。
+- 决议（2026-10-04，B 分支落地）：core 有 `http.pool` 现货但 `http.pool.intf` 头注显式禁新消费者（单 owner 拓扑，`test_http_source_contracts` 锁定）→ 走 B 分支：零代码；defer 行见 `docs/nextpas-core-bridge.md` §6.11（含重入条件）；T9 决议页（`docs/plans/verify/pool-profile-20261004.md`）同决议。
+- 决议（2026-10-04，B 分支落地）：core 有 `http.pool` 现货但 `http.pool.intf` 头注显式禁新消费者（单 owner 拓扑，`test_http_source_contracts` 锁定）→ 走 B 分支：零代码；defer 行见 `docs/nextpas-core-bridge.md` §6.11（含重入条件）；T9 决议页（`docs/plans/verify/pool-profile-20261004.md`）同决议。
+
+### T9 内存三池 profiling 门控（前置：T0 热点证据；主模块：docs + bench；实现条件触发）
+
+- 问题：G5（盲建风险）。
+- 根因：方向先于实证。
+- 目标形态：profiling 门控结论（二选一）：热路径（帧缓冲/消息数组/patch/JSON 临时区有可量热点）→ 建小对象池（含高水位 + 超限直释不囤积 + 三指标进 T6 口径）；
+  不热 → 书面 defer（不建池；热点数据落盘备查）。
+- 整改方案：先跑热点（`bench_tui`/`bench_sched` 采样 + FPC `-gh`/HeapTrc 分配计数二选一：core bench 无分配计数现货则用后者，仍不新手写框架）+
+  结论落 `docs/plans/verify/pool-profile-<YYYYMMDD>.md` 一页（热点表 + 建/缓决议）；
+  建池分支才动代码（`core.mem.blockpool` 等 T0 确认现货面优先，不自建 slab）；建池实现不在本章 R4 验收内（触发时另立单模块刀，本章只验收决议页）。
+- 涉及范围：bench 跑测 + docs 决议页；实现分支另行排期，不在本章波内。
+- API/架构调整：建池分支：`module-registry` + bridge §4 先登记再实现（纪律；另行排期时执行）。
+- 实现顺序：Wave 2，与 T3 并行（bench/docs vs runtime，不同文件）。
+- 前置依赖：T0（热点初值）。
+- 测试与验证：profiling 页落盘 + `bench-check` 绿；建池分支另行验收（本章只验决议页 + `bench-check` 绿）。
+- 性能要求：建池分支快路径零回归（bench 阈零改动旧阈；另行验收时执行）。
+- 兼容性/迁移影响：defer 分支零变更；建池分支只复用可清零资源（会话状态/权限裁决/落轨事件永不池化，草案边界沿用；另行排期时执行）。
+- 完成标准：决议页落盘（建/缓二选一）；盲建为红线（无热点页不得建池）。
+
+### T10 guards + bench 分级（前置：T2–T7；主模块：scripts + bench + docs）
+
+- 问题：G11（单道锁）+ G12（重型无分级）。
+- 根因：guard 只守方向；重型波形抖动未分级。
+- 目标形态：`check-modules.sh` 增两段 guard（① D37 数字 guard：读源码常量 16/144、8/48、8/128 + 映射存在（`SchedChannelOf` 名例外 `run_agent→agent`/`image_generate→media` + 判定序全局优先；
+  50 进 8 跑 42 排行为由 `test_sched` 锁定，脚本只锁常量与映射存在，不断言 bench 数值）+ ② 池接线 guard：`src/` 非注册表 `ThreadPool(` 白名单（T3 名单），违例红）+
+  bench 分级冻结（快体进 `bench-check` 默认门保持 + 重型立 `bench-slow` 手动档：`bench_turn`/`bench_turn_real`/`bench_reactor` 全波形 + `bench_sched` 全量（`bench_turn_real` 先读后定阈或 defer，T0 已读）阈值文件落盘 + 方法留痕，不进默认门）+
+  后继候选书面冻结一行（grok 通知三形态等：方向备查，不实现）。
+- 整改方案：脚本增两段（`grep` 常量/映射 + 白名单 + 失败具名，沿既有 `layer()` 范式）+ 新增 `bench-slow` Makefile 目标（重型波形手动聚合，不进默认门）+
+  `benchmarks/` 阈值文件 + `scripts/bench-check.sh` 分档注释（默认门不动）+ docs 两行（bench 分级口径 + 后继候选）。
+- 涉及范围：scripts + Makefile + benchmarks + docs；不碰 src 语义。
+- API/架构调整：无。
+- 实现顺序：Wave 6，与 T8 并行（不同文件）。
+- 前置依赖：T2–T7（数字与快照落定；与 T8/T9 无关）。
+- 测试与验证：`sh scripts/check-modules.sh` exit 0 + 双负例转红（`kSchedGlobalMaxRunning` 改 17 即红 + 非注册表直调 `ThreadPool(` 加一处即红，还原即绿）+ `make bench-check` 绿 + `make bench-slow` 手动绿。
+- 性能要求：guard 本身毫秒级；bench 阈值旧阈零改动。
+- 兼容性/迁移影响：脚本红即停（K5.4 沿用）；bench-slow 不卡 CI。
+- 完成标准：双 guard 绿 + 双负例咬合 + 分级文档冻结 + 后继候选行落盘。
+- 落地（2026-10-04）：双 guard 进 `scripts/check-modules.sh`（D37 数字 16/144·8/48·8/128 + 名例外 + 全局优先判定序；池接线白名单 registry+TUI 豁免+subagent 过渡期）；双负例已咬合（改 17 即 `D37-NUM` 红；tools.meta 加直调即 `POOL-WIRING` 红，还原即绿）；T7 压帽负例另行咬合（agent 帽 8→2 时旧断言挂 E4 后而非干净红，改 tightened-assertion `P_<=2` 即 `x N16` 干净红 110/1/0，还原即绿 111/0/0）；`bench-slow` 新目标落地（四二进制 + `build/bench-slow.log` + 参考阈值 `benchmarks/bench-slow-thresholds.txt` 备查）；`poolReuse` 阈值 `sched.Pool.poolReuse:10800`（200ms 门窗 5 轮最差 2.16ms×5；旧阈零改动）；分级口径冻 `docs/tui/PERFORMANCE.md` §4.1b + `bench-check.sh` T10 注；后继候选行（grok 通知三形态）同 §4.1b 一行。
+
+
+### T11 总验收（前置：全部；主模块：无，验收 + 同步 + 提交）
+
+- 问题：全章收口。
+- 根因：—。
+- 目标形态：全绿 + ROADMAP §8 同步 + 作者授权后提交。
+- 整改方案：跑 R4 最终验收流程（见下）；任一步红即停并回写对应行；全绿后同步 ROADMAP §8（目标 8 一行：重定义 + 门测数 + bench 口径）与本章状态；
+  worktree/分支删除等待用户确认（卫生纪律）。
+- 涉及范围：docs 状态行 + git 提交（作者执行）。
+- API/架构调整：无。
+- 实现顺序：Wave 7 末刀。
+- 前置依赖：T0–T10 全绿。
+- 测试与验证：R4 流程全绿（通过/失败/跳过数逐项记录）。
+- 性能要求：`bench-check` 全断言通过（含新增行），旧阈零改动。
+- 兼容性/迁移影响：提交信息 `feat(runtime/server): 目标8 池收敛 + 多会话形状落定`（作者定稿）；CHANGELOG 快照滚动沿既有纪律。
+- 完成标准：R4 全绿 + ROADMAP §8 同步 + 提交（作者授权）。
+
+## R4. 最终验收流程（严格、可执行）
+
+> `NEXTPAS_CORE` 缺省为 Makefile 的 sibling 路径（`$(ROOT)/../nextPas/core`）；仅 sibling 缺席时显式覆盖（`make NEXTPAS_CORE=/path/to/nextPas/core …`）。
+> 禁止把 `NEXTPAS_CORE.pin` 的 rev 哈希当路径传。
+
+```sh
+git worktree list && git status --porcelain && git log --oneline -3
+sh scripts/check-modules.sh && sh scripts/check-duplication.sh && make docs-check
+make test-runtime && make test-provider && make test-tools
+make test-server
+make bench-check
+git status --short && git branch -vv && git worktree list
+```
+
+口径（逐项记录通过/失败/跳过数，任一步红即停）：
+
+1. `check-modules` + `check-duplication` + `docs-check` 全绿（含 T10 双 guard：D37 数字 + 池接线白名单；T1 措辞抽查：`grep -rn "收敛为一个" docs/plans/concurrency-scheduling-draft.md` 仅历史行 + 重定义注）。
+2. `test-runtime` 绿（含 `test_sched` 23（21+2 T6）+ 注册表 3（T3）全数；`test_jobs` 20 逐字绿；`test_team/test_coord` 零回归）。
+3. `test-provider` 绿（含 T2 feeder 2 项；T8 复用命中如 A 分支 +1）。
+4. `test-tools` 绿（含 T5 2 项或等价已覆书面）。
+5. `test-server` 绿（含 T7 N 路 1 项（`test_agent` 缺省）+ C6/C9/C10/H 全套件逐字绿；`test_agent/test_daemon/test_rpc/test_transport/test_superset/test_http` 全数；T4 接线谓词绿）。
+6. `bench-check` 全断言通过（含 T6 `poolReuse` 新行（`bench_phase1` + 镜像 + 阈值行）；旧阈零改动；重型波形按 T10 分级在 `bench-slow` 不在默认门内）+ `make bench-slow` 手动绿。
+7. `git status/worktree/branch` 可说明（改动清单明确；worktree 删除等待用户确认，不自行 `remove`）。
+
+## R5. 审查记录（3 轮 + 并发优化，已执行，落盘前修复）
+
+- 完整性审查：R1 全行（G1–G14）逐行对 R3（T0–T11）：G1→T1、G2→T3/T4、G3→T2、G4→T8、G5→T9、G6→T6、G7/G8/G9→T7、G10→T1、G11/G12→T10、G13→T3、G14→T5；
+  本轮补遗：通知三形态落 T10 后继候选行（无任务遗漏）；C5-B Inbox64 点名补入 T7（R1 声称与明细一致）；C2→C6 声称收敛为“数字锁 + 既有门测锁死”（与 T10 范围一致）；
+  依赖无遗漏（T8 core 确认、T9 热点证据均为 T0 前置；T10 仅需 T2–T7）；验收项无遗漏（每刀有门测形、谓词或 docs-check 行；T9 建池实现另行排期，本章只验决议页）。
+- 一致性审查：T3/T4 与已冻结 C6 无冲突（注册表只做建池单源，不做调度决策；跨长度分池由注册表长度类 + 注释冻结，与 C6 分离形态同向；T3 只动 team、daemon 留待 T4，无重叠）；
+  T2 上限收紧与 C10 shed 语义同向（具名可重试，不新立码）；T6 只增读面不改旧计数器口径；T7 零实现变更（文字 + 门测），与单模块纪律一致；
+  T8 B 分支与“禁第二套池”一致；T9 盲建红线与反过度设计一致；Wave 1 三路（docs/provider/tools）/ Wave 2 两路（runtime/bench-docs）/ Wave 6 两路（provider-server/scripts-bench-docs）
+  均无同文件冲突；T6/T7 分波串行。过度设计检查：未新增 test/bench 框架；未引入 io_uring；未扩表面范围（TUI/CLI 零业务改）。
+- 可执行性审查：每刀修改对象到文件/函数/键级；验证命令均为现存 Makefile/scripts 目标（`test-runtime/test-provider/test-tools/test-server/bench-check/docs-check/check-modules/check-duplication`，
+  R4 已修正 `NEXTPAS_CORE` 传 rev 哈希 bug：缺省 sibling 路径，禁止传哈希）；完成标准均为可断言谓词（门测数 + guard exit code + 双负例咬合 + 阈值零改动）；
+  T7 N 形落定（16 会话 ×1 turn + 三 lane + 三元断言 + 缺省 `test_agent` + 压帽负例）；T6 口径落定（线程池 HitRate 公式 + `bench_phase1` 主落点 + 排空谓词）；
+  T8/T9 二选一分支各有谓词（计数器位点/决议页路径落定）；T10 `bench-slow` 为新建目标（非“如立”）；core 反哺如触发走 worktree 纪律（另行，不在本章波内）。
+- 并发优化：Wave 1 三路并行（T1+T2+T5：T2/T5 只需 T0）+ Wave 2 两路并行（T3+T9）+ Wave 6 两路并行（T8+T10：T10 仅需 T2–T7，与 T8 无关）；
+  Wave 0/3/4/5/7 全串行；总 8 波（省一波），最大并发度 3，读多写少，写任务窄并发。T0 只读可与任何波并行重跑（审计刷新）。
+
+本章为目标 8 可施工化最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
+

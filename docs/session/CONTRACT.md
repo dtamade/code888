@@ -359,4 +359,8 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 
 ---
 
+## 7. 与 server 门序交界（T7 冻结指针，目标 8）
+
+多会话门序语义（session FIFO → 全局 lane、死锁自由、取消传播、C5-B Inbox64、gate 调参）的冻结正文见 [`../server/CONTRACT.md`](../server/CONTRACT.md) T7 行；本模块只保证 session 侧三件事：同会话跨连接串行（`TSessionGateTable` FIFO 排号语义）、`QueueDepth` 读面诚实、超限宁超限不断 correctness。两边措辞冲突时以 server 侧 T7 行为准。
+
 本文件作为 session 层稳定契约。后续所有模块契约都必须与此对齐。

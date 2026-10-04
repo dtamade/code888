@@ -96,12 +96,15 @@
 | 门 50 并发峰值（峰值 ≤ agent 帽 8） | 9.21ms/op（含 50 线程建池） | 46500µs | 排空零残留，峰值恒 ≤8 |
 | 路径锁读写（同路径双读共享 + 写独占） | 336.00µs/op | 1680µs | 同路径串行，异路径互不干扰 |
 | 端到端组合（4 会话 × 2 turn：gate FIFO × sched 峰值） | 1.62ms/op | 8100µs | 8 turn 全完成 + 峰值 ≤8 + 排空零残留 |
+| 池注册表聚合快照（建池 + 2 任务 + 快照，T6） | 2.16ms/op | 10800µs | 快照名/峰值/命中/排空四断言，单锁一次取齐 |
 
 > 取数：`benchmarks/sched/bench_sched.lpr`（与 bench_phase1 同函数体快跑，无 git 夹具；
 > 回归门仍以 bench_phase1 输出为准，bench-check 五项全 PASS）。
 > 口径边界：以上为**调度器自身成本**（纯决策 + 门 + 路径锁 + 会话组合），非端到端 agent 延迟；
 > 真实延迟大头仍是 LLM 首 token 与工具执行，调度器只保证排队有界、拒绝具名。
-> 单 op 含义：combo 一项 = 8 turn 全完成（4 会话 × 2 turn 真并发，峰值 ≤8，排空零残留）。
+> 单 op 含义：combo 一项 = 8 turn 全完成（4 会话 × 2 turn 真并发，峰值 ≤8，排空零残留）；poolReuse 一项 = 注册表建池 + 2 任务 + 快照一次取齐。
+> bench 分级（目标 8 T10）：快体进 `bench-check` 默认门（上表阈值）；重型波形（`bench_turn`/`bench_turn_real`/`bench_reactor` 全波形 + `bench_sched` 全量）走 `make bench-slow` 手动档，输出落 `build/bench-slow.log`，参考阈值见 `benchmarks/bench-slow-thresholds.txt`（备查，不进门；秒级波动见 N11/C8.1 注记）。
+> 后继候选（方向备查，不实现）：grok 通知三形态（notification mutants）的调度可观测对等。
 > 基准基座：core main 在途 bench.report 编译崩溃（`bench.report.pas:472` 内错，
 > 无改动复现），本轮以 `/tmp/core-stable-2b77443/core` 稳定基座取数（仓规可覆盖设计）。
 

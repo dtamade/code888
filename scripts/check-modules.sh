@@ -665,4 +665,74 @@ if [ "$fail" -eq 0 ]; then
   echo "check-modules: git new API single-source (StatusDetailed/DiffWorkingTreeEx/DiffWithOptions, no legacy calls)"
   echo "check-modules: W2 session single-source (index no facade cycle, no direct track writes, TUI via facade)"
 fi
+
+# T10 目标 8 双 guard（见 docs/remediation.md 目标 8 章 T10）：
+# (a) D37 数字 guard：读源码常量（全局 16/144、agent 8/48、turn 8/128）+
+#     映射存在（SchedChannelOf 名例外 run_agent→agent / image_generate→media +
+#     判定序全局优先）。50 进 8 跑 42 排等行为由 test_sched 锁定，脚本只锁
+#     常量与映射存在，不断言 bench 数值。
+SCHEDF="$SRC/code888.runtime.sched.pas"
+d37const() {
+  if ! grep -qE "^  $1 = $2;" "$SCHEDF"; then
+    echo "D37-NUM: code888.runtime.sched.pas: $1 期望 $2（D37 冻结，改值先改 test_sched + CONTRACT）"
+    fail=1
+  fi
+}
+d37const kSchedGlobalMaxRunning 16
+d37const kSchedGlobalMaxQueued 144
+d37const kSchedAgentMaxRunning 8
+d37const kSchedAgentMaxQueued 48
+d37const kSchedTurnMaxRunning 8
+d37const kSchedTurnMaxQueued 128
+if ! grep -q "run_agent" "$SCHEDF" || ! grep -q "image_generate" "$SCHEDF"; then
+  echo "D37-MAP: code888.runtime.sched.pas: SchedChannelOf 名例外缺失（run_agent→agent / image_generate→media）"
+  fail=1
+fi
+if ! grep -q "ARunningGlobal >= ALimits.GlobalMaxRunning" "$SCHEDF"; then
+  echo "D37-ORDER: code888.runtime.sched.pas: 判定序全局优先缺失（SchedDecide 先查全局再查通道）"
+  fail=1
+fi
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: D37 frozen (16/144, 8/48, 8/128 + name exceptions + global-first order)"
+fi
+
+# (b) 池接线 guard：src/ 非注册表 ThreadPool( 白名单（T3 名单 + 过渡期一行）。
+#     注释行不算调用点（{…} 跨行块 + // 行尾双剥离；字符串字面量先清空）。
+#     白名单：code888.runtime.pool（注册表实现，建池单源）+
+#     code888.tui.runtimeport（TUI 亲和独立豁免，T3 裁决）+
+#     code888.runtime.subagent（过渡期 nil 回落；T3 注释“届时直建分支删除”，
+#     生产注入未接线前保留；tools.complete 薄适配现零位点，出现即红复核）。
+#     其余 src 文件出现即红。
+poolhits=$(for f in "$SRC"/*.pas; do
+  unit=$(basename "$f" .pas)
+  case "$unit" in
+    code888.runtime.pool|code888.tui.runtimeport|code888.runtime.subagent) continue ;;
+  esac
+  sed "s/'[^']*'//g" "$f" | awk -v u="$unit" '
+    BEGIN { c=0 }
+    {
+      s=$0
+      while (1) {
+        if (c) {
+          i=index(s, "}");
+          if (i == 0) { s=""; break }
+          s=substr(s, i+1); c=0; continue
+        }
+        i=index(s, "{"); j=index(s, "//");
+        if (j > 0 && (i == 0 || j < i)) { s=substr(s, 1, j-1); break }
+        if (i == 0) break
+        k=index(substr(s, i+1), "}");
+        if (k == 0) { s=substr(s, 1, i-1); c=1; break }
+        s=substr(s, 1, i-1) substr(s, i+k+1)
+      }
+      if (s ~ /ThreadPool\(/) print u": "FNR": "s
+    }'
+done | head -5)
+if [ -n "$poolhits" ]; then
+  printf '%s\n' "$poolhits" | while IFS= read -r line; do echo "POOL-WIRING: src/$line（非注册表直建池，须经 code888.runtime.pool 注册表或入白名单）"; done
+  fail=1
+fi
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: pool wiring single-source (registry + TUI exempt + subagent transitional)"
+fi
 exit "$fail"
