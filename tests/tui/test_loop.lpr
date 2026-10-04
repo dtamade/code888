@@ -2936,6 +2936,84 @@ begin
   CheckEqual('', Err, 'subscribe fallback carries no error');
 end;
 
+{ D-UDS-L1 接线：启动决议纯面 + 节流纯面 + 跟随轮询缺席组 + loop 链路注入
+  （零 daemon 可测；daemon-backed 见 test_daemon `d uds wired pollfollow`）。 }
+procedure TestDUdsResolveSock;
+begin
+  CheckEqual('', TuiUdsResolveSock('', ''), 'empty home empty sock');
+  CheckEqual('/x/a.sock', TuiUdsResolveSock('/x/a.sock', '/h/.code888'),
+    'explicit wins');
+  CheckEqual('/x/a.sock', TuiUdsResolveSock('  /x/a.sock  ', '/h/.code888'),
+    'explicit trimmed');
+  CheckTrue(Pos('codeServer888.sock',
+    TuiUdsResolveSock('', '/h/.code888')) > 0, 'default name');
+end;
+
+procedure TestDUdsPollDue;
+begin
+  CheckTrue(TuiUdsPollDue(0, 100), 'never polled due');
+  CheckFalse(TuiUdsPollDue(1000, 2000), 'within window not due');
+  CheckTrue(TuiUdsPollDue(1000, 6000), 'window elapsed due');
+end;
+
+procedure TestDUdsPollFollowAbsent;
+var
+  LList, LSnap, LErr: string;
+  R: TUdsSnapRoute;
+begin
+  R := TuiUdsPollFollow('/tmp/code888-d-absent-abcdef.sock', '', '',
+    LList, LSnap, LErr);
+  CheckTrue(R = urLocal, 'absent group falls back local');
+  CheckEqual('', LErr, 'group fallback carries no error');
+  CheckEqual('', LList + LSnap, 'group fallback empty bodies');
+end;
+
+procedure TestDUdsLoopLinkAbsent;
+var
+  Sess: TuiSession;
+  Lp: TuiAppLoop;
+  Th: TTuiTheme;
+  Pump: TLoopStatePump;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TuiAppLoop.Create(Sess, nil, Th);
+  try
+    CheckEqual('', Lp.UdsSockForTest, 'default unlinked local');
+    Lp.SetUdsLink('/tmp/code888-d-absent-abcdef.sock', '');
+    CheckEqual('/tmp/code888-d-absent-abcdef.sock', Lp.UdsSockForTest,
+      'link injected once');
+    Lp.PumpUdsLink;
+    CheckEqual('', Sess.UdsError, 'absent poll keeps error clear');
+    CheckTrue(Pos('旧帧', Sess.StatusLinePreview) = 0,
+      'absent poll zero disturbance');
+    { 节流臂：首轮已记时，同 tick 内第二轮即未到点，直接跳过（无错无扰动） }
+    Lp.PumpUdsLink;
+    CheckEqual('', Sess.UdsError, 'throttled poll keeps error clear');
+    CheckTrue(Pos('旧帧', Sess.StatusLinePreview) = 0,
+      'throttled poll zero disturbance');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+  Pump := TLoopStatePump.Create;
+  try
+    CheckFalse(Pump.PumpUdsFollow(nil, '/tmp/x.sock', '', 's'),
+      'nil session fail-closed');
+    Sess := MakeLoopSession;
+    try
+      Sess.SetUdsError('stale-err');
+      CheckTrue(Pump.PumpUdsFollow(Sess, '', '', ''),
+        'local clears stale error');
+      CheckEqual('', Sess.UdsError, 'stale error cleared');
+    finally
+      Sess.Free;
+    end;
+  finally
+    Pump.Free;
+  end;
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -3003,6 +3081,10 @@ begin
   T.Test('d2 uds route pure', @TestD2UdsRoute);
   T.Test('d2 uds subscribe req', @TestD2UdsSubscribeReq);
   T.Test('d2 uds absent fallback', @TestD2UdsAbsentFallback);
+  T.Test('d uds resolve sock', @TestDUdsResolveSock);
+  T.Test('d uds poll due', @TestDUdsPollDue);
+  T.Test('d uds pollfollow absent', @TestDUdsPollFollowAbsent);
+  T.Test('d uds loop link absent', @TestDUdsLoopLinkAbsent);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

@@ -1281,6 +1281,47 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - **未碰**：`PERFORMANCE.md` 阈值与 `bench_tui.lpr` 常量（归 D8）、
   server http 行为、Makefile、core；旧节文字零改。
 
+## 40.1 D-UDS-L1 收尾冻结（2026-10-04；§40 后追加，只增不改旧节）
+
+> 范围：L1 收尾可施工口径冻结。旧 §40 判据不变，本节只冻结去留与接线形状。
+
+- **A/B 裁决 = A 保持摘要**：daemon `state/get` 摘要形（`server.agent`
+  `HandleStateGet` 六字段）即 L1 收尾的快照消费终值，供跟随/排队/状态面
+  消费；渲染仍走本地桥。全量消息 UDS 直渲新方法本轮不建（新 RPC 面 +
+  渲染切换成本超出 L1 收尾价值，后刀另立任务）。
+- **术语二分**：短连接称**订阅声明**（`code888/event/subscribe` 覆盖写跟随集，
+  发后即关连接），长连接称**事件流**（`code888/event` 帧持续消费 + cursor
+  续传，属后刀）。函数名 `TuiUdsSubscribe` 保持（改名成本 > 收益），注释冻结。
+- **错误映射表**（`ISnapshotPort` 签名不动；本地轨 `PollSnapshot(False)` 仍=无更新）：
+
+  | 路由 | 含义 | 调用方动作 |
+  |------|------|------------|
+  | `urLocal` | 空路径/缺席未达 | 静默回本地，`AErr=''`，清 UDS 错行 |
+  | `urDaemon` | 达且终态 ok | 消费摘要，清 UDS 错行 + 清 stale |
+  | `urHardError` | 达而硬错 | 置 UDS 错行（`SessionViewSnapshotErrorText`），禁回退 |
+
+- **超时/不重试表**：读写限时沿 `udsrpc` `kUdsRead/WriteTimeoutMs=15s` 单源；
+  缺席回本地（不记错不重试循环），硬错不重试不回退；跟随轮询节流为 loop 侧
+  时间戳比对（`TuiUdsPollDue`，5000ms 状态面节律），不新增全局节流器。
+- **接线形状**：启动点经 `udssnap` 薄 helper 一次决议
+  （决议序：显式路径（调用方给定时）> 缺省 `<Code888Home>/codeServer888.sock`
+  > 空即 `--local`；当前 `code888 tui` 无 `--uds` 旗标（`tui takes no arguments`），
+  装配点显式参数固定 `''` 即恒走缺省，显式臂由 `TuiUdsResolveSock` 纯面承载
+  （门测锁定），CLI 旗标后刀另加；
+  token 经 `UdsLocalToken` 只读；0700/僵尸/就绪沿 `discover` 纯面，失败
+  fail-closed 回本地）→ loop 节流 `PumpUdsFollow` → 会话既有 setters +
+  新增 `SetUdsError/ClearUdsError` 错行。`tui → server.*` 仍仅 `udssnap` 一处
+  例外；`launch/loop/services` 只调 `udssnap`，不直引 server。
+- **长连接设计冻结（实现排后刀）**：首帧快照 + 心跳 + 256 backlog 口径借
+  opencode `handlers/event.ts` 形；resume/heartbeat 借 codex
+  `relay.v1.proto` 形；per-session inbox + 先连后起借 grok `demux.rs` +
+  `pager-bin connect_or_spawn` 形；拒照抄异语言公开 API、无新增常驻线程、
+  无第二 codec（`TThread` 代码行零命中，注释除外）。
+- 门测：`test_loop` `d uds resolve sock/poll due/pollfollow absent/loop link
+  absent`（零 daemon 接线）+ `test_daemon` `d uds wired pollfollow`
+ （daemon-backed 取数 + 缺席回退 + 硬错禁回退）+ `test_session`
+  `uds snapshot error map`（置错行/清错行）。
+
 ---
 
 本文件作为 tui 层稳定契约。

@@ -1535,3 +1535,93 @@ git status --short && git branch -vv && git worktree list
 - 并发优化：Wave 0（2 路并行）+ 波间全串行；Wave 2 内三刀因同涉 config schema 串行；总并发度 2，读多写少。core 反哺（MemoryLimitBytes/QUIC 门面）按需新开 worktree，不在本章波内。
 
 本章为 codeServer888 可施工化最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
+
+---
+
+# D. L1 只读面收尾：TUI 经 UDS 快照订阅服务端补齐（2026-10-04 立项）
+
+> 目标：把 L1 从“D2 纯面已落、未接生产”推到可验收收尾。范围只含已确认缺口，不扩长连接全流式、不新增第二 codec/第二内核。
+> 主源：`docs/plans/codeServer888.md` §3a/§3b/§5/§12 L1 + §9d 行；TUI 契约 `docs/tui/CONTRACT.md` §40 D2；守卫 `scripts/check-modules.sh` D2 行 + `docs/tui/tests/focused-gate.md` TC-DEP-003 L1 注记。
+> 方法：一次一波，波内独立文件可并行，跨波串行；CONTRACT 先行；core 缺口走 worktree 反哺；测试只认 `nextpas.core.test`。
+> 执行顺序：D-A → D-B → D-C → D-D → D-E（D-A docs-only 可 2 路并行；D-B/D-C 写窄并发≤2 不同文件；D-D/D-E 串行）。
+
+## D0 范围与非目标（冻结）
+
+- 在内：`udssnap` 生产接线（discover→路由→取数→状态/跟随面）、服务端最小补齐（摘要口径冻结 + 全量方法去留裁决 + 订阅声明语义冻结）、`PollSnapshot` 错误面最小区分、守卫/文档/门测补齐、短连接成本与韧性下限（超时/硬错诚实）。
+- 在外（书面 defer，不建任务）：长连接事件持续消费 + cursor 续传全实现（后刀 L3 方向）、全量消息 UDS 直渲渲染切换（渲染仍走本地桥）、QUIC/P2P/多 hub/入站监听、第二 codec/第二 TUI 内核、hub 真对端六项（沿 ROADMAP 2026-10-03 DEFERRED）。
+- L1 收尾 DONE 定义：TUI 经 UDS 跑通列表/快照摘要/订阅声明并接到真实 surfaces（状态条/跟随面可观察），硬错禁回退可演示，守卫绿，`test-server + test-tui` 绿 + 手动三命令有记录。
+
+## D1 问题 → 根因 → 目标形态 → 整改任务 → 验收标准（全量映射，无遗漏）
+
+| # | 问题（事实） | 根因 | 目标形态 | 整改任务 | 验收标准 |
+|---|---|---|---|---|---|
+| G-D1 | `udssnap` 零生产调用点：`src/` 内仅自身定义 + 内部互调，`tests/tui/test_loop.lpr:2903-2933` 三用例外无 `launch/loop/runtimeport` 接线（grep 实证） | D2 只做纯面 + 薄取数，未排接线刀 | 取数接到真实 surfaces：sock 路径注入一次，列表/摘要进入跟随/排队/状态面，渲染仍走本地桥（头注口径） | T-D1：`launch` 注入 sock 路径一次 + `loop/services` 或 `session.statusbar` 消费摘要（只读，不持可写 Session；`check-modules` D2 例外内） | `grep -rn "TuiUdsFetch\|TuiUdsSubscribe" src --include=*.pas` 在 `udssnap` 外 ≥1 生产调用；`make test-tui` 绿；`D2-TUI-SERVER-USES` 仍绿 |
+| G-D2 | 服务端 `state/get` 只回摘要（`server.agent.pas:2784-2800` 6 字段），全量消息 UDS 直渲无方法（`udssnap.pas:14-18` + CONTRACT §40 头注明示后刀） | L1/L2 只冻摘要面，全量方法未裁决 | 口径冻结二选一并落字：A 保持摘要（跟随/排队/状态面够用，渲染本地桥）或 B 薄新增只读快照全量方法（复用 `HandleStateGet` + 消息切片，不碰 runtime 状态机） | T-D2：server 域裁决 A/B 并落 `docs/server/CONTRACT.md` + `codeServer888.md` §9d 行；选 B 则加 `server.schema` + `server.client` 构造器 + `server.agent` 只读 handler + `udsrpc` 通道件 | CONTRACT 有 A/B 字面；选 B 时 `test_rpc/test_agent/test_daemon` 新增只读形绿且旧形零变；选 A 时 grep 全量方法名零命中且文档写明 defer 理由 |
+| G-D3 | 短连接订阅只做覆盖写跟随集声明，长连接推送 + cursor 续传无消费端（头注 `:19-20` + CONTRACT §40 后刀） | `EmitEvent` 有过滤（`agent.pas:3123-3172`）但 TUI 无长持消费 | L1 收尾语义冻结为“声明式订阅”：短连接声明 + 本地轮询呈现；长连接只出设计冻结（帧形/心跳/cursor/isReplay 口径），不实现 pump | T-D3：`TuiUdsSubscribe` 语义改注“声明非流” + `codeServer888.md` §3a/`docs/tui/CONTRACT.md` §40 补长连接设计冻结节（含首帧/心跳/cursor 口径，借 opencode 首帧 connected/心跳 + codex resume/heartbeat 形，拒照抄 API） | 文档有声明/流二分字面；`TuiUdsSubscribeReq` 仍经 `server.rpc` 单源；无新增常驻线程/第二 pump（grep `TThread` 在 tui.udssnap 零命中） |
+| G-D4 | `PollSnapshot` False 含无更新语义，不可直接判错（CONTRACT §40:1260），`SessionViewSnapshotErrorText` 纯文案无端口级触发 | Bool 窄口把无更新与失败混为一值 | 最小错误面：不改 `ISnapshotPort` 签名，UDS 侧用 `TUdsSnapRoute` 三态 + `AErr` 文案触发快照错行，本地轨保持 False=无更新 | T-D4：`udssnap` 调用方按 `urHardError` 置错行、`urLocal/urDaemon-ok` 清错行；`docs/tui/CONTRACT.md` §40 补错误映射表 | `test_tui_session` 新增错行触发/清除两例绿；本地 `PollSnapshot` 语义零变（`runtimeport` 零改或仅注释） |
+| G-D5 | daemon 事件生产者缺：对端取消归因/先决码呈现/shed 来源注记待 L1 长连接后刀（CONTRACT §40:1259-1261 defer） | server 有 `EmitEvent` 通道但三信号生产者未接 daemon 真相 | L1 收尾只接已落地三路（排队位/stale/本端取消，同 setters），三缺路保持文案先行 + 生产者设计冻结，不虚构接线 | T-D5：状态条三路保持，缺路加 `TODO(L1-next)` 注 + server CONTRACT 登记生产者后刀清单 | `grep -rn "TODO(L1-next)" src/code888.tui.* src/code888.server.agent.pas` ≥3 处且门测仍绿；无假接线（peer-cancel/shed 门测仍为纯文案面） |
+| G-D6 | 发现拉起调用方缺：`discover` 纯面就绪但 TUI 内无 `stat/connect/ping/spawn` 调用方（grep 未找到） | Wave 3 只建纯面 + `cli.serverops` 复用，TUI 侧未排调用刀 | TUI 启动点一次决议：缺省 `<Code888Home>/codeServer888.sock` → 显式 `--uds` 覆盖 → 空即 `--local`；0700/僵尸/就绪沿 `discover` 纯面 + `cli.serverops` 同形，不自研第二发现 | T-D6：`launch`（或其薄 helper）经 core facade 做 `DiscoverDefaultSockPath/DirIsPrivate/StaleCleanupWanted/ReadyToConnect` 组装 + `UdsLocalToken` 取 token；失败 fail-closed 回本地并记因（走 T2 记因同道或状态条错行） | 非空 home 下缺席 socket 演示回本地；`Discover*` 在 TUI 生产调用 ≥1；0600/0700 越权路径有 fail-closed 门测或手动记录 |
+| G-D7 | “订阅”一词误导：短连接覆盖写易被误读为流式订阅 | 命名沿 server 方法名，未做声明/流二分 | 术语冻结：短连接称“订阅声明”，长连接称“事件流”；注释 + CONTRACT 同字 | T-D7：`udssnap` 单元头 + CONTRACT §40 + focused-gate 注记三处同改术语，不改函数名（改名成本 > 收益，注释冻结） | 三处 `grep -rn "订阅声明" docs/tui/CONTRACT.md src/code888.tui.udssnap.pas docs/tui/tests/focused-gate.md` 均命中 |
+| G-D8 | 短连接逐次拨号/鉴权/关连接，无心跳/退避/cursor/isReplay（性能与稳定性下限缺） | L1 只做跑通，未做韧性下限 | L1 下限冻结：沿 `udsrpc` 15s 读写限时 + `Reached/Ok` 三态诚实；重试只限缺席回本地，硬错不重试不回退；长连接韧性（心跳/退避/cursor/isReplay）设计冻结，实现排后刀 | T-D8：`udssnap` 头注补超时/不重试表 + 调用方节流（复用 `complete` 50ms 防抖同值或状态面节流，不新增全局节流器）；`codeServer888.md` §5 本地行补 UDS 长连接目标形 | 缺席/硬错两态可演示且文案不同；`grep -rn "kUdsReadTimeoutMs\|kUdsWriteTimeoutMs" src/code888.server.udsrpc.pas` 仍为单源；无新增重试循环（grep `Sleep\|Retry` 在 udssnap 零命中） |
+| G-D9 | 守卫/文档/门测未覆盖新接线：D2 守卫仅锁文件存在，TC 只有纯面三例，无 daemon-backed E2E | D2 门测只做零 daemon 可测（absent fallback） | 守卫扩到调用点、文档同字、门测加真 daemon 段 | T-D9：`check-modules.sh` D2 规则补调用点白名单（仍禁 `tui→server.*` 第二处）；`tui-allowlist.md` + focused-gate TC-D27/TC-DEP 补 L1 接线两例；`test_loop` 加 daemon-backed 取数一例（复用 `test_daemon` UDS 具柄形，不自建 daemon） | `check-modules + check-duplication + docs-check` 全绿；新增门测命名含 `uds-wired` 且先红后绿有记录 |
+| G-D10 | L1 DONE 证据缺：手动三命令（`control/ping + HTTP /readyz + session list`）无本轮记录；ROADMAP §8 计数未回写 | Wave 3 验收行未执行回写 | 证据闭环：命令 + 通过/失败/跳过数落盘 ROADMAP §8 与本章 D-E | T-D10：按 D-E 最终验收跑三命令 + `make test-server/test-tui` 并回写 | ROADMAP §8 有 L1 收尾流水行；本章 D-E 有命令实录（时间 + 退出码 + 摘要） |
+| O1 | 三仓首帧/心跳/backlog 可借未借（opencode `handlers/event.ts:9-48` 首帧 connected/256/心跳；codex `relay.v1.proto:5-43` resume/heartbeat；grok `demux.rs:110-555` per-session inbox） | D2 未做三仓对照落字 | 长连接设计冻结吸收三则，拒照抄 API/类型 | T-O1：并入 T-D3 设计冻结节（借鉴/拒绝/理由三列） | 文档有三仓行 + `reference-codebases.md` 回链，无 `uses` 三仓 |
+| O2 | 单机唯一/选主/僵尸清理可借未全借（grok `leader/file-lock` + `pager-bin connect_or_spawn` 先连后起；codex pid/lock/startup 三件） | 发现纯面已有，调用方未定 | T-D6 调用方必须先连后起 + pid 互斥 + 探活失败删 pid/unlink 重建，不自举两次 | T-O2：并入 T-D6（对照 grok connect_or_spawn 形） | 同 T-D6 验收 + 文档写明先连后起 |
+| O3 | 跟随排队可写/取消两端同见已在 L3 本地落地，可为 L1 摘要消费提供现成语义 | 未连起来 | L1 摘要消费直接复用 L3 排队/取消语义，不另立跟随语义 | T-O3：并入 T-D1/T-D5（排队位/取消 latch 复用 setters，不新增状态字） | 无新增跟随状态字（grep 新增 `FFollow*` 零命中或有清单理由） |
+
+## D2 波次（依赖序，跨波串行；波内独立文件可并行）
+
+- Wave D-A（docs-only，2 路并行）：A1 口径冻结（T-D2 裁决 A/B + T-D3 声明/流二分 + T-D7 术语 + T-D8 下限表 + O1 设计冻结节，文件 `docs/tui/CONTRACT.md` §40 后追加 §40.x + `docs/server/CONTRACT.md` 对应行 + `docs/plans/codeServer888.md` §9d/§12 L1 行补时间戳）与 A2 守卫/门测规约（T-D9 规约先行：`check-modules.sh` D2 行注 + `tui-allowlist.md` + 两份 focused-gate 补用例描述，不改 src）。验收：`make docs-check` 绿。
+- Wave D-B（TUI 接线，单刀串行，写窄并发 1）：T-D1 + T-D4 + T-D6 + T-D7 注释 + O2/O3（文件 `src/code888.tui.udssnap.pas` 注释 + `src/code888.tui.launch.pas` 或新建薄 helper + `src/code888.tui.loop*.pas/session.statusbar*` 消费点其一，不同函数但同波串行）。验收：`make test-tui` 绿 + D2 守卫绿 + 缺席回本地演示。
+- Wave D-C（server 最小补齐，前置 D-A；与 D-B 不同文件可并行 2 路，但合前 D-A 必须绿）：T-D2 实现（选 A 则零代码只文档；选 B 则 `src/code888.server.schema.pas + client.pas + agent.pas + udsrpc.pas` 薄增）+ T-D5 登记（server CONTRACT 后刀清单 + `TODO(L1-next)` 注）。验收：`make test-server` 绿；选 B 时新旧形双绿。
+- Wave D-D（韧性下限 + 门测补齐，前置 D-B/D-C）：T-D8 节流注 + T-D9 门测实现（`tests/tui/test_loop.lpr` daemon-backed 一例 + `tests/server/test_daemon.lpr` 复用段断言）+ T-D5 文案锁。验收：`make test-server test-tui` 绿 + 探针红绿记录。
+- Wave D-E（证据收口，前置 D-D）：T-D10 三命令 + 全门 + ROADMAP 回写。验收：见 D-E 最终验收流程。
+
+## D3 API/架构调整（显式）
+
+- 公开 API：不新增 TUI 公开函数（`TuiUdsFetchList/FetchSnapshot/Subscribe + RouteOf + SubscribeReq` 保持）；选 B 时 server 新增只读方法名经 `server.schema` 登记后再定（本章不预设名，禁 `fast-snap` 臆造名——全仓零命中）。
+- 架构：`tui → server.*` 仍仅 `udssnap` 一处例外（`check-modules.sh D2-TUI-SERVER-USES`）；server 禁回指 tui；`ISnapshotPort` 签名不动；渲染仍走本地桥；编解码仍经 `server.rpc/client` 单源；发现仍经 `server.discover` 纯面 + core facade。
+- 若 D-A 裁决与本节冲突，以 D-A 冻结字面为准并同步改本节（单源：CONTRACT > 本章）。
+
+## D4 测试与验证（按改动范围选级，见 `docs/testing.md` 三级门）
+
+- 日常增量：改 TUI 跑 `make test-tui`，改 server 跑 `make test-server`；跨层改两套都跑。
+- 守卫：`check-modules + check-duplication + docs-check` 任一红即停。
+- 新增门测命名：`uds-wired-fetch`（TUI daemon-backed 取数）、`uds-snapshot-error-map`（T-D4 错行映射）、server 选 B 时 `state-full-readonly`（只读全量形）。
+- 先红后绿：每新增门测记录先红断言（缺调用点/缺方法时红）再绿；探针类（守卫）做故意引用验红再删探针回绿。
+- 重门留给 D-E：`bench-check`（阈值零改）+ `check-tui-snapshots`（G28 显式调用，不进日常门）+ `check-server-e2e.py` UDS 握手段。
+
+## D5 性能要求
+
+- 短连接阈值零新增：沿 `udsrpc` 15s 读写限时单源；调用方节流复用既有 50ms 防抖或状态面节流，不新增全局节流器；`bench_tui.lpr` 常量 + `bench-check.sh` THR 表零改动。
+- 长连接性能（心跳/cursor/inbox）只出设计冻结数字（沿 opencode 256 backlog 形 + L3 isReplay 口径），不立新阈值；真阈值排后刀 bench 钉数。
+- 退化线：`VIEWPORT_200R≤16ms` 等既有硬门保持；`make bench-check` 绿。
+
+## D6 兼容性/迁移影响
+
+- 行为变化仅三处且均为加法或 fail-closed 回退：缺席回本地（旧行为即本地直读，零变）；硬错由静默本地变为报错展示（纪律允许的唯一可见变化，CONTRACT 行注明）；摘要消费只增状态/跟随面行文案，不改渲染主列。
+- 配置/协议兼容：不新增 config 键；不改既有 RPC 形；选 B 时新方法只增不改旧 `state/get` 摘要形；`--local` 保留；`--uds` 显式覆盖保持。
+- 文档同步：`docs/tui/CONTRACT.md` §40.x + `docs/server/CONTRACT.md` + `codeServer888.md` §9d/§12 + 两份 focused-gate + `tui-allowlist.md` 同批改；CHANGELOG 按 G28 纪律本轮不滚（D-E 注明）。
+
+## D-E 最终验收流程（严格可执行，逐行记录通过/失败/跳过）
+
+```sh
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-modules && NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-duplication && make docs-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-server test-tui
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make bench-check
+python3 scripts/check_server_e2e.py
+git status --short && git branch -vv && git worktree list
+```
+
+- 手动三命令（与 `make` 同轮记录退出码 + 摘要）：`control/ping` + HTTP `/readyz` + `session list`（缺席 daemon 时回本地路径亦记为通过并注明）。
+- 任一步红即停并回写本章对应行；全绿后同步 `docs/plans/ROADMAP.md` §8 流水 + 本章状态，作者显式授权后提交。worktree/分支删除等待用户确认。
+
+## 附录 D-A 审查记录（3 轮 + 并发优化，已执行）
+
+- 完整性审查：G-D1..G-D10 + O1..O3 共 13 项逐行对 D1/D2，无遗漏；D2 波内每项有文件级落点；验收项无遗漏（每行有门测/命令/grep 谓词）。初稿遗漏 `discover` 调用方与术语二分，已补 G-D6/G-D7。
+- 一致性审查：D-A docs-only 先行，D-B/D-C 跨域并行但合前 D-A 绿；D-B 内同属 TUI 装配链故单刀串行；无过度设计（长连接实现/全量直渲切换/新 config 键/第二 codec 均书面拒）；`ISnapshotPort` 不动与 T-D4 错误映射无矛盾（UDS 侧三态 + 本地轨 False 保持）；选 A/B 分支与 D3 单源声明一致。
+- 可执行性审查：每刀修改对象到文件/函数/键级；验证命令均为现存 Makefile/scripts 目标；完成标准均为可断言谓词（grep 计数/门测名/退出码）；长连接/全量直渲以设计冻结收敛，无无法验收项。
+- 并发优化：D-A 2 路并行（CONTRACT 三文件 vs 守卫三文件，不同文件）；D-B 单刀串行（同属 TUI 装配链，写窄并发 1）；D-C 与 D-B 2 路并行（server vs tui，不同文件，合前 D-A 绿）；D-D/D-E 串行；总并发度 ≤2，读多写少。core 反哺按需新开 worktree，不在本章波内。
+
+本章为 L1 收尾可施工最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
+

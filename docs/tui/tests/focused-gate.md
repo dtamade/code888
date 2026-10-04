@@ -263,6 +263,10 @@
 > `server.udsrpc/discover/rpc/client`（L1 UDS 快照订阅客户端面，不改 server
 > 行为；见 `docs/tui/CONTRACT.md` §40）。server 仍禁回指 tui，无环。
 > 守卫：`scripts/check-modules.sh` `D2-TUI-SERVER-USES`（udssnap 外新增即红）。
+> **D-UDS-L1 收尾（2026-10-04，§40.1）**：短连接称订阅声明、长连接称事件流；
+> `launch` 经 `udssnap` 薄 helper 一次决议路径，`loop` 节流消费摘要到跟随/
+> 状态面（渲染仍走本地桥），硬错置 UDS 错行禁回退。
+> 门测：`test_loop` `uds wired pollfollow` + `test_session` `uds snapshot error map`。
 
 **TC-DEP-004**：反哺边界（D27 强制）
 

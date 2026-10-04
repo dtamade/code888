@@ -3131,6 +3131,8 @@ begin
     Exit;
   { M12 后置刀: per-connection 订阅过滤——白名单非空且不含该 kind 则丢弃。
     M14 R2: 跟随会话维合取——sessionIds 非空且不含该 sessionId 则丢弃。
+    TODO(L1-next): 对端取消归因 / 排队先决码 / shed 来源注记三生产者后刀
+    （通道与过滤已就绪，TUI 侧文案先行，见 server CONTRACT §11）。
     专用递归锁：事件在池线程（turn hook）产生，subscribe/initialize 在连接
     线程写 FSubKinds；hook 回调可发生在 FTableMut 持锁上下文，故不能共用表锁。 }
   FSubMut.Acquire;

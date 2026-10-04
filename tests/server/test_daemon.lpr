@@ -38,6 +38,10 @@ uses
   code888.server.client,
   code888.server.udsrpc,
   code888.server.superset,
+  code888.tui.udssnap,
+  code888.tui.theme,
+  code888.tui.session,
+  code888.tui.loop.services,
   code888.provider,
   code888.provider.fake,
   { daemon 夹具（TClient / Client* / PoolClientOpen / TAcceptCfg / ServeAcceptTask
@@ -1191,6 +1195,138 @@ begin
     ClientClose(C);
   end;
   CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l2 daemon loop exited after shutdown');
+end;
+
+{ D-UDS-L1 接线 daemon-backed：TUI 薄 helper 直驱真 daemon（TuiUdsFetchList /
+  FetchSnapshot / Subscribe / PollFollow 全组）：列表与种子快照达且 ok，
+  未知 id 硬错禁回退，缺席回本地静默。驱动的是 shipped 单元本体，非重实现。 }
+procedure TestDUDSWiredPollFollow;
+const
+  DW_TOKEN = 'sekret-token';
+var
+  C: TClient;
+  I: Integer;
+  R: TUdsSnapRoute;
+  LList, LSnap, LErr: string;
+  Sessions: TJsonValue;
+  Sess: TuiSession;
+  Pump: TLoopStatePump;
+begin
+  GUdsPath := '/tmp/code888-dw-' + IntToStr(GetTickCount64) + '.sock';
+  GHome := '/tmp/code888-dw-home-' + IntToStr(GetTickCount64);
+  if Exists(GHome) then
+    RemoveAll(GHome);
+  MkdirAll(GHome);
+  GUdsDone := Event;
+  Pool.Submit(@UdsDaemonTask);
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  CheckTrue(C.Conn <> nil, 'dw uds connect retried until ready');
+  if C.Conn = nil then
+  begin
+    CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'dw daemon loop exited after shutdown');
+    Exit;
+  end;
+  C.Buf := '';
+  C.Pos := 1;
+  ClientSend(C,
+    '{"jsonrpc":"2.0","id":9,"method":"code888/auth","params":{"token":"' + DW_TOKEN + '"}}');
+  CheckTrue(ClientSend(C,
+    '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"dw-s1","root":"/tmp"}}') <> '',
+    'dw seed session created over direct conn');
+  ClientClose(C);
+  { TUI 列表 helper：达且 ok，sessions 数组在场 }
+  R := TuiUdsFetchList(GUdsPath, DW_TOKEN, LList, LErr);
+  CheckTrue(R = urDaemon, 'dw list uses daemon: ' + LErr);
+  CheckTrue(LList <> '', 'dw list body non-empty');
+  Sessions := JsonParse(LList).Root.ObjectGet('sessions');
+  CheckTrue(Sessions.IsValid and (Sessions.Kind = jnkArray), 'dw list sessions array present');
+  { TUI 快照 helper：种子 id 达且 ok 且带 id }
+  R := TuiUdsFetchSnapshot(GUdsPath, DW_TOKEN, 'dw-s1', LSnap, LErr);
+  CheckTrue(R = urDaemon, 'dw snapshot uses daemon: ' + LErr);
+  CheckTrue(Pos('dw-s1', LSnap) > 0, 'dw snapshot carries id');
+  { 未知 id：硬错禁回退（非 urLocal），文案非空 }
+  R := TuiUdsFetchSnapshot(GUdsPath, DW_TOKEN, 'dw-nope-xyz', LSnap, LErr);
+  CheckTrue(R = urHardError, 'dw unknown snapshot hard error not fallback');
+  CheckTrue(LErr <> '', 'dw hard error carries message');
+  { TUI 订阅声明 helper：达且 ok，空错 }
+  R := TuiUdsSubscribe(GUdsPath, DW_TOKEN, 'dw-s1', LErr);
+  CheckTrue(R = urDaemon, 'dw subscribe declares: ' + LErr);
+  CheckEqual('', LErr, 'dw subscribe clean error');
+  { 整组轮询：达且 ok，三体均有 }
+  R := TuiUdsPollFollow(GUdsPath, DW_TOKEN, 'dw-s1', LList, LSnap, LErr);
+  CheckTrue(R = urDaemon, 'dw group poll uses daemon: ' + LErr);
+  CheckTrue((LList <> '') and (LSnap <> ''), 'dw group bodies non-empty');
+  { 整组轮询硬错：未知 id 组 → urHardError（非 urLocal），文案非空 }
+  R := TuiUdsPollFollow(GUdsPath, DW_TOKEN, 'dw-nope-xyz', LList, LSnap,
+    LErr);
+  CheckTrue(R = urHardError, 'dw group unknown hard error not fallback');
+  CheckTrue(LErr <> '', 'dw group hard error carries message');
+  { PumpUdsFollow → UdsError 状态面：daemon 成功清错行 + 清 stale }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Pump := TLoopStatePump.Create;
+  try
+    { 干净态 daemon 成功：无错可清 → False（无需重渲），stale 照清 }
+    Sess.SetFollowStale(True);
+    CheckFalse(Pump.PumpUdsFollow(Sess, GUdsPath, DW_TOKEN, 'dw-s1'),
+      'dw pump daemon clean no redraw');
+    CheckTrue(Pos('stale', Sess.StatusLinePreview) = 0,
+      'dw pump daemon clears stale');
+    { daemon 成功清陈旧错行：预置错 → True + 清空 }
+    Sess.SetUdsError('stale-err');
+    CheckTrue(Pump.PumpUdsFollow(Sess, GUdsPath, DW_TOKEN, 'dw-s1'),
+      'dw pump daemon clears');
+    CheckEqual('', Sess.UdsError, 'dw pump daemon error clear');
+    CheckTrue(Pos('旧帧', Sess.StatusLinePreview) = 0,
+      'dw pump daemon zero disturbance');
+    { PumpUdsFollow → UdsError 状态面：未知 id 硬错置错行禁回退 }
+    CheckTrue(Pump.PumpUdsFollow(Sess, GUdsPath, DW_TOKEN, 'dw-nope-xyz'),
+      'dw pump hard error needs redraw');
+    CheckTrue(Sess.UdsError <> '', 'dw pump hard error surfaces');
+    CheckTrue(Pos('旧帧', Sess.StatusLinePreview) > 0,
+      'dw pump hard error line shows');
+    { 回到成功再清错行（禁粘滞） }
+    CheckTrue(Pump.PumpUdsFollow(Sess, GUdsPath, DW_TOKEN, 'dw-s1'),
+      'dw pump recovers');
+    CheckEqual('', Sess.UdsError, 'dw pump recovery clears');
+  finally
+    Pump.Free;
+    Sess.Free;
+  end;
+  { 缺席组：回本地静默 }
+  R := TuiUdsPollFollow('/tmp/code888-dw-absent-' + IntToStr(GetTickCount64) + '.sock',
+    '', '', LList, LSnap, LErr);
+  CheckTrue(R = urLocal, 'dw absent group falls back local');
+  CheckEqual('', LErr, 'dw absent group silent');
+  { 收尾：直连 auth + shutdown 停 daemon；发完即关，ack 由循环退出见证 }
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  if C.Conn <> nil then
+  begin
+    C.Buf := '';
+    C.Pos := 1;
+    ClientSend(C,
+      '{"jsonrpc":"2.0","id":98,"method":"code888/auth","params":{"token":"' + DW_TOKEN + '"}}');
+    ClientSend(C, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(C);
+  end;
+  CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'dw daemon loop exited after shutdown');
 end;
 
 { L2-2 通道件 E2E（export 形）：同连 create → 通道 UdsSessionExport 取 Doc
@@ -4000,6 +4136,7 @@ begin
   T.Test('L3 dual-end cancel across conns (codeServer888 L3 cancel daemon)', @TestL3DualEndCancelAcrossConns);
   T.Test('L2-4 uds channel permission rules (codeServer888 L2)', @TestL24UdsChannelPermissionRules);
   T.Test('L2 uds channel absent falls back (codeServer888 L2)', @TestL2UdsChannelAbsent);
+  T.Test('d uds wired pollfollow (D-UDS-L1 daemon-backed)', @TestDUDSWiredPollFollow);
   T.Test('L2 daemon list render edges (codeServer888 L2)', @TestL2DaemonListRenderEdges);
   T.Test('discover paths (L1 codeServer888 §3b)', @TestDiscoverPaths);
   T.Test('stuck writer teardown bounded (B11)', @TestDaemonStuckWriterTeardownBounded);

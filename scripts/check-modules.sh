@@ -611,9 +611,16 @@ fi
 # tui → server.* 仅 udssnap 一处可出现（UDS 快照订阅客户端面，只读使用
 # server.udsrpc/discover/rpc/client）；其余 tui 单元新增 server 引用即红。
 # 注释行不算引用；tests 下的门测引用不在此列（产品面 only）。
+# D-UDS-L1 接线存在门：launch 经 udssnap 薄 helper 决议路径 + loop 节流消费
+# 缺任一即红（防纯面回退）。
 tuidsshits=$(grep -rn --include='*.pas' 'code888\.server\.' "$SRC"/code888.tui.*.pas 2>/dev/null | grep -v 'src/code888.tui.udssnap.pas' | grep -v -E "\{[^}]*code888\.server\.|//.*code888\.server\.|\(\*.*code888\.server\." | head -5)
 if [ -n "$tuidsshits" ]; then
   printf '%s\n' "$tuidsshits" | while IFS= read -r line; do echo "D2-TUI-SERVER-USES: $line"; done
+  fail=1
+fi
+udswirehits=$(grep -rln --include='*.pas' -E 'TuiUdsResolveSock|PumpUdsFollow|SetUdsLink' "$SRC"/code888.tui.launch.pas "$SRC"/code888.tui.loop.pas "$SRC"/code888.tui.loop.services.pas 2>/dev/null | head -5)
+if [ -z "$udswirehits" ]; then
+  echo "D2-UDS-WIRED: launch/loop wiring via udssnap helpers missing"
   fail=1
 fi
 
