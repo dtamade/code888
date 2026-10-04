@@ -36,10 +36,12 @@ uses
   code888.session,
   code888.provider,
   code888.provider.fake,
+  code888.hooks,
   code888.runtime,
   code888.runtime.subagent,
   code888.runtime.steer,
   code888.tools,
+  code888.tools.base,
   code888.workspace.permission,
   code888.runtime.sched,
   code888.runtime.pool,
@@ -265,6 +267,9 @@ begin
     BenchBlackBoxInt64(Trunc(Snap.HitRate * 1000) + Snap.Peak);
   finally
     Reg.Free;
+  end;
+end;
+
 { ── D 章 T6：team 池三指标（真成员跑空：Started/排空/Pending 峰值；
   排空残留即 raise，回归可感知；echo 零睡，快迭代） ── }
 procedure BenchTeamPoolStats(const ACtx: IBenchContext);
