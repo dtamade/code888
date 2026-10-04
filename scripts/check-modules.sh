@@ -660,6 +660,35 @@ if [ -n "$s20bhits" ]; then
   printf '%s\n' "$s20bhits" | while IFS= read -r line; do echo "S20B-TUI-NO-DIRECT-LIST: $line"; done
   fail=1
 fi
+# (d) F-series pins：50 帽 / 100 阈 / 50ms 防抖走单源常量（禁手写字面漂移：
+#     命中上限经 FtsCapHits(kFtsRecallMax)，阈值经 FtsShouldUseIndex(kFtsIndexUseThreshold)，
+#     防抖经 GlobalSearchShouldFetch(kGlobalSearchDebounceMs)；单源定义处与门测断言除外）。
+fpinhits=$(grep -rn --include='*.pas' -E 'FtsCapHits\(50\)|FtsShouldUseIndex\(100\)' "$SRC" 2>/dev/null | grep -v -E "\{[^}]*(FtsCapHits\(50\)|FtsShouldUseIndex\(100\))|//.*(FtsCapHits\(50\)|FtsShouldUseIndex\(100\))|\(\*.*(FtsCapHits\(50\)|FtsShouldUseIndex\(100\))" | head -5)
+if [ -n "$fpinhits" ]; then
+  printf '%s\n' "$fpinhits" | while IFS= read -r line; do echo "F-PIN-DRIFT: $line"; done
+  fail=1
+fi
+# (e) F-series diff 门：跨会话文本面经 TuiDiffSessionsText 单源（禁 TUI 侧第二套 LCS）；
+#     跨会话占位文字残留即红（TREE 占位已由 F-series Wave 4c 真入口取代）。
+fdiffhits=$(grep -rn --include='*.pas' -E 'LCS|levenshtein|edit.distance' "$SRC/code888.tui."*.pas 2>/dev/null | grep -v -E "src/code888\.tui\.tree\.pas|\{[^}]*(LCS|levenshtein)|//.*(LCS|levenshtein)|\(\*.*(LCS|levenshtein)" | head -5)
+if [ -n "$fdiffhits" ]; then
+  printf '%s\n' "$fdiffhits" | while IFS= read -r line; do echo "F-DIFF-SINGLE-SOURCE: $line"; done
+  fail=1
+fi
+ffreezehits=$(grep -rn "跨会话对比 = 文档占位\|跨会话对比保持文档占位" "$ROOT/docs/tui/TREE.md" 2>/dev/null | head -5)
+if [ -n "$ffreezehits" ]; then
+  printf '%s\n' "$ffreezehits" | while IFS= read -r line; do echo "F-FREEZE-PLACEHOLDER: $line"; done
+  fail=1
+fi
+# (d2) F-series debounce 门：50ms 防抖走 kGlobalSearchDebounceMs 单源消费
+#     （定义 nodemodal.pas:109；唯一消费 GlobalSearchShouldFetch；
+#     会话搜索路径内标识耦合字面 50 仅定义一行可出现，注释行除外；
+#     T5 自有 TUI_COMPLETE_SUBSTRING_DEBOUNCE_MS 不在本域）。
+fdebouncehits=$(grep -rn --include='*.pas' -E 'LastKeyMs|ShouldFetch|Debounce' "$SRC/code888.tui.session.nodemodal.pas" "$SRC/code888.tui.session.keyroute.pas" 2>/dev/null | grep -E '\b50\b' | grep -v -E "\{[^}]*50|//.*50|\(\*.*50" | grep -v -E "kGlobalSearchDebounceMs *= *50" | head -5)
+if [ -n "$fdebouncehits" ]; then
+  printf '%s\n' "$fdebouncehits" | while IFS= read -r line; do echo "F-PIN-DEBOUNCE: $line"; done
+  fail=1
+fi
 
 if [ "$fail" -eq 0 ]; then
   echo "check-modules: git new API single-source (StatusDetailed/DiffWorkingTreeEx/DiffWithOptions, no legacy calls)"

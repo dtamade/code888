@@ -41,7 +41,9 @@ uses
   code888.tui.slash,
   code888.tui.tree,
   code888.tui.layout,
-  code888.tui.session.export;
+  code888.session.export,
+  code888.tui.session.export,
+  code888.tui.session.nodemodal;
 
 var
   GPrev, GCurr: TBuffer;
@@ -466,6 +468,62 @@ begin
   ACtx.SetBytes(10000 * 48);
 end;
 
+{ F-series Wave 5a: 搜索/对比结构上限 bench（计时内只跑纯面：
+  TuiSearchTree 全文子串 + TuiDiffSubtree LCS + Fallback 逐行一 hit +
+  SessionDiffStrings 双面；不断言跨机 wall-clock，只挡 O(n2) 结构回归）。 }
+procedure BenchFSearchTree(const ACtx: IBenchContext);
+var
+  V: array of Integer;
+  N: Integer;
+begin
+  N := TuiSearchTree(GExportTree, GExportRoot, 'export line 5000', V);
+  BenchBlackBoxInt64(N + Length(V));
+  ACtx.SetBytes(10000);
+end;
+
+procedure BenchFDiffSubtree(const ACtx: IBenchContext);
+var
+  V: array of TuiDiffItem;
+  St: TuiDiffStats;
+begin
+  St := TuiDiffSubtree(GExportTree, GExportRoot, GExportRoot, V);
+  BenchBlackBoxInt64(St.Total + Length(V));
+  ACtx.SetBytes(10000);
+end;
+
+procedure BenchFFallbackScan(const ACtx: IBenchContext);
+var
+  V: array of Integer;
+  I: Integer;
+  Msgs: array of string;
+begin
+  SetLength(Msgs, 200);
+  for I := 0 to 199 do
+    Msgs[I] := 'fallback line ' + IntToStr(I) + ' padding 0123456789';
+  V := GlobalSearchFallback(Msgs, 'line 150');
+  BenchBlackBoxInt64(Length(V));
+  ACtx.SetBytes(200 * 48);
+end;
+
+procedure BenchFSessionDiff(const ACtx: IBenchContext);
+var
+  LA, LB: array of string;
+  I: Integer;
+  Stats: TSessionCompareStats;
+  Items: TSessionCompareItems;
+begin
+  SetLength(LA, 200);
+  SetLength(LB, 200);
+  for I := 0 to 199 do
+  begin
+    LA[I] := 'session line ' + IntToStr(I);
+    LB[I] := 'session line ' + IntToStr(I + 1);
+  end;
+  Items := SessionDiffStrings(LA, LB, Stats);
+  BenchBlackBoxInt64(Stats.Total + Length(Items));
+  ACtx.SetBytes(200 * 48);
+end;
+
 { 采样窗口（ms）：BENCH_MIN_MS 环境覆盖（Makefile/scripts 文档化旋钮；
   缺省/非法 → 100ms 旧行为）。长窗口降负载抖动与量化噪声。 }
 function BenchMinDuration: TDuration;
@@ -704,7 +762,11 @@ begin
       .Add('tui.Delta.append-10k', @BenchDeltaAppend10k)
       .Add('tui.Render.viewport-200r', @BenchRenderViewport200R)
       .Add('tui.Layout.assemble', @BenchLayoutAssemble)
-      .Add('tui.SessionExport.markdown-10k', @BenchSessionExport10k);
+      .Add('tui.SessionExport.markdown-10k', @BenchSessionExport10k)
+      .Add('tui.F.search-tree', @BenchFSearchTree)
+      .Add('tui.F.diff-subtree', @BenchFDiffSubtree)
+      .Add('tui.F.fallback-scan', @BenchFFallbackScan)
+      .Add('tui.F.session-diff', @BenchFSessionDiff);
     GResults := GSuite.Run;
     RunT18bGates;
     GResults := nil;
