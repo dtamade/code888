@@ -1535,3 +1535,249 @@ git status --short && git branch -vv && git worktree list
 - 并发优化：Wave 0（2 路并行）+ 波间全串行；Wave 2 内三刀因同涉 config schema 串行；总并发度 2，读多写少。core 反哺（MemoryLimitBytes/QUIC 门面）按需新开 worktree，不在本章波内。
 
 本章为 codeServer888 可施工化最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
+
+---
+
+# L6 工具管控内核强制落地整改 Plan（2026-10-04 · 现行单源附录）
+
+> 当前目标：`L6工具管控内核落地：exec内存帽/CPU帽/沙箱/OOM经core.process反哺`。
+> 本章是本次反思的执行单源；执行只认本章 + `docs/plans/codeServer888.md` §5b/§6b/§12-L6，进度只认 `docs/plans/ROADMAP.md` §8。
+> 纪律：一次主攻一个 registry 模块；core 反哺先 `git worktree add` 新 worktree，对方 main 干净才合，最后清理；测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`；关键设计写借鉴/拒绝/理由，实现不 `uses` 对照仓；默认公网 LLM 不进 CI；门禁以脚本 exit code 为准。
+> 不确定项一律标 `[未验证]`，不得当事实。
+
+## K0 基线事实（2026-10-04 实测，本章证据底座）
+
+- 本仓 HEAD `27e5bfc`，`git status --short` 为空（干净基线，实测）；core pin `NEXTPAS_CORE.pin rev 34e7968e36dce7db3f674b26f0b7bdbe6b7a5cb0 date 2026-10-03`；core 检出 `~/projects/nextPas`（`ls ~/projects` 实测在位，`core/src/nextpas.core.process*.pas` 7 文件可读）。
+- L6 裁决层已收口（`merge 107b5f6 d1` + `merge 27e5bfc d5`，实测）：`tools.exec_mem_limit_mb`（0→512M，钳 64..8192，`src/code888.config.pas:337-348`）+ `tools.exec_cpu_limit_s`（0→60s，钳 5..3600，`:350-360`）+ pre-spawn 拒（`src/code888.tools.exec.pas:365-376`）+ doctor 第 6 行 + daemon 启动门 exit 3（`src/code888.cli.serverops.pas:128-140`）+ 64KiB 单源（`src/code888.version.pas:56-57`）+ scMeta 8/48 + Exec→scExec 映射（`src/code888.runtime.sched.pas:71-73,229-236`，CONTRACT §3.8）+ 沙箱 D29（bwrap + 五档）。**本章不重做以上，违者回滚。**
+- 执行单点唯一：`ExecRun`（`src/code888.tools.exec.pas:189-204`，两条路径：`Cancel=nil→RunInTimeout`；非 nil→`Command(...).Timeout(...).MaxOutput(cProcessDefaultMaxOutput).CancelToken(...).Output`）。
+- 生产调用链（实测）：`runtime.turn.pas:478 RegistryFindInvoke`（旧胖槽）→ `:634 Invoke(FToolCtx…)` → 转换层 `ExecCtxFromToolCtx`（`src/code888.tools.base.pas:221-234`，尾部两键恒零）→ 窄主路 `ToolExec`。registry 窄槽为主路（`src/code888.tools.assemble.pas:203` 注册 `TOOL_EXEC→ToolExec`），但生产 turn 走旧槽进入。
+- core.process 门面现状（core 源码实测）：`ICommand` 成员仅 `Timeout/MaxOutput/CancelToken/NewProcessGroup`（`command.pas:60-78`），**无** `MemoryLimit/CpuLimit`；`TProcessOutput` 仅 `ExitCode/Status/StdOut/StdErr/TimedOut/OutputLimited/Cancelled`（`base.pas:49-66`），**无** OOM/RLIMIT 信号；`setrlimit` FFI（`platform.posix.ffi.pas:1494`）与 JobObject FFI（`platform.windows.ffi.pas:998-1013`）存在但 process 门面零引用；`os.procinfo` 有 cgroup v2 只读查询（`memory.max/cpu.max` 解析 + `ContainerMemoryLimit/ContainerCpuQuota`，`procinfo.pas:36-53`）；沙箱门面成熟（`process.sandbox.pas` 404 行，五档 + deny-wins + 探测）。
+- 门测现状：`TestExecMemCapKillsChild`（`tests/tools/test_tools.lpr:4839-4899`）仅覆盖纯判定 + 界内 echo 直通 + 界外 pre-spawn 拒，**无真实超限杀伤**；下游截断经 `TruncateToolResult`（`turn.filelane.pas:71,102`、`subagent.pas:1132`）。
+- 架构根本判断：五平面 + 依赖朝内 + core-only + fail-closed 裁决层，实测成立，无根本性路线错误，无需替换架构。**拒绝在 code888 内手写 setrlimit/syscall**（AGENTS.md#2；`tools.exec.pas:52-53,209` 已书面声明平台调用归 core）。
+
+## K1 差距—根因—目标总表（全部有行级证据）
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| B1 | 注入链断裂：`SetExecMemLimitMb/Cpu` 存原值（`runtime.env.pas:286-294`），唯一出口 `ApplyExecLimits`（`:296-303`）全仓零调用；`InjectToolContextPerTool`（`:352-`）只写冻结旧胖记录；窄片投影恒零两键（`tools.base.pas:221-234`）；生产 turn 走旧槽（`turn.pas:478,634`）→ 配置两键对窄片链路静默失效，恒走缺省 512/60 | 旧记录冻结不扩 + 新窄片出口无人调用，两头各守一条纪律中间断开 | 配置→env→窄片全链路打通；配界外值旧链路 pre-spawn 拒，配界内值生效值可观测 | T2 |
+| B2 | 进程组杀承诺与实现不符：主源 §5b/§6b + `tools.exec.pas:435-440` 注释称“进程组杀含孙进程”，但 `ExecRun` 两条路径（`:189-204`）均未调 `.NewProcessGroup(True)`；core 仅 `FNewProcessGroup=True` 时 `SignalTree`（`child.pas:675-710`），否则只杀直子；`statusproc/hooks` 调了，唯独 tools.exec 主路径没调 | 注释先行、调用遗漏 | `ExecRun` 双路径 `NewProcessGroup(True)`；孙进程回收门测锁定 | T1 |
+| B3 | 测试名实不符：`TestExecMemCapKillsChild` 无真实杀伤；主源 §9d 表声称“内存帽杀伤门测（已落地）” | 裁决层门测借杀伤之名验收 | 诚实化：旧名改 `TestExecMemCpuResolveDeny`（纯裁决）+ 新建真杀伤 `TestExecMemCapKillsChild`（rlimit 下小堆超限被杀，引擎继续服务）；§9d 表同步改字 | T1/T5 |
+| B4 | 旧槽转发丢帽：`ToolExec` 旧重载（`tools.exec.pas:517-525`）+ `SubagentExecSlice/SliceOf`（`subagent.pas:381,416,1364`）+ `converters.ExecInvokeThroughToolCtx`（`converters.pas:43-58`）经投影帽恒缺省 | 同 B1 | 随 T2 收口：生产窄片入口统一经 `BuildExecCtx` 覆盖；旧槽转发仅保留兼容语义并注明恒缺省 | T2 |
+| M1 | 内存帽无内核强制：界内 `LMemMb` 算出后从未传给 core（`tools.exec.pas:208-212`）；`ICommand` 无内存成员（core `command.pas:60-78`） | 缺 core 门面（注释自证 `:52-53`） | core 反哺 `MemoryLimitBytes` 纯数据 + 三平台落实（Linux RLIMIT_AS / Win Job Objects / macOS RLIMIT_AS）；code888 只传数据 | K1+T1 |
+| M2 | OOM 无结构化：`TProcessOutput` 无 OOM 信号（core `base.pas:49-66`）；超限被杀只能见 `psSignaled` + 信号退出码裸奔；§5b 要的“具名失败 part + hook”无载体；引擎 OOM 分数调整（§6b 反哺候选）无门面 | 缺 core 门面 + 本仓错误面 | core 加 OOM 结构化（kill 原因字段，不破调用语义）；本仓具名错误 + hook 事件；OOM 分数门面（/proc 自调低、子调高） | K2+T3 |
+| M3 | CPU 无独立强制：界内 CPU 秒仅 `min()` 并入 `Timeout`（`tools.exec.pas:437-440`）；无 RLIMIT_CPU/cgroup 配额/CPU 记账 | 内核 CPU 配额跨平台复杂 + 超时门已可杀 | 本期诚实化：冻结“CPU 帽 = turn 级超时上限 min()”语义 + 门测锁定 + 文档改字；独立配额书面 defer（core 不预留死字段） | T4 |
+| M4 | 并发乘法封顶缺实现：§5b `max_exec_concurrent×mem≤RAM×0.6` 仅文字映射 D37 Exec 通道 4/16（`sched.pas:71-73`）；无 RAM 读取、无乘积核算 | 调度纯函数未接资源输入 | RAM 经 core `os.procinfo` 只读查询复用 + `sched` 纯函数扩展乘积核算（超限排队再 shed）+ 门测 | T4 |
+| M5 | 输出缓冲绕过内存帽：`ExecRun MaxOutput=64MiB`（core 默认，`base.pas:14`），单个 exec 可先缓冲 64MiB 再由下游裁到 64KiB | 输出帽与内存帽无联动 | `MaxOutput=min(64MiB, memCap)` 联动 + 门测锁定；下游 `TruncateToolResult` 链路门测先验（红则 ToolExec 内直接截断） | T4 |
+| D1 | 超时杀无 grace：`ExecRun` 走 `Output` 立即 Kill；对标 opencode `forceKillAfter 3s`（`bash.ts:163` 实测：SIGTERM→3s→SIGKILL）；core `TChild` 有 grace 语义（`child.pas:53-58,660-`）主路径不用 | 杀伤策略未分级 | core 现有 grace 路径评估：可用则切 `WaitGraceful` 语义 + 门测，否则 core 小刀；本仓零手写信号 | T6 |
+| D2 | 超时默认 120s/max 3600s（`version.pas:58-59`）vs opencode 120s/600s（`bash.ts:19-20` 实测）：max 1h 单 exec 占 turn 语义无书面理由 | 阈值理由未文档化 | 文档化理由（长编译/大仓 git 场景）或收紧 max；默认行为不变 | T6 |
+| D3 | 沙箱 bwrap-only 单点：D29 已收口且 fail-closed 正确；非 Linux/无 bwrap 即拒；landlock 备胎 draft 提过未落地 | 平台覆盖换可用性 | 本期书面 defer（fail-closed 为正确形态）；备胎列反哺队列尾部 | T6 |
+| D4 | `TTurnCancelAdapter`（`tools.exec.pas:76-179）：sync→async 桥接；core 无官方桥，非重复实现；`DetachFromParent` no-op + `WaitForCancel(0)` 无限等语义需注释补齐 | 桥接语义未书面化 | 注释补齐 + 与 core 契约（子结束摘链）对齐说明；core 出官方桥则迁移 | T6 |
+| R1 | 可复用未复用：core `os.procinfo` 只读查询（M4）、core `KillTree/SignalTree/NewProcessGroup`（B2）、`tools.truncate` 单源（M5） | 跨仓/跨模块发现滞后 | 本章任务全部走复用，不新造 | T1/T4 |
+| O1 | 超越机会：codex（SandboxMode 三档 `lib.rs:329-331` 实测，已对齐 D-Deep7）、opencode（仅 timeout + 截断标记，无内存帽）、grok（五档 profiles `profiles.rs:72-76` 实测，core 已镜像）三家均无 exec 内存帽/CPU 帽内核强制 + OOM 结构化 + 并发乘法封顶 | 三家把资源帽留给外层编排 | 本章落地即超越：RLIMIT/JobObjects 内核帽 + OOM 具名 + 乘法封顶，三仓无对等 | K1/K2/T4 |
+
+三仓借鉴/拒绝（实现不 `uses` 对照仓）：借 opencode `forceKillAfter` 分级杀 + `DEFAULT 120s` 口径（D1/D2）；借 codex `SandboxMode` 三档（已对齐，不新建）；借 grok 五档 + deny-wins（core 已镜像，不新建）。拒绝：codex exec-server 隔离进程（超本目标范围，记机会不立项）；grok 探测失败落 off 的 fail-open（已否决）；opencode 无内存帽形态（正是要超越的点）。codex 10s 默认超时为本仓注释旁证 `[未验证，本轮未重验]`，不作决策依据。
+
+优先级（收益×风险排序）：B1/B2/M1（配置生效 + 真强制，不修则帽为纸面）> B3 诚实化（与验收同批）> M2 OOM 结构化 > M4/M5 联动封顶 > M3 CPU 诚实化 > D1 grace > D2/D3/D4 文档级。
+
+## K2 实施顺序总览（依赖、风险、收益排序）
+
+```text
+Wave 0  K0 基线审计（无前置；只读）—— core 检出 + 对方 main 干净 + 本仓四套件基线 + B1/B2 负例复现（grep 断言）
+  → Wave 1  K1 → K2 串行（2 个 core worktree 先后开工，不同时；串行合回 + pin 跟进）—— 前置 K0；另一仓库隔离
+  → Wave 2  T1（前置 pin）+ T2（前置 K0）并行（不同文件：tools.exec 接线 vs runtime.turn/subagent 注入链；ToolExec 注释行 T1 先合）—— pin 含新门面
+  → Wave 3  T3 + T4 + T5（不同模块并行起草；同文件串行合：`tools.exec.pas` 按 T3→T4 序，`docs/tools/CONTRACT.md` + `tests/tools/test_tools.lpr` 按 T3→T4→T5 序；CONTRACT 措辞 T5 收口）—— 前置 Wave 2
+  → Wave 4  T6 文档级 + T7 总验收 —— 前置 Wave 3
+```
+
+排序理由：基线与负例先行防返工；core 反哺隔离单走且是接线前置；接线先于联动（乘积核算读已生效的帽）；诚实化门测与实现同批（B3 不单独成波）；文档级最后（措辞以实现为准）。
+
+## K3 任务明细（问题→整改任务→验收标准）
+
+### K0 基线审计（前置：无；主模块：无，只读+记）
+
+- 问题：core 门面现状断言需可验证检出；B1/B2 需负例复现钉死。
+- 根因：反哺 Plan 的 DoD 依赖 core 源码可读 + pin 门。
+- 目标形态：core 检出定位 + 对方 main 干净 + 四套件基线 + 负例复现命令落盘。
+- 整改方案：只读执行——① `ls ~/projects/nextPas/core/src/nextpas.core.process*.pas` + `git -C ~/projects/nextPas status --short`（干净才可后续合回；有改动停下问）；② 本仓 `make test-tools test-config test-runtime test-permission` 基线（`NEXTPAS_CORE` 必备前缀）；③ 负例复现三断言：`grep -c ApplyExecLimits src/*.pas` 调用点为零（除声明实现）、`grep -c NewProcessGroup src/code888.tools.exec.pas` 为零、`grep -c MemoryLimit ~/projects/nextPas/core/src/nextpas.core.process.command.pas` 为零。
+- 涉及范围：零代码改动。
+- API/架构调整：无。
+- 实现顺序：Wave 0 首刀。
+- 前置依赖：无。
+- 测试与验证：三断言输出回写本章；基线四套件通过数/失败数/跳过数记录。
+- 性能要求：无。
+- 兼容性/迁移影响：零。
+- 完成标准：core 路径 + main 干净 + 三零断言 + 基线数全部落盘。
+
+### K1 core 反哺：内存帽门面（前置：K0；主模块：core.process；新 worktree 隔离）
+
+- 问题：M1（`ICommand` 无内存成员；FFI 有、门面无）。
+- 根因：通用进程能力缺口，归 core（AGENTS.md#2 反哺）。
+- 目标形态：`ICommand.MemoryLimitBytes(AB ≥ 0)` 纯数据（0=不限）+ 平台落实：Linux 子进程预 exec `setrlimit(RLIMIT_AS)`、Windows Job Objects（`JOBOBJECT_EXTENDED_LIMIT_INFORMATION`，已有 FFI 旁路 Arrange 语义）、macOS `RLIMIT_AS`（若平台实测无效则文档注记，不硬撑，门测以 Linux 真跑为准）；超限内核杀子进程，父收结构化错；core CONTRACT + core 门测。
+- 整改方案：新 worktree（`git worktree add`）→ 读 core 侧 `AGENTS.md/design-conventions/registry/process` → `command.pas` 加成员 + `child/spawn` 平台分支落实 + `process` CONTRACT + core 门测（小堆 mmap 超限被杀：Linux 真跑，非 Linux 对应分支门测；RLIMIT_AS 语义“地址空间虚标”需注释说明 vs cgroup 真内存差异，选 RLIMIT_AS 为 v1，cgroup 切片书面 defer）→ 自测 → 对方 main 干净才合 → 清理 worktree → 本仓 pin 跟进 40 位全哈希 + `check-core-pin` 绿。
+- 涉及范围：core `process.command/child/spawn/base` + core docs/tests；本仓仅 pin 一行。
+- API/架构调整：新增 `ICommand.MemoryLimitBytes`（纯数据 setter，链式）；`TCommand` 字段 + spawn 透传；失败面复用 `EProcessError`（kill 原因由 K2 结构化，K1 先保“杀死 + 非零错”，不阻塞）。
+- 实现顺序：Wave 1 先行（K2 后开工，不同时）。
+- 前置依赖：K0（core 干净 + 基线）。
+- 测试与验证：core 侧门测（纯组装 + Linux 真杀伤 + 非 Linux skip）；本仓 `check-core-pin` 绿；`make test-tools` 重绿（pin 变更回归）。
+- 性能要求：spawn 路径增量只在设限时走（0=不限零分支成本）；core 若有 process bench 则阈值零改动 `[未验证：K0 确认有无]`，否则门测内计时宽松上界断言。
+- 兼容性/迁移影响：默认 0=不限，零行为漂移；本仓旧 pin 调用点无需改。
+- 完成标准：core 合回 main + worktree 已清理 + pin 跟进 + 三门绿。
+
+### K2 core 反哺：OOM 结构化 + OOM 分数门面（前置：K1 合回；主模块：core.process；新 worktree 隔离）
+
+- 问题：M2（无 OOM 信号载体；OOM 分数无门面）。
+- 根因：同 K1，通用能力归 core。
+- 目标形态：`TProcessOutput` 加 kill 原因（`OutOfMemory: Boolean` 或 `LimitKind` 枚举二选一，core 侧裁决，record 加字段随同编重编无 ABI 冻结）+ `EProcessError` 同步扩展 + OOM 分数门面（本进程调低/子进程调高，Linux `/proc/self/oom_score_adj` 经 core，失败静默不杀）；core CONTRACT + 门测。
+- 整改方案：同 K1 流程；若分数门面超 1 天工作量则拆 K2b 另 worktree 串行（本章验收不硬等 K2b，记反哺队列尾部）。
+- 涉及范围：core `process.base/child` + core docs/tests；本仓仅 pin。
+- API/架构调整：只加字段/方法，不改既有成员语义（`TimedOut/Cancelled` 判定保持独立，OOM 不伪装超时）。
+- 实现顺序：Wave 1，K1 合回后开工。
+- 前置依赖：K1。
+- 测试与验证：core 门测（rlimit 杀伤断言 OOM 标志；分数门面 dry-run 断言值写入面 mock）；`check-core-pin` 绿。
+- 性能要求：输出组装零额外 syscall（标志随 wait 结果来）。
+- 兼容性/迁移影响：加字段默认 False，旧断言全绿。
+- 完成标准：同 K1（合回 + pin + 绿）；K2b 若拆出则队列留名不算未完成。
+
+### T1 tools 接线：传帽 + 进程组 + 真杀伤（前置：Wave 1 pin；主模块：tools）
+
+- 问题：M1 本仓侧 + B2 + B3。
+- 根因：门面到达前无处传帽；调用遗漏；门测借名。
+- 目标形态：`ExecRun` 签名加 `AMemBytes: Int64`（两条路径：`RunInTimeout` 系若无内存形则 `Command` 链统一走 `.MemoryLimitBytes.MemoryLimitBytes(AMemBytes).NewProcessGroup(True)`；若 core 为 free 函数加内存形则同形，K1 落定选型，落点 `tools.exec.pas:189-204`）+ `ToolExec` 内 `LMemMb→ExecMemLimitBytes` 传参；`buildBwrap` 沙箱分支同链（bwrap 子进程同样被帽，注释写明）；旧名改 `TestExecMemCpuResolveDeny` + 新建 `TestExecMemCapKillsChild` 真杀伤（Linux：rlimit 64M 下 `sh -c 'ulimit -v …; exec …'`？不——子进程由 core 帽，门测直接调窄 `ToolExec` 配 64M 跑爆内存小载荷（如 `python3 -c 'b="x"*(200*1024*1024)'` 无 python 则 core 侧 fixture 二进制；以 core 门面 fixtures 为准，K1 定）→ 断言失败具名 + 引擎继续服务（后跟 echo 直通）；非 Linux skip + 纯判定绿）。
+- 涉及范围：`src/code888.tools.exec.pas` + `tests/tools/test_tools.lpr` + `docs/tools/CONTRACT.md` 执行面行。
+- API/架构调整：`ExecRun` 私有函数加参（非公开 API，无兼容负担）；公开 `ToolExec` 签名不动。
+- 实现顺序：Wave 2（与 T2 并行，不同文件；同改 ToolExec 语义注释处 T2 先合）。
+- 前置依赖：K1 pin（含 `MemoryLimitBytes`）。
+- 测试与验证：`test-tools` 全绿（含新杀伤 Linux 真跑）；`test-config` 回归；`grep NewProcessGroup src/code888.tools.exec.pas` 非零。
+- 性能要求：`bench-check` 阈值零改动；杀伤门测单用例 ≤30s。
+- 兼容性/迁移影响：默认 512M 下正常命令零行为变（rlimit 宽于常用驻留）；沙箱链同帽注释公示；`RunInTimeout→Command` 链统一后超时/输出语义差异由 `test-tools` + `test-runtime` 回归锁定，有差即修。
+- 完成标准：双路径传帽 + 进程组 + 真杀伤绿 + 旧名改名 + CONTRACT 同改。
+
+### T2 注入链打通（前置：K0；主模块：runtime）
+
+- 问题：B1 + B4（生产链路帽恒缺省）。
+- 根因：旧胖记录冻结不扩（`runtime.env.pas:46` 注释）+ 窄片出口零调用。
+- 目标形态：生产窄片入口统一带帽——新增 `TRuntimeEnv.BuildExecCtx(const AFat: TToolContext): TExecCtx`（`ExecCtxFromToolCtx` 投影 + `ApplyExecLimits` 覆盖，`runtime.env.pas`，旧记录不动）；调用点：`runtime.turn.pas:634` 前改走窄槽（`RequireToolExecInvoke` 命中则 `BuildExecCtx` 后调窄 invoke，失配回落旧槽保持兼容）+ `subagent.pas:SubagentExecSliceOf/Slice` 经宿主 env 覆盖（宿主无 env 则保持缺省并注释）；`converters.ExecInvokeThroughToolCtx` 签名不动（零调用方在 src 内，纯测试桥）。
+- 涉及范围：`src/code888.runtime.env.pas`（加方法）+ `src/code888.runtime.turn.pas`（invoke 点）+ `src/code888.runtime.subagent.pas`（两切片）+ 门测。
+- API/架构调整：新增 `BuildExecCtx` 公开方法（env 侧）；turn invoke 路径窄槽优先（行为：帽生效，旧槽仅回落）。
+- 实现顺序：Wave 2（与 T1 并行；ToolExec 注释行 T1 先合，冲突 T1 优先）。
+- 前置依赖：K0（与 core 门面无关，不等 pin；与 T1 同波并行）。
+- 测试与验证：新门测（env 配界外 1M → 经 `BuildExecCtx` 的 `ToolExec` pre-spawn 拒；配 1024 → `ResolveExecMemCpuLimits` 生效值断言）+ `test-runtime` + `test_phase1` 全绿（turn 路径回归）。
+- 性能要求：投影 + 两次整数判定，turn 级可忽略；bench 阈值零改。
+- 兼容性/迁移影响：旧槽调用方（tests 旧用例）保持缺省语义；生产行为变更公示：配帽后旧链路不再静默缺省（CHANGELOG 一行）。
+- 完成标准：`ApplyExecLimits` 有生产调用点 + 门测红→绿（先写拒测复现 B1，再修）+ 双套件绿。
+
+### T3 OOM 具名 + hook（前置：T1；主模块：tools + hooks；跨模块只经 protocol Event）
+
+- 问题：M2 本仓侧（具名失败 part + hook 无载体）。
+- 根因：错误面缺 OOM 码，hooks 触发点缺 OOM 源。
+- 目标形态：`tools.errors` 加 OOM 具名错（`'out of memory (limit N MB): …'` 前缀冻结，复用 `MakeErrResultCtx`）+ `ToolExec` 内 `Out.OutOfMemory→具名失败` 分支（在 `TimedOut/Cancelled` 之后、`ExitCode` 之前判定，OOM 不伪装超时）；hooks 加 `o o m_killed` tool_result part（沿 `budget_exhausted` 先例，`hooks/CONTRACT.md` 同改，最小：part 落轨，不断行为）。
+- 涉及范围：`src/code888.tools.exec.pas`（分支）+ `src/code888.tools.errors.pas`（可选 helper）+ hooks 触发面 + 两 CONTRACT + 门测。
+- API/架构调整：错误文本新增前缀（具名可 grep）；hook part 新增一种（消费方可忽略）。
+- 实现顺序：Wave 3（与 T4/T5 并行，不同模块）。
+- 前置依赖：T1（OOM 标志随 pin 来）；K2 未合回则分支以 `psSignaled + RLIMIT` 启发式暂行？否——直接依赖 K2，不写启发式（防误判）。K2 延期则 T3 顺延，Wave 3 先跑 T4/T5。
+- 测试与验证：`test-tools` OOM 具名断言（mock `TProcessOutput{OutOfMemory=True}` 经窄 `ToolExec`？需可构造缝——core record 可字面量构造，门测直造）+ hooks 门测 part 落轨。
+- 性能要求：无（分支判定）。
+- 兼容性/迁移影响：旧“failed (exit …)”文本仅 OOM 时变，其余不变。
+- 完成标准：OOM 具名 + part 落轨 + 双 CONTRACT 同改 + 套件绿。
+
+### T4 联动封顶：乘法帽 + 缓冲联动 + CPU 诚实化（前置：T1/T2；主模块：runtime + tools）
+
+- 问题：M4 + M5 + M3。
+- 根因：调度纯函数缺资源输入；输出帽与内存帽无联动；CPU 独立强制缺失。
+- 目标形态：① `sched` 纯函数加 `SchedExecAdmit(ARunning, AQueued, AMemMb, ARamMb): 决策`（`max_exec_concurrent×mem≤RAM×0.6`，RAM 经 core `os.procinfo.ContainerMemoryLimit` 只读复用，读不到则守旧 4/16 并注释）；超限排队再 shed（沿 D37 具名 shed）。② `ExecRun MaxOutput=min(64MiB, AMemBytes)`（0=不限时 64MiB）。③ CPU 语义冻结：“CPU 帽 = turn 级超时上限 min()”（`tools.exec.pas:437-440` 现状转正）+ 门测锁定 min 语义 + CONTRACT 改字；独立配额书面 defer。
+- 涉及范围：`src/code888.runtime.sched.pas` + `src/code888.tools.exec.pas`（MaxOutput 联动一行）+ `docs/runtime/CONTRACT.md §3.8` + `docs/tools/CONTRACT.md` + 门测（`test_sched` + `test-tools`）。
+- API/架构调整：sched 加纯函数（可直测）；`ExecRun` 内部联动（私有）。
+- 实现顺序：Wave 3（与 T3/T5 并行；sched 文件与 T2 turn 文件不重叠）。
+- 前置依赖：T1/T2（读已生效的帽）。
+- 测试与验证：`test_sched` 乘法核算（64M×N vs 小 RAM → shed；大 RAM → 放行）+ `test-tools`（大输出截断 + MaxOutput 联动断言 + CPU min 锁定）全绿。
+- 性能要求：纯函数 O(1)；bench 阈值零改。
+- 兼容性/迁移影响：RAM 读不到守旧行为；MaxOutput 联动仅收紧超大输出缓冲（64KiB 下游不变）。
+- 完成标准：三项门测绿 + 双 CONTRACT 同改。
+
+### T5 门测诚实化 + 文档同步（前置：与实现同波；主模块：docs + tests）
+
+- 问题：B3 文档侧 + §9d 表“已落地”误称 + `doctor` 行是否需加内核态。
+- 根因：验收先于实现。
+- 目标形态：`TestExecMemCapKillsChild` 真杀伤（T1 建）+ 旧裁决改名；主源 §9d 表“已落地”改“Wave 2 落地”→绿后改回；`docs/tools/CONTRACT.md` 执行面加 `MemoryLimitBytes` 经 core 行 + `NewProcessGroup` 行 + OOM 具名行；`docs/config/CONTRACT.md` 两键加“内核强制经 core.process（pin ≥ K1）”注；`doctor` 第 6 行加内核态后缀（`(kernel: rlimit)` vs 缺省 `(policy-only)`，`cli.support/serverops` 薄装配）。
+- 涉及范围：docs（tools/config/cli）+ tests 命名 + 主源 §9d 三行。
+- API/架构调整：无（文面）。
+- 实现顺序：Wave 3（与 T3/T4 并行；措辞以实现为准，T1/T4 先合）。
+- 前置依赖：T1/T3/T4 实现。
+- 测试与验证：`docs-check` + `check-duplication`（旧名规则若有）绿；门测名 `grep` 对号。
+- 性能要求：无。
+- 兼容性/迁移影响：零（文面 + 改名，改名走一轮 deprecated？门测过程名无外部调用，直接改）。
+- 完成标准：名实对号 + 三 CONTRACT 同改 + doctor 行 + 门绿。
+
+### T6 收尾：grace 评估 + 超时复核 + 沙箱备胎 + 适配器注释（前置：Wave 3；主模块：core/tools/docs，按项落）
+
+- 问题：D1/D2/D3/D4。
+- 根因：策略未分级、理由未书面、备胎未裁决、桥接未说明。
+- 目标形态：① grace：评估 core `Output` 超时路径是否可切 grace（能则切 + 门测 `TestExecTimeoutGraceful`，不能则 core 小刀或书面 defer，三选一有结论）；② 超时阈值：`version.pas:58-59` 120s/3600s 理由书面化（tools CONTRACT 一段，不改行为）；③ 沙箱备胎：landlock 列反哺队列尾部（书面 defer，fail-closed 保持）；④ 适配器：`TTurnCancelAdapter` 注释补齐（Detach no-op 理由 + core 出桥则迁移）。
+- 涉及范围：小（注释 + 一段文档 + 可选一行切换）。
+- API/架构调整：无（grace 若切路径，行为变更公示 + CHANGELOG 一行）。
+- 实现顺序：Wave 4（与 T7 串行，先 T6 后验收）。
+- 前置依赖：Wave 3。
+- 测试与验证：相关套件绿；grace 若切则超时门测重绿。
+- 性能要求：grace 只增 SIGTERM 等待窗（默认 grace 值 core 侧定，不 elongate 快路径）。
+- 兼容性/迁移影响：文档级零影响；grace 切换公示。
+- 完成标准：四项各有结论落盘（切换/保留/defer 三态之一）。
+
+### T7 总验收（前置：K0–T6；主模块：无，全仓只读验证）
+
+- 问题：全章收口。
+- 根因：—。
+- 目标形态：§5b/§6b 内核项全绿 + 超越三家证据 + ROADMAP §8 记账。
+- 整改方案：执行 §K5 最终验收流程；任一步红即停并回写对应任务行；全绿后同步 ROADMAP §8 + CHANGELOG（作者显式授权后提交；worktree/分支删除等待用户确认）。
+- 涉及范围：只读验证 + 两处记账。
+- API/架构调整：无。
+- 实现顺序：Wave 4 末刀。
+- 前置依赖：全部。
+- 测试与验证：见 §K5。
+- 性能要求：`bench-check` 阈值零改动。
+- 兼容性/迁移影响：CHANGELOG 行为变更行（B1 打通 + B2 进程组 + grace 若切）。
+- 完成标准：§K5 全绿 + 记账同步。
+
+## K4 覆盖矩阵（问题→任务→验收标准）
+
+| 问题 | 任务 | 验收标准 |
+|---|---|---|
+| B1 注入链断裂 | T2 | `BuildExecCtx` 生产调用点非零 + 界外拒/界内生效门测 + `test-runtime`/`test_phase1` 绿 |
+| B2 进程组杀缺失 | T1 | `grep NewProcessGroup tools.exec` 非零 + 孙进程回收门测绿 |
+| B3 名实不符 | T1/T5 | 真杀伤绿 + 旧名改名 + §9d 表改字 + `docs-check` 绿 |
+| B4 旧槽丢帽 | T2 | 窄槽优先 + 旧槽兼容注 + 回归绿 |
+| M1 无内核帽 | K1+T1 | core 门面 + 三平台落实 + pin 跟进 + 真杀伤绿 |
+| M2 无 OOM 结构化 | K2+T3 | core 标志 + 本仓具名 + hook part + CONTRACT 同改 |
+| M3 无 CPU 独立强制 | T4 | min 语义冻结 + 锁定门测 + 改字 + defer 书面 |
+| M4 无乘法封顶 | T4 | `SchedExecAdmit` + RAM 复用 + shed 门测绿 |
+| M5 缓冲绕帽 | T4 | `min(64MiB,memCap)` + 截断链路门测绿 |
+| D1 无 grace | T6 | 三态结论之一 + 门测 |
+| D2 阈值无理由 | T6 | CONTRACT 一段 |
+| D3 无备胎裁决 | T6 | 队列尾部 defer |
+| D4 桥接未说明 | T6 | 注释补齐 |
+| R1 复用 | T1/T4 | 零新造（procinfo/KillTree/truncate） |
+| O1 超越 | K1/K2/T4 | 三仓无对等证据（附录锚点） |
+
+## K5 最终验收流程（严格可执行）
+
+```sh
+git -C ~/projects/nextPas status --short && git -C ~/projects/nextPas rev-parse HEAD
+sh scripts/check-core-pin.sh "$(pwd)/../nextPas/core"
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-modules && NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-duplication && make docs-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-config test-tools test-runtime test-permission
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make bench-check
+git status --short && git worktree list
+```
+
+每步记录通过/失败/跳过数；任一步红即停并回写对应任务行；§9c 杀伤门测（`TestExecMemCapKillsChild` Linux 真跑）为必过项；`bench-check` 阈值零改动；全绿后同步 ROADMAP §8 与本章状态，作者显式授权后提交。worktree/分支删除等待用户确认。
+
+## K6 审查记录（3 轮 + 并发优化，已执行）
+
+- 完整性审查：B1–B4 + M1–M5 + D1–D4 + R1 + O1 共 16 项逐行对 §K1，无遗漏；依赖无遗漏（K1→T1→T3/T4 链、K2→T3 链、B3 同批、pin 跟进在 K1/K2 内）；验收项无遗漏（每刀有门测形 + 完成标准谓词）。
+- 一致性审查：初稿 T2 与 T1 同改 `ToolExec` 注释处，已定 T1 先合；初稿 K1/K2 同 worktree，已改为先后两 worktree 串行（另一仓库纪律）；初稿 CPU 预留字段，已删（拒绝死 API，M3 诚实化代替）；初稿 code888 内启发式 OOM 判定，已删（T3 直连 K2，不误判）；无过度设计（cgroup 切片/K2b/landlock/exec-server 隔离均书面 defer + 队列，不建任务）；一次一模块（core 刀主模块 core.process；T2 主模块 runtime；T1/T3 主模块 tools；T4 runtime+tools 分文件并行；T5 docs+tests）。
+- 可执行性审查：每刀修改对象精确到文件:行或函数名；B1 负例三断言可复制执行；K1/K2 worktree 流程 + pin 40 位 + `check-core-pin` 均为现存机制；T1 杀伤 fixture 以 K1 落定为准（若 core 无 fixture 则门测内 `sh -c` 内存载荷，Linux 真跑 + 非 Linux skip 双轨，不存在无法验收）；T4 RAM 读不到守旧分支有门测；T6 grace 三态结论必居其一。
+- 并发优化：Wave 0 只读单刀；Wave 1 两 core worktree 先后开工（串行合回，并发度 1，另一仓库纪律）；Wave 2 两刀并行（tools.exec vs runtime.turn/subagent，不同文件，并发度 2）；Wave 3 三刀并行起草（hooks vs sched vs docs/tests，并发度 3，读多写少）+ 同文件串行合（`tools.exec.pas` T3→T4，`docs/tools/CONTRACT.md` 与 `tests/tools/test_tools.lpr` T3→T4→T5）；Wave 4 串行收尾。主仓直写需确认，core 反哺 worktree 隔离。
+- R4 落盘后复审修复（本轮已合入正文）：① Wave 1“并行”措辞与“先后开工/串行合回”矛盾，改 K1→K2 串行；② T2 前置 Wave 1 与“与 core 无关”矛盾，改前置 K0（T1 仍前置 pin）；③ T1 兼容性补 `RunInTimeout→Command` 链统一回归锁定行；④ K1 补 macOS RLIMIT_AS 实测无效注记；⑤ Wave 3 初稿“三刀不同模块”不实（T3/T4/T5 同涉 `tools.exec.pas`、`docs/tools/CONTRACT.md`、`tests/tools/test_tools.lpr`），改并行起草 + 同文件串行合（T3→T4→T5）。受影响部分已重查：依赖链（K2→T3、T1/T2→T4、T5 收口）无环；完成标准谓词不受影响。
+
+本章为 L6 内核强制落地最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
+

@@ -34,6 +34,7 @@ uses
   code888.runtime.jobs,
   code888.runtime.sched,
   code888.tools,
+  code888.tools.base,
   code888.workspace.permission;
 
 {$I subagent_fake.inc}

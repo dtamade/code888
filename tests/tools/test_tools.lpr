@@ -14,6 +14,7 @@ uses
   nextpas.core.platform.env,
   nextpas.core.process,
   nextpas.core.process.sandbox,
+  nextpas.core.platform.process.spawn,
   nextpas.core.image.base,
   nextpas.core.test,
   nextpas.core.text.conv,
@@ -4835,11 +4836,11 @@ begin
   CheckFalse(EndsNL, 'empty split no ends');
 end;
 
-{ L6 codeServer888 §5b：内存帽杀伤门测——超限子进程被杀回明确码，引擎继续服务。
-  纯判定面（ExecMemMbResolve 界外 False）+ 真实 ToolExec 驱动（pre-spawn 拒
-  + 界内 echo 直通 + cpu 超时合并）双覆盖；内核 RLIMIT/JobObjects 落地为
-  core 反哺项，本门测只钉 code888 侧行为。 }
-procedure TestExecMemCapKillsChild;
+{ L6 codeServer888 §5b：执行上限裁决面（纯判定 + pre-spawn 拒；旧名
+  TestExecMemCapKillsChild 借杀伤之名验收裁决，B3 诚实化改名；真杀伤见
+  TestExecMemCapKillsChildReal）。内核强制经 core.process 落实，
+  本过程只钉 code888 侧裁决行为。 }
+procedure TestExecMemCpuResolveDeny;
 var
   Ok: Boolean;
   ECtx: TExecCtx;
@@ -4896,6 +4897,75 @@ begin
   CheckTrue(Assigned(Doc), 'parse cpu oor ok');
   CheckFalse(ToolExec(ECtx, Doc.Root, Res), 'oor cpu refused pre-spawn');
   CheckTrue(Pos('tools.exec_cpu_limit_s', string(Res.Error)) > 0, 'cpu oor names the key');
+end;
+
+{ L6 T4（M5/M3）：输出联动 + CPU 冻结纯面——ExecMaxOutputFor 取
+  min(64MiB, memCap)（0=不限守 64MiB 默认）；ExecTimeoutCpuMin 仅当
+  配置超时>0 且 CPU 界内且 cpu*1000 更严才收紧（与旧内联逐项一致）。 }
+procedure TestExecMaxOutputCpuMin;
+begin
+  { T3 OOM 具名谓词：前缀单源包含判定（包装只加前后缀不删原文）。 }
+  CheckTrue(IsOomToolError('out of memory (limit 64MB): killed'), 'oom bare hit');
+  CheckTrue(IsOomToolError('[Exec] out of memory (limit 512MB): x'),
+    'oom wrapped hit');
+  CheckFalse(IsOomToolError('timed out after 1000ms'), 'timeout not oom');
+  CheckFalse(IsOomToolError(''), 'empty not oom');
+  { M5：小帽收紧输出缓冲（64M 帽 → 64MiB 输出帽，防先缓冲再下游裁）。 }
+  CheckEqual(Int64(64) * 1024 * 1024, ExecMaxOutputFor(Int64(64) * 1024 * 1024),
+    'small cap tightens output');
+  { M5：大帽守 64MiB 默认（1G 帽不放大缓冲）。 }
+  CheckEqual(Int64(64) * 1024 * 1024, ExecMaxOutputFor(Int64(1024) * 1024 * 1024),
+    'big cap keeps default');
+  { M5：0=不限守默认。 }
+  CheckEqual(Int64(64) * 1024 * 1024, ExecMaxOutputFor(0), 'uncapped keeps default');
+  { M3：cpu 更严才收紧（120s 配置 + 60s CPU → 60s）。 }
+  CheckEqual(Int64(60000), ExecTimeoutCpuMin(120000, 120000, 60), 'cpu min tightens');
+  { M3：cpu 更松守归一（120s 配置 + 3600s CPU → 120s 不变）。 }
+  CheckEqual(Int64(120000), ExecTimeoutCpuMin(120000, 120000, 3600), 'cpu loose keeps');
+  { M3：配置超时 0（走默认）不二次收紧（归一值直通）。 }
+  CheckEqual(Int64(120000), ExecTimeoutCpuMin(120000, 0, 5), 'zero config keeps');
+end;
+
+{ L6 codeServer888 §5b：内存帽真杀伤——64M 布防下爆内存子进程异常死亡，
+  回具名 out-of-memory 失败，引擎继续服务（后跟 echo 直通）。
+  载荷为单二进制无链符（`python3 -c 'bytearray(150M)'`：150M 分配在 64M
+  布防下 MemoryError 退出 1，0.1s 级；链符（;|$(）一律被 HasCommandChain
+  拒，故不用 shell 管道形）。缺 python3 或非支持宿主即 skip。 }
+procedure TestExecMemCapKillsChildReal;
+var
+  ECtx: TExecCtx;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  if not platform_process_memory_limit_supported then
+  begin
+    WriteLn('SKIP: memory limit unsupported here, skipping real kill');
+    CheckTrue(True, 'unsupported skip');
+    Exit;
+  end;
+  ECtx := Default(TExecCtx);
+  ECtx.LogicalRoot := '/tmp';
+  ECtx.ExecMemLimitMb := 64;
+  ECtx.ExecCpuLimitS := 60;
+  ECtx.ExecTimeoutMs := 30000;
+  TryJsonParse('{"command":"python3 -c ''bytearray(150000000)''"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse hog ok');
+  if not ToolExec(ECtx, Doc.Root, Res) and
+    (Pos('command not found', string(Res.Error)) > 0) then
+  begin
+    WriteLn('SKIP: python3 missing, skipping real kill');
+    CheckTrue(True, 'python3 missing skip');
+    Exit;
+  end;
+  CheckFalse(Res.Ok, 'hog result not ok');
+  CheckTrue(Pos('out of memory', string(Res.Error)) > 0, 'hog named OOM');
+  CheckTrue(Pos('64MB', string(Res.Error)) > 0, 'hog names the limit');
+  { 引擎继续服务：同一窄片配界内 echo 直通。 }
+  TryJsonParse('{"command":"echo engine-still-serving"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse alive ok');
+  CheckTrue(ToolExec(ECtx, Doc.Root, Res), 'post-kill echo runs');
+  CheckTrue(Res.Ok, 'alive result ok');
+  CheckTrue(Pos('engine-still-serving', string(Res.Text)) > 0, 'alive output intact');
 end;
 
 { T5：shell 启动表 + Windows 高危集。 }
@@ -5923,7 +5993,9 @@ begin
   T.Test('T3 fuzzy dot backslash', @TestFuzzyDotBackslash);
   T.Test('T4 line ending leaf', @TestLineEndingLeaf);
   T.Test('T4 patch eol preserve', @TestPatchEolPreserve);
-  T.Test('L6 exec mem cap kills child (codeServer888 §5b)', @TestExecMemCapKillsChild);
+  T.Test('L6 exec mem/cpu resolve deny (codeServer888 §5b)', @TestExecMemCpuResolveDeny);
+  T.Test('L6 exec mem cap kills child real (codeServer888 §5b)', @TestExecMemCapKillsChildReal);
+  T.Test('L6 exec max-output/cpu-min linkage (codeServer888 §5b)', @TestExecMaxOutputCpuMin);
   T.Test('T5 exec shell and risk', @TestExecShellAndRisk);
   T.Test('T6 lsp uri and exe', @TestLspUriAndExe);
   T.Test('T7 fetch zone parked', @TestFetchZoneParked);

@@ -49,13 +49,21 @@ function ResolveExecTimeoutMs(AConfiguredMs: Int64): Int64;
   判定——0→512M 缺省；界外 AOk=False 由调用方启动拒（pre-spawn，子进程
   永不建）；界内 AMemMb。CPU：ACtx.ExecCpuLimitS 经 ExecCpuSResolve——
   0→60s 缺省；界外 AOk=False 由调用方与超时门合并为进程组杀；界内 ACpuS。
-  内核 RLIMIT_AS/JobObjects 缺 core 门面前：cap 只走本裁决层（doctor 显隐
-  生效值）。阈值与 config §5b 两键同值（整数兆 1024*1024，见 §5b 两键，
+  内核 RLIMIT_AS/JobObjects 经 core 门面强制（`ICommand.MemoryLimitBytes`，
+  pin ≥ L6 反哺版；超限内核杀子进程，引擎收 `OutOfMemory` 具名失败继续服务）。阈值与 config §5b 两键同值（整数兆 1024*1024，见 §5b 两键，
   不在两处各写一遍）。 }
 function ResolveExecMemCpuLimits(const ACtx: TExecCtx; out AMemMb, ACpuS: Int64;
   out AMemOk, ACpuOk: Boolean): Boolean;
 { §5b 内存帽字节面（可直测；0→512M 缺省字节；界外返 0 由调用方拒）。 }
 function ExecMemLimitBytes(AMemMb: Int64): Int64;
+{ L6 T4（M5）：输出缓冲联动纯面（可直测；ExecRun 调用）——
+  min(64MiB core 默认, memCap)；AMemBytes ≤ 0（不限）守 64MiB 默认。 }
+function ExecMaxOutputFor(AMemBytes: Int64): Int64;
+{ L6 T4（M3 CPU 冻结）：CPU 帽 = turn 级超时上限 min() 纯面（可直测；
+  ToolExec 调用）——配置超时>0 且 CPU 界内且 cpu*1000 更严才收紧，
+  其余守归一超时；与旧内联语义逐项一致。独立 CPU 配额书面 defer。 }
+function ExecTimeoutCpuMin(AResolvedTimeoutMs, AConfiguredTimeoutMs,
+  ACpuS: Int64): Int64;
 
 { turn 同步令牌→异步桥测试缝：供语义门测直构造待测桥；
   生产仍经 ExecRun 内部构造，行为一致。 }
@@ -183,24 +191,49 @@ begin
   Result := TTurnCancelAdapter.Create(ASrc);
 end;
 
-{ Exec 执行单点（超时 + 可选取消）：Cancel=nil 走旧 RunInTimeout；
-  非 nil 经 TCommand 取消通道（取消即 Kill，对照 opencode shell abort）。
-  超时/输出帽与旧路径逐项一致（Timeout + 64MiB MaxOutput）。 }
+{ Exec 执行单点（超时 + 可选取消 + 内存帽 + 进程组）：
+  Cancel=nil 与非 nil 走同一 Command 链（与旧 RunInTimeout 逐项一致：
+  Dir + Timeout + Output；RunInTimeout 本就是该链的薄包装）。
+  L6：AMemBytes 经 MemoryLimitBytes 传 core（0=不布防）；双路径恒
+  NewProcessGroup(True)——超时/取消击杀含孙进程（core group-means-group；
+  未建组旧语义已无调用方）。M5：输出缓冲 min(64MiB, memCap)，0=不限守默认。
+  沙箱分支同链（bwrap 子进程同样被帽；RLIMIT_AS 经 exec 继承进真子进程）。 }
 function ExecRun(const AExePath: string; const AArgs: TStringArray;
-  const ACtx: TExecCtx; ATimeoutMs: Int64): TProcessOutput;
+  const ACtx: TExecCtx; ATimeoutMs: Int64; AMemBytes: Int64): TProcessOutput;
 var
   LAdapter: IAsyncCancellationToken;
+  LMaxOut: Int64;
 begin
+  LMaxOut := ExecMaxOutputFor(AMemBytes);
   if ACtx.Cancel = nil then
-    Result := RunInTimeout(AExePath, AArgs, ACtx.LogicalRoot,
-      TDuration.FromMilliseconds(ATimeoutMs))
+    Result := Command(AExePath).Args(AArgs).Dir(ACtx.LogicalRoot)
+      .Timeout(TDuration.FromMilliseconds(ATimeoutMs))
+      .MaxOutput(LMaxOut).MemoryLimitBytes(AMemBytes)
+      .NewProcessGroup(True).Output
   else
   begin
     LAdapter := TTurnCancelAdapter.Create(ACtx.Cancel);
     Result := Command(AExePath).Args(AArgs).Dir(ACtx.LogicalRoot)
       .Timeout(TDuration.FromMilliseconds(ATimeoutMs))
-      .MaxOutput(cProcessDefaultMaxOutput).CancelToken(LAdapter).Output;
+      .MaxOutput(LMaxOut).MemoryLimitBytes(AMemBytes)
+      .NewProcessGroup(True).CancelToken(LAdapter).Output;
   end;
+end;
+
+function ExecMaxOutputFor(AMemBytes: Int64): Int64;
+begin
+  Result := cProcessDefaultMaxOutput;
+  if (AMemBytes > 0) and (AMemBytes < Result) then
+    Result := AMemBytes;
+end;
+
+function ExecTimeoutCpuMin(AResolvedTimeoutMs, AConfiguredTimeoutMs,
+  ACpuS: Int64): Int64;
+begin
+  Result := AResolvedTimeoutMs;
+  if (AConfiguredTimeoutMs > 0) and (ACpuS > 0) and
+    (Int64(ACpuS) * 1000 < Result) then
+    Result := Int64(ACpuS) * 1000;
 end;
 
 function ResolveExecMemCpuLimits(const ACtx: TExecCtx; out AMemMb, ACpuS: Int64;
@@ -325,6 +358,7 @@ var
   LTimeoutMs: Int64;
   LMemMb, LCpuS: Int64;
   LMemOk, LCpuOk: Boolean;
+  LMemBytes: Int64;
   LReviewOk: Boolean;
   Out: TProcessOutput;
   Item: TToolStreamItem;
@@ -435,9 +469,9 @@ begin
     §5b CPU 帽并入超时门：ACtx.ExecCpuLimitS 界内 cap 与配置超时取严
     （进程组杀含孙进程，见 ExecRun 超时通道），超时错文面不变。 }
   LTimeoutMs := ResolveExecTimeoutMs(ACtx.ExecTimeoutMs);
-  if (ACtx.ExecTimeoutMs > 0) and (LCpuS > 0) and
-    (Int64(LCpuS) * 1000 < LTimeoutMs) then
-    LTimeoutMs := Int64(LCpuS) * 1000;
+  LTimeoutMs := ExecTimeoutCpuMin(LTimeoutMs, ACtx.ExecTimeoutMs, LCpuS);
+  { L6：界内内存帽落字节面传 ExecRun（界外上游已拒，此处恒 >0）。 }
+  LMemBytes := ExecMemLimitBytes(LMemMb);
   try
     if not IsEmptySandboxSpec(ACtx.Sandbox) then
     begin
@@ -447,10 +481,10 @@ begin
         Exit(False);
       end;
       WrappedArgs := BuildBwrapCommand(ACtx.Sandbox, ExePath, Args);
-      Out := ExecRun(BwrapPath, WrappedArgs, ACtx, LTimeoutMs);
+      Out := ExecRun(BwrapPath, WrappedArgs, ACtx, LTimeoutMs, LMemBytes);
     end
     else
-      Out := ExecRun(ExePath, Args, ACtx, LTimeoutMs);
+      Out := ExecRun(ExePath, Args, ACtx, LTimeoutMs, LMemBytes);
     if Assigned(ACtx.OnStream) and (Out.StdOut <> '') then
     begin
       Item.Kind := tskText; Item.Text := Out.StdOut;
@@ -503,6 +537,15 @@ begin
   if Out.TimedOut then
   begin
     AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'timed out after ' + IntToStr(LTimeoutMs) + 'ms');
+    Exit(False);
+  end;
+  { L6 OOM 具名（T3）：布防上限下被杀——超时/取消已在上游判定，此处恒为
+    资源耗尽类死亡；永不伪装超时/退出码。hook part 见 hooks 触发面。 }
+  if Out.OutOfMemory then
+  begin
+    if Out.StdErr <> '' then ErrOut := Out.StdErr else ErrOut := Out.StdOut;
+    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
+      OOM_ERROR_PREFIX + IntToStr(LMemMb) + 'MB): ' + Trim(ErrOut));
     Exit(False);
   end;
   if Out.ExitCode <> 0 then

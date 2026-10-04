@@ -141,6 +141,9 @@ type
       SubagentExecSlice*/SubagentNetSlice* 零拷贝投影（归属：Exec/文件侧→
       TExecCtx，Net 侧→TNetCtx），调用方按工具域取窄片。 }
     function AcquireToolCtx: TToolContext;
+    { L6 T2：嵌套窄片快照（env 覆盖经 TRuntimeSubagentHost；fake 宿主无 env，
+      投影走 Resolve 缺省并在实现处注释） }
+    function AcquireExecCtx: TExecCtx;
     function HasConfirmCallback: Boolean;
     { 确认回调询问；False=回调本身失败 }
     function ConfirmAsk(const AName, AReason: string;
@@ -373,8 +376,10 @@ uses
   nextpas.core.text.conv,
   nextpas.core.thread,
   code888.runtime.retry,
+  code888.runtime.sched,
   code888.tools,
-  code888.tools.planmode;
+  code888.tools.planmode,
+  code888.tools.registry;
 
 function SubagentExecSlice(const ACtx: TToolContext): TExecCtx;
 begin
@@ -857,6 +862,18 @@ var
   PermCtx: TPermissionContext;
   Decision: TPermissionDecision;
   Invoke: TToolInvoke;
+  ExecInv: TExecToolInvoke;
+  ExecErr, RegErr: string;
+  LReg: TToolRegistry;
+  InvokeOk: Boolean;
+  { L6 T4：嵌套窄路准入快照/门/拒因（与 turn 窄路同形；纯判定守旧+跳过占位）。 }
+  LExecSnap: TExecCtx;
+  LExecGate: TSchedGate;
+  LExecGateOwn: Boolean;
+  LExecAdmit: TSchedDecision;
+  LExecMaxR, LExecMaxQ, LExecR, LExecQ, LExecP: Integer;
+  LExecSlotHeld: Boolean;
+  LExecAdmitReason: string;
   ToolCtxSnap: TToolContext;
   InputVal: TJsonValue;
   { S11: 调用侧 schema 校验错误描述 }
@@ -1112,11 +1129,60 @@ begin
       { per-tool 上下文注入（超时 + 沙箱）后取当前快照执行.
         P1-B2：快照仍走旧全量签名一轮（registry TToolInvoke 未迁）；exec/
         search/patch 旧 Invoke 内部已转发窄主路（ExecCtxFromToolCtx 投影，
-        与 SubagentExecSlice 同源），Net 侧同理经 NetCtx 投影。 }
+        与 SubagentExecSlice 同源），Net 侧同理经 NetCtx 投影。
+        L6 T2：窄槽优先经 AH.AcquireExecCtx（真宿主 env 覆盖；fake 缺省）。 }
       ToolCtxSnap := AH.AcquireToolCtx;
 
       ToolRes := Default(TToolResult);
-      if Invoke(ToolCtxSnap, InputVal, ToolRes) then
+      LReg := RequireRegistry(RegErr);
+      if (LReg <> nil) and
+        RequireToolExecInvoke(LReg, SubCalls[I].Name, ExecInv, ExecErr) then
+      begin
+        { L6 T4：嵌套窄路同 turn 准入（进程共享门；机器资源保护须全局，
+          per-runtime 门拦不住跨会话并发，见 sched 共享门注记；
+          无注入真门时建 D37 默认门只做读槽纯判定并即释，不留实例）。 }
+        LExecSnap := AH.AcquireExecCtx();
+        LExecGate := SharedSchedGate;
+        LExecMaxR := kSchedExecMaxRunning;
+        LExecMaxQ := kSchedExecMaxQueued;
+        LExecGateOwn := False;
+        if LExecGate = nil then
+        begin
+          LExecGate := TSchedGate.Create(DefaultSchedLimits);
+          LExecGateOwn := True;
+        end;
+        LExecGate.SnapshotChannel(scExec, LExecR, LExecQ, LExecP);
+        LExecAdmit := SchedExecAdmit(LExecMaxR, LExecMaxQ, LExecR, LExecQ,
+          LExecSnap.ExecMemLimitMb, SchedExecRamBytes);
+        if LExecGateOwn then
+          LExecGate.Free;
+        if LExecAdmit <> sdRun then
+        begin
+          LExecAdmitReason := SchedExecAdmitReason(LExecMaxR, LExecMaxQ,
+            LExecR, LExecQ, LExecSnap.ExecMemLimitMb, SchedExecRamBytes);
+          ToolRes.Error := LExecAdmitReason;
+          InvokeOk := False;
+        end
+        else if (SharedSchedGate <> nil) and
+          (SharedSchedGate.TryEnter(scExec, 1, LExecAdmitReason) <> sdRun) then
+        begin
+          ToolRes.Error := LExecAdmitReason;
+          InvokeOk := False;
+        end
+        else
+        begin
+          LExecSlotHeld := SharedSchedGate <> nil;
+          try
+            InvokeOk := ExecInv(LExecSnap, InputVal, ToolRes)
+          finally
+            if LExecSlotHeld then
+              SharedSchedGate.Leave(scExec, 1);
+          end;
+        end;
+      end
+      else
+        InvokeOk := Invoke(ToolCtxSnap, InputVal, ToolRes);
+      if InvokeOk then
       begin
         ToolRes.Id := SubCalls[I].Id;
         if not ToolRes.Ok then
@@ -1357,11 +1423,9 @@ begin
 end;
 
 function TTeamMemberHost.AcquireExecCtx: TExecCtx;
-var
-  L: TToolContext;
 begin
-  L := FBase.AcquireToolCtx;
-  Result := ExecCtxFromToolCtx(L);
+  { L6 T2：经基座窄片直达（真宿主 env 覆盖已在内；fake 基座投影走缺省）。 }
+  Result := FBase.AcquireExecCtx;
 end;
 
 function TTeamMemberHost.AcquireNetCtx: TNetCtx;

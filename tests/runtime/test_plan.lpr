@@ -31,6 +31,7 @@ uses
   code888.runtime.subagent,
   code888.runtime.steer,
   code888.tools,
+  code888.tools.base,
   code888.workspace.permission;
 
 var

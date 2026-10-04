@@ -37,6 +37,7 @@ uses
   code888.runtime.steer,
   code888.runtime.subagent,
   code888.runtime.turn,
+  code888.runtime.env,
   code888.hooks,
   code888.tools,
   code888.tools.base,
@@ -409,6 +410,7 @@ type
       out AFeedback: string): Boolean;
     procedure InjectToolContext;
     function AcquireToolCtx: TToolContext;
+    function AcquireExecCtx: TExecCtx;
     function PrepareDecisionContext(const ASpec: TToolSpec;
       const AInput: string): TPermissionContext;
     function AllTools: TToolSpecArray;
@@ -488,6 +490,12 @@ end;
 function TStubTurnHost.AcquireToolCtx: TToolContext;
 begin
   Result := Default(TToolContext);
+end;
+
+function TStubTurnHost.AcquireExecCtx: TExecCtx;
+begin
+  { L6 T2：stub 无 env，投影走 Resolve 缺省。 }
+  Result := ExecCtxFromToolCtx(Default(TToolContext));
 end;
 
 function TStubTurnHost.PrepareDecisionContext(const ASpec: TToolSpec;
@@ -816,6 +824,40 @@ begin
   end;
 end;
 
+{ ── L6 T2：配置→窄片生产出口（B1 收口：配置值经 BuildExecCtx 到达窄片，
+  不再静默缺省；界外存原值由 ToolExec pre-spawn 拒） ── }
+procedure TestBuildExecCtxOverlaysLimits;
+var
+  Env: TRuntimeEnv;
+  Fat: TToolContext;
+  Narrow: TExecCtx;
+begin
+  Env := TRuntimeEnv.Create;
+  try
+    { 未配：投影零值保留（ToolExec 侧 Resolve 走 512/60 缺省）。 }
+    Fat := Default(TToolContext);
+    Fat.LogicalRoot := '/tmp';
+    Narrow := Env.BuildExecCtx(Fat);
+    CheckEqual(Int64(0), Narrow.ExecMemLimitMb, 'unset keeps zero');
+    CheckEqual(Int64(0), Narrow.ExecCpuLimitS, 'unset keeps zero');
+    CheckTrue(Narrow.LogicalRoot = '/tmp', 'projection carries root');
+    { 已配界内：覆盖生效（生产 turn 窄槽读此值）。 }
+    Env.SetExecMemLimitMb(1024);
+    Env.SetExecCpuLimitS(120);
+    Narrow := Env.BuildExecCtx(Fat);
+    CheckEqual(Int64(1024), Narrow.ExecMemLimitMb, 'mem overlay applies');
+    CheckEqual(Int64(120), Narrow.ExecCpuLimitS, 'cpu overlay applies');
+    { 已配界外：存原值直达（ToolExec 侧 pre-spawn 拒，见 tools 门测）。 }
+    Env.SetExecMemLimitMb(1);
+    Env.SetExecCpuLimitS(99999);
+    Narrow := Env.BuildExecCtx(Fat);
+    CheckEqual(Int64(1), Narrow.ExecMemLimitMb, 'oor mem passes raw');
+    CheckEqual(Int64(99999), Narrow.ExecCpuLimitS, 'oor cpu passes raw');
+  finally
+    Env.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('steer');
   T.Test('box fifo order', @TestBoxOrder);
@@ -830,6 +872,7 @@ begin
   T.Test('K2.3 bounded parity', @TestK23BoundedParity);
   T.Test('narrow surface ports (8+5)', @TestNarrowSurfacePorts);
   T.Test('turn allowed gate surface (H-E)', @TestTurnAllowedGate);
+  T.Test('L6 BuildExecCtx overlays limits', @TestBuildExecCtxOverlaysLimits);
   if not T.Run then
     Halt(1);
 end.

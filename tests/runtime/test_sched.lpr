@@ -177,6 +177,63 @@ begin
   CheckEqual('turn', SchedChannelToStr(scTurn), 'turn name');
 end;
 
+{ ── L6 T4（M4）：exec 内存乘法准入纯函数 ──
+  预算：(running+1)×memMb ≤ ram×60%（除法形，无溢出）。
+  小 RAM 8GiB + 512M 帽：3 台在跑时第 4 台 (3+1)×512=2048 > 8G×60%=4915?
+  否——取更紧的数：2GiB RAM + 512M 帽 → 预算 1228MB → (0+1)×512≤1228 放行，
+  (2+1)×512=1536>1228 排队。未知 RAM(-1)/未配帽(0) → 守旧计数帽。 }
+procedure TestExecAdmitMultipliesRam;
+var
+  Ram2G: Int64;
+begin
+  Ram2G := Int64(2) * 1024 * 1024 * 1024;
+  { 预算内放行（空载 + 512M 帽 + 2G RAM → 512 ≤ 1228）。 }
+  CheckEqual(Ord(sdRun),
+    Ord(SchedExecAdmit(4, 16, 0, 0, 512, Ram2G)), 'under budget runs');
+  { 超预算排队（2 在跑 + 512M 帽 → 1536 > 1228 → queue，队列有位）。 }
+  CheckEqual(Ord(sdQueue),
+    Ord(SchedExecAdmit(4, 16, 2, 0, 512, Ram2G)), 'over budget queues');
+  { 超预算且队列满 → 拒绝（shed）。 }
+  CheckEqual(Ord(sdReject),
+    Ord(SchedExecAdmit(4, 16, 2, 16, 512, Ram2G)), 'over budget queue full rejects');
+  { 拒因具名 shed（含 60% 预算字样，非静默）。 }
+  CheckTrue(Pos('shed', SchedExecAdmitReason(4, 16, 2, 0, 512, Ram2G)) > 0,
+    'shed reason named');
+  { 放行无拒因（空串）。 }
+  CheckTrue(SchedExecAdmitReason(4, 16, 0, 0, 512, Ram2G) = '',
+    'run has no reason');
+end;
+
+procedure TestExecAdmitFallsBackToCountCaps;
+begin
+  { 未配帽（0）→ 守旧计数帽：3/4 在跑放行，4/4 满排队。 }
+  CheckEqual(Ord(sdRun),
+    Ord(SchedExecAdmit(4, 16, 3, 0, 0, Int64(8) * 1024 * 1024 * 1024)),
+    'uncapped under count runs');
+  CheckEqual(Ord(sdQueue),
+    Ord(SchedExecAdmit(4, 16, 4, 0, 0, Int64(8) * 1024 * 1024 * 1024)),
+    'uncapped full counts queue');
+  { 未知 RAM（-1 哨兵）→ 守旧计数帽（D37 4/16 冻结延续）。 }
+  CheckEqual(Ord(sdRun),
+    Ord(SchedExecAdmit(4, 16, 0, 0, 512, -1)), 'unknown ram runs');
+  CheckEqual(Ord(sdQueue),
+    Ord(SchedExecAdmit(4, 16, 4, 0, 512, -1)), 'unknown ram full counts queue');
+  { 预算宽松（64G RAM）仍守计数硬顶：4/4 在跑 → 排队，不放飞。 }
+  CheckEqual(Ord(sdQueue),
+    Ord(SchedExecAdmit(4, 16, 4, 0, 512, Int64(64) * 1024 * 1024 * 1024)),
+    'wide budget still capped');
+end;
+
+procedure TestExecRamBytesLive;
+var
+  R: Int64;
+begin
+  { 活读 core os.procinfo 只读查询：Linux 真值（>0 或 max 哨兵 -2 或
+    未知 -1），不断言具体数，只钉“调用不抛 + 返回哨兵域内”。 }
+  R := SchedExecRamBytes;
+  CheckTrue((R > 0) or (R = -1) or (R = -2), 'ram bytes in sentinel domain');
+end;
+
 procedure TestTurnLaneQueueReject;
 var
   L: TSchedLimits;
@@ -478,6 +535,9 @@ begin
   T.Test('gate shared runtimes', @TestGateSharedAcrossRuntimes);
   T.Test('meta caps aligned 8/48 (L6)', @TestMetaCapsAligned);
   T.Test('turn caps frozen', @TestTurnCapsFrozen);
+  T.Test('L6 exec admit multiplies RAM', @TestExecAdmitMultipliesRam);
+  T.Test('L6 exec admit falls back to count caps', @TestExecAdmitFallsBackToCountCaps);
+  T.Test('L6 exec ram bytes live', @TestExecRamBytesLive);
   T.Test('turn lane queue reject', @TestTurnLaneQueueReject);
   T.Test('turn default fits C9 tiers', @TestTurnDefaultFitsC9Tiers);
   T.Test('turn gate tryenter leave', @TestTurnGateTryEnterLeave);

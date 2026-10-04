@@ -344,12 +344,27 @@ function GetState: SessionSnapshot;
   无路径工具只走通道位；通道拒绝不进路径锁；路径拒绝归还通道位。
   注入链追加 `SetPathLocks`（Runtime→Cluster→TurnHost→`ITeamHost.PathLocks`，
   调用期解引，nil 回落共享表；测试桩 nil）。
-- 门测：`tests/runtime/test_sched.lpr` **21 用例**
+- **L6 exec 内存乘法准入**（T4，2026-10-04 落地）：纯函数 `SchedExecAdmit/
+  SchedExecAdmitReason`（`code888.runtime.sched`，O(1)，可直测）——
+  `(running+1)×memMb ≤ RAM×60%`（除法形，无溢出；RAM 经 core `os.procinfo.
+  ProcessContainerMemLimitBytes` 只读复用，`SchedExecRamBytes` 单源封装，
+  未知/不限哨兵 ≤0 时守旧计数帽）；超预算 → 排队位有余 `sdQueue`，
+  否则 `sdReject`（超限排队再 shed，沿 D37 具名 shed，拒因 `sched exec shed:
+  (running+1)xNMB exceeds RAMx60%`）；预算内仍守 D37 计数硬顶 4/16
+  （预算宽松不放飞）。接线：窄 exec 调用槽（turn 主路 + subagent 嵌套路）
+  在窄 invoke 前纯判定 + `SchedGate.TryEnter(scExec)` 非阻塞占位，
+  拒因落 `tool_result/error`（fail-closed 可重试），占槽 `finally` 归还
+  （永不等待——深度 1 纪律只禁阻塞重入，`TryEnter` 非阻塞故持
+  filelane/scAgent 槽亦安全；嵌套路走进程共享门，per-runtime 门拦不住
+  跨会话并发）。stub 宿主门=nil 时纯判定守旧 + 跳过占位（`test_steer/
+  subagent_fake/TK78` 桩语义）。
+- 门测：`tests/runtime/test_sched.lpr` **24 用例**
  （D37 九项：默认钉死 + 映射矩阵 + 放行 + agent 通道排队/拒绝 +
   通道排队/拒绝 + 全局优先 + 同路径串行 + 50 agent 进 8 跑 42 排；
   E1 六项：占位峰值 + 排队唤醒 + 队列满具名拒绝 + 取消/超时 +
   50 并发峰值 + 双 runtime 共享门；K79 一项：跨通道排队不挡运行位；
-  L6 一项：meta 8/48 对齐；E4 四项：turn 帽冻结 + 小帽排队拒绝 +
+  L6 一项：meta 8/48 对齐；T4 三项：exec 乘法准入 + 计数帽回落 + RAM 活读；
+  E4 四项：turn 帽冻结 + 小帽排队拒绝 +
   默认装下 C9 两档 + 门占位释放）；
   `tests/runtime/test_jobs.lpr` **20 用例**（D32 九项：key 严格判定 +
   启动/等待/超时/取消/转前台/回注幂等/表满/未知；E2 四项：占位/落轨释 +

@@ -151,6 +151,11 @@ function HookPayloadSessionId(const ASessionId: string): string;
 function ConfirmDenyMessage(const AToolName, AFeedback: string): string;
 { budget_exhausted 专属段：reason }
 function HookPayloadBudgetExhausted(const AReason: string): string;
+{ L6 OOM 观测段（post-tool 域：tool + limit_mb + error；沿 budget_exhausted
+  纯构造形状；分发走 htPostToolUse/kind 'oom_killed'，不新增 THookType 维度——
+  OOM 是 tool_result 观测，matchers 零改；拒绝为可观测性加枚举维度） }
+function HookPayloadOomKilled(const AToolName: string; AMemLimitMb: Int64;
+  const AError: string): string;
 { Wave 3 刀 9：压缩观测段（pre 审 veto 用；post 纯通知） }
 function HookPayloadCompact(const AReason: string; AHeadMsgs, ATotalMsgs: Integer;
   AEstTokens: Int64): string;
@@ -223,6 +228,20 @@ begin
   B := JsonBuilder(64);
   B.BeginObject;
   B.Key('reason'); B.Str(AReason);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function HookPayloadOomKilled(const AToolName: string; AMemLimitMb: Int64;
+  const AError: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('tool'); B.Str(AToolName);
+  B.Key('limit_mb'); B.Int(AMemLimitMb);
+  B.Key('error'); B.Str(AError);
   B.EndObject;
   Result := B.ToString;
 end;

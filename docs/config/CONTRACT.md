@@ -189,6 +189,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 
 - allowlist：`hub.` 前缀放行（本地生效、无出站副作用；token 键走标准 env 实践，见 §12 D3 取舍：`hub.url/token` 经 env 与文件 secret 同源 S15 语义）；`tools.` 前缀既有放行不变。
 - 纯判定（`src/code888.config.pas`，check-duplication 规则 11 白名单）：`HubTransportNormalize`（小写去空，非四值返空）、`ClampHubHeartbeatS`（≤0→15，>120→120）、`HubBackoffParse`（`"min,max"` 解析，坏形 False，上限钳 300）、`ExecMemMbResolve`/`ExecCpuSResolve`（0→缺省返 True；界内返 True；余者返 False 由调用方启动拒）。
+- 执行上限内核强制（L6 codeServer888 §5b，2026-10-04 落地）：上表两键界内值经 `TRuntimeEnv.BuildExecCtx` 全链路到达窄片（旧链路曾静默缺省，B1 收口），`ToolExec` 内 pre-spawn 拒界外；界内内存帽落 `ICommand.MemoryLimitBytes` 由 core.process 内核强制（Linux RLIMIT_AS / Windows Job Objects，pin 见 `NEXTPAS_CORE.pin`），CPU 帽冻结为 turn 级超时上限 `min()`（独立配额书面 defer）。doctor 第 6 行显隐生效值 + 内核态后缀（`kernel=rlimit` vs `kernel=policy-only`）。
 - `GetOrigin` 对七键同形可用（env/层路径/default），门测锁定 env 源。
 
 ---

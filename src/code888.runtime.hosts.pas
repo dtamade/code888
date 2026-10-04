@@ -22,6 +22,7 @@ uses
   code888.session,
   code888.provider,
   code888.tools,
+  code888.tools.base,
   code888.workspace.permission,
   code888.hooks,
   code888.runtime.env,
@@ -158,6 +159,7 @@ type
     function DecisionContext(const ASpec: TToolSpec;
       const AInput: string): TPermissionContext;
     function AcquireToolCtx: TToolContext;
+    function AcquireExecCtx: TExecCtx;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
       out AApproved: Boolean; out AFeedback: string): Boolean;
@@ -241,6 +243,7 @@ type
       out AApproved: Boolean; out AFeedback: string): Boolean;
     procedure InjectToolContext;
     function AcquireToolCtx: TToolContext;
+    function AcquireExecCtx: TExecCtx;
     function PrepareDecisionContext(const ASpec: TToolSpec;
       const AInput: string): TPermissionContext;
     function FireHook(AType: THookType; const AKind: string;
@@ -792,6 +795,13 @@ begin
   Result := FOps.AcquireCtx;
 end;
 
+function TRuntimeSubagentHost.AcquireExecCtx: TExecCtx;
+begin
+  { L6 T2：嵌套生产窄片出口（与 TurnHost 同源 env 覆盖）。 }
+  FOps.InjectCtx;
+  Result := FShared.Env.BuildExecCtx(FOps.AcquireCtx);
+end;
+
 function TRuntimeSubagentHost.HasConfirmCallback: Boolean;
 begin
   Result := FOps.HasConfirm;
@@ -930,6 +940,13 @@ end;
 function TRuntimeTurnHost.AcquireToolCtx: TToolContext;
 begin
   Result := FOps.AcquireCtx;
+end;
+
+function TRuntimeTurnHost.AcquireExecCtx: TExecCtx;
+begin
+  { L6 T2：唯一生产窄片出口（env 覆盖；快照时序与 AcquireToolCtx 一致，
+    调用方须先 InjectToolContext，见 RunOneToolCall）。 }
+  Result := FShared.Env.BuildExecCtx(FOps.AcquireCtx);
 end;
 
 function TRuntimeTurnHost.PrepareDecisionContext(const ASpec: TToolSpec;

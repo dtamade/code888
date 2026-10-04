@@ -122,6 +122,30 @@ function SchedRejectReason(const ALimits: TSchedLimits;
   ARunningChannel, AQueuedChannel: Integer;
   ASamePathBusy: Boolean): string;
 
+const
+  { L6 T4（M4）：exec 内存乘法预算占比——并发 exec 配置内存之和
+    ≤ RAM×60%，余 40% 给引擎/turn/后台。 }
+  kSchedExecRamBudgetPct = 60;
+
+{ L6 T4（M4/R1）：宿主 RAM 字节数（core `os.procinfo.
+  ProcessContainerMemLimitBytes` 只读复用；容器未设限/未知时 ≤0，
+  调用方守旧走计数帽，不新造查询）。 }
+function SchedExecRamBytes: Int64;
+
+{ L6 T4（M4）：exec 内存乘法准入纯函数（O(1)，可直测）。
+  预算：(ARunningExec+1)×AMemMb ≤ ARamBytes×60%（除法形，无溢出）。
+  AMemMb ≤ 0（未配帽）或 ARamBytes ≤ 0（未知/不限）→ 守旧计数帽
+  （running < max → run，否则排队/拒绝；D37 4/16 冻结延续）。
+  超预算 → 排队位有余则 sdQueue，否则 sdReject（超限排队再 shed，
+  沿 D37 具名 shed）。显帽签名（非 limits 记录形）：门只暴露活帽数值，
+  调用方传 D37 冻结常量或注入门活读，不传死默认整份 limits。 }
+function SchedExecAdmit(AMaxRunning, AMaxQueued, ARunningExec,
+  AQueuedExec: Integer; AMemMb, ARamBytes: Int64): TSchedDecision;
+
+{ L6 T4：准入拒绝具名（调用方落 tool_result/error；放行为空串）。 }
+function SchedExecAdmitReason(AMaxRunning, AMaxQueued, ARunningExec,
+  AQueuedExec: Integer; AMemMb, ARamBytes: Int64): string;
+
 function SchedChannelToStr(AChannel: TSchedChannel): string;
 function SchedDecisionToStr(ADecision: TSchedDecision): string;
 
@@ -177,6 +201,7 @@ implementation
 
 uses
   nextpas.core.text.conv,
+  nextpas.core.os.procinfo,
   nextpas.core.time;
 
 function DefaultSchedLimits: TSchedLimits;
@@ -298,6 +323,56 @@ begin
   end;
 end;
 
+{ L6 T4：超预算纯判定（SchedExecAdmit/Reason 共用；除法形无溢出；
+  独立自由函数，SchedExecAdmit/Reason 只调它，不经过门实例）。 }
+function SchedExecOverBudget(ARunningExec: Integer; AMemMb,
+  ARamBytes: Int64): Boolean;
+var
+  BudgetMb: Int64;
+begin
+  { AMemMb/ARamBytes 任一 ≤0 由调用方守旧分支处理，此处恒为正。 }
+  BudgetMb := (ARamBytes div 1048576) * kSchedExecRamBudgetPct div 100;
+  Result := (Int64(ARunningExec) + 1) > (BudgetMb div AMemMb);
+end;
+
+function SchedExecRamBytes: Int64;
+begin
+  Result := ProcessContainerMemLimitBytes;
+end;
+
+function SchedExecAdmit(AMaxRunning, AMaxQueued, ARunningExec,
+  AQueuedExec: Integer; AMemMb, ARamBytes: Int64): TSchedDecision;
+begin
+  if (AMemMb > 0) and (ARamBytes > 0) then
+  begin
+    if SchedExecOverBudget(ARunningExec, AMemMb, ARamBytes) then
+      Exit(SchedQueueOrReject(AQueuedExec, AMaxQueued));
+    { 预算内仍守计数帽（D37 4/16 为硬顶，预算宽松时不放飞）。 }
+  end;
+  { 未配帽/未知 RAM → 守旧计数帽（D37 冻结延续）。 }
+  if ARunningExec < AMaxRunning then
+    Exit(sdRun);
+  Result := SchedQueueOrReject(AQueuedExec, AMaxQueued);
+end;
+
+function SchedExecAdmitReason(AMaxRunning, AMaxQueued, ARunningExec,
+  AQueuedExec: Integer; AMemMb, ARamBytes: Int64): string;
+begin
+  if SchedExecAdmit(AMaxRunning, AMaxQueued, ARunningExec,
+    AQueuedExec, AMemMb, ARamBytes) = sdRun then
+    Exit('');
+  if (AMemMb > 0) and (ARamBytes > 0) and
+    SchedExecOverBudget(ARunningExec, AMemMb, ARamBytes) then
+    Exit('sched exec shed: (running+1)x' + IntToStr(AMemMb) +
+      'MB exceeds RAMx60% (ram=' +
+      IntToStr(ARamBytes div 1048576) + 'MB)');
+  if AQueuedExec >= AMaxQueued then
+    Exit('sched queue full: channel exec running and queued at cap');
+  Result := 'sched limit reached: channel exec at cap';
+end;
+
+{ ── ToStr ──────────────────────────────────────────────────────────────── }
+
 function SchedDecisionToStr(ADecision: TSchedDecision): string;
 begin
   case ADecision of
@@ -356,6 +431,8 @@ begin
     FMu.Release;
   end;
 end;
+
+{ ── TSchedGate 内部判定（Locked*） ──────────────────────────────────────── }
 
 function TSchedGate.LockedAdmittable(AChannel: TSchedChannel;
   ACount: Integer): Boolean;
