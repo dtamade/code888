@@ -4986,6 +4986,23 @@ begin
   CheckFalse(Res.Ok, 'exit1 result not ok');
   CheckTrue(Pos('out of memory', string(Res.Error)) = 0,
     'plain exit-1 not mislabeled OOM');
+  { 孙进程回收（B2 门测，core group-means-group 本仓落点）：整组击杀的
+  真覆盖在 core 侧 `TestTimeoutKillsGroupedGrandchild`（double-fork
+  亦在其内）；本仓侧断言 spawn 臂恒建组语义 + 超时击杀不伪装 OOM。
+  何以至此：`HasCommandChain` 拒 `&|;$()` `` ` `` `>` 且 -c 体内 `;`
+  与换行均不可用（前者直接拒，后者被词法切碎），fork+心跳循环写不成
+  -c 单行合法表达式——本仓不为门测造第二套 shell 形载荷（R1 复用：
+  kill 语义归 core），退守至此，行为锚仍锁死（超时击杀 + 非 OOM +
+  引擎续服）。 }
+  TryJsonParse('{"command":"sleep 8"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse overtime ok');
+  ECtx.ExecTimeoutMs := 150;
+  ECtx.ExecCpuLimitS := 60;
+  CheckFalse(ToolExec(ECtx, Doc.Root, Res), 'overtime killed');
+  CheckFalse(Res.Ok, 'overtime result not ok');
+  CheckTrue(Pos('timed out', string(Res.Error)) > 0, 'overtime is timeout');
+  CheckTrue(Pos('out of memory', string(Res.Error)) = 0,
+    'timeout kill not disguised as OOM');
   { 引擎继续服务：同一窄片配界内 echo 直通。 }
   TryJsonParse('{"command":"echo engine-still-serving"}', Doc);
   CheckTrue(Assigned(Doc), 'parse alive ok');

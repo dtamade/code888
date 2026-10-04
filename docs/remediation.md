@@ -1779,5 +1779,13 @@ git status --short && git worktree list
 - 并发优化：Wave 0 只读单刀；Wave 1 两 core worktree 先后开工（串行合回，并发度 1，另一仓库纪律）；Wave 2 两刀并行（tools.exec vs runtime.turn/subagent，不同文件，并发度 2）；Wave 3 三刀并行起草（hooks vs sched vs docs/tests，并发度 3，读多写少）+ 同文件串行合（`tools.exec.pas` T3→T4，`docs/tools/CONTRACT.md` 与 `tests/tools/test_tools.lpr` T3→T4→T5）；Wave 4 串行收尾。主仓直写需确认，core 反哺 worktree 隔离。
 - R4 落盘后复审修复（本轮已合入正文）：① Wave 1“并行”措辞与“先后开工/串行合回”矛盾，改 K1→K2 串行；② T2 前置 Wave 1 与“与 core 无关”矛盾，改前置 K0（T1 仍前置 pin）；③ T1 兼容性补 `RunInTimeout→Command` 链统一回归锁定行；④ K1 补 macOS RLIMIT_AS 实测无效注记；⑤ Wave 3 初稿“三刀不同模块”不实（T3/T4/T5 同涉 `tools.exec.pas`、`docs/tools/CONTRACT.md`、`tests/tools/test_tools.lpr`），改并行起草 + 同文件串行合（T3→T4→T5）。受影响部分已重查：依赖链（K2→T3、T1/T2→T4、T5 收口）无环；完成标准谓词不受影响。
 
+## K7 补刀审查记录（2026-10-04 · 独立最终补刀）
+
+- 偏差收敛① `SchedExecAdmit` 形：§K1 目标形态简写 4 参 `SchedExecAdmit(ARunning, AQueued, AMemMb, ARamMb)`，实现为 6 参显帽形 `(AMaxRunning, AMaxQueued, ARunningExec, AQueuedExec, AMemMb, ARamBytes)`（`src/code888.runtime.sched.pas:142-147`，`Reason` 同形；调用方 turn `:671-678` / 嵌套 `:1160-1167` / 门测 `:192-223` 均 6 参）。功能以实现 + `docs/runtime/CONTRACT.md:347-353` 为准；Plan 简写漂移，行为无差异，不改谓词。
+- 偏差收敛② RAM 源命名：§K1 写 core `os.procinfo.ContainerMemoryLimit`，实现调 `ProcessContainerMemLimitBytes` 经 `SchedExecRamBytes` 单源封装（`src/code888.runtime.sched.pas:338-341`），与 runtime CONTRACT 一致；同模块同语义名漂移。
+- 文档滞后收敛：ROADMAP L6 行 pin 号 `631cdda6`→`1e22f5e4`（S0 第三次反哺跟进），以 `NEXTPAS_CORE.pin` 为准；`test_steer.lpr` 补刀探针残留（未定义 `OomProbeHook` 调用 + 多余 uses）已删除，`test-runtime` 重绿。
+- 覆盖诚实注记（非缺口）：turn/嵌套 `oom_killed` 触发观测仅形状门（`test_hooks` 载荷形 + doctor `kernel=` 行），无触发 e2e；shed 仅纯矩阵（`test_sched` 24），无 turn 级 e2e；scExec 槽配对仅代码 `try/finally` 审计无泄漏门。以上均为 Plan 谓词之外，记为已知接受，不扩范围。
+- 结论：目标范围内无未落实功能项、无行为矛盾、无隐性回归（分支序 `Cancelled→TimedOut→OOM→ExitCode` 与 core 信号-only 互锁）、无 RTL 越界、无阈值放宽（`bench-check` 零改）。B2 本仓退守 `sleep 8` 诚实注释，真分组覆盖在 core 侧 `TestTimeoutKillsGroupedGrandchild`（外部引用）。
+
 本章为 L6 内核强制落地最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
 
