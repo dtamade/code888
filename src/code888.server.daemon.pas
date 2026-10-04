@@ -30,6 +30,7 @@ uses
   code888.server.transport,
   code888.server.diag,
   code888.server.http,
+  code888.server.relay,
   nextpas.core.thread.intf,
   { H-E：NewPoolPump 缝要 ILLMPumpSubmit（provider 为低层单元，不反向
     uses daemon，无循环依赖；TPoolPump 类体仍留实现段）。 }
@@ -170,7 +171,8 @@ function DetachOrphanLostBytes(const APending: string;
   const ASinkRemainder: Int64): Int64;
 { R3 L3b-server：租户级送达等式纯算（字节守恒；DropClosed 为帧数口径，
   以 0 字节参与等式，帧数面由 `ConnDeliveryStats.DropClosed` 可查——双面
-  表达见 R3 spec §6。门测直驱，零 IO 零线程）。 }
+  表达见 R3 spec §6。ADropClosedFrames 只做良构守卫（负值即 false），
+  不进字节加法（帧与字节量纲不同，相加即错）。门测直驱，零 IO 零线程）。 }
 function TenantDeliveryBalanced(AEnqueuedBytes, AFlushedBytes: Int64;
   ADropClosedFrames: Integer; APumpLostBytes, ASlowDropBytes,
   ADetachLostBytes: Int64): Boolean;
@@ -999,7 +1001,7 @@ var
 begin
   R := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
     'server busy; turn shed (retryable): ' + AReason,
-    '{"code":"turn_shed","retryable":true,"source":"local-d37"}');
+    RelayShedData(kRelayShedSourceLocal));
   CopyJsonRpcId(AMsg, R);
   Result := FramePayload(EncodeJsonRpcMessage(R));
 end;
@@ -1299,7 +1301,7 @@ begin
   TurnStatShed;
   AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
     'server busy; turn shed (retryable): ' + AReason,
-    '{"code":"turn_shed","retryable":true,"source":"local-d37"}');
+    RelayShedData(kRelayShedSourceLocal));
   CopyJsonRpcId(AMsg, AResponse);
 end;
 
@@ -1342,7 +1344,7 @@ begin
         TurnStatShed;
         AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
           'server busy; turn shed (retryable): ' + GateReason,
-          '{"code":"turn_shed","retryable":true,"source":"local-d37"}');
+          RelayShedData(kRelayShedSourceLocal));
         CopyJsonRpcId(AMsg, AResponse);
         AHasResponse := True;
         Exit;
@@ -2321,6 +2323,8 @@ function TenantDeliveryBalanced(AEnqueuedBytes, AFlushedBytes: Int64;
   ADropClosedFrames: Integer; APumpLostBytes, ASlowDropBytes,
   ADetachLostBytes: Int64): Boolean;
 begin
+  if ADropClosedFrames < 0 then
+    Exit(False);
   Result := AEnqueuedBytes = AFlushedBytes + APumpLostBytes +
     ASlowDropBytes + ADetachLostBytes;
 end;

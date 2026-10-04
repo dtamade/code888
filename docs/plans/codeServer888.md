@@ -135,7 +135,7 @@ flowchart LR
 ## §7 可观测
 
 * 路由可查：三分码按 `absent/forbidden/readonly` 区分，跟随门先于查找。
-* 送达可算：每连接 `Enqueued = Flushed + DropClosed + PumpLost + SlowDrop + DetachLost`。
+* 送达可算：每连接字节 `Enqueued = Flushed + PumpLost + SlowDrop + DetachLost`；`DropClosed` 为帧数口径，以 0 字节参与等式（帧数面由 `ConnDeliveryStats.DropClosed` 另查，diag 行 `dropclosed_frames` 列同查；帧与字节量纲不同，相加即错）。
 * turn 可量：租户级 `TurnStats` + 池 `PoolPending` + feeder 存活数。
 * 关停有序：SHUT 阶段机等位排空 → dispatch 池 → turn 池 → 摘除 → 续跑池 → 门表释放，丢弃数可查。
 * 慢端裁决：先停读（C4），泵仍零送达且满才断（F10），`SlowDrop` 与 `DetachLost` 分桶记，以送达等式为准。
@@ -246,6 +246,19 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 * ⑥ hub 审计 DB 落盘：重入条件为 codehub888 外部存储就位；DoD 为六环→四类映射落盘 +
   90d 留存验证查询可跑 + 写失败/背压/批处理策略冻结；实现归 codehub888，本仓只验指针。
 
+### §13.1a 六项重入 checklist（开关 × 桩形 × 规模 × Skip 口径，R-series 落盘）
+
+| # | 开关 | 桩形/规模 | 缺席行为 | 门测名 |
+|---|------|-----------|----------|--------|
+| ① | `CODE888_TEST_HUB_URL`（+ `..._TICKET` / `..._TENANT`） | 真 hub 出站拨通 + 关闭（bearer/tenant 头透传） | Skip（hub 缺席） | `reentry hub dual-end (gated 1)` |
+| ② | `CODE888_TEST_CROSS_HOST`（完整 ws:// URL） | 第二主机端点裸拨 + 关闭（LAN 形态） | Skip（跨机缺席） | `reentry cross-host tcp (gated 2)` |
+| ③ | `CODE888_TEST_QUIC_FACADE` | 门面就位后落定放行（纯判定） | Skip（门面未到） | `reentry quic facade (gated 3)` |
+| ④ | `CODE888_TEST_CHAOS`（出站 URL） | link 常驻约 2s，退避记数推进（拒连亦记） | Skip（真链路缺席） | `reentry chaos reconnect (gated 4)` |
+| ⑤ | `CODE888_TEST_TENANT_SCALE`（每线程轮数，缺省 32，上限 500） | 4 线程并发锤 stats/audit，总量精确 | Skip（租户桶缺席） | `reentry tenant scale (gated 5)` |
+| ⑥ | `CODE888_TEST_AUDIT_DB` | 六环→四类映射断言（DB 实现归 codehub888） | Skip（外部存储缺席） | `reentry audit db mapping (gated 6)` |
+
+开关经 Makefile test-server 段透传；默认全缺席 = 全 Skip + 套件绿 + 零加时。
+
 ### §13.2 租户桶计数设计（引擎侧只留纯面与统计键）
 
 * hub 权威桶：按租户分桶容量 64 + refill 32/s，超限 `-32002` + `retryable:true`
@@ -262,7 +275,7 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 * 引擎前置环：`relay.audit` 为 connect/disconnect/reconnect/route/dedup/shed 六形
   256 条环形，溢出丢最旧记数（见 server CONTRACT §9.4 出站 link 行）。
 * hub DB：四类（签发/撤销/接入/路由，含租户/设备/会话/结果）+ 90d 留存；
-  六环→四类映射（dedup/shed/reconnect 归类）、表/字段/索引、写接口
+  六环→四类映射（connect/disconnect→access，dedup/shed/reconnect→route）、表/字段/索引、写接口
   （同步/异步/批量/失败策略与引擎环交接点）、读/运维接口（按租户/时间查询 +
   90d 删除验证查询）归 codehub888 冻结，本仓只留本指针。
 * 可观测指针：`diag-coverage.md` relay 可审行只指 server CONTRACT + `test_http`，

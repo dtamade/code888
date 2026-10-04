@@ -530,10 +530,14 @@ begin
   CheckTrue(ConnDeliveryBalanced(D), 'live record balances');
   D.SlowDropBytes := 21;
   CheckFalse(ConnDeliveryBalanced(D), 'short byte detected');
-  CheckTrue(Pos('balanced=true', DiagDeliveryLine(100, 60, 10, 22, 8)) > 0,
+  CheckTrue(Pos('balanced=true', DiagDeliveryLine(100, 60, 10, 22, 8, 2)) > 0,
     'delivery line balanced true');
-  CheckTrue(Pos('balanced=false', DiagDeliveryLine(100, 60, 10, 21, 8)) > 0,
+  CheckTrue(Pos('balanced=false', DiagDeliveryLine(100, 60, 10, 21, 8, 2)) > 0,
     'delivery line balanced false');
+  CheckTrue(Pos('dropclosed_frames=2', DiagDeliveryLine(100, 60, 10, 22, 8, 2)) > 0,
+    'delivery line carries dropclosed frames');
+  CheckTrue(Pos('balanced=false', DiagDeliveryLine(100, 60, 10, 22, 8, -1)) > 0,
+    'delivery line negative dropclosed ill-formed');
 end;
 
 procedure TestStateGetNoSessionLists;
@@ -3543,9 +3547,10 @@ begin
   CheckEqual(0, DetachOrphanLostBytes('', 0), 'clean detach reports nothing');
 end;
 
-{ R3 L3b-server：租户级送达等式——每租户 Enqueued = Flushed + PumpLost +
-  SlowDrop + DetachLost（DropClosed 为帧数口径，以 0 字节参与等式，帧数面
-  另由 `ConnDeliveryStats.DropClosed` 可查——双面表达见 R3 spec §6）。
+{ R3 L3b-server：租户级送达等式——每租户字节 Enqueued = Flushed + PumpLost +
+  SlowDrop + DetachLost；DropClosed 为帧数口径，以 0 字节参与等式（帧数面
+  另由 `ConnDeliveryStats.DropClosed` 可查，diag 行 dropclosed_frames 列
+  同查——双面表达见 R3 spec §6；帧与字节量纲不同，相加即错，故只做良构守卫）。
   纯算直调，零 IO 零线程。 }
 procedure TestTenantDeliveryEquation;
 begin
@@ -3553,6 +3558,8 @@ begin
   CheckFalse(TenantDeliveryBalanced(100, 60, 2, 10, 22, 7), 'short byte detected');
   CheckFalse(TenantDeliveryBalanced(100, 60, 2, 10, 22, 9), 'over byte detected');
   CheckTrue(TenantDeliveryBalanced(0, 0, 5, 0, 0, 0), 'idle tenant balanced');
+  CheckFalse(TenantDeliveryBalanced(100, 60, -1, 10, 22, 8), 'negative dropclosed frames ill-formed');
+  CheckTrue(TenantDeliveryBalanced(100, 60, 999, 10, 22, 8), 'dropclosed frames never enter byte sum');
 end;
 
 { H-C：关停排队有界排空——Shutdown 前 WaitAllTimeout 有界等，超时剩余走

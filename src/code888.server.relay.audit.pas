@@ -24,6 +24,8 @@ uses
 
 const
   kRelayAuditCap = 256;
+  { Detail 长度帽（ch；超限截断加标记，环有界且载荷有界）。 }
+  kRelayAuditDetailMax = 256;
 
 type
   TRelayAuditKind = (
@@ -53,6 +55,8 @@ type
 { 追加一条（纯环形操作，无锁；Seq 自增；满时丢最旧一条并记数）。 }
 procedure RelayAuditAppend(var L: TRelayAuditLog; AKind: TRelayAuditKind;
   const ATransport, ATenant, ADetail: string; AMs: QWord);
+{ Detail 截断纯算（256ch 内原样；超限截断加标记）。 }
+function RelayAuditClipDetail(const ADetail: string): string;
 { 按 kind 计数（审计四类可查）。 }
 function RelayAuditCountByKind(const L: TRelayAuditLog;
   AKind: TRelayAuditKind): Int64;
@@ -60,6 +64,9 @@ function RelayAuditCount(const L: TRelayAuditLog): Integer;
 { 单条渲染（`seq kind transport tenant detail`，无换行，Detail 原样）。 }
 function RelayAuditFormat(const E: TRelayAuditEvent): string;
 function RelayAuditKindName(AKind: TRelayAuditKind): string;
+{ hub 四类归类（`access` / `route`；`issue` / `revoke` 为 hub 侧签发面，
+  无环来源，归类表见 codeServer888 §13.3；本函数只定环侧两类）。 }
+function RelayAuditHubCategory(AKind: TRelayAuditKind): string;
 
 { 进程共享日志（自锁；link/agent 双生产者，共一环）。 }
 procedure RelayAuditEmit(AKind: TRelayAuditKind;
@@ -96,6 +103,13 @@ begin
   end;
 end;
 
+function RelayAuditClipDetail(const ADetail: string): string;
+begin
+  if Length(ADetail) <= kRelayAuditDetailMax then
+    Exit(ADetail);
+  Result := System.Copy(ADetail, 1, kRelayAuditDetailMax) + '...[truncated]';
+end;
+
 procedure RelayAuditAppend(var L: TRelayAuditLog; AKind: TRelayAuditKind;
   const ATransport, ATenant, ADetail: string; AMs: QWord);
 var
@@ -108,7 +122,7 @@ begin
   E.Kind := AKind;
   E.Transport := ATransport;
   E.Tenant := ATenant;
-  E.Detail := ADetail;
+  E.Detail := RelayAuditClipDetail(ADetail);
   if Length(L.Events) >= kRelayAuditCap then
   begin
     for I := 1 to High(L.Events) do
@@ -140,6 +154,16 @@ function RelayAuditFormat(const E: TRelayAuditEvent): string;
 begin
   Result := IntToStr(E.Seq) + ' ' + RelayAuditKindName(E.Kind) + ' ' +
     E.Transport + ' ' + E.Tenant + ' ' + E.Detail;
+end;
+
+function RelayAuditHubCategory(AKind: TRelayAuditKind): string;
+begin
+  case AKind of
+    rakConnect, rakDisconnect: Result := 'access';
+    rakReconnect, rakRoute, rakDedup, rakShed: Result := 'route';
+  else
+    Result := 'route';
+  end;
 end;
 
 procedure RelayAuditEmit(AKind: TRelayAuditKind;

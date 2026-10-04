@@ -46,10 +46,11 @@ function DiagNotificationLine(AKind: TDiagNotificationKind; const AMessage: stri
 function DiagSnapshot: string;
 { D3 本地双端深化（S4/送达等式可观测）：送达等式快照行纯构造。
   调用方传入五桶数值（ConnDeliveryStats/RelayStatsSnapshot 配对读），本函数
-  只做文本装配（balanced = Enq-Flushed-PumpLost-SlowDrop-DetachLost 差值为 0）；
+  只做文本装配（balanced = Enq-Flushed-PumpLost-SlowDrop-DetachLost 差值为 0；
+  DropClosed 为帧数口径，只展示 dropclosed_frames 列，不进字节加法）；
   数值由调用方快照传入，本单元零锁零 IO；diag-coverage 仍只留指针。 }
 function DiagDeliveryLine(AEnqueued, AFlushed, APumpLost, ASlowDrop,
-  ADetachLost: Int64): string;
+  ADetachLost: Int64; ADropClosedFrames: Int64): string;
 { L3 codeServer888 §6 kill-9 恢复谓词（纯面先行；真相重放 + 席位重建）。
   启动时会话真相只从 events.jsonl 重载（已落盘即重放），在飞一律按取消/
   重放处理（isReplay 去重兜底），排队位与出站余量不恢复（门席位随新
@@ -179,7 +180,7 @@ begin
 end;
 
 function DiagDeliveryLine(AEnqueued, AFlushed, APumpLost, ASlowDrop,
-  ADetachLost: Int64): string;
+  ADetachLost: Int64; ADropClosedFrames: Int64): string;
 var
   Diff: Int64;
 begin
@@ -189,8 +190,9 @@ begin
     ' pumplost=' + IntToStr(APumpLost) +
     ' slowdrop=' + IntToStr(ASlowDrop) +
     ' detachlost=' + IntToStr(ADetachLost) +
+    ' dropclosed_frames=' + IntToStr(ADropClosedFrames) +
     ' balanced=';
-  if Diff = 0 then
+  if (Diff = 0) and (ADropClosedFrames >= 0) then
     Result := Result + 'true'
   else
     Result := Result + 'false';

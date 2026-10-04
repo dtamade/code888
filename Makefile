@@ -260,6 +260,12 @@ test-dirty: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_dirty tests/tui/test_dirty.lpr
 	$(BIN_DIR)/test_dirty
 
+# R-series L5 重入开关透传（缺席即 Skip，默认零加时；置值即跑真检查）：
+# CODE888_TEST_HUB_URL / CODE888_TEST_CROSS_HOST / CODE888_TEST_QUIC_FACADE /
+# CODE888_TEST_CHAOS / CODE888_TEST_TENANT_SCALE / CODE888_TEST_AUDIT_DB，
+# 另 CODE888_TEST_SLOW=1 放宽停机静默窗（慢机档）。环境继承自动透传，此处显式 export 备查。
+export CODE888_TEST_HUB_URL CODE888_TEST_CROSS_HOST CODE888_TEST_QUIC_FACADE CODE888_TEST_CHAOS CODE888_TEST_TENANT_SCALE CODE888_TEST_AUDIT_DB CODE888_TEST_SLOW CODE888_TEST_LAN_IP
+
 test-server: dirs check-core
 	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr
 	$(BIN_DIR)/test_rpc

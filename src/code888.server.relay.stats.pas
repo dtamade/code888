@@ -8,6 +8,11 @@ unit code888.server.relay.stats;
  * agent 双生产者（link 记握手/重连，agent 记本地 isReplay 去重）。
  * transport 取 RelayTransportEffective 落定值（wss/tcp/quic）；本地引擎
  * 去重记 transport='local'（非出站，hub 侧去重由 hub 记，本表只收形状）。
+ * 租户回退语义（冻结）：tenant='' 为本地聚合键（引擎本地路径无租户供给，
+ * agent 去重即记此键）；hub 路径 tenant 由 link 配置透传，键形态不变，
+ * 缺席读零不建桶。
+ * 计数为进程累计（均值随运行稀释，窗口均值列后继）；`RelayStatsReset`
+ * 为测试与运维复位点。
  * hub DB（90d、sqlite）归 codehub888 外部存储，本表为同形计数前置。
  *
  * 容量：键上限 64（租户少，超限新键忽略并记 DroppedKeys，不静默）。

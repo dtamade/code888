@@ -13,6 +13,12 @@ unit code888.server.relay.link;
  *
  * 缺席即不出站：RelayOutboundEnabled 为 False 时 Start 为无操作，daemon
  * 行为与旧版一致（只入站）。来源回退链：flag > env > 缺席。
+ *
+ * 锁序冻结（R-series）：LinkMu 为外层，StatsMu/AuditMu 为内层，单向不交叉；
+ * Stop 先放 LinkMu 再 join 线程（join 持锁即死锁）。agent 线程只取内层两锁，
+ * 不碰 LinkMu。
+ * 传输归一分工：config 做 schema 钳制（`HubTransportNormalize`），本单元做
+ * 生效落定（`RelayTransportEffective`）；双向引用对方 CONTRACT 节，不合并。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -29,8 +35,8 @@ const
   kRelayLinkHubUrlEnv = 'CODE888_HUB__URL';
   kRelayLinkHubTicketEnv = 'CODE888_HUB__TICKET';
   kRelayLinkTenantEnv = 'CODE888_HUB__TENANT';
-  { 重拨 jitter 窗（ms；确定性随 attempt 散列，调用方在 RelayBackoffSec
-    之上叠加，沿 relay 纯面“jitter 由调用方加”）。 }
+  { 重拨 jitter 窗（ms；= relay.pas kRelayJitterWindowMs，散射核归
+    relay.pas RelayJitterMs，本函数为兼容转发）。 }
   kRelayLinkMaxJitterMs = 500;
   kRelayLinkAuthHeader = 'Authorization';
   kRelayLinkTenantHeader = 'X-Code888-Tenant';
@@ -149,10 +155,10 @@ end;
 
 function RelayLinkJitterMs(AAttempt: Integer): Integer;
 begin
+  { 单源：散射核归 relay.pas，窗 0..499ms 本侧保持（门测窗断言依此）。 }
   if AAttempt < 0 then
     AAttempt := 0;
-  Result := Integer((Int64(AAttempt) * 2654435761 + 12345) mod
-    Int64(kRelayLinkMaxJitterMs));
+  Result := RelayJitterMs(AAttempt);
 end;
 
 { L5 传输档（config hub.transport 口径：auto 缺省；quic 后继 opt-in，
@@ -193,8 +199,8 @@ end;
 
 function RelayLinkBackoffMs(AAttempt: Integer): Int64;
 begin
-  Result := Int64(RelayBackoffSec(AAttempt)) * 1000 +
-    Int64(RelayLinkJitterMs(AAttempt));
+  { 单源：完整等待归 relay.pas（无服务端 hint 即 -1，行为与旧式一致）。 }
+  Result := RelayReconnectDelayMs(AAttempt, -1);
 end;
 
 function RelayLinkPingDue(const ALastPingMs, ANowMs: QWord): Boolean; inline;
@@ -276,11 +282,12 @@ begin
   LOpt := TWebSocketOptions.Default;
   if GLinkCancel <> nil then
     LOpt := LOpt.WithCancelToken(GLinkCancel);
-  if Trim(GLinkCfg.Ticket) <> '' then
+  if RelayDialBearerValue(GLinkCfg.Ticket) <> '' then
     LOpt := LOpt.WithHeader(kRelayLinkAuthHeader,
-      'Bearer ' + Trim(GLinkCfg.Ticket));
-  if Trim(GLinkCfg.Tenant) <> '' then
-    LOpt := LOpt.WithHeader(kRelayLinkTenantHeader, Trim(GLinkCfg.Tenant));
+      RelayDialBearerValue(GLinkCfg.Ticket));
+  if RelayDialTenantValue(GLinkCfg.Tenant) <> '' then
+    LOpt := LOpt.WithHeader(kRelayLinkTenantHeader,
+      RelayDialTenantValue(GLinkCfg.Tenant));
   LStatTransport := LinkStatTransport;
   LStatTenant := LinkStatTenant;
   LDialStartMs := GetTickCount64;

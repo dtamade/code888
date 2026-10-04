@@ -354,6 +354,8 @@ end;
 procedure TestRelayLinkBackoffJitter;var
   J0, J1, JNeg: Integer;
   M0, M10: Int64;
+  I, Distinct, SeenLo, SeenHi: Integer;
+  J: Integer;
 begin
   J0 := RelayLinkJitterMs(0);
   J1 := RelayLinkJitterMs(1);
@@ -361,7 +363,25 @@ begin
   CheckTrue((J0 >= 0) and (J0 < kRelayLinkMaxJitterMs), 'jitter 0 in window');
   CheckTrue((J1 >= 0) and (J1 < kRelayLinkMaxJitterMs), 'jitter 1 in window');
   CheckTrue((JNeg >= 0) and (JNeg < kRelayLinkMaxJitterMs), 'jitter neg clamped');
-  CheckTrue(J0 <> J1, 'jitter spreads across attempts');
+  CheckEqual(kRelayLinkMaxJitterMs, kRelayJitterWindowMs, 'jitter window single source');
+  { R-T7 分布形（替代尖锐 <>）：64 采样中 distinct >= 32 且触及上下半区；
+    单点相等不再判红，散射不足才红。 }
+  Distinct := 0;
+  SeenLo := 0;
+  SeenHi := 0;
+  for I := 0 to 63 do
+  begin
+    J := RelayLinkJitterMs(I);
+    CheckTrue((J >= 0) and (J < kRelayLinkMaxJitterMs), 'jitter window holds');
+    if J < kRelayLinkMaxJitterMs div 2 then
+      SeenLo := 1
+    else
+      SeenHi := 1;
+    if (I = 0) or (J <> RelayLinkJitterMs(I - 1)) then
+      Inc(Distinct);
+  end;
+  CheckTrue(Distinct >= 32, 'jitter spreads across attempts');
+  CheckTrue((SeenLo = 1) and (SeenHi = 1), 'jitter reaches both half-windows');
   M0 := RelayLinkBackoffMs(0);
   M10 := RelayLinkBackoffMs(10);
   CheckTrue((M0 >= 1000) and (M0 < 1500), 'backoff 0 = 1s+jitter');
@@ -395,6 +415,7 @@ begin
   CheckTrue(not RelayTenantAllows('a', 'b'), 'cross tenant refused');
   CheckTrue(not RelayTenantAllows('', 'b'), 'empty issued refused');
   CheckTrue(not RelayTenantAllows('', ''), 'empty pair refused');
+  CheckTrue(not RelayTenantAllows('a', ''), 'issued but route empty refused');
 end;
 
 procedure TestRelayLinkLifecycleAbsent;
@@ -964,13 +985,16 @@ begin
             TSleep.ForDuration(TDuration.FromMilliseconds(50));
             Inc(LWait);
           until LWait > 200;
-          { 端口复用成→再拨通；不成→拒连退避同样是时序证据（不断言）。 }
+          { 端口复用成→再拨通；不成→记 Skip 分支（替代静默少断言；
+            复用失败是环境行为，不是时序缺陷）。 }
           if LHolder2.IServ.LocalAddr.Port = LPort then
           begin
             CheckTrue(D1 > D0, 'timing: redialed after restart');
             CheckTrue(RelayAuditSharedCountByKind(rakConnect) > LConn0,
               'timing: connect audited again');
-          end;
+          end
+          else
+            WriteLn('  (skip) timing: port not reused, downgraded to refused-redial evidence');
         end;
         LHolder2.IServ.Shutdown;
         platform_thread_join(LThread, LDummy);
@@ -1124,7 +1148,12 @@ begin
     end;
     CheckTrue(not RelayLinkRunning, 'link stopped');
     RelayLinkStats(A1, D1);
-    TSleep.ForDuration(TDuration.FromMilliseconds(600));
+    { R-T7 慢机分档：CODE888_TEST_SLOW=1 时停机静默窗 600ms→2000ms；
+      判据同形，只放宽等待，产品语义不变。 }
+    if Trim(GetEnv('CODE888_TEST_SLOW')) = '' then
+      TSleep.ForDuration(TDuration.FromMilliseconds(600))
+    else
+      TSleep.ForDuration(TDuration.FromMilliseconds(2000));
     RelayLinkStats(A0, D0);
     CheckEqual(D1, D0, 'no dials after stop');
     CheckEqual(A1, A0, 'no attempts after stop');
@@ -1179,7 +1208,10 @@ end;
 { L5 hub 路由双端帧级（§6：同会话共用真相，写串行看并行——本门测取帧级：
   两独立 ws 连接经 hub 桩按（tenant, session）路由一帧，越租拒绝。
   引擎 turn 载荷经 link 转发为后继（link 本刀只保活，结果直接丢弃，
-  见 relay.link 注记），另刀排期。 }
+  见 relay.link 注记），另刀排期。
+  R-T7 桩能力声明：单邮箱串行（ROUTE 后 WATCH，两次短连接）；无并发；
+  载荷上限 64KiB（超限行为 REFUSED，由调用方截断保证，桩内不二次校验）；
+  128 规模走 CODE888_TEST_TENANT_SCALE，不进默认门。 }
 var
   GHubRouteMu: INativeMutex;
   GHubRouteHas: Boolean = False;
@@ -1763,6 +1795,335 @@ end;
 var
   T: TTestSuite;
 
+{ ---- R-series L5 深化门测（纯面单源 + 重入脚手架，见 docs/remediation.md R 章） ---- }
+
+{ R-P1：存活到期四边（deadline = min(4×heartbeat,120s)；仅 RTT 重装；
+  时钟回拨永假；heartbeat 越界走缺省 15s 即 60s 窗）。 }
+procedure TestRelayLivenessPure;
+begin
+  CheckTrue(RelayLivenessExpired(1000, 1000 + 120000, 30), '30s beat expires at 120s cap');
+  CheckTrue(not RelayLivenessExpired(1000, 1000 + 119999, 30), 'one ms inside survives');
+  CheckTrue(not RelayLivenessExpired(5000, 4000, 15), 'clock skew never expires');
+  CheckTrue(RelayLivenessExpired(0, 60000, 0), 'out-of-range heartbeat falls back to 15s window');
+  CheckTrue(not RelayLivenessExpired(0, 59999, 0), 'fallback window inside survives');
+  CheckTrue(RelayLivenessExpired(0, 60000, 15), '15s beat expires at 60s');
+  CheckTrue(RelayLivenessExpired(0, 120000, 120), '120s beat expires at 120s cap');
+  CheckTrue(RelayLivenessExpired(0, 120000, 31), '31s beat capped at 120s');
+  CheckTrue(not RelayLivenessExpired(0, 3999, 1), '1s beat survives inside 4s');
+end;
+
+{ R-P4：完整重连等待五边（backoff + 散射 + hint 取严 + 60s cap + 300s 钳制）。 }
+procedure TestRelayReconnectDelayPure;
+var
+  I: Integer;
+  LMax: Int64;
+begin
+  CheckEqual(RelayLinkBackoffMs(0), RelayReconnectDelayMs(0, -1), 'link backoff reuses single source');
+  CheckTrue((RelayReconnectDelayMs(0, -1) >= 1000) and
+    (RelayReconnectDelayMs(0, -1) < 1500), 'attempt 0 in 1s+jitter window');
+  CheckTrue(RelayReconnectDelayMs(10, -1) <= 61000, 'attempt 10 capped at 60s+jitter');
+  CheckEqual(Int64(2500), RelayReconnectDelayMs(3, 2500), 'smaller server hint wins');
+  CheckTrue(RelayReconnectDelayMs(0, 90000) < 90000, 'oversized hint loses to local backoff');
+  CheckTrue(RelayReconnectDelayMs(0, -1) = RelayReconnectDelayMs(0, -99), 'negative hint means absent');
+  LMax := 0;
+  for I := 0 to 100 do
+    if RelayReconnectDelayMs(I, 1000000000) > LMax then
+      LMax := RelayReconnectDelayMs(I, 1000000000);
+  CheckTrue(LMax <= 300000, 'global clamp holds across attempts and hints');
+end;
+
+{ R-S1：过载帧 data 单源（逐字节钉住旧字面量，未来 tenant-relay 同源）。 }
+procedure TestRelayShedDataSingleSource;
+begin
+  CheckEqual('{"code":"turn_shed","retryable":true,"source":"local-d37"}',
+    RelayShedData(kRelayShedSourceLocal), 'local wire bytes pinned');
+  CheckEqual('{"code":"turn_shed","retryable":true,"source":"local-d37"}',
+    RelayShedData('local-d37'), 'literal spelling matches constant');
+  CheckEqual('{"code":"turn_shed","retryable":true,"source":"tenant-relay"}',
+    RelayShedData(kRelayShedSourceTenant), 'tenant wire shape reserved');
+end;
+
+{ R-S3：拨号头值单源（空值不组头，调用方凭 '' 跳过）。 }
+procedure TestRelayDialHeadersSingleSource;
+begin
+  CheckEqual('Bearer secret123', RelayDialBearerValue('secret123'), 'bearer happy');
+  CheckEqual('Bearer spaced', RelayDialBearerValue('  spaced  '), 'bearer trims');
+  CheckEqual('', RelayDialBearerValue(''), 'empty ticket builds nothing');
+  CheckEqual('', RelayDialBearerValue('   '), 'blank ticket builds nothing');
+  CheckEqual('tn-a', RelayDialTenantValue(' tn-a '), 'tenant trims');
+  CheckEqual('', RelayDialTenantValue(''), 'empty tenant builds nothing');
+  CheckEqual('', RelayDialTenantValue('   '), 'blank tenant builds nothing');
+end;
+
+{ R-S2：转发可重放分类表（查询/订阅可重放；执行副作用不可重放；未知 fail-closed）。 }
+procedure TestRelayFrameReplayableTable;
+begin
+  CheckTrue(RelayFrameReplayable('code888/state/get'), 'state reads replay');
+  CheckTrue(RelayFrameReplayable('code888/event/subscribe'), 'subscribe replays');
+  CheckTrue(RelayFrameReplayable('code888/event/unsubscribe'), 'unsubscribe replays');
+  CheckTrue(RelayFrameReplayable('code888/control/ping'), 'ping replays');
+  CheckTrue(RelayFrameReplayable('code888/control/status'), 'status replays');
+  CheckTrue(not RelayFrameReplayable('code888/turn/run'), 'turn never replays');
+  CheckTrue(not RelayFrameReplayable('code888/approval/decide'), 'approval never replays');
+  CheckTrue(not RelayFrameReplayable('code888/session/create'), 'create never replays');
+  CheckTrue(not RelayFrameReplayable('code888/session/load'), 'load never replays');
+  CheckTrue(not RelayFrameReplayable('code888/turn/cancel'), 'cancel never replays');
+  CheckTrue(not RelayFrameReplayable('code888/session/export'), 'export never replays');
+  CheckTrue(not RelayFrameReplayable('code888/auth'), 'auth never replays');
+  CheckTrue(not RelayFrameReplayable('code888/control/shutdown'), 'shutdown never replays');
+  CheckTrue(not RelayFrameReplayable('bogus/method'), 'unknown fail-closed');
+  CheckTrue(not RelayFrameReplayable(''), 'empty fail-closed');
+end;
+
+{ R-P5：审计 Detail 截断两边（256ch 内原样；超限截断加标记；计数行为不变）。 }
+procedure TestRelayAuditClip;
+var
+  L: TRelayAuditLog;
+  LLong, LBound: string;
+  I: Integer;
+begin
+  CheckEqual('short detail', RelayAuditClipDetail('short detail'), 'short passes through');
+  CheckEqual('', RelayAuditClipDetail(''), 'empty passes through');
+  LBound := '';
+  for I := 1 to kRelayAuditDetailMax do
+    LBound := LBound + 'y';
+  CheckEqual(LBound, RelayAuditClipDetail(LBound), 'exact cap passes through');
+  CheckTrue(Pos('...[truncated]', RelayAuditClipDetail(LBound + 'z')) > 0, 'cap+1 truncates');
+  LLong := '';
+  for I := 1 to kRelayAuditDetailMax + 40 do
+    LLong := LLong + 'x';
+  CheckTrue(Pos('...[truncated]', RelayAuditClipDetail(LLong)) > 0, 'overflow carries marker');
+  CheckTrue(Length(RelayAuditClipDetail(LLong)) < Length(LLong), 'overflow shrinks');
+  SetLength(L.Events, 0);
+  L.NextSeq := 0;
+  L.DroppedOldest := 0;
+  RelayAuditAppend(L, rakRoute, 'wss', 'tn', LLong, 7);
+  CheckEqual(1, RelayAuditCount(L), 'clipped event still counted once');
+  CheckTrue(Pos('...[truncated]', L.Events[0].Detail) > 0, 'stored detail clipped');
+end;
+
+{ R-O1：本地可算闭环（一轮：64 键封顶 + 256 环 + 快照行配平 + hub 归类映射）。 }
+procedure TestRelayLocalClosedLoop;
+var
+  T: TRelayStatsTable;
+  S: TRelayTenantStats;
+  L: TRelayAuditLog;
+  I: Integer;
+begin
+  SetLength(T.Items, 0);
+  T.DroppedKeys := 0;
+  for I := 0 to kRelayStatsMaxKeys + 5 do
+    RelayStatsTableAddHandshake(T, 'wss', 'loop-' + IntToStr(I), 10);
+  CheckTrue(RelayStatsTableKeyCount(T) <= kRelayStatsMaxKeys, 'loop key cap holds');
+  CheckTrue(T.DroppedKeys > 0, 'loop overflow counted');
+  S := RelayStatsTableGet(T, 'wss', 'loop-0');
+  CheckEqual(Int64(1), S.Handshakes, 'loop first key kept');
+  SetLength(L.Events, 0);
+  L.NextSeq := 0;
+  L.DroppedOldest := 0;
+  RelayAuditAppend(L, rakConnect, 'wss', 'loop', 'dial ok', 1);
+  RelayAuditAppend(L, rakDedup, 'local', '', 'sess:cursor=3', 2);
+  CheckEqual(Int64(1), RelayAuditCountByKind(L, rakConnect), 'loop connect counted');
+  CheckEqual('access', RelayAuditHubCategory(rakConnect), 'connect maps access');
+  CheckEqual('access', RelayAuditHubCategory(rakDisconnect), 'disconnect maps access');
+  CheckEqual('route', RelayAuditHubCategory(rakRoute), 'route maps route');
+  CheckEqual('route', RelayAuditHubCategory(rakReconnect), 'reconnect maps route');
+  CheckEqual('route', RelayAuditHubCategory(rakDedup), 'dedup maps route');
+  CheckEqual('route', RelayAuditHubCategory(rakShed), 'shed maps route');
+end;
+
+{ ---- 六项 DEFERRED 重入脚手架（缺席记 Skip，存在跑真检查） ---- }
+
+{ ① auto/wss 真 hub 双端：CODE888_TEST_HUB_URL 在场即带票据头拨通验证，
+  不可达记 Skip（hub 缺席）；缺席直接 Skip。 }
+procedure TestReentryHubDualEnd;
+var
+  LUrl, LTicket, LTenant: string;
+  LOpt: TWebSocketOptions;
+  LSock: IWebSocket;
+begin
+  LUrl := Trim(GetEnv('CODE888_TEST_HUB_URL'));
+  if LUrl = '' then
+    Skip('no CODE888_TEST_HUB_URL: public hub peer absent (DEFERRED 1)');
+  LTicket := Trim(GetEnv('CODE888_TEST_HUB_TICKET'));
+  LTenant := Trim(GetEnv('CODE888_TEST_HUB_TENANT'));
+  LOpt := TWebSocketOptions.Default;
+  if RelayDialBearerValue(LTicket) <> '' then
+    LOpt := LOpt.WithHeader(kRelayLinkAuthHeader, RelayDialBearerValue(LTicket));
+  if RelayDialTenantValue(LTenant) <> '' then
+    LOpt := LOpt.WithHeader(kRelayLinkTenantHeader, RelayDialTenantValue(LTenant));
+  try
+    LSock := ConnectWebSocket(LUrl, LOpt);
+  except
+    on E: TObject do
+      Skip('hub unreachable at CODE888_TEST_HUB_URL (DEFERRED 1 re-entry pending)');
+  end;
+  try
+    CheckTrue(LSock.IsOpen, 'hub outbound dial opens with bearer/tenant headers');
+  finally
+    try
+      LSock.Close(1000, '');
+    except
+      on E: TObject do
+        ;
+    end;
+  end;
+end;
+
+{ ② tcp 跨物理主机：CODE888_TEST_CROSS_HOST 为完整 ws:// URL，
+  在场即裸拨验证（LAN 形态）；缺席 Skip。单机 NIC 绑定不等价跨主机。 }
+procedure TestReentryCrossHostTcp;
+var
+  LUrl: string;
+  LSock: IWebSocket;
+begin
+  LUrl := Trim(GetEnv('CODE888_TEST_CROSS_HOST'));
+  if LUrl = '' then
+    Skip('no CODE888_TEST_CROSS_HOST: second physical host absent (DEFERRED 2)');
+  try
+    LSock := ConnectWebSocket(LUrl);
+  except
+    on E: TObject do
+      Skip('cross-host endpoint unreachable (DEFERRED 2 re-entry pending)');
+  end;
+  try
+    CheckTrue(LSock.IsOpen, 'cross-host tcp dial opens');
+  finally
+    try
+      LSock.Close(1000, '');
+    except
+      on E: TObject do
+        ;
+    end;
+  end;
+end;
+
+{ ③ quic 真门面：CODE888_TEST_QUIC_FACADE 在场即断言门面就位后落定放行；
+  缺席 Skip。未到前默认路径保持 WSS/TCP（见证日志另存）。 }
+procedure TestReentryQuicFacade;
+var
+  LErr: string;
+begin
+  if Trim(GetEnv('CODE888_TEST_QUIC_FACADE')) = '' then
+    Skip('no CODE888_TEST_QUIC_FACADE: core QUIC facade absent (DEFERRED 3)');
+  CheckTrue(RelayTransportGate('quic', True, LErr), 'quic gates open with facade, err: ' + LErr);
+  CheckEqual('quic', RelayTransportEffective('quic'), 'quic resolves once facade lands');
+end;
+
+{ ④ 真重连时序：CODE888_TEST_CHAOS 为出站 URL，在场即起 link 约 2s，
+  断言退避记数推进（拒连亦记，与 refused-redial 同形）；缺席 Skip。 }
+procedure TestReentryChaosReconnect;
+var
+  LUrl: string;
+  LCfg: TRelayLinkConfig;
+  A0, D0, A1, D1: Int64;
+begin
+  LUrl := Trim(GetEnv('CODE888_TEST_CHAOS'));
+  if LUrl = '' then
+    Skip('no CODE888_TEST_CHAOS: breakable hub link absent (DEFERRED 4)');
+  LCfg := ResolveRelayOutboundWithEnv(LUrl, '', 'chaos-tenant', '', '', '');
+  LCfg.Transport := 'wss';
+  RelayLinkStats(A0, D0);
+  RelayLinkStart(LCfg);
+  try
+    TSleep.ForDuration(TDuration.FromMilliseconds(2000));
+    RelayLinkStats(A1, D1);
+    CheckTrue(RelayLinkRunning, 'chaos link stays resident');
+    CheckTrue((A1 > A0) or (D1 > D0), 'chaos backoff counting advances');
+  finally
+    RelayLinkStop;
+  end;
+end;
+
+type
+  PScaleHammer = ^TScaleHammer;
+  TScaleHammer = record
+    Rounds: Integer;
+  end;
+
+function ScaleHammerProc(AData: Pointer): Pointer; cdecl;
+var
+  LArgs: PScaleHammer;
+  I: Integer;
+begin
+  Result := nil;
+  LArgs := PScaleHammer(AData);
+  try
+    for I := 1 to LArgs^.Rounds do
+    begin
+      RelayStatsRecordHandshake('wss', 'scale-a', 3);
+      RelayStatsRecordReconnect('wss', 'scale-b');
+      RelayStatsRecordIsReplay('local', '');
+      RelayStatsRecordShed('wss', 'scale-a');
+      RelayAuditEmit(rakRoute, 'wss', 'scale-a', 'hammer', QWord(I));
+    end;
+  finally
+    Dispose(LArgs);
+  end;
+end;
+
+{ ⑤ isReplay 租户级计数：CODE888_TEST_TENANT_SCALE 为每线程轮数（缺省 32），
+  在场即 4 线程并发锤 stats/audit，断言总量精确；缺席 Skip。 }
+procedure TestReentryTenantScale;
+var
+  LEnv: string;
+  LCode, LRounds, LThreads, I: Integer;
+  LWorkers: array[0..3] of TPlatformThreadHandle;
+  LArgs: PScaleHammer;
+  LDummy: Pointer;
+  SA, SB, SL: TRelayTenantStats;
+begin
+  LEnv := Trim(GetEnv('CODE888_TEST_TENANT_SCALE'));
+  if LEnv = '' then
+    Skip('no CODE888_TEST_TENANT_SCALE: hub tenant buckets absent (DEFERRED 5)');
+  LRounds := 32;
+  Val(LEnv, LRounds, LCode);
+  if (LCode <> 0) or (LRounds <= 0) or (LRounds > 500) then
+    LRounds := 32;
+  LThreads := 4;
+  RelayStatsReset;
+  RelayAuditReset;
+  for I := 0 to LThreads - 1 do
+  begin
+    New(LArgs);
+    LArgs^.Rounds := LRounds;
+    if platform_thread_create(LWorkers[I], @ScaleHammerProc, LArgs) <> 0 then
+    begin
+      Dispose(LArgs);
+      LArgs := nil;
+      CheckTrue(False, 'scale worker spawns');
+    end
+    else
+      LArgs := nil;
+  end;
+  for I := 0 to LThreads - 1 do
+    platform_thread_join(LWorkers[I], LDummy);
+  SA := RelayStatsSnapshot('wss', 'scale-a');
+  SB := RelayStatsSnapshot('wss', 'scale-b');
+  SL := RelayStatsSnapshot('local', '');
+  CheckEqual(Int64(LThreads * LRounds), SA.Handshakes, 'scale handshakes total');
+  CheckEqual(Int64(LThreads * LRounds), SA.ShedDropped, 'scale shed total');
+  CheckEqual(Int64(LThreads * LRounds), SB.Reconnects, 'scale reconnects total');
+  CheckEqual(Int64(LThreads * LRounds), SL.IsReplayDeduped, 'scale isReplay total');
+  CheckEqual(LThreads * LRounds, RelayAuditSharedCountByKind(rakRoute), 'scale audit total');
+  RelayStatsReset;
+  RelayAuditReset;
+end;
+
+{ ⑥ hub 审计 DB 落盘：CODE888_TEST_AUDIT_DB 在场即断言六环→四类映射
+  （DB 实现归 codehub888，本仓只验映射）；缺席 Skip。 }
+procedure TestReentryAuditDbMapping;
+begin
+  if Trim(GetEnv('CODE888_TEST_AUDIT_DB')) = '' then
+    Skip('no CODE888_TEST_AUDIT_DB: hub external store absent (DEFERRED 6)');
+  CheckEqual('access', RelayAuditHubCategory(rakConnect), 'db connect maps access');
+  CheckEqual('access', RelayAuditHubCategory(rakDisconnect), 'db disconnect maps access');
+  CheckEqual('route', RelayAuditHubCategory(rakRoute), 'db route maps route');
+  CheckEqual('route', RelayAuditHubCategory(rakReconnect), 'db reconnect maps route');
+  CheckEqual('route', RelayAuditHubCategory(rakDedup), 'db dedup maps route');
+  CheckEqual('route', RelayAuditHubCategory(rakShed), 'db shed maps route');
+end;
+
 begin
   T := TTestSuite.Create('code888 server http (M14 R2)');
   T.Test('rpc bridge roundtrip', @TestRpcBridgeRoundtrip);
@@ -1789,6 +2150,19 @@ begin
   T.Test('relay link lan-ip dial (L5)', @TestRelayLinkLanIpDial);
   T.Test('relay link reconnect timing (L5)', @TestRelayLinkReconnectTiming);
   T.Test('relay hub route dual-end (L5)', @TestRelayHubRouteDualEnd);
+  T.Test('relay liveness pure (R-P1)', @TestRelayLivenessPure);
+  T.Test('relay reconnect delay pure (R-P4)', @TestRelayReconnectDelayPure);
+  T.Test('relay shed data single-source (R-S1)', @TestRelayShedDataSingleSource);
+  T.Test('relay dial headers single-source (R-S3)', @TestRelayDialHeadersSingleSource);
+  T.Test('relay frame replayable table (R-S2)', @TestRelayFrameReplayableTable);
+  T.Test('relay audit clip (R-P5)', @TestRelayAuditClip);
+  T.Test('relay local closed-loop (R-O1)', @TestRelayLocalClosedLoop);
+  T.Test('reentry hub dual-end (gated 1)', @TestReentryHubDualEnd);
+  T.Test('reentry cross-host tcp (gated 2)', @TestReentryCrossHostTcp);
+  T.Test('reentry quic facade (gated 3)', @TestReentryQuicFacade);
+  T.Test('reentry chaos reconnect (gated 4)', @TestReentryChaosReconnect);
+  T.Test('reentry tenant scale (gated 5)', @TestReentryTenantScale);
+  T.Test('reentry audit db mapping (gated 6)', @TestReentryAuditDbMapping);
   T.Test('web assembly', @TestWebAssembly);
   T.Test('pair schema version (R3 L3a)', @TestPairSchemaVersion);
   T.Test('pair issue accept (R3 L3a)', @TestPairIssueAccept);

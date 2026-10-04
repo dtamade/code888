@@ -788,6 +788,14 @@ core 反哺候选（本刀不动）：`SubmitCounted: Boolean` 复用 `TryPublis
 
 R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-hub-relay-design.md` §2）：借 codex 出站隧道穿透（443 出站常驻，心跳退避），借 opencode 分租户配额（容量 64 + refill 32/s），借 grok-build 单 dispatch 语义；拒厚 hub 存会话（hub 只做注册/票据/路由/限流/审计，不存第二真相源）。codeServer888 §8 三仓短表（codex 双进程 / opencode 同仓 server+cli / grok-build leader 独立进程，借布局不抄 API）与本节同源；hub 专项实证行本期不新增（L5 起点见 `.worktrees/unblock-outbound-wss:feat/outbound-wss-resident` 在册分支，动前先读）。
 
+### 3.46 L5 本地最佳形态对照附录（R-series，2026-10-04）
+
+* 存活语义：grok `min(4×ping,120s)` + RTT-only 重装（`connection.rs:441-447,2247-2261`）为唯一完整形态，codex pong-deadline 杀链次之，opencode 心跳直接丢弃；code888 落 `RelayLivenessExpired` 纯函数（同公式，时钟回拨永假），杀链列后继。
+* 退避合成：grok 退避表 + 全 jitter + flap 复位（`connection.rs:74-90,2553-2600`），codex 共享退避 + 30s cap（`backoff.rs:10-18`，`websocket.rs:1334-1342`），opencode Retry-After 优先（`retry.ts:46-78`）；code888 落 `RelayReconnectDelayMs`（backoff + 散射 + hint 取严 + 60s cap + 300s 钳制）。
+* 过载 wire：grok `overloaded_response` 单源（`admission.rs:48-60`）；codex 两处手写（漂移反例）；code888 落 `RelayShedData` 单源。
+* 续传游标：codex per-stream cursor + ack 修剪（`protocol.rs:116-143`）为后继方向；code888 现 `events.jsonl` 行位 + `isReplay` 去重保持，游标升级列后继。
+* 本地闭环为 code888 独有：三家无租户/帧级可告警计数，code888 以 64 键表 + 256 环 + 送达快照行收敛。
+
 ---
 
 ## 4. 关键设计检查清单（提交/定型前）

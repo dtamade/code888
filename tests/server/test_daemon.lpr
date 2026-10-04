@@ -2770,6 +2770,9 @@ var
   UnexpectedN: Int64;
   UnexpectedFirst: string;
   ShedFlushedN: Int64;
+  { R-T4 发射源白名单：本轮观测到的 turn_shed data.source 取值累计；
+    现冻结发射值集合 == ['local-d37']，新增发射须改本白名单。 }
+  ShedSawLocal, ShedSawTenant: Boolean;
   EventsSkippedN: Int64;
   D11: TConnDelivery;
   BaseD11: TConnDelivery;
@@ -2867,6 +2870,8 @@ begin
     UnexpectedN := 0;
     UnexpectedFirst := '';
     EventsSkippedN := 0;
+    ShedSawLocal := False;
+    ShedSawTenant := False;
     D11 := ConnDeliveryStats;
     WriteLn('  C11 阶段读数: 收尾前 enq=',
       IntToStr(D11.EnqueuedBytes - BaseD11.EnqueuedBytes), ' flu=',
@@ -2887,9 +2892,14 @@ begin
             CheckTrue(Pos('retryable', D.Msg.Error.Data) > 0,
               'shed error retryable (conn ' + IntToStr(K) + ')');
             { L3 codeServer888 §6：shed 同形不同源——本地 D37 shed 必带
-              source=local-d37，出站租户桶带 source=tenant-relay。 }
-            CheckTrue(Pos('local-d37', D.Msg.Error.Data) > 0,
+              source=local-d37，出站租户桶带 source=tenant-relay。
+              R-T4 精确匹配（含收引号）：裸子串会把派生值误判为命中。 }
+            CheckTrue(Pos('"source":"local-d37"', D.Msg.Error.Data) > 0,
               'shed source local-d37 (conn ' + IntToStr(K) + ')');
+            if Pos('"source":"local-d37"', D.Msg.Error.Data) > 0 then
+              ShedSawLocal := True;
+            if Pos('"source":"tenant-relay"', D.Msg.Error.Data) > 0 then
+              ShedSawTenant := True;
             Inc(ShedN);
           end
           else
@@ -2918,6 +2928,10 @@ begin
     CheckTrue((ShedN > 0) and (ShedN <= ExpectShed),
       'shed bounded and nonzero (shed=' + IntToStr(ShedN) +
       ' in 1..' + IntToStr(ExpectShed) + ')');
+    { R-T4 发射源白名单：现冻结发射值集合 == ['local-d37']；
+      任一 tenant-relay 发射即红（新增发射须改本白名单）。 }
+    CheckTrue(ShedSawLocal, 'shed whitelist saw local-d37 emission');
+    CheckTrue(not ShedSawTenant, 'shed whitelist no tenant-relay emission yet');
     CheckEqual(TIER_C, CompletedN + ShedN, 'frames account for all conns');
     S := TurnStats;
     CheckEqual(ShedN, S.ShedTurn - Base.ShedTurn, 'shed counter matches');
