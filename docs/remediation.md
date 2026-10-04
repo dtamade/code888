@@ -1699,7 +1699,7 @@ T10 只需 T2–T7 的数字落定（与 T8/T9 无关）故与 T8 同波并行�
 
 - 问题：G2（无注册表）+ G13（去留未裁决）。
 - 根因：按刀追加建池。
-- 目标形态：新单元 `code888.runtime.pool`（命名池注册表：`Register(Name, MaxWorkers, LengthClass)` + `Acquire/Release` 薄面 + `Snapshot` 三指标初版 + 长度类枚举 `plcDispatch/plcTurn/plcPump/plcTeam/plcAux`；
+- 目标形态：新单元 `code888.runtime.pool`（命名池注册表：`Register(Name, MaxWorkers, LengthClass)` + `Acquire/Release` 薄面 + `Snapshot` 三指标初版 + 长度类枚举 `plcDispatch/plcTurn/plcPump/plcTeam/plcAux`（落地公开面为 `RegisterPool/FindPool/ReleasePool/NoteTask/Snapshot/PoolCount`，见 `src/code888.runtime.pool.pas:68-81`；Acquire 语义由调用方持有接口 + Shutdown/ReleasePool 覆盖）；
   跨长度必分池由注册表注释 + `check-modules` 章节锁冻结，不靠口头约定）+ team 池进表（同值搬运，行为零变；daemon 三池留待 T4）+
   TUI/Hedge/complete 去留裁决书面（三行：TUI 亲和独立豁免 / complete 薄适配零改 / Hedge 归 core 零改）。
 - 整改方案：新建一单元 + `runtime.sched` 旁立（`uses` 仅 `core.thread.intf + core.sync`，已登记面，不新增 core 依赖；需新面则先改 registry + bridge §4；
