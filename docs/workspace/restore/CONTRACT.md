@@ -28,3 +28,17 @@ function RestoreSessionWorkspace(const Sess: TSession; out Ws: TWorkspace;
 4. 依赖通过参数注入：`IWorktreeStore` 只读查询，`IGitManager` 仅 `OpenRepository` 适配（bridge §4 允许的 git facade）。
 5. 无独立持久：结果不落盘，由调用方经 `workspace.Dispatch(BindWorktree Path=...)` 落 `woBindWorktree`（CONTRACT §3 不变量 11）。
 6. 跨模块方向朝内：`restore → session + workspace + workspace/git + worktree.store`，禁止反向依赖。
+7. **ghost 三分型（D2 冻结，D1 补刀细化文件占位）**：`ANote` 带稳定前缀——
+   `ghost: not-registered`（注册表无此 id）、`ghost: dir-missing`（条目在但目录失踪）、
+   `ghost: worktree-mismatch`（目录在但缺 `.git`/HEAD，或路径为文件占位）。
+8. **trust 不恢复（D2 裁决）**：恢复后恒 `tlUntrusted`；生效档位由调用方经
+   `ConfirmTrustedProfile/ResolveTrustedProfileOverride` 另行确认（见 `tui.launch.policy`）。
+   意图：fail-closed，恢复链路不猜信任。
+9. **句柄验证-使用分离（D2 冻结残留）**：`AttachFunc` 打开即弃句柄，后续操作重开；
+   删仓竞态窗口由 Attach 失败 + `DoBindWorktree` 咽喉校验收束，不复用句柄（保持适配层无状态）。
+
+## 4. 咽喉校验（D2，`DoBindWorktree`）
+
+`TargetId` 非空 + `Path` 非空时：`Path` 须绝对路径 + `DirectoryExists` +
+已知 `FGitRoot` 时须落其内（`..`/symlink 逃逸 fail-closed，返 False + `OpFailed` 事件）。
+`FGitRoot` 未知时只做绝对+存在两项。调用方（restore）的前置检查不替代本咽喉。

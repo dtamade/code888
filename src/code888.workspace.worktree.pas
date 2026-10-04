@@ -334,7 +334,8 @@ begin
   end;
   try
     All := FOwner.FStore.List;
-    Now64 := GetTickCount64;
+    { D1 补刀：与 store 落盘同源 wall-clock（tick Now 会让 wall 戳永不过期） }
+    Now64 := code888.workspace.worktree.store.WorktreeNowMs;
     SetLength(Expired, Length(All));
     K := 0;
     for I := 0 to High(All) do
@@ -342,7 +343,9 @@ begin
       KindMatch := Length(AKinds) = 0;
       for J := 0 to High(AKinds) do
         if All[I].WtKind = AKinds[J] then begin KindMatch := True; Break; end;
-      if KindMatch and (All[I].LastAccessedAt <= Now64) and ((Now64 - All[I].LastAccessedAt) > AMaxAgeMs) then
+      { D1 补刀：tick 旧档祖父化（< 10^12 不回收，下次 Touch 换新戳） }
+      if KindMatch and (All[I].LastAccessedAt >= code888.workspace.worktree.store.WORKTREE_WALL_CLOCK_CUTOFF_MS)
+        and (All[I].LastAccessedAt <= Now64) and ((Now64 - All[I].LastAccessedAt) > AMaxAgeMs) then
       begin Expired[K] := All[I]; Inc(K); end;
     end;
     SetLength(Expired, K);
@@ -397,7 +400,8 @@ begin
   if not FOwner.AcquireLock(LockFile) then Exit;
   try
     All := FOwner.FStore.List;
-    Now64 := GetTickCount64;
+    { D1 补刀：与 store 落盘同源 wall-clock（tick Now 会让 wall 戳永不过期） }
+    Now64 := code888.workspace.worktree.store.WorktreeNowMs;
     SetLength(Expired, Length(All));
     K := 0;
     for I := 0 to High(All) do
@@ -416,7 +420,9 @@ begin
           Break;
         end;
       if NeverExpire then Continue;
-      if (All[I].LastAccessedAt <= Now64) and ((Now64 - All[I].LastAccessedAt) > EffectiveAge) then
+      { D1 补刀：tick 旧档祖父化（< 10^12 不回收，下次 Touch 换新戳） }
+      if (All[I].LastAccessedAt >= code888.workspace.worktree.store.WORKTREE_WALL_CLOCK_CUTOFF_MS)
+        and (All[I].LastAccessedAt <= Now64) and ((Now64 - All[I].LastAccessedAt) > EffectiveAge) then
       begin Expired[K] := All[I]; Inc(K); end;
     end;
     SetLength(Expired, K);
@@ -481,6 +487,7 @@ var
   Orphans: TWorktreeEntryArray;
   I, J, K: Integer;
   LockFile: IFile;
+  StoreLock: IFile;
   WtPath: string;
 begin
   Result := False;
@@ -493,21 +500,32 @@ begin
     Exit;
   end;
   try
-    Registered := FOwner.FStore.List;
-    AResult.TotalBefore := Length(Registered);
-    SetLength(Kept, Length(Registered));
-    SetLength(AResult.StaleEntries, Length(Registered));
-    J := 0; K := 0;
-    for I := 0 to High(Registered) do
+    { D1 补刀：List→过滤→Save 持 store 锁（lifecycle 锁内层再取 store 锁，
+      锁序 lifecycle→store，与 RemoveWorktree/Delete 路径一致，不反序） }
+    if not FOwner.FStore.LockStore(StoreLock) then
     begin
-      WtPath := Registered[I].Path;
-      if (WtPath <> '') and DirectoryExists(WtPath) then
-      begin Kept[J] := Registered[I]; Inc(J); end
-      else begin AResult.StaleEntries[K] := Registered[I]; Inc(K); end;
+      FOwner.FStore.LogEvent('ERROR', 'REFRESH_ERROR', '', 'failed to acquire store lock');
+      Exit;
     end;
-    SetLength(Kept, J);
-    SetLength(AResult.StaleEntries, K);
-    FOwner.FStore.Save(Kept);
+    try
+      Registered := FOwner.FStore.List;
+      AResult.TotalBefore := Length(Registered);
+      SetLength(Kept, Length(Registered));
+      SetLength(AResult.StaleEntries, Length(Registered));
+      J := 0; K := 0;
+      for I := 0 to High(Registered) do
+      begin
+        WtPath := Registered[I].Path;
+        if (WtPath <> '') and DirectoryExists(WtPath) then
+        begin Kept[J] := Registered[I]; Inc(J); end
+        else begin AResult.StaleEntries[K] := Registered[I]; Inc(K); end;
+      end;
+      SetLength(Kept, J);
+      SetLength(AResult.StaleEntries, K);
+      FOwner.FStore.Save(Kept);
+    finally
+      StoreLock := nil;
+    end;
     FOwner.FStore.ScanOrphans(Orphans);
     AResult.OrphanEntries := Orphans;
     AResult.PrunedGit := FOwner.PruneStaleGitWorktrees;

@@ -50,6 +50,16 @@ function ResolveProjectKeys(AMgr: IGitManager; ARoot: Path): ProjectResolution;
 // → 不并入目标仓，自成项目（projectKey/identityRoot 取 ARoot 自身；悬空 gitfile
 // 仍按 K90 回全局桶）。对照（§0.3）：opencode 主锚（project=git 仓粒度）；
 // codex 无身份归一概念；grok-build 无键控证据——见 ROADMAP §8 K95/K98。
+// D2 gitfile 单源：`ParseGitfileTarget(AGitFile → ADir, AExists)` 为三判据唯一源
+// （`WorktreeIdentityRoot` / `GitfileTargetExists` / `IsIndependentGitfileDir` 均委托；
+// 悬空 gitfile 一律全局桶，不猜测）。
+// D5 多根收尾四裁决（冻结）：
+// ① 全局桶共享——多无 git 目录共享 `ID.global`（`projectKey=''`）互相可见，
+//    按目录再隔离为未来选项（需聚合键升级，另立项）；② 主从标注——picker 内
+//    主仓/worktree 主从标注为需求驱动开关，默认无标注，双向互见已由
+//    IdentityRoot 归一保证；③ 聚合帽——跨根聚合每桶 32 → 合并帽 32，
+//    先滤后帽（实现见 tui 桥 ListRecent，语义在此冻结）；④ 跨项目 move 拒绝——
+//    见 session-migration CONTRACT §3.12。
 
 type ProjectRegistry = class       // K91：目录登记表（构建后只读=线程安全）
   constructor Create(AMgr: IGitManager; ARoots: array of string)

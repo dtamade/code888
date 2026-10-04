@@ -50,6 +50,11 @@ procedure AppendStrGrow(var AArr: TStringArray; var AN, ACap: Integer; const AVa
 function IsIndependentGitfileDir(const ARoot: string): Boolean;
 { gitfile 目标存在性：悬空（目标不存在）vs 有效；K95 负例/独立项共用单源 }
 function GitfileTargetExists(const AGitFile: string): Boolean;
+{ D2 gitfile 单源：解析 `gitdir: <path>` 目标（相对按 gitfile 所在目录合成）；
+  返回 False = 非 gitfile/前缀不对/目标空；ATarget 为合成后未归一路径，
+  AExists 为目标存在性（目录或含 HEAD/config 任一）。 }
+function ParseGitfileTarget(const AGitFile: string; out ATarget: string;
+  out AExists: Boolean): Boolean;
 { worktree 主根归一（B125 门测直驱；实现零改动） }
 function WorktreeIdentityRoot(const AGitFile: string): string;
 
@@ -61,8 +66,9 @@ uses
 
 function WorktreeIdentityRoot(const AGitFile: string): string;
 var
-  S, GD: string;
+  GD: string;
   P: Integer;
+  TargetExists: Boolean;
   function LastPos(const ANeedle, AHaystack: string): Integer;
   var
     J: Integer;
@@ -74,16 +80,10 @@ var
   end;
 begin
   Result := '';
-  if not IsFile(AGitFile) then
+  { D2 单源：gitdir 解析走 ParseGitfileTarget，本函数只做 /worktrees/ 归一；
+    存在性不 Gate（悬空归一与否由调用方 GitfileTargetExists 分流，保持旧语义） }
+  if not ParseGitfileTarget(AGitFile, GD, TargetExists) then
     Exit;
-  S := Trim(ReadFileText(AGitFile));
-  if Copy(S, 1, 7) <> 'gitdir:' then
-    Exit;
-  GD := Trim(Copy(S, 8));
-  if GD = '' then
-    Exit;
-  if not PathIsAbs(GD) then
-    GD := PathJoin2(PathDir(AGitFile), GD);
   GD := PathTrimSep(GD);
   { 锚定 worktree 容器：/worktrees/ 前须为 .git（标准）或 xxx.git（bare）——
    上层暂存前缀自带 /worktrees/（如 ~/.grok/worktrees 下）前为 .grok，
@@ -101,32 +101,17 @@ begin
     Result := GD;
 end;
 
-{ 非 worktree gitfile 目录（submodule 等）：自成项目身份，不并入目标仓。
-  worktree 形态由 WorktreeIdentityRoot 归一，此处仅判"独立"。 }
-function IsIndependentGitfileDir(const ARoot: string): Boolean;
-var
-  GitFile, S: string;
-begin
-  Result := False;
-  GitFile := PathJoin2(ARoot, '.git');
-  if not IsFile(GitFile) then
-    Exit;
-  if WorktreeIdentityRoot(GitFile) <> '' then
-    Exit;
-  S := Trim(ReadFileText(GitFile));
-  if Copy(S, 1, 7) <> 'gitdir:' then
-    Exit;
-  if Trim(Copy(S, 8)) = '' then
-    Exit;
-  Result := True;
-end;
-
-{ gitfile 目标存在性：gitdir 指向的目录存在即有效，否则悬空 }
-function GitfileTargetExists(const AGitFile: string): Boolean;
+{ D2 gitfile 单源：`gitdir: <path>` 解析唯一实现（相对按 gitfile 所在目录合成）。
+  Result=False = 非文件/前缀不对/目标空；ATarget 为合成后路径（未归一），
+  AExists 为目标存在性（目录或含 HEAD/config 任一，与旧 GitfileTargetExists 同义）。 }
+function ParseGitfileTarget(const AGitFile: string; out ATarget: string;
+  out AExists: Boolean): Boolean;
 var
   S, GD: string;
 begin
   Result := False;
+  ATarget := '';
+  AExists := False;
   if not IsFile(AGitFile) then
     Exit;
   S := Trim(ReadFileText(AGitFile));
@@ -137,8 +122,41 @@ begin
     Exit;
   if not PathIsAbs(GD) then
     GD := PathJoin2(PathDir(AGitFile), GD);
-  Result := DirectoryExists(GD) or IsFile(PathJoin2(GD, 'HEAD')) or
+  ATarget := GD;
+  AExists := DirectoryExists(GD) or IsFile(PathJoin2(GD, 'HEAD')) or
     IsFile(PathJoin2(GD, 'config'));
+  Result := True;
+end;
+
+{ 非 worktree gitfile 目录（submodule 等）：自成项目身份，不并入目标仓。
+  worktree 形态由 WorktreeIdentityRoot 归一，此处仅判"独立"。 }
+function IsIndependentGitfileDir(const ARoot: string): Boolean;
+var
+  GitFile, S: string;
+  ExistsOk: Boolean;
+begin
+  Result := False;
+  GitFile := PathJoin2(ARoot, '.git');
+  if not IsFile(GitFile) then
+    Exit;
+  if WorktreeIdentityRoot(GitFile) <> '' then
+    Exit;
+  { D2 单源：前缀/非空判定委托 ParseGitfileTarget（存在性此处不 Gate，保持旧语义） }
+  if not ParseGitfileTarget(GitFile, S, ExistsOk) then
+    Exit;
+  Result := True;
+end;
+
+{ gitfile 目标存在性：gitdir 指向的目录存在即有效，否则悬空（D2 委托单源） }
+function GitfileTargetExists(const AGitFile: string): Boolean;
+var
+  S: string;
+  ExistsOk: Boolean;
+begin
+  Result := False;
+  if not ParseGitfileTarget(AGitFile, S, ExistsOk) then
+    Exit;
+  Result := ExistsOk;
 end;
 
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution;

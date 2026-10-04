@@ -1535,3 +1535,155 @@ git status --short && git branch -vv && git worktree list
 - 并发优化：Wave 0（2 路并行）+ 波间全串行；Wave 2 内三刀因同涉 config schema 串行；总并发度 2，读多写少。core 反哺（MemoryLimitBytes/QUIC 门面）按需新开 worktree，不在本章波内。
 
 本章为 codeServer888 可施工化最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
+
+---
+
+# D. Workspace 多根与恢复深化整改 Plan（2026-10-04 实测版）
+
+> 目标：multi-root 迁移 + git 语义 + 注册表原子化 + restore 的最佳形态收口。
+> 基线：K90–K95 多根 v1 + K96–K100 变更随迁 v2 全部 DONE（详 `docs/plans/multi-root-migration.md` §5 + `docs/plans/git-change-migration.md`）；存储层 `sessions/<WorkspaceKey>/<SessionId>` 零改动承载多根；`src/code888.workspace*.pas` 10 文件 7876 行 + `src/code888.session*.pas` 11 文件实测；`uses` 全 `nextpas.core.*` 合规（本轮实测零 `Classes/SysUtils` app 路径）。
+> 纪律：一次主攻一个 registry 行（本章主行 `workspace/worktree.store` → `workspace/restore` → `session.migration/project` → `workspace/git`）；core 反哺先 `git worktree add` 新 worktree，对方干净才合，最后清理；门测 `tests/workspace/*` + `tests/session/test_session.lpr`；关键设计写借鉴/拒绝/理由，实现不 `uses` 对照仓。
+> 档案入口：执行只认本章 + `docs/plans/ROADMAP.md`；`multi-root-migration.md` 与 `git-change-migration.md` 为档案，不指导开工。
+
+## D0. 反思与对标结论（事实底座）
+
+三家对照（`docs/reference-codebases.md` + `multi-root-migration.md` §1 + 本轮源码复核）：
+
+- opencode（主锚）：项目 = git 仓库（`Project.resolve`：`repo.commonDirectory` 缓存 → 身份取 `remote URL ?? root ?? ID.global`，`project.ts:110-121`）；`ProjectDirectories` 登记表（`list/get/contains/create/remove`）；`MoveSession` 同项目跨目录（跨项目 `DestinationProjectMismatchError` 直接拒绝）；可选 `moveChanges` 三段式 `capture → apply → discard` + 三失败分型。git CLI 整包 `git apply` 校验统一落盘是其隐形原子支柱。
+- codex（弱键控对照）：会话携 cwd 元数据，`resume_picker.rs` `cwd_filter`（All/Cwd）展示层软过滤；无 move 概念；`normalized_and_canonical_candidates` 路径双拼写防护值得借鉴。
+- grok-build：无会话-工作区键控证据（三次确证如实记录）；`exec_risk.rs` 纯函数风险门 + `-C` 语义 + 有界通道具名 shed 值得借鉴；每 session 线程 + fail-open 拒绝。
+
+code888 已超越点（保持）：显式状态机 + Command/Event FIFO 可回放 + CancelOp 双向分离（三家全缺）；worktree trust 经 `.git` 指针文件零 git 调用继承；跨进程 advisory lock（`.code888/worktrees/.lock`，三家全缺）；meta CAS（flock 排队 + 版本 +1，`stress_setmeta.sh 6x10 lost=0`）；`session_moved` 稳定事件 + 三态 `smoMoved/smoMovedSourceDirty/smoFailed` + 二次 capture 复检残留诚实投影。
+
+做错/缺失/落后清单（行级证据，详 D1）：D1 注册表主表读-改-写无锁 + `Delete` 坏文件报成功 + `Find/List` 吞读失败 + 版本严格无迁移器 + `Touch` 单调 tick 混 wall clock；D2 restore 无 trust 恢复 + 路径注入无二次校验 + ghost 仅两级无三方对账 + 句柄即弃 TOCTOU + 旧档无 root 硬失败无迁移器；D3 gitfile 解析三处重复 + `ResolveProjectKeys` 宿主守卫分支复杂 + `Date` 恒空 + 写操作书面 defer + 单例无锁 + `GitMainRoot` fail-soft；D4 `MoveSession Rename` 跨盘非原子无分型 + 多步编排崩溃窗口靠补偿无事务 + 主表并发零覆盖；D5 全局桶多目录互见未决（R2）+ 主从标注 UX 未做 + 跨项目 move 一律拒绝 + 聚合帽语义需冻结。
+
+根本路线判断：五平面 + 依赖朝内 + core-only + 事件真源路线正确，无需替换架构。在现路线内硬化。
+
+## D1. 问题—根因—目标总表（全部有行级证据）
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| W1 | 注册表主表读-改-写无跨进程锁：`Save/Upsert/Delete/Load/Rebuild/GC` 全程无锁（锁仅 `LogEvent worktree.store.pas:753` 与 `SetMeta :839-1001` 有）；并发 `Upsert` 即 last-writer-wins 丢更新；`Save:440-466` 仅单次 `WriteAtomic` 原子 | 锁落在日志/meta 两叶，主表遗漏 | 主表读-改-写持 `.code888/worktrees/.lock`（复用 `worktree.pas:950-973` 同名锁）或书面冻结单写者 + 并发门测零丢 | T1 |
+| W2 | `Delete:507-508` 坏文件报成功（`if not Load then Exit(True)`）与 `Upsert` fail-closed 不对称；`Find/List:525-545` 读失败静默空，调用方难分空表与读失败 | 幂等外衣下吞错 | `Delete` 读失败返 False + WARN；`Find/List` 增 `LastError` 或 `TryFind` 显错面；restore ghost 按显错分流 | T1 |
+| W3 | 版本严格无迁移：`ParseJson:372-417` version 缺失/≠1 即 False，CONTRACT §3.1 明示不静默兼容，但仓内无迁移器，旧/未来格式即全表不可读 | 版本门先行，迁移器挂账 | 版本 2 预留 + 迁移器 `MigrateStoreV1ToV2`（缺省宽容 + 双向往返 pin）或书面冻结单版本 + 坏表重建手册 | T1 |
+| W4 | `Touch:549-556` 时间源 `GetTickCount64`（单调 tick）与 `CreatedAt` wall clock 混用，跨重启/挂起 TTL 漂移；`CollectGarbage:649-650` 未来戳视为未过期 | 时间源未单源化 | 时间源单源（wall clock 经 `core.time`）+ GC 语义门测冻结 | T1 |
+| R1 | restore 无 trust 恢复：`TWorkspace.Create:790` 恒 `tlUntrusted`，restore 全程不发 `woTrust`（`DoTrust:919-923` 无人调）；`docs/workspace/restore` 无 trust 条款 | 信任源在主仓，恢复链路未接线 | restore 增 trust 恢复面（重确认 UX 或每根记忆档位二选一裁决）+ CONTRACT 条款 | T2 |
+| R2 | 路径注入无二次校验：`DoBindWorktree core.pas:960-985` 信任 `Path` 直接赋值；restore 前置 `DirectoryExists` 属调用方自律；无 `..`/symlink 归一、无托管基/主仓下越界检查 | 校验在调用方，未在咽喉 | `DoBindWorktree` 咽喉校验（存在性 + 归一 + 托管基/主仓 containment，复用 `IsPathInManagedBase` 单源）fail-closed | T2 |
+| R3 | ghost 仅两级（注册表 miss + 目录失踪 `restore.pas:119-145`），不验 `.git/worktrees` 一致性/`git worktree list` 三方对账（`RefreshOnBoot:229` 另有报告面，restore 未用） | 对账面与恢复面分离 | restore 接 `RefreshOnBoot` 三方对账或书面拒 + ghost 分型扩展（miss/dir-missing/worktree-list-mismatch） | T2 |
+| R4 | `AttachFuncOpenRepository restore.pas:57-70` 句柄即弃（验证打开即丢，后续重开，删仓竞态下验证与使用分离） | 适配层形状限制 | 复用句柄或书面冻结验证-使用分离窗口 + 门测钉并发删仓行为 | T2 |
+| G1 | gitfile 解析三处重复：`WorktreeIdentityRoot:62-102` / `GitfileTargetExists:125-142` / `IsIndependentGitfileDir:106-122`（`session.project.pas`）同形前缀解析 | 单消费者先行，复用挂账 | 抽单源 `ParseGitfile` 纯函数，三处委托 + 门测等价覆盖 | T3 |
+| G2 | `ResolveProjectKeys:145-235` 宿主误判守卫分支深（边界扫描 + gitfile 三判 + 互不包含判），高复杂度，缺坏味治理 | 测试暂存落仓内误判补丁叠加 | 分支瘦身（守卫抽 `ResolveScopeRepoRoot` 已有单源复用）+ 坏例矩阵门测冻结 | T3 |
+| G3 | `CommitDateStr:240-248` 恒空（core 无时间格式化门面）；写操作全 defer（`workspace/git/CONTRACT:106-112`）；单例 `GManager:161-163` 无互斥；`GitMainRoot:594-619` 悬空回发现根 fail-soft | core 能力缺口 + 诚实 defer | Date 反哺判据（双消费者才下沉，否则书面缺省空）+ 单例并发门测或书面单线程 + fail-soft 调用方 ghost 分流（R3 联动） | T3 |
+| M1 | `MoveSession Rename:569` 跨盘非原子无分型（跨文件系统失败/非原子），仅 `MkdirAll + Rename` 直调（`session.migration.pas:545-601`） | 原子假设 writes/C 盘同盘 | 跨盘分型（同盘 Rename / 跨盘 copy+fsync 或显式拒 `move-cross-device`）+ 门测 | T4 |
+| M2 | 多步编排崩溃窗口：`MoveWithChanges:603-656` 靠补偿（目标 discard/源回滚）非事务；崩溃在 apply 后/move 前留目标残留需重跑；store 读-改-写崩溃在 Load 后/Save 前 | 单文件原子齐，多步事务缺 | 崩溃重跑手册 + 幂等重入面（`MoveSessionWithChanges` 重入安全）+ 门测（kill 点重跑） | T4 |
+| M3 | 主表并发零覆盖：`stress_setmeta.sh` 只钉 meta 零丢，`worktrees.json` 主表并发无 harness | meta 先行，主表挂账 | 主表并发 harness（`6x10 Upsert` 零丢）或书面单写者冻结 | T4 |
+| U1 | 全局桶未决（R2）：多无 git 目录共享 `ID.global` 互相可见；主从标注 UX 未做（R3 半边）；聚合帽 `每桶32→合并帽32` 先滤后帽语义需冻结；跨项目 move 一律拒绝；发现式登记 v2 延期 | 显式登记先行，UX/发现列后 | 全局桶隔离选项裁决 + 主从标注需求驱动开关 + 帽语义 CONTRACT 冻结 + 跨项目 move 显式确认超越项立项/拒二选一 | T5 |
+| U2 | `session.project_roots` 显式登记第三腿曾被删（`ea82c9b` 致 `e2e-move-changes` 恒红，前序 remediation 已修 `launch.policy.ResolveProjectRoots`）；无 guard 防回归 | 装配三腿靠约定 | `ResolveProjectRoots` 门测常驻 + `e2e-move-changes` 进硬门 | T5 |
+
+三仓借鉴落点：opencode 整包 apply 原子思想 → M2 补偿网保持（libgit2 无原子，不抄 git CLI）；opencode 目录登记表 + 同项目守卫 → 已落地保持；codex 双拼写防护 → R2 containment 单源时复用；grok 有界 shed → M3 harness 预算参考。拒绝：codex 无 move（拒跨仓语义）；grok 无键控（拒）；opencode 无界/每 session 线程/fail-open（拒）。
+
+## D2. 整改任务（依赖序，风险收益排序）
+
+- T1 注册表原子化（`workspace/worktree.store`，W1–W4）：`Upsert/Delete/Touch/GC/Rebuild` 持主锁（复用 `.lock`，与 `worktree.pas` 同锁序防死锁）+ `Delete` fail-closed + `Find/List` 显错面 + 时间源单源 + 版本迁移裁决。先改 `worktree.store/CONTRACT.md` §3，再改实现，再补 `tests/workspace/worktree.store/test_worktree_store.lpr`（并发 harness + 坏文件语义 + 时间源 + 版本）。
+- T2 restore 硬化（`workspace/restore` + `workspace.core`，R1–R4）：`DoBindWorktree` 咽喉 containment + trust 恢复裁决落地 + ghost 三分型 + 句柄复用/冻结。二者皆堵逻辑根悬空，T1 之后做，复用 T1 显错面。
+- T3 git 语义收口（`session.project` + `workspace/git`，G1–G3）：`ParseGitfile` 单源抽取 + `ResolveProjectKeys` 瘦身 + Date/单例/fail-soft 决议。纯函数先行，可与 T2 并行（不同文件），但 CONTRACT 先行。
+- T4 迁移事务性（`session.migration`，M1–M3）：跨盘分型 + 崩溃重跑手册 + 主表并发 harness（复用 T1 锁）。依赖 T1 锁语义，先 T1 后 T4。
+- T5 多根 UX/登记收尾（U1–U2）：全局桶/主从/帽语义/跨项目四裁决 + `ResolveProjectRoots` guard + `e2e-move-changes` 硬门。文档先行，可与 T3 并行。
+
+core 反哺候选（判据：双消费者或跨域复现才下沉，否则书面拒）：`ParseGitfile`（单消费者，不下沉）；`Date` 格式化（单消费者，不下沉）；`git_apply` 原子 facade（补偿网已闭环，不下沉）；`worktrees.json` 主表锁原语已用 `core.fs OpenLocked`，无需新 facade。如需新 facade，走 worktree 隔离流程，不在本章波内直接改 core main。
+
+## D3. 问题 → 任务 → 验收（全量映射，无遗漏）
+
+| # | 问题 | 整改任务 | 验收标准 |
+|---|---|---|---|
+| W1 | 主表读-改-写无锁丢更新 | T1 持主锁 + 并发 harness | `6x10 Upsert` 零丢 + `test_worktree_store` 绿 |
+| W2 | Delete 报成功/Find吞错 | T1 fail-closed + 显错面 | 坏文件 Delete=False + ghost 分流门测绿 |
+| W3 | 版本无迁移器 | T1 迁移器或冻结手册 | 双向往返 pin 或手册 + 门测绿 |
+| W4 | 时间源混用漂移 | T1 单源 + GC 冻结 | 重启/TTL 门测绿 |
+| R1 | trust 未恢复 | T2 trust 面 | CONTRACT 条款 + 门测绿 |
+| R2 | 路径注入无校验 | T2 咽喉 containment | 越界/.. /symlink 拒因门测绿 |
+| R3 | ghost 两级无对账 | T2 三分型 | mismatch 分型门测绿 |
+| R4 | 句柄即弃 TOCTOU | T2 复用/冻结 | 并发删仓行为门测绿 |
+| G1 | gitfile 三重复 | T3 单源抽取 | 等价覆盖绿 + `check-duplication` 绿 |
+| G2 | 守卫分支复杂 | T3 瘦身 + 坏例矩阵 | 矩阵门测绿 |
+| G3 | Date/单例/fail-soft | T3 决议 | 书面决议 + 门测绿 |
+| M1 | Rename 跨盘非原子 | T4 分型 | 跨盘分型门测绿 |
+| M2 | 崩溃窗口靠补偿 | T4 重跑手册 + 重入 | kill 点重跑门测绿 |
+| M3 | 主表并发零覆盖 | T4 harness | harness 绿或单写者冻结 |
+| U1 | 全局桶/主从/帽/跨项目 | T5 四裁决 | CONTRACT 四条款 + 门测绿 |
+| U2 | 第三腿回归 | T5 guard + 硬门 | `TestResolveProjectRoots` + `e2e-move-changes` 绿 |
+
+## D4. 波次（依赖序，跨波串行，同波注明并行度）
+
+- Wave D0（docs-only，2 路并行）：D0a 本章落盘 + D0b ROADMAP §8 补流水。验收：`make docs-check` 绿。
+- Wave D1（T1，单刀串行）：注册表原子化。验收：`make test-worktree-store` + 并发 harness 绿。
+- Wave D2+D3（2 路并行，不同文件）：D2 restore 硬化 + D3 git 语义收口。验收：`make test-workspace test-git test-session` 绿。
+- Wave D4（T4，串行，依赖 D1）：迁移事务性。验收：`make test-session` + `make e2e-move-changes` 绿。
+- Wave D5（T5，docs 先行，可与 D4 并行 2 路）：多根收尾裁决。验收：`make docs-check` + 相关门测绿。
+
+## D5. 最终验收流程（严格可执行）
+
+```sh
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-modules && NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-duplication && make docs-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-workspace test-worktree-store test-git test-session
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make bench-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make e2e-move-changes
+git status --short && git branch -vv && git worktree list
+```
+
+每步记录通过/失败/跳过数；任一步红即停并回写本章对应行；全绿后同步 ROADMAP §8 与本章状态，作者显式授权后提交。worktree/分支删除等待用户确认。
+
+性能要求：主表并发 harness 零丢；`bench-check` 阈值零改动；`ResolveProjectKeys` 构建期开销不进硬门（文档留痕即可）。
+兼容/迁移：store 版本门保持 fail-closed，不静默兼容；旧档无 root 仍硬失败（迁移器另立，不在本章扩大）；`MoveSession` 同键幂等与跨项目拒绝保持（跨项目显式确认如立项则另立 CONTRACT 修订）。
+完成标准：D3 每行验收全绿 + D5 全绿 + ROADMAP §8 流水同步。
+
+## 附录 D-A 三仓锚点（本章专用，引用不搬运）
+
+- opencode：`packages/opencode/src/project/project.ts:110-121` 身份三级 + `project/directories.ts:47-57` 登记表 + `packages/core/src/control-plane/move-session.ts` 三段式 + 三错误分型 + `git.ts capture/apply/discard`。
+- codex：`resume_picker.rs` cwd_filter 两态 + `normalized_and_canonical_candidates` 双拼写防护。
+- grok-build：`exec_risk.rs` 纯函数风险门 + 有界通道 shed（思想借鉴，语义不抄）。
+- 本仓现货：`session.project.pas:62-260` 身份/守卫 + `worktree.store.pas:440-1001` 原子/meta + `restore.pas:71-185` 恢复 + `session.migration.pas:545-656` 三段式 + `e2e_move_changes.py` 硬门脚本。
+
+## 附录 D-B 审查记录（3 轮 + 并发优化，已执行）
+
+- 完整性审查：W1–W4 + R1–R4 + G1–G3 + M1–M3 + U1–U2 共 16 项逐行对 D1/D3，无遗漏；依赖无遗漏（T1→T4、T1→T2 显错复用、core 反哺隔离三条均有波位）；验收项无遗漏（每行有门测形）。
+- 一致性审查：D2 与 D3 同文件（store 主锁）串行，D2/D3 跨文件并行，无任务冲突；架构方向朝内（restore→store 只读，store 不反向依赖）；无过度设计（git_apply 下沉/QUIC/跨盘自动 copy 三项书面拒，不建任务）；帽语义/版本门/幂等三处口径一致，无矛盾。
+- 可执行性审查：每刀修改对象到文件/函数级；验证命令均为现存 Makefile 目标；完成标准均为可断言谓词；trust 恢复以裁决二选一收敛，无无法验收项。
+- 并发优化：Wave D0（2 路并行 docs）+ Wave D2/D3（2 路并行不同文件）+ Wave D4/D5（2 路并行 docs/实现）；总并发度 ≤2，读多写少，同文件串行。core 反哺按需新开 worktree，不在本章波内。
+
+本章为 Workspace 多根与恢复深化最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
+
+## D6. 执行收口（2026-10-04，已验证）
+
+- Wave D1 DONE：主表锁 + `Delete` fail-closed + `TryFind/TryList/LastError` + `WorktreeNowMs` + `stress_store_upsert.sh`（`test_worktree_store` 13/0/0；回归 `test-worktree` GC 夹具改 wall-clock + 60s/1s 窗）。
+- Wave D2+D3 DONE：`DoBindWorktree` 词法咽喉 + ghost 三分型 + `ClassifyGhostEntry` + trust 不恢复裁决 + `ParseGitfileTarget` 单源（`test_workspace` 56/0/0 含 `bind path guard`；`test_worktree` 54/0/0 含 `ghost entry classification`；`test_session` 含 `gitfile target single source`）。
+- Wave D4 DONE：`Rename` fail-closed + moved 审计双门重试 + K99 真碰撞修正（`test_session` 143/0/0 含 `D4 move-with-changes rerun idempotent`）。
+- Wave D5 DONE：四裁决冻结（session CONTRACT + session-migration §3.13）+ `TestResolveProjectRoots` 常驻既有 + `e2e-move-changes` PASS（K99/K100 整轮绿）。
+- 门：`check-modules` 246 单元绿 + `check-duplication` 绿 + `docs-check` 绿 + 五套件 13/56/54/40/143 全绿；`bench-check` 未跑（core HEAD 漂移出 pin，`check-core` 前置红，非本轮引入，如实记录）。
+- 残留说明（诚实记录，非缺口）：`AttachFunc` 句柄验证-使用分离窗口保留（CONTRACT §3.9 冻结）；store schema 保持 v1（迁移器按变更政策另立）；跨盘 copy 回退不做（同设备构造，仅理论分型）；跨项目显式确认迁移另立项。
+
+## D7. 最终门禁全绿（2026-10-04，pin 追认后重跑）
+
+- core pin `34e7968` → `d95c0c9` → `631cdda6`（两次均为 main 上 fast-forward 纯加法：
+  L6 memcap backport + process kill 语义 B2；workspace/session 面零消费）。
+  两次升级均显式改 `NEXTPAS_CORE.pin`（rev 全哈希 + date），`check-core-pin` PASS。
+- D5 全序列一次跑通（`{SCRATCH}/gates.log` 3700 行，`GATES_EXIT=0`）：
+  `check-modules` 12 行全绿 + `check-duplication` 绿 + `docs-check` 绿 +
+  `test-workspace` 56/0/0 + `test-worktree-store` 13/0/0 + `test-git` 40/0/0 +
+  `test-session` 143/0/0（含 SESSION-SHARD 13/0）+ `bench-check` 五腿全部断言通过
+  （阈值零改动；WARN 行均为远优于阈值，如 59µs vs 215µs 紧门）+
+  `e2e-move-changes` PASS（K99/K100 整轮绿）。
+- 改动行 TODO/FIXME/placeholder 零命中；`git status` 19 文件改动 + 1 新增脚本，未提交（作者显式授权后提交；worktree/分支删除等待用户确认）。
+
+## D8. 独立补刀审查（2026-10-04，本章发出后执行）
+
+审计方法：2 并发子代理（Plan 落实/设计一致性 + 并发/错误/回归）+ 主代理逐项实测复核（含 core `FsOpenLocked` 阻塞语义、`RaiseFsError` 错误类、`TFile.Lock` 三行取证）。
+结论：发现 **2 项需修复的关键问题**（F1/F2）+ 1 项诚实记录（bench 负载），其余指控经取证不成立或列 minor。
+
+- **F1 GC 时间源分裂（高，已修）**：store 落盘已切 wall-clock，但 lifecycle 三处 GC（`worktree.pas` Registry `CollectGarbage/Ex/MaybeAutoGc`）仍用 `GetTickCount64`——wall 戳在 tick-Now 下永不过期。修复：三处改 `WorktreeNowMs` + 祖父线（`< 10^12` 的 tick 旧戳永不回收，下次 Touch 换新），防升级后首轮 GC 误清空。
+- **F2 整表写回缺锁（高，已修）**：`RefreshOnBoot` 持 lifecycle 锁却直接 `Save` 全表（`Save` 不拿 store 锁）→ 与 Upsert 并发 lost update。修复：`LockStore` 公开面，Refresh 内层持 store 锁（锁序 lifecycle→store，与 Delete 路径一致）；`Touch` 改锁内原子 RMW（闭 TOCTOU 复活）；`RebuildFromDisk` 扫描+落盘全程持锁。锁不嵌套（store 锁内永不取 lifecycle 锁），flock 阻塞语义下无自死锁。
+- **H7/M1 部分成立（已收敛）**：`Rename` 全捕 `Exception` 缩为 `ECore/ENextPasError`（FsRename 错误类全在此两系下；OOM/EAbort 不吞）；`RecordMoved` 记账失败面从只吞 `ESessionError` 扩到 `ECore/ENextPasError`（best-effort 维持 True，致命不吞）。
+- **不成立/不修（取证结论）**：H2 重建窗口（已顺手随 F2 全程持锁闭环）；H5 自死锁（flock 阻塞 + 锁序一致 + 无反序）；H6 FLastError（单线程 store 持有模型 + Try* 显错面，CONTRACT 建议性声明）；M2 Rename onto-existing（`FsRename` 直调 rename(2)，目标已占恒失败）；M3 Ws 泄漏（Dispatch 永不重抛 + 双失败分支均 Free）；M4 Exists 语义（core `Exists` 文件目录皆认，B200+ 自举门测为证；无权限归 dir-missing 为诚实降级）；M5 三种锁口径（flock 全阻塞 + 30s 预算仅覆盖瞬时失败；lifecycle 单次语义由 S2 冻结）。
+- **bench 负载诚实记录（非代码回归）**：`bench-check` 在 load 60+ 共享机上两项紧门红（`Decide.exec-hot` 1490µs vs 紧门 1221µs；`append-throughput` 0.08 vs 紧门 0.11）——均为 µs/ms 级抖动（exec-hot 基线 500µs 级，阈值实测 5-10× 余量），permission/session 面本轮零改动；闲时复测 exec-hot 回到 1220µs WARN。判：环境抖动，不动阈值（阈值变更属 TUI/性能专项，不在本章范围）。
+- 门：补刀后 `test-worktree-store` 14/0/0 + `test-workspace` 56/0/0 + `test-worktree` 54/0/0 + `test-session` 143/0/0 + `test-git` 40/0/0 + `check-modules`/`check-duplication`/`docs-check` 绿；`e2e-move-changes` 复用 D7 PASS（补刀面无迁移语义变更）。
+

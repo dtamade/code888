@@ -658,16 +658,17 @@ begin
   try
     WS.Dispatch(MakeAttachCommand('/repo'));
 
-    { ① 显式 Path 注入：恢复场景不 CreateWorktree，pending 为空，Path 直接落地 }
+    { ① 显式 Path 注入：恢复场景不 CreateWorktree，pending 为空，Path 直接落地
+      （D2 咽喉：注入路径须落附着根内，托管树即 <root>/.code888/worktrees/<id>） }
     C := Default(TWorkspaceCommand);
     C.Op := code888.workspace.core.woBindWorktree;
     C.TargetId := 'wt-restore';
-    C.Path := '/var/wt/restored';
+    C.Path := '/repo/.code888/worktrees/wt-restore';
     Ok := WS.Dispatch(C);
     CheckTrue(Ok, 'restore bind ok');
     CheckTrue(WS.State = code888.workspace.core.wsBoundWorktree, 'state bound_worktree');
     CheckEqual(WS.ActiveWorktree, 'wt-restore', 'active wt set');
-    CheckEqual(WS.Root, '/var/wt/restored', 'root = injected path');
+    CheckEqual(WS.Root, '/repo/.code888/worktrees/wt-restore', 'root = injected path');
 
     { ② 无 Path 且无 pending：保持主仓根（绑定信息在，逻辑根仍主仓） }
     Ok := WS.Dispatch(MakeBindWorktreeCommand(''));
@@ -679,6 +680,47 @@ begin
     CheckTrue(Ok, 'lazy bind ok');
     CheckTrue(WS.State = code888.workspace.core.wsBoundWorktree, 'state bound_worktree 2');
     CheckEqual(WS.Root, '/repo', 'root stays main (no path, no pending)');
+  finally
+    WS.Free;
+  end;
+end;
+
+{ D2 咽喉校验：相对路径 / 仓外逃逸 / 点点逃逸一律 fail-closed（返 False，
+  状态保持 bound-main，逻辑根不变），合法根内路径放行。 }
+procedure TestBindWorktreePathGuard;
+var
+  WS: TWorkspace;
+  LC: TMockLifecycle;
+  C: TWorkspaceCommand;
+  Ok: Boolean;
+begin
+  GAttachResult := True;
+  LC := TMockLifecycle.Create;
+  WS := TWorkspace.Create(LC, @MockAttach);
+  try
+    WS.Dispatch(MakeAttachCommand('/repo'));
+    C := Default(TWorkspaceCommand);
+    C.Op := code888.workspace.core.woBindWorktree;
+    C.TargetId := 'wt-evil';
+    C.Path := 'relative/path';
+    Ok := WS.Dispatch(C);
+    CheckTrue(not Ok, 'relative bind rejected');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundMain, 'state unchanged');
+    CheckEqual(WS.Root, '/repo', 'root unchanged');
+    C.Path := '/other/wt';
+    Ok := WS.Dispatch(C);
+    CheckTrue(not Ok, 'outside-root bind rejected');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundMain, 'state unchanged 2');
+    CheckEqual(WS.Root, '/repo', 'root unchanged 2');
+    C.Path := '/repo/../other/wt';
+    Ok := WS.Dispatch(C);
+    CheckTrue(not Ok, 'dotdot escape rejected');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundMain, 'state unchanged 3');
+    C.Path := '/repo/.code888/worktrees/ok';
+    Ok := WS.Dispatch(C);
+    CheckTrue(Ok, 'in-root bind accepted');
+    CheckTrue(WS.State = code888.workspace.core.wsBoundWorktree, 'state bound');
+    CheckEqual(WS.Root, '/repo/.code888/worktrees/ok', 'root = guarded path');
   finally
     WS.Free;
   end;
@@ -1411,6 +1453,7 @@ begin
   T.Test('create + bind worktree', @TestCreateAndBindWorktree);
   T.Test('unbind back to main', @TestUnbindWorktreeBackToMain);
   T.Test('bind restore path injection (M7xD19 knife-2)', @TestBindWorktreeRestorePath);
+  T.Test('bind path guard rejects escape (D2)', @TestBindWorktreePathGuard);
   T.Test('apply success', @TestApplySuccess);
   T.Test('apply conflict -> needs_resolve', @TestApplyConflict);
   T.Test('apply error -> op_failed', @TestApplyError);

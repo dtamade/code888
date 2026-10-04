@@ -33,6 +33,10 @@ uses
 function RestoreSessionWorkspace(const Sess: TSession; out Ws: TWorkspace;
   out AError, ANote: string): Boolean;
 
+{ D2 ghost 分类纯面（可单测）：'ok' / 'dir-missing' / 'worktree-mismatch'。
+  目录存在但缺 .git/HEAD 即 mismatch（非 worktree 树占位）。 }
+function ClassifyGhostEntry(const AEntryPath: string): string;
+
 { B154: worktree CLI 装配——cwd 所在仓库的 lifecycle（cli/TUI 共用装配点）。
   成功 → ALifecycle 就绪（调用方负责 Free），ARepoRoot=主仓根
   （B158：树内启动经 `GitMainRoot` common-dir 归一，注册表只在主仓一份）；
@@ -69,6 +73,21 @@ begin
   end;
 end;
 
+function ClassifyGhostEntry(const AEntryPath: string): string;
+begin
+  if (AEntryPath = '') or not DirectoryExists(AEntryPath) then
+  begin
+    { 文件占位（非常规）按 mismatch 归类，缺失/空按 dir-missing }
+    if (AEntryPath <> '') and IsFile(AEntryPath) then
+      Exit('worktree-mismatch');
+    Exit('dir-missing');
+  end;
+  if not Exists(PathJoin([AEntryPath, '.git'])) and
+    not Exists(PathJoin([AEntryPath, 'HEAD'])) then
+    Exit('worktree-mismatch');
+  Result := 'ok';
+end;
+
 function RestoreSessionWorkspace(const Sess: TSession; out Ws: TWorkspace;
   out AError, ANote: string): Boolean;
 var
@@ -77,6 +96,7 @@ var
   Entry: TWorktreeEntry;
   Cmd: TWorkspaceCommand;
   Ev: TWorkspaceEvent;
+  GhostKind: string;
 begin
   Result := False;
   Ws := nil;
@@ -120,12 +140,12 @@ begin
     try
       if Store.Find(Sess.BoundWorktreeId, Entry) then
       begin
-        { 注册表命中仍需验托管树目录存活：条目在但目录被手删/GC 外删时，
-          Bind 成功即悬空逻辑根（Ws.Root 指向不存在目录）。目录失踪按 ghost
-          同口径降级主仓根 + ANote（调用方可观测），不抛错。 }
-        if (Entry.Path <> '') and not DirectoryExists(Entry.Path) then
-          ANote := 'bound worktree ' + Sess.BoundWorktreeId +
-            ' no longer on disk; restored on main root'
+        { 注册表命中仍需验托管树存活（D2 经 ClassifyGhostEntry 单源分类）：
+          非 ok 一律降级主仓根 + ANote（调用方可观测），不抛错，不悬空逻辑根。 }
+        GhostKind := ClassifyGhostEntry(Entry.Path);
+        if GhostKind <> 'ok' then
+          ANote := 'ghost: ' + GhostKind + '; bound worktree ' + Sess.BoundWorktreeId +
+            ' unavailable; restored on main root'
         else
         begin
           Cmd := Default(TWorkspaceCommand);
@@ -142,7 +162,7 @@ begin
         end;
       end
       else
-        ANote := 'bound worktree ' + Sess.BoundWorktreeId +
+        ANote := 'ghost: not-registered; bound worktree ' + Sess.BoundWorktreeId +
           ' no longer registered; restored on main root';
     finally
       Store.Free;

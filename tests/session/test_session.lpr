@@ -3122,12 +3122,13 @@ begin
       CheckFalse(IsFile(PathJoin2(MainDir, 'g.txt')),
         'source untracked removed');
 
-      { 碰撞拒场景：dst 桶预置同 id → move False → 目标工作区被精确还原。
+      { 真碰撞：dst 桶已住着上轮搬入的 k99（带 moved 审计），源桶重建同 id k99
+        （D4 重试面要求源缺失，此处源在故不进重试，走正常碰撞拒绝）。
         前置：上轮随迁让 wt 处于 dirty（变更已带入）——setup 还原干净，
         d 守卫才放行到 move 守卫段 }
       K98Git(WtDir, ['checkout', '--', 'f.txt']);
       DeleteFile(PathJoin2(WtDir, 'g.txt'));
-      CreatePersistedSession(Home, WtDir, 'k99').Free;
+      CreatePersistedSession(Home, MainDir, 'k99').Free;
       WriteFileText(PathJoin2(MainDir, 'f.txt'),
         'a' + #10 + 'B3' + #10 + 'c' + #10);
       CheckTrue(MoveSessionWithChanges(Home, Reg, Mgr,
@@ -3149,6 +3150,60 @@ begin
   end;
 end;
 
+
+{ D4 重跑幂等：已搬会话同参再调 → 跳 capture/apply/move，直返 smoMoved，
+  目标内容无二次 apply，不抛错。 }
+procedure TestMoveWithChangesRerunIdempotent;
+var
+  Home, MainDir, WtDir: string;
+  Mgr: IGitManager;
+  Reg: TProjectRegistry;
+  Roots: TStringArray;
+  S: string;
+  Outcome: TSessionMoveOutcome;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-rerun-' + IntToStr(Random(1000000)));
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  Home := PathRealPath(Home);
+  MainDir := PathJoin2(Home, 'main');
+  MkdirAll(MainDir, PermDirDefault);
+  Mgr := NewGitManager;
+  try
+    CheckTrue(Mgr.Initialize, 'git manager init');
+    K98SeedRepo(MainDir, 'a' + #10 + 'b' + #10 + 'c' + #10);
+    WtDir := PathJoin2(Home, 'wt');
+    K98Git(MainDir, ['worktree', 'add', '-q', '--detach', WtDir, 'HEAD']);
+    SetLength(Roots, 2);
+    Roots[0] := MainDir;
+    Roots[1] := WtDir;
+    Reg := TProjectRegistry.Create(Mgr, Roots);
+    try
+      CreatePersistedSession(Home, MainDir, 'rerun').Free;
+      WriteFileText(PathJoin2(MainDir, 'f.txt'),
+        'a' + #10 + 'B2' + #10 + 'c' + #10);
+      CheckTrue(MoveSessionWithChanges(Home, Reg, Mgr,
+        EncodeWorkspaceKey(MainDir), 'rerun', WtDir, MainDir) = smoMoved,
+        'first move succeeds');
+      S := ReadFileText(PathJoin2(WtDir, 'f.txt'));
+      Outcome := MoveSessionWithChanges(Home, Reg, Mgr,
+        EncodeWorkspaceKey(MainDir), 'rerun', WtDir, MainDir);
+      CheckTrue(Outcome = smoMoved, 'rerun returns smoMoved');
+      CheckEqual(S, ReadFileText(PathJoin2(WtDir, 'f.txt')),
+        'rerun does not apply twice');
+      CheckTrue(DirExistsSessionBucket(Home, EncodeWorkspaceKey(WtDir), 'rerun'),
+        'session still in dst bucket');
+    finally
+      Reg.Free;
+    end;
+  finally
+    Mgr.Finalize;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
 
 { K100：随迁结果三态 + session_moved changes 审计标志（Q2 v2 落地——可选
   字段仅真时写，缺省即 false，旧档读侧宽容）。源清理失败杠杆：untracked
@@ -3479,6 +3534,52 @@ begin
       'missing file no identity');
     CheckFalse(IsIndependentGitfileDir(Main), 'real .git dir not gitfile');
     CheckFalse(IsIndependentGitfileDir(Home), 'bare dir not gitfile');
+  finally
+    RemoveAll(Home);
+  end;
+end;
+
+{ D2 gitfile 单源等价：ParseGitfileTarget 与三判据一致
+  （存在性=GitfileTargetExists；悬空 worktree 形仍归一，存在性另走目标检查）。 }
+procedure TestParseGitfileTargetSingleSource;
+var
+  Home, Wt, Plain: string;
+  Target: string;
+  Ex: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-gitfile-' + IntToStr(Random(1000000)));
+  if Exists(Home) then
+    RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  Wt := PathJoin2(Home, 'wt');
+  Plain := PathJoin2(Home, 'plain');
+  MkdirAll(Wt, PermDirDefault);
+  MkdirAll(Plain, PermDirDefault);
+  try
+    WriteFileText(PathJoin2(Wt, '.git'), 'gitdir: ' + Home + '/.git/worktrees/wt' + #10);
+    CheckTrue(ParseGitfileTarget(PathJoin2(Wt, '.git'), Target, Ex),
+      'worktree shape parses');
+    CheckTrue(not Ex, 'dangling target not exists');
+    CheckEqual(Home, WorktreeIdentityRoot(PathJoin2(Wt, '.git')),
+      'dangling worktree shape still normalizes');
+    CheckTrue(not GitfileTargetExists(PathJoin2(Wt, '.git')),
+      'dangling target reports missing');
+    CheckFalse(IsIndependentGitfileDir(Wt), 'worktree shape not independent');
+    WriteFileText(PathJoin2(Plain, '.git'), 'not-a-gitdir');
+    CheckTrue(not ParseGitfileTarget(PathJoin2(Plain, '.git'), Target, Ex),
+      'bad prefix rejected');
+    CheckTrue(not GitfileTargetExists(PathJoin2(Plain, '.git')),
+      'bad prefix not exists');
+    WriteFileText(PathJoin2(Plain, '.git'), 'gitdir:');
+    CheckTrue(not ParseGitfileTarget(PathJoin2(Plain, '.git'), Target, Ex),
+      'empty target rejected');
+    CheckTrue(not ParseGitfileTarget(PathJoin2(Home, 'nogit'), Target, Ex),
+      'missing file rejected');
+    WriteFileText(PathJoin2(Plain, '.git'), 'gitdir: sub-target');
+    CheckTrue(ParseGitfileTarget(PathJoin2(Plain, '.git'), Target, Ex),
+      'relative target parses');
+    CheckEqual(PathJoin2(Plain, 'sub-target'), Target,
+      'relative target joined at gitfile dir');
   finally
     RemoveAll(Home);
   end;
@@ -5320,11 +5421,13 @@ begin
   T.Test('K98 capture and apply', @TestK98CaptureAndApply);
   T.Test('K98 guards and discard', @TestK98GuardsDiscard);
   T.Test('K99 move with changes', @TestK99MoveWithChanges);
+  T.Test('D4 move-with-changes rerun idempotent', @TestMoveWithChangesRerunIdempotent);
   T.Test('K100 move outcome tri-state + moved changes audit',
     @TestK100MoveOutcomeAndAudit);
   T.Test('K101 binary migration', @TestK101BinaryMigration);
   T.Test('K101 native binary migration', @TestK101NativeBinaryMigration);
   T.Test('worktree identity parsing (B125)', @TestWorktreeIdentityParsing);
+  T.Test('gitfile target single source (D2)', @TestParseGitfileTargetSingleSource);
   T.Test('ckpt trail-only create+index', @TestCkptTrailOnly);
   T.Test('ckpt watermark seq+count', @TestCkptWatermark);
   T.Test('ckpt index rebuild on missing', @TestCkptIndexRebuild);
