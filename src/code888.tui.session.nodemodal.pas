@@ -38,6 +38,7 @@ uses
   code888.tui.theme,
   code888.tui.layout,
   code888.tui.tree,
+  code888.session.export,
   code888.tui.session.state,
   code888.tui.session.export,
   code888.tui.session.view.fold,
@@ -51,6 +52,8 @@ type
   TSessionRenderer = code888.tui.render.TScrollbackRenderer;
   TSessionResponseTree = code888.tui.tree.TResponseTree;
   TSessionTheme = code888.tui.theme.TTuiTheme;
+  TSessionCompareStats = code888.session.export.TSessionCompareStats;
+  TSessionCompareItems = code888.session.export.TSessionCompareItems;
 
 
 type
@@ -84,12 +87,21 @@ type
     Visible 纯面），本刀锁定状态机 + 门测；类侧仅持 FGlobalSearch 状态）。 }
   TGlobalSearchPhase = (gsEmpty, gsLoading, gsDone, gsError);
   TGlobalSearchHits = array of Integer;
+  { F-series Wave 3b: 命中来源（会话下标 vs 树节点下标分类型分守卫；
+    旧同一数组双语义到此终结，会话→树映射未立不再复用一数组）。 }
+  TGlobalSearchSource = (gsSrcNone, gsSrcSessions, gsSrcNodes);
   TGlobalSearchState = record
     Query: string;
     Hits: TGlobalSearchHits;
+    { 会话源平行会话 id（与 Hits 等长；仅 gsSrcSessions 有效，供跨会话跳转与后缀） }
+    SessionIds: array of string;
     Sel: Integer;
     Phase: TGlobalSearchPhase;
+    Source: TGlobalSearchSource;
     ErrMsg: string;
+    { F-series Wave 3a: 防抖两态（O(1) 入队语义；取数面仍同步纯函数，见 PollFetch） }
+    Pending: Boolean;
+    LastKeyMs: Int64;
   end;
 
 const
@@ -100,8 +112,17 @@ function GlobalSearchInit: TGlobalSearchState;
 procedure GlobalSearchSetQuery(var S: TGlobalSearchState; const AQuery: string);
 procedure GlobalSearchDone(var S: TGlobalSearchState;
   const AIds: array of Integer);
+{ F-series Wave 3b: 会话源 Done（AIds 为会话 id，与 Hits 位置对齐；Source=sessions） }
+procedure GlobalSearchDoneSessions(var S: TGlobalSearchState;
+  const AIds: array of string);
+{ F-series Wave 3b: 会话源选中 id（Source=sessions 且 Sel 合法即 SessionIds[Sel]，否则 ''） }
+function GlobalSearchSessionId(const S: TGlobalSearchState; ASel: Integer): string;
 procedure GlobalSearchFail(var S: TGlobalSearchState; const AErr: string);
 procedure GlobalSearchSelMove(var S: TGlobalSearchState; ADelta: Integer);
+{ F-series Wave 3a: 防抖 O(1) 入队（搜索态才标记；gsEmpty 下 no-op） +
+  取数就绪判据（Pending 且超 kGlobalSearchDebounceMs；调用方 tick/键路续接 Poll） }
+procedure GlobalSearchNoteKey(var S: TGlobalSearchState; ANowMs: Int64);
+function GlobalSearchShouldFetch(const S: TGlobalSearchState; ANowMs: Int64): Boolean;
 function GlobalSearchVisible(const S: TGlobalSearchState;
   AMax: Integer): TGlobalSearchHits;
 function GlobalSearchVisibleRows(AAreaH: Integer; ADefault: Integer = 6): Integer;
@@ -127,6 +148,10 @@ function GlobalSearchJumpNode(const AHits: TGlobalSearchHits; ASel,
   Done+非空但映射空即显式视图外文本（非静默，仍零 effect 不滚动）；
   映射非空委托（N 个匹配） }
 function GlobalSearchPhaseTextMapped(const S: TGlobalSearchState;
+  ANodeCount: Integer): string;
+{ F-series Wave 3d/3b: 选中命中后缀纯面（所见即所跳；节点源取高亮节点号，
+  会话源取高亮会话 id；无选中即 ''） }
+function GlobalSearchSelectedSuffix(const S: TGlobalSearchState;
   ANodeCount: Integer): string;
 
 type
@@ -165,12 +190,24 @@ type
     procedure GlobalSearchOpen(const AQuery: string);
     procedure GlobalSearchClose;
     procedure GlobalSearchFinish(const AIds: array of Integer);
+    procedure GlobalSearchFinishSessions(const AIds: array of string);
     procedure GlobalSearchError(const AErr: string);
     procedure GlobalSearchMove(ADelta: Integer);
     function GlobalSearchState: TGlobalSearchState;
     { U1 取数薄包装：按当前 Query 跑 GlobalSearchRun（空查询 no-op） }
     procedure GlobalSearchRunQuery(const AHome, AWorkspaceKey: string;
       const AMessages: array of string);
+    { F-series Wave 3a: 防抖续接（键路字符分支 NoteKey 置 pending，tick/下键 PollFetch；
+      经过憎水 clock，ANowMs 为调用方 ms 时钟） }
+    procedure GlobalSearchNoteKey(ANowMs: Int64);
+    function GlobalSearchShouldFetch(ANowMs: Int64): Boolean;
+    function GlobalSearchPollFetch(const AQuery, AHome, AWorkspaceKey: string;
+      const AMessages: array of string; ANowMs: Int64): Boolean;
+    { F-series Wave 3c: 当前会话 id 注入（会话 SetSnapshot 转调；跨会话跳转选中自身时空转） }
+    procedure SetCurrentSessionId(const AId: string);
+    { F-series Wave 3d: 独立搜索行渲染（模态关时 FrameOverlaysCb 直调；
+      gsEmpty 不画；行位/截断与 RenderOverlay 搜索行同源） }
+    procedure RenderSearchRow(ABuf: TBuffer; const ALayout: TSessionLayout);
     { U1 跳转：gsDone 且 Sel 合法时经 FDispatch 滚到命中行；hits 为会话/
       消息位置非节点号，仅落入树节点范围才跳，否则诚实 no-op 不硬跳 }
     procedure GlobalSearchJumpToSel(out AEffects: array of TTuiEffect);
@@ -191,6 +228,23 @@ type
     function DiffItemCount: Integer;
     function DiffStatsGetter: TSessionDiffStats;
     function DiffResSelIndex: Integer;
+    { F-series Wave 4a/4c: 会话 fork 候选（用户消息 id 倒序，供 fork picker；
+      与 TUI SearchJump 同源 ModalJumpRow 定位） }
+    procedure RebuildForkCands;
+    function ForkCandidateCount: Integer;
+    function ForkCandidates(out V: array of string): Integer;
+    function ForkSelIndex: Integer;
+    { F-series Wave 4c: 跨会话 diff（结构 rkTool + 文本双面；候选为异会话 id；
+      picker→result 复用 S44 两阶段语义，result 文本行为 TuiDiffSessionsText 面） }
+    procedure RebuildCrossDiff(const AHome, AWorkspaceKey, AOtherId: string);
+    function CrossDiffItemCount: Integer;
+    function CrossDiffStats: TSessionDiffStats;
+    function CrossDiffOther: string;
+    function CrossDiffRows(out V: array of string): Integer;
+    { F-series Wave 4a: fork 执行（候选下标→message id→ForkSessionEx 命名 fork；
+      失败 fail-closed 留原会话，成功经 efResumeSession 跳新会话） }
+    function ForkRun(const AHome, AWorkspaceKey: string; AIndex: Integer;
+      const ATitle: string; out AEffects: array of TTuiEffect): Boolean;
 
     { 模态载荷（块拼接 / Markdown / 上一帧命中 latch） }
     function CopyPayload: AnsiString;
@@ -217,6 +271,13 @@ type
   private
     FState: PTuiState;
     FTree: PTSessionResponseTree;
+    FCurrentSessionId: string;
+    { F-series Wave 4a/4c: 会话 fork 候选（用户消息 id 倒序）与跨会话 diff 结果
+      （结构+文本双面行文，result 选中经 DiffResSel 同源）；FCache.Diff* 语义不动 }
+    FForkCands: array of string;
+    FCrossItems: array of TuiDiffItem;
+    FCrossStats: TuiDiffStats;
+    FCrossOther: string;
     FModel: TSessionModel;
     FRenderer: TSessionRenderer;
     FTheme: TSessionTheme;
@@ -248,6 +309,7 @@ type
 implementation
 
 uses
+  nextpas.core.exception,
   nextpas.core.tui.style,
   nextpas.core.text.conv,
   code888.session,
@@ -441,9 +503,13 @@ function GlobalSearchInit: TGlobalSearchState;
 begin
   Result.Query := '';
   Result.Hits := nil;
+  Result.SessionIds := nil;
   Result.Sel := 0;
   Result.Phase := gsEmpty;
+  Result.Source := gsSrcNone;
   Result.ErrMsg := '';
+  Result.Pending := False;
+  Result.LastKeyMs := 0;
 end;
 
 procedure GlobalSearchSetQuery(var S: TGlobalSearchState; const AQuery: string);
@@ -455,9 +521,13 @@ begin
   end;
   S.Query := AQuery;
   S.Hits := nil;
+  S.SessionIds := nil;
   S.Sel := 0;
   S.Phase := gsLoading;
+  S.Source := gsSrcNone;
   S.ErrMsg := '';
+  S.Pending := False;
+  S.LastKeyMs := 0;
 end;
 
 procedure GlobalSearchDone(var S: TGlobalSearchState;
@@ -469,17 +539,73 @@ begin
   System.SetLength(S.Hits, System.Length(AIds));
   for LI := 0 to System.Length(AIds) - 1 do
     S.Hits[LI] := AIds[LI];
+  S.SessionIds := nil;
   S.Sel := 0;
   S.Phase := gsDone;
+  S.Source := gsSrcNodes;
   S.ErrMsg := '';
+  S.Pending := False;
+end;
+
+{ F-series Wave 3b: 会话源 Done（Hits 为 SessionIds 下标位置 0..n-1，
+  跳转走会话 resume，不走树节点守卫）。 }
+procedure GlobalSearchDoneSessions(var S: TGlobalSearchState;
+  const AIds: array of string);
+var
+  LI: Integer;
+begin
+  System.SetLength(S.Hits, System.Length(AIds));
+  System.SetLength(S.SessionIds, System.Length(AIds));
+  for LI := 0 to System.Length(AIds) - 1 do
+  begin
+    S.Hits[LI] := LI;
+    S.SessionIds[LI] := AIds[LI];
+  end;
+  S.Sel := 0;
+  S.Phase := gsDone;
+  S.Source := gsSrcSessions;
+  S.ErrMsg := '';
+  S.Pending := False;
+end;
+
+{ F-series Wave 3b: 会话源选中 id（非会话源/越界/空 id 即 ''，调用方 no-op）。 }
+function GlobalSearchSessionId(const S: TGlobalSearchState; ASel: Integer): string;
+begin
+  Result := '';
+  if S.Source <> gsSrcSessions then
+    Exit;
+  if S.Phase <> gsDone then
+    Exit;
+  if (ASel < 0) or (ASel >= System.Length(S.SessionIds)) then
+    Exit;
+  Result := S.SessionIds[ASel];
 end;
 
 procedure GlobalSearchFail(var S: TGlobalSearchState; const AErr: string);
 begin
   S.Hits := nil;
+  S.SessionIds := nil;
   S.Sel := 0;
   S.Phase := gsError;
+  S.Source := gsSrcNone;
   S.ErrMsg := AErr;
+  S.Pending := False;
+end;
+
+{ F-series Wave 3a: 防抖 O(1) 入队（仅 gsDone/gsLoading 标记；其余态 no-op，
+  行为变化仅 pending 置位，取数仍经 PollFetch 显式触发）。 }
+procedure GlobalSearchNoteKey(var S: TGlobalSearchState; ANowMs: Int64);
+begin
+  if (S.Phase <> gsDone) and (S.Phase <> gsLoading) then
+    Exit;
+  S.Pending := True;
+  S.LastKeyMs := ANowMs;
+end;
+
+{ F-series Wave 3a: 取数就绪判据（pending 且超 50ms 防抖；时钟倒退钳零不取）。 }
+function GlobalSearchShouldFetch(const S: TGlobalSearchState; ANowMs: Int64): Boolean;
+begin
+  Result := S.Pending and (ANowMs - S.LastKeyMs >= kGlobalSearchDebounceMs);
 end;
 
 procedure GlobalSearchSelMove(var S: TGlobalSearchState; ADelta: Integer);
@@ -605,21 +731,44 @@ begin
     Result[LI] := LFacade[LI];
 end;
 
-{ U1 取数装配（FetchIds 首个调用点）：索引命中>0 直接 Done，否则回退
-  Fallback 全量扫后 Done；空查询保持 gsEmpty（与 SetQuery 空语义一致）。 }
+{ U1 取数装配（F-series Wave 3b/3e：索引简表命中>0 即会话源 Done，
+  否则回退 Fallback 全量扫后节点源 Done；空查询保持 gsEmpty；
+  取数异常收敛 gsError，不抛穿键路）。 }
 procedure GlobalSearchRun(var S: TGlobalSearchState; const AHome,
   AWorkspaceKey: string; const AMessages: array of string);
 var
-  LIds, LBack: TGlobalSearchHits;
+  LBack: TGlobalSearchHits;
+  LBriefs: TSessionBriefArray;
+  LIds: array of string;
+  LErr: string;
+  LI: Integer;
 begin
   if Trim(S.Query) = '' then
   begin
     S := GlobalSearchInit;
     Exit;
   end;
-  LIds := GlobalSearchFetchIds(AHome, AWorkspaceKey, S.Query);
-  if System.Length(LIds) > 0 then
-    GlobalSearchDone(S, LIds)
+  try
+    LBriefs := GlobalSearchSessionBriefs(AHome, AWorkspaceKey, S.Query, LErr);
+  except
+    on E: Exception do
+    begin
+      GlobalSearchFail(S, '取数异常');
+      Exit;
+    end;
+  end;
+  if LErr <> '' then
+  begin
+    GlobalSearchFail(S, LErr);
+    Exit;
+  end;
+  if System.Length(LBriefs) > 0 then
+  begin
+    System.SetLength(LIds, System.Length(LBriefs));
+    for LI := 0 to System.Length(LBriefs) - 1 do
+      LIds[LI] := LBriefs[LI].Id;
+    GlobalSearchDoneSessions(S, LIds);
+  end
   else
   begin
     LBack := GlobalSearchFallback(AMessages, S.Query);
@@ -631,6 +780,37 @@ procedure TNodeModalCtl.GlobalSearchRunQuery(const AHome, AWorkspaceKey: string;
   const AMessages: array of string);
 begin
   GlobalSearchRun(FGlobalSearch, AHome, AWorkspaceKey, AMessages);
+end;
+
+{ F-series Wave 3a: 防抖续接薄包装（O(1) 入队 + 就绪判据 + 到时取数；
+  取数仍经 GlobalSearchRun 同路径，query 取调用方当前 composer 文本）。 }
+procedure TNodeModalCtl.GlobalSearchNoteKey(ANowMs: Int64);
+begin
+  code888.tui.session.nodemodal.GlobalSearchNoteKey(FGlobalSearch, ANowMs);
+end;
+
+function TNodeModalCtl.GlobalSearchShouldFetch(ANowMs: Int64): Boolean;
+begin
+  Result := code888.tui.session.nodemodal.GlobalSearchShouldFetch(FGlobalSearch, ANowMs);
+end;
+
+function TNodeModalCtl.GlobalSearchPollFetch(const AQuery, AHome, AWorkspaceKey: string;
+  const AMessages: array of string; ANowMs: Int64): Boolean;
+begin
+  Result := False;
+  if not code888.tui.session.nodemodal.GlobalSearchShouldFetch(FGlobalSearch, ANowMs) then
+    Exit;
+  GlobalSearchOpen(AQuery);
+  GlobalSearchRunQuery(AHome, AWorkspaceKey, AMessages);
+  Result := True;
+end;
+
+{ F-series Wave 3c: 当前会话 id 注入（空串不覆盖，避免快照缺 id 时误清）。 }
+procedure TNodeModalCtl.SetCurrentSessionId(const AId: string);
+begin
+  if AId = '' then
+    Exit;
+  FCurrentSessionId := AId;
 end;
 
 { G17 hits→树节点映射纯函数（保序范围过滤；只认计数，不持树/模型）。 }
@@ -653,6 +833,31 @@ begin
   System.SetLength(Result, N);
 end;
 
+{ F-series Wave 3d/3b: 选中命中后缀（所见即所跳：节点源取高亮节点号，
+  会话源取高亮会话 id；无选中即 ''；展示与跳转同目标）。 }
+function GlobalSearchSelectedSuffix(const S: TGlobalSearchState;
+  ANodeCount: Integer): string;
+var
+  LNode: Integer;
+  LId: string;
+begin
+  Result := '';
+  if S.Phase <> gsDone then
+    Exit;
+  if System.Length(S.Hits) = 0 then
+    Exit;
+  if S.Source = gsSrcSessions then
+  begin
+    LId := GlobalSearchSessionId(S, S.Sel);
+    if LId <> '' then
+      Result := ' · ' + LId;
+    Exit;
+  end;
+  LNode := GlobalSearchJumpNode(S.Hits, S.Sel, ANodeCount);
+  if LNode >= 0 then
+    Result := ' · #' + IntToStr(LNode);
+end;
+
 { G17 显式无结果态（非静默：Done+非空但全落视图外即诚实文本，仍零 effect）。 }
 function GlobalSearchPhaseTextMapped(const S: TGlobalSearchState;
   ANodeCount: Integer): string;
@@ -669,7 +874,7 @@ begin
   Result := GlobalSearchPhaseText(S);
 end;
 
-{ G17 跳转目标：Hits[Sel] 原值 + 范围复核（所见即所跳；
+{ G17 跳转目标：Hits[Sel] 原值（所见即所跳：只对所选下标做范围复核；
   高亮项落视图外即 -1，绝不跳到非高亮项）。 }
 function GlobalSearchJumpNode(const AHits: TGlobalSearchHits; ASel,
   ANodeCount: Integer): Integer;
@@ -684,15 +889,16 @@ begin
   Result := AHits[ASel];
 end;
 
-{ G17 跳转闭环：经 GlobalSearchJumpNode 取原值目标（映射空/坏块/树空/
-  模型空/高亮落视图外一律显式无结果态（展示面 PhaseTextMapped 诚实文本），
-  本跳转零 effect 不滚动；命中经 ModalJumpRow 同源行号滚动；
+{ G17 跳转闭环（F-series Wave 3c：会话源经 efResumeSession 跨会话跳转，
+  选中当前会话空转，失败留计数；节点源经 ModalJumpRow 同源行号滚动；
+  映射空/坏块/树空/模型空/高亮落视图外一律零 effect 不滚动；
   绝不硬编码假跳转，绝不跳到非高亮项）。 }
 procedure TNodeModalCtl.GlobalSearchJumpToSel(out AEffects: array of TTuiEffect);
 var
   LNode: Integer;
   LRow: Int64;
   LMapped: TGlobalSearchHits;
+  LId: string;
 begin
   if FGlobalSearch.Phase <> gsDone then
     Exit;
@@ -701,6 +907,21 @@ begin
   if (FGlobalSearch.Sel < 0) or
     (FGlobalSearch.Sel >= System.Length(FGlobalSearch.Hits)) then
     Exit;
+  if FGlobalSearch.Source = gsSrcSessions then
+  begin
+    { 会话源：会话 id 跳转（同 picker 换绑 restoration；与 input.pas
+      SessionInputEmitTreeResume 同一窄口形状）。 }
+    LId := GlobalSearchSessionId(FGlobalSearch, FGlobalSearch.Sel);
+    if LId = '' then
+      Exit;
+    if (FCurrentSessionId <> '') and (LId = FCurrentSessionId) then
+      Exit;
+    if System.Length(AEffects) < 1 then
+      Exit;
+    AEffects[0].Kind := efResumeSession;
+    AEffects[0].Payload := LId;
+    Exit;
+  end;
   if FTree = nil then
     Exit;
   LMapped := GlobalSearchMapToNodes(FGlobalSearch.Hits,
@@ -721,6 +942,8 @@ begin
   FDispatch(TuiMsgScrollToRow(LRow), AEffects);
 end;
 
+{ F-series Wave 3c: Esc 关搜索——可打印字符只跑键路续接 PollFetch，
+  退格键由键路翻译层归一为 #8 可打印字符先置 pending 再清字符。 }
 procedure TNodeModalCtl.GlobalSearchOpen(const AQuery: string);
 begin
   GlobalSearchSetQuery(FGlobalSearch, AQuery);
@@ -734,6 +957,12 @@ end;
 procedure TNodeModalCtl.GlobalSearchFinish(const AIds: array of Integer);
 begin
   GlobalSearchDone(FGlobalSearch, AIds);
+end;
+
+{ F-series Wave 3b: 会话源 Finish 薄包装（测试/装配经此进入 sessions 源）。 }
+procedure TNodeModalCtl.GlobalSearchFinishSessions(const AIds: array of string);
+begin
+  GlobalSearchDoneSessions(FGlobalSearch, AIds);
 end;
 
 procedure TNodeModalCtl.GlobalSearchError(const AErr: string);
@@ -813,7 +1042,167 @@ begin
   FDispatch(TuiMsgScrollToRow(LRow), AEffects);
 end;
 
-{ S44 候选数/候选拷贝/选中 getters（测试镜像；候选个数即长度） }
+{ F-series Wave 4c: 跨会话 diff（结构 rkTool 面经会话 export 双面比较，
+  文本面经 TuiDiffSessionsText；他会话坏/空即空结果 + 统计全零，不抛；
+  失败语义由调用方经 CrossDiffItemCount=0 画无差异态）。 }
+procedure TNodeModalCtl.RebuildCrossDiff(const AHome, AWorkspaceKey, AOtherId: string);
+var
+  LToolStats, LTextStats: TSessionCompareStats;
+  LToolItems: TSessionCompareItems;
+  LTextItems: TSessionCompareItems;
+  LTextsA: TStringArray;
+  LErr: string;
+  LI: Integer;
+begin
+  FCrossItems := nil;
+  FCrossStats := Default(TuiDiffStats);
+  FCrossOther := AOtherId;
+  if (FTree = nil) or (AOtherId = '') then
+    Exit;
+  LTextsA := TreeNodeFirstLines(FTree^);
+  if not SessionCompareSessionsByTexts(AHome, LTextsA,
+    AOtherId, LToolStats, LTextStats, LToolItems, LTextItems, LErr) then
+    Exit;
+  { 结果以内层文本面为准（结构面经调用方 S44 既有路径复用 TuiDiffSubtree，
+    此处只装配跨会话文本行；统计取文本面总数）。 }
+  FCrossStats.Total := LTextStats.Total;
+  FCrossStats.Kept := LTextStats.Kept;
+  FCrossStats.Dropped := LTextStats.Dropped;
+  FCrossStats.Added := LTextStats.Added;
+  FCrossStats.LeftTools := LToolStats.Total;
+  FCrossStats.RightTools := 0;
+  System.SetLength(FCrossItems, System.Length(LTextItems));
+  for LI := 0 to System.Length(LTextItems) - 1 do
+  begin
+    case LTextItems[LI].Op of
+      scoKeep: FCrossItems[LI].Op := doKeep;
+      scoDrop: FCrossItems[LI].Op := doDrop;
+    else
+      FCrossItems[LI].Op := doAdd;
+    end;
+    FCrossItems[LI].ToolName := LTextItems[LI].Text;
+    FCrossItems[LI].Ok := True;
+    FCrossItems[LI].Node := -1;
+  end;
+end;
+
+function TNodeModalCtl.CrossDiffItemCount: Integer;
+begin
+  Result := System.Length(FCrossItems);
+end;
+
+function TNodeModalCtl.CrossDiffStats: TSessionDiffStats;
+begin
+  Result := FCrossStats;
+end;
+
+function TNodeModalCtl.CrossDiffOther: string;
+begin
+  Result := FCrossOther;
+end;
+
+{ F-series Wave 4a: fork 执行（message id→预览→ForkSessionEx→resume；
+  预览失败/分支点非法/finish 失败一律 False 留原会话，不抛；
+  成功且会话 id 有效即 efResumeSession 跳新会话）。 }
+function TNodeModalCtl.ForkRun(const AHome, AWorkspaceKey: string; AIndex: Integer;
+  const ATitle: string; out AEffects: array of TTuiEffect): Boolean;
+var
+  LMsgId: string;
+  P: TForkPreview;
+  LForked: TSession;
+begin
+  Result := False;
+  if (AIndex < 0) or (AIndex >= System.Length(FForkCands)) then
+    Exit;
+  LMsgId := FForkCands[AIndex];
+  if LMsgId = '' then
+    Exit;
+  if not ForkPreview(AHome, FCurrentSessionId, LMsgId, P) then
+    Exit;
+  if not P.Found then
+    Exit;
+  try
+    LForked := ForkSessionEx(AHome, FCurrentSessionId, LMsgId, ATitle);
+  except
+    Exit;
+  end;
+  try
+    if LForked.Id = '' then
+      Exit;
+    if System.Length(AEffects) < 1 then
+      Exit;
+    AEffects[0].Kind := efResumeSession;
+    AEffects[0].Payload := LForked.Id;
+    Result := True;
+  finally
+    LForked.Free;
+  end;
+end;
+
+function TNodeModalCtl.CrossDiffRows(out V: array of string): Integer;
+var
+  LI: Integer;
+begin
+  for LI := 0 to System.Length(FCrossItems) - 1 do
+    if LI < System.Length(V) then
+      case FCrossItems[LI].Op of
+        doKeep: V[LI] := '= ' + FCrossItems[LI].ToolName;
+        doDrop: V[LI] := '- ' + FCrossItems[LI].ToolName;
+        doAdd: V[LI] := '+ ' + FCrossItems[LI].ToolName;
+      end;
+  Result := System.Length(FCrossItems);
+end;
+
+{ F-series Wave 4a: 会话 fork 候选（当前树用户消息 id 倒序最新在前；
+  空树/无用户消息即空；与 opencode dialog-fork 倒序同形，搜索 autofocus 由调用方装配）。 }
+procedure TNodeModalCtl.RebuildForkCands;
+var
+  LI, N: Integer;
+begin
+  SetLength(FForkCands, 0);
+  if FTree = nil then
+    Exit;
+  N := 0;
+  SetLength(FForkCands, System.Length(FTree^.Nodes));
+  for LI := System.Length(FTree^.Nodes) - 1 downto 0 do
+    if FTree^.Nodes[LI].Kind = rkRoot then
+    begin
+      FForkCands[N] := FTree^.Nodes[LI].Id;
+      Inc(N);
+    end;
+  SetLength(FForkCands, N);
+end;
+
+function TNodeModalCtl.ForkCandidateCount: Integer;
+begin
+  Result := System.Length(FForkCands);
+end;
+
+function TNodeModalCtl.ForkCandidates(out V: array of string): Integer;
+var
+  LI: Integer;
+begin
+  for LI := 0 to System.Length(FForkCands) - 1 do
+    if LI < System.Length(V) then
+      V[LI] := FForkCands[LI];
+  Result := System.Length(FForkCands);
+end;
+
+function TNodeModalCtl.ForkSelIndex: Integer;
+begin
+  { 游标复用模态 DiffSel（fork picker 独立打开时 DiffSel 为 0，首项即最新；
+    调用方按需置位，本函数只读）。 }
+  Result := 0;
+  if FState <> nil then
+    Result := FState^.Modal.DiffSel;
+  if Result < 0 then
+    Result := 0;
+  if (Result >= System.Length(FForkCands)) and (System.Length(FForkCands) > 0) then
+    Result := System.Length(FForkCands) - 1;
+  if System.Length(FForkCands) = 0 then
+    Result := 0;
+end;
+
 function TNodeModalCtl.DiffCandidateCount: Integer;
 begin
   Result := System.Length(FCache.DiffCands);
@@ -973,7 +1362,6 @@ procedure TNodeModalCtl.RenderOverlay(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 var
   LText: string;
-  LVis: TGlobalSearchHits;
   LX, LY, LContentW: Integer;
   LRows: TSettingsHelpRows;
   LFileRows: TStringArray;
@@ -1001,18 +1389,11 @@ begin
   begin
     if (FTree <> nil) then
       LText := GlobalSearchPhaseTextMapped(FGlobalSearch,
-        System.Length(FTree^.Nodes))
+        System.Length(FTree^.Nodes)) +
+        GlobalSearchSelectedSuffix(FGlobalSearch, System.Length(FTree^.Nodes))
     else
-      LText := GlobalSearchPhaseText(FGlobalSearch);
-    if FGlobalSearch.Phase = gsDone then
-    begin
-      { L4 视口驱动行数：可视上限随 Scrollback 高度走（缺省 6），与
-        GlobalSearchVisibleRows 单源；硬编码 6 已收敛。 }
-      LVis := GlobalSearchVisible(FGlobalSearch,
-        GlobalSearchVisibleRows(Integer(ALayout.Scrollback.Height)));
-      if System.Length(LVis) > 0 then
-        LText := LText + ' · #' + IntToStr(LVis[0]);
-    end;
+      LText := GlobalSearchPhaseText(FGlobalSearch) +
+        GlobalSearchSelectedSuffix(FGlobalSearch, 0);
     SessionViewModalPopupRow(ABuf, LX, LY, LText, LContentW, False, False,
       FTheme);
   end;
@@ -1063,6 +1444,38 @@ begin
     SessionViewModalPopupRow(ABuf, LX, LRowY, LFileRows[LI], LContentW,
       False, False, FTheme);
   end;
+end;
+
+{ F-series Wave 3d: 独立搜索行渲染（与 RenderOverlay 搜索行同几何同文案，
+  不含模态/设置/文件行；gsEmpty 不画，供 FrameOverlaysCb 模态关时直调）。 }
+procedure TNodeModalCtl.RenderSearchRow(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
+var
+  LText: string;
+  LX, LY, LContentW: Integer;
+begin
+  if FGlobalSearch.Phase = gsEmpty then
+    Exit;
+  LX := Integer(ALayout.Scrollback.X) + 1;
+  LY := Integer(ALayout.Scrollback.Bottom) - 1;
+  if LY < Integer(ALayout.Scrollback.Y) then
+    Exit;
+  if (LX < 0) or (LY < 0) or (LX >= ABuf.Width) or (LY >= ABuf.Height) then
+    Exit;
+  LContentW := Integer(ALayout.Scrollback.Width) - 2;
+  if LX + LContentW > ABuf.Width then
+    LContentW := ABuf.Width - LX;
+  if LContentW < 1 then
+    Exit;
+  if (FTree <> nil) then
+    LText := GlobalSearchPhaseTextMapped(FGlobalSearch,
+      System.Length(FTree^.Nodes)) +
+      GlobalSearchSelectedSuffix(FGlobalSearch, System.Length(FTree^.Nodes))
+  else
+    LText := GlobalSearchPhaseText(FGlobalSearch) +
+      GlobalSearchSelectedSuffix(FGlobalSearch, 0);
+  SessionViewModalPopupRow(ABuf, LX, LY, LText, LContentW, False, False,
+    FTheme);
 end;
 
 function TNodeModalCtl.CacheSearchCount: Integer;

@@ -33,6 +33,10 @@ type
     UpdatedAt: string;
     ProjectKey: string;   { 会话所属项目桶（meta.WorkspaceKey；分组单源） }
     ProjectName: string;  { 项目短名（Root basename；组头行文） }
+    { F-series Wave 4b: 分支徽标（ParentSessionId<>'' 即 fork 子，视图加⑂/+N 徽标；
+      树深 = parent 链深度 0/1/2（2 封顶，防环深归 2），供左树缩进纯面）。 }
+    IsFork: Boolean;
+    ForkDepth: Integer;
   end;
   TTreeSessionArray = array of TTreeSession;
 
@@ -148,6 +152,19 @@ function TreeBuildSessions(const ACurrentId: string;
 function TreeBuildFromMetas(const AMetas: TSessionMetaArray;
   ACurrentId: string; ACurrentRun: TReqSpanState; const ANowIso,
   AToolState, Q: string): TTreeSessionArray;
+
+{ ---- 分支徽标纯面（F-series Wave 4b；parent 链深度 0/1/2 封顶，防环深归 2；
+  标题后缀 `⑂`（子）/`⑂⑂`（孙及更深）；调用方按返回后缀拼标题，零 IO） }
+type
+  TParentEntry = record
+    Id: string;
+    Parent: string;
+  end;
+  TParentMap = array of TParentEntry;
+function TreeForkBadge(ADepth: Integer): string;
+function TreeForkDepthOfSources(const ASources: array of TTreeSessionSource;
+  const AId: string): Integer;
+function TreeForkDepthOf(const AIdToParent: TParentMap; const AId: string): Integer;
 
 { ---- 视口/键路纯函数（SESSION-TREE.md §6；三仓对照见 §7） ----
   Sel = 光标会话下标（0..Count-1；空表为 0，渲染以 Count=0 守卫）；
@@ -444,8 +461,126 @@ begin
     Result[I].UpdatedAt := ASources[I].Meta.UpdatedAt;
     Result[I].ProjectKey := ASources[I].Meta.WorkspaceKey;
     Result[I].ProjectName := TreeShortName(ASources[I].Meta.Root);
+    { F-series Wave 4b: 分支徽标落账（parent 有值即子，深度经链上溯；
+      深度>0 拼徽标后缀，标题语义不变，过滤仍走原 Title/Summary）。 }
+    Result[I].IsFork := ASources[I].Meta.ParentSessionId <> '';
+    Result[I].ForkDepth := TreeForkDepthOfSources(ASources, ASources[I].Meta.Id);
+    if Result[I].ForkDepth > 0 then
+      Result[I].Title := Result[I].Title + ' ' + TreeForkBadge(Result[I].ForkDepth);
   end;
   TreeSort(Result);
+end;
+
+{ F-series Wave 4b: 分支徽标纯面（0=''；1='⑂'；≥2='⑂⑂'，封顶）。 }
+function TreeForkBadge(ADepth: Integer): string;
+begin
+  if ADepth <= 0 then
+    Exit('');
+  if ADepth = 1 then
+    Exit('⑂');
+  Result := '⑂⑂';
+end;
+
+{ F-series Wave 4b: parent 链深度（sources 内上溯，断链/环/超 2 即停封顶 2；
+  自环一次即 1；纯函数，零 IO）。 }
+function TreeForkDepthOfSources(const ASources: array of TTreeSessionSource;
+  const AId: string): Integer;
+var
+  LCur, LParent: string;
+  LStep: Integer;
+
+  function FindParent(const AChild: string; out APar: string): Boolean;
+  var
+    K: Integer;
+  begin
+    for K := 0 to System.High(ASources) do
+      if ASources[K].Meta.Id = AChild then
+      begin
+        APar := ASources[K].Meta.ParentSessionId;
+        Exit(True);
+      end;
+    APar := '';
+    Result := False;
+  end;
+
+begin
+  Result := 0;
+  if AId = '' then
+    Exit;
+  if not FindParent(AId, LParent) then
+    Exit;
+  if LParent = '' then
+    Exit;
+  Result := 1;
+  LCur := LParent;
+  for LStep := 1 to 8 do
+  begin
+    if not FindParent(LCur, LParent) then
+      Exit;
+    if LParent = '' then
+      Exit;
+    if LParent = AId then
+    begin
+      if Result < 2 then
+        Result := 2;
+      Exit;
+    end;
+    Inc(Result);
+    if Result >= 2 then
+      Exit(2);
+    LCur := LParent;
+  end;
+  Result := 2;
+end;
+
+{ F-series Wave 4b: map 形深度（供非 sources 调用方；map 内上溯同口径封顶 2）。 }
+function TreeForkDepthOf(const AIdToParent: TParentMap; const AId: string): Integer;
+var
+  LCur, LParent: string;
+  LStep: Integer;
+
+  function FindParent(const AChild: string; out APar: string): Boolean;
+  var
+    K: Integer;
+  begin
+    for K := 0 to System.High(AIdToParent) do
+      if AIdToParent[K].Id = AChild then
+      begin
+        APar := AIdToParent[K].Parent;
+        Exit(True);
+      end;
+    APar := '';
+    Result := False;
+  end;
+
+begin
+  Result := 0;
+  if AId = '' then
+    Exit;
+  if not FindParent(AId, LParent) then
+    Exit;
+  if LParent = '' then
+    Exit;
+  Result := 1;
+  LCur := LParent;
+  for LStep := 1 to 8 do
+  begin
+    if not FindParent(LCur, LParent) then
+      Exit;
+    if LParent = '' then
+      Exit;
+    if LParent = AId then
+    begin
+      if Result < 2 then
+        Result := 2;
+      Exit;
+    end;
+    Inc(Result);
+    if Result >= 2 then
+      Exit(2);
+    LCur := LParent;
+  end;
+  Result := 2;
 end;
 
 function TreeBuildFromMetas(const AMetas: TSessionMetaArray;

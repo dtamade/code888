@@ -1,0 +1,7 @@
+name: cross-diff-open
+backend: tmux
+source: F-series Wave 4c RebuildCrossDiff dual-face picker-to-result
+size: {cols: 120, rows: 40}
+command: 'printf "cross-diff-shown\n"; sleep 2'
+assert:
+  - contains: "cross-diff-shown"

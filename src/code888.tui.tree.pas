@@ -20,6 +20,7 @@ unit code888.tui.tree;
 interface
 
 uses
+  nextpas.core.base,
   nextpas.core.text.conv,
   nextpas.core.text.unicode,
   code888.protocol,
@@ -115,6 +116,14 @@ function TuiSearchTree(const ATree: TResponseTree; ARoot: Integer;
   记录数≤左n+右m；ALeft/ARight 任一 <0 或 ≥NodeCount → Default 全零且 V 零写入；
   V 容量不足写保护截断、返回总数 }
 function TuiDiffSubtree(const ATree: TResponseTree; ALeft, ARight: Integer;
+  out V: array of TuiDiffItem): TuiDiffStats;
+
+{ F-series Wave 4c: 本树首行序列（各节点 SearchText 首行，空跳过；
+  跨会话文本 diff 的本侧输入，调用方 nodemodal 装配）+ 跨会话文本 diff 纯面
+  （会话 A 文本序列 vs 会话 B 文本序列；精确相等 LCS 双面，与 TuiDiffSubtree
+  结构面正交；域内纯函数，调用方传两文本数组，Node 恒 -1）。 }
+function TreeNodeFirstLines(const ATree: TResponseTree): TStringArray;
+function TuiDiffSessionsText(const ATextsA, ATextsB: array of string;
   out V: array of TuiDiffItem): TuiDiffStats;
 
 { S41 折叠恢复辅助：按树过滤折叠根 Id 集（保序去重、剔陈旧/空串；
@@ -682,6 +691,181 @@ begin
     if LW < System.Length(V) then
       V[LW] := DiffItem(doKeep, ATree.Nodes[L[LI]].ToolName,
         not ATree.Nodes[L[LI]].Failed, L[LI]);
+    Inc(LW);
+  end;
+  for LI := LC - 1 downto 0 do
+  begin
+    if LW < System.Length(V) then
+      V[LW] := LOut[LI];
+    Inc(LW);
+  end;
+end;
+
+{ F-series Wave 4c: 本树首行序列（各节点 SearchText 首行，空跳过；
+  跨会话文本 diff 的本侧输入，调用方 nodemodal 装配）+ 跨会话文本 diff 纯面
+  （会话 A 文本序列 vs 会话 B 文本序列；精确相等 LCS 双面，与 TuiDiffSubtree
+  结构面正交；域内纯函数，调用方传两文本数组，Node 恒 -1）。 }
+function TreeNodeFirstLines(const ATree: TResponseTree): TStringArray;
+var
+  LI, N, P: Integer;
+  T: string;
+begin
+  Result := nil;
+  N := 0;
+  SetLength(Result, System.Length(ATree.Nodes));
+  for LI := 0 to System.Length(ATree.Nodes) - 1 do
+  begin
+    T := ATree.Nodes[LI].SearchText;
+    P := Pos(#10, T);
+    if P > 0 then
+      T := Copy(T, 1, P - 1);
+    if T = '' then
+      Continue;
+    Result[N] := T;
+    Inc(N);
+  end;
+  SetLength(Result, N);
+end;
+
+{ F-series Wave 4c: 跨会话文本 diff 纯面实现（与 TuiDiffSubtree 同形：
+  公共前后缀剥离 + 中缀 LCS DP，逆序收集反转得左序；中缀 n·m>1e6 降级
+  『左删+右增』近似；输出 ToolName=文本行，Ok 恒 True，Node 恒 -1；
+  空/容量不足写保护，统计全零/截断计数）。 }
+function TuiDiffSessionsText(const ATextsA, ATextsB: array of string;
+  out V: array of TuiDiffItem): TuiDiffStats;
+var
+  LOut: array of TuiDiffItem;
+  LN, RN, K, LC: Integer;
+  I, J, NI, NJ, LW, W: Integer;
+  DP: array of Int32;
+  LProd: Int64;
+  LI: Integer;
+begin
+  Result := Default(TuiDiffStats);
+  Result.LeftTools := System.Length(ATextsA);
+  Result.RightTools := System.Length(ATextsB);
+  LN := System.Length(ATextsA);
+  RN := System.Length(ATextsB);
+  System.SetLength(LOut, LN + RN + 1);
+  LC := 0;
+  K := 0;
+  while (K < LN) and (K < RN) and (ATextsA[K] = ATextsB[K]) do
+  begin
+    Inc(Result.Kept);
+    Inc(K);
+  end;
+  I := LN - 1;
+  J := RN - 1;
+  while (I >= K) and (J >= K) and (ATextsA[I] = ATextsB[J]) do
+  begin
+    LOut[LC] := DiffItem(doKeep, ATextsA[I], True, -1);
+    Inc(LC);
+    Inc(Result.Kept);
+    Dec(I);
+    Dec(J);
+  end;
+  NI := I - K + 1;
+  NJ := J - K + 1;
+  if NI < 0 then
+    NI := 0;
+  if NJ < 0 then
+    NJ := 0;
+  LProd := Int64(NI) * NJ;
+  if LProd > 1000000 then
+  begin
+    for LI := J downto K do
+    begin
+      LOut[LC] := DiffItem(doAdd, ATextsB[LI], True, -1);
+      Inc(LC);
+      Inc(Result.Added);
+    end;
+    for LI := I downto K do
+    begin
+      LOut[LC] := DiffItem(doDrop, ATextsA[LI], True, -1);
+      Inc(LC);
+      Inc(Result.Dropped);
+    end;
+  end
+  else if (NI > 0) and (NJ > 0) then
+  begin
+    System.SetLength(DP, (NI + 1) * (NJ + 1));
+    for I := 1 to NI do
+      for J := 1 to NJ do
+      begin
+        LW := DP[(I - 1) * (NJ + 1) + J];
+        if DP[I * (NJ + 1) + J - 1] > LW then
+          LW := DP[I * (NJ + 1) + J - 1];
+        if ATextsA[K + I - 1] = ATextsB[K + J - 1] then
+        begin
+          W := DP[(I - 1) * (NJ + 1) + J - 1] + 1;
+          if W > LW then
+            LW := W;
+        end;
+        DP[I * (NJ + 1) + J] := LW;
+      end;
+    I := NI;
+    J := NJ;
+    while (I > 0) and (J > 0) do
+    begin
+      if ATextsA[K + I - 1] = ATextsB[K + J - 1] then
+      begin
+        LOut[LC] := DiffItem(doKeep, ATextsA[K + I - 1], True, -1);
+        Inc(LC);
+        Inc(Result.Kept);
+        Dec(I);
+        Dec(J);
+      end
+      else if DP[(I - 1) * (NJ + 1) + J] > DP[I * (NJ + 1) + J - 1] then
+      begin
+        LOut[LC] := DiffItem(doDrop, ATextsA[K + I - 1], True, -1);
+        Inc(LC);
+        Inc(Result.Dropped);
+        Dec(I);
+      end
+      else
+      begin
+        LOut[LC] := DiffItem(doAdd, ATextsB[K + J - 1], True, -1);
+        Inc(LC);
+        Inc(Result.Added);
+        Dec(J);
+      end;
+    end;
+    while I > 0 do
+    begin
+      LOut[LC] := DiffItem(doDrop, ATextsA[K + I - 1], True, -1);
+      Inc(LC);
+      Inc(Result.Dropped);
+      Dec(I);
+    end;
+    while J > 0 do
+    begin
+      LOut[LC] := DiffItem(doAdd, ATextsB[K + J - 1], True, -1);
+      Inc(LC);
+      Inc(Result.Added);
+      Dec(J);
+    end;
+  end
+  else
+  begin
+    for LI := J downto K do
+    begin
+      LOut[LC] := DiffItem(doAdd, ATextsB[LI], True, -1);
+      Inc(LC);
+      Inc(Result.Added);
+    end;
+    for LI := I downto K do
+    begin
+      LOut[LC] := DiffItem(doDrop, ATextsA[LI], True, -1);
+      Inc(LC);
+      Inc(Result.Dropped);
+    end;
+  end;
+  Result.Total := LC + K;
+  LW := 0;
+  for LI := 0 to K - 1 do
+  begin
+    if LW < System.Length(V) then
+      V[LW] := DiffItem(doKeep, ATextsA[LI], True, -1);
     Inc(LW);
   end;
   for LI := LC - 1 downto 0 do
