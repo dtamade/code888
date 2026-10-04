@@ -284,6 +284,7 @@ type
     FMu: INativeMutex;
     FPool: IThreadPool;
     FPoolName: string;
+    FPoolFromRegistry: Boolean;
     FCount: Integer;
     FSpawned: Boolean;
     FInputs: array of string;
@@ -1512,7 +1513,8 @@ begin
     T4 server 采用后全量经表，届时直建分支删除）。 }
   LReg := TeamPoolRegistry;
   FPoolName := 'team:default';
-  if LReg <> nil then
+  FPoolFromRegistry := LReg <> nil;
+  if FPoolFromRegistry then
     FPool := LReg.RegisterPool(FPoolName, AWorkerCount, plcTeam)
   else
     FPool := ThreadPool(AWorkerCount);
@@ -1521,11 +1523,20 @@ end;
 destructor TSubagentTeam.Destroy;
 var
   I: Integer;
+  LReg: TPoolRegistry;
 begin
   { 调用方应先 WaitAll；此处 Shutdown 兜底阻塞至成员退出 }
   if FPool <> nil then
     FPool.Shutdown;
   FPool := nil;
+  { 注册表规则：Shutdown 后的池不可复用；经表建池者析构时释条目，
+    下段同名重建新池（直建分支无条目，Missing 即 no-op）。 }
+  if FPoolFromRegistry then
+  begin
+    LReg := TeamPoolRegistry;
+    if LReg <> nil then
+      LReg.ReleasePool(FPoolName);
+  end;
   for I := 0 to High(FBoxes) do
     FBoxes[I].Free;
   for I := 0 to High(FCtxs) do

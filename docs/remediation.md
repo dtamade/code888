@@ -1711,7 +1711,7 @@ T10 只需 T2–T7 的数字落定（与 T8/T9 无关）故与 T8 同波并行�
 - 前置依赖：T0（位点表）+ T1（重定义措辞）。
 - 测试与验证：`make test-runtime` 绿（含注册表 3 项：建池单源/跨长度分池注释断言/快照初版）+ `check-modules` 绿 + `check-duplication` 绿。
 - 性能要求：注册表快照单锁读（`GStatsMu` 同形）；建池路径零额外阻塞。
-- 兼容性/迁移影响：同值搬运零行为变更；旧直调 `ThreadPool(` 位点逐个迁注册表，遗漏由 T10 池接线 guard 拦截（白名单：注册表实现内建池 + `tui.runtimeport.pas:722` TUI 豁免 + `tui.complete.pas` complete 薄适配 + core 内 Hedge；T10 落 guard 载体，此处只定名单）。
+- 兼容性/迁移影响：同值搬运零行为变更；旧直调 `ThreadPool(` 位点逐个迁注册表，遗漏由 T10 池接线 guard 拦截（白名单以 §落地/`scripts/check-modules.sh` 为准：注册表实现内建池 + `tui.runtimeport` TUI 豁免 + `runtime.subagent` 过渡期直建；T10 落 guard 载体，此处只定名单）。
 - 完成标准：team 池经表建池（daemon 三池留待 T4）；`grep -rn 'ThreadPool(' src/` 仅剩白名单位点（复核谓词）；G13 三行裁决落盘（registry 注释 + CONTRACT 行）。
 
 ### T4 server 三池进表（前置：T3；主模块：server）
@@ -1755,13 +1755,13 @@ T10 只需 T2–T7 的数字落定（与 T8/T9 无关）故与 T8 同波并行�
   闲置回收语义（core 池惰性语义 + `ShutdownTimeout` 有界 join 沿用，不自建回收线程；断言：排空后 `PendingCount=0` + 关停丢弃配对，`StartedWorkerCount` 不预增）+
   泄漏告警计数（关停丢弃 `ShutdownDropCount` 同族：`ShutdownDropped/DrainDropped/AsyncDropped` 已有，补池侧配对读面）；`TurnStats` + `ReactorBench` + `ConnDeliveryStats` 口径不动，只增注册表聚合读面。
 - 整改方案：注册表聚合快照（单锁一次取齐，`GStatsMu` 同形）+ `benchmarks/phase1/bench_phase1.lpr`（`bench-check` 实际跑的二进制）增 `poolReuse` 行 +
-  `benchmarks/sched/bench_sched.lpr` 同函数体镜像 + `scripts/bench-check.sh` 阈值行（5 轮最差 ×5 口径，与 combo 同口径）+ 门测 `test_sched` +2（命中 + 排空残留 `DrainLeft==0`；峰值已由 burst-50 覆盖）；
+  `benchmarks/sched/bench_sched.lpr` 同函数体镜像 + `scripts/bench-check.sh` 阈值行（5 轮最差 ×5 口径，与 combo 同口径）+ 门测 `test_sched` +1（快照三指标合一：峰值/命中/排空残留；峰值已由 burst-50 覆盖）；
   闲置回收只做语义冻结（core 惰性 + 有界 join），不建回收线程（拒第二套回收器）。
 - 涉及范围：runtime 注册表 + sched 门测 + bench 两文件 + bench-check 阈值行；server stats 只读消费。
 - API/架构调整：`TPoolSnap` 增两字段（`HitRate/DrainLeft`，余类预留零值）；`module-registry` 不动（无新 core 面）。
 - 实现顺序：Wave 4 单刀（与 T7 分波，防先后动 bench/门测与 server 门测冲突）。
 - 前置依赖：T3/T4（池已进表才有聚合口径）。
-- 测试与验证：`make test-runtime` 绿（含新增 2 项）+ `bench-check` 绿（含新增一行阈值，旧阈零改动）+ `make test-server` 绿（只读消费无回归）。
+- 测试与验证：`make test-runtime` 绿（含新增 1 项快照三指标）+ `bench-check` 绿（含新增一行阈值，旧阈零改动）+ `make test-server` 绿（只读消费无回归）。
 - 性能要求：快照单锁；bench 新增行阈值按 5 轮最差 ×5 口径（与 combo 同口径）。
 - 兼容性/迁移影响：只增读面；旧计数器口径不动。
 - 完成标准：三指标逐池可读（线程池口径落定）；命中/排空门测绿；泄漏告警有数（关停丢弃配对读面）。
@@ -1805,7 +1805,6 @@ T10 只需 T2–T7 的数字落定（与 T8/T9 无关）故与 T8 同波并行�
 - 性能要求：A 分支复用后握手次数下降（门测计数证，非墙钟口径）；`bench-check` 统一句。
 - 兼容性/迁移影响：A 分支零 wire 变更；B 分支零变更。
 - 完成标准：A/B 有且仅一分支落地；无第二套池；反哺候选如有则进 bridge 队列（worktree 纪律另行，不在本章波内）。
-- 决议（2026-10-04，B 分支落地）：core 有 `http.pool` 现货但 `http.pool.intf` 头注显式禁新消费者（单 owner 拓扑，`test_http_source_contracts` 锁定）→ 走 B 分支：零代码；defer 行见 `docs/nextpas-core-bridge.md` §6.11（含重入条件）；T9 决议页（`docs/plans/verify/pool-profile-20261004.md`）同决议。
 - 决议（2026-10-04，B 分支落地）：core 有 `http.pool` 现货但 `http.pool.intf` 头注显式禁新消费者（单 owner 拓扑，`test_http_source_contracts` 锁定）→ 走 B 分支：零代码；defer 行见 `docs/nextpas-core-bridge.md` §6.11（含重入条件）；T9 决议页（`docs/plans/verify/pool-profile-20261004.md`）同决议。
 
 ### T9 内存三池 profiling 门控（前置：T0 热点证据；主模块：docs + bench；实现条件触发）
@@ -1880,7 +1879,7 @@ git status --short && git branch -vv && git worktree list
 口径（逐项记录通过/失败/跳过数，任一步红即停）：
 
 1. `check-modules` + `check-duplication` + `docs-check` 全绿（含 T10 双 guard：D37 数字 + 池接线白名单；T1 措辞抽查：`grep -rn "收敛为一个" docs/plans/concurrency-scheduling-draft.md` 仅历史行 + 重定义注）。
-2. `test-runtime` 绿（含 `test_sched` 23（21+2 T6）+ 注册表 3（T3）全数；`test_jobs` 20 逐字绿；`test_team/test_coord` 零回归）。
+2. `test-runtime` 绿（含 `test_sched` 26（21+4 目标8：T3 注册表 3 + T6 快照 1；补刀 +1 边缘守卫）；`test_jobs` 20 逐字绿；`test_team` 17 含补刀析构释条目 1；`test_coord` 零回归）。
 3. `test-provider` 绿（含 T2 feeder 2 项；T8 复用命中如 A 分支 +1）。
 4. `test-tools` 绿（含 T5 2 项或等价已覆书面）。
 5. `test-server` 绿（含 T7 N 路 1 项（`test_agent` 缺省）+ C6/C9/C10/H 全套件逐字绿；`test_agent/test_daemon/test_rpc/test_transport/test_superset/test_http` 全数；T4 接线谓词绿）。
@@ -1889,10 +1888,11 @@ git status --short && git branch -vv && git worktree list
 
 ### R4 执行记录（2026-10-04，core pin `1e22f5e`，提交 `88c4062`）
 
-- 绿项（日志均在 `{SCRATCH}`）：`check-modules` exit 0（含 T10 双 guard + 双负例咬合 transcripts：`neg1-global17-red.log` D37-NUM 红、`neg2-poolwiring-red.log` POOL-WIRING 红，字节还原回绿）；`docs-check` exit 0（`gen-test-count: PASS` + 相对链接全 OK）；`check-duplication` exit 0；`test-runtime` 131/0/0（11 套件）；`test-provider` 193/0/0；`test-tools` 233/0/0；`test-server` 242/0/0（rpc 18、transport 13、agent 111、daemon 57、superset 11、http 32）；`make bench-slow` exit 0（`build/bench-slow.log` 四段重波形：turn N=64、turn_real N=128、reactor 256 conns、sched 全量含 `poolReuse`）。
+- 绿项（日志均在 `{SCRATCH}`）：`check-modules` exit 0（含 T10 双 guard + 双负例咬合 transcripts：`neg1-global17-red.log` D37-NUM 红、`neg2-poolwiring-red.log` POOL-WIRING 红，字节还原回绿）；`docs-check` exit 0（`gen-test-count: PASS` + 相对链接全 OK）；`check-duplication` exit 0；`test-runtime` 131/0/0（11 套件）；`test-provider` 193/0/0（190+3 mapper）；`test-tools` 233/0/0（229+4 k8）；`test-server` 242/0/0（rpc 18、transport 13、agent 111、daemon 57、superset 11、http 32）；`make bench-slow` exit 0（`build/bench-slow.log` 四段重波形：turn N=64、turn_real N=128、reactor 256 conns、sched 全量含 `poolReuse`）。
 - 条件关闭项：`bench-check` 快门两轮均 exit 2。run1（load 41–55）红 `session.Compact.1000-msgs`（7570 vs 紧门 7400，超 2.3%）、`server.JsonRpc.roundtrip`（4660 vs 3820，超 22%）、`sched.Flock.read-write`（688 vs 672，超 2.4%）；run2（load 48–79）红 `git.DiffEx.two-file`（5560 vs 5080，超 9%）、`permission.Decide.exec-hot`（1670 vs 1221.6，超 37%）、`sched.Flock.read-write`（710 vs 672，超 6%）。两轮红行互相转绿（run1 红行在 run2 全绿，反之亦然），属负载抖动模式（历史 R1 高负载 7 FAIL → R3 低负载 0 FAIL 同一模式），非结构性回归（本轮零代码改动，仅 pin rev+注释；`poolReuse` 新行两轮均 PASS）。低负载（load<20）绿日志待补：机器持续超载（44 核 load 40–79，他仓长时构建），`h1` 保持 open，届时单跑 `make bench-check` 取绿即关闭，不改门限、不调实现。
 - 结论：除 `bench-check` 低负载绿日志待补外，R4 其余项全绿；`bench-check` 现状为"高负载下边际红、诚实记录"，不视为回归。
 - 关闭（2026-10-04 晚，load 12–17 空闲窗口）：`make bench-check` 直跑全绿——5 二进制各 `bench-check: 全部断言通过`（phase1/tui/turn/turn_real/reactor），整日志 FAIL 计数 0，无 make Error 行；日志 `r4-benchcheck-idle2.log`。`h1` 关闭，R4 全项绿达成。
+- 补刀（独立最终审查，5 域并行只读审计）：证实 1 处代码与注释矛盾（`TSubagentTeam.Destroy` 只 Shutdown 不释注册表条目，违反 pool 注释"Shutdown 后的池不可复用"规则；当前注册表恒 nil 未触发）→ 已修复（`FPoolFromRegistry` 标记 + 析构释条目，直建分支零行为变化）+ 新门测 `team destroy releases registry entry`（去修复即红 16/1/0 的反向咬合已验）与 `pool registry edge guards`（空名抛/负值钳零/Missing no-op/零任务 1.0）；`test_team` 16→17、`test_sched` 25→26（日志 `z2-test-runtime-green2.log` 133 全绿）；文档数字债同步修正（T6 +2→+1、R4 口径 sched 计数、ROADMAP 门行、T8 重复段删除、白名单以 guard 脚本为准）。其余审计发现经亲验为误报或范围外残留：`QueueDepth` 未初始化变量（缺席路径直接 Exit 不读 G）、`FSink` 条件配对竞态（FSink 写一次永不置空）、关停许可-提交间隙（相位门已提前数秒关闭，ns 窗不可达）、`Enter(-1)`/gate 析构/无界 Destroy（daemon 主路已规避，属前序设计，记录不改）。
 
 ## R5. 审查记录（3 轮 + 并发优化，已执行，落盘前修复）
 

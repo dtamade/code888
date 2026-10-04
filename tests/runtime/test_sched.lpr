@@ -342,6 +342,44 @@ begin
   end;
 end;
 
+procedure TestPoolRegistryEdgeGuards;
+var
+  Reg: TPoolRegistry;
+  Pool: IThreadPool;
+  Snap: TPoolSnap;
+begin
+  Reg := TPoolRegistry.Create;
+  try
+    { 空名抛错 }
+    try
+      Reg.RegisterPool('', 2, plcAux);
+      CheckTrue(False, 'empty name must raise');
+    except
+      on E: EInvalidArgument do
+        CheckTrue(True, 'empty name raises');
+    end;
+    { 负上限钳零建池不抛 }
+    Pool := Reg.RegisterPool('edge:neg', -1, plcAux);
+    CheckTrue(Pool <> nil, 'negative clamped pool built');
+    CheckTrue(Reg.FindPool('edge:neg') <> nil, 'negative entry found');
+    { Missing 读/释/记 no-op，早退默认快照 }
+    CheckTrue(Reg.FindPool('edge:missing') = nil, 'missing find nil');
+    Reg.ReleasePool('edge:missing');
+    CheckEqual(Int64(1), Int64(Reg.PoolCount), 'missing release no-op');
+    Reg.NoteTask('edge:missing');
+    Reg.Snapshot('edge:missing', Snap);
+    CheckEqual(Int64(0), Int64(Snap.DrainLeft), 'missing snap drains zero');
+    { 零任务命中率恒 1.0 }
+    Reg.Snapshot('edge:neg', Snap);
+    CheckTrue(Snap.HitRate = 1.0, 'zero tasks hitrate 1.0');
+    Reg.ReleasePool('edge:neg');
+    CheckTrue(Reg.FindPool('edge:neg') = nil, 'released gone');
+    CheckEqual(Int64(0), Int64(Reg.PoolCount), 'empty again');
+  finally
+    Reg.Free;
+  end;
+end;
+
 { ── E1 有状态门 ─────────────────────────────────────────────────────────── }
 
 procedure TestGateTryEnter;
@@ -571,6 +609,7 @@ begin
   T.Test('pool registry same-name recap rebuilds', @TestPoolRegistryMismatchRejects);
   T.Test('pool registry length class frozen', @TestPoolRegistryLengthClassFrozen);
   T.Test('pool snap three metrics', @TestPoolSnapThreeMetrics);
+  T.Test('pool registry edge guards', @TestPoolRegistryEdgeGuards);
   if not T.Run then
     Halt(1);
 end.
