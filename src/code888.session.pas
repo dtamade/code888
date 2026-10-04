@@ -85,6 +85,13 @@ function IsValidSessionId(const AId: string): Boolean; inline;
 procedure RequireValidSessionId(const AId, ACtx: string); inline;
 function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession; inline;
 function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession; inline;
+{ F-series Wave 4a: 命名 fork 薄转发（ATitle='' 即默认 Title+' (fork)'；实现单源 core） }
+function ForkSessionEx(const AHome, ASourceId, ABeforeMessageId, ATitle: string): TSession; inline;
+{ F-series Wave 1c/1d: 分支查询与预览薄转发（实现单源 core；TUI 经本门面取用，不直连 core） }
+function ListForkChildren(const AHome, AWorkspaceKey, AParentId: string): TSessionMetaArray; inline;
+type
+  TForkPreview = code888.session.core.TForkPreview;
+function ForkPreview(const AHome, ASourceId, ABeforeMessageId: string; out P: TForkPreview): Boolean; inline;
 function LoadSessionById(const AHome, ASessionId: string): TSession; inline;
 function ListSessions(const AHome, AWorkspaceKey: string; AIncludeHidden: Boolean = False): TSessionMetaArray; inline;
 function ListSessionsRecent(const AHome, AWorkspaceKey: string; ALimit: Integer; AIncludeHidden: Boolean = False): TSessionMetaArray; inline;
@@ -120,6 +127,10 @@ function FtsShouldUseIndex(ASessionCount: Integer): Boolean; inline;
   SessionIndexFind 同谓词内存过滤，不另读 index.json 派生缓存） }
 function GlobalSearchSessionHits(const AHome, AWorkspaceKey,
   AQuery: string): TGlobalSearchSessionHits;
+{ F-series Wave 3b: 会话命中简表（三字段 id/title/updated；阈值未达/空参即 nil；
+  隐藏排除与 SessionIndexList 默认一致；50 帽按匹配数；Err<>''=失败） }
+function GlobalSearchSessionBriefs(const AHome, AWorkspaceKey, AQuery: string;
+  out Err: string): TSessionBriefArray;
 
 // —— project 门面 ——
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution; inline;
@@ -185,6 +196,21 @@ end;
 function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession; inline;
 begin
   Result := code888.session.core.ForkSession(AHome, ASourceId, ABeforeMessageId);
+end;
+
+function ForkSessionEx(const AHome, ASourceId, ABeforeMessageId, ATitle: string): TSession; inline;
+begin
+  Result := code888.session.core.ForkSessionEx(AHome, ASourceId, ABeforeMessageId, ATitle);
+end;
+
+function ListForkChildren(const AHome, AWorkspaceKey, AParentId: string): TSessionMetaArray; inline;
+begin
+  Result := code888.session.core.ListForkChildren(AHome, AWorkspaceKey, AParentId);
+end;
+
+function ForkPreview(const AHome, ASourceId, ABeforeMessageId: string; out P: TForkPreview): Boolean; inline;
+begin
+  Result := code888.session.core.ForkPreview(AHome, ASourceId, ABeforeMessageId, P);
 end;
 
 function LoadSessionById(const AHome, ASessionId: string): TSession; inline;
@@ -383,41 +409,96 @@ begin
   Result := code888.session.core.SessionMetaHasMessages(M);
 end;
 
-function GlobalSearchSessionHits(const AHome, AWorkspaceKey,
-  AQuery: string): TGlobalSearchSessionHits;
+{ F-series Wave 1b/3b: 搜索匹配收集单源（一次 ListSessions 单快照 + 内存过滤；
+  空参/阈值未达即空；隐藏排除与 SessionIndexList 默认一致；帽按匹配数；
+  失败以 Err 返回，不抛错，由调用方定语义）。 }
+procedure CollectSearchMatches(const AHome, AWorkspaceKey, AQuery: string;
+  out AMetas: TSessionMetaArray; out AIdx: TGlobalSearchSessionHits;
+  out Err: string);
 var
   LAll: TSessionMetaArray;
   LNeedle: string;
   LI, N, LCap, LMatches: Integer;
 begin
-  Result := nil;
+  AMetas := nil;
+  AIdx := nil;
+  Err := '';
   if (Trim(AHome) = '') or (Trim(AWorkspaceKey) = '') or
     (Trim(AQuery) = '') then
     Exit;
-  LAll := code888.session.core.ListSessions(AHome, AWorkspaceKey, True);
+  try
+    LAll := code888.session.core.ListSessions(AHome, AWorkspaceKey, True);
+  except
+    on E: Exception do
+    begin
+      Err := E.Message;
+      if Err = '' then
+        Err := 'search list failed';
+      Exit;
+    end;
+  end;
   if not code888.session.index.FtsShouldUseIndex(System.Length(LAll)) then
     Exit;
   LNeedle := LowerCase(Trim(AQuery));
   LMatches := 0;
   for LI := 0 to System.Length(LAll) - 1 do
-    if (Pos(LNeedle, LowerCase(LAll[LI].Id)) > 0) or
-      (Pos(LNeedle, LowerCase(LAll[LI].Title)) > 0) then
+    if (not LAll[LI].Hidden) and
+      code888.session.core.SessionMetaMatchesQuery(LAll[LI], LNeedle) then
       Inc(LMatches);
   LCap := code888.session.index.FtsCapHits(LMatches);
   if LCap <= 0 then
     Exit;
-  System.SetLength(Result, LCap);
+  SetLength(AMetas, LCap);
+  SetLength(AIdx, LCap);
   N := 0;
   for LI := 0 to System.Length(LAll) - 1 do
   begin
-    if (Pos(LNeedle, LowerCase(LAll[LI].Id)) > 0) or
-      (Pos(LNeedle, LowerCase(LAll[LI].Title)) > 0) then
+    if (not LAll[LI].Hidden) and
+      code888.session.core.SessionMetaMatchesQuery(LAll[LI], LNeedle) then
     begin
-      Result[N] := LI;
+      AMetas[N] := LAll[LI];
+      AIdx[N] := LI;
       Inc(N);
       if N >= LCap then
         Break;
     end;
+  end;
+end;
+
+function GlobalSearchSessionHits(const AHome, AWorkspaceKey,
+  AQuery: string): TGlobalSearchSessionHits;
+var
+  LMetas: TSessionMetaArray;
+  LIdx: TGlobalSearchSessionHits;
+  LErr: string;
+begin
+  Result := nil;
+  CollectSearchMatches(AHome, AWorkspaceKey, AQuery, LMetas, LIdx, LErr);
+  if LErr <> '' then
+    raise ESessionOpFailed.CreateEx('SessionOpFailed: search list failed: ' + LErr,
+      'check home/workspace and retry');
+  Result := LIdx;
+end;
+
+{ F-series Wave 3b: 会话命中简表（与 Hits 同快照同谓词同帽同隐藏口径；
+  只增投影，不另读快照）。 }
+function GlobalSearchSessionBriefs(const AHome, AWorkspaceKey, AQuery: string;
+  out Err: string): TSessionBriefArray;
+var
+  LMetas: TSessionMetaArray;
+  LIdx: TGlobalSearchSessionHits;
+  I: Integer;
+begin
+  Result := nil;
+  CollectSearchMatches(AHome, AWorkspaceKey, AQuery, LMetas, LIdx, Err);
+  if Err <> '' then
+    Exit;
+  SetLength(Result, Length(LMetas));
+  for I := 0 to High(LMetas) do
+  begin
+    Result[I].Id := LMetas[I].Id;
+    Result[I].Title := LMetas[I].Title;
+    Result[I].UpdatedAt := LMetas[I].UpdatedAt;
   end;
 end;
 

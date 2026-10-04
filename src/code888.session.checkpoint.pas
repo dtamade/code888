@@ -918,25 +918,6 @@ var
   Metas: TSessionMetaArray;
   Ids: TStringArray;
   I: Integer;
-  Changed: Boolean;
-
-  function InIds(const AId: string): Boolean;
-  var
-    K: Integer;
-  begin
-    for K := 0 to High(Ids) do
-      if Ids[K] = AId then
-        Exit(True);
-    Result := False;
-  end;
-
-  procedure Collect(const AId: string);
-  begin
-    if InIds(AId) then
-      Exit;
-    SetLength(Ids, Length(Ids) + 1);
-    Ids[High(Ids)] := AId;
-  end;
 
 begin
   Result := False;
@@ -959,9 +940,9 @@ begin
     Err := 'checkpoint: invalid session id';
     Exit(False);
   end;
-  { 子孙：同桶 parent 链 BFS（含隐藏；fork 落同桶） }
+  { F-series Wave 1c: 子孙收集经单源 CollectForkDescendants（同桶 parent 链 BFS，
+    含隐藏；fork 落同桶；与旧内联循环同序，行为零变）。 }
   SetLength(Ids, 0);
-  Collect(FSessionId);
   try
     Metas := ListSessions(Home, WKey, True);
   except
@@ -971,20 +952,7 @@ begin
       Exit(False);
     end;
   end;
-  repeat
-    Changed := False;
-    for I := 0 to High(Metas) do
-    begin
-      if Metas[I].ParentSessionId = '' then
-        Continue;
-      if not InIds(Metas[I].ParentSessionId) then
-        Continue;
-      if InIds(Metas[I].Id) then
-        Continue;
-      Collect(Metas[I].Id);
-      Changed := True;
-    end;
-  until not Changed;
+  CollectForkDescendants(Metas, FSessionId, Ids);
   ArchiveBase := PathJoin2(SessionsRoot, '_archived');
   Bucket := PathJoin2(ArchiveBase, WKey);
   try
