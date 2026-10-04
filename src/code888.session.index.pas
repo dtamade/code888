@@ -260,8 +260,8 @@ begin
   N := 0;
   SetLength(Result, Length(All));
   for I := 0 to High(All) do
-    if (Pos(LNeedle, LowerCase(All[I].Id)) > 0) or
-      (Pos(LNeedle, LowerCase(All[I].Title)) > 0) then
+    { F-series Wave 1b: 匹配谓词单源（core.SessionMetaMatchesQuery；隐藏由上层 AIncludeHidden 过滤）。 }
+    if SessionMetaMatchesQuery(All[I], LNeedle) then
     begin
       Result[N] := All[I];
       Inc(N);

@@ -2110,3 +2110,161 @@ git status --short && git branch -vv && git worktree list
 - **bench 负载诚实记录（非代码回归）**：`bench-check` 在 load 60+ 共享机上两项紧门红（`Decide.exec-hot` 1490µs vs 紧门 1221µs；`append-throughput` 0.08 vs 紧门 0.11）——均为 µs/ms 级抖动（exec-hot 基线 500µs 级，阈值实测 5-10× 余量），permission/session 面本轮零改动；闲时复测 exec-hot 回到 1220µs WARN。判：环境抖动，不动阈值（阈值变更属 TUI/性能专项，不在本章范围）。
 - 门：补刀后 `test-worktree-store` 14/0/0 + `test-workspace` 56/0/0 + `test-worktree` 54/0/0 + `test-session` 143/0/0 + `test-git` 40/0/0 + `check-modules`/`check-duplication`/`docs-check` 绿；`e2e-move-changes` 复用 D7 PASS（补刀面无迁移语义变更）。
 
+# TUI会话分叉与跨会话能力整改 Plan（F-series · 2026-10-04 · 现行单源追加章）
+
+> 目标：branch 分叉＋跨会话对比＋全局搜索达到最佳形态。执行只认本章，进度只认 `docs/plans/ROADMAP.md`。
+> 纪律：一次主攻一个 registry 模块（本章主模块 session → tui 顺序，见 F1 波序）；core 反哺先 worktree（本章默认零新 core facade，CJK 分词等缺面只登记不立项）；测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`；关键设计三仓对照择优，实现不 `uses` 对照仓；公网 LLM 不进 CI；门禁以脚本 exit code 为准。
+> 本章为上一阶段反思对标的施工化，不扩大范围：问题清单 = F0 全量，任务 = F3 全量，验收 = 每行可执行谓词。
+
+## F0. 反思对标结论（事实底座，不确定标 [未验证]）
+
+### F0.1 现状快照（行级证据）
+
+- 分叉：`src/code888.session.core.pas:2358-2422 ForkSession` 物理复制父 `events.jsonl` 到分支点（含）为新会话，事件保原 id/ts，`parent_session_id` 单级溯源（写 `2045/2418`，读 `2113-2116`），分支点 = `message_appended.payload.id` 含该行（`2394-2399`，`Keep=I+1`），跨桶源定位（`LoadSessionById:2311-2355` 最新胜出）子落父桶（`2407-2408`），白名单 `IsForkAdmittedKind=相位<>unknown`（`pure.pas:226-231`，复制路径 `2391-2393` fail-closed），只读 cursor 同口径（`cursor.pas:40-73` 返物理行号，0=未找到不抛），服务端唯一接线 `server.agent.pas:2039-2058 beforeMessageId<>''→fork`，`ArchiveSession checkpoint.pas:961-987` 同桶 parent 链 BFS 级联归档，`DeleteSession core.pas:2509-2530` 单删。
+- 对比：`src/code888.tui.tree.pas:496-660 TuiDiffSubtree` 会话内双根 rkTool 序列 `(ToolName,Ok)` 精确相等，前后缀剥离＋中缀 LCS DP，`n·m>1e6` 降级左删＋右增，越界/负根全零；模态 picker→result 两阶段（候选剔除当前根、初始上一根，统计 `N 步·K 同·L 删·M 增`，无差异 `no differences`，单键原子复位→关→`taScrollToRow`），入口 `kModalActDiff=6/count=7`（无失败藏、单根藏），跨会话 = 文档占位（`TREE.md:120-126,139`）。
+- 搜索：`Ctrl+G keyroute.pas:805-864`（composer 文本为 Query，零 effect 纯状态；`gsDone/gsLoading` 接管裸 `↑/↓/Enter/Esc`），取数 `nodemodal.pas:610-633 GlobalSearchRun→FetchIds→GlobalSearchSessionHits（session.pas:386-420 单快照 ListSessions＋同谓词内存过滤 id/title 子串）→空则 Fallback（nodemodal.pas:562-587 树 SearchText 大小写折叠子串逐行一 hit）→Done`，阈值 `index.pas:34-36 kFtsIndexUseThreshold=100/kFtsRecallMax=50/kFtsMinTokenLen=2`，可视 `GlobalSearchVisible/VisibleRows` 默认 6 行（`499-544`），文案 `PhaseText/PhaseTextMapped`（`548-563/657-669`），跳转 `JumpNode/MapToNodes/JumpToSel（636-722）` 经 `SessionExportModalJumpRow` 同源行号，展示 `RenderOverlay:972-1018` 行位 `Scrollback.Bottom-1`，16 项门测 `test_session.lpr:9103-9120`＋1 PTY `search-global-jump.yaml`，W2 单入口守卫 `check-modules.sh:650-658`。
+
+### F0.2 做错什么（必须改）
+
+| # | 问题 | 根因 | 证据 |
+|---|---|---|---|
+| F-B1 | fork 全量读＋逐行解析＋字符串 `Body+Trim+#10` 循环拼接＋全量写＋`LoadSessionById` 全量重放（二次 O(n)，拼接有 O(n²) 拷贝风险） | 复制路径一次写成未设装配上限 | `core.pas:2377/2384-2406/2411-2417`；契约称 O(n)（`session/CONTRACT:300`）但拼接未证线性 [未验证 FPC 增长策略] |
+| F-B2 | 空行 `Trim` 后重写丢弃归一化，全量 fork 字节相等门测只覆盖无空行路径，中间空行导致子字节≠父前缀的风险未锁 | 归一化与前缀口径混写 | `core.pas:2386-2387/2404-2406` vs `test_session.lpr:4453-4471 TestAtomicForkBytesEqual` |
+| F-G1 | 同一 `Hits` 数组装两种语义：`FetchIds` 为全量表下标 `LI`，回退为树节点下标；跳转只做数值范围复核，索引命中恰落节点范围内会跳到语义无关节点，通常则 `视图外无结果` no-op | 会话→树映射未立就复用一数组 | `session.pas:413 Result[N]:=LI` vs `nodemodal.pas:565-587`；`JumpNode:673-684`；`U1-search.md:74-80` 自认仅计数 |
+| F-G2 | 帽基数两口径：回退按总数 `FtsCapHits(len)`，门面按匹配数 `FtsCapHits(匹配数)`；回退预分配全长 | 两处手写上限 | `nodemodal.pas:576` vs `session.pas:405` |
+| F-G3 | 隐藏会话不一致：门面 `ListSessions(...,True)` 含隐藏且不过滤，索引默认滤隐藏，阈值计数含隐藏 | 绕开 `SessionIndexFind(AIncludeHidden)` 参数化时未带过滤 | `session.pas:396-420`；`index.pas:248-270` |
+| F-G4 | `kGlobalSearchDebounceMs=50` 定义零引用，无真时间门；文档借 codex 合并刷新一则无实现 | 常量先行接线缺席 | `nodemodal.pas:96-97`；grep 仅定义一处；`complete.pas:732` 有真门对照 |
+| F-G5 | 展示后缀取窗口首 `LVis[0]`，跳转用 `Hits[Sel]`，长列表所见≠所跳 | 行文本与跳转取不同下标 | `nodemodal.pas:1011-1015` vs `691-722`；窗口算法 `505-519` 含 Sel 但首元一般≠Sel |
+| F-G6 | `gsLoading` 同按键同步 Done，无异步让出；`Run` 无 try/except 从不产 `gsError`，门面绕过带 try 的 `TrySessionFindBrief`，`ListSessions` 抛则直抛到键路 | 同步路径无错误收敛 | `nodemodal.pas:610-628`；`session.pas:328-359 vs 386-420` |
+| F-G7 | 全局搜索展示仅模态开时可见（`FrameOverlaysCb` 仅 `Modal.Root<>''` 才调 `RenderModal→RenderOverlay`），`Ctrl+G` 后需开模态才见行 | 展示挂在模态覆盖层后 | `session.pas:2951-2959`；`nodemodal.pas:972-1018`；`U1-search.md:70-84` 诚实承认 |
+| F-D1 | 跨会话对比零实现，占位无冻结门；`ARoot=-1` 冻结仅子树搜索有，跨会话 diff 无对应断言 | 占位未立 guard | `TREE.md:120-126,139`；`test_tree.lpr:746-1110` 仅会话内 |
+| F-C1 | `CONTRACT §16` 写全局搜索只增状态机不接渲染键路，与后节 `§26/§30/§36 G17` 已闭环矛盾且无回指；`TREE §3.3` 三计数旧数未删 | 后节追加时旧节未回写 | `tui/CONTRACT:318-332` vs `§26/§36`；`TREE:133-140` vs `§3.5:191-220` |
+| F-R1 | 同一子串谓词三处复制（`SessionIndexFind`/`GlobalSearchSessionHits`/`GlobalSearchFallback` 手写 `LowerCase+Pos`），事件行扫描三处重复（Fork/Cursor/Export 各写 `ReadFileLines＋空行＋TryEventFromJSON＋payload id`），`FtsTokenize/Score` 在搜索热路径零调用却被误读为已生效 | 省一次快照/同口径注释代替共函数 | `index.pas:262-264`；`session.pas:402-414`；`nodemodal.pas:579`；`core.pas:2384-2400`；`cursor.pas:60-73`；`export.pas:577-597`；`index.pas:12-13` 头注 |
+
+### F0.3 缺少什么（按收益排序）
+
+1. 分支对象：无命名参数（自动 `Title+' (fork)'`）、无 `ListForkChildren` 对外查询（BFS 埋在归档写路径）、无切换/批量删/分支徽标、CLI/TUI 零 fork 入口、调用前 `ForkPreview{keep,total,admitted}` 缺席。证据：`ForkSession` 三参（`core.pas:2358`）、`checkpoint.pas:973-987`、`cli.sessionops` 零命中、`pickerctl/keyroute` 零 fork 回调/键、`TREE:141` 分叉行仍写 UI 未来。
+2. 后台非阻塞＋实时重跑：键路同步 `ListSessions`＋循环，无 `core.thread`、无 tick 续接（文档写由调用方 tick 续接但无接线）、无字符追加分支（只 `Ctrl+G` 跑一次）。证据：`keyroute.pas:830`；`U1-search.md:10,82-84`。
+3. 内容搜索＋排序：门面只查 id/title，`FtsTokenize`（ASCII 回退 CJK 切碎）与 `FtsScoreBM25Lite` 零调用，正文/权重/分页/作用域（scoped）全缺。证据：`session.pas:402-414`；`index.pas:273-333`。
+4. 跨会话对比底座：无双会话 WAL 回放比较函数（仅单会话 `ExportSessionToJson export.pas:480-623`），无父 vs 子差异面（fork 最自然用例），diff 面仅 rkTool 序列（无文本/耗时/token 面）。证据：session 域 `diff/compare` 零命中。
+5. 跨桶扇出：搜索/取数单 `WorkspaceKey`（空即早退），fork 子恒同父桶，跨 workspace 分支天然缺席；`FWorkspaceKey` 注入存 `ARoot` 原值而 memo 用 `EncodeWorkspaceKey`，编码一致性 [未验证]。证据：`session.pas:392-394`；`keyroute:293-296`；`session:1661-1674`；`loop.pas:297`。
+6. 基准四项全缺：fork O(n) 拷贝、`100` 阈选路、`50` 帽截断偏置、`50ms` 防抖计时；现有 `bench_tui` 仅 `DELTA/COMPLETE/VIEWPORT/SELLHASH/Layout/Export`（`bench_tui.lpr:82-90`，19 项），`benchmarks/session/bench_session_index.lpr` 明确不建（`session/CONTRACT §6.6.4`）。
+7. 门禁缺口：`count=7` 可达/无失败藏/单根藏、`ARoot=-1` 冻结、`50/100/50ms` pins、W2 单入口之外均无 guard 行；U1 诚实三面（非实时/Esc 段位/模态依赖）无负向门。证据：`check-modules.sh` 仅 `ListSessions/FtsShouldUseIndex` 一条搜索门。
+
+### F0.4 明显落后/不合理抽象
+
+- 真指针 fork 后移正确但分支语义停在单父 id：codex 已是 `forked_from_id＋history_base＋forked_from_ordinal_exclusive＋ThroughTurn/BeforeTurn/Latest＋reference-backed＋source reservation＋revert_thread`（`thread-store/src/types.rs:87-88,166-260`，`local/mod.rs:585-586`，`revert_thread.rs:105-190`），opencode 已是 `POST /session/:id/fork {messageID?}`＋`dialog-fork.tsx:35-103` 用户消息倒序＋搜索 autofocus＋`filterKeys text`＋prompt 恢复＋导航到 forked.id，grok 已是会话 fork＋worktree fork（`resolve_fork_worktree_path/worktree/mod.rs:1747-1968`）＋CWD 变换（`conversation.rs:1859`）＋`AgentSessionConfig{isolation/capability/max_depth}`（`config.rs:55-80`）＋fork 上下文归一（`normalize_forked_context/strip_fork_noise`）。本仓只有历史复制，无分支边界选项、无 worktree 联动、无 prompt 恢复 picker。
+- 全局搜索落后：grok 为后台 `SearchDaemon`＋主线程 O(1) 入队＋`poll` 取回＋`content_generation` 守卫＋regex `TextMatcher`＋`nucleo` 模糊（`scrollback/search.rs:1-120`，`slash/matcher.rs:1-10`，`history_search` overlay browse/active，子代理永不建 matcher 线程），codex 为 `resume_picker` 搜索行＋排序/过滤 tabs＋密度＋transcript 预览＋`history_search_previous Ctrl+R/Ctrl+S`（`tui/src/resume_picker.rs`，`keymap.rs:174-176,1684-1685`），opencode 为 `home.sessions.search placeholder/scoped＋noResults`＋`dialog-select` filter＋`session.list` cursor 分页（`i18n/zh.ts:732-735`，`protocol/groups/session.ts:109-124`）。本仓为同步单快照标题子串＋计数器，无后台/模糊/分页/预览/作用域。
+- 对比面过窄但差异化成立：codex `TurnDiff` 为文件编辑 unified diff（有差异才输出），opencode 两段式 picker 借交互形状，grok 无工具序列对比；本仓 rkTool 精确对比为独有面，保持并加文本双面即超越。
+- 错误抽象检查：`TuiDiffSubtree` 纯函数＋`SessionExportModalJumpRow` 同源复用＋`export.pas:381` 复用 diff 为正确复用，保持；`subagent fork`（内存种子 `runtime.subagent.seeds:20-50`）vs `session fork`（磁盘复制）vs `wkFork`（托管树 kind）三处 `fork` 同名异物无互链注释，易误用，文档互链即可，不改名；`index/presence/checkpoint {version,entries[]}` 三处独立为评审有意保留（匿名重排才收敛），本章不动；`TuiUcsToUtf8` 保留（core 非等价）与 `shared.tokens.RetryWait` 保留为既有书面结论，本章不动。
+
+### F0.5 可以更好＋超越机会
+
+- fork 感知父子结构＋文本双面 diff：三家均无 `parent vs child` 开箱 diff，本仓有 `parent_session_id`＋WAL 全量＋`TuiDiffSubtree`，补 `SessionDiff(aId,bId)`（两份 WAL 回放消息轨比较，复用 export 回放＋pure 摘要）即独有。
+- 常驻左树分支缩进＋徽标：三家为用完即走 picker（codex 中央模态/opencode 对话框/grok 内联列表），本仓左树常驻＋`ListForkChildren`＋`parent` 缩进即独有导航。
+- 生成守卫后台搜索：grok 按 `content_generation` 只在变更重建＋O(1) 入队，本仓可借两则（generation 守卫＋入队/poll 形经 `core.thread`，取数面保持同步纯函数），拒绝照搬 regex/线程模型；配单快照＋50 帽＋防抖真消费，即小库同步、大库后台的诚实形态。
+- 复用收敛：`SessionEventScan` 统一 Fork/Cursor/Export 行扫描（坏行策略参数化：抛 `ESessionCorrupt(line)` vs 返 0），`MatchSessionPredicate` 统一三处子串谓词（含隐藏过滤单源），`ForkPreview` 供 TUI/server 调用前断言。
+
+### F0.6 优先级（依赖×风险×收益）
+
+- P0 文档（零风险）：F-C1 三处回写。
+- P1 session 纯面（低风险高复用）：扫描共函数＋谓词单源＋帽基统一＋隐藏一致＋`ListForkChildren`＋`ForkPreview`。
+- P2 session 对比底座（中风险）：`SessionDiff` 纯面先行（WAL 回放复用，不碰 TUI）。
+- P3 tui 搜索闭环（中风险高收益）：后台两态＋实时重跑＋双语义拆分＋跨会话跳转＋展示脱钩＋后缀取 Sel＋错误收敛＋workspace 编码修正。
+- P4 tui 分支＋对比 UI（中风险）：fork picker＋左树徽标＋跨会话 diff 双面（复用 S44 两阶段）。
+- P5 基准＋门禁（低风险）：零回归上限式 bench＋guards（fork 大 bench 随真指针案 defer）。
+
+## F1. 实施顺序总览（依赖、风险、收益；写任务窄并发≤2）
+
+- Wave 0（docs-only，可并行 2 路）：W0a 主源回写（CONTRACT §16 回指＋TREE 计数/分叉行＋U1 诚实两行上收）＋ W0b ROADMAP §8 补本章流水。验收：`make docs-check` 绿。
+- Wave 1（session 纯面，串行）：`SessionEventScan` → 谓词单源＋帽＋隐藏 → `ListForkChildren`（Archive BFS 读侧抽出，写路径行为零变）→ `ForkPreview`。验收：`make test-session` 绿。
+- Wave 2（session 对比底座，串行）：`SessionDiff(aId,bId)` 纯面（两 WAL 回放＋消息轨比较＋统计，复用 export 回放形；`SessionSummaryFromMessages` 复用）。验收：`make test-session` 绿。
+- Wave 3（tui 搜索闭环，串行；前置 Wave 1）：后台两态（借 `complete.pas:92-110,732` NeedsFetch＋Poll 形，不另起线程模型）＋防抖真消费＋实时重跑 → 双语义拆分（`TGlobalSearchSessionHits` 会话下标 vs `TGlobalSearchNodeHits` 节点下标分类型，跳转各走各守卫）→ 跨会话跳转（`efResumeSession`，树外命中不再 no-op）→ 展示脱钩（搜索专用 overlay 行，不寄生模态）＋后缀取 Sel＋`try/except→gsError`＋workspace 编码修正。验收：`make test-tui` 绿＋PTY 2 场景绿。
+- Wave 4（tui 分支＋对比 UI，串行；前置 Wave 1＋Wave 2）：fork picker（用户消息倒序＋搜索 autofocus＋filter 文本，借 opencode `dialog-fork` 交互形，执行经 server `ForkSession` 形）→ 左树分支缩进＋徽标（经 `ListForkChildren`，左树数据源仍 `ISnapshotPort.ListRecent` 只读）→ 跨会话 diff 双面（结构 rkTool 复用 `TuiDiffSubtree`＋文本全文面新增纯函数，picker→result 复用 S44 两阶段）。验收：`make test-tui` 绿＋PTY 2 场景绿。
+- Wave 5（基准＋门禁，可并行 2 路）：W5a bench（`TuiSearchTree/TuiDiffSubtree/GlobalSearchFallback/SessionDiff` 零回归上限式，仿 `Layout.assemble:383-400`，不断言跨机 wall-clock）＋ W5b guards（`count=7`/隐藏规则、`ARoot=-1` 冻结、`50/100/50ms` pins、W2 单入口延续、U1 诚实三负向门、跨会话占位替换为真入口回归）。验收：`make bench-check` 绿＋`check-modules/check-duplication/docs-check` 绿。
+
+## F2. API/架构调整
+
+- 新增（session 域，只增不改旧签名）：`SessionEventScan(home,wkey,id, visitor)→{keep,total}`（坏行策略参数化）；`MatchSessionPredicate(meta,needle)→Boolean`（隐藏过滤单源，调用方传 `AIncludeHidden`）；`ListForkChildren(home,wkey,parentId)→TSessionMetaArray`（Archive BFS 读侧抽出）；`ForkPreview(home,sourceId,beforeId)→{keep,total,admitted,bytes}`（只读，零写盘）；`SessionDiff(aId,bId)→{stats,items}`（纯面，双 WAL 回放）。
+- 兼容：`ForkSession(home,sourceId,beforeMessageId)` 签名冻结；命名需求走新 `ForkSessionEx(...,ATitle)`（旧函数薄转发 `Title+' (fork)'`，server/CLI 零改）；`GlobalSearchSessionHits` 返回语义冻结为会话下标，新节点命中走新类型；meta `parent_session_id` 只增键，旧档缺键→`''`。
+- TUI 架构：搜索后台走 `complete` 同形两态（注入侧后台、TUI 侧内存 filter），不自建第二套过滤/分组/预览；对比 UI 复用 S44 两阶段；左树分支为纯派生（`parent` 缩进），不扫目录、不持可写 Session（经 `ISnapshotPort.ListRecent`）。
+- 拒绝：真指针 fork（`history_base`＋lineage＋冷 `.zst`）仍后移（`session/CONTRACT §6.5` 不动）；SQLite/FTS 独立 crate 不建；`FtsTokenize/Score` 本章不接入搜索热路径（书面降级为保留纯切片）；多桶扇出本章只修单键编码，不做聚合扇出；CJK 分词 core 缺面登记反哺队列，不在本章立项。
+
+## F3. 任务明细（问题→整改任务→验收标准）
+
+| 问题 | 整改任务（修改对象到文件/函数级） | 验收标准 |
+|---|---|---|
+| F-C1 契约漂移 | W0a：`tui/CONTRACT §16` 加回指行（状态机已由 §26/§36 取代）；`TREE §3.3` 删旧三计数（保留见 ROADMAP §8 一句）；分叉行引用 session 刀 18 已落地口径；U1 诚实两行（非实时/Esc 段位/模态依赖）上收 CONTRACT §26 末尾 | `make docs-check` 绿；grep 旧数零命中 |
+| F-B2 空行归一 | Wave 1a：`core.pas:ForkSession` 复制循环经 `SessionEventScan`（保留物理行 `Keep=I+1`，Body 拼装走字节切片非 Trim 重写；行为变化仅空行字节一致，属修复）＋ `TestAtomicForkBytesEqual` 加含空行向量 | `make test-session` 绿（含新含空行向量）；旧全量向量保持绿 |
+| F-R1 扫描三重复 | Wave 1a：新建 `session.scan`（或落 `session.cursor` 纯面，视 `check-modules` 依赖方向定）`SessionEventScan`，Fork/Cursor/Export 三调用方同调，坏行策略参数化 | `make test-session` 绿；三调用方行为零变（旧用例全绿） |
+| F-R1 谓词三复制＋F-G2 帽＋F-G3 隐藏 | Wave 1b：`MatchSessionPredicate` 单源（含 `AIncludeHidden`）；门面与回退同调；帽统一按匹配数 `FtsCapHits(匹配数)`；回退预分配按帽 | `make test-session` 绿（含隐藏一致向量＋帽一致向量） |
+| F0.3-1 分支查询缺席 | Wave 1c：`ListForkChildren`（读侧抽出，Archive 写路径 thin 转发，行为零变）＋门面薄转发 | `make test-session` 绿（含父＋两子＋孙向量＋空向量） |
+| F0.3-1 调用前断言缺席 | Wave 1d：`ForkPreview` 只读（`keep/total/admitted/bytes`，未知 kind/分支点缺失与 Fork 同错字面，前缀 `SessionOpFailed/ForkPreview` 可区分） | `make test-session` 绿（含未知 kind/缺失点/空行向量） |
+| F0.3-4 对比底座缺席 | Wave 2：`SessionDiff(aId,bId)` 纯面（双 WAL 回放复用 export 形；统计复用 `TuiDiffStats` 形＋文本面新增 `TSessionTextDiff` 纯函数；坏行 fail-closed 无半文档） | `make test-session` 绿（含父子/空/坏行/超限向量） |
+| F-G4 防抖死引用＋F0.3-2 无后台/无实时 | Wave 3a：搜索后台两态（`nodemodal` 增 `NeedFetch/Poll`，`keyroute` 字符分支置 `NeedFetch`，tick 续接 `Poll`；`kGlobalSearchDebounceMs` 真消费；输入字符实时重跑；`gsLoading` 可见） | `make test-tui` 绿（含防抖合一次＋实时重跑＋loading 可见向量）；`check-modules` 绿 |
+| F-G1 双语义混装 | Wave 3b：拆分 `TGlobalSearchSessionHits`（会话下标）与 `TGlobalSearchNodeHits`（节点下标）分类型分守卫；`FetchIds` 与 `Fallback` 各归各类型；旧 `Hits` 数组字段保留一轮 deprecated 薄转发 | `make test-tui` 绿（含会话命中落节点范围不再误跳向量＋旧转发一锁） |
+| F-G1 跨会话仅计数 | Wave 3c：跨会话命中经 `efResumeSession` 跳转（复用 picker 换绑 restoration；选中当前会话空转；失败 fail-closed 留计数） | `make test-tui` 绿（含跨会话跳转＋空转＋失败留数向量）＋PTY `search-global-jump` 扩展跨会话 1 场景绿 |
+| F-G7 展示寄生模态＋F-G5 后缀错位 | Wave 3d：搜索专用 overlay 行（`FrameOverlaysCb` 在模态关时仍可画搜索行；行位/截断复用既有；`gsEmpty` 不画）；后缀取 `Hits[Sel]` 同目标；`RenderOverlay` 旧路径 thin 转发 | `make test-tui` 绿（含关模态仍见行＋后缀即所跳向量） |
+| F-G6 错误悬空 | Wave 3e：`GlobalSearchRun` 加 `try/except→gsError`（字面复用 `TrySessionFindBrief` 错误形；`Fail` 文案经 `PhaseText`）；门面改经 `TrySessionFindBrief` 形（单快照优化保留，加注释） | `make test-tui` 绿（含 List 抛错→gsError 向量，不抛穿键路） |
+| F0.3-5 workspace 编码疑 | Wave 3f：`SetWorkspaceKey` 注入改传 `EncodeWorkspaceKey(ARoot)`（与 memo 同源；空键早退语义保持；多桶扇出仍书面 defer） | `make test-tui` 绿（含 `workspace-key` 编码向量翻转） |
+| F0.3-1 fork 入口缺席 | Wave 4a：fork picker（`nodemodal` 或 `pickerctl` 新分支：用户消息倒序＋搜索 autofocus＋文本 filter，执行经 `ForkSessionEx`，失败 toast 留原会话） | `make test-tui` 绿（含倒序＋filter＋fork 跳转＋失败留向量）＋PTY fork picker 1 场景绿 |
+| F0.3-1 左树无分支 | Wave 4b：左树分支缩进＋`⑂`/`(fork)` 徽标（数据源 `ListRecent`＋`ListForkChildren` 内存组装；折叠/搜索/视口语义不变；窄屏隐藏不变） | `make test-tui` 绿（含父子缩进＋徽标＋折叠保持向量） |
+| F-D1 跨会话占位 | Wave 4c：跨会话 diff 入口（候选＝另一会话根picker，复用 S44 两阶段；双面＝结构 `TuiDiffSubtree`＋文本 `TSessionTextDiff`；`TREE` 占位行替换为真入口；`ARoot=-1` 冻结保留给子树搜索） | `make test-tui` 绿（含跨会话 picker→result＋双面＋空态向量）；`TREE` 占位零残留 |
+| F0.3-6/7 基准门禁缺席 | Wave 5：bench 四项零回归上限式（`bench_tui` 增 `search-tree/diff-subtree/fallback/session-diff`，仿 Layout.assemble 上限写法）＋ guards（`check-modules.sh` 增 `F-DIFF-GATE/F-FREEZE-GATE/F-PIN-GATE`；U1 诚实三负向门；`SessionIndexFind` 真路径多会话＋阈值上下集成 2 例；跨会话占位替换回归门） | `make bench-check` 绿；`check-modules/check-duplication/docs-check` 绿；阈值文件零改动 |
+
+## F4. 测试与验证
+
+- session：`tests/session/test_session.lpr` 增空行 fork／谓词隐藏／帽一致／`ListForkChildren`／`ForkPreview`／`SessionDiff` 六组；旧 fork 白名单/原子字节/归档 BFS 全绿前置。
+- tui：`tests/tui/test_session.lpr` 增后台两态/实时/双语义/跨会话跳转/展示脱钩/后缀/Sel/gsError/编码/fork picker/左树徽标/跨会话 diff 十一组；`test_tree.lpr` 增文本 diff 面；PTY `search-global-jump.yaml` 扩跨会话＋新增 `fork-picker.yaml`＋`cross-diff.yaml`（经 `run-pty-scenes.sh`＋`check-tui-snapshots.sh`，`--regen` 须作者确认）。
+- 每波 `make test-<module>` 绿＋`check-modules` 绿才进下一波；收尾 `make test-tui test-session` 双绿＋`bench-check` 绿＋`docs-check` 绿。
+
+## F5. 性能要求
+
+- 热路径零回归：`VIEWPORT_200R≤16ms/DELTA_10K≤50ms/COMPLETE_2000≤30ms/SELHASH≤1` 硬门不动（`bench_tui.lpr:82-90`＋`bench-check.sh` THR 表零改动）；搜索/fork/diff 新 bench 只设结构上限（防 O(n²)，不断言跨机 wall-clock，仿 `Layout.assemble:383-400`）。
+- 大库诚实：会话数 `<100` 同步直扫亦可（`FtsShouldUseIndex` 选路保留），`≥100` 走后台＋50 帽；`gsLoading` 可见；fork 大历史 bench 随真指针案 defer，本章书面记录。
+- 空闲 tick 零磁盘读纪律保持（`SESSION-TREE §3.1` 三缝外不重读；搜索后台只在 `NeedFetch` 时取数）。
+
+## F6. 兼容性/迁移影响
+
+- 磁盘布局零改（`events.jsonl/meta.json/index.json/ui.json/fold.json` 全不动；`parent_session_id` 只增键，旧档缺键→`''`）。
+- `ForkSession` 三参签名冻结；`ForkSessionEx` 新签名加可选标题；server schema `beforeMessageId` 不动；CLI 本章不新增 fork 子命令（TUI＋server 覆盖后 CLI 另立任务）。
+- `Hits` 旧数组字段 deprecated 一轮 thin 转发；`CONTRACT §16` 旧文保留加回指行（语义以后节为准，与 §20 体例一致）；`TREE` 旧计数删除线替换。
+- core 零新 facade；`FtsTokenize/Score` 书面降级不删；多桶扇出/真指针/CJK 分词/插件热更全部书面 defer，无迁移。
+
+## F7. 完成标准
+
+- F3 每行验收全绿；F4 双模块＋PTY＋bench＋docs-check 全绿；`TREE` 跨会话占位零残留；`grep -rn "ARoot=-1.*占位\|跨会话对比.*占位" docs/tui/TREE.md` 零命中（新入口已替换）；`grep -n "kGlobalSearchDebounceMs" src/code888.tui.session.nodemodal.pas` 有消费点；`grep -rn " as " src/code888.tui.loop.pas` 保持零命中（G12 口径不回退）。
+
+## F8. 最终验收流程（严格可执行）
+
+```sh
+git worktree list && git status --short && git log --oneline -5
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make docs-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-session
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-tui
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-modules && NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-duplication
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make bench-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-tui-pty
+git status --short && git branch -vv && git worktree list
+```
+
+每步记录通过/失败/跳过数；任一步红即停并回写本章对应行；全绿后同步 ROADMAP §8 与本章状态，作者显式授权后提交（`feat(session|tui): …` 分模块提交）。worktree/分支删除等待用户确认。
+
+## 附录 F-A 三仓锚点（引用不搬运，实现不 uses 三仓）
+
+- codex fork：`thread-store/src/types.rs:87-88 forked_from_id/166-260 LoadThreadHistory/PrepareFork/ForkBoundary{Latest,ThroughTurn,BeforeTurn}/PreparedFork{history_base,model_context,reservation}`＋`local/mod.rs:585-586 prepare_fork`＋`local/revert_thread.rs:105-190 history_base_at_boundary/forked_from_ordinal_exclusive`；借 reference-backed＋边界选项＋lineage，拒整套 thread-store 搬运（本章保持物理复制＋单父 id＋`ForkPreview`，真指针后移）。
+- codex 搜索/列表：`tui/src/resume_picker.rs` 搜索行＋排序/过滤 tabs＋密度＋transcript 预览＋快照；`keymap.rs:174-176,1684-1685 history_search_previous Ctrl+R/next Ctrl+S`；借搜索行＋tabs＋预览思想，拒中央模态形态（本章常驻左树＋专用 overlay 行）。
+- opencode fork：`packages/protocol/src/groups/session.ts:109-124 session.list`＋`fixtures/opencode-v2-openapi.json:787-790 POST /api/session/{id}/fork`＋`app/src/components/dialog-fork.tsx:35-103` 用户消息倒序＋搜索 autofocus＋filterKeys＋prompt 恢复＋导航；`web/.../keybinds.mdx:39-41 session_fork:none`；借 picker 交互形，拒异语言 API 照抄（本章只增 `ForkSessionEx`＋TUI picker）。
+- opencode 搜索：`home.sessions.search.placeholder/scoped/noResults`（`app/src/i18n/zh.ts:732-735`）＋`dialog-select` filter＋`session.list` cursor 分页；借 scoped＋分页思想，本章只做单键编码修正，多桶扇出 defer。
+- grok fork：`workspace-types/src/types/config.rs:55-80 AgentSessionConfig{isolation/capability}`＋`worktree/mod.rs:1747-1968 fork flow`＋`conversation.rs:1859 transform_cwd`＋`subagent-resolution/context.rs:30-94 normalize_forked_context`；借隔离/能力/上下文归一思想，拒 worktree 联动（本章 fork 仍历史复制，绑定 fork 另立任务）。
+- grok 搜索：`pager/src/scrollback/search.rs:1-120 SearchDaemon＋O(1)入队＋poll＋generation 守卫＋regex TextMatcher`＋`slash/matcher.rs:1-10 nucleo MultiPattern`＋`views/history_search` overlay＋子代理永不建线程（`acp_handler/tests/subagents.rs:397`）；借入队/poll＋generation 两则，拒 regex/线程模型照搬（本章经 `core.thread`＋`complete` 两态形）。
+- grok 对比：工具序列对比 N/A（差异化成立）；`TurnDiff` 对标见 codex 文件编辑 unified diff（有差异才输出），本章结构面保持＋文本面新增即超越。
+
+## 附录 F-B 审查记录（3 轮＋并发优化，已执行，受影响部分已修复）
+
+- 完整性审查：F0 共 7 错（F-B1/2＋F-G1-7＋F-D1＋F-C1＋F-R1）＋7 缺（分支对象/后台/内容/底座/跨桶/基准/门禁）＋4 落后（真指针/全局搜索/对比面/抽象）＋5 超越，逐行对 F3，无遗漏；依赖无遗漏（Wave 1→3→4 链、Wave 2→4 链、Wave 0 独立）；验收项无遗漏（每行有点名文件/函数/门测形）。修复：补 F-B2 空行向量、补 F-G5 后缀向量、补跨桶编码修正独立行（原并入展示行，已拆出 Wave 3f）。
+- 一致性审查：Wave 1 内四刀串行（同涉 `session.core/index/session`，并行会冲突）；Wave 3 内五刀串行（同涉 `nodemodal/keyroute`）；Wave 4 picker 与左树分文件但同经 `ListForkChildren` 新面，前置 Wave 1 已收敛故允许串行；无过度设计（真指针/SQLite/FTS/多桶扇出/CJK 热接入/插件热更六项书面拒，不建任务）；`ForkSession` 签名冻结与 `ForkSessionEx` 新增无矛盾；`ARoot=-1` 冻结保留与跨会话新入口并存无矛盾（分属子树搜索与跨会话 diff）。修复：删 Wave 4 picker/左树并行方案（同波串行，波内不并行）。
+- 可执行性审查：每刀修改对象到文件/函数/键级；验证命令均为现存 `make test-session/test-tui/bench-check/check-modules/check-duplication/docs-check/check-tui-pty` 目标；完成标准均为可断言谓词（grep 零命中/向量绿/场景绿）；后台两态以 `complete` 现存两态形收敛，无无法验收项。修复：bench 四项改零回归上限式（原 wall-clock 阈值删去，防 flaky，仿 Layout.assemble）。
+- 并发优化：Wave 0（2 路并行，不同文件）＋ Wave 5（2 路并行，bench vs guards 不同文件）；Wave 1/2/3/4 波内全串行，波间全串行；总并发度≤2，读多写少，写任务窄并发。core 反哺零立项，无 worktree 需求。
+
+本章为 TUI 会话分叉与跨会话能力最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。

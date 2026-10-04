@@ -252,6 +252,38 @@ procedure RequireValidSessionId(const AId, ACtx: string);
 
 function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession;
 function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession;
+{ F-series Wave 4a: 命名 fork（ATitle='' 即默认 Title+' (fork)'；旧三参 ForkSession 薄转发，server/CLI 零改） }
+function ForkSessionEx(const AHome, ASourceId, ABeforeMessageId, ATitle: string): TSession;
+{ F-series Wave 1a: 事件行扫描单源（Fork/Cursor/Preview 读侧共用；行扫描零写盘，不抛错，由调用方定失败语义） }
+type
+  TSessionScanOutcome = (ssoOk, ssoBadJson, ssoKindRejected);
+  TSessionScanResult = record
+    Outcome: TSessionScanOutcome;
+    Keep: Integer;    { 分支点 message id 所在物理行 1-based（含空白行计数）；未找到=0 }
+    Total: Integer;   { 非空行数 }
+    ErrLine: Integer; { 坏行物理行号 1-based；无=0 }
+    Err: string;      { ssoBadJson=解析错文；ssoKindRejected=被拒 kind }
+  end;
+function SessionEventScanLines(const ALines: TStringArray; const ABeforeMessageId: string; AEnforceAdmitted: Boolean): TSessionScanResult;
+{ F-series Wave 1a: 前缀字节装配（行原文 + #10；空白行保留，与扫描 Keep 同口径，字节前缀一致） }
+function SessionEventPrefixBody(const ALines: TStringArray; AKeep: Integer): string;
+{ F-series Wave 1b: 会话元匹配谓词单源（id/title 大小写折叠子串；Needle 须调用方预折叠 LowerCase(Trim)；空 needle 即 True；隐藏不过滤，由调用方按需过滤） }
+function SessionMetaMatchesQuery(const M: TSessionMeta; const Needle: string): Boolean;
+{ F-series Wave 1c: 分支直系查询（同桶 parent 链一跳，含隐藏；读侧抽出供归档/分支列表复用） }
+function ListForkChildren(const AHome, AWorkspaceKey, AParentId: string): TSessionMetaArray;
+{ F-series Wave 1c: 分支后代收集纯面（单快照 fixpoint，与归档 BFS 同序；结果含 Seed 自身） }
+procedure CollectForkDescendants(const AMetas: TSessionMetaArray; const ASeedId: string; out AIds: TStringArray);
+{ F-series Wave 1d: fork 调用前只读预览（零写盘；与 ForkSession 同错字面，不抛错，以 Boolean+Err 返回） }
+type
+  TForkPreview = record
+    Found: Boolean;   { 分支点找到 }
+    Keep: Integer;
+    Total: Integer;
+    Admitted: Boolean;{ 前缀内 kind 全许可 }
+    Bytes: Int64;     { 前缀字节数 }
+    Err: string;
+  end;
+function ForkPreview(const AHome, ASourceId, ABeforeMessageId: string; out P: TForkPreview): Boolean;
 function LoadSessionById(const AHome, ASessionId: string): TSession;
 function ListSessions(const AHome, AWorkspaceKey: string; AIncludeHidden: Boolean = False): TSessionMetaArray;
 function ListSessionsRecent(const AHome, AWorkspaceKey: string; ALimit: Integer; AIncludeHidden: Boolean = False): TSessionMetaArray;
@@ -2355,14 +2387,232 @@ begin
   Result := LoadSession(AHome, BestWKey, ASessionId);
 end;
 
-function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession;
+{ F-series Wave 1a: 事件行扫描单源——Fork/Cursor/Preview 同口径
+  （空白行跳过但物理行号含空白计数；分支点取最后一次命中，与旧 Fork 同形；
+  白名单全轨检查，AEnforceAdmitted=False 时 cursor 只找分支点）。 }
+function SessionEventScanLines(const ALines: TStringArray; const ABeforeMessageId: string; AEnforceAdmitted: Boolean): TSessionScanResult;
 var
-  Src: TSession;
-  Lines: TStringArray;
-  I, Keep: Integer;
+  I: Integer;
   Ev: TEvent;
   Err: string;
   Doc: IJsonDocument;
+begin
+  Result.Outcome := ssoOk;
+  Result.Keep := 0;
+  Result.Total := 0;
+  Result.ErrLine := 0;
+  Result.Err := '';
+  for I := 0 to High(ALines) do
+  begin
+    if Trim(ALines[I]) = '' then
+      Continue;
+    Inc(Result.Total);
+    if not TryEventFromJSON(ALines[I], Ev, Err) then
+    begin
+      Result.Outcome := ssoBadJson;
+      Result.ErrLine := I + 1;
+      Result.Err := Err;
+      Exit;
+    end;
+    { W5 白名单断言：非许可 kind 不默许携带（复制路径不动，行为收紧为显式失败） }
+    if AEnforceAdmitted and (not IsForkAdmittedKind(Ev.Kind)) then
+    begin
+      Result.Outcome := ssoKindRejected;
+      Result.ErrLine := I + 1;
+      Result.Err := Ev.Kind;
+      Exit;
+    end;
+    if Ev.Kind = EK_MESSAGE_APPENDED then
+    begin
+      Doc := JsonParse(string(Ev.Payload));
+      if (not Doc.HasError) and (Doc.Root.ObjectGet('id').AsStr.ToString = ABeforeMessageId) then
+        Result.Keep := I + 1;
+    end;
+  end;
+end;
+
+{ F-series Wave 1a: 前缀字节装配——行原文逐行 + #10（含空白行，与 Keep 同口径；
+  旧代码 Trim 重写丢空行，本函数修复字节前缀一致，属 F-B2 修复）。 }
+function SessionEventPrefixBody(const ALines: TStringArray; AKeep: Integer): string;
+var
+  I, N: Integer;
+begin
+  Result := '';
+  if AKeep <= 0 then
+    Exit;
+  N := AKeep;
+  if N > Length(ALines) then
+    N := Length(ALines);
+  for I := 0 to N - 1 do
+    Result := Result + ALines[I] + #10;
+end;
+
+{ F-series Wave 1b: 会话元匹配谓词单源（index/find 与门面 hits 同调）。 }
+function SessionMetaMatchesQuery(const M: TSessionMeta; const Needle: string): Boolean;
+begin
+  if Needle = '' then
+    Exit(True);
+  Result := (Pos(Needle, LowerCase(M.Id)) > 0) or
+    (Pos(Needle, LowerCase(M.Title)) > 0);
+end;
+
+{ F-series Wave 1c: 分支直系查询（读侧抽出；归档 BFS 与分支列表共用）。 }
+function ListForkChildren(const AHome, AWorkspaceKey, AParentId: string): TSessionMetaArray;
+var
+  All: TSessionMetaArray;
+  I, N: Integer;
+begin
+  Result := nil;
+  if AParentId = '' then
+    Exit;
+  All := ListSessions(AHome, AWorkspaceKey, True);
+  N := 0;
+  SetLength(Result, Length(All));
+  for I := 0 to High(All) do
+    if All[I].ParentSessionId = AParentId then
+    begin
+      Result[N] := All[I];
+      Inc(N);
+    end;
+  SetLength(Result, N);
+end;
+
+{ F-series Wave 1c: 分支后代收集纯面（与归档既有 BFS 同序：Seed 首位，
+  其后按快照序 fixpoint；调用方传单快照，零 IO）。 }
+procedure CollectForkDescendants(const AMetas: TSessionMetaArray; const ASeedId: string; out AIds: TStringArray);
+var
+  I: Integer;
+  Changed: Boolean;
+
+  function InIds(const AId: string): Boolean;
+  var
+    K: Integer;
+  begin
+    for K := 0 to High(AIds) do
+      if AIds[K] = AId then
+        Exit(True);
+    Result := False;
+  end;
+
+  procedure Collect(const AId: string);
+  begin
+    if InIds(AId) then
+      Exit;
+    SetLength(AIds, Length(AIds) + 1);
+    AIds[High(AIds)] := AId;
+  end;
+
+begin
+  SetLength(AIds, 0);
+  if ASeedId = '' then
+    Exit;
+  Collect(ASeedId);
+  repeat
+    Changed := False;
+    for I := 0 to High(AMetas) do
+    begin
+      if AMetas[I].ParentSessionId = '' then
+        Continue;
+      if not InIds(AMetas[I].ParentSessionId) then
+        Continue;
+      if InIds(AMetas[I].Id) then
+        Continue;
+      Collect(AMetas[I].Id);
+      Changed := True;
+    end;
+  until not Changed;
+end;
+
+{ F-series Wave 1d: fork 调用前只读预览（Load 定位源桶 + 读 events + 同口径扫描；
+  零写盘；失败以 Boolean+Err 返回，不抛错，供 TUI/server 调用前断言）。 }
+function ForkPreview(const AHome, ASourceId, ABeforeMessageId: string; out P: TForkPreview): Boolean;
+var
+  Src: TSession;
+  EventsP: string;
+  Lines: TStringArray;
+  Scan: TSessionScanResult;
+  Body: string;
+begin
+  Result := False;
+  P.Found := False;
+  P.Keep := 0;
+  P.Total := 0;
+  P.Admitted := True;
+  P.Bytes := 0;
+  P.Err := '';
+  try
+    Src := LoadSessionById(AHome, ASourceId);
+  except
+    on E: ESessionNotFound do
+    begin
+      P.Err := 'SessionOpFailed: fork preview source not found: ' + ASourceId;
+      Exit;
+    end;
+    on E: ESessionError do
+    begin
+      P.Err := 'SessionOpFailed: fork preview source unreadable: ' + ASourceId;
+      Exit;
+    end;
+  end;
+  try
+    EventsP := PathJoin2(SessionPersistPath(AHome, Src.WorkspaceKey, ASourceId), 'events.jsonl');
+    if not Exists(EventsP) then
+    begin
+      P.Err := 'SessionOpFailed: fork source ' + ASourceId + ' has no events';
+      Exit;
+    end;
+    try
+      Lines := ReadFileLines(EventsP);
+    except
+      on E: ECore do
+      begin
+        P.Err := 'SessionOpFailed: fork read: ' + E.Message;
+        Exit;
+      end;
+      on E: ENextPasError do
+      begin
+        P.Err := 'SessionOpFailed: fork read: ' + E.Message;
+        Exit;
+      end;
+    end;
+    Scan := SessionEventScanLines(Lines, ABeforeMessageId, True);
+    P.Total := Scan.Total;
+    if Scan.Outcome = ssoBadJson then
+    begin
+      P.Err := 'SessionCorrupt: bad event JSON at line ' + IntToStr(Scan.ErrLine);
+      Exit;
+    end;
+    if Scan.Outcome = ssoKindRejected then
+    begin
+      P.Admitted := False;
+      P.Err := 'SessionOpFailed: fork rejects kind ' + Scan.Err;
+      Exit;
+    end;
+    if Scan.Keep = 0 then
+    begin
+      P.Err := 'SessionOpFailed: fork point ' + ABeforeMessageId + ' not found in ' + ASourceId;
+      Exit;
+    end;
+    Body := SessionEventPrefixBody(Lines, Scan.Keep);
+    P.Found := True;
+    P.Keep := Scan.Keep;
+    P.Bytes := Length(Body);
+    Result := True;
+  finally
+    Src.Free;
+  end;
+end;
+
+function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession;
+begin
+  Result := ForkSessionEx(AHome, ASourceId, ABeforeMessageId, '');
+end;
+
+function ForkSessionEx(const AHome, ASourceId, ABeforeMessageId, ATitle: string): TSession;
+var
+  Src: TSession;
+  Lines: TStringArray;
+  Scan: TSessionScanResult;
   Body: string;
   EventsP: string;
   NewId: string;
@@ -2381,28 +2631,16 @@ begin
       on E: ENextPasError do
         raise ESessionOpFailed.Create('SessionOpFailed: fork read: ' + E.Message);
     end;
-    Keep := 0;
-    for I := 0 to High(Lines) do
-    begin
-      if Trim(Lines[I]) = '' then
-        Continue;
-      if not TryEventFromJSON(Lines[I], Ev, Err) then
-        raise ESessionCorrupt.CreateAtLine('SessionCorrupt: bad event JSON: ' + Err, I + 1);
-      { W5 白名单断言：非许可 kind 不默许携带（复制路径不动，行为收紧为显式失败） }
-      if not IsForkAdmittedKind(Ev.Kind) then
-        raise ESessionOpFailed.Create('SessionOpFailed: fork rejects kind ' + Ev.Kind);
-      if Ev.Kind = EK_MESSAGE_APPENDED then
-      begin
-        Doc := JsonParse(string(Ev.Payload));
-        if (not Doc.HasError) and (Doc.Root.ObjectGet('id').AsStr.ToString = ABeforeMessageId) then
-          Keep := I + 1;
-      end;
-    end;
-    if Keep = 0 then
+    { F-series Wave 1a: 同口径扫描单源（白名单全轨检查；Keep 为物理行，含空白行计数） }
+    Scan := SessionEventScanLines(Lines, ABeforeMessageId, True);
+    if Scan.Outcome = ssoBadJson then
+      raise ESessionCorrupt.CreateAtLine('SessionCorrupt: bad event JSON', Scan.ErrLine);
+    if Scan.Outcome = ssoKindRejected then
+      raise ESessionOpFailed.Create('SessionOpFailed: fork rejects kind ' + Scan.Err);
+    if Scan.Keep = 0 then
       raise ESessionOpFailed.Create('SessionOpFailed: fork point ' + ABeforeMessageId + ' not found in ' + ASourceId);
-    Body := '';
-    for I := 0 to Keep - 1 do
-      Body := Body + Trim(Lines[I]) + #10;
+    { F-series Wave 1a: 字节前缀装配（行原文保留，空白行不丢，与 Keep 同口径） }
+    Body := SessionEventPrefixBody(Lines, Scan.Keep);
     NewId := NewSessionId;
     Forked := TSession.Create(NewId, Src.Root);
     Forked.EnablePersist(AHome, Src.WorkspaceKey);
@@ -2416,7 +2654,10 @@ begin
     end;
     Result := LoadSessionById(AHome, NewId);
     Result.ParentSessionId := ASourceId;
-    Result.Title := Src.Title + ' (fork)';
+    if ATitle = '' then
+      Result.Title := Src.Title + ' (fork)'
+    else
+      Result.Title := ATitle;
     Result.SaveMeta;
   finally
     Src.Free;

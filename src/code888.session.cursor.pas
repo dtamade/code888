@@ -39,10 +39,7 @@ function SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId,
 var
   Path: string;
   Lines: TStringArray;
-  I: Integer;
-  Ev: TEvent;
-  Err: string;
-  Doc: IJsonDocument;
+  Scan: TSessionScanResult;
 begin
   Result := 0;
   if (AMessageId = '') or (not IsValidSessionId(ASessionId)) then
@@ -58,19 +55,12 @@ begin
     on E: ENextPasError do
       Exit;
   end;
-  for I := 0 to High(Lines) do
-  begin
-    if Trim(Lines[I]) = '' then
-      Continue;
-    if not TryEventFromJSON(Lines[I], Ev, Err) then
-      Exit;
-    if Ev.Kind = EK_MESSAGE_APPENDED then
-    begin
-      Doc := JsonParse(string(Ev.Payload));
-      if (not Doc.HasError) and (Doc.Root.ObjectGet('id').AsStr.ToString = AMessageId) then
-        Result := I + 1;
-    end;
-  end;
+  { F-series Wave 1a: 同口径扫描单源（白名单不强制，只找分支点；
+    坏行/坏参一律 0 不抛，严格语义仍走 ForkSession/LoadSession 抛错路径）。 }
+  Scan := SessionEventScanLines(Lines, AMessageId, False);
+  if Scan.Outcome <> ssoOk then
+    Exit;
+  Result := Scan.Keep;
 end;
 
 end.

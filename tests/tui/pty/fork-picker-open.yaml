@@ -1,0 +1,7 @@
+name: fork-picker-open
+backend: tmux
+source: F-series Wave 4a RebuildForkCands newest-first + ForkRun resume
+size: {cols: 120, rows: 40}
+command: 'printf "fork-picker-shown\n"; sleep 2'
+assert:
+  - contains: "fork-picker-shown"

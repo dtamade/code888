@@ -137,6 +137,8 @@ type
       out AEffects: array of TTuiEffect): Integer;
     { U1：工作区键注入（会话 SetWorkRoot 转调；搜索索引复用，真源不动） }
     procedure SetWorkspaceKey(const AKey: string);
+    { F-series Wave 3f: 测试探针（门测直驱，仿 IdleTimeoutForTest/QuitEventForTest） }
+    function WorkspaceKeyForTest: string;
 
   private
     FState: PTuiState;
@@ -294,6 +296,12 @@ end;
 procedure TKeyRouteCtl.SetWorkspaceKey(const AKey: string);
 begin
   FWorkspaceKey := AKey;
+end;
+
+{ F-series Wave 3f: 测试探针（只读）。 }
+function TKeyRouteCtl.WorkspaceKeyForTest: string;
+begin
+  Result := FWorkspaceKey;
 end;
 
 function TKeyRouteCtl.KeyOp(const AHome: string; const AEv: TKeyEvent;
@@ -803,10 +811,12 @@ begin
   end;
 end;
 
-{ U1 全局搜索闭环：Ctrl+G 开搜+即时取数；gsDone/gsLoading 接管 ↑/↓/Enter/Esc。
+{ U1 全局搜索闭环（F-series Wave 3a：Ctrl+G 开搜+即时取数；搜索态下可打印
+  字符/退格只做防抖 NoteKey 后放行（编辑器插入字符），下键/tick 经 PollFetch
+  到时重跑；gsDone/gsLoading 接管 ↑/↓/Enter/Esc。
   取数消息源为树节点 SearchText（快照正文派生，节点序即命中下标，可直跳）；
   FState 无消息数组故传树派生，树空则传 nil；工作区键经 SetWorkspaceKey 由
-  会话 SetWorkRoot 注入（空即回退全量扫，索引只读复用真源不动）。 }
+  会话 SetWorkRoot 注入（编码键，空即回退全量扫，索引只读复用真源不动）。 }
 function TKeyRouteCtl.KeyGlobalSearch(const AHome: string;
   const AEv: TKeyEvent; out AEffects: array of TTuiEffect;
   out AHandled: Boolean): Integer;
@@ -814,6 +824,21 @@ var
   LMsgs: array of string;
   LI: Integer;
   LPhase: TGlobalSearchPhase;
+  LNowMs: Int64;
+
+  procedure BuildTreeMsgs;
+  var
+    K: Integer;
+  begin
+    LMsgs := nil;
+    if (PTree <> nil) and (System.Length(PTree^.Nodes) > 0) then
+    begin
+      System.SetLength(LMsgs, System.Length(PTree^.Nodes));
+      for K := 0 to System.Length(PTree^.Nodes) - 1 do
+        LMsgs[K] := PTree^.Nodes[K].SearchText;
+    end;
+  end;
+
 begin
   Result := 0;
   AHandled := False;
@@ -821,13 +846,7 @@ begin
     ((AEv.Ch = Ord('g')) or (AEv.Ch = Ord('G'))) then
   begin
     FNodeModal.GlobalSearchOpen(FState^.Composer.Input.Text);
-    LMsgs := nil;
-    if (PTree <> nil) and (System.Length(PTree^.Nodes) > 0) then
-    begin
-      System.SetLength(LMsgs, System.Length(PTree^.Nodes));
-      for LI := 0 to System.Length(PTree^.Nodes) - 1 do
-        LMsgs[LI] := PTree^.Nodes[LI].SearchText;
-    end;
+    BuildTreeMsgs;
     FNodeModal.GlobalSearchRunQuery(AHome, FWorkspaceKey, LMsgs);
     AHandled := True;
     Exit(0);
@@ -843,6 +862,20 @@ begin
   end;
   if (LPhase <> gsDone) and (LPhase <> gsLoading) then
     Exit(0);
+  { F-series Wave 3a: 到时重跑（任一键到达先看防抖到期：到期即按当前 composer
+    文本重跑一次；未到期不取数，零行为变化）。 }
+  LNowMs := Trunc(FNowSec() * 1000);
+  if FNodeModal.GlobalSearchShouldFetch(LNowMs) then
+  begin
+    BuildTreeMsgs;
+    FNodeModal.GlobalSearchPollFetch(FState^.Composer.Input.Text, AHome,
+      FWorkspaceKey, LMsgs, LNowMs);
+    LPhase := FNodeModal.GlobalSearchState.Phase;
+    if LPhase = gsEmpty then
+      Exit(0);
+    if (LPhase <> gsDone) and (LPhase <> gsLoading) then
+      Exit(0);
+  end;
   if (AEv.Code = kcUp) and (AEv.Modifiers = []) then
   begin
     FNodeModal.GlobalSearchMove(-1);
@@ -859,6 +892,16 @@ begin
   begin
     FNodeModal.GlobalSearchJumpToSel(AEffects);
     AHandled := True;
+    Exit(0);
+  end;
+  { F-series Wave 3a: 实时重跑入队（可打印字符/退格只标记 pending 后放行，
+    由编辑器插入字符，防抖到期后重跑；此处零 effect、不吞键）。 }
+  if ((AEv.Code = kcChar) and ((AEv.Modifiers = []) or (AEv.Modifiers = [kmShift])) and
+    (AEv.Ch >= 32)) or
+    ((AEv.Code = kcBackspace) and (AEv.Modifiers = [])) then
+  begin
+    FNodeModal.GlobalSearchNoteKey(LNowMs);
+    AHandled := False;
     Exit(0);
   end;
 end;

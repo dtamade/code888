@@ -8218,6 +8218,398 @@ begin
   B.Free;
 end;
 
+{ F-series Wave 3a: 防抖两态——NoteKey 只在搜索态标记 pending，
+  ShouldFetch 按 50ms 防抖判据，PollFetch 到时重跑（query 取新 composer 文本）。 }
+procedure TestFSearchDebounceLive;
+var
+  S: TGlobalSearchState;
+  Msgs: array of string;
+begin
+  System.SetLength(Msgs, 3);
+  Msgs[0] := 'alpha one';
+  Msgs[1] := 'alpha two';
+  Msgs[2] := 'unrelated';
+  { gsEmpty 下 NoteKey no-op }
+  S := GlobalSearchInit;
+  GlobalSearchNoteKey(S, 1000);
+  CheckTrue(not GlobalSearchShouldFetch(S, 2000), 'empty never fetches');
+  { 搜索态标记 pending；50ms 内不取 }
+  GlobalSearchSetQuery(S, 'alpha');
+  GlobalSearchNoteKey(S, 1000);
+  CheckTrue(not GlobalSearchShouldFetch(S, 1049), 'debounce holds under 50ms');
+  CheckTrue(GlobalSearchShouldFetch(S, 1050), 'debounce fires at 50ms');
+  { Run 同路径召回 }
+  GlobalSearchRun(S, '', '', Msgs);
+  CheckTrue(S.Phase = gsDone, 'fetch lands done');
+  CheckEqual(2, System.Length(S.Hits), 'fetch recalls 2');
+  CheckEqual(Int64(Ord(gsSrcNodes)), Int64(Ord(S.Source)), 'fallback source nodes');
+  { 实时重跑：新 query 文本替换召回 }
+  GlobalSearchSetQuery(S, 'two');
+  GlobalSearchRun(S, '', '', Msgs);
+  CheckEqual(1, System.Length(S.Hits), 'requery recalls 1');
+  CheckEqual(1, S.Hits[0], 'requery hits second row');
+end;
+
+{ F-series Wave 3b: 双语义拆分——会话源 Done 记 ids，跳转经会话口；
+  节点源 Done 记下标，跳转走树守卫；旧转发到此终结。 }
+procedure TestFSearchSplitTypes;
+var
+  SessIds: array of string;
+  NodeIds: array of Integer;
+  S: TGlobalSearchState;
+  Ctl: TNodeModalCtl;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  System.SetLength(SessIds, 2);
+  SessIds[0] := 's-alpha';
+  SessIds[1] := 's-beta';
+  S := GlobalSearchInit;
+  GlobalSearchSetQuery(S, 'alpha');
+  GlobalSearchDoneSessions(S, SessIds);
+  CheckEqual(Int64(Ord(gsSrcSessions)), Int64(Ord(S.Source)), 'sessions source');
+  CheckEqual('s-alpha', GlobalSearchSessionId(S, 0), 'session id 0');
+  CheckEqual('s-beta', GlobalSearchSessionId(S, 1), 'session id 1');
+  CheckEqual('', GlobalSearchSessionId(S, 2), 'session id out of range empty');
+  Ctl := TNodeModalCtl.Create(nil, nil, nil, nil,
+    TuiThemeBuild(ttGrokNight), nil, nil, nil, nil, nil, nil, nil, nil, nil);
+  try
+    Ctl.GlobalSearchOpen('alpha');
+    Ctl.GlobalSearchFinishSessions(SessIds);
+    Fx[0].Kind := efNone;
+    Fx[0].Payload := '';
+    Ctl.GlobalSearchJumpToSel(Fx);
+    CheckEqual(Int64(Ord(efResumeSession)), Int64(Ord(Fx[0].Kind)), 'sessions jump resumes');
+    CheckEqual('s-alpha', Fx[0].Payload, 'sessions jump payload');
+    { 节点源：下标 1 落 5 节点范围内走树守卫（树空则 no-op，不走 resume） }
+    System.SetLength(NodeIds, 1);
+    NodeIds[0] := 1;
+    Ctl.GlobalSearchOpen('alpha');
+    Ctl.GlobalSearchFinish(NodeIds);
+    Fx[0].Kind := efNone;
+    Fx[0].Payload := '';
+    Ctl.GlobalSearchJumpToSel(Fx);
+    CheckTrue(Fx[0].Kind = efNone, 'nodes jump with nil tree no-op');
+  finally
+    Ctl.Free;
+  end;
+end;
+
+{ F-series Wave 3c: 跨会话跳转——选中自身空转；选中他会话发 resume；
+  后缀取选中项（会话 id / 节点号，所见即所跳）。 }
+procedure TestFSearchCrossJumpSuffix;
+var
+  Ctl: TNodeModalCtl;
+  Fx: array[0..3] of TTuiEffect;
+  SessIds: array of string;
+  NodeIds: array of Integer;
+  S: TGlobalSearchState;
+begin
+  Ctl := TNodeModalCtl.Create(nil, nil, nil, nil,
+    TuiThemeBuild(ttGrokNight), nil, nil, nil, nil, nil, nil, nil, nil, nil);
+  try
+    System.SetLength(SessIds, 2);
+    SessIds[0] := 's-self';
+    SessIds[1] := 's-other';
+    Ctl.SetCurrentSessionId('s-self');
+    Ctl.GlobalSearchOpen('s-');
+    Ctl.GlobalSearchFinishSessions(SessIds);
+    Fx[0].Kind := efNone;
+    Fx[0].Payload := '';
+    Ctl.GlobalSearchJumpToSel(Fx);
+    CheckTrue(Fx[0].Kind = efNone, 'self session no-op');
+    Ctl.GlobalSearchMove(1);
+    Fx[0].Kind := efNone;
+    Fx[0].Payload := '';
+    Ctl.GlobalSearchJumpToSel(Fx);
+    CheckEqual(Int64(Ord(efResumeSession)), Int64(Ord(Fx[0].Kind)), 'other session resumes');
+    CheckEqual('s-other', Fx[0].Payload, 'other session payload');
+    CheckEqual(' · s-other', GlobalSearchSelectedSuffix(Ctl.GlobalSearchState, 0),
+      'suffix shows selected session');
+    { 节点源后缀取高亮节点号 }
+    S := GlobalSearchInit;
+    GlobalSearchSetQuery(S, 'x');
+    System.SetLength(NodeIds, 2);
+    NodeIds[0] := 5;
+    NodeIds[1] := 2;
+    GlobalSearchDone(S, NodeIds);
+    GlobalSearchSelMove(S, 1);
+    CheckEqual(' · #2', GlobalSearchSelectedSuffix(S, 9), 'node suffix shows sel node');
+    S.Sel := 0;
+    CheckEqual(' · #5', GlobalSearchSelectedSuffix(S, 9), 'node suffix first');
+    S.Sel := 7;
+    CheckEqual('', GlobalSearchSelectedSuffix(S, 9), 'node suffix out of range empty');
+  finally
+    Ctl.Free;
+  end;
+end;
+
+{ F-series Wave 3e: 错误收敛——取数异常落 gsError（字面经 PhaseText），
+  不抛穿键路；空结果仍 Done 空态。 }
+procedure TestFSearchErrorState;
+var
+  S: TGlobalSearchState;
+  Msgs: array of string;
+begin
+  System.SetLength(Msgs, 1);
+  Msgs[0] := 'hello';
+  S := GlobalSearchInit;
+  GlobalSearchSetQuery(S, 'hello');
+  GlobalSearchFail(S, '取数异常');
+  CheckTrue(S.Phase = gsError, 'fail lands error');
+  CheckEqual('搜索失败：取数异常', GlobalSearchPhaseText(S), 'error text');
+  CheckTrue(not GlobalSearchShouldFetch(S, 99999), 'error never refetches');
+  S := GlobalSearchInit;
+  GlobalSearchSetQuery(S, 'zzz');
+  GlobalSearchRun(S, '', '', Msgs);
+  CheckTrue(S.Phase = gsDone, 'no match still done');
+  CheckEqual('无匹配 · 换个关键字', GlobalSearchPhaseText(S), 'empty text');
+end;
+
+{ F-series Wave 3f: 工作区键编码——SetWorkRoot 存编码键（与 memo 同源），
+  空根即空键（回退全量扫语义保持）。 }
+procedure TestFSearchWorkspaceKeyEncoded;
+var
+  Sess: TuiSession;
+begin
+  Sess := MakeTreeSession;
+  Sess.SetWorkRoot('/tmp/gs-ws-enc');
+  CheckEqual(EncodeWorkspaceKey('/tmp/gs-ws-enc'), Sess.WorkspaceKeyForTest,
+    'workroot stores encoded key');
+  Sess.SetWorkRoot('');
+  CheckEqual('', Sess.WorkspaceKeyForTest, 'empty root clears key');
+  Sess.Free;
+end;
+
+{ F-series Wave 3d: 独立搜索行——模态关时仍画搜索行（gsEmpty 不画）。 }
+procedure TestFSearchStandaloneRow;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyEvent(KeyCharEvent(Ord('b'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('h'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('g'), [kmCtrl]).Key, Fx);
+  { 先关模态：搜索态保持（gsDone），独立行仍可见 }
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual('', Sess.State.Modal.Root, 'modal closed');
+  B.Free;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('个匹配', AllText(B)) > 0, 'standalone row visible without modal');
+  Sess.Free;
+  B.Free;
+end;
+
+{ F-series Wave 4a: fork picker——候选倒序最新在前 + 执行跳新会话 + 失败留原。
+  （真 fork 路径：门测家目录真会话，经门面 ForkSessionEx。) }
+procedure TestFForkPickerFlow;
+var
+  Home, WKey: string;
+  Src: TSession;
+  Snap: TSessionSnapshot;
+  CtlTree: TResponseTree;
+  Ctl: TNodeModalCtl;
+  Fx: array[0..3] of TTuiEffect;
+  Buf: array[0..7] of string;
+  N: Integer;
+  NewId: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-ffpicker-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/ffpicker');
+  Src := CreatePersistedSession(Home, '/ws/ffpicker', 'ffp');
+  Src.RecordMessage(MakeTextMessage('m1', mrUser, 'first'), 'test');
+  Src.RecordMessage(MakeTextMessage('m2', mrUser, 'second'), 'test');
+  Src.RecordMessage(MakeTextMessage('m3', mrUser, 'third'), 'test');
+  Src.SaveMeta;
+  Src.Free;
+  Src := LoadSessionById(Home, 'ffp');
+  try
+    Snap := Src.SnapshotOf('Idle');
+  finally
+    Src.Free;
+  end;
+  CtlTree := TuiBuildTree(Snap);
+  Ctl := TNodeModalCtl.Create(nil, @CtlTree, nil, nil,
+    TuiThemeBuild(ttGrokNight), nil, nil, nil, nil, nil, nil, nil, nil, nil);
+  try
+    Ctl.SetCurrentSessionId('ffp');
+    Ctl.RebuildForkCands;
+    CheckEqual(3, Ctl.ForkCandidateCount, 'three user roots');
+    N := Ctl.ForkCandidates(Buf);
+    CheckEqual(3, N, 'candidates copied');
+    CheckEqual('m3', Buf[0], 'newest first');
+    CheckEqual('m1', Buf[2], 'oldest last');
+    Fx[0].Kind := efNone;
+    Fx[0].Payload := '';
+    CheckTrue(Ctl.ForkRun(Home, WKey, 0, '', Fx), 'fork run ok');
+    CheckEqual(Int64(Ord(efResumeSession)), Int64(Ord(Fx[0].Kind)), 'fork resumes');
+    NewId := Fx[0].Payload;
+    CheckTrue(NewId <> '', 'fork new id');
+    CheckTrue(NewId <> 'ffp', 'fork id differs');
+    Src := LoadSessionById(Home, NewId);
+    try
+      CheckEqual('ffp', Src.ParentSessionId, 'fork parent linked');
+      CheckEqual(Int64(3), Int64(Src.MessageCount), 'fork at m3 keeps all');
+    finally
+      Src.Free;
+    end;
+    { 失败：非法下标留原会话 }
+    Fx[0].Kind := efNone;
+    Fx[0].Payload := '';
+    CheckTrue(not Ctl.ForkRun(Home, WKey, 99, '', Fx), 'bad index fails');
+    CheckTrue(Fx[0].Kind = efNone, 'failure leaves session');
+    { 失败：未知源留原会话 }
+    Ctl.SetCurrentSessionId('no-such');
+    Fx[0].Kind := efNone;
+    CheckTrue(not Ctl.ForkRun(Home, WKey, 0, '', Fx), 'unknown source fails');
+    CheckTrue(Fx[0].Kind = efNone, 'unknown source leaves session');
+  finally
+    Ctl.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ F-series Wave 4b: 左树分支徽标——子拼⑂、孙拼⑂⑂、根无徽标；深度封顶 2。 }
+procedure TestFTreeForkBadge;
+var
+  Sources: array of TTreeSessionSource;
+  Out: TTreeSessionArray;
+  Map: TParentMap;
+begin
+  CheckEqual('', TreeForkBadge(0), 'depth 0 empty');
+  CheckEqual('⑂', TreeForkBadge(1), 'depth 1 single');
+  CheckEqual('⑂⑂', TreeForkBadge(2), 'depth 2 double');
+  CheckEqual('⑂⑂', TreeForkBadge(9), 'depth capped');
+  System.SetLength(Sources, 3);
+  Sources[0].Meta.Id := 'p';
+  Sources[0].Meta.ParentSessionId := '';
+  Sources[0].Meta.Title := 'parent';
+  Sources[0].Meta.MessageCount := 1;
+  Sources[0].Meta.WorkspaceKey := 'w';
+  Sources[0].FirstUser := '';
+  Sources[0].LastUser := '';
+  Sources[0].DisplayTime := '';
+  Sources[0].Rounds := 1;
+  Sources[0].ToolState := '';
+  Sources[0].Loaded := False;
+  Sources[1].Meta.Id := 'c';
+  Sources[1].Meta.ParentSessionId := 'p';
+  Sources[1].Meta.Title := 'child';
+  Sources[1].Meta.MessageCount := 1;
+  Sources[1].Meta.WorkspaceKey := 'w';
+  Sources[1].FirstUser := '';
+  Sources[1].LastUser := '';
+  Sources[1].DisplayTime := '';
+  Sources[1].Rounds := 1;
+  Sources[1].ToolState := '';
+  Sources[1].Loaded := False;
+  Sources[2].Meta.Id := 'g';
+  Sources[2].Meta.ParentSessionId := 'c';
+  Sources[2].Meta.Title := 'grand';
+  Sources[2].Meta.MessageCount := 1;
+  Sources[2].Meta.WorkspaceKey := 'w';
+  Sources[2].FirstUser := '';
+  Sources[2].LastUser := '';
+  Sources[2].DisplayTime := '';
+  Sources[2].Rounds := 1;
+  Sources[2].ToolState := '';
+  Sources[2].Loaded := False;
+  Out := TreeBuildSessions('', rsDone, Sources);
+  CheckEqual(3, System.Length(Out), 'three rows');
+  CheckEqual('parent', Out[0].Title, 'root no badge');
+  CheckTrue(not Out[0].IsFork, 'root not fork');
+  CheckTrue(Out[1].IsFork, 'child is fork');
+  CheckEqual(1, Out[1].ForkDepth, 'child depth 1');
+  CheckTrue(Pos('⑂', Out[2].Title) > 0, 'grandchild badged');
+  CheckEqual(2, Out[2].ForkDepth, 'grandchild depth 2');
+  System.SetLength(Map, 2);
+  Map[0].Id := 'c';
+  Map[0].Parent := 'p';
+  Map[1].Id := 'p';
+  Map[1].Parent := '';
+  CheckEqual(1, TreeForkDepthOf(Map, 'c'), 'map depth 1');
+  CheckEqual(0, TreeForkDepthOf(Map, 'p'), 'map root 0');
+  CheckEqual(0, TreeForkDepthOf(Map, 'zzz'), 'map unknown 0');
+end;
+
+{ F-series Wave 4c: 跨会话 diff——另一会话 picker→result 双面 + 空态 + 失败空结果。 }
+procedure TestFCrossDiffFlow;
+var
+  Home: string;
+  A, B: TSession;
+  SnapA: TSessionSnapshot;
+  CtlTree: TResponseTree;
+  Ctl: TNodeModalCtl;
+  Rows: array[0..15] of string;
+  N: Integer;
+  Stats: TSessionDiffStats;
+  Items: array of TuiDiffItem;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fcross-' + IntToStr(Random(1000000)));
+  A := CreatePersistedSession(Home, '/ws/fcross', 'fxa');
+  A.RecordMessage(MakeTextMessage('m1', mrUser, 'same line'), 'test');
+  A.RecordMessage(MakeTextMessage('m2', mrUser, 'only a'), 'test');
+  A.SaveMeta;
+  A.Free;
+  B := CreatePersistedSession(Home, '/ws/fcross', 'fxb');
+  B.RecordMessage(MakeTextMessage('m1', mrUser, 'same line'), 'test');
+  B.RecordMessage(MakeTextMessage('m2', mrUser, 'only b'), 'test');
+  B.SaveMeta;
+  B.Free;
+  A := LoadSessionById(Home, 'fxa');
+  try
+    SnapA := A.SnapshotOf('Idle');
+  finally
+    A.Free;
+  end;
+  CtlTree := TuiBuildTree(SnapA);
+  Ctl := TNodeModalCtl.Create(nil, @CtlTree, nil, nil,
+    TuiThemeBuild(ttGrokNight), nil, nil, nil, nil, nil, nil, nil, nil, nil);
+  try
+    Ctl.RebuildCrossDiff(Home, EncodeWorkspaceKey('/ws/fcross'), 'fxb');
+    CheckTrue(Ctl.CrossDiffItemCount > 0, 'cross items produced');
+    N := Ctl.CrossDiffRows(Rows);
+    CheckTrue(N > 0, 'cross rows produced');
+    CheckEqual('fxb', Ctl.CrossDiffOther, 'cross other kept');
+    Stats := Ctl.CrossDiffStats;
+    CheckTrue(Stats.Kept >= 1, 'cross kept');
+    CheckTrue(Stats.Added + Stats.Dropped >= 1, 'cross changed');
+    { 失败：空 id / 未知会话即空结果 }
+    Ctl.RebuildCrossDiff(Home, EncodeWorkspaceKey('/ws/fcross'), '');
+    CheckEqual(0, Ctl.CrossDiffItemCount, 'empty other empty');
+    Ctl.RebuildCrossDiff(Home, EncodeWorkspaceKey('/ws/fcross'), 'missing');
+    CheckEqual(0, Ctl.CrossDiffItemCount, 'unknown other empty');
+  finally
+    Ctl.Free;
+  end;
+  { TuiDiffSessionsText 纯面向量：空/相同/替换/前后缀（调用方预分配 V，与 TuiDiffSubtree 同契约） }
+  Items := nil;
+  Stats := TuiDiffSessionsText([], [], Items);
+  CheckEqual(0, Stats.Total, 'text empty total');
+  System.SetLength(Items, 4);
+  Stats := TuiDiffSessionsText(['a'], ['a'], Items);
+  CheckEqual(1, Stats.Kept, 'text same kept');
+  CheckEqual(-1, Items[0].Node, 'text node minus one');
+  System.SetLength(Items, 8);
+  Stats := TuiDiffSessionsText(['a', 'x', 'b'], ['a', 'y', 'b'], Items);
+  CheckEqual(2, Stats.Kept, 'text affix kept');
+  CheckEqual('a', Items[0].ToolName, 'text order head');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 { U1 生产闭环 e：工作区键透传——SetWorkRoot 注入 keyroute 后 Ctrl+G 仍闭环
   （索引缺席回退召回；非空键直达 FetchIds，空索引回退，不断言索引命中）。 }
 procedure TestGlobalSearchKeyRouteWorkspaceKey;
@@ -9146,6 +9538,15 @@ begin
   T.Test('global-search-keyroute-render (U1)', @TestGlobalSearchKeyRouteRender);
   T.Test('global-search-keyroute-esc-close (U1)', @TestGlobalSearchKeyRouteEscClose);
   T.Test('global-search-keyroute-workspace-key (U1)', @TestGlobalSearchKeyRouteWorkspaceKey);
+  T.Test('f-search-debounce-live (F3a)', @TestFSearchDebounceLive);
+  T.Test('f-search-split-types (F3b)', @TestFSearchSplitTypes);
+  T.Test('f-search-cross-jump-suffix (F3c)', @TestFSearchCrossJumpSuffix);
+  T.Test('f-search-error-state (F3e)', @TestFSearchErrorState);
+  T.Test('f-search-workspace-key-encoded (F3f)', @TestFSearchWorkspaceKeyEncoded);
+  T.Test('f-search-standalone-row (F3d)', @TestFSearchStandaloneRow);
+  T.Test('f-fork-picker-flow (F4a)', @TestFForkPickerFlow);
+  T.Test('f-tree-fork-badge (F4b)', @TestFTreeForkBadge);
+  T.Test('f-cross-diff-flow (F4c)', @TestFCrossDiffFlow);
   T.Test('settings-modal-open-render', @TestSettingsModalOpenRender);
   T.Test('settings-modal-esc-close', @TestSettingsModalEscClose);
   T.Test('settings-modal-orthogonal-search', @TestSettingsModalOrthogonalSearch);

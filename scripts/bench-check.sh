@@ -115,6 +115,13 @@ tui.SessionExport.markdown-10k:15000
 # 3.27/2.90/2.99/2.99ms（本机共享负载，stddev 高），最差 3.27ms ×5 上取整
 # 到 17000µs；有效 FAIL 门 6800µs（=17000×0.40，≈基线×2），挡 ≥2× 级结构性回归。
 tui.Layout.assemble:17000
+# F-series Wave 5a 新增搜索/对比结构上限（与 Layout.assemble 同口径 ms/op 分支；
+# 初落地无 5 轮基线，表值按 ms/op 保守上限设 50000µs（=50ms/op），只挡数量级
+# 结构性回归（O(n2) 爆炸），不断言跨机 wall-clock；基线回写待后刀 5 轮实测）。
+tui.F.search-tree:50000
+tui.F.diff-subtree:50000
+tui.F.fallback-scan:50000
+tui.F.session-diff:50000
 # turn/reactor 快体（N11：bench_turn/bench_turn_real/bench_reactor 重型波形
 # 秒级波动不进门，快体经 TBench 输出 iters 行走本双层门；BENCH_FAST=1 跳波形）。
 # 依据：200ms 门窗本机 4 轮最差值 ×5（证据本轮 bench_turn/real/reactor fast 日志）：

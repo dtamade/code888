@@ -78,6 +78,42 @@ function ExportSessionToJson(const AHome, ASessId: string;
   ASanitize: Boolean; ADestination: TExportDestination;
   AMode: TShareMode; out AJson, AErr: string): Boolean;
 
+{ F-series Wave 2: 双会话比较底座（结构 tool 名序列 + 文本消息序列双面；
+  任一提取失败即 False + AErr，无半输出；消息轨为内存窗口径 2000，与 meta 同口径）。 }
+type
+  TSessionCompareOp = (scoKeep, scoDrop, scoAdd);
+  TSessionCompareItem = record
+    Op: TSessionCompareOp;
+    Text: string;
+  end;
+  TSessionCompareItems = array of TSessionCompareItem;
+  TSessionCompareStats = record
+    Total: Integer;
+    Kept: Integer;
+    Dropped: Integer;
+    Added: Integer;
+  end;
+{ 纯面：字符串序列 LCS（公共前后缀剥离 + 中缀 DP，n·m>1e6 降级左删+右增；
+  与 tui.tree.TuiDiffSubtree 同形，域不同（session 双会话 vs TUI 单树双根）故各一实现）。 }
+function SessionDiffStrings(const ALeft, ARight: array of string;
+  out AStats: TSessionCompareStats): TSessionCompareItems;
+{ 提取面（fail-closed：False + AErr，无半输出；空名工具/空文本消息跳过）。 }
+function SessionToolNames(const AHome, ASessId: string;
+  out ANames: TStringArray; out AErr: string): Boolean;
+function SessionMessageTexts(const AHome, ASessId: string;
+  out ATexts: TStringArray; out AErr: string): Boolean;
+function SessionCompareSessions(const AHome, AIdA, AIdB: string;
+  out AToolStats, ATextStats: TSessionCompareStats;
+  out AToolItems: TSessionCompareItems; out ATextItems: TSessionCompareItems;
+  out AErr: string): Boolean;
+{ F-series Wave 4c: 本树 vs 他会话文本比较（结构面经他会话工具名提取，
+  文本面经调用方本树文本 vs 他会话文本；失败即 False + AErr，无半输出）。 }
+function SessionCompareSessionsByTexts(const AHome: string;
+  const ATextsA: array of string; const AOtherId: string;
+  out AToolStats, ATextStats: TSessionCompareStats;
+  out AToolItems: TSessionCompareItems; out ATextItems: TSessionCompareItems;
+  out AErr: string): Boolean;
+
 implementation
 
 uses
@@ -622,6 +658,355 @@ begin
   finally
     Sess.Free;
   end;
+end;
+
+{ F-series Wave 2: 字符串序列 LCS 纯面（与 TuiDiffSubtree 同形：
+  公共前后缀剥离 + 中缀 DP，逆序收集反转得左序；中缀 n·m>1e6 降级
+  『左删+右增』近似，零虚假 keep；空/越界全零统计）。 }
+function SessionDiffStrings(const ALeft, ARight: array of string;
+  out AStats: TSessionCompareStats): TSessionCompareItems;
+var
+  LOut: TSessionCompareItems;
+  LN, RN, K, LC: Integer;
+  I, J, NI, NJ, LW, W: Integer;
+  DP: array of Int32;
+  LProd: Int64;
+  LI: Integer;
+begin
+  AStats.Total := 0;
+  AStats.Kept := 0;
+  AStats.Dropped := 0;
+  AStats.Added := 0;
+  Result := nil;
+  LN := System.Length(ALeft);
+  RN := System.Length(ARight);
+  System.SetLength(LOut, LN + RN + 1);
+  LC := 0;
+  K := 0;
+  while (K < LN) and (K < RN) and (ALeft[K] = ARight[K]) do
+  begin
+    Inc(AStats.Kept);
+    Inc(K);
+  end;
+  I := LN - 1;
+  J := RN - 1;
+  while (I >= K) and (J >= K) and (ALeft[I] = ARight[J]) do
+  begin
+    LOut[LC].Op := scoKeep;
+    LOut[LC].Text := ALeft[I];
+    Inc(LC);
+    Inc(AStats.Kept);
+    Dec(I);
+    Dec(J);
+  end;
+  NI := I - K + 1;
+  NJ := J - K + 1;
+  if NI < 0 then
+    NI := 0;
+  if NJ < 0 then
+    NJ := 0;
+  LProd := Int64(NI) * NJ;
+  if LProd > 1000000 then
+  begin
+    for LI := J downto K do
+    begin
+      LOut[LC].Op := scoAdd;
+      LOut[LC].Text := ARight[LI];
+      Inc(LC);
+      Inc(AStats.Added);
+    end;
+    for LI := I downto K do
+    begin
+      LOut[LC].Op := scoDrop;
+      LOut[LC].Text := ALeft[LI];
+      Inc(LC);
+      Inc(AStats.Dropped);
+    end;
+  end
+  else if (NI > 0) and (NJ > 0) then
+  begin
+    System.SetLength(DP, (NI + 1) * (NJ + 1));
+    for I := 1 to NI do
+      for J := 1 to NJ do
+      begin
+        LW := DP[(I - 1) * (NJ + 1) + J];
+        if DP[I * (NJ + 1) + J - 1] > LW then
+          LW := DP[I * (NJ + 1) + J - 1];
+        if ALeft[K + I - 1] = ARight[K + J - 1] then
+        begin
+          W := DP[(I - 1) * (NJ + 1) + J - 1] + 1;
+          if W > LW then
+            LW := W;
+        end;
+        DP[I * (NJ + 1) + J] := LW;
+      end;
+    I := NI;
+    J := NJ;
+    while (I > 0) and (J > 0) do
+    begin
+      if ALeft[K + I - 1] = ARight[K + J - 1] then
+      begin
+        LOut[LC].Op := scoKeep;
+        LOut[LC].Text := ALeft[K + I - 1];
+        Inc(LC);
+        Inc(AStats.Kept);
+        Dec(I);
+        Dec(J);
+      end
+      else if DP[(I - 1) * (NJ + 1) + J] > DP[I * (NJ + 1) + J - 1] then
+      begin
+        LOut[LC].Op := scoDrop;
+        LOut[LC].Text := ALeft[K + I - 1];
+        Inc(LC);
+        Inc(AStats.Dropped);
+        Dec(I);
+      end
+      else
+      begin
+        LOut[LC].Op := scoAdd;
+        LOut[LC].Text := ARight[K + J - 1];
+        Inc(LC);
+        Inc(AStats.Added);
+        Dec(J);
+      end;
+    end;
+    while I > 0 do
+    begin
+      LOut[LC].Op := scoDrop;
+      LOut[LC].Text := ALeft[K + I - 1];
+      Inc(LC);
+      Inc(AStats.Dropped);
+      Dec(I);
+    end;
+    while J > 0 do
+    begin
+      LOut[LC].Op := scoAdd;
+      LOut[LC].Text := ARight[K + J - 1];
+      Inc(LC);
+      Inc(AStats.Added);
+      Dec(J);
+    end;
+  end
+  else
+  begin
+    for LI := J downto K do
+    begin
+      LOut[LC].Op := scoAdd;
+      LOut[LC].Text := ARight[LI];
+      Inc(LC);
+      Inc(AStats.Added);
+    end;
+    for LI := I downto K do
+    begin
+      LOut[LC].Op := scoDrop;
+      LOut[LC].Text := ALeft[LI];
+      Inc(LC);
+      Inc(AStats.Dropped);
+    end;
+  end;
+  { 前缀 keep 正序补写 + 逆序段反转（后缀/中缀逆序收集，反转得左序） }
+  System.SetLength(Result, K + LC);
+  for LI := 0 to K - 1 do
+  begin
+    Result[LI].Op := scoKeep;
+    Result[LI].Text := ALeft[LI];
+  end;
+  for LI := 0 to LC - 1 do
+    Result[K + LI] := LOut[LC - 1 - LI];
+  AStats.Total := K + LC;
+end;
+
+{ F-series Wave 2: 工具名序列提取（消息轨内存窗口径；空名跳过；fail-closed）。 }
+function SessionToolNames(const AHome, ASessId: string;
+  out ANames: TStringArray; out AErr: string): Boolean;
+var
+  Sess: TSession;
+  I, P, N: Integer;
+  Msg: TMessage;
+begin
+  Result := False;
+  ANames := nil;
+  AErr := '';
+  try
+    RequireValidSessionId(ASessId, 'toolnames');
+  except
+    on E: EInvalidArgument do
+    begin
+      AErr := 'invalid session id: ' + ASessId;
+      Exit;
+    end;
+  end;
+  try
+    Sess := LoadSessionById(AHome, ASessId);
+  except
+    on E: ESessionNotFound do
+    begin
+      AErr := 'session not found: ' + ASessId;
+      Exit;
+    end;
+    on E: ESessionError do
+    begin
+      AErr := 'session unreadable: ' + ASessId;
+      Exit;
+    end;
+  end;
+  try
+    try
+      N := 0;
+      SetLength(ANames, Sess.MessageCount);
+      for I := 0 to Sess.MessageCount - 1 do
+      begin
+        Msg := Sess.GetMessage(I);
+        for P := 0 to High(Msg.Parts) do
+          if (Msg.Parts[P].Kind = pkToolUse) and (Msg.Parts[P].ToolUse.Name <> '') then
+          begin
+            ANames[N] := Msg.Parts[P].ToolUse.Name;
+            Inc(N);
+          end;
+      end;
+      SetLength(ANames, N);
+    except
+      on E: Exception do
+      begin
+        AErr := 'tool names extract failed: ' + ASessId;
+        ANames := nil;
+        Exit;
+      end;
+    end;
+    Result := True;
+  finally
+    Sess.Free;
+  end;
+end;
+
+{ F-series Wave 2: 消息文本序列提取（一消息一条（多 pkText 以 #10 拼接）；
+  空文本消息跳过；fail-closed）。 }
+function SessionMessageTexts(const AHome, ASessId: string;
+  out ATexts: TStringArray; out AErr: string): Boolean;
+var
+  Sess: TSession;
+  I, P, N: Integer;
+  Msg: TMessage;
+  T: string;
+begin
+  Result := False;
+  ATexts := nil;
+  AErr := '';
+  try
+    RequireValidSessionId(ASessId, 'msgtexts');
+  except
+    on E: EInvalidArgument do
+    begin
+      AErr := 'invalid session id: ' + ASessId;
+      Exit;
+    end;
+  end;
+  try
+    Sess := LoadSessionById(AHome, ASessId);
+  except
+    on E: ESessionNotFound do
+    begin
+      AErr := 'session not found: ' + ASessId;
+      Exit;
+    end;
+    on E: ESessionError do
+    begin
+      AErr := 'session unreadable: ' + ASessId;
+      Exit;
+    end;
+  end;
+  try
+    try
+      N := 0;
+      SetLength(ATexts, Sess.MessageCount);
+      for I := 0 to Sess.MessageCount - 1 do
+      begin
+        Msg := Sess.GetMessage(I);
+        T := '';
+        for P := 0 to High(Msg.Parts) do
+          if Msg.Parts[P].Kind = pkText then
+          begin
+            if T <> '' then
+              T := T + #10;
+            T := T + Msg.Parts[P].Text;
+          end;
+        if T = '' then
+          Continue;
+        ATexts[N] := T;
+        Inc(N);
+      end;
+      SetLength(ATexts, N);
+    except
+      on E: Exception do
+      begin
+        AErr := 'message texts extract failed: ' + ASessId;
+        ATexts := nil;
+        Exit;
+      end;
+    end;
+    Result := True;
+  finally
+    Sess.Free;
+  end;
+end;
+
+{ F-series Wave 2: 双会话比较（双面独立提取 + 独立 LCS；任一失败即 False + Err，
+  四输出清零，无半输出）。 }
+function SessionCompareSessions(const AHome, AIdA, AIdB: string;
+  out AToolStats, ATextStats: TSessionCompareStats;
+  out AToolItems: TSessionCompareItems; out ATextItems: TSessionCompareItems;
+  out AErr: string): Boolean;
+var
+  LToolsA, LToolsB, LTextsA, LTextsB: TStringArray;
+begin
+  Result := False;
+  AToolStats.Total := 0;
+  AToolStats.Kept := 0;
+  AToolStats.Dropped := 0;
+  AToolStats.Added := 0;
+  ATextStats := AToolStats;
+  AToolItems := nil;
+  ATextItems := nil;
+  AErr := '';
+  if not SessionToolNames(AHome, AIdA, LToolsA, AErr) then
+    Exit;
+  if not SessionToolNames(AHome, AIdB, LToolsB, AErr) then
+    Exit;
+  if not SessionMessageTexts(AHome, AIdA, LTextsA, AErr) then
+    Exit;
+  if not SessionMessageTexts(AHome, AIdB, LTextsB, AErr) then
+    Exit;
+  AToolItems := SessionDiffStrings(LToolsA, LToolsB, AToolStats);
+  ATextItems := SessionDiffStrings(LTextsA, LTextsB, ATextStats);
+  Result := True;
+end;
+
+{ F-series Wave 4c: 本树 vs 他会话文本比较（结构面经他会话工具名提取，
+  文本面经调用方本树文本 vs 他会话文本；失败即 False + AErr，无半输出）。 }
+function SessionCompareSessionsByTexts(const AHome: string;
+  const ATextsA: array of string; const AOtherId: string;
+  out AToolStats, ATextStats: TSessionCompareStats;
+  out AToolItems: TSessionCompareItems; out ATextItems: TSessionCompareItems;
+  out AErr: string): Boolean;
+var
+  LToolsB, LTextsB: TStringArray;
+begin
+  Result := False;
+  AToolStats.Total := 0;
+  AToolStats.Kept := 0;
+  AToolStats.Dropped := 0;
+  AToolStats.Added := 0;
+  ATextStats := AToolStats;
+  AToolItems := nil;
+  ATextItems := nil;
+  AErr := '';
+  if not SessionToolNames(AHome, AOtherId, LToolsB, AErr) then
+    Exit;
+  if not SessionMessageTexts(AHome, AOtherId, LTextsB, AErr) then
+    Exit;
+  AToolItems := SessionDiffStrings([], LToolsB, AToolStats);
+  ATextItems := SessionDiffStrings(ATextsA, LTextsB, ATextStats);
+  Result := True;
 end;
 
 end.

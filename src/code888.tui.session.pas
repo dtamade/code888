@@ -911,6 +911,8 @@ type
     property StatusRunner: TSessionStatusRunner read FStatusRunner;
     { S19 调试/测试：editor 内容镜像 }
     function EditorContent: string;
+    { F-series Wave 3f: 测试探针（工作区编码键只读，仿 QuitEventForTest 探针形） }
+    function WorkspaceKeyForTest: string;
     { t13o：清 composer **编辑器**（efComposerClear 的落地端）。Esc 的
       etComposer 分支在纯 reducer 里只清得到镜像，真编辑器在这里。
       清完立刻回同步，让镜像再次等于编辑器真值——**镜像的每一次写入
@@ -1158,6 +1160,8 @@ begin
   { SESSION-TREE 左树：当前会话 Id 落账（Loaded 判据 + Enter 恢复 no-op；
     快照换装即更新，早于快跳早退）。 }
   FTreeCtl.SetCurrentId(ASnap.Id);
+  { F-series Wave 3c: 全局搜索跨会话跳转：当前会话 Id 落账（选中自身空转）。 }
+  FNodeModalCtl.SetCurrentSessionId(ASnap.Id);
   { M-memo 会话备注来源：快照换装即更新（归属仍是项目桶，仅备注+筛判据；
     快跳即同会话，重复落账无害，早于快跳早退双路径覆盖）。 }
   if FMemoCtl <> nil then
@@ -1671,8 +1675,13 @@ end;
 procedure TuiSession.SetWorkRoot(const ARoot: string);
 begin
   FWorkRoot := ARoot;
+  { F-series Wave 3f: 工作区键编码与 memo 同源（EncodeWorkspaceKey；
+    空根即空键，保持回退全量扫语义）。 }
   if FKeyRouteCtl <> nil then
-    FKeyRouteCtl.SetWorkspaceKey(ARoot);
+    if ARoot = '' then
+      FKeyRouteCtl.SetWorkspaceKey('')
+    else
+      FKeyRouteCtl.SetWorkspaceKey(code888.session.EncodeWorkspaceKey(ARoot));
 end;
 
 { M-memo：工作区编码键注入（loop 经 EncodeWorkspaceKey 换算后注入；
@@ -2542,6 +2551,14 @@ begin
   Result := FPasteCtl.EditorContent;
 end;
 
+{ F-series Wave 3f: 测试探针（只读）。 }
+function TuiSession.WorkspaceKeyForTest: string;
+begin
+  if FKeyRouteCtl = nil then
+    Exit('');
+  Result := FKeyRouteCtl.WorkspaceKeyForTest;
+end;
+
 procedure TuiSession.ClearComposer;
 begin
   FPasteCtl.Clear;
@@ -3002,6 +3019,10 @@ begin
       RenderCompletion(ABuf, ALayout)
     else
       RenderSlashMenu(ABuf, ALayout);
+    { F-series Wave 3d: 独立搜索行（模态关时仍可见；gsEmpty 不画；
+      模态开时 RenderModal 内 RenderOverlay 已画，此处不重画）。 }
+    if (FState.Modal.Root = '') then
+      FNodeModalCtl.RenderSearchRow(ABuf, ALayout);
   end;
   FSubviewCtl.RenderSubview(ABuf, ALayout);
   if FConfirm.Open then

@@ -83,6 +83,14 @@ Ctrl+G（composer 文本为 Query）
 `RenderOverlay` 被调时可见（模态关时 `FrameOverlaysCb` 不调本面，`Ctrl+G` 后
 需开模态才见行，门测即此路径）。
 
+## 后节取代声明（F-series，2026-10-04）
+
+> 上文为 U1 落地时口径；F-series Wave 3/4 已取代以下三处，语义以新口径为准（旧节文字保留作历史）：
+> 1. 「回退命中下标即树节点下标、树外一律 no-op」→ 会话源/节点源分类型分守卫（`TGlobalSearchSource`），跨会话命中经 `efResumeSession` 跳转（选中当前会话空转，失败留计数），见 [`../remediation.md`](../remediation.md) F-series 章 Wave 3b/3c。
+> 2. 「输入字符不实时重跑（只 Ctrl+G 跑一次）」→ 字符分支 `NoteKey` 置 pending、50ms 防抖（`kGlobalSearchDebounceMs` 真消费）后 `PollFetch` 实时重跑，`gsLoading` 可见，见 Wave 3a。
+> 3. 「展示行仅模态开时可见、后缀取首可见」→ 独立搜索行（模态关仍画，`gsEmpty` 不画）+ 后缀取 `Hits[Sel]` 所见即所跳（会话源取会话 id），见 Wave 3d。
+> 契约现行口径见 [`CONTRACT.md`](CONTRACT.md) §16 后节取代声明、§26 诚实局限上收与 §36 G17 映射纯函数与跳转守卫。
+
 ## 验收证据
 
 - `build/bin/test_tui_session`：全绿（含旧 3 项 + 新增 4 项：

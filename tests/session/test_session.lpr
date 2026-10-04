@@ -5354,6 +5354,316 @@ begin
 end;
 
 
+{ F-series Wave 1a: 空行字节前缀——events.jsonl 含空白行时 fork 子字节
+  == 父前缀字节（旧 Trim 重写丢空行；cursor/预览/fork 三方 Keep 一致）。 }
+procedure TestFScanBlankLinesBytePrefix;
+var
+  Home, WKey, EvPath, ParentText, ExpectPrefix, ChildText: string;
+  Src, Forked: TSession;
+  Lines: TStringArray;
+  I, Keep: Integer;
+  P: TForkPreview;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fscan-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/fscan');
+  Src := CreatePersistedSession(Home, '/ws/fscan', 'fbp');
+  Src.RecordMessage(MakeTextMessage('m1', mrUser, 'alpha'), 'test');
+  Src.RecordMessage(MakeTextMessage('m2', mrAssistant, 'beta'), 'test');
+  Src.RecordMessage(MakeTextMessage('m3', mrUser, 'gamma'), 'test');
+  EvPath := PathJoin2(Src.PersistDir, 'events.jsonl');
+  ParentText := ReadFileText(EvPath);
+  Src.Free;
+  { 中段插入两行空白（含纯空格行），模拟手写/合并产生的空行 }
+  Lines := SplitSessionLines(ParentText);
+  ParentText := '';
+  for I := 0 to High(Lines) do
+  begin
+    if I = 2 then
+      ParentText := ParentText + #10 + '   ' + #10;
+    ParentText := ParentText + Lines[I] + #10;
+  end;
+  WriteFileText(EvPath, ParentText);
+  ParentText := ReadFileText(EvPath);
+
+  Keep := SessionEventCursorFind(Home, WKey, 'fbp', 'm2');
+  CheckTrue(Keep > 0, 'cursor finds m2 across blank lines');
+  ExpectPrefix := SessionEventPrefixBody(SplitSessionLines(ParentText), Keep);
+
+  CheckTrue(ForkPreview(Home, 'fbp', 'm2', P), 'preview ok: ' + P.Err);
+  CheckTrue(P.Found, 'preview found');
+  CheckEqual(Int64(Keep), Int64(P.Keep), 'preview keep agrees with cursor');
+  CheckEqual(Int64(Length(ExpectPrefix)), P.Bytes, 'preview bytes agree');
+
+  Forked := ForkSession(Home, 'fbp', 'm2');
+  try
+    ChildText := ReadFileText(PathJoin2(Forked.PersistDir, 'events.jsonl'));
+    CheckEqual(ExpectPrefix, ChildText, 'fork child bytes equal parent prefix');
+    CheckEqual(Int64(2), Int64(Forked.MessageCount), 'fork msgs to branch point');
+  finally
+    Forked.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ F-series Wave 1b: 谓词单源 + 隐藏一致 + 帽按匹配数（101 会话真路径：
+  阈值上下选路 + 隐藏排除 + 50 帽）。 }
+procedure TestFPredicateHiddenAndCap;
+var
+  Home, WKey: string;
+  I: Integer;
+  S: TSession;
+  M: TSessionMeta;
+  Err: string;
+  Hits: TGlobalSearchSessionHits;
+  All: TSessionMetaArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fpred-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/fpred');
+  for I := 0 to 100 do
+  begin
+    S := CreatePersistedSession(Home, '/ws/fpred', 'q' + IntToStr(I));
+    if I < 60 then
+      S.Title := 'needle match ' + IntToStr(I)
+    else if I < 63 then
+      S.Title := 'uniqueword match ' + IntToStr(I)
+    else
+      S.Title := 'filler ' + IntToStr(I);
+    S.SaveMeta;
+    S.Free;
+  end;
+  { 隐藏其中一个 needle 命中与一个 uniqueword 命中 }
+  S := LoadSession(Home, WKey, 'q5');
+  S.Hidden := True;
+  S.SaveMeta;
+  S.Free;
+  S := LoadSession(Home, WKey, 'q60');
+  S.Hidden := True;
+  S.SaveMeta;
+  S.Free;
+
+  { 纯谓词：空 needle 即 True；大小写折叠由调用方完成 }
+  M.Id := 'AbC';
+  M.Title := '';
+  CheckTrue(SessionMetaMatchesQuery(M, 'abc'), 'predicate id folded hit');
+  CheckTrue(SessionMetaMatchesQuery(M, ''), 'predicate empty needle true');
+  CheckTrue(not SessionMetaMatchesQuery(M, 'zzz'), 'predicate miss');
+
+  { 阈值下（5 会话）走回退：门面返空 }
+  Hits := GlobalSearchSessionHits(
+    PathJoin2(GetTempDir, 'code888-fpred-empty-' + IntToStr(Random(1000000))),
+    WKey, 'needle');
+  CheckEqual(Int64(0), Int64(Length(Hits)), 'below threshold empty');
+
+  { 阈值上：60 needle 命中含 1 隐藏 → 50 帽 }
+  Hits := GlobalSearchSessionHits(Home, WKey, 'needle');
+  CheckEqual(Int64(50), Int64(Length(Hits)), 'cap 50 by matches');
+  { 3 uniqueword 命中含 1 隐藏 → 2 命中（隐藏排除可断言） }
+  Hits := GlobalSearchSessionHits(Home, WKey, 'uniqueword');
+  CheckEqual(Int64(2), Int64(Length(Hits)), 'hidden excluded');
+  All := ListSessions(Home, WKey, True);
+  for I := 0 to High(Hits) do
+    CheckTrue(not All[Hits[I]].Hidden, 'hit not hidden');
+  CheckTrue(TryPeekSessionMeta(Home, WKey, 'q5', M, Err), 'peek hidden: ' + Err);
+  CheckTrue(M.Hidden, 'hidden persisted');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ F-series Wave 1c: 分支直系查询（父→两子、子→孙、空父/未知父零结果）。 }
+procedure TestFListForkChildren;
+var
+  Home, WKey: string;
+  Src, C1, C2, G1: TSession;
+  Kids, Grand: TSessionMetaArray;
+  HasC1, HasC2: Boolean;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fkids-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/fkids');
+  Src := CreatePersistedSession(Home, '/ws/fkids', 'fkp');
+  Src.RecordMessage(MakeTextMessage('m1', mrUser, 'one'), 'test');
+  Src.RecordMessage(MakeTextMessage('m2', mrAssistant, 'two'), 'test');
+  Src.SaveMeta;
+  Src.Free;
+  C1 := ForkSession(Home, 'fkp', 'm1');
+  C1.Free;
+  C2 := ForkSession(Home, 'fkp', 'm2');
+  C2.Free;
+  Kids := ListForkChildren(Home, WKey, 'fkp');
+  CheckEqual(Int64(2), Int64(Length(Kids)), 'two direct children');
+  HasC1 := False;
+  HasC2 := False;
+  for I := 0 to High(Kids) do
+  begin
+    CheckEqual('fkp', Kids[I].ParentSessionId, 'child parent link');
+    if Kids[I].MessageCount = 1 then
+      HasC1 := True;
+    if Kids[I].MessageCount = 2 then
+      HasC2 := True;
+  end;
+  CheckTrue(HasC1 and HasC2, 'both branches listed');
+  G1 := ForkSession(Home, Kids[0].Id, 'm1');
+  G1.Free;
+  Grand := ListForkChildren(Home, WKey, Kids[0].Id);
+  CheckEqual(Int64(1), Int64(Length(Grand)), 'grandchild listed');
+  CheckEqual(Kids[0].Id, Grand[0].ParentSessionId, 'grandchild parent link');
+  CheckEqual(Int64(0), Int64(Length(ListForkChildren(Home, WKey, ''))), 'empty parent empty');
+  CheckEqual(Int64(0), Int64(Length(ListForkChildren(Home, WKey, 'no-such-id'))), 'unknown parent empty');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ F-series Wave 1d: fork 预览（成功一致 + 缺失点/无事件/未知源失败；未知 kind 拒绝）。 }
+procedure TestFForkPreview;
+var
+  Home, EvPath, Good: string;
+  Src, Forked: TSession;
+  P: TForkPreview;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fprev-' + IntToStr(Random(1000000)));
+  Src := CreatePersistedSession(Home, '/ws/fprev', 'fpp');
+  Src.RecordMessage(MakeTextMessage('m1', mrUser, 'one'), 'test');
+  Src.RecordMessage(MakeTextMessage('m2', mrAssistant, 'two'), 'test');
+  EvPath := PathJoin2(Src.PersistDir, 'events.jsonl');
+  Good := ReadFileText(EvPath);
+  Src.Free;
+
+  CheckTrue(ForkPreview(Home, 'fpp', 'm2', P), 'preview ok: ' + P.Err);
+  CheckTrue(P.Found, 'preview found');
+  CheckTrue(P.Keep > 0, 'preview keep positive');
+  CheckTrue(P.Admitted, 'preview admitted');
+  CheckTrue(P.Bytes > 0, 'preview bytes positive');
+  Forked := ForkSession(Home, 'fpp', 'm2');
+  try
+    CheckEqual(P.Bytes, Int64(Length(ReadFileText(PathJoin2(Forked.PersistDir, 'events.jsonl')))),
+      'preview bytes agree with fork');
+  finally
+    Forked.Free;
+  end;
+  Forked := ForkSessionEx(Home, 'fpp', 'm1', 'fpp (named)');
+  try
+    CheckEqual('fpp (named)', Forked.Title, 'named fork title');
+    CheckEqual('fpp', Forked.ParentSessionId, 'named fork parent');
+  finally
+    Forked.Free;
+  end;
+
+  CheckTrue(not ForkPreview(Home, 'fpp', 'no-such-msg', P), 'preview unknown point fails');
+  CheckTrue(Pos('not found', P.Err) > 0, 'preview point err text: ' + P.Err);
+  CheckTrue(not ForkPreview(Home, 'no-such-src', 'm1', P), 'preview unknown source fails');
+
+  WriteFileText(EvPath, Good + '{"id":"e-future","kind":"future_kind_xyz"}' + #10);
+  CheckTrue(not ForkPreview(Home, 'fpp', 'm2', P), 'preview rejects unknown kind');
+  CheckTrue(not P.Admitted, 'preview admitted false');
+  CheckTrue(Pos('rejects kind', P.Err) > 0, 'preview kind err text: ' + P.Err);
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ F-series Wave 2: 双会话比较（结构 + 文本双面；相同全 keep；缺失 fail-closed 无半输出）。 }
+procedure TestFSessionDiff;
+var
+  Home: string;
+  A, B: TSession;
+  ToolStats, TextStats: TSessionCompareStats;
+  ToolItems: TSessionCompareItems;
+  TextItems: TSessionCompareItems;
+  Err: string;
+  Stats: TSessionCompareStats;
+  Items: TSessionCompareItems;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fdiff-' + IntToStr(Random(1000000)));
+  A := CreatePersistedSession(Home, '/ws/fdiff', 'fda');
+  A.RecordMessage(MakeTextMessage('m1', mrUser, 'hello'), 'test');
+  A.RecordMessage(MakeMessage('t1', mrAssistant,
+    [MakeToolUsePart(MakeToolCall('c1', 'bash', '{}', tsCompleted))]), 'test');
+  A.RecordMessage(MakeTextMessage('m2', mrUser, 'bye'), 'test');
+  A.SaveMeta;
+  A.Free;
+  B := CreatePersistedSession(Home, '/ws/fdiff', 'fdb');
+  B.RecordMessage(MakeTextMessage('m1', mrUser, 'hello'), 'test');
+  B.RecordMessage(MakeMessage('t1', mrAssistant,
+    [MakeToolUsePart(MakeToolCall('c1', 'bash', '{}', tsCompleted))]), 'test');
+  B.RecordMessage(MakeTextMessage('m2', mrUser, 'bye'), 'test');
+  B.RecordMessage(MakeTextMessage('m3', mrUser, 'more'), 'test');
+  B.SaveMeta;
+  B.Free;
+
+  CheckTrue(SessionCompareSessions(Home, 'fda', 'fdb',
+    ToolStats, TextStats, ToolItems, TextItems, Err), 'compare ok: ' + Err);
+  CheckTrue(ToolStats.Kept >= 1, 'tool kept');
+  CheckEqual(Int64(0), Int64(ToolStats.Dropped + ToolStats.Added), 'tool same');
+  CheckTrue(TextStats.Added >= 1, 'text added');
+  CheckEqual(ToolStats.Total, Int64(Length(ToolItems)), 'tool items total');
+  CheckEqual(TextStats.Total, Int64(Length(TextItems)), 'text items total');
+
+  CheckTrue(SessionCompareSessions(Home, 'fda', 'fda',
+    ToolStats, TextStats, ToolItems, TextItems, Err), 'self compare ok: ' + Err);
+  CheckEqual(Int64(0), Int64(ToolStats.Dropped + ToolStats.Added), 'self tool no diff');
+  CheckEqual(Int64(0), Int64(TextStats.Dropped + TextStats.Added), 'self text no diff');
+
+  CheckTrue(not SessionCompareSessions(Home, 'fda', 'missing',
+    ToolStats, TextStats, ToolItems, TextItems, Err), 'missing fails');
+  CheckTrue(Err <> '', 'missing err text');
+  CheckEqual(Int64(0), Int64(Length(ToolItems)), 'no partial tool output');
+  CheckEqual(Int64(0), Int64(Length(TextItems)), 'no partial text output');
+
+  { 纯面向量：空/相同/替换/前后缀 }
+  Items := SessionDiffStrings([], [], Stats);
+  CheckEqual(Int64(0), Int64(Stats.Total), 'empty total zero');
+  CheckEqual(Int64(0), Int64(Length(Items)), 'empty items nil');
+  Items := SessionDiffStrings(['a'], ['a'], Stats);
+  CheckEqual(Int64(1), Int64(Stats.Kept), 'same kept');
+  CheckEqual(Int64(Ord(scoKeep)), Int64(Ord(Items[0].Op)), 'same op keep');
+  Items := SessionDiffStrings(['a'], ['b'], Stats);
+  CheckEqual(Int64(1), Int64(Stats.Dropped), 'swap dropped');
+  CheckEqual(Int64(1), Int64(Stats.Added), 'swap added');
+  Items := SessionDiffStrings(['a', 'x', 'b'], ['a', 'y', 'b'], Stats);
+  CheckEqual(Int64(2), Int64(Stats.Kept), 'affix kept');
+  CheckEqual(Int64(1), Int64(Stats.Dropped), 'affix dropped');
+  CheckEqual(Int64(1), Int64(Stats.Added), 'affix added');
+  CheckEqual('a', Items[0].Text, 'affix order head');
+  CheckEqual('b', Items[High(Items)].Text, 'affix order tail');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ F-series Wave 1b/3e: 全局搜索门面（阈值上下 + 空参早退；失败形 ESessionOpFailed）。 }
+procedure TestFGlobalSearchFacade;
+var
+  Home, WKey: string;
+  Hits: TGlobalSearchSessionHits;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-ffac-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/ffac');
+  Hits := GlobalSearchSessionHits('', WKey, 'x');
+  CheckEqual(Int64(0), Int64(Length(Hits)), 'empty home early exit');
+  Hits := GlobalSearchSessionHits(Home, '', 'x');
+  CheckEqual(Int64(0), Int64(Length(Hits)), 'empty key early exit');
+  Hits := GlobalSearchSessionHits(Home, WKey, '');
+  CheckEqual(Int64(0), Int64(Length(Hits)), 'empty query early exit');
+  Hits := GlobalSearchSessionHits(
+    PathJoin2(GetTempDir, 'code888-ffac-nohome-' + IntToStr(Random(1000000))),
+    'k', 'x');
+  CheckEqual(Int64(0), Int64(Length(Hits)), 'missing home below threshold empty');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+
 begin
   Randomize;
   GHome := '';
@@ -5502,6 +5812,12 @@ begin
   T.Test('K7 two-pass pure', @TestTwoPassPure);
   T.Test('K7 two-pass real path', @TestTwoPassRealPath);
   T.Test('S1 heap stress 1000x4 tunable', @TestS1HeapStress);
+  T.Test('F scan blank lines byte prefix', @TestFScanBlankLinesBytePrefix);
+  T.Test('F predicate hidden and cap', @TestFPredicateHiddenAndCap);
+  T.Test('F list fork children', @TestFListForkChildren);
+  T.Test('F fork preview', @TestFForkPreview);
+  T.Test('F session diff dual face', @TestFSessionDiff);
+  T.Test('F global search facade', @TestFGlobalSearchFacade);
   if not T.Run then
     Halt(1);
 end.
