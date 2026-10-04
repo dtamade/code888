@@ -1887,6 +1887,12 @@ git status --short && git branch -vv && git worktree list
 6. `bench-check` 全断言通过（含 T6 `poolReuse` 新行（`bench_phase1` + 镜像 + 阈值行）；旧阈零改动；重型波形按 T10 分级在 `bench-slow` 不在默认门内）+ `make bench-slow` 手动绿。
 7. `git status/worktree/branch` 可说明（改动清单明确；worktree 删除等待用户确认，不自行 `remove`）。
 
+### R4 执行记录（2026-10-04，core pin `1e22f5e`，提交 `88c4062`）
+
+- 绿项（日志均在 `{SCRATCH}`）：`check-modules` exit 0（含 T10 双 guard + 双负例咬合 transcripts：`neg1-global17-red.log` D37-NUM 红、`neg2-poolwiring-red.log` POOL-WIRING 红，字节还原回绿）；`docs-check` exit 0（`gen-test-count: PASS` + 相对链接全 OK）；`check-duplication` exit 0；`test-runtime` 131/0/0（11 套件）；`test-provider` 193/0/0；`test-tools` 233/0/0；`test-server` 242/0/0（rpc 18、transport 13、agent 111、daemon 57、superset 11、http 32）；`make bench-slow` exit 0（`build/bench-slow.log` 四段重波形：turn N=64、turn_real N=128、reactor 256 conns、sched 全量含 `poolReuse`）。
+- 条件关闭项：`bench-check` 快门两轮均 exit 2。run1（load 41–55）红 `session.Compact.1000-msgs`（7570 vs 紧门 7400，超 2.3%）、`server.JsonRpc.roundtrip`（4660 vs 3820，超 22%）、`sched.Flock.read-write`（688 vs 672，超 2.4%）；run2（load 48–79）红 `git.DiffEx.two-file`（5560 vs 5080，超 9%）、`permission.Decide.exec-hot`（1670 vs 1221.6，超 37%）、`sched.Flock.read-write`（710 vs 672，超 6%）。两轮红行互相转绿（run1 红行在 run2 全绿，反之亦然），属负载抖动模式（历史 R1 高负载 7 FAIL → R3 低负载 0 FAIL 同一模式），非结构性回归（本轮零代码改动，仅 pin rev+注释；`poolReuse` 新行两轮均 PASS）。低负载（load<20）绿日志待补：机器持续超载（44 核 load 40–79，他仓长时构建），`h1` 保持 open，届时单跑 `make bench-check` 取绿即关闭，不改门限、不调实现。
+- 结论：除 `bench-check` 低负载绿日志待补外，R4 其余项全绿；`bench-check` 现状为"高负载下边际红、诚实记录"，不视为回归。
+
 ## R5. 审查记录（3 轮 + 并发优化，已执行，落盘前修复）
 
 - 完整性审查：R1 全行（G1–G14）逐行对 R3（T0–T11）：G1→T1、G2→T3/T4、G3→T2、G4→T8、G5→T9、G6→T6、G7/G8/G9→T7、G10→T1、G11/G12→T10、G13→T3、G14→T5；
