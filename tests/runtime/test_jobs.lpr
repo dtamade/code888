@@ -1023,6 +1023,46 @@ begin
   end;
 end;
 
+{ D 章 T4：后台门拒绝即落 sched_shed 审计（具名 + agent 通道载荷） }
+procedure TestJobGateShedAudited;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Gate: TSchedGate;
+  L: TSchedLimits;
+  Id, Err, Reason: string;
+begin
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-sched-shed');
+  L := DefaultSchedLimits;
+  Gate := TSchedGate.Create(L);
+  try
+    Reg.SetSchedGate(Gate);
+    CheckEqual(Ord(sdRun), Ord(Gate.TryEnter(scAgent, 8, Reason)),
+      'agent lane full');
+    CheckFalse(Reg.StartJob('{"prompt":"echo job"}', [], Sess, 't0', Id,
+      Err), 'gate refusal');
+    CheckEqual('', Id, 'no id issued');
+    CheckTrue(Err <> '', 'refusal named');
+    CheckTrue(Pos('agent', Err) > 0, 'refusal names agent lane');
+    CheckTrue(HasEventKind(Sess, EK_SCHED_SHED), 'shed audited');
+    CheckTrue(EventPayloadWith(Sess, EK_SCHED_SHED, 'agent'),
+      'shed channel agent');
+    CheckFalse(HasEventKind(Sess, EK_JOB_STARTED), 'no job trail');
+    Gate.Leave(scAgent, 8);
+    CheckTrue(Reg.StartJob('{"prompt":"echo job"}', [], Sess, 't1', Id,
+      Err), 'starts after drain');
+  finally
+    { 先释注册表再释门（jobs 析构归还席位，门须存活；见 TJobRegistry 注记） }
+    FreeJobs(H, G, R, Reg, Sess);
+    Gate.Free;
+    ClearTools;
+  end;
+end;
+
 { K6.4：journal 可重放——完成项 DrainFinished 合成 tool 消息（job: 命名空间），
   调用方 RecordMessage 后消息轨可查；Rhai 引擎明确后继 }
 procedure TestK64JournalReplay;
@@ -1088,6 +1128,7 @@ begin
   T.Test('turn cancel job api', @TestTurnCancelJob);
   T.Test('K6.4 job validate rejects illegal', @TestK64ValidateRejects);
   T.Test('K6.4 job journal replays', @TestK64JournalReplay);
+  T.Test('D-T4 job gate shed audited', @TestJobGateShedAudited);
   if not T.Run then
     Halt(1);
 end.

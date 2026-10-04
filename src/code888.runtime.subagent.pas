@@ -294,6 +294,12 @@ type
     FPoolFromRegistry: Boolean;
     FCount: Integer;
     FSpawned: Boolean;
+    { T8：取消 tombstone（Cancel 先于 register 到达窗口：Spawn 循环内逐槽
+      咨询，已取消即出生即停；Interrupt(-1) 直接 Close。FMu 守卫，单源
+      runtime.sched，借 grok CancelRegistry 有界语义）。 }
+    FTomb: TCancelTombstones;
+    { T6：池三指标（峰值/在用/排空残留；只观测不改调度，FMu 守卫）。 }
+    FPeakPending: Integer;
     FInputs: array of string;
     FParents: array of TMessageArray;
     FRegIdx: array of Integer;
@@ -329,6 +335,11 @@ type
     { worker 回填（仅 worker 调用） }
     procedure FinishMember(AIndex: Integer; const AOut: string; AOk: Boolean;
       AState: TSubagentTeamState);
+    { T6：池三指标快照（Started=已起 worker 上界证据；Pending=在途；
+      PeakPending=观测到的最大在途；排空即 Pending=0）。 }
+    procedure PoolStats(out AStarted, APending, APeakPending: Integer);
+    { worker 入口采样（仅 worker 调用；FMu 内刷新峰值） }
+    procedure NoteWorkerStart;
   end;
 
 { B86：计划审批审计载荷单源（主 turn B68/B69 与子代理编排三消费：
@@ -1535,6 +1546,8 @@ var
 begin
   C := PTeamMemberCtx(AData);
   try
+    { T6：入口采样在途峰值（含自身执行中；任一成员起跑即峰值 ≥1，确定性） }
+    C^.Team.NoteWorkerStart;
     Opts := DefaultSubagentRunOpts;
     Opts.Parent := C^.Parent;
     Opts.Mailbox := C^.Mailbox;
@@ -1599,6 +1612,8 @@ begin
     FPool := LReg.RegisterPool(FPoolName, AWorkerCount, plcTeam)
   else
     FPool := ThreadPool(AWorkerCount);
+  TombstoneInit(FTomb);
+  FPeakPending := 0;
 end;
 
 destructor TSubagentTeam.Destroy;
@@ -1635,6 +1650,7 @@ var
   Src: ICancellationSource;
   MH: TTeamMemberHost;
   Ctx: PTeamMemberCtx;
+  PreCancelled: Boolean;
 begin
   Result := False;
   if FSpawned then
@@ -1664,6 +1680,16 @@ begin
     FBoxes[I] := Box;
     Src := CancellationSource();
     FSrcs[I] := Src;
+    { T8：出生即咨询 tombstone（Interrupt 先于本槽到达即出生即停；
+      FMu 下咨询，与 Interrupt 的记录同锁，无竞态窗口）。 }
+    FMu.Acquire;
+    try
+      PreCancelled := TombstoneIsCancelled(FTomb, IntToStr(I));
+    finally
+      FMu.Release;
+    end;
+    if PreCancelled then
+      Src.Cancel;
     MH := TTeamMemberHost.Create(FHost, FMu, Src, False);
     New(Ctx);
     Ctx^.Team := Self;
@@ -1679,6 +1705,15 @@ begin
   end;
   for I := 0 to FCount - 1 do
     FPool.SubmitDirect(FCtxs[I], @TeamWorkerProc);
+  { T6：提交峰采样（全量已交、worker 待起——在途 backlog 的真实上沿；
+    worker 入口另有 NoteWorkerStart 采样，两处取 max）。 }
+  FMu.Acquire;
+  try
+    if (FPool <> nil) and (FPool.PendingCount > FPeakPending) then
+      FPeakPending := FPool.PendingCount;
+  finally
+    FMu.Release;
+  end;
   FSpawned := True;
   Result := True;
 end;
@@ -1712,6 +1747,40 @@ begin
   Result := FPool.WaitAllTimeout(ATimeoutMs * 1000000);
 end;
 
+procedure TSubagentTeam.NoteWorkerStart;
+var
+  N: Integer;
+begin
+  if FPool = nil then
+    Exit;
+  N := FPool.PendingCount;
+  FMu.Acquire;
+  try
+    if N > FPeakPending then
+      FPeakPending := N;
+  finally
+    FMu.Release;
+  end;
+end;
+
+procedure TSubagentTeam.PoolStats(out AStarted, APending,
+  APeakPending: Integer);
+begin
+  AStarted := 0;
+  APending := 0;
+  if FPool <> nil then
+  begin
+    AStarted := FPool.StartedWorkerCount;
+    APending := FPool.PendingCount;
+  end;
+  FMu.Acquire;
+  try
+    APeakPending := FPeakPending;
+  finally
+    FMu.Release;
+  end;
+end;
+
 procedure TSubagentTeam.Interrupt(AIndex: Integer);
 var
   I: Integer;
@@ -1720,12 +1789,19 @@ begin
   try
     if AIndex < 0 then
     begin
+      { T8：先到取消落 tombstone（未出生槽出生即停；team 一次性 Spawn，
+        Close 安全；已出生槽照常走源取消）。 }
+      TombstoneClose(FTomb);
       for I := 0 to High(FSrcs) do
         if FSrcs[I] <> nil then
           FSrcs[I].Cancel;
     end
-    else if (AIndex <= High(FSrcs)) and (FSrcs[AIndex] <> nil) then
-      FSrcs[AIndex].Cancel;
+    else
+    begin
+      TombstoneNoteCancel(FTomb, IntToStr(AIndex));
+      if (AIndex <= High(FSrcs)) and (FSrcs[AIndex] <> nil) then
+        FSrcs[AIndex].Cancel;
+    end;
   finally
     FMu.Release;
   end;

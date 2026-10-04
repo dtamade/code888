@@ -427,6 +427,76 @@ begin
   end;
 end;
 
+{ ── D 章 T6：池三指标（峰值/在用/排空） + T8：先到取消 tombstone ── }
+
+procedure TestTeamPoolStatsDrain;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Team: TSubagentTeam;
+  Inputs: array of string;
+  Started, Pending, Peak: Integer;
+begin
+  Team := MakeTeam(H, G, R, fmEcho, 2);
+  HostRef := H;
+  try
+    H.SleepForMs := 300;
+    SetLength(Inputs, 2);
+    Inputs[0] := '{"prompt":"job-A"}';
+    Inputs[1] := '{"prompt":"job-B"}';
+    CheckTrue(Team.Spawn(Inputs, [], 't'), 'spawn');
+    CheckTrue(Team.WaitAll(-1), 'wait all');
+    Team.PoolStats(Started, Pending, Peak);
+    CheckEqual(Int64(0), Int64(Pending), 'drained, no residue');
+    CheckTrue(Peak >= 1, 'backlog observed');
+    CheckTrue((Started >= 1) and (Started <= 2), 'workers within cap');
+  finally
+    Team.Free;
+    R.Free;
+    G.Free;
+    ClearTools;
+  end;
+end;
+
+procedure TestTeamPreSpawnCancel;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Team: TSubagentTeam;
+  Inputs: array of string;
+  OutTxt: string;
+  Ok: Boolean;
+  St: TSubagentTeamState;
+begin
+  { Cancel 先于 register 到达：Interrupt(-1) 落 tombstone，早于 Spawn；
+    成员出生即停，全员 cancelled（T8 接线证据）。 }
+  Team := MakeTeam(H, G, R, fmEcho, 2);
+  HostRef := H;
+  try
+    Team.Interrupt(-1);
+    SetLength(Inputs, 2);
+    Inputs[0] := '{"prompt":"job-A"}';
+    Inputs[1] := '{"prompt":"job-B"}';
+    CheckTrue(Team.Spawn(Inputs, [], 't'), 'spawn still assembles');
+    CheckTrue(Team.WaitAll(-1), 'wait all');
+    CheckTrue(Team.MemberResult(0, OutTxt, Ok, St), 'result 0');
+    CheckFalse(Ok, 'not ok');
+    CheckEqual(Ord(tsCancelled), Ord(St), 'cancelled state 0');
+    CheckEqual('run_agent: cancelled', OutTxt, 'cancel text 0');
+    CheckTrue(Team.MemberResult(1, OutTxt, Ok, St), 'result 1');
+    CheckEqual(Ord(tsCancelled), Ord(St), 'cancelled state 1');
+  finally
+    Team.Free;
+    R.Free;
+    G.Free;
+    ClearTools;
+  end;
+end;
+
 procedure TestTeamSendMessage;
 var
   H: TFakeSubHost;
@@ -694,6 +764,28 @@ begin
     Result := Result + '|' + TRs[I].Text;
 end;
 
+function TeamSessHasKind(ASess: TSession; const AKind: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to ASess.EventCount - 1 do
+    if ASess.GetEvent(I).Kind = AKind then
+      Exit(True);
+end;
+
+function TeamSessPayloadHas(ASess: TSession; const AKind,
+  ANeedle: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to ASess.EventCount - 1 do
+    if (ASess.GetEvent(I).Kind = AKind) and
+      (Pos(ANeedle, string(ASess.GetEvent(I).Payload)) > 0) then
+      Exit(True);
+end;
+
 procedure TestTurnFanout;
 var
   Sess: TSession;
@@ -721,6 +813,10 @@ begin
     { 首轮 + 2 成员推理 + 工具后收尾 = 4 次调用 }
     CheckEqual(Int64(4), Int64(Prov.CallCount), '4 infers');
     CheckEqual(Int64(2), Int64(Rt.Subagents.Count), '2 handles');
+    { D 章 T4：整批占位成功即峰值审计（agent lane 峰值刷新落轨） }
+    CheckTrue(TeamSessHasKind(Sess, EK_SCHED_PEAK), 'sched peak audited');
+    CheckTrue(TeamSessPayloadHas(Sess, EK_SCHED_PEAK, 'agent'),
+      'peak channel agent');
   finally
     Rt.Free;
     Sess.Free;
@@ -854,6 +950,8 @@ begin
   T.Test('team parallel overlap', @TestTeamParallel);
   T.Test('team wait timeout', @TestTeamWaitTimeout);
   T.Test('team interrupt', @TestTeamInterrupt);
+  T.Test('team pool stats drain (D-T6)', @TestTeamPoolStatsDrain);
+  T.Test('team pre-spawn cancel (D-T8)', @TestTeamPreSpawnCancel);
   T.Test('team send message', @TestTeamSendMessage);
   T.Test('team destroy releases registry entry', @TestTeamDestroyReleasesRegistryEntry);
   T.Test('turn fan-out two agents', @TestTurnFanout);

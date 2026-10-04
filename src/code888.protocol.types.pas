@@ -47,6 +47,14 @@ const
   EK_CHECKPOINT_ROLLED_BACK = 'checkpoint_rolled_back';
   { K6.2: 记忆召回决策（chunk_ids + reason；沿 D34 可解释模式） }
   EK_MEMORY_RECALLED      = 'memory_recalled';
+  { D 章 T4：调度审计（只审计不恢复；shed/队列满具名拒绝 + 通道峰值刷新；
+    append-only 事件轨，重启席位重建、排队位不恢复；
+    枚举末尾追加，wire 兼容）。
+    载荷形状（调用方经 JsonBuilder 构造，不拼串；键固定）：
+    sched_shed = {channel, reason, running, queued, peak}；
+    sched_peak = {channel, peak, running}。 }
+  EK_SCHED_SHED           = 'sched_shed';
+  EK_SCHED_PEAK           = 'sched_peak';
 
   JSON_EMPTY_OBJECT = '{}';
 
@@ -970,6 +978,8 @@ begin
     (Kind = EK_CHECKPOINT_CREATED) or
     (Kind = EK_CHECKPOINT_ROLLED_BACK) or
     (Kind = EK_MEMORY_RECALLED) or
+    (Kind = EK_SCHED_SHED) or
+    (Kind = EK_SCHED_PEAK) or
     (Kind = EK_PLAN_APPROVED) or
     (Kind = EK_PLAN_DENIED);
 end;

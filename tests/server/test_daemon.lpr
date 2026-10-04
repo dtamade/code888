@@ -2358,6 +2358,40 @@ begin
   CheckTrue(Pos('hooks=THookRegistry.GateLastError', S) > 0, 'hooks face listed');
   CheckTrue(Pos('turn=TTurnRunner.LastError', S) > 0, 'turn face listed');
   CheckTrue(Pos('session=TSessionEventPhase', S) > 0, 'session phase face listed');
+  CheckTrue(Pos('sched: running=', S) > 0, 'sched live line present');
+end;
+
+{ D 章 T4：调度快照行纯构造（调用方传数；-1=本层无数，daemon 以 TurnStats 实数调） }
+procedure TestD4SchedLine;
+var
+  S: string;
+  St: TTurnStats;
+begin
+  S := DiagSchedLine(8, 128, 8, 24, 3);
+  CheckTrue(Pos('running=8', S) > 0, 'running');
+  CheckTrue(Pos('queued=128', S) > 0, 'queued');
+  CheckTrue(Pos('peak=8', S) > 0, 'peak');
+  CheckTrue(Pos('shed=24', S) > 0, 'shed');
+  CheckTrue(Pos('dropped=3', S) > 0, 'dropped');
+  { daemon 实数配对读：shed/dropped 与 TurnStats 同源口径 }
+  St := TurnStats;
+  S := DiagSchedLine(St.Running, St.QueueDepth, 0, St.ShedTurn,
+    St.ShutdownDropped);
+  CheckTrue(Pos('shed=', S) > 0, 'live pairs turnstats');
+end;
+
+{ D 章 T2：turn 池有效帽单源（显式注入否则 version 护栏） }
+procedure TestTurnPoolCapEffective;
+begin
+  SetConnMaxTurnWorkers(0);
+  CheckEqual(Int64(CODE888_TURN_POOL_CAP), Int64(TurnPoolCapEffective),
+    'default follows version guard');
+  SetConnMaxTurnWorkers(6);
+  CheckEqual(Int64(6), Int64(TurnPoolCapEffective), 'explicit held');
+  SetConnMaxTurnWorkers(-5);
+  CheckEqual(Int64(CODE888_TURN_POOL_CAP), Int64(TurnPoolCapEffective),
+    'negative restores guard');
+  SetConnMaxTurnWorkers(0);
 end;
 
 { L3 codeServer888 §6 kill-9 恢复谓词（P1c）：已落盘即重放（在飞亦重放，
@@ -4159,6 +4193,8 @@ begin
   T.Test('K6.6 crash dump write versioned', @TestK66DumpWrite);
   T.Test('K6.6 crash path traversal refused', @TestK66DumpTraversal);
   T.Test('K6.6 diag snapshot lists errors', @TestK66Snapshot);
+  T.Test('D-T4 sched line shape+live', @TestD4SchedLine);
+  T.Test('D-T2 turn pool cap effective', @TestTurnPoolCapEffective);
   T.Test('kill recovery predicate (L3 P1c)', @TestKillRecoveryPredicate);
   T.Test('K17 notification typed+lockstep', @TestK17NotificationTyped);
   T.Test('server token resolve edges (B124)', @TestResolveServerToken);

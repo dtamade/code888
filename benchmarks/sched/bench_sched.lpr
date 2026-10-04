@@ -21,14 +21,32 @@ uses
   nextpas.core.time.base,
   nextpas.core.bench.base,
   nextpas.core.fs,
+  nextpas.core.json,
+  nextpas.core.json.builder,
+  nextpas.core.json.value,
+  nextpas.core.json.types,
+  nextpas.core.test,
   nextpas.core.text.conv,
   nextpas.core.thread,
   nextpas.core.thread.intf,
+  nextpas.core.platform.thread,
+  nextpas.core.time,
   nextpas.core.sync,
+  code888.protocol,
+  code888.session,
+  code888.provider,
+  code888.provider.fake,
+  code888.runtime,
+  code888.runtime.subagent,
+  code888.runtime.steer,
+  code888.tools,
+  code888.workspace.permission,
   code888.runtime.sched,
   code888.runtime.pool,
   code888.server.gate,
   code888.tools.flock;
+
+{$I ../../tests/runtime/subagent_fake.inc}
 
 var
   GSuite: IBenchSuite;
@@ -247,6 +265,43 @@ begin
     BenchBlackBoxInt64(Trunc(Snap.HitRate * 1000) + Snap.Peak);
   finally
     Reg.Free;
+{ ── D 章 T6：team 池三指标（真成员跑空：Started/排空/Pending 峰值；
+  排空残留即 raise，回归可感知；echo 零睡，快迭代） ── }
+procedure BenchTeamPoolStats(const ACtx: IBenchContext);
+var
+  H: TFakeSubHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Team: TSubagentTeam;
+  Inputs: array of string;
+  Started, Pending, Peak: Integer;
+begin
+  H := MakeHost(fmEcho);
+  G := nil;
+  R := MakeReg(G);
+  Team := TSubagentTeam.Create(H, R, 2);
+  try
+    SetLength(Inputs, 2);
+    Inputs[0] := '{"prompt":"bench-A"}';
+    Inputs[1] := '{"prompt":"bench-B"}';
+    if not Team.Spawn(Inputs, [], 't') then
+      raise Exception.Create('team bench: spawn must assemble');
+    if not Team.WaitAll(-1) then
+      raise Exception.Create('team bench: wait must drain');
+    Team.PoolStats(Started, Pending, Peak);
+    if Pending <> 0 then
+      raise Exception.Create('team bench: pool must drain');
+    if (Started < 1) or (Started > 2) then
+      raise Exception.Create('team bench: workers within cap');
+    if Peak < 1 then
+      raise Exception.Create('team bench: backlog observed');
+    BenchBlackBoxInt64(Int64(Started) * 1000000 + Int64(Pending) * 1000 +
+      Int64(Peak));
+  finally
+    Team.Free;
+    R.Free;
+    G.Free;
+    ClearTools;
   end;
   ACtx.SetBytes(2 * 16);
 end;
@@ -262,6 +317,8 @@ begin
 end;
 
 begin
+  { test doubles 共用锁（与 test_team/test_jobs 同形；bench 内初始化一次） }
+  ProbeMu := Mutex;
   GSuite := TBenchSuite.Create('sched');
   GSuite
     .SetMinDuration(BenchMinDuration)
@@ -270,6 +327,7 @@ begin
     .Add('sched.Decide.50-agents', @BenchSchedDecide50)
     .Add('sched.Gate.fast-path', @BenchSchedGateFast)
     .Add('sched.Gate.burst-50', @BenchSchedGateBurst50)
+    .Add('sched.Team.pool-stats', @BenchTeamPoolStats)
     .Add('sched.Flock.read-write', @BenchFlockReadWrite)
     .Add('server.MultiSession.gate-combo', @BenchServerGateSchedCombo)
     .Add('sched.Pool.poolReuse', @BenchPoolReuseSnap);

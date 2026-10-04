@@ -22,7 +22,8 @@ uses
   nextpas.core.sync,
   nextpas.core.thread.intf,
   code888.protocol,
-  code888.runtime.pool;
+  code888.runtime.pool,
+  code888.version;
 
 type
   { 资源通道：agent 旗舰 lane 在首位；文件读/写互斥面、进程执行、
@@ -82,13 +83,15 @@ const
     C3 瞬时准入在 turn 洪泛下被排队误伤成 shed 风暴，见 TestTurnSubmitShed） }
   kSchedMetaMaxRunning = 8;
   kSchedMetaMaxQueued = 48;
-  { turn 提交通道 8/136（E4/C10：运行位 8 = 门侧准入上限（池侧 worker
-    按需启动，0=自适应；门限流在先，池扩容在后）；
+  { turn 提交通道（E4/C10：运行位 = 门侧准入上限 = version 护栏
+    CODE888_TURN_POOL_CAP（池侧 worker 按需启动，0=自适应；
+    门限流在先，池扩容在后；T2 单源：改任一处门测即红）；
     排队 128 = C9 最大档 TIER_B 整档可候：8+128=136 ≥ 128，C9 两档零拒绝；
     超出（洪泛）具名 shed，可重试。排队是深度不是线程——线程恒 8。）
-    冻结口径：运行位跟 turn 池走，排队位跟 C9 最大档走，两处单源有主，
-    改任一处本行即需同步改（门测 TestTurnDefaultFitsC9Tiers 钉住 8/128）。 }
-  kSchedTurnMaxRunning = 8;
+    单源口径（D 章 T2）：运行位恒等于 version 护栏 CODE888_TURN_POOL_CAP，
+    daemon 建 turn 池取同一常量（TurnPoolCapEffective），改任一处门测即红
+    （TestTurnPoolCapSingleSource + daemon C10 洪泛）。 }
+  kSchedTurnMaxRunning = CODE888_TURN_POOL_CAP;
   kSchedTurnMaxQueued = 128;
   { turn 准入有界等待（E4：sdQueue 后 Enter 的超时。grok admission 同形
     3s 有界等待 + 具名拒绝；本值取 30s：C9 TIER_B 档排空约 136/8×0.2≈3.4s，
@@ -97,6 +100,10 @@ const
 
 { 冻结默认（值拷贝返回，调用方按需覆盖单字段调优） }
 function DefaultSchedLimits: TSchedLimits;
+
+{ 限额归一（T8：运行帽 <=0 即钳 1——限额可调不可关，防误配锁死/放开；
+  排队帽 <0 即钳 0（0=不等位直拒，为合法严格档）。Create/SetLimits 唯一入口。 }
+function NormalizeSchedLimits(const ALimits: TSchedLimits): TSchedLimits;
 
 { 通道上限取用（纯函数，无分支遗漏） }
 function SchedChannelCapsOf(const ALimits: TSchedLimits;
@@ -188,6 +195,12 @@ type
     function Enter(AChannel: TSchedChannel; ACount: Integer;
       ATimeoutMs: Int64; ACancel: ICancellationToken;
       out AReason: string): TSchedDecision;
+    { 计时准入（T8：与 Enter 同语义，AWaitMs 返回排队等待毫秒数；
+      免排队快径即 0。借 grok queue_wait_ms/admission_wait——排队延迟可归因，
+      对标 codex dispatch/execution 分段计时；只加观测，不改判定）。 }
+    function EnterTimed(AChannel: TSchedChannel; ACount: Integer;
+      ATimeoutMs: Int64; ACancel: ICancellationToken;
+      out AReason: string; out AWaitMs: Int64): TSchedDecision;
     procedure Leave(AChannel: TSchedChannel; ACount: Integer);
     procedure Snapshot(out ARunningGlobal, AQueuedGlobal,
       APeakGlobal: Integer);
@@ -204,6 +217,31 @@ function SharedSchedGate: TSchedGate;
   进程共享单例（与 SharedSchedGate 同生命周期语义；测试自建实例隔离）。 }
 function TeamPoolRegistry: TPoolRegistry;
 procedure SetTeamPoolRegistry(AReg: TPoolRegistry);
+
+const
+  { 取消 tombstone 有界帽（T8：借 grok CancelRegistry MAX_PENDING_TOMBSTONES；
+    单成员/单 team 量级下永不触顶，防单会话无限增长）。 }
+  kSchedCancelTombstoneMax = 8192;
+
+type
+  { 取消 tombstone（T8：补 Cancel 先于 register 到达窗口。
+    借 grok CancelRegistry：per-team 成员下标 → 已取消 + closed 后注册即取消；
+    有界 FIFO 逐出最旧，永不无界增长；纯记录，调用方thread-safe由持有方锁守卫）。 }
+  TCancelTombstones = record
+    Ids: array of string;
+    Closed: Boolean;
+  end;
+
+procedure TombstoneInit(out ATomb: TCancelTombstones);
+{ 记录取消（空 id 即 False；满则逐出最旧后记入，恒有界） }
+function TombstoneNoteCancel(var ATomb: TCancelTombstones;
+  const AId: string): Boolean;
+{ 查询取消（命中或已 Closed 即 True；空 id 恒 False） }
+function TombstoneIsCancelled(const ATomb: TCancelTombstones;
+  const AId: string): Boolean;
+function TombstoneCount(const ATomb: TCancelTombstones): Integer;
+{ 关闭注册（此后一切注册即取消；team 一次性 Spawn 语义下安全） }
+procedure TombstoneClose(var ATomb: TCancelTombstones);
 
 implementation
 
@@ -230,6 +268,41 @@ begin
   Result.MetaCaps.MaxQueued := kSchedMetaMaxQueued;
   Result.TurnCaps.MaxRunning := kSchedTurnMaxRunning;
   Result.TurnCaps.MaxQueued := kSchedTurnMaxQueued;
+end;
+
+function ClampRunning(ACap: Integer): Integer;
+begin
+  if ACap <= 0 then
+    Exit(1);
+  Result := ACap;
+end;
+
+function ClampQueued(ACap: Integer): Integer;
+begin
+  if ACap < 0 then
+    Exit(0);
+  Result := ACap;
+end;
+
+function NormalizeSchedLimits(const ALimits: TSchedLimits): TSchedLimits;
+begin
+  Result := ALimits;
+  Result.GlobalMaxRunning := ClampRunning(Result.GlobalMaxRunning);
+  Result.GlobalMaxQueued := ClampQueued(Result.GlobalMaxQueued);
+  Result.AgentCaps.MaxRunning := ClampRunning(Result.AgentCaps.MaxRunning);
+  Result.AgentCaps.MaxQueued := ClampQueued(Result.AgentCaps.MaxQueued);
+  Result.FileCaps.MaxRunning := ClampRunning(Result.FileCaps.MaxRunning);
+  Result.FileCaps.MaxQueued := ClampQueued(Result.FileCaps.MaxQueued);
+  Result.ExecCaps.MaxRunning := ClampRunning(Result.ExecCaps.MaxRunning);
+  Result.ExecCaps.MaxQueued := ClampQueued(Result.ExecCaps.MaxQueued);
+  Result.NetCaps.MaxRunning := ClampRunning(Result.NetCaps.MaxRunning);
+  Result.NetCaps.MaxQueued := ClampQueued(Result.NetCaps.MaxQueued);
+  Result.MediaCaps.MaxRunning := ClampRunning(Result.MediaCaps.MaxRunning);
+  Result.MediaCaps.MaxQueued := ClampQueued(Result.MediaCaps.MaxQueued);
+  Result.MetaCaps.MaxRunning := ClampRunning(Result.MetaCaps.MaxRunning);
+  Result.MetaCaps.MaxQueued := ClampQueued(Result.MetaCaps.MaxQueued);
+  Result.TurnCaps.MaxRunning := ClampRunning(Result.TurnCaps.MaxRunning);
+  Result.TurnCaps.MaxQueued := ClampQueued(Result.TurnCaps.MaxQueued);
 end;
 
 function SchedChannelCapsOf(const ALimits: TSchedLimits;
@@ -398,7 +471,7 @@ var
   Ch: TSchedChannel;
 begin
   inherited Create;
-  FLimits := ALimits;
+  FLimits := NormalizeSchedLimits(ALimits);
   FMu := Mutex;
   FCond := CondVar;
   FRunningGlobal := 0;
@@ -423,7 +496,7 @@ procedure TSchedGate.SetLimits(const ALimits: TSchedLimits);
 begin
   FMu.Acquire;
   try
-    FLimits := ALimits;
+    FLimits := NormalizeSchedLimits(ALimits);
     FCond.Broadcast;
   finally
     FMu.Release;
@@ -597,6 +670,19 @@ begin
   end;
 end;
 
+function TSchedGate.EnterTimed(AChannel: TSchedChannel; ACount: Integer;
+  ATimeoutMs: Int64; ACancel: ICancellationToken;
+  out AReason: string; out AWaitMs: Int64): TSchedDecision;
+var
+  StartTick: UInt64;
+begin
+  StartTick := GetTickCount64;
+  Result := Enter(AChannel, ACount, ATimeoutMs, ACancel, AReason);
+  AWaitMs := Int64(GetTickCount64 - StartTick);
+  if AWaitMs < 0 then
+    AWaitMs := 0;
+end;
+
 procedure TSchedGate.Leave(AChannel: TSchedChannel; ACount: Integer);
 begin
   if ACount <= 0 then
@@ -658,6 +744,61 @@ end;
 procedure SetTeamPoolRegistry(AReg: TPoolRegistry);
 begin
   GTeamPoolReg := AReg;
+end;
+
+{ ── 取消 tombstone ─────────────────────────────────────────────────────── }
+
+procedure TombstoneInit(out ATomb: TCancelTombstones);
+begin
+  ATomb := Default(TCancelTombstones);
+end;
+
+function TombstoneNoteCancel(var ATomb: TCancelTombstones;
+  const AId: string): Boolean;
+var
+  I: Integer;
+begin
+  if AId = '' then
+    Exit(False);
+  for I := 0 to High(ATomb.Ids) do
+    if ATomb.Ids[I] = AId then
+      Exit(True);
+  if Length(ATomb.Ids) >= kSchedCancelTombstoneMax then
+  begin
+    { 有界 FIFO：逐出最旧，恒不超帽 }
+    for I := 1 to High(ATomb.Ids) do
+      ATomb.Ids[I - 1] := ATomb.Ids[I];
+    ATomb.Ids[High(ATomb.Ids)] := AId;
+    Exit(True);
+  end;
+  SetLength(ATomb.Ids, Length(ATomb.Ids) + 1);
+  ATomb.Ids[High(ATomb.Ids)] := AId;
+  Result := True;
+end;
+
+function TombstoneIsCancelled(const ATomb: TCancelTombstones;
+  const AId: string): Boolean;
+var
+  I: Integer;
+begin
+  if AId = '' then
+    Exit(False);
+  if ATomb.Closed then
+    Exit(True);
+  for I := 0 to High(ATomb.Ids) do
+    if ATomb.Ids[I] = AId then
+      Exit(True);
+  Result := False;
+end;
+
+function TombstoneCount(const ATomb: TCancelTombstones): Integer;
+begin
+  Result := Length(ATomb.Ids);
+end;
+
+procedure TombstoneClose(var ATomb: TCancelTombstones);
+begin
+  ATomb.Closed := True;
 end;
 
 initialization

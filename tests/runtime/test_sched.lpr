@@ -17,9 +17,17 @@ uses
   nextpas.core.sync,
   nextpas.core.thread,
   nextpas.core.thread.intf,
+  nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.text.conv,
   code888.protocol,
+  code888.version,
+  code888.tools,
+  code888.tools.registry,
+  code888.tools.flock,
   code888.runtime.pool,
-  code888.runtime.sched;
+  code888.runtime.sched,
+  code888.runtime.turn.filelane;
 
 var
   T: TTestSuite;
@@ -639,6 +647,303 @@ begin
   end;
 end;
 
+{ ── D 章 T1：全通道接线（exec/net/media 各进各 lane，不再静默旁路） ── }
+
+procedure TestToolTableMapsAllSides;
+var
+  Specs: TToolSpecArray;
+  I: Integer;
+  Ch, Want: TSchedChannel;
+begin
+  { 注册表真身 × 映射函数：side/名例外决定通道，class 只做回落。
+    任一工具标错 side 即此处转红（路由错误，不是映射错误）。 }
+  ClearTools;
+  try
+    CheckTrue(RegisterPhase3Tools, 'phase3 registered');
+    Specs := RegistryListSpecs;
+    CheckTrue(Length(Specs) > 10, 'table non-trivial');
+    for I := 0 to High(Specs) do
+    begin
+      Ch := SchedChannelOf(Specs[I].Name, Specs[I].Class_,
+        Specs[I].SideEffect);
+      case Specs[I].SideEffect of
+        seFilesystem: Want := scFile;
+        seProcess:
+          if LowerCase(Trim(Specs[I].Name)) = 'run_agent' then
+            Want := scAgent
+          else
+            Want := scExec;
+        seNetwork:
+          if LowerCase(Trim(Specs[I].Name)) = 'image_generate' then
+            Want := scMedia
+          else
+            Want := scNet;
+      else
+        Want := scMeta;
+      end;
+      CheckEqual(Ord(Want), Ord(Ch), 'channel of ' + Specs[I].Name);
+      CheckTrue(Ch in [scAgent, scFile, scExec, scNet, scMedia, scMeta],
+        'never turn lane for tools: ' + Specs[I].Name);
+    end;
+  finally
+    ClearTools;
+  end;
+end;
+
+procedure TestFileLaneExecUsesExecLane;
+var
+  G: TSchedGate;
+  L: TSchedLimits;
+  Lane: TTurnFileLane;
+  Call: TToolCall;
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Part: TPart;
+  Ch: TSchedChannel;
+  Refusal, Reason: string;
+  R, Q, P: Integer;
+begin
+  ClearTools;
+  try
+    CheckTrue(RegisterPhase3Tools, 'phase3 registered');
+    CheckTrue(RegistryFindSpec('Exec', Spec), 'exec spec resolves');
+    L := DefaultSchedLimits;
+    L.ExecCaps.MaxRunning := 1;
+    L.ExecCaps.MaxQueued := 0;
+    G := TSchedGate.Create(L);
+    try
+      { 占满 exec 运行位：Exec 再进即具名拒绝（T1：不再旁路直跑） }
+      CheckEqual(Ord(sdRun), Ord(G.TryEnter(scExec, 1, Reason)), 'seat exec');
+      Call := MakeToolCall('c-exec-1', 'Exec', '{}', tsPending);
+      CheckTrue(TryJsonParse('{}', Doc) and Assigned(Doc), 'input parses');
+      CheckFalse(FileLaneAcquire(Lane, Call, Spec, Doc.Root, G, nil,
+        nil, nil, nil, Part, Ch, Refusal), 'exec refused at cap');
+      CheckEqual(Ord(scExec), Ord(Ch), 'refusal channel exec');
+      CheckTrue(Pos('exec', Refusal) > 0, 'refusal names exec lane');
+      CheckFalse(Part.ToolResult.Ok, 'error part');
+      CheckTrue(Pos('[Executing]', Part.ToolResult.Error) = 1,
+        'stage prefix executing');
+      G.Leave(scExec, 1);
+      { 空闲即放行，占位通道即 exec，归还后门排空零残留 }
+      CheckTrue(FileLaneAcquire(Lane, Call, Spec, Doc.Root, G, nil,
+        nil, nil, nil, Part, Ch, Refusal), 'exec admitted idle');
+      CheckEqual(Ord(scExec), Ord(Ch), 'admit channel exec');
+      CheckEqual('', Refusal, 'no refusal idle');
+      FileLaneRelease(Lane, G, nil);
+      G.SnapshotChannel(scExec, R, Q, P);
+      CheckEqual(Int64(0), Int64(R), 'exec drained');
+      CheckEqual(Int64(0), Int64(Q), 'exec queue drained');
+    finally
+      G.Free;
+    end;
+  finally
+    ClearTools;
+  end;
+end;
+
+procedure TestFileLaneGateFullRefuses;
+var
+  G: TSchedGate;
+  L: TSchedLimits;
+  Tbl: TPathLockTable;
+  Lane: TTurnFileLane;
+  Call: TToolCall;
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Part: TPart;
+  Ch: TSchedChannel;
+  Refusal, Reason: string;
+  R, Q, P: Integer;
+begin
+  { file 通道真门满即时拒绝（运行位被占 + 排队帽 0：Enter 走
+    SchedDecide 拒绝分支，不进等待、不依赖取消令牌；写锁持有仅为
+    上下文，拒绝发生在通道门；拒绝未偷席位，写锁完好）。 }
+  ClearTools;
+  try
+    CheckTrue(RegisterPhase3Tools, 'phase3 registered');
+    CheckTrue(RegistryFindSpec('ReadFile', Spec), 'read spec resolves');
+    L := DefaultSchedLimits;
+    L.FileCaps.MaxRunning := 1;
+    L.FileCaps.MaxQueued := 0;
+    G := TSchedGate.Create(L);
+    Tbl := TPathLockTable.Create;
+    try
+      CheckTrue(TryJsonParse('{"path":"/tmp/d37-dualgate.txt"}', Doc) and
+        Assigned(Doc), 'input parses');
+      Call := MakeToolCall('c-read-1', 'ReadFile', '{}', tsPending);
+      CheckEqual(Ord(sdRun), Ord(G.TryEnter(scFile, 1, Reason)),
+        'seat planted');
+      CheckEqual(Ord(pldHold),
+        Ord(Tbl.TryAcquire('/tmp/d37-dualgate.txt', plmWrite, Reason)),
+        'writer holds path');
+      CheckFalse(FileLaneAcquire(Lane, Call, Spec, Doc.Root, G, Tbl,
+        nil, nil, nil, Part, Ch, Refusal), 'full file lane refuses');
+      CheckEqual(Ord(scFile), Ord(Ch), 'refusal channel file');
+      CheckTrue(Pos('file', Refusal) > 0, 'refusal names file lane');
+      CheckFalse(Part.ToolResult.Ok, 'error part');
+      CheckTrue(Pos('[Executing]', Part.ToolResult.Error) = 1,
+        'stage prefix executing');
+      G.SnapshotChannel(scFile, R, Q, P);
+      CheckEqual(Int64(1), Int64(R), 'only planted seat');
+      CheckEqual(Int64(0), Int64(Q), 'no queue residue');
+      CheckTrue(Tbl.TryAcquire('/tmp/d37-dualgate.txt', plmRead, Reason) <>
+        pldHold, 'writer lock intact');
+      { 释放后即放行：双门占齐，归还后零残留 }
+      G.Leave(scFile, 1);
+      Tbl.Release('/tmp/d37-dualgate.txt', plmWrite);
+      CheckTrue(FileLaneAcquire(Lane, Call, Spec, Doc.Root, G, Tbl,
+        nil, nil, nil, Part, Ch, Refusal), 'reader admitted after free');
+      CheckEqual('/tmp/d37-dualgate.txt', Lane.PathHeld, 'path held');
+      FileLaneRelease(Lane, G, Tbl);
+      G.SnapshotChannel(scFile, R, Q, P);
+      CheckEqual(Int64(0), Int64(R), 'file drained');
+      CheckEqual(Int64(0), Int64(Q), 'file queue drained');
+    finally
+      Tbl.Free;
+      G.Free;
+    end;
+  finally
+    ClearTools;
+  end;
+end;
+
+procedure TestFileLanePathRefusalReturnsSeat;
+var
+  G: TSchedGate;
+  Tbl: TPathLockTable;
+  Lane: TTurnFileLane;
+  Call: TToolCall;
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Part: TPart;
+  Ch: TSchedChannel;
+  Refusal, Reason: string;
+  R, Q, P: Integer;
+  Src: ICancellationSource;
+begin
+  { 路径拒绝归还已占通道位（门空闲时 Enter 快径先占位——快径不查取消；
+    读遇写锁排队，预取消令牌即时打断，走 GateHeld-Leaf 分支归还席位，
+    不钉死 worker）。 }
+  ClearTools;
+  try
+    CheckTrue(RegisterPhase3Tools, 'phase3 registered');
+    CheckTrue(RegistryFindSpec('ReadFile', Spec), 'read spec resolves');
+    G := TSchedGate.Create(DefaultSchedLimits);
+    Tbl := TPathLockTable.Create;
+    try
+      CheckTrue(TryJsonParse('{"path":"/tmp/d37-pathseat.txt"}', Doc) and
+        Assigned(Doc), 'input parses');
+      Call := MakeToolCall('c-read-2', 'ReadFile', '{}', tsPending);
+      CheckEqual(Ord(pldHold),
+        Ord(Tbl.TryAcquire('/tmp/d37-pathseat.txt', plmWrite, Reason)),
+        'writer holds path');
+      Src := CancellationSource();
+      Src.Cancel;
+      CheckFalse(FileLaneAcquire(Lane, Call, Spec, Doc.Root, G, Tbl,
+        Src.Token, nil, nil, Part, Ch, Refusal), 'path-cancelled refused');
+      CheckEqual(Ord(scFile), Ord(Ch), 'still file channel');
+      CheckTrue(Pos('cancelled', Refusal) > 0, 'cancel named');
+      CheckFalse(Part.ToolResult.Ok, 'error part');
+      G.SnapshotChannel(scFile, R, Q, P);
+      CheckEqual(Int64(0), Int64(R), 'channel seat returned');
+      CheckEqual(Int64(0), Int64(Q), 'no queue residue');
+      Tbl.Release('/tmp/d37-pathseat.txt', plmWrite);
+    finally
+      Tbl.Free;
+      G.Free;
+    end;
+  finally
+    ClearTools;
+  end;
+end;
+
+{ ── D 章 T2：池帽单源（version 护栏 = sched TurnCaps = daemon turn 池） ── }
+
+procedure TestTurnPoolCapSingleSource;
+var
+  L: TSchedLimits;
+begin
+  CheckEqual(Int64(CODE888_TURN_POOL_CAP), Int64(kSchedTurnMaxRunning),
+    'sched turn cap follows version guard');
+  CheckEqual(Int64(8), Int64(CODE888_TURN_POOL_CAP), 'guard value 8');
+  L := DefaultSchedLimits;
+  CheckEqual(Int64(CODE888_TURN_POOL_CAP),
+    Int64(L.TurnCaps.MaxRunning), 'default turn cap follows guard');
+end;
+
+{ ── D 章 T8：限额钳制 + 计时准入 + 取消 tombstone ── }
+
+procedure TestNormalizeClampsZero;
+var
+  L: TSchedLimits;
+  G: TSchedGate;
+begin
+  L := DefaultSchedLimits;
+  L.GlobalMaxRunning := 0;
+  L.AgentCaps.MaxRunning := 0;
+  L.AgentCaps.MaxQueued := -5;
+  L := NormalizeSchedLimits(L);
+  CheckEqual(Int64(1), Int64(L.GlobalMaxRunning), 'global 0 clamps 1');
+  CheckEqual(Int64(1), Int64(L.AgentCaps.MaxRunning), 'lane 0 clamps 1');
+  CheckEqual(Int64(0), Int64(L.AgentCaps.MaxQueued), 'negative queue clamps 0');
+  G := TSchedGate.Create(L);
+  try
+    CheckEqual(Int64(1), Int64(G.RunningCap(scAgent)), 'gate honors clamp');
+  finally
+    G.Free;
+  end;
+end;
+
+procedure TestEnterTimedMeasuresWait;
+var
+  G: TSchedGate;
+  Reason: string;
+  D: TSchedDecision;
+  WaitMs: Int64;
+begin
+  G := TSchedGate.Create(DefaultSchedLimits);
+  try
+    { 免排队快径：等待约 0 }
+    D := G.EnterTimed(scAgent, 1, 5000, nil, Reason, WaitMs);
+    CheckEqual(Ord(sdRun), Ord(D), 'idle runs');
+    CheckTrue(WaitMs < 2000, 'fast path near zero');
+    { 占满 16 全局位：排队 200ms 后超时具名拒绝，等待可归因 }
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scAgent, 7, Reason)), 'fill agent');
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scFile, 8, Reason)), 'fill global');
+    D := G.EnterTimed(scFile, 1, 200, nil, Reason, WaitMs);
+    CheckEqual(Ord(sdReject), Ord(D), 'timeout rejects');
+    CheckTrue(Pos('timeout', Reason) > 0, 'timeout named');
+    CheckTrue(WaitMs >= 100, 'wait measured, not silent');
+    G.Leave(scAgent, 8);
+    G.Leave(scFile, 8);
+  finally
+    G.Free;
+  end;
+end;
+
+procedure TestCancelTombstone;
+var
+  T: TCancelTombstones;
+  I: Integer;
+begin
+  TombstoneInit(T);
+  CheckFalse(TombstoneIsCancelled(T, '3'), 'empty not cancelled');
+  CheckFalse(TombstoneIsCancelled(T, ''), 'empty id never cancelled');
+  CheckTrue(TombstoneNoteCancel(T, '3'), 'note ok');
+  CheckTrue(TombstoneIsCancelled(T, '3'), 'noted is cancelled');
+  CheckFalse(TombstoneIsCancelled(T, '4'), 'other not cancelled');
+  CheckFalse(TombstoneNoteCancel(T, ''), 'empty note refused');
+  TombstoneClose(T);
+  CheckTrue(TombstoneIsCancelled(T, '999'), 'closed cancels all future');
+  TombstoneInit(T);
+  for I := 1 to kSchedCancelTombstoneMax + 10 do
+    CheckTrue(TombstoneNoteCancel(T, 'm' + IntToStr(I)), 'bounded note');
+  CheckEqual(Int64(kSchedCancelTombstoneMax), Int64(TombstoneCount(T)),
+    'never exceeds cap');
+  CheckTrue(TombstoneIsCancelled(T, 'm' + IntToStr(kSchedCancelTombstoneMax + 10)),
+    'newest kept after eviction');
+end;
+
 begin
   T := TTestSuite.Create('sched');
   T.Test('defaults frozen', @TestDefaults);
@@ -670,6 +975,14 @@ begin
   T.Test('pool registry length class frozen', @TestPoolRegistryLengthClassFrozen);
   T.Test('pool snap three metrics', @TestPoolSnapThreeMetrics);
   T.Test('pool registry edge guards', @TestPoolRegistryEdgeGuards);
+  T.Test('tool table maps all sides (D-T1)', @TestToolTableMapsAllSides);
+  T.Test('filelane exec uses exec lane (D-T1)', @TestFileLaneExecUsesExecLane);
+  T.Test('filelane gate full refuses (D-T1)', @TestFileLaneGateFullRefuses);
+  T.Test('filelane path refusal returns seat (D-T1)', @TestFileLanePathRefusalReturnsSeat);
+  T.Test('turn pool cap single source (D-T2)', @TestTurnPoolCapSingleSource);
+  T.Test('normalize clamps zero (D-T8)', @TestNormalizeClampsZero);
+  T.Test('enter timed measures wait (D-T8)', @TestEnterTimedMeasuresWait);
+  T.Test('cancel tombstone (D-T8)', @TestCancelTombstone);
   if not T.Run then
     Halt(1);
 end.

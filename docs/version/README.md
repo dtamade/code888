@@ -20,6 +20,7 @@ version 是全仓**魔法数字的唯一出处**：产品标识、区间钳制�
 | 渲染 | `CODE888_MERMAID_*/MOTION_*/LAYOUT_*/SCROLL_*/TICK_*/TOKENS_D*` | mermaid/动效/布局/滚动节拍/token 千分位 |
 | 文件面 | `CODE888_TUI_FILE_PREVIEW_MAX_ROWS/_MAX_BYTES/_FLATTEN_MAX` | 文本预览 32 行/单行 32KiB/拍平 100K（FM-G/FM-F，filepane 配额单源） |
 | 阈值 | `CODE888_PROVIDER_*/HOOKS_*/THEME_*` | 默认模型、hooks 容量/门限、主题对比度与细粒度双轨 |
+| 调度 | `CODE888_TURN_POOL_CAP` | turn 池容量护栏单源（= sched TurnCaps.MaxRunning = daemon turn 池 workers，D 章 T2） |
 | 服务端 | `CODE888_SERVER_*` | 列表 64、预览 80 字、writer 排空 5s |
 | 字形 | `CODE888_TUI_MERMAID_FRAME_*`、`CODE888_TUI_MODAL_ACT_COUNT` | mermaid 框线、模态动作数 |
 

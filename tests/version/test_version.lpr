@@ -173,6 +173,14 @@ begin
     (CODE888_TUI_FILE_FLATTEN_MAX > 0), 'file caps positive');
 end;
 
+procedure TestTurnPoolCapPin;
+begin
+  { D 章 T2：turn 池容量护栏 pin（= sched TurnCaps.MaxRunning =
+    daemon turn 池 workers；改值先改 pin，见 version CONTRACT §5） }
+  CheckTrue(CODE888_TURN_POOL_CAP = 8, 'turn pool cap 8');
+  CheckTrue(CODE888_TURN_POOL_CAP > 0, 'turn pool cap positive');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -194,5 +202,6 @@ begin
   T.Test('theme modal', @TestThemeModal);
   T.Test('workflow quant pins', @TestWorkflowQuantPins);
   T.Test('file pane caps pins (FM-G/FM-F)', @TestFilePanePins);
+  T.Test('turn pool cap pin (D-T2)', @TestTurnPoolCapPin);
   if not T.Run then Halt(1);
 end.

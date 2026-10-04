@@ -11,6 +11,8 @@ unit code888.session.phase;
  * 冻结规则（见 session CONTRACT）：枚举只许追加且追加项必须位于
  * `sphUnknown` 之前是**禁止**的——任何成员增删改序都会触发门测红，
  * 必须先修订 CONTRACT 再改本单元。映射表覆盖全部 `EK_*` 常量（门测逐条钉）。
+ * D 章 T4：EK_SCHED_SHED/EK_SCHED_PEAK 归 sphSession（与 session_state 同域的
+ * 运行态操作信号；只审计不恢复，席位语义见 diag KillRecoveryAction）。
  *
  * 零依赖（除 protocol.types 外无任何 uses）：纯函数，无 IO、无时钟、无全局。
  *}
@@ -104,6 +106,8 @@ begin
      (AKind = EK_CHECKPOINT_ROLLED_BACK) or
      (AKind = EK_PLAN_APPROVED) or
      (AKind = EK_PLAN_DENIED) or
+     (AKind = EK_SCHED_SHED) or
+     (AKind = EK_SCHED_PEAK) or
      (AKind = EK_MEMORY_RECALLED) then
     Exit(sphSession);
   if (AKind = EK_JOB_STARTED) or

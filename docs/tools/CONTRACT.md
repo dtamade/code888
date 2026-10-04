@@ -271,11 +271,12 @@ procedure TruncateToolResult(var AResult: TToolResult);
 
 libgit2 非线程安全——通过 `Capabilities.Parallel=False` 自然禁止 GitStatus/GitDiff 并行（S8 替代了旧的硬编码黑名单）。
 
-> 并发调度（D37 冻结 + E1/E2/E3 执行接线）：
+> 并发调度（D37 冻结 + E1/E2/E3 执行接线 + D 章 T1 全通道）：
 > 详见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)
-> 与 [`../runtime/CONTRACT.md`](../runtime/CONTRACT.md) §3.8。
+> 与 [`../runtime/CONTRACT.md`](../runtime/CONTRACT.md) §3.8（含 §3.8.1 D 章接线）。
 > S5/S8 语义不变；`Capabilities.Parallel` 为通道准入的输入信号之一；
-> 通道映射见 `code888.runtime.sched.SchedChannelOf`。
+> 通道映射见 `code888.runtime.sched.SchedChannelOf`（D 章 T1：注册表真身定通道，
+> file 双门、exec/net/media/meta 单门，未知 fail-closed 落 file 桶）。
 
 ### 6.1 文件 lane 路径锁（E3 冻结）
 

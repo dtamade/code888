@@ -4958,6 +4958,10 @@ begin
   CheckTrue(ClassifySessionEventPhase(EK_MEMORY_RECALLED) = sphSession, 'recalled');
   CheckTrue(ClassifySessionEventPhase(EK_JOB_STARTED) = sphJob, 'job start');
   CheckTrue(ClassifySessionEventPhase(EK_JOB_FINISHED) = sphJob, 'job finish');
+  CheckTrue(ClassifySessionEventPhase(EK_SCHED_SHED) = sphSession, 'sched shed');
+  CheckTrue(ClassifySessionEventPhase(EK_SCHED_PEAK) = sphSession, 'sched peak');
+  CheckTrue(IsStableEventKind(EK_SCHED_SHED), 'shed stable');
+  CheckTrue(IsStableEventKind(EK_SCHED_PEAK), 'peak stable');
   CheckTrue(ClassifySessionEventPhase(EK_TURN_FINISHED) = sphTurnEnd, 'turn end');
 end;
 

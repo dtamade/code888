@@ -299,6 +299,9 @@ stateDiagram-v2
 > `code888.runtime.sched` 为决策单元（纯决策 + 有状态门），不持有执行池；
 > 门互斥为叶锁（等待时不持其他锁），成员线程永不重入本门（深度 1）；
 > jobs 锁序恒为注册表锁 → 门叶锁（门内不回调注册表），无死锁环。
+> 背压组合（D 章 T5 冻结）：同会话 FIFO → 全局/通道门 → turn 有界等位 →
+> dispatch/turn 双池（turn 池帽与 TurnCaps 同源）；排队位重启不恢复，
+> 调度事件只审计（见 concurrency 草案 §3.2 与 remediation D 章）。
 
 ## 7. 不变量
 

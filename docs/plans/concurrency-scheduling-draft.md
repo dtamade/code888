@@ -93,6 +93,16 @@ epoll 覆盖本 workload 主路径。
 3. 细粒度互斥层：同文件路径串行；写操作走独占等待，含防饿死规则。
    对齐 grok-build 文件锁的 FIFO 加写者优先思想。
 
+> D 章 T5 背压组合语义（冻结，2026-10-04）：同会话 FIFO（`TSessionGateTable`）
+> → 全局/通道门（`TSchedGate`，判定序同路径→全局→通道）→ turn 有界等位
+> （`GTurnWait`，帽=`TurnCaps.MaxQueued`，过期/关停具名 shed）→ 执行池
+> （dispatch 短帧池 / turn 长 turn 池分离，turn 池帽与 `TurnCaps.MaxRunning`
+> 同源 `CODE888_TURN_POOL_CAP`）。全局 `144 = turn 排队 128 + 16 余量`
+> （判定序全局优先下，全局队列须装下最深单通道排队；K79 跨通道排队不挡
+> 运行位已修，工具通道排队不饿死 turn 提交）。重启只重放 `events.jsonl`
+> 真相，在飞按取消/重放处理，排队位与门席位一律重建（`kKillRecoveryRestoresQueue`
+> 冻结 False）；调度事件（`sched_shed/peak`）只审计不恢复。
+
 现有 `Capabilities.Parallel` 保持为通道准入的输入信号之一，
 不单独决策全局并发。
 

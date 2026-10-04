@@ -322,6 +322,8 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 
 - 相位枚举 `TSessionEventPhase`（input/infer/tool/budget/compact/workspace/session/job/turn_end/unknown）序冻结；
   映射覆盖全部 `EK_*` 常量，未登记 kind 显式归 `unknown`（不断言、不丢弃，wire 兼容未来 kind）。
+  D 章 T4：`EK_SCHED_SHED` / `EK_SCHED_PEAK` 归 `session` 相位（运行态操作信号；
+  只审计不恢复，席位语义见 diag `KillRecoveryAction`）。
 - 冻结规则：任何成员增删改序必须先修订本节，再改单元（门测序数钉住，改即红）。
 - 消费者（K8 工具契约错误 kind 输入、K17 事件相位）只读本单元，不自建第二套分类。
 - 本刀不碰 `code888.session.phase`（冻结保持；新增语义只进 `session.core`/`session.index`/`session.presence` 纯函数）。

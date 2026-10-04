@@ -16,7 +16,8 @@ interface
 
 uses
   nextpas.core.base,
-  code888.version;
+  code888.version,
+  code888.runtime.sched;
 
 const
   kDiagCrashDir = 'crashes';
@@ -44,6 +45,11 @@ function DiagNotificationSendFaces: string;
 function DiagNotificationLine(AKind: TDiagNotificationKind; const AMessage: string): string;
 { 诊断快照（版本行 + 已登记模块错误码面清单；纯文本，多行） }
 function DiagSnapshot: string;
+{ D 章 T4：调度快照行纯构造（调用方传入数值，本单元零锁零 IO；
+  shed/dropped 由 daemon 经 TurnStats 配对读，门侧运行/排队/峰值由门快照读；
+  diag-coverage 仍只留指针）。 }
+function DiagSchedLine(ARunningGlobal, AQueuedGlobal, APeakGlobal,
+  AShedTurn, AShutdownDropped: Int64): string;
 { D3 本地双端深化（S4/送达等式可观测）：送达等式快照行纯构造。
   调用方传入五桶数值（ConnDeliveryStats/RelayStatsSnapshot 配对读），本函数
   只做文本装配（balanced = Enq-Flushed-PumpLost-SlowDrop-DetachLost 差值为 0；
@@ -163,6 +169,20 @@ begin
     Result := 'kind=' + DiagNotificationToStr(AKind) + ' message=' + AMessage;
 end;
 
+{ D 章 T4：门侧实时行（进程共享门快照；shed/dropped 本层无数，记 -1，
+  daemon 侧以 TurnStats 实数调 DiagSchedLine 纯构造）。 }
+function DiagSchedLiveLine: string;
+var
+  G: TSchedGate;
+  R, Q, P: Integer;
+begin
+  G := SharedSchedGate;
+  if G = nil then
+    Exit('');
+  G.Snapshot(R, Q, P);
+  Result := DiagSchedLine(R, Q, P, -1, -1);
+end;
+
 function DiagSnapshot: string;
 begin
   { 错误码可查面：各模块 LastError/分类码入口清单（wire 不变，只汇清单；
@@ -176,7 +196,19 @@ begin
     'errors: turn=TTurnRunner.LastError(机内兜底)' + #10 +
     'errors: session=TSessionEventPhase(ClassifySessionEventPhase)' + #10 +
     'crashdir: <base>/crashes/<id>.txt' + #10 +
-    'otel: not implemented (K6.6 documents, no agent)';
+    'otel: not implemented (K6.6 documents, no agent)' + #10 +
+    DiagSchedLiveLine;
+end;
+
+function DiagSchedLine(ARunningGlobal, AQueuedGlobal, APeakGlobal,
+  AShedTurn, AShutdownDropped: Int64): string;
+begin
+  { -1=本层无此数（门侧快照无 shed/dropped，daemon 侧以 TurnStats 实数调用） }
+  Result := 'sched: running=' + IntToStr(ARunningGlobal) +
+    ' queued=' + IntToStr(AQueuedGlobal) +
+    ' peak=' + IntToStr(APeakGlobal) +
+    ' shed=' + IntToStr(AShedTurn) +
+    ' dropped=' + IntToStr(AShutdownDropped);
 end;
 
 function DiagDeliveryLine(AEnqueued, AFlushed, APumpLost, ASlowDrop,

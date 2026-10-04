@@ -105,9 +105,14 @@ procedure ServeAcceptLoop(const AListener: ITcpListener; const AHome: string;
 { C1：连接层 worker 上限注入（0=自适应 core 按需启动；测试/运维可配固定值；
   负值归零；调用期解引，运行中 daemon 下次建池生效） }
 procedure SetConnMaxWorkers(AMax: Integer);
-{ C6：turn 执行池上限注入（与连接/帧分发池分离；0=自适应；负值归零；
+{ C6：turn 执行池上限注入（与连接/帧分发池分离；0=单源帽
+  CODE888_TURN_POOL_CAP（D 章 T2，与 sched TurnCaps.MaxRunning 同源）；
+  正值覆盖；负值归零；
   门测设小值复现「长 turn 堵死读帧」；调用期解引，下次建循环生效） }
 procedure SetConnMaxTurnWorkers(AMax: Integer);
+{ D 章 T2：turn 池有效帽（单源：显式注入 >0 即注入值，否则 version 护栏
+  CODE888_TURN_POOL_CAP；ServeAcceptLoop 建 turn 池唯一入口，门测可断言） }
+function TurnPoolCapEffective: Integer;
 { K74：续跑/泵池上限注入（0=自适应；负值归零；门测可配固定值） }
 procedure SetConnMaxAsyncWorkers(AMax: Integer);
 { F10：出站 Sink 帧上限注入（0=默认 256；门测设小值复现慢连接堆积） }
@@ -487,12 +492,19 @@ begin
   GConnMaxWorkers := AMax;
 end;
 
-{ C6：turn 执行池上限注入（0=自适应；门测设小值复现「长 turn 堵死读帧」） }
+{ C6：turn 执行池上限注入（0=单源帽；门测设小值复现「长 turn 堵死读帧」） }
 procedure SetConnMaxTurnWorkers(AMax: Integer);
 begin
   if AMax < 0 then
     AMax := 0;
   GTurnMaxWorkers := AMax;
+end;
+
+function TurnPoolCapEffective: Integer;
+begin
+  if GTurnMaxWorkers > 0 then
+    Exit(GTurnMaxWorkers);
+  Result := CODE888_TURN_POOL_CAP;
 end;
 
 function ConnMaxWorkers: Integer;
@@ -2041,9 +2053,12 @@ begin
   { C6：双池——Pool=短帧/连接任务（低延迟），GPool=长 turn 任务（独立，
     长 turn 不再占用读帧 worker；dispatch 池始终空载）。
     T4 建池单源：经进程池注册表（plcDispatch/plcTurn/plcPump；同值搬运，
-    关停编排原样；注册表只管建池与快照，不管调度）。 }
+    关停编排原样；注册表只管建池与快照，不管调度）。
+    T2 容量单源：turn 池 workers 取 TurnPoolCapEffective
+    （显式注入否则 CODE888_TURN_POOL_CAP = sched TurnCaps.MaxRunning；
+    dispatch 短帧走 C3 scMeta 瞬时准入，提交后即 Leave）。 }
   Pool := ServerPoolRegistry.RegisterPool('daemon:dispatch', GConnMaxWorkers, plcDispatch);
-  GPool := ServerPoolRegistry.RegisterPool('daemon:turn', GTurnMaxWorkers, plcTurn);
+  GPool := ServerPoolRegistry.RegisterPool('daemon:turn', TurnPoolCapEffective, plcTurn);
   { K74：续跑/泵池（跑「折叠已就绪」交接 + 推送面任务；不跑工具）。
     只在**已放行**时建：开关关着就不占着这批 worker 空转。关停时**最后**
     关——见 finally 段的次序注释。 }

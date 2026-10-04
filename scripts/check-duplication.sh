@@ -249,6 +249,25 @@ if ! grep -q "code888.shared.jsonscalar" "$SRC/code888.tools.patch.pas"; then
   fail=1
 fi
 
+# 14. turn 池帽单源（D 章 T2：sched TurnCaps.MaxRunning 与 daemon turn 池
+# workers 同源 version 护栏 CODE888_TURN_POOL_CAP；任一侧硬编码 8 即漂移）
+if ! grep -q "CODE888_TURN_POOL_CAP" "$SRC/code888.runtime.sched.pas"; then
+  echo "DRIFT: code888.runtime.sched.pas turn 帽未取 version 护栏单源"
+  fail=1
+fi
+if ! grep -q "TurnPoolCapEffective" "$SRC/code888.server.daemon.pas"; then
+  echo "DRIFT: code888.server.daemon.pas turn 池未取 TurnPoolCapEffective 单源"
+  fail=1
+fi
+if grep -q "kSchedTurnMaxRunning = 8" "$SRC/code888.runtime.sched.pas"; then
+  echo "DRIFT: code888.runtime.sched.pas turn 帽硬编码 8（须取护栏常量）"
+  fail=1
+fi
+if grep -q "GPool := ThreadPool(GTurnMaxWorkers)" "$SRC/code888.server.daemon.pas"; then
+  echo "DRIFT: code888.server.daemon.pas turn 池直取注入值（须经 TurnPoolCapEffective）"
+  fail=1
+fi
+
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"
 fi

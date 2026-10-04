@@ -114,7 +114,10 @@ begin
   ACtx.SetBytes(BW * BH);
 end;
 
-{ 打字帧：单行变化（脏行 1 行，其余行 memcmp 跳过） }
+{ 打字帧：单行变化（脏行 1 行，其余行 IsRowDirty 跳过）。
+  被测路径为 DiffInto 同行（grok-build 逐行 diff 等价成本）；
+  SetString 只做输入装配（MarkRowDirty 后 TextSpanWriteRow），
+  本用例不测 SetString 写成本（写吞吐由 SetString.full 覆盖）。 }
 procedure BenchDiffSingleDirty(const ACtx: IBenchContext);
 var
   N: Integer;
@@ -230,7 +233,10 @@ begin
   ACtx.SetBytes(Length(GStripSample));
 end;
 
-{ K105 — 空闲零 DiffInto（DirtyRows 清零→整帧跳过，微秒级，check_idle_cpu <0.1% 架构保证） }
+{ K105 — 空闲零 DiffInto（DirtyRows 清零→整帧跳过，微秒级，check_idle_cpu <0.1% 架构保证）。
+  注意：DirtyRows 仅覆盖 0..63 行（core 兼容窗，见 tui.buffer.pas:143-146），
+  本用例 BH（40 行）全在窗内；IsRowDirty 窗外行恒真（高度>64 的空闲帧行为
+  由 viewport/loop 侧覆盖，不在本用例口径内）。 }
 procedure BenchDiffIdleZero(const ACtx: IBenchContext);
 var
   N: Integer;

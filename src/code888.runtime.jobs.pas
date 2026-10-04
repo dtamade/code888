@@ -112,6 +112,10 @@ function InputWantsBackground(const AInputJson: string): Boolean;
 function JobValidateInput(const AInputJson: string; out AErr: string): Boolean;
 { 后台回执 tool 结果文面（单源，turn 与测试共用） }
 function JobStartedText(const AId: string): string;
+{ D 章 T4：门拒绝审计（只审计不恢复；后台 lane=agent；载荷形状见
+  protocol.types EK_SCHED_SHED 注记） }
+procedure AppendSchedShedEvent(ASession: TSession; const ANowTs: string;
+  AGate: TSchedGate; const AReason: string);
 { K11 journal 兼容（D32 落轨即 journal 条目；执行语义零改，薄接线） }
 function JobJournalCovers(const AKind: string): Boolean;
 
@@ -167,11 +171,36 @@ begin
     ' started in background; its result will be delivered automatically';
 end;
 
-{ K11：jobs 落轨 kind 即 journal 覆盖（D32 job_started/finished 拒内存态
-  结果，天然为 journal 条目；本函数为 workflow.Covers 的薄认领，不改执行） }
 function JobJournalCovers(const AKind: string): Boolean;
 begin
   Result := (AKind = EK_JOB_STARTED) or (AKind = EK_JOB_FINISHED);
+end;
+
+{ D 章 T4：门拒绝审计（只审计不恢复；后台 lane=agent，turn 线程不等后台；
+  载荷形状见 protocol.types EK_SCHED_SHED 注记） }
+procedure AppendSchedShedEvent(ASession: TSession; const ANowTs: string;
+  AGate: TSchedGate; const AReason: string);
+var
+  B: IJsonBuilder;
+  R, Q, P: Integer;
+begin
+  if ASession = nil then
+    Exit;
+  R := 0;
+  Q := 0;
+  P := 0;
+  if AGate <> nil then
+    AGate.SnapshotChannel(scAgent, R, Q, P);
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('channel'); B.Str(SchedChannelToStr(scAgent));
+  B.Key('reason'); B.Str(AReason);
+  B.Key('running'); B.Int(R);
+  B.Key('queued'); B.Int(Q);
+  B.Key('peak'); B.Int(P);
+  B.EndObject;
+  ASession.AppendEvent(MakeEvent(ASession.NextId('e'), ANowTs, 'runtime',
+    EK_SCHED_SHED, TOwnedJson(B.ToString)));
 end;
 
 function JobPromptOf(const AInputJson: string): string;
@@ -404,10 +433,16 @@ begin
     FMu.Release;
   end;
   { E2：门占位次之（TryEnter 非阻塞；门满具名拒绝，不排队——
-    turn 线程不等后台） }
+    turn 线程不等后台）。D 章 T4：拒绝即落 sched_shed 审计（只审计不恢复）；
+    D-G9：TryEnter 的 queue 位对后台即拒绝（不等位），空原因回退具名，
+    拒绝永不无名。 }
   Gate := JobGate;
   if Gate.TryEnter(scAgent, 1, GateReason) <> sdRun then
   begin
+    if GateReason = '' then
+      GateReason :=
+        'sched queue full: agent lane busy, background not queued';
+    AppendSchedShedEvent(ASession, ANowTs, Gate, GateReason);
     AErr := GateReason;
     Exit(False);
   end;

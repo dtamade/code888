@@ -266,6 +266,9 @@ const
   CODE888_WORKFLOW_MAX_PARALLEL = 8;
   CODE888_WORKFLOW_MAX_HOST_CALLS = 10000;
   CODE888_WORKFLOW_JOURNAL_MAX_BYTES = Int64(64) * 1024 * 1024;
+  // D 章 T2：turn 执行池容量护栏单源（= sched TurnCaps.MaxRunning =
+  // daemon turn 池 workers；运行位跟 turn 池走，改值先改 pin，见 CONTRACT §5）
+  CODE888_TURN_POOL_CAP = 8;
   // K14 主题量化 rollout 单源（0=关=既有视觉不变，1=开；弱终端才量化；
   // 改值先改 pin，见 version CONTRACT §5）
   CODE888_TUI_QUANT_ROLLOUT = 0;

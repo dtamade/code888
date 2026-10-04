@@ -358,18 +358,52 @@ function GetState: SessionSnapshot;
   filelane/scAgent 槽亦安全；嵌套路走进程共享门，per-runtime 门拦不住
   跨会话并发）。stub 宿主门=nil 时纯判定守旧 + 跳过占位（`test_steer/
   subagent_fake/TK78` 桩语义）。
-- 门测：`tests/runtime/test_sched.lpr` **24 用例**
+- 门测：`tests/runtime/test_sched.lpr` **37 用例**
  （D37 九项：默认钉死 + 映射矩阵 + 放行 + agent 通道排队/拒绝 +
   通道排队/拒绝 + 全局优先 + 同路径串行 + 50 agent 进 8 跑 42 排；
   E1 六项：占位峰值 + 排队唤醒 + 队列满具名拒绝 + 取消/超时 +
   50 并发峰值 + 双 runtime 共享门；K79 一项：跨通道排队不挡运行位；
-  L6 一项：meta 8/48 对齐；T4 三项：exec 乘法准入 + 计数帽回落 + RAM 活读；
-  E4 四项：turn 帽冻结 + 小帽排队拒绝 +
-  默认装下 C9 两档 + 门占位释放）；
-  `tests/runtime/test_jobs.lpr` **20 用例**（D32 九项：key 严格判定 +
+  L6 四项：meta 8/48 对齐 + exec 乘法准入 + 计数帽回落 + RAM 活读；E4 四项：turn 帽冻结 + 小帽排队拒绝 +
+  默认装下 C9 两档 + 门占位释放；
+  目标8五项：池注册表单源 + 同名复用重建 + 长度类冻结 + 快照三指标 + 注册表边缘守卫；
+  D 章八项：全表映射矩阵（D-T1）+ exec 通道占位（D-T1）+ 门满拒绝（D-T1）+
+  路径拒绝归还席位（D-T1）+
+  池帽单源（D-T2）+ 限额钳制（D-T8）+ 计时准入（D-T8）+ 取消 tombstone（D-T8））；
+  `tests/runtime/test_jobs.lpr` **21 用例**（D32 九项：key 严格判定 +
   启动/等待/超时/取消/转前台/回注幂等/表满/未知；E2 四项：占位/落轨释 +
   门满具名 + 表门两道独立 + 双注册表共享门；E3 一项：turn 文件 lane
-  双门贯通读 + 双席位归零；截帽/turn 接线四项 + K6.4 两项）。
+  双门贯通读 + 双席位归零；截帽/turn 接线四项 + K6.4 两项；
+  D 章一项：门拒绝落 `sched_shed` 审计（D-T4）。
+
+### 3.8.1 D 章执行接线（2026-10-04：全局 16/144 与六通道映射到 dispatch/turn 双池落盘）
+
+> 详见 [`../remediation.md`](../remediation.md) D 章（T1–T8）。
+
+- **T1 全通道接线**：非 agent 工具按 `PrepareToolCall` 已解析的真身
+  `ASpec`（`Class_/SideEffect`）经 `SchedChannelOf` 定通道后占位；
+  该 `ASpec` 由调用方透传给 `FileLaneAcquire`（与权限/确认/校验同一对象，
+  lane 内无二次查表，单源防漂移）；file 保持双门
+  （通道位 + 同路径锁），exec/net/media/meta 为单门；未知工具 fail-closed
+  落 file 桶。`Capabilities.Parallel` 仍只作输入信号。
+- **T2 池帽单源**：`TurnCaps.MaxRunning` 恒等于 version 护栏
+  `CODE888_TURN_POOL_CAP`（= daemon turn 池 workers，经
+  `TurnPoolCapEffective`）；dispatch 短帧走 C3 `scMeta` 瞬时准入，不另设新帽。
+- **T3 有界等待统一**：agent 单/批 + 工具全通道 + 路径锁等待一律
+  `kSchedTurnEnterTimeoutMs=30s`（取消令牌可打断）；超时/取消具名拒绝并
+  归还已占位。后台 jobs 仍 `TryEnter` 非阻塞（turn 线程不等后台）。
+- **T4 调度审计落盘**：拒绝即 `EK_SCHED_SHED`（载荷
+  `{channel, reason, running, queued, peak}`），占位成功且通道峰值刷新即
+  `EK_SCHED_PEAK`（载荷 `{channel, peak, running}`）；只审计不恢复
+  （`meta.json` 不加调度键，重启席位重建）；diag `sched:` 行
+  （`DiagSchedLine` 纯构造 + `DiagSnapshot` 门侧实时行）。
+- **T8 三仓增量**：`EnterTimed` 排队等待可归因（只观测不改判定）；
+  `NormalizeSchedLimits` 运行帽 `<=0` 钳 `1`（限额可调不可关）；
+  `TCancelTombstones`（有界 8192，`Close` 后注册即取消）由 team 持有：
+  `Interrupt(-1)` 关闭 + 取消已出生源，各槽出生即咨询（FMu 同锁）。
+- 门测增量：`test_sched` +7（全表映射 + exec 通道拒绝/放行 + file 双门取消 +
+  池帽单源 + 钳制 + 计时等待 + tombstone），`test_jobs` +1（门拒绝审计），
+  `test_team` +2（池三指标 + 先到取消）+ peak 审计断言，`test_daemon` +2
+  （sched 行 + 池帽有效），`test_version` +1（护栏 pin）。
 ### 3.8 八方法 + 五端口（runtime-caller-migrate 落地）
 
 > 映射与迁移清单见 [`bridge-migration.md`](bridge-migration.md) §7–§8。
@@ -511,11 +545,12 @@ function GetState: SessionSnapshot;
 
 ### 3.10 turn.filelane 文件 lane 叶拆分（E3 双门单源）
 
-- `TTurnFileLane`（GateHeld/PathHeld/PathMode 三元）+ `FileLaneAcquire`/`FileLaneRelease`
+- `TTurnFileLane`（GateHeld/GateChannel/PathHeld/PathMode 四元；
+  GateChannel 为实际占位通道，file=双门其余=单门，Release 据此归还——
+  通道与占位一一对应）+ `FileLaneAcquire`/`FileLaneRelease`
   实现单源 = `code888.runtime.turn.filelane`（turn 协议叶；仅 `nextpas.core.*` +
   `protocol/sched/flock/registry/truncate/hooks`，永不反指 `runtime.turn`）；
-  `TTurnRunner` 仅 `FFileLane` 聚合态 + `inline` 薄转发（`AcquireFileLane/ReleaseFileLane`
-  签名恒同）+ `TurnFileLaneHookFire` plain-proc 钩子桥（`TProcSegment` 同形）；
+  `TTurnRunner` 仅 `FFileLane` 聚合态 + `inline` 薄转发（`AcquireFileLane/ReleaseFileLane`）+ `TurnFileLaneHookFire` plain-proc 钩子桥（`TProcSegment` 同形）；
   `RunOneToolCall` 调用序不变（权限/确认 → lane）。
 - 保留/拆分：双门语义逐字一致（file 通道位 + 同路径锁；拒绝具名 `esExecuting` +
   hook；路径拒绝归还通道位）；门测定点不变（`test_sched` E3 + `test_coord`）。

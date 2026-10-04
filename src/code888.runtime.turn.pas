@@ -198,6 +198,9 @@ type
     FAllowed: TTurnAllowedFn;
     { E3：文件 lane 双门持有下沉 filelane 叶（本单元仅持聚合态；占位/归还经 filelane 单源） }
     FFileLane: TTurnFileLane;
+    { D 章 T4：各通道已见峰值（runner 生命周期内单调记忆；峰值刷新即落
+      EK_SCHED_PEAK 审计事件，只审计不恢复）。FPC 类实例零初始化，无需构造。 }
+    FPeakSeen: array[TSchedChannel] of Integer;
     function BuildVisibleTools(out ATools: TToolSpecArray): Integer;
     function RunOneToolCall(const ACall: TToolCall; out APart: TPart;
       var AHookStop: Boolean): Boolean;
@@ -212,13 +215,18 @@ type
       out AParts: TPartArray; var AHookStop: Boolean);
     procedure SnapshotParentMsgs(out AParent: TMessageArray);
     { E3：文件 lane 双门（True=两席位已占，调用方须 ReleaseFileLane；
-      False=已落具名错 part，调用方直接返回 True）。
-      通道门经 SchedGate.Enter（file 通道，turn 取消可打断）；
-      路径锁经 PathLocks.Acquire（同路径串行，写独占）；
+      False=已落具名错 part + sched_shed 审计，调用方直接返回 True）。
+      通道门经 SchedGate.Enter（各进各 lane，turn 取消可打断）；
+      file 通道叠路径锁（同路径串行，写独占）；
       任一拒绝归还已占位，不进 Invoke。实现单源 filelane，本方法仅 inline 薄转发。 }
-    function AcquireFileLane(const ACall: TToolCall;
+    function AcquireFileLane(const ACall: TToolCall; const ASpec: TToolSpec;
       const AInput: TJsonValue; out APart: TPart): Boolean; inline;
     procedure ReleaseFileLane; inline;
+    { D 章 T4：调度审计落轨（只审计不恢复；载荷见 protocol.types EK_* 注记）。
+      拒绝即 EK_SCHED_SHED；占位成功且通道峰值刷新即 EK_SCHED_PEAK。
+      会话缺席即无操作（测试桩路径）。 }
+    procedure AppendSchedShed(AChannel: TSchedChannel; const AReason: string);
+    procedure AppendSchedPeakIfAdvanced(AChannel: TSchedChannel);
   public
     constructor Create(AHost: ITurnHost);
     { 同步驱动（K74 之前的行为面，语义逐字不变）：内部起一台 TTurnMachine
@@ -581,7 +589,9 @@ begin
       Exit(True);
     end;
     { E1：单 agent 占 1 个 agent lane 运行位（turn 线程同步跑成员，
-      不另起池，但计入全局；拒绝具名 fail-closed，不静默丢） }
+      不另起池，但计入全局；拒绝具名 fail-closed，不静默丢）。
+      T3：有界等待（与 turn 提交通道同源 30s，取消可打断；超时具名
+      拒绝，不钉死 turn 线程）。 }
     Gate := FTeam.SchedGate;
     GateHeld := False;
     if Gate <> nil then
@@ -590,8 +600,10 @@ begin
       CancelSrc := FSub.TurnCancel;
       if CancelSrc <> nil then
         CancelTok := CancelSrc.Token;
-      if Gate.Enter(scAgent, 1, -1, CancelTok, GateReason) <> sdRun then
+      if Gate.Enter(scAgent, 1, kSchedTurnEnterTimeoutMs, CancelTok,
+        GateReason) <> sdRun then
       begin
+        AppendSchedShed(scAgent, GateReason);
         ToolRes := MakeToolResultError(ACall.Id, esExecuting, GateReason);
         TruncateToolResult(ToolRes);
         APart := MakeToolResultPart(ToolRes);
@@ -600,6 +612,7 @@ begin
         Exit(True);
       end;
       GateHeld := True;
+      AppendSchedPeakIfAdvanced(scAgent);
     end;
     try
       SubIdx := FTeam.RegisterSubagentStart(ACall, FCtx.NowTs);
@@ -642,7 +655,7 @@ begin
     跨会话/后台并发时真正排队；拒绝具名 fail-closed，不静默丢）。
     路径提取失败（无路径工具）只走通道门；通道拒绝不进路径锁；
     路径拒绝归还通道位；Invoke 在 finally 释放两席位。 }
-  if not AcquireFileLane(ACall, InputVal, APart) then
+  if not AcquireFileLane(ACall, Spec, InputVal, APart) then
     Exit(True);
   try
     ToolRes := Default(TToolResult);
@@ -744,13 +757,73 @@ begin
     R.FHook.FireHook(AType, AKind, APayload);
 end;
 
+{ D 章 T4：调度审计落轨实现（载荷形状见 protocol.types EK_SCHED_* 注记；
+  只审计不恢复；会话缺席即无操作）。 }
+procedure TTurnRunner.AppendSchedShed(AChannel: TSchedChannel;
+  const AReason: string);
+var
+  B: IJsonBuilder;
+  Gate: TSchedGate;
+  R, Q, P: Integer;
+  Ev: TEvent;
+begin
+  if (FCtx.Session = nil) then
+    Exit;
+  Gate := FTeam.SchedGate;
+  R := 0;
+  Q := 0;
+  P := 0;
+  if Gate <> nil then
+    Gate.SnapshotChannel(AChannel, R, Q, P);
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('channel'); B.Str(SchedChannelToStr(AChannel));
+  B.Key('reason'); B.Str(AReason);
+  B.Key('running'); B.Int(R);
+  B.Key('queued'); B.Int(Q);
+  B.Key('peak'); B.Int(P);
+  B.EndObject;
+  Ev := MakeEvent(FCtx.Session.NextId('ev'), FCtx.NowTs, 'runtime',
+    EK_SCHED_SHED, TOwnedJson(B.ToString));
+  FCtx.Session.AppendEvent(Ev);
+end;
+
+procedure TTurnRunner.AppendSchedPeakIfAdvanced(AChannel: TSchedChannel);
+var
+  B: IJsonBuilder;
+  Gate: TSchedGate;
+  R, Q, P: Integer;
+  Ev: TEvent;
+begin
+  if (FCtx.Session = nil) then
+    Exit;
+  Gate := FTeam.SchedGate;
+  if Gate = nil then
+    Exit;
+  Gate.SnapshotChannel(AChannel, R, Q, P);
+  if P <= FPeakSeen[AChannel] then
+    Exit;
+  FPeakSeen[AChannel] := P;
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('channel'); B.Str(SchedChannelToStr(AChannel));
+  B.Key('peak'); B.Int(P);
+  B.Key('running'); B.Int(R);
+  B.EndObject;
+  Ev := MakeEvent(FCtx.Session.NextId('ev'), FCtx.NowTs, 'runtime',
+    EK_SCHED_PEAK, TOwnedJson(B.ToString));
+  FCtx.Session.AppendEvent(Ev);
+end;
+
 function TTurnRunner.AcquireFileLane(const ACall: TToolCall;
-  const AInput: TJsonValue; out APart: TPart): Boolean; inline;
+  const ASpec: TToolSpec; const AInput: TJsonValue; out APart: TPart): Boolean; inline;
 var
   Gate: TSchedGate;
   Tbl: TPathLockTable;
   CancelSrc: ICancellationSource;
   CancelTok: ICancellationToken;
+  LaneCh: TSchedChannel;
+  LaneRefusal: string;
 begin
   Gate := FTeam.SchedGate;
   Tbl := FTeam.PathLocks;
@@ -758,8 +831,12 @@ begin
   CancelSrc := FSub.TurnCancel;
   if CancelSrc <> nil then
     CancelTok := CancelSrc.Token;
-  Result := FileLaneAcquire(FFileLane, ACall, AInput, Gate, Tbl, CancelTok,
-    @TurnFileLaneHookFire, Self, APart);
+  Result := FileLaneAcquire(FFileLane, ACall, ASpec, AInput, Gate, Tbl, CancelTok,
+    @TurnFileLaneHookFire, Self, APart, LaneCh, LaneRefusal);
+  if not Result then
+    AppendSchedShed(LaneCh, LaneRefusal)
+  else
+    AppendSchedPeakIfAdvanced(LaneCh);
 end;
 
 procedure TTurnRunner.ReleaseFileLane; inline;
@@ -897,7 +974,8 @@ begin
   { E1：整批占 FgN 个 agent lane 运行位（建池前准入；排队者不占执行线程）。
     拒绝具名 fail-closed（逐条落错 + hook，不静默丢）；拒绝不走串行回落
     （回落会绕过保护）。超静态帽（FgN > 通道运行帽）不进门，走既有
-    串行回落（逐条经单路径门，顺序执行天然有界）。 }
+    串行回落（逐条经单路径门，顺序执行天然有界）。
+    T3：有界等待（同源 30s，取消可打断）。 }
   Gate := FTeam.SchedGate;
   GateHeld := False;
   if (Gate <> nil) and (FgN <= Gate.RunningCap(scAgent)) then
@@ -906,8 +984,10 @@ begin
     TeamCancelSrc := FSub.TurnCancel;
     if TeamCancelSrc <> nil then
       TeamCancelTok := TeamCancelSrc.Token;
-    if Gate.Enter(scAgent, FgN, -1, TeamCancelTok, GateReason) <> sdRun then
+    if Gate.Enter(scAgent, FgN, kSchedTurnEnterTimeoutMs, TeamCancelTok,
+      GateReason) <> sdRun then
     begin
+      AppendSchedShed(scAgent, GateReason);
       for I := 0 to FgN - 1 do
       begin
         ToolRes := MakeToolResultError(ACalls[Fg[I]].Id, esExecuting,
@@ -920,6 +1000,7 @@ begin
       Exit;
     end;
     GateHeld := True;
+    AppendSchedPeakIfAdvanced(scAgent);
   end;
   Team := TSubagentTeam.Create(FTeam.SubHost, FTeam.SubagentRegistry, FgN);
   try
