@@ -125,6 +125,9 @@ function GlobalSearchSessionHits(const AHome, AWorkspaceKey,
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution; inline;
 function IsIndependentGitfileDir(const ARoot: string): Boolean; inline;
 function WorktreeIdentityRoot(const AGitFile: string): string; inline;
+function GitfileTargetExists(const AGitFile: string): Boolean; inline;
+function ParseGitfileTarget(const AGitFile: string; out ATarget: string;
+  out AExists: Boolean): Boolean; inline;
 
 // —— checkpoint 门面（Wave 3 刀 10；薄转发，B113）——
 function EmptyCheckpoint: TCheckpoint; inline;
@@ -285,6 +288,17 @@ end;
 function WorktreeIdentityRoot(const AGitFile: string): string; inline;
 begin
   Result := code888.session.project.WorktreeIdentityRoot(AGitFile);
+end;
+
+function GitfileTargetExists(const AGitFile: string): Boolean; inline;
+begin
+  Result := code888.session.project.GitfileTargetExists(AGitFile);
+end;
+
+function ParseGitfileTarget(const AGitFile: string; out ATarget: string;
+  out AExists: Boolean): Boolean; inline;
+begin
+  Result := code888.session.project.ParseGitfileTarget(AGitFile, ATarget, AExists);
 end;
 
 function CaptureChangeSnapshot(const AMgr: IGitManager; const ADir: string): TChangeSnapshot; inline;

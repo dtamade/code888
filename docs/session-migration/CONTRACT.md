@@ -60,6 +60,20 @@ function MoveSessionWithChanges(const AHome: string; const ARegistry: TProjectRe
     [worktree CONTRACT](../workspace/worktree/CONTRACT.md)）；
     跨目录落盘一律称 `ApplyChangeSnapshot`（主源即本文件），两处互链，
     禁止混称。
+11. **目录改名 fail-closed（D4）**：`MoveSession` 的 `Rename(Src,Dst)` 异常一律转
+    `False`（不向调用方逃逸；同盘改名原子，跨盘（EXDEV）失败即无搬迁、无半态）。
+    源/目标桶同处 `<Home>/sessions/`（同设备构造），跨盘仅理论分型，不做 copy 回退。
+12. **重跑幂等（D4）**：`MoveSessionWithChanges` 会话目录已在目标且源已空、
+    同项目守卫过、且目标桶会话事件轨含 `from_key`=源键的 `session_moved` 时视为
+    已搬重试——跳 capture/apply/move，直查源残留后返 `smoMoved`/`smoMovedSourceDirty`
+   （不二次 apply，不抛错；手工预占的同 id 目标桶无此审计，走正常碰撞拒绝）。
+    apply 后/move 前崩溃的重跑按 `apply-dirty` 显式失败
+    （不清他人修改），恢复手册：确认目标残留属上次随迁后 `DiscardChangeSnapshot`
+    目标侧再重跑。
+13. **跨项目 move 拒绝（D5 冻结，对齐 opencode `DestinationProjectMismatch`）**：
+    源/目标目录键不在同一项目（`SameProjectPair`）即拒（`MoveSession=False` /
+    `MoveSessionWithChanges=smoFailed`）；显式确认式跨项目迁移为未来项（需目标
+    项目选择 UX + 变更预览，另立项，不在本章）。
 
 ## 4. 错误契约
 

@@ -48,7 +48,8 @@ uses
   nextpas.core.json.value,
   nextpas.core.json.builder,
   nextpas.core.time.sleep,
-  nextpas.core.time.cpu;
+  nextpas.core.time.cpu,
+  nextpas.core.time.offsetdatetime;
 
 const
   { S17 schema version：注册表 JSON 格式版本
@@ -75,6 +76,17 @@ const
   WORKTREE_META_LOCK_MAX_WAIT_MS = 30000;
   { P0-G5 meta 锁退避封顶（ms）：指数退避 Delay=Base*2^n，封顶此值，免长尾饥饿 }
   WORKTREE_META_LOCK_RETRY_CAP_MS = 100;
+
+  { D1 主表跨进程锁：Upsert/Delete/Touch/GC/Rebuild 落盘段互斥序列化。
+    锁文件与 lifecycle 的 managed-base 内 .lock 不同名，避免耦合 EnsureManagedBase；
+    预算/退避与 meta 锁同口径。 }
+  WORKTREE_STORE_LOCK_NAME = 'worktrees.store.lock';
+  WORKTREE_STORE_LOCK_MAX_WAIT_MS = 30000;
+  WORKTREE_STORE_LOCK_RETRY_CAP_MS = 100;
+
+  { D1 补刀：tick 旧档祖父线（Unix 毫秒 10^12 = 2001-09-09；真 wall 戳恒在其上）。
+    升级前 tick 戳（小数量级）GC 永不按过期回收，下次 Touch 换新戳。 }
+  WORKTREE_WALL_CLOCK_CUTOFF_MS = UInt64(1000000000000);
 
 type
   { worktree 种类（对标 grok WorktreeKind） }
@@ -138,6 +150,9 @@ type
     { P2-5 日志锁可观测计数（原子累计，多线程可信；读经 AtomicLoad32） }
     FLogLockRetries: Int32;
     FLogDropped: Int32;
+    { D1 主表读失败显错面：Find/List 读失败置此串，空表保持空串 }
+    FLastError: string;
+    function AcquireStoreLock(out ALockFile: IFile): Boolean;
     function GetLogRetryCount: Integer;
     function GetLogDroppedCount: Integer;
     function BuildJson(const AEntries: TWorktreeEntryArray): string;
@@ -145,6 +160,10 @@ type
       out AEntries: TWorktreeEntryArray): Boolean;
   public
     constructor Create(const ARepoRoot: string);
+
+    { D1 补刀：跨进程主表锁公开面（供 RefreshOnBoot 等整表编排持锁；
+      锁序恒为 lifecycle→store，store 锁内永不取 lifecycle 锁）。 }
+    function LockStore(out ALockFile: IFile): Boolean;
 
     { 加载注册表（文件不存在返回空数组） }
     function Load(out AEntries: TWorktreeEntryArray): Boolean;
@@ -163,6 +182,12 @@ type
 
     { 列举所有条目 }
     function List: TWorktreeEntryArray;
+
+    { D1 显错面：区分空表与读失败（out AError 空=空表/命中，非空=读失败） }
+    function TryFind(const AId: string; out AEntry: TWorktreeEntry;
+      out AError: string): Boolean;
+    function TryList(out AError: string): TWorktreeEntryArray;
+    property LastError: string read FLastError;
 
     { 更新 last_accessed_at（对标 grok touch_worktree_for_cwd） }
     function Touch(const AId: string): Boolean;
@@ -235,6 +260,9 @@ type
   { 枚举编解码 }
   function WorktreeKindToStr(K: TWorktreeKind): string;
   function TryStrToWorktreeKind(const S: string; out K: TWorktreeKind): Boolean;
+
+  { D1 时间单源：wall-clock Unix 毫秒（落盘 CreatedAt/LastAccessedAt/GC 比较统一面） }
+  function WorktreeNowMs: UInt64;
 
   { 单条 worktree 条目编解码：注册表数组（BuildJson/ParseJson）与快照
     （SnapshotWorktree/Rehydrate）共用同一份字段映射，避免三处实现漂移。
@@ -329,6 +357,7 @@ begin
   FStorePath := PathJoin([ARepoRoot, '.code888', 'worktrees.json']);
   FLogLockRetries := 0;
   FLogDropped := 0;
+  FLastError := '';
 end;
 
 function TWorktreeStore.GetLogRetryCount: Integer;
@@ -339,6 +368,53 @@ end;
 function TWorktreeStore.GetLogDroppedCount: Integer;
 begin
   Result := AtomicLoad32(FLogDropped);
+end;
+
+{ D1 时间单源：wall-clock Unix 毫秒；负值钳 0 }
+function WorktreeNowMs: UInt64;
+var
+  Ms: Int64;
+begin
+  Ms := TOffsetDateTime.NowUtc.ToUnixMillis;
+  if Ms < 0 then
+    Ms := 0;
+  Result := UInt64(Ms);
+end;
+
+{ D1 主表锁：与 meta 锁同口径（flock 阻塞排队 + 瞬时失败退避，预算耗尽 fail-closed） }
+function TWorktreeStore.AcquireStoreLock(out ALockFile: IFile): Boolean;
+var
+  LockPath, Dir: string;
+  StartMs, WaitedMs, DelayMs: UInt64;
+begin
+  Result := False;
+  ALockFile := nil;
+  Dir := PathJoin([FRepoRoot, '.code888']);
+  try
+    if not DirectoryExists(Dir) then
+      MkdirAll(Dir, PermDirDefault);
+    LockPath := PathJoin([Dir, WORKTREE_STORE_LOCK_NAME]);
+  except
+    Exit(False);
+  end;
+  StartMs := GetTickCount64;
+  DelayMs := 2;
+  while True do
+  begin
+    try
+      ALockFile := OpenLocked(LockPath, [fmRead, fmWrite, fmCreate], flkExclusive);
+      if ALockFile <> nil then
+        Exit(True);
+    except
+      ALockFile := nil;
+    end;
+    WaitedMs := GetTickCount64 - StartMs;
+    if WaitedMs >= WORKTREE_STORE_LOCK_MAX_WAIT_MS then
+      Exit(False);
+    MsSleep(DelayMs);
+    if DelayMs < WORKTREE_STORE_LOCK_RETRY_CAP_MS then
+      DelayMs := DelayMs * 2;
+  end;
 end;
 
   { 构造 JSON（使用 core.json JsonBuilder） }
@@ -471,67 +547,117 @@ var
   I: Integer;
   Found: Boolean;
   LoadOk: Boolean;
+  LockFile: IFile;
 begin
-  { fail-closed：读失败不再静默转空覆盖全表（读失败 + Save 成功即全表丢失
-    一条；读-改-写三步唯读可降级，写不可——写侧必须能证明没丢数据）。
-    覆盖与否由调用方观 Result 决定；此处 False 即"没动盘"，调用方按 S26
-    记 WARN，不吞无声。 }
-  LoadOk := Load(Entries);
-  if not LoadOk then
+  { D1：锁内读-改-写，读失败/拿锁失败一律 fail-closed }
+  if not AcquireStoreLock(LockFile) then
   begin
-    LogEvent('WARN', 'STORE_UPSERT_LOAD_EX', AEntry.Id,
-      'upsert aborted: registry unreadable (no partial overwrite)');
+    LogEvent('WARN', 'STORE_LOCK_EX', AEntry.Id,
+      'upsert aborted: store lock unavailable');
+    FLastError := 'store lock unavailable';
     Exit(False);
   end;
-  Found := False;
-  for I := 0 to High(Entries) do
-    if Entries[I].Id = AEntry.Id then
+  try
+    LoadOk := Load(Entries);
+    if not LoadOk then
     begin
-      Entries[I] := AEntry;
-      Found := True;
-      Break;
+      LogEvent('WARN', 'STORE_UPSERT_LOAD_EX', AEntry.Id,
+        'upsert aborted: registry unreadable (no partial overwrite)');
+      FLastError := 'registry unreadable';
+      Exit(False);
     end;
-  if not Found then
-  begin
-    SetLength(Entries, Length(Entries) + 1);
-    Entries[High(Entries)] := AEntry;
+    Found := False;
+    for I := 0 to High(Entries) do
+      if Entries[I].Id = AEntry.Id then
+      begin
+        Entries[I] := AEntry;
+        Found := True;
+        Break;
+      end;
+    if not Found then
+    begin
+      SetLength(Entries, Length(Entries) + 1);
+      Entries[High(Entries)] := AEntry;
+    end;
+    Result := Save(Entries);
+    if Result then
+      FLastError := ''
+    else
+      FLastError := 'store save failed';
+  finally
+    LockFile := nil;
   end;
-  Result := Save(Entries);
 end;
 
 function TWorktreeStore.Delete(const AId: string): Boolean;
 var
   Entries: TWorktreeEntryArray;
   I, J: Integer;
+  LockFile: IFile;
 begin
-  if not Load(Entries) then
-    Exit(True);
-  J := 0;
-  for I := 0 to High(Entries) do
-    if Entries[I].Id <> AId then
-    begin
-      if I <> J then
-        Entries[J] := Entries[I];
-      Inc(J);
-    end;
-  if J < Length(Entries) then
+  { D1：与 Upsert 对称 fail-closed；读失败不再报成功 }
+  if not AcquireStoreLock(LockFile) then
   begin
-    SetLength(Entries, J);
-    Result := Save(Entries);
-  end
-  else
-    Result := True;
+    LogEvent('WARN', 'STORE_LOCK_EX', AId,
+      'delete aborted: store lock unavailable');
+    FLastError := 'store lock unavailable';
+    Exit(False);
+  end;
+  try
+    if not Load(Entries) then
+    begin
+      LogEvent('WARN', 'STORE_DELETE_LOAD_EX', AId,
+        'delete aborted: registry unreadable');
+      FLastError := 'registry unreadable';
+      Exit(False);
+    end;
+    J := 0;
+    for I := 0 to High(Entries) do
+      if Entries[I].Id <> AId then
+      begin
+        if I <> J then
+          Entries[J] := Entries[I];
+        Inc(J);
+      end;
+    if J < Length(Entries) then
+    begin
+      SetLength(Entries, J);
+      Result := Save(Entries);
+    end
+    else
+      Result := True;
+    if Result then
+      FLastError := ''
+    else
+      FLastError := 'store save failed';
+  finally
+    LockFile := nil;
+  end;
 end;
 
 function TWorktreeStore.Find(const AId: string;
   out AEntry: TWorktreeEntry): Boolean;
 var
+  Err: string;
+begin
+  Result := TryFind(AId, AEntry, Err);
+end;
+
+function TWorktreeStore.TryFind(const AId: string; out AEntry: TWorktreeEntry;
+  out AError: string): Boolean;
+var
   Entries: TWorktreeEntryArray;
   I: Integer;
 begin
   Result := False;
+  AError := '';
   if not Load(Entries) then
+  begin
+    AError := 'registry unreadable';
+    FLastError := AError;
     Exit;
+  end;
+  FLastError := '';
   for I := 0 to High(Entries) do
     if Entries[I].Id = AId then
     begin
@@ -542,18 +668,72 @@ begin
 end;
 
 function TWorktreeStore.List: TWorktreeEntryArray;
+var
+  Err: string;
 begin
-  Load(Result);
+  Result := TryList(Err);
+end;
+
+function TWorktreeStore.TryList(out AError: string): TWorktreeEntryArray;
+begin
+  AError := '';
+  if not Load(Result) then
+  begin
+    AError := 'registry unreadable';
+    FLastError := AError;
+    SetLength(Result, 0);
+    Exit;
+  end;
+  FLastError := '';
 end;
 
 function TWorktreeStore.Touch(const AId: string): Boolean;
 var
-  Entry: TWorktreeEntry;
+  Entries: TWorktreeEntryArray;
+  I: Integer;
+  Found: Boolean;
+  LockFile: IFile;
 begin
-  if not Find(AId, Entry) then
+  { D1 补刀：锁内读-改-写原子 Touch（Find+Upsert 两步 TOCTOU 可复活已删条目）。
+    miss → False（不创建）。 }
+  if not AcquireStoreLock(LockFile) then
+  begin
+    LogEvent('WARN', 'STORE_LOCK_EX', AId,
+      'touch aborted: store lock unavailable');
+    FLastError := 'store lock unavailable';
     Exit(False);
-  Entry.LastAccessedAt := GetTickCount64;
-  Result := Upsert(Entry);
+  end;
+  try
+    if not Load(Entries) then
+    begin
+      LogEvent('WARN', 'STORE_TOUCH_LOAD_EX', AId,
+        'touch aborted: registry unreadable');
+      FLastError := 'registry unreadable';
+      Exit(False);
+    end;
+    Found := False;
+    for I := 0 to High(Entries) do
+      if Entries[I].Id = AId then
+      begin
+        Entries[I].LastAccessedAt := WorktreeNowMs;
+        Found := True;
+        Break;
+      end;
+    if not Found then
+      Exit(False);
+    Result := Save(Entries);
+    if Result then
+      FLastError := ''
+    else
+      FLastError := 'store save failed';
+  finally
+    LockFile := nil;
+  end;
+end;
+
+function TWorktreeStore.LockStore(out ALockFile: IFile): Boolean;
+begin
+  Result := AcquireStoreLock(ALockFile);
 end;
 
 { S4 disk-scan 兜底恢复：扫描 .code888/worktrees/ 目录
@@ -564,47 +744,65 @@ var
   I, N: Integer;
   Entry: TWorktreeEntry;
   WtPath: string;
+  LockFile: IFile;
 begin
   SetLength(AEntries, 0);
   Result := True;
   if not DirectoryExists(FManagedBase) then
     Exit;
 
+  { D1 补刀：扫描+落盘全程持主锁（扫描窗口的并发 Upsert 不被整表覆写吞掉；
+    重建为低频运维路径，持锁做本地磁盘扫描可接受）。 }
+  if not AcquireStoreLock(LockFile) then
+  begin
+    LogEvent('WARN', 'STORE_LOCK_EX', '',
+      'rebuild aborted: store lock unavailable');
+    FLastError := 'store lock unavailable';
+    Exit(False);
+  end;
   try
-    Entries := ReadDir(FManagedBase);
-    { P8: 预分配上限 = 目录条目数，填 N 指针，尾部截断 }
-    SetLength(AEntries, Length(Entries));
-    N := 0;
-    for I := 0 to High(Entries) do
-    begin
-      { 只处理目录条目，跳过 .lock 等文件 }
-      if Entries[I].FileType <> ftDirectory then
-        Continue;
-      if (Entries[I].Name = '.') or (Entries[I].Name = '..') then
-        Continue;
+    try
+      Entries := ReadDir(FManagedBase);
+      { P8: 预分配上限 = 目录条目数，填 N 指针，尾部截断 }
+      SetLength(AEntries, Length(Entries));
+      N := 0;
+      for I := 0 to High(Entries) do
+      begin
+        { 只处理目录条目，跳过 .lock 等文件 }
+        if Entries[I].FileType <> ftDirectory then
+          Continue;
+        if (Entries[I].Name = '.') or (Entries[I].Name = '..') then
+          Continue;
 
-      WtPath := PathJoin([FManagedBase, Entries[I].Name]);
+        WtPath := PathJoin([FManagedBase, Entries[I].Name]);
 
-      { 校验是有效 worktree（含 .git 文件/目录或 HEAD） }
-      if not Exists(PathJoin([WtPath, '.git'])) then
-        if not Exists(PathJoin([WtPath, 'HEAD'])) then
-          Continue;  { 不是有效 worktree，跳过 }
+        { 校验是有效 worktree（含 .git 文件/目录或 HEAD） }
+        if not Exists(PathJoin([WtPath, '.git'])) then
+          if not Exists(PathJoin([WtPath, 'HEAD'])) then
+            Continue;  { 不是有效 worktree，跳过 }
 
-      Entry.Id := Entries[I].Name;
-      Entry.Path := WtPath;
-      Entry.BaseRef := '';
-      Entry.Materializer := 'linked';
-      Entry.CreatedAt := GetTickCount64;
-      Entry.LastAccessedAt := GetTickCount64;
-      Entry.WtKind := wkUnknown;
+        Entry.Id := Entries[I].Name;
+        Entry.Path := WtPath;
+        Entry.BaseRef := '';
+        Entry.Materializer := 'linked';
+        Entry.CreatedAt := WorktreeNowMs;
+        Entry.LastAccessedAt := Entry.CreatedAt;
+        Entry.WtKind := wkUnknown;
 
-      AEntries[N] := Entry;
-      Inc(N);
+        AEntries[N] := Entry;
+        Inc(N);
+      end;
+      SetLength(AEntries, N);
+
+      { 落盘（外层已持主锁，Save 本身不重复加锁） }
+      Result := Save(AEntries);
+      if Result then
+        FLastError := ''
+      else
+        FLastError := 'store save failed';
+    finally
+      LockFile := nil;
     end;
-    SetLength(AEntries, N);
-
-    { 保存重建结果 }
-    Result := Save(AEntries);
   except
     on E: Exception do
     begin
@@ -625,12 +823,26 @@ var
   I, J, K: Integer;
   Now64: UInt64;
   KindMatch: Boolean;
+  LockFile: IFile;
 begin
   Result := False;
   SetLength(ACollected, 0);
-  Now64 := GetTickCount64;
-  if not Load(Entries) then
-    Exit(True);
+  Now64 := WorktreeNowMs;
+  if not AcquireStoreLock(LockFile) then
+  begin
+    LogEvent('WARN', 'STORE_LOCK_EX', '',
+      'gc aborted: store lock unavailable');
+    FLastError := 'store lock unavailable';
+    Exit(False);
+  end;
+  try
+    if not Load(Entries) then
+    begin
+      LogEvent('WARN', 'STORE_GC_LOAD_EX', '',
+        'gc aborted: registry unreadable');
+      FLastError := 'registry unreadable';
+      Exit(False);
+    end;
   SetLength(Kept, Length(Entries));
   { P8: ACollected 预分配上限 = Entries 数，填 J 指针，尾部截断 }
   SetLength(ACollected, Length(Entries));
@@ -645,8 +857,10 @@ begin
         KindMatch := True;
         Break;
       end;
-    { 过期判断：last_accessed_at + maxAge < now；未来时间戳视为未过期（防 UInt64 绕回） }
-    if KindMatch and (Entries[I].LastAccessedAt <= Now64)
+    { 过期判断：last_accessed_at + maxAge < now；未来时间戳视为未过期（防 UInt64 绕回）；
+      tick 旧档祖父化：< 10^12 的戳为升级前单调 tick，下次 Touch 换新，本轮不回收 }
+    if KindMatch and (Entries[I].LastAccessedAt >= WORKTREE_WALL_CLOCK_CUTOFF_MS)
+      and (Entries[I].LastAccessedAt <= Now64)
       and ((Now64 - Entries[I].LastAccessedAt) > AMaxAgeMs) then
     begin
       ACollected[J] := Entries[I];
@@ -659,7 +873,14 @@ begin
   end;
   SetLength(Kept, Length(Entries) - J);
   SetLength(ACollected, J);
-  Result := Save(Kept);
+    Result := Save(Kept);
+    if Result then
+      FLastError := ''
+    else
+      FLastError := 'store save failed';
+  finally
+    LockFile := nil;
+  end;
 end;
 
 function TWorktreeStore.ScanOrphans(out AOrphans: TWorktreeEntryArray): Boolean;var
@@ -673,7 +894,11 @@ begin
   Result := False;
   SetLength(AOrphans, 0);
   if not Load(Entries) then
+  begin
+    FLastError := 'registry unreadable';
     Exit(True);
+  end;
+  FLastError := '';
   WtDir := PathJoin([FRepoRoot, '.code888', 'worktrees']);
   if not DirectoryExists(WtDir) then
     Exit(True);
@@ -727,7 +952,7 @@ begin
   LogPath := PathJoin([FRepoRoot, '.code888', 'worktrees.log']);
   Bldr := JsonBuilder;
   Bldr.BeginObject;
-  Bldr.Key('ts'); Bldr.UInt(GetTickCount64);
+  Bldr.Key('ts'); Bldr.UInt(WorktreeNowMs);
   Bldr.Key('level'); Bldr.Str(ALevel);
   Bldr.Key('event'); Bldr.Str(AEvent);
   Bldr.Key('id'); Bldr.Str(AId);

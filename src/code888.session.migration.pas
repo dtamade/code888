@@ -16,6 +16,7 @@ uses
   nextpas.core.git.intf,
   nextpas.core.text.builder,
   nextpas.core.text.view,
+  code888.protocol,
   code888.session.core,
   code888.session.export,
   code888.session.project;
@@ -566,7 +567,18 @@ begin
     Exit;
   if not IsDir(PathJoin([AHome, 'sessions', DstKey])) then
     MkdirAll(PathJoin([AHome, 'sessions', DstKey]));
-  Rename(SrcPath, DstPath);
+  { D4 目录改名 fail-closed：同盘 Rename 原子；跨盘（EXDEV）等失败无半态，
+    一律转 False（不逃逸；源/目标同处 sessions/ 下，同设备构造）。
+    补刀：只捕领域/IO 异常（ECore/ENextPasError 覆盖全部 FsRename 错误类），
+    致命异常（EOutOfMemory/EAbort 等）不吞，继续抛给调用方。 }
+  try
+    Rename(SrcPath, DstPath);
+  except
+    on E: ECore do
+      Exit;
+    on E: ENextPasError do
+      Exit;
+  end;
   { B27：改名后重键失败的原子性——旧代码只吞 ESessionOpFailed 并恒返 True：
     LoadSession 遇损坏会话（ESessionCorrupt，非 OpFailed 子类）直接逃逸，
     目录已搬、元数据未改、调用方按异常处理 = 半搬迁。现区分：
@@ -590,9 +602,15 @@ begin
     S.Root := ADstRoot;
     S.WorkspaceKey := DstKey;
     try
+      { 审计记账 best-effort：目录已搬，记账失败（IO/领域异常）维持 True；
+        致命异常不吞。 }
       S.RecordMoved(ASrcWorkspaceKey, ADstRoot, AWithChanges);
     except
       on E: ESessionError do
+        ;
+      on E: ECore do
+        ;
+      on E: ENextPasError do
         ;
     end;
   finally
@@ -607,6 +625,37 @@ function MoveSessionWithChanges(const AHome: string;
 var
   Snap: TChangeSnapshot;
   SameTarget, WithChanges: Boolean;
+  RetrySrcPath, RetryDstPath: string;
+  { D4 重试证据：目标桶会话事件轨含 from_key=源键的 session_moved 即上次已搬；
+    手工预占的同 id 会话无此审计，不进重试面（碰撞语义不变）。 }
+  function DstCarriesMovedFrom(const ADstKey, ASessionId, ASrcKey: string): Boolean;
+  var
+    S: TSession;
+    I: Integer;
+    Ev: TEvent;
+    PL: string;
+  begin
+    Result := False;
+    try
+      S := LoadSession(AHome, ADstKey, ASessionId);
+    except
+      Exit;
+    end;
+    try
+      for I := 0 to S.EventCount - 1 do
+      begin
+        Ev := S.GetEvent(I);
+        if Ev.Kind <> 'session_moved' then
+          Continue;
+        PL := string(Ev.Payload);
+        if (Pos('"from_key":"' + ASrcKey + '"', PL) > 0) or
+          (Pos('"from_key": "' + ASrcKey + '"', PL) > 0) then
+          Exit(True);
+      end;
+    finally
+      S.Free;
+    end;
+  end;
   function SourceDirty: Boolean;
   var
     Chk: TChangeSnapshot;
@@ -627,6 +676,23 @@ begin
   Snap.Patch := '';
   Snap.TrackedPaths := nil;
   Snap.UntrackedPaths := nil;
+  { D4 重跑幂等：会话目录已在目标且源已空 = 上次已搬（崩溃在 move 后）——
+    跳 capture/apply/move，直查源残留定三态（不二次 apply，不抛错）。
+    同项目守卫 + moved 审计双门：注册表不认或目标桶无 from_key=源键的
+    session_moved 事件（手工预占碰撞）不进重试面，落正常路径 fail-closed。 }
+  if (AHome <> '') and (ASrcWorkspaceKey <> '') and (ASessionId <> '') and (ADstRoot <> '') then
+  begin
+    RetrySrcPath := SessionPersistPath(AHome, ASrcWorkspaceKey, ASessionId);
+    RetryDstPath := SessionPersistPath(AHome, EncodeWorkspaceKey(ADstRoot), ASessionId);
+    if IsDir(RetryDstPath) and not IsDir(RetrySrcPath) and
+      SameProjectPair(ARegistry, ASrcWorkspaceKey, EncodeWorkspaceKey(ADstRoot)) and
+      DstCarriesMovedFrom(EncodeWorkspaceKey(ADstRoot), ASessionId, ASrcWorkspaceKey) then
+    begin
+      if (AGit <> nil) and SourceDirty then
+        Exit(smoMovedSourceDirty);
+      Exit(smoMoved);
+    end;
+  end;
   if (AGit <> nil) and not SameTarget then
     Snap := CaptureChangeSnapshot(AGit, ASrcDir);
   WithChanges := Snap.Patch <> '';

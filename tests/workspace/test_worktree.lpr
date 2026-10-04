@@ -16,6 +16,7 @@ uses
   nextpas.core.time.cpu,
   code888.workspace.core,
   code888.workspace.worktree,
+  code888.workspace.restore,
   code888.workspace.worktree.store,
   code888.workspace.worktree.util,
   wstest.attach;
@@ -1111,14 +1112,21 @@ begin
   try
     Store := TWorktreeStore.Create(RepoDir);
     try
-      { 两个条目：一个"新"，一个"旧" }
+      { 两个条目：一个"新"，一个"旧"（D1 时间单源：wall-clock 计；
+        "old" 为 60s 前，"new" 为当前；GC 窗 1s，避免 1ms 窗口竞态） }
       E.Path := '/p'; E.BaseRef := 'r'; E.Materializer := 'linked';
-      E.CreatedAt := 1; E.LastAccessedAt := 1; E.WtKind := wkMain;
-      E.Id := 'old'; Store.Upsert(E);
-      E.Id := 'new'; E.LastAccessedAt := GetTickCount64 + 60000; Store.Upsert(E);
+      E.CreatedAt := 1; E.WtKind := wkMain;
+      E.Id := 'old';
+      if WorktreeNowMs > 60000 then
+        E.LastAccessedAt := WorktreeNowMs - 60000
+      else
+        E.LastAccessedAt := 1;
+      Store.Upsert(E);
+      { D1 时间单源：新鲜度按 wall-clock 计，"new" 用 WorktreeNowMs 落盘 }
+      E.Id := 'new'; E.LastAccessedAt := WorktreeNowMs; Store.Upsert(E);
 
-      { GC：回收 maxAge=1ms 以上的（"old" 过期，"new" 不过期） }
-      CheckTrue(Store.CollectGarbage(1, [], Collected), 'gc ok');
+      { GC：回收 maxAge=1s 以上的（"old" 过期，"new" 不过期） }
+      CheckTrue(Store.CollectGarbage(1000, [], Collected), 'gc ok');
       CheckEqual(1, Length(Collected), 'gc collected 1');
       CheckEqual('old', Collected[0].Id, 'gc collected old');
       { "new" 仍在 }
@@ -1174,6 +1182,40 @@ begin
     end;
   finally
     CleanupRepo(RepoDir);
+  end;
+end;
+
+{ D2 ghost 分类纯面：缺目录 → dir-missing；裸目录 → worktree-mismatch；
+  含 .git/HEAD 任一 → ok；空路径 → dir-missing。 }
+procedure TestClassifyGhostEntry;
+var
+  Base, PlainDir, GitDir, HeadDir: string;
+begin
+  Base := FxPath('code888_ghost_' + IntToStr(GFixtureSeq));
+  Inc(GFixtureSeq);
+  if Exists(Base) then RemoveAll(Base);
+  MkdirAll(Base, PermDirDefault);
+  try
+    CheckEqual('dir-missing', ClassifyGhostEntry(PathJoin([Base, 'nope'])),
+      'missing dir');
+    CheckEqual('dir-missing', ClassifyGhostEntry(''), 'empty path');
+    PlainDir := PathJoin([Base, 'plain']);
+    MkdirAll(PlainDir, PermDirDefault);
+    CheckEqual('worktree-mismatch', ClassifyGhostEntry(PlainDir),
+      'bare dir mismatch');
+    GitDir := PathJoin([Base, 'wt']);
+    MkdirAll(GitDir, PermDirDefault);
+    WriteFileText(PathJoin([GitDir, '.git']), 'gitdir: /fake', PermDefault);
+    CheckEqual('ok', ClassifyGhostEntry(GitDir), 'git marker ok');
+    HeadDir := PathJoin([Base, 'wt2']);
+    MkdirAll(HeadDir, PermDirDefault);
+    WriteFileText(PathJoin([HeadDir, 'HEAD']), 'ref: refs/heads/main', PermDefault);
+    CheckEqual('ok', ClassifyGhostEntry(HeadDir), 'head marker ok');
+    WriteFileText(PathJoin([Base, 'afile']), 'x', PermDefault);
+    CheckEqual('worktree-mismatch', ClassifyGhostEntry(PathJoin([Base, 'afile'])),
+      'file placeholder mismatch');
+  finally
+    RemoveAll(Base);
   end;
 end;
 
@@ -1277,9 +1319,10 @@ begin
   try
     Store := TWorktreeStore.Create(RepoDir);
     try
-      { main worktree：旧但 wkMain 不被 subagent-only GC 回收 }
+      { main worktree：旧但 wkMain 不被 subagent-only GC 回收
+        （D1 补刀：旧戳用 wall-clock 60s 前；tick 旧档祖父化后 LastAccessedAt:=1 永不回收） }
       E.Path := '/p'; E.BaseRef := 'r'; E.Materializer := 'linked';
-      E.CreatedAt := 1; E.LastAccessedAt := 1; E.WtKind := wkMain;
+      E.CreatedAt := 1; E.LastAccessedAt := WorktreeNowMs - 60000; E.WtKind := wkMain;
       E.Id := 'main-old'; Store.Upsert(E);
       { subagent worktree：旧，wkSubagent，GC 回收 }
       E.Id := 'sub-old'; E.WtKind := wkSubagent; Store.Upsert(E);
@@ -1360,7 +1403,7 @@ begin
     Store := TWorktreeStore.Create(RepoDir);
     try
       E.Path := '/p'; E.BaseRef := 'r'; E.Materializer := 'linked';
-      E.CreatedAt := 1; E.LastAccessedAt := 1; E.WtKind := wkMain;
+      E.CreatedAt := 1; E.LastAccessedAt := WorktreeNowMs - 60000; E.WtKind := wkMain;
       E.CreatorPid := 999999;  { 死进程 }
       E.Id := 'dead-pid'; Store.Upsert(E);
 
@@ -1428,9 +1471,9 @@ begin
   try
     Store := TWorktreeStore.Create(RepoDir);
     try
-      { wkManual：旧但永不过期 }
+      { wkManual：旧但永不过期（D1 补刀：旧戳用 wall-clock 60s 前） }
       E.Path := '/p'; E.BaseRef := 'r'; E.Materializer := 'linked';
-      E.CreatedAt := 1; E.LastAccessedAt := 1; E.WtKind := wkManual;
+      E.CreatedAt := 1; E.LastAccessedAt := WorktreeNowMs - 60000; E.WtKind := wkManual;
       E.CreatorPid := 0;
       E.Id := 'manual-old'; Store.Upsert(E);
 
@@ -2129,6 +2172,7 @@ begin
   T.Test('cancel before apply (S7)', @TestCancelBeforeApply);
   T.Test('store collect garbage (S9)', @TestStoreCollectGarbage);
   T.Test('store scan orphans (S9)', @TestStoreScanOrphans);
+  T.Test('ghost entry classification (D2)', @TestClassifyGhostEntry);
   T.Test('store log event (S10)', @TestStoreLogEvent);
   T.Test('workspace integration', @TestWorkspaceIntegration);
   T.Test('random hex8 shape and uniqueness', @TestRandomHex8);

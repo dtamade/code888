@@ -960,6 +960,7 @@ end;
 function TWorkspace.DoBindWorktree(const ACmd: TWorkspaceCommand): Boolean;
 var
   OldRoot: string;
+  NormPath, NormGit: string;
 begin
   OldRoot := FRoot;
   if ACmd.TargetId = '' then
@@ -972,6 +973,29 @@ begin
   end
   else
   begin
+    { D2 咽喉校验（纯词法层；存在性由调用方 restore 前置检查）：
+      显式 Path 须绝对路径；已知 FGitRoot 时须落其内（.. / 逃逸 fail-closed）。
+      校验在任何变异前执行，失败不改状态。 }
+    if ACmd.Path <> '' then
+    begin
+      NormPath := PathNormalize(ACmd.Path);
+      if not PathIsAbs(NormPath) then
+      begin
+        Fail('BindWorktree', 'bind path not absolute: ' + ACmd.Path,
+          'pass an absolute worktree path');
+        Exit(False);
+      end;
+      if FGitRoot <> '' then
+      begin
+        NormGit := PathNormalize(FGitRoot);
+        if not PathWithinRoot(NormGit, NormPath) then
+        begin
+          Fail('BindWorktree', 'bind path escapes repository root: ' + ACmd.Path,
+            'bind a worktree path under the attached repository root');
+          Exit(False);
+        end;
+      end;
+    end;
     FState := wsBoundWorktree;
     FActiveWorktree := ACmd.TargetId;
     if ACmd.Path <> '' then

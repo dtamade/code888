@@ -7,5 +7,12 @@ origin=https://github.com/dtamade/nextPas.git
 # accept worker；gdb 取证 epoll_wait 健康循环 + StopEv 未置位）。
 # code888 侧消费 ShutdownTimeout（fixture verified-delivery + 有界销毁；
 # ServeAcceptLoop 三池有界关停 + 到期记数 + fail-fast）；新基线全量重验见当轮提交说明。
-rev=34e7968e36dce7db3f674b26f0b7bdbe6b7a5cb0
-date=2026-10-03
+# 2026-10-04 跟到 core main（d95c0c9；34e7968 的直接后继，fast-forward 无分叉）：
+# L6 memcap backport（process spawn RLIMIT_AS/Job  enforcement + OutOfMemory 分类，
+# 纯加法，code888 侧零消费；Workspace D 章门禁 Note：目标套件已在此检出上全绿，
+# 升级仅追认已验证组合）。
+# 2026-10-04 跟到 core main（631cdda6；d95c0c9 的快进后继，process kill 语义
+# B2：group-means-group，纯加法，code888 侧 workspace/session 面零消费；
+# Workspace D 章门禁 Note：目标套件在此检出上重跑全绿后追认）。
+rev=631cdda611947e33afc779ac9dbe65fbd87e650c
+date=2026-10-04

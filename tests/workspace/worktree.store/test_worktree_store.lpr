@@ -256,6 +256,161 @@ begin
   CheckTrue(Pos('lost=0', LOut.StdOut) > 0, 'stress reports lost=0: ' + Msg);
 end;
 
+{ D1：Delete 读失败 fail-closed（与 Upsert 对称）：坏 JSON 上 Delete 返 False
+  且不覆写坏文件（旧语义返 True 吞错）。 }
+procedure TestDeleteLoadFailureFailClosed;
+var
+  Store: TWorktreeStore;
+  StorePath, Raw: string;
+begin
+  CleanFix;
+  try
+    Store := TWorktreeStore.Create(FixDir());
+    try
+      StorePath := Store.StorePath;
+      MkdirAll(PathDir(StorePath), PermDirDefault);
+      WriteFileText(StorePath, '{"version":1,"worktrees":[{broken', PermDefault);
+      CheckTrue(not Store.Delete('any'), 'delete on corrupt store fails closed');
+      Raw := ReadFileText(StorePath);
+      CheckTrue(Pos('{broken', Raw) > 0, 'corrupt store not overwritten by delete');
+      CheckTrue(Store.LastError <> '', 'delete surfaces last error');
+    finally
+      Store.Free;
+    end;
+  finally
+    RemoveAll(FixDir());
+  end;
+end;
+
+{ D1：TryFind/TryList 显错面：坏文件读失败置 AError/LastError；
+  干净库查无 id 返 False 但 AError 为空（空表≠读失败）。 }
+procedure TestTryFindTryListErrorSurface;
+var
+  Store: TWorktreeStore;
+  StorePath: string;
+  E: TWorktreeEntry;
+  Err: string;
+  Arr: TWorktreeEntryArray;
+begin
+  CleanFix;
+  try
+    Store := TWorktreeStore.Create(FixDir());
+    try
+      CheckTrue(not Store.Find('nope', E), 'clean miss false');
+      CheckEqual('', Store.LastError, 'clean miss keeps LastError empty');
+      CheckTrue(not Store.TryFind('nope', E, Err), 'clean TryFind false');
+      CheckEqual('', Err, 'clean TryFind error empty');
+      Arr := Store.TryList(Err);
+      CheckEqual('', Err, 'clean TryList error empty');
+      CheckEqual(0, Length(Arr), 'clean list empty');
+      StorePath := Store.StorePath;
+      MkdirAll(PathDir(StorePath), PermDirDefault);
+      WriteFileText(StorePath, '{"version":1,"worktrees":[{broken', PermDefault);
+      CheckTrue(not Store.TryFind('x', E, Err), 'corrupt TryFind false');
+      CheckTrue(Err <> '', 'corrupt TryFind surfaces error');
+      CheckTrue(not Store.Find('x', E), 'corrupt Find false');
+      CheckTrue(Store.LastError <> '', 'corrupt Find sets LastError');
+      Arr := Store.TryList(Err);
+      CheckTrue(Err <> '', 'corrupt TryList surfaces error');
+      CheckEqual(0, Length(Arr), 'corrupt list empty array');
+    finally
+      Store.Free;
+    end;
+  finally
+    RemoveAll(FixDir());
+  end;
+end;
+
+{ D1：时间单源：Touch 落 wall-clock Unix 毫秒（>1e12，单调 tick 到不了），
+  且递增；LastError 在成功后清空。 }
+procedure TestTouchWallClock;
+var
+  Store: TWorktreeStore;
+  E: TWorktreeEntry;
+  T1, T2: UInt64;
+begin
+  CleanFix;
+  try
+    Store := TWorktreeStore.Create(FixDir());
+    try
+      E.Id := 'w1'; E.Path := '/x'; E.BaseRef := 'b'; E.Materializer := 'linked';
+      E.CreatedAt := 1; E.LastAccessedAt := 2; E.WtKind := wkMain; E.CreatorPid := 0;
+      CheckTrue(Store.Upsert(E), 'upsert ok');
+      CheckEqual('', Store.LastError, 'success clears LastError');
+      CheckTrue(Store.Touch('w1'), 'touch ok');
+      CheckTrue(Store.Find('w1', E), 'find after touch');
+      T1 := E.LastAccessedAt;
+      CheckTrue(T1 > 1000000000000, 'touch stamps wall-clock ms');
+      CheckTrue(Store.Touch('w1'), 'second touch ok');
+      CheckTrue(Store.Find('w1', E), 'find after second touch');
+      T2 := E.LastAccessedAt;
+      CheckTrue(T2 >= T1, 'touch monotonic non-decreasing');
+      CheckTrue(WorktreeNowMs > 1000000000000, 'WorktreeNowMs wall-clock ms');
+    finally
+      Store.Free;
+    end;
+  finally
+    RemoveAll(FixDir());
+  end;
+end;
+
+{ D1 补刀：tick 旧档祖父化——升级前单调 tick 戳（< 10^12）在 wall-clock GC 下
+  永不按过期回收（防升级后首轮 GC 误清空全表），下次 Touch 换新戳。 }
+procedure TestTickEraGrandfathered;
+var
+  Store: TWorktreeStore;
+  E: TWorktreeEntry;
+  Collected: TWorktreeEntryArray;
+begin
+  CleanFix;
+  try
+    Store := TWorktreeStore.Create(FixDir());
+    try
+      E.Id := 'legacy'; E.Path := '/x'; E.BaseRef := 'b'; E.Materializer := 'linked';
+      E.CreatedAt := 1; E.LastAccessedAt := 1; E.WtKind := wkMain; E.CreatorPid := 0;
+      CheckTrue(Store.Upsert(E), 'upsert legacy tick entry');
+      CheckTrue(Store.CollectGarbage(1, [], Collected), 'gc ok');
+      CheckEqual(0, Length(Collected), 'tick-era entry not collected');
+      CheckTrue(Store.Find('legacy', E), 'legacy entry survives upgrade gc');
+      CheckTrue(Store.Touch('legacy'), 'touch migrates stamp');
+      CheckTrue(Store.Find('legacy', E), 'find after touch');
+      CheckTrue(E.LastAccessedAt > 1000000000000, 'touch writes wall-clock');
+    finally
+      Store.Free;
+    end;
+  finally
+    RemoveAll(FixDir());
+  end;
+end;
+
+{ D1 钉子：主表多进程并发 Upsert 零丢（scripts/stress_store_upsert.sh，阈值 lost=0）。
+  此处小规模（6×10=60）集成断言，全量默认由脚本直跑覆盖。 }
+procedure TestStoreUpsertStressHarness;
+var
+  Candidates: array[0..2] of string;
+  Script, Msg: string;
+  I: Integer;
+  LOut: TProcessOutput;
+begin
+  Candidates[0] := PathJoin([GetCurrentDir, 'scripts', 'stress_store_upsert.sh']);
+  Candidates[1] := 'scripts/stress_store_upsert.sh';
+  Candidates[2] := PathJoin([PathDir(ParamStr(0)), '..', '..', 'scripts', 'stress_store_upsert.sh']);
+  Script := '';
+  for I := 0 to 2 do
+    if Exists(Candidates[I]) then
+    begin
+      Script := Candidates[I];
+      Break;
+    end;
+  CheckTrue(Script <> '', 'upsert stress harness exists');
+  LOut := Run('/bin/sh', [Script, '6', '10']);
+  Msg := TextTrim(LOut.StdOut + LOut.StdErr);
+  if Length(Msg) > 600 then
+    Msg := Copy(Msg, Length(Msg) - 600 + 1, 600);
+  CheckEqual(0, LOut.ExitCode, 'stress zero loss (6x10): ' + Msg);
+  CheckTrue(Pos('lost=0', LOut.StdOut) > 0, 'stress reports lost=0: ' + Msg);
+end;
+
 var
   T: TTestSuite;
 begin
@@ -269,5 +424,10 @@ begin
   T.Test('log retry counters', @TestLogRetryCounters);
   T.Test('meta version cas', @TestSetMetaVersionCas);
   T.Test('meta stress harness', @TestSetMetaStressHarness);
+  T.Test('delete load failure fail-closed', @TestDeleteLoadFailureFailClosed);
+  T.Test('tryfind trylist error surface', @TestTryFindTryListErrorSurface);
+  T.Test('touch wall clock', @TestTouchWallClock);
+  T.Test('tick era grandfathered', @TestTickEraGrandfathered);
+  T.Test('store upsert stress harness', @TestStoreUpsertStressHarness);
   if not T.Run then Halt(1);
 end.
