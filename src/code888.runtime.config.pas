@@ -43,6 +43,18 @@ type
     function GetFloat(const AKey: string; ADefault: Double): Double;
   end;
 function ConfigTuning(const ACfg: TConfig): IResilienceTuning;
+{ R-series T-PR4b：缓存快照调参适配（cluster 生产链用：ApplyResilienceConfig
+  快照 → IResilienceTuning，无需持有 TConfig；值拷贝快照，调用方持有期负责）。 }
+type
+  TResilienceCacheTuning = class(TInterfacedObject, IResilienceTuning)
+  private
+    FCache: TResilienceCache;
+  public
+    constructor Create(const ACache: TResilienceCache);
+    function GetInt(const AKey: string; ADefault: Int64): Int64;
+    function GetFloat(const AKey: string; ADefault: Double): Double;
+  end;
+function ResilienceCacheTuning(const ACache: TResilienceCache): IResilienceTuning;
 { 从 TOML 应用编排 setter（nil 配置 no-op） }
 procedure ApplyRuntimeConfig(ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
   AEnv: TRuntimeEnv; const ACfg: TConfig);
@@ -113,6 +125,35 @@ begin
   if ACfg = nil then
     raise EInvalidArgument.Create('ConfigTuning: config is required');
   Result := TConfigTuning.Create(ACfg);
+end;
+
+constructor TResilienceCacheTuning.Create(const ACache: TResilienceCache);
+begin
+  inherited Create;
+  FCache := ACache;
+end;
+
+function TResilienceCacheTuning.GetInt(const AKey: string; ADefault: Int64): Int64;
+begin
+  if AKey = 'provider.hedge_delay_ms' then
+    Exit(FCache.HedgeDelayMs);
+  if AKey = 'provider.throttle_max_wait_ms' then
+    Exit(FCache.ThrottleMaxWaitMs);
+  Result := ADefault;
+end;
+
+function TResilienceCacheTuning.GetFloat(const AKey: string; ADefault: Double): Double;
+begin
+  if AKey = 'provider.rate_per_second' then
+    Exit(FCache.ThrottleRate);
+  if AKey = 'provider.rate_burst' then
+    Exit(FCache.ThrottleBurst);
+  Result := ADefault;
+end;
+
+function ResilienceCacheTuning(const ACache: TResilienceCache): IResilienceTuning;
+begin
+  Result := TResilienceCacheTuning.Create(ACache);
 end;
 
 procedure ApplyRuntimeConfig(ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;

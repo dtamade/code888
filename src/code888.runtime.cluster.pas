@@ -85,6 +85,10 @@ type
     FCSession: TSession;
     FCCheckpointPerPrompt: Boolean;
     FCCheckpointHost: ICheckpointHost;
+    { R-series T-PR4b：韧性供给快照（ApplyConfig 经 ApplyResilienceConfig 写入；
+      CreateConfiguredProvider 经 ResilienceCacheTuning + BuildProductionChain
+      组活链；缺省 = 现状直通零变化）。 }
+    FCResilience: TResilienceCache;
     procedure MaybeCheckpointPrompt;
   public
     constructor Create(AIdFn: TClusterIdFn; ANowFn: TClusterNowFn);
@@ -262,6 +266,8 @@ begin
     FCRequestHost := TRuntimeRequestHost.Create(LShared, FCOpsReq);
     FCRequestRunner := TRequestRunner.Create(FCRequestHost);
     FCShared.BindRequest(FCRequestRunner);
+    { R-series T-PR4b：韧性快照缺省 = 直通（与 DefaultResilienceCache 同源） }
+    FCResilience := DefaultResilienceCache;
   except
     FCRequestRunner.Free;
     FCRequestRunner := nil;
@@ -896,6 +902,9 @@ end;
 procedure TRuntimeCluster.ApplyConfig(const ACfg: TConfig);
 begin
   ApplyRuntimeConfig(FCBudget, FCRetry, FCEnv, ACfg);
+  { R-series T-PR4b：韧性供给快照同周期写入（nil no-op；缺失维哨兵保持，
+    见 ApplyResilienceConfig）。 }
+  ApplyResilienceConfig(ACfg, FCResilience);
 end;
 
 procedure TRuntimeCluster.EnableWithProfile(const AProfileStr: string;
@@ -959,8 +968,47 @@ begin
 end;
 
 function TRuntimeCluster.CreateConfiguredProvider: TLLMProvider;
+var
+  LMain: TLLMProvider;
+  LTuning: IResilienceTuning;
+  LHooks: TAssemblyResilienceHooks;
 begin
-  Result := code888.provider.assemble.ResolveConfiguredProvider;
+  { R-series T-PR4b 生产接线点：默认装配主路 + 快照名单/调参经
+    BuildProductionChain 组活链；零配置恒返主路本体（直通谓词保持）。
+    切换/等待/对冲/跳过事件经 FCRetry 进事件轨迹（nil 会话期 no-op，
+    见 TRuntimeRetry.AppendStreamRetryEvent 守卫）。 }
+  LMain := code888.provider.assemble.ResolveConfiguredProvider;
+  LTuning := ResilienceCacheTuning(FCResilience);
+  LHooks.OnSwitch :=
+    procedure(AIndex: Integer; const AProviderName: string;
+      AErrCode: nextpas.core.agent.base.TAgentErrorCode; const AErrMsg: string)
+    begin
+      FCRetry.AppendStreamRetryEvent(
+        'fallback switch to ' + AProviderName + ' idx=' +
+        nextpas.core.text.conv.IntToStr(AIndex) + ': ' + AErrMsg,
+        AIndex + 1, AIndex + 1, 0);
+    end;
+  LHooks.OnWait :=
+    procedure(AWaitNo: Integer; ANextRetryAfterMs: Int64)
+    begin
+      FCRetry.AppendStreamRetryEvent(
+        'throttle wait #' + nextpas.core.text.conv.IntToStr(AWaitNo),
+        AWaitNo, AWaitNo, ANextRetryAfterMs);
+    end;
+  LHooks.OnHedged :=
+    procedure(ADelayMs: Int64)
+    begin
+      FCRetry.AppendStreamRetryEvent(
+        'hedge fired delay_ms=' + nextpas.core.text.conv.IntToStr(ADelayMs),
+        1, 1, ADelayMs);
+    end;
+  Result := code888.provider.assemble.BuildProductionChain(LMain,
+    FCResilience.FallbackNames, LTuning, LHooks,
+    procedure(const AName, AReason: string)
+    begin
+      FCRetry.AppendStreamRetryEvent(
+        'skip fallback ' + AName + ': ' + AReason, 1, 1, 0);
+    end);
 end;
 
 function TRuntimeCluster.ConfiguredProviderName: string;

@@ -3119,9 +3119,9 @@ begin
     nextpas.core.agent.base.MessageText(M), 'fallback recovers');
 end;
 
-{ R4 收官：韧性链装配 fail-closed（空链拒绝）+ 单成员直通（桥进链可完成）。
-  生产切桥延期中（b153-0），本两腿钉住“桥可进链、链装配就绪”，切桥条件
-  （重试去重产品决策）未到前运行时装配保持直连，见 TestProductionStaysDirect。 }
+{ R4 收官 + T-PR4b 生产接线：桥可进链、链装配就绪，且非零配置下
+  BuildProductionChain 返活链（cluster 生产消费面经此拿韧性链）；
+  零配置直通由 TestProductionStaysDirect 钉住。 }
 procedure TestResilientChainRequiresMembers;
 var
   Chain: array of IAgentProvider;
@@ -3238,9 +3238,10 @@ end;
 
 
 
-{ R4 收官：生产装配保持直连（切桥延期钉）。干净 env 下默认装配返回 fake
-  TLLMProvider 本体（非 core 链包装），切桥需用户推翻 b153-0 + 重试去重
-  决策后显式改装配点；静默改道即本腿变红。 }
+{ R4 收官 + T-PR4b 生产接线：生产装配零配置保持直连（活链 opt-in）。
+  干净 env 下默认装配返回 fake TLLMProvider 本体；非零配置经
+  BuildProductionChain 返活链（见 TestProductionChainLiveWrapper）；
+  静默改道即本腿变红。 }
 procedure TestProductionStaysDirect;
 var
   OldKey, OldModel, OldOk, OldOm, OldOb, OldProv: string;
@@ -3378,6 +3379,7 @@ var
   P: TLLMProvider;
   Names: array of string;
   Raised, Fired: Boolean;
+  LOnSkip: TAssemblySkipEvent;
 begin
   EnsureFakeRegistered;
   P := ResolveProvider('fake');
@@ -3386,8 +3388,15 @@ begin
   SetLength(Names, 1);
   Names[0] := 'no-such-provider-xyz';
   Fired := False;
+  { reference to 包装：具名过程经匿名转发进入引用（直接 @ 取址为 Pointer，
+    直接具名在表达式位即调用；转发恒成立）。 }
+  LOnSkip :=
+    procedure(const AName, AReason: string)
+    begin
+      GChainOnSkip(AName, AReason);
+    end;
   try
-    BuildProductionChain(P, Names, nil, AssemblySilentHooks, @GChainOnSkip);
+    BuildProductionChain(P, Names, nil, AssemblySilentHooks, LOnSkip);
   except
     on E: Exception do
       Fired := Pos('skip:no-such-provider-xyz', E.Message) > 0;
@@ -3401,6 +3410,278 @@ begin
       Raised := True;
   end;
   CheckTrue(Raised, 'nil main rejected');
+end;
+
+{ R-series T-PR4b/c/d 诚实事件腿：经出货装配口直驱（Assemble 入参钩子 +
+  BuildProductionChain 活链），不绕测、不硬编码、不重实现链。
+  调参桩实现 IResilienceTuning 最小面；慢腿包装睡眠后委托（hedge 确定性触发）。
+  FPC program 文件级 helper 与 TFlakyHintProvider 同块同形。 }
+type
+  TTestTuningStub = class(TInterfacedObject, IResilienceTuning)
+  private
+    FRate: Double;
+    FBurst: Double;
+    FMaxWaitMs: Int64;
+    FHedgeMs: Int64;
+  public
+    constructor Create(ARate, ABurst: Double; AMaxWaitMs, AHedgeMs: Int64);
+    function GetInt(const AKey: string; ADefault: Int64): Int64;
+    function GetFloat(const AKey: string; ADefault: Double): Double;
+  end;
+
+  TSlowAgentWrapper = class(TInterfacedObject, IAgentProvider)
+  private
+    FInner: IAgentProvider;
+    FDelayMs: Integer;
+  public
+    constructor Create(const AInner: IAgentProvider; ADelayMs: Integer);
+    function GetName: string;
+    function Complete(const AReq: nextpas.core.agent.base.TCompletionRequest): nextpas.core.agent.base.TMessage; overload;
+    function Complete(const AReq: nextpas.core.agent.base.TCompletionRequest;
+      const AToken: IAsyncCancellationToken): nextpas.core.agent.base.TMessage; overload;
+    function Stream(const AReq: nextpas.core.agent.base.TCompletionRequest): IAgentCompletion; overload;
+    function Stream(const AReq: nextpas.core.agent.base.TCompletionRequest;
+      const AToken: IAsyncCancellationToken): IAgentCompletion; overload;
+  end;
+
+constructor TTestTuningStub.Create(ARate, ABurst: Double; AMaxWaitMs, AHedgeMs: Int64);
+begin
+  inherited Create;
+  FRate := ARate;
+  FBurst := ABurst;
+  FMaxWaitMs := AMaxWaitMs;
+  FHedgeMs := AHedgeMs;
+end;
+
+function TTestTuningStub.GetInt(const AKey: string; ADefault: Int64): Int64;
+begin
+  if AKey = 'provider.hedge_delay_ms' then
+    Exit(FHedgeMs);
+  if AKey = 'provider.throttle_max_wait_ms' then
+    Exit(FMaxWaitMs);
+  Result := ADefault;
+end;
+
+function TTestTuningStub.GetFloat(const AKey: string; ADefault: Double): Double;
+begin
+  if AKey = 'provider.rate_per_second' then
+    Exit(FRate);
+  if AKey = 'provider.rate_burst' then
+    Exit(FBurst);
+  Result := ADefault;
+end;
+
+constructor TSlowAgentWrapper.Create(const AInner: IAgentProvider; ADelayMs: Integer);
+begin
+  inherited Create;
+  FInner := AInner;
+  FDelayMs := ADelayMs;
+end;
+
+function TSlowAgentWrapper.GetName: string;
+begin
+  Result := 'slow(' + FInner.GetName + ')';
+end;
+
+function TSlowAgentWrapper.Complete(const AReq: nextpas.core.agent.base.TCompletionRequest): nextpas.core.agent.base.TMessage;
+begin
+  Result := Complete(AReq, nil);
+end;
+
+function TSlowAgentWrapper.Complete(const AReq: nextpas.core.agent.base.TCompletionRequest;
+  const AToken: IAsyncCancellationToken): nextpas.core.agent.base.TMessage;
+begin
+  Sleep(FDelayMs);
+  Result := FInner.Complete(AReq, AToken);
+end;
+
+function TSlowAgentWrapper.Stream(const AReq: nextpas.core.agent.base.TCompletionRequest): IAgentCompletion;
+begin
+  Result := Stream(AReq, nil);
+end;
+
+function TSlowAgentWrapper.Stream(const AReq: nextpas.core.agent.base.TCompletionRequest;
+  const AToken: IAsyncCancellationToken): IAgentCompletion;
+begin
+  Sleep(FDelayMs);
+  Result := FInner.Stream(AReq, AToken);
+end;
+
+{ 出货 fallback 腿：首家 500 可重试错 → OnSwitch(1,'good') → 次家 200 恢复。
+  经 AssembleResilientAgentProvider(hooks 入参重载) 直驱，文本与事件双断言。 }
+procedure TestProductionFallbackSwitchEvent;
+var
+  PBad, PGood: TResponsesProvider;
+  Chain: array of IAgentProvider;
+  H: TAssemblyResilienceHooks;
+  F: IAgentProvider;
+  Req: nextpas.core.agent.base.TCompletionRequest;
+  M: nextpas.core.agent.base.TMessage;
+  Fired: Boolean;
+  GotIndex: Integer;
+  GotName: string;
+begin
+  PBad := TResponsesProvider.Create('gpt-bad');
+  PBad.SetStream(False);
+  PBad.SetScriptedResponse(500, 'boom');
+  PGood := TResponsesProvider.Create('gpt-good');
+  PGood.SetStream(False);
+  PGood.SetScriptedResponse(200,
+    '{"output":[{"type":"message","content":[{"type":"output_text",' +
+    '"text":"recovered"}]}],"usage":{"input_tokens":1,"output_tokens":1,' +
+    '"total_tokens":2}}');
+  Fired := False;
+  GotIndex := -1;
+  GotName := '';
+  H := AssemblySilentHooks;
+  H.OnSwitch :=
+    procedure(AIndex: Integer; const AProviderName: string;
+      AErrCode: nextpas.core.agent.base.TAgentErrorCode; const AErrMsg: string)
+    begin
+      Fired := True;
+      GotIndex := AIndex;
+      GotName := AProviderName;
+    end;
+  SetLength(Chain, 2);
+  Chain[0] := BridgeLLMProvider(PBad, 'bad');
+  Chain[1] := BridgeLLMProvider(PGood, 'good');
+  F := AssembleResilientAgentProvider(nil, Chain, H);
+  Req := nextpas.core.agent.base.TCompletionRequest.New('gpt-good')
+    .WithUserText('hi');
+  M := F.Complete(Req);
+  CheckEqual('recovered',
+    nextpas.core.agent.base.MessageText(M), 'fallback recovers');
+  CheckTrue(Fired, 'switch event fired');
+  CheckEqual(Int64(1), Int64(GotIndex), 'switch to index 1');
+  CheckEqual('good', GotName, 'switch to good');
+end;
+
+{ 出货 throttle 腿：rate=50/burst=1 下两连 Complete，第二跳必等待并触发 OnWait。
+  经 AssembleResilientAgentProvider(调参桩) 直驱，等待计数与结果双断言。 }
+procedure TestProductionThrottleWaitEvent;
+var
+  P: TResponsesProvider;
+  Chain: array of IAgentProvider;
+  Tuning: IResilienceTuning;
+  H: TAssemblyResilienceHooks;
+  F: IAgentProvider;
+  Req: nextpas.core.agent.base.TCompletionRequest;
+  M: nextpas.core.agent.base.TMessage;
+  WaitFired: Boolean;
+  WaitNo: Integer;
+  WaitMs: Int64;
+begin
+  P := TResponsesProvider.Create('gpt-t');
+  P.SetStream(False);
+  P.SetScriptedResponse(200,
+    '{"output":[{"type":"message","content":[{"type":"output_text",' +
+    '"text":"throttled-ok"}]}],"usage":{"input_tokens":1,"output_tokens":1,' +
+    '"total_tokens":2}}');
+  Tuning := TTestTuningStub.Create(50.0, 1.0, 30000, 0);
+  WaitFired := False;
+  WaitNo := 0;
+  WaitMs := -1;
+  H := AssemblySilentHooks;
+  H.OnWait :=
+    procedure(AWaitNo: Integer; ANextRetryAfterMs: Int64)
+    begin
+      WaitFired := True;
+      WaitNo := AWaitNo;
+      WaitMs := ANextRetryAfterMs;
+    end;
+  SetLength(Chain, 1);
+  Chain[0] := BridgeLLMProvider(P, 't');
+  F := AssembleResilientAgentProvider(Tuning, Chain, H);
+  Req := nextpas.core.agent.base.TCompletionRequest.New('gpt-t')
+    .WithUserText('hi');
+  M := F.Complete(Req);
+  CheckEqual('throttled-ok',
+    nextpas.core.agent.base.MessageText(M), 'first ok');
+  M := F.Complete(Req);
+  CheckEqual('throttled-ok',
+    nextpas.core.agent.base.MessageText(M), 'second ok');
+  CheckTrue(WaitFired, 'wait event fired');
+  CheckTrue(WaitNo >= 1, 'wait count');
+  CheckTrue(WaitMs >= 0, 'wait ms');
+end;
+
+{ 出货 hedge 腿：慢腿 300ms + hedge_delay 50ms，OnHedged 必触发且结果正确。
+  经 AssembleResilientAgentProvider(调参桩) 直驱，触发延迟与文本双断言。 }
+procedure TestProductionHedgeFiredEvent;
+var
+  P: TResponsesProvider;
+  Slow: IAgentProvider;
+  Chain: array of IAgentProvider;
+  Tuning: IResilienceTuning;
+  H: TAssemblyResilienceHooks;
+  F: IAgentProvider;
+  Req: nextpas.core.agent.base.TCompletionRequest;
+  M: nextpas.core.agent.base.TMessage;
+  HedgeFired: Boolean;
+  HedgeMs: Int64;
+begin
+  P := TResponsesProvider.Create('gpt-h');
+  P.SetStream(False);
+  P.SetScriptedResponse(200,
+    '{"output":[{"type":"message","content":[{"type":"output_text",' +
+    '"text":"hedged-ok"}]}],"usage":{"input_tokens":1,"output_tokens":1,' +
+    '"total_tokens":2}}');
+  Slow := TSlowAgentWrapper.Create(BridgeLLMProvider(P, 'slow'), 300);
+  Tuning := TTestTuningStub.Create(0, 1.0, 30000, 50);
+  HedgeFired := False;
+  HedgeMs := -1;
+  H := AssemblySilentHooks;
+  H.OnHedged :=
+    procedure(ADelayMs: Int64)
+    begin
+      HedgeFired := True;
+      HedgeMs := ADelayMs;
+    end;
+  SetLength(Chain, 1);
+  Chain[0] := Slow;
+  F := AssembleResilientAgentProvider(Tuning, Chain, H);
+  Req := nextpas.core.agent.base.TCompletionRequest.New('gpt-h')
+    .WithUserText('hi');
+  M := F.Complete(Req);
+  CheckEqual('hedged-ok',
+    nextpas.core.agent.base.MessageText(M), 'hedge result ok');
+  CheckTrue(HedgeFired, 'hedge fired');
+  CheckEqual(Int64(50), HedgeMs, 'hedge delay');
+end;
+
+{ 出货活链腿：非零配置（hedge 1500ms）下 BuildProductionChain 必返活链
+  （非 AMain 本体），且经活链 ChatCompletion 可排出文本与终帧。
+  零配置直通由 TestProductionStaysDirect / TestProductionChainValidation 钉住。 }
+procedure TestProductionChainLiveWrapper;
+var
+  P, W: TLLMProvider;
+  Tuning: IResilienceTuning;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  C: ILLMCompletion;
+  D: TStreamDelta;
+  GotText, GotEnd: Boolean;
+begin
+  EnsureFakeRegistered;
+  P := ResolveProvider('fake');
+  Tuning := TTestTuningStub.Create(0, 1.0, 30000, 1500);
+  W := BuildProductionChain(P, [], Tuning, AssemblySilentHooks, nil);
+  CheckTrue(W <> P, 'non-zero config returns live chain');
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  C := W.ChatCompletion(Msgs, Tools);
+  GotText := False;
+  GotEnd := False;
+  while C.NextDelta(D) do
+  begin
+    if D.Kind = sdkTextDelta then
+      GotText := GotText or (D.Text <> '');
+    if D.Kind = sdkMessageEnd then
+      GotEnd := True;
+  end;
+  CheckTrue(GotText, 'live chain yields text');
+  CheckTrue(GotEnd, 'live chain ends');
 end;
 
 
@@ -8282,6 +8563,10 @@ begin
   T.Test('R resilience cache sentinel', @TestResilienceCacheSentinel);
   T.Test('R chain hooks overload', @TestResilientChainHooksOverload);
   T.Test('R production chain validation', @TestProductionChainValidation);
+  T.Test('R production fallback switch event', @TestProductionFallbackSwitchEvent);
+  T.Test('R production throttle wait event', @TestProductionThrottleWaitEvent);
+  T.Test('R production hedge fired event', @TestProductionHedgeFiredEvent);
+  T.Test('R production chain live wrapper', @TestProductionChainLiveWrapper);
   T.Test('R classification table', @TestClassificationTable);
   T.Test('R gateway classify', @TestGatewayClassify);
   T.Test('R gateway headers', @TestGatewayHeaders);

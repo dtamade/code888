@@ -15,7 +15,7 @@ unit code888.provider.assemble;
  * 漂移修复 2026-08-16：原读裸 ANTHROPIC_*/OPENAI_*，与 doctor 的 CODE888_* 检查不一致。
  *}
 
-{$mode objfpc}{$H+}
+{$I nextpas.core.settings.inc}
 
 interface
 
@@ -87,7 +87,7 @@ function AssembleResilientAgentProvider(const ACfg: IResilienceTuning;
   零配置（空名单 + 缺省调参）返回 AMain 本体直通（非 core 包装），
   `TestProductionStaysDirect` 谓词保持。 }
 type
-  TAssemblySkipEvent = procedure(const AName, AReason: string);
+  TAssemblySkipEvent = reference to procedure(const AName, AReason: string);
 function BuildProductionChain(AMain: TLLMProvider; const ANames: array of string;
   const ATuning: IResilienceTuning; const AHooks: TAssemblyResilienceHooks;
   const AOnSkip: TAssemblySkipEvent): TLLMProvider;
@@ -389,18 +389,21 @@ var
   Chain: array of IAgentProvider;
   I: Integer;
   P: TLLMProvider;
+  Assembled: IAgentProvider;
 begin
-  { 零配置恒直通：空名单 + 缺省调参（nil tuning 或三键皆缺省）即返本体。
-    调参缺省判定：hedge≤0 且 rate≤0（throttle 关闭）——fallback 名单空已确。 }
+  { nil 主路恒拒（零配置直通前置——空名单 + nil 主路不得静默返 nil，
+    调用方 fail-closed；TestProductionChainValidation 钉住）。 }
+  if AMain = nil then
+    raise EInvalidArgument.Create('BuildProductionChain: main provider is required');
+  { 零配置恒直通：空名单 + 缺省调参（nil tuning 或两键皆缺省）即返本体。
+    调参缺省判定：hedge≤0 且 rate≤0（throttle 关闭）——fallback 名单空已确。
+    TestProductionStaysDirect 钉住此谓词。 }
   if (Length(ANames) = 0) and ((ATuning = nil) or
     ((ATuning.GetInt('provider.hedge_delay_ms', 0) <= 0) and
      (ATuning.GetFloat('provider.rate_per_second', 0) <= 0))) then
     Exit(AMain);
   SetLength(Chain, 1);
-  Chain[0] := nil;
-  { 主路恒首位：AMain 经桥直入（nil 主路即 EInvalidArgument，调用方前置保证） }
-  if AMain = nil then
-    raise EInvalidArgument.Create('BuildProductionChain: main provider is required');
+  { 主路恒首位：AMain 经桥直入 }
   Chain[0] := BridgeLLMProvider(AMain, 'main');
   for I := 0 to High(ANames) do
   begin
@@ -419,12 +422,12 @@ begin
     SetLength(Chain, Length(Chain) + 1);
     Chain[High(Chain)] := BridgeLLMProvider(P, ANames[I]);
   end;
-  { 链内恒≥1（主路）：真链经 AssembleResilientAgentProvider 构造（core 域），
-    本函数返 AMain 占位——旧栈 TLLMProvider 生产路径保持直调（零配置直通语义
-    由 TestProductionStaysDirect 钉住；R4 延期项已关闭 T-PR4d）；链的持有与调用由 T-PR4b 接线点完成（见 cluster/request 侧），
-    本函数只做名单校验 + 跳过事件 + 直通判定。真 core 链需要时调用方直接用
-    AssembleResilientAgentProvider(ChainWithBridge)，本函数不代持。 }
-  Result := AMain;
+  { 链内恒≥1（主路）：真链经 AssembleResilientAgentProvider 构造（core 域，
+    调参 + 钩子入参化），再经反向桥 ChainToLLMProvider 回包旧栈 TLLMProvider
+    （生产消费面：cluster/hosts 只会旧栈调用）。零配置已上确直通；
+    非零配置恒返活链（非 AMain 本体）——T-PR4b 接线点经此拿韧性链。 }
+  Assembled := AssembleResilientAgentProvider(ATuning, Chain, AHooks);
+  Result := ChainToLLMProvider(Assembled, 'production');
 end;
 
 { R4 桥接说明：TLLMProvider（code888.provider，基于 ILLMCompletion/StreamDelta+core.http）
@@ -432,8 +435,9 @@ end;
   类型域不兼容，无隐式转换。跨域经 code888.provider.agentbridge 薄封装
   （TLLMProvider → IAgentProvider：请求词表翻译 + delta 逐项转码 + 错误映射 +
   取消直达；门测经 core fallback 兑现切换），再叠 core 韧性装饰器。
-  运行时零配置装配保持直调（TestProductionStaysDirect 钉住；R4 延期项已关闭——
-  去重/费用语义见 CONTRACT R4 收官注记），OnSwitch/OnWait/OnHedged 经
+  生产接线经 BuildProductionChain 活链（TRuntimeCluster.CreateConfiguredProvider
+  消费：快照名单/调参 + 事件进 FCRetry 轨迹；去重/费用语义见 CONTRACT R4 收官注记），
+  零配置恒直通由 TestProductionStaysDirect 钉住，OnSwitch/OnWait/OnHedged 经
   TAssemblyResilienceHooks 入参注入（nil=静默）。
   当前 C2 已以 IAgentProvider 新栈实现并可编译；C3/C4 同栈已就绪，旧栈经桥可用。 }
 
