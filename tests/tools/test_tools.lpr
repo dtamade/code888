@@ -4926,11 +4926,18 @@ begin
   CheckEqual(Int64(120000), ExecTimeoutCpuMin(120000, 0, 5), 'zero config keeps');
 end;
 
-{ L6 codeServer888 §5b：内存帽真杀伤——64M 布防下爆内存子进程异常死亡，
-  回具名 out-of-memory 失败，引擎继续服务（后跟 echo 直通）。
-  载荷为单二进制无链符（`python3 -c 'bytearray(150M)'`：150M 分配在 64M
-  布防下 MemoryError 退出 1，0.1s 级；链符（;|$(）一律被 HasCommandChain
-  拒，故不用 shell 管道形）。缺 python3 或非支持宿主即 skip。 }
+{ L6 codeServer888 §5b（2026-10-04 S0/S1 修正版）：内存帽死亡分类——
+  阳性：abort 类信号死亡（`python3 -c "__import__('os').abort()"`，
+  exit 134 = SIGABRT；现实中 V8/Rust 分配失败 abort 即此类死亡；
+  waitpid 下它与内核 OOM-killer SIGKILL 不可区分，出厂分类契约即
+  “已布防 + 非我方击杀 + 信号死亡 ⇒ OOM”）在 64M 布防下回具名
+  out-of-memory 失败；同一帽 demonstrably 已布防（下条 bytearray
+  分配被内核拒绝）。
+  阴性：同一布防下 `bytearray(150M)`（MemoryError exit 1）与 `exit(1)`
+  均为普通失败——文面无 out-of-memory（旧分类器误标，S0 根因）。
+  载荷均为单二进制无链符（`HasCommandChain` 拒 `&|;$()` `` ` `` `>`；
+  纯括号合法；双引号 -c 体经 TokenizeCommandLine InD 去壳，
+  单引号嵌套在双引号体内合法）。缺 python3 或非支持宿主即 skip。 }
 procedure TestExecMemCapKillsChildReal;
 var
   ECtx: TExecCtx;
@@ -4957,9 +4964,28 @@ begin
     CheckTrue(True, 'python3 missing skip');
     Exit;
   end;
+  { 阳性（信号死亡 ⇒ 具名 OOM）：abort 退出 134，文面具名 + 点帽值。 }
+  TryJsonParse('{"command":"python3 -c \"__import__(''os'').abort()\""}', Doc);
+  CheckTrue(Assigned(Doc), 'parse abort ok');
+  CheckFalse(ToolExec(ECtx, Doc.Root, Res), 'abort runs to verdict');
+  CheckFalse(Res.Ok, 'abort result not ok');
+  CheckTrue(Pos('out of memory', string(Res.Error)) > 0, 'abort named OOM');
+  CheckTrue(Pos('64MB', string(Res.Error)) > 0, 'abort names the limit');
+  { 阴性一（退出码路径无证据 ⇒ 非 OOM）：150M 分配被帽拒绝，
+    MemoryError exit 1，但文面永不具名 OOM（旧分类器此处误标）。 }
+  TryJsonParse('{"command":"python3 -c ''bytearray(150000000)''"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse hog ok');
+  CheckFalse(ToolExec(ECtx, Doc.Root, Res), 'hog runs to verdict');
   CheckFalse(Res.Ok, 'hog result not ok');
-  CheckTrue(Pos('out of memory', string(Res.Error)) > 0, 'hog named OOM');
-  CheckTrue(Pos('64MB', string(Res.Error)) > 0, 'hog names the limit');
+  CheckTrue(Pos('out of memory', string(Res.Error)) = 0,
+    'hog exit-1 not mislabeled OOM');
+  { 阴性二（普通 exit 1 ⇒ 非 OOM）：同一布防，无链符单语句。 }
+  TryJsonParse('{"command":"python3 -c ''exit(1)''"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse exit1 ok');
+  CheckFalse(ToolExec(ECtx, Doc.Root, Res), 'exit1 runs to verdict');
+  CheckFalse(Res.Ok, 'exit1 result not ok');
+  CheckTrue(Pos('out of memory', string(Res.Error)) = 0,
+    'plain exit-1 not mislabeled OOM');
   { 引擎继续服务：同一窄片配界内 echo 直通。 }
   TryJsonParse('{"command":"echo engine-still-serving"}', Doc);
   CheckTrue(Assigned(Doc), 'parse alive ok');

@@ -160,6 +160,8 @@ type
       const AInput: string): TPermissionContext;
     function AcquireToolCtx: TToolContext;
     function AcquireExecCtx: TExecCtx;
+    function FireHook(AType: THookType; const AKind: string;
+      const APayload: string): THookFireResult;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
       out AApproved: Boolean; out AFeedback: string): Boolean;
@@ -800,6 +802,12 @@ begin
   { L6 T2：嵌套生产窄片出口（与 TurnHost 同源 env 覆盖）。 }
   FOps.InjectCtx;
   Result := FShared.Env.BuildExecCtx(FOps.AcquireCtx);
+end;
+
+function TRuntimeSubagentHost.FireHook(AType: THookType; const AKind: string;
+  const APayload: string): THookFireResult;
+begin
+  Result := FShared.Env.FireHook(AType, AKind, APayload);
 end;
 
 function TRuntimeSubagentHost.HasConfirmCallback: Boolean;

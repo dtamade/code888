@@ -539,8 +539,9 @@ begin
     AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'timed out after ' + IntToStr(LTimeoutMs) + 'ms');
     Exit(False);
   end;
-  { L6 OOM 具名（T3）：布防上限下被杀——超时/取消已在上游判定，此处恒为
-    资源耗尽类死亡；永不伪装超时/退出码。hook part 见 hooks 触发面。 }
+  { L6 OOM 具名（T3；S0 修正：OutOfMemory 仅信号死亡置位，退出码路径
+    无证据恒 False 走下部分支）——超时/取消已在上游判定；永不伪装
+    超时/退出码。hook part 见 hooks 触发面。 }
   if Out.OutOfMemory then
   begin
     if Out.StdErr <> '' then ErrOut := Out.StdErr else ErrOut := Out.StdOut;

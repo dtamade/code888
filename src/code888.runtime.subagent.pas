@@ -33,7 +33,8 @@ uses
   code888.runtime.subagent.seeds,
   code888.tools.base,
   code888.tools.exec,
-  code888.workspace.permission;
+  code888.workspace.permission,
+  code888.hooks;
 
 type
   { turn 旧取消源 → 异步令牌视图（K2.4a：薄包装转发，单源为
@@ -144,6 +145,9 @@ type
     { L6 T2：嵌套窄片快照（env 覆盖经 TRuntimeSubagentHost；fake 宿主无 env，
       投影走 Resolve 缺省并在实现处注释） }
     function AcquireExecCtx: TExecCtx;
+    { L6：嵌套窄路 OOM 具名失败观测出口（与 turn 同形 htPostToolUse/kind 'oom_killed'；仅通知不裁决） }
+    function FireHook(AType: THookType; const AKind: string;
+      const APayload: string): THookFireResult;
     function HasConfirmCallback: Boolean;
     { 确认回调询问；False=回调本身失败 }
     function ConfirmAsk(const AName, AReason: string;
@@ -378,6 +382,7 @@ uses
   code888.runtime.retry,
   code888.runtime.sched,
   code888.tools,
+  code888.tools.errors,
   code888.tools.planmode,
   code888.tools.registry;
 
@@ -1195,6 +1200,10 @@ begin
         else
           ToolRes := MakeToolResultError(SubCalls[I].Id, esExecuting, 'tool returned false');
       end;
+      { L6：OOM 具名失败专属观测（与 turn 同形 htPostToolUse/kind 'oom_killed'；普通 tool_result 由调用方承载，此处仅补通知） }
+      if (not ToolRes.Ok) and IsOomToolError(ToolRes.Error) then
+        AH.FireHook(htPostToolUse, 'oom_killed',
+          HookPayloadOomKilled(SubCalls[I].Name, LExecSnap.ExecMemLimitMb, ToolRes.Error));
       TruncateToolResult(ToolRes);
       SubParts[I] := MakeToolResultPart(ToolRes);
     end;
@@ -1283,6 +1292,8 @@ type
     function AcquireToolCtx: TToolContext;
     { P1-B2 窄投影（本类新增，非接口：FBase 快照零拷贝投影；worker 按域取片） }
     function AcquireExecCtx: TExecCtx;
+    function FireHook(AType: THookType; const AKind: string;
+      const APayload: string): THookFireResult;
     function AcquireNetCtx: TNetCtx;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
@@ -1426,6 +1437,12 @@ function TTeamMemberHost.AcquireExecCtx: TExecCtx;
 begin
   { L6 T2：经基座窄片直达（真宿主 env 覆盖已在内；fake 基座投影走缺省）。 }
   Result := FBase.AcquireExecCtx;
+end;
+
+function TTeamMemberHost.FireHook(AType: THookType; const AKind: string;
+  const APayload: string): THookFireResult;
+begin
+  Result := FBase.FireHook(AType, AKind, APayload);
 end;
 
 function TTeamMemberHost.AcquireNetCtx: TNetCtx;

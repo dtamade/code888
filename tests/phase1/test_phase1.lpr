@@ -8689,6 +8689,8 @@ type
       const AInput: string): TPermissionContext;
     function AcquireToolCtx: TToolContext;
     function AcquireExecCtx: TExecCtx;
+    function FireHook(AType: THookType; const AKind: string;
+      const APayload: string): THookFireResult;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
       out AApproved: Boolean; out AFeedback: string): Boolean;
@@ -8889,6 +8891,12 @@ function TK78StubHost.AcquireExecCtx: TExecCtx;
 begin
   { L6 T2：stub 无 env，投影走 Resolve 缺省（生产经 TRuntimeSubagentHost 覆盖）。 }
   Result := ExecCtxFromToolCtx(Default(TToolContext));
+end;
+
+function TK78StubHost.FireHook(AType: THookType; const AKind: string;
+  const APayload: string): THookFireResult;
+begin
+  Result := hfrContinue;
 end;
 
 function TK78StubHost.HasConfirmCallback: Boolean;

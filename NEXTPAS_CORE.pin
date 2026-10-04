@@ -1,8 +1,8 @@
 # nextpas.core 可复现 pin（单源；权威说明见 docs/nextpas-core-bridge.md §2.4）
 # 升级 core：git -C <nextPas> rev-parse HEAD 取全哈希后显式改 rev（禁分支名/缩写），date 取同提交 short 日期。
 origin=https://github.com/dtamade/nextPas.git
-# 2026-10-04 L6 工具管控内核反哺之二（631cdda6，group-means-group；
-# 超时/取消/输出上限击杀在已布防时走 KillTree，含孙进程回收；
-# code888 侧 T1 经此语义传帽，见 docs/remediation.md L6 章）。
-rev=631cdda611947e33afc779ac9dbe65fbd87e650c
+# 2026-10-04 L6 工具管控内核反哺之三（1e22f5e4，OOM 分类仅信号死亡；
+# 已布防退出码非零不再置 OutOfMemory（误标普通失败并遮蔽 ExitCode 分支），
+# 见 goal plan ## Deviations S0；core worktree 已清，主仓 main 已 FF。）
+rev=1e22f5e49f2167215100021f2a2047526e03bb6e
 date=2026-10-04
