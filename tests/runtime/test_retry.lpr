@@ -194,6 +194,45 @@ begin
   Child := nil;
 end;
 
+{ R-series T-PR7：RateLimit 明细进事件载荷。有则 `rl_<name>` 落载荷，无则缺席
+  （不臆造）；空明细数组与旧 AppendRetryEvent 同形。 }
+procedure TestRetryEventDetail;
+var
+  R: TRuntimeRetry;
+  Sess: TSession;
+  E: ELLMError;
+  N0: Integer;
+  P: string;
+begin
+  R := TRuntimeRetry.Create;
+  try
+    Sess := TSession.Create('retry-detail');
+    try
+      R.BindSession(Sess);
+      E := ELLMError.CreateExRetry(lecRateLimited, 'HTTP 429', 1200);
+      try
+        N0 := Sess.EventCount;
+        R.AppendRetryEventDetail(E, 1, 2, 1200,
+          ['limit=requests', 'remaining=0', 'reset=60']);
+        CheckEqual(Int64(N0 + 1), Int64(Sess.EventCount), 'detail event');
+        P := string(Sess.GetEvent(Sess.EventCount - 1).Payload);
+        CheckTrue(Pos('"rl_limit":"requests"', P) > 0, 'rl limit');
+        CheckTrue(Pos('"rl_remaining":"0"', P) > 0, 'rl remaining');
+        CheckTrue(Pos('"rl_reset":"60"', P) > 0, 'rl reset');
+        R.AppendRetryEventDetail(E, 1, 2, 1200, []);
+        P := string(Sess.GetEvent(Sess.EventCount - 1).Payload);
+        CheckTrue(Pos('"rl_', P) = 0, 'absent not fabricated');
+      finally
+        E.Free;
+      end;
+    finally
+      Sess.Free;
+    end;
+  finally
+    R.Free;
+  end;
+end;
+
 procedure TestEmitEvent;
 var
   R: TRuntimeRetry;
@@ -365,6 +404,7 @@ begin
   T.Test('cancel-aware wait single source', @TestWaitShared);
   T.Test('cancel view delegates single source', @TestCancelViewDelegatesSingleSource);
   T.Test('emit event and note', @TestEmitEvent);
+  T.Test('R retry event rate-limit detail', @TestRetryEventDetail);
   T.Test('hosts five via base shared executor', @TestHostsBaseFive);
   T.Test('main sub parity', @TestMainSubParity);
   if not T.Run then

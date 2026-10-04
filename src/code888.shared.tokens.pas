@@ -33,9 +33,9 @@ function FormatTokensCompact(const AValue: Int64): string;
  *   （http 非 200 排空 + WaitSettled 上限；泵侧不二次等待，避免双重计时）。
  *
  * 抖动与帽与预算联动（本契约只等待已算好的 DelayMs，零重复计算）：
- * - 抖动：runtime BackoffMs 具 10% 确定性抖动，provider LLMRetryBackoffMs
- *   v1 无抖动（单用户 agent 防惊群价值低，锚 codex 指数序）；抖动在延迟
- *   计算侧收敛，本等待不重算。
+ * - 抖动：退避数学单源 `provider.LLMBackoffCoreMs`（指数 + 确定性 hash ±10%，
+ *   R-series T-PR1 收敛；runtime `BackoffMs` 为薄转发，同输入同输出可复现）；
+ *   抖动在延迟计算侧收敛，本等待不重算。
  * - 帽：kLLMRetryCapMs = CODE888_LLM_RETRY_CAP_MS(10000) 为退避与
  *   Retry-After 提示同帽（LLMClampRetryHintMs/ClampHintMs 单源；>10s 窗
  *   宁烧预算不冻 UI；<0 哨兵透传回退退避）。

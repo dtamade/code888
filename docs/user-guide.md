@@ -66,6 +66,7 @@ git --version && make --version
 - `--output-last-message`：只打印末条 assistant（B177：解析即剥离，plain 缺省本就只打末条；analyze 外带旗 → 退出 1）
 - `--provider <name>`：模型供应商（B186：`fake|anthropic|openai|openai_compat|openai_responses|replay`；仅 analyze 消费，缺省 fake；未知名/缺 key/显式空 → 退出 1；真供应商密钥走 `CODE888_*_API_KEY` 环境变量；B188：生效名记入会话，同会话续跑（`-c`/`-r`/`-s`）omit 即继承不断模型，显式与记录冲突 → 退出 1）
 - `model.small_provider`：config 键（P2 刀 12：cheap 路提供方名，仅 analyze 消费；未配则压缩走主路；坏名 → 退出 1；例：`[model]` 下 `small_provider = "fake"`）
+- 韧性供给链 config 键（R-series：`provider.retry_max/_initial_delay_ms/_max_delay_ms` 重试预算；`provider.fallback` 名单（`["openai_compat"]` 形，主路故障时切换，坏名跳过）；`provider.rate_per_second/_burst/_max_wait_ms` 客户端限流（`rate>0` 才开启）；`provider.hedge_delay_ms` 对冲延迟（`>0` 才开启，主路超期并发第二路取先达，**双倍 token 成本由本 opt-in 表达，事件可审计**）；零配置行为零变化）
 - `--stdio`：LSP 传输旗标（仅 `server lsp` 有意义）
 
 ## 3. 退出码

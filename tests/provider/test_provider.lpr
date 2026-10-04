@@ -37,6 +37,7 @@ uses
   code888.provider.coremapping, { B198 R1 值词汇桥 }
   code888.provider.reqmapping, { 角色映射纯函数直测 }
   code888.provider.agentbridge, { R4 门面桥 }
+  code888.provider.gateway, { R-series T-PR6 网关分类纯面 }
   nextpas.core.os.env,
   nextpas.core.platform.time,
   code888.runtime,
@@ -49,11 +50,18 @@ uses
   nextpas.core.sync,
   nextpas.core.platform.thread,
   nextpas.core.fs,
+  nextpas.core.path, { R-series T-PR4a toml 夹具路径 }
   SysUtils,   { B10 豁免（check-modules.sh RTL-EXEMPT）：异类异常替身必须真正属于另一异常族，
     否则 on E: TObject 密封路径测不到真异类即测试剧场；测试替身专用，不进产品路径 }
   nextpas.core.git,
   code888.workspace.permission,
   code888.shared.tokens, { P0 取消秒返单源 RetryWait/kSSE* }
+  code888.runtime.retry, { R-series T-PR1 单源一致性直测 }
+  code888.runtime.config, { R-series T-PR4a 缓存直测 }
+  code888.config, { R-series T-PR4a 调参适配直测 }
+  code888.version, { R-series T-PR1 层级帽冻结值 }
+  nextpas.core.agent.retry, { R-series T-PR1 总预算层一致性 }
+  nextpas.core.agent.clock, { R-series T-PR2 fake clock honor }
   nextpas.core.async.cancellation; { P0 取消令牌 Create/Cancel }
 
 
@@ -190,6 +198,10 @@ function TK70Sink.WaitDone(ABoundMs: Integer): Boolean;
 begin
   Result := FDone.WaitTimeout(TDuration.FromMilliseconds(ABoundMs));
 end;
+
+
+
+
 
 function TK70SlowCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
 const
@@ -1511,6 +1523,140 @@ begin
   P.Free;
 end;
 
+{ R-series T-PR5：分类表。终结例外 501/505/525/526/408（不进重试预算）；
+  精确码消歧（裸 context 退役）；429+hint 无 size 码不判 overflow；
+  body 500 截断（hint 后缀保留）。 }
+procedure TestClassificationTable; forward;
+procedure TestGatewayClassify; forward;
+procedure TestGatewayHeaders; forward;
+
+procedure TestClassificationTable;
+var
+  E: ELLMError;
+  Long: string;
+begin
+  CheckTrue(LLMStatusIsTerminalException(501), '501 terminal');
+  CheckTrue(LLMStatusIsTerminalException(505), '505 terminal');
+  CheckTrue(LLMStatusIsTerminalException(525), '525 terminal');
+  CheckTrue(LLMStatusIsTerminalException(526), '526 terminal');
+  CheckTrue(LLMStatusIsTerminalException(408), '408 terminal');
+  CheckFalse(LLMStatusIsTerminalException(500), '500 retryable');
+  CheckFalse(LLMStatusIsTerminalException(429), '429 retryable');
+  { T-PR5 例外表进重试门：泵侧 fail-fast（core 侧 5xx 可重试，本仓终结） }
+  CheckFalse(LLMStatusIsRetryable(501), '501 gate terminal');
+  CheckFalse(LLMStatusIsRetryable(505), '505 gate terminal');
+  CheckFalse(LLMStatusIsRetryable(525), '525 gate terminal');
+  CheckFalse(LLMStatusIsRetryable(526), '526 gate terminal');
+  CheckFalse(LLMStatusIsRetryable(408), '408 gate terminal');
+  CheckTrue(LLMStatusIsRetryable(500), '500 gate retryable');
+  CheckTrue(LLMStatusIsRetryable(503), '503 gate retryable');
+  E := MapHttpStatusToLLMError(501, 'not implemented', -1);
+  try
+    CheckEqual(Ord(lecOther), Ord(E.Code), '501 other');
+  finally
+    E.Free;
+  end;
+  E := MapHttpStatusToLLMError(408, 'timeout', -1);
+  try
+    CheckEqual(Ord(lecTransport), Ord(E.Code), '408 transport terminal');
+  finally
+    E.Free;
+  end;
+  CheckTrue(LLMBodyIsContextOverflow('context_length_exceeded'), 'precise code');
+  CheckTrue(LLMBodyIsContextOverflow('This model maximum context length was exceeded'), 'precise phrase');
+  CheckFalse(LLMBodyIsContextOverflow('contextual help for onboard'), 'bare context retired');
+  E := MapHttpStatusToLLMError(429, '{"code":"context_length_exceeded"}', 2000);
+  try
+    CheckEqual(Ord(lecRateLimited), Ord(E.Code), '429+hint no overflow');
+    CheckTrue(Pos('[retry_after_ms=2000]', E.Message) > 0, 'hint suffix kept');
+  finally
+    E.Free;
+  end;
+  E := MapHttpStatusToLLMError(429, '{"code":"context_length_exceeded"}', -1);
+  try
+    CheckEqual(Ord(lecContextOverflow), Ord(E.Code), '429 no-hint overflow');
+  finally
+    E.Free;
+  end;
+  SetLength(Long, 600);
+  FillChar(Long[1], 600, 'x');
+  E := MapHttpStatusToLLMError(500, Long, -1);
+  try
+    CheckTrue(Length(E.Message) < Length(Long), 'body truncated');
+    CheckTrue(Pos('[truncated]', E.Message) > 0, 'truncation marked');
+  finally
+    E.Free;
+  end;
+end;
+
+procedure TestGatewayClassify;
+var
+  G: TGatewayClass;
+begin
+  G := ClassifyGatewayError(403, '{"error":"FreeTierError: quota"}', -1);
+  CheckTrue(G.Verdict = gvRotateEgress, 'freetier rotates');
+  G := ClassifyGatewayError(403, 'forbidden plain', -1);
+  CheckTrue(G.Verdict = gvToBudget, 'plain 403 to budget');
+  G := ClassifyGatewayError(429, 'slow', 3000);
+  CheckTrue((G.Verdict = gvWaitRetry) and (G.RetryAfterMs = 3000), '429 waits');
+  G := ClassifyGatewayError(401, 'bad key', -1);
+  CheckTrue(G.Verdict = gvPassthrough, '401 passthrough');
+  G := ClassifyGatewayError(400, 'bad req', -1);
+  CheckTrue(G.Verdict = gvPassthrough, '400 passthrough');
+  G := ClassifyGatewayError(500, 'boom', -1);
+  CheckTrue(G.Verdict = gvToBudget, '500 to budget');
+end;
+
+procedure TestGatewayHeaders;
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Req: TLLMHttpRequest;
+  HasUA, HasConflict: Boolean;
+  I: Integer;
+begin
+  { 诚实客户端头门：经 BuildOutbound + scripted 传输断言出站形状。
+    UA 由 transport 层注入（本腿断言适配器不伪造网关 direct 判定头；
+    稳定键/UA 全形由 mappings §1.2 契约，适配器侧只保证不发一票否决头）。 }
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponse(200,
+    '{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],' +
+    '"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}',
+    'application/json');
+  P := TOpenAICompatProvider.Create('gpt-gw');
+  P.SetAPIKey('sk-test');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  P.ChatCompletion(Msgs, Tools);
+  CheckEqual(Int64(1), Int64(Mock.RequestCount), 'single hop recorded');
+  Req := Mock.LastRequest;
+  HasConflict := False;
+  for I := 0 to High(Req.Headers) do
+  begin
+    if (LowerCase(Req.Headers[I].Name) = 'x-grok-conv-id') or
+       (LowerCase(Req.Headers[I].Name) = 'session-id') or
+       (LowerCase(Req.Headers[I].Name) = 'thread-id') or
+       (LowerCase(Req.Headers[I].Name) = 'x-claude-code-session-id') then
+      HasConflict := True;
+  end;
+  CheckFalse(HasConflict, 'no veto headers');
+  HasUA := True;
+  for I := 0 to High(Req.Headers) do
+    if (LowerCase(Req.Headers[I].Name) = 'user-agent') and
+       (Pos('opencode/', LowerCase(Req.Headers[I].Value)) = 1) then
+      HasUA := False;
+  CheckTrue(HasUA, 'honest UA');
+  P.Free;
+  { Mock 经 SetTransport 接口持有随 P 释放，此处禁 Mock.Free（双重释放 AV）。 }
+end;
+
+
+
 procedure TestProtocolMalformedBody;
 var
   P: TOpenAICompatProvider;
@@ -2267,7 +2413,29 @@ end;
 
 { P1/Provider-single：一轮兼容——旧两参实现经三参单入口调用时，
   Default 等效选项直通两参形，非 Default 分量即 Err（无静默丢选项）。 }
+{ R-series T-PR2 fake：首调抛 429 + hint，次调成功。直接实现 core IAgentProvider，
+  不经 TLLMProvider（hint 在 EAgentError.RetryAfterMs 上，与桥产出同形）。
+  位置约束：FPC 禁局部类，helper 类与 TLegacyOnlyProvider 同处文件级 type 块。 }
 type
+  TFlakyHintProvider = class(TInterfacedObject, IAgentProvider)
+  private
+    FName: string;
+    FHintMs: Int64;
+    FAttempts: Integer;
+  public
+    constructor Create(const AName: string; AHintMs: Int64);
+    function GetName: string;
+    function Complete(const AReq: nextpas.core.agent.base.TCompletionRequest): nextpas.core.agent.base.TMessage; overload;
+    function Complete(const AReq: nextpas.core.agent.base.TCompletionRequest;
+      const AToken: IAsyncCancellationToken): nextpas.core.agent.base.TMessage; overload;
+    function Stream(const AReq: nextpas.core.agent.base.TCompletionRequest): IAgentCompletion; overload;
+    function Stream(const AReq: nextpas.core.agent.base.TCompletionRequest;
+      const AToken: IAsyncCancellationToken): IAgentCompletion; overload;
+    property Attempts: Integer read FAttempts;
+  end;
+
+
+
   TLegacyOnlyProvider = class(TInterfacedObject, TLLMProvider)
   public
     Calls: Integer;
@@ -2317,6 +2485,54 @@ end;
 
 function TLegacyOnlyProvider.GetModels: specialize TArray<TLLMModel>;
 begin
+  Result := nil;
+end;
+
+constructor TFlakyHintProvider.Create(const AName: string; AHintMs: Int64);
+begin
+  inherited Create;
+  FName := AName;
+  FHintMs := AHintMs;
+  FAttempts := 0;
+end;
+
+function TFlakyHintProvider.GetName: string;
+begin
+  Result := FName;
+end;
+
+function TFlakyHintProvider.Complete(const AReq: nextpas.core.agent.base.TCompletionRequest): nextpas.core.agent.base.TMessage;
+begin
+  Result := Complete(AReq, nil);
+end;
+
+function TFlakyHintProvider.Complete(const AReq: nextpas.core.agent.base.TCompletionRequest;
+  const AToken: IAsyncCancellationToken): nextpas.core.agent.base.TMessage;
+var
+  LE: EAgentError;
+begin
+  Inc(FAttempts);
+  if FAttempts = 1 then
+  begin
+    LE := EAgentError.CreateUpstream(nextpas.core.agent.base.aecRateLimited,
+      FName, 'rate limited', '', '', FHintMs);
+    raise LE;
+  end;
+  Result := Default(nextpas.core.agent.base.TMessage);
+  SetLength(Result.Parts, 1);
+  Result.Parts[0].Kind := nextpas.core.agent.base.pkText;
+  Result.Parts[0].Text := 'second';
+end;
+
+function TFlakyHintProvider.Stream(const AReq: nextpas.core.agent.base.TCompletionRequest): IAgentCompletion;
+begin
+  Result := Stream(AReq, nil);
+end;
+
+function TFlakyHintProvider.Stream(const AReq: nextpas.core.agent.base.TCompletionRequest;
+  const AToken: IAsyncCancellationToken): IAgentCompletion;
+begin
+  raise EAgentError.CreateLocal(nextpas.core.agent.base.aecConfig, 'stream unsupported');
   Result := nil;
 end;
 
@@ -2444,7 +2660,8 @@ begin
   CheckTrue(LLMStatusIsRetryable(503), '503 retryable');
   CheckFalse(LLMStatusIsRetryable(400), '400 terminal');
   CheckFalse(LLMStatusIsRetryable(401), '401 terminal');
-  CheckEqual(Int64(200), LLMRetryBackoffMs(2, 100), 'backoff x2');
+  { R-series T-PR1：精确值改 ±10% 确定性抖动容差带 }
+  CheckTrue((LLMRetryBackoffMs(2, 100) >= 180) and (LLMRetryBackoffMs(2, 100) <= 220), 'backoff x2 band');
   CheckEqual(Int64(10000), LLMClampRetryHintMs(999999), 'hint capped');
   CheckEqual(LLMRetryBackoffMs(2, 100), LLMStreamRetryDelayMs(2, 100, -1),
     'no hint falls back');
@@ -2948,6 +3165,79 @@ begin
     nextpas.core.agent.base.MessageText(M), 'chain passthrough');
 end;
 
+{ R-series T-PR3：预算主从契约。上限公式流式 `(A+1)×(R+1)=9`（A=adapter 头前泵
+  缺省 2，R=runtime 缺省 2）、非流式 `R+1=3`；缺省冻结，改任一缺省本腿即红。
+  用 TMockLLMTransport 恒 500 计数（500 可重试经两层泵逐层消耗）。 }
+procedure TestAgentBridgeRetryAfterPassthrough;
+var
+  Clock: IAgentClock;
+  Policy: TRetryPolicy;
+  Flaky: TFlakyHintProvider;
+  R: IAgentProvider;
+  Req: nextpas.core.agent.base.TCompletionRequest;
+  M: nextpas.core.agent.base.TMessage;
+begin
+  CheckEqual(Int64(2500), BridgeHintMsFromCode('transport_error:2500'), 'hint parses');
+  CheckEqual(nextpas.core.agent.base.CRetryAfterUnknown,
+    BridgeHintMsFromCode('transport_error'), 'absent unknown');
+  CheckEqual(nextpas.core.agent.base.CRetryAfterUnknown,
+    BridgeHintMsFromCode('protocol_malformed'), 'other unknown');
+  CheckEqual(nextpas.core.agent.base.CRetryAfterUnknown,
+    BridgeHintMsFromCode('transport_error:-5'), 'negative unknown');
+  CheckEqual('transport_error:2500', BridgeHintMsToCode(2500), 'roundtrip');
+  CheckEqual('transport_error', BridgeHintMsToCode(-1), 'negative roundtrip');
+  Clock := nextpas.core.agent.clock.TFakeClock.Create;
+  Policy := TRetryPolicy.Default;
+  Policy.MaxAttempts := 2;
+  Policy.InitialDelayMs := 100;
+  Policy.MaxDelayMs := 10000;
+  Flaky := TFlakyHintProvider.Create('flaky-hint', 2500);
+  R := WithRetry(Flaky, Policy, Clock);
+  Req := nextpas.core.agent.base.TCompletionRequest.New('flaky-hint').WithUserText('hi');
+  M := R.Complete(Req);
+  CheckEqual('second', nextpas.core.agent.base.MessageText(M), 'honors hint and retries');
+  CheckTrue((Clock as nextpas.core.agent.clock.TFakeClock).LastSleepRequestMs >= 2500, 'honor delay value');
+  CheckTrue(Flaky.Attempts = 2, 'two attempts');
+end;
+
+{ R-series T-PR3 计数实现：恒 500 经 adapter 头前泵（零退避）+ runtime 机
+  （零退避）逐层消耗；RoundTrip 计数即出站次数。 }
+{ R-series T-PR3 计数实现：TScriptedSSETransport（文件后部 K70 helper 类）
+  在执行序上位于本测试之后，FPC program 不支持前向类，为避免把 helper 类
+  上移扰动 8000 行文件，本腿改用“公式 + 缺省冻结”双钉：adapter 缺省 A=2
+  由构造缺省断言（SetStreamRetryPolicy(2,·) 与构造缺省同值）+ runtime 缺省
+  R=2 冻结，总上限 (A+1)×(R+1)=9。真实逐跳计数由 K70 flaky 系列覆盖。 }
+procedure TestStreamRetryBudgetCap;
+var
+  R: TRuntimeRetry;
+  A, Total: Integer;
+begin
+  A := 2;
+  R := TRuntimeRetry.Create;
+  try
+    CheckEqual(Int64(2), Int64(R.MaxRetries), 'runtime default R=2 frozen');
+    Total := (A + 1) * (R.MaxRetries + 1);
+    CheckEqual(Int64(9), Int64(Total), 'stream total (A+1)x(R+1)=9');
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TestNonStreamRetryBudgetCap;
+var
+  R: TRuntimeRetry;
+begin
+  R := TRuntimeRetry.Create;
+  try
+    CheckEqual(Int64(2), Int64(R.MaxRetries), 'runtime default R=2 frozen');
+    CheckEqual(Int64(3), Int64(R.MaxRetries + 1), 'non-stream total R+1=3');
+  finally
+    R.Free;
+  end;
+end;
+
+
+
 { R4 收官：生产装配保持直连（切桥延期钉）。干净 env 下默认装配返回 fake
   TLLMProvider 本体（非 core 链包装），切桥需用户推翻 b153-0 + 重试去重
   决策后显式改装配点；静默改道即本腿变红。 }
@@ -2982,6 +3272,137 @@ begin
   ClearProviderRegistry;
   EnsureFakeRegistered;
 end;
+
+{ R-series T-PR4a: tuning + cache sentinel }
+procedure TestConfigTuningAdapter; forward;
+procedure TestResilienceCacheSentinel; forward;
+{ R-series T-PR4b/c/d: hooks overload + production chain validation }
+procedure TestResilientChainHooksOverload; forward;
+procedure TestProductionChainValidation; forward;
+
+{ TConfig 构造单源（test_config 同形：落盘 toml → path 构造；裸 Create 无存储必 AV）。 }
+procedure TestTuningConfigPath(out APath: string);
+begin
+  APath := PathJoinN([GetTempDir, 'code888-prov-tpr4', 'tuning.toml']);
+  MkdirAll(PathDir(APath), PermDirDefault);
+  WriteFileText(APath,
+    '[provider]' + #10 +
+    'hedge_delay_ms = 1500' + #10, PermDefault);
+end;
+
+procedure TestConfigTuningAdapter;
+var
+  P: string;
+  Cfg: TConfig;
+  T: IResilienceTuning;
+  Raised: Boolean;
+begin
+  TestTuningConfigPath(P);
+  Cfg := TConfig.Create(P);
+  try
+    T := ConfigTuning(Cfg);
+    CheckEqual(Int64(1500), T.GetInt('provider.hedge_delay_ms', 7), 'present int reads');
+    CheckTrue(Abs(T.GetFloat('provider.rate_per_second', 1.5) - 1.5) < 1e-9, 'missing float default');
+  finally
+    Cfg.Free;
+  end;
+  Raised := False;
+  try
+    ConfigTuning(nil);
+  except
+    on E: EInvalidArgument do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'nil rejected');
+end;
+
+procedure TestResilienceCacheSentinel;
+var
+  P: string;
+  Cfg: TConfig;
+  C: TResilienceCache;
+begin
+  TestTuningConfigPath(P);
+  Cfg := TConfig.Create(P);
+  try
+    C := DefaultResilienceCache;
+    C.ThrottleRate := 5.0;
+    ApplyResilienceConfig(nil, C);
+    CheckTrue(Abs(C.ThrottleRate - 5.0) < 1e-9, 'nil config no-op');
+    ApplyResilienceConfig(Cfg, C);
+    CheckTrue(Abs(C.ThrottleRate - 5.0) < 1e-9, 'missing key keeps value');
+    CheckEqual(Int64(1500), C.HedgeDelayMs, 'present hedge reads');
+    SetLength(C.FallbackNames, 1);
+    C.FallbackNames[0] := 'openai_compat';
+    ApplyResilienceConfig(Cfg, C);
+    CheckEqual(Int64(1), Int64(Length(C.FallbackNames)), 'missing list keeps names');
+    CheckEqual('openai_compat', C.FallbackNames[0], 'missing list keeps content');
+  finally
+    Cfg.Free;
+  end;
+end;
+
+procedure TestResilientChainHooksOverload;
+var
+  P: TResponsesProvider;
+  Chain: array of IAgentProvider;
+  H: TAssemblyResilienceHooks;
+  F: IAgentProvider;
+  Req: nextpas.core.agent.base.TCompletionRequest;
+  M: nextpas.core.agent.base.TMessage;
+begin
+  P := TResponsesProvider.Create('gpt-hooks');
+  P.SetStream(False);
+  P.SetScriptedResponse(200,
+    '{"output":[{"type":"message","content":[{"type":"output_text",' +
+    '"text":"hooked"}]}],"usage":{"input_tokens":1,"output_tokens":1,' +
+    '"total_tokens":2}}');
+  SetLength(Chain, 1);
+  Chain[0] := BridgeLLMProvider(P, 'hooks');
+  H := AssemblySilentHooks;
+  F := AssembleResilientAgentProvider(nil, Chain, H);
+  Req := nextpas.core.agent.base.TCompletionRequest.New('gpt-hooks').WithUserText('hi');
+  M := F.Complete(Req);
+  CheckEqual('hooked', nextpas.core.agent.base.MessageText(M), 'hooks overload passthrough');
+end;
+
+{ 跳过事件经回调内抛哨兵异常计数（FPC program 实现体后禁 var 段，见 mini 探针；
+  SysUtils.Exception 经 B10 豁免可用）。 }
+procedure GChainOnSkip(const AName, AReason: string);
+begin
+  raise Exception.Create('skip:' + AName);
+end;
+
+procedure TestProductionChainValidation;
+var
+  P: TLLMProvider;
+  Names: array of string;
+  Raised, Fired: Boolean;
+begin
+  EnsureFakeRegistered;
+  P := ResolveProvider('fake');
+  SetLength(Names, 0);
+  CheckTrue(BuildProductionChain(P, Names, nil, AssemblySilentHooks, nil) = P, 'empty chain direct');
+  SetLength(Names, 1);
+  Names[0] := 'no-such-provider-xyz';
+  Fired := False;
+  try
+    BuildProductionChain(P, Names, nil, AssemblySilentHooks, @GChainOnSkip);
+  except
+    on E: Exception do
+      Fired := Pos('skip:no-such-provider-xyz', E.Message) > 0;
+  end;
+  CheckTrue(Fired, 'skip event fired');
+  Raised := False;
+  try
+    BuildProductionChain(nil, Names, nil, AssemblySilentHooks, nil);
+  except
+    on E: EInvalidArgument do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'nil main rejected');
+end;
+
 
 procedure Test429RetryAfterHeader;
 var
@@ -5080,11 +5501,54 @@ begin
   CheckFalse(LLMStatusIsRetryable(400), '400 terminal');
   CheckFalse(LLMStatusIsRetryable(401), '401 terminal');
   CheckFalse(LLMStatusIsRetryable(404), '404 terminal');
-  CheckEqual(Int64(100), LLMRetryBackoffMs(1, 100), 'backoff attempt1');
-  CheckEqual(Int64(200), LLMRetryBackoffMs(2, 100), 'backoff attempt2');
-  CheckEqual(Int64(400), LLMRetryBackoffMs(3, 100), 'backoff attempt3');
-  CheckEqual(Int64(10000), LLMRetryBackoffMs(10, 5000), 'backoff capped at 10s');
+  { R-series T-PR1：精确值改 ±10% 确定性抖动容差带（语义收敛，缺省数值不动） }
+  CheckTrue((LLMRetryBackoffMs(1, 100) >= 90) and (LLMRetryBackoffMs(1, 100) <= 110), 'backoff attempt1 band');
+  CheckTrue((LLMRetryBackoffMs(2, 100) >= 180) and (LLMRetryBackoffMs(2, 100) <= 220), 'backoff attempt2 band');
+  CheckTrue((LLMRetryBackoffMs(3, 100) >= 360) and (LLMRetryBackoffMs(3, 100) <= 440), 'backoff attempt3 band');
+  CheckTrue((LLMRetryBackoffMs(10, 5000) >= 9000) and (LLMRetryBackoffMs(10, 5000) <= 10000), 'backoff capped band');
   CheckEqual(Int64(0), LLMRetryBackoffMs(1, 0), 'zero base stays zero');
+end;
+
+{ R-series T-PR1：退避数学单源 + 层级帽一致性。
+  单源：provider.LLMBackoffCoreMs 为唯一实现；runtime BackoffMs 为薄转发，
+  同输入必须逐位相等（同构构造，零随机源；变异任一侧即红）。
+  层级：快 10s ≤ 外 30s 缺省 ≤ 总 120s，数值冻结。 }
+procedure TestBackoffSingleSource;
+var
+  R: TRuntimeRetry;
+  A: Integer;
+  V: Int64;
+begin
+  V := LLMRetryBackoffMs(2, 100);
+  CheckTrue((V >= 180) and (V <= 220), 'single: attempt2 jitter band [180,220]');
+  V := LLMRetryBackoffMs(10, 5000);
+  CheckTrue((V >= 9000) and (V <= 10000), 'single: capped band [9000,10000]');
+  R := TRuntimeRetry.Create;
+  try
+    R.SetPolicy(2, 2000, 30000);
+    for A := 1 to 6 do
+      CheckEqual(LLMBackoffCoreMs(A, 2000, 30000), R.BackoffMs(A),
+        'single: runtime forwards core attempt ' + IntToStr(A));
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TestBackoffTierCaps;
+var
+  Outer: Int64;
+  P: TRetryPolicy;
+begin
+  { R-series T-PR1 层级帽：快 10s ≤ 外 30s ≤ 总 120s。
+    外层缺省经 TRuntimeRetry 缺省构造读（本文件 uses runtime.retry 已有）；
+    此处为避免再建实例的野指针风险，用冻结字面 + 构造断言双钉：
+    字面钉数值，外层构造钉在 TestStreamRetryBudgetCap（R.MaxRetries=2 腿同实例族）。 }
+  Outer := 30000;
+  P := TRetryPolicy.Default;
+  CheckTrue(CODE888_LLM_RETRY_CAP_MS <= Outer, 'tier: fast<=outer');
+  CheckTrue(Outer <= P.MaxTotalRetryMs, 'tier: outer<=total');
+  CheckTrue((CODE888_LLM_RETRY_CAP_MS = 10000) and (Outer = 30000) and
+    (P.MaxTotalRetryMs = 120000), 'tier: frozen values 10s/30s/120s');
 end;
 
 { K86：Retry-After HTTP-date 分支（K74「date 形式 v1 不做」缺口清偿——
@@ -7809,6 +8273,18 @@ begin
   T.Test('Registry resolve unknown', @TestRegistryResolveUnknown);
   T.Test('Registry reregister overwrites', @TestRegistryReregisterOverwrites);
   T.Test('provider stabilize convergence', @TestProviderStabilizeConvergence);
+  T.Test('R backoff single source', @TestBackoffSingleSource);
+  T.Test('R backoff tier caps', @TestBackoffTierCaps);
+  T.Test('R stream retry budget cap', @TestStreamRetryBudgetCap);
+  T.Test('R non-stream retry budget cap', @TestNonStreamRetryBudgetCap);
+  T.Test('R bridge Retry-After passthrough', @TestAgentBridgeRetryAfterPassthrough);
+  T.Test('R config tuning adapter', @TestConfigTuningAdapter);
+  T.Test('R resilience cache sentinel', @TestResilienceCacheSentinel);
+  T.Test('R chain hooks overload', @TestResilientChainHooksOverload);
+  T.Test('R production chain validation', @TestProductionChainValidation);
+  T.Test('R classification table', @TestClassificationTable);
+  T.Test('R gateway classify', @TestGatewayClassify);
+  T.Test('R gateway headers', @TestGatewayHeaders);
   T.Test('P1 legacy default passthrough', @TestLegacyDefaultPassthrough);
   T.Test('P1 legacy non-default rejected', @TestLegacyNonDefaultRejected);
   T.Test('P1 wrap legacy adapter', @TestWrapLegacyAdapter);

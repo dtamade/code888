@@ -59,6 +59,9 @@ uses
   code888.server.gate,
   code888.provider,
   code888.provider.fake,
+  code888.provider.transport,
+  code888.provider.openai,
+  code888.protocol,
   { 与 test_daemon 共用的夹具（TClient / Client* / PoolClientOpen /
     TAcceptCfg / ServeAcceptTask），不重复造第二套 }
   test_daemon_fixture;
@@ -186,9 +189,12 @@ end;
 
 { ── TBench 快体（CI 门测）：turn 准入/可观测纯路径 ──
   重型 RunWave 走真实 daemon + 多连接，秒级波动大，不进 bench-check；
-  此处两快体钉住 turn 路径的纯开销，输出 iters 行经 bench-check.sh 双层门：
+  此处三快体钉住 turn 路径的纯开销，输出 iters 行经 bench-check.sh 双层门：
   turn.Stats.snapshot（C7/C8 可观测快照：TurnStats 锁读一次取齐）；
-  turn.Gate.acquire-release（同会话串行门：Acquire+Release 往返）。 }
+  turn.Gate.acquire-release（同会话串行门：Acquire+Release 往返）；
+  turn.Retry.always-fail（R-series T-PR7 恒败基线：非流整包恒 500 单次出站，
+  尝试数 + 总耗时双钉，防悬挂/静默重试回归）。 }
+procedure BenchTurnRetryAlwaysFail(const ACtx: IBenchContext); forward;
 procedure BenchTurnStatsSnapshot(const ACtx: IBenchContext);
 var
   I: Integer;
@@ -224,6 +230,49 @@ begin
   ACtx.SetBytes(200 * 16);
 end;
 
+procedure BenchTurnRetryAlwaysFail(const ACtx: IBenchContext);
+var
+  P: TOpenAICompatProvider;
+  Mock: TMockLLMTransport;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  I, Hops: Integer;
+begin
+  { 非流整包恒 500：适配器整包路径单次 RoundTrip（无头前泵——泵只在流式
+    OpenSSE 路径；T-PR3 契约），每 iter 恰 1 出站。50 次恒败总耗时 ≈ 50×
+    RoundTrip 纯开销；hop 数偏离 50 即静默重试/吞错回归。 }
+  P := TOpenAICompatProvider.Create('bench-always-fail');
+  try
+    P.SetAPIKey('sk-bench');
+    P.SetStream(False);
+    Mock := TMockLLMTransport.Create;
+    P.SetTransport(Mock);
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('b', mrUser, 'hi');
+    SetLength(Tools, 0);
+    Hops := 0;
+    for I := 1 to 50 do
+    begin
+      Mock.Clear;
+      Mock.EnqueueResponse(500, 'boom', 'text/plain');
+      try
+        P.ChatCompletion(Msgs, Tools);
+      except
+        on E: ELLMError do
+          ;
+      end;
+      Hops := Hops + Mock.RequestCount;
+    end;
+    BenchBlackBoxInt64(Hops);
+    ACtx.SetBytes(50 * 1);
+    if Hops <> 50 then
+      raise Exception.Create('always-fail hops=' + IntToStr(Hops) + ' want 50');
+  finally
+    P.Free;
+  end;
+  { Mock 随 P 接口释放（test_provider 同纪律，此处禁 Mock.Free）。 }
+end;
+
 function BenchMinDuration: TDuration;
 var
   Ms: Int64;
@@ -250,7 +299,8 @@ begin
     .SetMinSamples(10)
     .DisableMemoryTracking
     .Add('turn.Stats.snapshot', @BenchTurnStatsSnapshot)
-    .Add('turn.Gate.acquire-release', @BenchTurnGateAcquireRelease);
+    .Add('turn.Gate.acquire-release', @BenchTurnGateAcquireRelease)
+    .Add('turn.Retry.always-fail', @BenchTurnRetryAlwaysFail);
   Results := Suite.Run;
   Results := nil;
 end;

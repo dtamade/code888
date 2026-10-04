@@ -29,11 +29,16 @@ uses
   throttle/retry）。AName 为桥在链中的归因名。 }
 function BridgeLLMProvider(const AInner: TLLMProvider;
   const AName: string): IAgentProvider;
+{ R-series T-PR2：hint 载体约定纯函数（TStreamDelta 无 RetryAfterMs 位）：
+  `transport_error[:<ms>]` ↔ ms；`<0`/缺席/非数 → CRetryAfterUnknown。 }
+function BridgeHintMsFromCode(const ACode: string): Int64;
+function BridgeHintMsToCode(ARetryAfterMs: Int64): string;
 
 implementation
 
 uses
   code888.provider.adaptercommon,
+  nextpas.core.text.conv, { R-series T-PR2：StrToInt64Def/IntToStr 单源 }
   code888.protocol; { 实现体仅见域词表；core 一律全限定，杜绝同名串位 }
 
 type
@@ -82,10 +87,39 @@ type
       const AToken: IAsyncCancellationToken): IAgentCompletion; overload;
   end;
 
+{ R-series T-PR2：hint 全路径透传载体约定（TStreamDelta 无 RetryAfterMs 位）：
+  mid-stream/传输错误帧 code 形 `transport_error[:<ms>]`（ms ≥ 0；冒号后缀由
+  读侧拼装点写入）；`<0`/缺席/非数 → CRetryAfterUnknown。纯函数，可门测直驱。 }
 function BridgeLLMProvider(const AInner: TLLMProvider;
   const AName: string): IAgentProvider;
 begin
   Result := TBridgeProvider.Create(AInner, AName);
+end;
+
+function BridgeHintMsFromCode(const ACode: string): Int64;
+var
+  P: Integer;
+  S: string;
+  V: Int64;
+begin
+  Result := nextpas.core.agent.base.CRetryAfterUnknown;
+  if Pos('transport_error', ACode) <> 1 then
+    Exit;
+  P := Pos(':', ACode);
+  if P <= 0 then
+    Exit;
+  S := Copy(ACode, P + 1, High(Integer));
+  V := nextpas.core.text.conv.StrToInt64Def(S, -1);
+  if V < 0 then
+    Exit;
+  Result := V;
+end;
+
+function BridgeHintMsToCode(ARetryAfterMs: Int64): string;
+begin
+  if ARetryAfterMs < 0 then
+    Exit('transport_error');
+  Result := 'transport_error:' + nextpas.core.text.conv.IntToStr(ARetryAfterMs);
 end;
 
 { ---- 错误：ELLMError → EAgentError（码按名，消息与 retry 透传） ---- }
@@ -409,20 +443,22 @@ begin
   end
   else if S.Kind = code888.protocol.sdkError then
   begin
+    { R-series T-PR2：hint 全路径透传。TStreamDelta 无 RetryAfterMs 载体：
+      code 值约定 `transport_error:<ms>`（ms≥0；adaptercommon+transport 拼装面）；
+      解析失败/缺席一律 Unknown，honor 断链即红由门测钉死。 }
     D := Default(nextpas.core.agent.base.TStreamDelta);
     D.Kind := nextpas.core.agent.base.sdkError;
     D.ToolIndex := -1;
-    if S.ErrorCode = 'transport_error' then
+    if Pos('transport_error', S.ErrorCode) = 1 then
       D.Error.Code := nextpas.core.agent.base.aecTransport
-    else if System.Pos('cancel', S.ErrorCode) > 0 then
+    else if Pos('cancel', S.ErrorCode) > 0 then
       D.Error.Code := nextpas.core.agent.base.aecCancelled
     else
       D.Error.Code := nextpas.core.agent.base.aecProtocol;
     D.Error.Message := S.ErrorMessage;
     D.Error.Retryable :=
       nextpas.core.agent.errors.IsRetryable(D.Error.Code);
-    D.Error.RetryAfterMs :=
-      nextpas.core.agent.base.CRetryAfterUnknown;
+    D.Error.RetryAfterMs := BridgeHintMsFromCode(S.ErrorCode);
     FError := D.Error;
     FHasError := True;
     Emit(D);
@@ -441,11 +477,19 @@ begin
   Result := FCancelled;
 end;
 
+{ TBridgeCompletion.GetMessage: 中途流错误帧同样上抛错误码与消息
+  （hint 经 EAgentError.RetryAfterMs 透传，见 TBridgeProvider.Complete）。 }
 function TBridgeCompletion.GetMessage: nextpas.core.agent.base.TMessage;
+var
+  LE: nextpas.core.agent.errors.EAgentError;
 begin
   { 中途错误在终局上抛（core IAgentCompletion 契约）；否则 fold 定稿 }
   if FHasError then
-    raise nextpas.core.agent.errors.EAgentError.CreateLocal(FError.Code, FError.Message);
+  begin
+    LE := nextpas.core.agent.errors.EAgentError.CreateLocal(FError.Code, FError.Message);
+    LE.RetryAfterMs := FError.RetryAfterMs;
+    raise LE;
+  end;
   nextpas.core.agent.fold.FoldDeltas(FSeen, Result);
 end;
 
@@ -503,6 +547,7 @@ var
   Acc: nextpas.core.agent.base.TStreamDeltaArray;
   D: nextpas.core.agent.base.TStreamDelta;
   Bridge: TBridgeCompletion;
+  LE: nextpas.core.agent.errors.EAgentError;
 begin
   if (AToken <> nil) and AToken.IsCancelled then
     raise nextpas.core.agent.errors.EAgentCancelled.Create;
@@ -513,14 +558,19 @@ begin
     on E: ELLMError do
       raise LLMErrorToAgent(E, FName);
   end;
-  { 整包排空：sdkError 帧转异常上抛（fold 跳过会静默吞错）；余量经 fold 定稿 }
+  { 整包排空：sdkError 帧转异常上抛（fold 跳过会静默吞错，hint 经
+    EAgentError.RetryAfterMs 透传）；余量经 fold 定稿 }
   Bridge := TBridgeCompletion.Create(Inner, FName);
   try
     Acc := nil;
     while Bridge.NextDelta(D) do
     begin
       if D.Kind = nextpas.core.agent.base.sdkError then
-        raise nextpas.core.agent.errors.EAgentError.CreateLocal(D.Error.Code, D.Error.Message);
+      begin
+        LE := nextpas.core.agent.errors.EAgentError.CreateLocal(D.Error.Code, D.Error.Message);
+        LE.RetryAfterMs := D.Error.RetryAfterMs;
+        raise LE;
+      end;
       PushSeen(Acc, D);
     end;
     nextpas.core.agent.fold.FoldDeltas(Acc, Result);
