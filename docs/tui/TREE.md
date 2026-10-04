@@ -123,7 +123,9 @@ end;
     （result→picker→动作栏）。对比面 = 子树内 rkTool 序列 (ToolName, Ok) 精确相等
     （与 S43 全文搜索正交：对比=结构语义、搜索=文本语义）；纯函数 `TuiDiffSubtree`
     （公共前后缀剥离 + 中缀 LCS DP，n·m>1e6 降级『左删+右增』近似，容量写保护、
-    越界/负根全零）。跨会话对比 = 文档占位（桥范畴，S43 ARoot=-1 冻结纪律同构）。
+    越界/负根全零）。跨会话对比见 F-series 跨会话 diff 真入口
+   （`docs/remediation.md` F-series 章 Wave 4c：`RebuildCrossDiff` 双面 picker→result；
+    S43 `ARoot=-1` 冻结纪律限子树搜索域内，不约束跨会话入口）。
   - 动作栏尾部连续隐藏：无失败 → 藏「diff」；单根 → 再藏「locate ✗」
     （count 值域 7/6/5；无失败双根时 locate@5 显示但为 no-op，对比入口仅 count=7
     可达——已知产品限制）。
@@ -132,13 +134,13 @@ end;
 
 | 方向 | 说明 | 依赖 |
 |------|------|------|
-| ~~子树统计~~ **✅ S42 已落地** | TSubtreeStats 单遍聚合 + FormatTokensCompact（大写 K/M/B/T 就近舍入、2 位小数补零）+ Summary 增强（AMaxWidth 预算）+ 模态统计脚注『N 响应 · K 工具（F 失败）· M tok · B 块』；BlockCount=子树内非空块数=Σ max(0,BlockLast−BlockFirst+1)；token 口径=总量；Finals 预留；耗时/TokensIn/子代理数诚实排除（协议无时间戳/无分侧字段/无 Subagent 标记） | 树构建；test_tree 13 + test_session 50 |
+| ~~子树统计~~ **✅ S42 已落地** | TSubtreeStats 单遍聚合 + FormatTokensCompact（大写 K/M/B/T 就近舍入、2 位小数补零）+ Summary 增强（AMaxWidth 预算）+ 模态统计脚注『N 响应 · K 工具（F 失败）· M tok · B 块』；BlockCount=子树内非空块数=Σ max(0,BlockLast−BlockFirst+1)；token 口径=总量；Finals 预留；耗时/TokensIn/子代理数诚实排除（协议无时间戳/无分侧字段/无 Subagent 标记） | 树构建；门测计数见 ROADMAP §8 |
 | ~~错误路径~~ **✅ S39 已落地** | 模态「定位 ✗」（失败子树动态动作）+ `FirstFailedTool` 跳转失败点 | 树 + 滚动 |
 | ~~树导航~~ **✅ S39 已落地** | Alt+↑/↓ 在根节点间跳转（视口首行定位当前根，边界不回绕） | 树 + 滚动 |
 | ~~折叠持久化~~ **✅ S41 已落地** | FoldTree 存会话文件 `ui.json`（重启静默恢复） | config/io |
-| ~~对话对比~~ **✅ S44 已落地** | 会话内双根子树 rkTool 序列 (ToolName, Ok) 精确对比（公共前后缀+LCS DP，>1e6 降级近似）+ 对比子模态两阶段 picker→result（统计『N 步·K 同·L 删·M 增』/步骤 =/−/+ ▸/无差异空态 'no differences'/单键原子跳）；纯函数 `TuiDiffSubtree`；入口=动作栏「diff」（无失败藏、单根藏，count=7 可达）；跨会话对比=文档占位（协议/桥范畴）；三仓对照：codex TurnDiff=文件编辑 unified diff（有差异才输出）/opencode 无对话对比（两段式 picker 借交互形状）/grok-build 无工具序列对比（N/A）→ 差异化定位 | 树构建；test_tree 21 + test_session 57 |
-| ~~子树搜索~~ **✅ S43 已落地** | 模态「搜索」动作：匹配面=节点 SearchText（构建期 parts 拼装整条消息全文、part 间 #10、不截断）+ 仅 rkTool 并入 ToolName；大小写不敏感=逐码位 Unicode simple lowercase（core `text.unicode.UTF8ToLower`，不做 full casefold：ß 不折 ss；不 NFC/NFD；非法 UTF-8→U+FFFD；ASCII 快速路径等价）+ 连续子串 Pos，零评分零排序（S26 picker Pos 纯子串范式同构复用；fuzzy 仅 S18 TuiSlashMatch 反例）；纯函数 `TuiSearchTree`（作用域 [ARoot,下一根)、空查询 0、ARoot<0 恒 0 命中——-1 为全局语义文档占位，未来全局搜索须新独立入口）；回车跳转=单键原子『复位搜索态→关模态→taScrollToRow』（与 S39 定位同构）+ 搜索框 4+max(1,min(命中,8)) 上限 12 底部锚定；Esc 两段 | 树构建；test_tree 17 + test_session 53 |
-| 会话分叉 | 根下多分支（branch）——树天然支持，UI 未来 | 协议扩展 |
+| ~~对话对比~~ **✅ S44 已落地** | 会话内双根子树 rkTool 序列 (ToolName, Ok) 精确对比（公共前后缀+LCS DP，>1e6 降级近似）+ 对比子模态两阶段 picker→result（统计『N 步·K 同·L 删·M 增』/步骤 =/−/+ ▸/无差异空态 'no differences'/单键原子跳）；纯函数 `TuiDiffSubtree`；入口=动作栏「diff」（无失败藏、单根藏，count=7 可达）；跨会话对比见 F-series（`docs/remediation.md` F-series 章，TUI 跨会话 diff 真入口；旧“文档占位”口径自 F-series Wave 4 起作废）；三仓对照：codex TurnDiff=文件编辑 unified diff（有差异才输出）/opencode 无对话对比（两段式 picker 借交互形状）/grok-build 无工具序列对比（N/A）→ 差异化定位 | 树构建；门测计数见 ROADMAP §8 |
+| ~~子树搜索~~ **✅ S43 已落地** | 模态「搜索」动作：匹配面=节点 SearchText（构建期 parts 拼装整条消息全文、part 间 #10、不截断）+ 仅 rkTool 并入 ToolName；大小写不敏感=逐码位 Unicode simple lowercase（core `text.unicode.UTF8ToLower`，不做 full casefold：ß 不折 ss；不 NFC/NFD；非法 UTF-8→U+FFFD；ASCII 快速路径等价）+ 连续子串 Pos，零评分零排序（S26 picker Pos 纯子串范式同构复用；fuzzy 仅 S18 TuiSlashMatch 反例）；纯函数 `TuiSearchTree`（作用域 [ARoot,下一根)、空查询 0、ARoot<0 恒 0 命中——-1 为全局语义文档占位，未来全局搜索须新独立入口）；回车跳转=单键原子『复位搜索态→关模态→taScrollToRow』（与 S39 定位同构）+ 搜索框 4+max(1,min(命中,8)) 上限 12 底部锚定；Esc 两段 | 树构建；门测计数见 ROADMAP §8 |
+| 会话分叉 | 根下多分支（branch）——树天然支持，TUI 树分叉 UI 未来；session 层 `ForkSession` 物理复制＋`parent_session_id` 溯源已落地（刀 18，见 `session/CONTRACT.md` §6.3），F-series 补分支查询/预览与 TUI 入口（见 `docs/remediation.md` F-series 章） | 协议扩展 |
 
 - 当前切片（S22）只做：树构建 + 树级折叠 + 模态（拷贝/导出/折叠/关闭）。
 - S22 已落地（2026-08-09）：`code888.tui.tree`（TuiBuildTree + RootOf 二分 +
@@ -204,7 +206,8 @@ end;
   计数权威见 ROADMAP §8）。
 - **S44 对话对比**：规格 = §3.3「对话对比」行（`TuiDiffSubtree` 纯函数：会话内双根
   rkTool 序列 `(ToolName, Ok)` 精确对比 + 公共前后缀 + LCS DP + >1e6 降级近似 +
-  两阶段子模态 picker→result；跨会话对比 = 文档占位）。评审 8 缺口落点核实
+  两阶段子模态 picker→result；跨会话对比见 F-series 真入口（Wave 4c `RebuildCrossDiff` 双面），
+  旧“文档占位”口径自 F-series 起作废）。评审 8 缺口落点核实
   （2026-09-08，直读源码）：① 入口索引 `kModalActDiff = 6` 末尾追加
   （`tui.app.pas:213`），`kModalActCount=7`，既有索引零触碰；② 对比子模态候选根
   选择器（`FModalDiffCands`/`RebuildDiffCandidates`，与 S43 搜索子模态同构）；
@@ -212,14 +215,14 @@ end;
   （`TuiDiffItem/TuiDiffStats` 记录数组）；④ 结果记录视图 + 统计行 + `=/−/+ ▸`
   步骤行（`session.pas` 结果选中）；⑤ 边界：无失败藏、单根藏，无差异空态
   `'no differences'`，空/无差异跳转 no-op；⑥ 对比面仅 rkTool 序列
-  `(ToolName, Ok)`，与 S43 搜索面刻意区分；⑦ 范围会话内双根，跨会话 = 文档占位；
+  `(ToolName, Ok)`，与 S43 搜索面刻意区分；⑦ 范围会话内双根，跨会话见 F-series 真入口；
   ⑧ 三仓对照：codex TurnDiff = 文件编辑 unified diff（有差异才输出）/ opencode
   两段式 picker 借交互形状 / grok-build 无工具序列对比（N/A）→ 差异化定位。
   门测：`test_tree` + `test_session`（落地时计数 test_tree 21 + test_session 57，
   计数权威见 ROADMAP §8）。
 - **本轮复核（2026-09-08）**：`test_tree` 28/28 全绿（含 S44 `diff degrade`）；
   `test_tui_session` 117/117 全绿（含 S44 模态边界、S39 定位）。三方向行为门测
-  覆盖有效，无评审问题残留；跨会话对比保持文档占位，不属本轮范围。
+  覆盖有效，无评审问题残留；跨会话对比后由 F-series Wave 4c 落真入口（见上）。
 
 ## 4. S46 请求窗边框（D1/D2 落地：一条请求 = 一窗）
 

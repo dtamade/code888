@@ -331,6 +331,9 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   `gsDone+空→'无匹配 · 换个关键字'` / `gsDone+非空→'N 个匹配'`。
 - **可视上限**：`GlobalSearchVisible(S, AMax)` 返回选中锚定可视切片，
   6 行口径与补全 picker 一致；`SelMove` 仅 gsDone 且 hits 非空才动（钳界）。
+- **后节取代声明（F-series W0a）**：本节“只增状态机，不接渲染键路”为 T9 当时语义，
+  已由 §26（U1 装配闭环：`GlobalSearchRun/RunQuery/JumpToSel`）与 §36（G17 映射纯函数与跳转守卫）取代，
+  语义以后节为准（与 §20 体例一致）；F-series 落地跨会话跳转与独立展示行后，本节文字仍保留，仅作历史口径。
 
 ## 19. T6 图像链 F3（2026-09-30 落地）
 
@@ -632,6 +635,18 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   `global-search-run-empty-noop`/`global-search-jump-noop`）；
   `test_layout` +2（`DesiredHeight` 算术等价 + `ClipRange` 钳制；wall-clock
   不断言防 flaky，见裁决书）。
+- **诚实局限上收（F-series W0a，源 `U1-search.md` §诚实说明）**：
+  输入字符不实时重跑（只 Ctrl+G 时跑一次，实时重跑见 F-series Wave 3a）；
+  `Esc` 在 composer 非空时需经 arm 段位（首按 arm、次按清槽、三按才到关闭）；
+  展示行仅 `RenderOverlay` 被调时可见（模态关时 `FrameOverlaysCb` 不调本面，
+  需开模态才见行，独立展示行见 F-series Wave 3d）。
+> **后节取代声明（F-series Wave 3，2026-10-04）**：上文为 W0a 落地时口径；
+> 其中「输入字符不实时重跑」已由 Wave 3a 取代（字符分支 `NoteKey` 置 pending、
+> 50ms 防抖真消费后 `PollFetch` 实时重跑，`gsLoading` 可见），
+> 「展示行仅模态开时可见、后缀取首可见」已由 Wave 3d 取代
+> （独立搜索行模态关仍画 + 后缀取 `Hits[Sel]` 所见即所跳）；
+> 仅 `Esc` arm 段位次序保持现行。旧节文字保留作历史，语义以后节为准
+> （与 §16 / `U1-search.md` 后节取代体例一致）。
 
 ## 27. U2 后台 worker 决策与 U3 启动消毒（2026-09-30 落地；§26 后追加，只增不改旧节）
 
