@@ -41,6 +41,7 @@ uses
   nextpas.core.fs,
   nextpas.core.path,
   nextpas.core.process.sandbox,
+  nextpas.core.platform.process.spawn,
   nextpas.core.text.conv,
   code888.version,
   code888.runtime,
@@ -413,6 +414,13 @@ begin
     ' backoff=' + IntToStr(LBackMin) + ',' + IntToStr(LBackMax) + 's' +
     ' exec_mem=' + IntToStr(LMemEff) + 'MB' +
     ' exec_cpu=' + IntToStr(LCpuEff) + 's';
+  { L6 T5：内核态后缀（core `os.procinfo` 同源只读探测，不派生新查询：
+    布防宿主 `kernel=rlimit`，否则 `kernel=policy-only`——后者帽只走
+    本仓裁决层，见 tools CONTRACT 执行上限节）。 }
+  if platform_process_memory_limit_supported then
+    Result[5].Detail := Result[5].Detail + ' kernel=rlimit'
+  else
+    Result[5].Detail := Result[5].Detail + ' kernel=policy-only';
   if not Result[5].Ok then
   begin
     { 无 Trim 依赖：逐项拼接，首项无前导空格。 }

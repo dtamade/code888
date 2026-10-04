@@ -38,6 +38,7 @@ uses
   code888.runtime.queue,
   code888.hooks,
   code888.tools,
+  code888.tools.base,
   code888.config,
   code888.workspace.permission,
   code888.workspace.core,
@@ -1170,6 +1171,7 @@ begin
   CheckTrue(Pos('heartbeat=15s', Diag[5].Detail) > 0, 'heartbeat default');
   CheckTrue(Pos('exec_mem=512MB', Diag[5].Detail) > 0, 'mem default');
   CheckTrue(Pos('exec_cpu=60s', Diag[5].Detail) > 0, 'cpu default');
+  CheckTrue(Pos('kernel=', Diag[5].Detail) > 0, 'kernel state surfaces (L6 T5)');
   CheckTrue(Pos('(defaults)', Diag[5].Detail) > 0, 'nil marks defaults');
   for I := 0 to High(Diag) do
     CheckTrue(Diag[I].Name <> 'core path', 'no core path noise');
@@ -8686,6 +8688,9 @@ type
     function DecisionContext(const ASpec: TToolSpec;
       const AInput: string): TPermissionContext;
     function AcquireToolCtx: TToolContext;
+    function AcquireExecCtx: TExecCtx;
+    function FireHook(AType: THookType; const AKind: string;
+      const APayload: string): THookFireResult;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
       out AApproved: Boolean; out AFeedback: string): Boolean;
@@ -8880,6 +8885,18 @@ end;
 function TK78StubHost.AcquireToolCtx: TToolContext;
 begin
   Result := Default(TToolContext);
+end;
+
+function TK78StubHost.AcquireExecCtx: TExecCtx;
+begin
+  { L6 T2：stub 无 env，投影走 Resolve 缺省（生产经 TRuntimeSubagentHost 覆盖）。 }
+  Result := ExecCtxFromToolCtx(Default(TToolContext));
+end;
+
+function TK78StubHost.FireHook(AType: THookType; const AKind: string;
+  const APayload: string): THookFireResult;
+begin
+  Result := hfrContinue;
 end;
 
 function TK78StubHost.HasConfirmCallback: Boolean;

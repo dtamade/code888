@@ -33,7 +33,9 @@ uses
   code888.runtime.steer,
   code888.runtime.jobs,
   code888.runtime.sched,
+  code888.hooks,
   code888.tools,
+  code888.tools.base,
   code888.workspace.permission;
 
 {$I subagent_fake.inc}

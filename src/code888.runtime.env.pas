@@ -72,6 +72,9 @@ type
     procedure SetExecCpuLimitS(ASecs: Int64);
     { L6 §5b：窄片覆盖（存储非零即盖入 AExec；零值保留调用方原值） }
     procedure ApplyExecLimits(var AExec: TExecCtx);
+    { L6 T2：生产窄片入口（投影 + ApplyExecLimits 覆盖；旧胖记录冻结不扩，
+      此函数为配置→窄片的唯一生产出口；B1 收口） }
+    function BuildExecCtx(const AFat: TToolContext): TExecCtx;
     procedure SetFetchTimeout(AMs: Int64);
     procedure SetFetchMaxBytes(AMs: Int64);
     procedure SetSandboxWritable(const AValue: TStringArray);
@@ -300,6 +303,12 @@ begin
     AExec.ExecMemLimitMb := FExecMemLimitMb;
   if FExecCpuLimitS <> 0 then
     AExec.ExecCpuLimitS := FExecCpuLimitS;
+end;
+
+function TRuntimeEnv.BuildExecCtx(const AFat: TToolContext): TExecCtx;
+begin
+  Result := ExecCtxFromToolCtx(AFat);
+  ApplyExecLimits(Result);
 end;
 
 { K3-3：fetch 配置帽 setter（0=未配；钳制由工具侧 Resolve* 执行，此处存原值） }

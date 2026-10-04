@@ -14,5 +14,9 @@ origin=https://github.com/dtamade/nextPas.git
 # 2026-10-04 跟到 core main（631cdda6；d95c0c9 的快进后继，process kill 语义
 # B2：group-means-group，纯加法，code888 侧 workspace/session 面零消费；
 # Workspace D 章门禁 Note：目标套件在此检出上重跑全绿后追认）。
-rev=631cdda611947e33afc779ac9dbe65fbd87e650c
+# 2026-10-04 L6 工具管控内核反哺之三（1e22f5e4，为 631cdda6 的快进后继，
+# OOM 分类仅信号死亡；已布防退出码非零不再置 OutOfMemory（误标普通失败
+# 并遮蔽 ExitCode 分支）；core worktree 已清，主仓 main 已 FF；与 f-series
+# 合并时保留双方历史注记，rev 取最新）。
+rev=1e22f5e49f2167215100021f2a2047526e03bb6e
 date=2026-10-04

@@ -24,6 +24,7 @@ uses
   code888.provider,
   code888.session,
   code888.tools.base,
+  code888.tools.errors,
   code888.tools.flock,
   code888.workspace.permission,
   code888.hooks,
@@ -62,6 +63,8 @@ type
     ['{7C48B3DD-6F10-4595-86B9-2A73BCE66A80}']
     procedure InjectToolContext;
     function AcquireToolCtx: TToolContext;
+    { L6 T2：生产窄片快照（投影 + env 执行上限覆盖；B1 收口；旧胖快照保留兼容） }
+    function AcquireExecCtx: TExecCtx;
     function PrepareDecisionContext(const ASpec: TToolSpec;
       const AInput: string): TPermissionContext;
     function AllTools: TToolSpecArray;
@@ -528,6 +531,18 @@ function TTurnRunner.RunOneToolCall(const ACall: TToolCall;
 var
   Spec: TToolSpec;
   Invoke: TToolInvoke;
+  ExecInv: TExecToolInvoke;
+  ExecErr, RegErr: string;
+  LReg: TToolRegistry;
+  ExecSnap: TExecCtx;
+  UseNarrow: Boolean;
+  LOomMb: Int64;
+  LExecGate: TSchedGate;
+  LExecGateOwn: Boolean;
+  LExecAdmit: TSchedDecision;
+  LExecMaxR, LExecMaxQ, LExecR, LExecQ, LExecP: Integer;
+  LExecSlotHeld: Boolean;
+  InvokeOk: Boolean;
   ToolRes: TToolResult;
   Doc: IJsonDocument;
   InputVal: TJsonValue;
@@ -631,7 +646,59 @@ begin
     Exit(True);
   try
     ToolRes := Default(TToolResult);
-    if Invoke(FToolCtx.AcquireToolCtx(), InputVal, ToolRes) then
+    { L6 T2：窄槽优先（env 执行上限经 AcquireExecCtx 覆盖；旧槽回落兼容；
+      Prepare 已做权限/确认/hook/校验，此处只选调用槽）。 }
+    LReg := RequireRegistry(RegErr);
+    UseNarrow := (LReg <> nil) and
+      RequireToolExecInvoke(LReg, ACall.Name, ExecInv, ExecErr);
+    if UseNarrow then
+    begin
+      ExecSnap := FToolCtx.AcquireExecCtx();
+      { L6 T4：RAM 乘法纯判定 + exec 槽非阻塞占位（超限排队/具名 shed，
+        fail-closed 可重试；stub 宿主 Gate=nil 时纯判定守旧+跳过占位；
+        占槽 finally 归还，与 run_agent E1 同形但永不等待——深度 1 纪律
+        只禁阻塞重入，TryEnter 非阻塞故持 filelane/scAgent 槽亦安全）。 }
+      LExecGate := FTeam.SchedGate;
+      LExecMaxR := kSchedExecMaxRunning;
+      LExecMaxQ := kSchedExecMaxQueued;
+      LExecGateOwn := False;
+      if LExecGate = nil then
+      begin
+        LExecGate := TSchedGate.Create(DefaultSchedLimits);
+        LExecGateOwn := True;
+      end;
+      LExecGate.SnapshotChannel(scExec, LExecR, LExecQ, LExecP);
+      LExecAdmit := SchedExecAdmit(LExecMaxR, LExecMaxQ, LExecR, LExecQ,
+        ExecSnap.ExecMemLimitMb, SchedExecRamBytes);
+      if LExecGateOwn then
+        LExecGate.Free;
+      if LExecAdmit <> sdRun then
+      begin
+        GateReason := SchedExecAdmitReason(LExecMaxR, LExecMaxQ, LExecR,
+          LExecQ, ExecSnap.ExecMemLimitMb, SchedExecRamBytes);
+        ToolRes.Error := GateReason;
+        InvokeOk := False;
+      end
+      else if (FTeam.SchedGate <> nil) and
+        (FTeam.SchedGate.TryEnter(scExec, 1, GateReason) <> sdRun) then
+      begin
+        ToolRes.Error := GateReason;
+        InvokeOk := False;
+      end
+      else
+      begin
+        LExecSlotHeld := FTeam.SchedGate <> nil;
+        try
+          InvokeOk := ExecInv(ExecSnap, InputVal, ToolRes);
+        finally
+          if LExecSlotHeld then
+            FTeam.SchedGate.Leave(scExec, 1);
+        end;
+      end;
+    end
+    else
+      InvokeOk := Invoke(FToolCtx.AcquireToolCtx(), InputVal, ToolRes);
+    if InvokeOk then
     begin
       ToolRes.Id := ACall.Id;
       if not ToolRes.Ok then
@@ -648,6 +715,16 @@ begin
     ReleaseFileLane;
   end;
   TruncateToolResult(ToolRes);
+  { L6 T3：OOM 具名失败专属观测（post-tool 域 kind 'oom_killed'；普通 tool_result
+    照常随后触发，可观测方二选一订阅；永不伪装超时/取消）。 }
+  if (not ToolRes.Ok) and IsOomToolError(ToolRes.Error) then
+  begin
+    LOomMb := 0;
+    if UseNarrow then
+      LOomMb := ExecSnap.ExecMemLimitMb;
+    FHook.FireHook(htPostToolUse, 'oom_killed',
+      HookPayloadOomKilled(ACall.Name, LOomMb, ToolRes.Error));
+  end;
   APart := MakeToolResultPart(ToolRes);
   FHook.FireHook(htPostToolUse, 'tool_result',
     HookPayloadToolResult(ACall.Name, ToolRes));

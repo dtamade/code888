@@ -1207,6 +1207,16 @@ begin
   CheckEqual('budget exhausted', Doc.Root.ObjectGet('reason').AsStr.ToString,
     'budget reason field');
 
+  { L6 T3：OOM 具名失败专属观测段（post-tool 域 kind 'oom_killed'；
+    纯构造形状，与 budget_exhausted 同形；分发走 htPostToolUse 不新增
+    THookType 维度——OOM 是 tool_result 观测，matchers 零改）。 }
+  CheckTrue(TryJsonParse(HookPayloadOomKilled('Exec', 64,
+    'out of memory (limit 64MB): killed'), Doc), 'oom parses');
+  CheckEqual('Exec', Doc.Root.ObjectGet('tool').AsStr.ToString, 'oom.tool');
+  CheckEqual(Int64(64), Doc.Root.ObjectGet('limit_mb').AsInt, 'oom.limit_mb');
+  CheckTrue(Pos('out of memory', Doc.Root.ObjectGet('error').AsStr.ToString) > 0,
+    'oom.error keeps naming');
+
   CheckTrue(TryJsonParse(HookPayloadTurnInterrupt('s9', 'cancel'), Doc),
     'turn_interrupt parses');
   CheckEqual('s9', Doc.Root.ObjectGet('session_id').AsStr.ToString,

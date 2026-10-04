@@ -21,6 +21,15 @@ function MakeToolErr(const ATool, ALogicalRoot, ASnippet, AMsg: string): string;
 function MakeErrResultCtx(const ATool, ALogicalRoot: string; const AInput: TJsonValue; const AMsg: string): TToolResult;
 function MakeErrResultSimple(const ATool, AMsg: string): TToolResult;
 
+{ L6 OOM 具名文面单源（生产 tools.exec + 判定 turn 同字；改文面必同步两处门测）。
+  形如 'out of memory (limit 512MB): …'；判定认包含（MakeErrResultCtx 与
+  MakeToolResultError 只加前后缀不删原文，见 MakeToolErr），不解析数字。 }
+const
+  OOM_ERROR_PREFIX = 'out of memory (limit ';
+
+{ L6：是否为 OOM 具名失败（纯函数） }
+function IsOomToolError(const AError: string): Boolean;
+
 implementation
 
 uses
@@ -71,6 +80,11 @@ end;
 function MakeErrResultSimple(const ATool, AMsg: string): TToolResult;
 begin
   Result := MakeToolResultError('', esExecuting, MakeToolErr(ATool, '', '', AMsg));
+end;
+
+function IsOomToolError(const AError: string): Boolean;
+begin
+  Result := Pos(OOM_ERROR_PREFIX, AError) > 0;
 end;
 
 end.

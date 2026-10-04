@@ -167,6 +167,9 @@ type
     function DecisionContext(const ASpec: TToolSpec;
       const AInput: string): TPermissionContext;
     function AcquireToolCtx: TToolContext;
+    function AcquireExecCtx: TExecCtx;
+    function FireHook(AType: THookType; const AKind: string;
+      const APayload: string): THookFireResult;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
       out AApproved: Boolean; out AFeedback: string): Boolean;
@@ -352,6 +355,18 @@ end;
 function TFakeSubHost.AcquireToolCtx: TToolContext;
 begin
   Result := ToolCtx;
+end;
+
+function TFakeSubHost.AcquireExecCtx: TExecCtx;
+begin
+  { L6 T2：fake 无 env，投影走 Resolve 缺省（生产经 TRuntimeSubagentHost 覆盖）。 }
+  Result := ExecCtxFromToolCtx(ToolCtx);
+end;
+
+function TFakeSubHost.FireHook(AType: THookType; const AKind: string;
+  const APayload: string): THookFireResult;
+begin
+  Result := hfrContinue;
 end;
 
 function TFakeSubHost.HasConfirmCallback: Boolean;
