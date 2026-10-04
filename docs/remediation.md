@@ -1768,6 +1768,12 @@ git status --short && git branch -vv && git worktree list
   未闭环两项（环境阻塞，非本章回归）：全量 `bench-check` 两次红于不同的既有紧门
   （sched/server/git/session/permission，本章零触及；共享机 load 80–100，turn 域每次全绿；阈值零改动）；
   `test-full` 未跑（机器被 sibling 全门禁占据；quiet-machine waiter 已挂载，绿后以新提交同步本行与 ROADMAP §8）。
+- 收官补记（2026-10-04 晚，安静机器 load<20）：`make bench-check` 全绿（`BENCHFULL_EXIT=0`；
+  前两次红的紧门 `burst-50`/`flock`/`gate-combo`/`Blame`/`Compact`/`Decide` 本次全 PASS，
+  `turn.Retry.always-fail` 298µs；证据 `gate-bench-full.log`）+ `make test-full` 全绿
+  （`TESTFULL_EXIT=0`；2480 passed / 0 failed / 0 skipped + smoke-tui + server-e2e +
+  stress-setmeta + cancel-feeder 全 PASS；证据 `gate-testfull.log`）。
+  §R6 全绿达成，R-series 正式收官。
 
 ## R4 波次（依赖序；跨波串行；波内并行仅 Wave 3）
 
