@@ -1,11 +1,7 @@
 # nextpas.core 可复现 pin（单源；权威说明见 docs/nextpas-core-bridge.md §2.4）
 # 升级 core：git -C <nextPas> rev-parse HEAD 取全哈希后显式改 rev（禁分支名/缩写），date 取同提交 short 日期。
 origin=https://github.com/dtamade/nextPas.git
-# 2026-10-03 跟到 core main：IThreadPool.ShutdownTimeout 有界 join（34e7968；
-# codeServer888 关停挂死修复：core TThreadPool.Shutdown 无超时 join 在 worker
-# 永不返回时永久挂起（test_daemon C9 红后保活池在 C10 收尾释放时 join 长持
-# accept worker；gdb 取证 epoll_wait 健康循环 + StopEv 未置位）。
-# code888 侧消费 ShutdownTimeout（fixture verified-delivery + 有界销毁；
-# ServeAcceptLoop 三池有界关停 + 到期记数 + fail-fast）；新基线全量重验见当轮提交说明。
-rev=34e7968e36dce7db3f674b26f0b7bdbe6b7a5cb0
-date=2026-10-03
+# 2026-10-04 跟到 core main 1e22f5e（process OOM 分类 + memcap 三提交；
+# 本仓消费的 thread/http 面无变动，沿用 ShutdownTimeout 有界关停基线）。
+rev=1e22f5e49f2167215100021f2a2047526e03bb6e
+date=2026-10-04
