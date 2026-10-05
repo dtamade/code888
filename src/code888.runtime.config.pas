@@ -10,11 +10,26 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.process.sandbox,
+  nextpas.core.platform.process.spawn,
+  nextpas.core.text.conv,
   code888.config,
   code888.runtime.env,
   code888.runtime.budget,
   code888.runtime.retry,
   code888.provider.assemble; { R-series T-PR4a：IResilienceTuning 接口面 }
+
+{ E-series T-E9：引擎 OOM 自保分（-200：难杀但可杀；-1000 不可杀不用）。
+  进程一次（重入幂等；失败静默 fail-soft，不拒启；Linux 外恒 UNSUPPORTED）。 }
+const
+  cEngineOomProtectScore = -200;
+
+var
+  GEngineOomApplied: Boolean = False;
+  GEngineOomRc: Int32 = 0;
+
+{ E-series T-E9：引擎保护一次调用（可直测；返回 core 码，调用方不判）。
+  首调真写并记码，重入回记码零副作用。 }
+function ApplyEngineOomProtection: Int32;
 
 { R-series T-PR4a：韧性供给缓存（assemble 调参 + 名单 + hedge 的运行时快照；
   独立记录归 runtime.config 所有，cluster 经本函数读写——cluster 不新增方法面，
@@ -58,8 +73,22 @@ function ResilienceCacheTuning(const ACache: TResilienceCache): IResilienceTunin
 { 从 TOML 应用编排 setter（nil 配置 no-op） }
 procedure ApplyRuntimeConfig(ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
   AEnv: TRuntimeEnv; const ACfg: TConfig);
+{ E-series T-E6：可用性注入重载（测试注入假值，生产传真探测；
+  旧签名转发本函数，可用性=BwrapAvailable）。 }
+procedure ApplyRuntimeConfigAvail(ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
+  AEnv: TRuntimeEnv; const ACfg: TConfig; ABwrapAvailable: Boolean);
 
 implementation
+
+function ApplyEngineOomProtection: Int32;
+begin
+  if GEngineOomApplied then
+    Exit(GEngineOomRc);
+  GEngineOomRc := platform_process_set_self_oom_score_adj(
+    cEngineOomProtectScore);
+  GEngineOomApplied := True;
+  Result := GEngineOomRc;
+end;
 
 function DefaultResilienceCache: TResilienceCache;
 begin
@@ -158,6 +187,16 @@ end;
 
 procedure ApplyRuntimeConfig(ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
   AEnv: TRuntimeEnv; const ACfg: TConfig);
+begin
+  if ACfg = nil then
+    Exit;
+  ApplyRuntimeConfigAvail(ABudget, ARetry, AEnv, ACfg, BwrapAvailable);
+end;
+
+{ E-series T-E6：可用性注入重载（测试注入假值，
+  生产传真探测）。 }
+procedure ApplyRuntimeConfigAvail(ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
+  AEnv: TRuntimeEnv; const ACfg: TConfig; ABwrapAvailable: Boolean);
 var
   MaxRounds: Int64;
   TokBudget, ToolBudget: Int64;
@@ -168,6 +207,7 @@ var
   RetryInit, RetryMaxD: Int64;
   RetrySet: Boolean;
   SandboxProfileTmp: TSandboxProfile;
+  SandboxRaw: string;
 begin
   if ACfg = nil then
     Exit;
@@ -193,9 +233,6 @@ begin
   RetrySet := (RetryMax >= 0) or (RetryInit >= 0) or (RetryMaxD >= 0);
   if RetrySet then
   begin
-    { C12哨兵统一：三元组各判各设，缺失跳过不补 0（保持协作件缺省；
-      旧语义缺失补 0 会把未配维强制归零；迁移：只配任一维时另两维保持
-      TRuntimeRetry 缺省 2/2000/30000，不再归零）。 }
     if RetryMax < 0 then
       RetryMax := ARetry.MaxRetries;
     if RetryInit < 0 then
@@ -205,16 +242,17 @@ begin
     ARetry.SetPolicy(Integer(RetryMax), RetryInit, RetryMaxD);
   end;
   AEnv.ApplyHookConfig(ACfg);
-  { K4-3 前置：tools.sandbox 五档（none/workspace/devbox/read-only/strict/off；
-    未知值 fail-closed 走 off 还是拒绝由 cli schema 守——此处未知→workspace
-    保守？不：未知一律 off（不包装最保守为 none；见 ParseSandboxMode 旧语义）。
-    bwrap 布尔兼容：'bwrap'=workspace（旧档位），其余走 profile 解析。 }
-  { D4 安全门双视图：隔离档位判定走无 env 视图（文件层为准），env 仍经
-    allowlist 进合并视图供展示；未知值 fail-closed 走 off 不变。 }
-  if ACfg.GetStrWithoutEnv('tools.sandbox', 'none') = 'bwrap' then
+  SandboxRaw := ACfg.GetStrWithoutEnv('tools.sandbox', 'none');
+  if LowerCase(Trim(SandboxRaw)) = 'bwrap' then
     AEnv.SetSandboxProfile(sbpWorkspace)
-  else if not TryParseSandboxProfile(ACfg.GetStrWithoutEnv('tools.sandbox', 'none'),
-    SandboxProfileTmp) then
+  else if (LowerCase(Trim(SandboxRaw)) = 'none') or (Trim(SandboxRaw) = '') then
+  begin
+    if ABwrapAvailable then
+      AEnv.SetSandboxProfile(sbpWorkspace)
+    else
+      AEnv.SetSandboxProfile(sbpOff);
+  end
+  else if not TryParseSandboxProfile(SandboxRaw, SandboxProfileTmp) then
     AEnv.SetSandboxProfile(sbpOff)
   else
     AEnv.SetSandboxProfile(SandboxProfileTmp);
@@ -222,18 +260,15 @@ begin
     AEnv.SandboxProfile <> sbpOff,
     ACfg.GetStrArray('tools.sandbox_writable'),
     ACfg.GetInt('tools.exec_timeout_ms', 0));
-  { K3-3：fetch 配置帽（tools.fetch_timeout_ms/max_bytes；0=未配走内置缺省；
-    钳制由工具侧 Resolve* 执行） }
   AEnv.SetFetchTimeout(ACfg.GetInt('tools.fetch_timeout_ms', 0));
   AEnv.SetFetchMaxBytes(ACfg.GetInt('tools.fetch_max_bytes', 0));
-  { L6 codeServer888 §5b：执行上限原值直达 env（0=未配走 Resolve 缺省；
-    界内/界外判定由 ToolExec 侧 ResolveExecMemCpuLimits + daemon 启动门执行，
-    此处存原值不钳制吞错）。 }
   AEnv.SetExecMemLimitMb(ACfg.GetInt('tools.exec_mem_limit_mb', 0));
   AEnv.SetExecCpuLimitS(ACfg.GetInt('tools.exec_cpu_limit_s', 0));
-  { Wave 4 刀 14 (D35)：高风险复核总开关（默认开；关=高风险直行，
-    仍受 permission/confirm 纵深约束） }
+  AEnv.SetExecCpuQuotaPct(ACfg.GetInt('tools.exec_cpu_quota_pct', 0));
   AEnv.SetReviewHighRisk(ACfg.GetBool('tools.review_high_risk', True));
+  { E-series T-E9：启动链引擎自保一次（fail-soft：记码不判，不拒启；
+    缺权限/非 Linux 即非零码，doctor kernel 行即明示此语义）。 }
+  ApplyEngineOomProtection;
 end;
 
 end.

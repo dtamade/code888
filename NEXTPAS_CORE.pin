@@ -20,5 +20,9 @@ origin=https://github.com/dtamade/nextPas.git
 # 合并时保留双方历史注记，rev 取最新）。
 # 2026-10-04 跟到 core main 1e22f5e（process OOM 分类 + memcap 三提交；
 # 本仓消费的 thread/http 面无变动，沿用 ShutdownTimeout 有界关停基线）。
-rev=1e22f5e49f2167215100021f2a2047526e03bb6e
-date=2026-10-04
+# 2026-10-05 跟到 core main 4141c800b4（E-Q1 CPU 配额内核：ICommand.CpuQuotaPct
+# + spawn_opts.CpuQuotaPct + cpu_limit_supported；Win Job 真布防，Linux-cgroup
+# 委托列后继；隔离 worktree 已验（deep 38/38）后 FF 合流，他人 tui.canvas.view
+# 脏改动原样保留零重叠；本仓 T-E9 已消费）。
+rev=4141c800b4dc5ca0378a57d35cc07db05e2ba3f9
+date=2026-10-05

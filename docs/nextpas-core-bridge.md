@@ -966,6 +966,10 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 | GQ3 | screen-reader / IME 面（G13 无障碍裁决后） | tui 感知层 | 待 G13 书面裁决，缺则排队 |
 | GQ4 | 图像多格式面（G13，上限统一后） | `tui.img` 消费侧 | 待审计，缺则排队 |
 | GQ5 | `TuiUcsToUtf8` vs `core.text.*` 等价面审计（G15） | `tui.input` | 有则委托，无则立项 |
+| EQ1 | 超时杀 grace 新终端（E-series T-E10 tail：`Spawn+WaitGraceful` 重组，`ICommand` 一次性终端无 grace 形） | `tools.exec` 超时/取消路径 | 书面 defer，列队尾 |
+| EQ2 | Landlock 纵深（E-series T-E10 tail：fail-closed 保持，mac/win 无替代面） | `tools.exec` 沙箱分支 | 书面 defer，列队尾 |
+| EQ3 | CPU 配额内核 Q1（E-series T-E7：`ICommand.CpuQuotaPct` + `spawn_opts.CpuQuotaPct` + `cpu_limit_supported` 门面转发；Win Job 真布防，Linux-cgroup 委托列后继；分支 `task/cpuquota-20261005` 提交 `4141c800b4`，deep 38/38；本仓 T-E9 已消费（窄片尾部 + BuildExecCtx + pre-spawn + ExecRun + doctor 真值 + 引擎一次）；已合流：core main `b1bf60c983`→`4141c800b4` FF，他人脏改动原样保留；pin 已跟进） | `tools.exec` 配额透传 | 已合流已消费（pin 见 §2.4） |
+| EQ4 | OOM 分数分级 Q2（E-series T-E8 收敛：引擎 `set_self_oom_score_adj` + 子 `OomScoreAdj` 面 core 侧已有声明；独立 Q2 worktree 取消，不重复造面；本仓 T-E9 在启动链调引擎保护一次（-200，fail-soft 幂等），子进程分数保持 0=继承） | runtime 启动链引擎保护 | 已消费（D1 收敛） |
 
 ### 6.11 目标 8 T8 连接复用 defer（B 分支，2026-10-04）
 

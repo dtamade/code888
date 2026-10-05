@@ -404,6 +404,9 @@ var
   ApproveOk: Boolean;
   ConfirmReason: string;
   ConfirmFeedback: string;
+  NarrowReg: TToolRegistry;
+  NarrowInv: TExecToolInvoke;
+  NarrowErr, NarrowRegErr: string;
   Ev: TEvent;
   ToolRes: TToolResult;
 begin
@@ -489,9 +492,16 @@ begin
   AInvoke := RegistryFindInvoke(ACall.Name);
   if not Assigned(AInvoke) then
   begin
-    APart := MakeToolResultPart(
-      MakeToolResultError(ACall.Id, esExecuting, 'tool invoke not found'));
-    Exit(False);
+    { L6 窄槽为主路：胖桥缺席但窄槽在位时放行（窄路不消费 AInvoke；
+      胖桥 REMOVAL_IN t18b 删除后窄槽独立发货，E-series 窄槽门测钉住）。 }
+    NarrowReg := RequireRegistry(NarrowRegErr);
+    if (NarrowReg = nil) or
+      not RequireToolExecInvoke(NarrowReg, ACall.Name, NarrowInv, NarrowErr) then
+    begin
+      APart := MakeToolResultPart(
+        MakeToolResultError(ACall.Id, esExecuting, 'tool invoke not found'));
+      Exit(False);
+    end;
   end;
   case FHook.FireHook(htPreToolUse, 'tool_use',
     HookPayloadToolUse(ACall.Name, string(ACall.Input))) of
@@ -545,6 +555,7 @@ var
   ExecSnap: TExecCtx;
   UseNarrow: Boolean;
   LOomMb: Int64;
+  LExecEffMb: Int64;
   LExecGate: TSchedGate;
   LExecGateOwn: Boolean;
   LExecAdmit: TSchedDecision;
@@ -670,7 +681,9 @@ begin
       { L6 T4：RAM 乘法纯判定 + exec 槽非阻塞占位（超限排队/具名 shed，
         fail-closed 可重试；stub 宿主 Gate=nil 时纯判定守旧+跳过占位；
         占槽 finally 归还，与 run_agent E1 同形但永不等待——深度 1 纪律
-        只禁阻塞重入，TryEnter 非阻塞故持 filelane/scAgent 槽亦安全）。 }
+        只禁阻塞重入，TryEnter 非阻塞故持 filelane/scAgent 槽亦安全）。
+        E-series T-E1：准入统一用有效 MB（0 未配→512），与 ToolExec
+        Resolve 同值，小 RAM 未配不再多放行。 }
       LExecGate := FTeam.SchedGate;
       LExecMaxR := kSchedExecMaxRunning;
       LExecMaxQ := kSchedExecMaxQueued;
@@ -680,15 +693,16 @@ begin
         LExecGate := TSchedGate.Create(DefaultSchedLimits);
         LExecGateOwn := True;
       end;
+      LExecEffMb := SchedExecEffectiveMb(ExecSnap.ExecMemLimitMb);
       LExecGate.SnapshotChannel(scExec, LExecR, LExecQ, LExecP);
       LExecAdmit := SchedExecAdmit(LExecMaxR, LExecMaxQ, LExecR, LExecQ,
-        ExecSnap.ExecMemLimitMb, SchedExecRamBytes);
+        LExecEffMb, SchedExecRamBytes);
       if LExecGateOwn then
         LExecGate.Free;
       if LExecAdmit <> sdRun then
       begin
         GateReason := SchedExecAdmitReason(LExecMaxR, LExecMaxQ, LExecR,
-          LExecQ, ExecSnap.ExecMemLimitMb, SchedExecRamBytes);
+          LExecQ, LExecEffMb, SchedExecRamBytes);
         ToolRes.Error := GateReason;
         InvokeOk := False;
       end
@@ -727,17 +741,19 @@ begin
   finally
     ReleaseFileLane;
   end;
-  TruncateToolResult(ToolRes);
-  { L6 T3：OOM 具名失败专属观测（post-tool 域 kind 'oom_killed'；普通 tool_result
-    照常随后触发，可观测方二选一订阅；永不伪装超时/取消）。 }
+  { E-series T-E2：OOM 先判定后截断（与 subagent 嵌套路同序；Mb 取有效值，
+    未配 0→512 与 ToolExec 具名前缀一致；trbError 本就不截断，
+    故判定不受 marker 污染——门测 TestTruncateErrorNotTruncated 钉住）。 }
   if (not ToolRes.Ok) and IsOomToolError(ToolRes.Error) then
   begin
-    LOomMb := 0;
     if UseNarrow then
-      LOomMb := ExecSnap.ExecMemLimitMb;
+      LOomMb := LExecEffMb
+    else
+      LOomMb := SchedExecEffectiveMb(0);
     FHook.FireHook(htPostToolUse, 'oom_killed',
       HookPayloadOomKilled(ACall.Name, LOomMb, ToolRes.Error));
   end;
+  TruncateToolResult(ToolRes);
   APart := MakeToolResultPart(ToolRes);
   FHook.FireHook(htPostToolUse, 'tool_result',
     HookPayloadToolResult(ACall.Name, ToolRes));

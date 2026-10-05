@@ -133,9 +133,13 @@ type
     { L6 codeServer888 §5b：执行上限（0=未配走 Resolve 缺省：mem 512MB/cpu 60s；
       由 runtime.config.ApplySandboxConfig 经 config 注入，见 §5b 两键。
       位置固定尾部：record 布局冻结，旧单元 ppu 无需重编——§5b 两键恒零，
-      ToolExec 侧经 Resolve 缺省，零行为漂移）。 }
+      ToolExec 侧经 Resolve 缺省，零行为漂移。
+      E-series T-E9：尾部 +1 配额字段（0=关不布防；1..400 界内；判定走 config
+      ExecCpuQuotaPctResolve 单源 + ToolExec pre-spawn 双执行；旧 ppu 重编
+      以 check-modules 绿为准）。 }
     ExecMemLimitMb: Int64;
     ExecCpuLimitS: Int64;
+    ExecCpuQuotaPct: Int32;
   end;
 
   { P1-B2 胖 context 拆窄：Net 切片（联网域窄记录）。

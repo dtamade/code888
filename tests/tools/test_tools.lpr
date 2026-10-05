@@ -5043,6 +5043,90 @@ begin
   CheckEqual(Int64(120000), ExecTimeoutCpuMin(120000, 0, 5), 'zero config keeps');
 end;
 
+{ E-series T-E4：拒因与 CPU 帽单源——文面改单源三处同变；
+  CPU 合并三条件缺一守旧（与旧内联逐项一致）。 }
+procedure TestExecDenyAndCpuCapSingleSource;
+var
+  Cap: Int64;
+begin
+  { 拒因单源：ToolExec 形（无缺省注）与 daemon 形（含缺省注）各保字面。 }
+  CheckTrue(Pos('want 64..8192MB', ExecLimitDeniedReason('mem', 1)) > 0, 'mem range pinned');
+  CheckTrue(Pos('512MB', ExecLimitDeniedReason('mem', 1, True)) > 0, 'mem default noted');
+  CheckTrue(Pos('want 5..3600s', ExecLimitDeniedReason('cpu', 99999)) > 0, 'cpu range pinned');
+  CheckTrue(Pos('60s', ExecLimitDeniedReason('cpu', 99999, True)) > 0, 'cpu default noted');
+  { E-series T-E9：配额拒因入单源（daemon 门与 ToolExec 同字面）。 }
+  CheckTrue(Pos('want 1..400pct', ExecLimitDeniedReason('quota', 401)) > 0, 'quota range pinned');
+  CheckTrue(Pos('0=off', ExecLimitDeniedReason('quota', 401, True)) > 0, 'quota default noted');
+  { CPU 单源：缺一守旧（0 配置 / OOR 低 / OOR 高 / 更松均不动）。 }
+  Cap := 120000;
+  ApplyCpuTimeoutCap(Cap, 0, 60);
+  CheckEqual(Int64(120000), Cap, 'zero config keeps');
+  Cap := 120000;
+  ApplyCpuTimeoutCap(Cap, 120000, 4);
+  CheckEqual(Int64(120000), Cap, 'oor low keeps');
+  Cap := 120000;
+  ApplyCpuTimeoutCap(Cap, 120000, 3601);
+  CheckEqual(Int64(120000), Cap, 'oor high keeps');
+  Cap := 120000;
+  ApplyCpuTimeoutCap(Cap, 120000, 60);
+  CheckEqual(Int64(60000), Cap, 'strict tightens');
+  { 单源一致：Apply 与 ExecTimeoutCpuMin 同值。 }
+  CheckEqual(ExecTimeoutCpuMin(120000, 120000, 60), Int64(60000), 'both agree');
+end;
+
+{ E-series T-E9：配额透传三态——0=关直通；界外 pre-spawn 拒（子进程永不建，
+  具名配额键）；界内走 core 面（Linux policy-only 下 fail-closed 无无保护子进程，
+  Win 下节流成功；节流永不记 OOM）。 }
+procedure TestExecQuotaPlumbing;
+var
+  ECtx: TExecCtx;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  Ok: Boolean;
+begin
+  { 纯面三态（config 单源近端断言；test_config 锁全量，此处锁透传前提）。 }
+  CheckEqual(Int64(0), ExecCpuQuotaPctResolve(0, Ok), 'quota zero off');
+  CheckTrue(Ok, 'quota zero ok');
+  CheckEqual(Int64(100), ExecCpuQuotaPctResolve(100, Ok), 'quota in range');
+  CheckTrue(Ok, 'quota in range ok');
+  CheckFalse(Ok and (ExecCpuQuotaPctResolve(401, Ok) = 401), 'quota over refused');
+  { 0=关直通（子进程建成、输出完整）。 }
+  ECtx := Default(TExecCtx);
+  ECtx.LogicalRoot := '/tmp';
+  ECtx.ExecMemLimitMb := 512;
+  ECtx.ExecCpuLimitS := 60;
+  ECtx.ExecCpuQuotaPct := 0;
+  TryJsonParse('{"command":"echo quota-off-alive"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse quota-off ok');
+  CheckTrue(ToolExec(ECtx, Doc.Root, Res), 'quota-off echo runs');
+  CheckTrue(Res.Ok, 'quota-off result ok');
+  CheckTrue(Pos('quota-off-alive', string(Res.Text)) > 0, 'quota-off output intact');
+  { 界外 pre-spawn 拒（子进程永不建，具名配额键）。 }
+  ECtx.ExecCpuQuotaPct := 401;
+  TryJsonParse('{"command":"echo quota-never-spawned"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse quota-oor ok');
+  CheckFalse(ToolExec(ECtx, Doc.Root, Res), 'oor quota refused pre-spawn');
+  CheckFalse(Res.Ok, 'oor quota result not ok');
+  CheckTrue(Pos('tools.exec_cpu_quota_pct', string(Res.Error)) > 0, 'oor quota names the key');
+  CheckTrue(Pos('quota-never-spawned', string(Res.Text)) = 0, 'oor quota child never built');
+  { 界内走 core 面（宿主分支诚实：支持则节流成功，否则 fail-closed）。 }
+  ECtx.ExecCpuQuotaPct := 100;
+  TryJsonParse('{"command":"echo quota-armed"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse quota-armed ok');
+  if platform_process_cpu_limit_supported then
+  begin
+    CheckTrue(ToolExec(ECtx, Doc.Root, Res), 'armed quota throttled runs');
+    CheckTrue(Pos('quota-armed', string(Res.Text)) > 0, 'throttled output intact');
+  end
+  else
+  begin
+    CheckFalse(ToolExec(ECtx, Doc.Root, Res), 'armed quota fails closed on Linux');
+    CheckTrue(Pos('quota-armed', string(Res.Text)) = 0, 'no unenforced child output');
+    CheckTrue(Pos('out of memory', LowerCase(string(Res.Error))) = 0,
+      'throttle never disguised as OOM');
+  end;
+end;
+
 { L6 codeServer888 §5b（2026-10-04 S0/S1 修正版）：内存帽死亡分类——
   阳性：abort 类信号死亡（`python3 -c "__import__('os').abort()"`，
   exit 134 = SIGABRT；现实中 V8/Rust 分配失败 abort 即此类死亡；
@@ -6158,6 +6242,8 @@ begin
   T.Test('L6 exec mem/cpu resolve deny (codeServer888 §5b)', @TestExecMemCpuResolveDeny);
   T.Test('L6 exec mem cap kills child real (codeServer888 §5b)', @TestExecMemCapKillsChildReal);
   T.Test('L6 exec max-output/cpu-min linkage (codeServer888 §5b)', @TestExecMaxOutputCpuMin);
+  T.Test('E deny and cpu-cap single source', @TestExecDenyAndCpuCapSingleSource);
+  T.Test('E quota plumbing tri-state (T-E9)', @TestExecQuotaPlumbing);
   T.Test('T5 exec shell and risk', @TestExecShellAndRisk);
   T.Test('T6 lsp uri and exe', @TestLspUriAndExe);
   T.Test('T7 fetch zone parked', @TestFetchZoneParked);

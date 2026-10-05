@@ -159,13 +159,18 @@ function GetState: SessionSnapshot;
   语义）；前置在 turn 线程逐条先行（含交互式确认，安全），成员内确认
   fail-closed——与串行单 `run_agent`（turn 线程可确认）语义差异在此，
   属并行固有约束。装配失败（超帽）逐条串行回落（确认经 store 幂等）。
+  存在性门以窄槽为主路：胖桥缺席但窄槽在位时放行（窄路不消费胖 `Invoke`；
+  胖桥 REMOVAL_IN t18b 删除后窄槽独立发货；E-series 窄槽门测钉住）。
+  未知工具仍具名失败（`tool invoke not found`）。
 - **线程安全契约**：provider 须线程安全（内置 HTTP 系按调用隔离）；
   session 加锁（`NextId`/`AppendEvent`/`RecordMessage`）；登记簿加锁；
   预算/重试事件/审批读写经 team 锁；stream observer 并发回调由 TUI 桥
   锁串行（`TRuntimeBridge.AppendStreamDelta`）。`run_agent` 的
   `AgentCap.Parallel = False` 元数据暂未翻转（tools 模块触碰，同上留待后刀）。
-- 门测：`tests/runtime/test_team.lpr` **16 用例**（纯函数 3 + opts 5 +
-  调度 5 + turn 接线 2 + K5.3 登记簿锤炼 1；并行重叠以 300ms 睡眠/550ms 线证明）。
+- 门测：`tests/runtime/test_team.lpr` **24 用例**（纯函数 3 + opts 5 +
+  调度 5 + turn 接线 2 + K5.3 登记簿锤炼 1 + E-series T-E2 OOM 双路 5：
+  嵌套窄槽 MB==512 / 嵌套胖槽回落 MB==512 / 嵌套 hook-before-truncate /
+  turn 主路 MB==512 / turn hook-before-tool_result；并行重叠以 300ms 睡眠/550ms 线证明）。
 - **纯种子叶拆分**：`code888.runtime.subagent.seeds` 拥有纯实现
  （`ParseForkTurns` / `BuildSubagentSeedMessages` / `DefaultSubagentRunOpts` /
   `PlanAuditPayload` / `SubagentConfirmReason` / `SubagentInvokeNotFoundPart` /

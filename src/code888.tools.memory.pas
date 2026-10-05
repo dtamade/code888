@@ -2,6 +2,8 @@ unit code888.tools.memory;
 
 {**
  * tools/memory — 跨会话记忆最小闭环（K6.2，tools 单模块；默认关）。
+ * 注：本单元与执行内存帽（`tools.exec_mem_limit_mb` / `ExecRun` /
+ * `ICommand.MemoryLimitBytes`）无关——命名 `memory` 指会话记忆，非进程内存帽。
  *
  * 最小链：observation→chunk→index→search→carryover（对标 consolidation
  * 思想，不做 watcher 常驻）；决策可解释落轨（`EK_MEMORY_RECALLED` 事件，

@@ -39,6 +39,7 @@ implementation
 uses
   nextpas.core.base,
   nextpas.core.fs,
+  nextpas.core.os.procinfo,
   nextpas.core.path,
   nextpas.core.process.sandbox,
   nextpas.core.platform.process.spawn,
@@ -60,9 +61,10 @@ begin
   { C6键收敛：补四缺 tools.review_high_risk(cvBool)/
     agent.budget_warn_threshold(cvInt Min0)/
     runtime.doom_loop_threshold(cvInt Min0)/share(cvStr)；
-    D9核定：键表共46键（39 + L6 七键：hub.enabled/hub.url/hub.transport/
+    D9核定：键表共47键（39 + L6 七键：hub.enabled/hub.url/hub.transport/
     hub.heartbeat_s/hub.backoff_s/tools.exec_mem_limit_mb/
-    tools.exec_cpu_limit_s；share为cli export中继键，消费见cli.pas:606）；
+    tools.exec_cpu_limit_s + E-series CPU 配额 tools.exec_cpu_quota_pct；
+    share为cli export中继键，消费见cli.pas:606）；
     收紧走两阶段（现版告警→下版退出 3，版号见 docs/config/CONTRACT）；
     provider.fallback/render_mermaid 有消费接线，保留不删。 }
   Keys := TStringArray.Create(
@@ -85,7 +87,8 @@ begin
     'tools.review_high_risk', 'agent.budget_warn_threshold',
     'runtime.doom_loop_threshold', 'share',
     'hub.enabled', 'hub.url', 'hub.transport', 'hub.heartbeat_s',
-    'hub.backoff_s', 'tools.exec_mem_limit_mb', 'tools.exec_cpu_limit_s');
+    'hub.backoff_s', 'tools.exec_mem_limit_mb', 'tools.exec_cpu_limit_s',
+    'tools.exec_cpu_quota_pct');
   Result := nil;
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
@@ -114,6 +117,8 @@ begin
     end
     else if Keys[I] = 'tools.sandbox_writable' then
     begin
+      { E-series T-E6：条目上限 64（空=仅逻辑根；超限 daemon 门 fail-closed，
+        纯面见 config SandboxWritableCountOk；schema 只保形状，个数门执行侧守）。 }
       R := SchemaRule(Keys[I], cvStrArray);
     end
     else if Keys[I] = 'hooks.tool_gate' then
@@ -296,6 +301,14 @@ begin
       R.Min := 0;
       R.Max := 3600;
     end
+    { E-series T-E5：CPU 带宽配额（0=关不布防；显式百分 1..400；
+      下界门走 config ExecCpuQuotaPctResolve + daemon 门，schema 只保形状）。 }
+    else if Keys[I] = 'tools.exec_cpu_quota_pct' then
+    begin
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+      R.Max := 400;
+    end
     else
     begin
       R := SchemaRule(Keys[I], cvInt);
@@ -337,7 +350,11 @@ var
   LBackoffRaw: string;
   LBackMin, LBackMax: Int64;
   LMemRaw, LMemEff, LCpuRaw, LCpuEff: Int64;
-  LTransportOk, LHeartbeatOk, LBackoffOk, LMemOk, LCpuOk: Boolean;
+  LQuotaRaw, LQuotaEff: Int64;
+  LRamBytes, LBudgetMb: Int64;
+  LSandboxRaw, LSandboxEff: string;
+  LBwrapOk: Boolean;
+  LTransportOk, LHeartbeatOk, LBackoffOk, LMemOk, LCpuOk, LQuotaOk: Boolean;
   LBad: string;
 begin
   Result := nil;
@@ -402,8 +419,28 @@ begin
   else
     LCpuRaw := ACfg.GetInt('tools.exec_cpu_limit_s', 0);
   LCpuEff := ExecCpuSResolve(LCpuRaw, LCpuOk);
+  { E-series T-E5：CPU 配额（0=关；只展示 + 启动拒，不传 core，见 T-E7/E9）。 }
+  if ACfg = nil then
+    LQuotaRaw := 0
+  else
+    LQuotaRaw := ACfg.GetInt('tools.exec_cpu_quota_pct', 0);
+  LQuotaEff := ExecCpuQuotaPctResolve(LQuotaRaw, LQuotaOk);
+  { E-series T-E5/T-E6：RAM 总量与预算（core os.procinfo 直读复用，
+    与既有 kernel 后缀同源；未知标 unknown，由调用方展示）。
+    sandbox 有效走 config 纯映射（可用性 1 次同步探测，doctor 路径非热路径）。 }
+  LRamBytes := ProcessContainerMemLimitBytes;
+  if LRamBytes > 0 then
+    LBudgetMb := (LRamBytes div 1048576) * 60 div 100
+  else
+    LBudgetMb := -1;
+  if ACfg = nil then
+    LSandboxRaw := 'none'
+  else
+    LSandboxRaw := ACfg.GetStrWithoutEnv('tools.sandbox', 'none');
+  LBwrapOk := BwrapAvailable;
+  LSandboxEff := EffectiveSandboxName(LSandboxRaw, LBwrapOk);
   Result[5].Ok := LTransportOk and LHeartbeatOk and LBackoffOk and
-    LMemOk and LCpuOk;
+    LMemOk and LCpuOk and LQuotaOk;
   if LHubEnabled then
     Result[5].Detail := 'hub.enabled=true'
   else
@@ -413,7 +450,22 @@ begin
     ' heartbeat=' + IntToStr(LHeartbeatEff) + 's' +
     ' backoff=' + IntToStr(LBackMin) + ',' + IntToStr(LBackMax) + 's' +
     ' exec_mem=' + IntToStr(LMemEff) + 'MB' +
-    ' exec_cpu=' + IntToStr(LCpuEff) + 's';
+    ' exec_cpu=' + IntToStr(LCpuEff) + 's' +
+    ' exec_cpu_quota=' + IntToStr(LQuotaEff) + 'pct';
+  if LRamBytes > 0 then
+    Result[5].Detail := Result[5].Detail +
+      ' ram=' + IntToStr(LRamBytes div 1048576) + 'MB' +
+      ' budget=' + IntToStr(LBudgetMb) + 'MB'
+  else
+    Result[5].Detail := Result[5].Detail + ' ram=unknown budget=unknown';
+  Result[5].Detail := Result[5].Detail +
+    ' sandbox=' + LSandboxEff;
+  if LBwrapOk then
+    Result[5].Detail := Result[5].Detail + ' bwrap=available'
+  else
+    Result[5].Detail := Result[5].Detail + ' bwrap=missing';
+  { E-series T-E5：CPU 内核态占位（core 到达前恒 policy-only，见 T-E7/E9；
+    真值形 `kernel=cpu:<rlimit|policy-only>`，内存后缀保持兼容追加）。 }
   { L6 T5：内核态后缀（core `os.procinfo` 同源只读探测，不派生新查询：
     布防宿主 `kernel=rlimit`，否则 `kernel=policy-only`——后者帽只走
     本仓裁决层，见 tools CONTRACT 执行上限节）。 }
@@ -421,6 +473,13 @@ begin
     Result[5].Detail := Result[5].Detail + ' kernel=rlimit'
   else
     Result[5].Detail := Result[5].Detail + ' kernel=policy-only';
+  { E-series T-E9：CPU 内核态真值（platform_process_cpu_limit_supported
+    同源探测，不新增查询面；Win Job 真布防报 rlimit，余者 policy-only）。
+    内存后缀保持兼容追加。 }
+  if platform_process_cpu_limit_supported then
+    Result[5].Detail := Result[5].Detail + ' kernel=cpu:rlimit'
+  else
+    Result[5].Detail := Result[5].Detail + ' kernel=cpu:policy-only';
   if not Result[5].Ok then
   begin
     { 无 Trim 依赖：逐项拼接，首项无前导空格。 }
@@ -445,6 +504,11 @@ begin
     begin
       if LBad <> '' then LBad := LBad + ' ';
       LBad := LBad + 'exec_cpu';
+    end;
+    if not LQuotaOk then
+    begin
+      if LBad <> '' then LBad := LBad + ' ';
+      LBad := LBad + 'exec_cpu_quota';
     end;
     Result[5].Detail := Result[5].Detail + ' (invalid: ' + LBad + ')';
   end

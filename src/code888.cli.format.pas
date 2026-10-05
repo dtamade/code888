@@ -289,7 +289,7 @@ begin
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
   WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze only,');
   WriteLn('                             mismatch with session record -> reject)');
-  WriteLn('  --sandbox <s>              Explicit sandbox identity (none|bwrap; analyze only, same check)');
+  WriteLn('  --sandbox <s>              Explicit sandbox identity (none|workspace|devbox|read-only|strict; bwrap|off compat; analyze only, same check)');
   WriteLn('  --provider <name>          Model provider (fake|anthropic|openai|openai_compat|');
   WriteLn('                             openai_responses|replay; analyze only, default fake)');
   WriteLn('  --local                    Force local execution (analyze only; default is RPC-first');

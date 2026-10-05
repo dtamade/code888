@@ -2,7 +2,7 @@
 
 > code888/config — 单元门测试（Phase 0 + M9 S1-S6 + K5 close + C2/C7-C12/C16-C19）
 > 与 [CONTRACT.md](../CONTRACT.md) §2–§4 同构（C2）。实现以 `src/code888.config.pas` 为准；gate 行超出 `tests/config/test_config.lpr`
-> 当前 62 注册项（`tests/config/test_config.lpr` 实测；§6 去向全兑现 + D3/D4/D5/D8 增量 6 项，不虚构门测绿）。
+> 当前 64 注册项（`tests/config/test_config.lpr` 实测；§6 去向全兑现 + D3/D4/D5/D8 增量 6 项 + E-series T-E5/T-E6（quota 三态 + 沙箱纯映射）2 项，不虚构门测绿）。
 
 ## 目标
 
@@ -423,7 +423,7 @@
 | G14 | COMPILE-003/004 + `GetFloat`/`Origins` | gate 行 TC-COMPILE-003…004 / TC-FUNC-006…007；`TestGetFloatOkAndBad` + `TestOriginsEmptyEnv` 绿（已兑现） |
 | G15 | DOMAIN 部分键 + `Pattern`/浮点/数组/env + EDGE-005 真抖动 | 前三者 `TestPatternOkAndBad`/`TestFloatBounds`/`TestStrArrayEmptyVsMissing`/S5 四例绿（已兑现）；EDGE-005 真抖动待 D2（G05 同） |
 
-> lpr 现状 62 注册项覆盖：60 项 + D5/D8（`TestFlatMergeAliasVerStrip/TestBadTomlErrorRedacted`）。G01–G15 去向全兑现。
+> lpr 现状 64 注册项覆盖：60 项 + D5/D8（`TestFlatMergeAliasVerStrip/TestBadTomlErrorRedacted`）+ E-series（quota/sandbox 纯面并入既有 resolve 用例 2 项）。G01–G15 去向全兑现。
 
 ---
 

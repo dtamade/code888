@@ -25,6 +25,7 @@ uses
   code888.session,
   code888.tools,
   code888.tools.base,
+  code888.tools.exec,
   code888.hooks,
   code888.config,
   code888.workspace.permission,
@@ -46,6 +47,9 @@ type
       此处存原值；旧 TToolContext 冻结不扩，窄片经 ApplyExecLimits 覆盖） }
     FExecMemLimitMb: Int64;
     FExecCpuLimitS: Int64;
+    { E-series T-E5：CPU 配额原值（tools.exec_cpu_quota_pct；0=关；
+      存原值不钳制，判定走 config ExecCpuQuotaPctResolve 单源） }
+    FExecCpuQuotaPct: Int64;
     { K3-3：fetch 配置帽（tools.fetch_timeout_ms/max_bytes；0=未配走内置缺省） }
     FFetchTimeoutMs: Int64;
     FFetchMaxBytes: Int64;
@@ -70,6 +74,9 @@ type
       daemon 启动门先行 fail-closed，见 serverops） }
     procedure SetExecMemLimitMb(AMb: Int64);
     procedure SetExecCpuLimitS(ASecs: Int64);
+    { E-series T-E5：CPU 配额 setter（0=关不布防；OOR 存原值，
+      daemon 门 + ToolExec 双执行，见 serverops；本程只存不传 core，见 T-E7/E9） }
+    procedure SetExecCpuQuotaPct(APct: Int64);
     { L6 §5b：窄片覆盖（存储非零即盖入 AExec；零值保留调用方原值） }
     procedure ApplyExecLimits(var AExec: TExecCtx);
     { L6 T2：生产窄片入口（投影 + ApplyExecLimits 覆盖；旧胖记录冻结不扩，
@@ -102,6 +109,8 @@ type
     { L6 §5b：执行上限读数（0=未配） }
     property ExecMemLimitMb: Int64 read FExecMemLimitMb;
     property ExecCpuLimitS: Int64 read FExecCpuLimitS;
+    { E-series T-E9：配额读数（0=关） }
+    property ExecCpuQuotaPct: Int64 read FExecCpuQuotaPct;
     property SandboxProfile: TSandboxProfile read FSandboxProfile;
     property SandboxProfileSet: Boolean read FSandboxProfileSet;
     property FetchTimeoutMs: Int64 read FFetchTimeoutMs;
@@ -296,13 +305,21 @@ begin
   FExecCpuLimitS := ASecs;
 end;
 
+procedure TRuntimeEnv.SetExecCpuQuotaPct(APct: Int64);
+begin
+  FExecCpuQuotaPct := APct;
+end;
+
 procedure TRuntimeEnv.ApplyExecLimits(var AExec: TExecCtx);
 begin
-  { 窄片覆盖：存储非零即盖入；零值保留调用方原值（未配走 Resolve 缺省）。 }
+  { 窄片覆盖：存储非零即盖入；零值保留调用方原值（未配走 Resolve 缺省）。
+    E-series T-E9：配额同纪律（0=关不盖入，调用方缺省 0 同为关）。 }
   if FExecMemLimitMb <> 0 then
     AExec.ExecMemLimitMb := FExecMemLimitMb;
   if FExecCpuLimitS <> 0 then
     AExec.ExecCpuLimitS := FExecCpuLimitS;
+  if FExecCpuQuotaPct <> 0 then
+    AExec.ExecCpuQuotaPct := Int32(FExecCpuQuotaPct);
 end;
 
 function TRuntimeEnv.BuildExecCtx(const AFat: TToolContext): TExecCtx;
@@ -363,12 +380,12 @@ var
   Pol: TSandboxPolicy;
 begin
   FToolCtx.ExecTimeoutMs := FExecTimeoutMs;
-  { L6 §5b：CPU 帽并入旧胖上下文超时门（显式超时与界内 CPU 取严；
+  { L6 §5b：CPU 帽并入旧胖上下文超时门（E-series T-E4 单源收敛：
+    ApplyCpuTimeoutCap 与 ExecTimeoutCpuMin 逐项一致；
     未配超时（<=0）不动——窄片经 ApplyExecLimits 由 ToolExec 侧合并；
     旧记录冻结不扩；OOR 由 daemon 启动门 fail-closed，见 serverops）。 }
-  if (FToolCtx.ExecTimeoutMs > 0) and (FExecCpuLimitS >= 5) and
-    (FExecCpuLimitS <= 3600) and (FExecCpuLimitS * 1000 < FToolCtx.ExecTimeoutMs) then
-    FToolCtx.ExecTimeoutMs := FExecCpuLimitS * 1000;
+  ApplyCpuTimeoutCap(FToolCtx.ExecTimeoutMs, FToolCtx.ExecTimeoutMs,
+    FExecCpuLimitS);
   { K3 联网裁决面 + 配置帽直达工具上下文（Decide 上下文盖章进 Invoke 上下文：
     FetchUrl 入口门复用同一 allowlist/denylist/profile 做二次复核；
     超时/字节按“显式 > 配置 > 缺省”解析）。 }

@@ -151,9 +151,16 @@ function SchedExecRamBytes: Int64;
 function SchedExecAdmit(AMaxRunning, AMaxQueued, ARunningExec,
   AQueuedExec: Integer; AMemMb, ARamBytes: Int64): TSchedDecision;
 
-{ L6 T4：准入拒绝具名（调用方落 tool_result/error；放行为空串）。 }
+{ L6 T4：准入拒绝具名（调用方落 tool_result/error；放行为空串）。
+  E-series T-E1：拒因携带快照（前缀 `sched exec shed:` 稳定，
+  后追加 `running=X queued=Y ram=ZMB budget=WMB`）。 }
 function SchedExecAdmitReason(AMaxRunning, AMaxQueued, ARunningExec,
   AQueuedExec: Integer; AMemMb, ARamBytes: Int64): string;
+
+{ E-series T-E1：有效内存 MB 单源（0=未配→512 缺省；界内原样；
+  界外原样透传由 ToolExec pre-spawn 拒，不在此钳制）。
+  委托 config `ExecMemMbResolve` 单源判定（0→512），OOR 透传原值。 }
+function SchedExecEffectiveMb(AMemMb: Int64): Int64;
 
 function SchedChannelToStr(AChannel: TSchedChannel): string;
 function SchedDecisionToStr(ADecision: TSchedDecision): string;
@@ -267,7 +274,8 @@ implementation
 uses
   nextpas.core.text.conv,
   nextpas.core.os.procinfo,
-  nextpas.core.time;
+  nextpas.core.time,
+  code888.config;
 
 function DefaultSchedLimits: TSchedLimits;
 begin
@@ -457,18 +465,40 @@ end;
 
 function SchedExecAdmitReason(AMaxRunning, AMaxQueued, ARunningExec,
   AQueuedExec: Integer; AMemMb, ARamBytes: Int64): string;
+var
+  BudgetMb: Int64;
 begin
   if SchedExecAdmit(AMaxRunning, AMaxQueued, ARunningExec,
     AQueuedExec, AMemMb, ARamBytes) = sdRun then
     Exit('');
   if (AMemMb > 0) and (ARamBytes > 0) and
     SchedExecOverBudget(ARunningExec, AMemMb, ARamBytes) then
+  begin
+    { E-series T-E1：快照自解释（前缀稳定，前缀后追加 running/queued/ram/budget）。 }
+    BudgetMb := (ARamBytes div 1048576) * kSchedExecRamBudgetPct div 100;
     Exit('sched exec shed: (running+1)x' + IntToStr(AMemMb) +
       'MB exceeds RAMx60% (ram=' +
-      IntToStr(ARamBytes div 1048576) + 'MB)');
+      IntToStr(ARamBytes div 1048576) + 'MB)' +
+      ' running=' + IntToStr(ARunningExec) +
+      ' queued=' + IntToStr(AQueuedExec) +
+      ' ram=' + IntToStr(ARamBytes div 1048576) + 'MB' +
+      ' budget=' + IntToStr(BudgetMb) + 'MB');
+  end;
   if AQueuedExec >= AMaxQueued then
     Exit('sched queue full: channel exec running and queued at cap');
   Result := 'sched limit reached: channel exec at cap';
+end;
+
+{ E-series T-E1：有效内存 MB 单源（委托 config 纯面；OOR 透传原值）。 }
+function SchedExecEffectiveMb(AMemMb: Int64): Int64;
+var
+  Eff: Int64;
+  Ok: Boolean;
+begin
+  Eff := ExecMemMbResolve(AMemMb, Ok);
+  if Ok then
+    Exit(Eff);
+  Result := AMemMb;
 end;
 
 { ── ToStr ──────────────────────────────────────────────────────────────── }

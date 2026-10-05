@@ -14,14 +14,19 @@ uses
   nextpas.core.thread.init,
   nextpas.core.base,
   nextpas.core.exception,
+  nextpas.core.fs,
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.value,
+  nextpas.core.os.env,
+  nextpas.core.path,
   nextpas.core.test,
   nextpas.core.text.conv,
   nextpas.core.thread,
   nextpas.core.time,
   nextpas.core.time.cpu,
+  nextpas.core.process.sandbox,
+  nextpas.core.platform.process.spawn,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -38,6 +43,9 @@ uses
   code888.runtime.subagent,
   code888.runtime.turn,
   code888.runtime.env,
+  code888.runtime.config,
+  code888.runtime.retry,
+  code888.config,
   code888.hooks,
   code888.tools,
   code888.tools.base,
@@ -858,6 +866,90 @@ begin
   end;
 end;
 
+{ E-series T-E6：sandbox 默认机会性收紧——未配 + 可用→workspace；
+  未配 + 缺席→off；显式档位永不覆盖。可用性注入，不依赖真 bwrap。 }
+procedure TestEngineOomProtectionOnce; forward;
+procedure TestQuotaOverlayViaBuildExecCtx; forward;
+
+procedure TestSandboxDefaultOpportunistic;
+var
+  Budget: TRuntimeBudget;
+  Retry: TRuntimeRetry;
+  Env: TRuntimeEnv;
+  Cfg: TConfig;
+  P: string;
+begin
+  Budget := TRuntimeBudget.Create;
+  Retry := TRuntimeRetry.Create;
+  Env := TRuntimeEnv.Create;
+  try
+    P := PathJoinN([GetTempDir, 'code888-sandbox-default-' +
+      IntToStr(GetTickCount64 mod 1000000) + '.toml']);
+    WriteFileText(P, 'x = 1' + #10);
+    Cfg := TConfig.Create(P);
+    try
+      ApplyRuntimeConfigAvail(Budget, Retry, Env, Cfg, True);
+      CheckTrue(Env.SandboxProfile = sbpWorkspace, 'unset plus bwrap gives workspace');
+      ApplyRuntimeConfigAvail(Budget, Retry, Env, Cfg, False);
+      CheckTrue(Env.SandboxProfile = sbpOff, 'unset without bwrap stays off');
+    finally
+      Cfg.Free;
+    end;
+    P := PathJoinN([GetTempDir, 'code888-sandbox-explicit-' +
+      IntToStr(GetTickCount64 mod 1000000) + '.toml']);
+    WriteFileText(P, '[tools]' + #10 + 'sandbox = "strict"' + #10);
+    Cfg := TConfig.Create(P);
+    try
+      ApplyRuntimeConfigAvail(Budget, Retry, Env, Cfg, False);
+      CheckFalse(Env.SandboxProfile = sbpOff, 'explicit strict survives missing bwrap');
+    finally
+      Cfg.Free;
+    end;
+  finally
+    Env.Free;
+    Retry.Free;
+    Budget.Free;
+  end;
+end;
+
+{ E-series T-E9：引擎自保一次调用——首调真写记码，重入回记码零副作用；
+  失败 fail-soft（调用方不判，不拒启）。
+  有意义断言（非 tautology）：越界哨兵恒 INVALID（no-op stub 必败）；
+  -200 真调码与直接 core 调用同值（转发不断路）；重入幂等。 }
+procedure TestEngineOomProtectionOnce;
+var
+  R1, R2, RDirect: Int32;
+begin
+  R1 := ApplyEngineOomProtection;
+  R2 := ApplyEngineOomProtection;
+  CheckEqual(Int64(R1), Int64(R2), 'engine protection once idempotent');
+  RDirect := platform_process_set_self_oom_score_adj(-200);
+  CheckEqual(Int64(RDirect), Int64(R1), 'engine forwards -200 to core face');
+  CheckTrue(platform_process_set_self_oom_score_adj(1001) <> 0,
+    'out-of-range score rejected');
+end;
+
+{ E-series T-E9：配额经 BuildExecCtx 盖入窄片（0=关不盖入，非零盖入）。 }
+procedure TestQuotaOverlayViaBuildExecCtx;
+var
+  Env: TRuntimeEnv;
+  Fat: TToolContext;
+  Narrow: TExecCtx;
+begin
+  Env := TRuntimeEnv.Create;
+  try
+    Fat := Default(TToolContext);
+    Env.SetExecCpuQuotaPct(0);
+    Narrow := Env.BuildExecCtx(Fat);
+    CheckEqual(Int64(0), Int64(Narrow.ExecCpuQuotaPct), 'quota off stays off');
+    Env.SetExecCpuQuotaPct(100);
+    Narrow := Env.BuildExecCtx(Fat);
+    CheckEqual(Int64(100), Int64(Narrow.ExecCpuQuotaPct), 'quota overlays narrow slice');
+  finally
+    Env.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('steer');
   T.Test('box fifo order', @TestBoxOrder);
@@ -873,6 +965,9 @@ begin
   T.Test('narrow surface ports (8+5)', @TestNarrowSurfacePorts);
   T.Test('turn allowed gate surface (H-E)', @TestTurnAllowedGate);
   T.Test('L6 BuildExecCtx overlays limits', @TestBuildExecCtxOverlaysLimits);
+  T.Test('E sandbox default opportunistic', @TestSandboxDefaultOpportunistic);
+  T.Test('E engine oom protection once', @TestEngineOomProtectionOnce);
+  T.Test('E quota overlay via BuildExecCtx', @TestQuotaOverlayViaBuildExecCtx);
   if not T.Run then
     Halt(1);
 end.

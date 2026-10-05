@@ -1202,6 +1202,17 @@ begin
     CheckTrue(Pos('backoff=2,20s', Diag[5].Detail) > 0, 'backoff surfaces');
     CheckTrue(Pos('exec_mem=1024MB', Diag[5].Detail) > 0, 'mem surfaces');
     CheckTrue(Pos('exec_cpu=120s', Diag[5].Detail) > 0, 'cpu surfaces');
+    { E-series T-E5：doctor 第 6 行扩展段（前缀稳定，只追加）——quota 缺省
+      0pct、ram/budget 活读、sandbox 有效、bwrap 可用性、cpu 内核态占位。 }
+    CheckTrue(Pos('exec_cpu_quota=0pct', Diag[5].Detail) > 0, 'quota default surfaces');
+    CheckTrue((Pos('ram=', Diag[5].Detail) > 0), 'ram surfaces');
+    CheckTrue((Pos('budget=', Diag[5].Detail) > 0), 'budget surfaces');
+    CheckTrue(Pos('sandbox=', Diag[5].Detail) > 0, 'sandbox effective surfaces');
+    CheckTrue(Pos('bwrap=', Diag[5].Detail) > 0, 'bwrap availability surfaces');
+    { E-series T-E9：cpu 内核态真值（本机 Linux policy-only；Win 下 rlimit）。
+      形 `kernel=cpu:<rlimit|policy-only>`，与内存后缀互不覆盖。 }
+    CheckTrue((Pos('kernel=cpu:policy-only', Diag[5].Detail) > 0) or
+      (Pos('kernel=cpu:rlimit', Diag[5].Detail) > 0), 'cpu kernel true value');
   finally
     Cfg.Free;
   end;
@@ -1222,6 +1233,20 @@ begin
     CheckTrue(Pos('transport', Diag[5].Detail) > 0, 'transport flagged');
     CheckTrue(Pos('exec_mem', Diag[5].Detail) > 0, 'mem flagged');
     CheckTrue(Pos('exec_cpu', Diag[5].Detail) > 0, 'cpu flagged');
+    { E-series T-E5：quota 越界同标 invalid（新键 999 界外）。 }
+  finally
+    Cfg.Free;
+  end;
+  CfgPath := PathJoinN([CfgBase(), 'doctor-limits-quota-bad.toml']);
+  WriteFileText(CfgPath,
+    '[tools]' + #10 +
+    'exec_cpu_quota_pct = 999' + #10, PermDefault);
+  Cfg := TConfig.Create(CfgPath);
+  try
+    Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64',
+      '/nonexistent-cwd-64', Cfg);
+    CheckFalse(Diag[5].Ok, 'quota out-of-range not ok');
+    CheckTrue(Pos('exec_cpu_quota', Diag[5].Detail) > 0, 'quota flagged');
   finally
     Cfg.Free;
   end;
@@ -1380,7 +1405,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(46, Length(S), 'schema 46 keys (39 + L6 hub5/exec2)');
+  CheckEqual(47, Length(S), 'schema 47 keys (39 + L6 hub5/exec2 + E quota1)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -1395,10 +1420,11 @@ begin
       Inc(AllowedCount);
     end;
   CheckEqual(7, ClosedCount, 'seven closed keys');
-  CheckEqual(39, AllowedCount, 'thirty-nine allowed keys (32 + L6 hub5/exec2)');
+  CheckEqual(40, AllowedCount, 'forty allowed keys (32 + L6 hub5/exec2 + E quota1)');
 end;
 
-{ === L6 codeServer888：七键 schema 面（存在性 + 钳制 + 枚举 + 计数 46） === }
+{ === L6 codeServer888：七键 schema 面（存在性 + 钳制 + 枚举 + 计数 46） ===
+  E-series T-E5：八键（+ CPU 配额 tools.exec_cpu_quota_pct，计数 47）。 }
 procedure TestHubExecSchemaKeys;
 var
   S: TConfigSchema;
@@ -1414,7 +1440,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(46, Length(S), 'seven keys in schema');
+  CheckEqual(47, Length(S), 'eight keys in schema');
   CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');
   CheckEqual(4, Length(FindRule('hub.transport').Enum), 'transport enum four');
   CheckEqual('auto', FindRule('hub.transport').Enum[0], 'transport default first');
@@ -1423,6 +1449,8 @@ begin
   CheckEqual(Int64(0), FindRule('tools.exec_mem_limit_mb').Min, 'mem min unset');
   CheckEqual(Int64(8192), FindRule('tools.exec_mem_limit_mb').Max, 'mem max');
   CheckEqual(Int64(3600), FindRule('tools.exec_cpu_limit_s').Max, 'cpu max');
+  CheckEqual(Int64(0), FindRule('tools.exec_cpu_quota_pct').Min, 'quota min off');
+  CheckEqual(Int64(400), FindRule('tools.exec_cpu_quota_pct').Max, 'quota max');
   Found := 0;
   for I := 0 to High(S) do
     if (LowerCase(S[I].Key) = 'hub.enabled') or

@@ -64,6 +64,18 @@ function ExecMaxOutputFor(AMemBytes: Int64): Int64;
   其余守归一超时；与旧内联语义逐项一致。独立 CPU 配额书面 defer。 }
 function ExecTimeoutCpuMin(AResolvedTimeoutMs, AConfiguredTimeoutMs,
   ACpuS: Int64): Int64;
+{ E-series T-E4：CPU 超时合并单源（与 ExecTimeoutCpuMin 逐项一致；
+  env.pas 胖门预钳制同语义收敛于此，调用方传原值即可，范围判定内聚）。
+  条件：配置超时>0 且 5≤CpuS≤3600 且 cpu*1000 更严才收紧。 }
+procedure ApplyCpuTimeoutCap(var ATimeoutMs: Int64;
+  AConfiguredTimeoutMs, ACpuS: Int64);
+{ E-series T-E4：执行上限拒绝文面单源（`want 64..8192MB / want 5..3600s
+  / want 1..400pct` 字面全仓唯一出处；调用方只传 Which+Value+WithDefault，
+  不自写字面）。
+  Which='mem'/'cpu'/'quota'；WithDefault=True 追加 `, 0=default 512MB/60s/off`
+  （daemon 门用），False 为 ToolExec 形（无缺省注）。 }
+function ExecLimitDeniedReason(const AWhich: string; AValue: Int64;
+  AWithDefault: Boolean = False): string;
 
 { turn 同步令牌→异步桥测试缝：供语义门测直构造待测桥；
   生产仍经 ExecRun 内部构造，行为一致。 }
@@ -191,15 +203,18 @@ begin
   Result := TTurnCancelAdapter.Create(ASrc);
 end;
 
-{ Exec 执行单点（超时 + 可选取消 + 内存帽 + 进程组）：
+{ Exec 执行单点（超时 + 可选取消 + 内存帽 + CPU 配额 + 进程组）：
   Cancel=nil 与非 nil 走同一 Command 链（与旧 RunInTimeout 逐项一致：
   Dir + Timeout + Output；RunInTimeout 本就是该链的薄包装）。
   L6：AMemBytes 经 MemoryLimitBytes 传 core（0=不布防）；双路径恒
   NewProcessGroup(True)——超时/取消击杀含孙进程（core group-means-group；
   未建组旧语义已无调用方）。M5：输出缓冲 min(64MiB, memCap)，0=不限守默认。
+  E-series T-E9：ACpuQuotaPct 经 CpuQuotaPct 传 core（0=不布防继承；
+  1..400 界内节流非杀；界外由调用方 pre-spawn 拒，永不到此）。
   沙箱分支同链（bwrap 子进程同样被帽；RLIMIT_AS 经 exec 继承进真子进程）。 }
 function ExecRun(const AExePath: string; const AArgs: TStringArray;
-  const ACtx: TExecCtx; ATimeoutMs: Int64; AMemBytes: Int64): TProcessOutput;
+  const ACtx: TExecCtx; ATimeoutMs: Int64; AMemBytes: Int64;
+  ACpuQuotaPct: Int32): TProcessOutput;
 var
   LAdapter: IAsyncCancellationToken;
   LMaxOut: Int64;
@@ -209,6 +224,7 @@ begin
     Result := Command(AExePath).Args(AArgs).Dir(ACtx.LogicalRoot)
       .Timeout(TDuration.FromMilliseconds(ATimeoutMs))
       .MaxOutput(LMaxOut).MemoryLimitBytes(AMemBytes)
+      .CpuQuotaPct(ACpuQuotaPct)
       .NewProcessGroup(True).Output
   else
   begin
@@ -216,6 +232,7 @@ begin
     Result := Command(AExePath).Args(AArgs).Dir(ACtx.LogicalRoot)
       .Timeout(TDuration.FromMilliseconds(ATimeoutMs))
       .MaxOutput(LMaxOut).MemoryLimitBytes(AMemBytes)
+      .CpuQuotaPct(ACpuQuotaPct)
       .NewProcessGroup(True).CancelToken(LAdapter).Output;
   end;
 end;
@@ -231,9 +248,49 @@ function ExecTimeoutCpuMin(AResolvedTimeoutMs, AConfiguredTimeoutMs,
   ACpuS: Int64): Int64;
 begin
   Result := AResolvedTimeoutMs;
-  if (AConfiguredTimeoutMs > 0) and (ACpuS > 0) and
-    (Int64(ACpuS) * 1000 < Result) then
-    Result := Int64(ACpuS) * 1000;
+  ApplyCpuTimeoutCap(Result, AConfiguredTimeoutMs, ACpuS);
+end;
+
+{ E-series T-E4：CPU 合并单源实现（ExecTimeoutCpuMin 与 env 胖门同语义）。 }
+procedure ApplyCpuTimeoutCap(var ATimeoutMs: Int64;
+  AConfiguredTimeoutMs, ACpuS: Int64);
+begin
+  if (AConfiguredTimeoutMs > 0) and (ACpuS >= 5) and (ACpuS <= 3600) and
+    (Int64(ACpuS) * 1000 < ATimeoutMs) then
+    ATimeoutMs := Int64(ACpuS) * 1000;
+end;
+
+{ E-series T-E4：拒绝文面单源实现（字面唯一出处，调用方禁自写）。 }
+function ExecLimitDeniedReason(const AWhich: string; AValue: Int64;
+  AWithDefault: Boolean): string;
+begin
+  if AWhich = 'mem' then
+  begin
+    Result := 'tools.exec_mem_limit_mb out of range (want 64..8192MB';
+    if AWithDefault then
+      Result := Result + ', 0=default 512MB';
+    Result := Result + '): ' + IntToStr(AValue);
+    Exit;
+  end;
+  if AWhich = 'cpu' then
+  begin
+    Result := 'tools.exec_cpu_limit_s out of range (want 5..3600s';
+    if AWithDefault then
+      Result := Result + ', 0=default 60s';
+    Result := Result + '): ' + IntToStr(AValue);
+    Exit;
+  end;
+  { E-series T-E9：配额拒因入单源（daemon 门与 ToolExec 同字面；0=关合法只走
+    界外分支，调用方先判定 Ok 再取文面）。 }
+  if AWhich = 'quota' then
+  begin
+    Result := 'tools.exec_cpu_quota_pct out of range (want 1..400pct';
+    if AWithDefault then
+      Result := Result + ', 0=off';
+    Result := Result + '): ' + IntToStr(AValue);
+    Exit;
+  end;
+  Result := 'tools.exec limit out of range: ' + IntToStr(AValue);
 end;
 
 function ResolveExecMemCpuLimits(const ACtx: TExecCtx; out AMemMb, ACpuS: Int64;
@@ -359,6 +416,10 @@ var
   LMemMb, LCpuS: Int64;
   LMemOk, LCpuOk: Boolean;
   LMemBytes: Int64;
+  { E-series T-E9：CPU 配额有效值（0=关不布防；界外 pre-spawn 拒，子进程永不建）。 }
+  LQuotaPct: Int32;
+  LQuotaRaw: Int64;
+  LQuotaOk: Boolean;
   LReviewOk: Boolean;
   Out: TProcessOutput;
   Item: TToolStreamItem;
@@ -395,17 +456,26 @@ begin
     Exit(False);
   end;
   { L6 codeServer888 §5b：上限裁决走窄片 §5b 两键（pre-spawn 启动拒；
-    内存界外子进程永不建；CPU 界外与超时门合并为进程组杀）。 }
+    内存界外子进程永不建；CPU 界外与超时门合并为进程组杀）。
+    E-series T-E9：配额经 config 纯面有效化（0=关；界外 pre-spawn 拒，
+    子进程永不建；界内透传 ExecRun → core CpuQuotaPct）。 }
   if not ResolveExecMemCpuLimits(ACtx, LMemMb, LCpuS, LMemOk, LCpuOk) then
   begin
+    { E-series T-E4：拒因走单源（字面唯一出处，禁自写）。 }
     if not LMemOk then
       AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
-        'denied: tools.exec_mem_limit_mb out of range (want 64..8192MB): ' +
-        IntToStr(ACtx.ExecMemLimitMb))
+        'denied: ' + ExecLimitDeniedReason('mem', ACtx.ExecMemLimitMb))
     else
       AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
-        'denied: tools.exec_cpu_limit_s out of range (want 5..3600s): ' +
-        IntToStr(ACtx.ExecCpuLimitS));
+        'denied: ' + ExecLimitDeniedReason('cpu', ACtx.ExecCpuLimitS));
+    Exit(False);
+  end;
+  LQuotaRaw := ACtx.ExecCpuQuotaPct;
+  LQuotaPct := Int32(ExecCpuQuotaPctResolve(LQuotaRaw, LQuotaOk));
+  if not LQuotaOk then
+  begin
+    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
+      'denied: ' + ExecLimitDeniedReason('quota', LQuotaRaw));
     Exit(False);
   end;
   { Wave 4 刀 14 (D35)：高风险命令第二模型复核（默认开，TOML 可配关；
@@ -481,10 +551,11 @@ begin
         Exit(False);
       end;
       WrappedArgs := BuildBwrapCommand(ACtx.Sandbox, ExePath, Args);
-      Out := ExecRun(BwrapPath, WrappedArgs, ACtx, LTimeoutMs, LMemBytes);
+      Out := ExecRun(BwrapPath, WrappedArgs, ACtx, LTimeoutMs, LMemBytes,
+        LQuotaPct);
     end
     else
-      Out := ExecRun(ExePath, Args, ACtx, LTimeoutMs, LMemBytes);
+      Out := ExecRun(ExePath, Args, ACtx, LTimeoutMs, LMemBytes, LQuotaPct);
     if Assigned(ACtx.OnStream) and (Out.StdOut <> '') then
     begin
       Item.Kind := tskText; Item.Text := Out.StdOut;
