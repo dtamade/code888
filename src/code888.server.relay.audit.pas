@@ -12,6 +12,8 @@ unit code888.server.relay.audit;
  *
  * 容量：256 条环形（满时丢最旧，DroppedOldest 可查，不静默）。
  * 自锁：共享日志操作自带锁；纯环形函数保持无锁。
+ * 单例语义（冻结，L-TC）：进程单共享日志；AuditMu 为内层锁（外层 LinkMu，
+ * 单向不交叉，见 relay.link 头注）；并行套件串行复位。
  *}
 
 {$I nextpas.core.settings.inc}

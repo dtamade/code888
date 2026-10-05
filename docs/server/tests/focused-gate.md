@@ -259,7 +259,7 @@
 | 多会话并发 | TC-MS | 9 | P0 |
 | **合计** | — | **42** | — |
 
-> **口径注记**：合计 42 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 5 个二进制套件（test_rpc 13 / test_transport 8 / test_agent 78 / test_daemon 30 / test_superset 4；test_agent 57→77 系 E4 后实测、+1 系 C5 TC-MS-008a 后实测 78，test_daemon 21→23 系 C1 后实测 +1 系 C2 TC-MS-004 后实测 +3 系 C3 TC-MS-005/006+边界后实测 +1 系 C4 TC-MS-007 后实测 +1 系 C5 TC-MS-008 后实测 +1 系 C6 TC-MS-009 后实测 30；条目数见 ROADMAP §8）。两者不混算。
+> **口径注记**：合计 42 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 6 个二进制套件（现行实测 2026-10-05：test_rpc 18 / test_transport 13 / test_agent 111 / test_daemon 60 / test_superset 11 / test_http 50，其中 test_http 45→50 系 M14-L5 +5：heartbeat division + transport three-way + stat-key stable + forward decision + route map cap；历史 trail：test_agent 57→77 系 E4 后实测、+1 系 C5 TC-MS-008a 后实测 78；test_daemon 21→23 系 C1 后实测 +1 系 C2 TC-MS-004 后实测 +3 系 C3 TC-MS-005/006+边界后实测 +1 系 C4 TC-MS-007 后实测 +1 系 C5 TC-MS-008 后实测 +1 系 C6 TC-MS-009 后实测 30；中间增量归 R-series/L5/D3/S2/approval 关停有界深化，未逐项留痕 `[未验证逐项归因]`；条目数见 ROADMAP §8）。两者不混算。
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 

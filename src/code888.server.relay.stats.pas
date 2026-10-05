@@ -17,6 +17,8 @@ unit code888.server.relay.stats;
  *
  * 容量：键上限 64（租户少，超限新键忽略并记 DroppedKeys，不静默）。
  * 自锁：注册表操作自带锁，调用方无需外锁；纯函数保持无锁。
+ * 单例语义（冻结，L-TC）：进程单注册表；StatsMu 为内层锁（外层 LinkMu，
+ * 单向不交叉，见 relay.link 头注）；并行套件串行复位。
  *}
 
 {$I nextpas.core.settings.inc}

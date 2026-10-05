@@ -259,6 +259,8 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 
 开关经 Makefile test-server 段透传；默认全缺席 = 全 Skip + 套件绿 + 零加时。
 
+env 双命名对照（M14-L5 注记）：`CODE888_HUB__*`（双下划线）为产品键（URL/TICKET/TENANT 进 link 回退链，缺席即只入站）；`CODE888_TEST_*` 为门测开关（本表六项 + `CODE888_TEST_SLOW/LAN_IP` 形态开关，缺席即 Skip）。两者用途正交，不混用。
+
 ### §13.2 租户桶计数设计（引擎侧只留纯面与统计键）
 
 * hub 权威桶：按租户分桶容量 64 + refill 32/s，超限 `-32002` + `retryable:true`

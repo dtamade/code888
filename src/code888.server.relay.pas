@@ -19,7 +19,10 @@ unit code888.server.relay;
  * 过载帧 data 走 RelayShedData 单源（本地 D37 与未来 tenant-relay 共用）；
  * 出站拨号头走 RelayDialBearerValue/RelayDialTenantValue 单源；
  * 转发可重放分类走 RelayFrameReplayable（查询/订阅可重放，执行不可重放）。
+ * 转发准入走 RelayForwardDecision（三输入全真才转：租户允许 + 方法可重放 +
+ * 载荷 64KiB 内；hub 只转分界可测形态，产品 link 本刀仍只保活，见 §13.4）。
  * RelayHeartbeatKeepsAlive 保留旧语义（兼容旧门测；新代码以 RelayLivenessExpired 为准）。
+ * Liveness 产品接线（RTT 跟踪 + 到期驱逐）待 core Pong 读面确认后另刀，本刀纯面先行。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -49,6 +52,9 @@ const
     共用 RelayShedData 构造，逐字节稳定）。 }
   kRelayShedSourceLocal = 'local-d37';
   kRelayShedSourceTenant = 'tenant-relay';
+  { 转发载荷上限（bytes；与 session 64KiB 截断同源；超限桩侧 REFUSED，
+    调用方截断保证，环内不二次校验）。 }
+  kRelayForwardPayloadMaxBytes = 65536;
 
 type
   { 票据校验结果（纯判定；存储/撤销表归 hub DB，见 L3b-hub） }
@@ -83,6 +89,10 @@ function RelayDialTenantValue(const ATenant: string): string; inline;
 { 转发可重放分类（查询/订阅帧可重放；执行副作用帧不可重放；
   未知方法不可重放 fail-closed）。 }
 function RelayFrameReplayable(const AMethod: string): Boolean; inline;
+{ 转发准入决策（纯判定；hub 只转分界：三输入全真才转，不建 socket、
+  不跑 turn、不存真相；产品 link 本刀只保活，调用方以后继转发刀为准）。 }
+function RelayForwardDecision(ATenantAllowed, AReplayable: Boolean;
+  APayloadBytes: Int64): Boolean; inline;
 
 implementation
 
@@ -184,6 +194,13 @@ begin
     (AMethod = 'code888/event/unsubscribe') or
     (AMethod = 'code888/control/ping') or
     (AMethod = 'code888/control/status');
+end;
+
+function RelayForwardDecision(ATenantAllowed, AReplayable: Boolean;
+  APayloadBytes: Int64): Boolean; inline;
+begin
+  Result := ATenantAllowed and AReplayable and (APayloadBytes >= 0) and
+    (APayloadBytes <= kRelayForwardPayloadMaxBytes);
 end;
 
 end.

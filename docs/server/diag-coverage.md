@@ -22,5 +22,5 @@
 | 送达可算 | 口径与等式见 server CONTRACT | `test_agent` |
 | turn 可量 | 统计面见 server CONTRACT | `test_agent`；`test_daemon` |
 | SHUT 阶段机 | 关停序列见 server CONTRACT §9.4 | `test_daemon` |
-| relay 可审 | 统计与审计面见 server CONTRACT（等式为字节五项 + `dropclosed_frames` 帧列；六环→四类映射见 codeServer888 §13） | `test_http` |
+| relay 可审 | 统计与审计面见 server CONTRACT（等式为字节五项 + `dropclosed_frames` 帧列；六环→四类映射见 codeServer888 §13；64 键表溢出 `DroppedKeys` + 256 环溢出 `DroppedOldest` 配对可查；转发分界见 `RelayForwardDecision`） | `test_http` |
 | 恢复谓词 | 判定见 server CONTRACT 诊断节 | `test_daemon` |

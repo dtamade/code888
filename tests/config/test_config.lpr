@@ -1244,12 +1244,28 @@ begin
   end;
 end;
 
-{ === C2/C16 补齐：allowlist 三例（谓词 + 丢弃计数 + 非 allow 不生效） === }
+{ === C2/C16 补齐：allowlist 三例（谓词 + 丢弃计数 + 非 allow 不生效） ===
+  门测 hermetic：Makefile test-server 段透传 8 个 CODE888_TEST_* 开关
+  （缺席 Skip 用，值可空）；空值透传同样计入丢弃，故本用例进出时
+  暂存/清场/归还，保持计数值只反映本用例自设的两键。 }
 procedure TestEnvAllowlist;
+const
+  KTestExports: array[0..7] of string = ('CODE888_TEST_HUB_URL',
+    'CODE888_TEST_CROSS_HOST', 'CODE888_TEST_QUIC_FACADE',
+    'CODE888_TEST_CHAOS', 'CODE888_TEST_TENANT_SCALE',
+    'CODE888_TEST_AUDIT_DB', 'CODE888_TEST_SLOW', 'CODE888_TEST_LAN_IP');
 var
   P: string;
   C: TConfig;
+  I: Integer;
+  LSaved: array[0..7] of string;
 begin
+  for I := Low(KTestExports) to High(KTestExports) do
+  begin
+    LSaved[I] := GetEnv(KTestExports[I]);
+    UnsetEnv(KTestExports[I]);
+  end;
+  try
   CheckTrue(EnvOverlayAllowed('agent.max_rounds'), 'agent prefix allowed');
   CheckTrue(EnvOverlayAllowed('PERMISSION.PROFILE'), 'case-insensitive allowed');
   CheckTrue(EnvOverlayAllowed('session.project_roots'), 'project roots allowed');
@@ -1273,6 +1289,11 @@ begin
   finally
     UnsetEnv('CODE888_EVIL__KEY');
     UnsetEnv('CODE888_AGENT__VERBOSE');
+  end;
+  finally
+    for I := Low(KTestExports) to High(KTestExports) do
+      if LSaved[I] <> '' then
+        SetEnv(KTestExports[I], LSaved[I]);
   end;
 end;
 

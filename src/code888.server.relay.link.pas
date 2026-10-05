@@ -17,6 +17,13 @@ unit code888.server.relay.link;
  * 锁序冻结（R-series）：LinkMu 为外层，StatsMu/AuditMu 为内层，单向不交叉；
  * Stop 先放 LinkMu 再 join 线程（join 持锁即死锁）。agent 线程只取内层两锁，
  * 不碰 LinkMu。
+ * 单例语义冻结（L-TD）：进程单常驻 link；统计键以 (transport 落定值,
+ * tenant) 区分，不增实例参数；`RelayStatsReset/RelayAuditReset` 为测试与
+ * 运维复位点，并行套件串行复位。Stop 顺序冻结 Abort→wake→join；
+ * 关停预算归 daemon 另刀，本单元不另起看门线程。
+ * 生效值接线指针（L-TB）：`hub.backoff_s`/`hub.heartbeat_s` 解析由 config
+ * 纯判定 cover，落 link 生效（退避窗/15s ping 改参）归 daemon 另刀；
+ * 本单元退避硬编码 1..60s、ping 常量 15s 行为零变。
  * 传输归一分工：config 做 schema 钳制（`HubTransportNormalize`），本单元做
  * 生效落定（`RelayTransportEffective`）；双向引用对方 CONTRACT 节，不合并。
  *}
@@ -295,7 +302,13 @@ begin
     LSock := ConnectWebSocket(GLinkCfg.HubUrl, LOpt);
   except
     on E: TObject do
+    begin
+      { 建连失败审计（L-TD：失败轮无握手记数，但重连意图可查；
+        kind 复用 reconnect，hub 归类 route 不变，零新统计键）。 }
+      RelayAuditEmit(rakReconnect, LStatTransport, LStatTenant, 'dial fail',
+        QWord(GetTickCount64));
       Exit;
+    end;
   end;
   LDialElapsedMs := GetTickCount64 - LDialStartMs;
   if LDialElapsedMs < 0 then
@@ -320,7 +333,10 @@ begin
     while (not LinkStopped) and LSock.IsOpen do
     begin
       try
-        { 透传帧内容归上层路由（L3a），本刀只保活不断链，结果直接丢弃。 }
+        { 透传帧内容归上层路由（L3a），本刀只保活不断链，结果直接丢弃。
+          转发准入分界见 RelayForwardDecision（relay.pas，§13.4 hub 只转）；
+          转发实现刀必须带出站有界队列 + 满时 shed（帽随真桶冻结），
+          本刀不预建队列。 }
         LSock.ReadMessage;
       except
         on E: TObject do

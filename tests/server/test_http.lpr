@@ -44,6 +44,7 @@ uses
   code888.server.relay.audit,
   code888.server.approval,
   code888.cli.parse,
+  code888.config,
   code888.session,
   code888.session.core,
   code888.session.cursor,
@@ -1199,6 +1200,11 @@ begin
     CheckTrue(LSnap.Reconnects >= 1, 'reconnect counted per tenant');
     CheckTrue(RelayAuditSharedCountByKind(rakReconnect) >= 1,
       'reconnect audited');
+    { L-TD 建连失败审计键：拒连轮记 'dial fail'，与退避轮记数配对可查。 }
+    CheckTrue(RelayAuditHasKind(rakReconnect, 'wss', 'l5-refused-tenant'),
+      'dial fail audited under link key');
+    CheckTrue(RelayAuditSharedCountByKind(rakReconnect) >= 2,
+      'dial fail pairs with backoff round');
   finally
     RelayLinkStop;
   end;
@@ -1209,21 +1215,81 @@ end;
   两独立 ws 连接经 hub 桩按（tenant, session）路由一帧，越租拒绝。
   引擎 turn 载荷经 link 转发为后继（link 本刀只保活，结果直接丢弃，
   见 relay.link 注记），另刀排期。
-  R-T7 桩能力声明：单邮箱串行（ROUTE 后 WATCH，两次短连接）；无并发；
-  载荷上限 64KiB（超限行为 REFUSED，由调用方截断保证，桩内不二次校验）；
-  128 规模走 CODE888_TEST_TENANT_SCALE，不进默认门。 }
+  R-T7 桩能力声明：每 session 单槽 map（上限 16 会话，超限 REFUSED；
+  无并发声明，串行语义）；载荷上限 64KiB（超限桩侧 REFUSED 二次校验，
+  调用方截断保证为主）；128 规模走 CODE888_TEST_TENANT_SCALE，不进默认门。 }
 var
   GHubRouteMu: INativeMutex;
-  GHubRouteHas: Boolean = False;
-  GHubRouteTenant: string = '';
-  GHubRouteSession: string = '';
-  GHubRoutePayload: string = '';
+  GHubRouteCount: Integer = 0;
+  GHubRouteTenants: array of string;
+  GHubRouteSessions: array of string;
+  GHubRoutePayloads: array of string;
+
+const
+  { 桩 map 上限（会话槽；超限 REFUSED，规模证据走 tenant-scale 开关）。 }
+  kHubRouteMaxSessions = 16;
 
 function HubRouteMu: INativeMutex;
 begin
   if GHubRouteMu = nil then
     GHubRouteMu := Mutex;
   Result := GHubRouteMu;
+end;
+
+{ 桩 map 复位（门测套件内隔离；调用方已持 HubRouteMu 或单线程直驱）。 }
+procedure HubRouteReset;
+begin
+  GHubRouteCount := 0;
+  SetLength(GHubRouteTenants, 0);
+  SetLength(GHubRouteSessions, 0);
+  SetLength(GHubRoutePayloads, 0);
+end;
+
+{ 桩存一帧（True=STORED；False=REFUSED：超 16 会话槽或载荷超 64KiB；
+  空租户/空键由调用方 Continue，桩内不回包）。 }
+function HubRouteStore(const ATenant, ASession, APayload: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if Length(APayload) > kRelayForwardPayloadMaxBytes then
+    Exit;
+  for I := 0 to GHubRouteCount - 1 do
+    if (GHubRouteTenants[I] = ATenant) and
+       (GHubRouteSessions[I] = ASession) then
+    begin
+      GHubRoutePayloads[I] := APayload;
+      Exit(True);
+    end;
+  if GHubRouteCount >= kHubRouteMaxSessions then
+    Exit;
+  SetLength(GHubRouteTenants, GHubRouteCount + 1);
+  SetLength(GHubRouteSessions, GHubRouteCount + 1);
+  SetLength(GHubRoutePayloads, GHubRouteCount + 1);
+  GHubRouteTenants[GHubRouteCount] := ATenant;
+  GHubRouteSessions[GHubRouteCount] := ASession;
+  GHubRoutePayloads[GHubRouteCount] := APayload;
+  Inc(GHubRouteCount);
+  Result := True;
+end;
+
+{ 桩取一帧（True=MSG；False=REFUSED：缺席/越租/空租户空键）。 }
+function HubRouteLookup(const ATenant, ASession: string;
+  out APayload: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  APayload := '';
+  if (ATenant = '') or (ASession = '') then
+    Exit;
+  for I := 0 to GHubRouteCount - 1 do
+    if (GHubRouteTenants[I] = ATenant) and
+       (GHubRouteSessions[I] = ASession) then
+    begin
+      APayload := GHubRoutePayloads[I];
+      Exit(True);
+    end;
 end;
 
 type
@@ -1302,15 +1368,15 @@ begin
           Continue;
         HubRouteMu.Acquire;
         try
-          GHubRouteHas := True;
-          GHubRouteTenant := LTenant;
-          GHubRouteSession := LSession;
-          GHubRoutePayload := LPayload;
+          if HubRouteStore(LTenant, LSession, LPayload) then
+            LPayload := 'STORED ' + LSession
+          else
+            LPayload := 'REFUSED ' + LSession;
         finally
           HubRouteMu.Release;
         end;
         try
-          LSock.WriteText('STORED ' + LSession);
+          LSock.WriteText(LPayload);
         except
           on E: TObject do
             Break;
@@ -1321,9 +1387,8 @@ begin
         LSession := LRest;
         HubRouteMu.Acquire;
         try
-          if GHubRouteHas and (GHubRouteTenant = LTenant) and
-             (LTenant <> '') and (GHubRouteSession = LSession) then
-            LPayload := 'MSG ' + LSession + ' ' + GHubRoutePayload
+          if HubRouteLookup(LTenant, LSession, LPayload) then
+            LPayload := 'MSG ' + LSession + ' ' + LPayload
           else
             LPayload := 'REFUSED ' + LSession;
         finally
@@ -1411,14 +1476,12 @@ var
   LThread: TPlatformThreadHandle;
   LDummy: Pointer;
   LWait, LPort: Integer;
-  LUrl, LReply: string;
+  LUrl, LReply, LBig, LChunk: string;
+  LI: Integer;
 begin
   HubRouteMu.Acquire;
   try
-    GHubRouteHas := False;
-    GHubRouteTenant := '';
-    GHubRouteSession := '';
-    GHubRoutePayload := '';
+    HubRouteReset;
   finally
     HubRouteMu.Release;
   end;
@@ -1462,6 +1525,13 @@ begin
       Exit;
     end;
     LUrl := 'ws://127.0.0.1:' + IntToStr(LPort) + '/hub';
+    { 64KiB+1 载荷（按 1KiB 块拼装，O(65) 次拼接，无二次方 blowup）。 }
+    LChunk := '';
+    for LI := 1 to 1024 do
+      LChunk := LChunk + 'x';
+    LBig := '';
+    for LI := 1 to 65 do
+      LBig := LBig + LChunk;
     { A 端存一帧（同会话路由键建立）。 }
     CheckTrue(L5HubRouteRound(LUrl, 'hub-a', 'ROUTE s-hub-1 hello-hub',
       LReply), 'device A stores');
@@ -1476,6 +1546,14 @@ begin
       'cross-tenant watch answers');
     CheckTrue(Pos('REFUSED s-hub-1', LReply) = 1, 'cross-tenant refused, got: ' +
       LReply);
+    { 超载荷拒绝（64KiB+1 经真 socket 即 REFUSED，不存不污染 map）。 }
+    CheckTrue(L5HubRouteRound(LUrl, 'hub-a', 'ROUTE s-hub-big ' + LBig, LReply),
+      'oversize route answers');
+    CheckTrue(Pos('REFUSED s-hub-big', LReply) = 1, 'oversize refused, got: ' +
+      Copy(LReply, 1, 32));
+    CheckTrue(L5HubRouteRound(LUrl, 'hub-a', 'WATCH s-hub-big', LReply),
+      'oversize never stored');
+    CheckTrue(Pos('REFUSED s-hub-big', LReply) = 1, 'oversize watch refused');
   finally
     LHolder.IServ.Shutdown;
     platform_thread_join(LThread, LDummy);
@@ -1932,6 +2010,139 @@ begin
   CheckEqual('route', RelayAuditHubCategory(rakShed), 'shed maps route');
 end;
 
+{ L-TA 心跳分工锁死（旧 KeepsAlive 只做兼容恒真，新 Liveness 做真判定；
+  两者分歧处即分工证据，新代码以 Liveness 为准）。 }
+procedure TestRelayHeartbeatDivision;
+begin
+  CheckTrue(RelayHeartbeatKeepsAlive(999999, 15), 'compat stays true under idle');
+  CheckTrue(RelayLivenessExpired(0, 60000, 15), 'liveness expires same idle');
+  CheckTrue(not RelayHeartbeatKeepsAlive(0, -1), 'compat rejects negative beat');
+  CheckTrue(RelayLivenessExpired(0, 60000, -1), 'liveness clamps bad beat to 15s');
+end;
+
+{ L-TB 传输三向一致（config schema 钳制 vs link 生效落定 vs 启动门：
+  未知串三方同拒；auto 缺省三方同认；quic 有值但无门面只门拒）。 }
+procedure TestRelayTransportThreeWay;
+const
+  KInputs: array[0..7] of string = ('', 'auto', 'AUTO', ' wss ', 'tcp',
+    'quic', 'grpc', 'QUIC');
+var
+  I: Integer;
+  LNorm, LEff, LErr: string;
+  LNormEmpty, LEffEmpty: Boolean;
+begin
+  for I := Low(KInputs) to High(KInputs) do
+  begin
+    LNorm := HubTransportNormalize(KInputs[I]);
+    LEff := RelayTransportEffective(KInputs[I]);
+    LNormEmpty := LNorm = '';
+    LEffEmpty := LEff = '';
+    CheckTrue(LNormEmpty = LEffEmpty, 'normalize/effective agree on: <' +
+      KInputs[I] + '>');
+    { 已知值经 normalize 仍落定一致；未知串 normalize 为空即门拒，
+      不与 Effective('') 的 wss 缺省混算（schema 值 vs 生效值语义不同）。 }
+    if LNormEmpty then
+      CheckTrue(not RelayTransportGate(KInputs[I], True, LErr),
+        'unknown refused at gate: <' + KInputs[I] + '>')
+    else
+      CheckEqual(LEff, RelayTransportEffective(LNorm),
+        'effective stable through normalize: <' + KInputs[I] + '>');
+    if LEffEmpty then
+      CheckTrue(not RelayTransportGate(KInputs[I], True, LErr),
+        'gate refuses unknown: <' + KInputs[I] + '>')
+    else if LEff = 'quic' then
+    begin
+      CheckTrue(not RelayTransportGate(KInputs[I], False, LErr),
+        'quic refused without facade: <' + KInputs[I] + '>');
+      CheckTrue(RelayTransportGate(KInputs[I], True, LErr),
+        'quic passes with facade: <' + KInputs[I] + '>');
+    end
+    else
+      CheckTrue(RelayTransportGate(KInputs[I], False, LErr),
+        'known transport gates: <' + KInputs[I] + '>');
+  end;
+  CheckEqual('auto', HubTransportNormalize(''), 'empty normalizes to auto');
+  CheckEqual('wss', RelayTransportEffective('auto'), 'auto effects to wss');
+end;
+
+{ L-TC 统计键稳定（拨号/统计/审计三处同键：同一配置下两次快照同键，
+  且键等于落定值 + 修整租户；拒连端口亦可读，不依赖拨通）。 }
+procedure TestRelayLinkStatKeyStable;
+var
+  LCfg: TRelayLinkConfig;
+  LT1, LN1, LT2, LN2: string;
+begin
+  RelayLinkStop;
+  LCfg := ResolveRelayOutboundWithEnv('ws://127.0.0.1:9/ws', '', '  key-tenant  ',
+    '', '', '');
+  LCfg.Transport := 'Tcp';
+  RelayLinkStart(LCfg);
+  try
+    RelayLinkStatKey(LT1, LN1);
+    RelayLinkStatKey(LT2, LN2);
+    CheckEqual(LT1, LT2, 'stat transport key stable across reads');
+    CheckEqual(LN1, LN2, 'stat tenant key stable across reads');
+    CheckEqual('tcp', LT1, 'stat transport is effective value');
+    CheckEqual('key-tenant', LN1, 'stat tenant is trimmed');
+  finally
+    RelayLinkStop;
+  end;
+  CheckTrue(not RelayLinkRunning, 'stat-key probe stopped');
+end;
+
+{ L-TE 转发准入八象限（hub 只转分界可测形态：三输入全真才转；
+  边界 65536 收、65537 拒、负数拒）。 }
+procedure TestRelayForwardDecision;
+begin
+  CheckTrue(RelayForwardDecision(True, True, 0), 'empty payload forwards');
+  CheckTrue(RelayForwardDecision(True, True, 100), 'small payload forwards');
+  CheckTrue(RelayForwardDecision(True, True, kRelayForwardPayloadMaxBytes),
+    'cap boundary forwards');
+  CheckTrue(not RelayForwardDecision(False, True, 100), 'tenant refused blocks');
+  CheckTrue(not RelayForwardDecision(True, False, 100), 'unreplayable blocks');
+  CheckTrue(not RelayForwardDecision(False, False, 100), 'both false blocks');
+  CheckTrue(not RelayForwardDecision(True, True,
+    kRelayForwardPayloadMaxBytes + 1), 'cap+1 refused');
+  CheckTrue(not RelayForwardDecision(True, True, -1), 'negative refused');
+  CheckTrue(RelayForwardDecision(RelayTenantAllows('a', 'a'),
+    RelayFrameReplayable('code888/control/ping'), 10),
+    'pure chain composes end to end');
+  CheckTrue(not RelayForwardDecision(RelayTenantAllows('a', 'b'),
+    RelayFrameReplayable('code888/turn/run'), 10),
+    'untrusted chain refuses end to end');
+end;
+
+{ L-TE 桩 map 上限（16 会话槽直驱：16 存全 STORED，第 17 槽 REFUSED；
+  同键重写不占新槽；越租同键名分槽）。 }
+procedure TestRelayHubRouteMapCap;
+var
+  I: Integer;
+  LPayload: string;
+begin
+  HubRouteMu.Acquire;
+  try
+    HubRouteReset;
+    for I := 1 to kHubRouteMaxSessions do
+      CheckTrue(HubRouteStore('cap-tn', 'cap-s-' + IntToStr(I), 'p'),
+        'slot fills: ' + IntToStr(I));
+    CheckTrue(not HubRouteStore('cap-tn', 'cap-overflow', 'p'),
+      '17th slot refused');
+    CheckTrue(HubRouteStore('cap-tn', 'cap-s-1', 'p2'), 'rewrite reuses slot');
+    HubRouteReset;
+    CheckTrue(HubRouteStore('cap-tn', 'cap-same', 'p-tn'), 'tenant slot stored');
+    CheckTrue(HubRouteStore('cap-other', 'cap-same', 'p-other'),
+      'cross-tenant same name separate slot');
+    CheckTrue(HubRouteLookup('cap-tn', 'cap-same', LPayload), 'tenant lookup hits');
+    CheckEqual('p-tn', LPayload, 'tenant payload isolated');
+    CheckTrue(HubRouteLookup('cap-other', 'cap-same', LPayload),
+      'other lookup hits');
+    CheckEqual('p-other', LPayload, 'other payload isolated');
+    HubRouteReset;
+  finally
+    HubRouteMu.Release;
+  end;
+end;
+
 { ---- 六项 DEFERRED 重入脚手架（缺席记 Skip，存在跑真检查） ---- }
 
 { ① auto/wss 真 hub 双端：CODE888_TEST_HUB_URL 在场即带票据头拨通验证，
@@ -1960,6 +2171,10 @@ begin
   end;
   try
     CheckTrue(LSock.IsOpen, 'hub outbound dial opens with bearer/tenant headers');
+    { L-TF① toward-DoD：拨号头经单源构造（真 hub 问答一轮 + 审批一轮 +
+      远端三条补齐零重放列后继，见 §13.1①，不在本刀跑真 hub）。 }
+    CheckEqual(RelayDialTenantValue(LTenant), LTenant,
+      'tenant header built from single source');
   finally
     try
       LSock.Close(1000, '');
@@ -1988,6 +2203,9 @@ begin
   end;
   try
     CheckTrue(LSock.IsOpen, 'cross-host tcp dial opens');
+    { L-TF② toward-DoD：端点 URL 带 scheme 形状（跨机 §9b 四场景 TCP 全绿
+      列后继，见 §13.1②；单机 NIC 绑定不等价跨机）。 }
+    CheckTrue(Pos('://', LUrl) > 0, 'cross-host endpoint has scheme');
   finally
     try
       LSock.Close(1000, '');
@@ -2008,6 +2226,9 @@ begin
     Skip('no CODE888_TEST_QUIC_FACADE: core QUIC facade absent (DEFERRED 3)');
   CheckTrue(RelayTransportGate('quic', True, LErr), 'quic gates open with facade, err: ' + LErr);
   CheckEqual('quic', RelayTransportEffective('quic'), 'quic resolves once facade lands');
+  { L-TF③ toward-DoD：门面到达不影响 auto→wss 缺省路径（§9b 四场景 QUIC
+    见证转验收列后继，见 §13.1③；门面清单指针见 bridge §4）。 }
+  CheckTrue(RelayTransportGate('auto', True, LErr), 'auto still gates with facade');
 end;
 
 { ④ 真重连时序：CODE888_TEST_CHAOS 为出站 URL，在场即起 link 约 2s，
@@ -2017,6 +2238,7 @@ var
   LUrl: string;
   LCfg: TRelayLinkConfig;
   A0, D0, A1, D1: Int64;
+  LChaosT, LChaosN: string;
 begin
   LUrl := Trim(GetEnv('CODE888_TEST_CHAOS'));
   if LUrl = '' then
@@ -2030,6 +2252,14 @@ begin
     RelayLinkStats(A1, D1);
     CheckTrue(RelayLinkRunning, 'chaos link stays resident');
     CheckTrue((A1 > A0) or (D1 > D0), 'chaos backoff counting advances');
+    { L-TF④ toward-DoD：统计键与审计键同 link 配置（真断线时序 up→down→
+      backoff→reconnect→up + cursor 零重放 + 本地 turn 隔离列后继，
+      见 §13.1④）。 }
+    RelayLinkStatKey(LChaosT, LChaosN);
+    CheckEqual('wss', LChaosT, 'chaos stat transport follows config');
+    CheckEqual('chaos-tenant', LChaosN, 'chaos stat tenant follows config');
+    CheckTrue(RelayAuditHasKind(rakReconnect, 'wss', 'chaos-tenant'),
+      'chaos reconnect audited under link key');
   finally
     RelayLinkStop;
   end;
@@ -2106,12 +2336,20 @@ begin
   CheckEqual(Int64(LThreads * LRounds), SB.Reconnects, 'scale reconnects total');
   CheckEqual(Int64(LThreads * LRounds), SL.IsReplayDeduped, 'scale isReplay total');
   CheckEqual(LThreads * LRounds, RelayAuditSharedCountByKind(rakRoute), 'scale audit total');
+  { L-TF⑤ toward-DoD：三键互不串扰（真桶 2 租户×128 + A 超限 B 100% +
+    租户级等式列后继，见 §13.1⑤；hub 桶 64+32/s 归 hub 侧）。 }
+  SB := RelayStatsSnapshot('wss', 'scale-a');
+  CheckEqual(Int64(0), SB.Reconnects, 'scale-a carries no reconnects');
+  SA := RelayStatsSnapshot('wss', 'scale-b');
+  CheckEqual(Int64(0), SA.Handshakes, 'scale-b carries no handshakes');
   RelayStatsReset;
   RelayAuditReset;
 end;
 
 { ⑥ hub 审计 DB 落盘：CODE888_TEST_AUDIT_DB 在场即断言六环→四类映射
-  （DB 实现归 codehub888，本仓只验映射）；缺席 Skip。 }
+  （DB 实现归 codehub888，本仓只验映射）；缺席 Skip。
+  L-TF⑥ 注记：issue/revoke 为 hub 侧签发面，无环来源（见 §13.3）；
+  落盘 + 90d 留存 + 写失败/背压/批策略列后继，见 §13.1⑥。 }
 procedure TestReentryAuditDbMapping;
 begin
   if Trim(GetEnv('CODE888_TEST_AUDIT_DB')) = '' then
@@ -2157,6 +2395,11 @@ begin
   T.Test('relay frame replayable table (R-S2)', @TestRelayFrameReplayableTable);
   T.Test('relay audit clip (R-P5)', @TestRelayAuditClip);
   T.Test('relay local closed-loop (R-O1)', @TestRelayLocalClosedLoop);
+  T.Test('relay heartbeat division (L-TA)', @TestRelayHeartbeatDivision);
+  T.Test('relay transport three-way (L-TB)', @TestRelayTransportThreeWay);
+  T.Test('relay link stat-key stable (L-TC)', @TestRelayLinkStatKeyStable);
+  T.Test('relay forward decision (L-TE)', @TestRelayForwardDecision);
+  T.Test('relay hub route map cap (L-TE)', @TestRelayHubRouteMapCap);
   T.Test('reentry hub dual-end (gated 1)', @TestReentryHubDualEnd);
   T.Test('reentry cross-host tcp (gated 2)', @TestReentryCrossHostTcp);
   T.Test('reentry quic facade (gated 3)', @TestReentryQuicFacade);

@@ -161,6 +161,8 @@ flowchart LR
 
 > 收尾序列（B11 有界排空 + 强制关闭）：`Sink.Close`（停新帧）→ `Done.WaitTimeout(CODE888_SERVER_WRITER_DRAIN_MS=5000)`（健康连接毫秒级排空，响应帧完整送达）→ 超时才 `Conn.Shutdown` + `Close`（卡在 Write 的 writer 立即失败退出，半开对端不再拖住 Done）→ 再等一轮（仍超时则放弃，任务照常返回）。中止前置会丢弃排空中的响应帧（门测实证红），故强制关闭只能是第二步。writer 写失败一律停写退出（旧代码逃逸线程异常）。三仓同形：codex 断半 abort / opencode 关闭限时 / grok 宽限排空后强制关。门测 `stuck writer teardown bounded (B11)`（fake 卡死 socket + 直驱真 writer，5s 级）。
 
+> 出站 relay 交界（M14-L5 指针，不复制语义）：出站只有 `server.relay.link` 单常驻线程（Connect→Read/Ping→Backoff），只经 `ConnectWebSocket` facade，禁 `http.impl.*` 直链；纯面 `server.relay`（票据窗/退避/liveness/重连等待/shed 单源/拨号头/可重放分类/转发准入）+ `relay.stats` 64 键表 + `relay.audit` 256 环（双生产者：link 记握手/重连，agent 记本地去重；锁序 LinkMu 外层→StatsMu/AuditMu 内层）；传输落定与启动门见 link 纯面；帧级路由只在门测桩，产品 link 本刀只保活（转发分界见 `RelayForwardDecision`）。权威语义见 `CONTRACT.md §9.4`，门测见 `test_http`，hub 规约见 `codeServer888.md §13`。
+
 ### 4.5 解码失败计数（F11，2026-09-28 冻结）
 
 `ReactorRunFrame` 见 `DecodeJsonRpcMessage` 不通过即按帧记 `ReactorBenchStats.DecodeFail`（`TReactorBench` 快照口径，与 F2/BUF 同源）。冻结语义：成帧正确但 JSON-RPC 非法只计数，不断连接，无阈值无摘除。门测 `TestDecodeFailCounted`（`tests/server/test_daemon.lpr`，单连接 32 坏帧 + ping 屏障，同连接 FIFO 保证排空）。三仓对照见 `reference-codebases.md` §3.29。

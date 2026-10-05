@@ -2303,3 +2303,230 @@ git status --short && git branch -vv && git worktree list
   Wave 1/2/4/5 全串行。主仓直写需确认；本章 core 零改动，无 worktree 开销。
 
 本章为 Provider 韧性供给链最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
+
+# M14-L5 hub重入脚手架与turn载荷转发预备 Plan（2026-10-05 · 现行单源追加章）
+
+> 当前目标：hub重入脚手架与turn载荷转发预备，真hub零依赖 —— `relay.stats` 64键表 + `relay.audit` 256环 + transport auto/wss gate + 6项gated重入测试 + 帧级路由向载荷转发推进；锚 `codeServer888.md §12-L5/§13.1-§13.4`；只碰 `server.relay.*` + config hub五键 + `test_http`。
+> 本章是该目标的执行单源。执行只认本章，进度只认 `docs/plans/ROADMAP.md`。
+> 范围冻结：`src/code888.server.relay.pas` + `relay.stats.pas` + `relay.audit.pas` + `relay.link.pas` + `relay.dial.pas` + `src/code888.config.pas` hub五键纯判定（`HubTransportNormalize/ClampHubHeartbeatS/HubBackoffParse`）+ `tests/server/test_http.lpr` + 指针文档（CONTRACT/主源/diag指针，不复制语义）。`daemon/agent/diag` 产品接线、`hub.backoff_s`/`hub.heartbeat_s` 落link生效值、真hub双端/跨机/QUIC门面/审计DB实现均为另刀，本章只留指针与缺席Skip口径，不在本章实现。
+> 纪律：一次一波，跨波串行，波内独立文件可并行（写任务窄并发 ≤2）。core 缺口只走 worktree 反哺，本章无 core 改动。测试只认 `nextpas.core.test`。关键设计对照见本章 §L2，实现不 `uses` 对照仓。语言风格采用肯定语气，直接说明形态与判据。
+
+## L0. 基线事实（2026-10-05 实测，本章证据底座）
+
+- 源码：`src/code888.server.relay.pas` 190行（票据窗/退避/心跳/liveness/重连等待/shed单源/拨号头/可重放分类）/ `relay.stats.pas` ~300行（`(transport,tenant)` 64键表，五计数 + 均时，纯表 + 进程共享自锁注册表）/ `relay.audit.pas` ~230行（六形256环，纯环 + 共享日志自锁，Detail 256ch截断，六环→四类映射）/ `relay.link.pas` ~490行（单常驻线程 Connect→Read/Ping→Backoff，`RelayTransportEffective/Gate`，`RelayLinkJitterMs/BackoffMs/PingDue/TenantAllows` 纯面，`RelayLinkStart/Stop/Running/Stats/StatKey/RecordLocalShed`；`DialOnce` 读帧结果直接丢弃，透传帧归上层路由）/ `relay.dial.pas` 183行（首跳回环门测件 `RelayDialLoopbackOk`）。
+- 传输门：`RelayTransportEffective`（auto/空→wss，quic/tcp透传，未知→''）+ `RelayTransportGate`（quic无门面拒，未知串拒）均在 `link.pas:166-198`；config侧 `HubTransportNormalize`（`config.pas:289-298`）只做schema钳制，分工见 `link.pas:20-21` 双向引用，不合并。
+- config hub五键（`docs/config/CONTRACT.md §19`）：`hub.enabled` bool 缺省false / `hub.url` str 缺省空即不拨 / `hub.transport` enum 缺省auto（四值，quic无门面启动拒退出码3）/ `hub.heartbeat_s` int 缺省15（1..120）/ `hub.backoff_s` str 缺省"1,60"（min,max形，上限≤300s）。`hub.ticket`/`hub.tenant` 不在五键schema内，经 `--hub-ticket/--tenant` 旗标 + `CODE888_HUB__TICKET/TENANT` env 进入link（`link.pas:33-37`），属身份面，见 L-P8。
+- 门测：`tests/server/test_http.lpr` 45项（桥/跟随/续传7 + R3/L5常驻16 + R-series纯面7 + gated重入6 + web/pair/鉴权/同端口9；注册行 `:2129-2173`）。常驻39绿 + 6 Skip缺席即过 + 套件绿 + 零加时（`codeServer888.md §13.1a :260`）。`Makefile test-server` 透传8开关（`CODE888_TEST_HUB_URL/CROSS_HOST/QUIC_FACADE/CHAOS/TENANT_SCALE/AUDIT_DB/SLOW/LAN_IP`，`:268`）。
+- 帧级路由：产品link零转发（`link.pas:324` 丢弃）；帧级证据只在门测桩 `TL5HubRouteHolder`（`test_http.lpr:1216-1348`，`ROUTE/WATCH→STORED/MSG/REFUSED` 单邮箱串行）+ `TestRelayHubRouteDualEnd`（`:1407-1483` 存一帧/同租取回逐字节一致/越租REFUSED）。`§13.4` 载荷转发后继归入①，`§12-L5` 尾句“帧级路由已绿，载荷转发后继归入①”。
+- 六项gated重入现状（`test_http.lpr:1939-2126`，注册 `:2160-2165`）：①裸拨IsOpen ②单URL裸拨 ③纯面Gate断言 ④常驻2s记数推进 ⑤4线程本地锤总量精确 ⑥六环→四类映射断言。DoD 6/6未达成（见 §L1 L-T1行），脚手架6/6存在。
+- 锚点纠偏：`docs/design-conventions.md` 全文380行仅§0-§9，无§12/§13（实测）。§12-L5/§13.1-§13.4真源为 `docs/plans/codeServer888.md`（§12 `:210-220`，§13 `:224-290`，§13.1a checklist `:249-260`）。ROADMAP仅指针（M14行 `:71` + Phase8行 `:118` + §4执行序 `:137-139`），无独立M14-L5小节。
+- 底座：`uses`层面零RTL-LEAK（`check-modules.sh`禁Classes/SysUtils，src零命中）；stats/audit零http门面（只用base/sync）；出站只经 `ConnectWebSocket` facade，禁 `http.impl.*` 直链，禁QUIC-UDP直连。`relay.stats/audit` core无现成模块可复用，本仓自实现。`http.pool`有现货但禁新消费者（B分支defer）。本章core零改动。
+- 工作区基线：本worktree detached于 `22eda96`，开工时 `git status --porcelain` 空；主仓另有9个同基线worktree并存，只读感知，不互写。开工load 28.5/44（nproc 44），低于核数，重型构建仍单跑，见验证闭环。
+- 不确定项（不得当事实）：全量 `make test` 通过数本轮未重跑 `[未验证]`；core ws是否暴露Pong/RTT读面 `[未验证]`（决定Liveness wiring能否产品化）；opencode服务端隐藏租户桶 `[未验证]`；CI是否设置 `CODE888_TEST_LAN_IP` `[未验证]`；高负载下reconnect timing命中率 `[未验证]`。
+
+## L1. 差距—根因—目标总表（全部有行级证据，问题→任务→验收一一对应）
+
+### L1.1 正确性组 P
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| L-P1 | 心跳双语义：`RelayHeartbeatKeepsAlive`（`relay.pas:118-120`）忽略`AIdleSec`、恒判`AHeartbeatSec>=0`；新语义`RelayLivenessExpired`（`:130-144`）已立但旧函数仍导出，调用方可能误用弱语义 | 纯面先占位后冻结，新旧并存缺迁移守卫 | 新代码以`RelayLivenessExpired`为准书面冻结；旧函数标注兼容保留 + 门测锁定两者分工（旧恒真兼容 / 新四边判定） | L-TA |
+| L-P2 | 存活/暗示/租户纯面无产品消费者：`RelayLivenessExpired`在link零调用（link只用`RelayLinkPingDue` 15s常量）；`RelayReconnectDelayMs` hint恒-1（link.pas:200-204）；`RelayTenantAllows`（`:212-215`）在`DialOnce`零调用（帧直接丢弃） | 纯面先行正确，产品接线缺RTT/服务端hint/转发表，core Pong读面未确认 | 本章link侧只落失败审计（小改）；Liveness完整接线（RTT跟踪 + 到期驱逐）与hint透传列后继指针，不在本章产品化（core读面`[未验证]`）；纯面四边门测先锁死 | L-TD |
+| L-P3 | 拨号失败静默：`RelayLinkDialOnce`建连`except Exit`（link.pas:296-299）、读/写`except Break`（`:323-338`）零审计；失败轮不记握手（只记attempts/reconnect），`dials`仅成功轮+1，故障归因只有计数差 | 保活优先实现，失败可观测未补 | 建连失败记一条`rakReconnect/detail='dial fail'`审计（link侧小改，零新统计键）；成功语义不变；门测钉住失败审计可查 | L-TD |
+| L-P4 | 关停join无界 + 单例全局表：`RelayLinkStop`内`platform_thread_join`无超时（link.pas:452-454，Abort失败即卡daemon关停）；stats/audit进程单例 + `Reset`全局，缺多实例隔离，多link/并行套件互相干扰 | 单常驻设计正确，关停预算与实例边界未书面冻结 | Stop顺序冻结（Abort→wake→join）+ join失败只记审计不另起看门线程（本章不加线程）；单例语义冻结（统计键含transport/tenant区分，不增实例参数）；`Reset`标注测试与运维复位点，并行套件串行复位纪律 | L-TD |
+| L-P5 | 容量策略诚实但粗：stats满64新键忽略 + `DroppedKeys++`（stats.pas:154-160），无驱逐；audit满256 O(n)前移（audit.pas:126-132），有界但高频下单锁 contention；均值进程累计稀释（stats.pas:132-137） | 租户少场景够用，真桶/窗口语义归hub侧冻结，引擎侧缺书面边界 | 本章不重写环（O(256)有界冻结，附perf注）；溢出双计数配对门测（`DroppedKeys/DroppedOldest`精确）；累计语义 + `Reset`复位点冻结；窗口均值列后继 | L-TC |
+| L-P6 | 传输归一双表漂移风险 + 两config键未接线：`HubTransportNormalize`（config.pas:289）与`RelayTransportEffective`（link.pas:166）各持一份四值表；`hub.backoff_s`解析后link仍用硬编码1..60（relay.pas:34-35）；`hub.heartbeat_s`钳制后link ping仍用常量15s（link.pas:210） | 职责切分正确（schema vs 落定），但允许值表无共享单源；生效值接线归daemon（本章范围外） | 允许值表由门测钉住一致（四值 + auto缺省 + 未知拒，三向断言：Normalize/Effective/Gate）；backoff/heartbeat生效接线列后继指针（daemon另刀），本章link行为零变 | L-TB |
+| L-P7 | 转发零路径：产品link读帧丢弃（link.pas:324）；`RelayFrameReplayable`五方法白名单（relay.pas:180-186）无新方法守卫，新RPC（approval/decide、permission/rules、session/export）默认fail-closed正确但无门测看守 | 帧级路由绿了，载荷分类纯面先行，产品转发按§13.4后继归入①正确 | 本章新增`RelayForwardDecision`纯决策（tenant允许 + 方法可重放 + 载荷帽64KiB三输入一输出，不建socket不跑turn）；link注释落转发分界；新方法默认不可重放由门测看守 | L-TE |
+| L-P8 | 身份键在schema外：`hub.ticket/tenant`经旗标 + `CODE888_HUB__TICKET/TENANT` env进link，不在config五键表与`BuildCliConfigSchema` 46键内；prod env（`CODE888_HUB__*`双下划线）与test env（`CODE888_TEST_*`）双命名空间易混 | 票据/租户属身份面，五键属传输面，切分正确但缺书面 | schema不动（不增第六键）；link头注 + config CONTRACT §19注记身份键来源（旗标/env双路，空即不组头）；test开关与prod键对照表进主源§13.1a注记 | L-TB |
+
+### L1.2 结构组 S
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| L-S1 | 过载信封非全单源：`RelayShedData`（relay.pas:162-166）只产data串，整帧`-32002`信封仍在daemon侧手写；`approval-shed`无source键（CONTRACT §9.4 shed行） | data单源已收敛，全帧单源超出本章范围（daemon侧） | 本章冻结data单源 + 逐字节快照门测；全帧单源列后继（daemon另刀），本章不动daemon发射点 | L-TA |
+| L-S2 | 锁序只有注释：`LinkMu`外层→`StatsMu/AuditMu`内层（link.pas:17-19）正确但无门测守卫；`RelayLinkStatKey`三处同键（link.pas:244-254）正确但缺漂移断言 | 正确实现缺书面契约 enforcement | 头注冻结 + 门测加拨号/统计/审计三处同键断言；锁序文字进CONTRACT §9.4（本章只加注释与门测，不改加锁路径） | L-TC |
+| L-S3 | 容量魔法数：64/256硬编码const，无ops可调，无调参文档 | 零依赖本地形态正确，hub侧冻结前不可调 | 常量冻结 + 溢出计数配对可观测（`DroppedKeys/DroppedOldest`）；可调性列后继（hub真桶冻结时带窗口/驱逐策略，不增config第六键） | L-TC |
+| L-S4 | 出站无背压帽：link读侧无出站队列上限（codex `WEBSOCKET_OUTBOUND_CHANNEL_CAPACITY=32K`对照，见§L2）；本link读帧即弃故无出站积压，但转发预备后需要帽 | 本刀只保活故无积压，转发后继需要帽设计 | 本章只落设计注记（转发实现刀必须带出站有界队列 + 满时shed，帽值随真桶冻结）；本章零队列代码，不预建第二套池 | L-TD文档行 |
+| L-S5 | QUIC无抽象：`RelayTransportEffective`透传quic由Gate拒，无传输抽象层，门面到达时link拨号仍写死`ConnectWebSocket` | 门面未到前默认WSS/TCP正确，抽象超前即过度设计 | quic值在表内保留 + Gate拒语义冻结；传输抽象列后继（门面到达刀），本章不抽象 | L-TB文档行 |
+
+### L1.3 门测harness组 T（本章核心交付，6项gated逐项DoD对照）
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| L-T1① | ① auto/wss真hub双端零问答：现仅裸拨IsOpen（test_http:1939-1972），DoD要双端问答一轮 + 审批一轮 + 远端三条补齐零重放（§13.1①） | 真对端缺席，延期正确，重入脚手架浅 | 开关/桩形/Skip口径不变；桩侧补`ping→pong`形状断言（仍用裸拨socket，不引turn）；DoD差集（审批/补齐）列门测注释后继，不在本章跑真hub | L-TF |
+| L-T1② | ② tcp跨机单URL裸拨：现仅单端点IsOpen（:1975-1999），DoD要跨机拨通 + §9b四场景TCP全绿；单机NIC绑定≠跨机（CONTRACT lan-ip行） | 第二物理主机缺席 | 开关/Skip不变；门测补`Transport=tcp`键握手记数 + bearer/tenant头透传断言（本地lan-ip形态已绿，跨机四场景列后继） | L-TF |
+| L-T1③ | ③ quic真门面仅纯判定（:2003-2011），DoD要`hub.transport=quic`不再退出码3 + 四场景QUIC见证 | core QUIC门面未到 | 纯判定保留 + 缺席Skip保留；门测补未知串拒 + quic无门面拒双断言（已部分有，收紧为三向表）；门面到达清单指针进bridge §4，不在本章实现 | L-TF |
+| L-T1④ | ④ 真重连缺真链路：现常驻2s看计数增长（:2015-2036），拒连亦记，DoD要杀hub/断网/iptables下up→down→backoff→reconnect→up + 审计 + cursor零重放 + 本地turn不受影响 | 可断线真链路缺席 | 开关/Skip不变；门测补`rakReconnect`审计推进 + `RelayLinkStatKey`键一致断言；真断线时序/续传/turn隔离列后继 | L-TF |
+| L-T1⑤ | ⑤ isReplay租户级零真桶：现4线程本地锤总量精确（:2067-2112），DoD要2租户×128并发 + A超限B 100% + 租户级等式（hub桶64+32/s归hub侧） | 真hub租户桶缺席 | 开关/Skip不变；门测补双键分离断言（scale-a握手/shed vs scale-b重连 vs local去重三键互不串扰）+ 审计总量配对；真桶等式列后继 | L-TF |
+| L-T1⑥ | ⑥ 审计DB零实现（设计如此）：现仅六环→四类映射断言（:2115-2125），DoD要落盘 + 90d留存 + 写失败/背压/批策略（实现归codehub888） | DB权威在外部 | 映射断言保留；补`issue/revoke`为hub签发面无环来源注记（§13.3已述，门测注释引用）；交接点checklist指针进主源，不在本章实现DB | L-TF |
+| L-T2 | 时序门脆弱：reconnect timing多段轮询累加远超10.1s（旧R-T2）；jitter尖锐不等非零失效率；Stop后600ms双零增长固定窗；端口复用条件分支缺口 | 时序断言写死单点值，负载抖动无容差 | 轮询预算文档化 + jitter断言改分布形（已部分有，收紧）+ Stop窗按SLOW档分档 + 端口复用分支显式Skip；本章只改test_http primer部分，不动产品等待 | L-TG |
+| L-T3 | 桩保真度不足：hub route单邮箱串行（:1184-1333），无并发、无规模、无载荷帽 enforcement；64KiB帽只在注释（:1210-1214） | 桩只证路由形状 | 桩升级为每session单槽map（仍无并发声明）+ 超64KiB桩侧REFUSED + 并发上限声明注释；128规模走⑤开关，不进默认门 | L-TE |
+| L-T4 | 文档 stale：`docs/server/tests/focused-gate.md`计数过期（写18/13/78/30/4，实测18/13/111/60/11/45）；`docs/server/ARCHITECTURE.md` relay出站未单列；`diag-coverage.md` relay指针行过薄 | 增量落地后指针未跟 | 计数订正 + relay出站交界表指针 + diag等式/映射指针；只增指针行，不复制语义 | L-TG文档行 |
+
+### L1.4 文档组 D
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| L-D1 | 锚点误标：本目标锚写“§12-L5/§13.1-§13.4”易误读为design-conventions，实测该文件无§12/§13 | 编号跨文件复用 | 本章 + codeServer888 head注记真源文件路径；design-conventions不动（不虚构章节） | L-TG |
+| L-D2 | R-series R2波形错位：remediation R章R2仍写目标8池波形（T0-T11），非L5波形 | 章节追加时R2未按L5重排 | 本章§L3为L5独立波形，R章R2原文不动（历史），执行认本章§L3 | L-TG注记行 |
+| L-D3 | 交接checklist散：§13.1a表已有开关×桩形×规模×Skip，但门测名与开关env双命名空间（prod `CODE888_HUB__*` vs test `CODE888_TEST_*`）对照缺一行 | 两类env用途不同，缺对照 | 主源§13.1a补prod/test env对照注记一行；门测注释引用该行 | L-TG |
+| L-D4 | CONTRACT §9.4单bullet超长（出站link + stats + audit + R-series + D3全塞一段，可读性差） | 收口追加只增不拆 | 本章不动§9.4正文（冻结行），只在§L5验收记录指针；拆分列后继文档刀，不在本章动大段文字 | L-TG注记行 |
+
+### L1.5 超越机会组 O（本地可做，三家暂缺）
+
+| ID | 机会（证据） | 目标形态 | 任务 |
+|----|--------------|----------|------|
+| L-O1 | 本地可算闭环：64键 + `DroppedKeys` + 256环 + `DroppedOldest` + 送达快照行，三家无租户/帧级可告警计数（codex仅warn，opencode零Metric，grok帧级无租户键） | diag行 + CONTRACT指针 + 门测锁死，形成三家没有的本地闭环 | L-TG（并入验收） |
+| L-O2 | liveness + 退避单源纯函数：grok有Rust版，codex/opencode缺字节时钟；Pascal版`RelayLivenessExpired/ReconnectDelayMs`为本仓独有可测形态 | 纯函数 + 四边门测（到期/窗内/空闲/回拨 + backoff/hint/cap/钳制） | L-TA（并入纯面门测） |
+| L-O3 | 过载data单源 + 转发可重放分类：防手写漂移，grok `overloaded_response`单源同构；`RelayFrameReplayable`未知fail-closed为hub只转分界的可测形态 | 双发射点共用一源 + schema顺序快照 + 新方法默认不可重放守卫 | L-TA + L-TE门测 |
+| L-O4 | gated重入Skip诚实 harness：缺席全Skip + 套件绿 + 零加时（§13.1a :260），三家CI缺此形态（要么跳过无门，要么强依赖外部） | 六开关透传 + 缺席Skip + 存在跑真检查，Makefile透传锁死 | L-TF（并入六项深化） |
+
+优先级：L-P6（传输表一致，门面，不一致即误放行/误拒）> L-P1/L-P7（纯面单源，转发分界）> L-P3/L-P4（失败可观测与关停，稳定性）> L-T1①-⑥（六项harness，目标核心）> L-T3/L-T2（桩保真与时序硬化）> L-P5/L-S2/L-S3（stats/audit冻结）> L-D1-D4（文档指针）> L-O1-O4（超越锁死，随各刀门测落）。
+
+## L2. 三仓对照择优（借/拒/理由，实现不 `uses` 对照仓）
+
+| 方向 | codex（实测路径） | opencode（实测路径） | grok-build（实测路径） | code888 取法 |
+|---|---|---|---|---|
+| 传输/网关 | `app-server-transport/src/transport/websocket.rs`（32K出站cap + 非回环鉴权 + readyz/healthz banner）+ `remote_control/controller.rs`（替换先于清理，retired不污染）+ `tcp-tunnel`（QUIC/h3/quinn真传输） | `enterprise share/[shareID]`只读分享页 + `AsyncQueue/work(concurrency)`无界队列，无hub中继设计 | hub-sdk以出站常驻 + auto档为常规形态（本仓link同形） | 借codex出站cap思想（L-S4注记，转发刀带帽）、替换先于清理思想（L-P4单例冻结，不双link）、非回环鉴权（已有serverops拒启 + bearer头，保持）；拒codex QUIC直引（门面未到，Gate拒保持）；opencode无界队列明确拒绝（本仓有界退避 + shed保持） |
+| 准入/过载 | `-32001 Overloaded`具名（`core/src/tools`） | 调用点配额，无全局计数 | `xai-computer-hub-sdk/src/admission.rs`三级信号量session→conn→global + 有界等待3s + `overloaded_response`单源`-32016 tool_busy/retryable`（demux inbox满同源，永不漂移） | 借grok单源思想（L-S1 data单源 + 全帧后继，demux双路径同源为榜样）；借有界等待思想（`RelayReconnectDelayMs` backoff + jitter + hint取严 + 双cap同构）；拒三级信号量照搬（租户桶归hub侧，引擎侧只留stats键 + `TenantAllows`纯面，见§13.2） |
+| 重连/续传 | 重试deadline + 传输降级（`responses_retry.rs`） | 无对应设计 | liveness/backoff散射（`queue.rs/retry.rs`一族） | 借deadline + 降级思想（Liveness deadline `min(4×heartbeat,120s)` + 未知串不静默回落，保持）；拒自动降级（quic无门面即拒，不静默落wss，Gate语义保持） |
+| 可观测 | warn了事，无租户键 | 零Metric | 无帧级租户两项 | 本仓超越：64键 + 溢出计数 + 256环 + 溢出计数 + 双生产者（link握手/重连 + agent去重/dedup）+ 锁序冻结，三家没有（L-O1） |
+| harness | 需真机，无Skip诚实形态 | 同左 | 同左 | 本仓超越：六开关 + 缺席Skip + 套件绿 + 零加时 + Makefile透传（L-O4） |
+
+## L3. 实施顺序总览（依赖、风险、收益排序）
+
+```text
+Wave 0  L-T0 基线审计（只读）—— 无前置；全后续的前置
+  → Wave 1  L-TA（relay.pas纯面） → L-TC（stats/audit） —— 前置L-T0；relay.pas与stats/audit.pas源文件可并读，但test_http同文件串行，为保可执行本波内串行（TA先、TC后）
+  → Wave 2  L-TB（transport/config归一）单刀 —— 前置L-T0；动config.pas + link.pas门段 + test_http门段
+  → Wave 3  L-TD（link韧性：失败审计 + 注释冻结）单刀 —— 前置L-TB（同文件link.pas串行，避同改冲突）
+  → Wave 4  L-TE（转发预备：ForwardDecision纯面 + 桩map）单刀 —— 前置L-TA（relay.pas串行）
+  → Wave 5  L-TF（六项gated深化） ∥ L-TG-docs（文档指针） —— 前置L-TA..L-TE（门测语义稳定后）；文件不交（test_http gated段 vs docs），并发度2
+  → Wave 6  L-TG-test（时序硬化 + 计数订正门测）单刀 —— 前置L-TF（同文件test_http串行）
+  → Wave 7  L-T验收 —— 前置全部；全绿后同步ROADMAP §8，作者授权后提交
+```
+
+排序理由：纯面与统计先行防返工（传输表不一致是最大放行风险）；link同文件三刀（TB→TD）与relay.pas两刀（TA→TE）各自串行；test_http三段（纯面→gated→时序）同文件串行但与docs并行省一波；收尾总验收。单模块纪律：每刀主文件唯一；跨文件只允许薄装配（门测 + 指针文档），禁止daemon/agent业务改。
+
+## L4. 任务明细（问题→整改任务→验收标准）
+
+### L-T0 基线审计（前置：无；只读 + 落盘审计行）
+
+- 问题：L1全行现状无统一快照，六项开关透传与门测注册名需逐字核对。
+- 目标形态：一份审计行：五relay文件行数/主函数行号 + 五键缺省/钳制 + test_http 45注册名 + Makefile 8开关透传 + focused-gate计数差。
+- 整改方案：只读；`grep`五键/开关/注册名 + 通读link DialOnce异常路径 + 确认core Pong读面有无（有/无二选一，无即Liveness接线走后继分支）。
+- 涉及范围：docs本章L0一行；不碰src/tests。
+- API/架构调整：无。
+- 测试与验证：`sh scripts/check-modules.sh` exit 0（基线绿）。
+- 性能要求：无（只读）。
+- 兼容性/迁移影响：零行为变更。
+- 完成标准：L0落盘 + core Pong读面结论落盘（L-TD分支前置解除）。
+
+### L-TA relay纯面单源收敛（前置：L-T0；主文件：`src/code888.server.relay.pas` + test_http纯面段）
+
+- 问题：L-P1（心跳双语义）+ L-S1（data单源快照缺）+ L-O2/O3（纯面锁死）。
+- 目标形态：`RelayLivenessExpired`四边门测（到期/窗内/空闲/回拨）+ `RelayReconnectDelayMs`四边门测（backoff/hint取严/60s cap/300s钳制）+ `RelayHeartbeatKeepsAlive`兼容注记 + `RelayShedData`逐字节快照 + `RelayFrameReplayable`五方法 + 未知fail-closed。
+- 整改方案：relay.pas只加注释（旧函数兼容保留注记 + 新函数deadline公式注记），零签名改；test_http纯面段+4（liveness四边合一 + reconnect-delay四边合一 + shed-data快照 + replayable表 + 未知拒）。
+- API/架构调整：无（只加注释与门测）。
+- 测试与验证：`make test-server`绿（含新增4项；负例：改`kRelayLivenessCapSec` 120→121即liveness红，还原即绿）。
+- 性能要求：纯函数ns级，零锁零IO；`bench-check`阈值零改动。
+- 兼容性/迁移影响：零签名变更；旧调用方行为不变。
+- 完成标准：4项绿 + 负例咬合 + deadline公式与§13.2同口径。
+
+### L-TB 传输/config归一守卫（前置：L-T0；主文件：`src/code888.config.pas` hub段 + `src/code888.server.relay.link.pas`门段 + test_http门段）
+
+- 问题：L-P6（双表漂移 + 两键未接线）+ L-P8（身份键schema外）+ L-S5（quic注记）。
+- 目标形态：四值表三向一致门测（Normalize/Effective/Gate：auto缺省 + 四值 + 未知拒 + quic无门面拒）+ 身份键来源注记 + backoff/heartbeat生效接线后继指针。
+- 整改方案：config.pas与link.pas零值改，只加来源注释（schema vs 落定分工重申 + 身份键旗标/env双路注记）；test_http门段收紧为三向表（`TestRelayTransportGate`增未知串 + quic双分支 + 大小写折叠已部分有则补齐）。
+- API/架构调整：无（注释 + 门测）。
+- 测试与验证：`make test-config`绿 + `make test-server`绿（含收紧后的gate用例；负例：Normalize加第五值而Effective未加即三向红）。
+- 性能要求：无（纯判定）。
+- 兼容性/迁移影响：传输字符串冻结；启动拒语义不变（退出码3保持）。
+- 完成标准：三向门测绿 + 负例咬合 + §19注记身份键一行。
+
+### L-TC stats/audit冻结（前置：L-T0；主文件：`relay.stats.pas` + `relay.audit.pas` + test_http stats段）
+
+- 问题：L-P5（容量/均值/ contention）+ L-S2（锁序/同键）+ L-S3（魔法数）。
+- 目标形态：溢出双计数配对门测（64键`DroppedKeys` + 256环`DroppedOldest`精确）+ 三处同键断言（拨号/统计/审计同`(transport落定,tenant)`）+ 累计语义 + Reset复位点冻结 + O(256)有界perf注。
+- 整改方案：stats/audit.pas零行为改，只加注释（容量冻结 + 单例语义 + 锁内层注记）；test_http stats段+2（溢出精确 + 同键一致；复用既有pure用例，不另建框架）。
+- API/架构调整：无。
+- 测试与验证：`make test-server`绿（含新增2项；负例：64键填满后第65键建桶即溢出红）。
+- 性能要求：单锁读（既有`StatsMu/AuditMu`同形）；hammer 4线程总量精确已由⑤覆盖；`bench-check`阈值零改动。
+- 兼容性/迁移影响：键形状/溢出语义冻结，hub真桶冻结时带窗口/驱逐策略（后继）。
+- 完成标准：2项绿 + 负例咬合 + 锁序文字与link头注一致。
+
+### L-TD link韧性（前置：L-TB + L-T0 core Pong结论；主文件：`relay.link.pas` DialOnce/Stop段 + test_http link段）
+
+- 问题：L-P2（纯面无消费者）+ L-P3（失败静默）+ L-P4（join无界/单例）+ L-S4（背压帽注记）。
+- 目标形态：建连失败记`rakReconnect/detail='dial fail'`审计一条（小改，零新统计键，成功语义不变）+ Stop顺序/单例语义/Reset纪律注释冻结 + 转发出站帽设计注记（后继刀必须带帽）。
+- 整改方案：link.pas `RelayLinkDialOnce`建连except内加`RelayAuditEmit(rakReconnect, LStatTransport, LStatTenant, 'dial fail', …)`一行（`LStatTransport/Tenant`取自既有局部，不新取引）；其余只加注释；test_http link段+1（拒连端口失败审计可查 + attempts推进配对）。
+- API/架构调整：无签名变更；审计多一条失败形（kind复用reconnect，category归route不变）。
+- 测试与验证：`make test-server`绿（含新增1项；负例：删失败审计行即新用例红）。
+- 性能要求：失败路径多一次有界审计（256环），热路径零增加。
+- 兼容性/迁移影响：审计多失败条目（category不变，DB映射不变）；Stop/join语义不变。
+- 完成标准：新用例绿 + 负例咬合 + Liveness完整接线以后继指针关闭（core Pong读面缺席即docs-only，无产品化）。
+
+### L-TE 转发预备（前置：L-TA；主文件：`relay.pas` ForwardDecision + `relay.link.pas`注释 + test_http桩段）
+
+- 问题：L-P7（转发零路径）+ L-T3（桩单邮箱/无帽）。
+- 目标形态：`RelayForwardDecision(ATenantAllowed, AReplayable: Boolean; APayloadBytes: Int64): Boolean`纯决策（hub只转分界可测形态：三输入全真才转，不建socket不跑turn）+ link `DialOnce`丢弃注释引用该函数 + 桩升级每session单槽map + 超64KiB桩侧REFUSED + 并发上限声明。
+- 整改方案：relay.pas加一纯函数（10行内，inline同族）；link.pas只改注释（丢弃行引用ForwardDecision与§13.4）；test_http桩段改`GHubRoute*`四变量为每session单槽小map（数组线性查，键上限16，超限REFUSED，仍声明无并发）+ `TestRelayHubRouteDualEnd`增超帽REFUSED一案。
+- API/架构调整：新增一纯函数（无状态、无锁）；桩map只在test内。
+- 测试与验证：`make test-server`绿（含新增2项：ForwardDecision八象限 + 桩超帽REFUSED；负例：新RPC方法默认可重放即守卫红）。
+- 性能要求：纯决策ns级；桩map线性16上限，默认门零加时。
+- 兼容性/迁移影响：产品转发行为零变（仍丢弃）；桩协议动词不变（ROUTE/WATCH/STORED/MSG/REFUSED）。
+- 完成标准：2项绿 + 负例咬合 + §13.4分界注释三处一致（relay/link/CONTRACT指针）。
+
+### L-TF 六项gated深化（前置：L-TA..L-TE；主文件：`tests/server/test_http.lpr` gated段 `:1939-2126`）
+
+- 问题：L-T1①-⑥（脚手架浅，DoD差集未钉门测）。
+- 目标形态：开关/Skip/零加时口径不变；每项补一对 toward-DoD 断言（仍无外部依赖）：① ping形状（裸拨后`IsOpen` + bearer/tenant头已发，注释标审批/补齐后继）② tcp键记数 + 头透传 ③三向表引用（复用L-TB，不过度重复）④失败审计推进 + StatKey一致 ⑤双键分离 + 审计配对 ⑥签发面注记引用。
+- 整改方案：只改gated六过程体内加断言 + 注释标DoD差集行；注册名/开关env/ Skip语义零改；Makefile透传零改（已8开关，核对即可）。
+- API/架构调整：无。
+- 测试与验证：默认env缺席 `make test-server`绿（6 Skip + 套件绿 + 零加时，记录Skip数6）；`CODE888_TEST_TENANT_SCALE=32`本地加跑一次（4线程锤总量精确，记录通过数）。
+- 性能要求：默认门零加时（Skip即过）；⑤加跑约秒级，列验收可选步。
+- 兼容性/迁移影响：零（缺席行为不变）。
+- 完成标准：默认6 Skip + 套件绿 + 每项注释有DoD差集行 + ⑤本地加跑绿。
+
+### L-TG 门测硬化 + 文档指针（前置：L-TF；主文件：test_http时序段 + docs指针行）
+
+- 问题：L-T2（时序脆弱）+ L-T4（计数/architecture/diag stale）+ L-D1-D4 + L-O1-O4锁死。
+- 目标形态：jitter分布形 + Stop窗SLOW分档 + 轮询预算注释 + focused-gate计数订正（18/13/111/60/11/45）+ ARCHITECTURE relay出站交界指针 + diag等式/映射指针 + 锚点真源注记 + prod/test env对照注记。
+- 整改方案：test_http时序段只放宽断言（区间/分布/SLOW档），不改产品等待；docs只增指针行（CONTRACT §9.4正文不动，R2历史不动，执行认本章§L3）。
+- API/架构调整：无。
+- 测试与验证：`make test-server`绿 + `make docs-check`绿 + `sh scripts/check-modules.sh`绿。
+- 性能要求：时序门高负载容差提升，不放宽产品语义。
+- 兼容性/迁移影响：纯文档 + 门测容差；外部链接保持。
+- 完成标准：时序3处收紧/放宽到位 + 指针5行落盘 + L-O四项各有门测归属（O1→TC/TF⑤，O2→TA，O3→TA/TE，O4→TF）。
+
+## L5. 最终验收流程（严格、可执行）
+
+> `NEXTPAS_CORE` 缺省sibling路径；仅缺席时显式覆盖。禁止把pin rev哈希当路径传。重型构建全机单跑，bench与编译互斥，见构建并发规则。
+
+```sh
+git worktree list && git status --porcelain && git log --oneline -3
+sh scripts/check-modules.sh && sh scripts/check-duplication.sh && make docs-check
+make test-config
+make test-server
+CODE888_TEST_TENANT_SCALE=32 make test-server
+git status --short && git worktree list
+```
+
+口径（逐项记录通过/失败/跳过数，任一步红即停）：
+
+1. checks全绿（含传输三向表：Normalize/Effective/Gate一致；white：relay.stats/audit零http门面）。
+2. `test-config`绿（含五键缺省/钳制；hub schema一致性）。
+3. `test-server`绿（默认env缺席：常驻39 + 6 Skip，记录 `通过/失败/Skip` 三数；新增TA 4 + TC 2 + TD 1 + TE 2 + TG时序，旧数逐字绿）。
+4. ⑤本地加跑绿（`TENANT_SCALE=32`：4线程锤三键分离 + 审计配对，记录三数）。
+5. `git status/worktree`可说明（改动清单：5 relay/config源 + test_http + 指针docs；worktree删除等待用户确认，不自行remove）。
+6. ROADMAP §8同步一行（L5本地最佳形态 + 39常驻 + 6 Skip + 载荷转发后继归入①），作者授权后 `feat(server): …` 提交。
+
+## L6. 审查记录（3轮 + 并发优化，落盘前已执行，受影响部分已修复）
+
+- 完整性审查：L1全行（P1-P8/S1-S5/T1①-⑥/T2-T4/D1-D4/O1-O4）逐行对L4（TA/TB/TC/TD/TE/TF/TG）：P1→TA、P2→TD（产品化以后继指针关闭，纯面由TA锁）、P3/P4→TD、P5→TC、P6/P8→TB、P7→TE、S1→TA、S2/S3→TC、S4/S5→TD/TB文档行、T1①-⑥→TF、T2/T4→TG、T3→TE、D1-D4→TG、O1→TG/TC、O2→TA、O3→TA/TE、O4→TF。初稿遗漏两项已修复：① core Pong读面无归属（现归L-T0审计 + L-TD分支）② D2-R2错位无去向（现归L-TG注记行，不改R2历史）。依赖无遗漏（TA→TE链；TB→TD同文件链；TF需TA..TE语义稳定）。验收项无遗漏（每刀有门测数/负例/docs-check行；⑤加跑为可选但记录三数）。
+- 一致性审查：初稿TA与TE并行（同改relay.pas）→ 改TA→TE串行；初稿TB与TD并行（同改link.pas）→ 改TB→TD串行；初稿TF与TG-test并行（同改test_http）→ 改TF→TG-test串行，TG-docs可与TF并行；初稿link失败审计增新统计键（改stats形状）→ 改复用rakReconnect审计，零新键；初稿桩map无界（数组增长）→ 改上限16超限REFUSED；初稿quic抽象层（过度设计）→ 改文档行。方向检查：真hub零依赖保持（无出站新依赖、无daemon/agent改、无第六键、无第二套池/框架）。
+- 可执行性审查：每刀修改对象到文件/函数/行级；验证命令均为现存Makefile/scripts目标（`test-config/test-server/docs-check/check-modules/check-duplication`，`TENANT_SCALE=32`为既有开关）；完成标准均为可断言谓词（门测数 + 负例咬合 + Skip数 + 零加时）；Liveness产品化含 `[未验证]` 分支（core Pong缺席即docs-only，不悬空）；后继指针均有归属文件行（daemon另刀/bridge §4/codehub888），非悬空“另行”。
+- 并发优化：Wave 1两路（TA∥TC：relay.pas vs stats/audit.pas，test_http纯面段与 stats段同文件？→ 实为test_http同文件冲突，修正：Wave 1 TA与TC的test_http部分串行，源文件部分并行；为保可执行，Wave 1内TA先、TC后，波内串行，波间并行度降为1）→ 复核后最终并发仅Wave 5（TF-test_http ∥ TG-docs：test vs docs，文件不交）并发度2；其余全串行。读多写少，写任务窄并发。最终7波 + 验收，总串行链最短且无同文件并行。本章core零改动，无worktree开销。
+
+本章为M14-L5最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
+

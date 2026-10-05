@@ -285,7 +285,10 @@ begin
 end;
 
 { L6 codeServer888 CONTRACT §19：hub/执行上限纯判定。无 IO、无 core 依赖；
-  小写归一（LowerCase/Trim 沿既有谓词）；越界返 False/空由调用方启动拒。 }
+  小写归一（LowerCase/Trim 沿既有谓词）；越界返 False/空由调用方启动拒。
+  身份键注记（L-TB）：hub.ticket/hub.tenant 不在五键 schema 内，经
+  --hub-ticket/--tenant 旗标 + CODE888_HUB__TICKET/TENANT env 进 link
+ （见 relay.link 回退链）；本单元不增第六键，schema 五键冻结。 }
 function HubTransportNormalize(const S: string): string;
 var
   K: string;
