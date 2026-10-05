@@ -38,12 +38,348 @@ uses
   code888.hooks,
   code888.tools,
   code888.tools.base,
+  code888.tools.errors,
+  code888.tools.truncate,
   code888.workspace.permission;
 
 var
   T: TTestSuite;
 
 {$I subagent_fake.inc}
+{ ── E-series T-E2：OOM 双路门测 harness（真实发货路径，非复刻逻辑） ── }
+
+{ OOM 探针：窄槽发货工具。分两路（同具名 OOM 文面、同发货路径）：
+  - ToolOomBigText：trbText 70000o 成功体（截断必动；转/嵌套“hook 先于截断”
+    顺序门测用——成功体保证走截断，IsOom 判定只看 Error 不看体）；
+  - ToolOomFail：OOM 具名失败体（IsOomToolError 认包含；MB==512 门测用——
+    失败体保证触发 hook，hook MB 取有效值 0→512）。
+  子进程永不建（纯内存探针，无 spawn），故跨宿主稳定。 }
+function ToolOomBigText(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+var
+  I: Integer;
+  S: string;
+begin
+  SetLength(S, 70000);
+  for I := 1 to Length(S) do
+    S[I] := 'o';
+  AResult := MakeToolResultOkText('', S);
+  Result := True;
+end;
+
+{ OOM 具名失败探针（文面取 OOM_ERROR_PREFIX 单源逐字构造，禁自造文面；
+  IsOomToolError 只认此前缀包含。体 70000o——hook 载荷全长即序证据
+  （先 hook 后截断；截断只裁 part，不动 hook 载荷）。 }
+function ToolOomFail(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+var
+  I: Integer;
+  S: string;
+begin
+  SetLength(S, 70000);
+  for I := 1 to Length(S) do
+    S[I] := 'o';
+  AResult := MakeToolResultError('', esExecuting,
+    OOM_ERROR_PREFIX + '512MB): ' + S);
+  Result := False;
+end;
+
+{ OOM 探针胖槽（旧 TToolInvoke 形；体内经 ExecCtxFromToolCtx 单源投影
+  直调 ToolOomFail，零语义差。旧槽直注经实例 RegisterCap（K16c 胖桥门禁
+  仅查调用点标识，见 check-modules.sh；此处无该标识）。
+  后继：REMOVAL_IN t18b 胖槽删除时此探针随旧槽同删（届时嵌套旧槽回落
+  分支消失，门测只钉窄槽）。
+  注意：门测内 OomProbe / OomProbeFat 须配对使用——窄槽探针名 OomProbe
+  配 ProbeName 'OomProbe'，胖槽 OomProbeFat 配 'OomProbeFat'；
+  混用（窄注册 + 胖名）即零命中（out=[(subagent completed)] 症状）。 }
+function ToolOomProbeFat(const ACtx: TToolContext; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+begin
+  Result := ToolOomFail(ExecCtxFromToolCtx(ACtx), AInput, AResult);
+end;
+
+{ hook 记录器：只收 htPostToolUse/oom_killed 的 limit_mb + 顺序位。
+  经 TFakeSubHost.FireHook 虚派发记录（真实发货路径，不绕宿主）。 }
+type
+  TOomHookHit = record
+    LimitMb: Int64;
+    Seq: Integer;
+  end;
+
+  { 嵌套 OOM 触发序：探针失败体（trbError）→ 发货先 hook 后截断。
+    顺序证据 = hook 载荷 error 段长度（OomHookPayloadLen）：探针体
+    70000o 在 hook 时全长（发货先 FireHook 后 TruncateToolResult），
+    截断只裁 part 文本不动 hook 序——载荷全长即先 hook 后截断。 }
+var
+  OomHookHits: array of TOomHookHit;
+  OomHookSeq: Integer;
+  OomHookPayloadLen: Integer;
+
+procedure OomHookReset;
+begin
+  OomHookHits := nil;
+  OomHookSeq := 0;
+  OomHookPayloadLen := 0;
+end;
+
+{ 组合记录宿主：实现 ISubagentHost 全量，仅 FireHook 记录、ChatComplete
+  回写当轮工具表（fake 按 ProbeName 发 tool_use，须同轮对齐），其余零逻辑
+  委托给内嵌 TFakeSubHost（真实发货路径不绕行）。接口方法非虚，用组合
+  不用继承。 }
+type
+  TOomRecHost = class(TInterfacedObject, ISubagentHost)
+  private
+    FBase: TFakeSubHost;
+  public
+    constructor Create(ABase: TFakeSubHost);
+    function ChatComplete(const AMessages: TMessageArray;
+      const ATools: TToolSpecArray): ILLMCompletion;
+    procedure DrainObserved(const AComp: ILLMCompletion;
+      out ADeltas: specialize TArray<TStreamDelta>;
+      out AThinkMsList: TInt64Array);
+    function ProviderMaxRetries: Integer;
+    function ErrorRetryable(const E: ELLMError): Boolean;
+    function RetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;
+    function BackoffMs(AAttempt: Integer): Int64;
+    function TurnCancel: ICancellationSource;
+    function CancelPendingNow: Boolean;
+    procedure StreamRetryEvent(const AReason: string;
+      AAttempt, AMax: Integer; ADelayMs: Int64);
+    procedure StreamResumed;
+    function RestartCallback: TRuntimeRestartCallback;
+    function NextMessageId: string;
+    function BudgetExhausted: Boolean;
+    function AllTools: TToolSpecArray;
+    function DecisionContext(const ASpec: TToolSpec;
+      const AInput: string): TPermissionContext;
+    function AcquireToolCtx: TToolContext;
+    function AcquireExecCtx: TExecCtx;
+    function FireHook(AType: THookType; const AKind: string;
+      const APayload: string): THookFireResult;
+    function HasConfirmCallback: Boolean;
+    function ConfirmAsk(const AName, AReason: string;
+      out AApproved: Boolean; out AFeedback: string): Boolean;
+    function ApprovalCheck(const AKey: string;
+      out AApproved: Boolean): Boolean;
+    procedure ApprovePut(const AKey: string; AApproved: Boolean);
+    procedure AuditPlanDecision(const ACallId, AToolName: string;
+      AApproved: Boolean; const AFeedback: string);
+    function MaxToolRounds: Integer;
+    procedure BudgetDeduct(ATokens, ATools: Int64);
+  end;
+
+constructor TOomRecHost.Create(ABase: TFakeSubHost);
+begin
+  inherited Create;
+  FBase := ABase;
+end;
+
+function TOomRecHost.ChatComplete(const AMessages: TMessageArray;
+  const ATools: TToolSpecArray): ILLMCompletion;
+var
+  CopyTs: TToolSpecArray;
+  I: Integer;
+begin
+  { 当轮工具表回写基座：fake 按 ProbeName 发 tool_use，探针名须与当轮
+    可见工具表同轮对齐。深拷贝——RunSubagentOpts 内 SubTools 切片复用
+    调用方数组，直接引用会被后写盖掉。 }
+  SetLength(CopyTs, Length(ATools));
+  for I := 0 to High(ATools) do
+    CopyTs[I] := ATools[I];
+  FBase.Tools := CopyTs;
+  Result := FBase.ChatComplete(AMessages, ATools);
+end;
+
+procedure TOomRecHost.DrainObserved(const AComp: ILLMCompletion;
+  out ADeltas: specialize TArray<TStreamDelta>;
+  out AThinkMsList: TInt64Array);
+begin
+  FBase.DrainObserved(AComp, ADeltas, AThinkMsList);
+end;
+
+function TOomRecHost.ProviderMaxRetries: Integer;
+begin
+  Result := FBase.ProviderMaxRetries;
+end;
+
+function TOomRecHost.ErrorRetryable(const E: ELLMError): Boolean;
+begin
+  Result := FBase.ErrorRetryable(E);
+end;
+
+function TOomRecHost.RetryDelayMs(const E: ELLMError;
+  AAttempt: Integer): Int64;
+begin
+  Result := FBase.RetryDelayMs(E, AAttempt);
+end;
+
+function TOomRecHost.BackoffMs(AAttempt: Integer): Int64;
+begin
+  Result := FBase.BackoffMs(AAttempt);
+end;
+
+function TOomRecHost.TurnCancel: ICancellationSource;
+begin
+  Result := FBase.TurnCancel;
+end;
+
+function TOomRecHost.CancelPendingNow: Boolean;
+begin
+  Result := FBase.CancelPendingNow;
+end;
+
+procedure TOomRecHost.StreamRetryEvent(const AReason: string;
+  AAttempt, AMax: Integer; ADelayMs: Int64);
+begin
+  FBase.StreamRetryEvent(AReason, AAttempt, AMax, ADelayMs);
+end;
+
+procedure TOomRecHost.StreamResumed;
+begin
+  FBase.StreamResumed;
+end;
+
+function TOomRecHost.RestartCallback: TRuntimeRestartCallback;
+begin
+  Result := FBase.RestartCallback;
+end;
+
+function TOomRecHost.NextMessageId: string;
+begin
+  Result := FBase.NextMessageId;
+end;
+
+function TOomRecHost.BudgetExhausted: Boolean;
+begin
+  Result := FBase.BudgetExhausted;
+end;
+
+function TOomRecHost.AllTools: TToolSpecArray;
+begin
+  Result := FBase.AllTools;
+end;
+
+function TOomRecHost.DecisionContext(const ASpec: TToolSpec;
+  const AInput: string): TPermissionContext;
+begin
+  Result := FBase.DecisionContext(ASpec, AInput);
+end;
+
+function TOomRecHost.AcquireToolCtx: TToolContext;
+begin
+  Result := FBase.AcquireToolCtx;
+end;
+
+function TOomRecHost.AcquireExecCtx: TExecCtx;
+begin
+  Result := FBase.AcquireExecCtx;
+end;
+
+function TOomRecHost.FireHook(AType: THookType; const AKind: string;
+  const APayload: string): THookFireResult;
+var
+  H: TOomHookHit;
+  P, I: Integer;
+  Num: string;
+begin
+  Result := hfrContinue;
+  if AType <> htPostToolUse then
+    Exit;
+  Inc(OomHookSeq);
+  if AKind = 'oom_killed' then
+  begin
+    { limit_mb 提取（HookPayloadOomKilled 产 '"limit_mb":NNN'）。 }
+    H.LimitMb := -1;
+    P := Pos('"limit_mb":', APayload);
+    if P = 0 then
+      P := Pos('limit_mb', APayload);
+    if P > 0 then
+    begin
+      while (P <= Length(APayload)) and not (APayload[P] in ['0'..'9', '-']) do
+        Inc(P);
+      Num := '';
+      I := P;
+      while (I <= Length(APayload)) and (APayload[I] in ['0'..'9', '-']) do
+      begin
+        Num := Num + APayload[I];
+        Inc(I);
+      end;
+      H.LimitMb := StrToIntDef(Num, -1);
+    end;
+    H.Seq := OomHookSeq;
+    SetLength(OomHookHits, Length(OomHookHits) + 1);
+    OomHookHits[High(OomHookHits)] := H;
+    OomHookPayloadLen := Length(APayload);
+  end;
+  { 非 oom kind（tool_result 等）不记——嵌套路止于 oom_killed，
+    无逐工具 tool_result 转发（设计：子代理内部观测不外泄；
+    主路 RunOneToolCall 有）。顺序证据见探针体全长（下）。 }
+end;
+
+function TOomRecHost.HasConfirmCallback: Boolean;
+begin
+  Result := FBase.HasConfirmCallback;
+end;
+
+function TOomRecHost.ConfirmAsk(const AName, AReason: string;
+  out AApproved: Boolean; out AFeedback: string): Boolean;
+begin
+  Result := FBase.ConfirmAsk(AName, AReason, AApproved, AFeedback);
+end;
+
+function TOomRecHost.ApprovalCheck(const AKey: string;
+  out AApproved: Boolean): Boolean;
+begin
+  Result := FBase.ApprovalCheck(AKey, AApproved);
+end;
+
+procedure TOomRecHost.ApprovePut(const AKey: string; AApproved: Boolean);
+begin
+  FBase.ApprovePut(AKey, AApproved);
+end;
+
+procedure TOomRecHost.AuditPlanDecision(const ACallId, AToolName: string;
+  AApproved: Boolean; const AFeedback: string);
+begin
+  FBase.AuditPlanDecision(ACallId, AToolName, AApproved, AFeedback);
+end;
+
+function TOomRecHost.MaxToolRounds: Integer;
+begin
+  Result := FBase.MaxToolRounds;
+end;
+
+procedure TOomRecHost.BudgetDeduct(ATokens, ATools: Int64);
+begin
+  FBase.BudgetDeduct(ATokens, ATools);
+end;
+
+{ hook 载荷 limit_mb 提取（HookPayloadOomKilled 产 '"limit_mb":NNN'；
+  解析只读数字，不复刻发货逻辑）。 }
+function OomHookExtractLimit(const APayload: string): Int64;
+var
+  P: Integer;
+  Num: string;
+  I: Integer;
+begin
+  Result := -1;
+  P := Pos('"limit_mb":', APayload);
+  if P = 0 then
+    P := Pos('limit_mb', APayload);
+  if P = 0 then
+    Exit;
+  while (P <= Length(APayload)) and not (APayload[P] in ['0'..'9', '-']) do
+    Inc(P);
+  Num := '';
+  I := P;
+  while (I <= Length(APayload)) and (APayload[I] in ['0'..'9', '-']) do
+  begin
+    Num := Num + APayload[I];
+    Inc(I);
+  end;
+  Result := StrToIntDef(Num, -1);
+end;
+
 { ── 纯函数 ──────────────────────────────────────────────────────────────── }
 
 procedure TestForkParse;
@@ -734,6 +1070,8 @@ begin
   Rt.Assembly.SetConfirmCallback(@TeamConfirmHandler);
 end;
 
+{ OOM 主路装配（含权限/工具上下文；SetupTurnTools 薄包装，先注册
+  OOM 探针再快照，见两门测内联序）。 }
 procedure SetupTurnTools(Rt: TRuntime);
 var
   PermCtx: TPermissionContext;
@@ -744,6 +1082,22 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase3');
   RegisterProbes(False);
   Rt.SetTools(ListToolSpecs);
+  PermCtx := DefaultPermissionContext;
+  PermCtx.LogicalRoot := '/tmp';
+  PermCtx.Trusted := True;
+  Rt.Assembly.SetPermissionContext(PermCtx);
+  ToolCtx := Default(TToolContext);
+  ToolCtx.LogicalRoot := '/tmp';
+  Rt.Assembly.SetToolContext(ToolCtx);
+end;
+
+{ OOM 主路权限/工具上下文（SetupTurnTools 后半——两门测在 SetTools
+  之后调用，不重打快照）。 }
+procedure SetupTurnOomCtx(Rt: TRuntime);
+var
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+begin
   PermCtx := DefaultPermissionContext;
   PermCtx.LogicalRoot := '/tmp';
   PermCtx.Trusted := True;
@@ -786,6 +1140,192 @@ begin
       Exit(True);
 end;
 
+{ E-series T-E2 嵌套路 MB 双门测：真实 RunSubagentOpts 发货——OOM 失败
+  探针返回具名 OOM 错（IsOom 具名判定触发 hook），记录 limit_mb；
+  未配 ExecMemLimitMb=0 → SchedExecEffectiveMb(0)=512：
+  - TestNestedOomHookMb512：窄槽直达（LUseNarrow=True，MB 取 LExecEffMb）；
+  - TestNestedOomHookMb512Fat：旧胖槽回落（LUseNarrow=False，
+    MB 取 SchedExecEffectiveMb(0)——旧胖经 ExecCtxFromToolCtx 尾部恒零，
+    窄转发内 Resolve 走缺省；发货注释同字，见 subagent.pas E-T-E2 段）。 }
+procedure TestNestedOomHookMb512;
+var
+  H: TFakeSubHost;
+  Rec: TOomRecHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  DefReg: TToolRegistry;
+  O: TSubagentRunOpts;
+  OutTxt: string;
+  Ok: Boolean;
+  B: IJsonBuilder;
+  Cap: TToolCapabilities;
+  Err: string;
+begin
+  { 真实嵌套发货路径：RunSubagentOpts + 全局窄槽 OomProbe + 记录宿主。
+    未配 ExecMemLimitMb=0 → SchedExecEffectiveMb(0)=512，hook MB 必 512。 }
+  OomHookReset;
+  DefReg := RequireDefaultRegistry(Err);
+  CheckTrue(DefReg <> nil, 'default registry present: ' + Err);
+  B := JsonBuilder(32);
+  B.BeginObject;
+  B.EndObject;
+  Cap := DefaultToolCapabilities;
+  Cap.NeedsConfirm := False;
+  CheckTrue(DefReg.RegisterExecInvoke('OomProbe', 'oom probe',
+    TOwnedJson(B.ToString), pcRead, seNone, @ToolOomFail, Cap),
+    'register oom probe narrow');
+  H := MakeHost(fmAlwaysTool);
+  { fmAlwaysTool：每轮恒 tool_use（ProbeName + path 输入，裁决放行）。
+    首轮即探针（member-final 系文本轮，恒工具轮保证探针被调）。
+    MakeHost 内 RegisterProbes 默认 ClearTools 会 wipe 刚注册的 OomProbe，
+    此处重注册幂等覆盖。注册 Cap.NeedsConfirm=False——嵌套 team 门
+    （AllowConfirm）在确认不可用时 fail-closed，探针须零确认。 }
+  CheckTrue(DefReg.RegisterExecInvoke('OomProbe', 'oom probe',
+    TOwnedJson(B.ToString), pcRead, seNone, @ToolOomFail, Cap),
+    're-register oom probe after MakeHost wipe');
+  Rec := TOomRecHost.Create(H);
+  HostRef := Rec;
+  G := nil;
+  R := MakeReg(G);
+  try
+    H.ToolCtx.LogicalRoot := '/tmp';
+    H.Tools := ListToolSpecs;
+    H.ProbeName := 'OomProbe';
+    O := DefaultSubagentRunOpts;
+    O.MaxRounds := 1;
+    CheckTrue(RunSubagentOpts(Rec, '{"prompt":"oom nested"}', O, OutTxt, Ok),
+      'nested run completes');
+    CheckTrue(H.CallCount >= 1, 'provider invoked');
+    CheckTrue(Length(OomHookHits) = 1, 'one oom hook fired; out=[' +
+      OutTxt + '] ok=' + IntToStr(Ord(Ok)) + ' hits=' +
+      IntToStr(Length(OomHookHits)) + ']');
+    if Length(OomHookHits) <> 1 then
+      Exit;
+    CheckEqual(Int64(512), OomHookHits[0].LimitMb, 'hook MB==512 unconfigured');
+  finally
+    R.Free;
+    G.Free;
+    ClearTools;
+  end;
+end;
+
+procedure TestNestedOomHookMb512Fat;
+var
+  H: TFakeSubHost;
+  Rec: TOomRecHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  DefReg: TToolRegistry;
+  O: TSubagentRunOpts;
+  OutTxt: string;
+  Ok: Boolean;
+  B: IJsonBuilder;
+  Cap: TToolCapabilities;
+  Err: string;
+begin
+  { E-series T-E2 嵌套路旧槽回落门测：同 RunSubagentOpts 入口，探针走旧胖槽
+    OomProbeFat（窄槽缺席 → LUseNarrow=False → LOomMb=
+    SchedExecEffectiveMb(0)=512）。旧槽函数体经 ExecCtxFromToolCtx 单源投影
+    直调 ToolOomFail，零语义差。 }
+  OomHookReset;
+  DefReg := RequireDefaultRegistry(Err);
+  CheckTrue(DefReg <> nil, 'default registry present: ' + Err);
+  B := JsonBuilder(32);
+  B.BeginObject;
+  B.EndObject;
+  Cap := DefaultToolCapabilities;
+  Cap.NeedsConfirm := False;
+  CheckTrue(DefReg.RegisterCap('OomProbeFat', 'oom probe fat',
+    TOwnedJson(B.ToString), pcRead, seNone, @ToolOomProbeFat, Cap),
+    'register oom probe fat slot');
+  H := MakeHost(fmAlwaysTool);
+  CheckTrue(DefReg.RegisterCap('OomProbeFat', 'oom probe fat',
+    TOwnedJson(B.ToString), pcRead, seNone, @ToolOomProbeFat, Cap),
+    're-register oom fat after MakeHost wipe');
+  Rec := TOomRecHost.Create(H);
+  HostRef := Rec;
+  G := nil;
+  R := MakeReg(G);
+  try
+    H.ToolCtx.LogicalRoot := '/tmp';
+    H.Tools := ListToolSpecs;
+    H.ProbeName := 'OomProbeFat';
+    O := DefaultSubagentRunOpts;
+    O.MaxRounds := 1;
+    CheckTrue(RunSubagentOpts(Rec, '{"prompt":"oom nested fat"}', O, OutTxt, Ok),
+      'nested fat run completes');
+    CheckTrue(H.CallCount >= 1, 'provider invoked (fat)');
+    CheckTrue(Length(OomHookHits) = 1, 'one oom hook fired (fat); out=[' +
+      OutTxt + '] ok=' + IntToStr(Ord(Ok)) + ' hits=' +
+      IntToStr(Length(OomHookHits)) + ']');
+    if Length(OomHookHits) <> 1 then
+      Exit;
+    CheckEqual(Int64(512), OomHookHits[0].LimitMb,
+      'fat hook MB==512 (SchedExecEffectiveMb(0))');
+  finally
+    R.Free;
+    G.Free;
+    ClearTools;
+  end;
+end;
+
+procedure TestNestedOomHookBeforeTruncate;
+var
+  H: TFakeSubHost;
+  Rec: TOomRecHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  DefReg: TToolRegistry;
+  O: TSubagentRunOpts;
+  OutTxt: string;
+  Ok: Boolean;
+  B: IJsonBuilder;
+  Cap: TToolCapabilities;
+  Err: string;
+begin
+  { 真实嵌套顺序路径：失败大体探针（70000o 具名 OOM 体，hook 必动）；
+    先 hook 后截断——hook 载荷 error 段全长（70000o 未截）即序证据
+    （发货先 FireHook 后 TruncateToolResult；截断只裁 part）。 }
+  OomHookReset;
+  DefReg := RequireDefaultRegistry(Err);
+  CheckTrue(DefReg <> nil, 'default registry present: ' + Err);
+  B := JsonBuilder(32);
+  B.BeginObject;
+  B.EndObject;
+  Cap := DefaultToolCapabilities;
+  Cap.NeedsConfirm := False;
+  CheckTrue(DefReg.RegisterExecInvoke('OomProbe', 'oom probe',
+    TOwnedJson(B.ToString), pcRead, seNone, @ToolOomFail, Cap),
+    'register oom fail probe');
+  H := MakeHost(fmAlwaysTool);
+  CheckTrue(DefReg.RegisterExecInvoke('OomProbe', 'oom probe',
+    TOwnedJson(B.ToString), pcRead, seNone, @ToolOomFail, Cap),
+    're-register oom probe after MakeHost wipe');
+  Rec := TOomRecHost.Create(H);
+  HostRef := Rec;
+  G := nil;
+  R := MakeReg(G);
+  try
+    H.ToolCtx.LogicalRoot := '/tmp';
+    H.Tools := ListToolSpecs;
+    H.ProbeName := 'OomProbe';
+    O := DefaultSubagentRunOpts;
+    O.MaxRounds := 1;
+    CheckTrue(RunSubagentOpts(Rec, '{"prompt":"oom order"}', O, OutTxt, Ok),
+      'nested run completes');
+    CheckEqual(Int64(1), Int64(Length(OomHookHits)), 'oom hook fired');
+    CheckTrue(OomHookPayloadLen > 70000, 'hook payload full-length ' +
+      '(hook-before-truncate); len=' + IntToStr(OomHookPayloadLen));
+  finally
+    R.Free;
+    G.Free;
+    ClearTools;
+  end;
+end;
+
 procedure TestTurnFanout;
 var
   Sess: TSession;
@@ -818,6 +1358,285 @@ begin
     CheckTrue(TeamSessPayloadHas(Sess, EK_SCHED_PEAK, 'agent'),
       'peak channel agent');
   finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
+{ E-series T-E2 主路双门测：真实 TRuntime.RunTurnText 发货——窄槽 OOM 失败
+  探针（具名 OOM 错，IsOom 判定触发 hook），hook 注册表记录 kind 序；
+  未配 ExecMemLimitMb=0 → SchedExecEffectiveMb(0)=512：
+  - TestTurnOomHookMb512：hook 载荷 limit_mb==512；
+  - TestTurnOomHookBeforeTruncate：oom_killed 先于 tool_result
+    （发货代码先 FireHook 后 TruncateToolResult，同序钉住）。 }
+var
+  TurnOomKinds: array of string;
+  TurnOomLimits: array of Int64;
+
+{ OOM 主路 hook 收集（注册在 BindSession 之前——BindSession 即发
+  session_start hook，晚注册漏事件；但 turn hook 在 RunTurnText 时发，
+  序内仍全收）。 }
+procedure TurnOomLogReset;
+begin
+  TurnOomKinds := nil;
+  TurnOomLimits := nil;
+end;
+
+procedure TurnOomCb(const ACtx: THookContext);
+var
+  N: Integer;
+begin
+  { observe 回调异常隔离——解析失败直接记哨兵，不抛（抛即被注册表吞，
+    误报零命中）。 }
+  N := Length(TurnOomKinds);
+  SetLength(TurnOomKinds, N + 1);
+  SetLength(TurnOomLimits, N + 1);
+  try
+    TurnOomKinds[N] := ACtx.Event.Kind;
+  except
+    TurnOomKinds[N] := '?kind?';
+  end;
+  try
+    TurnOomLimits[N] := OomHookExtractLimit(string(ACtx.Event.Payload));
+  except
+    TurnOomLimits[N] := -2;
+  end;
+end;
+
+{ OOM 主路推理脚本装配（确定性 deltas，TestHooksPrePostOrder 同形）：
+  首轮单 OomFailProbe tool_use（RunOneToolCall 窄槽发货），次轮文本收尾。
+  TScriptedProvider 形（phase1 同名替身）：AddDeltas 两步，耗尽即抛
+  （脚本外推理即门测失败，不静默文本轮）。
+  注意：此处内联脚本装配，不复用 TTeamTurnProvider——team 替身按
+  消息内容分支（alpha/beta/tool），OOM 轮无旧分支可命中，旧形必走
+  双 run_agent 扇出（out=[(subagent completed)] 零 hook 症状根因）。 }
+procedure OomTurnScript(out D1, D2: TStreamDeltaArray);
+var
+  D: TStreamDelta;
+begin
+  SetLength(D1, 3);
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_oom';
+  D.ToolName := 'OomFailProbe';
+  D.ToolIndex := 0;
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'call_oom';
+  D.ToolInput := TOwnedJson('{"path":"/tmp/probe.txt"}');
+  D1[1] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frToolCalls;
+  D.Done := True;
+  D1[2] := D;
+
+  SetLength(D2, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'oom done';
+  D2[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  D2[1] := D;
+end;
+
+{ OOM 主路推理脚本宿主（TScriptedProvider 极简版：两步 deltas + 耗尽抛，
+   locals，无跨文件依赖）。 }
+type
+  TOomScriptProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FSteps: array of TStreamDeltaArray;
+    FIndex: Integer;
+  public
+    CallCount: Integer;
+    procedure AddDeltas(const ADeltas: array of TStreamDelta);
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+  end;
+
+procedure TOomScriptProvider.AddDeltas(const ADeltas: array of TStreamDelta);
+var
+  I: Integer;
+begin
+  SetLength(FSteps, Length(FSteps) + 1);
+  SetLength(FSteps[High(FSteps)], Length(ADeltas));
+  for I := 0 to High(ADeltas) do
+    FSteps[High(FSteps)][I] := ADeltas[I];
+end;
+
+procedure TOomScriptProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TOomScriptProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TOomScriptProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TOomScriptProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TOomScriptProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TOomScriptProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  Inc(CallCount);
+  if FIndex > High(FSteps) then
+    raise ELLMError.CreateEx(lecOther, 'oom script exhausted');
+  Result := TBufferedCompletion.Create(FSteps[FIndex]);
+  Inc(FIndex);
+end;
+
+function TOomScriptProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+procedure TestTurnOomHookMb512;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TOomScriptProvider;
+  H: THookRegistry;
+  B: IJsonBuilder;
+  Cap: TToolCapabilities;
+  DefReg: TToolRegistry;
+  Err: string;
+  I, Hit: Integer;
+  D1, D2: array of TStreamDelta;
+begin
+  { 真实主路发货：RunTurnText → TTurnRunner.RunOneToolCall 窄槽 →
+    IsOom 具名判定 → FireHook oom_killed。未配 ExecMemLimit 走 512。
+    推理脚本经 TOomScriptProvider（确定性 deltas，见 TestHooksPrePostOrder
+    同形）：首轮单 OomFailProbe tool_use，次轮文本收尾。 }
+  Sess := TSession.Create('team-oom-turn');
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  try
+    ClearTools;
+    CheckTrue(RegisterPhase3Tools, 'register phase3');
+    RegisterProbes(False);
+    DefReg := RequireDefaultRegistry(Err);
+    CheckTrue(DefReg <> nil, 'default registry present: ' + Err);
+    B := JsonBuilder(32);
+    B.BeginObject;
+    B.EndObject;
+    Cap := DefaultToolCapabilities;
+    Cap.NeedsConfirm := False;
+    CheckTrue(DefReg.RegisterExecInvoke('OomFailProbe', 'oom fail probe',
+      TOwnedJson(B.ToString), pcRead, seNone, @ToolOomFail, Cap),
+      'register oom fail probe');
+    Rt.SetTools(ListToolSpecs);
+    SetupTurnOomCtx(Rt);
+    TurnOomLogReset;
+    OomTurnScript(D1, D2);
+    Prov := TOomScriptProvider.Create;
+    Prov.AddDeltas(D1);
+    Prov.AddDeltas(D2);
+    Rt.Assembly.SetHookRegistry(H);
+    H.RegisterHook(htPostToolUse, @TurnOomCb, 'oom-turn');
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    PreseedApprovals(Rt);
+    Rt.RunTurnText('go oom');
+    CheckTrue(Prov.CallCount >= 1, 'provider invoked');
+    Hit := -1;
+    for I := 0 to High(TurnOomKinds) do
+      if TurnOomKinds[I] = 'oom_killed' then
+        Hit := I;
+    CheckTrue(Hit >= 0, 'oom_killed fired on turn path');
+    if Hit < 0 then
+      Exit;
+    CheckEqual(Int64(512), TurnOomLimits[Hit], 'hook MB==512 unconfigured');
+  finally
+    H.Free;
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
+procedure TestTurnOomHookBeforeTruncate;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TOomScriptProvider;
+  H: THookRegistry;
+  B: IJsonBuilder;
+  Cap: TToolCapabilities;
+  DefReg: TToolRegistry;
+  Err: string;
+  I, OomIdx, ResIdx: Integer;
+  D1, D2: array of TStreamDelta;
+begin
+  { 同一主路入口；oom_killed 必先于 tool_result（先 hook 后截断）。
+    推理脚本同上（确定性 deltas）。 }
+  Sess := TSession.Create('team-oom-order');
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  try
+    ClearTools;
+    CheckTrue(RegisterPhase3Tools, 'register phase3');
+    RegisterProbes(False);
+    DefReg := RequireDefaultRegistry(Err);
+    CheckTrue(DefReg <> nil, 'default registry present: ' + Err);
+    B := JsonBuilder(32);
+    B.BeginObject;
+    B.EndObject;
+    Cap := DefaultToolCapabilities;
+    Cap.NeedsConfirm := False;
+    CheckTrue(DefReg.RegisterExecInvoke('OomFailProbe', 'oom fail probe',
+      TOwnedJson(B.ToString), pcRead, seNone, @ToolOomFail, Cap),
+      'register oom fail probe');
+    Rt.SetTools(ListToolSpecs);
+    SetupTurnOomCtx(Rt);
+    TurnOomLogReset;
+    OomTurnScript(D1, D2);
+    Prov := TOomScriptProvider.Create;
+    Prov.AddDeltas(D1);
+    Prov.AddDeltas(D2);
+    Rt.Assembly.SetHookRegistry(H);
+    H.RegisterHook(htPostToolUse, @TurnOomCb, 'oom-order');
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    PreseedApprovals(Rt);
+    Rt.RunTurnText('go oom order');
+    CheckTrue(Prov.CallCount >= 1, 'provider invoked (order)');
+    OomIdx := -1;
+    ResIdx := -1;
+    for I := 0 to High(TurnOomKinds) do
+    begin
+      if TurnOomKinds[I] = 'oom_killed' then
+        OomIdx := I;
+      if TurnOomKinds[I] = 'tool_result' then
+        if ResIdx < 0 then
+          ResIdx := I;
+    end;
+    CheckTrue(OomIdx >= 0, 'oom_killed fired');
+    CheckTrue(ResIdx >= 0, 'tool_result fired');
+    CheckTrue(OomIdx < ResIdx, 'oom hook before tool_result');
+  finally
+    H.Free;
     Rt.Free;
     Sess.Free;
     ClearTools;
@@ -957,6 +1776,11 @@ begin
   T.Test('turn fan-out two agents', @TestTurnFanout);
   T.Test('turn mixed batch serial', @TestTurnMixedSerial);
   T.Test('K5.3 registry hammer', @TestK53RegistryHammer);
+  T.Test('E OOM hook MB 512 nested path', @TestNestedOomHookMb512);
+  T.Test('E OOM hook MB 512 nested fat fallback', @TestNestedOomHookMb512Fat);
+  T.Test('E OOM hook-before-truncate nested', @TestNestedOomHookBeforeTruncate);
+  T.Test('E OOM hook MB 512 turn path', @TestTurnOomHookMb512);
+  T.Test('E OOM hook-before-truncate turn', @TestTurnOomHookBeforeTruncate);
   if not T.Run then
     Halt(1);
 end.

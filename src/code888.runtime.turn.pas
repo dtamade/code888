@@ -404,6 +404,9 @@ var
   ApproveOk: Boolean;
   ConfirmReason: string;
   ConfirmFeedback: string;
+  NarrowReg: TToolRegistry;
+  NarrowInv: TExecToolInvoke;
+  NarrowErr, NarrowRegErr: string;
   Ev: TEvent;
   ToolRes: TToolResult;
 begin
@@ -489,9 +492,16 @@ begin
   AInvoke := RegistryFindInvoke(ACall.Name);
   if not Assigned(AInvoke) then
   begin
-    APart := MakeToolResultPart(
-      MakeToolResultError(ACall.Id, esExecuting, 'tool invoke not found'));
-    Exit(False);
+    { L6 窄槽为主路：胖桥缺席但窄槽在位时放行（窄路不消费 AInvoke；
+      胖桥 REMOVAL_IN t18b 删除后窄槽独立发货，E-series 窄槽门测钉住）。 }
+    NarrowReg := RequireRegistry(NarrowRegErr);
+    if (NarrowReg = nil) or
+      not RequireToolExecInvoke(NarrowReg, ACall.Name, NarrowInv, NarrowErr) then
+    begin
+      APart := MakeToolResultPart(
+        MakeToolResultError(ACall.Id, esExecuting, 'tool invoke not found'));
+      Exit(False);
+    end;
   end;
   case FHook.FireHook(htPreToolUse, 'tool_use',
     HookPayloadToolUse(ACall.Name, string(ACall.Input))) of

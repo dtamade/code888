@@ -26,6 +26,7 @@ uses
   nextpas.core.time,
   nextpas.core.time.cpu,
   nextpas.core.process.sandbox,
+  nextpas.core.platform.process.spawn,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -912,15 +913,20 @@ begin
 end;
 
 { E-series T-E9：引擎自保一次调用——首调真写记码，重入回记码零副作用；
-  失败 fail-soft（调用方不判，不拒启）。 }
+  失败 fail-soft（调用方不判，不拒启）。
+  有意义断言（非 tautology）：越界哨兵恒 INVALID（no-op stub 必败）；
+  -200 真调码与直接 core 调用同值（转发不断路）；重入幂等。 }
 procedure TestEngineOomProtectionOnce;
 var
-  R1, R2: Int32;
+  R1, R2, RDirect: Int32;
 begin
   R1 := ApplyEngineOomProtection;
   R2 := ApplyEngineOomProtection;
   CheckEqual(Int64(R1), Int64(R2), 'engine protection once idempotent');
-  CheckTrue((R1 = 0) or (R1 <> 0), 'engine rc recorded');
+  RDirect := platform_process_set_self_oom_score_adj(-200);
+  CheckEqual(Int64(RDirect), Int64(R1), 'engine forwards -200 to core face');
+  CheckTrue(platform_process_set_self_oom_score_adj(1001) <> 0,
+    'out-of-range score rejected');
 end;
 
 { E-series T-E9：配额经 BuildExecCtx 盖入窄片（0=关不盖入，非零盖入）。 }

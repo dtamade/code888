@@ -1128,8 +1128,15 @@ begin
       Invoke := FindTool(SubCalls[I].Name);
       if not Assigned(Invoke) then
       begin
-        SubParts[I] := SubagentInvokeNotFoundPart(SubCalls[I]);
-        Continue;
+        { L6 窄槽为主路：胖桥缺席但窄槽在位时放行（窄路不消费 Invoke；
+          胖桥 REMOVAL_IN t18b 删除后窄槽独立发货，E-series 窄槽门测钉住）。 }
+        LReg := RequireRegistry(RegErr);
+        if (LReg = nil) or
+          not RequireToolExecInvoke(LReg, SubCalls[I].Name, ExecInv, ExecErr) then
+        begin
+          SubParts[I] := SubagentInvokeNotFoundPart(SubCalls[I]);
+          Continue;
+        end;
       end;
       if TryJsonParse(string(SubCalls[I].Input), Doc2) and Assigned(Doc2) then
         InputVal := Doc2.Root
