@@ -157,7 +157,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 
 ## 16. 运行时 fail-closed（C20）
 
-- `ApplyRuntimeConfig`（`src/code888.runtime.config.pas:74-80`）未知 `tools.sandbox` → `sbpOff`（fail-closed）；`bwrap` 兼容 `sbpWorkspace`（旧档位）；其余走 `TryParseSandboxProfile` 五档解析。
+- `ApplyRuntimeConfig`（`src/code888.runtime.config.pas`）未知 `tools.sandbox` → `sbpOff`（fail-closed）；`bwrap` 兼容 `sbpWorkspace`（旧档位）；未配（`none`/缺省）+ bwrap 可用 → `sbpWorkspace`（机会性收紧，E-series T-E6；可用性经注入缝，启动路径 1 次探测，turn 热路径零探测）；其余走 `TryParseSandboxProfile` 五档解析。
 - `DescribeExecRequest`（`src/code888.runtime.cluster.pas`）同源展示：`bwrap`→`workspace`；缺省 `none` 显式回 `none`（五档 off 的旧名，与运行时语义一致）；未知→`off`。
 - `System.Copy/Length/Trim` 为 FPC 固有免 uses 调用（guard 不拦，C20 白名单）。
 - config 对 protocol 为**约定无代码依赖**（类型/约定引用，不 `uses`）；正式 core 依赖为 `config + config.watcher + regex/text.conv + ed25519 + fs/path`（bridge §4 已同步）。
@@ -186,10 +186,11 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 | `hub.backoff_s` | str | `"1,60"` | `min,max` 形，上限 ≤300s | `CODE888_HUB__BACKOFF_S` |
 | `tools.exec_mem_limit_mb` | int | 512 | 0=未配走缺省；显式值 64..8192，余者启动拒 | `CODE888_TOOLS__EXEC_MEM_LIMIT_MB` |
 | `tools.exec_cpu_limit_s` | int | 60 | 0=未配走缺省；显式值 5..3600，余者启动拒 | `CODE888_TOOLS__EXEC_CPU_LIMIT_S` |
+| `tools.exec_cpu_quota_pct` | int | 0（关） | 0=关不布防；显式百分 1..400，余者启动拒（resolve + doctor 展示 + daemon 门 + ToolExec pre-spawn + ExecRun→core CpuQuotaPct，见 T-E9） | `CODE888_TOOLS__EXEC_CPU_QUOTA_PCT` |
 
 - allowlist：`hub.` 前缀放行（本地生效、无出站副作用；token 键走标准 env 实践，见 §12 D3 取舍：`hub.url/token` 经 env 与文件 secret 同源 S15 语义）；`tools.` 前缀既有放行不变。
-- 纯判定（`src/code888.config.pas`，check-duplication 规则 11 白名单）：`HubTransportNormalize`（小写去空，非四值返空）、`ClampHubHeartbeatS`（≤0→15，>120→120）、`HubBackoffParse`（`"min,max"` 解析，坏形 False，上限钳 300）、`ExecMemMbResolve`/`ExecCpuSResolve`（0→缺省返 True；界内返 True；余者返 False 由调用方启动拒）。
-- 执行上限内核强制（L6 codeServer888 §5b，2026-10-04 落地）：上表两键界内值经 `TRuntimeEnv.BuildExecCtx` 全链路到达窄片（旧链路曾静默缺省，B1 收口），`ToolExec` 内 pre-spawn 拒界外；界内内存帽落 `ICommand.MemoryLimitBytes` 由 core.process 内核强制（Linux RLIMIT_AS / Windows Job Objects，pin 见 `NEXTPAS_CORE.pin`），CPU 帽冻结为 turn 级超时上限 `min()`（独立配额书面 defer）。doctor 第 6 行显隐生效值 + 内核态后缀（`kernel=rlimit` vs `kernel=policy-only`）。
+- 纯判定（`src/code888.config.pas`，check-duplication 规则 11 白名单）：`HubTransportNormalize`（小写去空，非四值返空）、`ClampHubHeartbeatS`（≤0→15，>120→120）、`HubBackoffParse`（`"min,max"` 解析，坏形 False，上限钳 300）、`ExecMemMbResolve`/`ExecCpuSResolve`（0→缺省返 True；界内返 True；余者返 False 由调用方启动拒）、`ExecCpuQuotaPctResolve`（0=关返 True；1..400 界内返 True；余者返 False 由调用方启动拒）、`EffectiveSandboxName`（未配 + 可用→`workspace`，未配 + 缺席→`none`，`bwrap`→`workspace`，余者小写原值）、`SandboxWritableCountOk`（0..64）。E-series 分工钉死：schema 只保形状（含 0 哨兵合法），数值门以 `*Resolve` 单源 + ToolExec pre-spawn + daemon 门双执行，`tools.validate` 不做数值门。
+- 执行上限内核强制（L6 codeServer888 §5b，2026-10-04 落地）：上表两键界内值经 `TRuntimeEnv.BuildExecCtx` 全链路到达窄片（旧链路曾静默缺省，B1 收口），`ToolExec` 内 pre-spawn 拒界外；界内内存帽落 `ICommand.MemoryLimitBytes` 由 core.process 内核强制（Linux RLIMIT_AS / Windows Job Objects，pin 见 `NEXTPAS_CORE.pin`），CPU 帽冻结为 turn 级超时上限 `min()`；独立配额经 T-E9 全链消费（窄片尾部 + BuildExecCtx 盖入 + pre-spawn 拒 + ExecRun→core，Q1 内核 pin 见 bridge EQ3）。doctor 第 6 行显隐生效值 + 内核态后缀（`kernel=rlimit` vs `kernel=policy-only`）。
 - `GetOrigin` 对七键同形可用（env/层路径/default），门测锁定 env 源。
 
 ---

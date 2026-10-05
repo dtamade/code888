@@ -372,15 +372,20 @@ begin
     begin
       if I >= High(Args) then
       begin
-        WriteLn(StdErr, 'error: --sandbox requires a value (none|bwrap)');
+        WriteLn(StdErr, 'error: --sandbox requires a value (none|workspace|devbox|read-only|strict; bwrap|off compat)');
         Exit(1);
       end;
       Inc(I);
       if RejectIfDuplicate(ReqSandbox <> '', 'duplicate --sandbox') then
         Exit(1);
-      if (Args[I] <> 'none') and (Args[I] <> 'bwrap') then
+      { E-series T-E6：五档 + 兼容 bwrap/off（与 config schema 同值域；
+        未知用法错误，不降级）。 }
+      if (Args[I] <> 'none') and (Args[I] <> 'workspace') and
+         (Args[I] <> 'devbox') and (Args[I] <> 'read-only') and
+         (Args[I] <> 'strict') and (Args[I] <> 'bwrap') and
+         (Args[I] <> 'off') then
       begin
-        WriteLn(StdErr, 'error: --sandbox must be none|bwrap');
+        WriteLn(StdErr, 'error: --sandbox must be none|workspace|devbox|read-only|strict (bwrap|off compat)');
         Exit(1);
       end;
       ReqSandbox := Args[I];

@@ -243,6 +243,35 @@ begin
   CheckTrue((R > 0) or (R = -1) or (R = -2), 'ram bytes in sentinel domain');
 end;
 
+{ E-series T-E1：有效 MB 单源——0 未配≡512 缺省同判定；
+  界外原样透传（由 ToolExec pre-spawn 拒，不在此钳制）；
+  拒因携 running/queued/ram/budget 快照且前缀稳定。 }
+procedure TestExecEffectiveMb;
+var
+  Ram2G: Int64;
+  R: string;
+begin
+  Ram2G := Int64(2) * 1024 * 1024 * 1024;
+  CheckEqual(Int64(512), SchedExecEffectiveMb(0), 'zero maps to default');
+  CheckEqual(Int64(512), SchedExecEffectiveMb(512), 'in-range identity');
+  CheckEqual(Int64(1), SchedExecEffectiveMb(1), 'oor passthrough');
+  { 调用点语义：原值 0 经有效化后≡512 同判定（纯函数自身 0=不限语义不变，
+    等价发生在有效化之后——这正是 T-E1 修复的小 RAM 未配多占）。 }
+  CheckEqual(Ord(SchedExecAdmit(4, 16, 0, 0, SchedExecEffectiveMb(0), Ram2G)),
+    Ord(SchedExecAdmit(4, 16, 0, 0, 512, Ram2G)), 'effective zero equals 512 admit');
+  CheckEqual(Ord(SchedExecAdmit(4, 16, 2, 0, SchedExecEffectiveMb(0), Ram2G)),
+    Ord(SchedExecAdmit(4, 16, 2, 0, 512, Ram2G)), 'effective zero equals 512 over budget');
+  { 纯函数遗留语义钉死：裸 0 仍走计数帽（调用点永不再传裸 0，见上两行）。 }
+  CheckEqual(Ord(sdRun),
+    Ord(SchedExecAdmit(4, 16, 2, 0, 0, Ram2G)), 'bare zero keeps count caps');
+  R := SchedExecAdmitReason(4, 16, 2, 0, 512, Ram2G);
+  CheckTrue(Pos('sched exec shed:', R) = 1, 'refusal prefix stable');
+  CheckTrue(Pos('running=2', R) > 0, 'refusal carries running');
+  CheckTrue(Pos('queued=0', R) > 0, 'refusal carries queued');
+  CheckTrue(Pos('ram=2048MB', R) > 0, 'refusal carries ram');
+  CheckTrue(Pos('budget=', R) > 0, 'refusal carries budget');
+end;
+
 procedure TestTurnLaneQueueReject;
 var
   L: TSchedLimits;
@@ -967,6 +996,7 @@ begin
   T.Test('L6 exec admit multiplies RAM', @TestExecAdmitMultipliesRam);
   T.Test('L6 exec admit falls back to count caps', @TestExecAdmitFallsBackToCountCaps);
   T.Test('L6 exec ram bytes live', @TestExecRamBytesLive);
+  T.Test('E effective mem admission plus snapshot refusal', @TestExecEffectiveMb);
   T.Test('turn lane queue reject', @TestTurnLaneQueueReject);
   T.Test('turn default fits C9 tiers', @TestTurnDefaultFitsC9Tiers);
   T.Test('turn gate tryenter leave', @TestTurnGateTryEnterLeave);

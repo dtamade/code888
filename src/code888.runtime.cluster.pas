@@ -952,12 +952,15 @@ begin
   AReqProfile := AEffectiveProfile;
   if AReqProfile = '' then
     AReqProfile := 'unspecified';
-  { C13旧分支对齐：旧二值 bwrap/none 改五档解析，与 ApplyRuntimeConfig 同源；
-    bwrap 为旧档位别名=workspace；缺省 'none' 显式回 'none'（五档 off 的旧名，
-    与运行时语义一致），未知值→off 显示。 }
+  { C13旧分支对齐 + E-series T-E6 展示统一：旧二值 bwrap/none 改五档解析，
+    与 ApplyRuntimeConfig 同源；bwrap 为旧档位别名=workspace；
+    none/off 同显 'none'（五档 off 的旧名，与运行时语义一致）；
+    未知值→off 显示。 }
   LSandbox := LCfg.GetStr('tools.sandbox', 'none');
   if LSandbox = 'bwrap' then
     AReqMode := 'workspace'
+  else if LowerCase(Trim(LSandbox)) = 'off' then
+    AReqMode := 'none'
   else if LowerCase(Trim(LSandbox)) = 'none' then
     AReqMode := 'none'
   else if not TryParseSandboxProfile(LSandbox, LProfile) then

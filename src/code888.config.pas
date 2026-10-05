@@ -7,6 +7,9 @@ unit code888.config;
  * 错误模型：EConfigError（ECore 子类）
  * M9 S5：层链最顶层 env overlay（CODE888_ + `__` 映射，core LoadFromEnv）
  * M9 S6：GetOrigin(key) 来源层查询 + Origins 层清单（审计/冲突排查）
+ * E-series T-E5 分工钉死：cli schema 只保形状（含 0 哨兵合法，Min0 放行未配）；
+ * 数值下界门以本单元 `*Resolve` 纯面为单源 + ToolExec pre-spawn + daemon 门双执行；
+ * `tools.validate` 不做数值门（防第二套阈值，见 check-duplication 规则 11）。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -139,11 +142,24 @@ function ClampHubHeartbeatS(V: Int64): Int64;
 function HubBackoffParse(const S: string; out AMinS, AMaxS: Int64): Boolean;
 function ExecMemMbResolve(V: Int64; out AOk: Boolean): Int64;
 function ExecCpuSResolve(V: Int64; out AOk: Boolean): Int64;
+{ E-series T-E5：CPU 带宽配额纯判定（CONTRACT §19；0=关走缺省不布防；
+  显式 1..400（百分，100=1 核）界内，余者 False 由调用方启动拒；
+  本程只做 schema + resolve + doctor 展示，core 强制见 T-E7/E9）。 }
+function ExecCpuQuotaPctResolve(V: Int64; out AOk: Boolean): Int64;
+{ E-series T-E5/T-E6：有效沙箱名纯映射（无 IO；可用性由调用方注入已探测值，
+  纯面不探测——启动路径 1 次探测，turn 热路径零探测）。
+  未配（''/none）+ 可用 → 'workspace'（机会性收紧，T-E6）；
+  未配 + 缺席 → 'none'；'bwrap' → 'workspace'（旧档位兼容）；
+  其余返回小写原值（未知值由运行时 fail-closed 走 off，见 runtime.config）。 }
+function EffectiveSandboxName(const ARaw: string; ABwrapAvailable: Boolean): string;
 
 { D4 项目层 denylist 纯谓词：低信任层（版本库可提交的项目层）不可碰
   信任档位/隔离逃逸/路由身份/信任根六键（借 codex denylist 原则，不抄其层链）。
   精确键大小写不敏感；其余放行。纯函数无 IO。 }
 function ProjectLayerDeniedKey(const AKey: string): Boolean;
+{ E-series T-E6：writable 条目数纯门（空=仅逻辑根合法；>64 超限由 daemon 门
+  fail-closed；纯判定不触 IO）。 }
+function SandboxWritableCountOk(ACount: Integer): Boolean;
 
 { D4 项目层键表校验：命中禁键逐条报 `<key>: denied in project layer`
   （空=通过）。调用方提供项目层键表（见 LayerKeys），用户层/显式层不调用。 }
@@ -358,6 +374,40 @@ begin
   if AOk then
     Exit(V);
   Result := 0;
+end;
+
+function ExecCpuQuotaPctResolve(V: Int64; out AOk: Boolean): Int64;
+begin
+  if V = 0 then
+  begin
+    AOk := True;
+    Exit(0);
+  end;
+  AOk := (V >= 1) and (V <= 400);
+  if AOk then
+    Exit(V);
+  Result := 0;
+end;
+
+function EffectiveSandboxName(const ARaw: string; ABwrapAvailable: Boolean): string;
+var
+  K: string;
+begin
+  K := LowerCase(Trim(ARaw));
+  if (K = '') or (K = 'none') then
+  begin
+    if ABwrapAvailable then
+      Exit('workspace');
+    Exit('none');
+  end;
+  if K = 'bwrap' then
+    Exit('workspace');
+  Result := K;
+end;
+
+function SandboxWritableCountOk(ACount: Integer): Boolean;
+begin
+  Result := (ACount >= 0) and (ACount <= 64);
 end;
 
 function ValidateProjectLayerKeys(const AKeys: TStringArray): TStringArray;

@@ -2,6 +2,9 @@ unit code888.tools.validate;
 
 {**
  * tools.validate — 工具输入 schema 校验（S11：非法不入 Invoke，对照 opencode Tool.make decode）。
+ * E-series T-E5 分工钉死：本单元只做调用侧输入形状校验（object/required/类型子集）；
+ * 执行上限数值门（0=缺省 vs 界外拒绝）以 `code888.config *Resolve` 纯面为单源，
+ * 不在此补第二套阈值（见 check-duplication 规则 11）。
  */}
 
 

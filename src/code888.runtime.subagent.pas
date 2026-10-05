@@ -895,6 +895,9 @@ var
   LExecMaxR, LExecMaxQ, LExecR, LExecQ, LExecP: Integer;
   LExecSlotHeld: Boolean;
   LExecAdmitReason: string;
+  LExecEffMb: Int64;
+  LUseNarrow: Boolean;
+  LOomMb: Int64;
   ToolCtxSnap: TToolContext;
   InputVal: TJsonValue;
   { S11: 调用侧 schema 校验错误描述 }
@@ -1156,8 +1159,9 @@ begin
 
       ToolRes := Default(TToolResult);
       LReg := RequireRegistry(RegErr);
-      if (LReg <> nil) and
-        RequireToolExecInvoke(LReg, SubCalls[I].Name, ExecInv, ExecErr) then
+      LUseNarrow := (LReg <> nil) and
+        RequireToolExecInvoke(LReg, SubCalls[I].Name, ExecInv, ExecErr);
+      if LUseNarrow then
       begin
         { L6 T4：嵌套窄路同 turn 准入（进程共享门；机器资源保护须全局，
           per-runtime 门拦不住跨会话并发，见 sched 共享门注记；
@@ -1172,15 +1176,17 @@ begin
           LExecGate := TSchedGate.Create(DefaultSchedLimits);
           LExecGateOwn := True;
         end;
+        { E-series T-E1：准入统一用有效 MB（0 未配→512），与 turn 主路同值。 }
+        LExecEffMb := SchedExecEffectiveMb(LExecSnap.ExecMemLimitMb);
         LExecGate.SnapshotChannel(scExec, LExecR, LExecQ, LExecP);
         LExecAdmit := SchedExecAdmit(LExecMaxR, LExecMaxQ, LExecR, LExecQ,
-          LExecSnap.ExecMemLimitMb, SchedExecRamBytes);
+          LExecEffMb, SchedExecRamBytes);
         if LExecGateOwn then
           LExecGate.Free;
         if LExecAdmit <> sdRun then
         begin
           LExecAdmitReason := SchedExecAdmitReason(LExecMaxR, LExecMaxQ,
-            LExecR, LExecQ, LExecSnap.ExecMemLimitMb, SchedExecRamBytes);
+            LExecR, LExecQ, LExecEffMb, SchedExecRamBytes);
           ToolRes.Error := LExecAdmitReason;
           InvokeOk := False;
         end
@@ -1216,10 +1222,18 @@ begin
         else
           ToolRes := MakeToolResultError(SubCalls[I].Id, esExecuting, 'tool returned false');
       end;
-      { L6：OOM 具名失败专属观测（与 turn 同形 htPostToolUse/kind 'oom_killed'；普通 tool_result 由调用方承载，此处仅补通知） }
+      { E-series T-E2：与 turn 主路同序（先 hook 后截断）；Mb 取有效值，
+        未配 0→512 与 ToolExec 具名前缀一致；旧槽无快照时同样走缺省有效值
+        （旧胖经 ExecCtxFromToolCtx 尾部恒零，窄转发内 Resolve 走缺省）。 }
       if (not ToolRes.Ok) and IsOomToolError(ToolRes.Error) then
+      begin
+        if LUseNarrow then
+          LOomMb := LExecEffMb
+        else
+          LOomMb := SchedExecEffectiveMb(0);
         AH.FireHook(htPostToolUse, 'oom_killed',
-          HookPayloadOomKilled(SubCalls[I].Name, LExecSnap.ExecMemLimitMb, ToolRes.Error));
+          HookPayloadOomKilled(SubCalls[I].Name, LOomMb, ToolRes.Error));
+      end;
       TruncateToolResult(ToolRes);
       SubParts[I] := MakeToolResultPart(ToolRes);
     end;

@@ -29,7 +29,8 @@ uses
   code888.server.facade,
   code888.server.relay.link,
   code888.cli.parse,
-  code888.cli.support;
+  code888.cli.support,
+  code888.tools.exec;
 
 function CliServerLsp(const ARest: array of string; ACfg: TConfig;
   LspStdio, ToolsWanted: Boolean): Integer;
@@ -63,6 +64,9 @@ var
   DBackMin, DBackMax: Int64;
   DExecMem, DExecCpu: Int64;
   DExecOk: Boolean;
+  DQuota: Int64;
+  DQuotaOk: Boolean;
+  DWritable: TStringArray;
 begin
   DAddr := '127.0.0.1';
   DPort := 0;
@@ -129,16 +133,35 @@ begin
     ExecMemMbResolve(DExecMem, DExecOk);
     if not DExecOk then
     begin
-      WriteLn(StdErr, 'error: server daemon tools.exec_mem_limit_mb out of ' +
-        'range (want 64..8192MB, 0=default 512MB): ' + IntToStr(DExecMem));
+      { E-series T-E4：拒因走 tools.exec 单源（含缺省注）。 }
+      WriteLn(StdErr, 'error: server daemon ' +
+        ExecLimitDeniedReason('mem', DExecMem, True));
       Exit(3);
     end;
     DExecCpu := ACfg.GetInt('tools.exec_cpu_limit_s', 0);
     ExecCpuSResolve(DExecCpu, DExecOk);
     if not DExecOk then
     begin
-      WriteLn(StdErr, 'error: server daemon tools.exec_cpu_limit_s out of ' +
-        'range (want 5..3600s, 0=default 60s): ' + IntToStr(DExecCpu));
+      WriteLn(StdErr, 'error: server daemon ' +
+        ExecLimitDeniedReason('cpu', DExecCpu, True));
+      Exit(3);
+    end;
+    { E-series T-E9：CPU 配额启动门（0=关；界外 fail-closed；
+      文面走 tools.exec 单源，与 ToolExec 同字面）。 }
+    DQuota := ACfg.GetInt('tools.exec_cpu_quota_pct', 0);
+    ExecCpuQuotaPctResolve(DQuota, DQuotaOk);
+    if not DQuotaOk then
+    begin
+      WriteLn(StdErr, 'error: server daemon ' +
+        ExecLimitDeniedReason('quota', DQuota, True));
+      Exit(3);
+    end;
+    { E-series T-E6：writable 条目上限 64（空=仅逻辑根；超限 fail-closed）。 }
+    DWritable := ACfg.GetStrArray('tools.sandbox_writable');
+    if not SandboxWritableCountOk(Length(DWritable)) then
+    begin
+      WriteLn(StdErr, 'error: server daemon tools.sandbox_writable too many ' +
+        '(want <=64 entries): ' + IntToStr(Length(DWritable)));
       Exit(3);
     end;
   end;

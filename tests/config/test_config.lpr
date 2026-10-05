@@ -1338,6 +1338,23 @@ begin
   CheckTrue(Ok, 'cpu zero ok');
   CheckFalse(ExecCpuSResolve(99999, Ok) = 99999, 'cpu over rejected');
   CheckFalse(Ok, 'cpu over not ok');
+  { E-series T-E5：CPU 配额三态（0=关 / 界内百分 / 界外拒）。 }
+  CheckEqual(Int64(0), ExecCpuQuotaPctResolve(0, Ok), 'quota zero off');
+  CheckTrue(Ok, 'quota zero ok');
+  CheckEqual(Int64(100), ExecCpuQuotaPctResolve(100, Ok), 'quota in range');
+  CheckTrue(Ok, 'quota in range ok');
+  CheckFalse(ExecCpuQuotaPctResolve(401, Ok) = 401, 'quota over rejected');
+  CheckFalse(Ok, 'quota over not ok');
+  { E-series T-E6：有效沙箱名纯映射（未配 + 可用→workspace；未配 + 缺席→none）。 }
+  CheckEqual('workspace', EffectiveSandboxName('', True), 'empty plus bwrap');
+  CheckEqual('workspace', EffectiveSandboxName('none', True), 'none plus bwrap');
+  CheckEqual('none', EffectiveSandboxName('none', False), 'none without bwrap');
+  CheckEqual('workspace', EffectiveSandboxName('bwrap', False), 'bwrap compat');
+  CheckEqual('strict', EffectiveSandboxName('strict', False), 'explicit kept');
+  CheckTrue(SandboxWritableCountOk(0), 'writable empty ok');
+  CheckTrue(SandboxWritableCountOk(64), 'writable cap ok');
+  CheckFalse(SandboxWritableCountOk(65), 'writable over refused');
+  CheckFalse(SandboxWritableCountOk(-1), 'writable negative refused');
 end;
 
 { === D4：项目层 denylist（谓词 + 键表校验） === }

@@ -207,7 +207,7 @@ fi
 # 11. config 纯谓词冻结（D6：K5 判定形状 + allowlist/denylist 谓词已逐面裁决；
 # 新增顶层函数必须同步 CONTRACT + gate + 本白名单，否则即红）
 if [ -f "$SRC/code888.config.pas" ]; then
-  frozen="ApplyVersionOverrides ClampHubHeartbeatS ConfigDeepMergeKeys ConfigFlatMergeKeys ConfigLayerWarnSkip ConfigRedactValue ConfigRollbackAllowed ConfigSemVerCompare ConfigSigGate ConfigSigVerify DefaultConfigSigRequirements DiscoverConfigLayers EnvOverlayAllowed ExecCpuSResolve ExecMemMbResolve HubBackoffParse HubTransportNormalize MergeOneKey OverrideStripKey ParseSemVer ProjectLayerDeniedKey SchemaRule ValidateProjectLayerKeys VersionOverrideApplies"
+  frozen="ApplyVersionOverrides ClampHubHeartbeatS ConfigDeepMergeKeys ConfigFlatMergeKeys ConfigLayerWarnSkip ConfigRedactValue ConfigRollbackAllowed ConfigSemVerCompare ConfigSigGate ConfigSigVerify DefaultConfigSigRequirements DiscoverConfigLayers EffectiveSandboxName EnvOverlayAllowed ExecCpuQuotaPctResolve ExecCpuSResolve ExecMemMbResolve HubBackoffParse HubTransportNormalize MergeOneKey OverrideStripKey ParseSemVer ProjectLayerDeniedKey SandboxWritableCountOk SchemaRule ValidateProjectLayerKeys VersionOverrideApplies"
   for fn in $(grep -oE '^(function|procedure) [A-Za-z0-9_]+' "$SRC/code888.config.pas" | awk '{print $2}' | grep -v '^TConfig$' | sort -u); do
     case " $frozen " in
       *" $fn "*) ;;
