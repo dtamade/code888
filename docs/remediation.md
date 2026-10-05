@@ -2759,3 +2759,361 @@ git status --short && git branch -vv && git worktree list
   主仓直写需确认；core 零改动，无 worktree 开销。
 
 本章为 M14-L2 analyze 收口最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
+
+
+---
+
+# M14-L4 bench 三口径钉数与单边基线收敛章（2026-10-05 落盘 · 现行执行单源）
+
+> 当前目标：M14-L4 bench 三口径钉数与 grok-build 同机双边基线——`bench_turn`/`bench_reactor`/`bench_sched`
+> 阈值零改回归 + turn 吞吐 / reactor 三事 / TUI 帧成本报告落 `docs/plans/verify/`；
+> 锚 `docs/plans/codeServer888.md` §8 / §9c / §12-L4；只碰 `benchmarks/` + 阈值脚本 + 报告文档。
+> 本章是本次反思的执行单源；执行只认本章，进度只认 `docs/plans/ROADMAP.md`。
+> 纪律：阈值零改动（`scripts/bench-check.sh` THR 表 + `benchmarks/tui/bench_tui.lpr` 常量双源零 diff）；
+> 只认 `nextpas.core.bench` / `nextpas.core.test`；关键设计沿 `docs/reference-codebases.md` 写借鉴/拒绝/理由，
+> 实现不 `uses` 对照仓；core 零改动，故不开 worktree；默认公网 LLM 不进 CI；门禁以脚本 exit code 为准。
+> 本章范围外一律不动：`src/`、`tests/`、各模块 CONTRACT/ARCH、Makefile 配方只读不改。
+
+## L4-0 目标与范围冻结
+
+- 验收锚：`codeServer888.md` §8（只对 grok-build 一对一，同数据/预热/多轮/固定优化/CPU亲和/环境留痕；
+  口径三项 turn 吞吐 + reactor 三事上限 + TUI 帧成本；L4 报告 2026-10-02 单边基线，非双边胜负）/
+  §9c（`bench_turn`/`bench_reactor`/`bench_sched` 回归，阈值文件零改动，真 TTY 逐字节一致另刀，内存帽杀伤另刀）/
+  §12-L4（§9c 三口径绿本地引擎成本不卡 hub + §8 报告落盘 `docs/plans/verify/`）。
+- 执行顺序：ROADMAP §4 + codeServer888 §12 执行序 L0→L6→L1→L2→L3→L4→L5；一次一波，本章即 L4 波。
+- 允许触碰：`benchmarks/**`（只读取数，零改）、`scripts/bench-check.sh` + `scripts/bench-repeat.sh` +
+  `scripts/gen-bench-thresholds.sh`（只读执行，零改）、`benchmarks/bench-slow-thresholds.txt`（备查，零改）、
+  `docs/plans/verify/codeserver888-l4-bench-20261005.md`（新建报告）、本章（计划单源）。
+- 明确不动：`src/**`、`tests/**`、`docs/**/CONTRACT.md`、`docs/**/ARCHITECTURE.md`、Makefile、
+  `docs/tui/PERFORMANCE.md`（只读引用，不改阈值口径）。
+
+## L4-1 基线事实（2026-10-05 只读实测，本章证据底座）
+
+- 三口径定义不在 ROADMAP 正文展开，ROADMAP §1.3 M14 只写 L0–L6 NEXT；定义在
+  `codeServer888.md:165-167` §9c + `:216` §12-L4 + `:142-148` §8；收敛证据
+  `docs/plans/verify/codeserver888-l4-bench-20261002.md:1-32`。
+- `benchmarks/turn/bench_turn.lpr`：重型 `RunWave:72-188`（N 会话各一 turn，缺省 64/300ms/64，25ms 采样
+  `PoolPending/PoolStarted` 峰值，Deadline 120s）+ 快体 `RunBenchSuite:292-307`
+ （`turn.Stats.snapshot:199-212` / `turn.Gate.acquire-release:214-231` / `turn.Retry.always-fail:233-274`，
+  `BENCH_FAST=1` 跳波形：`323-333`）。`uses:33-68` 全 core+code888+`test_daemon_fixture`，无 RTL，
+  用 `core.bench+bench.base:50-51` 且用 `core.test:40`。§9c/§8 turn 吞吐主口径。
+- `benchmarks/turn/bench_turn_real.lpr`：重型 `RunReal:154-292`（缺省 128/20ms/0，经本地 SSE +
+  生产 `THttpLLMTransport+NewH1ClientTransport`，三层峰值 turn 池/FeederLive/AsyncPending+OS 线程，
+  Deadline 180s）+ 快体 `:129-142`（`turn.Feeder.live-read:84-95` / `turn.AsyncPending.snapshot:97-111`，
+  `BENCH_FAST=1` 跳波形：`300-304`）。`uses:23-53` 全 core+`provider.http`+fixture+`bench_mockllm`，无 RTL。
+  明确三口径外补充（`codeServer888.md:148`，L4 报告 `:26` FAST 绿不替代波形）。
+- `benchmarks/turn/bench_mockllm.pas`：非 bench 二进制，`StartMockLLM:359-385` 本地 SSE 夹具，
+  无 N/指标/输出；`uses` 全 core+code888，无 RTL，不用 bench/test 框架。
+- `benchmarks/reactor/bench_reactor.lpr`：重型 `:159-340`（缺省 256×4×8，握后放 4 步，未知方法零磁盘全路径，
+  指标 responses/elapsed/rps/peak_threads/rss + F2 差值 frames/readKB/perWake/drainSub/drainPeak/pumpCalls/
+  pumpPartial/watchPeak/sweepN/sweepAvg，`Peak<=MaxWorkers+24` 否则 `Halt(1)`）+
+  快体 `:125-137`（`reactor.Pool.peak-workers:91-106`，`BENCH_FAST=1` 跳波形：`162-168`）。
+  `uses:24-47` 全 core+`server.*`，无 RTL。§9c/§8 reactor 三事主口径。
+- `benchmarks/sched/bench_sched.lpr`：纯快体无重型（头注 `:1-6`），7 项 `:328-339`
+ （Decide/Gate.fast-path/burst-50/Team.pool-stats/Flock/gate-combo/poolReuse），`BENCH_MIN_MS` 缺省 100ms。
+  `uses:14-49` 全 core+code888，无 RTL。头注 + Makefile `:324-326` 写明回归门以 `bench_phase1` 同函数体为准，
+  本二进制仅快跑取数。
+- `benchmarks/tui/bench_tui.lpr`：纯 TBench 24 项 `:749-775` + t18b ms 硬门 `RunT18bGates:681-694`；
+  常量 `bench_tui.lpr:82-92`（`DELTA50/COMPLETE30/VIEWPORT16/SELHASH≤1` + `*_T00_MS` 相对基线）。
+  t18b 行故意不含 `iters` 避开 `bench-check.sh` 解析（`:557` 注释）。
+- 阈值真相双源：`scripts/bench-check.sh:20-147` THR 表（约 50 行，唯一默认门真相）+
+  `bench_tui.lpr:82-92` t18b 常量；`benchmarks/bench-slow-thresholds.txt:1-8` 备查不进门；
+  `scripts/gen-bench-thresholds.sh:1-20` 只产建议行永不为门。Makefile `:392-403` 注释明示阈值见 `bench-check.sh`。
+- 门逻辑：`bench-check.sh:155-222` 按 `name N iters X unit/op Y rate/s` 解析归一，
+  上限 `WARN=THR×0.25`（≈基线×1.25）/`FAIL=THR×0.40`（≈基线×2），下限对称 `LIM×4/LIM×2.5`；
+  `no-threshold` 仅打印不红；`bench-repeat.sh:1-53` 默认 3 上限 9 取每用例最优合成再判，真回归每轮皆慢仍红。
+- 覆盖：`make bench-check:398-403` 跑 phase1/tui/turn/turn_real/reactor（后三路 `BENCH_FAST=1`）；
+  `bench_sched` 二进制不在依赖内，等效经 `bench_phase1.lpr:616-887` 同函数体镜像覆盖；
+  T10 分级快体进门、重型走 `make bench-slow` 手动档（`build/bench-slow.log` + 备查阈值人工判读）。
+- 报告现状：`verify/codeserver888-l4-bench-20261002.md` 六要素五项齐（CPU 亲和明确未绑核）+ 三口径齐 +
+  单边声明；`d8-closeout-bench-20261004.md` `BENCH_REPEAT=1` 单轮 + 阈值零改；余下 verify 文件非三口径报告。
+- 三仓对照本轮已实证（5 路并发之一）：grok 四件全（criterion 分组 + PTY scenario + per-platform JSON +
+  p99>15% 红 + 聚合 JSON + CI 门）/ codex 口径熟阈值门缺席（divan + `with_inputs` 不计入 + bench-smoke 干跑）/
+  opencode 提速+诊断无硬阈值（`BENCHMARK JSON` 行 + hypothesis-loop 表 + 高体量排除 CI）。
+  对照仓顶层 `bench/` 三家均缺席，bench 散在各 crate/包内；实现不 `uses` 对照仓。
+- 工作区：本轮只读取证 + 写本章 + 新建 verify 报告，不改 `src/`/`tests/`，`git status` 以落盘后清单为准。
+
+## L4-2 问题—根因—目标总表（全部有行级证据，无猜测；`[未验证]` 显式标）
+
+| ID | 问题（位置证据） | 根因 | 目标形态 |
+|----|------------------|------|----------|
+| L4-G1 | 双源阈值无机器互锁：`bench-check.sh` THR + `bench_tui.lpr:82-92` 常量，同名特征不同量级（`Delta1200µs` vs `50ms`）改其一易漏另一 | 历史冻结分工（分布门 vs 单次绝对门），靠文档纪律无脚本互锁 | 本轮零改 + 报告中显式声明双源分工；互锁为后刀（defer） |
+| L4-G2 | `phase1` vs `sched` 同函数体双实现，仅前者进门（`bench_sched.lpr:1-6` + Makefile `:324-326`） | 快跑取数与回归门分离设计，漂移靠头注无机器拦截 | 本轮保持等效覆盖声明 + 双输出交叉核对记录；单源化为后刀 |
+| L4-G3 | 慢波形无正式报告：`bench-slow-thresholds.txt` 仅 4 行定性无数字阈，`build/bench-slow.log` 未落盘 | T10 分级重型手动档备查定位，秒级波动不进门 | 本轮诚实声明备查口径 + 快体结论；慢波形正式报告为后刀 |
+| L4-G4 | `sched.Team.pool-stats` 无阈值行（`bench-check.sh` 无该行，`bench_sched.lpr:274-312` 有探针） | 新增探针未同步补阈值 | 本轮 `no-threshold` 原样记录 + 后刀补阈 |
+| L4-G5 | F-series 4 项 `50000` 无基线保守值（`bench-check.sh:124-130` 初落地无 5 轮基线） | 初落地只挡数量级回归 | 本轮保持保守值零改 + 后刀 5 轮回写 |
+| L4-G6 | D8 单轮红未闭环：`turn.Stats.snapshot 158.57µs` 超紧门 140（`d8-closeout:12-15` 单样本红，记已知波动未按默认 3 轮复跑关闭） | D8 用 `BENCH_REPEAT=1` 单轮取证，日常门以默认 3 轮取优为准 | 本轮默认 3 轮重跑关闭或复现并如实记录 |
+| L4-G7 | 可复现日志在 repo 外（L4 报告 `:12` goal SCRATCH `bench-check.log`，§4.4 U8/G26 scratch log） | 大日志未进仓 | 本轮 verify 落盘合成判读 + 关键行 + diff 证据；全量日志仍外置并显式声明路径不可复核 |
+| L4-G8 | CPU 亲和缺失（L4 报告 `:11` 未绑核，44 核共享机 load 波动） | 共享机未绑核，以 3 轮最优降误报 | 本轮保持未绑核诚实声明 + `uptime/free/ps` 留痕；绑核为后刀 |
+| L4-G9 | `bench_turn_real` 全波形结论缺失（L4 报告 `:27` FAST 绿不替代波形） | 真实出站全波形秒级波动不进门 | 本轮快体结论 + 全波形缺席诚实声明 |
+| L4-G10 | `bench_sched` 独立报告缺失（L4 报告 `:28` 等效覆盖声明） | 二进制不在 `bench-check` 依赖内 | 本轮 phase1 交叉输出 + sched 快跑双源记录，独立报告缺席诚实声明 |
+| L4-G11 | 内存分配热点无 bench 行（`pool-profile-20261004.md:10-11` 决议 defer，快体只钉读数开销） | 三池 defer，重入条件未触发 | 本轮保持 defer + 重入条件复述，不新增 bench 行 |
+| L4-G12 | 双边胜负缺失（L4 报告 `:30-32` grok 侧无同机可跑二进制，单边基线） | 对端为 Cargo workspace 无检入产物，需 `cargo build --release` 现场编译（重型单跑，`[未验证]` 未执行构建） | 本轮保持单边诚实口径；双边为后刀（重入条件见 T-L4-D1） |
+| L4-G13 | 完整 App 全链路 vs grok 数字缺失（`PERFORMANCE.md:172-212` §4.4 方法场景齐数字待回写，grok 端两处 `[未验证]`） | 口径边界等价渲染路径同机对比，非完整 App 全链路（`:82-84` K4.3 后继） | 本轮渲染路径端结论 + 全链路缺席诚实声明 |
+| L4-G14 | TBench 计时窗是否排除 fixture 搭建未逐行审计 `[未验证]`（codex `with_inputs` 对照点） | 本轮只读任务未逐行审计 TBench 窗口 | 本轮只读审计一条（不改 bench），有则引用无则立项为后刀 |
+| L4-O1 | per-platform 基线 + p99 相对门 + 机器指纹结构化字段缺失（grok 可吸收 1） | 纯绝对 THR 跨机短板 | 后刀（T-L4-D2），本轮报告加机器文字留痕 |
+| L4-O2 | `BENCHMARK JSON` 机器可读行缺失（opencode 可吸收 6） | 纯文本行无 runID/platform/metrics | 后刀（T-L4-D2），本轮保持现有解析行不变 |
+| L4-O3 | 有意位移规则 + `--write-baseline/--baseline` 显式语义缺失（grok 可吸收 2/3） | 阈值零改动纪律无“改阈值附三轮原文+生成器输出”扩展 | 后刀（T-L4-D3），本轮零改故只记录 |
+| L4-O4 | hypothesis-loop 固定表头缺失（opencode 可吸收 7） | Before/After 零散记录未收敛表头 | 后刀（T-L4-D3），本轮报告采用固定表头起步 |
+| L4-O5 | CI 默认 3 轮耗时缺口（opencode 可吸收 8：全套件默认单轮） | 默认 `BENCH_REPEAT=3` CI 时间 | 后刀（T-L4-D3），本轮发布前仍 3 轮 |
+
+架构根本判断：五平面 + 依赖朝内 + core-only + `events.jsonl` 真源 + 固定 worker 池，
+bench 侧 `uses` 全合规无 RTL、无第二套框架，实测与三仓择优一致，无根本性路线错误，无需替换架构。
+快慢分级 + 双层门 + 3 轮取优 + 生成器仅预警 + 高噪声例外书面化已超越三家（grok 单 15% 门，codex/opencode 无门）。
+本章在现路线内做钉数收敛，不做架构替换。
+
+三仓借鉴/拒绝（只借设计，实现不 `uses` 对照仓；性能/UI 维度锚 grok-build）：
+借 grok per-platform 基线 + p99 门 + 有意位移规则 + `--write-baseline/--baseline` 形状（后刀 O1/O3）；
+借 codex `with_inputs` 不计入 + `bench-smoke` 干跑等价（本轮 T-L4-8 审计 + `BENCH_FAST=1` 快体已等价，文档一句话对齐）；
+借 opencode `BENCHMARK JSON` 行 + hypothesis-loop 表 + 串行生产构建单轮默认（后刀 O2/O4/O5）。
+拒 grok 每 session 线程 + 16 宽永不归还池（随 session 线性增长，本仓 turn 恒 44 方向相反）；
+拒 codex 无全局门（无界堆积，本仓 C10 具名 shed 已冻）；拒 opencode 无界回放（违有界背压）；
+拒 Playwright/Chromium 全套件进默认门（重量级 flaky，与 `core.bench` 无关）；拒 bazel/criterion/divan 进实现（底座唯一）；
+拒 app 级 overlay/剪贴板与 bench 无关项（TUI 域已判）。
+
+## L4-3 整改任务（每刀含 12 要素，可直接执行）
+
+### T-L4-1 阈值零改回归重跑（P0，本波首刀）
+
+- 问题：L4-G1/G2/G4/G5/G6（阈值双源 + 双实现 + 无阈值探针 + 保守值 + 单轮红）。
+- 根因：见 L4-2 同行。
+- 目标形态：`make bench-check` 默认口径全绿（或如实红），阈值文件零 diff。
+- 整改方案：开工前 `uptime; free -h; ps aux --sort=-%cpu | head -n 15` 确认 load < nproc，
+  `/` 超 90% 先清旧产物；`flock -n /tmp/grok-build-slot.lock` 非阻塞抢重型槽，抢不到做只读任务，
+  轮询 10–30s 总超时 10 分钟；`timeout 1200` 编译 + `BENCH_MIN_MS=300 BENCH_REPEAT=3 make bench-check`
+  后台跑输出重定向 `/tmp/l4-bench-check.log`，轮询收敛；全程只读执行不改任何阈值文件。
+- 涉及范围：`benchmarks/**`、`scripts/bench-check.sh`、`scripts/bench-repeat.sh` 只读执行；
+  `benchmarks/tui/bench_tui.lpr:82-92` 只读核对；不碰 `src/`/`tests/`/CONTRACT/Makefile。
+- API/架构调整：零。公开 API、CONTRACT、阈值常量、解析逻辑一律不动。
+- 实现顺序：本波第 1 步，前置无（重型槽位除外）。
+- 前置依赖：`NEXTPAS_CORE` 指向 core 源码（`make` 内 `check-core` 自带）；FPC 可用。
+- 测试与验证：`BENCH_MIN_MS=300 BENCH_REPEAT=3 make bench-check`；记录 PASS/WARN/FAIL/`no-threshold` 行数、
+  失败数、跳过数；`git diff --stat -- scripts/bench-check.sh benchmarks/` 必须为空。
+- 性能要求：快体双层门 `FAIL≈基线×2/WARN≈基线×1.25` 全过；`FoldStreamDeltas:2500` 高噪声例外仍以 THR 为硬门；
+  单样本紧门红必须按默认 3 轮判定（关闭 G6），不得以单轮红定论。
+- 兼容/迁移影响：零。行为零变化，阈值零改。
+- 完成标准：`bench-check: 全部断言通过`（或如实红并回写对应 G 行）+ 阈值双源零 diff 证据 + G6 关闭（3 轮最优绿或复现记录）。
+
+### T-L4-2 turn 吞吐取数（P0，与 T-L4-3/4/5 同源一次跑）
+
+- 问题：§8 turn 吞吐 + L4-G9（`bench_turn_real` 补充口径易混）。
+- 根因：跨 session 真并发 + fake 延迟模拟 IO 等待；真实出站全波形秒级波动不进门。
+- 目标形态：`ceil(N/44)×单turn` 波形关系 + 饱和 turn/s + 快体三行 PASS，`turn_real` 明确标注补充口径。
+- 整改方案：从 T-L4-1 同一次跑中提取 `bench_turn` 快体三行 + 重型 `RunWave` 波形块（如跑则记 N/墙钟/Rps，
+  不跑则引用 L4-20261002 波形结论并显式声明本轮未重跑全波形）；`bench_turn_real` 快体两行单列，
+  注“FAST 绿不替代波形”。
+- 涉及范围：`benchmarks/turn/*` 只读；报告落 verify 新文件。
+- API/架构调整：零。
+- 实现顺序：T-L4-1 之后，同源数据提取，无额外重型跑。
+- 前置依赖：T-L4-1 完成。
+- 测试与验证：快体 `turn.Stats/Gate/Retry` 三行 PASS；波形数字注明 N/DELAY/POOL/采样粒度。
+- 性能要求：快体阈值 `350/950/2500` 双层门过；波形只记录不设新门。
+- 兼容/迁移影响：零。
+- 完成标准：报告 turn 节含快体行 + 波形值或缺席声明 + `turn_real` 补充标注。
+
+### T-L4-3 reactor 三事取数（P0，同源）
+
+- 问题：§8 reactor 三事上限 + F2 不拆 reactor 结论。
+- 根因：1 reactor + 固定池承载 N 并发，线程有界。
+- 目标形态：frames 恒等请求数 + perWake=1 + pumpPartial=0/watchPeak=0 + 64→128 持平线程恒定。
+- 整改方案：同一次跑提取 `reactor.Pool.peak-workers` 快体行 + 重型 F2 差值行（如跑则记 conns/reqs/workers/
+  throughput/peak_threads/rss，否则引用既有 F2 行并声明本轮快体结论）。
+- 涉及范围：`benchmarks/reactor/*` 只读；报告落 verify。
+- API/架构调整：零。
+- 实现顺序：T-L4-1 之后。
+- 前置依赖：T-L4-1。
+- 测试与验证：快体 `reactor.Pool.peak-workers:250` PASS；F2 行 frames==请求数。
+- 性能要求：同上；`Peak<=MaxWorkers+24` 二进制自断言绿。
+- 兼容/迁移影响：零。
+- 完成标准：报告 reactor 节含快体行 + 三事值或缺席声明 + 不拆结论复述。
+
+### T-L4-4 TUI 帧成本取数（P0，同源）
+
+- 问题：§8 TUI 帧成本 + L4-G1 双源易混。
+- 根因：渲染路径端 19/24 项 + t18b 绝对+相对双门。
+- 目标形态：`bench_tui` 全 PASS（WARN 可见不红）+ t18b-gate 行绿 + 双源分工声明。
+- 整改方案：同一次跑提取 `bench_tui` 全行 + `t18b-gate` 行；对照 `PERFORMANCE.md §4.1` 表记录打字/全屏/
+  视口/追加/ANSI/ThemeValidate 余量；同名特征双值并列（`Delta1200µs` vs `50ms`）并注夹具不同。
+- 涉及范围：`benchmarks/tui/*` 只读；报告落 verify。
+- API/架构调整：零。
+- 实现顺序：T-L4-1 之后。
+- 前置依赖：T-L4-1。
+- 测试与验证：`bench-check` tui 段 PASS 行数 + WARN 行逐条说明非红理由。
+- 性能要求：THR 双层门过；t18b 绝对阈 + 相对 t00 ≥10% 门绿。
+- 兼容/迁移影响：零。
+- 完成标准：报告 TUI 节含全行结论 + 双源声明 + WARN 解释。
+
+### T-L4-5 sched 等效覆盖取数（P0，同源）
+
+- 问题：§9c `bench_sched` + L4-G2/G4/G5/G10。
+- 根因：见 L4-2。
+- 目标形态：phase1 同函数体 6 行 PASS + sched 快跑 7 项取数 + `Team.pool-stats` 无阈值原样记录 +
+  F-series 保守值零改声明。
+- 整改方案：同一次跑提取 `sched.*` + `server.MultiSession.gate-combo` 行；另跑
+  `BENCH_MIN_MS=200 build/bin/bench_sched` 快跑取数（轻量，非重型，`timeout 300`）交叉核对量级；
+  不进门，仅记录。
+- 涉及范围：`benchmarks/sched/*`、`benchmarks/phase1/*` 只读；报告落 verify。
+- API/架构调整：零。
+- 实现顺序：T-L4-1 之后，与 T-L4-2/3/4 同波（同源提取 + 一次轻量快跑，文件不交）。
+- 前置依赖：T-L4-1。
+- 测试与验证：phase1 侧 6 行 PASS；sched 侧 7 项量级一致；`pool-stats` 标 `no-threshold`。
+- 性能要求：`Decide5/Gate225/burst46500/Flock1680/combo8100/poolReuse10800` 双层门过。
+- 兼容/迁移影响：零。
+- 完成标准：报告 sched 节含双源行 + 等效声明 + 无阈值/保守值缺席声明。
+
+### T-L4-6 慢波形与全波形诚实声明（P0，文档-only）
+
+- 问题：L4-G3/G9（慢波形 + turn_real 全波形缺席）。
+- 根因：T10 分级重型手动档备查定位。
+- 目标形态：报告中慢波形节明确“备查不进门”，无虚构数字。
+- 整改方案：核对 `bench-slow-thresholds.txt:1-8` 未改（`git diff` 空）；声明本轮未跑 `make bench-slow`
+ （重型全波形秒级波动，日常门不跑）；如 T-L4-1 中重型块未跑，引用 20261002 波形结论并注日期。
+- 涉及范围：`benchmarks/bench-slow-thresholds.txt` 只读；报告落 verify。
+- API/架构调整：零。
+- 实现顺序：T-L4-2/3/4/5 之后。
+- 前置依赖：T-L4-1。
+- 测试与验证：`git diff -- benchmarks/bench-slow-thresholds.txt` 空。
+- 性能要求：无新门。
+- 兼容/迁移影响：零。
+- 完成标准：报告慢波形节含备查声明 + 零改证据。
+
+### T-L4-7 verify 报告落盘（P0，文档-only，本波收口）
+
+- 问题：§12-L4 落盘 + L4-G7/G8/G11/G12/G13/O4。
+- 根因：见 L4-2。
+- 目标形态：新建 `docs/plans/verify/codeserver888-l4-bench-20261005.md`，六要素 + 三口径 + 门禁 +
+  单边声明 + 缺席矩阵，一轮可独立回答何时/何因/改何处/验证如何。
+- 整改方案：按固定表头写报告（Hypothesis/Change/Before/After/Decision/Notes 起步，呼应 O4）：
+  六要素（同数据/预热 300ms/多轮 3 取优/固定优化/CPU 未绑核/环境 44 核+`uptime/free/ps` 快照）、
+  三口径实测表、门禁结果（含阈值零改 diff 证据）、单边声明（grok 无同机二进制，非双边胜负）、
+  缺席矩阵（G3/G9/G10/G11/G13 + QUIC witness 非本波）、下一步（双边/全链路/慢波形后刀重入条件）。
+  全量日志外置路径显式声明不可复核；`make docs-check` 绿。
+- 涉及范围：`docs/plans/verify/` 新建一文件；本章状态同步。
+- API/架构调整：零。
+- 实现顺序：T-L4-1–6 之后，本波最后。
+- 前置依赖：T-L4-1–6。
+- 测试与验证：`make docs-check` 绿；报告内每数带命令/行号/通过失败跳过数。
+- 性能要求：无新门；数字只记录不放宽阈值。
+- 兼容/迁移影响：零；旧 20261002 报告不动（档案）。
+- 完成标准：新报告落盘 + `docs-check` 绿 + 本章状态行同步。
+
+### T-L4-8 TBench 计时窗只读审计（P0，只读，不改 bench）
+
+- 问题：L4-G14（fixture 是否移出计时窗 `[未验证]`）。
+- 根因：本轮未逐行审计。
+- 目标形态：一条书面结论（引用 `nextpas.core.bench` 窗口语义 + `bench_*` 调用点行号），有则引用无则立项后刀。
+- 整改方案：只读 `benchmarks/tui/bench_tui.lpr` + `benchmarks/sched/bench_sched.lpr` 计时窗前后各 20 行，
+  不改任何 bench 文件；结论写入 T-L4-7 报告附注。
+- 涉及范围：`benchmarks/**` 只读。
+- API/架构调整：零。
+- 实现顺序：与 T-L4-1 并行只读（Wave 0），不占重型槽。
+- 前置依赖：无。
+- 测试与验证：行号引用；改动零（`git diff -- benchmarks/` 空）。
+- 性能要求：无。
+- 兼容/迁移影响：零。
+- 完成标准：审计一条落报告附注。
+
+### T-L4-D deferred 束（文档-only，本轮只落字不执行）
+
+- 问题：L4-G11/G12/G13 + L4-O1–O5。
+- 根因：零改纪律 + 范围约束 + 对端/组网/存储条件未就绪。
+- 目标形态：T-L4-7 报告“下一步”节逐项重入条件，ROADMAP 不新增 NEXT。
+- 整改方案（本轮只落字）：D1 双边：重入需 `cargo build --release -j8` 同机编出 grok 对等二进制 +
+  同六要素（同 scenario 语料/预热/多轮/固定优化/CPU/环境）+ 版本 pin（grok rev + code888 rev + core pin +
+  FPC 旗标）；D2 结构化：per-platform 基线 JSON + `BENCHMARK JSON` 行 + 机器指纹（CPU/load/内存/FPC/pin）
+  另刀；D3 规则：改阈值附三轮原文 + 生成器输出 + `--write-baseline/--baseline` 语义另刀；
+  D4 全链路：PTY 全链路复跑按 `PERFORMANCE §4.4` 另刀；D5 三池/Team/F-series 基线回写另刀；
+  D6 CI 单轮省时间另刀。本轮一律不改阈值不建新框架。
+- 涉及范围：仅 T-L4-7 报告文字。
+- API/架构调整：零（后刀另立计划）。
+- 实现顺序：T-L4-7 内最后一节。
+- 前置依赖：无（声明性）。
+- 测试与验证：逐项有重入判据文字。
+- 性能要求：无。
+- 兼容/迁移影响：零。
+- 完成标准：报告“下一步”含 D1–D6 重入条件。
+
+## L4-4 覆盖矩阵（问题→任务→验收标准，无遗漏）
+
+| 问题/机会 | 任务 | 验收标准 |
+|-----------|------|----------|
+| L4-G1 双源无互锁 | T-L4-1 + T-L4-4 | 双源零 diff + 报告双源分工声明 |
+| L4-G2 双实现仅前者进门 | T-L4-1 + T-L4-5 | phase1 6 行 PASS + sched 快跑交叉 + 等效声明 |
+| L4-G3 慢波形无正式报告 | T-L4-6 | 备查声明 + `bench-slow-thresholds.txt` 零改 |
+| L4-G4 `Team.pool-stats` 无阈值 | T-L4-5 | `no-threshold` 原样记录 |
+| L4-G5 F-series 保守值 | T-L4-1 + T-L4-5 | 零改 + 后刀回写声明 |
+| L4-G6 D8 单轮红 | T-L4-1 | 默认 3 轮关闭或复现记录 |
+| L4-G7 日志 repo 外 | T-L4-7 | 合成判读 + 关键行 + 外置路径声明 |
+| L4-G8 CPU 未绑核 | T-L4-1 + T-L4-7 | `uptime/free/ps` 留痕 + 未绑核声明 |
+| L4-G9 turn_real 全波形缺席 | T-L4-2 + T-L4-6 | 快体结论 + 全波形缺席声明 |
+| L4-G10 sched 独立报告缺席 | T-L4-5 | 双源记录 + 缺席声明 |
+| L4-G11 分配热点无 bench 行 | T-L4-D | defer + 重入条件落字 |
+| L4-G12 双边缺席 | T-L4-7 + T-L4-D | 单边声明 + D1 重入条件 |
+| L4-G13 全链路缺席 | T-L4-7 + T-L4-D | 渲染端结论 + 缺席声明 + D4 重入 |
+| L4-G14 计时窗未审计 | T-L4-8 | 审计一条落附注 |
+| L4-O1 per-platform+p99+指纹 | T-L4-D | D2 重入落字，本轮机器文字留痕 |
+| L4-O2 BENCHMARK JSON | T-L4-D | D2 重入落字，解析行不变 |
+| L4-O3 位移规则+基线语义 | T-L4-D | D3 重入落字，本轮零改 |
+| L4-O4 hypothesis 表头 | T-L4-7 + T-L4-D | 本轮报告采用表头起步 |
+| L4-O5 CI 单轮 | T-L4-D | D6 重入落字，本轮仍 3 轮 |
+
+## L4-5 执行顺序与并发优化（一次一波，同波内独立文件可并行；重型单跑）
+
+- Wave 0（只读可并行，并发 ≤2）：T-L4-8（bench 只读审计）∥ 旧报告/基线复核（ROADMAP/codeServer888/verify 旧文）。
+  不占重型槽。
+- Wave 1（串行，重型单跑）：T-L4-1（`make bench-check` 唯一重型，`flock -n` + `timeout` + 后台日志 + 轮询）。
+  Wave 1 内不启动任何其他构建/bench。
+- Wave 2（同源提取可并行，并发 ≤2，读多写少）：T-L4-2 ∥ T-L4-3 ∥ T-L4-4 ∥ T-L4-5（同一次跑数据提取 +
+  一次轻量 `bench_sched` 快跑，文件不交：turn/reactor/tui/sched 各读各的块）。
+  写任务窄并发：报告草稿各写 `/tmp` 草稿，不直接写 verify。
+- Wave 3（串行收口）：T-L4-6 → T-L4-7（含 T-L4-D 落字）→ `make docs-check` → 本章状态同步。
+- 主仓直写需确认；分支删除等待用户确认；本章 core 零改动，无 worktree 开销。
+
+## L4-6 最终验收流程（严格可执行；`NEXTPAS_CORE` 前缀必填，裸 make 必红）
+
+```sh
+uptime; free -h; ps aux --sort=-%cpu | head -n 15
+git status --short && git worktree list
+BENCH_MIN_MS=300 BENCH_REPEAT=3 timeout 1200 make bench-check
+git diff --stat -- scripts/bench-check.sh benchmarks/ scripts/bench-repeat.sh scripts/gen-bench-thresholds.sh
+git diff -- benchmarks/bench-slow-thresholds.txt
+make docs-check
+git status --short
+```
+
+- 每步记录通过/失败/跳过数；`bench-check` 任一 FAIL 即停并回写 §L4-4 对应行
+ （格式：门测命令 + 通过数 + 日期）；阈值 diff 任一非空即停（零改纪律红）。
+- 全绿后新建 `docs/plans/verify/codeserver888-l4-bench-20261005.md` 落盘，再同步本章状态；
+  作者显式授权后提交（`feat(bench): …`）。`test-full` 不在本波（日常增量验 bench 域即可，见验证闭环；
+  收尾合入主分支前另跑扩大范围回归）。
+- `bench-slow`、`cargo build`（双边对端）、绑核复跑一律不在本波执行（见 T-L4-D 重入）。
+
+## 附录 L4-A 审查记录（3 轮 + 并发优化，落盘前已执行，受影响部分已修复）
+
+- 完整性审查：L4-G1–G14/L4-O1–O5 逐行对 §L4-4。初稿遗漏三项已修复：① G14 计时窗无归属任务
+  （现归 T-L4-8 只读审计）；② O4 表头无落点（现归 T-L4-7 报告采用表头起步）；③ G11 重入条件无验收
+  （现归 T-L4-D D5）。依赖无遗漏（T-L4-1→2/3/4/5→6→7→D 链；T-L4-8 前置无）。
+- 一致性审查：初稿 T-L4-2/3/4 各跑一次重型（与重型单跑冲突）→ 改同源一次跑提取；
+  初稿 T-L4-5 改 `bench-slow-thresholds.txt` 加数字（违零改纪律）→ 改只读备查声明；
+  初稿 T-L4-7 改 `PERFORMANCE.md` 口径（超只碰范围）→ 改只读引用不改口径；
+  初稿双边写“争取本轮双边”（无对端二进制不可验收）→ 改单边诚实口径 + D1 重入。
+  过度设计压除：per-platform JSON、`BENCHMARK JSON`、`--write-baseline`、绑核、bench-slow 正式化、
+  Team 补阈、F-series 回写、全链路复跑一律 defer（各有 T-L4-D 去向，不在本波硬做）。
+- 可执行性审查：每刀修改对象到文件/行级；验证命令均为现存 Makefile/scripts 目标；
+  完成标准均为可断言谓词（PASS 行数/零 diff/docs-check 绿/报告落盘）；
+  T-L4-1 自带核对分支（单样本红按 3 轮判定）；T-L4-5 sched 快跑含 `timeout 300`；
+  T-L4-7 旧报告不动（档案），新报告 dated 另建。
+- 并发优化：仅 Wave 0（只读双 lane）+ Wave 2（同源提取 4  lane，文件不交）并行，并发度 ≤2，
+  读多写少，写任务窄并发（草稿先落 `/tmp`）；Wave 1/3 全串行。重型构建全机单跑，
+  `flock -n` 非阻塞 + 10 分钟有界等待 + 心跳，超时降级改静态检查并记 pending。
+
+本章为 M14-L4 最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
+
+## L4-7 收敛状态（2026-10-05 已执行）
+
+- 门禁：验收轮单次全量 `BENCH_MIN_MS=300 BENCH_REPEAT=3 timeout 3600 make bench-check` EXIT 0，
+  5 腿 `bench-check: 全部断言通过` 共 5 次，合计通过 48 行，WARN 1 行
+ （`tui.DiffInto.multi-dirty10 55.54µs`，紧门 86，20% 级可见非红），失败 0；阈值双源零 diff。
+- 报告：`docs/plans/verify/codeserver888-l4-bench-20261005.md` 已落盘（含六要素/三口径/门禁/单边声明/
+  TBench 审计一行/D1–D6 重入）；`make docs-check` 绿；范围仅报告文档 + 本章。
+
