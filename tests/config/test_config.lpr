@@ -1303,14 +1303,15 @@ begin
       UnsetEnv(N);
     end;
   end;
-  SetEnv('CODE888_EVIL__KEY', '1');
   SetEnv('CODE888_AGENT__VERBOSE', 'true');
   P := PathJoinN([CfgBase(), 'allow_drop.toml']);
   WriteFileText(P, 'x = 1' + #10, PermDefault);
   { Q-series Q-T6 hermetic baseline + R6 gate hardening（双方有效代码保留，
-    FH 全快照外层之内：其时 CODE888_ 命名空间仅本例两键，故 D0 上 +1 即
-    增量断言；清场 8 个 CODE888_TEST_* 透传开关（目标 8 合入，make 会
-    export 空值），make/binary 双环境皆稳定）。 }
+    FH 全快照外层之内；清场 8 个 CODE888_TEST_* 透传开关（目标 8 合入，
+    make 会 export 空值），make/binary 双环境皆稳定）：
+    基线只注 VERBOSE（allow，不断言丢弃），再注 EVIL，
+    增量恒 +1（evil 必丢且仅此一丢）。基线若含 EVIL 则 +1 恒败，
+    故注键顺序即断言语义，不可调换。 }
   C0 := TConfig.Create(P);
   try
     D0 := C0.GetEnvDropped;
@@ -1323,9 +1324,10 @@ begin
     C := TConfig.Create(P);
     try
       { Makefile 显式 export 的空值 CODE888_TEST_*（R-series 重入开关，
-        缺席即 Skip）在 make 下同样进 env 层并被丢弃，故 evil 必丢断言 +
-        仍锁总数上界为 Base+1（make 注入 CODE888_ 命名空间键超出两键即
-        增量断言失效时先查 Makefile export，而非放宽为下界）。 }
+        缺席即 Skip）在 make 下同样进 env 层并被丢弃——但本例基线前已
+        全快照清场，故基线 D0 与增量断言在 make/binary 双环境同值；
+        若未来 make 注入新的 CODE888_ 键致增量漂移，先查 Makefile
+        export（`Makefile:267`），而非放宽为下界。 }
       CheckEqual(D0 + 1, C.GetEnvDropped, 'evil key adds exactly one dropped (hermetic Base+1)');
       CheckTrue(C.GetBool('agent.verbose'), 'allowed env still applies');
       CheckEqual('default', C.GetOrigin('evil.key'), 'dropped key origin default');
