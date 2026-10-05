@@ -92,6 +92,31 @@ function BuildProductionChain(AMain: TLLMProvider; const ANames: array of string
   const ATuning: IResilienceTuning; const AHooks: TAssemblyResilienceHooks;
   const AOnSkip: TAssemblySkipEvent): TLLMProvider;
 
+const
+  { Q-series Q-T3：throttle 等待采样分母单源（首条即时 + 每 16 次汇总 1 条；
+    改值门测即红，见 TestThrottleWaitSampled）。 }
+  kThrottleWaitSampleN = 16;
+
+{ Q-series Q-T3：hedge 总预算单源（delay<=0 → 0 关闭；否则 30000 冻结值；
+  装配侧调用取代字面量，改值门测即红，见 TestHedgeBudgetSingleSource）。 }
+function HedgeMaxTotalMs(ADelayMs: Int64): Int64;
+{ Q-series Q-T3：OnWait 采样包装状态（堆对象经闭包持有，生命周期随
+  ThrottlePolicy——FPC 逃逸闭包语义，与 cluster 捕获 FCRetry 同形；
+  首调用与每 N 倍数透传最近一条；nil 内钩即整包装静默）。 }
+type
+  TSampledWaitState = class(TInterfacedObject)
+  private
+    FInner: TThrottleWaitHook;
+  public
+    constructor Create(const AInner: TThrottleWaitHook);
+    procedure OnWait(AWaitNo: Integer; ANextRetryAfterMs: Int64);
+  end;
+{ 采样判定纯函数（可直测：ACount 为本次调用序号（1 起）；True=透传本次）。 }
+function SampledWaitFires(ACount: Integer): Boolean;
+{ 采样包装器（nil 内钩即返 nil；否则返捕获状态对象的匿名钩，
+  状态由闭包持有，调用方无需释放）。 }
+function SampledWaitHook(const AInner: TThrottleWaitHook): TThrottleWaitHook;
+
 implementation
 
 uses
@@ -299,7 +324,9 @@ end;
   opt-in），最后 Throttle 最外整形。Hedge ThreadPool(2) 由 core 内部生命周期
   托管，无需额外池。
   R-series T-PR4b/c/d：钩子经 AHooks 入参化（nil=静默）；MaxTotalMs 装配侧显式
-  30000（core 缺省不动，hedge 总预算有界）；单成员恒直通（零额外分配）。 }
+  30000（core 缺省不动，hedge 总预算有界）；单成员恒直通（零额外分配）。
+  Q-series Q-T3 单源实现见接口段（kThrottleWaitSampleN/HedgeMaxTotalMs/
+  TSampledWaitState/SampledWaitFires/SampledWaitHook）。 }
 function AssembleResilientAgentProvider(const ACfg: IResilienceTuning;
   const AChain: array of IAgentProvider): IAgentProvider;
 begin
@@ -343,7 +370,7 @@ begin
   if HedgeDelayMs > 0 then
   begin
     HedgePolicy := THedgePolicy.Default(HedgeDelayMs);
-    HedgePolicy.MaxTotalMs := 30000; { 装配侧显式有界；core 缺省 0=不限不动 }
+    HedgePolicy.MaxTotalMs := HedgeMaxTotalMs(HedgeDelayMs); { Q-T3 单源；core 缺省 0=不限不动 }
     HedgePolicy.OnHedged := AHooks.OnHedged;
     PHedged := NewHedgedProvider(PFallback, Clock, HedgePolicy);
   end
@@ -360,7 +387,11 @@ begin
   end;
   if Rate > 0 then
   begin
-    ThrottlePolicy := TThrottlePolicy.Default.WithOnWait(AHooks.OnWait);
+    { Q-T3 采样闭环：assemble 内包装 AHooks.OnWait（首条即时 + 每 16 汇总），
+      cluster 零改动；nil 钩仍静默。状态对象经接口由 ThrottlePolicy 持有，
+      无悬垂（见 TSampledWaitState 注记）。 }
+    ThrottlePolicy := TThrottlePolicy.Default.WithOnWait(
+      SampledWaitHook(AHooks.OnWait));
     ThrottlePolicy.MaxWaitMs := MaxWaitMs;
     PThrottled := NewThrottledProvider(PHedged,
       NewTokenBucketGate(Rate, Burst), Clock, ThrottlePolicy);
@@ -375,6 +406,63 @@ begin
   Result.OnSwitch := nil;
   Result.OnWait := nil;
   Result.OnHedged := nil;
+end;
+
+{ ── Q-T3 采样 + 预算单源实现 ──────────────────────────────────────────── }
+
+function HedgeMaxTotalMs(ADelayMs: Int64): Int64;
+begin
+  if ADelayMs <= 0 then
+    Exit(0);
+  Result := 30000;
+end;
+
+function SampledWaitFires(ACount: Integer): Boolean;
+begin
+  { 首调用（1）与每 N 倍数透传；≤0 防御性 False（无 0 号调用）。
+    补刀：判定一律用 core 传的 per 等待序列号 AWaitNo（AcquireSlot 内 LWaitNo
+    逐等待递增），不用自增 FCount——多请求并发各走各的 LWaitNo 序列，
+    全局自增会把后到请求的序列首条误判为“第 N 次”吞掉（首条语义串味）。 }
+  if ACount < 1 then
+    Exit(False);
+  if ACount = 1 then
+    Exit(True);
+  Result := (ACount mod kThrottleWaitSampleN) = 0;
+end;
+
+constructor TSampledWaitState.Create(const AInner: TThrottleWaitHook);
+begin
+  inherited Create;
+  FInner := AInner;
+end;
+
+procedure TSampledWaitState.OnWait(AWaitNo: Integer;
+  ANextRetryAfterMs: Int64);
+begin
+  if not Assigned(FInner) then
+    Exit;
+  { 补刀：采样判定用 core 的 AWaitNo（per 序列），本对象不自持计数——
+    多序列并发下自增计数会串味（见 SampledWaitFires 注记），而仓库无原子
+    原语可用（grep InterlockedIncrement/AtomicIncrement 零命中），KISS 起见
+    直接删计数器（此前 FCount 仅测试断言用，无判定用途）。 }
+  if SampledWaitFires(AWaitNo) then
+    FInner(AWaitNo, ANextRetryAfterMs);
+end;
+
+function SampledWaitHook(const AInner: TThrottleWaitHook): TThrottleWaitHook;
+var
+  St: TSampledWaitState;
+begin
+  if not Assigned(AInner) then
+    Exit(nil);
+  St := TSampledWaitState.Create(AInner);
+  { FPC 匿名方法捕获 St 到堆（逃逸闭包语义，与 cluster 侧捕获 FCRetry 同形）：
+    St 由闭包持有，随 ThrottlePolicy 常驻，无栈悬垂。 }
+  Result :=
+    procedure(AWaitNo: Integer; ANextRetryAfterMs: Int64)
+    begin
+      St.OnWait(AWaitNo, ANextRetryAfterMs);
+    end;
 end;
 
 

@@ -146,6 +146,13 @@ function GetState: SessionSnapshot;
   cancelled（取消文面恒为 `run_agent: cancelled`，与串行映射同义）；
   登记簿经 `RegisterEnd` 落终态（cancelled > done > failed 保持）。
   析构先 `Shutdown`（调用方应先 `WaitAll`，否则阻塞至成员退出）。
+- **池默认共享单例**（Q-series Q-T2 + 补刀 B2）：`TeamPoolRegistry` 进程共享单例
+  （`initialization` 即建，eager 零竞态；无显式覆盖即默认实例，team 默认经表建池；`SetTeamPoolRegistry` 显式覆盖优先，
+  传 nil 清除覆盖恢复默认，不释放调用方对象——注入实例归调用方释放，默认单例归
+  sched 单元持有；直建仅建表失败兜底 fail-closed）。
+- **有界等待助手**（Q-series Q-T5）：`TeamWaitBounded(ATeam, ATimeoutMs)`
+ （`WaitAll` 薄包装；`<0` 钳 `kSchedTurnEnterTimeoutMs=30s` 有界；nil team 即 False；
+  生产批路替换记后继 Q-T5b）。
 - **turn 接线**：纯 `run_agent` 批（>1）自动 team 扇出；混合批/单条保持
   串行。`PrepareToolCall` 为执行前置单源（Decide→确认→Invoke 存在性→
   pre-hook→schema 校验，自 `RunOneToolCall` 逐行迁入，串行仅换调用不换
@@ -306,6 +313,9 @@ function GetState: SessionSnapshot;
   `Leave` 归还运行位并广播；`Snapshot`/`SnapshotChannel` 观测峰值。
   进程共享默认门（`SharedSchedGate`，D37 限额）：机器资源保护须全局，
   per-runtime 门拦不住跨会话并发；测试用自建实例隔离。
+- **活帽配对读面 + 一屏聚合**（Q-series Q-T5）：`RunningCap/QueuedCap` 同锁同源
+  （供调用方取代冻结常量，替换记后继 Q-T5b）；`SchedPoolSnapshotAll`
+ （门 Snapshot + 通道 SnapshotChannel + 注册表 `TPoolSnap` 打包一记录，只读传入实例）。
 - **E1 前景接线**：team 批建池前整批占位（`FgN` 个 agent lane 运行位；
   拒绝逐条具名落错 + hook，不走串行回落；超静态帽走既有串行回落）；
   单 `run_agent` 占 1 位（turn 线程同步跑成员，不另起池但计全局）；

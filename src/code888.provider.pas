@@ -294,6 +294,12 @@ function LLMClampRetryHintMs(ARetryAfterMs: Int64): Int64;
   锚 codex err.retry_delay().unwrap_or_else(backoff) / opencode 头链 cap }
 function LLMStreamRetryDelayMs(AAttempt: Integer; ABaseMs,
   ARetryAfterMs: Int64): Int64;
+{ Q-series Q-T4 预算尝试数单源：流式总上限 (A+1)×(R+1)（A=adapter 头前泵缺省 2，
+  R=runtime 机缺省 2，缺省 9）、非流式 R+1（缺省 3）；负值钳 0。
+  锚 R-series T-PR3 公式书面（CONTRACT §2.5）；本函数为唯一函数载体，
+  check-duplication 规则 14 钉死 owner。 }
+function BudgetTotalAttempts(AAdapterMax, ARuntimeMax: Integer;
+  AStreamed: Boolean): Integer;
 { P2 采样门面：token 粗估经 provider 门面访问（单源仍在 provider.sampling；
   runtime.compact/ops 经此转发，不再直连子单元；const 零拷贝，无堆分配） }
 function ProviderEstimateMessageTokens(const AMsgs: array of TMessage): Int64;
@@ -328,7 +334,8 @@ function DrainCompletion(const Comp: ILLMCompletion): specialize TArray<TStreamD
 implementation
 uses
   code888.version,
-  code888.provider.sampling;
+  code888.provider.sampling,
+  code888.provider.gateway;
 
 type
   TProviderEntry = record
@@ -726,6 +733,19 @@ begin
   Result := LLMClampRetryHintMs(ARetryAfterMs);
 end;
 
+function BudgetTotalAttempts(AAdapterMax, ARuntimeMax: Integer;
+  AStreamed: Boolean): Integer;
+begin
+  if AAdapterMax < 0 then
+    AAdapterMax := 0;
+  if ARuntimeMax < 0 then
+    ARuntimeMax := 0;
+  if AStreamed then
+    Result := (AAdapterMax + 1) * (ARuntimeMax + 1)
+  else
+    Result := ARuntimeMax + 1;
+end;
+
 function ProviderEstimateMessageTokens(const AMsgs: array of TMessage): Int64;
 begin
   { P2 门面薄转发：实现零重复，单源 provider.sampling }
@@ -764,6 +784,19 @@ begin
     Msg := Msg + ' [retry_after_ms=' + IntToStr(ARetryAfterMs) + ']';
   if AStatus = 401 then
     Result := ELLMError.CreateEx(lecUnauthorized, Msg)
+  else if (AStatus = 403) and GatewayVerdictToRetryable(
+    ClassifyGatewayError(AStatus, ABody, ARetryAfterMs).Verdict) then
+  begin
+    { Q-series Q-T1 网关闭环：403-FreeTier 指纹体经 verdict 单源判为可重试
+      即映射为 lecTransport（原文透传 + 轮换后缀，不丢指纹；401 仍走 B8
+      前置——401 分支在上，此处只见非 401 的 403；判定走 Classify +
+      VerdictToRetryable 单源，不直调 GatewayIsFreeTier，防两处漂移；
+      fallback 链按既有可重试语义自动切下一家，轮换执行沿 T-PR4b 名单链；
+      core 切换谓词见 fallback.pas ShouldFailover 首错即切，retry 在内层
+      各成员独立烧预算，门测如实 pin 尝试数）。 }
+    Msg := Msg + ' ' + GatewayRotateHint;
+    Result := ELLMError.CreateExRetry(lecTransport, Msg, ARetryAfterMs);
+  end
   else if AStatus = 429 then
   begin
     { T-PR5 消歧（借 grok is_context_length_error）：429 + hint 无 size 码

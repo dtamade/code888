@@ -20,6 +20,7 @@ uses
   nextpas.core.agent.errors,
   nextpas.core.agent.fold,
   nextpas.core.agent.fallback,
+  nextpas.core.agent, { Q-series Q-T3：TThrottleWaitHook 聚合面（子单元直引违 registry 纪律） }
   code888.protocol,
   code888.provider,
   code888.provider.fake,
@@ -1529,6 +1530,19 @@ end;
 procedure TestClassificationTable; forward;
 procedure TestGatewayClassify; forward;
 procedure TestGatewayHeaders; forward;
+{ Q-series Q-T1：网关 verdict 生产闭环（403-FreeTier→lecTransport+后缀+可重试；
+  403-plain 仍 lecOther；401 仍 B8 语义；429 不变；verdict 纯函数单源；
+  fallback 端到端一切换 + 如实 pin 实际尝试数）。 }
+procedure TestGatewayVerdictClosesLoop; forward;
+{ Q-series Q-T3：throttle 等待采样（40 等待 → 首条 + 每 16 汇总共 3 条）+
+  hedge 预算单源（<=0→0；>0→30000）。 }
+procedure TestThrottleWaitSampled; forward;
+procedure TestHedgeBudgetSingleSource; forward;
+{ Q-series Q-T4：预算尝试数单源（公式矩阵 + 缺省 9/3 pin）。 }
+procedure TestBudgetTotalAttempts; forward;
+{ Q-series Q-T3：RateLimit 明细摘取单源（白名单谓词 + name=value 对；
+  request 侧贯通记后继 Q-T5b）。 }
+procedure TestRateHeadersToPairs; forward;
 
 procedure TestClassificationTable;
 var
@@ -1653,6 +1667,209 @@ begin
   CheckTrue(HasUA, 'honest UA');
   P.Free;
   { Mock 经 SetTransport 接口持有随 P 释放，此处禁 Mock.Free（双重释放 AV）。 }
+end;
+
+{ Q-series Q-T1 网关 verdict 生产闭环：映射单源承接 + fallback 端到端一切换。 }
+procedure TestGatewayVerdictClosesLoop;
+var
+  E: ELLMError;
+  PBad, PGood: TOpenAICompatProvider;
+  BadMock, GoodMock: TMockLLMTransport;
+  Chain: array of IAgentProvider;
+  H: TAssemblyResilienceHooks;
+  F: IAgentProvider;
+  Req: nextpas.core.agent.base.TCompletionRequest;
+  M: nextpas.core.agent.base.TMessage;
+  Hops, Fired, GotIndex: Integer;
+  GotName: string;
+begin
+  { verdict 纯函数单源：rotate/wait 可重试，其余不值得切下一家。 }
+  CheckTrue(GatewayVerdictToRetryable(gvRotateEgress), 'rotate retryable');
+  CheckTrue(GatewayVerdictToRetryable(gvWaitRetry), 'wait retryable');
+  CheckFalse(GatewayVerdictToRetryable(gvPassthrough), 'passthrough stays');
+  CheckFalse(GatewayVerdictToRetryable(gvToBudget), 'budget stays');
+  { 映射承接：403-FreeTier → lecTransport + 后缀 + 可重试（生产调用方 +1，
+    经 RaiseStatusError 单源，三家整包同调）。 }
+  E := MapHttpStatusToLLMError(403, '{"error":"FreeTierError: quota exceeded"}', -1);
+  try
+    CheckEqual(Ord(lecTransport), Ord(E.Code), 'freetier transport');
+    CheckTrue(Pos(GatewayRotateHint, E.Message) > 0, 'rotate hint kept');
+    CheckTrue(Pos('FreeTierError', E.Message) > 0, 'fingerprint kept');
+  finally
+    E.Free;
+  end;
+  E := MapHttpStatusToLLMError(403, 'forbidden plain', -1);
+  try
+    CheckEqual(Ord(lecOther), Ord(E.Code), 'plain 403 still other');
+  finally
+    E.Free;
+  end;
+  E := MapHttpStatusToLLMError(401, 'bad key', -1);
+  try
+    CheckEqual(Ord(lecUnauthorized), Ord(E.Code), '401 still B8 unauthorized');
+  finally
+    E.Free;
+  end;
+  { fallback 端到端：FreeTier 首错进链切下一家。如实 pin 实际尝试数——
+    core 切换谓词为首错即切（fallback.pas ShouldFailover），retry 在内层
+    各成员独立烧预算；尝试数 == 全预算时记后继 core 切换谓词项（本轮不改 core）。 }
+  PBad := TOpenAICompatProvider.Create('gw-bad');
+  PBad.SetStream(False);
+  BadMock := TMockLLMTransport.Create;
+  BadMock.EnqueueResponse(403, '{"error":"FreeTierError: quota exceeded"}', 'application/json');
+  BadMock.EnqueueResponse(403, '{"error":"FreeTierError: quota exceeded"}', 'application/json');
+  BadMock.EnqueueResponse(403, '{"error":"FreeTierError: quota exceeded"}', 'application/json');
+  PBad.SetTransport(BadMock);
+  PGood := TOpenAICompatProvider.Create('gw-good');
+  PGood.SetStream(False);
+  GoodMock := TMockLLMTransport.Create;
+  GoodMock.EnqueueResponse(200,
+    '{"choices":[{"message":{"content":"recovered"},"finish_reason":"stop"}],' +
+    '"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}',
+    'application/json');
+  PGood.SetTransport(GoodMock);
+  Fired := 0;
+  GotIndex := -1;
+  GotName := '';
+  H := AssemblySilentHooks;
+  H.OnSwitch :=
+    procedure(AIndex: Integer; const AProviderName: string;
+      AErrCode: nextpas.core.agent.base.TAgentErrorCode; const AErrMsg: string)
+    begin
+      Inc(Fired);
+      GotIndex := AIndex;
+      GotName := AProviderName;
+    end;
+  SetLength(Chain, 2);
+  Chain[0] := BridgeLLMProvider(PBad, 'bad');
+  Chain[1] := BridgeLLMProvider(PGood, 'good');
+  F := AssembleResilientAgentProvider(nil, Chain, H);
+  Req := nextpas.core.agent.base.TCompletionRequest.New('gw-good')
+    .WithUserText('hi');
+  M := F.Complete(Req);
+  CheckEqual('recovered',
+    nextpas.core.agent.base.MessageText(M), 'freetier failover recovers');
+  CheckEqual(Int64(1), Int64(Fired), 'exactly one switch');
+  CheckEqual(Int64(1), Int64(GotIndex), 'switch to index 1');
+  CheckEqual('good', GotName, 'switch to good');
+  { 尝试数诚实 pin：坏成员 mock 恒 403-FreeTier，内层 WithRetry 缺省
+    MaxAttempts=3 故坏成员烧 3 次（含首错一切换证据 Fired=1 之后仍由内层
+    retry 烧完再由 fallback 切出——切换发生在首错，尝试数 = 内层预算）。
+    此 pin 锁定“切换谓词首错即切 + 尝试数=内层预算”的现状组合；core 改
+    切换谓词时本 pin 即红，转入后继 core 策略项。 }
+  Hops := BadMock.RequestCount;
+  CheckEqual(Int64(3), Int64(Hops), 'bad member burns inner retry budget (3)');
+  CheckEqual(Int64(1), Int64(GoodMock.RequestCount), 'good member single hop');
+  { PBad/PGood/Mock 随桥接口持有由链释放（沿 TestProductionFallbackSwitchEvent
+    形状：用例内不 Free，避免桥悬垂；Mock 接口随 provider 释放）。 }
+end;
+
+{ Q-series Q-T3：throttle 等待采样 + hedge 预算单源。 }
+procedure TestThrottleWaitSampled;
+var
+  St: TSampledWaitState;
+  Hook: TThrottleWaitHook;
+  I, Fired: Integer;
+  LastNo: Integer;
+begin
+  { 判定纯函数矩阵：首调用透传，每 16 倍数透传，其余吞。 }
+  CheckTrue(SampledWaitFires(1), 'first fires');
+  CheckFalse(SampledWaitFires(0), 'zero defensive');
+  CheckFalse(SampledWaitFires(-1), 'negative defensive');
+  CheckFalse(SampledWaitFires(2), 'second swallowed');
+  CheckFalse(SampledWaitFires(15), '15 swallowed');
+  CheckTrue(SampledWaitFires(16), '16 summarized');
+  CheckFalse(SampledWaitFires(17), '17 swallowed');
+  CheckTrue(SampledWaitFires(32), '32 summarized');
+  { 40 次等待 → 首条 + 16/32 汇总共 3 条，序号/延迟透传最近一条。 }
+  Fired := 0;
+  LastNo := -1;
+  Hook := SampledWaitHook(
+    procedure(AWaitNo: Integer; ANextRetryAfterMs: Int64)
+    begin
+      Inc(Fired);
+      LastNo := AWaitNo;
+      CheckEqual(Int64(AWaitNo * 100), ANextRetryAfterMs, 'delay passthrough');
+    end);
+  CheckTrue(Assigned(Hook), 'sampled hook live');
+  for I := 1 to 40 do
+    Hook(I, I * 100);
+  CheckEqual(Int64(3), Int64(Fired), '40 waits -> 3 events (1+16+32)');
+  CheckEqual(Int64(32), Int64(LastNo), 'last summary carries wait #32');
+  { 补刀：多序列并发串味回归——第二序列从 1 起仍首条透传（判定用 AWaitNo，
+    不用全局自增；旧实现此处第二序列首条被吞，Fired 仍为 3 即红）。 }
+  for I := 1 to 5 do
+    Hook(I, I * 100);
+  CheckEqual(Int64(4), Int64(Fired), 'second sequence first still fires');
+  CheckEqual(Int64(1), Int64(LastNo), 'second sequence carries its own no');
+  { nil 内钩即整包装静默。 }
+  CheckFalse(Assigned(SampledWaitHook(nil)), 'nil inner silent');
+  { nil 内钩即整包装静默（状态对象无自持计数：判定一律用 core AWaitNo，
+    见 SampledWaitFires 注记；nil 内钩 OnWait 即 no-op）。 }
+  St := TSampledWaitState.Create(nil);
+  try
+    St.OnWait(1, 100);
+    St.OnWait(2, 200);
+    CheckTrue(True, 'nil inner no-op, no crash');
+  finally
+    St.Free;
+  end;
+end;
+
+procedure TestHedgeBudgetSingleSource;
+begin
+  CheckEqual(Int64(0), Int64(HedgeMaxTotalMs(0)), 'delay 0 closes');
+  CheckEqual(Int64(0), Int64(HedgeMaxTotalMs(-5)), 'negative closes');
+  CheckEqual(Int64(30000), Int64(HedgeMaxTotalMs(1)), 'positive frozen 30000');
+  CheckEqual(Int64(30000), Int64(HedgeMaxTotalMs(5000)), 'any positive frozen');
+end;
+
+{ Q-series Q-T4：预算尝试数单源（公式矩阵 + 缺省 9/3 pin）。 }
+procedure TestBudgetTotalAttempts;
+begin
+  CheckEqual(Int64(9), Int64(BudgetTotalAttempts(2, 2, True)), 'stream default 9');
+  CheckEqual(Int64(3), Int64(BudgetTotalAttempts(2, 2, False)), 'non-stream default 3');
+  CheckEqual(Int64(1), Int64(BudgetTotalAttempts(0, 0, True)), 'zero stream 1');
+  CheckEqual(Int64(1), Int64(BudgetTotalAttempts(0, 0, False)), 'zero non-stream 1');
+  CheckEqual(Int64(12), Int64(BudgetTotalAttempts(3, 2, True)), 'stream 4x3=12');
+  CheckEqual(Int64(4), Int64(BudgetTotalAttempts(5, 3, False)), 'non-stream R+1=4');
+  CheckEqual(Int64(1), Int64(BudgetTotalAttempts(-1, -2, True)), 'negative clamped');
+end;
+
+{ Q-series Q-T3：RateLimit 明细摘取单源直驱（真 shipped 函数，非重实现）。 }
+procedure TestRateHeadersToPairs;
+var
+  H: TLLMHttpHeaderArray;
+  P: specialize TArray<string>;
+begin
+  { 谓词矩阵：白名单 8 键命中，其余一律拒。 }
+  CheckTrue(RateHeaderIsDetail('RateLimit-Limit'), 'ietf limit');
+  CheckTrue(RateHeaderIsDetail('RATELIMIT-REMAINING'), 'case-insensitive');
+  CheckTrue(RateHeaderIsDetail('x-ratelimit-reset'), 'x trio');
+  CheckTrue(RateHeaderIsDetail('Retry-After'), 'retry-after');
+  CheckTrue(RateHeaderIsDetail('retry-after-ms'), 'retry-after-ms');
+  CheckFalse(RateHeaderIsDetail('content-type'), 'content ignored');
+  CheckFalse(RateHeaderIsDetail('x-request-id'), 'request id ignored');
+  CheckFalse(RateHeaderIsDetail(''), 'empty ignored');
+  { 空数组即空结果。 }
+  H := nil;
+  P := RateHeadersToPairs(H);
+  CheckEqual(Int64(0), Int64(Length(P)), 'empty in empty out');
+  { 混合头：白名单摘取 + 名小写 + 非白名单丢弃 + 同名取首个 + 空值保留形。 }
+  SetLength(H, 7);
+  H[0].Name := 'X-RateLimit-Limit'; H[0].Value := '100';
+  H[1].Name := 'Content-Type'; H[1].Value := 'application/json';
+  H[2].Name := 'x-ratelimit-remaining'; H[2].Value := '97';
+  H[3].Name := 'Retry-After'; H[3].Value := '2';
+  H[4].Name := 'X-RATELIMIT-LIMIT'; H[4].Value := '999';
+  H[5].Name := ''; H[5].Value := 'noname';
+  H[6].Name := 'ratelimit-reset'; H[6].Value := '';
+  P := RateHeadersToPairs(H);
+  CheckEqual(Int64(4), Int64(Length(P)), 'four details extracted');
+  CheckEqual('x-ratelimit-limit=100', P[0], 'lowered name first wins');
+  CheckEqual('x-ratelimit-remaining=97', P[1], 'remaining kept');
+  CheckEqual('retry-after=2', P[2], 'retry-after kept');
+  CheckEqual('ratelimit-reset=', P[3], 'empty value kept shape');
 end;
 
 
@@ -8738,6 +8955,11 @@ begin
   T.Test('R classification table', @TestClassificationTable);
   T.Test('R gateway classify', @TestGatewayClassify);
   T.Test('R gateway headers', @TestGatewayHeaders);
+  T.Test('Q gateway verdict closes loop', @TestGatewayVerdictClosesLoop);
+  T.Test('Q throttle wait sampled', @TestThrottleWaitSampled);
+  T.Test('Q hedge budget single source', @TestHedgeBudgetSingleSource);
+  T.Test('Q budget total attempts', @TestBudgetTotalAttempts);
+  T.Test('Q rate headers to pairs', @TestRateHeadersToPairs);
   T.Test('P1 legacy default passthrough', @TestLegacyDefaultPassthrough);
   T.Test('P1 legacy non-default rejected', @TestLegacyNonDefaultRejected);
   T.Test('P1 wrap legacy adapter', @TestWrapLegacyAdapter);

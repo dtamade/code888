@@ -282,6 +282,48 @@ for f in "$SRC"/*.pas; do
     fail=1
   fi
 done
+# 14c. 预算尝试数单源 = provider.BudgetTotalAttempts（Q-series Q-T4；
+# owner provider.pas 含唯一 (A+1)x(R+1)/R+1 公式；provider 外重写该乘法即漂移）
+if [ -f "$SRC/code888.provider.pas" ]; then
+  body=$(strip "$SRC/code888.provider.pas")
+  if ! echo "$body" | grep -q "function BudgetTotalAttempts"; then
+    echo "DRIFT: code888.provider.pas 缺预算单源 BudgetTotalAttempts（Q-series Q-T4）"
+    fail=1
+  fi
+fi
+for f in "$SRC"/*.pas; do
+  case "$f" in
+    *code888.provider.pas) continue ;;
+  esac
+  if strip "$f" | grep -qE "\(AAdapterMax \+ 1\)|\(ARuntimeMax \+ 1\)"; then
+    echo "DRIFT: $f 重写预算乘法（须复用 provider.BudgetTotalAttempts 单源，见 Q-T4）"
+    fail=1
+  fi
+done
+# 14d. hedge 总预算单源 = assemble.HedgeMaxTotalMs（Q-series Q-T3；
+# 装配侧字面量 30000 即漂移，须经函数单源）
+if grep -q "HedgePolicy.MaxTotalMs := 30000" "$SRC/code888.provider.assemble.pas"; then
+  echo "DRIFT: code888.provider.assemble.pas hedge 预算字面量（须经 HedgeMaxTotalMs 单源，见 Q-T3）"
+  fail=1
+fi
+# 14e. 网关 verdict 单源（Q-series Q-T1 补刀：403 判定走 ClassifyGatewayError +
+# GatewayVerdictToRetryable 单源；gateway 单元外直调 GatewayIsFreeTier 即漂移；
+# provider.pas 无 verdict 引用即接线丢失）
+for f in "$SRC"/*.pas; do
+  case "$f" in
+    *code888.provider.gateway.pas) continue ;;
+  esac
+  if strip "$f" | grep -q "GatewayIsFreeTier"; then
+    echo "DRIFT: $f 直调 GatewayIsFreeTier（须走 ClassifyGatewayError + GatewayVerdictToRetryable 单源，见 Q-T1）"
+    fail=1
+  fi
+done
+if [ -f "$SRC/code888.provider.pas" ]; then
+  if ! strip "$SRC/code888.provider.pas" | grep -q "GatewayVerdictToRetryable"; then
+    echo "DRIFT: code888.provider.pas verdict 接线丢失（403 分支须经 GatewayVerdictToRetryable，见 Q-T1）"
+    fail=1
+  fi
+fi
 # 14b. turn 池帽单源（D 章 T2：sched TurnCaps.MaxRunning 与 daemon turn 池
 # workers 同源 version 护栏 CODE888_TURN_POOL_CAP；任一侧硬编码 8 即漂移）
 if ! grep -q "CODE888_TURN_POOL_CAP" "$SRC/code888.runtime.sched.pas"; then

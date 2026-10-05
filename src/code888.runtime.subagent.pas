@@ -320,7 +320,8 @@ type
     function Spawn(const AInputs: array of string;
       const AParent: array of TMessage; const ANowTs: string): Boolean;
     function MemberCount: Integer;
-    { 等待全部结束；ATimeoutMs<0=无限（与串行语义一致）；True=全部结束 }
+    { 等待全部结束；ATimeoutMs<0=无限（与串行语义一致；新代码一律用
+      TeamWaitBounded 有界等待，无限分支保留仅为后向兼容）；True=全部结束 }
     function WaitAll(ATimeoutMs: Int64): Boolean;
     { 中断成员（-1=全部；越界忽略）；wake 成员等待 }
     procedure Interrupt(AIndex: Integer = -1);
@@ -341,6 +342,11 @@ type
     { worker 入口采样（仅 worker 调用；FMu 内刷新峰值） }
     procedure NoteWorkerStart;
   end;
+
+{ Q-series Q-T5 有界等待助手（WaitAll 薄包装：ATimeoutMs<0 即钳为
+  kSchedTurnEnterTimeoutMs=30s 有界，与 lane 准入同源；超时 False 无残留。
+  生产批路替换记后继 Q-T5b，本轮只交付助手 + 门测）。 }
+function TeamWaitBounded(ATeam: TSubagentTeam; ATimeoutMs: Int64): Boolean;
 
 { B86：计划审批审计载荷单源（主 turn B68/B69 与子代理编排三消费：
   批准 → (call_id, tool)；拒绝 → (call_id, tool, feedback)。
@@ -1602,13 +1608,21 @@ begin
   if AWorkerCount <= 0 then
     AWorkerCount := 4;
   { T3 建池单源：具名注册表（plcTeam；同值搬运，行为零变）。
-    注册表实例由调用方经 SetTeamPoolRegistry 注入；nil 即直建（过渡期，
-    T4 server 采用后全量经表，届时直建分支删除）。 }
+    Q-series Q-T2：注册表默认共享单例（TeamPoolRegistry 永不返 nil），
+    默认经表建池；直建仅建表失败兜底（fail-closed 注记：RegisterPool 抛错
+    即直建，保证 team 可用性不因注册表失败而崩）。 }
   LReg := TeamPoolRegistry;
   FPoolName := 'team:default';
   FPoolFromRegistry := LReg <> nil;
   if FPoolFromRegistry then
-    FPool := LReg.RegisterPool(FPoolName, AWorkerCount, plcTeam)
+  begin
+    try
+      FPool := LReg.RegisterPool(FPoolName, AWorkerCount, plcTeam);
+    except
+      FPoolFromRegistry := False;
+      FPool := ThreadPool(AWorkerCount);
+    end;
+  end
   else
     FPool := ThreadPool(AWorkerCount);
   TombstoneInit(FTomb);
@@ -1744,6 +1758,17 @@ begin
     Exit;
   end;
   Result := FPool.WaitAllTimeout(ATimeoutMs * 1000000);
+end;
+
+{ Q-series Q-T5 有界等待助手：无界即钳有界（与 lane 准入同源 30s）；
+  nil team 即 False；超时 False 无残留。 }
+function TeamWaitBounded(ATeam: TSubagentTeam; ATimeoutMs: Int64): Boolean;
+begin
+  if ATeam = nil then
+    Exit(False);
+  if ATimeoutMs < 0 then
+    ATimeoutMs := kSchedTurnEnterTimeoutMs;
+  Result := ATeam.WaitAll(ATimeoutMs);
 end;
 
 procedure TSubagentTeam.NoteWorkerStart;

@@ -166,8 +166,15 @@ procedure ClearProviderRegistry;
   （core `TRetryPolicy.Default.MaxTotalRetryMs`）；`inner≤outer≤total` 由
   `TestBackoffTierCaps` 门测钉死，任一违反即红。
 - `TryRefreshAPIKey`（B8 原语）+ `MapHttpStatusToLLMError`（401/429/400-overflow/
-  5xx 映射，`RetryAfterMs` 诚实上送，**不 sleep**）：留本单元，**不拆**
+  403-FreeTier 轮换/5xx 映射，`RetryAfterMs` 诚实上送，**不 sleep**）：留本单元，**不拆**
   `provider.retry` 新单元；执行循环（等待/重发）在适配器/transport。
+- `BudgetTotalAttempts`（Q-series Q-T4 预算尝试数**单源**：流式 `(A+1)×(R+1)` 缺省 9，
+  非流式 `R+1` 缺省 3；负值钳 0）+ `HedgeMaxTotalMs`（Q-T3，`<=0`→0 关闭否则 30000 冻结，
+  装配侧 `code888.provider.assemble` 调用）+ `SampledWaitFires`/`SampledWaitHook`
+ （Q-T3，首等待即时 + 每 `kThrottleWaitSampleN=16` 汇总，`code888.provider.assemble` 内闭环）
+  + `RateHeadersToPairs`/`RateHeaderIsDetail`（Q-T3，`TLLMHttpResponse.Headers` →
+  `name=value` 数组单源，供 `TRuntimeRetry.AppendRetryEventDetail` 的 `rl_*` 载荷；
+  request 侧贯通记后继 Q-T5b）。
 
 ---
 
@@ -190,6 +197,13 @@ type TLLMErrorCode = (
 ```
 
 映射细则见各 mappings 附录。
+
+**Q-T1 FreeTier 轮换信号（2026-10-05）**：403 且 body 命中 FreeTier 指纹集
+（`freetier`/`free_tier`/`freeusage`/`free_usage`/`freecamo`，大小写不敏感，
+`GatewayIsFreeTier` 单源）→ `lecTransport` + `[gateway:rotate-egress]` 后缀
+（原文透传，不丢指纹）；401 仍走 B8 前置（判定序：B8 → FreeTier → 通用映射）；
+403 非指纹体仍 `lecOther` 终结；函数载体 `GatewayVerdictToRetryable`
+（rotate/wait 可重试）。fallback 链按既有可重试语义自动切下一家。
 
 **B8 401 认证刷新（2026-09-05）**：首见 401 且 `SetKeyEnvName` 配了来源
 → `RefreshAPIKey` 重读 env，值变则换 key、重建请求立即重试**一次**
