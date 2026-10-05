@@ -267,7 +267,7 @@ type
 function SessionEventScanLines(const ALines: TStringArray; const ABeforeMessageId: string; AEnforceAdmitted: Boolean): TSessionScanResult;
 { F-series Wave 1a: 前缀字节装配（行原文 + #10；空白行保留，与扫描 Keep 同口径，字节前缀一致） }
 function SessionEventPrefixBody(const ALines: TStringArray; AKeep: Integer): string;
-{ F-series Wave 1b: 会话元匹配谓词单源（id/title 大小写折叠子串；Needle 须调用方预折叠 LowerCase(Trim)；空 needle 即 True；隐藏不过滤，由调用方按需过滤） }
+{ F-series Wave 1b: 会话元匹配谓词单源（id/title 大小写折叠子串；Needle 须调用方预折叠 LowerCase(Trim)；空 needle 即 True；隐藏不过滤，由调用方按需过滤；调用方：index.SessionIndexFind + 门面 CollectSearchMatches，同谓词互链见 CONTRACT §6.6.2 FH-C） }
 function SessionMetaMatchesQuery(const M: TSessionMeta; const Needle: string): Boolean;
 { F-series Wave 1c: 分支直系查询（同桶 parent 链一跳，含隐藏；读侧抽出供归档/分支列表复用） }
 function ListForkChildren(const AHome, AWorkspaceKey, AParentId: string): TSessionMetaArray;

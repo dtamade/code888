@@ -18,6 +18,7 @@ uses
   nextpas.core.os.env,
   nextpas.core.platform.files,
   nextpas.core.platform.files.base,
+  nextpas.core.fs,
   nextpas.core.bench,
   nextpas.core.bench.base,
   nextpas.core.time.base,
@@ -30,6 +31,7 @@ uses
   nextpas.core.tui.ansi.parse,
   code888.protocol,
   code888.session,
+  code888.session.core,
   code888.tui.scrollback.model,
   code888.tui.scrollback.types,
   code888.tui.port,
@@ -75,6 +77,15 @@ var
   GExportModel: TScrollbackModel;
   GExportTree: TResponseTree;
   GExportRoot: Integer;
+  { FH-G bench 夹具家目录（init 段一次建成真会话落盘，finalize 清理；
+    独立 GetTempDir 子目录，不碰生产 ~/.code888）。 }
+  GForkHome: string;
+  GForkWKey: string;
+  GForkLines: TStringArray;
+  GIdxHome99: string;
+  GIdxKey99: string;
+  GIdxHome101: string;
+  GIdxKey101: string;
 
 const
   BW = 120;
@@ -465,6 +476,80 @@ begin
   Snap := Default(TSessionSnapshot);
 end;
 
+{ FH-G bench 夹具：fork 真会话 + 内存行快照 + 索引 99/101 会话落盘
+  （init 段一次建成；落盘/读盘成本放计时外，计时内只跑门面纯路径；
+  功能门：夹具缺失即 Halt(2)，不让阈值钉住空转；
+  finalize 见主块清理段 RemoveAll 三目录）。
+  注：fork 计时只跑扫描装配（GForkLines 内存快照，200 行级基准行数，
+  与 BenchFSessionDiff 同量级，挡 O(n²)；大用量语义由门测 101 会话夹具
+  + 2004 行降级 bench 腿覆盖，不在此重复建超大落盘夹具）。 }
+procedure MakeForkIndexBenchFixtures;
+var
+  S: TSession;
+  I: Integer;
+  P: TForkPreview;
+  Briefs: TSessionBriefArray;
+  Err: string;
+begin
+  GForkHome := PathJoin2(GetTempDir, 'code888-bench-ffork');
+  GForkWKey := EncodeWorkspaceKey('/ws/bfork');
+  S := CreatePersistedSession(GForkHome, '/ws/bfork', 'fbench');
+  for I := 1 to 200 do
+  begin
+    S.RecordMessage(MakeTextMessage('mbench' + IntToStr(I), mrUser,
+      'bench fork line ' + IntToStr(I) + ' padding 0123456789ABCDEFGHIJ'), 'bench');
+  end;
+  S.SaveMeta;
+  S.Free;
+  if not ForkPreview(GForkHome, 'fbench', 'mbench200', P) or not P.Found then
+  begin
+    WriteLn('fork-prefix fixture FAIL (preview not found: ', P.Err, ')');
+    Halt(2);
+  end;
+  GForkLines := SplitSessionLines(ReadFileText(PathJoin2(SessionPersistPath(GForkHome, GForkWKey, 'fbench'), 'events.jsonl')));
+  if Length(GForkLines) < 200 then
+  begin
+    WriteLn('fork-lines fixture FAIL (want >=200 lines, got ', Length(GForkLines), ')');
+    Halt(2);
+  end;
+  GIdxHome99 := PathJoin2(GetTempDir, 'code888-bench-fidx99');
+  GIdxKey99 := EncodeWorkspaceKey('/ws/bidx99');
+  for I := 0 to 98 do
+  begin
+    S := CreatePersistedSession(GIdxHome99, '/ws/bidx99', 'i99-' + IntToStr(I));
+    if I < 10 then
+      S.Title := 'benchneedle match ' + IntToStr(I)
+    else
+      S.Title := 'filler ' + IntToStr(I);
+    S.SaveMeta;
+    S.Free;
+  end;
+  GIdxHome101 := PathJoin2(GetTempDir, 'code888-bench-fidx101');
+  GIdxKey101 := EncodeWorkspaceKey('/ws/bidx101');
+  for I := 0 to 100 do
+  begin
+    S := CreatePersistedSession(GIdxHome101, '/ws/bidx101', 'i101-' + IntToStr(I));
+    if I < 10 then
+      S.Title := 'benchneedle match ' + IntToStr(I)
+    else
+      S.Title := 'filler ' + IntToStr(I);
+    S.SaveMeta;
+    S.Free;
+  end;
+  Briefs := GlobalSearchSessionBriefs(GIdxHome99, GIdxKey99, 'benchneedle', Err);
+  if (Err <> '') or (Length(Briefs) <> 0) then
+  begin
+    WriteLn('index99 fixture FAIL (want empty below threshold, err=', Err, ')');
+    Halt(2);
+  end;
+  Briefs := GlobalSearchSessionBriefs(GIdxHome101, GIdxKey101, 'benchneedle', Err);
+  if (Err <> '') or (Length(Briefs) <> 10) then
+  begin
+    WriteLn('index101 fixture FAIL (want 10 hits, got ', Length(Briefs), ', err=', Err, ')');
+    Halt(2);
+  end;
+end;
+
 procedure BenchSessionExport10k(const ACtx: IBenchContext);
 var
   S: AnsiString;
@@ -474,9 +559,88 @@ begin
   ACtx.SetBytes(10000 * 48);
 end;
 
+{ FH-G fork 前缀 bench（Preview 内存轨全路径：init 段一次建真会话落盘并预载
+  内存快照；计时内只跑扫描装配纯路径（SessionEventScanLines 全轨检查 +
+  SessionEventPrefixBody 字节装配；Preview 的 LoadSessionById + 读盘 excluded，
+  落盘 excluded）；大用量语义由门测夹具 + 2004 行降级 bench 腿覆盖；
+  不断言跨机 wall-clock，只挡 O(n²) 与分配爆炸；
+  初值 50000µs 同 Wave 5a 四纯面口径，待 5 轮回写收紧）。 }
+procedure BenchFForkPrefix(const ACtx: IBenchContext);
+var
+  Scan: TSessionScanResult;
+  Body: string;
+begin
+  Scan := SessionEventScanLines(GForkLines, 'mbench200', True);
+  Body := SessionEventPrefixBody(GForkLines, Scan.Keep);
+  BenchBlackBoxInt64(Scan.Keep + Scan.Total + Length(Body));
+  ACtx.SetBytes(Length(Body));
+end;
+
 { F-series Wave 5a: 搜索/对比结构上限 bench（计时内只跑纯面：
   TuiSearchTree 全文子串 + TuiDiffSubtree LCS + Fallback 逐行一 hit +
   SessionDiffStrings 双面；不断言跨机 wall-clock，只挡 O(n2) 结构回归）。 }
+procedure BenchFIndexRoute99(const ACtx: IBenchContext);
+var
+  Briefs: TSessionBriefArray;
+  Err: string;
+begin
+  { FH-G 索引选路 99 行（阈值下直扫早退；夹具见 MakeForkIndexBenchFixtures；
+    经门面 Briefs，与 CollectSearchMatches 同快照同谓词同帽，见 CONTRACT FH-B）。 }
+  Briefs := GlobalSearchSessionBriefs(GIdxHome99, GIdxKey99, 'benchneedle', Err);
+  BenchBlackBoxInt64(Length(Briefs) + Length(Err));
+  ACtx.SetBytes(Length(Briefs));
+end;
+
+procedure BenchFIndexRoute101(const ACtx: IBenchContext);
+var
+  Briefs: TSessionBriefArray;
+  Err: string;
+begin
+  { FH-G 索引选路 101 行（阈值上索引命中；夹具同上）。 }
+  Briefs := GlobalSearchSessionBriefs(GIdxHome101, GIdxKey101, 'benchneedle', Err);
+  BenchBlackBoxInt64(Length(Briefs) + Length(Err));
+  ACtx.SetBytes(Length(Briefs));
+end;
+
+{ FH-G 跨 diff 大向量 bench（200 行错位，与 BenchFSessionDiff 同形；
+  另 2004 行降级腿只跑 SessionDiffStrings，不断言精确，只挡 O(n²) 爆炸）。 }
+procedure BenchFCrossDiffLarge(const ACtx: IBenchContext);
+var
+  LA, LB: array of string;
+  I: Integer;
+  Stats: TSessionCompareStats;
+  Items: TSessionCompareItems;
+begin
+  SetLength(LA, 200);
+  SetLength(LB, 200);
+  for I := 0 to 199 do
+  begin
+    LA[I] := 'cross line ' + IntToStr(I);
+    LB[I] := 'cross line ' + IntToStr(I + 1);
+  end;
+  Items := SessionDiffStrings(LA, LB, Stats);
+  BenchBlackBoxInt64(Stats.Total + Length(Items));
+  ACtx.SetBytes(200 * 48);
+end;
+
+procedure BenchFCrossDiffDegrade(const ACtx: IBenchContext);
+var
+  LA, LB: array of string;
+  I: Integer;
+  Stats: TSessionCompareStats;
+  Items: TSessionCompareItems;
+begin
+  SetLength(LA, 2004);
+  SetLength(LB, 2004);
+  for I := 0 to 2003 do
+  begin
+    LA[I] := 'degrade line ' + IntToStr(I);
+    LB[I] := 'degrade line ' + IntToStr(I + 1);
+  end;
+  Items := SessionDiffStrings(LA, LB, Stats);
+  BenchBlackBoxInt64(Stats.Total + Length(Items));
+  ACtx.SetBytes(2004 * 48);
+end;
 procedure BenchFSearchTree(const ACtx: IBenchContext);
 var
   V: array of Integer;
@@ -743,6 +907,7 @@ begin
   GExportTree := Default(TResponseTree);
   GExportRoot := 0;
   MakeExportBenchFixture;
+  MakeForkIndexBenchFixtures;
   try
     GSuite := TBenchSuite.Create('tui-render');
     GSuite
@@ -772,13 +937,30 @@ begin
       .Add('tui.F.search-tree', @BenchFSearchTree)
       .Add('tui.F.diff-subtree', @BenchFDiffSubtree)
       .Add('tui.F.fallback-scan', @BenchFFallbackScan)
-      .Add('tui.F.session-diff', @BenchFSessionDiff);
+      .Add('tui.F.session-diff', @BenchFSessionDiff)
+      .Add('tui.F.fork-prefix', @BenchFForkPrefix)
+      .Add('tui.F.index-route-99', @BenchFIndexRoute99)
+      .Add('tui.F.index-route-101', @BenchFIndexRoute101)
+      .Add('tui.F.cross-diff-large', @BenchFCrossDiffLarge)
+      .Add('tui.F.cross-diff-degrade', @BenchFCrossDiffDegrade);
     GResults := GSuite.Run;
     RunT18bGates;
     GResults := nil;
   finally
     GSbSnapshot := Default(TSessionSnapshot);
     GExportTree := Default(TResponseTree);
+    try
+      RemoveAll(GForkHome);
+    except
+    end;
+    try
+      RemoveAll(GIdxHome99);
+    except
+    end;
+    try
+      RemoveAll(GIdxHome101);
+    except
+    end;
     if GExportModel <> nil then
     begin
       GExportModel.Free;

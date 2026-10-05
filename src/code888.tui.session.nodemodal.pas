@@ -242,9 +242,12 @@ type
     function CrossDiffOther: string;
     function CrossDiffRows(out V: array of string): Integer;
     { F-series Wave 4a: fork 执行（候选下标→message id→ForkSessionEx 命名 fork；
-      失败 fail-closed 留原会话，成功经 efResumeSession 跳新会话） }
+      失败 fail-closed 留原会话，成功经 efResumeSession 跳新会话；
+      FH-D：失败原因经 ForkLastError 只读探针透出，键路永不抛） }
     function ForkRun(const AHome, AWorkspaceKey: string; AIndex: Integer;
       const ATitle: string; out AEffects: array of TTuiEffect): Boolean;
+    { FH-D：上次 ForkRun 失败原因（''=上次成功或未运行；纯内存，reducer 外纯面） }
+    function ForkLastError: string;
 
     { 模态载荷（块拼接 / Markdown / 上一帧命中 latch） }
     function CopyPayload: AnsiString;
@@ -260,7 +263,8 @@ type
       out AEffects: array of TTuiEffect): Integer;
 
     { 模态覆盖层渲染（帧装配的 overlay 段） }
-    procedure RenderOverlay(ABuf: TBuffer; const ALayout: TSessionLayout);
+    procedure RenderOverlay(ABuf: TBuffer;
+      const ALayout: TSessionLayout);
 
     { ApplyEvent 键路直读的三件派生计数/清零（不新增 public 面） }
     function CacheSearchCount: Integer;
@@ -268,6 +272,17 @@ type
     function CacheDiffItemsCount: Integer;
     procedure ClearSearchHits;
     procedure ClearDiffCache;
+    { FH-D2-①：fork/cross 键路装配（AHome 由 keyroute 线程带入；游标走模态态纯面） }
+    function CacheForkCandCount: Integer;
+    function CacheCrossCandCount: Integer;
+    function CacheCrossItemCount: Integer;
+    procedure ClearForkCache;
+    procedure ClearCrossCache;
+    procedure ForkCandsToCache;
+    procedure ForkRunAtSel(const AHome, AWorkspaceKey: string;
+      out AEffects: array of TTuiEffect);
+    procedure CrossBuildAtSel(const AHome, AWorkspaceKey: string);
+    procedure CrossJumpToSel(out AEffects: array of TTuiEffect);
   private
     FState: PTuiState;
     FTree: PTSessionResponseTree;
@@ -278,6 +293,8 @@ type
     FCrossItems: array of TuiDiffItem;
     FCrossStats: TuiDiffStats;
     FCrossOther: string;
+    { FH-D：上次 ForkRun 失败原因（ForkLastError 只读探针；入口清零，失败记因） }
+    FForkLastError: string;
     FModel: TSessionModel;
     FRenderer: TSessionRenderer;
     FTheme: TSessionTheme;
@@ -304,6 +321,8 @@ type
     { 动作派发两条子回调（view ModalActionDispatch 注入） }
     procedure CloseScroll(ARoot: Integer);
     procedure DiffCands(ARoot: Integer);
+    { FH-D2-①：分发后装配（taModalAction fork/xdiff 落点后调，session 侧转调） }
+    procedure AfterModalAction(const AHome, AWorkspaceKey: string; AAct: Integer);
   end;
 
 implementation
@@ -314,7 +333,8 @@ uses
   nextpas.core.text.conv,
   code888.session,
   code888.tui.filepane,
-  code888.tui.settings;
+  code888.tui.settings,
+  code888.version;
 
 constructor TNodeModalCtl.Create(AState: PTuiState;
   ATree: PTSessionResponseTree; AModel: TSessionModel;
@@ -1044,7 +1064,10 @@ end;
 
 { F-series Wave 4c: 跨会话 diff（结构 rkTool 面经会话 export 双面比较，
   文本面经 TuiDiffSessionsText；他会话坏/空即空结果 + 统计全零，不抛；
-  失败语义由调用方经 CrossDiffItemCount=0 画无差异态）。 }
+  失败语义由调用方经 CrossDiffItemCount=0 画无差异态；
+  FH-F：结果以内层文本面为准（items/stats 皆文本面），结构面只计数
+  （CrossDiffStats.LeftTools=工具面总数，RightTools 恒 0）；自比/缺席/空三腿见
+  TestFCrossDiffFlow + TestFCrossDiffSelfEmpty。 }
 procedure TNodeModalCtl.RebuildCrossDiff(const AHome, AWorkspaceKey, AOtherId: string);
 var
   LToolStats, LTextStats: TSessionCompareStats;
@@ -1103,7 +1126,10 @@ end;
 
 { F-series Wave 4a: fork 执行（message id→预览→ForkSessionEx→resume；
   预览失败/分支点非法/finish 失败一律 False 留原会话，不抛；
-  成功且会话 id 有效即 efResumeSession 跳新会话）。 }
+  成功且会话 id 有效即 efResumeSession 跳新会话；
+  FH-D：四失败点分类记因经 ForkLastError 透出（下标越界/空 id/预览失败/
+  ForkSessionEx 抛错）；AEffects 空数组腿 fork 已建但 False（调用方必须传 ≥1 长数组）；
+  键路永不抛（foreign 记类名不重抛）。 }
 function TNodeModalCtl.ForkRun(const AHome, AWorkspaceKey: string; AIndex: Integer;
   const ATitle: string; out AEffects: array of TTuiEffect): Boolean;
 var
@@ -1112,31 +1138,75 @@ var
   LForked: TSession;
 begin
   Result := False;
+  FForkLastError := '';
+  LForked := nil;
   if (AIndex < 0) or (AIndex >= System.Length(FForkCands)) then
+  begin
+    FForkLastError := 'SessionOpFailed: fork candidate index out of range';
     Exit;
+  end;
   LMsgId := FForkCands[AIndex];
   if LMsgId = '' then
+  begin
+    FForkLastError := 'SessionOpFailed: fork candidate is empty';
     Exit;
+  end;
   if not ForkPreview(AHome, FCurrentSessionId, LMsgId, P) then
+  begin
+    FForkLastError := P.Err;
+    if FForkLastError = '' then
+      FForkLastError := 'SessionOpFailed: fork preview failed';
     Exit;
+  end;
   if not P.Found then
-    Exit;
-  try
-    LForked := ForkSessionEx(AHome, FCurrentSessionId, LMsgId, ATitle);
-  except
+  begin
+    FForkLastError := P.Err;
+    if FForkLastError = '' then
+      FForkLastError := 'SessionOpFailed: fork point ' + LMsgId + ' not found in ' + FCurrentSessionId;
     Exit;
   end;
   try
+    LForked := ForkSessionEx(AHome, FCurrentSessionId, LMsgId, ATitle);
+  except
+    on E: ESessionError do
+      FForkLastError := E.Message;
+    on E: ECore do
+      FForkLastError := 'SessionOpFailed: fork io: ' + E.Message;
+    on E: ENextPasError do
+      FForkLastError := 'SessionOpFailed: fork io: ' + E.Message;
+    on E: Exception do
+      FForkLastError := 'SessionOpFailed: fork failed (' + E.ClassName + ')';
+  end;
+  if FForkLastError <> '' then
+    Exit;
+  try
+    if LForked = nil then
+    begin
+      FForkLastError := 'SessionOpFailed: fork returned nil session';
+      Exit;
+    end;
     if LForked.Id = '' then
+    begin
+      FForkLastError := 'SessionOpFailed: fork returned empty id';
       Exit;
+    end;
     if System.Length(AEffects) < 1 then
+    begin
+      FForkLastError := 'SessionOpFailed: fork done but AEffects empty (caller must pass >=1 slot)';
       Exit;
+    end;
     AEffects[0].Kind := efResumeSession;
     AEffects[0].Payload := LForked.Id;
     Result := True;
   finally
     LForked.Free;
   end;
+end;
+
+{ FH-D：上次 ForkRun 失败原因只读探针。 }
+function TNodeModalCtl.ForkLastError: string;
+begin
+  Result := FForkLastError;
 end;
 
 function TNodeModalCtl.CrossDiffRows(out V: array of string): Integer;
@@ -1345,6 +1415,43 @@ begin
   SessionExportDiffCands(FTree^, ARoot, FCache.DiffCands, FState^.Modal.DiffSel);
 end;
 
+{ FH-D2-①：fork/cross 分发后装配（taModalAction 的 FDispatchRaw 落点之后调；
+  S44 的 DiffCands 同形；AHome/AWorkspaceKey 由调用方 session 侧带入）。 }
+procedure TNodeModalCtl.AfterModalAction(const AHome, AWorkspaceKey: string;
+  AAct: Integer);
+var
+  LMetas: TSessionMetaArray;
+  LI, LN: Integer;
+begin
+  if FState = nil then
+    Exit;
+  if AAct = kModalActFork then
+  begin
+    RebuildForkCands;
+    ForkCandsToCache;
+    Exit;
+  end;
+  if AAct = kModalActXDiff then
+  begin
+    LMetas := ListSessionsRecent(AHome, AWorkspaceKey,
+      CODE888_TUI_PICKER_RECENT_MAX, False);
+    LN := 0;
+    System.SetLength(FCache.CrossCands, System.Length(LMetas));
+    for LI := 0 to System.Length(LMetas) - 1 do
+    begin
+      if LMetas[LI].Id = FCurrentSessionId then
+        Continue;
+      if LMetas[LI].Hidden then
+        Continue;
+      FCache.CrossCands[LN].Id := LMetas[LI].Id;
+      FCache.CrossCands[LN].Title := LMetas[LI].Title;
+      Inc(LN);
+    end;
+    System.SetLength(FCache.CrossCands, LN);
+    Exit;
+  end;
+end;
+
 function TNodeModalCtl.MsgModalCb(const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect): Integer;
 begin
@@ -1357,7 +1464,8 @@ end;
 { S22 对话模态（TREE.md §3.2）：子树节点摘要 + 动作栏；覆盖层绘制，
   输入在 ApplyEvent 拦截（↑↓/Enter/Esc）。数据全部来自 FTree（零计算）。
   U1 追加：Phase<>gsEmpty 时在模态覆盖层后追加一行 PhaseText（首命中可选），
-  行位取 Scrollback 底上一行（模态盒底与 Bottom 间 1 行空隙，不重叠）。 }
+  行位取 Scrollback 底上一行（模态盒底与 Bottom 间 1 行空隙，不重叠）。
+  FH-D2-①：fork/X 独立段优先（S44 段互斥，同一时刻只一 open 位）。 }
 procedure TNodeModalCtl.RenderOverlay(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 var
@@ -1370,8 +1478,16 @@ begin
   { 整块单源见 session.view（ModalRender 纯编排；与旧内联逐字节一致；
     根下标与动作数经 export 现解，与旧 RootNode/ActCount 同源）。 }
   if (FState <> nil) and (FTree <> nil) then
-    SessionViewModalRender(ABuf, ALayout, FState^.Modal, FCache,
-      FTree^, FModel, FTheme);
+  begin
+    if FState^.Modal.ForkOpen then
+      SessionViewModalRenderFork(ABuf, ALayout, FState^.Modal, FCache,
+        FTree^, FModel, FTheme)
+    else if FState^.Modal.XOpen then
+      SessionViewModalRenderCross(ABuf, ALayout, FState^.Modal, FCache, FTheme)
+    else
+      SessionViewModalRender(ABuf, ALayout, FState^.Modal, FCache,
+        FTree^, FModel, FTheme);
+  end;
   if (FGlobalSearch.Phase = gsEmpty) and (not FSettingsOpen) then
     Exit;
   LX := Integer(ALayout.Scrollback.X) + 1;
@@ -1502,6 +1618,118 @@ procedure TNodeModalCtl.ClearDiffCache;
 begin
   System.SetLength(FCache.DiffCands, 0);
   System.SetLength(FCache.DiffItems, 0);
+end;
+
+{ FH-D2-①：fork/cross 缓存派生（FForkCands/FCross* 为真源，FCache 为渲染镜像）。 }
+function TNodeModalCtl.CacheForkCandCount: Integer;
+begin
+  Result := System.Length(FForkCands);
+end;
+
+function TNodeModalCtl.CacheCrossCandCount: Integer;
+begin
+  Result := System.Length(FCache.CrossCands);
+end;
+
+function TNodeModalCtl.CacheCrossItemCount: Integer;
+begin
+  Result := System.Length(FCache.CrossRows);
+end;
+
+procedure TNodeModalCtl.ClearForkCache;
+begin
+  System.SetLength(FForkCands, 0);
+  System.SetLength(FCache.ForkCands, 0);
+end;
+
+procedure TNodeModalCtl.ClearCrossCache;
+begin
+  FCrossItems := nil;
+  FCrossStats := Default(TuiDiffStats);
+  FCrossOther := '';
+  FCache.CrossCands := nil;
+  FCache.CrossRows := nil;
+  FCache.CrossStats := Default(TuiDiffStats);
+end;
+
+procedure TNodeModalCtl.ForkCandsToCache;
+var
+  LI: Integer;
+begin
+  System.SetLength(FCache.ForkCands, System.Length(FForkCands));
+  for LI := 0 to System.Length(FForkCands) - 1 do
+    FCache.ForkCands[LI] := FForkCands[LI];
+end;
+
+{ FH-D2-①：fork 执行（游标位→ForkRun；成功走 ForkRun 内 efResumeSession，
+  失败 `efStatusNote` 载 ForkLastError（FH-D 通道用户可见），会话不动；
+  空候选游标腿静默 no-op 与 S44 `no targets` 同形；键路永不抛）。 }
+procedure TNodeModalCtl.ForkRunAtSel(const AHome, AWorkspaceKey: string;
+  out AEffects: array of TTuiEffect);
+var
+  LSel, LN: Integer;
+begin
+  if (FState = nil) or not FState^.Modal.ForkOpen then
+    Exit;
+  LN := System.Length(FForkCands);
+  if LN = 0 then
+    Exit;
+  LSel := FState^.Modal.ForkSel;
+  if (LSel < 0) or (LSel >= LN) then
+    Exit;
+  if ForkRun(AHome, AWorkspaceKey, LSel, '', AEffects) then
+  begin
+    SessionModalForkClose(FState^.Modal);
+    ClearForkCache;
+    Exit;
+  end;
+  if (System.Length(AEffects) >= 1) and (ForkLastError <> '') then
+  begin
+    AEffects[0].Kind := efStatusNote;
+    AEffects[0].Payload := ForkLastError;
+  end;
+end;
+
+{ FH-D2-①：跨会话构建（游标位→RebuildCrossDiff→X 结果视图；候选 id
+  来自 FCache.CrossCands，落盘坏/空即空结果 + 统计全零（RebuildCrossDiff
+  语义），视图画 'no differences'；空候选静默 no-op）。 }
+procedure TNodeModalCtl.CrossBuildAtSel(const AHome, AWorkspaceKey: string);
+var
+  LSel, LN, LI: Integer;
+  LRows: array of string;
+begin
+  if (FState = nil) or not FState^.Modal.XOpen then
+    Exit;
+  LN := System.Length(FCache.CrossCands);
+  if LN = 0 then
+    Exit;
+  LSel := FState^.Modal.XSel;
+  if (LSel < 0) or (LSel >= LN) then
+    Exit;
+  RebuildCrossDiff(AHome, AWorkspaceKey, FCache.CrossCands[LSel].Id);
+  System.SetLength(LRows, System.Length(FCrossItems));
+  CrossDiffRows(LRows);
+  System.SetLength(FCache.CrossRows, System.Length(LRows));
+  for LI := 0 to System.Length(LRows) - 1 do
+    FCache.CrossRows[LI] := LRows[LI];
+  FCache.CrossStats := FCrossStats;
+  SessionModalXShowResult(FState^.Modal);
+end;
+
+{ FH-D2-①：跨结果跳转（与 DiffJump 同构：结果区选中差异步对应根 →
+  复位 X 态 → 关模态 → 滚动到该根块首行；本会话树内跨行号不可跨会话定位，
+  故只关模态回动作栏（选中落 xdiff），不发滚动；无记录或无差异 no-op）。 }
+procedure TNodeModalCtl.CrossJumpToSel(out AEffects: array of TTuiEffect);
+begin
+  if (FState = nil) or not FState^.Modal.XResult then
+    Exit;
+  if SessionExportModalNoDiff(FCrossStats.Dropped, FCrossStats.Added) then
+    Exit;
+  if System.Length(FCrossItems) = 0 then
+    Exit;
+  SessionModalXClose(FState^.Modal);
+  ClearCrossCache;
+  FDispatch(TuiMsgSimple(taModalClose), AEffects);
 end;
 
 end.

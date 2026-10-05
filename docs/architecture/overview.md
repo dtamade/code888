@@ -138,3 +138,4 @@ protocol / version / shared（零 code888 依赖）
 | [plans/vendor-protocols.md](../plans/vendor-protocols.md) | 协议适配器登记 |
 | [testing.md](../testing.md) | 测试体系与清单 |
 | [handover.md](../handover.md) | 交接单（下一会话起点） |
+| [remediation.md](../remediation.md)（F-series 章，FH-series） | 会话分叉×跨会话对比×全局搜索生产硬化单源（fork/搜索/diff 签名节索引见 session/tui CONTRACT；不复述规格） |

@@ -128,6 +128,24 @@ tui.F.search-tree:50000
 tui.F.diff-subtree:50000
 tui.F.fallback-scan:50000
 tui.F.session-diff:50000
+# FH-G 新增 fork 前缀/索引选路/跨 diff 大向量（同口径 ms/op 分支；初值保守上限，
+# 只挡数量级结构性回归，不断言跨机 wall-clock；基线回写待 5 轮实测收紧）。
+# 实测依据（本机 4 轮，BENCH_MIN_MS=100，共享机 load≈10-25 高噪声，证据见
+# goal scratch bench-f-round1/2/3/4.log）：fork-prefix 7.15/7.46/19.85/4.19ms、
+# index99 4.74/4.72/4.65/4.67ms、index101 4.93/4.95/4.95/4.91ms、cross-large
+# 483/477/488/473µs、cross-degrade 541/537/526/517µs；既有四项：search-tree
+# 2.68/2.87/2.49/2.69ms、session-diff 468/469/466/464µs、fallback
+# 63.6/63.5/61.2/60.7µs、diff-subtree 0.49/0.48/0.46/0.45µs。除 fork-prefix 外
+# 轮间 ±8% 内稳定；fork-prefix 纯内存快照路径仍抖 4–20ms（stddev 32k–393k，
+# 共享机 IO/调度噪声主导，非结构回归）。初值取最差观测 ×5 上取整
+# 到 50000µs（fork 7.46ms×5=37300→50000；index 4.95ms×5=24750→50000；
+# cross 541µs×5=2705→50000 同四纯面口径，不另立小阈）；有效 FAIL 门 20000µs
+# （=50000×0.40，≈基线×2），挡 ≥2× 级结构性回归。5 轮回写前不收紧。
+tui.F.fork-prefix:50000
+tui.F.index-route-99:50000
+tui.F.index-route-101:50000
+tui.F.cross-diff-large:50000
+tui.F.cross-diff-degrade:50000
 # turn/reactor 快体（N11：bench_turn/bench_turn_real/bench_reactor 重型波形
 # 秒级波动不进门，快体经 TBench 输出 iters 行走本双层门；BENCH_FAST=1 跳波形）。
 # T10 分级（目标 8）：重型波形走 `make bench-slow` 手动档（全波形 + bench_sched

@@ -26,6 +26,7 @@ uses
   nextpas.core.fs,
   nextpas.core.path,
   code888.session,
+  code888.session.export,
   code888.session.index,
   code888.protocol,
   code888.tools,
@@ -4539,30 +4540,33 @@ begin
   Sess.SetSnapshot(MakeJumpFailSnap);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  { 失败根 u1：动作数 7（双根 + 失败），动作栏渲染出 locate ✗ 与 diff }
+  { 失败根 u1：动作数 9（双根 + 失败；FH-D2-①：fork5/xdiff6 恒显），动作栏渲染出 fork/xdiff/locate ✗ 与 diff }
   CheckTrue(Sess.ModalOpenRoot('u1'), 'modal u1 opens');
-  CheckEqual(7, Sess.ModalActCount, 'failed dual root has 7 actions');
+  CheckEqual(9, Sess.ModalActCount, 'failed dual root has 9 actions');
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('locate', AllAsString(B)) > 0, 'modal shows locate');
-  { 无失败根 u2：动作数 6，尾部连续隐藏只藏 diff（locate@5 可见 no-op，D2 定案） }
+  { 无失败根 u2：动作数 8，尾部连续隐藏只藏 diff（locate@7 可见 no-op，D2 定案；fork5/xdiff6 恒显） }
   CheckTrue(Sess.ModalOpenRoot('u2'), 'modal u2 opens');
-  CheckEqual(6, Sess.ModalActCount, 'ok dual root has 6 actions');
+  CheckEqual(8, Sess.ModalActCount, 'ok dual root has 8 actions');
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('locate', AllAsString(B)) > 0,
-    'tail-hide: ok root shows locate idx5 no-op');
-  CheckTrue(Pos('diff', AllAsString(B)) = 0, 'ok root hides diff');
-  { 回 u1：↓×5 选中索引 5（locate ✗）→ Enter 关模态 + 跳失败块 }
+    'tail-hide: ok root shows locate idx7 no-op');
+  CheckTrue(Pos('[diff]', AllAsString(B)) = 0, 'ok root hides diff');
+  CheckTrue(Pos(' diff ', AllAsString(B)) = 0, 'ok root hides diff unselected form');
+  { 回 u1：↓×7 选中索引 7（locate ✗；FH-D2-①：fork5/xdiff6 前置）→ Enter 关模态 + 跳失败块 }
   Sess.ModalOpenRoot('u1');
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
-  CheckEqual(5, Sess.ModalSel, 'down x5 selects locate');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(7, Sess.ModalSel, 'down x7 selects locate');
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual('', Sess.State.Modal.Root, 'modal closed after jump');
   CheckTrue(Sess.State.View.Mode = smFixed, 'jump -> fixed');
@@ -4992,8 +4996,8 @@ end;
 
 { ── S44 子树对比（对比子模态 picker → 结果视图）─────────────────────── }
 
-{ S44：ModalActCount 值域 7/6/5——失败双根 7 / 无失败双根 6（尾部连续隐藏
-  只藏 diff、locate@5 可见 no-op）/ 单根无失败 5（两开关全隐） }
+{ S44：ModalActCount 值域 9/8/7——失败双根 9 / 无失败双根 8（尾部连续隐藏
+  只藏 diff、locate@7 可见 no-op；FH-D2-①：fork5/xdiff6 恒显）/ 单根无失败 7（两开关全隐） }
 procedure TestModalActCountDomain;
 var
   Sess: TuiSession;
@@ -5003,28 +5007,30 @@ begin
   Sess.SetSnapshot(MakeJumpFailSnap);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   CheckTrue(Sess.ModalOpenRoot('u1'), 'domain u1 opens');
-  CheckEqual(7, Sess.ModalActCount, 'failed dual root 7');
+  CheckEqual(9, Sess.ModalActCount, 'failed dual root 9');
   CheckTrue(Sess.ModalOpenRoot('u2'), 'domain u2 opens');
-  CheckEqual(6, Sess.ModalActCount, 'ok dual root 6');
+  CheckEqual(8, Sess.ModalActCount, 'ok dual root 8');
   Sess.Render(B);
   CheckTrue(Pos('locate', AllAsString(B)) > 0,
-    'tail-hide: locate visible idx5 no-op');
-  CheckTrue(Pos('diff', AllAsString(B)) = 0, 'ok dual hides diff');
+    'tail-hide: locate visible idx7 no-op');
+  CheckTrue(Pos('[diff]', AllAsString(B)) = 0, 'ok dual hides diff');
+  CheckTrue(Pos(' diff ', AllAsString(B)) = 0, 'ok dual hides diff unselected form');
   Sess.Free;
   B.Free;
-  { 单根无失败 → 5（两开关全隐） }
+  { 单根无失败 → 7（两开关全隐；fork5/xdiff6 恒显） }
   Sess := MakeTreeSession;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   CheckTrue(Sess.ModalOpenRoot('u1'), 'single opens');
-  CheckEqual(5, Sess.ModalActCount, 'single ok root 5');
+  CheckEqual(7, Sess.ModalActCount, 'single ok root 7');
   Sess.Render(B);
-  CheckTrue(Pos('diff', AllAsString(B)) = 0, 'single hides diff');
+  CheckTrue(Pos('[diff]', AllAsString(B)) = 0, 'single hides diff');
+  CheckTrue(Pos(' diff ', AllAsString(B)) = 0, 'single hides diff unselected form');
   CheckTrue(Pos('locate', AllAsString(B)) = 0, 'single hides locate');
   Sess.Free;
   B.Free;
 end;
 
-{ S44：对比子模态全流程——↓×6 选 diff → picker（候选=u2）→ Enter 出结果
+{ S44：对比子模态全流程——↓×8 选 diff → picker（候选=u2）→ Enter 出结果
   （一次计算）→ Enter 原子跳（关模态+Offset=2）→ Esc 两段回动作栏/关模态 }
 procedure TestModalDiffFlow;
 var
@@ -5038,17 +5044,19 @@ begin
   Sess.SetSnapshot(MakeJumpFailSnap);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  { 1) 失败双根 → 域顶 7 }
+  { 1) 失败双根 → 域顶 9 }
   CheckTrue(Sess.ModalOpenRoot('u1'), 'flow u1 opens');
-  CheckEqual(7, Sess.ModalActCount, 'flow count 7');
-  { 2) ↓×6 选 diff(6) → Enter 进 picker（清搜索态） }
+  CheckEqual(9, Sess.ModalActCount, 'flow count 9');
+  { 2) ↓×8 选 diff(8) → Enter 进 picker（清搜索态） }
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
-  CheckEqual(6, Sess.ModalSel, 'down x6 selects diff');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(8, Sess.ModalSel, 'down x8 selects diff');
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckTrue(Sess.State.Modal.DiffOpen, 'picker opens');
   CheckTrue(not Sess.State.Modal.DiffResult, 'picker stage');
@@ -5104,6 +5112,8 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckTrue(Sess.State.Modal.DiffResult, 'result again');
@@ -5113,7 +5123,7 @@ begin
   CheckEqual('u1', Sess.State.Modal.Root, 'esc1 keeps modal');
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   CheckTrue(not Sess.State.Modal.DiffOpen, 'esc2 diff closed');
-  CheckEqual(6, Sess.ModalSel, 'esc2 sel diff action');
+  CheckEqual(8, Sess.ModalSel, 'esc2 sel diff action');
   CheckEqual('u1', Sess.State.Modal.Root, 'esc2 keeps modal');
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   CheckEqual('', Sess.State.Modal.Root, 'esc3 S22 closes modal');
@@ -5121,7 +5131,7 @@ begin
   B.Free;
 end;
 
-{ S44：7 项动作栏 54B 边界（diff 不截断）+ 结果视图行断言 }
+{ S44：9 项动作栏 65 列边界（dialog 盒 56→72，ContentW 70；diff 不截断）+ 结果视图行断言 }
 procedure TestModalDiffRender;
 var
   Sess: TuiSession;
@@ -5134,9 +5144,14 @@ begin
   Sess.Render(B);
   CheckTrue(Sess.ModalOpenRoot('u1'), 'render u1 opens');
   Sess.Render(B);
-  CheckTrue(Pos('diff', AllAsString(B)) > 0, '7-item bar shows diff (54B)');
+  CheckTrue(Pos(' diff ', AllAsString(B)) > 0, '9-item bar shows diff unselected (65col)');
+  CheckTrue(Pos('[fork]', AllAsString(B)) = 0, 'fork unselected at sel0');
+  CheckTrue(Pos(' fork ', AllAsString(B)) > 0, '9-item bar shows fork');
+  CheckTrue(Pos(' xdiff ', AllAsString(B)) > 0, '9-item bar shows xdiff');
   CheckTrue(Pos('locate', AllAsString(B)) > 0, 'failed bar locate');
-  { 进 picker → Enter → 结果行断言 }
+  { 进 picker（↓×8 选 diff@8）→ Enter → 结果行断言 }
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
@@ -5171,8 +5186,8 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Sess.ModalOpenRoot('u1'), 'nodiff u1 opens');
-  CheckEqual(6, Sess.ModalActCount, 'nodiff count 6');
-  { 无失败双根 → diff 仅 count=7 可达（D2 尾部连续隐藏）——直调开 picker（同 ③ 范式） }
+  CheckEqual(8, Sess.ModalActCount, 'nodiff count 8');
+  { 无失败双根 → diff 仅 count=9 可达（D2 尾部连续隐藏）——直调开 picker（同 ③ 范式） }
   Sess.ApplyMsg(TuiMsgModalAction(kModalActDiff), Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual(1, Sess.ModalDiffItemCount, 'nodiff one keep');
@@ -5198,8 +5213,8 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Sess.ModalOpenRoot('u1'), 'duo u1 opens');
-  CheckEqual(6, Sess.ModalActCount, 'duo count 6');
-  { 双空无失败 → diff UI 不可达（count=6）——直调开 picker }
+  CheckEqual(8, Sess.ModalActCount, 'duo count 8');
+  { 双空无失败 → diff UI 不可达（count=8）——直调开 picker }
   Sess.ApplyMsg(TuiMsgModalAction(kModalActDiff), Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual(0, Sess.ModalDiffItemCount, 'duo empty items');
@@ -8480,6 +8495,144 @@ begin
 end;
 
 { F-series Wave 4b: 左树分支徽标——子拼⑂、孙拼⑂⑂、根无徽标；深度封顶 2。 }
+{ FH-D: fork 失败显式化——三失败腿 + AEffects 空数组腿各一断言 Err 非空 + 会话未切换；
+  空数组腿 fork 已建（ListSessions +1）但 False（调用方必须传 ≥1 长数组）。 }
+procedure TestFForkErrorSurfaced;
+var
+  Home, WKey, EvPath, Good: string;
+  Src: TSession;
+  Snap: TSessionSnapshot;
+  CtlTree: TResponseTree;
+  Ctl: TNodeModalCtl;
+  Fx: array[0..0] of TTuiEffect;
+  EmptyFx: array of TTuiEffect;
+  Before, After: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fferr-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/fferr');
+  Src := CreatePersistedSession(Home, '/ws/fferr', 'ffe');
+  Src.RecordMessage(MakeTextMessage('m1', mrUser, 'first'), 'test');
+  Src.RecordMessage(MakeTextMessage('m2', mrUser, 'second'), 'test');
+  Src.SaveMeta;
+  Src.Free;
+  Src := LoadSessionById(Home, 'ffe');
+  try
+    Snap := Src.SnapshotOf('Idle');
+  finally
+    Src.Free;
+  end;
+  CtlTree := TuiBuildTree(Snap);
+  Ctl := TNodeModalCtl.Create(nil, @CtlTree, nil, nil,
+    TuiThemeBuild(ttGrokNight), nil, nil, nil, nil, nil, nil, nil, nil, nil);
+  try
+    Ctl.SetCurrentSessionId('ffe');
+    Ctl.RebuildForkCands;
+    CheckEqual(2, Ctl.ForkCandidateCount, 'two user roots');
+    { 腿 1：AEffects 空数组——fork 已建但 False + Err 指调用方 }
+    SetLength(EmptyFx, 0);
+    Before := Length(ListSessions(Home, WKey, True));
+    CheckTrue(not Ctl.ForkRun(Home, WKey, 0, '', EmptyFx), 'empty effects fails');
+    After := Length(ListSessions(Home, WKey, True));
+    CheckEqual(Int64(Before + 1), Int64(After), 'fork created despite empty effects');
+    CheckTrue(Pos('AEffects', Ctl.ForkLastError) > 0, 'empty effects error names slot');
+    { 腿 2：非法下标 }
+    Fx[0].Kind := efNone;
+    CheckTrue(not Ctl.ForkRun(Home, WKey, 99, '', Fx), 'bad index fails');
+    CheckTrue(Fx[0].Kind = efNone, 'bad index leaves session');
+    CheckTrue(Ctl.ForkLastError <> '', 'bad index error surfaced');
+    { 腿 3：未知源（预览失败透出 P.Err） }
+    Ctl.SetCurrentSessionId('no-such');
+    Fx[0].Kind := efNone;
+    CheckTrue(not Ctl.ForkRun(Home, WKey, 0, '', Fx), 'unknown source fails');
+    CheckTrue(Fx[0].Kind = efNone, 'unknown source leaves session');
+    CheckTrue(Pos('not found', Ctl.ForkLastError) > 0, 'unknown source error names cause');
+    { 腿 4：坏 kind（尾部 future 事件，白名单拒绝） }
+    Ctl.SetCurrentSessionId('ffe');
+    Src := LoadSessionById(Home, 'ffe');
+    try
+      EvPath := PathJoin2(Src.PersistDir, 'events.jsonl');
+      Good := ReadFileText(EvPath);
+    finally
+      Src.Free;
+    end;
+    WriteFileText(EvPath, Good + '{"id":"e-future","kind":"future_kind_xyz"}' + #10);
+    Fx[0].Kind := efNone;
+    CheckTrue(not Ctl.ForkRun(Home, WKey, 0, '', Fx), 'bad kind fails');
+    CheckTrue(Fx[0].Kind = efNone, 'bad kind leaves session');
+    CheckTrue(Pos('rejects kind', Ctl.ForkLastError) > 0, 'bad kind error names cause');
+  finally
+    Ctl.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ FH-E: 回退折叠口径——ASCII LowerCase + 逐行子串（与树内 UTF8ToLower 差异书面见
+  session CONTRACT；CJK 逐字节子串可命中，ß 不折 ss 与树内一致）；上限走 FtsCapHits。 }
+procedure TestFSearchFallbackFold;
+var
+  Msgs: array of string;
+  V: TGlobalSearchHits;
+begin
+  System.SetLength(Msgs, 5);
+  Msgs[0] := 'BASH script';
+  Msgs[1] := '修复构建';
+  Msgs[2] := 'STRASSE note';
+  Msgs[3] := 'unrelated';
+  Msgs[4] := 'strasse lower';
+  V := GlobalSearchFallback(Msgs, 'bash');
+  CheckEqual(Int64(1), Int64(Length(V)), 'ascii fold 1 hit');
+  CheckEqual(Int64(0), Int64(V[0]), 'fold hit line 0');
+  V := GlobalSearchFallback(Msgs, '修复');
+  CheckEqual(Int64(1), Int64(Length(V)), 'cjk substring 1 hit');
+  V := GlobalSearchFallback(Msgs, 'STRASSE');
+  CheckEqual(Int64(2), Int64(Length(V)), 'upper query folds to 2 hits');
+  V := GlobalSearchFallback(Msgs, '');
+  CheckEqual(Int64(0), Int64(Length(V)), 'empty query empty');
+  V := GlobalSearchFallback(Msgs, '   ');
+  CheckEqual(Int64(0), Int64(Length(V)), 'blank query empty');
+end;
+
+{ FH-E: 阈值下 Run 走回退即节点源（回退一致性：源=节点 + hits=逐行 Fallback 同值）。 }
+procedure TestFSearchRunBelowThresholdSource;
+var
+  S: TGlobalSearchState;
+  Msgs: array of string;
+  Back: TGlobalSearchHits;
+  I: Integer;
+begin
+  System.SetLength(Msgs, 3);
+  Msgs[0] := 'alpha one';
+  Msgs[1] := 'nothing here';
+  Msgs[2] := 'ALPHA two';
+  S := GlobalSearchInit;
+  GlobalSearchSetQuery(S, 'alpha');
+  GlobalSearchRun(S, '', '', Msgs);
+  CheckTrue(S.Phase = gsDone, 'run lands done');
+  CheckTrue(S.Source = gsSrcNodes, 'below threshold node source');
+  Back := GlobalSearchFallback(Msgs, 'alpha');
+  CheckEqual(Int64(Length(Back)), Int64(Length(S.Hits)), 'run hits equal fallback');
+  for I := 0 to High(Back) do
+    CheckEqual(Int64(Back[I]), Int64(S.Hits[I]), 'hit agreement');
+end;
+
+{ FH-E: 计数文案诚实锁定（docs-only 结论：计数行不区分会话/节点源；
+  阈值下“全局搜索”实为本会话搜索，见 session CONTRACT；改文案另立项）。 }
+procedure TestFSearchPhaseTextHonest;
+var
+  S: TGlobalSearchState;
+begin
+  S := GlobalSearchInit;
+  CheckEqual('搜索会话内容 · 输入关键字', GlobalSearchPhaseText(S), 'empty text');
+  GlobalSearchSetQuery(S, 'q');
+  GlobalSearchDone(S, [7]);
+  CheckEqual('1 个匹配', GlobalSearchPhaseText(S), 'done-count text Honest single');
+  GlobalSearchFail(S, 'timeout');
+  CheckEqual('搜索失败：timeout', GlobalSearchPhaseText(S), 'error text');
+end;
+
 procedure TestFTreeForkBadge;
 var
   Sources: array of TTreeSessionSource;
@@ -8540,6 +8693,39 @@ begin
   CheckEqual(1, TreeForkDepthOf(Map, 'c'), 'map depth 1');
   CheckEqual(0, TreeForkDepthOf(Map, 'p'), 'map root 0');
   CheckEqual(0, TreeForkDepthOf(Map, 'zzz'), 'map unknown 0');
+end;
+
+{ FH-F: 徽标环/断链/深链——环封顶 2、断链按根（parent 指不存在即深度 1 落账，
+  与实现 TreeForkDepthOfSources 同口径）、4 代仍封顶 ⑂⑂。 }
+procedure TestFTreeForkBadgeRingBroken;
+var
+  Map: TParentMap;
+begin
+  { 环 A↔B：任一端封顶 2 }
+  System.SetLength(Map, 2);
+  Map[0].Id := 'a';
+  Map[0].Parent := 'b';
+  Map[1].Id := 'b';
+  Map[1].Parent := 'a';
+  CheckEqual(2, TreeForkDepthOf(Map, 'a'), 'ring capped 2');
+  CheckEqual(2, TreeForkDepthOf(Map, 'b'), 'ring other capped 2');
+  { 断链：parent 指不存在 id }
+  System.SetLength(Map, 1);
+  Map[0].Id := 'c';
+  Map[0].Parent := 'ghost';
+  CheckEqual(1, TreeForkDepthOf(Map, 'c'), 'broken chain depth 1');
+  { 深链 4 代封顶 }
+  System.SetLength(Map, 4);
+  Map[0].Id := 'g3';
+  Map[0].Parent := 'g2';
+  Map[1].Id := 'g2';
+  Map[1].Parent := 'g1';
+  Map[2].Id := 'g1';
+  Map[2].Parent := 'g0';
+  Map[3].Id := 'g0';
+  Map[3].Parent := '';
+  CheckEqual(2, TreeForkDepthOf(Map, 'g3'), 'deep chain capped 2');
+  CheckEqual('⑂⑂', TreeForkBadge(TreeForkDepthOf(Map, 'g3')), 'deep badge capped');
 end;
 
 { F-series Wave 4c: 跨会话 diff——另一会话 picker→result 双面 + 空态 + 失败空结果。 }
@@ -8604,6 +8790,315 @@ begin
   Stats := TuiDiffSessionsText(['a', 'x', 'b'], ['a', 'y', 'b'], Items);
   CheckEqual(2, Stats.Kept, 'text affix kept');
   CheckEqual('a', Items[0].ToolName, 'text order head');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ FH-F: 跨 diff 自比/空会话——自比全零（Total=0, items=0）+ 空对非空方向性
+  （空文本面全增，调用方按文本面追加方向）；与结构面无关（结构只计数）。 }
+procedure TestFCrossDiffSelfEmpty;
+var
+  Home: string;
+  A, E: TSession;
+  SnapA: TSessionSnapshot;
+  CtlTree: TResponseTree;
+  Ctl: TNodeModalCtl;
+  Stats: TSessionCompareStats;
+  ToolStats, TextStats: TSessionCompareStats;
+  Items: TSessionCompareItems;
+  ToolItems, TextItems: TSessionCompareItems;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fcself-' + IntToStr(Random(1000000)));
+  A := CreatePersistedSession(Home, '/ws/fcself', 'fsa');
+  A.RecordMessage(MakeTextMessage('m1', mrUser, 'same line'), 'test');
+  A.RecordMessage(MakeTextMessage('m2', mrUser, 'only here'), 'test');
+  A.SaveMeta;
+  A.Free;
+  { 会话域自比：工具面全零（无工具调用）；文本面 2 keep（两条 user 全同）。
+    自比零 diff 的语义=工具面全零（结构面），文本面按序列相等 keep。 }
+  CheckTrue(SessionCompareSessions(Home, 'fsa', 'fsa',
+    ToolStats, TextStats, ToolItems, TextItems, Err), 'self compare ok');
+  CheckEqual(Int64(0), Int64(ToolStats.Total), 'self tool total zero');
+  CheckEqual(Int64(0), Int64(Length(ToolItems)), 'self tool items empty');
+  CheckEqual(Int64(2), Int64(TextStats.Kept), 'self text kept 2');
+  CheckEqual(Int64(0), Int64(TextStats.Dropped + TextStats.Added), 'self text no changes');
+  { 空会话对非空：消息轨空面全增（方向=对端新增） }
+  E := CreatePersistedSession(Home, '/ws/fcself', 'fse');
+  E.SaveMeta;
+  E.Free;
+  CheckTrue(SessionCompareSessions(Home, 'fse', 'fsa',
+    ToolStats, TextStats, ToolItems, TextItems, Err), 'empty vs nonempty ok');
+  CheckTrue(TextStats.Added >= 1, 'empty side all added');
+  CheckEqual(Int64(0), Int64(TextStats.Dropped), 'empty side no drops');
+  CheckTrue(SessionCompareSessions(Home, 'fsa', 'fse',
+    ToolStats, TextStats, ToolItems, TextItems, Err), 'nonempty vs empty ok');
+  CheckTrue(TextStats.Dropped >= 1, 'nonempty side drops');
+  CheckEqual(Int64(0), Int64(TextStats.Added), 'nonempty side no adds');
+  { TUI 自比：本树文本 vs 自身文本全同 → items>0 全 keep（文本面），
+    与会话域自比文本面同口径（TUI 用文本面，不用工具面）。 }
+  A := LoadSessionById(Home, 'fsa');
+  try
+    SnapA := A.SnapshotOf('Idle');
+  finally
+    A.Free;
+  end;
+  CtlTree := TuiBuildTree(SnapA);
+  Ctl := TNodeModalCtl.Create(nil, @CtlTree, nil, nil,
+    TuiThemeBuild(ttGrokNight), nil, nil, nil, nil, nil, nil, nil, nil, nil);
+  try
+    Ctl.RebuildCrossDiff(Home, EncodeWorkspaceKey('/ws/fcself'), 'fsa');
+    CheckTrue(Ctl.CrossDiffItemCount > 0, 'tui self items kept');
+    CheckEqual(Int64(0), Int64(Ctl.CrossDiffStats.Dropped + Ctl.CrossDiffStats.Added), 'tui self no changes');
+  finally
+    Ctl.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ FH-F: LCS 双实现一致性（同输入同统计；[a,x,b]/[a,y,b]→2 keep + 首尾序）+ 大向量
+  （200 行错位 1，与 bench 夹具同形；2004 行级只留 bench，不进门测）。 }
+procedure TestFLcsConsistencyLarge;
+var
+  LA, LB: array of string;
+  I: Integer;
+  SStats: TSessionCompareStats;
+  SItems: TSessionCompareItems;
+  TStats: TSessionDiffStats;
+  TItems: array of TuiDiffItem;
+  TTree: TResponseTree;
+begin
+  System.SetLength(LA, 3);
+  System.SetLength(LB, 3);
+  LA[0] := 'a';
+  LA[1] := 'x';
+  LA[2] := 'b';
+  LB[0] := 'a';
+  LB[1] := 'y';
+  LB[2] := 'b';
+  SItems := SessionDiffStrings(LA, LB, SStats);
+  CheckEqual(Int64(2), Int64(SStats.Kept), 'session affix kept');
+  CheckEqual('a', SItems[0].Text, 'session order head');
+  CheckEqual('b', SItems[High(SItems)].Text, 'session order tail');
+  TStats := TuiDiffSessionsText(LA, LB, TItems);
+  CheckEqual(Int64(2), Int64(TStats.Kept), 'tui text affix kept');
+  CheckEqual(Int64(SStats.Kept), Int64(TStats.Kept), 'dual impl kept agree');
+  CheckEqual(Int64(SStats.Total), Int64(TStats.Total), 'dual impl total agree');
+  { 大向量精确小例：200 行错位 1 }
+  System.SetLength(LA, 200);
+  System.SetLength(LB, 200);
+  for I := 0 to 199 do
+  begin
+    LA[I] := 'session line ' + IntToStr(I);
+    LB[I] := 'session line ' + IntToStr(I + 1);
+  end;
+  SItems := SessionDiffStrings(LA, LB, SStats);
+  CheckTrue(SStats.Kept >= 199, 'large kept floor');
+  CheckEqual(Int64(SStats.Total), Int64(Length(SItems)), 'large total equals items');
+end;
+
+{ FH-D2-① fork 键路（真 `TuiSession` 路径，不直调 Ctl）：
+  落盘三消息会话 → SetSessionHome/SetSnapshot → 开模态 →
+  ↓×5 选 fork(5) → Enter 进 picker（候选 3 倒序）→ Enter 跳新会话
+  （首 effect = efResumeSession 载新 id，且 parent 链正确）。
+  渲染腿：fork picker 标题可达。 }
+procedure TestFForkKeyRoute;
+var
+  Home, WKey: string;
+  Src: TSession;
+  Snap: TSessionSnapshot;
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  N, I: Integer;
+  NewId: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-ffkey-' + IntToStr(Random(1000000)));
+  WKey := '/ws/ffkey';
+  Src := CreatePersistedSession(Home, '/ws/ffkey', 'ffk');
+  Src.RecordMessage(MakeTextMessage('m1', mrUser, 'first fork key'), 'test');
+  Src.RecordMessage(MakeTextMessage('m2', mrUser, 'second fork key'), 'test');
+  Src.RecordMessage(MakeTextMessage('m3', mrUser, 'third fork key'), 'test');
+  Src.SaveMeta;
+  Src.Free;
+  Src := LoadSessionById(Home, 'ffk');
+  try
+    Snap := Src.SnapshotOf('Idle');
+  finally
+    Src.Free;
+  end;
+  Snap.Id := 'ffk';
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  try
+    Sess.SetSessionHome(Home);
+    Sess.SetWorkRoot(WKey);
+    Sess.SetSnapshot(Snap);
+    Sess.Render(B);
+    CheckTrue(Sess.ModalOpenRoot('m1'), 'modal opens on user root');
+    { ↓×5 → fork(5) }
+    for I := 1 to 5 do
+      Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+    CheckEqual(5, Sess.ModalSel, 'down x5 selects fork');
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckTrue(Sess.State.Modal.ForkOpen, 'fork picker opens');
+    CheckEqual(3, Sess.ModalForkCandidateCountForTest, 'fork three candidates');
+    Sess.Render(B);
+    CheckTrue(Pos('选择分叉点', AllText(B)) > 0, 'fork picker title renders');
+    { Enter → 首候选 fork → efResumeSession }
+    for I := 0 to 3 do
+    begin
+      Fx[I].Kind := efNone;
+      Fx[I].Payload := '';
+    end;
+    N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckTrue(N >= 1, 'fork emits effect');
+    CheckEqual(Int64(Ord(efResumeSession)), Int64(Ord(Fx[0].Kind)), 'fork resumes new session');
+    NewId := Fx[0].Payload;
+    CheckTrue((NewId <> '') and (NewId <> 'ffk'), 'fork new id differs');
+    CheckTrue(not Sess.State.Modal.ForkOpen, 'fork closes picker');
+    Src := LoadSessionById(Home, NewId);
+    try
+      CheckEqual('ffk', Src.ParentSessionId, 'fork parent linked via key path');
+    finally
+      Src.Free;
+    end;
+  finally
+    Sess.Free;
+    B.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ FH-D2-① fork 失败键路：未知源失败 → 留 picker + efStatusNote 载 ForkLastError
+  （FH-D 通道用户可见）；空 picker Enter 静默 no-op（与 S44 'no targets' 同形）。 }
+procedure TestFForkKeyRouteFailure;
+var
+  Home, WKey: string;
+  Src: TSession;
+  Snap: TSessionSnapshot;
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-ffkeyf-' + IntToStr(Random(1000000)));
+  WKey := '/ws/ffkeyf';
+  Src := CreatePersistedSession(Home, '/ws/ffkeyf', 'ffkf');
+  Src.RecordMessage(MakeTextMessage('m1', mrUser, 'only'), 'test');
+  Src.SaveMeta;
+  Src.Free;
+  Src := LoadSessionById(Home, 'ffkf');
+  try
+    Snap := Src.SnapshotOf('Idle');
+  finally
+    Src.Free;
+  end;
+  { 未知源：快照 id 指向不存在会话（树仍有根，picker 能开；落盘预览必败） }
+  Snap.Id := 'no-such-session';
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  try
+    Sess.SetSessionHome(Home);
+    Sess.SetWorkRoot(WKey);
+    Sess.SetSnapshot(Snap);
+    Sess.Render(B);
+    CheckTrue(Sess.ModalOpenRoot('m1'), 'modal opens');
+    Sess.ApplyMsg(TuiMsgModalAction(kModalActFork), Fx);
+    CheckTrue(Sess.State.Modal.ForkOpen, 'fork opens via action');
+    { Enter → 预览失败 → efStatusNote 载因，留 picker }
+    Fx[0].Kind := efNone;
+    Fx[0].Payload := '';
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckTrue(Sess.State.Modal.ForkOpen, 'failure keeps picker');
+    CheckEqual(Int64(Ord(efStatusNote)), Int64(Ord(Fx[0].Kind)), 'failure surfaces note');
+    CheckTrue(Fx[0].Payload <> '', 'note carries ForkLastError');
+    { Esc 回动作栏选中落 fork }
+    Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    CheckTrue(not Sess.State.Modal.ForkOpen, 'esc closes fork');
+    CheckEqual(5, Sess.ModalSel, 'esc sel lands fork');
+  finally
+    Sess.Free;
+    B.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ FH-D2-① cross 键路（真 `TuiSession` 路径）：双会话落盘 →
+  picker（候选=异会话）→ Enter 出结果行（统计 + =/-/+ 行可达）。
+  空态腿：单会话家 → picker 'no targets'。 }
+procedure TestFCrossKeyRoute;
+var
+  Home: string;
+  S1, S2: TSession;
+  Snap: TSessionSnapshot;
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fxkey-' + IntToStr(Random(1000000)));
+  S1 := CreatePersistedSession(Home, '/ws/fxkey', 'fxa');
+  S1.Title := 'alpha session';
+  S1.RecordMessage(MakeTextMessage('m1', mrUser, 'alpha one'), 'test');
+  S1.SaveMeta;
+  S1.Free;
+  S2 := CreatePersistedSession(Home, '/ws/fxkey', 'fxb');
+  S2.Title := 'beta session';
+  S2.RecordMessage(MakeTextMessage('n1', mrUser, 'beta one'), 'test');
+  S2.RecordMessage(MakeTextMessage('n2', mrUser, 'beta two'), 'test');
+  S2.SaveMeta;
+  S2.Free;
+  S1 := LoadSessionById(Home, 'fxa');
+  try
+    Snap := S1.SnapshotOf('Idle');
+  finally
+    S1.Free;
+  end;
+  Snap.Id := 'fxa';
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  try
+    Sess.SetSessionHome(Home);
+    Sess.SetWorkRoot('/ws/fxkey');
+    Sess.SetSnapshot(Snap);
+    Sess.Render(B);
+    CheckTrue(Sess.ModalOpenRoot('m1'), 'modal opens');
+    { ↓×6 → xdiff(6) }
+    for I := 1 to 6 do
+      Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+    CheckEqual(6, Sess.ModalSel, 'down x6 selects xdiff');
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckTrue(Sess.State.Modal.XOpen, 'cross picker opens');
+    CheckEqual(1, Sess.ModalCrossCandidateCountForTest, 'one other session');
+    Sess.Render(B);
+    CheckTrue(Pos('选择会话', AllText(B)) > 0, 'cross picker title renders');
+    CheckTrue(Pos('beta session', AllAsString(B)) > 0, 'cross candidate row renders');
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckTrue(Sess.State.Modal.XResult, 'enter builds cross result');
+    CheckTrue(Sess.ModalCrossItemCountForTest > 0, 'cross rows built');
+    Sess.Render(B);
+    CheckTrue(Pos('xdiff', AllAsString(B)) > 0, 'cross result title renders');
+    { Esc 两段：结果→picker→动作栏（选中落 xdiff） }
+    Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    CheckTrue(not Sess.State.Modal.XResult, 'esc1 back to picker');
+    Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    CheckTrue(not Sess.State.Modal.XOpen, 'esc2 closes cross');
+    CheckEqual(6, Sess.ModalSel, 'esc2 sel lands xdiff');
+  finally
+    Sess.Free;
+    B.Free;
+  end;
   try
     RemoveAll(Home);
   except
@@ -9544,9 +10039,19 @@ begin
   T.Test('f-search-error-state (F3e)', @TestFSearchErrorState);
   T.Test('f-search-workspace-key-encoded (F3f)', @TestFSearchWorkspaceKeyEncoded);
   T.Test('f-search-standalone-row (F3d)', @TestFSearchStandaloneRow);
+  T.Test('f-search-fallback-fold (FH-E)', @TestFSearchFallbackFold);
+  T.Test('f-search-run-below-threshold-source (FH-E)', @TestFSearchRunBelowThresholdSource);
+  T.Test('f-search-phase-text-honest (FH-E)', @TestFSearchPhaseTextHonest);
   T.Test('f-fork-picker-flow (F4a)', @TestFForkPickerFlow);
+  T.Test('f-fork-error-surfaced (FH-D)', @TestFForkErrorSurfaced);
+  T.Test('f-fork-keyroute (FH-D2-①)', @TestFForkKeyRoute);
+  T.Test('f-fork-keyroute-failure (FH-D2-①)', @TestFForkKeyRouteFailure);
+  T.Test('f-cross-keyroute (FH-D2-①)', @TestFCrossKeyRoute);
   T.Test('f-tree-fork-badge (F4b)', @TestFTreeForkBadge);
+  T.Test('f-tree-fork-badge-ring-broken (FH-F)', @TestFTreeForkBadgeRingBroken);
   T.Test('f-cross-diff-flow (F4c)', @TestFCrossDiffFlow);
+  T.Test('f-cross-diff-self-empty (FH-F)', @TestFCrossDiffSelfEmpty);
+  T.Test('f-lcs-consistency-large (FH-F)', @TestFLcsConsistencyLarge);
   T.Test('settings-modal-open-render', @TestSettingsModalOpenRender);
   T.Test('settings-modal-esc-close', @TestSettingsModalEscClose);
   T.Test('settings-modal-orthogonal-search', @TestSettingsModalOrthogonalSearch);

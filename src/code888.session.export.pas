@@ -94,7 +94,8 @@ type
     Added: Integer;
   end;
 { 纯面：字符串序列 LCS（公共前后缀剥离 + 中缀 DP，n·m>1e6 降级左删+右增；
-  与 tui.tree.TuiDiffSubtree 同形，域不同（session 双会话 vs TUI 单树双根）故各一实现）。 }
+  与 tui.tree.TuiDiffSubtree 同形同阈值同语义，域不同（session 双会话 vs TUI 单树双根）
+  故各一实现，不合并不改值；互链见 session CONTRACT FH-F）。 }
 function SessionDiffStrings(const ALeft, ARight: array of string;
   out AStats: TSessionCompareStats): TSessionCompareItems;
 { 提取面（fail-closed：False + AErr，无半输出；空名工具/空文本消息跳过）。 }

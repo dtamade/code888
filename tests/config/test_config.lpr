@@ -1249,6 +1249,11 @@ procedure TestEnvAllowlist;
 var
   P: string;
   C: TConfig;
+  Saved: TStringArray;
+  CurKeys: TStringArray;
+  I: Integer;
+  N: string;
+  V: string;
 begin
   CheckTrue(EnvOverlayAllowed('agent.max_rounds'), 'agent prefix allowed');
   CheckTrue(EnvOverlayAllowed('PERMISSION.PROFILE'), 'case-insensitive allowed');
@@ -1257,6 +1262,31 @@ begin
   CheckFalse(EnvOverlayAllowed('workspace.apply_mode'), 'unconsumed key dropped');
   CheckFalse(EnvOverlayAllowed('evil.key'), 'unknown dropped');
   CheckFalse(EnvOverlayAllowed(''), 'empty dropped');
+  { C2/C16 排序 hermetic：LoadFromEnv 读全进程 CODE888_*（`Makefile:267`
+    export 八变量在 make recipe 环境恒在，值空仍映射为 dropped 键）；
+    快照并清空全部 CODE888_ 前缀变量再注本例两键，finally 逐个恢复。 }
+  Saved := nil;
+  CurKeys := EnvKeys;
+  for I := 0 to High(CurKeys) do
+  begin
+    N := CurKeys[I];
+    if Copy(N, 1, 8) = 'CODE888_' then
+    begin
+      if TryGetEnv(N, V) then
+      begin
+        SetLength(Saved, Length(Saved) + 2);
+        Saved[High(Saved) - 1] := N;
+        Saved[High(Saved)] := V;
+      end
+      else
+      begin
+        SetLength(Saved, Length(Saved) + 2);
+        Saved[High(Saved) - 1] := N;
+        Saved[High(Saved)] := #0'unset-marker';
+      end;
+      UnsetEnv(N);
+    end;
+  end;
   SetEnv('CODE888_EVIL__KEY', '1');
   SetEnv('CODE888_AGENT__VERBOSE', 'true');
   P := PathJoinN([CfgBase(), 'allow_drop.toml']);
@@ -1273,6 +1303,15 @@ begin
   finally
     UnsetEnv('CODE888_EVIL__KEY');
     UnsetEnv('CODE888_AGENT__VERBOSE');
+    I := 0;
+    while I <= High(Saved) - 1 do
+    begin
+      if Saved[I + 1] = #0'unset-marker' then
+        UnsetEnv(Saved[I])
+      else
+        SetEnv(Saved[I], Saved[I + 1]);
+      Inc(I, 2);
+    end;
   end;
 end;
 

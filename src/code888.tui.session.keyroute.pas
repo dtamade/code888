@@ -61,6 +61,7 @@ uses
   { S45n 编辑器消息派发（打字 / 退格 / 光标移动）要调 composer 的三条纯编排，
     显式引——不靠 completion 的传递依赖。 }
   code888.tui.session.composer,
+  code888.tui.session.export,
   code888.tui.session.nodemodal,
   code888.tui.session.paste,
   code888.tui.session.escarm,
@@ -172,7 +173,7 @@ type
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     function KeyReview(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
-    function KeyNodeModal(const AEv: TKeyEvent;
+    function KeyNodeModal(const AHome, AWorkspaceKey: string; const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     function KeyPicker(const AHome: string; const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
@@ -322,7 +323,7 @@ begin
   Result := KeyMemo(AEv, AEffects, LHandled);
   if LHandled then
     Exit;
-  Result := KeyNodeModal(AEv, AEffects, LHandled);
+  Result := KeyNodeModal(AHome, FWorkspaceKey, AEv, AEffects, LHandled);
   if LHandled then
     Exit;
   Result := KeyPicker(AHome, AEv, AEffects, LHandled);
@@ -442,8 +443,11 @@ end;
 
 { S22 对话模态键路：决策单源见 session.input（SessionModalKeyOp 纯决策）；
   本方法仅持锁执行（↑↓ 选动作 / Enter 执行选中 / Esc 关闭；
-  搜索/对比子模态独占输入，不经 TuiMapKey、不新增全局键路径）。 }
-function TKeyRouteCtl.KeyNodeModal(const AEv: TKeyEvent;
+  搜索/对比/fork/X 子模态独占输入，不经 TuiMapKey、不新增全局键路径）。
+  FH-D2-①：AHome/AWorkspaceKey 由 KeyOp 线程带入（FSessionHome/FWorkspaceKey），
+  fork/cross 落盘分支用；失败走 FH-D Err 通道（efStatusNote 用户可见）。 }
+function TKeyRouteCtl.KeyNodeModal(const AHome, AWorkspaceKey: string;
+  const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
 begin
   AHandled := True;
@@ -451,7 +455,10 @@ begin
   case SessionModalKeyOp(FState^.Modal, AEv,
     FNodeModal.CacheSearchCount,
     FNodeModal.CacheDiffCandsCount,
-    FNodeModal.CacheDiffItemsCount) of
+    FNodeModal.CacheDiffItemsCount,
+    FNodeModal.CacheForkCandCount,
+    FNodeModal.CacheCrossCandCount,
+    FNodeModal.CacheCrossItemCount) of
     mkoPass:
       begin
         AHandled := False;   { 非模态域 → 落后续共享键路 }
@@ -535,6 +542,72 @@ begin
           候选/记录缓存清零留此）。 }
         SessionModalDiffClose(FState^.Modal);
         FNodeModal.ClearDiffCache;
+        Exit(0);
+      end;
+    mkoForkUp:
+      begin
+        SessionModalForkMove(FState^.Modal, -1);
+        Exit(0);
+      end;
+    mkoForkDown:
+      begin
+        SessionModalForkMove(FState^.Modal, 1);
+        Exit(0);
+      end;
+    mkoForkRun:
+      begin
+        FNodeModal.ForkRunAtSel(AHome, AWorkspaceKey, AEffects);
+        if (System.Length(AEffects) >= 1) and (AEffects[0].Kind <> efNone) then
+          Exit(1);
+        Exit(0);
+      end;
+    mkoForkClose:
+      begin
+        { Esc：关 fork 回动作栏（选中落 fork；候选缓存清零留此）。 }
+        SessionModalForkClose(FState^.Modal);
+        FNodeModal.ClearForkCache;
+        Exit(0);
+      end;
+    mkoXUp:
+      begin
+        SessionModalXMove(FState^.Modal, -1);
+        Exit(0);
+      end;
+    mkoXDown:
+      begin
+        SessionModalXMove(FState^.Modal, 1);
+        Exit(0);
+      end;
+    mkoXBuild:
+      begin
+        FNodeModal.CrossBuildAtSel(AHome, AWorkspaceKey);
+        Exit(0);
+      end;
+    mkoXJump:
+      begin
+        FNodeModal.CrossJumpToSel(AEffects);
+        Exit(0);
+      end;
+    mkoXBackToPicker:
+      begin
+        SessionModalXBackToPicker(FState^.Modal);
+        Exit(0);
+      end;
+    mkoXResUp:
+      begin
+        SessionModalXResMove(FState^.Modal, -1);
+        Exit(0);
+      end;
+    mkoXResDown:
+      begin
+        SessionModalXResMove(FState^.Modal, 1);
+        Exit(0);
+      end;
+    mkoXClose:
+      begin
+        { Esc 两段式第一段：关跨回动作栏（选中落 xdiff；候选/结果清零留此）。 }
+        SessionModalXClose(FState^.Modal);
+        FNodeModal.ClearCrossCache;
         Exit(0);
       end;
     mkoActPrev:

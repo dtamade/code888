@@ -33,6 +33,15 @@ uses
 procedure SessionViewModalPopupRow(ABuf: TBuffer; AX, AY: Integer;
   const AText: string; AContentW: Integer; ASelected, ADim: Boolean;
   const ATheme: TTuiTheme);
+{ FH-D2-①：fork/cross 独立渲染段（与 Search/Diff 段同形；空候选诚实空态行；
+  行位与 LTop 选中反推走 ModalListTop，footer 开关走现有 SelectOn/JumpOn）。 }
+procedure SessionViewModalRenderFork(ABuf: TBuffer; const ALayout: TTuiLayout;
+  const AModal: TTuiModalState; const ACache: TSessionModalCache;
+  const ATree: TResponseTree; const AModel: TScrollbackModel;
+  const ATheme: TTuiTheme);
+procedure SessionViewModalRenderCross(ABuf: TBuffer; const ALayout: TTuiLayout;
+  const AModal: TTuiModalState; const ACache: TSessionModalCache;
+  const ATheme: TTuiTheme);
 
 procedure SessionViewModalRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   const AModal: TTuiModalState; const ACache: TSessionModalCache;
@@ -242,8 +251,10 @@ begin
     LMaxVis := LContentN
   else
     LMaxVis := LAvail;
+  { FH-D2-①：9 动作栏约 65 列（ContentW 需 ≥65），盒宽 56→72（窄端仍 min(主列) 收敛；
+    picker/result 段保持 56（内容短，无需加宽）。 }
   LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
-    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56, LMaxVis, LContentN);
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 72, LMaxVis, LContentN);
   LTitle := SessionExportDialogTitle(AModal.Root);
   ModalRenderBox(ABuf, LG, LTitle, ATheme);
   LRow := LG.Y + 3;
@@ -295,6 +306,148 @@ begin
   else
     Result := ADispatch(AMsg, AEffects);
   end;
+end;
+
+{ FH-D2-①：fork picker 段（标题 + 计数 + 候选/空态；选中反推同 Search/Diff 段）。 }
+procedure SessionViewModalRenderFork(ABuf: TBuffer; const ALayout: TTuiLayout;
+  const AModal: TTuiModalState; const ACache: TSessionModalCache;
+  const ATree: TResponseTree; const AModel: TScrollbackModel;
+  const ATheme: TTuiTheme);
+var
+  LHitN, LContentN, LShow, LRow, LTop, LI: Integer;
+  LG: TModalGeom;
+  LRowTexts: TStringArray;
+begin
+  LHitN := System.Length(ACache.ForkCands);
+  LRowTexts := SessionExportForkCandRowTexts(ATree, AModel, ACache.ForkCands);
+  if LHitN = 0 then
+    LContentN := 1
+  else
+    LContentN := 1 + LHitN;
+  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56, 9, LContentN);
+  ModalRenderBox(ABuf, LG, SessionExportForkPickerTitle, ATheme);
+  LRow := LG.Y + 3;
+  LTop := 0;
+  if LG.ViewH > 0 then
+  begin
+    if LHitN = 0 then
+      SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, 'no targets',
+        LG.ContentW, False, True, ATheme)
+    else
+    begin
+      SessionViewModalPopupRow(ABuf, LG.X + 1, LRow,
+        SessionExportDiffCandCountText(LHitN), LG.ContentW, False, True, ATheme);
+      Inc(LRow);
+      LShow := LHitN;
+      if LShow > LG.ViewH - 1 then
+        LShow := LG.ViewH - 1;
+      LTop := ModalListTop(AModal.ForkSel, LShow, LHitN);
+      for LI := LTop to LTop + LShow - 1 do
+      begin
+        SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LRowTexts[LI],
+          LG.ContentW, AModal.ForkSel = LI, False, ATheme);
+        Inc(LRow);
+      end;
+    end;
+  end;
+  ModalRenderTrack(ABuf, LG, LContentN, LTop, ATheme);
+  ModalRenderFooter(ABuf, LG, ' [select]  [close] ',
+    SessionExportModalSelectOn(LHitN), ATheme);
+end;
+
+{ FH-D2-①：跨会话 picker→result 段（picker 候选 + result =/-/+ 行 + 统计行 +
+  无差异空态；S44 result 同形，数据源为 ACache.Cross*）。 }
+procedure SessionViewModalRenderCross(ABuf: TBuffer; const ALayout: TTuiLayout;
+  const AModal: TTuiModalState; const ACache: TSessionModalCache;
+  const ATheme: TTuiTheme);
+var
+  LHitN, LContentN, LShow, LRow, LTop, LI: Integer;
+  LG: TModalGeom;
+  LRowTexts: TStringArray;
+  LNoDiff: Boolean;
+begin
+  if AModal.XResult then
+  begin
+    LHitN := System.Length(ACache.CrossRows);
+    LNoDiff := SessionExportModalNoDiff(ACache.CrossStats.Dropped,
+      ACache.CrossStats.Added);
+    if LNoDiff then
+      LContentN := 2
+    else
+      LContentN := 1 + LHitN;
+    LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+      ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56, 9, LContentN);
+    ModalRenderBox(ABuf, LG, SessionExportCrossResultTitle, ATheme);
+    LRow := LG.Y + 3;
+    LTop := 0;
+    if LG.ViewH > 0 then
+    begin
+      SessionViewModalPopupRow(ABuf, LG.X + 1, LRow,
+        SessionExportDiffStatsLine(ACache.CrossStats), LG.ContentW,
+        False, True, ATheme);
+      Inc(LRow);
+      if LNoDiff then
+      begin
+        if LG.ViewH >= 2 then
+          SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, 'no differences',
+            LG.ContentW, False, True, ATheme);
+      end
+      else
+      begin
+        LRowTexts := ACache.CrossRows;
+        LShow := LHitN;
+        if LShow > LG.ViewH - 1 then
+          LShow := LG.ViewH - 1;
+        LTop := ModalListTop(AModal.XResSel, LShow, LHitN);
+        for LI := LTop to LTop + LShow - 1 do
+        begin
+          SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LRowTexts[LI],
+            LG.ContentW, AModal.XResSel = LI, False, ATheme);
+          Inc(LRow);
+        end;
+      end;
+    end;
+    ModalRenderTrack(ABuf, LG, LContentN, LTop, ATheme);
+    ModalRenderFooter(ABuf, LG, ' [jump]  [close] ', not LNoDiff, ATheme);
+    Exit;
+  end;
+  LHitN := System.Length(ACache.CrossCands);
+  LRowTexts := SessionExportCrossCandRowTexts(ACache.CrossCands);
+  if LHitN = 0 then
+    LContentN := 1
+  else
+    LContentN := 1 + LHitN;
+  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56, 9, LContentN);
+  ModalRenderBox(ABuf, LG, SessionExportCrossPickerTitle, ATheme);
+  LRow := LG.Y + 3;
+  LTop := 0;
+  if LG.ViewH > 0 then
+  begin
+    if LHitN = 0 then
+      SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, 'no targets',
+        LG.ContentW, False, True, ATheme)
+    else
+    begin
+      SessionViewModalPopupRow(ABuf, LG.X + 1, LRow,
+        SessionExportDiffCandCountText(LHitN), LG.ContentW, False, True, ATheme);
+      Inc(LRow);
+      LShow := LHitN;
+      if LShow > LG.ViewH - 1 then
+        LShow := LG.ViewH - 1;
+      LTop := ModalListTop(AModal.XSel, LShow, LHitN);
+      for LI := LTop to LTop + LShow - 1 do
+      begin
+        SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LRowTexts[LI],
+          LG.ContentW, AModal.XSel = LI, False, ATheme);
+        Inc(LRow);
+      end;
+    end;
+  end;
+  ModalRenderTrack(ABuf, LG, LContentN, LTop, ATheme);
+  ModalRenderFooter(ABuf, LG, ' [select]  [close] ',
+    SessionExportModalSelectOn(LHitN), ATheme);
 end;
 
 end.

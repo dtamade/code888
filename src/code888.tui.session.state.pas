@@ -261,6 +261,16 @@ procedure SessionModalDiffClose(var AModal: TTuiModalState);
 { 对比结果区进入（差异算出后：进结果区 + 记录选中回 0；
   与 RebuildDiffTarget 旧内联两赋值一致）。 }
 procedure SessionModalDiffShowResult(var AModal: TTuiModalState);
+{ FH-D2-① fork picker 纯面（关回动作栏选中落 fork；候选缓存清零留调用方，
+  与 DiffClose 同形）。 }
+procedure SessionModalForkMove(var AModal: TTuiModalState; ADelta: Integer);
+procedure SessionModalForkClose(var AModal: TTuiModalState);
+{ FH-D2-① 跨会话 diff picker→result 纯面（与 Diff* 同形；选中落 xdiff）。 }
+procedure SessionModalXMove(var AModal: TTuiModalState; ADelta: Integer);
+procedure SessionModalXResMove(var AModal: TTuiModalState; ADelta: Integer);
+procedure SessionModalXBackToPicker(var AModal: TTuiModalState);
+procedure SessionModalXClose(var AModal: TTuiModalState);
+procedure SessionModalXShowResult(var AModal: TTuiModalState);
 { 视口坐标 → tick（不可见 → -1；鼠标同系换算内聚；NavTickAt 纯面）。 }
 function SessionNavTickAt(const ANav: TSessionNavRing;
   AX, AY: Integer): Integer;
@@ -865,6 +875,51 @@ procedure SessionModalDiffShowResult(var AModal: TTuiModalState);
 begin
   AModal.DiffResult := True;
   AModal.DiffResSel := 0;
+end;
+
+{ FH-D2-①：fork picker 游标/关闭（关回动作栏选中落 fork，reducer 打开分支置位）。 }
+procedure SessionModalForkMove(var AModal: TTuiModalState; ADelta: Integer);
+begin
+  Inc(AModal.ForkSel, ADelta);
+end;
+
+procedure SessionModalForkClose(var AModal: TTuiModalState);
+begin
+  AModal.ForkOpen := False;
+  AModal.ForkSel := 0;
+  AModal.Sel := kModalActFork;
+end;
+
+{ FH-D2-①：跨会话 diff picker→result 两阶段（与 Diff* 同形）。 }
+procedure SessionModalXMove(var AModal: TTuiModalState; ADelta: Integer);
+begin
+  Inc(AModal.XSel, ADelta);
+end;
+
+procedure SessionModalXResMove(var AModal: TTuiModalState; ADelta: Integer);
+begin
+  Inc(AModal.XResSel, ADelta);
+end;
+
+procedure SessionModalXBackToPicker(var AModal: TTuiModalState);
+begin
+  AModal.XResult := False;
+  AModal.XResSel := 0;
+end;
+
+procedure SessionModalXClose(var AModal: TTuiModalState);
+begin
+  AModal.XOpen := False;
+  AModal.XResult := False;
+  AModal.XSel := 0;
+  AModal.XResSel := 0;
+  AModal.Sel := kModalActXDiff;
+end;
+
+procedure SessionModalXShowResult(var AModal: TTuiModalState);
+begin
+  AModal.XResult := True;
+  AModal.XResSel := 0;
 end;
 
 function SessionNavTickAt(const ANav: TSessionNavRing;

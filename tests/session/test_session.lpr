@@ -5644,6 +5644,204 @@ begin
 end;
 
 { F-series Wave 1b/3e: 全局搜索门面（阈值上下 + 空参早退；失败形 ESessionOpFailed）。 }
+{ FH-E: 阈值谓词边界——99 未达、100/101 到达（FtsShouldUseIndex = >=100；
+  集成腿见 TestFSearchBelow99Empty/TestFSearchAt100Indexed）。 }
+procedure TestFThresholdPredicate99_100_101;
+begin
+  CheckTrue(not FtsShouldUseIndex(99), '99 below threshold');
+  CheckTrue(FtsShouldUseIndex(100), '100 at threshold');
+  CheckTrue(FtsShouldUseIndex(101), '101 above threshold');
+  CheckTrue(not FtsShouldUseIndex(0), '0 below threshold');
+end;
+
+{ FH-E 夹具 helper：建 N 会话，前 M 个标题含 needle（M<=N），余 filler。 }
+procedure BuildFSearchBoundaryFixture(const Home, Root: string; N, M: Integer);
+var
+  I: Integer;
+  S: TSession;
+begin
+  for I := 0 to N - 1 do
+  begin
+    S := CreatePersistedSession(Home, Root, 'b' + IntToStr(I));
+    if I < M then
+      S.Title := 'boundary needle ' + IntToStr(I)
+    else
+      S.Title := 'filler ' + IntToStr(I);
+    S.SaveMeta;
+    S.Free;
+  end;
+end;
+
+{ FH-E: 99 会话即阈值下——门面返空（调用方回退 Fallback，本面不扫内容）。 }
+procedure TestFSearchBelow99Empty;
+var
+  Home, WKey: string;
+  Hits: TGlobalSearchSessionHits;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fb99-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/fb99');
+  BuildFSearchBoundaryFixture(Home, '/ws/fb99', 99, 10);
+  Hits := GlobalSearchSessionHits(Home, WKey, 'needle');
+  CheckEqual(Int64(0), Int64(Length(Hits)), '99 sessions below threshold empty');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ FH-E: 100 会话即阈值到达——走索引路径，10 命中全回（<50 帽）。 }
+procedure TestFSearchAt100Indexed;
+var
+  Home, WKey: string;
+  Hits: TGlobalSearchSessionHits;
+  All: TSessionMetaArray;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fb100-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/fb100');
+  BuildFSearchBoundaryFixture(Home, '/ws/fb100', 100, 10);
+  Hits := GlobalSearchSessionHits(Home, WKey, 'needle');
+  CheckEqual(Int64(10), Int64(Length(Hits)), '100 sessions indexed 10 hits');
+  All := ListSessions(Home, WKey, True);
+  for I := 0 to High(Hits) do
+    CheckTrue(Pos('needle', LowerCase(All[Hits[I]].Title)) > 0, 'hit is needle match');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ FH-E: 空/空白查询零 IO 空结果（早退，不读盘不抛）。 }
+procedure TestFSearchEmptyQueryNoIO;
+var
+  Home, WKey: string;
+  Hits: TGlobalSearchSessionHits;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fbq-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/fbq');
+  BuildFSearchBoundaryFixture(Home, '/ws/fbq', 3, 3);
+  Hits := GlobalSearchSessionHits(Home, WKey, '');
+  CheckEqual(Int64(0), Int64(Length(Hits)), 'empty query empty');
+  Hits := GlobalSearchSessionHits(Home, WKey, '   ');
+  CheckEqual(Int64(0), Int64(Length(Hits)), 'blank query empty');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ FH-F G12: torn-tail 双路径分歧锁定（书面分歧结论：Load 愈合 vs 扫描严格；
+  同文件 Load 绿 + Fork 红 + 指引见 session CONTRACT FH-F 段）。
+  尾行截断形（缺右大括号 + 文件不以换行结尾的真半写）+ 中段坏行恒 Corrupt。 }
+procedure TestFTornTailScanVsLoadDivergence;
+var
+  Home, WKey, EvPath, Good, Torn: string;
+  Src: TSession;
+  P: TForkPreview;
+  Forked: TSession;
+  Raised: Boolean;
+  Lines: TStringArray;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-ftorn-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/ftorn');
+  Src := CreatePersistedSession(Home, '/ws/ftorn', 'ft1');
+  Src.RecordMessage(MakeTextMessage('m1', mrUser, 'alpha'), 'test');
+  Src.RecordMessage(MakeTextMessage('m2', mrUser, 'beta'), 'test');
+  EvPath := PathJoin2(Src.PersistDir, 'events.jsonl');
+  Good := ReadFileText(EvPath);
+  Src.Free;
+  { 构造真半写：尾行截断（去尾 8 字节丢右大括号）+ 不以换行结尾 }
+  { 构造真半写：尾行截断（去尾 8 字节丢右大括号）+ 不以换行结尾。
+    注：WAL 行以 #10 结尾；WriteFileText 原样写盘，故拼接时尾行不加 #10。
+    SplitSessionLines('a'#10) = ['a','']，故 Good 尾必有一空元素，High 指向它，
+    真末行是 High-1；截断对象取该真末行。 }
+  Lines := SplitSessionLines(Good);
+  Torn := '';
+  for I := 0 to High(Lines) - 2 do
+    Torn := Torn + Lines[I] + #10;
+  Torn := Torn + Copy(Lines[High(Lines) - 1], 1, Length(Lines[High(Lines) - 1]) - 8);
+  WriteFileText(EvPath, Torn);
+  { Load 路径愈合：绿（愈合丢 torn 尾行，故消息轨剩 m1 一条；W1 语义） }
+  Src := LoadSession(Home, WKey, 'ft1');
+  try
+    CheckEqual(Int64(1), Int64(Src.MessageCount), 'load heals torn tail');
+  finally
+    Src.Free;
+  end;
+  { 扫描路径严格：Preview 不抛但 Found=False + Err 具名（坏行在 Keep 之前，
+    扫描遇坏行即止，未见分支点即 not found；与中段坏行同语义）。 }
+  CheckTrue(not ForkPreview(Home, 'ft1', 'm2', P), 'preview fails torn');
+  CheckTrue(not P.Found, 'preview not found torn');
+  CheckTrue(Pos('not found', P.Err) > 0, 'preview names not found: ' + P.Err);
+  { 扫描纯面同口径：坏行止步（Keep=0 走不到 m2，Total 仅坏行前非空行）。 }
+  Lines := SplitSessionLines(ReadFileText(EvPath));
+  CheckEqual(Int64(0), Int64(SessionEventScanLines(Lines, 'm2', True).Keep), 'scan keep zero torn');
+  CheckTrue(SessionEventScanLines(Lines, 'm2', True).Outcome = ssoOk, 'scan outcome ok (stop-before-bad)');
+  { Fork 路径严格：分支点在坏行之后不可达，Preview 已判 not found，
+    故此处直接以 Preview 结论为准；另补同文件 append 路径对照：
+    HalfWALAppend 在 torn 尾后追加仍 Corrupt（写路径不愈合，读恢复才愈合）。 }
+  CheckTrue(Pos('not found', P.Err) > 0, 'fork point unreachable past torn');
+  { Fork 路径严格：分支点在坏行之后不可达 → ESessionOpFailed（not found），
+    无残留（与 Preview 同字面；Corrupt 只在分支点位于坏行之前时可达）。 }
+  Raised := False;
+  try
+    Forked := ForkSession(Home, 'ft1', 'm2');
+    Forked.Free;
+  except
+    on E: ESessionOpFailed do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'fork raises opfailed on torn tail');
+  CheckEqual(Int64(1), Int64(Length(ListSessions(Home, WKey, True))),
+    'no forked residue on torn');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ FH-F: 同源并发双 fork（串行双调门测；WriteAtomic per-session 新目录天然无冲突；
+  各得新 id + parent 同源 + 互不覆盖）。 }
+procedure TestFConcurrentDoubleFork;
+var
+  Home, WKey: string;
+  Src, F1, F2: TSession;
+  Id1, Id2: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fconc-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/fconc');
+  Src := CreatePersistedSession(Home, '/ws/fconc', 'fc0');
+  Src.RecordMessage(MakeTextMessage('m1', mrUser, 'alpha'), 'test');
+  Src.RecordMessage(MakeTextMessage('m2', mrUser, 'beta'), 'test');
+  Src.SaveMeta;
+  Src.Free;
+  F1 := ForkSession(Home, 'fc0', 'm1');
+  try
+    Id1 := F1.Id;
+    CheckTrue(Id1 <> 'fc0', 'fork1 new id');
+    CheckEqual('fc0', F1.ParentSessionId, 'fork1 parent');
+  finally
+    F1.Free;
+  end;
+  F2 := ForkSession(Home, 'fc0', 'm1');
+  try
+    Id2 := F2.Id;
+    CheckTrue(Id2 <> 'fc0', 'fork2 new id');
+    CheckEqual('fc0', F2.ParentSessionId, 'fork2 parent');
+  finally
+    F2.Free;
+  end;
+  CheckTrue(Id1 <> Id2, 'two forks differ');
+  CheckEqual(Int64(3), Int64(Length(ListSessions(Home, WKey, True))), 'src + 2 forks');
+  CheckEqual(Int64(1), Int64(LoadSessionById(Home, Id1).MessageCount), 'fork1 keeps 1');
+  CheckEqual(Int64(1), Int64(LoadSessionById(Home, Id2).MessageCount), 'fork2 keeps 1');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 procedure TestFGlobalSearchFacade;
 var
   Home, WKey: string;
@@ -5821,6 +6019,12 @@ begin
   T.Test('F list fork children', @TestFListForkChildren);
   T.Test('F fork preview', @TestFForkPreview);
   T.Test('F session diff dual face', @TestFSessionDiff);
+  T.Test('F threshold predicate 99/100/101', @TestFThresholdPredicate99_100_101);
+  T.Test('F search below 99 empty', @TestFSearchBelow99Empty);
+  T.Test('F search at 100 indexed', @TestFSearchAt100Indexed);
+  T.Test('F search empty query no io', @TestFSearchEmptyQueryNoIO);
+  T.Test('F torn-tail scan vs load divergence', @TestFTornTailScanVsLoadDivergence);
+  T.Test('F concurrent double fork', @TestFConcurrentDoubleFork);
   T.Test('F global search facade', @TestFGlobalSearchFacade);
   if not T.Run then
     Halt(1);

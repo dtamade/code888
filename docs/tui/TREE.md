@@ -126,9 +126,11 @@ end;
     越界/负根全零）。跨会话对比见 F-series 跨会话 diff 真入口
    （`docs/remediation.md` F-series 章 Wave 4c：`RebuildCrossDiff` 双面 picker→result；
     S43 `ARoot=-1` 冻结纪律限子树搜索域内，不约束跨会话入口）。
+  - **分叉**（FH-D2-①）：动作栏「fork」→ fork picker（候选=当前树用户消息 id 倒序最新在前，↑↓ 不回绕、Enter 经 `ForkRunAtSel` 执行；成功 `efResumeSession` 跳新会话，失败 `efStatusNote` 载 `ForkLastError` 留 picker；空候选诚实 'no targets'，Enter 静默 no-op；Esc 回动作栏选中落 fork）。恒可见（会话级动作）。
+  - **跨会话对比**（FH-D2-①）：动作栏「xdiff」→ 跨 picker（候选=门面 `ListSessionsRecent` 近 12 会话剔除自身与隐藏，↑↓ 不回绕、Enter 一次计算进 result）→ result（统计行 + `=`/`-`/`+` 行 + 无差异空态 'no differences'，与 S44 result 同形；数据源为 `RebuildCrossDiff` 文本面镜像）；result Enter 关模态回动作栏（选中落 xdiff），Esc 两段（result→picker→动作栏）。恒可见（会话级动作）。
   - 动作栏尾部连续隐藏：无失败 → 藏「diff」；单根 → 再藏「locate ✗」
-    （count 值域 7/6/5；无失败双根时 locate@5 显示但为 no-op，对比入口仅 count=7
-    可达——已知产品限制）。
+    （count 值域 9/8/7；无失败双根时 locate@7 显示但为 no-op，对比入口仅 count=9
+    可达——已知产品限制）。全序：copy0/export1/search2/fold3/close4/fork5/xdiff6/locate7/diff8。
 
 ### 3.3 可挖掘方向（清单，按优先级）
 
