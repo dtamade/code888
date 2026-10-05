@@ -44,6 +44,11 @@ uses
   code888.tui.loop.services,
   code888.provider,
   code888.provider.fake,
+  code888.protocol,
+  code888.session,
+  code888.workspace.permission,
+  code888.cli.base,
+  code888.cli.analyze,
   { daemon 夹具（TClient / Client* / PoolClientOpen / TAcceptCfg / ServeAcceptTask
     / GListener / GHome / GTestGates）已提取到共享单元，供 test_daemon 与
     benchmarks/turn/bench_turn 共用，避免第二套。 }
@@ -1414,6 +1419,328 @@ begin
     ClientClose(C);
   end;
   CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'l22 daemon loop exited after shutdown');
+end;
+
+{ L2-A 通道件 E2E（turn 执行形）：同连 create → 通道 UdsAnalyzeTurn 同连暖加载+跑 turn
+  （Reached/Ok 双真，ResultJson 含 `assistant` 串键；fake 缺省同步回，
+  直驱 GPool 未建走同步路）→ 未知 id 即 -32602 硬错（CLI 按 D3 回退本地，
+  不按码退出）；缺席 socket 即 Reached=False（调用方回退本地）。
+  直驱任务三 Accept 定界：种子连接 + turn 通道 + 未知通道各一条。 }
+procedure TestL2AUdsChannelTurnRun;
+const
+  LA_TOKEN = 'sekret-token';
+var
+  C: TClient;
+  I: Integer;
+  Res: TUdsRpcResult;
+  D: TJsonRpcDecodeResult;
+  Root, Asst: TJsonValue;
+begin
+  { 缺席不断言 daemon：无服务器即可判定 }
+  Res := UdsAnalyzeTurn('/tmp/code888-l2a-absent-' + IntToStr(GetTickCount64) + '.sock',
+    '', 's', 'hi');
+  CheckFalse(Res.Reached, 'l2a absent socket not reached');
+  CheckFalse(Res.Ok, 'l2a absent socket not ok');
+  CheckEqual('', Res.ResultJson, 'l2a absent socket no result');
+
+  GUdsPath := '/tmp/code888-l2a-' + IntToStr(GetTickCount64) + '.sock';
+  GHome := '/tmp/code888-l2a-home-' + IntToStr(GetTickCount64);
+  if Exists(GHome) then
+    RemoveAll(GHome);
+  MkdirAll(GHome);
+  Pool.Submit(@ServeUdsDirectTaskAuth);
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  CheckTrue(C.Conn <> nil, 'l2a uds connect retried until ready');
+  if C.Conn = nil then
+    Exit;
+  C.Buf := '';
+  C.Pos := 1;
+  ClientSend(C,
+    '{"jsonrpc":"2.0","id":9,"method":"code888/auth","params":{"token":"' + LA_TOKEN + '"}}');
+  CheckTrue(ClientSend(C,
+    '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"l2a-s1","root":"/tmp"}}') <> '',
+    'l2a seed session created over direct conn');
+  ClientClose(C);
+  { 通道件：turn/run 执行形（每次调用即一条新连接） }
+  Res := UdsAnalyzeTurn(GUdsPath, LA_TOKEN, 'l2a-s1', 'turn me');
+  CheckTrue(Res.Reached, 'l2a channel reached daemon');
+  CheckTrue(Res.Ok, 'l2a channel ok: ' + Res.ErrorMessage);
+  D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","id":"x","result":' + Res.ResultJson + '}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l2a turn decodes');
+  Root := JsonParse(Res.ResultJson).Root;
+  Asst := Root.ObjectGet('assistant');
+  CheckTrue(Asst.IsValid and (Asst.Kind = jnkString), 'l2a turn carries assistant');
+  CheckTrue(Length(Asst.AsStr.ToString) > 0, 'l2a assistant non-empty');
+  { 未知 id → 硬错 -32602（CLI 按 D3 回退本地，不按码退出） }
+  Res := UdsAnalyzeTurn(GUdsPath, LA_TOKEN, 'l2a-nope', 'hi');
+  CheckTrue(Res.Reached and (not Res.Ok), 'l2a unknown id hard error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, Res.ErrorCode, 'l2a unknown id -32602');
+  CheckTrue(Pos('unknown session', Res.ErrorMessage) > 0, 'l2a unknown says unknown session');
+  CheckTrue(Pool.WaitAllTimeout(10000000000), 'l2a direct serve drained');
+end;
+
+{ L2-A CLI 级 E2E（真 CliAnalyze 经真 UDS 进真 daemon turn）：同进程直接调
+  CliAnalyze + 手工 UDS daemon（直驱任务，非 RunCli：config 生命周期当轮
+  CLI 侧未定，见内注）。分家隔离：daemon 家（GHome）与 CLI 家（CliHome）为
+  两个目录——daemon 只读自家，CLI 只写自家，跨家写即污染（由 homes 断言捕获）。
+  桥接：两家 server.auth 同值 0600 + CLI 家 sock symlink 桥向 daemon 真 socket
+  （会话盘分家，发现/鉴权不断；无桥则 CLI 零拨号回退，举证假绿）。
+  run1：CLI 家新 id 经桥拨号暖加载未知 → 回退本地（退出 0，CLI 家落盘 2 条）；
+  分家播种：CLI 家整个会话 dir 拷入 daemon 家同 key 下（两文件）；run2：同 id
+  暖加载命中 daemon 家磁盘真相载入 → turn 经 RPC（退出 0，`UdsStateSnapshot`
+  daemon 家消息 4 条且末条用户消息为 run2 文本 = daemon 真跑了本轮；CLI 家仍
+  2 条 = 零回写，D3 真相对账。任一回退（run2 走本地）都写 CLI 家→ CLI 家变
+  4 条，零回写断言即红）。
+  直驱任务四 Accept 定界：探活空连 + run1 同连两阶段 + run2 同连两阶段 +
+  校验快照各一条（探活连即关，不发帧，accept 照计）。 }
+procedure ServeUdsDirectTaskAuthL2A;
+var
+  LUds: ITcpListener;
+  C: ITcpStream;
+  K: Integer;
+begin
+  LUds := UnixListen(GUdsPath);
+  try
+    for K := 1 to 4 do
+    begin
+      C := LUds.Accept;
+      if C <> nil then
+        ServeAgentConnection(C, GHome, GTestGates, 'sekret-token');
+    end;
+  finally
+    LUds.Close;
+  end;
+end;
+
+procedure TestL2AAnalyzeViaDaemonRpc;
+const
+  LA_TOKEN = 'sekret-token';
+  LA_SESS = 'l2a-cli-1';
+  LA_RUN1 = 'first hello';
+  LA_RUN2 = 'second hello';
+var
+  PC: TClient;
+  I, Rc1, Rc2, J: Integer;
+  Sess: TSession;
+  Msg: TMessage;
+  LastUser: string;
+  OldHome, OldPw: string;
+  Res: TUdsRpcResult;
+  D: TJsonRpcDecodeResult;
+  Root: TJsonValue;
+  CliHome, CliKey, SrcDir, DstDir: string;
+  Entries: TDirEntryArray;
+  Copied: Integer;
+begin
+  GHome := '/tmp/code888-l2a-dmn-' + IntToStr(GetTickCount64);
+  if Exists(GHome) then
+    RemoveAll(GHome);
+  MkdirAll(GHome);
+  GUdsPath := GHome + '/codeServer888.sock';
+  CliHome := '/tmp/code888-l2a-cli-' + IntToStr(GetTickCount64);
+  if Exists(CliHome) then
+    RemoveAll(CliHome);
+  MkdirAll(CliHome);
+  { 桥接：两家 server.auth 同值 0600（CLI 经 CliHome 文件取 token，env 先清
+    以文件为准）；CLI 家 sock 以 symlink 桥向 daemon 真 socket——会话盘分家，
+    发现/鉴权不断（否则 CLI 发现走 CliHome.sock 缺席，run1/run2 均零拨号回退，
+    daemon 家恒 2 条，举证即假绿）。 }
+  WriteFileText(GHome + '/server.auth', 'sekret-token');
+  Chmod(GHome + '/server.auth', TFilePermission(PermOwnerRead or PermOwnerWrite));
+  WriteFileText(CliHome + '/server.auth', 'sekret-token');
+  Chmod(CliHome + '/server.auth', TFilePermission(PermOwnerRead or PermOwnerWrite));
+  OldHome := GetEnv('CODE888_HOME');
+  OldPw := GetEnv('CODE888_SERVER_PASSWORD');
+  SetEnv('CODE888_HOME', CliHome);
+  SetEnv('CODE888_SERVER_PASSWORD', '');
+  try
+    Pool.Submit(@ServeUdsDirectTaskAuthL2A);
+    PC.Conn := nil;
+    for I := 1 to 100 do
+    begin
+      try
+        PC.Conn := UnixConnect(GUdsPath);
+        Break;
+      except
+        on E: ENetworkError do
+          TSleep.ForDuration(TDuration.FromMilliseconds(20));
+      end;
+    end;
+    CheckTrue(PC.Conn <> nil, 'l2a-cli daemon up in time');
+    if PC.Conn = nil then
+      Exit;
+    PC.Buf := '';
+    PC.Pos := 1;
+    ClientClose(PC);
+    Symlink(GUdsPath, CliHome + '/codeServer888.sock');
+    { run1：经桥拨号，daemon 家新 id 暖加载未知 → 回退本地（nil config；ACfg
+      生命周期归被调方，本测试传 nil 无双重释放；耗 daemon 一 Accept） }
+    Rc1 := CliAnalyze([LA_RUN1], csmSessionId, LA_SESS, nil, 'plain', False,
+      [], [], '', '', '', False, ppUnspecified, False, False);
+    CheckEqual(Int64(0), Int64(Rc1), 'l2a-cli run1 fallback ok');
+    CliKey := EncodeWorkspaceKey(GetCwd);
+    Sess := LoadSessionById(CliHome, LA_SESS);
+    try
+      CheckEqual(Int64(2), Int64(Sess.MessageCount), 'l2a-cli run1 local persisted turn');
+    finally
+      Sess.Free;
+    end;
+    { 分家播种：CLI 家会话 dir 整体拷入 daemon 家同 key（两文件；只读拷贝，
+      不碰 daemon 家其余；daemon 侧暖加载即见磁盘真相） }
+    SrcDir := SessionPersistPath(CliHome, CliKey, LA_SESS);
+    DstDir := SessionPersistPath(GHome, CliKey, LA_SESS);
+    MkdirAll(DstDir);
+    Entries := ReadDir(SrcDir);
+    Copied := 0;
+    for J := 0 to High(Entries) do
+    begin
+      if Entries[J].IsDir then
+        Continue;
+      if CopyFile(SrcDir + '/' + Entries[J].Name, DstDir + '/' + Entries[J].Name) >= 0 then
+        Inc(Copied);
+    end;
+    CheckEqual(Int64(2), Int64(Copied), 'l2a-cli seeded meta+events');
+    { run2：同 id 暖加载命中 daemon 家磁盘真相 → turn 经 RPC }
+    Rc2 := CliAnalyze([LA_RUN2], csmSessionId, LA_SESS, nil, 'plain', False,
+      [], [], '', '', '', False, ppUnspecified, False, False);
+    CheckEqual(Int64(0), Int64(Rc2), 'l2a-cli run2 rpc ok');
+    { daemon 家：消息 4 条（载入 2 + 新 turn 2）且末条用户消息为 run2 文本
+      （同一连接内 turn 落盘；回退本地写的是 CLI 家，daemon 家恒 2，
+      任一回退此处即红） }
+    Res := UdsStateSnapshot(GUdsPath, LA_TOKEN, LA_SESS);
+    CheckTrue(Res.Reached and Res.Ok, 'l2a-cli verify reached: ' + Res.ErrorMessage);
+    D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","id":"x","result":' + Res.ResultJson + '}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l2a-cli verify decodes');
+    Root := JsonParse(Res.ResultJson).Root;
+    CheckEqual(Int64(4), Root.ObjectGet('messages').AsInt, 'l2a-cli daemon ran the turn');
+    { 归属文本：daemon 家末条用户消息即 run2（经 LoadSessionById 读 daemon 家，
+      CLI 家同 id 别名不干扰——daemon 家恒 4 条恒定） }
+    LastUser := '';
+    Sess := LoadSessionById(GHome, LA_SESS);
+    try
+      for I := Sess.MessageCount - 1 downto 0 do
+      begin
+        Msg := Sess.GetMessage(I);
+        if (Msg.Role = mrUser) and (Length(Msg.Parts) > 0) then
+        begin
+          LastUser := Msg.Parts[0].Text;
+          Break;
+        end;
+      end;
+    finally
+      Sess.Free;
+    end;
+    CheckEqual(LA_RUN2, LastUser, 'l2a-cli run2 text landed in daemon home');
+    { CLI 家仍 2 条（RPC 零回写；回退本地则变 4，此处即红） }
+    Sess := LoadSessionById(CliHome, LA_SESS);
+    try
+      CheckEqual(Int64(2), Int64(Sess.MessageCount), 'l2a-cli run2 wrote nothing to cli home');
+    finally
+      Sess.Free;
+    end;
+    CheckTrue(Pool.WaitAllTimeout(10000000000), 'l2a-cli direct serve drained');
+  finally
+    SetEnv('CODE888_HOME', OldHome);
+    SetEnv('CODE888_SERVER_PASSWORD', OldPw);
+  end;
+end;
+
+{ L2-A CLI 级硬错 E2E（真 CliAnalyze 经真 UDS，直驱任务）：daemon 持
+  'sekret-token'，CLI 家 server.auth 写错 token（env 先清，文件为准）→
+  auth fail-fast：bare + plain 必 dial（gate 开）→ 终态 -32001 → 退出 2，
+  且本地无会话副作用（回退即建盘，LoadSessionById 必仍缺席）；json 同错
+  token → gate 关零拨号 → 退出 0（拨号即撞 -32001 回 2）。
+  直驱任务两 Accept 定界：探活空连 + bare 错 token 尝试各一条。 }
+procedure ServeUdsDirectTaskAuthHard;
+var
+  LUds: ITcpListener;
+  C: ITcpStream;
+  K: Integer;
+begin
+  LUds := UnixListen(GUdsPath);
+  try
+    for K := 1 to 2 do
+    begin
+      C := LUds.Accept;
+      if C <> nil then
+        ServeAgentConnection(C, GHome, GTestGates, 'sekret-token');
+    end;
+  finally
+    LUds.Close;
+  end;
+end;
+
+procedure TestL2AAnalyzeHardErrorNoFallback;
+const
+  LA_TOKEN = 'sekret-token';
+var
+  PC: TClient;
+  I, RcHard, RcJson: Integer;
+  Sess: TSession;
+  FellBack: Boolean;
+  OldHome, OldPw: string;
+begin
+  GHome := '/tmp/code888-l2a-hard-' + IntToStr(GetTickCount64);
+  if Exists(GHome) then
+    RemoveAll(GHome);
+  MkdirAll(GHome);
+  GUdsPath := GHome + '/codeServer888.sock';
+  OldHome := GetEnv('CODE888_HOME');
+  OldPw := GetEnv('CODE888_SERVER_PASSWORD');
+  SetEnv('CODE888_HOME', GHome);
+  SetEnv('CODE888_SERVER_PASSWORD', '');
+  try
+    Pool.Submit(@ServeUdsDirectTaskAuthHard);
+    PC.Conn := nil;
+    for I := 1 to 100 do
+    begin
+      try
+        PC.Conn := UnixConnect(GUdsPath);
+        Break;
+      except
+        on E: ENetworkError do
+          TSleep.ForDuration(TDuration.FromMilliseconds(20));
+      end;
+    end;
+    CheckTrue(PC.Conn <> nil, 'l2a-hard daemon up in time');
+    if PC.Conn = nil then
+      Exit;
+    PC.Buf := '';
+    PC.Pos := 1;
+    ClientClose(PC);
+    WriteFileText(GHome + '/server.auth', 'wrong-token');
+    Chmod(GHome + '/server.auth', TFilePermission(PermOwnerRead or PermOwnerWrite));
+    { bare 必 dial → -32001 → 2，不回退（回退即本地建盘） }
+    RcHard := CliAnalyze(['hard hello'], csmSessionId, 'l2a-hard-1', nil, 'plain', False,
+      [], [], '', '', '', False, ppUnspecified, False, False);
+    CheckEqual(Int64(2), Int64(RcHard), 'l2a-cli wrong token hard error -> 2');
+    FellBack := True;
+    try
+      Sess := LoadSessionById(GHome, 'l2a-hard-1');
+      Sess.Free;
+    except
+      on E: ESessionNotFound do
+        FellBack := False;
+    end;
+    CheckFalse(FellBack, 'l2a-cli hard error left no local session');
+    { json 零拨号 → 本地 0（拨号即撞 -32001 回 2） }
+    RcJson := CliAnalyze(['json hello'], csmSessionId, 'l2a-hard-1', nil, 'json', False,
+      [], [], '', '', '', False, ppUnspecified, False, False);
+    CheckEqual(Int64(0), Int64(RcJson), 'l2a-cli json forces local, no dial');
+    CheckTrue(Pool.WaitAllTimeout(10000000000), 'l2a-hard direct serve drained');
+  finally
+    SetEnv('CODE888_HOME', OldHome);
+    SetEnv('CODE888_SERVER_PASSWORD', OldPw);
+  end;
 end;
 
 { L2-3 通道件 E2E（state 快照形）：同连 create + turn（fake 缺省同步回
@@ -4178,6 +4505,9 @@ begin
   T.Test('uds control + shutdown', @TestDaemonUdsControl);
   T.Test('L2 uds channel state list + status (codeServer888 L2)', @TestL2UdsChannelStateList);
   T.Test('L2-2 uds channel session export (codeServer888 L2)', @TestL22UdsChannelSessionExport);
+  T.Test('L2-A uds channel turn run (codeServer888 L2-A)', @TestL2AUdsChannelTurnRun);
+  T.Test('L2-A analyze via daemon rpc (codeServer888 L2-A)', @TestL2AAnalyzeViaDaemonRpc);
+  T.Test('L2-A analyze hard error no fallback (codeServer888 L2-A)', @TestL2AAnalyzeHardErrorNoFallback);
   T.Test('L2-3 uds channel state snapshot (codeServer888 L2)', @TestL23UdsChannelStateSnapshot);
   T.Test('L3 dual-end approval race (codeServer888 L3 S2 daemon)', @TestL3DualEndApprovalRace);
   T.Test('L3 dual-end same-session queue (codeServer888 L3 S1 daemon)', @TestL3DualEndSameSessionQueue);

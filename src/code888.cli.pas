@@ -269,6 +269,9 @@ var
   Err: TStringArray;
   ToolsWanted: Boolean;
   LspStdio: Boolean;
+  LocalWanted: Boolean;
+  LocalSeen: Boolean;
+  ExplicitConfig: Boolean;
   FmtSeen: Boolean;
   Fmt: string;
   AllowCls, DenyCls: TPClassSet;
@@ -282,6 +285,9 @@ begin
   Cfg := nil;
   ToolsWanted := False;
   LspStdio := False;
+  LocalWanted := False;
+  LocalSeen := False;
+  ExplicitConfig := False;
   Fmt := 'plain';
   FmtSeen := False;
   AllowCls := [];
@@ -298,6 +304,13 @@ begin
     A := Args[I];
     if A = '--tools' then
       ToolsWanted := True
+    else if A = '--local' then
+    begin
+      if RejectIfDuplicate(LocalSeen, 'duplicate --local') then
+        Exit(1);
+      LocalWanted := True;
+      LocalSeen := True;
+    end
     else if A = '--stdio' then
       LspStdio := True
     else if A = '--format' then
@@ -415,6 +428,7 @@ begin
       Inc(I);
       try
         Cfg := TConfig.Create(Args[I]);
+        ExplicitConfig := True;
       except
         on E: EConfigError do
         begin
@@ -520,6 +534,11 @@ begin
   if ToolsWanted and not (Cmd in [ccAnalyze, ccServerLsp, ccServerDaemon]) then
   begin
     WriteLn(StdErr, 'error: --tools is only supported by analyze, server lsp and server daemon');
+    Exit(1);
+  end;
+  if LocalWanted and (Cmd <> ccAnalyze) then
+  begin
+    WriteLn(StdErr, 'error: --local is only supported by analyze');
     Exit(1);
   end;
   if ProvSeen and (Cmd <> ccAnalyze) then
@@ -631,7 +650,7 @@ begin
     ccAnalyze:
       Exit(CliAnalyze(Rest, SessMode, SessId, Cfg, Fmt, ToolsWanted,
         AllowCls, DenyCls, ReqProfile, ReqSandbox, ReqProvider,
-        ProvSeen, ProfileParsed));
+        ProvSeen, ProfileParsed, LocalWanted, ExplicitConfig));
     ccServerLsp:
       Exit(CliServerLsp(Rest, Cfg, LspStdio, ToolsWanted));
     ccServerDaemon:
