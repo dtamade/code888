@@ -2561,7 +2561,7 @@ core-worktree 每 Q 独立执行（以 core worktree 内 `core/AGENTS.md` + `cor
 ## Deviations（执行偏离单节，唯一偏离记录处）
 
 - D1（T-E8 范围收敛，事实依据优先）：Q2 独立 core worktree 取消。core 侧引擎自保面（`platform_process_set_self_oom_score_adj`）与子进程面（`spawn_opts.OomScoreAdj`）已有声明并经 L6 落地验证，缺的只是门面转发与本仓启动链调用。独立 Q2 worktree 将重复造面，违反最小加法。Q2 余量并入 T-E9 消费（门面转发 + 启动链 1 次调用 + doctor 真值），core 侧零新增。Plan T-E8 标记为被事实收敛，不再开 worktree。
-- D2（合流阻塞下的 T-E9 先行消费，用户未确认合流）：core main 有他人未提交改动且用户未确认合流，按“不碰脏主仓”安全基线，Q1 分支（`task/cpuquota-20261005` 提交 `4141c800b4`，deep 38/38 零泄漏）保持已验未合，pin 文件暂不跟进；T-E9 本仓消费（窄片尾部 + BuildExecCtx 盖入 + pre-spawn 拒 + ExecRun→core + daemon 单源 + doctor 真值 + 引擎一次）已按 Q1 落定 API 全量实施，验证经 `NEXTPAS_CORE=<q1-worktree>/core` 覆盖走读真实 spawn 面。pin 跟进 + 合流待总控确认后收尾，不伪造 main 状态。
+- D2（合流已执行，用户已授权）：core main 有他人未提交改动（`tui.canvas.view` 2 文件 + 未跟踪 `core-*` 3 目录）与 Q1 零文件重叠，用户授权后以 `--ff-only` 合流 Q1（`b1bf60c983`→`4141c800b4`），他人脏改动原样保留；pin 已跟进 `4141c800b4dc5ca0378a57d35cc07db05e2ba3f9/date=2026-10-05`；T-E9 本仓消费（窄片尾部 + BuildExecCtx 盖入 + pre-spawn 拒 + ExecRun→core + daemon 单源 + doctor 真值 + 引擎一次）按 Q1 落定 API 全量实施，验证改走 pin 默认源重跑。
 - D3（ram=unknown 诚实标注，不属目标范围）：本机 cgroup v1（无 `memory.max`/`cpu.max`），core `os.procinfo` 只读 v2，doctor `ram=unknown budget=unknown` 为诚实分支（既有 T-E5 设计），非回归；v1 读取属 core 侧后继，不在本目标内立项。
 
 本章为 M14-L6 第二程最终版本（D1/D2 生效后），无其他已知遗漏、冲突或无法执行项，可直接按波执行。
