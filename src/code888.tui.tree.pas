@@ -111,7 +111,9 @@ function TuiSearchTree(const ATree: TResponseTree; ARoot: Integer;
   搜索=文本语义）；SearchText/FirstLine/块区间/正文不参与；隐式根自身不产生
   记录（其 rkTool 照常参与）。
   算法=公共前后缀剥离 + 中缀 LCS DP（Int32 全表 O(nm)，n·m 以 Int64 计）；
-  中缀 n·m>1_000_000（≈4MB）→ 降级『左删+右增』零虚假 =（近似）；
+  中缀 n·m>1_000_000（≈4MB）→ 降级『左删+右增』零虚假 =（近似；阈值与
+  session.export.SessionDiffStrings 同值同语义，互链见 session CONTRACT
+  FH-F：域不同故各一实现，不合并不改值）；
   输出左序（doKeep/doDrop 的 Node=左侧 Nodes 下标、doAdd=右侧）；
   记录数≤左n+右m；ALeft/ARight 任一 <0 或 ≥NodeCount → Default 全零且 V 零写入；
   V 容量不足写保护截断、返回总数 }

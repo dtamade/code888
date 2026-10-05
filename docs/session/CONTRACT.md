@@ -166,7 +166,7 @@ $CODE888_HOME/sessions/<workspace-key>/<session-id>/
 
 - 位置：`sessions/<workspace-key>/index.json`（`{version:1, entries:[<meta.json 同形>]}`；单源 `code888.session.index`）。
 - 真源不动：`meta.json` 仍唯一真相；索引为派生缓存（可删、可重建；旧档无索引自动重建）。
-- 增量：`SessionIndexUpdate` 单 peek 单 upsert；读侧缺失/版本错/损坏即 `SessionIndexRebuild`（`ListSessions` 真源 + 回写）。
+- 增量：`SessionIndexUpdate` 单 peek 单 upsert；读侧缺失/版本错/损坏即 `SessionIndexRebuild`（`ListSessions` 真源 + 回写）。写路径结论（FH-C）：读侧重建即够用——本轮生产零 `SessionIndexUpdate` 调用为设计状态（fork/新建会话后读侧按需重建；增量更新保留供门测与后继优化调用，不删）。
 - 实测（500 会话本机）：直接扫 321ms/20 轮 vs 索引 310ms/20 轮——同量级（索引当前为“正确性 + 外置派生 + 损坏自愈”件，`index.json` 单 JSON 整读整写，解析开销与逐 meta 同源；10 万行 <16ms 级定位列后继：真分页/mmap/增量 diff，不改真源）。
 
 ### 6.3 持久化 API 边界（已实现）
@@ -208,6 +208,25 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - **Bind/UnbindWorktree** → `workspace_changed` Event；Load `ApplyBindFromEvents` 恢复绑定  
 - **Hidden**：meta.`hidden`；`ListSessions`/`FindRecent` 默认过滤（对标 grok `is_hidden`）  
 - **ForkSession（刀 18）**：物理复制父 `events.jsonl` 到分支点（含）为新会话；事件保留原 id/ts（可审计）；新会话内存状态经 `LoadSessionById` 重载——events 单一真源重建，与 Load 路径一致；同父 WKey 桶（父实际 workspace key）；分支点缺失 → `ESessionOpFailed`；源轨含非许可 kind（未知相位）→ `ESessionOpFailed`（白名单 `IsForkAdmittedKind` = 已知相位谓词，未知 kind 不默许携带）
+- **F-series 分支查询/预览/命名 fork（`code888.session.core`，FH-B 签名节；TUI 经门面取用，不直连 core）**：
+  ```pascal
+  function ForkSessionEx(const AHome, ASourceId, ABeforeMessageId, ATitle: string): TSession; // ATitle='' 即 Src.Title+' (fork)'；旧三参 ForkSession 薄转发，server/CLI 零改
+  function ForkPreview(const AHome, ASourceId, ABeforeMessageId: string; out P: TForkPreview): Boolean; // 零写盘；与 ForkSession 同错字面，不抛错，以 Boolean+Err 返回；TForkPreview{Found,Keep,Total,Admitted,Bytes,Err}
+  function ListForkChildren(const AHome, AWorkspaceKey, AParentId: string): TSessionMetaArray; // 同桶 parent 链一跳，含隐藏；读侧抽出供归档/分支列表复用
+  procedure CollectForkDescendants(const AMetas: TSessionMetaArray; const ASeedId: string; out AIds: TStringArray); // 单快照 fixpoint，与归档 BFS 同序；结果含 Seed 自身
+  function SessionEventScanLines(const ALines: TStringArray; const ABeforeMessageId: string; AEnforceAdmitted: Boolean): TSessionScanResult; // 行扫描零写盘不抛错，由调用方定失败语义；TSessionScanResult{Outcome:ssoOk/ssoBadJson/ssoKindRejected,Keep(物理行 1-based 含空白),Total(非空行数),ErrLine,Err}
+  function SessionEventPrefixBody(const ALines: TStringArray; AKeep: Integer): string; // 行原文逐行 + #10，空白行保留，与 Keep 同口径
+  ```
+  不变量：预览与执行同错字面（`not found/rejects kind/no events` 三前缀）；fork 写侧经 core，TUI 只读预览经门面；白名单谓词作调用前断言（见 §6.6.1）。书面分歧（FH-F G12 结论，2026-10-05；二选一取书面分歧）：fork 扫描保持严格语义（遇坏行即止：坏行在分支点之前即 `ssoBadJson→SessionCorrupt`，坏行在分支点处/前即分支点不可达 `not found`），与 `LoadEventsFromDisk` 的 W1 torn-tail 愈合（尾行截断形 + 文件不以换行结尾即丢尾自愈）有意分歧——Load 是读恢复（丢 torn 保可用），fork 是写复制（坏字节进新会话即污染真源，宁失败不复制）；门测 `F torn-tail scan vs load divergence`（同文件 Load 绿 + Preview/Fork 红 + 无残留）；用户指引：fork 报坏行/`not found` 且已知崩溃半写时，先 resume 该会话（Load 自愈落盘）再 fork。并发语义：同源并发双 fork 各得新 id + parent 同源 + 互不覆盖（串行双调门测 `F concurrent double fork`；真并发不加锁，`WriteAtomic` per-session 新目录天然无冲突）。诚实结论（FH-E，docs-only 二选一取后者）：会话数 <100（`kFtsIndexUseThreshold` 未达）时全局搜索经 `Fallback` 回退为本会话逐行召回（门测 `F search below 99 empty` + `f-search-run-below-threshold-source`）；计数行不区分会话/节点源（`PhaseText` 五分支门测锁定）；改计数文案区分源另立项。
+- **F-series 双会话比较（`code888.session.export`，FH-B 签名节；结构 tool 名序列 + 文本消息序列双面，独立 LCS）**：
+  ```pascal
+  function SessionDiffStrings(const ALeft, ARight: array of string; out AStats: TSessionCompareStats): TSessionCompareItems; // 公共前后缀剥离 + 中缀 DP，n·m>1e6 降级左删+右增；与 tui.tree.TuiDiffSubtree 同形域不同故各一实现（阈值互链见 FH-F）
+  function SessionToolNames(const AHome, ASessId: string; out ANames: TStringArray; out AErr: string): Boolean; // 空名跳过；fail-closed
+  function SessionMessageTexts(const AHome, ASessId: string; out ATexts: TStringArray; out AErr: string): Boolean; // 一消息一条（多 pkText 以 #10 拼接）；消息轨内存窗口径
+  function SessionCompareSessions(const AHome, AIdA, AIdB: string; out AToolStats, ATextStats: TSessionCompareStats; out AToolItems: TSessionCompareItems; out ATextItems: TSessionCompareItems; out AErr: string): Boolean; // 双面独立提取 + 独立 LCS；任一失败即 False + Err，无半输出
+  function SessionCompareSessionsByTexts(const AHome: string; const ATextsA: array of string; const AOtherId: string; out AToolStats, ATextStats: TSessionCompareStats; out AToolItems: TSessionCompareItems; out ATextItems: TSessionCompareItems; out AErr: string): Boolean; // 本树文本 vs 他会话文本（跨会话 diff 数据源；TSessionCompareOp=scoKeep/scoDrop/scoAdd，TSessionCompareStats{Total,Kept,Dropped,Added}）
+  ```
+  不变量：任一提取失败即 `False + AErr`，无半输出；消息轨为内存窗口径 2000（与 meta 同口径）。自比语义：工具面全零（无工具调用时）+ 文本面全 keep（序列相等）；无差异空态由调用方经 `Total=Kept`（`Dropped+Added=0`）画 `'no differences'`（TUI S44 同文案；门测 `F cross-diff self-empty`）。
 - **DeleteSession**：硬删会话目录（不碰 worktree 物理树）  
 - **CountEventLinesOnDisk**：磁盘非空行探针；**DiskHasMoreEvents 按全量语义**：优先 `meta.event_count`（=`FEventTotal`）>`ALoaded`，meta 缺失/损坏才回退行数探针；`ALoaded` 应传全量口径（meta/`FEventTotal`/WAL 行数），**禁传内存窗口 `EventCount` 作总数比较**（截窗会话会误判历史完整性）
 - **只读 cursor（R3 L1a，`code888.session.cursor`）**：`SessionEventCursorFind` 仅 `ReadFileLines` + `TryEventFromJSON` + payload `id` 比对，零写盘（不截盘、不愈合 torn-tail）；返回命中行的磁盘物理行号（含空白行计数，与 `ForkSession` Keep 同口径），未找到/空参/非法 id/缺文件/读异常即 `0` 不抛；遇坏行即止（返回已见前缀，未见即 `0`），严格坏行语义仍走 `ForkSession`/`LoadSession` 的 `ESessionCorrupt(line)` 路径；行号非内存窗口下标，窗口外 id 仍可定位  
@@ -307,7 +326,7 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - state_db 类二级索引（可学 codex，等列表规模需要再加）  
 - CLI 旗标语义已 **D23** 冻结（见 [`../cli/CONTRACT.md`](../cli/CONTRACT.md) §6）；本模块提供 Load/List/「最近」序（`meta.json` 更新时间）  
 - 按**标题**模糊 resume（grok 能力）**后移**
-- 真指针 fork（`history_base` + 环 lineage 防环）与冷 `.zst` 压缩**后移**：本轮 fork 保持物理复制（O(n)，跨 root 简单），meta `parent_session_id` 溯源保留；白名单谓词作调用前断言
+- 真指针 fork（`history_base` + 环 lineage 防环）与冷 `.zst` 压缩**后移**：本轮 fork 保持物理复制（O(n)，跨 root 简单），meta `parent_session_id` 溯源保留；白名单谓词作调用前断言。fork/搜索/对比生产硬化单源见 `docs/remediation.md` F-series 章（FH-series；含分支查询/预览/命名 fork/双面比较/简表门面签名节索引，见本文件 §6.3/FH-B、§6.6.2/FH-C）。
 - 增量追尾重放（`LoadEventsSince/ApplyEventsSince` 真实现）**后移**：server 跨连接 reload 判定保持 `CountEventLinesOnDisk` 全量口径（W1 口径冻结），预留接口形状不变
 - 真分页/mmap/增量 diff 索引**后移**：`index.json` 保持整读整写派生缓存（正确性 + 自愈件）；`content_hash` 去重与独立 FTS crate（租约/bootstrap）后移
 - opencode 三段式 revert（stage/clear/commit preview）**后移**：本轮保持 `RollbackTurns/RollbackTo` + pre-rollback 点
@@ -345,6 +364,20 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - 打分 `FtsScoreBM25Lite(ATermFreq, ADocLen, AAvgLen, ADocCount, ADocFreq)`（pure，无 `Math` 依赖）：BM25-lite 对数无关线性近似（`k1=1.2, b=0.75` 单源常量；`idf=(N-df+0.5)/(df+0.5)`，`lenNorm=1-b+b*dl/avg`，`score=idf*(tf*(k1+1))/(tf+k1*lenNorm)`；非法输入（`tf<=0`/负数/零平均）即 0，不抛）。非完整 BM25（无 `ln`，不断言跨实现可比），仅作召回排序启发。
 - 损坏重建谓词（pure）：`FtsNeedsRebuild(AVersion, AExpectedVersion, AParseOk)` = `(AVersion <> AExpectedVersion) or (not AParseOk)`；`SessionIndexList` 既有“读失败即 `SessionIndexRebuild`”分支与该谓词同真值（旧档无索引自动重建不变）。
 - 召回与定位阈：`kFtsRecallMax = 50`（`FtsCapHits(ATotal)` 上帽）；`kFtsIndexUseThreshold = 100`（`FtsShouldUseIndex(ASessionCount)` = `>= 100` 时走索引路径，否则直扫亦可；阈值仅作调用方选路建议，不改真源）。
+- 简表门面双通道（FH-B 签名节；去留/分工冻结见 remediation FH 章 FH-C，本节只记事实）：
+  ```pascal
+  function TrySessionFindBrief(const AHome, AWorkspaceKey, AQuery: string; AIncludeHidden: Boolean; out Err: string): TSessionBriefArray; // 经 SessionIndexFind（index.json 派生缓存，缺失/损坏自动重建）；空 home/key 即 Err；生产调用方 server.presence
+  function SessionFindBrief(const AHome, AWorkspaceKey, AQuery: string; AIncludeHidden: Boolean = False): TSessionBriefArray; // 兼容保留：经 Try 转发，Err 转 ESessionOpFailed；空数组且不抛=成功无命中
+  function GlobalSearchSessionHits(const AHome, AWorkspaceKey, AQuery: string): TGlobalSearchSessionHits; // 经 CollectSearchMatches（ListSessions 单快照 + SessionMetaMatchesQuery 内存过滤，不读 index.json）；阈值未达/空参即 nil（调用方回退 Fallback）；失败抛 ESessionOpFailed；生产调用方 TUI nodemodal.GlobalSearchFetchIds
+  function GlobalSearchSessionBriefs(const AHome, AWorkspaceKey, AQuery: string; out Err: string): TSessionBriefArray; // 与 Hits 同快照同谓词同帽同隐藏口径，只增三字段投影（id/title/updated；TSessionBriefArray）；Err<>''=失败
+  ```
+  不变量：两通道匹配谓词同源（`SessionMetaMatchesQuery`，Needle 由调用方预折叠 `LowerCase(Trim)`；空 needle 即 True；隐藏由调用方按需过滤）；`SessionIndexFind` 空 query 即全量索引列表（无帽，调用方自负）；`FtsTokenize/FtsScoreBM25Lite` 生产零调用方（去留见 FH-C）。折叠口径对照表（FH-E）：
+  | 面 | 函数 | 折叠口径 | 例 |
+  |----|------|----------|----|
+  | meta | `SessionMetaMatchesQuery`（id/title） | FPC `LowerCase` ASCII 形（CJK 逐字节透传可命中；ß 不折 ss；NFD 不归一） | `BASH→bash` 命中；`STRASSE→2`（含 `strasse lower`）；CJK 子串可命中 |
+  | 回退 | `GlobalSearchFallback`（逐行） | 同 meta（`LowerCase(Trim)+Pos`，上限 `FtsCapHits`） | 同上（门测 `f-search-fallback-fold`） |
+  | 树内 | `TuiSearchTree`（SearchText 全文） | core `text.unicode.UTF8ToLower` 逐码位 simple lowercase + 连续子串（`test_tree` 钉 ß≠ss/NFD miss/CJK；ASCII 快速路径等价） | 树内为准（S43）；meta/回退未达 Unicode 级为书面差异（标题/行级召回 vs 全文级定位，阈值下“全局搜索”实为本会话召回，见 FH-E 诚实结论） |
+- 去留冻结（FH-C 结论，2026-10-05；三选一取 ③ 书面保留，无第四态）：`FtsTokenize/FtsScoreBM25Lite` 保留为死代码——保留原因：分词/打分语义待 core 全文分词 facade（bridge §6.10 GQ1）到位后一次性接线，本轮不动召回语义；调用方：门测（`test_session` Tokenize/Score 四用例）+ 本节文档；解冻条件：core 出分词 facade 或召回改排序（另立项，同步改门测 + bench + 本节）。`SessionIndexFind`（index.json 缓存路，server.presence 消费）与 `CollectSearchMatches`（真源单快照路，TUI 消费）书面分工保留：前者服务 server 侧 presence 快查（缓存可删，缺失/损坏读侧重建），后者服务 TUI 全局搜索（阈值选路 + 回退）；两者匹配谓词同源（`core.SessionMetaMatchesQuery`），互链注释见三处实现（core.pas 声明处 + index.pas 引用处 + session.pas 门面处）。写路径结论：读侧重建即够用——`SessionIndexList` 缺失/版本错/损坏自动重建，本轮生产零 `SessionIndexUpdate` 调用为设计状态（增量更新保留供门测与后继优化调用，不删）。
 
 ### 6.6.3 两遍压缩纯切片（K7；`code888.session.index` 单源，`runtime.compact` 语义不动）
 

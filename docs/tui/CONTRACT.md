@@ -647,6 +647,20 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 > （独立搜索行模态关仍画 + 后缀取 `Hits[Sel]` 所见即所跳）；
 > 仅 `Esc` arm 段位次序保持现行。旧节文字保留作历史，语义以后节为准
 > （与 §16 / `U1-search.md` 后节取代体例一致）。
+- **F-series fork/cross-diff 入口签名（`code888.tui.session.nodemodal`，FH-B 签名节；生产接线状态见 remediation FH 章 FH-D2，本节只记签名）**：
+  ```pascal
+  procedure RebuildForkCands; // 当前树用户消息 id 倒序（最新在前）；空树/无用户消息即空
+  function ForkCandidateCount: Integer; function ForkCandidates(out V: array of string): Integer; function ForkSelIndex: Integer;
+  function ForkRun(const AHome, AWorkspaceKey: string; AIndex: Integer; const ATitle: string; out AEffects: array of TTuiEffect): Boolean; // 候选下标→message id→ForkPreview→ForkSessionEx 命名 fork；失败 fail-closed 留原会话（Err 显式化见 FH-D），成功且会话 id 有效即 efResumeSession 跳新会话；调用方必须传 ≥1 长 AEffects（空数组腿语义见 FH-D）
+  procedure RebuildCrossDiff(const AHome, AWorkspaceKey, AOtherId: string); // 结构 rkTool + 文本双面；他会话坏/空即空结果 + 统计全零，不抛；结果以内层文本面为准（TuiDiffItem 数组），结构面只计数
+  function CrossDiffItemCount: Integer; function CrossDiffStats: TSessionDiffStats; function CrossDiffOther: string; function CrossDiffRows(out V: array of string): Integer;
+  procedure SetCurrentSessionId(const AId: string); // 空串不覆盖；跨会话跳转选中自身时空转
+  // FH-D2-① 键路装配（动作栏 fork5/xdiff6 → picker→执行/结果；游标走模态态纯面）：
+  // procedure AfterModalAction(const AHome, AWorkspaceKey: string; AAct: Integer); // taModalAction 分发后装配（fork 候选+镜像 / cross 候选经 ListSessionsRecent）
+  // procedure ForkRunAtSel(const AHome, AWorkspaceKey: string; out AEffects: array of TTuiEffect); // 游标位→ForkRun；成功 efResumeSession，失败 efStatusNote 载 ForkLastError
+  // procedure CrossBuildAtSel(const AHome, AWorkspaceKey: string); // 游标位→RebuildCrossDiff→X 结果视图；procedure CrossJumpToSel(out AEffects: array of TTuiEffect); // 关模态回动作栏
+  ```
+  不变量：TUI fork 写侧只经 `ForkSessionEx`（core），读侧只经门面只读；键路永不抛（失败记因，见 FH-D）。动作栏：`copy0/export1/search2/fold3/close4/fork5/xdiff6/locate7/diff8`（`kModalActCount=9`；尾部隐藏规则不变，值域 9/8/7；fork/xdiff 恒可见）。
 
 ## 27. U2 后台 worker 决策与 U3 启动消毒（2026-09-30 落地；§26 后追加，只增不改旧节）
 
@@ -1071,6 +1085,8 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - **门测**：`test_session` +3（`global-search-map-to-nodes`/
   `global-search-mapped-no-result`/`global-search-mapped-jump`；旧 U1 七项保留）；
   Q10 矩阵行（跳转/无结果/回退/三态）全绿。
+- **F-series fork/cross-diff 入口索引（FH-B + FH-D2-① 接线落地）**：签名节见 §26 末“F-series fork/cross-diff 入口签名”（`RebuildForkCands/ForkRun/RebuildCrossDiff/CrossDiffRows/SetCurrentSessionId` + 键路 `AfterModalAction/ForkRunAtSel/CrossBuildAtSel/CrossJumpToSel`），本节不重复；Err 语义见 remediation FH 章 FH-D；接线规格见 FH-D2 修订（动作栏 `fork5/xdiff6` 恒显 + S44 同形两阶段键路 + `efStatusNote` 失败通道）。门测：`f-fork-keyroute/f-fork-keyroute-failure/f-cross-keyroute`（真 `TuiSession` 键路）+ PTY `fork-picker-open/cross-diff-open`（`fork_picker_probe` 真二进制）。
+- **F-series 入口接线落地（FH-D2-①，2026-10-05；修订改选 ①，做全接线；defer-② 作废）**：`AfterModalAction/ForkRunAtSel/CrossBuildAtSel/CrossJumpToSel` 已接动作栏与键路（`copy0/export1/search2/fold3/close4/fork5/xdiff6/locate7/diff8`，`kModalActCount=9`，值域 9/8/7）；旧 defer 理由（动作位联动风险）由值域门测 + 9 项栏 65 列盒加宽（dialog 盒 56→72）消化；`tests/tui/pty/fork-picker-open.yaml` 与 `cross-diff-open.yaml` 已换真驱动（`command: build/bin/fork_picker_probe`，harness PASS + 快照同步）。
 
 ## 37. G18 状态行脚本契约（2026-09-30 落地；§36 后追加，只增不改旧节）
 

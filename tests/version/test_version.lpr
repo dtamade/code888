@@ -143,7 +143,7 @@ procedure TestThemeModal;
 begin
   CheckTrue(CODE888_TUI_THEME_EPS = 1e-9, 'theme eps');
   CheckTrue(CODE888_TUI_THEME_CONTRAST_MIN = 3.0, 'contrast floor 3.0');
-  CheckTrue(CODE888_TUI_MODAL_ACT_COUNT = 7, 'modal actions 7');
+  CheckTrue(CODE888_TUI_MODAL_ACT_COUNT = 9, 'modal actions 9 (FH-D2-①: copy/export/search/fold/close/fork/xdiff/locate/diff)');
   CheckEqual('┌', CODE888_TUI_MERMAID_FRAME_TL, 'frame TL');
   CheckEqual('─', CODE888_TUI_MERMAID_FRAME_H, 'frame H');
 end;

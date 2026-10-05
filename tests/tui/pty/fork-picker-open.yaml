@@ -1,7 +1,8 @@
 name: fork-picker-open
 backend: tmux
-source: F-series Wave 4a RebuildForkCands newest-first + ForkRun resume
+source: FH-D2-① fork_picker_probe 真二进制（shipped TuiSession 真键路：开模态→↓×5 fork→Enter picker→Enter resume；退出码非零即红）
 size: {cols: 120, rows: 40}
-command: 'printf "fork-picker-shown\n"; sleep 2'
+command: 'build/bin/fork_picker_probe; sleep 1'
 assert:
-  - contains: "fork-picker-shown"
+  - contains: "fork-picker-open rows=3 first=m3"
+  - contains: "fork-run new-id-differs parent-linked"

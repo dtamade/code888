@@ -1,7 +1,8 @@
 name: cross-diff-open
 backend: tmux
-source: F-series Wave 4c RebuildCrossDiff dual-face picker-to-result
+source: FH-D2-① fork_picker_probe 真二进制（shipped TuiSession 真键路：开模态→↓×6 xdiff→Enter picker→Enter result；退出码非零即红）
 size: {cols: 120, rows: 40}
-command: 'printf "cross-diff-shown\n"; sleep 2'
+command: 'build/bin/fork_picker_probe; sleep 1'
 assert:
-  - contains: "cross-diff-shown"
+  - contains: "cross-picker-open cands=2"
+  - contains: "cross-result-built rows>0"

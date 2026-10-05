@@ -425,7 +425,8 @@ end;
 
 { F-series Wave 1b/3b: 搜索匹配收集单源（一次 ListSessions 单快照 + 内存过滤；
   空参/阈值未达即空；隐藏排除与 SessionIndexList 默认一致；帽按匹配数；
-  失败以 Err 返回，不抛错，由调用方定语义）。 }
+  失败以 Err 返回，不抛错，由调用方定语义；谓词与 SessionIndexFind 同源
+  （core.SessionMetaMatchesQuery），互链见 CONTRACT §6.6.2 FH-C）。 }
 procedure CollectSearchMatches(const AHome, AWorkspaceKey, AQuery: string;
   out AMetas: TSessionMetaArray; out AIdx: TGlobalSearchSessionHits;
   out Err: string);

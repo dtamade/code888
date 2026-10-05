@@ -260,7 +260,8 @@ begin
   N := 0;
   SetLength(Result, Length(All));
   for I := 0 to High(All) do
-    { F-series Wave 1b: 匹配谓词单源（core.SessionMetaMatchesQuery；隐藏由上层 AIncludeHidden 过滤）。 }
+    { F-series Wave 1b: 匹配谓词单源（core.SessionMetaMatchesQuery；隐藏由上层 AIncludeHidden 过滤；
+      与门面 CollectSearchMatches 同谓词同折叠（LowerCase(Trim) 预折叠），互链见 CONTRACT §6.6.2 FH-C）。 }
     if SessionMetaMatchesQuery(All[I], LNeedle) then
     begin
       Result[N] := All[I];

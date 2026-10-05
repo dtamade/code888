@@ -107,6 +107,14 @@ type
     DiffResult: Boolean;
     DiffSel: Integer;
     DiffResSel: Integer;
+    { FH-D2-①：fork picker 态（候选存 nodemodal FCache.ForkCands） }
+    ForkOpen: Boolean;
+    ForkSel: Integer;
+    { FH-D2-①：跨会话 diff picker→result 态（候选/结果行存 FCache.Cross*） }
+    XOpen: Boolean;
+    XSel: Integer;
+    XResult: Boolean;
+    XResSel: Integer;
   end;
   TTuiRecentState = record
     Open: Boolean;
@@ -232,14 +240,17 @@ type
   end;
 
 const
-  { 对话模态动作索引（TREE.md §3.2 动作栏） }
+  { 对话模态动作索引（TREE.md §3.2 动作栏；FH-D2-①：会话级 fork/xdiff 前置，
+    上下文门控 locate/diff 殿后；尾部隐藏规则不变，值域 9/8/7） }
   kModalActCopy = 0;
   kModalActExport = 1;
   kModalActSearch = 2;   { S43：子树搜索（常显） }
   kModalActFold = 3;
   kModalActClose = 4;
-  kModalActJumpFail = 5; { S39：定位子树首个失败工具（无失败/单根按尾部连续隐藏，可见时 no-op） }
-  kModalActDiff = 6;     { S44：子树对比（RootCount≥2 且当前根含失败才可达（count=7）） }
+  kModalActFork = 5;     { FH-D2-①：会话分叉 picker（恒可见；空候选诚实空态） }
+  kModalActXDiff = 6;    { FH-D2-①：跨会话 diff picker（恒可见；空候选诚实空态） }
+  kModalActJumpFail = 7; { S39：定位子树首个失败工具（无失败/单根按尾部连续隐藏，可见时 no-op） }
+  kModalActDiff = 8;     { S44：子树对比（RootCount≥2 且当前根含失败才可达（count=9）） }
   kModalActCount = CODE888_TUI_MODAL_ACT_COUNT;
 
   { 滚动输入流（刀 20，锚 grok-build `input/mouse.rs`）：分帧 cadence 16ms
@@ -736,6 +747,12 @@ begin
   AModal.DiffResult := False;
   AModal.DiffSel := 0;
   AModal.DiffResSel := 0;
+  AModal.ForkOpen := False;
+  AModal.ForkSel := 0;
+  AModal.XOpen := False;
+  AModal.XSel := 0;
+  AModal.XResult := False;
+  AModal.XResSel := 0;
 end;
 
 function TuiAdvanceScroll(var AState: TTuiState; ANowSec: Double): Boolean;
@@ -1354,7 +1371,53 @@ begin
             AState.Modal.DiffResult := False;
             AState.Modal.DiffSel := 0;
             AState.Modal.DiffResSel := 0;
+            AState.Modal.ForkOpen := False;
+            AState.Modal.ForkSel := 0;
+            AState.Modal.XOpen := False;
+            AState.Modal.XSel := 0;
+            AState.Modal.XResult := False;
+            AState.Modal.XResSel := 0;
           end
+        else if LArg = kModalActFork then
+        begin
+          { FH-D2-①：进入 fork picker（候选在 session 分发后重建；与其余子模态互斥） }
+          if AState.Modal.Root <> '' then
+          begin
+            AState.Modal.SearchOpen := False;
+            AState.Modal.Search := '';
+            AState.Modal.SearchSel := 0;
+            AState.Modal.DiffOpen := False;
+            AState.Modal.DiffResult := False;
+            AState.Modal.DiffSel := 0;
+            AState.Modal.DiffResSel := 0;
+            AState.Modal.XOpen := False;
+            AState.Modal.XResult := False;
+            AState.Modal.XSel := 0;
+            AState.Modal.XResSel := 0;
+            AState.Modal.ForkOpen := True;
+            AState.Modal.ForkSel := 0;
+          end;
+        end
+        else if LArg = kModalActXDiff then
+        begin
+          { FH-D2-①：进入跨会话 diff picker（候选在 session 分发后重建；与其余子模态互斥） }
+          if AState.Modal.Root <> '' then
+          begin
+            AState.Modal.SearchOpen := False;
+            AState.Modal.Search := '';
+            AState.Modal.SearchSel := 0;
+            AState.Modal.DiffOpen := False;
+            AState.Modal.DiffResult := False;
+            AState.Modal.DiffSel := 0;
+            AState.Modal.DiffResSel := 0;
+            AState.Modal.ForkOpen := False;
+            AState.Modal.ForkSel := 0;
+            AState.Modal.XOpen := True;
+            AState.Modal.XResult := False;
+            AState.Modal.XSel := 0;
+            AState.Modal.XResSel := 0;
+          end;
+        end
         else if LArg = kModalActDiff then
         begin
           { S44：进入对比子模态（picker 根选择；候选在 session 分发后重建） }
@@ -1367,6 +1430,12 @@ begin
             AState.Modal.DiffResult := False;
             AState.Modal.DiffSel := 0;
             AState.Modal.DiffResSel := 0;
+            AState.Modal.ForkOpen := False;
+            AState.Modal.ForkSel := 0;
+            AState.Modal.XOpen := False;
+            AState.Modal.XResult := False;
+            AState.Modal.XSel := 0;
+            AState.Modal.XResSel := 0;
           end;
         end;
       end;

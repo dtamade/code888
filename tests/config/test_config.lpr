@@ -1256,13 +1256,17 @@ const
 var
   P: string;
   C, C0: TConfig;
+  Saved: TStringArray;
+  CurKeys: TStringArray;
   I: Integer;
-  LSaved: array[0..7] of string;
+  N: string;
+  V: string;
   D0: Integer;
+  LSaved: array[0..7] of string;
 begin
   for I := Low(KTestExports) to High(KTestExports) do
   begin
-    LSaved[I] := GetEnv(KTestExports[I]);
+    V := GetEnv(KTestExports[I]);
     UnsetEnv(KTestExports[I]);
   end;
   try
@@ -1273,12 +1277,40 @@ begin
   CheckFalse(EnvOverlayAllowed('workspace.apply_mode'), 'unconsumed key dropped');
   CheckFalse(EnvOverlayAllowed('evil.key'), 'unknown dropped');
   CheckFalse(EnvOverlayAllowed(''), 'empty dropped');
+  { C2/C16 排序 hermetic（FH，Q-T6 基线在其内层保留）：LoadFromEnv 读全进程
+    CODE888_*（`Makefile:267` export 八变量在 make recipe 环境恒在，值空仍
+    映射为 dropped 键）；快照并清空全部 CODE888_ 前缀变量再注本例两键，
+    finally 逐个恢复。 }
+  Saved := nil;
+  CurKeys := EnvKeys;
+  for I := 0 to High(CurKeys) do
+  begin
+    N := CurKeys[I];
+    if Copy(N, 1, 8) = 'CODE888_' then
+    begin
+      if TryGetEnv(N, V) then
+      begin
+        SetLength(Saved, Length(Saved) + 2);
+        Saved[High(Saved) - 1] := N;
+        Saved[High(Saved)] := V;
+      end
+      else
+      begin
+        SetLength(Saved, Length(Saved) + 2);
+        Saved[High(Saved) - 1] := N;
+        Saved[High(Saved)] := #0'unset-marker';
+      end;
+      UnsetEnv(N);
+    end;
+  end;
+  SetEnv('CODE888_EVIL__KEY', '1');
+  SetEnv('CODE888_AGENT__VERBOSE', 'true');
   P := PathJoinN([CfgBase(), 'allow_drop.toml']);
   WriteFileText(P, 'x = 1' + #10, PermDefault);
-  { Q-series Q-T6 hermetic baseline + R6 gate hardening（双方有效代码保留）：
-    LoadFromEnv 映射一切 CODE888_ 环境变量；清场 8 个 CODE888_TEST_* 透传开关
-    （目标 8 合入，make 会 export 空值）后再取基线，断言增量（evil 键 +1）
-    而非绝对值 1，make/binary 双环境皆稳定。 }
+  { Q-series Q-T6 hermetic baseline + R6 gate hardening（双方有效代码保留，
+    FH 全快照外层之内：其时 CODE888_ 命名空间仅本例两键，故 D0 上 +1 即
+    增量断言；清场 8 个 CODE888_TEST_* 透传开关（目标 8 合入，make 会
+    export 空值），make/binary 双环境皆稳定）。 }
   C0 := TConfig.Create(P);
   try
     D0 := C0.GetEnvDropped;
@@ -1299,6 +1331,15 @@ begin
   finally
     UnsetEnv('CODE888_EVIL__KEY');
     UnsetEnv('CODE888_AGENT__VERBOSE');
+    I := 0;
+    while I <= High(Saved) - 1 do
+    begin
+      if Saved[I + 1] = #0'unset-marker' then
+        UnsetEnv(Saved[I])
+      else
+        SetEnv(Saved[I], Saved[I + 1]);
+      Inc(I, 2);
+    end;
   end;
   finally
     for I := Low(KTestExports) to High(KTestExports) do

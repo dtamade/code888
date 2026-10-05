@@ -226,8 +226,14 @@
 5. **S6 基准验收** ✅ DONE：全部 §4.1 指标落 `nextpas.core.bench`（含 ANSI 解析吞吐）；超 grok-build 关闸；~~唯一例外：空闲 CPU 待 app 事件循环~~ ✅ **已闭环（S45，2026-08-15）**：空闲 CPU 实测 0.07%（见 §4.2）
 6. **S6 附：反哺 core 性能修** ✅ DONE：`nextpas.core.tui.ansi.parse` O(n²)→线性（core `1a73814d7`；10 万行 570ms→150ms，5→19MB/s；30 测试绿）——验收基准逼出的真实瓶颈
 
-## 6. 边界（不变量）
+## 6. F-series 搜索 loop 性能决议（FH-G，2026-10-05；二选一取 ② 书面拒 worker）
 
+- 现状（同步路径）：每键 `GlobalSearchRun` 经门面 `ListSessions` 单快照 + 内存过滤（`CollectSearchMatches`，阈值 100 未达即空 → 回退本会话 `Fallback` 全量扫）；防抖 50ms（`kGlobalSearchDebounceMs`）合一次取数；取数面同步纯函数无锁（tui CONTRACT §36）。
+- 实测（本机 4 轮，BENCH_MIN_MS=100，共享机 load≈10-25）：`index-route-99` 4.74/4.72/4.65/4.67ms、`index-route-101` 4.93/4.95/4.95/4.91ms（含 `ListSessions` 全量扫 + 内存过滤；101 会话落盘夹具）；`fallback-scan`（200 行）63.6/63.5/61.2/60.7µs；`fork-prefix`（纯内存快照路径）7.15/7.46/19.85/4.19ms（共享机噪声抖 4–20ms，轮内 stddev 32k–393k，非结构回归）。结论：百会话级单次取数 ~5ms，50ms 防抖窗内一次取数不卡帧（16.7ms 帧预算内）；千会话级未测（门测 101 会话 + bench 101 行覆盖百级，大量走后继）。
+- 决议：worker 接入拒绝——理由：① 同步路径百级已够快（5ms < 防抖窗），后台线程模型（grok `SearchDaemon` 式）收益不足以抵 core.thread 接线 + 过期丢弃复杂度；② tui CONTRACT §36 已冻结“取数面保持同步纯函数” + “忌全量锁 UI”，接 worker 即改冻结语义；③ 超限回退已有（50 帽 + `FtsCapHits` + 回退截断）。解冻条件：千会话实测取数 >16ms 帧预算（另立项，bench 加千会话行 + worker 设计刀）。
+- 阈值：FH-G 五新行初值 50000µs（bench-check.sh 注释含 4 轮实测数），5 轮回写前不收紧（共享机高噪声，见 R-series T10 分级先例）。
+
+## 7. 边界（不变量）
 - 渲染/解析全部在 core.tui 侧（D27）；code888.tui 只做快照 → 视图模型投影（`projection` 单源；tree 仅依赖纯面）
 - 单向分层 `Surfaces → RuntimePort → Bridge → Runtime`；facade 白名单见 [CONTRACT.md](CONTRACT.md) §10（t08 grep 门测）；旧路径仅 COMPAT 一版＋下一 Phase sunset，新代码零用
 - 禁 FPC RTL；禁引 grok/opencode/codex 代码（只对照方法）

@@ -444,8 +444,13 @@ check-tui-resize:
 	sh scripts/check-tui-resize.sh
 
 # K15 — PTY 场景库（G26 起 45 场景：tmux 后端 42 跑 + pty-smoke 3 索引；量测 ~60s）
-check-tui-pty:
+# FH-D2-①：fork/cross 双 yaml 由真探针二进制驱动（先编后跑；探针退出码非零即红）。
+check-tui-pty: fork-picker-probe
 	sh scripts/run-pty-scenes.sh
+
+# FH-D2-① fork/cross 真驱动探针（shipped TuiSession 真键路；门测级证明行供 PTY contains 断言）
+fork-picker-probe: dirs check-core
+	$(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/fork_picker_probe tests/tui/fork_picker_probe.lpr
 
 # G26 — PTY 快照逐字节比对（45 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
 check-tui-snapshots:

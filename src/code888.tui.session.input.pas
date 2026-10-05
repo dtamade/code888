@@ -58,13 +58,19 @@ type
     mkoSearchJump, mkoSearchClose,
     mkoDiffResUp, mkoDiffResDown, mkoDiffJump, mkoDiffBackToPicker,
     mkoDiffUp, mkoDiffDown, mkoDiffBuild, mkoDiffClose,
+    { FH-D2-①：fork/X 两阶段独占（与 mkoDiff* 同形；空 picker Enter 上浮由执行侧静默 no-op）。 }
+    mkoForkUp, mkoForkDown, mkoForkRun, mkoForkClose,
+    mkoXResUp, mkoXResDown, mkoXJump, mkoXBackToPicker,
+    mkoXUp, mkoXDown, mkoXBuild, mkoXClose,
     mkoActPrev, mkoActNext, mkoActRun, mkoActClose);
 
 { 对话模态键路决策（const 模态态/事件零拷贝只读；命中/候选/记录长度
-  调用方传入做钳制；坏参收敛 mkoPass/mkoIgnore）。 }
+  调用方传入做钳制；坏参收敛 mkoPass/mkoIgnore）。
+  FH-D2-①：fork/X 候选数经 AForkCandN/AXCandN/AXItemN（默认 0 = 未接调用方收敛 ignore）。 }
 function SessionModalKeyOp(const AModal: TTuiModalState;
   const AEv: TKeyEvent; ASearchHitN, ADiffCandN,
-  ADiffItemN: Integer): TSessionModalKeyOp;
+  ADiffItemN: Integer; AForkCandN: Integer = 0; AXCandN: Integer = 0;
+  AXItemN: Integer = 0): TSessionModalKeyOp;
 type
   { 重命名子模态键路决策（ApplyEvent rename 段单源；facet 纯决策零副作用，
     持有者据此执行唯一副作用：取消/提交/编辑器键）。
@@ -531,7 +537,8 @@ end;
 
 function SessionModalKeyOp(const AModal: TTuiModalState;
   const AEv: TKeyEvent; ASearchHitN, ADiffCandN,
-  ADiffItemN: Integer): TSessionModalKeyOp;
+  ADiffItemN: Integer; AForkCandN: Integer = 0; AXCandN: Integer = 0;
+  AXItemN: Integer = 0): TSessionModalKeyOp;
 begin
   { 非模态域 → 落后续共享键路。 }
   if AModal.Root = '' then
@@ -607,6 +614,71 @@ begin
         Exit(mkoDiffBuild);
       kcEsc:
         Exit(mkoDiffClose);
+    else
+      Exit(mkoIgnore);
+    end;
+  end;
+  { FH-D2-① fork picker 独占（S44 同形；空候选 Enter 照发 Run，由执行侧静默 no-op）。 }
+  if AModal.ForkOpen then
+  begin
+    case AEv.Code of
+      kcUp:
+        if AModal.ForkSel > 0 then
+          Exit(mkoForkUp)
+        else
+          Exit(mkoIgnore);
+      kcDown:
+        if AModal.ForkSel < AForkCandN - 1 then
+          Exit(mkoForkDown)
+        else
+          Exit(mkoIgnore);
+      kcEnter:
+        Exit(mkoForkRun);
+      kcEsc:
+        Exit(mkoForkClose);
+    else
+      Exit(mkoIgnore);
+    end;
+  end;
+  { FH-D2-① 跨会话 picker→result 两阶段独占（S44 同形）。 }
+  if AModal.XOpen then
+  begin
+    if AModal.XResult then
+    begin
+      case AEv.Code of
+        kcUp:
+          if AModal.XResSel > 0 then
+            Exit(mkoXResUp)
+          else
+            Exit(mkoIgnore);
+        kcDown:
+          if AModal.XResSel < AXItemN - 1 then
+            Exit(mkoXResDown)
+          else
+            Exit(mkoIgnore);
+        kcEnter:
+          Exit(mkoXJump);
+        kcEsc:
+          Exit(mkoXBackToPicker);
+      else
+        Exit(mkoIgnore);
+      end;
+    end;
+    case AEv.Code of
+      kcUp:
+        if AModal.XSel > 0 then
+          Exit(mkoXUp)
+        else
+          Exit(mkoIgnore);
+      kcDown:
+        if AModal.XSel < AXCandN - 1 then
+          Exit(mkoXDown)
+        else
+          Exit(mkoIgnore);
+      kcEnter:
+        Exit(mkoXBuild);
+      kcEsc:
+        Exit(mkoXClose);
     else
       Exit(mkoIgnore);
     end;

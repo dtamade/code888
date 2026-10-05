@@ -718,6 +718,9 @@ type
     function ModalDiffItemCount: Integer; { S44 记录数（测试/渲染） }
     function ModalDiffStatsGetter: TSessionDiffStats; { S44 统计镜像（测试） }
     function ModalDiffResSelIndex: Integer; { S44 记录选中 getter（测试） }
+    function ModalForkCandidateCountForTest: Integer; { FH-D2-① fork 候选数（测试） }
+    function ModalCrossCandidateCountForTest: Integer; { FH-D2-① cross 候选数（测试） }
+    function ModalCrossItemCountForTest: Integer; { FH-D2-① cross 结果行数（测试） }
     function NavigateRoot(ADelta: Integer; out AEffects: array of TTuiEffect): Integer; { S39 Alt+↑/↓ }
     procedure ModalActionAtRow(AX, AY: Integer);   { S22 单击用户根块入口 }
     { AC1 单击根查询回调（view ClickAction 装配注入；零新语义，纯转发）。 }
@@ -2176,7 +2179,7 @@ begin
 end;
 
 { S39/S44 模态动作数：无失败工具 → 尾部连续隐藏「locate ✗」；根数 <2 →
-  再隐「diff」（动作栏无空洞；kModalActCount=7 全显）。
+  再隐「diff」（FH-D2-①：fork/xdiff 恒显；kModalActCount=9 全显）。
   计数单源见 session.export（SessionExportActCount 纯函数）。 }
 function TuiSession.ModalActCount: Integer;
 begin
@@ -2272,6 +2275,22 @@ end;
 function TuiSession.ModalDiffResSelIndex: Integer;
 begin
   Result := FNodeModalCtl.DiffResSelIndex;
+end;
+
+{ FH-D2-① fork/cross 测试镜像（键路门测断言；个数即长度）。 }
+function TuiSession.ModalForkCandidateCountForTest: Integer;
+begin
+  Result := FNodeModalCtl.CacheForkCandCount;
+end;
+
+function TuiSession.ModalCrossCandidateCountForTest: Integer;
+begin
+  Result := FNodeModalCtl.CacheCrossCandCount;
+end;
+
+function TuiSession.ModalCrossItemCountForTest: Integer;
+begin
+  Result := FNodeModalCtl.CacheCrossItemCount;
 end;
 
 { S39 Alt+↑/↓ 根级树导航：以视口首行所在根为当前根，跳前一/后一根
@@ -2623,6 +2642,10 @@ function TuiSession.MsgModalCb(const AMsg: TTuiMsg;
   out AEffects: array of TTuiEffect): Integer;
 begin
   Result := FNodeModalCtl.MsgModalCb(AMsg, AEffects);
+  { FH-D2-①：fork/xdiff 分发后装配（S44 的 DiffCands 经 ActionDispatch 内回调；
+    fork/cross 走此后装配：候选+镜像一次建成，渲染直读）。 }
+  if (AMsg.Action = taModalAction) and (Result >= 0) then
+    FNodeModalCtl.AfterModalAction(FSessionHome, WorkspaceKeyForTest, AMsg.Arg);
 end;
 
 procedure TuiSession.MsgSlashTabCb(const AMsg: TTuiMsg);

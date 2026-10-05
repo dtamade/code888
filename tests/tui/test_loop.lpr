@@ -520,6 +520,7 @@ var
   Br: TRuntimeBridge;
   LPrevFake: TLLMProvider;
   T0, T1: UInt64;
+  D0: Integer;
   I: Integer;
 begin
   GSlowTotal := 400;
@@ -540,12 +541,21 @@ begin
       Inc(I);
     end;
     CheckTrue(GSlowStarted, 'turn draining before quit');
+    D0 := GSlowDrained;
     Br.Quit;
     CheckTrue(Br.QuitRequested, 'quit flag set');
     T0 := GetTickCount64;
     Br.Free;
     T1 := GetTickCount64;
-    CheckTrue(T1 - T0 < 1000, 'teardown fast after quit, ms=' +
+    { FH stabilisation (2026-10-05): wall-clock teardown bound replaced.
+      Rationale: teardown time measures OS thread-join/scheduling latency, not
+      product behaviour — shared-box load spiked it to 1306ms with cancel
+      working correctly. Prompt cancel is now proven deterministically in
+      deltas processed after Quit (scheduler-noise immune); wall-clock stays
+      only as a hang guard below the 10s destroy-join timeout. }
+    CheckTrue(GSlowDrained - D0 < 20, 'drain stopped promptly after quit, post-quit deltas=' +
+      IntToStr(GSlowDrained - D0));
+    CheckTrue(T1 - T0 < 8000, 'teardown returns (hang guard), ms=' +
       IntToStr(T1 - T0));
     CheckTrue(GSlowDrained < 100, 'drain aborted early, n=' +
       IntToStr(GSlowDrained));

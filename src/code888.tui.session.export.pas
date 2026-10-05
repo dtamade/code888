@@ -18,17 +18,19 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.text.builder,
+  nextpas.core.text.conv,
   code888.version,
   code888.tui.tree,
   code888.tui.scrollback.model,
   code888.tui.scrollback.types;
 
 const
-  { 模态动作名表（S39 增「locate ✗」、S43 增「search」、S44 增「diff」；
+  { 模态动作名表（S39 增「locate ✗」、S43 增「search」、S44 增「diff」、
+    FH-D2-① 增「fork」+「xdiff」（会话级前置，locate/diff 殿后）；
     无失败/单根尾部连续隐藏——循环用 ModalActCount；RenderModal 对话段
     经 ModalActionText 消费，单源此处）。 }
   SessionModalActionNames: array[0..CODE888_TUI_MODAL_ACT_COUNT - 1] of string =
-    ('copy', 'export', 'search', 'fold', 'close', 'locate ✗', 'diff');
+    ('copy', 'export', 'search', 'fold', 'close', 'fork', 'xdiff', 'locate ✗', 'diff');
 
 { 子树根定位（Nodes 下标；ARootId 匹配；-1 = 无）。 }
 function SessionExportRootNode(const ATree: TResponseTree;
@@ -62,14 +64,28 @@ procedure SessionExportDiffCands(const ATree: TResponseTree; ARoot: Integer;
 type
   { S44 对比结果记录缓存（与会话 FModalDiffItems 同构，值语义整体赋回）。 }
   TSessionModalDiffArray = array of TuiDiffItem;
+  { FH-D2-① 跨会话候选（id + 展示题；行文 '题 (id)'，题空回 id；
+    来源门面 ListSessionsRecent，已排除自身与隐藏）。 }
+  TSessionCrossCand = record
+    Id: string;
+    Title: string;
+  end;
+  TSessionCrossCandArray = array of TSessionCrossCand;
   { S43/S44 模态缓存装配（值语义；查询/候选/结果/统计四件同生共灭）。
     SearchHits = 搜索命中节点下标；DiffCands = 对比候选根下标；
-    DiffItems/DiffStats = 对比结果记录与统计（同步重建）。 }
+    DiffItems/DiffStats = 对比结果记录与统计（同步重建）。
+    FH-D2-①：ForkCands = fork 候选消息 id（倒序，RebuildForkCands 装配）；
+    CrossCands = 跨会话候选；CrossRows/CrossStats = 跨结果行文与统计
+    （RebuildCrossDiff 内同步镜像，渲染直读，FCross* 仍为真源）。 }
   TSessionModalCache = record
     SearchHits: TSessionModalIndexArray;
     DiffCands: TSessionModalIndexArray;
     DiffItems: TSessionModalDiffArray;
     DiffStats: TuiDiffStats;
+    ForkCands: TStringArray;
+    CrossCands: TSessionCrossCandArray;
+    CrossRows: TStringArray;
+    CrossStats: TuiDiffStats;
   end;
 
 { 模态缓存初值（全空；统计清零）。 }
@@ -122,6 +138,11 @@ function SessionExportDialogTitle(const ARootId: string): string;
 function SessionExportDiffResultTitle: string;
 function SessionExportDiffPickerTitle: string;
 function SessionExportDiffCandCountText(ACandN: Integer): string;
+{ FH-D2-① fork picker 标题（S44 标题同形，动作名前置空格与既有标题一致）。 }
+function SessionExportForkPickerTitle: string;
+{ FH-D2-① 跨会话 picker/结果标题。 }
+function SessionExportCrossPickerTitle: string;
+function SessionExportCrossResultTitle: string;
 { 对比空差判定纯函数（Dropped=Added=0 → 无差异；结果区空态/动作栏共用）。 }
 function SessionExportModalNoDiff(ADropped, AAdded: Integer): Boolean;
 { 候选动作可用纯函数（HitN>0；diff picker [select] 段用；jump 段复用 JumpOn）。 }
@@ -141,6 +162,13 @@ function SessionExportDiffRowTexts(const ATree: TResponseTree;
 function SessionExportDiffCandRowTexts(const ATree: TResponseTree;
   AModel: TScrollbackModel;
   const ACands: TSessionModalIndexArray): TStringArray;
+{ FH-D2-① fork 候选行文（id → 根节点行，失配回 id 原文，不抛；调用方截断）。 }
+function SessionExportForkCandRowTexts(const ATree: TResponseTree;
+  AModel: TScrollbackModel;
+  const ACands: TStringArray): TStringArray;
+{ FH-D2-① 跨会话候选行文（'题 (id)'，题空回 id；调用方截断）。 }
+function SessionExportCrossCandRowTexts(
+  const ACands: TSessionCrossCandArray): TStringArray;
 function SessionExportDialogRowTexts(const ATree: TResponseTree;
   AModel: TScrollbackModel; const ANodes: array of Integer;
   ACount: Integer): TStringArray;
@@ -478,6 +506,10 @@ begin
   ACache.DiffCands := nil;
   ACache.DiffItems := nil;
   ACache.DiffStats := Default(TuiDiffStats);
+  ACache.ForkCands := nil;
+  ACache.CrossCands := nil;
+  ACache.CrossRows := nil;
+  ACache.CrossStats := Default(TuiDiffStats);
 end;
 
 function SessionExportModalRowsShown(AHitN, ACap: Integer): Integer;
@@ -526,6 +558,22 @@ end;
 function SessionExportDiffPickerTitle: string;
 begin
   Result := ' diff · 选择对比根';
+end;
+
+{ FH-D2-①：fork picker / 跨会话 picker→result 标题（S44 标题同形）。 }
+function SessionExportForkPickerTitle: string;
+begin
+  Result := ' fork · 选择分叉点';
+end;
+
+function SessionExportCrossPickerTitle: string;
+begin
+  Result := ' xdiff · 选择会话';
+end;
+
+function SessionExportCrossResultTitle: string;
+begin
+  Result := ' xdiff 左 ⇄ 右';
 end;
 
 function SessionExportDiffCandCountText(ACandN: Integer): string;
@@ -596,6 +644,47 @@ begin
   System.SetLength(Result, System.Length(ACands));
   for LK := 0 to System.Length(ACands) - 1 do
     Result[LK] := SessionExportDiffCandRowText(ATree, AModel, ACands[LK]);
+end;
+
+{ FH-D2-①：id → 根节点首行（失配回 id 原文，不抛；行文 '❯ 首行'，调用方截断）。 }
+function SessionExportForkCandRowTexts(const ATree: TResponseTree;
+  AModel: TScrollbackModel;
+  const ACands: TStringArray): TStringArray;
+var
+  LK, LI: Integer;
+  LFound: Integer;
+begin
+  System.SetLength(Result, System.Length(ACands));
+  for LK := 0 to System.Length(ACands) - 1 do
+  begin
+    LFound := -1;
+    for LI := 0 to System.Length(ATree.Nodes) - 1 do
+      if (ATree.Nodes[LI].Kind = rkRoot) and
+        (ATree.Nodes[LI].Id = ACands[LK]) then
+      begin
+        LFound := LI;
+        Break;
+      end;
+    if LFound >= 0 then
+      Result[LK] := '❯ ' + AModel.BlockAt(
+        ATree.Nodes[LFound].BlockFirst).Lines[0].Chars
+    else
+      Result[LK] := ACands[LK];
+  end;
+end;
+
+{ FH-D2-①：跨会话候选项行文（'题 (id)'，题空回 id）。 }
+function SessionExportCrossCandRowTexts(
+  const ACands: TSessionCrossCandArray): TStringArray;
+var
+  LK: Integer;
+begin
+  System.SetLength(Result, System.Length(ACands));
+  for LK := 0 to System.Length(ACands) - 1 do
+    if Trim(ACands[LK].Title) = '' then
+      Result[LK] := ACands[LK].Id
+    else
+      Result[LK] := ACands[LK].Title + ' (' + ACands[LK].Id + ')';
 end;
 
 function SessionExportDialogRowTexts(const ATree: TResponseTree;

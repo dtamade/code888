@@ -1,1 +1,4 @@
-fork-picker-shown
+fork-picker-open rows=3 first=m3
+fork-run new-id-differs parent-linked
+cross-picker-open cands=2
+cross-result-built rows>0
