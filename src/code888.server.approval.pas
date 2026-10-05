@@ -63,6 +63,9 @@ type
       out AWinnerApproved: Boolean): TApprovalClaimOutcome;
     function Decided(const ASessionId, AKey: string;
       out AApproved: Boolean): Boolean;
+    { L3 codeServer888 §6/T4：会话删随表清（内存薄表；已决他会话不受影响）。
+      daemon/测试在会话删除路径调用；保持 O(n) 小表，会话删低频。 }
+    procedure ClearSession(const ASessionId: string);
     function EntryCount: Integer;
   end;
 
@@ -152,6 +155,29 @@ begin
   FMut.Acquire;
   try
     Result := Length(FClaims);
+  finally
+    FMut.Release;
+  end;
+end;
+
+{ L3/T4：会话删随表清。wire 零变；首决恒定只在会话存续期内保证。 }
+procedure TApprovalRegistry.ClearSession(const ASessionId: string);
+var
+  I, J: Integer;
+begin
+  if ASessionId = '' then
+    Exit;
+  FMut.Acquire;
+  try
+    J := 0;
+    for I := 0 to High(FClaims) do
+      if FClaims[I].SessionId <> ASessionId then
+      begin
+        if J <> I then
+          FClaims[J] := FClaims[I];
+        Inc(J);
+      end;
+    SetLength(FClaims, J);
   finally
     FMut.Release;
   end;

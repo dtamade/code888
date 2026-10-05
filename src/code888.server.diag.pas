@@ -71,6 +71,14 @@ function KillRecoveryAction(ACommitted, AWasInFlight: Boolean): TKillRecoveryAct
 const
   kKillRecoveryRestoresQueue = False;
 
+{ L3/T6 门持有超时（纯面；调用方经 gate.HoldMs 传入持有毫秒）。
+  持有超窗即超时（调用方记数 + 强制放行，后到仍 FIFO）；超时 <=0 永不超时；
+  持有 <=0（空闲）永不超时。 }
+const
+  kGateHoldTimeoutMs: Int64 = 600000;
+
+function GateHoldTimedOut(AHoldMs, ATimeoutMs: Int64): Boolean;
+
 implementation
 
 uses
@@ -86,6 +94,16 @@ begin
   if AWasInFlight then
     Exit(kraCancelMark);
   Result := kraDrop;
+end;
+
+{ L3/T6：门持有超时判定（纯算；调用方传 HoldMs 实测 + 具名超时）。 }
+function GateHoldTimedOut(AHoldMs, ATimeoutMs: Int64): Boolean;
+begin
+  if ATimeoutMs <= 0 then
+    Exit(False);
+  if AHoldMs <= 0 then
+    Exit(False);
+  Result := AHoldMs > ATimeoutMs;
 end;
 
 function CrashDumpText(const AClassName, AMessage, ATs: string): string;

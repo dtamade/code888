@@ -1702,6 +1702,36 @@ begin
   end;
 end;
 
+{ L3/T5 fail-open：events.jsonl 被目录占位（读错）→ 行数 0 不抛；
+  meta 损坏时落回行数判定亦不抛（仲裁面回退判定永不因此变 -32603）。 }
+procedure TestEventLinesUnreadableFailOpen;
+var
+  Home, WKey, Dir, EvPath, MetaPath: string;
+  S: TSession;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-evunread-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/evunread');
+  S := CreatePersistedSession(Home, '/ws/evunread', 'evu1');
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
+  Dir := S.PersistDir;
+  S.Free;
+  CheckEqual(Int64(1), Int64(CountEventLinesOnDisk(Home, WKey, 'evu1')), '1 line before');
+  EvPath := PathJoin2(Dir, 'events.jsonl');
+  CheckTrue(DeleteFile(EvPath), 'remove events file');
+  CheckTrue(ForceDirectories(EvPath), 'dir blocks events path');
+  CheckEqual(Int64(0), Int64(CountEventLinesOnDisk(Home, WKey, 'evu1')), 'unreadable events reads zero');
+  { meta 仍有效 → 以 meta 为准，不抛 }
+  CheckTrue(DiskHasMoreEvents(Home, WKey, 'evu1', 0), 'meta still authoritative');
+  { meta 一并损坏 → 落回行数 0，不抛 }
+  MetaPath := PathJoin2(Dir, 'meta.json');
+  WriteFileText(MetaPath, '{broken');
+  CheckFalse(DiskHasMoreEvents(Home, WKey, 'evu1', 0), 'no phantom events on bad disk');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 { K84：会话重命名磁盘路径——meta title 原子改写（picker rename 出口）。
   守卫：不存在/空题/危险 Id 拒；同名幂等成功；改名不动 UpdatedAt
   （修改标题≠新活动，时间分组不跳动——最小惊讶取舍，opencode 行为对照） }
@@ -5720,6 +5750,7 @@ begin
   T.Test('D19 bind persists into meta list/fallback', @TestBindPersistInMeta);
   T.Test('FUNC hidden filtered from list', @TestHiddenFilteredFromList);
   T.Test('FUNC DeleteSession removes dir', @TestDeleteSessionRemovesDir);
+  T.Test('L3/T5 unreadable events fail open', @TestEventLinesUnreadableFailOpen);
   T.Test('K84 rename session disk', @TestK84RenameSessionDisk);
   T.Test('EDGE blank lines in events skipped', @TestBlankLinesInEventsSkipped);
   T.Test('K87 interleaved meta snapshot', @TestK87InterleavedMetaSnapshot);
