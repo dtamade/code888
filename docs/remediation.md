@@ -2303,3 +2303,233 @@ git status --short && git branch -vv && git worktree list
   Wave 1/2/4/5 全串行。主仓直写需确认；本章 core 零改动，无 worktree 开销。
 
 本章为 Provider 韧性供给链最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
+
+---
+
+# M14-L2 analyze 经 UDS 走 daemon turn 收口 Plan（可执行 · 现行单源增补）
+
+> 当前目标：`analyze` 经 UDS 走 daemon turn —— cli analyze RPC 切流 + 本地兜底 + 退出码口径，`--local` 保留；
+> 锚 `docs/plans/codeServer888.md` §3a / §12-L2；只碰 `src/code888.cli*` + `server.udsrpc` 通道件。
+> 本章是本目标的执行单源。内核/daemon 侧（`server.agent/daemon/client`、`runtime/session/provider/tools`）零改动；
+> `server.client.ClientTurnRun` 只复用不改。core 零改动，无 worktree 开销。
+> 状态：Plan 已落盘待执行（2026-10-05）。
+
+## A0. 基线事实（2026-10-05 实测，本章证据底座）
+
+- `analyze` 现状为 100% 本地直跑：`src/code888.cli.analyze.pas` 全文零 `Uds*/Discover*` 引用，
+  `src/code888.cli.pas:632-635` 直接 `Exit(CliAnalyze(...))`，内为 `OpenOrCreateSession` 四路消解
+  （`cli.analyze.pas:102-180`）→ `ResolveNamedProvider`（`:199-208`）→ `RunTurnText`（`:313`）→
+  plain 取末条 assistant 各 part 行打 / json 包 `[...]` / jsonl 逐行（`:314-343`）。
+  退出码：空/全空白 →1，`--help/-h` →0，`--version/-V` →0，`ERuntimeError` →1，corrupt/建会话 IO/turn 内持久 IO →2，
+  外域旗/缺值/重复/域外 `--provider` 等 →1（`docs/cli/CONTRACT.md:50`）。
+- 通道件 `src/code888.server.udsrpc.pas` 现有五形：`UdsStateList/UdsControlStatus/UdsSessionExport/UdsPermissionRules/UdsStateSnapshot`
+ （`:48-59`，实现 `:253-278`），语义 `Reached=False→回退本地；Reached=True+Ok=False→硬错不回退`（`:10-18`），
+  读写各 15s best-effort（`:75-76`），终态只收 `rkResult/rkError` 跳过通知/事件帧（`:133-139`），
+  无 `UdsTurnRun`（grep 零命中）。请求构造 `ClientTurnRun(AId,ASessionId,AText)` 已存在
+  （`src/code888.server.client.pas:37,86-99`，`params={sessionId,text}`），只缺通道封装。
+- daemon 侧 `turn/run` 为生产异步路径（`agent.pas:2610-2756 HandleTurnRun` + `2547-2591 StartTurnMachine` +
+  `2478-2545 TurnMachineDoneTramp` + `daemon.pas:1334-1435 AgentHandlerDaemon`），响应同形
+  `{assistant,injected,ide_injected}`（同步 `:2737-2755` / 异步 `:2498-2516`），未知 id → `-32602` 永不创建
+  （`:2941-2950`），`state/get` 单快照读则按磁盘真相加载（`:2912-2940` L2-3）。`--local` 旗不存在
+  （`grep --local` 在 cli 侧零命中；只有 tui loop/launch 的空路径即 `--local` 概念）。
+- L2 四短命令已收口为 RPC 优先本地兜底样板（`sessionops.pas:165-460`，CONTRACT `docs/cli/CONTRACT.md:61-64`），
+  `test_daemon` L2 命名用例（list/status/export/snapshot/rules/absent）+ `test_phase1` cli 门测（analyze runs/session flags/foreign/provider drift/help/version/empty）全绿基线。
+- 架构根本判断：五平面 + 依赖朝内 + core-only + `events.jsonl` 真源 + 固定 worker 池实测成立，
+  `analyze` 经 daemon turn 复用同一内核、无第二引擎，方向正确，无需替换架构。本章在现路线内做薄客户端切流。
+
+## A1. 问题—根因—目标总表（全部有行级证据，无凭空项）
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| A1 | `analyze` 无 RPC 切流、无 `--local`（`cli.analyze.pas` 零 UDS 引用；`cli.pas` 无 LocalWanted；`IsAnalyzeForeignFlag` 拒 `--uds`） | L2 当时冻结 `analyze 不动`（codeServer888 §12-L2 `:214`），切流刀未排 | 默认 RPC 优先、`--local` 永久保留直跑（不 deprecate） | T-A0+T-A2 |
+| A2 | 通道件缺 turn 形（`udsrpc.pas` 五函数无 `UdsTurnRun`） | 前四短命令只读，turn 形未排 | 新增 `UdsAnalyzeTurn` 一形（同连接暖加载+turn，复用 `ClientTurnRun` 请求构造 + 同语义收发内点） | T-A1 |
+| A3 | 15s 读写限时与长 turn 冲突（`kUdsRead/WriteTimeoutMs=15000`；turn 含 LLM+工具可数分钟，exec_cpu 缺省 60s） | 短命令皆短平快，超时按短命令定 | turn 专用读限时（写仍 15s），有界 single-shot，不挂起 | T-A1 |
+| A4 | 会话语义不对等：daemon turn 未知 id 即 `-32602` 不创建（`agent.pas:2941-2950`），而 analyze 有四路消解 + 缺省 `cli-analyze`；daemon 列表为内存活会话（`sessionops.pas:169-171`） | L2-3 磁盘真相加载只给了 `state/get` 读分支，turn 系保持未知即拒 | CLI-only 同连接两步暖加载：`UdsAnalyzeTurn` 先 `state/get`（触发 daemon 侧磁盘真相载入）再同连接 `turn/run`（D3b 跨连接无效）；未知仍缺席 → 回退本地（仅此一处例外） | T-A2 |
+| A5 | 装配不对等：analyze 有 `--provider` 漂移 fail-closed + small 路由 + `ToolsWanted/Allow/Deny/Profile/Sandbox` + `AutoApprovePlanCallback`（`analyze.pas:181-296`），daemon 每 turn 仅 `profile/sandbox` 可选（`ParseIdentityParams`），无 provider/allow/deny/small | daemon 方法无对应参数，静默吞旗是 bug（B176 同族） | 旗标域冻结：bare 才 RPC，override 旗/`--tools`/显式 `--config`/json|jsonl 在场走本地（L2-4 override 先例） | T-A0+T-A2 |
+| A6 | 输出不对等：daemon 只回 `assistant` 单串（`Parts[0]` 首 part），`analyze --format json/jsonl` 需全量 `EventToJSON` 事件转储（`analyze.pas:326-343`）不可重建 | 事件流不在 turn 终态响应里，UDS 短路不消费订阅 | RPC 只走 plain；json/jsonl 强制本地（不做降级信封，保 CONTRACT 承诺） | T-A2 |
+| A7 | 退出码未冻结：新增 `-32002 shed / -32001 auth / -32603 internal / 超时无响应/坏帧/渲染失败` 无映射 | L2 三码表（list/state/export/rules）未覆盖 turn 系 | 冻结 `0/1/2/3` 四码 + `TurnErrToExit` 单源（对齐 Export/StateErrToExit 同族） | T-A0+T-A2 |
+| A8 | 样板将五份重复：四短命令各 15 行 discover→token→call→Reached/Ok→render→Exit/回退（`sessionops.pas:165-460`），naive 加第五份 | 收敛只到请求构造层（`server.client`），调用层未收敛 | 小收敛：纯决策 `ShouldAnalyzeUseRpc` + 纯映射 `AnalyzeTurnErrToExit` + 复用 `UdsRpcCall`，不发明通用 RPC 框架（防过度抽象） | T-A0+T-A1 |
+| A9 | source 标注不一致：state json 有 `source:daemon/local`，list 部分有，export/rules/plain 均无；analyze plain 经管道不可打 stdout 标记 | L2 逐刀追加无统一标注规范 | 本刀：stdout 零标记（保管道），fallback 静默（L2 统一），stderr 硬错单行可 grep；结构化 source 书面 defer | T-A2 |
+| A10 | 测试缺口：零 `UdsTurnRun`/analyze-RPC 门测；phase1 无 `--local` 域测 | 新形态无门 | 通道 E2E（test_daemon）+ 决策纯测 + 回退/硬错/cli 域测（test_phase1） | T-A1+T-A2 |
+| A11 | 文档漂移：cli CONTRACT analyze 行（`:50`）写本地直跑；help/completion 无 `--local`；codeServer888 §12-L2 写 `analyze 不动` | 实现未切故文档诚实，切换后须同批改 | 同批 sync：cli CONTRACT + help/completion + codeServer888 §12-L2 一行 + user-guide 行 | T-A3 |
+| O1 | 超越机会（CLI-only 两步暖加载）：不碰 server 即解决 turn 未知会话，借 `state/get` 磁盘加载语义 | — | 本刀即超：server 零改，CLI 两次短连接解死锁 | T-A2 |
+| O2 | 借鉴单源：opencode `CliError{message,exitCode}` 类型化码表；grok 有界超时表（拨号 2s/注册 10s/退避分级）；codex 路径决议 + 满载 request/response 分流 | — | 取优不照抄：单源 `TurnErrToExit` + turn 长限时 + shed 分流文案（`data.source` 透传） | T-A0+T-A1 |
+| R1 | 风险：裸 `analyze` 默认行为改变（daemon up 时真相写 daemon 侧，本地 `cli-analyze` 不再增长） | 真相唯一化的必然代价 | `--local` + override 旗 + json 系 + 缺席回退四条老路全保留，迁移安全（见兼容节） | T-A2+T-A3 |
+
+三仓对照结论（借布局不抄 API，证据见子代理实证）：codex `exec` 本地双轨拒（会分裂真相）、UDS+2s 探活借超时思想；
+opencode 默认 in-process 拒（方向相反）、`run --attach` 实例切换 + 非交互默认拒借旗域思想；grok 最薄（全经 leader）拒强制 leader（本仓 L6 前须离线可用）、
+`connect_or_spawn` 链拒自拉起（§3b 无进程自动拉起 + K6.7 spawn-CLI 已拒）、64MiB 大帧拒（本仓 64KiB 帽）。
+`Reached=True 即硬错不回退` 三家一致，本章沿用（A4 未知会话回退为例外，理由单列）。
+
+## A2. 冻结决策（实现前必须认，无二义）
+
+- D1 `--local`：全局提取（`RunCli` 与 `--tools` 同位），承诺域仅 analyze（域外带旗 →1，B176 同族）；
+  重复 `--local` →1（B175 strict-dup 同族）；completion 双词表 + help 行同步。`--local` 在场永不拨 daemon，直接本地老路。
+- D2 `--uds`：不新增。analyze（含既有四短命令）一律缺省 `<Code888Home>/codeServer888.sock`（`DiscoverDefaultSockPath`），
+  `IsAnalyzeForeignFlag` 对 `--uds` 继续拒（B180）。§3b 显式 `--uds` 是 daemon 监听旗，不是短命令拨号旗。
+- D3 会话两步暖加载（CLI-only，server 零改）：`SessId` 消解沿老路（四路，纯本地）→ 同连接两阶段
+  `UdsAnalyzeTurn`（先 `state/get` 暖加载触发 daemon 侧磁盘真相载入，再同连接 `turn/run`；Reached=False →
+  回退本地；暖加载 `-32602 unknown` → 回退本地不发 turn；其余硬错 → 退出 2；同连接 turn 未知（并发删除竞态）
+  → 回退本地一次）。同连接是 correctness 约束（daemon 会话内存逐连接隔离，跨连接暖加载无效，见 D3b）。
+  不调 `session/create`（auto-id 对不上，无必要）。RPC 成功不写新文本到本地 store
+  （真相归 daemon）。E2E 举证用分家隔离（见 D3c）：daemon 家与 CLI 家为两个目录，
+  会话盘分家、发现/鉴权经桥接不断；同 id 跨家磁盘别名不断言本地计数恒等，而断言
+  daemon 家确切增长 + CLI 家零回写。
+- D3b 同连接修正（执行中发现，2026-10-05）：初版 `UdsStateSnapshot + UdsTurnRun` 双调用跨两连接，
+  而 daemon 每连接独立 `TAgentServer/FEntries`（`ServeAgentConnection` 逐连接新建，见 `daemon.pas:1457`），
+  暖加载条目 turn 连接不可见 → 首跑外一切 turn 恒未知。改为通道件内单函数 `UdsAnalyzeTurn`
+ （暖加载未命中即回该错不发 turn；为此抽 `UdsDial/UdsTransact/UdsFillResult/UdsClose` 四内点，
+  `UdsRpcCall` 收敛为同语义薄委托，既有四形零行为变化）。
+- D3c 分家举证（skeptic 轮修正，2026-10-05）：同家磁盘下回退本地亦写同盘，
+  `messages>=N1+2` + 归属文本不断言 RPC 必经（double-local 亦绿）。E2E 改为分家隔离：
+  daemon 家（GHome）与 CLI 家（CliHome）为两个目录；两家 `server.auth` 同值 0600 +
+  CLI 家 sock 以 symlink 桥向 daemon 真 socket（会话盘分家，发现/鉴权不断——无桥则
+  CLI 零拨号回退，举证假绿）；CLI 家会话 dir 文件级拷入 daemon 家同 workspace key 下
+  （meta+events 两文件，`Copied==2`）；run1 经桥拨号暖加载未知 → 回退本地（CLI 家落盘 2 条，
+  耗 daemon 一 Accept）；run2 暖加载命中 daemon 家磁盘真相 → RPC（daemon 家确切 4 条且末条
+  用户消息为 run2 文本；CLI 家确切仍 2 条 = 零回写）。任一回退（run2 走本地）都写 CLI 家
+  → CLI 家变 4 条，零回写断言即红。live 二进制举证同步分家（见 §A6 第三段）。
+- D4 格式：`Fmt=json|jsonl` → 强制本地（不过 RPC），与 L2-4 override 在场走本地同形。RPC 只承载 plain。
+  plain 渲染：`WriteLn(assistant)` 单串（daemon 首 part 语义，多 part 差异书面接受，不改 server）。
+- D5 旗域（任一命中即强制本地，不过 RPC）：`ToolsWanted` / `Allow/Deny 非空` / `ReqProfile/ReqSandbox 非空` /
+  `ProvSeen` / 显式 `--config`（自动发现链不算）/ `Fmt=json|jsonl` / `--local`。`--output-last-message` 纯剥离，允许 RPC。
+  `model.small_provider` 经 config 生效：显式 `--config` 已强制本地，自动发现链下 mismatch 为已知接受（daemon 用自家 config，书面记）。
+- D6 超时：新增 `kUdsTurnReadTimeoutMs=120000`（读）+ 写沿用 15s。`UdsAnalyzeTurn` 专用，不碰既有四形 15s。
+  无重试、无轮询；shed（`-32002`，含排队 30s 准入超时）即退出 2 + stderr 带 `retryable` 透传。
+- D7 退出码：0 成功（RPC/本地一致）；1 用法/参数（沿老路，RPC 路仅防御性可达）；2 硬错
+  （shed/auth/internal/超时无响应/坏帧/渲染失败；连上后一切非终态皆硬错）；3 配置（老路，前置）。
+  `AnalyzeTurnErrToExit` 为 CLI 侧单源（`analyze.pas`，与 `ExportErrToExit/StateErrToExit` 同族分立，不合一避免跨命令误映射）。
+  缺席文案只认会话缺席两短语（`unknown session`/`sessionId is required），`not found` 故意不认——`model not found`
+  等 -32603 执行期错含该子串，误认即把硬错洗成回退（skeptic 轮修正）；CLI 级硬错 E2E（错 token bare→2 无本地副作用、
+  同错 token json→0 零拨号）为接线证据，纯映射单测只证函数（见 §A6 第二段）。
+- D8 可观测：stdout 零标记；fallback 静默（L2 统一）；硬错 stderr 单行 `error: analyze: daemon: <msg> (code <n>)` 可 grep；
+  `doctor` 不联动（只报不拦沿用）。
+
+## A3. 涉及范围（白名单，超出一律拒）
+
+- 可改 src（仅）：`code888.cli.analyze.pas`（RPC 分支 + 本地老路改名 `CliAnalyzeLocal` + 旗域 + 渲染 + 退出码）、
+  `code888.cli.pas`（`--local` 提取 + 承诺域门 + 透传）、`code888.cli.parse.pas`（若需纯判定下沉，否则不动）、
+  `code888.cli.format.pas`（help 行 + completion 词表 + `--local` 文案）、`code888.cli.support.pas`（仅当 helper 落此比 analyze 更合适时，否则不动）、
+  `code888.server.udsrpc.pas`（新增 `UdsAnalyzeTurn` + `kUdsTurnReadTimeoutMs` 常量 + `UdsDial/UdsTransact/UdsFillResult/UdsClose` 内点 + 注释，余不动）。
+  `sessionops/serverops/worktreeops/base` 默认不动（确需小改须在本章记一行理由）。
+- 禁碰 src：`server.agent/daemon/client`（`ClientTurnRun` 复用不改）、`runtime/session/provider/tools/config`、core。
+- 可改 docs/tests（同批闭环）：`docs/cli/CONTRACT.md`（analyze 行 + `--local` 承诺域 + 退出码表）、
+  `docs/cli/README.md` 命令表行、`docs/user-guide.md` analyze 行、codeServer888 §12-L2 一行（`analyze 不动` → `analyze 已切` + 本章指针）、
+  `tests/server/test_daemon.lpr`（L2-A 通道 E2E）、`tests/phase1/test_phase1.lpr`（cli 域）。
+
+## A4. API/架构调整
+
+- 新增（udsrpc）：`function UdsAnalyzeTurn(const ASockPath, AToken, ASessionId, AText: string): TUdsRpcResult;`（同连接两阶段）
+  （`ClientTurnRun('uds-1',…)` + 长读限时，其余与 `UdsRpcCall` 同语义；id 固定 `uds-1` 同既有五形）。
+- 新增（cli 纯函数，可单测）：`ShouldAnalyzeUseRpc(...) : Boolean`（D5 旗域）、`AnalyzeTurnErrToExit(const AErr: string; ACode: Integer): Integer`（D7）。
+- 不新增 RPC 方法、不新增 server 语义、不新增帧格式、不新增线程/连接池（每次 RPC 一短连接即关，两步即两连接串行，沿 L2 形）。
+- никакого第二 codec / 第二 token 源 / 第二超时表：全部复用 `server.client + server.rpc + Discover + UdsLocalToken`。
+
+## A5. 实现顺序（按依赖×风险×收益，非罗列；一次一波）
+
+- Wave 0 —— 旗与纯单源（前置：无；风险低；收益：契约先冻）：`--local` 提取 + 承诺域 + completion/help +
+  `ShouldAnalyzeUseRpc + AnalyzeTurnErrToExit` 纯函数 + phase1 纯测。此时 `--local` 有无行为一致（均本地），只冻契约。
+- Wave 1 —— 通道件（前置：Wave 0 绿；风险低；收益：E2E 可测）：`UdsAnalyzeTurn` + 长限时常量 + `test_daemon` L2-A E2E
+  （成功 + 未知 `-32602` + 缺席 `Reached=False`）+ `test_rpc` 形状不断言外新行（`ClientTurnRun` 已有，不重复）。
+- Wave 2 —— 切流（前置：Wave 1 绿；风险最高；收益：目标达成）：`CliAnalyze` 拆 `Local` + RPC 分支（两步暖加载 + D4/D5 旗域 +
+  RPC 成功不写本地 + plain 渲染 + 硬错码表）+ phase1 cli 域测（`--local` 强制本地 / bare 缺席回退 / json 强制本地 /
+  override 强制本地 / 外域旗仍拒 / 空 prompt 仍 1 不拨）。语义合前需 Wave 0/1 绿。
+- Wave 3 —— 文档与验收（前置：Wave 2 绿）：CONTRACT/help/user-guide/codeServer888 §12-L2 一行 + 最终验收流程 + ROADMAP §8 记一行（作者授权后提交）。
+
+并发优化：Wave 内文件不交才可并行 —— Wave 0（`cli.pas+format` vs 纯函数+phase1 纯测）可 2 并行；
+Wave 1（`udsrpc` vs `test_daemon`）可 2 并行（先定签名再并行写测）；Wave 2/3 全串行（同改 `analyze.pas`）。
+并发度 ≤2，读多写少，写任务窄并发。重型构建全机互斥（`timeout 1200`，见构建并发规则）。
+
+## A6. 测试与验证（每项 问题→任务→验收标准，见 A8 矩阵）
+
+- `test_daemon` L2-A（真 daemon + 真 UDS + fake provider）：`turn ok`（assistant 非空 + `injected/ide_injected` 键在）/
+  `unknown session -32602` / `absent Reached=False`；红态为缺符号编译失败或行为失败；与既有 L2-2/3/4 同文件追加，不另起套件。
+- `test_phase1` cli 域：`--local` 域外 →1 / 重复 →1 / completion 含词 / bare 缺席回退 0（隔离 HOME 无 sock，fake 缺省）/
+  json 强制本地 0 / `--provider fake` 显式强制本地 0 / 外域 `--uds` 仍 1 / 空 prompt 仍 1；纯测 `ShouldAnalyzeUseRpc` 真值表 +
+  `AnalyzeTurnErrToExit`（`-32602→1` 防御分支；文案只认 `unknown session`/`sessionId is required`，
+  `model not found` 等 `-32603→2`；`-32002/-32001/超时→2`）。
+- `test_daemon` L2-A CLI 级：`analyze via daemon rpc`（真 CliAnalyze 分家隔离：
+  run1 经桥拨号回退本地 0 + CLI 家落盘确切 2 条；分家播种两文件 `Copied==2`；
+  run2 RPC 0 + daemon 家确切 4 条且末条用户消息为 run2 文本 + CLI 家确切仍 2 条零回写；
+  精确定界 4 Accept + 排空断言）与
+  `analyze hard error no fallback`（错 token bare→2 且本地零会话副作用；同错 token json→0 零拨号；
+  精确定界 2 Accept + 排空断言）。
+- live 二进制分家举证（`{SCRATCH}/launch-splithome.log` + `live_split.sh`，
+  旧 `tests-launch2.log`/`launch-rpc.log` 同家非区分仅留历史）：真 `code888 server daemon --uds`
+ （首启随机 token 落盘 0600）+ CLI 家 sock symlink 桥 + 同值 token 拷贝；run1 回退本地 rc=0；
+  分家播种后 run2 RPC rc=0；daemon 快照 `msgs=4 events=16`，daemon 家 16 事件含 run2 文本，
+  CLI 家 8 事件无 run2 文本（任一回退则 CLI 家变 16，此处即红）。
+- 回归：`check-modules + check-duplication + docs-check` 任一红即停；`test-rpc/test-superset/test-agent` 零回归；
+  日常增量验 `test_phase1 + test_daemon + test_rpc`，收尾 `make test` 扩大范围一次。
+- 性能要求：本刀无 bench 门（CLI one-shot）。定性 bound：连接数 ≤2/次，读限时 120s 上界，无重试，无后台线程；
+  洪泛下 shed 即 2 快速失败，不排队挂起。daemon 侧池语义（turn 8 + 排队 128）沿用，不在本刀调参。
+
+## A7. 兼容性/迁移影响
+
+- 裸 `analyze <prompt>` + daemon up：行为改变（真相写 daemon 侧，本地 `cli-analyze` 不增长）——即 §3a 要的唯一真相收敛，接受并文档化。
+- 下列输入行为零变化：`--local` / json|jsonl / 任一 override 旗（tools/allow/deny/profile/sandbox/provider/显式 config）/
+  daemon 缺席（回退本地）/ 用法错（1）/ 配置错（3）。离线可用保留（L6 前置未全绿前的生命线）。
+- 无 schema/协议/帧/方法变更；无数据迁移；无 core pin 变动。
+
+## A8. 覆盖矩阵（问题→任务→验收标准，无遗漏）
+
+| 问题/机会 | 任务 | 验收标准 |
+|-----------|------|----------|
+| A1 无切流/无 --local | T-A0（旗+纯单源）→ T-A2（切流） | bare 缺席回退 0；daemon up 走 RPC 0；`--local` 恒本地 0；域外带 `--local` →1 |
+| A2 缺 turn 形 | T-A1（`UdsAnalyzeTurn`） | E2E ok/unknown/absent 三绿；复用 `ClientTurnRun` 无第二构造 |
+| A3 超时冲突 | T-A1（长限时常量） | 常量命名存在且仅 turn 路用；四短命令 15s 零变动（diff 证明） |
+| A4 会话不对等 | T-A2（两步暖加载） | 磁盘既有会话 RPC 0；双缺席回退本地 0；server 零改（diff 空） |
+| A5 旗域 | T-A0（`ShouldAnalyzeUseRpc`）→ T-A2（接线） | 真值表全绿；override 在场零拨号（单测 + 代码走查） |
+| A6 格式降级 | T-A2（json 强制本地） | json/jsonl daemon up 仍本地 0 且事件完整；plain RPC stdout 仅 assistant |
+| A7 退出码 | T-A0（`AnalyzeTurnErrToExit`）→ T-A2（接线） | `-32602→1`，shed/auth/internal/超时/坏帧/渲染→2；硬错后本地 store 零写 |
+| A8 样板重复 | T-A0+T-A1（小收敛） | 无通用框架新增；三纯单源各一处；`check-duplication` 绿 |
+| A9 标注 | T-A2（stderr 单行） | 硬错单行可 grep；stdout 管道零标记；fallback 静默 |
+| A10 测试缺口 | T-A1+T-A2（门测） | 上述门测全绿；`make test` 收尾绿 |
+| A11 文档漂移 | T-A3（同批 sync） | cli CONTRACT/help/completion/user-guide/codeServer888 §12-L2 同批绿（`docs-check`） |
+| O1 CLI-only 暖加载 | T-A2 | server diff 空 + E2E 绿即超额达成 |
+| O2 单源借鉴 | T-A0+T-A1 | `TurnErrToExit` 单源 + shed `retryable` 透传断言 |
+| R1 默认行为改变 | T-A2+T-A3 | 四条老路回归绿 + 文档 migration 行 |
+
+## A9. 最终验收流程（严格可执行）
+
+```sh
+uptime; free -h; ps aux --sort=-%cpu | head -n 15
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-modules && NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-duplication && make docs-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-rpc test-superset test-agent
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-phase1 test-daemon
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-full
+git status --short && git branch -vv && git worktree list
+```
+
+每步记录通过/失败/跳过数；任一步红即停并回写 §A8 对应行（格式：门测命令 + 通过数 + 日期）；
+全绿后同步 ROADMAP §8 与 codeServer888 §12-L2 一行，作者显式授权后提交（`feat(cli): …`）。
+`test-full` 为扩大范围回归（日常增量验 Wave 注明的三套件即可）。
+
+## 附录 A-A 三仓锚点（路径:行，引用不搬运；详证见本轮子代理实证）
+
+- codex：`codex-rs/cli/src/main.rs:152,170`（exec/app-server 双轨）+ `codex-rs/app-server-transport/src/transport/mod.rs:64-70,120,240-264`
+  （control sock 路径 resolute + `stdio://` 缺省 + 满载 request shed `-32001`）+ `app-server-daemon/src/client.rs:25,34-42`
+  （probe 2s）+ `cli/src/exit_status.rs:1-11`（code/signal 透传）。借超时与路径决议，拒双轨/WS 升级/无 fallback。
+- opencode：`packages/opencode/src/cli/cmd/run.ts:129-133,190-193,346-353,459-530,670-826,946-960`
+  （in-process 缺省 + `--attach` 才薄 + `instance` 切换 + idle 即返 + 非交互默认拒）+ `cli/effect-cmd.ts:15-18`（`CliError{exitCode}`）。
+  借旗域切换与类型化码表思想，拒默认厚/TCP 短连/无超时。
+- grok-build：`xai-grok-shell/src/leader/mod.rs:1-32,90-126,903-923,1381-1501`（单 leader + 有界/无界重连分级 +
+  `connect_or_spawn` 链）+ `leader/protocol.rs:8,20-56,103-149`（4B BE 帧 + 64MiB 上限 + ACP/Capabilities）+
+  `leader/lock.rs:36-39,70-84`（socket/lock 兄弟文件）+ `client.rs:21-30`（5s/10s/30s/100ms）。
+  借有界超时与帧错误具名，拒强制 leader/多实例/大帧/自拉起。`[未验证]` grok-build 本轮路径实为推断（`xai-grok-shell` 在该机缺席，
+  数字引自子代理读仓，引用前复核）。
+- 本仓复用现货（不改）：`server.client.ClientTurnRun` + `server.rpc` 帧 + `server.discover` 纯面 + `UdsLocalToken` 三源只读。
+
+## 附录 A-B 审查记录（3 轮 + 并发优化，落盘前已执行，受影响部分已修复）
+
+- 完整性审查：A1–A11/O1–O2/R1 逐行对 §A8。初稿遗漏两项已修复：① `--config` 显式与自动发现链未区分（现 D5 显式强制本地）；
+  ② RPC 成功写本地 store 的真相分裂（现 D3 明确零写 + A7 硬错后零写断言）。依赖无遗漏（Wave 0→1→2→3 链；Wave 1 E2E 前置签名冻结）。
+- 一致性审查：初稿 `--uds` 透传（与 L2 四命令缺省 sock 不一致）→ 改 D2 不新增；初稿 json 降级信封（破 CONTRACT 全量事件承诺）→
+  改 D4 强制本地；初稿未知会话硬错 1（首跑恒 1 不可用）→ 改 D3 回退本地例外（理由单列，与 `Reached=True 不回退` 总则并存）；
+  初稿通用 RPC 框架（过度设计）→ 改 A8 小收敛三纯单源。无架构/API/顺序矛盾。
+- 可执行性审查：每刀修改对象到文件/函数级；验证命令均为现存 Makefile 目标；完成标准均为可断言谓词；
+  120s 常量无定时门测（只钉接线，防 flaky，书面记）；两步暖加载竞态（snapshot→turn 间驱逐）有单次回退兜底，无悬空分支。
+- 并发优化：Wave 0 内（旗+help vs 纯函数+纯测）与 Wave 1 内（通道 vs E2E）各 2 并行，其余全串行；并发度 ≤2；
+  主仓直写需确认；core 零改动，无 worktree 开销。
+
+本章为 M14-L2 analyze 收口最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。

@@ -32,7 +32,7 @@ type
     ccVersion,       // code888 version
     ccTui,           // code888 tui（M13 S23：LaunchTui 真终端）
     ccHelp,          // --help / 无参
-    ccAnalyze,       // code888 analyze <prompt…>（--format/--tools/--allow/--deny）
+    ccAnalyze,       // code888 analyze <prompt…>（--format/--tools/--allow/--deny/--local；L2-A：bare+plain RPC 优先经 UDS 走 daemon turn，两步暖加载+本地兜底，override 旗/json 系/显式 config/--local 走本地）
     ccServerLsp,     // code888 server lsp [--stdio] [--tools]（M12 S2 + 刀 13）
     ccServerDaemon,  // code888 server daemon [--addr][--port][--uds][--tools]（M12 S11 + 刀 13）
     ccServerSchema,  // code888 server schema [--out file]（M12 后置刀）

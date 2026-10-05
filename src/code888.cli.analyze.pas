@@ -17,7 +17,17 @@ function CliAnalyze(const ARest: array of string; SessMode: TCliSessionMode;
   const SessId: string; ACfg: TConfig; const Fmt: string; ToolsWanted: Boolean;
   const AllowCls, DenyCls: TPClassSet; const ReqProfile, ReqSandbox: string;
   const ReqProvider: string; ProvSeen: Boolean;
-  ProfileParsed: TPermissionProfile): Integer;
+  ProfileParsed: TPermissionProfile; ALocalWanted,
+  AExplicitConfig: Boolean): Integer;
+{ L2-A 纯决策（无 IO，可单测）：bare + plain 才走 RPC；`--local`/json 系/
+  tools/override/provider/显式 config 任一命中即本地（D5 旗域）。 }
+function ShouldAnalyzeUseRpc(ALocalWanted: Boolean; const AFmt: string;
+  AToolsWanted: Boolean; const AAllowCls, ADenyCls: TPClassSet;
+  const AReqProfile, AReqSandbox: string; AProvSeen,
+  AExplicitConfig: Boolean): Boolean;
+{ L2-A 退出码单源（码值或文案认缺席 →1，其余硬错 →2；与 ExportErrToExit/
+  StateErrToExit 同族分立，不合一避免跨命令误映射）。 }
+function AnalyzeTurnErrToExit(AErrCode: Integer; const AErrMsg: string): Integer;
 
 implementation
 
@@ -40,13 +50,121 @@ uses
   code888.session,
   code888.workspace.core,
   code888.cli.format,
-  code888.cli.support;
+  code888.cli.support,
+  nextpas.core.json,
+  nextpas.core.json.types,
+  nextpas.core.json.value,
+  code888.server.discover,
+  code888.server.udsrpc;
+
+{ L2-A 内点：RPC 回退哨兵（退出码域 0..5 外，永不漏到进程退出码）。 }
+const
+  kAnalyzeFallbackLocal = -1;
+
+{ L2-A 内点：缺席判定（码值或文案；daemon 方法面发出，直驱/生产同源；
+  文案只认会话缺席两短语——`not found` 故意不认：`model not found` 等
+  -32603 执行期错含该子串，误认即把硬错洗成回退，违“连上后硬错不回退”）。 }
+function IsUnknownSessionErr(AErrCode: Integer; const AErrMsg: string): Boolean;
+begin
+  { -32602 = JSONRPC_INVALID_PARAMS（字面，cf server.rpc；cli 不直引
+    server.rpc，常量单源在彼； daemon -32602 只发会话缺席/参数缺失两类，
+    码值分支覆盖两者，文案分支只认会话缺席）。 }
+  Result := (AErrCode = -32602) or (Pos('unknown session', AErrMsg) > 0) or
+    (Pos('sessionId is required', AErrMsg) > 0);
+end;
+
+{ L2-A 内点：turn 终态 `{"assistant":...}` 提文本（纯；缺键即 False → 2）。 }
+function DaemonTurnAssistant(const AResultJson: string; out AText,
+  AErr: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root, V: TJsonValue;
+begin
+  AText := '';
+  AErr := '';
+  Doc := JsonParse(AResultJson);
+  if Doc.HasError then
+  begin
+    AErr := 'daemon turn: result is not JSON';
+    Exit(False);
+  end;
+  Root := Doc.Root;
+  if not Root.IsObject then
+  begin
+    AErr := 'daemon turn: result is not an object';
+    Exit(False);
+  end;
+  V := Root.ObjectGet('assistant');
+  if not (V.IsValid and (V.Kind = jnkString)) then
+  begin
+    AErr := 'daemon turn: missing assistant';
+    Exit(False);
+  end;
+  AText := V.AsStr.ToString;
+  Result := True;
+end;
+
+{ L2-A 内点：经 UDS 走 daemon turn 一次（D3 同连接两阶段：先 `state/get`
+  单快照形暖加载触发 daemon 侧磁盘真相载入（server 会话内存逐连接隔离，
+  跨连接暖加载无效），再同连接 `turn/run`；会话消解纯本地零写，FindRecent
+  只读；成功不写本地 store，真相归 daemon；回退仅缺席/不可达/未知，
+  其余硬错按码退出，永不静默回退）。 }
+function CliAnalyzeRpcAttempt(const APrompt: string; ASessMode: TCliSessionMode;
+  const ASessId: string): Integer;
+var
+  Home, WKey, SessIdEff, Recent, Sock, Tok, Txt, Err: string;
+  Turn: TUdsRpcResult;
+begin
+  Home := Code888Home;
+  WKey := EncodeWorkspaceKey(GetCwd);
+  case ASessMode of
+    csmSessionId:
+      SessIdEff := ASessId;
+    csmResume:
+      SessIdEff := ASessId;
+    csmContinue:
+      begin
+        Recent := FindRecentSessionId(Home, WKey);
+        if Recent = '' then
+        begin
+          WriteLn(StdErr, 'error: no recent session under workspace');
+          Exit(1);
+        end;
+        SessIdEff := Recent;
+      end;
+  else
+    SessIdEff := 'cli-analyze';
+  end;
+  Sock := DiscoverDefaultSockPath(Home);
+  if Sock = '' then
+    Exit(kAnalyzeFallbackLocal);
+  Tok := UdsLocalToken(Home);
+  Turn := UdsAnalyzeTurn(Sock, Tok, SessIdEff, APrompt);
+  if not Turn.Reached then
+    Exit(kAnalyzeFallbackLocal);
+  if Turn.Ok then
+  begin
+    if not DaemonTurnAssistant(Turn.ResultJson, Txt, Err) then
+    begin
+      WriteLn(StdErr, 'error: analyze: daemon: ', Err);
+      Exit(2);
+    end;
+    WriteLn(Txt);
+    Exit(0);
+  end;
+  if IsUnknownSessionErr(Turn.ErrorCode, Turn.ErrorMessage) then
+    Exit(kAnalyzeFallbackLocal);
+  WriteLn(StdErr, 'error: analyze: daemon: ', Turn.ErrorMessage,
+    ' (code ', Turn.ErrorCode, ')');
+  Exit(AnalyzeTurnErrToExit(Turn.ErrorCode, Turn.ErrorMessage));
+end;
 
 function CliAnalyze(const ARest: array of string; SessMode: TCliSessionMode;
   const SessId: string; ACfg: TConfig; const Fmt: string; ToolsWanted: Boolean;
   const AllowCls, DenyCls: TPClassSet; const ReqProfile, ReqSandbox: string;
   const ReqProvider: string; ProvSeen: Boolean;
-  ProfileParsed: TPermissionProfile): Integer;
+  ProfileParsed: TPermissionProfile; ALocalWanted,
+  AExplicitConfig: Boolean): Integer;
 var
   Home, WKey, Recent: string;
   Sess: TSession;
@@ -65,6 +183,7 @@ var
   EffProfileParsed: TPermissionProfile;
   EffSandboxStr: string;
   MatchOK: Boolean;
+  RpcRc: Integer;
 begin
   if Length(ARest) = 0 then
   begin
@@ -96,6 +215,15 @@ begin
   begin
     WriteLn(StdErr, 'error: analyze requires a non-empty prompt');
     Exit(1);
+  end;
+  { L2-A 切流：bare + plain 才 RPC（D5 旗域纯判定）；回退哨兵即走本地老路，
+    本地 store 只在本地路径内写，RPC 成功零写（D3 真相归 daemon）。 }
+  if ShouldAnalyzeUseRpc(ALocalWanted, Fmt, ToolsWanted, AllowCls, DenyCls,
+    ReqProfile, ReqSandbox, ProvSeen, AExplicitConfig) then
+  begin
+    RpcRc := CliAnalyzeRpcAttempt(Prompt, SessMode, SessId);
+    if RpcRc <> kAnalyzeFallbackLocal then
+      Exit(RpcRc);
   end;
   Home := Code888Home;
   WKey := EncodeWorkspaceKey(GetCwd);
@@ -369,6 +497,36 @@ begin
     Sess.Free;
     ACfg.Free;
   end;
+end;
+
+function ShouldAnalyzeUseRpc(ALocalWanted: Boolean; const AFmt: string;
+  AToolsWanted: Boolean; const AAllowCls, ADenyCls: TPClassSet;
+  const AReqProfile, AReqSandbox: string; AProvSeen,
+  AExplicitConfig: Boolean): Boolean;
+begin
+  Result := False;
+  if ALocalWanted then
+    Exit;
+  if (AFmt = 'json') or (AFmt = 'jsonl') then
+    Exit;
+  if AToolsWanted then
+    Exit;
+  if (AAllowCls <> []) or (ADenyCls <> []) then
+    Exit;
+  if (AReqProfile <> '') or (AReqSandbox <> '') then
+    Exit;
+  if AProvSeen then
+    Exit;
+  if AExplicitConfig then
+    Exit;
+  Result := True;
+end;
+
+function AnalyzeTurnErrToExit(AErrCode: Integer; const AErrMsg: string): Integer;
+begin
+  if IsUnknownSessionErr(AErrCode, AErrMsg) then
+    Exit(1);
+  Exit(2);
 end;
 
 end.

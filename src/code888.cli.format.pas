@@ -213,7 +213,7 @@ end;
 
 function CompletionOptionWords: string;
 begin
-  Result := '-r -c -s --resume --continue --session-id --config --tools --format ' +
+  Result := '-r -c -s --resume --continue --session-id --config --tools --local --format ' +
     '--allow --deny --profile --sandbox --provider --output-last-message ' +
     '--stdio --out --addr --port --uds --ref --materializer --mode ' +
     '--session --sanitize --raw --share-link';
@@ -263,7 +263,7 @@ begin
   WriteLn('Commands:');
   WriteLn('  version          Print version and exit');
   WriteLn('  help, --help     Show this help');
-  WriteLn('  analyze <prompt…>  Run a single analysis turn (uses session store)');
+  WriteLn('  analyze <prompt…>  Run a single analysis turn (RPC-first when daemon up, --local forces local)');
   WriteLn('  doctor           Environment self-check (--format json)');
   WriteLn('  session list     List sessions under the current workspace');
   WriteLn('  session state --session <id>  Show one session snapshot (RPC-first when daemon up)');
@@ -292,6 +292,8 @@ begin
   WriteLn('  --sandbox <s>              Explicit sandbox identity (none|bwrap; analyze only, same check)');
   WriteLn('  --provider <name>          Model provider (fake|anthropic|openai|openai_compat|');
   WriteLn('                             openai_responses|replay; analyze only, default fake)');
+  WriteLn('  --local                    Force local execution (analyze only; default is RPC-first');
+  WriteLn('                             when the daemon is reachable, silent fallback otherwise)');
   WriteLn;
   WriteLn('Exit codes: 0 ok | 1 usage/missing resume | 2 runtime/corrupt/unimplemented | 3 config error | 4 doctor env problem | 5 completion unsupported');
 end;

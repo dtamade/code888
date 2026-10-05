@@ -47,6 +47,7 @@ uses
   code888.workspace.worktree.store,
   code888.workspace.restore,
   code888.cli,
+  code888.cli.analyze,
   code888.cli.support,
   code888.tui.launch,
   code888.tui.launch.policy,
@@ -2188,6 +2189,88 @@ begin
     except
     end;
   end;
+end;
+
+{ L2-A 纯决策真值表（D5 旗域）：bare + plain 才 RPC；`--local`/json 系/
+  tools/override/provider/显式 config 任一命中即本地。直测真实函数，
+  无 IO。 }
+procedure TestCliAnalyzeRoutingPure;
+begin
+  CheckTrue(ShouldAnalyzeUseRpc(False, 'plain', False, [], [], '', '', False, False),
+    'bare plain -> rpc');
+  CheckFalse(ShouldAnalyzeUseRpc(True, 'plain', False, [], [], '', '', False, False),
+    '--local -> local');
+  CheckFalse(ShouldAnalyzeUseRpc(False, 'json', False, [], [], '', '', False, False),
+    'json -> local');
+  CheckFalse(ShouldAnalyzeUseRpc(False, 'jsonl', False, [], [], '', '', False, False),
+    'jsonl -> local');
+  CheckFalse(ShouldAnalyzeUseRpc(False, 'plain', True, [], [], '', '', False, False),
+    '--tools -> local');
+  CheckFalse(ShouldAnalyzeUseRpc(False, 'plain', False, [pcRead], [], '', '', False, False),
+    '--allow -> local');
+  CheckFalse(ShouldAnalyzeUseRpc(False, 'plain', False, [], [pcExec], '', '', False, False),
+    '--deny -> local');
+  CheckFalse(ShouldAnalyzeUseRpc(False, 'plain', False, [], [], 'workspace', '', False, False),
+    '--profile -> local');
+  CheckFalse(ShouldAnalyzeUseRpc(False, 'plain', False, [], [], '', 'bwrap', False, False),
+    '--sandbox -> local');
+  CheckFalse(ShouldAnalyzeUseRpc(False, 'plain', False, [], [], '', '', True, False),
+    '--provider -> local');
+  CheckFalse(ShouldAnalyzeUseRpc(False, 'plain', False, [], [], '', '', False, True),
+    'explicit --config -> local');
+end;
+
+{ L2-A 退出码单源（D7）：缺席（码值或文案）→ 1，其余硬错 → 2。 }
+procedure TestCliAnalyzeTurnErrToExit;
+begin
+  CheckEqual(Int64(1), Int64(AnalyzeTurnErrToExit(-32602, 'unknown session: x')), '-32602 -> 1');
+  CheckEqual(Int64(1), Int64(AnalyzeTurnErrToExit(-32603, 'sessionId is required')), 'missing id -> 1');
+  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(-32603, 'session not found')), 'not found text w/o -32602 -> 2');
+  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(-32603, 'model not found: foo')), 'model not found -> 2');
+  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(-32002, 'turn shed')), 'shed -> 2');
+  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(-32001, 'unauthorized')), 'auth -> 2');
+  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(-32603, 'turn failed: boom')), 'internal -> 2');
+  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(-32603, 'uds: no response (peer closed or timeout)')), 'timeout -> 2');
+  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(-32603, 'uds: bad frame')), 'bad frame -> 2');
+end;
+
+{ L2-A `--local` 承诺域（D1）：仅 analyze 可带；重复 → 1；analyze + `--local`
+  恒本地（隔离 HOME 无 sock，退出 0 且会话落盘 = 本地 turn 实跑）；
+  补全双词表含新旗。 }
+procedure TestCliLocalFlag;
+var
+  Home: string;
+  NameAnsi, HomeAnsi: AnsiString;
+  Sess: TSession;
+  W: string;
+begin
+  CheckEqual(Int64(1), Int64(RunCli(['version', '--local'])), 'version --local -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['doctor', '--local'])), 'doctor --local -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['session', 'list', '--local'])), 'session list --local -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['analyze', '--local', '--local', 'hi'])), 'duplicate --local -> 1');
+  Home := PathJoinN([CfgBase(), 'aloc-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  NameAnsi := 'CODE888_HOME';
+  HomeAnsi := AnsiString(Home);
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  try
+    CheckEqual(Int64(0), Int64(RunCli(['analyze', '--local', 'hello local'])), 'analyze --local -> 0');
+    Sess := LoadSessionById(Home, 'cli-analyze');
+    try
+      CheckTrue(Sess.MessageCount >= 2, 'local turn persisted');
+    finally
+      Sess.Free;
+    end;
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+  W := ' ' + CompletionBashWords + ' ';
+  CheckTrue(Pos(' --local ', W) > 0, 'completes --local');
+  CheckTrue(Pos('''--local''', CompletionZshText) > 0, 'zsh completes --local');
 end;
 
 { M11: analyze 真跑——消息落盘 + 退出码 }
@@ -10455,6 +10538,9 @@ begin
   T.Test('cli status_line schema (K40)', @TestCliStatusLineSchema);
   T.Test('cli clipboard schema (K48)', @TestCliClipboardSchema);
   T.Test('cli analyze runs (M11)', @TestCliAnalyzeRuns);
+  T.Test('cli analyze routing pure (L2-A D5)', @TestCliAnalyzeRoutingPure);
+  T.Test('cli analyze turn err to exit (L2-A D7)', @TestCliAnalyzeTurnErrToExit);
+  T.Test('cli local flag (L2-A D1)', @TestCliLocalFlag);
   T.Test('cli output-last-message stripped (B177)', @TestCliOutputLastMessageStripped);
   T.Test('cli analyze honors session flags (B178)', @TestCliAnalyzeHonorsSessionFlags);
   T.Test('cli session flag scope (B179)', @TestCliSessionFlagScope);

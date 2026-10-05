@@ -11,9 +11,8 @@
   - Reached=False：socket 缺席/拨号失败 → 调用方回退本地直读。
   - Reached=True：已连上；Ok=False 即硬错（远端 error/坏帧/读写超时），
     调用方必须报错退出，不得回退（否则把远端真相吞成 advantageous 本地假象）。
-  - 鉴权失败不直接判死：无 token 的 daemon 对 auth 回 -32001，但后继
-    主请求仍可通；是否硬错只由主请求终态决定（token 陈旧 + 有 token
-    daemon → 主请求同样 -32001 → 硬错，正确）。
+  - 鉴权失败直接判死：auth 错即回该错帧（token 陈旧/错配 fail-fast，
+    保帧对齐；调用方按终态码处理，-32001 即硬错 2）。
   底座仅 nextpas.core.net(.intf/.sync owner)/errors/time/fs/text.conv。
 }
 unit code888.server.udsrpc;
@@ -57,6 +56,12 @@ function UdsPermissionRules(const ASockPath, AToken: string): TUdsRpcResult;
 { L2-3：state/get 单快照形（ResultJson 即快照 Doc 原文；缺席 id 由 daemon
   判 -32602 'unknown session'，调用方按文案映射退出码）。 }
 function UdsStateSnapshot(const ASockPath, AToken, ASessionId: string): TUdsRpcResult;
+{ L2-A：turn/run 执行形（ResultJson 即 `{"assistant":...,"injected":...}`
+  原文；同连接先 `state/get` 暖加载（触发 daemon 侧磁盘真相载入，
+  server 内存逐连接隔离，跨连接暖加载无效）再 `turn/run`；
+  暖加载未命中即回该错（调用方回退本地，不发 turn）；
+  长读限时见 kUdsTurnReadTimeoutMs，写限时与短命令同值）。 }
+function UdsAnalyzeTurn(const ASockPath, AToken, ASessionId, AText: string): TUdsRpcResult;
 
 implementation
 
@@ -74,6 +79,9 @@ uses
 const
   kUdsReadTimeoutMs = 15000;
   kUdsWriteTimeoutMs = 15000;
+  { L2-A：turn 专用读限时（LLM + 工具可数分钟，exec_cpu 缺省 60s；短命令
+    15s 不动，见 D6）。写限时与短命令同值（请求体小，无需加长）。 }
+  kUdsTurnReadTimeoutMs = 120000;
   kUdsReadChunk = 4096;
 
 function UdsLocalToken(const AHome: string): string;
@@ -160,77 +168,138 @@ begin
   until False;
 end;
 
-function UdsRpcCall(const ASockPath, AToken, AReqJson: string): TUdsRpcResult;
+{ 内点：拨号 + 读写限时装配（nil = 空路径/缺席/拒连；限时 best-effort，
+  不支持的流实现忽略）。 }
+function UdsDial(const ASockPath: string; AReadTimeoutMs: LongInt): ITcpStream;
+var
+  ReadMs: LongInt;
+begin
+  Result := nil;
+  if Trim(ASockPath) = '' then
+    Exit;
+  ReadMs := AReadTimeoutMs;
+  if ReadMs <= 0 then
+    ReadMs := kUdsReadTimeoutMs;
+  try
+    Result := UnixConnect(ASockPath);
+  except
+    on E: Exception do
+    begin
+      Result := nil;
+      Exit;
+    end;
+  end;
+  try
+    Result.SetReadDeadline(TDeadline.After(TDuration.FromMilliseconds(ReadMs)));
+  except
+    on E: Exception do
+      ;
+  end;
+  try
+    Result.SetWriteDeadline(TDeadline.After(
+      TDuration.FromMilliseconds(kUdsWriteTimeoutMs)));
+  except
+    on E: Exception do
+      ;
+  end;
+end;
+
+{ 内点：按需 auth（空 token 跳过；响应只消费不判定，见单元头）+ 发请求收终态
+  （True = 收到终态响应；False = 无响应/坏帧/EOF/读写错，调用方记硬错）。 }
+function UdsTransact(AConn: ITcpStream; const AToken, AReqJson: string;
+  out AResp: string): Boolean;
+var
+  LToken, Discard: string;
+  DAuth: TJsonRpcDecodeResult;
+begin
+  Result := False;
+  AResp := '';
+  LToken := Trim(AToken);
+  if LToken <> '' then
+  begin
+    UdsWriteAll(AConn, FramePayload(ClientAuth('uds-auth', LToken)));
+    { auth 错即停：token 陈旧/错配时后继主请求同样 -32001，且两个响应帧
+      会错位成“主请求吃到 auth 响应”——fail-fast 保帧对齐（D3b 修正）。 }
+    if not UdsRecvResponse(AConn, Discard) then
+      Exit;
+    DAuth := DecodeJsonRpcMessage(Discard);
+    if DAuth.Ok and (DAuth.Msg.Kind = rkError) then
+    begin
+      AResp := Discard;
+      Exit(True);
+    end;
+  end;
+  UdsWriteAll(AConn, FramePayload(AReqJson));
+  if not UdsRecvResponse(AConn, AResp) then
+    Exit;
+  Result := True;
+end;
+
+{ 内点：终态分类填结果（True = 拿到 result；False = 远端 error/坏帧，
+  码与文案已填；调用方按 Reached/Ok 语义处理）。 }
+procedure UdsFillResult(const AResp: string; var R: TUdsRpcResult);
+var
+  Ans: TClientAnswer;
+begin
+  Ans := ClientClassify(AResp);
+  case Ans.Kind of
+    cakResult:
+      begin
+        R.Ok := True;
+        R.ResultJson := Ans.ResultJson;
+      end;
+    cakError:
+      begin
+        R.Ok := False;
+        R.ErrorCode := Ans.ErrorCode;
+        R.ErrorMessage := Ans.ErrorMessage;
+      end;
+  else
+    begin
+      R.Ok := False;
+      R.ErrorCode := JSONRPC_INTERNAL_ERROR;
+      R.ErrorMessage := 'uds: bad frame';
+    end;
+  end;
+end;
+
+{ 内点：连接 finally 关（nil 安全）。 }
+procedure UdsClose(AConn: ITcpStream);
+begin
+  if AConn = nil then
+    Exit;
+  try
+    AConn.Close;
+  except
+    on E: Exception do
+      ;
+  end;
+end;
+
+{ 超时参数化内点（读限时调用方给；写限时恒 kUdsWriteTimeoutMs；其余与
+  UdsRpcCall 同语义：Reached/Ok/鉴权消费/终态分类/连接 finally 关）。 }
+function UdsRpcCallWithTimeout(const ASockPath, AToken, AReqJson: string;
+  AReadTimeoutMs: LongInt): TUdsRpcResult;
 var
   Conn: ITcpStream;
-  LToken, Resp: string;
-  Ans: TClientAnswer;
+  Resp: string;
 begin
   Result := Default(TUdsRpcResult);
   Result.Reached := False;
-  if Trim(ASockPath) = '' then
-    Exit;
-  Conn := nil;
-  try
-    Conn := UnixConnect(ASockPath);
-  except
-    on E: Exception do
-      Exit; { 缺席/拒连 → 回退本地（不记错、不抛） }
-  end;
+  Conn := UdsDial(ASockPath, AReadTimeoutMs);
+  if Conn = nil then
+    Exit; { 缺席/拒连 → 回退本地（不记错、不抛） }
   Result.Reached := True;
   try
     try
-      { 读/写双限时 best-effort：不支持的流实现忽略，调用照常继续 }
-      try
-        Conn.SetReadDeadline(TDeadline.After(
-          TDuration.FromMilliseconds(kUdsReadTimeoutMs)));
-      except
-        on E: Exception do
-          ;
-      end;
-      try
-        Conn.SetWriteDeadline(TDeadline.After(
-          TDuration.FromMilliseconds(kUdsWriteTimeoutMs)));
-      except
-        on E: Exception do
-          ;
-      end;
-      LToken := Trim(AToken);
-      if LToken <> '' then
-      begin
-        UdsWriteAll(Conn, FramePayload(ClientAuth('uds-auth', LToken)));
-        { auth 响应只消费不判定（见单元头：无 token daemon 回 -32001
-          仍放行主请求；判定归主请求终态） }
-        UdsRecvResponse(Conn, Resp);
-      end;
-      UdsWriteAll(Conn, FramePayload(AReqJson));
-      if not UdsRecvResponse(Conn, Resp) then
+      if not UdsTransact(Conn, AToken, AReqJson, Resp) then
       begin
         Result.Ok := False;
         Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
         Result.ErrorMessage := 'uds: no response (peer closed or timeout)';
         Exit;
       end;
-      Ans := ClientClassify(Resp);
-      case Ans.Kind of
-        cakResult:
-          begin
-            Result.Ok := True;
-            Result.ResultJson := Ans.ResultJson;
-          end;
-        cakError:
-          begin
-            Result.Ok := False;
-            Result.ErrorCode := Ans.ErrorCode;
-            Result.ErrorMessage := Ans.ErrorMessage;
-          end;
-      else
-        begin
-          Result.Ok := False;
-          Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-          Result.ErrorMessage := 'uds: bad frame';
-        end;
-      end;
+      UdsFillResult(Resp, Result);
     except
       on E: Exception do
       begin
@@ -240,14 +309,13 @@ begin
       end;
     end;
   finally
-    if Conn <> nil then
-      try
-        Conn.Close;
-      except
-        on E: Exception do
-          ;
-      end;
+    UdsClose(Conn);
   end;
+end;
+
+function UdsRpcCall(const ASockPath, AToken, AReqJson: string): TUdsRpcResult;
+begin
+  Result := UdsRpcCallWithTimeout(ASockPath, AToken, AReqJson, kUdsReadTimeoutMs);
 end;
 
 function UdsStateList(const ASockPath, AToken: string): TUdsRpcResult;
@@ -275,6 +343,55 @@ end;
 function UdsPermissionRules(const ASockPath, AToken: string): TUdsRpcResult;
 begin
   Result := UdsRpcCall(ASockPath, AToken, ClientPermissionRules('uds-1'));
+end;
+
+function UdsAnalyzeTurn(const ASockPath, AToken, ASessionId, AText: string): TUdsRpcResult;
+var
+  Conn: ITcpStream;
+  Resp: string;
+begin
+  Result := Default(TUdsRpcResult);
+  Result.Reached := False;
+  Conn := UdsDial(ASockPath, kUdsTurnReadTimeoutMs);
+  if Conn = nil then
+    Exit; { 缺席/拒连 → 回退本地（不记错、不抛） }
+  Result.Reached := True;
+  try
+    try
+      { 一阶段：暖加载（state/get 单快照形；内存缺席按磁盘真相载入，
+        同连接后继 turn 可见；未命中即回该错，不发 turn）。 }
+      if not UdsTransact(Conn, AToken, ClientStateGet('uds-1', ASessionId), Resp) then
+      begin
+        Result.Ok := False;
+        Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
+        Result.ErrorMessage := 'uds: no response (peer closed or timeout)';
+        Exit;
+      end;
+      UdsFillResult(Resp, Result);
+      if not Result.Ok then
+        Exit;
+      { 二阶段：turn/run（同连接，会话条目可见；token 已鉴权，不再重发）。 }
+      if not UdsTransact(Conn, '', ClientTurnRun('uds-1', ASessionId, AText), Resp) then
+      begin
+        Result.Ok := False;
+        Result.ResultJson := '';
+        Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
+        Result.ErrorMessage := 'uds: no response (peer closed or timeout)';
+        Exit;
+      end;
+      UdsFillResult(Resp, Result);
+    except
+      on E: Exception do
+      begin
+        Result.Ok := False;
+        Result.ResultJson := '';
+        Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
+        Result.ErrorMessage := 'uds: ' + E.ClassName + ': ' + E.Message;
+      end;
+    end;
+  finally
+    UdsClose(Conn);
+  end;
 end;
 
 end.

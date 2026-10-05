@@ -36,7 +36,7 @@ git --version && make --version
 |------|------|
 | `code888 version` | 打印版本退出 |
 | `code888 help` / `--help` / `-h` | 帮助（含退出码表） |
-| `code888 analyze <prompt…>` | **单轮分析**：用 fake provider 跑一个回合，打印最后一条助手消息；可接会话旗标、`--tools`、`--provider <name>` 与 `--format plain|json|jsonl`（非交互事件流）、`--allow/--deny <class…>`（权限规则参数）、`--output-last-message` |
+| `code888 analyze <prompt…>` | **单轮分析**：用 fake provider 跑一个回合，打印最后一条助手消息；可接会话旗标、`--tools`、`--provider <name>` 与 `--format plain|json|jsonl`（非交互事件流）、`--allow/--deny <class…>`（权限规则参数）、`--output-last-message`、`--local`（L2-A：bare + plain 且 daemon 可达时经 UDS 走 daemon turn，两步暖加载 + 本地兜底；`--local`/json 系/override 旗/显式 `--config` 在场走本地） |
 | `code888 tui` | **真终端交互式 TUI**：三区 + slash 菜单 + 会话 picker（真实入口 src/code888.cli.pas:229-232/414-417，M13 S23，grok-night 主题；`/quit` 退出回 0）；无可用终端 → 退出 2 |
 | `code888 server lsp --stdio` | **LSP 服务**（stdio 传输；VSCode 插件用）。无 `--stdio` → 退出 1；`--tools` 开内置工具面 |
 | `code888 server daemon [--addr IP] [--port N] [--uds <path>]` | **TCP/UDS JSON-RPC 守护**：`--addr` 默认 `127.0.0.1`，`--port` 默认 0（系统分配）；`--uds <path>` 改用 Unix 域套接字（0600，control/ping|status|shutdown）；`--tools` 开内置工具面；重复 `--addr`/`--port`/`--uds` 或显式空 `--addr`/`--uds` → 退出 1；`--uds` 与 `--addr`/`--port` 同传 → 退出 1（UDS 恒胜，addr/port 会静默失效） |
@@ -65,6 +65,7 @@ git --version && make --version
 - `--allow/--deny <class…>`：权限规则参数（analyze 与 `permission rules` 消费，映射 PermissionClass；空 = 全拒不变；域外带旗 → 退出 1）
 - `--output-last-message`：只打印末条 assistant（B177：解析即剥离，plain 缺省本就只打末条；analyze 外带旗 → 退出 1）
 - `--provider <name>`：模型供应商（B186：`fake|anthropic|openai|openai_compat|openai_responses|replay`；仅 analyze 消费，缺省 fake；未知名/缺 key/显式空 → 退出 1；真供应商密钥走 `CODE888_*_API_KEY` 环境变量；B188：生效名记入会话，同会话续跑（`-c`/`-r`/`-s`）omit 即继承不断模型，显式与记录冲突 → 退出 1）
+- `--local`：强制本地直跑（L2-A D1：仅 analyze 消费，在场永不拨 daemon；缺省 bare + plain 且 daemon 可达时走 daemon turn；域外带旗/重复 → 退出 1）
 - `model.small_provider`：config 键（P2 刀 12：cheap 路提供方名，仅 analyze 消费；未配则压缩走主路；坏名 → 退出 1；例：`[model]` 下 `small_provider = "fake"`）
 - 韧性供给链 config 键（R-series：`provider.retry_max/_initial_delay_ms/_max_delay_ms` 重试预算；`provider.fallback` 名单（`["openai_compat"]` 形，主路故障时切换，坏名跳过）；`provider.rate_per_second/_burst/_max_wait_ms` 客户端限流（`rate>0` 才开启）；`provider.hedge_delay_ms` 对冲延迟（`>0` 才开启，主路超期并发第二路取先达，**双倍 token 成本由本 opt-in 表达，事件可审计**）；零配置行为零变化）
 - `--stdio`：LSP 传输旗标（仅 `server lsp` 有意义）
