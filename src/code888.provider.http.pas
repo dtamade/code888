@@ -57,6 +57,9 @@ type
     function HasPendingData: Boolean;
     function IsSettledEmpty: Boolean;
     function IsDone: Boolean;
+    { P0 可 join 持有收割口（K65 AV 根因修复后转正为公开缝：认领语义——首个
+      调用者独占收割，成功摘槽 / 超时 detach 摘槽二选一；feeder 退出侧跳过） }
+    function JoinFeeder(ATimeoutMs: Integer): Boolean;
   end;
 
 { 保活证明：当前存活桥计数（Create+1/Destroy-1；读侧持有期间不归零） }
@@ -377,7 +380,7 @@ begin
   if FWriter <> nil then
     FWriter.Close;   { 防呆：feeder 异常未走 Finish 时放行读侧 EOF }
   try
-    JoinFeeder(kSSEErrSettleMs); { 句柄池收束：已自清则即返，滞留则 Cancel+封写端后二次 join 确认，不 detach }
+    JoinFeeder(kSSEErrSettleMs); { 句柄池收束：已认领/自清则即返；滞留则认领收尾（Cancel＋封写端＋二次 join，仍飞则 detach 摘槽——退出侧已跳过，无双重释放） }
   except
     on E: TObject do ;
   end;
@@ -687,7 +690,7 @@ begin
   end;
   if H = nil then
     Exit;
-  { feeder 退出自清：主线程已放弃 join（超时留槽），句柄唯此可释——自 detach
+  { feeder 退出自清：主线程未认领（无 JoinFeeder 在途/在后）时句柄唯此可释——自 detach
     回收 OS 侧资源（join 已赢则早退至此不及，自 join 死锁故唯 detach）；
     摘槽在后，计数归零可观测仍以自清为准。 }
   try
@@ -703,14 +706,20 @@ var
   H: TPlatformThreadHandle;
   LRet: Pointer;
   RC: Int32;
-  LDoRemove: Boolean;
   LWriter: IPipeWriter;
 begin
   FMu.Acquire;
   try
     if FFeederJoined or (FFeederHandle = nil) then
       Exit(True);
+    { P0 认领（K65 AV 根因修复）：此调用独占收割权——成功摘槽 / 放弃 detach
+      摘槽二选一；feeder 退出侧（ClearFeederOnExit）见 FFeederJoined 即跳过。
+      旧代码锁外 timedjoin 与退出侧 detach＋Dispose 并发触同一句柄 →
+      use-after-free 堆腐蚀，崩在毫不相关的后刀 thread_create（实测 K65
+      feeder 线程 AV）。认领后两条路互斥，堆句柄恰好释放一次。 }
     H := FFeederHandle;
+    FFeederHandle := nil;
+    FFeederJoined := True;
   finally
     FMu.Release;
   end;
@@ -722,29 +731,19 @@ begin
     on E: TObject do
       RC := -1;
   end;
-  LDoRemove := False;
   if RC = 0 then
   begin
-    FMu.Acquire;
-    try
-      if not FFeederJoined then
-      begin
-        FFeederJoined := True;
-        FFeederHandle := nil;
-        LDoRemove := True;
-      end;
-    finally
-      FMu.Release;
-    end;
-    if LDoRemove then
-      FeederPoolRemove(H);
+    { 独占收割：退出侧已跳过，此处必摘槽（旧 `if not FFeederJoined` 在认领语义
+      下恒假——不摘即漏槽，旧超时留槽分支的计数黑洞一并关闭）。 }
+    FeederPoolRemove(H);
     Result := True;
     Exit;
   end;
-  { P0 超时：feeder 仍在飞（RC=1）绝不 detach/摘槽——池计数保持可观测，
-    先 Cancel 放行网络阻塞并强制关闭写端（后续 ChunkSink 丢弃，防悬空写），
-    再同预算二次 timedjoin 确认；仍未收束返 False 留槽待 feeder 退出自清，
-    析构二次 Join 确认。非法句柄（RC 非 0/1）亦不摘槽，防掩盖泄漏。 }
+  { P0 超时认领收尾：仍在飞（RC=1）先 Cancel 放行网络阻塞并强制关闭写端
+    （后续 ChunkSink 丢弃，防悬空写），再同预算二次 timedjoin 确认；仍未收束
+    则 detach 摘槽返 False（运行中 detach 合法；退出侧见已认领即跳过，
+    无双重释放）。非法句柄（RC 非 0/1）同路 detach 摘槽——认领下无他者触
+    句柄，池计数恒配平（见 FeederTryAcquire）。 }
   if RC = 1 then
   begin
     try
@@ -775,23 +774,17 @@ begin
     end;
     if RC = 0 then
     begin
-      FMu.Acquire;
-      try
-        if not FFeederJoined then
-        begin
-          FFeederJoined := True;
-          FFeederHandle := nil;
-          LDoRemove := True;
-        end;
-      finally
-        FMu.Release;
-      end;
-      if LDoRemove then
-        FeederPoolRemove(H);
+      FeederPoolRemove(H);
       Result := True;
       Exit;
     end;
   end;
+  try
+    platform_thread_detach(H);
+  except
+    on E: TObject do ;
+  end;
+  FeederPoolRemove(H);
   Result := False;
 end;
 
@@ -960,6 +953,7 @@ type
     function HasPendingData: Boolean;
     function IsSettledEmpty: Boolean;
     function IsDone: Boolean;
+    function JoinFeeder(ATimeoutMs: Integer): Boolean;
     procedure CancelSSE;
   end;
 
@@ -1072,6 +1066,14 @@ begin
   Result := FBridge.IsDone;
 end;
 
+{ P0 收割口经装饰读侧透出（认领语义，见 TSSEBridge.JoinFeeder） }
+function TSSEErrorReader.JoinFeeder(ATimeoutMs: Integer): Boolean;
+begin
+  if FBridge = nil then
+    Exit(True);
+  Result := FBridge.JoinFeeder(ATimeoutMs);
+end;
+
 { D4：活流取消传导——经桥取消令牌放行在飞 RoundTrip；桥已释放时空操作。
   泵 Cancel 经 QI 探测本面，无装饰（fake/canned 直通 reader）即仅置旗。 }
 procedure TSSEErrorReader.CancelSSE;
@@ -1100,8 +1102,9 @@ type
   SetStatusIfAbsent 放行 WaitForHeaders，OpenSSE 返回读端泵排空后，
   兜底拷贝再大也不卡 4KiB 管道（此前拷贝先行：大 body 在状态送达前写满
   管道即死锁——读侧无 Rd 可排空，idle 看门狗超时后报假因）。
-  P0 生命周期=句柄池持有（create+桥持单槽+全局池计数）：不 detach，
-  主线程失败/收敛路径限时 join，feeder 退出经 ClearFeederOnExit 自清
+  P0 生命周期=句柄池持有（create+桥持单槽+全局池计数）：认领语义（join 成功摘槽 /
+  超时 detach 摘槽二选一，feeder 退出侧见已认领即跳过），主线程失败/收敛路径限时 join，
+  未认领时 feeder 退出经 ClearFeederOnExit 自清
   （防自 join 死锁；TThreadPool per-request 池析构竞态同因弃用）。
   idle 由读侧/头等待事件驱动（共享检查+可配粒度），无第二看门狗线程 }
 function SSEFeederProc(AData: Pointer): Pointer; cdecl;
@@ -1386,7 +1389,7 @@ begin
   if not Bridge.WaitForHeaders(AStatus, AErr) then
   begin
     { P0 头失败确定性收束：排空管道至 EOF（防 4KiB 死锁，丢弃不保留），
-      限时 kSSEErrSettleMs 等收束后 join 句柄（超时不 detach 留槽，读端关闭后 feeder 自清）。 }
+      限时 kSSEErrSettleMs 等收束后 join 句柄（超时认领 detach 摘槽，退出侧跳过；读端关闭后析构二次 Join 确认）。 }
     LStart := GetTickCount64;
     repeat
       if GetTickCount64 - LStart > UInt64(kSSEErrSettleMs) then
@@ -1457,7 +1460,7 @@ begin
       end;
     until False;
     Bridge.WaitSettled(kSSEErrSettleMs);
-    { P0 收敛即 join：feeder 已 Finish，自清后此 join 即返并摘池槽（超时不 detach，留槽自清） }
+    { P0 收敛即 join：feeder 已 Finish，自清后此 join 即返并摘池槽（超时认领 detach 摘槽，退出侧见已认领即跳过） }
     (Bridge as TSSEBridge).JoinFeeder(kSSEErrSettleMs);
     Rd := nil;
     { K74：缓冲 reader 也走装饰器——ISSERetryHint/ISSEErrorAware 探测面

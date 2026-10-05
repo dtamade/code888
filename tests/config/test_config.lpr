@@ -1248,7 +1248,8 @@ end;
 procedure TestEnvAllowlist;
 var
   P: string;
-  C: TConfig;
+  C, C0: TConfig;
+  D0: Integer;
 begin
   CheckTrue(EnvOverlayAllowed('agent.max_rounds'), 'agent prefix allowed');
   CheckTrue(EnvOverlayAllowed('PERMISSION.PROFILE'), 'case-insensitive allowed');
@@ -1257,14 +1258,23 @@ begin
   CheckFalse(EnvOverlayAllowed('workspace.apply_mode'), 'unconsumed key dropped');
   CheckFalse(EnvOverlayAllowed('evil.key'), 'unknown dropped');
   CheckFalse(EnvOverlayAllowed(''), 'empty dropped');
-  SetEnv('CODE888_EVIL__KEY', '1');
-  SetEnv('CODE888_AGENT__VERBOSE', 'true');
   P := PathJoinN([CfgBase(), 'allow_drop.toml']);
   WriteFileText(P, 'x = 1' + #10, PermDefault);
+  { R6 gate hardening (2026-10-05): make exports empty CODE888_TEST_* vars which
+    LoadFromEnv maps to dropped keys, so absolute counts depend on inherited env.
+    Assert the delta instead: one evil key adds exactly one dropped. }
+  C0 := TConfig.Create(P);
+  try
+    D0 := C0.GetEnvDropped;
+  finally
+    C0.Free;
+  end;
+  SetEnv('CODE888_EVIL__KEY', '1');
+  SetEnv('CODE888_AGENT__VERBOSE', 'true');
   try
     C := TConfig.Create(P);
     try
-      CheckEqual(1, C.GetEnvDropped, 'one evil key dropped');
+      CheckEqual(D0 + 1, C.GetEnvDropped, 'evil key adds exactly one dropped');
       CheckTrue(C.GetBool('agent.verbose'), 'allowed env still applies');
       CheckEqual('default', C.GetOrigin('evil.key'), 'dropped key origin default');
     finally
