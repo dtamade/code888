@@ -94,6 +94,9 @@ type
     Msg: TJsonRpcMessage;
     Injected: Integer;
     IdeInjected: Integer;
+    { L3/T3：跨端打断登记绑定（PCancelBind；终态回调注销 + 释放；同步路
+      不用本字段，栈绑定即可）。 }
+    CancelBind: Pointer;
   end;
 
 { M12 S10: 注入预算——单文件截断 + 次 turn 总预算（对照 tools 50KB；单源 CODE888_INJECT_*） }
@@ -302,6 +305,20 @@ type
     function SessionIdInSnap(const SnapIds: TStringArray;
       const SnapCnt: Integer; const AId: string): Boolean;
     function SessionHasHandle(const AId: string): Boolean;
+    { L3/T1：排队三信号快照（只读不阻塞；Depth/Peak 经门表读 + signals 纯算）。
+      AConsumed=已消费数（快照 EventCount/LoadedEvents）；缺席/无门即 idle 缺省
+      （position=-1, waitMs=0, canCancel=True）。恒 True（缺省亦回显，不断言失败）。 }
+    function QueueFieldsFor(const ASessId: string; AConsumed: Int64;
+      out APosition, AWaitMs, AOrder: Int64; out ACanCancel: Boolean): Boolean;
+    { L3/T1：排队推进事件（queue-changed；节流由调用方保证位变化才调；
+      仍只回本连接，S12 不变）。 }
+    procedure EmitQueueChanged(const ASessId: string;
+      APosition, AWaitMs, AOrder: Int64; ACanCancel: Boolean);
+    { L3/T3：取消归因 owner（follower/leader；不上 wire 的审计留痕复用）。 }
+    function CancelOwner: string;
+    { L3/T7：列表首条单源（内存首 user → 磁盘末 user → Title → id 回退由调用方；
+      本函数只定三源优先级，不截断；截断归 BuildSupersetRow 80ch）。 }
+    function ListFirstText(const AFirstUser, ALastUser, ATitle: string): string;
     procedure AppendSupersetRows(const B: IJsonBuilder;
       const SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
       const SnapCnt: Integer; const LNow: Int64);
@@ -341,10 +358,13 @@ type
       实现刻意是**普通过程**而非方法：签名里 AOwner 已经带了宿主实例，
       方法指针没有额外好处，而 FPC 在这条链上对方法指针形参的处理不稳
       （内联时直接 Internal error 200408162，拆出独立方法后才编过）。}
-    { K74：起异步 turn（见实现段注释的三种返回语义） }
+    { K74：起异步 turn（见实现段注释的三种返回语义）。
+      ABind = L3/T3 跨端打断绑定（PCancelBind；交出去则移交终态回调，
+      否则调用方自释；nil=不登记）。 }
     function StartTurnMachine(const AMsg: TJsonRpcMessage;
       const Ent: TAgentEntryHandle; const SessId, AText: string;
-      const AInjected, AIdeInjected: Integer; out AErrMsg: string): Boolean;
+      const AInjected, AIdeInjected: Integer; out AErrMsg: string;
+      ABind: Pointer = nil): Boolean;
     { M12 S5: provider 注入（测试）；nil = fake 兜底 }
     procedure SetProviderOverride(const AProvider: TLLMProvider);
     { M13×D-Deep7 刀 9: 生效档位（config 提取；nil → ppUnspecified；坏值 →
@@ -434,6 +454,8 @@ uses
   code888.runtime.env,
   code888.server.auth,
   code888.server.superset,
+  code888.server.signals,
+  code888.server.diag,
   code888.server.relay.stats,
   code888.server.relay.audit,
   { H-E2：泵门回调装配（`PumpSubmitAllowed` 经 `TRuntime.SetTurnAllowed`
@@ -1557,7 +1579,12 @@ begin
         SnapWs[I] := '';
         SnapStatus[I] := 'idle';
       end;
-      SnapTexts[I] := Text;
+      { L3/T7：首条单源（内存首 user → Title；磁盘末 user → Title 由
+        MergeDiskSessions 同函数；截断归 BuildSupersetRow 80ch）。 }
+      if Sess <> nil then
+        SnapTexts[I] := ListFirstText(Text, '', Sess.Title)
+      else
+        SnapTexts[I] := ListFirstText(Text, '', '');
     end;
     { L2：磁盘合并——本连接内存之外的会话（他连内存态/纯磁盘历史）同样列出。
       先内存（最新真相优先），磁盘 meta 只补“内存无”者；内存有则内存赢。
@@ -1644,12 +1671,8 @@ begin
         SetLength(SnapStatus, SnapCnt + 1);
       end;
       SnapIds[SnapCnt] := M.Id;
-      if M.LastUserText <> '' then
-        SnapTexts[SnapCnt] := M.LastUserText
-      else if M.Title <> '' then
-        SnapTexts[SnapCnt] := M.Title
-      else
-        SnapTexts[SnapCnt] := '';
+      { L3/T7：与内存行同单源（首 user → Title；磁盘侧首=user 即末条 user）。 }
+      SnapTexts[SnapCnt] := ListFirstText('', M.LastUserText, M.Title);
       SnapWs[SnapCnt] := M.WorkspaceKey;
       if SnapWs[SnapCnt] = '' then
         SnapWs[SnapCnt] := Entries[I].Name;
@@ -1680,6 +1703,130 @@ begin
   for K := 0 to High(FEntries) do
     if FEntries[K].Id = AId then
       Exit(True);
+end;
+
+{ L3/T5 replay id 单源（默认 'rm'+cursor；调用方Opaque，非 rm 形走回退分支）。 }
+function ReplayIdForCursor(ACursor: Int64): string;
+begin
+  Result := 'rm' + IntToStr(ACursor);
+end;
+
+{ L3/T3 跨端打断绑定（堆分配；注册方建、注销方释；异步路由终态回调移交）。 }
+type
+  PCancelBind = ^TCancelBind;
+  TCancelBind = record
+    Server: TAgentServer;
+    SessId: string;
+  end;
+
+{ L3/T3 跨端打断过程（门表广播调用；只调线程安全 RequestCancel，不碰门表）。 }
+procedure GateCancelTramp(AData: Pointer);
+var
+  Bind: PCancelBind;
+  Ent: TAgentEntryHandle;
+begin
+  Bind := PCancelBind(AData);
+  if (Bind = nil) or (Bind^.Server = nil) then
+    Exit;
+  Ent := Bind^.Server.Find(Bind^.SessId);
+  if Ent < 0 then
+    Exit;
+  try
+    Bind^.Server.FEntries[Ent].Rt.RequestCancel;
+  except
+    { RequestCancel 线程安全不抛；防御性吞掉，不连累广播其余登记。 }
+  end;
+end;
+
+{ L3/T1 turn 耗时毫秒（StartTick=0 即未计时，返 0 不污染峰值）。 }
+function TurnElapsedMs(AStartTick: QWord): Int64;
+var
+  NowMs: QWord;
+begin
+  if AStartTick = 0 then
+    Exit(0);
+  NowMs := QWord(GetTickCount64);
+  if NowMs >= AStartTick then
+    Result := Int64(NowMs - AStartTick)
+  else
+    Result := 0;
+end;
+
+{ L3/T1：排队三信号快照（只读不阻塞）。 }
+function TAgentServer.QueueFieldsFor(const ASessId: string; AConsumed: Int64;
+  out APosition, AWaitMs, AOrder: Int64; out ACanCancel: Boolean): Boolean;
+var
+  Depth, Peak: Int64;
+begin
+  APosition := -1;
+  AWaitMs := 0;
+  AOrder := AConsumed;
+  ACanCancel := True;
+  Result := True;
+  if (ASessId = '') or (FGates = nil) then
+    Exit;
+  Depth := FGates.QueueDepth(ASessId);
+  Peak := FGates.TurnPeakMs;
+  if Depth > 0 then
+    APosition := Depth - 1
+  else
+    APosition := -1;
+  AWaitMs := QueueWaitEstimateMs(APosition, Peak);
+  AOrder := SteerEffectiveOrder(AConsumed, Depth);
+  if AOrder < 0 then
+    AOrder := AConsumed;
+  { 三元齐备才算就绪；未就绪仍回显缺省（不半报：位/wait/order 全给，调用方
+    以 position=-1 判空闲）。 }
+  if not QueueSignalsReady(APosition, AWaitMs, ACanCancel) then
+  begin
+    if APosition < 0 then
+    begin
+      AWaitMs := 0;
+      AOrder := AConsumed;
+    end;
+  end;
+end;
+
+{ L3/T1：排队推进事件。 }
+procedure TAgentServer.EmitQueueChanged(const ASessId: string;
+  APosition, AWaitMs, AOrder: Int64; ACanCancel: Boolean);
+var
+  B: IJsonBuilder;
+begin
+  if ASessId = '' then
+    Exit;
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('position');
+  B.Int(APosition);
+  B.Key('waitMs');
+  B.Int(AWaitMs);
+  B.Key('canCancel');
+  B.Bool(ACanCancel);
+  B.Key('order');
+  B.Int(AOrder);
+  B.EndObject;
+  EmitEvent(ASessId, 'queue-changed', B.ToString);
+end;
+
+{ L3/T3：取消归因 owner。 }
+function TAgentServer.CancelOwner: string;
+begin
+  if IsFollower then
+    Result := 'follower'
+  else
+    Result := 'leader';
+end;
+
+{ L3/T7：列表首条单源。 }
+function TAgentServer.ListFirstText(const AFirstUser, ALastUser,
+  ATitle: string): string;
+begin
+  if AFirstUser <> '' then
+    Exit(AFirstUser);
+  if ALastUser <> '' then
+    Exit(ALastUser);
+  Result := ATitle;
 end;
 
 function TAgentServer.HandleControl(const AMsg: TJsonRpcMessage;
@@ -2095,11 +2242,26 @@ end;
 function TAgentServer.HandleTurnCancel(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
   const Ent: TAgentEntryHandle): Boolean;
+var
+  Owner, SessId: string;
 begin
   Result := False;
   if AMsg.Method <> 'code888/turn/cancel' then
     Exit;
   Result := True;
+  { L3/T2+T3：双路径取消——排队挂起（确有等待者才挂，无等待者不挂，
+    防下一 turn 误食 stale）+ 在飞打断（既有语义不变）+ 归因留痕。
+    响应恒 null 幂等（wire 不变）；归因经本端事件 + state 可查态双端可见。 }
+  Owner := CancelOwner;
+  SessId := FEntries[Ent].Id;
+  if FGates <> nil then
+  begin
+    FGates.RequestQueuedCancel(SessId, Owner);
+    FGates.MarkCancelled(SessId, Owner);
+    { L3/T3：跨端打断（广播命中本 session 全部运行登记，含对端连接实例；
+      本实例在飞亦在登记中，一并命中；无登记即空转，幂等不变）。 }
+    FGates.BroadcastCancel(SessId);
+  end;
   if FSink <> nil then
   begin
     FTableMut.Acquire;
@@ -2111,6 +2273,8 @@ begin
   end
   else
     FEntries[Ent].Rt.Cancel;
+  { L3/T3：本端归因事件（仍只回本连接，S12 不变；对端经 state 轮询见态）。 }
+  EmitEvent(SessId, 'turn-cancelled', '{"by":"' + Owner + '"}');
   RespondResult(AMsg, 'null', AResponse, AHasResponse);
 end;
 
@@ -2535,6 +2699,23 @@ begin
     turn 任务帧里的 T0 记账）。同步路不经本函数，由 turn 任务自己记。 }
   if (Srv.FTurnDone <> nil) and (C^.StartTick <> 0) then
     Srv.FTurnDone(GetTickCount64 - C^.StartTick);
+  { L3/T1+T3：峰值记入共享门表（wait=位×峰值）+ 跨端打断注销（窗口结束）。 }
+  if Srv.FGates <> nil then
+  begin
+    Srv.FGates.RecordTurnLatency(TurnElapsedMs(QWord(C^.StartTick)));
+    if C^.CancelBind <> nil then
+    begin
+      Srv.FGates.UnregisterCancel(C^.SessId, @GateCancelTramp,
+        C^.CancelBind);
+      Dispose(PCancelBind(C^.CancelBind));
+      C^.CancelBind := nil;
+    end;
+  end
+  else if C^.CancelBind <> nil then
+  begin
+    Dispose(PCancelBind(C^.CancelBind));
+    C^.CancelBind := nil;
+  end;
   { ③ 归还 session gate（整段 turn 期间由机器持有） }
   if Srv.FGates <> nil then
     Srv.FGates.Release(C^.SessId);
@@ -2546,7 +2727,8 @@ end;
 
 function TAgentServer.StartTurnMachine(const AMsg: TJsonRpcMessage;
   const Ent: TAgentEntryHandle; const SessId, AText: string;
-  const AInjected, AIdeInjected: Integer; out AErrMsg: string): Boolean;
+  const AInjected, AIdeInjected: Integer; out AErrMsg: string;
+  ABind: Pointer = nil): Boolean;
 var
   Ctx: PTurnCtx;
 begin
@@ -2570,6 +2752,7 @@ begin
   Ctx^.Msg := AMsg;
   Ctx^.Injected := AInjected;
   Ctx^.IdeInjected := AIdeInjected;
+  Ctx^.CancelBind := ABind;
   try
     FEntries[Ent].Rt.SetProvider(EnsureProvider);
     FEntries[Ent].Rt.SetTurnSegment(@TurnSegmentEnter, Self, nil);
@@ -2622,6 +2805,13 @@ var
   ErrMsg: string;
   LCursor: Integer;
   LIsReplay: Boolean;
+  { L3/T1+T2：排队初位快照 + 取消绑定（栈外堆分配，随 turn 窗口）。 }
+  QPos0, QWait0, QOrder0: Int64;
+  QCan0, WasQueuedCancel: Boolean;
+  SkipBy: string;
+  Bind: PCancelBind;
+  RegActive: Boolean;
+  T0: QWord;
 begin
   Result := False;
   if AMsg.Method <> 'code888/turn/run' then
@@ -2656,7 +2846,7 @@ begin
   end;
   if ResumeReplayShouldDedup(LCursor, LIsReplay) then
     if SessionEventCursorFind(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId,
-      'rm' + IntToStr(Int64(LCursor))) > 0 then
+      ReplayIdForCursor(Int64(LCursor))) > 0 then
     begin
       { L5 §5a：isReplay 去重数进租户级统计（本地引擎记 transport=local；
         hub 侧去重由 hub 记，本表只收同形；审计记 dedup 事件可查）。 }
@@ -2671,14 +2861,78 @@ begin
       B.EndObject;
       RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
       Exit;
+    end
+    else
+    begin
+      { L3/T5 回退：精确 id 未命中但行位已存在（非 rm 自定义 id）→
+        fail-open 重跑（不吞请求）+ 记回退数可查。 }
+      if (FGates <> nil) and
+        (CountEventLinesOnDisk(FHome, FEntries[Ent].Sess.WorkspaceKey,
+          SessId) >= LCursor) then
+        FGates.RecordReplayFallback;
     end;
+  { L3/T1：排队初位快照（只读，不占位；位 >=0 才推推进事件，节流）。 }
+  QPos0 := -1;
+  QWait0 := 0;
+  QOrder0 := FEntries[Ent].LoadedEvents;
+  QCan0 := True;
+  QueueFieldsFor(SessId, FEntries[Ent].LoadedEvents, QPos0, QWait0, QOrder0,
+    QCan0);
+  if QPos0 >= 0 then
+    EmitQueueChanged(SessId, QPos0, QWait0, QOrder0, QCan0);
   GateHeld := False;
   AsyncHanded := False;
+  Bind := nil;
+  RegActive := False;
   if FGates <> nil then
   begin
     FGates.Acquire(SessId);
     GateHeld := True;
   end;
+  { L3/T3：跨端打断登记（广播会合；只调 RequestCancel，无重入）。 }
+  if (FGates <> nil) and GateHeld then
+  begin
+    New(Bind);
+    Bind^.Server := Self;
+    Bind^.SessId := SessId;
+    FGates.RegisterCancel(SessId, @GateCancelTramp, Bind);
+    RegActive := True;
+  end;
+  { L3/T2：排队取消消费（命中即跳过执行，永不跑；gate 立即归还）。
+    先消费后清零：消费期到达的取消由挂起位捕获（不丢），token 覆盖
+    100ns 级竞态窗（登记在先，广播已命中本 Rt）。 }
+  WasQueuedCancel := (FGates <> nil) and FGates.ConsumeQueuedCancel(SessId);
+  if WasQueuedCancel then
+  begin
+    FGates.MarkCancelled(SessId, CancelOwner);
+    SkipBy := '';
+    FGates.IsCancelled(SessId, SkipBy);
+    if RegActive then
+    begin
+      FGates.UnregisterCancel(SessId, @GateCancelTramp, Bind);
+      Dispose(Bind);
+      Bind := nil;
+      RegActive := False;
+    end;
+    FGates.Release(SessId);
+    GateHeld := False;
+    { 准入事件（曾排队才推，位 -1 空闲；调用方以此知“轮到但被取消”）。 }
+    EmitQueueChanged(SessId, -1, 0, QOrder0, True);
+    B := JsonBuilder(16);
+    B.BeginObject;
+    B.Key('cancelled');
+    B.Bool(True);
+    B.Key('by');
+    B.Str(SkipBy);
+    B.EndObject;
+    RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+    Exit;
+  end;
+  if FGates <> nil then
+    FGates.ClearCancelled(SessId);
+  { L3/T1：准入事件（曾排队才推；位 -1 空闲）。 }
+  if QPos0 >= 0 then
+    EmitQueueChanged(SessId, -1, 0, QOrder0, True);
   try
     if DiskHasMoreEvents(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId,
       FEntries[Ent].LoadedEvents) then
@@ -2695,9 +2949,15 @@ begin
       细节抽成 StartTurnMachine：内联进来会让本过程过大，FPC 在这条链上
       直接崩（Internal error 200408162），拆开既绕开也更好读。}
     ErrMsg := '';
+    T0 := QWord(GetTickCount64);
     if StartTurnMachine(AMsg, Ent, SessId, Text, Injected, IdeInjected,
-      ErrMsg) then
-      AsyncHanded := True
+      ErrMsg, Bind) then
+    begin
+      { L3/T3：登记移交终态回调（本 finally 不注销不释放，由 tramp 接管）。 }
+      AsyncHanded := True;
+      RegActive := False;
+      Bind := nil;
+    end
     else if ErrMsg <> '' then
     begin
       { 起机器就炸：自兜成一条错误响应（gate 由 finally 归还）。
@@ -2722,8 +2982,25 @@ begin
           Exit;
         end;
       end;
+      { L3/T1：同步路峰值记入共享门表（wait=位×峰值）。 }
+      if FGates <> nil then
+        FGates.RecordTurnLatency(TurnElapsedMs(T0));
     end;
   finally
+    { L3/T3：登记注销（交出去的由 tramp 接管，此处只管未交出的）。 }
+    if RegActive and (FGates <> nil) and (Bind <> nil) then
+    begin
+      FGates.UnregisterCancel(SessId, @GateCancelTramp, Bind);
+      Dispose(Bind);
+      Bind := nil;
+      RegActive := False;
+    end
+    else if Bind <> nil then
+    begin
+      Dispose(Bind);
+      Bind := nil;
+      RegActive := False;
+    end;
     { 只有**没交出去**的路径才在这里归还 gate；交出去的那条由收尾钩子归还。}
     if GateHeld and (not AsyncHanded) and (FGates <> nil) then
       FGates.Release(SessId);
@@ -2760,6 +3037,11 @@ function TAgentServer.HandleStateGet(const AMsg: TJsonRpcMessage;
 var
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
+  { L3/T1+T3：排队三信号 + 取消归因（只读不阻塞，加性字段，旧端忽略）。 }
+  QPos, QWait, QOrder: Int64;
+  QCan: Boolean;
+  Cancelled: Boolean;
+  CancelBy: string;
 begin
   Result := False;
   if AMsg.Method <> 'code888/state/get' then
@@ -2781,6 +3063,11 @@ begin
     if FSink <> nil then
       FGates.Release(SessId);
   end;
+  { L3/T1+T3：门表只读快照（不 Acquire gate；turn 持有期间 state 仍在门外
+    等待——FSink 模式沿 S14 稳定读语义；nil-sink 测试直读零阻塞）。 }
+  CancelBy := '';
+  QueueFieldsFor(SessId, Snapshot.EventCount, QPos, QWait, QOrder, QCan);
+  Cancelled := (FGates <> nil) and FGates.IsCancelled(SessId, CancelBy);
   B := JsonBuilder(32);
   B.BeginObject;
   B.Key('id');
@@ -2797,6 +3084,24 @@ begin
   B.Str(FEntries[Ent].Sess.SandboxProfile);
   B.Key('sandbox_mode');
   B.Str(FEntries[Ent].Sess.SandboxMode);
+  B.Key('queue');
+  B.BeginObject;
+  B.Key('position');
+  B.Int(QPos);
+  B.Key('waitMs');
+  B.Int(QWait);
+  B.Key('canCancel');
+  B.Bool(QCan);
+  B.Key('order');
+  B.Int(QOrder);
+  B.EndObject;
+  B.Key('cancel');
+  B.BeginObject;
+  B.Key('cancelled');
+  B.Bool(Cancelled);
+  B.Key('by');
+  B.Str(CancelBy);
+  B.EndObject;
   B.EndObject;
   RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
 end;
@@ -2852,6 +3157,10 @@ var
   SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
   SnapCnt: Integer;
   LNow: Int64;
+  { L3/T1：列表并行排队映射 locals。 }
+  LI: Integer;
+  QPos, QWait, QOrder: Int64;
+  QCan: Boolean;
 begin
   Result := False;
   if (AMsg.Method <> 'code888/turn/run') and (AMsg.Method <> 'code888/turn/cancel') and
@@ -2890,6 +3199,26 @@ begin
       SnapshotSessions(SnapIds, SnapTexts, SnapWs, SnapStatus, SnapCnt);
       AppendSupersetRows(B, SnapIds, SnapTexts, SnapWs, SnapStatus, SnapCnt, LNow);
       B.EndArray;
+      { L3/T1+T7：列表并行排队映射（superset 行不动；同 id 同标题一致由
+        SnapshotSessions 单源保证；每行排队位可查，空闲即 position=-1）。 }
+      B.Key('queues');
+      B.BeginObject;
+      for LI := 0 to SnapCnt - 1 do
+      begin
+        QueueFieldsFor(SnapIds[LI], 0, QPos, QWait, QOrder, QCan);
+        B.Key(SnapIds[LI]);
+        B.BeginObject;
+        B.Key('position');
+        B.Int(QPos);
+        B.Key('waitMs');
+        B.Int(QWait);
+        B.Key('canCancel');
+        B.Bool(QCan);
+        B.Key('order');
+        B.Int(QOrder);
+        B.EndObject;
+      end;
+      B.EndObject;
       B.EndObject;
       RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
       Exit;
@@ -3131,8 +3460,9 @@ begin
     Exit;
   { M12 后置刀: per-connection 订阅过滤——白名单非空且不含该 kind 则丢弃。
     M14 R2: 跟随会话维合取——sessionIds 非空且不含该 sessionId 则丢弃。
-    TODO(L1-next): 对端取消归因 / 排队先决码 / shed 来源注记三生产者后刀
-    （通道与过滤已就绪，TUI 侧文案先行，见 server CONTRACT §11）。
+    L3/T1+T3: 排队推进（queue-changed）与对端取消归因（turn-cancelled）两
+    生产者已落地（见 EmitQueueChanged / HandleTurnCancel；仍只回本连接，
+    S12 不变）；shed 来源注记归 relay 侧，见 server CONTRACT §11。
     专用递归锁：事件在池线程（turn hook）产生，subscribe/initialize 在连接
     线程写 FSubKinds；hook 回调可发生在 FTableMut 持锁上下文，故不能共用表锁。 }
   FSubMut.Acquire;

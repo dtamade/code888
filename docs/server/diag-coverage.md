@@ -24,3 +24,6 @@
 | SHUT 阶段机 | 关停序列见 server CONTRACT §9.4 | `test_daemon` |
 | relay 可审 | 统计与审计面见 server CONTRACT（等式为字节五项 + `dropclosed_frames` 帧列；六环→四类映射见 codeServer888 §13） | `test_http` |
 | 恢复谓词 | 判定见 server CONTRACT 诊断节 | `test_daemon` |
+| 排队可查 | 三信号字段与推进事件见 server CONTRACT §9.4（L3 T1） | `test_agent`；`test_daemon` |
+| 取消可查 | 跨端打断与归因见 server CONTRACT §9.4（L3 T2/T3） | `test_agent`；`test_daemon` |
+| 门持有超时 | 判定与强制放行见 server CONTRACT §9.4（L3 T6） | `test_agent` |

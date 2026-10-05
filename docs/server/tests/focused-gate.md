@@ -259,7 +259,9 @@
 | 多会话并发 | TC-MS | 9 | P0 |
 | **合计** | — | **42** | — |
 
-> **口径注记**：合计 42 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 5 个二进制套件（test_rpc 13 / test_transport 8 / test_agent 78 / test_daemon 30 / test_superset 4；test_agent 57→77 系 E4 后实测、+1 系 C5 TC-MS-008a 后实测 78，test_daemon 21→23 系 C1 后实测 +1 系 C2 TC-MS-004 后实测 +3 系 C3 TC-MS-005/006+边界后实测 +1 系 C4 TC-MS-007 后实测 +1 系 C5 TC-MS-008 后实测 +1 系 C6 TC-MS-009 后实测 30；条目数见 ROADMAP §8）。两者不混算。
+> **口径注记**：合计 42 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 6 个二进制套件（test_rpc 18 / test_transport 13 / test_agent 120（含 M14-L3 +9 命名：T1×1/T1T2×1/T3×1/T4×1/T5×1/T3门×1/T6×2/T7×1） / test_daemon 60（L3c 收紧 + L3q 加断言） / test_superset 11 / test_http 39；test_agent 57→77 系 E4 后实测、+1 系 C5 TC-MS-008a 后实测 78，test_daemon 21→23 系 C1 后实测 +1 系 C2 TC-MS-004 后实测 +3 系 C3 TC-MS-005/006+边界后实测 +1 系 C4 TC-MS-007 后实测 +1 系 C5 TC-MS-008 后实测 +1 系 C6 TC-MS-009 后实测 30；其余增量系 H-series 等后续波次实测；条目数见 ROADMAP §8）。两者不混算。
+>
+> **M14-L3 增量（2026-10-05，server.agent/daemon 队列仲裁面）**：`queue fields snapshot`（单快照 queue/cancel 加性字段）/ `queue fields plus queued cancel`（占门 + 排队位锁步 + cancel 摘除 + cancelled 跳过）/ `cross-server cancel interrupt`（共享门表广播打断对端 Rt + 两端 cancelled）/ `approval clear session`（注册表按会话清理直驱；会话 append-only 无在带删除调用，清理在 daemon 收尾释表，见 CONTRACT §9.4）/ `replay fallback fail-open`（非 rm 行位重跑 + 记数）/ `gate broadcast rendezvous`（登记/广播/注销）/ `gate hold timeout forced`（纯判定 + 强制放行）/ `kill reload same home`（WAL 回放 + 排队丢弃 + 去重仍成立）/ `list merge convergence`（磁盘 + 内存两行 + 首条单源）；daemon 侧 L3c 双端 cancelled 断言收紧 + L3q queue wire 断言。
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 

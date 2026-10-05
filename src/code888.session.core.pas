@@ -2810,7 +2810,17 @@ begin
   Path := PathJoin2(SessionPersistPath(AHome, AWorkspaceKey, ASessionId), 'events.jsonl');
   if not Exists(Path) then
     Exit;
-  Lines := ReadFileLines(Path);
+  { L3/T5 fail-open：读盘竞态（kill-9/清理并发删档、路径被目录占位）一律 0
+    不抛，与 SessionEventCursorFind 同口径；调用方按“行位不存在”重跑，
+    永不因此变 -32603 吞请求。 }
+  try
+    Lines := ReadFileLines(Path);
+  except
+    on E: ECore do
+      Exit;
+    on E: ENextPasError do
+      Exit;
+  end;
   for I := 0 to High(Lines) do
     if Trim(Lines[I]) <> '' then
       Inc(Result);
@@ -2820,19 +2830,29 @@ function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string; ALoad
 var
   MetaP, MetaText, Err: string;
   M: TSessionMeta;
+  MetaOk: Boolean;
 begin
   Result := False;
   if not IsValidSessionId(ASessionId) then
     Exit;
   MetaP := PathJoin2(SessionPersistPath(AHome, AWorkspaceKey, ASessionId), 'meta.json');
+  { L3/T5 fail-open：meta 读错（删档竞态/坏盘）不抛，落回行数判定；
+    与 CountEventLinesOnDisk 同口径。 }
+  MetaOk := False;
   if Exists(MetaP) then
-  begin
+  try
     MetaText := ReadFileText(MetaP);
-    if TryMetaFromJSON(MetaText, M, Err) then
-    begin
-      Result := M.EventCount > ALoaded;
-      Exit;
-    end;
+    MetaOk := TryMetaFromJSON(MetaText, M, Err);
+  except
+    on E: ECore do
+      MetaOk := False;
+    on E: ENextPasError do
+      MetaOk := False;
+  end;
+  if MetaOk then
+  begin
+    Result := M.EventCount > ALoaded;
+    Exit;
   end;
   Result := CountEventLinesOnDisk(AHome, AWorkspaceKey, ASessionId) > ALoaded;
 end;
