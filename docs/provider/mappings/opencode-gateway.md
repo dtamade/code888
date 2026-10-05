@@ -99,6 +99,11 @@ breakdown 不臆造；流式尾包 usage 写入最终 `message_end`）。
 
 分类依据：网关 `classify.go` 把 `FreeUsageLimitError`（日级）与 `RateLimitError`
 （瞬时）分型，`400/401` 透传不换 IP。客户端映射保持同构，不自创第四类。
+代码落点：`src/code888.provider.gateway.pas`（R-series T-PR6 纯函数
+`ClassifyGatewayError`/`GatewayIsFreeTier`，无传输无 sleep；换出口 IP 执行 +
+备用基址自动切换书面 defer，备用复用 T-PR4b 名单链见 §7 注记）。
+FreeTier 关键词集：`freetier`/`free_tier`/`freeusage`/`free_usage`/`freecamo`
+（大小写不敏感，仅 403 生效）；429 verdict 附 `RetryAfterMs` 透传（`<0` = 无）。
 
 ---
 
@@ -128,6 +133,6 @@ breakdown 不臆造；流式尾包 usage 写入最终 `message_end`）。
 ## 9. 测试要点（gate）
 
 - 出站 JSON 含 `stream:true` + `stream_options.include_usage` + tools 非空省略规则（脚本化传输断言）。
-- 头门测：诚实 UA、无一票否决头、会话稳定键存在。
-- 错误门测：`FreeTierError` 触发轮换、`RateLimit` 同 IP 等待、`400/401` 透传。
-- 回退门测：网关不可用时切备用基址或本地模型。
+- 头门测（`tests/provider/test_provider.lpr` `TestGatewayHeaders`）：诚实 UA、无一票否决头、会话稳定键存在。
+- 错误门测（`TestGatewayClassify`：`FreeTierError` 触发轮换、`RateLimit` 同 IP 等待 + hint 透传、`400/401` 透传、其余进预算）。
+- 回退门测：网关不可用时切备用基址或本地模型（复用 T-PR4b 名单链，见 §7 注记）。

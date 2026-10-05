@@ -249,7 +249,40 @@ if ! grep -q "code888.shared.jsonscalar" "$SRC/code888.tools.patch.pas"; then
   fail=1
 fi
 
-# 14. turn 池帽单源（D 章 T2：sched TurnCaps.MaxRunning 与 daemon turn 池
+# 14. 退避数学单源 = provider.LLMBackoffCoreMs（R-series T-PR1；
+# owner provider.pas 含唯一指数循环 + hash 抖动；runtime.retry.BackoffMs 须纯转发
+# （实现体内含 LLMBackoffCoreMs，且禁 hash 字面 6364136223846793005 与 Delay 自乘）；
+# sampling.SamplingJitterMs 为采样域独立抖动（无指数项 shaping 不同），白名单保留不碰）
+if [ -f "$SRC/code888.provider.pas" ]; then
+  body=$(strip "$SRC/code888.provider.pas")
+  if ! echo "$body" | grep -q "function LLMBackoffCoreMs"; then
+    echo "DRIFT: code888.provider.pas 缺退避单源 LLMBackoffCoreMs（R-series T-PR1）"
+    fail=1
+  fi
+fi
+if [ -f "$SRC/code888.runtime.retry.pas" ]; then
+  impl=$(awk 'BEGIN{p=0} /^implementation/{p=1} p==1 && index($0, "function TRuntimeRetry.BackoffMs")>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' "$SRC/code888.runtime.retry.pas")
+  if [ -z "$impl" ]; then
+    echo "DRIFT: code888.runtime.retry.pas 缺 TRuntimeRetry.BackoffMs 实现"
+    fail=1
+  elif ! echo "$impl" | grep -q "LLMBackoffCoreMs"; then
+    echo "DRIFT: TRuntimeRetry.BackoffMs 未转发退避单源（须纯转发 provider.LLMBackoffCoreMs，见 T-PR1）"
+    fail=1
+  elif echo "$impl" | grep -qE "6364136223846793005|Delay := Delay \* 2"; then
+    echo "DRIFT: TRuntimeRetry.BackoffMs 自算退避（须删实现改纯转发单源，见 T-PR1）"
+    fail=1
+  fi
+fi
+for f in "$SRC"/*.pas; do
+  case "$f" in
+    *code888.provider.pas|*code888.runtime.retry.pas|*code888.provider.sampling.pas) continue ;;
+  esac
+  if strip "$f" | grep -q "6364136223846793005"; then
+    echo "DRIFT: $f 新增退避 hash 实现（须复用 provider.LLMBackoffCoreMs 单源，见 T-PR1；采样域找 architecture 裁决）"
+    fail=1
+  fi
+done
+# 14b. turn 池帽单源（D 章 T2：sched TurnCaps.MaxRunning 与 daemon turn 池
 # workers 同源 version 护栏 CODE888_TURN_POOL_CAP；任一侧硬编码 8 即漂移）
 if ! grep -q "CODE888_TURN_POOL_CAP" "$SRC/code888.runtime.sched.pas"; then
   echo "DRIFT: code888.runtime.sched.pas turn 帽未取 version 护栏单源"

@@ -52,6 +52,8 @@ type
     function EmitStreamRetry(const AReason: string;
       AAttempt1Based: Integer): Int64;
     procedure AppendRetryEvent(const E: ELLMError; AAttempt, AMax: Integer; ADelayMs: Int64);
+    procedure AppendRetryEventDetail(const E: ELLMError; AAttempt, AMax: Integer;
+      ADelayMs: Int64; const ARate: array of string);
     procedure AppendStreamRetryEvent(const AReason: string; AAttempt, AMax: Integer; ADelayMs: Int64);
     procedure SetNote(const ANote: string; ARemainMs: Int64);
     procedure ClearNote;
@@ -191,39 +193,10 @@ begin
 end;
 
 function TRuntimeRetry.BackoffMs(AAttempt: Integer): Int64;
-var
-  Delay: Int64;
-  I: Integer;
-  LJit, LFrac: Double;
-  U: UInt64;
-const
-  CTWO_POW_64: Double = 18446744073709551616.0;
 begin
-  Delay := FInitialDelayMs;
-  for I := 1 to AAttempt - 1 do
-  begin
-    if Delay > High(Int64) div 2 then
-    begin
-      Delay := FMaxDelayMs;
-      Break;
-    end;
-    if Delay > FMaxDelayMs div 2 then
-    begin
-      Delay := FMaxDelayMs;
-      Break;
-    end;
-    Delay := Delay * 2;
-    if Delay > FMaxDelayMs then
-      Delay := FMaxDelayMs;
-  end;
-  if Delay <= 0 then
-    Exit(Delay);
-  LJit := 0.1;
-  U := QWord(AAttempt) * 2654435761 xor QWord(Delay) * QWord(6364136223846793005);
-  LFrac := (1.0 - LJit) + (2.0 * LJit) * (U / CTWO_POW_64);
-  Result := Round(Delay * LFrac);
-  if Result < 0 then Result := 0;
-  if Result > FMaxDelayMs then Result := FMaxDelayMs;
+  { R-series T-PR1 薄转发：退避数学单源 LLMBackoffCoreMs（provider 侧）；
+    外帽层唯一入口（FMaxDelayMs 缺省 30000 不动）。 }
+  Result := LLMBackoffCoreMs(AAttempt, FInitialDelayMs, FMaxDelayMs);
 end;
 
 function TRuntimeRetry.ShouldRetry(const E: ELLMError;
@@ -295,6 +268,19 @@ var
   B: IJsonBuilder;
   Ev: TEvent;
 begin
+  AppendRetryEventDetail(E, AAttempt, AMax, ADelayMs, []);
+end;
+
+{ R-series T-PR7：RateLimit 明细进事件载荷（有则填，无则缺席不臆造——沿用量
+  breakdown 纪律；ARate headers 形 `name=value` 数组，由 request 机拼事件时摘取
+  TLLMHttpResponse.Headers 透传；`[]` = 无明细旧形）。 }
+procedure TRuntimeRetry.AppendRetryEventDetail(const E: ELLMError; AAttempt,
+  AMax: Integer; ADelayMs: Int64; const ARate: array of string);
+var
+  B: IJsonBuilder;
+  Ev: TEvent;
+  I, P: Integer;
+begin
   if (FSession = nil) or (E = nil) then
     Exit;
   B := JsonBuilder(256);
@@ -305,6 +291,15 @@ begin
   B.Key('error_code'); B.Str(LLMErrorCodeToStr(E.Code));
   B.Key('delay_ms'); B.Int(ADelayMs);
   B.Key('reason'); B.Str(E.Message);
+  for I := 0 to High(ARate) do
+  begin
+    P := Pos('=', ARate[I]);
+    if P > 1 then
+    begin
+      B.Key('rl_' + Copy(ARate[I], 1, P - 1));
+      B.Str(Copy(ARate[I], P + 1, High(Integer)));
+    end;
+  end;
   B.EndObject;
   Ev := MakeSessionStateEvent(FSession.NextId('ev'), NowTs, 'runtime', B.ToString);
   FSession.AppendEvent(Ev);

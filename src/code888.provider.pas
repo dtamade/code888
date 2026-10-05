@@ -253,6 +253,16 @@ function EmptyStreamDelta: TStreamDelta;
 function LLMErrorCodeToStr(C: TLLMErrorCode): string;
 function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string): ELLMError; overload;
 { ARetryAfterMs < 0 = 无；≥0 写入 ELLMError.RetryAfterMs 并拼进 Message }
+{ R-series T-PR5：context 结构化消歧（精确码白名单，裸 `context` 子串退役：
+  旧 `Pos('context')` 误伤 "contextual help" 类文本；借 grok size/byte 分流，
+  本函数只判 token 溢出，413 字节溢出由调用方走图像剥离提示——本仓对等面为
+  T-PR7 remedy 注记，不在本函数内分流）。 }
+function LLMBodyIsContextOverflow(const ABody: string): Boolean;
+{ R-series T-PR5：终结例外表（provider 侧先拦截再委托 core，不碰 core：
+  501/505 未实现、525/526 origin-TLS（借 grok edge_client）、408 超时归终结
+  ——旧语义 501 进 lecTransport 必重试浪费、408 落 lecOther 恒终结但码错，
+  本刀收敛为终结 + 正确码）。 }
+function LLMStatusIsTerminalException(AStatus: Integer): Boolean;
 function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string;
   ARetryAfterMs: Int64): ELLMError; overload;
 { K70 活流头前重试：可重试状态分类——429 与整个 5xx；其余 4xx 终结。
@@ -262,9 +272,18 @@ function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string;
   钳帽委托 core ClampHintMs，帽单源 CODE888_LLM_RETRY_CAP_MS），不拆 retry 新单元；
   执行循环在适配器/transport，本单元无 sleep/等待。 }
 function LLMStatusIsRetryable(AStatus: Integer): Boolean;
-{ K70 指数退避：ABaseMs·2^(AAttempt-1)，单次封顶 10s（防服务端长等与
-  位移溢出）。锚 codex backoff 指数序 + MAX_CONNECTION_RETRY_DELAY 封顶；
-  jitter 防惊群对单用户 agent 价值低，v1 不做 }
+{ R-series T-PR1 退避数学单源：指数 + 确定性 hash 抖动 ±10%（与旧 runtime
+  BackoffMs 同构：同输入同输出，可复现；零随机源）。层级帽由调用方传入：
+  头前快帽 10s（kLLMRetryCapMs）≤ turn 外帽（runtime 缺省 30s）≤ 总预算
+  （core TRetryPolicy.Default.MaxTotalRetryMs 120s），书面见 CONTRACT §2.5。
+  本函数为唯一退避实现；LLMRetryBackoffMs / TRuntimeRetry.BackoffMs 皆为薄转发。
+  ACapMs ≤ 0 = 不限（上溢饱和 High(Int64)，不回绕）；其余与旧 runtime BackoffMs
+  同构（含达半帽即跳帽的早封顶语义）。
+  锚 codex backoff 指数序 + opencode ±20% 抖动形（本仓取 ±10% 确定性）。 }
+function LLMBackoffCoreMs(AAttempt: Integer; ABaseMs, ACapMs: Int64): Int64;
+{ K70 指数退避：薄转发 LLMBackoffCoreMs（快帽 kLLMRetryCapMs=10s；含 ±10%
+  确定性抖动，R-series T-PR1 由“无抖动”收敛，缺省数值 10s 不动）。
+  锚 codex backoff 指数序 + MAX_CONNECTION_RETRY_DELAY 封顶 }
 function LLMRetryBackoffMs(AAttempt: Integer; ABaseMs: Int64): Int64;
 { K75 帽策略单一源：提示值统一钳到 kLLMRetryCapMs（流路径延迟函数与
   runtime 异常路径共用；<0 = 无提示原样通过）。防服务端长窗静默冻结
@@ -595,12 +614,38 @@ begin
   Result := MapHttpStatusToLLMError(AStatus, ABody, -1);
 end;
 
+function LLMStatusIsTerminalException(AStatus: Integer): Boolean;
+begin
+  Result := (AStatus = 408) or (AStatus = 501) or (AStatus = 505) or
+    (AStatus = 525) or (AStatus = 526);
+end;
+
+function LLMBodyIsContextOverflow(const ABody: string): Boolean;
+var
+  L: string;
+begin
+  L := LowerCase(ABody);
+  Result := (Pos('context_length', L) > 0) or
+    (Pos('context length', L) > 0) or
+    (Pos('context_window', L) > 0) or
+    (Pos('context window', L) > 0) or
+    (Pos('max_tokens', L) > 0) or
+    (Pos('token limit', L) > 0) or
+    (Pos('too many tokens', L) > 0) or
+    ((Pos('invalid_request_error', L) > 0) and (Pos('context', L) > 0));
+end;
+
 function LLMStatusIsRetryable(AStatus: Integer): Boolean;
 begin
   { K86 单源：委托 core HttpStatusIsRetryable（decorator 导出面）——
     消除双实现漂移（原手写 429+5xx 与 core 同语义）。回绕防御：
-    越界 Integer 转 THttpStatus(UInt16) 前拦截，负值/大值恒终结 }
+    越界 Integer 转 THttpStatus(UInt16) 前拦截，负值/大值恒终结。
+    R-series T-PR5 例外表 provider 侧先拦截（映射侧同形）：501/505/525/526
+    在 core 侧属 5xx 可重试，本仓收敛为终结——泵侧（adaptercommon 头前泵）
+    fail-fast 不烧预算；core 链（新栈非生产路径）保持 core 语义。 }
   if (AStatus < 0) or (AStatus > High(THttpStatus)) then
+    Exit(False);
+  if LLMStatusIsTerminalException(AStatus) then
     Exit(False);
   Result := HttpStatusIsRetryable(THttpStatus(AStatus));
 end;
@@ -608,30 +653,63 @@ end;
 const
   kLLMRetryCapMs = CODE888_LLM_RETRY_CAP_MS;   { K70/K74 共享封顶：退避与 Retry-After 提示同帽；单源 CODE888_LLM_RETRY_CAP_MS }
 
-function LLMRetryBackoffMs(AAttempt: Integer; ABaseMs: Int64): Int64;
+function LLMBackoffCoreMs(AAttempt: Integer; ABaseMs, ACapMs: Int64): Int64;
 var
-  Shift, I: Integer;
+  Delay: Int64;
+  I: Integer;
+  U: UInt64;
+  LFrac: Double;
+const
+  CTWO_POW_64: Double = 18446744073709551616.0;
+  kJitterFrac = 0.1;
 begin
   if AAttempt < 1 then
     AAttempt := 1;
   if ABaseMs < 0 then
     ABaseMs := 0;
-  Shift := AAttempt - 1;
-  if Shift > 20 then
-    Shift := 20;   { 防位移溢出；cap 兜底 }
-  Result := ABaseMs;
-  for I := 1 to Shift do
+  if ACapMs < 0 then
+    ACapMs := 0;
+  Delay := ABaseMs;
+  for I := 1 to AAttempt - 1 do
   begin
-    { 循环内钳帽：先溢出后钳会绕回负值（大 ABaseMs 直透负退避） }
-    if Result > kLLMRetryCapMs div 2 then
+    { 循环内钳帽：先溢出后钳会绕回负值（大 ABaseMs 直透负退避）；
+      达半帽即跳帽（与旧 runtime BackoffMs 同构：早封顶语义） }
+    if (ACapMs > 0) and (Delay > ACapMs div 2) then
     begin
-      Result := kLLMRetryCapMs;
-      Exit;
+      Delay := ACapMs;
+      Break;
     end;
-    Result := Result * 2;
+    if Delay > High(Int64) div 2 then
+    begin
+      Delay := High(Int64);
+      Break;
+    end;
+    Delay := Delay * 2;
+    if (ACapMs > 0) and (Delay > ACapMs) then
+    begin
+      Delay := ACapMs;
+      Break;
+    end;
   end;
-  if Result > kLLMRetryCapMs then
-    Result := kLLMRetryCapMs;
+  if Delay <= 0 then
+    Exit(Delay);
+  { 抖动输入饱和：Delay ≤ High 恒成立（循环内已防 doubling 上溢）；
+    钳到 High div 2 使 ×1.1 仍在 Int64 内，Round 永不上溢 }
+  if Delay > High(Int64) div 2 then
+    Delay := High(Int64) div 2;
+  { 确定性抖动 ±10%（旧 runtime 构造单源化：attempt×Delay 混合 hash 取分率；
+    同输入同输出，门测可复现；零随机源，不触平台 RNG） }
+  U := QWord(AAttempt) * 2654435761 xor QWord(Delay) * QWord(6364136223846793005);
+  LFrac := (1.0 - kJitterFrac) + (2.0 * kJitterFrac) * (U / CTWO_POW_64);
+  Result := Round(Delay * LFrac);
+  if Result < 0 then Result := 0;
+  if (ACapMs > 0) and (Result > ACapMs) then Result := ACapMs;
+end;
+
+function LLMRetryBackoffMs(AAttempt: Integer; ABaseMs: Int64): Int64;
+begin
+  { R-series T-PR1 薄转发：快帽层唯一入口；抖动 ±10% 由单源给出 }
+  Result := LLMBackoffCoreMs(AAttempt, ABaseMs, kLLMRetryCapMs);
 end;
 
 function LLMClampRetryHintMs(ARetryAfterMs: Int64): Int64;
@@ -674,24 +752,38 @@ var
 begin
   Msg := 'HTTP ' + IntToStr(AStatus);
   if ABody <> '' then
-    Msg := Msg + ': ' + ABody;
+  begin
+    { T-PR5 body 截断（借 opencode BODY_LIMIT 500；本单元此前全文拼 body）；
+      429 hint 后缀拼在截断后，hint 不丢。 }
+    if Length(ABody) > 500 then
+      Msg := Msg + ': ' + Copy(ABody, 1, 500) + '…[truncated]'
+    else
+      Msg := Msg + ': ' + ABody;
+  end;
   if (AStatus = 429) and (ARetryAfterMs >= 0) then
     Msg := Msg + ' [retry_after_ms=' + IntToStr(ARetryAfterMs) + ']';
   if AStatus = 401 then
     Result := ELLMError.CreateEx(lecUnauthorized, Msg)
   else if AStatus = 429 then
   begin
-    if ARetryAfterMs >= 0 then
+    { T-PR5 消歧（借 grok is_context_length_error）：429 + hint 无 size 码
+      不判 overflow——先判 size，再判 429。 }
+    if LLMBodyIsContextOverflow(ABody) and (ARetryAfterMs < 0) then
+      Result := ELLMError.CreateEx(lecContextOverflow, Msg)
+    else if ARetryAfterMs >= 0 then
       Result := ELLMError.CreateExRetry(lecRateLimited, Msg, ARetryAfterMs)
     else
       Result := ELLMError.CreateEx(lecRateLimited, Msg);
   end
-  else if (AStatus = 400) and (
-    (Pos('context', LowerCase(ABody)) > 0) or
-    (Pos('context_length', LowerCase(ABody)) > 0) or
-    (Pos('token limit', LowerCase(ABody)) > 0) or
-    (Pos('too many tokens', LowerCase(ABody)) > 0)) then
+  else if (AStatus = 400) and LLMBodyIsContextOverflow(ABody) then
     Result := ELLMError.CreateEx(lecContextOverflow, Msg)
+  else if LLMStatusIsTerminalException(AStatus) then
+  begin
+    if AStatus = 408 then
+      Result := ELLMError.CreateEx(lecTransport, Msg)
+    else
+      Result := ELLMError.CreateEx(lecOther, Msg);
+  end
   else if AStatus >= 500 then
     Result := ELLMError.CreateEx(lecTransport, Msg)
   else

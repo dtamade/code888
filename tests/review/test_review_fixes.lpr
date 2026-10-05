@@ -70,11 +70,13 @@ begin
   end;
 end;
 
-{ 退避循环内钳帽：大基数不绕回负值 }
+{ 退避循环内钳帽：大基数不绕回负值（R-series T-PR1：封顶改 ±10% 抖动容差带） }
 procedure TestBackoffClamp;
+var
+  V: Int64;
 begin
-  CheckEqual(Int64(CODE888_LLM_RETRY_CAP_MS),
-    LLMRetryBackoffMs(20, High(Int64) div 2), 'huge base capped');
+  V := LLMRetryBackoffMs(20, High(Int64) div 2);
+  CheckTrue((V >= 9000) and (V <= CODE888_LLM_RETRY_CAP_MS), 'huge base capped band');
   CheckTrue(LLMRetryBackoffMs(30, 1000) >= 0, 'no negative backoff');
   CheckTrue(LLMRetryBackoffMs(1, 200) >= 0, 'base attempt sane');
 end;

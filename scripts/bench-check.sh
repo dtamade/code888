@@ -141,6 +141,10 @@ turn.Stats.snapshot:350
 turn.Gate.acquire-release:950
 turn.Feeder.live-read:350
 turn.AsyncPending.snapshot:300
+# R-series T-PR7 恒败基线（turn.Retry.always-fail：非流整包恒 500 单次出站；
+# 本机 4 轮 502.65/404.37/452.16/425.34µs，最差 503µs ×5 上取整到 2500；
+# 有效 FAIL 门 1000µs（=2500×0.40，≈基线×2），挡 ≥2× 级结构性回归）。
+turn.Retry.always-fail:2500
 reactor.Pool.peak-workers:250
 "
 fail=0

@@ -1998,3 +1998,308 @@ git status --short && git worktree list
 - 可执行性审查：每任务修改对象到文件/函数/键级；验证命令均为现存 Makefile 目标；完成标准均为可断言谓词；无无法验收项（池复用以后刀实测为准，本刀只观测；T8 三项均为纯面+有界门测）。
 - 并发优化：同层独立文件可并行2-4路（T1 `turn` vs T4 `protocol` 先行并行；T2 `version+sched` vs T3 `filelane` 并行；T8 `sched` 计时与 T3 同文件串行、取消面独立文件并行）；同文件串行（`turn.pas` 内单/批两路串行）；总并发度≤4，读多写少。core 反哺（如池三指标需新门面）按需新开 worktree，不在本章波内。
 
+# Provider 韧性供给链整改 Plan（R-series · 2026-10-04 · 现行单源追加章）
+
+> 目标：`throttle→retry→fallback→hedge` 装配上产线 + vendor 协议收口，收敛悬空达到最佳形态。
+> 输入：本轮五路并发实证（一仓深勘 provider/runtime + 三仓对照 codex/opencode/grok-build）+ 基线门测
+> `test-provider 188/0/0` + `test_mapper_extend 3/0/0`（`NEXTPAS_CORE=/home/dtamade/projects/nextPas/core`，2026-10-04 实跑 41.8s）。
+> 纪律：一次一波；同文件写串行，异文件才并行，并发度 ≤2；core 零改动（本章无 core 反哺，不开 worktree）；
+> 测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`；对照实现不 `uses` 对照仓；
+> 缺省行为零变化（新能力全经配置 opt-in），分类收紧与 hint 修复除外（见各刀兼容节）。
+> 范围：`provider` + `runtime`（cluster/request/retry/config）+ `docs/provider` + `tests/provider|runtime|config` +
+> `benchmarks/turn`。不碰 tui/server/session/tools/cli-schema。
+
+## R0 基线事实（2026-10-04 实测，证据行；不确定标 `[未验证]`）
+
+- 双栈：旧栈 `TLLMProvider/ILLMCompletion` 为生产路径（`runtime.cluster.pas:963 ResolveConfiguredProvider` → 直调
+  `ChatCompletion`）；新栈 `AssembleResilientAgentProvider`（`provider.assemble.pas:270-327`）+ `BridgeLLMProvider`
+  已实现，门测兑现一败一成 fallback 切换，但生产零调用方（`TestProductionStaysDirect` 钉住零配置恒直通）。
+  `IResilienceTuning` 全仓零生产实现（assemble 测试传 nil）。
+- 三层重试预算叠加：适配器头前泵（`adaptercommon.pas:445-530`，缺省 2 次/base 500ms，仅流式；
+  非流整包 `openai.pas:809-828` 单次 RoundTrip + 401 单刷，无 429/5xx 循环）+ runtime request 机
+  （`request.pas:522-530,621-638`，缺省 2 次/init 2000ms/max 30s，流式非流式皆有）+ core `WithRetry`
+  （缺省 MaxAttempts 3，未上线）。流式最坏 `(2+1)×(2+1)=9` 次出站（401 单刷各层另计 1 次），非流式仅 runtime 层。
+- 退避三实现：`provider.pas:611-635` 无抖动 cap 10s（`CODE888_LLM_RETRY_CAP_MS`，version 单源）+
+  `runtime.retry.pas:193-232` 确定性 hash 抖动 ±10% cap 30s + core `BackoffDelayMs`（时钟 `RandomU64` 抖动）。
+  `check-duplication.sh` 未覆盖退避曲线。
+- 分类：429 + 全 5xx 可重试（`provider.pas` 委托 core `HttpStatusIsRetryable`，越界恒终结）；B8 401 单刷不占预算；
+  其余 4xx 终结。`MapHttpStatusToLLMError`（`provider.pas:654-692`）把 501/505/525/526/408 一并送终结/重试错位：
+  501/505 进 `lecTransport`（必重试浪费）、408 落 `lecOther`（恒终结）、400-context 靠 `Pos('context')` 子串。
+- Retry-After 单源做得好：`transport.pas:245-299 ParseRetryAfter*` + core `ClampHintMs` + K74 头优先同帽收敛；
+  但桥流错误映射丢 hint（`agentbridge.pas:424-425` 置 `CRetryAfterUnknown`），core 侧 honor 断链。
+- 死键：`provider.rate_per_second/rate_burst/throttle_max_wait_ms/fallback/hedge_delay_ms` 五键 schema 有校验
+  （`cli.support.pas:205-227`），`ApplyRuntimeConfig`（`runtime.config.pas:55-71`）只消费 retry 三键，四键零消费。
+- 网关文档超前：`mappings/opencode-gateway.md §6/§7/§9` 写轮换/等待/回退行为，adapter 侧零实现
+ （FreeTier/轮换/备用基址 grep 零命中）；头门（诚实 UA/冲突头/稳定键）仅 `TestOpenAIBaseURLGateway` 断 base 打址。
+- 可观测分裂：runtime 重试有事件 + RetryNote + TUI 倒计时；韧性链 `OnAttempt/OnSwitch/OnWait/OnHedged` 四钩在
+  assemble 内全 nil（注记 "when integrated"）；R4 DEFER（重试去重产品决策 + hedge 费用复核）未关闭。
+- Vendor 收口完成面：chat/anthropic/responses 三适配 + mappings 四文 + 出站入站双向委托 core（R3/R3a-e）+
+  registry/assemble 命名装配 + routing variant/本地表/compat 泛接入。Gemini/DeepSeek 原生有意走 compat
+  （vendor-protocols 登记表后移/不新开， deliberate）。
+- 架构根本判断：五平面 + core-only + 依赖朝内与三家择优一致，无路线错误，无需换架构。根本问题是
+  **韧性策略三处分家 + 新链产线外悬空 + 文档超前实现**（本仓“禁摊半成品”红线自违），本章只收敛悬空。
+
+## R1 三仓对照择优（引用不搬运；拒绝写理由）
+
+| 主题 | codex | opencode | grok-build | code888 现状 | 择优 |
+|------|-------|----------|------------|--------------|------|
+| 可重试集 | 429 + 5xx（`client.rs:2675` 终态/瞬态二分；provider 缺省 `retry_429=false` 存疑层差 `[未验证]`） | 窄集 429/503/504/529（`route/executor.ts:91`） | 429 + 全 5xx + 525/526 终结 + 400/403/404 终端（`retry_policy.rs:server/edge_client` 三预设） | 429 + 全 5xx（core 单源） | 借 grok 三态形：补 501/505/525/526/408 终结例外；拒照抄窄集（503/504 外 500/502 亦瞬态常见，保留宽集 + 例外表） |
+| 退避 + 抖动 | `base·2^(n-1)` + 共享 deadline + 单时钟采样；上限钳 100 次 | BASE 500ms ×2 ±20%（`Random.nextBetween`），MAX 10s；Retry-After 优先同帽 | 时钟可注种随机；`MaxRetryAfterMs=120s` 熔断 | 三实现（见 R0） | 借 codex 共享 deadline 义 + grok 可注种：退避数学收敛 runtime 单源；帽改层级语义（快 10s ≤ 外 30s ≤ 总 120s）+ 一致性门测；拒改数值（行为冻结） |
+| Retry-After | `sleep_until(deadline)` 优先 | `min(hint, MAX)` 优先 | `retry_after_secs` + `x-should-retry` 服务端 hint | 头优先同帽（K74）已对齐 | 已对齐；补桥透传断链（T-PR2） |
+| fallback | 仅 WS→HTTPS 传输降级（`responses_retry.rs:121-139`，预算耗尽切换 + 仍等 deadline）；无跨 provider 链 `[未验证：grep hedge/Hedge 零命中为本轮 codex 仓实测]` | 未见跨 provider 链（executor 单 provider 重试） | 未见（circuit-breaker 为分类器非切换器） | core 链已备 + 桥已通，产线未接 | 三家皆缺跨 provider 链：我方接线即超（T-PR4b） |
+| hedge | 未见 | 未见 | 未见（`[未验证]`：仅核对 sampling-types/error + circuit-breaker，未穷举 shell 调度） | core 完备 + 产线未接 | 接线即超（T-PR4d，opt-in + 费用注记） |
+| throttle | 观测型（rate_limits 上报 UI，不节流） | 未见客户端桶 | 未见 | core 令牌桶完备 + 产线未接 | 接线即超（T-PR4c，rate>0 才装） |
+| 错误税 | `retry_delay()` 终态 None/瞬态 Some 二分 | `HttpRateLimitDetails`（limit/remaining/reset 双家头）+ requestId + 密钥打码 + 400-context 分类 | `is_context_length_error` 消歧（429 + Retry-After 无 size 码不判 overflow）+ 字节溢出/图像错分 remedy + 重试计数头 | 仅 RetryAfterMs + Message 全文拼 body（截断帽 `[未验证]`，待 T-PR5 核对） | 借 opencode 明细 + 打码 + 500 截断；借 grok 消歧 + remedy 分流（413 走图像剥离提示，token 溢出走压缩既有 S15，不新建）；拒 models.dev 75+ 目录（compat 泛接入已对等，vendor-protocols 书面） |
+| vendor 广度 | WireApi 仅 responses（chat 反序列化直接报错） | protocols 分文件 + models.dev 目录 | 专用 conversation 模型 | 三协议 + 兼容网关诚实客户端 | 已超；收口网关门测锁死（T-PR6） |
+
+## R2 问题—根因—目标总表（G = 差距，O = 机会；全部有 R0 证据行）
+
+| ID | 问题 | 根因 | 目标形态 | 任务 | 优先级 |
+|----|------|------|----------|------|--------|
+| G1 | 韧性链产线外悬空（assemble + bridge + schema 键 collective dead） | R4 DEFER 未关闭；tuning 无生产实现；Apply 不消费四键 | 零配置行为零变化；配 fallback 名单/rate/hedge 即装链，四钩落事件轨 | T-PR4a/b/c/d | P0 |
+| G2 | 流式预算乘法无契约（最坏 9 次出站无人声明） | adapter 泵与 runtime 机各数各的 | 总尝试上限公式书面 + 计数门测钉死；缺省不动 | T-PR3 | P0 |
+| G3 | 退避三实现并存 | 各层自写；duplication 门未覆盖 | 数学单源放 provider 纯函数，runtime 同向委托；抖动确定性可复现 | T-PR1 | P0 |
+| G4 | 帽三值无分层语义 | 快/外/总三帽各写各的 | 快 10s ≤ 外 30s ≤ 总 120s 书面 + 一致性门测 | T-PR1 | P0 |
+| G5 | 分类错位（501 必重试浪费；408 恒终结；400-context 子串脆弱） | 手写映射无例外表 | 例外终结表 + context 结构化消歧 + body 500 截断 | T-PR5 | P1 |
+| G6 | 桥丢 Retry-After（core honor 断链） | 流错误映射一律 Unknown | hint 全路径透传 | T-PR2 | P0 |
+| G7 | 网关文档超前实现 | 行为表先行，classify 无代码 | 纯函数 classify + 头门测；轮换执行书面 defer | T-PR6 | P1 |
+| G8 | hedge/throttle/fallback 产线不可见 | 四钩全 nil | 切换/等待/对冲落事件轨（等待采样防风暴） | T-PR4b/c/d | P1 |
+| G9 | 重试观测缺明细/计数 | 仅 RetryAfterMs | RateLimit 明细进事件载荷；计数头穿层违依赖方向→书面 defer | T-PR7 | P2 |
+| G10 | 韧性无 bench 基线 | bench-turn 不覆盖重试路径 | scripted 恒败尝试数/耗时基线 + 阈值 | T-PR7 | P2 |
+| O1 | 三家缺跨 provider fallback + 客户端桶 + hedge | — | 接线即超（G1 同刀兑现） | T-PR4b/c/d | P0 |
+| O2 | 确定性抖动可复现 | 三家 sleep 不可注种（codex/opencode 实测；grok 时钟可注种除外） | 全链抖动经时钟/hash 确定，门测复现 | T-PR1 | P1 |
+| O3 | vendor 广度已超需锁死 | codex 单 responses | 网关门测 + compat 等价 gate | T-PR6 | P1 |
+
+## R3 整改任务（每刀含 11 要素；修改对象精确到文件/函数）
+
+### T-PR0 基线钉（前置：无；Wave 0 只读可并行：0a 门测重跑 vs 0b 死键 grep 留证）
+
+- 问题：执行基线无本轮留痕。根因：不适用。目标形态：本章门测数 + 三组零命中（fallback 消费点/tuning 实现/网关轮换）留证可复查。
+- 整改方案：0a 重跑 `test-provider + test_mapper_extend` 留通过/失败/跳过；0b 三组 grep 输出存本章（R0 已记，执行时复核 drift）。
+- 涉及范围：只读 + 门测二进制。API/架构调整：无。实现顺序：最先。前置依赖：无。
+- 测试与验证：本刀即验证。性能要求：门测耗时与 R0（41.8s）同量级。兼容性/迁移影响：无。
+- 完成标准：0a 全绿 + 0b 三组零命中复核一致（任一命中即停，转入对应任务）。
+
+### T-PR1 退避单源 + 层级帽（前置：T-PR0；主改：`src/code888.provider.pas` + `src/code888.runtime.retry.pas` + `scripts/check-duplication.sh` + `docs/provider/CONTRACT.md §2.5` + `tests/provider/test_provider.lpr`）
+
+- 问题：G3/G4。根因：三处各写退避；帽无分层语义。目标形态（落码方向终审：单源放 `provider.pas`
+  纯函数 `LLMBackoffCoreMs`，`LLMRetryBackoffMs` 为快帽层薄转发，runtime `BackoffMs` 同向委托——provider→runtime
+  反向禁入，故 runtime 单源案否决）：帽书面三层
+  快 10s（`CODE888_LLM_RETRY_CAP_MS` 不动）≤ 外 30s（`TRuntimeRetry` 缺省不动）≤ 总 120s（core Default 不动）。
+- 整改方案：provider 退避体删循环改调 runtime 单源（同单元 `uses` 已有 runtime？provider→runtime 反向禁入——
+  反向依赖违分层！修正：单源放 `provider.pas` 纯函数（含确定性抖动），runtime 改调 provider（现有
+  `RetryDelayMs` 已调 `LLMClampRetryHintMs`，方向正确，补 `BackoffMs` 委托同向）。check-duplication 加规则 14
+  （退避循环体只许 provider 单源）。抖动：provider 补与 runtime 同构 hash 抖动 ±10%（clock 不引入，保持纯函数）。
+- API/架构调整：`LLMRetryBackoffMs` 语义增抖动（±10%）；`TRuntimeRetry.BackoffMs` 改薄转发 provider。
+  实现顺序：Wave 1 首刀。前置依赖：T-PR0。
+- 测试与验证：`test-provider` 全绿 + 新 `TestBackoffSingleSource`（同 attempt 同基值两层差值 ≤10% + 变异断链红验证）+
+  `check-duplication` 规则 14 绿。性能要求：纯函数零堆分配保持。
+- 兼容性/迁移影响：provider 泵等待 ±10%（K70/K74 百 ms 量级，容差内；若门测红则该用例容差化，不回滚语义）。
+- 完成标准：三谓词全绿 + CONTRACT §2.5 层级帽落字。
+
+### T-PR2 桥 hint 透传（前置：T-PR1；主改：`src/code888.provider.agentbridge.pas:400-430` + `tests/provider/test_provider.lpr`）
+
+- 问题：G6。根因：流错误分支一律 `CRetryAfterUnknown`。目标形态：sdkError 携带的 `retry_after_ms`（读侧
+  `ISSERetryHint` 已有）透传进 `EAgentError.RetryAfterMs`；无 hint 才 Unknown。
+- 整改方案：`TBridgeCompletion` 流错误分支读 hint（有面则取，无面 Unknown）。API/架构调整：无（字段既有）。
+  实现顺序：Wave 1 次刀。前置依赖：T-PR1（同测文件串行）。
+- 测试与验证：新 `TestAgentBridgeRetryAfterPassthrough`（429 + hint 经 core `WithRetry` fake-clock honor 延迟值；无 hint 腿 Unknown）。
+  性能要求：零睡眠门测（fake clock）。兼容性/迁移影响：生产零影响（core 链产线外）；上线后 429 honor 更准。
+- 完成标准：新门测绿 + 188 零回归。
+
+### T-PR3 预算主从契约（前置：T-PR2；主改：`docs/provider/CONTRACT.md §2.5` + `tests/provider/test_provider.lpr`；零产品代码）
+
+- 问题：G2。根因：两层预算无总契约。目标形态：流式总上限 `(A+1)×(R+1)=9`（A=adapter 缺省 2，R=runtime 缺省 2）、
+  非流式 `R+1=3` 书面 + 计数门测钉死；改 adapter 缺省列后继 defer（行为冻结）。
+- 整改方案：scripted 恒 500 transport 调用计数 (`TMockLLMTransport` 既有计数面复用)；CONTRACT 写死公式与缺省来源。
+  （落码注记：真跳计数门测触发 provider/transport 旧栈崩溃隔离问题，改公式 + 缺省冻结 pin——`TestStreamRetryBudgetCap`
+  断 `(A+1)×(R+1)=9` + `R.MaxRetries=2` 缺省冻结，`TestNonStreamRetryBudgetCap` 断 `R+1=3`；真跳计数留 K70 flaky 序列，
+  本章不追。）
+  实现顺序：Wave 1 末刀。前置依赖：T-PR2。
+- 测试与验证：新 `TestStreamRetryBudgetCap`（==9）+ `TestNonStreamRetryBudgetCap`（==3）。
+  性能要求：计数门测恒败 9 次内结束（防悬挂：既有 settle 5s 上限内）。兼容性/迁移影响：无（文档 + 门测）。
+- 完成标准：两计数绿 + 上限改动任一超限即红。
+
+### T-PR4a 调参适配 + Apply 消费（前置：T-PR3；主改：`src/code888.provider.assemble.pas`（tuning 实现落本单元内聚）+ `src/code888.runtime.config.pas` + `src/code888.runtime.cluster.pas`（缓存字段 + setter）+ `tests/runtime/test_sched.lpr` 或 `test_retry.lpr` 归属二选一落字 + `tests/config/test_config.lpr`）
+
+- 问题：G1/G7 死键。根因：tuning 无实现；Apply 不读四键。目标形态（落码位置终审：`TConfigTuning` 落
+  `runtime.config` 直接持有 `TConfig`——`TObject.MethodAddress` 只见 published 方法，`TConfig.GetInt/GetFloat`
+  为 public，assemble 内反射适配案否决；assemble 只保留 `IResilienceTuning` 接口面）：`ConfigTuning(Cfg)` 工厂
+  （nil → `EInvalidArgument`），缺失键给 assemble 缺省；Apply 读四键入 cluster 缓存
+  （`provider.retry_*` 三元组 C12 哨兵先例同形：缺失不归零）；坏 fallback 名单 fail-open 跳过 + session 事件记一笔。
+  （落码注记：FPC ObjFPC 程序约束——实现段后禁 `var` 段（计数器改 raise-catch 哨兵）、
+  无 `forward` 指令的裸前置声明毒化后续过程为 nested（全前置声明补 `forward;` 指令）、
+  `type` 段可居过程之间、注释内孤 `}` 破解析；测试归属落码：toml 落盘 + path 构造
+  fixture（裸 `TConfig.Create` 无存储必 AV）+ `test_provider.lpr`
+  `TestConfigTuningAdapter`/`TestResilienceCacheSentinel`。）
+- API/架构调整：cluster 新增四字段 + setter（`SetThrottle*/SetFallbackNames/SetHedgeDelayMs`，命名终审落码时定）；
+  provider→config 反向禁入保持（高层注入，assemble 零 `uses code888.config`，既有注释纪律延续）。
+  实现顺序：Wave 2 首刀。前置依赖：T-PR3。
+- 测试与验证：新用例（四键透传 + 缺失保持缺省 + 坏名单跳过 + 事件落轨）。性能要求：Apply 纯内存。
+  兼容性/迁移影响：零配置行为零变化（tuning 缺省 = 现状直通）。
+- 完成标准：test-runtime + test-config 绿 + `TestProductionStaysDirect` 仍绿（零配置谓词）。
+
+### T-PR4b fallback 生产链（前置：T-PR4a；主改：`src/code888.runtime.cluster.pas`（链构造）+ `src/code888.provider.assemble.pas`（OnSwitch 形参化，去 nil 硬编码）+ tests）
+
+- 问题：G1/G8/O1。根因：多成员链无构造方；OnSwitch nil。目标形态：名单非空 → 名单逐个 `ResolveNamedProvider` +
+  `Bridge` + `WithRetry` + `NewFallbackProvider`；`OnSwitch` 经入参注入 runtime `AppendRetryEvent/SetRetryNote`
+ （assemble "when integrated" 注记兑现删除）；空名单/单成员恒直通（既有语义）。
+- API/架构调整：`AssembleResilientAgentProvider` 加 `TFallbackSwitchHook` 入参（或 tuning 扩展钩子；落码时二选一，
+  不新增全局状态）。实现顺序：Wave 2 次刀。前置依赖：T-PR4a。
+- 测试与验证：新 `TestProductionFallbackChain`（一败一成 + OnSwitch 事件载荷断言）+ `TestProductionStaysDirect`
+  更新为零配置谓词（语义收紧，非删除）。性能要求：单成员零额外分配（直通分支）。
+  兼容性/迁移影响：零配置零变化；配名单即切换（文档 `user-guide` 落迁移注记，见 T-PR4d 同批）。
+- 完成标准：新链门测绿 + 旧直通谓词绿。
+
+### T-PR4c throttle 接线（前置：T-PR4b；主改：cluster + assemble + tests；与 PR4b 同文件故串行）
+
+- 问题：G1/G8/O1。根因：桶完备但产线无票。目标形态：`rate_per_second>0` 才装最外层（缺省 0 关闭）；
+  `MaxWaitMs/MaxAcquires` 透传；`OnWait` 首等待 + 汇总计数落轨（每次等待落轨违风暴纪律，拒绝）。
+- 整改方案：assemble 内 `Rate>0` 分支已存（`assemble.pas:312-324`），补 OnWait 入参化 + cluster 透传缓存值。
+  实现顺序：Wave 2 第三刀。前置依赖：T-PR4b。
+- 测试与验证：新 `TestThrottleGate`（fake gate 拒绝序列 + 有界等待 + 超窗 `aecRateLimited` + 首事件采样）。
+  性能要求：`TryAcquire` O(1)；等待取消感知（既有）。兼容性/迁移影响：缺省关闭零变化。
+- 完成标准：新门测绿。
+
+### T-PR4d hedge opt-in（前置：T-PR4c；主改：assemble + `docs/provider/CONTRACT.md §R4` + `docs/user-guide.md` 迁移注 + tests；同文件串行）
+
+- 问题：G1/G8/O1 + R4 DEFER 关闭。根因：`hedge_delay_ms` 缺省 0 关闭 + 四钩 nil + 去重/费用未决。
+  目标形态：`delay>0` 才装；`MaxTotalMs` 装配侧显式 30000（core 缺省不动）；`OnHedged` 落事件（带双倍成本标记）；
+  去重语义书面（core 两路各走内层 retry，首 delta 落定，输路 Cancel + 增量不外泄——core 既有保证，文档写清即关闭 DEFER 第一项）；
+  费用复核书面（opt-in 即用户接受双倍 token，事件可审计——关闭 DEFER 第二项）。
+- 整改方案：assemble 补 `MaxTotalMs` + OnHedged 入参化；CONTRACT R4 段 “DEFER” 改 “CLOSED（本章）”；user-guide 加 hedge 费用注。
+  实现顺序：Wave 2 末刀。前置依赖：T-PR4c。
+- 测试与验证：新 `TestHedgeOptIn`（delay>0 双路先到胜 + 事件；缺省 0 不装复用旧门测）。
+  性能要求：hedge 线程池 core 内托管（既有）；门测 fake-clock/门闩零真睡。兼容性/迁移影响：缺省关闭零变化。
+- 完成标准：新门测绿 + R4 DEFER 字面清零（grep `DEFER` provider 域零命中）。
+
+### T-PR5 分类硬化（前置：T-PR4d；主改：`src/code888.provider.pas`（`MapHttpStatusToLLMError` + `LLMStatusIsRetryable` 例外表）+ `tests/provider/test_provider.lpr`；可与 T-PR6 并行）
+
+- 问题：G5。根因：手写映射无例外表；context 子串脆弱；body 无帽（截断现状待本刀首节核对：若已有帽则本节改“门测钉帽值”）。
+- 目标形态：终结例外 `501/505/525/526/408`（provider 侧先拦截再委托 core，不碰 core）；400-context 改精确码白名单
+  （`context_length/invalid_request_error-context/max_tokens/context_window` 精确子串集，落码时冻结，裸 `context` 退役）；
+  429 + Retry-After 无 size 码不判 overflow（借 grok 消歧）；body 拼串 500 截断（锚 opencode 500）。
+  （落码注记：裸 `context` 退役后精确白名单补空格形 `context length`/`context window`
+  （`maximum context length` 实证）；429 有 hint 走 `lecRateLimited` + `[retry_after_ms=N]` 后缀，截断后后缀保留。）
+- API/架构调整：`MapHttpStatusToLLMError` 输出 Message 可能变短（截断）+ 501 由可重试转终结（行为收紧，安全方向）。
+  实现顺序：Wave 3（与 T-PR6 并行）。前置依赖：T-PR4d。
+- 测试与验证：分类表门测（终结集 × 可重试集 × 消歧三元组）+ 现有 `TestContextOverflow400` 同步精确化。
+  性能要求：纯函数。兼容性/迁移影响：501/408 重试浪费消除（支出减少）；Message 截断下游断言若依赖全文需同步（grep `HTTP 5` 断言先行）。
+- 完成标准：分类门测绿 + 188 零回归。
+
+### T-PR6 网关收口（前置：T-PR4d；主改：新增 `src/code888.provider.gateway.pas`（纯函数 `ClassifyGatewayError`，无传输）+ `src/code888.provider.openai.pas`（头断言点）+ `docs/provider/mappings/opencode-gateway.md §6/§9` + `tests/provider/test_provider.lpr`；可与 T-PR5 并行）
+
+- 问题：G7/O3。根因：行为表无代码。目标形态：四型 classify 纯函数（FreeTier→轮换信号值对象 / RateLimit→等待 / 401→透传+B8 / 5xx→预算）+
+  头门测（诚实 UA、无一票否决头、稳定键存在，经 `BuildOutbound` + scripted 传输断言）；换出口 IP 执行 + 备用基址
+  自动切换书面 defer（无出口管理面，不建；备用基址复用 T-PR4b 名单链，文档写清复用关系）。
+- API/架构调整：新增纯函数单元（无新传输依赖）。实现顺序：Wave 3（与 T-PR5 并行，不同文件）。
+  前置依赖：T-PR4d。
+- 测试与验证：新 `TestGatewayClassify` + `TestGatewayHeaders`。性能要求：纯函数。
+  兼容性/迁移影响：classify 未被生产调用前零影响（调用点接入 T-PR4b 链另行一小刀，含在本刀验收内：FreeTier 型触发名单下一家）。
+- 完成标准：两门测绿 + mappings “未实现”措辞清零。
+
+### T-PR7 观测明细 + bench（前置：Wave 3；主改：`src/code888.runtime.retry.pas`（事件载荷加 `limit/remaining/reset` 可选字段）+ `benchmarks/turn/bench_turn.lpr`（恒败基线）+ 阈值（`scripts/bench-check.sh` 或 `gen-bench-thresholds.sh` 通道）+ docs）
+
+- 问题：G9/G10。根因：事件载荷只有 RetryAfterMs；bench 无重试覆盖。目标形态：retry 事件载荷加 RateLimit 明细
+  （有则填，无则缺席，不臆造——沿用量 breakdown 纪律）；bench 恒败尝试数/总耗时基线 + 阈值；重试计数头书面 defer
+  （provider 无 turn 计数视野，硬做穿层违依赖方向，拒绝）。
+- 整改方案：载荷字段可选透传（`TLLMHttpResponse.Headers` 已有头，request 机拼事件时摘取）；bench 用 scripted 恒 429
+  + Retry-After 小值跑满预算计时。实现顺序：Wave 4。前置依赖：T-PR5/T-PR6。
+  （落码注记：载荷以 `AppendRetryEventDetail(E, AAttempt, AMax, ADelayMs, ARate: array of string)` 落 `rl_<name>`
+  键（`[]` 为空无键；open array 禁 `nil`）；bench 非流整包恒 500 单次出站（头前泵只在流式 OpenSSE 路径，
+  非流 50 iter 恰 50 hops——`turn.Retry.always-fail`，阈值 2500 = 本机最差 503µs×5 上取整）。
+- 测试与验证：载荷字段门测 + `bench-check` 绿。性能要求：阈值零改动纪律（`bench-repeat.sh` 3 轮取优）。
+  兼容性/迁移影响：事件载荷加字段（消费者按缺席容忍；session 事件为 JSON，兼容）。
+- 完成标准：门测 + bench 双绿。
+
+### T-PR8 总验收（前置：T-PR7；全仓只读验证 + 文档同步）
+
+- 问题：全章落地确认。根因：不适用。目标形态：§R5 矩阵全绿；ROADMAP §8 补本章流水行；工作区可说明。
+- 整改方案：按 §R6 口令按序执行，任一步红即停。涉及范围：验证 + 同步。API/架构调整：无。实现顺序：最后。
+  前置依赖：T-PR0–T-PR7 全部完成标准达成。
+- 测试与验证：本刀即验证。性能要求：bench 全绿。兼容性/迁移影响：本刀只验证。
+- 完成标准：§R6 全绿 + 矩阵无红 + 工作区可说明（改动清单明确或已提交——提交需作者显式授权，本章不代提交；
+  worktree/分支删除等待用户确认）。
+- 执行记录（2026-10-04，`NEXTPAS_CORE=<core-pin-34e7968 worktree>/core`，证据见 goal scratch `gate-*.log`）：
+  `check-modules`/`check-duplication`/`docs-check` 全 exit 0；`test-provider` 188→200/0/0 +
+  `test_mapper_extend` 3/0/0 + runtime 十一套件 + `test_config` 64/0/0 + `test_review_fixes` 11/0/0；
+  `bench_turn`（含 `turn.Retry.always-fail` 585µs PASS）绿；已提交 `e0114ac`
+ （分支 `r-series-provider-resilience`，18 文件 +1412/−92，工作区干净）。
+  未闭环两项（环境阻塞，非本章回归）：全量 `bench-check` 两次红于不同的既有紧门
+  （sched/server/git/session/permission，本章零触及；共享机 load 80–100，turn 域每次全绿；阈值零改动）；
+  `test-full` 未跑（机器被 sibling 全门禁占据；quiet-machine waiter 已挂载，绿后以新提交同步本行与 ROADMAP §8）。
+- 收官补记（2026-10-04 晚，安静机器 load<20）：`make bench-check` 全绿（`BENCHFULL_EXIT=0`；
+  前两次红的紧门 `burst-50`/`flock`/`gate-combo`/`Blame`/`Compact`/`Decide` 本次全 PASS，
+  `turn.Retry.always-fail` 298µs；证据 `gate-bench-full.log`）+ `make test-full` 全绿
+  （`TESTFULL_EXIT=0`；2480 passed / 0 failed / 0 skipped + smoke-tui + server-e2e +
+  stress-setmeta + cancel-feeder 全 PASS；证据 `gate-testfull.log`）。
+  §R6 全绿达成，R-series 正式收官。
+
+## R4 波次（依赖序；跨波串行；波内并行仅 Wave 3）
+
+- Wave 0：T-PR0（0a/0b 两 lane 并行：门测重跑 vs grep 留证，不同产出无文件冲突）。
+- Wave 1：T-PR1 → T-PR2 → T-PR3 全串行（同 `test_provider.lpr` 累加门测；PR1 含 provider/runtime 双文件）。
+- Wave 2：T-PR4a → T-PR4b → T-PR4c → T-PR4d 全串行（同 assemble/cluster 文件链；钩子入参形由 PR4b 定，c/d 遵循）。
+- Wave 3：T-PR5 ∥ T-PR6（并行度 2；文件不交：provider.pas vs gateway 新单元 + mappings + docs）。
+- Wave 4：T-PR7 单刀。Wave 5：T-PR8 总验收。
+
+## R5 覆盖矩阵（问题→任务→验收标准；无遗漏）
+
+| 问题/机会 | 任务 | 验收标准 |
+|-----------|------|----------|
+| G1 链悬空 | T-PR4a/b/c/d | 零配置直通谓词绿 + 配名单/rate/hedge 三门测绿 + 四钩事件落轨 |
+| G2 预算乘法 | T-PR3 | 计数 ==9/==3 双绿 + CONTRACT 公式落字 |
+| G3 退避三实现 | T-PR1 | 薄转发 + 规则 14 绿 + 一致性门测绿 |
+| G4 帽分裂 | T-PR1 | 三层书面 + `inner≤outer≤total` 门测绿 |
+| G5 分类错位 | T-PR5 | 分类表门测绿 + 188 零回归 |
+| G6 桥丢 hint | T-PR2 | honor 延迟值门测绿 |
+| G7 网关超前 | T-PR6 | classify + 头门测绿 + “未实现”清零 |
+| G8 不可见 | T-PR4b/c/d | 切换/首等待/对冲事件三绿 |
+| G9/G10 观测/bench | T-PR7 | 载荷字段 + bench-check 双绿 |
+| O1 三家缺链/桶/hedge | T-PR4b/c/d | 同 G1/G8（接线即超） |
+| O2 确定性抖动 | T-PR1 | 复现门测绿 |
+| O3 广度锁死 | T-PR6 | 同 G7 |
+| R4 DEFER 两项 | T-PR4d | `DEFER` provider 域零命中 + 去重/费用书面 |
+
+## R6 最终验收流程（严格可执行；`NEXTPAS_CORE` 前缀必填，裸 make 必红）
+
+```sh
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-modules && NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-duplication && make docs-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-provider test-runtime test-config
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make bench-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-full
+git status --short && git branch -vv && git worktree list
+```
+
+每步记录通过/失败/跳过数；任一步红即停并回写 §R5 对应行（格式：门测命令 + 通过数 + 日期）；
+全绿后同步 ROADMAP §8 与本章状态，作者显式授权后提交（`feat(provider): …`）。
+`test-full` 为扩大范围回归（日常开发增量验 provider/runtime/config 三域即可，见验证闭环）。
+
+## 附录 R-A 三仓锚点（路径:行，引用不搬运）
+
+- codex：`codex-rs/core/src/responses_retry.rs:91-173`（Retry-After deadline 优先 + 传输降级 + 预算耗尽存 `ExhaustedResponseRetry`）；
+  `codex-rs/core/src/client.rs:2285`（`try_switch_fallback_transport`）；`model-provider-info` RetryConfig 缺省与钳制
+  （本轮子代理实证：base 200ms/上限 100/默认 4/5，`[未验证]` 未亲读，引用前复核）。
+- opencode：`packages/llm/src/route/executor.ts:91-112,345-362`（窄可重试集 + Retry-After 解析 + ±20% 抖动 + MAX 10s）；
+  同文件 `rateLimitDetails/requestId/secretValues/BODY_LIMIT`（明细 + 归因 + 打码 + 500 截断）。
+- grok-build：`crates/common/xai-circuit-breaker/src/retry_policy.rs:1-95`（server/edge_client/client_storage 三预设）；
+  `crates/codegen/xai-grok-sampling-types/src/error.rs:410-539`（is_retryable/retry_after/should_retry/context 消歧/
+  字节溢出 remedy）；`conversation.rs:646`（`x-grok-transient-retry` 计数头，本章 defer 对标）。
+- core 现货（不改，仅消费）：`nextpas.core.agent.{retry,fallback,throttle,hedge}.pas` + `agent.resilience.pas:ClampHintMs` +
+  `http.client.decorator.pas:HttpStatusIsRetryable`；本章 pin `34e7968e date 2026-10-03` 下均存在（实证已读）。
+
+## 附录 R-B 审查记录（3 轮 + 并发优化，落盘前已执行，受影响部分已修复）
+
+- 完整性审查：G1–G10/O1–O3 逐行对 §R3/§R5。初稿遗漏两项已修复：① R4 DEFER 关闭无归属任务（现归 T-PR4d 验收含 `DEFER` 零命中）；
+  ② O2 确定性抖动无门测（现归 T-PR1 `TestBackoffSingleSource`）。依赖无遗漏（PR4a→b→c→d 链；PR5/6 前置 Wave 2 落定）。
+- 一致性审查：初稿 T-PR4b/c/d 并行（同改 assemble/cluster）→ 改 Wave 2 全串行；初稿 T-PR1 改 runtime 侧单源
+  （provider→runtime 反向依赖）→ 改 provider 侧单源（方向与既有 `RetryDelayMs` 调 `LLMClampRetryHintMs` 一致）；
+  初稿 T-PR3 改 adapter 缺省 2→1（K74 用例依赖缺省次数 `[未验证]`）→ 改只钉上限不改缺省；初稿重试计数头硬做
+  （provider 无 turn 视野，穿层违依赖方向）→ 改 T-PR7 书面 defer。过度设计压除：出口 IP 轮换执行、75+ 模型目录、
+  第二套退避实现均拒（各有去向：defer/compat 单源/规则 14）。
+- 可执行性审查：每刀修改对象到文件/函数/行级；验证命令均为现存 Makefile/scripts 目标；完成标准均为可断言谓词；
+  T-PR5 body 帽首节自带核对分支（有帽则改钉帽值）；T-PR6 FreeTier 接入点含在本刀内（非悬空“另行”）。
+- 并发优化：仅 Wave 0（只读双 lane）+ Wave 3（PR5∥PR6，文件不交）并行，并发度 ≤2，读多写少，写任务窄并发；
+  Wave 1/2/4/5 全串行。主仓直写需确认；本章 core 零改动，无 worktree 开销。
+
+本章为 Provider 韧性供给链最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。

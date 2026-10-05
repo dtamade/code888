@@ -13,13 +13,148 @@ uses
   code888.config,
   code888.runtime.env,
   code888.runtime.budget,
-  code888.runtime.retry;
+  code888.runtime.retry,
+  code888.provider.assemble; { R-series T-PR4a：IResilienceTuning 接口面 }
 
+{ R-series T-PR4a：韧性供给缓存（assemble 调参 + 名单 + hedge 的运行时快照；
+  独立记录归 runtime.config 所有，cluster 经本函数读写——cluster 不新增方法面，
+  无循环依赖。缺省 = 现状直通；缺失键不归零，C12 哨兵同形。） }
+type
+  TResilienceCache = record
+    ThrottleRate: Double;
+    ThrottleBurst: Double;
+    ThrottleMaxWaitMs: Int64;
+    FallbackNames: array of string;
+    HedgeDelayMs: Int64;
+  end;
+
+function DefaultResilienceCache: TResilienceCache;
+{ 从 TOML 直写缓存（nil 配置 no-op；缺失维保持传入缓存值，不归零） }
+procedure ApplyResilienceConfig(const ACfg: TConfig; var ACache: TResilienceCache);
+{ R-series T-PR4a：TConfig 调参适配（直接持有 TConfig，无不透明分发；
+  缺失键回传入缺省；nil 即 EInvalidArgument）。 }
+type
+  TConfigTuning = class(TInterfacedObject, IResilienceTuning)
+  private
+    FCfg: TConfig;
+  public
+    constructor Create(const ACfg: TConfig);
+    function GetInt(const AKey: string; ADefault: Int64): Int64;
+    function GetFloat(const AKey: string; ADefault: Double): Double;
+  end;
+function ConfigTuning(const ACfg: TConfig): IResilienceTuning;
+{ R-series T-PR4b：缓存快照调参适配（cluster 生产链用：ApplyResilienceConfig
+  快照 → IResilienceTuning，无需持有 TConfig；值拷贝快照，调用方持有期负责）。 }
+type
+  TResilienceCacheTuning = class(TInterfacedObject, IResilienceTuning)
+  private
+    FCache: TResilienceCache;
+  public
+    constructor Create(const ACache: TResilienceCache);
+    function GetInt(const AKey: string; ADefault: Int64): Int64;
+    function GetFloat(const AKey: string; ADefault: Double): Double;
+  end;
+function ResilienceCacheTuning(const ACache: TResilienceCache): IResilienceTuning;
 { 从 TOML 应用编排 setter（nil 配置 no-op） }
 procedure ApplyRuntimeConfig(ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
   AEnv: TRuntimeEnv; const ACfg: TConfig);
 
 implementation
+
+function DefaultResilienceCache: TResilienceCache;
+begin
+  Result.ThrottleRate := 0;
+  Result.ThrottleBurst := 1;
+  Result.ThrottleMaxWaitMs := 30000;
+  Result.FallbackNames := nil;
+  Result.HedgeDelayMs := 0;
+end;
+
+procedure ApplyResilienceConfig(const ACfg: TConfig; var ACache: TResilienceCache);
+var
+  Names: TStringArray;
+  I: Integer;
+begin
+  if ACfg = nil then
+    Exit;
+  ACache.ThrottleRate := ACfg.GetFloat('provider.rate_per_second', ACache.ThrottleRate);
+  ACache.ThrottleBurst := ACfg.GetFloat('provider.rate_burst', ACache.ThrottleBurst);
+  ACache.ThrottleMaxWaitMs := ACfg.GetInt('provider.throttle_max_wait_ms', ACache.ThrottleMaxWaitMs);
+  { 名单维同样哨兵：缺失键（GetOrigin 缺省档）不碰传入值——GetStrArray 缺失
+    返空，直接赋会静默清名单。 }
+  if ACfg.GetOrigin('provider.fallback') <> 'default' then
+  begin
+    Names := ACfg.GetStrArray('provider.fallback');
+    SetLength(ACache.FallbackNames, Length(Names));
+    for I := 0 to High(Names) do
+      ACache.FallbackNames[I] := Names[I];
+  end;
+  ACache.HedgeDelayMs := ACfg.GetInt('provider.hedge_delay_ms', ACache.HedgeDelayMs);
+  if ACache.ThrottleRate < 0 then
+    ACache.ThrottleRate := 0;
+  if ACache.ThrottleBurst <= 0 then
+    ACache.ThrottleBurst := 1;
+  if ACache.ThrottleMaxWaitMs < 0 then
+    ACache.ThrottleMaxWaitMs := 0;
+  if ACache.HedgeDelayMs < 0 then
+    ACache.HedgeDelayMs := 0;
+end;
+
+constructor TConfigTuning.Create(const ACfg: TConfig);
+begin
+  inherited Create;
+  FCfg := ACfg;
+end;
+
+function TConfigTuning.GetInt(const AKey: string; ADefault: Int64): Int64;
+begin
+  if FCfg = nil then
+    Exit(ADefault);
+  Result := FCfg.GetInt(AKey, ADefault);
+end;
+
+function TConfigTuning.GetFloat(const AKey: string; ADefault: Double): Double;
+begin
+  if FCfg = nil then
+    Exit(ADefault);
+  Result := FCfg.GetFloat(AKey, ADefault);
+end;
+
+function ConfigTuning(const ACfg: TConfig): IResilienceTuning;
+begin
+  if ACfg = nil then
+    raise EInvalidArgument.Create('ConfigTuning: config is required');
+  Result := TConfigTuning.Create(ACfg);
+end;
+
+constructor TResilienceCacheTuning.Create(const ACache: TResilienceCache);
+begin
+  inherited Create;
+  FCache := ACache;
+end;
+
+function TResilienceCacheTuning.GetInt(const AKey: string; ADefault: Int64): Int64;
+begin
+  if AKey = 'provider.hedge_delay_ms' then
+    Exit(FCache.HedgeDelayMs);
+  if AKey = 'provider.throttle_max_wait_ms' then
+    Exit(FCache.ThrottleMaxWaitMs);
+  Result := ADefault;
+end;
+
+function TResilienceCacheTuning.GetFloat(const AKey: string; ADefault: Double): Double;
+begin
+  if AKey = 'provider.rate_per_second' then
+    Exit(FCache.ThrottleRate);
+  if AKey = 'provider.rate_burst' then
+    Exit(FCache.ThrottleBurst);
+  Result := ADefault;
+end;
+
+function ResilienceCacheTuning(const ACache: TResilienceCache): IResilienceTuning;
+begin
+  Result := TResilienceCacheTuning.Create(ACache);
+end;
 
 procedure ApplyRuntimeConfig(ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
   AEnv: TRuntimeEnv; const ACfg: TConfig);

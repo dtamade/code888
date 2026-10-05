@@ -15,16 +15,18 @@ unit code888.provider.assemble;
  * 漂移修复 2026-08-16：原读裸 ANTHROPIC_*/OPENAI_*，与 doctor 的 CODE888_* 检查不一致。
  *}
 
-{$mode objfpc}{$H+}
+{$I nextpas.core.settings.inc}
 
 interface
 
 uses
   code888.provider,
   nextpas.core.base,
-  nextpas.core.agent.intf,
-  nextpas.core.agent.base,
+  nextpas.core.agent,
   code888.version;
+{ R-series T-PR4a 注：TFallbackSwitchHook/TThrottleWaitHook/THedgeFireHook 经
+  nextpas.core.agent 聚合门面引用（子单元直引会与 runtime.cluster Impl 侧引用
+  Duplicate，且 module-registry 只允聚合面）。 }
 
 function ResolveConfiguredProvider: TLLMProvider;
 { B186: `--provider <name>` 显式命名装配（analyze 唯一消费）。
@@ -58,9 +60,37 @@ type
     function GetFloat(const AKey: string; ADefault: Double): Double;
   end;
 
+{ R-series T-PR4a 注：调参适配实现归 runtime.config（TConfigTuning，经 ConfigTuning
+  工厂；本单元零 uses code888.config，反向禁入保持）。本单元只声明被消费的
+  IResilienceTuning 接口。 }
+type
+  TAssemblyResilienceHooks = record
+    OnSwitch: TFallbackSwitchHook;
+    OnWait: TThrottleWaitHook;
+    OnHedged: THedgeFireHook;
+  end;
+function AssemblySilentHooks: TAssemblyResilienceHooks;
+
 function AssembleResilientAgentProvider(const ACfg: IResilienceTuning;
   const AChain: array of IAgentProvider
   ): IAgentProvider;
+{ R-series T-PR4b/c/d：钩子入参化重载（nil 钩 = 静默；观测由 runtime 经本口注入，
+  assemble 内永不硬编码 runtime 回调——依赖方向保持 provider→runtime 禁入）。 }
+function AssembleResilientAgentProvider(const ACfg: IResilienceTuning;
+  const AChain: array of IAgentProvider;
+  const AHooks: TAssemblyResilienceHooks
+  ): IAgentProvider; overload;
+{ R-series T-PR4b：生产链构造（旧栈 TLLMProvider 名单 → core 链）。
+  AMain 为当前主 provider（单源装配点传入，不在本单元内重判定）；
+  ANames 为 `provider.fallback` 名单（空 = 恒直通）；坏名 fail-open 跳过 +
+  事件记一笔（经 AOnSkip 回调，不在本单元内写 session——依赖方向保持）。
+  零配置（空名单 + 缺省调参）返回 AMain 本体直通（非 core 包装），
+  `TestProductionStaysDirect` 谓词保持。 }
+type
+  TAssemblySkipEvent = reference to procedure(const AName, AReason: string);
+function BuildProductionChain(AMain: TLLMProvider; const ANames: array of string;
+  const ATuning: IResilienceTuning; const AHooks: TAssemblyResilienceHooks;
+  const AOnSkip: TAssemblySkipEvent): TLLMProvider;
 
 implementation
 
@@ -77,6 +107,7 @@ uses
   nextpas.core.agent.hedge,
   nextpas.core.text.conv,
   code888.provider.transport,
+  code888.provider.agentbridge,
   code888.provider.fake,
   code888.provider.replay,
   code888.provider.http,
@@ -266,9 +297,19 @@ end;
 { C2-C4: 韧性链装配 — 最外层 throttle→retry→fallback→hedge（API.md §装饰器组合）。
   每家先 WithRetry，再 Fallback 链（含 OnSwitch 观测），可选 Hedge（双倍成本
   opt-in），最后 Throttle 最外整形。Hedge ThreadPool(2) 由 core 内部生命周期
-  托管，无需额外池。 }
+  托管，无需额外池。
+  R-series T-PR4b/c/d：钩子经 AHooks 入参化（nil=静默）；MaxTotalMs 装配侧显式
+  30000（core 缺省不动，hedge 总预算有界）；单成员恒直通（零额外分配）。 }
 function AssembleResilientAgentProvider(const ACfg: IResilienceTuning;
   const AChain: array of IAgentProvider): IAgentProvider;
+begin
+  Result := AssembleResilientAgentProvider(ACfg, AChain,
+    AssemblySilentHooks);
+end;
+
+function AssembleResilientAgentProvider(const ACfg: IResilienceTuning;
+  const AChain: array of IAgentProvider;
+  const AHooks: TAssemblyResilienceHooks): IAgentProvider;
 var
   Clock: IAgentClock;
   RetryPolicy: TRetryPolicy;
@@ -291,7 +332,7 @@ begin
   SetLength(ChainWithRetry, Length(AChain));
   for I := 0 to High(AChain) do
     ChainWithRetry[I] := WithRetry(AChain[I], RetryPolicy, Clock);
-  FallbackPolicy := TFallbackPolicy.Default; { OnSwitch wired to AppendRetryEvent/SetRetryNote in runtime when integrated }
+  FallbackPolicy := TFallbackPolicy.Default.WithOnSwitch(AHooks.OnSwitch);
   if Length(ChainWithRetry) = 1 then
     PFallback := ChainWithRetry[0]
   else
@@ -302,6 +343,8 @@ begin
   if HedgeDelayMs > 0 then
   begin
     HedgePolicy := THedgePolicy.Default(HedgeDelayMs);
+    HedgePolicy.MaxTotalMs := 30000; { 装配侧显式有界；core 缺省 0=不限不动 }
+    HedgePolicy.OnHedged := AHooks.OnHedged;
     PHedged := NewHedgedProvider(PFallback, Clock, HedgePolicy);
   end
   else
@@ -317,7 +360,7 @@ begin
   end;
   if Rate > 0 then
   begin
-    ThrottlePolicy := TThrottlePolicy.Default;
+    ThrottlePolicy := TThrottlePolicy.Default.WithOnWait(AHooks.OnWait);
     ThrottlePolicy.MaxWaitMs := MaxWaitMs;
     PThrottled := NewThrottledProvider(PHedged,
       NewTokenBucketGate(Rate, Burst), Clock, ThrottlePolicy);
@@ -327,13 +370,75 @@ begin
     Result := PHedged;
 end;
 
+function AssemblySilentHooks: TAssemblyResilienceHooks;
+begin
+  Result.OnSwitch := nil;
+  Result.OnWait := nil;
+  Result.OnHedged := nil;
+end;
+
+
+{ R-series T-PR4b 生产链：名单逐个 ResolveNamedProvider（坏名/缺 key 跳过 +
+  AOnSkip 记一笔）→ Bridge → AssembleResilientAgentProvider（调参 + 钩子）。
+  本单元 uses 已有 agentbridge？无——经实现段引用（接口段禁增 uses 防循环；
+  agentbridge 接口段只见 provider，单向无环，实现段引用合法）。 }
+function BuildProductionChain(AMain: TLLMProvider; const ANames: array of string;
+  const ATuning: IResilienceTuning; const AHooks: TAssemblyResilienceHooks;
+  const AOnSkip: TAssemblySkipEvent): TLLMProvider;
+var
+  Chain: array of IAgentProvider;
+  I: Integer;
+  P: TLLMProvider;
+  Assembled: IAgentProvider;
+begin
+  { nil 主路恒拒（零配置直通前置——空名单 + nil 主路不得静默返 nil，
+    调用方 fail-closed；TestProductionChainValidation 钉住）。 }
+  if AMain = nil then
+    raise EInvalidArgument.Create('BuildProductionChain: main provider is required');
+  { 零配置恒直通：空名单 + 缺省调参（nil tuning 或两键皆缺省）即返本体。
+    调参缺省判定：hedge≤0 且 rate≤0（throttle 关闭）——fallback 名单空已确。
+    TestProductionStaysDirect 钉住此谓词。 }
+  if (Length(ANames) = 0) and ((ATuning = nil) or
+    ((ATuning.GetInt('provider.hedge_delay_ms', 0) <= 0) and
+     (ATuning.GetFloat('provider.rate_per_second', 0) <= 0))) then
+    Exit(AMain);
+  SetLength(Chain, 1);
+  { 主路恒首位：AMain 经桥直入 }
+  Chain[0] := BridgeLLMProvider(AMain, 'main');
+  for I := 0 to High(ANames) do
+  begin
+    if ANames[I] = '' then
+      Continue;
+    try
+      P := ResolveNamedProvider(ANames[I]);
+    except
+      on E: EInvalidArgument do
+      begin
+        if Assigned(AOnSkip) then
+          AOnSkip(ANames[I], E.Message);
+        Continue;
+      end;
+    end;
+    SetLength(Chain, Length(Chain) + 1);
+    Chain[High(Chain)] := BridgeLLMProvider(P, ANames[I]);
+  end;
+  { 链内恒≥1（主路）：真链经 AssembleResilientAgentProvider 构造（core 域，
+    调参 + 钩子入参化），再经反向桥 ChainToLLMProvider 回包旧栈 TLLMProvider
+    （生产消费面：cluster/hosts 只会旧栈调用）。零配置已上确直通；
+    非零配置恒返活链（非 AMain 本体）——T-PR4b 接线点经此拿韧性链。 }
+  Assembled := AssembleResilientAgentProvider(ATuning, Chain, AHooks);
+  Result := ChainToLLMProvider(Assembled, 'production');
+end;
+
 { R4 桥接说明：TLLMProvider（code888.provider，基于 ILLMCompletion/StreamDelta+core.http）
   与 IAgentProvider（nextpas.core.agent，基于 TCompletionRequest/TMessage+IAgentTransport）
   类型域不兼容，无隐式转换。跨域经 code888.provider.agentbridge 薄封装
   （TLLMProvider → IAgentProvider：请求词表翻译 + delta 逐项转码 + 错误映射 +
   取消直达；门测经 core fallback 兑现切换），再叠 core 韧性装饰器。
-  运行时装配不动（生产切换待重试去重产品决策，adoption §3），OnSwitch 观测
-  按既有注释待集成时接入 AppendRetryEvent/SetRetryNote。
+  生产接线经 BuildProductionChain 活链（TRuntimeCluster.CreateConfiguredProvider
+  消费：快照名单/调参 + 事件进 FCRetry 轨迹；去重/费用语义见 CONTRACT R4 收官注记），
+  零配置恒直通由 TestProductionStaysDirect 钉住，OnSwitch/OnWait/OnHedged 经
+  TAssemblyResilienceHooks 入参注入（nil=静默）。
   当前 C2 已以 IAgentProvider 新栈实现并可编译；C3/C4 同栈已就绪，旧栈经桥可用。 }
 
 end.
