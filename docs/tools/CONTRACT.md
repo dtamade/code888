@@ -260,7 +260,17 @@ procedure TruncateToolResult(var AResult: TToolResult);
 - `trbJson`：字节截断后降级为 `trbText`（JSON 截断后不合法）。
 - `trbError`：不截断（错误信息完整保留）。
 
-> 三面划界（E-series T-E3 冻结）：进程侧 `ExecMaxOutputFor=min(64MiB, memCap)`（0=不限守 64MiB 默认；门测 `TestExecMaxOutputCpuMin` 三边界）与模型面 `TruncateToolResult`（64KiB / 2000 行）与 fetch 侧 `FetchOverflowToArtifact`（截断或超 `InlineBudget` 即落产物，否则内联）各司其职，互不合并（fetch 合并书面 defer）。
+> 三面划界（E-series T-E3 冻结）：进程侧 `ExecMaxOutputFor=min(64MiB, memCap)` 与模型面 `TruncateToolResult`（64KiB / 2000 行）与 fetch 侧 `FetchOverflowToArtifact`（截断或超 `InlineBudget` 即落产物，否则内联）各司其职，互不合并（fetch 合并书面 defer）。
+>
+> 进程侧边界表（冻结，门测 `TestExecMaxOutputCpuMin` 逐项钉住，`exec.pas` `ExecMaxOutputFor` 纯面）：
+>
+> | memCap（字节） | 输出帽 | 依据 |
+> |---|---|---|
+> | `≤ 0`（不限，含 0=不限） | 64MiB 默认 | `AMemBytes ≤ 0` 守默认分支 |
+> | `0 < cap < 64MiB` | cap（收紧） | 小帽收紧输出缓冲，防先缓冲再下游裁 |
+> | `≥ 64MiB` | 64MiB 默认 | 大帽不放大缓冲 |
+>
+> 模型面（`TruncateToolResult`）与上表正交：`trbError` 永不截断（含 OOM 具名错，故 `IsOomToolError` 判定不受 marker 污染）；`trbText/trbJson` 走 64KiB / 2000 行双帽。
 
 ## 6. 并行调度（S5）
 
@@ -409,7 +419,14 @@ Runtime 编排（`code888.runtime`）：
 - 接线：`runtime.ApplyConfig` 读 `tools.exec_timeout_ms` → 每轮工具调用注入 `FToolCtx.ExecTimeoutMs`；`tools.fetch_timeout_ms/max_bytes` → `TRuntimeEnv.FetchTimeoutMs/FetchMaxBytes`（0=未配；钳制由工具侧 `ResolveFetch*` 执行，显式输入优先）→ `InjectToolContextPerTool` 盖章进 `FToolCtx.FetchTimeoutMs/FetchMaxBytes`；联网裁决面（`FPermCtx.NetAllowlist/NetDenylist/Profile`）同点盖章进 `FToolCtx`（FetchUrl 入口门复用同一面二次复核）；cli `analyze --tools` 组装点把两个白名单键读入 `PermissionContext.ExecAllowlist/NetAllowlist`（空=全 deny 不变）
 - 白名单**不**进工具层（工具无此语境；对照 code888 工具/权限分离，见 permission CONTRACT）
 
-> 队尾 defer（E-series T-E10）：超时杀 grace 需 core 新终端 `Spawn+WaitGraceful`（`ICommand` 一次性终端无 grace 形，`WaitGraceful` 只在 `IChild` 句柄上；重组属 core 新终端，列反哺队列尾部）；Landlock 列反哺队列尾部，fail-closed 为正确形态（mac/win 无替代隔离面）；macOS `RLIMIT_AS` 实测有效性以 core 门面为准（未验证）。
+> 队尾 defer（E-series T-E10 冻结，本轮不做；入队条件见右列）：
+>
+> | 队尾项 | 现状（正确形态） | 入队条件 |
+> |---|---|---|
+> | 超时杀 grace | 立即 Kill（含孙进程回收，`NewProcessGroup(True)`） | core 新终端 `Spawn+WaitGraceful`（`ICommand` 一次性终端无 grace 形，`WaitGraceful` 只在 `IChild` 句柄上；重组属 core 新终端） |
+> | Landlock 沙箱 | 缺席 fail-closed（mac/win 无替代隔离面） | core 反哺队列尾部 |
+> | macOS `RLIMIT_AS` 实测有效性 | 以 core 门面为准（未验证） | core 侧实测结论 |
+> | fetch-overflow 与模型面截断合并 | 各司其职，互不合并（§5 三面划界） | 书面 defer（见 §5） |
 
 ## 10.3 LSP 感知（Wave 3 刀 11，对照 opencode lsp 工具）
 
