@@ -5391,6 +5391,61 @@ begin
   CheckEqual(S2, ReadReaderAll(Rd), 'remainder drains after release');
 end;
 
+{ K65 AV 根因回归：超时 JoinFeeder 必须认领收割（detach 摘槽），而非留槽。
+  旧代码超时返 False 但槽位滞留（feeder 退出后才自清），且锁外 timedjoin 与
+  退出侧 detach＋Dispose 并发触同一句柄 → use-after-free 堆腐蚀（干净门禁态
+  偶发 AV，崩在后刀 thread_create）。
+  本用例旧代码下 `reclaimed on timeout` 断言红（+1 滞留），新代码绿；
+  200ms 级确定性（100ms join 窗 ≪ 5s 栅栏），非时序赌博。 }
+procedure T2SettleFeederTo(ABase: Integer); forward;
+
+procedure TestK65JoinTimeoutReclaimsSlot;
+var
+  Core: TDribbleCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Status: Integer;
+  Rd: IReader;
+  Er: string;
+  Ok: Boolean;
+  Segs: specialize TArray<string>;
+  Bridge: ISSEBridge;
+  Base: Integer;
+  Joined: Boolean;
+begin
+  Base := SSEFeederLiveCount;
+  SetLength(Segs, 2);
+  Segs[0] := 'data: {"a":1}' + #10#10;
+  Segs[1] := 'data: {"b":2}' + #10#10;
+  Core := TDribbleCoreHttpTransport.Create(HTTP_STATUS_OK, Segs, False, 1);
+  HttpT := THttpLLMTransport.Create(Core as IHttpTransport);
+  ST := HttpT as ILLMStreamTransport;
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  try
+    Ok := ST.OpenSSE(Req, Status, Rd, Er);
+    CheckTrue(Ok, 'opensse ok: ' + Er);
+    CheckEqual(200, Status, 'headers surfaced while gated');
+    CheckTrue(Rd.QueryInterface(ISSEBridge, Bridge) = 0, 'bridge seam reachable');
+    { feeder 卡栅栏：100ms join 必超时 → 旧代码返 False 留槽（+1 红），
+      新代码认领 detach 摘槽（回基线绿）。 }
+    Joined := Bridge.JoinFeeder(100);
+    CheckFalse(Joined, 'stuck feeder join times out');
+    CheckEqual(Int64(Base), Int64(SSEFeederLiveCount), 'reclaimed on timeout');
+  finally
+    { 栅栏必放行（红路径亦不留卡死线程污染后继用例计数）。 }
+    Core.Release;
+  end;
+  { 放行后退出侧见已认领即跳过，无双重释放；计数恒基线。 }
+  T2SettleFeederTo(Base);
+  CheckEqual(Int64(Base), Int64(SSEFeederLiveCount), 'no double free after release');
+  Rd := nil;
+  ST := nil;
+end;
+
 { ── K69：头后传输中断——错误通道（断连必须以 sdkError 呈现，绝不静默定稿） ── }
 
 { 断连源 fake：status 回调 + 一块正文后 raise ECore（feeder 捕获 → Finish(err)） }
@@ -9004,6 +9059,7 @@ begin
   T.Test('K64 live non-200 maps to LLM error', @TestK64LiveNon200MapsToLLMError);
   T.Test('K64 buffered empty stream fails', @TestK64BufferedEmptyStreamFails);
   T.Test('K65 opensse live arrival', @TestK65OpenSSELiveArrival);
+  T.Test('K65 join timeout reclaims slot', @TestK65JoinTimeoutReclaimsSlot);
   T.Test('K65 opensse live non-200 body via sink', @TestK65OpenSSELiveNon200);
   T.Test('K69 opensse transport break probe', @TestK69OpenSSETransportBreak);
   T.Test('fallback copy failure surfaces error', @TestFallbackCopyFailureSurfacesError);

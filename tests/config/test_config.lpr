@@ -1255,10 +1255,10 @@ const
     'CODE888_TEST_AUDIT_DB', 'CODE888_TEST_SLOW', 'CODE888_TEST_LAN_IP');
 var
   P: string;
-  C: TConfig;
+  C, C0: TConfig;
   I: Integer;
   LSaved: array[0..7] of string;
-  Base: Integer;
+  D0: Integer;
 begin
   for I := Low(KTestExports) to High(KTestExports) do
   begin
@@ -1275,21 +1275,22 @@ begin
   CheckFalse(EnvOverlayAllowed(''), 'empty dropped');
   P := PathJoinN([CfgBase(), 'allow_drop.toml']);
   WriteFileText(P, 'x = 1' + #10, PermDefault);
-  { Q-series Q-T6 hermetic baseline：LoadFromEnv 映射一切 CODE888_ 环境变量；
-    make 会 export 空值的 CODE888_TEST_* 透传 8 个（目标 8 合入），直接跑二进制
-    则为 0——断言增量（evil 键 +1）而非绝对值 1，两种环境皆稳定。 }
-  C := TConfig.Create(P);
+  { Q-series Q-T6 hermetic baseline + R6 gate hardening（双方有效代码保留）：
+    LoadFromEnv 映射一切 CODE888_ 环境变量；清场 8 个 CODE888_TEST_* 透传开关
+    （目标 8 合入，make 会 export 空值）后再取基线，断言增量（evil 键 +1）
+    而非绝对值 1，make/binary 双环境皆稳定。 }
+  C0 := TConfig.Create(P);
   try
-    Base := C.GetEnvDropped;
+    D0 := C0.GetEnvDropped;
   finally
-    C.Free;
+    C0.Free;
   end;
   SetEnv('CODE888_EVIL__KEY', '1');
   SetEnv('CODE888_AGENT__VERBOSE', 'true');
   try
     C := TConfig.Create(P);
     try
-      CheckEqual(Int64(Base + 1), Int64(C.GetEnvDropped), 'one evil key dropped');
+      CheckEqual(D0 + 1, C.GetEnvDropped, 'evil key adds exactly one dropped (hermetic Base+1)');
       CheckTrue(C.GetBool('agent.verbose'), 'allowed env still applies');
       CheckEqual('default', C.GetOrigin('evil.key'), 'dropped key origin default');
     finally
