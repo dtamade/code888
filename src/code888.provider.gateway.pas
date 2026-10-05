@@ -35,6 +35,17 @@ function ClassifyGatewayError(AStatus: Integer; const ABody: string;
 { 403 FreeTier 指纹判定（网关 classify.go FreeUsageLimitError 同构关键词） }
 function GatewayIsFreeTier(AStatus: Integer; const ABody: string): Boolean;
 
+const
+  { Q-series Q-T1：轮换信号后缀单源（FreeTier 指纹体经映射为可重试
+    lecTransport 时附带，原文透传不丢指纹；fallback 链按既有可重试语义
+    自动切下一家，轮换执行沿 T-PR4b 名单链）。 }
+  GatewayRotateHint = '[gateway:rotate-egress]';
+
+{ Q-series Q-T1：verdict→是否可重试纯函数单源（FreeTier 轮换信号可重试；
+  429 等待可重试；透传/预算沿既有映射，预算内可重试与否由调用方映射定，
+  本函数只答“是否值得切下一家”：rotate/wait=True，其余 False）。 }
+function GatewayVerdictToRetryable(AVerdict: TGatewayVerdict): Boolean;
+
 implementation
 
 function GatewayIsFreeTier(AStatus: Integer; const ABody: string): Boolean;
@@ -70,6 +81,16 @@ begin
     Exit;
   end;
   Result.Verdict := gvToBudget;
+end;
+
+function GatewayVerdictToRetryable(AVerdict: TGatewayVerdict): Boolean;
+begin
+  case AVerdict of
+    gvRotateEgress, gvWaitRetry:
+      Result := True;
+  else
+    Result := False;
+  end;
 end;
 
 end.

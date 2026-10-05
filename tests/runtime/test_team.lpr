@@ -578,6 +578,87 @@ const
   ALPHA_IN = '{"prompt":"alpha-task"}';
   BETA_IN = '{"prompt":"beta-task"}';
 
+{ ── Q-series Q-T2：池默认共享单例（无人注入即默认实例，team 默认经表；
+  Set(nil) 清除覆盖恢复默认，不释放调用方对象）。 ── }
+
+procedure TestTeamPoolDefaultShared;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  R2: TSubagentRegistry;
+  G2: TTeamIdGen;
+  H2: TFakeSubHost;
+  HostRef2: ISubagentHost;
+  Team: TSubagentTeam;
+  PReg: TPoolRegistry;
+begin
+  { 默认单例非 nil：零注入下建 team 即经表。 }
+  Team := MakeTeam(H, G, R, fmToolThenText, 2);
+  HostRef := H;
+  try
+    CheckTrue(TeamPoolRegistry <> nil, 'default singleton live');
+    CheckTrue(TeamPoolRegistry.FindPool('team:default') <> nil, 'default team via registry');
+  finally
+    Team.Free;
+    R.Free;
+    G.Free;
+    ClearTools;
+  end;
+  { 显式覆盖优先 + nil 恢复默认（不释放调用方对象：PReg 由本测试释放）。 }
+  PReg := TPoolRegistry.Create;
+  try
+    SetTeamPoolRegistry(PReg);
+    try
+      CheckTrue(TeamPoolRegistry = PReg, 'explicit override wins');
+      Team := MakeTeam(H2, G2, R2, fmToolThenText, 2);
+      HostRef2 := H2;
+      try
+        CheckTrue(PReg.FindPool('team:default') <> nil, 'override team via override');
+      finally
+        Team.Free;
+        R2.Free;
+        G2.Free;
+        ClearTools;
+      end;
+    finally
+      SetTeamPoolRegistry(nil);
+    end;
+    CheckTrue(TeamPoolRegistry <> nil, 'nil restores default');
+    CheckTrue(TeamPoolRegistry <> PReg, 'default is not caller object');
+  finally
+    PReg.Free;
+  end;
+end;
+
+{ ── Q-series Q-T5：有界等待助手（无界即钳 30s 同源；超时 False 无残留；
+  nil team 即 False）。 ── }
+
+procedure TestTeamWaitBounded;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Team: TSubagentTeam;
+begin
+  CheckFalse(TeamWaitBounded(nil, 100), 'nil team false');
+  CheckFalse(TeamWaitBounded(nil, -1), 'nil team unbounded false');
+  Team := MakeTeam(H, G, R, fmToolThenText, 2);
+  HostRef := H;
+  try
+    { 未 Spawn 即 False（WaitAll 未出生守卫），两种超时皆无抛。 }
+    CheckFalse(TeamWaitBounded(Team, 50), 'unspawned bounded false');
+    CheckFalse(TeamWaitBounded(Team, -1), 'unspawned unbounded clamped false');
+  finally
+    Team.Free;
+    R.Free;
+    G.Free;
+    ClearTools;
+  end;
+end;
+
 var
   TeamConfirmCount: Integer;
 
@@ -953,6 +1034,8 @@ begin
   T.Test('team pool stats drain (D-T6)', @TestTeamPoolStatsDrain);
   T.Test('team pre-spawn cancel (D-T8)', @TestTeamPreSpawnCancel);
   T.Test('team send message', @TestTeamSendMessage);
+  T.Test('team pool default shared (Q-T2)', @TestTeamPoolDefaultShared);
+  T.Test('team wait bounded (Q-T5)', @TestTeamWaitBounded);
   T.Test('team destroy releases registry entry', @TestTeamDestroyReleasesRegistryEntry);
   T.Test('turn fan-out two agents', @TestTurnFanout);
   T.Test('turn mixed batch serial', @TestTurnMixedSerial);

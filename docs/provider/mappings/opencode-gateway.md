@@ -91,17 +91,21 @@ breakdown 不臆造；流式尾包 usage 写入最终 `message_end`）。
 
 | 网关/上游信号 | Code | 客户端动作 |
 |---------------|------|------------|
-| 网关指纹门透传 `403 FreeTierError` | `lecOther`（原文透传） | 出口轮换信号：换出口 IP 再试有界次数，不冷却整 IP；孤立单次不判死 |
+| 网关指纹门透传 `403 FreeTierError` | `lecTransport` + `[gateway:rotate-egress]` 后缀（原文透传） | 出口轮换信号：fallback 链按可重试语义自动切下一家（T-PR4b 名单链），不冷却整 IP；孤立单次不判死 |
 | `429` 限流（含 `Retry-After`） | `lecRateLimited` + `RetryAfterMs` | 同 IP 等待再试；**不 sleep**（沿用门面语义） |
 | `400` / `401` | 按现有映射（`lecOther` / `lecUnauthorized`） | 透传不换 IP；`401` 走 B8 单次刷新（配了 key env 名才触发） |
+| `403` 非指纹体 | `lecOther`（原文透传） | 终结，不切换（与旧语义一致） |
 | `5xx` / 传输错 | `lecTransport` / `lecOther` | 按现有重试预算执行 |
 | 流/体中 `error` 对象 | raise `lecProtocolMalformed` | 沿用 openai-compat §6 |
 
 分类依据：网关 `classify.go` 把 `FreeUsageLimitError`（日级）与 `RateLimitError`
 （瞬时）分型，`400/401` 透传不换 IP。客户端映射保持同构，不自创第四类。
 代码落点：`src/code888.provider.gateway.pas`（R-series T-PR6 纯函数
-`ClassifyGatewayError`/`GatewayIsFreeTier`，无传输无 sleep；换出口 IP 执行 +
-备用基址自动切换书面 defer，备用复用 T-PR4b 名单链见 §7 注记）。
+`ClassifyGatewayError`/`GatewayIsFreeTier` + Q-series Q-T1
+`GatewayVerdictToRetryable`/`GatewayRotateHint`，无传输无 sleep）+
+`src/code888.provider.pas` `MapHttpStatusToLLMError` 403 分支承接（B8 判定 → FreeTier → 通用映射；
+经 `RaiseStatusError` 单源，三家整包同调）；换出口 IP 执行书面 defer（无出口管理面），
+备用复用 T-PR4b 名单链见 §7 注记。
 FreeTier 关键词集：`freetier`/`free_tier`/`freeusage`/`free_usage`/`freecamo`
 （大小写不敏感，仅 403 生效）；429 verdict 附 `RetryAfterMs` 透传（`<0` = 无）。
 

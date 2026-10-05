@@ -1245,9 +1245,8 @@ begin
 end;
 
 { === C2/C16 补齐：allowlist 三例（谓词 + 丢弃计数 + 非 allow 不生效） ===
-  门测 hermetic：Makefile test-server 段透传 8 个 CODE888_TEST_* 开关
-  （缺席 Skip 用，值可空）；空值透传同样计入丢弃，故本用例进出时
-  暂存/清场/归还，保持计数值只反映本用例自设的两键。 }
+  门测 hermetic（双方有效代码保留：清场 8 个 CODE888_TEST_* 透传开关 +
+  增量断言 Base+1，make/binary 双环境皆稳定）。 }
 procedure TestEnvAllowlist;
 const
   KTestExports: array[0..7] of string = ('CODE888_TEST_HUB_URL',
@@ -1259,6 +1258,7 @@ var
   C: TConfig;
   I: Integer;
   LSaved: array[0..7] of string;
+  Base: Integer;
 begin
   for I := Low(KTestExports) to High(KTestExports) do
   begin
@@ -1273,14 +1273,23 @@ begin
   CheckFalse(EnvOverlayAllowed('workspace.apply_mode'), 'unconsumed key dropped');
   CheckFalse(EnvOverlayAllowed('evil.key'), 'unknown dropped');
   CheckFalse(EnvOverlayAllowed(''), 'empty dropped');
-  SetEnv('CODE888_EVIL__KEY', '1');
-  SetEnv('CODE888_AGENT__VERBOSE', 'true');
   P := PathJoinN([CfgBase(), 'allow_drop.toml']);
   WriteFileText(P, 'x = 1' + #10, PermDefault);
+  { Q-series Q-T6 hermetic baseline：LoadFromEnv 映射一切 CODE888_ 环境变量；
+    make 会 export 空值的 CODE888_TEST_* 透传 8 个（目标 8 合入），直接跑二进制
+    则为 0——断言增量（evil 键 +1）而非绝对值 1，两种环境皆稳定。 }
+  C := TConfig.Create(P);
+  try
+    Base := C.GetEnvDropped;
+  finally
+    C.Free;
+  end;
+  SetEnv('CODE888_EVIL__KEY', '1');
+  SetEnv('CODE888_AGENT__VERBOSE', 'true');
   try
     C := TConfig.Create(P);
     try
-      CheckEqual(1, C.GetEnvDropped, 'one evil key dropped');
+      CheckEqual(Int64(Base + 1), Int64(C.GetEnvDropped), 'one evil key dropped');
       CheckTrue(C.GetBool('agent.verbose'), 'allowed env still applies');
       CheckEqual('default', C.GetOrigin('evil.key'), 'dropped key origin default');
     finally

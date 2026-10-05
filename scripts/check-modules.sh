@@ -739,12 +739,12 @@ if [ "$fail" -eq 0 ]; then
   echo "check-modules: D37 frozen (16/144, 8/48, turn128 + turn-run=T2 guard + name exceptions + global-first order)"
 fi
 
-# (b) 池接线 guard：src/ 非注册表 ThreadPool( 白名单（T3 名单 + 过渡期一行）。
+# (b) 池接线 guard：src/ 非注册表 ThreadPool( 白名单（T3 名单 + 建表失败兜底一行）。
 #     注释行不算调用点（{…} 跨行块 + // 行尾双剥离；字符串字面量先清空）。
 #     白名单：code888.runtime.pool（注册表实现，建池单源）+
 #     code888.tui.runtimeport（TUI 亲和独立豁免，T3 裁决）+
-#     code888.runtime.subagent（过渡期 nil 回落；T3 注释“届时直建分支删除”，
-#     生产注入未接线前保留；tools.complete 薄适配现零位点，出现即红复核）。
+#     code888.runtime.subagent（默认经表，建表失败兜底直建；Q-series Q-T2 起
+#     TeamPoolRegistry 默认共享单例，兜底分支保留 fail-closed）。
 #     其余 src 文件出现即红。
 poolhits=$(for f in "$SRC"/*.pas; do
   unit=$(basename "$f" .pas)
@@ -776,6 +776,6 @@ if [ -n "$poolhits" ]; then
   fail=1
 fi
 if [ "$fail" -eq 0 ]; then
-  echo "check-modules: pool wiring single-source (registry + TUI exempt + subagent transitional)"
+  echo "check-modules: pool wiring single-source (registry + TUI exempt + subagent default-via-registry)"
 fi
 exit "$fail"

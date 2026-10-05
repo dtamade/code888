@@ -944,6 +944,100 @@ begin
     'newest kept after eviction');
 end;
 
+{ ── Q-series Q-T5：活帽配对读面 + 一屏聚合 + net/media 争用 ── }
+
+procedure TestLiveCapsPair;
+var
+  L: TSchedLimits;
+  G: TSchedGate;
+begin
+  L := DefaultSchedLimits;
+  L.ExecCaps.MaxRunning := 2;
+  L.ExecCaps.MaxQueued := 5;
+  L := NormalizeSchedLimits(L);
+  G := TSchedGate.Create(L);
+  try
+    CheckEqual(Int64(2), Int64(G.RunningCap(scExec)), 'live running cap');
+    CheckEqual(Int64(5), Int64(G.QueuedCap(scExec)), 'live queued cap');
+    CheckEqual(Int64(8), Int64(G.RunningCap(scAgent)), 'agent running frozen');
+    CheckEqual(Int64(48), Int64(G.QueuedCap(scAgent)), 'agent queued frozen');
+    CheckEqual(Int64(2), Int64(G.RunningCap(scMedia)), 'media running frozen');
+    CheckEqual(Int64(8), Int64(G.QueuedCap(scMedia)), 'media queued frozen');
+  finally
+    G.Free;
+  end;
+end;
+
+procedure TestSchedPoolSnapshotAll;
+var
+  G: TSchedGate;
+  Reg: TPoolRegistry;
+  V: TSchedPoolView;
+  Reason: string;
+begin
+  G := TSchedGate.Create(DefaultSchedLimits);
+  Reg := TPoolRegistry.Create;
+  try
+    Reg.RegisterPool('snap:team', 2, plcTeam);
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scAgent, 3, Reason)), 'seat 3 agent');
+    V := SchedPoolSnapshotAll(G, scAgent, Reg, 'snap:team');
+    CheckEqual(Int64(3), Int64(V.RunningGlobal), 'global running one screen');
+    CheckEqual(Int64(3), Int64(V.RunningChannel), 'channel running one screen');
+    CheckTrue(V.PeakGlobal >= 3, 'peak one screen');
+    CheckTrue(V.PoolValid, 'pool valid');
+    CheckEqual(Int64(2), Int64(V.Pool.MaxWorkers), 'pool cap one screen');
+    G.Leave(scAgent, 3);
+    Reg.ReleasePool('snap:team');
+    { nil 任一即零值 + PoolValid=False，无抛。 }
+    V := SchedPoolSnapshotAll(nil, scAgent, Reg, 'snap:team');
+    CheckEqual(Int64(0), Int64(V.RunningGlobal), 'nil gate zeroes');
+    CheckFalse(V.PoolValid, 'released pool invalid');
+    V := SchedPoolSnapshotAll(G, scAgent, nil, '');
+    CheckFalse(V.PoolValid, 'nil reg invalid');
+  finally
+    Reg.Free;
+    G.Free;
+  end;
+end;
+
+procedure TestNetMediaLaneContention;
+var
+  L: TSchedLimits;
+  G: TSchedGate;
+  Reason: string;
+begin
+  { 争用矩阵经 SchedDecide 纯函数断言（TryEnter 永不占排队位，K79 快径；
+    门实例段断言运行位占位 + 具名拒绝文面）。 }
+  L := DefaultSchedLimits;
+  L.NetCaps.MaxRunning := 1;
+  L.NetCaps.MaxQueued := 1;
+  L.MediaCaps.MaxRunning := 1;
+  L.MediaCaps.MaxQueued := 0;
+  L := NormalizeSchedLimits(L);
+  CheckEqual(Ord(sdRun), Ord(SchedDecide(L, scNet, 0, 0, 0, 0, False)), 'net idle runs');
+  CheckEqual(Ord(sdQueue), Ord(SchedDecide(L, scNet, 0, 0, 1, 0, False)), 'net full queues');
+  CheckEqual(Ord(sdReject), Ord(SchedDecide(L, scNet, 0, 0, 1, 1, False)), 'net queue full rejects');
+  CheckEqual(Ord(sdQueue), Ord(SchedDecide(L, scNet, 16, 0, 0, 0, False)), 'global full queues net');
+  CheckEqual(Ord(sdRun), Ord(SchedDecide(L, scMedia, 0, 0, 0, 0, False)), 'media idle runs');
+  CheckEqual(Ord(sdReject), Ord(SchedDecide(L, scMedia, 0, 0, 1, 0, False)), 'media queue 0 strict rejects');
+  CheckEqual(Ord(sdReject), Ord(SchedDecide(L, scMedia, 0, 0, 1, 0, False)), 'media queue 0 rejects');
+  CheckTrue(Pos('net', SchedRejectReason(L, scNet, 0, 0, 1, 1, False)) > 0, 'net refusal named');
+  CheckTrue(Pos('media', SchedRejectReason(L, scMedia, 0, 0, 1, 0, False)) > 0, 'media refusal named');
+  { 门实例：运行位占位 + 具名文面（小帽门，零真睡）。 }
+  G := TSchedGate.Create(L);
+  try
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scNet, 1, Reason)), 'net gate runs');
+    CheckEqual(Ord(sdQueue), Ord(G.TryEnter(scNet, 1, Reason)), 'net gate queues');
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scMedia, 1, Reason)), 'media gate runs');
+    CheckEqual(Ord(sdReject), Ord(G.TryEnter(scMedia, 1, Reason)), 'media gate rejects');
+    CheckTrue(Pos('media', Reason) > 0, 'media gate refusal named');
+    G.Leave(scNet, 1);
+    G.Leave(scMedia, 1);
+  finally
+    G.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('sched');
   T.Test('defaults frozen', @TestDefaults);
@@ -983,6 +1077,9 @@ begin
   T.Test('normalize clamps zero (D-T8)', @TestNormalizeClampsZero);
   T.Test('enter timed measures wait (D-T8)', @TestEnterTimedMeasuresWait);
   T.Test('cancel tombstone (D-T8)', @TestCancelTombstone);
+  T.Test('live caps pair (Q-T5)', @TestLiveCapsPair);
+  T.Test('sched pool snapshot all (Q-T5)', @TestSchedPoolSnapshotAll);
+  T.Test('net media lane contention (Q-T5)', @TestNetMediaLaneContention);
   if not T.Run then
     Halt(1);
 end.

@@ -186,6 +186,11 @@ type
     { 限额运行期覆盖（测试/运维；共享默认保持 D37） }
     procedure SetLimits(const ALimits: TSchedLimits);
     function RunningCap(AChannel: TSchedChannel): Integer;
+    { Q-series Q-T5 活帽配对读面（与 RunningCap 同锁同源，供调用方取代
+      冻结常量——turn/daemon 调用点替换记后继 Q-T5b，本轮只交付读面 + 门测）。
+      Enter(<0>) 无限语义保留（deprecate 注记：新代码一律传有界超时，
+      无限分支保留仅为后向兼容，后继目标收紧）。 }
+    function QueuedCap(AChannel: TSchedChannel): Integer;
     { 非阻塞：可运行即占运行位返回 run；否则 queue/reject，不改计数 }
     function TryEnter(AChannel: TSchedChannel; ACount: Integer;
       out AReason: string): TSchedDecision;
@@ -212,11 +217,25 @@ type
   跨会话并发；宿主默认返回此实例，测试用自建实例隔离） }
 function SharedSchedGate: TSchedGate;
 
-{ T3 池注册表注入面（team/server 建池单源；nil=过渡期直建。
-  server 三池已进表；team 仍过渡期直建，全量经表后删除直建分支）。
-  进程共享单例（与 SharedSchedGate 同生命周期语义；测试自建实例隔离）。 }
+{ T3 池注册表注入面（team/server 建池单源；默认经表，直建仅建表失败兜底。
+  server 三池已进表；team 默认经表）。
+  进程共享单例（`initialization` 即建，与 SharedSchedGate 同生命周期语义；
+  nil 参数=恢复默认单例；测试自建实例隔离）。 }
 function TeamPoolRegistry: TPoolRegistry;
 procedure SetTeamPoolRegistry(AReg: TPoolRegistry);
+
+{ Q-series Q-T5 一屏聚合读面（Gate.Snapshot + 指定通道 SnapshotChannel +
+  注册表 TPoolSnap 打包一记录，调用方一屏可读；只读传入实例，不建不持有；
+  AGate/AReg 任一 nil 即对应段零值 + PoolValid=False，无抛）。 }
+type
+  TSchedPoolView = record
+    RunningGlobal, QueuedGlobal, PeakGlobal: Integer;
+    RunningChannel, QueuedChannel, PeakChannel: Integer;
+    Pool: TPoolSnap;
+    PoolValid: Boolean;
+  end;
+function SchedPoolSnapshotAll(AGate: TSchedGate; AChannel: TSchedChannel;
+  AReg: TPoolRegistry; const APoolName: string): TSchedPoolView;
 
 const
   { 取消 tombstone 有界帽（T8：借 grok CancelRegistry MAX_PENDING_TOMBSTONES；
@@ -513,6 +532,16 @@ begin
   end;
 end;
 
+function TSchedGate.QueuedCap(AChannel: TSchedChannel): Integer;
+begin
+  FMu.Acquire;
+  try
+    Result := SchedChannelCapsOf(FLimits, AChannel).MaxQueued;
+  finally
+    FMu.Release;
+  end;
+end;
+
 { ── TSchedGate 内部判定（Locked*） ──────────────────────────────────────── }
 
 function TSchedGate.LockedAdmittable(AChannel: TSchedChannel;
@@ -730,6 +759,7 @@ end;
 var
   GSharedGate: TSchedGate = nil;
   GTeamPoolReg: TPoolRegistry = nil;
+  GTeamPoolDefault: TPoolRegistry = nil;
 
 function SharedSchedGate: TSchedGate;
 begin
@@ -738,15 +768,44 @@ end;
 
 function TeamPoolRegistry: TPoolRegistry;
 begin
-  Result := GTeamPoolReg;
+  { Q-series Q-T2 默认共享单例（补刀 B2 后为 initialization 即建，此处无懒分支）：
+    无显式覆盖即默认实例，team 默认经表；显式覆盖（SetTeamPoolRegistry 非 nil）优先。
+    setter 永不释放调用方对象（调用方持有注入实例所有权，见 test_team 用法）；
+    默认单例由本单元持有，finalization 释放。 }
+  if GTeamPoolReg <> nil then
+    Exit(GTeamPoolReg);
+  { 补刀：默认单例 initialization 即建（构造仅 mutex + 空数组），此处无懒分支，
+    故并发建 team 永不见 nil、无双建竞态（此前懒分支两线程可各建一表，
+    一表泄漏且 team 分裂两表，池共享名存实亡）。 }
+  Result := GTeamPoolDefault;
 end;
 
 procedure SetTeamPoolRegistry(AReg: TPoolRegistry);
 begin
+  { nil = 清除覆盖恢复默认（不释放任何实例：注入实例归调用方释放，
+    默认单例归本单元持有；旧“nil 即直建”语义退役，test_team.lpr:570 同步）。 }
   GTeamPoolReg := AReg;
 end;
 
 { ── 取消 tombstone ─────────────────────────────────────────────────────── }
+
+function SchedPoolSnapshotAll(AGate: TSchedGate; AChannel: TSchedChannel;
+  AReg: TPoolRegistry; const APoolName: string): TSchedPoolView;
+begin
+  Result := Default(TSchedPoolView);
+  Result.PoolValid := False;
+  if AGate <> nil then
+  begin
+    AGate.Snapshot(Result.RunningGlobal, Result.QueuedGlobal, Result.PeakGlobal);
+    AGate.SnapshotChannel(AChannel, Result.RunningChannel, Result.QueuedChannel,
+      Result.PeakChannel);
+  end;
+  if (AReg <> nil) and (APoolName <> '') then
+  begin
+    AReg.Snapshot(APoolName, Result.Pool);
+    Result.PoolValid := Result.Pool.MaxWorkers > 0;
+  end;
+end;
 
 procedure TombstoneInit(out ATomb: TCancelTombstones);
 begin
@@ -803,8 +862,10 @@ end;
 
 initialization
   GSharedGate := TSchedGate.Create(DefaultSchedLimits);
+  GTeamPoolDefault := TPoolRegistry.Create;
 
 finalization
+  GTeamPoolDefault.Free;
   GSharedGate.Free;
 
 end.

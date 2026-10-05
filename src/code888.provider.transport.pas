@@ -198,6 +198,17 @@ function ParseRetryAfterMs(const AHeaders: IHttpHeaders): Int64; overload;
 { K74→K86：单头值解析——ms 键直读、秒键 ×1000；负值归 0；非数转
   IMF-fix HTTP-date（过期归 0 立即重试）；两者皆败返回 -1 不臆造 }
 function ParseRetryAfterValueMs(const AKey, AValue: string): Int64;
+{ 白名单谓词（RateHeadersToPairs 单源；可直测）。 }
+function RateHeaderIsDetail(const AName: string): Boolean;
+{ Q-series Q-T3：RateLimit 明细摘取单源（`TLLMHttpResponse.Headers` →
+  `name=value` 数组，供 `TRuntimeRetry.AppendRetryEventDetail` 的 `rl_*` 载荷；
+  request 侧贯通记后继 Q-T5b）。白名单：IETF RateLimit 三件
+  （ratelimit-limit/remaining/reset）+ X-RateLimit 三件
+  （x-ratelimit-limit/remaining/reset）+ retry-after/retry-after-ms；
+  大小写不敏感，输出名一律小写；同名取首个（确定性）；空名跳过，
+  空值保留 `name=` 形；无命中即空数组。纯函数零 IO。 }
+function RateHeadersToPairs(const AHeaders: TLLMHttpHeaderArray
+  ): specialize TArray<string>;
 
 implementation
 
@@ -297,6 +308,49 @@ begin
     Exit;
   Result := ParseRetryAfterValueMs('retry-after',
     AHeaders.Get('retry-after'));
+end;
+
+function RateHeaderIsDetail(const AName: string): Boolean;
+var
+  L: string;
+begin
+  L := LowerCase(AName);
+  Result := (L = 'ratelimit-limit') or (L = 'ratelimit-remaining') or
+    (L = 'ratelimit-reset') or (L = 'x-ratelimit-limit') or
+    (L = 'x-ratelimit-remaining') or (L = 'x-ratelimit-reset') or
+    (L = 'retry-after') or (L = 'retry-after-ms');
+end;
+
+function RateHeadersToPairs(const AHeaders: TLLMHttpHeaderArray
+  ): specialize TArray<string>;
+var
+  I, J: Integer;
+  LName, Pair: string;
+  Seen: array of string;
+  Dup: Boolean;
+begin
+  Result := nil;
+  Seen := nil;
+  for I := 0 to High(AHeaders) do
+  begin
+    LName := LowerCase(Trim(AHeaders[I].Name));
+    if (LName = '') or (not RateHeaderIsDetail(LName)) then
+      Continue;
+    Dup := False;
+    for J := 0 to High(Seen) do
+      if Seen[J] = LName then
+      begin
+        Dup := True;
+        Break;
+      end;
+    if Dup then
+      Continue;
+    SetLength(Seen, Length(Seen) + 1);
+    Seen[High(Seen)] := LName;
+    Pair := LName + '=' + AHeaders[I].Value;
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Pair;
+  end;
 end;
 
 function LLMRequestTimeoutMs(const Req: TLLMHttpRequest; AIsSSE: Boolean): Int64;

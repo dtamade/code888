@@ -2717,6 +2717,254 @@ Wave 1（`udsrpc` vs `test_daemon`）可 2 并行（先定签名再并行写测�
 | R1 默认行为改变 | T-A2+T-A3 | 四条老路回归绿 + 文档 migration 行 |
 
 ## A9. 最终验收流程（严格可执行）
+# Provider R-series生产链调优与目标8池D37执行接线（Q-series · 2026-10-05 · 现行单源追加章）
+
+> 当前目标第8项。锚：`docs/plans/concurrency-scheduling-draft.md` D37/target8 + R-series 收官（R-series T-PR8 2026-10-04 全绿收官，见本档 R-series 章）。
+> 范围纪律：产品代码只碰 `provider.*` + `runtime.sched`/`runtime.subagent(.seeds)`/`runtime.config`（调参适配）+ `version`（池帽护栏单源行）；
+> 测试只碰 `tests/provider|runtime(test_sched/test_team/test_retry)|config`；文档只碰 `docs/provider` + `docs/runtime`（sched/team 节）+ `docs/plans/ROADMAP.md` 状态行 + 本章；
+> 脚本只碰 `scripts/check-duplication.sh`（规则收敛）。`server.daemon` / `runtime.turn|jobs|request|cluster|hosts|filelane` /
+> `session` / `tools` / `cli.schema` 只读不写，需要动它们的收尾一律记后继 defer（见 Q-T5b/Q-T6b），本轮以 in-scope 侧单源就绪 + 门测钉死为完成标准。
+> 纪律：一次一波；同文件写串行，异文件才并行，并发度 ≤2；core 零改动（不开 worktree）；
+> 测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`；对照实现不 `uses` 对照仓；
+> 缺省行为零变化（新能力全经既有调参 opt-in 或纯函数加法），分类收紧方向沿 R-series T-PR5（只收紧错重试，不放宽）。
+
+## Q0. 基线事实（2026-10-05 实测，证据行；不确定标 `[未验证]`）
+
+- 生产链活线：`AssembleResilientAgentProvider`（`src/code888.provider.assemble.pas:310-371`，throttle→retry→fallback→hedge 外到内；
+  hedge `delay>0` opt-in + `MaxTotalMs=30000` 硬编码 `:344-348`；throttle `rate>0` 才装 `:361-370`；空链拒绝 `:328-329`；单成员直通）+
+  `BuildProductionChain`（同文件 `:385-431`，零配置恒返主路本体 `:397-402`，`TestProductionStaysDirect` 钉住）+
+  `TRuntimeCluster.CreateConfiguredProvider`（`src/code888.runtime.cluster.pas:970-1011`，快照名单/调参 + OnSwitch/OnWait/OnHedged/skip 经 `FCRetry.AppendStreamRetryEvent` 进轨，只读不改）。
+- 网关分类纯函数就绪但生产零调用：`ClassifyGatewayError/GatewayIsFreeTier`（`src/code888.provider.gateway.pas:40-73`，四型 verdict；
+  关键词 `freetier/free_tier/freeusage/free_usage/freecamo` `:49`，仅 403 生效）全仓调用方仅 `tests/provider/test_provider.lpr:1592-1607`
+ （`TestGatewayClassify/TestGatewayHeaders`），adapter/cluster/assemble 零引用（grep 实测）。mappings 落点文
+  （`docs/provider/mappings/opencode-gateway.md:103-105`，对照 `gateway/internal/handler/lane.go` / `freecamo.go` / `opencodehdr/headers.go`）称
+  “FreeTier 型触发名单下一家”，代码无承接。
+- 退避单源已收敛：`LLMBackoffCoreMs`（`src/code888.provider.pas:656`，指数 + 确定性 hash 抖动 ±10%）唯一实现；
+  `LLMRetryBackoffMs` 快帽薄转发（`:709-713`，帽 `kLLMRetryCapMs=CODE888_LLM_RETRY_CAP_MS=10s`）+
+  `TRuntimeRetry.BackoffMs` 同向薄转发 provider（`src/code888.runtime.retry.pas:195-200`，外帽缺省 30s 不动）+
+  `check-duplication.sh` 规则 14（`:252-264`）钉死。层级帽快 10s ≤ 外 30s ≤ 总 120s（core Default）书面 + `TestBackoffTierCaps` 钉死（R-series T-PR1）。
+- 重试事件轨：`AppendRetryEventDetail`（`src/code888.runtime.retry.pas:277-307`，`rl_<name>` 可选键 `:299-301`，无则缺席）仅被
+  `AppendRetryEvent(E,...,[])` 空明细调用（`:266-271`）；`src/code888.runtime.request.pas` 零引用（grep 实测），transport 头到事件载荷链路生产未贯通。
+  `AppendStreamRetryEvent`（`:309` 起）被 cluster 四钩（fallback switch / throttle wait / hedge fired / skip）逐次调用
+  （`cluster.pas:986-1010`），throttle 每次等待落一条（首等待+汇总采样未做，R-series T-PR4c 注记要求与实现差一档）。
+- 调参五键消费齐：`ApplyResilienceConfig`（`src/code888.runtime.config.pas:74-101`，缺失维保持传入值哨兵 `:84-91`，负值钳制 `:93-100`）+
+  `TConfigTuning/TResilienceCacheTuning`（同文件 `:35-56`）+ schema 校验（`src/code888.cli.support.pas:72-74,206-228`，只读不改）。
+- sched 三层门冻结：全局 16/144、agent 8/48、file 8/32、exec 4/16、net 4/16、media 2/8、meta 8/48、turn 8/128
+  （`src/code888.runtime.sched.pas:58-99`，144=turn128+16 注记 `:60-62`）；`SchedDecide` 同路径→全局→通道（`:355-371`）；
+  `SchedChannelOf` 名例外 2 个 + SideEffect 主判（`:322-347`）；`TSchedGate` TryEnter/Enter(`kSchedGateSliceNs=20ms`)/EnterTimed/Leave/Snapshot
+ （`:538-727`，K79 跨通道不挡已修）；`Normalize` 运行帽 `<=0` 钳 1（`:273-278`）；tombstone 有界 8192（`:224-234,756-802`）。
+  全通道接线单点 `FileLaneAcquire`（`src/code888.runtime.turn.filelane.pas:57-139`，真身 `ASpec` 定通道 `:80`，有界 30s `:87,119`，只读不改）。
+- team 单发扇出上限 8：`kTeamMaxMembers=8`（`src/code888.runtime.subagent.pas:233`）；`Spawn` 空表/超帽/重复无副作用 False
+  （`:1644-1658`）；`PoolStats/NoteWorkerStart` 三指标（`:1749-1780`）；`TPoolRegistry`（`src/code888.runtime.pool.pas:45`，
+  `Snapshot{Peak,HitRate,DrainLeft}` `:28-40`）；team 建池经 `TeamPoolRegistry`（`subagent.pas:1607`）但全仓生产零 `SetTeamPoolRegistry` 调用
+  （定义 `sched.pas:219,744` + 测试注入 `tests/runtime/test_team.lpr:554,570`，grep 实测），生产恒走 nil 直建分支（`:1610-1613`），名复用未生效。
+- 池帽单源成立：`CODE888_TURN_POOL_CAP=8`（`src/code888.version.pas:271`）→ `kSchedTurnMaxRunning`（`sched.pas:94`）+
+  daemon `TurnPoolCapEffective`（`src/code888.server.daemon.pas:503-507`，只读不改）+ `TestTurnPoolCapSingleSource` 钉死。
+- 调度审计事件存在：`EK_SCHED_SHED/EK_SCHED_PEAK`（`src/code888.protocol.types.pas:56-57`，别名 `protocol.pas:84-85`，域 `sphSession`），
+  落轨 `turn.pas:762-817`（只读不改）；diag 门侧实时行 shed/dropped 记 `-1` 占位（`src/code888.server.diag.pas:173-184,202-211`，只读不改）。
+- 门测基线（R-series 收官数，执行复核以 Q-T0 为准）：`test-provider 200/0/0` + `test_mapper_extend 3/0/0` + runtime 十一套件全绿（含
+  `test_sched 37` / `test_team 19` / `test_retry 10`，`procedure Test` 源码计数，forward 声明在内，执行数以 Q-T0 落字为准）+
+  `test_config 64/0/0` + `turn.Retry.always-fail` 恒败基线绿（阈值 2500）。
+- 三仓现证（本轮实测；行号未逐一复核处标 R-series 沿用）：opencode `FreeUsageLimitError` vs `RateLimitError` 分型
+ （`packages/console/app/src/routes/zen/util/error.ts:16-17` + `handler.ts:506-507` + `infra/monitoring.ts:60`，本轮 grep 实证）；
+  grok `admission.rs:6 DEFAULT_MAX_CONCURRENT=32`（本轮实证）；grok `retry_policy.rs` server/edge_client 三预设与 codex
+  `responses_retry.rs`/`client.rs` 沿用 R-series 附录 R-A 证据（本轮未复核行号，引用前复核）。
+
+## Q1. 反思：做错什么 / 缺什么 / 落后什么（问题→根因→证据）
+
+| ID | 问题 | 根因 | 证据 |
+|---|---|---|---|
+| Q-G1 | 网关 verdict 生产悬空：`gvRotateEgress` 永不触发轮换，mappings“触发名单下一家”无代码承接 | T-PR6 只交付纯函数 + 门测，调用点接入 defer；fallback 链按 core 错误切换，不识网关 verdict | `ClassifyGatewayError` 全仓仅测试调用（Q0）；`BuildProductionChain:385-431` 无 verdict 分支 |
+| Q-G2 | team 池注册表生产零注入：每批新 team 恒直建池，名复用/命中率/排空三指标生产无意义 | 注册表实例无默认共享单例，nil 即直建过渡分支；注入点（turn/cluster）在本轮范围外，无人调用 | `SetTeamPoolRegistry` 全仓仅测试调用（Q0）；`subagent.pas:1607-1613` |
+| Q-G3 | `rl_*` 明细生产死键：transport 头有载体，事件载荷恒空明细 | 摘取点（request 机）在本轮范围外；`AppendRetryEventDetail` 无 headers 形态调用方 | `request.pas` 零引用；`retry.pas:266-271` 恒 `[]`（Q0） |
+| Q-G4 | throttle 每次等待落轨：高频限流下事件轨风暴，违 T-PR4c 首等待+汇总注记 | hook 在 assemble 外（cluster 匿名实现）逐次透传，assemble 未做采样收敛 | `cluster.pas:991-996` 逐 wait 调用；core `throttle.pas:42 OnWait` 每等待触发（core 只读） |
+| Q-G5 | hedge 总预算硬编码：`MaxTotalMs=30000` 无单源函数、无调参、无门测 | T-PR4d 装配侧显式值，未收敛为函数/常量 | `assemble.pas:344-348` |
+| Q-G6 | 预算最坏 9 次无单源函数：`(A+1)×(R+1)=9` 只在 CONTRACT 文字 + 计数门测，无纯函数可复用 | T-PR3 选择“只钉上限不改缺省”（K74 用例依赖），函数化未做 | CONTRACT §2.5 公式 vs 源码无 `BudgetTotalAttempts`（grep 实测零命中） |
+| Q-G7 | exec 帽与等位 bound 双源读静态：`SchedExecAdmit` 调用方传冻结常量不读门活值；daemon 等位读 `DefaultSchedLimits` 静态 | 调用点（turn/daemon）在本轮范围外；门内 `RunningCap` 活读面闲置 | `turn.pas:675-676` 传常量；`daemon.pas:1367-1368` 读静态（只读证据）；门 `RunningCap:506-514` 零生产调用方（grep 实测） |
+| Q-G8 | 无界等待残留：批 `WaitAll(-1)`、后台 `WaitJob/PromoteJob(-1)`、`Enter(<0>=无限)` 语义保留，成员 hang 即 turn worker 永占 | 有界化只做到 lane 准入层（30s），执行等待层未收敛 | `turn.pas:1024` / `jobs.pas:563-619` / `sched.pas:193-194`（只读证据） |
+| Q-G9 | shed 双轨 + diag `-1` 占位：turn shed 走 `-32002`，工具 shed 走 `tool_result/esExecuting` + `sched_shed` 事件；同一 `sched:` 行两源口径不同 | 两条拒绝路径分目标落地，未统拒绝信封；diag 门侧实时数缺数源 | `daemon.pas:1025-1033,1322-1332` vs `turn.pas:787/filelane`（只读）；`diag.pas:177-184` |
+| Q-G10 | 观测五面无聚合读面：Gate.Snapshot / TurnStats / TPoolSnap / Team.PoolStats / `EK_SCHED_*` 各说各话 | 可观测分刀落地，未收敛一屏聚合函数 | `sched.pas:703-727` / `daemon.pas:235-278` / `pool.pas:28-40,256-265` / `subagent.pas:340-342`（只读证据链） |
+| Q-G11 | net/media 无通道争用门测：仅映射矩阵断言，无满位排队/拒绝用例 | D 章 T1 门测偏向已出问题的 exec/file/agent 通道 | `test_sched.lpr:53-65` 映射有，争用仅 exec（`:78-116` 抽查 exec/net/media 判定，无门实例争用） |
+| Q-G12 | 全局 144 turn/工具共享同一计数：工具通道同时排队可提前占满全局致 turn 误 shed，无隔离 | 判定序全局优先 + 单全局队列（D-G8 沿用，T5 选择文档冻结不改判定） | `sched.pas:60-62,355-371` |
+
+做对的（保持，不动）：退避数学单源 + 规则 14 + 层级帽钉死；桥 hint 透传；分类例外表 + context 精确白名单 + body 500 截断；
+B8 401 单刷；零配置恒直通谓词；K79 跨通道不挡；file 双门 + 有界 30s；team 超帽串行回落 + 确认 fail-closed + 登记簿锤炼；
+池帽单源；`sched_shed/peak` 只审计不恢复（与 `kKillRecoveryRestoresQueue=False` 一致）；三仓拒绝项（无全局 FIFO/无界池/线程随 agent 涨/io_uring v1）。
+
+## Q2. 对标择优（借/拒/理由，实现不 uses 对照仓）
+
+| 主题 | codex | opencode | grok-build | code888 取法 |
+|---|---|---|---|---|
+| fallback 链 | 传输降级 WS→HTTPS（预算耗尽切换） | 未见跨 provider 链 | 未见（circuit-breaker 为分类器） | 已超（core 链 + 活线）；本轮补网关 verdict→切换谓词闭环（Q-G1），三家更无 |
+| FreeTier/RateLimit 分型 | 缺省 `retry_429` 存疑层差 `[未验证]` | `FreeUsageLimitError` vs `RateLimitError` 分型（本轮实证 error.ts/handler.ts） | 三预设 server/edge_client（R-series 沿用） | 借 opencode 分型：403-FreeTier→轮换信号（Q-T1 落码）；拒照抄窄集（宽集 + 例外表已冻结） |
+| throttle | 观测型（上报 UI 不节流） | 未见客户端桶 | 未见 | 已超（core 令牌桶 + 活线）；本轮补 hook 采样收敛（Q-G4），对标 codex 观测节制思想 |
+| hedge | 未见 `[未验证 codex 仓 hedge 穷举]` | 未见 | 未见 `[未验证 shell 调度穷举]` | 接线即超；本轮补总预算单源函数（Q-G5），费用审计沿 R-series 去重/费用书面 |
+| 退避抖动 | `base·2^n` + 共享 deadline（R-series 沿用） | BASE 500ms ×2 ±20% 随机（R-series 沿用） | 时钟可注种（除外） | 已超（确定性 hash ±10% 可复现 + 规则 14）；本轮补预算函数单源（Q-G6），数值冻结 |
+| Retry-After | deadline 优先（R-series 沿用） | `min(hint,MAX)` 优先（R-series 沿用） | honor 断链已补（T-PR2） | 已对齐；本轮补 headers→`rl_*` 单源摘取函数（Q-G3 provider 侧），request 贯通后继 |
+| 三层门 | 无全局门（accept 无准入） | 调用点配额（文件 8/远端 4） | 全局/连接/会话三级 + Queue/Fail 双模（`admission.rs:6` 32 本轮实证） | 借 grok 三级 + 双模：全局→通道→会话/路径已冻结；本轮补注册表默认共享 + 活帽读面（Q-G2/Q-G7 范围内部分） |
+| 有界等待 | 传输 deadline 有界 | 无 | `queue_wait_ms` 可归因 + CancelRegistry tombstone | 借两者：`EnterTimed` + tombstone 已有；本轮补 team 有界等待助手 + 无限语义 deprecate 注记（Q-G8 范围内部分） |
+| 可观测 | 事件总线审计思想 | 明细 + 打码 + 500 截断 | `queue_depth` 埋点 | 借三家：`rl_*` + 采样 + 截断已有；本轮补聚合读面纯函数（Q-G10 范围内部分 sched+pool 侧） |
+
+超越点（本轮兑现）：①网关 verdict→fallback 切换谓词闭环（三家皆无网关感知切换）；②team 池默认共享单例 + 三指标生产有效（三家 team/子代理池语义弱）；
+③hook 采样收敛 + hedge 预算单源 + 预算尝试函数（三家各数各的）；④确定性抖动 + 规则 14 + 全通道门测矩阵组合。
+根本路线判断：五平面 + core-only facade + 事件轨只审计不恢复 + 池长短分离，与三家择优一致，无路线错误，无需换架构。
+
+## Q3. 整改任务（每刀含 12 要素；修改对象精确到文件/函数；无遗漏）
+
+### Q-T0 基线钉（前置：无；只读可并行：0a 门测数复核 vs 0b 三组零命中复核）
+
+- 问题：Q-G1–G12 执行基线无本轮留痕。根因：不适用。目标形态：门测通过/失败/跳过数 + 三组零命中（网关生产调用方 / `SetTeamPoolRegistry` 生产调用方 / `request.pas` 内 `AppendRetryEventDetail`）留证可复查。
+- 整改方案：0a 按 Q6 口令跑 `test-provider + test_sched + test_team + test_retry + test_config` 留数（重型构建单发，见 Q6 构建纪律）；
+  0b 三组 grep 输出存本章执行记录（Q0 已记，执行时复核 drift，任一命中即停转入对应任务）。
+- 涉及范围：只读 + 门测二进制。API/架构调整：无。实现顺序：最先。前置依赖：无。
+- 测试与验证：本刀即验证。性能要求：门测耗时与 R-series（41.8s 量级）同级。兼容性/迁移影响：无。
+- 完成标准：0a 全绿（数落字 Q6 执行记录）+ 0b 三组零命中复核一致。
+
+### Q-T1 网关 verdict 生产闭环（前置：Q-T0；主改：`src/code888.provider.gateway.pas` + `src/code888.provider.pas` + `src/code888.provider.openai.pas` + `src/code888.provider.anthropic.pas` + `tests/provider/test_provider.lpr` + `docs/provider/mappings/opencode-gateway.md` + `docs/provider/CONTRACT.md`）
+
+- 问题：Q-G1。根因：纯函数无调用方；fallback 按 core 错误切换不识 verdict。目标形态：403-FreeTier 指纹体经适配器映射为可重试 `lecTransport`
+ （携带 `[gateway:rotate-egress]` 后缀 + 原文透传，不丢指纹），fallback 链按既有可重试语义自动切下一家；429/400/401/5xx 映射不变；
+  `GatewayVerdictToRetryable` 纯函数单源（verdict→是否可重试 + 目标码），adapter 两家同调。
+- 整改方案：gateway 单元新增 `GatewayVerdictToRetryable(Verdict): Boolean` + `GatewayRotateHint = '[gateway:rotate-egress]'` 常量；
+  首节核对 core 切换谓词（只读 `nextpas.core.agent.fallback.pas`：fallback 在成员 `WithRetry` 耗尽后切换，还是首错即切——落码时以实测为准；
+  若耗尽后才切，FreeTier 仍先烧适配器预算，门测如实 pin 尝试数并记后继 core 策略项，本轮不改 core）；
+  `MapHttpStatusToLLMError` 内 403 分支先调 `GatewayIsFreeTier(Status, Body)`，命中即 `lecTransport` + hint 后缀（401 仍走 B8 前置，顺序：B8 判定 → FreeTier → 通用映射）；
+  openai/anthropic 两家 `MapHttpStatus` 同位调用（经 `MapHttpStatusToLLMError` 单源则零增量，落码时以单源为准，KEEP 单调用点）；
+  mappings §6 “无代码承接”改“经 `MapHttpStatusToLLMError` 承接，轮换执行沿 T-PR4b 名单链”；CONTRACT §4 错误表加 FreeTier 行。
+- API/架构调整：新增 1 纯函数 + 1 常量；`MapHttpStatusToLLMError` 403-FreeTier 由 `lecOther`（终结）转 `lecTransport`（可重试，安全方向：多一次下一家尝试，费用事件可审计）。
+  实现顺序：Wave 1 与 Q-T2 并行（文件不交）。前置依赖：Q-T0。
+- 测试与验证：新 `TestGatewayVerdictClosesLoop`（403-FreeTier 体 → `lecTransport` + 后缀 + `LLMStatusIsRetryable=True`；
+  403-plain 仍 `lecOther`；401 仍 B8 语义；429 不变）+ 既有 `TestGatewayClassify/TestGatewayHeaders` 回归。
+  性能要求：纯函数零堆分配保持（沿现有 `LowerCase+Pos` 形）。兼容性/迁移影响：403-FreeTier 由终结转重试一切换（支出方向：此前直接失败零支出，此后一切换尝试；
+  属分类收紧的安全方向，mappings + user-guide 注记同步；若门测红则容差化不断言全文）。
+- 完成标准：新门测绿 + `ClassifyGatewayError` 生产调用方 ≥1（grep 留证）+ 188 系零回归。
+  门测含 fallback 端到端一切换（FreeTier 首错进链，断言切换发生 + 如实 pin 实际尝试数；尝试数 == 全预算时记后继 core 切换谓词项，不在本轮改）。
+
+### Q-T2 team 池默认共享单例（前置：Q-T0；主改：`src/code888.runtime.sched.pas` + `src/code888.runtime.subagent.pas` + `tests/runtime/test_team.lpr` + `tests/runtime/test_sched.lpr` + `docs/runtime/CONTRACT.md §3.2`）
+
+- 问题：Q-G2。根因：注册表无默认实例，nil 即直建。目标形态：`TeamPoolRegistry` 为进程共享懒单例（与 `SharedSchedGate` 同生命周期语义；
+  测试 `SetTeamPoolRegistry` 显式覆盖语义不变）；team 经表建池为默认路径，直建分支保留仅当建表失败（fail-closed 注记）；析构释条目语义延续（Shutdown 后不可复用，下段重建）。
+- 整改方案：sched 单元 `TeamPoolRegistry` 改懒创建（`nil` 即 `TPoolRegistry.Create` 常驻，`finalization` 释放；`SetTeamPoolRegistry` 照旧覆盖，
+  传 nil 即恢复默认单例并记注记——落码时以前向兼容为准：测试 `SetTeamPoolRegistry(nil)` 后行为 = 默认单例而非直建，`test_team.lpr:570` 同步）；
+  subagent 注释“过渡期直建”改“默认经表，直建仅建表失败兜底”；CONTRACT §3.2 team 段加注册表单例行。
+- API/架构调整：`TeamPoolRegistry` 永不返 nil（除 `finalization` 后）；`SetTeamPoolRegistry(nil)` 语义由“直建”转“恢复默认”（测试同步，行为收紧方向：生产命中率/排空可观测）。
+  实现顺序：Wave 1 与 Q-T1 并行（文件不交：gateway/provider vs sched/subagent）。前置依赖：Q-T0。
+- 测试与验证：新 `TestTeamPoolDefaultShared`（默认单例非 nil + 同名复用 + 段收尾释条目后重建 + `SetTeamPoolRegistry` 覆盖/恢复）+
+  既有 `test_team 19` + `test_sched` 注册表 5 项回归。性能要求：建池 O(1) 注册表查表；门测零真睡。
+  兼容性/迁移影响：生产 team 由每批新池转同名复用（Shutdown 语义不变，下段重建；三指标生产有效）；测试显式覆盖不受影响（同步 `nil` 语义行）。
+- 完成标准：新门测绿 + 生产零 `SetTeamPoolRegistry` 调用下 team 经表（单例非 nil 断言）+ 三指标 bench 行有值。
+
+### Q-T3 hook 采样 + hedge 预算单源（前置：Q-T0；主改：`src/code888.provider.assemble.pas` + `src/code888.runtime.config.pas` + `tests/provider/test_provider.lpr` + `docs/provider/CONTRACT.md §R4`）
+
+- 问题：Q-G4/Q-G5。根因：hook 逐次透传；预算硬编码。目标形态：assemble 内对 `AHooks.OnWait` 做采样包装（首等待即时 + 后续每 N 次汇总 1 条，
+  `kThrottleWaitSampleN=16` 常量单源，计数经闭包/记录持有，线程安全由 core 侧串行调用保证并在注释写清假设；nil 钩仍静默）；
+  `HedgeMaxTotalMs(ADelayMs)` 纯函数单源（`delay<=0` → 0 关闭；否则 `30000` 冻结值，改值门测即红），装配侧调用取代字面量。
+- 整改方案：assemble 新增 `kThrottleWaitSampleN=16` + `SampleThrottleWaitHook` 包装器 + `HedgeMaxTotalMs` 纯函数；
+  `AssembleResilientAgentProvider` 内 `ThrottlePolicy.WithOnWait(SampledOnWait)`（采样在 assemble 内闭环，cluster 零改动）；
+  `HedgePolicy.MaxTotalMs := HedgeMaxTotalMs(HedgeDelayMs)`；CONTRACT §R4 加采样/预算行；config 侧零新键（沿既有五键，`ApplyResilienceConfig` 不动）。
+- API/架构调整：新增 1 常量 + 2 纯函数；`OnWait` 事件量由每次降为 `1+floor((W-1)/16)`（首条语义不变，风暴收敛 16 倍）。
+  实现顺序：Wave 2 与 Q-T4 并行（文件不交：assemble/config vs provider.pas/脚本）。前置依赖：Q-T0（与 Wave 1 无文件交集，波次错开只为窄并发）。
+- 测试与验证：新 `TestThrottleWaitSampled`（40 次等待 → 首条 + 汇总共 3 条，序号/延迟透传正确）+ `TestHedgeBudgetSingleSource`
+  （`<=0`→0；`>0`→30000；改常量即红）。性能要求：采样 O(1)。兼容性/迁移影响：等待事件量减少（消费者按缺席容忍；首条保留故告警不断）；
+  hedge 行为零变化（30000 冻结）。
+- 完成标准：两门测绿 + cluster 零改动（git 留证）+ CONTRACT 落字。
+
+### Q-T4 退避预算函数 + 分类 pin（前置：Q-T0；主改：`src/code888.provider.pas` + `scripts/check-duplication.sh` + `tests/provider/test_provider.lpr` + `docs/provider/CONTRACT.md §2.5`）
+
+- 问题：Q-G6（+ Q-T1 的 403 分类联动不断言重复）。根因：预算公式无函数载体。目标形态：`BudgetTotalAttempts(AAdapterMax, ARuntimeMax, AStreamed)` 纯函数单源
+  （流式 `(A+1)×(R+1)`，非流 `R+1`；负值钳 0）；缺省 `(2,2,True)=9` / `(2,2,False)=3` pin；duplication 规则 14 追加预算函数 owner 行。
+- 整改方案：provider 单元新增纯函数 + 缺省断言门测（`TestBudgetTotalAttemptsDefault`）；CONTRACT §2.5 公式后附函数名；
+  `check-duplication.sh` 规则 14 加 `BudgetTotalAttempts` owner 检查（provider 外重写 `(A+1)*(R+1)` 即 DRIFT）。
+  实现顺序：Wave 2 与 Q-T3 并行（文件不交；同改 `test_provider.lpr` 时以追加段分区串行合入，见 Q5 并发节）。
+  前置依赖：Q-T0；与 Q-T1 同文件（`provider.pas`/`test_provider.lpr`）故 Q-T1 落定后合入（串行链见 Q5）。
+- 测试与验证：新 `TestBudgetTotalAttempts`（公式矩阵 + 缺省 pin + 变异：改任一缺省即红）+ 全量回归。
+  性能要求：纯函数。兼容性/迁移影响：零（加法；缺省冻结不改 K74 行为）。
+- 完成标准：新门测绿 + 规则 14 绿 + CONTRACT 落字。
+
+### Q-T5 sched 活帽读面 + team 有界等待助手 + 命名收敛（前置：Q-T2；主改：`src/code888.runtime.sched.pas` + `src/code888.runtime.subagent.pas` + `tests/runtime/test_sched.lpr` + `tests/runtime/test_team.lpr` + `docs/runtime/CONTRACT.md §3.8`）
+
+- 问题：Q-G7/Q-G8/Q-G10/Q-G11（范围内部分）。根因：活读面闲置；执行等待无界；聚合函数缺失；net/media 争用无门测。
+  目标形态：① `TSchedGate.RunningCap/QueuedCap` 配对活读面（新增 `QueuedCap`，与 `RunningCap` 同锁同源，供调用方取代冻结常量——调用方 turn/daemon 在本轮范围外，
+  本轮只交付读面 + 门测，调用点替换记后继 Q-T5b defer）；② team 有界等待助手 `TeamWaitBounded(ATimeoutMs)`（`WaitAll` 薄包装，超时 False，
+  生产批路替换记后继）；③ `TTurnFileLane` → `ToolLane` 命名收敛改为文档注记（别名需挂 `filelane` 单元，
+  该单元在本轮范围外只读不写，故本轮不加代码别名，Q-T5b 后继顺带；零行为变化）；④ `SchedPoolSnapshotAll` 纯聚合读面（Gate.Snapshot + 指定通道 SnapshotChannel + 注册表 `TPoolSnap` 打包一记录，调用方一屏可读）；
+  ⑤ net/media 通道争用门测（小帽门实例 + TryEnter 排队/拒绝矩阵，与 exec 笔法同形）。
+- 整改方案：sched 单元加 `QueuedCap` + `SchedPoolSnapshotAll`（仅读 `SharedSchedGate` + 传入注册表，不建不持有）；
+  subagent 单元加 `TeamWaitBounded` + 注释收敛；门测定点追加（`test_sched` +3：活帽对/聚合一屏/net-media 争用；
+  `test_team` +2：默认共享单例 + 有界超时无残留）；CONTRACT §3.8 加读面/助手行。
+- API/架构调整：只加法（1 方法 + 2 函数 + 1 助手）；无签名破坏。
+  实现顺序：Wave 3（`sched/subagent` 与 Q-T2 同文件，故 Q-T2 之后串行）。前置依赖：Q-T2。
+- 测试与验证：新 5 门测绿 + 既有回归。性能要求：读面全 O(1) 锁内拷贝；门测零真睡（小帽 + TryEnter 即时）。
+  兼容性/迁移影响：零（加法；`Enter(<0>)` 无限语义保留，deprecate 注记先行，行为不改）。
+- 完成标准：5 门测绿 + 调用点替换清单落后续节（Q-T5b）+ CONTRACT 落字。
+
+#### Q-T5b 后继 defer（本轮只读不写，另目标排期；不计入本轮验收）
+
+- turn/daemon 调用点改活帽（`turn.pas:675-676` 常量 → `Gate.RunningCap/QueuedCap`；`daemon.pas:1367-1368` 静态 → 门活读）；
+- 批路 `WaitAll(-1)` → `TeamWaitBounded(30000)` + 后台 `WaitJob/PromoteJob` 有界化；
+- `rl_*` request 侧摘取（`request.pas` 经 `TLLMHttpResponse.Headers` → `AppendRetryEventDetail`）；
+- shed 信封统一 + diag 门侧实数（`daemon/diag/turn/filelane`）；
+- `TTurnFileLane` → `ToolLane` 别名（挂 `filelane` 单元，顺带）；
+- 全局 144 turn 预留隔离（D-G8/Q-G12，改判定序高风险，须另行对照后显式修订）。
+
+### Q-T6 门禁收敛 + 文档同步（前置：Q-T1–Q-T5；主改：`tests/*` 归位 + `scripts/check-duplication.sh` + `docs/provider` + `docs/runtime` + `docs/plans/ROADMAP.md` 状态行）
+
+- 问题：新增门测文件归属 + 规则 owner + 文档单源。根因：不适用。目标形态：provider 门测归 `test_provider.lpr`，sched/team/pool 门测归 `test_sched/test_team.lpr`，
+  retry 侧零新增（沿用）；规则 14 含退避 + 预算双 owner；CONTRACT/mappings/ROADMAP 同口径。
+- 整改方案：归位检查（无跨文件用例错位）+ `docs-check` 绿 + ROADMAP 目标 8 行补本章流水（1 行）。
+- API/架构调整：无。实现顺序：Wave 4（最后代码波）。前置依赖：Q-T1–Q-T5 全部完成标准达成。
+- 测试与验证：`make docs-check` + `check-duplication` 绿。性能要求：无。兼容性/迁移影响：ROADMAP 只增状态行。
+- 完成标准：门禁双绿 + 覆盖矩阵（Q4）无红。
+
+### Q-T7 总验收（前置：Q-T6；全仓只读验证 + 工作区可说明）
+
+- 问题：全章落地确认。根因：不适用。目标形态：Q4 矩阵全绿；范围外文件零改动（git 留证）；工作区可说明。
+- 整改方案：按 Q6 口令按序执行，任一步红即停并回写 Q4 对应行。涉及范围：验证 + 同步。API/架构调整：无。实现顺序：最后。
+  前置依赖：Q-T0–Q-T6 全部完成标准达成。
+- 测试与验证：本刀即验证。性能要求：bench 全绿（阈值零改动）。兼容性/迁移影响：本刀只验证。
+- 完成标准：Q6 全绿 + 矩阵无红 + 工作区可说明（改动清单明确或已提交——提交需作者显式授权，本章不代提交；
+  worktree/分支删除等待用户确认）。
+
+## Q4. 波次（依赖序；跨波串行；波内并行度 ≤2）
+
+- Wave 0：Q-T0（0a/0b 两 lane 并行：门测重跑 vs grep 留证，不同产出无文件冲突）。
+- Wave 1：Q-T1 ∥ Q-T2（文件不交：`provider.gateway/provider/openai/anthropic` vs `sched/subagent`；`test_provider` vs `test_team/test_sched` 不交）。
+- Wave 2：Q-T3 ∥ Q-T4（文件不交：`assemble/config` vs `provider.pas` + 规则脚本；`test_provider` 追加段分区串行合入：先 T3 段后 T4 段，同文件内串行，波内两任务主体并行）。
+- Wave 3：Q-T5（与 Q-T2 同 `sched/subagent` 文件，故其后串行）。
+- Wave 4：Q-T6（归位 + 门禁）。Wave 5：Q-T7 总验收。
+- 同文件串行链：`provider.pas`（Q-T1 → Q-T4）；`sched/subagent`（Q-T2 → Q-T5）；`test_provider.lpr`（Q-T1 → Q-T3段 → Q-T4段）。
+
+## Q5. 覆盖矩阵（问题→任务→验收标准；无遗漏）
+
+| 问题/机会 | 任务 | 验收标准 |
+|-----------|------|----------|
+| Q-G1 网关悬空 | Q-T1 | `lecTransport` + 后缀 + 可重试谓词绿 + 生产调用方 ≥1 |
+| Q-G2 池零注入 | Q-T2 | 默认单例非 nil + 同名复用 + 释条目重建绿 |
+| Q-G3 `rl_*` 死键 | Q-T3 摘取单源在列 + Q-T5b 贯通后继 | provider 侧 `RateHeadersToPairs` 门测绿（见 Q-T3 注） + 后继清单 |
+| Q-G4 等待风暴 | Q-T3 | 40 等待 → 3 条绿 + 首条语义保 |
+| Q-G5 hedge 硬编码 | Q-T3 | `HedgeMaxTotalMs` 函数 pin 绿 |
+| Q-G6 预算无函数 | Q-T4 | 公式矩阵 + 缺省 9/3 pin 绿 + 规则 14 绿 |
+| Q-G7 双源静态 | Q-T5 读面 + Q-T5b 替换后继 | 活帽对 + 聚合一屏绿 + 后继清单 |
+| Q-G8 无界等待 | Q-T5 助手 + Q-T5b 替换后继 | 有界超时无残留绿 + 后继清单 |
+| Q-G9 shed 双轨 | Q-T1 信封一致（provider 侧后缀口径）+ Q-T5b 统一后继 | provider 侧口径绿 + 后继清单 |
+| Q-G10 观测分散 | Q-T5 聚合读面 | 一屏快照绿 |
+| Q-G11 net/media 争用 | Q-T5 | 争用矩阵绿 |
+| Q-G12 全局共享 | 文档冻结（Q-T5b 另行修订） | CONTRACT 注记行 |
+| O1 网关闭环超 | Q-T1 | 同 Q-G1 |
+| O2 确定性抖动 | 保持 + Q-T4 | 复现门测沿用绿 |
+| O3 决策溯源组合 | 保持 + Q-T5 | 聚合读面绿 |
+| O4 统一预算 | Q-T4 | 同 Q-G6 |
+| O5 明细采样审计 | Q-T3 | 同 Q-G4 |
+
+注：Q-T3 含 `RateHeadersToPairs` headers→`name=value` 纯摘取函数（provider.transport 侧单源
+（`RateHeaderIsDetail` 白名单谓词同源），`TestRateHeadersToPairs` 直驱门测绿；
+request 贯通后继 Q-T5b 调用）——
+落码挂 `transport` 单元（与 `TLLMHttpHeaderArray`/`ParseRetryAfterMs` 同源，无环）。
+
+## Q6. 最终验收流程（严格可执行；`NEXTPAS_CORE` 前缀必填，裸 make 必红；重型单发）
+
+构建纪律（本机规则）：开工前 `uptime; free -h; ps aux --sort=-%cpu | head -n 15` 确认 load < nproc；重型同一时刻只跑 1 个，
+jobs 上限 `-j8`；`bench-check` 与编译互斥；全部加 `timeout`（门测 `timeout 600`，`bench-check timeout 1200`）。
 
 ```sh
 uptime; free -h; ps aux --sort=-%cpu | head -n 15
@@ -3117,3 +3365,53 @@ git status --short
 - 报告：`docs/plans/verify/codeserver888-l4-bench-20261005.md` 已落盘（含六要素/三口径/门禁/单边声明/
   TBench 审计一行/D1–D6 重入）；`make docs-check` 绿；范围仅报告文档 + 本章。
 
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-provider test-runtime test-config
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make bench-check
+git status --short && git worktree list
+```
+
+`test-full` 为扩大范围回归（收尾/合主前跑；日常增量验 provider/runtime/config 三域即可）。
+每步记录通过/失败/跳过数；任一步红即停并回写 Q5 对应行；范围外文件出现改动即停（违 Q0 范围纪律）；
+全绿后同步 ROADMAP 目标 8 行与本章状态，作者显式授权后提交（`feat(provider): …` / `feat(runtime): …` 分两次，单模块节奏）。
+`test-full` 未跑不记为本章红（记 pending + 原因，沿 R-series 收官补记先例）。
+
+## 附录 Q-A 三仓锚点（路径:行，引用不搬运；本轮实证未复核行号处标沿用）
+
+- opencode（本轮实证）：`packages/console/app/src/routes/zen/util/error.ts:16-17`（`RateLimitError`/`FreeUsageLimitError` 分型）；
+  同目录 `handler.ts:506-507`（两型并列处理）；`infra/monitoring.ts:60`（`FreeUsageLimitError` 计数）。
+  网关 lane/headers 细节沿用 mappings 注记（`lane.go`/`freecamo.go`/`opencodehdr/headers.go`，本轮未亲读，引用前复核）。
+- grok-build（本轮实证）：`crates/codegen/xai-grok-tools/src/implementations/grok_build/task/admission.rs:6`
+ （`DEFAULT_MAX_CONCURRENT=32`）；`retry_policy.rs` 三预设 + `queue_wait_ms`/tombstone 沿用 R-series 附录 R-A（本轮未复核行号）。
+- codex：`responses_retry.rs` / `client.rs` / `parallel.rs` 沿用 R-series 附录 R-A（本轮未复核行号，引用前复核）。
+- core 现货（不改，仅消费）：`nextpas.core.agent.{retry,fallback,throttle,hedge}.pas` + `ClampHintMs` +
+  `HttpStatusIsRetryable`；pin 以 `NEXTPAS_CORE.pin` 为准（执行时 `check-core-pin.sh` 为证）。
+
+## 附录 Q-B 审查记录（3 轮 + 并发优化，落盘前已执行，受影响部分已修复）
+
+- 完整性审查：Q-G1–G12 / O1–O5 逐行对 Q3/Q5。初稿遗漏两项已修复：① `rl_*` 摘取函数无归属任务（现归 Q-T3 注 + Q-T5b 后继，Q5 矩阵补行）；
+  ② net/media 争用门测无任务（现归 Q-T5）。依赖无遗漏（T1→T4 同 `provider.pas` 链；T2→T5 同 `sched/subagent` 链；T5b 后继不阻塞本轮验收）。
+- 一致性审查：初稿 Wave 1 内 Q-T1∥Q-T4（同改 `provider.pas`）→ 改 Q-T1→Q-T4 串行链（Q4 波次重排为 Wave1 T1∥T2、Wave2 T3∥T4）；
+  初稿 `SetTeamPoolRegistry(nil)` 语义未定（测试 `test_team.lpr:570` 依赖直建）→ 改“传 nil 恢复默认单例”并同步测试行（Q-T2 完成标准含该行）；
+  初稿 throttle 采样计数持有跨线程假设未写 → 改注释写清 core 侧串行调用假设（Q-T3）；过度设计压除：新调参键（`hedge_max_total_ms`
+  不新增，冻结值函数化）、全局 turn 预留隔离改判定（高风险，Q-T5b 后继）、第二套预算器（拒，纯函数 pin 足够）。
+- 可执行性审查：每刀修改对象到文件/函数/行级；验证命令均为现存 Makefile/scripts 目标；完成标准均为可断言谓词；
+  Q-T5b 后继 5 项均为只读清单（不含代码，防悬空“另行”）；`RateHeadersToPairs` 落码位置以前向无环为准并备选 `gateway` 单元（防循环依赖红）。
+- 并发优化：Wave 0（只读双 lane）+ Wave 1（T1∥T2 文件不交）+ Wave 2（T3∥T4 文件不交，`test_provider` 追加段内串行）并行，并发度 ≤2，
+  读多写少，写任务窄并发；Wave 3/4/5 全串行。同文件串行链 3 条（见 Q4 末）。core 零改动，无 worktree 开销。
+
+## 附录 Q-C 补刀审查记录（2026-10-05 独立最终审查，3 项实质修复已验证）
+
+- B1 verdict 单源名存实亡：`MapHttpStatusToLLMError` 403 分支直调 `GatewayIsFreeTier`，
+  `ClassifyGatewayError`/`GatewayVerdictToRetryable` 生产零调用，与 Q5“生产调用方 ≥1”验收不一致。
+  修：403 分支改走 `Classify` + `VerdictToRetryable` 单源判定；新增 duplication 规则 14e
+ （gateway 单元外直调即红 + provider.pas 无 verdict 引用即红）。`test_provider` 211 绿 + duplication 绿。
+- B2 懒单例并发双建：`TeamPoolRegistry` 懒分支两线程可各建一表（一表泄漏且 team 分裂两表，
+  池共享名存实亡）。修：`initialization` 即建默认单例（构造仅 mutex + 空数组，eager 零成本），
+  懒分支删除。`test_team` 21 绿（含 `TestTeamPoolDefaultShared` 回归）。
+- B3 采样计数跨序列串味 + 无锁自增：`TSampledWaitState.FCount` 自增作判定计数，
+  但 core `AcquireSlot` 内各请求 `LWaitNo` 独立从 1 起（`throttle.pas:205-247` 实证），
+  后到请求序列首条被误判吞掉；且仓库无原子原语（grep 零命中），多线程 `Inc` 本就 data race。
+  修：判定一律用 core 传的 per 序列号 `AWaitNo`，`FCount` 删除（仅测试断言用，无判定用途）；
+  门测加多序列串味回归（第二序列 1–5 → 首条透传，Fired 3→4）。`test_provider` 211 绿。
+
+本章为 Provider R-series 生产链调优与目标 8 池 D37 执行接线最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。
