@@ -196,7 +196,7 @@ commits := repo.Log(1);
 // 仅含 0-9a-f
 ```
 
-### 4.6 不做的事（反例） + 依赖方向注记（git 门面两种 uses 面：interface 纯 core.git 系；implementation 另有 `GitMainRoot` CLI 兜底三件 + worktree.util，T5 消 CLI 后回退）
+### 4.6 不做的事（反例） + 依赖方向注记（git 门面两种 uses 面：interface 纯 core.git 系；implementation 另有 `GitMainRoot` gitfile 纯 Path 三件，T5 已消 CLI 回退后形态）
 
 ```pascal
 // ❌ 在 git 模块内 CreateWorktree
@@ -226,15 +226,15 @@ workspace 父 / tools / worktree（只读查询）
 | `runtime` | 间接 | 只经 WorkspaceCommand / 工具 |
 | `nextpas.core.git` | ↓ | 底层绑定；通用能力反哺 |
 
-**依赖方向**（`GitMainRoot` CLI 兜底现状如实，T5 消 CLI 后回退；详见 [CONTRACT](CONTRACT.md) §1）：
+**依赖方向**（`GitMainRoot` T5 已消 CLI 回退后形态；详见 [CONTRACT](CONTRACT.md) §1）：
 
-- 本模块 interface 段**允许** nextpas.core.git 系；implementation 段另有 `nextpas.core.path/process/text` + `code888.workspace.worktree.util`（CLI 兜底所致）
+- 本模块 interface 段**允许** nextpas.core.git 系；implementation 段另有 `nextpas.core.fs/path/text`（gitfile 纯 Path 归一所致，零进程）
 - **禁止**依赖 runtime / session / tools / permission 实现
 - **禁止**向上拥有 Workspace cwd
 
-### 5.1 补丁规则（`GitMainRoot` CLI 兜底现状：`src/code888.workspace.git.pas:100-104`
-`uses nextpas.core.path/process/text + code888.workspace.worktree.util`，见
-[CONTRACT](CONTRACT.md) §1；T5 消 CLI 后回退，届时修订）
+### 5.1 补丁规则（`GitMainRoot` T5 回退后形态：`src/code888.workspace.git.pas:118-121`
+`uses nextpas.core.fs/path/text`（零进程，无 worktree.util），见
+[CONTRACT](CONTRACT.md) §1）
 
 1. 先读 [CONTRACT.md](CONTRACT.md)
 2. 只加门面方法/结构字段，不塞 agent 工作流

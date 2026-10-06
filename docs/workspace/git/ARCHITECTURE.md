@@ -156,7 +156,7 @@ flowchart LR
     H --> O[GitDiff]
 ```
 
-DiffEx（M5+）：`TGitDiffOptions`（unified 行数 / pathspec 过滤）组装后走 core `IGitRepositoryExt.DiffEx`（tree-to-tree），扁平化复用 `FlattenDiff`；`Blame` 走 core `Blame`（libgit2 `git_blame_file`，空路径/无历史 → 空 hunks 非异常）。
+DiffEx（M5+）：`TGitDiffOptions`（unified 行数 / pathspec 过滤）组装后走 core `IGitRepositoryExt.DiffWithOptions`（tree-to-tree），扁平化复用 `FlattenDiff`；`Blame` 走 core `Blame`（libgit2 `git_blame_file`，空路径/无历史 → 空 hunks 非异常）。
 
 ### 4.3 Fallback 路径（非默认）
 

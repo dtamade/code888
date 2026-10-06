@@ -226,7 +226,7 @@
 
 ### 4.3 依赖（机器门编号：`TC-DEP-001..003` 由 `check-modules.sh` 书面覆盖 +
 抽查命令，不悬空——`NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-modules`；
-`TC-DEP-001` 另有 `sed -n '12,18p;100,104p' src/code888.workspace.git.pas` uses 穷举抽查）
+`TC-DEP-001` 另有 `sed -n '12,17p;118,121p' src/code888.workspace.git.pas` uses 穷举抽查）
 
 **TC-DEP-001**：只 uses nextpas.core.git（禁直链 libgit2）
 

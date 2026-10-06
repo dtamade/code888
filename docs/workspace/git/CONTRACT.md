@@ -6,7 +6,7 @@
 ## 1. 模块职责
 
 向 agent 域暴露 **结构化** Status / Diff / Commit 等只读语义。  
-实现 `uses`（穷举，按 `src/code888.workspace.git.pas:12-18,112-115` 实际如实写）：
+实现 `uses`（穷举，按 `src/code888.workspace.git.pas:12-17,118-121` 实际如实写）：
 interface 段 `nextpas.core.base` / `nextpas.core.git`（门面）/
 `nextpas.core.git.base`（状态/差异类型）/ `nextpas.core.git.libgit2`
 （**仅** factory 注册 `initialization`，无直接 FFI 调用）/
