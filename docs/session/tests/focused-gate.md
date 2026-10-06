@@ -119,18 +119,18 @@
 - 默认 `1000` 追加 `× 4` 线程（`CODE888_SESS_STRESS_N` 可调；`<=0` 回落默认；上限钳 `100000`）
 - 真实 `TSession` 路径（内存轨 + `FlushAndAck` 查询形），终态计数精确 + meta 可解析
 - `-gh` 构建下 `unfreed` 须为 0（HeapTrc 门由调用方构建旗标触发，测试本体不绑 `-gh`）
-- 接线确认：`make test-session` 全量包含本用例（141 之一）；`test-full` 收尾复跑见 §4
+- 接线确认：`make test-session` 全量包含本用例（156 之一）；`test-full` 收尾复跑见 §4
 
 ## 3. 依赖与守卫门
 
 - `sh scripts/check-modules.sh` exit 0（含 W2 三守卫：S2 层环、C1 写侧、S20 单入口 + W7 `ListSessions/FtsShouldUseIndex` TUI 面断言）
 - 写侧 `WriteFileText` 在 `session.index`/`session.checkpoint` 零命中（派生缓存全 `WriteAtomic`）
 - `docs-check` exit 0；`type Session = record` 字面在 `docs/session/` 实现文档零命中（仅本行自指）
-- shard 头注 132→141 与 `grep -c "T.Test("` 一致（W7 新增 9 用例；总数断言见 `gen-test-count`）
+- shard 头注 132→141 已过期（`scripts/run-session-shards.sh` 头注，session 外范围本任务不动）；现行 `grep -c "T.Test("`=156，权威数见 `make test-session` 输出，总数断言见 `gen-test-count`
 
 ## 4. 收尾复跑
 
-- `make test-session` 全量绿（141，失败 0）→ `make test-runtime test-tui test-server` 受影响面绿
+- `make test-session` 全量绿（156，失败 0）→ `make test-runtime test-tui test-server` 受影响面绿
   → 全量 `make test` 收尾一次（日常增量，收尾扩大范围）
 - 性能：500 会话 `ListSessions` 墙钟不劣于基线 10%（`docs/plans/verify/timing-baseline.txt` 口径复测）
 - 兼容：旧档（无 `last_user_text`/`rounds`/`parent_session_id`/`project_id`）Load 宽容；
