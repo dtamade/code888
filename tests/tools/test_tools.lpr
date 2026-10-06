@@ -803,6 +803,20 @@ begin
   end;
 end;
 
+{ R2-Task1 条1：退化根直断言（core PathWithinRoot 单源语义：空根仅空对空、
+  '/' 根仅自等；IsPathSafe 空入参 fail-closed，比单源更严，同样拒绝）。 }
+procedure TestIsPathSafeDegenerateRoots;
+begin
+  CheckFalse(IsPathSafe('', ''), 'empty root denies even empty path');
+  CheckFalse(IsPathSafe('', '/tmp/x'), 'empty root denies absolute');
+  CheckFalse(IsPathSafe('/tmp', ''), 'empty path denied');
+  CheckTrue(IsPathSafe('/', '/'), 'slash root self-equal');
+  CheckFalse(IsPathSafe('/', '/etc'), 'slash root rejects non-self');
+  CheckFalse(IsPathSafe('/tmp/repo', '/tmp/repo-evil/f'), 'sibling prefix denied');
+  CheckTrue(IsPathSafe('/tmp', '/tmp/probe-nonexistent-xyz/f'), 'child allowed');
+  CheckFalse(IsPathSafe('/tmp/repo', '../etc/passwd'), 'dotdot denied');
+end;
+
 { ── ListDir 测试 ────────────────────────────────────────────────────────── }
 
 procedure TestListDirOk;
@@ -6006,6 +6020,7 @@ begin
   T.Test('readfile schema paging (B16)', @TestReadFileSchemaPaging);
   T.Test('readfile prefix boundary', @TestReadFilePrefixBoundary);
   T.Test('readfile traversal escape', @TestReadFileTraversalEscape);
+  T.Test('ispathsafe degenerate roots (r2-task1)', @TestIsPathSafeDegenerateRoots);
 
   { ListDir }
   T.Test('listdir ok', @TestListDirOk);
