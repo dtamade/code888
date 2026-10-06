@@ -86,7 +86,7 @@ unit `code888.workspace`（~500 行）实现纯逻辑编排层：
 - codex 让 agent 自己 chdir；code888 禁止（逻辑根唯一所有权）
 - grok 有 worktree+apply 但命令式调用，无 FIFO 事件可回放
 
-门测 **45** 绿（枚举编解码往返 + CanDispatch 全组合 + Command/Event 构造 + stub/mock 路径 + 状态机转换 + CancelOp 语义 + 非法 op×state + FIFO + 完整生命周期）。
+门测 **56** 绿（枚举编解码往返 + CanDispatch 全组合 + Command/Event 构造 + stub/mock 路径 + 状态机转换 + CancelOp 语义 + 非法 op×state + FIFO + 完整生命周期 + S8 事件序列化 + S31 进度弧 + S37 回滚 + S38 pending 可见性 + hooks 接线 + D2 绑定咽喉 + 恢复路径注入）。
 
 core.git 阻塞：worktree lifecycle 实际 IO（create/remove/apply）需 core.git 补 worktree/commit-create/branch-create/diff facade（反哺候选）。
 
