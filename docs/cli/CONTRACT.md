@@ -11,15 +11,22 @@
 
 ## 2. 公开类型
 
-实现（`code888.cli.pas`）中会话旗标**也占** `TCliCommand` 枚举值（早期契约写「不占枚举值」，与代码不符，以此处为准）：
+实现（`code888.cli.pas`）中会话旗标**也占** `TCliCommand` 枚举值（早期契约写「不占枚举值」，与代码不符，以此处为准）。全量 22 项，与 `src/code888.cli.base.pas` + `README.md` §2.1 + `ARCHITECTURE.md` §3 同序同成员（R3-task4 对齐实测）：
 
 ```pascal
 type TCliCommand = (
-  ccNone, ccVersion, ccHelp,        // version / help
+  ccNone, ccVersion, ccTui, ccHelp, // version / help / tui（M13 S23：LaunchTui 真终端）
   ccAnalyze,                        // code888 analyze …
-  ccTui,                            // code888 tui（M13 S23：LaunchTui 真终端）
   ccServerLsp, ccServerDaemon,      // code888 server lsp / daemon
+  ccServerSchema,                   // code888 server schema
   ccResume, ccContinue, ccSessionId,// 会话选择旗标（D23），解析后进入 TCliSessionMode
+  ccDoctor,                         // code888 doctor
+  ccCompletion,                     // code888 completion
+  ccSessionList, ccSessionState,    // code888 session list / state
+  ccExport,                         // code888 export
+  ccWorktreeList, ccWorktreeCreate,  // code888 worktree list / create
+  ccWorktreeRemove, ccWorktreeApply, // code888 worktree remove / apply
+  ccPermissionRules,                // code888 permission rules
   ccUnknown
 );
 
