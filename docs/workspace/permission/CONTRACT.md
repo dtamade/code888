@@ -166,7 +166,7 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 - **学习**：`LearnPermRule` 同 Tool+Match 去重覆盖（always/never 会话内；once=放行不 Learn；reject-always=Learn deny）；`ExportPermRules` 行协议审计导出（`permission rules` 输出面）。
 - **越界门**：`ExternalAsk` 开时根外路径由拒绝转放行待确认（对照 `external_directory` ask）；默认关零行为变化。
 - **doom 门**：`NotePermCall` 维护同调用计数；`DoomThreshold>0` 且达阈值 → 强制确认（对照 `doom_loop`）；默认 0 关闭。
-- 无命中时旧路径逐字保留（101 门测中 91 旧用例零修改全绿）。
+- 无命中时旧路径逐字保留（D33 落地时 101 门测中 91 旧用例零修改全绿；现 120 全绿，见 focused-gate）。
 
 ### 4.10 K4 close 纯谓词（2026-09-29 落地）
 

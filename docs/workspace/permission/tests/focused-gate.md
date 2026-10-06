@@ -247,7 +247,7 @@
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 3 | P1 |
-| **合计** | — | **32**（实现门测现 **81**，含深化+二次…六次深化用例） | — |
+| **合计** | — | **32**（实现门测现 **120**：基础 42 + D-Deep1..6 深化 29 + D-Deep7 档位 20 + D-Deep8 git 门 4 + D33 规则层 10 + K 系列 15） | — |
 
 ### 覆盖对照
 
@@ -262,6 +262,10 @@
 | 无 git/worktree 耦合 | TC-COMPILE-004, TC-DEP-002/003 |
 | ARCHITECTURE 裁决矩阵 / 纯性 | TC-FUNC-009, TC-EDGE-002/007, 矩阵全表 |
 | D6 并行提示（只读映射可选） | 可由 TC-FUNC-001/002 vs Write/Exec 文档断言扩展 |
+| D-Deep7 三档 + 写白名单（CONTRACT §4.7） | 档位解析/整类拒/派生/白名单/full-access/优先级 20 项 |
+| D-Deep8 git 风险门（CONTRACT §4.8） | 风险矩阵/`-C` 词法链/Exec 门/配置条目谓词 4 项 |
+| D33 规则层（CONTRACT §4.9） | 通配/last-match/档位底线/confirm/学习/越界/doom 10 项 |
+| K 系列（CONTRACT §4.7/§4.10） | fetch 三道闸 6 + 沙箱/consent/hook 6 + SSRF 字面量 1 + 缺键告警 1 + 脱敏 1 |
 
 ---
 
@@ -317,5 +321,33 @@
 | 写白名单 | workspace：前缀内放行/外拒（对照 codex `writable_roots`）；相对条目按逻辑根解析（`WriteAllowRoot`） |
 | full-access | 根内全量（无视写白名单）；**仍**拒 `.git` 等受保护元数据；Exec 仍守白名单 |
 | 优先级 | `--allow` 显式授权在 read-only 整类拒之上（deny override 仍最先）；缺省 ppUnspecified 兼容旧 64 门测 |
+
+### 七次深化覆盖（D-Deep8，2026-08-20 落地 · 刀 42/43）
+
+| 主题 | 门测要点 |
+|------|----------|
+| 风险矩阵 | 21 只读动词精确命中；缩写/大小写变体/path-qualified → grUnsafe；5 危险选项 + 唯一缩写前缀 → grUnsafe；`-c`/`--git-dir` 等未建模全局参数 → grUnsafe |
+| `-C` 词法链 | 多 `-C` 顺序拼接（绝对重置）；裸 `-C`/非静态操作数（`$`/反引号/`-` 开头）→ grUnsafe |
+| Exec git 门 | grUnsafe 强制确认（即使 Trusted）；grReadOnly 需 `gcsClean` 才免确认；带 `-C` 查逐目标表，缺条 fail-closed |
+| 配置条目谓词 | `core.fsmonitor` 非布尔值/`diff.external`/`diff.<x>.command`/`alias.<只读动词>=!` → 风险 |
+
+### 八次深化覆盖（D33，2026-09-12 落地）
+
+| 主题 | 门测要点 |
+|------|----------|
+| 规则形状 | `*`/`?` 通配（Tool 大小写不敏感、Match 敏感）；last-match-wins；Learned 后于静态 |
+| 档位底线 | allow 不得放宽 read-only 档 Write/Exec/Net；deny 即拒；confirm 即放行待确认 |
+| 学习与导出 | 同 Tool+Match 去重覆盖；`ExportPermRules` 行协议含 `profile_status` 审计行 |
+| 安全阀 | `ExternalAsk` 关时根外仍拒；doom 同调用达阈值强制确认；默认全关零行为变化 |
+
+### K 系列覆盖（2026-09-29 落地）
+
+| 主题 | 门测要点 |
+|------|----------|
+| K3 fetch 三道闸 | deny 先行；空表即拒；userinfo 剥离后判 host；非 http(s) 拒 |
+| K4 沙箱/consent/hook | 三档→五档纯映射；deny 命中查询；标题 ≤78 列/正文 ≤2000B 且 ≤12 行；非 full-access 写拒 |
+| K12 SSRF 字面量 | IPv4/IPv6 字面量内网段快拒；DNS 名走域控（本门 False） |
+| K1.1 缺键告警 | ppUnspecified 携 `ProfileDeprecated` + 迁移截止文面，裁决零变化 |
+| K1.3a 脱敏 | secret 键值/Bearer/PEM 整块 → `[redacted]`（session.export 单源转发） |
 
 本文件作为 workspace/permission focused gate。P0 通过前不得引入按工具名 ACL 主路径。
