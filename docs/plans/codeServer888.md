@@ -226,6 +226,7 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 > 本节是 codehub888 侧规约在本仓的唯一落盘位：引擎侧只留纯面/环/统计键，
 > hub 权威桶算法与 DB schema 归外部 codehub888 拥有，本节只留指针与重入判据。
 > 六项 DEFERRED 口径以 ROADMAP §8:1196 为准（归 L5，非 DROP），本节只补重入验收标准。
+> 命名对照：`M14-L5-⑥`（对外）= R-series L5 ⑥ = H-series 本章⑥；旧 `R-T1⑥/L-T1⑥` 为历史编号，只引用不改旧章。
 
 ### §13.1 六项 DEFERRED 重入验收标准（逐项 DoD + 门测口径）
 
@@ -255,7 +256,7 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 | ③ | `CODE888_TEST_QUIC_FACADE` | 门面就位后落定放行（纯判定） | Skip（门面未到） | `reentry quic facade (gated 3)` |
 | ④ | `CODE888_TEST_CHAOS`（出站 URL） | link 常驻约 2s，退避记数推进（拒连亦记） | Skip（真链路缺席） | `reentry chaos reconnect (gated 4)` |
 | ⑤ | `CODE888_TEST_TENANT_SCALE`（每线程轮数，缺省 32，上限 500） | 4 线程并发锤 stats/audit，总量精确 | Skip（租户桶缺席） | `reentry tenant scale (gated 5)` |
-| ⑥ | `CODE888_TEST_AUDIT_DB` | 六环→四类映射断言（DB 实现归 codehub888） | Skip（外部存储缺席） | `reentry audit db mapping (gated 6)` |
+| ⑥ | `CODE888_TEST_AUDIT_DB` | 六环→四类映射断言（DB 实现归 codehub888；90d/写策略见§13.1⑥与§13.3，后继归hub冻结） | Skip（外部存储缺席） | `reentry audit db mapping (gated 6)` |
 
 开关经 Makefile test-server 段透传；默认全缺席 = 全 Skip + 套件绿 + 零加时。
 
@@ -270,18 +271,19 @@ env 双命名对照（M14-L5 注记）：`CODE888_HUB__*`（双下划线）为�
   见 server CONTRACT §9.4 shed 行）。
 * 引擎观测键：`relay.stats` 为 `(transport 落定值, tenant)` 64 键封顶表
  （握手耗时/重连/isReplay/shed 五计数 + 均时；64 键溢出记数、驱逐策略与均时窗口
-  随真桶冻结）；`TenantAllows` 仅纯面（见 server CONTRACT §9.4 出站 link 行）。
+  随真桶冻结：现行满键忽略新键记 `DroppedKeys`、无驱逐、无窗口均值（进程累计，`RelayStatsReset` 为测试与运维复位点）；audit 满环丢最旧记 `DroppedOldest`；新旧胜不对称为设计（stats 保已有租户连续性，audit 保近期可审））；`TenantAllows` 仅纯面（见 server CONTRACT §9.4 出站 link 行）。
 
 ### §13.3 审计 DB 接口（引擎环为前置，DB 归外部）
 
 * 引擎前置环：`relay.audit` 为 connect/disconnect/reconnect/route/dedup/shed 六形
   256 条环形，溢出丢最旧记数（见 server CONTRACT §9.4 出站 link 行）。
 * hub DB：四类（签发/撤销/接入/路由，含租户/设备/会话/结果）+ 90d 留存；
-  六环→四类映射（connect/disconnect→access，dedup/shed/reconnect→route）、表/字段/索引、写接口
+  六环→四类映射（connect/disconnect→access，reconnect/route/dedup/shed→route；issue/revoke 为 hub 侧签发面无环来源）、表/字段/索引、写接口
   （同步/异步/批量/失败策略与引擎环交接点）、读/运维接口（按租户/时间查询 +
   90d 删除验证查询）归 codehub888 冻结，本仓只留本指针。
 * 可观测指针：`diag-coverage.md` relay 可审行只指 server CONTRACT + `test_http`，
   DB 行待 hub 侧落盘后补指针，不在本仓重定义语义。
+* DB交接点清单（归 codehub888 冻结，本仓只留指针）：表/字段/索引、写接口（同步/异步/批量/失败策略与引擎环交接点）、读/运维接口（按租户/时间查询 + 90d 删除验证查询）；本仓交接点为环256 + `DroppedOldest`、键64 + `DroppedKeys`、映射单源句；hub 借鉴注记（opencode commit原子 + 序列失配拒、codex 只读审计行、grok 有界满错 + 坏行隔离，供 hub 参考；server 对照表不增 db 行，core sqlite/kv 现货仅 hub 侧可选底座，不在本仓消费）。
 
 ### §13.4 turn 载荷分界（hub 只转，引擎才跑）
 
@@ -292,3 +294,4 @@ env 双命名对照（M14-L5 注记）：`CODE888_HUB__*`（双下划线）为�
   见 §12 L5 尾句与 server CONTRACT §9.4 出站 link 行尾句）。
 * 可观测边界：审计记头（租户/设备/会话/结果）不记载荷体；`-32002` 按 `source`
   分流后调用方按源分流重试（本地排队 vs 出站按租户 shed）。
+* 审计发射冻结（⑥设计如此，零新增）：`rakRoute/rakShed` 有形无产品发射，发射随①载荷转发后继；`RelayLinkRecordLocalShed` 为纯面调用约定（落定值键、未知串 no-op），本章不接线；daemon shed 帧体（`RelayShedData`）与记数分工冻结，接线条件列后继。

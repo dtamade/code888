@@ -16,6 +16,7 @@ unit code888.server.relay.stats;
  * hub DB（90d、sqlite）归 codehub888 外部存储，本表为同形计数前置。
  *
  * 容量：键上限 64（租户少，超限新键忽略并记 DroppedKeys，不静默）。
+ * 预算（冻结 H-T8）：单次记数 O(64) 线性扫描上限，自锁短临界；累计均值稀释由调用方经 `RelayStatsReset` 复位，窗口均值列后继。
  * 自锁：注册表操作自带锁，调用方无需外锁；纯函数保持无锁。
  * 单例语义（冻结，L-TC）：进程单注册表；StatsMu 为内层锁（外层 LinkMu，
  * 单向不交叉，见 relay.link 头注）；并行套件串行复位。

@@ -2943,3 +2943,258 @@ core-worktree 每 Q 独立执行（以 core worktree 内 `core/AGENTS.md` + `cor
 - D3（ram=unknown 诚实标注，不属目标范围）：本机 cgroup v1（无 `memory.max`/`cpu.max`），core `os.procinfo` 只读 v2，doctor `ram=unknown budget=unknown` 为诚实分支（既有 T-E5 设计），非回归；v1 读取属 core 侧后继，不在本目标内立项。
 
 本章为 M14-L6 第二程最终版本（D1/D2 生效后），无其他已知遗漏、冲突或无法执行项，可直接按波执行。
+
+---
+
+# M14-L5-⑥ hub审计DB落盘90d整改 Plan（H-series · 2026-10-07 · 现行单源追加章）
+
+> 当前目标：codeServer888 §13.1⑥ hub审计DB落盘 — 六环→四类映射落盘 + 90d留存验证查询可跑 + 写失败/背压/批处理策略冻结；实现归 codehub888，本仓只验指针。
+> 本章是该目标的执行单源。执行只认本章，进度只认 `docs/plans/ROADMAP.md`。
+> 范围冻结：`docs/plans/codeServer888.md` §13.1⑥/§13.1a⑥/§13.2/§13.3 + `docs/server/CONTRACT.md` §9.4 relay行 + `docs/server/diag-coverage.md` relay可审行（只确认）+ `docs/plans/ROADMAP.md` §8:1196 指针一行 + `tests/server/test_http.lpr` gated6注释与分工（零行为改动）。
+> 越界禁区（另刀，不在本章）：codehub888侧DB表/字段/索引/写读接口实现、真hub双端/跨机/QUIC门面/租户桶（①–⑤）、`relay.link/stats/audit`产品发射语义变更、`server.daemon/agent`产品接线变更、core侧新门面。本章对src零行为改动，只做文档冻结与门测分工硬化；`§13`文档-only纪律保持。
+> 纪律：一次一波，跨波串行，波内独立文件可并行（写任务窄并发 ≤2）。core缺口不新开worktree（本章无core改动；core sqlite/kv现货只作hub侧可选底座注记，不在本仓消费）。测试只认 `nextpas.core.test`。关键设计对照见附录H-A，实现不 `uses` 对照仓。
+> 语言风格：陈述采用肯定语气，直接说明形态与判据。
+
+## H0. 基线事实（2026-10-07实测，本章证据底座）
+
+- 源码：`src/code888.server.relay.audit.pas` 末端232行（`kRelayAuditCap=256` :28、`kRelayAuditDetailMax=256` :30、六形 `rakConnect/Disconnect/Reconnect/Route/Dedup/Shed` :33-40、事件 `{Seq,Ms,Kind,Transport,Tenant,Detail}` :42-49、环 `{Events,NextSeq,DroppedOldest}` :51-55、`RelayAuditAppend`满环前移丢最旧+`DroppedOldest++` :128-134、截断 `System.Copy+...[truncated]` :112、映射 `connect/disconnect→access` + `reconnect/route/dedup/shed→route` :161-169、`issue/revoke`无环来源 :69-70、共享日志自锁+`AuditMu`内层+`LinkMu`外层 :14-15/174/184/194/207/222）。`uses`仅 `nextpas.core.base/sync` :23-25，合规。
+- 源码：`src/code888.server.relay.stats.pas` 末端303行（`kRelayStatsMaxKeys=64` :32、`kRelayStatsLocalTransport='local'` :34、单键五计数 :39-45、均值累计 `total div handshakes`零握手即0 :133-138、线性扫描+满键忽略新键+`DroppedKeys++` :152-172、无驱逐、`tenant=''`本地聚合键 :11、累计语义+`Reset`复位点 :14、hub DB 90d sqlite归外部 :16）。`uses`仅 `nextpas.core.base/sync` :28-30，合规。
+- 接线：`relay.link.pas`约504行（锁序 `LinkMu`外/`StatsMu,AuditMu`内 :17-19、统计键落定值+修整租户 :243-261、`RecordLocalShed`只记stats未知串no-op :264-271、dial fail记`reconnect/dial fail` :308、拨通记handshake+`connect/dial ok` :318-319、peer closed记`disconnect` :359-362、退避轮记reconnect+审计 :400-404）。`agent.pas:2854-2855`去重分支记 `('local','')` + `rakDedup`审计。`rakRoute/rakShed`在src零产品发射；`RelayLinkRecordLocalShed`产品调用零处（仅门测直调+CONTRACT注记）；`daemon.pas` shed仅发射帧体未接记数。
+- 门测：`tests/server/test_http.lpr` 50注册=44通过+6门控跳过（`focused-gate.md:261`）；⑥ `TestReentryAuditDbMapping` :2353-2362（6行映射断言+缺席Skip :2355-2356）；同形复核在 `TestRelayLocalClosedLoop` :2005-2010；`Makefile:263-267` 8开关透传；`diag-coverage.md:24` relay可审行（等式+映射+配对+转发分界，门测归属`test_http`）。
+- 文档：`codeServer888.md` §13.1⑥ :246-247（DoD三件+实现归外部+本仓只验指针）、§13.1a⑥ :258（映射断言+Skip）、§13.3 :275-283（环前置+DB四类90d归外部+指针）、CONTRACT §9.4 :341-342（环+映射简写）、`config/CONTRACT.md` §19 :176-192（五键冻结+身份键回退链）、ROADMAP :1191/:1193/:1196（增量+延期⑥）。
+- 三仓实证：codex `codex-rs/state` sqlite（含 `audit.rs`只读审计行+`sqlite_tests.rs`池化）+ `rollout` JSONL；opencode `packages/core/src/event.ts` durable EventV2（sqlite seq+`commit`原子+`replay/replayAll`+序列失配拒）；grok `xai-workflow/src/journal.rs`文件journal（有界`Full`错+`Sequence/Divergence/UnsafeRestore`校验）。三家均无90d留存策略 `[未验证：rg未命中retention/90d]`。
+- core现货：`nextpas.core.db.sqlite.adapter.*` + `db.kv` 系列存在（本机core检出实测）；`server`对照表（bridge §4）未登记db依赖 — 引擎侧不用db正确，hub侧可选底座只作注记。
+- 工作区基线：本worktree `git status --porcelain` 空（本轮开工实测，见H4验收）；主仓多worktree并存，只读感知，不互写。
+- 不确定项：全量 `make test` 本轮未重跑 `[未验证]`；高负载下4线程锤stats/audit contention量级 `[未验证]`；hub侧schema/运维接口形态（归hub冻结，本仓不猜） `[未验证]`。
+
+## H1. 反思：差距—根因—目标总表（全部有H0证据行）
+
+### H1.1 文档口径组（先行，零行为改动）
+
+| ID | 问题（证据） | 根因 | 目标形态 |
+|----|--------------|------|----------|
+| H-G1 | 映射枚举三处均不全：§13.3 :280写`connect/disconnect→access，dedup/shed/reconnect→route`漏`route→route`自映射；CONTRACT :342简写`余→route`需反推；R-T1⑥只写`dedup/shed/reconnect归类行`省去`connect/disconnect→access` | 同一映射在主源/CONTRACT/计划三处各写一遍，无单源句 | 六形全枚举单源句冻结：`connect/disconnect→access；reconnect/route/dedup/shed→route；issue/revoke为hub签发面无环来源`，三处同字 |
+| H-G2 | §13.1a⑥覆盖面缩水：:258只写`六环→四类映射断言`，未复述§13.1⑥的`90d验证查询+写失败/背压/批策略冻结` | checklist聚焦门测名，DoD全量只在§13.1⑥ | §13.1a⑥补后继指针半行，不扩门测：映射断言现行 + `90d/写策略见§13.1⑥与§13.3，后继归hub冻结` |
+| H-G3 | ROADMAP指针陈旧：:1196写`见codeServer888.md §12 L5行`，现行主源已迁`§13.1-13.4` | L5状态行迁移后指针未跟进 | 改为`见codeServer888.md §13.1-13.4`，语义零改 |
+| H-G4 | 章命名双轨：`M14-L5`（:167）与`R-series/L5/R-T*`（:1717/1766）并存；字面`L-T1⑥`仅归档有，现行为`R-T1⑥` | 命名跨轮复用 | 本章统一用`M14-L5-⑥`对外、`H-G*/H-T*`对内；主源补一行命名对照，不改旧章 |
+| H-G5 | 背压/写策略措辞三处不统一：`背压`仅§13.1⑥ :247一处；§13.3 :280-282写`写接口（同步/异步/批量/失败策略与引擎环交接点）`；R-T1⑥写`交接点（同步/异步/批量/失败）` | 同一冻结物三种写法 | 全仓统一为`写接口（同步/异步/批量/失败策略与引擎环交接点）` + 读运维接口`（按租户/时间查询+90d删除验证查询）`；`背压`一词只保留§13.1⑥或改写为失败策略，不增新语义 |
+
+### H1.2 语义冻结组（设计如此，书面化，不改产品行为）
+
+| ID | 问题（证据） | 根因 | 目标形态 |
+|----|--------------|------|----------|
+| H-G6 | `rakRoute/rakShed`有形无发射：src零产品发射（定义+名表+映射三处外零命中） | 转发载荷后继归入①（§12 L5尾句），hub只转分界下引擎link本刀只保活 | 书面冻结：两形保留，发射条件随①载荷转发后继；本章不新增发射点，门测白名单看守 |
+| H-G7 | `RecordLocalShed`有函数无产品调用：link :264-271只记stats不发audit；daemon shed仅发射帧体未接记数；唯一调用为门测直调 | D3纯面先行，调用约定未在daemon/link内接线；§13文档-only纪律下本刀不强制接线 | 书面冻结分工：帧体走`RelayShedData`，记数走`RecordLocalShed((落定值,租户))`，未知串no-op；接线条件列后继，不在本章接线 |
+| H-G8 | stats无驱逐无窗口+淘汰不对称：满64键忽略新键+`DroppedKeys`（旧胜）；audit满256丢最旧+`DroppedOldest`（新胜）；均值进程累计稀释 | §13.2自承`驱逐/均时窗口随真桶冻结`，恰为未冻结态 | 书面冻结现行语义：stats累计+`Reset`复位点+窗口均值列后继；新旧胜不对称性写明理由（stats保已有租户连续性，audit保近期可审）；随真桶冻结 |
+| H-G11 | 守成项：relay三单元`uses`仅core facade+`code888.server.relay.*`，零http门面（stats/audit只用base/sync），`check-modules.sh:301-302`白名单一致；`System.Copy`为编译器固有单元前缀无`uses`业务单元，符合bridge §2.2.1纪律 | 无根因（合规） | 保持零改动，门测看守不退化 |
+
+### H1.3 门测分工组
+
+| ID | 问题（证据） | 根因 | 目标形态 |
+|----|--------------|------|----------|
+| H-G9 | gated6门测浅+与本地闭环重复：:2357-2362六行纯映射断言与:2005-2010六行复核逐行同形；无生命周期/溢出/并发归属（那些已在pure/clip/closed-loop常绿用例覆盖） | 重入脚手架只钉映射，未写分工 | 分工冻结：映射双处保留但注释写明分工（常绿管本地闭环，gated6管重入指针）；gated6补`issue/revoke无环来源`注记引用+溢出配对指针，不增新断言行为 |
+| H-G10 | DB交接点src零定义+90d查询无可跑形态：`grep HubCategory\|AUDIT_DB\|sqlite`仅文档与门测行；表/字段/索引/同步异步批量/失败策略/租户时间查询/90d删除验证查询全空 | DB权威归hub，本仓只留指针正确，但交接清单缺可执行指针 | 交接点checklist指针冻结（归hub冻结物清单+本仓环/键交接点），本仓不定义schema/接口、不引db门面 |
+
+### H1.4 性能组（文档化预算，不优化）
+
+| ID | 问题（证据） | 根因 | 目标形态 |
+|----|--------------|------|----------|
+| H-G12 | 有界结构成本未书面化：`RelayAuditAppend`满环O(n)前移（n≤256）+ `StatsFind`线性扫描（n≤64）+ 共享日志全局单锁（link/agent双生产者） | 规模小但预算无字面 | 预算冻结：单次emit O(256)/memmove上限+单次记数O(64)扫描+自锁短临界；tenant scale 4线程锤总量精确已有⑤开关覆盖，本章不加bench |
+
+### H1.5 超越机会组（本地可做，三家暂缺）
+
+| ID | 机会（证据） | 目标形态 |
+|----|--------------|----------|
+| H-O1 | 本地可算闭环：64键+`DroppedKeys`+256环+`DroppedOldest`配对可查（`diag-coverage.md:24`），codex仅warn、opencode零Metric、grok无帧级两项 | 配对可查为DB前置交接点，门测锁死不退化 |
+| H-O2 | gated Skip诚实harness：缺席全Skip+套件绿+零加时（§13.1a :260+Makefile :267），三家CI缺此形态 | 六开关透传+缺席Skip保持，⑥为其中一例 |
+| H-O3 | hub侧schema借鉴指针：opencode seq+commit原子+replay失配拒、codex sqlite只读审计行+池化、grok有界`Full`错+`Divergence/UnsafeRestore`校验 | 只写借鉴注记供hub冻结参考，本仓不实现DB、不引sqlite |
+
+优先级：H-G1/G5（映射单源与措辞统一，单源风险最高）> H-G2/G3/G4（指针与命名，防误读）> H-G6/G7（发射语义冻结，防后继误接）> H-G8（淘汰语义冻结）> H-G9/G10（门测分工与交接指针，本目标核心交付）> H-G12（预算书面化）> H-O1-O3（超越锁死）。
+
+## H2. 三仓对照择优（引用不搬运；拒绝写理由）
+
+| 维度 | codex | opencode | grok-build | code888选择 |
+|------|-------|----------|------------|-------------|
+| 借鉴 | `codex-rs/state/src/audit.rs:20`只读审计行+`sqlite_tests.rs`池化（读审计与写分离）；`rollout` JSONL append-only与本仓events.jsonl同形 | `packages/core/src/event.ts:58/82-86/122/138-142/262-349` durable commit与新事件原子提交+seq单调+`replay/replayAll`序列失配拒（交接点原子性思想） | `xai-workflow/src/journal.rs`有界`Full`错+`Sequence/Divergence/UnsafeRestore`三校验（有界+坏行隔离思想） | 只借思想写hub指针注记：交接点原子提交、序列失配拒、有界满记数、坏行隔离；DB实现归hub，本仓环保持内存256+文件落轨不动 |
+| 拒绝 | sqlite状态库事务化串行整套搬运（理由：引擎侧D19拒sqlite不变；DB归hub外部，引擎不增db依赖） | EventV2 durable inbox整套搬运（理由：同上；引擎环为同形前置，不做第二存储） | journal文件直搬为引擎环持久化（理由：引擎审计环为内存前置，持久化真相为events.jsonl，不增第二落轨） | fallback：hub侧可选core sqlite/kv现货（bridge注记），不在本仓消费；server对照表不增db行 |
+| 旗舰理由 | 本仓差异化为零外部存储本地可算闭环（O1）+ 缺席Skip诚实harness（O2）；hub侧只给指针与判据，不重定义hub语义 | — | — | core边界：引擎侧零db门面；hub侧冻结物归codehub888 |
+
+三家均无90d留存策略实证（rg零命中），90d为hub运营策略，不硬抄。G轮填表纪律：三家都要看，无材料写N/A — 本节90d行即N/A+理由。
+
+## H3. 整改任务（问题→方案→验收一一对应；每刀含11要素）
+
+### H-T1 映射单源冻结（H-G1+H-G5，P0 docs-only）
+- 问题：映射三处写法均不全，背压措辞三处不统一。
+- 根因：同义三写，无单源句。
+- 目标形态：单源句 `connect/disconnect→access；reconnect/route/dedup/shed→route；issue/revoke为hub签发面无环来源` 三处同字；写接口统一为`同步/异步/批量/失败策略与引擎环交接点` + 读运维`按租户/时间查询+90d删除验证查询`。
+- 整改方案：`codeServer888.md` §13.3 :280补`route→route`自映射（`dedup/shed/reconnect/route→route`全枚举）；CONTRACT §9.4 :342 `余→route`展开为四形全枚举；`relay.audit.pas`头注与`RelayAuditHubCategory`注释零改（已全对，只作被引用单源实现）；背压一词统一（§13.1⑥保留或改写为失败策略，全文grep唯一口径）。
+- 涉及范围：`docs/plans/codeServer888.md` + `docs/server/CONTRACT.md`（文档2文件）。
+- API/架构调整：无（纯文档字面，不改公开API与环行为）。
+- 实现顺序：Wave1首刀（后继文档与门测注释的前置）。
+- 前置依赖：H-T0基线复核。
+- 测试与验证：`grep -rn 'connect/disconnect→access' docs/plans/codeServer888.md docs/server/CONTRACT.md`同字；`make docs-check`绿。
+- 性能要求：无。
+- 兼容性/迁移影响：无（字面收敛，门测行为零变）。
+- 完成标准：三处映射逐字一致 + 背压措辞全仓统一 + `docs-check`绿。
+
+### H-T2 DoD指针与命名对照冻结（H-G2+H-G3+H-G4，P0 docs-only）
+- 问题：§13.1a⑥只写映射；ROADMAP指针旧；双命名并存。
+- 根因：checklist聚焦门测名；状态行迁移未跟进；跨轮命名复用。
+- 目标形态：§13.1a⑥补后继指针半行；ROADMAP :1196指针改`§13.1-13.4`；主源补`M14-L5-⑥=R-series L5 ⑥=H-series本章`对照一行。
+- 整改方案：`codeServer888.md` :258表⑥格补`, 90d/写策略见§13.1⑥与§13.3（后继归hub冻结）`；`ROADMAP.md` :1196 `§12 L5行`改`§13.1-13.4`；主源§13头注补命名对照行；`remediation.md` R-T1⑥行不动（历史归档，只引用）。
+- 涉及范围：`docs/plans/codeServer888.md` + `docs/plans/ROADMAP.md`（文档2文件，与H-T1同改主源文件故同波内串行）。
+- API/架构调整：无。
+- 实现顺序：Wave1次刀（与H-T1同文件串行，先H-T1后本刀）。
+- 前置依赖：H-T1（同文件防冲突串行）。
+- 测试与验证：`grep -n '§13.1' docs/plans/ROADMAP.md`命中新指针；`make docs-check`绿。
+- 性能要求：无。
+- 兼容性/迁移影响：无。
+- 完成标准：指针与命名三处落盘 + `docs-check`绿。
+
+### H-T3 发射语义冻结与白名单看守（H-G6+H-G7+H-G11，P1 docs+门测注释）
+- 问题：两形零发射、`RecordLocalShed`零产品调用、daemon shed未接记数易被误读为遗漏。
+- 根因：载荷转发后继归入①，link本刀只保活；D3纯面先行调用未接；§13文档-only纪律下不强制接线。
+- 目标形态：书面冻结`两形保留、发射随①后继` + `帧体/记数分工` + `未知串no-op`；门测白名单声明现发射值集合。
+- 整改方案：主源§13.4尾 + CONTRACT §9.4 shed行补三句（`rakRoute/rakShed`发射随①载荷转发后继；`RecordLocalShed`为纯面调用约定，本章不接线；daemon shed帧体与记数分工）；`test_http.lpr` gated6注释补`route/shed零发射设计如此`一行（零断言改动）；`test_daemon` C10白名单（现发射值==`['local-d37']`）保持，不新增断言。
+- 涉及范围：`docs/plans/codeServer888.md` + `docs/server/CONTRACT.md` + `tests/server/test_http.lpr`注释一行。
+- API/架构调整：无（不新增发射点，不改函数签名）。
+- 实现顺序：Wave2（前置H-T1/H-T2文档冻结）。
+- 前置依赖：H-T1、H-T2。
+- 测试与验证：`grep -rn 'RecordLocalShed' src tests/server/test_http.lpr`仍仅门测直调+定义；`NEXTPAS_CORE=... make test-server`绿（44+6 Skip口径不变）。
+- 性能要求：无新增emit，无预算变化。
+- 兼容性/迁移影响：无（行为零变）。
+- 完成标准：三句冻结落盘 + 白名单口径不变 + `test-server`绿。
+
+### H-T4 stats淘汰与均值语义冻结（H-G8，P1 docs-only）
+- 问题：驱逐与窗口未冻结，新旧胜不对称无理由。
+- 根因：§13.2自承随真桶冻结。
+- 目标形态：累计语义+`Reset`复位点+窗口后继+不对称理由三句。
+- 整改方案：主源§13.2尾补`64键满忽略新键+DroppedKeys、无驱逐、无窗口均值（累计，Reset为测试与运维复位点）；audit满丢最旧+DroppedOldest；不对称设计理由（stats保已有租户连续性，audit保近期可审），随真桶冻结`；CONTRACT §9.4 stats行引用该句，不复制。
+- 涉及范围：`docs/plans/codeServer888.md`（+CONTRACT引用半行）。
+- API/架构调整：无。
+- 实现顺序：Wave1末刀（与H-T1/H-T2同文件串行）。
+- 前置依赖：H-T1。
+- 测试与验证：`make docs-check`绿 + 本地闭环门测（键封顶+溢出记数）仍绿。
+- 性能要求：预算见H-T6，不新增。
+- 兼容性/迁移影响：无。
+- 完成标准：三句落盘 +Docs绿。
+
+### H-T5 gated6分工深化（H-G9，P1 门测注释+分工）
+- 问题：gated6与本地闭环六行重复，分工无字面。
+- 根因：重入脚手架只钉映射。
+- 目标形态：双处保留，分工字面化；gated6补hub注记引用。
+- 整改方案：`test_http.lpr` :2349-2352注释补`分工：映射复核归TestRelayLocalClosedLoop常绿，本用例为重入指针（缺席Skip）；issue/revoke无环来源见§13.3；溢出配对见pure/clip/closed-loop`；零断言改动（六行映射原样保留）；`focused-gate.md`口径行（:261）零改（50=44+6不变）。
+- 涉及范围：`tests/server/test_http.lpr`注释块（单文件）。
+- API/架构调整：无。
+- 实现顺序：Wave3（前置文档冻结）。
+- 前置依赖：H-T1、H-T2。
+- 测试与验证：`NEXTPAS_CORE=... make test-server`绿 + 缺席全Skip零加时（`CODE888_TEST_*`全缺席跑一遍）。
+- 性能要求：零加时（缺席Skip路径不建线程不拨号）。
+- 兼容性/迁移影响：无。
+- 完成标准：分工注释落盘 + 套件计数不变 + 缺席Skip绿。
+
+### H-T6 DB交接点指针冻结与hub借鉴注记（H-G10+H-O3，P1 docs-only）
+- 问题：交接清单缺可执行指针；三仓借鉴未落字。
+- 根因：DB权威归hub，本仓只留指针正确但清单缺。
+- 目标形态：归hub冻结物清单（表/字段/索引、写接口四件与环交接点、读运维两件、90d删除验证查询）+ 本仓交接点（环256+DroppedOldest、键64+DroppedKeys、映射单源句）+ 三仓借鉴四行。
+- 整改方案：主源§13.3尾补checklist指针（不定义schema/接口原文，只列冻结物名+`归codehub888冻结`）；补借鉴注记（opencode原子提交+失配拒、codex只读审计行、grok有界满错+坏行隔离，供hub参考）；`server`对照表不增db行；core sqlite/kv现货只作hub侧可选底座注记一句，不在本仓消费。
+- 涉及范围：`docs/plans/codeServer888.md`（单文件，与H-T1/H-T2/H-T4同文件串行，排本文件末刀）。
+- API/架构调整：无（不新增本仓接口，不引db门面）。
+- 实现顺序：Wave1末（同文件串行尾）。
+- 前置依赖：H-T1。
+- 测试与验证：`make docs-check`绿 + `grep -rn '归codehub888冻结' docs/plans/codeServer888.md`命中交接清单。
+- 性能要求：无。
+- 兼容性/迁移影响：无（hub侧实现后重入另刀，本章零耦合）。
+- 完成标准：清单与注记落盘 + 对照表零db行 + Docs绿。
+
+### H-T7 diag指针确认（守成，P2 只读）
+- 问题：`diag-coverage.md:24`是否需同步映射单源句。
+- 根因：指针纪律好，增量需确认。
+- 目标形态：现行指针已含映射+配对+转发分界，无需改字；只做确认记录。
+- 整改方案：只读核对，不改文件；若H-T1改字后指针仍有效则零改动，否则补半行引用。
+- 涉及范围：`docs/server/diag-coverage.md`（只读，缺席改动即零改）。
+- API/架构调整：无。
+- 实现顺序：Wave2（与H-T3并行，不同文件）。
+- 前置依赖：H-T1。
+- 测试与验证：门测归属`test_http`不变。
+- 性能要求：无。
+- 兼容性/迁移影响：无。
+- 完成标准：确认记录 + 零改动或半行引用 + Docs绿。
+
+### H-T8 预算与超越锁死（H-G12+H-O1+H-O2，P2 docs+门测零改）
+- 问题：有界成本无字面；超越项未显式锁死为⑥前置。
+- 根因：规模小未写预算。
+- 目标形态：预算句 + 配对可查锁死 + Skip harness锁死。
+- 整改方案：`relay.audit.pas`与`relay.stats.pas`头注各补预算半行（`单次emit O(256)前移上限/单次记数O(64)扫描/自锁短临界`；`*Reset`为测试与运维复位点已存在，只引用）；主源§13.3补`DroppedKeys/DroppedOldest配对可查为DB前置交接点`半行；Makefile透传与Skip口径零改。
+- 涉及范围：`src/code888.server.relay.audit.pas`头注 + `src/code888.server.relay.stats.pas`头注（注释2行，零代码改动）+ 主源半行。注释改动仍走`check-modules/docs-check`，不触发行为门。
+- API/架构调整：无（注释 only）。
+- 实现顺序：Wave2尾（与H-T3不同文件可并行，≤2）。
+- 前置依赖：H-T0。
+- 测试与验证：`NEXTPAS_CORE=... make test-server`绿；缺席Skip零加时。
+- 性能要求：预算即要求（256/64上限，短临界）。
+- 兼容性/迁移影响：无。
+- 完成标准：预算注释落盘 + 配对半行落盘 + 套件绿。
+
+## H4. 波次（依赖序；跨波串行；波内并行仅独立文件，≤2）
+
+```text
+Wave0 H-T0 基线复核（只读：git status/worktree list/pin/行号复核+H0定稿）
+  → Wave1 主源冻结串行（同文件 docs/plans/codeServer888.md）：H-T1 → H-T2 → H-T4 → H-T6
+  → Wave2 双lane并行：LaneA H-T3（主源+CONTRACT+test注释）∥ LaneB H-T8（src头注2行）+ H-T7只读确认（diag零改或半行）
+  → Wave3 门测分工（单刀）：H-T5（test_http注释，串行，前置Wave1）
+  → Wave4 H-T9 总验收（前置全部；同步ROADMAP §8与本章状态，作者授权后提交）
+```
+
+- 单模块纪律：主模块恒为`server`（文档指针）+ `tests/server`门测注释；`src`仅头注2行注释，零行为改动；core零改动不开worktree。
+- 同文件串行：Wave1四刀同改主源文件，严格串行；Wave2两lane文件集不交（LaneA主源/CONTRACT/test vs LaneB src头注），并发度2；Wave3单文件单刀。
+- 重型构建排队：`test-server`为重型（ppcx64全量编译），全机互斥单槽（`flock -n /tmp/grok-build-slot-1.lock`，同仓只占1槽；开工前`uptime; free -h`确认load低于nproc；`timeout 1200`；输出落`/tmp/`日志轮询，不刷屏）。
+
+## H5. 覆盖矩阵（问题→任务→验收；无遗漏）
+
+| 问题 | 任务 | 验收 |
+|---|---|---|
+| H-G1映射不全 | H-T1 | 三处同字 + docs-check绿 |
+| H-G2 checklist缩水 | H-T2 | 后继指针半行 + docs-check绿 |
+| H-G3 ROADMAP指针旧 | H-T2 | 新指针命中 + docs-check绿 |
+| H-G4双命名 | H-T2 | 对照一行 + docs-check绿 |
+| H-G5措辞不统一 | H-T1 | 全仓统一 + grep唯一 + docs-check绿 |
+| H-G6两形零发射 | H-T3 | 三句冻结 + 白名单不变 + test-server绿 |
+| H-G7 RecordLocalShed零调用 | H-T3 | 分工冻结 + grep仍仅门测直调 + test-server绿 |
+| H-G8无驱逐无窗口 | H-T4 | 三句落盘 + 本地闭环仍绿 |
+| H-G9 gated6浅重复 | H-T5 | 分工注释 + 计数不变 + 缺席Skip绿 |
+| H-G10交接点空 | H-T6 | 清单+注记 + 零db行 + docs-check绿 |
+| H-G11守成合规 | H-T3看守 | 白名单不变 + test-server绿 |
+| H-G12预算未书面 | H-T8 | 预算注释 + 配对半行 + 套件绿 |
+| H-O1本地闭环 | H-T8 | 配对锁死 + 套件绿 |
+| H-O2 Skip harness | H-T5/H-T8 | 缺席Skip零加时 + 计数不变 |
+| H-O3 hub借鉴 | H-T6 | 注记落盘，不实现DB |
+
+## H6. 最终验收流程（严格可执行；每步记录通过/失败/跳过三数，红即停）
+
+```sh
+git status --porcelain && git log --oneline -5 && git worktree list
+uptime; free -h
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-modules && NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-duplication && make docs-check
+flock -n /tmp/grok-build-slot-1.lock -c 'timeout 1200 make test-server'
+CODE888_TEST_HUB_URL= CODE888_TEST_CROSS_HOST= CODE888_TEST_QUIC_FACADE= CODE888_TEST_CHAOS= CODE888_TEST_TENANT_SCALE= CODE888_TEST_AUDIT_DB= flock -n /tmp/grok-build-slot-1.lock -c 'timeout 1200 make test-server'
+git status --porcelain && git worktree list
+```
+
+- 断言：`check-modules/check-duplication/docs-check`绿；`test-server`六套件绿且`test_http`保持50注册=44通过+6跳过；全缺席第二遍零加时（Skip六项）；`grep -rn 'connect/disconnect→access' docs/plans/codeServer888.md docs/server/CONTRACT.md`同字；`grep -rn '归codehub888冻结' docs/plans/codeServer888.md`命中交接清单；`grep -rn 'RecordLocalShed' src`仍仅定义+实现+门测直调。
+- 全绿后同步`ROADMAP §8`与本章状态，作者显式授权后提交（`docs(server): …`单模块提交；分支删除等待用户确认，不自行remove主仓worktree）。
+
+## 附录 H-A 三仓锚点（引用不搬运）
+
+- codex：`codex-rs/state/src/audit.rs:20`只读审计行 + `sqlite_tests.rs:13-19`池化 + `rollout/src/lib.rs:52-77` JSONL解码；无90d留存（rg零命中，N/A+理由）。
+- opencode：`packages/core/src/event.ts:58/82-86/122/138-142/262-349` durable commit原子+seq单调+replay失配拒；`effect-sqlite-node`底座；无90d留存N/A。
+- grok-build：`crates/codegen/xai-workflow/src/journal.rs`有界`Full`+`Sequence/Divergence/UnsafeRestore`校验；`xai-grok-session-search/fts.rs` FTS与本目标正交，拒。
+- 本仓冻结：bridge §4 server行不增db + `codeServer888.md` §13 + `server/CONTRACT.md` §9.4 + `diag-coverage.md:24` + `config/CONTRACT.md` §19。
+
+## 附录 H-B 审查记录（3轮+并发优化，落盘前已执行，受影响部分已修复）
+
+- 完整性审查：H-G1-G12/H-O1-O3逐行对H3/H5。初稿遗漏已修复：① H-G5背压措辞无归属（现归H-T1）；② H-G11守成项无看守（现归H-T3白名单）；③ H-T7 diag指针悬空（现明确只读确认，零改或半行）；④ 90d查询指针无任务（现归H-T6读运维两件）。
+- 一致性审查：初稿H-T3与H-T1并行（同改主源/CONTRACT）→ 改Wave1→Wave2串行；初稿daemon shed接线（产品行为变更，违§13文档-only）→ 改书面分工冻结+后继条件；初稿新增sqlite门面消费（违server对照表+D19）→ 改hub侧可选注记，本仓零db行；初稿gated6加断言（与本地闭环重复）→ 改注释分工零断言改动；编号`H-*`与旧`R-T1⑥`冲突 → 主源对照一行消歧，不改旧章。
+- 可执行性审查：每刀修改对象到文件/函数/行级；验证命令均为现存`Makefile/scripts`目标（`check-modules/check-duplication/docs-check/test-server`）；完成标准均为可断言谓词（grep同字+门测计数+Skip零加时）；`test-server`重型排队单槽+`timeout 1200`+`flock -n`有界，不裸wait；src仅头注2行注释，不触发行为回归。
+- 并发优化：Wave1同文件串行（防冲突）；Wave2双lane文件集不交并发度2；Wave3单刀串行。总并发度≤2，读多写少，写任务窄并发。core零改动不开worktree。
+
+本章为M14-L5-⑥最终版本，无已知遗漏、冲突或无法执行项，可直接按波执行。

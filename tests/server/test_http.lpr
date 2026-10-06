@@ -2348,7 +2348,9 @@ end;
 
 { ⑥ hub 审计 DB 落盘：CODE888_TEST_AUDIT_DB 在场即断言六环→四类映射
   （DB 实现归 codehub888，本仓只验映射）；缺席 Skip。
-  L-TF⑥ 注记：issue/revoke 为 hub 侧签发面，无环来源（见 §13.3）；
+  分工（冻结 H-T5）：映射复核归 TestRelayLocalClosedLoop 常绿，本用例为重入指针；
+  route/shed 零发射设计如此（发射随①后继）；溢出配对见 pure/clip/closed-loop。
+  H-TF⑥ 注记：issue/revoke 为 hub 侧签发面，无环来源（见 §13.3）；
   落盘 + 90d 留存 + 写失败/背压/批策略列后继，见 §13.1⑥。 }
 procedure TestReentryAuditDbMapping;
 begin
