@@ -35,7 +35,7 @@
 
 ---
 
-## 2. Pin 测试（`make test-version` 17 条目）
+## 2. Pin 测试（`make test-version` 19 条目）
 
 | 条目 | 钉住内容 | 对应 CONTRACT |
 |------|----------|---------------|
@@ -56,6 +56,8 @@
 | theme modal | eps/对比度下限/动作数/框线字形 | §2 |
 | workflow quant pins | K11/K14 常量护栏与 rollout | §2 |
 | file pane caps pins (FM-G/FM-F) | 预览 32 行/行 32KiB/拍平 100K + 全正 | §2 |
+| turn pool cap pin (D-T2) | turn 池帽 8 + 正数 | §2 |
+| memo quota pins (M-memo) | 备忘录版 1/64KiB/1000 条 + 全正 | §2 |
 
 ---
 

@@ -181,6 +181,16 @@ begin
   CheckTrue(CODE888_TURN_POOL_CAP > 0, 'turn pool cap positive');
 end;
 
+procedure TestMemoPins;
+begin
+  { M-memo 备忘录配额单源 pin（tui.memo kMemo* 直引；改值先改 pin，见 version CONTRACT §5） }
+  CheckTrue(CODE888_TUI_MEMO_VERSION = 1, 'memo version 1');
+  CheckTrue(CODE888_TUI_MEMO_MAX_BYTES = 65536, 'memo max 64KiB');
+  CheckTrue(CODE888_TUI_MEMO_MAX_COUNT = 1000, 'memo max 1000');
+  CheckTrue((CODE888_TUI_MEMO_MAX_BYTES > 0) and
+    (CODE888_TUI_MEMO_MAX_COUNT > 0), 'memo caps positive');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -203,5 +213,6 @@ begin
   T.Test('workflow quant pins', @TestWorkflowQuantPins);
   T.Test('file pane caps pins (FM-G/FM-F)', @TestFilePanePins);
   T.Test('turn pool cap pin (D-T2)', @TestTurnPoolCapPin);
+  T.Test('memo quota pins (M-memo)', @TestMemoPins);
   if not T.Run then Halt(1);
 end.
