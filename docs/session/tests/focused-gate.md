@@ -126,7 +126,7 @@
 - `sh scripts/check-modules.sh` exit 0（含 W2 三守卫：S2 层环、C1 写侧、S20 单入口 + W7 `ListSessions/FtsShouldUseIndex` TUI 面断言）
 - 写侧 `WriteFileText` 在 `session.index`/`session.checkpoint` 零命中（派生缓存全 `WriteAtomic`）
 - `docs-check` exit 0；`type Session = record` 字面在 `docs/session/` 实现文档零命中（仅本行自指）
-- shard 头注 132→141 已过期（`scripts/run-session-shards.sh` 头注，session 外范围本任务不动）；现行 `grep -c "T.Test("`=156，权威数见 `make test-session` 输出，总数断言见 `gen-test-count`
+- shard 头注 132→141 已过期（`scripts/run-session-shards.sh` 头注，session 外范围本任务不动）；现行 `grep -c "T.Test("`=156，权威数见 `make test-session` 输出，总数断言见 `gen-test-count``
 
 ## 4. 收尾复跑
 
