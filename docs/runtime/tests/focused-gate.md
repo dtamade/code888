@@ -213,6 +213,26 @@
 | TC-SCHED-019 turn lane queue/reject | 小帽 2 跑 + 2 排，第 5 个具名拒绝 |
 | TC-SCHED-020 turn fits C9 tiers | 默认 8 跑 + 128 排装下 C9 两档（136 ≥ 128，第 137 个才拒绝；全局 144 不先挡 turn） |
 | TC-SCHED-021 turn gate tryenter/leave | turn 小帽占位/拒绝具名/Leave 后恢复 |
+| TC-SCHED-022 exec admit multiplies RAM (L6) | `(running+1)×memMb ≤ RAM×60%` 纯判定；超预算排队/具名 shed |
+| TC-SCHED-023 exec admit falls back to count caps (L6) | 未配帽/未知 RAM 守旧 D37 4/16 计数帽 |
+| TC-SCHED-024 exec ram bytes live (L6) | `SchedExecRamBytes` 经 core `os.procinfo` 只读活读 |
+| TC-SCHED-025 effective mem admission (E) | 有效 MB 单源（0→512，界内原样，界外透传）+ 拒因快照前缀稳定 |
+| TC-SCHED-026 pool registry single source (目标8) | 默认经表建池；直建仅建表失败兜底 |
+| TC-SCHED-027 pool same-name recap rebuilds (目标8) | 同名异上限释放旧引用按新上限重建 |
+| TC-SCHED-028 pool length class frozen (目标8) | 同名异长度类复用即抛错（fail-closed） |
+| TC-SCHED-029 pool snap three metrics (目标8/D-T6) | 快照 started/pending/peak 三指标 |
+| TC-SCHED-030 pool registry edge guards (目标8) | 空名抛/负值钳零/Missing 释放 no-op |
+| TC-SCHED-031 tool table maps all sides (D-T1) | 全表 SideEffect→通道映射矩阵无遗漏 |
+| TC-SCHED-032 filelane exec uses exec lane (D-T1) | exec 工具占 exec 通道位（非 file 桶） |
+| TC-SCHED-033 filelane gate full refuses (D-T1) | 通道门满具名拒绝，不进路径锁 |
+| TC-SCHED-034 filelane path refusal returns seat (D-T1) | 路径拒绝归还已占通道位，无席位泄漏 |
+| TC-SCHED-035 turn pool cap single source (D-T2) | `TurnCaps.MaxRunning` 恒等于 `CODE888_TURN_POOL_CAP` |
+| TC-SCHED-036 normalize clamps zero (D-T8) | 运行帽 `<=0` 钳 `1`，排队帽 `<0` 钳 `0` |
+| TC-SCHED-037 enter timed measures wait (D-T8) | `EnterTimed` 返回排队等待毫秒数，只观测不改判定 |
+| TC-SCHED-038 cancel tombstone (D-T8) | 有界 8192；`Close` 后注册即取消；出生即咨询 |
+| TC-SCHED-039 live caps pair (Q-T5) | `RunningCap/QueuedCap` 同锁同源配对读 |
+| TC-SCHED-040 sched pool snapshot all (Q-T5) | 门快照 + 通道快照 + 注册表一屏聚合；nil 即零值无抛 |
+| TC-SCHED-041 net media lane contention (Q-T5) | net/media 通道争用排队/拒绝具名 |
 | TC-JOB-GATE-001 gate slot | 后台启动占 1 席位；WaitJob 落轨后归零 |
 | TC-JOB-GATE-002 gate full rejects | 门满具名 agent 拒绝 |
 | TC-JOB-GATE-003 table and gate distinct | 表满与门满两道独立拒绝（表优先 job table full） |
@@ -327,8 +347,8 @@
 | 错误处理 | TC-ERR | 4 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| 调度策略 | TC-SCHED | 21 | P0 |
-| **合计** | — | **58** | — |
+| 调度策略 | TC-SCHED | 41 | P0 |
+| **合计** | — | **78** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
@@ -353,6 +373,10 @@
 | CONTRACT §3.8 E1 门与接线 | TC-SCHED-010..015（test_sched：占位峰值/排队唤醒/队列满具名/取消超时/50 并发峰值/共享门） |
 | CONTRACT §3.8 K79 跨通道 | TC-SCHED-016（test_sched：排队深度≠运行占用，跨通道排队不挡运行位） |
 | CONTRACT §3.8 L6/E4 通道 | TC-SCHED-017..021（test_sched：meta 对齐 + turn 冻结/小帽/装下 C9/门占位释放） |
+| CONTRACT §3.8 L6 exec 乘法/E-effective | TC-SCHED-022..025（test_sched：RAM 乘法准入/计数帽回落/活读 + 有效 MB 准入） |
+| CONTRACT §3.8 目标8池单源 | TC-SCHED-026..030（test_sched：注册表单源/同名重建/长度冻结/三指标/边缘守卫） |
+| CONTRACT §3.8.1 D 章 T1/T2/T8 | TC-SCHED-031..038（test_sched：全表映射/exec 占位/门满拒绝/路径归还 + 池帽单源 + 钳制/计时/tombstone） |
+| CONTRACT §3.8 Q-T5 活帽/聚合 | TC-SCHED-039..041（test_sched：活帽配对/一屏聚合/net-media 竞争） |
 | CONTRACT §3.8 E2 后台接线 | TC-JOB-GATE-001..004（test_jobs：占位落轨释/门满具名/表门两道/双注册表共享门） |
 | CONTRACT §3.8 E3 文件 lane | TC-JOB-GATE-005（test_jobs：turn 双门贯通读+双席位归零） |
 

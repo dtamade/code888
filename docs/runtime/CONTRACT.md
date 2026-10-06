@@ -115,8 +115,10 @@ function GetState: SessionSnapshot;
 >（稳定集；提交即落审计事件，消息本体取用时 `RecordMessage` 落盘，无二次事件）。
 > 语义：提交即落 steered 事件（意图 durable）；取消保留未取用；
 > 重启（簇重建）丢弃未取用（审计事件保留意图）；空文本拒收
->（`EClusterRuntimeError`）。门测：新 `tests/runtime/test_steer.lpr` 8 用例 +
-> protocol 稳定集 +1。对照 codex TurnInputMode（借路由语义，拒 mailbox 跨会话）
+>（`EClusterRuntimeError`）。门测：`tests/runtime/test_steer.lpr` **16 用例**
+>（刀 5 基线 8：盒 FIFO/满丢最旧/目标串/取用落盘/空拒收/stNext 排队/轮次重定向/
+> 取消保留 + K2 小接口/K2.3 有界 parity/窄面 8+5/H-E 许可门/L6 限额覆盖/
+> E 沙箱缺省·引擎 OOM 一次·配额覆盖 8 增量）+ protocol 稳定集 +1。对照 codex TurnInputMode（借路由语义，拒 mailbox 跨会话）
 > + opencode 保留语义 + grok 取消三态。
 
 ### 3.2 子代理团队（Wave 2 刀 6）
@@ -167,8 +169,9 @@ function GetState: SessionSnapshot;
   预算/重试事件/审批读写经 team 锁；stream observer 并发回调由 TUI 桥
   锁串行（`TRuntimeBridge.AppendStreamDelta`）。`run_agent` 的
   `AgentCap.Parallel = False` 元数据暂未翻转（tools 模块触碰，同上留待后刀）。
-- 门测：`tests/runtime/test_team.lpr` **24 用例**（纯函数 3 + opts 5 +
-  调度 5 + turn 接线 2 + K5.3 登记簿锤炼 1 + E-series T-E2 OOM 双路 5：
+- 门测：`tests/runtime/test_team.lpr` **26 用例**（纯函数 3 + opts 5 +
+  调度 10（基线 5：装配验证/并行重叠/等待超时/中断/发送 + D-T6 池三指标 +
+  D-T8 先到取消 + Q-T2 默认共享 + Q-T5 有界等待 + 销毁释条目） + turn 接线 2 + K5.3 登记簿锤炼 1 + E-series T-E2 OOM 双路 5：
   嵌套窄槽 MB==512 / 嵌套胖槽回落 MB==512 / 嵌套 hook-before-truncate /
   turn 主路 MB==512 / turn hook-before-tool_result；并行重叠以 300ms 睡眠/550ms 线证明）。
 - **纯种子叶拆分**：`code888.runtime.subagent.seeds` 拥有纯实现
@@ -203,8 +206,8 @@ function GetState: SessionSnapshot;
 - **线程**：注册表锁守卫；锁序恒为注册表锁 → session 锁；`WaitJob`
   锁外等待（成员回填只取 team 锁）；析构先中断再 `Shutdown`（调用方应
   先等待，否则阻塞至成员退出）。
-- 门测：`tests/runtime/test_jobs.lpr` **20 用例**（D32 基线 13 + E2 四 + E3 一 +
-  截帽/turn 接线/K6.4 增量；构成明细见 §3.8 E3 门测块）；protocol 稳定集 +2（`job_started/finished`，§2.9.1 登记）。
+- 门测：`tests/runtime/test_jobs.lpr` **21 用例**（D32 九项 + E2 四项 + E3 一项 +
+  截帽/turn 接线四项 + K6.4 两项 + D-T4 门拒绝审计一项；构成明细见 §3.8 E3 门测块）；protocol 稳定集 +2（`job_started/finished`，§2.9.1 登记）。
 - **跨模块说明**：`EK_JOB_*` 常量与稳定集注册落在 protocol 模块（2 行
   additive，系 protocol CONTRACT §2.9.1 明示的扩类流程；knife 5 的
   `user_message_steered` 表行一并补齐）。
@@ -373,17 +376,19 @@ function GetState: SessionSnapshot;
   filelane/scAgent 槽亦安全；嵌套路走进程共享门，per-runtime 门拦不住
   跨会话并发）。stub 宿主门=nil 时纯判定守旧 + 跳过占位（`test_steer/
   subagent_fake/TK78` 桩语义）。
-- 门测：`tests/runtime/test_sched.lpr` **37 用例**
+- 门测：`tests/runtime/test_sched.lpr` **41 用例**
  （D37 九项：默认钉死 + 映射矩阵 + 放行 + agent 通道排队/拒绝 +
   通道排队/拒绝 + 全局优先 + 同路径串行 + 50 agent 进 8 跑 42 排；
   E1 六项：占位峰值 + 排队唤醒 + 队列满具名拒绝 + 取消/超时 +
   50 并发峰值 + 双 runtime 共享门；K79 一项：跨通道排队不挡运行位；
-  L6 四项：meta 8/48 对齐 + exec 乘法准入 + 计数帽回落 + RAM 活读；E4 四项：turn 帽冻结 + 小帽排队拒绝 +
+  L6 四项：meta 8/48 对齐 + exec 乘法准入 + 计数帽回落 + RAM 活读；
+  E-effective 一项：有效 MB 准入 + 快照拒绝；E4 四项：turn 帽冻结 + 小帽排队拒绝 +
   默认装下 C9 两档 + 门占位释放；
   目标8五项：池注册表单源 + 同名复用重建 + 长度类冻结 + 快照三指标 + 注册表边缘守卫；
   D 章八项：全表映射矩阵（D-T1）+ exec 通道占位（D-T1）+ 门满拒绝（D-T1）+
   路径拒绝归还席位（D-T1）+
-  池帽单源（D-T2）+ 限额钳制（D-T8）+ 计时准入（D-T8）+ 取消 tombstone（D-T8））；
+  池帽单源（D-T2）+ 限额钳制（D-T8）+ 计时准入（D-T8）+ 取消 tombstone（D-T8）；
+  Q-T5 三项：活帽配对 + 一屏聚合 + net/media 竞争）；
   `tests/runtime/test_jobs.lpr` **21 用例**（D32 九项：key 严格判定 +
   启动/等待/超时/取消/转前台/回注幂等/表满/未知；E2 四项：占位/落轨释 +
   门满具名 + 表门两道独立 + 双注册表共享门；E3 一项：turn 文件 lane
