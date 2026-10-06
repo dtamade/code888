@@ -15,6 +15,7 @@ uses
   nextpas.core.time,
   nextpas.core.time.base,
   nextpas.core.text.conv,
+  nextpas.core.text.utf8,
   nextpas.core.thread,
   nextpas.core.thread.pool,
   nextpas.core.sync,
@@ -805,6 +806,9 @@ begin
     CheckEqual(2, Length(F), 'two foreign');
     CheckTrue(Pos('…', F[0].Title) > 0, 'title truncated');
     CheckTrue(Length(F[0].Title) <= 76, 'truncation bounded');
+    { L3/T7 收敛：presence 截面冻结（ASCII 安全；多字节有效性不断言，
+      以 superset 80ch 为准）。本断言只钉既有输入截断后仍为合法 UTF-8。 }
+    CheckTrue(UTF8IsValid(PByte(PAnsiChar(F[0].Title)), SizeUInt(Length(F[0].Title))), 'truncated title stays valid UTF-8');
     CheckTrue(F[0].Id <> '', 'id carried');
     CheckTrue(F[0].UpdatedAt <> '', 'updated carried');
     F := ForeignSessions(Home, WKey, 'DEPLOY', 0);
