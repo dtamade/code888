@@ -66,7 +66,7 @@ K11 补充：`runtime.workflow` 登记为 L3（编排子域），`layer()` 仍�
 
 复现：`sh scripts/check-modules.sh`（即 `make check-modules`）须 `exit 0`。
 
-- 现状 `src/` 172 单元前缀全命中 0-4，无 `UNKNOWN-LAYER`；`promptlib(4)→tools(2)`、`tui(4)→promptlib(4)`、`各层→version(1)`、`tui.tree.tokens(4)→version(1)` 均非反向；`protocol` 零出站；`shared*` 预留后 `shared.tokens`/`shared.jsonscalar` 不触发 `UNKNOWN-DEP`。
+- 现状 `src/` 248 单元（2026-10-07 实测 `ls src/*.pas | wc -l`）前缀全命中 0-4，无 `UNKNOWN-LAYER`；`promptlib(4)→tools(2)`、`tui(4)→promptlib(4)`、`各层→version(1)`、`tui.tree.tokens(4)→version(1)` 均非反向；`protocol` 零出站；`shared*` 预留后 `shared.tokens`/`shared.jsonscalar` 不触发 `UNKNOWN-DEP`。
 - 本任务仅改守护注释/映射与文档零热路径，性能零影响；脚本 `set -u` + `fail` 旗 + 全量遍历资源路径不变，无新增异常分支。
 
 ## 7. 附录：RTL_EXEMPT 清单与审批口径
@@ -79,4 +79,5 @@ K11 补充：`runtime.workflow` 登记为 L3（编排子域），`layer()` 仍�
 ## 8. 计时基线
 
 - 基线：`2026-09-24`，`sh scripts/check-modules.sh` → `exit 0`，`172` 单元（Plan 旧断言 169 已过时，见 `grok-build-baseline.md` §0），耗时约 `15.2s`（`verify/timing-baseline.txt` 实测 15.196s，复测 15.306s +0.7%）。
+- 现状注记（2026-10-07）：`src/` 现 248 单元，15.2s 计时基线待复测（§6 现状数已同步，§8 历史行冻结）。
 - 复测：`time sh scripts/check-modules.sh`；劣化≤20% 为通过口径。
