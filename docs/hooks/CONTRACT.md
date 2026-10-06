@@ -56,7 +56,7 @@ function DeregisterHook(id: HookId): void
 
 ### 3.2 外部执行器（已落地，2026-08-15）
 
-> **状态**：`落地`——实现 + 门测 6 项全绿（test_hooks 24→30）；激活条件 1/2 均已满足（module-registry 审查结论与门测见 [EXECUTOR.md](./EXECUTOR.md)）。
+> **状态**：`落地`——实现 + 门测 45 项全绿（test_hooks 24→30→45；落地时 EXEC-* 6 项，现行含 K105/B81/B122/K5.3/S6 增量）；激活条件 1/2 均已满足（module-registry 审查结论与门测见 [EXECUTOR.md](./EXECUTOR.md)）。
 > **动机**：同步核（§3.1）的「回调快速返回」君子协定对慢回调（网络审计、跨进程插件协议）不友好；三家对照均有回调外置形态（见下）。
 > **定位**：可选投递目标，不改变同步核；未设置时行为与现状完全一致（向后兼容，#3a）。
 
@@ -102,7 +102,7 @@ procedure SetExternalExecutor(AExecutor: THookExecutor);
 激活条件（实现本小节时须全部满足，2026-08-15 已达成）：
 
 1. ✅ **module-registry 审查**：调度单元 = `nextpas.core.thread`（同步原语：平台线程 + 同步 channel + 有界等待），**非** `core.async`（事件循环，等待皆回调式，主线程无法同步等 gate 结果）；registry hooks 行已更新。
-2. ✅ 本小节「PREVIEW → 落地」：CONTRACT 版本升格（本文件）+ ROADMAP §8 登记 + 门测 6 项（EXEC-ORDER / EXEC-GATE block+stop / EXEC-TIMEOUT / EXEC-DISPATCH / EXEC-SHUTDOWN）。
+2. ✅ 本小节「PREVIEW → 落地」：CONTRACT 版本升格（本文件）+ ROADMAP §8 登记 + 门测 6 项（EXEC-ORDER / EXEC-GATE block+stop / EXEC-TIMEOUT / EXEC-DISPATCH / EXEC-SHUTDOWN）（2026-08-15 落地口径；现行 45 项全绿，见 focused-gate 计数口径）。
 
 ### 3.3 中断事件（M10 S6 落地）
 

@@ -116,7 +116,7 @@ Fire(AType, AEv, ASession):
 
 ## 5. 门测清单（激活条件 2）
 
-新增 `tests/phase1/test_hooks_executor.pas`（并入 test-hooks 目标）：
+新增 EXEC-*（并入 `tests/phase1/test_hooks.lpr` test-hooks 目标；落地时 5 项，文件名单源 `test_hooks.lpr`，无独立 `test_hooks_executor.pas`）：
 
 | 用例 | 覆盖 |
 |------|------|
@@ -125,6 +125,10 @@ Fire(AType, AEv, ASession):
 | EXEC-TIMEOUT | gate 超时（不响应）→ Fire 返回 hfrBlocked（fail-closed 有界） |
 | EXEC-DISPATCH-FAILURE | 投递失败（队列满/Shutdown 后）→ gate = hfrBlocked、observe 丢弃不崩 |
 | EXEC-SHUTDOWN | Shutdown 排空 + 之后不再投递 + join 干净返回 |
+| EXEC-CAPACITY（B21） | 容量 `<1` 构造期抛错（fail-fast） |
+| EXEC-GATE-OVERFLOW（B21） | 荒谬超时不投递直接 `hfrBlocked`（fail-closed） |
+| EXEC-TIMEOUT-DEFAULT（B21） | 构造超时 `≤0` 回落默认 5000ms |
+| K105/B81/B122/K5.3/S6 | 超时分级 5s/600s + 命令门 + 拒文/载荷单源 + burst FIFO + 中断门（见 focused-gate 覆盖对照） |
 
 ## 6. 试点接线
 
@@ -137,7 +141,7 @@ CONTRACT §3.2 对照表已定 code888 选择（同步核冻结 + 可选执行�
 ## 8. 验收
 
 - ✅ `make check-modules`（54 单元全绿，executor 依赖方向合规：hooks→core.thread）。
-- ✅ `make test-hooks` 30 绿（原 24 + EXEC-* 6 项）；全量 13 目标/33 套件绿。
+- ✅ `make test-hooks` 45 绿（落地时 30 = 原 24 + EXEC-* 6 项；现行 45，含 K105/B81/B122/K5.3/S6 增量）；全量 13 目标/33 套件绿（2026-08-15 落地口径，现行以 gen-test-count 为准）。
 - ✅ `make docs-check` 绿。
 - ✅ ROADMAP §8 登记；CONTRACT §3.2「PREVIEW → 落地」版本升格；module-registry hooks 行更新（调度单元=core.thread）。
 
