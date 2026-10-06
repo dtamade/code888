@@ -1353,6 +1353,16 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
  （daemon-backed 取数 + 缺席回退 + 硬错禁回退）+ `test_session`
   `uds snapshot error map`（置错行/清错行）。
 
+## 41. P1-04 core.git 直引口径裁决（2026-10-07；§40.1 后追加，只增不改旧节）
+
+> 背景：`docs/module-registry.md` tui 行写“经 `workspace/git` 包装 + `core.git` 仅 review 恢复经包装”，`bridge §4` 同口径；`scripts/check-modules.sh` `core_denied(git)` 未禁 tui（脚本绿），属文档严于脚本。本节冻结直引点清单与对齐声明；**不改** registry/bridge/脚本（共享契约，收编提案走后继任务）。
+
+- 直引点清单（2026-10-07 实测）：
+  - `src/code888.tui.runtimeport.pas:33` `interface uses nextpas.core.git.intf`（类型面，仅句柄类型；同文件 `226-227` 体-only `git.base/factory` + `234` 经 `code888.workspace.git` 包装取仓）。
+  - `src/code888.tui.launch.pas:81` 体-only `nextpas.core.git`（实现内部，未扩散为正式 git 写路径）。
+- 对齐声明：`interface` 仅 `git.intf` 类型面（与 `fs.base TDirEntryArray` 同类必需面）；实现经 `workspace/git` 包装取仓 + `core.git` 薄适配；`launch` 体-only 未入 `interface`。与 registry 白名单对齐，无扩散，不修代码与共享契约。
+- 后继入口：若 `launch` 体-only 移入 `interface` 即扩散（届时收编经包装或补白名单）；删键/收编走后继任务，本轮不动。
+
 ---
 
 本文件作为 tui 层稳定契约。
