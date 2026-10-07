@@ -3133,7 +3133,10 @@ var
 begin
   L := TcpListen(AAddr, APort);
   { L5 出站 link：缺席即 Start/Stop 双无操作，入站循环行为不变。
-    Transport 随 config hub.transport（nil 即 auto；落定由 link 侧算）。 }
+    Transport 随 config hub.transport（nil 即 auto；落定由 link 侧算）。
+    CALLER MUST GATE：库直调前先调 RelayTransportGate(Transport,
+    QuicFacadeAvailable)（规格见 bridge §4.2）；CLI 进程入口门在
+    cli.serverops（拒即退出码 3），本过程签名/wire/行为零变。 }
   LRelay := ResolveRelayOutbound(AHubUrl, AHubTicket, ATenant);
   if ACfg <> nil then
     LRelay.Transport := ACfg.GetStr('hub.transport', 'auto')
@@ -3156,6 +3159,8 @@ var
   LRelay: TRelayLinkConfig;
 begin
   L := UnixListen(AUdsPath);
+  { CALLER MUST GATE（同 TCP 入口）：直调前先调 RelayTransportGate(Transport,
+    QuicFacadeAvailable)（bridge §4.2）；CLI 门在 serverops，本过程零变。 }
   LRelay := ResolveRelayOutbound(AHubUrl, AHubTicket, ATenant);
   if ACfg <> nil then
     LRelay.Transport := ACfg.GetStr('hub.transport', 'auto')

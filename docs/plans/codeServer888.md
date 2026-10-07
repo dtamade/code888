@@ -81,7 +81,7 @@ flowchart LR
 | 本地 | 健康检查 | HTTP `healthz / readyz`，同端口嗅探 |
 | 远端 `hub.transport=auto` | 开发机到 hub | 默认 WSS：443 穿透最稳，心跳 + 指数退避，cursor 续传；出站唯一 `server.relay.dial` 经 `ConnectWebSocket` facade，禁 `http.impl.*`/QUIC 直连；QUIC 可用再议 |
 | 远端 `hub.transport=wss` | 开发机到 hub | 显式锁定 WSS，长连接常驻 |
-| 远端 `hub.transport=quic` | 开发机到 hub | 后继 opt-in：失败回落 WSS；core 门面未到前不进默认路径 |
+| 远端 `hub.transport=quic` | 开发机到 hub | 后继 opt-in：无门面即启动拒（退出码 3），不静默回落；core 门面未到前不进默认路径（Transport 仅统计/审计键用） |
 | 远端 `hub.transport=tcp` | 局域网自托管 | 仅限局域网，不进公网默认 |
 | 远端 | 浏览器到 hub | WSS 优先，WebTransport 后继 |
 
@@ -213,11 +213,11 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 * L1 只读面：TUI 经 UDS 跑通列表、快照、订阅（门测 `test-server` 内 `test_rpc`/`test_superset`/`test_daemon d uds wired pollfollow` + `test-tui` 内 `test_tui_session`（D-UDS-L1 收尾：+ `uds snapshot error map` + `test_loop d uds 接线四例`）；手动 `control/ping` + HTTP `/readyz` + `session list`）。
 * L2 短命令 RPC（`session list` + `export` 已落地 2026-10-03：`cli` 经 UDS 连 daemon 发 `state/get` 列表形 + `control/status` 快照形 + `session/export` 导出形，通道件 `server.udsrpc` RPC 优先本地兜底，daemon 列表内存 + 磁盘合并 64 帽；`session state` 已落地 2026-10-03：`state/get` 单快照形 RPC 优先本地兜底，daemon 侧内存缺席按磁盘真相加载、磁盘缺席 `-32602 unknown session` 且永不创建会话，CLI 缺席映退出码 1；`permission rules` 已落地 2026-10-03：`code888/permission/rules` 无参只读查 daemon 生效档位（`{"rules":行协议}`，与本地形同源 `ExportPermRules`），CLI 无 override 旗时 RPC 优先（连上后硬错映退出 2）、override 旗在场走本地、缺席回退本地）；`analyze` 已切（L2-A，2026-10-05：bare + plain RPC 优先经 UDS 走 daemon turn，同连接先 `state/get` 暖加载再 `turn/run`，通道件 `server.udsrpc.UdsAnalyzeTurn` 长读限时 120s，socket 缺席/未知会话回退本地，连上后硬错映退出 2，`--local`/json 系/override 旗/显式 `--config` 在场走本地；举证分家隔离 D3c（daemon 家确切 4 条 + CLI 家确切仍 2 条零回写）；详见 `docs/remediation.md` M14-L2 章）。
 * L3 双端闭环：§9b 四场景全绿（含 §6a 多设备两项，门测 `test-server` 内 `test_agent`（4 会话 × 2 turn 真并发，见 concurrency-draft §5）/`test_daemon` 四场景命名用例已落地，L3） + §9a 门测绿。本地三项已落地 2026-10-03（`test_daemon` 命名用例：S1-daemon 双端同发 4 turn 串行累积 messages=8 + S2-daemon 双端审批竞态 `-32602 approval-superseded` + cancel 跨端打断立即响应 null；S3 本地续传 `reconnect cursor resume zero-replay` + S4 洪泛 shed C10 + `data.source=local-d37` 断言既有；§6a-1 本地跟随 = S1/cancel 双端跨连接证据 + state/get 磁盘真相 reload 行；§6a-2 远端三条一次补齐零重放需真 hub 另刀）。旧 R3 spec 最小闭环 DONE（2026-10-01 L0–L3b）不等价本主源 L3–L5：旧闭环缺 UDS 只读面、短命令 RPC、`auto/wss` 双端闭环绿、`tcp` 局域网绿、五键 + `doctor` 行，差集按本主源补齐才算 L3–L5 DONE。S2 双端审批仲裁已闭环（2026-10-02）：`code888/approval/decide` 先到为准、后到 `-32602 approval-superseded`（`test_agent` pure/双端 RPC/schema 快照 25 冻结；daemon 段共享注册表跨连接生效）。§9b 四场景状态：S1 排队位可见（`gate queue depth` + `queue signals` 门测）/ S2 审批竞态（本波闭环）/ S3 断线续传（`reconnect cursor resume zero-replay`）/ S4 洪泛 shed（C10 + `data.source` 断言）。
-* L4 bench 钉数：§9c 三口径绿（本地引擎成本，不卡 hub；落盘 `benchmarks/` 阈值行） + §8 对标报告落盘（`docs/plans/verify/`）。
+* L4 bench 钉数：§9c 三口径绿（本地引擎成本，不卡 hub；落盘 `benchmarks/` 阈值行） + §8 对标报告落盘（`docs/plans/verify/`）。`bench_quic` 占位（M14-L5-③）：编译过不卡门，结果落盘，不设阈值（core 侧 FPC 内部错阻塞沿用，未豁免）；L4 三口径阈值零改动。
 * 执行顺序（L 为稳定编号非执行序）：L0 → L6 → L1 → L2 → L3 → L4 → L5；L6（帽与映射）是 L3/L5 的前置依赖，一次一波，同波内独立文件可并行（见 remediation 章并发表）。
 * L5 hub 可选传输：`hub.enabled` 默认关本地全功能全绿（断言 `control/ping` + HTTP `/readyz` + `session list`）；`auto/wss` 双端闭环绿；`tcp` 局域网绿；`quic` 只见证（编译过不卡门、见证日志落盘，本期不验收）；config 五键 + `doctor` 探活行落地；断线时序（退避→重连→cursor 续传→`isReplay` 去重→审计）按本节验收；执行顺序 L6 先于 L5（无帽不多租户验收；L 仅为稳定编号非执行序）。L5 状态（2026-10-03，被:219覆盖）：传输档纯面已闭环（`RelayTransportEffective/Gate`：auto→wss 缺省、quic 无门面启动拒退出码 3、未知串拒；`test_http relay transport gate`；serverops 接线）；常驻 link 件 + 纯面门测 + 解析/装配/缺席行为已落；`auto/wss` 真 hub 双端闭环、`tcp` 第二主机局域网、`quic` 真门面见证、真重连 e2e 时序、`isReplay` 租户级计数、hub 审计 DB 六项需真对端/组网/外部存储，另刀排期（见 server CONTRACT §9.4 出站 link 行；重入验收标准见本文件 §13.1）。
 * L5 本地最佳形态增量（2026-10-03）：`TRelayLinkConfig.Transport`（门过后原值带入，落定由 link 侧算；daemon 双入口随 `ACfg.hub.transport`，nil 即 auto）+ `relay.stats`（`(transport, tenant)` 64 键表，握手耗时/重连/isReplay/shed + 均时；link 记握手/重连、agent 去重分支记 `transport=local`）+ `relay.audit`（六形 256 环，hub DB 90d 归 codehub888 外部存储）；`test_http` 25→30（stats/audit 纯面 + refused redial 退避重拨 + wildcard 通配绑定 + hub route 双端帧级路由 + 越租 REFUSED；reconnect 门测加 isReplay 记数/dedup 审计断言）；quic 见证：真 daemon `hub.transport=quic` 启动拒退出码 3（`docs/plans/verify/codeserver888-l5-quic-witness-20261003.log`）。`test_http` 30→**32**（+ `relay link lan-ip dial`：桩 listen `CODE888_TEST_LAN_IP` 缺省回环绿 + `relay link reconnect timing`：up→down→backoff→reconnect→up 10.1s 绿）。仍另刀（与 ROADMAP 六项口径衔接）：跨物理主机组网（= ②）、hub DB 落盘（= ⑥，归 codehub888 外部存储 90d）、引擎 turn 载荷经 link 转发归入① `auto/wss` 真 hub 双端闭环（帧级路由已绿，载荷转发后继）。
-* L6 工具调用管控：§5b 两键 + `doctor` 生效值行落地；§6b 四层全绿（`test-tools` + `test-permission` + `test-runtime` 内 `test_sched`）；内存帽杀伤门测绿（归 `tests/tools`）；`core.process` 缺口走 worktree 反哺（`MemoryLimitBytes` 纯数据字段，QUIC 门面缺口同列反哺、门面名与 pin 条件见 bridge §4，未到前默认路径只有 WSS/TCP），code888 只传数据不手写平台调用。
+* L6 工具调用管控：§5b 两键 + `doctor` 生效值行落地；§6b 四层全绿（`test-tools` + `test-permission` + `test-runtime` 内 `test_sched`）；内存帽杀伤门测绿（归 `tests/tools`）；`core.process` 缺口走 worktree 反哺（`MemoryLimitBytes` 纯数据字段，QUIC 门面缺口同列反哺、规格与 pin 模板见 bridge §4.2，未到前默认路径只有 WSS/TCP），code888 只传数据不手写平台调用。
 
 本节 L0–L6 为 codeServer888 口径，区别于 `r3-hub-relay-plan.md` 旧口径 L0–L4（该文件冻结备查，现行排期以本节与 ROADMAP §4 为准）。
 
@@ -235,9 +235,10 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 * ② `tcp` 跨物理主机局域网：重入条件为第二物理主机就位（异 IP、可路由、
   防火墙放行）；DoD 为跨主机拨通 + 同 §9b 四场景在 TCP 下全绿；
   单机 NIC 绑定绿不等价跨主机（见 server CONTRACT §9.4 `lan-ip dial` 行）。
-* ③ `quic` 真门面：重入条件为 core QUIC 门面到达 + pin 跟进（门面名与 pin 条件见 bridge §4）；
+* ③ `quic` 真门面：重入条件为 core QUIC 门面到达 + pin 跟进（规格与 pin 模板见 bridge §4.2）；
   DoD 为 `hub.transport=quic` 启动不再退出码 3 + §9b 四场景在 QUIC 下见证转验收；
   未到前默认路径只有 WSS/TCP（见 §5 传输表）。
+  QUIC 转验收参数（文档-only，零 `src/` 改动）：退避与 WSS 同值（1s 起 60s 封顶 + jitter + 上限 300s 钳制）+ `liveness=min(4×heartbeat,120s)` RTT-only（仅 RTT 重装）+ settle 定义为 serve 重放完成（socket-up 后重放对账完成才标就绪）+ ALPN `h3` / UDP 443 / TLS1.3 必校验 / 0-RTT 关 / bearer-tenant 头同 WSS（`Authorization` + `X-Code888-Tenant`）+ `isReplay` 零重放判据（远端三条写一次补齐=3、去重数可查）。
 * ④ 真重连 e2e 时序：重入条件为真 hub 出站链路可断线（杀 hub/断网/iptables 任一可复现）；
   DoD 为 up→down→backoff（1s 起 60s 封顶 + jitter）→reconnect→up 全时序 + 重连记数/
   connect/disconnect/reconnect 审计 + cursor 续传零重放 + 本地 turn 不受影响。
@@ -252,7 +253,7 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 |---|------|-----------|----------|--------|
 | ① | `CODE888_TEST_HUB_URL`（+ `..._TICKET` / `..._TENANT`） | 真 hub 出站拨通 + 关闭（bearer/tenant 头透传） | Skip（hub 缺席） | `reentry hub dual-end (gated 1)` |
 | ② | `CODE888_TEST_CROSS_HOST`（完整 ws:// URL） | 第二主机端点裸拨 + 关闭（LAN 形态） | Skip（跨机缺席） | `reentry cross-host tcp (gated 2)` |
-| ③ | `CODE888_TEST_QUIC_FACADE` | 门面就位后落定放行（纯判定） | Skip（门面未到） | `reentry quic facade (gated 3)` |
+| ③ | `CODE888_TEST_QUIC_FACADE` | 门面就位后落定放行（纯判定；pin 模板见 bridge §4.2：rev 全哈希 + date + core 落定门测名） | Skip（门面未到） | `reentry quic facade (gated 3)` |
 | ④ | `CODE888_TEST_CHAOS`（出站 URL） | link 常驻约 2s，退避记数推进（拒连亦记） | Skip（真链路缺席） | `reentry chaos reconnect (gated 4)` |
 | ⑤ | `CODE888_TEST_TENANT_SCALE`（每线程轮数，缺省 32，上限 500） | 4 线程并发锤 stats/audit，总量精确 | Skip（租户桶缺席） | `reentry tenant scale (gated 5)` |
 | ⑥ | `CODE888_TEST_AUDIT_DB` | 六环→四类映射断言（DB 实现归 codehub888） | Skip（外部存储缺席） | `reentry audit db mapping (gated 6)` |

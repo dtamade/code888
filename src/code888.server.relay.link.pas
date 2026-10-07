@@ -69,6 +69,9 @@ function ResolveRelayOutbound(const AFlagUrl, AFlagTicket,
 { 传输生效值（纯函数；auto/空→wss 缺省；quic 透传由门裁，不静默回落；
   未知串→''，由门拒）。 }
 function RelayTransportEffective(const ATransport: string): string;
+{ QUIC 门面可用性单源（纯函数，无 IO 无锁；本轮恒 False，到达刀接 core
+  探测，规格见 bridge §4.2；调用方一律经此函数，不硬编码常量）。 }
+function QuicFacadeAvailable: Boolean; inline;
 { 传输启动门（纯函数；True=放行，False+AErr=启动拒退出码 3；
   quic 无门面（AQuicAvailable=False）即拒，未知串即拒）。 }
 function RelayTransportGate(const ATransport: string; AQuicAvailable: Boolean;
@@ -169,7 +172,16 @@ begin
 end;
 
 { L5 传输档（config hub.transport 口径：auto 缺省；quic 后继 opt-in，
-  core 门面未到前默认路径只有 WSS/TCP，见 codeServer888 §5）。 }
+  core 门面未到前默认路径只有 WSS/TCP，见 codeServer888 §5）。
+  Transport 仅统计/审计键用，拨号恒 WSS（ConnectWebSocket），到达刀再分流，
+  本轮不抽象（YAGNI，见 bridge §4.2）。 }
+function QuicFacadeAvailable: Boolean; inline;
+begin
+  { 到达刀接 core 探测（bridge §4.2 落定 facade 名 + pin 模板）；本轮恒 False，
+    serverops/daemon/test 同源调用，行为与旧恒 False 逐字节一致。 }
+  Result := False;
+end;
+
 function RelayTransportEffective(const ATransport: string): string;
 var
   K: string;

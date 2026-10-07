@@ -171,7 +171,7 @@ nextpas.core.*（无 agent 语义）
 | `provider` | `http`（含 HTTP/2；`provider.assemble` 允许 `http.impl.h1.client` 作传输工厂装配）+ `agent.base`（R1 值词汇桥 `provider.coremapping`：finish/usage/error 纯映射，不做协议逻辑）+ `agent.client.openai.decode`（R3 openai 非流成功体委托）+ `agent.client.anthropic.decode`（R3a anthropic 非流成功体委托，用量家系口径不变）+ `agent.client.openai.responses.decode`（R3b responses 非流成功体委托，用量明细桥覆盖）+ `agent.client.openai.responses.encode`（R3c responses 出站委托，域模型经 `provider.reqmapping` 纯翻译）+ `agent.client.openai.encode`（R3d chat 出站委托；`reasoning_content` 回显保留，penalties 直赋一等字段 `FrequencyPenalty`/`PresencePenalty`，哨兵+有限双门控）+ `agent.client.anthropic.encode`（R3e anthropic 出站委托；`top_k` 直赋一等字段 `TopK`，非 count 入口）+ `agent.intf/errors/fold/fallback`（R4 门面桥 `provider.agentbridge` 薄封装，旧栈经桥进韧性装饰器；运行时装配不动） | **唯一**正式出站；密钥不由 provider 持久化 |
 | `tui` | `tui` + `workspace/git` 发现包装 + `session` 只读 + `checksum.fnv64`（图片指纹/投影输入指纹；装配点 `fs/path` 只读输入）+ `core.git`（review 恢复经包装取仓 + ApplyPatch reverse，刀 13）+ `core.text.conv`（review/keybinds 纯函数）+ **M-memo（`memo`：`json/builder/value + fs.path + checksum.fnv64 + text.conv/utf8 + tui.event + version`；`memostore`：`+ fs + bytes.ops + errors/exception`；`session.memoctl`：`+ tui.base/buffer/style + time`，落盘只经 memostore；`runtimeport` 零改）** | 呈现/编辑器高性能路径（D27）；agent 只经 runtime；仓库身份经包装查；通用能力强制反哺 core.tui |
 | `cli` | `process`（argv/沙箱）+ `fs`/`path`（config 发现只读）+ `platform.console`（文本输出）+ provider（assemble/routing 命名装配，P2 刀 12）+ workspace.permission（M11 装配 + rules 导出，P2 刀 1） | 分发经 runtime/server/`tui.launch`；**禁止**直连 git/http、写 Session |
-| `server` | `json` / `process` / 必要 net + `platform.io` / `platform.io.base`（C2 accept 就绪：`platform_poller_*` readiness + `ITcpSocketRuntime.NativeSocketHandle` + `ITcpListenerRuntime.TryAccept`） | 经 runtime 池执行 turn（S3/S13）；工具面仅 `--tools` 装配（S5）；无 tools 业务直连 |
+| `server` | `json` / `process` / 必要 net + `platform.io` / `platform.io.base`（C2 accept 就绪：`platform_poller_*` readiness + `ITcpSocketRuntime.NativeSocketHandle` + `ITcpListenerRuntime.TryAccept`）；QUIC 出站重入规格见 §4.2（未到前出站仍唯一 `ConnectWebSocket`） | 经 runtime 池执行 turn（S3/S13）；工具面仅 `--tools` 装配（S5）；无 tools 业务直连 |
 
 **登记新增依赖**：先改 `module-registry.md` 与本文对照表，再改代码。
 
@@ -222,6 +222,7 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 | `provider` **实现内部** `uses nextpas.core.http` | 私有细节，不导出为 code888 公开 HTTP API |
 | `server` **实现内部** `uses nextpas.core.http` inbound only（M14 R1/R2） | R1：`http.base/intf/server/router/sse` + `http.middleware.healthcheck`；R2：`+ http.websocket`（阻塞 `UpgradeWebSocket` 先行）+ `http.static`（`ServeVfs` 同端口 `/ui`）+ `vfs.embedded/os`；经 `NewHttpServer/NewRouter` 装配；禁 `http.impl.*`/`http.ext.*` 直链，禁出站 client，禁 QUIC-UDP 直连；agent 语义留 server |
 | `server` R3 relay 出站第一跳（`server.relay.dial`，已实现） | 出站只经 `ConnectWebSocket` facade（`server.relay.dial` 唯一，`test_http` 回环 17/17；禁 `http.impl.*` 直链、禁 QUIC-UDP 直连；回环 serve 走 `THttpServer` 全栈；core pin ≥ 0bb30d6 WsAppendChunk 去 inline） |
+| `server` QUIC 出站重入（M14-L5-③，未到达，规格见 §4.2） | 到达前出站仍唯一 `ConnectWebSocket`，禁 QUIC-UDP 直连保持；到达刀按 §4.2 白名单条件（规格 + pin 模板三要素 + registry 同步登记）放行确切落定 facade 名，本轮不放行新 `uses` |
 | `code888.tools.fetch` **唯一**实现内部 `uses` core.http（K3 落地；借 opencode fetch 形，拒云 relay；裁决经 `StrategyNet` pcNet 三道闸） | 经 Tool + `PermissionClass` 暴露能力，不暴露全局客户端 |
 | Phase 1–2：各实现直接 `NewHttpClient` + options | 无独立 transport 模块亦可 |
 | **可选后期** `code888.transport`（或等价） | **仅**策略/工厂：装配 `THttpClientOptions`、持有/产出 **core 的 `IHttpClient`**；**零**新 Get/Post 协议接口 |
@@ -229,6 +230,17 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 #### 何时抽 `transport`
 
 当 **≥2 处**（多 provider 实现、或 provider+tools）重复「代理 / 超时 / 默认头 / 审计脱敏 / Cancel↔Turn」装配时，再抽工厂；在此之前 **YAGNI**，禁止提前建空模块。
+
+### 4.2 QUIC 出站重入规格（M14-L5-③，docs-only，未到前默认路径只有 WSS/TCP）
+
+> 本节是 `docs/plans/codeServer888.md` §13.1③“门面名与 pin 条件见 bridge §4”的确切落点（空指针消空位）。只定需求规格与跟进模板，不预设 core 单元名，不改 pin 值，不放行新 `uses`。
+
+- 需求规格（能力面，落定单元名以 core worktree 内 `core/AGENTS.md` + `core/docs/design-conventions.md` 为准，本节不发明单元名）：出站 QUIC-UDP dial facade，含 UDP 承载 + TLS1.3 + ALPN `h3` + 证书必校验 + 0-RTT 关 + bearer/tenant 头同 WSS（`Authorization` + `X-Code888-Tenant`）；H3/WebTransport 为可选承载，不强制；`code888.server.relay.link` 拨号分流（到达刀）+ `RelayTransportGate(quic, QuicFacadeAvailable=True)` 放行 + pin 跟进后才进 opt-in 路径，未到前默认路径只有 WSS/TCP。
+- 现状（只读证据）：core 内 `nextpas.core.net.quic.*` 为协议栈零件，`nextpas.core.http.impl.h3.*` 头注冻结为实验回环（TCP loopback framing，QUIC-UDP dial pending）；公共 `nextpas.core.http.pas` 仅 `ConnectWebSocket/UpgradeWebSocket`，无可消费的出站 QUIC-UDP facade。以 code888 可消费口径计门面未到达。
+- pin 跟进模板（重入条件，本轮不动 pin 值；现行 `NEXTPAS_CORE.pin rev=4141c800b4dc5ca0378a57d35cc07db05e2ba3f9 date=2026-10-05`）：`rev` = 40 位小写 hex 全哈希（禁分支名/缩写）+ `date` = 同提交 short 日期 `YYYY-MM-DD` + core 落定门测名（QUIC facade 落定门测，名以 core 落定为准）+ 本仓 `TestReentryQuicFacade` 在 `CODE888_TEST_QUIC_FACADE` 在场下放行。
+- check-modules 白名单条件：到达前出站唯一 `ConnectWebSocket` facade（`server.relay.dial` + `relay.link` 同门面），`http.impl.*`/`http.ext.*` 直链与 QUIC-UDP 直连保持禁令；到达刀 pin 模板三要素齐 + registry 同步登记后，白名单新增确切落定 facade 名（本轮不放行新 `uses`）。
+- TC-DEP：`server → 新 QUIC facade` 允许条件 = 本节规格 + pin 模板三要素齐 + `module-registry.md` server 行同步登记 + `RelayTransportGate('quic', True)` + `TestReentryQuicFacade` 在场绿。缺任一即保持 `Gate('quic', False)` 启动拒退出码 3，不静默回落。
+- 指针单源：`docs/plans/codeServer888.md` §13.1③ / `docs/server/CONTRACT.md` §9.4 出站行 / `docs/module-registry.md` server 行均指本节，不另复制语义。
 
 ---
 
