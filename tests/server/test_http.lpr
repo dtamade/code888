@@ -2374,14 +2374,22 @@ function PeerRpc(var C: TPeerConn; const AId: Integer;
   const AJson: string): TJsonRpcDecodeResult;
 var
   LPayload: string;
+  LDeadline: QWord;
 begin
   PeerSendAsync(C, AJson);
   Result.Ok := False;
+  { 有界往返： responding 侧 30s 内必回帧；超时即红，不无限阻塞。 }
+  LDeadline := QWord(GetTickCount64) + 30000;
   repeat
     LPayload := PeerRecvFrame(C);
     if LPayload = '' then
       Exit;
     Result := DecodeJsonRpcMessage(LPayload);
+    if QWord(GetTickCount64) > LDeadline then
+    begin
+      Result.Ok := False;
+      Exit;
+    end;
   until Result.Ok and (Result.Msg.Kind in [rkResult, rkError]) and
     (Result.Msg.IdInt = AId);
 end;
@@ -2627,7 +2635,12 @@ begin
     PeerOpen(CA, DialHost, Port);
     LD := PeerRpcAuth(CA);
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S4 shutdown auth opens');
-    PeerSendAsync(CA, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    { 关停帧走同步 RoundTrip（fire-and-close 下帧可能随 FIN 同批到达被摘除
+      路丢弃，导致 accept 循环收不到 shutdown 而 WaitAllTimeout 永久挂起；
+      同步等待回执即确认帧已进分发，30s 有界超时即红）。 }
+    LD := PeerRpc(CA, 99,
+      '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S4 shutdown acked');
     PeerClose(CA);
     Drained := Ctl.WaitAllTimeout(10000000000);
     CheckTrue(Drained, 'peer segment loop drained');
