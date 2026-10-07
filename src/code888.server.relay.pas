@@ -55,8 +55,22 @@ const
   { 转发载荷上限（bytes；与 session 64KiB 截断同源；超限桩侧 REFUSED，
     调用方截断保证，环内不二次校验）。 }
   kRelayForwardPayloadMaxBytes = 65536;
+  { 出站有界队列容量（帧；与 codex app-server CHANNEL_CAPACITY 同量级；
+    满则具名 shed，不丢旧不阻塞）。 }
+  kRelayOutboxCap = 128;
+  { 健康复位阈值（ms；连续健康达此即复位退避；门测钉住）。 }
+  kRelayHealthyResetMs = 30000;
+  { 未 ack 窗容量（帧 id；超界按 shed，载荷不存真相）。 }
+  kRelayUnackedCap = 32;
+  { 首帧 verdict 预算（ms；建连轮窥首帧分类用，稳态零成本）。 }
+  kRelayFirstFrameBudgetMs = 1000;
+  { cursor 头名（出站重连带游标，空即不组头）。 }
+  kRelayCursorHeader = 'X-Code888-Cursor';
 
 type
+  { 首帧 verdict（纯三分；握手成功≠接受，首帧才算）。 }
+  TRelayFirstVerdict = (rfvNetworkError, rfvAuthRejected, rfvCleanClose);
+
   { 票据校验结果（纯判定；存储/撤销表归 hub DB，见 L3b-hub） }
   TRelayTicketVerdict = (rtvOk, rtvExpired, rtvRevoked, rtvWindow);
 
@@ -93,6 +107,60 @@ function RelayFrameReplayable(const AMethod: string): Boolean; inline;
   不跑 turn、不存真相；产品 link 本刀只保活，调用方以后继转发刀为准）。 }
 function RelayForwardDecision(ATenantAllowed, AReplayable: Boolean;
   APayloadBytes: Int64): Boolean; inline;
+{ 健康复位判定（纯；连续健康达 kRelayHealthyResetMs 才真；握手成功、
+  短连、鉴权拒一律假：复位只在接受证明时）。 }
+function RelayBackoffShouldReset(AHealthyMs: Int64;
+  AAccepted: Boolean): Boolean; inline;
+{ 存活驱逐转调（纯；公式复用 RelayLivenessExpired，不复制；
+  调用方记活，到期拆环）。 }
+function RelayLivenessShouldReap(ALastActivityMs, ANowMs: QWord;
+  AHeartbeatSec: Int64): Boolean; inline;
+{ 出站 cursor 头值单源（空即 ''，调用方空值不组头）。 }
+function RelayCursorHeaderValue(const ACursor: string): string; inline;
+{ 首帧 verdict 分类（纯三分；-32000 形判鉴权拒；关闭帧判正常关；
+  余下网络错）。 }
+function RelayFirstVerdictOf(ACode: Int64;
+  AIsCloseFrame: Boolean): TRelayFirstVerdict; inline;
+
+{ 有界 outbox 纯表（容量 kRelayOutboxCap；满则拒不丢旧；条目存帧 id +
+  载荷原文（128×64KiB=8MB 有界封顶）；调用方按 RelayFrameReplayable +
+  ForwardDecision 门前置，link 侧 `RelayLinkEnqueue` 内执行）。 }
+type
+  TRelayOutboxEntry = record
+    FrameId: string;
+    Payload: string;
+  end;
+
+  TRelayOutbox = record
+    Items: array of TRelayOutboxEntry;
+    ShedRefused: Int64;
+  end;
+
+  { 未 ack 窗纯表（容量 kRelayUnackedCap；超界按 shed 丢最旧记数；
+    只记 id，不存载荷）。 }
+  TRelayUnackedWindow = record
+    Ids: array of string;
+    ShedOldest: Int64;
+  end;
+
+{ 入队（纯表操作；满即 False + ShedRefused++；空 id 即 False 不记数；
+  超 64KiB 即 False 不记数）。 }
+function RelayOutboxEnqueue(var Q: TRelayOutbox; const AFrameId,
+  APayload: string): Boolean;
+{ 出队（纯表操作；空即 False；先进先出）。 }
+function RelayOutboxDequeue(var Q: TRelayOutbox; out AFrameId,
+  APayload: string): Boolean;
+function RelayOutboxDepth(const Q: TRelayOutbox): Integer;
+{ 前端回补（纯；写败回队首；满（外来）即丢被回补帧 + ShedRefused++）。 }
+procedure RelayOutboxPrependFront(var Q: TRelayOutbox; const AFrameId,
+  APayload: string);
+{ 记 ack 上界（纯；窗口内命中即截断到命中处，返回 True；未命中即 False）。 }
+function RelayUnackedAck(var W: TRelayUnackedWindow;
+  const AAckId: string): Boolean;
+{ 记发送（纯；满即丢最旧 + ShedOldest++；空 id 不记）。 }
+procedure RelayUnackedSent(var W: TRelayUnackedWindow;
+  const AFrameId: string);
+function RelayUnackedDepth(const W: TRelayUnackedWindow): Integer;
 
 implementation
 
@@ -201,6 +269,135 @@ function RelayForwardDecision(ATenantAllowed, AReplayable: Boolean;
 begin
   Result := ATenantAllowed and AReplayable and (APayloadBytes >= 0) and
     (APayloadBytes <= kRelayForwardPayloadMaxBytes);
+end;
+
+function RelayBackoffShouldReset(AHealthyMs: Int64;
+  AAccepted: Boolean): Boolean; inline;
+begin
+  if not AAccepted then
+    Exit(False);
+  Result := AHealthyMs >= kRelayHealthyResetMs;
+end;
+
+function RelayLivenessShouldReap(ALastActivityMs, ANowMs: QWord;
+  AHeartbeatSec: Int64): Boolean; inline;
+begin
+  Result := RelayLivenessExpired(ALastActivityMs, ANowMs, AHeartbeatSec);
+end;
+
+function RelayCursorHeaderValue(const ACursor: string): string; inline;
+begin
+  Result := Trim(ACursor);
+end;
+
+function RelayFirstVerdictOf(ACode: Int64;
+  AIsCloseFrame: Boolean): TRelayFirstVerdict; inline;
+begin
+  if ACode = -32000 then
+    Exit(rfvAuthRejected);
+  if AIsCloseFrame then
+    Exit(rfvCleanClose);
+  Result := rfvNetworkError;
+end;
+
+function RelayOutboxEnqueue(var Q: TRelayOutbox; const AFrameId,
+  APayload: string): Boolean;
+begin
+  if Trim(AFrameId) = '' then
+    Exit(False);
+  if Int64(Length(APayload)) > kRelayForwardPayloadMaxBytes then
+    Exit(False);
+  if Length(Q.Items) >= kRelayOutboxCap then
+  begin
+    Inc(Q.ShedRefused);
+    Exit(False);
+  end;
+  SetLength(Q.Items, Length(Q.Items) + 1);
+  Q.Items[High(Q.Items)].FrameId := AFrameId;
+  Q.Items[High(Q.Items)].Payload := APayload;
+  Result := True;
+end;
+
+function RelayOutboxDequeue(var Q: TRelayOutbox; out AFrameId,
+  APayload: string): Boolean;
+var
+  I: Integer;
+begin
+  if Length(Q.Items) = 0 then
+  begin
+    AFrameId := '';
+    APayload := '';
+    Exit(False);
+  end;
+  AFrameId := Q.Items[0].FrameId;
+  APayload := Q.Items[0].Payload;
+  for I := 1 to High(Q.Items) do
+    Q.Items[I - 1] := Q.Items[I];
+  SetLength(Q.Items, Length(Q.Items) - 1);
+  Result := True;
+end;
+
+procedure RelayOutboxPrependFront(var Q: TRelayOutbox; const AFrameId,
+  APayload: string);
+var
+  I: Integer;
+begin
+  if Trim(AFrameId) = '' then
+    Exit;
+  if Length(Q.Items) >= kRelayOutboxCap then
+  begin
+    Inc(Q.ShedRefused);
+    Exit;
+  end;
+  SetLength(Q.Items, Length(Q.Items) + 1);
+  for I := High(Q.Items) downto 1 do
+    Q.Items[I] := Q.Items[I - 1];
+  Q.Items[0].FrameId := AFrameId;
+  Q.Items[0].Payload := APayload;
+end;
+
+function RelayOutboxDepth(const Q: TRelayOutbox): Integer;
+begin
+  Result := Length(Q.Items);
+end;
+
+function RelayUnackedAck(var W: TRelayUnackedWindow;
+  const AAckId: string): Boolean;
+var
+  I, J: Integer;
+begin
+  for I := 0 to High(W.Ids) do
+    if W.Ids[I] = AAckId then
+    begin
+      for J := I + 1 to High(W.Ids) do
+        W.Ids[J - I - 1] := W.Ids[J];
+      SetLength(W.Ids, Length(W.Ids) - I - 1);
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+procedure RelayUnackedSent(var W: TRelayUnackedWindow;
+  const AFrameId: string);
+var
+  I: Integer;
+begin
+  if Trim(AFrameId) = '' then
+    Exit;
+  if Length(W.Ids) >= kRelayUnackedCap then
+  begin
+    for I := 1 to High(W.Ids) do
+      W.Ids[I - 1] := W.Ids[I];
+    SetLength(W.Ids, kRelayUnackedCap - 1);
+    Inc(W.ShedOldest);
+  end;
+  SetLength(W.Ids, Length(W.Ids) + 1);
+  W.Ids[High(W.Ids)] := AFrameId;
+end;
+
+function RelayUnackedDepth(const W: TRelayUnackedWindow): Integer;
+begin
+  Result := Length(W.Ids);
 end;
 
 end.

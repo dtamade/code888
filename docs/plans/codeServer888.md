@@ -81,7 +81,7 @@ flowchart LR
 | 本地 | 健康检查 | HTTP `healthz / readyz`，同端口嗅探 |
 | 远端 `hub.transport=auto` | 开发机到 hub | 默认 WSS：443 穿透最稳，心跳 + 指数退避，cursor 续传；出站唯一 `server.relay.dial` 经 `ConnectWebSocket` facade，禁 `http.impl.*`/QUIC 直连；QUIC 可用再议 |
 | 远端 `hub.transport=wss` | 开发机到 hub | 显式锁定 WSS，长连接常驻 |
-| 远端 `hub.transport=quic` | 开发机到 hub | 后继 opt-in：失败回落 WSS；core 门面未到前不进默认路径 |
+| 远端 `hub.transport=quic` | 开发机到 hub | 后继 opt-in：有门面后运行时失败回落 WSS；core 门面未到前启动拒（退出码 3）不静默回落、不进默认路径 |
 | 远端 `hub.transport=tcp` | 局域网自托管 | 仅限局域网，不进公网默认 |
 | 远端 | 浏览器到 hub | WSS 优先，WebTransport 后继 |
 
@@ -91,9 +91,10 @@ flowchart LR
 
 ## §5a hub 安全与可观测增量
 
-* 票据三源：env `CODE888_HUB_TOKEN` → 文件 0600 → 首启生成，TTL 600s，轮换双窗口 300s，每次路由查撤销表（沿 server S15 三源语义）。
-* 出站 relay 队列有界：满而丢按租户记账，超限 `-32002` 带 `retryable:true`。
+* 票据三源：env `CODE888_HUB_TOKEN` → 文件 0600 → 首启生成，TTL 600s，轮换双窗口 300s，每次路由查撤销表（沿 server S15 三源语义；link 拨号头回退链 `旗标 > CODE888_HUB__TICKET/TENANT env > 缺席` 为出站拨号取值口径，与三源存储语义正交：前者管票据哪来，后者管本轮拨号用什么）。
+* 出站 relay 队列有界：`TRelayOutbox` 128 帧封顶，满而拒按租户记账（`relay.stats` shed + `relay.audit` rakShed），超限 `-32002` 带 `retryable:true` + `data.source=tenant-relay`（H-series 落发射点；缺席态实际仍单值 `local-d37`）。
 * 统计按传输分列：握手耗时、重连次数、`isReplay` 去重数进租户级统计。
+* 转发三输入（H-series 展开）：租户允许（`RelayTenantAllows`） + 方法可重放（`RelayFrameReplayable`：查询/订阅可重放，turn/cancel/approval/create 未知一律不可重放） + 载荷 64KiB 内；三真才转。
 * 安全默认：公网只出站不起入站，`127.0.0.1` 默认绑定，`Origin:null` 拒绝，TLS 必校验。
 
 ## §5b 工具执行上限（OOM 防线配置）
@@ -170,7 +171,7 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 
 | 主源节 | 落到哪些 CONTRACT/ARCH | 门测名 |
 |---|---|---|
-| §0 术语 + §10 改名 | `architecture/overview.md` 入口图与 §2 交界表、`module-registry.md` server 行、`cli/server/tui` 三份 ARCH、`docs/cli/README` 命令表、ROADMAP §1.3 M14 | `check-duplication` 旧名规则（`daemon hub/engine888/codeEngine888/codeAgent888` 在 `docs/**` 仅允本文件 §0/§10） + `docs-check` |
+| §0 术语 + §10 改名 | `architecture/overview.md` 入口图与 §2 交界表、`module-registry.md` server 行、`cli/server/tui` 三份 ARCH、`docs/cli/README` 命令表、ROADMAP §1.3 M14 | 旧名仅本文件 §0/§10（规则 12） + `docs-check` |
 | §3a 入口变薄 | `docs/cli/CONTRACT.md` §4 命令表（短命令 RPC 语义已落地 2026-10-03，见 §12 L2，L2）、`docs/tui/CONTRACT.md`（快照订阅 D2 纯面已落地 2026-10-04 + D-UDS-L1 收尾冻结 §40.1 已落地 2026-10-04：裁决 A 保持摘要、订阅声明/事件流二分、错误映射与超时表）、`docs/server/CONTRACT.md` 会话池方法面（`code888/session/*` + 无 id `state/get` 列表形已落地 2026-10-02 + `event/subscribe` 现有 + §11 L1 服务端冻结已落地 2026-10-04，L1） | `test-server`（`test_rpc`/`test_superset`/`test_daemon d uds wired pollfollow`） + `test-tui`（`test_tui_session` + `uds snapshot error map` + `test_loop d uds 接线四例`） |
 | §3b 发现拉起 | `docs/server/CONTRACT.md` 控制面（`control/ping` 现有 + HTTP `/readyz` 复用，不新增 RPC）、`docs/config/CONTRACT.md` 三源解析（待建，L5/L6） | `test-server`（`test_daemon`） + `test-config` |
 | §5 + §5a hub 传输 | `docs/config/CONTRACT.md` 五键 schema（已落地 2026-10-02，见 §19，L5）、`docs/server/CONTRACT.md` relay 行（R3 现有）+ 出站 dial 面纯面/link 件已落地 2026-10-02/2026-10-03（见 §12 L5 + CONTRACT §9.4，真 hub 双端另刀，L5）、`docs/server/diag-coverage.md` | `test-server`（`test_transport`/`test_http`） + `test-config` |

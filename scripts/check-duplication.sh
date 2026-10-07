@@ -227,9 +227,9 @@ for f in $(grep -rln -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/ 
   fail=1
 done
 # §0 声明行自身豁免：主源 §0/§9d/§10 内的作废列举不计（白名单本文件）
-# 豁免行 = §0 声明(20) + §9d 同步清单行(173) + §10 对照表四行(190-193)
-if grep -n -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/plans/codeServer888.md | grep -v -E "^(20|173|190|191|192|193):" | grep -q .; then
-  grep -n -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/plans/codeServer888.md | grep -v -E "^(20|173|190|191|192|193):" | head -n 5
+# 豁免行 = §0 声明(20) + §9d 同步清单行(173) + §10 对照表四行(191-194；H-series §5a +1 行后重跑对号)
+if grep -n -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/plans/codeServer888.md | grep -v -E "^(20|173|191|192|193|194):" | grep -q .; then
+  grep -n -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/plans/codeServer888.md | grep -v -E "^(20|173|191|192|193|194):" | head -n 5
   echo "DRIFT: docs/plans/codeServer888.md 旧名超出 §0/§10 豁免行"
   fail=1
 fi
