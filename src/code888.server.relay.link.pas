@@ -607,7 +607,11 @@ var
 begin
   LEff := RelayTransportEffective(ATransport);
   if LEff = '' then
+  begin
+    { M14-L5-⑤ T-F：未知串拒绝记数（不建空桶；既有“无桶增长”语义不变）。 }
+    RelayStatsRecordUnknownTransport;
     Exit;
+  end;
   RelayStatsRecordShed(LEff, Trim(ATenant));
 end;
 

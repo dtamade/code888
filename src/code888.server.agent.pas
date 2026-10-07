@@ -97,10 +97,6 @@ type
     { L3/T3：跨端打断登记绑定（PCancelBind；终态回调注销 + 释放；同步路
       不用本字段，栈绑定即可）。 }
     CancelBind: Pointer;
-    { S1+S2：本 turn 票号（HandleTurnRun 占席取票；收尾钩子凭票归还）。 }
-    Ticket: Int64;
-    { S1：入口排队初位（收尾钩子凭此判尾位帧；-1=未排队）。 }
-    QPos0: Int64;
   end;
 
 { M12 S10: 注入预算——单文件截断 + 次 turn 总预算（对照 tools 50KB；单源 CODE888_INJECT_*） }
@@ -175,6 +171,9 @@ type
     FSubKinds: TStringArray;
     { M14 R2: 跟随会话过滤表（空 = 全会话；非空 = 只收表内 sessionId，per-connection 私有）。 }
     FSubSessionIds: TStringArray;
+    { M14-L5-⑤：本地去重统计租户（link 配置透传；空 = 本地聚合键 ''，
+      与 relay.stats 回退语义同源；只影响统计/审计键，不做准入）。 }
+    FTenant: string;
     { S2 审批仲裁表（daemon 作用域共享，各连接共用；nil 参即自持私有，
       所有权随 FOwnApprovals；首决恒定，详见 approval 单元）。 }
     FApprovals: TApprovalRegistry;
@@ -298,10 +297,6 @@ type
     function HandleStateGet(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const SessId: string; const Ent: TAgentEntryHandle): Boolean;
-  public
-    { S1 测试缝（尾位帧现算现推；生产调用方为收尾钩子与同步归还点）。 }
-    procedure EmitQueueTail(const ASessId: string);
-    function LoadedEventsOf(const ASessId: string): Int64;
     procedure SnapshotSessions(out SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
       out SnapCnt: Integer);
     procedure MergeDiskSessions(const AHome: string;
@@ -356,9 +351,10 @@ type
     function DocumentCount: Integer;
     { M12 S5: 工具装配开关（默认关；开 → 经 Rt.Assembly.EnablePhase3Tools 装配 + 默认权限）}
     procedure SetToolsEnabled(const AValue: Boolean);
-    { S1：出站槽位切换（daemon 握手后同实例切异步；会话句柄沿用，无悬空）。
-      接口赋值原子；调用方保证切换时无在飞读写（测试直调串行）。 }
-    procedure SetSink(const ASink: IConnSink);
+    { M14-L5-⑤：本地去重统计租户（Trim 后空仍为 ''；只收 link 配置透传，
+      不解析票据；统计/审计键用，不做准入）。 }
+    procedure SetStatTenant(const AValue: string);
+    function StatTenant: string;
     { K74：装配异步面（泵面 + turn 池）。传 nil 泵面 = 关闭异步，turn 走原
       同步路径。daemon 在建 Server 后立刻注入。 }
     procedure SetAsyncPump(const APump: ILLMPumpSubmit; const APool: IThreadPool);
@@ -375,8 +371,7 @@ type
     function StartTurnMachine(const AMsg: TJsonRpcMessage;
       const Ent: TAgentEntryHandle; const SessId, AText: string;
       const AInjected, AIdeInjected: Integer; out AErrMsg: string;
-      ABind: Pointer = nil; ATicket: Int64 = -1;
-      AQPos0: Int64 = -1): Boolean;
+      ABind: Pointer = nil): Boolean;
     { M12 S5: provider 注入（测试）；nil = fake 兜底 }
     procedure SetProviderOverride(const AProvider: TLLMProvider);
     { M13×D-Deep7 刀 9: 生效档位（config 提取；nil → ppUnspecified；坏值 →
@@ -844,10 +839,15 @@ begin
   FToolsEnabled := AValue;
 end;
 
-{ S1：出站槽位切换（见接口注记）。 }
-procedure TAgentServer.SetSink(const ASink: IConnSink);
+{ M14-L5-⑤：Trim 修整与 link 侧 LinkStatTenant 同源；空仍为 ''（本地聚合键）。 }
+procedure TAgentServer.SetStatTenant(const AValue: string);
 begin
-  FSink := ASink;
+  FTenant := Trim(AValue);
+end;
+
+function TAgentServer.StatTenant: string;
+begin
+  Result := FTenant;
 end;
 
 procedure TAgentServer.SetProviderOverride(const AProvider: TLLMProvider);
@@ -1805,36 +1805,6 @@ begin
   end;
 end;
 
-{ S1：已消费数快照（短临界；缺席即 0，不抛）。 }
-function TAgentServer.LoadedEventsOf(const ASessId: string): Int64;
-var
-  Ent: TAgentEntryHandle;
-begin
-  Result := 0;
-  if ASessId = '' then
-    Exit;
-  FTableMut.Acquire;
-  try
-    Ent := FindUnlocked(ASessId);
-    if Ent >= 0 then
-      Result := FEntries[Ent].LoadedEvents;
-  finally
-    FTableMut.Release;
-  end;
-end;
-
-{ S1：门闩释放后尾位帧（现算现推；调用方节流）。 }
-procedure TAgentServer.EmitQueueTail(const ASessId: string);
-var
-  P, W, O: Int64;
-  C: Boolean;
-begin
-  if ASessId = '' then
-    Exit;
-  QueueFieldsFor(ASessId, LoadedEventsOf(ASessId), P, W, O, C);
-  EmitQueueChanged(ASessId, P, W, O, C);
-end;
-
 { L3/T1：排队推进事件。 }
 procedure TAgentServer.EmitQueueChanged(const ASessId: string;
   APosition, AWaitMs, AOrder: Int64; ACanCancel: Boolean);
@@ -2119,7 +2089,6 @@ var
   ReqProfile, ReqSandbox, IdErr: string;
   Ent: Integer;
   B: IJsonBuilder;
-  LTicket: Int64;
 begin
   Result := False;
   if AMsg.Method <> 'code888/session/create' then
@@ -2151,9 +2120,8 @@ begin
       SessId := 'srv-' + IntToStr(GetTickCount64 mod 1000000);
     end;
   end;
-  LTicket := -1;
   if FGates <> nil then
-    LTicket := FGates.AcquireTicket(SessId);
+    FGates.Acquire(SessId);
   try
     Ent := CreateOrGet(SessId, Root, (ReqProfile <> '') or (ReqSandbox <> ''));
     if ((ReqProfile <> '') or (ReqSandbox <> '')) and
@@ -2185,7 +2153,7 @@ begin
     WtId := FEntries[Ent].Sess.BoundWorktreeId;
   finally
     if FGates <> nil then
-      FGates.ReleaseIfHead(SessId, LTicket);
+      FGates.Release(SessId);
   end;
   B := JsonBuilder(32);
   B.BeginObject;
@@ -2203,7 +2171,6 @@ function TAgentServer.HandleSessionLoad(const AMsg: TJsonRpcMessage;
 var
   IdV: TJsonValue;
   SessId, BeforeMid, OutId: string;
-  LTicket: Int64;
   N: Integer;
   Sess: TSession;
   Rt: TRuntime;
@@ -2227,9 +2194,8 @@ begin
   IdV := P.ObjectGet('beforeMessageId');
   if IdV.IsValid and (IdV.Kind = jnkString) then
     BeforeMid := IdV.AsStr.ToString;
-  LTicket := -1;
   if FGates <> nil then
-    LTicket := FGates.AcquireTicket(SessId);
+    FGates.Acquire(SessId);
   try
     try
       FTableMut.Acquire;
@@ -2276,7 +2242,7 @@ begin
     end;
   finally
     if FGates <> nil then
-      FGates.ReleaseIfHead(SessId, LTicket);
+      FGates.Release(SessId);
   end;
   B := JsonBuilder(32);
   B.BeginObject;
@@ -2338,7 +2304,6 @@ var
   IdV: TJsonValue;
   WtId: string;
   B: IJsonBuilder;
-  LTicket: Int64;
 begin
   Result := False;
   if AMsg.Method <> 'code888/session/bind' then
@@ -2354,9 +2319,8 @@ begin
       'worktree_id is required', AResponse, AHasResponse);
     Exit;
   end;
-  LTicket := -1;
   if FGates <> nil then
-    LTicket := FGates.AcquireTicket(SessId);
+    FGates.Acquire(SessId);
   try
     try
       if FEntries[Ent].Sess.BoundWorktreeId <> WtId then
@@ -2378,7 +2342,7 @@ begin
     WtId := FEntries[Ent].Sess.BoundWorktreeId;
   finally
     if FGates <> nil then
-      FGates.ReleaseIfHead(SessId, LTicket);
+      FGates.Release(SessId);
   end;
   B := JsonBuilder(32);
   B.BeginObject;
@@ -2395,20 +2359,18 @@ function TAgentServer.HandleSessionUnbind(const AMsg: TJsonRpcMessage;
   const SessId: string; const Ent: TAgentEntryHandle): Boolean;
 var
   B: IJsonBuilder;
-  LTicket: Int64;
 begin
   Result := False;
   if AMsg.Method <> 'code888/session/unbind' then
     Exit;
   Result := True;
-  LTicket := -1;
   if FGates <> nil then
-    LTicket := FGates.AcquireTicket(SessId);
+    FGates.Acquire(SessId);
   try
     FEntries[Ent].Sess.UnbindWorktree;
   finally
     if FGates <> nil then
-      FGates.ReleaseIfHead(SessId, LTicket);
+      FGates.Release(SessId);
   end;
   B := JsonBuilder(32);
   B.BeginObject;
@@ -2487,10 +2449,9 @@ begin
       end;
   else
     begin
-      { S3：shed 数据经 ApprovalShedData 单源（码值逐字节冻结）。 }
       AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
         'server busy; approval table shed (retryable)',
-        ApprovalShedData);
+        '{"code":"approval-shed","retryable":true}');
       CopyJsonRpcId(AMsg, AResponse);
       AHasResponse := True;
     end;
@@ -2773,15 +2734,9 @@ begin
     Dispose(PCancelBind(C^.CancelBind));
     C^.CancelBind := nil;
   end;
-  { ③ 凭票归还 session gate（整段 turn 期间由机器持有；S1+S2 巡检先放行
-    后的迟到终态由 ReleaseIfHead 吞掉，不双增破坏 FIFO） }
+  { ③ 归还 session gate（整段 turn 期间由机器持有） }
   if Srv.FGates <> nil then
-    Srv.FGates.ReleaseIfHead(C^.SessId, C^.Ticket);
-  { S1：释放后尾位帧（曾排队或仍有在队才推；turn 粒度天然节流，无风暴；
-    仍只回本连接，S12 不变）。 }
-  if (Srv.FGates <> nil) and
-    ((C^.QPos0 >= 0) or (Srv.FGates.QueueDepth(C^.SessId) > 0)) then
-    Srv.EmitQueueTail(C^.SessId);
+    Srv.FGates.Release(C^.SessId);
   { ④ 释放在飞占位（Destroy 等它归零）。机器的 owner 票由机器自己在
     StopNow 归还（钩子跑完之后），故此处不碰机器。 }
   Srv.ReleaseInFlight;
@@ -2791,8 +2746,7 @@ end;
 function TAgentServer.StartTurnMachine(const AMsg: TJsonRpcMessage;
   const Ent: TAgentEntryHandle; const SessId, AText: string;
   const AInjected, AIdeInjected: Integer; out AErrMsg: string;
-  ABind: Pointer = nil; ATicket: Int64 = -1;
-      AQPos0: Int64 = -1): Boolean;
+  ABind: Pointer = nil): Boolean;
 var
   Ctx: PTurnCtx;
 begin
@@ -2817,8 +2771,6 @@ begin
   Ctx^.Injected := AInjected;
   Ctx^.IdeInjected := AIdeInjected;
   Ctx^.CancelBind := ABind;
-  Ctx^.Ticket := ATicket;
-  Ctx^.QPos0 := AQPos0;
   try
     FEntries[Ent].Rt.SetProvider(EnsureProvider);
     FEntries[Ent].Rt.SetTurnSegment(@TurnSegmentEnter, Self, nil);
@@ -2878,8 +2830,6 @@ var
   Bind: PCancelBind;
   RegActive: Boolean;
   T0: QWord;
-  { S1+S2：本 turn 票号（AcquireTicket 返；终态凭票归还，迟到归还吞掉）。 }
-  MyTicket: Int64;
 begin
   Result := False;
   if AMsg.Method <> 'code888/turn/run' then
@@ -2917,9 +2867,10 @@ begin
       ReplayIdForCursor(Int64(LCursor))) > 0 then
     begin
       { L5 §5a：isReplay 去重数进租户级统计（本地引擎记 transport=local；
-        hub 侧去重由 hub 记，本表只收同形；审计记 dedup 事件可查）。 }
-      RelayStatsRecordIsReplay(kRelayStatsLocalTransport, '');
-      RelayAuditEmit(rakDedup, kRelayStatsLocalTransport, '',
+        hub 侧去重由 hub 记，本表只收同形；审计记 dedup 事件可查）。
+        M14-L5-⑤：tenant 取本连接统计租户（link 配置透传；空即本地聚合键）。 }
+      RelayStatsRecordIsReplay(kRelayStatsLocalTransport, FTenant);
+      RelayAuditEmit(rakDedup, kRelayStatsLocalTransport, FTenant,
         SessId + ':cursor=' + IntToStr(Int64(LCursor)),
         QWord(GetTickCount64));
       B := JsonBuilder(16);
@@ -2939,11 +2890,6 @@ begin
           SessId) >= LCursor) then
         FGates.RecordReplayFallback;
     end;
-  { S2：入席前巡检（上一席持有超窗即先取消在飞再强制放行，后到仍 FIFO；
-    常态窗内即两次短临界读，无操作不阻塞；replay 短路之后、排队快照之前，
-    快照读到巡检后真相）。 }
-  if FGates <> nil then
-    FGates.PatrolSession(SessId, kGateHoldTimeoutMs);
   { L3/T1：排队初位快照（只读，不占位；位 >=0 才推推进事件，节流）。 }
   QPos0 := -1;
   QWait0 := 0;
@@ -2957,11 +2903,9 @@ begin
   AsyncHanded := False;
   Bind := nil;
   RegActive := False;
-  MyTicket := -1;
   if FGates <> nil then
   begin
-    { S1+S2：占席即取票（阻塞到轮到）；终态凭票归还。 }
-    MyTicket := FGates.AcquireTicket(SessId);
+    FGates.Acquire(SessId);
     GateHeld := True;
   end;
   { L3/T3：跨端打断登记（广播会合；只调 RequestCancel，无重入）。 }
@@ -2989,9 +2933,7 @@ begin
       Bind := nil;
       RegActive := False;
     end;
-    { S1：排队取消跳过仍凭票归还（队首票必中；巡检先放行的迟到票吞掉）。 }
-    if GateHeld and (FGates <> nil) then
-      FGates.ReleaseIfHead(SessId, MyTicket);
+    FGates.Release(SessId);
     GateHeld := False;
     { 准入事件（曾排队才推，位 -1 空闲；调用方以此知“轮到但被取消”）。 }
     EmitQueueChanged(SessId, -1, 0, QOrder0, True);
@@ -3028,7 +2970,7 @@ begin
     ErrMsg := '';
     T0 := QWord(GetTickCount64);
     if StartTurnMachine(AMsg, Ent, SessId, Text, Injected, IdeInjected,
-      ErrMsg, Bind, MyTicket, QPos0) then
+      ErrMsg, Bind) then
     begin
       { L3/T3：登记移交终态回调（本 finally 不注销不释放，由 tramp 接管）。 }
       AsyncHanded := True;
@@ -3078,14 +3020,9 @@ begin
       Bind := nil;
       RegActive := False;
     end;
-    { 只有**没交出去**的路径才在这里归还 gate；交出去的那条由收尾钩子凭票归还。 }
+    { 只有**没交出去**的路径才在这里归还 gate；交出去的那条由收尾钩子归还。}
     if GateHeld and (not AsyncHanded) and (FGates <> nil) then
-    begin
-      FGates.ReleaseIfHead(SessId, MyTicket);
-      { S1：释放后尾位帧（曾排队或仍有在队才推；条件同收尾钩子）。 }
-      if (QPos0 >= 0) or (FGates.QueueDepth(SessId) > 0) then
-        EmitQueueTail(SessId);
-    end;
+      FGates.Release(SessId);
   end;
   if AsyncHanded then
   begin
@@ -3124,63 +3061,29 @@ var
   QCan: Boolean;
   Cancelled: Boolean;
   CancelBy: string;
-  { S1：门外快照即 stale（reload 缺席走下一轮；nil-sink 旧直读恒 fresh）。 }
-  StaleSnap: Boolean;
-  { S1：state 快路径席位（TryEnter 命中才占席，函数尾凭票归还）。 }
-  FastTicket: Int64;
-  FastHeld: Boolean;
 begin
   Result := False;
   if AMsg.Method <> 'code888/state/get' then
     Exit;
   Result := True;
-  FastTicket := -1;
-  FastHeld := False;
-  StaleSnap := False;
-  { S1：daemon 快照读分离——席位空闲即门内 reload + 快照（与 turn 同源真相）；
-    席位占中即门外内存快照 + stale:true（不等门，不与 turn 互锁）。
-    nil-sink 测试路径沿旧直读语义。 }
-  if (FSink <> nil) and (FGates <> nil) then
-    FastHeld := FGates.TryEnter(SessId, FastTicket);
+  if FSink <> nil then
+    FGates.Acquire(SessId);
   try
-    if (FSink <> nil) and ((FGates = nil) or FastHeld) then
-    begin
-      { L3 S1-daemon 双端同一快照：磁盘有更新（他端已落轨）即 reload，
-        与 turn 路同一判定同源（DiskHasMoreEvents + ReloadEntry），
-        本连接内存不滞后他端真相；无更新时零开销（只 stat 一次）。
-        TryEnter 命中即本 turn 已占席，快照原子；miss 即 stale 路（下分支）。 }
-      if DiskHasMoreEvents(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId,
-           FEntries[Ent].LoadedEvents) then
-        ReloadEntry(Ent, False);
-      { P9：表锁内快照（GetState 纯内存 + session 锁，无长 IO；
-        防 turn 侧门内 ReloadEntry 换血 + 锁外释旧 Rt 时的悬空读）。 }
-      FTableMut.Acquire;
-      try
-        Snapshot := FEntries[Ent].Rt.GetState;
-      finally
-        FTableMut.Release;
-      end;
-      StaleSnap := False;
-    end
-    else
-    begin
-      { stale 路：内存快照（Rt.GetState 自带 session 锁），reload 缺席走下一轮。
-        nil-sink 旧直读恒 fresh（无门竞争）；仅 daemon 占席 miss 标 stale。
-        表锁内快照，理由同上（miss 恰发生在 turn 持门期间，换血窗口真实）。 }
-      FTableMut.Acquire;
-      try
-        Snapshot := FEntries[Ent].Rt.GetState;
-      finally
-        FTableMut.Release;
-      end;
-      StaleSnap := (FSink <> nil);
-    end;
+    { L3 S1-daemon 双端同一快照：磁盘有更新（他端已落轨）即 reload，
+      与 turn 路同一判定同源（DiskHasMoreEvents + ReloadEntry），
+      本连接内存不滞后他端真相；无更新时零开销（只 stat 一次）。
+      门内执行（稳定读，不读半途态），锁序与 turn 路一致。 }
+    if (FSink <> nil) and (FGates <> nil) and
+       DiskHasMoreEvents(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId,
+         FEntries[Ent].LoadedEvents) then
+      ReloadEntry(Ent, False);
+    Snapshot := FEntries[Ent].Rt.GetState;
   finally
-    if FastHeld and (FGates <> nil) then
-      FGates.ReleaseIfHead(SessId, FastTicket);
+    if FSink <> nil then
+      FGates.Release(SessId);
   end;
-  { L3/T1+T3：门表只读快照（不 Acquire gate；S1 快路径门内 reload 快照，
-    未命中门外内存快照 + stale，可查不等门；nil-sink 旧直读恒 fresh）。 }
+  { L3/T1+T3：门表只读快照（不 Acquire gate；turn 持有期间 state 仍在门外
+    等待——FSink 模式沿 S14 稳定读语义；nil-sink 测试直读零阻塞）。 }
   CancelBy := '';
   QueueFieldsFor(SessId, Snapshot.EventCount, QPos, QWait, QOrder, QCan);
   Cancelled := (FGates <> nil) and FGates.IsCancelled(SessId, CancelBy);
@@ -3218,9 +3121,6 @@ begin
   B.Key('by');
   B.Str(CancelBy);
   B.EndObject;
-  { S1：daemon 快照新鲜度（TryEnter miss 即门外快照，stale:true；旧端忽略）。 }
-  B.Key('stale');
-  B.Bool(StaleSnap);
   B.EndObject;
   RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
 end;

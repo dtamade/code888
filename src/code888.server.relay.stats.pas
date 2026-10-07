@@ -13,10 +13,13 @@ unit code888.server.relay.stats;
  * 缺席读零不建桶。
  * 计数为进程累计（均值随运行稀释，窗口均值列后继）；`RelayStatsReset`
  * 为测试与运维复位点。
+ * 窗口纪律（M14-L5-⑤ T-F 冻结）：本表只做进程累计，不做滑动窗口/衰减；
+ * 近期性需求方以 `RelayStatsReset` 复位后重采为准，窗口均值列后继。
  * hub DB（90d、sqlite）归 codehub888 外部存储，本表为同形计数前置。
  *
  * 容量：键上限 64（租户少，超限新键忽略并记 DroppedKeys，不静默）。
- * 预算（冻结 H-T8）：单次记数 O(64) 线性扫描上限，自锁短临界；累计均值稀释由调用方经 `RelayStatsReset` 复位，窗口均值列后继。
+ * 复杂度界（T-F 冻结）：键查找 O(64) 线性，注册表操作单 StatsMu；
+ * 64 键有界故测量优先，不分片（gated5 耗时日志为证）。
  * 自锁：注册表操作自带锁，调用方无需外锁；纯函数保持无锁。
  * 单例语义（冻结，L-TC）：进程单注册表；StatsMu 为内层锁（外层 LinkMu，
  * 单向不交叉，见 relay.link 头注）；并行套件串行复位。
@@ -89,12 +92,22 @@ procedure RelayStatsRecordShed(const ATransport, ATenant: string);
 function RelayStatsSnapshot(const ATransport,
   ATenant: string): TRelayTenantStats;
 procedure RelayStatsReset;
+{ M14-L5-⑤ T-B：溢出丢键计数共享读（自锁；进程累计；复位归零）。 }
+function RelayStatsDroppedKeys: Int64;
+{ M14-L5-⑤ T-B 补刀：共享表键数读（自锁；未知串无键增长断言用）。 }
+function RelayStatsKeyCount: Integer;
+{ M14-L5-⑤ T-F：未知 transport 拒绝计数（自锁；`RelayLinkRecordLocalShed`
+  未知串 no-op 前记一笔，不建空桶；复位归零）。 }
+procedure RelayStatsRecordUnknownTransport;
+function RelayStatsUnknownTransportDrops: Int64;
 
 implementation
 
 var
   GStatsMu: INativeMutex;
   GStatsTable: TRelayStatsTable;
+  { M14-L5-⑤ T-F：未知 transport 拒绝计数（StatsMu 守护；与表键正交）。 }
+  GUnknownTransportDrops: Int64 = 0;
 
 function StatsMu: INativeMutex;
 begin
@@ -297,6 +310,47 @@ begin
   try
     SetLength(GStatsTable.Items, 0);
     GStatsTable.DroppedKeys := 0;
+    GUnknownTransportDrops := 0;
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+procedure RelayStatsRecordUnknownTransport;
+begin
+  StatsMu.Acquire;
+  try
+    Inc(GUnknownTransportDrops);
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+function RelayStatsUnknownTransportDrops: Int64;
+begin
+  StatsMu.Acquire;
+  try
+    Result := GUnknownTransportDrops;
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+function RelayStatsDroppedKeys: Int64;
+begin
+  StatsMu.Acquire;
+  try
+    Result := GStatsTable.DroppedKeys;
+  finally
+    StatsMu.Release;
+  end;
+end;
+
+function RelayStatsKeyCount: Integer;
+begin
+  StatsMu.Acquire;
+  try
+    Result := Length(GStatsTable.Items);
   finally
     StatsMu.Release;
   end;

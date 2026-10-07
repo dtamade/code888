@@ -983,6 +983,7 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 | EQ2 | Landlock 纵深（E-series T-E10 tail：fail-closed 保持，mac/win 无替代面） | `tools.exec` 沙箱分支 | 书面 defer，列队尾 |
 | EQ3 | CPU 配额内核 Q1（E-series T-E7：`ICommand.CpuQuotaPct` + `spawn_opts.CpuQuotaPct` + `cpu_limit_supported` 门面转发；Win Job 真布防，Linux-cgroup 委托列后继；分支 `task/cpuquota-20261005` 提交 `4141c800b4`，deep 38/38；本仓 T-E9 已消费（窄片尾部 + BuildExecCtx + pre-spawn + ExecRun + doctor 真值 + 引擎一次）；已合流：core main `b1bf60c983`→`4141c800b4` FF，他人脏改动原样保留；pin 已跟进） | `tools.exec` 配额透传 | 已合流已消费（pin 见 §2.4） |
 | EQ4 | OOM 分数分级 Q2（E-series T-E8 收敛：引擎 `set_self_oom_score_adj` + 子 `OomScoreAdj` 面 core 侧已有声明；独立 Q2 worktree 取消，不重复造面；本仓 T-E9 在启动链调引擎保护一次（-200，fail-soft 幂等），子进程分数保持 0=继承） | runtime 启动链引擎保护 | 已消费（D1 收敛） |
+| TQ1 | M14-L5-⑤ 复用裁决（T-H，2026-10-07 登记）：引擎永不建影子租户桶（hub 权威 64+32/s；若将来本地准入需要，复用 `nextpas.core.agent` 的 `NewTokenBucketGate`，provider 侧已消费先例 `provider.assemble.pas:397`，不手写第二套）；`relay.audit` O(n) 左移保留（256 有界 + gated5 耗时证据）；本章零 core 改动不开 worktree | server relay 统计面 | 书面冻结，无代码 |
 
 ### 6.11 目标 8 T8 连接复用 defer（B 分支，2026-10-04）
 

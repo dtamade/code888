@@ -542,6 +542,22 @@ begin
     'delivery line negative dropclosed ill-formed');
 end;
 
+{ M14-L5-⑤ T-D：租户级送达等式快照行（tenant 归属 + balanced 判据；
+  判据与 TenantDeliveryBalanced 同形配对；空 tenant 即本地聚合键）。 }
+procedure TestTenantDeliveryLine;
+begin
+  CheckTrue(TenantDeliveryBalanced(100, 60, 2, 10, 22, 8), 'tenant ledger balances');
+  CheckTrue(Pos('tenant=tn-a', DiagTenantDeliveryLine('tn-a', True)) > 0,
+    'tenant line carries tenant');
+  CheckTrue(Pos('balanced=true', DiagTenantDeliveryLine('tn-a', True)) > 0,
+    'tenant line balanced true');
+  CheckFalse(TenantDeliveryBalanced(100, 60, 2, 10, 22, 7), 'tenant short detected');
+  CheckTrue(Pos('balanced=false', DiagTenantDeliveryLine('tn-a', False)) > 0,
+    'tenant line balanced false');
+  CheckTrue(Pos('tenant= balanced=', DiagTenantDeliveryLine('', True)) > 0,
+    'empty tenant aggregates');
+end;
+
 procedure TestStateGetNoSessionLists;
 var
   D: TJsonRpcDecodeResult;
@@ -4924,6 +4940,7 @@ begin
   T.Test('queue signals pure (L3)', @TestQueueSignalsPure);
   T.Test('gate queue depth visible (L3 S1)', @TestGateQueueDepthVisible);
   T.Test('D3 dual-end local deepen (S1+S2+S4)', @TestD3DualEndLocalDeepen);
+  T.Test('tenant delivery line (L5-⑤)', @TestTenantDeliveryLine);
   T.Test('unknown method -32601', @TestUnknownMethod);
   T.Test('schema covers dispatched methods (B185)', @TestSchemaCoversDispatchedMethods);
   T.Test('merge order+sources (k16)', @TestMergeCommandsOrderSources);
