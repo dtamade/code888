@@ -2204,7 +2204,12 @@ end;
   Pool 仅占位（装配期不用；帧任务由 OnReadable 经调用方 Pool 提交）。
   AStopEv = 本 daemon accept 循环的停机事件，装配时写进本连接的 Server，
     使 code888/control/shutdown 停的是**本** daemon（见 C9 修复）。
-  True=已挂接（在途位由 ctx 持有，收尾 Leave）；False=未挂接（调用方回退）。 }
+  True=已挂接（在途位由 ctx 持有，收尾 Leave）；False=未挂接（调用方回退）。
+  C9b（M14-L5-②补刀）：legacy 回退路（`TrySubmitAcceptedConn`）的连接不经
+  本函数，其 Server.StopEvent 为 nil → shutdown 只走 `GStopEvent` 回退；
+  同进程多段先后起停时回退可能指向后一段（或 nil），该连接的 shutdown
+  回响应但不停本段 accept 循环。此为 legacy 路已知局限：生产入口与全部
+  门测段均走 reactor 路（`Rt<>nil` 常真），legacy 路仅 `Rt=nil` 理论回退。 }
 function ReactorAttachConn(var APoller: TPlatformPoller;
   const Pool: IThreadPool; const Gates: TSessionGateTable;
   const AApprovals: TApprovalRegistry;

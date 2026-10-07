@@ -2437,6 +2437,17 @@ begin
   CheckTrue(Pos('assistant', LD.Msg.Result) > 0, AWhat + ' has assistant');
 end;
 
+{ run-tagged 会话 id（防 stale：远端 home 在多次运行间复用时，
+  固定 `gx-s1/s2/s3` 会撞上历史快照导致 counts 断言漂移）。tag 取
+  pid × tick 混合（同毫秒连跑亦不撞；冲突窗口小时同 tag 重跑仍为红——
+  此时门测如实红而非 Skip，属有效信号）。
+  置于 peer matrix 之前：两门测共用同源 tag（gated-2 在后声明故不可前用）。 }
+function GatedRunTag: string;
+begin
+  Result := IntToStr(GetProcessID) + 'x' +
+    IntToStr(QWord(GetTickCount64) mod 1000000);
+end;
+
 procedure TestPeerMatrixLanFourBehaviors;
 var
   L: ITcpListener;
@@ -2452,7 +2463,15 @@ var
   S: TTurnStats;
   DoneN, ShedN: Int64;
   Drained: Boolean;
+  LTag, LPS1, LPS2, LPS3, LPFx: string;
 begin
+  { 本轮唯一会话 id（远端 home 在多次运行间复用，固定 id 撞历史快照；
+    与 gated-2 同源，见 GatedRunTag）。 }
+  LTag := GatedRunTag;
+  LPS1 := 'gx-peer-s1-r' + LTag;
+  LPS2 := 'gx-peer-s2-r' + LTag;
+  LPS3 := 'gx-peer-s3-r' + LTag;
+  LPFx := 'gx-peer-f' + LTag + '-';
   Home := '/tmp/code888-peer-' + IntToStr(GetTickCount64);
   L := TcpListen('0.0.0.0', 0);
   Port := L.LocalAddr.Port;
@@ -2475,60 +2494,73 @@ begin
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer B auth opens');
     { S1：双连接同会话 4 turn 串行累积 messages=8。 }
     LD := PeerRpc(CA, 10,
-      '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"gx-peer-s1","root":"/tmp"}}');
+      '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"' +
+      LPS1 + '","root":"/tmp"}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S1 create');
-    CheckTrue(Pos('"id":"gx-peer-s1"', LD.Msg.Result) > 0, 'peer S1 create echoes id');
-    LD := PeerLoadUntilOk(CB, 11, 'gx-peer-s1');
+    CheckTrue(Pos('"id":"' + LPS1 + '"', LD.Msg.Result) > 0, 'peer S1 create echoes id');
+    LD := PeerLoadUntilOk(CB, 11, LPS1);
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S1 B loads same session');
-    CheckTrue(Pos('"id":"gx-peer-s1"', LD.Msg.Result) > 0, 'peer S1 load echoes id');
+    CheckTrue(Pos('"id":"' + LPS1 + '"', LD.Msg.Result) > 0, 'peer S1 load echoes id');
     PeerSendAsync(CA,
-      '{"jsonrpc":"2.0","id":21,"method":"code888/turn/run","params":{"sessionId":"gx-peer-s1","text":"qa-1"}}');
+      '{"jsonrpc":"2.0","id":21,"method":"code888/turn/run","params":{"sessionId":"' +
+      LPS1 + '","text":"qa-1"}}');
     PeerSendAsync(CA,
-      '{"jsonrpc":"2.0","id":22,"method":"code888/turn/run","params":{"sessionId":"gx-peer-s1","text":"qa-2"}}');
+      '{"jsonrpc":"2.0","id":22,"method":"code888/turn/run","params":{"sessionId":"' +
+      LPS1 + '","text":"qa-2"}}');
     PeerSendAsync(CB,
-      '{"jsonrpc":"2.0","id":23,"method":"code888/turn/run","params":{"sessionId":"gx-peer-s1","text":"qb-1"}}');
+      '{"jsonrpc":"2.0","id":23,"method":"code888/turn/run","params":{"sessionId":"' +
+      LPS1 + '","text":"qb-1"}}');
     PeerSendAsync(CA,
-      '{"jsonrpc":"2.0","id":24,"method":"code888/turn/run","params":{"sessionId":"gx-peer-s1","text":"qa-3"}}');
+      '{"jsonrpc":"2.0","id":24,"method":"code888/turn/run","params":{"sessionId":"' +
+      LPS1 + '","text":"qa-3"}}');
     PeerDrainTurn(CA, 21, 'peer S1 A turn 21');
     PeerDrainTurn(CA, 22, 'peer S1 A turn 22');
     PeerDrainTurn(CA, 24, 'peer S1 A turn 24');
     PeerDrainTurn(CB, 23, 'peer S1 B turn 23');
     LD := PeerRpc(CA, 25,
-      '{"jsonrpc":"2.0","id":25,"method":"code888/state/get","params":{"sessionId":"gx-peer-s1"}}');
+      '{"jsonrpc":"2.0","id":25,"method":"code888/state/get","params":{"sessionId":"' +
+      LPS1 + '"}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S1 snapshot ok');
     CheckTrue(Pos('"messages":8', LD.Msg.Result) > 0, 'peer S1 four turns accumulate eight messages');
     { S2：双连接审批竞态先到为准，后到明确码。 }
     LD := PeerRpc(CA, 30,
-      '{"jsonrpc":"2.0","id":30,"method":"code888/session/create","params":{"id":"gx-peer-s2","root":"/tmp"}}');
+      '{"jsonrpc":"2.0","id":30,"method":"code888/session/create","params":{"id":"' +
+      LPS2 + '","root":"/tmp"}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S2 create');
-    LD := PeerLoadUntilOk(CB, 31, 'gx-peer-s2');
+    LD := PeerLoadUntilOk(CB, 31, LPS2);
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S2 B loads same session');
     LD := PeerRpc(CA, 33,
-      '{"jsonrpc":"2.0","id":33,"method":"code888/approval/decide","params":{"sessionId":"gx-peer-s2","key":"gx-peer:exec-1","approved":true}}');
+      '{"jsonrpc":"2.0","id":33,"method":"code888/approval/decide","params":{"sessionId":"' +
+      LPS2 + '","key":"gx-peer:exec-r' + LTag + '","approved":true}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S2 first decides');
     CheckTrue(Pos('"first":true', LD.Msg.Result) > 0, 'peer S2 first flag carried');
     LD := PeerRpc(CB, 34,
-      '{"jsonrpc":"2.0","id":34,"method":"code888/approval/decide","params":{"sessionId":"gx-peer-s2","key":"gx-peer:exec-1","approved":false}}');
+      '{"jsonrpc":"2.0","id":34,"method":"code888/approval/decide","params":{"sessionId":"' +
+      LPS2 + '","key":"gx-peer:exec-r' + LTag + '","approved":false}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkError), 'peer S2 second explicit error');
     CheckEqual(JSONRPC_INVALID_PARAMS, LD.Msg.Error.Code, 'peer S2 second code -32602');
     CheckTrue(Pos('"code":"approval-superseded"', LD.Msg.Error.Data) > 0,
       'peer S2 second superseded');
     { S3：真断开重连幂等快照零重放。 }
     LD := PeerRpc(CA, 40,
-      '{"jsonrpc":"2.0","id":40,"method":"code888/session/create","params":{"id":"gx-peer-s3","root":"/tmp"}}');
+      '{"jsonrpc":"2.0","id":40,"method":"code888/session/create","params":{"id":"' +
+      LPS3 + '","root":"/tmp"}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S3 create');
     PeerSendAsync(CA,
-      '{"jsonrpc":"2.0","id":41,"method":"code888/turn/run","params":{"sessionId":"gx-peer-s3","text":"once"}}');
+      '{"jsonrpc":"2.0","id":41,"method":"code888/turn/run","params":{"sessionId":"' +
+      LPS3 + '","text":"once"}}');
     PeerDrainTurn(CA, 41, 'peer S3 first turn');
     PeerClose(CA);
     PeerOpen(CC, DialHost, Port);
     LD := PeerRpcAuth(CC);
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S3 reconnect auth opens');
     LD := PeerRpc(CC, 42,
-      '{"jsonrpc":"2.0","id":42,"method":"code888/session/create","params":{"id":"gx-peer-s3","root":"/tmp"}}');
+      '{"jsonrpc":"2.0","id":42,"method":"code888/session/create","params":{"id":"' +
+      LPS3 + '","root":"/tmp"}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S3 reconnect create idempotent');
     LD := PeerRpc(CC, 43,
-      '{"jsonrpc":"2.0","id":43,"method":"code888/state/get","params":{"sessionId":"gx-peer-s3"}}');
+      '{"jsonrpc":"2.0","id":43,"method":"code888/state/get","params":{"sessionId":"' +
+      LPS3 + '"}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S3 snapshot ok');
     CheckTrue(Pos('"messages":2', LD.Msg.Result) > 0, 'peer S3 zero replay');
     PeerClose(CC);
@@ -2546,12 +2578,12 @@ begin
       CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S4 auth opens');
       LD := PeerRpc(CA, 1000 + K,
         '{"jsonrpc":"2.0","id":' + IntToStr(1000 + K) +
-        ',"method":"code888/session/create","params":{"id":"gx-peer-f' +
+        ',"method":"code888/session/create","params":{"id":"' + LPFx +
         IntToStr(K) + '","root":"/tmp"}}');
       CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S4 session created');
       PeerSendAsync(CA,
         '{"jsonrpc":"2.0","id":' + IntToStr(2000 + K) +
-        ',"method":"code888/turn/run","params":{"sessionId":"gx-peer-f' +
+        ',"method":"code888/turn/run","params":{"sessionId":"' + LPFx +
         IntToStr(K) + '","text":"hi"}}');
       PeerClose(CA);
     end;
@@ -2768,16 +2800,6 @@ var
       AWhat + ' runs');
     CheckTrue(Pos('assistant', LD.Msg.Result) > 0, AWhat + ' has assistant');
   end;
-
-{ run-tagged 会话 id（防 stale：远端 home 在多次运行间复用时，
-  固定 `gx-s1/s2/s3` 会撞上历史快照导致 counts 断言漂移）。tag 取
-  pid × tick 混合（同毫秒连跑亦不撞；冲突窗口小时同 tag 重跑仍为红——
-  此时门测如实红而非 Skip，属有效信号）。 }
-function GatedRunTag: string;
-begin
-  Result := IntToStr(GetProcessID) + 'x' +
-    IntToStr(QWord(GetTickCount64) mod 1000000);
-end;
 
 begin
   LUrl := Trim(GetEnv('CODE888_TEST_CROSS_HOST'));
