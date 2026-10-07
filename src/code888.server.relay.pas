@@ -83,6 +83,13 @@ function RelayReconnectDelayMs(AAttempt: Integer;
 { 过载帧 data 单源（-32002 turn_shed 配载；本地 D37 传 'local-d37'，
   未来 tenant-relay 传 'tenant-relay'；逐字节稳定，门测快照钉住）。 }
 function RelayShedData(const ASource: string): string; inline;
+{ M14-L5-⑤ T-C：过载细节帧 data additive 构造（RelayShedData 原形逐字节不动；
+  本函数供将来 hub 富细节：缺席值 -1 即省略键，空 tenant 即省略；
+  全字段键顺序稳定（code/retryable/source/tenant/limit/remaining/retryAfterMs），
+  门测快照钉住。rate shed（retryable:true）为本仓唯一发射形；
+  quota 形（retryable:false）归 hub 侧，见 CONTRACT shed 行分类，本仓不发射）。 }
+function RelayShedDetailsData(const ASource, ATenant: string;
+  ALimit, ARemaining: Int64; ARetryAfterMs: Int64): string;
 { 出站拨号头值单源（空票/空租户即 ''，调用方空值不组头）。 }
 function RelayDialBearerValue(const ATicket: string): string; inline;
 function RelayDialTenantValue(const ATenant: string): string; inline;
@@ -173,6 +180,22 @@ function RelayShedData(const ASource: string): string; inline;
 begin
   Result := '{"code":"turn_shed","retryable":true,"source":"' +
     Trim(ASource) + '"}';
+end;
+
+function RelayShedDetailsData(const ASource, ATenant: string;
+  ALimit, ARemaining: Int64; ARetryAfterMs: Int64): string;
+begin
+  Result := '{"code":"turn_shed","retryable":true,"source":"' +
+    Trim(ASource) + '"';
+  if Trim(ATenant) <> '' then
+    Result := Result + ',"tenant":"' + Trim(ATenant) + '"';
+  if ALimit >= 0 then
+    Result := Result + ',"limit":' + IntToStr(ALimit);
+  if ARemaining >= 0 then
+    Result := Result + ',"remaining":' + IntToStr(ARemaining);
+  if ARetryAfterMs >= 0 then
+    Result := Result + ',"retryAfterMs":' + IntToStr(ARetryAfterMs);
+  Result := Result + '}';
 end;
 
 function RelayDialBearerValue(const ATicket: string): string; inline;

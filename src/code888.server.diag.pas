@@ -57,6 +57,12 @@ function DiagSchedLine(ARunningGlobal, AQueuedGlobal, APeakGlobal,
   数值由调用方快照传入，本单元零锁零 IO；diag-coverage 仍只留指针。 }
 function DiagDeliveryLine(AEnqueued, AFlushed, APumpLost, ASlowDrop,
   ADetachLost: Int64; ADropClosedFrames: Int64): string;
+{ M14-L5-⑤ T-B：溢出可观测快照行纯构造（调用方传入两溢出计数，本单元零锁
+  零 IO；cap 值见 stats/audit 单元，diag-coverage 只留指针）。 }
+function DiagOverflowLine(AStatsDroppedKeys, AAuditDroppedOldest: Int64): string;
+{ M14-L5-⑤ T-D：租户级送达等式快照行纯构造（tenant 归属 + balanced 判据；
+  判据与 daemon.TenantDeliveryBalanced 同形，空 tenant 即本地聚合键）。 }
+function DiagTenantDeliveryLine(const ATenant: string; ABalanced: Boolean): string;
 { L3 codeServer888 §6 kill-9 恢复谓词（纯面先行；真相重放 + 席位重建）。
   启动时会话真相只从 events.jsonl 重载（已落盘即重放），在飞一律按取消/
   重放处理（isReplay 去重兜底），排队位与出站余量不恢复（门席位随新
@@ -243,6 +249,21 @@ begin
     ' dropclosed_frames=' + IntToStr(ADropClosedFrames) +
     ' balanced=';
   if (Diff = 0) and (ADropClosedFrames >= 0) then
+    Result := Result + 'true'
+  else
+    Result := Result + 'false';
+end;
+
+function DiagOverflowLine(AStatsDroppedKeys, AAuditDroppedOldest: Int64): string;
+begin
+  Result := 'overflow: stats_dropped_keys=' + IntToStr(AStatsDroppedKeys) +
+    ' audit_dropped_oldest=' + IntToStr(AAuditDroppedOldest);
+end;
+
+function DiagTenantDeliveryLine(const ATenant: string; ABalanced: Boolean): string;
+begin
+  Result := 'tenant_delivery: tenant=' + ATenant + ' balanced=';
+  if ABalanced then
     Result := Result + 'true'
   else
     Result := Result + 'false';

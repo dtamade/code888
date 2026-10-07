@@ -11,6 +11,8 @@ unit code888.server.relay.audit;
  * 生命周期（connect→disconnect→reconnect 可查）。
  *
  * 容量：256 条环形（满时丢最旧，DroppedOldest 可查，不静默）。
+ * 复杂度界（M14-L5-⑤ T-F 冻结）：满环追加 O(256) 前移，共享日志单 AuditMu；
+ * 256 条有界故测量优先，不改结构（gated5 耗时日志为证）。
  * 自锁：共享日志操作自带锁；纯环形函数保持无锁。
  * 单例语义（冻结，L-TC）：进程单共享日志；AuditMu 为内层锁（外层 LinkMu，
  * 单向不交叉，见 relay.link 头注）；并行套件串行复位。
@@ -78,6 +80,8 @@ function RelayAuditSharedCount: Integer;
 function RelayAuditHasKind(AKind: TRelayAuditKind;
   const ATransport, ATenant: string): Boolean;
 procedure RelayAuditReset;
+{ M14-L5-⑤ T-B：溢出丢最旧计数共享读（自锁；进程累计；复位归零）。 }
+function RelayAuditDroppedOldest: Int64;
 
 implementation
 
@@ -224,6 +228,16 @@ begin
     SetLength(GAuditLog.Events, 0);
     GAuditLog.NextSeq := 0;
     GAuditLog.DroppedOldest := 0;
+  finally
+    AuditMu.Release;
+  end;
+end;
+
+function RelayAuditDroppedOldest: Int64;
+begin
+  AuditMu.Acquire;
+  try
+    Result := GAuditLog.DroppedOldest;
   finally
     AuditMu.Release;
   end;

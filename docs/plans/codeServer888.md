@@ -254,7 +254,7 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 | ② | `CODE888_TEST_CROSS_HOST`（完整 ws:// URL） | 第二主机端点裸拨 + 关闭（LAN 形态） | Skip（跨机缺席） | `reentry cross-host tcp (gated 2)` |
 | ③ | `CODE888_TEST_QUIC_FACADE` | 门面就位后落定放行（纯判定） | Skip（门面未到） | `reentry quic facade (gated 3)` |
 | ④ | `CODE888_TEST_CHAOS`（出站 URL） | link 常驻约 2s，退避记数推进（拒连亦记） | Skip（真链路缺席） | `reentry chaos reconnect (gated 4)` |
-| ⑤ | `CODE888_TEST_TENANT_SCALE`（每线程轮数，缺省 32，上限 500） | 4 线程并发锤 stats/audit，总量精确 | Skip（租户桶缺席） | `reentry tenant scale (gated 5)` |
+| ⑤ | `CODE888_TEST_TENANT_SCALE`（每线程轮数，缺省 32，上限 500） | 4 线程双租户 contention 锤 stats/audit（偶 scale-a / 奇 scale-b + `local` 去重键 + 审计 route/dedup/shed 2:1:1 混合 + 双租户真 Handle 去重隔离；toward-DoD 映射：线程×轮数为计数层并发证据，2 租户×128 真桶并发随 hub 租户桶就位重入，见 §13.1⑤） | Skip（租户桶缺席） | `reentry tenant scale (gated 5)` |
 | ⑥ | `CODE888_TEST_AUDIT_DB` | 六环→四类映射断言（DB 实现归 codehub888） | Skip（外部存储缺席） | `reentry audit db mapping (gated 6)` |
 
 开关经 Makefile test-server 段透传；默认全缺席 = 全 Skip + 套件绿 + 零加时。

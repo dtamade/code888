@@ -42,6 +42,7 @@ uses
   code888.server.relay.link,
   code888.server.relay.stats,
   code888.server.relay.audit,
+  code888.server.diag,
   code888.server.approval,
   code888.cli.parse,
   code888.config,
@@ -341,6 +342,142 @@ begin
         'unknown transport no bucket growth');
       CheckTrue(RelayStatsSnapshot('', 'd3-local').ShedDropped = 0,
         'no empty transport bucket');
+    finally
+      LServer.Free;
+    end;
+  finally
+    LGates.Free;
+  end;
+end;
+
+{ M14-L5-⑤ T-A：双租户同 cursor 各自去重互不串扰（内容键/统计键分离；
+  同一磁盘真相 + 同一行位 cursor 下，tn-a 与 tn-b 各记 ('local', tenant) 一笔，
+  本地聚合键 ('local','') 零增长）。 }
+procedure TestDedupTenantIsolation;
+var
+  LA, LB: TAgentServer;
+  LGA, LGB: TSessionGateTable;
+  LResp: TJsonRpcMessage;
+  LHas: Boolean;
+  LStop: Boolean;
+  LHome, WKey: string;
+  LSess: TSession;
+  K: Integer;
+begin
+  RelayStatsReset;
+  RelayAuditReset;
+  LHome := GetTempDir + 'code888-dedup-tn-' + IntToStr(GetTickCount64);
+  LSess := TSession.Create('tnsess', '/proj/a');
+  LSess.EnablePersist(LHome, '');
+  LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
+  LSess.RecordMessage(MakeTextMessage('rm2', mrAssistant, 'second'), 'unit');
+  LSess.SaveMeta;
+  LSess.Free;
+  WKey := EncodeWorkspaceKey('/proj/a');
+  K := SessionEventCursorFind(LHome, WKey, 'tnsess', 'rm2');
+  CheckTrue(K > 0, 'tenant cursor row found for rm2');
+  LGA := TSessionGateTable.Create;
+  LGB := TSessionGateTable.Create;
+  try
+    LA := TAgentServer.Create(LHome, nil, LGA, nil, '', nil);
+    LB := TAgentServer.Create(LHome, nil, LGB, nil, '', nil);
+    try
+      LA.SetStatTenant('tn-a');
+      LB.SetStatTenant('tn-b');
+      CheckEqual('tn-a', LA.StatTenant, 'stat tenant sticks');
+      LA.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('0',
+          'code888/session/load', '{"id":"tnsess"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'tn-a load first');
+      LB.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('0',
+          'code888/session/load', '{"id":"tnsess"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'tn-b load first');
+      LA.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('1',
+          'code888/turn/run', '{"sessionId":"tnsess","text":"hi","replay":{"cursor":' +
+          IntToStr(K) + ',"isReplay":true}}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'tn-a replay accepted');
+      CheckTrue(Pos('"deduped":true', LResp.Result) > 0, 'tn-a replay deduped');
+      CheckEqual(Int64(1), RelayStatsSnapshot('local', 'tn-a').IsReplayDeduped,
+        'tn-a dedup isolated');
+      CheckEqual(Int64(0), RelayStatsSnapshot('local', 'tn-b').IsReplayDeduped,
+        'tn-b untouched by tn-a');
+      CheckEqual(Int64(0), RelayStatsSnapshot('local', '').IsReplayDeduped,
+        'aggregate untouched by tn-a');
+      LB.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('1',
+          'code888/turn/run', '{"sessionId":"tnsess","text":"hi","replay":{"cursor":' +
+          IntToStr(K) + ',"isReplay":true}}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'tn-b replay accepted');
+      CheckTrue(Pos('"deduped":true', LResp.Result) > 0, 'tn-b replay deduped');
+      CheckEqual(Int64(1), RelayStatsSnapshot('local', 'tn-a').IsReplayDeduped,
+        'tn-a stable after tn-b');
+      CheckEqual(Int64(1), RelayStatsSnapshot('local', 'tn-b').IsReplayDeduped,
+        'tn-b dedup isolated');
+      CheckEqual(Int64(0), RelayStatsSnapshot('local', '').IsReplayDeduped,
+        'aggregate untouched by both');
+    finally
+      LA.Free;
+      LB.Free;
+    end;
+  finally
+    LGA.Free;
+    LGB.Free;
+  end;
+end;
+
+{ M14-L5-⑤ T-A：空租户回退（缺省 '' + 全空白修整为 ''，恒记本地聚合键；
+  老行为逐字节不变，S3 旧断言仍绿）。 }
+procedure TestDedupEmptyTenantFallback;
+var
+  LServer: TAgentServer;
+  LGates: TSessionGateTable;
+  LResp: TJsonRpcMessage;
+  LHas: Boolean;
+  LStop: Boolean;
+  LHome, WKey: string;
+  LSess: TSession;
+  K: Integer;
+  LBase: Int64;
+begin
+  RelayStatsReset;
+  LHome := GetTempDir + 'code888-dedup-empty-' + IntToStr(GetTickCount64);
+  LSess := TSession.Create('emptysess', '/proj/a');
+  LSess.EnablePersist(LHome, '');
+  LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
+  LSess.RecordMessage(MakeTextMessage('rm2', mrAssistant, 'second'), 'unit');
+  LSess.SaveMeta;
+  LSess.Free;
+  WKey := EncodeWorkspaceKey('/proj/a');
+  K := SessionEventCursorFind(LHome, WKey, 'emptysess', 'rm2');
+  CheckTrue(K > 0, 'empty cursor row found for rm2');
+  LGates := TSessionGateTable.Create;
+  try
+    LServer := TAgentServer.Create(LHome, nil, LGates, nil, '', nil);
+    try
+      CheckEqual('', LServer.StatTenant, 'stat tenant defaults empty');
+      LServer.SetStatTenant('   ');
+      CheckEqual('', LServer.StatTenant, 'blank trims to aggregate');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('0',
+          'code888/session/load', '{"id":"emptysess"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'empty load first');
+      LBase := RelayStatsSnapshot('local', '').IsReplayDeduped;
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('1',
+          'code888/turn/run', '{"sessionId":"emptysess","text":"hi","replay":{"cursor":' +
+          IntToStr(K) + ',"isReplay":true}}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'empty replay accepted');
+      CheckTrue(Pos('"deduped":true', LResp.Result) > 0, 'empty replay deduped');
+      CheckEqual(LBase + 1, RelayStatsSnapshot('local', '').IsReplayDeduped,
+        'empty lands on aggregate key');
     finally
       LServer.Free;
     end;
@@ -1921,6 +2058,26 @@ begin
     RelayShedData(kRelayShedSourceTenant), 'tenant wire shape reserved');
 end;
 
+{ M14-L5-⑤ T-C：过载细节帧 additive（旧形逐字节不动；新形缺席省略 + 全字段顺序稳定）。 }
+procedure TestRelayShedDetailsWire;
+begin
+  CheckEqual('{"code":"turn_shed","retryable":true,"source":"local-d37"}',
+    RelayShedData(kRelayShedSourceLocal), 'legacy bytes pinned');
+  CheckEqual('{"code":"turn_shed","retryable":true,"source":"local-d37"}',
+    RelayShedDetailsData('local-d37', '', -1, -1, -1), 'absent details omitted');
+  CheckEqual('{"code":"turn_shed","retryable":true,"source":"tenant-relay"}',
+    RelayShedDetailsData(' tenant-relay ', '   ', -1, -1, -1),
+    'blank tenant omitted, source trimmed');
+  CheckEqual('{"code":"turn_shed","retryable":true,"source":"tenant-relay",' +
+    '"tenant":"tn-a","limit":64,"remaining":32,"retryAfterMs":1500}',
+    RelayShedDetailsData('tenant-relay', 'tn-a', 64, 32, 1500),
+    'full detail order stable');
+  CheckEqual('{"code":"turn_shed","retryable":true,"source":"tenant-relay",' +
+    '"tenant":"tn-a"}',
+    RelayShedDetailsData('tenant-relay', 'tn-a', -1, -1, -1),
+    'partial detail keeps order');
+end;
+
 { R-S3：拨号头值单源（空值不组头，调用方凭 '' 跳过）。 }
 procedure TestRelayDialHeadersSingleSource;
 begin
@@ -1978,6 +2135,56 @@ begin
   RelayAuditAppend(L, rakRoute, 'wss', 'tn', LLong, 7);
   CheckEqual(1, RelayAuditCount(L), 'clipped event still counted once');
   CheckTrue(Pos('...[truncated]', L.Events[0].Detail) > 0, 'stored detail clipped');
+end;
+
+{ M14-L5-⑤ T-B：溢出可观测（共享面：64 键填满 → DroppedKeys 自锁可查；
+  256 环填满 → DroppedOldest 自锁可查；快照行携两列；复位归零；cap 值不动。
+  纯表溢出由既有 TestRelayStatsTenantPure/TestRelayLocalClosedLoop 覆盖）。 }
+procedure TestRelayOverflowSurfaced;
+var
+  I: Integer;
+begin
+  RelayStatsReset;
+  RelayAuditReset;
+  CheckEqual(Int64(0), RelayStatsDroppedKeys, 'dropped keys start zero');
+  CheckEqual(Int64(0), RelayAuditDroppedOldest, 'dropped oldest starts zero');
+  for I := 0 to kRelayStatsMaxKeys + 5 do
+    RelayStatsRecordHandshake('wss', 'sovf-' + IntToStr(I), 1);
+  for I := 0 to kRelayAuditCap + 43 do
+    RelayAuditEmit(rakRoute, 'wss', 'sovf', 'x', QWord(3000 + I));
+  CheckTrue(RelayStatsDroppedKeys > 0, 'key overflow surfaced');
+  CheckTrue(RelayAuditDroppedOldest > 0, 'ring overflow surfaced');
+  CheckTrue(Pos('stats_dropped_keys=', DiagOverflowLine(
+    RelayStatsDroppedKeys, RelayAuditDroppedOldest)) > 0,
+    'snapshot carries stats drops');
+  CheckTrue(Pos('audit_dropped_oldest=', DiagOverflowLine(
+    RelayStatsDroppedKeys, RelayAuditDroppedOldest)) > 0,
+    'snapshot carries audit drops');
+  RelayStatsReset;
+  RelayAuditReset;
+  CheckEqual(Int64(0), RelayStatsDroppedKeys, 'reset clears key drops');
+  CheckEqual(Int64(0), RelayAuditDroppedOldest, 'reset clears ring drops');
+end;
+
+{ M14-L5-⑤ T-F：未知 transport 拒绝记数（no-op 前记一笔，不建空桶；
+  既有“无桶增长”语义不变）。 }
+procedure TestRelayUnknownTransportCounted;
+var
+  LBase: Int64;
+begin
+  RelayStatsReset;
+  RelayAuditReset;
+  LBase := RelayStatsUnknownTransportDrops;
+  RelayLinkRecordLocalShed('grpc', 'tf-unknown');
+  CheckEqual(LBase + 1, RelayStatsUnknownTransportDrops,
+    'unknown transport refused counted');
+  CheckEqual(Int64(0), RelayStatsSnapshot('', 'tf-unknown').ShedDropped,
+    'no empty transport bucket');
+  CheckEqual(Int64(0), RelayStatsSnapshot('grpc', 'tf-unknown').ShedDropped,
+    'no raw unknown bucket');
+  CheckEqual(Int64(0), RelayStatsDroppedKeys, 'no key growth on unknown');
+  CheckEqual(0, RelayStatsKeyCount, 'shared table still empty');
+  RelayStatsReset;
 end;
 
 { R-O1：本地可算闭环（一轮：64 键封顶 + 256 环 + 快照行配平 + hub 归类映射）。 }
@@ -2269,7 +2476,14 @@ type
   PScaleHammer = ^TScaleHammer;
   TScaleHammer = record
     Rounds: Integer;
+    { M14-L5-⑤ T-E：本 worker 归属租户（偶 worker scale-a，奇 worker scale-b；
+      双租户 contention 代替单键直锤）。 }
+    Tenant: string;
   end;
+
+{ M14-L5-⑤ T-E：审计混合配比形状注记（每 4 轮 route/dedup/shed = 2:1:1；
+  256 环保真下残留构成非累计，见 TestReentryTenantScale 内断言）。
+  （旧 ScaleAuditExpect 累计期望已随 ring 保真断言退役。） }
 
 function ScaleHammerProc(AData: Pointer): Pointer; cdecl;
 var
@@ -2281,11 +2495,18 @@ begin
   try
     for I := 1 to LArgs^.Rounds do
     begin
-      RelayStatsRecordHandshake('wss', 'scale-a', 3);
-      RelayStatsRecordReconnect('wss', 'scale-b');
+      RelayStatsRecordHandshake('wss', LArgs^.Tenant, 3);
+      RelayStatsRecordShed('wss', LArgs^.Tenant);
+      RelayStatsRecordReconnect('wss', LArgs^.Tenant);
       RelayStatsRecordIsReplay('local', '');
-      RelayStatsRecordShed('wss', 'scale-a');
-      RelayAuditEmit(rakRoute, 'wss', 'scale-a', 'hammer', QWord(I));
+      case I mod 4 of
+        0, 1:
+          RelayAuditEmit(rakRoute, 'wss', LArgs^.Tenant, 'hammer', QWord(I));
+        2:
+          RelayAuditEmit(rakDedup, 'wss', LArgs^.Tenant, 'hammer', QWord(I));
+        3:
+          RelayAuditEmit(rakShed, 'wss', LArgs^.Tenant, 'hammer', QWord(I));
+      end;
     end;
   finally
     Dispose(LArgs);
@@ -2293,7 +2514,12 @@ begin
 end;
 
 { ⑤ isReplay 租户级计数：CODE888_TEST_TENANT_SCALE 为每线程轮数（缺省 32），
-  在场即 4 线程并发锤 stats/audit，断言总量精确；缺席 Skip。 }
+  在场即 4 线程双租户 contention 锤 stats/audit（偶 scale-a / 奇 scale-b），
+  断言总量精确 + 双键互不串扰 + 端到端 dedup 隔离；缺席 Skip。
+  审计 ring 保真（M14-L5-⑤ T-E：环只留最近 min(累计,256) 条；满环时按 kind
+  配比断言残留构成，溢出事件本身由 TestRelayOverflowSurfaced 覆盖）。
+  M14-L5-⑤ T-E toward-DoD：计数层 contention + T-A 端到端 + 审计混合；
+  真桶 2×128 + A 超限 B 100% + 租户级等式列后继（见 §13.1⑤）。 }
 procedure TestReentryTenantScale;
 var
   LEnv: string;
@@ -2302,6 +2528,15 @@ var
   LArgs: PScaleHammer;
   LDummy: Pointer;
   SA, SB, SL: TRelayTenantStats;
+  LT0Ms, LT1Ms: QWord;
+  LHome, LWKey: string;
+  LSess: TSession;
+  LK: Integer;
+  LGA, LGB: TSessionGateTable;
+  LEA, LEB: TAgentServer;
+  LResp: TJsonRpcMessage;
+  LHas: Boolean;
+  LStop: Boolean;
 begin
   LEnv := Trim(GetEnv('CODE888_TEST_TENANT_SCALE'));
   if LEnv = '' then
@@ -2313,10 +2548,15 @@ begin
   LThreads := 4;
   RelayStatsReset;
   RelayAuditReset;
+  LT0Ms := QWord(GetTickCount64);
   for I := 0 to LThreads - 1 do
   begin
     New(LArgs);
     LArgs^.Rounds := LRounds;
+    if (I mod 2) = 0 then
+      LArgs^.Tenant := 'scale-a'
+    else
+      LArgs^.Tenant := 'scale-b';
     if platform_thread_create(LWorkers[I], @ScaleHammerProc, LArgs) <> 0 then
     begin
       Dispose(LArgs);
@@ -2328,22 +2568,107 @@ begin
   end;
   for I := 0 to LThreads - 1 do
     platform_thread_join(LWorkers[I], LDummy);
+  LT1Ms := QWord(GetTickCount64);
+  { M14-L5-⑤ T-F③：耗时只记录不卡门（R-T2 教训：时序断言不钉单点值）。 }
+  WriteLn(StdErr, 'tenant-scale: threads=4 rounds=' + IntToStr(LRounds) +
+    ' elapsed_ms=' + IntToStr(Int64(LT1Ms - LT0Ms)));
   SA := RelayStatsSnapshot('wss', 'scale-a');
   SB := RelayStatsSnapshot('wss', 'scale-b');
   SL := RelayStatsSnapshot('local', '');
-  CheckEqual(Int64(LThreads * LRounds), SA.Handshakes, 'scale handshakes total');
-  CheckEqual(Int64(LThreads * LRounds), SA.ShedDropped, 'scale shed total');
-  CheckEqual(Int64(LThreads * LRounds), SB.Reconnects, 'scale reconnects total');
+  CheckEqual(Int64(2 * LRounds), SA.Handshakes, 'scale-a handshakes contention');
+  CheckEqual(Int64(2 * LRounds), SA.ShedDropped, 'scale-a shed contention');
+  CheckEqual(Int64(2 * LRounds), SA.Reconnects, 'scale-a reconnects contention');
+  CheckEqual(Int64(2 * LRounds), SB.Handshakes, 'scale-b handshakes contention');
+  CheckEqual(Int64(2 * LRounds), SB.ShedDropped, 'scale-b shed contention');
+  CheckEqual(Int64(2 * LRounds), SB.Reconnects, 'scale-b reconnects contention');
   CheckEqual(Int64(LThreads * LRounds), SL.IsReplayDeduped, 'scale isReplay total');
-  CheckEqual(LThreads * LRounds, RelayAuditSharedCountByKind(rakRoute), 'scale audit total');
-  { L-TF⑤ toward-DoD：三键互不串扰（真桶 2 租户×128 + A 超限 B 100% +
-    租户级等式列后继，见 §13.1⑤；hub 桶 64+32/s 归 hub 侧）。 }
-  SB := RelayStatsSnapshot('wss', 'scale-a');
-  CheckEqual(Int64(0), SB.Reconnects, 'scale-a carries no reconnects');
-  SA := RelayStatsSnapshot('wss', 'scale-b');
-  CheckEqual(Int64(0), SA.Handshakes, 'scale-b carries no handshakes');
+  CheckEqual(Int64(0), SL.Handshakes, 'local carries no handshakes');
+  CheckEqual(Int64(0), SL.ShedDropped, 'local carries no shed');
+  CheckEqual(Int64(0), RelayStatsSnapshot('wss', 'scale-c-missing').Handshakes,
+    'absent tenant reads zero');
+  { 审计 ring 保真：满环后只留最近 256 条（总量恒 min(累计,256)，非累计）；
+    满环时按 kind 配比断言残留构成（route/dedup/shed 残留和 = min(累计,256)；
+    溢出事件本身由 TestRelayOverflowSurfaced 以 DroppedOldest 覆盖）。 }
+  if (Int64(LThreads) * Int64(LRounds)) <= Int64(kRelayAuditCap) then
+  begin
+    CheckEqual(Int64(LThreads * LRounds), RelayAuditSharedCount,
+      'audit holds all below cap');
+    CheckEqual(Int64(LThreads * LRounds),
+      RelayAuditSharedCountByKind(rakRoute) +
+      RelayAuditSharedCountByKind(rakDedup) +
+      RelayAuditSharedCountByKind(rakShed), 'audit kinds sum below cap');
+  end
+  else
+  begin
+    CheckEqual(Int64(kRelayAuditCap),
+      Int64(RelayAuditSharedCount), 'audit ring holds cap');
+    CheckEqual(Int64(kRelayAuditCap),
+      RelayAuditSharedCountByKind(rakRoute) +
+      RelayAuditSharedCountByKind(rakDedup) +
+      RelayAuditSharedCountByKind(rakShed), 'ring kinds sum to cap');
+  end;
+  { T-A 端到端段：双租户同 cursor 各自 dedup（真 Handle 路径，非直锤 Record）。 }
+  LHome := GetTempDir + 'code888-scale-e2e-' + IntToStr(GetTickCount64);
+  LSess := TSession.Create('scalesess', '/proj/a');
+  LSess.EnablePersist(LHome, '');
+  LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
+  LSess.RecordMessage(MakeTextMessage('rm2', mrAssistant, 'second'), 'unit');
+  LSess.SaveMeta;
+  LSess.Free;
+  LWKey := EncodeWorkspaceKey('/proj/a');
+  LK := SessionEventCursorFind(LHome, LWKey, 'scalesess', 'rm2');
+  CheckTrue(LK > 0, 'scale e2e cursor row found');
+  LGA := TSessionGateTable.Create;
+  LGB := TSessionGateTable.Create;
+  try
+    LEA := TAgentServer.Create(LHome, nil, LGA, nil, '', nil);
+    LEB := TAgentServer.Create(LHome, nil, LGB, nil, '', nil);
+    try
+      LEA.SetStatTenant('scale-a');
+      LEB.SetStatTenant('scale-b');
+      LEA.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('0',
+          'code888/session/load', '{"id":"scalesess"}'))).Msg,
+        LResp, LHas, LStop);
+      LEB.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('0',
+          'code888/session/load', '{"id":"scalesess"}'))).Msg,
+        LResp, LHas, LStop);
+      LEA.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('1',
+          'code888/turn/run', '{"sessionId":"scalesess","text":"hi","replay":{"cursor":' +
+          IntToStr(LK) + ',"isReplay":true}}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(Pos('"deduped":true', LResp.Result) > 0, 'scale-a e2e deduped');
+      LEB.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('1',
+          'code888/turn/run', '{"sessionId":"scalesess","text":"hi","replay":{"cursor":' +
+          IntToStr(LK) + ',"isReplay":true}}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(Pos('"deduped":true', LResp.Result) > 0, 'scale-b e2e deduped');
+      SA := RelayStatsSnapshot('local', 'scale-a');
+      SB := RelayStatsSnapshot('local', 'scale-b');
+      CheckEqual(Int64(1), SA.IsReplayDeduped, 'scale-a e2e dedup isolated');
+      CheckEqual(Int64(1), SB.IsReplayDeduped, 'scale-b e2e dedup isolated');
+    finally
+      LEA.Free;
+      LEB.Free;
+    end;
+  finally
+    LGA.Free;
+    LGB.Free;
+  end;
   RelayStatsReset;
   RelayAuditReset;
+end;
+
+{ M14-L5-⑤ T-E④：六环→四类纯映射前移默认门（DB 本体仍 gated6；
+  issue/revoke 为 hub 侧签发面，无环来源）。 }
+procedure TestRelayAuditHubMapping;
+begin
+  CheckEqual('access', RelayAuditHubCategory(rakConnect), 'connect maps access');
+  CheckEqual('route', RelayAuditHubCategory(rakDedup), 'dedup maps route');
+  CheckEqual('route', RelayAuditHubCategory(rakShed), 'shed maps route');
 end;
 
 { ⑥ hub 审计 DB 落盘：CODE888_TEST_AUDIT_DB 在场即断言六环→四类映射
@@ -2371,6 +2696,8 @@ begin
   T.Test('follow queues writes (L3)', @TestFollowerQueuesWrites);
   T.Test('resume dedup gate (R3 L1b)', @TestResumeDedupGate);
   T.Test('reconnect cursor resume zero-replay (L3 S3)', @TestReconnectCursorResume);
+  T.Test('dedup tenant isolation (L5-⑤)', @TestDedupTenantIsolation);
+  T.Test('dedup empty tenant fallback (L5-⑤)', @TestDedupEmptyTenantFallback);
   T.Test('relay ticket windows (R3 L2)', @TestRelayTicketWindows);
   T.Test('relay backoff heartbeat (R3 L2)', @TestRelayBackoffHeartbeat);
   T.Test('relay dial loopback (R3 dial)', @TestRelayDialLoopback);
@@ -2391,6 +2718,10 @@ begin
   T.Test('relay liveness pure (R-P1)', @TestRelayLivenessPure);
   T.Test('relay reconnect delay pure (R-P4)', @TestRelayReconnectDelayPure);
   T.Test('relay shed data single-source (R-S1)', @TestRelayShedDataSingleSource);
+  T.Test('relay audit hub mapping (L5-⑤)', @TestRelayAuditHubMapping);
+  T.Test('relay shed details additive (L5-⑤)', @TestRelayShedDetailsWire);
+  T.Test('relay overflow surfaced (L5-⑤)', @TestRelayOverflowSurfaced);
+  T.Test('relay unknown transport counted (L5-⑤)', @TestRelayUnknownTransportCounted);
   T.Test('relay dial headers single-source (R-S3)', @TestRelayDialHeadersSingleSource);
   T.Test('relay frame replayable table (R-S2)', @TestRelayFrameReplayableTable);
   T.Test('relay audit clip (R-P5)', @TestRelayAuditClip);

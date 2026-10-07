@@ -261,7 +261,9 @@
 
 > **口径注记**：合计 42 = 本门测**规范用例数**（设计态）；实现态执行 = `make test-server` 6 个二进制套件（合流后实测 2026-10-05：test_rpc 18 / test_transport 13 / test_agent 120（含 M14-L3 +9 命名） / test_daemon 63（60 + L2-A 3：uds turn run + analyze via daemon + hard-error no fallback） / test_superset 11 / test_http 50 注册 = 44 通过 + 6 门控跳过（M14-L5 +5：heartbeat division + transport three-way + stat-key stable + forward decision + route map cap；6 跳过系 `CODE888_TEST_*` 缺席项）；历史 trail：test_agent 57→77 系 E4 后实测、+1 系 C5 TC-MS-008a 后实测 78；test_daemon 21→23 系 C1 后实测 +1 系 C2 TC-MS-004 后实测 +3 系 C3 TC-MS-005/006+边界后实测 +1 系 C4 TC-MS-007 后实测 +1 系 C5 TC-MS-008 后实测 +1 系 C6 TC-MS-009 后实测 30；其余增量系 H-series/R-series/L5/D3/S2/approval 关停有界深化；条目数见 ROADMAP §8）。两者不混算。
 >
-> **M14-L3 增量（2026-10-05，server.agent/daemon 队列仲裁面）**：`queue fields snapshot`（单快照 queue/cancel 加性字段）/ `queue fields plus queued cancel`（占门 + 排队位锁步 + cancel 摘除 + cancelled 跳过）/ `cross-server cancel interrupt`（共享门表广播打断对端 Rt + 两端 cancelled）/ `approval clear session`（注册表按会话清理直驱；会话 append-only 无在带删除调用，清理在 daemon 收尾释表，见 CONTRACT §9.4）/ `replay fallback fail-open`（非 rm 行位重跑 + 记数）/ `gate broadcast rendezvous`（登记/广播/注销）/ `gate hold timeout forced`（纯判定 + 强制放行）/ `kill reload same home`（WAL 回放 + 排队丢弃 + 去重仍成立）/ `list merge convergence`（磁盘 + 内存两行 + 首条单源）；daemon 侧 L3c 双端 cancelled 断言收紧 + L3q queue wire 断言。
+> **M14-L5-⑤ 增量（2026-10-07，租户级计数本地硬化）**：`test_http` +6 常驻（dedup tenant isolation / dedup empty tenant fallback / shed details additive / overflow surfaced / unknown transport counted / audit hub mapping）+ `test_agent` +1（tenant delivery line）；gated5 升级为 4 线程双租户 contention + 审计混合 + 真 Handle 去重隔离。
+>
+> **gated5 toward-DoD 规模映射冻结**：`CODE888_TEST_TENANT_SCALE` 为每线程轮数（缺省 32，上限 500）；4 线程偶 scale-a / 奇 scale-b contention 锤计数层（总量精确 + 双键互不串扰 + 审计 2:1:1 混合）+ 双租户同 cursor 真 Handle 去重隔离；线程×轮数为计数层并发证据，§13.1⑤ 的 2 租户×128 真桶并发（A 超限 B 100% + 租户级等式）随 hub 租户桶就位重入；缺席记 Skip，默认门零加时。
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 

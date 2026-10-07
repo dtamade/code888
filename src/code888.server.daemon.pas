@@ -354,6 +354,12 @@ var
   GPool: IThreadPool;
   GServerPoolReg: TPoolRegistry = nil;
 
+{ M14-L5-⑤：本 daemon 段统计租户（RunAgentDaemon 双入口 ATenant 经
+  ResolveRelayOutbound 落定后写入；调用期解引，连接装配时读；空即本地
+  聚合键 ''，与 relay.stats 回退语义同源；只影响统计/审计键，不做准入）。 }
+var
+  GDaemonStatTenant: string = '';
+
 { T4 进程池注册表（daemon 三池建池单源；与 runtime TeamPoolRegistry 同形，
   server 侧独立实例：daemon 生命周期与 runtime 团队不同，不共表。
   注册表对象生命周期 = 进程（GServerPoolReg 单例）；条目生命周期 = 段
@@ -1460,6 +1466,8 @@ begin
   end;
   Server := TAgentServer.Create(AHome, @ConnWrite, AGates, Sink, AAuthToken, ACfg,
     AApprovals);
+  { M14-L5-⑤：连接统计租户随 daemon 段（空即本地聚合键，行为不变）。 }
+  Server.SetStatTenant(GDaemonStatTenant);
   if AToolsEnabled then
     Server.SetToolsEnabled(True);   { M12 S5: cli --tools 开工具面（刀 13） }
   try
@@ -2301,6 +2309,8 @@ begin
   Ctx^.PumpIdle := False;
   Ctx^.Server := TAgentServer.Create(AHome, @ReactorConnWrite, Gates, Ctx^.Sink,
     AAuthToken, ACfg, AApprovals);
+  { M14-L5-⑤：连接统计租户随 daemon 段（空即本地聚合键，行为不变）。 }
+  Ctx^.Server.SetStatTenant(GDaemonStatTenant);
   { C9 修复：本连接记下所属 daemon 的停机事件 → control/shutdown 停的是
     本 daemon 的 accept 循环，不依赖进程级全局。 }
   if AStopEv <> nil then
@@ -3135,6 +3145,8 @@ begin
   { L5 出站 link：缺席即 Start/Stop 双无操作，入站循环行为不变。
     Transport 随 config hub.transport（nil 即 auto；落定由 link 侧算）。 }
   LRelay := ResolveRelayOutbound(AHubUrl, AHubTicket, ATenant);
+  { M14-L5-⑤：段统计租户随出站三参落定（link 禁能时仍记，供本地去重统计）。 }
+  GDaemonStatTenant := LRelay.Tenant;
   if ACfg <> nil then
     LRelay.Transport := ACfg.GetStr('hub.transport', 'auto')
   else
@@ -3157,6 +3169,8 @@ var
 begin
   L := UnixListen(AUdsPath);
   LRelay := ResolveRelayOutbound(AHubUrl, AHubTicket, ATenant);
+  { M14-L5-⑤：段统计租户随出站三参落定（link 禁能时仍记，供本地去重统计）。 }
+  GDaemonStatTenant := LRelay.Tenant;
   if ACfg <> nil then
     LRelay.Transport := ACfg.GetStr('hub.transport', 'auto')
   else

@@ -171,6 +171,9 @@ type
     FSubKinds: TStringArray;
     { M14 R2: 跟随会话过滤表（空 = 全会话；非空 = 只收表内 sessionId，per-connection 私有）。 }
     FSubSessionIds: TStringArray;
+    { M14-L5-⑤：本地去重统计租户（link 配置透传；空 = 本地聚合键 ''，
+      与 relay.stats 回退语义同源；只影响统计/审计键，不做准入）。 }
+    FTenant: string;
     { S2 审批仲裁表（daemon 作用域共享，各连接共用；nil 参即自持私有，
       所有权随 FOwnApprovals；首决恒定，详见 approval 单元）。 }
     FApprovals: TApprovalRegistry;
@@ -348,6 +351,10 @@ type
     function DocumentCount: Integer;
     { M12 S5: 工具装配开关（默认关；开 → 经 Rt.Assembly.EnablePhase3Tools 装配 + 默认权限）}
     procedure SetToolsEnabled(const AValue: Boolean);
+    { M14-L5-⑤：本地去重统计租户（Trim 后空仍为 ''；只收 link 配置透传，
+      不解析票据；统计/审计键用，不做准入）。 }
+    procedure SetStatTenant(const AValue: string);
+    function StatTenant: string;
     { K74：装配异步面（泵面 + turn 池）。传 nil 泵面 = 关闭异步，turn 走原
       同步路径。daemon 在建 Server 后立刻注入。 }
     procedure SetAsyncPump(const APump: ILLMPumpSubmit; const APool: IThreadPool);
@@ -830,6 +837,17 @@ procedure TAgentServer.SetToolsEnabled(const AValue: Boolean);
 begin
   { 注册由 ApplyEntryTools 经 Rt.Assembly.EnablePhase3Tools 完成，此处仅记开关 }
   FToolsEnabled := AValue;
+end;
+
+{ M14-L5-⑤：Trim 修整与 link 侧 LinkStatTenant 同源；空仍为 ''（本地聚合键）。 }
+procedure TAgentServer.SetStatTenant(const AValue: string);
+begin
+  FTenant := Trim(AValue);
+end;
+
+function TAgentServer.StatTenant: string;
+begin
+  Result := FTenant;
 end;
 
 procedure TAgentServer.SetProviderOverride(const AProvider: TLLMProvider);
@@ -2849,9 +2867,10 @@ begin
       ReplayIdForCursor(Int64(LCursor))) > 0 then
     begin
       { L5 §5a：isReplay 去重数进租户级统计（本地引擎记 transport=local；
-        hub 侧去重由 hub 记，本表只收同形；审计记 dedup 事件可查）。 }
-      RelayStatsRecordIsReplay(kRelayStatsLocalTransport, '');
-      RelayAuditEmit(rakDedup, kRelayStatsLocalTransport, '',
+        hub 侧去重由 hub 记，本表只收同形；审计记 dedup 事件可查）。
+        M14-L5-⑤：tenant 取本连接统计租户（link 配置透传；空即本地聚合键）。 }
+      RelayStatsRecordIsReplay(kRelayStatsLocalTransport, FTenant);
+      RelayAuditEmit(rakDedup, kRelayStatsLocalTransport, FTenant,
         SessId + ':cursor=' + IntToStr(Int64(LCursor)),
         QWord(GetTickCount64));
       B := JsonBuilder(16);
