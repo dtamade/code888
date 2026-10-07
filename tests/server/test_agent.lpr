@@ -2271,25 +2271,38 @@ procedure TestDefaultServerConfirm;
 var
   Approved: Boolean;
   Feedback: string;
+  Always: Boolean;
 begin
-  { B91：server 缺省审批——plan 特例放行 + 只读放行 + 写操作拒绝 }
-  CheckTrue(DefaultServerConfirm(TOOL_PLAN, 'reason', Approved, Feedback),
-    'plan returns True');
+  { B91：server 缺省审批——plan 特例放行 + 只读放行 + 写操作拒绝
+   （F-F 通道：server 无 always 键恒 False，20ffe22 起 5 参签名；
+    旧 4 参调用即编译红，此处与签名同形钉死）。 }
+  Always := True;
+  CheckTrue(DefaultServerConfirm(TOOL_PLAN, 'reason', Approved, Feedback,
+    Always), 'plan returns True');
   CheckTrue(Approved, 'plan headless approved');
   CheckEqual('', Feedback, 'plan feedback empty');
-  CheckTrue(DefaultServerConfirm(TOOL_READFILE, 'reason', Approved, Feedback),
-    'readonly returns True');
+  CheckFalse(Always, 'server never always');
+  Always := True;
+  CheckTrue(DefaultServerConfirm(TOOL_READFILE, 'reason', Approved, Feedback,
+    Always), 'readonly returns True');
   CheckTrue(Approved, 'readonly approved');
-  CheckTrue(DefaultServerConfirm(TOOL_WRITEFILE, 'reason', Approved, Feedback),
-    'write returns True');
+  CheckFalse(Always, 'readonly never always');
+  Always := True;
+  CheckTrue(DefaultServerConfirm(TOOL_WRITEFILE, 'reason', Approved, Feedback,
+    Always), 'write returns True');
   CheckTrue(not Approved, 'write not approved');
-  CheckTrue(DefaultServerConfirm(TOOL_EXEC, 'reason', Approved, Feedback),
-    'exec returns True');
+  CheckFalse(Always, 'write never always');
+  Always := True;
+  CheckTrue(DefaultServerConfirm(TOOL_EXEC, 'reason', Approved, Feedback,
+    Always), 'exec returns True');
   CheckTrue(not Approved, 'exec not approved');
-  CheckTrue(DefaultServerConfirm('NoSuchTool', 'reason', Approved, Feedback),
-    'unknown returns True');
+  CheckFalse(Always, 'exec never always');
+  Always := True;
+  CheckTrue(DefaultServerConfirm('NoSuchTool', 'reason', Approved, Feedback,
+    Always), 'unknown returns True');
   CheckTrue(not Approved, 'unknown not approved');
   CheckEqual('', Feedback, 'deny feedback empty');
+  CheckFalse(Always, 'unknown never always');
 end;
 
 { S2 双端审批仲裁（先到为准，后到明确码）：纯面直驱真仲裁（非 mock；
