@@ -3152,14 +3152,27 @@ begin
       if DiskHasMoreEvents(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId,
            FEntries[Ent].LoadedEvents) then
         ReloadEntry(Ent, False);
-      Snapshot := FEntries[Ent].Rt.GetState;
+      { P9：表锁内快照（GetState 纯内存 + session 锁，无长 IO；
+        防 turn 侧门内 ReloadEntry 换血 + 锁外释旧 Rt 时的悬空读）。 }
+      FTableMut.Acquire;
+      try
+        Snapshot := FEntries[Ent].Rt.GetState;
+      finally
+        FTableMut.Release;
+      end;
       StaleSnap := False;
     end
     else
     begin
       { stale 路：内存快照（Rt.GetState 自带 session 锁），reload 缺席走下一轮。
-        nil-sink 旧直读恒 fresh（无门竞争）；仅 daemon 占席 miss 标 stale。 }
-      Snapshot := FEntries[Ent].Rt.GetState;
+        nil-sink 旧直读恒 fresh（无门竞争）；仅 daemon 占席 miss 标 stale。
+        表锁内快照，理由同上（miss 恰发生在 turn 持门期间，换血窗口真实）。 }
+      FTableMut.Acquire;
+      try
+        Snapshot := FEntries[Ent].Rt.GetState;
+      finally
+        FTableMut.Release;
+      end;
       StaleSnap := (FSink <> nil);
     end;
   finally
