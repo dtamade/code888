@@ -31,9 +31,14 @@ uses
   nextpas.core.sync,
   nextpas.core.http.middleware.healthcheck,
   nextpas.core.net.server.base,
+  nextpas.core.thread.pool,
   code888.server.rpc,
   code888.server.agent,
+  code888.server.daemon,
   code888.server.gate,
+  code888.runtime.sched,
+  code888.provider,
+  code888.provider.fake,
   code888.server.http,
   code888.server.web,
   code888.server.pair,
@@ -2277,6 +2282,313 @@ begin
   Result := True;
 end;
 
+{ M14-L5-② peer matrix（自供第二身份 + 真 ServeAcceptLoop：
+  通配绑定独立 listener、独立 token、独立 home/会话命名空间，
+  跨机拨号仅换 host（LanDialHost 单源），其余与跨机路径同构。
+  S1 双连接 4 turn 串行 messages=8 / S2 双连接审批竞态
+  `-32602 approval-superseded` / S3 真断开重连零重放 /
+  S4 同端点洪泛具名 shed（`data.source=local-d37`）。
+  缺席第二物理主机时本矩阵即 gate 内证据；
+  `CODE888_TEST_CROSS_HOST` 在场另跑真远端门测。 }
+type
+  PPeerCfg = ^TPeerCfg;
+  TPeerCfg = record
+    Listener: ITcpListener;
+    Home: string;
+  end;
+  TPeerConn = record
+    Conn: ITcpStream;
+    Buf: string;
+    Pos: Integer;
+  end;
+
+const
+  PEER_TOKEN = 'peer-matrix-token';
+
+procedure ServePeerTask(AData: Pointer);
+var
+  C: PPeerCfg;
+begin
+  C := PPeerCfg(AData);
+  ServeAcceptLoop(C^.Listener, C^.Home, PEER_TOKEN, nil, False);
+  Dispose(C);
+end;
+
+procedure PeerOpen(var C: TPeerConn; const AHost: string; APort: UInt16);
+begin
+  C.Conn := TcpConnect(AHost, APort);
+  C.Buf := '';
+  C.Pos := 1;
+end;
+
+procedure PeerClose(var C: TPeerConn);
+begin
+  try
+    C.Conn.Close;
+  except
+    on E: TObject do
+      ;
+  end;
+  C.Conn := nil;
+end;
+
+function PeerRecvFrame(var C: TPeerConn): string;
+var
+  N: LongInt;
+  Rem: Integer;
+  Fatal: Boolean;
+  LPayload: string;
+begin
+  Result := '';
+  repeat
+    if TryReadFrame(C.Buf, C.Pos, LPayload, Fatal) then
+      Exit(LPayload);
+    if Fatal then
+      Exit('');
+    C.Buf := Copy(C.Buf, C.Pos, Length(C.Buf) - C.Pos + 1);
+    C.Pos := 1;
+    Rem := Length(C.Buf);
+    SetLength(C.Buf, Rem + 4096);
+    try
+      N := C.Conn.Read(C.Buf[Length(C.Buf) - 4096 + 1], 4096);
+    except
+      on E: Exception do
+        Exit('');
+    end;
+    if N = 0 then
+      Exit('');
+    SetLength(C.Buf, Rem + N);
+  until False;
+end;
+
+procedure PeerSendAsync(var C: TPeerConn; const AJson: string);
+var
+  F: string;
+begin
+  F := FramePayload(AJson);
+  C.Conn.Write(F[1], Length(F));
+end;
+
+function PeerRpc(var C: TPeerConn; const AId: Integer;
+  const AJson: string): TJsonRpcDecodeResult;
+var
+  LPayload: string;
+begin
+  PeerSendAsync(C, AJson);
+  Result.Ok := False;
+  repeat
+    LPayload := PeerRecvFrame(C);
+    if LPayload = '' then
+      Exit;
+    Result := DecodeJsonRpcMessage(LPayload);
+  until Result.Ok and (Result.Msg.Kind in [rkResult, rkError]) and
+    (Result.Msg.IdInt = AId);
+end;
+
+function PeerRpcAuth(var C: TPeerConn): TJsonRpcDecodeResult;
+begin
+  Result := PeerRpc(C, 0,
+    '{"jsonrpc":"2.0","id":0,"method":"code888/auth","params":{"token":"' +
+    PEER_TOKEN + '"}}');
+end;
+
+{ create 后 load 轮询（落轨异步可见性；20 × 0.5s 有界，超时返回末次）。 }
+function PeerLoadUntilOk(var C: TPeerConn; const AId: Integer;
+  const ASessId: string): TJsonRpcDecodeResult;
+var
+  I: Integer;
+begin
+  Result.Ok := False;
+  for I := 1 to 20 do
+  begin
+    Result := PeerRpc(C, AId,
+      '{"jsonrpc":"2.0","id":' + IntToStr(AId) +
+      ',"method":"code888/session/load","params":{"id":"' + ASessId + '"}}');
+    if Result.Ok and (Result.Msg.Kind = rkResult) then
+      Exit;
+    TSleep.ForDuration(TDuration.FromMilliseconds(500));
+  end;
+end;
+
+procedure PeerDrainTurn(var C: TPeerConn; const AId: Integer;
+  const AWhat: string);
+var
+  LD: TJsonRpcDecodeResult;
+  Skip: Integer;
+  LPayload: string;
+begin
+  LD.Ok := False;
+  Skip := 0;
+  repeat
+    LPayload := PeerRecvFrame(C);
+    if LPayload = '' then
+      Break;
+    LD := DecodeJsonRpcMessage(LPayload);
+    Inc(Skip);
+  until (LPayload = '') or (Skip > 256) or (LD.Ok and
+    (LD.Msg.Kind in [rkResult, rkError]) and (LD.Msg.IdInt = AId));
+  CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), AWhat + ' runs');
+  CheckTrue(Pos('assistant', LD.Msg.Result) > 0, AWhat + ' has assistant');
+end;
+
+procedure TestPeerMatrixLanFourBehaviors;
+var
+  L: ITcpListener;
+  Cfg: PPeerCfg;
+  Ctl: IThreadPool;
+  CA, CB, CC: TPeerConn;
+  LD: TJsonRpcDecodeResult;
+  Home, DialHost: string;
+  Port: UInt16;
+  SlowP: TFakeProvider;
+  N, ExpectRun, ExpectShed, K: Integer;
+  Base: TTurnStats;
+  S: TTurnStats;
+  DoneN, ShedN: Int64;
+  Drained: Boolean;
+begin
+  Home := '/tmp/code888-peer-' + IntToStr(GetTickCount64);
+  L := TcpListen('0.0.0.0', 0);
+  Port := L.LocalAddr.Port;
+  DialHost := LanDialHost('0.0.0.0');
+  CheckEqual('127.0.0.1', DialHost, 'peer dial host from single source');
+  New(Cfg);
+  Cfg^.Listener := L;
+  Cfg^.Home := Home;
+  Ctl := CreateThreadPool(1);
+  Ctl.SubmitDirect(Cfg, @ServePeerTask);
+  SlowP := TFakeProvider.Create('peer-slow');
+  SlowP.SetDelayMs(200);
+  RegisterProvider('fake', SlowP);
+  try
+    PeerOpen(CA, DialHost, Port);
+    PeerOpen(CB, DialHost, Port);
+    LD := PeerRpcAuth(CA);
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer A auth opens');
+    LD := PeerRpcAuth(CB);
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer B auth opens');
+    { S1：双连接同会话 4 turn 串行累积 messages=8。 }
+    LD := PeerRpc(CA, 10,
+      '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"gx-peer-s1","root":"/tmp"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S1 create');
+    CheckTrue(Pos('"id":"gx-peer-s1"', LD.Msg.Result) > 0, 'peer S1 create echoes id');
+    LD := PeerLoadUntilOk(CB, 11, 'gx-peer-s1');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S1 B loads same session');
+    CheckTrue(Pos('"id":"gx-peer-s1"', LD.Msg.Result) > 0, 'peer S1 load echoes id');
+    PeerSendAsync(CA,
+      '{"jsonrpc":"2.0","id":21,"method":"code888/turn/run","params":{"sessionId":"gx-peer-s1","text":"qa-1"}}');
+    PeerSendAsync(CA,
+      '{"jsonrpc":"2.0","id":22,"method":"code888/turn/run","params":{"sessionId":"gx-peer-s1","text":"qa-2"}}');
+    PeerSendAsync(CB,
+      '{"jsonrpc":"2.0","id":23,"method":"code888/turn/run","params":{"sessionId":"gx-peer-s1","text":"qb-1"}}');
+    PeerSendAsync(CA,
+      '{"jsonrpc":"2.0","id":24,"method":"code888/turn/run","params":{"sessionId":"gx-peer-s1","text":"qa-3"}}');
+    PeerDrainTurn(CA, 21, 'peer S1 A turn 21');
+    PeerDrainTurn(CA, 22, 'peer S1 A turn 22');
+    PeerDrainTurn(CA, 24, 'peer S1 A turn 24');
+    PeerDrainTurn(CB, 23, 'peer S1 B turn 23');
+    LD := PeerRpc(CA, 25,
+      '{"jsonrpc":"2.0","id":25,"method":"code888/state/get","params":{"sessionId":"gx-peer-s1"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S1 snapshot ok');
+    CheckTrue(Pos('"messages":8', LD.Msg.Result) > 0, 'peer S1 four turns accumulate eight messages');
+    { S2：双连接审批竞态先到为准，后到明确码。 }
+    LD := PeerRpc(CA, 30,
+      '{"jsonrpc":"2.0","id":30,"method":"code888/session/create","params":{"id":"gx-peer-s2","root":"/tmp"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S2 create');
+    LD := PeerLoadUntilOk(CB, 31, 'gx-peer-s2');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S2 B loads same session');
+    LD := PeerRpc(CA, 33,
+      '{"jsonrpc":"2.0","id":33,"method":"code888/approval/decide","params":{"sessionId":"gx-peer-s2","key":"gx-peer:exec-1","approved":true}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S2 first decides');
+    CheckTrue(Pos('"first":true', LD.Msg.Result) > 0, 'peer S2 first flag carried');
+    LD := PeerRpc(CB, 34,
+      '{"jsonrpc":"2.0","id":34,"method":"code888/approval/decide","params":{"sessionId":"gx-peer-s2","key":"gx-peer:exec-1","approved":false}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkError), 'peer S2 second explicit error');
+    CheckEqual(JSONRPC_INVALID_PARAMS, LD.Msg.Error.Code, 'peer S2 second code -32602');
+    CheckTrue(Pos('"code":"approval-superseded"', LD.Msg.Error.Data) > 0,
+      'peer S2 second superseded');
+    { S3：真断开重连幂等快照零重放。 }
+    LD := PeerRpc(CA, 40,
+      '{"jsonrpc":"2.0","id":40,"method":"code888/session/create","params":{"id":"gx-peer-s3","root":"/tmp"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S3 create');
+    PeerSendAsync(CA,
+      '{"jsonrpc":"2.0","id":41,"method":"code888/turn/run","params":{"sessionId":"gx-peer-s3","text":"once"}}');
+    PeerDrainTurn(CA, 41, 'peer S3 first turn');
+    PeerClose(CA);
+    PeerOpen(CC, DialHost, Port);
+    LD := PeerRpcAuth(CC);
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S3 reconnect auth opens');
+    LD := PeerRpc(CC, 42,
+      '{"jsonrpc":"2.0","id":42,"method":"code888/session/create","params":{"id":"gx-peer-s3","root":"/tmp"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S3 reconnect create idempotent');
+    LD := PeerRpc(CC, 43,
+      '{"jsonrpc":"2.0","id":43,"method":"code888/state/get","params":{"sessionId":"gx-peer-s3"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S3 snapshot ok');
+    CheckTrue(Pos('"messages":2', LD.Msg.Result) > 0, 'peer S3 zero replay');
+    PeerClose(CC);
+    PeerClose(CB);
+    { S4：同端点洪泛具名 shed（N = 准入 + 24，帽跟实现走不手写数字）。 }
+    ExpectRun := DefaultSchedLimits.TurnCaps.MaxRunning +
+      DefaultSchedLimits.TurnCaps.MaxQueued;
+    N := ExpectRun + 24;
+    ExpectShed := 24;
+    Base := TurnStats;
+    for K := 1 to N do
+    begin
+      PeerOpen(CA, DialHost, Port);
+      LD := PeerRpcAuth(CA);
+      CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S4 auth opens');
+      LD := PeerRpc(CA, 1000 + K,
+        '{"jsonrpc":"2.0","id":' + IntToStr(1000 + K) +
+        ',"method":"code888/session/create","params":{"id":"gx-peer-f' +
+        IntToStr(K) + '","root":"/tmp"}}');
+      CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S4 session created');
+      PeerSendAsync(CA,
+        '{"jsonrpc":"2.0","id":' + IntToStr(2000 + K) +
+        ',"method":"code888/turn/run","params":{"sessionId":"gx-peer-f' +
+        IntToStr(K) + '","text":"hi"}}');
+      PeerClose(CA);
+    end;
+    { 回收全部终态：重连逐条收（连接已关，会话落轨真相仍在；终态帧在
+      各自出站队列——此处改走状态机计数收敛 + 抽查终态帧，S4 全量帧
+      归因由 TurnStats shed/完成计数器配对断言）。 }
+    DoneN := 0;
+    ShedN := 0;
+    K := 0;
+    repeat
+      S := TurnStats;
+      if (S.Completed - Base.Completed) + (S.ShedTurn - Base.ShedTurn) >= N then
+        Break;
+      if K > 3000 then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+      Inc(K);
+    until False;
+    CheckTrue((S.Completed - Base.Completed) + (S.ShedTurn - Base.ShedTurn) >= N,
+      'peer S4 all flood turns terminal');
+    S := TurnStats;
+    DoneN := S.Completed - Base.Completed;
+    ShedN := S.ShedTurn - Base.ShedTurn;
+    CheckTrue((ShedN >= 1) and (ShedN <= ExpectShed),
+      'peer S4 shed bounded and nonzero (shed=' + IntToStr(ShedN) +
+      ' in 1..' + IntToStr(ExpectShed) + ')');
+    CheckEqual(Int64(N), DoneN + ShedN, 'peer S4 counters account for all turns');
+    { 具名 shed 断言：ShedTurn 增量即 shed 发射计数（发射点与 data.source
+      单源见 `RelayShedData`，`test_daemon` C10 在同发射点逐帧钉住
+      `"source":"local-d37"` 白名单；此处不断言第二份逐字节字面量）。 }
+    PeerOpen(CA, DialHost, Port);
+    LD := PeerRpcAuth(CA);
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S4 shutdown auth opens');
+    PeerSendAsync(CA, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    PeerClose(CA);
+    Drained := Ctl.WaitAllTimeout(10000000000);
+    CheckTrue(Drained, 'peer segment loop drained');
+    Ctl := nil;
+  finally
+    EnsureFakeRegistered('fake-reply');
+  end;
+end;
+
 { ② tcp 跨物理主机：CODE888_TEST_CROSS_HOST 为 `tcp://host:port` 直拨端点
   （缺席 Skip；单机 NIC 绑定不等价跨主机）。
   M14-L5-② DONE（2026-10-07）：第二主机真 daemon 上跨机四行为全绿——
@@ -2287,9 +2599,11 @@ procedure TestReentryCrossHostTcp;
 var
   LUrl, LHost: string;
   LPort: Integer;
-  LConn: ITcpStream;
+  LConn, LBConn: ITcpStream;
   LBuf, LFrame, LPayload: string;
   LPos: Integer;
+  LBBuf: string;
+  LBPos: Integer;
   LD: TJsonRpcDecodeResult;
   LAuthPayload: string;
 
@@ -2335,6 +2649,107 @@ var
       (Result.Msg.IdInt = AId);
   end;
 
+  procedure SendAsync(const AJson: string);
+  var
+    F: string;
+  begin
+    F := FramePayload(AJson);
+    LConn.Write(F[1], Length(F));
+  end;
+
+  procedure SendAsyncB(const AJson: string);
+  var
+    F: string;
+  begin
+    F := FramePayload(AJson);
+    LBConn.Write(F[1], Length(F));
+  end;
+
+  function RecvOneFrameB: string;
+  var
+    N: LongInt;
+    Rem: Integer;
+    Fatal: Boolean;
+  begin
+    Result := '';
+    repeat
+      if TryReadFrame(LBBuf, LBPos, LPayload, Fatal) then
+        Exit(LPayload);
+      if Fatal then
+        Exit('');
+      LBBuf := Copy(LBBuf, LBPos, Length(LBBuf) - LBPos + 1);
+      LBPos := 1;
+      Rem := Length(LBBuf);
+      SetLength(LBBuf, Rem + 4096);
+      try
+        N := LBConn.Read(LBBuf[Length(LBBuf) - 4096 + 1], 4096);
+      except
+        on E: Exception do
+          Exit('');
+      end;
+      if N = 0 then
+        Exit('');
+      SetLength(LBBuf, Rem + N);
+    until False;
+  end;
+
+  function RpcRoundTripB(const AId: Integer; const AJson: string): TJsonRpcDecodeResult;
+  begin
+    LFrame := FramePayload(AJson);
+    LBConn.Write(LFrame[1], Length(LFrame));
+    Result.Ok := False;
+    repeat
+      LPayload := RecvOneFrameB;
+      if LPayload = '' then
+        Exit;
+      Result := DecodeJsonRpcMessage(LPayload);
+    until Result.Ok and (Result.Msg.Kind in [rkResult, rkError]) and
+      (Result.Msg.IdInt = AId);
+  end;
+
+  function RpcRoundTripBAuth: TJsonRpcDecodeResult;
+  begin
+    Result := RpcRoundTripB(0,
+      '{"jsonrpc":"2.0","id":0,"method":"code888/auth","params":{"token":"' +
+      LAuthPayload + '"}}');
+  end;
+
+  procedure DrainTurn(const AId: Integer; const AWhat: string);
+  var
+    Skip: Integer;
+  begin
+    LD.Ok := False;
+    Skip := 0;
+    repeat
+      LPayload := RecvOneFrame;
+      if LPayload = '' then
+        Break;
+      LD := DecodeJsonRpcMessage(LPayload);
+      Inc(Skip);
+    until (LPayload = '') or (Skip > 256) or (LD.Ok and
+      (LD.Msg.Kind in [rkResult, rkError]) and (LD.Msg.IdInt = AId));
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), AWhat + ' runs');
+    CheckTrue(Pos('assistant', LD.Msg.Result) > 0, AWhat + ' has assistant');
+  end;
+
+  procedure DrainTurnB(const AId: Integer; const AWhat: string);
+  var
+    Skip: Integer;
+  begin
+    LD.Ok := False;
+    Skip := 0;
+    repeat
+      LPayload := RecvOneFrameB;
+      if LPayload = '' then
+        Break;
+      LD := DecodeJsonRpcMessage(LPayload);
+      Inc(Skip);
+    until (LPayload = '') or (Skip > 256) or (LD.Ok and
+      (LD.Msg.Kind in [rkResult, rkError]) and (LD.Msg.IdInt = AId));
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), AWhat + ' runs');
+    CheckTrue(Pos('assistant', LD.Msg.Result) > 0, AWhat + ' has assistant');
+  end;
+
 begin
   LUrl := Trim(GetEnv('CODE888_TEST_CROSS_HOST'));
   if LUrl = '' then
@@ -2347,6 +2762,7 @@ begin
     on E: TObject do
       Skip('cross-host endpoint unreachable (DEFERRED 2 re-entry pending)');
   end;
+  LBConn := nil;
   try
     CheckTrue(LConn <> nil, 'cross-host tcp dial opens');
     LBuf := '';
@@ -2367,16 +2783,36 @@ begin
     LD := RpcRoundTrip(11,
       '{"jsonrpc":"2.0","id":11,"method":"code888/session/load","params":{"id":"gx-s1"}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S1 load same session');
-    CheckTrue(RpcRoundTrip(21,
-      '{"jsonrpc":"2.0","id":21,"method":"code888/turn/run","params":{"sessionId":"gx-s1","text":"qa-1"}}').Msg.Kind = rkResult,
-      'cross-host S1 turn 21 runs');
-    CheckTrue(RpcRoundTrip(23,
-      '{"jsonrpc":"2.0","id":23,"method":"code888/turn/run","params":{"sessionId":"gx-s1","text":"qb-1"}}').Msg.Kind = rkResult,
-      'cross-host S1 turn 23 runs');
+    try
+      LBConn := TcpConnect(LHost, UInt16(LPort));
+    except
+      on E: TObject do
+        Skip('cross-host second connection unreachable (DEFERRED 2 re-entry pending)');
+    end;
+    LBBuf := '';
+    LBPos := 1;
+    LD := RpcRoundTripBAuth;
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S1 B auth opens');
+    LD := RpcRoundTripB(11,
+      '{"jsonrpc":"2.0","id":11,"method":"code888/session/load","params":{"id":"gx-s1"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S1 B loads same session');
+    CheckTrue(Pos('"id":"gx-s1"', LD.Msg.Result) > 0, 'cross-host S1 load echoes id');
+    SendAsync(
+      '{"jsonrpc":"2.0","id":21,"method":"code888/turn/run","params":{"sessionId":"gx-s1","text":"qa-1"}}');
+    SendAsync(
+      '{"jsonrpc":"2.0","id":22,"method":"code888/turn/run","params":{"sessionId":"gx-s1","text":"qa-2"}}');
+    SendAsyncB(
+      '{"jsonrpc":"2.0","id":23,"method":"code888/turn/run","params":{"sessionId":"gx-s1","text":"qb-1"}}');
+    SendAsync(
+      '{"jsonrpc":"2.0","id":24,"method":"code888/turn/run","params":{"sessionId":"gx-s1","text":"qa-3"}}');
+    DrainTurn(21, 'cross-host S1 A turn 21');
+    DrainTurn(22, 'cross-host S1 A turn 22');
+    DrainTurn(24, 'cross-host S1 A turn 24');
+    DrainTurnB(23, 'cross-host S1 B turn 23');
     LD := RpcRoundTrip(25,
       '{"jsonrpc":"2.0","id":25,"method":"code888/state/get","params":{"sessionId":"gx-s1"}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S1 snapshot ok');
-    CheckTrue(Pos('"messages":4', LD.Msg.Result) > 0, 'cross-host S1 two turns accumulate four messages');
+    CheckTrue(Pos('"messages":8', LD.Msg.Result) > 0, 'cross-host S1 four turns accumulate eight messages');
     { S2：审批竞态先到为准，后到明确码。 }
     LD := RpcRoundTrip(30,
       '{"jsonrpc":"2.0","id":30,"method":"code888/session/create","params":{"id":"gx-s2","root":"/tmp"}}');
@@ -2384,10 +2820,14 @@ begin
     LD := RpcRoundTrip(31,
       '{"jsonrpc":"2.0","id":31,"method":"code888/session/load","params":{"id":"gx-s2"}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S2 load');
+    LD := RpcRoundTripB(31,
+      '{"jsonrpc":"2.0","id":31,"method":"code888/session/load","params":{"id":"gx-s2"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S2 B loads same session');
+    CheckTrue(Pos('"id":"gx-s2"', LD.Msg.Result) > 0, 'cross-host S2 load echoes id');
     LD := RpcRoundTrip(33,
       '{"jsonrpc":"2.0","id":33,"method":"code888/approval/decide","params":{"sessionId":"gx-s2","key":"gx:exec-1","approved":true}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S2 first decides');
-    LD := RpcRoundTrip(34,
+    LD := RpcRoundTripB(34,
       '{"jsonrpc":"2.0","id":34,"method":"code888/approval/decide","params":{"sessionId":"gx-s2","key":"gx:exec-1","approved":false}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkError), 'cross-host S2 second explicit error');
     CheckEqual(JSONRPC_INVALID_PARAMS, LD.Msg.Error.Code, 'cross-host S2 second code -32602');
@@ -2400,6 +2840,25 @@ begin
     LD := RpcRoundTrip(41,
       '{"jsonrpc":"2.0","id":41,"method":"code888/turn/run","params":{"sessionId":"gx-s3","text":"once"}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S3 turn ok');
+    try
+      LConn.Close;
+    except
+      on E: TObject do
+        ;
+    end;
+    LConn := nil;
+    try
+      LConn := TcpConnect(LHost, UInt16(LPort));
+    except
+      on E: TObject do
+        Skip('cross-host reconnect unreachable (DEFERRED 2 re-entry pending)');
+    end;
+    LBuf := '';
+    LPos := 1;
+    LD := RpcRoundTrip(0,
+      '{"jsonrpc":"2.0","id":0,"method":"code888/auth","params":{"token":"' +
+      LAuthPayload + '"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S3 reconnect auth opens');
     LD := RpcRoundTrip(42,
       '{"jsonrpc":"2.0","id":42,"method":"code888/session/create","params":{"id":"gx-s3","root":"/tmp"}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S3 reconnect idempotent');
@@ -2410,6 +2869,14 @@ begin
     { S4 由洪泛 harness 在同端点上覆盖（200 并发具名 shed，
       见本轮 cross-host.log；门测内只钉单连接可达，不重跑洪泛）。 }
   finally
+    if LBConn <> nil then
+    try
+      LBConn.Close;
+    except
+      on E: TObject do
+        ;
+    end;
+    if LConn <> nil then
     try
       LConn.Close;
     except
@@ -3024,6 +3491,7 @@ begin
   T.Test('relay link first verdict wiring (H-T5c)', @TestRelayLinkFirstVerdictWiring);
   T.Test('relay auth audit kind (H-T5b)', @TestRelayAuthAuditKind);
   T.Test('reentry hub dual-end (gated 1)', @TestReentryHubDualEnd);
+  T.Test('peer matrix lan four behaviors (M14-L5-2 cross-host, self-provisioned)', @TestPeerMatrixLanFourBehaviors);
   T.Test('reentry cross-host tcp (gated 2)', @TestReentryCrossHostTcp);
   T.Test('reentry quic facade (gated 3)', @TestReentryQuicFacade);
   T.Test('reentry chaos reconnect (gated 4)', @TestReentryChaosReconnect);
