@@ -50,7 +50,8 @@ uses
   code888.server.facade,
   code888.server.relay.link,
   code888.workspace.restore,
-  code888.cli.format;
+  code888.cli.format,
+  code888.cli.parse;
 
 function BuildCliConfigSchema: TConfigSchema;
 var
@@ -356,10 +357,10 @@ var
   LBwrapOk: Boolean;
   LTransportOk, LHeartbeatOk, LBackoffOk, LMemOk, LCpuOk, LQuotaOk: Boolean;
   LBad: string;
+  LXHost, LXLan: string;
 begin
   Result := nil;
-  SetLength(Result, 6);
-  Result[0].Name := 'build binary';
+  SetLength(Result, 6);  Result[0].Name := 'build binary';
   Result[0].Ok := DoctorBinaryPresent(AExePath);
   Result[0].Severe := True;
   if not Result[0].Ok then
@@ -514,6 +515,35 @@ begin
   end
   else if ACfg = nil then
     Result[5].Detail := Result[5].Detail + ' (defaults)';
+  { M14-L5-② TCP 局域网探活行（第 7 行，只报不拦：无 socket 依赖的纯装配
+    诊断——读 CODE888_TEST_CROSS_HOST / CODE888_TEST_LAN_IP 开关形状，
+    报告待拨端点与回环退化位；真拨验证归门测 gated ②，不在 doctor 建连）。 }
+  SetLength(Result, 7);
+  Result[6].Name := 'lan tcp probe';
+  Result[6].Severe := False;
+  LXHost := Trim(GetEnv('CODE888_TEST_CROSS_HOST'));
+  LXLan := Trim(GetEnv('CODE888_TEST_LAN_IP'));
+  if LXHost <> '' then
+  begin
+    Result[6].Ok := Pos('://', LXHost) > 0;
+    Result[6].Detail := 'cross-host endpoint set (' + LXHost + ')';
+    if not Result[6].Ok then
+      Result[6].Detail := Result[6].Detail + ' (invalid: want scheme://host:port/path)';
+  end
+  else if LXLan <> '' then
+  begin
+    Result[6].Ok := not IsLoopbackAddress(LXLan);
+    Result[6].Detail := 'lan ip ' + LXLan;
+    if Result[6].Ok then
+      Result[6].Detail := Result[6].Detail + ' (non-loopback, dial-ready)'
+    else
+      Result[6].Detail := Result[6].Detail + ' (loopback fallback, set a LAN IP to probe)';
+  end
+  else
+  begin
+    Result[6].Ok := True;
+    Result[6].Detail := 'no cross-host endpoint (set CODE888_TEST_CROSS_HOST or CODE888_TEST_LAN_IP to probe)';
+  end;
 end;
 
 function TrustedServerProfileWarning(const ACfg: TConfig): string;

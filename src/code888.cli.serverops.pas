@@ -177,7 +177,7 @@ begin
       Exit(1);
     end;
   end;
-  if (DUds = '') and (not IsLoopbackAddress(DAddr)) then
+  if (DUds = '') and LanBindIsNonLoopback(DAddr) then
   begin
     if Trim(DToken) = '' then
     begin
