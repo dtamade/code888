@@ -177,6 +177,11 @@ begin
       Exit(3);
     end;
   end;
+  { F-H（G9）：启动快照行（上限生效值 + ram/cgroup/rlimit 真值；与 doctor
+    第 6 行同源同字面，diag 可查；ACfg=nil 走缺省，门已过故恒 Ok；
+    立即 Flush——daemon 常驻不再退出，缓冲输出无此即不可见）。 }
+  WriteLn(BuildDaemonLimitsSnapshotLine(ACfg));
+  Flush(Output);
   if RelayOutboundEnabled(DRelay.HubUrl) then
     WriteLn(StdErr, 'code888 daemon: relay outbound link ' + DRelay.HubUrl +
       ' tenant=' + DRelay.Tenant);

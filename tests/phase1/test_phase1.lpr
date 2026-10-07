@@ -1252,6 +1252,68 @@ begin
   end;
 end;
 
+{ F-H（G9）：daemon 启动快照行与 doctor 第 6 行同源同字面（单源钉死） }
+procedure TestDaemonLimitsSnapshotLine;
+const
+  SNAP_PREFIX = 'code888 daemon: limits ';
+var
+  Line: string;
+  CfgPath: string;
+  Cfg: TConfig;
+  Diag: TDiagItemArray;
+begin
+  Line := BuildDaemonLimitsSnapshotLine(nil);
+  CheckTrue(Pos(SNAP_PREFIX, Line) = 1, 'snapshot prefix');
+  CheckTrue(Pos('exec_mem=512MB', Line) > 0, 'snapshot mem default');
+  CheckTrue(Pos('exec_cpu=60s', Line) > 0, 'snapshot cpu default');
+  CheckTrue(Pos('exec_cpu_quota=0pct', Line) > 0, 'snapshot quota default');
+  CheckTrue(Pos('exec_oom=0', Line) > 0, 'snapshot oom default');
+  CheckTrue(Pos('kernel=', Line) > 0, 'snapshot kernel state');
+  CheckTrue(Pos('sandbox=', Line) > 0, 'snapshot sandbox');
+  CheckTrue(Pos('ram=', Line) > 0, 'snapshot ram');
+  CheckTrue(Pos('(defaults)', Line) > 0, 'snapshot nil marks defaults');
+  { 同源同字面：去前缀即 doctor 第 6 行 Detail }
+  Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64', '/nonexistent-cwd-64');
+  CheckEqual(Diag[5].Detail, Copy(Line, Length(SNAP_PREFIX) + 1, Length(Line)),
+    'snapshot matches doctor row 6');
+  { 代表性配置同值透出 }
+  CfgPath := PathJoinN([CfgBase(), 'daemon-snapshot.toml']);
+  MkdirAll(PathDir(CfgPath), PermDirDefault);
+  WriteFileText(CfgPath,
+    '[tools]' + #10 +
+    'exec_mem_limit_mb = 1024' + #10 +
+    'exec_cpu_limit_s = 120' + #10 +
+    'exec_cpu_quota_pct = 200' + #10 +
+    'exec_oom_score_adj = 500' + #10, PermDefault);
+  Cfg := TConfig.Create(CfgPath);
+  try
+    Line := BuildDaemonLimitsSnapshotLine(Cfg);
+    CheckTrue(Pos('exec_mem=1024MB', Line) > 0, 'snapshot mem surfaces');
+    CheckTrue(Pos('exec_cpu=120s', Line) > 0, 'snapshot cpu surfaces');
+    CheckTrue(Pos('exec_cpu_quota=200pct', Line) > 0, 'snapshot quota surfaces');
+    CheckTrue(Pos('exec_oom=500', Line) > 0, 'snapshot oom surfaces');
+    Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64',
+      '/nonexistent-cwd-64', Cfg);
+    CheckEqual(Diag[5].Detail, Copy(Line, Length(SNAP_PREFIX) + 1, Length(Line)),
+      'snapshot matches doctor row 6 configured');
+  finally
+    Cfg.Free;
+  end;
+  { 越界同标 invalid }
+  CfgPath := PathJoinN([CfgBase(), 'daemon-snapshot-bad.toml']);
+  WriteFileText(CfgPath,
+    '[tools]' + #10 +
+    'exec_oom_score_adj = 1001' + #10, PermDefault);
+  Cfg := TConfig.Create(CfgPath);
+  try
+    Line := BuildDaemonLimitsSnapshotLine(Cfg);
+    CheckTrue(Pos('(invalid:', Line) > 0, 'snapshot invalid marked');
+    CheckTrue(Pos('exec_oom', Line) > 0, 'snapshot oom flagged');
+  finally
+    Cfg.Free;
+  end;
+end;
+
 { B77: doctor 行文案——fail 只给严重项，非严重缺失走 warn（B64 狼来了延续） }
 procedure TestCliDoctorRowText;
 var
@@ -1405,7 +1467,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(47, Length(S), 'schema 47 keys (39 + L6 hub5/exec2 + E quota1)');
+  CheckEqual(48, Length(S), 'schema 48 keys (39 + L6 hub5/exec2 + E quota1 + F-B oom1)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -1420,11 +1482,12 @@ begin
       Inc(AllowedCount);
     end;
   CheckEqual(7, ClosedCount, 'seven closed keys');
-  CheckEqual(40, AllowedCount, 'forty allowed keys (32 + L6 hub5/exec2 + E quota1)');
+  CheckEqual(41, AllowedCount, 'forty-one allowed keys (32 + L6 hub5/exec2 + E quota1 + F-B oom1)');
 end;
 
 { === L6 codeServer888：七键 schema 面（存在性 + 钳制 + 枚举 + 计数 46） ===
-  E-series T-E5：八键（+ CPU 配额 tools.exec_cpu_quota_pct，计数 47）。 }
+  E-series T-E5：八键（+ CPU 配额 tools.exec_cpu_quota_pct，计数 47）。
+  M14-L6 F-B：九键（+ 子进程 OOM 分数 tools.exec_oom_score_adj，计数 48）。 }
 procedure TestHubExecSchemaKeys;
 var
   S: TConfigSchema;
@@ -1440,7 +1503,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(47, Length(S), 'eight keys in schema');
+  CheckEqual(48, Length(S), 'nine keys in schema (F-B oom1)');
   CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');
   CheckEqual(4, Length(FindRule('hub.transport').Enum), 'transport enum four');
   CheckEqual('auto', FindRule('hub.transport').Enum[0], 'transport default first');
@@ -1451,6 +1514,8 @@ begin
   CheckEqual(Int64(3600), FindRule('tools.exec_cpu_limit_s').Max, 'cpu max');
   CheckEqual(Int64(0), FindRule('tools.exec_cpu_quota_pct').Min, 'quota min off');
   CheckEqual(Int64(400), FindRule('tools.exec_cpu_quota_pct').Max, 'quota max');
+  CheckEqual(Int64(-1000), FindRule('tools.exec_oom_score_adj').Min, 'oom min (F-B)');
+  CheckEqual(Int64(1000), FindRule('tools.exec_oom_score_adj').Max, 'oom max (F-B)');
   Found := 0;
   for I := 0 to High(S) do
     if (LowerCase(S[I].Key) = 'hub.enabled') or
@@ -10552,6 +10617,7 @@ begin
   T.Test('cli doctor (M11)', @TestCliM11Doctor);
   T.Test('cli doctor binary present (B25)', @TestCliDoctorBinaryPresent);
   T.Test('cli doctor diag rows (B64)', @TestCliDoctorDiag);
+  T.Test('daemon limits snapshot line (F-H)', @TestDaemonLimitsSnapshotLine);
   T.Test('cli doctor row wording (B77)', @TestCliDoctorRowText);
   T.Test('cli safe port parse (B94)', @TestStrToUInt16Safe);
   T.Test('cli loopback address (B100)', @TestIsLoopbackAddress);

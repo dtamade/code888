@@ -7,6 +7,7 @@ program code888;
 
 uses
   nextpas.core.thread.init,
+  nextpas.core.base,
   nextpas.core.exception,
   nextpas.core.process,
   nextpas.core.process.base,

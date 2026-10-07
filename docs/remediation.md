@@ -3107,7 +3107,7 @@ core-worktree 每 Q 独立执行（以 core worktree 内 `core/AGENTS.md` + `cor
 | G5 溢出落盘 | F-E | 三用例 + CONTRACT 行 | 落地：判定+产物写+成功臂分流 + 门测 F-E + CONTRACT §5 行 |
 | G6 审批沉淀 | F-F | 四用例 + 双套件 | 落地：arity/前缀键/沉淀表/双调用点 + 门测 F-F + 双套件绿 + CONTRACT §9 行 |
 | G7 双点合并 | F-G | 转发 + duplication 规则 | 落地：owner 收敛 exec.pas + env 经纯面 + 规则 15 + CONTRACT 行 |
-| G8/G9 v1+快照 | F-H | fixture 双断言 + doctor 行 | 半落地：core v1 回退 + procinfo 10/10 + doctor 值源复用（真值由 unknown 变实读）；启动快照行未做（daemon 启动链，后继） |
+| G8/G9 v1+快照 | F-H | fixture 双断言 + doctor 行 | 落地：core v1 回退 + procinfo 10/10 + doctor 值源复用；启动快照行 `code888 daemon: limits …`（`ExecLimitsRowDetail` 单源，去前缀与 doctor 第 6 行逐字一致，门测 `daemon limits snapshot line` 三形钉死） |
 | G10 bench | F-I | bench 行 + gate 计数 | 落地：bench_sched ExecAdmit 行 + bench-check 阈值 + 全绿 |
 
 ## F4b. 本轮 Deviations（事实优先，Plan 基线修订记录）
@@ -3115,7 +3115,7 @@ core-worktree 每 Q 独立执行（以 core worktree 内 `core/AGENTS.md` + `cor
 - D1（范围内修订，已执行→扩展）：core main 前移丢失 memcap/E-Q1 面（live main 零引用 MemoryLimitBytes/CpuQuotaPct/OomScoreAdj；E-Q1 只存 task/cpuquota-20261005 非 main 祖先）。按 F 章 Wave 2 前置原则，在隔离 worktree `2026-10-07-m14l6-reland`（分支 `m14l6-reland`，一次一个，串行）reland 两面 + 新增 `ICommand.OomScoreAdj` 链式面，主仓 main 未动。串行纵深继续同 worktree 落定（F-A 配额池真节流 + F-C TimeoutGrace + F-D Landlock + F-B OOM 链 doc + F-H v1 回退 + process CONTRACT 2.27），现 13 提交：reland 4（ac8a399564/39175d1781/65ebfce5/89312149）+ F-A 池（4d68ceab）+ F-C 臂（ef98ceab）+ F-D 纵深（217e023f）+ F-C TermKill 真值修复（2ada742b）+ F-D 转发门测（80f70247）+ CONTRACT 行（e426ce8e）。pin 跟进待合流后（合流门：core main 工作树脏改动 `tui.canvas.view` 未提交，先停问；合流后 pin 改 rev + 本仓全量重验）。
 - D2（范围内修复，已执行）：reland 带回两处旧语义，已按 pin 记录的正确语义修复并提交：① INV-15 分类器回退为“非零退出即 OOM”（1e22f5e4 已修正为仅信号死亡）→ 恢复 signal-only，tools 236/1 归零 237/0；② plain Wait/WWO 超时/取消/输出上限丢 group-means-group（631cdda6）→ 五处恢复 KillTree，core deep 37/1 归零 38/0。
 - D3（范围内解耦→关联回补，已执行）：doctor/整机在 reland-core 下不可编译——基线漂移（`IWebSocket.Abort` cde9d75、`ServeAcceptedHttpConn` e50f4c6、`IThreadPool.ShutdownTimeout` 34e7968 同属未合流分支；relay.link.pas/server.http.pas/daemon.pas 本轮零改）。三面已按原文逐字回补进 `m14l6-reland` 同 worktree（提交 61988a34：http.server 44 行 + websocket 21 行 + thread 101 行，零重叠）：doctor 探针直驱第 6 行全绿（PROBE-DOCTOR PASS，默认/代表/越界三形）；整机二进制仍缺 `IInputEditor.ClearSelection`（tui 面，后继分支未合流——doctor 面不经 tui，证据有效）。support doctor 面与 relay.link 常驻解耦（auto→wss 一行落定）保持；D5 同理收敛。
-- D4（范围更新：后继串行位已在本 worktree 落定，不扩大）：F-A 池化真节流、F-C grace 新终端、F-D Landlock 均已在 `m14l6-reland` 同 worktree 串行落地并提交（见 D1 扩展）；core 合流 + pin 跟进仍待（合流门见 D1）；F-H 启动快照行仍未做（daemon 启动链，后继）；本轮已完成 Wave 0–1（冻结+本仓三刀+F-H 半刀）与 reland 前置修复 + Wave 2–4 core 纵深。
+- D4（范围更新：后继串行位已落定，不扩大）：F-A 池化真节流、F-C grace 新终端、F-D Landlock 均已在 `m14l6-reland` 同 worktree 串行落地并提交（见 D1 扩展）；core 已合流（`17124ed986`，脏改动原样保留）+ pin 已跟进；F-H 启动快照行已落定（本仓单源抽取 + daemon 接线 + 门测）；本轮已完成 Wave 0–1（冻结+本仓三刀+F-H 半刀）与 reland 前置修复 + Wave 2–5 core 纵深 + 合流。
 - D5（范围更新：已收敛，不扩大）：`IWebSocket.Abort` / `ServeAcceptedHttpConn` / `ShutdownTimeout` 回补属 doctor 可编译的前置关联面（与 F-A–F-I 零交，逐字回补 + 本仓零改），随 D3 落定；`ClearSelection`（tui 面）仍为后继，不顺手扩。
 
 ## F5. 最终验收流程（严格可执行；每步记录通过/失败/跳过三数，红即停）
@@ -3124,13 +3124,16 @@ core-worktree 每 Q 独立执行（以 core worktree 内 `core/AGENTS.md` + `cor
 git status --porcelain && git log --oneline -5 && git worktree list
 cat NEXTPAS_CORE.pin
 NEXTPAS_CORE=<reland-core>/core make check-modules && NEXTPAS_CORE=<reland-core>/core make check-duplication && make docs-check
-# 本轮证据（{SCRATCH}=implementer 目录；core 未合流前 pin 仍指旧 rev，
-# 故门禁直编 reland core，不经 make check-core）：
-# - {SCRATCH}/m14l6-tests.log：tools 238/0 + k8 4/0 + config 64/0 + permission 121/0 + sched 41/0
-# - {SCRATCH}/m14l6-gates.log：check-modules PASS + check-duplication PASS + docs-check PASS
-#   + bench-check(sched) PASS（含 sched.ExecAdmit.mult 4.7µs ≤ 30µs）+ core deep 45/0 + sandbox ALL PASS
-# - {SCRATCH}/m14l6-doctor.log：doctor 第 6 行直驱三形（默认/代表/越界）PROBE-DOCTOR PASS
-# - core worktree 内：deep 45/0 + sandbox ALL PASS + heaptrc 0（见 m14l6-core-deep-FC11/FC10、sandbox4-run）
+# 本轮证据（{SCRATCH}=implementer 目录；core 已合流 + pin 已跟进，
+# 故门禁经 make check-core + 真二进制直驱）：
+# - {SCRATCH}/m14l6-tests.log：tools 238/0 + phase1 174/0 + config 64/0
+#   + permission 121/0 + sched 41/0 + k8 4/0；core deep 45/0 + sandbox ALL PASS
+#   + confine PASS + procinfo 10/0 + thread 24/0（全 heaptrc OK）
+# - {SCRATCH}/m14l6-gates.log：check-core PASS（pin 17124ed986）+ check-modules
+#   PASS + check-duplication PASS + docs-check PASS + bench-check(sched) PASS
+#  （sched.ExecAdmit.mult 4.6µs ≤ 30µs）
+# - {SCRATCH}/m14l6-doctor.log：真二进制 doctor 第 6 行（plain+json 真值）
+#   + 活 daemon 启动快照行（flush 预 serve，落盘可查），同源同字面
 ```
 
 core worktree 每任务独立执行（以 core worktree 内 `core/AGENTS.md` + `core/docs/design-conventions.md` 命令为准，记录命令 + 三数；core main 有未提交改动先停问；合回后 `git worktree remove` 清理）。全绿后同步 `ROADMAP §8` 与本章状态，作者显式授权后分模块提交（`feat(tools): … / feat(runtime): … / feat(config): …`；core 侧提交归 core 仓）。分支删除等待用户确认。

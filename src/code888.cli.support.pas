@@ -25,6 +25,9 @@ function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray; o
   越界 Ok=False 由调用方判严重性，见 CliDoctor）。 }
 function BuildDoctorDiag(const AExePath, AHome, ACwd: string;
   ACfg: TConfig): TDiagItemArray; overload;
+{ F-H（G9）：daemon 启动快照行（与 doctor 第 6 行同源同字面，前缀区分；
+  启动期上限可观测，diag 可查）。 }
+function BuildDaemonLimitsSnapshotLine(ACfg: TConfig): string;
 function TrustedServerProfileWarning(const ACfg: TConfig): string;
 procedure WarnTrustedServerProfile(const ACfg: TConfig);
 function RunLspStdioServer(const ACfg: TConfig = nil;
@@ -349,8 +352,9 @@ begin
   Result := BuildDoctorDiag(AExePath, AHome, ACwd, nil);
 end;
 
-function BuildDoctorDiag(const AExePath, AHome, ACwd: string;
-  ACfg: TConfig): TDiagItemArray; overload;
+{ F-H（G9）：hub/执行上限生效值纯构造（doctor 第 6 行与 daemon 启动快照行
+  共用单源；nil/未配走缺省，越界 Detail 标 invalid 且 AOk=False）。 }
+function ExecLimitsRowDetail(ACfg: TConfig; out AOk: Boolean): string;
 var
   LHubEnabled: Boolean;
   LTransportRaw, LTransportEff: string;
@@ -366,34 +370,11 @@ var
   LTransportOk, LHeartbeatOk, LBackoffOk, LMemOk, LCpuOk, LQuotaOk, LOomOk: Boolean;
   LBad: string;
 begin
-  Result := nil;
-  SetLength(Result, 6);
-  Result[0].Name := 'build binary';
-  Result[0].Ok := DoctorBinaryPresent(AExePath);
-  Result[0].Severe := True;
-  if not Result[0].Ok then
-    Result[0].Detail := 'running binary not found: ' + AExePath;
-  Result[1].Name := 'openai key';
-  Result[1].Ok := GetEnv('CODE888_OPENAI_API_KEY') <> '';
-  if not Result[1].Ok then
-    Result[1].Detail := 'CODE888_OPENAI_API_KEY not set (fake provider ok)';
-  Result[2].Name := 'claude key';
-  Result[2].Ok := GetEnv('CODE888_CLAUDE_API_KEY') <> '';
-  if not Result[2].Ok then
-    Result[2].Detail := 'CODE888_CLAUDE_API_KEY not set (fake provider ok)';
-  Result[3].Name := 'user config';
-  Result[3].Ok := FileExists(PathJoinN([AHome, 'config.toml']));
-  if not Result[3].Ok then
-    Result[3].Detail := PathJoinN([AHome, 'config.toml']) + ' not found (optional)';
-  Result[4].Name := 'project config';
-  Result[4].Ok := FileExists(PathJoinN([ACwd, '.code888', 'config.toml']));
-  if not Result[4].Ok then
-    Result[4].Detail := PathJoinN([ACwd, '.code888', 'config.toml']) + ' not found (optional)';
+  Result := '';
   { L6 codeServer888 §5/§5b：hub/执行上限生效值行（config 纯面单源判定；
     nil/未配走缺省：enabled=false、transport=auto、heartbeat=15s、
     backoff='1,60'、mem=512MB、cpu=60s；越界 Ok=False 报不拦，
     daemon 启动门 fail-closed 见 serverops）。 }
-  Result[5].Name := 'hub/exec limits';
   LHubEnabled := (ACfg <> nil) and ACfg.GetBool('hub.enabled', False);
   if ACfg = nil then
     LTransportRaw := 'auto'
@@ -456,13 +437,13 @@ begin
     LSandboxRaw := ACfg.GetStrWithoutEnv('tools.sandbox', 'none');
   LBwrapOk := BwrapAvailable;
   LSandboxEff := EffectiveSandboxName(LSandboxRaw, LBwrapOk);
-  Result[5].Ok := LTransportOk and LHeartbeatOk and LBackoffOk and
+  AOk := LTransportOk and LHeartbeatOk and LBackoffOk and
     LMemOk and LCpuOk and LQuotaOk and LOomOk;
   if LHubEnabled then
-    Result[5].Detail := 'hub.enabled=true'
+    Result := 'hub.enabled=true'
   else
-    Result[5].Detail := 'hub.enabled=false';
-  Result[5].Detail := Result[5].Detail +
+    Result := 'hub.enabled=false';
+  Result := Result +
     ' hub.transport=' + LTransportEff +
     ' heartbeat=' + IntToStr(LHeartbeatEff) + 's' +
     ' backoff=' + IntToStr(LBackMin) + ',' + IntToStr(LBackMax) + 's' +
@@ -471,34 +452,34 @@ begin
     ' exec_cpu_quota=' + IntToStr(LQuotaEff) + 'pct' +
     ' exec_oom=' + IntToStr(LOomEff);
   if LRamBytes > 0 then
-    Result[5].Detail := Result[5].Detail +
+    Result := Result +
       ' ram=' + IntToStr(LRamBytes div 1048576) + 'MB' +
       ' budget=' + IntToStr(LBudgetMb) + 'MB'
   else
-    Result[5].Detail := Result[5].Detail + ' ram=unknown budget=unknown';
-  Result[5].Detail := Result[5].Detail +
+    Result := Result + ' ram=unknown budget=unknown';
+  Result := Result +
     ' sandbox=' + LSandboxEff;
   if LBwrapOk then
-    Result[5].Detail := Result[5].Detail + ' bwrap=available'
+    Result := Result + ' bwrap=available'
   else
-    Result[5].Detail := Result[5].Detail + ' bwrap=missing';
+    Result := Result + ' bwrap=missing';
   { E-series T-E5：CPU 内核态占位（core 到达前恒 policy-only，见 T-E7/E9；
     真值形 `kernel=cpu:<rlimit|policy-only>`，内存后缀保持兼容追加）。 }
   { L6 T5：内核态后缀（core `os.procinfo` 同源只读探测，不派生新查询：
     布防宿主 `kernel=rlimit`，否则 `kernel=policy-only`——后者帽只走
     本仓裁决层，见 tools CONTRACT 执行上限节）。 }
   if platform_process_memory_limit_supported then
-    Result[5].Detail := Result[5].Detail + ' kernel=rlimit'
+    Result := Result + ' kernel=rlimit'
   else
-    Result[5].Detail := Result[5].Detail + ' kernel=policy-only';
+    Result := Result + ' kernel=policy-only';
   { E-series T-E9：CPU 内核态真值（platform_process_cpu_limit_supported
     同源探测，不新增查询面；Win Job 真布防报 rlimit，余者 policy-only）。
     内存后缀保持兼容追加。 }
   if platform_process_cpu_limit_supported then
-    Result[5].Detail := Result[5].Detail + ' kernel=cpu:rlimit'
+    Result := Result + ' kernel=cpu:rlimit'
   else
-    Result[5].Detail := Result[5].Detail + ' kernel=cpu:policy-only';
-  if not Result[5].Ok then
+    Result := Result + ' kernel=cpu:policy-only';
+  if not AOk then
   begin
     { 无 Trim 依赖：逐项拼接，首项无前导空格。 }
     LBad := '';
@@ -533,10 +514,48 @@ begin
       if LBad <> '' then LBad := LBad + ' ';
       LBad := LBad + 'exec_oom';
     end;
-    Result[5].Detail := Result[5].Detail + ' (invalid: ' + LBad + ')';
+    Result := Result + ' (invalid: ' + LBad + ')';
   end
   else if ACfg = nil then
-    Result[5].Detail := Result[5].Detail + ' (defaults)';
+    Result := Result + ' (defaults)';
+end;
+
+{ F-H（G9）：daemon 启动快照行实现（与 doctor 第 6 行同源同字面，前缀区分）。 }
+function BuildDaemonLimitsSnapshotLine(ACfg: TConfig): string;
+var
+  LOk: Boolean;
+begin
+  Result := 'code888 daemon: limits ' + ExecLimitsRowDetail(ACfg, LOk);
+end;
+
+function BuildDoctorDiag(const AExePath, AHome, ACwd: string;
+  ACfg: TConfig): TDiagItemArray; overload;
+begin
+  Result := nil;
+  SetLength(Result, 6);
+  Result[0].Name := 'build binary';
+  Result[0].Ok := DoctorBinaryPresent(AExePath);
+  Result[0].Severe := True;
+  if not Result[0].Ok then
+    Result[0].Detail := 'running binary not found: ' + AExePath;
+  Result[1].Name := 'openai key';
+  Result[1].Ok := GetEnv('CODE888_OPENAI_API_KEY') <> '';
+  if not Result[1].Ok then
+    Result[1].Detail := 'CODE888_OPENAI_API_KEY not set (fake provider ok)';
+  Result[2].Name := 'claude key';
+  Result[2].Ok := GetEnv('CODE888_CLAUDE_API_KEY') <> '';
+  if not Result[2].Ok then
+    Result[2].Detail := 'CODE888_CLAUDE_API_KEY not set (fake provider ok)';
+  Result[3].Name := 'user config';
+  Result[3].Ok := FileExists(PathJoinN([AHome, 'config.toml']));
+  if not Result[3].Ok then
+    Result[3].Detail := PathJoinN([AHome, 'config.toml']) + ' not found (optional)';
+  Result[4].Name := 'project config';
+  Result[4].Ok := FileExists(PathJoinN([ACwd, '.code888', 'config.toml']));
+  if not Result[4].Ok then
+    Result[4].Detail := PathJoinN([ACwd, '.code888', 'config.toml']) + ' not found (optional)';
+  Result[5].Name := 'hub/exec limits';
+  Result[5].Detail := ExecLimitsRowDetail(ACfg, Result[5].Ok);
 end;
 
 function TrustedServerProfileWarning(const ACfg: TConfig): string;
