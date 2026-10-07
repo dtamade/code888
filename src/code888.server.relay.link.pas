@@ -7,9 +7,18 @@ unit code888.server.relay.link;
  * core `ConnectWebSocket` facade 出站（与 relay.dial 同门面，不扩 dial
  * 为常驻，dial 保留首跳/回环门测）。禁 QUIC，禁每消息/每次重拨建线程。
  *
- * 单常驻线程：Connect→Read/Ping→BackoffSleep(RelayBackoffSec+jitter)→
+ * 单常驻线程 + 看守：Connect→Read/Ping→BackoffSleep(RelayBackoffSec+jitter)→
  * Heartbeat(15s)；重拨等待经 IEvent 可中断睡眠（不忙轮询）；Shutdown
- * 三重唤醒（event+cancel+close）即时退出。线程唯一，Start 内一次创建。
+ * 三重唤醒（event+cancel+close）即时退出。主线程唯一，Start 内一次创建；
+ * 看守唯一，与主线程同存续期（5s 切片查存活到期即先 Cancel 建连 token
+ * 再 Abort 当前传输 parked 读，Stop 同机制；Cancel 为唯一可靠唤醒
+ * （waitable token 唤醒管，Abort 关 fd 唤不醒 parked poll）；
+ * 禁每消息/每次重拨建线程）。毒化 token 由 DialOnce 在挂载时按
+ * IsCanceled 换新（Proc 睡前换新为辅；睡眠窗内看守仍可再毒化，
+ * 挂载时换新是唯一关口；stale-cancel 永不到 Connect）。
+ *
+ * 入站记活只认入站数据/关闭帧（core ReadMessage 吞 Pong，Ping 发送不记活；
+ * 静默健康链到期亦拆后重拨，fail-safe，票据窗内重握手零影响）。
  *
  * 缺席即不出站：RelayOutboundEnabled 为 False 时 Start 为无操作，daemon
  * 行为与旧版一致（只入站）。来源回退链：flag > env > 缺席。
@@ -34,7 +43,8 @@ interface
 
 uses
   nextpas.core.base,
-  nextpas.core.text.conv;
+  nextpas.core.text.conv,
+  code888.server.relay;
 
 const
   { env 回退键（config env 双下划线口径：CODE888_HUB__*，见 config CONTRACT §19；
@@ -47,6 +57,8 @@ const
   kRelayLinkMaxJitterMs = 500;
   kRelayLinkAuthHeader = 'Authorization';
   kRelayLinkTenantHeader = 'X-Code888-Tenant';
+  { 看守切片（ms；到期检查节拍；重拨延迟仍走退避+jitter）。 }
+  kRelayWatchIntervalMs = 5000;
 
 type
   TRelayLinkConfig = record
@@ -82,11 +94,40 @@ function RelayLinkPingDue(const ALastPingMs, ANowMs: QWord): Boolean; inline;
 { 租户透传判定（签发租户非空且等于路由租户；空/越租一律拒绝）。 }
 function RelayTenantAllows(const AIssuedTenant, ARouteTenant: string): Boolean; inline;
 
-{ 起常驻线程（禁能/已运行即无操作；线程内自循环重拨，不另建线程）。 }
+{ 起常驻线程 + 看守线程（禁能/已运行即无操作；主线程内自循环重拨，
+  看守 5s 切片查到期即 Abort；看守与主线程同存续期，非每重拨建）。 }
 procedure RelayLinkStart(const AConfig: TRelayLinkConfig);
-{ 停常驻线程（幂等；event+cancel+close 三重唤醒后 join，有界返回）。 }
+{ 停常驻线程 + 看守（幂等；event+cancel+close 三重唤醒后 join，有界返回；
+  心跳测试缝复位）。 }
 procedure RelayLinkStop;
 function RelayLinkRunning: Boolean;
+{ 出站 cursor 设置（H-T4：空即不组头）。 }
+procedure RelayLinkSetCursor(const ACursor: string);
+{ 心跳测试缝（H-T2：>0 即覆盖缺省 15s 驱逐节拍；Stop 复位 0；生产恒 0）。 }
+procedure RelayLinkSetHeartbeatSecForTest(AHeartbeatSec: Int64);
+{ 健康闩读面（测试缝：读不清零；Proc 消费后清零）。 }
+function RelayLinkHealthyLatched: Boolean;
+{ 看守心跳读面（诊断缝：看守切片存活计数；生产只增不读）。 }
+function RelayLinkWatchBeats: Int64;
+{ 出站入队（H-T3：三门内执行——租户允许 + 方法可重放 + 载荷 64KiB，
+  即 RelayForwardDecision 原样；门拒静默 False 不记 shed，
+  满拒才 False + shed 记数审计）。 }
+function RelayLinkEnqueue(const AMethod, AFrameId, APayload: string;
+  ATenantAllowed: Boolean): Boolean;
+function RelayLinkOutboxDepth: Integer;
+{ 出队一帧（H-T3：空即 False；写成由调用方记未 ack，写败前端回补）。 }
+function RelayLinkDrain(out AFrameId, APayload: string): Boolean;
+{ 写败回补（H-T3：回队首；调用方写异常路径用）。 }
+procedure RelayLinkRequeueFront(const AFrameId, APayload: string);
+{ 写成记未 ack（H-T3：记发送 id；窗满丢最旧记数）。 }
+procedure RelayLinkNoteSent(const AFrameId: string);
+{ ack 截断（H-T4：命中即截断，返回 True；未命中 False）。 }
+function RelayLinkNoteAck(const AAckId: string): Boolean;
+{ 首帧 verdict 直驱缝（H-T5：分类即审计——鉴权拒记 route 不复位，
+  网络错记 reconnect，正常关记 disconnect；接受证明 + 健康达标即闩；
+  DialOnce 对传输可分类直调本缝，应用层 -32000 待帧消费者后继调缝）。 }
+procedure RelayLinkNoteFirstVerdict(AVerdict: TRelayFirstVerdict;
+  AAccepted: Boolean; AHealthyMs: Int64);
 { 累计重拨/拨号轮（运维可观测；GLinkMu 守护快照；dials=拨号轮数，
   握手失败的轮也计入，attempts=退避等待轮数）。 }
 procedure RelayLinkStats(out AAttempts, ADials: Int64);
@@ -109,7 +150,6 @@ uses
   nextpas.core.http.base,
   nextpas.core.http.websocket,
   nextpas.core.os.env,
-  code888.server.relay,
   code888.server.relay.stats,
   code888.server.relay.audit;
 
@@ -121,13 +161,313 @@ var
   GLinkCancel: IHttpCancelToken;
   GLinkSock: IWebSocket;
   GLinkCfg: TRelayLinkConfig;
+  GLinkCursor: string = '';
+  GLinkHealthy: Boolean = False;
+  GLinkReaped: Boolean = False;
+  GLinkHeartbeatOverride: Int64 = 0;
+  GLinkWatchBeats: Int64 = 0;
   GLinkAttempts, GLinkDials: Int64;
+  GLinkOutbox: TRelayOutbox;
+  GLinkUnacked: TRelayUnackedWindow;
+  GLinkWatch: TPlatformThreadHandle;
+  GLinkHasWatch: Boolean = False;
+  GLinkActivityMs: QWord = 0;
 
 function LinkMu: INativeMutex;
 begin
   if GLinkMu = nil then
     GLinkMu := Mutex;
   Result := GLinkMu;
+end;
+
+{ 本 link 统计键：transport 取配置落定值（空即 auto→wss），tenant 取
+  配置租户（Trim；空即本地直连键）。拨号/统计/审计三处同键，不漂移。 }
+function LinkStatTransport: string;
+begin
+  Result := RelayTransportEffective(GLinkCfg.Transport);
+end;
+
+function LinkStatTenant: string;
+begin
+  Result := Trim(GLinkCfg.Tenant);
+end;
+
+{ 健康复位注记（H-T1：接受证明才调；Proc 侧消费后清零，只复位一次）。 }
+procedure LinkNoteHealthy;
+begin
+  LinkMu.Acquire;
+  try
+    GLinkHealthy := True;
+  finally
+    LinkMu.Release;
+  end;
+end;
+
+{ 记活（H-T2：入站数据/关闭帧即记；Ping 发送不记活，无证明）。 }
+procedure LinkNoteActivity;
+begin
+  LinkMu.Acquire;
+  try
+    GLinkActivityMs := QWord(GetTickCount64);
+  finally
+    LinkMu.Release;
+  end;
+end;
+function LinkActivityMs: QWord; forward;
+function LinkConsumeReaped: Boolean; forward;
+function LinkStopped: Boolean; forward;
+function LinkSleepInterruptible(AWaitMs: Int64): Boolean; forward;
+
+function LinkActivityMs: QWord;
+begin
+  LinkMu.Acquire;
+  try
+    Result := GLinkActivityMs;
+  finally
+    LinkMu.Release;
+  end;
+end;
+
+{ 看守拆环消费（看守置位后 DialOnce 读清一次；避免重复审计）。 }
+function LinkConsumeReaped: Boolean;
+begin
+  LinkMu.Acquire;
+  try
+    Result := GLinkReaped;
+    GLinkReaped := False;
+  finally
+    LinkMu.Release;
+  end;
+end;
+
+{ 看守线程（H-T2：link 存续期唯一；5s 切片查到期即先 Cancel 建连 token
+  再 Abort 当前传输 + 记 'liveness reap'；Cancel 为唯一可靠唤醒：
+  core 读侧为 poll_or_wake 无限等待 + waitable token 唤醒管，
+  Cancel 即醒 parked 读（~10ms），Abort 关 fd 唤不醒 parked poll
+  （POLLNVAL 重入/复用 fd 仍 park，实测 4 次 Abort 仍驻留）；
+  token 单轮语义：Cancel 毒化本轮 token，下一轮 Proc 按 IsCanceled
+  换新（refresh-if-canceled），stale-cancel 永不到 ConnectWebSocket；
+  快照后 Cancel/Abort/审计均在锁外，锁序不变；读 30s 窗为后备，
+  到期前看守先拆）。 }
+function RelayLinkWatchProc(AData: Pointer): Pointer; cdecl;
+var
+  LSock: IWebSocket;
+  LActivity: QWord;
+  LBeat: Int64;
+  LT, LN: string;
+  LCancel: IHttpCancelToken;
+begin
+  Result := nil;
+  repeat
+    if LinkSleepInterruptible(kRelayWatchIntervalMs) then
+      Break;
+    LinkMu.Acquire;
+    try
+      Inc(GLinkWatchBeats);
+      LSock := GLinkSock;
+      LCancel := GLinkCancel;
+      LActivity := GLinkActivityMs;
+      if GLinkHeartbeatOverride > 0 then
+        LBeat := GLinkHeartbeatOverride
+      else
+        LBeat := kRelayHeartbeatSec;
+      LT := LinkStatTransport;
+      LN := LinkStatTenant;
+    finally
+      LinkMu.Release;
+    end;
+    if not RelayLivenessShouldReap(LActivity, QWord(GetTickCount64), LBeat) then
+      Continue;
+    { 先 Cancel 后 Abort：Cancel 经 waitable 唤醒管即醒 parked 读；
+      Abort 再拆传输（帧间隙/未 park 路径亦断）。顺序不可反：
+      Abort 关 fd 后 parked poll 仍驻留（lcancel 先行是唯一拆环）。 }
+    if LCancel <> nil then
+      try
+        LCancel.Cancel;
+      except
+        on E: TObject do
+          ;
+      end;
+    if (LSock <> nil) and LSock.IsOpen then
+      try
+        LSock.Abort;
+      except
+        on E: TObject do
+          ;
+      end;
+    LinkMu.Acquire;
+    try
+      GLinkReaped := True;
+    finally
+      LinkMu.Release;
+    end;
+    RelayStatsRecordReconnect(LT, LN);
+    RelayAuditEmit(rakReconnect, LT, LN, 'liveness reap',
+      QWord(GetTickCount64));
+  until False;
+end;
+
+{ 出站 cursor 设置（H-T4：空即不组头；link 回退链之外，调用方显式供给）。 }
+procedure RelayLinkSetCursor(const ACursor: string);
+begin
+  LinkMu.Acquire;
+  try
+    GLinkCursor := Trim(ACursor);
+  finally
+    LinkMu.Release;
+  end;
+end;
+
+{ 生效心跳节拍（测试缝覆盖；生产恒 kRelayHeartbeatSec）。 }
+function LinkEffHeartbeatSec: Int64;
+begin
+  LinkMu.Acquire;
+  try
+    if GLinkHeartbeatOverride > 0 then
+      Exit(GLinkHeartbeatOverride);
+  finally
+    LinkMu.Release;
+  end;
+  Result := kRelayHeartbeatSec;
+end;
+
+procedure RelayLinkSetHeartbeatSecForTest(AHeartbeatSec: Int64);
+begin
+  LinkMu.Acquire;
+  try
+    if AHeartbeatSec > 0 then
+      GLinkHeartbeatOverride := AHeartbeatSec
+    else
+      GLinkHeartbeatOverride := 0;
+  finally
+    LinkMu.Release;
+  end;
+end;
+
+function RelayLinkHealthyLatched: Boolean;
+begin
+  LinkMu.Acquire;
+  try
+    Result := GLinkHealthy;
+  finally
+    LinkMu.Release;
+  end;
+end;
+
+function RelayLinkWatchBeats: Int64;
+begin
+  LinkMu.Acquire;
+  try
+    Result := GLinkWatchBeats;
+  finally
+    LinkMu.Release;
+  end;
+end;
+
+{ 首帧 verdict 直驱缝（H-T5：分类即审计；接受证明 + 健康达标即闩）。 }
+procedure RelayLinkNoteFirstVerdict(AVerdict: TRelayFirstVerdict;
+  AAccepted: Boolean; AHealthyMs: Int64);
+var
+  LT, LN: string;
+begin
+  LinkMu.Acquire;
+  try
+    LT := LinkStatTransport;
+    LN := LinkStatTenant;
+    if AAccepted and RelayBackoffShouldReset(AHealthyMs, True) then
+      GLinkHealthy := True;
+  finally
+    LinkMu.Release;
+  end;
+  case AVerdict of
+    rfvAuthRejected:
+      RelayAuditEmit(rakRoute, LT, LN, 'first frame auth rejected',
+        QWord(GetTickCount64));
+    rfvCleanClose:
+      RelayAuditEmit(rakDisconnect, LT, LN, 'first frame clean close',
+        QWord(GetTickCount64));
+  else
+    RelayAuditEmit(rakReconnect, LT, LN, 'first frame network error',
+      QWord(GetTickCount64));
+  end;
+end;
+
+{ 出站入队（H-T3：三门内执行；门拒静默 False，满拒才 shed 记数审计）。 }
+function RelayLinkEnqueue(const AMethod, AFrameId, APayload: string;
+  ATenantAllowed: Boolean): Boolean;
+var
+  LOk: Boolean;
+  LT, LN: string;
+begin
+  if not RelayForwardDecision(ATenantAllowed,
+    RelayFrameReplayable(AMethod), Int64(Length(APayload))) then
+    Exit(False);
+  LinkMu.Acquire;
+  try
+    LOk := RelayOutboxEnqueue(GLinkOutbox, AFrameId, APayload);
+    LT := LinkStatTransport;
+    LN := LinkStatTenant;
+  finally
+    LinkMu.Release;
+  end;
+  if not LOk then
+  begin
+    RelayStatsRecordShed(LT, LN);
+    RelayAuditEmit(rakShed, LT, LN, 'outbox full ' + Trim(AFrameId),
+      QWord(GetTickCount64));
+  end;
+  Result := LOk;
+end;
+
+function RelayLinkOutboxDepth: Integer;
+begin
+  LinkMu.Acquire;
+  try
+    Result := RelayOutboxDepth(GLinkOutbox);
+  finally
+    LinkMu.Release;
+  end;
+end;
+
+{ 出队一帧（H-T3：空即 False；写成记未 ack 由调用方，写败回补由调用方）。 }
+function RelayLinkDrain(out AFrameId, APayload: string): Boolean;
+begin
+  LinkMu.Acquire;
+  try
+    Result := RelayOutboxDequeue(GLinkOutbox, AFrameId, APayload);
+  finally
+    LinkMu.Release;
+  end;
+end;
+
+procedure RelayLinkRequeueFront(const AFrameId, APayload: string);
+begin
+  LinkMu.Acquire;
+  try
+    RelayOutboxPrependFront(GLinkOutbox, AFrameId, APayload);
+  finally
+    LinkMu.Release;
+  end;
+end;
+
+procedure RelayLinkNoteSent(const AFrameId: string);
+begin
+  LinkMu.Acquire;
+  try
+    RelayUnackedSent(GLinkUnacked, AFrameId);
+  finally
+    LinkMu.Release;
+  end;
+end;
+
+function RelayLinkNoteAck(const AAckId: string): Boolean;
+begin
+  LinkMu.Acquire;
+  try
+    Result := RelayUnackedAck(GLinkUnacked, AAckId);
+  finally
+    LinkMu.Release;
+  end;
 end;
 
 function RelayOutboundEnabled(const AHubUrl: string): Boolean; inline;
@@ -238,18 +578,6 @@ begin
   Result := GLinkStop.WaitTimeout(TDuration.FromMilliseconds(AWaitMs));
 end;
 
-{ 本 link 统计键：transport 取配置落定值（空即 auto→wss），tenant 取
-  配置租户（Trim；空即本地直连键）。拨号/统计/审计三处同键，不漂移。 }
-function LinkStatTransport: string;
-begin
-  Result := RelayTransportEffective(GLinkCfg.Transport);
-end;
-
-function LinkStatTenant: string;
-begin
-  Result := Trim(GLinkCfg.Tenant);
-end;
-
 procedure RelayLinkStatKey(out ATransport, ATenant: string);
 begin
   LinkMu.Acquire;
@@ -276,25 +604,66 @@ end;
   以传输错误退出），再 wake 等待线程；cancel token 只负责建连/握手期可中断，
   不单独唤醒长持 Read（core ws 读侧只认传输关，不认 token）。
   关连接 Close 只发 close 帧不断传输（core Close 语义，见其实现注记）——读侧
-  退出靠 Abort 关传输（Stop 路径）或对端 close 帧/FIN，不靠本端 Close。 }
+  退出靠 Abort 关传输（Stop 路径）或对端 close 帧/FIN，不靠本端 Close。
+  H-series 接线（单线程半双工 + 看守，W0b 结论：core 无并发 R/W 锁、
+  无读超时 surface、无 Pong 可见性，故写半部同线程、驱逐靠看守
+  Cancel+Abort；看守为 link 存续期唯一线程，非每重拨建）：
+  入站数据/关闭帧即记活（LastActivityMs；Ping 发送不记活，无证明）；
+  到期（RelayLivenessShouldReap，生测缝节拍）帧边界与看守双拆环；
+  verdict 分类走 `RelayLinkNoteFirstVerdict` 缝（关闭帧→正常关，
+  异常→网络错，数据帧→接受；应用层 -32000 待帧消费者调缝）；
+  复位只在接受证明 + 健康达标时（kRelayHealthyResetMs）。 }
 procedure RelayLinkDialOnce;
 var
   LOpt: TWebSocketOptions;
   LSock: IWebSocket;
-  LLastPingMs, LNowMs: QWord;
+  LFrame: TWebSocketFrame;
+  LLastPingMs, LNowMs, LLastActivityMs, LDialOkMs: QWord;
   LEmpty: TBytes;
   LDialStartMs, LDialElapsedMs: Int64;
   LStatTransport, LStatTenant: string;
+  LCursor: string;
+  LDataFrames: Integer;
+  LCloseEnded: Boolean;
+  LBeatSec: Int64;
+  LPendId, LPendPayload: string;
+  LHasPend: Boolean;
+  LStopped: Boolean;
 begin
   LOpt := TWebSocketOptions.Default;
-  if GLinkCancel <> nil then
-    LOpt := LOpt.WithCancelToken(GLinkCancel);
+  LStopped := False;
+  { 建连 token（H-T2 单轮语义：会话全程持有 GLinkCancel 本体，
+    Stop/看守 Cancel 的正是本 token（waitable 唤醒 parked 读）；
+    挂载时在 LinkMu 内按 IsCanceled 换新——Proc 的换新在退避睡眠之前，
+    看守在睡眠窗内到期仍 Cancel 新 token（睡眠窗毒化），挂载时换新是
+    唯一关口，stale-cancel 永不到 ConnectWebSocket；DialOnce 内持有
+    期间不换新，否则 Stop/看守将 Cancel 错对象（挂死取证：join 永候）；
+    已停则直接返回不建连（Stop 快照不漏新 sock）。 }
+  LinkMu.Acquire;
+  try
+    if (GLinkStop <> nil) and GLinkStop.IsSet then
+      LStopped := True
+    else
+    begin
+      if (GLinkCancel = nil) or GLinkCancel.IsCanceled then
+        GLinkCancel := NewHttpCancelToken;
+      if GLinkCancel <> nil then
+        LOpt := LOpt.WithCancelToken(GLinkCancel);
+    end;
+  finally
+    LinkMu.Release;
+  end;
+  if LStopped then
+    Exit;
   if RelayDialBearerValue(GLinkCfg.Ticket) <> '' then
     LOpt := LOpt.WithHeader(kRelayLinkAuthHeader,
       RelayDialBearerValue(GLinkCfg.Ticket));
   if RelayDialTenantValue(GLinkCfg.Tenant) <> '' then
     LOpt := LOpt.WithHeader(kRelayLinkTenantHeader,
       RelayDialTenantValue(GLinkCfg.Tenant));
+  LCursor := RelayCursorHeaderValue(GLinkCursor);
+  if LCursor <> '' then
+    LOpt := LOpt.WithHeader(kRelayCursorHeader, LCursor);
   LStatTransport := LinkStatTransport;
   LStatTenant := LinkStatTenant;
   LDialStartMs := GetTickCount64;
@@ -329,15 +698,68 @@ begin
   end;
   try
     LLastPingMs := QWord(GetTickCount64);
+    LLastActivityMs := LLastPingMs;
+    LDialOkMs := LLastPingMs;
+    LDataFrames := 0;
+    LCloseEnded := False;
+    LHasPend := False;
+    LBeatSec := LinkEffHeartbeatSec;
+    LinkNoteActivity;
     SetLength(LEmpty, 0);
     while (not LinkStopped) and LSock.IsOpen do
     begin
+      if RelayLivenessShouldReap(LinkActivityMs, QWord(GetTickCount64),
+        LBeatSec) then
+      begin
+        LinkMu.Acquire;
+        try
+          GLinkReaped := True;
+        finally
+          LinkMu.Release;
+        end;
+        RelayStatsRecordReconnect(LStatTransport, LStatTenant);
+        RelayAuditEmit(rakReconnect, LStatTransport, LStatTenant,
+          'liveness reap', QWord(GetTickCount64));
+        try
+          LSock.Abort;
+        except
+          on E: TObject do
+            ;
+        end;
+        Break;
+      end;
+      { 半双工写半部（H-T3：先排后读；空队零成本；写败回补前端后拆环）。 }
+      if RelayLinkDrain(LPendId, LPendPayload) then
+      begin
+        LHasPend := True;
+        try
+          LSock.WriteText(LPendPayload);
+        except
+          on E: TObject do
+          begin
+            RelayLinkRequeueFront(LPendId, LPendPayload);
+            LHasPend := False;
+            Break;
+          end;
+        end;
+        RelayLinkNoteSent(LPendId);
+        LHasPend := False;
+        Continue;
+      end;
       try
-        { 透传帧内容归上层路由（L3a），本刀只保活不断链，结果直接丢弃。
-          转发准入分界见 RelayForwardDecision（relay.pas，§13.4 hub 只转）；
-          转发实现刀必须带出站有界队列 + 满时 shed（帽随真桶冻结），
-          本刀不预建队列。 }
-        LSock.ReadMessage;
+        { 透传帧内容归上层路由（H-T3 门执行在入队侧；本读循环只保活；
+          读边界即驱逐边界，看守 Abort 同路）。 }
+        LFrame := LSock.ReadMessage;
+        if LFrame.Opcode = wsOpClose then
+        begin
+          LCloseEnded := True;
+          LLastActivityMs := QWord(GetTickCount64);
+          LinkNoteActivity;
+          Break;
+        end;
+        Inc(LDataFrames);
+        LLastActivityMs := QWord(GetTickCount64);
+        LinkNoteActivity;
       except
         on E: TObject do
           Break;
@@ -355,11 +777,25 @@ begin
         LLastPingMs := LNowMs;
       end;
     end;
-    { 对端先断（非 Stop 路径）即记 disconnect（Stop 路径不记：停机是操作
-      意图，重连只记 attempts 侧；审计只记传输事实）。 }
+    { 会话尾帧分类（H-T1/H-T5：直调 verdict 缝；看守已拆记过的不重复记；
+      接受证明 + 健康达标才闩，Proc 消费后复位退避；纯网络错轮（零帧异常）
+      记一次传输事实，分类已记 disconnect/reconnect 的轮不再重复）。 }
     if not LinkStopped then
-      RelayAuditEmit(rakDisconnect, LStatTransport, LStatTenant,
-        'peer closed', QWord(GetTickCount64));
+    begin
+      if LinkConsumeReaped then
+        { 看守已记 'liveness reap'，本轮不再记。 }
+      else if LCloseEnded and (LDataFrames = 0) then
+        RelayLinkNoteFirstVerdict(rfvCleanClose, False, 0)
+      else if LDataFrames > 0 then
+        RelayLinkNoteFirstVerdict(RelayFirstVerdictOf(0, False), True,
+          Int64(QWord(GetTickCount64)) - Int64(LDialOkMs))
+      else
+      begin
+        RelayLinkNoteFirstVerdict(rfvNetworkError, False, 0);
+        RelayAuditEmit(rakDisconnect, LStatTransport, LStatTenant,
+          'peer closed', QWord(GetTickCount64));
+      end;
+    end;
   finally
     try
       LSock.Close(1000, '');
@@ -380,6 +816,7 @@ function RelayLinkProc(AData: Pointer): Pointer; cdecl;
 var
   LAttempt: Integer;
   LWaitMs: Int64;
+  LHealthy: Boolean;
 begin
   Result := nil;
   LAttempt := 0;
@@ -389,6 +826,21 @@ begin
     RelayLinkDialOnce;
     if LinkStopped then
       Break;
+    { 毒化 token 睡前换新（H-T2：看守 reap/Stop 唤醒依赖 Cancel 本体，
+      Cancel 一经触发永久毒化；睡前换新为辅——睡眠窗内看守仍可再毒化，
+      真正关口在 DialOnce 挂载时按 IsCanceled 换新；Stop 后无下一轮，
+      换新无害）。 }
+    LinkMu.Acquire;
+    try
+      LHealthy := GLinkHealthy;
+      GLinkHealthy := False;
+      if (GLinkCancel = nil) or GLinkCancel.IsCanceled then
+        GLinkCancel := NewHttpCancelToken;
+    finally
+      LinkMu.Release;
+    end;
+    if LHealthy then
+      LAttempt := 0;
     LWaitMs := RelayLinkBackoffMs(LAttempt);
     Inc(LAttempt);
     LinkMu.Acquire;
@@ -421,6 +873,14 @@ begin
     GLinkAttempts := 0;
     GLinkDials := 0;
     GLinkSock := nil;
+    GLinkHealthy := False;
+    GLinkReaped := False;
+    GLinkWatchBeats := 0;
+    GLinkActivityMs := QWord(GetTickCount64);
+    SetLength(GLinkOutbox.Items, 0);
+    GLinkOutbox.ShedRefused := 0;
+    SetLength(GLinkUnacked.Ids, 0);
+    GLinkUnacked.ShedOldest := 0;
     if platform_thread_create(GLinkThread, @RelayLinkProc, nil) <> 0 then
     begin
       GLinkStop := nil;
@@ -428,6 +888,13 @@ begin
       Exit;
     end;
     GLinkHasThread := True;
+    { 看守与主线程同存续期（非每重拨建；失败即单线程退化，行为仍旧）。 }
+    if platform_thread_create(GLinkWatch, @RelayLinkWatchProc, nil) <> 0 then
+    begin
+      GLinkHasWatch := False;
+    end
+    else
+      GLinkHasWatch := True;
   finally
     LinkMu.Release;
   end;
@@ -437,6 +904,8 @@ procedure RelayLinkStop;
 var
   LHas: Boolean;
   LThread: TPlatformThreadHandle;
+  LWatch: TPlatformThreadHandle;
+  LHasWatch: Boolean;
   LSock: IWebSocket;
   LDummy: Pointer;
 begin
@@ -444,6 +913,8 @@ begin
   try
     LHas := GLinkHasThread;
     LThread := GLinkThread;
+    LWatch := GLinkWatch;
+    LHasWatch := GLinkHasWatch;
     LSock := GLinkSock;
     if GLinkStop <> nil then
       GLinkStop.SetEvent;
@@ -454,11 +925,13 @@ begin
   end;
   if not LHas then
     Exit;
-  { 先 Abort 本连接传输（读侧即刻出错退出），再 wake 等待线程。
+  { 先 Cancel 建连 token（waitable 唤醒管即醒 parked 读；Abort 关 fd
+    唤不醒 parked poll，只拆传输），再 Abort 本连接传输，再 join 等待线程。
     顺序关键：Close 只发 close 帧不断传输（core 语义），长持 Read 的线程
     永不退出（L5 tcp 回环实测挂死取证；join 无超时会卡死 daemon 关停）。
-    Abort 关底层 TCP，parked ReadMessage 即刻以传输错误唤醒（core worktree
-    反哺 cde9d75，门测 48+12 绿 + 本仓回环探针 50ms 唤醒）。 }
+    Cancel 唤醒 parked ReadMessage（waitable token，~10ms），Abort 拆底层
+    TCP（帧间隙/未 park 路径亦断；core worktree 反哺 cde9d75 相关语义，
+    本仓回环探针：Cancel 即醒，Abort 仅拆传输）。 }
   try
     if LSock <> nil then
       LSock.Abort;
@@ -469,12 +942,16 @@ begin
   try
     platform_thread_join(LThread, LDummy);
   finally
+    if LHasWatch then
+      platform_thread_join(LWatch, LDummy);
     LinkMu.Acquire;
     try
       GLinkHasThread := False;
+      GLinkHasWatch := False;
       GLinkSock := nil;
       GLinkCancel := nil;
       GLinkStop := nil;
+      GLinkHeartbeatOverride := 0;
     finally
       LinkMu.Release;
     end;
