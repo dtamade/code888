@@ -3655,6 +3655,223 @@ Wave 0 只读审计（并行 2）：W0a 基线核对（git status/pin/行号复�
 
 ## H5 最终验收流程（严格可执行；每步记录通过/失败/跳过三数，红即停）
 
+# M14-L5-④ 真重连 e2e 时序 Plan（2026-10-07 · 现行单源追加章）
+
+> 本章是该目标的执行单源。执行只认本章，进度只认 `docs/plans/ROADMAP.md`。
+> 目标：`docs/plans/codeServer888.md` §13.1④ —— 重入条件为真 hub 出站链路可断线（杀 hub / 断网 / iptables 任一可复现）；
+> DoD 为 up→down→backoff（1s 起 60s 封顶 + jitter）→reconnect→up 全时序 + 重连记数 / connect-disconnect-reconnect 审计 + cursor 续传零重放 + 本地 turn 不受影响。
+> 门测锚点：`reentry chaos reconnect (gated 4)`（`CODE888_TEST_CHAOS`，缺席 Skip）。
+> 范围限定：`server`（`server.relay.*` / `server.daemon` 接线 / `server.agent` 去重接线）+ `config` hub 键消费 + `tests/server` 门测 + 相关 CONTRACT / 主源 / diag 指针文档。TUI、provider、tools、workspace、hub 服务端实现不在本章改动。
+> 纪律：一次一波，跨波串行，波内独立文件可并行（写任务窄并发 ≤2）。core 缺口只走 worktree 反哺，本章无 core 改动（Pong 读面只留指针，后继另刀）。测试只认 `nextpas.core.test`。关键设计对照见附录 F-A，实现不 `uses` 对照仓。
+> 语言风格：陈述采用肯定语气，直接说明形态与判据。
+
+## F0. 基线事实（2026-10-07 实测，本章证据底座）
+
+- 纯面：`src/code888.server.relay.pas`（`RelayBackoffSec` 1s 指数 60s 封顶 `:113-125` / `RelayJitterMs` 确定性 0..499ms `:133-138` / `RelayReconnectDelayMs` = backoff + 散射 + 服务端 hint 取严 + 300s 防御钳制 `:158-169` / `RelayLivenessExpired` = `min(4×heartbeat,120s)` 仅 RTT 重装、回拨永假 `:140-156` / 旧 `RelayHeartbeatKeepsAlive` 恒真仅兼容旧门测 `:127-130`）。
+- 常驻 link：`src/code888.server.relay.link.pas` 502 行（单常驻线程 `RelayLinkProc` `:379-408` + `RelayLinkDialOnce` `:280-376`：Connect→Read/Ping→BackoffSleep；`IEvent` 可中断睡眠；`Stop` 先 `Abort` 关传输再 wake 后 join，有界返回 `:436-482`；锁序 `LinkMu` 外层→`StatsMu`/`AuditMu` 内层，头注冻结 `:18-22`；退避硬编码 1..60s、ping 常量 15s，生效值未打通 L-TB `:24-28`；`dial fail` 记 `rakReconnect` 审计 `:303-311`；读帧直接丢弃只保活 `:339-343`）。
+- 统计审计：`src/code888.server.relay.stats.pas`（键 `(transport 落定值, tenant)` 64 键封顶 + 握手耗时 / 重连 / isReplay / shed 五计数 + 均时）/ `src/code888.server.relay.audit.pas`（connect / disconnect / reconnect / route / dedup / shed 六形 256 环，`Detail` 256ch 截断；Stop 路径不记 disconnect，传输事实口径）。
+- 续传去重：`src/code888.session.cursor.pas:37 SessionEventCursorFind`（`events.jsonl` 行位索引）+ `src/code888.server.agent.pas:2833-2867 HandleTurnRun`（`replay{cursor,isReplay}` → `ResumeReplayShouldDedup` → 命中即 `RelayStatsRecordIsReplay('local','')` + dedup 审计 + `{"deduped":true}` 短路；未命中但行数已达则 fail-open 重跑 + 回退记数）。
+- 接线：`src/code888.server.daemon.pas:3126-3169` 双入口 `ResolveRelayOutbound` + 随 `ACfg.hub.transport` 装配 link，缺席双无操作只入站；`Transport` 只作统计 / 审计键，不改拨号。
+- 门测（`tests/server/test_http.lpr` 50 注册 = 44 通过 + 6 门控 Skip，见 `docs/server/tests/focused-gate.md:262`）：`reconnect cursor resume zero-replay (L3 S3)`（`:270` cursor 零重放已 cover）/ `relay link reconnect timing (L5)`（`:853` up→down→backoff→reconnect→up 本地桩骨架 10.1s；端口复用失败降级为用例内 `WriteLn(skip)` `:990-998`）/ `relay link refused redial`（`:1172` 拒连半程）/ `reentry chaos reconnect (gated 4)`（`:2236` link 常驻约 2s，`(A1>A0)or(D1>D0)` + 统计 / 审计键跟配置；拒连亦记；缺席 `Skip`；全时序 + cursor + 本地隔离列后继）。
+- 主源：`docs/plans/codeServer888.md` §5/§5a/§6/§12-L5/§13.1④/§13.1a-④ 表 / §13.2–13.4 + `docs/server/CONTRACT.md` §9.4 出站 link 行 + `docs/plans/ROADMAP.md` §8:1196 六项 DEFERRED（④重入条件未到，本地可验证部分已收口）。
+- 工作区基线：开工 `git status --porcelain` 空（除本章落盘外）；`git worktree list` 另有同基线 worktree 并存，只读感知，不互写。
+- 不确定项（明确标记，非事实）：`[未验证]` 高负载下 reconnect timing 命中率；`[未验证]` CI 是否设置 `CODE888_TEST_*`；`[未验证]` 真公网 WSS 下读侧 `Abort` 唤醒语义与桩一致；`[未验证]` opencode 服务端隐藏租户桶形态。
+
+## F1. 差距—根因—目标总表（全部有行级证据）
+
+### F1.1 时序缝合组（本章核心）
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| F-P1 | 时序与续传分属两用例零缝合：`TestRelayLinkReconnectTiming` 头注明写 cursor 由 `reconnect cursor resume zero-replay` cover（`test_http.lpr:847-852`）；DoD 要的 up→写三条→down→本地照写→up→一次补齐零重放无缝合门测 | 两用例各绿后未缝 e2e | 常驻缝合用例 `relay link stitch timing-cursor-local (L5-④)`：up 拨通→写三条记 cursor→杀桩 down→本地 turn 照跑→桩起 up→cursor 续传 `deduped:true` + `IsReplayDeduped` 推进→本地 turn 结果零影响；全程 `Running` 真、`Stop` 有界 | F-T1 |
+| F-P2 | 本地 turn 不受影响零断言：`link` 读帧直接丢弃只保活（`link.pas:339-343`），`agent` 本地路径与 link 线程正交只有注释，无并发断线同跑门测 | 正交性只活在注释 | F-T1 内同跑断言：down 窗内本地 `turn/run` 照常成功 + 时序 `attempts/reconnect` 照常推进 + 两者记数互不串扰 | F-T1 |
+| F-P3 | chaos gated 断言弱：`(A1>A0)or(D1>D0)`（`:2254`）拒连亦记，与 `refused-redial` 同形；DoD 全时序 + 三审计配对 + cursor + 隔离列后继（`:2255-2258` 注记自认） | 有真链路才可断言全时序，重入脚手架先记数正确，但深化未做 | gated 深化：开关 / Skip 不变；在场即断言 up（`dials/connect`）→down（`attempts/reconnect` 推进 + `disconnect` 按传输事实）→up（`dials/connect` 再推进）+ `RelayLinkStatKey` 键一致 + cursor 抽查 + 本地 turn 抽查；缺席仍 Skip | F-T2 |
+| F-P4 | 端口复用降级分支少断言：复用失败走 `WriteLn('(skip) ...')`（`test_http:996`），不是框架 `Skip`，失败分支零时序断言；`[未验证]` 高负载命中率 | 同端口重启依赖 core listen `SO_REUSEADDR` 语义，环境行为未分级 | 重启桩显式重绑首绑端口（`L5TcpRebindProc`，确定性复用，不靠系统重新分配同一临时端口的运气）；重绑失败显式记门测 `Skip`（套件 `Skip` 语义，与 6 重入一致）+ down 段断言保留（attempts / reconnect / 审计已在重绑前完成）；轮询预算文档化（up 5s / down 5s / restart 10s 量级） | F-T1 |
+
+### F1.2 参数与可测性组
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| F-P5 | 生效值未打通 L-TB：`hub.backoff_s` / `hub.heartbeat_s` 解析由 config 纯判定 cover，落 link 生效归 daemon 另刀（`link.pas:24-28`）；link 退避硬编码 1..60s、ping 常量 15s | 纯判定与生效分两刀，生效刀未立项 | `TRelayLinkConfig` 加性三字段（`BackoffBaseSec=1` / `BackoffMaxSec=60` / `HeartbeatSec=15`，纯数据；越界走缺省；nil / 空配置行为零变）+ `RelayBackoffSecParam` / `RelayReconnectDelayMsParam` 参数化纯函数（旧函数转调缺省值，逐字节行为一致）+ daemon 装配（随 `ACfg.hub.*`，缺席走缺省）+ `PingDueParam` 同源 | F-T3 |
+| F-P6 | 时间源不可注入：link 取 `GetTickCount64` 直调（`link.pas:300,331` 等）；`test_transport` 用注入时钟，link 不用；时序门多段轮询累加远超 10.1s，高负载抖动无容差 | 可测性未纳入 link 设计 | 睡眠与退避取时钟注入点（生产走 `GetTickCount64`，测试走注入短预算；行为零变，仅测试预算可压）；`SLOW` 档保留；轮询预算按负载分档文档化 | F-T1 内实施，不另起单元 |
+| F-P7 | 补齐延迟无门测：DoD“补齐延迟可查”本地无断言；`relay.stats` 只有握手均时累计，无重连间隔 / 补齐延迟口径 | 观测只有累计均时 | `relay.audit` 纯算 `RelayAuditGapMs(先前 Ms, 后来 Ms)`（回拨永 0 语义，随 `PingDue` / `LivenessExpired` 回拨永假同源）+ timing / stitch 用例断言 down 窗 gap ≥ 首轮 backoff 下界（1000ms）；stats 键冻结 64 不动，不新增键 | F-T4 |
+
+### F1.3 退避分流组（grok-build 值得吸收，见附录 F-A）
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| F-P8 | 建连失败与对端断后走同一退避轮：`RelayLinkProc` `:392-405` 不分失败类型统一 `RelayLinkBackoffMs(LAttempt)`；`dial fail` 只多记一条审计（`link.pas:303-311`），等待仍按完整退避 | 首轮拒连（如 `127.0.0.1:9` 即时拒）与运行中对端断未分流 | 纯面 `RelayRebuildDelayMs(AAttempt)`（传输重建窗：200ms 起指数 2s 封顶 + 同窗确定性 jitter，无 RNG；封顶远低于 60s 服务端退避）+ link 分支（握手前失败走重建窗，握手后断走完整退避；attempt 计数统一推进，审计 `detail` 区分 `dial fail` / `backoff round` 不变，零新统计键） | F-T5 |
+
+### F1.4 文档组
+
+| ID | 问题（位置证据） | 根因 | 目标形态 | 任务 |
+|----|------------------|------|----------|------|
+| F-D1 | ④重入操作清单散在文字：§13.1④ DoD 有，§13.1a-④ 只有开关 / 桩形 / Skip，缺本地缝合用例名与真链路全时序断言清单对应 | 验收标准有，重入断言清单缺 | `codeServer888.md` §13.1a-④ 行补断言清单（本地缝合用例名 + gated 全时序六断言）；`server/CONTRACT.md` §9.4 出站 link 行补三字段 + 重建窗 + `GapMs` + 门测 44→48（stitch + 三纯面）；`server/tests/focused-gate.md` 计数同步；`diag-coverage.md` relay 行补 gap 指针（只指，不复制语义） | F-T6 |
+
+### F1.5 超越机会组（本地可做，三家暂缺，证据见附录 F-A）
+
+| ID | 机会 | 目标形态 | 任务 |
+|----|------|----------|------|
+| F-O1 | 确定性 jitter + 注入时钟缝合 e2e：三家全用 RNG jitter（codex ±10%、grok ±20%）+ 真睡断言；本仓确定性 0..499ms + 注入预算可做三家没有的零抖动缝合门 | F-T1 落定后，jitter 分布形 + gap 下界双钉，负载抖动下仍稳定 | F-T1 门测锁死 |
+| F-O2 | 传输重建窗与服务端退避分流：grok 有 200ms 重建窗概念，本仓将其落为纯函数 + 审计区分 + 同一 attempt 轴，codex / opencode 无此分流 | F-T5 落定后，双窗行为门测钉住 | F-T5 门测锁死 |
+| F-O3 | 单缝合用例覆盖 DoD 四元（时序 + 记数 + 续传 + 隔离）：codex 用真 listener + paused clock 分测，grok 靠 session/load 重放分测，均无单用例四元缝合 | F-T1 落定后，单用例四元全绿 | F-T1 门测锁死 |
+
+优先级：F-P1 / F-P2（缝合，DoD 核心）> F-P5（生效值，L-TB 收敛）> F-P8（分流，退避语义正确性）> F-P3（gated 深化，重入就绪）> F-P4 / F-P6 / F-P7（门测硬化与可测性）> F-D1（文档同步）> F-O1–O3（随对应任务锁死，不另立任务）。
+
+## F2. 实施顺序总览（依赖、风险、收益排序）
+
+```text
+Wave 0  F-T0 基线审计（只读）—— 无前置；全后续的前置
+  → Wave 1  F-T3 生效值（relay.pas + relay.link.pas + daemon.pas + config 消费 + 纯面门测）单刀 —— 前置 F-T0；server 单模块内串行
+  → Wave 2  F-T5 重建窗（relay.pas + relay.link.pas + 门测）单刀 —— 前置 F-T3（同文件串行，防同改冲突）
+  → Wave 3  F-T1 本地缝合（test_http.lpr +1 缝合常驻 + 显式重绑确定性复用 + jitter/gap 钉）单刀 —— 前置 F-T3/F-T5（时序语义冻结后才缝合）
+  → Wave 4  F-T4 补齐延迟（relay.audit.pas + test_http.lpr 同用例内断言）+ F-T2 gated 深化（test_http.lpr gated 段）串行同波 —— 前置 F-T1（不断同一断言两次）；同文件串行，先 F-T4 后 F-T2
+  → Wave 5  F-T6 文档同步（codeServer888.md + server/CONTRACT.md + focused-gate.md + diag-coverage.md）单刀 —— 前置 Wave 1–4 落定数字
+  → Wave 6  F-T7 总验收 —— 前置全部；全绿后同步 ROADMAP §8，作者授权后提交
+```
+
+排序理由：生效值与重建窗改同一纯面与 link 主循环，先行冻结时序语义，缝合与观测才有稳定断言基座；F-T5 与 F-T3 同改 `relay.pas` / `link.pas` 故串行不同波；测试三刀同改 `test_http.lpr` 同一文件故 Wave 3–4 内串行；文档只在数字落定后同步，防返工。
+单模块纪律：每刀主模块唯一（server）；跨模块只允许薄装配（config 读值消费、文档指针同步），禁止业务逻辑外溢。
+
+## F3. 任务明细（问题→整改任务→验收标准）
+
+### F-T0 基线审计（前置：无；主模块：无，只读 + 落盘审计行）
+
+- 问题：F-P1–F-P8 现状无统一快照（link 主循环行位、纯面签名、门测计数、Skip 口径），新刀必与现状冲突。
+- 根因：连续收口后无 ④ 域已立 / 剩余对照表。
+- 目标形态：一份审计表：link 主循环 → 文件:行；纯面签名清单；门测 44 + 6 口径复核；`CODE888_TEST_*` 透传复核。
+- 整改方案：只读；`grep` link / relay / chaos / Skip 位点 + 通读 `test_http.lpr:853-1016,2236-2266` + `Makefile:264-267` 透传行 + `focused-gate.md:262` 口径行；输出本章 F0 定稿。
+- 涉及范围：docs 只增本章 F0；不碰 src/tests。
+- API / 架构调整：无。
+- 实现顺序：Wave 0 首刀。
+- 前置依赖：无。
+- 测试与验证：`git status --porcelain` + `git log --oneline -5` + `git worktree list`（只读感知）；`grep -c` 位点数复核。
+- 性能要求：无（只读）。
+- 兼容性 / 迁移影响：零行为变更。
+- 完成标准：F1 全行有去向；门测计数复核一致；审计行进本章 F0。
+
+### F-T3 生效值打通 L-TB（前置：F-T0；主模块：server）
+
+- 问题：F-P5。
+- 根因：纯判定与生效分两刀，生效刀未立项。
+- 目标形态：`TRelayLinkConfig` 加性三字段（`BackoffBaseSec` / `BackoffMaxSec` / `HeartbeatSec`，纯数据；缺省 1 / 60 / 15；越界走缺省；既有四字段构造位零改，缺席行为零变）+ 参数化纯函数（`RelayBackoffSecParam` / `RelayReconnectDelayMsParam` / `RelayLinkPingDueParam`，旧函数转调缺省值，逐字节行为一致）+ link 主循环改调参数化（含 `PingDue` 生效）+ daemon 双入口随 `ACfg.hub.backoff_s` / `hub.heartbeat_s` 装配（经既有 config 解析，缺席走缺省）。
+- 整改方案：`src/code888.server.relay.pas` 加参数化纯函数（旧函数体转调）；`src/code888.server.relay.link.pas` 配置 record 加字段 + `RelayLinkBackoffMs` / `PingDue` 生效 + `LinkStatTransport` 不变；`src/code888.server.daemon.pas` 双入口装配三值；`tests/server/test_http.lpr` 纯面门测（缺省一致 + 越界走缺省 + 生效偏置可观测）。
+- 涉及范围：上列 3 src + 1 tests；config 解析复用既有，不新增键。
+- API / 架构调整：加性字段 + 加性纯函数；旧签名保留转调；统计键与审计环形态不变。
+- 实现顺序：Wave 1 单刀内串行：relay.pas → link.pas → daemon.pas → 门测。
+- 前置依赖：F-T0。
+- 测试与验证：`make test-server`（44 + 4 新增常驻全绿达 48，6 Skip 不变；记录通过 / 失败 / 跳过三数）+ `sh scripts/check-modules.sh` + `sh scripts/check-duplication.sh`。
+- 性能要求：纯函数 O(1)；主循环无新线程、无新锁；缺省路径多一次整型比较以内。
+- 兼容性 / 迁移影响：缺席配置行为逐字节一致；旧门测零改；`Transport` 统计键形态不变。
+- 完成标准：缺省一致门测绿；越界走缺省门测绿；生效偏置门测绿；三脚本绿。
+
+### F-T5 传输重建窗分流（前置：F-T3；主模块：server）
+
+- 问题：F-P8。
+- 根因：握手前失败与握手后断未分流。
+- 目标形态：纯面 `RelayRebuildDelayMs(AAttempt)`（200ms 起指数 2s 封顶 + 同窗确定性 jitter 复用 `RelayJitterMs` 散射核，无 RNG）+ link 分支（`DialOnce` 建连失败走重建窗，握手后断走完整退避；`attempt` 统一推进；审计 `detail` 区分不变，零新统计键；`Stop` 可中断语义不变）。
+- 整改方案：`src/code888.server.relay.pas` 加纯函数；`src/code888.server.relay.link.pas` `RelayLinkProc` 分支 + `RelayLinkRebuildMs` 转调；`tests/server/test_http.lpr` 纯面门测（首轮约 200ms 量级 + 封顶 2s + jitter 窗内 + hint 不影响重建窗）+ `refused redial` 既有用例复核（仍绿，收敛更快）。
+- 涉及范围：上列 2 src + 1 tests。
+- API / 架构调整：加性纯函数；主循环分支加性；审计 / 统计形态不变。
+- 实现顺序：Wave 2 单刀内串行：relay.pas → link.pas → 门测。
+- 前置依赖：F-T3（同文件串行）。
+- 测试与验证：`make test-server` 全绿（三数记录）+ 双脚本绿；`refused redial` 用时收敛不断言绝对值，只断言记数语义（防负载抖动）。
+- 性能要求：拒连场景首轮等待由约 1s 降至约 200ms 量级；完整退避上界不变。
+- 兼容性 / 迁移影响：缺省行为在拒连场景更快重拨，仍在退避语义内；既有断言（记数 / 审计 / Stop 有界）零改。
+- 完成标准：重建窗纯面门测绿；`refused redial` 仍绿；双脚本绿。
+
+### F-T1 本地缝合 e2e（前置：F-T3、F-T5；主模块：server tests）
+
+- 问题：F-P1、F-P2、F-P4、F-P6。
+- 根因：各绿未缝合；正交性无并发断言；复用分支语义弱；时间源不可注入。
+- 目标形态：常驻新用例 `relay link stitch timing-cursor-local (L5-④)`（up 拨通 `dials/connect` → 经 `agent` 直驱写三条记 cursor→杀桩 down（`attempts/reconnect` 推进 + `Running` 真）→ down 窗内本地 `turn/run` 照常成功 → 显式重绑同端口桩起 up（`dials/connect` 再推进 + stitch 键 connect/disconnect/reconnect 审计配对）→ cursor 续传 `deduped:true` + `IsReplayDeduped` 推进 → 本地 turn 结果零影响 → `Stop` 有界）；重绑失败分支显式 `Skip`；轮询预算文档化（up 5s / down 5s / restart 10s 量级，`SLOW=1` 三段同倍放宽）；时钟注入以测试轮询预算分档代偿（`LinkSleepInterruptible` 保持单参，生产语义零变）。
+- 整改方案：`tests/server/test_http.lpr` +1 常驻（复用既有 `TL5TcpHolder` 桩形与 `TestRelayLinkReconnectTiming` 骨架，不另起桩框架；cursor 段复用 `TestReconnectCursorResume` 判定链；本地 turn 段经既有 `agent` 直驱，不经过 link；重启经 `L5TcpRebindProc` 显式重绑首绑端口）；轮询预算测试侧分档（`SLOW=1` 三段同倍放宽），产品语义零变。
+- 涉及范围：`tests/server/test_http.lpr` 主改 + `src/code888.server.relay.link.pas` 预算参最小透出（行为零变）。
+- API / 架构调整：测试预算参为测试缝，不进产品配置 schema；产品行为零变。
+- 实现顺序：Wave 3 单刀内串行：显式重绑 → stitch 用例 → 重绑失败 Skip → 预算文档化注记。
+- 前置依赖：F-T3、F-T5（时序语义冻结）。
+- 测试与验证：`make test-server`（44→**48** 常驻全绿，6 Skip 不变；三数记录）+ 双脚本绿；高负载复跑 3 次命中率记录 `[未验证]` 转实测数。
+- 性能要求：stitch 用时与既有 timing 同量级（约 10s）；`SLOW=1` 档有界放宽，不悬挂。
+- 兼容性 / 迁移影响：既有用例零改；新增常驻不进 Skip；端口复用失败由弱断言升级为显式 `Skip`，诚实不虚绿。
+- 完成标准：stitch 常驻绿；down 窗本地 turn 成功断言绿；重启显式重绑同端口（重绑失败显式 `Skip`）；三脚本绿。
+
+### F-T4 补齐延迟可查（前置：F-T1；主模块：server）
+
+- 问题：F-P7。
+- 根因：观测只有累计均时。
+- 目标形态：`relay.audit` 加纯算 `RelayAuditGapMs(APrevMs, ALaterMs: QWord): Int64`（后来 ≥ 先前即差值 ms，否则 0；回拨永 0）+ stitch 用例内断言（首 attempts→次 attempts 间隔横跨首轮完整退避睡眠，下界 900ms 留轮询宽容；kill→首 attempts 只量断链探测延迟，不断言；只断言下界，不钉绝对值）。
+- 整改方案：`src/code888.server.relay.audit.pas` 加纯函数；`tests/server/test_http.lpr` stitch 用例内加 gap 断言（纯算单测 + 用例内各一段）。
+- 涉及范围：上列 1 src + 1 tests；stats 键冻结不动。
+- API / 架构调整：加性纯函数；审计环形态不变。
+- 实现顺序：Wave 4 前半；与 F-T2 同文件串行，先本刀。
+- 前置依赖：F-T1。
+- 测试与验证：`make test-server` 全绿（三数记录）+ 双脚本绿。
+- 性能要求：O(1) 纯算；用例不增加轮询预算。
+- 兼容性 / 迁移影响：零行为变更；只增断言下界。
+- 完成标准：`GapMs` 纯面门测绿；stitch 内 gap 下界断言绿。
+
+### F-T2 chaos gated 深化（前置：F-T1；主模块：server tests）
+
+- 问题：F-P3。
+- 根因：重入脚手架先记数，深化未做。
+- 目标形态：开关（`CODE888_TEST_CHAOS` 出站 URL）/ Skip 口径不变；在场即全时序六断言（up `dials/connect` → down `attempts/reconnect` + 传输事实 `disconnect` → up `dials/connect` 再推进 + `RelayLinkStatKey` 键一致 + cursor 续传抽查 + 本地 turn 抽查 + `Stop` 有界）；缺席仍 `Skip`，套件绿零加时。
+- 整改方案：`tests/server/test_http.lpr` `TestReentryChaosReconnect` 深化（不断开关语义；只加在场断言；真断线手段由环境提供：杀 hub / 断网 / iptables 任一，门测只验时序不造断线）。
+- 涉及范围：`tests/server/test_http.lpr` gated 段 + `Makefile` 透传行复核（不变）。
+- API / 架构调整：无。
+- 实现顺序：Wave 4 后半（与 F-T4 同文件串行，后本刀）。
+- 前置依赖：F-T1（断言链复用 stitch 形态）。
+- 测试与验证：缺席 `make test-server` 全绿（gated 6 全部 Skip，三数记录）；在场（有真链路时）全断言绿（重入验收时执行）。
+- 性能要求：在场用时有界（约 2s 常驻 + 三段轮询，不悬挂）；缺席零加时。
+- 兼容性 / 迁移影响：开关 / Skip / 套件计数不变（仍 6 门控）。
+- 完成标准：缺席 Skip 绿；在场六断言绿（重入时验收）。
+
+### F-T6 文档同步（前置：Wave 1–4；主模块：docs）
+
+- 问题：F-D1。
+- 根因：增量落地后指针未跟。
+- 目标形态：`docs/plans/codeServer888.md` §13.1a-④ 行补断言清单（本地缝合用例名 + gated 六断言）；`docs/server/CONTRACT.md` §9.4 出站 link 行补三字段 + 重建窗 + `GapMs` + 门测 44→48（stitch + 三纯面）；`docs/server/tests/focused-gate.md` 计数同步；`docs/server/diag-coverage.md` relay 行补 gap 指针（只指，不复制语义）。
+- 整改方案：4 文档同刀串行 Metz：主源 → CONTRACT → focused-gate → diag-coverage；语义零改，只补指针与计数。
+- 涉及范围：上列 4 文档。
+- API / 架构调整：无。
+- 实现顺序：Wave 5 单刀。
+- 前置依赖：Wave 1–4 落定数字。
+- 测试与验证：`make docs-check` + 双脚本绿（三数记录）。
+- 性能要求：无。
+- 兼容性 / 迁移影响：文档指针同步，行为零变。
+- 完成标准：`docs-check` 绿；§13.1a-④ / §9.4 / focused-gate / diag 四处互指一致。
+
+### F-T7 总验收（前置：全部；主模块：无，验收 lane）
+
+- 问题：收口。
+- 根因：—。
+- 目标形态：本章 DoD 本地可验证部分全绿；真链路部分 gated 就绪（缺席 Skip 绿，在场可点亮）。
+- 整改方案：按 F5 验收流程执行；同步 `ROADMAP §8` 与本章状态；作者授权后提交（`feat(server): …` 分模块提交；分支删除等待用户确认）。
+- 涉及范围：验收与落盘。
+- API / 架构调整：无。
+- 实现顺序：Wave 6 末刀。
+- 前置依赖：F-T0–F-T6。
+- 测试与验证：见 F5。
+- 性能要求：见各刀。
+- 兼容性 / 迁移影响：汇总见各刀。
+- 完成标准：F5 全绿；ROADMAP 同步；提交已授权执行。
+
+## F4. 覆盖矩阵（问题→任务→验收；无遗漏）
+
+| 问题 | 任务 | 验收 |
+|---|---|---|
+| F-P1 缝合缺 | F-T1 | stitch 常驻绿（时序 + 三条 cursor + deduped + 本地隔离四元） |
+| F-P2 本地隔离零断言 | F-T1 | down 窗本地 turn 成功 + 记数互不串扰 |
+| F-P3 gated 弱断言 | F-T2 | 开关 / Skip 不变；在场六断言绿，缺席 Skip 绿 |
+| F-P4 复用弱分支 | F-T1 | 复用失败显式 `Skip` + down 段断言保留 + 预算文档化 |
+| F-P5 生效值 L-TB | F-T3 | 缺省一致 + 越界走缺省 + 生效偏置三门测绿 |
+| F-P6 时间不可注入 | F-T1 | 测试轮询预算分档 + `SLOW` 三段放宽（注入点以预算分档代偿，产品侧零改） |
+| F-P7 补齐延迟无口径 | F-T4 | `GapMs` 纯面 + stitch 内下界断言绿；stats 键冻结 |
+| F-P8 单退避轮 | F-T5 | 重建窗纯面绿 + `refused redial` 仍绿 |
+| F-D1 指针不同步 | F-T6 | 四文档互指 + `docs-check` 绿 |
+| F-O1–O3 | 随 F-T1 / F-T5 | 双钉锁死（jitter 分布 + gap 下界 + 双窗），不另立任务 |
+
+## F5. 最终验收流程（严格可执行；每步记录通过 / 失败 / 跳过三数，红即停）
+
 ```sh
 git status --porcelain && git log --oneline -5 && git worktree list
 uptime; free -h; ps aux --sort=-%cpu | head -n 15
@@ -3927,3 +4144,35 @@ git status --porcelain && git worktree list
 - 本章门测数引用 2026-10-05 口径注记，`[未重跑]`；S1 性能目标沿 `GATE_PERF_*` 常量，未新增测量点。
 
 本章为 M14-L3 硬化跟进最终版本，无其他已知遗漏、冲突或无法执行项，可直接按波执行。
+NEXTPAS_CORE=$(grep -E '^NEXTPAS_CORE' NEXTPAS_CORE.pin | head -n 1) make check-modules && make check-duplication && make docs-check
+timeout 1200 make test-server
+CODE888_TEST_CHAOS= CODE888_TEST_HUB_URL= timeout 1200 make test-server
+git status --porcelain && git worktree list
+```
+
+缺席行（默认）：`test_http` 48 通过 + 6 门控 Skip（含 gated-4 `no CODE888_TEST_CHAOS`），`test-server` 全套件绿。
+在场行（真链路到位时）：`CODE888_TEST_CHAOS=<可断线出站URL> timeout 1200 make test-server`，gated-4 六断言绿。
+重型构建排队：`flock -n /tmp/grok-build-slot-1.lock` 依次试 1–3 槽（见构建并发控制），`make -j12` 上限，`timeout 1200`；等槽期间做只读复核（本章 F0 行位抽查）。
+全绿后同步 `ROADMAP §8` 与本章状态，作者显式授权后提交（`feat(server): M14-L5-④ …`）；分支删除等待用户确认，不自行 `git worktree remove`。
+
+## 附录 F-A 三仓锚点（引用不搬运；结论基于 2026-10-07 实读）
+
+- codex：`codex-rs/async-utils/src/backoff.rs:12` 200ms 起 doubling + 真随机 ±10% jitter（无 cap，本体无界；调用方 `min` 钳制）；`codex-rs/codex-client/src/retry.rs:43` `backoff(base,attempt)` 同形 + `retry_after` 取严（`:103-111`）+ `record_retry` 遥测（`:57-82`）；`codex-rs/app-server-transport/src/transport/remote_control/websocket.rs:1335` `backoff(*reconnect_attempt).min(REMOTE_CONTROL_RECONNECT_BACKOFF_CAP)`（cap 30s）+ `:1338-1342` 封顶停进指数防溢出 + 成功 / auth 变化重置 + `:2546` shutdown 取消 backoff；`:1315-1320` `subscribe_cursor` 头续传；`websocket_retry_tests.rs:30` 409 冲突钉 cap 不快退 + 真 `TcpListener` + paused clock 推进 28s 断言。吸收：shutdown 取消（本仓 `Abort` + event 三重唤醒等价已具）、cursor 续传头思想（本仓 `events.jsonl` cursor 有 equivalent，头透传归 ① 载荷转发刀，不在本章）、retry_after 取严（本仓 hint 取严已具）、paused clock 测试法（本仓 F-T1 注入预算部分吸收，真 paused clock 归 core 时钟门面后继）；拒绝：无界本体（本仓 60s cap + 300s 钳制更严）、真 RNG（本仓确定性 jitter 可测性更优）。
+- grok-build：`crates/codegen/xai-grok-sampler/src/retry.rs:42` 2s 起 doubling cap 30s ±20% jitter + `:12` `TRANSPORT_REBUILD_BACKOFF` 200ms（传输重建与服务端退避分流）+ `:66-70` `retry_after_or_backoff` 取严 + `RetryDecision` 三型（Retry / RetryWithBackoff / RetryWithClientRebuild）；leader `ShuttingDown { reason, delay_ms: 0 }` + `Shutdown` 双帧 + 客户端 `session/load` 重放（`leader/protocol.rs:496-499` 明示无真实 grace 窗）+ load-vs-request bounded wait（`agent_ops.rs:2670`）；swap-window cancel 丢失为已知 ignore（`test_leader_stdio_integration.rs:3082`）。吸收：F-T5 重建窗分流、F-T1 stitch 四元思想、`GapMs` 下界思想；拒绝：2s 首轮（本仓 1s 更快）、±20% RNG（本仓确定性更优）、`delay_ms: 0` 谎言窗（本仓不断言虚假 grace，只断言有界 Stop）。
+- opencode：`packages/opencode/src/control-plane/workspace.ts:434-436` `Effect.sleep(min(120s, 1s*2^attempt))` 无 jitter；状态机只有 connected / disconnected / error。拒绝：无 jitter（thundering herd）、120s cap 过长、无 cursor / 去重 / 审计 / 分流。本仓 F-T5 + 确定性 jitter + 六形审计环为超越项。
+- 本仓独有（超越锁死）：确定性 jitter（hermetic，可复现）、`(transport,tenant)` 64 键统计 + 256 环审计 + 本地闭环（`RecordLocalShed` / `local` 去重键）、单常驻线程 + `Abort` 唤醒有界 Stop、F-T1 单用例四元缝合（三家均为分测）。
+
+## 附录 F-B 审查记录（3 轮 + 并发优化，落盘前已执行，受影响部分已修复）
+
+- 完整性审查：F-P1–F-P8 / F-D1 / F-O1–O3 逐行对 §F3 / §F4。初稿遗漏已修复：① F-P4 复用分支无任务归属（现归 F-T1）；② F-P6 注入点无任务归属（现归 F-T1 内实施，不另起单元）；③ F-P7 stats 键有扩张风险（现冻结 64 键，只加审计纯算）；④ gated 在场验收无命令（现 F5 在场行补 `CODE888_TEST_CHAOS=<url>` 命令）。
+- 一致性审查：初稿 F-T4 与 F-T1 并行（同改 stitch 用例）→ 改 Wave 3→4 串行；初稿重建窗改统计键（新增键）→ 改零新键（审计 detail 区分已有）；初稿生效值改 config schema（新键）→ 改只消费既有五键（`hub.backoff_s` / `heartbeat_s` 解析复用）；初稿 gated 在场不断线手段（门测造断线）→ 改环境提供断线、门测只验时序（与 §13.1 重入条件一致）；初稿 `GapMs` 进 stats（键扩张）→ 改审计纯算（形态不变）。
+- 可执行性审查：每刀修改对象到文件 / 函数级；验证命令均为现存 `Makefile` / `scripts` 目标（`test-server` / `check-modules` / `check-duplication` / `docs-check`）；完成标准均为可断言谓词（门测名 + 计数 44→48 + 6 Skip 不变 + 下界断言）；F-T3 越界走缺省可测（既有 config 解析复用）；F-T2 在场行需真链路，缺席行零加时默认绿，不悬空。
+- 并发优化：Wave 0 只读可并行（位点 grep ∥ 计数复核 ∥ 透传复核，并发度 3）；Wave 1–2 同文件串行（`relay.pas` / `link.pas` 先后，防同改冲突）；Wave 3–4 同文件串行（`test_http.lpr` 先 stitch 后 gap / gated）；Wave 5 docs 单刀（4 文件串行 Metz）；Wave 6 验收单 lane。总写并发度 ≤1（同一模块同一文件链），读并发度 3。重型构建全机排队（flock 槽 1–3 + `timeout 1200` + 心跳），等槽期间做只读复核。
+
+## Deviations（执行偏离单节，唯一偏离记录处）
+
+- D1（F-T1 重绑确定性复用，事实依据优先）：重启桩由请求系统分配后比对运气改为显式重绑首绑端口（`L5TcpRebindProc` + `RebindPort` 字段；core 监听默认 `SO_REUSEADDR`，即刻可重用）。旧 timing 用例同改同受益（由 Skip 转绿 1.40s）。重绑失败仍显式 `Skip`，down 段断言保留。
+- D2（计数 44→48 非 44→45，事实依据优先）：新增常驻为 stitch + effective + rebuild + gap 四项（非缝合一项），计划初稿计数已全量订正；`test_http` 54 注册 = 48 通过 + 6 门控 Skip（重绑失败条件分支显式 `Skip` 时 47+7，down 段已断言；文档按重绑成功计）。
+- D3（补刀 2026-10-08，范围零扩张）：`ResolveRelayOutboundWithEnv` 先填生效缺省再归一化（栈垃圾穿透关闭）；旧函数与参数化版保持缺省值语义一致（实现体保留内联形以避编译器内联跨单元 ICE，等价性由缺省一致门测看守）；`DialOnce` 赋值后自检停机自行收敛（Stop 快照竞合关闭）；`Proc` 记账 `try/except` 护栏（常驻永活）；测试 9 处早退补 `Free`、`rebuild deterministic` 自比对改为 jitter 单源绑定、stitch 补审计配对、`SLOW=1` 三段轮询同倍放宽；文档闭环（F-T1 注入点措辞订正为预算分档代偿、CONTRACT L5-④ 段同步、47+7 条件注记）。高负载 3 次复跑证据仍缺（`test-server` 默认档已多轮绿，`SLOW` 档待收尾跑一次即闭环）。
+
+本章为 M14-L5-④ 最终版本，无其他已知遗漏、冲突或无法执行项，可直接按波执行。

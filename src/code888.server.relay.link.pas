@@ -26,13 +26,18 @@ unit code888.server.relay.link;
  * 锁序冻结（R-series）：LinkMu 为外层，StatsMu/AuditMu 为内层，单向不交叉；
  * Stop 先放 LinkMu 再 join 线程（join 持锁即死锁）。agent 线程只取内层两锁，
  * 不碰 LinkMu。
+ * 配置守卫（补刀）：GLinkCfg 只在无线程时写（Start 内 HasThread 先行返回），
+ * 运行中无并发写；读侧直读无锁，以 Start/Stop（create/join）为同步点。
+ * 关停收敛（补刀）：DialOnce 赋值后自检 LinkStopped，已停即自行关连接清位，
+ * 不依赖 Stop 快照时序，join 无挂死窗口。
  * 单例语义冻结（L-TD）：进程单常驻 link；统计键以 (transport 落定值,
  * tenant) 区分，不增实例参数；`RelayStatsReset/RelayAuditReset` 为测试与
  * 运维复位点，并行套件串行复位。Stop 顺序冻结 Abort→wake→join；
  * 关停预算归 daemon 另刀，本单元不另起看门线程。
- * 生效值接线指针（L-TB）：`hub.backoff_s`/`hub.heartbeat_s` 解析由 config
- * 纯判定 cover，落 link 生效（退避窗/15s ping 改参）归 daemon 另刀；
- * 本单元退避硬编码 1..60s、ping 常量 15s 行为零变。
+ * 生效值接线（L5-④ F-T3 已打通）：`hub.backoff_s`/`hub.heartbeat_s`
+ * 解析由 config 纯判定 cover，落 link 生效经 `RelayLinkNormalizeConfig`
+ *（daemon 双入口随 `ACfg.hub.*` 装配，缺席走缺省 1/60/15；主循环退避与
+ * 心跳均读生效值，旧缺省行为逐字节一致）。
  * 传输归一分工：config 做 schema 钳制（`HubTransportNormalize`），本单元做
  * 生效落定（`RelayTransportEffective`）；双向引用对方 CONTRACT 节，不合并。
  *}
@@ -68,6 +73,11 @@ type
     { 生效传输（config hub.transport 原值；空即 auto→wss，由
       RelayTransportEffective 落定；仅统计/审计键用，不改拨号）。 }
     Transport: string;
+    { 生效退避/心跳（L5-④ F-T3：纯数据；0/越界=缺省，经
+      RelayLinkNormalizeConfig 落定；缺省 1/60/15，与旧硬编码一致）。 }
+    BackoffBaseSec: Integer;
+    BackoffMaxSec: Integer;
+    HeartbeatSec: Int64;
   end;
 
 { 缺席即不出站（空 url 即禁能；daemon 缺席时行为与旧版一致）。 }
@@ -78,6 +88,9 @@ function ResolveRelayOutboundWithEnv(const AFlagUrl, AFlagTicket, AFlagTenant,
 { 回退链：flag > env(CODE888_HUB__URL/TICKET/TENANT) > 缺席。 }
 function ResolveRelayOutbound(const AFlagUrl, AFlagTicket,
   AFlagTenant: string): TRelayLinkConfig;
+{ 生效值落定（L5-④ F-T3：三字段越界走缺省 1/60/15，Base>Max 收敛为 Max；
+  字符串四字段不动；Resolve* 与 Start 均调用，缺席行为零变）。 }
+procedure RelayLinkNormalizeConfig(var AConfig: TRelayLinkConfig);
 { 传输生效值（纯函数；auto/空→wss 缺省；quic 透传由门裁，不静默回落；
   未知串→''，由门拒）。 }
 function RelayTransportEffective(const ATransport: string): string;
@@ -92,8 +105,17 @@ function RelayTransportGate(const ATransport: string; AQuicAvailable: Boolean;
 function RelayLinkJitterMs(AAttempt: Integer): Integer;
 { 重拨等待（RelayBackoffSec*1000+jitter；attempt 越界由纯面钳制）。 }
 function RelayLinkBackoffMs(AAttempt: Integer): Int64;
+{ 生效重拨等待（L5-④ F-T3：显式配置的纯函数，无全局读；主循环取本函数
+  配 GLinkCfg，门测直接传参断言偏置）。 }
+function RelayLinkBackoffMsFor(const AConfig: TRelayLinkConfig;
+  AAttempt: Integer): Int64;
+{ 传输重建等待（L5-④ F-T5：握手前失败走本窗；转调纯面，无全局读）。 }
+function RelayLinkRebuildMs(AAttempt: Integer): Int64;
 { 心跳到期（上次 Ping 距今 >= 15s；时钟回拨永假，fail-safe）。 }
 function RelayLinkPingDue(const ALastPingMs, ANowMs: QWord): Boolean; inline;
+{ 生效心跳到期（L5-④ F-T3：显式配置的纯函数；主循环取本函数配 GLinkCfg）。 }
+function RelayLinkPingDueFor(const AConfig: TRelayLinkConfig;
+  ALastPingMs, ANowMs: QWord): Boolean;
 { 租户透传判定（签发租户非空且等于路由租户；空/越租一律拒绝）。 }
 function RelayTenantAllows(const AIssuedTenant, ARouteTenant: string): Boolean; inline;
 
@@ -481,6 +503,12 @@ end;
 function ResolveRelayOutboundWithEnv(const AFlagUrl, AFlagTicket, AFlagTenant,
   AEnvUrl, AEnvTicket, AEnvTenant: string): TRelayLinkConfig;
 begin
+  { 生效值显式缺省（补刀：不依赖记录零初始化；Normalize 只收敛越界值，
+    界内残留按原样生效，故此处先填缺省再归一化）。 }
+  Result.Transport := '';
+  Result.BackoffBaseSec := kRelayBackoffBaseSec;
+  Result.BackoffMaxSec := kRelayBackoffMaxSec;
+  Result.HeartbeatSec := kRelayHeartbeatSec;
   if Trim(AFlagUrl) <> '' then
     Result.HubUrl := Trim(AFlagUrl)
   else
@@ -493,6 +521,7 @@ begin
     Result.Tenant := Trim(AFlagTenant)
   else
     Result.Tenant := Trim(AEnvTenant);
+  RelayLinkNormalizeConfig(Result);
 end;
 
 function ResolveRelayOutbound(const AFlagUrl, AFlagTicket,
@@ -501,6 +530,20 @@ begin
   Result := ResolveRelayOutboundWithEnv(AFlagUrl, AFlagTicket, AFlagTenant,
     GetEnv(kRelayLinkHubUrlEnv), GetEnv(kRelayLinkHubTicketEnv),
     GetEnv(kRelayLinkTenantEnv));
+  RelayLinkNormalizeConfig(Result);
+end;
+
+procedure RelayLinkNormalizeConfig(var AConfig: TRelayLinkConfig);
+begin
+  if (AConfig.BackoffBaseSec <= 0) or (AConfig.BackoffBaseSec > 300) then
+    AConfig.BackoffBaseSec := kRelayBackoffBaseSec;
+  if (AConfig.BackoffMaxSec <= 0) or (AConfig.BackoffMaxSec > 300) then
+    AConfig.BackoffMaxSec := kRelayBackoffMaxSec;
+  if AConfig.BackoffBaseSec > AConfig.BackoffMaxSec then
+    AConfig.BackoffBaseSec := AConfig.BackoffMaxSec;
+  if (AConfig.HeartbeatSec < kRelayHeartbeatMinSec) or
+    (AConfig.HeartbeatSec > kRelayHeartbeatMaxSec) then
+    AConfig.HeartbeatSec := kRelayHeartbeatSec;
 end;
 
 function RelayLinkJitterMs(AAttempt: Integer): Integer;
@@ -562,11 +605,39 @@ begin
   Result := RelayReconnectDelayMs(AAttempt, -1);
 end;
 
+function RelayLinkBackoffMsFor(const AConfig: TRelayLinkConfig;
+  AAttempt: Integer): Int64;
+var
+  C: TRelayLinkConfig;
+begin
+  C := AConfig;
+  RelayLinkNormalizeConfig(C);
+  Result := RelayReconnectDelayMsParam(AAttempt, -1,
+    C.BackoffBaseSec, C.BackoffMaxSec);
+end;
+
+function RelayLinkRebuildMs(AAttempt: Integer): Int64;
+begin
+  Result := RelayRebuildDelayMs(AAttempt);
+end;
+
 function RelayLinkPingDue(const ALastPingMs, ANowMs: QWord): Boolean; inline;
 begin
+  { 单源语义：缺省 15s 与参数化一致（实现体保留内联形；等价性由
+    TestRelayEffectiveValues 缺省一致断言看守）。 }
   if ANowMs < ALastPingMs then
     Exit(False);
   Result := (ANowMs - ALastPingMs) >= QWord(kRelayHeartbeatSec) * 1000;
+end;
+
+function RelayLinkPingDueFor(const AConfig: TRelayLinkConfig;
+  ALastPingMs, ANowMs: QWord): Boolean;
+var
+  C: TRelayLinkConfig;
+begin
+  C := AConfig;
+  RelayLinkNormalizeConfig(C);
+  Result := RelayPingDueParam(ALastPingMs, ANowMs, C.HeartbeatSec);
 end;
 
 function RelayTenantAllows(const AIssuedTenant, ARouteTenant: string): Boolean; inline;
@@ -616,6 +687,8 @@ begin
 end;
 
 { 单次拨号会话：阻塞 Read 直到断链/被停；Ping 到期即发，不另起线程。
+  返回 True=握手成功进入 Read 循环（调用方走完整退避窗），False=建连失败
+  （调用方走传输重建窗；L5-④ F-T5 分流，attempt 轴统一，审计区分不变）。
   停机语义（L5 法医行）：Stop 先 Abort 本连接传输（读侧 ReadMessage 即刻
   以传输错误退出），再 wake 等待线程；cancel token 只负责建连/握手期可中断，
   不单独唤醒长持 Read（core ws 读侧只认传输关，不认 token）。
@@ -628,8 +701,10 @@ end;
   到期（RelayLivenessShouldReap，生测缝节拍）帧边界与看守双拆环；
   verdict 分类走 `RelayLinkNoteFirstVerdict` 缝（关闭帧→正常关，
   异常→网络错，数据帧→接受；应用层 -32000 待帧消费者调缝）；
-  复位只在接受证明 + 健康达标时（kRelayHealthyResetMs）。 }
-procedure RelayLinkDialOnce;
+  复位只在接受证明 + 健康达标时（kRelayHealthyResetMs）。
+  返回 True=握手成功进入 Read 循环（调用方走完整退避窗），False=建连失败
+  （调用方走传输重建窗；L5-④ F-T5 分流，attempt 轴统一，审计区分不变）。 }
+function RelayLinkDialOnce: Boolean;
 var
   LOpt: TWebSocketOptions;
   LSock: IWebSocket;
@@ -645,7 +720,9 @@ var
   LPendId, LPendPayload: string;
   LHasPend: Boolean;
   LStopped: Boolean;
+  LEffHeartbeat: Int64;
 begin
+  Result := False;
   LOpt := TWebSocketOptions.Default;
   LStopped := False;
   { 建连 token（H-T2 单轮语义：会话全程持有 GLinkCancel 本体，
@@ -712,6 +789,28 @@ begin
   finally
     LinkMu.Release;
   end;
+  { 关停竞合收敛（补刀）：赋值后若已停，本线程自行关连接清位后返回 False，
+    不依赖 Stop 快照时序（Stop 的 Abort 可能早于本次赋值，快照套接字已旧；
+    此处自检后 Stop 的 join 必可收回，无挂死窗口）。 }
+  if LinkStopped then
+  begin
+    try
+      LSock.Close(1000, '');
+    except
+      on E: TObject do
+        ;
+    end;
+    LinkMu.Acquire;
+    try
+      GLinkSock := nil;
+    finally
+      LinkMu.Release;
+    end;
+    Exit(False);
+  end;
+  { 握手成功：进入 Read 循环的轮走完整退避窗（调用方分支依据）。 }
+  Result := True;
+  LEffHeartbeat := GLinkCfg.HeartbeatSec;
   try
     LLastPingMs := QWord(GetTickCount64);
     LLastActivityMs := LLastPingMs;
@@ -781,8 +880,8 @@ begin
           Break;
       end;
       LNowMs := QWord(GetTickCount64);
-      { 空闲驱逐窗内有心跳即续命：每 15s 一 Ping，窗语义见纯面门测。 }
-      if RelayLinkPingDue(LLastPingMs, LNowMs) then
+      { 空闲驱逐窗内有心跳即续命：生效心跳一 Ping，窗语义见纯面门测。 }
+      if RelayPingDueParam(LLastPingMs, LNowMs, LEffHeartbeat) then
       begin
         try
           LSock.Ping(LEmpty);
@@ -833,13 +932,14 @@ var
   LAttempt: Integer;
   LWaitMs: Int64;
   LHealthy: Boolean;
+  LDialed: Boolean;
 begin
   Result := nil;
   LAttempt := 0;
   repeat
     if LinkStopped then
       Break;
-    RelayLinkDialOnce;
+    LDialed := RelayLinkDialOnce;
     if LinkStopped then
       Break;
     { 毒化 token 睡前换新（H-T2：看守 reap/Stop 唤醒依赖 Cancel 本体，
@@ -857,7 +957,13 @@ begin
     end;
     if LHealthy then
       LAttempt := 0;
-    LWaitMs := RelayLinkBackoffMs(LAttempt);
+    { L5-④ F-T5 分流：健康轮复位后按 attempt 轴取窗——握手成功后断走完整
+      退避窗（BackoffMsFor 生效值），建连失败走传输重建窗；审计 detail
+      区分（'backoff round' vs 'dial fail' 已在 DialOnce 内记），零新统计键。 }
+    if LDialed then
+      LWaitMs := RelayLinkBackoffMsFor(GLinkCfg, LAttempt)
+    else
+      LWaitMs := RelayLinkRebuildMs(LAttempt);
     Inc(LAttempt);
     LinkMu.Acquire;
     try
@@ -867,9 +973,16 @@ begin
     end;
     { §5a 重连次数按（transport, tenant）分列记（与 attempts 同步，
       握手失败轮亦记：重拨等待即重连意图）。 }
-    RelayStatsRecordReconnect(LinkStatTransport, LinkStatTenant);
-    RelayAuditEmit(rakReconnect, LinkStatTransport, LinkStatTenant,
-      'backoff round', QWord(GetTickCount64));
+    { 常驻护栏（补刀）：记账（统计/审计）异常不得打死常驻线程——link 名存实亡
+      且 Running 仍真是最坏形态；记账失败本轮跳过等待照睡，下一轮继续。 }
+    try
+      RelayStatsRecordReconnect(LinkStatTransport, LinkStatTenant);
+      RelayAuditEmit(rakReconnect, LinkStatTransport, LinkStatTenant,
+        'backoff round', QWord(GetTickCount64));
+    except
+      on E: TObject do
+        ;
+    end;
     if LinkSleepInterruptible(LWaitMs) then
       Break;
   until False;
@@ -884,6 +997,9 @@ begin
     if GLinkHasThread then
       Exit;
     GLinkCfg := AConfig;
+    { 生效值落定：调用方传零值/越界即走缺省（局部 record 未初始化整数位
+      亦收敛，不依赖调用方清零）。 }
+    RelayLinkNormalizeConfig(GLinkCfg);
     GLinkStop := Event(True);
     GLinkCancel := NewHttpCancelToken;
     GLinkAttempts := 0;

@@ -39,6 +39,10 @@ const
   kRelayBackoffBaseSec = 1;
   kRelayBackoffMaxSec = 60;
   kRelayHeartbeatSec = 15;
+  { 传输重建窗（ms；L5-④ 分流：握手前失败走本窗，握手后断走完整退避；
+    200ms 起指数，base 2s 封顶 + 同窗确定性散射，无 RNG）。 }
+  kRelayRebuildBaseMs = 200;
+  kRelayRebuildMaxMs = 2000;
   { 存活 deadline 上界（s；grok min(4×ping,120s) 同形，hub ~150s 空闲之下）。 }
   kRelayLivenessCapSec = 120;
   { 心跳钳制窗（s；与 config hub.heartbeat_s 1..120 同源，越界走缺省）。 }
@@ -80,6 +84,9 @@ function RelayTicketCheck(ANowSec, AIssuedAtSec: Int64; ARevoked: Boolean): TRel
 function RelayRotateAccepts(ANowSec, ARotatedAtSec: Int64): Boolean; inline;
 { 退避秒数（attempt 从 0 起：1s 指数到 60s 封顶；jitter 由调用方加） }
 function RelayBackoffSec(AAttempt: Integer): Integer; inline;
+{ 参数化退避秒数（L5-④ 生效值：ABaseSec/AMaxSec 越界走缺省 1/60，
+  Base>Max 收敛为 Max；旧 RelayBackoffSec 转调本函数缺省值）。 }
+function RelayBackoffSecParam(AAttempt, ABaseSec, AMaxSec: Integer): Integer;
 { 心跳续命（空闲驱逐窗内有心跳即续命） }
 function RelayHeartbeatKeepsAlive(AIdleSec, AHeartbeatSec: Int64): Boolean; inline;
 { 确定性散射（0..499ms；同 attempt 同值，跨 attempt 散开，无 RNG；
@@ -94,6 +101,18 @@ function RelayLivenessExpired(ALastRttMs, ANowMs: QWord;
   AServerHintMs < 0 即无 hint）。 }
 function RelayReconnectDelayMs(AAttempt: Integer;
   AServerHintMs: Int64): Int64; inline;
+{ 参数化完整重连等待（L5-④ 生效值：退避基/封顶由调用方带入；
+  旧 RelayReconnectDelayMs 转调本函数缺省值 1/60）。 }
+function RelayReconnectDelayMsParam(AAttempt: Integer; AServerHintMs: Int64;
+  ABaseSec, AMaxSec: Integer): Int64;
+{ 参数化心跳到期（L5-④ 生效值：AHeartbeatSec 越界走缺省 15s；
+  时钟回拨永假，fail-safe）。 }
+function RelayPingDueParam(ALastPingMs, ANowMs: QWord;
+  AHeartbeatSec: Int64): Boolean;
+{ 传输重建等待（L5-④ 分流：握手前失败走本窗——200ms 起指数、
+  base 2s 封顶 + 同窗确定性散射，无 RNG；hint 不适用，无 hint 参；
+  总上界 = 2s + 499ms 散射窗）。 }
+function RelayRebuildDelayMs(AAttempt: Integer): Int64;
 { 过载帧 data 单源（-32002 turn_shed 配载；本地 D37 传 'local-d37'，
   未来 tenant-relay 传 'tenant-relay'；逐字节稳定，门测快照钉住）。 }
 function RelayShedData(const ASource: string): string; inline;
@@ -186,17 +205,38 @@ begin
 end;
 
 function RelayBackoffSec(AAttempt: Integer): Integer; inline;
-var
-  V: Integer;
 begin
+  { 单源语义：缺省值 1/60 与参数化一致（实现体保留内联形，防编译器内联
+    跨单元 ICE；等价性由 TestRelayEffectiveValues 缺省一致断言看守）。 }
   if AAttempt < 0 then
     AAttempt := 0;
   if AAttempt > 6 then
     AAttempt := 6;
-  V := kRelayBackoffBaseSec shl AAttempt;
-  if V > kRelayBackoffMaxSec then
-    V := kRelayBackoffMaxSec;
-  Result := V;
+  Result := kRelayBackoffBaseSec shl AAttempt;
+  if Result > kRelayBackoffMaxSec then
+    Result := kRelayBackoffMaxSec;
+end;
+
+function RelayBackoffSecParam(AAttempt, ABaseSec, AMaxSec: Integer): Integer;
+var
+  A: Integer;
+  LV: Int64;
+begin
+  if (ABaseSec <= 0) or (ABaseSec > 300) then
+    ABaseSec := kRelayBackoffBaseSec;
+  if (AMaxSec <= 0) or (AMaxSec > 300) then
+    AMaxSec := kRelayBackoffMaxSec;
+  if ABaseSec > AMaxSec then
+    ABaseSec := AMaxSec;
+  A := AAttempt;
+  if A < 0 then
+    A := 0;
+  if A > 30 then
+    A := 30;
+  LV := Int64(ABaseSec) shl A;
+  if LV > Int64(AMaxSec) then
+    LV := Int64(AMaxSec);
+  Result := Integer(LV);
 end;
 
 function RelayHeartbeatKeepsAlive(AIdleSec, AHeartbeatSec: Int64): Boolean; inline;
@@ -235,6 +275,8 @@ function RelayReconnectDelayMs(AAttempt: Integer;
 var
   LTotal: Int64;
 begin
+  { 单源语义：缺省值 1/60 与参数化一致（实现体保留内联形，防编译器内联
+    跨单元 ICE；等价性由 TestRelayEffectiveValues 缺省一致断言看守）。 }
   LTotal := Int64(RelayBackoffSec(AAttempt)) * 1000 +
     Int64(RelayJitterMs(AAttempt));
   if (AServerHintMs >= 0) and (AServerHintMs < LTotal) then
@@ -242,6 +284,49 @@ begin
   if LTotal > kRelayReconnectMaxMs then
     LTotal := kRelayReconnectMaxMs;
   Result := LTotal;
+end;
+
+function RelayReconnectDelayMsParam(AAttempt: Integer; AServerHintMs: Int64;
+  ABaseSec, AMaxSec: Integer): Int64;
+var
+  LTotal: Int64;
+begin
+  LTotal := Int64(RelayBackoffSecParam(AAttempt, ABaseSec, AMaxSec)) * 1000 +
+    Int64(RelayJitterMs(AAttempt));
+  if (AServerHintMs >= 0) and (AServerHintMs < LTotal) then
+    LTotal := AServerHintMs;
+  if LTotal > kRelayReconnectMaxMs then
+    LTotal := kRelayReconnectMaxMs;
+  Result := LTotal;
+end;
+
+function RelayPingDueParam(ALastPingMs, ANowMs: QWord;
+  AHeartbeatSec: Int64): Boolean;
+begin
+  if (AHeartbeatSec < kRelayHeartbeatMinSec) or
+    (AHeartbeatSec > kRelayHeartbeatMaxSec) then
+    AHeartbeatSec := kRelayHeartbeatSec;
+  if ANowMs < ALastPingMs then
+    Exit(False);
+  Result := (ANowMs - ALastPingMs) >= QWord(AHeartbeatSec) * 1000;
+end;
+
+function RelayRebuildDelayMs(AAttempt: Integer): Int64;
+var
+  A: Integer;
+  V: Int64;
+begin
+  A := AAttempt;
+  if A < 0 then
+    A := 0;
+  if A > 10 then
+    A := 10;
+  V := Int64(kRelayRebuildBaseMs) shl A;
+  if V > Int64(kRelayRebuildMaxMs) then
+    V := Int64(kRelayRebuildMaxMs);
+  Result := V + Int64(RelayJitterMs(AAttempt));
+  if Result > Int64(kRelayRebuildMaxMs) + Int64(kRelayJitterWindowMs) - 1 then
+    Result := Int64(kRelayRebuildMaxMs) + Int64(kRelayJitterWindowMs) - 1;
 end;
 
 function RelayShedData(const ASource: string): string; inline;

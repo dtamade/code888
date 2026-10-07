@@ -72,6 +72,9 @@ function RelayAuditKindName(AKind: TRelayAuditKind): string;
 { hub 四类归类（`access` / `route`；`issue` / `revoke` 为 hub 侧签发面，
   无环来源，归类表见 codeServer888 §13.3；本函数只定环侧两类）。 }
 function RelayAuditHubCategory(AKind: TRelayAuditKind): string;
+{ 补齐间隔纯算（L5-④ F-T4：后来 Ms ≥ 先前 Ms 即差值，否则 0；
+  时钟回拨永 0，与 PingDue/Liveness 回拨永假同源）。 }
+function RelayAuditGapMs(APrevMs, ALaterMs: QWord): Int64;
 
 { 进程共享日志（自锁；link/agent 双生产者，共一环）。 }
 procedure RelayAuditEmit(AKind: TRelayAuditKind;
@@ -171,6 +174,13 @@ begin
   else
     Result := 'route';
   end;
+end;
+
+function RelayAuditGapMs(APrevMs, ALaterMs: QWord): Int64;
+begin
+  if ALaterMs < APrevMs then
+    Exit(0);
+  Result := Int64(ALaterMs - APrevMs);
 end;
 
 procedure RelayAuditEmit(AKind: TRelayAuditKind;

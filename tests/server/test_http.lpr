@@ -633,6 +633,82 @@ begin
   CheckTrue(RelayTransportGate('tcp', QuicFacadeAvailable, E), 'tcp still gates via single source');
 end;
 
+{ L5-④ F-T3 生效值：参数化纯函数缺省一致 + 越界走缺省 + 偏置可观测；
+  Normalize 落定三字段，旧缺省行为逐字节一致。 }
+procedure TestRelayEffectiveValues;
+var
+  C: TRelayLinkConfig;
+begin
+  CheckEqual(Int64(RelayBackoffSec(0)), Int64(RelayBackoffSecParam(0, 1, 60)),
+    'param defaults match backoff');
+  CheckEqual(Int64(RelayBackoffSec(6)), Int64(RelayBackoffSecParam(6, 1, 60)),
+    'param defaults match capped backoff');
+  CheckEqual(RelayReconnectDelayMs(0, -1),
+    RelayReconnectDelayMsParam(0, -1, 1, 60), 'param delay defaults match');
+  CheckEqual(RelayReconnectDelayMs(10, 2500),
+    RelayReconnectDelayMsParam(10, 2500, 1, 60), 'param delay hint defaults match');
+  CheckTrue(RelayPingDueParam(0, 15000, 15) = RelayLinkPingDue(0, 15000),
+    'param ping defaults match');
+  CheckEqual(Int64(RelayBackoffSec(0)), Int64(RelayBackoffSecParam(0, 0, 0)),
+    'zero base/max fall back to defaults');
+  CheckEqual(Int64(RelayBackoffSec(0)), Int64(RelayBackoffSecParam(0, -5, 99999)),
+    'out-of-range falls back to defaults');
+  CheckTrue(RelayPingDueParam(0, 15000, 0) = RelayLinkPingDue(0, 15000),
+    'zero heartbeat falls back to 15s');
+  CheckTrue(RelayReconnectDelayMsParam(0, -1, 5, 5) >= 5000,
+    'biased base shifts window up');
+  CheckTrue(RelayReconnectDelayMsParam(0, -1, 5, 5) < 5500,
+    'biased base keeps jitter window');
+  C := ResolveRelayOutboundWithEnv('ws://h/ws', 't', 'tn', '', '', '');
+  CheckEqual(Int64(1), Int64(C.BackoffBaseSec), 'resolve fills base default');
+  CheckEqual(Int64(60), Int64(C.BackoffMaxSec), 'resolve fills max default');
+  CheckEqual(Int64(15), C.HeartbeatSec, 'resolve fills heartbeat default');
+  C.BackoffBaseSec := 0;
+  C.BackoffMaxSec := 99999;
+  C.HeartbeatSec := -3;
+  RelayLinkNormalizeConfig(C);
+  CheckEqual(Int64(1), Int64(C.BackoffBaseSec), 'normalize clamps base');
+  CheckEqual(Int64(60), Int64(C.BackoffMaxSec), 'normalize clamps max');
+  CheckEqual(Int64(15), C.HeartbeatSec, 'normalize clamps heartbeat');
+  C.BackoffBaseSec := 5;
+  C.BackoffMaxSec := 5;
+  C.HeartbeatSec := 5;
+  CheckTrue((RelayLinkBackoffMsFor(C, 0) >= 5000) and
+    (RelayLinkBackoffMsFor(C, 0) < 5500), 'for-config bias observable');
+  CheckTrue(not RelayLinkPingDueFor(C, 0, 4999),
+    'for-config heartbeat 5s not due early');
+  CheckTrue(RelayLinkPingDueFor(C, 0, 5000), 'for-config heartbeat 5s due');
+  CheckTrue(not RelayLinkPingDueFor(C, 20000, 15000),
+    'for-config clock skew never due');
+end;
+
+{ L5-④ F-T5 传输重建窗：200ms 起指数、base 2s 封顶 + 同窗确定性散射；
+  hint 不适用（无 hint 参，结构免疫）；拒连轮收敛更快但记数语义不变
+  （由既有 refused-redial 用例复核）。 }
+procedure TestRelayRebuildWindow;
+begin
+  CheckTrue((RelayRebuildDelayMs(0) >= 200) and
+    (RelayRebuildDelayMs(0) < 700), 'rebuild 0 in 200ms+jitter window');
+  CheckTrue(RelayRebuildDelayMs(10) >= 2000, 'rebuild 10 base capped at 2s');
+  CheckTrue(RelayRebuildDelayMs(10) < 2500,
+    'rebuild 10 total capped at 2s+jitter window');
+  CheckEqual(RelayLinkRebuildMs(0), RelayRebuildDelayMs(0),
+    'link rebuild reuses single source');
+  CheckEqual(Int64(RelayJitterMs(0)), RelayRebuildDelayMs(0) - 200,
+    'rebuild reuses jitter nucleus over 200ms base');
+  CheckTrue(RelayRebuildDelayMs(0) < RelayLinkBackoffMs(0),
+    'rebuild first round well under full backoff');
+end;
+
+{ L5-④ F-T4 补齐间隔纯算：后来 ≥ 先前即差值，回拨永 0。 }
+procedure TestRelayAuditGap;
+begin
+  CheckEqual(Int64(1500), RelayAuditGapMs(1000, 2500),
+    'gap is later minus prev');
+  CheckEqual(Int64(0), RelayAuditGapMs(1000, 1000), 'same instant zero gap');
+  CheckEqual(Int64(0), RelayAuditGapMs(2500, 1000), 'clock skew never negative');
+end;
+
 { L5 tcp 回环 E2E：本机 hub 桩（plain ws，鉴权/租户头回显）+ 出站 link
   常驻线程一次真实拨号——stats.dials>=1 且 running；Stop 有界返回且此后
   dial 计数零增长（法医：停后无新拨号）。
@@ -646,6 +722,10 @@ type
     GotTenant: string;
     { LAN 绑定 host（空即回环；本轮门测填 LAN IP，桩 listen 即 LAN 形态）。 }
     LanHost: string;
+    { 同端口重绑（L5-④ 确定性复用：0=系统分配首绑；非零=重启时显式重绑
+      同一端口，core 监听默认 SO_REUSEADDR，即刻可重用，不靠运气等系统
+      重新分配同一临时端口）。 }
+    RebindPort: Integer;
   end;
 
   TL5TcpHolder = class
@@ -743,6 +823,34 @@ begin
   end;
 end;
 
+{ 同端口重绑监听（L5-④ 确定性复用：重启桩显式绑定首绑端口，
+  不再请求系统分配后比对运气；SO_REUSEADDR 由 core 监听保证）。 }
+function L5TcpRebindProc(AData: Pointer): Pointer; cdecl;
+var
+  LArgs: PL5TcpServeArgs;
+  LPort: Integer;
+begin
+  Result := nil;
+  LArgs := PL5TcpServeArgs(AData);
+  LPort := 0;
+  try
+    LPort := LArgs^.RebindPort;
+  except
+    on E: TObject do
+      LPort := 0;
+  end;
+  try
+    try
+      LArgs^.IServ.ListenAndServe('127.0.0.1', LPort);
+    except
+      on E: TObject do
+        ;
+    end;
+  finally
+    Dispose(LArgs);
+  end;
+end;
+
 { 通配绑定监听（同桩类复用）：`0.0.0.0` 即 LAN 可达形态——LAN 对端拨的是
   同一个 listener，帧协议与回环零差异；本门测经 127.0.0.1 拨通配 listener，
   证明 stub + link 不锁死回环地址。跨物理主机只换 host（另刀组网）。 }
@@ -792,6 +900,16 @@ begin
   end;
 end;
 
+{ L5-④ 生效值显式化：手工构造的 link 配置必须显式填写退避/心跳三字段，
+  不依赖记录零初始化（`RelayLinkNormalizeConfig` 只收敛越界值，界内残留
+  按原样生效；显式缺省 1/60/15 与旧硬编码一致，见 F-T3）。 }
+procedure FillLinkEffectiveDefaults(var C: TRelayLinkConfig);
+begin
+  C.BackoffBaseSec := kRelayBackoffBaseSec;
+  C.BackoffMaxSec := kRelayBackoffMaxSec;
+  C.HeartbeatSec := kRelayHeartbeatSec;
+end;
+
 procedure TestRelayLinkWildcardBind;
 var
   LHolder: TL5TcpHolder;
@@ -810,6 +928,7 @@ begin
   LArgs^.GotAuth := '';
   LArgs^.GotTenant := '';
   LArgs^.LanHost := '';
+  LArgs^.RebindPort := 0;
   LHolder := TL5TcpHolder.Create(LArgs);
   try
     LArgs^.IServ := LHolder.IServ;
@@ -832,6 +951,7 @@ begin
     begin
       LHolder.IServ.Shutdown;
       platform_thread_join(LThread, LDummy);
+      LHolder.Free;
       Exit;
     end;
     LPort := 0;
@@ -846,12 +966,14 @@ begin
     begin
       LHolder.IServ.Shutdown;
       platform_thread_join(LThread, LDummy);
+      LHolder.Free;
       Exit;
     end;
     LCfg.HubUrl := 'ws://127.0.0.1:' + IntToStr(LPort) + '/ws';
     LCfg.Ticket := 'l5-wild-ticket';
     LCfg.Tenant := 'l5-wild-tenant';
     LCfg.Transport := 'tcp';
+    FillLinkEffectiveDefaults(LCfg);
     RelayLinkStart(LCfg);
     try
       LWait := 0;
@@ -917,6 +1039,7 @@ begin
   LArgs^.GotAuth := '';
   LArgs^.GotTenant := '';
   LArgs^.LanHost := LLanIp;
+  LArgs^.RebindPort := 0;
   LHolder := TL5TcpHolder.Create(LArgs);
   try
     LArgs^.IServ := LHolder.IServ;
@@ -939,6 +1062,7 @@ begin
     begin
       LHolder.IServ.Shutdown;
       platform_thread_join(LThread, LDummy);
+      LHolder.Free;
       Exit;
     end;
     LPort := 0;
@@ -953,12 +1077,14 @@ begin
     begin
       LHolder.IServ.Shutdown;
       platform_thread_join(LThread, LDummy);
+      LHolder.Free;
       Exit;
     end;
     LCfg.HubUrl := 'ws://' + LLanIp + ':' + IntToStr(LPort) + '/ws';
     LCfg.Ticket := 'l5-lan-ticket';
     LCfg.Tenant := 'l5-lan-tenant';
     LCfg.Transport := 'tcp';
+    FillLinkEffectiveDefaults(LCfg);
     RelayLinkStart(LCfg);
     try
       LWait := 0;
@@ -1021,6 +1147,7 @@ begin
   LArgs^.GotAuth := '';
   LArgs^.GotTenant := '';
   LArgs^.LanHost := '';
+  LArgs^.RebindPort := 0;
   LHolder1 := TL5TcpHolder.Create(LArgs);
   LHolder2 := nil;
   try
@@ -1068,6 +1195,7 @@ begin
     LCfg.Ticket := 'l5-timing-ticket';
     LCfg.Tenant := 'l5-timing-tenant';
     LCfg.Transport := 'tcp';
+    FillLinkEffectiveDefaults(LCfg);
     RelayLinkStart(LCfg);
     try
       LWait := 0;
@@ -1102,16 +1230,18 @@ begin
       CheckTrue(LReconn0 >= 1, 'timing: reconnect audited while down');
       LSnap := RelayStatsSnapshot('tcp', 'l5-timing-tenant');
       CheckTrue(LSnap.Reconnects >= 1, 'timing: reconnect counted');
-      { up：同端口桩重启（SO_REUSEADDR 语义由 core listen 保证；失败即
-        形同拒连端口——link 照常退避，无假 up 断言）。 }
+      { up：同端口桩重启（L5-④ 确定性复用：显式重绑首绑端口，
+        SO_REUSEADDR 由 core 监听保证；重绑失败即 Skip，down 段断言
+        已在重绑前完成）。 }
       New(LArgs);
       LArgs^.IServ := nil;
       LArgs^.GotAuth := '';
       LArgs^.GotTenant := '';
       LArgs^.LanHost := '';
+      LArgs^.RebindPort := LPort;
       LHolder2 := TL5TcpHolder.Create(LArgs);
       LArgs^.IServ := LHolder2.IServ;
-      if platform_thread_create(LThread, @L5TcpListenProc, LArgs) <> 0 then
+      if platform_thread_create(LThread, @L5TcpRebindProc, LArgs) <> 0 then
       begin
         Dispose(LArgs);
         LArgs := nil;
@@ -1137,16 +1267,33 @@ begin
             TSleep.ForDuration(TDuration.FromMilliseconds(50));
             Inc(LWait);
           until LWait > 200;
-          { 端口复用成→再拨通；不成→记 Skip 分支（替代静默少断言；
-            复用失败是环境行为，不是时序缺陷）。 }
-          if LHolder2.IServ.LocalAddr.Port = LPort then
+          { 重绑端口必须等于首绑端口，否则显式 Skip（环境拒绝重绑）。 }
+          CheckEqual(Int64(LPort), Int64(LHolder2.IServ.LocalAddr.Port),
+            'timing: rebound to same port');
+          CheckTrue(D1 > D0, 'timing: redialed after restart');
+          CheckTrue(RelayAuditSharedCountByKind(rakConnect) > LConn0,
+            'timing: connect audited again');
+        end
+        else
+        begin
+          LArgs := nil;
+          LHolder2.IServ.Shutdown;
+          platform_thread_join(LThread, LDummy);
+          LHolder2.Free;
+          LHolder2 := nil;
+          Skip('timing: rebind failed, environment refused port');
+        end;
+        if LHolder2 = nil then
+        begin
+          RelayLinkStop;
+          CheckTrue(not RelayLinkRunning, 'timing: bounded stop');
+          if LHolder1 <> nil then
           begin
-            CheckTrue(D1 > D0, 'timing: redialed after restart');
-            CheckTrue(RelayAuditSharedCountByKind(rakConnect) > LConn0,
-              'timing: connect audited again');
-          end
-          else
-            WriteLn('  (skip) timing: port not reused, downgraded to refused-redial evidence');
+            LHolder1.IServ.Shutdown;
+            platform_thread_join(LThread, LDummy);
+            LHolder1.Free;
+          end;
+          Exit;
         end;
         LHolder2.IServ.Shutdown;
         platform_thread_join(LThread, LDummy);
@@ -1164,6 +1311,292 @@ begin
       platform_thread_join(LThread, LDummy);
       LHolder1.Free;
     end;
+  end;
+end;
+
+{ L5-④ F-T1 本地缝合 e2e（常驻）：up 拨通→写三条记 cursor→杀桩 down→
+  down 窗本地 turn 照跑→同端口桩起 up→cursor 续传 deduped + IsReplay 推进→
+  本地 turn 结果零影响；全程 Running 真、Stop 有界。
+  分流注记（F-T5）：down 段首轮为握手后断（完整退避窗 1000ms+jitter），
+  次轮起为拒连轮（重建窗）；gap 取首→次 attempts 间隔，下界 900ms。
+  轮询预算文档化：up 5s（250×20ms）/ down 5s（100×50ms）/ restart 10s
+  （200×50ms）；`CODE888_TEST_SLOW=1` 档三段同倍放宽（up/down/restart
+  均×2：500×20ms / 200×50ms / 400×50ms）；link 等待走生效退避纯函数，
+  预算只压测试轮询，不改产品语义。重绑失败显式 Skip（F-P4），down 段
+  断言保留。 }
+procedure TestRelayLinkStitchTimingCursorLocal;
+var
+  LHolder1, LHolder2: TL5TcpHolder;
+  LArgs: PL5TcpServeArgs;
+  LThread: TPlatformThreadHandle;
+  LDummy: Pointer;
+  LWait, LPort: Integer;
+  LCfg: TRelayLinkConfig;
+  A0, D0, A1, D1, A2: Int64;
+  LHome, WKey: string;
+  LSess: TSession;
+  LGates: TSessionGateTable;
+  LServer: TAgentServer;
+  LResp: TJsonRpcMessage;
+  LHas, LStop: Boolean;
+  K: Integer;
+  LReplayBase: Int64;
+  LDownMs1, LDownMs2: QWord;
+  LDownGapMs: Int64;
+  LRestartBudget: Integer;
+  LSlow: Boolean;
+begin
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+  LSlow := Trim(GetEnv('CODE888_TEST_SLOW')) = '1';
+  if LSlow then
+    LRestartBudget := 400
+  else
+    LRestartBudget := 200;
+  { 写三条：本地真相先落三消息，记 rm3 行位 cursor。 }
+  LHome := GetTempDir + 'code888-stitch-l5-' + IntToStr(GetTickCount64);
+  LSess := TSession.Create('stitch1', '/proj/a');
+  LSess.EnablePersist(LHome, '');
+  LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
+  LSess.RecordMessage(MakeTextMessage('rm2', mrAssistant, 'second'), 'unit');
+  LSess.RecordMessage(MakeTextMessage('rm3', mrUser, 'third'), 'unit');
+  LSess.SaveMeta;
+  LSess.Free;
+  WKey := EncodeWorkspaceKey('/proj/a');
+  K := SessionEventCursorFind(LHome, WKey, 'stitch1', 'rm3');
+  CheckTrue(K > 0, 'stitch cursor row found for rm3');
+  LReplayBase := RelayStatsSnapshot(kRelayStatsLocalTransport, '').IsReplayDeduped;
+  LGates := TSessionGateTable.Create;
+  try
+    LServer := TAgentServer.Create(LHome, nil, LGates, nil, '', nil);
+    try
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('0',
+          'code888/session/load', '{"id":"stitch1"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'stitch load session first');
+      New(LArgs);
+      LArgs^.IServ := nil;
+      LArgs^.GotAuth := '';
+      LArgs^.GotTenant := '';
+      LArgs^.LanHost := '';
+      LHolder1 := TL5TcpHolder.Create(LArgs);
+      LHolder2 := nil;
+      try
+        LArgs^.IServ := LHolder1.IServ;
+        if platform_thread_create(LThread, @L5TcpListenProc, LArgs) <> 0 then
+        begin
+          Dispose(LArgs);
+          LArgs := nil;
+          CheckTrue(False, 'stitch stub thread starts');
+          LHolder1.Free;
+          LHolder1 := nil;
+          Exit;
+        end;
+        LArgs := nil;
+        LWait := 0;
+        while (not LHolder1.IServ.IsRunning) and (LWait < 200 + Ord(LSlow) * 200) do
+        begin
+          TSleep.ForDuration(TDuration.FromMilliseconds(5));
+          Inc(LWait);
+        end;
+        CheckTrue(LHolder1.IServ.IsRunning, 'stitch stub up');
+        if not LHolder1.IServ.IsRunning then
+        begin
+          LHolder1.IServ.Shutdown;
+          platform_thread_join(LThread, LDummy);
+          LHolder1.Free;
+          LHolder1 := nil;
+          Exit;
+        end;
+        LPort := 0;
+        try
+          LPort := LHolder1.IServ.LocalAddr.Port;
+        except
+          on E: TObject do
+            ;
+        end;
+        CheckTrue(LPort <> 0, 'stitch port bound');
+        if LPort = 0 then
+        begin
+          LHolder1.IServ.Shutdown;
+          platform_thread_join(LThread, LDummy);
+          LHolder1.Free;
+          LHolder1 := nil;
+          Exit;
+        end;
+        { up：link 拨通。 }
+        LCfg.HubUrl := 'ws://127.0.0.1:' + IntToStr(LPort) + '/ws';
+        LCfg.Ticket := 'l5-stitch-ticket';
+        LCfg.Tenant := 'l5-stitch-tenant';
+        LCfg.Transport := 'tcp';
+        FillLinkEffectiveDefaults(LCfg);
+        RelayLinkStart(LCfg);
+        try
+          LWait := 0;
+          repeat
+            RelayLinkStats(A0, D0);
+            if D0 >= 1 then
+              Break;
+            TSleep.ForDuration(TDuration.FromMilliseconds(20));
+            Inc(LWait);
+          until LWait > 250 + Ord(LSlow) * 250;
+          CheckTrue(D0 >= 1, 'stitch: dialed while up');
+          CheckTrue(RelayLinkRunning, 'stitch: running while up');
+          { down：杀桩；桩死后 link 读侧断，本轮为握手后断，走完整退避窗
+            （F-T5 分流：首轮等待 1000ms+jitter；桩 Shutdown 后端口无监听，
+            次轮起走重建窗）。attempts 在 DialOnce 返回后、睡眠前即递增，
+            故 kill→首个 attempts 只量断链探测延迟；真正的退避等待以后续
+            attempts 间隔度量（见下）。 }
+          LHolder1.IServ.Shutdown;
+          platform_thread_join(LThread, LDummy);
+          LHolder1.Free;
+          LHolder1 := nil;
+          LWait := 0;
+          repeat
+            RelayLinkStats(A1, D1);
+            if A1 > A0 then
+              Break;
+            TSleep.ForDuration(TDuration.FromMilliseconds(50));
+            Inc(LWait);
+          until LWait > 100 + Ord(LSlow) * 100;
+          CheckTrue(A1 > A0, 'stitch: attempts grow while down');
+          CheckTrue(RelayLinkRunning, 'stitch: stays running while down');
+          { 退避等待下界（F-P7）：首个 attempts→次个 attempts 的间隔横跨
+            首轮完整退避睡眠（1000ms+jitter），下界 900ms（留 100ms 轮询
+            粒度宽容；只断言下界，不钉绝对值）。经 shipped 纯算
+            RelayAuditGapMs 度量。 }
+          LDownMs1 := QWord(GetTickCount64);
+          LWait := 0;
+          A2 := A1;
+          repeat
+            RelayLinkStats(A2, D1);
+            if A2 > A1 then
+              Break;
+            TSleep.ForDuration(TDuration.FromMilliseconds(50));
+            Inc(LWait);
+          until LWait > 100 + Ord(LSlow) * 100;
+          LDownMs2 := QWord(GetTickCount64);
+          CheckTrue(A2 > A1, 'stitch: second backoff round advances');
+          LDownGapMs := RelayAuditGapMs(LDownMs1, LDownMs2);
+          CheckTrue(LDownGapMs >= 900, 'stitch: down gap meets first-round floor');
+          { down 窗本地 turn 照跑（F-P2 隔离断言）：结果成功且无去重标记。 }
+          LServer.Handle(DecodeJsonRpcMessage(
+            EncodeJsonRpcMessage(MakeJsonRpcRequest('1',
+              'code888/turn/run', '{"sessionId":"stitch1","text":"local while down"}'))).Msg,
+            LResp, LHas, LStop);
+          CheckTrue(LHas and (LResp.Kind = rkResult),
+            'stitch: local turn runs while down');
+          CheckTrue(Pos('"deduped"', LResp.Result) = 0,
+            'stitch: local run carries no deduped flag');
+          { up：同端口桩重启（L5-④ 确定性复用：显式重绑首绑端口；
+            重绑失败即 Skip，down 段断言已在重绑前完成）。 }
+          New(LArgs);
+          LArgs^.IServ := nil;
+          LArgs^.GotAuth := '';
+          LArgs^.GotTenant := '';
+          LArgs^.LanHost := '';
+          LArgs^.RebindPort := LPort;
+          LHolder2 := TL5TcpHolder.Create(LArgs);
+          LArgs^.IServ := LHolder2.IServ;
+          if platform_thread_create(LThread, @L5TcpRebindProc, LArgs) <> 0 then
+          begin
+            Dispose(LArgs);
+            LArgs := nil;
+            LHolder2.Free;
+            LHolder2 := nil;
+          end
+          else
+          begin
+            LArgs := nil;
+            LWait := 0;
+            while (not LHolder2.IServ.IsRunning) and (LWait < 200 + Ord(LSlow) * 200) do
+            begin
+              TSleep.ForDuration(TDuration.FromMilliseconds(5));
+              Inc(LWait);
+            end;
+            if LHolder2.IServ.IsRunning then
+            begin
+              LWait := 0;
+              repeat
+                RelayLinkStats(A1, D1);
+                if D1 > D0 then
+                  Break;
+                TSleep.ForDuration(TDuration.FromMilliseconds(50));
+                Inc(LWait);
+              until LWait > LRestartBudget;
+              CheckEqual(Int64(LPort), Int64(LHolder2.IServ.LocalAddr.Port),
+                'stitch: rebound to same port');
+              CheckTrue(D1 > D0, 'stitch: redialed after restart');
+              { 审计配对（补刀）：stitch 键 connect/disconnect/reconnect 全程可查，
+                常驻路径不断言遗漏（gated 事后不断言替代）。 }
+              CheckTrue(RelayAuditHasKind(rakConnect, 'tcp', 'l5-stitch-tenant'),
+                'stitch: connect audited');
+              CheckTrue(RelayAuditHasKind(rakDisconnect, 'tcp', 'l5-stitch-tenant'),
+                'stitch: disconnect audited from kill');
+              CheckTrue(RelayStatsSnapshot('tcp', 'l5-stitch-tenant').Reconnects >= 1,
+                'stitch: reconnect counted');
+              { cursor 续传零重放（F-P1 缝合断言）：一次补齐，零重放。 }
+              LServer.Handle(DecodeJsonRpcMessage(
+                EncodeJsonRpcMessage(MakeJsonRpcRequest('2',
+                  'code888/turn/run', '{"sessionId":"stitch1","text":"hi","replay":{"cursor":' +
+                  IntToStr(K) + ',"isReplay":true}}'))).Msg,
+                LResp, LHas, LStop);
+              CheckTrue(LHas and (LResp.Kind = rkResult),
+                'stitch: cursor replay accepted');
+              CheckTrue(Pos('"deduped":true', LResp.Result) > 0,
+                'stitch: cursor replay deduped');
+              CheckTrue(RelayStatsSnapshot(kRelayStatsLocalTransport,
+                '').IsReplayDeduped > LReplayBase,
+                'stitch: isReplay advanced');
+            end
+            else
+            begin
+              LArgs := nil;
+              LHolder2.IServ.Shutdown;
+              platform_thread_join(LThread, LDummy);
+              LHolder2.Free;
+              LHolder2 := nil;
+              Skip('stitch: rebind failed, environment refused port');
+            end;
+            if LHolder2 = nil then
+            begin
+              RelayLinkStop;
+              CheckTrue(not RelayLinkRunning, 'stitch: bounded stop');
+              if LHolder1 <> nil then
+              begin
+                LHolder1.IServ.Shutdown;
+                platform_thread_join(LThread, LDummy);
+                LHolder1.Free;
+              end;
+              Exit;
+            end;
+            if LHolder2 <> nil then
+            begin
+              LHolder2.IServ.Shutdown;
+              platform_thread_join(LThread, LDummy);
+              LHolder2.Free;
+              LHolder2 := nil;
+            end;
+          end;
+        finally
+          RelayLinkStop;
+        end;
+        CheckTrue(not RelayLinkRunning, 'stitch: bounded stop');
+      finally
+        if LHolder1 <> nil then
+        begin
+          LHolder1.IServ.Shutdown;
+          platform_thread_join(LThread, LDummy);
+          LHolder1.Free;
+        end;
+      end;
+    finally
+      LServer.Free;
+    end;
+  finally
+    LGates.Free;
   end;
 end;
 
@@ -1190,6 +1623,7 @@ begin
   LArgs^.GotAuth := '';
   LArgs^.GotTenant := '';
   LArgs^.LanHost := '';
+  LArgs^.RebindPort := 0;
   LHolder := TL5TcpHolder.Create(LArgs);
   try
     LArgs^.IServ := LHolder.IServ;
@@ -1212,6 +1646,7 @@ begin
     begin
       LHolder.IServ.Shutdown;
       platform_thread_join(LThread, LDummy);
+      LHolder.Free;
       Exit;
     end;
     LPort := 0;
@@ -1226,6 +1661,7 @@ begin
     begin
       LHolder.IServ.Shutdown;
       platform_thread_join(LThread, LDummy);
+      LHolder.Free;
       Exit;
     end;
     { 回环自检 A：直连桩一帧往返（serve 面可达性，不归 link 断言）。 }
@@ -1240,6 +1676,7 @@ begin
     begin
       LHolder.IServ.Shutdown;
       platform_thread_join(LThread, LDummy);
+      LHolder.Free;
       Exit;
     end;
     try
@@ -1263,6 +1700,7 @@ begin
     LCfg.HubUrl := 'ws://127.0.0.1:' + IntToStr(LPort) + '/ws';
     LCfg.Ticket := 'l5-loop-ticket';
     LCfg.Tenant := 'l5-loop-tenant';
+    FillLinkEffectiveDefaults(LCfg);
     { tcp 键：承载仍是同一 ws 帧协议（LAN 只换 host），统计键走 tcp
       证明传输分列键随配置走（缺省 wss 由落定函数 cover，见 gate 门测）。 }
     LCfg.Transport := 'tcp';
@@ -1335,6 +1773,7 @@ begin
   LCfg.Ticket := '';
   LCfg.Tenant := 'l5-refused-tenant';
   LCfg.Transport := 'wss';
+  FillLinkEffectiveDefaults(LCfg);
   RelayLinkStart(LCfg);
   try
     LWait := 0;
@@ -1659,6 +2098,7 @@ begin
     begin
       LHolder.IServ.Shutdown;
       platform_thread_join(LThread, LDummy);
+      LHolder.Free;
       Exit;
     end;
     LPort := 0;
@@ -1673,6 +2113,7 @@ begin
     begin
       LHolder.IServ.Shutdown;
       platform_thread_join(LThread, LDummy);
+      LHolder.Free;
       Exit;
     end;
     LUrl := 'ws://127.0.0.1:' + IntToStr(LPort) + '/hub';
@@ -2498,14 +2939,22 @@ begin
   CheckTrue(RelayTransportGate('auto', True, LErr), 'auto still gates with facade');
 end;
 
-{ ④ 真重连时序：CODE888_TEST_CHAOS 为出站 URL，在场即起 link 约 2s，
-  断言退避记数推进（拒连亦记，与 refused-redial 同形）；缺席 Skip。 }
+{ ④ 真重连时序（L5-④ F-T2 深化）：CODE888_TEST_CHAOS 为出站 URL，
+  开关/Skip 不变；在场即三段：① 远端常驻记数/审计配对 → ② 受控重启
+  up-down-up（Stop 有界 → 同配置重起 → 拨通过链路断言重拨通，全拒链路
+  断言重连意图；Start 归零全局轮数，重起后按新零基断言） → ③ 本地真断线
+  缝合（stitch：peer FIN 真 disconnect + cursor 续传抽查 + down 窗本地 turn
+  抽查，键级事后断言防缝合空转）；缺席 Skip。 }
 procedure TestReentryChaosReconnect;
 var
   LUrl: string;
   LCfg: TRelayLinkConfig;
-  A0, D0, A1, D1: Int64;
+  A0, D0, A1, D1, A2, D2, A3, D3: Int64;
   LChaosT, LChaosN: string;
+  LReconn0: Int64;
+  LWait: Integer;
+  LUp: Boolean;
+  LSnap: TRelayTenantStats;
 begin
   LUrl := Trim(GetEnv('CODE888_TEST_CHAOS'));
   if LUrl = '' then
@@ -2513,23 +2962,72 @@ begin
   LCfg := ResolveRelayOutboundWithEnv(LUrl, '', 'chaos-tenant', '', '', '');
   LCfg.Transport := 'wss';
   RelayLinkStats(A0, D0);
+  LReconn0 := RelayAuditSharedCountByKind(rakReconnect);
   RelayLinkStart(LCfg);
   try
     TSleep.ForDuration(TDuration.FromMilliseconds(2000));
     RelayLinkStats(A1, D1);
     CheckTrue(RelayLinkRunning, 'chaos link stays resident');
     CheckTrue((A1 > A0) or (D1 > D0), 'chaos backoff counting advances');
-    { L-TF④ toward-DoD：统计键与审计键同 link 配置（真断线时序 up→down→
-      backoff→reconnect→up + cursor 零重放 + 本地 turn 隔离列后继，
-      见 §13.1④）。 }
     RelayLinkStatKey(LChaosT, LChaosN);
     CheckEqual('wss', LChaosT, 'chaos stat transport follows config');
     CheckEqual('chaos-tenant', LChaosN, 'chaos stat tenant follows config');
     CheckTrue(RelayAuditHasKind(rakReconnect, 'wss', 'chaos-tenant'),
       'chaos reconnect audited under link key');
+    { 全时序配对（F-T2 六断言：在场链路首轮即分流语义——握手成功轮走
+      完整退避，握手失败轮走重建窗；两者 attempts/reconnect 轴统一，
+      统计键与审计键同 link 配置）。 }
+    LSnap := RelayStatsSnapshot('wss', 'chaos-tenant');
+    CheckTrue((LSnap.Reconnects >= 1) and
+      (RelayAuditSharedCountByKind(rakReconnect) > LReconn0),
+      'chaos reconnect counted and audited');
+    { 传输事实配对：拨通轮（dials 增长）必有 connect 审计；零拨通轮
+      （全拒）不断言 connect，只认 reconnect 意图（refused 同形）。 }
+    LUp := D1 > D0;
+    if LUp then
+      CheckTrue(RelayAuditHasKind(rakConnect, 'wss', 'chaos-tenant'),
+        'chaos connect audited when dialed');
+    RelayLinkStats(A2, D2);
+    CheckTrue((A2 >= A1) and (D2 >= D1), 'chaos counters monotonic');
+    { ② 受控重启 up-down-up：Stop 有界 → 同配置重起（Start 归零轮数）。 }
+    RelayLinkStop;
+    CheckTrue(not RelayLinkRunning, 'chaos restart stops bounded');
+    RelayLinkStart(LCfg);
+    try
+      LWait := 0;
+      repeat
+        RelayLinkStats(A3, D3);
+        if (A3 > 0) or (D3 > 0) then
+          Break;
+        TSleep.ForDuration(TDuration.FromMilliseconds(50));
+        Inc(LWait);
+      until LWait > 100;
+      CheckTrue(RelayLinkRunning, 'chaos running after restart');
+      if LUp then
+        CheckTrue(D3 > 0, 'chaos redials after restart when dialable')
+      else
+        CheckTrue(A3 > 0, 'chaos retries after restart when refused');
+    finally
+      RelayLinkStop;
+    end;
+    CheckTrue(not RelayLinkRunning, 'chaos bounded stop after restart');
   finally
     RelayLinkStop;
   end;
+  CheckTrue(not RelayLinkRunning, 'chaos bounded stop');
+  { ③ 本地真断线缝合抽查（确定性本地桩：peer FIN 真 disconnect + cursor
+    续传抽查 + down 窗本地 turn 抽查，与远端常驻同 shipped 路径；
+    本地重绑失败按 stitch 自身语义 Skip）。 }
+  TestRelayLinkStitchTimingCursorLocal;
+  { 键级事后断言：stitch 键重连记数 + 真 disconnect 审计 + connect 审计，
+    任一缺席即缝合早退空转，本分支红（stitch 内部复位在先，本处只读
+    stitch 键，不与其余键串扰）。 }
+  LSnap := RelayStatsSnapshot('tcp', 'l5-stitch-tenant');
+  CheckTrue(LSnap.Reconnects >= 1, 'chaos stitch reconnect counted');
+  CheckTrue(RelayAuditHasKind(rakDisconnect, 'tcp', 'l5-stitch-tenant'),
+    'chaos stitch true disconnect audited');
+  CheckTrue(RelayAuditHasKind(rakConnect, 'tcp', 'l5-stitch-tenant'),
+    'chaos stitch connect audited');
 end;
 
 type
@@ -3182,6 +3680,10 @@ begin
   T.Test('relay link wildcard bind (L5)', @TestRelayLinkWildcardBind);
   T.Test('relay link lan-ip dial (L5)', @TestRelayLinkLanIpDial);
   T.Test('relay link reconnect timing (L5)', @TestRelayLinkReconnectTiming);
+  T.Test('relay link stitch timing-cursor-local (L5-4)', @TestRelayLinkStitchTimingCursorLocal);
+  T.Test('relay effective values (L5-4)', @TestRelayEffectiveValues);
+  T.Test('relay rebuild window (L5-4)', @TestRelayRebuildWindow);
+  T.Test('relay audit gap (L5-4)', @TestRelayAuditGap);
   T.Test('relay hub route dual-end (L5)', @TestRelayHubRouteDualEnd);
   T.Test('relay liveness pure (R-P1)', @TestRelayLivenessPure);
   T.Test('relay reconnect delay pure (R-P4)', @TestRelayReconnectDelayPure);

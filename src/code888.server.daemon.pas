@@ -3140,18 +3140,30 @@ procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
 var
   L: ITcpListener;
   LRelay: TRelayLinkConfig;
+  LBackMin, LBackMax: Int64;
 begin
   L := TcpListen(AAddr, APort);
   { L5 出站 link：缺席即 Start/Stop 双无操作，入站循环行为不变。
     Transport 随 config hub.transport（nil 即 auto；落定由 link 侧算）。
     CALLER MUST GATE：库直调前先调 RelayTransportGate(Transport,
     QuicFacadeAvailable)（规格见 bridge §4.2）；CLI 进程入口门在
-    cli.serverops（拒即退出码 3），本过程签名/wire/行为零变。 }
+    cli.serverops（拒即退出码 3），本过程签名/wire/行为零变。
+    L5-④ F-T3 生效值：backoff/heartbeat 随 ACfg.hub.* 装配（既有 config
+    解析复用：非法 backoff 串 / 缺席走缺省，心跳越界钳制；缺省 1/60/15）。 }
   LRelay := ResolveRelayOutbound(AHubUrl, AHubTicket, ATenant);
   { M14-L5-⑤：段统计租户随出站三参落定（link 禁能时仍记，供本地去重统计）。 }
   GDaemonStatTenant := LRelay.Tenant;
   if ACfg <> nil then
-    LRelay.Transport := ACfg.GetStr('hub.transport', 'auto')
+  begin
+    LRelay.Transport := ACfg.GetStr('hub.transport', 'auto');
+    if HubBackoffParse(ACfg.GetStr('hub.backoff_s', '1,60'), LBackMin, LBackMax) then
+    begin
+      LRelay.BackoffBaseSec := Integer(LBackMin);
+      LRelay.BackoffMaxSec := Integer(LBackMax);
+    end;
+    LRelay.HeartbeatSec := ClampHubHeartbeatS(ACfg.GetInt('hub.heartbeat_s', 15));
+    RelayLinkNormalizeConfig(LRelay);
+  end
   else
     LRelay.Transport := 'auto';
   RelayLinkStart(LRelay);
@@ -3169,6 +3181,7 @@ procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
 var
   L: ITcpListener;
   LRelay: TRelayLinkConfig;
+  LBackMin, LBackMax: Int64;
 begin
   L := UnixListen(AUdsPath);
   { CALLER MUST GATE（同 TCP 入口）：直调前先调 RelayTransportGate(Transport,
@@ -3177,7 +3190,16 @@ begin
   { M14-L5-⑤：段统计租户随出站三参落定（link 禁能时仍记，供本地去重统计）。 }
   GDaemonStatTenant := LRelay.Tenant;
   if ACfg <> nil then
-    LRelay.Transport := ACfg.GetStr('hub.transport', 'auto')
+  begin
+    LRelay.Transport := ACfg.GetStr('hub.transport', 'auto');
+    if HubBackoffParse(ACfg.GetStr('hub.backoff_s', '1,60'), LBackMin, LBackMax) then
+    begin
+      LRelay.BackoffBaseSec := Integer(LBackMin);
+      LRelay.BackoffMaxSec := Integer(LBackMax);
+    end;
+    LRelay.HeartbeatSec := ClampHubHeartbeatS(ACfg.GetInt('hub.heartbeat_s', 15));
+    RelayLinkNormalizeConfig(LRelay);
+  end
   else
     LRelay.Transport := 'auto';
   RelayLinkStart(LRelay);
