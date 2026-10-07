@@ -2464,6 +2464,7 @@ var
   DoneN, ShedN: Int64;
   Drained: Boolean;
   LTag, LPS1, LPS2, LPS3, LPFx: string;
+  LDeadline: QWord;
 begin
   { 本轮唯一会话 id（远端 home 在多次运行间复用，固定 id 撞历史快照；
     与 gated-2 同源，见 GatedRunTag）。 }
@@ -2587,17 +2588,18 @@ begin
         IntToStr(K) + '","text":"hi"}}');
       PeerClose(CA);
     end;
-    { 回收全部终态：重连逐条收（连接已关，会话落轨真相仍在；终态帧在
-      各自出站队列——此处改走状态机计数收敛 + 抽查终态帧，S4 全量帧
-      归因由 TurnStats shed/完成计数器配对断言）。 }
+    { 回收全部终态：N 条 turn 经状态机计数收敛（ShedTurn 在发送侧同步
+      记数、Completed 在执行侧记数，两者皆 GStatsMu 守护单调；60s 预算
+      按 slow-fake 200ms×N/8worker 的 ~3s 常态留 20 倍余量，超时即红）。 }
     DoneN := 0;
     ShedN := 0;
     K := 0;
+    LDeadline := QWord(GetTickCount64) + 60000;
     repeat
       S := TurnStats;
       if (S.Completed - Base.Completed) + (S.ShedTurn - Base.ShedTurn) >= N then
         Break;
-      if K > 3000 then
+      if (K > 3000) or (QWord(GetTickCount64) > LDeadline) then
         Break;
       TSleep.ForDuration(TDuration.FromMilliseconds(20));
       Inc(K);
