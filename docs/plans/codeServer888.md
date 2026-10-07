@@ -276,6 +276,7 @@ env 双命名对照（M14-L5 注记）：`CODE888_HUB__*`（双下划线）为�
 * 引擎观测键：`relay.stats` 为 `(transport 落定值, tenant)` 64 键封顶表
  （握手耗时/重连/isReplay/shed 五计数 + 均时；64 键溢出记数、驱逐策略与均时窗口
   随真桶冻结：现行满键忽略新键记 `DroppedKeys`、无驱逐、无窗口均值（进程累计，`RelayStatsReset` 为测试与运维复位点）；audit 满环丢最旧记 `DroppedOldest`；新旧胜不对称为设计（stats 保已有租户连续性，audit 保近期可审））；`TenantAllows` 仅纯面（见 server CONTRACT §9.4 出站 link 行）。
+* 交接三件套（M14-L5-⑤ F-series 冻结，2026-10-08）：环 256 + `DroppedOldest`、键 64 + `DroppedKeys`、六环→四类映射单源句为 hub DB 前置交接件；DB 本体归 codehub888 外部存储。
 
 ### §13.3 审计 DB 接口（引擎环为前置，DB 归外部）
 

@@ -13,12 +13,12 @@ unit code888.server.relay.stats;
  * 缺席读零不建桶。
  * 计数为进程累计（均值随运行稀释，窗口均值列后继）；`RelayStatsReset`
  * 为测试与运维复位点。
- * 窗口纪律（M14-L5-⑤ T-F 冻结）：本表只做进程累计，不做滑动窗口/衰减；
+ * 窗口纪律（M14-L5-⑤ T-Fwin 冻结）：本表只做进程累计，不做滑动窗口/衰减；
  * 近期性需求方以 `RelayStatsReset` 复位后重采为准，窗口均值列后继。
  * hub DB（90d、sqlite）归 codehub888 外部存储，本表为同形计数前置。
  *
  * 容量：键上限 64（租户少，超限新键忽略并记 DroppedKeys，不静默）。
- * 预算（冻结 H-T8；复杂度界 T-F 同形）：单次记数 O(64) 线性扫描上限，
+ * 预算（冻结 H-T8；复杂度界 T-Fcost 同形）：单次记数 O(64) 线性扫描上限，
  * 自锁短临界；64 键有界故测量优先不分片（gated5 耗时日志为证）；
  * 累计均值稀释由调用方经 `RelayStatsReset` 复位，窗口均值列后继。
  * 自锁：注册表操作自带锁，调用方无需外锁；纯函数保持无锁。
@@ -32,7 +32,8 @@ interface
 
 uses
   nextpas.core.base,
-  nextpas.core.sync;
+  nextpas.core.sync,
+  nextpas.core.text.conv;
 
 const
   kRelayStatsMaxKeys = 64;
@@ -83,6 +84,9 @@ procedure RelayStatsTableAddShed(var T: TRelayStatsTable;
 function RelayStatsTableGet(const T: TRelayStatsTable;
   const ATransport, ATenant: string): TRelayTenantStats;
 function RelayStatsTableKeyCount(const T: TRelayStatsTable): Integer;
+{ M14-L5-⑤ A-F2：租户归一单源（Trim；空仍 '' 本地聚合键；与 LinkStatTenant
+  /SetStatTenant 同源；下游纯构造内联 Trim 为幂等防御，不另立单源）。 }
+function RelayNormalizeTenant(const ATenant: string): string;
 
 { 进程共享注册表（自锁；link/agent 双生产者，共一表）。 }
 procedure RelayStatsRecordHandshake(const ATransport, ATenant: string;
@@ -97,7 +101,7 @@ procedure RelayStatsReset;
 function RelayStatsDroppedKeys: Int64;
 { M14-L5-⑤ T-B 补刀：共享表键数读（自锁；未知串无键增长断言用）。 }
 function RelayStatsKeyCount: Integer;
-{ M14-L5-⑤ T-F：未知 transport 拒绝计数（自锁；`RelayLinkRecordLocalShed`
+{ M14-L5-⑤ T-Funk：未知 transport 拒绝计数（自锁；`RelayLinkRecordLocalShed`
   未知串 no-op 前记一笔，不建空桶；复位归零）。 }
 procedure RelayStatsRecordUnknownTransport;
 function RelayStatsUnknownTransportDrops: Int64;
@@ -107,7 +111,8 @@ implementation
 var
   GStatsMu: INativeMutex;
   GStatsTable: TRelayStatsTable;
-  { M14-L5-⑤ T-F：未知 transport 拒绝计数（StatsMu 守护；与表键正交）。 }
+  { M14-L5-⑤ T-Funk：未知 transport 拒绝计数（StatsMu 守护；与表键正交）。
+    非 daemon.pas turn 埋点锁（同名不同实例，见 daemon.pas GStatsMu 段互指注记）。 }
   GUnknownTransportDrops: Int64 = 0;
 
 function StatsMu: INativeMutex;
@@ -251,6 +256,11 @@ end;
 function RelayStatsTableKeyCount(const T: TRelayStatsTable): Integer;
 begin
   Result := Length(T.Items);
+end;
+
+function RelayNormalizeTenant(const ATenant: string): string;
+begin
+  Result := Trim(ATenant);
 end;
 
 procedure RelayStatsRecordHandshake(const ATransport, ATenant: string;

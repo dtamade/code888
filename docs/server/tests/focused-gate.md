@@ -264,6 +264,8 @@
 > **M14-L5-⑤ 增量（2026-10-07，租户级计数本地硬化）**：`test_http` +6 常驻（dedup tenant isolation / dedup empty tenant fallback / shed details additive / overflow surfaced / unknown transport counted / audit hub mapping）+ `test_agent` +1（tenant delivery line）；gated5 升级为 4 线程双租户 contention + 审计混合 + 真 Handle 去重隔离。
 >
 > **gated5 toward-DoD 规模映射冻结**：`CODE888_TEST_TENANT_SCALE` 为每线程轮数（缺省 32，上限 500）；4 线程偶 scale-a / 奇 scale-b contention 锤计数层（总量精确 + 双键互不串扰 + 审计 2:1:1 混合）+ 双租户同 cursor 真 Handle 去重隔离；线程×轮数为计数层并发证据，§13.1⑤ 的 2 租户×128 真桶并发（A 超限 B 100% + 租户级等式）随 hub 租户桶就位重入；缺席记 Skip，默认门零加时。
+>
+> **M14-L5-⑤ F-series 口径冻结（2026-10-08，打磨单源见 `docs/remediation.md` F-series 章）**：42 规范 = 设计态规范用例数，75 注册（69 通过 + 6 门控跳过）= 实现态执行注册数，两者不混算（历史 trail `39/50/62/68` 为时点快照，实测以 `make test-server` 为准）；gated5 hammer 的 isReplay 总量精确记 `('local','')` 聚合键，分租户 contention 由 e2e 段 `('local',scale-a/b)` 各 1 断言，总量精确不等同分租户 contention；审计 2:1:1 为发射配比（每 4 轮），残留构成受 `min(累计,256)` 环截断约束。
 
 >
 > **M14-L5-②增量（2026-10-07，LAN 入站形态）**：`test_daemon` +6（`lan bind loopback serves` / `lan bind wildcard serves` / `lan bind open segment serves`（空 token 段通配绑定照常放行） / `lan bind queue accumulates` S1 / `lan bind approval race first wins` S2 / `lan bind reconnect zero replay` S3；C10 加 LAN 批次，`CODE888_TEST_LAN_IP` 缺席时单回环轮零加时）；`test_phase1` +4（`lan bind class` / `lan dial host` / `lan non-loopback parity` / doctor 第 7 行 `lan tcp probe` 只报不拦）；`test_http` gated ②升级为 `tcp://host:port` 直拨 + `CODE888_TEST_CROSS_HOST_TOKEN` 鉴权后双连接 S1/S2（4 turn 串行收发 messages=8 / `-32602 approval-superseded`）+ 真断开重连 S3（缺席 Skip 口径不变）；`test_http` +1 常驻 peer matrix（S1–S4 全 gate 内证据；gated ②在场 `70 passed`、缺席 `69 passed`）；gated ② S1 串行收发 + 排空 60s 有界 + run id（pid×tick）唯一防复用远端 home 撞 stale 快照。
