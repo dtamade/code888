@@ -370,7 +370,6 @@ var
   LBwrapOk: Boolean;
   LTransportOk, LHeartbeatOk, LBackoffOk, LMemOk, LCpuOk, LQuotaOk, LOomOk: Boolean;
   LBad: string;
-  LXHost, LXLan: string;
 begin
   Result := '';
   { L6 codeServer888 §5/§5b：hub/执行上限生效值行（config 纯面单源判定；
@@ -532,6 +531,8 @@ end;
 
 function BuildDoctorDiag(const AExePath, AHome, ACwd: string;
   ACfg: TConfig): TDiagItemArray; overload;
+var
+  LXHost, LXLan: string;
 begin
   Result := nil;
   SetLength(Result, 6);
