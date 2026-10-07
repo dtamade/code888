@@ -19,6 +19,7 @@ uses
   code888.shared.text,
   code888.shared.shell,
   code888.server.superset,
+  code888.server.presence,
   code888.tui.tree;
 
 var
@@ -48,6 +49,38 @@ begin
   CheckTrue(Length(Trunc) <= 80 * 3, 'Length <=240 bytes');
   CheckTrue(Length(Trunc) <= Length(S), 'truncated not longer');
   CheckTrue(Trunc <> S, 'was truncated');
+end;
+
+{ S6：presence 标题截断（帽 72 冻结 + 码位安全不劈半 + 超帽 '…' 一字）。 }
+procedure TestPresenceTitleTruncate72;
+var
+  S, Trunc: string;
+  I: Integer;
+  Arr: TForeignSessionArray;
+  Err: string;
+begin
+  S := 'ok';
+  Trunc := TruncateTitleChars(S, 72);
+  CheckEqual('ok', Trunc, 'short title unchanged');
+  S := '';
+  for I := 1 to 100 do
+    S := S + 'a';
+  Trunc := TruncateTitleChars(S, 72);
+  CheckTrue(Length(Trunc) < Length(S), 'long ascii truncated');
+  CheckTrue(Pos('…', Trunc) > 0, 'truncated carries ellipsis');
+  S := '';
+  for I := 1 to 100 do
+    S := S + '中';
+  Trunc := TruncateTitleChars(S, 72);
+  CheckTrue(UTF8IsValid(PByte(PAnsiChar(Trunc)), SizeUInt(Length(Trunc))), 'ValidUTF8 after 72ch trunc');
+  CheckTrue(UTF8Length(Trunc) <= 73, '72 chars plus ellipsis at most');
+  CheckTrue(Length(Trunc) <= Length(S), 'truncated not longer');
+  CheckEqual('', TruncateTitleChars(S, 0), 'non-positive cap empty');
+  CheckEqual('', TruncateTitleChars('', 72), 'empty title empty');
+  Arr := nil;
+  Err := '';
+  Arr := TryForeignSessions('', '', '', 0, Err);
+  CheckTrue((Err <> '') and (Arr = nil), 'empty home fails closed');
 end;
 
 procedure TestChildSummary_Counts;
@@ -306,6 +339,7 @@ end;
 begin
   T := TTestSuite.Create('code888.server.superset');
   T.Test('truncates 80 not split UTF8', @TestTruncates80_NotSplitUTF8);
+  T.Test('presence title truncate 72 (H S6)', @TestPresenceTitleTruncate72);
   T.Test('child summary counts 2/1', @TestChildSummary_Counts);
   T.Test('token summary compact 1.5K', @TestTokenSummary_Compact);
   T.Test('session child summary 2/1 1.5K', @TestSessionChildSummary);

@@ -2978,6 +2978,34 @@ begin
   CheckEqual('', LList + LSnap, 'group fallback empty bodies');
 end;
 
+{ S5：跟随 queue 纯解析（daemon 快照同形；坏帧缺键不抛；旧快照 idle 缺省）。 }
+procedure TestDUdsParseFollowQueue;
+var
+  P: Integer;
+  W: Int64;
+  Can, Cancelled, Stale: Boolean;
+  By: string;
+begin
+  CheckTrue(TuiUdsParseFollowQueue(
+    '{"id":"s","messages":2,"events":2,"state":"Idle","queue":{"position":1,"waitMs":250,"canCancel":true,"order":3},"cancel":{"cancelled":true,"by":"leader"},"stale":true}',
+    P, W, Can, Cancelled, Stale, By), 'full snapshot parses');
+  CheckEqual(1, P, 'position one');
+  CheckEqual(Int64(250), W, 'wait 250');
+  CheckTrue(Can, 'cancel entry present');
+  CheckTrue(Cancelled, 'cancelled attributed');
+  CheckTrue(Stale, 'stale marked');
+  CheckEqual('leader', By, 'owner carried');
+  CheckTrue(TuiUdsParseFollowQueue('{"id":"s"}', P, W, Can, Cancelled, Stale, By),
+    'legacy snapshot idle default');
+  CheckEqual(-1, P, 'legacy position idle');
+  CheckFalse(Cancelled, 'legacy not cancelled');
+  CheckFalse(Stale, 'legacy fresh');
+  CheckFalse(TuiUdsParseFollowQueue('{bad', P, W, Can, Cancelled, Stale, By),
+    'bad frame fails closed');
+  CheckFalse(TuiUdsParseFollowQueue('', P, W, Can, Cancelled, Stale, By),
+    'empty fails closed');
+end;
+
 procedure TestDUdsLoopLinkAbsent;
 var
   Sess: TuiSession;
@@ -3094,6 +3122,7 @@ begin
   T.Test('d uds resolve sock', @TestDUdsResolveSock);
   T.Test('d uds poll due', @TestDUdsPollDue);
   T.Test('d uds pollfollow absent', @TestDUdsPollFollowAbsent);
+  T.Test('d uds follow queue parse (H S5)', @TestDUdsParseFollowQueue);
   T.Test('d uds loop link absent', @TestDUdsLoopLinkAbsent);
   if not T.Run then
     Halt(1);

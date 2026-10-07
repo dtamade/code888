@@ -557,29 +557,9 @@ begin
 end;
 
 { L2：daemon 列表是“磁盘合并 + 内存叠加”的全集——本连接未见的会话
-  （他连内存态/纯磁盘历史）同样列出；磁盘缺席才真正缺席。 }
-procedure TestL2DaemonListMergesDiskAndMemory;
-var
-  D: TJsonRpcDecodeResult;
-  DiskSess: TSession;
-  Home: string;
-  Sessions: TJsonValue;
-begin
-  Home := TestTmpRoot('agent-l2list');
-  if Exists(Home) then
-    RemoveAll(Home);
-  MkdirAll(Home);
-  DiskSess := OpenOrCreateSession(Home, '/tmp/l2-ws', 'l2-disk-1');
-  try
-    DiskSess.FlushPersist;
-  finally
-    DiskSess.Free;
-  end;
-  D := RunWith(TAgentServer.Create(TestTmpRoot('agent-l2mem') + IntToStr(GetTickCount64), nil, nil, nil, '', nil),
-    '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"l2-mem-1","root":"/tmp"}}');
-  CheckTrue(D.Ok, 'mem create ok: ' + D.ErrorMessage);
-end;
-
+  （他连内存态/纯磁盘历史）同样列出；磁盘缺席才真正缺席。
+  S7：同 home 重建（磁盘 + 内存同 home → 列表 2 行断言；真相唯一，
+  与 `list merge convergence` 同口径，不双 home 异址）。 }
 procedure TestStateGet;
 var
   D: TJsonRpcDecodeResult;
@@ -4261,6 +4241,58 @@ begin
   CheckTrue(not Sink.TryEnqueue('d'), 'closed returns False');
 end;
 
+
+procedure DirectHandle(const AServer: TAgentServer; const AJson: string;
+  out R: TJsonRpcMessage; out Has: Boolean);
+var
+  DR: TJsonRpcDecodeResult;
+  Stop: Boolean;
+begin
+  DR := DecodeJsonRpcMessage(AJson);
+  CheckTrue(DR.Ok, 'direct decode ok: ' + AJson);
+  Stop := False;
+  Has := False;
+  AServer.Handle(DR.Msg, R, Has, Stop);
+end;
+
+procedure TestL2DaemonListMergesDiskAndMemory;
+var
+  Home: string;
+  LSess: TSession;
+  Server: TAgentServer;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Root, Sessions: TJsonValue;
+begin
+  Home := TestTmpRoot('agent-l2merge') + IntToStr(GetTickCount64 mod 1000000);
+  LSess := TSession.Create('l2-disk-1', '/tmp/l2-ws');
+  LSess.EnablePersist(Home, EncodeWorkspaceKey('/tmp/l2-ws'));
+  LSess.RecordMessage(MakeTextMessage('lm1', mrUser, 'disk-row-text'), 'unit');
+  LSess.SaveMeta;
+  LSess.Free;
+  Server := TAgentServer.Create(Home, nil, nil, nil);
+  try
+    DirectHandle(Server,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"l2-mem-1","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'mem create ok');
+    DirectHandle(Server,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"l2-mem-1","text":"mem-row-text"}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'mem turn ok: ' + R.Result);
+    DirectHandle(Server,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/state/get","params":{}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'list ok');
+    Root := JsonParse(R.Result).Root;
+    Sessions := Root.ObjectGet('sessions');
+    CheckTrue(Sessions.IsValid and (Sessions.Kind = jnkArray), 'sessions array');
+    CheckEqual(Int64(2), Int64(Sessions.ArrayLen), 'disk plus memory converge same home');
+  finally
+    Server.Free;
+  end;
+end;
+
 { ── M14-L3 双端闭环本地硬化（server.agent/daemon 队列仲裁面） ──────────── }
 
 type
@@ -4283,19 +4315,6 @@ begin
   Job^.HasResp := False;
   Job^.Server.Handle(Job^.Msg, Job^.Resp, Job^.HasResp, Stop);
   Job^.Done := True;
-end;
-
-procedure DirectHandle(const AServer: TAgentServer; const AJson: string;
-  out R: TJsonRpcMessage; out Has: Boolean);
-var
-  DR: TJsonRpcDecodeResult;
-  Stop: Boolean;
-begin
-  DR := DecodeJsonRpcMessage(AJson);
-  CheckTrue(DR.Ok, 'direct decode ok: ' + AJson);
-  Stop := False;
-  Has := False;
-  AServer.Handle(DR.Msg, R, Has, Stop);
 end;
 
 { L3/T1：单快照排队三信号 + 取消归因加性字段（空闲缺省位 -1，可忽略）。 }
@@ -4669,10 +4688,17 @@ begin
   S2 := TAgentServer.Create(Home, nil, Gates2, nil);
   try
     CheckEqual(Int64(0), Gates2.QueueDepth('kill-1'), 'rebuilt seats start empty');
+    { S4：在飞取消标记分支（kraCancelMark 纯判定直驱，门测锁定分支语义）。 }
+    CheckTrue(KillRecoveryAction(False, True) = kraCancelMark, 'inflight maps cancel-mark');
+    CheckTrue(KillRecoveryAction(False, False) = kraDrop, 'unadmitted maps drop');
     DirectHandle(S2,
       '{"jsonrpc":"2.0","id":3,"method":"code888/session/load","params":{"id":"kill-1"}}',
       R, Has);
     CheckTrue(Has and (R.Kind = rkResult), 'post-kill load ok');
+    { S4：排队丢弃分支（重建门表无排队位；占用后释放归零可查）。 }
+    Gates2.Acquire('kill-1');
+    Gates2.Release('kill-1');
+    CheckEqual(Int64(0), Gates2.QueueDepth('kill-1'), 'rebuilt queue discarded drains');
     DirectHandle(S2,
       '{"jsonrpc":"2.0","id":4,"method":"code888/state/get","params":{"sessionId":"kill-1"}}',
       R, Has);
@@ -4692,6 +4718,141 @@ begin
   finally
     S2.Free;
     Gates2.Free;
+  end;
+end;
+
+{ S1：门闩票号守卫（队首票推进，迟到/重复归还吞掉，FIFO 不双增）。 }
+procedure TestGateTicketGuard;
+var
+  G: TSessionGateTable;
+  T0: Int64;
+begin
+  G := TSessionGateTable.Create;
+  try
+    T0 := G.AcquireTicket('tk-1');
+    CheckTrue(T0 >= 0, 'first ticket non-negative');
+    CheckTrue(G.ReleaseIfHead('tk-1', T0), 'head ticket releases');
+    CheckFalse(G.ReleaseIfHead('tk-1', T0), 'late duplicate swallowed');
+    CheckFalse(G.ReleaseIfHead('tk-absent', 0), 'absent session no ghost grant');
+    CheckFalse(G.ReleaseIfHead('', 0), 'empty id no-op');
+    CheckFalse(G.ReleaseIfHead('tk-1', -1), 'negative ticket no-op');
+    CheckEqual(Int64(0), G.QueueDepth('tk-1'), 'depth drains');
+  finally
+    G.Free;
+  end;
+end;
+
+{ S1：daemon state 快路径（持门长 turn 下 state 秒回 + stale:true；
+  空闲席位门内快照 stale:false）。 }
+procedure TestStateFastPathStale;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Server: TAgentServer;
+  Block: TBlockProvider;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Root: TJsonValue;
+begin
+  Home := TestTmpRoot('agent-stale') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Block := TBlockProvider.Create;
+  Server := TAgentServer.Create(Home, nil, Gates, nil);
+  Server.SetProviderOverride(Block);
+  try
+    DirectHandle(Server,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"st-1","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'create ok');
+    { 空闲席位：门内快照，stale=false（nil-sink 沿旧直读语义）。 }
+    DirectHandle(Server,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/state/get","params":{"sessionId":"st-1"}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'idle snapshot ok');
+    Root := JsonParse(R.Result).Root;
+    CheckFalse(Root.ObjectGet('stale').AsBool, 'idle snapshot fresh');
+    { 占门长 turn（nil-sink 路仍过门闩）；state 不阻塞。 }
+    Gates.Acquire('st-1');
+    try
+      DirectHandle(Server,
+        '{"jsonrpc":"2.0","id":3,"method":"code888/state/get","params":{"sessionId":"st-1"}}',
+        R, Has);
+      CheckTrue(Has and (R.Kind = rkResult), 'state readable while held');
+    finally
+      Gates.Release('st-1');
+    end;
+    { daemon 模式（FSink 非空）持门：TryEnter miss 即门外快照 stale:true。
+      注：同实例经 SetSink 切异步（daemon 握手语义）；会话句柄沿用，无悬空。 }
+    Server.SetSink(TConnSink.Create(256));
+    Gates.Acquire('st-1');
+    try
+      DirectHandle(Server,
+        '{"jsonrpc":"2.0","id":4,"method":"code888/state/get","params":{"sessionId":"st-1"}}',
+        R, Has);
+      CheckTrue(Has and (R.Kind = rkResult), 'daemon state non-blocking');
+      Root := JsonParse(R.Result).Root;
+      CheckTrue(Root.ObjectGet('stale').AsBool, 'held seat marks stale');
+    finally
+      Gates.Release('st-1');
+      CheckEqual(Int64(0), Gates.QueueDepth('st-1'), 'seat drains');
+    end;
+  finally
+    Server.Free;
+    Gates.Free;
+  end;
+end;
+
+{ S1：释放后尾位帧（turn 曾排队 → 终态 queue-changed 位 -1，经写端可查）。 }
+procedure TestQueueTailFrame;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Server: TAgentServer;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  T0: Int64;
+begin
+  Home := TestTmpRoot('agent-tail') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  ResetMemIo('');
+  Server := TAgentServer.Create(Home, @MemWrite, Gates, nil);
+  try
+    DirectHandle(Server,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"tail-1","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'create ok');
+    T0 := Gates.AcquireTicket('tail-1');
+    GOutBuf := '';
+    CheckTrue(Gates.ReleaseIfHead('tail-1', T0), 'head release');
+    Server.EmitQueueTail('tail-1');
+    CheckTrue(Pos('queue-changed', GOutBuf) > 0, 'tail frame emitted');
+    CheckTrue(Pos('"position":-1', GOutBuf) > 0, 'tail position idle');
+  finally
+    Server.Free;
+    Gates.Free;
+  end;
+end;
+
+{ S2：巡检止血（超窗即广播取消 + 强制放行 + 记数，后到仍 FIFO）。 }
+procedure TestGatePatrolRelease;
+var
+  G: TSessionGateTable;
+  T0: Int64;
+begin
+  G := TSessionGateTable.Create;
+  try
+    T0 := G.AcquireTicket('pt-1');
+    CheckTrue(T0 >= 0, 'seat taken');
+    CheckFalse(G.PatrolSession('pt-1', 600000), 'window keeps seat');
+    TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    CheckTrue(G.PatrolSession('pt-1', 5), 'stale seat force-released');
+    CheckEqual(Int64(1), G.ForceReleaseCount, 'force counted');
+    CheckFalse(G.ReleaseIfHead('pt-1', T0), 'stale ticket swallowed');
+    CheckEqual(Int64(0), G.QueueDepth('pt-1'), 'depth drains');
+    CheckFalse(G.PatrolSession('pt-absent', 5), 'absent no-op');
+    CheckFalse(G.PatrolSession('pt-1', 0), 'non-positive timeout never');
+  finally
+    G.Free;
   end;
 end;
 
@@ -4874,6 +5035,10 @@ begin
   T.Test('gate hold timeout forced (L3 T6)', @TestGateHoldTimeoutForced);
   T.Test('kill reload same home (L3 T6)', @TestKillReloadSameHome);
   T.Test('list merge convergence (L3 T7)', @TestListMergeConvergence);
+  T.Test('gate ticket guard (H S1)', @TestGateTicketGuard);
+  T.Test('state fast path stale (H S1)', @TestStateFastPathStale);
+  T.Test('queue tail frame (H S1)', @TestQueueTailFrame);
+  T.Test('gate patrol release (H S2)', @TestGatePatrolRelease);
   if not T.Run then
     Halt(1);
   GServer.Free;

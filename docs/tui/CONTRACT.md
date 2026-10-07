@@ -1351,7 +1351,9 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_loop` `d uds resolve sock/poll due/pollfollow absent/loop link
   absent`（零 daemon 接线）+ `test_daemon` `d uds wired pollfollow`
  （daemon-backed 取数 + 缺席回退 + 硬错禁回退）+ `test_session`
-  `uds snapshot error map`（置错行/清错行）。
+  `uds snapshot error map`（置错行/清错行）+ `test_loop`
+  `d uds follow queue parse`（`TuiUdsParseFollowQueue` 纯投影：
+  queue{position,waitMs,canCancel}+cancel{cancelled,by}+stale，空/坏帧 fail-closed）。
 
 ## 41. P1-04 core.git 直引口径裁决（2026-10-07；§40.1 后追加，只增不改旧节）
 
