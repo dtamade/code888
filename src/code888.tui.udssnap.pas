@@ -82,6 +82,13 @@ function TuiUdsPollDue(ALastMs, ANowMs: QWord): Boolean;
 function TuiUdsPollFollow(const ASockPath, AToken, ASessionId: string;
   out AListJson, ASnapJson, AErr: string): TUdsSnapRoute;
 
+{ S5：快照 queue/cancel 纯解析（零 IO，可单测；daemon HandleStateGet 同形：
+  `queue{position,waitMs,canCancel,order}` + `cancel{cancelled,by}` + `stale`；
+  坏帧/缺键即 False，不抛；旧快照无键即缺省 idle，不误报排队）。 }
+function TuiUdsParseFollowQueue(const ASnapJson: string; out APos: Integer;
+  out AWaitMs: Int64; out ACanCancel, ACancelled, AStale: Boolean;
+  out ABy: string): Boolean;
+
 const
   { 跟随轮询节流窗（状态面节律；TuiUdsPollDue 唯一消费处）。 }
   kUdsFollowPollMs = 5000;
@@ -91,6 +98,8 @@ implementation
 uses
   nextpas.core.base,
   nextpas.core.text.conv,
+  nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.json.builder,
   code888.server.rpc,
   code888.server.client,
@@ -270,6 +279,62 @@ begin
         JoinErr(LE);
         Result := urHardError;
       end;
+  end;
+end;
+
+{ S5：快照 queue/cancel 纯解析（坏帧/缺键即 False；旧快照无键即 idle 缺省）。 }
+function TuiUdsParseFollowQueue(const ASnapJson: string; out APos: Integer;
+  out AWaitMs: Int64; out ACanCancel, ACancelled, AStale: Boolean;
+  out ABy: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root, Q, C, V: TJsonValue;
+begin
+  APos := -1;
+  AWaitMs := 0;
+  ACanCancel := True;
+  ACancelled := False;
+  AStale := False;
+  ABy := '';
+  Result := False;
+  if Trim(ASnapJson) = '' then
+    Exit;
+  try
+    Doc := JsonParse(ASnapJson);
+    if Doc.HasError then
+      Exit;
+    Root := Doc.Root;
+    if not Root.IsObject then
+      Exit;
+    Q := Root.ObjectGet('queue');
+    if Q.IsValid and Q.IsObject then
+    begin
+      V := Q.ObjectGet('position');
+      if V.IsValid and V.IsInt then
+        APos := V.AsInt;
+      V := Q.ObjectGet('waitMs');
+      if V.IsValid and V.IsInt then
+        AWaitMs := V.AsInt;
+      V := Q.ObjectGet('canCancel');
+      if V.IsValid and V.IsBool then
+        ACanCancel := V.AsBool;
+    end;
+    C := Root.ObjectGet('cancel');
+    if C.IsValid and C.IsObject then
+    begin
+      V := C.ObjectGet('cancelled');
+      if V.IsValid and V.IsBool then
+        ACancelled := V.AsBool;
+      V := C.ObjectGet('by');
+      if V.IsValid and V.IsStr then
+        ABy := V.AsStr.ToString;
+    end;
+    V := Root.ObjectGet('stale');
+    if V.IsValid and V.IsBool then
+      AStale := V.AsBool;
+    Result := True;
+  except
+    Result := False;
   end;
 end;
 

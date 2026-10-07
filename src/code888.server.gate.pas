@@ -106,6 +106,18 @@ type
     destructor Destroy; override;
     procedure Acquire(const AId: string);
     procedure Release(const AId: string);
+    { S1：取号并返回票号（与 Acquire 同语义：阻塞到轮到；调用方凭票
+      ReleaseIfHead，避免强制放行后的迟到归还双增破坏 FIFO）。 }
+    function AcquireTicket(const AId: string): Int64;
+    { S1：非阻塞试入（state 快路径；席位空闲即占席返 True + 票号，
+      调用方须 ReleaseIfHead；占席中即返 False，不等待不占席）。 }
+    function TryEnter(const AId: string; out ATicket: Int64): Boolean;
+    { S2：凭票归还（票号为当前队首 Grant 才推进 + 广播 + 返 True；
+      缺席/迟到/重复归还即 no-op 返 False，不推进不记数）。 }
+    function ReleaseIfHead(const AId: string; AMy: Int64): Boolean;
+    { S2：巡检止血（持有超窗即先广播取消在飞、再强制放行，返 True；
+      空闲/缺席/窗内即 False；超时 <=0 永不触发）。 }
+    function PatrolSession(const AId: string; ATimeoutMs: Int64): Boolean;
     { L3 codeServer888 §6：在队深度读面（Next-Grant 钳零；条目缺席即 0）。
       调用方经本读数 + signals.QueuePosition 算排队位回显；本函数只读不阻塞。 }
     function QueueDepth(const AId: string): Int64;
@@ -138,8 +150,8 @@ type
     { L3/T5：回退计数（非 rm id 回退重跑记数；调用方 fail-open 不吞请求）。 }
     procedure RecordReplayFallback;
     function ReplayFallbackCount: Int64;
-    { L3/T6：kill 重建复位（清排队/归因/持有起点；真相重载由调用方 WAL 回放）。 }
-    procedure ResetSession(const AId: string);
+    { L3/T6：kill 重建由调用方释放整表重建（释门表 + 丢内存 → 同 home 重建），
+      单会话复位无生产调用方，不保留死码；真相重载由调用方 WAL 回放）。 }
     procedure SetLimits(AMaxEntries: Integer; AExpireMs: QWord);
     function EntryCount: Integer;
     function Contains(const AId: string): Boolean;
@@ -382,21 +394,26 @@ begin
 end;
 
 procedure TSessionGateTable.Acquire(const AId: string);
+begin
+  AcquireTicket(AId);
+end;
+
+function TSessionGateTable.AcquireTicket(const AId: string): Int64;
 var
   G: PSessionGate;
-  My: Int64;
 begin
+  Result := 0;
   G := RefGate(AId);
   try
     G^.Mut.Acquire;
     try
-      My := G^.Next;
+      Result := G^.Next;
       Inc(G^.Next);
-      { 排号等待：Grant >= My 即轮到（严格 FIFO）。
+      { 排号等待：Grant >= 票号即轮到（严格 FIFO）。
         无竞争快路径：Next/Grant 相等 → 不进内核直接通过（~100ns）。 }
-      while G^.Grant < My do
+      while G^.Grant < Result do
         G^.Cond.Wait(G^.Mut);
-      { L3/T6：持有起点（终态/Release 清零；超时只记数 + 强制放行）。 }
+      { L3/T6：持有起点（凭票归还/巡检清零；超时只记数 + 强制放行）。 }
       G^.HoldSinceMs := QWord(GetTickCount64);
     finally
       G^.Mut.Release;
@@ -404,6 +421,118 @@ begin
   finally
     UnrefGate(AId);
   end;
+end;
+
+{ S1：state 快路径试入（席位空闲即占席；占席中/互斥瞬忙即 miss）。 }
+function TSessionGateTable.TryEnter(const AId: string; out ATicket: Int64): Boolean;
+var
+  G: PSessionGate;
+begin
+  Result := False;
+  ATicket := -1;
+  if AId = '' then
+    Exit;
+  G := RefGate(AId);
+  try
+    { 互斥只做瞬时计数区：被占即 miss，走调用方 stale 路，绝不在此阻塞
+      （Acquire 正持 Mut 跨 Cond.Wait，阻塞等会把快路径拖成慢路径）。 }
+    if not G^.Mut.TryAcquire then
+      Exit;
+    try
+      if G^.Grant = G^.Next then
+      begin
+        ATicket := G^.Next;
+        Inc(G^.Next);
+        G^.HoldSinceMs := QWord(GetTickCount64);
+        Result := True;
+      end;
+    finally
+      G^.Mut.Release;
+    end;
+  finally
+    UnrefGate(AId);
+  end;
+end;
+
+{ S2：凭票归还（队首票才推进；迟到/重复即 no-op）。 }
+function TSessionGateTable.ReleaseIfHead(const AId: string; AMy: Int64): Boolean;
+var
+  Idx: Integer;
+  G: PSessionGate;
+  Has: Boolean;
+begin
+  Result := False;
+  if (AId = '') or (AMy < 0) then
+    Exit;
+  { 缺席即无席可归：不建条目，避免幽灵推进污染 Grant<=Next 不变量
+    （新条目 Grant=0 恰与首票 AMy=0 相等，会误推进一次）。 }
+  FLock.Acquire;
+  try
+    Has := FindIndexLocked(AId, Idx);
+  finally
+    FLock.Release;
+  end;
+  if not Has then
+    Exit;
+  G := RefGate(AId);
+  try
+    G^.Mut.Acquire;
+    try
+      if G^.Grant = AMy then
+      begin
+        Inc(G^.Grant);
+        G^.HoldSinceMs := 0;
+        { 持锁内广播：等待者全部唤醒自查排号（编辑器连接量级，广播成本可忽略） }
+        G^.Cond.Broadcast;
+        Result := True;
+      end;
+    finally
+      G^.Mut.Release;
+    end;
+  finally
+    UnrefGate(AId);
+  end;
+end;
+
+{ S2：巡检止血（超窗即先取消在飞再强制放行）。 }
+function TSessionGateTable.PatrolSession(const AId: string; ATimeoutMs: Int64): Boolean;
+var
+  Idx: Integer;
+  G: PSessionGate;
+  Since, NowMs: QWord;
+  Has, Stale: Boolean;
+begin
+  Result := False;
+  if (AId = '') or (ATimeoutMs <= 0) then
+    Exit;
+  FLock.Acquire;
+  try
+    Has := FindIndexLocked(AId, Idx);
+  finally
+    FLock.Release;
+  end;
+  if not Has then
+    Exit;
+  G := RefGate(AId);
+  try
+    G^.Mut.Acquire;
+    try
+      Since := G^.HoldSinceMs;
+      NowMs := QWord(GetTickCount64);
+      Stale := (Since <> 0) and (NowMs >= Since) and
+        (Int64(NowMs - Since) > ATimeoutMs);
+    finally
+      G^.Mut.Release;
+    end;
+  finally
+    UnrefGate(AId);
+  end;
+  if not Stale then
+    Exit;
+  { 先取消在飞（协作式；卡死机器收不到则其晚到凭票归还由队首守卫吞掉），
+    再强制放行（记数，后到仍 FIFO）。锁外调用，不持任何门锁。 }
+  BroadcastCancel(AId);
+  Result := CheckAndForceRelease(AId, ATimeoutMs);
 end;
 
 procedure TSessionGateTable.Release(const AId: string);
@@ -889,48 +1018,6 @@ begin
 end;
 
 { L3/T6：kill 重建复位（真相重载由调用方 WAL 回放；门席位重建代替恢复）。 }
-procedure TSessionGateTable.ResetSession(const AId: string);
-var
-  Idx: Integer;
-  G: PSessionGate;
-begin
-  if AId = '' then
-    Exit;
-  FLock.Acquire;
-  try
-    if FindIndexLocked(AId, Idx) then
-    begin
-      FItems[Idx].QueuedCancel := False;
-      FItems[Idx].QueuedCancelBy := '';
-      FItems[Idx].Cancelled := False;
-      FItems[Idx].CancelBy := '';
-      SetLength(FItems[Idx].Hooks, 0);
-      G := FItems[Idx].G;
-      if G <> nil then
-      begin
-        Inc(FItems[Idx].UseCount);
-        FItems[Idx].LastMs := QWord(GetTickCount64);
-      end;
-    end
-    else
-      G := nil;
-  finally
-    FLock.Release;
-  end;
-  if G = nil then
-    Exit;
-  try
-    G^.Mut.Acquire;
-    try
-      G^.HoldSinceMs := 0;
-    finally
-      G^.Mut.Release;
-    end;
-  finally
-    UnrefGate(AId);
-  end;
-end;
-
 procedure TSessionGateTable.SetLimits(AMaxEntries: Integer; AExpireMs: QWord);
 var
   NowMs: QWord;

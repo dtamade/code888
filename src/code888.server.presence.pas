@@ -38,13 +38,50 @@ function ForeignSessions(const AHome, AWorkspaceKey, AQuery: string;
   AMax: Integer): TForeignSessionArray;
 { JSON 渲染（{"sessions":[{"id","title","updated"}]}；nil 即空数组） }
 function ForeignSessionsToJson(const ASessions: array of TForeignSession): string;
+{ S6：码位安全标题截断（帽 72 冻结，只改切分语义；ASCII 路径与旧 Copy 一致）。 }
+function TruncateTitleChars(const S: string; AMaxChars: Integer): string;
 
 implementation
 
 uses
   nextpas.core.exception,
   nextpas.core.json.builder,
-  nextpas.core.text.conv;
+  nextpas.core.text.conv,
+  nextpas.core.text.utf8;
+
+{ S6：码位安全标题截断本体（UTF8Length 计数 + UTF8Decode 步进，不劈半多字节）。 }
+function TruncateTitleChars(const S: string; AMaxChars: Integer): string;
+var
+  LPos: SizeUInt;
+  LBytes: SizeUInt;
+  LCount: Integer;
+  LDec: TUTF8DecodeResult;
+begin
+  if AMaxChars <= 0 then
+    Exit('');
+  LBytes := SizeUInt(Length(S));
+  if LBytes = 0 then
+    Exit('');
+  if UTF8Length(S) <= SizeUInt(AMaxChars) then
+    Exit(S);
+  LPos := 0;
+  LCount := 0;
+  while (LPos < LBytes) and (LCount < AMaxChars) do
+  begin
+    LDec := UTF8Decode(PByte(PAnsiChar(S)) + LPos, LBytes - LPos);
+    if LDec.ByteLen = 0 then
+    begin
+      Inc(LPos);
+      Inc(LCount);
+    end
+    else
+    begin
+      Inc(LPos, LDec.ByteLen);
+      Inc(LCount);
+    end;
+  end;
+  Result := Copy(S, 1, Integer(LPos)) + '…';
+end;
 
 function TryForeignSessions(const AHome, AWorkspaceKey, AQuery: string;
   AMax: Integer; out Err: string): TForeignSessionArray;
@@ -88,10 +125,8 @@ begin
   for I := 0 to N - 1 do
   begin
     Result[I].Id := Found[I].Id;
-    if Length(Found[I].Title) > kForeignMaxTitleChars then
-      Result[I].Title := Copy(Found[I].Title, 1, kForeignMaxTitleChars) + '…'
-    else
-      Result[I].Title := Found[I].Title;
+    { S6：码位安全截断（帽 72 冻结，只改切分语义；ASCII 路径与旧 Copy 一致）。 }
+    Result[I].Title := TruncateTitleChars(Found[I].Title, kForeignMaxTitleChars);
     Result[I].UpdatedAt := Found[I].UpdatedAt;
   end;
 end;

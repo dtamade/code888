@@ -28,6 +28,8 @@ uses
 const
   kApprovalMaxEntries = 4096;
   kApprovalSupersededCode = 'approval-superseded';
+  { S3：仲裁 shed 码值单源（码值形无 source 键冻结；构造收敛，wire 逐字节不变）。 }
+  kApprovalShedCode = 'approval-shed';
 
 type
   TApprovalClaim = record
@@ -48,6 +50,9 @@ function ApprovalClaimPure(var Claims: TApprovalClaimArray;
 { 首决查询（纯函数；命中 True + 首决 approved，未命中 False）。 }
 function ApprovalWinnerPure(const Claims: TApprovalClaimArray;
   const ASessionId, AKey: string; out AApproved: Boolean): Boolean;
+{ S3：仲裁 shed 数据单源（码值形 `{"code":"approval-shed","retryable":true}`；
+  与 turn shed `data.source` 键正交，调用方按码分流）。 }
+function ApprovalShedData: string;
 
 type
   { 跨连接共享仲裁表（daemon 作用域一例，各连接共用；nil 时各 server 自持）。 }
@@ -108,6 +113,12 @@ begin
       Exit(True);
     end;
   Result := False;
+end;
+
+{ S3：shed 数据单源（wire 逐字节冻结；两发射点共用，防手写漂移）。 }
+function ApprovalShedData: string;
+begin
+  Result := '{"code":"' + kApprovalShedCode + '","retryable":true}';
 end;
 
 constructor TApprovalRegistry.Create;
