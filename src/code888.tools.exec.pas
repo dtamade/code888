@@ -862,6 +862,8 @@ begin
     AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'failed (exit ' + IntToStr(Out.ExitCode) + '): ' + Trim(ErrOut));
     Exit(False);
   end;
+  { F-E 内联预算先赋值（OutputLimited 熔断臂与落盘臂共用；后置即熔断臂读栈垃圾）。 }
+  LInlineBudget := MAX_TOOL_OUTPUT_BYTES;
   if Out.OutputLimited then
   begin
     { F-E 输出上限熔断（ExecMaxOutputFor 缓冲帽击穿：core 已 Kill 子进程，
@@ -876,8 +878,7 @@ begin
     超 64KiB 内联预算即落全文产物；落轨仍记截断后——截断由调用方
     turn 路 TruncateToolResult 执行，会话不二次膨胀；产物清理沿 fetch TTL，
     不新建立制；内联路径零增）。内联预算恒 MAX_TOOL_OUTPUT_BYTES
-    （与 ExecRun 缓冲帽正交，见 LInlineBudget 声明注）。 }
-  LInlineBudget := MAX_TOOL_OUTPUT_BYTES;
+    （与 ExecRun 缓冲帽正交，见 LInlineBudget 声明注；赋值见上熔断臂前）。 }
   if ExecOverflowToArtifact(Length(Out.StdOut), LInlineBudget) then
   begin
     LArtifactPath := WriteExecOverflowArtifact(ACtx.LogicalRoot, Out.StdOut);

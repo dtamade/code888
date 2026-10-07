@@ -4408,6 +4408,9 @@ var
   S10LastToolName: string;
   S10LastReason: string;
   S10ConfirmResult: Boolean;
+  { F-F always 脚本面（首轮批准+always，次轮若复调则拒绝——前缀命中免问时
+    次轮回调零复调，复调即红）。 }
+  S10AlwaysArmed: Boolean;
 
 function S10ConfirmHandler(const AToolName, AReason: string;
   out AApproved: Boolean; out AFeedback: string;
@@ -4429,6 +4432,32 @@ begin
   AFeedback := '';
   AAlways := False;
   Result := False;
+end;
+
+{ F-F turn 级 always 回调（首轮批准+always 沉淀；次轮复调即拒绝——
+  前缀命中免问时次轮零复调）。 }
+function S10AlwaysHandler(const AToolName, AReason: string;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
+begin
+  Inc(S10ConfirmCount);
+  S10LastToolName := AToolName;
+  S10LastReason := AReason;
+  AFeedback := '';
+  if S10AlwaysArmed then
+  begin
+    { 首轮：批准 + always（沉淀臂经 ConfirmAlways 直写前缀键）。 }
+    S10AlwaysArmed := False;
+    AApproved := True;
+    AAlways := True;
+  end
+  else
+  begin
+    { 次轮复调：拒绝（前缀命中免问时不可达；可达即红）。 }
+    AApproved := False;
+    AAlways := False;
+  end;
+  Result := True;
 end;
 
 procedure TestRuntimeToolConfirmApproved;
@@ -4724,6 +4753,146 @@ begin
     ToolResults := CollectToolResults(Msg);
     CheckEqual(1, Length(ToolResults), '1 tool result');
     CheckTrue(ToolResults[0].Ok, 'tool result ok');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+{ F-F turn 级 always 沉淀闭环（runtime 真路径：双工具轮 + 文本收尾。
+  首轮 Exec 经确认回调批准+always（沉淀臂写精确键 + 前缀键）；
+  次轮异参同前缀——前缀命中免问直行，确认回调零复调（复调即拒绝红），
+  双轮工具结果恒 ok（执行走真 ToolExec `echo`，小输出内联无产物）。
+  Decision 经真实 Decide（workspace 档 + confirm 规则，MakePermRule 单源），
+  不手写 NeedConfirm。 }
+procedure TestRuntimeToolConfirmAlwaysSettles;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TMultiTurn3Provider;
+  D1, D2, D3: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  Store: TApprovalStore;
+  PrefixKey: string;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := TmpRoot('s10_alw') + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  Home := PathJoinN([GetTempDir, 'code888-s10-alw-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s10a');
+  Sess := TSession.Create('s10-alw', '/ws/s10a');
+  Rt := TRuntime.Create;
+  try
+    { 首轮：Exec `echo first`（工具轮 D1）。 }
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_EXEC;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"command":"echo first"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    { 次轮：Exec `echo second`（异参同前缀 `exec:echo`，工具轮 D2）。 }
+    SetLength(D2, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_2';
+    D.ToolName := TOOL_EXEC;
+    D.ToolIndex := 0;
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_2';
+    D.ToolInput := TOwnedJson('{"command":"echo second"}');
+    D2[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D2[2] := D;
+
+    { 收尾：纯文本（D3）。 }
+    SetLength(D3, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'always ok';
+    D3[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D3[1] := D;
+
+    Prov := TMultiTurn3Provider.Create(D1, D2, D3);
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Profile := ppWorkspace;
+    SetLength(PermCtx.ExecAllowlist, 1);
+    PermCtx.ExecAllowlist[0] := 'echo';
+    SetLength(PermCtx.Rules, 1);
+    PermCtx.Rules[0] := MakePermRule('', 'echo *', prdConfirm);
+    Rt.Assembly.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.Assembly.SetToolContext(ToolCtx);
+
+    Store := EmptyApprovalStore;
+    Rt.Assembly.SetApprovalStore(Store);
+    S10ConfirmCount := 0;
+    S10AlwaysArmed := True;
+    Rt.Assembly.SetConfirmCallback(@S10AlwaysHandler);
+
+    PrefixKey := ExecAlwaysKey('echo first');
+    CheckTrue(PrefixKey <> '', 'prefix key derives');
+    CheckEqual(ExecAlwaysKey('echo second'), PrefixKey, 'same shape prefix');
+
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('always two exec turns');
+
+    { 首轮问一次（批准+always），次轮前缀命中免问——回调零复调。 }
+    CheckEqual(1, S10ConfirmCount, 'confirm asked once across two turns');
+
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result turn one');
+    CheckTrue(ToolResults[0].Ok, 'turn one exec ok');
+    CheckTrue(Pos('first', ToolResults[0].Text) > 0, 'turn one output intact');
+
+    Msg := Sess.GetMessage(4);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 5 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result turn two');
+    CheckTrue(ToolResults[0].Ok, 'turn two exec ok via prefix (no re-prompt)');
+    CheckTrue(Pos('second', ToolResults[0].Text) > 0, 'turn two output intact');
   finally
     Rt.Free;
     Sess.Free;
@@ -10724,6 +10893,7 @@ begin
   T.Test('runtime tool confirm approved (S10)', @TestRuntimeToolConfirmApproved);
   T.Test('runtime tool confirm denied (S10)', @TestRuntimeToolConfirmDenied);
   T.Test('runtime tool confirm cached (S10)', @TestRuntimeToolConfirmCached);
+  T.Test('runtime tool confirm always settles (S10/F-F)', @TestRuntimeToolConfirmAlwaysSettles);
   T.Test('runtime tool confirm callback fail (S10)', @TestRuntimeToolConfirmCallbackFail);
   T.Test('runtime budget tokens (M8 S11)', @TestRuntimeBudgetTokensExhausted);
   T.Test('runtime input queue admit/run order (M8 ①)', @TestRuntimeQueueAdmitRunOrder);

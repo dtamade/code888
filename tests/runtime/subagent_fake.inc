@@ -154,6 +154,10 @@ type
     ScriptConfirm: Boolean;
     PutKeys: TStringArray;
     PutAlwaysKeys: TStringArray;
+    { F-F 前缀拒因注入（防御性分支可达面：生产沉淀路径只写 True；
+      此处经测试面直写拒绝态，ApprovalCheck 回放 False 命中，
+      与 ApprovalStoreHas 有值+False 同语义）。 }
+    DenyAlwaysKeys: TStringArray;
     RetryNotes: Integer;
     constructor Create(AMode: TFakeMode);
     function ChatComplete(const AMessages: TMessageArray;
@@ -187,6 +191,8 @@ type
     function ApprovalCheck(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovePut(const AKey: string; AApproved: Boolean);
+    { F-F 前缀拒因注入（防御性分支测试面，见字段注记）。 }
+    procedure DenyAlways(const AKey: string);
     function ApprovePutAlways(const AKey: string;
       AApproved: Boolean): Boolean;
     procedure AuditPlanDecision(const ACallId, AToolName: string;
@@ -413,7 +419,15 @@ var
   I: Integer;
 begin
   { F-F：存储回放——精确键与前缀键任一命中即免问（批准态回放；
-    拒绝态条目不存在：拒绝不沉淀，见 AuthorizeCall 调用点）。 }
+    拒绝态条目不存在：拒绝不沉淀，见 AuthorizeCall 调用点；
+    DenyAlwaysKeys 为防御性分支测试面（前缀记拒绝即拒），
+    命中回放 False（与 ApprovalStoreHas 有值+False 同语义）。 }
+  for I := 0 to High(DenyAlwaysKeys) do
+    if DenyAlwaysKeys[I] = AKey then
+    begin
+      AApproved := False;
+      Exit(True);
+    end;
   for I := 0 to High(PutKeys) do
     if PutKeys[I] = AKey then
     begin
@@ -428,6 +442,12 @@ begin
     end;
   AApproved := False;
   Result := False;
+end;
+
+procedure TFakeSubHost.DenyAlways(const AKey: string);
+begin
+  SetLength(DenyAlwaysKeys, Length(DenyAlwaysKeys) + 1);
+  DenyAlwaysKeys[High(DenyAlwaysKeys)] := AKey;
 end;
 
 procedure TFakeSubHost.ApprovePut(const AKey: string; AApproved: Boolean);

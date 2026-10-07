@@ -837,15 +837,10 @@ begin
     Exit(False);
   ConfirmReason := SubagentConfirmReason(ADecision.NeedConfirm);
   ApproveKey := MakeApprovalKey(ACall.Name, string(ACall.Input));
-  { F-F：always 前缀键先行（仅 Exec；与 turn 路同语义，缺省行为不变）。 }
-  AlwaysHit := False;
-  if ACall.Name = TOOL_EXEC then
-  begin
-    AlwaysKey := ExecAlwaysKey(ExtractExecCommandLine(string(ACall.Input)));
-    if (AlwaysKey <> '') and AH.ApprovalCheck(AlwaysKey, ApproveOk) then
-      AlwaysHit := True;
-  end;
-  if (not AlwaysHit) and AH.ApprovalCheck(ApproveKey, ApproveOk) then
+  { F-F：精确键优先（拒接恒胜，fail-closed），其次 always 前缀
+    （仅 Exec；前缀批准命中即免问直行；前缀记拒绝即拒（防御性分支，
+    沉淀路径只写 True）；缺省行为不变）。 }
+  if AH.ApprovalCheck(ApproveKey, ApproveOk) then
   begin
     if not ApproveOk then
     begin
@@ -854,6 +849,23 @@ begin
       Exit(True);
     end;
     Exit(False);
+  end;
+  AlwaysHit := False;
+  if ACall.Name = TOOL_EXEC then
+  begin
+    AlwaysKey := ExecAlwaysKey(ExtractExecCommandLine(string(ACall.Input)));
+    if (AlwaysKey <> '') and AH.ApprovalCheck(AlwaysKey, ApproveOk) then
+      AlwaysHit := True;
+  end;
+  if AlwaysHit then
+  begin
+    if not ApproveOk then
+    begin
+      APart := MakeToolResultPart(
+        MakeToolResultError(ACall.Id, esAuthorizing, 'user denied: ' + ACall.Name));
+      Exit(True);
+    end;
+    Exit(False); { 前缀批准 → 免问直行，不经确认回调。 }
   end;
   if not AH.HasConfirmCallback then
   begin

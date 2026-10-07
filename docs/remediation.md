@@ -3059,7 +3059,7 @@ core-worktree 每 Q 独立执行（以 core worktree 内 `core/AGENTS.md` + `cor
 - 测试验证：`+4`（归一三例 + always 沉淀命中 + 会话清表 + 精确缺省不受影响）。
 - 性能：表操作短临界小表，零热路径增。
 - 兼容迁移：缺省行为零变；always 为显式选择。
-- 通道全链（M14-L6 skeptic 收敛）：`TConfirmCallback` 扩展 `out AAlways`（三元；旧二元生产者恒置 False）→ `TOpsShared.ApprovalPutAlways`（`ApprovalStorePutAlways` 直写）→ `TTurnOpsPart`/`TSubagentOpsPart` 窄桥 → `TRuntimeTurnHost`/`TRuntimeSubagentHost` → turn `PrepareToolCall` + subagent `SubagentAuthorizeCall` 双批准臂写前缀键（精确键先行命中免问；拒绝/无前缀只记精确键）→ TUI `TConfirmBox.Always`（`AnswerConfirmAlways`，`a` 键 `ckoApproveAlways`，B69 批准清空 feedback 保持）→ `AskConfirm`/`ConfirmAsk` 出参。门测：`TestSubagentAlwaysSettles`（真 `Decide` + 真 `SubagentAuthorizeCall`：首轮沉淀双键、次轮前缀命中免问拒因直达）+ `TestExecApprovalPrefixAlways`（纯面 + 存储语义）。
+- 通道全链（M14-L6 skeptic 收敛）：`TConfirmCallback` 扩展 `out AAlways`（三元；旧二元生产者恒置 False）→ `TOpsShared.ApprovalPutAlways`（`ApprovalStorePutAlways` 直写）→ `TTurnOpsPart`/`TSubagentOpsPart` 窄桥 → `TRuntimeTurnHost`/`TRuntimeSubagentHost` → turn `PrepareToolCall` + subagent `SubagentAuthorizeCall` 双批准臂写前缀键（精确键优先拒接恒胜，其次前缀批准命中免问直行；拒绝/无前缀只记精确键）→ TUI `TConfirmBox.Always`（`AnswerConfirmAlways`，`a` 键 `ckoApproveAlways`，B69 批准清空 feedback 保持）→ `AskConfirm`/`ConfirmAsk` 出参。门测：`TestSubagentAlwaysSettles`（真 `Decide` + 真 `SubagentAuthorizeCall`：首轮沉淀双键、次轮异参同前缀免问直行零复调、前缀拒因注入直达）+ `TestRuntimeToolConfirmAlwaysSettles`（turn 真路径双工具轮：首轮问一次沉淀，次轮同前缀零复调双轮 ok）+ `TestExecApprovalPrefixAlways`（纯面 + 存储语义）。
 - 完成标准 A-F：4 用例绿 + permission/runtime 双套件绿。
 
 ### F-G CPU 合并单源（G7，P1，本仓单刀）

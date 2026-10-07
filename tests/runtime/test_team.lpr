@@ -636,15 +636,16 @@ procedure TestSubagentAlwaysSettles;
 var
   H: TFakeSubHost;
   HostRef: ISubagentHost;
-  Call: TToolCall;
+  Call, Call2: TToolCall;
   Spec: TToolSpec;
   Ctx: TPermissionContext;
-  Dec: TPermissionDecision;
+  Dec, Dec2: TPermissionDecision;
   Part: TPart;
   Ok: Boolean;
   PrefixKey: string;
   Reg: TToolRegistry;
   RegErr: string;
+  CallsBefore: Integer;
 begin
   H := MakeHost(fmToolThenText);
   HostRef := H; { interface guard: refcount owns H }
@@ -681,18 +682,30 @@ begin
     CheckEqual(Int64(1), Int64(Length(H.PutKeys)), 'exact key settled');
     CheckEqual(Int64(1), Int64(Length(H.PutAlwaysKeys)), 'prefix key settled');
     CheckEqual(PrefixKey, H.PutAlwaysKeys[0], 'prefix key shape');
-    { 第二同形调用：脚本改拒绝但通道仍在——前缀命中免问，拒绝直达 }
+    { 第二同形调用（异参同前缀）：脚本改拒绝但通道仍在——前缀命中免问直行，
+      确认回调零复调（ConfirmCalls 不增），精确键不增（免问故不重记）。 }
+    Call2 := MakeToolCall('call_always2', TOOL_EXEC,
+      TOwnedJson('{"command":"docker compose down"}'), tsPending);
+    Ctx.CallInput := '{"command":"docker compose down"}';
+    Dec2 := Decide(Spec, Ctx);
+    CheckTrue(Dec2.Allowed and Dec2.NeedConfirm, 'real Decide2 allows+confirms');
+    CheckEqual(ExecAlwaysKey('docker compose down'), PrefixKey, 'same shape prefix');
     H.ScriptApprove := False;
     H.ScriptAlways := False;
-    CheckTrue(SubagentAuthorizeCall(HostRef, Call, Spec, Dec, Part),
-      'second call decided via settled prefix');
+    CallsBefore := H.ConfirmCalls;
+    CheckFalse(SubagentAuthorizeCall(HostRef, Call2, Spec, Dec2, Part),
+      'second same-shape authorized without re-prompt');
+    CheckEqual(Int64(CallsBefore), Int64(H.ConfirmCalls), 'prefix hit asks nothing');
+    CheckEqual(Int64(1), Int64(Length(H.PutKeys)), 'no exact rewrite on bypass');
+    CheckEqual(Int64(1), Int64(Length(H.PutAlwaysKeys)),
+      'no prefix rewrite on bypass');
+    { 防御性分支可达性：前缀记拒绝即拒（沉淀路径只写 True，生产不可达；
+      此处经测试注入面 DenyAlways 直验 fail-closed 语义）。 }
+    H.DenyAlways(PrefixKey);
+    CheckTrue(SubagentAuthorizeCall(HostRef, Call2, Spec, Dec2, Part),
+      'prefix deny decides');
     CheckTrue(Pos('user denied: Exec', Part.ToolResult.Error) > 0,
       'prefix deny surfaces, got=' + Copy(Part.ToolResult.Error, 1, 80));
-    { 拒绝仍记精确键（与批准同位置 ApprovePut；前缀键不增：
-      deny 路只读前缀，见 AuthorizeCall 调用点）。 }
-    CheckEqual(Int64(2), Int64(Length(H.PutKeys)), 'deny records exact key');
-    CheckEqual(Int64(1), Int64(Length(H.PutAlwaysKeys)),
-      'deny adds no prefix');
     CheckTrue(ApprovalStoreHas(EmptyApprovalStore, PrefixKey, Ok) = False,
       'store shape sanity');
   finally

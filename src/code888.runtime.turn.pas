@@ -444,17 +444,11 @@ begin
     else
       ConfirmReason := 'tool capability requires confirmation';
     ApproveKey := MakeApprovalKey(ACall.Name, string(ACall.Input));
-    { F-F：always 前缀键先行（仅 Exec 且前缀非空；命中即免问——用户已显式
-      always 沉淀；精确键仍优先，其次前缀；缺省行为不变）。 }
-    AlwaysHit := False;
-    if ACall.Name = TOOL_EXEC then
-    begin
-      AlwaysCmd := ExtractExecCommandLine(string(ACall.Input));
-      AlwaysKey := ExecAlwaysKey(AlwaysCmd);
-      if (AlwaysKey <> '') and FApproval.ApprovalHas(AlwaysKey, ApproveOk) then
-        AlwaysHit := True;
-    end;
-    if (not AlwaysHit) and FApproval.ApprovalHas(ApproveKey, ApproveOk) then
+    { F-F：精确键优先（拒接恒胜，fail-closed），其次 always 前缀
+      （仅 Exec 且前缀非空；前缀批准命中即免问直行——用户已显式 always
+      沉淀；前缀记拒绝即拒（防御性分支，沉淀路径只写 True）；
+      缺省行为不变）。 }
+    if FApproval.ApprovalHas(ApproveKey, ApproveOk) then
     begin
       if not ApproveOk then
       begin
@@ -462,9 +456,30 @@ begin
           MakeToolResultError(ACall.Id, esAuthorizing, 'user denied: ' + ACall.Name));
         Exit(False);
       end;
+      { 精确键批准 → 直行，无需问。 }
     end
-    else if (not AlwaysHit) and FApproval.HasConfirmCallback then
+    else
     begin
+      AlwaysHit := False;
+      if ACall.Name = TOOL_EXEC then
+      begin
+        AlwaysCmd := ExtractExecCommandLine(string(ACall.Input));
+        AlwaysKey := ExecAlwaysKey(AlwaysCmd);
+        if (AlwaysKey <> '') and FApproval.ApprovalHas(AlwaysKey, ApproveOk) then
+          AlwaysHit := True;
+      end;
+      if AlwaysHit then
+      begin
+        if not ApproveOk then
+        begin
+          APart := MakeToolResultPart(
+            MakeToolResultError(ACall.Id, esAuthorizing, 'user denied: ' + ACall.Name));
+          Exit(False);
+        end;
+        { 前缀批准 → 免问直行（下方执行，不经确认回调）。 }
+      end
+      else if FApproval.HasConfirmCallback then
+      begin
       ConfirmFeedback := '';
       ConfirmAlways := False;
       if not FApproval.ConfirmAsk(ACall.Name, ConfirmReason, ApproveOk,
@@ -510,12 +525,13 @@ begin
           EK_PLAN_APPROVED, PlanAuditPayload(ACall.Id, ACall.Name, '', True));
         FCtx.Session.AppendEvent(Ev);
       end;
-    end
+      end
     else
     begin
       APart := MakeToolResultPart(
         MakeToolResultError(ACall.Id, esAuthorizing, 'needs confirm: ' + ACall.Name));
       Exit(False);
+    end;
     end;
   end;
   AInvoke := RegistryFindInvoke(ACall.Name);
