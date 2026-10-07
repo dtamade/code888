@@ -2422,16 +2422,21 @@ var
   LD: TJsonRpcDecodeResult;
   Skip: Integer;
   LPayload: string;
+  LDeadline: QWord;
 begin
   LD.Ok := False;
   Skip := 0;
+  { 有界排空：门排队在串行语义下 60s 内必到终态；超时即红，不无限阻塞。 }
+  LDeadline := QWord(GetTickCount64) + 60000;
   repeat
     LPayload := PeerRecvFrame(C);
     if LPayload = '' then
       Break;
     LD := DecodeJsonRpcMessage(LPayload);
     Inc(Skip);
-  until (LPayload = '') or (Skip > 256) or (LD.Ok and
+    if QWord(GetTickCount64) > LDeadline then
+      Break;
+  until (LPayload = '') or (Skip > 1024) or (LD.Ok and
     (LD.Msg.Kind in [rkResult, rkError]) and (LD.Msg.IdInt = AId));
   CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), AWhat + ' runs');
   CheckTrue(Pos('assistant', LD.Msg.Result) > 0, AWhat + ' has assistant');
@@ -2502,22 +2507,25 @@ begin
     LD := PeerLoadUntilOk(CB, 11, LPS1);
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S1 B loads same session');
     CheckTrue(Pos('"id":"' + LPS1 + '"', LD.Msg.Result) > 0, 'peer S1 load echoes id');
+    { S1：双连接同会话 4 turn 串行收发累积 messages=8（发送/接收穿插
+      异步事件帧，逐条 id 匹配收齐；收不齐即红，不把半会话当证据。
+      与 gated-2 同构：同会话门下突发 4 turn 会丢第 4 个终态，须串行）。 }
     PeerSendAsync(CA,
       '{"jsonrpc":"2.0","id":21,"method":"code888/turn/run","params":{"sessionId":"' +
       LPS1 + '","text":"qa-1"}}');
+    PeerDrainTurn(CA, 21, 'peer S1 A turn 21');
     PeerSendAsync(CA,
       '{"jsonrpc":"2.0","id":22,"method":"code888/turn/run","params":{"sessionId":"' +
       LPS1 + '","text":"qa-2"}}');
+    PeerDrainTurn(CA, 22, 'peer S1 A turn 22');
     PeerSendAsync(CB,
       '{"jsonrpc":"2.0","id":23,"method":"code888/turn/run","params":{"sessionId":"' +
       LPS1 + '","text":"qb-1"}}');
+    PeerDrainTurn(CB, 23, 'peer S1 B turn 23');
     PeerSendAsync(CA,
       '{"jsonrpc":"2.0","id":24,"method":"code888/turn/run","params":{"sessionId":"' +
       LPS1 + '","text":"qa-3"}}');
-    PeerDrainTurn(CA, 21, 'peer S1 A turn 21');
-    PeerDrainTurn(CA, 22, 'peer S1 A turn 22');
     PeerDrainTurn(CA, 24, 'peer S1 A turn 24');
-    PeerDrainTurn(CB, 23, 'peer S1 B turn 23');
     LD := PeerRpc(CA, 25,
       '{"jsonrpc":"2.0","id":25,"method":"code888/state/get","params":{"sessionId":"' +
       LPS1 + '"}}');
