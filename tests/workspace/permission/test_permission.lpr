@@ -2166,6 +2166,31 @@ begin
   CheckTrue(IsEmptySandboxPolicy(Pol), 'deny strips both cols');
 end;
 
+{ F-F 审批前缀归一 + always 键（纯面；链式/空 fail-closed 不沉淀；
+  缺省精确匹配语义不受影响——此处只钉纯面，存储语义见 tools 套件）。 }
+procedure TestFApprovalPrefixAlways;
+var
+  Store: TApprovalStore;
+  Ok: Boolean;
+begin
+  CheckEqual('docker compose', ExecApprovalPrefix('docker compose up -d'), 'arity two-word');
+  CheckEqual('git push', ExecApprovalPrefix('git push origin main'), 'arity git verb');
+  CheckEqual('make', ExecApprovalPrefix('make -j12 test-tools'), 'arity single');
+  CheckEqual('cargo', ExecApprovalPrefix('cargo test --release'), 'arity unknown two-word falls back');
+  CheckEqual('', ExecApprovalPrefix('make -j && echo hi'), 'chain no sediment');
+  CheckEqual('', ExecApprovalPrefix(''), 'empty no sediment');
+  CheckEqual('', ExecApprovalPrefix('echo "unclosed'), 'unclosed no sediment');
+  CheckEqual('exec:docker compose', ExecAlwaysKey('docker compose up -d'), 'always key shape');
+  CheckEqual('', ExecAlwaysKey('a && b'), 'always chain empty');
+  CheckEqual('echo hello', ExtractExecCommandLine('{"command":"echo hello"}'), 'extract command');
+  CheckEqual('ls /tmp', ExtractExecCommandLine('{"cmd":"ls /tmp"}'), 'extract cmd fallback');
+  CheckEqual('', ExtractExecCommandLine('not json'), 'extract fail-closed');
+  Store := EmptyApprovalStore;
+  CheckTrue(ApprovalStorePutAlways(Store, 'exec:docker compose', True), 'always put');
+  CheckTrue(ApprovalStoreHas(Store, 'exec:docker compose', Ok) and Ok, 'always hit');
+  CheckFalse(ApprovalStoreHas(Store, 'exec:make', Ok), 'prefix miss');
+end;
+
 { K4 extends：基线跟纯映射、显式开关覆盖双向、空 Extends 透传；未知档名
   原样携带（core 侧 fail-closed，本单元不断言 core 解析） }
 procedure TestK4SandboxExtends;
@@ -2417,6 +2442,7 @@ begin
   T.Test('K12 ssrf literal intranet gate', @TestK12SsrfLiteral);
   T.Test('K1.1 unspecified warns', @TestK11UnspecifiedWarns);
   T.Test('K1.3a redact secrets', @TestK13aRedactSecrets);
+  T.Test('F approval prefix always (M14-L6 F-F)', @TestFApprovalPrefixAlways);
   if not T.Run then
     Halt(1);
 end.

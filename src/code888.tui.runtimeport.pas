@@ -146,10 +146,15 @@ type
     { B3a：confirm 应答（UI 线程；唤醒 worker；无待决 no-op）。
       B69：拒绝可附理由经 AFeedback 回传（''=无理由） }
     procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
+    { F-F：always 批准应答（UI 线程；同批准 + Always 置位；
+      拒绝/无待决恒 no-op，always 不沾拒绝路径）。 }
+    procedure AnswerConfirmAlways;
     { B3a：confirm 阻塞问询（turn 线程经 BridgeConfirmProc；True = 已应答。
+      F-F always 通道：AAlways=True = 用户显式 always（批准有效）。
       门测经本缝直驱问询路径，不得下沉 private） }
     function AskConfirm(const AToolName, AReason: string;
-      out AApproved: Boolean; out AFeedback: string): Boolean;
+      out AApproved: Boolean; out AFeedback: string;
+      out AAlways: Boolean): Boolean;
     { S24 会话 picker 数据：当前根下最近会话（只读磁盘；锁内短操作） }
     function ListRecent: TSessionMetaArray;
     { K62 picker 两段式删除出口：绑定中会话与 busy 拒绝；
@@ -371,13 +376,16 @@ end;
 { B3a confirm 回调（TRuntime 要求全局过程，不能是方法；threadvar 取桥，
   与 BridgeDelta 同模式）。nil 桥 → fail-closed 未应答（调用方按拒绝收尾） }
 function BridgeConfirmProc(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   AApproved := False;
   AFeedback := '';
+  AAlways := False;
   Result := False;
   if GBridge <> nil then
-    Result := GBridge.AskConfirm(AToolName, AReason, AApproved, AFeedback);
+    Result := GBridge.AskConfirm(AToolName, AReason, AApproved, AFeedback,
+      AAlways);
 end;
 
 procedure TurnTaskProc(AData: Pointer);
@@ -661,12 +669,13 @@ const
   kDestroyJoinTimeoutNs = 10000000000;
 
 function BridgeAwaitConfirm(ABridge: TRuntimeBridge; out AApproved: Boolean;
-  out AFeedback: string): Boolean;
+  out AFeedback: string; out AAlways: Boolean): Boolean;
 var
   LSliceMs, LElapsedMs: Int64;
 begin
   AApproved := False;
   AFeedback := '';
+  AAlways := False;
   Result := False;
   LSliceMs := kConfirmSliceInitMs;
   LElapsedMs := 0;
@@ -677,7 +686,8 @@ begin
     try
       if ABridge.FConfirm.Answered then
       begin
-        ConfirmTakeAnswer(ABridge.FConfirm, AApproved, AFeedback);
+        ConfirmTakeAnswerAlways(ABridge.FConfirm, AApproved, AFeedback,
+          AAlways);
         Result := True;
         Exit;
       end;
@@ -1355,12 +1365,15 @@ end;
   （防 Reset/解决竞态丢唤醒，Quit 先行即使事件未置位亦放行）；无堆分配、
   零拷贝（栈上标量 + 锁守卫复用）。
   二元取舍：codex 三档 approve/edit/deny、grok 全键盘三键超出既有
-  TConfirmCallback 二元契约，取 y/n 二元（opencode 二元同构）。 }
+  TConfirmCallback 二元契约，取 y/n 二元（opencode 二元同构）；
+  F-F always 由模态键经 AnswerConfirmAlways（见下）置位，不动二元主路。 }
 function TRuntimeBridge.AskConfirm(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   AApproved := False;
   AFeedback := '';
+  AAlways := False;
   Result := False;
   FLock.Acquire;
   try
@@ -1377,7 +1390,7 @@ begin
   finally
     FLock.Release;
   end;
-  Result := BridgeAwaitConfirm(Self, AApproved, AFeedback);
+  Result := BridgeAwaitConfirm(Self, AApproved, AFeedback, AAlways);
 end;
 
 function TRuntimeBridge.PollConfirm(out ATool, AReason: string): Boolean;
@@ -1398,6 +1411,24 @@ begin
     ResolvePendingConfirm(True, '')
   else
     ResolvePendingConfirm(False, AFeedback);
+end;
+
+procedure TRuntimeBridge.AnswerConfirmAlways;
+var
+  Had: Boolean;
+begin
+  { F-F：批准 + always 置位（B69 批准清空 feedback 规则保持；
+    无待决 no-op）。 }
+  if FLock = nil then
+    Exit;
+  FLock.Acquire;
+  try
+    Had := ConfirmResolve(FConfirm, True, '', True);
+    if Had and (FConfirmEvent <> nil) then
+      FConfirmEvent.SetEvent;
+  finally
+    FLock.Release;
+  end;
 end;
 
 procedure TRuntimeBridge.RequestStatus;

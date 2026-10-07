@@ -475,8 +475,13 @@ begin
     efComposerClear: FSession.ClearComposer;
     efAnswerConfirm:
       if FSnap <> nil then
-        FSnap.AnswerConfirm(E.Payload = 'approve',
-          code888.tui.session.state.SessionConfirmFeedbackOf(E.Payload))
+        { F-F：'approve-always' = 批准 + Always 置位（同形免问沉淀）；
+          其余沿旧二元形（'approve' 批准，否则拒绝）。 }
+        if E.Payload = 'approve-always' then
+          FSnap.AnswerConfirmAlways
+        else
+          FSnap.AnswerConfirm(E.Payload = 'approve',
+            code888.tui.session.state.SessionConfirmFeedbackOf(E.Payload))
       else
         Exit;
     efQuit:

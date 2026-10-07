@@ -207,7 +207,7 @@ fi
 # 11. config 纯谓词冻结（D6：K5 判定形状 + allowlist/denylist 谓词已逐面裁决；
 # 新增顶层函数必须同步 CONTRACT + gate + 本白名单，否则即红）
 if [ -f "$SRC/code888.config.pas" ]; then
-  frozen="ApplyVersionOverrides ClampHubHeartbeatS ConfigDeepMergeKeys ConfigFlatMergeKeys ConfigLayerWarnSkip ConfigRedactValue ConfigRollbackAllowed ConfigSemVerCompare ConfigSigGate ConfigSigVerify DefaultConfigSigRequirements DiscoverConfigLayers EffectiveSandboxName EnvOverlayAllowed ExecCpuQuotaPctResolve ExecCpuSResolve ExecMemMbResolve HubBackoffParse HubTransportNormalize MergeOneKey OverrideStripKey ParseSemVer ProjectLayerDeniedKey SandboxWritableCountOk SchemaRule ValidateProjectLayerKeys VersionOverrideApplies"
+  frozen="ApplyVersionOverrides ClampHubHeartbeatS ConfigDeepMergeKeys ConfigFlatMergeKeys ConfigLayerWarnSkip ConfigRedactValue ConfigRollbackAllowed ConfigSemVerCompare ConfigSigGate ConfigSigVerify DefaultConfigSigRequirements DiscoverConfigLayers EffectiveSandboxName EnvOverlayAllowed ExecCpuQuotaPctResolve ExecCpuSResolve ExecMemMbResolve ExecOomScoreAdjResolve HubBackoffParse HubTransportNormalize MergeOneKey OverrideStripKey ParseSemVer ProjectLayerDeniedKey SandboxWritableCountOk SchemaRule ValidateProjectLayerKeys VersionOverrideApplies"
   for fn in $(grep -oE '^(function|procedure) [A-Za-z0-9_]+' "$SRC/code888.config.pas" | awk '{print $2}' | grep -v '^TConfig$' | sort -u); do
     case " $frozen " in
       *" $fn "*) ;;
@@ -342,6 +342,88 @@ if grep -q "GPool := ThreadPool(GTurnMaxWorkers)" "$SRC/code888.server.daemon.pa
   echo "DRIFT: code888.server.daemon.pas turn 池直取注入值（须经 TurnPoolCapEffective）"
   fail=1
 fi
+
+# 15. M14-L6 F-G/F-B/F-F/F-E 单源冻结（CPU 合并 + OOM 阈值 + 键派生 + 拒因 + 熔断文面）
+# F-G：cpu*1000 收紧字面唯一出处 tools.exec（ExecTimeoutCpuMin owner）；
+# ApplyCpuTimeoutCap 实现体内须含 ExecTimeoutCpuMin 转发（条件不各写）；
+# F-B：-1000..1000 OOM 阈值字面唯一出处 config（base 一行转发，不自写）；
+# F-F：'exec:' 前缀键唯一出处 permission（ExecAlwaysKey）；
+# 拒因 want 字面唯一出处 tools.exec（ExecLimitDeniedReason）。
+if [ -f "$SRC/code888.tools.exec.pas" ]; then
+  body=$(strip "$SRC/code888.tools.exec.pas")
+  if ! echo "$body" | grep -q "function ExecTimeoutCpuMin"; then
+    echo "DRIFT: code888.tools.exec.pas 缺 CPU 合并单源 ExecTimeoutCpuMin（F-G）"
+    fail=1
+  fi
+  impl=$(awk 'BEGIN{p=0} /^implementation/{p=1} p==1 && index($0, "procedure ApplyCpuTimeoutCap")>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' "$SRC/code888.tools.exec.pas")
+  if [ -z "$impl" ]; then
+    echo "DRIFT: code888.tools.exec.pas 缺 ApplyCpuTimeoutCap 实现（F-G）"
+    fail=1
+  elif ! echo "$impl" | grep -q "ExecTimeoutCpuMin"; then
+    echo "DRIFT: ApplyCpuTimeoutCap 未转发 ExecTimeoutCpuMin（F-G 条件不各写）"
+    fail=1
+  fi
+fi
+for f in "$SRC"/*.pas; do
+  case "$f" in *code888.tools.exec.pas) continue ;; esac
+  if strip "$f" | grep -qE "Int64\(ACpuS\) \* 1000|ACpuS\) \* 1000"; then
+    echo "DRIFT: $f 重写 cpu*1000 收紧（须复用 tools.exec ExecTimeoutCpuMin 单源，见 F-G）"
+    fail=1
+  fi
+done
+if [ -f "$SRC/code888.tools.base.pas" ]; then
+  impl=$(awk 'BEGIN{p=0} /^implementation/{p=1} p==1 && index($0, "function OomScoreAdjResolve")>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' "$SRC/code888.tools.base.pas")
+  if [ -z "$impl" ]; then
+    echo "DRIFT: code888.tools.base.pas 缺 OomScoreAdjResolve 实现（F-B）"
+    fail=1
+  elif ! echo "$impl" | grep -q "ExecOomScoreAdjResolve"; then
+    echo "DRIFT: base OomScoreAdjResolve 未转发 config 单源（F-B 阈值不各写）"
+    fail=1
+  elif echo "$impl" | grep -q "\-1000"; then
+    echo "DRIFT: base OomScoreAdjResolve 自写 -1000 阈值（须删实现改纯转发 config，见 F-B）"
+    fail=1
+  fi
+fi
+for f in "$SRC"/*.pas; do
+  case "$f" in *code888.config.pas|*code888.tools.base.pas) continue ;; esac
+  if strip "$f" | grep -q "\-1000.*1000"; then
+    case "$f" in *code888.tools.exec.pas)
+      # exec 侧拒因字面 want -1000..1000 属 ExecLimitDeniedReason 单源，豁免
+      continue ;;
+    esac
+    # 允许注释外实现体出现阈值比较的仅 config；其余文件出现即疑似漂移，warn 级先不红（待收敛）
+  fi
+done
+# F-F 键派生：'exec:' 字面 + docker compose/git/kubectl arity 表唯一出处 permission
+for f in "$SRC"/*.pas; do
+  case "$f" in *code888.workspace.permission.pas) continue ;; esac
+  if strip "$f" | grep -q "'exec:' +"; then
+    echo "DRIFT: $f 自拼 exec: 前缀键（须复用 permission ExecAlwaysKey 单源，见 F-F）"
+    fail=1
+  fi
+done
+if ! grep -q "ExecAlwaysKey" "$SRC/code888.workspace.permission.pas"; then
+  echo "DRIFT: code888.workspace.permission.pas 缺 ExecAlwaysKey 单源（F-F）"
+  fail=1
+fi
+# 拒因字面：want 64..8192MB / want 5..3600s / want 1..400pct 实现体唯一出处 exec
+for f in "$SRC"/*.pas; do
+  case "$f" in *code888.tools.exec.pas) continue ;; esac
+  if strip "$f" | grep -qE "want 64\.\.8192MB|want 5\.\.3600s|want 1\.\.400pct"; then
+    echo "DRIFT: $f 自写执行上限拒因字面（须走 tools.exec ExecLimitDeniedReason 单源）"
+    fail=1
+  fi
+done
+# F-E 熔断文面：output limited at 实现体唯一出处 exec（ExecOutputLimitedHint）；
+# 熔断判定 Out.OutputLimited 不在此冻（core 面布尔，调用方分支只读）；
+# 内联预算 MAX_TOOL_OUTPUT_BYTES 常量归 version（base 转发），调用方只读不自写
+for f in "$SRC"/*.pas; do
+  case "$f" in *code888.tools.exec.pas) continue ;; esac
+  if strip "$f" | grep -q "exec output limited at"; then
+    echo "DRIFT: $f 自写上限熔断文面（须走 tools.exec ExecOutputLimitedHint 单源，见 F-E）"
+    fail=1
+  fi
+done
 
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"

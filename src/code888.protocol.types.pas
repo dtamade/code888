@@ -239,8 +239,11 @@ function MakeToolSpecCap(const AName, ADescription: string;
 { S10: 审批存储——session 级缓存已批准的决策（对照 codex ApprovalStore） }
 type
   TApprovalEntry = record
-    Key: string;         { <tool_name>:<raw_input_json> }
+    Key: string;         { <tool_name>:<raw_input_json> 精确键，或 F-F always 前缀键 }
     Approved: Boolean;
+    { F-F：always 沉淀标记（True=前缀键，False=精确键；缺省 False，精确匹配
+      语义不变；前缀键仅命中 ExecAlwaysKey 派生键）。 }
+    Always: Boolean;
   end;
   TApprovalStore = record
     Entries: array of TApprovalEntry;
@@ -251,13 +254,21 @@ function ApprovalStoreHas(const Store: TApprovalStore;
   const AKey: string; out AApproved: Boolean): Boolean;
 function ApprovalStorePut(var Store: TApprovalStore;
   const AKey: string; AApproved: Boolean): Boolean;
+{ F-F：always 沉淀 put（Always=True 记前缀键；4096 有界沿 server 审批注册表
+  同哲学——满则返回 False，调用方 fail-closed，不静默丢旧决）。 }
+function ApprovalStorePutAlways(var Store: TApprovalStore;
+  const AKey: string; AApproved: Boolean): Boolean;
 function EmptyApprovalStore: TApprovalStore;
 
 { S10: 审批回调——由上层提供，返回用户决策；B69 拒因通道：拒绝附理由
-  时经 AFeedback 回传（''=无理由；批准/静默实现恒置 ''） }
+  时经 AFeedback 回传（''=无理由；批准/静默实现恒置 ''）。
+  F-F always 通道：AAlways=True = 用户显式选择 always（同形免问沉淀，
+  仅批准时有效，拒绝时调用方忽略）；不支持 always 的生产者恒置 False，
+  缺省精确键行为不变（不静默升级）。 }
 type
   TConfirmCallback = function(const AToolName, AReason: string;
-    out AApproved: Boolean; out AFeedback: string): Boolean;
+    out AApproved: Boolean; out AFeedback: string;
+    out AAlways: Boolean): Boolean;
 
 function EmptyUsage: TTokenUsage;
 function EmptyBudget: TBudget;
@@ -405,6 +416,29 @@ begin
   SetLength(Store.Entries, N + 1);
   Store.Entries[N].Key := AKey;
   Store.Entries[N].Approved := AApproved;
+  Store.Entries[N].Always := False;
+  Result := True;
+end;
+
+{ F-F：always 沉淀（4096 有界；满则 False fail-closed）。 }
+function ApprovalStorePutAlways(var Store: TApprovalStore;
+  const AKey: string; AApproved: Boolean): Boolean;
+var
+  I, N: Integer;
+begin
+  for I := 0 to High(Store.Entries) do
+    if (Store.Entries[I].Key = AKey) and Store.Entries[I].Always then
+    begin
+      Store.Entries[I].Approved := AApproved;
+      Exit(True);
+    end;
+  if Length(Store.Entries) >= 4096 then
+    Exit(False);
+  N := Length(Store.Entries);
+  SetLength(Store.Entries, N + 1);
+  Store.Entries[N].Key := AKey;
+  Store.Entries[N].Approved := AApproved;
+  Store.Entries[N].Always := True;
   Result := True;
 end;
 

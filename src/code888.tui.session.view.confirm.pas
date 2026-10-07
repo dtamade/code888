@@ -63,7 +63,7 @@ end;
 
 function SessionViewConfirmActionRow: string;
 begin
-  Result := ' [y] 批准   [n] 拒绝(附理由) ';
+  Result := ' [y] 批准   [a] 总是允许   [n] 拒绝(附理由) ';
 end;
 
 function SessionViewConfirmDenyRow: string;

@@ -32,7 +32,7 @@ type
     ckoPass = 非 confirm 域或 Ctrl 穿透 → 落后续共享键路；
     ckoIgnore = 吞键零 effect；其余为唯一执行动作。 }
   TSessionConfirmKeyOp = (ckoPass, ckoIgnore, ckoAppendChar,
-    ckoBackspace, ckoSubmitDeny, ckoAbortDeny, ckoApprove,
+    ckoBackspace, ckoSubmitDeny, ckoAbortDeny, ckoApprove, ckoApproveAlways,
     ckoEnterFeedback, ckoDeny);
 
 { confirm 键路决策（const 装配/事件零拷贝只读；cap 字节上限调用方传入，
@@ -287,9 +287,12 @@ procedure SessionInputSlashMenuClose(var AState: TTuiState);
 function SessionInputSlashTabName(const AFilter: string; ASel: Integer;
   out AName: string): Boolean;
 { 确认应答发射（落答复已读 + 空 effect 早退 + efAnswerConfirm 装配；
-  与 EmitConfirmAnswer 旧内联逐字节一致；调用方随后 Exit）。 }
+  与 EmitConfirmAnswer 旧内联逐字节一致；调用方随后 Exit）。
+  F-F：AAlways 经载荷 'approve-always' 透出（解析单源见 state 侧）。 }
 function SessionInputEmitConfirmAnswer(var AConfirm: TSessionConfirmBox;
   AApproved: Boolean; out AEffects: array of TTuiEffect): Integer;
+function SessionInputEmitConfirmAnswerAlways(var AConfirm: TSessionConfirmBox;
+  out AEffects: array of TTuiEffect): Integer;
 { 拒绝理由提交（归一化 + 裸拒绝发射；AMaxLen=理由 cap；
   与 SubmitConfirmDeny 旧内联逐字节一致）。 }
 function SessionInputSubmitConfirmDeny(var AConfirm: TSessionConfirmBox;
@@ -435,6 +438,18 @@ begin
   Result := 1;
 end;
 
+function SessionInputEmitConfirmAnswerAlways(var AConfirm: TSessionConfirmBox;
+  out AEffects: array of TTuiEffect): Integer;
+begin
+  SessionConfirmBoxAnswer(AConfirm);
+  Result := 0;
+  if System.Length(AEffects) = 0 then
+    Exit;
+  AEffects[0].Kind := efAnswerConfirm;
+  AEffects[0].Payload := SessionConfirmAnswerPayloadAlways;
+  Result := 1;
+end;
+
 function SessionInputSubmitConfirmDeny(var AConfirm: TSessionConfirmBox;
   AMaxLen: Integer; out AEffects: array of TTuiEffect): Integer;
 begin
@@ -474,6 +489,9 @@ begin
     kcChar:
       if (AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y')) then
         Exit(ckoApprove)
+      else if (AEv.Ch = Ord('a')) or (AEv.Ch = Ord('A')) then
+        { F-F：always 批准（同形免问沉淀；显式用户选择，不静默升级） }
+        Exit(ckoApproveAlways)
       else if (AEv.Ch = Ord('n')) or (AEv.Ch = Ord('N')) then
         Exit(ckoEnterFeedback)
       else

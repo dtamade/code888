@@ -66,6 +66,8 @@ var
   DExecOk: Boolean;
   DQuota: Int64;
   DQuotaOk: Boolean;
+  DOom: Int64;
+  DOomOk: Boolean;
   DWritable: TStringArray;
 begin
   DAddr := '127.0.0.1';
@@ -156,6 +158,16 @@ begin
         ExecLimitDeniedReason('quota', DQuota, True));
       Exit(3);
     end;
+    { F-B：子进程 OOM 分数启动门（0=继承；界外 fail-closed；
+      文面走 tools.exec 单源，与 ToolExec 同字面）。 }
+    DOom := ACfg.GetInt('tools.exec_oom_score_adj', 0);
+    ExecOomScoreAdjResolve(DOom, DOomOk);
+    if not DOomOk then
+    begin
+      WriteLn(StdErr, 'error: server daemon ' +
+        ExecLimitDeniedReason('oom', DOom, True));
+      Exit(3);
+    end;
     { E-series T-E6：writable 条目上限 64（空=仅逻辑根；超限 fail-closed）。 }
     DWritable := ACfg.GetStrArray('tools.sandbox_writable');
     if not SandboxWritableCountOk(Length(DWritable)) then
@@ -165,6 +177,11 @@ begin
       Exit(3);
     end;
   end;
+  { F-H（G9）：启动快照行（上限生效值 + ram/cgroup/rlimit 真值；与 doctor
+    第 6 行同源同字面，diag 可查；ACfg=nil 走缺省，门已过故恒 Ok；
+    立即 Flush——daemon 常驻不再退出，缓冲输出无此即不可见）。 }
+  WriteLn(BuildDaemonLimitsSnapshotLine(ACfg));
+  Flush(Output);
   if RelayOutboundEnabled(DRelay.HubUrl) then
     WriteLn(StdErr, 'code888 daemon: relay outbound link ' + DRelay.HubUrl +
       ' tenant=' + DRelay.Tenant);

@@ -63,10 +63,14 @@ type
     function AcquireCtx: TToolContext;
     function HasConfirm: Boolean;
     function AskConfirm(const AName, AReason: string;
-      out AApproved: Boolean; out AFeedback: string): Boolean;
+      out AApproved: Boolean; out AFeedback: string;
+      out AAlways: Boolean): Boolean;
     function ApprovalHas(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
+    { F-F：always 前缀键沉淀（窄桥自宿主共享面取）。 }
+    function ApprovalPutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     function GetRestart: TRuntimeRestartCallback;
     function NowStr: string;
   end;
@@ -79,9 +83,13 @@ type
     function ApprovalHas(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
+    { F-F：always 前缀键沉淀（窄桥自宿主共享面取）。 }
+    function ApprovalPutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     function HasConfirm: Boolean;
     function AskConfirm(const AName, AReason: string;
-      out AApproved: Boolean; out AFeedback: string): Boolean;
+      out AApproved: Boolean; out AFeedback: string;
+      out AAlways: Boolean): Boolean;
     procedure InjectCtx;
     function AcquireCtx: TToolContext;
     function FinishText(const AReason: string): Boolean;
@@ -164,10 +172,14 @@ type
       const APayload: string): THookFireResult;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
-      out AApproved: Boolean; out AFeedback: string): Boolean;
+      out AApproved: Boolean; out AFeedback: string;
+      out AAlways: Boolean): Boolean;
     function ApprovalCheck(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovePut(const AKey: string; AApproved: Boolean);
+    { F-F：always 前缀键沉淀（TRuntimeSubagentHost 薄转发 FOps）。 }
+    function ApprovePutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     procedure AuditPlanDecision(const ACallId, AToolName: string;
       AApproved: Boolean; const AFeedback: string);
     function MaxToolRounds: Integer;
@@ -240,9 +252,13 @@ type
     function ApprovalHas(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
+    { F-F：always 前缀键沉淀（TRuntimeTurnHost 薄转发 FOps）。 }
+    function ApprovalPutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
-      out AApproved: Boolean; out AFeedback: string): Boolean;
+      out AApproved: Boolean; out AFeedback: string;
+      out AAlways: Boolean): Boolean;
     procedure InjectToolContext;
     function AcquireToolCtx: TToolContext;
     function AcquireExecCtx: TExecCtx;
@@ -816,9 +832,11 @@ begin
 end;
 
 function TRuntimeSubagentHost.ConfirmAsk(const AName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
-  Result := FOps.AskConfirm(AName, AReason, AApproved, AFeedback);
+  AAlways := False;
+  Result := FOps.AskConfirm(AName, AReason, AApproved, AFeedback, AAlways);
 end;
 
 function TRuntimeSubagentHost.ApprovalCheck(const AKey: string;
@@ -831,6 +849,12 @@ procedure TRuntimeSubagentHost.ApprovePut(const AKey: string;
   AApproved: Boolean);
 begin
   FOps.ApprovalPut(AKey, AApproved);
+end;
+
+function TRuntimeSubagentHost.ApprovePutAlways(const AKey: string;
+  AApproved: Boolean): Boolean;
+begin
+  Result := FOps.ApprovalPutAlways(AKey, AApproved);
 end;
 
 procedure TRuntimeSubagentHost.AuditPlanDecision(const ACallId, AToolName: string;
@@ -929,15 +953,23 @@ begin
   FOps.ApprovalPut(AKey, AApproved);
 end;
 
+function TRuntimeTurnHost.ApprovalPutAlways(const AKey: string;
+  AApproved: Boolean): Boolean;
+begin
+  Result := FOps.ApprovalPutAlways(AKey, AApproved);
+end;
+
 function TRuntimeTurnHost.HasConfirmCallback: Boolean;
 begin
   Result := FOps.HasConfirm;
 end;
 
 function TRuntimeTurnHost.ConfirmAsk(const AName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
-  Result := FOps.AskConfirm(AName, AReason, AApproved, AFeedback);
+  AAlways := False;
+  Result := FOps.AskConfirm(AName, AReason, AApproved, AFeedback, AAlways);
 end;
 
 procedure TRuntimeTurnHost.InjectToolContext;

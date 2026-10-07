@@ -1423,6 +1423,17 @@ begin
   CheckTrue(Ok, 'quota in range ok');
   CheckFalse(ExecCpuQuotaPctResolve(401, Ok) = 401, 'quota over rejected');
   CheckFalse(Ok, 'quota over not ok');
+  { F-B：子进程 OOM 分数三态（0=继承 / 界内分数 / 界外拒）。 }
+  CheckEqual(Int64(0), ExecOomScoreAdjResolve(0, Ok), 'oom zero inherit');
+  CheckTrue(Ok, 'oom zero ok');
+  CheckEqual(Int64(500), ExecOomScoreAdjResolve(500, Ok), 'oom in range');
+  CheckTrue(Ok, 'oom in range ok');
+  CheckEqual(Int64(-200), ExecOomScoreAdjResolve(-200, Ok), 'oom negative in range');
+  CheckTrue(Ok, 'oom negative ok');
+  CheckFalse(ExecOomScoreAdjResolve(1001, Ok) = 1001, 'oom over rejected');
+  CheckFalse(Ok, 'oom over not ok');
+  CheckFalse(ExecOomScoreAdjResolve(-1001, Ok) = -1001, 'oom under rejected');
+  CheckFalse(Ok, 'oom under not ok');
   { E-series T-E6：有效沙箱名纯映射（未配 + 可用→workspace；未配 + 缺席→none）。 }
   CheckEqual('workspace', EffectiveSandboxName('', True), 'empty plus bwrap');
   CheckEqual('workspace', EffectiveSandboxName('none', True), 'none plus bwrap');

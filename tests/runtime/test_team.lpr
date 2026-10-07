@@ -39,6 +39,7 @@ uses
   code888.tools,
   code888.tools.base,
   code888.tools.errors,
+  code888.tools.registry,
   code888.tools.truncate,
   code888.workspace.permission;
 
@@ -158,10 +159,13 @@ type
       const APayload: string): THookFireResult;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
-      out AApproved: Boolean; out AFeedback: string): Boolean;
+      out AApproved: Boolean; out AFeedback: string;
+      out AAlways: Boolean): Boolean;
     function ApprovalCheck(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovePut(const AKey: string; AApproved: Boolean);
+    function ApprovePutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     procedure AuditPlanDecision(const ACallId, AToolName: string;
       AApproved: Boolean; const AFeedback: string);
     function MaxToolRounds: Integer;
@@ -322,9 +326,10 @@ begin
 end;
 
 function TOomRecHost.ConfirmAsk(const AName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
-  Result := FBase.ConfirmAsk(AName, AReason, AApproved, AFeedback);
+  Result := FBase.ConfirmAsk(AName, AReason, AApproved, AFeedback, AAlways);
 end;
 
 function TOomRecHost.ApprovalCheck(const AKey: string;
@@ -336,6 +341,12 @@ end;
 procedure TOomRecHost.ApprovePut(const AKey: string; AApproved: Boolean);
 begin
   FBase.ApprovePut(AKey, AApproved);
+end;
+
+function TOomRecHost.ApprovePutAlways(const AKey: string;
+  AApproved: Boolean): Boolean;
+begin
+  Result := FBase.ApprovePutAlways(AKey, AApproved);
 end;
 
 procedure TOomRecHost.AuditPlanDecision(const ACallId, AToolName: string;
@@ -613,6 +624,94 @@ begin
 end;
 
 { ── team 调度 ───────────────────────────────────────────────────────────── }
+
+{ F-F always 沉淀闭环（子代理直驱 SubagentAuthorizeCall 真路径。
+  宿主存储面：TFakeSubHost 经 PutKeys/PutAlwaysKeys 回放已沉淀键
+  （ApprovalCheck 命中即免问，与 TOpsShared.ApprovalStoreHas 同语义）；
+  Decision 经真实 Decide 产出，确认规则走 MakePermRule 单源。
+  隔离：自建 TToolRegistry（CreateToolRegistry），不碰全局注册表
+  （MakeHost 的 ListToolSpecs 全局面零干扰；生产 RunSubagentOpts
+  经 FindToolSpec 全局读，本测试只直驱 AuthorizeCall）。 }
+procedure TestSubagentAlwaysSettles;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  Call, Call2: TToolCall;
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec, Dec2: TPermissionDecision;
+  Part: TPart;
+  Ok: Boolean;
+  PrefixKey: string;
+  Reg: TToolRegistry;
+  RegErr: string;
+  CallsBefore: Integer;
+begin
+  H := MakeHost(fmToolThenText);
+  HostRef := H; { interface guard: refcount owns H }
+  try
+    { F-F：always 沉淀闭环走 authorize 真路径——Decision 由真实 Decide
+      对 workspace 档 + confirm 规则产出（与生产 RunSubagentOpts 同判定），
+      不手写 NeedConfirm。 }
+    H.ScriptApprove := True;
+    H.ScriptAlways := True;
+    H.ScriptConfirm := True;
+    Call := MakeToolCall('call_always', TOOL_EXEC,
+      TOwnedJson('{"command":"docker compose up -d"}'), tsPending);
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterPhase3ToolsTo(Reg), 'register phase3 to registry');
+      CheckTrue(RequireToolSpec(Reg, TOOL_EXEC, Spec, RegErr),
+        'exec spec from registry: ' + RegErr);
+    finally
+      Reg.Free;
+    end;
+    Ctx := DefaultPermissionContext;
+    Ctx.Profile := ppWorkspace;
+    Ctx.CallInput := '{"command":"docker compose up -d"}';
+    SetLength(Ctx.ExecAllowlist, 1);
+    Ctx.ExecAllowlist[0] := 'docker';
+    SetLength(Ctx.Rules, 1);
+    Ctx.Rules[0] := MakePermRule('', 'docker compose *', prdConfirm);
+    Dec := Decide(Spec, Ctx);
+    CheckTrue(Dec.Allowed and Dec.NeedConfirm, 'real Decide allows+confirms');
+    CheckFalse(SubagentAuthorizeCall(HostRef, Call, Spec, Dec, Part),
+      'first call authorized, not decided');
+    PrefixKey := ExecAlwaysKey('docker compose up -d');
+    CheckTrue(PrefixKey <> '', 'prefix key derives');
+    CheckEqual(Int64(1), Int64(Length(H.PutKeys)), 'exact key settled');
+    CheckEqual(Int64(1), Int64(Length(H.PutAlwaysKeys)), 'prefix key settled');
+    CheckEqual(PrefixKey, H.PutAlwaysKeys[0], 'prefix key shape');
+    { 第二同形调用（异参同前缀）：脚本改拒绝但通道仍在——前缀命中免问直行，
+      确认回调零复调（ConfirmCalls 不增），精确键不增（免问故不重记）。 }
+    Call2 := MakeToolCall('call_always2', TOOL_EXEC,
+      TOwnedJson('{"command":"docker compose down"}'), tsPending);
+    Ctx.CallInput := '{"command":"docker compose down"}';
+    Dec2 := Decide(Spec, Ctx);
+    CheckTrue(Dec2.Allowed and Dec2.NeedConfirm, 'real Decide2 allows+confirms');
+    CheckEqual(ExecAlwaysKey('docker compose down'), PrefixKey, 'same shape prefix');
+    H.ScriptApprove := False;
+    H.ScriptAlways := False;
+    CallsBefore := H.ConfirmCalls;
+    CheckFalse(SubagentAuthorizeCall(HostRef, Call2, Spec, Dec2, Part),
+      'second same-shape authorized without re-prompt');
+    CheckEqual(Int64(CallsBefore), Int64(H.ConfirmCalls), 'prefix hit asks nothing');
+    CheckEqual(Int64(1), Int64(Length(H.PutKeys)), 'no exact rewrite on bypass');
+    CheckEqual(Int64(1), Int64(Length(H.PutAlwaysKeys)),
+      'no prefix rewrite on bypass');
+    { 防御性分支可达性：前缀记拒绝即拒（沉淀路径只写 True，生产不可达；
+      此处经测试注入面 DenyAlways 直验 fail-closed 语义）。 }
+    H.DenyAlways(PrefixKey);
+    CheckTrue(SubagentAuthorizeCall(HostRef, Call2, Spec, Dec2, Part),
+      'prefix deny decides');
+    CheckTrue(Pos('user denied: Exec', Part.ToolResult.Error) > 0,
+      'prefix deny surfaces, got=' + Copy(Part.ToolResult.Error, 1, 80));
+    CheckTrue(ApprovalStoreHas(EmptyApprovalStore, PrefixKey, Ok) = False,
+      'store shape sanity');
+  finally
+    ClearTools;
+  end;
+end;
 
 function MakeTeam(out H: TFakeSubHost; out G: TTeamIdGen;
   out R: TSubagentRegistry; AMode: TFakeMode; AWorkers: Integer
@@ -999,11 +1098,13 @@ var
   TeamConfirmCount: Integer;
 
 function TeamConfirmHandler(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   Inc(TeamConfirmCount);
   AApproved := True;
   AFeedback := '';
+  AAlways := False;
   Result := True;
 end;
 
@@ -1856,6 +1957,7 @@ begin
   T.Test('team pool default shared (Q-T2)', @TestTeamPoolDefaultShared);
   T.Test('team wait bounded (Q-T5)', @TestTeamWaitBounded);
   T.Test('team destroy releases registry entry', @TestTeamDestroyReleasesRegistryEntry);
+  T.Test('subagent always settles prefix (M14-L6 F-F)', @TestSubagentAlwaysSettles);
   T.Test('turn fan-out two agents', @TestTurnFanout);
   T.Test('turn mixed batch serial', @TestTurnMixedSerial);
   T.Test('K5.3 registry hammer', @TestK53RegistryHammer);

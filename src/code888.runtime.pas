@@ -189,9 +189,10 @@ function AgentStateToStr(const S: TAgentState): string;
 
 { config profile 键 → 档位 }
 function PermissionProfileFromConfig(const ACfg: TConfig): TPermissionProfile;
-{ headless plan 自动批准 }
+{ headless plan 自动批准（F-F always 通道：恒 False，不沉淀） }
 function AutoApprovePlanCallback(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 
 { config 值 → 档位 }
 function ParseSandboxMode(const AValue: string): TSandboxMode;
@@ -461,10 +462,12 @@ end;
 
 
 function AutoApprovePlanCallback(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   AApproved := AToolName = TOOL_PLAN;
   AFeedback := '';
+  AAlways := False;
   Result := True;
 end;
 

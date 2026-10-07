@@ -56,6 +56,9 @@ type
 
 { 从 Exec 输入提取命令主名：首 token；含路径时取 base。空输入 → '' }
 function ExecCommandPrincipal(const Input: string): string;
+{ F-F：同引号感知分词取前两段（principal + 次 token；未闭合引号 → 空数组，
+  与 Principal 的 fail-closed 同语义；路径段取 base，与 Principal 一致）。 }
+function ExecCommandTokens(const Input: string): TStringArray;
 
 { D-Deep8（刀 43）: git 命令解析（纯函数，无 IO）——风险分级 + -C 目标词法链。
   与 GitCommandRisk 同分类逻辑；额外产出 CTarget：所有子命令前 -C 操作数按
@@ -136,6 +139,68 @@ begin
     Result := PathBase(Cur)
   else
     Result := Cur;
+end;
+
+{ F-F：与 Principal 同分词器取前两段（次段同样剥引号/取 base；链式符号
+  不在此判定——调用方先 HasCommandChain fail-closed）。 }
+function ExecCommandTokens(const Input: string): TStringArray;
+var
+  S, Cur, Tok: string;
+  I: Integer;
+  InS, InD: Boolean;
+  Toks: TStringArray;
+
+  procedure Flush;
+  begin
+    if Cur = '' then
+      Exit;
+    Tok := Cur;
+    Cur := '';
+    if (Pos('/', Tok) > 0) or (Pos('\', Tok) > 0) then
+      Tok := PathBase(Tok);
+    SetLength(Toks, Length(Toks) + 1);
+    Toks[High(Toks)] := Tok;
+  end;
+begin
+  Result := nil;
+  Toks := nil;
+  S := Trim(Input);
+  if S = '' then
+    Exit;
+  InS := False;
+  InD := False;
+  Cur := '';
+  for I := 1 to Length(S) do
+  begin
+    if InS then
+    begin
+      if S[I] = '''' then
+        InS := False
+      else
+        Cur := Cur + S[I];
+    end
+    else if InD then
+    begin
+      if S[I] = '"' then
+        InD := False
+      else
+        Cur := Cur + S[I];
+    end
+    else if S[I] = '''' then
+      InS := True
+    else if S[I] = '"' then
+      InD := True
+    else if S[I] in [' ', #9, #10, #13] then
+      Flush
+    else
+      Cur := Cur + S[I];
+  end;
+  if InS or InD then
+    Exit(nil);
+  Flush;
+  if Length(Toks) > 2 then
+    SetLength(Toks, 2);
+  Result := Toks;
 end;
 
 { grok SAFE_GIT_SUBCOMMANDS 21 个只读查询动词（单一真源；新增只读动词在此登记）：

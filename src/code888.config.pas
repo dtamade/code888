@@ -146,6 +146,10 @@ function ExecCpuSResolve(V: Int64; out AOk: Boolean): Int64;
   显式 1..400（百分，100=1 核）界内，余者 False 由调用方启动拒；
   本程只做 schema + resolve + doctor 展示，core 强制见 T-E7/E9）。 }
 function ExecCpuQuotaPctResolve(V: Int64; out AOk: Boolean): Int64;
+{ F-B 子进程 OOM 分级纯判定（0=继承不写子进程 oom_score_adj；显式
+  -1000..1000 界内，余者 False 由调用方 pre-spawn 拒；引擎自保 -200
+  由启动链一次调用，不经此判定）。 }
+function ExecOomScoreAdjResolve(V: Int64; out AOk: Boolean): Int64;
 { E-series T-E5/T-E6：有效沙箱名纯映射（无 IO；可用性由调用方注入已探测值，
   纯面不探测——启动路径 1 次探测，turn 热路径零探测）。
   未配（''/none）+ 可用 → 'workspace'（机会性收紧，T-E6）；
@@ -387,6 +391,20 @@ begin
     Exit(0);
   end;
   AOk := (V >= 1) and (V <= 400);
+  if AOk then
+    Exit(V);
+  Result := 0;
+end;
+
+function ExecOomScoreAdjResolve(V: Int64; out AOk: Boolean): Int64;
+begin
+  { 0=继承：合法且为最常用态（缺省），不写子进程分数。 }
+  if V = 0 then
+  begin
+    AOk := True;
+    Exit(0);
+  end;
+  AOk := (V >= -1000) and (V <= 1000);
   if AOk then
     Exit(V);
   Result := 0;

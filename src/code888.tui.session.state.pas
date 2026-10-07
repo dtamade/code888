@@ -408,9 +408,11 @@ procedure SessionConfirmBoxNormalize(var ABox: TSessionConfirmBox;
 function SessionConfirmDenyNormalize(const AFeedback: string;
   ACapBytes: Integer): string;
 { B3a confirm 应答载荷装配（approve → 'approve'；有理由 → 'deny'#10'理由'；
-  空理由 → 'deny'）。 }
+  空理由 → 'deny'）。
+  F-F：always 批准载荷（'approve-always'；loop 侧译为批准 + Always 置位）。 }
 function SessionConfirmAnswerPayload(AApproved: Boolean;
   const AFeedback: string): string;
+function SessionConfirmAnswerPayloadAlways: string;
 { K83 状态行文本组装（RenderStatusLine 消费 + 门测直测面；值语义输入）。
   刀 40：slmOff 由调用方先判（本函数只拼 builtin 段集）；K83：RetryNote
   次前插段（非空即显示，无独立时钟）；刀 50：CopyHint 最显著位
@@ -1175,6 +1177,11 @@ begin
   if AFeedback <> '' then
     Exit('deny' + #10 + AFeedback);
   Result := 'deny';
+end;
+
+function SessionConfirmAnswerPayloadAlways: string;
+begin
+  Result := 'approve-always';
 end;
 
 function SessionStatusPreviewText(const AMode: TStatusLineMode;

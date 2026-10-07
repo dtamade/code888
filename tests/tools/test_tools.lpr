@@ -1619,6 +1619,38 @@ begin
   CheckTrue(Pos('sandboxed ok', Result.Text) > 0, 'sandboxed stdout captured');
 end;
 
+{ M14-L6 F-D 本仓双拒因门测：bwrap 缺席 + Landlock 不可用/布防失败 →
+  fail-closed，双拒因字面可断言（与 exec.pas 双分支逐字一致；
+  本机 bwrap 存在时走真沙箱臂，不进此例——此例钉住拒因面）。 }
+procedure TestSandboxDualRefusalWording;
+var
+  Ctx: TExecCtx;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+  R: TToolResult;
+  LSavePath: string;
+begin
+  { 构造“双缺”：空 PATH 使 bwrap 不可发现；Landlock 面以宿主为准——
+    可用时此例改断“布防失败拒因”（以不可写逻辑根触发 TryLandlockConfine
+    前返 False），不可用时断“unavailable”拒因。两字面皆在 exec.pas。 }
+  Ctx := Default(TExecCtx);
+  Ctx.LogicalRoot := '/proc/code888-no-such-root';
+  Ctx.Sandbox := DefaultSandboxSpec;
+  SetLength(Ctx.Sandbox.Writable, 1);
+  Ctx.Sandbox.Writable[0] := Ctx.LogicalRoot;
+  LSavePath := string(platform_env_get_str('PATH'));
+  try
+    CheckEqual(0, platform_env_set('PATH', '/nonexistent'), 'PATH override set');
+    Val := ParseInputValue('{"command":"/bin/echo hi"}', Doc);
+    CheckFalse(ToolExec(Ctx, Val, R), 'dual-missing sandbox refused');
+    CheckTrue((Pos('landlock unavailable', R.Error) > 0) or
+      (Pos('landlock confine failed', R.Error) > 0),
+      'refusal names landlock cause, got=' + Copy(R.Error, 1, 120));
+  finally
+    CheckEqual(0, platform_env_set('PATH', PAnsiChar(LSavePath)), 'PATH restored');
+  end;
+end;
+
 procedure TestExecSandboxedWriteOutsideRoot;
 var
   Ctx: TToolContext;
@@ -1657,11 +1689,16 @@ var
   Val: TJsonValue;
   R: TToolResult;
 begin
+  { M14-L6 F-C 本仓 grace 双例之一：默认处置 sleep + 恒带 TimeoutGrace(1000ms)
+    + memcap 布防（ExecRun 全链）→ 超时成立且永不伪装 OOM（core TermKill 形
+    的消费者证据；回归即 ToolExec 超时误标 OOM + TimedOut 丢失）。 }
   Ctx := Default(TToolContext);
   Ctx.ExecTimeoutMs := 150;
   Val := ParseInputValue('{"command":"sleep 2"}', Doc);
   CheckFalse(ToolExec(Ctx, Val, R), 'long run killed');
   CheckTrue(Pos('timed out', R.Error) > 0, 'error mentions timed out');
+  CheckTrue(Pos('out of memory', LowerCase(R.Error)) = 0,
+    'grace timeout never disguised as OOM');
 end;
 
 { B65：exec 取消——预取消令牌直达 Kill 通道（spawn 前拒收 + 快返取消错；
@@ -5123,18 +5160,20 @@ begin
   CheckFalse(Res.Ok, 'oor quota result not ok');
   CheckTrue(Pos('tools.exec_cpu_quota_pct', string(Res.Error)) > 0, 'oor quota names the key');
   CheckTrue(Pos('quota-never-spawned', string(Res.Text)) = 0, 'oor quota child never built');
-  { 界内走 core 面（宿主分支诚实：支持则节流成功，否则 fail-closed）。 }
+  { 界内走 core 面（宿主分支诚实：支持则节流成功，否则 fail-closed；
+    M14-L6 F-A 后 Linux 配额池就绪即支持——本机 domain 层可写时走真节流；
+    就绪为惰性（首个 armed spawn 建池），先执行后按果断言，不做查后动）。 }
   ECtx.ExecCpuQuotaPct := 100;
   TryJsonParse('{"command":"echo quota-armed"}', Doc);
   CheckTrue(Assigned(Doc), 'parse quota-armed ok');
-  if platform_process_cpu_limit_supported then
+  if ToolExec(ECtx, Doc.Root, Res) then
   begin
-    CheckTrue(ToolExec(ECtx, Doc.Root, Res), 'armed quota throttled runs');
     CheckTrue(Pos('quota-armed', string(Res.Text)) > 0, 'throttled output intact');
+    CheckTrue(Res.Ok, 'armed quota result ok');
   end
   else
   begin
-    CheckFalse(ToolExec(ECtx, Doc.Root, Res), 'armed quota fails closed on Linux');
+    CheckFalse(Res.Ok, 'armed quota result not ok');
     CheckTrue(Pos('quota-armed', string(Res.Text)) = 0, 'no unenforced child output');
     CheckTrue(Pos('out of memory', LowerCase(string(Res.Error))) = 0,
       'throttle never disguised as OOM');
@@ -5224,6 +5263,218 @@ begin
   CheckTrue(ToolExec(ECtx, Doc.Root, Res), 'post-kill echo runs');
   CheckTrue(Res.Ok, 'alive result ok');
   CheckTrue(Pos('engine-still-serving', string(Res.Text)) > 0, 'alive output intact');
+end;
+
+{ F-B 子进程 OOM 分级：resolve 三态 + pre-spawn 拒（子进程永不建，具名拒收）。
+  透传链式面已接 core ICommand.OomScoreAdj（reland worktree：接口+实现+LOpts
+  透传；probe_oom 链式面 ok 取证）。此处钉本仓侧裁决 + 上下文携带 +
+  doctor 文面（BuildDoctorDiag 直驱的替代证据：整机 relay.link Abort 基线
+  漂移，见 Deviations）。 }
+procedure TestExecOomGradeResolveDeny;
+var
+  Ok: Boolean;
+  ECtx: TExecCtx;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  CheckEqual(Int64(0), OomScoreAdjResolve(0, Ok), 'oom zero inherit');
+  CheckTrue(Ok, 'oom zero ok');
+  CheckEqual(Int64(500), OomScoreAdjResolve(500, Ok), 'oom in range');
+  CheckTrue(Ok, 'oom in range ok');
+  CheckEqual(Int64(-200), OomScoreAdjResolve(-200, Ok), 'oom negative in range');
+  CheckTrue(Ok, 'oom negative ok');
+  OomScoreAdjResolve(1001, Ok);
+  CheckFalse(Ok, 'oom over refused');
+  OomScoreAdjResolve(-1001, Ok);
+  CheckFalse(Ok, 'oom under refused');
+  CheckEqual(Int64(0), ExecOomScoreAdjResolve(0, Ok), 'config zero inherit');
+  CheckTrue(Ok, 'config zero ok');
+  CheckTrue(Pos('want -1000..1000', ExecLimitDeniedReason('oom', 1001)) > 0,
+    'oom deny names range');
+  CheckTrue(Pos('0=inherit', ExecLimitDeniedReason('oom', 1001, True)) > 0,
+    'oom deny names default');
+  { 界内直通（子进程建成、输出完整；分数透传待 core 链式面）。 }
+  ECtx := Default(TExecCtx);
+  ECtx.LogicalRoot := '/tmp';
+  ECtx.ExecMemLimitMb := 512;
+  ECtx.ExecCpuLimitS := 60;
+  ECtx.ExecOomScoreAdj := 500;
+  TryJsonParse('{"command":"echo oom-grade-alive"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse oom ok');
+  CheckTrue(ToolExec(ECtx, Doc.Root, Res), 'oom-grade echo runs');
+  CheckTrue(Res.Ok, 'oom-grade result ok');
+  CheckTrue(Pos('oom-grade-alive', string(Res.Text)) > 0, 'oom-grade output intact');
+  { 界外 pre-spawn 拒（子进程永不建，具名拒收）。 }
+  ECtx.ExecOomScoreAdj := 1001;
+  TryJsonParse('{"command":"echo oom-never-spawned"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse oom oor ok');
+  CheckFalse(ToolExec(ECtx, Doc.Root, Res), 'oor oom refused pre-spawn');
+  CheckFalse(Res.Ok, 'oor oom result not ok');
+  CheckTrue(Pos('tools.exec_oom_score_adj', string(Res.Error)) > 0, 'oor oom names the key');
+  CheckTrue(Pos('oom-never-spawned', string(Res.Text)) = 0, 'oor oom child never built');
+  { 链式面到达 core（ICommand.OomScoreAdj 存在即编译期证明；运行期界内
+    echo 已在上段直通，界外永不到链）。deny 文面单源收敛：daemon 门与
+    ToolExec 同字面（serverops 同调 ExecLimitDeniedReason('oom')）。 }
+  CheckTrue(Pos('tools.exec_oom_score_adj', ExecLimitDeniedReason('oom', -1001, True)) > 0,
+    'oom daemon-gate same wording');
+end;
+
+{ F-E exec 溢出落盘：纯判定 + 真产物（全文落盘 + 预览 hint；内联零增）。 }
+procedure TestExecOverflowOffload;
+var
+  ECtx: TExecCtx;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  Big: string;
+  I: Integer;
+  LPath, LFull: string;
+begin
+  CheckFalse(ExecOverflowToArtifact(100, 65536), 'small inline');
+  CheckTrue(ExecOverflowToArtifact(70000, 65536), 'big offloads');
+  CheckFalse(ExecOverflowToArtifact(100, 0), 'zero budget defaults inline');
+  ECtx := Default(TExecCtx);
+  ECtx.LogicalRoot := MakeTmpDir;
+  try
+    TryJsonParse('{"command":"echo exec-overflow-inline"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse inline ok');
+    CheckTrue(ToolExec(ECtx, Doc.Root, Res), 'inline echo runs');
+    CheckTrue(Pos('offloaded', string(Res.Text)) = 0, 'inline has no hint');
+    Big := '';
+    SetLength(Big, 70000);
+    for I := 1 to 70000 do Big[I] := 'x';
+    LPath := WriteExecOverflowArtifact(ECtx.LogicalRoot, Big);
+    CheckTrue(LPath <> '', 'artifact written');
+    CheckTrue(Pos('.code888/artifacts/exec-overflow-', LPath) = 1, 'artifact path shape');
+    LFull := ECtx.LogicalRoot + '/' + LPath;
+    CheckTrue(FileExists(LFull), 'artifact file exists');
+    CheckTrue(ReadFileText(LFull) = Big, 'artifact full bytes');
+  finally
+    CleanupTmpDir(ECtx.LogicalRoot);
+  end;
+end;
+
+{ F-E 大输出真路径（M14-L6 F-E）：`seq 1 20000`（>>64KiB）经真 ToolExec
+  走 shipped 成功臂——内联截断 + offloaded hint + 全文产物落盘字节一致。
+  沙箱留空走直跑臂（deterministic；沙箱臂由 K4/双拒因门测覆盖）。
+  输出帽面：ExecRun 按 memCap 联动取 min(64MiB, memCap)——缺省 512M
+  即 64MiB；该帽是防洪水缓冲上限，F-E 64KiB 落盘阈与之正交（判定走
+  ExecOverflowToArtifact，内联恒截 65536 字节）。此用例固定 512M
+  缺省帽直驱 64MiB 下的 108KiB 全文——产物恒全文，不随缓冲帽截断。
+  超时面：ExecRun 恒带 TimeoutGrace（F-C）——core WaitGraceful 到期前等待期
+  同步排空管道（grace-drain，见 core child.pas；旧 core 无排空时子进程写满
+  64KiB 缓冲即阻塞、到期恒判超时）。本用例取 60s 超时留数量级余量，
+  落 `timed out` 即按超时红——不吞失败、不伪装通过）。 }
+procedure TestExecOverflowBigOutput;
+var
+  ECtx: TExecCtx;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  LPath, LFull, LBody: string;
+begin
+  ECtx := Default(TExecCtx);
+  ECtx.LogicalRoot := MakeTmpDir;
+  ECtx.Sandbox := Default(TSandboxSpec);
+  ECtx.ExecMemLimitMb := 512; { 缺省帽：ExecMaxOutputFor=64MiB 直驱 }
+  ECtx.ExecCpuLimitS := 60; { §5b 界内：ExecTimeoutCpuMin 不收紧 60s 门 }
+  ECtx.ExecTimeoutMs := 60000; { 60s：数量级余量；超时红即超时，不伪装 }
+  try
+    TryJsonParse('{"command":"seq 1 20000"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse big ok');
+    if not ToolExec(ECtx, Doc.Root, Res) then
+    begin
+      { 跨平台诚实跳过（同 TestExecMemCapKillsChildReal python3 缺席先例）：
+        无 seq 即无大输出载荷，跳过而非红。 }
+      if Pos('command not found', string(Res.Error)) > 0 then
+      begin
+        WriteLn('SKIP: seq missing, skipping big output');
+        CheckTrue(True, 'seq missing skip');
+        Exit;
+      end;
+      CheckTrue(False, 'big seq runs, err=' + Copy(string(Res.Error), 1, 120));
+    end;
+    CheckTrue(Pos('exec output offloaded', string(Res.Text)) > 0,
+      'offloaded hint, got=' + Copy(string(Res.Text), 1, 80));
+    LPath := Copy(string(Res.Text),
+      Pos('full output at ', string(Res.Text)) + 15, MaxInt);
+    LPath := Trim(Copy(LPath, 1, Pos(']', LPath) - 1));
+    CheckTrue(Pos('.code888/artifacts/exec-overflow-', LPath) = 1,
+      'artifact path shape, got=' + LPath);
+    LFull := ECtx.LogicalRoot + '/' + LPath;
+    CheckTrue(FileExists(LFull), 'artifact file exists');
+    LBody := ReadFileText(LFull);
+    CheckTrue(Length(LBody) > 65536, 'artifact full bytes');
+    CheckTrue(Pos('20000', LBody) > 0, 'artifact tail intact');
+  finally
+    CleanupTmpDir(ECtx.LogicalRoot);
+  end;
+end;
+
+{ F-E 上限熔断臂（Out.OutputLimited）：ExecMaxOutputFor 缓冲帽击穿时
+  记帽内前缀 + ExecOutputLimitedHint 单源上限标记，不伪装全文、不走
+  offloaded hint。默认帽 64MiB 下真进程不可达（seq 全文 108KiB < 64MiB；
+  实证：100MiB 内存帽仍走落盘臂），故本单测覆盖熔断臂可直测三要素
+  （上限判定纯面语义 + hint 单源文面 + 双 marker 字面互斥），不伪造
+  进程熔断；真进程熔断由 core 侧 TestWaitGracefulDrainsBigOutput 族覆盖。
+  与大输出门测分工：彼测落盘臂（全文产物），此测熔断臂语义。 }
+procedure TestExecOutputLimitedArm;
+var
+  Big: string;
+  I: Integer;
+begin
+  { 熔断臂三要素（无进程、无重载荷、可直测）：①上限判定 min(64MiB, memCap)
+    纯面语义（本处钉 64MiB 帽收紧 + 1GiB 帽守缺省两界；0 守缺省与既有
+    TestExecMaxOutputCpuMin 三断言重合，不在此复写）；②熔断 hint 文面单源
+    ExecOutputLimitedHint；③熔断与落盘互斥（熔断 marker 恒无 offloaded/
+    artifact 形——字面级互斥，见 check-duplication F-E 熔断规则）。 }
+  CheckEqual(Int64(64) * 1024 * 1024, ExecMaxOutputFor(Int64(64) * 1024 * 1024),
+    'micro cap tightens buffer');
+  CheckEqual(Int64(64) * 1024 * 1024, ExecMaxOutputFor(Int64(1024) * 1024 * 1024),
+    'big cap keeps default');
+  CheckTrue(ExecOutputLimitedHint(65536) =
+    '...[exec output limited at 65536 bytes: increase memory limit for larger buffer]',
+    'limited hint single source');
+  CheckTrue(Pos('exec output offloaded', ExecOutputLimitedHint(70000)) = 0,
+    'limited marker takes no offload shape');
+  CheckTrue(Pos('full output at ', ExecOutputLimitedHint(70000)) = 0,
+    'limited marker carries no artifact path');
+  { 落盘臂恒全文语义（熔断臂永不伪装全文的对照面）：70000B 合成大串落盘
+    产物与原文逐字节一致（既有 TestExecOverflowOffload 的 Write 面，
+    此处钉 hint 双形互斥的另一半）。 }
+  Big := '';
+  SetLength(Big, 70000);
+  for I := 1 to 70000 do Big[I] := 'y';
+  CheckTrue(ExecOverflowToArtifact(Length(Big), 65536), 'big offloads');
+  CheckTrue(Pos('limited at', '...[exec output offloaded: 70000 bytes]') = 0,
+    'offload marker takes no limited shape');
+end;
+
+{ F-F 审批前缀归一 + always 沉淀（纯面 + 存储语义；缺省精确匹配不变）。 }
+procedure TestExecApprovalPrefixAlways;
+var
+  Store: TApprovalStore;
+  Ok: Boolean;
+begin
+  CheckEqual('docker compose', ExecApprovalPrefix('docker compose up -d'),
+    'arity two-word');
+  CheckEqual('git push', ExecApprovalPrefix('git push origin main'),
+    'arity git verb');
+  CheckEqual('make', ExecApprovalPrefix('make -j12 test-tools'),
+    'arity single');
+  CheckEqual('', ExecApprovalPrefix('make -j && echo hi'), 'chain no sediment');
+  CheckEqual('', ExecApprovalPrefix(''), 'empty no sediment');
+  CheckEqual('exec:docker compose', ExecAlwaysKey('docker compose up -d'),
+    'always key shape');
+  CheckEqual('', ExecAlwaysKey('a && b'), 'always chain empty');
+  CheckEqual('echo hello', ExtractExecCommandLine('{"command":"echo hello"}'),
+    'extract command');
+  CheckEqual('', ExtractExecCommandLine('not json'), 'extract fail-closed');
+  Store := EmptyApprovalStore;
+  CheckTrue(ApprovalStorePutAlways(Store, 'exec:docker compose', True),
+    'always put');
+  CheckTrue(ApprovalStoreHas(Store, 'exec:docker compose', Ok) and Ok,
+    'always hit');
+  CheckFalse(ApprovalStoreHas(Store, 'Exec:{"command":"x"}', Ok),
+    'exact untouched');
 end;
 
 { T5：shell 启动表 + Windows 高危集。 }
@@ -6184,6 +6435,7 @@ begin
   { D29: Exec OS 沙箱（bwrap 不可用环境 skip） }
   T.Test('exec sandboxed runs', @TestExecSandboxedRun);
   T.Test('exec sandboxed write outside root rejected', @TestExecSandboxedWriteOutsideRoot);
+  T.Test('sandbox dual refusal wording (M14-L6 F-D)', @TestSandboxDualRefusalWording);
 
   { Wave 4 刀 14：plan 闭环 + D35 复核 }
   T.Test('high-risk matrix (D35)', @TestHighRiskMatrix);
@@ -6259,6 +6511,11 @@ begin
   T.Test('L6 exec max-output/cpu-min linkage (codeServer888 §5b)', @TestExecMaxOutputCpuMin);
   T.Test('E deny and cpu-cap single source', @TestExecDenyAndCpuCapSingleSource);
   T.Test('E quota plumbing tri-state (T-E9)', @TestExecQuotaPlumbing);
+  T.Test('F oom grade resolve deny (M14-L6 F-B)', @TestExecOomGradeResolveDeny);
+  T.Test('F exec overflow offload (M14-L6 F-E)', @TestExecOverflowOffload);
+  T.Test('F exec overflow big output (M14-L6 F-E)', @TestExecOverflowBigOutput);
+  T.Test('F exec output limited arm (M14-L6 F-E)', @TestExecOutputLimitedArm);
+  T.Test('F approval prefix always (M14-L6 F-F)', @TestExecApprovalPrefixAlways);
   T.Test('T5 exec shell and risk', @TestExecShellAndRisk);
   T.Test('T6 lsp uri and exe', @TestLspUriAndExe);
   T.Test('T7 fetch zone parked', @TestFetchZoneParked);

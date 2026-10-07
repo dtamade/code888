@@ -144,6 +144,20 @@ type
     TokUsed: Int64;
     TokLimit: Int64;
     ConfirmCalls: Integer;
+    { F-F always 测试面：脚本化批准 + always 标志 + 沉淀键记录 +
+      可读存储回放（ApprovalCheck 命中 PutKeys/PutAlwaysKeys 即免问，
+      与 TOpsShared.ApprovalStoreHas 同语义，缺省 False 拒绝）；
+      确认通道开关 ScriptConfirm 与批准值正交（生产 HasConfirm 以
+      Assigned(FConfirm) 判在位，批准值由回调返回；旧假面缺省关闭）。 }
+    ScriptApprove: Boolean;
+    ScriptAlways: Boolean;
+    ScriptConfirm: Boolean;
+    PutKeys: TStringArray;
+    PutAlwaysKeys: TStringArray;
+    { F-F 前缀拒因注入（防御性分支可达面：生产沉淀路径只写 True；
+      此处经测试面直写拒绝态，ApprovalCheck 回放 False 命中，
+      与 ApprovalStoreHas 有值+False 同语义）。 }
+    DenyAlwaysKeys: TStringArray;
     RetryNotes: Integer;
     constructor Create(AMode: TFakeMode);
     function ChatComplete(const AMessages: TMessageArray;
@@ -172,10 +186,15 @@ type
       const APayload: string): THookFireResult;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
-      out AApproved: Boolean; out AFeedback: string): Boolean;
+      out AApproved: Boolean; out AFeedback: string;
+      out AAlways: Boolean): Boolean;
     function ApprovalCheck(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovePut(const AKey: string; AApproved: Boolean);
+    { F-F 前缀拒因注入（防御性分支测试面，见字段注记）。 }
+    procedure DenyAlways(const AKey: string);
+    function ApprovePutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     procedure AuditPlanDecision(const ACallId, AToolName: string;
       AApproved: Boolean; const AFeedback: string);
     function MaxToolRounds: Integer;
@@ -371,11 +390,12 @@ end;
 
 function TFakeSubHost.HasConfirmCallback: Boolean;
 begin
-  Result := False;
+  Result := ScriptConfirm;
 end;
 
 function TFakeSubHost.ConfirmAsk(const AName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   FMu.Acquire;
   try
@@ -383,20 +403,65 @@ begin
   finally
     FMu.Release;
   end;
-  AApproved := False;
-  AFeedback := 'fake: no confirm';
+  { F-F：脚本化批准（缺省沿旧假失败语义；脚本开时按脚本批准 + always）。 }
+  AApproved := ScriptApprove;
+  if ScriptApprove then
+    AFeedback := ''
+  else
+    AFeedback := 'fake: no confirm';
+  AAlways := ScriptApprove and ScriptAlways;
   Result := True;
 end;
 
 function TFakeSubHost.ApprovalCheck(const AKey: string;
   out AApproved: Boolean): Boolean;
+var
+  I: Integer;
 begin
+  { F-F：存储回放——精确键与前缀键任一命中即免问（批准态回放；
+    拒绝态条目不存在：拒绝不沉淀，见 AuthorizeCall 调用点；
+    DenyAlwaysKeys 为防御性分支测试面（前缀记拒绝即拒），
+    命中回放 False（与 ApprovalStoreHas 有值+False 同语义）。 }
+  for I := 0 to High(DenyAlwaysKeys) do
+    if DenyAlwaysKeys[I] = AKey then
+    begin
+      AApproved := False;
+      Exit(True);
+    end;
+  for I := 0 to High(PutKeys) do
+    if PutKeys[I] = AKey then
+    begin
+      AApproved := True;
+      Exit(True);
+    end;
+  for I := 0 to High(PutAlwaysKeys) do
+    if PutAlwaysKeys[I] = AKey then
+    begin
+      AApproved := True;
+      Exit(True);
+    end;
   AApproved := False;
   Result := False;
 end;
 
+procedure TFakeSubHost.DenyAlways(const AKey: string);
+begin
+  SetLength(DenyAlwaysKeys, Length(DenyAlwaysKeys) + 1);
+  DenyAlwaysKeys[High(DenyAlwaysKeys)] := AKey;
+end;
+
 procedure TFakeSubHost.ApprovePut(const AKey: string; AApproved: Boolean);
 begin
+  SetLength(PutKeys, Length(PutKeys) + 1);
+  PutKeys[High(PutKeys)] := AKey;
+end;
+
+function TFakeSubHost.ApprovePutAlways(const AKey: string;
+  AApproved: Boolean): Boolean;
+begin
+  SetLength(PutAlwaysKeys, Length(PutAlwaysKeys) + 1);
+  PutAlwaysKeys[High(PutAlwaysKeys)] := AKey;
+  Result := True;
 end;
 
 procedure TFakeSubHost.AuditPlanDecision(const ACallId, AToolName: string;

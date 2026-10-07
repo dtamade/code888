@@ -24,5 +24,17 @@ origin=https://github.com/dtamade/nextPas.git
 # + spawn_opts.CpuQuotaPct + cpu_limit_supported；Win Job 真布防，Linux-cgroup
 # 委托列后继；隔离 worktree 已验（deep 38/38）后 FF 合流，他人 tui.canvas.view
 # 脏改动原样保留零重叠；本仓 T-E9 已消费）。
-rev=4141c800b4dc5ca0378a57d35cc07db05e2ba3f9
-date=2026-10-05
+# 2026-10-07 跟到 core main 合流点 17124ed986（m14l6-reland 合入 main：
+# reland 4 + F-A 配额池 + F-C grace/TermKill + F-D Landlock + F-B/F-H doc/v1
+# + CONTRACT 2.27 + 关联回补 http/thread/tui；他人 tui.canvas.view 脏改动
+# 原样保留零重叠；合流后 deep 45/0 + sandbox ALL PASS + procinfo 10/0 +
+# thread 24/0 全 heaptrc OK）。
+# 2026-10-07 grace-drain 跟进（90906875df，为 17124ed986 的快进后继：
+# WaitGraceful 到期前等待期 + 宽限循环同步排空管道（DrainPipePair 1ms 切片，
+# FMaxOutput 熔断直达收尸记 Limited 不伪装超时）；code888 F-E 真路径门测
+# `seq 1 20000` 在旧 core 下恒烧超时（108894B 于 65536B 管道缓冲冻结至
+# TERM），新 core 下 2ms 收尸全文；隔离 worktree deep 46/0（含新增
+# TestWaitGracefulDrainsBigOutput）heaptrc 0 后 FF 合流；他人 tui.canvas.view
+# 脏改动原样保留零重叠）。
+rev=90906875df9c46aaae537009993ecd9d63fb00c1
+date=2026-10-07

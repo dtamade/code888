@@ -136,10 +136,14 @@ type
       ToolExec 侧经 Resolve 缺省，零行为漂移。
       E-series T-E9：尾部 +1 配额字段（0=关不布防；1..400 界内；判定走 config
       ExecCpuQuotaPctResolve 单源 + ToolExec pre-spawn 双执行；旧 ppu 重编
-      以 check-modules 绿为准）。 }
+      以 check-modules 绿为准）。
+      F-B 子进程 OOM 分级：尾部 +1 OOM 分数字段（0=继承不写；-1000..1000
+      界内显式写子进程 oom_score_adj；判定走 OomScoreAdjResolve 单源，
+      界外 pre-spawn 拒；引擎自保 -200 由启动链一次调用，不经此字段）。 }
     ExecMemLimitMb: Int64;
     ExecCpuLimitS: Int64;
     ExecCpuQuotaPct: Int32;
+    ExecOomScoreAdj: Int32;
   end;
 
   { P1-B2 胖 context 拆窄：Net 切片（联网域窄记录）。
@@ -188,10 +192,17 @@ function ToolGitStatusKindToStr(K: TToolGitStatusKind): string;
 
 { 窄切片转换（单源；零拷贝：const 入参引用 + 引用计数直接赋值，无 Copy/堆分配；
   异常路径无：纯 record 装配不抛）。旧 TToolContext 本轮仅 deprecated 转发，
-  下一轮删除，调用方经本组迁移（归属：Exec 侧→TExecCtx，Net 侧→TNetCtx）。 }
+  下一轮删除，调用方经本组迁移（归属：Exec 侧→TExecCtx，Net 侧→TNetCtx）。
+  F-B：窄片尾部三键恒零（旧胖签名冻结不进 §5b 两键 + 配额 + OOM 分数），
+  ToolExec 侧经 Resolve 走缺省；逐字段拷贝避免 record 布局假设。 }
 function ExecCtxFromToolCtx(const ACtx: TToolContext): TExecCtx;
 function NetCtxFromToolCtx(const ACtx: TToolContext): TNetCtx;
 function ToolCtxFromSlices(const AExec: TExecCtx; const ANet: TNetCtx): TToolContext;
+{ F-B 子进程 OOM 分级纯判定单源（0=继承不写；显式 -1000..1000 界内；
+  余者 False 由调用方 pre-spawn 拒；阈值字面唯一出处是 config 侧
+  `ExecOomScoreAdjResolve`——本单元一行转发（base→config 朝内），
+  调用方经 base 侧收敛）。 }
+function OomScoreAdjResolve(V: Int64; out AOk: Boolean): Int64;
 { 窄 emit（nil 安全 no-op；与 tools.pas EmitToolProgress/EmitStreamChunk 同语义） }
 procedure EmitExecProgress(const ACtx: TExecCtx; AKind: TToolProgressKind;
   const AToolName, AMsg: string; APercent: Integer = -1);
@@ -221,6 +232,9 @@ const
   MAX_PLAN_CONTENT = CODE888_PLAN_MAX_CHARS;
 
 implementation
+
+uses
+  code888.config;
 
 function ExecCtxFromToolCtx(const ACtx: TToolContext): TExecCtx;
 begin
@@ -298,6 +312,13 @@ begin
     tgskConflicted: Result := 'conflicted';
     tgskIgnored: Result := 'ignored';
   end;
+end;
+
+{ F-B：纯判定位——阈值字面唯一出处是 config.ExecOomScoreAdjResolve；
+  base 叶一行转发，保持叶内聚且阈值单源（base→config 朝内，见 check-modules）。 }
+function OomScoreAdjResolve(V: Int64; out AOk: Boolean): Int64;
+begin
+  Result := code888.config.ExecOomScoreAdjResolve(V, AOk);
 end;
 
 end.

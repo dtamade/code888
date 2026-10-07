@@ -20,6 +20,7 @@ uses
   nextpas.core.path,
   nextpas.core.json,
   nextpas.core.json.value,
+  nextpas.core.json.types,
   nextpas.core.process.sandbox,
   nextpas.core.text.conv,
   nextpas.core.text.compare,
@@ -205,6 +206,16 @@ function IsProtectedMetadataPath(const APath: string;
 
 { 从 Exec 输入提取命令主名：首 token；含路径时取 base。空输入 → '' }
 function ExecCommandPrincipal(const Input: string): string; inline;
+{ F-F 审批前缀归一纯面（opencode BashArity 最长前缀胜形，Pascal 纯面）：
+  `docker compose up -d` → `docker compose`（arity 表命中），余者 principal；
+  链式/空输入 → ''（调用方 fail-closed，不沉淀）。阈值表见实现节唯一出处。 }
+function ExecApprovalPrefix(const Input: string): string;
+{ F-F always 沉淀键：'exec:<prefix>'（prefix=ExecApprovalPrefix；空 prefix
+  即 ''，调用方不沉淀）。精确键仍走 protocol.MakeApprovalKey（缺省保守不变）。 }
+function ExecAlwaysKey(const Input: string): string;
+{ F-F：从工具输入 JSON 文本取 command/cmd 字段（ToolExec 同语义：
+  command 优先，cmd 回退，缺失即 ''；解析失败即 '' fail-closed）。 }
+function ExtractExecCommandLine(const AInputJson: string): string;
 { 从 CallInput（URL 或 JSON 文本）提取 host；失败 → '' }
 function NetHostFromInput(const CallInput: string): string;
 { 从 CallInput 提取 scheme/host/port 三元组；失败 → Host='' }
@@ -677,6 +688,80 @@ end;
 function ExecCommandPrincipal(const Input: string): string; inline;
 begin
   Result := code888.workspace.permission.gitrisk.ExecCommandPrincipal(Input);
+end;
+
+{ F-F：arity 表唯一出处（opencode arity.ts 最长前缀胜；Pascal 纯面）。
+  两段式命令的第一段+第二段整体命中才归一（如 'docker compose'≠'docker run'）；
+  单段命令（make/go/cargo…）取 principal 本身；未知两段取首段（保守，不误合）。 }
+function ExecArityPrefix(const AFirst, ASecond: string): string;
+var
+  F, S: string;
+begin
+  F := LowerCase(AFirst);
+  S := LowerCase(ASecond);
+  if (F = 'docker') and (S = 'compose') then Exit('docker compose');
+  if (F = 'git') and ((S = 'clone') or (S = 'push') or (S = 'pull') or
+    (S = 'checkout') or (S = 'reset') or (S = 'clean')) then
+    Exit('git ' + S);
+  if (F = 'kubectl') and ((S = 'exec') or (S = 'delete') or (S = 'apply')) then
+    Exit('kubectl ' + S);
+  Result := AFirst;
+end;
+
+function ExecApprovalPrefix(const Input: string): string;
+var
+  Toks: TStringArray;
+  P1, P2: string;
+begin
+  Result := '';
+  if HasCommandChain(Input) then
+    Exit;
+  P1 := ExecCommandPrincipal(Input);
+  if P1 = '' then
+    Exit;
+  Toks := code888.workspace.permission.gitrisk.ExecCommandTokens(Input);
+  P2 := '';
+  if Length(Toks) > 1 then
+    P2 := Toks[1];
+  Result := ExecArityPrefix(P1, P2);
+end;
+
+function ExecAlwaysKey(const Input: string): string;
+var
+  P: string;
+begin
+  P := ExecApprovalPrefix(Input);
+  if P = '' then
+    Exit('');
+  Result := 'exec:' + LowerCase(P);
+end;
+
+{ F-F：command/cmd 双键与 ToolExec 一致（exec.pas:444-452 同语义）；
+  JSON 解析失败/非对象/空命令即 ''（调用方不沉淀，精确键仍走）。 }
+function ExtractExecCommandLine(const AInputJson: string): string;
+var
+  Doc: IJsonDocument;
+  V: TJsonValue;
+begin
+  Result := '';
+  try
+    if not TryJsonParse(AInputJson, Doc) then
+      Exit;
+    if not Assigned(Doc) then
+      Exit;
+    V := Doc.Root.ObjectGet('command');
+    if V.IsValid and (V.Kind = jnkString) then
+      Result := V.AsStr.ToString;
+    if Result = '' then
+    begin
+      V := Doc.Root.ObjectGet('cmd');
+      if V.IsValid and (V.Kind = jnkString) then
+        Result := V.AsStr.ToString;
+    end;
+  except
+    on E: TObject do
+      Result := '';
+  end;
 end;
 
 { ---- D-Deep8: git 风险门（锚 grok exec_risk.rs + codex #39524） ---- }

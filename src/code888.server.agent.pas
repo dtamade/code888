@@ -439,9 +439,11 @@ function AgentServerFreedCount: Int64;
 procedure AgentStatInternalError;
 function AgentInternalErrorCount: Int64;
 
-{ M12 S5: 默认审批——只读工具自动放行（非交互 server 语义） }
+{ M12 S5: 默认审批——只读工具自动放行（非交互 server 语义；
+  F-F always 通道：server 无 always 键，恒 False） }
 function DefaultServerConfirm(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 
 { M12 S10: 注入单文件截断（32 KB 上限 + 截断标记） }
 function TruncateInjectText(const AText: string): string;
@@ -3571,14 +3573,18 @@ begin
     GAgentNotifier.HandleHook(ACtx);
 end;
 
-{ 默认审批：只读工具自动放行，其余拒绝（非交互 server 语义） }
+{ 默认审批：只读工具自动放行，其余拒绝（非交互 server 语义；
+  F-F always 通道：server 无 always 键，恒 False）。 }
 function DefaultServerConfirm(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 var
   Spec: TToolSpec;
 begin
   AFeedback := '';
   AApproved := False;
+  AAlways := False;
+  AAlways := False;
   { B3b：plan 提案 headless 放行（无外部副作用；TUI 走模态批准） }
   if AToolName = TOOL_PLAN then
     AApproved := True

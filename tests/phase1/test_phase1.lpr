@@ -1259,6 +1259,68 @@ begin
   end;
 end;
 
+{ F-H（G9）：daemon 启动快照行与 doctor 第 6 行同源同字面（单源钉死） }
+procedure TestDaemonLimitsSnapshotLine;
+const
+  SNAP_PREFIX = 'code888 daemon: limits ';
+var
+  Line: string;
+  CfgPath: string;
+  Cfg: TConfig;
+  Diag: TDiagItemArray;
+begin
+  Line := BuildDaemonLimitsSnapshotLine(nil);
+  CheckTrue(Pos(SNAP_PREFIX, Line) = 1, 'snapshot prefix');
+  CheckTrue(Pos('exec_mem=512MB', Line) > 0, 'snapshot mem default');
+  CheckTrue(Pos('exec_cpu=60s', Line) > 0, 'snapshot cpu default');
+  CheckTrue(Pos('exec_cpu_quota=0pct', Line) > 0, 'snapshot quota default');
+  CheckTrue(Pos('exec_oom=0', Line) > 0, 'snapshot oom default');
+  CheckTrue(Pos('kernel=', Line) > 0, 'snapshot kernel state');
+  CheckTrue(Pos('sandbox=', Line) > 0, 'snapshot sandbox');
+  CheckTrue(Pos('ram=', Line) > 0, 'snapshot ram');
+  CheckTrue(Pos('(defaults)', Line) > 0, 'snapshot nil marks defaults');
+  { 同源同字面：去前缀即 doctor 第 6 行 Detail }
+  Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64', '/nonexistent-cwd-64');
+  CheckEqual(Diag[5].Detail, Copy(Line, Length(SNAP_PREFIX) + 1, Length(Line)),
+    'snapshot matches doctor row 6');
+  { 代表性配置同值透出 }
+  CfgPath := PathJoinN([CfgBase(), 'daemon-snapshot.toml']);
+  MkdirAll(PathDir(CfgPath), PermDirDefault);
+  WriteFileText(CfgPath,
+    '[tools]' + #10 +
+    'exec_mem_limit_mb = 1024' + #10 +
+    'exec_cpu_limit_s = 120' + #10 +
+    'exec_cpu_quota_pct = 200' + #10 +
+    'exec_oom_score_adj = 500' + #10, PermDefault);
+  Cfg := TConfig.Create(CfgPath);
+  try
+    Line := BuildDaemonLimitsSnapshotLine(Cfg);
+    CheckTrue(Pos('exec_mem=1024MB', Line) > 0, 'snapshot mem surfaces');
+    CheckTrue(Pos('exec_cpu=120s', Line) > 0, 'snapshot cpu surfaces');
+    CheckTrue(Pos('exec_cpu_quota=200pct', Line) > 0, 'snapshot quota surfaces');
+    CheckTrue(Pos('exec_oom=500', Line) > 0, 'snapshot oom surfaces');
+    Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64',
+      '/nonexistent-cwd-64', Cfg);
+    CheckEqual(Diag[5].Detail, Copy(Line, Length(SNAP_PREFIX) + 1, Length(Line)),
+      'snapshot matches doctor row 6 configured');
+  finally
+    Cfg.Free;
+  end;
+  { 越界同标 invalid }
+  CfgPath := PathJoinN([CfgBase(), 'daemon-snapshot-bad.toml']);
+  WriteFileText(CfgPath,
+    '[tools]' + #10 +
+    'exec_oom_score_adj = 1001' + #10, PermDefault);
+  Cfg := TConfig.Create(CfgPath);
+  try
+    Line := BuildDaemonLimitsSnapshotLine(Cfg);
+    CheckTrue(Pos('(invalid:', Line) > 0, 'snapshot invalid marked');
+    CheckTrue(Pos('exec_oom', Line) > 0, 'snapshot oom flagged');
+  finally
+    Cfg.Free;
+  end;
+end;
+
 { B77: doctor 行文案——fail 只给严重项，非严重缺失走 warn（B64 狼来了延续） }
 procedure TestCliDoctorRowText;
 var
@@ -1455,7 +1517,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(47, Length(S), 'schema 47 keys (39 + L6 hub5/exec2 + E quota1)');
+  CheckEqual(48, Length(S), 'schema 48 keys (39 + L6 hub5/exec2 + E quota1 + F-B oom1)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -1470,11 +1532,12 @@ begin
       Inc(AllowedCount);
     end;
   CheckEqual(7, ClosedCount, 'seven closed keys');
-  CheckEqual(40, AllowedCount, 'forty allowed keys (32 + L6 hub5/exec2 + E quota1)');
+  CheckEqual(41, AllowedCount, 'forty-one allowed keys (32 + L6 hub5/exec2 + E quota1 + F-B oom1)');
 end;
 
 { === L6 codeServer888：七键 schema 面（存在性 + 钳制 + 枚举 + 计数 46） ===
-  E-series T-E5：八键（+ CPU 配额 tools.exec_cpu_quota_pct，计数 47）。 }
+  E-series T-E5：八键（+ CPU 配额 tools.exec_cpu_quota_pct，计数 47）。
+  M14-L6 F-B：九键（+ 子进程 OOM 分数 tools.exec_oom_score_adj，计数 48）。 }
 procedure TestHubExecSchemaKeys;
 var
   S: TConfigSchema;
@@ -1490,7 +1553,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(47, Length(S), 'eight keys in schema');
+  CheckEqual(48, Length(S), 'nine keys in schema (F-B oom1)');
   CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');
   CheckEqual(4, Length(FindRule('hub.transport').Enum), 'transport enum four');
   CheckEqual('auto', FindRule('hub.transport').Enum[0], 'transport default first');
@@ -1501,6 +1564,8 @@ begin
   CheckEqual(Int64(3600), FindRule('tools.exec_cpu_limit_s').Max, 'cpu max');
   CheckEqual(Int64(0), FindRule('tools.exec_cpu_quota_pct').Min, 'quota min off');
   CheckEqual(Int64(400), FindRule('tools.exec_cpu_quota_pct').Max, 'quota max');
+  CheckEqual(Int64(-1000), FindRule('tools.exec_oom_score_adj').Min, 'oom min (F-B)');
+  CheckEqual(Int64(1000), FindRule('tools.exec_oom_score_adj').Max, 'oom max (F-B)');
   Found := 0;
   for I := 0 to High(S) do
     if (LowerCase(S[I].Key) = 'hub.enabled') or
@@ -3524,12 +3589,14 @@ var
   S32Feedback: string;
 
 function S32ConfirmHandler(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   Inc(S32ConfirmCount);
   S32LastToolName := AToolName;
   AApproved := S32ConfirmResult;
   AFeedback := S32Feedback;
+  AAlways := False;
   Result := True;
 end;
 
@@ -4009,7 +4076,8 @@ begin
 end;
 
 function B85ConfirmHandler(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   Inc(B85ConfirmN);
   { B87: 仅 plan 可配回调失败（run_agent 恒放行，否则主路先塌） }
@@ -4019,10 +4087,12 @@ begin
   begin
     AApproved := True;
     AFeedback := '';
+    AAlways := False;
   end
   else
   begin
     AApproved := B85PlanApproved;
+    AAlways := False;
     if B85PlanApproved then
       AFeedback := ''
     else
@@ -4388,23 +4458,56 @@ var
   S10LastToolName: string;
   S10LastReason: string;
   S10ConfirmResult: Boolean;
+  { F-F always 脚本面（首轮批准+always，次轮若复调则拒绝——前缀命中免问时
+    次轮回调零复调，复调即红）。 }
+  S10AlwaysArmed: Boolean;
 
 function S10ConfirmHandler(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   Inc(S10ConfirmCount);
   S10LastToolName := AToolName;
   S10LastReason := AReason;
   AApproved := S10ConfirmResult;
   AFeedback := '';
+  AAlways := False;
   Result := True;
 end;
 
 function S10ConfirmFailHandler(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   AFeedback := '';
+  AAlways := False;
   Result := False;
+end;
+
+{ F-F turn 级 always 回调（首轮批准+always 沉淀；次轮复调即拒绝——
+  前缀命中免问时次轮零复调）。 }
+function S10AlwaysHandler(const AToolName, AReason: string;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
+begin
+  Inc(S10ConfirmCount);
+  S10LastToolName := AToolName;
+  S10LastReason := AReason;
+  AFeedback := '';
+  if S10AlwaysArmed then
+  begin
+    { 首轮：批准 + always（沉淀臂经 ConfirmAlways 直写前缀键）。 }
+    S10AlwaysArmed := False;
+    AApproved := True;
+    AAlways := True;
+  end
+  else
+  begin
+    { 次轮复调：拒绝（前缀命中免问时不可达；可达即红）。 }
+    AApproved := False;
+    AAlways := False;
+  end;
+  Result := True;
 end;
 
 procedure TestRuntimeToolConfirmApproved;
@@ -4700,6 +4803,146 @@ begin
     ToolResults := CollectToolResults(Msg);
     CheckEqual(1, Length(ToolResults), '1 tool result');
     CheckTrue(ToolResults[0].Ok, 'tool result ok');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+{ F-F turn 级 always 沉淀闭环（runtime 真路径：双工具轮 + 文本收尾。
+  首轮 Exec 经确认回调批准+always（沉淀臂写精确键 + 前缀键）；
+  次轮异参同前缀——前缀命中免问直行，确认回调零复调（复调即拒绝红），
+  双轮工具结果恒 ok（执行走真 ToolExec `echo`，小输出内联无产物）。
+  Decision 经真实 Decide（workspace 档 + confirm 规则，MakePermRule 单源），
+  不手写 NeedConfirm。 }
+procedure TestRuntimeToolConfirmAlwaysSettles;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TMultiTurn3Provider;
+  D1, D2, D3: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  Store: TApprovalStore;
+  PrefixKey: string;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := TmpRoot('s10_alw') + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  Home := PathJoinN([GetTempDir, 'code888-s10-alw-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s10a');
+  Sess := TSession.Create('s10-alw', '/ws/s10a');
+  Rt := TRuntime.Create;
+  try
+    { 首轮：Exec `echo first`（工具轮 D1）。 }
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_EXEC;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"command":"echo first"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    { 次轮：Exec `echo second`（异参同前缀 `exec:echo`，工具轮 D2）。 }
+    SetLength(D2, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_2';
+    D.ToolName := TOOL_EXEC;
+    D.ToolIndex := 0;
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_2';
+    D.ToolInput := TOwnedJson('{"command":"echo second"}');
+    D2[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D2[2] := D;
+
+    { 收尾：纯文本（D3）。 }
+    SetLength(D3, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'always ok';
+    D3[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D3[1] := D;
+
+    Prov := TMultiTurn3Provider.Create(D1, D2, D3);
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Profile := ppWorkspace;
+    SetLength(PermCtx.ExecAllowlist, 1);
+    PermCtx.ExecAllowlist[0] := 'echo';
+    SetLength(PermCtx.Rules, 1);
+    PermCtx.Rules[0] := MakePermRule('', 'echo *', prdConfirm);
+    Rt.Assembly.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.Assembly.SetToolContext(ToolCtx);
+
+    Store := EmptyApprovalStore;
+    Rt.Assembly.SetApprovalStore(Store);
+    S10ConfirmCount := 0;
+    S10AlwaysArmed := True;
+    Rt.Assembly.SetConfirmCallback(@S10AlwaysHandler);
+
+    PrefixKey := ExecAlwaysKey('echo first');
+    CheckTrue(PrefixKey <> '', 'prefix key derives');
+    CheckEqual(ExecAlwaysKey('echo second'), PrefixKey, 'same shape prefix');
+
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('always two exec turns');
+
+    { 首轮问一次（批准+always），次轮前缀命中免问——回调零复调。 }
+    CheckEqual(1, S10ConfirmCount, 'confirm asked once across two turns');
+
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result turn one');
+    CheckTrue(ToolResults[0].Ok, 'turn one exec ok');
+    CheckTrue(Pos('first', ToolResults[0].Text) > 0, 'turn one output intact');
+
+    Msg := Sess.GetMessage(4);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 5 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result turn two');
+    CheckTrue(ToolResults[0].Ok, 'turn two exec ok via prefix (no re-prompt)');
+    CheckTrue(Pos('second', ToolResults[0].Text) > 0, 'turn two output intact');
   finally
     Rt.Free;
     Sess.Free;
@@ -8854,10 +9097,13 @@ type
       const APayload: string): THookFireResult;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
-      out AApproved: Boolean; out AFeedback: string): Boolean;
+      out AApproved: Boolean; out AFeedback: string;
+      out AAlways: Boolean): Boolean;
     function ApprovalCheck(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovePut(const AKey: string; AApproved: Boolean);
+    function ApprovePutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     procedure AuditPlanDecision(const ACallId, AToolName: string;
       AApproved: Boolean; const AFeedback: string);
     function MaxToolRounds: Integer;
@@ -9066,11 +9312,13 @@ begin
 end;
 
 function TK78StubHost.ConfirmAsk(const AName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   Inc(ConfirmAsks);
   AApproved := True;
   AFeedback := '';
+  AAlways := False;
   Result := True;
 end;
 
@@ -9082,6 +9330,12 @@ end;
 
 procedure TK78StubHost.ApprovePut(const AKey: string; AApproved: Boolean);
 begin
+end;
+
+function TK78StubHost.ApprovePutAlways(const AKey: string;
+  AApproved: Boolean): Boolean;
+begin
+  Result := False;
 end;
 
 procedure TK78StubHost.AuditPlanDecision(const ACallId, AToolName: string;
@@ -10285,13 +10539,15 @@ var
   B88FailCallback: Boolean;
 
 function B88ConfirmHandler(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   Inc(B88ConfirmN);
   if B88FailCallback then
     Exit(False);
   AApproved := False;
   AFeedback := '';
+  AAlways := False;
   Result := True;
 end;
 
@@ -10517,6 +10773,7 @@ var
   LApproved: Boolean;
   LApprovedN: Integer;
   LDeniedN: Integer;
+  LAlwaysSink: Boolean;
 begin
   { 无回调 → needs-confirm 落盘，不问询 }
   RunCase(False, False, LConfirmN, LLastTool, LErr, LOk, LApprovedN,
@@ -10548,10 +10805,11 @@ begin
   CheckTrue(Pos('user denied: plan (feedback: too vague)', LErr) > 0,
     'feedback reaches model verbatim');
   CheckEqual(1, LDeniedN, 'feedback deny audited once');
-  { headless 自动批准：仅 plan 放行 }
-  CheckTrue(AutoApprovePlanCallback('plan', '', LApproved, LErr), 'auto answered');
+  { headless 自动批准：仅 plan 放行（F-F always 通道恒 False） }
+  CheckTrue(AutoApprovePlanCallback('plan', '', LApproved, LErr, LAlwaysSink), 'auto answered');
   CheckTrue(LApproved, 'plan auto approved');
-  CheckTrue(AutoApprovePlanCallback('Exec', '', LApproved, LErr), 'auto answered');
+  CheckFalse(LAlwaysSink, 'headless never always');
+  CheckTrue(AutoApprovePlanCallback('Exec', '', LApproved, LErr, LAlwaysSink), 'auto answered');
   CheckFalse(LApproved, 'non-plan not auto approved');
 end;
 
@@ -10602,6 +10860,7 @@ begin
   T.Test('cli doctor (M11)', @TestCliM11Doctor);
   T.Test('cli doctor binary present (B25)', @TestCliDoctorBinaryPresent);
   T.Test('cli doctor diag rows (B64)', @TestCliDoctorDiag);
+  T.Test('daemon limits snapshot line (F-H)', @TestDaemonLimitsSnapshotLine);
   T.Test('cli doctor row wording (B77)', @TestCliDoctorRowText);
   T.Test('cli safe port parse (B94)', @TestStrToUInt16Safe);
   T.Test('cli loopback address (B100)', @TestIsLoopbackAddress);
@@ -10687,6 +10946,7 @@ begin
   T.Test('runtime tool confirm approved (S10)', @TestRuntimeToolConfirmApproved);
   T.Test('runtime tool confirm denied (S10)', @TestRuntimeToolConfirmDenied);
   T.Test('runtime tool confirm cached (S10)', @TestRuntimeToolConfirmCached);
+  T.Test('runtime tool confirm always settles (S10/F-F)', @TestRuntimeToolConfirmAlwaysSettles);
   T.Test('runtime tool confirm callback fail (S10)', @TestRuntimeToolConfirmCallbackFail);
   T.Test('runtime budget tokens (M8 S11)', @TestRuntimeBudgetTokensExhausted);
   T.Test('runtime input queue admit/run order (M8 ①)', @TestRuntimeQueueAdmitRunOrder);

@@ -54,9 +54,13 @@ type
     ['{2D29AA07-6EB5-4454-8607-527B579AE6DE}']
     function ApprovalHas(const AKey: string; out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
+    { F-F：always 前缀键沉淀（批准 + 回调 AAlways 时由确认路径调用；
+      满表 False，调用方 fail-closed）。 }
+    function ApprovalPutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string; out AApproved: Boolean;
-      out AFeedback: string): Boolean;
+      out AFeedback: string; out AAlways: Boolean): Boolean;
   end;
 
   IToolCtxHost = interface(IApprovalHost)
@@ -402,8 +406,12 @@ var
   CheckErr: string;
   ApproveKey: string;
   ApproveOk: Boolean;
+  AlwaysHit: Boolean;
+  AlwaysKey: string;
+  AlwaysCmd: string;
   ConfirmReason: string;
   ConfirmFeedback: string;
+  ConfirmAlways: Boolean;
   NarrowReg: TToolRegistry;
   NarrowInv: TExecToolInvoke;
   NarrowErr, NarrowRegErr: string;
@@ -436,6 +444,10 @@ begin
     else
       ConfirmReason := 'tool capability requires confirmation';
     ApproveKey := MakeApprovalKey(ACall.Name, string(ACall.Input));
+    { F-F：精确键优先（拒接恒胜，fail-closed），其次 always 前缀
+      （仅 Exec 且前缀非空；前缀批准命中即免问直行——用户已显式 always
+      沉淀；前缀记拒绝即拒（防御性分支，沉淀路径只写 True）；
+      缺省行为不变）。 }
     if FApproval.ApprovalHas(ApproveKey, ApproveOk) then
     begin
       if not ApproveOk then
@@ -444,18 +456,50 @@ begin
           MakeToolResultError(ACall.Id, esAuthorizing, 'user denied: ' + ACall.Name));
         Exit(False);
       end;
+      { 精确键批准 → 直行，无需问。 }
     end
-    else if FApproval.HasConfirmCallback then
+    else
     begin
+      AlwaysHit := False;
+      if ACall.Name = TOOL_EXEC then
+      begin
+        AlwaysCmd := ExtractExecCommandLine(string(ACall.Input));
+        AlwaysKey := ExecAlwaysKey(AlwaysCmd);
+        if (AlwaysKey <> '') and FApproval.ApprovalHas(AlwaysKey, ApproveOk) then
+          AlwaysHit := True;
+      end;
+      if AlwaysHit then
+      begin
+        if not ApproveOk then
+        begin
+          APart := MakeToolResultPart(
+            MakeToolResultError(ACall.Id, esAuthorizing, 'user denied: ' + ACall.Name));
+          Exit(False);
+        end;
+        { 前缀批准 → 免问直行（下方执行，不经确认回调）。 }
+      end
+      else if FApproval.HasConfirmCallback then
+      begin
       ConfirmFeedback := '';
+      ConfirmAlways := False;
       if not FApproval.ConfirmAsk(ACall.Name, ConfirmReason, ApproveOk,
-        ConfirmFeedback) then
+        ConfirmFeedback, ConfirmAlways) then
       begin
         APart := MakeToolResultPart(
           MakeToolResultError(ACall.Id, esAuthorizing, 'confirm callback failed'));
         Exit(False);
       end;
       FApproval.ApprovalPut(ApproveKey, ApproveOk);
+      { F-F：always 沉淀——用户显式 always + 批准 + 前缀键有效时，
+        前缀键与精确键同批入表（同形免问沉淀闭环；拒绝/无前缀时
+        只记精确键，缺省行为不变）。 }
+      if ApproveOk and ConfirmAlways and (ACall.Name = TOOL_EXEC) then
+      begin
+        AlwaysCmd := ExtractExecCommandLine(string(ACall.Input));
+        AlwaysKey := ExecAlwaysKey(AlwaysCmd);
+        if AlwaysKey <> '' then
+          FApproval.ApprovalPutAlways(AlwaysKey, True);
+      end;
       if not ApproveOk then
       begin
         APart := MakeToolResultPart(
@@ -481,12 +525,13 @@ begin
           EK_PLAN_APPROVED, PlanAuditPayload(ACall.Id, ACall.Name, '', True));
         FCtx.Session.AppendEvent(Ev);
       end;
-    end
+      end
     else
     begin
       APart := MakeToolResultPart(
         MakeToolResultError(ACall.Id, esAuthorizing, 'needs confirm: ' + ACall.Name));
       Exit(False);
+    end;
     end;
   end;
   AInvoke := RegistryFindInvoke(ACall.Name);

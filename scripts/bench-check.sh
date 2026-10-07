@@ -93,6 +93,10 @@ tools.JoinLines.10k:330000
 # 全套交叉轮：decide 605.9ns、gate 28.80µs、burst 4.55ms、flock 257.94µs，
 # 均在阈值内。相对最差值余量 5.0×，挡 ≥10× 级结构性回归）。
 sched.Decide.50-agents:5
+# F-I exec 乘法准入行（纯判定 200 次；200ms 门窗本机初测 5.16–5.24µs/op，
+# 见本轮 m14l6-bench-sched.log；表值取最差观测 ×5 上取整到 µs 档：
+# 6µs→30（µs 档）；有效 FAIL 门 2.0×（表值×0.40），挡 ≥2× 级结构性回归）。
+sched.ExecAdmit.mult:30
 sched.Gate.fast-path:225
 sched.Gate.burst-50:46500
 sched.Flock.read-write:1680

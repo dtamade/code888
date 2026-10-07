@@ -120,6 +120,12 @@ var
   Ok: Boolean;
 begin
   MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-start');
+  { 确定性时序固定：fmEcho 零延迟时 worker 可能在 JobById 轮询前
+    已回填 Done（Spawn 异步提交，主线程尾只剩数组装配+事件落轨，
+    微秒级窗口； sweep 高负载下曾单发 'running' 红）。
+    300ms 持有使轮询时刻必见 Running（仓内先例见 test_team.lpr
+    TestTeamParallel），WaitJob(-1) 无限等待不受影响。 }
+  H.SleepForMs := 300;
   try
     CheckTrue(Reg.StartJob('{"prompt":"echo job"}', [], Sess, 't0', Id,
       Err), 'start ok');
@@ -786,11 +792,13 @@ var
   JobsConfirmCount: Integer;
 
 function JobsConfirmHandler(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   Inc(JobsConfirmCount);
   AApproved := True;
   AFeedback := '';
+  AAlways := False;
   Result := True;
 end;
 

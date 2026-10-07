@@ -15,6 +15,9 @@ uses
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
+  nextpas.core.process,
+  nextpas.core.process.base,
+  nextpas.core.process.sandbox,
   nextpas.core.thread.intf,
   code888.protocol,
   code888.shared.shell,
@@ -37,10 +40,23 @@ function IsHighRiskCommand(const ACmd: string): Boolean;
   才算通过，其余一律拒绝，空串拒绝）。 }
 function ParseReviewVerdict(const AText: string): Boolean;
 
-{ B17：exec 超时归一（纯函数，可直测）：<=0 → 内建默认（CODE888_TOOL_EXEC_
-  DEFAULT_TIMEOUT_MS；旧“0=core 默认”无实现——core RunIn 本无超时）；
-  超帽（CODE888_TOOL_EXEC_MAX_TIMEOUT_MS）钳回帽内（直接 Invoke 绕过
-  cli schema 的纵深）。 }
+{ F-E exec 输出上限熔断文面单源（`output limited at …` 字面唯一出处；
+  调用方只分支 Out.OutputLimited，不自写字面）。 }
+function ExecOutputLimitedHint(ABufferedBytes: Integer): string;
+{ F-E exec 溢出落盘纯判定（可直测；无 IO）：超内联预算即 True。
+  语义与 fetch FetchOverflowToArtifact 同（截断或超预算即分流）——exec 侧
+  输出恒全量（上游无截断），故 AWasTruncated 恒 False，只比预算。 }
+function ExecOverflowToArtifact(ABodyBytes, AInlineBudget: Integer): Boolean;
+{ F-E exec 溢出落盘产物写（IO 叶内函数；经 core.fs 写逻辑根下
+  `.code888/artifacts/`，名含长度 + 内容散列防碰撞；MkdirAll 建目录；
+  失败返 '' 由调用方 fail-soft 落回原文）。
+  路径展示用 '/' 形（与 Grep 行协议展示约定一致），写入用 PathJoin。 }
+function WriteExecOverflowArtifact(const ALogicalRoot, AStdOut: string): string;
+{ F-D Landlock 第二纵深声明（实现见 implementation；规格映射与自重入
+  位见实现注记；父永不自限，失败返 False 由调用方落双拒因）。 }
+function TryLandlockConfine(const ACtx: TExecCtx; const AExePath: string;
+  const AArgs: TStringArray; out AOut: TProcessOutput;
+  ATimeoutMs: Int64; AMemBytes: Int64; ACpuQuotaPct: Int32): Boolean;
 function ResolveExecTimeoutMs(AConfiguredMs: Int64): Int64;
 
 { L6 codeServer888 §5b：执行上限裁决纯面（可直测；无 IO；判定委托 config
@@ -61,12 +77,13 @@ function ExecMemLimitBytes(AMemMb: Int64): Int64;
 function ExecMaxOutputFor(AMemBytes: Int64): Int64;
 { L6 T4（M3 CPU 冻结）：CPU 帽 = turn 级超时上限 min() 纯面（可直测；
   ToolExec 调用）——配置超时>0 且 CPU 界内且 cpu*1000 更严才收紧，
-  其余守归一超时；与旧内联语义逐项一致。独立 CPU 配额书面 defer。 }
+  其余守归一超时；与旧内联语义逐项一致。独立 CPU 配额书面 defer。
+  F-G 单源 owner：阈值条件唯一出处，ApplyCpuTimeoutCap 只一行转发于此。 }
 function ExecTimeoutCpuMin(AResolvedTimeoutMs, AConfiguredTimeoutMs,
   ACpuS: Int64): Int64;
-{ E-series T-E4：CPU 超时合并单源（与 ExecTimeoutCpuMin 逐项一致；
-  env.pas 胖门预钳制同语义收敛于此，调用方传原值即可，范围判定内聚）。
-  条件：配置超时>0 且 5≤CpuS≤3600 且 cpu*1000 更严才收紧。 }
+{ E-series T-E4 + F-G：CPU 超时合并单源转发（env.pas 胖门预钳制经此收敛，
+  调用方传原值即可；实现体内仅一行转发，条件不各写，见 check-duplication）。
+  条件见 ExecTimeoutCpuMin：配置超时>0 且 5≤CpuS≤3600 且 cpu*1000 更严才收紧。 }
 procedure ApplyCpuTimeoutCap(var ATimeoutMs: Int64;
   AConfiguredTimeoutMs, ACpuS: Int64);
 { E-series T-E4：执行上限拒绝文面单源（`want 64..8192MB / want 5..3600s
@@ -85,14 +102,174 @@ implementation
 
 uses
   nextpas.core.exception,
+  nextpas.core.text.conv,
   nextpas.core.text.utils,
   nextpas.core.path,
-  nextpas.core.process,
-  nextpas.core.process.sandbox,
+  nextpas.core.fs,
+  nextpas.core.checksum.fnv64,
   nextpas.core.time.base,
   code888.config,
   code888.workspace.permission,
   code888.tools.errors;
+
+function ExecOutputLimitedHint(ABufferedBytes: Integer): string;
+begin
+  Result := '...[exec output limited at ' + IntToStr(ABufferedBytes) +
+    ' bytes: increase memory limit for larger buffer]';
+end;
+
+{ F-E exec 溢出落盘纯判定实现（fetch FetchOverflowToArtifact 同语义：
+  超预算即分流；exec 侧恒全量故无截断分支）。 }
+function ExecOverflowToArtifact(ABodyBytes, AInlineBudget: Integer): Boolean;
+begin
+  if AInlineBudget <= 0 then
+    AInlineBudget := MAX_TOOL_OUTPUT_BYTES;
+  Result := ABodyBytes > AInlineBudget;
+end;
+
+{ F-E exec 溢出落盘产物写实现（IO 叶内函数；经 core.fs 写逻辑根下
+  `.code888/artifacts/`，名含长度 + 内容散列防碰撞；IsPathSafe 先行；
+  MkdirAll 建目录；失败返 '' 由调用方 fail-soft 落回原文）。展示路径用 '/' 形。
+  散列复用 core.checksum.fnv64（与 skill 缓存键同源，不自写散列）。
+  路径判定用 core.path PathWithinRoot + PathNormalize（与 fs.IsPathSafe 同原语，
+  直接 uses core 面，不跨 tools-impl 互引——impl→impl 禁止，见 check-modules.sh）。 }
+function WriteExecOverflowArtifact(const ALogicalRoot, AStdOut: string): string;
+var
+  LDir, LName, LFull, LRel: string;
+begin
+  Result := '';
+  if (ALogicalRoot = '') or (AStdOut = '') then
+    Exit;
+  LRel := '.code888/artifacts/exec-overflow-' + IntToStr(Length(AStdOut)) +
+    '-' + Copy(Fnv1a64HexStr(AStdOut), 1, 16) + '.txt';
+  if not PathWithinRoot(PathNormalize(ALogicalRoot),
+    PathNormalize(nextpas.core.path.PathJoin(ALogicalRoot, LRel))) then
+    Exit;
+  LDir := nextpas.core.path.PathJoin(ALogicalRoot, '.code888/artifacts');
+  LName := 'exec-overflow-' + IntToStr(Length(AStdOut)) +
+    '-' + Copy(Fnv1a64HexStr(AStdOut), 1, 16) + '.txt';
+  LFull := nextpas.core.path.PathJoin(LDir, LName);
+  try
+    MkdirAll(LDir);
+    WriteFileText(LFull, AStdOut);
+  except
+    on E: TObject do
+      Exit('');
+  end;
+  Result := LRel;
+end;
+
+function TryLandlockConfine(const ACtx: TExecCtx; const AExePath: string;
+  const AArgs: TStringArray; out AOut: TProcessOutput;
+  ATimeoutMs: Int64; AMemBytes: Int64; ACpuQuotaPct: Int32): Boolean;
+const
+  { 预检探针上限：真宿主 restrict+exec true 为毫秒级；5s 在高负载下仍有
+    数量级余量。超时只走向 fail-closed 拒绝（安全方向），不烧主超时。 }
+  kLandlockProbeTimeoutMs = 5000;
+  { 探针输出上限：true 无输出，64KiB 只为截断恶意/异常宿主的洪水。 }
+  kLandlockProbeMaxOutput = 65536;
+var
+  LSpec: TSandboxSpec;
+  LSelf: string;
+  LSpecArgs: TStringArray;
+  LChildArgs: TStringArray;
+  LProbeExe: string;
+  LProbeArgs: TStringArray;
+  LProbeOut: TProcessOutput;
+  I: Integer;
+begin
+  Result := False;
+  AOut := Default(TProcessOutput);
+  if not SandboxLandlockAvailable then
+    Exit;
+  if ACtx.LogicalRoot = '' then
+    Exit;
+  LSpec := ACtx.Sandbox;
+  if IsEmptySandboxSpec(LSpec) then
+    Exit;
+  { 自重入：子进程先自限再 exec 真目标（见 programs/code888.lpr
+    --landlock-confine-child 位；父永不自限）。
+    自二进制经 nextpas.core.fs ParamStr(0)（core 门面，不碰 RTL）。 }
+  LSelf := nextpas.core.fs.ParamStr(0);
+  { F-D 规格透传（真布防修复）：子进程侧须以与 bwrap 臂同策略的完整规格
+    执行 restrict（单源映射 LandlockSpecFromSandbox 经 SandboxLandlockRestrict；
+    旧形只传逻辑根，子内手造 {Writable=[root]} 退化规格，逻辑根之外全拒绝，
+    /bin/true 即 EPERM——Landlock 默认拒绝语义正确，宿主接线错误）。
+    内协议（父子同提交，外部无调用方）：
+      flag exe root roro nw w1..wn nr r1..rn [target-args...]
+    计数十进制定宽，剩余 argv 即目标参数原样（路径可含任意非 NUL 字节，
+    不做分隔符转义）。roro=ReadOnlyRoot（恒 '1'，见 DefaultSandboxSpec）。 }
+  SetLength(LSpecArgs, 5 + Length(LSpec.Writable) + Length(LSpec.RoBinds));
+  LSpecArgs[0] := '--landlock-confine-child';
+  LSpecArgs[1] := ''; { 占位：探针/实跑各填真目标 }
+  LSpecArgs[2] := ACtx.LogicalRoot;
+  if LSpec.ReadOnlyRoot then
+    LSpecArgs[3] := '1'
+  else
+    LSpecArgs[3] := '0';
+  LSpecArgs[4] := IntToStr(Length(LSpec.Writable));
+  for I := 0 to High(LSpec.Writable) do
+    LSpecArgs[5 + I] := LSpec.Writable[I];
+  LSpecArgs[5 + Length(LSpec.Writable)] :=
+    IntToStr(Length(LSpec.RoBinds));
+  for I := 0 to High(LSpec.RoBinds) do
+    LSpecArgs[6 + Length(LSpec.Writable) + I] := LSpec.RoBinds[I];
+  { F-D 确定性探针（K4 级联根因）：LSelf 必须实现 confine 协议才可信。
+    仅真实 code888 宿主实现 --landlock-confine-child（programs/code888.lpr
+    RunLandlockConfineChild）；其余宿主（门测二进制、嵌入方）会重执行自身
+    并级联——实证：门测二进制忽略该位，全量套件重跑烧满 120s 默认超时。
+    预检以无副作用目标（true）+ 短超时探测，失败即 fail-closed 落双拒因，
+    不烧主超时、不执行用户命令。true 不可解析亦拒（无安全探针目标）。 }
+  if not TryLookPath('true', LProbeExe) then
+    Exit;
+  { 探针 = 同规格前缀 + 真目标 true（无目标参数）。 }
+  SetLength(LProbeArgs, Length(LSpecArgs));
+  for I := 0 to High(LSpecArgs) do
+    LProbeArgs[I] := LSpecArgs[I];
+  LProbeArgs[1] := LProbeExe;
+  try
+    LProbeOut := Command(LSelf).Args(LProbeArgs).Dir(ACtx.LogicalRoot)
+      .Timeout(TDuration.FromMilliseconds(kLandlockProbeTimeoutMs))
+      .TimeoutGrace(TDuration.FromMilliseconds(1000))
+      .MaxOutput(kLandlockProbeMaxOutput).MemoryLimitBytes(AMemBytes)
+      .CpuQuotaPct(ACpuQuotaPct)
+      .OomScoreAdj(ACtx.ExecOomScoreAdj)
+      .NewProcessGroup(True).Output;
+  except
+    on E: TObject do
+      Exit;
+  end;
+  { 协议形状：0 退出 + 无超时/取消/截断。125 = 子内 restrict 失败；
+    非零/超时（含非协议宿主重跑套件）一律视为不可信。 }
+  if LProbeOut.TimedOut or LProbeOut.Cancelled or LProbeOut.OutputLimited or
+    (LProbeOut.ExitCode <> 0) then
+    Exit;
+  { 实跑 = 同规格前缀 + 真目标 + 目标参数原样。 }
+  SetLength(LChildArgs, Length(LSpecArgs) + Length(AArgs));
+  for I := 0 to High(LSpecArgs) do
+    LChildArgs[I] := LSpecArgs[I];
+  LChildArgs[1] := AExePath;
+  for I := 0 to High(AArgs) do
+    LChildArgs[Length(LSpecArgs) + I] := AArgs[I];
+  try
+    AOut := Command(LSelf).Args(LChildArgs).Dir(ACtx.LogicalRoot)
+      .Timeout(TDuration.FromMilliseconds(ATimeoutMs))
+      .TimeoutGrace(TDuration.FromMilliseconds(1000))
+      .MaxOutput(ExecMaxOutputFor(AMemBytes)).MemoryLimitBytes(AMemBytes)
+      .CpuQuotaPct(ACpuQuotaPct)
+      .OomScoreAdj(ACtx.ExecOomScoreAdj)
+      .NewProcessGroup(True).Output;
+    Result := True;
+  except
+    on E: TObject do
+      Result := False;
+  end;
+end;
+
+{ F-D Landlock 第二纵深实现（规格透传：父传完整 TSandboxSpec 计数定宽 argv，
+  子以 SandboxLandlockRestrict 单源映射执行 restrict，与 bwrap 臂同策略；
+  自重入位见 programs/code888.lpr --landlock-confine-child；父永不自限，
+  失败返 False 落双拒因）。注：仅此一处实现体，上方 interface 段为声明。 }
 
 type
   { turn 同步取消令牌 → TChild 异步令牌桥（tools 私有；唯一消费者 TChild
@@ -203,7 +380,7 @@ begin
   Result := TTurnCancelAdapter.Create(ASrc);
 end;
 
-{ Exec 执行单点（超时 + 可选取消 + 内存帽 + CPU 配额 + 进程组）：
+{ Exec 执行单点（超时 + 可选取消 + 内存帽 + CPU 配额 + 进程组 + 宽限）：
   Cancel=nil 与非 nil 走同一 Command 链（与旧 RunInTimeout 逐项一致：
   Dir + Timeout + Output；RunInTimeout 本就是该链的薄包装）。
   L6：AMemBytes 经 MemoryLimitBytes 传 core（0=不布防）；双路径恒
@@ -211,6 +388,15 @@ end;
   未建组旧语义已无调用方）。M5：输出缓冲 min(64MiB, memCap)，0=不限守默认。
   E-series T-E9：ACpuQuotaPct 经 CpuQuotaPct 传 core（0=不布防继承；
   1..400 界内节流非杀；界外由调用方 pre-spawn 拒，永不到此）。
+  M14-L6 F-C：超时臂恒带 TimeoutGrace(1000ms)（取 grok 1s，codex 50ms 只适
+  交互取消；取消路径经 CancelToken 走 Wait 取消分支，不经 grace，grace=0
+  语义由 core WaitGraceful 零宽限覆盖——用户意图立即生效，沿现行）。
+  grace-drain（core 侧）：WaitGraceful 到期前等待期同步排空管道
+  （DrainPipePair 1ms 切片，FMaxOutput 熔断直达收尸记 Limited）——大输出
+  子进程写满 64KiB 管道缓冲即阻塞，无排空则到期前永不退出、到期恒判超时
+  （F-E `seq 1 20000` 实证：108894B 于 65536B 冻结至到期 TERM；新 core 下
+  毫秒级收尸全文）。秒级短命令在 TERM 送达前已收尸（TimedOut=False）；
+  长命令走 TERM→等→KILL 整树（F-C 目标语义）。
   沙箱分支同链（bwrap 子进程同样被帽；RLIMIT_AS 经 exec 继承进真子进程）。 }
 function ExecRun(const AExePath: string; const AArgs: TStringArray;
   const ACtx: TExecCtx; ATimeoutMs: Int64; AMemBytes: Int64;
@@ -223,16 +409,20 @@ begin
   if ACtx.Cancel = nil then
     Result := Command(AExePath).Args(AArgs).Dir(ACtx.LogicalRoot)
       .Timeout(TDuration.FromMilliseconds(ATimeoutMs))
+      .TimeoutGrace(TDuration.FromMilliseconds(1000))
       .MaxOutput(LMaxOut).MemoryLimitBytes(AMemBytes)
       .CpuQuotaPct(ACpuQuotaPct)
+      .OomScoreAdj(ACtx.ExecOomScoreAdj)
       .NewProcessGroup(True).Output
   else
   begin
     LAdapter := TTurnCancelAdapter.Create(ACtx.Cancel);
     Result := Command(AExePath).Args(AArgs).Dir(ACtx.LogicalRoot)
       .Timeout(TDuration.FromMilliseconds(ATimeoutMs))
+      .TimeoutGrace(TDuration.FromMilliseconds(1000))
       .MaxOutput(LMaxOut).MemoryLimitBytes(AMemBytes)
       .CpuQuotaPct(ACpuQuotaPct)
+      .OomScoreAdj(ACtx.ExecOomScoreAdj)
       .NewProcessGroup(True).CancelToken(LAdapter).Output;
   end;
 end;
@@ -247,17 +437,18 @@ end;
 function ExecTimeoutCpuMin(AResolvedTimeoutMs, AConfiguredTimeoutMs,
   ACpuS: Int64): Int64;
 begin
+  { F-G 单源 owner：条件唯一出处（配置超时>0 且 5≤CpuS≤3600 且 cpu*1000 更严）。 }
   Result := AResolvedTimeoutMs;
-  ApplyCpuTimeoutCap(Result, AConfiguredTimeoutMs, ACpuS);
+  if (AConfiguredTimeoutMs > 0) and (ACpuS >= 5) and (ACpuS <= 3600) and
+    (Int64(ACpuS) * 1000 < Result) then
+    Result := Int64(ACpuS) * 1000;
 end;
 
-{ E-series T-E4：CPU 合并单源实现（ExecTimeoutCpuMin 与 env 胖门同语义）。 }
+{ E-series T-E4 + F-G：CPU 合并单源转发实现（条件不各写，一行转发）。 }
 procedure ApplyCpuTimeoutCap(var ATimeoutMs: Int64;
   AConfiguredTimeoutMs, ACpuS: Int64);
 begin
-  if (AConfiguredTimeoutMs > 0) and (ACpuS >= 5) and (ACpuS <= 3600) and
-    (Int64(ACpuS) * 1000 < ATimeoutMs) then
-    ATimeoutMs := Int64(ACpuS) * 1000;
+  ATimeoutMs := ExecTimeoutCpuMin(ATimeoutMs, AConfiguredTimeoutMs, ACpuS);
 end;
 
 { E-series T-E4：拒绝文面单源实现（字面唯一出处，调用方禁自写）。 }
@@ -287,6 +478,16 @@ begin
     Result := 'tools.exec_cpu_quota_pct out of range (want 1..400pct';
     if AWithDefault then
       Result := Result + ', 0=off';
+    Result := Result + '): ' + IntToStr(AValue);
+    Exit;
+  end;
+  { F-B：OOM 分数拒因入单源（ToolExec pre-spawn 与 daemon 门同字面；
+    0=继承合法只走界外分支）。 }
+  if AWhich = 'oom' then
+  begin
+    Result := 'tools.exec_oom_score_adj out of range (want -1000..1000';
+    if AWithDefault then
+      Result := Result + ', 0=inherit';
     Result := Result + '): ' + IntToStr(AValue);
     Exit;
   end;
@@ -420,6 +621,15 @@ var
   LQuotaPct: Int32;
   LQuotaRaw: Int64;
   LQuotaOk: Boolean;
+  { F-B 子进程 OOM 分级有效值（0=继承不写；界外 pre-spawn 拒，子进程永不建）。 }
+  LOomRaw: Int64;
+  LOomOk: Boolean;
+  { F-E：溢出产物路径（''=内联或写失败 fail-soft）。 }
+  LArtifactPath: string;
+  { F-E：落盘全文阈内联预算（MAX_TOOL_OUTPUT_BYTES=64KiB 单源常量；
+    与 ExecRun 缓冲帽 LMaxOut 正交——缓冲帽防洪水（缺省 64MiB），
+    落盘阈定会话内联上限；此处内联恒截预算字节，不随缓冲帽放大）。 }
+  LInlineBudget: Integer;
   LReviewOk: Boolean;
   Out: TProcessOutput;
   Item: TToolStreamItem;
@@ -476,6 +686,16 @@ begin
   begin
     AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
       'denied: ' + ExecLimitDeniedReason('quota', LQuotaRaw));
+    Exit(False);
+  end;
+  { F-B：子进程 OOM 分级 pre-spawn 拒（0=继承合法；界外子进程永不建，
+    拒因走单源 ExecLimitDeniedReason('oom')，与 daemon 门同字面）。 }
+  LOomRaw := ACtx.ExecOomScoreAdj;
+  LOomRaw := code888.tools.base.OomScoreAdjResolve(LOomRaw, LOomOk);
+  if not LOomOk then
+  begin
+    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
+      'denied: ' + ExecLimitDeniedReason('oom', LOomRaw));
     Exit(False);
   end;
   { Wave 4 刀 14 (D35)：高风险命令第二模型复核（默认开，TOML 可配关；
@@ -545,14 +765,30 @@ begin
   try
     if not IsEmptySandboxSpec(ACtx.Sandbox) then
     begin
-      if not TryLookPath('bwrap', BwrapPath) then
+      if TryLookPath('bwrap', BwrapPath) then
       begin
-        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'sandboxed: bwrap unavailable');
+        WrappedArgs := BuildBwrapCommand(ACtx.Sandbox, ExePath, Args);
+        Out := ExecRun(BwrapPath, WrappedArgs, ACtx, LTimeoutMs, LMemBytes,
+          LQuotaPct);
+      end
+      else if SandboxLandlockAvailable and TryLandlockConfine(ACtx, ExePath, Args, Out,
+        LTimeoutMs, LMemBytes, LQuotaPct) then
+      begin
+        { Landlock 第二纵深已在 TryLandlockConfine 内执行并回填 Out；
+          此处无事可做（分支为承接形状，保持与 bwrap 臂对称）。 }
+      end
+      else
+      begin
+        { 双拒因：bwrap 缺席 + Landlock 不可用/布防失败 → fail-closed。
+          mac/win 走后者（SandboxLandlockAvailable 恒 False）。 }
+        if SandboxLandlockAvailable then
+          AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
+            'sandboxed: bwrap unavailable, landlock confine failed')
+        else
+          AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
+            'sandboxed: bwrap unavailable, landlock unavailable');
         Exit(False);
       end;
-      WrappedArgs := BuildBwrapCommand(ACtx.Sandbox, ExePath, Args);
-      Out := ExecRun(BwrapPath, WrappedArgs, ACtx, LTimeoutMs, LMemBytes,
-        LQuotaPct);
     end
     else
       Out := ExecRun(ExePath, Args, ACtx, LTimeoutMs, LMemBytes, LQuotaPct);
@@ -625,6 +861,35 @@ begin
     if Out.StdErr <> '' then ErrOut := Out.StdErr else ErrOut := Out.StdOut;
     AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'failed (exit ' + IntToStr(Out.ExitCode) + '): ' + Trim(ErrOut));
     Exit(False);
+  end;
+  { F-E 内联预算先赋值（OutputLimited 熔断臂与落盘臂共用；后置即熔断臂读栈垃圾）。 }
+  LInlineBudget := MAX_TOOL_OUTPUT_BYTES;
+  if Out.OutputLimited then
+  begin
+    { F-E 输出上限熔断（ExecMaxOutputFor 缓冲帽击穿：core 已 Kill 子进程，
+      StdOut 恒帽内前缀；产物记帽内前缀 + 上限标记，不伪装全文。
+      阈值面：LMaxOut=64MiB 量级（防洪水），F-E 落盘阈=64KiB（会话内联）；
+      双阈正交——上限熔断不走 offloaded hint（hint 恒全文语义）。 }
+    AResult := MakeToolResultOkText('', Copy(Out.StdOut, 1, LInlineBudget) +
+      #10 + ExecOutputLimitedHint(Length(Out.StdOut)));
+    Exit(True);
+  end;
+  { F-E exec 溢出落盘（ExecOverflowToArtifact 纯判定，fetch 同语义内聚在本单元：
+    超 64KiB 内联预算即落全文产物；落轨仍记截断后——截断由调用方
+    turn 路 TruncateToolResult 执行，会话不二次膨胀；产物清理沿 fetch TTL，
+    不新建立制；内联路径零增）。内联预算恒 MAX_TOOL_OUTPUT_BYTES
+    （与 ExecRun 缓冲帽正交，见 LInlineBudget 声明注；赋值见上熔断臂前）。 }
+  if ExecOverflowToArtifact(Length(Out.StdOut), LInlineBudget) then
+  begin
+    LArtifactPath := WriteExecOverflowArtifact(ACtx.LogicalRoot, Out.StdOut);
+    if LArtifactPath <> '' then
+    begin
+      AResult := MakeToolResultOkText('', Copy(Out.StdOut, 1, LInlineBudget) +
+        #10 + '...[exec output offloaded: ' + IntToStr(Length(Out.StdOut)) +
+        ' bytes, full output at ' + LArtifactPath + ']');
+      Exit(True);
+    end;
+    { 产物写失败 fail-soft：落回原文（调用方截断仍生效，不丢输出）。 }
   end;
   AResult := MakeToolResultOkText('', Out.StdOut);
   Result := True;

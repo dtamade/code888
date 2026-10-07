@@ -1326,6 +1326,7 @@ type
     Approved: Boolean;
     Answered: Boolean;
     Feedback: string;
+    Always: Boolean;
   end;
 
 procedure ConfirmProbeProc(AData: Pointer);
@@ -1334,8 +1335,9 @@ var
 begin
   P := PConfirmProbe(AData);
   P^.Feedback := '';
+  P^.Always := False;
   P^.Answered := P^.Br.AskConfirm('__doom_loop__', 'doom loop detected',
-    P^.Approved, P^.Feedback);
+    P^.Approved, P^.Feedback, P^.Always);
 end;
 
 procedure WaitProbe(const P: PConfirmProbe);
@@ -1517,6 +1519,7 @@ type
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
     function PollConfirm(out ATool, AReason: string): Boolean;
     procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
+    procedure AnswerConfirmAlways;
     function ListRecent: TSessionMetaArray;
     function _AddRef: LongInt; cdecl;
     function _Release: LongInt; cdecl;
@@ -1635,6 +1638,11 @@ end;
 
 procedure TTestSnapPort.AnswerConfirm(AApproved: Boolean;
   const AFeedback: string);
+begin
+  Inc(AnswerCalls);
+end;
+
+procedure TTestSnapPort.AnswerConfirmAlways;
 begin
   Inc(AnswerCalls);
 end;

@@ -25,6 +25,9 @@ function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray; o
   越界 Ok=False 由调用方判严重性，见 CliDoctor）。 }
 function BuildDoctorDiag(const AExePath, AHome, ACwd: string;
   ACfg: TConfig): TDiagItemArray; overload;
+{ F-H（G9）：daemon 启动快照行（与 doctor 第 6 行同源同字面，前缀区分；
+  启动期上限可观测，diag 可查）。 }
+function BuildDaemonLimitsSnapshotLine(ACfg: TConfig): string;
 function TrustedServerProfileWarning(const ACfg: TConfig): string;
 procedure WarnTrustedServerProfile(const ACfg: TConfig);
 function RunLspStdioServer(const ACfg: TConfig = nil;
@@ -48,7 +51,6 @@ uses
   code888.runtime,
   code888.runtime.env,
   code888.server.facade,
-  code888.server.relay.link,
   code888.workspace.restore,
   code888.cli.format,
   code888.cli.parse;
@@ -62,9 +64,10 @@ begin
   { C6键收敛：补四缺 tools.review_high_risk(cvBool)/
     agent.budget_warn_threshold(cvInt Min0)/
     runtime.doom_loop_threshold(cvInt Min0)/share(cvStr)；
-    D9核定：键表共47键（39 + L6 七键：hub.enabled/hub.url/hub.transport/
+    D9核定：键表共48键（39 + L6 七键：hub.enabled/hub.url/hub.transport/
     hub.heartbeat_s/hub.backoff_s/tools.exec_mem_limit_mb/
-    tools.exec_cpu_limit_s + E-series CPU 配额 tools.exec_cpu_quota_pct；
+    tools.exec_cpu_limit_s + E-series CPU 配额 tools.exec_cpu_quota_pct
+    + F-B 子进程 OOM 分数 tools.exec_oom_score_adj；
     share为cli export中继键，消费见cli.pas:606）；
     收紧走两阶段（现版告警→下版退出 3，版号见 docs/config/CONTRACT）；
     provider.fallback/render_mermaid 有消费接线，保留不删。 }
@@ -89,7 +92,7 @@ begin
     'runtime.doom_loop_threshold', 'share',
     'hub.enabled', 'hub.url', 'hub.transport', 'hub.heartbeat_s',
     'hub.backoff_s', 'tools.exec_mem_limit_mb', 'tools.exec_cpu_limit_s',
-    'tools.exec_cpu_quota_pct');
+    'tools.exec_cpu_quota_pct', 'tools.exec_oom_score_adj');
   Result := nil;
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
@@ -310,6 +313,14 @@ begin
       R.Min := 0;
       R.Max := 400;
     end
+    { F-B：子进程 OOM 分数（0=继承不写；显式 -1000..1000；
+      下界门走 config ExecOomScoreAdjResolve + daemon 门，schema 只保形状）。 }
+    else if Keys[I] = 'tools.exec_oom_score_adj' then
+    begin
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := -1000;
+      R.Max := 1000;
+    end
     else
     begin
       R := SchemaRule(Keys[I], cvInt);
@@ -342,8 +353,9 @@ begin
   Result := BuildDoctorDiag(AExePath, AHome, ACwd, nil);
 end;
 
-function BuildDoctorDiag(const AExePath, AHome, ACwd: string;
-  ACfg: TConfig): TDiagItemArray; overload;
+{ F-H（G9）：hub/执行上限生效值纯构造（doctor 第 6 行与 daemon 启动快照行
+  共用单源；nil/未配走缺省，越界 Detail 标 invalid 且 AOk=False）。 }
+function ExecLimitsRowDetail(ACfg: TConfig; out AOk: Boolean): string;
 var
   LHubEnabled: Boolean;
   LTransportRaw, LTransportEff: string;
@@ -352,40 +364,19 @@ var
   LBackMin, LBackMax: Int64;
   LMemRaw, LMemEff, LCpuRaw, LCpuEff: Int64;
   LQuotaRaw, LQuotaEff: Int64;
+  LOomRaw, LOomEff: Int64;
   LRamBytes, LBudgetMb: Int64;
   LSandboxRaw, LSandboxEff: string;
   LBwrapOk: Boolean;
-  LTransportOk, LHeartbeatOk, LBackoffOk, LMemOk, LCpuOk, LQuotaOk: Boolean;
+  LTransportOk, LHeartbeatOk, LBackoffOk, LMemOk, LCpuOk, LQuotaOk, LOomOk: Boolean;
   LBad: string;
   LXHost, LXLan: string;
 begin
-  Result := nil;
-  SetLength(Result, 6);  Result[0].Name := 'build binary';
-  Result[0].Ok := DoctorBinaryPresent(AExePath);
-  Result[0].Severe := True;
-  if not Result[0].Ok then
-    Result[0].Detail := 'running binary not found: ' + AExePath;
-  Result[1].Name := 'openai key';
-  Result[1].Ok := GetEnv('CODE888_OPENAI_API_KEY') <> '';
-  if not Result[1].Ok then
-    Result[1].Detail := 'CODE888_OPENAI_API_KEY not set (fake provider ok)';
-  Result[2].Name := 'claude key';
-  Result[2].Ok := GetEnv('CODE888_CLAUDE_API_KEY') <> '';
-  if not Result[2].Ok then
-    Result[2].Detail := 'CODE888_CLAUDE_API_KEY not set (fake provider ok)';
-  Result[3].Name := 'user config';
-  Result[3].Ok := FileExists(PathJoinN([AHome, 'config.toml']));
-  if not Result[3].Ok then
-    Result[3].Detail := PathJoinN([AHome, 'config.toml']) + ' not found (optional)';
-  Result[4].Name := 'project config';
-  Result[4].Ok := FileExists(PathJoinN([ACwd, '.code888', 'config.toml']));
-  if not Result[4].Ok then
-    Result[4].Detail := PathJoinN([ACwd, '.code888', 'config.toml']) + ' not found (optional)';
+  Result := '';
   { L6 codeServer888 §5/§5b：hub/执行上限生效值行（config 纯面单源判定；
     nil/未配走缺省：enabled=false、transport=auto、heartbeat=15s、
     backoff='1,60'、mem=512MB、cpu=60s；越界 Ok=False 报不拦，
     daemon 启动门 fail-closed 见 serverops）。 }
-  Result[5].Name := 'hub/exec limits';
   LHubEnabled := (ACfg <> nil) and ACfg.GetBool('hub.enabled', False);
   if ACfg = nil then
     LTransportRaw := 'auto'
@@ -393,10 +384,12 @@ begin
     LTransportRaw := ACfg.GetStr('hub.transport', 'auto');
   LTransportEff := HubTransportNormalize(LTransportRaw);
   LTransportOk := LTransportEff <> '';
-  { 生效值：auto→wss 落定（与 RelayTransportEffective 同口径，不报 auto）；
-    未知串保留原值并标 invalid，由 daemon 启动门 fail-closed。 }
+  { 生效值：auto→wss 落定（config HubTransportNormalize 已钳制形状，
+    此处只做 auto→wss 一行落定，不经 relay.link 常驻单元——doctor 面与
+    出站常驻解耦，relay.link Abort 基线漂移不卡 doctor；未知串保留原值
+    并标 invalid，由 daemon 启动门 fail-closed）。 }
   if LTransportOk and (LTransportEff = 'auto') then
-    LTransportEff := RelayTransportEffective(LTransportEff)
+    LTransportEff := 'wss'
   else if not LTransportOk then
     LTransportEff := LTransportRaw;
   if ACfg = nil then
@@ -426,6 +419,12 @@ begin
   else
     LQuotaRaw := ACfg.GetInt('tools.exec_cpu_quota_pct', 0);
   LQuotaEff := ExecCpuQuotaPctResolve(LQuotaRaw, LQuotaOk);
+  { F-B：子进程 OOM 分数（0=继承；只展示 + 启动拒，不直写 procfs）。 }
+  if ACfg = nil then
+    LOomRaw := 0
+  else
+    LOomRaw := ACfg.GetInt('tools.exec_oom_score_adj', 0);
+  LOomEff := ExecOomScoreAdjResolve(LOomRaw, LOomOk);
   { E-series T-E5/T-E6：RAM 总量与预算（core os.procinfo 直读复用，
     与既有 kernel 后缀同源；未知标 unknown，由调用方展示）。
     sandbox 有效走 config 纯映射（可用性 1 次同步探测，doctor 路径非热路径）。 }
@@ -440,48 +439,49 @@ begin
     LSandboxRaw := ACfg.GetStrWithoutEnv('tools.sandbox', 'none');
   LBwrapOk := BwrapAvailable;
   LSandboxEff := EffectiveSandboxName(LSandboxRaw, LBwrapOk);
-  Result[5].Ok := LTransportOk and LHeartbeatOk and LBackoffOk and
-    LMemOk and LCpuOk and LQuotaOk;
+  AOk := LTransportOk and LHeartbeatOk and LBackoffOk and
+    LMemOk and LCpuOk and LQuotaOk and LOomOk;
   if LHubEnabled then
-    Result[5].Detail := 'hub.enabled=true'
+    Result := 'hub.enabled=true'
   else
-    Result[5].Detail := 'hub.enabled=false';
-  Result[5].Detail := Result[5].Detail +
+    Result := 'hub.enabled=false';
+  Result := Result +
     ' hub.transport=' + LTransportEff +
     ' heartbeat=' + IntToStr(LHeartbeatEff) + 's' +
     ' backoff=' + IntToStr(LBackMin) + ',' + IntToStr(LBackMax) + 's' +
     ' exec_mem=' + IntToStr(LMemEff) + 'MB' +
     ' exec_cpu=' + IntToStr(LCpuEff) + 's' +
-    ' exec_cpu_quota=' + IntToStr(LQuotaEff) + 'pct';
+    ' exec_cpu_quota=' + IntToStr(LQuotaEff) + 'pct' +
+    ' exec_oom=' + IntToStr(LOomEff);
   if LRamBytes > 0 then
-    Result[5].Detail := Result[5].Detail +
+    Result := Result +
       ' ram=' + IntToStr(LRamBytes div 1048576) + 'MB' +
       ' budget=' + IntToStr(LBudgetMb) + 'MB'
   else
-    Result[5].Detail := Result[5].Detail + ' ram=unknown budget=unknown';
-  Result[5].Detail := Result[5].Detail +
+    Result := Result + ' ram=unknown budget=unknown';
+  Result := Result +
     ' sandbox=' + LSandboxEff;
   if LBwrapOk then
-    Result[5].Detail := Result[5].Detail + ' bwrap=available'
+    Result := Result + ' bwrap=available'
   else
-    Result[5].Detail := Result[5].Detail + ' bwrap=missing';
+    Result := Result + ' bwrap=missing';
   { E-series T-E5：CPU 内核态占位（core 到达前恒 policy-only，见 T-E7/E9；
     真值形 `kernel=cpu:<rlimit|policy-only>`，内存后缀保持兼容追加）。 }
   { L6 T5：内核态后缀（core `os.procinfo` 同源只读探测，不派生新查询：
     布防宿主 `kernel=rlimit`，否则 `kernel=policy-only`——后者帽只走
     本仓裁决层，见 tools CONTRACT 执行上限节）。 }
   if platform_process_memory_limit_supported then
-    Result[5].Detail := Result[5].Detail + ' kernel=rlimit'
+    Result := Result + ' kernel=rlimit'
   else
-    Result[5].Detail := Result[5].Detail + ' kernel=policy-only';
+    Result := Result + ' kernel=policy-only';
   { E-series T-E9：CPU 内核态真值（platform_process_cpu_limit_supported
     同源探测，不新增查询面；Win Job 真布防报 rlimit，余者 policy-only）。
     内存后缀保持兼容追加。 }
   if platform_process_cpu_limit_supported then
-    Result[5].Detail := Result[5].Detail + ' kernel=cpu:rlimit'
+    Result := Result + ' kernel=cpu:rlimit'
   else
-    Result[5].Detail := Result[5].Detail + ' kernel=cpu:policy-only';
-  if not Result[5].Ok then
+    Result := Result + ' kernel=cpu:policy-only';
+  if not AOk then
   begin
     { 无 Trim 依赖：逐项拼接，首项无前导空格。 }
     LBad := '';
@@ -511,10 +511,53 @@ begin
       if LBad <> '' then LBad := LBad + ' ';
       LBad := LBad + 'exec_cpu_quota';
     end;
-    Result[5].Detail := Result[5].Detail + ' (invalid: ' + LBad + ')';
+    if not LOomOk then
+    begin
+      if LBad <> '' then LBad := LBad + ' ';
+      LBad := LBad + 'exec_oom';
+    end;
+    Result := Result + ' (invalid: ' + LBad + ')';
   end
   else if ACfg = nil then
-    Result[5].Detail := Result[5].Detail + ' (defaults)';
+    Result := Result + ' (defaults)';
+end;
+
+{ F-H（G9）：daemon 启动快照行实现（与 doctor 第 6 行同源同字面，前缀区分）。 }
+function BuildDaemonLimitsSnapshotLine(ACfg: TConfig): string;
+var
+  LOk: Boolean;
+begin
+  Result := 'code888 daemon: limits ' + ExecLimitsRowDetail(ACfg, LOk);
+end;
+
+function BuildDoctorDiag(const AExePath, AHome, ACwd: string;
+  ACfg: TConfig): TDiagItemArray; overload;
+begin
+  Result := nil;
+  SetLength(Result, 6);
+  Result[0].Name := 'build binary';
+  Result[0].Ok := DoctorBinaryPresent(AExePath);
+  Result[0].Severe := True;
+  if not Result[0].Ok then
+    Result[0].Detail := 'running binary not found: ' + AExePath;
+  Result[1].Name := 'openai key';
+  Result[1].Ok := GetEnv('CODE888_OPENAI_API_KEY') <> '';
+  if not Result[1].Ok then
+    Result[1].Detail := 'CODE888_OPENAI_API_KEY not set (fake provider ok)';
+  Result[2].Name := 'claude key';
+  Result[2].Ok := GetEnv('CODE888_CLAUDE_API_KEY') <> '';
+  if not Result[2].Ok then
+    Result[2].Detail := 'CODE888_CLAUDE_API_KEY not set (fake provider ok)';
+  Result[3].Name := 'user config';
+  Result[3].Ok := FileExists(PathJoinN([AHome, 'config.toml']));
+  if not Result[3].Ok then
+    Result[3].Detail := PathJoinN([AHome, 'config.toml']) + ' not found (optional)';
+  Result[4].Name := 'project config';
+  Result[4].Ok := FileExists(PathJoinN([ACwd, '.code888', 'config.toml']));
+  if not Result[4].Ok then
+    Result[4].Detail := PathJoinN([ACwd, '.code888', 'config.toml']) + ' not found (optional)';
+  Result[5].Name := 'hub/exec limits';
+  Result[5].Detail := ExecLimitsRowDetail(ACfg, Result[5].Ok);
   { M14-L5-② TCP 局域网探活行（第 7 行，只报不拦：无 socket 依赖的纯装配
     诊断——读 CODE888_TEST_CROSS_HOST / CODE888_TEST_LAN_IP 开关形状，
     报告待拨端点与回环退化位；真拨验证归门测 gated ②，不在 doctor 建连）。 }

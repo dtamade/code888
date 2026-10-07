@@ -49,7 +49,9 @@ type
     PendingWipe: Boolean;
   end;
 
-  { confirm 状态盒（B3a：事件句柄留桥内，本盒仅待决问询值面） }
+  { confirm 状态盒（B3a：事件句柄留桥内，本盒仅待决问询值面；
+    F-F always 通道：Approved + Always 即同形免问沉淀，
+    B69 批准清空 feedback 规则保持——Always 不走 feedback 字段）。 }
   TConfirmBox = record
     Pending: Boolean;
     Answered: Boolean;
@@ -57,6 +59,7 @@ type
     Feedback: string;
     Tool: string;
     Reason: string;
+    Always: Boolean;
   end;
 
   { 工作区只读视图（M7xD19 刀 3+4：工作树派生 + 执行上下文 note 独立） }
@@ -111,15 +114,19 @@ procedure StreamTailRead(const S: TStreamTail; out AThink, AText: string;
 
 { confirm：无待决即建单并报 True；重入 False }
 function ConfirmBegin(var C: TConfirmBox; const ATool, AReason: string): Boolean;
-{ confirm：有待决即解决并报 True；无待决 False（no-op） }
+{ confirm：有待决即解决并报 True；无待决 False（no-op）。
+  F-F：AAlways 仅批准有效（缺省 False，旧二元调用点零改仍编）。 }
 function ConfirmResolve(var C: TConfirmBox; AApproved: Boolean;
-  const AFeedback: string): Boolean;
+  const AFeedback: string; AAlways: Boolean = False): Boolean;
 { confirm：拷贝展示文本 + 待决态（调用方已持锁） }
 procedure ConfirmPollCopy(const C: TConfirmBox; out ATool, AReason: string;
   out APending: Boolean); inline;
-{ confirm：取回答面（AskConfirm 唤醒路径；调用方已持锁） }
+{ confirm：取回答面（AskConfirm 唤醒路径；调用方已持锁；
+  F-F always 通道直出，旧二元取口保留）。 }
 procedure ConfirmTakeAnswer(const C: TConfirmBox; out AApproved: Boolean;
   out AFeedback: string); inline;
+procedure ConfirmTakeAnswerAlways(const C: TConfirmBox; out AApproved: Boolean;
+  out AFeedback: string; out AAlways: Boolean); inline;
 
 { 工作区：值面 → 状态条展示（unavailable 取 Error；ExecNote 独立拼接） }
 function WorkspaceViewToInfo(const V: TWorkspaceView): TTuiWorkspaceInfo;
@@ -357,20 +364,32 @@ begin
   C.Answered := False;
   C.Approved := False;
   C.Feedback := '';
+  C.Always := False;
   C.Tool := ATool;
   C.Reason := AReason;
   Result := True;
 end;
 
 function ConfirmResolve(var C: TConfirmBox; AApproved: Boolean;
-  const AFeedback: string): Boolean;
+  const AFeedback: string; AAlways: Boolean = False): Boolean;
 begin
   if not C.Pending then
     Exit(False);
   C.Pending := False;
   C.Answered := True;
   C.Approved := AApproved;
-  C.Feedback := AFeedback;
+  { B69 保持：批准恒清空 feedback；拒绝才带理由。
+    F-F：always 仅批准有效，拒绝/无批准时恒清。 }
+  if AApproved then
+  begin
+    C.Feedback := '';
+    C.Always := AAlways;
+  end
+  else
+  begin
+    C.Feedback := AFeedback;
+    C.Always := False;
+  end;
   Result := True;
 end;
 
@@ -387,6 +406,14 @@ procedure ConfirmTakeAnswer(const C: TConfirmBox; out AApproved: Boolean;
 begin
   AApproved := C.Approved;
   AFeedback := C.Feedback;
+end;
+
+procedure ConfirmTakeAnswerAlways(const C: TConfirmBox; out AApproved: Boolean;
+  out AFeedback: string; out AAlways: Boolean); inline;
+begin
+  AApproved := C.Approved;
+  AFeedback := C.Feedback;
+  AAlways := C.Always and C.Approved;
 end;
 
 function WorkspaceViewToInfo(const V: TWorkspaceView): TTuiWorkspaceInfo;
