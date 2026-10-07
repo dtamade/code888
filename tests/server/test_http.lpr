@@ -482,6 +482,20 @@ begin
   CheckTrue(not RelayTransportGate('QUIC', False, E), 'upper QUIC no-facade refused');
 end;
 
+{ M14-L5-③ 门面可用性单源（serverops/daemon/test 同源；本轮恒 False，
+  到达刀接 core 探测，规格见 bridge §4.2；拒文案与旧恒 False 一致）。 }
+procedure TestQuicFacadeAvailableSingleSource;
+var
+  E: string;
+begin
+  CheckTrue(not QuicFacadeAvailable, 'quic facade absent: single source reports unavailable');
+  CheckTrue(not RelayTransportGate('quic', QuicFacadeAvailable, E), 'quic refused via single source');
+  CheckEqual('hub.transport=quic unavailable (no QUIC facade; use wss|tcp)', E, 'refusal text stable via single source');
+  CheckTrue(RelayTransportGate('auto', QuicFacadeAvailable, E), 'auto still gates via single source');
+  CheckTrue(RelayTransportGate('wss', QuicFacadeAvailable, E), 'wss still gates via single source');
+  CheckTrue(RelayTransportGate('tcp', QuicFacadeAvailable, E), 'tcp still gates via single source');
+end;
+
 { L5 tcp 回环 E2E：本机 hub 桩（plain ws，鉴权/租户头回显）+ 出站 link
   常驻线程一次真实拨号——stats.dials>=1 且 running；Stop 有界返回且此后
   dial 计数零增长（法医：停后无新拨号）。
@@ -1627,6 +1641,37 @@ begin
   CheckTrue(RelayAuditCount(L) <= kRelayAuditCap, 'ring holds cap');
   CheckTrue(L.DroppedOldest > 0, 'overflow drops oldest counted');
   CheckTrue(L.Events[0].Seq > 0, 'oldest dropped advances');
+end;
+
+{ M14-L5-③ quic 基线冻结（形状不变：stats 64 键 / audit 256 环；
+  quic 键零值可读可记，未知串 no-op 不建桶；Transport 仅键用，拨号恒 WSS）。 }
+procedure TestRelayQuicBaselineFrozen;
+var
+  S: TRelayTenantStats;
+begin
+  CheckEqual(64, kRelayStatsMaxKeys, 'stats shape frozen at 64 keys');
+  CheckEqual(256, kRelayAuditCap, 'audit shape frozen at 256 ring');
+  RelayStatsReset;
+  RelayAuditReset;
+  try
+    S := RelayStatsSnapshot('quic', 'tn-q-absent');
+    CheckEqual(Int64(0), S.Handshakes, 'quic absent key reads zero');
+    CheckEqual(Int64(0), S.ShedDropped, 'quic absent shed reads zero');
+    RelayLinkRecordLocalShed('quic', 'tn-q');
+    S := RelayStatsSnapshot('quic', 'tn-q');
+    CheckEqual(Int64(1), S.ShedDropped, 'quic key records shed');
+    CheckEqual(Int64(0), S.Handshakes, 'quic key handshake isolated');
+    RelayLinkRecordLocalShed('grpc', 'tn-x');
+    S := RelayStatsSnapshot('grpc', 'tn-x');
+    CheckEqual(Int64(0), S.ShedDropped, 'unknown transport builds no bucket');
+    S := RelayStatsSnapshot('', 'tn-x');
+    CheckEqual(Int64(0), S.ShedDropped, 'unknown builds no empty-transport bucket');
+    RelayAuditEmit(rakConnect, 'quic', 'tn-q', 'dial ok', QWord(7001));
+    CheckTrue(RelayAuditHasKind(rakConnect, 'quic', 'tn-q'), 'quic audit kind recorded');
+  finally
+    RelayStatsReset;
+    RelayAuditReset;
+  end;
 end;
 
 procedure TestRelayTicketWindows;
@@ -2801,9 +2846,11 @@ begin
   T.Test('relay link lifecycle absent (L5)', @TestRelayLinkLifecycleAbsent);
   T.Test('relay outbound parse (L5)', @TestRelayOutboundParse);
   T.Test('relay transport gate (L5)', @TestRelayTransportGate);
+  T.Test('quic facade available single-source (M14-L5-3)', @TestQuicFacadeAvailableSingleSource);
   T.Test('relay link tcp loopback (L5)', @TestRelayLinkTcpLoopback);
   T.Test('relay stats tenant pure (L5)', @TestRelayStatsTenantPure);
   T.Test('relay audit pure (L5)', @TestRelayAuditPure);
+  T.Test('relay quic baseline frozen (M14-L5-3)', @TestRelayQuicBaselineFrozen);
   T.Test('relay link refused redial (L5)', @TestRelayLinkRefusedRedial);
   T.Test('relay link wildcard bind (L5)', @TestRelayLinkWildcardBind);
   T.Test('relay link lan-ip dial (L5)', @TestRelayLinkLanIpDial);

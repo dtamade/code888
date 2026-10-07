@@ -85,11 +85,11 @@ begin
   end;
   DRelay := ResolveRelayOutbound(DHubUrl, DHubTicket, DTenant);
   { L5 传输档启动门（config hub.transport 口径；quic 无门面即启动拒
-    退出码 3，不静默回落；core QUIC 门面未到前 AQuicAvailable 恒 False）。 }
+    退出码 3，不静默回落；可用性经 QuicFacadeAvailable 单源，见 bridge §4.2）。 }
   DTransport := 'auto';
   if ACfg <> nil then
     DTransport := ACfg.GetStr('hub.transport', 'auto');
-  if not RelayTransportGate(DTransport, False, DTransportErr) then
+  if not RelayTransportGate(DTransport, QuicFacadeAvailable, DTransportErr) then
   begin
     { 冒号隔开命令与键：输出 `server daemon: hub.transport=…`，避免与 L0
       旧名 `daemon hub` 相邻误触 check-duplication（见门脚本规则 12）。 }

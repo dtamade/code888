@@ -1,4 +1,171 @@
-# M14-L3 双端闭环本地硬化 Plan（现行单源 · 2026-10-05）
+# M14-L5-③ quic真门面整改 Plan（现行单源追加章 · 2026-10-07）
+
+> 目标：`hub.transport=quic` 从“纯面判定 + 见证退出码 3”推进到“门面指针具名 + 调用点统一 + witness 六要素 + pin 清单 + 四场景参数冻结”，门面未到前默认路径保持 WSS/TCP，`auto→wss` 缺省与 fail-closed 启动拒（退出码 3）零行为变。
+> 锚点：`docs/plans/codeServer888.md` §5/§12-L5/§13.1③/§13.1a-③；`docs/plans/ROADMAP.md` §1.3-M14/§4/§8:1196-③；`docs/server/CONTRACT.md` §9.4 出站 link 行；`docs/config/CONTRACT.md` §19；`docs/nextpas-core-bridge.md` §4/§4.1/§2.4；`docs/module-registry.md` server 行；见证 `docs/plans/verify/codeserver888-l5-quic-witness-20261003.log`（旧） + `codeserver888-l5-quic-witness-20261007.log`（本章 6 要素复验）。
+> 范围冻结（主模块恒为 `server`，先读 CONTRACT 再实现再 `tests/server` 绿）：允许改 `src/code888.server.relay.link.pas`（接口段纯函数 + 头注）、`src/code888.cli.serverops.pas`（启动门 False→函数，行为零变）、`tests/server/test_http.lpr`（gate/stats 纯面增量）、指针文档（bridge/registry/codeServer888/server-CONTRACT/config-CONTRACT/focused-gate/ROADMAP 见证行）。越界禁区（另刀，只留重入判据）：core 内 QUIC-UDP 真实现（到达刀按 AGENTS.md#7 开 worktree，在 core 内完成 + 自测 → 安全合流 → 清理）、跨主机组网、真 hub 双端、真重连时序、租户桶、审计 DB（沿 §13.1①②④⑤⑥）、`runtime/session/tools/tui` 业务。
+> 纪律：底层只 `nextpas.core.*` facade，禁 RTL 直用；禁 `http.impl.*`/`http.ext.*` 直链，禁 QUIC-UDP 直连（bridge §4.1 保持）；一次主攻一个模块；关键设计写借鉴/拒绝/理由，实现不 `uses` 对照仓；core 零改动不开 worktree（本轮不开，到达刀开）。
+> 前任本文件 M14-L3 章（2026-10-05）与内核/TUI/L/H 章保持不动，历史以 `git log -- docs/remediation.md` 为准。本章是 ③ 现行单源，执行只认本章。
+
+## Q0. 基线事实（2026-10-07 只读证据，不猜）
+
+- 现状分层：纯面判定 + 见证日志，真门面未到，无 UDP/QUIC 真实链路代码。`RelayTransportEffective`（`src/code888.server.relay.link.pas:173-185`：auto/空→wss，wss/tcp/quic 透传，未知→''）+ `RelayTransportGate`（`:187-204`：未知拒 + `quic + not AQuicAvailable → 'hub.transport=quic unavailable (no QUIC facade; use wss|tcp)'`）纯函数；`HubTransportNormalize`（`src/code888.config.pas:308-316` 四值钳制）三向一致门测（`tests/server/test_http.lpr:462-482 TestRelayTransportGate` 卡门 + `:2024-2066` 三向表卡门）；重入门控 `TestReentryQuicFacade`（`:2219-2232`，`CODE888_TEST_QUIC_FACADE` 缺席 Skip，注册 `:2405`）；真机见证 2 行（verify log：`error: server daemon: hub.transport=quic unavailable (no QUIC facade; use wss|tcp)` + `WITNESS_EXIT=3`）。
+- 唯一调用点 `AQuicAvailable` 恒 `False`（`src/code888.cli.serverops.pas:87-97`，拒即 `Exit(3)`）；拨号仍 `ConnectWebSocket` WSS-only（`relay.link.pas:302`）；`TRelayLinkConfig.Transport` 存原值仅统计/审计键用不改拨号（`:52-58,:240-250`）；daemon 双入口（`src/code888.server.daemon.pas:3127-3170`，`RunAgentDaemon[Uds]` 过程无返回值）随 config 重建 Transport，无 Gate（Gate 只在 serverops）；doctor 第 6 行只报不拦（`src/code888.cli.support.pas:386-454`）。
+- core 侧：`~/projects/nextPas/core/src/nextpas.core.net.quic.*`（varint/header/pn/frame/params/flow/stream/conn/session/tls/protect/h3.session）为协议栈零件；H3 facade 头注冻结为实验回环（`nextpas.core.http.impl.h3.pas:1-12 Experimental loopback framing only … not QUIC-UDP`；`nextpas.core.http.impl.h3.client.pas:1-16 TCP loopback framing, QUIC-UDP dial pending`）；公共 `nextpas.core.http.pas` 仅 `ConnectWebSocket/UpgradeWebSocket`，无出站 QUIC-UDP facade。以 code888 可消费口径计门面未到达。bridge §4 全文 quic 仅 2 处禁令（`:223-224`），无门面登记，`codeServer888.md:238`“门面名与 pin 条件见 bridge §4”为空指针。pin（`NEXTPAS_CORE.pin:rev=4141c800b4dc5ca0378a57d35cc07db05e2ba3f9 date=2026-10-05`）与 QUIC 无关；本机 core HEAD `1176b3b5c9` 超前 pin（`4141c800..HEAD` 10+ 提交），`check-core-pin` 按 HEAD==rev 口径必红，本轮不动 pin。
+- 三仓实证（只读对照仓源码，不抄 API）：三家无一家把 QUIC 当 app JSON-RPC 默认生产路径；唯一真 QUIC 为 codex `tcp-tunnel` MASQUE（`codex-rs/tcp-tunnel/src/lib.rs`，quinn + h3_quinn HTTP/3 CONNECT 代理，回环强制 + origin allowlist + bearer 经 stdin，流永不重放），opencode/grok 全域 grep 无真 QUIC 生产路径（opencode 仅 Transport/Framing 两段分离 + retryable 类型化可借；grok 出站常驻 + liveness RTT-only + settle 双信号 + 三级准入可借）。本仓 `auto→wss` 默认 + quic opt-in + 无门面拒不静默回落与三家保守形态一致，保持。
+- 门测矩阵：`test_transport.lpr` 零 quic（13 用例全 LSP/回环，与 hub.transport 无关）；`test_http` 现行 52 注册 = 46 通过 + 6 门控跳过（本章 +2 纯面后；改前 50=44+6；`CODE888_TEST_*` 缺席，`Makefile:264-267` 透传 8 开关，③ 对应 `CODE888_TEST_QUIC_FACADE`）；`docs/server/tests/focused-gate.md` 42 规范用例零 QUIC（Phase 0 口径）；`bench_quic` 无结果落盘（core 编译期 FPC 内部错阻塞已记录，未豁免）；config 五键 + doctor 行已落地（config CONTRACT §19，cli CONTRACT 第 6 行）。
+- 负载实况：本轮开工 `load 110`（5 天 uptime，62G/39G 内存），重型构建按槽位纪律延后，验证以轻量门（docs/check-modules/单套件）为主，全量收尾待 load 回落。
+
+## Q1. 问题—根因—目标总表（全部有行级证据，每行必有任务与验收）
+
+| ID | 问题（证据） | 根因 | 目标形态 | 任务→验收 |
+|----|--------------|------|----------|------------|
+| Q-G1 | bridge 空指针：§13.1③指“门面名与 pin 条件见 bridge §4”，bridge §4 无条目（bridge:223-224 仅禁令；§2.2 入口表/§4 对照表/TC-DEP 零 quic） | 出站行只冻禁令未留规格位 | bridge 补 QUIC 规格行（需求规格非单元名 + pin 模板 + 白名单条件），三表指针消空 | T-Q1→A-Q1 |
+| Q-G2 | `AQuicAvailable` 恒 False 硬编码唯一调用点（serverops:92），无探测/注入点，门面到达仍需改源码 | 纯面先行时写死常量 | `QuicFacadeAvailable` 纯函数（本轮恒 False，到达刀接 core 探测），serverops/daemon 同源调用，行为零变 | T-Q2→A-Q2 |
+| Q-G3 | Transport 语义分裂观感：统计键可记 quic 但拨号恒 WSS（link:52-58/240-250/302），新人易误作已支持 | 落定与拨号分工只在头注，未在三处文档冻结 | 三处冻结“Transport 仅统计/审计键，拨号恒 WSS，到达刀再分流，本轮不抽象”（YAGNI 保持） | T-Q3→A-Q3 |
+| Q-G4 | daemon 双入口无 Gate（daemon:3127-3170 过程无返回值），库直调可绕 serverops 启动门 | Gate 只在 CLI 进程入口 | daemon 加 CALLER-MUST-GATE 注释 + 纯面断言，本轮不改签名/行为；到达刀再 fail-closed（skip Start + 记 audit） | T-Q2→A-Q2 |
+| Q-G5 | witness 仅 2 行无六要素（时间/pin/HEAD/命令/版本/环境），不满足对标留痕 | 见证脚本缺模板 | witness 模板 + 新见证复验落盘 6 要素齐 | T-Q4→A-Q4 |
+| Q-G6 | pin 跟进清单未展开：R-T1③要 pin 清单但 bridge 无 rev/date/门测名模板；本机 HEAD 超前 pin 未说明 | 重入条件缺 pin 具象 | §13.1a ③行 + ROADMAP ③行补 pin 列（全哈希 rev + date + core 门测名，缺席 Skip），本轮不动 pin | T-Q4→A-Q4 |
+| Q-G7 | stats/audit quic 基线空白：64 键/256 环形状已冻但 quic 真值零断言，未知串 no-op 已冻但 quic 空桶未钉 | 纯面先行未补 quic 键断言 | quic 键零值 + audit kind 记法纯面增量，形状不变（64/256） | T-Q5→A-Q5 |
+| Q-G8 | 四场景 QUIC 参数未冻结：DoD 要“四场景在 QUIC 下见证转验收”（codeServer888:239）但超时/握手/ALPN/UDP/证书参数空白 | §13 文档-only 未展开 ③ 参数 | DoD 补参数表（文档-only，零 src），转验收判据可执行 | T-Q5→A-Q5 |
+| Q-G9 | focused-gate 零 QUIC：新人按 42 规范找不到 L5 验收位（focused-gate:250-260 + 262 口径注记无 quic） | L5 口径只在 CONTRACT + test_http | focused-gate 加 L5 指针节（只指用例名，不复制语义） | T-Q6→A-Q6 |
+| Q-G10 | remediation 章内 R-T6 缺明细：R-T1①-⑥去向均标 R-T6 但 R2/R3 为池/连接复用内容（:1791-2024），六项 harness 实际落地在 test_http + §13.1a，章内无验收记录 | 章节串入编号 | 本章即 R-T6（③），去向闭环，①②④⑤⑥仍沿 §13.1 另刀 | T-Q6→A-Q6 |
+| Q-G11 | 三处折叠重复观感：Normalize（config）vs Effective（link）vs doctor 展示折叠 | 分层有意但未冻结分工 | 文档冻结分工（schema 钳制 vs 生效落定 vs 展示），代码不合并（link:20-21 双向引用保持） | T-Q3→A-Q3 |
+| Q-G12 | bench-quic 占位空白：verify 无 bench 结果，L4 三口径与 quic 无关联，性能要求空白 | QUIC 无可测对象前不造空门（core H3 回环结论） | bench 占位行（编译过不卡门，结果落盘，不设阈值），L4 阈值零改 | T-Q7→A-Q7 |
+
+借鉴/拒绝（结合本机唯一引擎 + 薄 hub + Pascal + core 唯一底座，不照抄）：借 codex 出站 cap 分层思想（内部 128 vs WS 32K，link 有界队列后继带帽，转储备查）+ ping/pong deadline 仅 RTT 重装（本仓 `RelayLivenessExpired min(4×heartbeat,120s)` 已同形，保持）+ Retry-After 取严 + jitter 只加不减（本仓 `RelayReconnectDelayMs` 已同形，保持）+ 替换先于清理（本仓单 link 单例冻结，保持）+ 回环强制 + origin allowlist + bearer 经 stdin（本仓 serverops 非回环无 token 拒启 + bearer/tenant 头同形，保持）；借 opencode Transport/Framing 两段分离思想（本仓 provider `RoundTrip` 已有，不新建第二套 HttpClient）+ retryable 类型化（本仓 `-32002 data.source` 分流同形，保持）+ `server.connected` 首帧 + cursor 续传（本仓 cursor/isReplay 同形，保持）；借 grok liveness RTT-only（已逐字同形）+ reconnect settle 双信号（本仓 up→down→backoff→reconnect→up 补 settle 定义为 serve 重放完成，T-Q5 文档）+ 三级准入 + 过载单源（本仓 D37 + 租户桶同码不同源 + 单源构造，保持）+ 终端码 allowlist（本仓未知串拒 + quic 无门面拒，保持）。拒 codex MASQUE 直引（窄域代理非 app 传输，门面未到 Gate 拒保持）+ opencode 固定 2s 重连（无退避惊群，本仓 1s 起 60s 封顶 + jitter + 300s 钳制保持）+ opencode 无界队列（本仓有界退避 + 具名 shed 保持）+ grok leader 全套照搬（归 codehub888，本仓只借排空思想）。
+
+超越机会（合理范围）：Pascal 单机确定性事件轨 + 纯面全量可测 + 双池分离 + 送达等式 + fail-closed opt-in 收敛为旗舰形态，三家均无 QUIC 默认路径，本轮补齐具名指针与 harness 即超越（保守即正确，不冒进）。
+
+## Q2. 整改任务（问题→方案→验收一一对应）
+
+### T-Q1 bridge 指针补齐（Q-G1，P0，docs-only）
+- 问题：空指针导致重入无法点名 `uses`。
+- 根因：§4 只冻禁令未留规格位。
+- 目标形态：bridge §4 server 行 + §4.1 出站行补 QUIC 规格行：需求规格（出站 QUIC-UDP dial facade：含 TLS1.3/ALPN h3/UDP/证书校验/0-RTT 关/bearer 头同 WSS；H3/WebTransport 可选；只定规格不预设 core 单元名，以 core worktree 落定名为准）+ pin 模板（全哈希 rev 40 位小写 hex + date YYYY-MM-DD + core 门测名）+ check-modules 白名单条件（仅新 facade 到达后白名单，到达前 `ConnectWebSocket` 唯一）+ TC-DEP（server→新 facade 允许条件）。同步 `module-registry.md` server 行指针 + `codeServer888.md` §13.1③“见 bridge §4.x 行”确切行号 + `server/CONTRACT.md` §9.4 出站行指针。
+- 方案：只改 4 份文档（bridge/registry/codeServer888/server-CONTRACT），零 src/零 pin 值改（pin 值仍 `4141c800…/2026-10-05`）。
+- 范围：上列 4 文件；不碰 `src/`、`NEXTPAS_CORE.pin` 值、`tests/`。
+- API/架构调整：无 API 变；架构登记新增 1 规格行（条件允许），`check-modules` 白名单文案同步（条件句，不放行新 uses）。
+- 前置依赖：Q0 证据（已齐，本章 Q0 即输入）。
+- 测试与验证：`make docs-check` 绿；`grep -rn "见 bridge §4" docs/plans/codeServer888.md` 仅剩确切行号引用（本章 Q4 第 1 步收敛为 §4.2 引用审计）；三表一致（bridge §4.2 == registry 指针 == CONTRACT §4.2 指针）。
+- 性能要求：无（文档-only）。
+- 兼容性/迁移影响：零行为变；旧端无感知；无迁移脚本。
+- 完成标准 A-Q1：上列 3 断言绿；`check-duplication` 绿。
+
+### T-Q2 Gate 调用点统一（Q-G2/Q-G4，P0，pure + 注释）
+- 问题：恒 False 无注入点；daemon 可绕门。
+- 根因：先行常量 + Gate 只在 CLI 入口。
+- 目标形态：`relay.link.pas` 接口段新增 `function QuicFacadeAvailable: Boolean` 纯函数（本轮恒 `False`，注释写明到达刀接 core 探测；位置 `RelayTransportGate` 声明上）；`cli.serverops.pas:92` 切 `False→QuicFacadeAvailable`（拒文案/退出码 3 逐字节一致）；`daemon.pas:3132-3167` 双入口加 `// CALLER MUST GATE: 直调前先调 RelayTransportGate(Transport, QuicFacadeAvailable)` 注释（签名/wire/行为零变）；`test_http` +1 纯面（`QuicFacadeAvailable` 恒 False 断言 + serverops/daemon 同源引用注释）。
+- 方案：改 3 源文件（link 接口 + 实现一行返回 False；serverops 一行切函数；daemon 两处注释）+ 1 门测文件。
+- 范围：上列 4 文件；不改 daemon 签名/行为、不改拨号、不改 pin。
+- API/架构调整：新增纯函数 1 个（无 IO 无锁）；无 wire 变；无新 `uses`（link 已有 base/text.conv，不新增 core 依赖；需新面先改 registry + bridge，本轮不触发）。
+- 前置依赖：T-Q1 规格行（调用点注释引用 bridge 行号）。
+- 测试与验证：`test_http` 既有 `relay transport gate` + `three-way` 仍绿 + 新用例绿；真机 `hub.transport=quic` 启动拒复验（witness 文案逐字节一致，见 T-Q4）；`check-modules` 绿（无新 uses）。
+- 性能要求：纯函数 O(1)，门测 p99<1ms 量级（短临界无锁；沿既有 gate 纯面口径，不新建 bench）。
+- 兼容性/迁移影响：二进制行为零变（恒 False）；旧端无感知；到达刀切 True 即放行（另刀，需 pin + worktree）。
+- 完成标准 A-Q2：门测增量绿 + witness 复验 exit 3 + `check-modules` 绿。
+
+### T-Q3 Transport 语义冻结（Q-G3/Q-G11，P0，docs-only + 头注）
+- 问题：统计键与拨号分工易误读；三折叠分工未冻结。
+- 根因：分工只在头注未在三处文档冻结。
+- 目标形态：三处同语冻结——link 头注（`:52-58` 段补“Transport 仅统计/审计键，拨号恒 WSS，到达刀再分流，本轮不抽象”一句）+ server CONTRACT 出站行补同语括号 + codeServer888 §5 传输表 quic 行补“（Transport 仅键用）”；另冻折叠分工（config `HubTransportNormalize` = schema 钳制；link `RelayTransportEffective` = 生效落定；doctor = 展示；代码不合并）。
+- 方案：2 头注行 + 3 文档行；零行为变；不建传输抽象层（YAGNI 保持，L-S5 裁决延续）。
+- 范围：link 头注 + 3 文档；不改实现、不改门测逻辑（门测引用注释行号）。
+- API/架构调整：无；架构明确“本轮不抽象，到达刀再抽象”。
+- 前置依赖：T-Q1 行号（冻结引用）。
+- 测试与验证：`docs-check` 绿；`grep -n "仅统计" src/code888.server.relay.link.pas docs/server/CONTRACT.md docs/plans/codeServer888.md` 三处同语；`check-modules` 绿。
+- 性能要求：无。
+- 兼容性/迁移影响：零。
+- 完成标准 A-Q3：三处同语 + 双引用不漂移。
+
+### T-Q4 witness 六要素 + pin 清单（Q-G5/Q-G6，P0）
+- 问题：见证不可复现；pin 条件缺具象。
+- 根因：模板缺 + 重入表缺 pin 列。
+- 目标形态：witness 模板 6 要素（时间 UTC/命令/版本 `code888 version` 双跑/pin rev+date/HEAD/env `CODE888_HUB__*` 与开关/load `uptime;free -h`）+ 新见证复验落盘（`docs/plans/verify/codeserver888-l5-quic-witness-20261007.log`，2 行旧文案 + 6 要素头注，仍 exit 3）；§13.1a ③行补 pin 列（全哈希 rev + date + core 门测名，缺席 Skip 口径不变）；ROADMAP §8:1196 ③行补 bridge 行号指针；本轮不动 pin 值。
+- 方案：1 新 log + 3 文档行；见证命令轻量（`hub.transport=quic` 启动拒，不建真拨，不跑 bench）。
+- 范围：verify log + codeServer888 表 + ROADMAP 行；Makefile 透传不变（8 开关保持）。
+- API/架构调整：无。
+- 前置依赖：T-Q1 行号；load 门控（`uptime;free -h` 先行，load>核数仅做 docs-only，见证复验延后亦可记 pending）。
+- 测试与验证：新 log 6 要素齐（逐项可查）；`docs-check` 绿；`CODE888_TEST_QUIC_FACADE` 缺席即 Skip 复验（`test_http` 6 跳过保持，零加时）。
+- 性能要求：见证进程秒级退出；零 bench 加时。
+- 兼容性/迁移影响：零；缺席 Skip 保持。
+- 完成标准 A-Q4：log 落盘 + 表列齐 + Skip 保持。
+
+### T-Q5 quic 基线 + 四场景参数冻结（Q-G7/Q-G8，P1）
+- 问题：quic 键无断言；DoD 参数空白导致转验收不可执行。
+- 根因：纯面先行未补键；§13 文档-only 未展开。
+- 目标形态：门测 +1~2 纯面（`relay.stats` quic 键零值记数断言 + 未知串 no-op 保持 + `relay.audit` quic kind 记法；形状不变 `kRelayStatsMaxKeys=64`/audit 256 环）；codeServer888 §13.1③ DoD 补参数表（文档-only：握手超时/退避 `1s 起 60s 封顶 + jitter + 300s 钳制` 同 WSS + `liveness=min(4×heartbeat,120s) RTT-only` + settle 定义为 serve 重放完成 + ALPN h3/UDP 443/TLS1.3 必校验/0-RTT 关/bearer-tenant 头同 WSS + `isReplay` 零重放判据 `补齐=3、去重数可查`）；server CONTRACT 统计行补 quic 键注记（不改形状）。
+- 方案：test_http stats 段增量 + 3 文档行；零形状变、零拨号变。
+- 范围：test_http + codeServer888 DoD + server CONTRACT 统计行；不改 link 实现（键逻辑已冻）。
+- API/架构调整：无形状变；无新统计键（复用 `transport=quic` 键，`local` 正交保持）。
+- 前置依赖：T-Q2（Quic 函数名引用）+ T-Q1（bridge 行号）。
+- 测试与验证：`test_http` 增量绿 + 形状断言（64/256 常量钉住）；`docs-check` 绿。
+- 性能要求：stats 64 键线性、audit 256 环常量；门测内断言 p99<1ms 量级；不新建 bench。
+- 兼容性/迁移影响：加性断言；旧桶行为不变；未知串 no-op 保持。
+- 完成标准 A-Q5：增量绿 + 形状钉住 + DoD 参数表可执行。
+
+### T-Q6 门测矩阵收敛（Q-G9/Q-G10，P1，docs-only）
+- 问题：验收位分散；章内去向悬空。
+- 根因：L5 口径未进 focused-gate；章节编号串入。
+- 目标形态：`docs/server/tests/focused-gate.md` 加 L5 指针节（列出 `relay transport gate / transport three-way / quic facade available single-source / relay quic baseline frozen / reentry quic facade (gated 3)` 五用例名 + CONTRACT 行号，不复制语义；42 规范数不变，另起“L5 指针”段）；本章声明即 R-T6（③）闭环（R-T1③去向落本章 A-Q1..A-Q5）；ROADMAP 重入脚手架行对齐 `test_http 52=46+6` 口径。
+- 方案：3 文档行；零 src/零门测逻辑变。
+- 范围：focused-gate + 本章声明 + ROADMAP 口径行。
+- API/架构调整：无。
+- 前置依赖：T-Q1..T-Q5 用例名冻结后收尾。
+- 测试与验证：`docs-check` 绿；新人按 focused-gate 指针 2 跳可达 quic 用例（指针 → CONTRACT → test_http 行号）。
+- 性能要求：无。
+- 兼容性/迁移影响：零。
+- 完成标准 A-Q6：指针 2 跳可达 + 口径对齐。
+
+### T-Q7 bench-quic 占位（Q-G12，P2）
+- 问题：性能要求空白。
+- 根因：无可测对象前不造空门正确，但缺占位行。
+- 目标形态：verify 下记占位行（`bench_quic` 编译过不卡门，结果落盘，不设阈值；core 侧 FPC 内部错阻塞沿用，未豁免）；L4 三口径阈值零改动（`benchmarks/bench-slow-thresholds.txt` 不动）。
+- 方案：1 文档行（ROADMAP 或 codeServer888 L4 行注记）；不新建 bench 二进制。
+- 范围：文档 1 行；不碰 benchmarks/阈值。
+- API/架构调整：无。
+- 前置依赖：无（可与 Wave0 并行）。
+- 测试与验证：阈值文件零改动（`git diff -- benchmarks/` 空）；`bench-check` 沿用 L4 基线。
+- 性能要求：本轮不对 quic 设吞吐/握手数字门（无对象不断言）。
+- 兼容性/迁移影响：零。
+- 完成标准 A-Q7：占位行 + 阈值零改。
+
+## Q3. 实施顺序、依赖与并发优化（按依赖×风险×收益，不简单罗列）
+
+- 依赖图：Q0(已齐)→T-Q1→T-Q2→T-Q5；T-Q1→T-Q3/T-Q4/T-Q6；T-Q7 独立。
+- Wave0（docs-only，3 并行，读多写少）：W0a T-Q1（bridge/registry/CONTRACT 指针）+ W0b T-Q4（witness + ROADMAP）+ W0c T-Q6 草稿（focused-gate 指针框架，终稿待 Wave1 用例名冻结）+ T-Q7 占位行（搭 W0b 同批）。不同文件可 3-4 并行。
+- Wave1（pure + docs，2 并行，写窄并发）：W1a T-Q2（link + serverops + test_http gate 段）先行；W1b T-Q5（test_http stats 段 + DoD 参数表）随后——test_http 同文件按段错峰串行合入，docs 部分可与 W1a 并行。T-Q3 冻结复核搭 W1b 同批（头注 + 三处同语）。
+- Wave2（收尾串行）：T-Q6 终稿（待 T-Q2/T-Q5 用例名冻结）→ Q4 最终验收（本章 Q4 节）。
+- 重型构建排队（load 高企期）：开工前 `uptime;free -h;ps aux --sort=-%cpu | head -n 15` 确认 load < nproc 再启动；同一时刻全机重型 ≤3、同仓 ≤1（`flock -n /tmp/grok-build-slot-1..3.lock` 非阻塞抢，抢不到即做只读工作，每 30s 心跳，最多等 5 分钟）；编译默认 `-j12` + `timeout 1200`，单 bench `timeout 300`；本轮日常只跑 `docs-check` + `check-modules` + `test_http` 单套件，`make test` 全量留收尾 load 回落后；`bench-repeat` 常驻不启动（需用户明确批准）。
+- 落盘节奏：每任务先落盘再下一任务；中断可从本章 + `progress.md` 轮次恢复；完工过程性内容合并回 `findings.md`/`CHANGELOG.md` 后归档。
+
+## Q4. 最终验收流程（严格、可执行）
+
+1. 指针闭环：`grep -rn "见 bridge §4[^.2]" docs/plans/codeServer888.md` 仅剩 L6 同列反哺行（bridge §4 整节引用，非 QUIC 空指针；QUIC 三处均为 §4.2 确切引用）；`grep -n "§4.2" docs/plans/codeServer888.md docs/server/CONTRACT.md docs/module-registry.md` 三表 §4.2 引用存在；`grep -n "quic\|QUIC" docs/nextpas-core-bridge.md` 规格行存在（禁令 + §4.2 规格 + pin 模板 + 白名单条件）。
+2. 轻门：`make docs-check` 绿；`scripts/check-modules.sh` 绿（exit 0，无新 uses）；`scripts/check-duplication.sh` 绿（旧名仅 §0/§10）。
+3. 单套件：`make test-server`（或 `test_http` 单二进制，load 门控下优先单套件）——`test_http` 52 注册 = 46 通过 + 6 门控跳过（本章 +2 纯面：`quic facade available single-source` + `relay quic baseline frozen`；失败 0，跳过 6 仍全系 `CODE888_TEST_*` 缺席）；`relay transport gate` + `three-way` + `quic facade available single-source` + `relay quic baseline frozen` + `reentry quic facade (gated 3, Skip)` 五用例名存在；`CODE888_TEST_QUIC_FACADE` 缺席即 Skip、零加时。
+4. 见证复验：`hub.transport=quic` 真 daemon 启动拒文案逐字节一致（`error: server daemon: hub.transport=quic unavailable (no QUIC facade; use wss|tcp)`）+ `WITNESS_EXIT=3` + 新 log 6 要素齐（时间/pin rev+date/HEAD/命令/版本/load）。
+5. 形状冻结：`kRelayStatsMaxKeys=64` + audit 256 环常量钉住（`grep -n "64\|256" src/code888.server.relay.stats.pas src/code888.server.relay.audit.pas`）；`benchmarks/bench-slow-thresholds.txt` 零改动（`git diff -- benchmarks/` 空）；`TRelayLinkConfig` 字段数不变（4 字段，`grep -n "TRelayLinkConfig = record" -A 8 src/code888.server.relay.link.pas`）。
+6. 行为零变：`git diff --stat -- src/` 仅 3 文件（link 接口 + serverops 一行 + daemon 注释），`RelayLinkDialOnce` 拨号行仍 `ConnectWebSocket`（`grep -n "ConnectWebSocket" src/code888.server.relay.link.pas` 命中，QUIC dial 0 命中）；`QuicFacadeAvailable` 恒 False（门测断言绿）。
+7. 文档收敛：focused-gate L5 指针 2 跳可达（指针 → CONTRACT §9.4 → test_http 行号）；ROADMAP ③行 bridge 指针存在；本章覆盖矩阵 Q-G1..Q-G12 → T-Q1..T-Q7 → A-Q1..A-Q7 无遗漏（逐项勾选）。
+8. 全量（load 回落后收尾）：`make test` 聚合绿（通过/失败/跳过数落盘），`version`/`--help` 双跑一致；`git status --porcelain` 可说明（已提交或改动清单明确），一次性草稿在 /tmp 不进仓。
+9. 记录：每步命令 + 通过/失败/跳过数写入当轮 `progress.md`（R 编号、起止时间、目标/改动/验证/结论/下一步），结论汇总进 `findings.md`，对外变更进 `CHANGELOG.md`。
+
+## Q5. 三轮审查记录（本版已修复，只留终版）
+
+- 完整性审查：Q-G1..Q-G12 → T-Q1..T-Q7 → A-Q1..A-Q7 全覆盖；初稿缺 T-Q7 占位与 Q-G11 折叠分工，已补；初稿 §13.1①②④⑤⑥误纳入实现，已退为“另刀重入判据”；R-T6 悬空已由本章声明闭环。
+- 一致性审查：初稿 T-Q3 建 `RelayDialKind` 抽象（过度设计，与 L-S5 YAGNI 矛盾）→ 改为文档冻结零抽象；初稿 T-Q2 改 daemon 签名加 Gate 返回值（API 破坏，过程无返回值）→ 改为注释 + 纯面，到达刀再 fail-closed；初稿 core 新单元名预设（与“只定规格不预设名”矛盾）→ 改为规格 + 落定名以 core worktree 为准；初稿 T-Q2/T-Q5 并行同改 test_http（同文件冲突）→ 改为段错峰串行 + docs 并行；无任务冲突、无方向错误、无顺序矛盾。
+- 可执行性审查：每任务修改对象到文件/函数/行级；验证命令均为现存目标（`docs-check/check-modules/check-duplication/test-server` + grep 断言 + witness 复验）；完成标准均为可断言谓词（门测数 + 逐字节文案 + 常量钉住 + Skip 数 + 零加时）；`[未验证]` 单列：全量 `make test`（load 110 未跑，待收尾）、daemon 到达刀 fail-closed 形状（本轮不实现，只留注释）、core 新门面名与 pin rev（以 core worktree 落定为准，本章只定模板）。
+- 并发优化：Wave0（4 路 docs-only 并行：T-Q1/T-Q4/T-Q6 草稿/T-Q7）+ Wave1（2 路：T-Q2 与 T-Q5-docs 并行，test_http 同文件段错峰串行）+ Wave2（串行收尾）；总并发度 3-4，读多写少，写窄并发 ≤2；core worktree 本轮不开（零 core 改动），到达刀单开 1 个（同仓只占 1 槽）。
+
+## 附录Q 不确定项（标 `[未验证]`，不得当事实）
+
+- 全量 `make test` 本轮未重跑 `[未验证]`（load 110，待收尾）。
+- core 新 QUIC 出站门面名与 pin rev `[未验证]`（以 core worktree 内 `core/AGENTS.md` + 落定名为准，本章只定规格模板）。
+- codex MASQUE metrics 全貌、opencode/grok QUIC 数值表 `[未验证]`（未通读，不引为证据；本章不依赖）。
+- `tcp` 跨主机与真 hub 双端参数 `[未验证]`（沿 §13.1 另刀，本章只冻 ③ 参数）。
+
+
+
 
 > 目标：同会话单 TRuntime 串行 + 排队三信号与主动取消 + 审批先到为准 + cancel 跨端打断 + isReplay 去重 + presence/superset 一致；kill-9 重启只恢复 `events.jsonl` 真相。
 > 锚点：`docs/plans/codeServer888.md` §6 / §6a本地项 / §9b-S1~S4本地项 / §12-L3；`docs/server/CONTRACT.md` §9.4 跟随/审批/shed/排队三信号行 + §11 L1 TODO(L1-next)三生产者。
