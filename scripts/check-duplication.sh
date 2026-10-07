@@ -343,7 +343,7 @@ if grep -q "GPool := ThreadPool(GTurnMaxWorkers)" "$SRC/code888.server.daemon.pa
   fail=1
 fi
 
-# 15. M14-L6 F-G/F-B/F-F 单源冻结（CPU 合并 + OOM 阈值 + 键派生 + 拒因）
+# 15. M14-L6 F-G/F-B/F-F/F-E 单源冻结（CPU 合并 + OOM 阈值 + 键派生 + 拒因 + 熔断文面）
 # F-G：cpu*1000 收紧字面唯一出处 tools.exec（ExecTimeoutCpuMin owner）；
 # ApplyCpuTimeoutCap 实现体内须含 ExecTimeoutCpuMin 转发（条件不各写）；
 # F-B：-1000..1000 OOM 阈值字面唯一出处 config（base 一行转发，不自写）；
@@ -411,6 +411,16 @@ for f in "$SRC"/*.pas; do
   case "$f" in *code888.tools.exec.pas) continue ;; esac
   if strip "$f" | grep -qE "want 64\.\.8192MB|want 5\.\.3600s|want 1\.\.400pct"; then
     echo "DRIFT: $f 自写执行上限拒因字面（须走 tools.exec ExecLimitDeniedReason 单源）"
+    fail=1
+  fi
+done
+# F-E 熔断文面：output limited at 实现体唯一出处 exec（ExecOutputLimitedHint）；
+# 熔断判定 Out.OutputLimited 不在此冻（core 面布尔，调用方分支只读）；
+# 内联预算 MAX_TOOL_OUTPUT_BYTES 常量归 version（base 转发），调用方只读不自写
+for f in "$SRC"/*.pas; do
+  case "$f" in *code888.tools.exec.pas) continue ;; esac
+  if strip "$f" | grep -q "exec output limited at"; then
+    echo "DRIFT: $f 自写上限熔断文面（须走 tools.exec ExecOutputLimitedHint 单源，见 F-E）"
     fail=1
   fi
 done

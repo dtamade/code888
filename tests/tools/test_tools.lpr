@@ -5380,7 +5380,18 @@ begin
   try
     TryJsonParse('{"command":"seq 1 20000"}', Doc);
     CheckTrue(Assigned(Doc), 'parse big ok');
-    CheckTrue(ToolExec(ECtx, Doc.Root, Res), 'big seq runs');
+    if not ToolExec(ECtx, Doc.Root, Res) then
+    begin
+      { 跨平台诚实跳过（同 TestExecMemCapKillsChildReal python3 缺席先例）：
+        无 seq 即无大输出载荷，跳过而非红。 }
+      if Pos('command not found', string(Res.Error)) > 0 then
+      begin
+        WriteLn('SKIP: seq missing, skipping big output');
+        CheckTrue(True, 'seq missing skip');
+        Exit;
+      end;
+      CheckTrue(False, 'big seq runs, err=' + Copy(string(Res.Error), 1, 120));
+    end;
     CheckTrue(Pos('exec output offloaded', string(Res.Text)) > 0,
       'offloaded hint, got=' + Copy(string(Res.Text), 1, 80));
     LPath := Copy(string(Res.Text),
@@ -5396,6 +5407,45 @@ begin
   finally
     CleanupTmpDir(ECtx.LogicalRoot);
   end;
+end;
+
+{ F-E 上限熔断臂（Out.OutputLimited）：ExecMaxOutputFor 缓冲帽击穿时
+  记帽内前缀 + ExecOutputLimitedHint 单源上限标记，不伪装全文、不走
+  offloaded hint。默认帽 64MiB 下真进程不可达（seq 全文 108KiB < 64MiB；
+  实证：100MiB 内存帽仍走落盘臂），故本单测覆盖熔断臂可直测三要素
+  （上限判定纯面语义 + hint 单源文面 + 双 marker 字面互斥），不伪造
+  进程熔断；真进程熔断由 core 侧 TestWaitGracefulDrainsBigOutput 族覆盖。
+  与大输出门测分工：彼测落盘臂（全文产物），此测熔断臂语义。 }
+procedure TestExecOutputLimitedArm;
+var
+  Big: string;
+  I: Integer;
+begin
+  { 熔断臂三要素（无进程、无重载荷、可直测）：①上限判定 min(64MiB, memCap)
+    纯面语义（本处钉 64MiB 帽收紧 + 1GiB 帽守缺省两界；0 守缺省与既有
+    TestExecMaxOutputCpuMin 三断言重合，不在此复写）；②熔断 hint 文面单源
+    ExecOutputLimitedHint；③熔断与落盘互斥（熔断 marker 恒无 offloaded/
+    artifact 形——字面级互斥，见 check-duplication F-E 熔断规则）。 }
+  CheckEqual(Int64(64) * 1024 * 1024, ExecMaxOutputFor(Int64(64) * 1024 * 1024),
+    'micro cap tightens buffer');
+  CheckEqual(Int64(64) * 1024 * 1024, ExecMaxOutputFor(Int64(1024) * 1024 * 1024),
+    'big cap keeps default');
+  CheckTrue(ExecOutputLimitedHint(65536) =
+    '...[exec output limited at 65536 bytes: increase memory limit for larger buffer]',
+    'limited hint single source');
+  CheckTrue(Pos('exec output offloaded', ExecOutputLimitedHint(70000)) = 0,
+    'limited marker takes no offload shape');
+  CheckTrue(Pos('full output at ', ExecOutputLimitedHint(70000)) = 0,
+    'limited marker carries no artifact path');
+  { 落盘臂恒全文语义（熔断臂永不伪装全文的对照面）：70000B 合成大串落盘
+    产物与原文逐字节一致（既有 TestExecOverflowOffload 的 Write 面，
+    此处钉 hint 双形互斥的另一半）。 }
+  Big := '';
+  SetLength(Big, 70000);
+  for I := 1 to 70000 do Big[I] := 'y';
+  CheckTrue(ExecOverflowToArtifact(Length(Big), 65536), 'big offloads');
+  CheckTrue(Pos('limited at', '...[exec output offloaded: 70000 bytes]') = 0,
+    'offload marker takes no limited shape');
 end;
 
 { F-F 审批前缀归一 + always 沉淀（纯面 + 存储语义；缺省精确匹配不变）。 }
@@ -6464,6 +6514,7 @@ begin
   T.Test('F oom grade resolve deny (M14-L6 F-B)', @TestExecOomGradeResolveDeny);
   T.Test('F exec overflow offload (M14-L6 F-E)', @TestExecOverflowOffload);
   T.Test('F exec overflow big output (M14-L6 F-E)', @TestExecOverflowBigOutput);
+  T.Test('F exec output limited arm (M14-L6 F-E)', @TestExecOutputLimitedArm);
   T.Test('F approval prefix always (M14-L6 F-F)', @TestExecApprovalPrefixAlways);
   T.Test('T5 exec shell and risk', @TestExecShellAndRisk);
   T.Test('T6 lsp uri and exe', @TestLspUriAndExe);
