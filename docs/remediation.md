@@ -3100,10 +3100,10 @@ core-worktree 每 Q 独立执行（以 core worktree 内 `core/AGENTS.md` + `cor
 
 | 问题 | 任务 | 验收 | 本轮状态（2026-10-07） |
 |---|---|---|---|
-| G1 Linux 配额 | F-A | deep 真节流 + fail-closed + pin 跟进 | core 落定：配额池真节流（deep F-A 2 例，1.9s 节流证据）+ fail-closed + EnableCpuDown 叶子跳过；pin 跟进待合流后 |
-| G2 子 OOM | F-B | resolve+透传+doctor 三用例 | 落地：config 单源 + base 转发 + exec 透传 + daemon 门 + doctor 行 + 门测 F-B（tools 237 内） |
-| G3 grace | F-C | core 双断言 + 本仓双例 | core 落定：TimeoutGrace TERM-then-KILL（合作/非合作双断言）+ TermKill 真值修复（默认处置 3 原子例，deep 45/0）；本仓消费进行中（ExecRun 双路径恒带 grace 1000ms + 门测待回绿） |
-| G4 Landlock | F-D | 纯面+真布防+双拒因+CHANGELOG | core 落定：ABI 探针 + confine 三件套 + sandbox 转发门测（sandbox ALL PASS + heaptrc OK）；本仓双拒因消费进行中（bwrap→Landlock→fail-closed，门测待回绿） |
+| G1 Linux 配额 | F-A | deep 真节流 + fail-closed + pin 跟进 | core 落定：配额池真节流（deep F-A 2 例，1.9s 节流证据）+ fail-closed + EnableCpuDown 叶子跳过；已合流 main `17124ed986` + pin 已跟进（rev `17124ed9862ddb2335a61ed6e36fa9377e42a344`，check-core-pin PASS） |
+| G2 子 OOM | F-B | resolve+透传+doctor 三用例 | 落地：config 单源 + base 转发 + exec 透传 + daemon 门 + doctor 行 + 门测 F-B（tools 238 内，schema 第 48 键 + oom ±1000 界） |
+| G3 grace | F-C | core 双断言 + 本仓双例 | core 落定：TimeoutGrace TERM-then-KILL（合作/非合作双断言）+ TermKill 真值修复（默认处置 3 原子例，deep 45/0）；本仓消费落地：ExecRun 双路径恒带 grace 1000ms + 超时非 OOM 断言 + tools 238/0（提交 e83814e） |
+| G4 Landlock | F-D | 纯面+真布防+双拒因+CHANGELOG | core 落定：ABI 探针 + confine 三件套 + sandbox 转发门测（sandbox ALL PASS + heaptrc OK）；本仓双拒因消费落地：bwrap→Landlock→fail-closed（`landlock confine failed`/`landlock unavailable`）+ 字面门测 + tools 238/0（提交 e83814e）；收尾硬化（D6）：true-目标 5s 预检探针 + 完整规格透传（子经 `SandboxLandlockRestrict` 单源 restrict）+ 子异常收拢 125，活验证真布防（受限 echo 通/写根拒）+ tools 238/0（K4 5ms 确定性） |
 | G5 溢出落盘 | F-E | 三用例 + CONTRACT 行 | 落地：判定+产物写+成功臂分流 + 门测 F-E + CONTRACT §5 行 |
 | G6 审批沉淀 | F-F | 四用例 + 双套件 | 落地：arity/前缀键/沉淀表/双调用点 + 门测 F-F + 双套件绿 + CONTRACT §9 行 |
 | G7 双点合并 | F-G | 转发 + duplication 规则 | 落地：owner 收敛 exec.pas + env 经纯面 + 规则 15 + CONTRACT 行 |
@@ -3112,11 +3112,12 @@ core-worktree 每 Q 独立执行（以 core worktree 内 `core/AGENTS.md` + `cor
 
 ## F4b. 本轮 Deviations（事实优先，Plan 基线修订记录）
 
-- D1（范围内修订，已执行→扩展）：core main 前移丢失 memcap/E-Q1 面（live main 零引用 MemoryLimitBytes/CpuQuotaPct/OomScoreAdj；E-Q1 只存 task/cpuquota-20261005 非 main 祖先）。按 F 章 Wave 2 前置原则，在隔离 worktree `2026-10-07-m14l6-reland`（分支 `m14l6-reland`，一次一个，串行）reland 两面 + 新增 `ICommand.OomScoreAdj` 链式面，主仓 main 未动。串行纵深继续同 worktree 落定（F-A 配额池真节流 + F-C TimeoutGrace + F-D Landlock + F-B OOM 链 doc + F-H v1 回退 + process CONTRACT 2.27），现 13 提交：reland 4（ac8a399564/39175d1781/65ebfce5/89312149）+ F-A 池（4d68ceab）+ F-C 臂（ef98ceab）+ F-D 纵深（217e023f）+ F-C TermKill 真值修复（2ada742b）+ F-D 转发门测（80f70247）+ CONTRACT 行（e426ce8e）。pin 跟进待合流后（合流门：core main 工作树脏改动 `tui.canvas.view` 未提交，先停问；合流后 pin 改 rev + 本仓全量重验）。
+- D1（范围内修订，已执行→扩展）：core main 前移丢失 memcap/E-Q1 面（live main 零引用 MemoryLimitBytes/CpuQuotaPct/OomScoreAdj；E-Q1 只存 task/cpuquota-20261005 非 main 祖先）。按 F 章 Wave 2 前置原则，在隔离 worktree `2026-10-07-m14l6-reland`（分支 `m14l6-reland`，一次一个，串行）reland 两面 + 新增 `ICommand.OomScoreAdj` 链式面，主仓 main 未动。串行纵深继续同 worktree 落定（F-A 配额池真节流 + F-C TimeoutGrace + F-D Landlock + F-B OOM 链 doc + F-H v1 回退 + process CONTRACT 2.27），共 12 提交：reland 4（ac8a399564/39175d1781/65ebfce5/89312149）+ F-A 池（4d68ceab）+ F-C 臂（ef98cd53）+ F-D 纵深（217e023f）+ F-C TermKill 真值修复（2ada742b）+ F-D 转发门测（80f70247）+ CONTRACT 行（e426ce8e）+ 关联回补（61988a34 http/thread + f9a2241f17 tui ClearSelection），已合流 main（17124ed986，零冲突，他人 tui.canvas.view 脏改动原样保留）。pin 已跟进（rev 17124ed9862ddb2335a61ed6e36fa9377e42a344，check-core-pin PASS）。
 - D2（范围内修复，已执行）：reland 带回两处旧语义，已按 pin 记录的正确语义修复并提交：① INV-15 分类器回退为“非零退出即 OOM”（1e22f5e4 已修正为仅信号死亡）→ 恢复 signal-only，tools 236/1 归零 237/0；② plain Wait/WWO 超时/取消/输出上限丢 group-means-group（631cdda6）→ 五处恢复 KillTree，core deep 37/1 归零 38/0。
 - D3（范围内解耦→关联回补，已执行）：doctor/整机在 reland-core 下不可编译——基线漂移（`IWebSocket.Abort` cde9d75、`ServeAcceptedHttpConn` e50f4c6、`IThreadPool.ShutdownTimeout` 34e7968 同属未合流分支；relay.link.pas/server.http.pas/daemon.pas 本轮零改）。三面已按原文逐字回补进 `m14l6-reland` 同 worktree（提交 61988a34：http.server 44 行 + websocket 21 行 + thread 101 行，零重叠）：doctor 探针直驱第 6 行全绿（PROBE-DOCTOR PASS，默认/代表/越界三形）；整机二进制仍缺 `IInputEditor.ClearSelection`（tui 面，后继分支未合流——doctor 面不经 tui，证据有效）。support doctor 面与 relay.link 常驻解耦（auto→wss 一行落定）保持；D5 同理收敛。
 - D4（范围更新：后继串行位已落定，不扩大）：F-A 池化真节流、F-C grace 新终端、F-D Landlock 均已在 `m14l6-reland` 同 worktree 串行落地并提交（见 D1 扩展）；core 已合流（`17124ed986`，脏改动原样保留）+ pin 已跟进；F-H 启动快照行已落定（本仓单源抽取 + daemon 接线 + 门测）；本轮已完成 Wave 0–1（冻结+本仓三刀+F-H 半刀）与 reland 前置修复 + Wave 2–5 core 纵深 + 合流。
 - D5（范围更新：已收敛，不扩大）：`IWebSocket.Abort` / `ServeAcceptedHttpConn` / `ShutdownTimeout` 回补属 doctor 可编译的前置关联面（与 F-A–F-I 零交，逐字回补 + 本仓零改），随 D3 落定；`ClearSelection`（tui 面）仍为后继，不顺手扩。
+- D6（范围内修复，已执行）：收尾重验发现 K4（`sandbox unavailable refuses`）237/1 抖动（sweep 取证曾误记 exit=0），根因三层：① `TryLandlockConfine` 自重入 `ParamStr(0)`，门测二进制无 `--landlock-confine-child` 位（仅真实 code888 宿主实现），重执行自身全量套件烧满 120s 默认超时（实证：`--help` 亦被忽略跑全套件）；② 真宿主侧亦崩溃：`Halt(RunLandlockConfineChild)` 无 handler，spawn 失败以 217 逃逸（框架错非 RTL Exception，消息丢失）；③ 真布防缺失：子内手造 `{Writable=[root]}` 退化规格，逻辑根之外全拒绝（`/bin/true` EPERM，Landlock 默认拒绝语义正确、宿主接线错误）。修复（本仓两文件，core 零改）：`TryLandlockConfine` 加 true-目标 5s 预检探针（`true` 不可解析/探针非零/超时一律 fail-closed 落双拒因；门测 PATH 钳制下零 spawn、5ms 确定性拒绝）；父传完整规格计数定宽 argv（`flag exe root roro nw w.. nr r.. [args]`），子以 `SandboxLandlockRestrict` 单源映射执行 restrict（`text.conv.TryStrToInt` 解析，畸形即 125）；子载荷异常收拢 125（framework `Exception` 取消息 + alien `TObject` 给类名）。活验证：受限 `/bin/echo hi`→`hi`/exit 0，受限写 `/`→EPERM 拒绝，截断协议→125 用法错；tools 238/0（K4 5ms）。
 
 ## F5. 最终验收流程（严格可执行；每步记录通过/失败/跳过三数，红即停）
 

@@ -99,6 +99,7 @@ implementation
 
 uses
   nextpas.core.exception,
+  nextpas.core.text.conv,
   nextpas.core.text.utils,
   nextpas.core.path,
   nextpas.core.fs,
@@ -152,10 +153,20 @@ end;
 function TryLandlockConfine(const ACtx: TExecCtx; const AExePath: string;
   const AArgs: TStringArray; out AOut: TProcessOutput;
   ATimeoutMs: Int64; AMemBytes: Int64; ACpuQuotaPct: Int32): Boolean;
+const
+  { 预检探针上限：真宿主 restrict+exec true 为毫秒级；5s 在高负载下仍有
+    数量级余量。超时只走向 fail-closed 拒绝（安全方向），不烧主超时。 }
+  kLandlockProbeTimeoutMs = 5000;
+  { 探针输出上限：true 无输出，64KiB 只为截断恶意/异常宿主的洪水。 }
+  kLandlockProbeMaxOutput = 65536;
 var
   LSpec: TSandboxSpec;
   LSelf: string;
+  LSpecArgs: TStringArray;
   LChildArgs: TStringArray;
+  LProbeExe: string;
+  LProbeArgs: TStringArray;
+  LProbeOut: TProcessOutput;
   I: Integer;
 begin
   Result := False;
@@ -171,12 +182,66 @@ begin
     --landlock-confine-child 位；父永不自限）。
     自二进制经 nextpas.core.fs ParamStr(0)（core 门面，不碰 RTL）。 }
   LSelf := nextpas.core.fs.ParamStr(0);
-  SetLength(LChildArgs, Length(AArgs) + 3);
-  LChildArgs[0] := '--landlock-confine-child';
+  { F-D 规格透传（真布防修复）：子进程侧须以与 bwrap 臂同策略的完整规格
+    执行 restrict（单源映射 LandlockSpecFromSandbox 经 SandboxLandlockRestrict；
+    旧形只传逻辑根，子内手造 {Writable=[root]} 退化规格，逻辑根之外全拒绝，
+    /bin/true 即 EPERM——Landlock 默认拒绝语义正确，宿主接线错误）。
+    内协议（父子同提交，外部无调用方）：
+      flag exe root roro nw w1..wn nr r1..rn [target-args...]
+    计数十进制定宽，剩余 argv 即目标参数原样（路径可含任意非 NUL 字节，
+    不做分隔符转义）。roro=ReadOnlyRoot（恒 '1'，见 DefaultSandboxSpec）。 }
+  SetLength(LSpecArgs, 5 + Length(LSpec.Writable) + Length(LSpec.RoBinds));
+  LSpecArgs[0] := '--landlock-confine-child';
+  LSpecArgs[1] := ''; { 占位：探针/实跑各填真目标 }
+  LSpecArgs[2] := ACtx.LogicalRoot;
+  if LSpec.ReadOnlyRoot then
+    LSpecArgs[3] := '1'
+  else
+    LSpecArgs[3] := '0';
+  LSpecArgs[4] := IntToStr(Length(LSpec.Writable));
+  for I := 0 to High(LSpec.Writable) do
+    LSpecArgs[5 + I] := LSpec.Writable[I];
+  LSpecArgs[5 + Length(LSpec.Writable)] :=
+    IntToStr(Length(LSpec.RoBinds));
+  for I := 0 to High(LSpec.RoBinds) do
+    LSpecArgs[6 + Length(LSpec.Writable) + I] := LSpec.RoBinds[I];
+  { F-D 确定性探针（K4 级联根因）：LSelf 必须实现 confine 协议才可信。
+    仅真实 code888 宿主实现 --landlock-confine-child（programs/code888.lpr
+    RunLandlockConfineChild）；其余宿主（门测二进制、嵌入方）会重执行自身
+    并级联——实证：门测二进制忽略该位，全量套件重跑烧满 120s 默认超时。
+    预检以无副作用目标（true）+ 短超时探测，失败即 fail-closed 落双拒因，
+    不烧主超时、不执行用户命令。true 不可解析亦拒（无安全探针目标）。 }
+  if not TryLookPath('true', LProbeExe) then
+    Exit;
+  { 探针 = 同规格前缀 + 真目标 true（无目标参数）。 }
+  SetLength(LProbeArgs, Length(LSpecArgs));
+  for I := 0 to High(LSpecArgs) do
+    LProbeArgs[I] := LSpecArgs[I];
+  LProbeArgs[1] := LProbeExe;
+  try
+    LProbeOut := Command(LSelf).Args(LProbeArgs).Dir(ACtx.LogicalRoot)
+      .Timeout(TDuration.FromMilliseconds(kLandlockProbeTimeoutMs))
+      .TimeoutGrace(TDuration.FromMilliseconds(1000))
+      .MaxOutput(kLandlockProbeMaxOutput).MemoryLimitBytes(AMemBytes)
+      .CpuQuotaPct(ACpuQuotaPct)
+      .OomScoreAdj(ACtx.ExecOomScoreAdj)
+      .NewProcessGroup(True).Output;
+  except
+    on E: TObject do
+      Exit;
+  end;
+  { 协议形状：0 退出 + 无超时/取消/截断。125 = 子内 restrict 失败；
+    非零/超时（含非协议宿主重跑套件）一律视为不可信。 }
+  if LProbeOut.TimedOut or LProbeOut.Cancelled or LProbeOut.OutputLimited or
+    (LProbeOut.ExitCode <> 0) then
+    Exit;
+  { 实跑 = 同规格前缀 + 真目标 + 目标参数原样。 }
+  SetLength(LChildArgs, Length(LSpecArgs) + Length(AArgs));
+  for I := 0 to High(LSpecArgs) do
+    LChildArgs[I] := LSpecArgs[I];
   LChildArgs[1] := AExePath;
-  LChildArgs[2] := ACtx.LogicalRoot;
   for I := 0 to High(AArgs) do
-    LChildArgs[3 + I] := AArgs[I];
+    LChildArgs[Length(LSpecArgs) + I] := AArgs[I];
   try
     AOut := Command(LSelf).Args(LChildArgs).Dir(ACtx.LogicalRoot)
       .Timeout(TDuration.FromMilliseconds(ATimeoutMs))
@@ -192,8 +257,8 @@ begin
   end;
 end;
 
-{ F-D Landlock 第二纵深实现（规格映射：LogicalRoot=ACtx.LogicalRoot 根只读
-  打底 + Writable=ACtx.Sandbox.Writable + ExtraReadOnly=RoBinds src 段；
+{ F-D Landlock 第二纵深实现（规格透传：父传完整 TSandboxSpec 计数定宽 argv，
+  子以 SandboxLandlockRestrict 单源映射执行 restrict，与 bwrap 臂同策略；
   自重入位见 programs/code888.lpr --landlock-confine-child；父永不自限，
   失败返 False 落双拒因）。注：仅此一处实现体，上方 interface 段为声明。 }
 
