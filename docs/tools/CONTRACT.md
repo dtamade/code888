@@ -259,7 +259,7 @@ procedure TruncateToolResult(var AResult: TToolResult);
 - `trbText`：行数 + 字节双重截断。先截行，再截字节，各加 marker。行数按 POSIX（末尾换行不另计一行；恰帽全量无 marker，帽+1 如实标记）。双帽同触发时字节省略数以**原文**字节计（行 marker 字节不计入；单帽路径公式退化一致）。
 - `trbJson`：字节截断后降级为 `trbText`（JSON 截断后不合法）。
 - `trbError`：不截断（错误信息完整保留）。
-- exec 溢出落盘（F-E）：`ToolExec` 成功臂超 64KiB 内联预算即全文落 `.code888/artifacts/exec-overflow-<bytes>-<fnv16>.txt` + 预览 hint（`...[exec output offloaded: N bytes, full output at <path>]`，判定 `ExecOverflowToArtifact` 纯面，产物写 `WriteExecOverflowArtifact` 经 core.fs，写失败 fail-soft 落回原文）；落轨仍记截断后（turn 路 `TruncateToolResult` 照常执行，会话不二次膨胀）。
+- exec 溢出落盘（F-E）：`ToolExec` 成功臂超 64KiB 内联预算即全文落 `.code888/artifacts/exec-overflow-<bytes>-<fnv16>.txt` + 预览 hint（`...[exec output offloaded: N bytes, full output at <path>]`，判定 `ExecOverflowToArtifact` 纯面，产物写 `WriteExecOverflowArtifact` 经 core.fs，写失败 fail-soft 落回原文）；落轨仍记截断后（turn 路 `TruncateToolResult` 照常执行，会话不二次膨胀）。内联预算恒 `MAX_TOOL_OUTPUT_BYTES`（`LInlineBudget`，与进程侧缓冲帽正交——缓冲帽防洪水，落盘阈定会话内联上限）；缓冲帽击穿（`Out.OutputLimited`）走上限熔断臂（`ExecOutputLimitedHint` 单源文面 `...[exec output limited at N bytes: increase memory limit for larger buffer]`，记帽内前缀 + 上限标记，不伪装全文，不走 offloaded hint）。
 
 > 三面划界（E-series T-E3 冻结）：进程侧 `ExecMaxOutputFor=min(64MiB, memCap)` 与模型面 `TruncateToolResult`（64KiB / 2000 行）与 fetch 侧 `FetchOverflowToArtifact`（截断或超 `InlineBudget` 即落产物，否则内联）各司其职，互不合并（fetch 合并书面 defer）。
 >
@@ -386,7 +386,7 @@ Runtime 编排（`code888.runtime`）：
 
 键语义：`<tool_name>:<raw_input_json>` 精确匹配（不哈希、不归一化）。调用方需用同一 JSON 文本两次才能命中缓存。
 
-always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec 调用经 `ExecAlwaysKey` 派生 `exec:<prefix>` 前缀键（`ExecApprovalPrefix` 最长前缀胜：`docker compose` / `git push` 等两段式归一，单段取主名，链式/空即 '' 不沉淀）；用户显式 always 选择才 `ApprovalStorePutAlways` 记前缀键（4096 有界，满则 False fail-closed）；后续同前缀 Exec 先查前缀键命中即免问（精确键仍优先；缺省行为不变，不静默升级）。
+always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec 调用经 `ExecAlwaysKey` 派生 `exec:<prefix>` 前缀键（`ExecApprovalPrefix` 最长前缀胜：`docker compose` / `git push` 等两段式归一，单段取主名，链式/空即 '' 不沉淀）；用户显式 always 选择才 `ApprovalStorePutAlways` 记前缀键（4096 有界，满则 False fail-closed）；后续同前缀 Exec 先查前缀键命中即免问（精确键仍优先；缺省行为不变，不静默升级）。通道全链：TUI `a` 键（`ckoApproveAlways`）→ `SessionConfirmAnswerPayloadAlways='approve-always'` → `efAnswerConfirm` → `AnswerConfirmAlways`（批准 + `TConfirmBox.Always` 置位，B69 批准清空 feedback 保持）→ `AskConfirm`/`ConfirmAsk` `AAlways` 出参 → turn/subagent 批准臂 `ApprovalPutAlways` 写前缀键；拒绝/无前缀只记精确键。
 
 生命周期：`TApprovalStore` 绑定单个 `TRuntime` 实例，**不跨会话持久化**。上层可通过 `SetApprovalStore` 注入预填缓存（如加载历史决策）。
 

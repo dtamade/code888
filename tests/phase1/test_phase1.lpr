@@ -3539,12 +3539,14 @@ var
   S32Feedback: string;
 
 function S32ConfirmHandler(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   Inc(S32ConfirmCount);
   S32LastToolName := AToolName;
   AApproved := S32ConfirmResult;
   AFeedback := S32Feedback;
+  AAlways := False;
   Result := True;
 end;
 
@@ -4024,7 +4026,8 @@ begin
 end;
 
 function B85ConfirmHandler(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   Inc(B85ConfirmN);
   { B87: 仅 plan 可配回调失败（run_agent 恒放行，否则主路先塌） }
@@ -4034,10 +4037,12 @@ begin
   begin
     AApproved := True;
     AFeedback := '';
+    AAlways := False;
   end
   else
   begin
     AApproved := B85PlanApproved;
+    AAlways := False;
     if B85PlanApproved then
       AFeedback := ''
     else
@@ -4405,20 +4410,24 @@ var
   S10ConfirmResult: Boolean;
 
 function S10ConfirmHandler(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   Inc(S10ConfirmCount);
   S10LastToolName := AToolName;
   S10LastReason := AReason;
   AApproved := S10ConfirmResult;
   AFeedback := '';
+  AAlways := False;
   Result := True;
 end;
 
 function S10ConfirmFailHandler(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   AFeedback := '';
+  AAlways := False;
   Result := False;
 end;
 
@@ -8869,10 +8878,13 @@ type
       const APayload: string): THookFireResult;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
-      out AApproved: Boolean; out AFeedback: string): Boolean;
+      out AApproved: Boolean; out AFeedback: string;
+      out AAlways: Boolean): Boolean;
     function ApprovalCheck(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovePut(const AKey: string; AApproved: Boolean);
+    function ApprovePutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     procedure AuditPlanDecision(const ACallId, AToolName: string;
       AApproved: Boolean; const AFeedback: string);
     function MaxToolRounds: Integer;
@@ -9081,11 +9093,13 @@ begin
 end;
 
 function TK78StubHost.ConfirmAsk(const AName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   Inc(ConfirmAsks);
   AApproved := True;
   AFeedback := '';
+  AAlways := False;
   Result := True;
 end;
 
@@ -9097,6 +9111,12 @@ end;
 
 procedure TK78StubHost.ApprovePut(const AKey: string; AApproved: Boolean);
 begin
+end;
+
+function TK78StubHost.ApprovePutAlways(const AKey: string;
+  AApproved: Boolean): Boolean;
+begin
+  Result := False;
 end;
 
 procedure TK78StubHost.AuditPlanDecision(const ACallId, AToolName: string;
@@ -10300,13 +10320,15 @@ var
   B88FailCallback: Boolean;
 
 function B88ConfirmHandler(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   Inc(B88ConfirmN);
   if B88FailCallback then
     Exit(False);
   AApproved := False;
   AFeedback := '';
+  AAlways := False;
   Result := True;
 end;
 
@@ -10532,6 +10554,7 @@ var
   LApproved: Boolean;
   LApprovedN: Integer;
   LDeniedN: Integer;
+  LAlwaysSink: Boolean;
 begin
   { 无回调 → needs-confirm 落盘，不问询 }
   RunCase(False, False, LConfirmN, LLastTool, LErr, LOk, LApprovedN,
@@ -10563,10 +10586,11 @@ begin
   CheckTrue(Pos('user denied: plan (feedback: too vague)', LErr) > 0,
     'feedback reaches model verbatim');
   CheckEqual(1, LDeniedN, 'feedback deny audited once');
-  { headless 自动批准：仅 plan 放行 }
-  CheckTrue(AutoApprovePlanCallback('plan', '', LApproved, LErr), 'auto answered');
+  { headless 自动批准：仅 plan 放行（F-F always 通道恒 False） }
+  CheckTrue(AutoApprovePlanCallback('plan', '', LApproved, LErr, LAlwaysSink), 'auto answered');
   CheckTrue(LApproved, 'plan auto approved');
-  CheckTrue(AutoApprovePlanCallback('Exec', '', LApproved, LErr), 'auto answered');
+  CheckFalse(LAlwaysSink, 'headless never always');
+  CheckTrue(AutoApprovePlanCallback('Exec', '', LApproved, LErr, LAlwaysSink), 'auto answered');
   CheckFalse(LApproved, 'non-plan not auto approved');
 end;
 

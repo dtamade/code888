@@ -261,10 +261,14 @@ function ApprovalStorePutAlways(var Store: TApprovalStore;
 function EmptyApprovalStore: TApprovalStore;
 
 { S10: 审批回调——由上层提供，返回用户决策；B69 拒因通道：拒绝附理由
-  时经 AFeedback 回传（''=无理由；批准/静默实现恒置 ''） }
+  时经 AFeedback 回传（''=无理由；批准/静默实现恒置 ''）。
+  F-F always 通道：AAlways=True = 用户显式选择 always（同形免问沉淀，
+  仅批准时有效，拒绝时调用方忽略）；不支持 always 的生产者恒置 False，
+  缺省精确键行为不变（不静默升级）。 }
 type
   TConfirmCallback = function(const AToolName, AReason: string;
-    out AApproved: Boolean; out AFeedback: string): Boolean;
+    out AApproved: Boolean; out AFeedback: string;
+    out AAlways: Boolean): Boolean;
 
 function EmptyUsage: TTokenUsage;
 function EmptyBudget: TBudget;

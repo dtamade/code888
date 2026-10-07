@@ -54,9 +54,13 @@ type
     ['{2D29AA07-6EB5-4454-8607-527B579AE6DE}']
     function ApprovalHas(const AKey: string; out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
+    { F-F：always 前缀键沉淀（批准 + 回调 AAlways 时由确认路径调用；
+      满表 False，调用方 fail-closed）。 }
+    function ApprovalPutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string; out AApproved: Boolean;
-      out AFeedback: string): Boolean;
+      out AFeedback: string; out AAlways: Boolean): Boolean;
   end;
 
   IToolCtxHost = interface(IApprovalHost)
@@ -407,6 +411,7 @@ var
   AlwaysCmd: string;
   ConfirmReason: string;
   ConfirmFeedback: string;
+  ConfirmAlways: Boolean;
   NarrowReg: TToolRegistry;
   NarrowInv: TExecToolInvoke;
   NarrowErr, NarrowRegErr: string;
@@ -461,14 +466,25 @@ begin
     else if (not AlwaysHit) and FApproval.HasConfirmCallback then
     begin
       ConfirmFeedback := '';
+      ConfirmAlways := False;
       if not FApproval.ConfirmAsk(ACall.Name, ConfirmReason, ApproveOk,
-        ConfirmFeedback) then
+        ConfirmFeedback, ConfirmAlways) then
       begin
         APart := MakeToolResultPart(
           MakeToolResultError(ACall.Id, esAuthorizing, 'confirm callback failed'));
         Exit(False);
       end;
       FApproval.ApprovalPut(ApproveKey, ApproveOk);
+      { F-F：always 沉淀——用户显式 always + 批准 + 前缀键有效时，
+        前缀键与精确键同批入表（同形免问沉淀闭环；拒绝/无前缀时
+        只记精确键，缺省行为不变）。 }
+      if ApproveOk and ConfirmAlways and (ACall.Name = TOOL_EXEC) then
+      begin
+        AlwaysCmd := ExtractExecCommandLine(string(ACall.Input));
+        AlwaysKey := ExecAlwaysKey(AlwaysCmd);
+        if AlwaysKey <> '' then
+          FApproval.ApprovalPutAlways(AlwaysKey, True);
+      end;
       if not ApproveOk then
       begin
         APart := MakeToolResultPart(

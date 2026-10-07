@@ -413,9 +413,11 @@ type
     function StateMgr: TRuntimeState;
     function ApprovalHas(const AKey: string; out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
+    function ApprovalPutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string; out AApproved: Boolean;
-      out AFeedback: string): Boolean;
+      out AFeedback: string; out AAlways: Boolean): Boolean;
     procedure InjectToolContext;
     function AcquireToolCtx: TToolContext;
     function AcquireExecCtx: TExecCtx;
@@ -478,16 +480,24 @@ procedure TStubTurnHost.ApprovalPut(const AKey: string; AApproved: Boolean);
 begin
 end;
 
+function TStubTurnHost.ApprovalPutAlways(const AKey: string;
+  AApproved: Boolean): Boolean;
+begin
+  Result := False;
+end;
+
 function TStubTurnHost.HasConfirmCallback: Boolean;
 begin
   Result := False;
 end;
 
 function TStubTurnHost.ConfirmAsk(const AName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   AApproved := False;
   AFeedback := '';
+  AAlways := False;
   Result := False;
 end;
 

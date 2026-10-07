@@ -402,6 +402,8 @@ begin
       end;
     ckoApprove:
       Exit(SessionInputEmitConfirmAnswer(PConfirm^, True, AEffects));
+    ckoApproveAlways:
+      Exit(SessionInputEmitConfirmAnswerAlways(PConfirm^, AEffects));
     ckoEnterFeedback:
       begin
         SessionConfirmBoxEnterFeedback(PConfirm^);

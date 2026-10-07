@@ -5353,6 +5353,51 @@ begin
   end;
 end;
 
+{ F-E 大输出真路径（M14-L6 F-E）：`seq 1 20000`（>>64KiB）经真 ToolExec
+  走 shipped 成功臂——内联截断 + offloaded hint + 全文产物落盘字节一致。
+  沙箱留空走直跑臂（deterministic；沙箱臂由 K4/双拒因门测覆盖）。
+  输出帽面：ExecRun 按 memCap 联动取 min(64MiB, memCap)——缺省 512M
+  即 64MiB；该帽是防洪水缓冲上限，F-E 64KiB 落盘阈与之正交（判定走
+  ExecOverflowToArtifact，内联恒截 65536 字节）。此用例固定 512M
+  缺省帽直驱 64MiB 下的 108KiB 全文——产物恒全文，不随缓冲帽截断。
+  超时面：ExecRun 恒带 TimeoutGrace（F-C）——core WaitGraceful 到期前等待期
+  同步排空管道（grace-drain，见 core child.pas；旧 core 无排空时子进程写满
+  64KiB 缓冲即阻塞、到期恒判超时）。本用例取 60s 超时留数量级余量，
+  落 `timed out` 即按超时红——不吞失败、不伪装通过）。 }
+procedure TestExecOverflowBigOutput;
+var
+  ECtx: TExecCtx;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  LPath, LFull, LBody: string;
+begin
+  ECtx := Default(TExecCtx);
+  ECtx.LogicalRoot := MakeTmpDir;
+  ECtx.Sandbox := Default(TSandboxSpec);
+  ECtx.ExecMemLimitMb := 512; { 缺省帽：ExecMaxOutputFor=64MiB 直驱 }
+  ECtx.ExecCpuLimitS := 60; { §5b 界内：ExecTimeoutCpuMin 不收紧 60s 门 }
+  ECtx.ExecTimeoutMs := 60000; { 60s：数量级余量；超时红即超时，不伪装 }
+  try
+    TryJsonParse('{"command":"seq 1 20000"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse big ok');
+    CheckTrue(ToolExec(ECtx, Doc.Root, Res), 'big seq runs');
+    CheckTrue(Pos('exec output offloaded', string(Res.Text)) > 0,
+      'offloaded hint, got=' + Copy(string(Res.Text), 1, 80));
+    LPath := Copy(string(Res.Text),
+      Pos('full output at ', string(Res.Text)) + 15, MaxInt);
+    LPath := Trim(Copy(LPath, 1, Pos(']', LPath) - 1));
+    CheckTrue(Pos('.code888/artifacts/exec-overflow-', LPath) = 1,
+      'artifact path shape, got=' + LPath);
+    LFull := ECtx.LogicalRoot + '/' + LPath;
+    CheckTrue(FileExists(LFull), 'artifact file exists');
+    LBody := ReadFileText(LFull);
+    CheckTrue(Length(LBody) > 65536, 'artifact full bytes');
+    CheckTrue(Pos('20000', LBody) > 0, 'artifact tail intact');
+  finally
+    CleanupTmpDir(ECtx.LogicalRoot);
+  end;
+end;
+
 { F-F 审批前缀归一 + always 沉淀（纯面 + 存储语义；缺省精确匹配不变）。 }
 procedure TestExecApprovalPrefixAlways;
 var
@@ -6418,6 +6463,7 @@ begin
   T.Test('E quota plumbing tri-state (T-E9)', @TestExecQuotaPlumbing);
   T.Test('F oom grade resolve deny (M14-L6 F-B)', @TestExecOomGradeResolveDeny);
   T.Test('F exec overflow offload (M14-L6 F-E)', @TestExecOverflowOffload);
+  T.Test('F exec overflow big output (M14-L6 F-E)', @TestExecOverflowBigOutput);
   T.Test('F approval prefix always (M14-L6 F-F)', @TestExecApprovalPrefixAlways);
   T.Test('T5 exec shell and risk', @TestExecShellAndRisk);
   T.Test('T6 lsp uri and exe', @TestLspUriAndExe);

@@ -144,6 +144,8 @@ type
     { B3a：confirm 应答（主循环模态键 → worker 唤醒；无待决 = no-op）。
       B69：拒绝可附理由经 AFeedback 回传（''=无理由） }
     procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
+    { F-F：always 批准应答（主循环模态键 → worker 唤醒 + Always 置位）。 }
+    procedure AnswerConfirmAlways;
     function ListRecent: TSessionMetaArray;
   end;
 
@@ -197,6 +199,8 @@ type
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
     function PollConfirm(out ATool, AReason: string): Boolean;
     procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
+    { F-F：always 批准应答（同批准 + Always 置位）。 }
+    procedure AnswerConfirmAlways;
     function ListRecent: TSessionMetaArray;
     function TakeFoldIds: TuiFoldIdArray;
     procedure SaveUiFoldState(const AIds: array of string);

@@ -775,6 +775,7 @@ function TRuntimeCluster.CancelAllowedByPreference: Boolean;
 var
   Approved: Boolean;
   Feedback: string;
+  AlwaysSink: Boolean;
 begin
   case FCancelPref of
     cpAlwaysContinue:
@@ -784,8 +785,10 @@ begin
         { 无确认通道 fail-closed=停（取消默认生效）；有通道则问用户 }
         if (FCOpsSub = nil) or (not FCOpsSub.HasConfirm) then
           Exit(True);
+        { F-F always 通道：取消问询永不沉淀，sink 接住丢弃。 }
+        AlwaysSink := False;
         if not FCOpsSub.AskConfirm('__cancel__', 'cancel current turn',
-          Approved, Feedback) then
+          Approved, Feedback, AlwaysSink) then
           Exit(True);
         Result := Approved;
       end;

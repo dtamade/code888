@@ -151,13 +151,18 @@ type
     function FireHook(AType: THookType; const AKind: string;
       const APayload: string): THookFireResult;
     function HasConfirmCallback: Boolean;
-    { 确认回调询问；False=回调本身失败 }
+    { 确认回调询问；False=回调本身失败。
+      F-F always 通道：AAlways=True = 用户显式 always（仅批准有效）。 }
     function ConfirmAsk(const AName, AReason: string;
-      out AApproved: Boolean; out AFeedback: string): Boolean;
+      out AApproved: Boolean; out AFeedback: string;
+      out AAlways: Boolean): Boolean;
     { 审批存储查/写（runtime 持有存储，var 变异经端口包装） }
     function ApprovalCheck(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovePut(const AKey: string; AApproved: Boolean);
+    { F-F：always 前缀键沉淀（批准 + 回调 AAlways 时由确认路径调用）。 }
+    function ApprovePutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     { B86：计划审批审计直通（载荷与主 turn B68/B69 同形，见 PlanAuditPayload；
       仅交互式 plan 批准/拒绝调用，存储重放不记——规则同 B68） }
     procedure AuditPlanDecision(const ACallId, AToolName: string;
@@ -824,6 +829,7 @@ function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
 var
   ConfirmReason, ApproveKey, ConfirmFeedback: string;
   ApproveOk, AlwaysHit: Boolean;
+  ConfirmAlways: Boolean;
   AlwaysKey: string;
 begin
   Result := False;
@@ -856,13 +862,22 @@ begin
     Exit(True);
   end;
   ConfirmFeedback := '';
-  if not AH.ConfirmAsk(ACall.Name, ConfirmReason, ApproveOk, ConfirmFeedback) then
+  ConfirmAlways := False;
+  if not AH.ConfirmAsk(ACall.Name, ConfirmReason, ApproveOk, ConfirmFeedback,
+    ConfirmAlways) then
   begin
     APart := MakeToolResultPart(
       MakeToolResultError(ACall.Id, esAuthorizing, 'confirm callback failed'));
     Exit(True);
   end;
   AH.ApprovePut(ApproveKey, ApproveOk);
+  { F-F：always 沉淀（与 turn 路同语义；拒绝/无前缀只记精确键）。 }
+  if ApproveOk and ConfirmAlways and (ACall.Name = TOOL_EXEC) then
+  begin
+    AlwaysKey := ExecAlwaysKey(ExtractExecCommandLine(string(ACall.Input)));
+    if AlwaysKey <> '' then
+      AH.ApprovePutAlways(AlwaysKey, True);
+  end;
   if not ApproveOk then
   begin
     APart := MakeToolResultPart(
@@ -1349,10 +1364,14 @@ type
     function AcquireNetCtx: TNetCtx;
     function HasConfirmCallback: Boolean;
     function ConfirmAsk(const AName, AReason: string;
-      out AApproved: Boolean; out AFeedback: string): Boolean;
+      out AApproved: Boolean; out AFeedback: string;
+      out AAlways: Boolean): Boolean;
     function ApprovalCheck(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovePut(const AKey: string; AApproved: Boolean);
+    { F-F：always 前缀键沉淀（TTeamMemberHost 薄转发 FBase）。 }
+    function ApprovePutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     procedure AuditPlanDecision(const ACallId, AToolName: string;
       AApproved: Boolean; const AFeedback: string);
     function MaxToolRounds: Integer;
@@ -1511,8 +1530,10 @@ begin
 end;
 
 function TTeamMemberHost.ConfirmAsk(const AName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
+  AAlways := False;
   if not FAllowConfirm then
   begin
     { worker 线程永不弹 TUI 确认：已决断拒绝（fail-closed） }
@@ -1520,7 +1541,7 @@ begin
     AFeedback := 'team: confirm unavailable in parallel run';
     Exit(True);
   end;
-  Result := FBase.ConfirmAsk(AName, AReason, AApproved, AFeedback);
+  Result := FBase.ConfirmAsk(AName, AReason, AApproved, AFeedback, AAlways);
 end;
 
 function TTeamMemberHost.ApprovalCheck(const AKey: string;
@@ -1539,6 +1560,17 @@ begin
   FLock.Acquire;
   try
     FBase.ApprovePut(AKey, AApproved);
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TTeamMemberHost.ApprovePutAlways(const AKey: string;
+  AApproved: Boolean): Boolean;
+begin
+  FLock.Acquire;
+  try
+    Result := FBase.ApprovePutAlways(AKey, AApproved);
   finally
     FLock.Release;
   end;

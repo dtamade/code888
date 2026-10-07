@@ -431,10 +431,14 @@ function ApprovalStoreHas(const Store: TApprovalStore;
 function ApprovalStorePut(var Store: TApprovalStore;
   const AKey: string; AApproved: Boolean): Boolean;
 function EmptyApprovalStore: TApprovalStore;
+function ApprovalStorePutAlways(var Store: TApprovalStore;
+  const AKey: string; AApproved: Boolean): Boolean;  // F-F：always 前缀键沉淀（4096 有界，满表 False fail-closed）
 { S10: 审批回调——由上层提供，返回用户决策；B69 拒因通道：拒绝附理由
-  时经 AFeedback 回传（''=无理由；批准/静默实现恒置 ''） }
+  时经 AFeedback 回传（''=无理由；批准/静默实现恒置 ''）。
+  F-F always 通道：AAlways=True = 用户显式 always（同形免问沉淀，仅批准有效；不支持的生产者恒置 False）。 }
 type TConfirmCallback = function(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 
 function EmptyUsage: TTokenUsage;
 function EmptyBudget: TBudget;

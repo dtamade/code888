@@ -786,11 +786,13 @@ var
   JobsConfirmCount: Integer;
 
 function JobsConfirmHandler(const AToolName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   Inc(JobsConfirmCount);
   AApproved := True;
   AFeedback := '';
+  AAlways := False;
   Result := True;
 end;
 

@@ -61,6 +61,9 @@ type
     function ApprovalHas(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
+    { F-F：always 前缀键沉淀直写（Always=True 前缀键；满表 False fail-closed）。 }
+    function ApprovalPutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     procedure SetConfirm(ACallback: TConfirmCallback);
     procedure SetObserver(ACallback: TOpsStreamCallback);
     procedure SetRestart(ACallback: TRuntimeRestartCallback);
@@ -95,10 +98,14 @@ type
     function AcquireCtx: TToolContext;
     function HasConfirm: Boolean;
     function AskConfirm(const AName, AReason: string;
-      out AApproved: Boolean; out AFeedback: string): Boolean;
+      out AApproved: Boolean; out AFeedback: string;
+      out AAlways: Boolean): Boolean;
     function ApprovalHas(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
+    { F-F：always 前缀键沉淀直写（窄桥自宿主共享面取，不自持存储）。 }
+    function ApprovalPutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     function GetRestart: TRuntimeRestartCallback;
     function NowStr: string;
   end;
@@ -114,9 +121,13 @@ type
     function ApprovalHas(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
+    { F-F：always 前缀键沉淀直写（窄桥自宿主共享面取，不自持存储）。 }
+    function ApprovalPutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
     function HasConfirm: Boolean;
     function AskConfirm(const AName, AReason: string;
-      out AApproved: Boolean; out AFeedback: string): Boolean;
+      out AApproved: Boolean; out AFeedback: string;
+      out AAlways: Boolean): Boolean;
     procedure InjectCtx;
     function AcquireCtx: TToolContext;
     function FinishText(const AReason: string): Boolean;
@@ -259,6 +270,13 @@ begin
   ApprovalStorePut(FApproval, AKey, AApproved);
 end;
 
+{ F-F：always 前缀键沉淀直写（调用方 fail-closed，见 ApprovalStorePutAlways）。 }
+function TOpsShared.ApprovalPutAlways(const AKey: string;
+  AApproved: Boolean): Boolean;
+begin
+  Result := ApprovalStorePutAlways(FApproval, AKey, AApproved);
+end;
+
 procedure TOpsShared.SetConfirm(ACallback: TConfirmCallback);
 begin
   FConfirm := ACallback;
@@ -375,13 +393,15 @@ begin
 end;
 
 function TSubagentOpsPart.AskConfirm(const AName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   AApproved := False;
   AFeedback := '';
+  AAlways := False;
   if (FShared = nil) or (not Assigned(FShared.Confirm)) then
     Exit(False);
-  Result := FShared.Confirm(AName, AReason, AApproved, AFeedback);
+  Result := FShared.Confirm(AName, AReason, AApproved, AFeedback, AAlways);
 end;
 
 function TSubagentOpsPart.ApprovalHas(const AKey: string;
@@ -400,6 +420,15 @@ begin
   FShared.ApprovalPut(AKey, AApproved);
 end;
 
+function TSubagentOpsPart.ApprovalPutAlways(const AKey: string;
+  AApproved: Boolean): Boolean;
+begin
+  Result := False;
+  if FShared = nil then
+    Exit;
+  Result := FShared.ApprovalPutAlways(AKey, AApproved);
+end;
+
 function TSubagentOpsPart.GetRestart: TRuntimeRestartCallback;
 begin
   Result := nil;
@@ -413,13 +442,15 @@ begin
 end;
 
 function TTurnOpsPart.AskConfirm(const AName, AReason: string;
-  out AApproved: Boolean; out AFeedback: string): Boolean;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
 begin
   AApproved := False;
   AFeedback := '';
+  AAlways := False;
   if (FShared = nil) or (not Assigned(FShared.Confirm)) then
     Exit(False);
-  Result := FShared.Confirm(AName, AReason, AApproved, AFeedback);
+  Result := FShared.Confirm(AName, AReason, AApproved, AFeedback, AAlways);
 end;
 
 function TTurnOpsPart.ApprovalHas(const AKey: string;
@@ -436,6 +467,15 @@ begin
   if FShared = nil then
     Exit;
   FShared.ApprovalPut(AKey, AApproved);
+end;
+
+function TTurnOpsPart.ApprovalPutAlways(const AKey: string;
+  AApproved: Boolean): Boolean;
+begin
+  Result := False;
+  if FShared = nil then
+    Exit;
+  Result := FShared.ApprovalPutAlways(AKey, AApproved);
 end;
 
 function TTurnOpsPart.NowStr: string;

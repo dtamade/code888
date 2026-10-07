@@ -40,6 +40,9 @@ function IsHighRiskCommand(const ACmd: string): Boolean;
   才算通过，其余一律拒绝，空串拒绝）。 }
 function ParseReviewVerdict(const AText: string): Boolean;
 
+{ F-E exec 输出上限熔断文面单源（`output limited at …` 字面唯一出处；
+  调用方只分支 Out.OutputLimited，不自写字面）。 }
+function ExecOutputLimitedHint(ABufferedBytes: Integer): string;
 { F-E exec 溢出落盘纯判定（可直测；无 IO）：超内联预算即 True。
   语义与 fetch FetchOverflowToArtifact 同（截断或超预算即分流）——exec 侧
   输出恒全量（上游无截断），故 AWasTruncated 恒 False，只比预算。 }
@@ -108,6 +111,12 @@ uses
   code888.config,
   code888.workspace.permission,
   code888.tools.errors;
+
+function ExecOutputLimitedHint(ABufferedBytes: Integer): string;
+begin
+  Result := '...[exec output limited at ' + IntToStr(ABufferedBytes) +
+    ' bytes: increase memory limit for larger buffer]';
+end;
 
 { F-E exec 溢出落盘纯判定实现（fetch FetchOverflowToArtifact 同语义：
   超预算即分流；exec 侧恒全量故无截断分支）。 }
@@ -382,6 +391,12 @@ end;
   M14-L6 F-C：超时臂恒带 TimeoutGrace(1000ms)（取 grok 1s，codex 50ms 只适
   交互取消；取消路径经 CancelToken 走 Wait 取消分支，不经 grace，grace=0
   语义由 core WaitGraceful 零宽限覆盖——用户意图立即生效，沿现行）。
+  grace-drain（core 侧）：WaitGraceful 到期前等待期同步排空管道
+  （DrainPipePair 1ms 切片，FMaxOutput 熔断直达收尸记 Limited）——大输出
+  子进程写满 64KiB 管道缓冲即阻塞，无排空则到期前永不退出、到期恒判超时
+  （F-E `seq 1 20000` 实证：108894B 于 65536B 冻结至到期 TERM；新 core 下
+  毫秒级收尸全文）。秒级短命令在 TERM 送达前已收尸（TimedOut=False）；
+  长命令走 TERM→等→KILL 整树（F-C 目标语义）。
   沙箱分支同链（bwrap 子进程同样被帽；RLIMIT_AS 经 exec 继承进真子进程）。 }
 function ExecRun(const AExePath: string; const AArgs: TStringArray;
   const ACtx: TExecCtx; ATimeoutMs: Int64; AMemBytes: Int64;
@@ -611,6 +626,10 @@ var
   LOomOk: Boolean;
   { F-E：溢出产物路径（''=内联或写失败 fail-soft）。 }
   LArtifactPath: string;
+  { F-E：落盘全文阈内联预算（MAX_TOOL_OUTPUT_BYTES=64KiB 单源常量；
+    与 ExecRun 缓冲帽 LMaxOut 正交——缓冲帽防洪水（缺省 64MiB），
+    落盘阈定会话内联上限；此处内联恒截预算字节，不随缓冲帽放大）。 }
+  LInlineBudget: Integer;
   LReviewOk: Boolean;
   Out: TProcessOutput;
   Item: TToolStreamItem;
@@ -843,16 +862,28 @@ begin
     AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'failed (exit ' + IntToStr(Out.ExitCode) + '): ' + Trim(ErrOut));
     Exit(False);
   end;
+  if Out.OutputLimited then
+  begin
+    { F-E 输出上限熔断（ExecMaxOutputFor 缓冲帽击穿：core 已 Kill 子进程，
+      StdOut 恒帽内前缀；产物记帽内前缀 + 上限标记，不伪装全文。
+      阈值面：LMaxOut=64MiB 量级（防洪水），F-E 落盘阈=64KiB（会话内联）；
+      双阈正交——上限熔断不走 offloaded hint（hint 恒全文语义）。 }
+    AResult := MakeToolResultOkText('', Copy(Out.StdOut, 1, LInlineBudget) +
+      #10 + ExecOutputLimitedHint(Length(Out.StdOut)));
+    Exit(True);
+  end;
   { F-E exec 溢出落盘（ExecOverflowToArtifact 纯判定，fetch 同语义内聚在本单元：
     超 64KiB 内联预算即落全文产物；落轨仍记截断后——截断由调用方
     turn 路 TruncateToolResult 执行，会话不二次膨胀；产物清理沿 fetch TTL，
-    不新建立制；内联路径零增）。 }
-  if ExecOverflowToArtifact(Length(Out.StdOut), MAX_TOOL_OUTPUT_BYTES) then
+    不新建立制；内联路径零增）。内联预算恒 MAX_TOOL_OUTPUT_BYTES
+    （与 ExecRun 缓冲帽正交，见 LInlineBudget 声明注）。 }
+  LInlineBudget := MAX_TOOL_OUTPUT_BYTES;
+  if ExecOverflowToArtifact(Length(Out.StdOut), LInlineBudget) then
   begin
     LArtifactPath := WriteExecOverflowArtifact(ACtx.LogicalRoot, Out.StdOut);
     if LArtifactPath <> '' then
     begin
-      AResult := MakeToolResultOkText('', Copy(Out.StdOut, 1, MAX_TOOL_OUTPUT_BYTES) +
+      AResult := MakeToolResultOkText('', Copy(Out.StdOut, 1, LInlineBudget) +
         #10 + '...[exec output offloaded: ' + IntToStr(Length(Out.StdOut)) +
         ' bytes, full output at ' + LArtifactPath + ']');
       Exit(True);

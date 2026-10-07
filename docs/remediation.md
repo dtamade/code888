@@ -3044,6 +3044,8 @@ core-worktree 每 Q 独立执行（以 core worktree 内 `core/AGENTS.md` + `cor
 - 测试验证：3 用例绿；`test_phase1` 零回归（结果文本多 hint 行只在超帽时）。
 - 性能：超帽路径多一次文件写（产物本就该落盘）；内联路径零增。
 - 兼容迁移：超帽输出多一行 hint（消费者按 marker 解析需容忍，CONTRACT 注记）。
+- 双阈正交（M14-L6 skeptic 收敛）：进程侧缓冲帽（`ExecMaxOutputFor=min(64MiB, memCap)`，防洪水）与会话内联落盘阈（64KiB）互不合并；缓冲帽击穿（`Out.OutputLimited`，core 已 Kill 子进程）走上限熔断臂（`ExecOutputLimitedHint` 单源文面，记帽内前缀 + 上限标记，不伪装全文，不走 offloaded hint）；内联预算恒 `MAX_TOOL_OUTPUT_BYTES`（`LInlineBudget`）。
+- grace-drain（core 反哺，F-C 纵深）：`WaitGraceful` 到期前等待期 + 宽限循环同步排空管道（`DrainPipePair` 1ms 切片，`FMaxOutput` 熔断直达收尸记 `Limited` 不伪装超时；早期退出沿 `LExpired` 闩语义）；无排空时大输出子进程写满 64KiB 管道缓冲即阻塞、到期恒判超时（`seq 1 20000` 实证：108894B 于 65536B 冻结至到期 TERM），有排空毫秒级收尸全文。core 门测 `TestWaitGracefulDrainsBigOutput`（`seq 1 20000`，30s+1s grace，不限缓冲：exit 0 + 全文 + 尾 intact，2ms）。
 - 完成标准 A-E：3 用例绿 + CONTRACT 行 + 全量收尾。
 
 ### F-F 审批沉淀与前缀归一（G6，P1，本仓单刀，跨 permission/runtime）
@@ -3057,6 +3059,7 @@ core-worktree 每 Q 独立执行（以 core worktree 内 `core/AGENTS.md` + `cor
 - 测试验证：`+4`（归一三例 + always 沉淀命中 + 会话清表 + 精确缺省不受影响）。
 - 性能：表操作短临界小表，零热路径增。
 - 兼容迁移：缺省行为零变；always 为显式选择。
+- 通道全链（M14-L6 skeptic 收敛）：`TConfirmCallback` 扩展 `out AAlways`（三元；旧二元生产者恒置 False）→ `TOpsShared.ApprovalPutAlways`（`ApprovalStorePutAlways` 直写）→ `TTurnOpsPart`/`TSubagentOpsPart` 窄桥 → `TRuntimeTurnHost`/`TRuntimeSubagentHost` → turn `PrepareToolCall` + subagent `SubagentAuthorizeCall` 双批准臂写前缀键（精确键先行命中免问；拒绝/无前缀只记精确键）→ TUI `TConfirmBox.Always`（`AnswerConfirmAlways`，`a` 键 `ckoApproveAlways`，B69 批准清空 feedback 保持）→ `AskConfirm`/`ConfirmAsk` 出参。门测：`TestSubagentAlwaysSettles`（真 `Decide` + 真 `SubagentAuthorizeCall`：首轮沉淀双键、次轮前缀命中免问拒因直达）+ `TestExecApprovalPrefixAlways`（纯面 + 存储语义）。
 - 完成标准 A-F：4 用例绿 + permission/runtime 双套件绿。
 
 ### F-G CPU 合并单源（G7，P1，本仓单刀）

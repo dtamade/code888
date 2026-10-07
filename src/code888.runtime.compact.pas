@@ -352,6 +352,8 @@ var
   Key: string;
   ApproveOk: Boolean;
   DoomFeedback: string;
+  { F-F always 通道：doom 问询永不沉淀，sink 接住丢弃。 }
+  DoomAlways: Boolean;
 begin
   Result := True;
   if Length(ToolCalls) = 0 then
@@ -367,10 +369,11 @@ begin
   if D.Budget.DoomCount < D.Budget.DoomThreshold then
     Exit;
   DoomFeedback := '';
+  DoomAlways := False;
   if (not Assigned(AConfirm)) or
      (not AConfirm('__doom_loop__',
        'doom loop detected: repeated tool ' + ToolCalls[0].Name, ApproveOk,
-       DoomFeedback)) then
+       DoomFeedback, DoomAlways)) then
   begin
     D.State.AppendTurnFinished('doom_loop');
     Result := False;
