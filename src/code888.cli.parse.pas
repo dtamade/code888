@@ -25,6 +25,19 @@ function IsAnalyzeForeignFlag(const A: string): Boolean;
 function ParseWorktreeMaterializer(const S: string; out M: string): Boolean;
 function ParseWorktreeApplyMode(const S: string; out M: TApplyMode): Boolean;
 function IsLoopbackAddress(const AAddr: string): Boolean;
+{ M14-L5-② TCP 跨主机局域网绑定分类纯面（对标 opencode 显式开 LAN 语义）：
+  lbEmpty 空串（调用方 fail-closed，归非回环分支拒启或提示）；
+  lbLoopback 回环（IsLoopbackAddress 同口径）；
+  lbWildcard 通配（'0.0.0.0' / '::'，LAN 可达形态）；
+  lbLan 其余非空（LAN/公网字面量与主机名，不解析 DNS）。
+  LanDialHost：同机可拨 host——通配/空回 127.0.0.1，其余原值 Trim。
+  LanBindIsNonLoopback：serverops 非回环分支单源（= not IsLoopbackAddress
+  逐字同义，空串亦非回环，行为零变）。 }
+type
+  TLanBindClass = (lbEmpty, lbLoopback, lbWildcard, lbLan);
+function LanBindClass(const AAddr: string): TLanBindClass;
+function LanDialHost(const ABind: string): string;
+function LanBindIsNonLoopback(const AAddr: string): Boolean;
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
   out Rest: TCliStringArray; out SessMode: TCliSessionMode;
   out SessId: string): Integer;
@@ -367,6 +380,40 @@ begin
     else
       Exit;
   Result := (Dots <= 2) and (Octet >= 0);
+end;
+
+{ M14-L5-②：绑定分类单源（回环口径复用 IsLoopbackAddress，不写第二份
+  127/8 判定；通配只认 '0.0.0.0' / '::' 全零字面量）。 }
+function LanBindClass(const AAddr: string): TLanBindClass;
+var
+  L: string;
+begin
+  L := Trim(AAddr);
+  if L = '' then
+    Exit(lbEmpty);
+  if IsLoopbackAddress(L) then
+    Exit(lbLoopback);
+  if (L = '0.0.0.0') or (L = '::') then
+    Exit(lbWildcard);
+  Exit(lbLan);
+end;
+
+{ M14-L5-②：同机可拨 host（通配 listener 本机拨回环；跨机对端拨绑定 IP，
+  由调用方按组网填 CODE888_TEST_CROSS_HOST，不在本函数猜测）。 }
+function LanDialHost(const ABind: string): string;
+begin
+  case LanBindClass(ABind) of
+    lbWildcard, lbEmpty:
+      Exit('127.0.0.1');
+  end;
+  Result := Trim(ABind);
+end;
+
+{ M14-L5-②：与 `not IsLoopbackAddress` 逐字同义（含空串），serverops
+  非回环分支（拒启无 token + 监听提示）行为零变。 }
+function LanBindIsNonLoopback(const AAddr: string): Boolean;
+begin
+  Result := LanBindClass(AAddr) <> lbLoopback;
 end;
 
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;

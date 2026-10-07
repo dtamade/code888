@@ -21,6 +21,7 @@ uses
   nextpas.core.errors,
   nextpas.core.time,
   nextpas.core.time.base,
+  nextpas.core.text.conv,
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
@@ -48,6 +49,7 @@ uses
   code888.session,
   code888.workspace.permission,
   code888.cli.base,
+  code888.cli.parse,
   code888.cli.analyze,
   { daemon 夹具（TClient / Client* / PoolClientOpen / TAcceptCfg / ServeAcceptTask
     / GListener / GHome / GTestGates）已提取到共享单元，供 test_daemon 与
@@ -1055,6 +1057,276 @@ end;
 var
   GUdsPath: string;
   GUdsDone: IEvent;
+
+{ M14-L5-② TCP 局域网绑定行为（LAN 同 listener 形态：同机拨可拨 host 全绿；
+  单机绑定绿不等价跨主机，跨机四场景见 gated ②重入）。
+  形态矩阵：回环 / 通配 / LAN-IP 三档同 listener 行为（鉴权门 + turn 往返），
+  拨 host 取 LanDialHost 同源规则（通配→回环，其余原值）；跨机对端拨绑定
+  IP 只换 host（门测 CODE888_TEST_CROSS_HOST 重入，不在本门测伪称）。
+  fixture：真 listener + 真 ServeAcceptLoop（ServeAcceptTask），与 C1 同源。 }
+procedure TestTcpBindLoopbackServes;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  C: TClient;
+  D: TJsonRpcDecodeResult;
+  R, Home: string;
+  L: ITcpListener;
+begin
+  Home := '/tmp/code888-lanbind-lo-' + IntToStr(GetTickCount64);
+  L := TcpListen('127.0.0.1', 0);
+  New(Cfg);
+  Cfg^.Listener := L;
+  Cfg^.Home := Home;
+  Ctl := CreateThreadPool(1);
+  Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+  PoolClientOpenAt(C, L, '127.0.0.1');
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"lan-lo","root":"/tmp"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'loopback bind serves create');
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"lan-lo","text":"hi"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'loopback bind serves turn');
+  CheckTrue(Pos('assistant', D.Msg.Result) > 0, 'loopback turn has assistant');
+  ClientClose(C);
+  PoolClientOpen(C, L);
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":9,"method":"code888/control/shutdown"}');
+  ClientClose(C);
+  CheckTrue(Ctl.WaitAllTimeout(10000000000), 'loopback bind loop drained');
+  Ctl := nil;
+end;
+
+procedure TestTcpBindWildcardServes;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  C: TClient;
+  D: TJsonRpcDecodeResult;
+  R, Home, DialHost: string;
+  L: ITcpListener;
+begin
+  Home := '/tmp/code888-lanbind-wc-' + IntToStr(GetTickCount64);
+  L := TcpListen('0.0.0.0', 0);
+  New(Cfg);
+  Cfg^.Listener := L;
+  Cfg^.Home := Home;
+  Ctl := CreateThreadPool(1);
+  Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+  { 通配 listener 同机拨回环（LanDialHost 单源，不手写第二份映射）。 }
+  DialHost := LanDialHost('0.0.0.0');
+  CheckEqual('127.0.0.1', DialHost, 'wildcard dial host is loopback');
+  PoolClientOpenAt(C, L, DialHost);
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"lan-wc","root":"/tmp"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'wildcard bind serves create');
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"lan-wc","text":"hi"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'wildcard bind serves turn');
+  CheckTrue(Pos('assistant', D.Msg.Result) > 0, 'wildcard turn has assistant');
+  ClientClose(C);
+  PoolClientOpen(C, L);
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":9,"method":"code888/control/shutdown"}');
+  ClientClose(C);
+  CheckTrue(Ctl.WaitAllTimeout(10000000000), 'wildcard bind loop drained');
+  Ctl := nil;
+end;
+
+procedure TestTcpBindAuthGateHolds;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  C: TClient;
+  D: TJsonRpcDecodeResult;
+  R, Home: string;
+  L: ITcpListener;
+begin
+  Home := '/tmp/code888-lanbind-ag-' + IntToStr(GetTickCount64);
+  L := TcpListen('0.0.0.0', 0);
+  New(Cfg);
+  Cfg^.Listener := L;
+  Cfg^.Home := Home;
+  Ctl := CreateThreadPool(1);
+  Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+  { 空 token 段 = 开放段（与 ServeAcceptTask '' 口径一致）：create 照常
+    服务；鉴权门由 TestDaemonAuthGate（具 token 段）覆盖，此处钉开放段
+    在通配绑定下同样放行、不因绑定地址改变语义。 }
+  PoolClientOpenAt(C, L, '127.0.0.1');
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"lan-ag","root":"/tmp"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'wildcard bind open segment serves');
+  ClientClose(C);
+  PoolClientOpen(C, L);
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":9,"method":"code888/control/shutdown"}');
+  ClientClose(C);
+  CheckTrue(Ctl.WaitAllTimeout(10000000000), 'wildcard auth loop drained');
+  Ctl := nil;
+end;
+
+procedure TestTcpBindQueueAccumulates;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  CA, CB: TClient;
+  D: TJsonRpcDecodeResult;
+  R, Home: string;
+  L: ITcpListener;
+  I, Skip: Integer;
+begin
+  Home := '/tmp/code888-lanbind-q-' + IntToStr(GetTickCount64);
+  L := TcpListen('0.0.0.0', 0);
+  New(Cfg);
+  Cfg^.Listener := L;
+  Cfg^.Home := Home;
+  Ctl := CreateThreadPool(1);
+  Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+  { 双端同发（通配绑定 + 回环拨）：A 3 turn + B 1 turn，排空后 messages=8
+    （L3 S1 跨连接串行语义在 LAN 绑定 listener 下成立；时序三信号力学
+    由 agent 面纯面钉住，此处只钉 LAN 形态下不变量）。 }
+  PoolClientOpenAt(CA, L, '127.0.0.1');
+  PoolClientOpenAt(CB, L, '127.0.0.1');
+  R := ClientSend(CA, '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"lan-q","root":"/tmp"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan queue session created');
+  R := ClientSend(CB, '{"jsonrpc":"2.0","id":11,"method":"code888/session/load","params":{"id":"lan-q"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan queue session loaded');
+  SendAsync(CA, '{"jsonrpc":"2.0","id":21,"method":"code888/turn/run","params":{"sessionId":"lan-q","text":"qa-1"}}');
+  SendAsync(CA, '{"jsonrpc":"2.0","id":22,"method":"code888/turn/run","params":{"sessionId":"lan-q","text":"qa-2"}}');
+  SendAsync(CB, '{"jsonrpc":"2.0","id":23,"method":"code888/turn/run","params":{"sessionId":"lan-q","text":"qb-1"}}');
+  SendAsync(CA, '{"jsonrpc":"2.0","id":24,"method":"code888/turn/run","params":{"sessionId":"lan-q","text":"qa-3"}}');
+  { 逐条收终态（L3 S1 同模式：中间事件帧跳过有界 64，先收完 4 响应再查
+    快照，否则 state/get 响应会被先到的 turn 响应顶掉）。 }
+  for I := 1 to 3 do
+  begin
+    Skip := 0;
+    repeat
+      R := ClientRecv(CA);
+      if R = '' then
+        Break;
+      D := DecodeJsonRpcMessage(R);
+      Inc(Skip);
+    until (R = '') or (Skip > 64) or (D.Ok and (D.Msg.Kind in [rkResult, rkError]));
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan queue A turn result');
+  end;
+  Skip := 0;
+  repeat
+    R := ClientRecv(CB);
+    if R = '' then
+      Break;
+    D := DecodeJsonRpcMessage(R);
+    Inc(Skip);
+  until (R = '') or (Skip > 64) or (D.Ok and (D.Msg.Kind in [rkResult, rkError]));
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan queue B turn result');
+  R := ClientSend(CA, '{"jsonrpc":"2.0","id":25,"method":"code888/state/get","params":{"sessionId":"lan-q"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan queue snapshot ok');
+  CheckTrue(Pos('"messages":8', D.Msg.Result) > 0, 'lan queue four turns accumulate eight messages');
+  ClientClose(CA);
+  ClientClose(CB);
+  { 收尾经新控制连接（旧连接已关；shutdown 响应由 ServeAcceptLoop 关停
+    事件见证，不在已关连接上读帧）。 }
+  PoolClientOpenAt(CA, L, '127.0.0.1');
+  ClientSend(CA, '{"jsonrpc":"2.0","id":9,"method":"code888/control/shutdown"}');
+  ClientClose(CA);
+  CheckTrue(Ctl.WaitAllTimeout(10000000000), 'lan queue loop drained');
+  Ctl := nil;
+end;
+
+procedure TestTcpBindApprovalRaceFirstWins;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  CA, CB: TClient;
+  D: TJsonRpcDecodeResult;
+  R, Home, Root: string;
+  L: ITcpListener;
+begin
+  Home := '/tmp/code888-lanbind-ap-' + IntToStr(GetTickCount64);
+  L := TcpListen('0.0.0.0', 0);
+  New(Cfg);
+  Cfg^.Listener := L;
+  Cfg^.Home := Home;
+  Ctl := CreateThreadPool(1);
+  Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+  PoolClientOpenAt(CA, L, '127.0.0.1');
+  PoolClientOpenAt(CB, L, '127.0.0.1');
+  R := ClientSend(CA, '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"lan-ap","root":"/tmp"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan approval session created');
+  { 双端同一会话：B 端 load（L3 S2 同形；无 load 则 B 端 decide 走
+    unknown-session，与仲裁语义无关的失败）。 }
+  R := ClientSend(CB, '{"jsonrpc":"2.0","id":11,"method":"code888/session/load","params":{"id":"lan-ap"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan approval B loads session');
+  R := ClientSend(CA, '{"jsonrpc":"2.0","id":13,"method":"code888/approval/decide","params":{"sessionId":"lan-ap","key":"lan:exec-1","approved":true}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan first end decides');
+  Root := D.Msg.Result;
+  CheckTrue(Pos('"first":true', Root) > 0, 'lan first flag carried');
+  R := ClientSend(CB, '{"jsonrpc":"2.0","id":14,"method":"code888/approval/decide","params":{"sessionId":"lan-ap","key":"lan:exec-1","approved":false}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'lan second end explicit error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'lan second code -32602');
+  CheckTrue(Pos('"code":"approval-superseded"', D.Msg.Error.Data) > 0, 'lan second superseded');
+  ClientClose(CA);
+  ClientClose(CB);
+  PoolClientOpenAt(CA, L, '127.0.0.1');
+  ClientSend(CA, '{"jsonrpc":"2.0","id":9,"method":"code888/control/shutdown"}');
+  ClientClose(CA);
+  CheckTrue(Ctl.WaitAllTimeout(10000000000), 'lan approval loop drained');
+  Ctl := nil;
+end;
+
+procedure TestTcpBindResumeZeroReplay;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  C: TClient;
+  D: TJsonRpcDecodeResult;
+  R, Home, Cur: string;
+  L: ITcpListener;
+begin
+  Home := '/tmp/code888-lanbind-rs-' + IntToStr(GetTickCount64);
+  L := TcpListen('0.0.0.0', 0);
+  New(Cfg);
+  Cfg^.Listener := L;
+  Cfg^.Home := Home;
+  Ctl := CreateThreadPool(1);
+  Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+  { 重连续传零重放（LAN 绑定形态）：turn 落轨后断开，新连接幂等 create +
+    state/get 仍见 messages=2（不断言 deduped wire：live turn 消息 id 为
+    NextId 形，replay 精确命中只发生在 rm 形 id 上，deduped 短路由
+    test_http S3 在同 HandleTurnRun 真路径上覆盖，此处钉 daemon 级续传
+    不变量——重连不重跑）。 }
+  PoolClientOpenAt(C, L, '127.0.0.1');
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"lan-rs","root":"/tmp"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan resume session created');
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":11,"method":"code888/turn/run","params":{"sessionId":"lan-rs","text":"once"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan resume first turn ok');
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":12,"method":"code888/state/get","params":{"sessionId":"lan-rs"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan resume snapshot ok');
+  Cur := D.Msg.Result;
+  CheckTrue(Pos('"messages":2', Cur) > 0, 'lan resume one turn two messages');
+  { 断开后新连接重连：幂等 create + 快照仍 2 条（零重放）。 }
+  ClientClose(C);
+  PoolClientOpenAt(C, L, '127.0.0.1');
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":13,"method":"code888/session/create","params":{"id":"lan-rs","root":"/tmp"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan resume reconnect create idempotent');
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":14,"method":"code888/state/get","params":{"sessionId":"lan-rs"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan resume reconnect snapshot ok');
+  CheckTrue(Pos('"messages":2', D.Msg.Result) > 0, 'lan resume reconnect zero replay');
+  ClientClose(C);
+  PoolClientOpenAt(C, L, '127.0.0.1');
+  ClientSend(C, '{"jsonrpc":"2.0","id":9,"method":"code888/control/shutdown"}');
+  ClientClose(C);
+  CheckTrue(Ctl.WaitAllTimeout(10000000000), 'lan resume loop drained');
+  Ctl := nil;
+end;
 
 { 完整 UDS daemon：RunAgentDaemonUds 阻塞于 Accept 循环，shutdown 后退出 }
 procedure UdsDaemonTask;
@@ -3264,6 +3536,9 @@ const
   DELAY_MS = 200;
   DEADLINE_MS = 60000;
   SHUTDOWN_BOUND_NS = 5000000000;
+  { M14-L5-②：LAN 绑定洪泛同源批量（S4 在 LAN listener 下成立；默认回环
+    每轮跑，LAN-IP 档经 CODE888_TEST_LAN_IP 扩展一轮，不断言跨机）。 }
+  LAN_SHED_BATCHES = 2;
 var
   Cfg: PAcceptCfg;
   Ctl: IThreadPool;
@@ -3288,6 +3563,9 @@ var
   Sh: TClient;
   Payload: string;
   D: TJsonRpcDecodeResult;
+  LanBatch, LanBatches: Integer;
+  LanBind, LanDial: string;
+  LanEnv: string;
 begin
   { 帽跟实现走，不在此手写第二份数字：漂移即红，改帽必改门。 }
   RunCap := DefaultSchedLimits.TurnCaps.MaxRunning;
@@ -3304,16 +3582,43 @@ begin
   SetConnMaxWorkers(8);
   SetConnMaxTurnWorkers(POOL_CAP);
   SetConnMaxAsyncWorkers(POOL_CAP);   { K79：与 C9 同值，泵池 8 宽 }
-  SlowP := nil;
-  try
+  SlowP := TFakeProvider.Create('bounded-turn');
+  SlowP.SetDelayMs(DELAY_MS);
+  RegisterProvider('fake', SlowP);
+  { M14-L5-②：LAN 批次——第 0 批回环（既有口径），第 1 批 LAN-IP 绑定
+    （通配/LAN-IP；缺省回环退化位时第 1 批自动跳过，不伪称 LAN）。 }
+  LanEnv := Trim(GetEnv('CODE888_TEST_LAN_IP'));
+  if LanEnv = '' then
+    LanBatches := 1
+  else
+    LanBatches := LAN_SHED_BATCHES;
+  for LanBatch := 0 to LanBatches - 1 do
+  begin
+    if LanBatch = 0 then
+    begin
+      LanBind := '127.0.0.1';
+      LanDial := '127.0.0.1';
+    end
+    else
+    begin
+      if LanEnv = '0.0.0.0' then
+        LanBind := '0.0.0.0'
+      else
+        LanBind := LanEnv;
+      LanDial := LanDialHost(LanBind);
+      if LanEnv <> '0.0.0.0' then
+        CheckTrue((LanEnv <> '127.0.0.1') and (LanEnv <> '::1'),
+          'lan shed batch on non-loopback ' + LanEnv);
+    end;
+    Stopped := False;
+    ShutSent := False;
+    try
     Base := TurnStats;
     BaseD11 := ConnDeliveryStats;
-    SlowP := TFakeProvider.Create('bounded-turn');
-    SlowP.SetDelayMs(DELAY_MS);
-    RegisterProvider('fake', SlowP);
 
-    Home := '/tmp/code888-daemon-turnshed-' + IntToStr(GetTickCount64);
-    L := TcpListen('127.0.0.1', 0);
+    Home := '/tmp/code888-daemon-turnshed-' + IntToStr(GetTickCount64) +
+      '-b' + IntToStr(LanBatch);
+    L := TcpListen(LanBind, 0);
     New(Cfg);
     Cfg^.Listener := L;
     Cfg^.Home := Home;
@@ -3330,7 +3635,7 @@ begin
     for K := 0 to TIER_C - 1 do
     begin
 
-      PoolClientOpen(Cs[K], L);
+      PoolClientOpenAt(Cs[K], L, LanDial);
       ClientSend(Cs[K], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
         '"params":{"id":"ts' + IntToStr(K) + '","root":"/tmp"}}');
     end;
@@ -3482,7 +3787,7 @@ begin
     SetLength(Cs, 0);
     TSleep.ForDuration(TDuration.FromMilliseconds(500));
 
-    PoolClientOpen(Sh, L);
+    PoolClientOpenAt(Sh, L, LanDial);
     ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
     ClientClose(Sh);
     ShutSent := True;
@@ -3494,7 +3799,7 @@ begin
     if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
     begin
       try
-        PoolClientOpen(Sh, L);
+        PoolClientOpenAt(Sh, L, LanDial);
         ClientSend(Sh,
           '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
         ClientClose(Sh);
@@ -3506,15 +3811,13 @@ begin
     begin
       PoolReleaseBounded(Ctl, Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS));
     end;
-    if SlowP <> nil then
-    begin
-      FastP := TFakeProvider.Create('fake-reply');
-      RegisterProvider('fake', FastP);
-    end;
     SetConnMaxWorkers(0);
     SetConnMaxTurnWorkers(0);
     SetConnMaxAsyncWorkers(0);
   end;
+  end; { M14-L5-② LAN 批次循环 }
+  FastP := TFakeProvider.Create('fake-reply');
+  RegisterProvider('fake', FastP);
 end;
 
 { ── F6 / goal：关停排空等位队列（F1 落地了排空函数 TurnWaitDrainAll，
@@ -4512,6 +4815,12 @@ begin
   T.Test('event push over tcp', @TestDaemonEventPush);
   T.Test('reconnect served', @TestDaemonReconnect);
   T.Test('auth gate over tcp', @TestDaemonAuthGate);
+  T.Test('lan bind loopback serves (M14-L5-2)', @TestTcpBindLoopbackServes);
+  T.Test('lan bind wildcard serves (M14-L5-2)', @TestTcpBindWildcardServes);
+  T.Test('lan bind open segment serves (M14-L5-2)', @TestTcpBindAuthGateHolds);
+  T.Test('lan bind queue accumulates (M14-L5-2 S1)', @TestTcpBindQueueAccumulates);
+  T.Test('lan bind approval race first wins (M14-L5-2 S2)', @TestTcpBindApprovalRaceFirstWins);
+  T.Test('lan bind reconnect zero replay (M14-L5-2 S3)', @TestTcpBindResumeZeroReplay);
   T.Test('uds control + shutdown', @TestDaemonUdsControl);
   T.Test('L2 uds channel state list + status (codeServer888 L2)', @TestL2UdsChannelStateList);
   T.Test('L2-2 uds channel session export (codeServer888 L2)', @TestL22UdsChannelSessionExport);

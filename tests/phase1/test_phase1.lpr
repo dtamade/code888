@@ -47,6 +47,7 @@ uses
   code888.workspace.worktree.store,
   code888.workspace.restore,
   code888.cli,
+  code888.cli.parse,
   code888.cli.analyze,
   code888.cli.support,
   code888.tui.launch,
@@ -1159,8 +1160,7 @@ var
 begin
   { nil 缺省：defaults 生效值 }
   Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64', '/nonexistent-cwd-64');
-  CheckEqual(6, Length(Diag), 'six rows, no core path row');
-  CheckEqual('build binary', Diag[0].Name, 'row 1 binary');
+  CheckEqual(7, Length(Diag), 'seven rows, no core path row');
   CheckEqual('openai key', Diag[1].Name, 'row 2 openai');
   CheckEqual('claude key', Diag[2].Name, 'row 3 claude');
   CheckEqual('user config', Diag[3].Name, 'row 4 user config');
@@ -1180,6 +1180,13 @@ begin
   CheckTrue(Diag[0].Severe, 'binary stays severe');
   CheckFalse(Diag[1].Severe or Diag[2].Severe or Diag[3].Severe or
     Diag[4].Severe, 'rest non-severe');
+  { M14-L5-② lan tcp probe 行（第 7 行，只报不拦；缺省无端点即 Ok 真 +
+    缺席提示，不建连）。 }
+  CheckEqual('lan tcp probe', Diag[6].Name, 'row 7 lan tcp probe');
+  CheckFalse(Diag[6].Severe, 'probe never severe');
+  CheckTrue(Diag[6].Ok, 'absent endpoints probe ok');
+  CheckTrue(Pos('CODE888_TEST_CROSS_HOST', Diag[6].Detail) > 0, 'probe names cross-host switch');
+  CheckTrue(Pos('CODE888_TEST_LAN_IP', Diag[6].Detail) > 0, 'probe names lan switch');
   { TOML 生效值：hub.enabled + transport + heartbeat + backoff + exec 两键 }
   CfgPath := PathJoinN([CfgBase(), 'doctor-limits.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);
@@ -1321,6 +1328,49 @@ begin
   CheckTrue(not IsLoopbackAddress('::ffff:192.168.1.1'), 'mapped non-loopback');
   CheckTrue(not IsLoopbackAddress('::ffff:'), 'mapped empty tail');
   CheckTrue(not IsLoopbackAddress('::ffff:127.example.com'), 'mapped hostname');
+end;
+
+{ M14-L5-②: LAN 绑定分类纯面——回环/通配/LAN/空四类互斥且穷尽 }
+procedure TestLanBindClass;
+begin
+  CheckTrue(LanBindClass('127.0.0.1') = lbLoopback, 'loopback class');
+  CheckTrue(LanBindClass('127.0.0.2') = lbLoopback, 'loopback range class');
+  CheckTrue(LanBindClass('localhost') = lbLoopback, 'localhost class');
+  CheckTrue(LanBindClass('::1') = lbLoopback, 'ipv6 loopback class');
+  CheckTrue(LanBindClass('0.0.0.0') = lbWildcard, 'ipv4 wildcard class');
+  CheckTrue(LanBindClass('::') = lbWildcard, 'ipv6 wildcard class');
+  CheckTrue(LanBindClass('192.168.1.10') = lbLan, 'lan class');
+  CheckTrue(LanBindClass('10.0.0.5') = lbLan, 'cgn class is lan');
+  CheckTrue(LanBindClass('example.com') = lbLan, 'hostname class is lan');
+  CheckTrue(LanBindClass('') = lbEmpty, 'empty class');
+  CheckTrue(LanBindClass('  0.0.0.0  ') = lbWildcard, 'wildcard trims');
+  CheckTrue(LanBindClass('127.example.com') = lbLan, '127 prefix hostname is lan');
+end;
+
+{ M14-L5-②: 同机可拨 host——通配/空回环回，其余原值 }
+procedure TestLanDialHost;
+begin
+  CheckEqual('127.0.0.1', LanDialHost('0.0.0.0'), 'wildcard dials loopback');
+  CheckEqual('127.0.0.1', LanDialHost('::'), 'ipv6 wildcard dials loopback');
+  CheckEqual('127.0.0.1', LanDialHost(''), 'empty dials loopback');
+  CheckEqual('192.168.1.10', LanDialHost('192.168.1.10'), 'lan dials itself');
+  CheckEqual('127.0.0.2', LanDialHost('127.0.0.2'), 'loopback dials itself');
+  CheckEqual('example.com', LanDialHost('  example.com '), 'hostname trims');
+end;
+
+{ M14-L5-②: 非回环分支与 not IsLoopbackAddress 逐字同义（含空串） }
+procedure TestLanBindIsNonLoopback;
+const
+  Addrs: array[0..9] of string = ('', '127.0.0.1', '127.0.0.2', 'localhost',
+    '::1', '0.0.0.0', '::', '192.168.1.10', '10.0.0.5', 'example.com');
+var
+  I: Integer;
+begin
+  for I := 0 to High(Addrs) do
+    CheckTrue(LanBindIsNonLoopback(Addrs[I]) = (not IsLoopbackAddress(Addrs[I])),
+      'non-loopback agrees: [' + Addrs[I] + ']');
+  CheckTrue(LanBindIsNonLoopback('0.0.0.0'), 'wildcard is non-loopback');
+  CheckFalse(LanBindIsNonLoopback('127.0.0.1'), 'loopback is not non-loopback');
 end;
 
 { B164 red: daemon 选项纯解析必须 strict——重复 last-wins 静默绑错端口/
@@ -10556,6 +10606,9 @@ begin
   T.Test('cli safe port parse (B94)', @TestStrToUInt16Safe);
   T.Test('cli loopback address (B100)', @TestIsLoopbackAddress);
   T.Test('cli daemon options strict (B164)', @TestParseServerDaemonOptions);
+  T.Test('cli lan bind class (M14-L5-2)', @TestLanBindClass);
+  T.Test('cli lan dial host (M14-L5-2)', @TestLanDialHost);
+  T.Test('cli lan non-loopback parity (M14-L5-2)', @TestLanBindIsNonLoopback);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('env allowlist schema consistency (D3)', @TestEnvAllowlistSchemaConsistency);

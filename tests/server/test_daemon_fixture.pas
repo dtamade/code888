@@ -33,6 +33,11 @@ type
     Home: string;
   end;
 
+  procedure ClientOpenAt(var C: TClient; const AHome, AHost: string);
+{ M14-L5-②：显式 host 拨号注记（LAN 绑定 listener 同机拨可拨 host；
+  通配/空映射回环规则单源见 code888.cli.parse.LanDialHost，本处只做
+  传参，不写第二份映射）。 }
+
 var
   GListener: ITcpListener;
   GHome: string;
@@ -44,6 +49,10 @@ function ClientSend(var C: TClient; const AJson: string): string;
 procedure SendAsync(var C: TClient; const AJson: string);
 procedure ClientClose(var C: TClient);
 procedure PoolClientOpen(var C: TClient; const L: ITcpListener);
+procedure PoolClientOpenAt(var C: TClient; const L: ITcpListener;
+  const AHost: string);
+{ M14-L5-②：显式 host 拨号注记（PoolClientOpen 原体按 host 参数化；空 host
+  回环回，与 LanDialHost 通配/空分支同值，本处只做传参）。 }
 procedure ServeAcceptTask(AData: Pointer);
 { 有界释放 accept 池（关停挂死修复）：AConverged=True（WaitAll 见证任务
   返回）直接释放，join 即时返回；否则走 core ShutdownTimeout 有界诊断，
@@ -76,6 +85,7 @@ implementation
 uses
   nextpas.core.base,
   nextpas.core.errors,
+  nextpas.core.text.conv,
   code888.server.rpc,
   code888.server.agent,
   code888.server.daemon;
@@ -84,9 +94,20 @@ procedure ClientOpen(var C: TClient; const AHome: string);
 var
   Port: UInt16;
 begin
+  ClientOpenAt(C, AHome, '127.0.0.1');
+end;
+
+{ M14-L5-②：显式 host 拨号实现（ClientOpen 原体搬运，行为零变）。 }
+procedure ClientOpenAt(var C: TClient; const AHome, AHost: string);
+var
+  Port: UInt16;
+begin
   GHome := AHome;
   Port := GListener.LocalAddr.Port;
-  C.Conn := TcpConnect('127.0.0.1', Port);
+  if Trim(AHost) = '' then
+    C.Conn := TcpConnect('127.0.0.1', Port)
+  else
+    C.Conn := TcpConnect(Trim(AHost), Port);
   C.Buf := '';
   C.Pos := 1;
 end;
@@ -176,6 +197,21 @@ var
 begin
   Port := L.LocalAddr.Port;
   C.Conn := TcpConnect('127.0.0.1', Port);
+  C.Buf := '';
+  C.Pos := 1;
+end;
+
+{ M14-L5-②：显式 host 拨号（PoolClientOpen 原体按 host 参数化；空 host
+  回环回，与 LanDialHost 通配/空分支同值，本处只做传参）。 }
+procedure PoolClientOpenAt(var C: TClient; const L: ITcpListener; const AHost: string);
+var
+  Port: UInt16;
+begin
+  Port := L.LocalAddr.Port;
+  if Trim(AHost) = '' then
+    C.Conn := TcpConnect('127.0.0.1', Port)
+  else
+    C.Conn := TcpConnect(Trim(AHost), Port);
   C.Buf := '';
   C.Pos := 1;
 end;
