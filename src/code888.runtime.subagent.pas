@@ -823,14 +823,23 @@ function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   out APart: TPart): Boolean;
 var
   ConfirmReason, ApproveKey, ConfirmFeedback: string;
-  ApproveOk: Boolean;
+  ApproveOk, AlwaysHit: Boolean;
+  AlwaysKey: string;
 begin
   Result := False;
   if not (ADecision.NeedConfirm or ASpec.Capabilities.NeedsConfirm) then
     Exit(False);
   ConfirmReason := SubagentConfirmReason(ADecision.NeedConfirm);
   ApproveKey := MakeApprovalKey(ACall.Name, string(ACall.Input));
-  if AH.ApprovalCheck(ApproveKey, ApproveOk) then
+  { F-F：always 前缀键先行（仅 Exec；与 turn 路同语义，缺省行为不变）。 }
+  AlwaysHit := False;
+  if ACall.Name = TOOL_EXEC then
+  begin
+    AlwaysKey := ExecAlwaysKey(ExtractExecCommandLine(string(ACall.Input)));
+    if (AlwaysKey <> '') and AH.ApprovalCheck(AlwaysKey, ApproveOk) then
+      AlwaysHit := True;
+  end;
+  if (not AlwaysHit) and AH.ApprovalCheck(ApproveKey, ApproveOk) then
   begin
     if not ApproveOk then
     begin

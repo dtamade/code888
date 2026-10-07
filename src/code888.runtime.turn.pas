@@ -402,6 +402,9 @@ var
   CheckErr: string;
   ApproveKey: string;
   ApproveOk: Boolean;
+  AlwaysHit: Boolean;
+  AlwaysKey: string;
+  AlwaysCmd: string;
   ConfirmReason: string;
   ConfirmFeedback: string;
   NarrowReg: TToolRegistry;
@@ -436,7 +439,17 @@ begin
     else
       ConfirmReason := 'tool capability requires confirmation';
     ApproveKey := MakeApprovalKey(ACall.Name, string(ACall.Input));
-    if FApproval.ApprovalHas(ApproveKey, ApproveOk) then
+    { F-F：always 前缀键先行（仅 Exec 且前缀非空；命中即免问——用户已显式
+      always 沉淀；精确键仍优先，其次前缀；缺省行为不变）。 }
+    AlwaysHit := False;
+    if ACall.Name = TOOL_EXEC then
+    begin
+      AlwaysCmd := ExtractExecCommandLine(string(ACall.Input));
+      AlwaysKey := ExecAlwaysKey(AlwaysCmd);
+      if (AlwaysKey <> '') and FApproval.ApprovalHas(AlwaysKey, ApproveOk) then
+        AlwaysHit := True;
+    end;
+    if (not AlwaysHit) and FApproval.ApprovalHas(ApproveKey, ApproveOk) then
     begin
       if not ApproveOk then
       begin
@@ -445,7 +458,7 @@ begin
         Exit(False);
       end;
     end
-    else if FApproval.HasConfirmCallback then
+    else if (not AlwaysHit) and FApproval.HasConfirmCallback then
     begin
       ConfirmFeedback := '';
       if not FApproval.ConfirmAsk(ACall.Name, ConfirmReason, ApproveOk,

@@ -321,6 +321,29 @@ begin
     Result := TDuration.FromMilliseconds(100);
 end;
 
+{ F-I：exec 内存乘法准入纯判定行（O(1) 除法形；只钉判定成本与形状，
+  不起真子进程）。 }
+procedure BenchSchedExecAdmit(const ACtx: IBenchContext);
+var
+  I, Running, Queued: Integer;
+  D: TSchedDecision;
+begin
+  Running := 0;
+  Queued := 0;
+  for I := 1 to 200 do
+  begin
+    D := SchedExecAdmit(4, 16, Running, Queued, 512, Int64(8) * 1024 * 1024 * 1024);
+    if D = sdRun then
+      Inc(Running)
+    else
+      Inc(Queued);
+  end;
+  if (Running <= 0) or (Queued <= 0) then
+    raise Exception.Create('sched bench: exec admit must run some and queue some');
+  BenchBlackBoxInt64(Running * 1000 + Queued);
+  ACtx.SetBytes(200 * 8);
+end;
+
 begin
   { test doubles 共用锁（与 test_team/test_jobs 同形；bench 内初始化一次） }
   ProbeMu := Mutex;
@@ -330,6 +353,7 @@ begin
     .SetMinSamples(10)
     .DisableMemoryTracking
     .Add('sched.Decide.50-agents', @BenchSchedDecide50)
+    .Add('sched.ExecAdmit.mult', @BenchSchedExecAdmit)
     .Add('sched.Gate.fast-path', @BenchSchedGateFast)
     .Add('sched.Gate.burst-50', @BenchSchedGateBurst50)
     .Add('sched.Team.pool-stats', @BenchTeamPoolStats)

@@ -265,6 +265,8 @@ begin
   AEnv.SetExecMemLimitMb(ACfg.GetInt('tools.exec_mem_limit_mb', 0));
   AEnv.SetExecCpuLimitS(ACfg.GetInt('tools.exec_cpu_limit_s', 0));
   AEnv.SetExecCpuQuotaPct(ACfg.GetInt('tools.exec_cpu_quota_pct', 0));
+  { F-B：子进程 OOM 分数装配（0=继承不写；OOR 存原值由 ToolExec pre-spawn 拒）。 }
+  AEnv.SetExecOomScoreAdj(ACfg.GetInt('tools.exec_oom_score_adj', 0));
   AEnv.SetReviewHighRisk(ACfg.GetBool('tools.review_high_risk', True));
   { E-series T-E9：启动链引擎自保一次（fail-soft：记码不判，不拒启；
     缺权限/非 Linux 即非零码，doctor kernel 行即明示此语义）。 }

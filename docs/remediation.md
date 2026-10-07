@@ -2943,3 +2943,208 @@ core-worktree 每 Q 独立执行（以 core worktree 内 `core/AGENTS.md` + `cor
 - D3（ram=unknown 诚实标注，不属目标范围）：本机 cgroup v1（无 `memory.max`/`cpu.max`），core `os.procinfo` 只读 v2，doctor `ram=unknown budget=unknown` 为诚实分支（既有 T-E5 设计），非回归；v1 读取属 core 侧后继，不在本目标内立项。
 
 本章为 M14-L6 第二程最终版本（D1/D2 生效后），无其他已知遗漏、冲突或无法执行项，可直接按波执行。
+
+---
+
+# M14-L6 工具管控纵深残余 R2（现行单源 · 2026-10-07）
+
+> 目标：CPU 独立配额 + OOM 分数分级 + 沙箱纵深 + core 反哺收尾。
+> 基线：E 系列（T-E1–T-E9，pin `4141c800b4`）已落地：内存帽内核强制（RLIMIT_AS/Job）、CPU 配额面（Win 真布防/Linux policy-only）、CPU 帽=turn 超时 min、引擎自保 -200、bwrap 沙箱 fail-closed、RAM 乘法准入、doctor 内核态后缀。本章只收残余，不重做 E 系列。
+> 纪律：一次主攻一个 registry 模块；core 改动先 `git worktree add` 新 worktree（AGENTS.md #7），一次一个 core worktree，串行排队；关键设计写借鉴/拒绝/理由，实现不 `uses` 对照仓；重型构建全机互斥（`make -j12`，`timeout 1200`，`flock -n` 三槽位，见构建并发控制）。
+
+## F0. 基线事实（2026-10-07 只读取证，load 95 下未跑重型构建）
+
+- 本仓：`src/code888.tools.exec.pas:209-236` `ExecRun` 传 `MemoryLimitBytes` + `CpuQuotaPct`，恒 `NewProcessGroup(True)`；`:461-480` pre-spawn 三拒（mem/cpu/quota）；`:613-620` OOM 具名（仅信号死亡）；`src/code888.runtime.env.pas:308-329` 窄片尾部 + `BuildExecCtx` 盖入；`src/code888.runtime.config.pas:87,271` 引擎自保一次 -200；`src/` 全仓 `OomScoreAdj` 零引用（子进程分数恒 0=继承）；`ExecTimeoutCpuMin`（exec.pas）与 `ApplyCpuTimeoutCap`（env.pas）双点并存（声称逐项一致）。
+- core pin 版：`spawn_opts` 含 `MemoryLimitBytes/OomScoreAdj/CpuQuotaPct`；Linux CPU 恒 policy-only（per-spawn 子 cgroup 非 vfork 安全，`4141c800b4` 提交说明）；`WaitGraceful` 仅 `IChild` 句柄，一次性 `ICommand` 无 grace 形；Landlock 无面；`os.procinfo` 只读 cgroup v2（本机 v1 → doctor `ram=unknown`，见 E 章 D3）。
+- 三仓（子代理实测 + 主代理复核行号）：codex 两级杀（`exec.rs:68-71` 50ms 取消宽限 + 进程组杀）+ bwrap 探测分级（`bwrap.rs:36-70`，含 PATH 劫持排除）+ helper 自调用结构（`landlock.rs:22-67`）+ execpolicy 规则引擎（独立 crate，批准即加规则）；opencode `shell.ts:347` 2min 默认 + `:550,554` 3s `forceKillAfter` + `truncate.ts` 双帽可配 + 超帽全量落盘 + once/always 沉淀（`permission/index.ts:110-168`）+ 命令前缀归一（`arity.ts`）；grok cgroup v2 软硬双限（`cgroup.rs:53-67` high+headroom，host 不进组，建组失败 warn）+ OOM 三档 + 子进程 reset 闭环（`lib.rs:112-169` signal-safe，缺 reset 则保护变毒药）+ 1s TERM→KILL/5s reap/弃尸不阻塞（`terminal.rs:2960-2984`）+ 启动期 limits 读取（`limits.rs`）。
+- 门测：`TestExecMemCapKillsChildReal`（真杀伤三断言）+ `TestExecMemCpuResolveDeny`（裁决面）+ `TestExecMaxOutputCpuMin` 绿；缺：子 OOM 分级、grace 时序、Linux 配额真强制、Landlock、溢出落盘、once/always、前缀归一、v1 RAM 活读。
+- 不确定项（不得当事实）：全量 `make test` 本轮未重跑 `[未验证]`；macOS RLIMIT_AS 有效性 `[未验证]`；三仓远端 CI 全貌 `[未验证]`。
+
+## F1. 问题—根因—目标总表（每行必有任务与验收）
+
+| ID | 问题（证据） | 根因 | 目标形态 | 任务→验收 |
+|----|--------------|------|----------|------------|
+| G1 | Linux CPU 配额零强制（`4141c800b4` 提交说明恒 policy-only；本机即 Linux） | per-spawn 子 cgroup 创建需 mkdir/write/mv，非 vfork 安全，父侧迁入有竞态 | 预建 cgroup 池 + 子侧自迁入（只做 signal-safe 写），配额在 Linux 真节流；去不到则 doctor 诚实 + 文档冻结 | F-A→A-A |
+| G2 | 子进程 OOM 分数恒继承（`src/` 零引用 `OomScoreAdj`；grok 警示缺 reset 则保护变毒药） | core 有面，本仓 `ExecRun` 未透传 | 布防子进程显式分数（如 500 易杀），引擎 -200 保持；fail-soft | F-B→A-B |
+| G3 | 超时/取消立即 Kill，无 grace（opencode 3s / codex 50ms / grok 1s 三家皆有） | `ICommand` 一次性终端无 grace 形（E 章 T-E10 已登记） | core 新增 `IChild` 级 grace 等待，本仓超时路径 1s TERM→KILL（编译/测试长尾值，取 grok） | F-C→A-C |
+| G4 | Landlock 缺席（codex `landlock.rs` 现货；本仓 bwrap-only，mac/win 无面） | core 无面（E 章 EQ2 队尾） | core Landlock 面 + 本仓 fail-closed 分支；mac/win 仍诚实拒绝 | F-D→A-D |
+| G5 | 超帽只截断不落盘（opencode `truncate.ts` 超帽全量落盘 + hint；本仓 `TruncateToolResult` 止于 marker） | exec 输出无产物分流（fetch 有 `FetchOverflowToArtifact`，exec 无） | exec 超帽全量落产物 + 预览 hint（含路径），落轨仍记截断后 | F-E→A-E |
+| G6 | 审批每次打扰（key=精确 raw JSON；codex 批准即加规则 / opencode once-always + arity 归一） | 无沉淀语义 + 无命令归一 | exec 批准加 `once/always`（always 沉淀会话级前缀键，前缀归一 `BashArity` 形）；缺省仍精确匹配（保守不变） | F-F→A-F |
+| G7 | 双点 CPU 合并语义（`ExecTimeoutCpuMin` vs `ApplyCpuTimeoutCap`，两处各写阈值形） | E 系列样板遗留 | 单源收敛：env 侧只调 exec 侧纯面，不各写条件 | F-G→A-G |
+| G8 | v1 主机 RAM 活读缺席（doctor `ram=unknown`，E 章 D3 诚实分支） | core `os.procinfo` 只读 v2 | core 补 v1 读取（`memory.limit_in_bytes` + `cpu.cfs_quota_us`），doctor 照常展示 | F-H→A-H |
+| G9 | 启动期上限不可观测（grok `limits.rs` 启动读 rlimit/cgroup 进诊断；本仓只在 doctor 按需读） | 无启动快照 | daemon 启动日志一行上限快照（rlimit + cgroup 源 + 生效帽），diag 可查 | F-H→A-H |
+| G10 | bench 缺口（无 CPU 节流 / grace 时序 / 沙箱开销 / 溢出行） | E 系列只钉门测 | `bench_sched` 加准入行；grace/节流走门测时序断言，不建新框架 | F-I→A-I |
+
+借鉴/拒绝（结合单机 Pascal 常驻定位）：借 codex 两级杀 + bwrap 分级探测 + helper 边界思想 + 批准即加规则；借 opencode 3s 强杀值思想（取值用 grok 1s，适配编译长尾）+ 双帽可配 + 超帽落盘 + once/always + 前缀归一；借 grok 软硬双限（host 不进组）+ 三档 OOM + 子 reset 闭环 + 弃尸不阻塞 + 启动快照。拒 opencode 无进程组杀（漏杀孙进程）、无界 `unbounded` 默认、`offerUnsafe` 语义；拒 grok 建组失败 fail-open（本仓 fail-closed）；拒 codex Landlock API 直抄（落 core facade 反哺）；拒单全局 FIFO 统一队列（保持 D37 三层）。
+
+超越机会：Linux 预建池自迁入（避 vfork 禁区，三家皆无此形）；RLIMIT_AS + Job + cgroup 三源统一后的 doctor 真值矩阵（grok 只有采样）；Pascal 纯面（resolve/deny/deny-reason 单源 + 零 IO 全量可测）。
+
+## F2. 整改任务（问题→方案→验收一一对应）
+
+### F-A Linux CPU 配额真强制（G1，P0，core worktree 串行首位）
+- 问题：主平台零强制，配额=文档帽。
+- 根因：per-spawn 建组非 vfork 安全。
+- 目标形态：daemon 预建 N=cpu 通道容量子组；子侧 fork 后 exec 前自写 `cgroup.procs`（open/write/close 三件，signal-safe，仿 grok reset 形）；父侧零 mkdir/write 竞态；建组失败 fail-closed（与 grok fail-open 相反，取 code888 纪律）；`cpu_limit_supported` Linux 真值翻转仅当池就绪。
+- 方案（core worktree）：`platform.process.spawn` 加池面（建池/领槽/归还，daemon 启停期调用，不在热路径建组）+ 子侧自迁入 + `cpu.max` 写值（`quota/period` 由 pct 换算，cfs 配额语义）；INV 扩展；deep 门测加真节流（cpu-eater 在 50% 档 wall≈2×）。
+- 范围：core 仓（spawn 面 + CONTRACT + deep）；code888 零改（`CpuQuotaPct` 透传已在 T-E9）。
+- API/架构：只加法（新池面 + 子侧迁入），`spawn_opts` 形状不变；`cpu_limit_supported` 语义由恒 False 变池就绪真值（doctor 文面不变，值变真）。
+- 前置：无（首个 core worktree）。
+- 测试验证：core deep 真节流 + 建组失败 fail-closed 断言 + 池耗尽排队不断言崩；回本仓 `make test-tools test-runtime` 绿（透传零改）。
+- 性能：热路径每 spawn 多 3 次 signal-safe 写（open/write/close），`bench_sched` 行钉住（增量 <5%）。
+- 兼容迁移：Linux 行为由 policy-only 变真节流（重负载 exec 变慢是正确形态）；0=关不变；Windows 路径不动。
+- 完成标准 A-A：deep 真节流绿 + fail-closed 绿 + 本仓双套件绿 + pin 跟进。
+
+### F-B 子进程 OOM 分级（G2，P0，本仓单刀，无 core 新增）
+- 问题：引擎 -200 可继承为毒药（子进程与引擎同分，OOM 时引擎先死）。
+- 根因：`ExecRun` 未透传 `OomScoreAdj`。
+- 目标形态：`ExecRun` 加 `AOomScoreAdj: Int32`（0=继承不写；布防子进程传 500 易杀；`NewProcessGroup` 载体复用内存帽守则）；`TExecCtx` 加尾部字段（0 缺省，存原值不钳制，判定走 `OomScoreAdjResolve` 单源：-1000..1000 界内，界外 pre-spawn 拒）；`BuildExecCtx` 盖入（0 不盖入）；引擎自保调用不变。
+- 方案：`tools.base`（字段 + resolve 纯面）→ `tools.exec`（`ExecRun` 签名 + pre-spawn 拒 + 透传 core）→ `runtime.env/config`（盖入 + 启动调用零改）→ doctor 后缀（`oom=child:500/engine:-200` 真值）。
+- 范围：`src/code888.tools.base.pas`、`src/code888.tools.exec.pas`、`src/code888.runtime.env.pas`、`src/code888.runtime.config.pas`、`src/code888.cli.support.pas`（doctor）、`tests/tools/test_tools.lpr`、三 CONTRACT 行。
+- API/架构：加法字段 + 加法参数（旧双参调用点逐个补 0，不改语义）；`OutOfMemory` 判定不变。
+- 前置：无，可与 F-A 时间并行（不同仓）。
+- 测试验证：`+3`（resolve 界内外 + 透传（mock 命令面不断言内核值，只断言拒因与参数到达）+ doctor 后缀）；`TestExecMemCapKillsChildReal` 仍绿。
+- 性能：零热路径成本（纯数据多一字段）。
+- 兼容迁移：缺省 0=继承，行为零变；显式布防才分级。
+- 完成标准 A-B：3 用例绿 + 双套件绿 + `grep -rn OomScoreAdj src` 出透传链。
+
+### F-C 超时杀 grace 两级（G3，P0，core worktree 串行第二位 + 本仓消费）
+- 问题：编译/测试类长尾无清理窗口，立即 Kill 丢刷盘物。
+- 根因：一次性终端无 grace 形。
+- 目标形态：core `IChild` 加 `WaitGraceful(AGraceMs)`（TERM→等→KILL，组杀语义保持 group-means-group）；本仓超时路径 grace=1000ms（取 grok，codex 50ms 只适交互取消）；取消路径 grace=0（用户意图立即生效，沿现行）；reap 有界 5s，超时弃尸不阻塞（取 grok）。
+- 方案（core worktree）：`process.child` 加面 + CONTRACT + 门测（sleep 捕获 TERM 退 vs 忽略 TERM 被 KILL 双断言 + 组孙回收）；（本仓消费）`ExecRun` 超时臂改 `Spawn+WaitGraceful`（EQ1 队尾开项，仍在 `ExecRun` 内，不扩调用方）。
+- 范围：core 仓 + `src/code888.tools.exec.pas`（超时臂一段）+ 门测时序两例。
+- API/架构：加法面；`Output/Status` 一次性语义保留（grace 只在新臂）。
+- 前置：F-A 合流后（同 core 仓串行）。
+- 测试验证：core 双断言 + 本仓 `+2`（TERM 退码 vs KILL 码 + 孙回收）； flake 控制：时序容差 ≥200ms。
+- 性能：超时路径 +1s 上限（仅超时时 सी）；正常路径零增。
+- 兼容迁移：超时退出码形不变（124/timeout 文面）；取消语义不变。
+- 完成标准 A-C：core 双断言绿 + 本仓双例绿 + 全量收尾 1 次。
+
+### F-D Landlock 纵深（G4，P1，core worktree 串行第三位 + 本仓分支）
+- 问题：bwrap 缺席即全拒，mac/win 无第二道。
+- 根因：core 无 Landlock 面。
+- 目标形态：core `process.sandbox` 加 `LandlockSpec`（纯数据：路径 allowlist + 能力位，Linux 6.x 真布防，其余恒 `False` fail-closed）；本仓 `ToolExec` 沙箱分支：bwrap 优先 → Landlock 次之 → 仍无则拒（拒绝文面区分 `bwrap unavailable` / `landlock unavailable`）；mac/win 诚实拒绝不变。
+- 方案（core worktree）：sandbox 单元加面 + 探测 + CONTRACT + 门测（规则组装纯面全平台 + 真布防仅 Linux 门）；（本仓）分支加一档 + 双拒因 + doctor 沙箱行真值（`sandbox=bwrap|landlock|none(policy)`）。
+- 范围：core 仓 + `src/code888.tools.exec.pas`（沙箱分支）+ doctor + 门测。
+- API/架构：加法分支；`TSandboxSpec` 不改形（Landlock 经独立 spec，不混载）。
+- 前置：F-C 合流后。
+- 测试验证：纯面全平台 + 真布防 Linux 门 + 本仓双拒因 + doctor 行。
+- 性能：探测启动期 1 次，热路径零探测。
+- 兼容迁移：bwrap 宿主行为零变；bwrap-less Linux 由全拒变 Landlock 收紧（是正确收紧，需 CHANGELOG 注记）。
+- 完成标准 A-D：上述绿 + CHANGELOG 行。
+
+### F-E exec 溢出落盘（G5，P1，本仓单刀）
+- 问题：大输出只截断，模型丢全文且无处可查。
+- 根因：exec 无产物分流。
+- 目标形态：超 `InlineBudget`（=64KiB，同 `TruncateToolResult`）或被截断即落产物文件（复用 fetch `FetchOverflowToArtifact` 语义：`truncated + outputPath` 双出，hint 含路径）；落轨记截断后（沿现行，会话不二次膨胀）；产物清理沿 fetch TTL（60s/32 项，不新建立制）。
+- 方案：`tools.exec` 成功臂加分流（`FetchOverflowToArtifact(StdOut, 65536, WasTruncated)` 复用，不自写第二套）；结果文本附 hint 行（路径 + 字节数）；门测 `+3`（内联/截断分流/空不分流）。
+- 范围：`src/code888.tools.exec.pas`（成功臂）+ `tests/tools/test_tools.lpr` + CONTRACT §5 行。
+- API/架构：结果形状加法（hint 行），`TToolResult` 类型不变。
+- 前置：无，可与 F-B 并行（同文件不同臂，串行合入，先 B 后 E）。
+- 测试验证：3 用例绿；`test_phase1` 零回归（结果文本多 hint 行只在超帽时）。
+- 性能：超帽路径多一次文件写（产物本就该落盘）；内联路径零增。
+- 兼容迁移：超帽输出多一行 hint（消费者按 marker 解析需容忍，CONTRACT 注记）。
+- 完成标准 A-E：3 用例绿 + CONTRACT 行 + 全量收尾。
+
+### F-F 审批沉淀与前缀归一（G6，P1，本仓单刀，跨 permission/runtime）
+- 问题：同一命令换参数重复打扰。
+- 根因：key=精确 raw JSON，无沉淀。
+- 目标形态：exec 审批加 `once/always`（always 沉淀会话级前缀键：`exec:<principal>:<arity>`，arity=`BashArity` 最长前缀胜形，Pascal 纯面）；缺省仍精确匹配（保守不变）；always 需显式用户选择（TUI/CLI 复核通道回值扩展，不静默升级）。
+- 方案：`workspace.permission`（前缀归一纯面 `ExecApprovalKey`）+ `runtime` 审批表（`always` 沉淀表，会话删随清，沿 approval 注册表 4096 有界哲学）+ `tools.exec` 复核调用点（verdict 扩展 once/always）。
+- 范围：`src/code888.workspace.permission.pas`、`src/code888.runtime*.pas`（审批表段）、`src/code888.tools.exec.pas`（调用点）、门测两套件。
+- API/架构：key 语义加法（精确键仍命中；前缀键仅 always 命中）；wire 不变。
+- 前置：无，可与 F-B/F-E 并行（不同文件）。
+- 测试验证：`+4`（归一三例 + always 沉淀命中 + 会话清表 + 精确缺省不受影响）。
+- 性能：表操作短临界小表，零热路径增。
+- 兼容迁移：缺省行为零变；always 为显式选择。
+- 完成标准 A-F：4 用例绿 + permission/runtime 双套件绿。
+
+### F-G CPU 合并单源（G7，P1，本仓单刀）
+- 问题：双点各写阈值形，漂移温床。
+- 根因：E 系列样板。
+- 目标形态：`ApplyCpuTimeoutCap` 只调 `ExecTimeoutCpuMin`（一行转发，条件不各写）；`check-duplication` 加规则（`cpu*1000` 字面唯一出处 exec.pas）。
+- 范围：`src/code888.runtime.env.pas` + `scripts/check-duplication.sh` + `tests/runtime/test_sched.lpr`（既有 `TestExecMaxOutputCpuMin` 覆盖）。
+- 前置：无。
+- 测试验证：既有用例绿 + `grep` 唯一断言。
+- 完成标准 A-G：转发落地 + 规则绿。
+
+### F-H v1 活读与启动快照（G8+G9，P1，core 小面 + 本仓 doctor）
+- 问题：v1 主机预算诚实但无用；启动后上限无快照。
+- 根因：core 只读 v2；无启动快照。
+- 目标形态：core `os.procinfo` 补 v1（`memory.limit_in_bytes` + `cpu.cfs_quota_us/cfs_period_us`，v2 优先，v1 回退，皆无即 unknown）；daemon 启动日志一行快照（`ram/cgroup/rlimit/生效帽`）；doctor 第 6 行照常展示（值由 unknown 变真值）。
+- 方案（core 小 worktree，可与 F-D 串行队尾）：procinfo 加 v1 回退 + CONTRACT + 门测（fixture 注入，不依赖真 cgroup）；（本仓）启动快照一行 + doctor 零改形。
+- 范围：core 仓 + `src/code888.cli.support.pas`（doctor 值源）+ 启动链日志行。
+- 前置：F-D 合流后（同仓串行队尾）。
+- 测试验证：core fixture 双断言（v2/v1/皆无）+ 本仓 doctor 行（含真值形）。
+- 完成标准 A-H：上述绿。
+
+### F-I bench 与门禁补齐（G10，P1，收尾）
+- 问题：节流/grace/沙箱开销无 bench 行。
+- 目标形态：`bench_sched` 加准入行（乘法准入 O(1) 断言沿 E 章）；grace/节流走门测时序断言（不建新框架，沿本仓纪律）；`bench-check.sh` 阈值零改（只加行）。
+- 范围：`benchmarks/sched/` + `scripts/bench-check.sh` + `docs/tools/tests/focused-gate.md` 计数行。
+- 前置：F-A–F-H 全合流。
+- 完成标准 A-I：bench 行绿 + focused-gate 计数同步。
+
+## F3. 实施顺序、依赖与并发优化
+
+- Wave 0（本仓只读冻结）：F-G 单源 + F2 任务书定稿（接口形状先行，core 不预留死字段纪律保持）。
+- Wave 1（本仓三并行，文件集不交）：F-B（base/exec/env/config）∥ F-F（permission/runtime）∥ F-E（exec 成功臂，合入时排在 B 后串行，同一文件先后合）。
+- Wave 2（core 串行一）：F-A（池+自迁入）→ pin 跟进 → 本仓零改重验（`test-tools test-runtime`）。
+- Wave 3（core 串行二）：F-C（grace）→ 本仓超时臂消费。
+- Wave 4（core 串行三）：F-D（Landlock）→ 本仓分支消费。
+- Wave 5（core 串行四）：F-H（v1+快照）。
+- Wave 6（收尾串行）：F-I → F-G（若提前未做）→ 文档同步（四 CONTRACT + codeServer888 §5b/§6b 差值行 + CHANGELOG）→ 全量 `make test` 1 次。
+- 并发上限：写任务窄并发 ≤2；core worktree 一次一个；重型构建全机 `flock -n` 三槽位 + `timeout 1200`，排队有界 5min/心跳 30s；本机 load>44 或 `/`>90% 时只用槽位 1。
+
+## F4. 覆盖矩阵（问题→任务→验收；无遗漏）
+
+| 问题 | 任务 | 验收 | 本轮状态（2026-10-07） |
+|---|---|---|---|
+| G1 Linux 配额 | F-A | deep 真节流 + fail-closed + pin 跟进 | core 落定：配额池真节流（deep F-A 2 例，1.9s 节流证据）+ fail-closed + EnableCpuDown 叶子跳过；pin 跟进待合流后 |
+| G2 子 OOM | F-B | resolve+透传+doctor 三用例 | 落地：config 单源 + base 转发 + exec 透传 + daemon 门 + doctor 行 + 门测 F-B（tools 237 内） |
+| G3 grace | F-C | core 双断言 + 本仓双例 | core 落定：TimeoutGrace TERM-then-KILL（合作/非合作双断言）+ TermKill 真值修复（默认处置 3 原子例，deep 45/0）；本仓消费进行中（ExecRun 双路径恒带 grace 1000ms + 门测待回绿） |
+| G4 Landlock | F-D | 纯面+真布防+双拒因+CHANGELOG | core 落定：ABI 探针 + confine 三件套 + sandbox 转发门测（sandbox ALL PASS + heaptrc OK）；本仓双拒因消费进行中（bwrap→Landlock→fail-closed，门测待回绿） |
+| G5 溢出落盘 | F-E | 三用例 + CONTRACT 行 | 落地：判定+产物写+成功臂分流 + 门测 F-E + CONTRACT §5 行 |
+| G6 审批沉淀 | F-F | 四用例 + 双套件 | 落地：arity/前缀键/沉淀表/双调用点 + 门测 F-F + 双套件绿 + CONTRACT §9 行 |
+| G7 双点合并 | F-G | 转发 + duplication 规则 | 落地：owner 收敛 exec.pas + env 经纯面 + 规则 15 + CONTRACT 行 |
+| G8/G9 v1+快照 | F-H | fixture 双断言 + doctor 行 | 半落地：core v1 回退 + procinfo 10/10 + doctor 值源复用（真值由 unknown 变实读）；启动快照行未做（daemon 启动链，后继） |
+| G10 bench | F-I | bench 行 + gate 计数 | 落地：bench_sched ExecAdmit 行 + bench-check 阈值 + 全绿 |
+
+## F4b. 本轮 Deviations（事实优先，Plan 基线修订记录）
+
+- D1（范围内修订，已执行→扩展）：core main 前移丢失 memcap/E-Q1 面（live main 零引用 MemoryLimitBytes/CpuQuotaPct/OomScoreAdj；E-Q1 只存 task/cpuquota-20261005 非 main 祖先）。按 F 章 Wave 2 前置原则，在隔离 worktree `2026-10-07-m14l6-reland`（分支 `m14l6-reland`，一次一个，串行）reland 两面 + 新增 `ICommand.OomScoreAdj` 链式面，主仓 main 未动。串行纵深继续同 worktree 落定（F-A 配额池真节流 + F-C TimeoutGrace + F-D Landlock + F-B OOM 链 doc + F-H v1 回退 + process CONTRACT 2.27），现 13 提交：reland 4（ac8a399564/39175d1781/65ebfce5/89312149）+ F-A 池（4d68ceab）+ F-C 臂（ef98ceab）+ F-D 纵深（217e023f）+ F-C TermKill 真值修复（2ada742b）+ F-D 转发门测（80f70247）+ CONTRACT 行（e426ce8e）。pin 跟进待合流后（合流门：core main 工作树脏改动 `tui.canvas.view` 未提交，先停问；合流后 pin 改 rev + 本仓全量重验）。
+- D2（范围内修复，已执行）：reland 带回两处旧语义，已按 pin 记录的正确语义修复并提交：① INV-15 分类器回退为“非零退出即 OOM”（1e22f5e4 已修正为仅信号死亡）→ 恢复 signal-only，tools 236/1 归零 237/0；② plain Wait/WWO 超时/取消/输出上限丢 group-means-group（631cdda6）→ 五处恢复 KillTree，core deep 37/1 归零 38/0。
+- D3（范围内解耦→关联回补，已执行）：doctor/整机在 reland-core 下不可编译——基线漂移（`IWebSocket.Abort` cde9d75、`ServeAcceptedHttpConn` e50f4c6、`IThreadPool.ShutdownTimeout` 34e7968 同属未合流分支；relay.link.pas/server.http.pas/daemon.pas 本轮零改）。三面已按原文逐字回补进 `m14l6-reland` 同 worktree（提交 61988a34：http.server 44 行 + websocket 21 行 + thread 101 行，零重叠）：doctor 探针直驱第 6 行全绿（PROBE-DOCTOR PASS，默认/代表/越界三形）；整机二进制仍缺 `IInputEditor.ClearSelection`（tui 面，后继分支未合流——doctor 面不经 tui，证据有效）。support doctor 面与 relay.link 常驻解耦（auto→wss 一行落定）保持；D5 同理收敛。
+- D4（范围更新：后继串行位已在本 worktree 落定，不扩大）：F-A 池化真节流、F-C grace 新终端、F-D Landlock 均已在 `m14l6-reland` 同 worktree 串行落地并提交（见 D1 扩展）；core 合流 + pin 跟进仍待（合流门见 D1）；F-H 启动快照行仍未做（daemon 启动链，后继）；本轮已完成 Wave 0–1（冻结+本仓三刀+F-H 半刀）与 reland 前置修复 + Wave 2–4 core 纵深。
+- D5（范围更新：已收敛，不扩大）：`IWebSocket.Abort` / `ServeAcceptedHttpConn` / `ShutdownTimeout` 回补属 doctor 可编译的前置关联面（与 F-A–F-I 零交，逐字回补 + 本仓零改），随 D3 落定；`ClearSelection`（tui 面）仍为后继，不顺手扩。
+
+## F5. 最终验收流程（严格可执行；每步记录通过/失败/跳过三数，红即停）
+
+```sh
+git status --porcelain && git log --oneline -5 && git worktree list
+cat NEXTPAS_CORE.pin
+NEXTPAS_CORE=<reland-core>/core make check-modules && NEXTPAS_CORE=<reland-core>/core make check-duplication && make docs-check
+# 本轮证据（{SCRATCH}=implementer 目录；core 未合流前 pin 仍指旧 rev，
+# 故门禁直编 reland core，不经 make check-core）：
+# - {SCRATCH}/m14l6-tests.log：tools 238/0 + k8 4/0 + config 64/0 + permission 121/0 + sched 41/0
+# - {SCRATCH}/m14l6-gates.log：check-modules PASS + check-duplication PASS + docs-check PASS
+#   + bench-check(sched) PASS（含 sched.ExecAdmit.mult 4.7µs ≤ 30µs）+ core deep 45/0 + sandbox ALL PASS
+# - {SCRATCH}/m14l6-doctor.log：doctor 第 6 行直驱三形（默认/代表/越界）PROBE-DOCTOR PASS
+# - core worktree 内：deep 45/0 + sandbox ALL PASS + heaptrc 0（见 m14l6-core-deep-FC11/FC10、sandbox4-run）
+```
+
+core worktree 每任务独立执行（以 core worktree 内 `core/AGENTS.md` + `core/docs/design-conventions.md` 命令为准，记录命令 + 三数；core main 有未提交改动先停问；合回后 `git worktree remove` 清理）。全绿后同步 `ROADMAP §8` 与本章状态，作者显式授权后分模块提交（`feat(tools): … / feat(runtime): … / feat(config): …`；core 侧提交归 core 仓）。分支删除等待用户确认。
+
+## F6. 三轮审查记录（本版已修复，只留终版）
+
+- 完整性审查：G1–G10 全对 F-A–F-I。初稿遗漏已修复：① G9 启动快照无归属（现归 F-H）；② G7 无 duplication 规则（现归 F-G）；③ F-E 与 F-B 同改 exec.pas 未定合入序（现 Wave 1 内串行 B→E）；④ F-H 与 F-D 同仓未串行（现 Wave 4→5 串行）。
+- 一致性审查：初稿 F-A 父侧迁入（vfork 禁区重犯）→ 改子侧自迁入；初稿取消路径同 grace 1s（用户意图延迟）→ 改取消 grace=0；初稿 Landlock 混载 `TSandboxSpec`（旧档位语义污染）→ 改独立 spec；初稿溢出清理新立制（重复 fetch TTL）→ 改复用；初稿 always 默认沉淀（保守破坏）→ 改显式选择。
+- 可执行性审查：每刀修改对象到文件/函数级；验证命令均为现存 `Makefile/scripts` 目标（core 侧以 worktree 内文档为准）；完成标准均为可断言谓词；F-A 热路径成本有 bench 上限；F-C 时序容差显式；F-D mac/win 诚实拒绝可测。
+- 并发优化：Wave 1 三并行（文件集不交，exec 同文件先后合）；Wave 2–5 全串行（同仓一次一个 worktree）；Wave 6 收尾串行。总写并发 ≤2，读多写少。主仓直写需确认；core 反哺 worktree 隔离一次一个。
+
+## 附录 F-A 三仓锚点（引用不搬运）
+
+- codex：`core/src/exec.rs:63` 10s 默认（本仓 60s 取 opencode 侧，不取 10s）；`:68-71` 50ms 取消宽限 + `TIMEOUT_CODE=64/124`；`:1024-1081` 两级杀 + 进程组；`sandboxing/bwrap.rs:36-70` 分级探测 + PATH 劫持排除；`sandboxing/landlock.rs:22-67` helper 自调用组装；`execpolicy/` 独立规则 crate + 批准即加规则。
+- opencode：`tool/shell.ts:347` 2min 默认；`:550,554` 3s 强杀；`tool/truncate.ts:12-18` 双帽可配 + `:87-140` 超帽落盘 + hint；`permission/index.ts:110-168` once/always；`arity.ts:1-9` 前缀归一；`util/queue.ts:21-31` 定宽 `work()`（仅形状）。
+- grok-build：`computer/local/cgroup.rs:53-67` 软硬双限 + host 不进组 + 建组失败 warn（本仓取 fail-closed，拒其 fail-open）；`daemonize.rs:60-64` OOM 三档 + `lib.rs:112-169` 子 reset 闭环（signal-safe）；`terminal.rs:2960-2984` 1s/5s 两档 + 弃尸不阻塞；`util/limits.rs` 启动期快照。
+- 本仓冻结：bridge §4–§6 + `codeServer888.md` §5b/§6b/§12-L6 + `tools/CONTRACT.md` §5/§10.2 + `runtime/CONTRACT.md` §3.8 + `config/CONTRACT.md` §19 + E 章 D1–D3。

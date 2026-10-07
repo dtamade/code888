@@ -177,6 +177,9 @@ function ApprovalStoreHas(const Store: TApprovalStore;
   const AKey: string; out AApproved: Boolean): Boolean; inline;
 function ApprovalStorePut(var Store: TApprovalStore;
   const AKey: string; AApproved: Boolean): Boolean; inline;
+{ F-F：always 沉淀转发（4096 有界，满则 False）。 }
+function ApprovalStorePutAlways(var Store: TApprovalStore;
+  const AKey: string; AApproved: Boolean): Boolean; inline;
 function EmptyApprovalStore: TApprovalStore; inline;
 function EmptyUsage: TTokenUsage; inline;
 function EmptyBudget: TBudget; inline;
@@ -383,6 +386,12 @@ function ApprovalStorePut(var Store: TApprovalStore;
   const AKey: string; AApproved: Boolean): Boolean;
 begin
   Result := code888.protocol.types.ApprovalStorePut(Store, AKey, AApproved);
+end;
+
+function ApprovalStorePutAlways(var Store: TApprovalStore;
+  const AKey: string; AApproved: Boolean): Boolean;
+begin
+  Result := code888.protocol.types.ApprovalStorePutAlways(Store, AKey, AApproved);
 end;
 
 function EmptyApprovalStore: TApprovalStore;

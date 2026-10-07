@@ -66,6 +66,8 @@ var
   DExecOk: Boolean;
   DQuota: Int64;
   DQuotaOk: Boolean;
+  DOom: Int64;
+  DOomOk: Boolean;
   DWritable: TStringArray;
 begin
   DAddr := '127.0.0.1';
@@ -154,6 +156,16 @@ begin
     begin
       WriteLn(StdErr, 'error: server daemon ' +
         ExecLimitDeniedReason('quota', DQuota, True));
+      Exit(3);
+    end;
+    { F-B：子进程 OOM 分数启动门（0=继承；界外 fail-closed；
+      文面走 tools.exec 单源，与 ToolExec 同字面）。 }
+    DOom := ACfg.GetInt('tools.exec_oom_score_adj', 0);
+    ExecOomScoreAdjResolve(DOom, DOomOk);
+    if not DOomOk then
+    begin
+      WriteLn(StdErr, 'error: server daemon ' +
+        ExecLimitDeniedReason('oom', DOom, True));
       Exit(3);
     end;
     { E-series T-E6：writable 条目上限 64（空=仅逻辑根；超限 fail-closed）。 }

@@ -48,7 +48,6 @@ uses
   code888.runtime,
   code888.runtime.env,
   code888.server.facade,
-  code888.server.relay.link,
   code888.workspace.restore,
   code888.cli.format;
 
@@ -61,9 +60,10 @@ begin
   { C6键收敛：补四缺 tools.review_high_risk(cvBool)/
     agent.budget_warn_threshold(cvInt Min0)/
     runtime.doom_loop_threshold(cvInt Min0)/share(cvStr)；
-    D9核定：键表共47键（39 + L6 七键：hub.enabled/hub.url/hub.transport/
+    D9核定：键表共48键（39 + L6 七键：hub.enabled/hub.url/hub.transport/
     hub.heartbeat_s/hub.backoff_s/tools.exec_mem_limit_mb/
-    tools.exec_cpu_limit_s + E-series CPU 配额 tools.exec_cpu_quota_pct；
+    tools.exec_cpu_limit_s + E-series CPU 配额 tools.exec_cpu_quota_pct
+    + F-B 子进程 OOM 分数 tools.exec_oom_score_adj；
     share为cli export中继键，消费见cli.pas:606）；
     收紧走两阶段（现版告警→下版退出 3，版号见 docs/config/CONTRACT）；
     provider.fallback/render_mermaid 有消费接线，保留不删。 }
@@ -88,7 +88,7 @@ begin
     'runtime.doom_loop_threshold', 'share',
     'hub.enabled', 'hub.url', 'hub.transport', 'hub.heartbeat_s',
     'hub.backoff_s', 'tools.exec_mem_limit_mb', 'tools.exec_cpu_limit_s',
-    'tools.exec_cpu_quota_pct');
+    'tools.exec_cpu_quota_pct', 'tools.exec_oom_score_adj');
   Result := nil;
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
@@ -309,6 +309,14 @@ begin
       R.Min := 0;
       R.Max := 400;
     end
+    { F-B：子进程 OOM 分数（0=继承不写；显式 -1000..1000；
+      下界门走 config ExecOomScoreAdjResolve + daemon 门，schema 只保形状）。 }
+    else if Keys[I] = 'tools.exec_oom_score_adj' then
+    begin
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := -1000;
+      R.Max := 1000;
+    end
     else
     begin
       R := SchemaRule(Keys[I], cvInt);
@@ -351,10 +359,11 @@ var
   LBackMin, LBackMax: Int64;
   LMemRaw, LMemEff, LCpuRaw, LCpuEff: Int64;
   LQuotaRaw, LQuotaEff: Int64;
+  LOomRaw, LOomEff: Int64;
   LRamBytes, LBudgetMb: Int64;
   LSandboxRaw, LSandboxEff: string;
   LBwrapOk: Boolean;
-  LTransportOk, LHeartbeatOk, LBackoffOk, LMemOk, LCpuOk, LQuotaOk: Boolean;
+  LTransportOk, LHeartbeatOk, LBackoffOk, LMemOk, LCpuOk, LQuotaOk, LOomOk: Boolean;
   LBad: string;
 begin
   Result := nil;
@@ -392,10 +401,12 @@ begin
     LTransportRaw := ACfg.GetStr('hub.transport', 'auto');
   LTransportEff := HubTransportNormalize(LTransportRaw);
   LTransportOk := LTransportEff <> '';
-  { 生效值：auto→wss 落定（与 RelayTransportEffective 同口径，不报 auto）；
-    未知串保留原值并标 invalid，由 daemon 启动门 fail-closed。 }
+  { 生效值：auto→wss 落定（config HubTransportNormalize 已钳制形状，
+    此处只做 auto→wss 一行落定，不经 relay.link 常驻单元——doctor 面与
+    出站常驻解耦，relay.link Abort 基线漂移不卡 doctor；未知串保留原值
+    并标 invalid，由 daemon 启动门 fail-closed）。 }
   if LTransportOk and (LTransportEff = 'auto') then
-    LTransportEff := RelayTransportEffective(LTransportEff)
+    LTransportEff := 'wss'
   else if not LTransportOk then
     LTransportEff := LTransportRaw;
   if ACfg = nil then
@@ -425,6 +436,12 @@ begin
   else
     LQuotaRaw := ACfg.GetInt('tools.exec_cpu_quota_pct', 0);
   LQuotaEff := ExecCpuQuotaPctResolve(LQuotaRaw, LQuotaOk);
+  { F-B：子进程 OOM 分数（0=继承；只展示 + 启动拒，不直写 procfs）。 }
+  if ACfg = nil then
+    LOomRaw := 0
+  else
+    LOomRaw := ACfg.GetInt('tools.exec_oom_score_adj', 0);
+  LOomEff := ExecOomScoreAdjResolve(LOomRaw, LOomOk);
   { E-series T-E5/T-E6：RAM 总量与预算（core os.procinfo 直读复用，
     与既有 kernel 后缀同源；未知标 unknown，由调用方展示）。
     sandbox 有效走 config 纯映射（可用性 1 次同步探测，doctor 路径非热路径）。 }
@@ -440,7 +457,7 @@ begin
   LBwrapOk := BwrapAvailable;
   LSandboxEff := EffectiveSandboxName(LSandboxRaw, LBwrapOk);
   Result[5].Ok := LTransportOk and LHeartbeatOk and LBackoffOk and
-    LMemOk and LCpuOk and LQuotaOk;
+    LMemOk and LCpuOk and LQuotaOk and LOomOk;
   if LHubEnabled then
     Result[5].Detail := 'hub.enabled=true'
   else
@@ -451,7 +468,8 @@ begin
     ' backoff=' + IntToStr(LBackMin) + ',' + IntToStr(LBackMax) + 's' +
     ' exec_mem=' + IntToStr(LMemEff) + 'MB' +
     ' exec_cpu=' + IntToStr(LCpuEff) + 's' +
-    ' exec_cpu_quota=' + IntToStr(LQuotaEff) + 'pct';
+    ' exec_cpu_quota=' + IntToStr(LQuotaEff) + 'pct' +
+    ' exec_oom=' + IntToStr(LOomEff);
   if LRamBytes > 0 then
     Result[5].Detail := Result[5].Detail +
       ' ram=' + IntToStr(LRamBytes div 1048576) + 'MB' +
@@ -509,6 +527,11 @@ begin
     begin
       if LBad <> '' then LBad := LBad + ' ';
       LBad := LBad + 'exec_cpu_quota';
+    end;
+    if not LOomOk then
+    begin
+      if LBad <> '' then LBad := LBad + ' ';
+      LBad := LBad + 'exec_oom';
     end;
     Result[5].Detail := Result[5].Detail + ' (invalid: ' + LBad + ')';
   end
