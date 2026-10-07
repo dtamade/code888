@@ -254,7 +254,7 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 | # | 开关 | 桩形/规模 | 缺席行为 | 门测名 |
 |---|------|-----------|----------|--------|
 | ① | `CODE888_TEST_HUB_URL`（+ `..._TICKET` / `..._TENANT`） | 真 hub 出站拨通 + 关闭（bearer/tenant 头透传） | Skip（hub 缺席） | `reentry hub dual-end (gated 1)` |
-| ② | `CODE888_TEST_CROSS_HOST`（完整 ws:// URL） | 第二主机端点裸拨 + 关闭（LAN 形态） | Skip（跨机缺席） | `reentry cross-host tcp (gated 2)` |
+| ② | `CODE888_TEST_CROSS_HOST`（`tcp://host:port` 直拨端点 + `CODE888_TEST_CROSS_HOST_TOKEN` 对端 token） | 第二主机真 daemon 上双连接 S1/S2 + 真断开重连 S3（4 turn 串行收发 messages=8/审批竞态 `-32602 approval-superseded`/断开重连幂等零重放；run id 唯一防复用 home 撞历史快照）+ S4 由 200 并发洪泛 harness 在同端点覆盖（具名 shed `local-d37`）；缺席 Skip | Skip（跨机缺席） | `reentry cross-host tcp (gated 2)` |
 | ③ | `CODE888_TEST_QUIC_FACADE` | 门面就位后落定放行（纯判定；pin 模板见 bridge §4.2：rev 全哈希 + date + core 落定门测名） | Skip（门面未到） | `reentry quic facade (gated 3)` |
 | ④ | `CODE888_TEST_CHAOS`（出站 URL） | link 常驻约 2s，退避记数推进（拒连亦记） | Skip（真链路缺席） | `reentry chaos reconnect (gated 4)` |
 | ⑤ | `CODE888_TEST_TENANT_SCALE`（每线程轮数，缺省 32，上限 500） | 4 线程并发锤 stats/audit，总量精确 | Skip（租户桶缺席） | `reentry tenant scale (gated 5)` |

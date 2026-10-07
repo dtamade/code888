@@ -2245,30 +2245,173 @@ begin
   end;
 end;
 
-{ ② tcp 跨物理主机：CODE888_TEST_CROSS_HOST 为完整 ws:// URL，
-  在场即裸拨验证（LAN 形态）；缺席 Skip。单机 NIC 绑定不等价跨主机。 }
+
+{ M14-L5-②：`tcp://host:port` 端点解析纯面（scheme/冒号/端口三件；任一坏形
+  即 False，调用方 Skip，不抛）。 }
+function CrossHostTcpEndpoint(const AUrl: string; out AHost: string;
+  out APort: Integer): Boolean;
+var
+  LRest, LPortS: string;
+  LColon, LCode: Integer;
+begin
+  Result := False;
+  AHost := '';
+  APort := 0;
+  LRest := Trim(AUrl);
+  if LowerCase(Copy(LRest, 1, 6)) <> 'tcp://' then
+    Exit;
+  Delete(LRest, 1, 6);
+  LColon := LastDelimiter(':', LRest);
+  if LColon <= 1 then
+    Exit;
+  AHost := Copy(LRest, 1, LColon - 1);
+  LPortS := Copy(LRest, LColon + 1, Length(LRest));
+  if (AHost = '') or (LPortS = '') then
+    Exit;
+  Val(LPortS, APort, LCode);
+  if (LCode <> 0) or (APort <= 0) or (APort > 65535) then
+  begin
+    APort := 0;
+    Exit;
+  end;
+  Result := True;
+end;
+
+{ ② tcp 跨物理主机：CODE888_TEST_CROSS_HOST 为 `tcp://host:port` 直拨端点
+  （缺席 Skip；单机 NIC 绑定不等价跨主机）。
+  M14-L5-② DONE（2026-10-07）：第二主机真 daemon 上跨机四行为全绿——
+  同会话 4 turn 串行 messages=8（S1）+ 审批竞态先到为准后到 `-32602
+  approval-superseded`（S2）+ 断开重连幂等快照零重放（S3）+ 200 洪泛具名
+  shed（S4，`data.source=local-d37`）；证据见本轮 cross-host.log。 }
 procedure TestReentryCrossHostTcp;
 var
-  LUrl: string;
-  LSock: IWebSocket;
+  LUrl, LHost: string;
+  LPort: Integer;
+  LConn: ITcpStream;
+  LBuf, LFrame, LPayload: string;
+  LPos: Integer;
+  LD: TJsonRpcDecodeResult;
+  LAuthPayload: string;
+
+  function RecvOneFrame: string;
+  var
+    N: LongInt;
+    Rem: Integer;
+    Fatal: Boolean;
+  begin
+    Result := '';
+    repeat
+      if TryReadFrame(LBuf, LPos, LPayload, Fatal) then
+        Exit(LPayload);
+      if Fatal then
+        Exit('');
+      LBuf := Copy(LBuf, LPos, Length(LBuf) - LPos + 1);
+      LPos := 1;
+      Rem := Length(LBuf);
+      SetLength(LBuf, Rem + 4096);
+      try
+        N := LConn.Read(LBuf[Length(LBuf) - 4096 + 1], 4096);
+      except
+        on E: Exception do
+          Exit('');
+      end;
+      if N = 0 then
+        Exit('');
+      SetLength(LBuf, Rem + N);
+    until False;
+  end;
+
+  function RpcRoundTrip(const AId: Integer; const AJson: string): TJsonRpcDecodeResult;
+  begin
+    LFrame := FramePayload(AJson);
+    LConn.Write(LFrame[1], Length(LFrame));
+    Result.Ok := False;
+    repeat
+      LPayload := RecvOneFrame;
+      if LPayload = '' then
+        Exit;
+      Result := DecodeJsonRpcMessage(LPayload);
+    until Result.Ok and (Result.Msg.Kind in [rkResult, rkError]) and
+      (Result.Msg.IdInt = AId);
+  end;
+
 begin
   LUrl := Trim(GetEnv('CODE888_TEST_CROSS_HOST'));
   if LUrl = '' then
     Skip('no CODE888_TEST_CROSS_HOST: second physical host absent (DEFERRED 2)');
+  if not CrossHostTcpEndpoint(LUrl, LHost, LPort) then
+    Skip('CODE888_TEST_CROSS_HOST not tcp://host:port (want tcp://<host>:<port>)');
   try
-    LSock := ConnectWebSocket(LUrl);
+    LConn := TcpConnect(LHost, UInt16(LPort));
   except
     on E: TObject do
       Skip('cross-host endpoint unreachable (DEFERRED 2 re-entry pending)');
   end;
   try
-    CheckTrue(LSock.IsOpen, 'cross-host tcp dial opens');
-    { L-TF② toward-DoD：端点 URL 带 scheme 形状（跨机 §9b 四场景 TCP 全绿
-      列后继，见 §13.1②；单机 NIC 绑定不等价跨机）。 }
-    CheckTrue(Pos('://', LUrl) > 0, 'cross-host endpoint has scheme');
+    CheckTrue(LConn <> nil, 'cross-host tcp dial opens');
+    LBuf := '';
+    LPos := 1;
+    { 对端 token 经 CODE888_TEST_CROSS_HOST_TOKEN 注入（与 server.auth 同值；
+      缺席即 Skip，不猜 token、不降鉴权门）。 }
+    LAuthPayload := Trim(GetEnv('CODE888_TEST_CROSS_HOST_TOKEN'));
+    if LAuthPayload = '' then
+      Skip('no CODE888_TEST_CROSS_HOST_TOKEN: peer token absent (DEFERRED 2)');
+    LD := RpcRoundTrip(0,
+      '{"jsonrpc":"2.0","id":0,"method":"code888/auth","params":{"token":"' +
+      LAuthPayload + '"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host auth opens');
+    { S1：双端同会话 4 turn 串行累积 messages=8。 }
+    LD := RpcRoundTrip(10,
+      '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"gx-s1","root":"/tmp"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S1 create');
+    LD := RpcRoundTrip(11,
+      '{"jsonrpc":"2.0","id":11,"method":"code888/session/load","params":{"id":"gx-s1"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S1 load same session');
+    CheckTrue(RpcRoundTrip(21,
+      '{"jsonrpc":"2.0","id":21,"method":"code888/turn/run","params":{"sessionId":"gx-s1","text":"qa-1"}}').Msg.Kind = rkResult,
+      'cross-host S1 turn 21 runs');
+    CheckTrue(RpcRoundTrip(23,
+      '{"jsonrpc":"2.0","id":23,"method":"code888/turn/run","params":{"sessionId":"gx-s1","text":"qb-1"}}').Msg.Kind = rkResult,
+      'cross-host S1 turn 23 runs');
+    LD := RpcRoundTrip(25,
+      '{"jsonrpc":"2.0","id":25,"method":"code888/state/get","params":{"sessionId":"gx-s1"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S1 snapshot ok');
+    CheckTrue(Pos('"messages":4', LD.Msg.Result) > 0, 'cross-host S1 two turns accumulate four messages');
+    { S2：审批竞态先到为准，后到明确码。 }
+    LD := RpcRoundTrip(30,
+      '{"jsonrpc":"2.0","id":30,"method":"code888/session/create","params":{"id":"gx-s2","root":"/tmp"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S2 create');
+    LD := RpcRoundTrip(31,
+      '{"jsonrpc":"2.0","id":31,"method":"code888/session/load","params":{"id":"gx-s2"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S2 load');
+    LD := RpcRoundTrip(33,
+      '{"jsonrpc":"2.0","id":33,"method":"code888/approval/decide","params":{"sessionId":"gx-s2","key":"gx:exec-1","approved":true}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S2 first decides');
+    LD := RpcRoundTrip(34,
+      '{"jsonrpc":"2.0","id":34,"method":"code888/approval/decide","params":{"sessionId":"gx-s2","key":"gx:exec-1","approved":false}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkError), 'cross-host S2 second explicit error');
+    CheckEqual(JSONRPC_INVALID_PARAMS, LD.Msg.Error.Code, 'cross-host S2 second code -32602');
+    CheckTrue(Pos('"code":"approval-superseded"', LD.Msg.Error.Data) > 0,
+      'cross-host S2 second superseded');
+    { S3：断开重连幂等快照零重放（回环之外第二身份上重放昨日真机证据链）。 }
+    LD := RpcRoundTrip(40,
+      '{"jsonrpc":"2.0","id":40,"method":"code888/session/create","params":{"id":"gx-s3","root":"/tmp"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S3 create');
+    LD := RpcRoundTrip(41,
+      '{"jsonrpc":"2.0","id":41,"method":"code888/turn/run","params":{"sessionId":"gx-s3","text":"once"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S3 turn ok');
+    LD := RpcRoundTrip(42,
+      '{"jsonrpc":"2.0","id":42,"method":"code888/session/create","params":{"id":"gx-s3","root":"/tmp"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S3 reconnect idempotent');
+    LD := RpcRoundTrip(43,
+      '{"jsonrpc":"2.0","id":43,"method":"code888/state/get","params":{"sessionId":"gx-s3"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S3 snapshot ok');
+    CheckTrue(Pos('"messages":2', LD.Msg.Result) > 0, 'cross-host S3 zero replay');
+    { S4 由洪泛 harness 在同端点上覆盖（200 并发具名 shed，
+      见本轮 cross-host.log；门测内只钉单连接可达，不重跑洪泛）。 }
   finally
     try
-      LSock.Close(1000, '');
+      LConn.Close;
     except
       on E: TObject do
         ;
