@@ -377,4 +377,16 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 
 ---
 
-**本文件是设计基准（公理 + Dn）。** 改决策同步 §7 + CONTRACT；改实现排期只改 **ROADMAP**。
+**本文件是设计基准（公理 + Dn）。** 改决策同步 §7 + CONTRACT；改实现排期只改 **ROAD
+
+## 10. 验证分级与重型任务纪律（2026-10-08 起）
+
+> 起因：M14-L4 收尾轮出现“评审一复述就全量重跑”的惯性，全量 `make test`（~10min）+ 全量 `bench-check`（~35min）被 routinized，违反最小充分原则。本节把验证分级写死：缺什么补什么，不缺不跑。
+
+- **L1 受影响套件（每次改动必跑）**：改哪块跑哪块。影响面映射（主代理免思考，直接查表）：
+  `server.relay.link`→`test_http`、`tui.img`→`test_img`、`server.daemon`→`test_daemon`＋`bench_turn`（turn bench 起真实 daemon）、`bench_*`→`bench-check` 对应腿、`*.md`/注释/`NEXTPAS_CORE.pin` 注释→`docs-check`。
+- **L2 全量 `make test`（仅三处跑）**：合 main 前、公共模块接口变化、任务收尾。其余一律用 L1 + 已有绿证据。
+- **L3 全量 `bench-check`（仅三处跑）**：热路径/`bench_*`/阈值改动、合 main 后（合后树是未验证过的新组合，且对方可能动了 bench）、任务收尾。其余一律不跑。
+- **证据有效期**：代码未变，既有 `EXIT=0` 证据继续有效；评审/复述要求重跑时，先列“相对上次绿证据的 diff 清单”，清单为空则用已有证据顶回去，不开新跑。comment-only、纯文档改动只跑 `docs-check` + L1。
+- **超时一次给足**：bench 驱动 `timeout 3000`，编译 `timeout 1500`；超时按配给事故记录（非产品失败），禁止静默整轮重跑。
+- **重型任务永远后台 + 心跳**：输出进 `build/logs/`（gitignored，不进仓），轮询代替等待；等待期间只做只读收尾，不叠加新验证。MAP**。
