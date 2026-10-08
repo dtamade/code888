@@ -11,9 +11,11 @@ unit code888.server.relay.audit;
  * 生命周期（connect→disconnect→reconnect 可查）。
  *
  * 容量：256 条环形（满时丢最旧，DroppedOldest 可查，不静默）。
- * 预算（冻结 H-T8；复杂度界 M14-L5-⑤ T-F 同形）：单次追加 O(256) 前移上限，
+ * 预算（冻结 H-T8；复杂度界 M14-L5-⑤ T-Fcost 同形）：单次追加 O(256) 前移上限，
  * 自锁短临界；256 条有界故测量优先不改结构（gated5 耗时日志为证）；
  * `DroppedOldest` 与 stats `DroppedKeys` 配对可查为 DB 前置交接点。
+ * 扫描面（N-T6 点名）：`RelayAuditCountByKind/RelayAuditHasKind` 锁内线性
+ * 扫描上限 n≤256，短临界；n 有界故不建索引。
  * 自锁：共享日志操作自带锁；纯环形函数保持无锁。
  * 单例语义（冻结，L-TC）：进程单共享日志；AuditMu 为内层锁（外层 LinkMu，
  * 单向不交叉，见 relay.link 头注）；并行套件串行复位。

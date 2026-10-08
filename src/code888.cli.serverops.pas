@@ -101,7 +101,8 @@ begin
   { L5 统计键：link 侧按（落定 transport, tenant）分列记；此处留档门过后的
     原值（落定由 link 侧 RelayTransportEffective 算，与门同口径）。注意：
     daemon 双入口按 ACfg.hub.transport 重建 Transport（散参只传
-    url/ticket/tenant），统计键以 daemon 重建值为准，此处赋值不外传。 }
+    url/ticket/tenant），统计键以 daemon 重建值为准，此处赋值不外传
+    （R-T5 冻结：死赋值有意保留作门过留档，不删，防后人误接直传）。 }
   DRelay.Transport := DTransport;
   { L6 codeServer888 §5/§5b：hub/执行上限启动门（config 纯面单源判定；
     越界一律启动拒退出码 3，不静默钳制吞错；缺省：enabled=false、

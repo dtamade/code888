@@ -1171,7 +1171,7 @@ var
   D: TJsonRpcDecodeResult;
   R, Home: string;
   L: ITcpListener;
-  I, Skip: Integer;
+  I, SkipN: Integer;
 begin
   Home := '/tmp/code888-lanbind-q-' + IntToStr(GetTickCount64);
   L := TcpListen('0.0.0.0', 0);
@@ -1199,24 +1199,24 @@ begin
     快照，否则 state/get 响应会被先到的 turn 响应顶掉）。 }
   for I := 1 to 3 do
   begin
-    Skip := 0;
+    SkipN := 0;
     repeat
       R := ClientRecv(CA);
       if R = '' then
         Break;
       D := DecodeJsonRpcMessage(R);
-      Inc(Skip);
-    until (R = '') or (Skip > 64) or (D.Ok and (D.Msg.Kind in [rkResult, rkError]));
+      Inc(SkipN);
+    until (R = '') or (SkipN > 64) or (D.Ok and (D.Msg.Kind in [rkResult, rkError]));
     CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan queue A turn result');
   end;
-  Skip := 0;
+  SkipN := 0;
   repeat
     R := ClientRecv(CB);
     if R = '' then
       Break;
     D := DecodeJsonRpcMessage(R);
-    Inc(Skip);
-  until (R = '') or (Skip > 64) or (D.Ok and (D.Msg.Kind in [rkResult, rkError]));
+    Inc(SkipN);
+  until (R = '') or (SkipN > 64) or (D.Ok and (D.Msg.Kind in [rkResult, rkError]));
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'lan queue B turn result');
   R := ClientSend(CA, '{"jsonrpc":"2.0","id":25,"method":"code888/state/get","params":{"sessionId":"lan-q"}}');
   D := DecodeJsonRpcMessage(R);
@@ -2359,7 +2359,7 @@ const
 var
   CA, CB, CC: TClient;
   I: Integer;
-  Skip: Integer;
+  SkipN: Integer;
   R: string;
   D: TJsonRpcDecodeResult;
   Root, Msgs: TJsonValue;
@@ -2428,25 +2428,25 @@ begin
     中间事件/通知帧跳过（C10 同模式；跳过有界 64，防坏帧空转）。 }
   for I := 1 to 3 do
   begin
-    Skip := 0;
+    SkipN := 0;
     repeat
       R := ClientRecv(CA);
       if R = '' then
         Break;
       D := DecodeJsonRpcMessage(R);
-      Inc(Skip);
-    until (R = '') or (Skip > 64) or (D.Ok and (D.Msg.Kind in [rkResult, rkError]));
+      Inc(SkipN);
+    until (R = '') or (SkipN > 64) or (D.Ok and (D.Msg.Kind in [rkResult, rkError]));
     CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l3q A turn result');
     CheckTrue(Pos('assistant', D.Msg.Result) > 0, 'l3q A turn has assistant');
   end;
-  Skip := 0;
+  SkipN := 0;
   repeat
     R := ClientRecv(CB);
     if R = '' then
       Break;
     D := DecodeJsonRpcMessage(R);
-    Inc(Skip);
-  until (R = '') or (Skip > 64) or (D.Ok and (D.Msg.Kind in [rkResult, rkError]));
+    Inc(SkipN);
+  until (R = '') or (SkipN > 64) or (D.Ok and (D.Msg.Kind in [rkResult, rkError]));
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'l3q B turn result');
   CheckTrue(Pos('assistant', D.Msg.Result) > 0, 'l3q B turn has assistant');
   { 串行累积：4 turn × 2 条 = 8 messages（同门闩串行，零丢失） }

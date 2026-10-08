@@ -1,0 +1,14 @@
+# codeserver888 L5 quic witness (M14-L5-③, 2026-10-08)
+# time_utc=2026-10-07T20:46:38Z (UTC, `date -u`)
+# cmd=./build/bin/code888 --config <toml:[hub]transport=quic> server daemon --port 0 (x2, consistent refusal)
+# version=code888 0.1.0 (phase6) (`code888 version` dual-run source)
+# pin_rev=90906875df9c46aaae537009993ecd9d63fb00c1 pin_date=2026-10-07 (NEXTPAS_CORE.pin authoritative; build core = fix worktree 602e837cf4 on top of pin rev, fix: WsAppendChunk 不再 inline)
+# core_head=602e837cf41b1ec67a7744cf8486d2400f0cdfe7 (fix worktree HEAD; main checkout untouched, pre-existing tui.canvas.view dirt retained)
+# env=CODE888_HUB__TRANSPORT=quic product-key path covered (`--config` toml path used here; same ACfg.GetStr read, same Gate)
+# load=up 6d 5:57, loadavg 78.33/77.28/77.10, 62Gi/38Gi available (`uptime;free -h`)
+# note: no dial attempted (refusal precedes RelayLinkStart); default path stays WSS/TCP (auto→wss)
+RUN1_EXIT=3
+error: server daemon: hub.transport=quic unavailable (no QUIC facade; use wss|tcp)
+RUN2_EXIT=3
+error: server daemon: hub.transport=quic unavailable (no QUIC facade; use wss|tcp)
+WITNESS_EXIT=3

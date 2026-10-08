@@ -637,6 +637,10 @@ begin
   CheckTrue(RelayTransportGate('auto', QuicFacadeAvailable, E), 'auto still gates via single source');
   CheckTrue(RelayTransportGate('wss', QuicFacadeAvailable, E), 'wss still gates via single source');
   CheckTrue(RelayTransportGate('tcp', QuicFacadeAvailable, E), 'tcp still gates via single source');
+  { V-T2 doctor/display divergence (display reports, gate blocks): schema
+    Normalize shows quic while the start gate refuses without facade. }
+  CheckEqual('quic', HubTransportNormalize('quic'), 'doctor display reports quic');
+  CheckEqual('quic', RelayTransportEffective('quic'), 'effective resolves quic before gate');
 end;
 
 { L5-④ F-T3 生效值：参数化纯函数缺省一致 + 越界走缺省 + 偏置可观测；
@@ -1535,6 +1539,12 @@ begin
               CheckEqual(Int64(LPort), Int64(LHolder2.IServ.LocalAddr.Port),
                 'stitch: rebound to same port');
               CheckTrue(D1 > D0, 'stitch: redialed after restart');
+              { R-T3 outbox/liveness observability (no absolute ms): link carries
+                no forward payload in stitch, outbox stays drained; recent
+                activity keeps liveness (15s beat, 60s deadline). }
+              CheckEqual(0, RelayLinkOutboxDepth, 'stitch: outbox drains to zero');
+              CheckTrue(not RelayLivenessShouldReap(QWord(GetTickCount64) - 1000,
+                QWord(GetTickCount64), 15), 'stitch: liveness keeps recent activity');
               { 审计配对（补刀）：stitch 键 connect/disconnect/reconnect 全程可查，
                 常驻路径不断言遗漏（gated 事后不断言替代）。 }
               CheckTrue(RelayAuditHasKind(rakConnect, 'tcp', 'l5-stitch-tenant'),
@@ -2195,6 +2205,10 @@ begin
   RelayStatsTableAddReconnect(T, 'wss', 'tn-a');
   S := RelayStatsTableGet(T, 'wss', 'tn-a');
   CheckEqual(Int64(2), S.Reconnects, 'existing key accumulates past cap');
+  { M14-L5-⑤ A-F2：租户归一单源（Trim；空仍本地聚合键）。 }
+  CheckEqual('', RelayNormalizeTenant(''), 'normalize empty stays aggregate');
+  CheckEqual('', RelayNormalizeTenant('   '), 'normalize blank stays aggregate');
+  CheckEqual('tn-a', RelayNormalizeTenant('  tn-a  '), 'normalize trims named');
 end;
 
 { L5 审计事件纯形（§5a/§6：kind/transport/tenant/detail 同形，Seq 自增，
@@ -2252,6 +2266,52 @@ begin
     CheckEqual(Int64(0), S.ShedDropped, 'unknown builds no empty-transport bucket');
     RelayAuditEmit(rakConnect, 'quic', 'tn-q', 'dial ok', QWord(7001));
     CheckTrue(RelayAuditHasKind(rakConnect, 'quic', 'tn-q'), 'quic audit kind recorded');
+  finally
+    RelayStatsReset;
+    RelayAuditReset;
+  end;
+end;
+
+{ M14-L5-③ quic effective-key matrix (V-T3, 常驻零拨号)：以 `transport=quic`
+  落定键跑握手/重连/isReplay/shed 记数 + 六形审计对等断言；未知串不建空桶
+  但记 UnknownTransportDrops（一句语义）；形状 64/256 不变。 }
+procedure TestRelayQuicEffectiveMatrix;
+var
+  S: TRelayTenantStats;
+  LDrops0, LDrops1: Int64;
+begin
+  CheckEqual(64, kRelayStatsMaxKeys, 'matrix stats shape frozen at 64 keys');
+  CheckEqual(256, kRelayAuditCap, 'matrix audit shape frozen at 256 ring');
+  RelayStatsReset;
+  RelayAuditReset;
+  try
+    RelayStatsRecordHandshake('quic', 'tn-m', 12);
+    RelayStatsRecordReconnect('quic', 'tn-m');
+    RelayStatsRecordIsReplay('quic', 'tn-m');
+    RelayLinkRecordLocalShed('quic', 'tn-m');
+    S := RelayStatsSnapshot('quic', 'tn-m');
+    CheckEqual(Int64(1), S.Handshakes, 'quic key handshake counted');
+    CheckEqual(Int64(1), S.Reconnects, 'quic key reconnect counted');
+    CheckEqual(Int64(1), S.IsReplayDeduped, 'quic key isreplay counted');
+    CheckEqual(Int64(1), S.ShedDropped, 'quic key shed counted');
+    RelayAuditEmit(rakConnect, 'quic', 'tn-m', 'm connect', QWord(7101));
+    RelayAuditEmit(rakDisconnect, 'quic', 'tn-m', 'm disconnect', QWord(7102));
+    RelayAuditEmit(rakReconnect, 'quic', 'tn-m', 'm reconnect', QWord(7103));
+    RelayAuditEmit(rakRoute, 'quic', 'tn-m', 'm route', QWord(7104));
+    RelayAuditEmit(rakDedup, 'quic', 'tn-m', 'm dedup', QWord(7105));
+    RelayAuditEmit(rakShed, 'quic', 'tn-m', 'm shed', QWord(7106));
+    CheckTrue(RelayAuditHasKind(rakConnect, 'quic', 'tn-m'), 'quic audit connect');
+    CheckTrue(RelayAuditHasKind(rakDisconnect, 'quic', 'tn-m'), 'quic audit disconnect');
+    CheckTrue(RelayAuditHasKind(rakReconnect, 'quic', 'tn-m'), 'quic audit reconnect');
+    CheckTrue(RelayAuditHasKind(rakRoute, 'quic', 'tn-m'), 'quic audit route');
+    CheckTrue(RelayAuditHasKind(rakDedup, 'quic', 'tn-m'), 'quic audit dedup');
+    CheckTrue(RelayAuditHasKind(rakShed, 'quic', 'tn-m'), 'quic audit shed');
+    LDrops0 := RelayStatsUnknownTransportDrops;
+    RelayLinkRecordLocalShed('grpc', 'tn-x');
+    S := RelayStatsSnapshot('grpc', 'tn-x');
+    CheckEqual(Int64(0), S.ShedDropped, 'unknown builds no bucket');
+    LDrops1 := RelayStatsUnknownTransportDrops;
+    CheckTrue(LDrops1 > LDrops0, 'unknown refusal counted');
   finally
     RelayStatsReset;
     RelayAuditReset;
@@ -2537,6 +2597,13 @@ begin
     if RelayReconnectDelayMs(I, 1000000000) > LMax then
       LMax := RelayReconnectDelayMs(I, 1000000000);
   CheckTrue(LMax <= 300000, 'global clamp holds across attempts and hints');
+  { R-T1 end-slot stability (L5-④ full window): high attempts stay at cap,
+    no pile-up past 60s+jitter; param variant same shape, thresholds unchanged. }
+  CheckEqual(Int64(RelayBackoffSec(10)), Int64(RelayBackoffSec(100)), 'high attempt end-slot stable');
+  CheckEqual(Int64(60), Int64(RelayBackoffSec(100)), 'end-slot base stays at 60s cap');
+  CheckTrue((RelayReconnectDelayMs(100, -1) >= 60000) and
+    (RelayReconnectDelayMs(100, -1) < 60500), 'end-slot stays in 60s+jitter window');
+  CheckEqual(Int64(60), Int64(RelayBackoffSecParam(100, 1, 60)), 'param end-slot stable at cap');
 end;
 
 { R-S1：过载帧 data 单源（逐字节钉住旧字面量，未来 tenant-relay 同源）。 }
@@ -2656,6 +2723,92 @@ begin
   RelayAuditReset;
   CheckEqual(Int64(0), RelayStatsDroppedKeys, 'reset clears key drops');
   CheckEqual(Int64(0), RelayAuditDroppedOldest, 'reset clears ring drops');
+end;
+
+{ N-T4：daemon 本地 shed 落环/键（强制 shed 路：`TurnWaitShedLocked` 经
+  `RecordDaemonShed` 记 `('local', tenant)` 统计 + `rakShed` 审计；
+  与 link outbox 满记数同形；cap 值不动）。 }
+procedure TestDaemonShedRecorded;
+var
+  W: TTurnWaiter;
+  S0, S1: Int64;
+  A0, A1: Int64;
+begin
+  RelayStatsReset;
+  RelayAuditReset;
+  W.Server := nil;
+  W.Msg := MakeJsonRpcRequest('9', 'code888/turn/run', '{}');
+  W.Sink := nil;
+  W.DeadlineMs := 0;
+  S0 := RelayStatsSnapshot(kRelayStatsLocalTransport, '').ShedDropped;
+  A0 := RelayAuditSharedCountByKind(rakShed);
+  TurnWaitShedLocked(W, 'n-t4 forced');
+  S1 := RelayStatsSnapshot(kRelayStatsLocalTransport, '').ShedDropped;
+  A1 := RelayAuditSharedCountByKind(rakShed);
+  CheckEqual(S0 + 1, S1, 'daemon shed counted in local bucket');
+  CheckEqual(A0 + 1, A1, 'daemon shed audited as shed kind');
+  CheckEqual('route', RelayAuditHubCategory(rakShed), 'shed maps route');
+  RelayStatsReset;
+  RelayAuditReset;
+end;
+
+{ N-T4b：快路拒收臂真路径（`TurnFastSubmitRefused` 直驱：非空租户
+  经值语义快照落 `('local', tenant)` 统计 + `rakShed` 审计；门席位与在飞
+  双归还配对：调用前占一位 + 在飞 +1，调用后 Submitted 零动、在飞归零、
+  响应 -32002 retryable；租户释放前快照，teardown 仍可读，防 UAF；
+  cap 值不动）。 }
+procedure TestDaemonFastShedRecorded;
+var
+  S0, S1: Int64;
+  A0, A1: Int64;
+  T0, T1: Int64;
+  F0, F1: Integer;
+  LGates: TSessionGateTable;
+  LServer: TAgentServer;
+  LResp: TJsonRpcMessage;
+  LMsg: TJsonRpcMessage;
+  LReason: string;
+begin
+  RelayStatsReset;
+  RelayAuditReset;
+  LGates := TSessionGateTable.Create;
+  try
+    LServer := TAgentServer.Create(GetTempDir + 'code888-shed-tn-' + IntToStr(GetTickCount64),
+      nil, LGates, nil, '', nil);
+    try
+      LServer.SetStatTenant('n-t4b-tenant');
+      LServer.RetainInFlight;
+      LReason := '';
+      CheckTrue(SharedSchedGate.TryEnter(scTurn, 1, LReason) = sdRun,
+        'fast shed occupies one gate seat');
+      LMsg := MakeJsonRpcRequest('10', 'code888/turn/run', '{}');
+      S0 := RelayStatsSnapshot(kRelayStatsLocalTransport, 'n-t4b-tenant').ShedDropped;
+      A0 := RelayAuditSharedCountByKind(rakShed);
+      T0 := TurnStats.Submitted;
+      F0 := LServer.InFlightCount;
+      TurnFastSubmitRefused(LServer, LMsg, LResp, 'n-t4b fast refused');
+      S1 := RelayStatsSnapshot(kRelayStatsLocalTransport, 'n-t4b-tenant').ShedDropped;
+      A1 := RelayAuditSharedCountByKind(rakShed);
+      T1 := TurnStats.Submitted;
+      F1 := LServer.InFlightCount;
+      CheckEqual(S0 + 1, S1, 'fast shed counted under tenant bucket');
+      CheckEqual(A0 + 1, A1, 'fast shed audited as shed kind');
+      CheckTrue(RelayAuditHasKind(rakShed, kRelayStatsLocalTransport, 'n-t4b-tenant'),
+        'fast shed audit carries tenant');
+      CheckEqual(T0, T1, 'fast shed leaves Submitted unchanged');
+      CheckEqual(F0 - 1, F1, 'fast shed returns inflight');
+      CheckEqual(JSONRPC_SERVER_BUSY, LResp.Error.Code, 'fast shed keeps -32002');
+      CheckTrue(Pos('retryable', LowerCase(LResp.Error.Message)) > 0,
+        'fast shed message retryable');
+      CheckEqual('n-t4b-tenant', LServer.StatTenant, 'tenant readable after release');
+    finally
+      LServer.Free;
+    end;
+  finally
+    LGates.Free;
+  end;
+  RelayStatsReset;
+  RelayAuditReset;
 end;
 
 { M14-L5-⑤ T-F：未知 transport 拒绝记数（no-op 前记一笔，不建空桶；
@@ -3657,6 +3810,22 @@ begin
   { L-TF③ toward-DoD：门面到达不影响 auto→wss 缺省路径（§9b 四场景 QUIC
     见证转验收列后继，见 §13.1③；门面清单指针见 bridge §4）。 }
   CheckTrue(RelayTransportGate('auto', True, LErr), 'auto still gates with facade');
+  { V-T3 gated matrix (facade present only): effective-key accounting under
+    the quic label stays isolated from wss keys. }
+  RelayStatsReset;
+  RelayAuditReset;
+  try
+    RelayStatsRecordHandshake('quic', 'tn-g3', 9);
+    RelayStatsRecordIsReplay('quic', 'tn-g3');
+    CheckEqual(Int64(1), RelayStatsSnapshot('quic', 'tn-g3').Handshakes, 'gated quic handshake isolated');
+    CheckEqual(Int64(1), RelayStatsSnapshot('quic', 'tn-g3').IsReplayDeduped, 'gated quic isreplay isolated');
+    CheckEqual(Int64(0), RelayStatsSnapshot('wss', 'tn-g3').Handshakes, 'gated wss key untouched');
+    RelayAuditEmit(rakDedup, 'quic', 'tn-g3', 'gated dedup', QWord(7301));
+    CheckTrue(RelayAuditHasKind(rakDedup, 'quic', 'tn-g3'), 'gated quic audit dedup');
+  finally
+    RelayStatsReset;
+    RelayAuditReset;
+  end;
 end;
 
 { ④ 真重连时序（L5-④ F-T2 深化）：CODE888_TEST_CHAOS 为出站 URL，
@@ -3727,6 +3896,11 @@ begin
         CheckTrue(D3 > 0, 'chaos redials after restart when dialable')
       else
         CheckTrue(A3 > 0, 'chaos retries after restart when refused');
+      { R-T4 stat-key consistency across restart: same transport/tenant key,
+        switch/Skip unchanged, no new timing bound. }
+      RelayLinkStatKey(LChaosT, LChaosN);
+      CheckEqual('wss', LChaosT, 'chaos stat transport stable across restart');
+      CheckEqual('chaos-tenant', LChaosN, 'chaos stat tenant stable across restart');
     finally
       RelayLinkStop;
     end;
@@ -3776,6 +3950,9 @@ begin
       RelayStatsRecordHandshake('wss', LArgs^.Tenant, 3);
       RelayStatsRecordShed('wss', LArgs^.Tenant);
       RelayStatsRecordReconnect('wss', LArgs^.Tenant);
+      { M14-L5-⑤ A-F5：分租户 isReplay contention（偶/奇 worker 各记归属租户；
+        聚合总量由调用方另记，见下总量断言）。 }
+      RelayStatsRecordIsReplay('local', LArgs^.Tenant);
       RelayStatsRecordIsReplay('local', '');
       case I mod 4 of
         0, 1:
@@ -3806,6 +3983,8 @@ var
   LArgs: PScaleHammer;
   LDummy: Pointer;
   SA, SB, SL: TRelayTenantStats;
+  { M14-L5-⑤ A-F5：hammer 后分租户基线（e2e 增量断言用）。 }
+  SLA0, SLB0: TRelayTenantStats;
   LT0Ms, LT1Ms: QWord;
   LHome, LWKey: string;
   LSess: TSession;
@@ -3847,12 +4026,14 @@ begin
   for I := 0 to LThreads - 1 do
     platform_thread_join(LWorkers[I], LDummy);
   LT1Ms := QWord(GetTickCount64);
-  { M14-L5-⑤ T-F③：耗时只记录不卡门（R-T2 教训：时序断言不钉单点值）。 }
+  { M14-L5-⑤ A-F5（耗时只记录不卡门；R-T2 教训：时序断言不钉单点值）。 }
   WriteLn(StdErr, 'tenant-scale: threads=4 rounds=' + IntToStr(LRounds) +
     ' elapsed_ms=' + IntToStr(Int64(LT1Ms - LT0Ms)));
   SA := RelayStatsSnapshot('wss', 'scale-a');
   SB := RelayStatsSnapshot('wss', 'scale-b');
   SL := RelayStatsSnapshot('local', '');
+  SLA0 := RelayStatsSnapshot('local', 'scale-a');
+  SLB0 := RelayStatsSnapshot('local', 'scale-b');
   CheckEqual(Int64(2 * LRounds), SA.Handshakes, 'scale-a handshakes contention');
   CheckEqual(Int64(2 * LRounds), SA.ShedDropped, 'scale-a shed contention');
   CheckEqual(Int64(2 * LRounds), SA.Reconnects, 'scale-a reconnects contention');
@@ -3860,6 +4041,10 @@ begin
   CheckEqual(Int64(2 * LRounds), SB.ShedDropped, 'scale-b shed contention');
   CheckEqual(Int64(2 * LRounds), SB.Reconnects, 'scale-b reconnects contention');
   CheckEqual(Int64(LThreads * LRounds), SL.IsReplayDeduped, 'scale isReplay total');
+  { M14-L5-⑤ A-F5：分租户 isReplay contention（各记归属租户；总量 = 聚合，
+    分租户与聚合可加；总量精确不等同分租户 contention，见 focused-gate 口径）。 }
+  CheckEqual(Int64(2 * LRounds), SLA0.IsReplayDeduped, 'scale-a isReplay contention');
+  CheckEqual(Int64(2 * LRounds), SLB0.IsReplayDeduped, 'scale-b isReplay contention');
   CheckEqual(Int64(0), SL.Handshakes, 'local carries no handshakes');
   CheckEqual(Int64(0), SL.ShedDropped, 'local carries no shed');
   CheckEqual(Int64(0), RelayStatsSnapshot('wss', 'scale-c-missing').Handshakes,
@@ -3885,7 +4070,9 @@ begin
       RelayAuditSharedCountByKind(rakDedup) +
       RelayAuditSharedCountByKind(rakShed), 'ring kinds sum to cap');
   end;
-  { T-A 端到端段：双租户同 cursor 各自 dedup（真 Handle 路径，非直锤 Record）。 }
+  { T-A 端到端段：双租户同 cursor 各自 dedup（真 Handle 路径，非直锤 Record）。
+    M14-L5-⑤ A-F5：hammer 已在同键记分租户 contention，故 e2e 前对两键取基线，
+    断言增量为 1（总量精确 + 分租户可加同立）。 }
   LHome := GetTempDir + 'code888-scale-e2e-' + IntToStr(GetTickCount64);
   LSess := TSession.Create('scalesess', '/proj/a');
   LSess.EnablePersist(LHome, '');
@@ -3926,8 +4113,8 @@ begin
       CheckTrue(Pos('"deduped":true', LResp.Result) > 0, 'scale-b e2e deduped');
       SA := RelayStatsSnapshot('local', 'scale-a');
       SB := RelayStatsSnapshot('local', 'scale-b');
-      CheckEqual(Int64(1), SA.IsReplayDeduped, 'scale-a e2e dedup isolated');
-      CheckEqual(Int64(1), SB.IsReplayDeduped, 'scale-b e2e dedup isolated');
+      CheckEqual(SLA0.IsReplayDeduped + 1, SA.IsReplayDeduped, 'scale-a e2e dedup isolated');
+      CheckEqual(SLB0.IsReplayDeduped + 1, SB.IsReplayDeduped, 'scale-b e2e dedup isolated');
     finally
       LEA.Free;
       LEB.Free;
@@ -4396,6 +4583,7 @@ begin
   T.Test('relay stats tenant pure (L5)', @TestRelayStatsTenantPure);
   T.Test('relay audit pure (L5)', @TestRelayAuditPure);
   T.Test('relay quic baseline frozen (M14-L5-3)', @TestRelayQuicBaselineFrozen);
+  T.Test('relay quic effective matrix (M14-L5-3)', @TestRelayQuicEffectiveMatrix);
   T.Test('relay link refused redial (L5)', @TestRelayLinkRefusedRedial);
   T.Test('relay link wildcard bind (L5)', @TestRelayLinkWildcardBind);
   T.Test('relay link lan-ip dial (L5)', @TestRelayLinkLanIpDial);
@@ -4412,6 +4600,8 @@ begin
   T.Test('relay shed details additive (L5-⑤)', @TestRelayShedDetailsWire);
   T.Test('relay overflow surfaced (L5-⑤)', @TestRelayOverflowSurfaced);
   T.Test('relay unknown transport counted (L5-⑤)', @TestRelayUnknownTransportCounted);
+  T.Test('daemon shed recorded (N-T4)', @TestDaemonShedRecorded);
+  T.Test('daemon fast shed recorded (N-T4b)', @TestDaemonFastShedRecorded);
   T.Test('relay dial headers single-source (R-S3)', @TestRelayDialHeadersSingleSource);
   T.Test('relay frame replayable table (R-S2)', @TestRelayFrameReplayableTable);
   T.Test('relay audit clip (R-P5)', @TestRelayAuditClip);

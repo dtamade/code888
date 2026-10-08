@@ -853,10 +853,11 @@ begin
   FToolsEnabled := AValue;
 end;
 
-{ M14-L5-⑤：Trim 修整与 link 侧 LinkStatTenant 同源；空仍为 ''（本地聚合键）。 }
+{ M14-L5-⑤：经 RelayNormalizeTenant 单源修整（与 link 侧 LinkStatTenant 同源）；
+  空仍为 ''（本地聚合键）。 }
 procedure TAgentServer.SetStatTenant(const AValue: string);
 begin
-  FTenant := Trim(AValue);
+  FTenant := RelayNormalizeTenant(AValue);
 end;
 
 function TAgentServer.StatTenant: string;
