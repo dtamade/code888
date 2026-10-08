@@ -4012,6 +4012,60 @@ begin
   CheckEqual(B0.DecodeFail, B1.DecodeFail, 'refusal touches nothing else');
 end;
 
+{ R-G14: turn shed 三臂同形 (MakeTurnShed string + TurnFastSubmitRefused message
+  + waiters-full message 共用 MakeTurnShedMessage; 同 reason 同 id 下 code /
+  message / data / 帧形逐字节一致). }
+procedure TestTurnShedSameShape;
+var
+  LMsg: TJsonRpcMessage;
+  LReason: string;
+  FShed, FFast, FWaiters: string;
+  H1, H2, H3: Integer;
+  D1, D2, D3: TJsonRpcDecodeResult;
+  Home: string;
+  Gates: TSessionGateTable;
+  Server: TAgentServer;
+  LResp, LWaitMsg: TJsonRpcMessage;
+  GR: string;
+begin
+  LReason := 'same-shape';
+  LMsg := MakeJsonRpcRequest('shed-same', 'code888/turn/run', '{}');
+  FShed := MakeTurnShed(LMsg, LReason);
+  H1 := Pos(#13#10#13#10, FShed);
+  CheckTrue(H1 > 0, 'shed frame has header');
+  D1 := DecodeJsonRpcMessage(Copy(FShed, H1 + 4, Length(FShed) - H1 - 3));
+  CheckTrue(D1.Ok, 'shed frame decodes');
+  CheckEqual(JSONRPC_SERVER_BUSY, D1.Msg.Error.Code, 'shed is -32002');
+  Home := TestTmpRoot('agent-shed-same');
+  Gates := TSessionGateTable.Create;
+  Server := TAgentServer.Create(Home, nil, Gates);
+  try
+    Server.RetainInFlight;
+    CheckTrue(SharedSchedGate.TryEnter(scTurn, 1, GR) = sdRun, 'gate seat held');
+    TurnFastSubmitRefused(Server, LMsg, LResp, LReason);
+    FFast := FramePayload(EncodeJsonRpcMessage(LResp));
+    CheckEqual(FShed, FFast, 'fast refused frame matches shed home');
+  finally
+    Server.Free;
+    Gates.Free;
+  end;
+  LWaitMsg := MakeTurnShedMessage(LMsg, LReason);
+  FWaiters := FramePayload(EncodeJsonRpcMessage(LWaitMsg));
+  CheckEqual(FShed, FWaiters, 'waiters-full frame matches shed home');
+  H2 := Pos(#13#10#13#10, FFast);
+  H3 := Pos(#13#10#13#10, FWaiters);
+  CheckTrue((H2 > 0) and (H3 > 0), 'all three carry header');
+  D2 := DecodeJsonRpcMessage(Copy(FFast, H2 + 4, Length(FFast) - H2 - 3));
+  D3 := DecodeJsonRpcMessage(Copy(FWaiters, H3 + 4, Length(FWaiters) - H3 - 3));
+  CheckTrue(D2.Ok and D3.Ok, 'all three decode');
+  CheckEqual(D1.Msg.Error.Code, D2.Msg.Error.Code, 'code same');
+  CheckEqual(D1.Msg.Error.Code, D3.Msg.Error.Code, 'code same waiters');
+  CheckEqual(D1.Msg.Error.Message, D2.Msg.Error.Message, 'message same');
+  CheckEqual(D1.Msg.Error.Message, D3.Msg.Error.Message, 'message same waiters');
+  CheckEqual(D1.Msg.Error.Data, D2.Msg.Error.Data, 'data same');
+  CheckEqual(D1.Msg.Error.Data, D3.Msg.Error.Data, 'data same waiters');
+end;
+
 { H-E：泵面关后提交门——续跑池最后才关，阈值晚于 turn 门（psAsyncDone
   而非 psDispatchDone）：DetachAll 之前在飞 turn 仍需泵续跑。单线程确定性：
   阶段钩子直驱，不碰真关停时序。
@@ -5050,6 +5104,7 @@ begin
   T.Test('turn submit allowed phases (H-B)', @TestTurnSubmitAllowedPhases);
   T.Test('turn wait admit-or-shed refused (H-B)', @TestTurnWaitAdmitOrShedRefused);
   T.Test('turn fast submit refused sheds (H-B)', @TestTurnFastSubmitRefusedSheds);
+  T.Test('turn shed same shape (R-G14)', @TestTurnShedSameShape);
   T.Test('drain refused counter edges (H-B)', @TestDrainRefusedCounterEdges);
   T.Test('pump submit allowed phases (H-E)', @TestPumpSubmitAllowedPhases);
   T.Test('pump refused counter edges (H-E)', @TestPumpRefusedCounterEdges);

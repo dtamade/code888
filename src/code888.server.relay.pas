@@ -21,10 +21,8 @@ unit code888.server.relay;
  * 转发可重放分类走 RelayFrameReplayable（查询/订阅可重放，执行不可重放）。
  * 转发准入走 RelayForwardDecision（三输入全真才转：租户允许 + 方法可重放 +
  * 载荷 64KiB 内；hub 只转分界可测形态，产品 link 本刀仍只保活，见 §13.4）。
- * RelayHeartbeatKeepsAlive 保留旧语义（兼容旧门测；新代码以 RelayLivenessExpired 为准）。
  * Liveness 产品接线（RTT 跟踪 + 到期驱逐）待 core Pong 读面确认后另刀，本刀纯面先行。
- * U-T3 收敛：RelayHeartbeatKeepsAlive 为死兼容（恒真，仅旧门测锁定分工，
-   新代码一律走 RelayLivenessExpired；保留不删，行为冻结）。
+ * R-G17：旧 RelayHeartbeatKeepsAlive 死兼容已删（存活判定 RelayLivenessExpired 单源）。
  * U-T1 转发缝：响应准入走 RelayResponseAdmitted（租户允许 + 64KiB 内，
    无方法可重放门——响应非请求）；入站帧消费者类型见 TRelayInboundFunc
    （link 侧持有，daemon/测试注入，缺席即旧保活行为）。
@@ -101,10 +99,8 @@ function RelayBackoffSec(AAttempt: Integer): Integer; inline;
 { 参数化退避秒数（L5-④ 生效值：ABaseSec/AMaxSec 越界走缺省 1/60，
   Base>Max 收敛为 Max；旧 RelayBackoffSec 转调本函数缺省值）。 }
 function RelayBackoffSecParam(AAttempt, ABaseSec, AMaxSec: Integer): Integer;
-{ 心跳续命（空闲驱逐窗内有心跳即续命） }
-function RelayHeartbeatKeepsAlive(AIdleSec, AHeartbeatSec: Int64): Boolean; inline;
 { 确定性散射（0..499ms；同 attempt 同值，跨 attempt 散开，无 RNG；
-  窗常量归本单元 kRelayJitterWindowMs，link 侧转调本函数）。 }
+  窗常量归本单元 kRelayJitterWindowMs，link 侧直调本函数）。 }
 function RelayJitterMs(AAttempt: Integer): Integer; inline;
 { 存活到期（纯判定；仅 RTT 证明重装：ALastRttMs 为最近一次成功 Pong 时刻；
   无进展不续命；时钟回拨永假；heartbeat 越界走缺省 15s）。 }
@@ -261,11 +257,6 @@ begin
   if LV > Int64(AMaxSec) then
     LV := Int64(AMaxSec);
   Result := Integer(LV);
-end;
-
-function RelayHeartbeatKeepsAlive(AIdleSec, AHeartbeatSec: Int64): Boolean; inline;
-begin
-  Result := AHeartbeatSec >= 0;
 end;
 
 function RelayJitterMs(AAttempt: Integer): Integer; inline;

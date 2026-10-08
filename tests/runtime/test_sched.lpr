@@ -20,6 +20,7 @@ uses
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.text.conv,
+  nextpas.core.time,
   code888.protocol,
   code888.protocol.types,
   code888.session,
@@ -1515,6 +1516,25 @@ begin
   CheckEqual(Int64(30000), Int64(kSchedTurnEnterTimeoutMs), 'shared budget 30s');
 end;
 
+{ R-G16: waitMs 钳零单源 (SchedElapsedMs + payload clamp 同语义; fresh 近零,
+  未来 tick 回拨钳零, payload 负值钳零; 无 RTL, 纯 core time). }
+procedure TestSchedElapsedMsClamp;
+var
+  T0: QWord;
+  E: Int64;
+begin
+  T0 := GetTickCount64;
+  E := SchedElapsedMs(T0);
+  CheckTrue((E >= 0) and (E < 2000), 'fresh elapsed near zero');
+  E := SchedElapsedMs(T0 + 100000);
+  CheckEqual(Int64(0), E, 'future start clamps zero');
+  CheckEqual(Int64(0), SchedClampWaitMs(-5), 'negative wait clamps zero');
+  CheckEqual(Int64(0), SchedClampWaitMs(0), 'zero stays zero');
+  CheckEqual(Int64(7), SchedClampWaitMs(7), 'positive passes through');
+  CheckTrue(Pos('"waitMs":0', BuildSchedShedPayload(scAgent, 'x', 0, 0, 0, -5)) > 0,
+    'payload negative clamps zero');
+end;
+
 begin
   T := TTestSuite.Create('sched');
   T.Test('defaults frozen', @TestDefaults);
@@ -1572,6 +1592,7 @@ begin
   T.Test('double leave counted (D2-T8)', @TestDoubleLeaveCounted);
   T.Test('no path zero lock (D2-T8)', @TestNoPathZeroLock);
   T.Test('budget constant frozen (D2-T8)', @TestBudgetConstantFrozen);
+  T.Test('sched elapsed clamp (R-G16)', @TestSchedElapsedMsClamp);
   if not T.Run then
     Halt(1);
 end.

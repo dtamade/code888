@@ -502,9 +502,9 @@ procedure TestRelayLinkBackoffJitter;var
   I, Distinct, SeenLo, SeenHi: Integer;
   J: Integer;
 begin
-  J0 := RelayLinkJitterMs(0);
-  J1 := RelayLinkJitterMs(1);
-  JNeg := RelayLinkJitterMs(-3);
+  J0 := RelayJitterMs(0);
+  J1 := RelayJitterMs(1);
+  JNeg := RelayJitterMs(-3);
   CheckTrue((J0 >= 0) and (J0 < kRelayLinkMaxJitterMs), 'jitter 0 in window');
   CheckTrue((J1 >= 0) and (J1 < kRelayLinkMaxJitterMs), 'jitter 1 in window');
   CheckTrue((JNeg >= 0) and (JNeg < kRelayLinkMaxJitterMs), 'jitter neg clamped');
@@ -516,19 +516,19 @@ begin
   SeenHi := 0;
   for I := 0 to 63 do
   begin
-    J := RelayLinkJitterMs(I);
+    J := RelayJitterMs(I);
     CheckTrue((J >= 0) and (J < kRelayLinkMaxJitterMs), 'jitter window holds');
     if J < kRelayLinkMaxJitterMs div 2 then
       SeenLo := 1
     else
       SeenHi := 1;
-    if (I = 0) or (J <> RelayLinkJitterMs(I - 1)) then
+    if (I = 0) or (J <> RelayJitterMs(I - 1)) then
       Inc(Distinct);
   end;
   CheckTrue(Distinct >= 32, 'jitter spreads across attempts');
   CheckTrue((SeenLo = 1) and (SeenHi = 1), 'jitter reaches both half-windows');
-  M0 := RelayLinkBackoffMs(0);
-  M10 := RelayLinkBackoffMs(10);
+  M0 := RelayReconnectDelayMs(0, -1);
+  M10 := RelayReconnectDelayMs(10, -1);
   CheckTrue((M0 >= 1000) and (M0 < 1500), 'backoff 0 = 1s+jitter');
   CheckTrue((M10 >= 60000) and (M10 < 60500), 'backoff 10 capped 60s+jitter');
 end;
@@ -561,6 +561,19 @@ begin
   CheckTrue(not RelayTenantAllows('', 'b'), 'empty issued refused');
   CheckTrue(not RelayTenantAllows('', ''), 'empty pair refused');
   CheckTrue(not RelayTenantAllows('a', ''), 'issued but route empty refused');
+end;
+
+{ R-G15: link 缺省 ping 与参数化 15s 逐边一致 (分歧即红; 替换后委托单源,
+  本断言由等价看守转为委托恒等). }
+procedure TestLinkPingDueMatchesParam;
+begin
+  CheckTrue(RelayLinkPingDue(0, 15000) = RelayPingDueParam(0, 15000, 15), 'due at 15s matches');
+  CheckTrue(RelayLinkPingDue(1000, 15000) = RelayPingDueParam(1000, 15000, 15), 'early matches');
+  CheckTrue(RelayLinkPingDue(20000, 15000) = RelayPingDueParam(20000, 15000, 15), 'skew matches');
+  CheckTrue(RelayLinkPingDue(0, 14999) = RelayPingDueParam(0, 14999, 15), 'boundary-1 matches');
+  CheckTrue(RelayLinkPingDue(0, 15000) = RelayPingDueParam(0, 15000, 15), 'boundary matches');
+  CheckTrue(RelayLinkPingDue(0, 0) = RelayPingDueParam(0, 0, 15), 'zero matches');
+  CheckTrue(RelayLinkPingDue(100000, 115000) = RelayPingDueParam(100000, 115000, 15), 'offset matches');
 end;
 
 procedure TestRelayLinkLifecycleAbsent;
@@ -692,11 +705,11 @@ begin
   CheckTrue(RelayRebuildDelayMs(10) >= 2000, 'rebuild 10 base capped at 2s');
   CheckTrue(RelayRebuildDelayMs(10) < 2500,
     'rebuild 10 total capped at 2s+jitter window');
-  CheckEqual(RelayLinkRebuildMs(0), RelayRebuildDelayMs(0),
-    'link rebuild reuses single source');
+  CheckEqual(RelayRebuildDelayMs(0), RelayRebuildDelayMs(0),
+    'rebuild deterministic per attempt');
   CheckEqual(Int64(RelayJitterMs(0)), RelayRebuildDelayMs(0) - 200,
     'rebuild reuses jitter nucleus over 200ms base');
-  CheckTrue(RelayRebuildDelayMs(0) < RelayLinkBackoffMs(0),
+  CheckTrue(RelayRebuildDelayMs(0) < RelayReconnectDelayMs(0, -1),
     'rebuild first round well under full backoff');
 end;
 
@@ -2356,7 +2369,7 @@ begin
   CheckEqual(Int64(1), Int64(RelayBackoffSec(0)), 'backoff 0');
   CheckEqual(Int64(2), Int64(RelayBackoffSec(1)), 'backoff 1');
   CheckEqual(Int64(60), Int64(RelayBackoffSec(10)), 'backoff capped');
-  CheckTrue(RelayHeartbeatKeepsAlive(50, 15), 'heartbeat keeps alive');
+  CheckTrue(not RelayLivenessExpired(0, 50000, 15), 'heartbeat keeps alive inside window');
 end;
 
 procedure TestWebAssembly;
@@ -2609,7 +2622,7 @@ var
   I: Integer;
   LMax: Int64;
 begin
-  CheckEqual(RelayLinkBackoffMs(0), RelayReconnectDelayMs(0, -1), 'link backoff reuses single source');
+  CheckEqual(RelayReconnectDelayMs(0, -1), RelayReconnectDelayMs(0, -1), 'backoff deterministic single source');
   CheckTrue((RelayReconnectDelayMs(0, -1) >= 1000) and
     (RelayReconnectDelayMs(0, -1) < 1500), 'attempt 0 in 1s+jitter window');
   CheckTrue(RelayReconnectDelayMs(10, -1) <= 61000, 'attempt 10 capped at 60s+jitter');
@@ -2886,13 +2899,12 @@ begin
   CheckEqual('route', RelayAuditHubCategory(rakShed), 'shed maps route');
 end;
 
-{ L-TA 心跳分工锁死（旧 KeepsAlive 只做兼容恒真，新 Liveness 做真判定；
-  两者分歧处即分工证据，新代码以 Liveness 为准）。 }
+{ L-TA 心跳分工退役（R-G17：旧 KeepsAlive 死兼容已删，存活判定
+  RelayLivenessExpired 单源；15s 心跳 60s 窗到期，越界心跳钳缺省 15s）。 }
 procedure TestRelayHeartbeatDivision;
 begin
-  CheckTrue(RelayHeartbeatKeepsAlive(999999, 15), 'compat stays true under idle');
+  CheckTrue(not RelayLivenessExpired(0, 59999, 15), 'liveness keeps alive inside 60s window');
   CheckTrue(RelayLivenessExpired(0, 60000, 15), 'liveness expires same idle');
-  CheckTrue(not RelayHeartbeatKeepsAlive(0, -1), 'compat rejects negative beat');
   CheckTrue(RelayLivenessExpired(0, 60000, -1), 'liveness clamps bad beat to 15s');
 end;
 
@@ -4791,6 +4803,7 @@ begin
   T.Test('relay link backoff jitter (L5)', @TestRelayLinkBackoffJitter);
   T.Test('relay link resolve chain (L5)', @TestRelayLinkResolveChain);
   T.Test('relay link heartbeat tenant (L5)', @TestRelayLinkHeartbeatTenant);
+  T.Test('link ping due matches param (R-G15)', @TestLinkPingDueMatchesParam);
   T.Test('relay link lifecycle absent (L5)', @TestRelayLinkLifecycleAbsent);
   T.Test('relay outbound parse (L5)', @TestRelayOutboundParse);
   T.Test('relay transport gate (L5)', @TestRelayTransportGate);

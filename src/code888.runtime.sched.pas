@@ -189,6 +189,11 @@ function SchedShedPrefix(AChannel: TSchedChannel): string;
 function BuildSchedShedPayload(AChannel: TSchedChannel; const AReason: string;
   ARunning, AQueued, APeak: Integer; AWaitMs: Int64): string;
 
+{ R-G16: waitMs 钳零单源（GetTickCount64 差值负值钳零：时钟回拨/起点在未来
+  永不为负；门等待三处 + EnterTimed 一处 + payload 一处共用；无 RTL）。 }
+function SchedElapsedMs(const AStartTick: QWord): Int64;
+function SchedClampWaitMs(AWaitMs: Int64): Int64;
+
 const
   { 门等待节拍 20ms（Leave 广播即时唤醒；取消/超时按节拍收敛） }
   kSchedGateSliceNs = 20000000;
@@ -513,11 +518,7 @@ function BuildSchedShedPayload(AChannel: TSchedChannel; const AReason: string;
   ARunning, AQueued, APeak: Integer; AWaitMs: Int64): string;
 var
   B: IJsonBuilder;
-  W: Int64;
 begin
-  W := AWaitMs;
-  if W < 0 then
-    W := 0;
   B := JsonBuilder(256);
   B.BeginObject;
   B.Key('channel'); B.Str(SchedChannelToStr(AChannel));
@@ -525,9 +526,25 @@ begin
   B.Key('running'); B.Int(ARunning);
   B.Key('queued'); B.Int(AQueued);
   B.Key('peak'); B.Int(APeak);
-  B.Key('waitMs'); B.Int(W);
+  B.Key('waitMs'); B.Int(SchedClampWaitMs(AWaitMs));
   B.EndObject;
   Result := B.ToString;
+end;
+
+{ R-G16: waitMs 钳零单源实体（无符号差转有符号后负值钳零，与旧五处内联同语义）。 }
+function SchedElapsedMs(const AStartTick: QWord): Int64;
+begin
+  Result := Int64(GetTickCount64 - AStartTick);
+  if Result < 0 then
+    Result := 0;
+end;
+
+function SchedClampWaitMs(AWaitMs: Int64): Int64;
+begin
+  if AWaitMs < 0 then
+    Result := 0
+  else
+    Result := AWaitMs;
 end;
 
 { L6 T4：超预算纯判定（SchedExecAdmit/Reason 共用；除法形无溢出；
@@ -817,9 +834,7 @@ begin
             FPeakGlobal := FRunningGlobal;
           if FRunning[AChannel] > FPeak[AChannel] then
             FPeak[AChannel] := FRunning[AChannel];
-          FLastWaitMs := Int64(GetTickCount64 - StartTick);
-          if FLastWaitMs < 0 then
-            FLastWaitMs := 0;
+          FLastWaitMs := SchedElapsedMs(StartTick);
           Exit(sdRun);
         end;
         { 原子释锁睡眠：Leave 广播即时唤醒，超时节拍兜底轮询取消/超时 }
@@ -829,17 +844,13 @@ begin
       Dec(FQueued[AChannel], ACount);
       { 队列位释放顺带唤醒他人（接入者退出也可能让出排队空间） }
       FCond.Broadcast;
-      FLastWaitMs := Int64(GetTickCount64 - StartTick);
-      if FLastWaitMs < 0 then
-        FLastWaitMs := 0;
+      FLastWaitMs := SchedElapsedMs(StartTick);
       Result := sdReject;
     except
       Dec(FQueuedGlobal, ACount);
       Dec(FQueued[AChannel], ACount);
       FCond.Broadcast;
-      FLastWaitMs := Int64(GetTickCount64 - StartTick);
-      if FLastWaitMs < 0 then
-        FLastWaitMs := 0;
+      FLastWaitMs := SchedElapsedMs(StartTick);
       raise;
     end;
   finally
@@ -855,9 +866,7 @@ var
 begin
   StartTick := GetTickCount64;
   Result := Enter(AChannel, ACount, ATimeoutMs, ACancel, AReason);
-  AWaitMs := Int64(GetTickCount64 - StartTick);
-  if AWaitMs < 0 then
-    AWaitMs := 0;
+  AWaitMs := SchedElapsedMs(StartTick);
 end;
 
 procedure TSchedGate.Leave(AChannel: TSchedChannel; ACount: Integer);

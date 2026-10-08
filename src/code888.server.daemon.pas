@@ -227,6 +227,13 @@ procedure TurnWaitAdmitOrShedLocked(var AWaiter: TTurnWaiter);
 procedure TurnFastSubmitRefused(AServer: TAgentServer;
   const AMsg: TJsonRpcMessage; var AResponse: TJsonRpcMessage;
   const AReason: string);
+{ R-G14: turn shed 帧体单源（message 构造 + string 帧装配；三臂共用：
+  waiter shed / fast refused / waiters-full 直拒；code/message/data/id
+  逐字节同形，TurnShedSameShape 看守）。 }
+function MakeTurnShedMessage(const AMsg: TJsonRpcMessage;
+  const AReason: string): TJsonRpcMessage;
+function MakeTurnShed(const AMsg: TJsonRpcMessage;
+  const AReason: string): string;
 { H-B：drain 拒收计数（wedge 拒收时 +1；F8 例：计数器边缘门测锚点）。 }
 procedure ReactorStatDrainRefused;
 { H-C：drain 完成计数（与 DrainSubmitted 配对：Submitted-Done = 关停丢弃；
@@ -618,9 +625,6 @@ begin
 end;
 
 
-{ C10：turn shed 埋点（准入失败同步记数，不经提交/起止对） }
-procedure TurnStatShedBody; forward;
-
 procedure TurnStatInternalError;
 begin
   AgentStatInternalError;
@@ -652,7 +656,9 @@ begin
     RelayAuditClipDetail(AReason), QWord(GetTickCount64));
 end;
 
-procedure TurnStatShedBody;
+{ C10：turn shed 埋点（准入失败同步记数，不经提交/起止对；R-G17 单体，
+  旧 TurnStatShedBody 已折叠，无转发残留）。 }
+procedure TurnStatShed;
 begin
   StatsMu.Acquire;
   try
@@ -660,11 +666,6 @@ begin
   finally
     StatsMu.Release;
   end;
-end;
-
-procedure TurnStatShed;
-begin
-  TurnStatShedBody;
 end;
 
 { H-F：turn 关停丢弃计数实体（GStatsMu 守护；负值钳零，只加不减）。 }
@@ -1097,15 +1098,22 @@ end;
 
 { 构造具名 shed 错帧（-32002 turn_shed，可重试；与 C10 同形）。
   L3 codeServer888 §6：data 带 source 键（local-d37 本地门 / tenant-relay
-  出站租户桶，同形不同源，调用方按 source 分流）。 }
+  出站租户桶，同形不同源，调用方按 source 分流）。
+  R-G14 单源：message 构造归 MakeTurnShedMessage（三臂共用），本函数只加帧装配。 }
+function MakeTurnShedMessage(const AMsg: TJsonRpcMessage;
+  const AReason: string): TJsonRpcMessage;
+begin
+  Result := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
+    'server busy; turn shed (retryable): ' + AReason,
+    RelayShedData(kRelayShedSourceLocal));
+  CopyJsonRpcId(AMsg, Result);
+end;
+
 function MakeTurnShed(const AMsg: TJsonRpcMessage; const AReason: string): string;
 var
   R: TJsonRpcMessage;
 begin
-  R := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
-    'server busy; turn shed (retryable): ' + AReason,
-    RelayShedData(kRelayShedSourceLocal));
-  CopyJsonRpcId(AMsg, R);
+  R := MakeTurnShedMessage(AMsg, AReason);
   Result := FramePayload(EncodeJsonRpcMessage(R));
 end;
 
@@ -1414,10 +1422,7 @@ begin
   AServer.ReleaseInFlight;
   TurnStatShed;
   RecordDaemonShedTenant(kRelayStatsLocalTransport, LTenant, AReason);
-  AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
-    'server busy; turn shed (retryable): ' + AReason,
-    RelayShedData(kRelayShedSourceLocal));
-  CopyJsonRpcId(AMsg, AResponse);
+  AResponse := MakeTurnShedMessage(AMsg, AReason);
 end;
 
 procedure AgentHandlerDaemon(const AMsg: TJsonRpcMessage;
@@ -1457,10 +1462,7 @@ begin
         DefaultSchedLimits.TurnCaps.MaxQueued then
       begin
         TurnStatShed;
-        AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
-          'server busy; turn shed (retryable): ' + GateReason,
-          RelayShedData(kRelayShedSourceLocal));
-        CopyJsonRpcId(AMsg, AResponse);
+        AResponse := MakeTurnShedMessage(AMsg, GateReason);
         AHasResponse := True;
         Exit;
       end

@@ -7,7 +7,7 @@ unit code888.server.relay.link;
  * 本单元为参照实现（codelink 按它重写），daemon 不再启动
  * （`RelayLinkStart/Stop` 无生产调用方），逻辑零改——只加注记，不动逻辑。
  *
- * 薄编排：relay.pas 纯算（RelayBackoffSec/RelayHeartbeatKeepsAlive）+
+ * 薄编排：relay.pas 纯算（RelayBackoffSec/RelayLivenessExpired）+
  * core `ConnectWebSocket` facade 出站（与 relay.dial 同门面，不扩 dial
  * 为常驻，dial 保留首跳/回环门测）。禁 QUIC，禁每消息/每次重拨建线程。
  *
@@ -66,7 +66,7 @@ const
   kRelayLinkHubTicketEnv = 'CODE888_HUB__TICKET';
   kRelayLinkTenantEnv = 'CODE888_HUB__TENANT';
   { 重拨 jitter 窗（ms；= relay.pas kRelayJitterWindowMs，散射核归
-    relay.pas RelayJitterMs，本函数为兼容转发）。 }
+    relay.pas RelayJitterMs，调用方直调，无转发残留）。 }
   kRelayLinkMaxJitterMs = 500;
   kRelayLinkAuthHeader = 'Authorization';
   kRelayLinkTenantHeader = 'X-Code888-Tenant';
@@ -103,23 +103,12 @@ function ResolveRelayOutbound(const AFlagUrl, AFlagTicket,
 procedure RelayLinkNormalizeConfig(var AConfig: TRelayLinkConfig);
 { P0-2 出站移交：传输生效/门面/启动门三函数随出站同退役（声明整段删除；
   生效逻辑归 config HubTransportEffective 单源，门面/门无残留调用方）。 }
-{ 确定性 jitter（0..499ms；U-T3 收敛：散射核单源归 relay.pas
-  RelayJitterMs，本函数为兼容薄转调；新代码直接调 RelayJitterMs，
-  本函数保留供既有门测，不再新增调用）。 }
-function RelayLinkJitterMs(AAttempt: Integer): Integer;
-{ 重拨等待（U-T3 收敛：完整等待单源归 relay.pas RelayReconnectDelayMs，
-  本函数为缺省值兼容薄转调；新代码走 RelayLinkBackoffMsFor 生效值，
-  本函数保留供既有门测，不再新增调用）。 }
-function RelayLinkBackoffMs(AAttempt: Integer): Int64;
 { 生效重拨等待（L5-④ F-T3：显式配置的纯函数，无全局读；主循环取本函数
   配 GLinkCfg，门测直接传参断言偏置）。 }
 function RelayLinkBackoffMsFor(const AConfig: TRelayLinkConfig;
   AAttempt: Integer): Int64;
-{ 传输重建等待（L5-④ F-T5：握手前失败走本窗；转调纯面，无全局读）。 }
-function RelayLinkRebuildMs(AAttempt: Integer): Int64;
-{ 心跳到期（U-T3 收敛：缺省 15s 语义单源归 relay.pas RelayPingDueParam，
-  本函数为缺省值兼容内联；主循环走 RelayLinkPingDueFor 生效值，
-  本函数保留供既有门测，不再新增调用；时钟回拨永假，fail-safe）。 }
+{ 心跳到期（R-G15：缺省 15s 直接委托 relay.pas RelayPingDueParam；
+  主循环走 RelayLinkPingDueFor 生效值；时钟回拨永假，fail-safe）。 }
 function RelayLinkPingDue(const ALastPingMs, ANowMs: QWord): Boolean; inline;
 { 生效心跳到期（L5-④ F-T3：显式配置的纯函数；主循环取本函数配 GLinkCfg）。 }
 function RelayLinkPingDueFor(const AConfig: TRelayLinkConfig;
@@ -592,23 +581,6 @@ begin
     AConfig.HeartbeatSec := kRelayHeartbeatSec;
 end;
 
-function RelayLinkJitterMs(AAttempt: Integer): Integer;
-begin
-  { 单源：散射核归 relay.pas，窗 0..499ms 本侧保持（门测窗断言依此）。 }
-  if AAttempt < 0 then
-    AAttempt := 0;
-  Result := RelayJitterMs(AAttempt);
-end;
-
-{ P0-2 出站移交：传输门随出站同退役（daemon 不再拨号，门无意义；CLI
-  拒出站后门不可达；R-T5 死赋值注记随门同删，见 plan-p02）。 }
-
-function RelayLinkBackoffMs(AAttempt: Integer): Int64;
-begin
-  { 单源：完整等待归 relay.pas（无服务端 hint 即 -1，行为与旧式一致）。 }
-  Result := RelayReconnectDelayMs(AAttempt, -1);
-end;
-
 function RelayLinkBackoffMsFor(const AConfig: TRelayLinkConfig;
   AAttempt: Integer): Int64;
 var
@@ -620,18 +592,11 @@ begin
     C.BackoffBaseSec, C.BackoffMaxSec);
 end;
 
-function RelayLinkRebuildMs(AAttempt: Integer): Int64;
-begin
-  Result := RelayRebuildDelayMs(AAttempt);
-end;
-
 function RelayLinkPingDue(const ALastPingMs, ANowMs: QWord): Boolean; inline;
 begin
-  { 单源语义：缺省 15s 与参数化一致（实现体保留内联形；等价性由
-    TestRelayEffectiveValues 缺省一致断言看守）。 }
-  if ANowMs < ALastPingMs then
-    Exit(False);
-  Result := (ANowMs - ALastPingMs) >= QWord(kRelayHeartbeatSec) * 1000;
+  { R-G15 单源：缺省 15s 委托 RelayPingDueParam（等价性由
+    TestLinkPingDueMatchesParam 看守）。 }
+  Result := RelayPingDueParam(ALastPingMs, ANowMs, kRelayHeartbeatSec);
 end;
 
 function RelayLinkPingDueFor(const AConfig: TRelayLinkConfig;
@@ -1055,7 +1020,7 @@ begin
     if LDialed then
       LWaitMs := RelayLinkBackoffMsFor(GLinkCfg, LAttempt)
     else
-      LWaitMs := RelayLinkRebuildMs(LAttempt);
+      LWaitMs := RelayRebuildDelayMs(LAttempt);
     Inc(LAttempt);
     LinkMu.Acquire;
     try
