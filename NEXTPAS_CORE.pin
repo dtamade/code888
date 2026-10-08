@@ -44,5 +44,5 @@ origin=https://github.com/dtamade/nextPas.git
 # 单源零逻辑变。分支 `fix/wsappend-noinline-20261008`（单提交，父即 pin rev），
 # main 合流待办（main 有他人未提交改动，按 AGENTS.md#7 未动；合流后另起 pin 行
 # 回指 main 合流点，本行届时退役为历史注记）。
-rev=602e837cf41b1ec67a7744cf8486d2400f0cdfe7
+rev=d26799188d5c8d1a4d355aa6bc70f9169ddd7484
 date=2026-10-08
