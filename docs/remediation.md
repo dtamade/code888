@@ -4717,3 +4717,20 @@ core worktree 每任务独立执行（以 core worktree 内 `core/AGENTS.md` + `
 - opencode：`tool/shell.ts:347` 2min 默认；`:550,554` 3s 强杀；`tool/truncate.ts:12-18` 双帽可配 + `:87-140` 超帽落盘 + hint；`permission/index.ts:110-168` once/always；`arity.ts:1-9` 前缀归一；`util/queue.ts:21-31` 定宽 `work()`（仅形状）。
 - grok-build：`computer/local/cgroup.rs:53-67` 软硬双限 + host 不进组 + 建组失败 warn（本仓取 fail-closed，拒其 fail-open）；`daemonize.rs:60-64` OOM 三档 + `lib.rs:112-169` 子 reset 闭环（signal-safe）；`terminal.rs:2960-2984` 1s/5s 两档 + 弃尸不阻塞；`util/limits.rs` 启动期快照。
 - 本仓冻结：bridge §4–§6 + `codeServer888.md` §5b/§6b/§12-L6 + `tools/CONTRACT.md` §5/§10.2 + `runtime/CONTRACT.md` §3.8 + `config/CONTRACT.md` §19 + E 章 D1–D3。
+
+# M14-L5-⑥ hub审计DB落盘 N-series 落码（N-T4/N-T4b 最佳形态 · 2026-10-08 · 现行单源追加章）
+
+> 当前目标：codeServer888 §13.1⑥ hub审计DB落盘 — 六环→四类映射落盘 + 90d留存验证查询可跑 + 写失败/背压/批处理策略冻结；实现归 codehub888，本仓交付指针完备 + 本地环完整可算。
+> 本章以前序 N 章（如有）为 Plan 单源、本章为最佳形态落码记录；H-series ⑥章转历史归档。
+
+## 落码内容（最佳形态）
+
+- `src/code888.server.daemon.pas`：`RecordDaemonShed`（`'local'` 键 + `RelayNormalizeTenant` 单源归一）接两 shed 臂；`TurnFastSubmitRefused` 快路臂租户先快照再 `ReleaseInFlight`，记数审计走值语义重载 `RecordDaemonShedTenant`（释放后零对象读，防 UAF）。
+- `src/code888.server.relay.audit.pas`：预算注记补 `RelayAuditCountByKind/RelayAuditHasKind` 锁内 `O(256)` 点名（注释 only，`n≤256` 不建索引）。
+- `tests/server/test_http.lpr`：`TestDaemonShedRecorded (N-T4)` 收窄为等位臂单测 + 新增 `TestDaemonFastShedRecorded (N-T4b)`（门席位 + 在飞配对，非空租户各 +1 且带租户、`Submitted` 零动、在飞归零、`-32002` retryable、teardown 租户仍可读）；`78 注册 = 72 通过 + 6 门控跳过`（在场 `73 + 5`）。
+- `tests/config/test_config.lpr`：`KTestExports/LSaved` 补第 9 位 `CODE888_TEST_CROSS_HOST_TOKEN`（与 `Makefile` 9 token 对齐，test-only）。
+- 文档：`codeServer888.md` §13.1a⑥ readiness 指针 + §13.3 readiness 五项；`CONTRACT §9.4` / `diag-coverage:25` / `focused-gate` 计数同步 `78/72/73`（含 peer-matrix `73/72` 与指针 `78=72+6` 订正）；`ROADMAP §8` 本行登记。
+
+## 门（本章验收数）
+
+`test-server` 全绿（`test_rpc` 18 + `test_transport` 13 + `test_agent` 125 + `test_daemon` 69 + `test_superset` 12 + `test_http` 72/0/6 含 N-T4/N-T4b；`test_config` 64/0/0）+ `check-modules` / `check-duplication` / `docs-check` / `check-core-pin`（`d2679918/2026-10-08`）全绿。

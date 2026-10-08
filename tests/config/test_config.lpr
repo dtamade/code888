@@ -1249,10 +1249,11 @@ end;
   增量断言 Base+1，make/binary 双环境皆稳定）。 }
 procedure TestEnvAllowlist;
 const
-  KTestExports: array[0..7] of string = ('CODE888_TEST_HUB_URL',
+  KTestExports: array[0..8] of string = ('CODE888_TEST_HUB_URL',
     'CODE888_TEST_CROSS_HOST', 'CODE888_TEST_QUIC_FACADE',
     'CODE888_TEST_CHAOS', 'CODE888_TEST_TENANT_SCALE',
-    'CODE888_TEST_AUDIT_DB', 'CODE888_TEST_SLOW', 'CODE888_TEST_LAN_IP');
+    'CODE888_TEST_AUDIT_DB', 'CODE888_TEST_SLOW', 'CODE888_TEST_LAN_IP',
+    'CODE888_TEST_CROSS_HOST_TOKEN');
 var
   P: string;
   C, C0: TConfig;
@@ -1262,7 +1263,7 @@ var
   N: string;
   V: string;
   D0: Integer;
-  LSaved: array[0..7] of string;
+  LSaved: array[0..8] of string;
 begin
   for I := Low(KTestExports) to High(KTestExports) do
   begin
