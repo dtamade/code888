@@ -4951,6 +4951,44 @@ begin
   end;
 end;
 
+{ D2-T9：清槽复用——release 后空槽被建表复用，表长度不增长；
+  反复 50 次 acquire/release 同路径后条目数仍为首轮值（稳态零增长），
+  且满表语义不变（1024 上限仍由 kPathLockMaxEntries 守卫）。 }
+procedure TestFlockSlotReuse;
+var
+  Tbl: TPathLockTable;
+  Reason: string;
+  E1, E2, W: Integer;
+  I: Integer;
+begin
+  Tbl := TPathLockTable.Create;
+  try
+    CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/r/a.txt', plmRead, Reason)), 'first hold');
+    Tbl.Release('/r/a.txt', plmRead);
+    Tbl.Snapshot(E1, W);
+    for I := 1 to 50 do
+    begin
+      CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/r/a.txt', plmRead, Reason)), 'reuse hold');
+      Tbl.Release('/r/a.txt', plmRead);
+    end;
+    Tbl.Snapshot(E2, W);
+    CheckEqual(E1, E2, 'steady-state zero growth');
+    CheckEqual(0, W, 'no waiters leak');
+    { 双路径交替复用同样不增长 }
+    for I := 1 to 20 do
+    begin
+      CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/r/b.txt', plmWrite, Reason)), 'b hold');
+      Tbl.Release('/r/b.txt', plmWrite);
+      CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/r/a.txt', plmRead, Reason)), 'a hold again');
+      Tbl.Release('/r/a.txt', plmRead);
+    end;
+    Tbl.Snapshot(E2, W);
+    CheckTrue(E2 <= E1 + 1, 'two-path reuse bounded');
+  finally
+    Tbl.Free;
+  end;
+end;
+
 { T3 点段单源：反斜杠点段同判忽略（含 Windows 分隔符）。 }
 procedure TestFuzzyDotBackslash;
 begin
@@ -6503,6 +6541,7 @@ begin
   T.Test('T5 flock writer starvation blocked', @TestFlockWriterStarvationBlocked);
   T.Test('T5 flock cancel no phantom', @TestFlockCancelNoPhantom);
   T.Test('E3 flock normalize', @TestFlockNormalize);
+  T.Test('D2-T9 flock slot reuse', @TestFlockSlotReuse);
   T.Test('T3 fuzzy dot backslash', @TestFuzzyDotBackslash);
   T.Test('T4 line ending leaf', @TestLineEndingLeaf);
   T.Test('T4 patch eol preserve', @TestPatchEolPreserve);

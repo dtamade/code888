@@ -169,11 +169,12 @@ function GetState: SessionSnapshot;
   预算/重试事件/审批读写经 team 锁；stream observer 并发回调由 TUI 桥
   锁串行（`TRuntimeBridge.AppendStreamDelta`）。`run_agent` 的
   `AgentCap.Parallel = False` 元数据暂未翻转（tools 模块触碰，同上留待后刀）。
-- 门测：`tests/runtime/test_team.lpr` **26 用例**（纯函数 3 + opts 5 +
+- 门测：`tests/runtime/test_team.lpr` **28 用例**（纯函数 3 + opts 5 +
   调度 10（基线 5：装配验证/并行重叠/等待超时/中断/发送 + D-T6 池三指标 +
   D-T8 先到取消 + Q-T2 默认共享 + Q-T5 有界等待 + 销毁释条目） + turn 接线 2 + K5.3 登记簿锤炼 1 + E-series T-E2 OOM 双路 5：
   嵌套窄槽 MB==512 / 嵌套胖槽回落 MB==512 / 嵌套 hook-before-truncate /
-  turn 主路 MB==512 / turn hook-before-tool_result；并行重叠以 300ms 睡眠/550ms 线证明）。
+  turn 主路 MB==512 / turn hook-before-tool_result + D2-T1 turn 窄槽单占位 1；
+  并行重叠以 300ms 睡眠/550ms 线证明）。
 - **纯种子叶拆分**：`code888.runtime.subagent.seeds` 拥有纯实现
  （`ParseForkTurns` / `BuildSubagentSeedMessages` / `DefaultSubagentRunOpts` /
   `PlanAuditPayload` / `SubagentConfirmReason` / `SubagentInvokeNotFoundPart` /
@@ -295,8 +296,9 @@ function GetState: SessionSnapshot;
 
 > 方向草案见 [`../plans/concurrency-scheduling-draft.md`](../plans/concurrency-scheduling-draft.md)。
 > 本节为冻结语义：策略单元 `code888.runtime.sched`
-> （纯决策 + 有状态门；全局准入 + 六通道上限 + 映射 + 排队/拒绝/取消；
-> 前景 team 批 + 单 run_agent + 后台 jobs 注册表已接线）。
+> （纯决策 + 有状态门；全局准入 + 七通道上限（含 turn 提交通道） + 映射 + 排队/拒绝/取消；
+> 前景 team 批 + 单 run_agent + 后台 jobs 注册表已接线；
+> D2：exec 单占位 + 共享 deadline 30s + 统一拒因前缀 + wait-ms 观测）。
 
 - **D37 默认**（`DefaultSchedLimits`，调用方可覆盖单字段调优）：
   全局 `16` 运行 / `144` 排队（C10 由 64 上调，见下 E2）；agent 旗舰 lane `8/48`
@@ -305,8 +307,10 @@ function GetState: SessionSnapshot;
 - **判定序**（`SchedDecide`）：同路径忙 → 全局满 → 通道满 → 运行；
   任一满位走队列位判定：有位排队（`sdQueue`），队列满拒绝（`sdReject`，
   fail-closed 具名，`SchedRejectReason` 落 tool_result/error，不静默丢）。
-- **通道映射**（`SchedChannelOf`）：名例外优先（`run_agent` 进 agent lane，
-  `image_generate` 进媒体）+ `SideEffect` 主判 + class 回落；
+- **通道映射**（`SchedChannelOfSpec` 真身优先）：注册表显式 `TToolSpec.Lane`
+  为人工 truth（`DeclarePhase3Lanes` 单源，19 工具全声明），经
+  `ToolLaneToChannel` 1:1 翻译；`tlInherit`（测试探针/未知）回落
+  `SchedChannelOf` 启发（名例外 + `SideEffect` 主判 + class 回落）；
   写类与读类同文件通道互斥面（同路径串行由 `ASamePathBusy` 门控），
   权限裁决仍只认 permission（D6 不变）。
 - **`Capabilities.Parallel`** 保持为通道准入的输入信号之一，不单独决策全局并发。
@@ -376,7 +380,7 @@ function GetState: SessionSnapshot;
   filelane/scAgent 槽亦安全；嵌套路走进程共享门，per-runtime 门拦不住
   跨会话并发）。stub 宿主门=nil 时纯判定守旧 + 跳过占位（`test_steer/
   subagent_fake/TK78` 桩语义）。
-- 门测：`tests/runtime/test_sched.lpr` **41 用例**
+- 门测：`tests/runtime/test_sched.lpr` **55 用例**
  （D37 九项：默认钉死 + 映射矩阵 + 放行 + agent 通道排队/拒绝 +
   通道排队/拒绝 + 全局优先 + 同路径串行 + 50 agent 进 8 跑 42 排；
   E1 六项：占位峰值 + 排队唤醒 + 队列满具名拒绝 + 取消/超时 +
@@ -388,19 +392,22 @@ function GetState: SessionSnapshot;
   D 章八项：全表映射矩阵（D-T1）+ exec 通道占位（D-T1）+ 门满拒绝（D-T1）+
   路径拒绝归还席位（D-T1）+
   池帽单源（D-T2）+ 限额钳制（D-T8）+ 计时准入（D-T8）+ 取消 tombstone（D-T8）；
-  Q-T5 三项：活帽配对 + 一屏聚合 + net/media 竞争）；
+  Q-T5 三项：活帽配对 + 一屏聚合 + net/media 竞争；
+  D2 十三项：单占位 + nil 门直通 + 预算纯面 + 预算超时 + 饥饿归因 + 未知回落 +
+  活帽跟随 + 等待镜像 + 拒因前缀 + 换门隔离 + 双释计数 + 零路径锁 + 预算冻结 +
+  G0-4 shed 等待双面（payload wait 零/正 + diag wait 零/正同源）；
   `tests/runtime/test_jobs.lpr` **21 用例**（D32 九项：key 严格判定 +
   启动/等待/超时/取消/转前台/回注幂等/表满/未知；E2 四项：占位/落轨释 +
   门满具名 + 表门两道独立 + 双注册表共享门；E3 一项：turn 文件 lane
   双门贯通读 + 双席位归零；截帽/turn 接线四项 + K6.4 两项；
   D 章一项：门拒绝落 `sched_shed` 审计（D-T4）。
 
-### 3.8.1 D 章执行接线（2026-10-04：全局 16/144 与六通道映射到 dispatch/turn 双池落盘）
+### 3.8.1 D 章执行接线（2026-10-04：全局 16/144 与七通道映射到 dispatch/turn 双池落盘；D2 单占位/共享预算/前缀/wait-ms 收口）
 
 > 详见 [`../remediation.md`](../remediation.md) D 章（T1–T8）。
 
 - **T1 全通道接线**：非 agent 工具按 `PrepareToolCall` 已解析的真身
-  `ASpec`（`Class_/SideEffect`）经 `SchedChannelOf` 定通道后占位；
+  `ASpec` 经 `SchedChannelOfSpec`（显式 lane 优先）定通道后占位；
   该 `ASpec` 由调用方透传给 `FileLaneAcquire`（与权限/确认/校验同一对象，
   lane 内无二次查表，单源防漂移）；file 保持双门
   （通道位 + 同路径锁），exec/net/media/meta 为单门；未知工具 fail-closed

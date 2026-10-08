@@ -32,6 +32,7 @@ uses
   code888.server.daemon,
   code888.server.conn,
   code888.server.diag,
+  code888.runtime.pool,
   code888.version,
   code888.server.auth,
   code888.server.discover,
@@ -3003,6 +3004,63 @@ begin
   SetConnMaxTurnWorkers(0);
 end;
 
+{ D2-T3：dispatch 池有效帽分支锁定（显式直通，否则 0 自适应；行为零变，
+  建池经此单源，core 0 语义以本分支为准，后继钳核数另刀）。 }
+procedure TestDispatchPoolCapEffective;
+var
+  Cfg, Con: Integer;
+begin
+  SetConnMaxWorkers(0);
+  CheckEqual(Int64(0), Int64(DispatchPoolCapEffective),
+    'default adaptive zero passthrough');
+  { D2-T3b 建池有界：建真池断言容量上界——0 自适应即 platform_cpu_count
+    （core TThreadPool.Create(0) 上界，WorkerCount 读数为证），
+    显式 6 即 6。建池走 RegisterPool 同名单源（建池即生产路径），
+    用后 ReleasePool 释引用（SHUT 同语义）。 }
+  CheckTrue(DispatchPoolCapSnapshot(Cfg, Con), 'snapshot positive');
+  CheckEqual(Int64(0), Int64(Cfg), 'snapshot configured passthrough');
+  CheckTrue(Con > 0, 'adaptive concrete worker count bounded');
+  CheckEqual(Int64(DispatchPoolAutoWorkers), Int64(Con),
+    'adaptive equals platform cpu count');
+  CheckTrue(ServerPoolRegistry.RegisterPool('g0-dispatch-auto',
+    DispatchPoolCapEffective, plcDispatch).WorkerCount = Con,
+    'built pool bounded by snapshot');
+  ServerPoolRegistry.ReleasePool('g0-dispatch-auto');
+  SetConnMaxWorkers(6);
+  CheckEqual(Int64(6), Int64(DispatchPoolCapEffective), 'explicit held');
+  CheckTrue(DispatchPoolCapSnapshot(Cfg, Con), 'explicit snapshot positive');
+  CheckEqual(Int64(6), Int64(Cfg), 'explicit configured');
+  CheckEqual(Int64(6), Int64(Con), 'explicit concrete');
+  CheckTrue(ServerPoolRegistry.RegisterPool('g0-dispatch-six',
+    DispatchPoolCapEffective, plcDispatch).WorkerCount = 6,
+    'built pool bounded by explicit cap');
+  ServerPoolRegistry.ReleasePool('g0-dispatch-six');
+  SetConnMaxWorkers(-5);
+  CheckEqual(Int64(0), Int64(DispatchPoolCapEffective),
+    'negative restores adaptive');
+  SetConnMaxWorkers(0);
+end;
+
+{ D2-T6/T8：diag 等待键 + 一屏组合（纯构造双断言；旧 substring 保持）。 }
+procedure TestDiagWaitCombo;
+var
+  S, D, C: string;
+begin
+  S := DiagSchedLineWithWait(8, 128, 8, 24, 3, 0);
+  CheckTrue(Pos('running=8', S) > 0, 'running');
+  CheckTrue(Pos('wait=0', S) > 0, 'zero wait fast path');
+  S := DiagSchedLineWithWait(8, 128, 8, 24, 3, 210);
+  CheckTrue(Pos('wait=210', S) > 0, 'positive wait queued');
+  S := DiagSchedLine(8, 128, 8, 24, 3);
+  CheckTrue(Pos('running=8', S) > 0, 'legacy running kept');
+  CheckTrue(Pos('wait=-1', S) > 0, 'legacy wait unknown');
+  D := DiagDeliveryLine(100, 60, 10, 22, 8, 2);
+  C := DiagSchedDeliveryCombo(
+    DiagSchedLineWithWait(8, 128, 8, 24, 3, 0), D);
+  CheckTrue(Pos('sched: running=', C) > 0, 'combo has sched line');
+  CheckTrue(Pos('delivery: enq=', C) > 0, 'combo has delivery line');
+end;
+
 { L3 codeServer888 §6 kill-9 恢复谓词（P1c）：已落盘即重放（在飞亦重放，
   isReplay 去重兜底）；在飞未落盘即取消标记；排队未准入/出站余量即丢弃
   （kKillRecoveryRestoresQueue 冻结 False，门席位重建代替恢复）。 }
@@ -4844,6 +4902,8 @@ begin
   T.Test('K6.6 diag snapshot lists errors', @TestK66Snapshot);
   T.Test('D-T4 sched line shape+live', @TestD4SchedLine);
   T.Test('D-T2 turn pool cap effective', @TestTurnPoolCapEffective);
+  T.Test('D2-T3 dispatch pool cap branches', @TestDispatchPoolCapEffective);
+  T.Test('D2-T6/T8 diag wait plus combo', @TestDiagWaitCombo);
   T.Test('kill recovery predicate (L3 P1c)', @TestKillRecoveryPredicate);
   T.Test('K17 notification typed+lockstep', @TestK17NotificationTyped);
   T.Test('server token resolve edges (B124)', @TestResolveServerToken);

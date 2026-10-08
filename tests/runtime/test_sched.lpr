@@ -21,12 +21,16 @@ uses
   nextpas.core.json.value,
   nextpas.core.text.conv,
   code888.protocol,
+  code888.protocol.types,
+  code888.session,
   code888.version,
   code888.tools,
   code888.tools.registry,
   code888.tools.flock,
   code888.runtime.pool,
   code888.runtime.sched,
+  code888.runtime.turn,
+  code888.server.diag,
   code888.runtime.turn.filelane;
 
 var
@@ -265,7 +269,9 @@ begin
   CheckEqual(Ord(sdRun),
     Ord(SchedExecAdmit(4, 16, 2, 0, 0, Ram2G)), 'bare zero keeps count caps');
   R := SchedExecAdmitReason(4, 16, 2, 0, 512, Ram2G);
-  CheckTrue(Pos('sched exec shed:', R) = 1, 'refusal prefix stable');
+  { D2-T7：统一前缀在前，旧 `sched exec shed:` 文面保留在后。 }
+  CheckTrue(Pos('code=-32002', R) > 0, 'unified code first');
+  CheckTrue(Pos('sched exec shed:', R) > 0, 'refusal face kept');
   CheckTrue(Pos('running=2', R) > 0, 'refusal carries running');
   CheckTrue(Pos('queued=0', R) > 0, 'refusal carries queued');
   CheckTrue(Pos('ram=2048MB', R) > 0, 'refusal carries ram');
@@ -684,8 +690,11 @@ var
   I: Integer;
   Ch, Want: TSchedChannel;
 begin
-  { 注册表真身 × 映射函数：side/名例外决定通道，class 只做回落。
-    任一工具标错 side 即此处转红（路由错误，不是映射错误）。 }
+  { D2-T4b 去循环：期望 Want 来自注册表显式 Lane 字段（人工 truth），
+    实际 Ch 来自 SchedChannelOfSpec（显式优先 truth 翻译）。任一工具
+    未声明即 tlInherit（断言先钉死全量声明，无声明即红），错标即翻译
+    分歧红——启发函数不再参与任何一端。未知工具 fail-closed 另见
+    TestUnknownToolFailClosed。 }
   ClearTools;
   try
     CheckTrue(RegisterPhase3Tools, 'phase3 registered');
@@ -693,23 +702,9 @@ begin
     CheckTrue(Length(Specs) > 10, 'table non-trivial');
     for I := 0 to High(Specs) do
     begin
-      Ch := SchedChannelOf(Specs[I].Name, Specs[I].Class_,
-        Specs[I].SideEffect);
-      case Specs[I].SideEffect of
-        seFilesystem: Want := scFile;
-        seProcess:
-          if LowerCase(Trim(Specs[I].Name)) = 'run_agent' then
-            Want := scAgent
-          else
-            Want := scExec;
-        seNetwork:
-          if LowerCase(Trim(Specs[I].Name)) = 'image_generate' then
-            Want := scMedia
-          else
-            Want := scNet;
-      else
-        Want := scMeta;
-      end;
+      CheckTrue(Specs[I].Lane <> tlInherit, 'lane declared: ' + Specs[I].Name);
+      Want := ToolLaneToChannel(Specs[I].Lane);
+      Ch := SchedChannelOfSpec(Specs[I]);
       CheckEqual(Ord(Want), Ord(Ch), 'channel of ' + Specs[I].Name);
       CheckTrue(Ch in [scAgent, scFile, scExec, scNet, scMedia, scMeta],
         'never turn lane for tools: ' + Specs[I].Name);
@@ -1067,6 +1062,459 @@ begin
   end;
 end;
 
+{ ── D2 残留收口：单占位 + 共享预算 + 归因 + 活帽 + 等待 + 拒因 + 缺口 ── }
+
+procedure TestExecSingleSeat;
+var
+  G: TSchedGate;
+  Lane: TTurnFileLane;
+  Call: TToolCall;
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Part: TPart;
+  Ch: TSchedChannel;
+  Refusal, Reason: string;
+  R, Q, P: Integer;
+  EmptyLane: TTurnFileLane;
+begin
+  { 一调用一席位：Exec 经 filelane 占 scExec 后窄槽跳过二次占位。
+    判定单源 ExecLaneAlreadyHeld，turn 主路与本门测同调它。 }
+  ClearTools;
+  try
+    CheckTrue(RegisterPhase3Tools, 'phase3 registered');
+    CheckTrue(RegistryFindSpec('Exec', Spec), 'exec spec resolves');
+    G := TSchedGate.Create(DefaultSchedLimits);
+    try
+      CheckTrue(TryJsonParse('{}', Doc) and Assigned(Doc), 'input parses');
+      Call := MakeToolCall('c-exec-single', 'Exec', '{}', tsPending);
+      CheckTrue(FileLaneAcquire(Lane, Call, Spec, Doc.Root, G, nil,
+        nil, nil, nil, Part, Ch, Refusal), 'exec admitted idle');
+      CheckEqual(Ord(scExec), Ord(Ch), 'exec lane');
+      CheckTrue(ExecLaneAlreadyHeld(Lane), 'filelane already holds exec');
+      G.SnapshotChannel(scExec, R, Q, P);
+      CheckEqual(Int64(1), Int64(R), 'exactly one exec seat, not two');
+      CheckEqual(Int64(0), Int64(Q), 'no queue residue');
+      FileLaneRelease(Lane, G, nil);
+      G.SnapshotChannel(scExec, R, Q, P);
+      CheckEqual(Int64(0), Int64(R), 'exec drained');
+      CheckEqual(Int64(0), Int64(G.UnbalancedCount), 'no imbalance');
+      { 非 exec 通道不触发跳过：ReadFile lane 非 exec。 }
+      CheckTrue(RegistryFindSpec('ReadFile', Spec), 'read spec resolves');
+      CheckTrue(TryJsonParse('{"path":"/tmp/d2-single-nopath.txt"}', Doc) and
+        Assigned(Doc), 'read input parses');
+      Call := MakeToolCall('c-read-single', 'ReadFile', '{}', tsPending);
+      CheckTrue(FileLaneAcquire(Lane, Call, Spec, Doc.Root, G, nil,
+        nil, nil, nil, Part, Ch, Refusal), 'read admitted idle');
+      CheckEqual(Ord(scFile), Ord(Ch), 'read lane file');
+      CheckFalse(ExecLaneAlreadyHeld(Lane), 'file lane is not exec-held');
+      FileLaneRelease(Lane, G, nil);
+      { 空 lane 永不触发。 }
+      EmptyLane := Default(TTurnFileLane);
+      CheckFalse(ExecLaneAlreadyHeld(EmptyLane), 'empty lane not held');
+      CheckEqual(Ord(sdRun), Ord(G.TryEnter(scExec, 1, Reason)), 'sanity seat');
+      G.Leave(scExec, 1);
+    finally
+      G.Free;
+    end;
+  finally
+    ClearTools;
+  end;
+end;
+
+procedure TestNilGatePassthrough;
+var
+  Lane: TTurnFileLane;
+  Call: TToolCall;
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Part: TPart;
+  Ch: TSchedChannel;
+  Refusal: string;
+begin
+  { stub 宿主门=nil：纯判定守旧 + 跳过占位，直通成功，不持席位。 }
+  ClearTools;
+  try
+    CheckTrue(RegisterPhase3Tools, 'phase3 registered');
+    CheckTrue(RegistryFindSpec('Exec', Spec), 'exec spec resolves');
+    CheckTrue(TryJsonParse('{}', Doc) and Assigned(Doc), 'input parses');
+    Call := MakeToolCall('c-exec-nil', 'Exec', '{}', tsPending);
+    CheckTrue(FileLaneAcquire(Lane, Call, Spec, Doc.Root, nil, nil,
+      nil, nil, nil, Part, Ch, Refusal), 'nil gate passes through');
+    CheckEqual(Ord(scExec), Ord(Ch), 'channel still resolved');
+    CheckEqual('', Refusal, 'no refusal');
+    CheckFalse(Lane.GateHeld, 'no seat held without gate');
+    CheckFalse(ExecLaneAlreadyHeld(Lane), 'nil lane not exec-held');
+  finally
+    ClearTools;
+  end;
+end;
+
+procedure TestFileLaneBudgetLeft;
+begin
+  { 剩余预算纯函数：总额扣减已耗，负值钳零。 }
+  CheckEqual(Int64(5000), FileLaneBudgetLeft(30000, 25000), 'remain subtracts');
+  CheckEqual(Int64(0), FileLaneBudgetLeft(30000, 30000), 'exact zero');
+  CheckEqual(Int64(0), FileLaneBudgetLeft(30000, 45000), 'overrun clamps zero');
+  CheckEqual(Int64(0), FileLaneBudgetLeft(0, 0), 'zero budget zero');
+end;
+
+procedure TestFileLaneBudgetExpiry;
+var
+  G: TSchedGate;
+  L: TSchedLimits;
+  Lane: TTurnFileLane;
+  Call: TToolCall;
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Part: TPart;
+  Ch: TSchedChannel;
+  Refusal, Reason: string;
+begin
+  { 小预算可注入口：占满门 + 150ms 预算即超时具名拒绝，总耗时有界，
+    等待毫秒回填 lane（供 sched_shed 审计），无 worker 钉死。 }
+  ClearTools;
+  try
+    CheckTrue(RegisterPhase3Tools, 'phase3 registered');
+    CheckTrue(RegistryFindSpec('Exec', Spec), 'exec spec resolves');
+    L := DefaultSchedLimits;
+    G := TSchedGate.Create(L);
+    try
+      CheckTrue(TryJsonParse('{}', Doc) and Assigned(Doc), 'input parses');
+      Call := MakeToolCall('c-exec-budget', 'Exec', '{}', tsPending);
+      CheckEqual(Ord(sdRun), Ord(G.TryEnter(scExec, 4, Reason)), 'fill exec');
+      CheckFalse(FileLaneAcquireBudget(Lane, Call, Spec, Doc.Root, G, nil,
+        nil, nil, nil, 150, Part, Ch, Refusal), 'budget expiry refuses');
+      CheckEqual(Ord(scExec), Ord(Ch), 'channel still exec');
+      CheckTrue(Pos('timeout', Refusal) > 0, 'timeout named');
+      CheckTrue(Lane.GateWaitMs >= 100, 'lane wait measured');
+      CheckTrue(Lane.GateWaitMs < 5000, 'lane wait bounded by budget');
+      CheckFalse(Part.ToolResult.Ok, 'error part');
+      G.Leave(scExec, 4);
+      { 空闲 + 零预算即放行（快径不等待）。 }
+      CheckTrue(FileLaneAcquireBudget(Lane, Call, Spec, Doc.Root, G, nil,
+        nil, nil, nil, 0, Part, Ch, Refusal), 'idle zero budget runs');
+      CheckEqual(Int64(0), Lane.GateWaitMs, 'fast path zero wait');
+      FileLaneRelease(Lane, G, nil);
+    finally
+      G.Free;
+    end;
+  finally
+    ClearTools;
+  end;
+end;
+
+function ShedWaitOf(const ASess: TSession; out AFound: Boolean): Int64;
+var
+  I: Integer;
+  Ev: TEvent;
+  P: string;
+  J: Int64;
+begin
+  Result := -1;
+  AFound := False;
+  for I := 0 to ASess.EventCount - 1 do
+  begin
+    Ev := ASess.GetEvent(I);
+    if Ev.Kind <> EK_SCHED_SHED then
+      Continue;
+    AFound := True;
+    P := string(Ev.Payload);
+    J := Pos('"waitMs":', P);
+    if J <= 0 then
+      Exit(-1);
+    Delete(P, 1, J + 8);
+    J := 1;
+    while (J <= Length(P)) and (P[J] in ['0'..'9']) do
+      Inc(J);
+    Result := StrToInt64Def(Copy(P, 1, J - 1), -1);
+    Exit;
+  end;
+end;
+
+{ G0-4b：EK_SCHED 载荷 wait 双面（payload 零/正 + diag 零/正）。
+  真路径：FileLaneAcquire(Budget) 真拒绝（真门真计时）→ 门真快照 →
+  共源 BuildSchedShedPayload（生产 AppendSchedShed 同调）→ 会话真事件 →
+  断言 EK_SCHED 载荷 waitMs + diag 同值。平行拷贝已删（EmitSchedShedForTest
+  不存在）；快径段 builder 直断 `"waitMs":0`。 }
+procedure TestSchedShedWaitFaces;
+var
+  G: TSchedGate;
+  L: TSchedLimits;
+  Lane: TTurnFileLane;
+  Call: TToolCall;
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Part: TPart;
+  Ch: TSchedChannel;
+  Refusal, Reason: string;
+  Sess: TSession;
+  Ev: TEvent;
+  Payload: string;
+  Found: Boolean;
+  R, Q, P: Integer;
+  W: Int64;
+begin  ClearTools;
+  try
+    CheckTrue(RegisterPhase3Tools, 'phase3 registered');
+    CheckTrue(RegistryFindSpec('Exec', Spec), 'exec spec resolves');
+    CheckTrue(TryJsonParse('{}', Doc) and Assigned(Doc), 'input parses');
+    Sess := TSession.Create('sched-wait-faces');
+    try
+      L := DefaultSchedLimits;
+      G := TSchedGate.Create(L);
+      try
+        Call := MakeToolCall('c-wait-zero', 'Exec', '{}', tsPending);
+        CheckTrue(FileLaneAcquire(Lane, Call, Spec, Doc.Root, G, nil,
+          nil, nil, nil, Part, Ch, Refusal), 'idle runs');
+        CheckEqual(Int64(0), Lane.GateWaitMs, 'lane zero fast');
+        { 快径：共源 builder 零面 + diag 零面（无 shed 事件可落，快径不审计）。 }
+        Payload := BuildSchedShedPayload(Ch, '', 0, 0, 0, Lane.GateWaitMs);
+        CheckTrue(Pos('"waitMs":0', Payload) > 0, 'builder zero face');
+        CheckFalse(ShedWaitOf(Sess, Found) >= 0, 'no shed on fast path');
+        CheckTrue(Pos('wait=0',
+          DiagSchedLineWithWait(0, 0, 4, 16, 0, Lane.GateWaitMs)) > 0,
+          'diag zero face');
+        FileLaneRelease(Lane, G, nil);
+        { 排队段：占满 exec 后预算超时真拒绝 → 门真快照 → 共源 builder →
+          会话真事件 → 断言 payload waitMs>0 且等于 Lane 实测 + diag 同值。 }
+        CheckEqual(Ord(sdRun), Ord(G.TryEnter(scExec, 4, Reason)), 'fill exec');
+        Call := MakeToolCall('c-wait-queued', 'Exec', '{}', tsPending);
+        CheckFalse(FileLaneAcquireBudget(Lane, Call, Spec, Doc.Root, G,
+          nil, nil, nil, nil, 150, Part, Ch, Refusal), 'queued refuses');
+        CheckTrue(Lane.GateWaitMs >= 100, 'lane wait positive');
+        G.SnapshotChannel(Ch, R, Q, P);
+        Payload := BuildSchedShedPayload(Ch, Refusal, R, Q, P, Lane.GateWaitMs);
+        Ev := MakeEvent(Sess.NextId('ev'), 't-shed', 'runtime',
+          EK_SCHED_SHED, TOwnedJson(Payload));
+        Sess.AppendEvent(Ev);
+        W := ShedWaitOf(Sess, Found);
+        CheckTrue(Found, 'shed audited');
+        CheckTrue(W > 0, 'payload wait positive');
+        CheckEqual(Lane.GateWaitMs, W, 'payload mirrors lane');
+        CheckTrue(Pos('"running":4', Payload) > 0, 'payload carries live snapshot');
+        CheckTrue(Pos('wait=' + IntToStr(W),
+          DiagSchedLineWithWait(R, Q, 4, 16, 0, Lane.GateWaitMs)) > 0,
+          'diag positive face');
+        G.Leave(scExec, 4);
+      finally
+        G.Free;
+      end;
+    finally
+      Sess.Free;
+    end;
+  finally
+    ClearTools;
+  end;
+end;
+
+procedure TestTurnShedAttributedToGlobal;
+var
+  L: TSchedLimits;
+  R: string;
+begin
+  { 工具洪泛占满全局时 turn 提交 shed 归因全局而非 turn 通道：
+    判定序全局优先，拒因含 global，统一前缀带码。 }
+  L := DefaultSchedLimits;
+  CheckEqual(Ord(sdQueue),
+    Ord(SchedDecide(L, scTurn, 16, 0, 0, 0, False)), 'global full queues turn');
+  CheckEqual(Ord(sdReject),
+    Ord(SchedDecide(L, scTurn, 16, 144, 0, 0, False)), 'global queued full rejects turn');
+  R := SchedRejectReason(L, scTurn, 16, 144, 0, 0, False);
+  CheckTrue(Pos('global', R) > 0, 'attributed to global, not turn lane');
+  CheckTrue(Pos('code=-32002', R) > 0, 'unified code');
+  CheckTrue(Pos('channel=turn', R) > 0, 'channel still turn');
+end;
+
+procedure TestUnknownToolFailClosed;
+var
+  Spec: TToolSpec;
+begin
+  { 未知工具 fail-closed 落 file 桶，不抛不旁路。真身路径
+    SchedChannelOfSpec 同值（tlInherit 回落启发，落 file 不变）。 }
+  CheckEqual(Ord(scFile),
+    Ord(SchedChannelOf('NoSuchToolXYZ', pcRead, seFilesystem)), 'unknown falls to file');
+  CheckEqual(Ord(scFile),
+    Ord(SchedChannelOf('', pcRead, seFilesystem)), 'empty falls to file');
+  FillChar(Spec, SizeOf(Spec), 0);
+  Spec.Name := 'NoSuchToolXYZ';
+  Spec.Class_ := pcRead;
+  Spec.SideEffect := seFilesystem;
+  Spec.Lane := tlInherit;
+  CheckEqual(Ord(scFile), Ord(SchedChannelOfSpec(Spec)), 'spec path falls to file');
+end;
+
+procedure TestLiveCapsFollowGate;
+var
+  L: TSchedLimits;
+  G: TSchedGate;
+begin
+  { 活帽跟随 SetLimits，无需重建门（D2-T6 消费前提）。 }
+  L := DefaultSchedLimits;
+  G := TSchedGate.Create(L);
+  try
+    CheckEqual(Int64(4), Int64(G.RunningCap(scExec)), 'exec default 4');
+    L.ExecCaps.MaxRunning := 2;
+    L.ExecCaps.MaxQueued := 5;
+    G.SetLimits(L);
+    CheckEqual(Int64(2), Int64(G.RunningCap(scExec)), 'live running follows');
+    CheckEqual(Int64(5), Int64(G.QueuedCap(scExec)), 'live queued follows');
+  finally
+    G.Free;
+  end;
+end;
+
+procedure TestLastWaitMirrorsEnter;
+var
+  G: TSchedGate;
+  Reason: string;
+  D: TSchedDecision;
+  WaitMs: Int64;
+begin
+  { LastWaitMs 与 EnterTimed 实测镜像：快径 0，排队超时正值。 }
+  G := TSchedGate.Create(DefaultSchedLimits);
+  try
+    CheckEqual(Int64(0), G.LastWaitMs, 'initial zero');
+    D := G.EnterTimed(scAgent, 1, 5000, nil, Reason, WaitMs);
+    CheckEqual(Ord(sdRun), Ord(D), 'idle runs');
+    CheckTrue(WaitMs < 2000, 'fast wait near zero');
+    CheckEqual(Int64(0), G.LastWaitMs, 'fast last wait zero');
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scAgent, 7, Reason)), 'fill agent');
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scFile, 8, Reason)), 'fill global');
+    D := G.EnterTimed(scFile, 1, 200, nil, Reason, WaitMs);
+    CheckEqual(Ord(sdReject), Ord(D), 'timeout rejects');
+    CheckTrue(WaitMs >= 100, 'timed wait positive');
+    CheckTrue(G.LastWaitMs >= 100, 'gate last wait positive');
+    G.Leave(scAgent, 8);
+    G.Leave(scFile, 8);
+  finally
+    G.Free;
+  end;
+end;
+
+procedure TestRefusalPrefixStable;
+var
+  L: TSchedLimits;
+  R: string;
+begin
+  { 统一拒因前缀：四通道 + 全局 + exec 预算超限，全带码与源，旧文面保留。 }
+  L := DefaultSchedLimits;
+  R := SchedRejectReason(L, scAgent, 0, 0, 8, 48, False);
+  CheckTrue(Pos('code=-32002', R) > 0, 'agent code');
+  CheckTrue(Pos('retryable=true', R) > 0, 'agent retryable');
+  CheckTrue(Pos('source=local-d37', R) > 0, 'agent source');
+  CheckTrue(Pos('channel=agent', R) > 0, 'agent channel');
+  R := SchedRejectReason(L, scFile, 16, 144, 0, 0, False);
+  CheckTrue(Pos('channel=file', R) > 0, 'file channel');
+  CheckTrue(Pos('global', R) > 0, 'global reason kept');
+  R := SchedRejectReason(L, scMedia, 0, 0, 2, 8, False);
+  CheckTrue(Pos('channel=media', R) > 0, 'media channel');
+  CheckTrue(Pos('media', R) > 0, 'media named');
+  R := SchedExecAdmitReason(4, 16, 3, 0, 512,
+    Int64(8192) * 1048576);
+  CheckTrue(R = '', 'budget fit no refusal');
+  R := SchedExecAdmitReason(4, 16, 64, 0, 512,
+    Int64(1024) * 1048576);
+  CheckTrue(Pos('code=-32002', R) > 0, 'exec over-budget code');
+  CheckTrue(Pos('channel=exec', R) > 0, 'exec channel');
+  CheckTrue(Pos('sched exec shed:', R) > 0, 'exec legacy face kept');
+end;
+
+procedure TestGateSwitchIsolation;
+var
+  G1, G2: TSchedGate;
+  Reason: string;
+  R1, Q1, P1, R2, Q2, P2: Integer;
+begin
+  { 换门不串扰：旧门席位仍在旧门，新门零位；归还旧门即空。 }
+  G1 := TSchedGate.Create(DefaultSchedLimits);
+  G2 := TSchedGate.Create(DefaultSchedLimits);
+  try
+    CheckEqual(Ord(sdRun), Ord(G1.TryEnter(scAgent, 1, Reason)), 'seat on old gate');
+    G1.SnapshotChannel(scAgent, R1, Q1, P1);
+    G2.SnapshotChannel(scAgent, R2, Q2, P2);
+    CheckEqual(Int64(1), Int64(R1), 'old gate holds');
+    CheckEqual(Int64(0), Int64(R2), 'new gate untouched');
+    G1.Leave(scAgent, 1);
+    G1.SnapshotChannel(scAgent, R1, Q1, P1);
+    CheckEqual(Int64(0), Int64(R1), 'old gate drained');
+    CheckEqual(Int64(0), Int64(Q1), 'no queue residue');
+  finally
+    G1.Free;
+    G2.Free;
+  end;
+end;
+
+procedure TestDoubleLeaveCounted;
+var
+  G: TSchedGate;
+  Reason: string;
+  R, Q, P: Integer;
+begin
+  { 双释不抛但计数：生产钳制保持，失衡可见，drain 后旧行为零残留。 }
+  G := TSchedGate.Create(DefaultSchedLimits);
+  try
+    CheckEqual(Int64(0), Int64(G.UnbalancedCount), 'initial balanced');
+    G.Leave(scFile, 1);
+    CheckEqual(Int64(1), Int64(G.UnbalancedCount), 'idle leave counted');
+    G.SnapshotChannel(scFile, R, Q, P);
+    CheckEqual(Int64(0), Int64(R), 'still clamped zero');
+    CheckEqual(Ord(sdRun), Ord(G.TryEnter(scFile, 1, Reason)), 'seat');
+    G.Leave(scFile, 1);
+    G.Leave(scFile, 1);
+    CheckEqual(Int64(2), Int64(G.UnbalancedCount), 'second double counted');
+    G.SnapshotChannel(scFile, R, Q, P);
+    CheckEqual(Int64(0), Int64(R), 'drained');
+    CheckEqual(Int64(0), Int64(Q), 'no queue');
+  finally
+    G.Free;
+  end;
+end;
+
+procedure TestNoPathZeroLock;
+var
+  G: TSchedGate;
+  Tbl: TPathLockTable;
+  Lane: TTurnFileLane;
+  Call: TToolCall;
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Part: TPart;
+  Ch: TSchedChannel;
+  Refusal: string;
+  E, W: Integer;
+begin
+  { 無路径工具只走通道位：Exec 无 path 提取，路径表零条目。 }
+  ClearTools;
+  try
+    CheckTrue(RegisterPhase3Tools, 'phase3 registered');
+    CheckTrue(RegistryFindSpec('Exec', Spec), 'exec spec resolves');
+    G := TSchedGate.Create(DefaultSchedLimits);
+    Tbl := TPathLockTable.Create;
+    try
+      CheckTrue(TryJsonParse('{}', Doc) and Assigned(Doc), 'input parses');
+      Call := MakeToolCall('c-exec-nopath', 'Exec', '{}', tsPending);
+      CheckTrue(FileLaneAcquire(Lane, Call, Spec, Doc.Root, G, Tbl,
+        nil, nil, nil, Part, Ch, Refusal), 'exec admitted');
+      CheckEqual('', Lane.PathHeld, 'no path held');
+      Tbl.Snapshot(E, W);
+      CheckEqual(Int64(0), Int64(E), 'zero path entries');
+      CheckEqual(Int64(0), Int64(W), 'zero path waiters');
+      FileLaneRelease(Lane, G, Tbl);
+    finally
+      Tbl.Free;
+      G.Free;
+    end;
+  finally
+    ClearTools;
+  end;
+end;
+
+procedure TestBudgetConstantFrozen;
+begin
+  { 30s 总预算常量钉死：改值即红，filelane/turn/agent 三路同源。 }
+  CheckEqual(Int64(30000), Int64(kSchedTurnEnterTimeoutMs), 'shared budget 30s');
+end;
+
 begin
   T := TTestSuite.Create('sched');
   T.Test('defaults frozen', @TestDefaults);
@@ -1099,7 +1547,7 @@ begin
   T.Test('pool registry length class frozen', @TestPoolRegistryLengthClassFrozen);
   T.Test('pool snap three metrics', @TestPoolSnapThreeMetrics);
   T.Test('pool registry edge guards', @TestPoolRegistryEdgeGuards);
-  T.Test('tool table maps all sides (D-T1)', @TestToolTableMapsAllSides);
+  T.Test('tool table maps all sides (D-T1/D2-T4b)', @TestToolTableMapsAllSides);
   T.Test('filelane exec uses exec lane (D-T1)', @TestFileLaneExecUsesExecLane);
   T.Test('filelane gate full refuses (D-T1)', @TestFileLaneGateFullRefuses);
   T.Test('filelane path refusal returns seat (D-T1)', @TestFileLanePathRefusalReturnsSeat);
@@ -1110,6 +1558,20 @@ begin
   T.Test('live caps pair (Q-T5)', @TestLiveCapsPair);
   T.Test('sched pool snapshot all (Q-T5)', @TestSchedPoolSnapshotAll);
   T.Test('net media lane contention (Q-T5)', @TestNetMediaLaneContention);
+  T.Test('exec single seat (D2-T1)', @TestExecSingleSeat);
+  T.Test('nil gate passthrough (D2-T1)', @TestNilGatePassthrough);
+  T.Test('filelane budget left pure (D2-T2)', @TestFileLaneBudgetLeft);
+  T.Test('filelane budget expiry bounded (D2-T2)', @TestFileLaneBudgetExpiry);
+  T.Test('sched shed wait faces (G0-4)', @TestSchedShedWaitFaces);
+  T.Test('turn shed attributed to global (D2-T3)', @TestTurnShedAttributedToGlobal);
+  T.Test('unknown tool fail-closed (D2-T4)', @TestUnknownToolFailClosed);
+  T.Test('live caps follow gate (D2-T6)', @TestLiveCapsFollowGate);
+  T.Test('last wait mirrors enter (D2-T6)', @TestLastWaitMirrorsEnter);
+  T.Test('refusal prefix stable (D2-T7)', @TestRefusalPrefixStable);
+  T.Test('gate switch isolation (D2-T8)', @TestGateSwitchIsolation);
+  T.Test('double leave counted (D2-T8)', @TestDoubleLeaveCounted);
+  T.Test('no path zero lock (D2-T8)', @TestNoPathZeroLock);
+  T.Test('budget constant frozen (D2-T8)', @TestBudgetConstantFrozen);
   if not T.Run then
     Halt(1);
 end.

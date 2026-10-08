@@ -322,8 +322,8 @@
 | 错误处理 | TC-ERR | 5 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 5 | P1 |
-| 路径锁 | TC-FLOCK | 6 | P0 |
-| **合计** | — | **49** | — |
+| 路径锁 | TC-FLOCK | 7 | P0 |
+| **合计** | — | **50** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
@@ -344,7 +344,7 @@
 | **D25** 目录名与 class；Phase3 必达集（GitDiff 显式占位） | TC-FUNC/DOMAIN 与 ReadFile/Git*/Write/Exec |
 | **D6** Read 并行；Write/Exec/Net/Meta 串行 | TC-EDGE-006/007, TC-DOMAIN-002 |
 | **D2** Exec 受控例外 | TC-INV-003, TC-EDGE-008 |
-| CONTRACT §6.1 E3 路径锁 | TC-FLOCK-001..006（test_tools：模式/读共享/写独占/写优先/取消超时/规范化） |
+| CONTRACT §6.1 E3 路径锁 | TC-FLOCK-001..007（test_tools：模式/读共享/写独占/写优先/取消超时/规范化/清槽复用；实现态 241 用例，实测 241/0/0） |
 
 ### 路径锁门测（tests/tools/test_tools.lpr，E3）
 
@@ -356,6 +356,7 @@
 | TC-FLOCK-004 write priority | 写等待期间新读不兼容；排空后写持有 |
 | TC-FLOCK-005 cancel timeout | 已取消/60ms 超时具名拒绝 |
 | TC-FLOCK-006 normalize | 尾斜杠与空白规范化（+ T3：`a/../b`、`./x` 归一） |
+| TC-FLOCK-007 slot reuse (D2-T9) | release 清槽后建表复用空槽：50 次同路径 + 20 次双路径交替后条目数不增长、无等待者残留 |
 
 ### 跨平台门测（tests/tools/test_tools.lpr，T3–T8，2026-10-01）
 

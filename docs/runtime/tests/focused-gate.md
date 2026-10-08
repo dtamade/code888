@@ -233,6 +233,20 @@
 | TC-SCHED-039 live caps pair (Q-T5) | `RunningCap/QueuedCap` 同锁同源配对读 |
 | TC-SCHED-040 sched pool snapshot all (Q-T5) | 门快照 + 通道快照 + 注册表一屏聚合；nil 即零值无抛 |
 | TC-SCHED-041 net media lane contention (Q-T5) | net/media 通道争用排队/拒绝具名 |
+| TC-SCHED-042 exec single seat (D2-T1) | Exec 经 filelane 占 scExec 后窄槽跳过二次占位，一调用一席位 |
+| TC-SCHED-043 nil gate passthrough (D2-T1) | stub 门=nil 纯检直通，不持席位 |
+| TC-SCHED-044 filelane budget left pure (D2-T2) | 剩余预算 max(0,total-elapsed) 纯函数 |
+| TC-SCHED-045 filelane budget expiry bounded (D2-T2) | 小预算超时具名拒绝，lane 等待有界回填 |
+| TC-SCHED-046 turn shed attributed to global (D2-T3) | 工具占满全局时 turn shed 归因 global，统一前缀带码 |
+| TC-SCHED-047 unknown tool fail-closed (D2-T4) | 未知工具落 file 桶，不抛不旁路 |
+| TC-SCHED-048 live caps follow gate (D2-T6) | `SetLimits` 后活帽跟随，无需重建门 |
+| TC-SCHED-049 last wait mirrors enter (D2-T6) | 快径 0，排队超时正值，门读数与 `EnterTimed` 镜像 |
+| TC-SCHED-050 refusal prefix stable (D2-T7) | 四通道 + 全局 + exec 超限统一前缀带码与源，旧文面保留 |
+| TC-SCHED-051 gate switch isolation (D2-T8) | 换门不串扰，旧门归还即空 |
+| TC-SCHED-052 double leave counted (D2-T8) | 双释不抛但计数，drain 后旧行为零残留 |
+| TC-SCHED-053 no path zero lock (D2-T8) | 無路径工具只走通道位，路径表零条目 |
+| TC-SCHED-054 budget constant frozen (D2-T8) | 30s 总预算常量钉死，三路同源 |
+| TC-SCHED-055 sched shed wait faces (G0-4) | EK_SCHED 载荷 wait 零/正 + diag wait 零/正，同源 Lane.GateWaitMs |
 | TC-JOB-GATE-001 gate slot | 后台启动占 1 席位；WaitJob 落轨后归零 |
 | TC-JOB-GATE-002 gate full rejects | 门满具名 agent 拒绝 |
 | TC-JOB-GATE-003 table and gate distinct | 表满与门满两道独立拒绝（表优先 job table full） |
@@ -347,8 +361,8 @@
 | 错误处理 | TC-ERR | 4 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| 调度策略 | TC-SCHED | 41 | P0 |
-| **合计** | — | **78** | — |
+| 调度策略 | TC-SCHED | 55 | P0 |
+| **合计** | — | **92** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
@@ -377,6 +391,7 @@
 | CONTRACT §3.8 目标8池单源 | TC-SCHED-026..030（test_sched：注册表单源/同名重建/长度冻结/三指标/边缘守卫） |
 | CONTRACT §3.8.1 D 章 T1/T2/T8 | TC-SCHED-031..038（test_sched：全表映射/exec 占位/门满拒绝/路径归还 + 池帽单源 + 钳制/计时/tombstone） |
 | CONTRACT §3.8 Q-T5 活帽/聚合 | TC-SCHED-039..041（test_sched：活帽配对/一屏聚合/net-media 竞争） |
+| CONTRACT §3.8 D2 残留收口 | TC-SCHED-042..054（test_sched：单占位/nil 门/预算纯面/预算超时/饥饿归因/未知回落/活帽跟随/等待镜像/拒因前缀/换门隔离/双释计数/零路径锁/预算冻结） + TC-SCHED-055（G0-4 shed 等待双面） |
 | CONTRACT §3.8 E2 后台接线 | TC-JOB-GATE-001..004（test_jobs：占位落轨释/门满具名/表门两道/双注册表共享门） |
 | CONTRACT §3.8 E3 文件 lane | TC-JOB-GATE-005（test_jobs：turn 双门贯通读+双席位归零） |
 

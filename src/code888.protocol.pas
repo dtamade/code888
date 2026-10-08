@@ -31,6 +31,7 @@ type
   TErrorStage = code888.protocol.types.TErrorStage;
   TSideEffect = code888.protocol.types.TSideEffect;
   TPermissionClass = code888.protocol.types.TPermissionClass;
+  TToolLane = code888.protocol.types.TToolLane;
   TTurnCancelPreference = code888.protocol.types.TTurnCancelPreference;
   TCompactKnobs = code888.protocol.types.TCompactKnobs;
   TToolExposure = code888.protocol.types.TToolExposure;

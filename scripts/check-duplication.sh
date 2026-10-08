@@ -342,6 +342,21 @@ if grep -q "GPool := ThreadPool(GTurnMaxWorkers)" "$SRC/code888.server.daemon.pa
   echo "DRIFT: code888.server.daemon.pas turn 池直取注入值（须经 TurnPoolCapEffective）"
   fail=1
 fi
+# D2-T5a. 空设备名单源（tools.base IsDevNullName 唯一出处；
+# patch.IsDevNull 委托 base，flock 叶保持内联等价）。
+if ! grep -q "function IsDevNullName" "$SRC/code888.tools.base.pas"; then
+  echo "DRIFT: code888.tools.base.pas 空设备名单源 IsDevNullName 缺失（D2-T5）"
+  fail=1
+fi
+if ! grep -q "IsDevNullName(APath)" "$SRC/code888.tools.patch.pas"; then
+  echo "DRIFT: code888.tools.patch.pas IsDevNull 未委托 base 单源（D2-T5）"
+  fail=1
+fi
+# D2-T5b. -32002 wire 单源（rpc 常量唯一出处；schema 取常量，不写字面量）。
+if ! grep -q "JSONRPC_SERVER_BUSY" "$SRC/code888.server.schema.pas"; then
+  echo "DRIFT: code888.server.schema.pas -32002 未取引常量单源（D2-T5）"
+  fail=1
+fi
 
 # 15. M14-L6 F-G/F-B/F-F/F-E 单源冻结（CPU 合并 + OOM 阈值 + 键派生 + 拒因 + 熔断文面）
 # F-G：cpu*1000 收紧字面唯一出处 tools.exec（ExecTimeoutCpuMin owner）；

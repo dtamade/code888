@@ -72,6 +72,11 @@ type
   TErrorStage = (esInferring, esAuthorizing, esExecuting);
   TSideEffect = (seNone, seFilesystem, seProcess, seNetwork, seSessionMeta);
   TPermissionClass = (pcPure, pcRead, pcWrite, pcExec, pcNet, pcMeta);
+
+  { D2-T4b：工具 lane 显式声明（protocol 层枚举，调度层 TSchedChannel
+    经 ToolLaneToChannel 1:1 翻译；枚举分置避免 protocol→runtime
+    依赖倒置，翻译函数单源在 sched）。 }
+  TToolLane = (tlInherit, tlAgent, tlFile, tlExec, tlNet, tlMedia, tlMeta);
   { Wave 2 刀 8：取消三态偏好（对照 grok turn.rs；默认 AlwaysStop=现行语义） }
   TTurnCancelPreference = (cpAlwaysStop, cpAlwaysContinue, cpAsk);
   { Wave 3 刀 9：预算化压缩旋钮（对照 opencode compaction；跨面共享词表） }
@@ -130,6 +135,12 @@ type
     SideEffect: TSideEffect;
     Exposure: TToolExposure;  { S6: 默认 teDirect }
     Capabilities: TToolCapabilities;  { S8: 默认 DefaultToolCapabilities }
+    { D2-T4b（2026-10-08）：注册表显式 lane。tlInherit=未声明，
+      调度经 SchedChannelOf 启发回落（零行为变化）；其余值=人工 truth，
+      调度经 SchedChannelOfSpec 优先采用。记录零初始化即 tlInherit，
+      MakeToolSpec 系逐字段赋值，旧构造语义不变；非 wire 字段，
+      LLM 规格序列化只读 Name/Description/Input。 }
+    Lane: TToolLane;
   end;
 
   TToolSpecArray = array of TToolSpec;

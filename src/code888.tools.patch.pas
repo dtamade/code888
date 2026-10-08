@@ -103,9 +103,9 @@ end;
 
 function IsDevNull(const APath: string): Boolean;
 begin
-  { T8 单源（含 Windows NUL 空设备；大小写不敏感，fail-closed 保持）。 }
-  Result := (APath = '/dev/null') or (APath = 'dev/null') or
-    (LowerCase(Trim(APath)) = 'nul');
+  { T8 单源（含 Windows NUL 空设备；大小写不敏感，fail-closed 保持）。
+    D2-T5：委托 tools.base 单源实现。 }
+  Result := IsDevNullName(APath);
 end;
 
 { @@ -a[,b] +c[,d] @@ 解析；缺省 count=1；非法 False }

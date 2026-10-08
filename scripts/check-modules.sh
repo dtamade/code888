@@ -703,12 +703,15 @@ if [ "$fail" -eq 0 ]; then
 fi
 
 # T10 目标 8 双 guard（见 docs/remediation.md 目标 8 章 T10）：
-# (a) D37 数字 guard：读源码常量（全局 16/144、agent 8/48、turn 128 排队；
+# (a) D37 数字 guard：读源码常量（全局 16/144、全通道运行/排队、
+#     turn 128 排队 + 30s 共享预算；
 #     turn 运行位取 version 护栏 CODE888_TURN_POOL_CAP，值 8 由
 #     test_version/test_sched 双向钉死，此处只锁单源不断言字面量）+
 #     映射存在（SchedChannelOf 名例外 run_agent→agent / image_generate→media +
-#     判定序全局优先）。50 进 8 跑 42 排等行为由 test_sched 锁定，脚本只锁
-#     常量与映射存在，不断言 bench 数值。
+#     判定序全局优先）+ 统一前缀存在（SchedShedPrefix 单源）+
+#     dispatch 建池经 DispatchPoolCapEffective 单源。50 进 8 跑 42 排等行为由
+#     test_sched 锁定，脚本只锁常量与映射存在，不断言 bench 数值。
+#     D2-T5：全通道 + 预算 + 前缀 + dispatch 单源锁（改值先改 test_sched + CONTRACT）。
 SCHEDF="$SRC/code888.runtime.sched.pas"
 d37const() {
   if ! grep -qE "^  $1 = $2;" "$SCHEDF"; then
@@ -726,7 +729,18 @@ d37const kSchedGlobalMaxRunning 16
 d37const kSchedGlobalMaxQueued 144
 d37const kSchedAgentMaxRunning 8
 d37const kSchedAgentMaxQueued 48
+d37const kSchedFileMaxRunning 8
+d37const kSchedFileMaxQueued 32
+d37const kSchedExecMaxRunning 4
+d37const kSchedExecMaxQueued 16
+d37const kSchedNetMaxRunning 4
+d37const kSchedNetMaxQueued 16
+d37const kSchedMediaMaxRunning 2
+d37const kSchedMediaMaxQueued 8
+d37const kSchedMetaMaxRunning 8
+d37const kSchedMetaMaxQueued 48
 d37const kSchedTurnMaxQueued 128
+d37const kSchedTurnEnterTimeoutMs 30000
 if ! grep -q "run_agent" "$SCHEDF" || ! grep -q "image_generate" "$SCHEDF"; then
   echo "D37-MAP: code888.runtime.sched.pas: SchedChannelOf 名例外缺失（run_agent→agent / image_generate→media）"
   fail=1
@@ -735,8 +749,16 @@ if ! grep -q "ARunningGlobal >= ALimits.GlobalMaxRunning" "$SCHEDF"; then
   echo "D37-ORDER: code888.runtime.sched.pas: 判定序全局优先缺失（SchedDecide 先查全局再查通道）"
   fail=1
 fi
+if ! grep -q "function SchedShedPrefix" "$SCHEDF"; then
+  echo "D37-PREFIX: code888.runtime.sched.pas: 统一拒因前缀 SchedShedPrefix 缺失（D2-T7 单源）"
+  fail=1
+fi
+if ! grep -q "DispatchPoolCapEffective" "$SRC/code888.server.daemon.pas"; then
+  echo "D37-DISPATCH: code888.server.daemon.pas: dispatch 建池须经 DispatchPoolCapEffective 单源（D2-T3）"
+  fail=1
+fi
 if [ "$fail" -eq 0 ]; then
-  echo "check-modules: D37 frozen (16/144, 8/48, turn128 + turn-run=T2 guard + name exceptions + global-first order)"
+  echo "check-modules: D37 frozen (16/144, all lanes + 30s + prefix + dispatch single-source + name exceptions + global-first order)"
 fi
 
 # (b) 池接线 guard：src/ 非注册表 ThreadPool( 白名单（T3 名单 + 建表失败兜底一行）。
