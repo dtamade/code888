@@ -270,7 +270,7 @@ L4 双边见证（首份 2026-10-08，见 `docs/plans/verify/codeserver888-l4-bi
 |---|------|-----------|----------|--------|
 | ① | `CODE888_TEST_HUB_URL`（+ `..._TICKET` / `..._TENANT`） | 真 hub 出站拨通 + 关闭（bearer/tenant 头透传） | Skip（hub 缺席） | `reentry hub dual-end (gated 1)` |
 | ② | `CODE888_TEST_CROSS_HOST`（`tcp://host:port` 直拨端点 + `CODE888_TEST_CROSS_HOST_TOKEN` 对端 token） | 第二主机真 daemon 上双连接 S1/S2 + 真断开重连 S3（4 turn 串行收发 messages=8/审批竞态 `-32602 approval-superseded`/断开重连幂等零重放；run id 唯一防复用 home 撞历史快照）+ S4 由 160 并发洪泛 harness（`e2e/cross_host_flood.py`，与 C10 `TIER_C=160` 同源）同端点覆盖（具名 shed `local-d37`）；缺席 Skip | Skip（跨机缺席） | `reentry cross-host tcp (gated 2)` |
-| ③ | `CODE888_TEST_QUIC_FACADE` | 门面就位后落定放行（纯判定；pin 三列：rev 全哈希 + date + core 落定门测名，待 core 落定，本轮不动 pin 值，现行 pin rev=d26799188d5c8d1a4d355aa6bc70f9169ddd7484 date=2026-10-08；模板见 bridge §4.2） | Skip（门面未到） | `reentry quic facade (gated 3)` |
+| ③ | `CODE888_TEST_QUIC_FACADE` | 门面就位后落定放行（纯判定；pin 三列：rev 全哈希 + date + core 落定门测名，待 core 落定，本轮不动 pin 值，现行 pin rev=6deec8ca137230b4731c46e27e7c7fc019ee9481 date=2026-10-08；模板见 bridge §4.2） | Skip（门面未到） | `reentry quic facade (gated 3)` |
 | ④ | `CODE888_TEST_CHAOS`（出站 URL） | 三段在场：① 常驻约 2s（记数/审计/统计键/单调）→ ② 受控重启 up-down-up（拨通过重拨通，全拒看重连意图）→ ③ 本地缝合抽查（真 disconnect + cursor 续传 + down 窗本地 turn，键级事后断言） | Skip（真链路缺席） | `reentry chaos reconnect (gated 4)` |
 | ⑤ | `CODE888_TEST_TENANT_SCALE`（每线程轮数，缺省 32，上限 500） | 4 线程双租户 contention 锤 stats/audit（偶 scale-a / 奇 scale-b + `local` 去重键 + 审计 route/dedup/shed 2:1:1 混合 + 双租户真 Handle 去重隔离；toward-DoD 映射：线程×轮数为计数层并发证据，2 租户×128 真桶并发随 hub 租户桶就位重入，见 §13.1⑤） | Skip（租户桶缺席） | `reentry tenant scale (gated 5)` |
 | ⑥ | `CODE888_TEST_AUDIT_DB` | 六环→四类映射断言（DB 实现归 codehub888；90d/写策略见§13.1⑥与§13.3，后继归hub冻结；readiness 五项见§13.3 hub-readiness checklist） | Skip（外部存储缺席） | `reentry audit db mapping (gated 6)` |
@@ -279,7 +279,7 @@ L4 双边见证（首份 2026-10-08，见 `docs/plans/verify/codeserver888-l4-bi
 
 env 双命名对照（M14-L5 注记）：`CODE888_HUB__*`（双下划线）为产品键（URL/TICKET/TENANT 进 link 回退链，缺席即只入站）；`CODE888_TEST_*` 为门测开关（本表六项 + `CODE888_TEST_SLOW/LAN_IP` 形态开关，缺席即 Skip）。两者用途正交，不混用。
 
-本地缝合对应（M14-L5-④，2026-10-07）：DoD 四元（时序 + 记数 + 续传 + 隔离）在常驻门测 `relay link stitch timing-cursor-local (L5-4)` 单用例内缝合——up 拨通→写三条→杀桩 down→down 窗本地 turn 照跑→显式重绑同端口 up→cursor 续传 `deduped` + `IsReplay` 推进→首→次 attempts 间隔下界 900ms；gated-4 在场断言与本用例同形（真断线手段由环境提供）。R-T4 六断言清单：在场即 up（dials/connect 推进 + 统计键一致）→down（attempts/reconnect 推进 + disconnect 按传输事实）→up（dials/connect 再推进）+ `RelayLinkStatKey` 重启前后一致 + outbox 回零可观测 + stitch 键事后配对。2026-10-08 绿证：core 主线 `d26799188d`（`WsAppendChunk` 去 `inline` 已合流，`NEXTPAS_CORE.pin` 已跟进）默认共享检出 `make test-server` 6 套件全绿（`test_http` 78 注册 = 72 通过 + 6 门控 Skip，含 N-T4、quic matrix、N-T4b），8 个历史 websocket 桩失败归因 core 侧握手 400 已清零。
+本地缝合对应（M14-L5-④，2026-10-07）：DoD 四元（时序 + 记数 + 续传 + 隔离）在常驻门测 `relay link stitch timing-cursor-local (L5-4)` 单用例内缝合——up 拨通→写三条→杀桩 down→down 窗本地 turn 照跑→显式重绑同端口 up→cursor 续传 `deduped` + `IsReplay` 推进→首→次 attempts 间隔下界 900ms；gated-4 在场断言与本用例同形（真断线手段由环境提供）。R-T4 六断言清单：在场即 up（dials/connect 推进 + 统计键一致）→down（attempts/reconnect 推进 + disconnect 按传输事实）→up（dials/connect 再推进）+ `RelayLinkStatKey` 重启前后一致 + outbox 回零可观测 + stitch 键事后配对。2026-10-08 绿证：core 主线 `6deec8ca13`（SortFlat 去 `inline` 已合流，`NEXTPAS_CORE.pin` 已跟进）默认共享检出 `make test-server` 6 套件全绿（`test_http` 83 注册 = 77 通过 + 6 门控 Skip，含 N-T4、quic matrix、N-T4b、U-T1/U-T3），8 个历史 websocket 桩失败归因 core 侧握手 400 已清零。
 
 ### §13.2 租户桶计数设计（引擎侧只留纯面与统计键）
 

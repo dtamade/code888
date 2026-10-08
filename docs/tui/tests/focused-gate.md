@@ -417,6 +417,6 @@
 | TC-MODAL-008 render hidden | 无滚动时不渲染轨 |
 | TC-MODAL-009 render visible track+thumb | 有滚动时轨 │ + 拇指 █ 前景式 |
 
-> **口径注记**：合计 59 = 本门测**规范用例数**（设计态 50 + 模态外壳 9）；实现态执行 = `make test-tui` 28 个二进制套件（含 `test_modal 9`、`test_tui_theme 73`）。两者不混算；套件/条目全量数唯一权威 = ROADMAP §8（design-conventions §6.3）。
+> **口径注记**：合计 59 = 本门测**规范用例数**（设计态 50 + 模态外壳 9）；实现态执行 = `make test-tui` 30 个二进制套件（另 `layout_rect_probe` 仅编译不执行；含 `test_modal 9`、`test_tui_theme 73`）。两者不混算；套件/条目全量数唯一权威 = ROADMAP §8（design-conventions §6.3）。
 
 本文件作为 tui 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段；D27 产品面可与 Phase 6 实现同步达标（建议 P6a→P6b，见[归档 UX 附录](../../archive/tui/DESIGN-FROM-GROK.md) §5）。
