@@ -1,0 +1,12 @@
+# cross-host log 模板（M14-L5-② T-X5）——DONE 须以此形落盘为准
+
+- 时间 UTC：
+- 端点：`tcp://<host>:<port>`（`CODE888_TEST_CROSS_HOST` 值）
+- 对端版本：`code888 version` 双跑（本机 + 对端）
+- pin：`NEXTPAS_CORE.pin` rev + date
+- 命令：`CODE888_TEST_CROSS_HOST=tcp://<host>:<port> CODE888_TEST_CROSS_HOST_TOKEN=<对端token> make test-server`（gated ② S1/S2/S3 绿）+ `python3 e2e/cross_host_flood.py --endpoint tcp://<host>:<port> --token <对端token>`（S4：TIER=160，completed+shed=160，shed 1..24，具名 `local-d37`，无意外码）
+- S1：4 turn 串行收发 messages=8
+- S2：审批竞态 `-32602 approval-superseded`
+- S3：断开重连幂等零重放 messages=2
+- S4：completed=N shed=M（1..24） source=local-d37
+- 缺席即 Skip（跨机缺席），单机 NIC 绿不等价跨主机

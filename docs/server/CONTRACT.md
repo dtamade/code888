@@ -59,6 +59,17 @@ end;
 - cli 负责解析并调用 `RunLspStdioServer`（stdio）/ `RunAgentDaemon`（daemon）；server 不解析业务子命令。
 - 正式帧编解码若通用可反哺 core；agent method 语义留 server。
 
+### 3.1a LAN 组网 runbook（M14-L5-②，2026-10-08；术语：入站称 `daemon --addr/--port` 监听绑定，出站称 `hub.transport` 落定键，拨号恒 WSS）
+
+五步可执行（新人按序即起双端；真跨机四场景门测见 §9.4 出站 link 行与 `codeServer888.md` §13.1②）：
+
+1. 对端起 daemon：`code888 server daemon --addr 0.0.0.0 --port 18923`（通配监听；回环自检用 `--addr 127.0.0.1`；`--uds` 与 `--addr/--port` 互斥）。
+2. 防火墙放行对端端口（`18923/tcp` 入站；跨网段另放路由；公网禁止入站监听，仅局域网）。
+3. 分发 token：对端 `<home>/server.auth`（0600）内容经安全通道拷本机，或双端同置 `CODE888_SERVER_PASSWORD` 后重启；轮换后双端重启（丢设备即换 token 全端更新；per-device 票据列到达刀，本轮为单 token 语义）。
+4. 本机 short 命令经 TCP 可达（T-X2 落定后）：`session list/state --addr <对端IP> --port 18923`；连上后硬错映退出 2，缺席回退本地。
+5. 解读 `doctor` 第 7 行 `lan tcp probe`（只报不拦）：`cross-host endpoint set` 即待拨端点形状，`lan ip <IP> (non-loopback, dial-ready)` 即 LAN 可拨，`no cross-host endpoint` 即本地态；真拨验证归门测 gated ②，不在 doctor 建连。
+- 双端须不同 home（复用远端 home 撞 stale 快照时 run id 唯一防误判，见 gated ②注释）；端口 0 为系统分配（自检用），固定端口用于跨机复现与重绑。
+
 ### 3.2 进程与 Session 池（D24）
 
 **一进程多 Session 池 + 显式 `sessionId` 路由**：

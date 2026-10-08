@@ -82,7 +82,7 @@ flowchart LR
 | 远端 `hub.transport=auto` | 开发机到 hub | 默认 WSS：443 穿透最稳，心跳 + 指数退避，cursor 续传；出站唯一 `server.relay.dial` 经 `ConnectWebSocket` facade，禁 `http.impl.*`/QUIC 直连；QUIC 可用再议 |
 | 远端 `hub.transport=wss` | 开发机到 hub | 显式锁定 WSS，长连接常驻 |
 | 远端 `hub.transport=quic` | 开发机到 hub | 后继 opt-in：有门面后运行时失败回落 WSS；core 门面未到前启动拒（退出码 3）不静默回落、不进默认路径（Transport 仅统计/审计键用） |
-| 远端 `hub.transport=tcp` | 局域网自托管 | 仅限局域网，不进公网默认 |
+| 远端 `hub.transport=tcp` | 局域网自托管（入站监听形态；出站 `hub.transport` 落定值仅统计/审计键用，拨号恒 WSS，见本节传输分工与 remediation X 章） | 仅限局域网，不进公网默认 |
 | 远端 | 浏览器到 hub | WSS 优先，WebTransport 后继 |
 
 配置单源进 config schema（L5，缺省 fail-closed）：`hub.enabled=false` / `hub.url=""`（空即不拨）/ `hub.transport=auto` / `hub.heartbeat_s=15` / `hub.backoff_s=1,60`（指数退避 1s 起 60s 封顶 + jitter）；钳制：`heartbeat_s` 1..120，`backoff` 上限 ≤300s，`transport=quic` 无门面时启动拒（退出码 3）不静默回落；env overlay `CODE888_HUB_*` 可覆，`GetOrigin` 可溯每键来源。
@@ -248,6 +248,8 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 * ② `tcp` 跨物理主机局域网：重入条件为第二物理主机就位（异 IP、可路由、
   防火墙放行）；DoD 为跨主机拨通 + 同 §9b 四场景在 TCP 下全绿；
   单机 NIC 绑定绿不等价跨主机（见 server CONTRACT §9.4 `lan-ip dial` 行）。
+  现行单源见 `docs/remediation.md` X 章（M14-L5-②，2026-10-08）；术语分工：
+  入站称 `daemon --addr/--port` 监听绑定，出站称 `hub.transport` 落定键（拨号恒 WSS）。
 * ③ `quic` 真门面：重入条件为 core QUIC 门面到达 + pin 跟进（规格与 pin 模板见 bridge §4.2）；
   DoD 为 `hub.transport=quic` 启动不再退出码 3 + §9b 四场景在 QUIC 下见证转验收；
   未到前默认路径只有 WSS/TCP（见 §5 传输表）。
@@ -265,7 +267,7 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 | # | 开关 | 桩形/规模 | 缺席行为 | 门测名 |
 |---|------|-----------|----------|--------|
 | ① | `CODE888_TEST_HUB_URL`（+ `..._TICKET` / `..._TENANT`） | 真 hub 出站拨通 + 关闭（bearer/tenant 头透传） | Skip（hub 缺席） | `reentry hub dual-end (gated 1)` |
-| ② | `CODE888_TEST_CROSS_HOST`（`tcp://host:port` 直拨端点 + `CODE888_TEST_CROSS_HOST_TOKEN` 对端 token） | 第二主机真 daemon 上双连接 S1/S2 + 真断开重连 S3（4 turn 串行收发 messages=8/审批竞态 `-32602 approval-superseded`/断开重连幂等零重放；run id 唯一防复用 home 撞历史快照）+ S4 由 200 并发洪泛 harness 在同端点覆盖（具名 shed `local-d37`）；缺席 Skip | Skip（跨机缺席） | `reentry cross-host tcp (gated 2)` |
+| ② | `CODE888_TEST_CROSS_HOST`（`tcp://host:port` 直拨端点 + `CODE888_TEST_CROSS_HOST_TOKEN` 对端 token） | 第二主机真 daemon 上双连接 S1/S2 + 真断开重连 S3（4 turn 串行收发 messages=8/审批竞态 `-32602 approval-superseded`/断开重连幂等零重放；run id 唯一防复用 home 撞历史快照）+ S4 由 160 并发洪泛 harness（`e2e/cross_host_flood.py`，与 C10 `TIER_C=160` 同源）同端点覆盖（具名 shed `local-d37`）；缺席 Skip | Skip（跨机缺席） | `reentry cross-host tcp (gated 2)` |
 | ③ | `CODE888_TEST_QUIC_FACADE` | 门面就位后落定放行（纯判定；pin 三列：rev 全哈希 + date + core 落定门测名，待 core 落定，本轮不动 pin 值，现行 pin rev=d26799188d5c8d1a4d355aa6bc70f9169ddd7484 date=2026-10-08；模板见 bridge §4.2） | Skip（门面未到） | `reentry quic facade (gated 3)` |
 | ④ | `CODE888_TEST_CHAOS`（出站 URL） | 三段在场：① 常驻约 2s（记数/审计/统计键/单调）→ ② 受控重启 up-down-up（拨通过重拨通，全拒看重连意图）→ ③ 本地缝合抽查（真 disconnect + cursor 续传 + down 窗本地 turn，键级事后断言） | Skip（真链路缺席） | `reentry chaos reconnect (gated 4)` |
 | ⑤ | `CODE888_TEST_TENANT_SCALE`（每线程轮数，缺省 32，上限 500） | 4 线程双租户 contention 锤 stats/audit（偶 scale-a / 奇 scale-b + `local` 去重键 + 审计 route/dedup/shed 2:1:1 混合 + 双租户真 Handle 去重隔离；toward-DoD 映射：线程×轮数为计数层并发证据，2 租户×128 真桶并发随 hub 租户桶就位重入，见 §13.1⑤） | Skip（租户桶缺席） | `reentry tenant scale (gated 5)` |

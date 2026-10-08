@@ -305,6 +305,96 @@ begin
   Results := nil;
 end;
 
+{ RunWave 的绑定参数化内点（N=16 小波形：只记均时/吞吐，不断言阈值；
+  与 RunWave 同判定口径，监听地址可配，拨号仍回环/LanDialHost 同源）。 }
+procedure RunWaveLan(const ABind: string; const AN: Int64;
+  const ADelayMs: Int64; const APoolCap: Int64); forward;
+
+{ M14-L5-② T-X7：LAN 批次（回环基线 + CODE888_TEST_LAN_IP 在场加跑；
+  缺席单回环轮零加时，与 C10 同形；只记均时/吞吐，不设硬阈值，结果落盘
+  verify，不改 L4 阈值）。 }
+procedure RunLanBatch;
+var
+  LanEnv: string;
+  Batches, B: Integer;
+  BindAddr: string;
+begin
+  LanEnv := Trim(GetEnvironmentVariable('CODE888_TEST_LAN_IP'));
+  if LanEnv = '' then
+    Batches := 1
+  else
+    Batches := 2;
+  for B := 0 to Batches - 1 do
+  begin
+    if B = 0 then
+      BindAddr := '127.0.0.1'
+    else if LanEnv = '0.0.0.0' then
+      BindAddr := '0.0.0.0'
+    else
+      BindAddr := LanEnv;
+    WriteLn('lan batch ', B, ': bind=', BindAddr);
+    RunWaveLan(BindAddr, 16, 300, 64);
+  end;
+end;
+
+{ RunWave 的绑定参数化体（见上 forward 声明）。 }
+procedure RunWaveLan(const ABind: string; const AN: Int64;
+  const ADelayMs: Int64; const APoolCap: Int64);
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  Cs: array of TClient;
+  SlowP: TFakeProvider;
+  L: ITcpListener;
+  DialHost: string;
+  I, J: Int64;
+  T0: Int64;
+  Secs, Rps: Double;
+  Shut: TClient;
+  Home: string;
+begin
+  Home := '/tmp/code888-bench-lan-' + IntToStr(GetTickCount64);
+  SlowP := TFakeProvider.Create('bench-lan');
+  try
+    SlowP.SetDelayMs(ADelayMs);
+    RegisterProvider('fake', SlowP);
+    L := TcpListen(ABind, 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    TSleep.ForDuration(TDuration.FromMilliseconds(300));
+    DialHost := ABind;
+    if (ABind = '0.0.0.0') or (ABind = '') then
+      DialHost := '127.0.0.1';
+    SetLength(Cs, AN);
+    T0 := GetTickCount64;
+    for I := 0 to AN - 1 do
+    begin
+      PoolClientOpenAt(Cs[I], L, DialHost);
+      ClientSend(Cs[I], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
+        '"params":{"id":"bl' + IntToStr(I) + '","root":"/tmp"}}');
+      SendAsync(Cs[I], '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",' +
+        '"params":{"sessionId":"bl' + IntToStr(I) + '","text":"hi"}}');
+    end;
+    for I := 0 to AN - 1 do
+      ClientRecv(Cs[I]);
+    Secs := (GetTickCount64 - T0) / 1000.0;
+    if Secs > 0 then Rps := AN / Secs else Rps := 0;
+    WriteLn('  lan bind=', ABind, ' dial=', DialHost,
+      ' N=', AN, ' wall=', Round(Secs * 1000), 'ms rps=', Round(Rps));
+    for J := 0 to High(Cs) do if Cs[J].Conn <> nil then ClientClose(Cs[J]);
+    TSleep.ForDuration(TDuration.FromMilliseconds(200));
+    PoolClientOpen(Shut, L);
+    ClientSend(Shut, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(Shut);
+    Ctl.WaitAllTimeout(20000000000);
+  finally
+    SlowP := nil;
+  end;
+end;
+
 { 注意：0 是**有效取值**（池上限 0 = 生产默认自适应），不能当成「未设置」。
   早先的写法把 '0' 排除在外，导致 BENCH_TURN_POOL=0 静默回退到默认 64，
   测出来的「生产默认」其实是注入了 64 的结果。 }
@@ -337,6 +427,7 @@ begin
     PoolCap := ArgInt('BENCH_TURN_POOL', 64);
 
     RunWave(N, DelayMs, PoolCap);
+    RunLanBatch;
     RunBenchSuite;
     WriteLn;
   end;

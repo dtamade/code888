@@ -40,6 +40,8 @@ unit code888.server.relay.link;
  * 心跳均读生效值，旧缺省行为逐字节一致）。
  * 传输归一分工：config 做 schema 钳制（`HubTransportNormalize`），本单元做
  * 生效落定（`RelayTransportEffective`）；双向引用对方 CONTRACT 节，不合并。
+ * 术语冻结（M14-L5-②）：入站称 `daemon --addr/--port` 监听绑定，出站称
+ * `hub.transport` 落定键；Transport 仅统计/审计键用，拨号恒 WSS，到达刀再分流，本轮不抽象。
  *}
 
 {$I nextpas.core.settings.inc}

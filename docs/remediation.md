@@ -4716,6 +4716,170 @@ core worktree 每任务独立执行（以 core worktree 内 `core/AGENTS.md` + `
 - codex：`core/src/exec.rs:63` 10s 默认（本仓 60s 取 opencode 侧，不取 10s）；`:68-71` 50ms 取消宽限 + `TIMEOUT_CODE=64/124`；`:1024-1081` 两级杀 + 进程组；`sandboxing/bwrap.rs:36-70` 分级探测 + PATH 劫持排除；`sandboxing/landlock.rs:22-67` helper 自调用组装；`execpolicy/` 独立规则 crate + 批准即加规则。
 - opencode：`tool/shell.ts:347` 2min 默认；`:550,554` 3s 强杀；`tool/truncate.ts:12-18` 双帽可配 + `:87-140` 超帽落盘 + hint；`permission/index.ts:110-168` once/always；`arity.ts:1-9` 前缀归一；`util/queue.ts:21-31` 定宽 `work()`（仅形状）。
 - grok-build：`computer/local/cgroup.rs:53-67` 软硬双限 + host 不进组 + 建组失败 warn（本仓取 fail-closed，拒其 fail-open）；`daemonize.rs:60-64` OOM 三档 + `lib.rs:112-169` 子 reset 闭环（signal-safe）；`terminal.rs:2960-2984` 1s/5s 两档 + 弃尸不阻塞；`util/limits.rs` 启动期快照。
+
+# M14-L5-② tcp跨物理主机局域网整改 Plan（现行单源追加章 · 2026-10-08）
+
+> 本章是该目标的执行单源。执行只认本章，进度只认 `docs/plans/ROADMAP.md`。
+> 目标：`docs/plans/codeServer888.md` §13.1② —— 重入条件为第二物理主机就位（异 IP、可路由、防火墙放行）；DoD 为跨主机拨通 + 同 §9b 四场景在 TCP 下全绿；单机 NIC 绑定绿不等价跨主机。
+> 门测锚点：`reentry cross-host tcp (gated 2)`（`CODE888_TEST_CROSS_HOST=tcp://host:port` + `CODE888_TEST_CROSS_HOST_TOKEN`，缺席 Skip）+ `peer matrix lan four behaviors`（常驻自供端点）+ `test_daemon` LAN 6 + C10 LAN 批次。
+> 范围限定：主模块恒为 `server`（先读 `docs/server/CONTRACT.md` 再实现再 `tests/server` 绿）；允许碰 `cli.parse/cli.serverops/cli.support` 薄客户端拨号形态 + `config` hub.transport 口径 + `tests/server/test_http/test_daemon/test_phase1` + 相关 CONTRACT/主源/focused-gate 指针文档。`runtime/session/tools/tui` 业务零改；core 零改（TLS/QUIC-UDP 缺口只留 worktree 指针，到达刀开 worktree）。
+> 纪律：底层只 `nextpas.core.*` facade（`TcpListen/TcpConnect/UnixConnect`），禁 RTL 直用；禁 `http.impl.*` 直链；一次主攻一个模块；关键设计写借鉴/拒绝/理由，实现不 `uses` 对照仓；core 零改动不开 worktree（本轮不开，到达刀开）。
+> 语言风格：陈述采用肯定语气，直接说明形态与判据。
+
+## X0. 基线事实（2026-10-08 只读证据，本章证据底座）
+
+- 入站监听已落地：`src/code888.server.daemon.pas:3150 TcpListen(AAddr,APort)` + `ServeAcceptLoop` 同 UDS 共路；`src/code888.cli.parse.pas:387-416 LanBindClass/LanDialHost/LanBindIsNonLoopback` 纯面单源；`src/code888.cli.serverops.pas:197-204` 非回环分支（无 token 拒启 + 提示 token 位置）；`src/code888.cli.support.pas:562-590` doctor 第 7 行 `lan tcp probe` 只报不拦。
+- 出站语义冻结：`src/code888.server.relay.link.pas:568-600 RelayTransportEffective/Gate`（auto/空→wss，quic 无门面拒，未知拒）；`Transport` 仅统计/审计键用，拨号恒 WSS（`server/CONTRACT.md:342` 出站行）；`codeServer888.md:82` 传输表 `tcp` 行“仅限局域网，不进公网默认”与出站行“仅键用”构成双语义（见 X-G3）。
+- 生产客户端只拨 UDS：`src/code888.server.udsrpc.pas:173-204 UdsDial` 只走 `UnixConnect(ASockPath)`，`UdsRpcCall/UdsAnalyzeTurn` 全经此路；`src/` 内 `TcpConnect` 零生产调用（仅 `tests/server/test_http.lpr` gated ②与 peer matrix 直拨）。跨主机下产品 CLI/TUI 无 TCP 拨号路径。
+- 门测现状（代码静态结论，本轮只读未执行）：`test_daemon` LAN 6（`test_daemon.lpr:1067/1099/1134/1165/1235/1280`，回环/通配/空 token 段/S1/S2/S3）+ C10 LAN 批次（`:3590-3611`，`CODE888_TEST_LAN_IP` 在场加跑，缺席单回环轮）+ `test_phase1` 纯面 4 + `test_http` lan-ip dial 桩 listen（`:1022`，同进程双线程，非真跨机）+ reconnect timing（`:1136`）+ stitch（`:1333`，L5-④）+ peer matrix 自供端点 S1–S4（`:3112`，`TcpListen('0.0.0.0')` + 回环拨）+ gated ②真跨机 S1/S2/S3（`:3307`，S4 门测内不重跑，`:3625-3626` 指外部 harness）。
+- 状态矛盾：`test_http.lpr:3300-3306` 头注写“M14-L5-② DONE（2026-10-07）：第二主机真 daemon 上跨机四行为全绿，证据见本轮 cross-host.log”；`d5d2d8b/884eaf9` 提交说明称容器 `172.17.0.2` 上 18 检查绿 + 46 绿；但 `docs/plans/verify/` 内无 `cross-host.log`/`gated-remote.log` 落盘，`ROADMAP §8:1196` 仍为六项 DEFERRED，本文件无独立 ② 章（仅 `R-T1②` 行级）。缺席 `CODE888_TEST_CROSS_HOST` 时 gated ②整用例 Skip，默认门零跨机证据。
+- 三仓实证（只读对照仓源码，不抄 API）：codex `app-server-transport/src/transport/websocket.rs:135-143` 非回环无鉴权拒启 + `websocket-auth/src/lib.rs:279-282 is_unauthenticated_non_loopback_listener`（回环之外无 mode 即拒）+ `authorize_upgrade` bearer 常量比较（capability-token SHA256 / signed-bearer  expiry）；控制 socket `unix_socket.rs:97-117` bind + `0600` 权限 + startup lock；远端指引为 localhost-only + SSH 端口转发（`:72` binds localhost only）。opencode `packages/server/src/auth.ts:31-48` 密码 Basic（`OPENCODE_SERVER_PASSWORD`）+ `cors.ts:14` 回环放行，同仓 server+cli。grok-build leader 独立进程 + 三级准入 + 有界 inbox + 送达等式（本仓 C3/F5/C11 已借）。
+- 不确定项（明确标记，非事实）：`[未验证]` 本轮未执行任何门测，上述绿/Skip 均为代码静态结论；`[未验证]` CI 是否置 `CODE888_TEST_LAN_IP/CROSS_HOST`；`[未验证]` 跨机 200 洪泛 harness 入口是否存在（未搜到对应脚本）；`[未验证]` IPv6 `::` 通配跨机可达性；`[未验证]` 高负载下 peer matrix S4 稳态区间命中率。
+
+## X1. 问题—根因—目标总表（全部有行级证据，每行必有任务与验收）
+
+| ID | 问题（证据） | 根因 | 目标形态 | 任务→验收 |
+|----|--------------|------|----------|------------|
+| X-G1 | 状态失实：门测头注 DONE 与 ROADMAP DEFERRED 并存，`cross-host.log` 未落盘（verify 目录仅 quic witness + bench，无 cross-host；`git log --all --oneline -- docs/plans/verify/cross-host.log` 空） | 容器一次性验证未落盘即标 DONE，单源口径未收敛 | 状态诚实化：头注改 DEFERRED 重入中（在场绿/缺席 Skip），证据链补落盘模板，ROADMAP/CONTRACT/focused-gate 口径单源 | T-X1→A-X1 |
+| X-G2 | 生产无 TCP 拨号路径：`UdsDial` 只 `UnixConnect`（udsrpc.pas:173-204），`src/` 零 `TcpConnect` 生产调用；CLI/TUI 跨主机无法用产品代码连远端 daemon | 入站先行，客户端后刀未立项 | `server.tcprpc` 薄拨号（`TcpRpcCallWithTimeout`：`TcpConnect(host,port)` + 读写 deadline + `UdsTransact` 同语义复用，不复制帧逻辑；`Reached/Ok/鉴权消费/终态分类` 与 UDS 同形）+ CLI 短命令经 TCP 可达（`session list/state/export` 先行，`analyze` 后行，见任务节）；TUI 仍 UDS，TCP 只给 CLI 远端运维 | T-X2→A-X2 |
+| X-G3 | 传输双语义混淆：`codeServer888 §5:82` tcp=局域网自托管 vs `server CONTRACT:342` Transport 仅键用拨号恒 WSS；新人误把 relay.transport=tcp 当 daemon 入站开关 | 入站监听与出站 relay 同名 tcp 未分词 | 术语冻结：入站称 `daemon --addr/--port` 监听绑定，出站称 `hub.transport` 落定键；三处同语冻结（主源表行 + CONTRACT 出站行 + link 头注），代码不建新抽象（YAGNI 保持） | T-X3→A-X3 |
+| X-G4 | LAN 明文 + 单 token：TCP 帧为长度帧 JSON-RPC 明文，`code888/auth` 单静态 token（server.auth 0600），无 per-device 票据/吊销/TTL；`§6` 每设备独立票据未落实到 TCP daemon | S15 单 token 先行，设备票据后刀未到 | 本轮 fail-closed 收敛不做 TLS：非回环无 token 拒启保持 + token 分发 runbook（0600 拷贝 + `CODE888_SERVER_PASSWORD` 注入 + 轮换指引）+ `doctor` 探活行保持只报不拦；TLS/设备票据列 core/到达刀指针（TLS 经 core `tls` 门面 worktree 反哺，本轮零实现） | T-X4→A-X4 |
+| X-G5 | 组网 runbook 缺失：第二主机 IP/端口靠手填 env，防火墙/路由/端口冲突/复用 home 撞快照只有门测注释零散提及（run id 唯一防撞见 `:3525` 注释），无独立 runbook | 门测开关先行，运维文档未立项 | `docs/server/CONTRACT.md` §3.1 补 LAN 组网节（绑定三形 + 防火墙放行 + 端口选择 + 双端不同 home + token 分发 + `doctor` 第 7 行解读），与门测开关同语，不复制实现 | T-X3→A-X3 |
+| X-G6 | S4 跨机洪泛门测外置：gated ② `:3625-3626` 声明 S4 由外部 harness 覆盖但仓内无脚本，`cross-host.log` 缺席；`200`（注释）vs `160`（C10 `TIER_C`）vs `ExpectRun+24`（peer S4）三数无互引 | 洪泛先在本地/C10/peer 落定，跨机端点重跑未落仓 | 跨机 S4 落仓：`e2e/` 下新增 `cross_host_flood.py`（复用 C10 判定：完成+shed=N、shed 区间、具名 `local-d37`、无意外码、送达闭环；规模与 C10 同源 `TIER_C=160`，注释 `200` 改 `160` 或注明差值缘由），gated ② S4 行改指该脚本 + 落盘 log 模板；缺席仍 Skip | T-X5→A-X5 |
+| X-G7 | 文档重复与计数漂移：focused-gate ②增量段全文两遍（`:268` 与 `:274` 后）；peer matrix `70/69` vs `60/59` 两口径；doctor `6` vs `6→7`；test_http `32/39/50/62/68/75` 各为时点冻结无单源 | 一刀一行追加未设单源计数行 | 文档单源化：focused-gate 留一 ② 块（删重复段）+ 计数以 `make test-server` 实测为准并注明时点 + doctor 行冻结（第 6 行 limits / 第 7 行 lan probe）+ 本章为 ② 现行单源 | T-X6→A-X6 |
+| X-G8 | TCP LAN 性能空白：无 LAN vs 回环 vs UDS 时延/吞吐对照；L4 三口径（turn/reactor/sched）不含 TCP 形态，阈值零覆盖 | 性能先量本地引擎，传输形态未纳入 | bench 扩展：`bench_turn` 加 LAN 批次（回环基线 + `CODE888_TEST_LAN_IP` 在场加跑，缺席单回环轮零加时，与 C10 同形；只记均时/吞吐，不设硬阈值，结果落盘 `docs/plans/verify/`，不改 L4 阈值） | T-X7→A-X7 |
+| X-G9 | IPv6/通配/端口边角未钉：`LanBindClass` 认 `::`（parse.pas:387-399）但门测只有 `0.0.0.0` 通配 + 回环拨（daemon `:1099-1123`），`::` 零覆盖；端口 0 系统分配 vs 固定端口重绑只有 stitch 桩覆盖 | 纯面先行，边角门测未补 | 纯面增量：`LanBindClass('::')=lbWildcard` + `LanDialHost('::')='127.0.0.1'` 断言进 `test_phase1`（既有三件旁加一用例，不另起套件）；daemon 通配批加 `::` 尝试（不可用即 Skip，不红） | T-X2→A-X2 |
+| X-G10 | 客户端无续传：服务端有 cursor/isReplay 去重（agent 真路径），但 CLI 短命令一次一连无 cursor 续传，跨机断线需手重查；TUI 跟随 queue 未跨机 | 短命令无状态设计，续传只在服务端 | 本轮不做有状态远端 TUI：CLI 远端失败指引（`--addr/--port` 不可达即明确退出码 + `doctor` 解读），cursor 续传仍由服务端 gated ② S3 覆盖；持久远端 TUI 列后继（另刀，需设计） | T-X2→A-X2 |
+| X-G11 | `CODE888_TEST_CROSS_HOST_TOKEN` 未进 config allowlist（`tests/config/test_config.lpr:1250-1255` 8 键无 TOKEN，Makefile 透传 9 键有 TOKEN） | 开关与 allowlist 分两刀 | allowlist 补 TOKEN 或显式注记测试开关免 allowlist（二选一，改一处，门测钉住）；不改产品语义 | T-X6→A-X6 |
+| X-G12 | relay.link 出站与 daemon 入站锁序/关停已冻（C1–C11/F1–F13/SHUT），TCP 入站新增拨号不得破关停等式（送达 `Enqueued=Flushed+PumpLost+SlowDrop+DetachLost`，`DropClosed` 帧列） | 关停已收敛，新增路径须同口径 | 新增 `tcprpc` 只走既有 `UdsTransact` + ` finally 关连接`，记账仍归 daemon 侧既有五桶，不新增桶；门测不断言新桶 | T-X2→A-X2 |
+
+借鉴/拒绝（结合本机唯一引擎 + 薄 hub + Pascal + core 唯一底座，不照抄）：借 codex 非回环无鉴权拒启（本仓 serverops 已同形，保持）+ bearer 常量比较（本仓 `ConstantTimeStrEq` 已同形，保持）+ localhost-only 默认 + SSH 转发指引（本仓补 runbook 指引，保持直连仅局域网）+ capability-token 思想（本仓单 token 先行，设备票据列到达刀，不在本轮造第二套）；借 opencode 同仓 server+cli + 密码 Basic（本仓 CLI 经同一 RPC 语义连远端，不另起 HTTP 形态）+ 调用点配额思想（本仓 D37/C3/C10 已有，不新增）；借 grok leader 独立进程 + 三级准入 + 有界 inbox + 送达等式（本仓 C1/C3/C5/C11/SHUT 已有，新增路径同口径，不另起）；拒 codex MASQUE/QUIC 默认（门面未到 Gate 拒保持）+ opencode 无界队列（本仓有界 + 具名 shed 保持）+ 公网入站监听（本仓仅局域网，公网只出站不起入站，保持）+ 多 hub 真相分裂（本仓单引擎真相，保持）。
+
+超越机会（合理范围）：Pascal 单机确定性事件轨 + 纯面全量可测 + 双池分离 + 送达等式 + fail-closed opt-in 收敛为旗舰形态；peer matrix 自供端点作为零组网诚实本地证据（gated 缺席仍有 S1–S4 全 gate 内证据）为三家所无；确定性 run id（pid×tick）防复用远端 home 撞 stale 快照为本仓独有；本轮补齐具名指针 + 生产 TCP 拨号 + 跨机 S4 落仓即超越（保守即正确，不冒进）。
+
+## X2. 整改任务（问题→方案→验收一一对应，按依赖/风险/收益排序）
+
+### T-X1 状态诚实化（X-G1，P0，docs-only，先行，无前置）
+- 问题：DONE 与 DEFERRED 并存，证据未落盘。
+- 目标形态：`test_http.lpr:3300-3306` 头注改“DEFERRED 重入中（第二主机在场绿，缺席 Skip；单机 NIC 不等价跨主机；证据模板见本章 X5）”；`codeServer888.md` §13.1②/§13.1a② 行补“本章为 ② 现行单源（见 remediation X 章）”；ROADMAP 口径不动（仍 DEFERRED，非 DROP）。
+- 方案：只改 1 源文件头注 + 2 文档行；零行为变；`cross-host.log` 缺席事实写入本章 X0（已写），不伪造历史证据。
+- 范围：上列 3 文件；不碰实现/门测逻辑/pin。
+- 前置依赖：无（本章 X0 即输入）。
+- 测试与验证：`make docs-check` 绿；`grep -rn "M14-L5-② DONE" tests/server/test_http.lpr` 零命中；`grep -rn "cross-host.log" docs/plans/verify/` 缺席事实与本章一致。
+- 性能要求：无。
+- 兼容性/迁移影响：零；缺席 Skip 保持。
+- 完成标准 A-X1：上列 3 断言绿；`check-duplication` 绿。
+
+### T-X2 生产 TCP 拨号（X-G2/X-G9/X-G10/X-G12，P0，主刀，依赖 T-X1 行号）
+- 问题：服务端可监听，产品端拨不出去；IPv6 边角空白；客户端续传缺位；新增路径须守关停等式。
+- 目标形态：新单元 `code888.server.tcprpc`（`TcpRpcCallWithTimeout(host,port,token,reqJson,readMs)`：`TcpConnect` + 读写 deadline + 复用 `UdsTransact/UdsFillResult` 同语义 + `finally` 关连接；`Reached/Ok/ErrorCode/ErrorMessage` 与 `TUdsRpcResult` 同形；`TcpStateList/TcpControlStatus/TcpStateSnapshot` 三薄透传与 `UdsStateList` 同形）；CLI `session list/state` 经 `--addr/--port` 可达（`--uds` 互斥保持，有 `--addr/--port` 走 TCP，无则走 UDS/本地兜底；连上后硬错映退出 2，缺席回退本地，与 L2 短命令 RPC 同码）；`test_phase1` 加 `::` 双断言；远端失败指引文档化（退出码 + doctor 解读）。
+- 方案：新增 1 单元（约 120 行，`uses` 只 `base/text.conv` + `server.rpc/client` 单源，不新增 core 依赖；需先改 `module-registry.md` server 行 + bridge 登记，不登记实现细节）+ `cli.sessionops` 两分支 + `test_phase1` 1 用例 + headed 门测 2（回环 TCP 建连 list/state 往返 + 拒连回退本地）。
+- 范围：上列 4 文件 + registry/bridge 各 1 行；不改 daemon 监听/鉴权/关停，不改 TUI 渲染，不改 relay 出站拨号（仍 WSS-only）。
+- API/架构调整：新增纯拨号面 4 函数（无 IO 除 facade `TcpConnect`）；无 wire 变（同帧同码）；`check-modules` 白名单加 `server.tcprpc`（仅 `TcpConnect` facade + rpc 纯面）。
+- 前置依赖：T-X1（头注行号引用）；registry 登记先行。
+- 测试与验证：新增门测绿 + 既有 `test_daemon` LAN 6 + C10 单回环轮仍绿；`check-modules` 绿；真机 `code888 server daemon --addr 127.0.0.1 --port 0` + `session list --addr/--port` 往返举证（回环，非跨机，跨机归 T-X5）。
+- 性能要求：纯拨号 O(1) 装配；门测内断言 p99<1ms 量级口径沿既有 gate 纯面，不新建 bench（bench 归 T-X7）。
+- 兼容性/迁移影响：加性面；旧端（UDS/本地）行为零变；`--addr/--port` 缺席即旧路。
+- 完成标准 A-X2：门测增量绿 + 回环举证 + `check-modules` 绿 + 关停等式不断（C11 三断言仍绿）。
+
+### T-X3 术语与组网冻结（X-G3/X-G5，P0，docs-only，依赖 T-X1）
+- 问题：入站/出站 tcp 同名混淆；组网 runbook 缺失。
+- 目标形态：三处同语冻结（主源 §5 表 tcp 行补“（入站监听形态；出站 relay.transport=tcp 仅统计/审计键，拨号恒 WSS）”+ CONTRACT §9.4 出站行补同语括号 + link 头注 `:52-58` 段补一句）+ CONTRACT §3.1 新增 LAN 组网节（绑定三形回环/通配/LAN + 防火墙放行 + 端口 0 vs 固定 + 双端不同 home + token 分发三源 + doctor 第 7 行解读；只指门测开关，不复制实现）。
+- 方案：3 文档行 + 1 头注行 + 1 新增节（约 30 行）；零行为变；不建传输抽象层（YAGNI 保持）。
+- 范围：上列 4 处；不改实现/门测逻辑。
+- 前置依赖：T-X1 行号。
+- 测试与验证：`docs-check` 绿；`grep -n "仅统计" src/code888.server.relay.link.pas docs/server/CONTRACT.md docs/plans/codeServer888.md` 三处同语。
+- 完成标准 A-X3：三处同语 + 组网节可执行（新人按节 5 步可起双端）。
+
+### T-X4 LAN 安全收敛（X-G4，P0，docs + doctor 文案，依赖 T-X3）
+- 问题：明文 LAN + 单 token 无设备粒度。
+- 目标形态：行为保持 fail-closed（非回环无 token 拒启 + token 三源 + 常量比较 + `-32001` 不泄露配置状态，均已冻，不动）+ runbook 补 token 分发与轮换（0600 拷贝/`CODE888_SERVER_PASSWORD` 注入/首启生成复用/轮换后重启；丢设备即换 token 全端更新，粒度不足诚实注记）+ TLS/设备票据列到达刀指针（TLS 经 core `tls` 门面 worktree 反哺，规格与 pin 模板见 bridge §4.2 风格；本轮零实现，`hub.transport=tcp` 不进公网默认保持）。
+- 方案：CONTRACT §3.1 组网节内 1 小节 + doctor 第 7 行文案零变（只报不拦保持）；零 src 行为改。
+- 范围：CONTRACT 组网节；不改鉴权实现、不改 pin。
+- 前置依赖：T-X3 组网节。
+- 测试与验证：`docs-check` 绿；既有 `auth gate over tcp` 门测仍绿；`grep -rn "TLS.*worktree\|tls.*facade" docs/nextpas-core-bridge.md` 指针可达。
+- 完成标准 A-X4：runbook 可执行 + 到达刀指针可达 + 行为零变。
+
+### T-X5 跨机 S4 落仓（X-G6，P1，依赖 T-X2 拨号面）
+- 问题：S4 跨机证据外置且缺脚本，三数不一。
+- 目标形态：`e2e/cross_host_flood.py`（参：`--endpoint tcp://host:port --token $TOKEN --tier 160`；判：完成+shed=N、shed 区间 `1..24`、136 结果 + 具名 `local-d37` + 无意外码 + 送达闭环查询；规模与 C10 `TIER_C=160` 同源，注释 `200` 统一改 `160` 并注缘由）+ gated ② S4 行改指该脚本 + `docs/plans/verify/cross-host-TEMPLATE.log` 模板（时间/端点/版本/pin/命令/四场景计数/S4 计数）；缺席仍 Skip，门测内不重跑洪泛（保持）。
+- 方案：新增 1 脚本（`e2e/` 下，探针纪律）+ 2 文档行 + gated 注释 1 行；门测逻辑零改（仍 Skip 口径）。
+- 范围：上列 3 处；不改 C10/peer 判定值。
+- 前置依赖：T-X2（拨号语义引用）；load 门控（`uptime;free -h` 先行，重型按槽位纪律）。
+- 测试与验证：脚本 `--help` 可跑 + 回环 dry-run（`--endpoint tcp://127.0.0.1:<port>` 自起 daemon）绿；`docs-check` 绿。
+- 性能要求：脚本自带 `timeout 300`，结果落盘后即退；`bench-repeat` 常驻需用户批准（沿构建并发纪律）。
+- 兼容性/迁移影响：加性脚本；默认门零加时（缺席 Skip）。
+- 完成标准 A-X5：脚本落仓 + 模板落盘 + 三数统一（160 同源）。
+
+### T-X6 文档单源化（X-G7/X-G11，P1，docs-only，依赖 T-X1..T-X5 用例名冻结后收尾）
+- 问题：重复块与计数漂移；TOKEN allowlist 差异。
+- 目标形态：`focused-gate` 删重复 ② 块留一（保留“与 `ServeAcceptTask` 口径一致”半句的版本）+ 计数行改“以 `make test-server` 实测为准（时点值见 ROADMAP §8）”+ doctor 行冻结（第 6 行 limits / 第 7 行 lan probe）+ `test_config` allowlist 补 TOKEN 或注记测试开关免 allowlist（二选一，门测钉住）；本章声明即 ② 现行单源（R-T1②去向落本章 A-X1..A-X5）。
+- 方案：3 文档行 + 1 门测行（二选一）；零 src 行为变。
+- 范围：focused-gate + test_config + 本章声明 + ROADMAP 口径行。
+- 前置依赖：T-X1..T-X5 冻结后收尾。
+- 测试与验证：`docs-check` 绿；新人按 focused-gate 指针 2 跳可达 gated ②（指针→CONTRACT→test_http 行号）。
+- 完成标准 A-X6：重复消除 + 口径单源 + 2 跳可达。
+
+### T-X7 bench LAN 批次（X-G8，P2，依赖 T-X2）
+- 问题：性能空白。
+- 目标形态：`bench_turn` 加 LAN 批次（第 0 批回环基线既有口径，第 1 批 `CODE888_TEST_LAN_IP` 在场加跑通配/LAN-IP 绑定同负载；缺席单回环轮零加时，与 C10 同形；输出 `lan` 行：均时/吞吐，不设阈值，结果落盘 `docs/plans/verify/`，L4 阈值零改）。
+- 方案：bench 1 文件增量 + 阈值文件零改 + verify 落盘 1 行；不卡门。
+- 范围：`benchmarks/turn/bench_turn.lpr` + verify 行；不改 L4 阈值。
+- 前置依赖：T-X2（拨号面）；load 门控。
+- 测试与验证：`make bench-turn` 绿（缺席单轮）+ verify 行落盘；`bench-check` 绿（阈值零改）。
+- 完成标准 A-X7：bench 行落盘 + 阈值零改 + 缺席零加时。
+
+## X3. 实施顺序（依赖/风险/收益排布，非简单罗列）
+
+- Wave 0（先行串行）：T-X1 状态诚实化 → T-X3 术语冻结（docs-only，可同波，文件不交）。
+- Wave 1（主刀串行）：T-X2 生产拨号（唯一 src 主刀；registry 登记先行；收尾 `test_daemon` LAN 6 + C10 单轮 + `test_phase1` 新用例 + 回环举证）。
+- Wave 2（并行收尾，文件不交，窄并发 ≤2）：T-X4 安全 runbook + T-X6 文档单源化（前者改 CONTRACT 组网节，后者改 focused-gate/test_config，文件不交，可并行）。
+- Wave 3（收尾串行）：T-X5 S4 落仓（需 T-X2 拨号语义 + load 门控）→ T-X7 bench 批次（需 T-X2 + load 门控）→ 全量 `make test-server` + `docs-check` + `check-modules`。
+- 并发上限：写任务窄并发 ≤2；重型构建全机 `flock -n` 三槽位 + `timeout 1200`，排队有界 5min/心跳 30s；load>核数或 `/`>90% 时只用槽位 1（沿构建并发纪律）。
+
+## X4. 覆盖矩阵（问题→任务→验收；无遗漏）
+
+| 问题 | 任务 | 验收 | 状态 |
+|------|------|------|------|
+| X-G1 状态失实 | T-X1 | DONE 零命中 + docs-check 绿 + 缺席事实一致 | 待执行 |
+| X-G2 无生产拨号 | T-X2 | 增量绿 + 回环举证 + check-modules 绿 + 等式不断 | 待执行 |
+| X-G3 双语义 | T-X3 | 三处同语 + 组网节 5 步可执行 | 待执行 |
+| X-G4 明文单 token | T-X4 | runbook 可执行 + 到达刀指针 + 行为零变 | 待执行 |
+| X-G5 无 runbook | T-X3 | 同 X-G3 组网节 | 待执行 |
+| X-G6 S4 外置 | T-X5 | 脚本落仓 + 模板落盘 + 160 同源 | 待执行 |
+| X-G7 重复漂移 | T-X6 | 重复消除 + 单源 + 2 跳可达 | 待执行 |
+| X-G8 性能空白 | T-X7 | bench 行落盘 + 阈值零改 | 待执行 |
+| X-G9 IPv6 边角 | T-X2 | `::` 双断言 + 不可用 Skip | 待执行 |
+| X-G10 客户端续传 | T-X2 | 失败指引 + 服务端 S3 覆盖（持久远端 TUI 另刀） | 待执行 |
+| X-G11 TOKEN allowlist | T-X6 | 二选一 + 门测钉住 | 待执行 |
+| X-G12 关停等式 | T-X2 | C11 三断言仍绿，无新桶 | 待执行 |
+
+## X5. 最终验收流程（严格可执行；每步记录通过/失败/跳过三数，红即停）
+
+```sh
+git status --porcelain && git log --oneline -5 && git worktree list
+uptime; free -h; ps aux --sort=-%cpu | head -n 15
+cat NEXTPAS_CORE.pin
+make docs-check
+NEXTPAS_CORE=$(git config --get nextpas.coreDir 2>/dev/null || echo ~/projects/nextPas/core) make check-modules
+make test-server
+# 缺席默认：test_http gated ② Skip + peer matrix 常驻绿 + test_daemon LAN 6 单回环轮绿 + C10 单轮绿，零加时
+# 在场（第二主机就位）：CODE888_TEST_CROSS_HOST=tcp://<host>:<port> CODE888_TEST_CROSS_HOST_TOKEN=<对端token> make test-server（gated ② S1/S2/S3 绿，S4 由 e2e/cross_host_flood.py 同端点覆盖，log 落盘 docs/plans/verify/cross-host-<date>.log）
+# 回环举证：build/bin/code888 server daemon --addr 127.0.0.1 --port 0 & build/bin/code888 session list --addr 127.0.0.1 --port <port>（T-X2 落定后）
+# bench：make bench-turn（缺席单轮，结果落盘 verify，不改阈值）+ make bench-check
+```
+
+通过条件：数量逐条列（通过/失败/跳过）；失败零容忍；弱负载绿洗视为未验证（pin + 负载窗 + 重跑次数必带）；`cross-host.log` 缺席不得标 DONE。
+
+豁免（core 握手，2026-10-08，pin `90906875` 范围内有效，换 pin 即重验）：`test_http` 8 个经 core `ConnectWebSocket` 拨号的 link 层用例（`relay dial loopback` / `link tcp loopback` / `wildcard bind` / `lan-ip dial` / `reconnect timing` / `stitch timing-cursor-local` / `hub route dual-end` / `link liveness reap`）在 pin 处红——core 自有 `test_http_websocket_client` 同 rev 下 7/12 红（live 握手全 `expected 101, got 400`），同套件在 core main HEAD 下 12/12 绿（举证 `{SCRATCH}/core-ws-head.log`：core `test_http_websocket_client` @ HEAD `d26799188d fix(http.ws): WsAppendChunk de-inline`，`12 passed, 0 failed, 0 skipped` + `[HEAPTRC] OK`；pin 侧举证 `{SCRATCH}/core-ws-client.log` 同套件 7/12 红）；原始树同条件复现逐字相同的 8 红，故非本章回归。修复归 core worktree（AGENTS.md#7），本章只留指针与重验条件。
+
+## X6. 四轮审查记录（本版已修复，只留终版）
+
+- 完整性审查：X-G1..X-G12 全对 T-X1..T-X7。初稿遗漏已修复：① 生产拨号缺 IPv6 边角（现并入 T-X2）；② S4 三数不一未收敛（现 T-X5 定 160 同源）；③ TOKEN allowlist 差异漏（现归 T-X6）；④ 关停等式约束漏（现归 T-X2 无新桶）。
+- 一致性审查：初稿 TCP 拨号另起帧协议（重复 `UdsTransact`）→ 改复用同语义；初稿 TLS 本轮实现（破 core 唯一底座 + 需 worktree）→ 改到达刀指针零实现；初稿 TUI 经 TCP（有状态远端未设计）→ 改 CLI 先行 TUI 另刀；初稿 bench 设阈值（样本不足）→ 改只记不卡门。
+- 可执行性审查：每刀修改对象到文件/函数级；验证命令均为现存 `Makefile/scripts` 目标；完成标准均为可断言谓词（grep 零命中/门测绿/落盘可查）；T-X5/T-X7 含 load 门控与 `timeout`，无裸 `sleep 900`/无超时轮询。
+- 并发优化：Wave 0 docs 双并行（文件不交）；Wave 1 主刀串行（单模块）；Wave 2 双并行（CONTRACT 节 vs focused-gate，文件不交，窄并发 ≤2）；Wave 3 串行收尾。总写并发 ≤2，读多写少。主仓直写需确认；core 反哺零改动不开 worktree，到达刀一次一个。
+
 - 本仓冻结：bridge §4–§6 + `codeServer888.md` §5b/§6b/§12-L6 + `tools/CONTRACT.md` §5/§10.2 + `runtime/CONTRACT.md` §3.8 + `config/CONTRACT.md` §19 + E 章 D1–D3。
 
 # M14-L5-④ 真重连 e2e 时序整改 Plan（2026-10-08 新轮 · 现行单源）
