@@ -637,6 +637,10 @@ begin
   CheckTrue(RelayTransportGate('auto', QuicFacadeAvailable, E), 'auto still gates via single source');
   CheckTrue(RelayTransportGate('wss', QuicFacadeAvailable, E), 'wss still gates via single source');
   CheckTrue(RelayTransportGate('tcp', QuicFacadeAvailable, E), 'tcp still gates via single source');
+  { V-T2 doctor/display divergence (display reports, gate blocks): schema
+    Normalize shows quic while the start gate refuses without facade. }
+  CheckEqual('quic', HubTransportNormalize('quic'), 'doctor display reports quic');
+  CheckEqual('quic', RelayTransportEffective('quic'), 'effective resolves quic before gate');
 end;
 
 { L5-④ F-T3 生效值：参数化纯函数缺省一致 + 越界走缺省 + 偏置可观测；
@@ -2262,6 +2266,52 @@ begin
   end;
 end;
 
+{ M14-L5-③ quic effective-key matrix (V-T3, 常驻零拨号)：以 `transport=quic`
+  落定键跑握手/重连/isReplay/shed 记数 + 六形审计对等断言；未知串不建空桶
+  但记 UnknownTransportDrops（一句语义）；形状 64/256 不变。 }
+procedure TestRelayQuicEffectiveMatrix;
+var
+  S: TRelayTenantStats;
+  LDrops0, LDrops1: Int64;
+begin
+  CheckEqual(64, kRelayStatsMaxKeys, 'matrix stats shape frozen at 64 keys');
+  CheckEqual(256, kRelayAuditCap, 'matrix audit shape frozen at 256 ring');
+  RelayStatsReset;
+  RelayAuditReset;
+  try
+    RelayStatsRecordHandshake('quic', 'tn-m', 12);
+    RelayStatsRecordReconnect('quic', 'tn-m');
+    RelayStatsRecordIsReplay('quic', 'tn-m');
+    RelayLinkRecordLocalShed('quic', 'tn-m');
+    S := RelayStatsSnapshot('quic', 'tn-m');
+    CheckEqual(Int64(1), S.Handshakes, 'quic key handshake counted');
+    CheckEqual(Int64(1), S.Reconnects, 'quic key reconnect counted');
+    CheckEqual(Int64(1), S.IsReplayDeduped, 'quic key isreplay counted');
+    CheckEqual(Int64(1), S.ShedDropped, 'quic key shed counted');
+    RelayAuditEmit(rakConnect, 'quic', 'tn-m', 'm connect', QWord(7101));
+    RelayAuditEmit(rakDisconnect, 'quic', 'tn-m', 'm disconnect', QWord(7102));
+    RelayAuditEmit(rakReconnect, 'quic', 'tn-m', 'm reconnect', QWord(7103));
+    RelayAuditEmit(rakRoute, 'quic', 'tn-m', 'm route', QWord(7104));
+    RelayAuditEmit(rakDedup, 'quic', 'tn-m', 'm dedup', QWord(7105));
+    RelayAuditEmit(rakShed, 'quic', 'tn-m', 'm shed', QWord(7106));
+    CheckTrue(RelayAuditHasKind(rakConnect, 'quic', 'tn-m'), 'quic audit connect');
+    CheckTrue(RelayAuditHasKind(rakDisconnect, 'quic', 'tn-m'), 'quic audit disconnect');
+    CheckTrue(RelayAuditHasKind(rakReconnect, 'quic', 'tn-m'), 'quic audit reconnect');
+    CheckTrue(RelayAuditHasKind(rakRoute, 'quic', 'tn-m'), 'quic audit route');
+    CheckTrue(RelayAuditHasKind(rakDedup, 'quic', 'tn-m'), 'quic audit dedup');
+    CheckTrue(RelayAuditHasKind(rakShed, 'quic', 'tn-m'), 'quic audit shed');
+    LDrops0 := RelayStatsUnknownTransportDrops;
+    RelayLinkRecordLocalShed('grpc', 'tn-x');
+    S := RelayStatsSnapshot('grpc', 'tn-x');
+    CheckEqual(Int64(0), S.ShedDropped, 'unknown builds no bucket');
+    LDrops1 := RelayStatsUnknownTransportDrops;
+    CheckTrue(LDrops1 > LDrops0, 'unknown refusal counted');
+  finally
+    RelayStatsReset;
+    RelayAuditReset;
+  end;
+end;
+
 procedure TestRelayTicketWindows;
 begin
   CheckTrue(RelayTicketCheck(1000, 900, False) = rtvOk, 'ticket in window');
@@ -3713,6 +3763,22 @@ begin
   { L-TF③ toward-DoD：门面到达不影响 auto→wss 缺省路径（§9b 四场景 QUIC
     见证转验收列后继，见 §13.1③；门面清单指针见 bridge §4）。 }
   CheckTrue(RelayTransportGate('auto', True, LErr), 'auto still gates with facade');
+  { V-T3 gated matrix (facade present only): effective-key accounting under
+    the quic label stays isolated from wss keys. }
+  RelayStatsReset;
+  RelayAuditReset;
+  try
+    RelayStatsRecordHandshake('quic', 'tn-g3', 9);
+    RelayStatsRecordIsReplay('quic', 'tn-g3');
+    CheckEqual(Int64(1), RelayStatsSnapshot('quic', 'tn-g3').Handshakes, 'gated quic handshake isolated');
+    CheckEqual(Int64(1), RelayStatsSnapshot('quic', 'tn-g3').IsReplayDeduped, 'gated quic isreplay isolated');
+    CheckEqual(Int64(0), RelayStatsSnapshot('wss', 'tn-g3').Handshakes, 'gated wss key untouched');
+    RelayAuditEmit(rakDedup, 'quic', 'tn-g3', 'gated dedup', QWord(7301));
+    CheckTrue(RelayAuditHasKind(rakDedup, 'quic', 'tn-g3'), 'gated quic audit dedup');
+  finally
+    RelayStatsReset;
+    RelayAuditReset;
+  end;
 end;
 
 { ④ 真重连时序（L5-④ F-T2 深化）：CODE888_TEST_CHAOS 为出站 URL，
@@ -4465,6 +4531,7 @@ begin
   T.Test('relay stats tenant pure (L5)', @TestRelayStatsTenantPure);
   T.Test('relay audit pure (L5)', @TestRelayAuditPure);
   T.Test('relay quic baseline frozen (M14-L5-3)', @TestRelayQuicBaselineFrozen);
+  T.Test('relay quic effective matrix (M14-L5-3)', @TestRelayQuicEffectiveMatrix);
   T.Test('relay link refused redial (L5)', @TestRelayLinkRefusedRedial);
   T.Test('relay link wildcard bind (L5)', @TestRelayLinkWildcardBind);
   T.Test('relay link lan-ip dial (L5)', @TestRelayLinkLanIpDial);
