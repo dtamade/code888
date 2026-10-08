@@ -1101,8 +1101,9 @@ begin
     GateHeld := True;
     AppendSchedPeakIfAdvanced(scAgent);
   end;
-  Team := TSubagentTeam.Create(FTeam.SubHost, FTeam.SubagentRegistry, FgN);
+  Team := nil;
   try
+    Team := TSubagentTeam.Create(FTeam.SubHost, FTeam.SubagentRegistry, FgN);
     if not Team.Spawn(Inputs, Parent, FCtx.NowTs) then
     begin
       { 超帽回落：逐条串行（前置跑过第二遍；确认经 store 幂等，hook 为通知） }

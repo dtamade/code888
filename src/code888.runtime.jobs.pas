@@ -447,8 +447,9 @@ begin
     Exit(False);
   end;
   GateHeld := True;
-  Team := TSubagentTeam.Create(FHost, FReg, 1);
+  Team := nil;
   try
+    Team := TSubagentTeam.Create(FHost, FReg, 1);
     SetLength(Inputs, 1);
     Inputs[0] := AInputJson;
     if not Team.Spawn(Inputs, AParent, ANowTs) then
