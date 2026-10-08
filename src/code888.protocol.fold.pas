@@ -346,15 +346,20 @@ var
   Call: TToolCall;
 begin
   Oi := FindOpenToolIndex(B, D.ToolId);
+  if Oi < 0 then
+  begin
+    { R-G13：end-without-open 一律拒绝（orphan 不再容错成 part；
+      已逐出 id 重放同判——FindOpenToolIndex 仅命中当前 open）。
+      否决备选“已逐出 id 表”：唯一调用方 ApplyStreamDelta 分发对
+      False 同判，无需区分 orphan/重放；且免在公开 Build 上增状态。 }
+    Err := 'ApplyStreamDelta: tool_use_end without open tool';
+    Exit(False);
+  end;
   Call.Id := D.ToolId;
   if D.ToolName <> '' then
     Call.Name := D.ToolName
-  else if Oi >= 0 then
-    Call.Name := B.OpenTools[Oi].Name
-  else if B.HasOpenTool then
-    Call.Name := B.OpenTool.Name
   else
-    Call.Name := '';
+    Call.Name := B.OpenTools[Oi].Name;
   if Call.Name = '' then
   begin
     Err := 'ApplyStreamDelta: tool_use_end missing name';
@@ -368,13 +373,7 @@ begin
   if not ValidateToolCall(Call, Err) then
     Exit(False);
   AppendToolPart(B, MakeToolUsePart(Call));
-  if Oi >= 0 then
-    RemoveOpenToolAt(B, Oi)
-  else
-  begin
-    { end 无匹配 open：仍接受 part（容错）；清空镜像若已空 }
-    SyncOpenToolMirror(B);
-  end;
+  RemoveOpenToolAt(B, Oi);
   Err := '';
   Result := True;
 end;

@@ -1339,6 +1339,49 @@ begin
   AssertOk(ApplyStreamDelta(B, D, Err), Err, 'named + empty-id parallel ok');
 end;
 
+{ R-G13/R-T3：orphan tool_use_end 拒绝且不追加第二 part；
+  已逐出 id 的重放 end 同判（end-without-open 一律拒绝） }
+procedure TestFoldOrphanEndRejected;
+var
+  D: TStreamDelta;
+  B: TAssistantBuild;
+  Err: string;
+begin
+  { 无 open 的 orphan end：拒绝，无 part }
+  B := InitAssistantBuild;
+  D := InitDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'ghost';
+  D.ToolName := 'Read';
+  D.ToolInput := '{"path":"x"}';
+  CheckFalse(ApplyStreamDelta(B, D, Err), 'orphan end rejected');
+  CheckContains(Err, 'without open', 'orphan message');
+  CheckEqual(Int64(0), Int64(B.ToolPartCount), 'no part on orphan end');
+
+  { 逐出 id 重放：start→end 后同一 end 再放一次 → 拒绝，仍仅一个 part }
+  B := InitAssistantBuild;
+  D := InitDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 't1';
+  D.ToolName := 'Read';
+  AssertOk(ApplyStreamDelta(B, D, Err), Err, 'start ok');
+  D := InitDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 't1';
+  D.ToolName := 'Read';
+  D.ToolInput := '{"path":"x"}';
+  AssertOk(ApplyStreamDelta(B, D, Err), Err, 'first end ok');
+  CheckEqual(Int64(1), Int64(B.ToolPartCount), 'one part after first end');
+  D := InitDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 't1';
+  D.ToolName := 'Read';
+  D.ToolInput := '{"path":"x"}';
+  CheckFalse(ApplyStreamDelta(B, D, Err), 'evicted replay end rejected');
+  CheckContains(Err, 'without open', 'replay message');
+  CheckEqual(Int64(1), Int64(B.ToolPartCount), 'no second part on replay');
+end;
+
 begin
   T := TTestSuite.Create('code888.protocol');
   T.Test('COMPILE symbols', @TestCompileSymbols);
@@ -1406,6 +1449,7 @@ begin
   T.Test('K73 fold stamps multi think durations', @TestFoldStampsMultipleThinkDurations);
   T.Test('K71 stream break detect', @TestStreamBreakDetect);
   T.Test('P9 duplicate empty-id start rejected', @TestDuplicateEmptyIdStartRejected);
+  T.Test('R-G13 fold orphan end rejected', @TestFoldOrphanEndRejected);
   if not T.Run then
     Halt(1);
 end.
