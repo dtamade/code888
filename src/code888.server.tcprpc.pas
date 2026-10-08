@@ -24,7 +24,8 @@ uses
   code888.server.udsrpc;
 
 { 通用调用：拨 TCP → 按需 auth → 发 AReqJson → 收终态响应。
-  不可达即 Reached=False（不记错、不抛）；连上后无响应即硬错。 }
+  不可达即 Reached=False（不记错、不抛）；连上后无响应即硬错。
+  AReadTimeoutMs 为读写轮询预算（毫秒，<=0 即 15s 缺省；读写双向同预算）。 }
 function TcpRpcCallWithTimeout(const AHost: string; APort: UInt16;
   const AToken, AReqJson: string; AReadTimeoutMs: LongInt): TUdsRpcResult;
 function TcpRpcCall(const AHost: string; APort: UInt16;
@@ -62,6 +63,9 @@ const
   { 询读总预算（5ms 切片 × 3000 = 15s，与读限时同量级；耗尽即硬错，
     不无限阻塞——短命令 fail-fast）。 }
   kTcpReadBudget = 3000;
+  { 写预算（与读同量级；对端只连不读时写侧 WouldBlock 永真，无预算即
+    短命令 fail-fast 破功——耗尽按对端失活记硬错，与读超时同口径）。 }
+  kTcpWriteBudget = 3000;
 
 { 内点：拨号（nil = 空 host/0 端口/拒连；连接保持出厂阻塞态，
   本单元只用 TryRead/TryWrite 纯询，不翻转——阻塞态翻转即对端 reactor
@@ -151,12 +155,15 @@ begin
   end;
 end;
 
-{ 内点：询写全量帧（零进展即对端已关，抛由调用方记硬错）。 }
+{ 内点：询写全量帧（零进展睡眠一切片；预算耗尽即对端失活，抛由调用方
+  记硬错——与读预算同口径，无界写即短命令 fail-fast 破功）。 }
 procedure TcpWriteAll(AConn: ITcpStream; const AFrame: string);
 var
   Sent, N: SizeUInt;
+  Budget: Integer;
 begin
   Sent := 0;
+  Budget := kTcpWriteBudget;
   while Sent < SizeUInt(Length(AFrame)) do
   begin
     if not TcpTryWrite(AConn, AFrame[1 + Sent],
@@ -164,6 +171,9 @@ begin
       raise ENetworkError.Create('tcp write failed (peer closed)');
     if N = 0 then
     begin
+      if Budget <= 0 then
+        raise ENetworkError.Create('tcp write timeout (peer not draining)');
+      Dec(Budget);
       TSleep.ForDuration(TDuration.FromMilliseconds(kTcpPollSliceMs));
       Continue;
     end;
@@ -173,9 +183,10 @@ end;
 
 { 内点：询读收终态（TryRead 纯询 + 短切片轮询；按请求 id 认终态——
   create 等调用可先收到事件通知帧（id 为字符串），取首终态帧即吃错帧，
-  须认 id；EOF/致命帧/预算耗尽返 False）。 }
+  须认 id；EOF/致命帧/预算耗尽返 False）。ABudget 为轮询上限（调用方按
+  读限时折算，<=0 即用缺省读预算）。 }
 function TcpRecvResponse(AConn: ITcpStream; const AReqId: string;
-  out APayload: string): Boolean;
+  out APayload: string; ABudget: Integer): Boolean;
 var
   Buf: string;
   Pos: Integer;
@@ -190,7 +201,10 @@ begin
   APayload := '';
   Buf := '';
   Pos := 1;
-  Budget := kTcpReadBudget;
+  if ABudget > 0 then
+    Budget := ABudget
+  else
+    Budget := kTcpReadBudget;
   repeat
     if TryReadFrame(Buf, Pos, Payload, Fatal) then
     begin
@@ -226,20 +240,27 @@ end;
 
 { 内点：按需 auth + 发请求收终态（与 UdsTransact 同语义，唯读写原语不同；
   请求 id 固定（auth 恒 'tcp-auth'，主请求恒 'tcp-1'），收端按 id 认终态；
-  auth 错即停保帧对齐）。 }
+  auth 错即停保帧对齐）。AReadBudgetMs<=0 即缺省读预算。 }
 function TcpTransact(AConn: ITcpStream; const AToken, AReqJson: string;
-  out AResp: string): Boolean;
+  out AResp: string; AReadBudgetMs: LongInt): Boolean;
 var
   LToken, Discard: string;
   DAuth: TJsonRpcDecodeResult;
+  Budget: Integer;
 begin
   Result := False;
   AResp := '';
+  if AReadBudgetMs > 0 then
+    Budget := AReadBudgetMs div kTcpPollSliceMs
+  else
+    Budget := kTcpReadBudget;
+  if Budget <= 0 then
+    Budget := 1;
   LToken := Trim(AToken);
   if LToken <> '' then
   begin
     TcpWriteAll(AConn, FramePayload(ClientAuth('tcp-auth', LToken)));
-    if not TcpRecvResponse(AConn, 'tcp-auth', Discard) then
+    if not TcpRecvResponse(AConn, 'tcp-auth', Discard, Budget) then
       Exit;
     DAuth := DecodeJsonRpcMessage(Discard);
     if DAuth.Ok and (DAuth.Msg.Kind = rkError) then
@@ -249,7 +270,7 @@ begin
     end;
   end;
   TcpWriteAll(AConn, FramePayload(AReqJson));
-  if not TcpRecvResponse(AConn, 'tcp-1', AResp) then
+  if not TcpRecvResponse(AConn, 'tcp-1', AResp, Budget) then
     Exit;
   Result := True;
 end;
@@ -281,7 +302,7 @@ begin
   Result.Reached := True;
   try
     try
-      if not TcpTransact(Conn, AToken, AReqJson, Resp) then
+      if not TcpTransact(Conn, AToken, AReqJson, Resp, AReadTimeoutMs) then
       begin
         Result.Ok := False;
         Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
