@@ -327,12 +327,8 @@ type
     procedure ReleaseOne; inline;
   end;
 
-{ G0-4b：shed 载荷共源构造（生产 AppendSchedShed 与门测同调本函数；
-  纯 JSON 拼装，无门无会话无副作用；waitMs 由调用方传入实测值，
-  负值钳零。键集合冻结：channel/reason/running/queued/peak/waitMs，
-  增键另行评审（回放兼容见 D2-T6 注记）。 }
-function BuildSchedShedPayload(AChannel: TSchedChannel; const AReason: string;
-  ARunning, AQueued, APeak: Integer; AWaitMs: Int64): string;
+{ G0-4b shed 载荷构造已下沉至 runtime.sched（BuildSchedShedPayload），
+  本单元与 jobs 共源直调（冻结注记见 sched 侧）。 }
 
 implementation
 
@@ -864,27 +860,6 @@ begin
     TOwnedJson(BuildSchedShedPayload(AChannel, AReason, R, Q, P,
       FFileLane.GateWaitMs)));
   FCtx.Session.AppendEvent(Ev);
-end;
-
-function BuildSchedShedPayload(AChannel: TSchedChannel; const AReason: string;
-  ARunning, AQueued, APeak: Integer; AWaitMs: Int64): string;
-var
-  B: IJsonBuilder;
-  W: Int64;
-begin
-  W := AWaitMs;
-  if W < 0 then
-    W := 0;
-  B := JsonBuilder(256);
-  B.BeginObject;
-  B.Key('channel'); B.Str(SchedChannelToStr(AChannel));
-  B.Key('reason'); B.Str(AReason);
-  B.Key('running'); B.Int(ARunning);
-  B.Key('queued'); B.Int(AQueued);
-  B.Key('peak'); B.Int(APeak);
-  B.Key('waitMs'); B.Int(W);
-  B.EndObject;
-  Result := B.ToString;
 end;
 
 procedure TTurnRunner.AppendSchedPeakIfAdvanced(AChannel: TSchedChannel);

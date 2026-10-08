@@ -180,6 +180,15 @@ function SchedDecisionToStr(ADecision: TSchedDecision): string;
   后缀沿旧文面（`sched queue full…/sched limit reached…`），旧 substring 断言保持绿。 }
 function SchedShedPrefix(AChannel: TSchedChannel): string;
 
+{ G0-4b：shed 载荷共源构造（生产 turn AppendSchedShed 与 jobs
+  AppendSchedShedEvent 同调本函数，门测同源；
+  纯 JSON 拼装，无门无会话无副作用；waitMs 由调用方传入实测值，
+  负值钳零（后台 shed 无门等待实测，传 0 即未等待）。
+  键集合冻结：channel/reason/running/queued/peak/waitMs，
+  增键另行评审（回放兼容见 D2-T6 注记）。 }
+function BuildSchedShedPayload(AChannel: TSchedChannel; const AReason: string;
+  ARunning, AQueued, APeak: Integer; AWaitMs: Int64): string;
+
 const
   { 门等待节拍 20ms（Leave 广播即时唤醒；取消/超时按节拍收敛） }
   kSchedGateSliceNs = 20000000;
@@ -300,6 +309,7 @@ uses
   nextpas.core.text.conv,
   nextpas.core.os.procinfo,
   nextpas.core.time,
+  nextpas.core.json.builder,
   code888.config;
 
 function DefaultSchedLimits: TSchedLimits;
@@ -493,6 +503,27 @@ function SchedShedPrefix(AChannel: TSchedChannel): string;
 begin
   Result := 'sched shed [code=-32002 retryable=true source=local-d37 channel=' +
     SchedChannelToStr(AChannel) + ']';
+end;
+
+function BuildSchedShedPayload(AChannel: TSchedChannel; const AReason: string;
+  ARunning, AQueued, APeak: Integer; AWaitMs: Int64): string;
+var
+  B: IJsonBuilder;
+  W: Int64;
+begin
+  W := AWaitMs;
+  if W < 0 then
+    W := 0;
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('channel'); B.Str(SchedChannelToStr(AChannel));
+  B.Key('reason'); B.Str(AReason);
+  B.Key('running'); B.Int(ARunning);
+  B.Key('queued'); B.Int(AQueued);
+  B.Key('peak'); B.Int(APeak);
+  B.Key('waitMs'); B.Int(W);
+  B.EndObject;
+  Result := B.ToString;
 end;
 
 { L6 T4：超预算纯判定（SchedExecAdmit/Reason 共用；除法形无溢出；

@@ -1059,6 +1059,8 @@ begin
     CheckTrue(HasEventKind(Sess, EK_SCHED_SHED), 'shed audited');
     CheckTrue(EventPayloadWith(Sess, EK_SCHED_SHED, 'agent'),
       'shed channel agent');
+    CheckTrue(EventPayloadWith(Sess, EK_SCHED_SHED, '"waitMs":0'),
+      'shed carries waitMs zero');
     CheckFalse(HasEventKind(Sess, EK_JOB_STARTED), 'no job trail');
     Gate.Leave(scAgent, 8);
     CheckTrue(Reg.StartJob('{"prompt":"echo job"}', [], Sess, 't1', Id,

@@ -181,7 +181,6 @@ end;
 procedure AppendSchedShedEvent(ASession: TSession; const ANowTs: string;
   AGate: TSchedGate; const AReason: string);
 var
-  B: IJsonBuilder;
   R, Q, P: Integer;
 begin
   if ASession = nil then
@@ -191,16 +190,10 @@ begin
   P := 0;
   if AGate <> nil then
     AGate.SnapshotChannel(scAgent, R, Q, P);
-  B := JsonBuilder(256);
-  B.BeginObject;
-  B.Key('channel'); B.Str(SchedChannelToStr(scAgent));
-  B.Key('reason'); B.Str(AReason);
-  B.Key('running'); B.Int(R);
-  B.Key('queued'); B.Int(Q);
-  B.Key('peak'); B.Int(P);
-  B.EndObject;
+  { 后台 shed 无门等待实测，waitMs 传 0 即未等待（共源构造负值钳零）。 }
   ASession.AppendEvent(MakeEvent(ASession.NextId('e'), ANowTs, 'runtime',
-    EK_SCHED_SHED, TOwnedJson(B.ToString)));
+    EK_SCHED_SHED,
+    TOwnedJson(BuildSchedShedPayload(scAgent, AReason, R, Q, P, 0))));
 end;
 
 function JobPromptOf(const AInputJson: string): string;
