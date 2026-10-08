@@ -214,7 +214,7 @@ end;
 
 function LinkStatTenant: string;
 begin
-  Result := Trim(GLinkCfg.Tenant);
+  Result := RelayNormalizeTenant(GLinkCfg.Tenant);
 end;
 
 { 健康复位注记（H-T1：接受证明才调；Proc 侧消费后清零，只复位一次）。 }
@@ -679,11 +679,11 @@ begin
   LEff := RelayTransportEffective(ATransport);
   if LEff = '' then
   begin
-    { M14-L5-⑤ T-F：未知串拒绝记数（不建空桶；既有“无桶增长”语义不变）。 }
+    { M14-L5-⑤ T-Funk：未知串拒绝记数（不建空桶；既有“无桶增长”语义不变）。 }
     RelayStatsRecordUnknownTransport;
     Exit;
   end;
-  RelayStatsRecordShed(LEff, Trim(ATenant));
+  RelayStatsRecordShed(LEff, RelayNormalizeTenant(ATenant));
 end;
 
 { 单次拨号会话：阻塞 Read 直到断链/被停；Ping 到期即发，不另起线程。

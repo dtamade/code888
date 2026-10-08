@@ -425,6 +425,46 @@ for f in "$SRC"/*.pas; do
   fi
 done
 
+# 16. M14-L5-⑤ F-series 租户级计数单源冻结（F-G2/F-G4 T-F2/T-F3：
+# 租户归一 + 去重生产调用 + 溢出配对 + shed additive 原形）。
+# 归一单源：RelayNormalizeTenant 定义唯一出处 relay.stats（实现体唯一）；
+# 调用方（link/agent/relay 纯构造）须经此单源，禁止各写 Trim(ATenant)。
+if [ -f "$SRC/code888.server.relay.stats.pas" ]; then
+  if ! strip "$SRC/code888.server.relay.stats.pas" | grep -q "function RelayNormalizeTenant"; then
+    echo "DRIFT: code888.server.relay.stats.pas 缺 RelayNormalizeTenant 单源（F-G2）"
+    fail=1
+  fi
+fi
+for f in "$SRC/code888.server.relay.link.pas" "$SRC/code888.server.agent.pas"; do
+  [ -f "$f" ] || continue
+  if strip "$f" | grep -q "Trim(ATenant)\|Trim(AValue)"; then
+    echo "DRIFT: $f 自写租户 Trim（须走 relay.stats RelayNormalizeTenant 单源，见 F-G2）"
+    fail=1
+  fi
+done
+# 去重生产调用：RelayStatsRecordIsReplay(kRelayStatsLocalTransport 唯一生产行
+# 为 agent.pas 去重分支；其余 src 新增直调即漂移（tests/ 直调白名单）。
+for f in "$SRC"/*.pas; do
+  case "$f" in *code888.server.agent.pas|*code888.server.relay.stats.pas) continue ;; esac
+  if strip "$f" | grep -q "RelayStatsRecordIsReplay"; then
+    echo "DRIFT: $f 新增去重生产调用（唯一生产行归 agent 去重分支，见 F-G4）"
+    fail=1
+  fi
+done
+if ! strip "$SRC/code888.server.agent.pas" | grep -q "RelayStatsRecordIsReplay(kRelayStatsLocalTransport"; then
+  echo "DRIFT: code888.server.agent.pas 去重生产调用丢失（F-G4）"
+  fail=1
+fi
+# 溢出配对：新增 DroppedOldest/DroppedKeys/UnknownTransportDrops 计数器须有
+# 共享读（新增只写不读即漂移；既有三对已配对，此处只拦新计数器形态）。
+# shed additive：RelayShedData 字面量改动走 Details 加法，原函数逐字节稳定。
+if [ -f "$SRC/code888.server.relay.pas" ]; then
+  if ! strip "$SRC/code888.server.relay.pas" | grep -q "function RelayShedDetailsData"; then
+    echo "DRIFT: code888.server.relay.pas 缺 RelayShedDetailsData 加法构造器（F-G4）"
+    fail=1
+  fi
+fi
+
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"
 fi

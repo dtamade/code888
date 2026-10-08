@@ -188,6 +188,9 @@ function FirstFrameTimedOut(const AFirstByteAtMs, ANowMs: QWord;
   const AHasResidue: Boolean): Boolean;
 procedure TurnStatShed;
 procedure TurnStatInternalError;
+{ N-T4：daemon 本地 shed 落 relay 审计环/统计键（`'local'` 键 + 统计租户。
+  帧体仍走 `RelayShedData`，本过程只加计数审计；nil Server 即本地聚合键 ''。
+  调用方：`TurnWaitShedLocked` + `TurnFastSubmitRefused`（daemon 两 shed 臂）。 }
 { H-F：关停丢弃数落盘（turn 池前后 Submitted/Completed 经 ShutdownDropCount
   纯算，收尾接线处一次记入；负值钳零。门测锚点）。 }
 procedure TurnStatDroppedBy(const ACount: Int64);
@@ -319,7 +322,11 @@ uses
   code888.provider.http,
   { L5 出站 link：relay.link 只引 relay 纯面 + core http facade，
     无 daemon 反引，无循环（link 不引 daemon/facade/serverops）。 }
-  code888.server.relay.link
+  code888.server.relay.link,
+  { N-T4：daemon shed 落 relay 环/键（同模块内聚；stats/audit 只用
+    base/sync，零 http 门面；daemon→stats/audit 单向，无反引）。 }
+  code888.server.relay.stats,
+  code888.server.relay.audit
   { K74：ILLMPumpSubmit/TPumpProc 缝的单元由接口段引入（H-E 加 NewPoolPump
     缝需接口可见；实现段不再重复引，FPC 禁两段同单元）。 };
 
@@ -579,6 +586,21 @@ procedure TurnStatShedBody; forward;
 procedure TurnStatInternalError;
 begin
   AgentStatInternalError;
+end;
+
+{ N-T4 实体：见接口段注记。`Server.StatTenant` 取 daemon 双入口透传租户；
+  经 `RelayNormalizeTenant` 单源修整（与 `TAgentServer.SetStatTenant` 同源），
+  空即本地聚合键 ''。 }
+procedure RecordDaemonShed(AServer: TAgentServer; const AReason: string);
+var
+  LTenant: string;
+begin
+  LTenant := '';
+  if AServer <> nil then
+    LTenant := RelayNormalizeTenant(AServer.StatTenant);
+  RelayStatsRecordShed(kRelayStatsLocalTransport, LTenant);
+  RelayAuditEmit(rakShed, kRelayStatsLocalTransport, LTenant,
+    RelayAuditClipDetail(AReason), QWord(GetTickCount64));
 end;
 
 procedure TurnStatShedBody;
@@ -1046,8 +1068,12 @@ end;
 procedure TurnWaitShedLocked(var AWaiter: TTurnWaiter; const AReason: string);
 var
   F: string;
+  LServer: TAgentServer;
 begin
   TurnStatShed;
+  { N-T4：先取 Server 再记数（末尾清 nil 前快照；ReleaseInFlight 后对象仍有效）。 }
+  LServer := AWaiter.Server;
+  RecordDaemonShed(LServer, AReason);
   F := MakeTurnShed(AWaiter.Msg, AReason);
   if (AWaiter.Sink <> nil) and (Length(F) > 0) then
     if not AWaiter.Sink.TryEnqueue(F) then
@@ -1331,6 +1357,7 @@ begin
   SharedSchedGate.Leave(scTurn, 1);
   AServer.ReleaseInFlight;
   TurnStatShed;
+  RecordDaemonShed(AServer, AReason);
   AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
     'server busy; turn shed (retryable): ' + AReason,
     RelayShedData(kRelayShedSourceLocal));

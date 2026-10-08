@@ -1,2 +1,3 @@
+# superseded by codeserver888-l5-quic-witness-20261007.log (6要素现行；本2行旧版保留备查)
 error: server daemon: hub.transport=quic unavailable (no QUIC facade; use wss|tcp)
 WITNESS_EXIT=3
