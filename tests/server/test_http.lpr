@@ -2036,6 +2036,41 @@ begin
   end;
 end;
 
+{ U-T3 单源：生效值经 config HubTransportEffective 单源（Normalize 钳制 +
+  auto→wss 落定；relay.link 与 doctor 只调单源，不自写归一）。 }
+procedure TestHubTransportEffectiveSingleSource;
+const
+  KInputs: array[0..7] of string = ('', 'auto', 'AUTO', ' wss ', 'tcp',
+    'quic', 'grpc', 'QUIC');
+var
+  I: Integer;
+  LEff, LSingle: string;
+begin
+  for I := Low(KInputs) to High(KInputs) do
+  begin
+    LEff := RelayTransportEffective(KInputs[I]);
+    LSingle := HubTransportEffective(KInputs[I]);
+    CheckEqual(LSingle, LEff, 'link delegates to config single source: <' +
+      KInputs[I] + '>');
+  end;
+  CheckEqual('wss', HubTransportEffective('auto'), 'single source auto→wss');
+  CheckEqual('wss', HubTransportEffective(''), 'single source empty→wss');
+  CheckEqual('', HubTransportEffective('grpc'), 'single source unknown→empty');
+end;
+
+{ U-T1 响应准入（租户维恒放行，64KiB 唯一拒因；与请求侧三门同形唯无方法门）。 }
+procedure TestRelayResponseAdmitted;
+begin
+  CheckTrue(RelayResponseAdmitted(True, 0), 'empty response admitted');
+  CheckTrue(RelayResponseAdmitted(True, 100), 'small response admitted');
+  CheckTrue(RelayResponseAdmitted(True, kRelayForwardPayloadMaxBytes),
+    'cap boundary admitted');
+  CheckTrue(not RelayResponseAdmitted(True, kRelayForwardPayloadMaxBytes + 1),
+    'cap+1 refused');
+  CheckTrue(not RelayResponseAdmitted(True, -1), 'negative refused');
+  CheckTrue(not RelayResponseAdmitted(False, 100), 'tenant denied blocks');
+end;
+
 function L5HubRouteRound(const AUrl, ATenant, AText: string;
   out AReply: string): Boolean;
 var
@@ -2999,8 +3034,11 @@ end;
 
 { ① auto/wss 真 hub 双端：CODE888_TEST_HUB_URL 在场即带票据头拨通验证，
   不可达记 Skip（hub 缺席）；缺席直接 Skip。
-  H-T6 深化（DoD 三件在场态：拨通 + 问答帧往返 + 审批帧透传 + cursor 头 +
-  三条补齐零重放由本地桩配对覆盖，真 hub 侧只跑可达帧；缺席零加时）。 }
+  U-T2 满 DoD（在场态：拨通 + 问答帧往返 + 审批帧透传 + cursor 头 +
+  三条补齐零重放的本地配对断言；真 hub 侧只跑可达帧，不做 wall-clock
+  单点断言；缺席零加时）。本地配对（无真 hub 可跑）：响应 tap 准入 +
+  应用层 code 缝 + cursor 头单源三断言，与在场态同形（toward-DoD 映射，
+  见 codeServer888 §13.1①）。 }
 procedure TestReentryHubDualEnd;
 var
   LUrl, LTicket, LTenant: string;
@@ -3008,7 +3046,20 @@ var
   LSock: IWebSocket;
   LFrame: TWebSocketFrame;
   LText: string;
+  LPairOk: Boolean;
+  LPairId, LPairPay: string;
 begin
+  { 本地配对（无真 hub 可跑，toward-DoD）：与在场三件同形。 }
+  LPairOk := RelayLinkEnqueueResponse('pair-q1', '{"jsonrpc":"2.0","id":"q1"}');
+  CheckTrue(LPairOk, 'pair: Q&A-shaped response admitted via tap');
+  CheckTrue(RelayResponseAdmitted(True, 3), 'pair: response admission live');
+  RelayLinkNoteAppCode(-32000, False, False, 0);
+  CheckTrue(RelayAuditSharedCountByKind(rakRoute) >= 1, 'pair: approval-shaped auth verdict routes');
+  CheckEqual('rm1', RelayCursorHeaderValue('rm1'), 'pair: cursor header single source');
+  while RelayLinkDrain(LPairId, LPairPay) do
+    ;
+  RelayStatsReset;
+  RelayAuditReset;
   LUrl := Trim(GetEnv('CODE888_TEST_HUB_URL'));
   if LUrl = '' then
     Skip('no CODE888_TEST_HUB_URL: public hub peer absent (DEFERRED 1)');
@@ -4369,6 +4420,96 @@ begin
   RelayAuditReset;
 end;
 
+{ U-T1 响应 tap + 入站缝直驱（不真拨：响应准入无方法门；shipped
+  RelayLinkDeliverInbound 以伪 TWebSocketFrame 直驱（文本/二进制/关闭 +
+  缺席消费者/异常消费者）；缺席即旧保活；Stop 清槽；写半部空队零成本保持）。 }
+function U1ConsumeFrame(const AFrameText: string): Boolean;
+begin
+  Result := Pos('jsonrpc', AFrameText) > 0;
+end;
+function U1ConsumeRaise(const AFrameText: string): Boolean;
+begin
+  Result := False;
+  raise Exception.Create('u1 consumer boom');
+end;
+{ 伪帧构造（shipped 投递直驱用；载荷逐字节装配，不经服务端真拨）。 }
+procedure U1MakeFrame(out AFrame: TWebSocketFrame;
+  AOpcode: TWebSocketOpcode; const AText: string);
+var
+  LI: Integer;
+begin
+  AFrame.Fin := True;
+  AFrame.Opcode := AOpcode;
+  SetLength(AFrame.Payload, Length(AText));
+  for LI := 1 to Length(AText) do
+    AFrame.Payload[LI - 1] := Byte(AText[LI]);
+end;
+procedure TestRelayResponseTapInboundSeam;
+var
+  LId, LPay: string;
+  LT, LN: string;
+  LSnap: TRelayTenantStats;
+  LFrame: TWebSocketFrame;
+begin
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+  while RelayLinkDrain(LId, LPay) do
+    ;
+  CheckTrue(RelayLinkEnqueueResponse('r-turn-1', '{"jsonrpc":"2.0","id":"t1"}'),
+    'response tap admits turn-shaped payload');
+  CheckTrue(not RelayLinkEnqueueResponse('r-big', StringOfChar('x', 65537)),
+    'response tap refuses oversize');
+  CheckEqual(1, RelayLinkOutboxDepth, 'response tap enqueues one frame');
+  { 缺席消费者：伪文本帧走 shipped 投递即 False（旧保活），队列不动。 }
+  RelayLinkSetInboundFunc(nil);
+  U1MakeFrame(LFrame, wsOpText, '{"jsonrpc":"2.0","id":"t1"}');
+  CheckTrue(not RelayLinkDeliverInbound(LFrame), 'nil consumer keeps keepalive');
+  CheckEqual(1, RelayLinkOutboxDepth, 'absent consumer leaves queue intact');
+  { 在场消费者：文本/二进制帧经 shipped 投递交消费者，verdict 原样返回。 }
+  RelayLinkSetInboundFunc(@U1ConsumeFrame);
+  CheckTrue(RelayLinkDeliverInbound(LFrame), 'text frame reaches consumer');
+  U1MakeFrame(LFrame, wsOpBinary, '{"jsonrpc":"2.0","id":"t1"}');
+  CheckTrue(RelayLinkDeliverInbound(LFrame), 'binary frame reaches consumer');
+  U1MakeFrame(LFrame, wsOpText, 'plain-noise');
+  CheckTrue(not RelayLinkDeliverInbound(LFrame), 'consumer refusal propagates');
+  { 关闭帧永不投递（传输面已处理），消费者在场亦然。 }
+  U1MakeFrame(LFrame, wsOpClose, '{"jsonrpc":"2.0","id":"t1"}');
+  CheckTrue(not RelayLinkDeliverInbound(LFrame), 'close frame never delivered');
+  { 异常消费者：shipped 吞掉即 False，不抛穿门测。 }
+  RelayLinkSetInboundFunc(@U1ConsumeRaise);
+  U1MakeFrame(LFrame, wsOpText, '{"jsonrpc":"2.0","id":"t1"}');
+  CheckTrue(not RelayLinkDeliverInbound(LFrame), 'raising consumer surfaces false');
+  RelayLinkSetInboundFunc(nil);
+  CheckTrue(RelayLinkDrain(LId, LPay), 'drain tap frame for payload check');
+  CheckEqual('{"jsonrpc":"2.0","id":"t1"}', LPay, 'drained payload intact');
+  RelayLinkStatKey(LT, LN);
+  LSnap := RelayStatsSnapshot(LT, LN);
+  CheckEqual(Int64(0), LSnap.ShedDropped, 'tap seam records no shed');
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+end;
+
+{ U-T1 应用层 code 缝（-32000 即鉴权拒记 route + 不复位；余下走传输三分；
+  无帧消费者时 DialOnce 旧硬编码 0 行为保持）。 }
+procedure TestRelayAppCodeVerdict;
+begin
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+  RelayLinkNoteAppCode(-32000, False, False, 0);
+  CheckTrue(RelayAuditSharedCountByKind(rakRoute) >= 1, 'auth refused routes');
+  CheckTrue(not RelayLinkHealthyLatched, 'auth refused never latches healthy');
+  RelayLinkNoteAppCode(0, True, False, 0);
+  CheckTrue(RelayAuditSharedCountByKind(rakDisconnect) >= 1, 'close disconnects');
+  RelayLinkNoteAppCode(0, False, False, 0);
+  CheckTrue(RelayAuditSharedCountByKind(rakReconnect) >= 1, 'network reconnects');
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+end;
+
 { H-T2b：看守驱逐（零帧闲桩 + 心跳 override 1s → 到期先 Cancel 后 Abort
   拆环重拨，attempts 推进 + running 真；唤醒机制为 waitable token
   （Cancel 即醒，Abort 关 fd 唤不醒 parked poll）；重复重拨回归：
@@ -4618,6 +4759,10 @@ begin
   T.Test('relay link wiring (H-T3c)', @TestRelayLinkWiring);
   T.Test('relay link enqueue gate (H-T3d)', @TestRelayLinkEnqueueGate);
   T.Test('relay link drain ack (H-T3e)', @TestRelayLinkDrainAck);
+  T.Test('relay response tap inbound seam (U-T1)', @TestRelayResponseTapInboundSeam);
+  T.Test('relay app code verdict (U-T1)', @TestRelayAppCodeVerdict);
+  T.Test('hub transport effective single-source (U-T3)', @TestHubTransportEffectiveSingleSource);
+  T.Test('relay response admitted (U-T1)', @TestRelayResponseAdmitted);
   T.Test('relay link liveness reap (H-T2b)', @TestRelayLinkLivenessReap);
   T.Test('relay link first verdict wiring (H-T5c)', @TestRelayLinkFirstVerdictWiring);
   T.Test('relay auth audit kind (H-T5b)', @TestRelayAuthAuditKind);

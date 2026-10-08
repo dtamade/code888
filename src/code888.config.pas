@@ -136,8 +136,11 @@ function ConfigRedactValue(const AKey, AValue: string): string;
 function EnvOverlayAllowed(const AKey: string): Boolean;
 
 { L6 codeServer888：hub/执行上限纯判定（CONTRACT §19）。无 IO，无 core 依赖；
-  越界一律返 False/空由调用方启动拒，不静默钳制吞错。 }
+  越界一律返 False/空由调用方启动拒，不静默钳制吞错。
+  U-T3 单源：HubTransportEffective 为传输生效值单源（Normalize 钳制形状 +
+  auto→wss 落定；relay.link 与 doctor 只调本函数，不自写归一）。 }
 function HubTransportNormalize(const S: string): string;
+function HubTransportEffective(const S: string): string;
 function ClampHubHeartbeatS(V: Int64): Int64;
 function HubBackoffParse(const S: string; out AMinS, AMaxS: Int64): Boolean;
 function ExecMemMbResolve(V: Int64; out AOk: Boolean): Int64;
@@ -319,6 +322,21 @@ begin
   if (K = 'auto') or (K = 'wss') or (K = 'quic') or (K = 'tcp') then
     Exit(K);
   Result := '';
+end;
+
+{ U-T3 单源：生效落定 = 形状钳制 + auto→wss（空即 auto→wss；未知串即 ''，
+  由调用方启动拒；与 relay.link 旧 RelayTransportEffective 逐字节一致，
+  等价性由 TestHubTransportEffectiveSingleSource 看守）。 }
+function HubTransportEffective(const S: string): string;
+var
+  K: string;
+begin
+  K := HubTransportNormalize(S);
+  if K = '' then
+    Exit('');
+  if K = 'auto' then
+    Exit('wss');
+  Result := K;
 end;
 
 function ClampHubHeartbeatS(V: Int64): Int64;

@@ -1398,6 +1398,11 @@ begin
   CheckEqual('auto', HubTransportNormalize(''), 'empty to auto');
   CheckEqual('wss', HubTransportNormalize('WSS'), 'case-insensitive');
   CheckEqual('', HubTransportNormalize('grpc'), 'unknown to empty');
+  { U-T3 单源：生效值 = Normalize 钳制 + auto→wss 落定（与 link/doctor 同源）。 }
+  CheckEqual('wss', HubTransportEffective('auto'), 'effective auto to wss');
+  CheckEqual('wss', HubTransportEffective(''), 'effective empty to wss');
+  CheckEqual('tcp', HubTransportEffective('tcp'), 'effective tcp passes');
+  CheckEqual('', HubTransportEffective('grpc'), 'effective unknown to empty');
   CheckEqual(Int64(15), ClampHubHeartbeatS(0), 'zero to default');
   CheckEqual(Int64(120), ClampHubHeartbeatS(999), 'over to max');
   CheckTrue(HubBackoffParse('1,60', AMinS, AMaxS), 'good shape');

@@ -234,6 +234,17 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 * ① `auto/wss` 真 hub 双端闭环：重入条件为公网可达的 codehub888 对端就位；
   DoD 为双端问答一轮 + 审批一轮 + 远端三条写一次补齐零重放（补齐=3、
   `isReplay` 去重数可查、bearer/tenant 头断言）；门测按 §9b 远端三条 + §9d 口径补齐。
+  转发分界（U-T1，2026-10-08）：引擎侧响应帧经 `RelayResponseAdmitted`（租户维恒放行 +
+  64KiB 唯一拒因）入 `TRelayOutbox` 有界队（满则 `-32002 tenant-relay` 具名 shed + 记数审计），
+  不可重放执行帧永不经请求侧三门；入站帧经 `TRelayInboundFunc` 消费者缝（nil 即旧保活，
+  daemon/测试注入，锁外调用，Stop 清槽）；应用层 `-32000` 经 `RelayLinkNoteAppCode`
+  直驱 verdict（鉴权拒记 route + 不复位）；转发默认关（无 tap 调用=空队零行为）。
+  toward-DoD 本地配对（无真 hub 可跑）：响应 tap 准入 + 应用层 code 缝 + cursor 头单源
+  三断言在 gated ①用例内与在场三件同形（不做 wall-clock 单点断言）。
+  握手根因（2026-10-08）：`ConnectWebSocket` 回环 dial 全红（`expected 101, got 400`）
+  系 core `WsAppendChunk` inline + `Move(ASrc[1])` 常量折叠拷垃圾（FPC 3.3.1 实测），
+  已去 inline 反哺 core main（d2679918），pin 已跟进；本仓 `test-server` 全绿
+  （test_http 73/0/6，dial/loopback/wildcard/lan-ip/route/reap 全绿）为证。
 * ② `tcp` 跨物理主机局域网：重入条件为第二物理主机就位（异 IP、可路由、
   防火墙放行）；DoD 为跨主机拨通 + 同 §9b 四场景在 TCP 下全绿；
   单机 NIC 绑定绿不等价跨主机（见 server CONTRACT §9.4 `lan-ip dial` 行）。

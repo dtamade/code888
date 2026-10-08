@@ -23,6 +23,20 @@ unit code888.server.relay;
  * 载荷 64KiB 内；hub 只转分界可测形态，产品 link 本刀仍只保活，见 §13.4）。
  * RelayHeartbeatKeepsAlive 保留旧语义（兼容旧门测；新代码以 RelayLivenessExpired 为准）。
  * Liveness 产品接线（RTT 跟踪 + 到期驱逐）待 core Pong 读面确认后另刀，本刀纯面先行。
+ * U-T3 收敛：RelayHeartbeatKeepsAlive 为死兼容（恒真，仅旧门测锁定分工，
+   新代码一律走 RelayLivenessExpired；保留不删，行为冻结）。
+ * U-T1 转发缝：响应准入走 RelayResponseAdmitted（租户允许 + 64KiB 内，
+   无方法可重放门——响应非请求）；入站帧消费者类型见 TRelayInboundFunc
+   （link 侧持有，daemon/测试注入，缺席即旧保活行为）。
+ * U-T4 冻结：Stop join 无超时（Cancel 约 10ms 唤醒 parked 读为唯一可靠唤醒，
+   Abort 拆传输，顺序不可反；join 预算归 daemon 另刀，本单元不另起看门线程）；
+   记账异常吞掉照睡（常驻护栏：link 名存实亡且 Running 真为最坏形态已在 Proc
+   内注释，审计丢帧可查面随真桶冻结）；8MB 帽为条数×单帧推导（128×64KiB，
+   无运行时字节计数器，超限模式为整帧拒收 + ShedRefused，本章书面冻结）；
+   测试缝常开诊断冻结（SetHeartbeatSecForTest/HealthyLatched/WatchBeats：
+   生产恒 0/False、Stop 复位，`{$IFDEF TEST}` 不隔离，诊断面）；
+   outbox/audit/stats 三副本保留冻结（128/256/64 有界小常数，O(n) 位移，
+   不抽共用 Ring；复杂度预算书面，高吞吐走 gated scale guard）。
  *}
 
 {$I nextpas.core.settings.inc}
@@ -130,9 +144,19 @@ function RelayDialTenantValue(const ATenant: string): string; inline;
   未知方法不可重放 fail-closed）。 }
 function RelayFrameReplayable(const AMethod: string): Boolean; inline;
 { 转发准入决策（纯判定；hub 只转分界：三输入全真才转，不建 socket、
-  不跑 turn、不存真相；产品 link 本刀只保活，调用方以后继转发刀为准）。 }
+  不跑 turn、不存真相；产品 link 本刀只保活，调用方以后继转发刀为准）。
+  U-T1 响应准入：响应帧走 RelayResponseAdmitted（租户允许 + 64KiB 内，
+  无方法门——响应非请求，不经 RelayFrameReplayable）。 }
 function RelayForwardDecision(ATenantAllowed, AReplayable: Boolean;
   APayloadBytes: Int64): Boolean; inline;
+function RelayResponseAdmitted(ATenantAllowed: Boolean;
+  APayloadBytes: Int64): Boolean; inline;
+{ 入站帧消费者类型（U-T1：link 侧持有，daemon/测试注入；签名 = 帧载荷原文
+  → 是否已消费。缺席(nil)即旧保活行为：计数记活，不解码不执行。
+  形态为 plain function（非方法、非嵌套）：测试用单元级函数取址注入，
+  link 侧快照后锁外调用）。 }
+type
+  TRelayInboundFunc = function(const AFrameText: string): Boolean;
 { 健康复位判定（纯；连续健康达 kRelayHealthyResetMs 才真；握手成功、
   短连、鉴权拒一律假：复位只在接受证明时）。 }
 function RelayBackoffShouldReset(AHealthyMs: Int64;
@@ -376,6 +400,13 @@ function RelayForwardDecision(ATenantAllowed, AReplayable: Boolean;
   APayloadBytes: Int64): Boolean; inline;
 begin
   Result := ATenantAllowed and AReplayable and (APayloadBytes >= 0) and
+    (APayloadBytes <= kRelayForwardPayloadMaxBytes);
+end;
+
+function RelayResponseAdmitted(ATenantAllowed: Boolean;
+  APayloadBytes: Int64): Boolean; inline;
+begin
+  Result := ATenantAllowed and (APayloadBytes >= 0) and
     (APayloadBytes <= kRelayForwardPayloadMaxBytes);
 end;
 

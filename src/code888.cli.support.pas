@@ -383,13 +383,12 @@ begin
     LTransportRaw := ACfg.GetStr('hub.transport', 'auto');
   LTransportEff := HubTransportNormalize(LTransportRaw);
   LTransportOk := LTransportEff <> '';
-  { 生效值：auto→wss 落定（config HubTransportNormalize 已钳制形状，
-    此处只做 auto→wss 一行落定，不经 relay.link 常驻单元——doctor 面与
-    出站常驻解耦，relay.link Abort 基线漂移不卡 doctor；未知串保留原值
-    并标 invalid，由 daemon 启动门 fail-closed）。 }
-  if LTransportOk and (LTransportEff = 'auto') then
-    LTransportEff := 'wss'
-  else if not LTransportOk then
+  { 生效值：auto→wss 落定经 config HubTransportEffective 单源（U-T3；不经
+    relay.link 常驻单元——doctor 面与出站常驻解耦，link 基线漂移不卡
+    doctor；未知串保留原值并标 invalid，由 daemon 启动门 fail-closed）。 }
+  if LTransportOk then
+    LTransportEff := HubTransportEffective(LTransportRaw)
+  else
     LTransportEff := LTransportRaw;
   if ACfg = nil then
     LHeartbeatRaw := 15

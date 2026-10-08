@@ -49,6 +49,8 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.text.conv,
+  nextpas.core.http.websocket,
+  code888.config,
   code888.server.relay;
 
 const
@@ -101,9 +103,13 @@ function QuicFacadeAvailable: Boolean; inline;
   quic 无门面（AQuicAvailable=False）即拒，未知串即拒）。 }
 function RelayTransportGate(const ATransport: string; AQuicAvailable: Boolean;
   out AErr: string): Boolean;
-{ 确定性 jitter（0..499ms；同 attempt 同值，跨 attempt 散开，无 RNG）。 }
+{ 确定性 jitter（0..499ms；U-T3 收敛：散射核单源归 relay.pas
+  RelayJitterMs，本函数为兼容薄转调；新代码直接调 RelayJitterMs，
+  本函数保留供既有门测，不再新增调用）。 }
 function RelayLinkJitterMs(AAttempt: Integer): Integer;
-{ 重拨等待（RelayBackoffSec*1000+jitter；attempt 越界由纯面钳制）。 }
+{ 重拨等待（U-T3 收敛：完整等待单源归 relay.pas RelayReconnectDelayMs，
+  本函数为缺省值兼容薄转调；新代码走 RelayLinkBackoffMsFor 生效值，
+  本函数保留供既有门测，不再新增调用）。 }
 function RelayLinkBackoffMs(AAttempt: Integer): Int64;
 { 生效重拨等待（L5-④ F-T3：显式配置的纯函数，无全局读；主循环取本函数
   配 GLinkCfg，门测直接传参断言偏置）。 }
@@ -111,7 +117,9 @@ function RelayLinkBackoffMsFor(const AConfig: TRelayLinkConfig;
   AAttempt: Integer): Int64;
 { 传输重建等待（L5-④ F-T5：握手前失败走本窗；转调纯面，无全局读）。 }
 function RelayLinkRebuildMs(AAttempt: Integer): Int64;
-{ 心跳到期（上次 Ping 距今 >= 15s；时钟回拨永假，fail-safe）。 }
+{ 心跳到期（U-T3 收敛：缺省 15s 语义单源归 relay.pas RelayPingDueParam，
+  本函数为缺省值兼容内联；主循环走 RelayLinkPingDueFor 生效值，
+  本函数保留供既有门测，不再新增调用；时钟回拨永假，fail-safe）。 }
 function RelayLinkPingDue(const ALastPingMs, ANowMs: QWord): Boolean; inline;
 { 生效心跳到期（L5-④ F-T3：显式配置的纯函数；主循环取本函数配 GLinkCfg）。 }
 function RelayLinkPingDueFor(const AConfig: TRelayLinkConfig;
@@ -150,9 +158,29 @@ procedure RelayLinkNoteSent(const AFrameId: string);
 function RelayLinkNoteAck(const AAckId: string): Boolean;
 { 首帧 verdict 直驱缝（H-T5：分类即审计——鉴权拒记 route 不复位，
   网络错记 reconnect，正常关记 disconnect；接受证明 + 健康达标即闩；
-  DialOnce 对传输可分类直调本缝，应用层 -32000 待帧消费者后继调缝）。 }
+  DialOnce 对传输可分类直调本缝，应用层 -32000 由入站帧消费者调缝，
+  见 RelayLinkSetInboundFunc + RelayLinkNoteAppCode）。 }
 procedure RelayLinkNoteFirstVerdict(AVerdict: TRelayFirstVerdict;
   AAccepted: Boolean; AHealthyMs: Int64);
+{ 应用层 code 直驱缝（U-T1：帧消费者解出 JSON-RPC error code 后调本缝；
+  -32000 即鉴权拒（记 rakRoute + 不复位），余下走传输三分；
+  无帧消费者时 DialOnce 传硬编码 0（旧行为）。零 IO，锁外审计）。 }
+procedure RelayLinkNoteAppCode(ACode: Int64; AIsCloseFrame: Boolean;
+  AAccepted: Boolean; AHealthyMs: Int64);
+{ 入站帧消费者装配（U-T1：daemon/测试注入帧消费者；nil 即旧保活行为；
+  只在无线程时写（与 GLinkCfg 同守卫），运行中无并发写；读侧 LinkMu 外
+  快照函数值后锁外调用，不持锁入消费者）。 }
+procedure RelayLinkSetInboundFunc(AFunc: TRelayInboundFunc);
+{ 入站投递直调单元（U-T1：读循环同路（RelayLinkDialOnce 内同调），门测以
+  伪 TWebSocketFrame 直驱，不真拨；锁外快照消费者后锁外调用；无消费者
+  即 False；文本/二进制帧载荷原文交消费者；关闭帧不交（传输面已处理）；
+  消费者异常吞掉即 False）。 }
+function RelayLinkDeliverInbound(const AFrame: TWebSocketFrame): Boolean;
+{ 响应帧出向 tap（U-T1：引擎侧响应/事件帧经响应准入（租户允许 + 64KiB，
+  无方法门）入队；门拒静默 False，满拒才 tenant-relay shed 记数审计；
+  转发默认关（无 tap 调用=空队零行为）。调用方按 LinkStatTenant 取租户，
+  空租户即本地聚合键语义不变）。 }
+function RelayLinkEnqueueResponse(const AFrameId, APayload: string): Boolean;
 { 累计重拨/拨号轮（运维可观测；GLinkMu 守护快照；dials=拨号轮数，
   握手失败的轮也计入，attempts=退避等待轮数）。 }
 procedure RelayLinkStats(out AAttempts, ADials: Int64);
@@ -173,7 +201,7 @@ uses
   nextpas.core.time.cpu,
   nextpas.core.http,
   nextpas.core.http.base,
-  nextpas.core.http.websocket,
+  nextpas.core.bytes.ops.text,
   nextpas.core.os.env,
   code888.server.relay.stats,
   code888.server.relay.audit;
@@ -197,6 +225,9 @@ var
   GLinkWatch: TPlatformThreadHandle;
   GLinkHasWatch: Boolean = False;
   GLinkActivityMs: QWord = 0;
+  { U-T1 入站消费者槽：nil 即旧保活；只在无线程时写（与 GLinkCfg 同守卫），
+    Stop 清槽；读侧快照后锁外调用，不持锁入消费者。 }
+  GLinkInbound: TRelayInboundFunc = nil;
 
 function LinkMu: INativeMutex;
 begin
@@ -566,17 +597,11 @@ begin
 end;
 
 function RelayTransportEffective(const ATransport: string): string;
-var
-  K: string;
 begin
-  K := LowerCase(Trim(ATransport));
-  if K = '' then
-    K := 'auto';
-  if K = 'auto' then
-    Exit('wss');
-  if (K = 'wss') or (K = 'quic') or (K = 'tcp') then
-    Exit(K);
-  Result := '';
+  { U-T3 单源：生效逻辑归 config HubTransportEffective，本函数为同层薄转调
+    （签名/wire/行为零变；等价性由 TestHubTransportEffectiveSingleSource
+    看守）。 }
+  Result := HubTransportEffective(ATransport);
 end;
 
 function RelayTransportGate(const ATransport: string; AQuicAvailable: Boolean;
@@ -643,6 +668,83 @@ end;
 function RelayTenantAllows(const AIssuedTenant, ARouteTenant: string): Boolean; inline;
 begin
   Result := (AIssuedTenant <> '') and (AIssuedTenant = ARouteTenant);
+end;
+
+{ U-T1 入站投递（读循环同路；锁外快照消费者后锁外调用；无消费者即 False；
+  二进制/文本帧载荷原文交消费者；关闭帧不交（传输面已处理）。 }
+function RelayLinkDeliverInbound(const AFrame: TWebSocketFrame): Boolean;
+var
+  LFunc: TRelayInboundFunc;
+  LText: string;
+begin
+  Result := False;
+  if not ((AFrame.Opcode = wsOpText) or (AFrame.Opcode = wsOpBinary)) then
+    Exit;
+  LinkMu.Acquire;
+  try
+    LFunc := GLinkInbound;
+  finally
+    LinkMu.Release;
+  end;
+  if not Assigned(LFunc) then
+    Exit;
+  LText := BytesToString(AFrame.Payload);
+  try
+    Result := LFunc(LText);
+  except
+    on E: TObject do
+      Result := False;
+  end;
+end;
+
+{ U-T1 入站消费者槽（声明见主 var 块 GLinkInbound；nil 即旧保活；
+  只在无线程时写）。 }
+
+procedure RelayLinkSetInboundFunc(AFunc: TRelayInboundFunc);
+begin
+  LinkMu.Acquire;
+  try
+    if GLinkHasThread then
+      Exit;
+    GLinkInbound := AFunc;
+  finally
+    LinkMu.Release;
+  end;
+end;
+
+function RelayLinkEnqueueResponse(const AFrameId, APayload: string): Boolean;
+var
+  LOk: Boolean;
+  LT, LN: string;
+begin
+  { 租户允许语义：配置租户空即本地聚合键（单机直连）放行，非空即自允许；
+    越租拒绝发生在 hub 侧路由，本 tap 只做本端准入（与请求侧三门同形，
+    唯无方法门）。响应准入恒真于租户维（空/自等价真），64KiB 为唯一拒因；
+    满队 shed 仍按 (transport, tenant) 分列记。 }
+  if not RelayResponseAdmitted(True, Int64(Length(APayload))) then
+    Exit(False);
+  LinkMu.Acquire;
+  try
+    LOk := RelayOutboxEnqueue(GLinkOutbox, AFrameId, APayload);
+    LT := LinkStatTransport;
+    LN := LinkStatTenant;
+  finally
+    LinkMu.Release;
+  end;
+  if not LOk then
+  begin
+    RelayStatsRecordShed(LT, LN);
+    RelayAuditEmit(rakShed, LT, LN, 'outbox full ' + Trim(AFrameId),
+      QWord(GetTickCount64));
+  end;
+  Result := LOk;
+end;
+
+procedure RelayLinkNoteAppCode(ACode: Int64; AIsCloseFrame: Boolean;
+  AAccepted: Boolean; AHealthyMs: Int64);
+begin
+  RelayLinkNoteFirstVerdict(RelayFirstVerdictOf(ACode, AIsCloseFrame),
+    AAccepted, AHealthyMs);
 end;
 
 function LinkStopped: Boolean;
@@ -862,8 +964,9 @@ begin
         Continue;
       end;
       try
-        { 透传帧内容归上层路由（H-T3 门执行在入队侧；本读循环只保活；
-          读边界即驱逐边界，看守 Abort 同路）。 }
+        { U-T1 入站缝：消费者在场即交帧（锁外调用，不持 LinkMu 入消费者；
+          消费真假均记活 + 帧计数（接受证明）；无消费者即旧保活行为；
+          读边界即驱逐边界保持，看守 Abort 同路）。 }
         LFrame := LSock.ReadMessage;
         if LFrame.Opcode = wsOpClose then
         begin
@@ -872,6 +975,7 @@ begin
           LinkNoteActivity;
           Break;
         end;
+        RelayLinkDeliverInbound(LFrame);
         Inc(LDataFrames);
         LLastActivityMs := QWord(GetTickCount64);
         LinkNoteActivity;
@@ -1084,6 +1188,9 @@ begin
       GLinkCancel := nil;
       GLinkStop := nil;
       GLinkHeartbeatOverride := 0;
+      { U-T1：消费者槽随存续期释放（与 GLinkCfg 同命；Stop 后重 Start 需重注，
+        旧函数值不跨存续期，避免野回调）。 }
+      GLinkInbound := nil;
     finally
       LinkMu.Release;
     end;

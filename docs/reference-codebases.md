@@ -885,3 +885,4 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **一句话：**  
 **旗舰产品**靠 **对照三家择优** 做设计；**Pascal 实现**只长在 **nextpas.core** 上。
+- 2026-10-08：**M14-L5-① hub 转发缝对照（U-T6）**——codex `app-server-transport/.../remote_control/`（pairing 码 + bearer + `PING 10s/PONG 60s` + 有界缓冲 + cursor 续订头；唯一真 QUIC 为 `tcp-tunnel` MASQUE 窄域代理，非 app 默认路径，拒直引）；grok-build `xai-computer-hub-sdk`（池复用 + 逐会话重放 + settle + 全抖动 + priority 心跳旁路 + 无帧判死 + 分层 cap + 单源 shed + 带内刷新）+ `remote/sync.rs`（有界 pending，`Drop` 丢 pending 本地 JSONL 为准）+ `bot_relay/README`（`seq` 非 dedupe 键）；opencode 明确无 hub（单实例 sync + mdns，`pairing|hub relay|tenant|audit` 零命中；`event.ts` 有界 dropping 可借，无界路径为反例拒）。code888 取：出站穿透 + cursor 续传 + 有界 shed + 双循环读写分离思想（U-T1 缝）+ 接受才复位 + 全抖动 env 可调 + priority 旁路 + 应用 ping/pong 分离 + 无帧判死 + 单源 wire（U-T6 逐项决议，本章三项余下列后继）；租户桶 + 90d 审计三仓均无，为本仓自创超越项。实现不 `uses` 对照仓。

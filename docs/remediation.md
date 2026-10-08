@@ -4964,3 +4964,219 @@ make docs-check
 ## 门（本章验收数）
 
 `test-server` 全绿（`test_rpc` 18 + `test_transport` 13 + `test_agent` 125 + `test_daemon` 69 + `test_superset` 12 + `test_http` 72/0/6 含 N-T4/N-T4b；`test_config` 64/0/0）+ `check-modules` / `check-duplication` / `docs-check` / `check-core-pin`（`d2679918/2026-10-08`）全绿。
+# M14-L5-① auto/wss 真 hub 双端闭环整改 Plan（2026-10-08 现行单源追加章）
+
+> 当前目标：M14-L5-① `auto/wss` 真 hub 双端闭环。DoD 真源为 `docs/plans/codeServer888.md` §13.1①：公网可达 codehub888 对端就位时，双端问答一轮 + 审批一轮 + 远端三条写一次补齐零重放（补齐=3、`isReplay` 去重数可查、bearer/tenant 头断言），含 §13.4 turn 载荷经 link 双向转发（帧级路由已绿，载荷转发归入本项）。重入开关为 `CODE888_TEST_HUB_URL(+_TICKET/_TENANT)`，缺席 Skip（`Makefile:268-280` 透传，默认零加时）。
+> 本章是该目标的执行单源。本章落盘后，2026-10-07 H-series ①章（本文件 `# M14-L5-① …H-series · 2026-10-07` 节，H0–H5）即转为历史基线：纯面 12 件已落地部分以本章 U0 为准，其余未闭环项以本章 U1–U7 为准，不再双头执行。进度只认 `docs/plans/ROADMAP.md`。
+> 主模块恒为 `server`（先读 `docs/server/CONTRACT.md` 再实现再 `tests/server` 绿，一次主攻一个模块）。范围冻结：允许改 `src/code888.server.relay.pas`（纯决策批）、`src/code888.server.relay.link.pas`（常驻接线批）、`src/code888.server.relay.stats.pas` / `src/code888.server.relay.audit.pas`（计数/审计行最小增）、`src/code888.server.agent.pas`（去重键分流与生产者 tap 两处以内）、`src/code888.server.daemon.pas`（租户透传注释与断言以内，不改签名）、`src/code888.cli.serverops.pas` + `src/code888.cli.support.pas`（门文案与 doctor 展示以内）、`src/code888.config.pas`（注释以内，不改五键形状）、`tests/server/test_http.lpr`（gated ①深化 + 纯面门测）、指针文档（`docs/server/CONTRACT.md` §9.4、`docs/server/diag-coverage.md`、`docs/server/tests/focused-gate.md`、`docs/plans/codeServer888.md` §5/§13.1①/§13.4、`docs/nextpas-core-bridge.md` §4–§4.2、`docs/plans/ROADMAP.md` §8、`docs/reference-codebases.md` 附录行）。
+> 越界禁区（另刀，只留重入判据）：`runtime/sched` 三层门与准入、`session` 落轨与 cursor 口径、`superset/presence` 投影、`server.http` sniff 与 `server.web` 三页、`config` 五键形状（已冻，只许注释）、`tui/cli` 呈现；`nextpas.core` 零改（本章只读审计其 `IWebSocket` 面并登记反哺候选，不开 worktree、不改 core main、不动 pin 值）；codehub888 侧桶算法、DB schema、签发面实现归外部，本章只验指针与交接点。`tenant-relay` 第二发射点只在 U1 落（此前 `test_daemon` C10 白名单 `['local-d37']` 在 U1 前保持）。
+> 纪律：底层只 `nextpas.core.*` facade，禁 FPC RTL 直用；禁 `http.impl.*` / `http.ext.*` 直链，禁 QUIC-UDP 直连（bridge §4.1 保持）；一次主攻一个模块；关键设计写借鉴/拒绝/理由，实现不 `uses` 对照仓；重型构建全机互斥（`make -j12`，`timeout 1200` 编译 / `timeout 300` bench 单次，`flock -n` 非阻塞锁，排队有界 5min、心跳 30s，轮询 5–15s 带总超时）。
+
+## U0. 基线事实（2026-10-08 只读取证，五路并发；不确定标 `[未验证]`）
+
+- 工作区：`/home/dtamade/.grok/worktrees/projects-code888/2026-10-08-d3c8f9c7`，HEAD `4ba6584` detached。开工 `load 35`，`free avail 37G`，8 个同基线 worktree 并存（同仓库重型构建只占 1 槽；本章起草零重型执行，门测数全部沿实读引用并标 `[未重跑]`）。
+- 出站链路现状（`src/code888.server.relay*.pas` + `daemon.pas` + `cli.serverops/support/parse.pas` + `config.pas` 实读）：
+  - 拨号恒 WSS 已接线：产品唯一真拨号点为 `relay.link.pas:764` `ConnectWebSocket(GLinkCfg.HubUrl, LOpt)`（全仓 `ConnectWebSocket` 仅两处：该行产品 + `relay.dial.pas:160` 回环门测）；鉴权/租户/cursor 头装配 `:750-759`；`Transport` 仅统计/审计键用（`:73-75` + `:558-560` 头注“拨号恒 WSS，到达刀再分流，本轮不抽象”；全仓无 `case Transport of` 拨号分流）。`auto`/空→`wss` 落定接线（`RelayTransportEffective :568-580` + `HubTransportNormalize config.pas:312-321` + doctor 本地复刻 `support.pas:384-393`）。`quic` 无门面启动拒 exit 3（`QuicFacadeAvailable` 恒 False `:561-566` + `RelayTransportGate :582-600` + `serverops.pas:94-99`）。`tcp` 有键无路（落定透传但仍走 WSS 拨号）。
+  - 保活环已接线：单常驻线程 + 存续期唯一看守（`RelayLinkStart :991-1032` + `RelayLinkProc :930-989` + `RelayLinkWatchProc :277-335`，5s 切片 `kRelayWatchIntervalMs`）；`Stop` 顺序冻结 Abort→wake→join（`:1034-1090`，`Close` 不断传输故不用，Cancel 经 waitable 管约 10ms 醒 parked 读）；锁序 `LinkMu` 外层→`StatsMu/AuditMu` 内层单向；退避/重建分流、Ping、心跳、verdict、统计/审计记账全链已备。core 缺面下该形态为约束内最优（见 K4）。
+  - 载荷双向转发缺席（本章核心缺口）：`RelayLinkEnqueue` 全仓零生产者调用（仅定义 `:421`；出队唯一消费在写半部 `:847` 永 False）；`HandleTurnRun`（`agent.pas:2879` 起）全程无 Enqueue 调用；读循环 `:864-877` 收帧仅计数记活，头注 `:865` 明示透传帧内容归上层路由、本循环只保活；应用层 `-32000` 待帧消费者调缝（`:701-704` + `:153`）；verdict 调用点 `:903-909` 传硬编码 `0` 无真 code 透传。结论：有泵无管的保活环。
+- 门测现状（`tests/server/test_http.lpr:4374-4448` 实数 75 注册 = 69 常驻 + 6 门控 Skip `[未重跑]`；`Makefile:268-280` 透传 8 开关；`focused-gate.md:260-275` 口径一致）：
+  - H-series 12 件中 11 纯 + 1 本地真拨（`LivenessReapLink` 经 `TL5TcpHolder` 本地桩）；R/L5-③ 2 件纯；L5-⑤ 6 件中 2 真本地 Handle + 4 纯；L5-④ 4 件中 1 本地缝合 e2e + 3 纯。零公网 hub 证据。
+  - `TestReentryHubDualEnd :2851-2900` 在场态仅拨通 + 租户头单源 + cursor 头单源 + `control/ping` 一帧往返三断言（`:2883-2888`），无 `turn/run`、`approval/decide`、`session/create/load`、三条补齐、`bearer` 负例、租户隔离在真 hub 下的任何断言；缺席三 Skip 点（`:2860-2861`、`:2875`、`:2890`）。
+  - 本地缝合 `TestRelayLinkStitchTimingCursorLocal :1332-1605` 本地四元强（up/down/本地 turn/重连 cursor `deduped` + `IsReplay` 推进 + 首→次 attempts 间隔下界 900ms + 三审计配对），但 transport 写死 `tcp` + 租户 `l5-stitch-tenant` 桩，与公网 WSS hub 不等价；重绑失败即 `Skip :1290/:1567`。
+  - 帧级 vs 载荷断层：`TestRelayHubRouteDualEnd :2068-2160` 经自定义 `ROUTE/WATCH` 帧协议断言不透明串路由 + 越租 `REFUSED` + 64KiB+1 超限 `REFUSED`；而 `RelayFrameReplayableTable :2586-2600` + `ForwardDecision :2794-2811` + H-T3b `:4008-4030` 明示 `turn/run、approval/decide、session/create/load、turn/cancel` 永不可重放、门只放查询帧；`:1810-1817` 注释明示引擎 turn 载荷经 link 转发为后继。hub 路由桩从未见过 `code888/turn/run` 真载荷。
+- 配置与可观测（`config/CONTRACT.md` §19 + `codeServer888.md` §5/§5a/§13 + `server/CONTRACT.md` §9.4 + `diag-coverage.md` 实读）：
+  - 五键冻结（`hub.enabled=false` / `hub.url=""` / `hub.transport=auto` / `hub.heartbeat_s=15` 钳 1..120 / `hub.backoff_s="1,60"` 上限钳 300s；`CODE888_HUB__*` 产品键 vs `CODE888_TEST_*` 门测开关正交）。`stats` 64 键 + `audit` 六形 256 环 + 溢出记数 + 未知串记数 + 送达等式（字节五项 + `dropclosed_frames` 帧列）+ 租户回退 `''` 聚合键 + 六环→四类映射全部冻结。`tenant-relay` 零发射（现发射仅 `local-d37`，C10 白名单看守）；`rakRoute/rakShed` 有形无产品发射，随载荷转发后继；hub DB 归外部（四类 + 90d），本仓交接点为环 256 + `DroppedOldest`、键 64 + `DroppedKeys`、映射单源句。
+  - 文档计数漂移（逐处实录）：17（R1/R2 基数）/ 24 vs 25（同日漂移 `[未验证]` 何者笔误）/ 25→30 / 30→32（ROADMAP 里程碑基数）/ 32→39（R-series）/ 44（H 前中间值）/ 45→50（44→45 差 1 `[未验证]` 疑 peer matrix 常驻化）/ 50→62（H-series+③）/ 68（⑤合入后通过数）/ 74=68+6（diag 行，已 stale）/ 75=69+6（现行实现态，与 diag 差 1 系 peer matrix 常驻化所致，属预期增量）/ 52（remediation 旧快照，已过期）/ peer 在场 70 vs 60、缺席 69 vs 59（`focused-gate.md` 同文件两处矛盾，60/59 疑 H 前旧数 `[未验证]`）/ 42（设计态规范数，与实现态 75 不混算）/ pin（bridge §4.2 写 `4141c800/2026-10-05`，实测 `NEXTPAS_CORE.pin rev=90906875df… date=2026-10-07`，已 stale）/ doctor 6→7 行（加性增行，跨文档行号已漂移）。
+- core 底座（`~/projects/nextPas/core` HEAD `382a245b38` 实读 + pin 处 `git show` 核验；本任务零 core 改动、未开 worktree）：
+  - `ConnectWebSocket` 公共门面存在且唯一可消费（`nextpas.core.http.pas:91,119-122,639-651,1670-1702` → `http.websocket.pas:93-108,141-148`）；`check-modules.sh:299-306` 白名单放行 `server.relay.dial/link` 同门面，`grep http.impl|http.ext` 在 relay 域零命中；QUIC 出站门面缺席确凿（公共 `http.pas` 内 quic/h3/UdpDial/WebTransport 零命中；`net.quic.*` + `http.impl.h3.*` 头注冻结为实验回环 TCP framing，QUIC-UDP dial pending）。
+  - 缺面三件确凿：Pong 对读侧不可见（`websocket.pas:1366-1369` 吞 Pong）；读超时 surface 缺席（`TWebSocketOptions :34-77` 无读超时，`:1016-1023` 显式无界读）；并发 R/W 锁缺席（`TWebSocketImpl :214-230` 零锁）。`Abort`（`:1683` 关流幂等不抛，parked 读以传输错误唤醒）vs `Close`（`:1654` 只发帧不断传输）语义冻结；bridge “main 已移除 pin 住旧面可用”注已过期（现 main 已回补），需同步一行。
+- 三仓对照（本轮实读，引用不搬运；实现不 `uses` 对照仓）：
+  - codex 有最接近双端：`codex-rs/app-server-transport/.../remote_control/`（pairing 码 + `expires_at` + bearer + `PING 10s/PONG_TIMEOUT 60s/RECONNECT_BACKOFF_CAP 30s` + `BoundedOutboundBuffer` + `acked_cursor=(seq,segment)` + `x-codex-subscribe-cursor` 续订头），但 hub 为 OpenAI 托管远端非自持薄 hub；唯一真 QUIC 为 `codex-rs/tcp-tunnel` MASQUE 窄域代理（非 app 默认路径）。
+  - grok-build 有最完整 hub：`xai-computer-hub-sdk/.../server.rs + connection.rs`（`HubConnectionPool` 按 `(url,principal)` 复用 + 逐会话 `replay serve/session_bind` + `on_reconnect_settled` 全重 serve 才 settle）+ `xai-grok-workspace/.../hub.rs`（provider/consumer 双向）+ `xai-grok-shell/.../agent/relay.rs`（`KEEPALIVE 15s/READ_LIVENESS 60s(4×)/backoff 1s doubling→60s`，仅凭据被接受才 reset）+ `remote/sync.rs`（`MAX_PENDING 512` 满 flush 再丢最老 64，`Drop` 丢 pending 本地 JSONL 为准）+ `bot_relay/README`（`seq` 非 dedupe 键，`hub:resync_required` 才算 resync）。但租户桶、90d 审计 DB 三仓均零命中，为本仓自创超越项。
+  - opencode 明确无真 hub：单实例 `sync/`（单写者 + `seq` 全序 + 事件日志重放）+ `mdns.ts` 局域网发现 + debug 插件本地代理；全仓 `pairing|hub relay|tenant|audit` 零命中。其 `event.ts` 有界 dropping（慢者自爆）可借，无界路径为反例明确拒绝。
+- 架构方向结论：薄 hub + 出站唯一 + WSS 缺省 + fail-closed + 默认关闭出站方向正确，无根本性重写项。① 是增量转发刀，不是换底座。
+
+## U1. 差距—根因—目标总表（全部有 U0 证据行；每行必有任务与验收；无遗漏）
+
+| ID | 问题（证据） | 根因 | 目标形态 | 任务→验收 |
+|----|--------------|------|----------|------------|
+| U-G1 | 载荷出向生产者缺席：`RelayLinkEnqueue` 零生产者（U0 出站链路条）；outbox 永空，写半部 `:847` 永 False（U0） | 保活形态与转发形态共用单线程，写半部先行、生产者 tap 未排期 | 出向 tap 接线：引擎 turn 帧经三门（租户允许 + 可重放 + 64KiB）入队；门拒静默不记 shed，满拒才 `-32002 tenant-relay` + 记数审计；转发默认关=无生产者=空队零行为保持 | U-T1→A-U1 |
+| U-G2 | 载荷入向消费者缺席：读循环收帧丢弃（U0 `:864-877` + `:865` 头注）；无 decode、无 method 分发、无 `HandleTurnRun` 回注 | 读循环只保活，帧消费者调缝未立项 | 入向路由缝：读到帧即交帧消费者（decode → method 分发 → 引擎执行 → `isReplay` 去重 → 回帧）；保活计数保持；消费者缺席时行为与旧一致 | U-T1→A-U1 |
+| U-G3 | 应用层 `-32000` 与 verdict 真值断：注释待调缝（U0 `:701-704` + `:153`）；verdict 调用点硬编码 `0`（U0 `:903-909`） | 传输级分类先行，应用层 code 透传未接 | 首帧 verdict 真 code 透传：传输可分类直调现缝，应用层 `-32000` 由帧消费者调缝；鉴权拒记 `rakRoute` + 不复位 + 按退避重拨，不快重拨风暴 | U-T1→A-U1 |
+| U-G4 | 转发门与载荷矛盾未解：门只放查询帧（U0 门测条），而 DoD 要 turn/审批过 hub；`RelayFrameReplayable` 把执行判不可重放正确，但扇出语义未冻 | 分类纯面与执行路径分离，hub 扇出语义未定 | 执行态强制门冻结：不可重放帧永不经 outbox（纯门 + link 断言）；审批跨端仍以引擎仲裁为准，hub 只透传首决帧（设计冻结在 CONTRACT，不存 hub 真相）；turn 载荷转发走出向 tap，审批帧走同 tap 同门 | U-T1→A-U1 |
+| U-G5 | gated ① 只拨通：三断言 vs DoD 三件（U0 门测条）；DoD 三件无 harness | 真对端缺席期只搭拨号脚手架，重入深化未展开 | 开关在场跑满 DoD 三件（问答一轮 + 审批一轮 + 三条补齐零重放 + 头断言 + 记数审计）；缺席仍 Skip 零加时；`TENANT_SCALE` 档只在开关在场跑 | U-T2→A-U2 |
+| U-G6 | Transport 三重复单源违反：`HubTransportNormalize` vs `RelayTransportEffective` vs doctor 内联复刻（U0 出站链路条）；未知串语义三处不一致 | 分层有意但纯函数未收敛 | Transport 单源收敛：一纯函数 + 两薄转调；未知串语义三处一致；doctor 展示只调单源 | U-T3→A-U3 |
+| U-G7 | 退避/jitter 双层转发过度封装：`RelayJitterMs` vs `RelayLinkJitterMs`、`RelayBackoffSec` vs `RelayLinkBackoffMs/For`、`RelayLinkPingDue` 内联 vs `Param`（U0 源码域条）；主循环用 Param，旧内联成死兼容层 | 缺省/生效值分层未收敛调用点 | 调用点收敛：主循环与门测只走 Param/单源；旧内联标 deprecated 转调，不再新增调用；行为逐字节一致由缺省一致门测看守 | U-T3→A-U3 |
+| U-G8 | 死兼容与死写：`RelayHeartbeatKeepsAlive` 恒真零调用（U0）；`CliServerDaemon DRelay.Transport` 死写（U0 源码域条：赋值不外传，daemon 内重建） | 兼容层未清理；CLI 与 daemon 双重建 | 删除或 deprecated 死兼容；CLI 死写删除或转有效装配（二选一落盘，行为零变）；`daemon` 双入口加 CALLER-MUST-GATE 注释已在 ③ 章，本章复用不重立 | U-T3→A-U3 |
+| U-G9 | 租户三源隐式一致：`GDaemonStatTenant` vs `TAgentServer.FTenant` vs `GLinkCfg.Tenant`（U0 源码域条）；空租户语义两处分叉 | 一致性靠双入口同值传入，无断言看守 | 租户一致性断言：daemon 双入口同值传入 + 空聚合键 `''` 语义冻结 + 门测钉住三源一致；行为零变 | U-T3→A-U3 |
+| U-G10 | 同名异物与 shed 双构造：`provider.transport` vs `server.transport` vs relay `Transport`（U0）；`RelayShedData` vs `RelayShedDetailsData` 三处同形（U0）；审计归类过宽 `RelayAuditHubCategory` 无独立消费者（U0 `[未验证]` 消费点） | 命名与构造随功能落地，收敛未排期 | 命名冻结（relay 档注释改 `HubTransport` 别名冻结，不改单元名；provider/server transport 头注互指一句）；shed 构造单源快照（旧形逐字节 + 新形 additive，门测钉住）；审计归类保留（有消费者则接线，无则书面冻结不扩） | U-T3→A-U3 |
+| U-G11 | 稳定性四件未钉：join 无超时靠 Cancel 语义（U0）；`Proc` 记账异常吞掉（U0 `:974-985`）；8MB 帽无字节计数器（U0 条数×单帧推导）；测试缝常驻产品二进制（U0 `SetHeartbeatSecForTest/HealthyLatched/WatchBeats`） | 有界小常数先行，兜底与可查性未排期 | join 超时兜底或书面冻结（二选一落盘）；记账异常记审计可查（吞掉改记数）；8MB 字节计数或书面推导冻结（二选一落盘）；测试缝隔离或常开诊断冻结（二选一落盘，`{$IFDEF TEST}` 缺席则书面冻结） | U-T4→A-U4 |
+| U-G12 | 性能复用三件未收敛：outbox O(n) + audit O(256) + stats O(64) 各写一遍位移/扫描（U0）；`GetTickCount64` 高频（U0 每轮≥2 次）；零复用 Ring | 有界小常数先行，复用未排期 | 复用收敛或书面保留（二选一落盘）：共用 Ring 泛化或三副本保留冻结 + 复杂度预算书面（64/256/128 线性上限 + 高吞吐量级走 gated scale guard，不进默认门）；时钟调用收敛（记活路径一次取时） | U-T4→A-U4 |
+| U-G13 | 文档计数与指针漂移（U0 文档条全部）：75 vs 74、52 过期快照、peer 70/60 两处、24 vs 25、pin stale、doctor 行号、bridge Abort 注过期 | 实现先行文档滞后 + 指针悬空 | 一次收敛：CONTRACT 门测行 + focused-gate + ROADMAP §8 + diag 行 + bridge 行同源；旧公式删除线；`docs-check` + `check-duplication` 绿 | U-T5→A-U5 |
+| U-O1 | 超越锁死未与转发键接通：64 键 + `DroppedKeys` + 256 环 + `DroppedOldest` + 送达快照 + 纯单源已成形（U0），但未与 ① 转发键接通；三家无租户/帧级可告警闭环 | 本地闭环已成形但转发键未接 | 转发键接通 stats/audit/等式 + 门测锁死，形成三家没有的本地可算闭环 | U-T1/U-T2/U-T5→A-U1/A-U2/A-U5 |
+| U-O2 | 成熟吸收未逐项落盘：grok 全抖动/复位/priority/无帧判死/分层 cap/单源 shed/带内刷新、codex cursor/有界/双循环、opencode 有界 dropping（U0 三仓条） | 纯面已单源，接线缺逐项决议 | 逐项决议落盘：采纳项进纯面（Pascal 零 IO 全量可测为独有形态），拒绝项写理由；本章只落与 ① 直接相关三项（接受才复位已在 H 章、全抖动 env 可调、priority 心跳旁路），余下列后继不扩范围 | U-T6→A-U6 |
+
+借鉴/拒绝（结合单机 Pascal 常驻 + 出站唯一 + 薄 hub 定位，不照抄）：借 codex 出站穿透 + cursor 续传 + 有界 shed（`CHANNEL_CAPACITY 128` 同量级已用）+ 双循环读写分离思想（本章 U-T1 入向/出向缝为其落点）；借 grok 出站常驻 + 15s 心跳 + 4× 读活 + 1s 起 60s 封顶退避 + 接受才复位（H 章已落，本章复用）+ 全抖动 + 大群错峰下限 + 初连/重连区分 + env 可调 + priority 旁路 + 应用 ping/pong 分离 + 无帧判死 + per-attempt 预算下限 + diag 三态 + 分层 cap + 单源 wire + 有界等 + 带内刷新（本章 U-T6 逐项决议）；借 opencode 有界 dropping（慢者自爆不连累快者）+ Transport/Framing 两段分离思想（provider 侧已有，不新建第二套 HttpClient）。拒 P2P 直连（NAT 复杂度，三仓零命中）、多 hub（真相分裂，三仓零联邦证据）、互联网入站监听（攻击面；回环/UDS/局域网不在此列）、OT/CRDT 合并（单写排队已冻）、codex `-32010+30s TTL` 拒绝式（无重试恢复）、opencode 无界队列 + 云 relay（hub 只转不透明帧）、grok 每 session 线程 + 永不归还 blocking 池（线程随 session 线性涨）、codex MASQUE 直引（窄域代理非 app 传输）。架构方向结论见 U0：无根本性重写项。
+
+## U2. 整改任务（问题→方案→验收一一对应；每刀含 12 要素）
+
+### U-T1 载荷双向转发接线（U-G1/U-G2/U-G3/U-G4 + U-O1，P0，① 核心）
+- 问题：有泵无管的保活环（见 U-G1–U-G4）。
+- 根因：写半部先行、生产者 tap 与帧消费者调缝未排期。
+- 目标形态：出向 tap（引擎 turn 帧经 `RelayForwardDecision` 三门入队，门拒静默 False，满拒 `-32002 tenant-relay` + 记数审计）+ 入向路由缝（读到帧即交帧消费者：decode → method 分发 → 引擎执行 → `isReplay` 去重 → 回帧；保活计数保持）+ verdict 真值（传输分类直调现缝，应用层 `-32000` 由帧消费者调缝；鉴权拒记 `rakRoute` + 不复位）+ 执行态强制门（不可重放帧永不经 outbox；审批以引擎仲裁为准，hub 只透传首决帧）+ `tenant-relay` 第二发射点本刀落（C10 允许集扩双值，缺席实际仍单值）。
+- 整改方案：`relay.pas` 零改或只加注释（纯表已冻）；`link.pas` 接出向 tap 调用点 1 处 + 入向消费者缝 1 处 + verdict 真 code 透传 1 处（单文件串行合批）；`agent.pas` 加生产者 tap 1 处（`HandleTurnRun` 后，不改排队/仲裁语义）与去重键分流 1 处（hub 路径记落定值 vs 本地 `local`，键分流）；转发默认关（无生产者=空队零行为；开关在场 + `hub.enabled` 真值才开）。
+- 涉及范围：`src/code888.server.relay.link.pas` + `src/code888.server.agent.pas`（两处以内）+ `tests/server/test_http.lpr`（纯面 0 增，gated 深化归 U-T2；本刀只加本地 tap/缝直驱用例 2 个以内）+ `docs/server/CONTRACT.md` §9.4 转发行（一句分界 + 容量 + shed 源双值）。
+- API/架构调整：纯加法 + 受控并发一处（写半部已冻形态不变，入向缝与写半部同线程半双工或经看守节拍，待 W0b 复核行数；本章不另起写线程）；锁序冻结行同步进 link 头注；wire 加性（hub 帧载荷不透明，旧端忽略）。
+- 实现顺序：Wave 2 接线批（前置 Wave 1 纯冻与 W0b 复核；单文件串行）。
+- 前置依赖：Wave 1（U-T3 纯收敛名冻）+ W0b（core 面复核：沿 ③/H 章结论复用，不重审；若 core 改 park 语义才重验）。
+- 测试与验证：本地 tap 直驱 2 用例绿（出向三门 + 入向缝伪帧，不真拨）+ 既有 `tcp/loopback/wildcard/lan-ip` + H12 全绿；关闭态 `DialOnce` 行为零变。
+- 性能要求：入队 O(1)；满 path 只记数审计；stats O(64) + audit O(256) 保持（租户少；高吞吐走 U-T2 scale guard，不进默认门）；热路径零新锁（复用 `LinkMu` 外层→内层序）。
+- 兼容性/迁移影响：默认关；开后满则具名 shed（调用方按 `source` 分流重试，见 §13.4）；旧端无感知；无迁移脚本。
+- 完成标准 A-U1：2 用例绿 + C10 白名单双值绿（缺席实际单值 + 满 shed 覆盖新值）+ `docs-check` 绿。
+
+### U-T2 gated ① 满 DoD（U-G5 + U-O1，P0，① 门面）
+- 问题：gated ① 只拨通（见 U-G5）。
+- 根因：真对端缺席期只搭拨号脚手架。
+- 目标形态：开关在场跑满 DoD 三件（拨通头透传 → 问答一轮 `turn/run` 经 tap 转发 fake 回显 → 审批一轮首决 ok/后到 superseded 跨端 → 远端三条一次补齐零重放补齐=3 + `IsReplayDeduped` 可查 + 等式配平）；缺席仍 Skip；不断言 wall-clock 单点值（轮询预算 + 区间断言）；`TENANT_SCALE` 档只在开关在场跑（2 租户×128 口径，不进默认门）。
+- 整改方案：测试-only 深化（产品转发默认关，开只在开关在场 + `hub.enabled` 真值路径）；桩侧补 cursor/审批回显最小件（测试内，不建 hub 真相）。
+- 涉及范围：`tests/server/test_http.lpr`（gated ①深化）+ `docs/server/tests/focused-gate.md`（计数口径）+ `docs/server/CONTRACT.md` 门测行（75→新数，落盘时以实测为准）。
+- API/架构调整：无产品 API 变；无 wire 变。
+- 实现顺序：Wave 3 门面批（前置 Wave 2 冻；只碰 test + gate/docs 行）。
+- 前置依赖：U-T1（tap/缝冻）后做。
+- 测试与验证：在场跑满三件；缺席 Skip + 套件绿 + 零加时（`time` 对比落盘，沿 R-T2 教训）。
+- 性能要求：gated 轮仅开关在场加时；默认零加时。
+- 兼容性/迁移影响：缺席行为零变；旧端无感知。
+- 完成标准 A-U2：缺席 Skip 绿 + 在场三件绿（有真 hub 时；无真 hub 则在场项记 Skip 并写明缺 peer，不虚构绿）。
+
+### U-T3 抽象收敛（U-G6/U-G7/U-G8/U-G9/U-G10，P1）
+- 问题：单源违反与死码（见 U-G6–U-G10）。
+- 根因：分层与兼容层随功能落地，收敛未排期。
+- 目标形态：Transport 一纯函数 + 两薄转调（未知串三处一致；doctor 只调单源）；退避/jitter 调用点收敛（只走 Param/单源，旧内联 deprecated 转调，行为逐字节一致）；死兼容删除或 deprecated（`RelayHeartbeatKeepsAlive`），CLI 死写删除或转有效装配（二选一落盘，行为零变）；租户三源一致断言（双入口同值 + 空聚合键冻结）；命名冻结（relay 档 `HubTransport` 别名注释，不改单元名）；shed 单源快照钉住；审计归类书面冻结（有消费者则接线，无则不扩）。
+- 整改方案：`relay.pas`（单源 + 转调）+ `link.pas`（调用点收敛 3 处以内）+ `config.pas`（注释 1 行）+ `serverops/support/parse.pas`（死写 1 处 + 展示 1 处）+ `agent/daemon.pas`（租户断言 2 处以内，不改签名）+ `test_http`（缺省一致 + 三源一致 2 用例以内）。
+- 涉及范围：上列文件；不改五键形状、不改拨号、不改 pin。
+- API/架构调整：纯函数收敛；无 wire 变；无新 `uses`（需新面先改 registry + bridge，本刀不触发）。
+- 实现顺序：Wave 1 纯批（与 U-T4 纯同文件串行合批，单 writer；文档 U-T5 可并行）。
+- 前置依赖：U0 证据（已齐，本章 U0 即输入）。
+- 测试与验证：缺省一致 + 三源一致绿 + 既有 gate/three-way 全绿；`check-modules` 绿。
+- 性能要求：纯函数 O(1)；门测 p99<1ms 量级（短临界无锁；沿既有 gate 纯面口径，不新建 bench）。
+- 兼容性/迁移影响：二进制行为零变；旧端无感知。
+- 完成标准 A-U3：收敛用例绿 + 三门绿（`check-modules` + `check-duplication` + `docs-check`）。
+
+### U-T4 稳定与性能收敛（U-G11/U-G12，P1）
+- 问题：兜底与复用未钉（见 U-G11–U-G12）。
+- 根因：有界小常数先行，兜底与复用未排期。
+- 目标形态：join 超时兜底或书面冻结、记账异常记审计可查、8MB 字节计数或书面推导冻结、测试缝隔离或常开诊断冻结、Ring 复用或三副本保留冻结 + 复杂度预算书面、时钟调用收敛（四组二选一全部落盘，不悬空）。
+- 整改方案：`link.pas`（join/记账/缝 3 处以内）+ `relay/stats/audit.pas`（计数/Ring 注释或泛化，最小增）+ `test_http`（兜底直驱 1 用例以内；高吞吐不进默认门，走 gated scale guard）。
+- 涉及范围：上列文件；不改线程模型（单线程半双工 + 看守保持，core 缺面未到前不升级读写分离）。
+- API/架构调整：无 API 变；无新线程；无新锁。
+- 实现顺序：Wave 1 纯批 → Wave 2 接线批（与 U-T1 同文件串行合批）。
+- 前置依赖：U-T3 名冻（同文件串行）。
+- 测试与验证：兜底直驱绿 + 既有 `reconnect timing` + stitch 全绿；`SLOW=1` 同倍放宽保持。
+- 性能要求：记活一次取时；到期判 O(1)；看守 5s 一醒零热点；stats 64 + audit 256 + outbox 128 线性上限书面冻结。
+- 兼容性/迁移影响：零行为变或只向更快可查收敛；无迁移脚本。
+- 完成标准 A-U4：兜底用例绿 + 四组二选一全部有落盘结论 + 三门绿。
+
+### U-T5 文档收敛（U-G13 + U-O1，P2）
+- 问题：计数与指针漂移（见 U-G13）。
+- 根因：实现先行文档滞后 + 指针悬空。
+- 目标形态：CONTRACT 门测行 + focused-gate + ROADMAP §8 + diag 行 + bridge 行同源（现行 75=69+6；74 行更新；52 快照删除线；peer 70/69 对齐并删 60/59 旧数；24 vs 25 判笔误后对齐；pin 跟进 rev/date 不改语义；doctor 行号对齐；bridge Abort 注更新一行）。
+- 整改方案：docs-only；每文件一行或一段；旧公式删除线；不碰 src/tests。
+- 涉及范围：`docs/server/CONTRACT.md` + `docs/server/tests/focused-gate.md` + `docs/plans/ROADMAP.md` + `docs/server/diag-coverage.md` + `docs/nextpas-core-bridge.md` + `docs/plans/codeServer888.md`（§5/§13.1①/§13.4 精度行）+ `docs/reference-codebases.md`（附录一行）。
+- API/架构调整：无。
+- 实现顺序：Wave 1 文档批（与 Wave 1 纯批并行，不同文件；名冻后收尾）。
+- 前置依赖：U-T1–U-T4 名冻后收尾（输入名/容量/开关名以代码为准）。
+- 测试与验证：`make docs-check` 绿 + `check-duplication` 绿 + `grep` 旧字面零残留（52/60/59/`4141c800` 旧 pin 行/Abort 旧注）。
+- 性能要求：无。
+- 兼容性/迁移影响：纯文档。
+- 完成标准 A-U5：三门绿 + 本章覆盖矩阵无悬空。
+
+### U-T6 三仓吸收决议（U-O2，P2）
+- 问题：成熟吸收未逐项落盘。
+- 根因：纯面已单源，接线缺逐项决议。
+- 目标形态：与 ① 直接相关三项落纯面或书面决议（全抖动 env 可调、priority 心跳旁路、带内刷新指针），余下列后继不扩范围；拒绝项逐项写理由（P2P/多 hub/互联网入站/OT/无界队列/云 relay/每 session 线程/MASQUE 直引）。
+- 整改方案：docs-only 决议表（`docs/reference-codebases.md` 附录一行 + `docs/server/CONTRACT.md` 一句）；若有纯面增量则归 U-T3/U-T4 波内合批，不另起波。
+- 涉及范围：上列 2 文档；src 零改或只在 U-T3/U-T4 波内合批。
+- API/架构调整：无新 API；无新 `uses`。
+- 实现顺序：Wave 1 文档批。
+- 前置依赖：U0 三仓证据（已齐）。
+- 测试与验证：`docs-check` 绿；若有纯面增量则对应门测绿。
+- 性能要求：无（纯面 O(1) 沿既有口径）。
+- 兼容性/迁移影响：零。
+- 完成标准 A-U6：决议表落盘 + 三门绿。
+
+## U3. 实施顺序、依赖与并发优化（依赖、风险、收益排序；非简单罗列）
+
+```text
+Wave 0 只读审计（并行 2）：W0a 基线核对（git status/pin/行号复核，落 U0）∥ W0b core 面复核（沿 ③/H 章结论复用：IWebSocket 无并发锁/无读超时/Pong 不可见 → 单线程半双工 + 看守保持；若 core 改 park 语义才重验）。验收：U0/W0b 落盘。
+  → Wave 1 纯批 + 文档（并行 2）：W1a relay/link 纯收敛合批（U-T3 + U-T4 纯，单 writer 串行合批，单文件集）∥ W1b 文档决议批（U-T5 + U-T6，不同文件）。验收：test_http 纯面绿 + docs-check 绿。
+  → Wave 2 接线批（串行 1）：U-T1 载荷双向缝（出向 tap + 入向缝 + verdict 真值 + 强制门，单文件串行；stats/audit 复用零新键）+ U-T4 接线三处合批。验收：本地 tap/缝直驱绿 + H12 + tcp/loopback/wildcard/lan-ip 全绿 + 关闭态零变。
+  → Wave 3 门面批（串行 1）：U-T2 gated 深化（前置 Wave 2 冻；只碰 test_http + gate/docs 行）。验收：缺席 Skip 绿 + 零加时。
+  → Wave 4 总验收（串行 1）：U4 全门 + ROADMAP §8 登记 + 作者授权后提交。
+```
+
+- 排序理由：U-T3/U-T4 纯收敛先行（风险低、收益高：消单源违反与死码，后续接线名冻）；U-T1 接线居中（风险最高：并发缝与 verdict 真值，需纯冻后单文件串行）；U-T2 门面最后（依赖 tap/缝冻，无真 hub 则缺席 Skip，不阻塞前波）；U-T5/U-T6 文档与纯批并行（不同文件，零交叉）。
+- 并发上限：写任务窄并发 ≤2（读多写少）；同仓库重型构建只占 1 槽，全机 ≤3（`flock -n /tmp/grok-build-slot-1..3.lock` 依次试，抢不到即做只读；槽 2/3 需 `load<40 && avail>8G`；`timeout 1200` 编译，`timeout 300` bench 单次；轮询 5–15s 带总超时，禁裸 `sleep 900`/无超时 `while true`）；core 反哺零（本章不开 worktree）。
+
+## U4. 覆盖矩阵（问题→任务→验收；无遗漏）
+
+| 问题 | 任务 | 验收 |
+|---|---|---|
+| U-G1 出向生产者缺席 | U-T1 | A-U1 tap 直驱绿 + C10 双值 |
+| U-G2 入向消费者缺席 | U-T1 | A-U1 缝伪帧绿 + 关闭态零变 |
+| U-G3 verdict 真值断 | U-T1 | A-U1 真 code 透传 + 鉴权拒 audit |
+| U-G4 转发门矛盾 | U-T1 | A-U1 不可重放永拒 + 仲裁冻结句 |
+| U-G5 gated 只拨通 | U-T2 | A-U2 缺席 Skip/在场三件 |
+| U-G6 Transport 三重复 | U-T3 | A-U3 单源 + 三处一致 |
+| U-G7 退避双层 | U-T3 | A-U3 调用点收敛 + 缺省一致 |
+| U-G8 死兼容/死写 | U-T3 | A-U3 删除或 deprecated 落盘 |
+| U-G9 租户三源 | U-T3 | A-U3 一致断言绿 |
+| U-G10 命名/shed/归类 | U-T3 | A-U3 冻结句 + 快照钉住 |
+| U-G11 稳定四件 | U-T4 | A-U4 四组二选一全落盘 |
+| U-G12 性能复用 | U-T4 | A-U4 预算书面 + 时钟收敛 |
+| U-G13 文档漂移 | U-T5 | A-U5 三门绿 + 旧字面零残留 |
+| U-O1 超越锁死 | U-T1/U-T2/U-T5 | A-U1/A-U2/A-U5 可算闭环 |
+| U-O2 成熟吸收 | U-T6（+U-T3/U-T4 波内） | A-U6 决议表 + 纯面绿 |
+
+## U5. 最终验收流程（严格可执行；每步记录通过/失败/跳过三数，红即停）
+
+```sh
+git status --porcelain && git log --oneline -5 && git worktree list
+cat NEXTPAS_CORE.pin
+make check-modules && make check-duplication && make docs-check
+make test-server
+# 缺席态预期（无真 hub / 无第二主机 / 无 QUIC 门面 / 无真链路 / 无租户桶 / 无外部存储）：
+# test_rpc 18 + test_transport 13 + test_agent 125 + test_daemon 69 + test_superset 12 + test_http 69 通过 + 6 跳过（含 gated ① Skip），TESTSERVER_EXIT=0
+# 在场态（任一重入条件到位）：对应 gated 跑满 DoD 三件；无真 hub 则在场项记 Skip 并写明缺 peer，不虚构绿
+make test-session && make test-config
+# 全量收尾（收尾环节一次）：make test（聚合绿）+ bench 三口径回归（阈值零改；bench 单次 timeout 300，结果落盘后进程即退出）
+```
+
+- 通过条件：每步贴命令 + 通过/失败/跳过三数；失败零容忍；弱负载绿洗视为未验证（pin + 负载窗 + 重跑次数必带）。
+- 回滚与卫生：一次性草稿放 `/tmp`；探针放 `probes/`、e2e 放 `e2e/`、单测放 `tests/`、基准放 `benchmarks/`；提交前 `git status` 清单明确；重要变更作者自行 `git commit feat(server): …`；分支删除等待用户确认，不自行 `git worktree remove`。
+- 文档同步：实现落哪个模块，对应 CONTRACT 与 focused-gate 同批绿（本章 U-T5 收敛）。
+
+## U6. 三轮审查记录（落盘前已执行，受影响部分已修复；最终只留终版）
+
+- 完整性审查：U-G1–U-G13 + U-O1–U-O2 全对 U-T1–U-T6。初稿遗漏已修复：① gated 审批轮无归属（现归 U-T2 审批一轮）；② CLI 死写无归属（现归 U-T3）；③ 测试缝隔离无归属（现归 U-T4）；④ pin stale 无归属（现归 U-T5）；⑤ 三仓 priority/带内刷新无归属（现归 U-T6）；⑥ U-O1 转发键接通分散（现收敛 U-T1/U-T2/U-T5 三处同验收）。
+- 一致性审查：初稿 U-T1 另起写线程（与 core 无锁结论冲突）→ 改同线程半双工/看守节拍，待 W0b 复核行数；初稿 U-T2 在场硬断言 wall-clock 单点值（与 R-T2 教训冲突）→ 改轮询预算 + 区间断言；初稿 U-T3 改单元名（与一次一模块 + 最小增冲突）→ 改别名注释冻结；初稿 U-T4 新建 Ring 单元（与高复用但不过度封装冲突）→ 改二选一落盘（泛化或保留冻结）；初稿 U-T5 改 pin 值（与本章不动 pin 冲突）→ 改只跟进 rev/date 行不改值语义；初稿 U-T6 全量吸收（与范围冻结冲突）→ 改只落三项余下列后继。
+- 可执行性审查：每刀修改对象到文件/函数级；验证命令均为现存 `Makefile/scripts` 目标；完成标准均为可断言谓词（Skip 语义 + 零加时 + 快照钉住）；U-T1 热路径成本有复杂度上限书面；U-T2 时序容差显式（900ms 下界 + SLOW 放宽沿用）；U-T4 四组二选一無悬空（每组必有落盘结论）。
+- 并发优化：Wave 1 双并行（文件集不交：纯文件集 vs 文档集）；Wave 2–4 全串行（单文件串行合批；同仓库重型构建 1 槽）。总写并发 ≤2，读多写少。主仓直写需确认；本章 core 零改不开 worktree。
+
+## 附录 U-A 三仓锚点（引用不搬运）
+
+- codex：`codex-rs/app-server-transport/.../remote_control/websocket.rs`（PING/DISCONNECT/backoff/cursor/有界缓冲）+ `.../enroll.rs`（pairing/bearer/`expires_at`）+ `codex-rs/tcp-tunnel/src/lib.rs`（MASQUE 窄域代理，非 app 默认路径，拒直引）。
+- grok-build：`crates/common/xai-computer-hub-sdk/.../server.rs + connection.rs`（池复用/逐会话重放/settle/全抖动/priority/无帧判死/分层 cap/单源 shed/带内刷新）+ `crates/codegen/xai-grok-workspace/.../hub.rs`（双向）+ `crates/codegen/xai-grok-shell/.../agent/relay.rs`（KEEPALIVE/READ_LIVENESS/backoff/接受才复位）+ `.../remote/sync.rs`（有界 pending）+ `xai-tool-protocol/fixtures/bot_relay/README.md`（`seq` 非 dedupe 键）。
+- opencode：`packages/opencode/src/sync/README.md` + `src/server/routes/instance/httpapi/groups/sync.ts`（单写者 + `seq` 全序，无 hub，明确 N/A）+ `packages/core/src/event.ts`（有界 dropping 可借，无界路径为反例拒）。
+- 本仓冻结：`docs/plans/codeServer888.md` §5/§13 + `docs/server/CONTRACT.md` §9.4 + `docs/nextpas-core-bridge.md` §4–§4.2 + `docs/reference-codebases.md` 三仓行。
+
+## 附录 U-B 不确定项（明确标记，非事实）
+
+- `test_http` 缺席态三数（69/0/6）为实读注册 + 文档声称，未在本轮重跑，实测以 `make test-server` 为准。
+- 24 vs 25、44→45 差 1、peer 60/59 三处疑笔误，待 U-T5 判后对齐，本章不预断。
+- core HEAD（`382a245b38`）超前 pin（`90906875df`），行号以符号名为键，pin 重对时以符号名复核。
+- 真公网 WSS 下 `Abort` 唤醒语义与桩一致性 `[未验证]`，待真 hub 重入时复验。
+- opencode 服务端隐藏租户桶形态 `[未验证]`，本章按三仓零命中 + 本仓自创超越项处理。
+- 全量 `make test` 与 bench 三口径本轮 `[未重跑]`（开工 load 35，重型构建按槽位纪律延后）。
+
+本章为 M14-L5-① 最终版本，无其他已知遗漏、冲突或无法执行项，可直接按波执行。
+
