@@ -316,3 +316,26 @@ env 双命名对照（M14-L5 注记）：`CODE888_HUB__*`（双下划线）为�
 * 可观测边界：审计记头（租户/设备/会话/结果）不记载荷体；`-32002` 按 `source`
   分流后调用方按源分流重试（本地排队 vs 出站按租户 shed）。
 * 审计发射冻结（⑥设计如此，零新增）：`rakRoute/rakShed` 有形无产品发射，发射随①载荷转发后继；`RelayLinkRecordLocalShed` 为纯面调用约定（落定值键、未知串 no-op），本章不接线；daemon shed 帧体（`RelayShedData`）与记数分工冻结，接线条件列后继。
+
+## §14 回环冻结契约（codelink888 本地回环，P01）
+
+> hub 侧只走 localhost 回环与本节对话；本节冻结 wire，方法表不另抄第二份。
+
+* 冻结范围：UDS 主用（`codeServer888.sock` 0600，见 §3b）+ TCP 回环回退
+ （`127.0.0.1:0` 系统分配）+ HTTP 同端口 `/rpc` | `/ws` | `/event`
+ （+ `/healthz` `/readyz` 免鉴权边界，见 §5）。stdio（S1）显式 OUT-OF-SCOPE：
+  本地直跑保留，不进冻结断言。
+* 鉴权门不变：设 token 的连接除 `code888/auth` 与 `code888/hello` 外一律
+  `-32001`（`unauthorized: call code888/auth first`）；`/rpc` 传输门对 hello
+  免 bearer（`HttpRpcIsHello` 单源），`/ws` 升级门保持既有 bearer（最小变更）。
+* hello 语义：`code888/hello` 参数 `{protocolVersion:int!, client?:string}`，
+  结果 `{protocolVersion, serverVersion, methods}`（methods = 方法表长度，
+  现行 27，含 hello 自身）。缺失/非 int 的 `protocolVersion` 判 `-32602`
+ （既有参数形）；版本失配永不判错——服务端恒报自身
+  `kServerProtocolVersion=1`（单源 `code888.server.schema`，产品
+  `CODE888_VERSION` 独立演进），协商是 CLIENT 的事。
+* 方法表指针：以 `BuildServerSchema`（`code888.server.schema`）为准，
+  本节不复制表；版本常量同源。冻结证据：`tests/server/test_loopback_freeze.lpr`
+ （hello/auth/status/session-create/turn-run/cancel/state-get/approval-decide/ping
+  在 UDS + TCP 回环 + HTTP `/rpc` 上的形状断言，时间戳/id 只做形状容忍），
+  跑 `make test-server` 即验。

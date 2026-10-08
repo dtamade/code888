@@ -241,6 +241,11 @@ type
     function HandleAuth(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue): Boolean;
+    { Loopback freeze (P01): pre-auth hello (version single-source schema;
+      always answers truthfully, never fails on mismatch). }
+    function HandleHello(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue): Boolean;
     function HandleEventSub(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue): Boolean;
@@ -485,6 +490,7 @@ uses
   code888.server.diag,
   code888.server.relay.stats,
   code888.server.relay.audit,
+  code888.server.schema,
   { H-E2：泵门回调装配（`PumpSubmitAllowed` 经 `TRuntime.SetTurnAllowed`
     注入 runtime，阈值与泵门同源；仅实现段引用，daemon 接口段 uses
     本单元接口，实现段反向引用无循环依赖）。 }
@@ -1482,6 +1488,40 @@ begin
   else
     RespondError(AMsg, JSONRPC_UNAUTHORIZED, 'invalid token',
       AResponse, AHasResponse);
+end;
+
+{ Loopback freeze (P01): pre-auth hello. Params {protocolVersion:int!,
+  client?:string}; result {protocolVersion, serverVersion, methods}.
+  Mismatch policy: valid int always answers truthfully (client negotiates);
+  missing/non-int protocolVersion is -32602 (existing error shape). }
+function TAgentServer.HandleHello(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue): Boolean;
+var
+  VerV: TJsonValue;
+  B: IJsonBuilder;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/hello' then
+    Exit;
+  Result := True;
+  VerV := P.ObjectGet('protocolVersion');
+  if not (VerV.IsValid and (VerV.Kind = jnkInt)) then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'protocolVersion is required', AResponse, AHasResponse);
+    Exit;
+  end;
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('protocolVersion');
+  B.Int(kServerProtocolVersion);
+  B.Key('serverVersion');
+  B.Str(CODE888_VERSION);
+  B.Key('methods');
+  B.Int(kServerMethodCount);
+  B.EndObject;
+  RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
 end;
 
 function TAgentServer.HandleEventSub(const AMsg: TJsonRpcMessage;
@@ -3491,8 +3531,10 @@ begin
     if HandleNotification(AMsg, AStop) then Exit;
     if AMsg.Kind <> rkRequest then Exit;
     { M12 后置刀: 鉴权——设了 token 的连接必须先经 code888/auth 放行（除 auth 外
-      任何方法未鉴权即拒绝 -32001；含 initialize）。未设 token = 内部/测试直连。 }
-    if (FAuthToken <> '') and (not FAuthed) and (AMsg.Method <> 'code888/auth') then
+      任何方法未鉴权即拒绝 -32001；含 initialize）。未设 token = 内部/测试直连。
+      Loopback freeze (P01): code888/hello 与 auth 同为 pre-auth（版本握手先行）。 }
+    if (FAuthToken <> '') and (not FAuthed) and (AMsg.Method <> 'code888/auth') and
+      (AMsg.Method <> 'code888/hello') then
     begin
       RespondError(AMsg, JSONRPC_UNAUTHORIZED,
         'unauthorized: call code888/auth first', AResponse, AHasResponse);
@@ -3511,6 +3553,7 @@ begin
     TmpDoc := nil;
     P := GetParams(AMsg, TmpDoc);
     if HandleAuth(AMsg, AResponse, AHasResponse, P) then Exit;
+    if HandleHello(AMsg, AResponse, AHasResponse, P) then Exit;
     if HandleEventSub(AMsg, AResponse, AHasResponse, P) then Exit;
     if HandleControl(AMsg, AResponse, AHasResponse, AStop) then Exit;
     if HandleDocuments(AMsg, AResponse, AHasResponse) then Exit;

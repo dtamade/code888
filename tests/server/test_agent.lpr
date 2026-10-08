@@ -919,14 +919,15 @@ end;
 
 { ── Wave 4 刀 17：SDK 使能（类型化 schema 快照 + 取消语义） ────────────── }
 
-{ schema 方法全集快照：26 个方法名 + 顺序钉死，增删改即红
+{ schema 方法全集快照：27 个方法名 + 顺序钉死，增删改即红
   （手写 SDK 代码生成的唯一依据，B185 教训制度化；S2 审批仲裁 +1；
-  L2-4 permission/rules +1，位置 approval 后/documents 前） }
+  L2-4 permission/rules +1，位置 approval 后/documents 前；
+  P01 loopback freeze: code888/hello +1，位置 auth 后/session 前） }
 procedure TestSchemaSnapshotMethodSet;
 const
-  Expected: array[0..25] of string = (
+  Expected: array[0..26] of string = (
     'initialize', 'shutdown', 'exit',
-    'code888/auth',
+    'code888/auth', 'code888/hello',
     'code888/session/create', 'code888/session/bind',
     'code888/session/unbind', 'code888/session/load',
     'code888/session/export',
@@ -950,8 +951,8 @@ begin
   CheckTrue(Assigned(Doc), 'schema parses');
   Methods := Doc.Root.ObjectGet('methods');
   CheckTrue(Methods.IsValid and (Methods.Kind = jnkArray), 'methods array');
-  CheckEqual(Int64(26), Int64(Methods.ArrayLen), '26 methods frozen');
-  for I := 0 to 25 do
+  CheckEqual(Int64(27), Int64(Methods.ArrayLen), '27 methods frozen');
+  for I := 0 to 26 do
   begin
     Item := Methods.ArrayGet(I);
     NameV := Item.ObjectGet('name');

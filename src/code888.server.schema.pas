@@ -11,6 +11,18 @@ unit code888.server.schema;
 
 interface
 
+{ Loopback freeze (P01): wire protocol version, single-sourced here.
+  Independent of product version CODE888_VERSION ('0.1.0'): product may
+  bump without breaking the loopback wire; wire breaks only when this
+  constant bumps. Served via code888/hello (pre-auth). }
+const
+  kServerProtocolVersion = 1;
+
+{ Frozen method count (WriteMethod table length, hello included).
+  Hello result echoes this; golden test_loopback_freeze pins table length. }
+const
+  kServerMethodCount = 27;
+
 { 返回服务器 JSON-RPC 面 schema 文本（JsonBuilder 构造）。 }
 function BuildServerSchema: string;
 
@@ -92,6 +104,13 @@ begin
   WriteMethod(B, 'exit', [], 'NoResult');
   { 鉴权 }
   WriteMethod(B, 'code888/auth', [SF('token', 'string', True)], 'Null');
+  { Loopback freeze (P01): pre-auth hello. Version policy: server always
+    answers truthfully with kServerProtocolVersion (never fails hello on
+    mismatch; negotiation is the CLIENT's job). Reachable without prior
+    code888/auth on TCP loopback / UDS / HTTP /rpc (agent + http gates). }
+  WriteMethod(B, 'code888/hello',
+    [SF('protocolVersion', 'integer', True),
+     SF('client', 'string', False)], 'HelloInfo');
   { 会话 }
   WriteMethod(B, 'code888/session/create',
     [SF('id', 'string', False), SF('root', 'string', False),

@@ -285,6 +285,8 @@ test-server: dirs check-core
 	timeout 600 $(BIN_DIR)/test_superset
 	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_http $(SERVER_TEST_DIR)/test_http.lpr
 	timeout 600 $(BIN_DIR)/test_http
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_loopback_freeze $(SERVER_TEST_DIR)/test_loopback_freeze.lpr
+	timeout 600 $(BIN_DIR)/test_loopback_freeze
 
 # version 常量单源门测（pin：值漂移即红）
 test-version: dirs check-core

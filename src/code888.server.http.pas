@@ -39,6 +39,9 @@ type
 { 路由装配：/healthz + /readyz 免鉴权，/rpc 走 TAgentServer，/ws 双向承载 JSON-RPC，/event SSE 订阅。 }
 function NewServerHttpRouter(const AHome: string; const AGates: TSessionGateTable;
   const AAuthToken: string): IHttpRouter;
+{ Loopback freeze (P01): hello 帧判定纯函数（/rpc 传输门与门测共用单源：
+  方法 == code888/hello 的 request 才免 bearer；余下一律走既有 401）。 }
+function HttpRpcIsHello(const ABody: string): Boolean;
 { 独立 HTTP 监听（与 TCP daemon 同进程双监听由 daemon 侧装配）。
   后端一律事件驱动：threaded 回退到 epoll（经 http.base 复出枚举，不直链 impl）。 }
 function NewServerHttpServer(const AHandler: IHttpHandler;
@@ -133,6 +136,18 @@ begin
   Result := EncodeJsonRpcMessage(LResp);
 end;
 
+{ Loopback freeze: 仅当 body 解码为 method == code888/hello 的 request 才 True；
+  坏帧/通知/它法一律 False（fail-closed，走既有 401）。 }
+function HttpRpcIsHello(const ABody: string): Boolean;
+var
+  LDec: TJsonRpcDecodeResult;
+begin
+  Result := False;
+  LDec := DecodeJsonRpcMessage(ABody);
+  Result := LDec.Ok and (LDec.Msg.Kind = rkRequest) and
+    (LDec.Msg.Method = 'code888/hello');
+end;
+
 function NewServerHttpRouter(const AHome: string; const AGates: TSessionGateTable;
   const AAuthToken: string): IHttpRouter;
 var
@@ -149,14 +164,17 @@ begin
     begin
       LServer := TAgentServer.Create(AHome, nil, AGates, nil, AAuthToken, nil);
       try
+        LBody := ReadRequestBody(AReq);
         LToken := THttpAgentBridge.ExtractAuthToken(AReq);
-        if (AAuthToken <> '') and (LToken <> AAuthToken) then
+        { Loopback freeze: hello pre-auth（传输门）；消息层门仍在 Handle 内，
+          /ws 升级门保持既有（bearer），以最小行为变更收敛。 }
+        if (AAuthToken <> '') and (LToken <> AAuthToken) and
+          (not HttpRpcIsHello(LBody)) then
         begin
           WriteJsonText(AW, THttpStatus(401),
             '{"jsonrpc":"2.0","error":{"code":-32001,"message":"unauthorized"}}');
           Exit;
         end;
-        LBody := ReadRequestBody(AReq);
         LRespText := THttpAgentBridge.HandleRpcJson(LBody, LServer);
         WriteJsonText(AW, THttpStatus(200), LRespText);
       finally
