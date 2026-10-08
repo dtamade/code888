@@ -699,13 +699,18 @@ end;
   hint 不适用（无 hint 参，结构免疫）；拒连轮收敛更快但记数语义不变
   （由既有 refused-redial 用例复核）。 }
 procedure TestRelayRebuildWindow;
+var
+  L1, L2: Int64;
 begin
   CheckTrue((RelayRebuildDelayMs(0) >= 200) and
     (RelayRebuildDelayMs(0) < 700), 'rebuild 0 in 200ms+jitter window');
   CheckTrue(RelayRebuildDelayMs(10) >= 2000, 'rebuild 10 base capped at 2s');
   CheckTrue(RelayRebuildDelayMs(10) < 2500,
     'rebuild 10 total capped at 2s+jitter window');
-  CheckEqual(RelayRebuildDelayMs(0), RelayRebuildDelayMs(0),
+  { purity/determinism: same attempt yields same delay }
+  L1 := RelayRebuildDelayMs(0);
+  L2 := RelayRebuildDelayMs(0);
+  CheckEqual(L1, L2,
     'rebuild deterministic per attempt');
   CheckEqual(Int64(RelayJitterMs(0)), RelayRebuildDelayMs(0) - 200,
     'rebuild reuses jitter nucleus over 200ms base');
@@ -2621,8 +2626,12 @@ procedure TestRelayReconnectDelayPure;
 var
   I: Integer;
   LMax: Int64;
+  L1, L2: Int64;
 begin
-  CheckEqual(RelayReconnectDelayMs(0, -1), RelayReconnectDelayMs(0, -1), 'backoff deterministic single source');
+  { purity/determinism: same attempt+hint yields same delay }
+  L1 := RelayReconnectDelayMs(0, -1);
+  L2 := RelayReconnectDelayMs(0, -1);
+  CheckEqual(L1, L2, 'backoff deterministic single source');
   CheckTrue((RelayReconnectDelayMs(0, -1) >= 1000) and
     (RelayReconnectDelayMs(0, -1) < 1500), 'attempt 0 in 1s+jitter window');
   CheckTrue(RelayReconnectDelayMs(10, -1) <= 61000, 'attempt 10 capped at 60s+jitter');
