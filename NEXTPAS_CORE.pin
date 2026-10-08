@@ -46,6 +46,8 @@ origin=https://github.com/dtamade/nextPas.git
 # 2026-10-08 跟到 core main d26799188d（WsAppendChunk 去 inline：FPC 3.3.1
 # 内联误编译致 ConnectWebSocket 握手 400，code888 test_http 8 桩失败同源；
 # core 侧 test_http_websocket_client 12/12 + test_http_websocket 48/48 全绿后
-# 合流；本仓 test-server 改走默认 sibling 检出，隔离 worktree 补丁退役）。
+# 合流；本仓 test-server 改走默认 sibling 检出，隔离 worktree 补丁退役；
+# D2 门禁 Note：目标套件（sched 55/team 28/tools 241/daemon 71）已在此检出上重跑全绿后追认；
+# 本仓消费的 thread/sync/procinfo/time/text.conv/http 面相对 b1cfef3d0c 零变动）。
 rev=d26799188d5c8d1a4d355aa6bc70f9169ddd7484
 date=2026-10-08

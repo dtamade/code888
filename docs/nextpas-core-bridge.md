@@ -157,7 +157,7 @@ nextpas.core.*（无 agent 语义）
 | code888 模块 | 正式依赖的 nextpas.core | 限制 / 说明 |
 |--------------|-------------------------|-------------|
 | `protocol` | 可选基础类型（如 json 表示） | **禁止** fs/git/http 业务调用；纯数据 |
-| `runtime` | **core.fs + core.git + core.process.sandbox + core.agent.resilience + core.thread.intf + core.sync**（经 workspace 门面复用 git 原语，M7×D19 K97-K101；per-tool 取消令牌经 `ICancellationToken` 注入工具上下文，B65；steer 中断盒/jobs 注册表/subagent 团队锁，Wave 2） | 只发命令 / 调 `TLLMProvider`；不直连 `http` / `tui` |
+| `runtime` | **core.fs + core.git + core.process.sandbox + core.agent.resilience + core.thread.intf + core.sync + core.os.procinfo（D2-T3/T6 只读 `ProcessContainerMemLimitBytes` 经 `SchedExecRamBytes` 单源） + core.time（D2-T2 共享 deadline `GetTickCount64`） + core.text.conv（D2-T7 通道名归一 `LowerCase/Trim`）**（经 workspace 门面复用 git 原语，M7×D19 K97-K101；per-tool 取消令牌经 `ICancellationToken` 注入工具上下文，B65；steer 中断盒/jobs 注册表/subagent 团队锁，Wave 2） | 只发命令 / 调 `TLLMProvider`；不直连 `http` / `tui` |
 | `session` | **`fs` + `json` + `git`（WorkdirPatchText/ApplyPatch/CheckoutPaths）+ `sync` + `platform.env`**（D19 落盘 + K97-K101 随迁） | 不持有物理树；不 chdir；**禁止** `http` / 业务 chdir |
 | `workspace` | `git` + `hooks`（Fire htWorkspaceEvent，单向扇出） | 编排 Command/Event；cwd 所有权在此域 |
 | `workspace/git` | `git`（+ `git.base` 类型 + `git.libgit2` 仅 factory 注册；零其它 code888 依赖） | 结构化 Status/Diff/Commit/Blame/Log + 只读发现面；错误门面；不直调 libgit2 FFI |

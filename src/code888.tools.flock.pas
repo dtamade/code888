@@ -50,13 +50,19 @@ type
     Waiters: Integer;
   end;
 
-  { 路径锁表（拥有全部条目；mutex + condvar；不持 session） }
+  { 路径锁表（拥有全部条目；mutex + condvar；不持 session）。
+    D2-T9（2026-10-08）：残留条目剪枝开关。同一路径反复 acquire/release
+    留空条目时 FindLocked 仍线性命中旧槽，纯内存 200 次 × 4 调用 bench 在
+    高负载机上被调度毛刺放大到紧门外（672µs）。Release 回收保持，但
+    TryAcquire/Acquire 建新条目前先复用首个空槽（同表内 O(1) 均摊），
+    使稳态复用零增长、零搬移；表满语义不变（无空槽且满 1024 才 reject）。 }
   TPathLockTable = class
   private
     FMu: INativeMutex;
     FCond: ICondVar;
     FEntries: array of TPathLockEntry;
     function FindLocked(const APath: string): Integer;
+    function FindEmptyLocked: Integer;
     function LockedCompatible(AIndex: Integer; AMode: TPathLockMode): Boolean;
   public
     constructor Create;
@@ -242,6 +248,20 @@ begin
       Exit(I);
 end;
 
+{ 首个空槽（Path='' 且无持有无等待；Release 回收后 Path 仍保留旧值，
+  故此处判空须三条件全满足；返回 -1=无可复用）。 }
+function TPathLockTable.FindEmptyLocked: Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 0 to High(FEntries) do
+    if (FEntries[I].Path = '') and (not FEntries[I].Writer) and
+      (FEntries[I].Readers = 0) and (FEntries[I].Waiters = 0) and
+      (FEntries[I].WriteWaiters = 0) then
+      Exit(I);
+end;
+
 function TPathLockTable.LockedCompatible(AIndex: Integer;
   AMode: TPathLockMode): Boolean;
 begin
@@ -273,13 +293,18 @@ begin
     Idx := FindLocked(NPath);
     if Idx < 0 then
     begin
-      if Length(FEntries) >= kPathLockMaxEntries then
+      { D2-T9：先复用清槽空位，稳态建表零增长零搬移；无空位且满 1024 才拒。 }
+      Idx := FindEmptyLocked;
+      if (Idx < 0) and (Length(FEntries) >= kPathLockMaxEntries) then
       begin
         AReason := 'path lock table full: ' + NPath;
         Exit(pldReject);
       end;
-      SetLength(FEntries, Length(FEntries) + 1);
-      Idx := High(FEntries);
+      if Idx < 0 then
+      begin
+        SetLength(FEntries, Length(FEntries) + 1);
+        Idx := High(FEntries);
+      end;
       FEntries[Idx].Path := NPath;
       FEntries[Idx].Readers := 0;
       FEntries[Idx].Writer := False;
@@ -329,13 +354,18 @@ begin
     Idx := FindLocked(NPath);
     if Idx < 0 then
     begin
-      if Length(FEntries) >= kPathLockMaxEntries then
+      { D2-T9：先复用清槽空位，稳态建表零增长零搬移；无空位且满 1024 才拒。 }
+      Idx := FindEmptyLocked;
+      if (Idx < 0) and (Length(FEntries) >= kPathLockMaxEntries) then
       begin
         AReason := 'path lock table full: ' + NPath;
         Exit(pldReject);
       end;
-      SetLength(FEntries, Length(FEntries) + 1);
-      Idx := High(FEntries);
+      if Idx < 0 then
+      begin
+        SetLength(FEntries, Length(FEntries) + 1);
+        Idx := High(FEntries);
+      end;
       FEntries[Idx].Path := NPath;
       FEntries[Idx].Readers := 0;
       FEntries[Idx].Writer := False;
@@ -417,7 +447,7 @@ end;
 procedure TPathLockTable.Release(const APath: string; AMode: TPathLockMode);
 var
   NPath: string;
-  Idx, I: Integer;
+  Idx: Integer;
 begin
   NPath := NormalizePath(APath);
   if NPath = '' then
@@ -435,14 +465,11 @@ begin
       if FEntries[Idx].Readers < 0 then
         FEntries[Idx].Readers := 0;
     end;
-    { 空条目回收（无持有无等待才删，防表无界增长） }
+    { 空条目清槽复用（D2-T9：无持有无等待才清 Path，后续建表复用空槽，
+      稳态 acquire 零搬移；WriteWaiters 同清，防读兼容误判）。 }
     if (not FEntries[Idx].Writer) and (FEntries[Idx].Readers = 0) and
-      (FEntries[Idx].Waiters = 0) then
-    begin
-      for I := Idx to High(FEntries) - 1 do
-        FEntries[I] := FEntries[I + 1];
-      SetLength(FEntries, High(FEntries));
-    end;
+      (FEntries[Idx].Waiters = 0) and (FEntries[Idx].WriteWaiters = 0) then
+      FEntries[Idx].Path := '';
     FCond.Broadcast;
   finally
     FMu.Release;
@@ -455,10 +482,15 @@ var
 begin
   FMu.Acquire;
   try
-    AEntries := Length(FEntries);
+    { D2-T9：清槽空位（Path=''）不计入条目数；泄漏断言只看活条目。 }
+    AEntries := 0;
     AWaiters := 0;
     for I := 0 to High(FEntries) do
+    begin
+      if FEntries[I].Path <> '' then
+        Inc(AEntries);
       Inc(AWaiters, FEntries[I].Waiters);
+    end;
   finally
     FMu.Release;
   end;

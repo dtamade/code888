@@ -327,6 +327,13 @@ type
     procedure ReleaseOne; inline;
   end;
 
+{ G0-4b：shed 载荷共源构造（生产 AppendSchedShed 与门测同调本函数；
+  纯 JSON 拼装，无门无会话无副作用；waitMs 由调用方传入实测值，
+  负值钳零。键集合冻结：channel/reason/running/queued/peak/waitMs，
+  增键另行评审（回放兼容见 D2-T6 注记）。 }
+function BuildSchedShedPayload(AChannel: TSchedChannel; const AReason: string;
+  ARunning, AQueued, APeak: Integer; AWaitMs: Int64): string;
+
 implementation
 
 uses
@@ -723,15 +730,26 @@ begin
     if UseNarrow then
     begin
       ExecSnap := FToolCtx.AcquireExecCtx();
-      { L6 T4：RAM 乘法纯判定 + exec 槽非阻塞占位（超限排队/具名 shed，
-        fail-closed 可重试；stub 宿主 Gate=nil 时纯判定守旧+跳过占位；
-        占槽 finally 归还，与 run_agent E1 同形但永不等待——深度 1 纪律
-        只禁阻塞重入，TryEnter 非阻塞故持 filelane/scAgent 槽亦安全）。
+      { L6 T4 + D2-T1/T6：RAM 乘法纯判定 + exec 槽非阻塞占位。
+        D2-T1 单占位：filelane 已持 scExec 时窄槽只做预算纯检，跳过二次
+        TryEnter（一调用一席位，席位归属 filelane，finally 经 ReleaseFileLane
+        归还）；其余情况（filelane 未持，如 Gate=nil stub）沿旧路单次 TryEnter。
+        D2-T6 活帽：门存在时 Max 取门 live RunningCap/QueuedCap，
+        nil 门守旧冻结常量；快照仅诊断，最终以 TryEnter/预算为准。
+        stub 宿主 Gate=nil 时纯判定守旧+跳过占位；深度 1 纪律保持。
         E-series T-E1：准入统一用有效 MB（0 未配→512），与 ToolExec
         Resolve 同值，小 RAM 未配不再多放行。 }
       LExecGate := FTeam.SchedGate;
-      LExecMaxR := kSchedExecMaxRunning;
-      LExecMaxQ := kSchedExecMaxQueued;
+      if LExecGate <> nil then
+      begin
+        LExecMaxR := LExecGate.RunningCap(scExec);
+        LExecMaxQ := LExecGate.QueuedCap(scExec);
+      end
+      else
+      begin
+        LExecMaxR := kSchedExecMaxRunning;
+        LExecMaxQ := kSchedExecMaxQueued;
+      end;
       LExecGateOwn := False;
       if LExecGate = nil then
       begin
@@ -750,6 +768,12 @@ begin
           LExecQ, LExecEffMb, SchedExecRamBytes);
         ToolRes.Error := GateReason;
         InvokeOk := False;
+      end
+      else if ExecLaneAlreadyHeld(FFileLane) then
+      begin
+        { D2-T1：席位已由 filelane 持有，预算已过即直行，不二次占位。 }
+        LExecSlotHeld := False;
+        InvokeOk := ExecInv(ExecSnap, InputVal, ToolRes);
       end
       else if (FTeam.SchedGate <> nil) and
         (FTeam.SchedGate.TryEnter(scExec, 1, GateReason) <> sdRun) then
@@ -818,12 +842,11 @@ begin
     R.FHook.FireHook(AType, AKind, APayload);
 end;
 
-{ D 章 T4：调度审计落轨实现（载荷形状见 protocol.types EK_SCHED_* 注记；
-  只审计不恢复；会话缺席即无操作）。 }
+{ D 章 T4 + D2-T6：调度审计落轨实现（载荷形状见 protocol.types EK_SCHED_* 注记；
+  只审计不恢复；会话缺席即无操作；D2-T6 加 waitMs 加法键，旧回放忽略未知键）。 }
 procedure TTurnRunner.AppendSchedShed(AChannel: TSchedChannel;
   const AReason: string);
 var
-  B: IJsonBuilder;
   Gate: TSchedGate;
   R, Q, P: Integer;
   Ev: TEvent;
@@ -836,17 +859,32 @@ begin
   P := 0;
   if Gate <> nil then
     Gate.SnapshotChannel(AChannel, R, Q, P);
+  Ev := MakeEvent(FCtx.Session.NextId('ev'), FCtx.NowTs, 'runtime',
+    EK_SCHED_SHED,
+    TOwnedJson(BuildSchedShedPayload(AChannel, AReason, R, Q, P,
+      FFileLane.GateWaitMs)));
+  FCtx.Session.AppendEvent(Ev);
+end;
+
+function BuildSchedShedPayload(AChannel: TSchedChannel; const AReason: string;
+  ARunning, AQueued, APeak: Integer; AWaitMs: Int64): string;
+var
+  B: IJsonBuilder;
+  W: Int64;
+begin
+  W := AWaitMs;
+  if W < 0 then
+    W := 0;
   B := JsonBuilder(256);
   B.BeginObject;
   B.Key('channel'); B.Str(SchedChannelToStr(AChannel));
   B.Key('reason'); B.Str(AReason);
-  B.Key('running'); B.Int(R);
-  B.Key('queued'); B.Int(Q);
-  B.Key('peak'); B.Int(P);
+  B.Key('running'); B.Int(ARunning);
+  B.Key('queued'); B.Int(AQueued);
+  B.Key('peak'); B.Int(APeak);
+  B.Key('waitMs'); B.Int(W);
   B.EndObject;
-  Ev := MakeEvent(FCtx.Session.NextId('ev'), FCtx.NowTs, 'runtime',
-    EK_SCHED_SHED, TOwnedJson(B.ToString));
-  FCtx.Session.AppendEvent(Ev);
+  Result := B.ToString;
 end;
 
 procedure TTurnRunner.AppendSchedPeakIfAdvanced(AChannel: TSchedChannel);

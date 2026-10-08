@@ -13,6 +13,7 @@ uses
   nextpas.core.base,
   nextpas.core.json,
   nextpas.core.json.types,
+  nextpas.core.text.conv,
   nextpas.core.process.sandbox,
   nextpas.core.thread.intf,
   code888.version,
@@ -203,6 +204,9 @@ function ToolCtxFromSlices(const AExec: TExecCtx; const ANet: TNetCtx): TToolCon
   `ExecOomScoreAdjResolve`——本单元一行转发（base→config 朝内），
   调用方经 base 侧收敛）。 }
 function OomScoreAdjResolve(V: Int64; out AOk: Boolean): Int64;
+{ D2-T5：空设备名单源（/dev/null + dev/null + Windows NUL 大小写不敏感；
+  patch.IsDevNull 委托此函数；flock 叶保持内联，等价由 duplication 规则锁）。 }
+function IsDevNullName(const APath: string): Boolean;
 { 窄 emit（nil 安全 no-op；与 tools.pas EmitToolProgress/EmitStreamChunk 同语义） }
 procedure EmitExecProgress(const ACtx: TExecCtx; AKind: TToolProgressKind;
   const AToolName, AMsg: string; APercent: Integer = -1);
@@ -319,6 +323,14 @@ end;
 function OomScoreAdjResolve(V: Int64; out AOk: Boolean): Int64;
 begin
   Result := code888.config.ExecOomScoreAdjResolve(V, AOk);
+end;
+
+{ D2-T5：空设备名单源实现（patch.IsDevNull 委托此函数；flock 叶保持内联，
+  等价由 duplication 规则锁）。 }
+function IsDevNullName(const APath: string): Boolean;
+begin
+  Result := (APath = '/dev/null') or (APath = 'dev/null') or
+    (LowerCase(Trim(APath)) = 'nul');
 end;
 
 end.

@@ -5303,10 +5303,195 @@ Wave 0 只读审计（并行 2）：W0a 基线核对（git status/pin/行号复�
 | U-O2 成熟吸收 | U-T6（+U-T3/U-T4 波内） | A-U6 决议表 + 纯面绿 |
 
 ## U5. 最终验收流程（严格可执行；每步记录通过/失败/跳过三数，红即停）
+# D37 三层门复验整改 Plan（D2-series · 2026-10-08 · 现行单源追加章）
 
-```sh
-git status --porcelain && git log --oneline -5 && git worktree list
-cat NEXTPAS_CORE.pin
+> 当前目标 8：D37 三层门执行接线复验。D 章 T1–T8 + 目标 8 T0–T10 + Q-series Wave 0–3 已落地（`test_sched` 41→本章 54、`test_daemon` C3/C6/C10、`test_agent` N16 全绿），本章只收敛复验残留，不重开新方向。
+> 执行只认本章，进度只认 `docs/plans/ROADMAP.md`。主模块恒为 `runtime（sched/filelane/turn/subagent）` + `server（daemon/diag）` + `tools（registry/base）`；`session/protocol` 只加审计载荷字段，不改落轨格式；`tui/cli` 不动；`nextpas.core` 零改（只读审计 `ThreadPool(0)` 语义与 `os.procinfo` 面名，若缺面只记反哺候选，不开 worktree）。
+> 纪律：一次一模块，先 CONTRACT 再实现再 `tests/<module>` 绿；三仓对照写借/拒，实现不 `uses` 对照仓；测试只认 `nextpas.core.test`，基准只认 `nextpas.core.bench`；缺省行为零变化（除 D2-T1 exec 单占位计数修正外，无行为放宽）。
+
+## D2-0 基线事实（2026-10-08 只读实测，不猜；不确定标 `[未验证]`）
+
+- 冻结数字：`src/code888.runtime.sched.pas:62-95` 全局 `16/144`、agent `8/48`、file `8/32`、exec `4/16`、net `4/16`、media `2/8`、meta `8/48`、turn `8/128`（运行=`CODE888_TURN_POOL_CAP`，`src/code888.version.pas:271`）；判定序同路径→全局→通道（`sched.pas:382-399`）；映射名例外 `run_agent→agent`、`image_generate→media` + `SideEffect` 主判 + class 回落（`:349-374`，工具永不进 `scTurn`）。
+- 有状态门：`TSchedGate.TryEnter/Enter/Leave/Snapshot` + `SharedSchedGate` + `NormalizeSchedLimits`（运行≤0钳1、排队<0钳0）+ K79 跨通道排队不挡运行位已修（`:594-643`）；`EnterTimed` 计时包装（`:731-742`）+ `RunningCap/QueuedCap` 活帽配对读（`:556-572`）+ `SchedPoolSnapshotAll` 一屏聚合（`:822-838`）+ 取消 tombstone 有界 8192（`:845-890`，`subagent.pas:1774,1899` 已消费）。
+- 全通道接线已落地：`src/code888.runtime.turn.filelane.pas:80-100` 非 agent 工具先 `SchedChannelOf` 再 `Enter(Ch,1,30s)`，file 叠路径锁双门、余通道单门；`src/code888.runtime.turn.pas:714` 经 `AcquireFileLane`，`turn.pas:659,1048` agent 单/批 `Enter(scAgent,30s)`，`jobs.pas:440` 后台 `TryEnter(scAgent)` 非阻塞。
+- 池：`src/code888.runtime.pool.pas` 注册表单源 + 三指标；`TeamPoolRegistry` eager 默认单例（`sched.pas:799-818`）与 `ServerPoolRegistry`（`daemon.pas:368-371`）同型分立两实例；daemon 三池 `daemon:dispatch/turn/pump` 经表（`:2068-2075`），段收尾释条目（`:2196-2198`）；turn 池 `TurnPoolCapEffective`（`:509-513`）与 `TurnCaps.MaxRunning` 同源 8。
+- turn 提交：`daemon.pas:1367` 快路 `TryEnter(scTurn)` 即交、队非空排 `GTurnWait`（帽=`TurnCaps.MaxQueued`，`:991-1125`）、满/超时具名 `-32002 turn_shed/retryable/source=local-d37` 经 `RelayShedData` 单源（`relay.pas:118,332` + `rpc.pas:71` 常量）；释放同步 `TurnTaskProc finally Leave`（`:1284-1292`）与异步 `DaemonTurnDone Leave`（`:1246-1262`）恰一次；C3 `TrySubmitAcceptedConn` 双门瞬时准入提交即还（`:1642-1724`，reactor 路 `:2221-2355` 同形）。
+- 审计：`protocol.types.pas:56-57` `EK_SCHED_SHED/EK_SCHED_PEAK` 已注册；`turn.pas:821-875` + `jobs.pas:203,436` 拒绝/峰值落轨（只审计不恢复，与 `diag.pas:78 kKillRecoveryRestoresQueue=False` 一致）；`diag.pas:227-238` `DiagSchedLine/DiagDeliveryLine` 双行，`DiagSnapshot:210` 仅含 `DiagSchedLiveLine`（门侧运行/排队/峰值，shed/dropped=-1）。
+- 门测/门禁：`tests/runtime/test_sched.lpr` 41→54 用例（D2 +13：单占位/nil 门/预算纯面/预算超时/饥饿归因/未知回落/活帽跟随/等待镜像/拒因前缀/换门隔离/双释计数/零路径锁/预算冻结）与 CONTRACT §3.8 一致；`check-modules.sh:713-739` D37 guard 只锁全局16/144 + agent8/48 + turn128 + turn运行取常量 + 名例外 + 全局优先，未锁 file/exec/net/media/meta 与 30s；`check-duplication.sh:327-342` 规则14b 锁 turn 池单源；`bench-check.sh:89-113` sched 七行阈值经 `bench_phase1` 同函数体进硬门（`bench_sched` 仅快跑采样）。
+- 三仓现况（只读对照仓，不抄 API）：grok `admission.rs` 三层信号量 session16/conn256/global1024 固定序 + 单共享 deadline + 有界等3s + 具名 `-32016 tool_busy` + `overloaded_response` 单源 + `admission_wait_seconds/queued_ms/queue_depth` 三埋点；codex 逐调用派发无全局门 + 阻塞池隔离 + 双循环读写分离 + `-32001 Overloaded` + RAII 许可析构归还 + Request 满回错 vs 非 Request 可阻塞；opencode 调用点配额文件8/远端4 + `AsyncQueue` + 按路径锁。详见 `docs/reference-codebases.md §3.14/§3.16` 与草案 §2/§10。
+
+## D2-1 反思：差距—根因—目标总表（全部有 D2-0 证据行）
+
+| ID | 问题 | 根因 | 目标形态 | 优先级 |
+|----|------|------|----------|--------|
+| D2-G1 | exec 双占位：exec 工具先 `FileLaneAcquire Enter(scExec)` 再窄槽 `TryEnter(scExec)`，一次调用占 2 个 exec 位，有效并发 4→2 且全局计数双记 | T1 全通道与 L6 窄槽分两刀落地，未定义叠加语义 | 一调用一席位：filelane 已持 scExec 时窄槽只做 RAM 预算纯检，跳过二次占位 | P0 |
+| D2-G2 | 两段 30s 串行最长 60s：`Enter(Ch,30s)` + `PathLocks.Acquire(30s)` 顺序各等 30s，无共享 deadline，路径争用可钉住 turn worker 60s | E3/T3 各配 30s 未收敛总预算 | 单调用总预算 30s：首段耗时扣减后余量给次段，超时具名归还已占位 | P0 |
+| D2-G3 | dispatch 池无运行帽：`GConnMaxWorkers=0` 自适应直建池，C3 瞬时准入提交即还，短帧洪泛绕过 D37 运行位 | C1 固定池与 D37 门分期落地，turn 单源后 dispatch 未跟进 | dispatch 池有效帽函数 + 文档映射 + 双向钉死（短帧=`scMeta` 瞬时档 + 池帽有效值，改任一处即红） | P0 |
+| D2-G4 | 全局 144 共享排队可饿死 turn：工具通道排队占全局位，turn 到达时全局满即 shed，即使 turn 通道有空位 | 判定序全局优先 + 单全局队列，144=turn128+16 只保 turn 满时工具可排，反向无预留 | 语义冻结不改判定序；补 turn 饥饿检出门测 + diag 预警 + 预留后继判据（另刀再做优先级队列） | P0 |
+| D2-G5 | 映射启发式脆弱：名例外仅 2 个，误标 `SideEffect`/未知工具静默落 `scFile`，新工具靠人记 | `SchedChannelOf` 推断在先，注册表未声明 lane | 注册表显式 lane 单源 + 推断仅回落未知；全表一致门测（注册表 vs 调度无分歧） | P0 |
+| D2-G6 | guard 未锁 file/exec/net/media/meta + 30s：改值不红，漂移温床 | T10 只锁全局/agent/turn 最小集 | guard 锁全通道运行/排队 + 30s 常量 + 活帽配对存在 | P1 |
+| D2-G7 | 活帽未消费：`RunningCap/QueuedCap` 已交付，turn 窄槽与 daemon 快路仍用冻结常量 `kSchedExec*` | Q-T5 只交付读面，替换记后继 Q-T5b 未执行 | 调用点切活帽（门实例读值，nil 门守旧常量），行为零变 | P1 |
+| D2-G8 | exec 纯检 + 占位 TOCTOU：快照计数后 `TryEnter`，并发窗口可漂移；nil 门建临时门快照（0,0）语义特殊 | 预算面与计数面分两步，未原子化 | 先预算纯检（无锁可重试），再单次 `TryEnter` 为准（快照仅诊断）；nil 门走纯检直通语义文档化 | P1 |
+| D2-G9 | wait-ms 未进观测：`EnterTimed` 仅门测用，`TurnStats/diag` 无等待字段，排队延迟不可归因 | Q-T5 计时尚无落点 | 审计载荷加 `waitMs` + `DiagSchedLine` 加 `waitMs` 加法字段（旧解析容忍） | P1 |
+| D2-G10 | 工具拒绝缺结构化信封：turn shed 有 `-32002/retryable/source`，工具拒绝仅 plain 文本 + 审计事件有字段，调用方难分流 | 两条拒绝路径分刀实现，未统一前缀 | 统一拒因前缀 `sched shed [code=-32002 retryable=true source=local-d37 channel=<lane> …]`，审计载荷全字段，wire 不增新码 | P1 |
+| D2-G11 | 文档漂移四处：草案 `16/64` 三行旧值；CONTRACT `六通道` 实七；`test_team 26` 实 27；`bench_turn` 双口径 | 多刀并行，草案/合约/门测数靠人工同步 | 四处订正 + `docs-check` 加三处一致断言（旧值零残留） | P1 |
+| D2-G12 | bridge/registry 缺两条：`core.os.procinfo ProcessContainerMemLimitBytes` 与 `config ExecMemMbResolve` 无登记 | L6 落地时只改代码未回写桥表 | bridge §4 + registry 补两行（只读复用 + 纯委托，零新面） | P1 |
+| D2-G13 | 门测缺口六项：nil 门直通、换门不串扰、双路 `Leave` 恰一次竞态、無路径零锁、30s 常量钉死、`sched_peak` 全字段 | E1–E4/T1–T8 只覆已接线 happy path | 六项补齐（纯面 + 小帽 + 零残留断言）， focused-gate 计数同步 | P1 |
+| D2-G14 | 重复/掩盖三处：`PatchFirstPath` dev/null 与 `patch.IsDevNull` 并存；`schema.pas:172 -32002` 字面量；`Leave` 钳零掩盖双释 | 叶拆分 + 常量钉顺序 + fail-safe 钳制各自有意，未收敛 | dev/null 收敛 `tools.base` 单源；字面量改引常量；`Leave` 保持钳制 + 加 `UnbalancedLeave` 计数可观测（不抛） | P1 |
+| D2-G15 | 双注册表分立：`TeamPoolRegistry` 与 `ServerPoolRegistry` 同型两单例，新人易误作双轨 | team/server 分域各持表，未冻结分工 | 文档冻结分工（team 表管 team/agent 长度类，server 表管 dispatch/turn/pump），代码不动 | P2 |
+| D2-G16 | diag 双行未一屏：`DiagSnapshot` 仅 sched 行，delivery 行需 daemon 另调，排障需拼两处 | C7/F2/K6.6 分刀，未收敛组合 | daemon 侧组合函数（sched 行 + delivery 行一屏）+ 文档，不改 `DiagSnapshot` 签名 | P2 |
+| D2-G17 | 通知 vs 请求满策略未分离：出站/泵满与 turn 准入同走具名 shed，慢端可拖快端 | T8 只落请求侧具名，通知分级为后继注记 | 本轮文档注记 + 泵满计数已存复用，不新建通知队列语义（另刀判据） | P2 |
+| D2-O1 | 共享 deadline + 显式 lane + 统一信封 + wait 直方图四件套，三家无一家集齐 | — | 本轮四件套即超（Pascal 单机确定性 + 事件溯源，见 D2-2） | P1 |
+
+做对的（保持）：纯决策与有状态门分离、K79 跨通道 fix、叶锁单向、jobs 前后台席位语义、dispatch/turn/pump 按长度分离、具名 fail-closed、`RelayShedData` 单源、tombstone 有界、池帽单源双向钉死、三仓拒绝项（无全局 FIFO/无界池/线程随 agent 涨）。
+
+## D2-2 对标择优（引用不搬运；拒绝写理由）
+
+| 方向 | grok | codex | opencode | code888 取法 |
+|------|------|-------|----------|--------------|
+| 有界等待 | 单共享 deadline 横跨三层（总≤`wait_timeout`）借 | 共享 deadline 义借 | — | D2-T2 单调用总预算 30s（首段扣减，余量给次段） |
+| 过载单源 | `overloaded_response` 双路共用借 | 两处手写为反例 | — | `RelayShedData` 保持 + D2-T7 工具侧统一前缀（不增新码） |
+| 等待可归因 | `admission_wait_seconds/queued_ms/queue_depth` 借 | dispatch/execution 分段计时借 | — | D2-T6 `waitMs` 进审计 + diag（只加观测，不改判定） |
+| 取消 | `CancelRegistry` tombstone 借（已落地，保持） | — | — | 保持，D2-T8 补先到取消有界断言 |
+| 池 | tokio 恒定 + 阻塞池借恒定思想 | processor/outbound 双循环借读写分离 | fiber 拒（Pascal 无等价） | dispatch/turn/pump 分离保持 + D2-T3 dispatch 有效帽 |
+| 互斥 | `file_operation_lock` 按路径 FIFO + 写优先借（已落地） | 单许可思想借 | 按路径锁借 | 保持 RW 共享写独占（已超 grok 独占），D2-T2 补共享 deadline |
+| 配额 | 三级准入顺序借 | 无全局门拒 | 调用点配额借数值 | 保持全局→通道→会话三层 + D2-T4 显式 lane（比调用点常量更进一步） |
+| 记账 | 原子 + 许可析构借 | RAII 配对借（D2-T8 加失衡计数，不改钳制） | — | 保持 finally 配对 + 失衡可观测 |
+
+超越点：三家均无“显式 lane 注册 + 共享 deadline + 统一拒因前缀 + wait-ms 事件溯源 + 池帽单源联动”组合；code888 以 `events.jsonl` 审计（不恢复席位）+ `version` 护栏 + 全表门测矩阵实现超越。优先级/租户桶/OT 合并书面拒，不建任务。
+
+## D2-3 整改任务（每刀 11 要素；修改对象到文件/函数级）
+
+### D2-T1 exec 单占位（D2-G1+D2-G8，P0，主改 `src/code888.runtime.turn.filelane.pas` + `src/code888.runtime.turn.pas:740-760` + `src/code888.runtime.subagent.pas:1220-1250`）
+
+- 问题：一次 exec 占两席。根因：两刀叠加未定义。目标形态：一调用一席位；预算面与占位面分离。
+- 整改方案：`FileLaneAcquire` 已持 `scExec` 时（`ALane.GateChannel=scExec`），窄槽只做 `SchedExecAdmit` 预算纯检，跳过二次 `TryEnter`；非 exec 通道窄槽不触发；subagent 嵌套路同形（共享门，filelane 外 exec 仍单次 `TryEnter`，不双占）。快照仅诊断，最终以 `TryEnter`/`Enter` 返回为准；nil 门走纯检直通（stub 语义文档化）。
+- 涉及范围：上列 3 文件 + `docs/runtime/CONTRACT.md §3.8` E3/L6 段 + `tests/runtime/test_sched.lpr`。
+- API/架构调整：`TTurnFileLane.GateChannel` 已存复用，无签名变；`FileLaneAcquire` 注释更新；无 wire 变。
+- 实现顺序：首刀（风险最高收益最大）。前置依赖：无（只读基线 D2-0 已齐）。
+- 测试与验证：新 `TestExecSingleSeat`（exec 工具 filelane 后窄槽不再 `TryEnter`，门 `scExec Running=1` 非 2；小帽 `MaxRunning=1` 下双并发一跑一排非双拒）+ 旧 `TestFileLaneExecUsesExecLane` 更新期望；`test-runtime` 全绿。
+- 性能要求：热路径少一次 `TryEnter`（exec），`bench_sched Gate.fast-path` 不劣化（阈值零改）。
+- 兼容性/迁移影响：exec 有效并发 2→4（恢复 D37 设计值）；超限行为由双拒变单拒，拒因前缀见 D2-T7；`doctor` 无新增行。
+- 完成标准：新用例绿 + `test_tools E3` + `test_team/subagent` 零回归 + CONTRACT 行同步。
+
+### D2-T2 单调用共享 deadline（D2-G2，P0，主改 `filelane.pas:FileLaneAcquire/Release` + `turn.pas:659,1048` agent 等待）
+
+- 问题：两段各 30s，最长 60s。根因：各配常量未扣减。目标形态：单调用总预算 `kSchedTurnEnterTimeoutMs=30s`，首段耗时扣减后余量给次段。
+- 整改方案：`FileLaneAcquire` 入口记 `StartTick`，通道 `Enter` 用全预算，路径 `Acquire` 用 `max(0, 30s-elapsed)`；agent 单/批 `Enter` 同源常量不变（单段已是总预算）；取消令牌全程可打断；超时具名归还已占位。借 grok 共享 deadline 义，不抄其 3s 值。
+- 涉及范围：上列 2 文件 + CONTRACT §3.8 T3 行 + `test_sched`。
+- API/架构调整：无签名变（内部计时）；无 wire 变；锁序不变（门叶锁与表锁仍分段持有，不嵌套）。
+- 实现顺序：紧随 T1（同文件串行，先 T1 后 T2）。前置依赖：D2-T1（占位语义先定）。
+- 测试与验证：新 `TestFileLaneSharedDeadline`（通道占位耗时注入 + 路径等待余量断言：总等待≤30s+节拍容差；小超时余量零即时拒）+ 取消打断无残留回归。
+- 性能要求：多一次 `GetTickCount64` 读，`Flock.read-write` 阈值零改。
+- 兼容性/迁移影响：路径争用最长等待 60s→30s（收紧为 D37 设计值）；拒因仍具名，调用方重试语义不变。
+- 完成标准：新用例绿 + 长路径锁不再钉死 worker（小帽复现）+ CONTRACT 行同步。
+
+### D2-T3 dispatch 有效帽 + turn 饥饿检出（D2-G3+D2-G4，P0，主改 `src/code888.server.daemon.pas:460,509-518,2068` + `docs/plans/codeServer888.md §6b` + `tests/server/test_daemon.lpr`）
+
+- 问题：短帧无运行帽；工具排队可饿死 turn。根因：分期落地 + 单全局队列。目标形态：dispatch 帽有效可断言；饥饿可检出可预警，不改判定序。
+- 整改方案：新增 `DispatchPoolCapEffective`（显式注入 `GConnMaxWorkers>0` 即值，否则 CPU 核数经 core 只读复用或保持 0 自适应——以 core `ThreadPool(0)` 语义为准，`[未验证]` 处落门测分支：若 0=按核自适应则文档化“池帽=核数”，若 0=无界则本刀钳核数；只读审计先行，语义分支门测锁定）；`RegisterPool('daemon:dispatch', DispatchPoolCapEffective, plcDispatch)`；C3 映射文档化（短帧=`scMeta` 瞬时档 + 池帽有效值）；turn 饥饿检出门测（工具洪泛占满全局时 turn 提交仍具名可归因：`shed` 归属全局非 turn 通道，`DiagSchedLine` 可读）；预留优先级队列为另刀判据（本轮不改 `SchedDecide` 序）。
+- 涉及范围：daemon 上列行 + server CONTRACT C3/C6 行 + focused-gate TC-MS 行 + `test_daemon`。
+- API/架构调整：新增纯函数 1 个（无锁）；无 wire 变；池仍经注册表，guard 白名单不变。
+- 实现顺序：与 T1/T2 并行（不同文件）。前置依赖：无。
+- 测试与验证：新 `TestDispatchCapEffective`（默认=核数/自适应分支 + 显式可持 + 改值门测即红）+ `TestTurnStarvationAttribution`（工具占满全局时 turn shed 拒因含 `global` 非 `channel turn`）；`test_daemon` C3/C6/C10 零回归。
+- 性能要求：建池期一次计算，热路径零增；`server.MultiSession.gate-combo` 阈值零改。
+- 兼容性/迁移影响：默认 dispatch workers 若由无界变按核，短帧吞吐上限由无限变核数（收紧为 C6 设计方向；若 core 0 已是按核则零行为变，门测分支即证）。
+- 完成标准：双用例绿 + `check-modules` dispatch 单源行（见 D2-T5）+ CONTRACT 行同步。
+
+### D2-T4 注册表显式 lane（D2-G5，P0，主改 `src/code888.tools.registry.pas` + `sched.pas:SchedChannelOf` + `tests/runtime/test_sched.lpr:TestToolTableMapsAllSides`）
+
+- 问题：推断脆弱。根因：注册表未声明 lane。目标形态：注册表显式 lane 单源，推断仅回落未知。
+- 整改方案：工具规格加 lane 声明（新字段或纯函数 `ToolSchedChannel(Name)`，以现有 `TToolSpec` 形状为准 additive 在末尾，不改旧字段序）；`SchedChannelOf` 优先查注册表显式值，未知回落现行名例外+SideEffect+class；全表一致门测（注册表全量工具 vs 调度映射零分歧，未知 fail-closed 落 file 并记名）。
+- 涉及范围：registry + sched + CONTRACT 双处（runtime §3.8 + tools §6）+ `test_sched`。
+- API/架构调整：加法字段/函数 1 个；未知回落语义不变；无 wire 变。
+- 实现顺序：与 T1/T2/T3 并行（不同文件）。前置依赖：无。
+- 测试与验证：更新 `TestToolTableMapsAllSides` 为双源一致断言 + 未知记名；`test_tools` 零回归。
+- G0 落实注记（2026-10-08）：双源一致在对抗评审中被判循环论证，已改为显式声明 truth——`TToolSpec.Lane`（`TToolLane`，`tlInherit` 缺省）+ `DeclarePhase3Lanes`（19 工具）+ `SchedChannelOfSpec`（显式优先）+ 表测试断言声明全量＋翻译一致；未知仍 fail-closed 落 file。旧“双源”表述以此条为准。
+- 性能要求：查表 O(1)/小表线性，热路径一次判定，bench `Decide` 阈值零改。
+- 兼容性/迁移影响：已映射工具行为零变；新工具缺声明时回落 file（fail-closed 保持）。
+- 完成标准：一致门测绿 + 双 CONTRACT 行同步 + guard 映射存在升级为双源一致（见 D2-T5）。
+
+### D2-T5 门禁 + 桥 + 文档收敛（D2-G6+D2-G11+D2-G12+D2-G14 部分，P1，主改 `scripts/check-modules.sh:713-739` + `scripts/check-duplication.sh` + `docs/` 四处 + `src/code888.tools.base.pas` + `src/code888.server.schema.pas:172`）
+
+- 问题：guard 缺位 + 文档漂移 + 登记滞后 + 小重复。根因：多刀人工同步。目标形态：数字全锁 + 旧值零残留 + 桥表完整 + 小重复单源。
+- 整改方案：guard 加 `d37const` file8/32、exec4/16、net4/16、media2/8、meta8/48 + `kSchedTurnEnterTimeoutMs 30000` + dispatch 单源（D2-T3 函数名）+ 双源一致（D2-T4）；`check-duplication` 加 dev/null 单源规则（`tools.base` 唯一出处）；文档订正草案 `16/64→16/144` 三行、CONTRACT `六→七通道`、team 计数、bench 双口径注记；bridge §4 + registry 补 `os.procinfo` + `ExecMemMbResolve` 两行；`tools.base` 新增 `IsDevNullName` 纯函数，`flock.PatchFirstPath` 与 `patch.IsDevNull` 同调它；`schema.pas:172` 改引 `JSONRPC_SERVER_BUSY`。
+- 涉及范围：上列脚本/文档/3 源文件。API/架构调整：新增纯函数 1 个；无 wire 变；`Leave` 钳制保持（失衡计数见 D2-T8）。
+- 实现顺序：T1–T4 后（锁新语义）。前置依赖：D2-T1/T3/T4 落定值。
+- 测试与验证：`check-modules`/`check-duplication`/`docs-check` 全绿 + 双负例咬合（改 file/exec 值即红；改 30s 即红）；`grep -rn "16/64" concurrency-scheduling-draft.md` 仅历史行。
+- 性能要求：无（门禁 + 纯函数）。
+- 兼容性/迁移影响：零行为变；旧端无感知。
+- 完成标准：三门绿 + 负例红还原绿 transcripts 留痕 + CONTRACT/草案行同步。
+
+### D2-T6 活帽消费 + wait-ms 进观测（D2-G7+D2-G9，P1，主改 `turn.pas:740-760` + `subagent.pas:1220-1250` + `filelane.pas` + `protocol.types.pas` 审计载荷 + `diag.pas:227`）
+
+- 问题：活帽闲置；等待不可归因。根因：读面与落点分刀。目标形态：调用点用活帽；审计 + diag 含 `waitMs`。
+- 整改方案：窄槽 `LExecMaxR/Q` 取 `Gate.RunningCap/QueuedCap`（nil 门守旧常量）；`FileLaneAcquire` 内 `Enter` 切 `EnterTimed`，`waitMs` 进 `sched_shed/sched_peak` 载荷；`DiagSchedLine` 加 `waitMs` 加法字段（缺席旧值记 -1，旧解析按空格分词容忍，CONTRACT 注记）；`SchedPoolSnapshotAll` 保持一屏聚合，不新增轮询。
+- 涉及范围：上列 5 文件 + session CONTRACT 载荷形状 + server CONTRACT diag 行 + `test_sched/test_daemon`。
+- API/架构调整：审计载荷加法字段 1 个；diag 文行加法字段 1 个；无持久化键变（`meta.json` 仍不加调度键）。
+- 实现顺序：T1/T2 后（同文件串行）。前置依赖：D2-T1/T2。
+- 测试与验证：新 `TestLiveCapsConsumed`（改门限额后窄槽跟随，无需改常量）+ `TestWaitMsAudited`（零排队 wait=0，排队 wait>0，载荷/diag 双断言）；`test-runtime/test-server` 零回归。
+- 性能要求：`EnterTimed` 较 `Enter` 多一次 tick 读，bench 阈值零改。
+- 兼容性/迁移影响：diag 行多一字段（ human 文本，机器解析按 `key=` 容忍，CONTRACT 注记）；审计事件加法（回放忽略未知键）。
+- 完成标准：双用例绿 + `DiagSnapshot` 含数字行 + `test_session` 回放绿。
+
+### D2-T7 拒绝信封统一前缀（D2-G10+D2-G17，P1，主改 `turn.pas` + `filelane.pas` + `jobs.pas` + `subagent.pas` 拒因构造 + 文档注记）
+
+- 问题：工具拒因难分流；通知/请求未分离。根因：分刀实现。目标形态：统一前缀 + 审计全字段；通知分离文档化。
+- 整改方案：拒因前缀统一 `sched shed [code=-32002 retryable=true source=local-d37 channel=<lane> reason=<…>]`（`code/retryable/source` 稳定在前，`channel/reason/running/queued` 在后；`SchedRejectReason/SchedExecAdmitReason` 为构造单源，调用点只调它不拼串）；`tool_result/error` 文面即此串（不增新码）；审计事件载荷全字段（channel/reason/running/queued/peak/waitMs）；通知满仍计数丢弃（现有泵计数复用），文档注记请求具名 vs 通知计数分离，不新建语义。
+- 涉及范围：上列 4 文件 + 双 CONTRACT 拒因行 + `test_sched/test_jobs`。
+- API/架构调整：拒因文面收敛（前缀稳定，后缀可增）；无 wire 新码；无新 `uses`。
+- 实现顺序：T1 后（拒因调用点同文件串行）。前置依赖：D2-T1。
+- 测试与验证：新 `TestRefusalPrefixStable`（四通道前缀正则 + 字段全含；改前缀即红）+ 旧拒因用例更新前缀；`test_tools E3` 零回归。
+- 性能要求：纯串构造，热路径一次，bench 零改。
+- 兼容性/迁移影响：拒因文本变前缀（消费者按 `code=-32002` 解析需容忍前后缀，CONTRACT 注记迁移一行）。
+- 完成标准：新用例绿 + 审计载荷字段断言绿 + 双 CONTRACT 行同步。
+
+### D2-T8 门测补齐 + 失衡可观测 + 一屏组合（D2-G13+D2-G14 余 +D2-G15+D2-G16，P1，主改 `tests/` + `sched.pas:Leave` + `daemon.pas` diag 组合 + 文档）
+
+- 问题：六项缺口 + 双释掩盖 + 双表/双行易误读。根因：happy-path 覆盖 + fail-safe 钳制 + 分刀文档。目标形态：缺口清零；失衡可见；一屏可读。
+- 整改方案：补 6 用例（nil 门纯检直通、换门旧任务走旧门、同步/异步双路恰一次 `Leave` 配对计数、無路径零锁断言、30s 常量钉死、`sched_peak{channel,peak,running,waitMs}` 全字段）；`Leave` 保持钳制 + 加 `UnbalancedLeave` 全局计数（`Leave` 下溢时递增，`Snapshot` 或新函数可读，diag 可选）；daemon 新增 `DiagSchedDeliveryCombo` 纯组合（sched 行 + delivery 行一屏，复用 `DiagSchedLine/DiagDeliveryLine`，不改 `DiagSnapshot` 签名）；registry/bridge/草案补双表分工 + 一屏组合注记。
+- 涉及范围：`test_sched/test_daemon/test_agent` + sched/diag 上列函数 + focused-gate 计数 + 双 CONTRACT。
+- API/架构调整：新增计数读面 1 个 + 纯组合函数 1 个；无 wire 变；无锁序变。
+- 实现顺序：殿后（依赖 T1–T7 语义冻结）。前置依赖：D2-T1–T7。
+- 测试与验证：6 用例绿 + `test-runtime/test-server` 全绿 + focused-gate 计数同步（TC-SCHED 41→47，TC-MS +2）。
+- 性能要求：`Leave` 多一次分支，bench 阈值零改。
+- 兼容性/迁移影响：零行为变（钳制保持）；diag 组合为新增函数，旧函数逐字节不动。
+- 完成标准：6 用例绿 + 失衡计数零（drain 后）+ 一屏组合含双行 + 文档同步。
+
+## D2-4 实施顺序、依赖与并发优化（按依赖×风险×收益，不简单罗列）
+
+- Wave 0（只读冻结，已在本章 D2-0 执行）：基线证据 + 三仓对照 + 缺口清单冻结；可与任何波并行重跑审计刷新。
+- Wave 1（三路并行，文件集不交）：D2-T1（turn/filelane/subagent）∥ D2-T3（daemon）∥ D2-T4（registry/sched 映射）。最大并发 3，写窄并发；同仓库重型构建只占 1 槽（`flock -n /tmp/grok-build-slot-*.lock` + `timeout 1200` + 5min 有界排队/30s 心跳）。
+- Wave 2（串行，T1 同文件）：D2-T2（filelane 共享 deadline，T1 后串行合入）。
+- Wave 3（两路并行）：D2-T6（turn/subagent/filelane 活帽 + 观测，T1/T2 后）∥ D2-T5（guard/桥/文档/base/schema，T1/T3/T4 值冻结后；与 T6 文件不交）。
+- Wave 4（串行）：D2-T7（拒因前缀，T1 后；与 T6 同文件处串行，先 T6 后 T7）。
+- Wave 5（收尾串行）：D2-T8（门测 + 失衡 + 一屏）→ 文档同步（runtime/server/tools CONTRACT + 草案 + bridge + registry + CHANGELOG 差值行）→ 全量 `make test` 1 次。
+- 总 6 波，最大并发度 3，读多写少，同文件串行。core 反哺（如 dispatch 核数面缺 facade）按 AGENTS.md#7 另开 worktree，不在本章波内。
+
+## D2-5 覆盖矩阵（问题→任务→验收，无遗漏）
+
+| 问题 | 任务 | 验收 |
+|------|------|------|
+| D2-G1 双占位 | D2-T1 | `TestExecSingleSeat` 绿（Running=1） |
+| D2-G8 TOCTOU/nil 门 | D2-T1 | 同上 + stub 文档断言 |
+| D2-G2 60s | D2-T2 | `TestFileLaneSharedDeadline` 绿（总≤30s） |
+| D2-G3 dispatch 无帽 | D2-T3 | `TestDispatchCapEffective` 绿 |
+| D2-G4 饥饿 | D2-T3 | `TestTurnStarvationAttribution` 绿 |
+| D2-G5 映射脆弱 | D2-T4 | 双源一致门测绿 |
+| D2-G6 guard 缺位 | D2-T5 | 三门绿 + 双负例红还原绿 |
+| D2-G11 文档漂移 | D2-T5 | 旧值零残留 + docs-check 绿 |
+| D2-G12 桥登记 | D2-T5 | bridge/registry 行 + 三门绿 |
+| D2-G14 重复/字面 | D2-T5 | 单源规则绿 + 常量引用 |
+| D2-G7 活帽闲置 | D2-T6 | `TestLiveCapsConsumed` 绿 |
+| D2-G9 wait-ms 断链 | D2-T6 | `TestWaitMsAudited` 绿 |
+| D2-G10 信封双轨 | D2-T7 | `TestRefusalPrefixStable` 绿 |
+| D2-G17 通知分离 | D2-T7 | 文档注记 + 计数复用 |
+| D2-G13 六缺口 | D2-T8 | 6 用例绿 + gate 计数同步 |
+| D2-G14 余（失衡掩盖） | D2-T8 | 失衡计数零 |
+| D2-G15 双表 | D2-T8 | 分工注记 |
+| D2-G16 双行 | D2-T8 | 一屏组合函数绿 |
+| D2-O1 超越四件套 | D2-T2/T4/T6/T7 | 四任务验收即超 |
+
 make check-modules && make check-duplication && make docs-check
 make test-server
 # 缺席态预期（无真 hub / 无第二主机 / 无 QUIC 门面 / 无真链路 / 无租户桶 / 无外部存储）：
@@ -5344,4 +5529,34 @@ make test-session && make test-config
 - 全量 `make test` 与 bench 三口径本轮 `[未重跑]`（开工 load 35，重型构建按槽位纪律延后）。
 
 本章为 M14-L5-① 最终版本，无其他已知遗漏、冲突或无法执行项，可直接按波执行。
+## D2-6 最终验收流程（严格可执行，先落盘再下一层）
+
+```sh
+git status --porcelain && git log --oneline -5 && git worktree list
+cat NEXTPAS_CORE.pin
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-modules
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-duplication
+make docs-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-runtime
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-server
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-session
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make bench-check
+git status --short && git worktree list
+```
+
+记录每步通过/失败/跳过三数；任一步红即停并回写 D2-3 对应行；全绿后同步 `ROADMAP §8` 与本章状态，作者显式授权后 `feat(runtime): … / feat(server): …` 分模块提交。worktree/分支删除等待用户确认，不自行 `remove`。
+
+## D2-7 三轮审查记录（本版已修复，只留终版） + 并发优化
+
+- 完整性审查：D2-G1..G17 + D2-O1 共 18 项逐行对 D2-T1..T8（T1 覆 G1+G8、T2 覆 G2、T3 覆 G3+G4、T4 覆 G5、T5 覆 G6+G11+G12+G14 部分、T6 覆 G7+G9、T7 覆 G10+G17、T8 覆 G13+G14 余+G15+G16），无遗漏；初稿遗漏已修复：① T3 缺饥饿检出（现补归因门测，不改序）；② T5 缺 30s 锁（现补常量）；③ T6 缺 nil 门守旧分支（现守旧文档化）；④ T8 缺失衡计数（现加只读计数，不抛）。
+- 一致性审查：T1 单占位与 E3 双门一致（file 仍双门，exec 由双占变单占 + 预算检）；T2 共享 deadline 与取消可打断一致（余量零即时拒，无负等待）；T3 dispatch 帽与 C6 分离方向一致（联动帽不合并池）；T4 显式 lane 与 fail-closed 一致（未知仍落 file）；T6 加法字段与回放兼容一致（未知键忽略）；T7 前缀稳定与旧解析容忍一致（`key=` 容忍注记）。无过度设计（优先级队列/租户桶/OT 合并书面拒，不建任务）；锁序无新交叉（门仍叶锁，落轨经调用方 `AppendEvent`）。
+- 可执行性审查：每任务修改对象到文件/函数/行级；验证命令均为现存 Makefile 目标；完成标准均为可断言谓词；无无法验收项（dispatch 0 语义分支门测锁定，core 缺面只记候选不开 worktree；池复用不断言，只观测）。
+- 并发优化：Wave 1 三并行（文件集不交）；Wave 2 同文件串行（T1→T2）；Wave 3 两并行（T6 vs T5 文件不交）；Wave 4–5 串行收尾。总并发 ≤3，同仓库重型构建只占 1 槽，读多写少。
+
+## 附录 D2-A 不确定项（标 `[未验证]`，不得当事实）
+
+- [已落实 2026-10-08] `ThreadPool(0)` 自适应语义：已读 core 真源（`nextpas.core.thread.pool.pas` 构造分支，0→`platform_cpu_count`，有界非无界）；G0-3 以 `DispatchPoolAutoWorkers`/`DispatchPoolCapSnapshot` 只读复用 + 建真池断言收口。
+- [已落实 2026-10-08] `TToolSpec` lane 字段：已加 `Lane: TToolLane`（末尾 additive，零初始化即 `tlInherit`），G0-2 以显式声明收口。
+- `TToolResult` 是否有结构化 data 位未冻结，D2-T7 以不增新码为界，只收敛前缀文本。
+- bench 双口径（`bench_turn` 头注 vs CONTRACT C8.1）以实测 `PoolStarted` 为准，不预设常量，D2-T5 只做注记同步，不改阈值。
 

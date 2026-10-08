@@ -189,7 +189,7 @@ TUI 渲染维度已有超越实证（`docs/tui/PERFORMANCE.md` §4.1）。
 
 - 同会话串行已有现货：`code888.server.gate` 的 `TSessionGateTable`
   （同 sessionId 全局 FIFO 排号，跨 sessionId 完全并行，condvar 阻塞零空转）。
-- 跨会话共享三件套：`SharedSchedGate`（agent lane 全局 16/64）、
+- 跨会话共享三件套：`SharedSchedGate`（agent lane 全局 16/144，C10 由 64 上调，旧值 64 仅历史行）、
   `SharedPathLockTable`（同路径互斥）、文件 lane D37 数字，全部进程级收敛。
 - 缺件：server gate（同会话 FIFO）与 sched 门（跨会话全局准入）的组合语义
   + N 会话并发门测（同会话串行、跨会话并行、峰值恒定）。
@@ -310,7 +310,7 @@ core 侧零反哺（facade 全现货）。
 - 池（`nextpas.core.thread.intf/pool`）：`ThreadPool(0)` 自适应 + 惰性启动 +
   `SubmitDirect` + `Shutdown` 等存量；C1 已接。
 - 门（`code888.runtime.sched`）：`SharedSchedGate.TryEnter(scMeta, 1, Reason)` 非阻塞 +
-  `Leave`；全局 16/64，meta 通道 8/32。
+  `Leave`；全局 16/144（C10 由 64 上调），meta 通道 8/48（L6 与 agent 对齐，旧值 16/64 与 8/32 仅历史行）。
 
 #### C3：accept 接 D37 + MaxConns 叠加（2026-09-26 已冻结实现）
 
@@ -326,7 +326,7 @@ agent/file 等 lane（E1–E3）与 session gate 继续约束，不双重占用�
 
 lane 选择：`scMeta`（8/32，内存快路径宽松档）。连接在握手前无工具身份，
 进 agent lane（8/48，`run_agent` 旗舰 lane）名不副实，进 net lane（4/16，
-fetch 工具配额）挪用业务配额；全局 16/64 照常生效，机器保护不减。
+fetch 工具配额）挪用业务配额；全局 16/144 照常生效，机器保护不减（旧值 64 仅历史行）。
 
 accept 线程永不阻塞：只用 `TryEnter`，不用 `Enter`；`queue` 与 `reject` 统一按
 shedding 处理（关闭 + 计数，`Reason` 进 diag）。握手前无 JSON-RPC 通道可回错误帧，

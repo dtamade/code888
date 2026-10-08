@@ -17,11 +17,18 @@ interface
 
 uses
   nextpas.core.json,
+  code888.protocol.types,
   code888.protocol,
   code888.tools.base,
   code888.tools.registry;
 
 function RegisterPhase3ToolsTo(AReg: TToolRegistry): Boolean;
+
+{ D2-T4b：全量显式 lane 声明单源（装配尾部下达；值与 SchedChannelOf
+  启发输出 1:1 对齐，任一标错即门测 TestLaneTableAgreement 转红。
+  名例外 run_agent→tlAgent、image_generate→tlMedia；seProcess→tlExec；
+  seNetwork→tlNet；seFilesystem→tlFile；seSessionMeta/seNone→tlMeta）。 }
+function DeclarePhase3Lanes(AReg: TToolRegistry): Boolean;
 
 implementation
 
@@ -352,6 +359,32 @@ begin
   if not AReg.RegisterFatBridge(TOOL_SKILL, TToolInvoke(@code888.tools.skill.ToolSkill)) then Result := False;
   if not AReg.RegisterFatBridge(TOOL_FETCHURL, TToolInvoke(@code888.tools.fetch.ToolFetchUrl)) then Result := False;
   if not AReg.RegisterFatBridge(TOOL_IMAGE_GENERATE, TToolInvoke(@code888.tools.media.ToolImageGenerate)) then Result := False;
+  if not DeclarePhase3Lanes(AReg) then Result := False;
+end;
+
+function DeclarePhase3Lanes(AReg: TToolRegistry): Boolean;
+begin
+  if AReg = nil then Exit(False);
+  Result := True;
+  if not AReg.SetToolLane(TOOL_READFILE, tlFile) then Result := False;
+  if not AReg.SetToolLane(TOOL_LISTDIR, tlFile) then Result := False;
+  if not AReg.SetToolLane(TOOL_GITSTATUS, tlFile) then Result := False;
+  if not AReg.SetToolLane(TOOL_GITDIFF, tlFile) then Result := False;
+  if not AReg.SetToolLane(TOOL_WRITEFILE, tlFile) then Result := False;
+  if not AReg.SetToolLane(TOOL_EXEC, tlExec) then Result := False;
+  if not AReg.SetToolLane(TOOL_RUN_AGENT, tlAgent) then Result := False;
+  if not AReg.SetToolLane(TOOL_TODO, tlMeta) then Result := False;
+  if not AReg.SetToolLane(TOOL_PLAN, tlMeta) then Result := False;
+  if not AReg.SetToolLane(TOOL_PLAN_EXIT, tlMeta) then Result := False;
+  if not AReg.SetToolLane(TOOL_GREP, tlFile) then Result := False;
+  if not AReg.SetToolLane(TOOL_GLOB, tlFile) then Result := False;
+  if not AReg.SetToolLane(TOOL_QUESTION, tlMeta) then Result := False;
+  if not AReg.SetToolLane(TOOL_APPLYPATCH, tlFile) then Result := False;
+  if not AReg.SetToolLane(TOOL_LSP, tlFile) then Result := False;
+  if not AReg.SetToolLane(TOOL_LSPDIAGNOSTICS, tlFile) then Result := False;
+  if not AReg.SetToolLane(TOOL_SKILL, tlFile) then Result := False;
+  if not AReg.SetToolLane(TOOL_FETCHURL, tlNet) then Result := False;
+  if not AReg.SetToolLane(TOOL_IMAGE_GENERATE, tlMedia) then Result := False;
 end;
 
 end.

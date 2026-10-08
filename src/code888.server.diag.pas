@@ -47,9 +47,17 @@ function DiagNotificationLine(AKind: TDiagNotificationKind; const AMessage: stri
 function DiagSnapshot: string;
 { D 章 T4：调度快照行纯构造（调用方传入数值，本单元零锁零 IO；
   shed/dropped 由 daemon 经 TurnStats 配对读，门侧运行/排队/峰值由门快照读；
-  diag-coverage 仍只留指针）。 }
+  diag-coverage 仍只留指针）。
+  D2-T6：waitMs 加法键（旧函数恒记 wait=-1 未知；新函数 WithWait 显式传值，
+  DiagSchedLiveLine 经门 LastWaitMs 传实测；旧 substring 断言保持绿）。 }
 function DiagSchedLine(ARunningGlobal, AQueuedGlobal, APeakGlobal,
   AShedTurn, AShutdownDropped: Int64): string;
+function DiagSchedLineWithWait(ARunningGlobal, AQueuedGlobal, APeakGlobal,
+  AShedTurn, AShutdownDropped, AWaitMs: Int64): string;
+{ D2-T8：一屏组合纯函数（sched 行 + delivery 行，两行一屏；复用上列两纯构造，
+  本函数只做换行拼接，不读锁不读 IO；daemon 侧以 TurnStats + DeliveryStats
+  实数调，门测断言双行齐）。 }
+function DiagSchedDeliveryCombo(const ASchedLine, ADeliveryLine: string): string;
 { D3 本地双端深化（S4/送达等式可观测）：送达等式快照行纯构造。
   调用方传入五桶数值（ConnDeliveryStats/RelayStatsSnapshot 配对读），本函数
   只做文本装配（balanced = Enq-Flushed-PumpLost-SlowDrop-DetachLost 差值为 0；
@@ -194,7 +202,8 @@ begin
 end;
 
 { D 章 T4：门侧实时行（进程共享门快照；shed/dropped 本层无数，记 -1，
-  daemon 侧以 TurnStats 实数调 DiagSchedLine 纯构造）。 }
+  daemon 侧以 TurnStats 实数调 DiagSchedLine 纯构造；
+  D2-T6：wait 经门 LastWaitMs 传实测）。 }
 function DiagSchedLiveLine: string;
 var
   G: TSchedGate;
@@ -204,7 +213,7 @@ begin
   if G = nil then
     Exit('');
   G.Snapshot(R, Q, P);
-  Result := DiagSchedLine(R, Q, P, -1, -1);
+  Result := DiagSchedLineWithWait(R, Q, P, -1, -1, G.LastWaitMs);
 end;
 
 function DiagSnapshot: string;
@@ -227,12 +236,26 @@ end;
 function DiagSchedLine(ARunningGlobal, AQueuedGlobal, APeakGlobal,
   AShedTurn, AShutdownDropped: Int64): string;
 begin
-  { -1=本层无此数（门侧快照无 shed/dropped，daemon 侧以 TurnStats 实数调用） }
+  Result := DiagSchedLineWithWait(ARunningGlobal, AQueuedGlobal, APeakGlobal,
+    AShedTurn, AShutdownDropped, -1);
+end;
+
+function DiagSchedLineWithWait(ARunningGlobal, AQueuedGlobal, APeakGlobal,
+  AShedTurn, AShutdownDropped, AWaitMs: Int64): string;
+begin
+  { -1=本层无此数（门侧快照无 shed/dropped，daemon 侧以 TurnStats 实数调用；
+    wait=-1 为未知，WithWait 显式传实测；旧 substring 断言保持）。 }
   Result := 'sched: running=' + IntToStr(ARunningGlobal) +
     ' queued=' + IntToStr(AQueuedGlobal) +
     ' peak=' + IntToStr(APeakGlobal) +
     ' shed=' + IntToStr(AShedTurn) +
-    ' dropped=' + IntToStr(AShutdownDropped);
+    ' dropped=' + IntToStr(AShutdownDropped) +
+    ' wait=' + IntToStr(AWaitMs);
+end;
+
+function DiagSchedDeliveryCombo(const ASchedLine, ADeliveryLine: string): string;
+begin
+  Result := ASchedLine + #10 + ADeliveryLine;
 end;
 
 function DiagDeliveryLine(AEnqueued, AFlushed, APumpLost, ASlowDrop,

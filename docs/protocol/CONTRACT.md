@@ -181,6 +181,8 @@ type TSideEffect = (seNone, seFilesystem, seProcess, seNetwork, seSessionMeta);
 
 type TPermissionClass = (pcPure, pcRead, pcWrite, pcExec, pcNet, pcMeta);
 
+type TToolLane = (tlInherit, tlAgent, tlFile, tlExec, tlNet, tlMedia, tlMeta); // D2-T4b：显式 lane；tlInherit=回落启发
+
 type TToolSpec = record
   Name        : string
   Description : string       // 给人/模型看的短描述；可空但不推荐
@@ -189,6 +191,7 @@ type TToolSpec = record
   SideEffect  : TSideEffect
   Exposure    : TToolExposure     // S6：teDirect | teDeferred | teHidden；默认 teDirect
   Capabilities: TToolCapabilities // S8：默认 DefaultToolCapabilities
+  Lane        : TToolLane         // D2-T4b：显式 lane，默认 tlInherit；非 wire 字段
 end;
 
 { S6: 工具暴露度（对照 codex ToolExposure）}

@@ -8,6 +8,7 @@ uses
   nextpas.core.base,
   nextpas.core.json,
   nextpas.core.sync,
+  code888.protocol.types,
   code888.protocol,
   code888.workspace.permission,
   code888.tools.base;
@@ -65,6 +66,10 @@ type
       out AErr: string): Boolean;
     function RequireSpec(const AName: string; out ASpec: TToolSpec;
       out AErr: string): Boolean;
+    { D2-T4b：显式 lane 声明（未注册名/空名即 False；tlInherit=清除回落）。
+      注册覆盖重建 Spec（RegisterExecInvoke 同名覆盖），声明须在全量
+      注册完成后下达（装配尾部 DeclarePhase3Lanes 单源）。 }
+    function SetToolLane(const AName: string; ALane: TToolLane): Boolean;
   end;
 
 { K122: 显式多实例隔离 }
@@ -381,6 +386,27 @@ begin
         FItems[I].Taxonomy := ATaxonomy;
         FItems[I].Version := AVersion;
         FItems[I].Persisted := APersisted;
+        Exit(True);
+      end;
+    Result := False;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TToolRegistry.SetToolLane(const AName: string;
+  ALane: TToolLane): Boolean;
+var
+  I: Integer;
+begin
+  if AName = '' then
+    Exit(False);
+  FMu.Acquire;
+  try
+    for I := 0 to High(FItems) do
+      if FItems[I].Name = AName then
+      begin
+        FItems[I].Spec.Lane := ALane;
         Exit(True);
       end;
     Result := False;

@@ -33,6 +33,7 @@ uses
   code888.server.http,
   code888.server.relay,
   nextpas.core.thread.intf,
+  nextpas.core.platform.thread,
   { H-E：NewPoolPump 缝要 ILLMPumpSubmit（provider 为低层单元，不反向
     uses daemon，无循环依赖；TPoolPump 类体仍留实现段）。 }
   code888.provider;
@@ -113,6 +114,15 @@ procedure SetConnMaxTurnWorkers(AMax: Integer);
 { D 章 T2：turn 池有效帽（单源：显式注入 >0 即注入值，否则 version 护栏
   CODE888_TURN_POOL_CAP；ServeAcceptLoop 建 turn 池唯一入口，门测可断言） }
 function TurnPoolCapEffective: Integer;
+{ D2-T3：dispatch 池有效帽单源包装（显式注入值直通，否则 0 自适应；
+  建池唯一入口经此函数，门测锁分支，行为零变）。 }
+function DispatchPoolCapEffective: Integer;
+function ServerPoolRegistry: TPoolRegistry;
+{ D2-T3b：dispatch 建池上限快照（建池调用期解引；0 自适应时 core 按
+  platform_cpu_count 起线程——建池即有界；显式值直通。诊断只读，
+  建池仍以 DispatchPoolCapEffective 为准）。 }
+function DispatchPoolAutoWorkers: Integer;
+function DispatchPoolCapSnapshot(out AConfigured, AConcrete: Integer): Boolean;
 { K74：续跑/泵池上限注入（0=自适应；负值归零；门测可配固定值） }
 procedure SetConnMaxAsyncWorkers(AMax: Integer);
 { F10：出站 Sink 帧上限注入（0=默认 256；门测设小值复现慢连接堆积） }
@@ -520,6 +530,34 @@ begin
   if GTurnMaxWorkers > 0 then
     Exit(GTurnMaxWorkers);
   Result := CODE888_TURN_POOL_CAP;
+end;
+
+function DispatchPoolCapEffective: Integer;
+begin
+  { D2-T3：单源包装显式注入值；0=自适应直通 core，不在本轮钳核数。 }
+  Result := GConnMaxWorkers;
+end;
+
+{ D2-T3b（2026-10-08）：dispatch 建池上限快照（建池调用期解引，
+  0 自适应时 core 按 platform_cpu_count 起线程——建池即有界，零无界
+  池；显式值直通。诊断只读，建池仍以 DispatchPoolCapEffective 为准）。 }
+function DispatchPoolAutoWorkers: Integer;
+begin
+  { core TThreadPool.Create(0) 上界 = platform_cpu_count（源码实证，
+    nextpas.core.thread.pool.pas 构造分支），本函数只读复用同一源，
+    不重实现、不猜缺省。 }
+  Result := platform_cpu_count;
+  if Result <= 0 then
+    Result := 1;
+end;
+
+function DispatchPoolCapSnapshot(out AConfigured, AConcrete: Integer): Boolean;
+begin
+  AConfigured := GConnMaxWorkers;
+  AConcrete := AConfigured;
+  if AConcrete <= 0 then
+    AConcrete := DispatchPoolAutoWorkers;
+  Result := AConcrete > 0;
 end;
 
 function ConnMaxWorkers: Integer;
@@ -2111,8 +2149,10 @@ begin
     关停编排原样；注册表只管建池与快照，不管调度）。
     T2 容量单源：turn 池 workers 取 TurnPoolCapEffective
     （显式注入否则 CODE888_TURN_POOL_CAP = sched TurnCaps.MaxRunning；
-    dispatch 短帧走 C3 scMeta 瞬时准入，提交后即 Leave）。 }
-  Pool := ServerPoolRegistry.RegisterPool('daemon:dispatch', GConnMaxWorkers, plcDispatch);
+    dispatch 短帧走 C3 scMeta 瞬时准入，提交后即 Leave；
+    D2-T3 dispatch 建池经 DispatchPoolCapEffective 单源包装，值直通
+    GConnMaxWorkers，行为零变，门测锁分支）。 }
+  Pool := ServerPoolRegistry.RegisterPool('daemon:dispatch', DispatchPoolCapEffective, plcDispatch);
   GPool := ServerPoolRegistry.RegisterPool('daemon:turn', TurnPoolCapEffective, plcTurn);
   { K74：续跑/泵池（跑「折叠已就绪」交接 + 推送面任务；不跑工具）。
     只在**已放行**时建：开关关着就不占着这批 worker 空转。关停时**最后**

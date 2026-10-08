@@ -1825,6 +1825,131 @@ begin
   end;
 end;
 
+{ D2-T1 真路径单占位探针（挂 'Exec' 本体：窄槽真路径只认注册名，
+  替身名无真身即 unknown-tool 拒绝；Exec 真身 pcExec+seProcess→scExec，
+  确认经回调批准；窄槽发货，体成功即返，零副作用）。 }
+var
+  SeatProbeHits: Integer = 0;
+
+function ToolSeatOk(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+begin
+  Inc(SeatProbeHits);
+  AResult := MakeToolResultOkText('', 'seat-ok');
+  Result := True;
+end;
+
+{ 单占位主路推理脚本（OomTurnScript 同形）：首轮单 Exec tool_use
+  （输入 `{}`——Exec 无 path 提取，通道位照占），次轮文本收尾。 }
+procedure SeatTurnScript(out D1, D2: TStreamDeltaArray);
+var
+  D: TStreamDelta;
+begin
+  SetLength(D1, 3);
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_seat';
+  D.ToolName := 'Exec';
+  D.ToolIndex := 0;
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'call_seat';
+  D.ToolInput := TOwnedJson('{}');
+  D1[1] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frToolCalls;
+  D.Done := True;
+  D1[2] := D;
+
+  SetLength(D2, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'seat done';
+  D2[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  D2[1] := D;
+end;
+
+procedure TestExecSingleSeatTurnPath;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TOomScriptProvider;
+  H: THookRegistry;
+  B: IJsonBuilder;
+  Cap: TToolCapabilities;
+  DefReg: TToolRegistry;
+  Err: string;
+  D1, D2: array of TStreamDelta;
+  R, Q, P: Integer;
+begin
+  { 真实主路：RunTurnText → TTurnRunner.RunOneToolCall →
+    AcquireFileLane 占 scExec → 窄槽 ExecLaneAlreadyHeld 跳过二次 TryEnter。
+    探针挂 Exec 本体成功体（真 shell 不跑——ToolSeatOk 覆盖窄槽调用，
+    断言打在 turn 窄槽占位路径，不在 shell 语义）。
+    断言打在进程共享门峰值 P 上：双占位回归即 P=2（快照 R 事后已排空，
+    只看 R 看不见回归）。filelane 纯检门测（test_sched TestExecSingleSeat）
+    只覆盖前半段，本门测覆盖 turn 窄槽后半段。 }
+  Sess := TSession.Create('team-seat-turn');
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  try
+    ClearTools;
+    CheckTrue(RegisterPhase3Tools, 'register phase3');
+    RegisterProbes(False);
+    DefReg := RequireDefaultRegistry(Err);
+    CheckTrue(DefReg <> nil, 'default registry present: ' + Err);
+    B := JsonBuilder(32);
+    B.BeginObject;
+    B.EndObject;
+    Cap := DefaultToolCapabilities;
+    Cap.NeedsConfirm := False;
+    CheckTrue(DefReg.RegisterExecInvoke('SeatProbeExec', 'seat probe exec',
+      TOwnedJson(B.ToString), pcExec, seProcess, @ToolSeatOk, Cap),
+      'register seat probe exec');
+    { 探针名直挂 Exec 真身（OomProbe 同例的反例：窄槽真路径只认注册名，
+      替身名无真身即 unknown-tool 拒绝零命中——此处挂 'Exec' 本体，
+      发货走 filelane scExec 单占位分支）。 }
+    CheckTrue(DefReg.RegisterExecInvoke('Exec', 'seat probe exec',
+      TOwnedJson(B.ToString), pcExec, seProcess, @ToolSeatOk, Cap),
+      'mount seat probe on Exec');
+    Rt.SetTools(ListToolSpecs);
+    SetupTurnOomCtx(Rt);
+    { 快照 SetTools 后重注探针（快照取全局面 Spec 数组；注册表真身须在
+      快照前存在——PrepareToolCall 由全局表查真身。顺序：
+      Phase3 → 探针 → 快照，中途无 ClearTools。） }
+    CheckTrue(DefReg.RegisterExecInvoke('SeatProbeExec', 'seat probe exec',
+      TOwnedJson(B.ToString), pcExec, seProcess, @ToolSeatOk, Cap),
+      're-register seat probe before snapshot');
+    SeatProbeHits := 0;
+    SeatTurnScript(D1, D2);
+    Prov := TOomScriptProvider.Create;
+    Prov.AddDeltas(D1);
+    Prov.AddDeltas(D2);
+    Rt.Assembly.SetHookRegistry(H);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    PreseedApprovals(Rt);
+    Rt.RunTurnText('go seat');
+    CheckTrue(Prov.CallCount >= 1, 'provider invoked');
+    CheckEqual(Int64(2), Int64(Prov.CallCount), 'both script rounds consumed');
+    SharedSchedGate.SnapshotChannel(scExec, R, Q, P);
+    CheckEqual(Int64(0), Int64(R), 'exec drained after turn');
+    CheckEqual(Int64(0), Int64(Q), 'no exec queue residue');
+    CheckEqual(Int64(1), Int64(P), 'peak exactly one exec seat (no double-seat)');
+  finally
+    H.Free;
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
 procedure TestTurnMixedSerial;
 var
   Sess: TSession;
@@ -1966,6 +2091,7 @@ begin
   T.Test('E OOM hook-before-truncate nested', @TestNestedOomHookBeforeTruncate);
   T.Test('E OOM hook MB 512 turn path', @TestTurnOomHookMb512);
   T.Test('E OOM hook-before-truncate turn', @TestTurnOomHookBeforeTruncate);
+  T.Test('D2-T1 exec single seat turn path', @TestExecSingleSeatTurnPath);
   if not T.Run then
     Halt(1);
 end.

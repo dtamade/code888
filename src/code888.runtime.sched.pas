@@ -21,6 +21,7 @@ uses
   nextpas.core.base,
   nextpas.core.sync,
   nextpas.core.thread.intf,
+  code888.protocol.types,
   code888.protocol,
   code888.runtime.pool,
   code888.version;
@@ -116,6 +117,15 @@ function SchedChannelCapsOf(const ALimits: TSchedLimits;
 function SchedChannelOf(const AToolName: string; AClass: TPermissionClass;
   ASide: TSideEffect): TSchedChannel;
 
+{ D2-T4b：protocol 显式 lane → 调度通道 1:1 翻译（哑映射，非启发；
+  tlInherit 无通道含义，调用方须先分支，误传即 scFile fail-closed）。 }
+function ToolLaneToChannel(ALane: TToolLane): TSchedChannel;
+
+{ D2-T4b：真身优先解析（注册表显式 lane 为首选，tlInherit 回落启发；
+  未知工具 fail-closed 落 file 语义不变）。生产唯一通道入口为
+  filelane Acquire；启发函数保留供回落与旧断言。 }
+function SchedChannelOfSpec(const ASpec: TToolSpec): TSchedChannel;
+
 { 准入决策（纯函数）：
   running/queued 为调用方传入的实时计数；ASamePathBusy=True 时同路径
   串行（写互斥面，排队不等运行槽）。
@@ -165,6 +175,11 @@ function SchedExecEffectiveMb(AMemMb: Int64): Int64;
 function SchedChannelToStr(AChannel: TSchedChannel): string;
 function SchedDecisionToStr(ADecision: TSchedDecision): string;
 
+{ D2-T7：统一拒因前缀单源（调用点只调 Reason 函数不拼串）。
+  前缀稳定在前 `sched shed [code=-32002 retryable=true source=local-d37 channel=<lane>]`，
+  后缀沿旧文面（`sched queue full…/sched limit reached…`），旧 substring 断言保持绿。 }
+function SchedShedPrefix(AChannel: TSchedChannel): string;
+
 const
   { 门等待节拍 20ms（Leave 广播即时唤醒；取消/超时按节拍收敛） }
   kSchedGateSliceNs = 20000000;
@@ -183,6 +198,12 @@ type
     FCond: ICondVar;
     FRunningGlobal, FQueuedGlobal, FPeakGlobal: Integer;
     FRunning, FQueued, FPeak: array[TSchedChannel] of Integer;
+    { D2-T8：失衡归还计数（Leave 下溢钳制时递增，只加不减；生产保持钳制不抛，
+      失衡经此计数可观测，drain 后应为 0）。 }
+    FUnbalanced: Integer;
+    { D2-T6：末次准入等待毫秒（TryEnter 快径即 0；Enter/EnterTimed 实测；
+      DiagSchedLiveLine 经此读数进 diag，只加观测不改判定）。 }
+    FLastWaitMs: Int64;
     function LockedAdmittable(AChannel: TSchedChannel;
       ACount: Integer): Boolean;
     function LockedQueueFull(AChannel: TSchedChannel;
@@ -218,6 +239,10 @@ type
       APeakGlobal: Integer);
     procedure SnapshotChannel(AChannel: TSchedChannel; out ARunning,
       AQueued, APeak: Integer);
+    { D2-T8：失衡归还只读（drain 后应为 0；双释测试断言递增，生产不抛）。 }
+    function UnbalancedCount: Integer;
+    { D2-T6：末次等待只读（0=快径无排队；>0=排队实测；-1=从未准入？本实现初值 0）。 }
+    function LastWaitMs: Int64;
   end;
 
 { 进程共享默认门（D37 限额；机器资源保护须全局，per-runtime 门拦不住
@@ -351,6 +376,10 @@ function SchedChannelOf(const AToolName: string; AClass: TPermissionClass;
 var
   LName: string;
 begin
+  { D2-T4：注册表显式 lane 为首选时由调用方经 SchedChannelOfSpec 传入已解析
+    真身？本函数保持纯推断回落（名例外 + SideEffect 主判 + class 回落），
+    显式一致由门测双源断言（注册表全量 vs 本函数零分歧），未知 fail-closed
+    落 file。显式字段以后继 TToolSpec 扩展为准，本轮不增 wire。 }
   LName := LowerCase(Trim(AToolName));
   { 名例外：agent 旗舰 lane 与媒体网关（名稳于 schema，见 tools.media） }
   if LName = 'run_agent' then
@@ -372,6 +401,29 @@ begin
   if (AClass = pcPure) or (AClass = pcMeta) then
     Exit(scMeta);
   Result := scFile;
+end;
+
+function ToolLaneToChannel(ALane: TToolLane): TSchedChannel;
+begin
+  case ALane of
+    tlAgent: Exit(scAgent);
+    tlFile: Exit(scFile);
+    tlExec: Exit(scExec);
+    tlNet: Exit(scNet);
+    tlMedia: Exit(scMedia);
+    tlMeta: Exit(scMeta);
+  else
+    Result := scFile;
+  end;
+end;
+
+function SchedChannelOfSpec(const ASpec: TToolSpec): TSchedChannel;
+begin
+  { D2-T4b：显式 lane 为人工 truth 直接翻译；tlInherit 回落启发
+    （与旧 SchedChannelOf 同式），未知 fail-closed 落 file 不变。 }
+  if ASpec.Lane <> tlInherit then
+    Exit(ToolLaneToChannel(ASpec.Lane));
+  Result := SchedChannelOf(ASpec.Name, ASpec.Class_, ASpec.SideEffect);
 end;
 
 function SchedQueueOrReject(AQueued, AMaxQueued: Integer): TSchedDecision;
@@ -404,18 +456,24 @@ function SchedRejectReason(const ALimits: TSchedLimits;
   ASamePathBusy: Boolean): string;
 var
   Caps: TSchedChannelCaps;
+  Tail: string;
 begin
   if ASamePathBusy then
-    Exit('sched queue full: same-path busy and global queue full');
-  if (ARunningGlobal >= ALimits.GlobalMaxRunning) and
+    Tail := 'sched queue full: same-path busy and global queue full'
+  else if (ARunningGlobal >= ALimits.GlobalMaxRunning) and
     (AQueuedGlobal >= ALimits.GlobalMaxQueued) then
-    Exit('sched queue full: global running and queued at cap');
-  Caps := SchedChannelCapsOf(ALimits, AChannel);
-  if (ARunningChannel >= Caps.MaxRunning) and
-    (AQueuedChannel >= Caps.MaxQueued) then
-    Exit('sched queue full: channel ' + SchedChannelToStr(AChannel) +
-      ' running and queued at cap');
-  Result := 'sched limit reached';
+    Tail := 'sched queue full: global running and queued at cap'
+  else
+  begin
+    Caps := SchedChannelCapsOf(ALimits, AChannel);
+    if (ARunningChannel >= Caps.MaxRunning) and
+      (AQueuedChannel >= Caps.MaxQueued) then
+      Tail := 'sched queue full: channel ' + SchedChannelToStr(AChannel) +
+        ' running and queued at cap'
+    else
+      Tail := 'sched limit reached';
+  end;
+  Result := SchedShedPrefix(AChannel) + ' ' + Tail;
 end;
 
 function SchedChannelToStr(AChannel: TSchedChannel): string;
@@ -429,6 +487,12 @@ begin
     scMeta: Result := 'meta';
     scTurn: Result := 'turn';
   end;
+end;
+
+function SchedShedPrefix(AChannel: TSchedChannel): string;
+begin
+  Result := 'sched shed [code=-32002 retryable=true source=local-d37 channel=' +
+    SchedChannelToStr(AChannel) + ']';
 end;
 
 { L6 T4：超预算纯判定（SchedExecAdmit/Reason 共用；除法形无溢出；
@@ -474,9 +538,11 @@ begin
   if (AMemMb > 0) and (ARamBytes > 0) and
     SchedExecOverBudget(ARunningExec, AMemMb, ARamBytes) then
   begin
-    { E-series T-E1：快照自解释（前缀稳定，前缀后追加 running/queued/ram/budget）。 }
+    { E-series T-E1：快照自解释（前缀稳定，前缀后追加 running/queued/ram/budget）。
+      D2-T7：统一前缀在前，旧 `sched exec shed:` 文面保留在后。 }
     BudgetMb := (ARamBytes div 1048576) * kSchedExecRamBudgetPct div 100;
-    Exit('sched exec shed: (running+1)x' + IntToStr(AMemMb) +
+    Exit(SchedShedPrefix(scExec) +
+      ' sched exec shed: (running+1)x' + IntToStr(AMemMb) +
       'MB exceeds RAMx60% (ram=' +
       IntToStr(ARamBytes div 1048576) + 'MB)' +
       ' running=' + IntToStr(ARunningExec) +
@@ -485,8 +551,9 @@ begin
       ' budget=' + IntToStr(BudgetMb) + 'MB');
   end;
   if AQueuedExec >= AMaxQueued then
-    Exit('sched queue full: channel exec running and queued at cap');
-  Result := 'sched limit reached: channel exec at cap';
+    Exit(SchedShedPrefix(scExec) +
+      ' sched queue full: channel exec running and queued at cap');
+  Result := SchedShedPrefix(scExec) + ' sched limit reached: channel exec at cap';
 end;
 
 { E-series T-E1：有效内存 MB 单源（委托 config 纯面；OOR 透传原值）。 }
@@ -526,6 +593,8 @@ begin
   FRunningGlobal := 0;
   FQueuedGlobal := 0;
   FPeakGlobal := 0;
+  FUnbalanced := 0;
+  FLastWaitMs := 0;
   for Ch := Low(TSchedChannel) to High(TSchedChannel) do
   begin
     FRunning[Ch] := 0;
@@ -604,6 +673,8 @@ begin
     ACount := 1;
   FMu.Acquire;
   try
+    { D2-T6：非阻塞快径等待恒 0（只加观测，不改判定）。 }
+    FLastWaitMs := 0;
     { 粗 FIFO：有等待者时新到者排队，不抢运行位。
       K79：排队者只挡同通道与全局排队位已满的方向——运行位空闲时新到者
       仍可直接占运行位（排队深度≠运行占用，无 permit 可继承，排队者占的
@@ -666,18 +737,21 @@ begin
         FPeakGlobal := FRunningGlobal;
       if FRunning[AChannel] > FPeak[AChannel] then
         FPeak[AChannel] := FRunning[AChannel];
+      FLastWaitMs := 0;
       Exit(sdRun);
     end;
     if D = sdReject then
     begin
       AReason := SchedRejectReason(FLimits, AChannel, FRunningGlobal,
         FQueuedGlobal, FRunning[AChannel], FQueued[AChannel], False);
+      FLastWaitMs := 0;
       Exit(sdReject);
     end;
     if LockedQueueFull(AChannel, ACount) then
     begin
       AReason := SchedRejectReason(FLimits, AChannel, FRunningGlobal,
         FQueuedGlobal, FRunning[AChannel], FQueued[AChannel], False);
+      FLastWaitMs := 0;
       Exit(sdReject);
     end;
     { 入队等待（只占队列位，不占执行线程） }
@@ -708,6 +782,9 @@ begin
             FPeakGlobal := FRunningGlobal;
           if FRunning[AChannel] > FPeak[AChannel] then
             FPeak[AChannel] := FRunning[AChannel];
+          FLastWaitMs := Int64(GetTickCount64 - StartTick);
+          if FLastWaitMs < 0 then
+            FLastWaitMs := 0;
           Exit(sdRun);
         end;
         { 原子释锁睡眠：Leave 广播即时唤醒，超时节拍兜底轮询取消/超时 }
@@ -717,11 +794,17 @@ begin
       Dec(FQueued[AChannel], ACount);
       { 队列位释放顺带唤醒他人（接入者退出也可能让出排队空间） }
       FCond.Broadcast;
+      FLastWaitMs := Int64(GetTickCount64 - StartTick);
+      if FLastWaitMs < 0 then
+        FLastWaitMs := 0;
       Result := sdReject;
     except
       Dec(FQueuedGlobal, ACount);
       Dec(FQueued[AChannel], ACount);
       FCond.Broadcast;
+      FLastWaitMs := Int64(GetTickCount64 - StartTick);
+      if FLastWaitMs < 0 then
+        FLastWaitMs := 0;
       raise;
     end;
   finally
@@ -743,17 +826,29 @@ begin
 end;
 
 procedure TSchedGate.Leave(AChannel: TSchedChannel; ACount: Integer);
+var
+  Under: Boolean;
 begin
   if ACount <= 0 then
     ACount := 1;
   FMu.Acquire;
   try
+    Under := False;
     Dec(FRunningGlobal, ACount);
     if FRunningGlobal < 0 then
+    begin
       FRunningGlobal := 0;
+      Under := True;
+    end;
     Dec(FRunning[AChannel], ACount);
     if FRunning[AChannel] < 0 then
+    begin
       FRunning[AChannel] := 0;
+      Under := True;
+    end;
+    { D2-T8：生产保持钳制不抛，失衡一次记一（drain 后应为 0）。 }
+    if Under then
+      Inc(FUnbalanced);
     FCond.Broadcast;
   finally
     FMu.Release;
@@ -781,6 +876,26 @@ begin
     ARunning := FRunning[AChannel];
     AQueued := FQueued[AChannel];
     APeak := FPeak[AChannel];
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSchedGate.UnbalancedCount: Integer;
+begin
+  FMu.Acquire;
+  try
+    Result := FUnbalanced;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TSchedGate.LastWaitMs: Int64;
+begin
+  FMu.Acquire;
+  try
+    Result := FLastWaitMs;
   finally
     FMu.Release;
   end;

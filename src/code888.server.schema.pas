@@ -29,7 +29,8 @@ implementation
 
 uses
   nextpas.core.json.builder,
-  code888.version;
+  code888.version,
+  code888.server.rpc;
 
 function SF(const AName, AType: string; ARequired: Boolean): TSchemaField;
 begin
@@ -169,7 +170,8 @@ begin
   B.BeginObject; B.Key('code'); B.Int(-32602); B.Key('name'); B.Str('Invalid params'); B.EndObject;
   B.BeginObject; B.Key('code'); B.Int(-32603); B.Key('name'); B.Str('Internal error'); B.EndObject;
   B.BeginObject; B.Key('code'); B.Int(-32001); B.Key('name'); B.Str('Unauthorized (code888/auth first)'); B.EndObject;
-  B.BeginObject; B.Key('code'); B.Int(-32002); B.Key('name'); B.Str('Server busy (turn shed, retryable)'); B.EndObject;
+  { D2-T5：-32002 取 rpc 单源常量（值由 test_agent 钉顺序，见 server CONTRACT）。 }
+  B.BeginObject; B.Key('code'); B.Int(JSONRPC_SERVER_BUSY); B.Key('name'); B.Str('Server busy (turn shed, retryable)'); B.EndObject;
   B.EndArray;
 
   B.Key('eventKinds');

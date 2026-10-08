@@ -1217,8 +1217,17 @@ begin
           无注入真门时建 D37 默认门只做读槽纯判定并即释，不留实例）。 }
         LExecSnap := AH.AcquireExecCtx();
         LExecGate := SharedSchedGate;
-        LExecMaxR := kSchedExecMaxRunning;
-        LExecMaxQ := kSchedExecMaxQueued;
+        { D2-T6 活帽：共享门存在时取 live 值，nil 守旧冻结常量。 }
+        if LExecGate <> nil then
+        begin
+          LExecMaxR := LExecGate.RunningCap(scExec);
+          LExecMaxQ := LExecGate.QueuedCap(scExec);
+        end
+        else
+        begin
+          LExecMaxR := kSchedExecMaxRunning;
+          LExecMaxQ := kSchedExecMaxQueued;
+        end;
         LExecGateOwn := False;
         if LExecGate = nil then
         begin
