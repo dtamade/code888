@@ -4946,5 +4946,21 @@ make docs-check
 
 - 根因收敛：8 个 `test_http` websocket 桩失败（dial loopback / tcp loopback / wildcard / lan-ip / reconnect timing / stitch timing-cursor-local / hub route / liveness reap）同源于 core `WsAppendChunk(...); inline` 在 FPC 3.3.1 下误编译（字面量 `Move` 折叠致握手 400），与 2026-10-01 `1c75723f10` 同因（该提交未进入本系 pin 链）。
 - 隔离修复（AGENTS.md#7，主仓 main 不动）：core 主线 HEAD `d26799188d fix(http.ws): WsAppendChunk de-inline` 已含同码修复（core 自测 `test_http_websocket_client` 12/12 + `test_http_websocket` 48/48）；本仓 `NEXTPAS_CORE.pin` 跟进 `90906875df→d26799188d`（date 2026-10-08），`check-core-pin` 在默认共享检出上 PASS，零 `/tmp` 依赖；早前隔离 worktree 补丁退役删除。
-- 全门绿证（默认共享检出，slot-1 有界排队）：`make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core test-server` 6 套件 `18/0/0 + 13/0/0 + 125/0/0 + 69/0/0 + 12/0/0 + 71/0/6`，`MAKE_EXIT=0`；8 旧失败逐名转绿（含 stitch 1.93s、liveness reap 43.61s）+ 合流新增 N-T4 与 quic matrix 同绿；`check-modules` / `check-duplication` / `make docs-check` 全绿；本分支增量 8 文件（4 docs + pin + 1 注释 + 2 测试）另合流 main 侧 L5-3/L5-⑤/TEST_ONLY 文件（见合流提交），core 主仓零改动（只消费已合流修复）。
+- 全门绿证（默认共享检出，slot-1/2 有界排队）：`make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core test-server` 6 套件 `18/0/0 + 13/0/0 + 125/0/0 + 69/0/0 + 12/0/0 + 72/0/6`（另 `test-config` 64/0/0），`MAKE_EXIT=0`；8 旧失败逐名转绿（含 stitch 1.94s、liveness reap 43.61s）+ 合流新增 N-T4、quic matrix、N-T4b 同绿；`check-modules` / `check-duplication` / `make docs-check` 全绿；本分支增量 8 文件（4 docs + pin + 1 注释 + 2 测试）另合流 main 侧 L5-3/L5-⑤/TEST_ONLY 文件（见合流提交），core 主仓零改动（只消费已合流修复）。
 - 验收结论：Plan 四条验收标准全达成；gated-4 在场断言仍缺真链路环境（缺席 Skip 口径不变，属非目标，不降标）。
+# M14-L5-⑥ hub审计DB落盘 N-series 落码（N-T4/N-T4b 最佳形态 · 2026-10-08 · 现行单源追加章）
+
+> 当前目标：codeServer888 §13.1⑥ hub审计DB落盘 — 六环→四类映射落盘 + 90d留存验证查询可跑 + 写失败/背压/批处理策略冻结；实现归 codehub888，本仓交付指针完备 + 本地环完整可算。
+> 本章以前序 N 章（如有）为 Plan 单源、本章为最佳形态落码记录；H-series ⑥章转历史归档。
+
+## 落码内容（最佳形态）
+
+- `src/code888.server.daemon.pas`：`RecordDaemonShed`（`'local'` 键 + `RelayNormalizeTenant` 单源归一）接两 shed 臂；`TurnFastSubmitRefused` 快路臂租户先快照再 `ReleaseInFlight`，记数审计走值语义重载 `RecordDaemonShedTenant`（释放后零对象读，防 UAF）。
+- `src/code888.server.relay.audit.pas`：预算注记补 `RelayAuditCountByKind/RelayAuditHasKind` 锁内 `O(256)` 点名（注释 only，`n≤256` 不建索引）。
+- `tests/server/test_http.lpr`：`TestDaemonShedRecorded (N-T4)` 收窄为等位臂单测 + 新增 `TestDaemonFastShedRecorded (N-T4b)`（门席位 + 在飞配对，非空租户各 +1 且带租户、`Submitted` 零动、在飞归零、`-32002` retryable、teardown 租户仍可读）；`78 注册 = 72 通过 + 6 门控跳过`（在场 `73 + 5`）。
+- `tests/config/test_config.lpr`：`KTestExports/LSaved` 补第 9 位 `CODE888_TEST_CROSS_HOST_TOKEN`（与 `Makefile` 9 token 对齐，test-only）。
+- 文档：`codeServer888.md` §13.1a⑥ readiness 指针 + §13.3 readiness 五项；`CONTRACT §9.4` / `diag-coverage:25` / `focused-gate` 计数同步 `78/72/73`（含 peer-matrix `73/72` 与指针 `78=72+6` 订正）；`ROADMAP §8` 本行登记。
+
+## 门（本章验收数）
+
+`test-server` 全绿（`test_rpc` 18 + `test_transport` 13 + `test_agent` 125 + `test_daemon` 69 + `test_superset` 12 + `test_http` 72/0/6 含 N-T4/N-T4b；`test_config` 64/0/0）+ `check-modules` / `check-duplication` / `docs-check` / `check-core-pin`（`d2679918/2026-10-08`）全绿。

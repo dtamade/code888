@@ -190,7 +190,9 @@ procedure TurnStatShed;
 procedure TurnStatInternalError;
 { N-T4：daemon 本地 shed 落 relay 审计环/统计键（`'local'` 键 + 统计租户。
   帧体仍走 `RelayShedData`，本过程只加计数审计；nil Server 即本地聚合键 ''。
-  调用方：`TurnWaitShedLocked` + `TurnFastSubmitRefused`（daemon 两 shed 臂）。 }
+  调用方：`TurnWaitShedLocked` + `TurnFastSubmitRefused`（daemon 两 shed 臂）。
+  N-T4b：快路臂另有值语义重载 `RecordDaemonShedTenant`（租户先快照再释放，
+  释放后零对象读，防 UAF）。 }
 { H-F：关停丢弃数落盘（turn 池前后 Submitted/Completed 经 ShutdownDropCount
   纯算，收尾接线处一次记入；负值钳零。门测锚点）。 }
 procedure TurnStatDroppedBy(const ACount: Int64);
@@ -590,7 +592,9 @@ end;
 
 { N-T4 实体：见接口段注记。`Server.StatTenant` 取 daemon 双入口透传租户；
   经 `RelayNormalizeTenant` 单源修整（与 `TAgentServer.SetStatTenant` 同源），
-  空即本地聚合键 ''。 }
+  空即本地聚合键 ''。
+  N-T4b：值语义租户重载——快路拒收臂必须先快照租户再 ReleaseInFlight
+  （释放后对象读为 UAF），故该臂只调本重载，不碰 AServer。 }
 procedure RecordDaemonShed(AServer: TAgentServer; const AReason: string);
 var
   LTenant: string;
@@ -600,6 +604,15 @@ begin
     LTenant := RelayNormalizeTenant(AServer.StatTenant);
   RelayStatsRecordShed(kRelayStatsLocalTransport, LTenant);
   RelayAuditEmit(rakShed, kRelayStatsLocalTransport, LTenant,
+    RelayAuditClipDetail(AReason), QWord(GetTickCount64));
+end;
+
+{ N-T4b 值语义重载：transport/tenant 皆为值参（调用方传入已归一租户），
+  零对象读，释放后调用安全。记数审计对与 RecordDaemonShed 同形。 }
+procedure RecordDaemonShedTenant(const ATransport, ATenant, AReason: string);
+begin
+  RelayStatsRecordShed(ATransport, ATenant);
+  RelayAuditEmit(rakShed, ATransport, ATenant,
     RelayAuditClipDetail(AReason), QWord(GetTickCount64));
 end;
 
@@ -1349,15 +1362,22 @@ end;
 
 { H-B：快路拒收配对回滚实体（门席位 + 在飞双归还，具名 -32002 与门直拒
   同形，Submitted 不计数；此前关后提交静默丢弃，Args 泄漏 + 在飞/席位
-  泄漏）。 }
+  泄漏。N-T4b：租户先快照再释放——ReleaseInFlight 可能当场 Free 对象
+  （在飞归零 + 释放待决），其后一切 AServer 成员读皆为 UAF；故只传值语义
+  租户串给 RecordDaemonShedTenant，与 TurnWaitShedLocked 先取 Server 同形）。 }
 procedure TurnFastSubmitRefused(AServer: TAgentServer;
   const AMsg: TJsonRpcMessage; var AResponse: TJsonRpcMessage;
   const AReason: string);
+var
+  LTenant: string;
 begin
+  LTenant := '';
+  if AServer <> nil then
+    LTenant := RelayNormalizeTenant(AServer.StatTenant);
   SharedSchedGate.Leave(scTurn, 1);
   AServer.ReleaseInFlight;
   TurnStatShed;
-  RecordDaemonShed(AServer, AReason);
+  RecordDaemonShedTenant(kRelayStatsLocalTransport, LTenant, AReason);
   AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
     'server busy; turn shed (retryable): ' + AReason,
     RelayShedData(kRelayShedSourceLocal));

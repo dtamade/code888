@@ -37,8 +37,12 @@ origin=https://github.com/dtamade/nextPas.git
 # TestWaitGracefulDrainsBigOutput）heaptrc 0 后 FF 合流；他人 tui.canvas.view
 # 脏改动原样保留零重叠）。
 # 2026-10-08 WsAppendChunk 去 inline 跟进（602e837c，为 90906875df 的单补丁后继：
-# 去 inline 外联单源零逻辑变；分支 `fix/wsappend-noinline-20261008` 未合流 main，
-# 本行退役为历史注记，rev 回指 core main 合流点 d26799188d）。
+# core `WsAppendChunk` 违反 design-conventions inline 红线 1（Move(ASrc[1]) 喂
+# untyped + inline，常量串被折叠成单字符拷垃圾，FPC 3.3.1 实测），致全部出站
+# dial 回环 `expected 101, got 400`（core 自有 test_http_websocket_client 在 pin
+# rev 下 3/9 同征；补丁后 10/2，余 2 项为 CWD 相对路径假失败）；去 inline 外联
+# 单源零逻辑变。分支 `fix/wsappend-noinline-20261008`（单提交，父即 pin rev），
+# 下行 d26799188d 即 core main 侧同码合流点（本行退役为历史注记）。
 # 2026-10-08 跟到 core main d26799188d（WsAppendChunk 去 inline：FPC 3.3.1
 # 内联误编译致 ConnectWebSocket 握手 400，code888 test_http 8 桩失败同源；
 # core 侧 test_http_websocket_client 12/12 + test_http_websocket 48/48 全绿后

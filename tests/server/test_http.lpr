@@ -2726,18 +2726,13 @@ begin
 end;
 
 { N-T4：daemon 本地 shed 落环/键（强制 shed 路：`TurnWaitShedLocked` 经
-  `RecordDaemonShed` 记 `('local', tenant)` 统计 + `rakShed` 审计；快路拒收经
-  `TurnFastSubmitRefused` 同形落键（含非空租户）；与 link outbox 满记数同形；
-  cap 值不动）。 }
+  `RecordDaemonShed` 记 `('local', tenant)` 统计 + `rakShed` 审计；
+  与 link outbox 满记数同形；cap 值不动）。 }
 procedure TestDaemonShedRecorded;
 var
   W: TTurnWaiter;
   S0, S1: Int64;
   A0, A1: Int64;
-  LGates: TSessionGateTable;
-  LServer: TAgentServer;
-  LResp: TJsonRpcMessage;
-  LMsg: TJsonRpcMessage;
 begin
   RelayStatsReset;
   RelayAuditReset;
@@ -2753,22 +2748,59 @@ begin
   CheckEqual(S0 + 1, S1, 'daemon shed counted in local bucket');
   CheckEqual(A0 + 1, A1, 'daemon shed audited as shed kind');
   CheckEqual('route', RelayAuditHubCategory(rakShed), 'shed maps route');
-  { N-T4 快路拒收臂：非空租户经 `TurnFastSubmitRefused` 落 `('local', tenant)`。 }
+  RelayStatsReset;
+  RelayAuditReset;
+end;
+
+{ N-T4b：快路拒收臂真路径（`TurnFastSubmitRefused` 直驱：非空租户
+  经值语义快照落 `('local', tenant)` 统计 + `rakShed` 审计；门席位与在飞
+  双归还配对：调用前占一位 + 在飞 +1，调用后 Submitted 零动、在飞归零、
+  响应 -32002 retryable；租户释放前快照，teardown 仍可读，防 UAF；
+  cap 值不动）。 }
+procedure TestDaemonFastShedRecorded;
+var
+  S0, S1: Int64;
+  A0, A1: Int64;
+  T0, T1: Int64;
+  F0, F1: Integer;
+  LGates: TSessionGateTable;
+  LServer: TAgentServer;
+  LResp: TJsonRpcMessage;
+  LMsg: TJsonRpcMessage;
+  LReason: string;
+begin
+  RelayStatsReset;
+  RelayAuditReset;
   LGates := TSessionGateTable.Create;
   try
     LServer := TAgentServer.Create(GetTempDir + 'code888-shed-tn-' + IntToStr(GetTickCount64),
       nil, LGates, nil, '', nil);
     try
-      LServer.SetStatTenant('shed-tn');
+      LServer.SetStatTenant('n-t4b-tenant');
+      LServer.RetainInFlight;
+      LReason := '';
+      CheckTrue(SharedSchedGate.TryEnter(scTurn, 1, LReason) = sdRun,
+        'fast shed occupies one gate seat');
       LMsg := MakeJsonRpcRequest('10', 'code888/turn/run', '{}');
-      S0 := RelayStatsSnapshot(kRelayStatsLocalTransport, 'shed-tn').ShedDropped;
+      S0 := RelayStatsSnapshot(kRelayStatsLocalTransport, 'n-t4b-tenant').ShedDropped;
       A0 := RelayAuditSharedCountByKind(rakShed);
-      TurnFastSubmitRefused(LServer, LMsg, LResp, 'n-t4 fast refused');
-      S1 := RelayStatsSnapshot(kRelayStatsLocalTransport, 'shed-tn').ShedDropped;
+      T0 := TurnStats.Submitted;
+      F0 := LServer.InFlightCount;
+      TurnFastSubmitRefused(LServer, LMsg, LResp, 'n-t4b fast refused');
+      S1 := RelayStatsSnapshot(kRelayStatsLocalTransport, 'n-t4b-tenant').ShedDropped;
       A1 := RelayAuditSharedCountByKind(rakShed);
+      T1 := TurnStats.Submitted;
+      F1 := LServer.InFlightCount;
       CheckEqual(S0 + 1, S1, 'fast shed counted under tenant bucket');
       CheckEqual(A0 + 1, A1, 'fast shed audited as shed kind');
+      CheckTrue(RelayAuditHasKind(rakShed, kRelayStatsLocalTransport, 'n-t4b-tenant'),
+        'fast shed audit carries tenant');
+      CheckEqual(T0, T1, 'fast shed leaves Submitted unchanged');
+      CheckEqual(F0 - 1, F1, 'fast shed returns inflight');
       CheckEqual(JSONRPC_SERVER_BUSY, LResp.Error.Code, 'fast shed keeps -32002');
+      CheckTrue(Pos('retryable', LowerCase(LResp.Error.Message)) > 0,
+        'fast shed message retryable');
+      CheckEqual('n-t4b-tenant', LServer.StatTenant, 'tenant readable after release');
     finally
       LServer.Free;
     end;
@@ -4567,6 +4599,7 @@ begin
   T.Test('relay overflow surfaced (L5-⑤)', @TestRelayOverflowSurfaced);
   T.Test('relay unknown transport counted (L5-⑤)', @TestRelayUnknownTransportCounted);
   T.Test('daemon shed recorded (N-T4)', @TestDaemonShedRecorded);
+  T.Test('daemon fast shed recorded (N-T4b)', @TestDaemonFastShedRecorded);
   T.Test('relay dial headers single-source (R-S3)', @TestRelayDialHeadersSingleSource);
   T.Test('relay frame replayable table (R-S2)', @TestRelayFrameReplayableTable);
   T.Test('relay audit clip (R-P5)', @TestRelayAuditClip);
