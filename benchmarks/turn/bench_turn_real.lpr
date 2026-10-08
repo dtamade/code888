@@ -52,7 +52,8 @@ uses
   test_daemon_fixture,
   bench_mockllm;
 
-{ 进程 OS 线程数（/proc/self/status "Threads:"；非 Linux 返回 -1）。手写解析（禁 RTL） }
+{ 进程 OS 线程数（/proc/self/status "Threads:"；非 Linux 返回 -1）。手写解析（禁 RTL）。
+  有意 duplicate：bench 二进制独立编译，core `procinfo` 无线程数面，到达刀再议。 }
 function ThreadCount: Integer;
 var
   S: string;

@@ -2151,14 +2151,23 @@ begin
     （显式注入否则 CODE888_TURN_POOL_CAP = sched TurnCaps.MaxRunning；
     dispatch 短帧走 C3 scMeta 瞬时准入，提交后即 Leave；
     D2-T3 dispatch 建池经 DispatchPoolCapEffective 单源包装，值直通
-    GConnMaxWorkers，行为零变，门测锁分支）。 }
+    GConnMaxWorkers，行为零变，门测锁分支）。
+    段入口先释后建（T4 续）：同名同配复用会跨段拿到旧 SHUT 池/旧上限
+    （异上限已在表内重建；同配旧池 worker 可能仍在旧段关停链上 park，
+    新段任务进旧池即进已关/半关池——读侧永 block，C4→C5/L2 相邻段
+    挂死实证）。先释（旧条目引用清零，在飞任务由旧段 SHUT 编排已收）
+    再建：本段恒建新池，上限注入逐段生效，复用语义仅留给同段内
+    重复进入。 }
+  ServerPoolRegistry.ReleasePool('daemon:dispatch');
   Pool := ServerPoolRegistry.RegisterPool('daemon:dispatch', DispatchPoolCapEffective, plcDispatch);
+  ServerPoolRegistry.ReleasePool('daemon:turn');
   GPool := ServerPoolRegistry.RegisterPool('daemon:turn', TurnPoolCapEffective, plcTurn);
   { K74：续跑/泵池（跑「折叠已就绪」交接 + 推送面任务；不跑工具）。
     只在**已放行**时建：开关关着就不占着这批 worker 空转。关停时**最后**
     关——见 finally 段的次序注释。 }
   if GAsyncTurnEnabled then
   begin
+    ServerPoolRegistry.ReleasePool('daemon:pump');
     GAsyncPool := ServerPoolRegistry.RegisterPool('daemon:pump', GAsyncMaxWorkers, plcPump);
     GAsyncPump := TPoolPump.Create(GAsyncPool);
   end;

@@ -325,9 +325,15 @@ begin
       LSock := GLinkSock;
       LCancel := GLinkCancel;
       LActivity := GLinkActivityMs;
+      { 生效节拍与拨号读循环同源：测试缝覆盖否则走已归一化配置
+        （算子 hub.heartbeat_s 界内值原样生效；锁内直读，避开
+        缝函数重入 LinkMu）。 }
       if GLinkHeartbeatOverride > 0 then
         LBeat := GLinkHeartbeatOverride
       else
+        LBeat := GLinkCfg.HeartbeatSec;
+      if (LBeat < kRelayHeartbeatMinSec) or
+        (LBeat > kRelayHeartbeatMaxSec) then
         LBeat := kRelayHeartbeatSec;
       LT := LinkStatTransport;
       LN := LinkStatTenant;
@@ -376,17 +382,24 @@ begin
   end;
 end;
 
-{ 生效心跳节拍（测试缝覆盖；生产恒 kRelayHeartbeatSec）。 }
+{ 生效心跳节拍（测试缝覆盖；无覆盖时走已归一化配置——算子
+  hub.heartbeat_s 界内值（如 5s）原样生效，不恒为缺省 15s）。 }
 function LinkEffHeartbeatSec: Int64;
 begin
   LinkMu.Acquire;
   try
     if GLinkHeartbeatOverride > 0 then
       Exit(GLinkHeartbeatOverride);
+    { GLinkCfg 只在 Start 内归一化后写入（界内残留原样），此处读到
+      的恒为合法生效值；生产无覆盖时不再回落常量 15s。 }
+    Result := GLinkCfg.HeartbeatSec;
   finally
     LinkMu.Release;
   end;
-  Result := kRelayHeartbeatSec;
+  { Start 前零记录兜底：越界（0/负/超上限）仍走缺省 15s，与归一化同口径。 }
+  if (Result < kRelayHeartbeatMinSec) or
+    (Result > kRelayHeartbeatMaxSec) then
+    Result := kRelayHeartbeatSec;
 end;
 
 procedure RelayLinkSetHeartbeatSecForTest(AHeartbeatSec: Int64);
@@ -915,6 +928,15 @@ begin
   { 握手成功：进入 Read 循环的轮走完整退避窗（调用方分支依据）。 }
   Result := True;
   LEffHeartbeat := GLinkCfg.HeartbeatSec;
+  { 生测缝回填（H-T2b 定时器纯洁性：Start 时 seams 可能早于测试缝置位——
+    归一化只认合法测试值，后置位经此回填落地到已存配置；非法值不回填。
+    缝函数无覆盖时恒返配置值，与 LEffHeartbeat 相等，回填自为无操作——
+    生产算子 heartbeat（如 5s）永不被常量 15s 覆盖；THR/轮询/退避
+    数值零触碰）。 }
+  if (LinkEffHeartbeatSec >= kRelayHeartbeatMinSec) and
+    (LinkEffHeartbeatSec <= kRelayHeartbeatMaxSec) and
+    (LinkEffHeartbeatSec <> LEffHeartbeat) then
+    LEffHeartbeat := LinkEffHeartbeatSec;
   try
     LLastPingMs := QWord(GetTickCount64);
     LLastActivityMs := LLastPingMs;
@@ -922,7 +944,7 @@ begin
     LDataFrames := 0;
     LCloseEnded := False;
     LHasPend := False;
-    LBeatSec := LinkEffHeartbeatSec;
+    LBeatSec := LEffHeartbeat;
     LinkNoteActivity;
     SetLength(LEmpty, 0);
     while (not LinkStopped) and LSock.IsOpen do

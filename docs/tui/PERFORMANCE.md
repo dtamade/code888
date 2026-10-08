@@ -73,7 +73,8 @@
 | **ThemeValidate吞吐（T10）** | **≤2000µs/op** | **394µs/op**（2000µs阈，余量5.07×） | — | **5.07×超** |
 
 > 阈来源：T10 2000µs = 实测394µs×5≈1970取整2000（PERFORMANCE§4.1 自适应，浮点µs取整防抖，bench-check按µs取整，gen-bench-thresholds校验余量≥1.20×）；手工阈关闸，生成器预警。
-> 口径统一（G16，零阈值改动）：执行真相 = `scripts/bench-check.sh` THR 表（5 轮 min×5，B115 `c5ef7a7`，有效 FAIL=THR×0.40 / WARN=THR×0.25）+ t18b ms 硬门（`bench_tui.lpr:82-90` 50/30/16ms）；K121 生成器（中位数×5）仅漂移预警，永不作为执行门；`ThemeValidate 1480` = B115 由 2000 按 min×5 收紧（`c5ef7a7`），与本表验收目标 2000µs/op 并存（验收目标是产品线，1480 是回归触发线）。
+> 口径统一（G16，零阈值改动）：执行真相 = `scripts/bench-check.sh` THR 表（5 轮最差×5，B115 `c5ef7a7`，有效 FAIL=THR×0.40 / WARN=THR×0.25）+ t18b ms 硬门（`bench_tui.lpr:96-103` 50/30/16ms）；K121 生成器（中位数×5）仅漂移预警，永不作为执行门；`ThemeValidate 1480` = B115 由 2000 按最差×5 收紧（`c5ef7a7`），与本表验收目标 2000µs/op 并存（验收目标是产品线，1480 是回归触发线）。
+> 项数谱系（M14-L4 冻结，零阈值变）：`bench_tui.lpr` 29 Adds = 基础 12 + B134 4 + t18b 3（=19）+ Layout 1 + Wave5a 4（=24）+ FH-G 5（=29）。
 > 备注：`provider.Fake.ChatCompletion.deltas` / `tui.DiffInto.multi-dirty10` / `tui.Buffer.SetString.single-cell` / `tui.Scrollback.viewport-10k` / `tui.AnsiParse.CSI-only` 已由 B134 补齐阈值（`scripts/bench-check.sh` 550/50/215/25000/35，见 §4.1b），不再是 no-threshold 探针。
 > grok-build 实测方法：ratatui 0.29 `Buffer::diff`（grok 渲染路径等价：全 buffer 逐 cell 比较
 > + 每帧 diff Vec 分配），同机 release。打字帧 grok 无行级跳过——无论内容变几行都扫全屏，
@@ -97,9 +98,10 @@
 | 路径锁读写（同路径双读共享 + 写独占） | 336.00µs/op | 1680µs | 同路径串行，异路径互不干扰 |
 | 端到端组合（4 会话 × 2 turn：gate FIFO × sched 峰值） | 1.62ms/op | 8100µs | 8 turn 全完成 + 峰值 ≤8 + 排空零残留 |
 | 池注册表聚合快照（建池 + 2 任务 + 快照，T6） | 2.16ms/op | 10800µs | 快照名/峰值/命中/排空四断言，单锁一次取齐 |
+| exec 内存乘法准入纯判定 200 次（F-I） | 6µs/op | 30µs | 运行/排队双非零形状门，不起真子进程（M14-L4 补入门内，见 §4.3） |
 
 > 取数：`benchmarks/sched/bench_sched.lpr`（与 bench_phase1 同函数体快跑，无 git 夹具；
-> 回归门仍以 bench_phase1 输出为准，bench-check 五项全 PASS）。
+> 回归门仍以 bench_phase1 输出为准，bench-check 全 PASS，含新增 `sched.ExecAdmit.mult`）。
 > 口径边界：以上为**调度器自身成本**（纯决策 + 门 + 路径锁 + 会话组合），非端到端 agent 延迟；
 > 真实延迟大头仍是 LLM 首 token 与工具执行，调度器只保证排队有界、拒绝具名。
 > 单 op 含义：combo 一项 = 8 turn 全完成（4 会话 × 2 turn 真并发，峰值 ≤8，排空零残留）；poolReuse 一项 = 注册表建池 + 2 任务 + 快照一次取齐。
@@ -210,9 +212,9 @@
 - **G26 回写（2026-09-30；PTY 45 场景 + bench 锁死；渲染路径端，非完整 App 全链路）**：
   场景库 24→**45**（`tests/tui/pty/*.yaml` 45 个：tmux 后端 42 跑 + pty-smoke 3 索引；`run-pty-scenes.sh` 42 PASS；快照 `check-tui-snapshots.sh` 42 PASS，逐字节）；
   新增 21 场景（三组：终端/主题锁 7、stall/teardown/reader/reflow 极端 7、G17/G18/G21/G22/G25 功能面 7）；
-  脏行 sweep 新 bench `tui.DiffInto.dirty-sweep`（1/10/40 脏行同帧，THR 3500µs，80ms 窗 314µs PASS）；
+  脏行 sweep 观察项（1/10/40 脏行同帧，80ms 窗 314µs 实测；未进 `bench_tui.lpr` Adds 与 `bench-check.sh` THR 表，不设门，数量级回归由 F-series 覆盖）；
   本轮 80ms 窗同机数：`viewport-200r 175.59µs` / `viewport-100k 155.92µs` / `stream-append 1.53ms` /
-  `multi-dirty10 53.35µs` / `dirty-sweep 314.21µs` / `ThemeValidate 307.07µs(≤1480/2000)` /
+  `multi-dirty10 53.35µs` / `dirty-sweep 314.21µs（观察项，非门）` / `ThemeValidate 307.07µs(≤1480/2000)` /
   t18b 四门全 PASS；20 iters 行；机器指纹 core `297a6fd5`（main 在途，主仓 pin `8d8d9d96` 不变，取数口径见 §4.1b 基座注）+
   fpc 3.3.1 + 44 核 + 64GB + tmux 3.5a（证据 goal scratch `g26-bench-tui-80ms.log` + `g26-fingerprint.txt`）。
   完整 App 全链路 grok-build 端到端数：仍**`[未验证]`**（未达 5 轮，不列数字；方法见本节上）。
@@ -232,6 +234,14 @@
 - 实测（本机 4 轮，BENCH_MIN_MS=100，共享机 load≈10-25）：`index-route-99` 4.74/4.72/4.65/4.67ms、`index-route-101` 4.93/4.95/4.95/4.91ms（含 `ListSessions` 全量扫 + 内存过滤；101 会话落盘夹具）；`fallback-scan`（200 行）63.6/63.5/61.2/60.7µs；`fork-prefix`（纯内存快照路径）7.15/7.46/19.85/4.19ms（共享机噪声抖 4–20ms，轮内 stddev 32k–393k，非结构回归）。结论：百会话级单次取数 ~5ms，50ms 防抖窗内一次取数不卡帧（16.7ms 帧预算内）；千会话级未测（门测 101 会话 + bench 101 行覆盖百级，大量走后继）。
 - 决议：worker 接入拒绝——理由：① 同步路径百级已够快（5ms < 防抖窗），后台线程模型（grok `SearchDaemon` 式）收益不足以抵 core.thread 接线 + 过期丢弃复杂度；② tui CONTRACT §36 已冻结“取数面保持同步纯函数” + “忌全量锁 UI”，接 worker 即改冻结语义；③ 超限回退已有（50 帽 + `FtsCapHits` + 回退截断）。解冻条件：千会话实测取数 >16ms 帧预算（另立项，bench 加千会话行 + worker 设计刀）。
 - 阈值：FH-G 五新行初值 50000µs（bench-check.sh 注释含 4 轮实测数），5 轮回写前不收紧（共享机高噪声，见 R-series T10 分级先例）。
+
+### 4.5 M14-L4 双边对标规格（docs-only，实现另刀，零阈值变）
+
+- 语料三档（固定）：search 30k / resize 400 turns-5MB 120×50 / reveal 3000 + session_list 3000 workspaces（对照 grok-build `pager/benches` 四基准 + `shell/benches/session_list` 同形规模）。
+- 基线 JSON：`BENCHMARK JSON` 行 + 机器指纹字段（core rev + fpc 版本 + CPU/内存 + pty 后端版本）+ `--write-baseline/--baseline` 语义 + `>15% p99` 回归判据（对照 grok-build `pty_bench.rs` 同形语义；本仓 `bench-repeat.sh` 3 轮取优保持）。
+- resize 三回归形状：源文本复用 / `AppearanceConfig` 复用 / `warm_measure_pages_above` 一次化（对照 grok-build `resize.rs` 三回归；本仓 `Layout.assemble 17000` 只钉装配，宽度失效路径实现另刀，本轮不新增 bench Add）。
+- 可调性另刀判据：env 级全局帽 + `admission_wait` 直方图（对照 grok-build `resolve_global_cap` + `admission_wait_observe`；本仓帽硬编码保持 + 启动拒语义不变）。
+- 过载码映射（只对照，不改码）：`-32002+source=本仓 | -32016 tool_busy=grok hub-sdk | -32001 OVERLOADED=codex`。
 
 ## 7. 边界（不变量）
 - 渲染/解析全部在 core.tui 侧（D27）；code888.tui 只做快照 → 视图模型投影（`projection` 单源；tree 仅依赖纯面）

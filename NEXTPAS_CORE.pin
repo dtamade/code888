@@ -49,5 +49,15 @@ origin=https://github.com/dtamade/nextPas.git
 # 合流；本仓 test-server 改走默认 sibling 检出，隔离 worktree 补丁退役；
 # D2 门禁 Note：目标套件（sched 55/team 28/tools 241/daemon 71）已在此检出上重跑全绿后追认；
 # 本仓消费的 thread/sync/procinfo/time/text.conv/http 面相对 b1cfef3d0c 零变动）。
-rev=d26799188d5c8d1a4d355aa6bc70f9169ddd7484
+# 2026-10-08 WS 升级修复跟进（d26799188d，为 90906875df 的快进后继：
+# WsAppendChunk 去 inline（FPC 3.3.1 内联误编译损坏 WS 升级握手：
+# 单字母头名 + 0x7F 无 CRLFCRLF，服务端 400；core test_http_websocket_client
+# 12/12 + test_http_websocket 48/48 绿）；本仓 test_http 8 处 loopback
+# dial-up（6ms 即拒 + 5s 轮询耗尽）在旧 pin 下六轮一致，根因为 core 侧
+# 握手损坏，code888 侧零参数拨号被动暴露；跟进后重验）。
+# 2026-10-08 SortFlat 链接修复跟进（6deec8ca13，为 d26799188d 的快进后继：
+# SortFlat 去 inline（FPC 3.3.1 内联跨单元丢泛型实例化，merge.engine 链接
+# 报 DIFF_$$_SORT$1$ 未定义引用；WsAppendChunk 先例）；core test_git_native
+# 329/0 heaptrc OK + 本仓 test_git 40/0 链接通过；冷树全量链接恢复）。
+rev=6deec8ca137230b4731c46e27e7c7fc019ee9481
 date=2026-10-08

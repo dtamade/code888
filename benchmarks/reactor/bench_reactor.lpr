@@ -58,7 +58,8 @@ begin
   RunAgentDaemon(GHome, '127.0.0.1', GPort, '', nil, False);
 end;
 
-{ 线程数（/proc/self/status "Threads:"；非 Linux 返回 -1）。手写解析（禁 RTL） }
+{ 线程数（/proc/self/status "Threads:"；非 Linux 返回 -1）。手写解析（禁 RTL）。
+  有意 duplicate：bench 二进制独立编译，core `procinfo` 无线程数面（`nextpas.core.os.procinfo.pas` 仅 RSS/cgroup），到达刀再议。 }
 function ThreadCount: Integer;
 var
   S: string;

@@ -358,9 +358,10 @@ begin
   Result := True;
 end;
 
-{ UI 线程炸弹封口（外来字节先限维再解码；三仓一致：codex 2048/6000 边、
-    grok 2000 边 + 2.4M 像素区）：边 ≤ 4096（4K 截图可用）且面积 ≤ 16M 像素。
-    由 core PngDecodeRgbaWithLimits 单源执行，本单元只定策略值。 }
+{ UI 线程炸弹封口（外来字节限维：主解码成功分支本地验维拒收，失败分支
+  走 core 限参解码；三仓一致：codex 2048/6000 边、grok 2000 边 + 2.4M
+  像素区）：边 ≤ 4096（4K 截图可用）且面积 ≤ 16M 像素。
+  策略值由本单元定，限参执行由 core PngDecodeRgbaWithLimits 单源承接。 }
 const
   kTuiPngMaxSide = 4096;
   kTuiPngMaxPixels: Int64 = 16777216;
@@ -388,6 +389,12 @@ begin
     LRgba := ImageDecode(APng, LInfo);
     LW := LInfo.Width;
     LH := LInfo.Height;
+    { 炸弹封口（主解码成功分支亦执行：core 默认帽 16384 宽于策略 4096，
+      不检即放行 4097..16383，“边 ≤ 4096 可用”落空；面积同检。
+      拒绝面：ACols/ARows 已清零，Result 仍 False，直接退出）。 }
+    if (LW > kTuiPngMaxSide) or (LH > kTuiPngMaxSide) or
+      (Int64(LW) * Int64(LH) > kTuiPngMaxPixels) then
+      Exit;
   except
     { 第二实现已删除：同函数 core 限参形态承接炸弹封口（与旧兜底同帽）；
       抛错（含 CRC 不容忍——旧兜底曾放行坏 CRC，现 fail-closed 收紧）→
