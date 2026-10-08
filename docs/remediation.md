@@ -146,7 +146,7 @@
 ## 附录 F-A 不确定项（标 `[未验证]`，不得当事实）
 
 - 全量 `make test` 本轮未重跑 `[未验证]`（待收尾 load 回落后；`test_http`/`test_agent`/`test_daemon` 单套件已绿，见 `{SCRATCH}`）。
-- 执行环境注记（2026-10-08 实证）：`NEXTPAS_CORE.pin` rev（`90906875df`）的 core 侧 `WsAppendChunk` inline 缺陷导致全部出站 dial 回环红（`expected 101, got 400`；core 自有 `test_http_websocket_client` 在同 rev 下 3 passed / 9 failed 同征）。验证时经只读 detached worktree（`core-pin-9090687-wsfix`，rev `602e837c` = pin + 去 inline 单补丁，零逻辑变）编译运行，`test_http` 两轮 70 passed / 0 failed / 6 skipped。core 主仓仍待反哺合流（其 main 有他人未提交改动，按 AGENTS.md#7 未动；本仓 `NEXTPAS_CORE.pin` 未改）。
+- 执行环境注记（2026-10-08 实证）：旧 pin rev（`90906875df`）的 core 侧 `WsAppendChunk` inline 缺陷导致全部出站 dial 回环红（`expected 101, got 400`；core 自有 `test_http_websocket_client` 在同 rev 下 3 passed / 9 failed 同征）。`NEXTPAS_CORE.pin` 已跟进至 `602e837c`（= 旧 pin + 去 inline 单补丁，零逻辑变；分支 `fix/wsappend-noinline-20261008`，单提交父即旧 pin），只读 detached worktree（`core-pin-9090687-wsfix`）编译运行，`test_http` 两轮 70 passed / 0 failed / 6 skipped（后经 `make test-server` 两轮全套件复验一致）。core 主仓仍待反哺合流（其 main 有他人未提交改动，按 AGENTS.md#7 未动；合流后另起 pin 行回指 main 合流点）。
 - T-F2 取 A 落定（B 回退未启用；A-F2 命名以 `A-` 前缀与 T-Fwin/cost/funk 消歧体系一致）。
 - `daemon.pas` 锁改名备选是否执行 `[未验证]`（本章按注释限定立项，改名需全引用同改时另起小刀）。
 - codex MASQUE metrics 全貌、opencode/grok 数值表 `[未验证]`（未通读，不引为证据；本章不依赖）。
