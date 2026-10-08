@@ -960,6 +960,38 @@ begin
   end;
 end;
 
+{ R-G10/R-T3：未绑定会话的 Deduct 必须 fail-closed（与 SetBudgetLimits 同形：
+  ECore + 'requires BindSession first'），禁止静默返回 False。
+  BindSession(nil) 为静默解绑通道（teardown），其后 Deduct 同样拒绝。 }
+procedure TestBudgetDeductNilFails;
+var
+  B: TRuntimeBudget;
+  Raised: Boolean;
+begin
+  B := TRuntimeBudget.Create;
+  try
+    Raised := False;
+    try
+      B.Deduct(10, 1);
+    except
+      on E: ECore do
+        Raised := Pos('Deduct requires BindSession first', E.Message) > 0;
+    end;
+    CheckTrue(Raised, 'unbound deduct raises');
+    B.BindSession(nil);
+    Raised := False;
+    try
+      B.Deduct(10, 1);
+    except
+      on E: ECore do
+        Raised := Pos('Deduct requires BindSession first', E.Message) > 0;
+    end;
+    CheckTrue(Raised, 'nil-bound deduct raises');
+  finally
+    B.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('steer');
   T.Test('box fifo order', @TestBoxOrder);
@@ -978,6 +1010,7 @@ begin
   T.Test('E sandbox default opportunistic', @TestSandboxDefaultOpportunistic);
   T.Test('E engine oom protection once', @TestEngineOomProtectionOnce);
   T.Test('E quota overlay via BuildExecCtx', @TestQuotaOverlayViaBuildExecCtx);
+  T.Test('budget deduct nil fails closed (R-G10)', @TestBudgetDeductNilFails);
   if not T.Run then
     Halt(1);
 end.

@@ -195,7 +195,7 @@ var
 begin
   Result := False;
   if FSession = nil then
-    Exit;
+    raise ECore.Create('Deduct requires BindSession first');
   try
     FSession.BudgetDeduct(ATokens, ATools);
   except
