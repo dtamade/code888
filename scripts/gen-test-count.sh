@@ -18,13 +18,19 @@ bad() { printf 'FAIL: %s\n' "$*"; fail=1; }
 [ -f "$MK" ] || { bad "Makefile missing: $MK"; echo "gen-test-count: FAILED"; exit 1; }
 [ -d "$ROOT/tests" ] || { bad "tests dir missing"; echo "gen-test-count: FAILED"; exit 1; }
 
-# 1. 轻门目标：`^test:` 行中 test-* 词（ guards 不计）
-light=$(sed -n 's/^test:[[:space:]]*//p' "$MK" | tr ' ' '\n' | grep '^test-' | tr '\n' ' ')
+# 1. 轻门目标：`^test:` 行中 test-* 词（ guards 不计）。
+#    若该行用变量拼接（TEST_SELECTED + TEST_ONLY 过滤），则解析 TEST_ALL 定义行，
+#    保持“默认全量”口径与直接写法一致。
+testline_targets=$(sed -n 's/^test:[[:space:]]*//p' "$MK")
+case "$testline_targets" in *'$('*)
+  testline_targets=$(sed -n 's/^TEST_ALL[[:space:]]*[^=]*=[[:space:]]*//p' "$MK")
+esac
+light=$(printf '%s' "$testline_targets" | tr ' ' '\n' | grep '^test-' | tr '\n' ' ')
 light_n=$(printf '%s' "$light" | tr ' ' '\n' | grep -c '^test-')
 [ "$light_n" -gt 0 ] || bad "no light test-* targets in ^test: line"
 
-# 2. 轻门不得含重型（bench/smoke/e2e 系）
-testline=$(sed -n 's/^test:.*//p' "$MK"; sed -n '/^test:/p' "$MK")
+# 2. 轻门不得含重型（bench/smoke/e2e 系；按与第 1 步同口径解析）
+testline=$(printf '%s' "$testline_targets")
 case "$testline" in
   *bench-check*|*smoke-tui*|*smoke*|*check-idle*|*check-server*|*e2e*|*stress-setmeta*|*check-cancel-feeder*|*cancel-feeder*) bad "light ^test: must not contain bench/smoke/e2e/stress/cancel-feeder" ;;
 esac
