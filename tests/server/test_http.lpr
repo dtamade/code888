@@ -4316,6 +4316,110 @@ begin
   end;
 end;
 
+{ H-T2d：生产算子心跳不被常量覆盖（无测试缝 + 配置 HeartbeatSec=2 →
+  2s 节拍驱逐；旧缝函数无覆盖恒返 15s，看守与读循环双双走 15s，
+  驱逐期限 beat×4=60s，本轮 12s 窗内无 reap；修后期限 2×4=8s，
+  首个见闲超 8s 的 5s 看守切片（约 10s 刻）即拆环，必见 attempts
+  推进 + rakReconnect；Stop 复位缝）。 }
+procedure TestRelayLinkConfigHeartbeatHonored;
+var
+  LHolder: TL5TcpHolder;
+  LArgs: PL5TcpServeArgs;
+  LThread: TPlatformThreadHandle;
+  LDummy: Pointer;
+  LWait, LPort: Integer;
+  LCfg: TRelayLinkConfig;
+  A0, D0, A1, D1: Int64;
+begin
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+  RelayLinkSetHeartbeatSecForTest(0);
+  New(LArgs);
+  LArgs^.IServ := nil;
+  LArgs^.GotAuth := '';
+  LArgs^.GotTenant := '';
+  LArgs^.LanHost := '';
+  LHolder := TL5TcpHolder.Create(LArgs);
+  try
+    LArgs^.IServ := LHolder.IServ;
+    if platform_thread_create(LThread, @L5TcpListenProc, LArgs) <> 0 then
+    begin
+      Dispose(LArgs);
+      LArgs := nil;
+      CheckTrue(False, 'cfgbeat stub thread starts');
+      LHolder.Free;
+      Exit;
+    end;
+    LArgs := nil;
+    LWait := 0;
+    while (not LHolder.IServ.IsRunning) and (LWait < 200) do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(5));
+      Inc(LWait);
+    end;
+    CheckTrue(LHolder.IServ.IsRunning, 'cfgbeat stub up');
+    if not LHolder.IServ.IsRunning then
+    begin
+      LHolder.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      LHolder.Free;
+      Exit;
+    end;
+    LPort := 0;
+    try
+      LPort := LHolder.IServ.LocalAddr.Port;
+    except
+      on E: TObject do
+        ;
+    end;
+    CheckTrue(LPort <> 0, 'cfgbeat port bound');
+    if LPort = 0 then
+    begin
+      LHolder.IServ.Shutdown;
+      platform_thread_join(LThread, LDummy);
+      LHolder.Free;
+      Exit;
+    end;
+    LCfg.HubUrl := 'ws://127.0.0.1:' + IntToStr(LPort) + '/ws';
+    LCfg.Ticket := '';
+    LCfg.Tenant := 'h-t2-cfgbeat';
+    LCfg.Transport := 'tcp';
+    LCfg.HeartbeatSec := 2;
+    RelayLinkStart(LCfg);
+    try
+      LWait := 0;
+      repeat
+        RelayLinkStats(A0, D0);
+        if D0 >= 1 then
+          Break;
+        TSleep.ForDuration(TDuration.FromMilliseconds(100));
+        Inc(LWait);
+      until LWait > 100;
+      CheckTrue(D0 >= 1, 'cfgbeat: dialed while up');
+      LWait := 0;
+      repeat
+        RelayLinkStats(A1, D1);
+        if A1 > A0 then
+          Break;
+        TSleep.ForDuration(TDuration.FromMilliseconds(500));
+        Inc(LWait);
+      until LWait > 24;
+      CheckTrue(A1 > A0, 'cfgbeat: config 2s heartbeat reaps inside 12s window (clobbered 15s would not)');
+      CheckTrue(RelayAuditSharedCountByKind(rakReconnect) >= 1, 'cfgbeat: reap audited');
+      CheckTrue(RelayLinkRunning, 'cfgbeat: stays running after reap');
+    finally
+      RelayLinkStop;
+    end;
+    CheckTrue(not RelayLinkRunning, 'cfgbeat: bounded stop');
+    LHolder.IServ.Shutdown;
+    platform_thread_join(LThread, LDummy);
+    LHolder.Free;
+  finally
+    RelayLinkStop;
+  end;
+end;
+
 { H-T5c：verdict 直驱缝（伪帧直驱，不真拨：鉴权拒记 route 不复位，
   网络错记 reconnect，正常关记 disconnect；接受 + 健康达标即闩）。 }
 procedure TestRelayLinkFirstVerdictWiring;
@@ -4429,6 +4533,7 @@ begin
   T.Test('relay link enqueue gate (H-T3d)', @TestRelayLinkEnqueueGate);
   T.Test('relay link drain ack (H-T3e)', @TestRelayLinkDrainAck);
   T.Test('relay link liveness reap (H-T2b)', @TestRelayLinkLivenessReap);
+  T.Test('relay link config heartbeat honored (H-T2d)', @TestRelayLinkConfigHeartbeatHonored);
   T.Test('relay link first verdict wiring (H-T5c)', @TestRelayLinkFirstVerdictWiring);
   T.Test('relay auth audit kind (H-T5b)', @TestRelayAuthAuditKind);
   T.Test('reentry hub dual-end (gated 1)', @TestReentryHubDualEnd);

@@ -14,11 +14,20 @@
     PoolStarted — 池已启动的 worker 数（= 实际并发上界）
     LatencyMaxMs— 单 turn 最长耗时
 
-  实测结论（本机 44 核，2026-09-27）：D37 的 kSchedGlobalMaxRunning=16 在
-  turn 路径上**不生效**——N=64/128/256 全部被准入，挡住的恒为 0。真正的并发
-  上界是 turn 池 worker 数：生产默认（ThreadPool(0)）实测稳定在 64；N>64 开始
+  实测结论（本机 44 核，2026-09-27；M14-L4 冻结口径）：现行生效护栏为
+  `CODE888_TURN_POOL_CAP=8`（`src/code888.version.pas:271`，daemon 经
+  `TurnPoolCapEffective` 注入；`D37_GLOBAL_CAP=16` 仅名义对照值，非生效值）。
+  历史注脚：生产默认（ThreadPool(0)）自适应期实测稳定在 64；N>64 开始
   排队，墙钟 ≈ ceil(N/64) × 单 turn 耗时（N=256 → 1332ms ≈ 4×300ms），
-  吞吐饱和在约 190 turn/s。
+  吞吐饱和在约 190 turn/s。44 核归一公式：墙钟 ≈ ceil(N/44) × 单 turn
+  耗时（N=64→670ms、128→1005ms、256→1865ms，饱和约 137 turn/s，见
+  L4-20261002）。高负载单样本仅记录：N=64 fake 300ms → 墙钟 2417ms、
+  PoolStarted 峰值 13、吞吐 26 turn/s（见 L4-20261005，不设新门）。
+
+  计时窗语义：三口径快体均为夹具窗外建一次、窗内只测本体（与 codex
+  `with_inputs` 同形）；例外 `turn.Gate.acquire-release` 的
+  `TSessionGateTable.Create` 在窗内，200 次往返均摊为有意纯开销本体；
+  `bench_turn_real` 两快体为纯读数无夹具。
 
   判读：看**实测** PoolStarted 峰值（真实并发上界）而非任何预设常量。
         发起数超过它 ⇒ 超出部分排队，异步 turn 能直接省掉这部分墙钟；

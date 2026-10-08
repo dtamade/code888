@@ -271,7 +271,8 @@ begin
 end;
 
 { ── D 章 T6：team 池三指标（真成员跑空：Started/排空/Pending 峰值；
-  排空残留即 raise，回归可感知；echo 零睡，快迭代） ── }
+  排空残留即 raise，回归可感知；echo 零睡，快迭代） ──
+  注：`sched.Team.pool-stats` 有意 `no-threshold`（窗内建 team 快迭代，回归门以 poolReuse 为准）。 }
 procedure BenchTeamPoolStats(const ACtx: IBenchContext);
 var
   H: TFakeSubHost;

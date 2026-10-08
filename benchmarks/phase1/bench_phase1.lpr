@@ -793,9 +793,33 @@ begin
   ACtx.SetBytes(8 * 16);
 end;
 
+{ ── F-I exec 乘法准入（与 bench_sched 同函数体；回归门以本文件为准） ──
+  O(1) 除法形纯判定 200 次，只钉判定成本与形状，不起真子进程。 }
+procedure BenchSchedExecAdmit(const ACtx: IBenchContext);
+var
+  I, Running, Queued: Integer;
+  D: TSchedDecision;
+begin
+  Running := 0;
+  Queued := 0;
+  for I := 1 to 200 do
+  begin
+    D := SchedExecAdmit(4, 16, Running, Queued, 512, Int64(8) * 1024 * 1024 * 1024);
+    if D = sdRun then
+      Inc(Running)
+    else
+      Inc(Queued);
+  end;
+  if (Running <= 0) or (Queued <= 0) then
+    raise Exception.Create('sched bench: exec admit must run some and queue some');
+  BenchBlackBoxInt64(Running * 1000 + Queued);
+  ACtx.SetBytes(200 * 8);
+end;
+
 { ── T6 poolReuse（注册表聚合快照读数开销；快体） ──
   与 bench_sched 同函数体（快跑采样用 bench_sched；回归门以本文件为准）。
-  建池 + 2 任务 + 快照一次取齐；功能门：快照名/峰值/命中/排空四断言。 }
+  建池 + 2 任务 + 快照一次取齐；功能门：快照名/峰值/命中/排空四断言。
+  注：`sched.Team.pool-stats` 有意 `no-threshold`（窗内建 team 快迭代，回归门以 poolReuse 为准）。 }
 procedure PoolReuseNopProc(AData: Pointer);
 begin
 end;
@@ -880,6 +904,7 @@ begin
       .Add('tools.Glob.10k-files', @BenchGlob10k)
       .Add('tools.JoinLines.10k', @BenchJoinLines10k)
       .Add('sched.Decide.50-agents', @BenchSchedDecide50)
+      .Add('sched.ExecAdmit.mult', @BenchSchedExecAdmit)
       .Add('sched.Gate.fast-path', @BenchSchedGateFast)
       .Add('sched.Gate.burst-50', @BenchSchedGateBurst50)
       .Add('sched.Flock.read-write', @BenchFlockReadWrite)

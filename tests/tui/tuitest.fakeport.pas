@@ -59,6 +59,9 @@ type
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
     function PollConfirm(out ATool, AReason: string): Boolean;
     procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
+    { F-F：always 批准应答（批准 + Always 置位语义；桩面记一笔批准，
+      与 TRuntimeBridge.AnswerConfirmAlways 同形，旧 IRuntimePort 组合口径） }
+    procedure AnswerConfirmAlways;
     function ListRecent: TSessionMetaArray;
     function ListDir(const ABase: string): TDirEntryArray;
     function ListDirFailed: Boolean;
@@ -159,6 +162,17 @@ begin
   AnswerCalls[System.Length(AnswerCalls) - 1] := AApproved;
   System.SetLength(AnswerFeedbacks, System.Length(AnswerFeedbacks) + 1);
   AnswerFeedbacks[System.Length(AnswerFeedbacks) - 1] := AFeedback;
+  FakeConfirmPending := False;
+end;
+
+procedure TFakeRuntimePort.AnswerConfirmAlways;
+begin
+  { F-F 桩语义：记一笔批准（与 AnswerConfirm(True,'') 同出口，B69 批准
+    清空 feedback 规则保持），待决清零 }
+  System.SetLength(AnswerCalls, System.Length(AnswerCalls) + 1);
+  AnswerCalls[System.Length(AnswerCalls) - 1] := True;
+  System.SetLength(AnswerFeedbacks, System.Length(AnswerFeedbacks) + 1);
+  AnswerFeedbacks[System.Length(AnswerFeedbacks) - 1] := '';
   FakeConfirmPending := False;
 end;
 

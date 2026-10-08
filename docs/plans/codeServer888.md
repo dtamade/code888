@@ -148,6 +148,8 @@ flowchart LR
 
 L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-20261002.md`）：本机 44 核 bench-check 全绿（`BENCH_REPEAT=3` 取最优，基线=THR/5）；三口径实测：turn 吞吐（C8.1：`ceil(N/44)×单turn`，fake 300ms 下 N=256→1865ms，饱和约 137 turn/s）/ reactor 三事（F2：frames 恒等请求数、perWake=1、pumpPartial=0/watchPeak=0，三事跟得上不拆）/ TUI 帧成本（bench_tui 19 项 + t18b ms 硬门）。grok-build 侧无同机可跑二进制，本次为单边基线报告（同数据/预热/多轮/固定优化/CPU/环境六要素留痕），非双边胜负结论；`bench_turn_real` 为三口径外补充（H1+SSE 真实端点），FAST 快体绿不替代 `bench_turn` 波形结论。
 
+L4 双边见证（首份 2026-10-08，见 `docs/plans/verify/codeserver888-l4-bilateral-20261008.md`）：同机 + 同六要素 + 双边 rev pin + `CARGO_TARGET_DIR` 外置构建（对照仓零改动）+ 全链路未比诚实行；只补数，不判胜负，不设新门，阈值零改。
+
 三仓对照（借布局不抄 API）：借 codex 出站穿透 + 双循环读写分离，借 opencode 同仓 server+cli 与调用点配额，借 grok-build leader 独立进程 + 三级准入 + 具名 shed；拒 P2P 直连（NAT 复杂度）、多 hub（真相分裂与审计分散）、入站监听（扩大攻击面）。对照仓实现细节见 `reference-codebases.md`，本期不新增 hub 专项实证行。
 
 ## §9 验收
