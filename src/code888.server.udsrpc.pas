@@ -22,7 +22,8 @@ unit code888.server.udsrpc;
 interface
 
 uses
-  nextpas.core.base;
+  nextpas.core.base,
+  nextpas.core.net.intf;
 
 type
   TUdsRpcResult = record
@@ -63,12 +64,21 @@ function UdsStateSnapshot(const ASockPath, AToken, ASessionId: string): TUdsRpcR
   长读限时见 kUdsTurnReadTimeoutMs，写限时与短命令同值）。 }
 function UdsAnalyzeTurn(const ASockPath, AToken, ASessionId, AText: string): TUdsRpcResult;
 
+{ 帧事务单源（M14-L5-② T-X2：`server.tcprpc` 复用，不复制帧逻辑）。
+  按需 auth（空 token 跳过；auth 错即停保帧对齐）+ 发请求收终态；
+  True = 收到终态响应，False = 无响应/坏帧/EOF/读写错。 }
+function UdsTransact(AConn: ITcpStream; const AToken, AReqJson: string;
+  out AResp: string): Boolean;
+{ 终态分类填结果（True = 拿到 result；False = 远端 error/坏帧，码与文案已填）。 }
+procedure UdsFillResult(const AResp: string; var R: TUdsRpcResult);
+{ 连接 finally 关（nil 安全）。 }
+procedure UdsClose(AConn: ITcpStream);
+
 implementation
 
 uses
   nextpas.core.errors,
   nextpas.core.net,
-  nextpas.core.net.intf,
   nextpas.core.net.sync,
   nextpas.core.text.conv,
   nextpas.core.time,

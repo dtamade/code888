@@ -38,6 +38,7 @@ uses
   code888.server.gate,
   code888.server.client,
   code888.server.udsrpc,
+  code888.server.tcprpc,
   code888.server.superset,
   code888.tui.udssnap,
   code888.tui.theme,
@@ -1325,6 +1326,89 @@ begin
   ClientSend(C, '{"jsonrpc":"2.0","id":9,"method":"code888/control/shutdown"}');
   ClientClose(C);
   CheckTrue(Ctl.WaitAllTimeout(10000000000), 'lan resume loop drained');
+  Ctl := nil;
+end;
+
+{ M14-L5-② T-X2：生产 TCP 拨号三态（server.tcprpc 薄拨号 + udsrpc 帧事务
+  单源复用）：真 listener + 真 ServeAcceptLoop，对端经产品 TcpStateList /
+  TcpStateSnapshot / TcpRpcCall 直拨（非门测 TClient 裸帧），断言
+  reachable-ok / refused-explicit / hard-error 三态；显式远端永不回退本地
+  （回退即把远端真相吞成本地假象，与 UDS 缺席回退语义不同）。 }
+procedure TestTcpChannelStateListViaProductDial;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  C: TClient;
+  L: ITcpListener;
+  Home: string;
+  Res: TUdsRpcResult;
+begin
+  Home := '/tmp/code888-tcpchan-li-' + IntToStr(GetTickCount64);
+  L := TcpListen('127.0.0.1', 0);
+  New(Cfg);
+  Cfg^.Listener := L;
+  Cfg^.Home := Home;
+  Ctl := CreateThreadPool(1);
+  Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+  Res := TcpStateList('127.0.0.1', L.LocalAddr.Port, '');
+  CheckTrue(Res.Reached, 'tcp product dial reaches listener');
+  CheckTrue(Res.Ok, 'tcp product dial list ok: ' + Res.ErrorMessage);
+  PoolClientOpen(C, L);
+  ClientSend(C, '{"jsonrpc":"2.0","id":9,"method":"code888/control/shutdown"}');
+  ClientClose(C);
+  CheckTrue(Ctl.WaitAllTimeout(10000000000), 'tcp product dial loop drained');
+  Ctl := nil;
+end;
+
+procedure TestTcpChannelRefusedIsExplicit;
+var
+  L: ITcpListener;
+  ClosedPort: UInt16;
+  Res: TUdsRpcResult;
+begin
+  { 占后即关：该端口确定无监听，后续直拨须显式不可达（调用方报错，
+    永不回退本地）。 }
+  L := TcpListen('127.0.0.1', 0);
+  ClosedPort := L.LocalAddr.Port;
+  L := nil;
+  Res := TcpStateList('127.0.0.1', ClosedPort, '');
+  CheckTrue(not Res.Reached, 'tcp refused dial is explicit unreachable');
+end;
+
+procedure TestTcpChannelSnapshotViaProductDial;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  C: TClient;
+  D: TJsonRpcDecodeResult;
+  L: ITcpListener;
+  Home, R: string;
+  Res: TUdsRpcResult;
+begin
+  Home := '/tmp/code888-tcpchan-sn-' + IntToStr(GetTickCount64);
+  L := TcpListen('127.0.0.1', 0);
+  New(Cfg);
+  Cfg^.Listener := L;
+  Cfg^.Home := Home;
+  Ctl := CreateThreadPool(1);
+  Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+  PoolClientOpen(C, L);
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"lan-tcp-snap","root":"/tmp"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'tcp snapshot session created');
+  ClientClose(C);
+  Res := TcpStateSnapshot('127.0.0.1', L.LocalAddr.Port, '', 'lan-tcp-snap');
+  CheckTrue(Res.Reached, 'tcp product snapshot reaches listener');
+  CheckTrue(Res.Ok, 'tcp product snapshot ok: ' + Res.ErrorMessage);
+  { 硬错分类：未知会话经产品路径回 -32602（与 UDS 同口径，不回退）。 }
+  Res := TcpStateSnapshot('127.0.0.1', L.LocalAddr.Port, '', 'lan-tcp-nope');
+  CheckTrue(Res.Reached, 'tcp unknown session still reaches');
+  CheckTrue(not Res.Ok, 'tcp unknown session is hard error');
+  CheckEqual(JSONRPC_INVALID_PARAMS, Res.ErrorCode, 'tcp unknown session code -32602');
+  PoolClientOpen(C, L);
+  ClientSend(C, '{"jsonrpc":"2.0","id":9,"method":"code888/control/shutdown"}');
+  ClientClose(C);
+  CheckTrue(Ctl.WaitAllTimeout(10000000000), 'tcp snapshot loop drained');
   Ctl := nil;
 end;
 
@@ -4821,6 +4905,9 @@ begin
   T.Test('lan bind queue accumulates (M14-L5-2 S1)', @TestTcpBindQueueAccumulates);
   T.Test('lan bind approval race first wins (M14-L5-2 S2)', @TestTcpBindApprovalRaceFirstWins);
   T.Test('lan bind reconnect zero replay (M14-L5-2 S3)', @TestTcpBindResumeZeroReplay);
+  T.Test('tcp channel state list via product dial (M14-L5-2 T-X2)', @TestTcpChannelStateListViaProductDial);
+  T.Test('tcp channel refused is explicit (M14-L5-2 T-X2)', @TestTcpChannelRefusedIsExplicit);
+  T.Test('tcp channel snapshot via product dial (M14-L5-2 T-X2)', @TestTcpChannelSnapshotViaProductDial);
   T.Test('uds control + shutdown', @TestDaemonUdsControl);
   T.Test('L2 uds channel state list + status (codeServer888 L2)', @TestL2UdsChannelStateList);
   T.Test('L2-2 uds channel session export (codeServer888 L2)', @TestL22UdsChannelSessionExport);

@@ -16,7 +16,9 @@ uses
 function CliResume(const SessId: string): Integer;
 function CliContinue: Integer;
 function CliSessionId(const SessId: string): Integer;
-function CliSessionList(const Fmt: string): Integer;
+{ M14-L5-② T-X2：session list 短命令（ARest 只收 --addr/--port 远端；
+  缺席即本地态旧语义；显式远端走 server.tcprpc，不回退本地）。 }
+function CliSessionList(const ARest: array of string; const Fmt: string): Integer;
 { L2-3：session state 快照（--session 必需；Fmt=plain|json；缺席 1/损坏 2；
   RPC 优先本地兜底，与 CliSessionList/CliExport 同语义）。 }
 function CliSessionState(const ARest: array of string; const Fmt: string): Integer;
@@ -42,6 +44,7 @@ uses
   code888.cli.format,
   code888.server.discover,
   code888.server.udsrpc,
+  code888.server.tcprpc,
   code888.server.superset,
   code888.cli.support;
 
@@ -162,18 +165,56 @@ begin
   end;
 end;
 
-function CliSessionList(const Fmt: string): Integer;
+function CliSessionList(const ARest: array of string; const Fmt: string): Integer;
 var
   Home, WKey: string;
   List: TSessionMetaArray;
   { L2：RPC 优先、本地兜底（daemon 缺席/不可达 → 本地直读；连上后硬错不回退）。
     daemon 列表口径（S16 既有）：本连接内存活会话（superset 行），非工作区
-    磁盘全集——跨连接新连列表可为空（L3 双端闭环题，不在本刀改 daemon）。 }
+    磁盘全集——跨连接新连列表可为空（L3 双端闭环题，不在本刀改 daemon）。
+    M14-L5-② T-X2：显式远端（--addr/--port）走 server.tcprpc，不可达即
+    明确退出 2 + doctor 指引，永不回退本地（回退即把远端真相吞成本地假象）。 }
   Sock, Tok, Txt, Err: string;
+  TcpAddr: string;
+  TcpPort: UInt16;
+  HasTcp: Boolean;
   Res: TUdsRpcResult;
   Rendered: Boolean;
 begin
   Home := Code888Home;
+  if not ParseTcpEndpointOptions(ARest, TcpAddr, TcpPort, HasTcp, Err) then
+  begin
+    WriteLn(StdErr, 'error: session list: ', Err);
+    Exit(1);
+  end;
+  if HasTcp then
+  begin
+    Tok := UdsLocalToken(Home);
+    Res := TcpStateList(TcpAddr, TcpPort, Tok);
+    if not Res.Reached then
+    begin
+      WriteLn(StdErr, 'error: session list: tcp ', TcpAddr, ':', TcpPort,
+        ' unreachable (run `code888 doctor` and check `lan tcp probe`)');
+      Exit(2);
+    end;
+    if not Res.Ok then
+    begin
+      WriteLn(StdErr, 'error: session list: daemon: ', Res.ErrorMessage,
+        ' (code ', Res.ErrorCode, ')');
+      Exit(2);
+    end;
+    if Fmt = 'json' then
+      Rendered := DaemonListToJSON(Res.ResultJson, Txt, Err)
+    else
+      Rendered := DaemonListToPlain(Res.ResultJson, Txt, Err);
+    if not Rendered then
+    begin
+      WriteLn(StdErr, 'error: session list: daemon: ', Err);
+      Exit(2);
+    end;
+    WriteLn(Txt);
+    Exit(0);
+  end;
   Sock := DiscoverDefaultSockPath(Home);
   if Sock <> '' then
   begin
@@ -403,13 +444,44 @@ end;
 function CliSessionState(const ARest: array of string; const Fmt: string): Integer;
 var
   SessId, Err, Sock, Tok, Txt: string;
+  TcpAddr: string;
+  TcpPort: UInt16;
+  HasTcp: Boolean;
   Res: TUdsRpcResult;
   Sess: TSession;
 begin
-  if not ParseStateOptions(ARest, SessId, Err) then
+  if not ParseStateOptionsTcp(ARest, SessId, TcpAddr, TcpPort, HasTcp, Err) then
   begin
     WriteLn(StdErr, 'error: session state: ', Err);
     Exit(1);
+  end;
+  if HasTcp then
+  begin
+    Tok := UdsLocalToken(Code888Home);
+    Res := TcpStateSnapshot(TcpAddr, TcpPort, Tok, SessId);
+    if not Res.Reached then
+    begin
+      WriteLn(StdErr, 'error: session state: tcp ', TcpAddr, ':', TcpPort,
+        ' unreachable (run `code888 doctor` and check `lan tcp probe`)');
+      Exit(2);
+    end;
+    if not Res.Ok then
+    begin
+      WriteLn(StdErr, 'error: session state: daemon: ', Res.ErrorMessage);
+      Exit(StateErrToExit(Res.ErrorMessage));
+    end;
+    if Fmt = 'json' then
+      WriteLn('{"snapshot":', Res.ResultJson, ',"source":"daemon-tcp"}')
+    else
+    begin
+      if not DaemonSnapshotToPlain(Res.ResultJson, SessId, Txt, Err) then
+      begin
+        WriteLn(StdErr, 'error: session state: daemon: ', Err);
+        Exit(2);
+      end;
+      WriteLn(Txt);
+    end;
+    Exit(0);
   end;
   Sock := DiscoverDefaultSockPath(Code888Home);
   if Sock <> '' then

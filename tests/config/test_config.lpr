@@ -1245,14 +1245,17 @@ begin
 end;
 
 { === C2/C16 补齐：allowlist 三例（谓词 + 丢弃计数 + 非 allow 不生效） ===
-  门测 hermetic（双方有效代码保留：清场 8 个 CODE888_TEST_* 透传开关 +
-  增量断言 Base+1，make/binary 双环境皆稳定）。 }
+  门测 hermetic（双方有效代码保留：清场 9 个 CODE888_TEST_* 透传开关 +
+  增量断言 Base+1，make/binary 双环境皆稳定；
+  M14-L5-② T-X6：Makefile:267 export 9 键全列（含 CODE888_TEST_CROSS_HOST_TOKEN），
+  blanket CODE888_ 快照环已中和全前缀，KTestExports 显式列与 Makefile 同源）。 }
 procedure TestEnvAllowlist;
 const
-  KTestExports: array[0..7] of string = ('CODE888_TEST_HUB_URL',
+  KTestExports: array[0..8] of string = ('CODE888_TEST_HUB_URL',
     'CODE888_TEST_CROSS_HOST', 'CODE888_TEST_QUIC_FACADE',
     'CODE888_TEST_CHAOS', 'CODE888_TEST_TENANT_SCALE',
-    'CODE888_TEST_AUDIT_DB', 'CODE888_TEST_SLOW', 'CODE888_TEST_LAN_IP');
+    'CODE888_TEST_AUDIT_DB', 'CODE888_TEST_SLOW', 'CODE888_TEST_LAN_IP',
+    'CODE888_TEST_CROSS_HOST_TOKEN');
 var
   P: string;
   C, C0: TConfig;
@@ -1262,7 +1265,7 @@ var
   N: string;
   V: string;
   D0: Integer;
-  LSaved: array[0..7] of string;
+  LSaved: array[0..8] of string;
 begin
   for I := Low(KTestExports) to High(KTestExports) do
   begin
@@ -1278,7 +1281,7 @@ begin
   CheckFalse(EnvOverlayAllowed('evil.key'), 'unknown dropped');
   CheckFalse(EnvOverlayAllowed(''), 'empty dropped');
   { C2/C16 排序 hermetic（FH，Q-T6 基线在其内层保留）：LoadFromEnv 读全进程
-    CODE888_*（`Makefile:267` export 八变量在 make recipe 环境恒在，值空仍
+    CODE888_*（`Makefile:267` export 九变量在 make recipe 环境恒在，值空仍
     映射为 dropped 键）；快照并清空全部 CODE888_ 前缀变量再注本例两键，
     finally 逐个恢复。 }
   Saved := nil;
@@ -1307,7 +1310,7 @@ begin
   P := PathJoinN([CfgBase(), 'allow_drop.toml']);
   WriteFileText(P, 'x = 1' + #10, PermDefault);
   { Q-series Q-T6 hermetic baseline + R6 gate hardening（双方有效代码保留，
-    FH 全快照外层之内；清场 8 个 CODE888_TEST_* 透传开关（目标 8 合入，
+    FH 全快照外层之内；清场 9 个 CODE888_TEST_* 透传开关（目标 9 合入，
     make 会 export 空值），make/binary 双环境皆稳定）：
     基线只注 VERBOSE（allow，不断言丢弃），再注 EVIL，
     增量恒 +1（evil 必丢且仅此一丢）。基线若含 EVIL 则 +1 恒败，

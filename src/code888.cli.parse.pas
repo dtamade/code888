@@ -48,8 +48,18 @@ function ParseExportOptions(const ARest: array of string; out ASession,
   AOut: string; out ASanitize, AShareLink: Boolean;
   out AErr: string): Boolean;
 { L2-3：state 旗标纯解析（--session 必需；重复/空值/未知一律 False + AErr，
-  与 ParseExportOptions 同 strict 族）。 }
+  与 ParseExportOptions 同 strict 族）。
+  M14-L5-② T-X2：--addr/--port 远端加性（缺席即本地态 AHasTcp=False；
+  在场即 TCP 远端，调用方走 server.tcprpc 显式远端语义，不回退本地）。 }
 function ParseStateOptions(const ARest: array of string; out ASession: string;
+  out AErr: string): Boolean;
+function ParseStateOptionsTcp(const ARest: array of string; out ASession: string;
+  out AAddr: string; out APort: UInt16; out AHasTcp: Boolean;
+  out AErr: string): Boolean;
+{ M14-L5-② T-X2：远端端点纯解析（只认 --addr/--port；空 Rest 即本地态
+  AHasTcp=False；未知项一律 False + AErr；--uds 禁止，互斥由调用方判）。 }
+function ParseTcpEndpointOptions(const ARest: array of string;
+  out AAddr: string; out APort: UInt16; out AHasTcp: Boolean;
   out AErr: string): Boolean;
 
 implementation
@@ -775,14 +785,99 @@ begin
 end;
 
 { L2-3：state 旗标纯解析（--session 必需；export 同 strict 族） }
-function ParseStateOptions(const ARest: array of string; out ASession: string;
+{ M14-L5-② T-X2：远端端点纯解析（只认 --addr/--port；空 Rest 即本地态
+  AHasTcp=False；显式远端须双给（--addr + --port），单给即 False；
+  未知项/重复/空值/非法端口一律 False + AErr）。 }
+function ParseTcpEndpointOptions(const ARest: array of string;
+  out AAddr: string; out APort: UInt16; out AHasTcp: Boolean;
   out AErr: string): Boolean;
 var
   I: Integer;
+  AddrSeen, PortSeen: Boolean;
+begin
+  Result := False;
+  AAddr := '';
+  APort := 0;
+  AHasTcp := False;
+  AErr := '';
+  AddrSeen := False;
+  PortSeen := False;
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--addr' then
+    begin
+      if AddrSeen then
+      begin
+        AErr := 'duplicate --addr';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--addr requires a value';
+        Exit;
+      end;
+      Inc(I);
+      if Trim(ARest[I]) = '' then
+      begin
+        AErr := '--addr requires a non-empty value';
+        Exit;
+      end;
+      AAddr := Trim(ARest[I]);
+      AddrSeen := True;
+    end
+    else if ARest[I] = '--port' then
+    begin
+      if PortSeen then
+      begin
+        AErr := 'duplicate --port';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--port requires a value';
+        Exit;
+      end;
+      Inc(I);
+      APort := StrToUInt16Safe(ARest[I]);
+      if APort = 0 then
+      begin
+        AErr := '--port invalid (want 1..65535)';
+        Exit;
+      end;
+      PortSeen := True;
+    end
+    else
+    begin
+      AErr := 'unknown tcp flag: ' + ARest[I];
+      Exit;
+    end;
+    Inc(I);
+  end;
+  if AddrSeen <> PortSeen then
+  begin
+    AErr := '--addr and --port must be given together';
+    Exit;
+  end;
+  AHasTcp := AddrSeen and PortSeen;
+  Result := True;
+end;
+
+function ParseStateOptionsTcp(const ARest: array of string; out ASession: string;
+  out AAddr: string; out APort: UInt16; out AHasTcp: Boolean;
+  out AErr: string): Boolean;
+var
+  I: Integer;
+  AddrSeen, PortSeen: Boolean;
 begin
   Result := False;
   ASession := '';
+  AAddr := '';
+  APort := 0;
+  AHasTcp := False;
   AErr := '';
+  AddrSeen := False;
+  PortSeen := False;
   I := 0;
   while I <= High(ARest) do
   begin
@@ -806,6 +901,48 @@ begin
       end;
       ASession := ARest[I];
     end
+    else if ARest[I] = '--addr' then
+    begin
+      if AddrSeen then
+      begin
+        AErr := 'duplicate --addr';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--addr requires a value';
+        Exit;
+      end;
+      Inc(I);
+      if Trim(ARest[I]) = '' then
+      begin
+        AErr := '--addr requires a non-empty value';
+        Exit;
+      end;
+      AAddr := Trim(ARest[I]);
+      AddrSeen := True;
+    end
+    else if ARest[I] = '--port' then
+    begin
+      if PortSeen then
+      begin
+        AErr := 'duplicate --port';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--port requires a value';
+        Exit;
+      end;
+      Inc(I);
+      APort := StrToUInt16Safe(ARest[I]);
+      if APort = 0 then
+      begin
+        AErr := '--port invalid (want 1..65535)';
+        Exit;
+      end;
+      PortSeen := True;
+    end
     else
     begin
       AErr := 'unknown state flag: ' + ARest[I];
@@ -818,7 +955,24 @@ begin
     AErr := '--session is required';
     Exit;
   end;
+  if AddrSeen <> PortSeen then
+  begin
+    AErr := '--addr and --port must be given together';
+    Exit;
+  end;
+  AHasTcp := AddrSeen and PortSeen;
   Result := True;
+end;
+
+{ 旧签名薄转发（--session 环节单源经 Tcp 兼容体，行为零变）。 }
+function ParseStateOptions(const ARest: array of string; out ASession: string;
+  out AErr: string): Boolean;
+var
+  LAddr: string;
+  LPort: UInt16;
+  LHasTcp: Boolean;
+begin
+  Result := ParseStateOptionsTcp(ARest, ASession, LAddr, LPort, LHasTcp, AErr);
 end;
 
 end.

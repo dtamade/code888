@@ -3300,10 +3300,11 @@ end;
 
 { ② tcp 跨物理主机：CODE888_TEST_CROSS_HOST 为 `tcp://host:port` 直拨端点
   （缺席 Skip；单机 NIC 绑定不等价跨主机）。
-  M14-L5-② DONE（2026-10-07）：第二主机真 daemon 上跨机四行为全绿——
-  同会话 4 turn 串行 messages=8（S1）+ 审批竞态先到为准后到 `-32602
-  approval-superseded`（S2）+ 断开重连幂等快照零重放（S3）+ 200 洪泛具名
-  shed（S4，`data.source=local-d37`）；证据见本轮 cross-host.log。 }
+  M14-L5-② DEFERRED 重入中（2026-10-08 现行单源见 docs/remediation.md X 章）：
+  第二主机在场即双连接 S1/S2 + 真断开重连 S3 绿（4 turn 串行 messages=8 /
+  审批竞态 `-32602 approval-superseded` / 断开重连幂等零重放），S4 由
+  e2e/cross_host_flood.py 同端点覆盖（具名 shed `data.source=local-d37`）；
+  缺席即 Skip，单机 NIC 绿不等价跨主机；DONE 须以落盘 cross-host.log 为准。 }
 procedure TestReentryCrossHostTcp;
 var
   LUrl, LHost: string;
@@ -3622,8 +3623,9 @@ begin
       LS3 + '"}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'cross-host S3 snapshot ok');
     CheckTrue(Pos('"messages":2', LD.Msg.Result) > 0, 'cross-host S3 zero replay');
-    { S4 由洪泛 harness 在同端点上覆盖（200 并发具名 shed，
-      见本轮 cross-host.log；门测内只钉单连接可达，不重跑洪泛）。 }
+    { S4 由洪泛 harness 在同端点上覆盖（e2e/cross_host_flood.py，TIER=160
+      与 C10 同源；具名 shed `data.source=local-d37`；见本轮 cross-host.log；
+      门测内只钉单连接可达，不重跑洪泛）。 }
   finally
     if LBConn <> nil then
     try

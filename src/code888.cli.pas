@@ -603,7 +603,7 @@ begin
     WriteLn(StdErr, 'error: permission rules takes no --format (plain text audit export)');
     Exit(1);
   end;
-  if (Cmd in [ccVersion, ccTui, ccServerLsp, ccDoctor, ccSessionList,
+  if (Cmd in [ccVersion, ccTui, ccServerLsp, ccDoctor,
     ccWorktreeList, ccPermissionRules]) and
     (Length(Rest) > 0) then
   begin
@@ -619,6 +619,8 @@ begin
     end;
     Exit(1);
   end;
+  { M14-L5-② T-X2：session list 只收 --addr/--port 远端（细解析下沉
+    ParseTcpEndpointOptions；未知项由 CliSessionList 判用法错，不进 RPC）。 }
   { L2-3：session state 只收 --session 旗标（ParseStateOptions 再判；
     纯位置参数误用给用法错，不进 RPC/落盘）。 }
   if (Cmd = ccSessionState) and (Length(Rest) = 0) then
@@ -667,7 +669,7 @@ begin
     ccCompletion:
       Exit(CliCompletion(Rest));
     ccSessionList:
-      Exit(CliSessionList(Fmt));
+      Exit(CliSessionList(Rest, Fmt));
     ccSessionState:
       Exit(CliSessionState(Rest, Fmt));
     ccExport:

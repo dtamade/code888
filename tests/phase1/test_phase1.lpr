@@ -1435,6 +1435,54 @@ begin
   CheckFalse(LanBindIsNonLoopback('127.0.0.1'), 'loopback is not non-loopback');
 end;
 
+{ M14-L5-② T-X2：远端端点纯解析（只认 --addr/--port；缺席即本地态，
+  显式远端须双给；未知/重复/空值/非法端口一律 False）。 }
+procedure TestParseTcpEndpointOptions;
+var
+  AAddr, AErr: string;
+  APort: UInt16;
+  HasTcp: Boolean;
+begin
+  CheckTrue(ParseTcpEndpointOptions([], AAddr, APort, HasTcp, AErr)
+    and (not HasTcp), 'absent is local');
+  CheckTrue(ParseTcpEndpointOptions(['--addr', '192.168.1.2', '--port', '18923'],
+    AAddr, APort, HasTcp, AErr) and HasTcp
+    and (AAddr = '192.168.1.2') and (APort = 18923), 'explicit pair passes');
+  CheckFalse(ParseTcpEndpointOptions(['--addr', '192.168.1.2'],
+    AAddr, APort, HasTcp, AErr), 'single addr rejected');
+  CheckFalse(ParseTcpEndpointOptions(['--port', '18923'],
+    AAddr, APort, HasTcp, AErr), 'single port rejected');
+  CheckFalse(ParseTcpEndpointOptions(['--addr', 'a', '--addr', 'b', '--port', '1'],
+    AAddr, APort, HasTcp, AErr), 'dup addr rejected');
+  CheckFalse(ParseTcpEndpointOptions(['--addr', '', '--port', '1'],
+    AAddr, APort, HasTcp, AErr), 'empty addr rejected');
+  CheckFalse(ParseTcpEndpointOptions(['--addr', 'a', '--port', '0'],
+    AAddr, APort, HasTcp, AErr), 'zero port rejected');
+  CheckFalse(ParseTcpEndpointOptions(['--bogus'],
+    AAddr, APort, HasTcp, AErr), 'unknown flag rejected');
+end;
+
+{ M14-L5-② T-X2：state 兼容体远端加性（--session 必需保持；--addr/--port
+  须双给；旧三件行为零变）。 }
+procedure TestParseStateOptionsTcp;
+var
+  ASess, AAddr, AErr: string;
+  APort: UInt16;
+  HasTcp: Boolean;
+begin
+  CheckTrue(ParseStateOptionsTcp(['--session', 's1'],
+    ASess, AAddr, APort, HasTcp, AErr) and (ASess = 's1')
+    and (not HasTcp), 'session only stays local');
+  CheckTrue(ParseStateOptionsTcp(['--session', 's1', '--addr', '10.0.0.2', '--port', '99'],
+    ASess, AAddr, APort, HasTcp, AErr) and HasTcp
+    and (ASess = 's1') and (AAddr = '10.0.0.2') and (APort = 99),
+    'session plus pair reaches tcp');
+  CheckFalse(ParseStateOptionsTcp(['--session', 's1', '--addr', '10.0.0.2'],
+    ASess, AAddr, APort, HasTcp, AErr), 'session plus single addr rejected');
+  CheckFalse(ParseStateOptionsTcp([],
+    ASess, AAddr, APort, HasTcp, AErr), 'missing session rejected');
+end;
+
 { B164 red: daemon 选项纯解析必须 strict——重复 last-wins 静默绑错端口/
   地址是真 bug（daemon 本体阻塞不可 e2e，纯函数直测；B161/B162 先例） }
 procedure TestParseServerDaemonOptions;
@@ -10868,6 +10916,8 @@ begin
   T.Test('cli lan bind class (M14-L5-2)', @TestLanBindClass);
   T.Test('cli lan dial host (M14-L5-2)', @TestLanDialHost);
   T.Test('cli lan non-loopback parity (M14-L5-2)', @TestLanBindIsNonLoopback);
+  T.Test('cli tcp endpoint options (M14-L5-2 T-X2)', @TestParseTcpEndpointOptions);
+  T.Test('cli state options tcp (M14-L5-2 T-X2)', @TestParseStateOptionsTcp);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('env allowlist schema consistency (D3)', @TestEnvAllowlistSchemaConsistency);
