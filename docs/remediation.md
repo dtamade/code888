@@ -5061,6 +5061,7 @@ make docs-check
 - 性能要求：纯函数 O(1)；门测 p99<1ms 量级（短临界无锁；沿既有 gate 纯面口径，不新建 bench）。
 - 兼容性/迁移影响：二进制行为零变；旧端无感知。
 - 完成标准 A-U3：收敛用例绿 + 三门绿（`check-modules` + `check-duplication` + `docs-check`）。
+- 落码偏离注记（2026-10-08 合流时）：U-G8 原定“CLI 死写删除”，合流 main 时并行 lane 已按 R-G8 将该死赋值书面冻结保留（门过留档，行为零变，双方共认赋值不外传）；以 R-G8 冻结为准，本章“删除”选项作废，现状以 `serverops.pas` 冻结注释 + CONTRACT/ROADMAP 行指针为准。
 
 ### U-T4 稳定与性能收敛（U-G11/U-G12，P1）
 - 问题：兜底与复用未钉（见 U-G11–U-G12）。
