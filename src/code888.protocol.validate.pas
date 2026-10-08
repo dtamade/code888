@@ -116,21 +116,48 @@ end;
 function ValidatePart(const P: TPart; out Err: string): Boolean;
 begin
   case P.Kind of
-    pkText, pkThinking:
+    pkText:
       begin
         if P.ImageRef <> '' then
         begin
-          Err := 'text/thinking Part must not carry ImageRef';
+          Err := 'text Part must not carry ImageRef';
           Exit(False);
         end;
-        if (P.ToolUse.Id <> '') or (P.ToolUse.Name <> '') then
+        if (P.ToolUse.Id <> '') or (P.ToolUse.Name <> '') or
+          (P.ToolUse.Input <> '') then
         begin
-          Err := 'text/thinking Part must not carry ToolUse';
+          Err := 'text Part must not carry ToolUse';
           Exit(False);
         end;
-        if P.ToolResult.Id <> '' then
+        if (P.ToolResult.Id <> '') or (P.ToolResult.Output <> '') or
+          (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') then
         begin
-          Err := 'text/thinking Part must not carry ToolResult';
+          Err := 'text Part must not carry ToolResult';
+          Exit(False);
+        end;
+        if P.DurationMs <> 0 then
+        begin
+          Err := 'text Part must not carry DurationMs';
+          Exit(False);
+        end;
+      end;
+    pkThinking:
+      begin
+        if P.ImageRef <> '' then
+        begin
+          Err := 'thinking Part must not carry ImageRef';
+          Exit(False);
+        end;
+        if (P.ToolUse.Id <> '') or (P.ToolUse.Name <> '') or
+          (P.ToolUse.Input <> '') then
+        begin
+          Err := 'thinking Part must not carry ToolUse';
+          Exit(False);
+        end;
+        if (P.ToolResult.Id <> '') or (P.ToolResult.Output <> '') or
+          (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') then
+        begin
+          Err := 'thinking Part must not carry ToolResult';
           Exit(False);
         end;
       end;
@@ -141,14 +168,78 @@ begin
           Err := 'image Part requires ImageRef';
           Exit(False);
         end;
+        if P.Text <> '' then
+        begin
+          Err := 'image Part must not carry Text';
+          Exit(False);
+        end;
+        if (P.ToolUse.Id <> '') or (P.ToolUse.Name <> '') or
+          (P.ToolUse.Input <> '') then
+        begin
+          Err := 'image Part must not carry ToolUse';
+          Exit(False);
+        end;
+        if (P.ToolResult.Id <> '') or (P.ToolResult.Output <> '') or
+          (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') then
+        begin
+          Err := 'image Part must not carry ToolResult';
+          Exit(False);
+        end;
+        if P.DurationMs <> 0 then
+        begin
+          Err := 'image Part must not carry DurationMs';
+          Exit(False);
+        end;
       end;
     pkToolUse:
       begin
+        if P.Text <> '' then
+        begin
+          Err := 'tool_use Part must not carry Text';
+          Exit(False);
+        end;
+        if P.ImageRef <> '' then
+        begin
+          Err := 'tool_use Part must not carry ImageRef';
+          Exit(False);
+        end;
+        if (P.ToolResult.Id <> '') or (P.ToolResult.Output <> '') or
+          (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') then
+        begin
+          Err := 'tool_use Part must not carry ToolResult';
+          Exit(False);
+        end;
+        if P.DurationMs <> 0 then
+        begin
+          Err := 'tool_use Part must not carry DurationMs';
+          Exit(False);
+        end;
         if not ValidateToolCall(P.ToolUse, Err) then
           Exit(False);
       end;
     pkToolResult:
       begin
+        if P.Text <> '' then
+        begin
+          Err := 'tool_result Part must not carry Text';
+          Exit(False);
+        end;
+        if P.ImageRef <> '' then
+        begin
+          Err := 'tool_result Part must not carry ImageRef';
+          Exit(False);
+        end;
+        if (P.ToolUse.Id <> '') or (P.ToolUse.Name <> '') or
+          (P.ToolUse.Input <> '') then
+        begin
+          Err := 'tool_result Part must not carry ToolUse';
+          Exit(False);
+        end;
+        if P.DurationMs <> 0 then
+        begin
+          Err := 'tool_result Part must not carry DurationMs';
+          Exit(False);
+        end;
         if not ValidateToolResult(P.ToolResult, Err) then
           Exit(False);
       end;

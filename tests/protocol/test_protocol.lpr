@@ -404,6 +404,90 @@ begin
   CheckFalse(ValidatePart(P, Err), '§2.3.1 image empty ref invalid');
 end;
 
+{ R-G11/R-T3：跨载荷杂散一律拒绝（kind 决定有效载荷全集；
+  Make* 经 ClearPartPayload 保持干净路径绿） }
+
+procedure TestValidateCrossToolUseText;
+var
+  P: TPart;
+  Err: string;
+begin
+  P := MakeToolUsePart(MakeToolCall('c1', 'N', '{}', tsPending));
+  P.Text := 'stray';
+  CheckFalse(ValidatePart(P, Err), 'tool_use+Text invalid');
+end;
+
+procedure TestValidateCrossToolUseImageRef;
+var
+  P: TPart;
+  Err: string;
+begin
+  P := MakeToolUsePart(MakeToolCall('c1', 'N', '{}', tsPending));
+  P.ImageRef := 'data:image/png;base64,xx';
+  CheckFalse(ValidatePart(P, Err), 'tool_use+ImageRef invalid');
+end;
+
+procedure TestValidateCrossToolUseToolResult;
+var
+  P: TPart;
+  Err: string;
+begin
+  P := MakeToolUsePart(MakeToolCall('c1', 'N', '{}', tsPending));
+  P.ToolResult.Id := 'r1';
+  CheckFalse(ValidatePart(P, Err), 'tool_use+ToolResult invalid');
+end;
+
+procedure TestValidateCrossToolUseDuration;
+var
+  P: TPart;
+  Err: string;
+begin
+  P := MakeToolUsePart(MakeToolCall('c1', 'N', '{}', tsPending));
+  P.DurationMs := 100;
+  CheckFalse(ValidatePart(P, Err), 'tool_use+DurationMs invalid');
+end;
+
+procedure TestValidateCrossImageToolUse;
+var
+  P: TPart;
+  Err: string;
+begin
+  P := MakeImagePart('ref-ok');
+  P.ToolUse.Id := 'c1';
+  P.ToolUse.Name := 'X';
+  CheckFalse(ValidatePart(P, Err), 'image+ToolUse invalid');
+end;
+
+procedure TestValidateCrossImageText;
+var
+  P: TPart;
+  Err: string;
+begin
+  P := MakeImagePart('ref-ok');
+  P.Text := 'stray';
+  CheckFalse(ValidatePart(P, Err), 'image+Text invalid');
+end;
+
+procedure TestValidateCrossToolResultText;
+var
+  P: TPart;
+  Err: string;
+begin
+  P := MakeToolResultPart(MakeToolResultOkText('c1', 'ok'));
+  P.Text := 'stray';
+  CheckFalse(ValidatePart(P, Err), 'tool_result+Text invalid');
+end;
+
+procedure TestValidateCrossTextDuration;
+var
+  P: TPart;
+  Err: string;
+begin
+  P := MakeTextPart('hi');
+  P.DurationMs := 50;
+  CheckFalse(ValidatePart(P, Err), 'text+DurationMs invalid');
+end;
+
 procedure TestInvNoBusinessSymbols;
 var
   M: TMessage;
@@ -1239,6 +1323,14 @@ begin
   T.Test('ERR stage prefixes', @TestErrStages);
   T.Test('ERR-002 no stage prefix', @TestErrNoStagePrefix);
   T.Test('INV part matrix', @TestInvPartMatrix);
+  T.Test('INV ValidateCross tool_use+text', @TestValidateCrossToolUseText);
+  T.Test('INV ValidateCross tool_use+imageref', @TestValidateCrossToolUseImageRef);
+  T.Test('INV ValidateCross tool_use+toolresult', @TestValidateCrossToolUseToolResult);
+  T.Test('INV ValidateCross tool_use+duration', @TestValidateCrossToolUseDuration);
+  T.Test('INV ValidateCross image+tooluse', @TestValidateCrossImageToolUse);
+  T.Test('INV ValidateCross image+text', @TestValidateCrossImageText);
+  T.Test('INV ValidateCross toolresult+text', @TestValidateCrossToolResultText);
+  T.Test('INV ValidateCross text+duration', @TestValidateCrossTextDuration);
   T.Test('INV no business symbols', @TestInvNoBusinessSymbols);
   T.Test('INV decide by class not name', @TestInvDecideByClassNotName);
   T.Test('EDGE empty parts', @TestEdgeEmptyParts);
