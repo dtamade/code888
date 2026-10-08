@@ -488,6 +488,50 @@ begin
   CheckFalse(ValidatePart(P, Err), 'text+DurationMs invalid');
 end;
 
+{ 外种 ToolUse/ToolResult 非默认子字段亦拒绝；
+  清零默认（Status=tsPending / Ok=False / BodyKind=trbJson）放行 }
+procedure TestValidateCrossForeignToolUseStatus;
+var
+  P: TPart;
+  Err: string;
+begin
+  P := MakeTextPart('ok');
+  AssertOk(ValidatePart(P, Err), Err, 'cleared ToolUse defaults pass');
+  P.ToolUse.Status := tsCompleted;
+  CheckFalse(ValidatePart(P, Err), 'text+ToolUse.Status invalid');
+  CheckContains(Err, 'ToolUse', 'err names ToolUse');
+end;
+
+procedure TestValidateCrossForeignToolResultBody;
+var
+  P: TPart;
+  Err: string;
+begin
+  P := MakeThinkingPart('ok');
+  AssertOk(ValidatePart(P, Err), Err, 'cleared ToolResult defaults pass');
+  P.ToolResult.Ok := True;
+  CheckFalse(ValidatePart(P, Err), 'thinking+ToolResult.Ok invalid');
+  CheckContains(Err, 'ToolResult', 'err names ToolResult');
+  P.ToolResult.Ok := False;
+  P.ToolResult.BodyKind := trbText;
+  CheckFalse(ValidatePart(P, Err), 'thinking+ToolResult.BodyKind invalid');
+end;
+
+{ thinking DurationMs：>0 允许（K68 测量窗口），<0 拒绝 }
+procedure TestValidateThinkingNegativeDuration;
+var
+  P: TPart;
+  Err: string;
+begin
+  P := MakeThinkingPart('r');
+  P.DurationMs := 4200;
+  AssertOk(ValidatePart(P, Err), Err, 'positive duration allowed');
+  P.DurationMs := -5;
+  CheckFalse(ValidatePart(P, Err), 'thinking negative DurationMs invalid');
+  P.DurationMs := 0;
+  AssertOk(ValidatePart(P, Err), Err, 'zero duration ok');
+end;
+
 procedure TestInvNoBusinessSymbols;
 var
   M: TMessage;
@@ -1331,6 +1375,9 @@ begin
   T.Test('INV ValidateCross image+text', @TestValidateCrossImageText);
   T.Test('INV ValidateCross toolresult+text', @TestValidateCrossToolResultText);
   T.Test('INV ValidateCross text+duration', @TestValidateCrossTextDuration);
+  T.Test('INV ValidateCross foreign ToolUse status', @TestValidateCrossForeignToolUseStatus);
+  T.Test('INV ValidateCross foreign ToolResult body', @TestValidateCrossForeignToolResultBody);
+  T.Test('INV thinking negative duration', @TestValidateThinkingNegativeDuration);
   T.Test('INV no business symbols', @TestInvNoBusinessSymbols);
   T.Test('INV decide by class not name', @TestInvDecideByClassNotName);
   T.Test('EDGE empty parts', @TestEdgeEmptyParts);

@@ -124,13 +124,14 @@ begin
           Exit(False);
         end;
         if (P.ToolUse.Id <> '') or (P.ToolUse.Name <> '') or
-          (P.ToolUse.Input <> '') then
+          (P.ToolUse.Input <> '') or (P.ToolUse.Status <> tsPending) then
         begin
           Err := 'text Part must not carry ToolUse';
           Exit(False);
         end;
         if (P.ToolResult.Id <> '') or (P.ToolResult.Output <> '') or
-          (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') then
+          (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') or
+          P.ToolResult.Ok or (P.ToolResult.BodyKind <> trbJson) then
         begin
           Err := 'text Part must not carry ToolResult';
           Exit(False);
@@ -149,15 +150,21 @@ begin
           Exit(False);
         end;
         if (P.ToolUse.Id <> '') or (P.ToolUse.Name <> '') or
-          (P.ToolUse.Input <> '') then
+          (P.ToolUse.Input <> '') or (P.ToolUse.Status <> tsPending) then
         begin
           Err := 'thinking Part must not carry ToolUse';
           Exit(False);
         end;
         if (P.ToolResult.Id <> '') or (P.ToolResult.Output <> '') or
-          (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') then
+          (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') or
+          P.ToolResult.Ok or (P.ToolResult.BodyKind <> trbJson) then
         begin
           Err := 'thinking Part must not carry ToolResult';
+          Exit(False);
+        end;
+        if P.DurationMs < 0 then
+        begin
+          Err := 'thinking Part must not carry negative DurationMs';
           Exit(False);
         end;
       end;
@@ -174,13 +181,14 @@ begin
           Exit(False);
         end;
         if (P.ToolUse.Id <> '') or (P.ToolUse.Name <> '') or
-          (P.ToolUse.Input <> '') then
+          (P.ToolUse.Input <> '') or (P.ToolUse.Status <> tsPending) then
         begin
           Err := 'image Part must not carry ToolUse';
           Exit(False);
         end;
         if (P.ToolResult.Id <> '') or (P.ToolResult.Output <> '') or
-          (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') then
+          (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') or
+          P.ToolResult.Ok or (P.ToolResult.BodyKind <> trbJson) then
         begin
           Err := 'image Part must not carry ToolResult';
           Exit(False);
@@ -204,7 +212,8 @@ begin
           Exit(False);
         end;
         if (P.ToolResult.Id <> '') or (P.ToolResult.Output <> '') or
-          (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') then
+          (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') or
+          P.ToolResult.Ok or (P.ToolResult.BodyKind <> trbJson) then
         begin
           Err := 'tool_use Part must not carry ToolResult';
           Exit(False);
@@ -230,7 +239,7 @@ begin
           Exit(False);
         end;
         if (P.ToolUse.Id <> '') or (P.ToolUse.Name <> '') or
-          (P.ToolUse.Input <> '') then
+          (P.ToolUse.Input <> '') or (P.ToolUse.Status <> tsPending) then
         begin
           Err := 'tool_result Part must not carry ToolUse';
           Exit(False);
