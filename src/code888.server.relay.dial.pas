@@ -3,6 +3,9 @@ unit code888.server.relay.dial;
 {**
  * server/relay.dial — 出站 ConnectWebSocket 第一跳（R3 relay-dial）。
  *
+ * P0-2 出站移交注记：出站 WSS 持有主体归 codelink888；本单元为参照实现
+ * （codelink 按它重写），daemon 不再启动，逻辑零改。
+ *
  * 薄装配：只经 `nextpas.core.http` facade 的 `ConnectWebSocket` 出站，
  * 不直链 `http.impl.*`；回环 serve 走 `THttpServer` 全栈 + ListenAndServe
  * （与 core `test_http_websocket_client` 门测同形——对象经接口持有，

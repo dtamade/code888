@@ -3,6 +3,10 @@ unit code888.server.relay.link;
 {**
  * server/relay.link — 出站 WSS 常驻 link（R3 L2，server 单模块）。
  *
+ * P0-2 出站移交注记：出站 WSS 持有主体归 codelink888；本单元为参照实现
+ * （codelink 按它重写），daemon 不再启动（`RelayLinkStart/Stop` 无调用方），
+ * 逻辑零改。
+ *
  * 薄编排：relay.pas 纯算（RelayBackoffSec/RelayHeartbeatKeepsAlive）+
  * core `ConnectWebSocket` facade 出站（与 relay.dial 同门面，不扩 dial
  * 为常驻，dial 保留首跳/回环门测）。禁 QUIC，禁每消息/每次重拨建线程。
@@ -38,8 +42,8 @@ unit code888.server.relay.link;
  * 解析由 config 纯判定 cover，落 link 生效经 `RelayLinkNormalizeConfig`
  *（daemon 双入口随 `ACfg.hub.*` 装配，缺席走缺省 1/60/15；主循环退避与
  * 心跳均读生效值，旧缺省行为逐字节一致）。
- * 传输归一分工：config 做 schema 钳制（`HubTransportNormalize`），本单元做
- * 生效落定（`RelayTransportEffective`）；双向引用对方 CONTRACT 节，不合并。
+ * 传输归一分工：config 做 schema 钳制（`HubTransportNormalize`）+ 生效落定
+ *（`HubTransportEffective` 单源；P0-2 link 侧生效函数退役后不再双向分工）。
  * 术语冻结（M14-L5-②）：入站称 `daemon --addr/--port` 监听绑定，出站称
  * `hub.transport` 落定键；Transport 仅统计/审计键用，拨号恒 WSS，到达刀再分流，本轮不抽象。
  *}
@@ -74,8 +78,8 @@ type
     HubUrl: string;
     Ticket: string;
     Tenant: string;
-    { 生效传输（config hub.transport 原值；空即 auto→wss，由
-      RelayTransportEffective 落定；仅统计/审计键用，不改拨号）。 }
+    { 生效传输（config hub.transport 原值；空即 auto→wss，经 config
+      HubTransportEffective 落定；仅统计/审计键用，不改拨号）。 }
     Transport: string;
     { 生效退避/心跳（L5-④ F-T3：纯数据；0/越界=缺省，经
       RelayLinkNormalizeConfig 落定；缺省 1/60/15，与旧硬编码一致）。 }
@@ -95,16 +99,8 @@ function ResolveRelayOutbound(const AFlagUrl, AFlagTicket,
 { 生效值落定（L5-④ F-T3：三字段越界走缺省 1/60/15，Base>Max 收敛为 Max；
   字符串四字段不动；Resolve* 与 Start 均调用，缺席行为零变）。 }
 procedure RelayLinkNormalizeConfig(var AConfig: TRelayLinkConfig);
-{ 传输生效值（纯函数；auto/空→wss 缺省；quic 透传由门裁，不静默回落；
-  未知串→''，由门拒）。 }
-function RelayTransportEffective(const ATransport: string): string;
-{ QUIC 门面可用性单源（纯函数，无 IO 无锁；本轮恒 False，到达刀接 core
-  探测，规格见 bridge §4.2；调用方一律经此函数，不硬编码常量）。 }
-function QuicFacadeAvailable: Boolean; inline;
-{ 传输启动门（纯函数；True=放行，False+AErr=启动拒退出码 3；
-  quic 无门面（AQuicAvailable=False）即拒，未知串即拒）。 }
-function RelayTransportGate(const ATransport: string; AQuicAvailable: Boolean;
-  out AErr: string): Boolean;
+{ P0-2 出站移交：传输生效/门面/启动门三函数随出站同退役（声明整段删除；
+  生效逻辑归 config HubTransportEffective 单源，门面/门无残留调用方）。 }
 { 确定性 jitter（0..499ms；U-T3 收敛：散射核单源归 relay.pas
   RelayJitterMs，本函数为兼容薄转调；新代码直接调 RelayJitterMs，
   本函数保留供既有门测，不再新增调用）。 }
@@ -238,11 +234,13 @@ begin
   Result := GLinkMu;
 end;
 
-{ 本 link 统计键：transport 取配置落定值（空即 auto→wss），tenant 取
-  配置租户（Trim；空即本地直连键）。拨号/统计/审计三处同键，不漂移。 }
+{ 本 link 统计键：transport 取配置落定值（空即 auto→wss，经 config
+  HubTransportEffective 单源；P0-2 门退役后 link 侧不再自备生效函数），
+  tenant 取配置租户（Trim；空即本地直连键）。拨号/统计/审计三处同键，
+  不漂移。 }
 function LinkStatTransport: string;
 begin
-  Result := RelayTransportEffective(GLinkCfg.Transport);
+  Result := HubTransportEffective(GLinkCfg.Transport);
 end;
 
 function LinkStatTenant: string;
@@ -600,44 +598,8 @@ begin
   Result := RelayJitterMs(AAttempt);
 end;
 
-{ L5 传输档（config hub.transport 口径：auto 缺省；quic 后继 opt-in，
-  core 门面未到前默认路径只有 WSS/TCP，见 codeServer888 §5）。
-  Transport 仅统计/审计键用，拨号恒 WSS（ConnectWebSocket），到达刀再分流，
-  本轮不抽象（YAGNI，见 bridge §4.2）。 }
-function QuicFacadeAvailable: Boolean; inline;
-begin
-  { 到达刀接 core 探测（bridge §4.2 落定 facade 名 + pin 模板）；本轮恒 False，
-    serverops/daemon/test 同源调用，行为与旧恒 False 逐字节一致。 }
-  Result := False;
-end;
-
-function RelayTransportEffective(const ATransport: string): string;
-begin
-  { U-T3 单源：生效逻辑归 config HubTransportEffective，本函数为同层薄转调
-    （签名/wire/行为零变；等价性由 TestHubTransportEffectiveSingleSource
-    看守）。 }
-  Result := HubTransportEffective(ATransport);
-end;
-
-function RelayTransportGate(const ATransport: string; AQuicAvailable: Boolean;
-  out AErr: string): Boolean;
-var
-  Eff: string;
-begin
-  AErr := '';
-  Eff := RelayTransportEffective(ATransport);
-  if Eff = '' then
-  begin
-    AErr := 'unknown hub.transport (want auto|wss|quic|tcp)';
-    Exit(False);
-  end;
-  if (Eff = 'quic') and (not AQuicAvailable) then
-  begin
-    AErr := 'hub.transport=quic unavailable (no QUIC facade; use wss|tcp)';
-    Exit(False);
-  end;
-  Result := True;
-end;
+{ P0-2 出站移交：传输门随出站同退役（daemon 不再拨号，门无意义；CLI
+  拒出站后门不可达；R-T5 死赋值注记随门同删，见 plan-p02）。 }
 
 function RelayLinkBackoffMs(AAttempt: Integer): Int64;
 begin
@@ -793,7 +755,7 @@ procedure RelayLinkRecordLocalShed(const ATransport, ATenant: string);
 var
   LEff: string;
 begin
-  LEff := RelayTransportEffective(ATransport);
+  LEff := HubTransportEffective(ATransport);
   if LEff = '' then
   begin
     { M14-L5-⑤ T-Funk：未知串拒绝记数（不建空桶；既有“无桶增长”语义不变）。 }

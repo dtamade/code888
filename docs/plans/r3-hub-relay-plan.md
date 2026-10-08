@@ -66,6 +66,20 @@ L3 顺序：L3a 与 L3b-hub 可并行（不同仓零交叉）；L3b-server 串�
 - 见证（非门）：`make bench-quic`（负载窗 8 streams x 16384B，3 次重跑，pin 值记录）；外网失败记阻塞，不豁免
 - 验收：四门全绿 + live 一轮绿；散落计划合回 ROADMAP；`git commit feat(server): …`（本轮文件先行，未提交清单见卫生节）
 
+### P0-2 出站移交（codelink 适配轨，2026-10-09）
+
+- 出站主体变更注记：旧 L2/L5“daemon 出站 WSS 常驻”口径退役，出站 WSS 持有主体移交 codelink888（hub 团队，dev 机侧，只转译不执行）；daemon 只接回环、不再拨号；本文件 L0–L4 口径行保持冻结备查，不改。
+- 7 条接缝（书面定，hub 侧无感）：
+  1. Start/Stop 归属：归 codelink；daemon 双入口删除 `RelayLinkStart/Stop`（`try ServeAcceptLoop finally RelayLinkStop` → 直调）。
+  2. 配置供给：CLI 见出站请求即 fail-closed `exit 3`（`--hub-url/--hub-ticket/--tenant` 任一非空或 `hub.enabled=true`，文案指 codelink）；daemon 双入口签名保留 `AHubUrl/AHubTicket/ATenant`（facade 与测试稳定）。
+  3. 门退役：出站传输门（`RelayTransportGate` exit 3）随出站同退役（daemon 不再拨号，门不可达）——`RelayTransportGate`/`QuicFacadeAvailable`/`RelayTransportEffective` 整段删除（含 R-T5 死赋值留档注记；生效逻辑归 config `HubTransportEffective` 单源）。
+  4. 桶切分：`relay.stats/audit` 归属不变（link 自带桶随其测试，daemon 本地桶不动）。
+  5. 租户交接：`ResolveRelayOutbound` → `GDaemonStatTenant` 保留（本地去重统计租户不变）。
+  6. 转发缝冻结：`RelayLinkEnqueue/SetCursor/DeliverInbound/NoteAppCode` 等显式冻结为本地未接线（今日 daemon 零调用），IPC 化归 P1；只写文档不动代码。
+  7. 可观测键口径：`LinkStatTransport` 经 config `HubTransportEffective` 单源（link 侧不再自备生效函数）；`relay.dial` 整文件可抬走，link 随行。
+- 门测：新增 `daemon never dials`（`CliServerDaemon(['--hub-url', ...])` 进程内断言 `=3`，3 断言）；link 常驻断言保留（参照实现门）。
+- 验收：`make test-server` + `test-config` 全绿；`make docs-check` 绿；单分支原子 commit，回滚整体 revert。
+
 ## 验证命令（收尾逐条贴证据）
 
 ```sh

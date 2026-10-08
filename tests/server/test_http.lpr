@@ -51,6 +51,7 @@ uses
   code888.server.diag,
   code888.server.approval,
   code888.cli.parse,
+  code888.cli.serverops,
   code888.config,
   code888.session,
   code888.session.core,
@@ -602,46 +603,35 @@ begin
     'daemon unknown still refused');
 end;
 
-{ L5 传输档：生效值 + 启动门纯面（auto→wss 缺省；quic 无门面启动拒；
-  未知串拒，不静默回落）。 }
-procedure TestRelayTransportGate;var
-  E: string;
+{ P0-2 出站移交：传输门随出站同退役——生效值断言归 config 单源
+  （`HubTransportEffective`，link 侧薄转调已删），门/门面断言整段删除
+  （daemon 不再拨号，门不可达；CLI 拒出站后门不可达；R-T5 注记同退）。 }
+procedure TestRelayTransportGate;
 begin
-  CheckEqual('wss', RelayTransportEffective('auto'), 'auto resolves wss');
-  CheckEqual('wss', RelayTransportEffective(''), 'empty resolves wss');
-  CheckEqual('tcp', RelayTransportEffective('tcp'), 'tcp passes');
-  CheckEqual('quic', RelayTransportEffective('quic'), 'quic passes resolve');
-  CheckEqual('', RelayTransportEffective('grpc'), 'unknown resolves empty');
-  CheckTrue(RelayTransportGate('auto', False, E), 'auto gates open');
-  CheckTrue(RelayTransportGate('wss', False, E), 'wss gates open');
-  CheckTrue(RelayTransportGate('tcp', False, E), 'tcp gates open');
-  CheckTrue(not RelayTransportGate('quic', False, E), 'quic no-facade refused');
-  CheckTrue(E <> '', 'quic refusal carries reason');
-  CheckTrue(RelayTransportGate('quic', True, E), 'quic with facade passes');
-  CheckTrue(not RelayTransportGate('grpc', False, E), 'unknown refused');
-  CheckEqual('wss', RelayTransportEffective('WSS'), 'upper WSS matches config lowercase');
-  CheckEqual('wss', RelayTransportEffective(' Auto '), 'padded Auto matches config');
-  CheckTrue(RelayTransportGate('QUIC', True, E), 'upper QUIC gates with facade');
-  CheckTrue(not RelayTransportGate('QUIC', False, E), 'upper QUIC no-facade refused');
+  CheckEqual('wss', HubTransportEffective('auto'), 'auto resolves wss');
+  CheckEqual('wss', HubTransportEffective(''), 'empty resolves wss');
+  CheckEqual('tcp', HubTransportEffective('tcp'), 'tcp passes');
+  CheckEqual('quic', HubTransportEffective('quic'), 'quic passes resolve');
+  CheckEqual('', HubTransportEffective('grpc'), 'unknown resolves empty');
 end;
 
-{ M14-L5-③ 门面可用性单源（serverops/daemon/test 同源；本轮恒 False，
-  到达刀接 core 探测，规格见 bridge §4.2；拒文案与旧恒 False 一致）。 }
-procedure TestQuicFacadeAvailableSingleSource;
-var
-  E: string;
+{ P0-2 出站移交：daemon never dials——CLI 见出站即 fail-closed exit 3
+ （出站主体归 codelink，daemon 只接回环；进程内直调，不起监听）。 }
+procedure TestDaemonNeverDials;
 begin
-  CheckTrue(not QuicFacadeAvailable, 'quic facade absent: single source reports unavailable');
-  CheckTrue(not RelayTransportGate('quic', QuicFacadeAvailable, E), 'quic refused via single source');
-  CheckEqual('hub.transport=quic unavailable (no QUIC facade; use wss|tcp)', E, 'refusal text stable via single source');
-  CheckTrue(RelayTransportGate('auto', QuicFacadeAvailable, E), 'auto still gates via single source');
-  CheckTrue(RelayTransportGate('wss', QuicFacadeAvailable, E), 'wss still gates via single source');
-  CheckTrue(RelayTransportGate('tcp', QuicFacadeAvailable, E), 'tcp still gates via single source');
-  { V-T2 doctor/display divergence (display reports, gate blocks): schema
-    Normalize shows quic while the start gate refuses without facade. }
-  CheckEqual('quic', HubTransportNormalize('quic'), 'doctor display reports quic');
-  CheckEqual('quic', RelayTransportEffective('quic'), 'effective resolves quic before gate');
+  CheckEqual(Int64(3),
+    Int64(CliServerDaemon(['--hub-url', 'ws://127.0.0.1:9/ws'], nil, False)),
+    'hub-url outbound refused exit 3 (moved to codelink)');
+  CheckEqual(Int64(3),
+    Int64(CliServerDaemon(['--hub-ticket', 't'], nil, False)),
+    'hub-ticket outbound refused exit 3');
+  CheckEqual(Int64(3),
+    Int64(CliServerDaemon(['--tenant', 'tn'], nil, False)),
+    'tenant outbound refused exit 3');
 end;
+
+{ P0-2 出站移交：门面单源函数随出站同退役（本过程整段删除；门面到达
+  由 codelink 侧重建，不在本仓留恒 False 桩）。 }
 
 { L5-④ F-T3 生效值：参数化纯函数缺省一致 + 越界走缺省 + 偏置可观测；
   Normalize 落定三字段，旧缺省行为逐字节一致。 }
@@ -2036,22 +2026,21 @@ begin
   end;
 end;
 
-{ U-T3 单源：生效值经 config HubTransportEffective 单源（Normalize 钳制 +
-  auto→wss 落定；relay.link 与 doctor 只调单源，不自写归一）。 }
+{ P0-2 出站移交：link 侧生效薄转调已删——本用例退役为 config 单源直断
+  （值面零变，只换调用方；门/门面不复存）。 }
 procedure TestHubTransportEffectiveSingleSource;
 const
   KInputs: array[0..7] of string = ('', 'auto', 'AUTO', ' wss ', 'tcp',
     'quic', 'grpc', 'QUIC');
 var
   I: Integer;
-  LEff, LSingle: string;
+  LEff: string;
 begin
   for I := Low(KInputs) to High(KInputs) do
   begin
-    LEff := RelayTransportEffective(KInputs[I]);
-    LSingle := HubTransportEffective(KInputs[I]);
-    CheckEqual(LSingle, LEff, 'link delegates to config single source: <' +
-      KInputs[I] + '>');
+    LEff := HubTransportEffective(KInputs[I]);
+    CheckTrue((LEff <> '') or (Trim(KInputs[I]) = 'grpc'),
+      'config single source resolves: <' + KInputs[I] + '>');
   end;
   CheckEqual('wss', HubTransportEffective('auto'), 'single source auto→wss');
   CheckEqual('wss', HubTransportEffective(''), 'single source empty→wss');
@@ -2907,49 +2896,33 @@ begin
   CheckTrue(RelayLivenessExpired(0, 60000, -1), 'liveness clamps bad beat to 15s');
 end;
 
-{ L-TB 传输三向一致（config schema 钳制 vs link 生效落定 vs 启动门：
-  未知串三方同拒；auto 缺省三方同认；quic 有值但无门面只门拒）。 }
+{ P0-2 出站移交：传输三向一致退役为两向（schema 钳制 vs 生效落定；
+  启动门随出站同退役，不再参一致；quic 有值不断言门行为）。 }
 procedure TestRelayTransportThreeWay;
 const
   KInputs: array[0..7] of string = ('', 'auto', 'AUTO', ' wss ', 'tcp',
     'quic', 'grpc', 'QUIC');
 var
   I: Integer;
-  LNorm, LEff, LErr: string;
+  LNorm, LEff: string;
   LNormEmpty, LEffEmpty: Boolean;
 begin
   for I := Low(KInputs) to High(KInputs) do
   begin
     LNorm := HubTransportNormalize(KInputs[I]);
-    LEff := RelayTransportEffective(KInputs[I]);
+    LEff := HubTransportEffective(KInputs[I]);
     LNormEmpty := LNorm = '';
     LEffEmpty := LEff = '';
     CheckTrue(LNormEmpty = LEffEmpty, 'normalize/effective agree on: <' +
       KInputs[I] + '>');
-    { 已知值经 normalize 仍落定一致；未知串 normalize 为空即门拒，
+    { 已知值经 normalize 仍落定一致；未知串 normalize 为空即拒，
       不与 Effective('') 的 wss 缺省混算（schema 值 vs 生效值语义不同）。 }
-    if LNormEmpty then
-      CheckTrue(not RelayTransportGate(KInputs[I], True, LErr),
-        'unknown refused at gate: <' + KInputs[I] + '>')
-    else
-      CheckEqual(LEff, RelayTransportEffective(LNorm),
+    if not LNormEmpty then
+      CheckEqual(LEff, HubTransportEffective(LNorm),
         'effective stable through normalize: <' + KInputs[I] + '>');
-    if LEffEmpty then
-      CheckTrue(not RelayTransportGate(KInputs[I], True, LErr),
-        'gate refuses unknown: <' + KInputs[I] + '>')
-    else if LEff = 'quic' then
-    begin
-      CheckTrue(not RelayTransportGate(KInputs[I], False, LErr),
-        'quic refused without facade: <' + KInputs[I] + '>');
-      CheckTrue(RelayTransportGate(KInputs[I], True, LErr),
-        'quic passes with facade: <' + KInputs[I] + '>');
-    end
-    else
-      CheckTrue(RelayTransportGate(KInputs[I], False, LErr),
-        'known transport gates: <' + KInputs[I] + '>');
   end;
   CheckEqual('auto', HubTransportNormalize(''), 'empty normalizes to auto');
-  CheckEqual('wss', RelayTransportEffective('auto'), 'auto effects to wss');
+  CheckEqual('wss', HubTransportEffective('auto'), 'auto effects to wss');
 end;
 
 { L-TC 统计键稳定（拨号/统计/审计三处同键：同一配置下两次快照同键，
@@ -3848,19 +3821,17 @@ begin
   end;
 end;
 
-{ ③ quic 真门面：CODE888_TEST_QUIC_FACADE 在场即断言门面就位后落定放行；
-  缺席 Skip。未到前默认路径保持 WSS/TCP（见证日志另存）。 }
+{ P0-2 出站移交：quic 真门面重入随出站同退役（门不可达；门面到达由
+  codelink 侧重建。键隔离记数面保留——它断言 stats/audit 键行为，
+  与门无关）。 }
 procedure TestReentryQuicFacade;
-var
-  LErr: string;
 begin
   if Trim(GetEnv('CODE888_TEST_QUIC_FACADE')) = '' then
     Skip('no CODE888_TEST_QUIC_FACADE: core QUIC facade absent (DEFERRED 3)');
-  CheckTrue(RelayTransportGate('quic', True, LErr), 'quic gates open with facade, err: ' + LErr);
-  CheckEqual('quic', RelayTransportEffective('quic'), 'quic resolves once facade lands');
+  CheckEqual('quic', HubTransportEffective('quic'), 'quic resolves once facade lands');
   { L-TF③ toward-DoD：门面到达不影响 auto→wss 缺省路径（§9b 四场景 QUIC
     见证转验收列后继，见 §13.1③；门面清单指针见 bridge §4）。 }
-  CheckTrue(RelayTransportGate('auto', True, LErr), 'auto still gates with facade');
+  CheckEqual('wss', HubTransportEffective('auto'), 'auto still effects wss with facade');
   { V-T3 gated matrix (facade present only): effective-key accounting under
     the quic label stays isolated from wss keys. }
   RelayStatsReset;
@@ -4823,7 +4794,6 @@ begin
   T.Test('relay link lifecycle absent (L5)', @TestRelayLinkLifecycleAbsent);
   T.Test('relay outbound parse (L5)', @TestRelayOutboundParse);
   T.Test('relay transport gate (L5)', @TestRelayTransportGate);
-  T.Test('quic facade available single-source (M14-L5-3)', @TestQuicFacadeAvailableSingleSource);
   T.Test('relay link tcp loopback (L5)', @TestRelayLinkTcpLoopback);
   T.Test('relay stats tenant pure (L5)', @TestRelayStatsTenantPure);
   T.Test('relay audit pure (L5)', @TestRelayAuditPure);
@@ -4888,6 +4858,7 @@ begin
   T.Test('http prefix is method', @TestHttpPrefixIsMethod);
   T.Test('conn sniff http loopback', @TestConnSniffHttpLoopback);
   T.Test('serve http conn loopback', @TestServeHttpConnLoopback);
+  T.Test('daemon never dials (P0-2)', @TestDaemonNeverDials);
   if not T.Run then
     Halt(1);
 end.

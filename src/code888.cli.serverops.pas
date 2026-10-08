@@ -55,10 +55,9 @@ var
   DInfo: TFileInfo;
   DHubUrl, DHubTicket, DTenant: string;
   DRelay: TRelayLinkConfig;
-  DTransport, DTransportErr: string;
+  { P0-2 出站移交：传输门随出站同退役（daemon 不再拨号；CLI 拒出站后
+    门不可达；R-T5 死赋值注记随门同删，见 plan-p02）。 }
   { L6 §5/§5b：hub/执行上限启动门暂存（fail-closed 退出码 3，不静默回落）。 }
-  DHubEnabled: Boolean;
-  DHubUrlCfg: string;
   DHubHeartbeat: Int64;
   DHubBackoff: string;
   DBackMin, DBackMax: Int64;
@@ -86,34 +85,28 @@ begin
     Exit(1);
   end;
   DRelay := ResolveRelayOutbound(DHubUrl, DHubTicket, DTenant);
-  { L5 传输档启动门（config hub.transport 口径；quic 无门面即启动拒
-    退出码 3，不静默回落；可用性经 QuicFacadeAvailable 单源，见 bridge §4.2）。 }
-  DTransport := 'auto';
-  if ACfg <> nil then
-    DTransport := ACfg.GetStr('hub.transport', 'auto');
-  if not RelayTransportGate(DTransport, QuicFacadeAvailable, DTransportErr) then
+  { P0-2 出站移交：CLI 见 hub 出站请求即 fail-closed exit 3（出站主体归
+    codelink；静默忽略是 dishonest，不取；--hub-url/--hub-ticket/--tenant
+    任一非空，或 config hub.enabled=true，均拒）。 }
+  if RelayOutboundEnabled(DRelay.HubUrl) or (Trim(DHubTicket) <> '') or
+    (Trim(DTenant) <> '') then
   begin
-    { 冒号隔开命令与键：输出 `server daemon: hub.transport=…`，避免与 L0
-      旧名 `daemon hub` 相邻误触 check-duplication（见门脚本规则 12）。 }
-    WriteLn(StdErr, 'error: server daemon: ', DTransportErr);
+    WriteLn(StdErr, 'error: server daemon: outbound relay moved to codelink ' +
+      '(daemon is loopback-only; hub dial lives in codelink888)');
     Exit(3);
   end;
-  { L5 统计键：link 侧按（落定 transport, tenant）分列记；此处留档门过后的
-    原值（落定由 link 侧 RelayTransportEffective 算，与门同口径）。注意：
-    daemon 双入口按 ACfg.hub.transport 重建 Transport（散参只传
-    url/ticket/tenant），统计键以 daemon 重建值为准，此处赋值不外传
-    （R-T5 冻结：死赋值有意保留作门过留档，不删，防后人误接直传）。 }
-  DRelay.Transport := DTransport;
   { L6 codeServer888 §5/§5b：hub/执行上限启动门（config 纯面单源判定；
     越界一律启动拒退出码 3，不静默钳制吞错；缺省：enabled=false、
     heartbeat=15s、backoff='1,60'、exec 0=未配走 Resolve 缺省）。 }
   if ACfg <> nil then
   begin
-    DHubEnabled := ACfg.GetBool('hub.enabled', False);
-    DHubUrlCfg := ACfg.GetStr('hub.url', '');
-    if DHubEnabled and (Trim(DHubUrlCfg) = '') then
+    { P0-2 出站移交：config 出站请求即 fail-closed exit 3（`hub.enabled=true`
+      即出站请求，不问 hub.url 是否配齐——缺 url 时旧文案与新文案同为
+      exit 3，仅文案归一到 codelink；出站主体归 codelink）。 }
+    if ACfg.GetBool('hub.enabled', False) then
     begin
-      WriteLn(StdErr, 'error: server daemon: hub.enabled requires hub.url');
+      WriteLn(StdErr, 'error: server daemon: outbound relay moved to codelink ' +
+        '(daemon is loopback-only; hub dial lives in codelink888)');
       Exit(3);
     end;
     DHubHeartbeat := ACfg.GetInt('hub.heartbeat_s', 15);
@@ -183,9 +176,7 @@ begin
     立即 Flush——daemon 常驻不再退出，缓冲输出无此即不可见）。 }
   WriteLn(BuildDaemonLimitsSnapshotLine(ACfg));
   Flush(Output);
-  if RelayOutboundEnabled(DRelay.HubUrl) then
-    WriteLn(StdErr, 'code888 daemon: relay outbound link ' + DRelay.HubUrl +
-      ' tenant=' + DRelay.Tenant);
+  { P0-2 出站移交：出站通告行随出站同退役（daemon 只接回环，不再拨号）。 }
   try
     DToken := ResolveServerToken(Code888Home);
   except
