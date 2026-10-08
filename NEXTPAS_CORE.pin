@@ -36,5 +36,9 @@ origin=https://github.com/dtamade/nextPas.git
 # TERM），新 core 下 2ms 收尸全文；隔离 worktree deep 46/0（含新增
 # TestWaitGracefulDrainsBigOutput）heaptrc 0 后 FF 合流；他人 tui.canvas.view
 # 脏改动原样保留零重叠）。
-rev=90906875df9c46aaae537009993ecd9d63fb00c1
-date=2026-10-07
+# 2026-10-08 跟到 core main d26799188d（WsAppendChunk 去 inline：FPC 3.3.1
+# 内联误编译致 ConnectWebSocket 握手 400，code888 test_http 8 桩失败同源；
+# core 侧 test_http_websocket_client 12/12 + test_http_websocket 48/48 全绿后
+# 合流；本仓 test-server 改走默认 sibling 检出，隔离 worktree 补丁退役）。
+rev=d26799188d5c8d1a4d355aa6bc70f9169ddd7484
+date=2026-10-08

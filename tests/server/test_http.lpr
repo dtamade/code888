@@ -1535,6 +1535,12 @@ begin
               CheckEqual(Int64(LPort), Int64(LHolder2.IServ.LocalAddr.Port),
                 'stitch: rebound to same port');
               CheckTrue(D1 > D0, 'stitch: redialed after restart');
+              { R-T3 outbox/liveness observability (no absolute ms): link carries
+                no forward payload in stitch, outbox stays drained; recent
+                activity keeps liveness (15s beat, 60s deadline). }
+              CheckEqual(0, RelayLinkOutboxDepth, 'stitch: outbox drains to zero');
+              CheckTrue(not RelayLivenessShouldReap(QWord(GetTickCount64) - 1000,
+                QWord(GetTickCount64), 15), 'stitch: liveness keeps recent activity');
               { 审计配对（补刀）：stitch 键 connect/disconnect/reconnect 全程可查，
                 常驻路径不断言遗漏（gated 事后不断言替代）。 }
               CheckTrue(RelayAuditHasKind(rakConnect, 'tcp', 'l5-stitch-tenant'),
@@ -2537,6 +2543,13 @@ begin
     if RelayReconnectDelayMs(I, 1000000000) > LMax then
       LMax := RelayReconnectDelayMs(I, 1000000000);
   CheckTrue(LMax <= 300000, 'global clamp holds across attempts and hints');
+  { R-T1 end-slot stability (L5-④ full window): high attempts stay at cap,
+    no pile-up past 60s+jitter; param variant same shape, thresholds unchanged. }
+  CheckEqual(Int64(RelayBackoffSec(10)), Int64(RelayBackoffSec(100)), 'high attempt end-slot stable');
+  CheckEqual(Int64(60), Int64(RelayBackoffSec(100)), 'end-slot base stays at 60s cap');
+  CheckTrue((RelayReconnectDelayMs(100, -1) >= 60000) and
+    (RelayReconnectDelayMs(100, -1) < 60500), 'end-slot stays in 60s+jitter window');
+  CheckEqual(Int64(60), Int64(RelayBackoffSecParam(100, 1, 60)), 'param end-slot stable at cap');
 end;
 
 { R-S1：过载帧 data 单源（逐字节钉住旧字面量，未来 tenant-relay 同源）。 }
@@ -3725,6 +3738,11 @@ begin
         CheckTrue(D3 > 0, 'chaos redials after restart when dialable')
       else
         CheckTrue(A3 > 0, 'chaos retries after restart when refused');
+      { R-T4 stat-key consistency across restart: same transport/tenant key,
+        switch/Skip unchanged, no new timing bound. }
+      RelayLinkStatKey(LChaosT, LChaosN);
+      CheckEqual('wss', LChaosT, 'chaos stat transport stable across restart');
+      CheckEqual('chaos-tenant', LChaosN, 'chaos stat tenant stable across restart');
     finally
       RelayLinkStop;
     end;

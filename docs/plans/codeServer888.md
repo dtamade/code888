@@ -264,7 +264,7 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 
 env 双命名对照（M14-L5 注记）：`CODE888_HUB__*`（双下划线）为产品键（URL/TICKET/TENANT 进 link 回退链，缺席即只入站）；`CODE888_TEST_*` 为门测开关（本表六项 + `CODE888_TEST_SLOW/LAN_IP` 形态开关，缺席即 Skip）。两者用途正交，不混用。
 
-本地缝合对应（M14-L5-④，2026-10-07）：DoD 四元（时序 + 记数 + 续传 + 隔离）在常驻门测 `relay link stitch timing-cursor-local (L5-4)` 单用例内缝合——up 拨通→写三条→杀桩 down→down 窗本地 turn 照跑→显式重绑同端口 up→cursor 续传 `deduped` + `IsReplay` 推进→首→次 attempts 间隔下界 900ms；gated-4 在场断言与本用例同形（真断线手段由环境提供）。
+本地缝合对应（M14-L5-④，2026-10-07）：DoD 四元（时序 + 记数 + 续传 + 隔离）在常驻门测 `relay link stitch timing-cursor-local (L5-4)` 单用例内缝合——up 拨通→写三条→杀桩 down→down 窗本地 turn 照跑→显式重绑同端口 up→cursor 续传 `deduped` + `IsReplay` 推进→首→次 attempts 间隔下界 900ms；gated-4 在场断言与本用例同形（真断线手段由环境提供）。R-T4 六断言清单：在场即 up（dials/connect 推进 + 统计键一致）→down（attempts/reconnect 推进 + disconnect 按传输事实）→up（dials/connect 再推进）+ `RelayLinkStatKey` 重启前后一致 + outbox 回零可观测 + stitch 键事后配对。2026-10-08 绿证：core 主线 `d26799188d`（`WsAppendChunk` 去 `inline` 已合流，`NEXTPAS_CORE.pin` 已跟进）默认共享检出 `make test-server` 6 套件全绿（`test_http` 75 注册 = 69 通过 + 6 门控 Skip），8 个历史 websocket 桩失败归因 core 侧握手 400 已清零。
 
 ### §13.2 租户桶计数设计（引擎侧只留纯面与统计键）
 
