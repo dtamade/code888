@@ -204,15 +204,47 @@ begin
     ((C >= '0') and (C <= '9')) or (C = '_') or (C = '-');
 end;
 
-function IsSecretKey(const W: string): Boolean;
+{ 版本后缀归一：api_key_2 → api_key、client_secret_v2 → client_secret、
+  token2 → token；'2fa' 无尾随数字保持不变。逐轮剥尾随数字 + 可选
+  版本标记 'v' + 单个分隔符 [_-]，词干为空时停手（key2 剥后为裸 key，
+  不在表内，仍判非密钥）。输入为已小写词，大小写分支只为直调健壮。 }
+function StripSecretVersionSuffix(const W: string): string;
+var
+  S: string;
+  E, DLen: Integer;
 begin
-  Result := (W = 'apikey') or (W = 'api_key') or (W = 'api-key') or
-    (W = 'api_keys') or (W = 'auth_token') or (W = 'authtoken') or
-    (W = 'access_token') or (W = 'accesstoken') or
-    (W = 'refresh_token') or (W = 'refreshtoken') or
-    (W = 'client_secret') or (W = 'clientsecret') or
-    (W = 'secret') or (W = 'token') or
-    (W = 'password') or (W = 'passwd') or (W = 'pwd');
+  S := W;
+  while Length(S) > 0 do
+  begin
+    E := Length(S);
+    while (E >= 1) and (S[E] >= '0') and (S[E] <= '9') do
+      Dec(E);
+    DLen := Length(S) - E;
+    if DLen = 0 then
+      Break;
+    if (E >= 1) and ((S[E] = 'v') or (S[E] = 'V')) then
+      Dec(E);
+    if (E >= 1) and ((S[E] = '_') or (S[E] = '-')) then
+      Dec(E);
+    if E < 1 then
+      Break;
+    S := Copy(S, 1, E);
+  end;
+  Result := S;
+end;
+
+function IsSecretKey(const W: string): Boolean;
+var
+  S: string;
+begin
+  S := StripSecretVersionSuffix(W);
+  Result := (S = 'apikey') or (S = 'api_key') or (S = 'api-key') or
+    (S = 'api_keys') or (S = 'auth_token') or (S = 'authtoken') or
+    (S = 'access_token') or (S = 'accesstoken') or
+    (S = 'refresh_token') or (S = 'refreshtoken') or
+    (S = 'client_secret') or (S = 'clientsecret') or
+    (S = 'secret') or (S = 'token') or
+    (S = 'password') or (S = 'passwd') or (S = 'pwd');
 end;
 
 function MatchWordAt(const S, W: string; APos: Integer): Boolean;

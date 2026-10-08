@@ -3070,6 +3070,138 @@ begin
   P.Free;
 end;
 
+{ FIX-1 无 Eff 竞态钉：ChatCompletionOpts 不得以单次 Eff 变异实例字段
+  （注册表实例为进程单例，并发 turn 交错即互污）。
+  探针传输在 RoundTrip 时刻窥视实例字段：旧 save/mutate/restore 写法在该
+  时刻看到 Eff 值（已污染），BuildOutboundEff 写法始终看到配置默认值。
+  调用前后字段亦保持不变，且线包仍携带 Eff 值。 }
+type
+  TStatelessProbeTransport = class(TInterfacedObject, ILLMTransport)
+  private
+    FProvider: TCompatAdapterBase;
+    FTopKProvider: TAnthropicMessagesProvider;
+    FBody: string;
+    FLastReq: TLLMHttpRequest;
+    FSeenModel: string;
+    FSeenTemp: Double;
+    FSeenMax: Integer;
+    FSeenTopK: Integer;
+  public
+    constructor Create(AProvider: TCompatAdapterBase; const ABody: string;
+      ATopKProvider: TAnthropicMessagesProvider = nil);
+    function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+    property LastReq: TLLMHttpRequest read FLastReq;
+    property SeenModel: string read FSeenModel;
+    property SeenTemp: Double read FSeenTemp;
+    property SeenMax: Integer read FSeenMax;
+    property SeenTopK: Integer read FSeenTopK;
+  end;
+
+constructor TStatelessProbeTransport.Create(
+  AProvider: TCompatAdapterBase; const ABody: string;
+  ATopKProvider: TAnthropicMessagesProvider);
+begin
+  inherited Create;
+  FProvider := AProvider;
+  FTopKProvider := ATopKProvider;
+  FBody := ABody;
+  FSeenTopK := -1;
+end;
+
+function TStatelessProbeTransport.RoundTrip(
+  const Req: TLLMHttpRequest): TLLMHttpResponse;
+begin
+  FLastReq := Req;
+  FSeenModel := FProvider.Model;
+  FSeenTemp := FProvider.Temperature;
+  FSeenMax := FProvider.MaxTokens;
+  if FTopKProvider <> nil then
+    FSeenTopK := FTopKProvider.TopK;
+  Result := EmptyLLMResponse;
+  Result.Status := 200;
+  Result.Body := FBody;
+  Result.ContentType := 'application/json';
+end;
+
+procedure TestChatCompletionOptsStatelessFields;
+var
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Opts: TCompletionOptions;
+  Comp: ILLMCompletion;
+  PO: TOpenAICompatProvider;
+  PA: TAnthropicMessagesProvider;
+  PR: TResponsesProvider;
+  ProbeO, ProbeA, ProbeR: TStatelessProbeTransport;
+begin
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  { openai_compat：配置默认与单次 Eff 全不同 }
+  PO := TOpenAICompatProvider.Create('gpt-orig');
+  PO.SetStream(False);
+  PO.SetTemperature(0.5);
+  PO.SetMaxTokens(64);
+  ProbeO := TStatelessProbeTransport.Create(PO,
+    '{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}');
+  PO.SetTransport(ProbeO);
+  Opts := CompletionOptions('gpt-eff', 0.25, 128);
+  Comp := PO.ChatCompletionOpts(Msgs, Tools, Opts);
+  CheckTrue(Comp <> nil, 'oa comp');
+  CheckEqual('gpt-orig', ProbeO.SeenModel, 'oa mid-call model untouched');
+  CheckTrue(ProbeO.SeenTemp = 0.5, 'oa mid-call temp untouched');
+  CheckEqual(Int64(64), Int64(ProbeO.SeenMax), 'oa mid-call maxtokens untouched');
+  CheckEqual('gpt-orig', PO.Model, 'oa after model kept');
+  CheckTrue(PO.Temperature = 0.5, 'oa after temp kept');
+  CheckEqual(Int64(64), Int64(PO.MaxTokens), 'oa after maxtokens kept');
+  CheckTrue(Pos('"model":"gpt-eff"', ProbeO.LastReq.Body) > 0, 'oa wire eff model');
+  CheckTrue(Pos('"max_tokens":128', ProbeO.LastReq.Body) > 0, 'oa wire eff maxtokens');
+  CheckTrue(Pos('0.25', ProbeO.LastReq.Body) > 0, 'oa wire eff temp');
+  PO.Free;
+  { anthropic（含 TopK 采样 extras） }
+  PA := TAnthropicMessagesProvider.Create('claude-orig');
+  PA.SetStream(False);
+  PA.SetTemperature(0.5);
+  PA.SetMaxTokens(512);
+  PA.SetTopK(7);
+  ProbeA := TStatelessProbeTransport.Create(PA,
+    '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}', PA);
+  PA.SetTransport(ProbeA);
+  Opts := CompletionOptions('claude-eff', 0.25, 256);
+  Opts.TopK := 3;
+  Comp := PA.ChatCompletionOpts(Msgs, Tools, Opts);
+  CheckTrue(Comp <> nil, 'anth comp');
+  CheckEqual('claude-orig', ProbeA.SeenModel, 'anth mid-call model untouched');
+  CheckEqual(Int64(512), Int64(ProbeA.SeenMax), 'anth mid-call maxtokens untouched');
+  CheckEqual(Int64(7), Int64(ProbeA.SeenTopK), 'anth mid-call topk untouched');
+  CheckEqual('claude-orig', PA.Model, 'anth after model kept');
+  CheckEqual(Int64(7), Int64(PA.TopK), 'anth after topk kept');
+  CheckTrue(Pos('"model":"claude-eff"', ProbeA.LastReq.Body) > 0, 'anth wire eff model');
+  CheckTrue(Pos('"max_tokens":256', ProbeA.LastReq.Body) > 0, 'anth wire eff maxtokens');
+  CheckTrue(Pos('"top_k":3', ProbeA.LastReq.Body) > 0, 'anth wire eff topk');
+  PA.Free;
+  { responses }
+  PR := TResponsesProvider.Create('resp-orig');
+  PR.SetStream(False);
+  PR.SetTemperature(0.5);
+  PR.SetMaxTokens(64);
+  ProbeR := TStatelessProbeTransport.Create(PR,
+    '{"output":[{"type":"message","content":[{"type":"output_text",' +
+    '"text":"ok"}]}],"usage":{"input_tokens":1,"output_tokens":2,' +
+    '"total_tokens":3}}');
+  PR.SetTransport(ProbeR);
+  Opts := CompletionOptions('resp-eff', 0.25, 128);
+  Comp := PR.ChatCompletionOpts(Msgs, Tools, Opts);
+  CheckTrue(Comp <> nil, 'resp comp');
+  CheckEqual('resp-orig', ProbeR.SeenModel, 'resp mid-call model untouched');
+  CheckTrue(ProbeR.SeenTemp = 0.5, 'resp mid-call temp untouched');
+  CheckEqual(Int64(64), Int64(ProbeR.SeenMax), 'resp mid-call maxtokens untouched');
+  CheckEqual('resp-orig', PR.Model, 'resp after model kept');
+  CheckTrue(Pos('resp-eff', ProbeR.LastReq.Body) > 0, 'resp wire eff model');
+  CheckTrue(Pos('0.25', ProbeR.LastReq.Body) > 0, 'resp wire eff temp');
+  PR.Free;
+end;
+
 { R3e：anthropic 出站委托 core 编码（top_k 经反哺保住；none 改 omit
   tools+choice；stream 省略；对照 opencode 同形） }
 procedure TestAnthropicEncodeDelegation;
@@ -9022,6 +9154,7 @@ begin
   T.Test('OpenAI sampling extras wire', @TestOpenAISamplingExtrasWire);
   T.Test('OpenAI chat encode delegation', @TestOpenAIChatEncodeDelegation);
   T.Test('Anthropic top_k wire', @TestAnthropicTopKWire);
+  T.Test('ChatCompletionOpts stateless fields', @TestChatCompletionOptsStatelessFields);
   T.Test('Anthropic encode delegation', @TestAnthropicEncodeDelegation);
   T.Test('Anthropic role partition', @TestAnthropicRolePartition);
   T.Test('Anthropic role total', @TestAnthropicRoleTotal);

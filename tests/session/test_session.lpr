@@ -4453,6 +4453,31 @@ begin
   CheckEqual(Int64(0), Int64(N), 'zero redactions');
 end;
 
+{ 版本后缀键同样脱敏：api_key_2/api-key-2/client_secret_v2/token2；
+  2fa 无尾随数字保持不变；key2 剥后为裸 key（不在表内）同样不误杀 }
+procedure TestExportSanitizeVersionedKeys;
+var
+  Out: string;
+  N: Integer;
+  Doc: IJsonDocument;
+begin
+  Out := SanitizeText('{"api_key_2": "sk-live-xyz", "client_secret_v2": "shh-v2"}', N);
+  CheckTrue(Pos('sk-live-xyz', Out) = 0, 'versioned api_key value gone');
+  CheckTrue(Pos('shh-v2', Out) = 0, 'versioned client_secret value gone');
+  CheckTrue(Pos('[redacted]', Out) > 0, 'markers present');
+  CheckTrue(TryJsonParse(Out, Doc), 'still valid JSON');
+  Out := SanitizeText('{"api-key-2": "dash-val"}', N);
+  CheckTrue(Pos('dash-val', Out) = 0, 'dash versioned gone');
+  Out := SanitizeText('export TOKEN2="tok-9"', N);
+  CheckTrue(Pos('tok-9', Out) = 0, 'suffixed token gone');
+  Out := SanitizeText('API_KEY_2=hunter3', N);
+  CheckEqual('API_KEY_2=[redacted]', Out, 'env versioned redacted');
+  Out := SanitizeText('2fa enabled for login', N);
+  CheckEqual('2fa enabled for login', Out, 'leading digit kept');
+  Out := SanitizeText('key2=x', N);
+  CheckEqual('key2=x', Out, 'bare key stem kept');
+end;
+
 procedure K18MakeSecretSession(const AHome, AId: string);
 var
   S: TSession;
@@ -5995,6 +6020,7 @@ begin
   T.Test('export sanitize env pair (k18)', @TestExportSanitizeEnvPair);
   T.Test('export sanitize bearer+pkey (k18)', @TestExportSanitizeBearerPkey);
   T.Test('export sanitize clean identical (k18)', @TestExportSanitizeClean);
+  T.Test('export sanitize versioned keys (k18)', @TestExportSanitizeVersionedKeys);
   T.Test('export sanitized roundtrip (k18)', @TestExportSanitizedRoundtrip);
   T.Test('export raw keeps (k18)', @TestExportRawKeeps);
   T.Test('export missing fail-closed (k18)', @TestExportMissing);

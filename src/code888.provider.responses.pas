@@ -101,6 +101,9 @@ type
     function ResponsesURL: string;
     function BuildOutbound(const Messages: array of TMessage;
       const Tools: array of TToolSpec): TLLMHttpRequest;
+    function BuildOutboundEff(const Messages: array of TMessage;
+      const Tools: array of TToolSpec;
+      const Eff: TCompletionOptions): TLLMHttpRequest;
   protected
     procedure ApplySamplingExtras(const Options: TCompletionOptions); override;
     procedure EmergeSamplingExtras(var Eff: TCompletionOptions); override;
@@ -710,13 +713,22 @@ end;
 function TResponsesProvider.BuildOutbound(const Messages: array of TMessage;
   const Tools: array of TToolSpec): TLLMHttpRequest;
 begin
+  { 旧入口保留作薄转发：实例组装默认成 Eff 后走 Eff 版（防未知外部调用者） }
+  Result := BuildOutboundEff(Messages, Tools,
+    EffectiveOptions(DefaultCompletionOptions));
+end;
+
+function TResponsesProvider.BuildOutboundEff(const Messages: array of TMessage;
+  const Tools: array of TToolSpec;
+  const Eff: TCompletionOptions): TLLMHttpRequest;
+begin
   Result := EmptyLLMRequest;
   Result.Method := 'POST';
   Result.URL := ResponsesURL;
   Result.ContentType := 'application/json';
-  Result.Body := BuildResponsesRequestJSON(Messages, Tools, FModel, FStream,
-    FTemperature, FMaxTokens, FToolChoice, FTopP, FStop,
-    FSeed, FFrequencyPenalty, FPresencePenalty);
+  Result.Body := BuildResponsesRequestJSON(Messages, Tools, Eff.Model, FStream,
+    Eff.Temperature, Eff.MaxTokens, Eff.ToolChoice, Eff.TopP, Eff.Stop,
+    Eff.Seed, Eff.FrequencyPenalty, Eff.PresencePenalty);
   FLastRequestJSON := Result.Body;
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'Authorization', 'Bearer ' + FAPIKey);
@@ -733,14 +745,6 @@ var
   Req: TLLMHttpRequest;
   Resp: TLLMHttpResponse;
   Eff: TCompletionOptions;
-  SavedModel: string;
-  SavedTemp: Double;
-  SavedMax: Integer;
-  SavedChoice: TToolChoice;
-  SavedTopP: Double;
-  SavedStop: TStopSequences;
-  SavedSeed: Int64;
-  SavedFreq, SavedPres: Double;
   RetryMs: Int64;
   ST: ILLMStreamTransport;
   StStatus: Integer;
@@ -751,78 +755,48 @@ begin
     raise ELLMError.CreateEx(lecTransport,
       'openai_responses: no transport; SetTransport or SetScriptedResponse');
   Eff := EffectiveOptions(Options);
-  SavedModel := FModel;
-  SavedTemp := FTemperature;
-  SavedMax := FMaxTokens;
-  SavedChoice := FToolChoice;
-  SavedTopP := FTopP;
-  SavedStop := FStop;
-  SavedSeed := FSeed;
-  SavedFreq := FFrequencyPenalty;
-  SavedPres := FPresencePenalty;
-  FModel := Eff.Model;
-  FTemperature := Eff.Temperature;
-  FMaxTokens := Eff.MaxTokens;
-  FToolChoice := Eff.ToolChoice;
-  FTopP := Eff.TopP;
-  FStop := Eff.Stop;
-  FSeed := Eff.Seed;
-  FFrequencyPenalty := Eff.FrequencyPenalty;
-  FPresencePenalty := Eff.PresencePenalty;
-  try
-    Req := BuildOutbound(Messages, Tools);
+  Req := BuildOutboundEff(Messages, Tools, Eff);
+  FLastRequest := Req;
+  { 活流 OpenSSE 直通（对齐 chat K63 / anthropic K64）：transport 挂
+    ILLMStreamTransport 且开流 → 活读泵，不经整包缓冲。Scripted/Mock
+    不挂该缝，自然落回缓冲路径（既有门测零回归）。
+    K70/B8 共享重试泵：头前有界重试 + 401 单次刷新就地补头；
+    头后中断走 K69 sdkError 语义。responses 协议差异（usage 原子到达
+    无扣帧、终态 completed/incomplete/failed）在 mapper 内保留。 }
+  if FStream and (FTransport.QueryInterface(ILLMStreamTransport, ST) = 0) then
+  begin
+    OpenStreamWithRetry(ST, Req, FAPIKey, FKeyEnvName,
+      FMaxStreamRetries, FStreamRetryBaseMs, True, StStatus, StReader);
     FLastRequest := Req;
-    { 活流 OpenSSE 直通（对齐 chat K63 / anthropic K64）：transport 挂
-      ILLMStreamTransport 且开流 → 活读泵，不经整包缓冲。Scripted/Mock
-      不挂该缝，自然落回缓冲路径（既有门测零回归）。
-      K70/B8 共享重试泵：头前有界重试 + 401 单次刷新就地补头；
-      头后中断走 K69 sdkError 语义。responses 协议差异（usage 原子到达
-      无扣帧、终态 completed/incomplete/failed）在 mapper 内保留。 }
-    if FStream and (FTransport.QueryInterface(ILLMStreamTransport, ST) = 0) then
-    begin
-      OpenStreamWithRetry(ST, Req, FAPIKey, FKeyEnvName,
-        FMaxStreamRetries, FStreamRetryBaseMs, True, StStatus, StReader);
-      FLastRequest := Req;
-      Result := TResponsesLSSECompletion.Create(StReader);
-      Exit;
-    end;
-    Resp := FTransport.RoundTrip(Req);
-    if Resp.Status = 401 then
-    begin
-      { B8 整包 401 共享守卫：刷新出新 key → 重建请求再打一次（单次） }
-      LAuthRefreshed := False;
-      if AuthRefreshOnce(LAuthRefreshed, FKeyEnvName, FAPIKey) then
-      begin
-        Req := BuildOutbound(Messages, Tools);
-        FLastRequest := Req;
-        Resp := FTransport.RoundTrip(Req);
-      end;
-    end;
-    if Resp.Status <> 200 then
-    begin
-      RetryMs := ParseRetryAfterMs(Resp.Headers);
-      RaiseStatusError(Resp.Status, Resp.Body, RetryMs);
-    end;
-    if FStream then
-      Ok := ParseResponsesSSE(Resp.Body, Acc, Err)
-    else
-      Ok := ParseResponsesNonStream(Resp.Body, Acc, Err);
-    if not Ok then
-      raise ELLMError.CreateEx(lecProtocolMalformed, Err);
-    if AccHasSdkError(Acc, ECode, EMsg) then
-      raise ELLMError.CreateEx(lecProtocolMalformed, EMsg);
-    Result := TBufferedCompletion.Create(Acc);
-  finally
-    FModel := SavedModel;
-    FTemperature := SavedTemp;
-    FMaxTokens := SavedMax;
-    FToolChoice := SavedChoice;
-    FTopP := SavedTopP;
-    FStop := SavedStop;
-    FSeed := SavedSeed;
-    FFrequencyPenalty := SavedFreq;
-    FPresencePenalty := SavedPres;
+    Result := TResponsesLSSECompletion.Create(StReader);
+    Exit;
   end;
+  Resp := FTransport.RoundTrip(Req);
+  if Resp.Status = 401 then
+  begin
+    { B8 整包 401 共享守卫：刷新出新 key → 重建请求再打一次（单次） }
+    LAuthRefreshed := False;
+    if AuthRefreshOnce(LAuthRefreshed, FKeyEnvName, FAPIKey) then
+    begin
+      Req := BuildOutboundEff(Messages, Tools, Eff);
+      FLastRequest := Req;
+      Resp := FTransport.RoundTrip(Req);
+    end;
+  end;
+  if Resp.Status <> 200 then
+  begin
+    RetryMs := ParseRetryAfterMs(Resp.Headers);
+    RaiseStatusError(Resp.Status, Resp.Body, RetryMs);
+  end;
+  if FStream then
+    Ok := ParseResponsesSSE(Resp.Body, Acc, Err)
+  else
+    Ok := ParseResponsesNonStream(Resp.Body, Acc, Err);
+  if not Ok then
+    raise ELLMError.CreateEx(lecProtocolMalformed, Err);
+  if AccHasSdkError(Acc, ECode, EMsg) then
+    raise ELLMError.CreateEx(lecProtocolMalformed, EMsg);
+  Result := TBufferedCompletion.Create(Acc);
 end;
 
 function TResponsesProvider.GetModels: specialize TArray<TLLMModel>;

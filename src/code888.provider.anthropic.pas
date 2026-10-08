@@ -36,6 +36,9 @@ type
     function MessagesURL: string;
     function BuildOutbound(const Messages: array of TMessage;
       const Tools: array of TToolSpec): TLLMHttpRequest;
+    function BuildOutboundEff(const Messages: array of TMessage;
+      const Tools: array of TToolSpec;
+      const Eff: TCompletionOptions): TLLMHttpRequest;
   protected
     procedure ApplySamplingExtras(const Options: TCompletionOptions); override;
     procedure EmergeSamplingExtras(var Eff: TCompletionOptions); override;
@@ -630,12 +633,23 @@ function TAnthropicMessagesProvider.BuildOutbound(
   const Messages: array of TMessage;
   const Tools: array of TToolSpec): TLLMHttpRequest;
 begin
+  { 旧入口保留作薄转发：实例组装默认成 Eff 后走 Eff 版（防未知外部调用者） }
+  Result := BuildOutboundEff(Messages, Tools,
+    EffectiveOptions(DefaultCompletionOptions));
+end;
+
+function TAnthropicMessagesProvider.BuildOutboundEff(
+  const Messages: array of TMessage;
+  const Tools: array of TToolSpec;
+  const Eff: TCompletionOptions): TLLMHttpRequest;
+begin
   Result := EmptyLLMRequest;
   Result.Method := 'POST';
   Result.URL := MessagesURL;
   Result.ContentType := 'application/json';
-  Result.Body := BuildAnthropicMessagesRequestJSON(Messages, Tools, FModel,
-    FMaxTokens, FStream, FTemperature, FToolChoice, FTopP, FStop, FTopK);
+  Result.Body := BuildAnthropicMessagesRequestJSON(Messages, Tools, Eff.Model,
+    Eff.MaxTokens, FStream, Eff.Temperature, Eff.ToolChoice, Eff.TopP,
+    Eff.Stop, Eff.TopK);
   FLastRequestJSON := Result.Body;
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'x-api-key', FAPIKey);
@@ -654,13 +668,6 @@ var
   Req: TLLMHttpRequest;
   Resp: TLLMHttpResponse;
   Eff: TCompletionOptions;
-  SavedModel: string;
-  SavedTemp: Double;
-  SavedMax: Integer;
-  SavedChoice: TToolChoice;
-  SavedTopP: Double;
-  SavedStop: TStopSequences;
-  SavedTopK: Integer;
   RetryMs: Int64;
   ST: ILLMStreamTransport;
   StStatus: Integer;
@@ -671,73 +678,49 @@ begin
     raise ELLMError.CreateEx(lecTransport,
       'anthropic_messages: no transport; SetTransport or SetScriptedResponse');
   Eff := EffectiveOptions(Options);
-  SavedModel := FModel;
-  SavedTemp := FTemperature;
-  SavedMax := FMaxTokens;
-  SavedChoice := FToolChoice;
-  SavedTopP := FTopP;
-  SavedStop := FStop;
-  SavedTopK := FTopK;
-  FModel := Eff.Model;
-  FTemperature := Eff.Temperature;
-  FMaxTokens := Eff.MaxTokens;
-  FToolChoice := Eff.ToolChoice;
-  FTopP := Eff.TopP;
-  FStop := Eff.Stop;
-  FTopK := Eff.TopK;
-  try
-    Req := BuildOutbound(Messages, Tools);
+  Req := BuildOutboundEff(Messages, Tools, Eff);
+  FLastRequest := Req;
+  { K64 真流式：transport 支持 OpenSSE 且开流 → 活读直通（与刀 63 openai 同构）。
+    Scripted/Mock transport 不挂 OpenSSE，自然落回缓冲路径（零回归）。
+    K74：非 200 时 Retry-After 头经读侧 ISSERetryHint 透出（http.OpenSSE
+    非 200 确定性收敛）。 }
+  if FStream and (FTransport.QueryInterface(ILLMStreamTransport, ST) = 0) then
+  begin
+    { K70/B8 共享重试泵（adaptercommon.OpenStreamWithRetry）：头前有界重试
+      （发起失败/429·5xx，全新管道）+ 401 单次刷新就地补头（不占预算）；
+      头后中断由泵 K69 诚实失败，绝不重试。usage 右偏合并等协议差异在 mapper 内。 }
+    OpenStreamWithRetry(ST, Req, FAPIKey, FKeyEnvName,
+      FMaxStreamRetries, FStreamRetryBaseMs, False, StStatus, StReader);
     FLastRequest := Req;
-    { K64 真流式：transport 支持 OpenSSE 且开流 → 活读直通（与刀 63 openai 同构）。
-      Scripted/Mock transport 不挂 OpenSSE，自然落回缓冲路径（零回归）。
-      K74：非 200 时 Retry-After 头经读侧 ISSERetryHint 透出（http.OpenSSE
-      非 200 确定性收敛）。 }
-    if FStream and (FTransport.QueryInterface(ILLMStreamTransport, ST) = 0) then
-    begin
-      { K70/B8 共享重试泵（adaptercommon.OpenStreamWithRetry）：头前有界重试
-        （发起失败/429·5xx，全新管道）+ 401 单次刷新就地补头（不占预算）；
-        头后中断由泵 K69 诚实失败，绝不重试。usage 右偏合并等协议差异在 mapper 内。 }
-      OpenStreamWithRetry(ST, Req, FAPIKey, FKeyEnvName,
-        FMaxStreamRetries, FStreamRetryBaseMs, False, StStatus, StReader);
-      FLastRequest := Req;
-      Result := TAnthropicLSSECompletion.Create(StReader);
-      Exit;
-    end;
-    Resp := FTransport.RoundTrip(Req);
-    if Resp.Status = 401 then
-    begin
-      { B8 整包 401 共享守卫：刷新出新 key → 重建请求再打一次（单次） }
-      LAuthRefreshed := False;
-      if AuthRefreshOnce(LAuthRefreshed, FKeyEnvName, FAPIKey) then
-      begin
-        Req := BuildOutbound(Messages, Tools);
-        FLastRequest := Req;
-        Resp := FTransport.RoundTrip(Req);
-      end;
-    end;
-    if Resp.Status <> 200 then
-    begin
-      RetryMs := ParseRetryAfterMs(Resp.Headers);
-      RaiseStatusError(Resp.Status, Resp.Body, RetryMs);
-    end;
-    if FStream then
-      Ok := ParseAnthropicSSE(Resp.Body, Acc, Err)
-    else
-      Ok := ParseAnthropicNonStream(Resp.Body, Acc, Err);
-    if not Ok then
-      raise ELLMError.CreateEx(lecProtocolMalformed, Err);
-    if AccHasSdkError(Acc, ECode, EMsg) then
-      raise ELLMError.CreateEx(lecProtocolMalformed, EMsg);
-    Result := TBufferedCompletion.Create(Acc);
-  finally
-    FModel := SavedModel;
-    FTemperature := SavedTemp;
-    FMaxTokens := SavedMax;
-    FToolChoice := SavedChoice;
-    FTopP := SavedTopP;
-    FStop := SavedStop;
-    FTopK := SavedTopK;
+    Result := TAnthropicLSSECompletion.Create(StReader);
+    Exit;
   end;
+  Resp := FTransport.RoundTrip(Req);
+  if Resp.Status = 401 then
+  begin
+    { B8 整包 401 共享守卫：刷新出新 key → 重建请求再打一次（单次） }
+    LAuthRefreshed := False;
+    if AuthRefreshOnce(LAuthRefreshed, FKeyEnvName, FAPIKey) then
+    begin
+      Req := BuildOutboundEff(Messages, Tools, Eff);
+      FLastRequest := Req;
+      Resp := FTransport.RoundTrip(Req);
+    end;
+  end;
+  if Resp.Status <> 200 then
+  begin
+    RetryMs := ParseRetryAfterMs(Resp.Headers);
+    RaiseStatusError(Resp.Status, Resp.Body, RetryMs);
+  end;
+  if FStream then
+    Ok := ParseAnthropicSSE(Resp.Body, Acc, Err)
+  else
+    Ok := ParseAnthropicNonStream(Resp.Body, Acc, Err);
+  if not Ok then
+    raise ELLMError.CreateEx(lecProtocolMalformed, Err);
+  if AccHasSdkError(Acc, ECode, EMsg) then
+    raise ELLMError.CreateEx(lecProtocolMalformed, EMsg);
+  Result := TBufferedCompletion.Create(Acc);
 end;
 
 function TAnthropicMessagesProvider.GetModels: specialize TArray<TLLMModel>;
