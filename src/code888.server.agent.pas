@@ -116,6 +116,10 @@ const
 const
   CONTROL_PREFIX = 'code888/control/';
 
+{ FEntries 有界：满表新 session fail-closed 不增长，与 approval 表同值同哲学 }
+const
+  kAgentSessionMaxEntries = 4096;
+
 type
   TAgentServer = class
   private
@@ -162,6 +166,7 @@ type
       遍历、Rt 替换 vs 读取均为数据竞争。锁内操作必须快速（Find/Rt 引用/Rt 方法
       调用），不持锁做长 IO。 }
     FTableMut: INativeMutex;
+    { 只增不删不移位，Ent 索引稳定；有界 kAgentSessionMaxEntries=4096，满表 fail-closed 不增长 }
     FEntries: array of TAgentEntry;
     { K5b：文档存储（facet 持有；锁经 IAgentDocLock 回调供给 FTableMut） }
     FDocStore: TAgentDocStore;
@@ -205,6 +210,7 @@ type
     procedure RemoveDocument(const AUri: string);
     function FindUnlocked(const AId: string): TAgentEntryHandle;
     function Find(const AId: string): TAgentEntryHandle;
+    { 满表返 -1（table-full sentinel，不增长；调用方必须守卫，禁索引 FEntries[Ent]）。 }
     function CreateOrGet(const AId, ARoot: string;
       AExplicitIdentity: Boolean = False): TAgentEntryHandle;
     function EnsureProvider: TLLMProvider;
@@ -1065,6 +1071,10 @@ begin
     FCreateLockMsTotal := FCreateLockMsTotal + Int64(L1 - L0);
     if Result >= 0 then
       Exit(Result);
+    { FEntries 有界早退：满表即返 -1（table-full sentinel），免慢路径磁盘 IO；
+      发布段复检兜底并发插队。 }
+    if Length(FEntries) >= kAgentSessionMaxEntries then
+      Exit(-1);
   finally
     FTableMut.Release;
   end;
@@ -1098,6 +1108,15 @@ begin
     if Result >= 0 then
     begin
       Inc(FCreateContentionHits);
+      L1 := GetTickCount64;
+      FCreateLockMsTotal := FCreateLockMsTotal + Int64(L1 - L0);
+      FCreateIoMsTotal := FCreateIoMsTotal + IoMs;
+    end
+    else if Length(FEntries) >= kAgentSessionMaxEntries then
+    begin
+      { FEntries 有界：满表 fail-closed，不增长，返 -1（table-full sentinel）。
+        Local 经尾部 FreeLocal 释放，无泄漏。 }
+      Result := -1;
       L1 := GetTickCount64;
       FCreateLockMsTotal := FCreateLockMsTotal + Int64(L1 - L0);
       FCreateIoMsTotal := FCreateIoMsTotal + IoMs;
@@ -2177,6 +2196,14 @@ begin
     LTicket := FGates.AcquireTicket(SessId);
   try
     Ent := CreateOrGet(SessId, Root, (ReqProfile <> '') or (ReqSandbox <> ''));
+    if Ent < 0 then
+    begin
+      { FEntries 满表 fail-closed（-1 sentinel；同 INVALID_PARAMS 形，不新码；
+        finally 照常 ReleaseIfHead）。 }
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+        'session table full (fail-closed)', AResponse, AHasResponse);
+      Exit;
+    end;
     if ((ReqProfile <> '') or (ReqSandbox <> '')) and
        (not ApplyExplicitIdentity(Ent, SessId, ReqProfile, ReqSandbox, IdErr)) then
     begin
@@ -2266,6 +2293,11 @@ begin
           N := FindUnlocked(OutId);
         if N < 0 then
         begin
+          { FEntries 有界：满表 fail-closed，不增长（Sess/Rt 尚未创建，无泄漏；
+            由外层 ESessionError 形统一收敛；finally 照常 ReleaseIfHead）。 }
+          if Length(FEntries) >= kAgentSessionMaxEntries then
+            raise ESessionError.Create(
+              'session table full (fail-closed)');
           if BeforeMid = '' then
             Sess := LoadSessionById(FHome, SessId);
           Rt := TRuntime.Create;
@@ -3407,6 +3439,16 @@ begin
           AHasResponse := True;
           Exit;
         end;
+      end;
+      if Ent < 0 then
+      begin
+        { FEntries 满表 fail-closed（-1 sentinel；同 INVALID_PARAMS 形，不新码；
+          缺席码不适用（会话在盘，仅表满），故 data 置空）。 }
+        AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
+          'session table full (fail-closed)', '');
+        CopyJsonRpcId(AMsg, AResponse);
+        AHasResponse := True;
+        Exit;
       end;
     end;
   end;

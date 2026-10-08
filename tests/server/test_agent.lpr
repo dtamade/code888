@@ -410,6 +410,15 @@ begin
   CheckEqual('srv-idem', IdV.AsStr.ToString, 'same id');
 end;
 
+{ S-sesscap：FEntries 有界值钉死——与 approval 表同值 4096（fail-closed
+  满表为内部界；填满需 4096 个真会话 × 磁盘 + runtime 创建，门测无廉价
+  行为缝隙，故仅钉值，溢出行为靠代码审查 + 守卫形状同 INVALID_PARAMS）。 }
+procedure TestSessionTableCapValue;
+begin
+  CheckEqual(Int64(4096), Int64(kAgentSessionMaxEntries),
+    'session table cap 4096 like approval table');
+end;
+
 procedure TestTurnRun;
 var
   D: TJsonRpcDecodeResult;
@@ -4944,6 +4953,7 @@ begin
   GEventServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   T.Test('session create', @TestSessionCreate);
   T.Test('create idempotent', @TestCreateIdempotent);
+  T.Test('session table cap 4096 (S-sesscap)', @TestSessionTableCapValue);
   T.Test('turn run', @TestTurnRun);
   T.Test('turn missing sessionId -32602', @TestTurnRunMissingSessionId);
   T.Test('turn unknown session -32602', @TestTurnRunUnknownSession);
