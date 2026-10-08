@@ -258,7 +258,7 @@ L4 对标报告（2026-10-02，见 `docs/plans/verify/codeserver888-l4-bench-202
 | ③ | `CODE888_TEST_QUIC_FACADE` | 门面就位后落定放行（纯判定；pin 三列：rev 全哈希 + date + core 落定门测名，待 core 落定，本轮不动 pin 值，现行 pin rev=d26799188d5c8d1a4d355aa6bc70f9169ddd7484 date=2026-10-08；模板见 bridge §4.2） | Skip（门面未到） | `reentry quic facade (gated 3)` |
 | ④ | `CODE888_TEST_CHAOS`（出站 URL） | 三段在场：① 常驻约 2s（记数/审计/统计键/单调）→ ② 受控重启 up-down-up（拨通过重拨通，全拒看重连意图）→ ③ 本地缝合抽查（真 disconnect + cursor 续传 + down 窗本地 turn，键级事后断言） | Skip（真链路缺席） | `reentry chaos reconnect (gated 4)` |
 | ⑤ | `CODE888_TEST_TENANT_SCALE`（每线程轮数，缺省 32，上限 500） | 4 线程双租户 contention 锤 stats/audit（偶 scale-a / 奇 scale-b + `local` 去重键 + 审计 route/dedup/shed 2:1:1 混合 + 双租户真 Handle 去重隔离；toward-DoD 映射：线程×轮数为计数层并发证据，2 租户×128 真桶并发随 hub 租户桶就位重入，见 §13.1⑤） | Skip（租户桶缺席） | `reentry tenant scale (gated 5)` |
-| ⑥ | `CODE888_TEST_AUDIT_DB` | 六环→四类映射断言（DB 实现归 codehub888；90d/写策略见§13.1⑥与§13.3，后继归hub冻结） | Skip（外部存储缺席） | `reentry audit db mapping (gated 6)` |
+| ⑥ | `CODE888_TEST_AUDIT_DB` | 六环→四类映射断言（DB 实现归 codehub888；90d/写策略见§13.1⑥与§13.3，后继归hub冻结；readiness 五项见§13.3 hub-readiness checklist） | Skip（外部存储缺席） | `reentry audit db mapping (gated 6)` |
 
 开关经 Makefile test-server 段透传；默认全缺席 = 全 Skip + 套件绿 + 零加时。
 
@@ -289,6 +289,7 @@ env 双命名对照（M14-L5 注记）：`CODE888_HUB__*`（双下划线）为�
 * 可观测指针：`diag-coverage.md` relay 可审行只指 server CONTRACT + `test_http`，
   DB 行待 hub 侧落盘后补指针，不在本仓重定义语义。
 * DB交接点清单（归 codehub888 冻结，本仓只留指针）：表/字段/索引、写接口（同步/异步/批量/失败策略与引擎环交接点）、读/运维接口（按租户/时间查询 + 90d 删除验证查询）；本仓交接点为环256 + `DroppedOldest`、键64 + `DroppedKeys`、映射单源句；hub 借鉴注记（opencode commit原子 + 序列失配拒、codex 只读审计行、grok 有界满错 + 坏行隔离，供 hub 参考；server 对照表不增 db 行，core sqlite/kv 现货仅 hub 侧可选底座，不在本仓消费）。
+* hub-readiness checklist（N-T5，归 codehub888 冻结，本仓只列冻结物名，不定义 schema/接口原文）：① owner 仓与 schema 冻结位（DB 归属仓 + 表/字段/索引冻结提交位）② 验证查询原文（按租户/时间查询 + 90d 删除验证查询的可跑语句）③ 时钟规则（hub 以 ingest_ms 为准；引擎 `Seq` 进程重启归零、`Ms` 为 tick 单调非 wall，只作参考，不作跨重启序）④ 批量原子（all-or-nothing + seq-gap 转人工 + torn 批拒收，沿 opencode 原子提交与 grok torn-tail 思想）⑤ 读接口只读约束（沿 codex 只读审计行思想：读不建不迁不修）。重入条件为五项齐备；实现仍归 codehub888。
 
 ### §13.4 turn 载荷分界（hub 只转，引擎才跑）
 
