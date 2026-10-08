@@ -37,6 +37,7 @@ uses
   code888.server.auth,
   code888.server.discover,
   code888.server.gate,
+  code888.server.relay.link,
   code888.server.client,
   code888.server.udsrpc,
   code888.server.tcprpc,
@@ -53,6 +54,7 @@ uses
   code888.cli.base,
   code888.cli.parse,
   code888.cli.analyze,
+  code888.cli.serverops,
   { daemon 夹具（TClient / Client* / PoolClientOpen / TAcceptCfg / ServeAcceptTask
     / GListener / GHome / GTestGates）已提取到共享单元，供 test_daemon 与
     benchmarks/turn/bench_turn 共用，避免第二套。 }
@@ -4966,8 +4968,52 @@ begin
   CheckEqual(D0.PumpLostBytes, D1.PumpLostBytes, 'shed full never touches PumpLost');
 end;
 
+{ P0-2 出站移交冻结：CLI 见出站请求即 fail-closed exit 3（daemon 回环-only，
+  出站主体归 codelink）。以下三测直驱 CliServerDaemon：parse→resolve→门，
+  门在任何 IO/daemon 启动之前，ACfg=nil 可行；flag 自足，env 无关。 }
+procedure TestOutboundExit3OnHubUrl;
+begin
+  CheckEqual(3, CliServerDaemon(['--hub-url', 'http://hub.local'], nil, False),
+    'hub-url flag exits 3');
+end;
+
+procedure TestOutboundExit3OnHubTicket;
+begin
+  CheckEqual(3, CliServerDaemon(['--hub-ticket', 'sekret'], nil, False),
+    'hub-ticket flag exits 3');
+end;
+
+procedure TestOutboundExit3OnTenant;
+begin
+  CheckEqual(3, CliServerDaemon(['--tenant', 'acme'], nil, False),
+    'tenant flag exits 3');
+end;
+
+{ P0-2 解析链冻结（f)：Parse/Resolve/Enabled 保留——exit-3 门依赖此链；
+  回退 flag > env > 缺席经纯核 WithEnv hermetic 锁定（env 注入，不读进程 env）。 }
+procedure TestRelayOutboundParseChainFrozen;
+var
+  R: TRelayLinkConfig;
+begin
+  R := ResolveRelayOutboundWithEnv('http://flag', 'ft', 'ften',
+    'http://env', 'et', 'eten');
+  CheckEqual('http://flag', R.HubUrl, 'flag url wins over env');
+  CheckEqual('ft', R.Ticket, 'flag ticket wins over env');
+  CheckEqual('ften', R.Tenant, 'flag tenant wins over env');
+  R := ResolveRelayOutboundWithEnv('', '', '', 'http://env', 'et', 'eten');
+  CheckEqual('http://env', R.HubUrl, 'env url fallback');
+  CheckEqual('et', R.Ticket, 'env ticket fallback');
+  CheckEqual('eten', R.Tenant, 'env tenant fallback');
+  R := ResolveRelayOutboundWithEnv('', '', '', '', '', '');
+  CheckEqual('', R.HubUrl, 'absent url empty');
+  CheckFalse(RelayOutboundEnabled(R.HubUrl), 'absent means no outbound');
+  CheckFalse(RelayOutboundEnabled('  '), 'blank url means no outbound');
+  CheckTrue(RelayOutboundEnabled('http://hub.local'), 'nonblank url is outbound request');
+end;
+
 var
   T: TTestSuite;
+
 begin
   T := TTestSuite.Create('code888 server daemon (M12 S11/S12/S13)');
   GTestGates := TSessionGateTable.Create;
@@ -5047,6 +5093,10 @@ begin
   T.Test('first frame timeout pure (H-K)', @TestFirstFrameTimedOutPure);
   T.Test('abandoned slow pool rejoined at reap (SHUT)', @TestAbandonedSlowPoolRejoined);
   T.Test('abandoned pools reaped bounded (SHUT)', @TestAbandonedPoolsReaped);
+  T.Test('outbound hub-url exits 3 (P0-2)', @TestOutboundExit3OnHubUrl);
+  T.Test('outbound hub-ticket exits 3 (P0-2)', @TestOutboundExit3OnHubTicket);
+  T.Test('outbound tenant exits 3 (P0-2)', @TestOutboundExit3OnTenant);
+  T.Test('outbound parse chain frozen (P0-2)', @TestRelayOutboundParseChainFrozen);
   if not T.Run then
     Halt(1);
   GTestGates.Free;

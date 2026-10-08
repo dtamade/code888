@@ -57,10 +57,7 @@ var
   DRelay: TRelayLinkConfig;
   { P0-2 出站移交：传输门随出站同退役（daemon 不再拨号；CLI 拒出站后
     门不可达；R-T5 死赋值注记随门同删，见 plan-p02）。 }
-  { L6 §5/§5b：hub/执行上限启动门暂存（fail-closed 退出码 3，不静默回落）。 }
-  DHubHeartbeat: Int64;
-  DHubBackoff: string;
-  DBackMin, DBackMax: Int64;
+  { L6 §5/§5b：hub.enabled/执行上限启动门暂存（fail-closed 退出码 3，不静默回落）。 }
   DExecMem, DExecCpu: Int64;
   DExecOk: Boolean;
   DQuota: Int64;
@@ -95,9 +92,12 @@ begin
       '(daemon is loopback-only; hub dial lives in codelink888)');
     Exit(3);
   end;
-  { L6 codeServer888 §5/§5b：hub/执行上限启动门（config 纯面单源判定；
+  { L6 codeServer888 §5/§5b：hub.enabled/执行上限启动门（config 纯面单源判定；
     越界一律启动拒退出码 3，不静默钳制吞错；缺省：enabled=false、
-    heartbeat=15s、backoff='1,60'、exec 0=未配走 Resolve 缺省）。 }
+    exec 0=未配走 Resolve 缺省。
+    P0-2 收窄（b)：hub.heartbeat_s/hub.backoff_s 时序校验门随出站同删
+    （拨号器已归 codelink，daemon 侧无消费者；键仍归 schema，doctor 展示
+    面经 support 单源读值，不受影响）。 }
   if ACfg <> nil then
   begin
     { P0-2 出站移交：config 出站请求即 fail-closed exit 3（`hub.enabled=true`
@@ -107,22 +107,6 @@ begin
     begin
       WriteLn(StdErr, 'error: server daemon: outbound relay moved to codelink ' +
         '(daemon is loopback-only; hub dial lives in codelink888)');
-      Exit(3);
-    end;
-    DHubHeartbeat := ACfg.GetInt('hub.heartbeat_s', 15);
-    if (DHubHeartbeat < 1) or (DHubHeartbeat > 120) then
-    begin
-      WriteLn(StdErr, 'error: server daemon: hub.heartbeat_s out of range ' +
-        '(want 1..120s): ' + IntToStr(DHubHeartbeat));
-      Exit(3);
-    end;
-    { 纯面单源钳制确认（范围内恒等；调用即接线，零调用收敛关闭）。 }
-    DHubHeartbeat := ClampHubHeartbeatS(DHubHeartbeat);
-    DHubBackoff := ACfg.GetStr('hub.backoff_s', '1,60');
-    if not HubBackoffParse(DHubBackoff, DBackMin, DBackMax) then
-    begin
-      WriteLn(StdErr, 'error: server daemon: hub.backoff_s invalid ' +
-        '(want "min,max" secs, 0<min<=max, max<=300): ' + DHubBackoff);
       Exit(3);
     end;
     DExecMem := ACfg.GetInt('tools.exec_mem_limit_mb', 0);
@@ -214,14 +198,14 @@ begin
     if ToolsWanted then
       WarnTrustedServerProfile(ACfg);
     RunAgentDaemonUds(Code888Home, DUds, DToken, ACfg, ToolsWanted,
-      DHubUrl, DHubTicket, DTenant);
+      DTenant);
   end
   else
   begin
     if ToolsWanted then
       WarnTrustedServerProfile(ACfg);
     RunAgentDaemon(Code888Home, DAddr, DPort, DToken, ACfg, ToolsWanted,
-      DHubUrl, DHubTicket, DTenant);
+      DTenant);
   end;
   ACfg.Free;
   Exit(0);

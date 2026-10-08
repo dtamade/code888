@@ -325,8 +325,9 @@ begin
 end;
 
 { U-T3 单源：生效落定 = 形状钳制 + auto→wss（空即 auto→wss；未知串即 ''，
-  由调用方启动拒；与 relay.link 旧 RelayTransportEffective 逐字节一致，
-  等价性由 TestHubTransportEffectiveSingleSource 看守）。 }
+  由调用方启动拒；link 侧旧 RelayTransportEffective 已退役，
+  HubTransportEffective 为唯一单源，等价 shape 由
+  TestHubTransportEffectiveSingleSource 看守）。 }
 function HubTransportEffective(const S: string): string;
 var
   K: string;

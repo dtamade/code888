@@ -3,9 +3,9 @@ unit code888.server.relay.link;
 {**
  * server/relay.link — 出站 WSS 常驻 link（R3 L2，server 单模块）。
  *
- * P0-2 出站移交注记：出站 WSS 持有主体归 codelink888；本单元为参照实现
- * （codelink 按它重写），daemon 不再启动（`RelayLinkStart/Stop` 无调用方），
- * 逻辑零改。
+ * REFERENCE-ONLY（参照冻结）：出站 WSS 持有主体归 codelink888；
+ * 本单元为参照实现（codelink 按它重写），daemon 不再启动
+ * （`RelayLinkStart/Stop` 无生产调用方），逻辑零改——只加注记，不动逻辑。
  *
  * 薄编排：relay.pas 纯算（RelayBackoffSec/RelayHeartbeatKeepsAlive）+
  * core `ConnectWebSocket` facade 出站（与 relay.dial 同门面，不扩 dial
@@ -88,6 +88,8 @@ type
     HeartbeatSec: Int64;
   end;
 
+{ P0-2 出站解析链冻结（f)：Parse/Resolve/Enabled 保留——CLI exit-3 门
+  （serverops 出站拒收）依赖此链；daemon 双入口不再消费；只修注记，不动形状。 }
 { 缺席即不出站（空 url 即禁能；daemon 缺席时行为与旧版一致）。 }
 function RelayOutboundEnabled(const AHubUrl: string): Boolean; inline;
 { 回退链纯核：flag > env > 缺席（env 由调用方注入，保持门测 hermetic）。 }

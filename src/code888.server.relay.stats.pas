@@ -6,7 +6,7 @@ unit code888.server.relay.stats;
  * 下层纯面：单记录累加与均值（无锁、无 IO，门测单线程直驱）。
  * 上层注册表：键 = (transport effective, tenant)，mutex 守护，link 与
  * agent 双生产者（link 记握手/重连，agent 记本地 isReplay 去重）。
- * transport 取 RelayTransportEffective 落定值（wss/tcp/quic）；本地引擎
+ * transport 取 HubTransportEffective 单源落定值（wss/tcp/quic）；本地引擎
  * 去重记 transport='local'（非出站，hub 侧去重由 hub 记，本表只收形状）。
  * 租户回退语义（冻结）：tenant='' 为本地聚合键（引擎本地路径无租户供给，
  * agent 去重即记此键）；hub 路径 tenant 由 link 配置透传，键形态不变，

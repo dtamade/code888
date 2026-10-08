@@ -81,20 +81,20 @@ procedure AgentHandlerDaemon(const AMsg: TJsonRpcMessage;
 { 常驻循环：TcpListen → Accept → ServeAgentConnection → 关连接。
   AAddr 如 '127.0.0.1'；APort=0 由系统分配。阻塞直到监听失败或
   code888/control/shutdown（优雅关停：停止 Accept，存量连接自然结束）。
-  出站三参缺席即只入站（L5 relay link；回退 flag > env > 缺席，
-  resolve 在入口统一做，入站 poller 不动）。 }
+  P0-2 出站移交：daemon 只接回环、不拨号（出站主体归 codelink）；
+  ATenant 仅段统计租户注入（facade 注入；CLI 经 exit-3 门恒传 ''），
+  不做准入，缺席即本地聚合键 ''。 }
 procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
   const AAuthToken: string = ''; const ACfg: TConfig = nil;
-  const AToolsEnabled: Boolean = False; const AHubUrl: string = '';
-  const AHubTicket: string = ''; const ATenant: string = '');
+  const AToolsEnabled: Boolean = False; const ATenant: string = '');
 
 { UDS 控制面入口（Unix：AF_UNIX + 0600 socket 文件；Windows 抛 unsupported）。
   复用同一 Accept 循环与鉴权语义；AUdsPath 所在目录权限由 cli 保证 0700
-  （借鉴 codex/grok-build 文件权限即访问控制）。出站三参与 TCP 同义。 }
+  （借鉴 codex/grok-build 文件权限即访问控制）。ATenant 与 TCP 同义
+  （段统计租户注入，不做准入）。 }
 procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
   const AAuthToken: string = ''; const ACfg: TConfig = nil;
-  const AToolsEnabled: Boolean = False; const AHubUrl: string = '';
-  const AHubTicket: string = ''; const ATenant: string = '');
+  const AToolsEnabled: Boolean = False; const ATenant: string = '');
 
 { C1：连接层 Accept 主循环（TCP/UDS 共用；公开供门测直驱完整循环）。
   非阻塞 TryAccept + 50ms 事件节拍；每连接一个池任务（上限经
@@ -332,9 +332,6 @@ uses
   { C8.1：SSEFeederLiveCount —— 出站 HTTP feeder 线程在飞数。provider.http 的
     interface 不引用任何 code888.server 单元，故此处引用无循环依赖。 }
   code888.provider.http,
-  { L5 出站 link：relay.link 只引 relay 纯面 + core http facade，
-    无 daemon 反引，无循环（link 不引 daemon/facade/serverops）。 }
-  code888.server.relay.link,
   { N-T4：daemon shed 落 relay 环/键（同模块内聚；stats/audit 只用
     base/sync，零 http 门面；daemon→stats/audit 单向，无反引）。 }
   code888.server.relay.stats,
@@ -373,9 +370,10 @@ var
   GPool: IThreadPool;
   GServerPoolReg: TPoolRegistry = nil;
 
-{ M14-L5-⑤：本 daemon 段统计租户（RunAgentDaemon 双入口 ATenant 经
-  ResolveRelayOutbound 落定后写入；调用期解引，连接装配时读；空即本地
-  聚合键 ''，与 relay.stats 回退语义同源；只影响统计/审计键，不做准入）。 }
+{ M14-L5-⑤：本 daemon 段统计租户（RunAgentDaemon 双入口 ATenant 直注写入；
+  P0-2 收窄：CLI 经 exit-3 门恒传 ''，来源仅 facade 注入；调用期解引，
+  连接装配时读；空即本地聚合键 ''，与 relay.stats 回退语义同源；
+  只影响统计/审计键，不做准入）。 }
 var
   GDaemonStatTenant: string = '';
 
@@ -3236,37 +3234,30 @@ end;
 
 procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
   const AAuthToken: string; const ACfg: TConfig;
-  const AToolsEnabled: Boolean; const AHubUrl: string;
-  const AHubTicket: string; const ATenant: string);
+  const AToolsEnabled: Boolean; const ATenant: string);
 var
   L: ITcpListener;
-  LRelay: TRelayLinkConfig;
 begin
   L := TcpListen(AAddr, APort);
-  { P0-2 出站移交：daemon 只接回环、不再拨号。出站三参签名保留（facade
-    与测试稳定），`ResolveRelayOutbound→GDaemonStatTenant` 保留（本地
-    去重统计租户不变）；link 专属装配（Transport/backoff/heartbeat 落定）
-    与 `RelayLinkStart/Stop` 随出站同退役（出站主体归 codelink）。 }
-  LRelay := ResolveRelayOutbound(AHubUrl, AHubTicket, ATenant);
-  { M14-L5-⑤：段统计租户随出站三参落定（link 禁能时仍记，供本地去重统计）。 }
-  GDaemonStatTenant := LRelay.Tenant;
+  { P0-2 出站移交收窄：AHubUrl/AHubTicket 死参删除（daemon 不拨号，无消费者）；
+    段统计租户由 ATenant 直注（CLI 经 exit-3 门恒 ''；facade 注入仅此一路，
+    不再读 flag/env 回退链）。 }
+  { M14-L5-⑤：段统计租户随 ATenant 落定（恒记，供本地去重统计）。 }
+  GDaemonStatTenant := RelayNormalizeTenant(ATenant);
   ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
 end;
 
 procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
   const AAuthToken: string; const ACfg: TConfig;
-  const AToolsEnabled: Boolean; const AHubUrl: string;
-  const AHubTicket: string; const ATenant: string);
+  const AToolsEnabled: Boolean; const ATenant: string);
 var
   L: ITcpListener;
-  LRelay: TRelayLinkConfig;
 begin
   L := UnixListen(AUdsPath);
-  { P0-2 出站移交（同 TCP 入口）：签名保留，`ResolveRelayOutbound→
-    GDaemonStatTenant` 保留；link 专属装配与 `RelayLinkStart/Stop` 退役。 }
-  LRelay := ResolveRelayOutbound(AHubUrl, AHubTicket, ATenant);
-  { M14-L5-⑤：段统计租户随出站三参落定（link 禁能时仍记，供本地去重统计）。 }
-  GDaemonStatTenant := LRelay.Tenant;
+  { P0-2 出站移交收窄（同 TCP 入口）：死参删除，`ATenant→GDaemonStatTenant`
+    直注保留；link 专属装配与 `RelayLinkStart/Stop` 退役。 }
+  { M14-L5-⑤：段统计租户随 ATenant 落定（恒记，供本地去重统计）。 }
+  GDaemonStatTenant := RelayNormalizeTenant(ATenant);
   ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
 end;
 

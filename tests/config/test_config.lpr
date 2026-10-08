@@ -1454,6 +1454,20 @@ begin
   CheckFalse(SandboxWritableCountOk(-1), 'writable negative refused');
 end;
 
+{ U-T3/R-G7 单源冻结：HubTransportEffective 为传输生效值唯一源
+  （link 侧旧 RelayTransportEffective 已退役、无在树定义；等价 shape 由本测锁定；
+  TestHubExecResolve 锁归一/钳制/解析，本测锁生效落定全表）。 }
+procedure TestHubTransportEffectiveSingleSource;
+begin
+  CheckEqual('wss', HubTransportEffective('auto'), 'auto lands wss');
+  CheckEqual('wss', HubTransportEffective(''), 'empty lands wss');
+  CheckEqual('wss', HubTransportEffective(' WSS '), 'trim+case lands wss');
+  CheckEqual('tcp', HubTransportEffective('tcp'), 'tcp passes');
+  CheckEqual('quic', HubTransportEffective('quic'), 'quic passes');
+  CheckEqual('', HubTransportEffective('grpc'), 'unknown refused');
+  CheckEqual('', HubTransportEffective('ws'), 'near-miss refused');
+end;
+
 { === D4：项目层 denylist（谓词 + 键表校验） === }
 procedure TestProjectLayerDenied;
 var
@@ -1853,6 +1867,7 @@ begin
   T.Test('project layer denied (D4)', @TestProjectLayerDenied);
   T.Test('hub prefix allowed (L6)', @TestHubPrefixAllowed);
   T.Test('hub exec resolve (L6)', @TestHubExecResolve);
+  T.Test('hub transport effective single source (U-T3)', @TestHubTransportEffectiveSingleSource);
   T.Test('without env view (D4)', @TestWithoutEnvView);
   T.Test('layer keys index (D4)', @TestLayerKeysIndex);
   T.Test('flat merge alias + version strip (D5)', @TestFlatMergeAliasVerStrip);
