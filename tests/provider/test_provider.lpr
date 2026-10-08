@@ -757,6 +757,30 @@ begin
   CheckEqual(Int64(1), Int64(N), 'only cancel end');
 end;
 
+{ 耗尽后再 Cancel：已耗尽流保持耗尽，不再吐 frCancelled 尾帧（契约 §2.2：
+  取消尾帧属于活流，drained-then-cancel 不得复活）。 }
+procedure TestDrainedCancelStaysExhausted;
+var
+  Ds: array of TStreamDelta;
+  Comp: ILLMCompletion;
+  D: TStreamDelta;
+begin
+  SetLength(Ds, 2);
+  Ds[0] := EmptyStreamDelta;
+  Ds[0].Kind := sdkTextDelta;
+  Ds[0].Text := 'x';
+  Ds[1] := EmptyStreamDelta;
+  Ds[1].Kind := sdkMessageEnd;
+  Ds[1].FinishReason := frStop;
+  Ds[1].Done := True;
+  Comp := TBufferedCompletion.Create(Ds);
+  while Comp.NextDelta(D) do
+    ;
+  CheckFalse(Comp.NextDelta(D), 'exhausted before cancel');
+  Comp.Cancel;
+  CheckFalse(Comp.NextDelta(D), 'drained-then-cancel stays exhausted');
+end;
+
 procedure TestOpenAIToolUseStreamNoExec;
 var
   Body: string;
@@ -1579,6 +1603,8 @@ begin
   CheckTrue(LLMBodyIsContextOverflow('context_length_exceeded'), 'precise code');
   CheckTrue(LLMBodyIsContextOverflow('This model maximum context length was exceeded'), 'precise phrase');
   CheckFalse(LLMBodyIsContextOverflow('contextual help for onboard'), 'bare context retired');
+  CheckFalse(LLMBodyIsContextOverflow('invalid max_tokens: must be positive'), 'bare max_tokens retired');
+  CheckFalse(LLMBodyIsContextOverflow('token limit exceeded for this request'), 'bare token-limit retired');
   E := MapHttpStatusToLLMError(429, '{"code":"context_length_exceeded"}', 2000);
   try
     CheckEqual(Ord(lecRateLimited), Ord(E.Code), '429+hint no overflow');
@@ -9086,6 +9112,7 @@ begin
   T.Test('Mock transport records Anthropic outbound', @TestMockTransportRecordsAnthropicOutbound);
   T.Test('Mock transport SSE both vendors', @TestMockTransportSSEBothVendors);
   T.Test('Completion Cancel stops content', @TestCompletionCancelStopsContent);
+  T.Test('Drained cancel stays exhausted', @TestDrainedCancelStaysExhausted);
   T.Test('OpenAI tool_use stream no exec', @TestOpenAIToolUseStreamNoExec);
   T.Test('Scripted still via transport hop', @TestScriptedStillGoesThroughTransport);
   T.Test('HTTP-backed transport via canned core', @TestHttpBackedTransportViaCannedCore);

@@ -632,12 +632,11 @@ var
   L: string;
 begin
   L := LowerCase(ABody);
+  { bare max_tokens/token-limit retired: param-validation 400s must not map to overflow }
   Result := (Pos('context_length', L) > 0) or
     (Pos('context length', L) > 0) or
     (Pos('context_window', L) > 0) or
     (Pos('context window', L) > 0) or
-    (Pos('max_tokens', L) > 0) or
-    (Pos('token limit', L) > 0) or
     (Pos('too many tokens', L) > 0) or
     ((Pos('invalid_request_error', L) > 0) and (Pos('context', L) > 0));
 end;
@@ -838,6 +837,11 @@ end;
 
 function TBufferedCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
 begin
+  if FIndex > High(FDeltas) then
+  begin
+    Delta := EmptyStreamDelta;
+    Exit(False);
+  end;
   if FCancelled then
   begin
     if FCancelEmitted then
@@ -851,11 +855,6 @@ begin
     Delta.FinishReason := frCancelled;
     Delta.Done := True;
     Exit(True);
-  end;
-  if FIndex > High(FDeltas) then
-  begin
-    Delta := EmptyStreamDelta;
-    Exit(False);
   end;
   Delta := FDeltas[FIndex];
   Inc(FIndex);
