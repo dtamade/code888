@@ -23,7 +23,7 @@
 
 ---
 
-## 1. 域矩阵（9 子域；`tests/session/test_session.lpr` 单文件 156 用例（2026-10-07 `grep -c "T.Test("` 实测），权威数见 `make test-session` 输出；本轮 +1 L3/T5 fail-open）
+## 1. 域矩阵（9 子域；`tests/session/test_session.lpr` 单文件 157 用例（2026-10-09 `grep -c "T.Test("` 实测；156 为 2026-10-07 时点值），权威数见 `make test-session` 输出；本轮 +1 L3/T5 fail-open）
 
 ### D-core：消息轨 / Load-List / Budget / 绑定 / 快照 / 只读 cursor（约 58）
 

@@ -32,6 +32,7 @@
 - TDD：先红（断言新码/新面）→ 绿 → 回归
 - 验收：`make test-server` 全绿；`make check-modules` PASS；负例（去去重即红）
 
+> SUPERSEDED by P0-2（2026-10-09）：本节出站自持口径退役，出站 WSS 持有主体移交 codelink888，daemon 只接回环不再拨号；下文冻结备查，不改。
 ### L2 `relay` 刀（`code888.server` 单模块，串行，依赖 L1b）
 
 - 实现：开发机出站 WSS 常驻（1s 指数到 60s + jitter，15s 心跳；空闲驱逐窗内有心跳即续命）+ 租户绑定（透传票据校验：TTL 600s + 每次路由查撤销 + 轮换双窗口 300s；存储面归 L3b-hub hub DB，本刀只验透传票据）
@@ -59,6 +60,7 @@
 
 L3 顺序：L3a 与 L3b-hub 可并行（不同仓零交叉）；L3b-server 串行在 L3b-hub 后；若单人执行则 L3a → L3b-hub → L3b-server
 
+> SUPERSEDED by P0-2（2026-10-09）：本节出站收敛口径退役，出站 WSS 持有主体移交 codelink888，daemon 只接回环不再拨号；下文冻结备查，不改。
 ### L4 门禁收敛（串行，依赖 L3a/L3b-server）
 
 - 回归：`make test-server` 全绿 + `make check-modules` + `make check-core-pin` + `make docs-check` 全绿

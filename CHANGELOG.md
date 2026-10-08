@@ -3,7 +3,12 @@
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
 > 本文件为离线快照（HEAD `42e2b4c+c9dafb1合并`，2026-10-01；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
-> fresh-until: 2026-10-01（现HEAD `1026186` 待G28滚，本轮不滚）。
+> fresh-until: 2026-10-09（现HEAD `c219308`，R-T1 docs-only 收敛轮）。
+
+## 快照（HEAD c219308，2026-10-09；含 P0-1/P0-2 codelink 适配轨）
+
+- c85a4d2 2026-10-09 feat(server,cli): P0-2 outbound handoff to codelink DONE (daemon loopback-only, CLI exit-3, gate retired)
+- 751e805 2026-10-09 feat(server): freeze localhost loopback contract P0-1 DONE (hello v1 + golden)
 
 ## 快照（HEAD 42e2b4c+c9dafb1合并，2026-10-01；含 G 轮 3b45337 基线，2026-09-30）
 

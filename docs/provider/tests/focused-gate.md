@@ -441,7 +441,7 @@
 
 ---
 
-**现行口径（2026-10-06，Task 4 provider 审计实测）**：`make test-provider` → `test_provider` 212 通过 + `test_mapper_extend` 3 通过（0 失败 0 跳过；`grep -c T.Test(` 212/3 对齐）。下表 55 为 Phase 0 focused-gate 规范矩阵（TC-* 命名），非 `T.Test(` 注册数；现行 212 含 T2/P0/D4/K69/K70/K74/B8/R3/R4/route/sampling 增量，`test_provider.lpr:8939-9152` 注册段可查。
+**现行口径（2026-10-09，R-T1 实测对齐）**：`make test-provider` → `test_provider` 214 通过 + `test_mapper_extend` 3 通过（0 失败 0 跳过；`grep -c T.Test(` 214/3 对齐；历史 212 为 2026-10-06 时点值）。下表 55 为 Phase 0 focused-gate 规范矩阵（TC-* 命名），非 `T.Test(` 注册数；现行 214 含 T2/P0/D4/K69/K70/K74/B8/R3/R4/route/sampling 增量，`test_provider.lpr` 注册段可查。
 
 ## 测试矩阵
 
