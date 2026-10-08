@@ -3,7 +3,7 @@ unit code888.provider.sampling;
  * 采样策略面 + token 粗估独立单元（K3.3，G-sampler）。
  * 对标 xai-grok-sampler / xai-token-estimation 的分离形状，不引入 actor 模型。
  * 估算：EstimateMessageTokens 自 runtime.compact 逐字搬入（4 字符 1 token，
- * 文本/思考/工具调用输入/工具结果文本错累字符；与计费 WeightedTokens/Deduct
+ * 文本/思考/工具调用输入/工具结果文本错/JSON 输出累字符；与计费 WeightedTokens/Deduct
  * 分名分域：估算=压缩规划启发，计费=turn 预算扣减）。
  * 策略：ISamplingPolicy（Name/Apply/Describe）+ 注册表；内置 'default' 哨兵
  * 直通（生产从未设置采样温度，一切走 TCompletionOptions 哨兵 + 适配器缺省，
@@ -20,7 +20,7 @@ uses
   code888.protocol,
   code888.provider;
 
-{ 粗估 token（文本/思考/工具调用输入/工具结果文本错，均按 4 字符 1 token） }
+{ 粗估 token（文本/思考/工具调用输入/工具结果文本错/JSON 输出，均按 4 字符 1 token） }
 function EstimateMessageTokens(const AMsgs: array of TMessage): Int64;
 
 type
@@ -87,8 +87,10 @@ begin
         pkToolUse:
           Inc(Chars, Length(string(AMsgs[I].Parts[J].ToolUse.Input)));
         pkToolResult:
+          { trbJson leg: Output counts same (Chars+3) div 4; pkImage intentionally uncounted }
           Inc(Chars, Length(AMsgs[I].Parts[J].ToolResult.Text) +
-            Length(AMsgs[I].Parts[J].ToolResult.Error));
+            Length(AMsgs[I].Parts[J].ToolResult.Error) +
+            Length(string(AMsgs[I].Parts[J].ToolResult.Output)));
       end;
   Result := (Chars + 3) div 4;
 end;

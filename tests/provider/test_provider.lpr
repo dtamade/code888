@@ -8679,12 +8679,37 @@ procedure TestK33EstimateTokens;
 var
   Ms: array of TMessage;
   Empty: array of TMessage;
+  JsonMsgs, BaseMsgs: array of TMessage;
+  Parts: array of TPart;
+  Res: TToolResult;
+  LargeJson: string;
+  I: Integer;
+  BaseEst, JsonEst: Int64;
 begin
   SetLength(Ms, 1);
   Ms[0] := MakeTextMessage('u1', mrUser, 'abcd');
   CheckEqual(Int64(1), Int64(EstimateMessageTokens(Ms)), '4 chars 1 token');
   Empty := nil;
   CheckEqual(Int64(0), Int64(EstimateMessageTokens(Empty)), 'empty zero');
+  { R-G12/R-T3: trbJson Output leg counts same (Chars+3) div 4 }
+  LargeJson := '{"data":"';
+  for I := 1 to 400 do
+    LargeJson := LargeJson + 'x';
+  LargeJson := LargeJson + '"}';
+  Res := MakeToolResultOkJson('c-json', TOwnedJson(LargeJson));
+  SetLength(Parts, 1);
+  Parts[0] := MakeToolResultPart(Res);
+  SetLength(JsonMsgs, 1);
+  JsonMsgs[0] := MakeMessage('t1', mrTool, Parts);
+  Res := MakeToolResultOkJson('c-empty', TOwnedJson('{}'));
+  Parts[0] := MakeToolResultPart(Res);
+  SetLength(BaseMsgs, 1);
+  BaseMsgs[0] := MakeMessage('t0', mrTool, Parts);
+  BaseEst := EstimateMessageTokens(BaseMsgs);
+  JsonEst := EstimateMessageTokens(JsonMsgs);
+  CheckTrue(JsonEst > BaseEst, 'trbJson Output raises estimate');
+  CheckEqual((Int64(Length(LargeJson)) + 3) div 4, JsonEst,
+    'trbJson Output chars div 4');
 end;
 
 { P0 取消秒返：预取消令牌经 RetryWait 单源即返 True，一个切片内返回 }
