@@ -1,5 +1,7 @@
 # R3 多租户 Hub 中继 — 最佳形态设计（A 修订版）
 
+> P0-2 退役注记（2026-10-09）：本文件 L0–L4 口径冻结于 2026-10-01，现行排期以 `codeServer888.md` §12 与 ROADMAP §4 codelink 行为准；“开发机 daemon 出站常驻”口径退役为历史快照，出站 WSS 持有主体移交 `codelink888`（见 `r3-hub-relay-plan.md` P0-2 节），下文冻结备查，不改。
+
 日期：2026-09-30
 状态：已确认（A 修订版冻结，待落实现 plan）
 范围：`code888` 内核 + `codehub888` 薄 hub 的 R3 最小闭环；首版 WSS 闭环，QUIC 列后继

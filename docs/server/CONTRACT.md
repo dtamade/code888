@@ -59,7 +59,7 @@ end;
 - cli 负责解析并调用 `RunLspStdioServer`（stdio）/ `RunAgentDaemon`（daemon）；server 不解析业务子命令。
 - 正式帧编解码若通用可反哺 core；agent method 语义留 server。
 
-### 3.1a LAN 组网 runbook（M14-L5-②，2026-10-08；术语：入站称 `daemon --addr/--port` 监听绑定，出站称 `hub.transport` 落定键，拨号恒 WSS）
+### 3.1a LAN 组网 runbook（M14-L5-②，2026-10-08；术语：入站称 `daemon --addr/--port` 监听绑定，出站称 `hub.transport` 落定键，relay 拨号恒 WSS（P0-2 起由 `codelink888` 持有，见 `r3-hub-relay-plan.md` P0-2 节））
 
 五步可执行（新人按序即起双端；真跨机四场景门测见 §9.4 出站 link 行与 `codeServer888.md` §13.1②）：
 
