@@ -2319,6 +2319,59 @@ begin
   CheckTrue(HookWriteDenyLocked(ppWorkspace, '', Names), 'empty locks fail-closed');
 end;
 
+{ R-G24 allowlist 匹配键锁死：principal 精确（StrategyExec 先取主名再精确比对；
+  全文与 arity 前缀均非键）。 }
+procedure TestExecAllowlistKeyLocked;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  CheckTrue(CheckExecAllowlist('ls', TStringArray.Create('ls')), 'principal exact hits');
+  CheckFalse(CheckExecAllowlist('ls -la /tmp', TStringArray.Create('ls')),
+    'full text is not a key');
+  CheckFalse(CheckExecAllowlist('ls', TStringArray.Create('ls -la /tmp')),
+    'full-text entry never matches principal');
+  CheckFalse(CheckExecAllowlist('docker', TStringArray.Create('docker compose')),
+    'arity entry does not match principal');
+  CheckFalse(CheckExecAllowlist('docker compose', TStringArray.Create('docker')),
+    'principal does not match arity entry');
+  Spec := MakeSpec('Exec', pcExec, 'ls -la /tmp');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'ls';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'decide hits by principal not full text');
+  Spec := MakeSpec('Exec', pcExec, 'docker compose up -d');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'docker compose';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'decide rejects arity entry for principal gate');
+end;
+
+{ R-G27 Always 前缀键 scope 有界：同 vein 精确，同形免问不跨 vein；
+  链/空永不沉淀，store 4096 有界沿精确键同哲学。 }
+procedure TestExecAllowlistAlwaysBounded;
+var
+  Store: TApprovalStore;
+  Ok: Boolean;
+begin
+  CheckEqual('exec:git push', ExecAlwaysKey('git push origin main'), 'always push key');
+  CheckEqual('exec:git pull', ExecAlwaysKey('git pull origin main'), 'always pull key');
+  CheckTrue(ExecAlwaysKey('git push origin main') <> ExecAlwaysKey('git pull origin main'),
+    'push does not cover pull');
+  CheckTrue(ExecAlwaysKey('git push origin main') <> ExecAlwaysKey('git status'),
+    'push does not cover status');
+  CheckEqual('', ExecAlwaysKey('a && b'), 'chain never sediments');
+  CheckEqual('', ExecAlwaysKey(''), 'empty never sediments');
+  Store := EmptyApprovalStore;
+  CheckTrue(ApprovalStorePutAlways(Store, 'exec:git push', True), 'always put push');
+  CheckTrue(ApprovalStoreHas(Store, 'exec:git push', Ok) and Ok, 'push hits');
+  CheckFalse(ApprovalStoreHas(Store, 'exec:git pull', Ok), 'pull misses push sediment');
+  CheckFalse(ApprovalStoreHas(Store, 'exec:git', Ok), 'bare principal misses push sediment');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -2443,6 +2496,8 @@ begin
   T.Test('K1.1 unspecified warns', @TestK11UnspecifiedWarns);
   T.Test('K1.3a redact secrets', @TestK13aRedactSecrets);
   T.Test('F approval prefix always (M14-L6 F-F)', @TestFApprovalPrefixAlways);
+  T.Test('Exec allowlist key locked (R-G24)', @TestExecAllowlistKeyLocked);
+  T.Test('Exec allowlist always bounded (R-G27)', @TestExecAllowlistAlwaysBounded);
   if not T.Run then
     Halt(1);
 end.

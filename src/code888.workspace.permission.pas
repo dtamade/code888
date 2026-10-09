@@ -192,6 +192,10 @@ function PathStartsWithRoot(const ARoot, APath: string): Boolean;
 { K2.2: 规范化前缀判定 core 单源委托（旧名保留一行转发一版本；
   语义冻结见 core path 门测 TestPathWithinRootK22）。 }
 function PathWithinRoot(const ARoot, APath: string): Boolean;
+{ R-G24 allowlist 匹配键判决（已定）：principal 精确（StrategyExec 先经
+  ExecCommandPrincipal 取主名再调 CheckExecAllowlist 精确比对；全文与
+  arity 前缀均非键——'ls -la /tmp' 由 'ls' 命中，'docker compose' 条目不命中
+  'docker' 主名，见 ExecAllowlistKeyLocked）。 }
 function CheckExecAllowlist(const Command: string;
   const Allowlist: TStringArray): Boolean;
 function CheckExecDenylist(const Command: string;
@@ -211,7 +215,10 @@ function ExecCommandPrincipal(const Input: string): string; inline;
   链式/空输入 → ''（调用方 fail-closed，不沉淀）。阈值表见实现节唯一出处。 }
 function ExecApprovalPrefix(const Input: string): string;
 { F-F always 沉淀键：'exec:<prefix>'（prefix=ExecApprovalPrefix；空 prefix
-  即 ''，调用方不沉淀）。精确键仍走 protocol.MakeApprovalKey（缺省保守不变）。 }
+  即 ''，调用方不沉淀）。精确键仍走 protocol.MakeApprovalKey（缺省保守不变）。
+  R-G27 Always-scope（grok 两规则形）：harness-owned decision（前缀键只在同
+  批准表内有效，不跨表）+ 同 vein 绑定（'exec:git push' 不覆 'exec:git pull'
+  亦不覆 'exec:git'，越界即 miss，见 ExecAllowlistAlwaysBounded）。 }
 function ExecAlwaysKey(const Input: string): string;
 { F-F：从工具输入 JSON 文本取 command/cmd 字段（ToolExec 同语义：
   command 优先，cmd 回退，缺失即 ''；解析失败即 '' fail-closed）。 }

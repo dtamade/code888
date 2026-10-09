@@ -14,7 +14,11 @@ interface
 { Loopback freeze (P01): wire protocol version, single-sourced here.
   Independent of product version CODE888_VERSION ('0.1.0'): product may
   bump without breaking the loopback wire; wire breaks only when this
-  constant bumps. Served via code888/hello (pre-auth). }
+  constant bumps. Served via code888/hello (pre-auth).
+  R-G25 pin (3 elements): current value = 1 + never-silent-bump (bump only
+  with golden test_loopback_freeze table-length update + docs sync, silent
+  bump is red) + wire-freeze pointer (freeze spec: tests/server/
+  test_loopback_freeze.lpr + docs/server/CONTRACT.md loopback P01). }
 const
   kServerProtocolVersion = 1;
 

@@ -46,6 +46,7 @@ uses
   code888.server.relay,
   code888.server.relay.dial,
   code888.server.relay.link,
+  code888.server.relay.envelope,
   code888.server.relay.stats,
   code888.server.relay.audit,
   code888.server.diag,
@@ -2076,6 +2077,144 @@ begin
     'cap+1 refused');
   CheckTrue(not RelayResponseAdmitted(True, -1), 'negative refused');
   CheckTrue(not RelayResponseAdmitted(False, 100), 'tenant denied blocks');
+end;
+
+{ R-G22/R-T6 信封构造器（{v,id,op,payload}；id 由调用方经 TSession.NextId
+  会话域分配，本构造器只装配不铸 id；未知字段策略 PENDING hub §3.3
+  Q1/Q3/Q4 答复，未复前只交构造器+分类，不转发不剥离）。 }
+procedure TestEnvelopeTapConstructor;
+var
+  LEnv: string;
+begin
+  CheckTrue(EnvelopeOpIsKnown(kEnvelopeOpAnswer), 'answer op known');
+  CheckTrue(EnvelopeOpIsKnown(kEnvelopeOpApproval), 'approval op known');
+  CheckTrue(EnvelopeOpIsKnown(kEnvelopeOpProgress), 'progress op known');
+  CheckTrue(EnvelopeOpIsKnown(kEnvelopeOpEvent), 'event op known');
+  CheckTrue(not EnvelopeOpIsKnown('bogus-op'), 'unknown op rejected');
+  CheckEqual(Int64(1), Int64(kEnvelopeVersion), 'envelope version pinned 1');
+  LEnv := MakeEnvelope(kEnvelopeOpAnswer, '{"assistant":"hi"}', 'id-1');
+  CheckTrue(Pos('"v":1', LEnv) > 0, 'envelope carries v 1');
+  CheckTrue(Pos('"id":"id-1"', LEnv) > 0, 'envelope carries id');
+  CheckTrue(Pos('"op":"answer"', LEnv) > 0, 'envelope carries op');
+  CheckTrue(Pos('"assistant":"hi"', LEnv) > 0, 'envelope carries payload');
+  LEnv := MakeEnvelope(kEnvelopeOpAnswer, '', 'id-empty');
+  CheckTrue(Pos('"payload":{}', LEnv) > 0, 'empty payload defaults {}');
+end;
+
+{ R-G22/R-T6 答案路 tap 端到端（scripted harness：fake 兜底 provider 跑一次
+  本地 turn/run，结果帧经 MakeEnvelope + 既有 RelayLinkEnqueueResponse 入队；
+  无真拨、无 wall-clock 断言；门拒/满拒语义沿响应准入）。 }
+procedure TestEnvelopeTapAnswerEnqueues;
+var
+  LServer: TAgentServer;
+  LGates: TSessionGateTable;
+  LResp: TJsonRpcMessage;
+  LHas: Boolean;
+  LStop: Boolean;
+  LHome: string;
+  LId, LPay: string;
+begin
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+  while RelayLinkDrain(LId, LPay) do
+    ;
+  LHome := GetTempDir + 'code888-envelope-tap-' + IntToStr(GetTickCount64);
+  LGates := TSessionGateTable.Create;
+  try
+    LServer := TAgentServer.Create(LHome, nil, LGates, nil, '', nil);
+    try
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('1',
+          'code888/session/create', '{"id":"envtap1","root":"/tmp"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'tap session created');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('2',
+          'code888/turn/run', '{"sessionId":"envtap1","text":"hi"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'tap turn runs');
+      CheckTrue(RelayLinkOutboxDepth >= 1, 'tap enqueues one envelope');
+      CheckTrue(RelayLinkDrain(LId, LPay), 'tap frame drains');
+      CheckTrue(Pos('"op":"answer"', LPay) > 0, 'tap payload is answer op');
+      CheckTrue(Pos('"v":1', LPay) > 0, 'tap payload carries v 1');
+      CheckTrue(Pos('envtap1', LPay) = 0, 'tap id is frame id not session leak');
+      while RelayLinkDrain(LId, LPay) do
+        ;
+    finally
+      LServer.Free;
+    end;
+  finally
+    LGates.Free;
+  end;
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+end;
+
+{ R-G28 合成文件 cursor（无 live turn、无 wall-clock：TSession 落三消息文件，
+  只读 SessionEventCursorFind 直查；未知/空一律 0）。 }
+procedure TestRelaySynthCursor;
+var
+  LSess: TSession;
+  LHome, WKey: string;
+  K: Integer;
+begin
+  LHome := GetTempDir + 'code888-synth-cursor-' + IntToStr(GetTickCount64);
+  LSess := TSession.Create('synth1', '/proj/a');
+  LSess.EnablePersist(LHome, '');
+  LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
+  LSess.RecordMessage(MakeTextMessage('rm2', mrAssistant, 'second'), 'unit');
+  LSess.RecordMessage(MakeTextMessage('rm3', mrUser, 'third'), 'unit');
+  LSess.SaveMeta;
+  LSess.Free;
+  WKey := EncodeWorkspaceKey('/proj/a');
+  K := SessionEventCursorFind(LHome, WKey, 'synth1', 'rm3');
+  CheckTrue(K > 0, 'synth cursor row found for rm3');
+  CheckEqual(Int64(0), Int64(SessionEventCursorFind(LHome, WKey, 'synth1', 'no-such')),
+    'synth unknown message cursor zero');
+  CheckEqual(Int64(0), Int64(SessionEventCursorFind(LHome, WKey, 'synth1', '')),
+    'synth empty message cursor zero');
+end;
+
+{ R-G28 合成文件 stitch（同文件 cursor 行位 + cursor 头值单源 + outbox 空队
+  零行为；不跑 turn，不碰 wall-clock）。 }
+procedure TestRelaySynthStitch;
+var
+  LSess: TSession;
+  LHome, WKey: string;
+  K: Integer;
+  LId, LPay: string;
+begin
+  RelayLinkStop;
+  while RelayLinkDrain(LId, LPay) do
+    ;
+  LHome := GetTempDir + 'code888-synth-stitch-' + IntToStr(GetTickCount64);
+  LSess := TSession.Create('synth2', '/proj/a');
+  LSess.EnablePersist(LHome, '');
+  LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
+  LSess.RecordMessage(MakeTextMessage('rm2', mrAssistant, 'second'), 'unit');
+  LSess.SaveMeta;
+  LSess.Free;
+  WKey := EncodeWorkspaceKey('/proj/a');
+  K := SessionEventCursorFind(LHome, WKey, 'synth2', 'rm2');
+  CheckTrue(K > 0, 'synth stitch cursor row found');
+  CheckEqual('abc', RelayCursorHeaderValue('abc'), 'synth cursor header passthrough');
+  CheckEqual('', RelayCursorHeaderValue(''), 'synth empty cursor no header');
+  CheckEqual(0, RelayLinkOutboxDepth, 'synth stitch carries no forward payload');
+  RelayLinkStop;
+end;
+
+{ R-G28 合成文件 replay（纯面 replay/准入判定；turn 永不可重放，响应 64KiB
+  唯一拒因；不跑 turn，不碰 wall-clock）。 }
+procedure TestRelaySynthReplay;
+begin
+  CheckTrue(not RelayFrameReplayable('code888/turn/run'), 'synth turn never replays');
+  CheckTrue(RelayFrameReplayable('code888/control/ping'), 'synth ping replays');
+  CheckTrue(RelayResponseAdmitted(True, 10), 'synth small response admitted');
+  CheckTrue(not RelayResponseAdmitted(True, kRelayForwardPayloadMaxBytes + 1),
+    'synth oversize refused');
+  CheckTrue(not RelayResponseAdmitted(False, 10), 'synth tenant denied blocks');
 end;
 
 function L5HubRouteRound(const AUrl, ATenant, AText: string;
@@ -4861,6 +5000,11 @@ begin
   T.Test('relay app code verdict (U-T1)', @TestRelayAppCodeVerdict);
   T.Test('hub transport effective single-source (U-T3)', @TestHubTransportEffectiveSingleSource);
   T.Test('relay response admitted (U-T1)', @TestRelayResponseAdmitted);
+  T.Test('envelope tap constructor (R-G22)', @TestEnvelopeTapConstructor);
+  T.Test('envelope tap answer enqueues (R-G22)', @TestEnvelopeTapAnswerEnqueues);
+  T.Test('relay synth cursor (R-G28)', @TestRelaySynthCursor);
+  T.Test('relay synth stitch (R-G28)', @TestRelaySynthStitch);
+  T.Test('relay synth replay (R-G28)', @TestRelaySynthReplay);
   T.Test('relay link liveness reap (H-T2b)', @TestRelayLinkLivenessReap);
   T.Test('relay link config heartbeat honored (H-T2d)', @TestRelayLinkConfigHeartbeatHonored);
   T.Test('relay link first verdict wiring (H-T5c)', @TestRelayLinkFirstVerdictWiring);

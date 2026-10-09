@@ -490,6 +490,8 @@ uses
   code888.server.diag,
   code888.server.relay.stats,
   code888.server.relay.audit,
+  code888.server.relay.envelope,
+  code888.server.relay.link,
   code888.server.schema,
   { H-E2：泵门回调装配（`PumpSubmitAllowed` 经 `TRuntime.SetTurnAllowed`
     注入 runtime，阈值与泵门同源；仅实现段引用，daemon 接口段 uses
@@ -2958,6 +2960,8 @@ var
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
   Text: string;
+  LPayload: string;
+  LFrameText: string;
   ReqProfile, ReqSandbox, IdErr: string;
   Injected, IdeInjected, I: Integer;
   GateHeld, AsyncHanded: Boolean;
@@ -3204,7 +3208,16 @@ begin
   B.Key('ide_injected');
   B.Int(IdeInjected);
   B.EndObject;
-  RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+  { R-G22 answers-path tap (ONE call site; reuses existing
+    RelayLinkEnqueueResponse, no new symbol; best-effort, ignore full).
+    Frame id: int id as decimal else raw string; envelope id echoes it. }
+  LPayload := B.ToString;
+  if AMsg.IdIsInt then
+    LFrameText := IntToStr(AMsg.IdInt)
+  else
+    LFrameText := AMsg.IdStr;
+  RelayLinkEnqueueResponse(LFrameText, MakeEnvelope(kEnvelopeOpAnswer, LPayload, LFrameText));
+  RespondResult(AMsg, LPayload, AResponse, AHasResponse);
 end;
 
 function TAgentServer.HandleStateGet(const AMsg: TJsonRpcMessage;

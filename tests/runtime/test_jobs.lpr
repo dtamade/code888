@@ -1115,6 +1115,37 @@ begin
   end;
 end;
 
+{ R-G26 Terminal 恰一次 / Progress 可丢：运行中 Drain 即 False（进度可丢），
+  完成项 Drain 恰一次（幂等 RecordLocked），Wait 已落轨后 Drain 即 False。 }
+procedure TestJobsDrainTerminalOnce;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err, OutTxt: string;
+  Ok: Boolean;
+  Msg: TMessage;
+  St: TJobState;
+begin
+  MakeJobs(fmGated, H, HostRef, G, R, Reg, Sess, 'job-terminal-once');
+  try
+    CheckTrue(Reg.StartJob('{"prompt":"gated"}', [], Sess, 't0', Id, Err), 'start');
+    CheckTrue(H.Entered.WaitTimeout(5000000000), 'member entered');
+    CheckFalse(Reg.DrainFinished(Sess, 't-progress', Msg), 'progress droppable');
+    H.ReleaseEv.SetEvent;
+    CheckTrue(Reg.WaitJob(Id, Sess, 't1', -1, OutTxt, Ok), 'wait terminal');
+    CheckTrue(Reg.JobById(Id, St) and (St <> jsRunning), 'terminal reached');
+    CheckFalse(Reg.DrainFinished(Sess, 't2', Msg), 'terminal exactly once');
+    CheckFalse(Reg.DrainFinished(Sess, 't3', Msg), 'second drain stays false');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
 begin
   ProbeMu := Mutex;
   T := TTestSuite.Create('jobs');
@@ -1139,6 +1170,7 @@ begin
   T.Test('K6.4 job validate rejects illegal', @TestK64ValidateRejects);
   T.Test('K6.4 job journal replays', @TestK64JournalReplay);
   T.Test('D-T4 job gate shed audited', @TestJobGateShedAudited);
+  T.Test('Jobs drain terminal once (R-G26)', @TestJobsDrainTerminalOnce);
   if not T.Run then
     Halt(1);
 end.

@@ -14,6 +14,9 @@ unit code888.runtime.jobs;
  * 未落轨的完成项永不淘汰——D32）。
  * 对照 opencode BackgroundJob（借 started/running/done/failed 状态机，
  * 拒其内存态结果）+ grok TasksPane（借回注语义；托盘 UI 挂 Wave 4）。
+ * R-G26 进度纪律（grok 形）：Progress 可丢（DrainFinished 只收 terminal，
+ * 运行中即 False，进度不影响终态）/ Terminal 恰一次（RecordLocked 幂等，
+ * Wait 已落轨后 Drain 即 False，见 JobsDrainTerminalOnce）。
  *}
 
 {$I nextpas.core.settings.inc}
