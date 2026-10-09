@@ -751,7 +751,7 @@ begin
   Result.Body := BuildOpenAIChatRequestJSON(Messages, Tools, Eff.Model, FStream,
     Eff.Temperature, Eff.MaxTokens, Eff.ToolChoice, Eff.TopP, Eff.Stop,
     Eff.Seed, Eff.FrequencyPenalty, Eff.PresencePenalty);
-  FLastRequestJSON := Result.Body;
+  RecordLastRequest(Result, Result.Body);
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'Authorization', 'Bearer ' + FAPIKey);
   AppendLLMHeader(Result.Headers, 'Content-Type', 'application/json');
@@ -778,7 +778,7 @@ begin
       'openai_compat: no transport; SetTransport or SetScriptedResponse');
   Eff := EffectiveOptions(Options);
   Req := BuildOutboundEff(Messages, Tools, Eff);
-  FLastRequest := Req;
+  RecordLastRequest(Req, Req.Body);
   { K63 真流式：transport 支持 OpenSSE 且开流 → 活读直通，不经整包缓冲。
     Scripted/Mock transport 不挂 OpenSSE，自然落回缓冲路径（既有测试零回归）。
     K74：非 200 时 Retry-After 头经读侧 ISSERetryHint 透出（http.OpenSSE
@@ -790,7 +790,7 @@ begin
       头后中断由泵 K69 诚实失败，绝不重试。线协议差异保留在 mapper 内。 }
     OpenStreamWithRetry(ST, Req, FAPIKey, FKeyEnvName,
       FMaxStreamRetries, FStreamRetryBaseMs, True, StStatus, StReader);
-    FLastRequest := Req;
+    RecordLastRequest(Req, Req.Body);
     Result := TOPenAILSSECompletion.Create(StReader);
     Exit;
   end;
@@ -802,7 +802,7 @@ begin
     if AuthRefreshOnce(LAuthRefreshed, FKeyEnvName, FAPIKey) then
     begin
       Req := BuildOutboundEff(Messages, Tools, Eff);
-      FLastRequest := Req;
+      RecordLastRequest(Req, Req.Body);
       Resp := FTransport.RoundTrip(Req);
     end;
   end;

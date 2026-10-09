@@ -8387,7 +8387,7 @@ begin
   Result.URL := MockURL;
   Result.ContentType := 'application/json';
   Result.Body := '{"model":"' + Eff.Model + '"}';
-  FLastRequestJSON := Result.Body;
+  RecordLastRequest(Result, Result.Body);
 end;
 
 function TK31MockProvider.ChatCompletionOpts(const Messages: array of TMessage;
@@ -8617,6 +8617,178 @@ begin
   if Rd.QueryInterface(ISSEErrorAware, Aware) = 0 then
     CheckFalse(Aware.TerminalError(Msg), 'no terminal error under threads');
   Rd := nil;
+end;
+
+{ T3：共享适配器 LastRequest 并发 hammer。注册表共享实例形状
+  （Ensure*Registered 一次 Create，ResolveProvider 取同一实例跨 turn/会话
+  复用；team 8 worker 并发推理）下，LastRequest* 调试快照的读写必须无撕裂。
+  传输用无状态灌装（零 per-call 写），使被测的唯一共享可变状态恰为适配器
+  快照（Mock/Scripted transport 均有 per-call 记录写，不宜作共享 hammer 底座，
+  其 LastRequest 路径为独立类，不受本刀影响）。 }
+const
+  T3_HAMMER_THREADS = 8;
+  T3_HAMMER_ITERS = 300;
+  T3_HAMMER_SAMPLES = 30000;
+
+type
+  T3StatelessTransport = class(TInterfacedObject, ILLMTransport)
+  public
+    function RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+  end;
+
+function T3StatelessTransport.RoundTrip(const Req: TLLMHttpRequest): TLLMHttpResponse;
+begin
+  Result := EmptyLLMResponse;
+  Result.Status := 200;
+  Result.Body :=
+    '{"choices":[{"message":{"role":"assistant","content":"hammer-ok"},' +
+    '"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,' +
+    '"total_tokens":2}}';
+  Result.ContentType := 'application/json';
+end;
+
+type
+  PT3HammerTask = ^TT3HammerTask;
+  TT3HammerTask = record
+    Prov: TOpenAICompatProvider;
+    ThreadIdx: Integer;
+    Iters: Integer;
+    CallsDone: Integer;
+    ErrorCount: Integer;
+    ErrorMsg: string; { 本线程写，主线程 join 后读 }
+  end;
+
+function T3HammerMain(AData: Pointer): Pointer; cdecl;
+var
+  T: PT3HammerTask;
+  I: Integer;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  D: TStreamDelta;
+begin
+  Result := nil;
+  T := PT3HammerTask(AData);
+  SetLength(Msgs, 1);
+  SetLength(Tools, 0);
+  for I := 1 to T^.Iters do
+  begin
+    Msgs[0] := MakeTextMessage('m', mrUser,
+      'hammer-t' + IntToStr(T^.ThreadIdx) + '-i' + IntToStr(I));
+    try
+      Comp := T^.Prov.ChatCompletionOpts(Msgs, Tools, DefaultCompletionOptions);
+      while Comp.NextDelta(D) do ;
+      Comp := nil;
+      Inc(T^.CallsDone);
+    except
+      on E: Exception do
+      begin
+        Inc(T^.ErrorCount);
+        if T^.ErrorMsg = '' then
+          T^.ErrorMsg := E.Message;
+      end;
+    end;
+  end;
+end;
+
+procedure TestLastRequestConcurrentHammer;
+var
+  P: TOpenAICompatProvider;
+  Tasks: array[0..T3_HAMMER_THREADS-1] of TT3HammerTask;
+  Thrs: array[0..T3_HAMMER_THREADS-1] of TPlatformThreadHandle;
+  Joined: Pointer;
+  I, S, TotalCalls, TotalErrors, Samples, Violations: Integer;
+  J, B: string;
+  ViolMsg: string;
+  Req: TLLMHttpRequest;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Comp: ILLMCompletion;
+  D: TStreamDelta;
+begin
+  P := TOpenAICompatProvider.Create('hammer');
+  try
+    { 1. 同步中央路径直测：一次记录经 getter 原样返回 }
+    Req := EmptyLLMRequest;
+    Req.Method := 'POST';
+    Req.URL := 'https://probe.local/direct';
+    Req.Body := '{"direct":1}';
+    P.RecordLastRequest(Req, '{"direct":1}');
+    CheckEqual('{"direct":1}', P.LastRequestJSON, 'recorded json round-trips');
+    CheckEqual('https://probe.local/direct', P.LastRequest.URL,
+      'recorded req round-trips');
+    CheckEqual('{"direct":1}', P.LastRequest.Body, 'recorded body round-trips');
+
+    { 2. 共享实例 hammer + 主线程并发采样：每次采样必为某次调用的完整快照 }
+    P.SetAPIKey('sk-hammer');
+    P.SetStream(False);
+    P.SetTransport(T3StatelessTransport.Create);
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m', mrUser, 'warmup');
+    SetLength(Tools, 0);
+    Comp := P.ChatCompletionOpts(Msgs, Tools, DefaultCompletionOptions);
+    while Comp.NextDelta(D) do ;
+    Comp := nil;
+    for I := 0 to T3_HAMMER_THREADS - 1 do
+    begin
+      Tasks[I].Prov := P;
+      Tasks[I].ThreadIdx := I;
+      Tasks[I].Iters := T3_HAMMER_ITERS;
+      Tasks[I].CallsDone := 0;
+      Tasks[I].ErrorCount := 0;
+      Tasks[I].ErrorMsg := '';
+      CheckTrue(platform_thread_create(Thrs[I], @T3HammerMain, @Tasks[I]) = 0,
+        'hammer thread spawned');
+    end;
+    Samples := 0;
+    Violations := 0;
+    ViolMsg := '';
+    for S := 1 to T3_HAMMER_SAMPLES do
+    begin
+      try
+        J := P.LastRequestJSON;
+        B := P.LastRequest.Body;
+        { 完整性：URL 形 + 体含 model，永不为撕裂垃圾 }
+        if (Pos('/chat/completions', P.LastRequest.URL) = 0) or
+           (Pos('"model"', J) = 0) or (Pos('"model"', B) = 0) then
+        begin
+          Inc(Violations);
+          if ViolMsg = '' then
+            ViolMsg := 'sample url/json/body malformed';
+        end;
+        Inc(Samples);
+      except
+        on E: Exception do
+        begin
+          Inc(Violations);
+          if ViolMsg = '' then
+            ViolMsg := E.Message;
+        end;
+      end;
+    end;
+    for I := 0 to T3_HAMMER_THREADS - 1 do
+      CheckTrue(platform_thread_join(Thrs[I], Joined) = 0,
+        'hammer thread joined');
+    TotalCalls := 0;
+    TotalErrors := 0;
+    for I := 0 to T3_HAMMER_THREADS - 1 do
+    begin
+      Inc(TotalCalls, Tasks[I].CallsDone);
+      Inc(TotalErrors, Tasks[I].ErrorCount);
+      CheckTrue(Tasks[I].ErrorMsg = '', 'worker ' + IntToStr(I) +
+        ' error-free: ' + Tasks[I].ErrorMsg);
+    end;
+    CheckEqual(Int64(T3_HAMMER_THREADS * T3_HAMMER_ITERS), Int64(TotalCalls),
+      'all hammer calls completed');
+    CheckEqual(Int64(0), Int64(TotalErrors), 'zero worker errors');
+    CheckTrue(Samples > 0, 'sampler ran');
+    CheckEqual(Int64(0), Int64(Violations), 'snapshots never torn: ' + ViolMsg);
+    CheckTrue(Pos('/chat/completions', P.LastRequest.URL) > 0,
+      'final snapshot sane');
+    CheckTrue(Pos('"model"', P.LastRequestJSON) > 0, 'final json sane');
+  finally
+    P.Free;
+  end;
 end;
 
 { K3.3：采样策略面独立 + token 估算独立（对标 sampler/token-estimation，不引 actor）；
@@ -9325,6 +9497,7 @@ begin
   T.Test('K3.1 assembly parity', @TestK31AssemblyParity);
   T.Test('K3.2 bridge backpressure bounded', @TestK32BridgeBackpressureBounded);
   T.Test('K5.3 bridge concurrent drain', @TestK53BridgeConcurrentDrain);
+  T.Test('LastRequestConcurrent shared hammer', @TestLastRequestConcurrentHammer);
   T.Test('K3.3 sampling policy', @TestK33SamplingPolicy);
   T.Test('K3.3 estimate tokens', @TestK33EstimateTokens);
   T.Test('P0 cancel seconds-return', @TestP0CancelSecondReturn);

@@ -14,6 +14,7 @@ uses
   nextpas.core.async.cancellation,
   nextpas.core.http.sse,
   nextpas.core.io.intf,
+  nextpas.core.sync,
   nextpas.core.text.builder,
   nextpas.core.text.view,
   nextpas.core.text.conv,
@@ -46,6 +47,11 @@ protected
   FTransport: ILLMTransport;
   FLastRequestJSON: string;
   FLastRequest: TLLMHttpRequest;
+  { T3 共享实例快照锁（core sync 门面 Mutex；构造期创建、析构释放）。
+    LastRequest* 为调试快照（含 Authorization 明文，与 FAPIKey 同密级，
+    禁 log/emit）；注册表共享实例跨 turn/会话复用，team 并行经此锁串行化
+    快照读写；锁只包快照，不包传输 IO（禁持锁调 transport）。 }
+  FLock: INativeMutex;
   { K70 活流头前重试预算与退避基准（默认 2 次 / 500ms，锚 AI SDK 默认） }
   FMaxStreamRetries: Integer;
   FStreamRetryBaseMs: Int64;
@@ -68,6 +74,9 @@ protected
     anthropic 传自家 CDefaultMaxTokens），基座不硬编码他家常量。 }
   procedure InitAssembly(const AModel, ABaseURL: string; AInitMaxTokens: Integer);
 public
+  { T3：构造期建快照锁；析构只释锁（接口置 nil），其余状态随实例释放 }
+  constructor Create;
+  destructor Destroy; override;
   procedure SetAPIKey(const Key: string);
   function APIKey: string;
   procedure SetKeyEnvName(const AName: string);
@@ -90,14 +99,19 @@ public
   { 便利：安装 TScriptedLLMTransport（仍走 RoundTrip，非旁路） }
   procedure SetScriptedResponse(AStatus: Integer; const ABody: string);
   procedure ClearScriptedResponse;
+  { T3 中央快照写（持锁原子落两字段；调用点只换写法人，取值点保持原值） }
+  procedure RecordLastRequest(const AReq: TLLMHttpRequest; const AJSON: string);
+  { T3 快照读（持锁返回拷贝；禁 log/emit） }
+  function GetLastRequestJSON: string;
+  function GetLastRequest: TLLMHttpRequest;
   function ChatCompletion(const Messages: array of TMessage;
     const Tools: array of TToolSpec): ILLMCompletion;
   function ChatCompletionOpts(const Messages: array of TMessage;
     const Tools: array of TToolSpec;
     const Options: TCompletionOptions): ILLMCompletion; virtual; abstract;
   function GetModels: specialize TArray<TLLMModel>; virtual; abstract;
-  property LastRequestJSON: string read FLastRequestJSON;
-  property LastRequest: TLLMHttpRequest read FLastRequest;
+  property LastRequestJSON: string read GetLastRequestJSON;
+  property LastRequest: TLLMHttpRequest read GetLastRequest;
   property BaseURL: string read FBaseURL;
   property Model: string read FModel;
   property Stream: Boolean read FStream;
@@ -721,6 +735,53 @@ end;
 
 { ── K3.1 TCompatAdapterBase 装配面单源 ─────────────────────────────── }
 
+{ T3 构造/析构：快照锁与实例同生共死（refcount 归零进 Destroy 释锁） }
+constructor TCompatAdapterBase.Create;
+begin
+  inherited Create;
+  FLock := Mutex;
+end;
+
+destructor TCompatAdapterBase.Destroy;
+begin
+  { 只释锁：INativeMutex 置 nil 即归还；快照字段随实例释放，无需清零 }
+  FLock := nil;
+  inherited;
+end;
+
+{ T3 中央快照写：持锁原子落两字段，并发读永见完整快照（无撕裂/半更新） }
+procedure TCompatAdapterBase.RecordLastRequest(const AReq: TLLMHttpRequest;
+  const AJSON: string);
+begin
+  FLock.Acquire;
+  try
+    FLastRequest := AReq;
+    FLastRequestJSON := AJSON;
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TCompatAdapterBase.GetLastRequestJSON: string;
+begin
+  FLock.Acquire;
+  try
+    Result := FLastRequestJSON;
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TCompatAdapterBase.GetLastRequest: TLLMHttpRequest;
+begin
+  FLock.Acquire;
+  try
+    Result := FLastRequest;
+  finally
+    FLock.Release;
+  end;
+end;
+
 procedure TCompatAdapterBase.ApplySamplingExtras(
   const Options: TCompletionOptions);
 begin
@@ -764,8 +825,7 @@ begin
   FStreamRetryBaseMs := 500;
   FAPIKey := '';
   FKeyEnvName := '';
-  FLastRequestJSON := '';
-  FLastRequest := EmptyLLMRequest;
+  RecordLastRequest(EmptyLLMRequest, '');
 end;
 
 procedure TCompatAdapterBase.SetAPIKey(const Key: string);
@@ -902,6 +962,7 @@ end;
 procedure TCompatAdapterBase.ClearScriptedResponse;
 begin
   FTransport := nil;
+  RecordLastRequest(EmptyLLMRequest, '');
 end;
 
 function TCompatAdapterBase.ChatCompletion(const Messages: array of TMessage;

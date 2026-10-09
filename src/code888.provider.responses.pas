@@ -729,7 +729,7 @@ begin
   Result.Body := BuildResponsesRequestJSON(Messages, Tools, Eff.Model, FStream,
     Eff.Temperature, Eff.MaxTokens, Eff.ToolChoice, Eff.TopP, Eff.Stop,
     Eff.Seed, Eff.FrequencyPenalty, Eff.PresencePenalty);
-  FLastRequestJSON := Result.Body;
+  RecordLastRequest(Result, Result.Body);
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'Authorization', 'Bearer ' + FAPIKey);
   AppendLLMHeader(Result.Headers, 'Content-Type', 'application/json');
@@ -756,7 +756,7 @@ begin
       'openai_responses: no transport; SetTransport or SetScriptedResponse');
   Eff := EffectiveOptions(Options);
   Req := BuildOutboundEff(Messages, Tools, Eff);
-  FLastRequest := Req;
+  RecordLastRequest(Req, Req.Body);
   { 活流 OpenSSE 直通（对齐 chat K63 / anthropic K64）：transport 挂
     ILLMStreamTransport 且开流 → 活读泵，不经整包缓冲。Scripted/Mock
     不挂该缝，自然落回缓冲路径（既有门测零回归）。
@@ -767,7 +767,7 @@ begin
   begin
     OpenStreamWithRetry(ST, Req, FAPIKey, FKeyEnvName,
       FMaxStreamRetries, FStreamRetryBaseMs, True, StStatus, StReader);
-    FLastRequest := Req;
+    RecordLastRequest(Req, Req.Body);
     Result := TResponsesLSSECompletion.Create(StReader);
     Exit;
   end;
@@ -779,7 +779,7 @@ begin
     if AuthRefreshOnce(LAuthRefreshed, FKeyEnvName, FAPIKey) then
     begin
       Req := BuildOutboundEff(Messages, Tools, Eff);
-      FLastRequest := Req;
+      RecordLastRequest(Req, Req.Body);
       Resp := FTransport.RoundTrip(Req);
     end;
   end;
