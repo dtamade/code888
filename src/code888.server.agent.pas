@@ -3216,7 +3216,11 @@ begin
     LFrameText := IntToStr(AMsg.IdInt)
   else
     LFrameText := AMsg.IdStr;
-  RelayLinkEnqueueResponse(LFrameText, MakeEnvelope(kEnvelopeOpAnswer, LPayload, LFrameText));
+  try
+    RelayLinkEnqueueResponse(LFrameText, MakeEnvelope(kEnvelopeOpAnswer, LPayload, LFrameText));
+  except
+    on E: Exception do ; { best-effort tap，异常吞掉保响应路，与 ignore-full 同形 }
+  end;
   RespondResult(AMsg, LPayload, AResponse, AHasResponse);
 end;
 

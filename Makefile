@@ -84,6 +84,8 @@ docs-check:
 		echo "doc: $$doc_membs"; \
 		fail=1; \
 	fi; \
+	for f in src/code888.server.daemon.pas docs/server/CONTRACT.md docs/server/README.md; do n=$$(grep -c "const ATenant: string = ''" "$$f"); \
+		[ "$$n" = "2" ] || { echo "SIG-DRIFT: ATenant tail param count in $$f = $$n"; fail=1; }; done; \
 	sh scripts/gen-test-count.sh --check || fail=1; \
 	if [ $$fail -eq 0 ]; then echo "docs: all relative links OK"; fi; \
 	exit $$fail
