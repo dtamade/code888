@@ -184,6 +184,8 @@ type
       AApproved: Boolean; const AFeedback: string);
     function MaxToolRounds: Integer;
     procedure BudgetDeduct(ATokens, ATools: Int64);
+    function WeightedTokens(
+      const ADeltas: specialize TArray<TStreamDelta>): Int64;
   end;
 
   { Wave 3 刀 10：ICheckpointHost git 实现（root + 懒 git；
@@ -880,7 +882,17 @@ end;
 
 procedure TRuntimeSubagentHost.BudgetDeduct(ATokens, ATools: Int64);
 begin
-  FShared.Budget.Deduct(ATokens, ATools);
+  { T2 hook 对齐：命中即发 htBudgetExhausted（与 TurnHost.DeductBudget 同形） }
+  if FShared.Budget.Deduct(ATokens, ATools) then
+    FShared.Env.FireHook(htBudgetExhausted, 'budget_exhausted',
+      HookPayloadBudgetExhausted('budget exhausted'));
+end;
+
+function TRuntimeSubagentHost.WeightedTokens(
+  const ADeltas: specialize TArray<TStreamDelta>): Int64;
+begin
+  { T2 单源委托：计费口径唯一归 TRuntimeBudget.WeightedTokens }
+  Result := FShared.Budget.WeightedTokens(ADeltas);
 end;
 
 constructor TRuntimeTurnHost.Create(const AShared: THostShared;

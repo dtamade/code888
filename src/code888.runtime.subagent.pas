@@ -171,6 +171,10 @@ type
     function MaxToolRounds: Integer;
     { 与主 turn 一致的预算扣减（子代理消耗计入全局） }
     procedure BudgetDeduct(ATokens, ATools: Int64);
+    { 加权 token 折算（单源 TRuntimeBudget.WeightedTokens：
+      output×4+input×1，M8②——message_end 用量段累加；供 RunSubagentOpts
+      每轮推理扣减，与主 turn 同口径） }
+    function WeightedTokens(const ADeltas: specialize TArray<TStreamDelta>): Int64;
   end;
 
   { 会话生命周期累计的子代理句柄登记簿（值拷贝进出） }
@@ -1046,7 +1050,10 @@ begin
   { 子代理首轮推理（流经共享观察者 → 主会话可见）。K72：流中断预算内重启 }
   case SubagentResilient(AH, SubMsgs, SubTools, SubAsst, SubDeltas,
     SubThinkMsList, SubErr) of
-    soOk: ; { 首轮推理成功 → 下方工具循环 }
+    soOk:
+      { T2 推理计费：首轮推理 token 计入全局（工具数 0；失败轮不扣，
+        失败轮 token 由重试预算兜底，本轮不扩大） }
+      AH.BudgetDeduct(AH.WeightedTokens(SubDeltas), 0);
     soAbort:
       begin
         AOut := SubErr;
@@ -1093,7 +1100,9 @@ begin
     begin
       case SubagentResilient(AH, SubMsgs, SubTools, SubAsst, SubDeltas,
         SubThinkMsList, SubErr) of
-        soOk: ; { 取用后重推理成功 → 下方重收集 }
+        soOk:
+          { T2 推理计费：mailbox 重推理轮（工具数 0；失败轮不扣同上） }
+          AH.BudgetDeduct(AH.WeightedTokens(SubDeltas), 0);
         soAbort:
           begin
             AOut := SubErr;
@@ -1312,7 +1321,9 @@ begin
     { K72：流中断预算内重启 }
     case SubagentResilient(AH, SubMsgs, SubTools, SubAsst, SubDeltas,
       SubThinkMsList, SubErr) of
-      soOk: ; { 本轮推理成功 → 下方工具调用收集 }
+      soOk:
+        { T2 推理计费：循环底每轮推理（工具数扣保持下方不动；失败轮不扣同上） }
+        AH.BudgetDeduct(AH.WeightedTokens(SubDeltas), 0);
       soAbort:
         begin
           AOut := SubErr;
@@ -1397,6 +1408,9 @@ type
       AApproved: Boolean; const AFeedback: string);
     function MaxToolRounds: Integer;
     procedure BudgetDeduct(ATokens, ATools: Int64);
+    { T2 单源委托：成员推理折算走基座（grok coordinator 记账对照） }
+    function WeightedTokens(
+      const ADeltas: specialize TArray<TStreamDelta>): Int64;
   end;
 
 constructor TTeamMemberHost.Create(ABase: ISubagentHost; ALock: INativeMutex;
@@ -1622,6 +1636,13 @@ begin
   finally
     FLock.Release;
   end;
+end;
+
+function TTeamMemberHost.WeightedTokens(
+  const ADeltas: specialize TArray<TStreamDelta>): Int64;
+begin
+  { T2 单源委托：成员推理折算走基座（调用期解引用 FBase） }
+  Result := FBase.WeightedTokens(ADeltas);
 end;
 
 procedure TeamWorkerProc(AData: Pointer);

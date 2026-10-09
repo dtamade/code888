@@ -143,6 +143,12 @@ type
     MsgSeq: Integer;
     TokUsed: Int64;
     TokLimit: Int64;
+    { T2 usage 注入：EmitUsage 开时 ChatComplete 给尾段 message_end 盖用量
+      （与 provider 真实 usage 口径同形），供子代理推理计费门测；
+      缺省关闭，旧脚本零行为差。 }
+    EmitUsage: Boolean;
+    UsageInTokens: Int64;
+    UsageOutTokens: Int64;
     ConfirmCalls: Integer;
     { F-F always 测试面：脚本化批准 + always 标志 + 沉淀键记录 +
       可读存储回放（ApprovalCheck 命中 PutKeys/PutAlwaysKeys 即免问，
@@ -199,6 +205,10 @@ type
       AApproved: Boolean; const AFeedback: string);
     function MaxToolRounds: Integer;
     procedure BudgetDeduct(ATokens, ATools: Int64);
+    { T2 单源委托：fake 无 budget，经同公式直算（output×4+input×1，
+      与 TRuntimeBudget.WeightedTokens 同口径；累加语义见 BudgetDeduct） }
+    function WeightedTokens(
+      const ADeltas: specialize TArray<TStreamDelta>): Int64;
   end;
 
 constructor TFakeSubHost.Create(AMode: TFakeMode);
@@ -221,12 +231,17 @@ var
   D: TStreamDeltaArray;
   N: Integer;
   M: TFakeMode;
+  EU: Boolean;
+  EI, EO: Int64;
 begin
   FMu.Acquire;
   try
     Inc(CallCount);
     N := CallCount;
     M := Mode;
+    EU := EmitUsage;
+    EI := UsageInTokens;
+    EO := UsageOutTokens;
     if (Needle <> '') and MsgsContain(AMessages, Needle) then
       SawNeedle := True;
   finally
@@ -261,6 +276,12 @@ begin
       D := ToolUseDeltas('c1', ProbeName, '{"path":"/tmp/probe.txt"}')
     else
       D := TextDeltas('member-final');
+  end;
+  if EU and (Length(D) > 0) and (D[High(D)].Kind = sdkMessageEnd) then
+  begin
+    D[High(D)].HasUsage := True;
+    D[High(D)].Usage.InputTokens := EI;
+    D[High(D)].Usage.OutputTokens := EO;
   end;
   Result := TBufferedCompletion.Create(D);
 end;
@@ -482,6 +503,20 @@ begin
   finally
     FMu.Release;
   end;
+end;
+
+function TFakeSubHost.WeightedTokens(
+  const ADeltas: specialize TArray<TStreamDelta>): Int64;
+var
+  I: Integer;
+begin
+  { T2 单源同公式：fake 无 budget，经 message_end 用量直算
+    （output×4+input×1，M8②——与 TRuntimeBudget.WeightedTokens 同口径） }
+  Result := 0;
+  for I := 0 to High(ADeltas) do
+    if (ADeltas[I].Kind = sdkMessageEnd) and ADeltas[I].HasUsage then
+      Inc(Result, ADeltas[I].Usage.OutputTokens * 4 +
+        ADeltas[I].Usage.InputTokens);
 end;
 
 { ── 登记簿 id 源 ────────────────────────────────────────────────────────── }

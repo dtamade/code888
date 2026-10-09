@@ -9156,6 +9156,10 @@ type
       AApproved: Boolean; const AFeedback: string);
     function MaxToolRounds: Integer;
     procedure BudgetDeduct(ATokens, ATools: Int64);
+    { T2 单源同公式：stub 无 budget，经 message_end 用量直算
+      （output×4+input×1，M8②——与 TRuntimeBudget.WeightedTokens 同口径） }
+    function WeightedTokens(
+      const ADeltas: specialize TArray<TStreamDelta>): Int64;
   end;
 
 constructor TK78FakeToken.Create(AWaits: PInteger);
@@ -9400,6 +9404,18 @@ procedure TK78StubHost.BudgetDeduct(ATokens, ATools: Int64);
 begin
   Inc(DeductCalls);
   DeductToolsSum := DeductToolsSum + ATools;
+end;
+
+function TK78StubHost.WeightedTokens(
+  const ADeltas: specialize TArray<TStreamDelta>): Int64;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(ADeltas) do
+    if (ADeltas[I].Kind = sdkMessageEnd) and ADeltas[I].HasUsage then
+      Inc(Result, ADeltas[I].Usage.OutputTokens * 4 +
+        ADeltas[I].Usage.InputTokens);
 end;
 
 { K78 deltas 辅助：文本收尾 / 工具发起 / 确定性 Fold 失败 }
@@ -9653,7 +9669,9 @@ begin
     CheckTrue(OkFlag, 'tool loop ok');
     CheckEqual('loop done', OutTxt, 'final text after loop');
     CheckEqual(2, H.ChatCount, 'two rounds');
-    CheckEqual(1, H.DeductCalls, 'budget deducted once per round');
+    { T2 推理计费：首轮推理 + 工具轮 + 循环底推理各一次 BudgetDeduct
+      （本例 deltas 无 usage，token 零但调用仍过 BudgetDeduct） }
+    CheckEqual(3, H.DeductCalls, 'budget deducted per inference + tool round');
     CheckEqual(1, H.DeductToolsSum, 'one call deducted');
     HasRunAgent := False;
     for I := 0 to High(H.LastSubTools) do

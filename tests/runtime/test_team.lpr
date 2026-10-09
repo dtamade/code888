@@ -31,6 +31,9 @@ uses
   code888.provider,
   code888.provider.fake,
   code888.runtime,
+  code888.runtime.budget,
+  code888.runtime.env,
+  code888.runtime.hosts,
   code888.runtime.pool,
   code888.runtime.sched,
   code888.runtime.subagent,
@@ -170,6 +173,9 @@ type
       AApproved: Boolean; const AFeedback: string);
     function MaxToolRounds: Integer;
     procedure BudgetDeduct(ATokens, ATools: Int64);
+    { T2 单源委托：记录宿主零逻辑，直转基座（真实发货路径不绕行） }
+    function WeightedTokens(
+      const ADeltas: specialize TArray<TStreamDelta>): Int64;
   end;
 
 constructor TOomRecHost.Create(ABase: TFakeSubHost);
@@ -363,6 +369,12 @@ end;
 procedure TOomRecHost.BudgetDeduct(ATokens, ATools: Int64);
 begin
   FBase.BudgetDeduct(ATokens, ATools);
+end;
+
+function TOomRecHost.WeightedTokens(
+  const ADeltas: specialize TArray<TStreamDelta>): Int64;
+begin
+  Result := FBase.WeightedTokens(ADeltas);
 end;
 
 { hook 载荷 limit_mb 提取（HookPayloadOomKilled 产 '"limit_mb":NNN'；
@@ -620,6 +632,88 @@ begin
     R.Free;
     G.Free;
     ClearTools;
+  end;
+end;
+
+{ ── T2：子代理推理 token 计费 + 耗尽 hook ────────────────────────────── }
+
+{ hook 记录：htBudgetExhausted 发货计数（经 THookRegistry 真实分发路径）。
+  实现语义：TRuntimeSubagentHost.BudgetDeduct 命中一次发一次（与
+  TurnHost.DeductBudget 同形）；单次超限 deduct → 恰一次。 }
+var
+  BudgetHookCount: Integer;
+
+procedure BudgetHookCb(const ACtx: THookContext);
+begin
+  Inc(BudgetHookCount);
+end;
+
+{ T2：推理 token 计入预算——usage 脚本回放 + 小 TokLimit，修复后耗尽且
+  轮次提前终止；未修复时推理零扣（仅工具数累加），不耗尽且跑满轮次。 }
+procedure TestSubagentInferenceTokensCharged;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  O: TSubagentRunOpts;
+  OutTxt: string;
+  Ok: Boolean;
+begin
+  H := MakeHost(fmAlwaysTool);
+  HostRef := H; { interface guard: refcount owns H }
+  try
+    H.EmitUsage := True;
+    H.UsageInTokens := 0;
+    H.UsageOutTokens := 10; { 加权 40/轮（output×4+input×1，M8②） }
+    H.TokLimit := 50;       { 两轮推理（80）即超限 }
+    H.MaxRounds := 10;
+    O := DefaultSubagentRunOpts;
+    CheckTrue(RunSubagentText(H, '{"prompt":"loop"}', OutTxt, Ok), 'run ok');
+    CheckTrue(Ok, 'ok');
+    CheckTrue(H.BudgetExhausted, 'inference tokens charged');
+    CheckTrue(H.CallCount < 1 + H.MaxRounds, 'rounds cut short');
+  finally
+    ClearTools;
+  end;
+end;
+
+{ T2：耗尽 hook 对齐——生产宿主 BudgetDeduct 命中即发 htBudgetExhausted
+  （与 TurnHost.DeductBudget 同形；soAbort/soFoldError 失败轮不经此路，
+  失败轮 token 由重试预算兜底，见 RunSubagentOpts 注释）。 }
+procedure TestSubagentBudgetHookFires;
+var
+  Sess: TSession;
+  Budget: TRuntimeBudget;
+  Env: TRuntimeEnv;
+  Reg: THookRegistry;
+  Shared: THostShared;
+  SubH: TRuntimeSubagentHost;
+begin
+  Sess := TSession.Create('subagent-budget-hook');
+  Budget := TRuntimeBudget.Create;
+  Env := TRuntimeEnv.Create;
+  Reg := THookRegistry.Create;
+  try
+    Sess.InitBudget(10, 100);
+    Budget.BindSession(Sess);
+    Env.BindSession(Sess);
+    Env.SetHookRegistry(Reg);
+    BudgetHookCount := 0;
+    Reg.RegisterHook(htBudgetExhausted, @BudgetHookCb, 't2');
+    Shared := Default(THostShared);
+    Shared.Budget := Budget;
+    Shared.Env := Env;
+    SubH := TRuntimeSubagentHost.Create(Shared, nil);
+    try
+      SubH.BudgetDeduct(25, 0); { 超限命中 → 发货 }
+      CheckEqual(Int64(1), Int64(BudgetHookCount), 'exhaust hook fires once');
+    finally
+      SubH.Free;
+    end;
+  finally
+    Reg.Free;
+    Env.Free;
+    Budget.Free;
+    Sess.Free;
   end;
 end;
 
@@ -2072,6 +2166,10 @@ begin
   T.Test('run mailbox redirect', @TestRunMailbox);
   T.Test('run member cancel', @TestRunMemberCancel);
   T.Test('run confirm fail-closed', @TestRunConfirmFailClosed);
+  T.Test('SubagentBudget inference tokens charged (T2)',
+    @TestSubagentInferenceTokensCharged);
+  T.Test('SubagentBudget exhausted hook parity (T2)',
+    @TestSubagentBudgetHookFires);
   T.Test('spawn validation', @TestSpawnValidation);
   T.Test('team parallel overlap', @TestTeamParallel);
   T.Test('team wait timeout', @TestTeamWaitTimeout);
