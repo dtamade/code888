@@ -305,10 +305,11 @@ end;
 
 1. 同一逻辑工具（优先 `ToolId`，适配器内可用 index 映射到 id）：至多一次 start、一次 end；delta ≥ 0。  
 2. **仅**在 `tool_use_end` 之后，runtime 才应把完整 `TToolCall`（`Status=tsPending`）写入 assistant Message parts。  
-3. 正常流以 **message_end** 结束（`Done=True`）。Cancel → `error` 或 `message_end(frCancelled)`。  
-4. Delta **不是** `events.jsonl` 权威行；落盘仍以 Event 为主（D7/D19）。  
-5. Fake / Replay **必须**能发出同形状 delta（D22）。  
-6. kind 决定有效字段；实现可用 `ClearDeltaUnused` 对称 Part 矩阵。
+3. 孤儿 `tool_use_delta`（具 `ToolId`、无 open）容忍且不产出 part，后续同 `ToolId` 经 start→end 成功时 part 载荷以 `tool_use_end.ToolInput` 为准；孤儿 `tool_use_end`（无 open）拒绝（门测 `TestFoldOrphanDeltaTolerated` / `TestFoldOrphanEndRejected`）。  
+4. 正常流以 **message_end** 结束（`Done=True`）。Cancel → `error` 或 `message_end(frCancelled)`。  
+5. Delta **不是** `events.jsonl` 权威行；落盘仍以 Event 为主（D7/D19）。  
+6. Fake / Replay **必须**能发出同形状 delta（D22）。  
+7. kind 决定有效字段；实现可用 `ClearDeltaUnused` 对称 Part 矩阵。
 
 #### 2.8.3 工具流拼装（协议层要求 · 实现在 provider）
 

@@ -1403,6 +1403,38 @@ begin
   CheckEqual(Int64(1), Int64(B.ToolPartCount), 'no second part on replay');
 end;
 
+{ R-G13/P1：孤儿 tool_use_delta（具 ToolId、无 open）容忍且不产出 part；
+  后续同 ToolId 经 start→end 成功，part 载荷取 end.ToolInput（域信任 end 输入，
+  孤儿 frag 被忽略）；孤儿 end（无 open）仍拒绝见 TestFoldOrphanEndRejected；
+  CONTRACT §2.8.2 }
+procedure TestFoldOrphanDeltaTolerated;
+var
+  D: TStreamDelta;
+  B: TAssistantBuild;
+  Err: string;
+begin
+  B := InitAssistantBuild;
+  D := InitDelta;
+  D.Kind := sdkToolUseDelta;
+  D.ToolId := 'ghost';
+  D.ToolArgsFrag := '{"path":"IGNORED';
+  AssertOk(ApplyStreamDelta(B, D, Err), Err, 'orphan delta tolerated');
+  CheckEqual(Int64(0), Int64(B.ToolPartCount), 'no part on orphan delta');
+  D := InitDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'ghost';
+  D.ToolName := 'Read';
+  AssertOk(ApplyStreamDelta(B, D, Err), Err, 'start after orphan delta ok');
+  D := InitDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'ghost';
+  D.ToolName := 'Read';
+  D.ToolInput := '{"path":"x"}';
+  AssertOk(ApplyStreamDelta(B, D, Err), Err, 'end ok');
+  CheckEqual(Int64(1), Int64(B.ToolPartCount), 'one part after end');
+  CheckEqual('{"path":"x"}', string(B.ToolParts[0].ToolUse.Input), 'part payload from end input');
+end;
+
 begin
   T := TTestSuite.Create('code888.protocol');
   T.Test('COMPILE symbols', @TestCompileSymbols);
@@ -1472,6 +1504,7 @@ begin
   T.Test('K71 stream break detect', @TestStreamBreakDetect);
   T.Test('P9 duplicate empty-id start rejected', @TestDuplicateEmptyIdStartRejected);
   T.Test('R-G13 fold orphan end rejected', @TestFoldOrphanEndRejected);
+  T.Test('R-G13 fold orphan delta tolerated', @TestFoldOrphanDeltaTolerated);
   if not T.Run then
     Halt(1);
 end.
