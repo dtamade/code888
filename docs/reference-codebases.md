@@ -786,7 +786,7 @@ core 反哺候选（本刀不动）：`SubmitCounted: Boolean` 复用 `TryPublis
 
 ### 3.45 hub 中继 / 远端接入（M14 R3，2026-09-30，对照见 R3 spec）
 
-R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-hub-relay-design.md` §2）：借 codex 出站隧道穿透（443 出站常驻，心跳退避），借 opencode 分租户配额（容量 64 + refill 32/s），借 grok-build 单 dispatch 语义；拒厚 hub 存会话（hub 只做注册/票据/路由/限流/审计，不存第二真相源）。codeServer888 §8 三仓短表（codex 双进程 / opencode 同仓 server+cli / grok-build leader 独立进程，借布局不抄 API）与本节同源；hub 专项实证行本期不新增（L5 起点见 `.worktrees/unblock-outbound-wss:feat/outbound-wss-resident` 在册分支，动前先读）。
+R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-hub-relay-design.md` §2）：借 codex 出站隧道穿透（443 出站常驻，心跳退避；P0-2 起该形态转由 `codelink888` 持有，本仓 daemon 只接回环，见 `r3-hub-relay-plan.md` P0-2 节），借 opencode 分租户配额（容量 64 + refill 32/s），借 grok-build 单 dispatch 语义；拒厚 hub 存会话（hub 只做注册/票据/路由/限流/审计，不存第二真相源；P0-2 后 hub 定稿纯反代，出站归属采 opencode 无常驻拨号姿态，daemon 侧无拨号）。codeServer888 §8 三仓短表（codex 双进程 / opencode 同仓 server+cli / grok-build leader 独立进程，借布局不抄 API）与本节同源；hub 专项实证行本期不新增（L5 起点见 `.worktrees/unblock-outbound-wss:feat/outbound-wss-resident` 在册分支，动前先读；P0-2 后该分支为参照实现，不再作为 daemon 出站起点）。
 
 ### 3.46 L5 本地最佳形态对照附录（R-series，2026-10-04）
 
