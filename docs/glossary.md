@@ -113,7 +113,8 @@ S = 模块内「深化项」计数（某模块的 S1、S2…独立编号），�
 | P0–P9 | 质量/性能批次（ROADMAP §8 修订记录） |
 | MOC | Map of Content（本仓库文档索引入口 = 本 README 地图） |
 | codeServer888 | 本机唯一常驻引擎（M14；见 `plans/codeServer888.md` §0） |
-| codehub888 | 公网薄 hub（注册/票据/路由/限流/审计；见 `plans/codeServer888.md` §0） |
+| codehub888 | 公网薄 hub（纯反代，只运字节；注册/票据/路由/限流/审计；见 `plans/codeServer888.md` §0） |
+| codelink888 | 开发机侧转译适配器（hub 团队写，只转译不执行；持有出站 WSS 常驻，本仓 daemon 只接回环；见 `plans/r3-hub-relay-plan.md` P0-2 节） |
 | version | 纯常量单源（见 `version/CONTRACT.md`） |
 | shared | 纯函数底座（tokens/jsonscalar/shell/text；见 `shared/CONTRACT.md`） |
 | promptlib | 内置提示词库（见 `promptlib/CONTRACT.md`） |

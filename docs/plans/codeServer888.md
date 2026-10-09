@@ -42,7 +42,7 @@ flowchart LR
 
 * `writer888 / work888 / Team888` 不进本期，记后继档案。
 * 团队常驻自触发、成员互 @ 自由讨论、团队级共识协议不做。团队保持单发扇出：上限 8、按装配序回填、跑完即散。
-* QUIC 首版、原生 APP、hub 存 agent 真相不做；hub 主动向开发机拨号（入站方向）不做，开发机向 hub 出站常驻按 §5（出站唯一 `server.relay.dial` 经 `ConnectWebSocket` facade）。
+* QUIC 首版、原生 APP、hub 存 agent 真相不做；hub 主动向开发机拨号（入站方向）不做，开发机向 hub 出站常驻按 §5（P0-2 前为 daemon 出站自持，现已退役：出站主体归 `codelink888`，`server.relay.dial` 留仓参照，见 `r3-hub-relay-plan.md` P0-2 节）。
 * `runtime` 状态机、`session` 落轨格式、`protocol` 类型不重写，只加字段。
 * 不搬 `src/` 物理布局，双模过渡约束见 `physical-isolation-decision.md`。
 

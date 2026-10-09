@@ -50,7 +50,7 @@ flowchart LR
   Proto["protocol"]
   Core["nextpas.core.*"]
   Plat["平台 / libgit2 / OS"]
-  Hub["codehub888<br/>公网薄hub（可选）"]
+  Hub["codehub888<br/>公网薄hub（可选，纯反代）"]
 
   Cli --> Server
   Tui --> Server
@@ -61,6 +61,7 @@ flowchart LR
   Core --> Plat
   Server --> Hub
 ```
+> 出站注记（P0-2，2026-10-09）：出站 WSS 持有主体归 `codelink888`（hub 团队，dev 机侧，只转译不执行），本仓 daemon 只接回环不再拨号；上图 `Server --> Hub` 为逻辑可达，物理出站经 codelink 转译（见 `plans/r3-hub-relay-plan.md` P0-2 节）。
 
 ### MID 先后顺序（横切规则）
 
