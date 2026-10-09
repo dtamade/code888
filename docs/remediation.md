@@ -5011,18 +5011,18 @@ core worktree 每任务独立执行（以 core worktree 内 `core/AGENTS.md` + `
 
 | 问题 | 任务 | 验收 | 状态 |
 |------|------|------|------|
-| X-G1 状态失实 | T-X1 | DONE 零命中 + docs-check 绿 + 缺席事实一致 | 待执行 |
-| X-G2 无生产拨号 | T-X2 | 增量绿 + 回环举证 + check-modules 绿 + 等式不断 | 待执行 |
-| X-G3 双语义 | T-X3 | 三处同语 + 组网节 5 步可执行 | 待执行 |
-| X-G4 明文单 token | T-X4 | runbook 可执行 + 到达刀指针 + 行为零变 | 待执行 |
-| X-G5 无 runbook | T-X3 | 同 X-G3 组网节 | 待执行 |
-| X-G6 S4 外置 | T-X5 | 脚本落仓 + 模板落盘 + 160 同源 | 待执行 |
-| X-G7 重复漂移 | T-X6 | 重复消除 + 单源 + 2 跳可达 | 待执行 |
-| X-G8 性能空白 | T-X7 | bench 行落盘 + 阈值零改 | 待执行 |
-| X-G9 IPv6 边角 | T-X2 | `::` 双断言 + 不可用 Skip | 待执行 |
-| X-G10 客户端续传 | T-X2 | 失败指引 + 服务端 S3 覆盖（持久远端 TUI 另刀） | 待执行 |
-| X-G11 TOKEN allowlist | T-X6 | 二选一 + 门测钉住 | 待执行 |
-| X-G12 关停等式 | T-X2 | C11 三断言仍绿，无新桶 | 待执行 |
+| X-G1 状态失实 | T-X1 | DONE 零命中 + docs-check 绿 + 缺席事实一致 | 已落地（`grep -rn "M14-L5-② DONE" tests/` 零命中；`test_http` 头注现为 DEFERRED 重入中） |
+| X-G2 无生产拨号 | T-X2 | 增量绿 + 回环举证 + check-modules 绿 + 等式不断 | 已落地（`src/code888.server.tcprpc.pas` + `test_daemon` LAN 6 + 产品拨号 4，见 focused-gate ②块） |
+| X-G3 双语义 | T-X3 | 三处同语 + 组网节 5 步可执行 | 已落地（codeServer888 §5 tcp 行 + CONTRACT §3.1a + link 头注同语；组网节见 CONTRACT §3.1a 五步） |
+| X-G4 明文单 token | T-X4 | runbook 可执行 + 到达刀指针 + 行为零变 | 已落地（CONTRACT §3.1a 步骤 3 token 分发 + doctor 第 7 行；TLS/设备票据列到达刀指针） |
+| X-G5 无 runbook | T-X3 | 同 X-G3 组网节 | 已落地（同 X-G3，CONTRACT §3.1a） |
+| X-G6 S4 外置 | T-X5 | 脚本落仓 + 模板落盘 + 160 同源 | 已落地（`e2e/cross_host_flood.py` TIER=160 + `test_http` S4 行指向 + verify 模板） |
+| X-G7 重复漂移 | T-X6 | 重复消除 + 单源 + 2 跳可达 | 已落地（单 ② 块 + 计数以 `make test-server` 实测为准；allowlist 补 TOKEN 见 X-G11） |
+| X-G8 性能空白 | T-X7 | bench 行落盘 + 阈值零改 | 已落地（`bench_turn` LAN 批次 + `bench-turn-lan-20261008.log`，阈值零改） |
+| X-G9 IPv6 边角 | T-X2 | `::` 双断言 + 不可用 Skip | 已落地（`test_phase1` `::` 双断言在位） |
+| X-G10 客户端续传 | T-X2 | 失败指引 + 服务端 S3 覆盖（持久远端 TUI 另刀） | 已落地（远端失败指引 + S3 覆盖；持久远端 TUI 列后继，不在本轮） |
+| X-G11 TOKEN allowlist | T-X6 | 二选一 + 门测钉住 | 已落地（`test_config` 显式断言 9 键含 TOKEN + Makefile 透传；二选一取补 TOKEN 路） |
+| X-G12 关停等式 | T-X2 | C11 三断言仍绿，无新桶 | 已落地（`tcprpc` 复用 `UdsTransact` + `finally` 关连接，记账归 daemon 既有桶，C11 不断） |
 
 ## X5. 最终验收流程（严格可执行；每步记录通过/失败/跳过三数，红即停）
 
@@ -5330,9 +5330,9 @@ make docs-check
 | R-G26 | jobs 进度无 `Progress可丢/Terminal恰一次` 纪律（grok 形） | DrainJobs 只有功能断言，无丢弃语义契约 | 进度纪律成文 + drain 端到端断言（terminal 恰一次，progress 可丢不影响终态） | R-T7 | 纪律注记 + 用例在位；test-runtime 绿 |
 | R-G27 | `Always` 前缀键无 scope 上界（grok 两规则：harness-owned decision + 同 vein/decline binding） | 信任源可无界放大 | `Always` 键 scope 规则成文 + 前缀越界拒绝用例 | R-T7 | 规则注记 + 用例在位；permission 面绿 |
 | R-G28 | relay 计时测试依赖真 turn（cursor/stitch/replay 无合成文件直写法） | 只有 gated 计时 + bench，无 grok 式合成直写 | 合成文件直写 cursor/stitch/replay 用例（不跑 turn，不碰 wall-clock） | R-T7 | 用例在位；test-server 绿 |
-| R-G29 | 检查点 FTS 索引缺席（codex/grok 均有，code888 只有 WAL 全扫） | 索引是独立存储工程，非本刀可附带 | P2 单独立项（本章只登记，不建任务） | — | 登记在 R3 不排入项 |
-| R-G30 | 会话二级 sqlite-FTS 索引缺席（truth 保持 WAL 前提下的 grok 形索引） | 同上，存储工程 | P2 单独立项（本章只登记） | — | 登记在 R3 不排入项 |
-| R-G31 | 信封 `seq/cursor/调用方幂等键` 可选字段未设计（三家各解一半的超越点） | 需 hub Q1（id 分域）先定，否则键域无主 | 待 hub 答复后设计（未复前 R-T6 只交构造器+分类）；本章只登记 | — | 登记在 R3 不排入项 + R-A 追踪 |
+| R-G29 | 检查点 FTS 索引缺席（codex/grok 均有，code888 只有 WAL 全扫） | 索引是独立存储工程，非本刀可附带 | P2 单独立项（本章只登记，不建任务） | — | 登记在 R3 不排入项（P2 立项输入，非本轮遗漏） |
+| R-G30 | 会话二级 sqlite-FTS 索引缺席（truth 保持 WAL 前提下的 grok 形索引） | 同上，存储工程 | P2 单独立项（本章只登记） | — | 登记在 R3 不排入项（P2 立项输入，非本轮遗漏） |
+| R-G31 | 信封 `seq/cursor/调用方幂等键` 可选字段未设计（三家各解一半的超越点） | 需 hub Q1（id 分域）先定，否则键域无主 | 待 hub 答复后设计（未复前 R-T6 只交构造器+分类；本章只登记） | — | 登记在 R3 不排入项 + R-A 追踪（等 hub Q1/Q3/Q4，未复前 R-T6 只交构造器+分类+modal+allowlist，见 R-T6 节） |
 
 ## R2. 整改任务（问题→方案→验收一一对应）
 
