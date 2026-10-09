@@ -17,7 +17,7 @@
   tui —— **DONE（收口判定 2026-08-15；收口后深化见 §8：M-memo 备忘录 2026-10-01）**：Phase 6 验收过（三区+slash+picker+子树搜索+对话对比；门测与真 TTY 冒烟见 §8；M13 唯一挂账=空闲 CPU 已于 2026-08-15 S45 闭环（0.07%，§4.2），2026-08-17 复核 0.000% + 可重复脚本 check-idle-cpu（刀 11）
   测试数 / 修订流水唯一权威 = §8（本页不复制数字）
 
-下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前 NEXT = **M14 codelink 适配轨 P1**（P0-1 DONE + P0-2 DONE，下一刀 P1 回帧/L1 缺口；旧 codeServer888 L0–L6 排期中 L5 出站自持口径作废，其余按主源 §12 继续有效，旧口径 L0–L4 备查见 `r3-hub-relay-plan.md`）。增量队列见 §4。
+下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前 NEXT = **M14 codelink 适配轨 L1 缺口 / P2 backlog M-P2F1**（P0-1 DONE + P0-2 DONE + P1 信封 DONE；L1 缺口按 IDE P2/P3 节奏，M-P2F1 触发已满足见 §4；旧 codeServer888 L0–L6 排期中 L5 出站自持口径作废，其余按主源 §12 继续有效，旧口径 L0–L4 备查见 `r3-hub-relay-plan.md`）。增量队列见 §4。
 ```
 
 | 原则 | 落地 |
@@ -95,7 +95,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 | 5 hooks | **M10**（+ permission 加固） |
 | 6 TUI | **M13 收口 2026-08-15** |
 | 7 反哺 | core gap，穿插 |
-| 8 远程接入 | **M14**：R1/R2 DONE（同端口 HTTP + WS/跟随/web/PWA）+ R3-spec 最小闭环 DONE（2026-10-01），codelink P0-1/P0-2 DONE，P1 NEXT（旧 codeServer888 L0–L6 出站自持口径已退役，见 §4 codelink 行） |
+| 8 远程接入 | **M14**：R1/R2 DONE（同端口 HTTP + WS/跟随/web/PWA）+ R3-spec 最小闭环 DONE（2026-10-01），codelink P0-1/P0-2/P1 DONE，下一刀 L1 缺口 / P2 M-P2F1（旧 codeServer888 L0–L6 出站自持口径已退役，见 §4 codelink 行） |
 
 详文 `phase1x.md` / `phase2.md` 仍然有效 = **该里程碑的验收清单**；日常开工按 **§1.3 当前 NEXT 模块**。
 
@@ -115,7 +115,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 | **5** hooks | **DONE（2026-08-15）** | M10 S1-S5（注册表 + 触发点接线 + S4 matcher 三档门 + S5 信任分层）；permission 六轮深化（2026-08-01 收口） | 见 §1.3 M10 |
 | **6** TUI | **DONE（2026-08-15）** | D27 三区+slash；呈现只 core.tui；33 套件全绿 + 真 TTY 冒烟 28 轮；收口判定通过（空闲 CPU 挂账 S45 闭环 0.07%，刀 11 复核 0.000% + 脚本） | 见 §1.3 M13 |
 | **7** 反哺 | LATER | core gap 收口，穿插 | — |
-| **8** 远程接入 | **M14：R1/R2 DONE + R3-spec 最小闭环 DONE（2026-10-01），codelink P0-1/P0-2 DONE，P1 NEXT** | 详文 R3 spec + `codeServer888.md`（主模块 M14，排期见 §4 与 codeServer888 §12） |
+| **8** 远程接入 | **M14：R1/R2 DONE + R3-spec 最小闭环 DONE（2026-10-01），codelink P0-1/P0-2/P1 DONE，下一刀 L1 缺口 / P2 M-P2F1** | 详文 R3 spec + `codeServer888.md`（主模块 M14，排期见 §4 与 codeServer888 §12） |
 
 > Phase 口径与 §1.3 冲突时以 §1.3 为准。
 
@@ -140,7 +140,7 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 
 **P2 backlog（显式立项，非遗留；触发即排刀，一次一刀）**：M-P2F1 检查点 FTS 索引（R-G29；DoD = WAL 全扫外加 FTS 索引面 + 回退 fail-open + 门测；触发 = P1 闭环后）→ M-P2F2 会话 sqlite-FTS 二级索引（R-G30；DoD = truth 保 WAL + grok 形索引 + 门测；触发 = M-P2F1 后）→ M-P2S scrollback 留存窗（单独立项 M；DoD = 留存窗语义 + 门测；触发 = 需求驱动）。三项各有 DoD 与触发序，不设模糊“后继”。
 
-**R3 阶段（Phase 8，状态：R3-spec 最小闭环 DONE 2026-10-01，codelink P0-1/P0-2 DONE，P1 NEXT；旧 L0–L6 NEXT 口径作废，见 §4 codelink 行）**：愿景 = 注册用户凭 API key 从开发机接入公网 hub，手机 PWA 与外部 web 回连自己机子；服务谁 = 多租户个人旗舰用户。范围边界 = 本期做薄 hub 路由管控 + 内核出站 WSS 常驻纯面（历史快照：P0-2 起出站主体移交 codelink888，daemon 只接回环不再拨号，见 §4 codelink 行） + `(tenant,sessionId)` 路由 + 续传去重 + 按租户限流审计 + PWA 三页纯面；不做 = QUIC 首版（后继，见证阻塞中）原生 APP（后继）hub 存 agent 状态真出站拨号（待 core 出站 WSS 门面反哺）。阶段依赖 = R1/R2 骨架已 DONE，`resume` 刀（L1a session 索引 → L1b server 去重）先于 `relay` 刀。里程碑 = 多租户最小闭环一轮绿（注册/接入/路由/问答/审批纯面）+ 洪泛按租户 `retryable:true` 纯面（2 租户 × 128 并发口径，hub 桶 64+32/s）+ `tests/server` 全绿（时点冻结值 rpc 18/transport 13/agent 109/daemon 55/superset 7/http 32，冻结时点 2026-10-03 L5 双门，现行时点值见 §8；旧 R3-spec 基数 14/13/102/44/4/16 为 2026-10-01 冻结备查；SHUT 收尾 +2 即 daemon 57 见 §8 另行，不在 R3 里程碑口径内）+ 真 daemon live e2e（`/healthz` 200 `/readyz` 200 `/rpc` 无鉴权 `-32001`，LSP+HTTP 共存）；`bench_quic` 仅见证（core `bench_quic` 编译期 FPC 内部错阻塞，已记录，未豁免；pin `e50f4c6`）。变更记录 = 2026-09-30 由 R1/R2 收口新增 R3；2026-10-01 L0-L3b 全刀合入（L0b/L0c 文档 → L1a cursor → L1b 去重三分 → L2 票据退避 → L3a 配对 → L3b-hub 分桶审计 → L3b-server 租户等式），原因见 R3 spec 审查（QUIC 不可达拆后继、六单元拆序）。
+**R3 阶段（Phase 8，状态：R3-spec 最小闭环 DONE 2026-10-01，codelink P0-1/P0-2/P1 DONE，下一刀 L1 缺口 / P2 M-P2F1；旧 L0–L6 NEXT 口径作废，见 §4 codelink 行）**：愿景 = 注册用户凭 API key 从开发机接入公网 hub，手机 PWA 与外部 web 回连自己机子；服务谁 = 多租户个人旗舰用户。范围边界 = 本期做薄 hub 路由管控 + 内核出站 WSS 常驻纯面（历史快照：P0-2 起出站主体移交 codelink888，daemon 只接回环不再拨号，见 §4 codelink 行） + `(tenant,sessionId)` 路由 + 续传去重 + 按租户限流审计 + PWA 三页纯面；不做 = QUIC 首版（后继，见证阻塞中）原生 APP（后继）hub 存 agent 状态真出站拨号（待 core 出站 WSS 门面反哺）。阶段依赖 = R1/R2 骨架已 DONE，`resume` 刀（L1a session 索引 → L1b server 去重）先于 `relay` 刀。里程碑 = 多租户最小闭环一轮绿（注册/接入/路由/问答/审批纯面）+ 洪泛按租户 `retryable:true` 纯面（2 租户 × 128 并发口径，hub 桶 64+32/s）+ `tests/server` 全绿（时点冻结值 rpc 18/transport 13/agent 109/daemon 55/superset 7/http 32，冻结时点 2026-10-03 L5 双门，现行时点值见 §8；旧 R3-spec 基数 14/13/102/44/4/16 为 2026-10-01 冻结备查；SHUT 收尾 +2 即 daemon 57 见 §8 另行，不在 R3 里程碑口径内）+ 真 daemon live e2e（`/healthz` 200 `/readyz` 200 `/rpc` 无鉴权 `-32001`，LSP+HTTP 共存）；`bench_quic` 仅见证（core `bench_quic` 编译期 FPC 内部错阻塞，已记录，未豁免；pin `e50f4c6`）。变更记录 = 2026-09-30 由 R1/R2 收口新增 R3；2026-10-01 L0-L3b 全刀合入（L0b/L0c 文档 → L1a cursor → L1b 去重三分 → L2 票据退避 → L3a 配对 → L3b-hub 分桶审计 → L3b-server 租户等式），原因见 R3 spec 审查（QUIC 不可达拆后继、六单元拆序）。
 
 剩余增量队列（按依赖序；M8 四刀 / M11 收口点 / M10 S4-S5 / M5 首刀 / M12 后置刀 / M13 tui 收口 / **M10 外部执行器落地** / **env-secrets 前缀漂移**均已收口，2026-08-14~16，见 §8，不再列出）：
 
