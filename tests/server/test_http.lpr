@@ -2138,7 +2138,8 @@ begin
       CheckTrue(RelayLinkDrain(LId, LPay), 'tap frame drains');
       CheckTrue(Pos('"op":"answer"', LPay) > 0, 'tap payload is answer op');
       CheckTrue(Pos('"v":1', LPay) > 0, 'tap payload carries v 1');
-      CheckTrue(Pos('envtap1', LPay) = 0, 'tap id is frame id not session leak');
+      // session ids must not appear as the envelope id
+      CheckTrue(Pos('"id":"2"', LPay) > 0, 'tap id echoes frame id 2 (not session id)');
       while RelayLinkDrain(LId, LPay) do
         ;
     finally
