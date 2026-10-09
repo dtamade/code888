@@ -9,9 +9,14 @@ unit code888.server.relay.envelope;
  *
  * id allocation = TSession.NextId session-scoped (prefix + session id + seq;
  * see session.core TSession.NextId; envelope takes AId as-is, never mints).
- * unknown-field policy PENDING hub answers (hub §3.3 Q1/Q3/Q4 UNANSWERED):
- * constructor emits exactly v/id/op/payload, no unknown-field forwarding,
- * no stripping, no defaulting — semantics deferred until hub answers land.
+ * unknown-field policy FROZEN (hub §3.3 landed: `v` + unknown fields passthrough,
+ * `id` replay dedup): constructor emits exactly v/id/op/payload; unknown op
+ * rejected by EnvelopeOpIsKnown; unknown FIELDS passthrough-preserved (never
+ * stripped, never defaulted) — v2 metadata arrives preserved. seq/cursor/
+ * caller-idempotency keys: DECIDED not added — id IS the idempotency key
+ * (session-scoped NextId), cursor reuses X-Code888-Cursor header, no seq field.
+ * Re-entry only if hub v2 mandates a new REQUIRED field/op (then extend,
+ * never break v1).
  *
  * Uses ONLY code888.protocol.types + nextpas.core.json.builder; must not
  * import relay.link/daemon (no cycle: link/agent may use envelope, never

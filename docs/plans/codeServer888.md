@@ -233,6 +233,7 @@ L4 双边见证（首份 2026-10-08，见 `docs/plans/verify/codeserver888-l4-bi
 > hub 权威桶算法与 DB schema 归外部 codehub888 拥有，本节只留指针与重入判据。
 > P0-2 接替关系（2026-10-09）：出站链路持有主体归 `codelink888`，daemon 只接回环；下文“真 hub 出站链路可断线 / 出站拨通”指 codelink 持有链路，本仓重入判据与门测开关不变（见 `r3-hub-relay-plan.md` P0-2 七接缝与 ROADMAP §4 codelink 行）。
 > 六项 DEFERRED 口径以 ROADMAP §8:1196 为准（归 L5，非 DROP），本节只补重入验收标准。
+> 本地闭环声明：六项缺席默认全 Skip + 套件绿 + 零加时；gate 内证据（peer matrix S1–S4 + stitch 四元缝合）已绿；置 §13.1a 开关 env 即重入，无其他前置。
 > 命名对照：`M14-L5-⑥`（对外）= R-series L5 ⑥ = H-series 本章⑥；旧 `R-T1⑥/L-T1⑥` 为历史编号，只引用不改旧章。
 
 ### §13.1 六项 DEFERRED 重入验收标准（逐项 DoD + 门测口径）

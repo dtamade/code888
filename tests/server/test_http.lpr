@@ -2080,8 +2080,9 @@ begin
 end;
 
 { R-G22/R-T6 信封构造器（{v,id,op,payload}；id 由调用方经 TSession.NextId
-  会话域分配，本构造器只装配不铸 id；未知字段策略 PENDING hub §3.3
-  Q1/Q3/Q4 答复，未复前只交构造器+分类，不转发不剥离）。 }
+  会话域分配，本构造器只装配不铸 id；未知字段策略 FROZEN（hub §3.3 已落地：
+  v + 未知字段透传保留，id 沿 cursor 去重；未知 op 拒，未知 FIELDS 透传保留；
+  seq/cursor/幂等键已决不加字段，id 即幂等键）。 }
 procedure TestEnvelopeTapConstructor;
 var
   LEnv: string;

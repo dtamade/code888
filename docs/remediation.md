@@ -5323,7 +5323,7 @@ make docs-check
 | R-G19 | `SchedDecide/Reason` + `ExecAdmit/Reason` 镜像比较（`sched.pas:450/466/550/565`） | 判定与解释各算一遍 | 共享 cap-state 枚举派生 reason（旧子串断言保持） | R-T5 | 子串断言全绿；test-runtime 绿 |
 | R-G20 | bench-check 未进 `bench_relay_stats`；relay/outbound-build/sanitize 三热路径零门控 | 门只跑 5 族 | `bench_relay_stats` 进门（编译占位先行，阈值后立）+ 三占位或 defer 注记 | R-T5 | `make bench-check` 含新族绿 |
 | R-G21 | `layout_rect_probe`/`fork_picker_probe` 仅编译无执行归属不明 | lane 无消费 | 两处加注（`compile-only` + 消费方指针）或补执行（二选一） | R-T5 | 注记/执行二选一落地；相关 lane 绿 |
-| R-G22 | P1 信封 mint 缺席（无 `{v,id,op,payload}` 构造器；`relay.pas:179-213` outbox 存原生 RPC；answers/approvals/progress 无 emit 路） | hello-v1 只解决版本协商，未建帧面 | 信封构造器 + `op` 分类 + `EnqueueResponse` 首个生产 tap（答案路）+ id 分配（`NextId` 会话域）+ 未知字段策略（三选一成文，待 hub 五问其三先定） | R-T6 | 构造器用例；tap 端到端（scripted transport）；test-server 绿 |
+| R-G22 | P1 信封 mint 缺席（无 `{v,id,op,payload}` 构造器；`relay.pas:179-213` outbox 存原生 RPC；answers/approvals/progress 无 emit 路） | hello-v1 只解决版本协商，未建帧面 | 信封构造器 + `op` 分类 + `EnqueueResponse` 首个生产 tap（答案路）+ id 分配（`NextId` 会话域）+ 未知字段策略冻结（hub §3.3 已落地：未知 op 拒 + 未知 FIELDS 透传保留；见 envelope 头注 FROZEN） | R-T6 | 构造器用例；tap 端到端（scripted transport）；test-server 绿 |
 | R-G23 | modal 72 vs CONTRACT ≤56（`modal.pas` 调用方 `session.view.modal.pas:254-257`，同级全 56） | dialog 分支未被 CONTRACT 覆盖 | CONTRACT 按分支宽度成文（dialog 72 + picker/result 56；code-改另刀，PTY 快照代价 M） | R-T6 | CONTRACT 分支表在位；docs-check |
 | R-G24 | allowlist 匹配键未定（全文 vs 主体前缀，`permission.pas:711-796` 两形并存） | 意图未落字 | 匹配键判决成文 + 用例锁死（二选一） | R-T6 | 用例锁死；workspace permission 面绿（目标名执行前核对） |
 | R-G25 | hello 缺 grok 式 pin 注释（版本号可被静默 bump 而不断 wire 冻结） | P0-1 只冻值未冻注释纪律 | schema.pas 加 pin 注释（三要素：现行值 + 永不静默 bump + wire 冻结指针） | R-T7 | 注释在位；docs-check |
@@ -5332,7 +5332,7 @@ make docs-check
 | R-G28 | relay 计时测试依赖真 turn（cursor/stitch/replay 无合成文件直写法） | 只有 gated 计时 + bench，无 grok 式合成直写 | 合成文件直写 cursor/stitch/replay 用例（不跑 turn，不碰 wall-clock） | R-T7 | 用例在位；test-server 绿 |
 | R-G29 | 检查点 FTS 索引缺席（codex/grok 均有，code888 只有 WAL 全扫） | 索引是独立存储工程，非本刀可附带 | P2 单独立项（本章只登记，不建任务） | — | 登记在 R3 不排入项（P2 立项输入，非本轮遗漏） |
 | R-G30 | 会话二级 sqlite-FTS 索引缺席（truth 保持 WAL 前提下的 grok 形索引） | 同上，存储工程 | P2 单独立项（本章只登记） | — | 登记在 R3 不排入项（P2 立项输入，非本轮遗漏） |
-| R-G31 | 信封 `seq/cursor/调用方幂等键` 可选字段未设计（三家各解一半的超越点） | 需 hub Q1（id 分域）先定，否则键域无主 | 待 hub 答复后设计（未复前 R-T6 只交构造器+分类；本章只登记） | — | 登记在 R3 不排入项 + R-A 追踪（等 hub Q1/Q3/Q4，未复前 R-T6 只交构造器+分类+modal+allowlist，见 R-T6 节） |
+| R-G31 | 信封 `seq/cursor/调用方幂等键` 可选字段未设计（三家各解一半的超越点） | 需 hub Q1（id 分域）先定，否则键域无主 | 已决不加字段（hub §3.3 已落地：id 即幂等键，会话域 NextId；cursor 复用 X-Code888-Cursor 头；无 seq 字段；见 envelope 头注 DECIDED） | — | 本地已决，见 envelope 头注；解堵仅当 hub v2 强制新 REQUIRED 字段（届时扩展不断 v1） |
 
 ## R2. 整改任务（问题→方案→验收一一对应）
 
@@ -5354,8 +5354,8 @@ make docs-check
 ### R-T5 门禁与判定收敛（R-G19/R-G20/R-G21，P1，sched+bench+lane）
 方案：cap-state 枚举派生 reason（旧子串 `sched queue full…/sched limit reached…` 断言保持）；`bench_relay_stats` 进 `bench-check`（改目标 `bench-relay-bin` + `scripts/bench-check.sh` 纳入该族，编译占位先行阈值后立；旧 "Makefile:406" 为时点行号，不钉行号）；两 probe 取注记分支（按目标名定位：layout 段 + `fork-picker-probe` 目标，旧 "Makefile:199/461" 为时点行号；加 `compile-only` + 消费方指针：layout 经 test-tui 注、fork 经 check-tui-pty yaml 注）。验收：子串断言全绿 + `make bench-check 2>&1 | grep bench_relay_stats` 在位且绿 + 注记在位。
 
-### R-T6 P1 信封与分支成文（R-G22/R-G23/R-G24，P1，server+tui+workspace；部分待 hub 五问）
-方案：新单元 `src/code888.server.relay.envelope.pas`（仅 uses `protocol.types` + `nextpas.core.json.builder`，禁回指 relay.link/daemon）：`MakeEnvelope(AOp,APayload,AId)` 构造器 + `op` 分类常量 + `NextId` 会话域分配说明；tap 复用既有 `RelayLinkEnqueueResponse`（非新建 `EnqueueResponse`，消歧在此）；scripted harness 走 `tests/server/test_http.lpr` 既有 `SetScriptedResponse` 范式（tap 用例缀 `EnvelopeTap`）；未知字段三选一待 hub 答复 §3.3 之 Q1/Q3/Q4 后定，未复前只交构造器+分类（默认门）；modal 按分支宽度 `docs/tui/CONTRACT.md` 成文（dialog 72 + picker/result 56）；allowlist 匹配键判决 + 用例锁死（用例名 `ExecAllowlistKeyLocked`，workspace permission 面目标执行前核对）。验收：构造器用例 + tap e2e（scripted）+ CONTRACT 分支表在位 + docs-check + 相关面绿。
+### R-T6 P1 信封与分支成文（R-G22/R-G23/R-G24，P1，server+tui+workspace；本地已闭环）
+方案：新单元 `src/code888.server.relay.envelope.pas`（仅 uses `protocol.types` + `nextpas.core.json.builder`，禁回指 relay.link/daemon）：`MakeEnvelope(AOp,APayload,AId)` 构造器 + `op` 分类常量 + `NextId` 会话域分配说明；tap 复用既有 `RelayLinkEnqueueResponse`（非新建 `EnqueueResponse`，消歧在此）；scripted harness 走 `tests/server/test_http.lpr` 既有 `SetScriptedResponse` 范式（tap 用例缀 `EnvelopeTap`）；未知字段策略已冻结（hub §3.3 已落地：未知 op 拒 + 未知 FIELDS 透传保留；seq/cursor/幂等键已决不加字段，见 envelope 头注 FROZEN/DECIDED）；modal 按分支宽度 `docs/tui/CONTRACT.md` 成文（dialog 72 + picker/result 56）；allowlist 匹配键判决 + 用例锁死（用例名 `ExecAllowlistKeyLocked`，workspace permission 面目标执行前核对）。验收：构造器用例 + tap e2e（scripted）+ CONTRACT 分支表在位 + docs-check + 相关面绿。
 
 ## R3. 实施顺序、依赖与并发优化（按依赖×风险×收益，不简单罗列）
 
@@ -5364,7 +5364,7 @@ make docs-check
 - Wave 3（R-T2 落盘后，串行）：R-T4（server/sched 去重，需 R-T2 后的最终形态为基；同 `daemon.pas`/`link.pas`/`relay.pas` 写串行）。
 - Wave 4（R-T4 落盘后，两并行）：R-T5（sched-cap + bench/probes）‖ R-T6 + R-T7（R-T6 信封/成文 + R-T7 三仓小件；`sched.pas` vs `relay.pas` 互不交；未知字段策略待 hub 答复，未复则 R-T6 只交构造器+分类+modal+allowlist）。
 - 每波合入前跑本波 lane + docs-check；波末跑扩大验证（`test-server` 全量相关面）。总并发 ≤3，重型构建占 1 槽。
-- 显式不排入本章：scrollback 留存窗（单独立项 M）、QUIC 真门面（外部）、hub 审计 DB（外部）、计费表（拒）、`SchedDecide` 语义改（禁，只收敛子串）、modal code-改 72→56（PTY 代价，另刀）、检查点 FTS 索引（P2 立项，R-G29 登记）、会话 sqlite-FTS 二级索引（P2 立项，R-G30 登记）、信封 `seq/cursor/幂等键` 设计（待 hub Q1，R-G31 登记）。
+- 显式不排入本章：scrollback 留存窗（单独立项 M，见 ROADMAP §4 P2 backlog M-P2S）、QUIC 真门面（外部，解堵见 codeServer888 §13.1a③）、hub 审计 DB（外部，解堵见 §13.1a⑥）、计费表（拒）、`SchedDecide` 语义改（禁，只收敛子串）、modal code-改 72→56（PTY 代价，另刀）、检查点 FTS 索引（P2 backlog M-P2F1，R-G29 登记）、会话 sqlite-FTS 二级索引（P2 backlog M-P2F2，R-G30 登记）、信封 `seq/cursor/幂等键`（已决不加字段，见 envelope 头注；解堵仅当 hub v2 强制新 REQUIRED 字段）。
 
 ## R4. 最终验收流程（严格、可执行）
 
@@ -5375,7 +5375,7 @@ make docs-check
 5. `grep -rn "RelayLinkStart(" src/ --include=*.pas | grep -v "procedure RelayLinkStart" | grep -v REFERENCE` 零命中 + `grep -rn REFERENCE-ONLY src/code888.server.relay.link.pas` 在位（R-G9 旧名验收谓词为"除 `已退役` 历史注记外零命中"：`config.pas:328` + `stats.pas` 相关注释行为"已退役"历史说明，非 stale 引用）。
 6. 七数组下限断言（`grep -c`，只增不减；新增用例同步更新本文计数行；现行下限：http ≥89 注册=83 通过+6 跳过、agent ≥127、daemon ≥79、protocol ≥66、provider ≥214、session ≥157）：`test_http ≥89`、`test_agent ≥127`、`test_daemon ≥79`、`test_provider ≥214`、`test_session ≥157` + `Makefile` test-tui 目标数（30 执行 + layout 仅编译 + fork 仅编译经 pty，lane 共 32） + `bench-check` 族名（含 relay；旧 R0 "≥83/≥126/≥75 + 五族"为 R-T1 时点值，本句为准）。
 7. `git status --porcelain` 干净 + `git worktree list` 仅 main + 无残留分支；`ROADMAP §8` 本章登记行在位；`CHANGELOG` 快照 2026-10-09。
-8. 未决项清单清零或显式转下章（hub 五问答复状态、scrollback 立项号）。
+8. 未决项清单：无模糊未决；外部解堵条件见 codeServer888 §13.1a 开关表（缺席 Skip，置 env 即重入），P2 backlog 见 ROADMAP §4（M-P2F1/M-P2F2/M-P2S），信封已决见 envelope 头注。
 
 ## R5. 三轮审查记录（本版已修复，只留终版）+ 并发优化
 
@@ -5388,8 +5388,8 @@ make docs-check
 ## 附录 R-A 不确定项（标 `[未验证]`，不得当事实）
 
 - provider `212+3` vs `213+3`：docs 内 `212+3` 互一致，`213+3` 零命中；以执行时 `grep -c` + lane 实跑为准（R-G5 已收敛此口径）。
-- `check-idle-cpu` 阈值与新 loop 调度对准情况（需实跑，未跑）。
-- hub §3.3 五问答复状态（Q1/Q3/Q4 未复则 R-T6 只交构造器+分类+modal+allowlist）。
+- `check-idle-cpu` 阈值与新 loop 调度对准情况（需实跑，未跑；解堵：跑 `scripts/check_idle_cpu.py` 取数即闭环，不设新门）。
+- hub v2 新 REQUIRED 字段（未发生则无动作；发生时扩展不断 v1，见 envelope 头注解堵句）。
 
 
 > 当前目标：codeServer888 §13.1⑥ hub审计DB落盘 — 六环→四类映射落盘 + 90d留存验证查询可跑 + 写失败/背压/批处理策略冻结；实现归 codehub888，本仓交付指针完备 + 本地环完整可算。
