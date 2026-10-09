@@ -45,7 +45,7 @@ TEST_ALL := test-protocol test-session test-provider test-permission test-git te
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
-	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
+	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
 
@@ -196,6 +196,9 @@ test-tui: dirs check-core
 	timeout 600 $(BIN_DIR)/test_render
 	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_layout tests/tui/test_layout.lpr
 	timeout 600 $(BIN_DIR)/test_layout
+# R-T5 layout_rect_probe：compile-only（此处只编不跑，无新增执行）；
+# 消费者：tests/tui/pty/layout-rect-*.yaml（含 snapshots/ 逐字节比对）经 check-tui-pty 真跑，
+# 数值与 tests/tui/test_layout.lpr 预算装配 pin 同源（见探针头注）。
 	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/layout_rect_probe tests/tui/layout_rect_probe.lpr
 	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_link tests/tui/test_link.lpr
 	timeout 600 $(BIN_DIR)/test_link
@@ -397,18 +400,28 @@ bench-tui: dirs check-core
 		-o$(BIN_DIR)/bench_tui $(TUI_BENCH_DIR)/bench_tui.lpr
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_tui
 
+# R-G21 relay stats/audit 基准（M14-L5 T-F6：纯表直驱 + 共享注册表混合；
+# compile-plus-run 进门：只编 + 跑（退出码非零即红），shape-only 无阈值，
+# 不进 scripts/bench-check.sh THR 表（见该文件 R-G21 注记），零阈值改动）。
+RELAY_BENCH_DIR = $(ROOT)/benchmarks/relay
+bench-relay-bin: dirs check-core
+	timeout 600 $(FPC) $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) \
+		-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) \
+		-o$(BIN_DIR)/bench_relay_stats $(RELAY_BENCH_DIR)/bench_relay_stats.lpr
+
 # 性能回归门（0.1；先编译 bench；阈值见 scripts/bench-check.sh，依据 PERFORMANCE.md §4.1）
 # 门采样窗 300ms（B123：100ms 窗内 82ms 级调度毛刺即误报；300ms 稀释 3×，
 # 代价约 +40s；独立长跑仍可用 BENCH_MIN_MS=1000 覆盖——旋钮现已真实生效）。
 # BENCH_REPEAT：同窗重复跑取最优（默认 3；高负载机单轮毛刺即红，重复取最优
 # 降误报；仍挡持续性结构回归——真回归每轮都红）。
 BENCH_REPEAT ?= 3
-bench-check: bench-phase1 bench-tui bench-turn-bin bench-turn-real-bin bench-reactor-bin
+bench-check: bench-phase1 bench-tui bench-turn-bin bench-turn-real-bin bench-reactor-bin bench-relay-bin
 	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) sh scripts/bench-repeat.sh $(BIN_DIR)/bench_phase1
 	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) sh scripts/bench-repeat.sh $(BIN_DIR)/bench_tui
 	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) BENCH_FAST=1 sh scripts/bench-repeat.sh $(BIN_DIR)/bench_turn
 	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) BENCH_FAST=1 sh scripts/bench-repeat.sh $(BIN_DIR)/bench_turn_real
 	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) BENCH_FAST=1 sh scripts/bench-repeat.sh $(BIN_DIR)/bench_reactor
+	@$(BIN_DIR)/bench_relay_stats
 
 bench: bench-phase1 bench-tui
 
@@ -457,6 +470,8 @@ check-tui-pty: fork-picker-probe
 	sh scripts/run-pty-scenes.sh
 
 # FH-D2-① fork/cross 真驱动探针（shipped TuiSession 真键路；门测级证明行供 PTY contains 断言）
+# R-T5 fork_picker_probe：compile-only（本目标只编；执行经 check-tui-pty 由
+# tests/tui/pty/fork-picker-open.yaml + cross-diff-open.yaml 真跑，无新增执行）。
 fork-picker-probe: dirs check-core
 	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/fork_picker_probe tests/tui/fork_picker_probe.lpr
 

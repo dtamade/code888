@@ -1420,6 +1420,92 @@ begin
   CheckTrue(Pos('sched exec shed:', R) > 0, 'exec legacy face kept');
 end;
 
+procedure TestCapStateExhaustive;
+var
+  L: TSchedLimits;
+  Ram2G: Int64;
+
+  procedure CheckState(AChannel: TSchedChannel;
+    ARunningGlobal, AQueuedGlobal, ARunningChannel, AQueuedChannel: Integer;
+    ASamePathBusy: Boolean; AWant: TSchedCapState; AWantDecide: TSchedDecision;
+    const AName: string);
+  var
+    St: TSchedCapState;
+  begin
+    St := SchedCapState(L, AChannel, ARunningGlobal, AQueuedGlobal,
+      ARunningChannel, AQueuedChannel, ASamePathBusy);
+    CheckEqual(Ord(AWant), Ord(St), AName + ' state');
+    CheckEqual(Ord(AWantDecide), Ord(SchedDecide(L, AChannel, ARunningGlobal,
+      AQueuedGlobal, ARunningChannel, AQueuedChannel, ASamePathBusy)),
+      AName + ' decide');
+    { 拒因 = 前缀单源 + 帽态尾（派生接线不断）。 }
+    CheckTrue(SchedRejectReason(L, AChannel, ARunningGlobal, AQueuedGlobal,
+      ARunningChannel, AQueuedChannel, ASamePathBusy) =
+      SchedShedPrefix(AChannel) + ' ' + SchedCapStateTail(St, AChannel),
+      AName + ' reason derives');
+  end;
+
+  procedure CheckExec(AMaxRunning, AMaxQueued, ARunningExec,
+    AQueuedExec: Integer; AMemMb, ARamBytes: Int64;
+    AWant: TSchedExecCapState; AWantDecide: TSchedDecision;
+    const AName: string);
+  var
+    St: TSchedExecCapState;
+  begin
+    St := SchedExecCapState(AMaxRunning, AMaxQueued, ARunningExec,
+      AQueuedExec, AMemMb, ARamBytes);
+    CheckEqual(Ord(AWant), Ord(St), AName + ' estate');
+    CheckEqual(Ord(AWantDecide), Ord(SchedExecAdmit(AMaxRunning, AMaxQueued,
+      ARunningExec, AQueuedExec, AMemMb, ARamBytes)), AName + ' admit');
+  end;
+begin
+  { 计数钉死：增态必红（补映射 + 补断言）。 }
+  CheckEqual(8, Ord(High(TSchedCapState)) + 1, 'cap states are 8');
+  CheckEqual(5, Ord(High(TSchedExecCapState)) + 1, 'exec states are 5');
+  { 每态尾逐字（旧文面字节同；通道态带通道名）。 }
+  CheckTrue(SchedCapStateTail(scsRun, scFile) = 'sched limit reached', 'run tail');
+  CheckTrue(SchedCapStateTail(scsSamePathQueue, scFile) =
+    'sched queue full: same-path busy and global queue full', 'samepath queue tail');
+  CheckTrue(SchedCapStateTail(scsSamePathFull, scFile) =
+    'sched queue full: same-path busy and global queue full', 'samepath full tail');
+  CheckTrue(SchedCapStateTail(scsGlobalQueue, scFile) = 'sched limit reached', 'global queue tail');
+  CheckTrue(SchedCapStateTail(scsGlobalFull, scFile) =
+    'sched queue full: global running and queued at cap', 'global full tail');
+  CheckTrue(SchedCapStateTail(scsGlobalQueueChannelFull, scFile) =
+    'sched queue full: channel file running and queued at cap', 'corner tail');
+  CheckTrue(SchedCapStateTail(scsChannelQueue, scFile) = 'sched limit reached', 'channel queue tail');
+  CheckTrue(SchedCapStateTail(scsChannelFull, scFile) =
+    'sched queue full: channel file running and queued at cap', 'channel full tail');
+  { 八态全覆盖（默认帽：全局 16/144，文件 8/32）+ 裁决 + 派生接线。 }
+  L := DefaultSchedLimits;
+  CheckState(scFile, 0, 0, 0, 0, False, scsRun, sdRun, 'idle');
+  CheckState(scFile, 0, 0, 0, 0, True, scsSamePathQueue, sdQueue, 'samepath');
+  CheckState(scFile, 0, 144, 0, 0, True, scsSamePathFull, sdReject, 'samepath full');
+  CheckState(scFile, 16, 0, 0, 0, False, scsGlobalQueue, sdQueue, 'global queue');
+  CheckState(scFile, 16, 144, 0, 0, False, scsGlobalFull, sdReject, 'global full');
+  CheckState(scFile, 16, 0, 8, 32, False, scsGlobalQueueChannelFull, sdQueue, 'corner');
+  CheckState(scFile, 0, 0, 8, 0, False, scsChannelQueue, sdQueue, 'channel queue');
+  CheckState(scFile, 0, 0, 8, 32, False, scsChannelFull, sdReject, 'channel full');
+  { 回落角旧文面字节同（全局排队有位 + 通道双满 → 通道尾，非 limit）。 }
+  CheckTrue(Pos('sched queue full: channel file running and queued at cap',
+    SchedRejectReason(L, scFile, 16, 0, 8, 32, False)) > 0, 'corner face kept');
+  { exec 五态（2G RAM 预算 1228MB，512M 帽：空载放行 / 2 在跑超预算）。 }
+  Ram2G := Int64(2) * 1024 * 1024 * 1024;
+  CheckExec(4, 16, 0, 0, 512, Ram2G, secsRun, sdRun, 'exec run');
+  CheckExec(4, 16, 2, 0, 512, Ram2G, secsOverBudgetQueue, sdQueue, 'exec over queue');
+  CheckExec(4, 16, 2, 16, 512, Ram2G, secsOverBudgetReject, sdReject, 'exec over full');
+  CheckExec(4, 16, 4, 0, 0, Ram2G, secsCountQueue, sdQueue, 'exec count queue');
+  CheckExec(4, 16, 4, 16, 0, Ram2G, secsCountReject, sdReject, 'exec count full');
+  { exec 拒因面逐字（放行空串 / 快照面 / 满尾 / 到帽尾）。 }
+  CheckTrue(SchedExecAdmitReason(4, 16, 0, 0, 512, Ram2G) = '', 'exec run silent');
+  CheckTrue(Pos('sched exec shed:', SchedExecAdmitReason(4, 16, 2, 0, 512, Ram2G)) > 0,
+    'exec over face');
+  CheckTrue(Pos('sched queue full: channel exec running and queued at cap',
+    SchedExecAdmitReason(4, 16, 4, 16, 0, Ram2G)) > 0, 'exec count full face');
+  CheckTrue(Pos('sched limit reached: channel exec at cap',
+    SchedExecAdmitReason(4, 16, 4, 0, 0, Ram2G)) > 0, 'exec count queue face');
+end;
+
 procedure TestGateSwitchIsolation;
 var
   G1, G2: TSchedGate;
@@ -1588,6 +1674,7 @@ begin
   T.Test('live caps follow gate (D2-T6)', @TestLiveCapsFollowGate);
   T.Test('last wait mirrors enter (D2-T6)', @TestLastWaitMirrorsEnter);
   T.Test('refusal prefix stable (D2-T7)', @TestRefusalPrefixStable);
+  T.Test('cap state exhaustive (R-G19/R-G20)', @TestCapStateExhaustive);
   T.Test('gate switch isolation (D2-T8)', @TestGateSwitchIsolation);
   T.Test('double leave counted (D2-T8)', @TestDoubleLeaveCounted);
   T.Test('no path zero lock (D2-T8)', @TestNoPathZeroLock);

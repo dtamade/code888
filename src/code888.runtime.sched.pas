@@ -135,11 +135,31 @@ function SchedDecide(const ALimits: TSchedLimits; AChannel: TSchedChannel;
   ARunningGlobal, AQueuedGlobal, ARunningChannel, AQueuedChannel: Integer;
   ASamePathBusy: Boolean): TSchedDecision;
 
-{ 拒绝原因具名（调用方落 tool_result/error，不静默丢） }
+{ 拒绝原因具名（调用方落 tool_result/error，不静默丢；
+  R-G19：纯派生自 SchedCapState，本函数无阈值比较） }
 function SchedRejectReason(const ALimits: TSchedLimits;
   AChannel: TSchedChannel; ARunningGlobal, AQueuedGlobal,
   ARunningChannel, AQueuedChannel: Integer;
   ASamePathBusy: Boolean): string;
+
+{ R-G19 帽状态单源枚举（SchedDecide 与 SchedRejectReason 共用）：
+  阈值比较只在 SchedCapState 做一次，两调用方只 switch 本枚举，不再重比；
+  判定序沿旧 SchedDecide（同路径 > 全局 > 通道），拒因尾逐字沿旧文面
+  （`sched queue full…/sched limit reached…`，旧 substring 断言保持绿）。
+  scsGlobalQueueChannelFull 为旧 else 回落角：全局运行到帽但队列有位时
+  旧 Reason 落到通道检查、通道双满即通道尾——该角由独立态保留，零语义差。 }
+type
+  TSchedCapState = (scsRun, scsSamePathQueue, scsSamePathFull, scsGlobalQueue,
+    scsGlobalFull, scsGlobalQueueChannelFull, scsChannelQueue, scsChannelFull);
+
+{ R-G19：帽状态单源判定（本单元阈值比较唯一位；纯函数）。 }
+function SchedCapState(const ALimits: TSchedLimits; AChannel: TSchedChannel;
+  ARunningGlobal, AQueuedGlobal, ARunningChannel, AQueuedChannel: Integer;
+  ASamePathBusy: Boolean): TSchedCapState;
+
+{ R-G19：帽状态拒因尾（逐字旧文面；调用方只拼前缀 + 本尾）。 }
+function SchedCapStateTail(AState: TSchedCapState;
+  AChannel: TSchedChannel): string;
 
 const
   { L6 T4（M4）：exec 内存乘法预算占比——并发 exec 配置内存之和
@@ -163,9 +183,21 @@ function SchedExecAdmit(AMaxRunning, AMaxQueued, ARunningExec,
 
 { L6 T4：准入拒绝具名（调用方落 tool_result/error；放行为空串）。
   E-series T-E1：拒因携带快照（前缀 `sched exec shed:` 稳定，
-  后追加 `running=X queued=Y ram=ZMB budget=WMB`）。 }
+  后追加 `running=X queued=Y ram=ZMB budget=WMB`）。
+  R-G20：纯派生自 SchedExecCapState，本函数无阈值比较。 }
 function SchedExecAdmitReason(AMaxRunning, AMaxQueued, ARunningExec,
   AQueuedExec: Integer; AMemMb, ARamBytes: Int64): string;
+
+{ R-G20 exec 帽状态单源枚举（SchedExecAdmit 与 SchedExecAdmitReason 共用）：
+  超预算/计数帽比较只在 SchedExecCapState 做一次，两调用方只 switch 本枚举；
+  拒因面逐字沿旧文面（`sched exec shed:` 快照 / queue full / limit reached）。 }
+type
+  TSchedExecCapState = (secsRun, secsOverBudgetQueue, secsOverBudgetReject,
+    secsCountQueue, secsCountReject);
+
+{ R-G20：exec 帽状态单源判定（纯函数；除法形无溢出经 SchedExecOverBudget 叶）。 }
+function SchedExecCapState(AMaxRunning, AMaxQueued, ARunningExec,
+  AQueuedExec: Integer; AMemMb, ARamBytes: Int64): TSchedExecCapState;
 
 { E-series T-E1：有效内存 MB 单源（0=未配→512 缺省；界内原样；
   界外原样透传由 ToolExec pre-spawn 拒，不在此钳制）。
@@ -445,54 +477,88 @@ begin
   Result := SchedChannelOf(ASpec.Name, ASpec.Class_, ASpec.SideEffect);
 end;
 
-function SchedQueueOrReject(AQueued, AMaxQueued: Integer): TSchedDecision;
-begin
-  if AQueued < AMaxQueued then
-    Exit(sdQueue);
-  Result := sdReject;
-end;
-
-function SchedDecide(const ALimits: TSchedLimits; AChannel: TSchedChannel;
+{ R-G19：帽状态单源判定（阈值比较唯一位；判定序沿旧 SchedDecide：
+  同路径忙 → 全局运行到帽 → 通道运行到帽 → 放行；队列满即满态）。 }
+function SchedCapState(const ALimits: TSchedLimits; AChannel: TSchedChannel;
   ARunningGlobal, AQueuedGlobal, ARunningChannel, AQueuedChannel: Integer;
-  ASamePathBusy: Boolean): TSchedDecision;
+  ASamePathBusy: Boolean): TSchedCapState;
 var
   Caps: TSchedChannelCaps;
 begin
   { 同路径忙：不等运行槽，只争排队位（全局队列位，防单路径饿死全局） }
   if ASamePathBusy then
-    Exit(SchedQueueOrReject(AQueuedGlobal, ALimits.GlobalMaxQueued));
+  begin
+    if AQueuedGlobal >= ALimits.GlobalMaxQueued then
+      Exit(scsSamePathFull);
+    Exit(scsSamePathQueue);
+  end;
   if ARunningGlobal >= ALimits.GlobalMaxRunning then
-    Exit(SchedQueueOrReject(AQueuedGlobal, ALimits.GlobalMaxQueued));
+  begin
+    if AQueuedGlobal >= ALimits.GlobalMaxQueued then
+      Exit(scsGlobalFull);
+    Caps := SchedChannelCapsOf(ALimits, AChannel);
+    if (ARunningChannel >= Caps.MaxRunning) and
+      (AQueuedChannel >= Caps.MaxQueued) then
+      Exit(scsGlobalQueueChannelFull);
+    Exit(scsGlobalQueue);
+  end;
   Caps := SchedChannelCapsOf(ALimits, AChannel);
   if ARunningChannel >= Caps.MaxRunning then
-    Exit(SchedQueueOrReject(AQueuedChannel, Caps.MaxQueued));
-  Result := sdRun;
+  begin
+    if AQueuedChannel >= Caps.MaxQueued then
+      Exit(scsChannelFull);
+    Exit(scsChannelQueue);
+  end;
+  Result := scsRun;
+end;
+
+{ R-G19：帽状态拒因尾（逐字旧文面；旧 substring 断言保持绿）。 }
+function SchedCapStateTail(AState: TSchedCapState;
+  AChannel: TSchedChannel): string;
+begin
+  case AState of
+    scsSamePathQueue, scsSamePathFull:
+      Result := 'sched queue full: same-path busy and global queue full';
+    scsGlobalFull:
+      Result := 'sched queue full: global running and queued at cap';
+    scsGlobalQueueChannelFull, scsChannelFull:
+      Result := 'sched queue full: channel ' + SchedChannelToStr(AChannel) +
+        ' running and queued at cap';
+    scsRun, scsGlobalQueue, scsChannelQueue:
+      Result := 'sched limit reached';
+  else
+    Result := 'sched limit reached';
+  end;
+end;
+
+function SchedDecide(const ALimits: TSchedLimits; AChannel: TSchedChannel;
+  ARunningGlobal, AQueuedGlobal, ARunningChannel, AQueuedChannel: Integer;
+  ASamePathBusy: Boolean): TSchedDecision;
+begin
+  { R-G19：纯派生，不再重比阈值（排队/拒绝由帽态直定）。 }
+  case SchedCapState(ALimits, AChannel, ARunningGlobal, AQueuedGlobal,
+    ARunningChannel, AQueuedChannel, ASamePathBusy) of
+    scsRun:
+      Result := sdRun;
+    scsSamePathQueue, scsGlobalQueue, scsGlobalQueueChannelFull,
+    scsChannelQueue:
+      Result := sdQueue;
+    scsSamePathFull, scsGlobalFull, scsChannelFull:
+      Result := sdReject;
+  else
+    Result := sdReject;
+  end;
 end;
 
 function SchedRejectReason(const ALimits: TSchedLimits;
   AChannel: TSchedChannel; ARunningGlobal, AQueuedGlobal,
   ARunningChannel, AQueuedChannel: Integer;
   ASamePathBusy: Boolean): string;
-var
-  Caps: TSchedChannelCaps;
-  Tail: string;
 begin
-  if ASamePathBusy then
-    Tail := 'sched queue full: same-path busy and global queue full'
-  else if (ARunningGlobal >= ALimits.GlobalMaxRunning) and
-    (AQueuedGlobal >= ALimits.GlobalMaxQueued) then
-    Tail := 'sched queue full: global running and queued at cap'
-  else
-  begin
-    Caps := SchedChannelCapsOf(ALimits, AChannel);
-    if (ARunningChannel >= Caps.MaxRunning) and
-      (AQueuedChannel >= Caps.MaxQueued) then
-      Tail := 'sched queue full: channel ' + SchedChannelToStr(AChannel) +
-        ' running and queued at cap'
-    else
-      Tail := 'sched limit reached';
-  end;
-  Result := SchedShedPrefix(AChannel) + ' ' + Tail;
+  { R-G19：纯派生（前缀单源 + 帽态尾，无阈值重比）。 }
+  Result := SchedShedPrefix(AChannel) + ' ' + SchedCapStateTail(
+    SchedCapState(ALimits, AChannel, ARunningGlobal, AQueuedGlobal,
+      ARunningChannel, AQueuedChannel, ASamePathBusy), AChannel);
 end;
 
 function SchedChannelToStr(AChannel: TSchedChannel): string;
@@ -547,8 +613,9 @@ begin
     Result := AWaitMs;
 end;
 
-{ L6 T4：超预算纯判定（SchedExecAdmit/Reason 共用；除法形无溢出；
-  独立自由函数，SchedExecAdmit/Reason 只调它，不经过门实例）。 }
+{ L6 T4：超预算纯判定（R-G20 叶：只被 SchedExecCapState 调，
+  SchedExecAdmit/Reason 经帽态派生，不直调；除法形无溢出；
+  独立自由函数，不经过门实例）。 }
 function SchedExecOverBudget(ARunningExec: Integer; AMemMb,
   ARamBytes: Int64): Boolean;
 var
@@ -564,19 +631,42 @@ begin
   Result := ProcessContainerMemLimitBytes;
 end;
 
+{ R-G20：exec 帽状态单源判定（阈值比较唯一位；超预算优先，
+  预算内/未配帽/未知 RAM 守旧计数帽；队列满即满态）。 }
+function SchedExecCapState(AMaxRunning, AMaxQueued, ARunningExec,
+  AQueuedExec: Integer; AMemMb, ARamBytes: Int64): TSchedExecCapState;
+begin
+  if (AMemMb > 0) and (ARamBytes > 0) and
+    SchedExecOverBudget(ARunningExec, AMemMb, ARamBytes) then
+  begin
+    if AQueuedExec >= AMaxQueued then
+      Exit(secsOverBudgetReject);
+    Exit(secsOverBudgetQueue);
+  end;
+  { 预算内仍守计数帽（D37 4/16 为硬顶，预算宽松时不放飞）；
+    未配帽/未知 RAM 守旧计数帽（D37 冻结延续）。 }
+  if ARunningExec < AMaxRunning then
+    Exit(secsRun);
+  if AQueuedExec >= AMaxQueued then
+    Exit(secsCountReject);
+  Result := secsCountQueue;
+end;
+
 function SchedExecAdmit(AMaxRunning, AMaxQueued, ARunningExec,
   AQueuedExec: Integer; AMemMb, ARamBytes: Int64): TSchedDecision;
 begin
-  if (AMemMb > 0) and (ARamBytes > 0) then
-  begin
-    if SchedExecOverBudget(ARunningExec, AMemMb, ARamBytes) then
-      Exit(SchedQueueOrReject(AQueuedExec, AMaxQueued));
-    { 预算内仍守计数帽（D37 4/16 为硬顶，预算宽松时不放飞）。 }
+  { R-G20：纯派生，不再重比阈值（排队/拒绝由帽态直定）。 }
+  case SchedExecCapState(AMaxRunning, AMaxQueued, ARunningExec,
+    AQueuedExec, AMemMb, ARamBytes) of
+    secsRun:
+      Result := sdRun;
+    secsOverBudgetQueue, secsCountQueue:
+      Result := sdQueue;
+    secsOverBudgetReject, secsCountReject:
+      Result := sdReject;
+  else
+    Result := sdReject;
   end;
-  { 未配帽/未知 RAM → 守旧计数帽（D37 冻结延续）。 }
-  if ARunningExec < AMaxRunning then
-    Exit(sdRun);
-  Result := SchedQueueOrReject(AQueuedExec, AMaxQueued);
 end;
 
 function SchedExecAdmitReason(AMaxRunning, AMaxQueued, ARunningExec,
@@ -584,28 +674,35 @@ function SchedExecAdmitReason(AMaxRunning, AMaxQueued, ARunningExec,
 var
   BudgetMb: Int64;
 begin
-  if SchedExecAdmit(AMaxRunning, AMaxQueued, ARunningExec,
-    AQueuedExec, AMemMb, ARamBytes) = sdRun then
-    Exit('');
-  if (AMemMb > 0) and (ARamBytes > 0) and
-    SchedExecOverBudget(ARunningExec, AMemMb, ARamBytes) then
-  begin
-    { E-series T-E1：快照自解释（前缀稳定，前缀后追加 running/queued/ram/budget）。
-      D2-T7：统一前缀在前，旧 `sched exec shed:` 文面保留在后。 }
-    BudgetMb := (ARamBytes div 1048576) * kSchedExecRamBudgetPct div 100;
-    Exit(SchedShedPrefix(scExec) +
-      ' sched exec shed: (running+1)x' + IntToStr(AMemMb) +
-      'MB exceeds RAMx60% (ram=' +
-      IntToStr(ARamBytes div 1048576) + 'MB)' +
-      ' running=' + IntToStr(ARunningExec) +
-      ' queued=' + IntToStr(AQueuedExec) +
-      ' ram=' + IntToStr(ARamBytes div 1048576) + 'MB' +
-      ' budget=' + IntToStr(BudgetMb) + 'MB');
+  { R-G20：纯派生（放行空串；超预算快照面 / 队列满尾 / 到帽尾逐字旧文面）。 }
+  case SchedExecCapState(AMaxRunning, AMaxQueued, ARunningExec,
+    AQueuedExec, AMemMb, ARamBytes) of
+    secsRun:
+      Result := '';
+    secsOverBudgetQueue, secsOverBudgetReject:
+    begin
+      { E-series T-E1：快照自解释（前缀稳定，前缀后追加 running/queued/ram/budget）。
+        D2-T7：统一前缀在前，旧 `sched exec shed:` 文面保留在后。 }
+      BudgetMb := (ARamBytes div 1048576) * kSchedExecRamBudgetPct div 100;
+      Result := SchedShedPrefix(scExec) +
+        ' sched exec shed: (running+1)x' + IntToStr(AMemMb) +
+        'MB exceeds RAMx60% (ram=' +
+        IntToStr(ARamBytes div 1048576) + 'MB)' +
+        ' running=' + IntToStr(ARunningExec) +
+        ' queued=' + IntToStr(AQueuedExec) +
+        ' ram=' + IntToStr(ARamBytes div 1048576) + 'MB' +
+        ' budget=' + IntToStr(BudgetMb) + 'MB';
+    end;
+    secsCountReject:
+      Result := SchedShedPrefix(scExec) +
+        ' sched queue full: channel exec running and queued at cap';
+    secsCountQueue:
+      Result := SchedShedPrefix(scExec) +
+        ' sched limit reached: channel exec at cap';
+  else
+    Result := SchedShedPrefix(scExec) +
+      ' sched limit reached: channel exec at cap';
   end;
-  if AQueuedExec >= AMaxQueued then
-    Exit(SchedShedPrefix(scExec) +
-      ' sched queue full: channel exec running and queued at cap');
-  Result := SchedShedPrefix(scExec) + ' sched limit reached: channel exec at cap';
 end;
 
 { E-series T-E1：有效内存 MB 单源（委托 config 纯面；OOR 透传原值）。 }

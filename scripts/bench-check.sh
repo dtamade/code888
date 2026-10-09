@@ -168,6 +168,9 @@ turn.AsyncPending.snapshot:300
 # 有效 FAIL 门 1000µs（=2500×0.40，≈基线×2），挡 ≥2× 级结构性回归）。
 turn.Retry.always-fail:2500
 reactor.Pool.peak-workers:250
+# R-G21 relay 家族（bench_relay_stats）：compile-plus-run 进门（Makefile bench-check
+# 直接跑二进制，退出码非零即红）；输出为 shape-only 非 iters 口径，故意无阈值，
+# 本表不新增条目（no-threshold 即放行），零阈值改动。
 "
 fail=0
 matched=0
