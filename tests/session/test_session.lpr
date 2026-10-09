@@ -4478,6 +4478,37 @@ begin
   CheckEqual('key2=x', Out, 'bare key stem kept');
 end;
 
+{ 4 键形补齐：private_key（含 JSON 转义形）/x-api-key/secret_key/access_key 脱敏；
+  key2 裸键与 secretary 含子串词仍不误杀（整词精确匹配语义） }
+procedure TestExportSanitizeSecretKeyShapes;
+var
+  Out: string;
+  N: Integer;
+  Doc: IJsonDocument;
+begin
+  Out := SanitizeText('{"private_key": "abc123"}', N);
+  CheckTrue(Pos('abc123', Out) = 0, 'private_key gone');
+  CheckTrue(Pos('[redacted]', Out) > 0, 'private_key marker');
+  CheckTrue(TryJsonParse(Out, Doc), 'private_key still valid JSON');
+  Out := SanitizeText('{\"private_key\": \"sk-esc-1\"}', N);
+  CheckTrue(Pos('sk-esc-1', Out) = 0, 'escaped private_key gone');
+  CheckTrue(Pos('[redacted]', Out) > 0, 'escaped marker');
+  Out := SanitizeText('x-api-key: sk-live-xyz', N);
+  CheckTrue(Pos('sk-live-xyz', Out) = 0, 'x-api-key gone');
+  CheckTrue(Pos('[redacted]', Out) > 0, 'x-api-key marker');
+  Out := SanitizeText('{"secret_key": "shh-1"}', N);
+  CheckTrue(Pos('shh-1', Out) = 0, 'secret_key gone');
+  CheckTrue(Pos('[redacted]', Out) > 0, 'secret_key marker');
+  Out := SanitizeText('{"access_key": "ak-1"}', N);
+  CheckTrue(Pos('ak-1', Out) = 0, 'access_key gone');
+  CheckTrue(Pos('[redacted]', Out) > 0, 'access_key marker');
+  Out := SanitizeText('key2=x', N);
+  CheckEqual('key2=x', Out, 'bare key stem kept');
+  Out := SanitizeText('secretary: hi', N);
+  CheckEqual('secretary: hi', Out, 'substring kept');
+  CheckEqual(Int64(0), Int64(N), 'clean count zero');
+end;
+
 procedure K18MakeSecretSession(const AHome, AId: string);
 var
   S: TSession;
@@ -6021,6 +6052,7 @@ begin
   T.Test('export sanitize bearer+pkey (k18)', @TestExportSanitizeBearerPkey);
   T.Test('export sanitize clean identical (k18)', @TestExportSanitizeClean);
   T.Test('export sanitize versioned keys (k18)', @TestExportSanitizeVersionedKeys);
+  T.Test('export sanitize secret key shapes (k18)', @TestExportSanitizeSecretKeyShapes);
   T.Test('export sanitized roundtrip (k18)', @TestExportSanitizedRoundtrip);
   T.Test('export raw keeps (k18)', @TestExportRawKeeps);
   T.Test('export missing fail-closed (k18)', @TestExportMissing);

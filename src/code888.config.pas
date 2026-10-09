@@ -86,7 +86,7 @@ type
     function GetBool(const AKey: string; ADefault: Boolean = False): Boolean;
     function GetFloat(const AKey: string; ADefault: Double = 0.0): Double;
     function GetStrArray(const AKey: string): TStringArray;
-    { 通用 JSON 出口 }
+    { 通用 JSON 出口（原文含密钥，与配置文件同密级；调用方禁落盘/日志，展示面走 ConfigRedactValue/Validate 脱敏后缀） }
     function ToJson: string;
     { 启动热重载监听；文件变化且重载成功 → 回调 }
     procedure Watch(const AOnChange: TConfigChangeEvent);
@@ -819,6 +819,7 @@ begin
   Result := FCfg.GetStringArray(AKey);
 end;
 
+{ 原文含密钥（与配置文件同密级），调用方禁落盘/日志，展示面走 ConfigRedactValue/Validate 脱敏后缀。 }
 function TConfig.ToJson: string;
 begin
   Result := FCfg.ToJson;

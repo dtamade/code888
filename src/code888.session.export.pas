@@ -233,6 +233,7 @@ begin
   Result := S;
 end;
 
+{ 整词精确匹配，`my_secret_key` 等复合词仍不命中是已知局限。 }
 function IsSecretKey(const W: string): Boolean;
 var
   S: string;
@@ -243,6 +244,9 @@ begin
     (S = 'access_token') or (S = 'accesstoken') or
     (S = 'refresh_token') or (S = 'refreshtoken') or
     (S = 'client_secret') or (S = 'clientsecret') or
+    (S = 'private_key') or (S = 'privatekey') or
+    (S = 'secret_key') or (S = 'secretkey') or
+    (S = 'access_key') or (S = 'accesskey') or (S = 'x-api-key') or
     (S = 'secret') or (S = 'token') or
     (S = 'password') or (S = 'passwd') or (S = 'pwd');
 end;
