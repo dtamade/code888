@@ -313,6 +313,7 @@ function GetState: SessionSnapshot;
   `SchedChannelOf` 启发（名例外 + `SideEffect` 主判 + class 回落）；
   写类与读类同文件通道互斥面（同路径串行由 `ASamePathBusy` 门控），
   权限裁决仍只认 permission（D6 不变）。
+- **通道名冻结**（`SchedChannelToStr` 七通道逐字 `agent/file/exec/net/media/meta/turn` + 越界 `unknown`；`SchedChannelCapsOf` 未知落 file 帽；门测 `TestChannelToStrFrozen` 互指钉住）。
 - **`Capabilities.Parallel`** 保持为通道准入的输入信号之一，不单独决策全局并发。
 - **线程纪律**：agent 数只定队列深度，不定线程数；
   每个 agent 配一个 OS 线程为拒绝模型（50 即 50 线程起步）。

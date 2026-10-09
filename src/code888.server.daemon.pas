@@ -81,7 +81,7 @@ procedure AgentHandlerDaemon(const AMsg: TJsonRpcMessage;
 { 常驻循环：TcpListen → Accept → ServeAgentConnection → 关连接。
   AAddr 如 '127.0.0.1'；APort=0 由系统分配。阻塞直到监听失败或
   code888/control/shutdown（优雅关停：停止 Accept，存量连接自然结束）。
-  P0-2 出站移交：daemon 只接回环、不拨号（出站主体归 codelink）；
+  P0-2 出站移交：daemon 只入站、不拨号（出站主体归 codelink）；
   ATenant 仅段统计租户注入（facade 注入；CLI 经 exit-3 门恒传 ''），
   不做准入，缺席即本地聚合键 ''。 }
 procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
@@ -1066,8 +1066,8 @@ var
 
 function TurnWaitMu: INativeMutex;
 begin
-  if GTurnWaitMu = nil then
-    GTurnWaitMu := Mutex;
+  { eager 初始化（见本单元 initialization 段，沿 sched.pas/flock.pas 模式）：
+    mutex 进程生命期，此处无懒分支，零竞态。 }
   Result := GTurnWaitMu;
 end;
 
@@ -3262,5 +3262,14 @@ begin
   GDaemonStatTenant := RelayNormalizeTenant(ATenant);
   ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
 end;
+
+initialization
+  { TurnWaitMu eager 初始化（沿 sched.pas/flock.pas 模式）：mutex 进程生命期；
+    原锁外 nil 检查懒分支在并发首触下可双建而泄漏其一，此处无懒分支故零竞态；
+    锁序/调用点不动。 }
+  GTurnWaitMu := Mutex;
+
+finalization
+  GTurnWaitMu := nil;
 
 end.
