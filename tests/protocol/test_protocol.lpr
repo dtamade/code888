@@ -1280,6 +1280,27 @@ begin
   CheckTrue(Approved, 'now approved');
 end;
 
+{ T1：精确键 Put 4096 有界；满表新键 fail-closed（False），既有键更新仍 True。
+  与 PutAlways/kApprovalMaxEntries 同值同语义。 }
+procedure TestApprovalStorePutBounded4096;
+var
+  Store: TApprovalStore;
+  Approved: Boolean;
+  I: Integer;
+begin
+  Store := EmptyApprovalStore;
+  for I := 1 to 4096 do
+    CheckTrue(ApprovalStorePut(Store, 'bnd:' + IntToStr(I), True), 'fill ok');
+  CheckEqual(4096, Length(Store.Entries), 'full at 4096');
+  CheckFalse(ApprovalStorePut(Store, 'bnd:new-key', True), 'shed new key when full');
+  CheckEqual(4096, Length(Store.Entries), 'no growth when full');
+  CheckFalse(ApprovalStoreHas(Store, 'bnd:new-key', Approved), 'shed key absent');
+  CheckTrue(ApprovalStorePut(Store, 'bnd:1', False), 'update existing when full');
+  CheckEqual(4096, Length(Store.Entries), 'update keeps size');
+  CheckTrue(ApprovalStoreHas(Store, 'bnd:1', Approved), 'existing found');
+  CheckFalse(Approved, 'updated value visible');
+end;
+
 procedure TestApprovalKey;
 var
   K: string;
@@ -1442,6 +1463,7 @@ begin
   T.Test('S10 approval store empty', @TestApprovalStoreEmpty);
   T.Test('S10 approval store put and has', @TestApprovalStorePutHas);
   T.Test('S10 approval store overwrite', @TestApprovalStoreOverwrite);
+  T.Test('S10 approval store put bounded 4096', @TestApprovalStorePutBounded4096);
   T.Test('S10 approval key', @TestApprovalKey);
   T.Test('P9 tool-result error round-trip', @TestToolResultErrorRoundTrip);
   T.Test('K68 think duration codec', @TestThinkDurationCodec);

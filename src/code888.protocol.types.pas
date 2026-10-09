@@ -423,6 +423,10 @@ begin
       Store.Entries[I].Approved := AApproved;
       Exit(True);
     end;
+  { 4096 有界 fail-closed：与 ApprovalStorePutAlways 同值同语义（沿 server
+    审批注册表满表 shed 哲学）；既有键更新在上已返回，此处仅新键受限。 }
+  if Length(Store.Entries) >= 4096 then
+    Exit(False);
   N := Length(Store.Entries);
   SetLength(Store.Entries, N + 1);
   Store.Entries[N].Key := AKey;
