@@ -92,14 +92,15 @@ runtime/session Event ──wrap──► ServerEvent ──► LSP Notification
 | daemon | `RunAgentDaemon` / `RunAgentDaemonUds` | TCP 或 UDS 监听循环；`cli ccServerDaemon` 路径 |
 
 ```pascal
+{ W2/P0-2: 尾参 ATenant 为段统计租户注入（不做准入；CLI 恒传 ''），缺席即本地聚合键 '' }
 function RunLspStdioServer(const ACfg: TConfig = nil;
   const AToolsEnabled: Boolean = False): Integer;
 procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
   const AAuthToken: string = ''; const ACfg: TConfig = nil;
-  const AToolsEnabled: Boolean = False);
+  const AToolsEnabled: Boolean = False; const ATenant: string = '');
 procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
   const AAuthToken: string = ''; const ACfg: TConfig = nil;
-  const AToolsEnabled: Boolean = False);
+  const AToolsEnabled: Boolean = False; const ATenant: string = '');
 ```
 
 生命周期：启动 → 握手（`initialize` / `initialized`）→ 请求循环 → 关闭（`shutdown` / `exit`）。

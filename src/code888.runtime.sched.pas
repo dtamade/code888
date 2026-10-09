@@ -411,6 +411,8 @@ end;
 function SchedChannelCapsOf(const ALimits: TSchedLimits;
   AChannel: TSchedChannel): TSchedChannelCaps;
 begin
+  { K补刀：同 SchedChannelToStr，else fail-closed 落 file 帽（与
+    ToolLaneToChannel 未知 lane 落 scFile 同形，未知通道不放飞）。 }
   case AChannel of
     scAgent: Result := ALimits.AgentCaps;
     scFile: Result := ALimits.FileCaps;
@@ -419,6 +421,8 @@ begin
     scMedia: Result := ALimits.MediaCaps;
     scMeta: Result := ALimits.MetaCaps;
     scTurn: Result := ALimits.TurnCaps;
+  else
+    Result := ALimits.FileCaps;
   end;
 end;
 
@@ -563,6 +567,9 @@ end;
 
 function SchedChannelToStr(AChannel: TSchedChannel): string;
 begin
+  { K补刀：穷举 7 通道 + else fail-closed。FPC 对无 else 的 case 不告警，
+    未来加通道时落空分支返回未定义串并上传染 shed 前缀与载荷，
+    故 else 显式回 'unknown' 而非空串（下游子串断言可定位）。 }
   case AChannel of
     scAgent: Result := 'agent';
     scFile: Result := 'file';
@@ -571,6 +578,8 @@ begin
     scMedia: Result := 'media';
     scMeta: Result := 'meta';
     scTurn: Result := 'turn';
+  else
+    Result := 'unknown';
   end;
 end;
 

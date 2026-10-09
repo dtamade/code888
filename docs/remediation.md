@@ -5292,7 +5292,7 @@ make docs-check
 
 ## R0. 基线事实（2026-10-09 只读取证，五路并发；不确定标 `[未验证]`）
 
-- 基线 main @`c85a4d2`（P0-2 出站移交合入），工作区干净，分支/worktree 零残留。实测计数（只读证据）：`test_http` 83、`test_agent` 126、`test_daemon` 75、`test_provider` 214、`test_session` 157（均为 `T.Test(` 注册数）；`test-tui` 40 个二进制目标（含 `layout_rect_probe` 与 `fork_picker_probe` 两个仅编译）；`bench-check` 跑 `phase1/tui/turn/turn_real/reactor`（`Makefile:406`），`bench_relay_stats` 编译过不进门。
+- 基线 main @`c85a4d2`（P0-2 出站移交合入），工作区干净，分支/worktree 零残留。实测计数（只读证据，R-T1 时点值；Wave 执行后现行以 ROADMAP §8 Wave 行为准：agent 127/daemon 79/protocol 66/http 89 注册=83 通过+6 跳过）：`test_http` 83、`test_agent` 126、`test_daemon` 75、`test_provider` 214、`test_session` 157（均为 `T.Test(` 注册数）；`test-tui` 30 执行 + `layout_rect_probe` 仅编译（另 `fork_picker_probe` 仅编译经 check-tui-pty 由双 yaml 真跑，lane 共 32；旧 R0 "40 个二进制目标"为粗数，本句为准）；`bench-check` 跑 `phase1/tui/turn/turn_real/reactor`（目标名 `bench-relay-bin`，旧 "Makefile:406" 为时点行号，不钉行号），`bench_relay_stats` 编译过不进门（R-T5 后已进门，见 R-G20）。
 - P0-2 落点（`c85a4d2` 8 文件）：CLI 见出站即 `exit 3`；daemon 双入口保签名、保 `GDaemonStatTenant`、删 link 装配与启停；`relay.link/dial` 留仓参照（头注记，零逻辑改）；`daemon never dials` 门在位；传输门 + R-T5 同退役；r3 计划 codelink 节 + 7 接缝成文。
 - P0-1 落点（`751e805`）：`code888/hello` 免鉴权 + `kServerProtocolVersion=1`/`kServerMethodCount=27` 单源 + codeServer888.md §14 + `test_loopback_freeze` 10 件进 lane。
 - 三仓对照结论（证据行见各任务）：hello 采 grok-build 金丝雀钉形 + opencode ACP 版本能力形（借形不借线）；出站归属采 opencode 无常驻拨号姿态（P0-2 已落）；信封 `seq/cursor/调用方幂等键` 为超越机会（三家各解一半）；jobs 进度采 grok `Progress可丢/Terminal恰一次` 纪律；检查点已统一三家最优（codex 用户回合钳制 + grok FS+git 联动 + append-only WAL），只剩 FTS 索引后继；cost 表拒 opencode（诚实规则保持，采 grok fail-closed-to-zero 一半）；审批采 grok 两条 scope 规则（harness-owned decision + 同 vein/decline binding）收 `Always` 前缀；会话 truth 保持 WAL（采 grok sqlite-FTS 作二级索引，不迁 truth）；relay 计时测试采 grok 合成文件直写法 + opencode 脱敏 record-replay。
@@ -5310,9 +5310,9 @@ make docs-check
 | R-G6 | Daemon `AHubUrl/AHubTicket` 写-only + `DHubHeartbeat/DBackMin/DBackMax` 验后丢弃 + `DRelay` 半读 | P0-2 保签名最小删，残留诚实面缺口 | 签名收敛（三参去二留 tenant？或全留冻注释？判决见 R-T2）+ `hub.*` 计时校验器删除或显式冻结（二选一成文） | R-T2 | 无写-only 参数；校验器去留成文；test-server 绿 |
 | R-G7 | `GDaemonStatTenant` 经 CLI 恒 `''`（门先拒），facade 直调才非空；读方以为 hub 租户 | 门前置后生产者语义收窄，注释未同步 | 租户源成文（CLI 恒空聚合键 + facade 注入保留 + P1 以 codelink 为准） | R-T2 | 注释与行为一致；test-server 绿 |
 | R-G8 | `RelayLinkStart/Stop` 零调用留仓（~1100 行常驻线程/看守/dial 机器）+ `RelayOutboundEnabled` link 内守卫 dead | 参照实现整体保留，无分级 | 分级判决（整留参照 / 拆 dial-out 留纯面 / 删）：默认整留 + `REFERENCE-ONLY` 标记 + `check-duplication` 误复活看守（grep Start 零生产调用） | R-T2 | 判决成文 + 看守绿；test-server 绿 |
-| R-G9 | `config.pas:328` 与 `stats.pas:9` 注释仍点名退役 `RelayTransportEffective` | 代码删完注释漏两处 | 两处改 `HubTransportEffective` 单源述 | R-T2 | grep 旧名零命中（历史快照章除外）；docs-check |
+| R-G9 | `config.pas:328` 与 `stats.pas:9` 注释仍点名退役 `RelayTransportEffective` | 代码删完注释漏两处 | 两处改 `HubTransportEffective` 单源述（验收谓词：除"已退役"历史注记外零命中） | R-T2 | grep 旧名零命中（历史快照章 + "已退役"历史注记除外）；docs-check |
 | R-G10 | budget `Deduct` nil 会话静默放行（`budget.pas:191-197`），生产靠调用序掩盖 | 无 fail-closed 守卫（`SetBudgetLimits` 有 raising 先例 `:100-102`） | nil 会话显式失败（mirroring SetBudgetLimits raising 形）+ 2 hosts 调用方复核 + 用例 | R-T3 | 新用例红绿；test-runtime 绿 |
-| R-G11 | `ValidatePart` 跨字段不对称（`validate.pas:116-156`），脏 `pkToolUse+Text` 等全过 | 校验只按 kind 内字段，未跨 payload 宇宙对齐（宇宙见 `types.pas:148-155`） | 6–9 个跨字段拒绝 + 档案杂散 corpus grep 豁免清单（先 grep 再收紧，无豁免不收紧） | R-T3 | 新用例红绿；corpus 零误伤证据；test protocol 面绿 |
+| R-G11 | `ValidatePart` 跨字段不对称（`validate.pas:116-156`），脏 `pkToolUse+Text` 等全过 | 校验只按 kind 内字段，未跨 payload 宇宙对齐（宇宙见 `types.pas:148-155`） | ≥6 个跨字段拒绝（原 6–9，实际 10 件超额收编） + 档案杂散 corpus grep 豁免清单（先 grep 再收紧，无豁免不收紧） | R-T3 | 新用例红绿；corpus 零误伤证据；test protocol 面绿 |
 | R-G12 | 估算漏 `ToolResult.Output`（`sampling.pas:76-93`），大 trbJson 工具输出低估致 auto-compact 迟发 | 估算只计 Text/Error 两腿 | 加 `Length(string(Output))` 腿 + 用例（含大 Output 迟发回归） | R-T3 | 新用例红绿；compact 相关面绿 |
 | R-G13 | fold 孤儿 `end` 可追加第二 `ToolUse`（`fold.pas:341-379` vs 驱逐 `277-288`） | 驱逐表与 `end` 路径不互斥 | 驱逐 id 追踪 / 孤儿 `end` 拒绝（二选一，落码前定） | R-T3 | 新用例红绿；fold 面绿 |
 | R-G14 | 转 shed 三元组文案/data/id-copy 分散（`daemon.pas:1103/1419/1461`） | 三臂各写一遍 | 经 `MakeTurnShed` 单源（`1103` 为 home，另两臂改调） | R-T4 | 三臂同形断言在位；test-server 绿 |
@@ -5346,13 +5346,13 @@ make docs-check
 方案：判决优先——签名三参去留（默认：去 `AHubUrl/AHubTicket` 留 `ATenant`？或全留冻注释；以调用方 churn 最小且无写-only 为准，落码前定）、`hub.*` 计时校验器删除（无生产消费）或显式冻结（成文二选一）、`GDaemonStatTenant` 租户源注释同步、link 整留参照 + `REFERENCE-ONLY` 标记 + 复活看守、两处旧名注释改单源、出站解析链留用冻结注记。验收谓词：`grep -n "AHubUrl\|AHubTicket" src/code888.server.daemon.pas` 仅 Resolve 行有读（余者零命中）+ `grep -rn "DHubHeartbeat\|DBackMin\|DBackMax" src/` 或删除零命中、或冻结注记在位（二者居一）+ `grep -rn "RelayLinkStart(" src/ --include=*.pas | grep -v "procedure RelayLinkStart" | grep -v REFERENCE` 零命中 + `grep -rn REFERENCE-ONLY src/code888.server.relay.link.pas` 在位 + `test-server` + `test-config` 绿。
 
 ### R-T3 正确性三刀（R-G10/R-G11/R-G12/R-G13，P0，runtime+protocol+provider+fold 各一刀）
-方案：budget nil-Deduct mirroring raising（`SetBudgetLimits` 形，用例名 `BudgetDeductNilFails`，lane `test-runtime`）+ 2 hosts 复核 + 用例；ValidatePart 加 6–9 跨字段拒绝（先 corpus grep 豁免清单：`grep -rn "pkToolUse\|ToolUse" tests/ testdata/ sessions/ 2>/dev/null` 杂散清单落 `docs/protocol/validate-exemptions.md`（仅杂散存在时建），无豁免不收紧；用例名前缀 `ValidateCross`，lane `test-protocol`）；sampling 加 Output 腿 + 大 Output 回归用例（lane `test-runtime` compact 面 + `test-provider` 估算面）；fold 驱逐/孤儿二选一 + 用例（用例名 `FoldOrphanEndRejected`，fold 面目标执行前核对）。每刀 TDD 红绿。验收：各面 lane 绿 + 新用例在位 + corpus 零误伤证据（豁免文件或零杂散 grep 输出存档）。
+方案：budget nil-Deduct mirroring raising（`SetBudgetLimits` 形，用例名 `BudgetDeductNilFails`，lane `test-runtime`）+ 2 hosts 复核 + 用例；ValidatePart 加 ≥6 跨字段拒绝（原计划 6–9，实际落 10 件 `TestValidateCross*`，超额收编，上界改 ≥6；先 corpus grep 豁免清单：`grep -rn "pkToolUse\|ToolUse" tests/ testdata/ sessions/ 2>/dev/null` 杂散清单落 `docs/protocol/validate-exemptions.md`（仅杂散存在时建），无豁免不收紧；用例名前缀 `ValidateCross`，lane `test-protocol`）；sampling 加 Output 腿 + 大 Output 回归用例（lane `test-runtime` compact 面 + `test-provider` 估算面）；fold 驱逐/孤儿二选一 + 用例（用例名 `FoldOrphanEndRejected`，fold 面目标执行前核对）。每刀 TDD 红绿。验收：各面 lane 绿 + 新用例在位 + corpus 零误伤证据（豁免文件或零杂散 grep 输出存档）。
 
 ### R-T4 去重单源四件（R-G14/R-G15/R-G16/R-G17，P1，server+sched 小刀）
 方案：`MakeTurnShed` 收三臂（三臂同形断言，用例缀 `TurnShedSameShape`）；`RelayLinkPingDue` 改调（先加不等即红断言，用例名 `LinkPingDueMatchesParam`）；`SchedElapsedMs` helper（用例名 `SchedElapsedMsClamp`，lane `test-runtime`）；折叠 5 转发名（`HeartbeatKeepsAlive` 先解 pin：`grep -rn HeartbeatKeepsAlive tests/` 定位 pin 用例并更新，再删）。验收：等价/同形断言在位 + `grep -rn "RelayLinkJitterMs\|RelayLinkBackoffMs\|RelayLinkRebuildMs\|TurnStatShedBody\|RelayHeartbeatKeepsAlive" src/ --include=*.pas` 零命中 + `test-server`/`test-runtime` 绿。
 
 ### R-T5 门禁与判定收敛（R-G19/R-G20/R-G21，P1，sched+bench+lane）
-方案：cap-state 枚举派生 reason（旧子串 `sched queue full…/sched limit reached…` 断言保持）；`bench_relay_stats` 进 `bench-check`（先改 `Makefile:406` + `scripts/bench-check.sh` 纳入该族，编译占位先行阈值后立）；两 probe 取注记分支（`Makefile:199/461` 加 `compile-only` + 消费方指针：layout 经 test-tui 注、fork 经 check-tui-pty yaml 注）。验收：子串断言全绿 + `make bench-check 2>&1 | grep bench_relay_stats` 在位且绿 + 注记在位。
+方案：cap-state 枚举派生 reason（旧子串 `sched queue full…/sched limit reached…` 断言保持）；`bench_relay_stats` 进 `bench-check`（改目标 `bench-relay-bin` + `scripts/bench-check.sh` 纳入该族，编译占位先行阈值后立；旧 "Makefile:406" 为时点行号，不钉行号）；两 probe 取注记分支（按目标名定位：layout 段 + `fork-picker-probe` 目标，旧 "Makefile:199/461" 为时点行号；加 `compile-only` + 消费方指针：layout 经 test-tui 注、fork 经 check-tui-pty yaml 注）。验收：子串断言全绿 + `make bench-check 2>&1 | grep bench_relay_stats` 在位且绿 + 注记在位。
 
 ### R-T6 P1 信封与分支成文（R-G22/R-G23/R-G24，P1，server+tui+workspace；部分待 hub 五问）
 方案：新单元 `src/code888.server.relay.envelope.pas`（仅 uses `protocol.types` + `nextpas.core.json.builder`，禁回指 relay.link/daemon）：`MakeEnvelope(AOp,APayload,AId)` 构造器 + `op` 分类常量 + `NextId` 会话域分配说明；tap 复用既有 `RelayLinkEnqueueResponse`（非新建 `EnqueueResponse`，消歧在此）；scripted harness 走 `tests/server/test_http.lpr` 既有 `SetScriptedResponse` 范式（tap 用例缀 `EnvelopeTap`）；未知字段三选一待 hub 答复 §3.3 之 Q1/Q3/Q4 后定，未复前只交构造器+分类（默认门）；modal 按分支宽度 `docs/tui/CONTRACT.md` 成文（dialog 72 + picker/result 56）；allowlist 匹配键判决 + 用例锁死（用例名 `ExecAllowlistKeyLocked`，workspace permission 面目标执行前核对）。验收：构造器用例 + tap e2e（scripted）+ CONTRACT 分支表在位 + docs-check + 相关面绿。
@@ -5372,8 +5372,8 @@ make docs-check
 2. `NEXTPAS_CORE=<pin-worktree>/core make test-server test-runtime test-config test-provider test-session test-protocol`（各 EXIT 0，记录通过/失败/跳过三数；任一红即停）。
 3. `make bench-check`（含 `bench_relay_stats` 新族绿；阈值未立项只验编译+跑通）。
 4. `bash scripts/check-duplication.sh` + `bash scripts/check-modules.sh`（双门绿）。
-5. `grep -rn "RelayTransportEffective" src/ --include=*.pas` 零命中（注释两处已改单源）；`grep -rn "RelayLinkStart(" src/ --include=*.pas | grep -v "procedure RelayLinkStart" | grep -v REFERENCE` 零命中 + `grep -rn REFERENCE-ONLY src/code888.server.relay.link.pas` 在位。
-6. 七数组下限断言（`grep -c`，只增不减；新增用例同步更新本文计数行）：`test_http ≥83`、`test_agent ≥126`、`test_daemon ≥75`、`test_provider ≥214`、`test_session ≥157` + `Makefile` test-tui 目标数 + `bench-check` 族名；记录通过/失败/跳过三数。
+5. `grep -rn "RelayLinkStart(" src/ --include=*.pas | grep -v "procedure RelayLinkStart" | grep -v REFERENCE` 零命中 + `grep -rn REFERENCE-ONLY src/code888.server.relay.link.pas` 在位（R-G9 旧名验收谓词为"除 `已退役` 历史注记外零命中"：`config.pas:328` + `stats.pas` 相关注释行为"已退役"历史说明，非 stale 引用）。
+6. 七数组下限断言（`grep -c`，只增不减；新增用例同步更新本文计数行；现行下限：http ≥89 注册=83 通过+6 跳过、agent ≥127、daemon ≥79、protocol ≥66、provider ≥214、session ≥157）：`test_http ≥89`、`test_agent ≥127`、`test_daemon ≥79`、`test_provider ≥214`、`test_session ≥157` + `Makefile` test-tui 目标数（30 执行 + layout 仅编译 + fork 仅编译经 pty，lane 共 32） + `bench-check` 族名（含 relay；旧 R0 "≥83/≥126/≥75 + 五族"为 R-T1 时点值，本句为准）。
 7. `git status --porcelain` 干净 + `git worktree list` 仅 main + 无残留分支；`ROADMAP §8` 本章登记行在位；`CHANGELOG` 快照 2026-10-09。
 8. 未决项清单清零或显式转下章（hub 五问答复状态、scrollback 立项号）。
 
@@ -5381,7 +5381,7 @@ make docs-check
 
 - 完整性审查：R-G1..R-G24 共 24 项逐行对 R-T1..T6（T1 覆 G1–G5、T2 覆 G6–G9+G18、T3 覆 G10–G13、T4 覆 G14–G17、T5 覆 G19–G21、T6 覆 G22–G24），无遗漏；初稿遗漏已修复：① G8 复活看守未进验收（现补）；② G20 阈值未立项先编译占位（现补）；③ G22 未知字段待 hub 答复分支（现补「未复只交构造器+分类」）。
 - 一致性审查：T2 签名收敛与 P0-2 保签名冻结一致（判决二选一，落码前定，不预设删）；T4 去重与 P0-1 冻结 wire 一致（只收敛内部调用，不改形状）；T6 信封构造器与 hub §3.3 一致（未知字段待答复，不预设转发语义）；T3 corpus 豁免与“无豁免不收紧”一致；无过度设计（scrollback 窗/QUIC/计费表/SchedDecide 语义改书面拒，不建任务）。
-- 可执行性审查：每任务修改对象到文件/函数级（R-T6 新单元路径与 `EnqueueResponse` 消歧已补；R-T1/R-T3 文件清单已内联任务体）；验证命令均为现存 Makefile 目标（`test-protocol:108` 在位，R-A 旧注记已删；bench 纳入需先改 `Makefile:406` + 脚本）；完成标准均为可断言谓词（R-T2/R-T4/R-T5/R-T6 谓词已补 grep/用例名；R4 计数改下限断言 + 五 `.lpr` 路径枚举）。
+- 可执行性审查：每任务修改对象到文件/函数级（R-T6 新单元路径与 `EnqueueResponse` 消歧已补；R-T1/R-T3 文件清单已内联任务体）；验证命令均为现存 Makefile 目标（`test-protocol:108` 在位，R-A 旧注记已删；bench 纳入改目标 `bench-relay-bin` + 脚本，不钉行号）；完成标准均为可断言谓词（R-T2/R-T4/R-T5/R-T6 谓词已补 grep/用例名；R4 计数改下限断言 + 五 `.lpr` 路径枚举）。
 - 并发优化：Wave 1 三并行（文件集不交，sampling/fold 让槽）；Wave 2 三并行（R-T1 落盘后，T2‖sampling‖fold）；Wave 3 串行（R-T4 需 R-T2 形态，同文件写串行）；Wave 4 两并行（R-T5‖R-T6+R-T7，`sched` vs `relay` 不交）；总并发 ≤3，重型构建占 1 槽，读多写少。
 - 并发优化：Wave 1 三并行（文件集不交）；Wave 2 两并行（R-T1 落盘后）；Wave 3 串行（R-T4 需 R-T2 形态）；Wave 4 两并行（R-T5‖R-T6）；总并发 ≤3，重型构建占 1 槽，读多写少。
 

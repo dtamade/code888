@@ -191,6 +191,22 @@ begin
   CheckEqual('turn', SchedChannelToStr(scTurn), 'turn name');
 end;
 
+{ ── K补刀：七通道 ToStr 全表 + 未知 fail-closed ──
+  现行 7 通道逐字 pin（改名即红）；越界序数（Ord(High)+1，今日无此通道）
+  经 else 回 'unknown' 非空串，shed 前缀/载荷可定位不传染空值。 }
+procedure TestChannelToStrFrozen;
+begin
+  CheckEqual('agent', SchedChannelToStr(scAgent), 'agent name');
+  CheckEqual('file', SchedChannelToStr(scFile), 'file name');
+  CheckEqual('exec', SchedChannelToStr(scExec), 'exec name');
+  CheckEqual('net', SchedChannelToStr(scNet), 'net name');
+  CheckEqual('media', SchedChannelToStr(scMedia), 'media name');
+  CheckEqual('meta', SchedChannelToStr(scMeta), 'meta name');
+  CheckEqual('turn', SchedChannelToStr(scTurn), 'turn name dup pin');
+  CheckEqual('unknown', SchedChannelToStr(TSchedChannel(Ord(High(TSchedChannel)) + 1)),
+    'future channel fail-closed unknown');
+end;
+
 { ── L6 T4（M4）：exec 内存乘法准入纯函数 ──
   预算：(running+1)×memMb ≤ ram×60%（除法形，无溢出）。
   小 RAM 8GiB + 512M 帽：3 台在跑时第 4 台 (3+1)×512=2048 > 8G×60%=4915?
@@ -1641,6 +1657,7 @@ begin
   T.Test('gate shared runtimes', @TestGateSharedAcrossRuntimes);
   T.Test('meta caps aligned 8/48 (L6)', @TestMetaCapsAligned);
   T.Test('turn caps frozen', @TestTurnCapsFrozen);
+  T.Test('channel tostr frozen seven plus unknown (K补刀)', @TestChannelToStrFrozen);
   T.Test('L6 exec admit multiplies RAM', @TestExecAdmitMultipliesRam);
   T.Test('L6 exec admit falls back to count caps', @TestExecAdmitFallsBackToCountCaps);
   T.Test('L6 exec ram bytes live', @TestExecRamBytesLive);
