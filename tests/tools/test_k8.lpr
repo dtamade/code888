@@ -154,6 +154,45 @@ begin
   CheckEqual(High(Int64), BillingToMicroCents(B, High(Int64), 0, 0), 'overflow clamped');
 end;
 
+{ P2-3a 花费上报纯面：usage 腿 verbatim 桥接 + 报告恒带金额标量。 }
+procedure TestUsageToBilling;
+var
+  U: TTokenUsage;
+  B: TToolBilling;
+begin
+  U := EmptyUsage;
+  U.InputTokens := 2000;
+  U.OutputTokens := 1000;
+  U.CacheReadInputTokens := 500;
+  U.CacheWriteInputTokens := 700;
+  B := UsageToBilling(U);
+  CheckEqual(Int64(2000), B.InputTokens, 'in verbatim');
+  CheckEqual(Int64(1000), B.OutputTokens, 'out verbatim incl reasoning');
+  CheckEqual(Int64(1200), B.CacheTokens, 'cache legs sum');
+  CheckEqual(Int64(0), B.ToolCalls, 'no call count in usage');
+  U := EmptyUsage;
+  U.InputTokens := -5;
+  U.CacheReadInputTokens := -1;
+  B := UsageToBilling(U);
+  CheckEqual(Int64(0), B.InputTokens, 'negative in clamped');
+  CheckEqual(Int64(0), B.CacheTokens, 'negative cache clamped');
+end;
+
+procedure TestBuildCostReport;
+var
+  B: TToolBilling;
+  R: TCostReport;
+begin
+  B := ZeroBilling;
+  B.InputTokens := 1000;
+  B.OutputTokens := 500;
+  R := BuildCostReport(B, 100, 200, 50);
+  CheckEqual(Int64(1000), R.Billing.InputTokens, 'billing echoed');
+  CheckEqual(Int64(100 + 100), R.MicroCents, 'scalar via single source');
+  R := BuildCostReport(ZeroBilling, 100, 200, 50);
+  CheckEqual(Int64(0), R.MicroCents, 'zero report zero');
+end;
+
 begin
   T := TTestSuite.Create('k8');
   T.Test('error quad', @TestErrorQuad);
@@ -161,6 +200,8 @@ begin
   T.Test('caps merge decl', @TestCapsAndMerge);
   T.Test('billing version ext search mcp', @TestBillingVersionExtSearchMcp);
   T.Test('M-P2L1 billing to microcents', @TestBillingToMicroCents);
+  T.Test('P2-3a usage to billing bridge', @TestUsageToBilling);
+  T.Test('P2-3a cost report carries scalar', @TestBuildCostReport);
   if not T.Run then
     Halt(1);
 end.

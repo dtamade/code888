@@ -88,6 +88,23 @@ function AddBilling(const A, B: TToolBilling): TToolBilling;
 function BillingToMicroCents(const ABilling: TToolBilling;
   AInputPerK, AOutputPerK, ACachePerK: Int64): Int64;
 
+{ P2-3a 花费上报纯面（L1 花费缺口兑现：usage→billing 桥 + 成本报告对象；
+  三仓对照：借 opencode 每消息记 cost 标量（报告恒带金额标量）+ grok
+  saturating 累加（腿溢出钳 Max），拒 codex 仅有计费类型无上报构造 +
+  grok total 派生重算（本仓 Total 腿 verbatim 求和，不重算第二真相）+
+  codex/opencode 服务端计费（只上报显示，不做扣费真相）。
+  腿映射：in=InputTokens verbatim；out=OutputTokens verbatim（含 reasoning，
+  计费口径不扣推理）；cache=Read+Write 饱和加；calls=0（usage 无调用计数）；
+  负腿钳 0。报告 = billing 回显 + BillingToMicroCents 单源金额。 }
+function UsageToBilling(const AUsage: TTokenUsage): TToolBilling;
+type
+  TCostReport = record
+    Billing: TToolBilling;
+    MicroCents: Int64;
+  end;
+function BuildCostReport(const ABilling: TToolBilling;
+  AInputPerK, AOutputPerK, ACachePerK: Int64): TCostReport;
+
 { BehaviorVersion unknown-hard-error: only Known passes. }
 type
   TBehaviorVersion = record
@@ -312,6 +329,39 @@ begin
   end;
   AReason := '';
   Result := True;
+end;
+
+{ P2-3a 实体：腿 verbatim + 饱和加（与 BillingToMicroCents 同钳制习语）。 }
+function UsageToBilling(const AUsage: TTokenUsage): TToolBilling;
+  function Clamp0(V: Int64): Int64;
+  begin
+    if V < 0 then
+      Result := 0
+    else
+      Result := V;
+  end;
+  function AddSat(A, B: Int64): Int64;
+  begin
+    if B > High(Int64) - A then
+      Result := High(Int64)
+    else
+      Result := A + B;
+  end;
+begin
+  Result := Default(TToolBilling);
+  Result.InputTokens := Clamp0(AUsage.InputTokens);
+  Result.OutputTokens := Clamp0(AUsage.OutputTokens);
+  Result.CacheTokens := AddSat(Clamp0(AUsage.CacheReadInputTokens),
+    Clamp0(AUsage.CacheWriteInputTokens));
+  Result.ToolCalls := 0;
+end;
+
+function BuildCostReport(const ABilling: TToolBilling;
+  AInputPerK, AOutputPerK, ACachePerK: Int64): TCostReport;
+begin
+  Result.Billing := ABilling;
+  Result.MicroCents := BillingToMicroCents(ABilling, AInputPerK,
+    AOutputPerK, ACachePerK);
 end;
 
 procedure SetToolSearchBackend(AFn: TToolSearchBackendFn);

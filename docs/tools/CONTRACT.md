@@ -396,6 +396,8 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 
 > **变更集落盘执行（P2-2）**：`ApplyApprovedChangeSet` 门控重入——空集/任一条未批即 fail-closed（具名 error，文件零触碰）；全批即拼多文件 patch 重入 `ToolApplyPatch`（解析 + 应用单源不变，32 文件/1MB 帽同口径）；`dry_run` 透传供预览确认。对照 opencode 许可判定前置于执行器之外（借）；拒批核位塞主路（现货行为不动）。执行接线后 `IdeCapsSupported.ChangeSet` 翻 True（见 server CONTRACT `IdeCaps`）。
 
+> **花费上报纯面（P2-3a）**：`UsageToBilling`（`TTokenUsage`→`TToolBilling` 腿 verbatim 桥：in/out 原样，cache=读+写饱和加，calls=0，负腿钳 0）+ `BuildCostReport`（billing 回显 + `BillingToMicroCents` 单源金额标量）。对照：借 opencode 每消息 cost 标量 + grok saturating 累加，拒 codex 无上报构造 + grok total 派生重算（Total 腿不动，不造第二真相）+ 服务端计费（只上报显示）。
+
 对照：
 - codex `ApprovalStore`：跨会话 JSON 持久化，键含命令主名
 - code888：运行时内存，键含工具名 + 完整输入，更保守（未归一化 → 语义安全）

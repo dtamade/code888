@@ -379,6 +379,8 @@
 | TC-CS-002 changeset approve all（`T.Test('M-P2L1 changeset approve all', @TestChangeSetApproveAll)`） | 整批后 pending=0 全 Approved；原值不动（不可变） |
 | TC-CS-003 changeset approve one（`T.Test('M-P2L1 changeset approve one', @TestChangeSetApproveOne)`） | 逐文件批后 pending=1（首条保持）；未知 Path 一律不批 fail-closed |
 | TC-CS-004 changeset apply gate（P2-2） | 未批/部分批/空集一律拒绝（具名 pending/empty，文件零触碰）；全批重入应用双文件齐落；dry 全批只验不写 |
+| TC-COST-001 usage to billing bridge（P2-3a） | in/out 腿 verbatim（含 reasoning 不扣）；cache 读写和；calls=0；负腿钳 0 |
+| TC-COST-002 cost report scalar（P2-3a） | billing 回显 + 金额经 `BillingToMicroCents` 单源；零报告零金额 |
 
 ---
 
