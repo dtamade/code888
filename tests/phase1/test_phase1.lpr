@@ -873,6 +873,99 @@ begin
     'permission rules rejects --format (B174)');
 end;
 
+{ P2-9：jobs 只读面命令解析（list 单式进 ccJobsList，Rest 原样透传；
+  裸词/坏子式 → 1，不进 RPC；与 breakpoint list 同 strict 族） }
+procedure TestJobsCliParse;
+var
+  Cmd: TCliCommand;
+  Rest: TCliStringArray;
+  Mode: TCliSessionMode;
+  Id: string;
+begin
+  Cmd := ccHelp;
+  CheckEqual(Int64(0), Int64(
+    ParseCliCommand(['jobs', 'list', '--session', 's'],
+      Cmd, Rest, Mode, Id)), 'jobs list parses');
+  CheckTrue(Cmd = ccJobsList, 'list cmd enum');
+  CheckEqual(Int64(2), Int64(Length(Rest)), 'list rest passthrough');
+  Cmd := ccHelp;
+  CheckEqual(Int64(1), Int64(
+    ParseCliCommand(['jobs'], Cmd, Rest, Mode, Id)),
+    'bare jobs -> 1');
+  CheckEqual(Int64(1), Int64(
+    ParseCliCommand(['jobs', 'bogus'], Cmd, Rest, Mode, Id)),
+    'jobs bogus -> 1');
+end;
+
+{ P2-9：jobs 只读面纯面（params 只送 sessionId，转义漂移客户端杜绝；
+  渲染四列行 id/state/beat/recorded；坏形即 False 不编造行） }
+procedure TestJobsListText;
+var
+  Doc: IJsonDocument;
+  Txt: string;
+begin
+  Doc := JsonParse(JobsParamsJson('s"x'));
+  CheckFalse(Doc.HasError, 'params json parses');
+  CheckTrue(Doc.Root.ObjectGet('sessionId').AsStr.ToString = 's"x',
+    'params session escaped');
+  CheckTrue(JobsListToText(
+    '{"jobs":[{"id":"job:1","state":"running","beat":3,"recorded":false},' +
+    '{"id":"job:2","state":"done","beat":7,"recorded":true}]}', Txt),
+    'good shape renders');
+  CheckEqual('job:1  running  3  false' + #10 +
+    'job:2  done  7  true' + #10, Txt, 'list rows');
+  CheckTrue(JobsListToText('{"jobs":[]}', Txt) and (Txt = ''),
+    'empty list renders empty');
+  CheckFalse(JobsListToText('not json', Txt), 'bad json rejected');
+  CheckFalse(JobsListToText('{}', Txt), 'missing array rejected');
+  CheckFalse(JobsListToText('{"jobs":{}}', Txt), 'object rejected');
+  CheckFalse(JobsListToText('{"jobs":[{"id":"job:1"}]}', Txt),
+    'row missing fields rejected');
+  CheckFalse(JobsListToText(
+    '{"jobs":[{"id":"job:1","state":"running","beat":"3","recorded":false}]}',
+    Txt), 'beat string rejected');
+  CheckFalse(JobsListToText(
+    '{"jobs":[{"id":"job:1","state":"running","beat":3,"recorded":"no"}]}',
+    Txt), 'recorded string rejected');
+end;
+
+{ P2-9：jobs 只读面分发（用法错 → 1，不进 RPC；关口 TCP（127.0.0.1:1 恒拒）
+  → 2；--format/--tools/--local/--provider/--output-last-message/-r 一律 → 1；
+  域外旗 --id/--tool/--input/--disabled/--approve → 1） }
+procedure TestJobsCliDispatch;
+begin
+  CheckEqual(Int64(1), Int64(RunCli(['jobs'])), 'bare -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['jobs', 'bogus'])), 'bogus -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['jobs', 'list'])), 'list empty -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['jobs', 'list', '--session', 's',
+    '--id', 'b'])), 'list rejects id -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['jobs', 'list', '--session', 's',
+    '--tool', 'R'])), 'list rejects tool -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['jobs', 'list', '--session', 's',
+    '--input', '{}'])), 'list rejects input -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['jobs', 'list', '--session', 's',
+    '--disabled'])), 'list rejects disabled -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['jobs', 'list', '--session', 's',
+    '--approve'])), 'list rejects approve -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['jobs', 'list', '--session', 's',
+    '--addr', '127.0.0.1'])), 'lone addr -> 1');
+  CheckEqual(Int64(2), Int64(RunCli(['jobs', 'list', '--session', 's',
+    '--addr', '127.0.0.1', '--port', '1'])), 'list closed tcp -> 2');
+  CheckEqual(Int64(1), Int64(RunCli(['--format', 'json', 'jobs', 'list',
+    '--session', 's', '--addr', '127.0.0.1', '--port', '1'])),
+    'jobs rejects --format');
+  CheckEqual(Int64(1), Int64(RunCli(['jobs', 'list', '--session', 's',
+    '--tools'])), 'jobs rejects --tools');
+  CheckEqual(Int64(1), Int64(RunCli(['jobs', 'list', '--session', 's',
+    '--local'])), 'jobs rejects --local');
+  CheckEqual(Int64(1), Int64(RunCli(['jobs', 'list', '--session', 's',
+    '--provider', 'x'])), 'jobs rejects --provider');
+  CheckEqual(Int64(1), Int64(RunCli(['jobs', 'list', '--session', 's',
+    '--output-last-message'])), 'jobs rejects --output-last-message');
+  CheckEqual(Int64(1), Int64(RunCli(['-r', 'x', 'jobs', 'list',
+    '--session', 's'])), 'jobs rejects -r');
+end;
+
 { P3-bpcli：断点命令解析（set/clear/list/decide 四式进对应枚举，
   Rest 原样透传；裸词/坏子式 → 1，不进 RPC） }
 procedure TestBreakpointCliParse;
@@ -2469,6 +2562,7 @@ begin
   CheckTrue(Pos(' --profile ', W) > 0, 'keeps --profile');
   CheckTrue(Pos(' analyze ', W) > 0, 'keeps commands');
   CheckTrue(Pos(' breakpoint ', W) > 0, 'completes breakpoint (P3-bpcli)');
+  CheckTrue(Pos(' jobs ', W) > 0, 'completes jobs (P2-9)');
   CheckTrue(Pos(' --id ', W) > 0, 'completes --id (P3-bpcli)');
   CheckTrue(Pos(' --tool ', W) > 0, 'completes --tool (P3-bpcli)');
   CheckTrue(Pos(' --input ', W) > 0, 'completes --input (P3-bpcli)');
@@ -2492,7 +2586,7 @@ begin
   Z := CompletionZshText;
   CheckTrue(Pos('#compdef code888', Z) = 1, 'zsh compdef header');
   CheckTrue(Pos('_arguments', Z) > 0, 'zsh uses _arguments');
-  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor completion export permission breakpoint)''', Z) > 0, 'zsh command spec');
+  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor completion export permission breakpoint jobs)''', Z) > 0, 'zsh command spec');
   CheckTrue(Pos('''--provider''', Z) > 0, 'zsh completes --provider');
   CheckTrue(Pos('''--output-last-message''', Z) > 0, 'zsh completes --output-last-message');
   CheckTrue(Pos('''--stdio''', Z) > 0, 'zsh completes --stdio');
@@ -11198,6 +11292,9 @@ begin
   T.Test('cli breakpoint params json (P3-bpcli)', @TestBreakpointParamsJson);
   T.Test('cli breakpoint list text (P3-bpcli)', @TestBreakpointListText);
   T.Test('cli breakpoint dispatch (P3-bpcli)', @TestBreakpointCliDispatch);
+  T.Test('cli jobs parse (P2-9)', @TestJobsCliParse);
+  T.Test('cli jobs list text (P2-9)', @TestJobsListText);
+  T.Test('cli jobs dispatch (P2-9)', @TestJobsCliDispatch);
   T.Test('cli small provider assembly (P2 knife-12)', @TestSmallProviderAssembly);
   T.Test('cli worktree apply mode pure (B172)', @TestWorktreeApplyModePure);
   T.Test('cli worktree non-repo fail-closed (B155)', @TestWorktreeCliNonRepo);

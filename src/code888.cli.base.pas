@@ -36,6 +36,7 @@ type
     ccBreakpointClear,
     ccBreakpointList,
     ccBreakpointDecide,
+    ccJobsList,
     ccUnknown
   );
 

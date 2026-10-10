@@ -41,6 +41,17 @@ function CliBreakpointSet(const ARest: array of string): Integer;
 function CliBreakpointClear(const ARest: array of string): Integer;
 function CliBreakpointList(const ARest: array of string): Integer;
 function CliBreakpointDecide(const ARest: array of string): Integer;
+{ P2-9 jobs 只读面 argv 入口（引擎 RPC-only，无本地状态；
+  list=在表快照只读（--session 必需，UDS 缺省，--addr/--port 走 TCP）；
+  不可达/daemon 硬错 → 2；用法错 → 1；
+  成功打印 id/state/beat/recorded 逐行 → 0） }
+function CliJobsList(const ARest: array of string): Integer;
+{ P2-9 jobs 只读面纯面（单测直测，不经 RPC）：JobsParamsJson=params 文单源
+  （JsonBuilder 逐项编码，与 BpParamsJson 同形，jobs/list 只送 sessionId）；
+  JobsListToText=list 结果渲染（坏形 False）；缺席类 -32602→1，其余→2
+  （BpErrToExit 直用，不另立映射——同族同码同口径）。 }
+function JobsParamsJson(const ASession: string): string;
+function JobsListToText(const AResultJson: string; out AText: string): Boolean;
 { P3-bpcli 纯面（单测直测，不经 RPC）：BpParamsJson=params 文单源
   （JsonBuilder 逐项编码）；BpListToText=list 结果渲染（坏形 False）；
   BpErrToExit=daemon 硬错映射（-32602→1，其余→2）。 }
@@ -842,6 +853,107 @@ begin
     Exit(BpErrToExit(ErrCode));
   end;
   WriteLn('ok');
+  Result := 0;
+end;
+
+{ P2-9 jobs 只读面纯面实现（见 interface 注）：params 只送 sessionId
+  （JsonBuilder 逐项编码，与 BpParamsJson 同形）；通道复用 BpCall
+  （UDS 缺省 + --addr/--port TCP，不回退本地）；渲染行文
+  `id  state  beat  recorded`(recorded=true/false 小写，与 JSON 布尔字面
+  同字，便于脚本 grep；行序 = server 快照序，原样透出不重排）。 }
+function JobsParamsJson(const ASession: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(16);
+  B.BeginObject;
+  B.Key('sessionId');
+  B.Str(ASession);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function JobsListToText(const AResultJson: string; out AText: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root, L, Item, IdV, StateV, BeatV, RecV: TJsonValue;
+  I: Integer;
+  RecTxt: string;
+begin
+  AText := '';
+  Result := False;
+  Doc := JsonParse(AResultJson);
+  if Doc.HasError then
+    Exit;
+  Root := Doc.Root;
+  if not Root.IsObject then
+    Exit;
+  L := Root.ObjectGet('jobs');
+  if not (L.IsValid and (L.Kind = jnkArray)) then
+    Exit;
+  for I := 0 to Integer(L.ArrayLen) - 1 do
+  begin
+    Item := L.ArrayGet(I);
+    if not Item.IsObject then
+      Exit;
+    IdV := Item.ObjectGet('id');
+    StateV := Item.ObjectGet('state');
+    BeatV := Item.ObjectGet('beat');
+    RecV := Item.ObjectGet('recorded');
+    if not (IdV.IsValid and (IdV.Kind = jnkString)) then
+      Exit;
+    if not (StateV.IsValid and (StateV.Kind = jnkString)) then
+      Exit;
+    if not (BeatV.IsValid and (BeatV.Kind = jnkInt)) then
+      Exit;
+    if not (RecV.IsValid and RecV.IsBool) then
+      Exit;
+    if RecV.AsBool then
+      RecTxt := 'true'
+    else
+      RecTxt := 'false';
+    AText := AText + IdV.AsStr.ToString + '  ' +
+      StateV.AsStr.ToString + '  ' +
+      IntToStr(BeatV.AsInt) + '  ' + RecTxt + #10;
+  end;
+  Result := True;
+end;
+
+function CliJobsList(const ARest: array of string): Integer;
+var
+  Sess, Id, Tool, Input, Addr, Err, ResJson, ErrText, Txt: string;
+  Dis: Boolean;
+  Appr, ErrCode: Integer;
+  Port: UInt16;
+  HasTcp: Boolean;
+begin
+  { 旗标集复用 ParseBreakpointOptions('list')（--session 必需 +
+    --addr/--port 须成对；--id/--tool/--input/--disabled/--approve/
+    --deny 一律域错 → 1，与 breakpoint list 同 strict 族）。 }
+  if not ParseBreakpointOptions('list', ARest, Sess, Id, Tool, Input, Dis,
+    Appr, Addr, Port, HasTcp, Err) then
+  begin
+    WriteLn(StdErr, 'error: jobs list: ', Err);
+    Exit(1);
+  end;
+  if not BpCall('code888/jobs/list',
+    JobsParamsJson(Sess),
+    Addr, Port, HasTcp, ResJson, ErrText, ErrCode) then
+  begin
+    if (ResJson = '') and (ErrCode = 0) then
+    begin
+      WriteLn(StdErr, 'error: jobs list: ', ErrText);
+      Exit(2);
+    end;
+    WriteLn(StdErr, 'error: jobs list: daemon: ', ErrText);
+    Exit(BpErrToExit(ErrCode));
+  end;
+  if not JobsListToText(ResJson, Txt) then
+  begin
+    WriteLn(StdErr, 'error: jobs list: daemon: bad result shape');
+    Exit(2);
+  end;
+  Write(Txt);
   Result := 0;
 end;
 

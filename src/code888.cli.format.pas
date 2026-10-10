@@ -208,7 +208,7 @@ end;
 
 function CompletionCommandWords: string;
 begin
-  Result := 'version help analyze session worktree tui server doctor completion export permission breakpoint';
+  Result := 'version help analyze session worktree tui server doctor completion export permission breakpoint jobs';
 end;
 
 function CompletionOptionWords: string;
@@ -276,6 +276,7 @@ begin
   WriteLn('  breakpoint list --session <id>  List tool breakpoints (id, enabled, key)');
   WriteLn('  breakpoint decide --session <id> --id <bid> (--approve|--deny)');
   WriteLn('                   Decide one pending breakpoint hit (first wins)');
+  WriteLn('  jobs list --session <id>  List background jobs (id, state, beat, recorded)');
   WriteLn('                   Sanitized full-session export (sanitize on by default;');
   WriteLn('                   --raw disables; --share-link always refused: no relay)');
   WriteLn('  worktree list    List managed worktrees under the current repository');

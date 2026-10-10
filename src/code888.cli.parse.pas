@@ -763,6 +763,26 @@ begin
     Result := 1;
     Exit;
   end;
+  if A = 'jobs' then
+  begin
+    { P2-9：jobs 只读面 argv 入口（list 单式；旗标集与 breakpoint list
+      同形：--session 必需 + --addr/--port 须成对；细解析复用
+      ParseBreakpointOptions('list')，裸词/未知子式即 1，用法错误先于
+      副作用；list 无 --deny/--approve 开关，与 M11 无同形歧义，
+      不需 ArgsHave* 预判）。 }
+    if (PCount >= 2) and (Positional[1] = 'list') then
+    begin
+      Cmd := ccJobsList;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
   if (SessMode = csmResume) or (SessMode = csmContinue) or
     (SessMode = csmSessionId) then
   begin
