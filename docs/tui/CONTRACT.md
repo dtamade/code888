@@ -1402,6 +1402,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 三仓对照择优：opencode `BackgroundJob.Info`（借“同一列表含前后 [SEP] 台”的归并形——本仓以前景行为主表、后台只改行状态；拒其 Effect Scope 持有）+ grok `BackgroundTaskRow.from_snapshot`（借“行文与状态快照分离”——本仓状态跟回注终态、名称后缀溯源；拒其 output_file/exit_code 列）+ codex 无复用（TUI 无后台行，拒）。
 - 层规：tui session 域内聚（derive 单元自有判据，不 `uses` runtime 实现；判据一致性由门测 `bad input stays running` + runtime `test_jobs` 背景键严格判定双侧钉住）。
 - 门测：`test_session` `subagents merge jobs`（配对 done/失败 failed/前景同名回注不动/无回注不动/坏串不动/空表不动/原数组不动）。
+
+## 46. P2-10 jobs slash 只读面（2026-10-11 落地；§45 后追加，只增不改旧节）
+
+> 范围：TUI `/jobs` slash 在表快照只读（裸词/`list` ≡ 行文回显；未知子式给用法行；只 TUI 本地 runtime 面，不经 daemon RPC）。复用 P2-5 快照双面（`Snapshots` 值拷贝 + 行文 `JobStateToStr` 单源，见 runtime CONTRACT §3.3）。
+
+- 落点与数据源：`TRuntimeBridge.JobsList`（`FRuntime=nil` 即 'no background jobs'；`FRuntime.Jobs.Snapshots` 单锁值拷贝行文 `id state beat` 逗点拼接（recorded 不上行文——回执是人读摘要，脚本走 CLI 四列）；空表同文；全程不抛）+ 快照窄口 `ISnapshotPort.JobsList` + 组合 `IRuntimePort.JobsList`（口径一致；既有 GUID 不动）+ reducer `tcJobs`（末位追加；`TuiCommandName` = `/jobs [list]`；裸词/`list` ≡ `efJobsList`，未知子式 → `efStatusNote` 用法行）+ slash 菜单 `/jobs`（sgRun 组，breakpoint 后；parity 门测自动覆盖枚举↔表一致；注册表 17→18）+ loop `efJobsList`（末位追加；`FSnap=nil` 即退；行文经 `SetCopyHint` 回显，与断点 list 同一条反馈通路）。
+- 三仓对照择优：opencode 后台列表只读面（借 list-only 行文回显形）+ grok TasksPane 快照只读（借快照行文与节拍泵分离——本刀只读不驱动 Tick）+ codex agents-overview 只读聚合（借聚合行文形；拒其跨会话聚合——本仓会话域在表快照）。
+- 层规：窄口末位追加（既有 GUID 不动）；桥 `uses` 加 `code888.runtime.jobs` 一条（`TJobSnapshotArray` + `JobStateToStr` 行文单源；registry 允许 tui→runtime 门面，见 module-registry）；slash 内置不可注销注记 16→18（TuiSlashCommands 增两刀所致，旧注记欠账本刀订正）。
+- 门测：`test_loop` `jobs list effect via ports`（真 loop 落 Fake 窄口：空表空文/有行回显/调用计数）+ `test_app` slash 参数式（裸词/`list` ≡ `efJobsList`，未知子式 → `efStatusNote`）+ `test_slash` 命令表 17→18（parity 自动覆盖 + 注册表计数同步）。
 ---
 
 本文件作为 tui 层稳定契约。
