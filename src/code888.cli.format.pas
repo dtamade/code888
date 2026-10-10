@@ -208,7 +208,7 @@ end;
 
 function CompletionCommandWords: string;
 begin
-  Result := 'version help analyze session worktree tui server doctor completion export permission';
+  Result := 'version help analyze session worktree tui server doctor completion export permission breakpoint';
 end;
 
 function CompletionOptionWords: string;
@@ -216,7 +216,8 @@ begin
   Result := '-r -c -s --resume --continue --session-id --config --tools --local --format ' +
     '--allow --deny --profile --sandbox --provider --output-last-message ' +
     '--stdio --out --addr --port --uds --ref --materializer --mode ' +
-    '--session --sanitize --raw --share-link';
+    '--session --sanitize --raw --share-link ' +
+    '--id --tool --input --disabled --approve';
 end;
 
 function CompletionBashWords: string;
@@ -269,6 +270,12 @@ begin
   WriteLn('  session state --session <id>  Show one session snapshot (RPC-first when daemon up)');
   WriteLn('  export --session <id> [--out <file>] [--raw] [--share-link]');
   WriteLn('  permission rules   Print effective permission rules (D33 audit export)');
+  WriteLn('  breakpoint set --session <id> --id <bid> --tool <name> --input <json> [--disabled]');
+  WriteLn('                   Set a tool breakpoint on the engine (RPC-only, no local state)');
+  WriteLn('  breakpoint clear --session <id> --id <bid>  Clear a tool breakpoint (idempotent)');
+  WriteLn('  breakpoint list --session <id>  List tool breakpoints (id, enabled, key)');
+  WriteLn('  breakpoint decide --session <id> --id <bid> (--approve|--deny)');
+  WriteLn('                   Decide one pending breakpoint hit (first wins)');
   WriteLn('                   Sanitized full-session export (sanitize on by default;');
   WriteLn('                   --raw disables; --share-link always refused: no relay)');
   WriteLn('  worktree list    List managed worktrees under the current repository');

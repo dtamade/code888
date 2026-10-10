@@ -48,6 +48,7 @@ uses
   code888.workspace.restore,
   code888.cli,
   code888.cli.parse,
+  code888.cli.sessionops,
   code888.cli.analyze,
   code888.cli.support,
   code888.tui.launch,
@@ -870,6 +871,267 @@ begin
     'allow still refused outside analyze/rules');
   CheckEqual(Int64(1), Int64(RunCli(['--format', 'json', 'permission', 'rules'])),
     'permission rules rejects --format (B174)');
+end;
+
+{ P3-bpcli：断点命令解析（set/clear/list/decide 四式进对应枚举，
+  Rest 原样透传；裸词/坏子式 → 1，不进 RPC） }
+procedure TestBreakpointCliParse;
+var
+  Cmd: TCliCommand;
+  Rest: TCliStringArray;
+  Mode: TCliSessionMode;
+  Id: string;
+begin
+  Cmd := ccHelp;
+  CheckEqual(Int64(0), Int64(
+    ParseCliCommand(['breakpoint', 'set', '--session', 's', '--id', 'b',
+      '--tool', 'Read', '--input', '{}'], Cmd, Rest, Mode, Id)),
+    'breakpoint set parses');
+  CheckTrue(Cmd = ccBreakpointSet, 'set cmd enum');
+  CheckEqual(Int64(8), Int64(Length(Rest)), 'set rest passthrough');
+  Cmd := ccHelp;
+  CheckEqual(Int64(0), Int64(
+    ParseCliCommand(['breakpoint', 'clear', '--session', 's', '--id', 'b'],
+      Cmd, Rest, Mode, Id)), 'breakpoint clear parses');
+  CheckTrue(Cmd = ccBreakpointClear, 'clear cmd enum');
+  Cmd := ccHelp;
+  CheckEqual(Int64(0), Int64(
+    ParseCliCommand(['breakpoint', 'list', '--session', 's'],
+      Cmd, Rest, Mode, Id)), 'breakpoint list parses');
+  CheckTrue(Cmd = ccBreakpointList, 'list cmd enum');
+  Cmd := ccHelp;
+  CheckEqual(Int64(0), Int64(
+    ParseCliCommand(['breakpoint', 'decide', '--session', 's', '--id', 'b',
+      '--approve'], Cmd, Rest, Mode, Id)), 'breakpoint decide parses');
+  CheckTrue(Cmd = ccBreakpointDecide, 'decide cmd enum');
+  Cmd := ccHelp;
+  CheckEqual(Int64(1), Int64(
+    ParseCliCommand(['breakpoint'], Cmd, Rest, Mode, Id)),
+    'bare breakpoint -> 1');
+  CheckEqual(Int64(1), Int64(
+    ParseCliCommand(['breakpoint', 'bogus'], Cmd, Rest, Mode, Id)),
+    'breakpoint bogus -> 1');
+end;
+
+{ P3-bpcli：断点旗标纯解析（子命令定必需集；互斥/域外/重复/空值/未知/
+  落单 addr-port 一律 False；decide 恰需 approve^deny 其一） }
+procedure TestBreakpointOptionsParse;
+var
+  Sess, Bid, Tool, Input, Addr, Err: string;
+  Dis: Boolean;
+  Appr: Integer;
+  Port: UInt16;
+  HasTcp: Boolean;
+begin
+  CheckTrue(ParseBreakpointOptions('set',
+    ['--session', 's', '--id', 'b', '--tool', 'Read', '--input', '{}'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'set full ok: ' + Err);
+  CheckTrue((Sess = 's') and (Bid = 'b') and (Tool = 'Read') and
+    (Input = '{}') and (not Dis) and (Appr = -1) and (not HasTcp),
+    'set fields');
+  CheckTrue(ParseBreakpointOptions('set',
+    ['--session', 's', '--id', 'b', '--tool', 'Read', '--input', '{}',
+     '--disabled'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'set disabled ok: ' + Err);
+  CheckTrue(Dis, 'set disabled flag');
+  CheckTrue(ParseBreakpointOptions('clear', ['--session', 's', '--id', 'b'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'clear ok: ' + Err);
+  CheckTrue(ParseBreakpointOptions('list', ['--session', 's'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'list ok: ' + Err);
+  CheckTrue(ParseBreakpointOptions('decide',
+    ['--session', 's', '--id', 'b', '--approve'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'decide approve ok: ' + Err);
+  CheckTrue(Appr = 1, 'decide approve value');
+  CheckTrue(ParseBreakpointOptions('decide',
+    ['--session', 's', '--id', 'b', '--deny'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'decide deny ok: ' + Err);
+  CheckTrue(Appr = 0, 'decide deny value');
+  CheckTrue(ParseBreakpointOptions('list',
+    ['--session', 's', '--addr', '10.0.0.2', '--port', '99'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'tcp pair ok: ' + Err);
+  CheckTrue(HasTcp and (Addr = '10.0.0.2') and (Port = 99), 'tcp fields');
+  CheckFalse(ParseBreakpointOptions('set', ['--session', 's'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'set missing id/tool/input rejected');
+  CheckFalse(ParseBreakpointOptions('set',
+    ['--session', 's', '--id', 'b', '--tool', 'R', '--input', '{}',
+     '--approve'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'set rejects approve');
+  CheckFalse(ParseBreakpointOptions('clear', ['--session', 's', '--id', 'b',
+      '--tool', 'R'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'clear rejects tool');
+  CheckFalse(ParseBreakpointOptions('list', ['--session', 's', '--id', 'b'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'list rejects id');
+  CheckFalse(ParseBreakpointOptions('decide', ['--session', 's', '--id', 'b'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'decide needs approve/deny');
+  CheckFalse(ParseBreakpointOptions('decide',
+    ['--session', 's', '--id', 'b', '--approve', '--deny'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'decide mutex approve/deny');
+  CheckFalse(ParseBreakpointOptions('decide',
+    ['--session', 's', '--id', 'b', '--approve', '--disabled'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'decide rejects disabled');
+  CheckFalse(ParseBreakpointOptions('list', ['--session', 's', '--session', 't'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'duplicate session rejected');
+  CheckFalse(ParseBreakpointOptions('list', ['--session', ''],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'empty session rejected');
+  CheckFalse(ParseBreakpointOptions('list', ['--session', 's', '--bogus'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'unknown flag rejected');
+  CheckFalse(ParseBreakpointOptions('list', ['--session', 's', '--addr', 'h'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'lone addr rejected');
+  CheckFalse(ParseBreakpointOptions('list', ['--session', 's', '--port', '1'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'lone port rejected');
+  CheckFalse(ParseBreakpointOptions('list', ['--session', 's', '--addr', 'h',
+      '--port', '0'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'port 0 rejected');
+  CheckFalse(ParseBreakpointOptions('list', [],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'missing session rejected');
+end;
+
+{ P3-bpcli：argv 断点预判（全局 --deny<cls> 与 decide --deny 消解单源；
+  analyze prompt 含断点词不误判；未知横杠词即 False） }
+procedure TestBreakpointPreScan;
+begin
+  CheckTrue(ArgsHaveBreakpointCommand(['breakpoint', 'list', '--session', 's']),
+    'plain breakpoint');
+  CheckTrue(ArgsHaveBreakpointCommand(['breakpoint', 'decide', '--session', 's',
+    '--id', 'b', '--deny']), 'decide deny switch');
+  CheckTrue(ArgsHaveBreakpointCommand(['--format', 'json', 'breakpoint', 'list',
+    '--session', 's']), 'globals before command');
+  CheckFalse(ArgsHaveBreakpointCommand(['analyze', 'breakpoint', 'decide']),
+    'analyze prompt not breakpoint');
+  CheckFalse(ArgsHaveBreakpointCommand(['analyze', '--deny', 'bogus']),
+    'analyze deny stays strict');
+  CheckFalse(ArgsHaveBreakpointCommand(['--allow', 'exec', 'permission', 'rules']),
+    'M11 permission rules not breakpoint');
+  CheckFalse(ArgsHaveBreakpointCommand(['version']), 'version not breakpoint');
+  CheckFalse(ArgsHaveBreakpointCommand([]), 'empty not breakpoint');
+end;
+
+{ P3-bpcli：params 文单源（JsonBuilder 逐项编码；引号/反斜杠经真 JSON
+  解析回读，不钉字面串）；daemon 硬错映射（-32602→1，其余→2） }
+procedure TestBreakpointParamsJson;
+var
+  Doc: IJsonDocument;
+  Root, V: TJsonValue;
+begin
+  Doc := JsonParse(BpParamsJson('s', 'b', 'Read', '{"a":1}', True, False,
+    False, False));
+  CheckFalse(Doc.HasError, 'params json parses');
+  Root := Doc.Root;
+  CheckTrue(Root.ObjectGet('sessionId').AsStr.ToString = 's', 'params session');
+  CheckTrue(Root.ObjectGet('id').AsStr.ToString = 'b', 'params id');
+  CheckTrue(Root.ObjectGet('tool').AsStr.ToString = 'Read', 'params tool');
+  CheckTrue(Root.ObjectGet('input').AsStr.ToString = '{"a":1}', 'params input');
+  V := Root.ObjectGet('enabled');
+  CheckTrue(V.IsValid and V.IsBool and (not V.AsBool), 'params disabled');
+  CheckFalse(Root.ObjectGet('approved').IsValid, 'params no approved');
+  Doc := JsonParse(BpParamsJson('s', 'b', '', '', False, False, True, True));
+  CheckFalse(Doc.HasError, 'decide params parse');
+  CheckTrue(Doc.Root.ObjectGet('approved').AsBool, 'params approved true');
+  Doc := JsonParse(BpParamsJson('s"x', 'b\y', 'T"z', 'i\\n', False, False,
+    False, False));
+  CheckFalse(Doc.HasError, 'escaped params parse');
+  Root := Doc.Root;
+  CheckTrue(Root.ObjectGet('sessionId').AsStr.ToString = 's"x', 'escape session');
+  CheckTrue(Root.ObjectGet('id').AsStr.ToString = 'b\y', 'escape id');
+  CheckTrue(Root.ObjectGet('input').AsStr.ToString = 'i\\n', 'escape input');
+  CheckEqual(Int64(1), Int64(BpErrToExit(-32602)), 'absent class -> 1');
+  CheckEqual(Int64(2), Int64(BpErrToExit(-32603)), 'parse error -> 2');
+  CheckEqual(Int64(2), Int64(BpErrToExit(0)), 'channel fail -> 2');
+  CheckEqual(Int64(2), Int64(BpErrToExit(-32000)), 'busy -> 2');
+end;
+
+{ P3-bpcli：list 渲染纯面（好形出三列行；坏 JSON/坏形即 False，
+  调用方按 2 处理，不编造行） }
+procedure TestBreakpointListText;
+var
+  Txt: string;
+begin
+  CheckTrue(BpListToText('{"breakpoints":[{"id":"b1","enabled":true,' +
+    '"key":"Read|{}"},{"id":"b2","enabled":false,"key":"Exec|x"}]}', Txt),
+    'good shape renders');
+  CheckEqual('b1  enabled  Read|{}' + #10 + 'b2  disabled  Exec|x' + #10,
+    Txt, 'list rows');
+  CheckTrue(BpListToText('{"breakpoints":[]}', Txt) and (Txt = ''),
+    'empty list renders empty');
+  CheckFalse(BpListToText('not json', Txt), 'bad json rejected');
+  CheckFalse(BpListToText('{}', Txt), 'missing array rejected');
+  CheckFalse(BpListToText('{"breakpoints":{}}', Txt), 'object rejected');
+  CheckFalse(BpListToText('{"breakpoints":[{"id":"b1"}]}', Txt),
+    'row missing fields rejected');
+end;
+
+{ P3-bpcli：断点分发（用法错 → 1，不进 RPC；关口 TCP（127.0.0.1:1 恒拒）
+  → 2，四式与 decide 双开关全覆；--format/M11/会话旗 --tools/--local/
+  --provider/--output-last-message 一律 → 1） }
+procedure TestBreakpointCliDispatch;
+begin
+  CheckEqual(Int64(1), Int64(RunCli(['breakpoint'])), 'bare -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['breakpoint', 'bogus'])), 'bogus -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['breakpoint', 'set'])), 'set empty -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['breakpoint', 'set', '--session', 's'])),
+    'set missing flags -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['breakpoint', 'set', '--session', 's',
+    '--id', 'b', '--tool', 'Read', '--input', '{}', '--approve'])),
+    'set approve -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['breakpoint', 'clear', '--session', 's'])),
+    'clear missing id -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['breakpoint', 'list'])), 'list empty -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['breakpoint', 'decide', '--session', 's',
+    '--id', 'b'])), 'decide missing verdict -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['breakpoint', 'decide', '--session', 's',
+    '--id', 'b', '--approve', '--deny'])), 'decide mutex -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['breakpoint', 'list', '--session', 's',
+    '--addr', '127.0.0.1'])), 'lone addr -> 1');
+  CheckEqual(Int64(2), Int64(RunCli(['breakpoint', 'set', '--session', 's',
+    '--id', 'b', '--tool', 'Read', '--input', '{}', '--addr', '127.0.0.1',
+    '--port', '1'])), 'set closed tcp -> 2');
+  CheckEqual(Int64(2), Int64(RunCli(['breakpoint', 'clear', '--session', 's',
+    '--id', 'b', '--addr', '127.0.0.1', '--port', '1'])),
+    'clear closed tcp -> 2');
+  CheckEqual(Int64(2), Int64(RunCli(['breakpoint', 'list', '--session', 's',
+    '--addr', '127.0.0.1', '--port', '1'])), 'list closed tcp -> 2');
+  CheckEqual(Int64(2), Int64(RunCli(['breakpoint', 'decide', '--session', 's',
+    '--id', 'b', '--approve', '--addr', '127.0.0.1', '--port', '1'])),
+    'decide approve closed tcp -> 2');
+  CheckEqual(Int64(2), Int64(RunCli(['breakpoint', 'decide', '--session', 's',
+    '--id', 'b', '--deny', '--addr', '127.0.0.1', '--port', '1'])),
+    'decide deny closed tcp -> 2');
+  CheckEqual(Int64(1), Int64(RunCli(['--format', 'json', 'breakpoint', 'list',
+    '--session', 's', '--addr', '127.0.0.1', '--port', '1'])),
+    'breakpoint rejects --format');
+  CheckEqual(Int64(1), Int64(RunCli(['--allow', 'exec', 'breakpoint', 'list',
+    '--session', 's'])), 'breakpoint rejects M11 allow');
+  CheckEqual(Int64(1), Int64(RunCli(['breakpoint', 'list', '--session', 's',
+    '--tools'])), 'breakpoint rejects --tools');
+  CheckEqual(Int64(1), Int64(RunCli(['breakpoint', 'list', '--session', 's',
+    '--local'])), 'breakpoint rejects --local');
+  CheckEqual(Int64(1), Int64(RunCli(['breakpoint', 'list', '--session', 's',
+    '--provider', 'x'])), 'breakpoint rejects --provider');
+  CheckEqual(Int64(1), Int64(RunCli(['breakpoint', 'list', '--session', 's',
+    '--output-last-message'])), 'breakpoint rejects --output-last-message');
+  CheckEqual(Int64(1), Int64(RunCli(['-r', 'x', 'breakpoint', 'list',
+    '--session', 's'])), 'breakpoint rejects -r');
 end;
 
 { P2（surpass-final §5 刀 12）：small 路装配（model.small_provider 具名；
@@ -2200,6 +2462,12 @@ begin
   CheckTrue(Pos(' --session-id ', W) > 0, 'completes --session-id');
   CheckTrue(Pos(' --profile ', W) > 0, 'keeps --profile');
   CheckTrue(Pos(' analyze ', W) > 0, 'keeps commands');
+  CheckTrue(Pos(' breakpoint ', W) > 0, 'completes breakpoint (P3-bpcli)');
+  CheckTrue(Pos(' --id ', W) > 0, 'completes --id (P3-bpcli)');
+  CheckTrue(Pos(' --tool ', W) > 0, 'completes --tool (P3-bpcli)');
+  CheckTrue(Pos(' --input ', W) > 0, 'completes --input (P3-bpcli)');
+  CheckTrue(Pos(' --disabled ', W) > 0, 'completes --disabled (P3-bpcli)');
+  CheckTrue(Pos(' --approve ', W) > 0, 'completes --approve (P3-bpcli)');
 end;
 
 { B192 red: zsh 补全零旗标——`completion zsh` 只有首位置命令 spec，
@@ -2218,7 +2486,7 @@ begin
   Z := CompletionZshText;
   CheckTrue(Pos('#compdef code888', Z) = 1, 'zsh compdef header');
   CheckTrue(Pos('_arguments', Z) > 0, 'zsh uses _arguments');
-  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor completion export permission)''', Z) > 0, 'zsh command spec');
+  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor completion export permission breakpoint)''', Z) > 0, 'zsh command spec');
   CheckTrue(Pos('''--provider''', Z) > 0, 'zsh completes --provider');
   CheckTrue(Pos('''--output-last-message''', Z) > 0, 'zsh completes --output-last-message');
   CheckTrue(Pos('''--stdio''', Z) > 0, 'zsh completes --stdio');
@@ -2236,6 +2504,11 @@ begin
   CheckTrue(Pos('''--share-link''', Z) > 0, 'zsh completes --share-link (k18)');
   CheckTrue(Pos('''-r''', Z) > 0, 'zsh completes -r');
   CheckTrue(Pos('''--profile''', Z) > 0, 'zsh keeps --profile');
+  CheckTrue(Pos('''--id''', Z) > 0, 'zsh completes --id (P3-bpcli)');
+  CheckTrue(Pos('''--tool''', Z) > 0, 'zsh completes --tool (P3-bpcli)');
+  CheckTrue(Pos('''--input''', Z) > 0, 'zsh completes --input (P3-bpcli)');
+  CheckTrue(Pos('''--disabled''', Z) > 0, 'zsh completes --disabled (P3-bpcli)');
+  CheckTrue(Pos('''--approve''', Z) > 0, 'zsh completes --approve (P3-bpcli)');
 end;
 
 { B181 red: `analyze --help` 跑 turn 不烧帮助——各命令 `--help` 要么拒绝
@@ -3127,7 +3400,7 @@ begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
   Names := ListTools;
-  CheckEqual(19, Length(Names), '19 tools (K6.9 image_generate)');
+  CheckEqual(20, Length(Names), '20 tools (K6.9 image_generate + Terminal)');
 
   Home := PathJoin2(GetTempDir, 'code888-rt-tools-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
   WKey := EncodeWorkspaceKey('/ws/rt');
@@ -10913,6 +11186,12 @@ begin
   T.Test('cli export guards (k18)', @TestExportCliGuards);
   T.Test('cli permission rules parse (P2 knife-1)', @TestPermissionRulesCliParse);
   T.Test('cli permission rules dispatch (P2 knife-1)', @TestPermissionRulesCliDispatch);
+  T.Test('cli breakpoint parse (P3-bpcli)', @TestBreakpointCliParse);
+  T.Test('cli breakpoint options (P3-bpcli)', @TestBreakpointOptionsParse);
+  T.Test('cli breakpoint prescan (P3-bpcli)', @TestBreakpointPreScan);
+  T.Test('cli breakpoint params json (P3-bpcli)', @TestBreakpointParamsJson);
+  T.Test('cli breakpoint list text (P3-bpcli)', @TestBreakpointListText);
+  T.Test('cli breakpoint dispatch (P3-bpcli)', @TestBreakpointCliDispatch);
   T.Test('cli small provider assembly (P2 knife-12)', @TestSmallProviderAssembly);
   T.Test('cli worktree apply mode pure (B172)', @TestWorktreeApplyModePure);
   T.Test('cli worktree non-repo fail-closed (B155)', @TestWorktreeCliNonRepo);

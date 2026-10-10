@@ -32,6 +32,10 @@ type
     ccWorktreeRemove,
     ccWorktreeApply,
     ccPermissionRules,
+    ccBreakpointSet,
+    ccBreakpointClear,
+    ccBreakpointList,
+    ccBreakpointDecide,
     ccUnknown
   );
 

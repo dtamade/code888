@@ -63,6 +63,10 @@ type
     ccWorktreeRemove,  // code888 worktree remove …
     ccWorktreeApply,   // code888 worktree apply …
     ccPermissionRules, // code888 permission rules（P2 刀 1：D33 审计导出）
+    ccBreakpointSet,   // code888 breakpoint set（P3-bpcli：RPC-only）
+    ccBreakpointClear, // code888 breakpoint clear（P3-bpcli：幂等）
+    ccBreakpointList,  // code888 breakpoint list（P3-bpcli：逐行）
+    ccBreakpointDecide, // code888 breakpoint decide（P3-bpcli：一决）
     ccUnknown          // 未知子命令 → 退出 1
   );
 ```
@@ -83,12 +87,14 @@ flowchart TD
     C -->|tui| T[ccTui → LaunchTui]
     C -->|server lsp| G[ccServerLsp]
     C -->|permission rules| P[ccPermissionRules → 审计导出]
+    C -->|breakpoint …| Bp[ccBreakpoint* → 引擎 RPC（set/clear/list/decide）]
     C -->|无法匹配| H[输出错误 → exit 1]
 
     F --> I[DispatchAnalyze]
     T --> U[code888.tui.launch：真终端主循环 → /quit 退出 0]
     G --> J[DispatchServerLsp]
     P --> Q[ExportPermRules 行协议打印 → exit 0]
+    Bp --> R[CliBreakpoint*（sessionops）：ParseBreakpointOptions → BpCall UDS/TCP → ok/列表行；用法错 1/不可达·硬错 2]
 
     I -->|委托| K[runtime 状态机]
     J -->|委托| L[server.StartLspServer]
@@ -107,6 +113,8 @@ flowchart TD
         I
         J
         P
+        Bp
+        R
         Q
     end
 ```

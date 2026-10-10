@@ -42,7 +42,7 @@
 
 | 输入 | 预期 |
 |------|------|
-| 检查 `TCliCommand` / `CliCommand` 枚举 | 与 CONTRACT §2 全量一致（含 `ccTui` / `ccServerDaemon` / 会话旗标 `ccResume`/`ccContinue`/`ccSessionId`），无遗漏无冗余 |
+| 检查 `TCliCommand` / `CliCommand` 枚举 | 与 CONTRACT §2 全量一致（含 `ccTui` / `ccServerDaemon` / 会话旗标 `ccResume`/`ccContinue`/`ccSessionId` / 断点四式 `ccBreakpointSet`/`ccBreakpointClear`/`ccBreakpointList`/`ccBreakpointDecide`），无遗漏无冗余 |
 
 ---
 
@@ -340,6 +340,18 @@
 | 拒绝后读 `cli-analyze` 会话 | 不存在（用法错误先于副作用） |
 | 隔离 HOME `RunCli(['analyze','hi'])` 后读首条用户消息 | 返回 0，文本为 `hi`（正常 prompt 零改） |
 
+**TC-FUNC-044**：断点 argv 管理面（P3-bpcli：RPC-only，无本地状态）
+
+| 输入 | 预期 |
+|------|------|
+| `ParseCliCommand(['breakpoint','set',…])` / `clear` / `list` / `decide` | 进 `ccBreakpointSet`/`ccBreakpointClear`/`ccBreakpointList`/`ccBreakpointDecide`，Rest 原样透传；裸 `breakpoint`/坏子式 → 1 |
+| `ParseBreakpointOptions` 子命令必需集/互斥/域外/重复/空值/未知/落单 addr-port | 全 False + AErr（set=session/id/tool/input，clear=session/id，list=session（`--id` 亦拒），decide=session/id+approve^deny） |
+| `ArgsHaveBreakpointCommand` 预判 | 断点调用 True（含 decide `--deny` 开关形）；`analyze` prompt 含断点词/`--allow exec permission rules`/未知横杠词 → False（strict M11 路径零变） |
+| `RunCli(['breakpoint','decide','--session','s','--id','b','--deny','--addr','127.0.0.1','--port','1'])` | 返回 2（关口 TCP 恒拒；实现前被全局 M11 吞作缺类值 → 1，到不了 RPC） |
+| 四式全量用法错（空 Rest/缺旗/互斥/域外旗） | 全 1，不进 RPC；关口 TCP（`127.0.0.1:1`）四式 + decide 双开关全 2 |
+| `--format` 非 plain / `-r` / `--allow` / `--tools` / `--local` / `--provider` / `--output-last-message` + 断点命令 | 全 1（B174/B176/B179 同族） |
+| `BpParamsJson` 含引号/反斜杠的 tool/input | 真 JSON 解析回读一致（转义漂移在客户端杜绝）；`BpListToText` 坏形 → False（调用方 2）；`BpErrToExit(-32602)` → 1，其余 → 2 |
+
 ---
 
 ## 3. 边界测试
@@ -517,19 +529,19 @@
 | 测试类别 | 用例 ID 前缀 | 用例数 | 优先级 |
 |----------|--------------|--------|--------|
 | 编译测试 | TC-COMPILE | 3 | P0 |
-| 核心功能 | TC-FUNC | 43 | P0 |
+| 核心功能 | TC-FUNC | 44 | P0 |
 | 边界测试 | TC-EDGE | 9 | P1 |
 | 错误处理 | TC-ERR | 7 | P0 |
 | 不变量 | TC-INV | 5 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| **合计** | — | **71** | — |
+| **合计** | — | **72** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
 | 来源条款 | 覆盖用例 |
 |----------|----------|
-| CONTRACT §2 `CliCommand` 全枚举 | TC-COMPILE-003, TC-FUNC-003..012, TC-FUNC-018 |
-| CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-FUNC-018..031, TC-ERR-005..007 |
+| CONTRACT §2 `CliCommand` 全枚举 | TC-COMPILE-003, TC-FUNC-003..012, TC-FUNC-018, TC-FUNC-044 |
+| CONTRACT §3 `RunCli` / `PrintHelp` | TC-FUNC-001..011, TC-FUNC-018..031, TC-ERR-005..007, TC-FUNC-044 |
 | CONTRACT §4 `--format` / `--allow` / `--deny` / `--output-last-message` | TC-FUNC-014/015/027 |
 | CONTRACT §4 `doctor` / `completion` 运维子命令 | TC-FUNC-016/017 |
 | CONTRACT §5 退出码 4/5 档（3=config 冻结） | TC-FUNC-016/017 |

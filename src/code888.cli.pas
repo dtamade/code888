@@ -48,6 +48,10 @@ const
   ccWorktreeRemove = code888.cli.base.ccWorktreeRemove;
   ccWorktreeApply = code888.cli.base.ccWorktreeApply;
   ccPermissionRules = code888.cli.base.ccPermissionRules;
+  ccBreakpointSet = code888.cli.base.ccBreakpointSet;
+  ccBreakpointClear = code888.cli.base.ccBreakpointClear;
+  ccBreakpointList = code888.cli.base.ccBreakpointList;
+  ccBreakpointDecide = code888.cli.base.ccBreakpointDecide;
   ccUnknown = code888.cli.base.ccUnknown;
   csmNone = code888.cli.base.csmNone;
   csmContinue = code888.cli.base.csmContinue;
@@ -281,8 +285,12 @@ var
   ReqProvider: string;
   ProvSeen: Boolean;
   ProfileParsed: TPermissionProfile;
+  BpMode: Boolean;
 begin
   Cfg := nil;
+  { P3-bpcli：断点预判（全局 --deny<cls> 与 decide --deny 开关同形；
+    断点调用下 --deny 直通子命令解析，strict M11 路径零变）。 }
+  BpMode := ArgsHaveBreakpointCommand(Args);
   ToolsWanted := False;
   LspStdio := False;
   LocalWanted := False;
@@ -348,18 +356,29 @@ begin
     end
     else if A = '--deny' then
     begin
-      if I >= High(Args) then
+      if BpMode then
+      begin
+        { P3-bpcli：断点面 --deny 为 decide 开关（M11 类值不在断点面出现；
+          误用如 list 下 --deny 由子命令解析报域错，仍退出 1，不烧模型）。 }
+        J := Length(CfgArgs);
+        SetLength(CfgArgs, J + 1);
+        CfgArgs[J] := A;
+      end
+      else if I >= High(Args) then
       begin
         WriteLn(StdErr, 'error: --deny requires a permission class');
         Exit(1);
-      end;
-      Inc(I);
-      if not TryStrToPermissionClass(Args[I], PCls) then
+      end
+      else
       begin
-        WriteLn(StdErr, 'error: --deny unknown class: ', Args[I]);
-        Exit(1);
+        Inc(I);
+        if not TryStrToPermissionClass(Args[I], PCls) then
+        begin
+          WriteLn(StdErr, 'error: --deny unknown class: ', Args[I]);
+          Exit(1);
+        end;
+        DenyCls := DenyCls + [PCls];
       end;
-      DenyCls := DenyCls + [PCls];
     end
     else if A = '--output-last-message' then
       OutputLastMessage := True
@@ -603,6 +622,12 @@ begin
     WriteLn(StdErr, 'error: permission rules takes no --format (plain text audit export)');
     Exit(1);
   end;
+  if (Cmd in [ccBreakpointSet, ccBreakpointClear, ccBreakpointList,
+    ccBreakpointDecide]) and (Fmt <> 'plain') then
+  begin
+    WriteLn(StdErr, 'error: breakpoint takes no --format (plain text RPC surface)');
+    Exit(1);
+  end;
   if (Cmd in [ccVersion, ccTui, ccServerLsp, ccDoctor,
     ccWorktreeList, ccPermissionRules]) and
     (Length(Rest) > 0) then
@@ -616,6 +641,20 @@ begin
       ccPermissionRules: WriteLn(StdErr, 'error: permission rules takes no arguments');
     else
       WriteLn(StdErr, 'error: session list takes no arguments');
+    end;
+    Exit(1);
+  end;
+  { P3-bpcli：断点四式旗标必填（空 Rest 即用法错，不进 RPC/落盘；
+    细解析下沉 ParseBreakpointOptions，纯位置参数误用给用法错）。 }
+  if (Cmd in [ccBreakpointSet, ccBreakpointClear, ccBreakpointList,
+    ccBreakpointDecide]) and (Length(Rest) = 0) then
+  begin
+    case Cmd of
+      ccBreakpointSet: WriteLn(StdErr, 'error: breakpoint set takes --session <id> --id <bid> --tool <name> --input <json> [--disabled] [--addr <h> --port <p>]');
+      ccBreakpointClear: WriteLn(StdErr, 'error: breakpoint clear takes --session <id> --id <bid> [--addr <h> --port <p>]');
+      ccBreakpointList: WriteLn(StdErr, 'error: breakpoint list takes --session <id> [--addr <h> --port <p>]');
+    else
+      WriteLn(StdErr, 'error: breakpoint decide takes --session <id> --id <bid> (--approve|--deny) [--addr <h> --port <p>]');
     end;
     Exit(1);
   end;
@@ -689,6 +728,14 @@ begin
       Exit(CliWorktreeApply(Rest));
     ccPermissionRules:
       Exit(CliPermissionRules(AllowCls, DenyCls, ProfileParsed, Cfg));
+    ccBreakpointSet:
+      Exit(CliBreakpointSet(Rest));
+    ccBreakpointClear:
+      Exit(CliBreakpointClear(Rest));
+    ccBreakpointList:
+      Exit(CliBreakpointList(Rest));
+    ccBreakpointDecide:
+      Exit(CliBreakpointDecide(Rest));
     ccUnknown:
       begin
         WriteLn(StdErr, 'error: unknown command');

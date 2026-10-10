@@ -61,6 +61,19 @@ function ParseStateOptionsTcp(const ARest: array of string; out ASession: string
 function ParseTcpEndpointOptions(const ARest: array of string;
   out AAddr: string; out APort: UInt16; out AHasTcp: Boolean;
   out AErr: string): Boolean;
+{ P3-bpcli：断点旗标纯解析（子命令定必需集：set=session/id/tool/input
+  [+disabled]，clear=session/id，list=session，decide=session/id+approve^deny；
+  --addr/--port 四式通用须成对；重复/空值/未知/互斥一律 False + AErr，
+  与 ParseStateOptionsTcp 同 strict 族）。 }
+function ParseBreakpointOptions(const ASub: string; const ARest: array of string;
+  out ASession, AId, ATool, AInput: string; out ADisabled: Boolean;
+  out AApprove: Integer; out AAddr: string; out APort: UInt16;
+  out AHasTcp: Boolean; out AErr: string): Boolean;
+{ P3-bpcli：argv 断点命令预判（纯；RunCli 全局 --deny<cls> 与 decide --deny
+  开关同形歧义的消解单源：跳过已知全局值旗及其值、裸开关、--allow/--deny
+  对，首个命令候选词为 breakpoint 即 True；analyze prompt 含断点词不误判，
+  因首候选词为 analyze 即 False；未知横杠词即 False，不猜）。 }
+function ArgsHaveBreakpointCommand(const Args: array of string): Boolean;
 
 implementation
 
@@ -426,6 +439,40 @@ begin
   Result := LanBindClass(AAddr) <> lbLoopback;
 end;
 
+{ P3-bpcli：argv 断点命令预判实现。跳表与 RunCli 全局提取同源（值旗
+  --format/--profile/--sandbox/--provider/--config/-r/--resume/-s/--session-id
+  吞一值；裸开关 --tools/--local/--stdio/--output-last-message/-c/--continue
+  吞零；--allow/--deny 吞一值——M11 对或 decide 开关与其后词，预判只关心
+  命令候选词位置，两形同吞）；首个非旗标即命令候选（未知横杠词即 False）。 }
+function ArgsHaveBreakpointCommand(const Args: array of string): Boolean;
+var
+  K: Integer;
+  A: string;
+begin
+  Result := False;
+  K := 0;
+  while K <= High(Args) do
+  begin
+    A := Args[K];
+    if (A = '--format') or (A = '--profile') or (A = '--sandbox') or
+      (A = '--provider') or (A = '--config') or (A = '-r') or
+      (A = '--resume') or (A = '-s') or (A = '--session-id') then
+      Inc(K, 2)
+    else if (A = '--tools') or (A = '--local') or (A = '--stdio') or
+      (A = '--output-last-message') or (A = '-c') or (A = '--continue') then
+      Inc(K)
+    else if (A = '--allow') or (A = '--deny') then
+      Inc(K, 2)
+    else if (A <> '') and (A[1] = '-') then
+      Exit
+    else
+    begin
+      Result := A = 'breakpoint';
+      Exit;
+    end;
+  end;
+end;
+
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
   out Rest: TCliStringArray; out SessMode: TCliSessionMode;
   out SessId: string): Integer;
@@ -682,6 +729,35 @@ begin
       for I := 2 to PCount - 1 do
         Rest[I - 2] := Positional[I];
       Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
+  if A = 'breakpoint' then
+  begin
+    { P3-bpcli：断点 argv 管理入口（set/clear/list/decide；旗标细解析下沉
+      ParseBreakpointOptions；裸词/未知子式即 1，用法错误先于副作用）。 }
+    if PCount >= 2 then
+    begin
+      if Positional[1] = 'set' then
+        Cmd := ccBreakpointSet
+      else if Positional[1] = 'clear' then
+        Cmd := ccBreakpointClear
+      else if Positional[1] = 'list' then
+        Cmd := ccBreakpointList
+      else if Positional[1] = 'decide' then
+        Cmd := ccBreakpointDecide
+      else
+        Cmd := ccUnknown;
+      if Cmd <> ccUnknown then
+      begin
+        N := PCount - 2;
+        SetLength(Rest, N);
+        for I := 2 to PCount - 1 do
+          Rest[I - 2] := Positional[I];
+        Exit;
+      end;
     end;
     Cmd := ccUnknown;
     Result := 1;
@@ -973,6 +1049,228 @@ var
   LHasTcp: Boolean;
 begin
   Result := ParseStateOptionsTcp(ARest, ASession, LAddr, LPort, LHasTcp, AErr);
+end;
+
+{ P3-bpcli：断点旗标纯解析实现。值旗 (--session/--id/--tool/--input/
+  --addr/--port) 重复/空值即 False；开关旗 (--disabled/--approve/--deny)
+  重复即 False；--approve 与 --deny 互斥且 decide 下恰需其一；
+  set 下 --approve/--deny 均为域外；未知项一律 False。
+  AApprove：-1=未给，0=deny，1=approve（调用方据子式判必需）。 }
+function ParseBreakpointOptions(const ASub: string; const ARest: array of string;
+  out ASession, AId, ATool, AInput: string; out ADisabled: Boolean;
+  out AApprove: Integer; out AAddr: string; out APort: UInt16;
+  out AHasTcp: Boolean; out AErr: string): Boolean;
+var
+  I: Integer;
+  SessSeen, IdSeen, ToolSeen, InputSeen, DisSeen: Boolean;
+  ApprSeen, DenySeen, AddrSeen, PortSeen: Boolean;
+
+  function TakeValue(const AFlag: string; var ASeen: Boolean;
+    var AVal: string): Boolean;
+  begin
+    Result := False;
+    if ASeen then
+    begin
+      AErr := 'duplicate ' + AFlag;
+      Exit;
+    end;
+    if I >= High(ARest) then
+    begin
+      AErr := AFlag + ' requires a value';
+      Exit;
+    end;
+    Inc(I);
+    if Trim(ARest[I]) = '' then
+    begin
+      AErr := AFlag + ' requires a non-empty value';
+      Exit;
+    end;
+    ASeen := True;
+    AVal := ARest[I];
+    Result := True;
+  end;
+
+  function TakeSwitch(const AFlag: string; var ASeen: Boolean): Boolean;
+  begin
+    Result := False;
+    if ASeen then
+    begin
+      AErr := 'duplicate ' + AFlag;
+      Exit;
+    end;
+    ASeen := True;
+    Result := True;
+  end;
+
+begin
+  Result := False;
+  ASession := '';
+  AId := '';
+  ATool := '';
+  AInput := '';
+  ADisabled := False;
+  AApprove := -1;
+  AAddr := '';
+  APort := 0;
+  AHasTcp := False;
+  AErr := '';
+  SessSeen := False;
+  IdSeen := False;
+  ToolSeen := False;
+  InputSeen := False;
+  DisSeen := False;
+  ApprSeen := False;
+  DenySeen := False;
+  AddrSeen := False;
+  PortSeen := False;
+  if (ASub <> 'set') and (ASub <> 'clear') and (ASub <> 'list') and
+    (ASub <> 'decide') then
+  begin
+    AErr := 'unknown breakpoint subcommand: ' + ASub;
+    Exit;
+  end;
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--session' then
+    begin
+      if not TakeValue('--session', SessSeen, ASession) then
+        Exit;
+    end
+    else if ARest[I] = '--id' then
+    begin
+      if not TakeValue('--id', IdSeen, AId) then
+        Exit;
+    end
+    else if ARest[I] = '--tool' then
+    begin
+      if not TakeValue('--tool', ToolSeen, ATool) then
+        Exit;
+    end
+    else if ARest[I] = '--input' then
+    begin
+      if not TakeValue('--input', InputSeen, AInput) then
+        Exit;
+    end
+    else if ARest[I] = '--disabled' then
+    begin
+      if not TakeSwitch('--disabled', DisSeen) then
+        Exit;
+      ADisabled := True;
+    end
+    else if ARest[I] = '--approve' then
+    begin
+      if not TakeSwitch('--approve', ApprSeen) then
+        Exit;
+      AApprove := 1;
+    end
+    else if ARest[I] = '--deny' then
+    begin
+      if not TakeSwitch('--deny', DenySeen) then
+        Exit;
+      AApprove := 0;
+    end
+    else if ARest[I] = '--addr' then
+    begin
+      if not TakeValue('--addr', AddrSeen, AAddr) then
+        Exit;
+      AAddr := Trim(AAddr);
+    end
+    else if ARest[I] = '--port' then
+    begin
+      if I >= High(ARest) then
+      begin
+        AErr := '--port requires a value';
+        Exit;
+      end;
+      if PortSeen then
+      begin
+        AErr := 'duplicate --port';
+        Exit;
+      end;
+      Inc(I);
+      APort := StrToUInt16Safe(ARest[I]);
+      if APort = 0 then
+      begin
+        AErr := '--port invalid (want 1..65535)';
+        Exit;
+      end;
+      PortSeen := True;
+    end
+    else
+    begin
+      AErr := 'unknown breakpoint flag: ' + ARest[I];
+      Exit;
+    end;
+    Inc(I);
+  end;
+  if ASession = '' then
+  begin
+    AErr := '--session is required';
+    Exit;
+  end;
+  if AddrSeen <> PortSeen then
+  begin
+    AErr := '--addr and --port must be given together';
+    Exit;
+  end;
+  AHasTcp := AddrSeen and PortSeen;
+  if ApprSeen and DenySeen then
+  begin
+    AErr := '--approve and --deny are mutually exclusive';
+    Exit;
+  end;
+  if (ASub = 'set') or (ASub = 'clear') or (ASub = 'decide') then
+    if AId = '' then
+    begin
+      AErr := '--id is required';
+      Exit;
+    end;
+  if ASub = 'set' then
+  begin
+    if ATool = '' then
+    begin
+      AErr := '--tool is required';
+      Exit;
+    end;
+    if AInput = '' then
+    begin
+      AErr := '--input is required';
+      Exit;
+    end;
+    if ApprSeen or DenySeen then
+    begin
+      AErr := '--approve/--deny is only valid with decide';
+      Exit;
+    end;
+  end;
+  if (ASub = 'clear') or (ASub = 'list') then
+  begin
+    if ToolSeen or InputSeen or DisSeen or ApprSeen or DenySeen then
+    begin
+      AErr := '--tool/--input/--disabled/--approve/--deny is only valid with set/decide';
+      Exit;
+    end;
+    if (ASub = 'list') and IdSeen then
+    begin
+      AErr := '--id is only valid with set/clear/decide';
+      Exit;
+    end;
+  end;
+  if ASub = 'decide' then
+  begin
+    if ToolSeen or InputSeen or DisSeen then
+    begin
+      AErr := '--tool/--input/--disabled is only valid with set';
+      Exit;
+    end;
+    if AApprove < 0 then
+    begin
+      AErr := '--approve or --deny is required';
+      Exit;
+    end;
+  end;
+  Result := True;
 end;
 
 end.

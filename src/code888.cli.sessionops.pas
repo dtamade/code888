@@ -32,12 +32,34 @@ function CliCompletion(const ARest: array of string): Integer;
   M11 --allow/--deny 经 AAllowCls/ADenyCls 优先；零会话依赖，恒退出 0） }
 function CliPermissionRules(const AAllowCls, ADenyCls: TPClassSet;
   const AProfile: TPermissionProfile; ACfg: TConfig): Integer;
+{ P3-bpcli：断点 argv 管理入口（引擎 RPC-only，无本地状态；
+  set=设点（--disabled 缺省启用，同 Id 覆盖），clear=清点（幂等），
+  list=列表，decide=逐次命中一决（--approve^--deny）；
+  UDS 缺省，--addr/--port 走 TCP；不可达/daemon 硬错 → 2；
+  用法错 → 1；成功打印 ok/列表行 → 0） }
+function CliBreakpointSet(const ARest: array of string): Integer;
+function CliBreakpointClear(const ARest: array of string): Integer;
+function CliBreakpointList(const ARest: array of string): Integer;
+function CliBreakpointDecide(const ARest: array of string): Integer;
+{ P3-bpcli 纯面（单测直测，不经 RPC）：BpParamsJson=params 文单源
+  （JsonBuilder 逐项编码）；BpListToText=list 结果渲染（坏形 False）；
+  BpErrToExit=daemon 硬错映射（-32602→1，其余→2）。 }
+function BpParamsJson(const ASession, AId, ATool, AInput: string;
+  AWithEnabled: Boolean; AEnabled: Boolean;
+  AWithApproved: Boolean; AApproved: Boolean): string;
+function BpListToText(const AResultJson: string; out AText: string): Boolean;
+function BpErrToExit(AErrCode: Integer): Integer;
 
 implementation
 
 uses
+  nextpas.core.base,
   nextpas.core.exception,
   nextpas.core.fs,
+  nextpas.core.json,
+  nextpas.core.json.types,
+  nextpas.core.json.value,
+  nextpas.core.json.builder,
   code888.cli.parse,
   code888.session,
   code888.session.export,
@@ -537,6 +559,290 @@ begin
   finally
     Sess.Free;
   end;
+end;
+
+{ P3-bpcli 断点请求内点：params 文单源（调用方经 JsonBuilder 构造逐项
+  编码，转义漂移在客户端杜绝；key 仍由服务端 MakeApprovalKey 单源生成，
+  客户端禁重序列化——此处只送 tool/input 原文）。 }
+function BpParamsJson(const ASession, AId, ATool, AInput: string;
+  AWithEnabled: Boolean; AEnabled: Boolean;
+  AWithApproved: Boolean; AApproved: Boolean): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('sessionId');
+  B.Str(ASession);
+  if AId <> '' then
+  begin
+    B.Key('id');
+    B.Str(AId);
+  end;
+  if ATool <> '' then
+  begin
+    B.Key('tool');
+    B.Str(ATool);
+  end;
+  if AInput <> '' then
+  begin
+    B.Key('input');
+    B.Str(AInput);
+  end;
+  if AWithEnabled then
+  begin
+    B.Key('enabled');
+    B.Bool(AEnabled);
+  end;
+  if AWithApproved then
+  begin
+    B.Key('approved');
+    B.Bool(AApproved);
+  end;
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+{ P3-bpcli 断点通道内点：UDS 缺省（DiscoverDefaultSockPath + UdsLocalToken，
+  与 CliSessionState 同路径），--addr/--port 显式 TCP（与 state 远端同
+  语义，不回退本地）。AReached=False 即通道缺席（调用方判 2），
+  AErrText 带通道文案。 }
+function BpCall(const AMethod, AParamsJson, AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; out AResultJson, AErrText: string;
+  out AErrCode: Integer): Boolean;
+var
+  Sock, Tok: string;
+  Res: TUdsRpcResult;
+begin
+  Result := False;
+  AResultJson := '';
+  AErrText := '';
+  AErrCode := 0;
+  if AHasTcp then
+  begin
+    Tok := UdsLocalToken(Code888Home);
+    Res := TcpRpcCall(AAddr, APort, Tok,
+      '{"jsonrpc":"2.0","id":"bp-1","method":"' + AMethod +
+      '","params":' + AParamsJson + '}');
+    if not Res.Reached then
+    begin
+      AErrText := 'tcp ' + AAddr + ':' + IntToStr(APort) +
+        ' unreachable (run `code888 doctor` and check `lan tcp probe`)';
+      Exit;
+    end;
+    if not Res.Ok then
+    begin
+      AErrText := Res.ErrorMessage;
+      AErrCode := Res.ErrorCode;
+      Exit;
+    end;
+    AResultJson := Res.ResultJson;
+    Result := True;
+    Exit;
+  end;
+  Sock := DiscoverDefaultSockPath(Code888Home);
+  if Sock = '' then
+  begin
+    AErrText := 'no daemon socket (is the daemon running?)';
+    Exit;
+  end;
+  Tok := UdsLocalToken(Code888Home);
+  Res := UdsRpcCall(Sock, Tok,
+    '{"jsonrpc":"2.0","id":"bp-1","method":"' + AMethod +
+    '","params":' + AParamsJson + '}');
+  if not Res.Reached then
+  begin
+    AErrText := 'daemon unreachable (is the daemon running?)';
+    Exit;
+  end;
+  if not Res.Ok then
+  begin
+    AErrText := Res.ErrorMessage;
+    AErrCode := Res.ErrorCode;
+    Exit;
+  end;
+  AResultJson := Res.ResultJson;
+  Result := True;
+end;
+
+{ P3-bpcli 断点 daemon 硬错映射内点：远端码直通原则——缺席类 -32602 映 1
+  （未知会话/无在飞命中/缺参同族，与 state 同源），其余硬错映 2（忙态
+  breakpoint-busy 属 transient 但通道恒定，调用方按文案重试，不回退；
+  shed 同理——不回退本地是铁律，见裁决）。 }
+function BpErrToExit(AErrCode: Integer): Integer;
+begin
+  if AErrCode = -32602 then
+    Exit(1);
+  Exit(2);
+end;
+
+{ P3-bpcli 断点 list 渲染内点：纯（{breakpoints:[{id,enabled,key}]} → 行；
+  坏 JSON/坏形即 False → 调用方 2，不编造行）。 }
+function BpListToText(const AResultJson: string; out AText: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root, L, Item, IdV, EnV, KeyV: TJsonValue;
+  I: Integer;
+  Line: string;
+begin
+  AText := '';
+  Result := False;
+  Doc := JsonParse(AResultJson);
+  if Doc.HasError then
+    Exit;
+  Root := Doc.Root;
+  if not Root.IsObject then
+    Exit;
+  L := Root.ObjectGet('breakpoints');
+  if not (L.IsValid and (L.Kind = jnkArray)) then
+    Exit;
+  for I := 0 to Integer(L.ArrayLen) - 1 do
+  begin
+    Item := L.ArrayGet(I);
+    if not Item.IsObject then
+      Exit;
+    IdV := Item.ObjectGet('id');
+    EnV := Item.ObjectGet('enabled');
+    KeyV := Item.ObjectGet('key');
+    if not (IdV.IsValid and (IdV.Kind = jnkString)) then
+      Exit;
+    if not (EnV.IsValid and EnV.IsBool) then
+      Exit;
+    if not (KeyV.IsValid and (KeyV.Kind = jnkString)) then
+      Exit;
+    if EnV.AsBool then
+      Line := 'enabled'
+    else
+      Line := 'disabled';
+    AText := AText + IdV.AsStr.ToString + '  ' + Line + '  ' +
+      KeyV.AsStr.ToString + #10;
+  end;
+  Result := True;
+end;
+
+function CliBreakpointSet(const ARest: array of string): Integer;
+var
+  Sess, Id, Tool, Input, Addr, Err, ResJson, ErrText: string;
+  Dis: Boolean;
+  Appr, ErrCode: Integer;
+  Port: UInt16;
+  HasTcp: Boolean;
+begin
+  if not ParseBreakpointOptions('set', ARest, Sess, Id, Tool, Input, Dis,
+    Appr, Addr, Port, HasTcp, Err) then
+  begin
+    WriteLn(StdErr, 'error: breakpoint set: ', Err);
+    Exit(1);
+  end;
+  if not BpCall('code888/breakpoint/set',
+    BpParamsJson(Sess, Id, Tool, Input, True, not Dis, False, False),
+    Addr, Port, HasTcp, ResJson, ErrText, ErrCode) then
+  begin
+    if (ResJson = '') and (ErrCode = 0) then
+    begin
+      WriteLn(StdErr, 'error: breakpoint set: ', ErrText);
+      Exit(2);
+    end;
+    WriteLn(StdErr, 'error: breakpoint set: daemon: ', ErrText);
+    Exit(BpErrToExit(ErrCode));
+  end;
+  WriteLn('ok');
+  Result := 0;
+end;
+
+function CliBreakpointClear(const ARest: array of string): Integer;
+var
+  Sess, Id, Tool, Input, Addr, Err, ResJson, ErrText: string;
+  Dis: Boolean;
+  Appr, ErrCode: Integer;
+  Port: UInt16;
+  HasTcp: Boolean;
+begin
+  if not ParseBreakpointOptions('clear', ARest, Sess, Id, Tool, Input, Dis,
+    Appr, Addr, Port, HasTcp, Err) then
+  begin
+    WriteLn(StdErr, 'error: breakpoint clear: ', Err);
+    Exit(1);
+  end;
+  if not BpCall('code888/breakpoint/clear',
+    BpParamsJson(Sess, Id, '', '', False, False, False, False),
+    Addr, Port, HasTcp, ResJson, ErrText, ErrCode) then
+  begin
+    if (ResJson = '') and (ErrCode = 0) then
+    begin
+      WriteLn(StdErr, 'error: breakpoint clear: ', ErrText);
+      Exit(2);
+    end;
+    WriteLn(StdErr, 'error: breakpoint clear: daemon: ', ErrText);
+    Exit(BpErrToExit(ErrCode));
+  end;
+  WriteLn('ok');
+  Result := 0;
+end;
+
+function CliBreakpointList(const ARest: array of string): Integer;
+var
+  Sess, Id, Tool, Input, Addr, Err, ResJson, ErrText, Txt: string;
+  Dis: Boolean;
+  Appr, ErrCode: Integer;
+  Port: UInt16;
+  HasTcp: Boolean;
+begin
+  if not ParseBreakpointOptions('list', ARest, Sess, Id, Tool, Input, Dis,
+    Appr, Addr, Port, HasTcp, Err) then
+  begin
+    WriteLn(StdErr, 'error: breakpoint list: ', Err);
+    Exit(1);
+  end;
+  if not BpCall('code888/breakpoint/list',
+    BpParamsJson(Sess, '', '', '', False, False, False, False),
+    Addr, Port, HasTcp, ResJson, ErrText, ErrCode) then
+  begin
+    if (ResJson = '') and (ErrCode = 0) then
+    begin
+      WriteLn(StdErr, 'error: breakpoint list: ', ErrText);
+      Exit(2);
+    end;
+    WriteLn(StdErr, 'error: breakpoint list: daemon: ', ErrText);
+    Exit(BpErrToExit(ErrCode));
+  end;
+  if not BpListToText(ResJson, Txt) then
+  begin
+    WriteLn(StdErr, 'error: breakpoint list: daemon: bad result shape');
+    Exit(2);
+  end;
+  Write(Txt);
+  Result := 0;
+end;
+
+function CliBreakpointDecide(const ARest: array of string): Integer;
+var
+  Sess, Id, Tool, Input, Addr, Err, ResJson, ErrText: string;
+  Dis: Boolean;
+  Appr, ErrCode: Integer;
+  Port: UInt16;
+  HasTcp: Boolean;
+begin
+  if not ParseBreakpointOptions('decide', ARest, Sess, Id, Tool, Input, Dis,
+    Appr, Addr, Port, HasTcp, Err) then
+  begin
+    WriteLn(StdErr, 'error: breakpoint decide: ', Err);
+    Exit(1);
+  end;
+  if not BpCall('code888/breakpoint/decide',
+    BpParamsJson(Sess, Id, '', '', False, False, True, Appr = 1),
+    Addr, Port, HasTcp, ResJson, ErrText, ErrCode) then
+  begin
+    if (ResJson = '') and (ErrCode = 0) then
+    begin
+      WriteLn(StdErr, 'error: breakpoint decide: ', ErrText);
+      Exit(2);
+    end;
+    WriteLn(StdErr, 'error: breakpoint decide: daemon: ', ErrText);
+    Exit(BpErrToExit(ErrCode));
+  end;
+  WriteLn('ok');
+  Result := 0;
 end;
 
 end.

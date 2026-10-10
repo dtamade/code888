@@ -49,6 +49,10 @@ type
     ccWorktreeRemove, // code888 worktree remove <id>（B154）
     ccWorktreeApply,  // code888 worktree apply <id> [--mode]（B172）
     ccPermissionRules, // code888 permission rules（P2 刀 1：D33 审计导出行协议，恒退出 0）
+    ccBreakpointSet,   // code888 breakpoint set --session --id --tool --input [--disabled]（P3-bpcli：RPC-only 设点）
+    ccBreakpointClear, // code888 breakpoint clear --session --id（P3-bpcli：幂等清点）
+    ccBreakpointList,  // code888 breakpoint list --session（P3-bpcli：id enabled key 逐行）
+    ccBreakpointDecide, // code888 breakpoint decide --session --id (--approve|--deny)（P3-bpcli：一决）
     ccUnknown        // 未知子命令 → 退出 1
   );
 ```
@@ -76,6 +80,7 @@ function RunCli(args: array of string): int;
 8b. 匹配 `export` → 返回 `ccExport`（刀 18：`--session` 必需；脱敏默认开/`--raw` 显式关/`--out` 落盘/`--share-link` 走分享三态门恒拒；退出 0/1/2/3；L2-2：daemon 可达走 `session/export` RPC，Doc 原样落盘/打印，缺席回退本地，连上硬错退出码同口径）
 9. 匹配 `worktree list|create|remove|apply` → 返回 `ccWorktreeList`/`ccWorktreeCreate`/`ccWorktreeRemove`/`ccWorktreeApply`（B154/B172：cwd 仓库托管树；参数语义各分支严格校验）
 9b. 匹配 `permission rules` → 返回 `ccPermissionRules`（P2 刀 1：零参数，多余参数 → 1；M11 `--allow/--deny` 经上下文优先；恒退出 0）
+9c. 匹配 `breakpoint set|clear|list|decide` → 返回 `ccBreakpointSet`/`ccBreakpointClear`/`ccBreakpointList`/`ccBreakpointDecide`（P3-bpcli：旗标细解析下沉 `ParseBreakpointOptions`；裸词/坏子式 → 1；全局 `--deny` 与 decide 开关同形由 `ArgsHaveBreakpointCommand` 预判消解）
 10. 匹配 `version` → 返回 `ccVersion`
 11. 会话旗标 `-r/-c/-s` → `ccResume`/`ccContinue`/`ccSessionId`
 12. 无法匹配 → 输出错误信息，返回 1
