@@ -26,15 +26,16 @@ uses
   nextpas.core.base,
   nextpas.core.sync,
   nextpas.core.sync.intf,
+  code888.protocol.types,
   code888.runtime.breakpoint;
 
 const
   kBreakpointMaxPerSession = 64;
   kBreakpointBusyCode = 'breakpoint-busy';
   kBreakpointShedCode = 'breakpoint-shed';
-  { P3-bpui2 逐次命中确认：运行时 ConfirmAsk 名形（runtime.turn 侧前缀，
-    此处单源，server 侧回调据此前缀分流断点命中与常规确认）。 }
-  kBreakpointHitPrefix = '__breakpoint__:';
+  { P3-bptui：命中前缀单源下沉 protocol.types（此处别名保 server.agent
+    引用名稳定，零行为差）。 }
+  kBreakpointHitPrefix = code888.protocol.types.kBreakpointHitPrefix;
   kBreakpointSupersededCode = 'breakpoint-superseded';
   kBreakpointExpiredCode = 'breakpoint-expired';
 

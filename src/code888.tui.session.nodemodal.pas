@@ -278,6 +278,13 @@ type
     function CacheCrossItemCount: Integer;
     procedure ClearForkCache;
     procedure ClearCrossCache;
+    { P3-bptui：断点调用选择器装配（候选由会话经 SetBpCands 注入——
+      tool/input 原文来自快照消息，nodemodal 不扫消息；
+      游标走模态态 BpSel 纯面；与 fork 同形）。 }
+    function CacheBpCandCount: Integer;
+    procedure ClearBpCache;
+    procedure SetBpCands(const ACands: TBreakpointCandArray);
+    procedure BpSetAtSel(out AEffects: array of TTuiEffect);
     procedure ForkCandsToCache;
     procedure ForkRunAtSel(const AHome, AWorkspaceKey: string;
       out AEffects: array of TTuiEffect);
@@ -410,7 +417,7 @@ begin
 end;
 
 { S39/S44 模态动作数：无失败工具 → 尾部连续隐藏「locate ✗」；根数 <2 →
-  再隐「diff」（动作栏无空洞；kModalActCount=7 全显）。
+  再隐「diff」（动作栏无空洞；P3-bptui：breakpoint 恒显，kModalActCount=10 全显）。
   计数单源见 session.export（SessionExportActCount 纯函数）。 }
 function TNodeModalCtl.ActCount: Integer;
 begin
@@ -1425,6 +1432,12 @@ var
 begin
   if FState = nil then
     Exit;
+  if AAct = kModalActBreakpoint then
+  begin
+    { P3-bptui：调用方会话侧已 SetBpCands 注入（快照派生源 FMsgs 同代）；
+      此处仅镜像开关已由 reducer 置位，无候选即诚实空态。 }
+    Exit;
+  end;
   if AAct = kModalActFork then
   begin
     RebuildForkCands;
@@ -1482,6 +1495,8 @@ begin
     if FState^.Modal.ForkOpen then
       SessionViewModalRenderFork(ABuf, ALayout, FState^.Modal, FCache,
         FTree^, FModel, FTheme)
+    else if FState^.Modal.BpOpen then
+      SessionViewModalRenderBp(ABuf, ALayout, FState^.Modal, FCache, FTheme)
     else if FState^.Modal.XOpen then
       SessionViewModalRenderCross(ABuf, ALayout, FState^.Modal, FCache, FTheme)
     else
@@ -1640,6 +1655,51 @@ procedure TNodeModalCtl.ClearForkCache;
 begin
   System.SetLength(FForkCands, 0);
   System.SetLength(FCache.ForkCands, 0);
+end;
+
+{ P3-bptui：断点候选缓存装配（会话侧经 SetBpCands 注入快照派生候选；
+  渲染/键路直读 FCache.BpCands，FForkCands 式双份不建）。 }
+function TNodeModalCtl.CacheBpCandCount: Integer;
+begin
+  Result := System.Length(FCache.BpCands);
+end;
+
+procedure TNodeModalCtl.ClearBpCache;
+begin
+  FCache.BpCands := nil;
+end;
+
+procedure TNodeModalCtl.SetBpCands(const ACands: TBreakpointCandArray);
+var
+  LI: Integer;
+begin
+  System.SetLength(FCache.BpCands, System.Length(ACands));
+  for LI := 0 to System.Length(ACands) - 1 do
+    FCache.BpCands[LI] := ACands[LI];
+end;
+
+{ P3-bptui：断点设点执行（游标位候选 → efBreakpointSet 载荷；
+  成功关 picker 回动作栏（选中落 breakpoint）；空候选/越界游标静默
+  no-op（AEffects 不动，调用方判零 effect）；键路永不抛）。 }
+procedure TNodeModalCtl.BpSetAtSel(out AEffects: array of TTuiEffect);
+var
+  LSel, LN: Integer;
+begin
+  if (FState = nil) or not FState^.Modal.BpOpen then
+    Exit;
+  LN := System.Length(FCache.BpCands);
+  if LN = 0 then
+    Exit;
+  LSel := FState^.Modal.BpSel;
+  if (LSel < 0) or (LSel >= LN) then
+    Exit;
+  if System.Length(AEffects) = 0 then
+    Exit;
+  AEffects[0].Kind := efBreakpointSet;
+  AEffects[0].Payload := TuiBreakpointSetPayloadBuild(
+    FCache.BpCands[LSel].Tool, FCache.BpCands[LSel].Input);
+  SessionModalBpClose(FState^.Modal);
+  ClearBpCache;
 end;
 
 procedure TNodeModalCtl.ClearCrossCache;

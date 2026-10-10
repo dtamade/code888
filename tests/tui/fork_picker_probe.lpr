@@ -82,11 +82,11 @@ begin
       Sess.SetWorkRoot(WKey);
       Sess.SetSnapshot(Snap);
       Sess.Render(B);
-      { --- fork picker：↓×5 选 fork(5) → Enter --- }
+      { --- fork picker：↓×6 选 fork(6) → Enter（P3-bptui breakpoint@4 后移一位） --- }
       Check(Sess.ModalOpenRoot('m1'), 'modal-open');
-      for I := 1 to 5 do
+      for I := 1 to 6 do
         Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
-      Check(Sess.ModalSel = 5, 'fork-action-sel');
+      Check(Sess.ModalSel = 6, 'fork-action-sel');
       Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
       Check(Sess.State.Modal.ForkOpen, 'fork-open');
       Check(Sess.ModalForkCandidateCountForTest = 3, 'fork-rows');
@@ -114,11 +114,11 @@ begin
         Dst.Free;
       end;
       WriteLn('fork-run new-id-differs parent-linked');
-      { --- cross picker：↓×6 选 xdiff(6) → Enter --- }
+      { --- cross picker：↓×7 选 xdiff(7) → Enter（P3-bptui 后移一位） --- }
       Check(Sess.ModalOpenRoot('m1'), 'modal-reopen');
-      for I := 1 to 6 do
+      for I := 1 to 7 do
         Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
-      Check(Sess.ModalSel = 6, 'xdiff-action-sel');
+      Check(Sess.ModalSel = 7, 'xdiff-action-sel');
       Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
       Check(Sess.State.Modal.XOpen, 'cross-open');
       N := Sess.ModalCrossCandidateCountForTest;

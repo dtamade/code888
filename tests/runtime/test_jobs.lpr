@@ -33,6 +33,7 @@ uses
   code888.runtime.steer,
   code888.runtime.jobs,
   code888.runtime.breakpoint,
+  code888.protocol.types,
   code888.runtime.sched,
   code888.hooks,
   code888.tools,
@@ -1224,6 +1225,40 @@ begin
   CheckEqual(Int64(0), Int64(BreakpointEnabledCount(R)), 'none enabled');
 end;
 
+{ P3-bptui 命中名形纯面：起始保留前缀判定 + Id 提取（TUI 确认框双选项/
+  键路吞 a/桥拒 Always 三方同判据；中缀/空串/大小写变形一律 False）。 }
+procedure TestBreakpointHitPolicy;
+begin
+  CheckTrue(IsBreakpointHitTool('__breakpoint__:bp1'), 'hit prefix true');
+  CheckFalse(IsBreakpointHitTool('__doom_loop__'), 'doom loop false');
+  CheckFalse(IsBreakpointHitTool('Read'), 'plain tool false');
+  CheckFalse(IsBreakpointHitTool(''), 'empty false');
+  CheckFalse(IsBreakpointHitTool('x__breakpoint__:bp1'), 'infix false');
+  CheckFalse(IsBreakpointHitTool('__BREAKPOINT__:bp1'), 'case differs false');
+  CheckEqual('bp1', BreakpointHitIdOf('__breakpoint__:bp1'), 'id extracted');
+  CheckEqual('', BreakpointHitIdOf('Read'), 'non-hit no id');
+  CheckEqual('', BreakpointHitIdOf(''), 'empty no id');
+end;
+
+{ P3-bptui 列表行文 + 快照纯面：空表 'no breakpoints'；'id on|off' 逗点
+  拼接；快照断引用共享（桥侧后继变更不撕裂已推送 turn 视图）。 }
+procedure TestBreakpointListNoteSnapshot;
+var
+  R, S: TBreakpointRegistry;
+begin
+  R := Default(TBreakpointRegistry);
+  CheckEqual('no breakpoints', BreakpointListNote(R), 'empty note');
+  CheckTrue(BreakpointSet(R, 'b1', 'Exec:{"a":1}', True), 'set b1');
+  CheckTrue(BreakpointSet(R, 'b2', 'Read:{"p":"x"}', False), 'set b2');
+  CheckEqual('b1 on, b2 off', BreakpointListNote(R), 'rows joined');
+  S := BreakpointSnapshot(R);
+  CheckEqual(Int64(2), Int64(Length(S.Entries)), 'snapshot same content');
+  CheckTrue(BreakpointSet(R, 'b3', 'Bash:{"c":"y"}', True), 'grow management');
+  CheckEqual(Int64(2), Int64(Length(S.Entries)), 'snapshot insulated');
+  CheckTrue(BreakpointSet(R, 'b1', 'Exec:{"a":2}', False), 'overwrite mgmt');
+  CheckEqual('Exec:{"a":1}', S.Entries[0].ApprovalKey, 'snapshot key frozen');
+end;
+
 { P3-bp-wire 接线门测：命中→人工门（具名 __breakpoint__:）；拒即暂停
   （'breakpoint paused'，与 'user denied' 区分）；批即本次放行且不写
   ApprovalStore（下次同 key 仍命中）；无确认通道即暂停 fail-closed。 }
@@ -1344,6 +1379,8 @@ begin
   T.Test('Jobs drain terminal once (R-G26)', @TestJobsDrainTerminalOnce);
   T.Test('M-P2L1 job heartbeat tick', @TestJobHeartbeat);
   T.Test('P3-bp breakpoint registry', @TestBreakpointRegistry);
+  T.Test('P3-bptui breakpoint hit policy', @TestBreakpointHitPolicy);
+  T.Test('P3-bptui breakpoint list note+snapshot', @TestBreakpointListNoteSnapshot);
   T.Test('P3-bp-wire breakpoint turn wiring', @TestBreakpointTurnWiring);
   if not T.Run then
     Halt(1);

@@ -125,6 +125,13 @@ type
     procedure OptimizePrompt(const AText: string);
     { 刷新状态条（budget/session/state） }
     procedure RequestStatus;
+    { P3-bptui：断点设点（管理表 + 推送本地 runtime；忙态/无会话/坏参
+      即 False + ANote 回执，不抛）。 }
+    function BreakpointSet(const ATool, AInput: string;
+      out ANote: string): Boolean;
+    { P3-bptui：断点清除（幂等：未知 Id 亦 True，ANote 区分在席/缺席）。 }
+    function BreakpointClear(const AId: string;
+      out ANote: string): Boolean;
     { /quit：退出 TUI }
     procedure Quit;
     function GetQuitRequested: Boolean;
@@ -147,6 +154,8 @@ type
     { F-F：always 批准应答（主循环模态键 → worker 唤醒 + Always 置位）。 }
     procedure AnswerConfirmAlways;
     function ListRecent: TSessionMetaArray;
+    { P3-bptui：断点列表行文（管理表现状只读；忙态可读；ANote 即行文）。 }
+    function BreakpointList(out ANote: string): Boolean;
   end;
 
   { t09 折叠窄口：折叠 Id 取回/写回；失败静默不崩。 }
@@ -202,6 +211,12 @@ type
     { F-F：always 批准应答（同批准 + Always 置位）。 }
     procedure AnswerConfirmAlways;
     function ListRecent: TSessionMetaArray;
+    { P3-bptui：断点面三法（IRunPort/ISnapshotPort 同签名；组合口径一致）。 }
+    function BreakpointSet(const ATool, AInput: string;
+      out ANote: string): Boolean;
+    function BreakpointClear(const AId: string;
+      out ANote: string): Boolean;
+    function BreakpointList(out ANote: string): Boolean;
     function TakeFoldIds: TuiFoldIdArray;
     procedure SaveUiFoldState(const AIds: array of string);
     function RepoDiscover(const AStartPath: string): string;
@@ -217,6 +232,34 @@ type
     property SessionHome: string read GetSessionHome;
   end deprecated 'use IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort (REMOVAL_IN 0.2.0)';
 
+{ P3-bptui：efBreakpointSet 载荷编解码单源（'tool'#10'input'，首个 #10
+  分隔；tool 为标识恒不含 #10，input 原文直通可含 #10；tool 空即 False。
+  picker 侧装配、loop 侧解析、桥侧消费三方同源，不各自切串）。 }
+function TuiBreakpointSetPayloadBuild(const ATool, AInput: string): string;
+function TuiBreakpointSetPayloadParse(const APayload: string;
+  out ATool, AInput: string): Boolean;
+
 implementation
+
+function TuiBreakpointSetPayloadBuild(const ATool, AInput: string): string;
+begin
+  Result := ATool + #10 + AInput;
+end;
+
+function TuiBreakpointSetPayloadParse(const APayload: string;
+  out ATool, AInput: string): Boolean;
+var
+  I: Integer;
+begin
+  ATool := '';
+  AInput := '';
+  Result := False;
+  I := System.Pos(#10, APayload);
+  if I <= 1 then
+    Exit;
+  ATool := System.Copy(APayload, 1, I - 1);
+  AInput := System.Copy(APayload, I + 1, System.Length(APayload));
+  Result := True;
+end;
 
 end.

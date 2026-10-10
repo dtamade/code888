@@ -35,6 +35,7 @@ uses
   nextpas.core.tui.widget.input_editor,
   nextpas.core.tui.widget.scrollbar,
   code888.session,
+  code888.protocol.types,
   code888.tui.theme,
   code888.tui.scrollback.model,
   code888.tui.scrollback.types,
@@ -162,6 +163,7 @@ type
   TSessionCompleteDirArray = code888.tui.complete.TDirEntryArray;
   TSessionCompleteEntryArray = code888.tui.complete.TSessionEntryArray;
   TSessionStatusRunner = code888.tui.statusproc.TStatusCmdRunner;
+  TSessionMessage = code888.protocol.types.TMessage;
 
 const
   kScrollWheelLines = CODE888_TUI_SCROLL_WHEEL_LINES;              { S21 滚轮一次滚动行数（SCROLL §3；单源 CODE888_TUI_SCROLL_WHEEL_LINES） }
@@ -232,6 +234,9 @@ type
     FPointerCtl: TPointerCtl;
     FScrollCtrl: TSessionScrollCtrl;       { S21 统一滚动控制器（数学全委托 core） }
     FTree: TSessionResponseTree;            { S22 消息响应树缓存（SetSnapshot 重建） }
+    { P3-bptui：快照消息留存（断点调用选择器候选派生源；引用换出，
+      与 FTree 同代；Bp picker 经 derive 纯面扫描，不持 tree 输入）。 }
+    FMsgs: array of TSessionMessage;
     { S46 跟随锚点装配单源见 session.state（TSessionFollowAnchor
       值语义；边框滞留/收敛余量/世代三件同生共灭；ViewRow0 消费）。 }
     FFollow: TSessionFollowAnchor;
@@ -719,6 +724,7 @@ type
     function ModalDiffStatsGetter: TSessionDiffStats; { S44 统计镜像（测试） }
     function ModalDiffResSelIndex: Integer; { S44 记录选中 getter（测试） }
     function ModalForkCandidateCountForTest: Integer; { FH-D2-① fork 候选数（测试） }
+    function ModalBpCandidateCountForTest: Integer; { P3-bptui 断点候选数（测试） }
     function ModalCrossCandidateCountForTest: Integer; { FH-D2-① cross 候选数（测试） }
     function ModalCrossItemCountForTest: Integer; { FH-D2-① cross 结果行数（测试） }
     function NavigateRoot(ADelta: Integer; out AEffects: array of TTuiEffect): Integer; { S39 Alt+↑/↓ }
@@ -1160,6 +1166,9 @@ end;
 
 procedure TuiSession.SetSnapshot(const ASnap: TSessionSnapshot);
 begin
+  { P3-bptui：快照消息留存（断点调用选择器候选派生源；引用换出整代；
+    快跳路径亦换装——候选须与屏上同代，否则 picker 指旧调用）。 }
+  FMsgs := Copy(ASnap.Messages, 0, Length(ASnap.Messages));
   { SESSION-TREE 左树：当前会话 Id 落账（Loaded 判据 + Enter 恢复 no-op；
     快照换装即更新，早于快跳早退）。 }
   FTreeCtl.SetCurrentId(ASnap.Id);
@@ -2179,7 +2188,8 @@ begin
 end;
 
 { S39/S44 模态动作数：无失败工具 → 尾部连续隐藏「locate ✗」；根数 <2 →
-  再隐「diff」（FH-D2-①：fork/xdiff 恒显；kModalActCount=9 全显）。
+  再隐「diff」（FH-D2-①：fork/xdiff 恒显；P3-bptui：breakpoint@4 恒显；
+  kModalActCount=10 全显）。
   计数单源见 session.export（SessionExportActCount 纯函数）。 }
 function TuiSession.ModalActCount: Integer;
 begin
@@ -2281,6 +2291,12 @@ end;
 function TuiSession.ModalForkCandidateCountForTest: Integer;
 begin
   Result := FNodeModalCtl.CacheForkCandCount;
+end;
+
+{ P3-bptui 断点候选测试镜像（个数即长度）。 }
+function TuiSession.ModalBpCandidateCountForTest: Integer;
+begin
+  Result := FNodeModalCtl.CacheBpCandCount;
 end;
 
 function TuiSession.ModalCrossCandidateCountForTest: Integer;
@@ -2636,6 +2652,12 @@ procedure TuiSession.MsgSlashCmdCb(const AMsg: TTuiMsg);
 begin
   if TuiCommandParse(AMsg.Text) <> tcOptimize then
     SessionComposerClearIfEmpty(FEditor, FState.Composer.Input.Text);
+  { P3-bptui：`/breakpoint set` 开 picker 后候选注入（reducer 已置 BpOpen；
+    slash 路不经 taModalAction，故此处补一次与 MsgModalCb 同源注入）。 }
+  if (TuiCommandParse(AMsg.Text) = tcBreakpoint) and (FState.Modal.BpOpen) then
+    FNodeModalCtl.SetBpCands(
+      code888.tui.session.derive.TuiBreakpointCands(FMsgs,
+        FState.Modal.Root, CODE888_TUI_BREAKPOINT_CAND_CAP));
 end;
 
 function TuiSession.MsgModalCb(const AMsg: TTuiMsg;
@@ -2643,9 +2665,17 @@ function TuiSession.MsgModalCb(const AMsg: TTuiMsg;
 begin
   Result := FNodeModalCtl.MsgModalCb(AMsg, AEffects);
   { FH-D2-①：fork/xdiff 分发后装配（S44 的 DiffCands 经 ActionDispatch 内回调；
-    fork/cross 走此后装配：候选+镜像一次建成，渲染直读）。 }
+    fork/cross 走此后装配：候选+镜像一次建成，渲染直读）。
+    P3-bptui：breakpoint 候选走快照派生（FMsgs 同代；derive 纯面扫描；
+    经 SetBpCands 注入 nodemodal 缓存，渲染直读）。 }
   if (AMsg.Action = taModalAction) and (Result >= 0) then
+  begin
     FNodeModalCtl.AfterModalAction(FSessionHome, WorkspaceKeyForTest, AMsg.Arg);
+    if (AMsg.Arg = kModalActBreakpoint) and (FState.Modal.BpOpen) then
+      FNodeModalCtl.SetBpCands(
+        code888.tui.session.derive.TuiBreakpointCands(FMsgs,
+          FState.Modal.Root, CODE888_TUI_BREAKPOINT_CAND_CAP));
+  end;
 end;
 
 procedure TuiSession.MsgSlashTabCb(const AMsg: TTuiMsg);

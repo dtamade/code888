@@ -4540,24 +4540,24 @@ begin
   Sess.SetSnapshot(MakeJumpFailSnap);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  { 失败根 u1：动作数 9（双根 + 失败；FH-D2-①：fork5/xdiff6 恒显），动作栏渲染出 fork/xdiff/locate ✗ 与 diff }
+  { 失败根 u1：动作数 10（双根 + 失败；FH-D2-①：fork6/xdiff7 恒显；P3-bptui：breakpoint@4 恒显），动作栏渲染出 breakpoint/fork/xdiff/locate ✗ 与 diff }
   CheckTrue(Sess.ModalOpenRoot('u1'), 'modal u1 opens');
-  CheckEqual(9, Sess.ModalActCount, 'failed dual root has 9 actions');
+  CheckEqual(10, Sess.ModalActCount, 'failed dual root has 10 actions');
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('locate', AllAsString(B)) > 0, 'modal shows locate');
-  { 无失败根 u2：动作数 8，尾部连续隐藏只藏 diff（locate@7 可见 no-op，D2 定案；fork5/xdiff6 恒显） }
+  { 无失败根 u2：动作数 9，尾部连续隐藏只藏 diff（locate@8 可见 no-op，D2 定案；breakpoint@4/fork6/xdiff7 恒显） }
   CheckTrue(Sess.ModalOpenRoot('u2'), 'modal u2 opens');
-  CheckEqual(8, Sess.ModalActCount, 'ok dual root has 8 actions');
+  CheckEqual(9, Sess.ModalActCount, 'ok dual root has 9 actions');
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('locate', AllAsString(B)) > 0,
-    'tail-hide: ok root shows locate idx7 no-op');
+    'tail-hide: ok root shows locate idx8 no-op');
   CheckTrue(Pos('[diff]', AllAsString(B)) = 0, 'ok root hides diff');
   CheckTrue(Pos(' diff ', AllAsString(B)) = 0, 'ok root hides diff unselected form');
-  { 回 u1：↓×7 选中索引 7（locate ✗；FH-D2-①：fork5/xdiff6 前置）→ Enter 关模态 + 跳失败块 }
+  { 回 u1：↓×8 选中索引 8（locate ✗；P3-bptui breakpoint@4 后移一位；fork6/xdiff7 前置）→ Enter 关模态 + 跳失败块 }
   Sess.ModalOpenRoot('u1');
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
@@ -4566,7 +4566,8 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
-  CheckEqual(7, Sess.ModalSel, 'down x7 selects locate');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(8, Sess.ModalSel, 'down x8 selects locate');
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual('', Sess.State.Modal.Root, 'modal closed after jump');
   CheckTrue(Sess.State.View.Mode = smFixed, 'jump -> fixed');
@@ -4996,8 +4997,8 @@ end;
 
 { ── S44 子树对比（对比子模态 picker → 结果视图）─────────────────────── }
 
-{ S44：ModalActCount 值域 9/8/7——失败双根 9 / 无失败双根 8（尾部连续隐藏
-  只藏 diff、locate@7 可见 no-op；FH-D2-①：fork5/xdiff6 恒显）/ 单根无失败 7（两开关全隐） }
+{ S44：ModalActCount 值域 10/9/8——失败双根 10 / 无失败双根 9（尾部连续隐藏
+  只藏 diff、locate@8 可见 no-op；FH-D2-①：fork6/xdiff7 恒显；P3-bptui breakpoint@4 恒显）/ 单根无失败 8（两开关全隐） }
 procedure TestModalActCountDomain;
 var
   Sess: TuiSession;
@@ -5007,21 +5008,21 @@ begin
   Sess.SetSnapshot(MakeJumpFailSnap);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   CheckTrue(Sess.ModalOpenRoot('u1'), 'domain u1 opens');
-  CheckEqual(9, Sess.ModalActCount, 'failed dual root 9');
+  CheckEqual(10, Sess.ModalActCount, 'failed dual root 10');
   CheckTrue(Sess.ModalOpenRoot('u2'), 'domain u2 opens');
-  CheckEqual(8, Sess.ModalActCount, 'ok dual root 8');
+  CheckEqual(9, Sess.ModalActCount, 'ok dual root 9');
   Sess.Render(B);
   CheckTrue(Pos('locate', AllAsString(B)) > 0,
-    'tail-hide: locate visible idx7 no-op');
+    'tail-hide: locate visible idx8 no-op');
   CheckTrue(Pos('[diff]', AllAsString(B)) = 0, 'ok dual hides diff');
   CheckTrue(Pos(' diff ', AllAsString(B)) = 0, 'ok dual hides diff unselected form');
   Sess.Free;
   B.Free;
-  { 单根无失败 → 7（两开关全隐；fork5/xdiff6 恒显） }
+  { 单根无失败 → 8（两开关全隐；breakpoint@4/fork6/xdiff7 恒显） }
   Sess := MakeTreeSession;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   CheckTrue(Sess.ModalOpenRoot('u1'), 'single opens');
-  CheckEqual(7, Sess.ModalActCount, 'single ok root 7');
+  CheckEqual(8, Sess.ModalActCount, 'single ok root 8');
   Sess.Render(B);
   CheckTrue(Pos('[diff]', AllAsString(B)) = 0, 'single hides diff');
   CheckTrue(Pos(' diff ', AllAsString(B)) = 0, 'single hides diff unselected form');
@@ -5044,10 +5045,10 @@ begin
   Sess.SetSnapshot(MakeJumpFailSnap);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  { 1) 失败双根 → 域顶 9 }
+  { 1) 失败双根 → 域顶 10 }
   CheckTrue(Sess.ModalOpenRoot('u1'), 'flow u1 opens');
-  CheckEqual(9, Sess.ModalActCount, 'flow count 9');
-  { 2) ↓×8 选 diff(8) → Enter 进 picker（清搜索态） }
+  CheckEqual(10, Sess.ModalActCount, 'flow count 10');
+  { 2) ↓×9 选 diff(9) → Enter 进 picker（清搜索态） }
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
@@ -5056,7 +5057,8 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
-  CheckEqual(8, Sess.ModalSel, 'down x8 selects diff');
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckEqual(9, Sess.ModalSel, 'down x9 selects diff');
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckTrue(Sess.State.Modal.DiffOpen, 'picker opens');
   CheckTrue(not Sess.State.Modal.DiffResult, 'picker stage');
@@ -5114,6 +5116,7 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckTrue(Sess.State.Modal.DiffResult, 'result again');
@@ -5123,7 +5126,7 @@ begin
   CheckEqual('u1', Sess.State.Modal.Root, 'esc1 keeps modal');
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   CheckTrue(not Sess.State.Modal.DiffOpen, 'esc2 diff closed');
-  CheckEqual(8, Sess.ModalSel, 'esc2 sel diff action');
+  CheckEqual(9, Sess.ModalSel, 'esc2 sel diff action');
   CheckEqual('u1', Sess.State.Modal.Root, 'esc2 keeps modal');
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   CheckEqual('', Sess.State.Modal.Root, 'esc3 S22 closes modal');
@@ -5131,7 +5134,84 @@ begin
   B.Free;
 end;
 
-{ S44：9 项动作栏 65 列边界（dialog 盒 56→72，ContentW 70；diff 不截断）+ 结果视图行断言 }
+{ P3-bptui 门测：断点调用选择器 E2E（真 TuiSession 路径：SetSnapshot 留存
+  FMsgs → 模态动作 breakpoint 开 picker → 候选派生自快照 tool_use →
+  Enter 发 efBreakpointSet 载荷 tool#10input → 关 picker 回动作栏）。
+  fixture tool_use 须带 Input 原文（exact-only 键不重序列化，input 直通）。 }
+procedure TestBreakpointPickerFlow;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  A: array of TMessage;
+  S: TSessionSnapshot;
+  C: TToolCall;
+  I: Integer;
+  LTool, LInput: string;
+begin
+  SetLength(A, 3);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart('跑一下');
+  A[1].Id := 'a1'; A[1].Role := mrAssistant;
+  C := Default(TToolCall); C.Id := 'c1'; C.Name := 'bash';
+  C.Input := '{"cmd":"ls"}';
+  SetLength(A[1].Parts, 1); A[1].Parts[0] := MakeToolUsePart(C);
+  A[2].Id := 'a2'; A[2].Role := mrAssistant; A[2].Phase := mpFinalAnswer;
+  SetLength(A[2].Parts, 1); A[2].Parts[0] := MakeTextPart('好');
+  S := Default(TSessionSnapshot);
+  SetLength(S.Messages, 3);
+  for I := 0 to 2 do
+    S.Messages[I] := A[I];
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  try
+    Sess.SetSnapshot(S);
+    Sess.Render(B);
+    CheckTrue(Sess.ModalOpenRoot('u1'), 'bp modal opens');
+    { ↓×4 选 breakpoint(4) → Enter 开 picker（候选=快照派生 1 条 bash） }
+    for I := 1 to 4 do
+      Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+    CheckEqual(4, Sess.ModalSel, 'down x4 selects breakpoint');
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckTrue(Sess.State.Modal.BpOpen, 'bp picker opens');
+    CheckEqual(1, Sess.ModalBpCandidateCountForTest, 'bp one candidate');
+    Sess.Render(B);
+    CheckTrue(Pos('选择调用', AllText(B)) > 0, 'bp picker title renders');
+    CheckTrue(Pos('bash', AllAsString(B)) > 0, 'bp candidate row renders');
+    { Enter → efBreakpointSet 载荷 tool#10input → 关 picker 回动作栏 }
+    for I := 0 to 3 do
+    begin
+      Fx[I].Kind := efNone;
+      Fx[I].Payload := '';
+    end;
+    I := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckTrue(I >= 1, 'bp emits effect');
+    CheckTrue(Fx[0].Kind = efBreakpointSet, 'bp set effect kind');
+    CheckTrue(TuiBreakpointSetPayloadParse(Fx[0].Payload, LTool, LInput),
+      'bp payload parses');
+    CheckEqual('bash', LTool, 'bp payload tool');
+    CheckEqual('{"cmd":"ls"}', LInput, 'bp payload input passthrough');
+    CheckTrue(not Sess.State.Modal.BpOpen, 'bp closes picker');
+    CheckEqual(4, Sess.ModalSel, 'bp esc sel lands breakpoint');
+    { Esc 关 picker 回动作栏腿：重开 → Esc → 选中落 breakpoint }
+    Sess.ApplyMsg(TuiMsgModalAction(kModalActBreakpoint), Fx);
+    CheckTrue(Sess.State.Modal.BpOpen, 'bp reopens via action');
+    Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    CheckTrue(not Sess.State.Modal.BpOpen, 'bp esc closes picker');
+    CheckEqual(4, Sess.ModalSel, 'bp esc sel lands breakpoint');
+    { /breakpoint list → efBreakpointList；clear → efBreakpointClear 载 id }
+    Sess.ApplyMsg(TuiMsgSlashCommand('/breakpoint'), Fx);
+    CheckTrue(Fx[0].Kind = efBreakpointList, 'slash bare lists');
+    Sess.ApplyMsg(TuiMsgSlashCommand('/breakpoint clear bash'), Fx);
+    CheckTrue(Fx[0].Kind = efBreakpointClear, 'slash clear clears');
+    CheckEqual('bash', Fx[0].Payload, 'slash clear carries id');
+  finally
+    Sess.Free;
+    B.Free;
+  end;
+end;
+
+{ S44：10 项动作栏 65 列边界（dialog 盒 56→72，ContentW 70；diff 不截断）+ 结果视图行断言 }
 procedure TestModalDiffRender;
 var
   Sess: TuiSession;
@@ -5144,12 +5224,14 @@ begin
   Sess.Render(B);
   CheckTrue(Sess.ModalOpenRoot('u1'), 'render u1 opens');
   Sess.Render(B);
-  CheckTrue(Pos(' diff ', AllAsString(B)) > 0, '9-item bar shows diff unselected (65col)');
+  CheckTrue(Pos(' diff ', AllAsString(B)) > 0, '10-item bar shows diff unselected (65col)');
   CheckTrue(Pos('[fork]', AllAsString(B)) = 0, 'fork unselected at sel0');
-  CheckTrue(Pos(' fork ', AllAsString(B)) > 0, '9-item bar shows fork');
-  CheckTrue(Pos(' xdiff ', AllAsString(B)) > 0, '9-item bar shows xdiff');
+  CheckTrue(Pos(' fork ', AllAsString(B)) > 0, '10-item bar shows fork');
+  CheckTrue(Pos(' xdiff ', AllAsString(B)) > 0, '10-item bar shows xdiff');
+  CheckTrue(Pos('breakpoint', AllAsString(B)) > 0, '10-item bar shows breakpoint');
   CheckTrue(Pos('locate', AllAsString(B)) > 0, 'failed bar locate');
-  { 进 picker（↓×8 选 diff@8）→ Enter → 结果行断言 }
+  { 进 picker（↓×9 选 diff@9）→ Enter → 结果行断言 }
+  Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
@@ -5186,8 +5268,8 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Sess.ModalOpenRoot('u1'), 'nodiff u1 opens');
-  CheckEqual(8, Sess.ModalActCount, 'nodiff count 8');
-  { 无失败双根 → diff 仅 count=9 可达（D2 尾部连续隐藏）——直调开 picker（同 ③ 范式） }
+  CheckEqual(9, Sess.ModalActCount, 'nodiff count 9');
+  { 无失败双根 → diff 仅 count=10 可达（D2 尾部连续隐藏）——直调开 picker（同 ③ 范式） }
   Sess.ApplyMsg(TuiMsgModalAction(kModalActDiff), Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual(1, Sess.ModalDiffItemCount, 'nodiff one keep');
@@ -5213,8 +5295,8 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Sess.ModalOpenRoot('u1'), 'duo u1 opens');
-  CheckEqual(8, Sess.ModalActCount, 'duo count 8');
-  { 双空无失败 → diff UI 不可达（count=8）——直调开 picker }
+  CheckEqual(9, Sess.ModalActCount, 'duo count 9');
+  { 双空无失败 → diff UI 不可达（count=9）——直调开 picker }
   Sess.ApplyMsg(TuiMsgModalAction(kModalActDiff), Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual(0, Sess.ModalDiffItemCount, 'duo empty items');
@@ -6759,6 +6841,23 @@ begin
   N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   CheckEqual(1, N, 'esc answers');
   CheckEqual('deny', Fx[0].Payload, 'esc denies');
+  { P3-bptui：断点命中无 Always——a 吞键零 effect，待决保持；
+    y/Enter 放行一次，n/Esc 阻断本次 }
+  Sess.SetConfirmPending('__breakpoint__:bash', 'breakpoint hit: bash');
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  CheckEqual(0, N, 'bp a swallowed, no effect');
+  CheckTrue(Sess.ConfirmOpen, 'bp still open after a');
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('y'), []).Key, Fx);
+  CheckEqual(1, N, 'bp y answers');
+  CheckEqual('approve', Fx[0].Payload, 'bp y one-shot approve');
+  Sess.SetConfirmPending('__breakpoint__:bash', 'breakpoint hit: bash');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(1, N, 'bp enter answers');
+  CheckEqual('approve', Fx[0].Payload, 'bp enter one-shot approve');
+  Sess.SetConfirmPending('__breakpoint__:bash', 'breakpoint hit: bash');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual(1, N, 'bp esc answers');
+  CheckEqual('deny', Fx[0].Payload, 'bp esc denies');
   Sess.Free;
 end;
 
@@ -6785,6 +6884,31 @@ begin
   CheckTrue(Pos('[n]', LJoined) > 0, 'deny key shown');
   CheckTrue(Pos('批', LJoined) > 0, 'approve label shown');
   CheckTrue(Pos('拒', LJoined) > 0, 'deny label shown');
+  Sess.Free;
+  B.Free;
+end;
+
+{ P3-bptui 门测：断点命中渲染（'确认 · 断点 <id>' + 放行一次/阻断本次行，无 [a]） }
+procedure TestBreakpointConfirmRender;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  LJoined: string;
+  I: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.SetConfirmPending('__breakpoint__:bash', 'breakpoint hit: bash');
+  Sess.Render(B);
+  LJoined := AllText(B);
+  CheckTrue(Pos('断点', LJoined) > 0, 'bp title shows breakpoint');
+  CheckTrue(Pos('bash', LJoined) > 0, 'bp title shows id');
+  CheckTrue(Pos('[y]', LJoined) > 0, 'bp one-shot key shown');
+  CheckTrue(Pos('[n]', LJoined) > 0, 'bp deny key shown');
+  CheckTrue(Pos('[a]', LJoined) = 0, 'bp hides always key');
+  CheckTrue(Pos('放行', LJoined) > 0, 'bp one-shot label shown');
+  CheckTrue(Pos('阻断', LJoined) > 0, 'bp deny label shown');
   Sess.Free;
   B.Free;
 end;
@@ -8904,7 +9028,7 @@ end;
 
 { FH-D2-① fork 键路（真 `TuiSession` 路径，不直调 Ctl）：
   落盘三消息会话 → SetSessionHome/SetSnapshot → 开模态 →
-  ↓×5 选 fork(5) → Enter 进 picker（候选 3 倒序）→ Enter 跳新会话
+  ↓×6 选 fork(6) → Enter 进 picker（候选 3 倒序）→ Enter 跳新会话
   （首 effect = efResumeSession 载新 id，且 parent 链正确）。
   渲染腿：fork picker 标题可达。 }
 procedure TestFForkKeyRoute;
@@ -8941,10 +9065,10 @@ begin
     Sess.SetSnapshot(Snap);
     Sess.Render(B);
     CheckTrue(Sess.ModalOpenRoot('m1'), 'modal opens on user root');
-    { ↓×5 → fork(5) }
-    for I := 1 to 5 do
+    { ↓×6 → fork(6)（P3-bptui breakpoint@4 后移一位） }
+    for I := 1 to 6 do
       Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
-    CheckEqual(5, Sess.ModalSel, 'down x5 selects fork');
+    CheckEqual(6, Sess.ModalSel, 'down x6 selects fork');
     Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
     CheckTrue(Sess.State.Modal.ForkOpen, 'fork picker opens');
     CheckEqual(3, Sess.ModalForkCandidateCountForTest, 'fork three candidates');
@@ -9023,7 +9147,7 @@ begin
     { Esc 回动作栏选中落 fork }
     Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
     CheckTrue(not Sess.State.Modal.ForkOpen, 'esc closes fork');
-    CheckEqual(5, Sess.ModalSel, 'esc sel lands fork');
+    CheckEqual(6, Sess.ModalSel, 'esc sel lands fork');
   finally
     Sess.Free;
     B.Free;
@@ -9074,10 +9198,10 @@ begin
     Sess.SetSnapshot(Snap);
     Sess.Render(B);
     CheckTrue(Sess.ModalOpenRoot('m1'), 'modal opens');
-    { ↓×6 → xdiff(6) }
-    for I := 1 to 6 do
+    { ↓×7 → xdiff(7)（P3-bptui breakpoint@4 后移一位） }
+    for I := 1 to 7 do
       Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
-    CheckEqual(6, Sess.ModalSel, 'down x6 selects xdiff');
+    CheckEqual(7, Sess.ModalSel, 'down x7 selects xdiff');
     Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
     CheckTrue(Sess.State.Modal.XOpen, 'cross picker opens');
     CheckEqual(1, Sess.ModalCrossCandidateCountForTest, 'one other session');
@@ -9094,7 +9218,7 @@ begin
     CheckTrue(not Sess.State.Modal.XResult, 'esc1 back to picker');
     Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
     CheckTrue(not Sess.State.Modal.XOpen, 'esc2 closes cross');
-    CheckEqual(6, Sess.ModalSel, 'esc2 sel lands xdiff');
+    CheckEqual(7, Sess.ModalSel, 'esc2 sel lands xdiff');
   finally
     Sess.Free;
     B.Free;
@@ -10000,6 +10124,8 @@ begin
   T.Test('confirm feedback render (B69)', @TestConfirmFeedbackRender);
   T.Test('confirm feedback parse contract (B78)', @TestConfirmFeedbackParse);
   T.Test('confirm deny submit normalize (B82)', @TestConfirmDenySubmitNormalize);
+  T.Test('breakpoint confirm render (P3-bptui)', @TestBreakpointConfirmRender);
+  T.Test('breakpoint picker flow (P3-bptui)', @TestBreakpointPickerFlow);
   T.Test('effect count integrity (B3a)', @TestEffectCountIntegrity);
   T.Test('todo subview nav (B4)', @TestTodoSubviewNav);
   T.Test('review diff via bridge (t15)', @TestReviewDiffViaBridge);

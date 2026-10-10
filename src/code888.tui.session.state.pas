@@ -265,6 +265,10 @@ procedure SessionModalDiffShowResult(var AModal: TTuiModalState);
   与 DiffClose 同形）。 }
 procedure SessionModalForkMove(var AModal: TTuiModalState; ADelta: Integer);
 procedure SessionModalForkClose(var AModal: TTuiModalState);
+{ P3-bptui 断点调用选择器纯面（关回动作栏选中落 breakpoint；候选缓存
+  清零留调用方，与 ForkClose 同形）。 }
+procedure SessionModalBpMove(var AModal: TTuiModalState; ADelta: Integer);
+procedure SessionModalBpClose(var AModal: TTuiModalState);
 { FH-D2-① 跨会话 diff picker→result 纯面（与 Diff* 同形；选中落 xdiff）。 }
 procedure SessionModalXMove(var AModal: TTuiModalState; ADelta: Integer);
 procedure SessionModalXResMove(var AModal: TTuiModalState; ADelta: Integer);
@@ -890,6 +894,19 @@ begin
   AModal.ForkOpen := False;
   AModal.ForkSel := 0;
   AModal.Sel := kModalActFork;
+end;
+
+{ P3-bptui：断点选择器游标/关闭纯面（与 Fork 同形）。 }
+procedure SessionModalBpMove(var AModal: TTuiModalState; ADelta: Integer);
+begin
+  Inc(AModal.BpSel, ADelta);
+end;
+
+procedure SessionModalBpClose(var AModal: TTuiModalState);
+begin
+  AModal.BpOpen := False;
+  AModal.BpSel := 0;
+  AModal.Sel := kModalActBreakpoint;
 end;
 
 { FH-D2-①：跨会话 diff picker→result 两阶段（与 Diff* 同形）。 }

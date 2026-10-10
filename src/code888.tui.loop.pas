@@ -28,6 +28,10 @@ uses
   code888.session,
   code888.version;
 
+{ P3-bptui 断点命中判据（实现见 implementation，常量值与
+  protocol.types.kBreakpointHitPrefix 同源，parity 门测锁定）。 }
+function LoopIsBreakpointHitTool(const ATool: string): Boolean;
+
 type
   TTuiEffect = code888.tui.app.TTuiEffect;
 
@@ -63,6 +67,7 @@ type
     FUdsSock: string;
     FUdsToken: string;
     FUdsLastPollMs: QWord;
+  protected
     function EffectToPort(const E: TTuiEffect): Boolean;
     { S24/K94 换绑同步缝：Resume/NewSession 经桥 NewBound 后镜像已就绪，
       此处经与 OnTick 同一 PumpSnapshot 缝同步换装，下帧 Render 即见，
@@ -73,6 +78,10 @@ type
     procedure RefreshSessionLists;
     { 左树单独刷新（换绑/启动时用；不打扰 picker 开关态） }
     procedure RefreshSessionTree;
+  public
+    { P3-bptui：EffectToPort 直驱探针（门测经真 loop 落窄口；与
+      QuitEventForTest 同形——真对象直驱，不重实现分派）。 }
+    function FireEffectForTest(const E: TTuiEffect): Boolean;
   protected
     procedure OnInit; override;
     procedure Render(var Frame: TFrame); override;
@@ -137,12 +146,20 @@ function LoopStartupPasteFiltered(const AText: string;
 implementation
 
 uses
-  { 体-only：异常基类（resize 记因 on E 分支；接口不直连异常面）。 }
   nextpas.core.exception,
   nextpas.core.text.conv,
   { 体-only：UDS 跟随链路节流判据（装配顶聚合允许全向；server 接触不出
     udssnap，D2-TUI-SERVER-USES 守卫）。 }
   code888.tui.udssnap;
+
+{ P3-bptui 判据实现（值与 protocol.types.kBreakpointHitPrefix 同源；
+  全限定调用保单源，见 CONTRACT §42；parity 由 test_loop 钉同值）。 }
+function LoopIsBreakpointHitTool(const ATool: string): Boolean;
+const
+  kPrefix = '__breakpoint__:';
+begin
+  Result := System.Copy(ATool, 1, System.Length(kPrefix)) = kPrefix;
+end;
 
 constructor TuiAppLoop.CreateWithPorts(ASession: TuiSession;
   ARun: IRunPort; ASnap: ISnapshotPort; AFold: IFoldPort;
@@ -254,6 +271,11 @@ end;
 function TuiAppLoop.QuitEventForTest(const Ev: TEvent): Boolean;
 begin
   Result := IsQuitEvent(Ev);
+end;
+
+function TuiAppLoop.FireEffectForTest(const E: TTuiEffect): Boolean;
+begin
+  Result := EffectToPort(E);
 end;
 
 function TuiAppLoop.ResizeNoteForTest: string;
@@ -410,6 +432,8 @@ begin
 end;
 
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
+var
+  LTool2, LReason2, LNote2: string;
 begin
   { G12：全窄口 nil 即整效果无操作（兼容旧 `FBridge=nil` 早退语义）；
     部分窄口缺席只禁对应分支，其余照走（fail-closed 逐分支）。 }
@@ -476,14 +500,51 @@ begin
     efAnswerConfirm:
       if FSnap <> nil then
         { F-F：'approve-always' = 批准 + Always 置位（同形免问沉淀）；
-          其余沿旧二元形（'approve' 批准，否则拒绝）。 }
+          其余沿旧二元形（'approve' 批准，否则拒绝）。
+          P3-bptui：断点命中无 Always——payload 恒非 'approve-always'
+          （键路已吞 a；此处防御性拒收：断点会话下 'approve-always'
+          按普通批准收敛，不置位，不静默沉淀）。 }
         if E.Payload = 'approve-always' then
-          FSnap.AnswerConfirmAlways
+        begin
+          if FSession.ConfirmOpen and
+            LoopIsBreakpointHitTool(FSession.ConfirmTool) then
+            FSnap.AnswerConfirm(True, '')
+          else
+            FSnap.AnswerConfirmAlways;
+        end
         else
           FSnap.AnswerConfirm(E.Payload = 'approve',
             code888.tui.session.state.SessionConfirmFeedbackOf(E.Payload))
       else
         Exit;
+    { P3-bptui：断点面三效果（末位追加；失败回执经 efStatusNote 同通道；
+      成功亦回 ANote（set/clear/list 同形），失败不抛）。 }
+    efBreakpointSet:
+      begin
+        if FRun = nil then Exit;
+        if not TuiBreakpointSetPayloadParse(E.Payload, LTool2, LReason2) then
+          FSession.SetCopyHint('usage: /breakpoint [list|clear <id>]')
+        else if not FRun.BreakpointSet(LTool2, LReason2, LNote2) then
+          FSession.SetCopyHint(LNote2)
+        else
+          FSession.SetCopyHint(LNote2);
+      end;
+    efBreakpointClear:
+      begin
+        if FRun = nil then Exit;
+        if not FRun.BreakpointClear(E.Payload, LNote2) then
+          FSession.SetCopyHint(LNote2)
+        else
+          FSession.SetCopyHint(LNote2);
+      end;
+    efBreakpointList:
+      begin
+        if FSnap = nil then Exit;
+        if FSnap.BreakpointList(LNote2) then
+          FSession.SetCopyHint(LNote2)
+        else
+          FSession.SetCopyHint(LNote2);
+      end;
     efQuit:
       begin
         if FRun = nil then Exit;

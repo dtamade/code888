@@ -367,6 +367,12 @@
 |------|------|
 | `diff` 视图 | `TuiDiffSubtree` 展示工具序列 diff，纯函数可测 |
 
+**TC-D27-014**：断点面（P3-bptui）
+
+| 输入 | 预期 |
+|------|------|
+| `/breakpoint [list\|clear]` + 模态 `breakpoint@4` + 命中确认 | slash 17 命令（sgRun）；picker 候选快照派生、载荷 `tool#10input` 直通；桥本地表+推送 runtime；确认仅放行一次/阻断本次（无 Always 四层禁）；门测 `test_session breakpoint confirm render/picker flow` + `test_loop breakpoint effects via ports` |
+
 ---
 
 ## 测试矩阵
@@ -379,10 +385,10 @@
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 7 | P0 |
 | 依赖约束 | TC-DEP | 5 | P1 |
-| D27 产品/性能 | TC-D27 | 13 | P0/P1 |
+| D27 产品/性能 | TC-D27 | 14 | P0/P1 |
 | 模态外壳 | TC-MODAL | 9 | P0 |
 | 留存窗 | TC-RET | 4 | P1 |
-| **合计** | — | **63** | — |
+| **合计** | — | **64** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE / D27）
 

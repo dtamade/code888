@@ -145,6 +145,9 @@ const
   CODE888_TUI_PICKER_RECENT_MAX = 12;
   CODE888_TUI_PICKER_RECENT_VIS = 10;
   CODE888_TUI_PICKER_COMPLETE_MAX = 10;
+  { P3-bptui：断点调用选择器候选帽（子树 tool_use 扫描上限；64 与断点表
+    单会话封顶同值，picker 永远装得下全表语义）。 }
+  CODE888_TUI_BREAKPOINT_CAND_CAP = 64;
   CODE888_TUI_FOLD_VERSION = 1;
   { M-memo：备忘录上限三件（单源；锚 grok MAX_MANUAL_OBSERVATION_BYTES 64KB
     单条 + memory 1000 条库容；条目不可变，置顶/归档只改 index.json）。 }
@@ -251,7 +254,7 @@ const
   CODE888_TUI_MERMAID_BIT_D = 2;
   CODE888_TUI_MERMAID_BIT_L = 4;
   CODE888_TUI_MERMAID_BIT_R = 8;
-  CODE888_TUI_MODAL_ACT_COUNT = 9; { FH-D2-①：copy/export/search/fold/close/fork/xdiff/locate/diff }
+  CODE888_TUI_MODAL_ACT_COUNT = 10; { P3-bptui：copy/export/search/fold/breakpoint/close/fork/xdiff/locate/diff }
   CODE888_TUI_MERMAID_FRAME_TL = '┌';
   CODE888_TUI_MERMAID_FRAME_TR = '┐';
   CODE888_TUI_MERMAID_FRAME_BL = '└';

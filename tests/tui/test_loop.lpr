@@ -979,6 +979,14 @@ begin
     'empty root denies relative');
   CheckTrue(TuiPathWithinRoot('', ''), 'empty identity');
 end;
+
+{ P3-bptui：loop 判据与 protocol.types 前缀 parity（同值双实现防漂移；
+  loop 体-only 不直引 types 避 TEvent 抢名，值漂即红）。 }
+procedure TestLoopBreakpointPrefixParity;
+begin
+  CheckTrue(LoopIsBreakpointHitTool('__breakpoint__:bash'), 'loop hit prefix');
+  CheckTrue(not LoopIsBreakpointHitTool('bash'), 'loop non-hit');
+end;
 procedure TestNewSession;
 var
   Br: TRuntimeBridge;
@@ -1521,6 +1529,8 @@ type
     procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
     procedure AnswerConfirmAlways;
     function ListRecent: TSessionMetaArray;
+    { P3-bptui：快照窄口断点列表桩（默认空表行文；门测可预置）。 }
+    function BreakpointList(out ANote: string): Boolean;
     function _AddRef: LongInt; cdecl;
     function _Release: LongInt; cdecl;
   end;
@@ -1552,7 +1562,6 @@ type
   public
     procedure FireEvent(const Ev: TEvent);
     procedure FireTick;
-    { 首帧初始化（受保护方法；cracker 开可见性，供折叠态注回等一次性缝直驱） }
     procedure FireInit;
     { t13d 动画续帧直驱：Render 是动画请求的布点（core DispatchNoneStep 的
       DispatchTick→ConsumeAnimationRequest 次序决定请求不能布在 tick 里） }
@@ -1647,14 +1656,91 @@ begin
   Inc(AnswerCalls);
 end;
 
+{ P3-bptui 门测：断点面经真 loop EffectToPort 落窄口（Fake 全真源）—
+  set/clear/list 三效果 + 失败回执 + approve-always 断点防御分支。
+  cracker 仅开 EffectToPort 可见性（与 FireEvent 同形，不重实现分派）。 }
+procedure TestLoopBreakpointEffects; forward;
+
 function TTestSnapPort.ListRecent: TSessionMetaArray;
 begin
   Result := nil;
 end;
 
+function TTestSnapPort.BreakpointList(out ANote: string): Boolean;
+begin
+  ANote := 'no breakpoints';
+  Result := True;
+end;
+
 function MakeLoopSession: TuiSession;
 begin
   Result := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+end;
+
+{ P3-bptui 门测：断点面经真 loop EffectToPort 落窄口（Fake 全真源）—
+  set/clear/list 三效果 + 失败回执。cracker 仅开 EffectToPort 可见性
+  （与 FireEvent 同形，不重实现分派）。 }
+procedure TestLoopBreakpointEffects;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run narrow QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap narrow QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold narrow QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work narrow QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'treefold narrow QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  RunIf := nil;
+  SnapIf := nil;
+  FoldIf := nil;
+  WorkIf := nil;
+  TreeIf := nil;
+  try
+    E.Kind := efBreakpointSet;
+    E.Payload := TuiBreakpointSetPayloadBuild('bash', '{"cmd":"ls"}');
+    CheckTrue(Lp.FireEffectForTest(E), 'set dispatches');
+    CheckEqual(1, System.Length(Fake.BpSetCalls), 'set calls once');
+    CheckTrue(Sess.CopyHint <> '', 'set receipts hint');
+    E.Kind := efBreakpointClear;
+    E.Payload := 'bash';
+    CheckTrue(Lp.FireEffectForTest(E), 'clear dispatches');
+    CheckEqual(1, System.Length(Fake.BpClearCalls), 'clear calls once');
+    E.Kind := efBreakpointList;
+    E.Payload := '';
+    CheckTrue(Lp.FireEffectForTest(E), 'list dispatches');
+    CheckEqual(1, Fake.BpListCalls, 'list calls once');
+    CheckTrue(Sess.CopyHint <> '', 'list receipts hint');
+    Fake.FakeBpSetOk := False;
+    Fake.FakeBpNote := 'breakpoint table busy (turn in flight)';
+    E.Kind := efBreakpointSet;
+    E.Payload := TuiBreakpointSetPayloadBuild('bash', '{}');
+    CheckTrue(Lp.FireEffectForTest(E), 'failed set dispatches');
+    CheckEqual('breakpoint table busy (turn in flight)', Sess.CopyHint,
+      'failed set surfaces note');
+    Fake.FakeBpSetOk := True;
+  finally
+    Lp.Free;
+    Sess.Free;
+    RunIf := nil;
+    SnapIf := nil;
+    FoldIf := nil;
+    WorkIf := nil;
+    TreeIf := nil;
+    Fake := nil;
+  end;
 end;
 
 { 空闲关闸：双闲（无滚动流/无重试倒计时）时 IdlePollTimeoutMs 放到
@@ -3122,6 +3208,8 @@ begin
   T.Test('startup ghost first-key passthrough (U3 wiring)', @TestStartupGhostFirstKeyPassThrough);
   T.Test('startup ghost picker guard (U3 wiring)', @TestStartupGhostPickerGuard);
   T.Test('narrow ports wiring (G12)', @TestLoopNarrowPortsWiring);
+  T.Test('breakpoint effects via ports (P3-bptui)', @TestLoopBreakpointEffects);
+  T.Test('breakpoint prefix parity (P3-bptui)', @TestLoopBreakpointPrefixParity);
   T.Test('notify title seq (G23)', @TestLoopNotifyTitleSeq);
   T.Test('notify bel gated (G23)', @TestLoopNotifyBelGated);
   T.Test('d2 uds route pure', @TestD2UdsRoute);

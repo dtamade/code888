@@ -19,6 +19,7 @@ interface
 uses
   nextpas.core.tui.event,
   nextpas.core.tui.widget.input_editor,
+  code888.protocol,
   code888.tui.app,
   code888.tui.port,
   code888.tui.review,
@@ -62,15 +63,19 @@ type
     mkoForkUp, mkoForkDown, mkoForkRun, mkoForkClose,
     mkoXResUp, mkoXResDown, mkoXJump, mkoXBackToPicker,
     mkoXUp, mkoXDown, mkoXBuild, mkoXClose,
+    { P3-bptui：断点调用选择器独占（与 mkoFork* 同形；空 picker Enter
+      上浮由执行侧静默 no-op；末位追加，既有序号不动）。 }
+    mkoBpUp, mkoBpDown, mkoBpRun, mkoBpClose,
     mkoActPrev, mkoActNext, mkoActRun, mkoActClose);
 
 { 对话模态键路决策（const 模态态/事件零拷贝只读；命中/候选/记录长度
   调用方传入做钳制；坏参收敛 mkoPass/mkoIgnore）。
-  FH-D2-①：fork/X 候选数经 AForkCandN/AXCandN/AXItemN（默认 0 = 未接调用方收敛 ignore）。 }
+  FH-D2-①：fork/X 候选数经 AForkCandN/AXCandN/AXItemN（默认 0 = 未接调用方收敛 ignore）。
+  P3-bptui：断点候选数经 ABpCandN（默认 0 同族）。 }
 function SessionModalKeyOp(const AModal: TTuiModalState;
   const AEv: TKeyEvent; ASearchHitN, ADiffCandN,
   ADiffItemN: Integer; AForkCandN: Integer = 0; AXCandN: Integer = 0;
-  AXItemN: Integer = 0): TSessionModalKeyOp;
+  AXItemN: Integer = 0; ABpCandN: Integer = 0): TSessionModalKeyOp;
 type
   { 重命名子模态键路决策（ApplyEvent rename 段单源；facet 纯决策零副作用，
     持有者据此执行唯一副作用：取消/提交/编辑器键）。
@@ -237,7 +242,7 @@ function SessionPreEditKeyOp(const AEv: TKeyEvent;
   必须恰好是 [kmCtrl]，Shift+Ctrl+C 之类不抢）。**两者皆假 ⇒ 不抢占**，沿 core
   原义退出——这一格是逃生阀：全都不接的话用户就再也退不出应用（与 codex 的
   `interrupt_or_quit` 分级同形，t13q 三仓对照已锚）。 }
-function SessionCtrlCNotQuit(const AEv: TEvent;
+function SessionCtrlCNotQuit(const AEv: nextpas.core.tui.event.TEvent;
   AHasSel, ATurnActive: Boolean): Boolean;
 
 type
@@ -299,6 +304,9 @@ function SessionInputSubmitConfirmDeny(var AConfirm: TSessionConfirmBox;
   AMaxLen: Integer; out AEffects: array of TTuiEffect): Integer;
 
 implementation
+
+uses
+  code888.protocol.types;
 
 function SessionInputIsEditAction(AAction: TTuiAction): Boolean;
 begin
@@ -490,8 +498,14 @@ begin
       if (AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y')) then
         Exit(ckoApprove)
       else if (AEv.Ch = Ord('a')) or (AEv.Ch = Ord('A')) then
-        { F-F：always 批准（同形免问沉淀；显式用户选择，不静默升级） }
-        Exit(ckoApproveAlways)
+        { P3-bptui：断点命中无 Always——'放行一次/阻断本次'二选项单源
+          （protocol.types.IsBreakpointHitTool 纯判据；a 吞键零 effect，
+          待决保持，不可经键路沉淀 Always；渲染侧同判据隐藏 [a] 行）。 }
+        if IsBreakpointHitTool(ABox.Tool) then
+          Exit(ckoIgnore)
+        else
+          { F-F：always 批准（同形免问沉淀；显式用户选择，不静默升级） }
+          Exit(ckoApproveAlways)
       else if (AEv.Ch = Ord('n')) or (AEv.Ch = Ord('N')) then
         Exit(ckoEnterFeedback)
       else
@@ -556,7 +570,7 @@ end;
 function SessionModalKeyOp(const AModal: TTuiModalState;
   const AEv: TKeyEvent; ASearchHitN, ADiffCandN,
   ADiffItemN: Integer; AForkCandN: Integer = 0; AXCandN: Integer = 0;
-  AXItemN: Integer = 0): TSessionModalKeyOp;
+  AXItemN: Integer = 0; ABpCandN: Integer = 0): TSessionModalKeyOp;
 begin
   { 非模态域 → 落后续共享键路。 }
   if AModal.Root = '' then
@@ -654,6 +668,29 @@ begin
         Exit(mkoForkRun);
       kcEsc:
         Exit(mkoForkClose);
+    else
+      Exit(mkoIgnore);
+    end;
+  end;
+  { P3-bptui 断点调用选择器独占（fork 同形；空候选 Enter 照发 Run，
+    由执行侧静默 no-op；互斥序：fork 段在前，Bp 独立 open 位）。 }
+  if AModal.BpOpen then
+  begin
+    case AEv.Code of
+      kcUp:
+        if AModal.BpSel > 0 then
+          Exit(mkoBpUp)
+        else
+          Exit(mkoIgnore);
+      kcDown:
+        if AModal.BpSel < ABpCandN - 1 then
+          Exit(mkoBpDown)
+        else
+          Exit(mkoIgnore);
+      kcEnter:
+        Exit(mkoBpRun);
+      kcEsc:
+        Exit(mkoBpClose);
     else
       Exit(mkoIgnore);
     end;
@@ -942,7 +979,7 @@ begin
   Result := peoPass;
 end;
 
-function SessionCtrlCNotQuit(const AEv: TEvent; AHasSel,
+function SessionCtrlCNotQuit(const AEv: nextpas.core.tui.event.TEvent; AHasSel,
   ATurnActive: Boolean): Boolean;
 begin
   if AEv.Kind <> evKey then

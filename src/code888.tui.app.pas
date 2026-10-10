@@ -110,6 +110,10 @@ type
     { FH-D2-①：fork picker 态（候选存 nodemodal FCache.ForkCands） }
     ForkOpen: Boolean;
     ForkSel: Integer;
+    { P3-bptui：断点调用选择器态（候选存 nodemodal FCache.BpCands，
+      与 fork/X/Diff/Search 互斥，同一时刻只一 open 位）。 }
+    BpOpen: Boolean;
+    BpSel: Integer;
     { FH-D2-①：跨会话 diff picker→result 态（候选/结果行存 FCache.Cross*） }
     XOpen: Boolean;
     XSel: Integer;
@@ -232,8 +236,15 @@ type
       `ComposerDirty` 已经变假，第二次 Esc 连镜像路径都走不到（实测：
       Esc 后 EditorContent='abc' 仍在、Mirror=''）。真源在 session 侧，
       由本效果出 reducer 走 EffectToPort 落地。末位追加，既有序号不动。 }
-    efComposerClear);
-
+    efComposerClear,
+    { P3-bptui：断点面三效果（末位追加，既有序号不动；枚举为内存序、
+      非持久化 ABI）。
+      efBreakpointSet：Payload = TuiBreakpointSetPayloadBuild('tool'#10'input')
+      → loop 调 IRunPort.BreakpointSet（管理表 + 推送 runtime）；
+      efBreakpointClear：Payload = 断点 Id → IRunPort.BreakpointClear（幂等）；
+      efBreakpointList：Payload 空 → ISnapshotPort.BreakpointList，
+      行文经 efStatusNote 回显（与 /status 同一条反馈通路，零新通道）。 }
+    efBreakpointSet, efBreakpointClear, efBreakpointList);
   TTuiEffect = record
     Kind: TTuiEffectKind;
     Payload: string;
@@ -246,11 +257,15 @@ const
   kModalActExport = 1;
   kModalActSearch = 2;   { S43：子树搜索（常显） }
   kModalActFold = 3;
-  kModalActClose = 4;
-  kModalActFork = 5;     { FH-D2-①：会话分叉 picker（恒可见；空候选诚实空态） }
-  kModalActXDiff = 6;    { FH-D2-①：跨会话 diff picker（恒可见；空候选诚实空态） }
-  kModalActJumpFail = 7; { S39：定位子树首个失败工具（无失败/单根按尾部连续隐藏，可见时 no-op） }
-  kModalActDiff = 8;     { S44：子树对比（RootCount≥2 且当前根含失败才可达（count=9）） }
+  { P3-bptui：kModalActBreakpoint = 4（调用选择设点；fold 后一位，
+    与 fold 内容组相邻；恒显，尾部隐藏只动末两项；close/fork/xdiff/
+    locate/diff 后移一位，kModalActCount 9→10）。 }
+  kModalActBreakpoint = 4;
+  kModalActClose = 5;
+  kModalActFork = 6;     { FH-D2-①：会话分叉 picker（恒可见；空候选诚实空态） }
+  kModalActXDiff = 7;    { FH-D2-①：跨会话 diff picker（恒可见；空候选诚实空态） }
+  kModalActJumpFail = 8; { S39：定位子树首个失败工具（无失败/单根按尾部连续隐藏，可见时 no-op） }
+  kModalActDiff = 9;     { S44：子树对比（RootCount≥2 且当前根含失败才可达（count=10）） }
   kModalActCount = CODE888_TUI_MODAL_ACT_COUNT;
 
   { 滚动输入流（刀 20，锚 grok-build `input/mouse.rs`）：分帧 cadence 16ms
@@ -262,9 +277,10 @@ const
 type
   { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact/panels…） }
   { t13j：tcAnimations 末位追加（既有序号不动）。}
+  { P3-bptui：tcBreakpoint 末位追加（既有序号不动；parity 门测自动覆盖）。}
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
     tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan,
-    tcMermaid, tcReview, tcAnimations, tcMemo);
+    tcMermaid, tcReview, tcAnimations, tcMemo, tcBreakpoint);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -385,7 +401,8 @@ begin
   else if LName = 'mermaid' then Result := tcMermaid
   else if LName = 'review' then Result := tcReview
   else if LName = 'animations' then Result := tcAnimations
-  else if LName = 'memo' then Result := tcMemo;
+  else if LName = 'memo' then Result := tcMemo
+  else if LName = 'breakpoint' then Result := tcBreakpoint;
 end;
 
 function TuiCommandName(ACmd: TTuiCommand): string;
@@ -407,6 +424,7 @@ begin
     tcReview: Result := '/review';
     tcMemo: Result := '/memo';
     tcAnimations: Result := '/animations [on|off]';
+    tcBreakpoint: Result := '/breakpoint [list|clear <id>]';
     else Result := 'unknown';
   end;
 end;
@@ -749,6 +767,8 @@ begin
   AModal.DiffResSel := 0;
   AModal.ForkOpen := False;
   AModal.ForkSel := 0;
+  AModal.BpOpen := False;
+  AModal.BpSel := 0;
   AModal.XOpen := False;
   AModal.XSel := 0;
   AModal.XResult := False;
@@ -910,6 +930,58 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
           reducer 只发效果，不持任何 memo 态——memo 态全在 memoctl 瞬态；
           命令枚举末位，既有命令语义不动） }
         Push(efMemoOpen, '');
+      tcBreakpoint:
+        { P3-bptui：/breakpoint 参数式（裸词 ≡ list；`set` 开调用选择器；
+          `clear <id>` 幂等清除）。
+          set 不走参数式（tool+input 原文手输必错形）→ 只开 Bp picker
+          （候选在 session 分发后重建，与 fork 同形；须先开某条对话，
+          否则回执指引）。
+          list/clear 发窄口效果（loop 转运行/快照端口；失败回执经
+          efStatusNote，与 /status 同一条反馈通路）；未知子式给用法行。 }
+        begin
+          LArg := System.Copy(ACmd, 12, MaxInt);
+          while (System.Length(LArg) > 0) and (LArg[1] = ' ') do
+            System.Delete(LArg, 1, 1);
+          if LArg = 'set' then
+          begin
+            if AState.Modal.Root <> '' then
+            begin
+              AState.Modal.SearchOpen := False;
+              AState.Modal.Search := '';
+              AState.Modal.SearchSel := 0;
+              AState.Modal.DiffOpen := False;
+              AState.Modal.DiffResult := False;
+              AState.Modal.DiffSel := 0;
+              AState.Modal.DiffResSel := 0;
+              AState.Modal.ForkOpen := False;
+              AState.Modal.ForkSel := 0;
+              AState.Modal.BpOpen := False;
+              AState.Modal.BpSel := 0;
+              AState.Modal.XOpen := False;
+              AState.Modal.XResult := False;
+              AState.Modal.XSel := 0;
+              AState.Modal.XResSel := 0;
+              AState.Modal.BpOpen := True;
+              AState.Modal.BpSel := 0;
+            end
+            else
+              Push(efStatusNote, 'breakpoint: open a dialog first');
+          end
+          else if (LArg = '') or (LArg = 'list') then
+            Push(efBreakpointList, '')
+          else if System.Copy(LArg, 1, 6) = 'clear ' then
+          begin
+            System.Delete(LArg, 1, 6);
+            while (System.Length(LArg) > 0) and (LArg[1] = ' ') do
+              System.Delete(LArg, 1, 1);
+            if LArg = '' then
+              Push(efStatusNote, 'usage: /breakpoint [list|clear <id>]')
+            else
+              Push(efBreakpointClear, LArg);
+          end
+          else
+            Push(efStatusNote, 'usage: /breakpoint [list|clear <id>]');
+        end;
       tcAnimations:
         { t13j：/animations [on|off]——动画运行时开关（UX §1.1）。无参 = 切换，
           带参 = 显式三态之外的二值（on/off）。范式对齐刀 38 /mermaid 与 K102
@@ -1339,6 +1411,8 @@ begin
             AState.Modal.SearchOpen := True;
             AState.Modal.Search := '';
             AState.Modal.SearchSel := 0;
+            AState.Modal.BpOpen := False;
+            AState.Modal.BpSel := 0;
           end;
         end
         else if LArg = kModalActFold then
@@ -1373,11 +1447,37 @@ begin
             AState.Modal.DiffResSel := 0;
             AState.Modal.ForkOpen := False;
             AState.Modal.ForkSel := 0;
+            AState.Modal.BpOpen := False;
+            AState.Modal.BpSel := 0;
             AState.Modal.XOpen := False;
             AState.Modal.XSel := 0;
             AState.Modal.XResult := False;
             AState.Modal.XResSel := 0;
           end
+        else if LArg = kModalActBreakpoint then
+        begin
+          { P3-bptui：进入断点调用选择器（候选在 session 分发后重建；
+            与其余子模态互斥；Root 为空不开——动作栏无此分支可达，
+            属防御）。 }
+          if AState.Modal.Root <> '' then
+          begin
+            AState.Modal.SearchOpen := False;
+            AState.Modal.Search := '';
+            AState.Modal.SearchSel := 0;
+            AState.Modal.DiffOpen := False;
+            AState.Modal.DiffResult := False;
+            AState.Modal.DiffSel := 0;
+            AState.Modal.DiffResSel := 0;
+            AState.Modal.ForkOpen := False;
+            AState.Modal.ForkSel := 0;
+            AState.Modal.XOpen := False;
+            AState.Modal.XResult := False;
+            AState.Modal.XSel := 0;
+            AState.Modal.XResSel := 0;
+            AState.Modal.BpOpen := True;
+            AState.Modal.BpSel := 0;
+          end;
+        end
         else if LArg = kModalActFork then
         begin
           { FH-D2-①：进入 fork picker（候选在 session 分发后重建；与其余子模态互斥） }
@@ -1396,6 +1496,8 @@ begin
             AState.Modal.XResSel := 0;
             AState.Modal.ForkOpen := True;
             AState.Modal.ForkSel := 0;
+            AState.Modal.BpOpen := False;
+            AState.Modal.BpSel := 0;
           end;
         end
         else if LArg = kModalActXDiff then
@@ -1412,6 +1514,8 @@ begin
             AState.Modal.DiffResSel := 0;
             AState.Modal.ForkOpen := False;
             AState.Modal.ForkSel := 0;
+            AState.Modal.BpOpen := False;
+            AState.Modal.BpSel := 0;
             AState.Modal.XOpen := True;
             AState.Modal.XResult := False;
             AState.Modal.XSel := 0;
@@ -1432,6 +1536,8 @@ begin
             AState.Modal.DiffResSel := 0;
             AState.Modal.ForkOpen := False;
             AState.Modal.ForkSel := 0;
+            AState.Modal.BpOpen := False;
+            AState.Modal.BpSel := 0;
             AState.Modal.XOpen := False;
             AState.Modal.XResult := False;
             AState.Modal.XSel := 0;

@@ -18,12 +18,18 @@ uses
   nextpas.core.base,
   code888.session,
   code888.protocol,
-  code888.tui.app;
+  code888.tui.app,
+  code888.tui.session.export;
 
 function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;
 function TuiSubagentsFromSnapshot(const ASnap: TSessionSnapshot): TSubagentInfoArray;
 function TuiTodoFromSnapshot(const ASnap: TSessionSnapshot): TTodoItemArray;
 function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
+{ P3-bptui 断点调用候选（纯；const 零拷贝只读）：ARootId 所在消息
+  起至下一 mrUser（不含）区间内的 pkToolUse（Name 非空；input 原文直通，
+  不重序列化）；时序收集至 ACap（≤0 即 64）；根缺席/空区间即空数组。 }
+function TuiBreakpointCands(const AMsgs: array of TMessage;
+  const ARootId: string; ACap: Integer): TBreakpointCandArray;
 
 implementation
 
@@ -381,6 +387,53 @@ begin
         if LCV.IsValid and (LCV.Kind = jnkString) then
           Result := LCV.AsStr.ToString;
       end;
+end;
+
+{ P3-bptui：断点调用候选实现（根消息下标定位 → 次 mrUser 截断 → 时序收集；
+  Name 空跳过（side 面板同口径）；input 经 string() 原文直通；
+  ACap 封顶保 picker 有界）。 }
+function TuiBreakpointCands(const AMsgs: array of TMessage;
+  const ARootId: string; ACap: Integer): TBreakpointCandArray;
+var
+  LStart, LEnd, LM, LP, LN: Integer;
+  LName: string;
+begin
+  Result := nil;
+  if ACap <= 0 then
+    ACap := 64;
+  LStart := -1;
+  for LM := 0 to System.Length(AMsgs) - 1 do
+    if AMsgs[LM].Id = ARootId then
+    begin
+      LStart := LM;
+      Break;
+    end;
+  if LStart < 0 then
+    Exit;
+  LEnd := System.Length(AMsgs);
+  for LM := LStart + 1 to System.Length(AMsgs) - 1 do
+    if AMsgs[LM].Role = mrUser then
+    begin
+      LEnd := LM;
+      Break;
+    end;
+  LN := 0;
+  System.SetLength(Result, 0);
+  for LM := LStart to LEnd - 1 do
+    for LP := 0 to System.Length(AMsgs[LM].Parts) - 1 do
+    begin
+      if LN >= ACap then
+        Exit;
+      if AMsgs[LM].Parts[LP].Kind <> pkToolUse then
+        Continue;
+      LName := AMsgs[LM].Parts[LP].ToolUse.Name;
+      if LName = '' then
+        Continue;
+      System.SetLength(Result, LN + 1);
+      Result[LN].Tool := LName;
+      Result[LN].Input := string(AMsgs[LM].Parts[LP].ToolUse.Input);
+      Inc(LN);
+    end;
 end;
 
 end.

@@ -34,6 +34,7 @@ uses
   code888.protocol,
   code888.session,
   code888.runtime,
+  code888.runtime.breakpoint,
   code888.tui.port,
   code888.tui.runtimeport.cells;
 
@@ -97,6 +98,10 @@ type
       nil=未装配 → move fail-closed False） }
     FRegistry: TProjectRegistry;
     FGitMgr: IGitManager;   { K99：变更随迁三段式的 git 面（SetProjectRoots 装配） }
+    { P3-bptui：本地断点管理表（TUI 单进程面；server 表是 daemon 面，
+      两表不共享——TUI 直连本地 runtime，设点即推送 SetBreakpoints；
+      忙态/无会话/坏参 fail-closed False + ANote，不抛）。 }
+    FBp: TBreakpointRegistry;
     { Seams: NewBound/LoadUiFoldCache/SetMirror = binding + mirror;
       ResolvePendingConfirm/RunTurnAsync/FinishTurn = turn;
       RunOptimizeOnce/SetOptimizeDone = optimize; heavy logic lives in
@@ -182,6 +187,13 @@ type
     procedure SaveTreeFoldJson(const AJson: string);
     { M7×D19 刀 3：工作树恢复状态（状态条展示；nil 安全——'unavailable' 带 error） }
     function WorkspaceInfo: TTuiWorkspaceInfo;
+    { P3-bptui：断点面三法（IRunPort 写二 + ISnapshotPort 读一；
+      本地表 + 推送 FRuntime；忙态写拒、读放行；不抛）。 }
+    function BreakpointSet(const ATool, AInput: string;
+      out ANote: string): Boolean;
+    function BreakpointClear(const AId: string;
+      out ANote: string): Boolean;
+    function BreakpointList(out ANote: string): Boolean;
     { t14a 只读仓储面（IWorkspaceRead；复用 core git 只读，不触 workspace 写路径；不抛） }
     function RepoDiscover(const AStartPath: string): string;
     function DiffQuery(const AWorkRoot, ARef: string;
@@ -1693,6 +1705,98 @@ end;
 function TRuntimeBridge.ListDirFailed: Boolean;
 begin
   Result := FListDirFailed;
+end;
+
+{ P3-bptui：本地断点管理三法（server HandleBreakpoint* 同语义本地版：
+  key 本地 MakeApprovalKey 单源生成；同 Id 覆盖不增行；新 Id 64 封顶
+  shed；忙态写拒（turn 在飞，server BreakpointBusy 同形）；清幂等；
+  列表只读放行。写成功即快照推送 FRuntime（server 快照重装同形）；
+  无 FRuntime（未装配）仍写表成功但不推送——NewBound 后快照带表重装。
+  不抛；ANote 即用户可见回执行文）。 }
+function TRuntimeBridge.BreakpointSet(const ATool, AInput: string;
+  out ANote: string): Boolean;
+var
+  LKey, LId: string;
+begin
+  ANote := '';
+  Result := False;
+  if (ATool = '') or (AInput = '') or (FSession = nil) then
+  begin
+    ANote := 'usage: tool and input are required';
+    Exit;
+  end;
+  if BridgeIsBusy(Self) then
+  begin
+    ANote := 'breakpoint table busy (turn in flight)';
+    Exit;
+  end;
+  LKey := code888.protocol.MakeApprovalKey(ATool, AInput);
+  { 本地 Id：tool 即 Id（picker 候选 tool 唯一面；同 tool 覆盖不增行，
+    server 以显式 id 键，TUI 以 tool 键——两表面互不共享）。 }
+  LId := ATool;
+  if not code888.runtime.breakpoint.BreakpointSet(FBp, LId, LKey, True) then
+  begin
+    ANote := 'usage: tool and input are required';
+    Exit;
+  end;
+  if Length(FBp.Entries) > 64 then
+  begin
+    code888.runtime.breakpoint.BreakpointClear(FBp, LId);
+    ANote := 'server busy; breakpoint table shed (retryable)';
+    Exit;
+  end;
+  if FRuntime <> nil then
+    FRuntime.SetBreakpoints(
+      code888.runtime.breakpoint.BreakpointSnapshot(FBp));
+  ANote := 'breakpoint set: ' + LId;
+  Result := True;
+end;
+
+function TRuntimeBridge.BreakpointClear(const AId: string;
+  out ANote: string): Boolean;
+var
+  LHad: Boolean;
+  LI: Integer;
+begin
+  { 幂等：空参/缺席仍 True（server BreakpointScopeClearPure 同形）。 }
+  if AId = '' then
+  begin
+    ANote := 'absent (idempotent)';
+    Exit(True);
+  end;
+  if FSession = nil then
+  begin
+    ANote := 'absent (idempotent)';
+    Exit(True);
+  end;
+  if BridgeIsBusy(Self) then
+  begin
+    ANote := 'breakpoint table busy (turn in flight)';
+    Exit(False);
+  end;
+  LHad := False;
+  for LI := 0 to High(FBp.Entries) do
+    if FBp.Entries[LI].Id = AId then
+    begin
+      LHad := True;
+      Break;
+    end;
+  code888.runtime.breakpoint.BreakpointClear(FBp, AId);
+  if FRuntime <> nil then
+    FRuntime.SetBreakpoints(
+      code888.runtime.breakpoint.BreakpointSnapshot(FBp));
+  if LHad then
+    ANote := 'breakpoint cleared: ' + AId
+  else
+    ANote := 'absent (idempotent)';
+  Result := True;
+end;
+
+function TRuntimeBridge.BreakpointList(out ANote: string): Boolean;
+begin
+  { 只读放行（忙态可查；server HandleBreakpointList 同形）。 }
+  ANote := code888.runtime.breakpoint.BreakpointListNote(FBp);
+  Result := True;
 end;
 
 end.

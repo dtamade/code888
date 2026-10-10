@@ -108,6 +108,9 @@ begin
   Add('/optimize', sgRun, '✦', '优化提示词');
   Add('/cancel', sgRun, '✕', '取消');
   Add('/review', sgRun, '☰', '复核变更');
+  { P3-bptui：/breakpoint（调用选择设点/list/clear；sgRun 执行控制组，
+    review 后；parity 门测自动覆盖枚举↔表一致）。 }
+  Add('/breakpoint', sgRun, '◉', '断点管理');
   Add('/panels', sgView, '⊞', '面板开关');
   Add('/status', sgView, '⚙', '状态');
   Add('/todo', sgView, '☑', '待办视图');

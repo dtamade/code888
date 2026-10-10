@@ -39,6 +39,7 @@ unit code888.tui.session.frame;
 interface
 
 uses
+  code888.protocol.types,
   code888.tui.app,
   code888.tui.app.status,
   code888.tui.layout,
@@ -360,6 +361,10 @@ begin
   ModalRenderTrack(ABuf, LG, 3, 0, AParams.FTheme);
   if AParams.FConfirm.FeedbackMode then
     ModalRenderFooter(ABuf, LG, ' Enter=提交拒绝  Esc=直接拒绝 ', True, AParams.FTheme)
+  { P3-bptui：断点命中 footer 二选项词义（放行一次/阻断本次；
+    与标题/动作行同判据；chrome 行数不变）。 }
+  else if IsBreakpointHitTool(AParams.FConfirm.Tool) then
+    ModalRenderFooter(ABuf, LG, ' Enter=放行一次  Esc=阻断本次 ', True, AParams.FTheme)
   else
     ModalRenderFooter(ABuf, LG, ' Enter=批准  Esc=拒绝 ', True, AParams.FTheme);
 end;

@@ -460,7 +460,8 @@ begin
     FNodeModal.CacheDiffItemsCount,
     FNodeModal.CacheForkCandCount,
     FNodeModal.CacheCrossCandCount,
-    FNodeModal.CacheCrossItemCount) of
+    FNodeModal.CacheCrossItemCount,
+    FNodeModal.CacheBpCandCount) of
     mkoPass:
       begin
         AHandled := False;   { 非模态域 → 落后续共享键路 }
@@ -568,6 +569,31 @@ begin
         { Esc：关 fork 回动作栏（选中落 fork；候选缓存清零留此）。 }
         SessionModalForkClose(FState^.Modal);
         FNodeModal.ClearForkCache;
+        Exit(0);
+      end;
+    { P3-bptui：断点调用选择器键路（fork 同形；Enter 经 nodemodal 装配
+      efBreakpointSet，空候选静默 no-op；Esc 关回动作栏选中落 breakpoint）。 }
+    mkoBpUp:
+      begin
+        SessionModalBpMove(FState^.Modal, -1);
+        Exit(0);
+      end;
+    mkoBpDown:
+      begin
+        SessionModalBpMove(FState^.Modal, 1);
+        Exit(0);
+      end;
+    mkoBpRun:
+      begin
+        FNodeModal.BpSetAtSel(AEffects);
+        if (System.Length(AEffects) >= 1) and (AEffects[0].Kind <> efNone) then
+          Exit(1);
+        Exit(0);
+      end;
+    mkoBpClose:
+      begin
+        SessionModalBpClose(FState^.Modal);
+        FNodeModal.ClearBpCache;
         Exit(0);
       end;
     mkoXUp:

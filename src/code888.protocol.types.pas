@@ -261,8 +261,17 @@ type
   end;
 
 function MakeApprovalKey(const AToolName, AInputJson: string): string;
-function ApprovalStoreHas(const Store: TApprovalStore;
-  const AKey: string; out AApproved: Boolean): Boolean;
+{ P3-bptui：断点命中 ConfirmAsk 名形（此前单源于 server.breakpoint，
+  现下沉协议词表单源：turn 侧发射、server 侧分流、TUI 侧渲染/键路
+  三方同源；server 侧经别名保持名稳定，零行为差）。 }
+const
+  kBreakpointHitPrefix = '__breakpoint__:';
+{ 断点命中判定（纯；起始保留前缀匹配，CONFIRM 种类单源：TUI 确认框
+  双选项/键路吞 a/桥拒 Always 三方同判据；空串 False）。 }
+function IsBreakpointHitTool(const ATool: string): Boolean;
+{ 断点 Id 提取（纯；前缀后原文，确认框标题单源；非断点即 ''）。 }
+function BreakpointHitIdOf(const ATool: string): string;
+function ApprovalStoreHas(const Store: TApprovalStore;  const AKey: string; out AApproved: Boolean): Boolean;
 function ApprovalStorePut(var Store: TApprovalStore;
   const AKey: string; AApproved: Boolean): Boolean;
 { F-F：always 沉淀 put（Always=True 记前缀键；4096 有界沿 server 审批注册表
@@ -387,6 +396,21 @@ begin
 end;
 
 { S10: 审批存储 }
+
+function IsBreakpointHitTool(const ATool: string): Boolean;
+begin
+  Result := (ATool <> '') and
+    (System.Copy(ATool, 1, System.Length(kBreakpointHitPrefix)) =
+      kBreakpointHitPrefix);
+end;
+
+function BreakpointHitIdOf(const ATool: string): string;
+begin
+  if not IsBreakpointHitTool(ATool) then
+    Exit('');
+  Result := System.Copy(ATool, System.Length(kBreakpointHitPrefix) + 1,
+    System.Length(ATool));
+end;
 
 function MakeApprovalKey(const AToolName, AInputJson: string): string;
 begin

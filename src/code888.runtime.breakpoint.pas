@@ -41,6 +41,12 @@ function BreakpointHitCheck(const R: TBreakpointRegistry;
   const AApprovalKey: string; out AHit: TBreakpoint): Boolean;
 { 启用位数（门测缝；UI 角标计数单源）。 }
 function BreakpointEnabledCount(const R: TBreakpointRegistry): Integer;
+{ 管理表快照（值拷贝数组：推送 runtime 前与管理表断引用共享，
+  桥侧后继变更不撕裂在飞 turn 视图；server 跨连接 Snapshot 同语义）。 }
+function BreakpointSnapshot(const R: TBreakpointRegistry): TBreakpointRegistry;
+{ 列表行文（纯；TUI 状态行/UI 角标单源：空表 'no breakpoints'，
+  否则 'id on|off' 逗点拼接；key 不出 UI 行，v1 最小）。 }
+function BreakpointListNote(const R: TBreakpointRegistry): string;
 
 implementation
 
@@ -114,6 +120,32 @@ begin
   for I := 0 to High(R.Entries) do
     if R.Entries[I].Enabled then
       Inc(Result);
+end;
+
+function BreakpointSnapshot(const R: TBreakpointRegistry): TBreakpointRegistry;
+begin
+  Result := Default(TBreakpointRegistry);
+  Result.Entries := System.Copy(R.Entries, 0, System.Length(R.Entries));
+end;
+
+function BreakpointListNote(const R: TBreakpointRegistry): string;
+var
+  I: Integer;
+  LState: string;
+begin
+  if System.Length(R.Entries) = 0 then
+    Exit('no breakpoints');
+  Result := '';
+  for I := 0 to High(R.Entries) do
+  begin
+    if R.Entries[I].Enabled then
+      LState := 'on'
+    else
+      LState := 'off';
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + R.Entries[I].Id + ' ' + LState;
+  end;
 end;
 
 end.

@@ -46,6 +46,17 @@ type
     { S45b 左栏折叠态：预置键集（首帧注回会话）+ 落盘载荷记录 }
     TreeFoldKeys: TuiFoldIdArray;
     TreeFoldSaves: array of string;
+    { P3-bptui：断点面桩（管理表内存真源供窄口断言；False 注入位供
+      失败路径断言——loop 侧转 efStatusNote，不抛）。
+      缺省全 True（零改既有用例；失败注入须显式置 False）。 }
+    BpTable: array of string;
+    BpSetCalls: array of string;
+    BpClearCalls: array of string;
+    BpListCalls: Integer;
+    FakeBpSetOk: Boolean;
+    FakeBpClearOk: Boolean;
+    FakeBpNote: string;
+    constructor Create;
     procedure RunRequest(const AText: string);
     procedure CancelRun;
     procedure ResumeSession(const AId: string);
@@ -65,6 +76,12 @@ type
     function ListRecent: TSessionMetaArray;
     function ListDir(const ABase: string): TDirEntryArray;
     function ListDirFailed: Boolean;
+    { P3-bptui：断点面三法（IRunPort 写二 + ISnapshotPort 读一） }
+    function BreakpointSet(const ATool, AInput: string;
+      out ANote: string): Boolean;
+    function BreakpointClear(const AId: string;
+      out ANote: string): Boolean;
+    function BreakpointList(out ANote: string): Boolean;
     function TakeFoldIds: TuiFoldIdArray;
     procedure SaveUiFoldState(const AIds: array of string);
     function TakeTreeFoldKeys: TuiFoldIdArray;
@@ -79,6 +96,13 @@ type
   end;
 
 implementation
+
+constructor TFakeRuntimePort.Create;
+begin
+  inherited Create;
+  FakeBpSetOk := True;
+  FakeBpClearOk := True;
+end;
 
 procedure TFakeRuntimePort.RunRequest(const AText: string);
 begin
@@ -190,6 +214,78 @@ end;
 function TFakeRuntimePort.ListDirFailed: Boolean;
 begin
   Result := False;
+end;
+
+{ P3-bptui：断点面桩实现（表内存真源；同 Id 覆盖；缺席清幂等 True；
+  Fake*Ok=False 注入失败（ANote 载 FakeBpNote），供 loop 回执断言）。 }
+function TFakeRuntimePort.BreakpointSet(const ATool, AInput: string;
+  out ANote: string): Boolean;
+var
+  I: Integer;
+  LKey: string;
+begin
+  LKey := ATool + #10 + AInput;
+  System.SetLength(BpSetCalls, System.Length(BpSetCalls) + 1);
+  BpSetCalls[System.Length(BpSetCalls) - 1] := LKey;
+  if not FakeBpSetOk then
+  begin
+    ANote := FakeBpNote;
+    Exit(False);
+  end;
+  for I := 0 to System.Length(BpTable) - 1 do
+    if System.Copy(BpTable[I], 1, System.Pos(#10, BpTable[I] + #10) - 1) = ATool then
+    begin
+      BpTable[I] := LKey;
+      ANote := 'ok';
+      Exit(True);
+    end;
+  System.SetLength(BpTable, System.Length(BpTable) + 1);
+  BpTable[System.Length(BpTable) - 1] := LKey;
+  ANote := 'ok';
+  Result := True;
+end;
+
+function TFakeRuntimePort.BreakpointClear(const AId: string;
+  out ANote: string): Boolean;
+var
+  I, J: Integer;
+begin
+  System.SetLength(BpClearCalls, System.Length(BpClearCalls) + 1);
+  BpClearCalls[System.Length(BpClearCalls) - 1] := AId;
+  if not FakeBpClearOk then
+  begin
+    ANote := FakeBpNote;
+    Exit(False);
+  end;
+  for I := 0 to System.Length(BpTable) - 1 do
+    if System.Copy(BpTable[I], 1, System.Pos(#10, BpTable[I] + #10) - 1) = AId then
+    begin
+      for J := I to System.Length(BpTable) - 2 do
+        BpTable[J] := BpTable[J + 1];
+      System.SetLength(BpTable, System.Length(BpTable) - 1);
+      ANote := 'ok';
+      Exit(True);
+    end;
+  ANote := 'absent (idempotent)';
+  Result := True;
+end;
+
+function TFakeRuntimePort.BreakpointList(out ANote: string): Boolean;
+var
+  I, P: Integer;
+begin
+  Inc(BpListCalls);
+  ANote := '';
+  for I := 0 to System.Length(BpTable) - 1 do
+  begin
+    P := System.Pos(#10, BpTable[I] + #10);
+    if I > 0 then
+      ANote := ANote + ', ';
+    ANote := ANote + System.Copy(BpTable[I], 1, P - 1);
+  end;
+  if ANote = '' then
+    ANote := 'no breakpoints';
+  Result := True;
 end;
 
 function TFakeRuntimePort.TakeFoldIds: TuiFoldIdArray;

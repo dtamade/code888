@@ -27,10 +27,11 @@ uses
 const
   { 模态动作名表（S39 增「locate ✗」、S43 增「search」、S44 增「diff」、
     FH-D2-① 增「fork」+「xdiff」（会话级前置，locate/diff 殿后）；
+    P3-bptui 增「breakpoint」@4（fold 后内容组相邻，恒显；close 后移）；
     无失败/单根尾部连续隐藏——循环用 ModalActCount；RenderModal 对话段
     经 ModalActionText 消费，单源此处）。 }
   SessionModalActionNames: array[0..CODE888_TUI_MODAL_ACT_COUNT - 1] of string =
-    ('copy', 'export', 'search', 'fold', 'close', 'fork', 'xdiff', 'locate ✗', 'diff');
+    ('copy', 'export', 'search', 'fold', 'breakpoint', 'close', 'fork', 'xdiff', 'locate ✗', 'diff');
 
 { 子树根定位（Nodes 下标；ARootId 匹配；-1 = 无）。 }
 function SessionExportRootNode(const ATree: TResponseTree;
@@ -71,6 +72,14 @@ type
     Title: string;
   end;
   TSessionCrossCandArray = array of TSessionCrossCand;
+  { P3-bptui 断点调用候选（tool/input 原文直通，exact-only 键在桥侧生成；
+    行文见 SessionExportBpCandRowTexts，调用方截断）。 }
+  TBreakpointCand = record
+    CallId: string;
+    Tool: string;
+    Input: string;
+  end;
+  TBreakpointCandArray = array of TBreakpointCand;
   { S43/S44 模态缓存装配（值语义；查询/候选/结果/统计四件同生共灭）。
     SearchHits = 搜索命中节点下标；DiffCands = 对比候选根下标；
     DiffItems/DiffStats = 对比结果记录与统计（同步重建）。
@@ -86,6 +95,9 @@ type
     CrossCands: TSessionCrossCandArray;
     CrossRows: TStringArray;
     CrossStats: TuiDiffStats;
+    { P3-bptui：断点调用候选（tool/input 原文；FCache 随模态同生共灭，
+      与 ForkCands 同生命周期语义）。 }
+    BpCands: TBreakpointCandArray;
   end;
 
 { 模态缓存初值（全空；统计清零）。 }
@@ -140,6 +152,8 @@ function SessionExportDiffPickerTitle: string;
 function SessionExportDiffCandCountText(ACandN: Integer): string;
 { FH-D2-① fork picker 标题（S44 标题同形，动作名前置空格与既有标题一致）。 }
 function SessionExportForkPickerTitle: string;
+{ P3-bptui 断点调用选择器标题（同形）。 }
+function SessionExportBpPickerTitle: string;
 { FH-D2-① 跨会话 picker/结果标题。 }
 function SessionExportCrossPickerTitle: string;
 function SessionExportCrossResultTitle: string;
@@ -169,6 +183,10 @@ function SessionExportForkCandRowTexts(const ATree: TResponseTree;
 { FH-D2-① 跨会话候选行文（'题 (id)'，题空回 id；调用方截断）。 }
 function SessionExportCrossCandRowTexts(
   const ACands: TSessionCrossCandArray): TStringArray;
+{ P3-bptui 断点候选行文（'tool 首行input'；input 空即 tool 名；
+  首行切分字符安全（只认 #10，不碰多字节）；调用方截断）。 }
+function SessionExportBpCandRowTexts(
+  const ACands: TBreakpointCandArray): TStringArray;
 function SessionExportDialogRowTexts(const ATree: TResponseTree;
   AModel: TScrollbackModel; const ANodes: array of Integer;
   ACount: Integer): TStringArray;
@@ -510,6 +528,7 @@ begin
   ACache.CrossCands := nil;
   ACache.CrossRows := nil;
   ACache.CrossStats := Default(TuiDiffStats);
+  ACache.BpCands := nil;
 end;
 
 function SessionExportModalRowsShown(AHitN, ACap: Integer): Integer;
@@ -564,6 +583,12 @@ end;
 function SessionExportForkPickerTitle: string;
 begin
   Result := ' fork · 选择分叉点';
+end;
+
+{ P3-bptui：断点调用选择器标题（S44/fork 标题同形）。 }
+function SessionExportBpPickerTitle: string;
+begin
+  Result := ' breakpoint · 选择调用';
 end;
 
 function SessionExportCrossPickerTitle: string;
@@ -685,6 +710,29 @@ begin
       Result[LK] := ACands[LK].Id
     else
       Result[LK] := ACands[LK].Title + ' (' + ACands[LK].Id + ')';
+end;
+
+{ P3-bptui：断点候选项行文（tool + 首行 input；input 取首行是字符安全
+  切分（只找 #10，不截多字节）；空 input 即 tool 名）。 }
+function SessionExportBpCandRowTexts(
+  const ACands: TBreakpointCandArray): TStringArray;
+var
+  LK, P: Integer;
+  LFirst: string;
+begin
+  System.SetLength(Result, System.Length(ACands));
+  for LK := 0 to System.Length(ACands) - 1 do
+  begin
+    P := System.Pos(#10, ACands[LK].Input);
+    if P > 0 then
+      LFirst := System.Copy(ACands[LK].Input, 1, P - 1)
+    else
+      LFirst := ACands[LK].Input;
+    if Trim(LFirst) = '' then
+      Result[LK] := ACands[LK].Tool
+    else
+      Result[LK] := ACands[LK].Tool + ' ' + LFirst;
+  end;
 end;
 
 function SessionExportDialogRowTexts(const ATree: TResponseTree;

@@ -21,6 +21,7 @@ uses
   nextpas.core.thread.intf,
   nextpas.core.sync.intf,
   code888.protocol,
+  code888.protocol.types,
   code888.provider,
   code888.session,
   code888.tools.base,
@@ -468,7 +469,7 @@ begin
     end;
     BreakFeedback := '';
     BreakAlways := False;
-    if not FApproval.ConfirmAsk('__breakpoint__:' + BreakHit.Id,
+    if not FApproval.ConfirmAsk(kBreakpointHitPrefix + BreakHit.Id,
       'breakpoint hit: ' + ACall.Name, BreakOk, BreakFeedback, BreakAlways) then
     begin
       APart := MakeToolResultPart(
