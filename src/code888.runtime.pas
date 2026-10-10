@@ -46,6 +46,7 @@ uses
   code888.tools.flock,
   code888.runtime.steer,
   code888.runtime.turn,       { K74：TTurnMachine（异步 turn 的机器） }
+  code888.runtime.breakpoint, { P3-bp-wire：SetBreakpoints 值形 }
   code888.runtime.request,    { K74：TProcDone（机器收尾钩子签名） }
   code888.runtime.ports;
 
@@ -163,6 +164,8 @@ type
       定义在 code888.runtime.turn，经簇直达 runner，阈值与 server 泵门
       同源）。server 由 agent 侧装回调，runtime 仍零 `uses server`。 }
     procedure SetTurnAllowed(AFn: TTurnAllowedFn);
+    { P3-bp-wire：装断点 registry（全量替换；默认空；经簇直达 runner）。 }
+    procedure SetBreakpoints(const R: TBreakpointRegistry);
     procedure RunTurnMessage(const UserMessage: TMessage);
     procedure Cancel;
     { M8 S14: 线程安全取消请求（server 异步 cancel 用）；见私有 RequestCancel }
@@ -528,6 +531,12 @@ procedure TRuntime.SetTurnAllowed(AFn: TTurnAllowedFn);
 begin
   if FCluster <> nil then
     FCluster.SetTurnAllowed(AFn);
+end;
+
+procedure TRuntime.SetBreakpoints(const R: TBreakpointRegistry);
+begin
+  if FCluster <> nil then
+    FCluster.SetBreakpoints(R);
 end;
 
 class procedure TRuntimeTestHook.Drain(ARt: TRuntime;

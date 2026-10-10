@@ -255,6 +255,7 @@
 | TC-JOB-HB-001 heartbeat tick/hold | running 即 +1（负基线钳零）；done/failed/cancelled 保持（负基线钳零） |
 | TC-JOB-HB-002 terminal predicate | running 非终态；done/failed/cancelled 即终态 |
 | TC-JOB-BP-001 breakpoint registry（P3-bp） | 空 Id/Key 拒设；同 Id 覆盖不增行；精确 Key+Enabled 命中回条目；禁点/近键/空键皆 miss；清点幂等；计数单源 |
+| TC-JOB-BP-002 breakpoint turn wiring（P3-bp-wire） | 拒即暂停具名（非 user denied，不执行）；批即本次放行且不写 ApprovalStore；无确认通道暂停 fail-closed；人工门具名 `__breakpoint__:` |
 
 ---
 

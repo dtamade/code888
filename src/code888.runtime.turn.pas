@@ -29,6 +29,7 @@ uses
   code888.workspace.permission,
   code888.hooks,
   code888.runtime.budget,
+  code888.runtime.breakpoint,
   code888.runtime.state,
   code888.runtime.sched,
   code888.runtime.subagent,
@@ -202,6 +203,9 @@ type
     FAllowed: TTurnAllowedFn;
     { E3：文件 lane 双门持有下沉 filelane 叶（本单元仅持聚合态；占位/归还经 filelane 单源） }
     FFileLane: TTurnFileLane;
+    { P3-bp-wire：断点 registry（值语义随 runner；SetBreakpoints 全量替换；
+      命中走 ConfirmAsk 人工门，不写 ApprovalStore、不记 deny 审计）。 }
+    FBreakpoints: TBreakpointRegistry;
     { D 章 T4：各通道已见峰值（runner 生命周期内单调记忆；峰值刷新即落
       EK_SCHED_PEAK 审计事件，只审计不恢复）。FPC 类实例零初始化，无需构造。 }
     FPeakSeen: array[TSchedChannel] of Integer;
@@ -248,6 +252,8 @@ type
     { H-E 反哺候选落位：装关停期许可谓词（nil = 永许，默认；见
       TTurnAllowedFn）。装配一次，机器从 runner 读。 }
     procedure SetAllowed(AFn: TTurnAllowedFn);
+    { P3-bp-wire：装断点 registry（全量替换；空即清零，默认无断点）。 }
+    procedure SetBreakpoints(const R: TBreakpointRegistry);
   end;
 
   { K74 异步 turn：一次 turn 编排在**栈帧之外**可恢复。
@@ -409,6 +415,11 @@ var
   CheckErr: string;
   ApproveKey: string;
   ApproveOk: Boolean;
+  BreakHit: TBreakpoint;
+  BreakOk: Boolean;
+  BreakFeedback: string;
+  BreakAlways: Boolean;
+  BreakpointPassed: Boolean;
   AlwaysHit: Boolean;
   AlwaysKey: string;
   AlwaysCmd: string;
@@ -440,6 +451,39 @@ begin
       MakeToolResultError(ACall.Id, esAuthorizing, Decision.Reason));
     Exit(False);
   end;
+  { P3-bp-wire：断点命中走人工门（Decision.Allowed 之后、ApprovalHas 之前；
+    命中≠审批：不写 ApprovalStore、不记 user denied 审计。
+    批准即本次一次性放行（BreakpointPassed 跳过下方常规确认，不二次问）；
+    拒绝即暂停（'breakpoint paused' 具名，与 'user denied' 区分）。 }
+  ApproveKey := MakeApprovalKey(ACall.Name, string(ACall.Input));
+  BreakpointPassed := False;
+  if BreakpointHitCheck(FBreakpoints, ApproveKey, BreakHit) then
+  begin
+    if not FApproval.HasConfirmCallback then
+    begin
+      APart := MakeToolResultPart(
+        MakeToolResultError(ACall.Id, esAuthorizing,
+          'breakpoint paused: ' + ACall.Name + ' (no confirm channel)'));
+      Exit(False);
+    end;
+    BreakFeedback := '';
+    BreakAlways := False;
+    if not FApproval.ConfirmAsk('__breakpoint__:' + BreakHit.Id,
+      'breakpoint hit: ' + ACall.Name, BreakOk, BreakFeedback, BreakAlways) then
+    begin
+      APart := MakeToolResultPart(
+        MakeToolResultError(ACall.Id, esAuthorizing, 'confirm callback failed'));
+      Exit(False);
+    end;
+    if not BreakOk then
+    begin
+      APart := MakeToolResultPart(
+        MakeToolResultError(ACall.Id, esAuthorizing,
+          'breakpoint paused: ' + ACall.Name));
+      Exit(False);
+    end;
+    BreakpointPassed := True;
+  end;
   if Decision.NeedConfirm or ASpec.Capabilities.NeedsConfirm then
   begin
     if Decision.NeedConfirm then
@@ -447,10 +491,14 @@ begin
     else
       ConfirmReason := 'tool capability requires confirmation';
     ApproveKey := MakeApprovalKey(ACall.Name, string(ACall.Input));
-    { F-F：精确键优先（拒接恒胜，fail-closed），其次 always 前缀
-      （仅 Exec 且前缀非空；前缀批准命中即免问直行——用户已显式 always
-      沉淀；前缀记拒绝即拒（防御性分支，沉淀路径只写 True）；
-      缺省行为不变）。 }
+    { P3-bp-wire：断点一次性放行跳过常规确认（本次已人工点头，不二次问；
+      不写 store，下次同 key 仍命中）。F-F 精确键优先注释见下（拒接恒胜，
+      fail-closed；always 前缀其次；缺省行为不变）。 }
+    if BreakpointPassed then
+    begin
+      { 直行下方执行（跳过 ApprovalHas/ConfirmAsk/ApprovalPut 全段）。 }
+    end
+    else
     if FApproval.ApprovalHas(ApproveKey, ApproveOk) then
     begin
       if not ApproveOk then
@@ -1262,6 +1310,11 @@ end;
 procedure TTurnRunner.SetAllowed(AFn: TTurnAllowedFn);
 begin
   FAllowed := AFn;
+end;
+
+procedure TTurnRunner.SetBreakpoints(const R: TBreakpointRegistry);
+begin
+  FBreakpoints := R;
 end;
 
 procedure TTurnMachine.EnterSegment;

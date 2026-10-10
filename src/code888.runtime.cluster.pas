@@ -45,6 +45,7 @@ uses
   code888.tools.flock,
   code888.runtime.steer,
   code888.runtime.jobs,
+  code888.runtime.breakpoint,
   code888.runtime.subagent;
 
 type
@@ -211,6 +212,9 @@ type
       TTurnAllowedFn，定义在 code888.runtime.turn）。server 由 TRuntime
       主面装回调（阈值与泵门同源），runtime 仍零 `uses server`。 }
     procedure SetTurnAllowed(AFn: TTurnAllowedFn);
+    { P3-bp-wire：装断点 registry（全量替换；默认空；经 runner 直达
+      PrepareToolCall 命中门）。 }
+    procedure SetBreakpoints(const R: TBreakpointRegistry);
   end;
 
 implementation
@@ -1155,6 +1159,12 @@ procedure TRuntimeCluster.SetTurnAllowed(AFn: TTurnAllowedFn);
 begin
   if FCTurnRunner <> nil then
     FCTurnRunner.SetAllowed(AFn);
+end;
+
+procedure TRuntimeCluster.SetBreakpoints(const R: TBreakpointRegistry);
+begin
+  if FCTurnRunner <> nil then
+    FCTurnRunner.SetBreakpoints(R);
 end;
 
 end.

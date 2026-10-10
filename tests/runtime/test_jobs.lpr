@@ -791,6 +791,9 @@ end;
 
 var
   JobsConfirmCount: Integer;
+  BpConfirmCalls: Integer;
+  BpConfirmName: string;
+  BpApproveValue: Boolean;
 
 function JobsConfirmHandler(const AToolName, AReason: string;
   out AApproved: Boolean; out AFeedback: string;
@@ -801,6 +804,33 @@ begin
   AFeedback := '';
   AAlways := False;
   Result := True;
+end;
+
+{ P3-bp-wire 接线探针：命中走 '__breakpoint__:' 人工门（与常规确认区分）。 }
+function BpConfirmHandler(const AToolName, AReason: string;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
+begin
+  Inc(BpConfirmCalls);
+  BpConfirmName := AToolName;
+  AApproved := BpApproveValue;
+  AFeedback := '';
+  AAlways := False;
+  Result := True;
+end;
+
+function SessionToolText(ASess: TSession): string;
+var
+  I, J: Integer;
+  TRs: TToolResultArray;
+begin
+  Result := '';
+  for I := 0 to ASess.MessageCount - 1 do
+  begin
+    TRs := CollectToolResults(ASess.GetMessage(I));
+    for J := 0 to High(TRs) do
+      Result := Result + '|' + TRs[J].Text + '|' + TRs[J].Error;
+  end;
 end;
 
 procedure SetupJobsTurn(Rt: TRuntime; Prov: TJobsTurnProvider);
@@ -1194,6 +1224,99 @@ begin
   CheckEqual(Int64(0), Int64(BreakpointEnabledCount(R)), 'none enabled');
 end;
 
+{ P3-bp-wire 接线门测：命中→人工门（具名 __breakpoint__:）；拒即暂停
+  （'breakpoint paused'，与 'user denied' 区分）；批即本次放行且不写
+  ApprovalStore（下次同 key 仍命中）；无确认通道即暂停 fail-closed。 }
+procedure TestBreakpointTurnWiring;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TJobsTurnProvider;
+  R: TBreakpointRegistry;
+  Key: string;
+  S: string;
+  Store: TApprovalStore;
+  Ok: Boolean;
+begin
+  Key := MakeApprovalKey(TOOL_RUN_AGENT, '{"prompt":"bg-task"}');
+  { 拒即暂停 }
+  Sess := TSession.Create('bp-deny');
+  Rt := TRuntime.Create;
+  try
+    Prov := TJobsTurnProvider.Create;
+    Prov.FgFirst := True;
+    SetupJobsTurn(Rt, Prov);
+    R := Default(TBreakpointRegistry);
+    CheckTrue(BreakpointSet(R, 'bp1', Key, True), 'set bp1');
+    Rt.SetBreakpoints(R);
+    BpConfirmCalls := 0;
+    BpConfirmName := '';
+    BpApproveValue := False;
+    Rt.Assembly.SetConfirmCallback(@BpConfirmHandler);
+    Rt.BindSession(Sess, False);
+    Rt.RunTurnText('go fg');
+    CheckEqual(Int64(1), Int64(BpConfirmCalls), 'deny asks once');
+    CheckTrue(Pos('__breakpoint__:bp1', BpConfirmName) = 1, 'deny names bp');
+    S := SessionToolText(Sess);
+    CheckTrue(Pos('breakpoint paused: run_agent', S) > 0, 'deny pauses named');
+    CheckTrue(Pos('user denied', S) = 0, 'deny not misworded');
+    CheckFalse(Pos('bg-out', S) > 0, 'deny blocks exec');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+  { 批即本次放行 + 不写 store }
+  Sess := TSession.Create('bp-allow');
+  Rt := TRuntime.Create;
+  try
+    Prov := TJobsTurnProvider.Create;
+    Prov.FgFirst := True;
+    SetupJobsTurn(Rt, Prov);
+    R := Default(TBreakpointRegistry);
+    CheckTrue(BreakpointSet(R, 'bp1', Key, True), 'set bp1');
+    Rt.SetBreakpoints(R);
+    BpConfirmCalls := 0;
+    BpConfirmName := '';
+    BpApproveValue := True;
+    Rt.Assembly.SetConfirmCallback(@BpConfirmHandler);
+    Rt.BindSession(Sess, False);
+    Rt.RunTurnText('go fg');
+    CheckEqual(Int64(1), Int64(BpConfirmCalls), 'allow asks once');
+    CheckTrue(Pos('__breakpoint__:bp1', BpConfirmName) = 1, 'allow names bp');
+    S := SessionToolText(Sess);
+    CheckTrue(Pos('bg-out', S) > 0, 'allow executes');
+    CheckTrue(Pos('breakpoint paused', S) = 0, 'allow not paused');
+    Store := Rt.Assembly.GetApprovalStore;
+    CheckFalse(ApprovalStoreHas(Store, Key, Ok), 'allow writes no store');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+  { 无确认通道即暂停 fail-closed }
+  Sess := TSession.Create('bp-noconfirm');
+  Rt := TRuntime.Create;
+  try
+    Prov := TJobsTurnProvider.Create;
+    Prov.FgFirst := True;
+    SetupJobsTurn(Rt, Prov);
+    R := Default(TBreakpointRegistry);
+    CheckTrue(BreakpointSet(R, 'bp1', Key, True), 'set bp1');
+    Rt.SetBreakpoints(R);
+    Rt.Assembly.SetConfirmCallback(nil);
+    Rt.BindSession(Sess, False);
+    Rt.RunTurnText('go fg');
+    S := SessionToolText(Sess);
+    CheckTrue(Pos('breakpoint paused: run_agent', S) > 0, 'no channel pauses');
+    CheckTrue(Pos('no confirm channel', S) > 0, 'no channel named');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
 begin
   ProbeMu := Mutex;
   T := TTestSuite.Create('jobs');
@@ -1221,6 +1344,7 @@ begin
   T.Test('Jobs drain terminal once (R-G26)', @TestJobsDrainTerminalOnce);
   T.Test('M-P2L1 job heartbeat tick', @TestJobHeartbeat);
   T.Test('P3-bp breakpoint registry', @TestBreakpointRegistry);
+  T.Test('P3-bp-wire breakpoint turn wiring', @TestBreakpointTurnWiring);
   if not T.Run then
     Halt(1);
 end.
