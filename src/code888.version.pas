@@ -247,6 +247,10 @@ const
   CODE888_SERVER_PREVIEW_CHARS = 80;
   // Server 连接收尾单源（B11：writer 排空宽限；超时后放弃等待任务照常返回）
   CODE888_SERVER_WRITER_DRAIN_MS = 5000;
+  { L1-8 cost 灰显行文案单源（caps.Cost 永 False=服务端计费不支持，hub 侧
+    已定不做；本地换算现货见 tools BillingToMicroCents；doctor 第 8 行消费，
+    只报不拦非 Severe——与 lan tcp probe 行同门）。 }
+  CODE888_COST_CAPS_NOTE = 'cost: server billing unsupported (caps.Cost=False); local estimate via tools BillingToMicroCents';
   // Provider 默认模型与渲染掩码（复用单源：claude/openai 默认模型 + mermaid 掩码 1/2/4/8 + 模态动作数 7 + 框线字形，锚 assemble + Canvas Mask + TREE §3.2）
   CODE888_PROVIDER_DEFAULT_CLAUDE_MODEL = 'claude-sonnet-4-20250514';
   CODE888_PROVIDER_DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';

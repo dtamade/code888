@@ -587,6 +587,14 @@ begin
     Result[6].Ok := True;
     Result[6].Detail := 'no cross-host endpoint (set CODE888_TEST_CROSS_HOST or CODE888_TEST_LAN_IP to probe)';
   end;
+  { L1-8 cost 灰显行（第 8 行，只报不拦：caps.Cost 永 False=服务端计费不
+    支持，hub 侧已定不做；本地换算现货指 tools BillingToMicroCents；
+    行文单源 version CODE888_COST_CAPS_NOTE；非 Severe 不抬退出码）。 }
+  SetLength(Result, 8);
+  Result[7].Name := 'cost caps';
+  Result[7].Ok := True;
+  Result[7].Severe := False;
+  Result[7].Detail := CODE888_COST_CAPS_NOTE;
 end;
 
 function TrustedServerProfileWarning(const ACfg: TConfig): string;

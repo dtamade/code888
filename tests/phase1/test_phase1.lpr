@@ -1422,7 +1422,7 @@ var
 begin
   { nil 缺省：defaults 生效值 }
   Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64', '/nonexistent-cwd-64');
-  CheckEqual(7, Length(Diag), 'seven rows, no core path row');
+  CheckEqual(8, Length(Diag), 'eight rows, no core path row');
   CheckEqual('openai key', Diag[1].Name, 'row 2 openai');
   CheckEqual('claude key', Diag[2].Name, 'row 3 claude');
   CheckEqual('user config', Diag[3].Name, 'row 4 user config');
@@ -1449,6 +1449,12 @@ begin
   CheckTrue(Diag[6].Ok, 'absent endpoints probe ok');
   CheckTrue(Pos('CODE888_TEST_CROSS_HOST', Diag[6].Detail) > 0, 'probe names cross-host switch');
   CheckTrue(Pos('CODE888_TEST_LAN_IP', Diag[6].Detail) > 0, 'probe names lan switch');
+  { L1-8 cost 灰显行（第 8 行，只报不拦；caps.Cost 永 False=服务端计费不
+    支持；本地换算指 tools；行文与 version 单源逐字一致）。 }
+  CheckEqual('cost caps', Diag[7].Name, 'row 8 cost caps');
+  CheckTrue(Diag[7].Ok, 'cost row reports unsupported');
+  CheckFalse(Diag[7].Severe, 'cost never severe');
+  CheckEqual(CODE888_COST_CAPS_NOTE, Diag[7].Detail, 'cost note single-source');
   { TOML 生效值：hub.enabled + transport + heartbeat + backoff + exec 两键 }
   CfgPath := PathJoinN([CfgBase(), 'doctor-limits.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);

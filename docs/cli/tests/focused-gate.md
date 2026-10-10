@@ -150,6 +150,12 @@
 |------|------|
 | `RunCli(['doctor', '--format', 'json'])` | 输出符合 doctor 诊断 schema（core 路径/构建/密钥/层链各字段）；发现问题环境 → 退出 4 |
 
+**TC-FUNC-016b**：`doctor` cost 灰显行（L1-8）
+
+| 输入 | 预期 |
+|------|------|
+| `BuildDoctorDiag` 直驱 | 8 行；第 8 行 `cost caps`（`Ok=True` 非 `Severe`；行文与 version `CODE888_COST_CAPS_NOTE` 逐字一致：服务端计费不支持，本地换算指 tools） |
+
 **TC-FUNC-017**：`completion` 生成（M11 深化）
 
 | 输入 | 预期 |
