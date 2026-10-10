@@ -47,6 +47,9 @@ function ClientSessionExport(const AId, ASessionId: string;
   ASanitize: Boolean; const ADest: string): string;
 { L2-4：permission/rules 查询形（无参；daemon 生效档位） }
 function ClientPermissionRules(const AId: string): string;
+{ P2-8 jobs 只读面查询形（sessionId!；daemon 在表快照只读；
+  结果 `JobsList` 行 id/state/beat/recorded，见 server CONTRACT §9.6） }
+function ClientJobsList(const AId, ASessionId: string): string;
 
 { 应答分类（坏帧即 cakBadFrame，不抛） }
 function ClientClassify(const AResponseJson: string): TClientAnswer;
@@ -136,6 +139,19 @@ end;
 function ClientPermissionRules(const AId: string): string;
 begin
   Result := EncodeReq(AId, 'code888/permission/rules', '');
+end;
+
+{ P2-13：jobs/list 查询形（sessionId!；与 ClientStateGet 同形）。 }
+function ClientJobsList(const AId, ASessionId: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('sessionId');
+  B.Str(ASessionId);
+  B.EndObject;
+  Result := EncodeReq(AId, 'code888/jobs/list', B.ToString);
 end;
 
 function ClientSessionExport(const AId, ASessionId: string;

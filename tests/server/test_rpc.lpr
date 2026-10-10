@@ -287,6 +287,16 @@ begin
   CheckTrue(Pos('"destination":"link"', D.Msg.Params) > 0, 'export destination link');
 end;
 
+{ P2-13：jobs/list 构造器（方法 + sessionId 形钉住，与 StateGet 同形）。 }
+procedure TestP213ClientJobsList;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := DecodeJsonRpcMessage(ClientJobsList('j1', 's9'));
+  CheckTrue(D.Ok and (D.Msg.Method = 'code888/jobs/list'), 'jobs method');
+  CheckTrue(Pos('"sessionId":"s9"', D.Msg.Params) > 0, 'jobs session camelCase');
+end;
+
 procedure TestK67ClientClassify;
 var
   A: TClientAnswer;
@@ -324,6 +334,7 @@ begin
   T.Test('L2 client state list shape', @TestL2ClientStateList);
   T.Test('L2 client control status shape', @TestL2ClientControlStatus);
   T.Test('L2-2 client session export shape', @TestL2ClientSessionExport);
+  T.Test('P2-13 client jobs list shape', @TestP213ClientJobsList);
   T.Test('K6.7 client classify roundtrip', @TestK67ClientClassify);
   if not T.Run then
     Halt(1);

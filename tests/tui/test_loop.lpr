@@ -3266,6 +3266,32 @@ begin
     Err);
   CheckTrue(R = urLocal, 'absent subscribe falls back local');
   CheckEqual('', Err, 'subscribe fallback carries no error');
+  R := TuiUdsFetchJobs('/tmp/code888-d2-absent-abcdef.sock', '', 'sess-1',
+    Res, Err);
+  CheckTrue(R = urLocal, 'absent jobs falls back local');
+  CheckEqual('', Err, 'jobs fallback carries no error');
+end;
+
+{ P2-13 jobs 在表行文单源（与桥 JobsList 同文；坏形即 False 不编造行）。 }
+procedure TestJobsNoteOf;
+var
+  N: string;
+begin
+  CheckTrue(TuiJobsNoteOf(
+    '{"jobs":[{"id":"job:1","state":"running","beat":3,"recorded":false},' +
+    '{"id":"job:2","state":"done","beat":7,"recorded":true}]}', N),
+    'good shape renders');
+  CheckEqual('job:1 running 3, job:2 done 7', N, 'note rows');
+  CheckTrue(TuiJobsNoteOf('{"jobs":[]}', N) and (N = 'no background jobs'),
+    'empty table empty note');
+  CheckFalse(TuiJobsNoteOf('not json', N), 'bad json rejected');
+  CheckFalse(TuiJobsNoteOf('{}', N), 'missing array rejected');
+  CheckFalse(TuiJobsNoteOf('{"jobs":{}}', N), 'object rejected');
+  CheckFalse(TuiJobsNoteOf('{"jobs":[{"id":"job:1"}]}', N),
+    'row missing fields rejected');
+  CheckFalse(TuiJobsNoteOf(
+    '{"jobs":[{"id":"job:1","state":"running","beat":"3"}]}', N),
+    'beat string rejected');
 end;
 
 { D-UDS-L1 接线：启动决议纯面 + 节流纯面 + 跟随轮询缺席组 + loop 链路注入
@@ -3441,6 +3467,7 @@ begin
   T.Test('breakpoint panel pump (P3-panel)', @TestLoopBreakpointPanelPump);
   T.Test('jobs tick pump (P2-6)', @TestLoopJobsTickPump);
   T.Test('jobs list effect via ports (P2-10)', @TestLoopJobsListEffect);
+  T.Test('jobs note single source (P2-13)', @TestJobsNoteOf);
   T.Test('notify title seq (G23)', @TestLoopNotifyTitleSeq);
   T.Test('notify bel gated (G23)', @TestLoopNotifyBelGated);
   T.Test('d2 uds route pure', @TestD2UdsRoute);

@@ -17,6 +17,10 @@ interface
 uses
   nextpas.core.tui.buffer,
   nextpas.core.fs.base,
+  nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.json.types,
+  nextpas.core.text.conv,
   code888.session,
   code888.tui.foldpersist;
 
@@ -257,6 +261,10 @@ type
 function TuiBreakpointSetPayloadBuild(const ATool, AInput: string): string;
 function TuiBreakpointSetPayloadParse(const APayload: string;
   out ATool, AInput: string): Boolean;
+{ P2-13 jobs 在表行文单源（TUI slash 回显与 daemon 跟随同文：
+  `id state beat` 逗点拼接，recorded 不上行文；空表即
+  'no background jobs'；AResultJson 为 JobsList 原文，坏形即 False）。 }
+function TuiJobsNoteOf(const AResultJson: string; out ANote: string): Boolean;
 
 implementation
 
@@ -278,6 +286,49 @@ begin
     Exit;
   ATool := System.Copy(APayload, 1, I - 1);
   AInput := System.Copy(APayload, I + 1, System.Length(APayload));
+  Result := True;
+end;
+
+{ P2-13 jobs 在表行文实现（见上注；与桥 JobsList 同文，
+  桥侧改用本函数则另刀收敛，本刀只增面不搬桥）。 }
+function TuiJobsNoteOf(const AResultJson: string; out ANote: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root, L, Item, IdV, StateV, BeatV: TJsonValue;
+  I: Integer;
+begin
+  ANote := '';
+  Result := False;
+  Doc := JsonParse(AResultJson);
+  if Doc.HasError then
+    Exit;
+  Root := Doc.Root;
+  if not Root.IsObject then
+    Exit;
+  L := Root.ObjectGet('jobs');
+  if not (L.IsValid and (L.Kind = jnkArray)) then
+    Exit;
+  for I := 0 to Integer(L.ArrayLen) - 1 do
+  begin
+    Item := L.ArrayGet(I);
+    if not Item.IsObject then
+      Exit;
+    IdV := Item.ObjectGet('id');
+    StateV := Item.ObjectGet('state');
+    BeatV := Item.ObjectGet('beat');
+    if not (IdV.IsValid and (IdV.Kind = jnkString)) then
+      Exit;
+    if not (StateV.IsValid and (StateV.Kind = jnkString)) then
+      Exit;
+    if not (BeatV.IsValid and (BeatV.Kind = jnkInt)) then
+      Exit;
+    if ANote <> '' then
+      ANote := ANote + ', ';
+    ANote := ANote + IdV.AsStr.ToString + ' ' +
+      StateV.AsStr.ToString + ' ' + IntToStr(BeatV.AsInt);
+  end;
+  if ANote = '' then
+    ANote := 'no background jobs';
   Result := True;
 end;
 

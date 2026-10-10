@@ -434,6 +434,8 @@ end;
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
 var
   LTool2, LReason2, LNote2: string;
+  { P2-13 daemon 跟随读暂存（jobs 分支专用；与 PumpUdsFollow 同源）。 }
+  LSessId2, LJobsJson, LErr2: string;
 begin
   { G12：全窄口 nil 即整效果无操作（兼容旧 `FBridge=nil` 早退语义）；
     部分窄口缺席只禁对应分支，其余照走（fail-closed 逐分支）。 }
@@ -549,6 +551,30 @@ begin
       成功亦回 ANote，失败不抛）。 }
     efJobsList:
       begin
+        { P2-13 daemon 跟随读（与 breakpoint list 同路由决策：
+          UDS 跟随链路在场即读 daemon 在表，缺席/取数失败即回退本地
+          窄口；硬错即错行回显禁回退，与 udssnap 同语义）。 }
+        if Trim(FUdsSock) <> '' then
+        begin
+          LSessId2 := '';
+          if FSession <> nil then
+            LSessId2 := FSession.State.Status.SessionId;
+          case TuiUdsFetchJobs(FUdsSock, FUdsToken, LSessId2, LJobsJson, LErr2) of
+            urDaemon:
+              begin
+                if TuiJobsNoteOf(LJobsJson, LNote2) then
+                  FSession.SetCopyHint(LNote2)
+                else
+                  FSession.SetCopyHint('uds: daemon: bad jobs shape');
+                Exit(True);
+              end;
+            urHardError:
+              begin
+                FSession.SetCopyHint(LErr2);
+                Exit(True);
+              end;
+          end;
+        end;
         if FSnap = nil then Exit;
         if FSnap.JobsList(LNote2) then
           FSession.SetCopyHint(LNote2)

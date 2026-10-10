@@ -57,6 +57,9 @@ function UdsPermissionRules(const ASockPath, AToken: string): TUdsRpcResult;
 { L2-3：state/get 单快照形（ResultJson 即快照 Doc 原文；缺席 id 由 daemon
   判 -32602 'unknown session'，调用方按文案映射退出码）。 }
 function UdsStateSnapshot(const ASockPath, AToken, ASessionId: string): TUdsRpcResult;
+{ P2-13：jobs/list 在表快照形（ResultJson 即 `JobsList` 原文；缺席 id 由
+  daemon 判 -32602，调用方禁回退本地，与 UdsStateSnapshot 同形）。 }
+function UdsJobsList(const ASockPath, AToken, ASessionId: string): TUdsRpcResult;
 { L2-A：turn/run 执行形（ResultJson 即 `{"assistant":...,"injected":...}`
   原文；同连接先 `state/get` 暖加载（触发 daemon 侧磁盘真相载入，
   server 内存逐连接隔离，跨连接暖加载无效）再 `turn/run`；
@@ -348,6 +351,12 @@ end;
 function UdsStateSnapshot(const ASockPath, AToken, ASessionId: string): TUdsRpcResult;
 begin
   Result := UdsRpcCall(ASockPath, AToken, ClientStateGet('uds-1', ASessionId));
+end;
+
+{ P2-13：jobs/list 通道实现（见上注；id 固定 'uds-1'，与短命令同形）。 }
+function UdsJobsList(const ASockPath, AToken, ASessionId: string): TUdsRpcResult;
+begin
+  Result := UdsRpcCall(ASockPath, AToken, ClientJobsList('uds-1', ASessionId));
 end;
 
 function UdsPermissionRules(const ASockPath, AToken: string): TUdsRpcResult;

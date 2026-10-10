@@ -55,10 +55,14 @@ function TuiUdsSubscribeReq(const AId, ASessionId: string): string;
 
 { 薄取数（UDS 短连接；语义见单元头）：ResultJson 为 daemon result 原文
   （列表形即 sessions 数组外壳，见 server.superset DaemonList*；
-  快照形即摘要对象，见 HandleStateGet）；urLocal 时 AErr = ''。 }
+  快照形即摘要对象，见 HandleStateGet；jobs 形即 JobsList 对象，
+  见 server CONTRACT §9.6）；urLocal 时 AErr = ''。 }
 function TuiUdsFetchList(const ASockPath, AToken: string;
   out AResultJson, AErr: string): TUdsSnapRoute;
 function TuiUdsFetchSnapshot(const ASockPath, AToken, ASessionId: string;
+  out AResultJson, AErr: string): TUdsSnapRoute;
+{ P2-13 jobs 在表取数（UDS 短连接；语义见上注；路由分类与上二者同形）。 }
+function TuiUdsFetchJobs(const ASockPath, AToken, ASessionId: string;
   out AResultJson, AErr: string): TUdsSnapRoute;
 function TuiUdsSubscribe(const ASockPath, AToken, ASessionId: string;
   out AErr: string): TUdsSnapRoute;
@@ -170,6 +174,28 @@ begin
   if Trim(ASockPath) = '' then
     Exit(urLocal);
   Res := code888.server.udsrpc.UdsStateSnapshot(ASockPath, AToken, ASessionId);
+  Result := SnapRouteOfRes(ASockPath, Res);
+  case Result of
+    urDaemon: AResultJson := Res.ResultJson;
+    urHardError:
+      begin
+        AErr := 'uds: daemon: ' + Res.ErrorMessage +
+          ' (code ' + IntToStr(Res.ErrorCode) + ')';
+      end;
+  end;
+end;
+
+{ P2-13 jobs 在表取数实现（见上注；与上二者同形）。 }
+function TuiUdsFetchJobs(const ASockPath, AToken, ASessionId: string;
+  out AResultJson, AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AResultJson := '';
+  AErr := '';
+  if Trim(ASockPath) = '' then
+    Exit(urLocal);
+  Res := code888.server.udsrpc.UdsJobsList(ASockPath, AToken, ASessionId);
   Result := SnapRouteOfRes(ASockPath, Res);
   case Result of
     urDaemon: AResultJson := Res.ResultJson;
