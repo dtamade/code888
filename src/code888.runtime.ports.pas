@@ -123,6 +123,10 @@ type
     function Cancel(const AId: string): Boolean;
     function Promote(const AId: string; out AOut: string;
       out AOk: Boolean): Boolean;
+    { P2-4 宿主节拍收割透出（无前台 turn 时推进心跳 + 终态落轨；
+      ASession=nil 即只推心跳不落轨；返回收割到的终态数）。 }
+    function Tick(ASession: TSession; const ANowTs: string): Integer;
+    function BeatOf(const AId: string; out ABeat: Int64): Boolean;
   end;
 
   { 子代理端口（句柄值拷贝查询；登记簿弱引用语义保持） }
@@ -412,6 +416,18 @@ begin
     raise EClusterRuntimeError.Create('JobsPort now source not bound');
   Result := FCluster.PromoteBackgroundJob(AId, RequireSession, FNowFn(),
     AOut, AOk);
+end;
+
+function TRuntimeJobsPort.Tick(ASession: TSession;
+  const ANowTs: string): Integer;
+begin
+  Result := FCluster.TickBackgroundJobs(ASession, ANowTs);
+end;
+
+function TRuntimeJobsPort.BeatOf(const AId: string;
+  out ABeat: Int64): Boolean;
+begin
+  Result := FCluster.BackgroundJobBeat(AId, ABeat);
 end;
 
 { ── TRuntimeSubagentPort ──────────────────────────────────────────────── }

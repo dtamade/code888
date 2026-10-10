@@ -1194,6 +1194,55 @@ begin
   CheckEqual(Int64(0), JobHeartbeatTick(jsDone, -2), 'terminal neg clamps');
 end;
 
+{ P2-4 jobs Tick 收割：无前台 turn 时宿主节拍推进心跳 + 终态落轨一次
+  （fmGated 门控：running 期 Tick 只推心跳不落轨；放行后 Tick 落轨恰一；
+  二次 Tick/Drain 不双记；nil 会话只推心跳不落轨）。 }
+procedure TestJobsTickHarvest;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err, OutTxt: string;
+  Ok: Boolean;
+  Msg: TMessage;
+  St: TJobState;
+  Beat: Int64;
+  K: Integer;
+begin
+  MakeJobs(fmGated, H, HostRef, G, R, Reg, Sess, 'job-tick-harvest');
+  try
+    CheckTrue(Reg.StartJob('{"prompt":"gated"}', [], Sess, 't0', Id, Err), 'start');
+    CheckTrue(H.Entered.WaitTimeout(5000000000), 'member entered');
+    { running 期：Tick 推心跳，终态数为 0，不落轨 }
+    CheckEqual(Int64(0), Int64(Reg.Tick(Sess, 't-beat1')), 'running tick reaps none');
+    CheckEqual(Int64(0), Int64(Reg.Tick(Sess, 't-beat2')), 'running tick reaps none');
+    CheckTrue(Reg.BeatById(Id, Beat) and (Beat = 2), 'beat advanced twice');
+    CheckTrue(Reg.JobById(Id, St) and (St = jsRunning), 'still running');
+    CheckFalse(HasEventKind(Sess, EK_JOB_FINISHED), 'no finish while running');
+    { nil 会话：只推心跳不落轨不崩 }
+    CheckEqual(Int64(0), Int64(Reg.Tick(nil, 't-beat3')), 'nil session reaps none');
+    CheckTrue(Reg.BeatById(Id, Beat) and (Beat = 3), 'nil tick still beats');
+    { 放行→终态：Tick/Wait 任一路落轨恰一（放行后 worker 仍需跑完
+      尾轮才终态，Tick 先到即见 running 报 0，终态恰一次由两路共保） }
+    H.ReleaseEv.SetEvent;
+    K := Reg.Tick(Sess, 't2');
+    CheckTrue((K = 0) or (K = 1), 'tick reaps at most one terminal');
+    CheckTrue(Reg.WaitJob(Id, Sess, 't1', -1, OutTxt, Ok),
+      'wait terminal or already harvested');
+    CheckTrue(HasEventKind(Sess, EK_JOB_FINISHED), 'finish recorded once');
+    { 二次 Tick 与 Drain 皆不双记（R-G26 终态恰一次，Tick 路同判据） }
+    CheckEqual(Int64(0), Int64(Reg.Tick(Sess, 't3')), 'second tick reaps none');
+    CheckFalse(Reg.DrainFinished(Sess, 't4', Msg), 'drain after tick stays false');
+    CheckFalse(Reg.BeatById('job-ghost', Beat), 'unknown beat false');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
 { P3-bp 断点纯 registry：设/覆/清/列表/命中/计数（零 IO，键精确匹配）。 }
 procedure TestBreakpointRegistry;
 var
@@ -1378,6 +1427,7 @@ begin
   T.Test('D-T4 job gate shed audited', @TestJobGateShedAudited);
   T.Test('Jobs drain terminal once (R-G26)', @TestJobsDrainTerminalOnce);
   T.Test('M-P2L1 job heartbeat tick', @TestJobHeartbeat);
+  T.Test('P2-4 jobs tick harvest', @TestJobsTickHarvest);
   T.Test('P3-bp breakpoint registry', @TestBreakpointRegistry);
   T.Test('P3-bptui breakpoint hit policy', @TestBreakpointHitPolicy);
   T.Test('P3-bptui breakpoint list note+snapshot', @TestBreakpointListNoteSnapshot);

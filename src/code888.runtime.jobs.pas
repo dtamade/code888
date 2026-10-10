@@ -65,6 +65,9 @@ type
     FRecorded: array of Boolean;
     FGateHeld: array of Boolean;
     FGates: array of TSchedGate;
+    { P2-4 jobs Tick 收割：每在表任务心跳计数（running 即 +1，终态保持；
+      与 FIds 同伸缩，见 StartJob/DeleteLocked；纯计数可观测，不持线程）。 }
+    FBeat: array of Int64;
     function JobGate: TSchedGate;
     { 锁内调用：首个已落轨完成项下标（无则 -1；锁内调用） }
     function FindEvictableLocked: Integer;
@@ -105,6 +108,13 @@ type
       调用方 RecordMessage；无新完成=False） }
     function DrainFinished(ASession: TSession; const ANowTs: string;
       out AMsg: TMessage): Boolean;
+    { P2-4 宿主节拍收割（无前台 turn 时的完成/心跳推进：running 即心跳+1，
+      终态即 RecordLocked 落轨一次；只落轨不组 `job:` 消息——回注仍由
+      DrainFinished 做，FRecorded 幂等保证不双记；返回收割到的终态数；
+      ASession=nil 即只推心跳不落轨，fail-closed 不抛）。 }
+    function Tick(ASession: TSession; const ANowTs: string): Integer;
+    { P2-4 心跳只读（值拷贝查询；False=无此 id）。 }
+    function BeatById(const AId: string; out ABeat: Int64): Boolean;
   end;
 
 { run_agent 输入键 `background` 严格判定（true 布尔方为后台；缺省/异型=前台） }
@@ -415,12 +425,14 @@ begin
     FRecorded[I] := FRecorded[I + 1];
     FGateHeld[I] := FGateHeld[I + 1];
     FGates[I] := FGates[I + 1];
+    FBeat[I] := FBeat[I + 1];
   end;
   SetLength(FIds, High(FIds));
   SetLength(FTeams, High(FTeams));
   SetLength(FRecorded, High(FRecorded));
   SetLength(FGateHeld, High(FGateHeld));
   SetLength(FGates, High(FGates));
+  SetLength(FBeat, High(FBeat));
 end;
 
 function TJobRegistry.StartJob(const AInputJson: string;
@@ -513,6 +525,8 @@ begin
       SetLength(FGates, SlotIdx + 1);
       FGates[SlotIdx] := Gate;
       GateHeld := False;
+      SetLength(FBeat, SlotIdx + 1);
+      FBeat[SlotIdx] := 0;
       Team := nil;
       Result := True;
     finally
@@ -677,6 +691,50 @@ begin
       SetLength(AMsg.Parts, Length(AMsg.Parts) + 1);
       AMsg.Parts[High(AMsg.Parts)] := MakeToolResultPart(Res);
     end;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TJobRegistry.Tick(ASession: TSession; const ANowTs: string): Integer;
+var
+  I: Integer;
+  OutTxt: string;
+  Ok: Boolean;
+  St: TJobState;
+begin
+  Result := 0;
+  FMu.Acquire;
+  try
+    for I := 0 to High(FIds) do
+    begin
+      St := TeamStateLocked(I, OutTxt, Ok);
+      FBeat[I] := JobHeartbeatTick(St, FBeat[I]);
+      if (St = jsRunning) or FRecorded[I] then
+        Continue;
+      if ASession = nil then
+        Continue;
+      RecordLocked(ASession, ANowTs, I);
+      Inc(Result);
+    end;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TJobRegistry.BeatById(const AId: string; out ABeat: Int64): Boolean;
+var
+  Idx: Integer;
+begin
+  Result := False;
+  ABeat := 0;
+  FMu.Acquire;
+  try
+    Idx := FindLocked(AId);
+    if Idx < 0 then
+      Exit;
+    ABeat := FBeat[Idx];
+    Result := True;
   finally
     FMu.Release;
   end;

@@ -207,12 +207,21 @@ function GetState: SessionSnapshot;
 - **线程**：注册表锁守卫；锁序恒为注册表锁 → session 锁；`WaitJob`
   锁外等待（成员回填只取 team 锁）；析构先中断再 `Shutdown`（调用方应
   先等待，否则阻塞至成员退出）。
-- 门测：`tests/runtime/test_jobs.lpr` **25 用例**（D32 九项 + E2 四项 + E3 一项 +
+- 门测：`tests/runtime/test_jobs.lpr` **28 用例**（D32 九项 + E2 四项 + E3 一项 +
   截帽/turn 接线四项 + K6.4 两项 + D-T4 门拒绝审计一项 + R-G26 终态恰一次一项 +
-  M-P2L1 心跳纯函数一项 + P3-bp 断点纯 registry 一项 + P3-bp-wire 断点 turn 接线一项；构成明细见 §3.8 E3 门测块）；protocol 稳定集 +2（`job_started/finished`，§2.9.1 登记）。
+  M-P2L1 心跳纯函数一项 + P2-4 宿主节拍收割一项 + P3-bp 断点纯 registry 一项 + P3-bptui 命中/列表两项 + P3-bp-wire 断点 turn 接线一项；构成明细见 §3.8 E3 门测块）；protocol 稳定集 +2（`job_started/finished`，§2.9.1 登记）。
 - **心跳（M-P2L1）**：`JobHeartbeatTick` 纯函数（running 即 +1，终态保持，
   负基线钳零）+ `JobStateIsTerminal` 纯判定（done/failed/cancelled 即终态）；
   调用方节拍驱动，不持线程/计时器。
+- **宿主节拍收割（P2-4）**：`TJobRegistry.Tick`（无前台 turn 时的完成/心跳推进：
+  全表 running 即 `FBeat` 心跳 +1，终态即 `RecordLocked` 落轨一次；只落轨不组
+  `job:` 消息——回注仍由 `DrainFinished` 做，`FRecorded` 幂等保证终态恰一次；
+  返回收割到的终态数；`ASession=nil` 即只推心跳不落轨，不抛）+
+  `BeatById` 心跳只读（值拷贝查询，无此 id=False；`FBeat` 与 `FIds` 同伸缩，
+  `StartJob` 置零/`DeleteLocked` 跟随移位）；透出 `TRuntimeJobsPort.Tick/BeatOf`
+  → `TRuntimeCluster.TickBackgroundJobs/BackgroundJobBeat`（簇薄转发，`FCJobReg=nil`
+  即 0/False）。对照：codex SessionTask（借受权启动语义）/ opencode BackgroundJob
+  （借终态恰一次）/ grok BackgroundTasks（借窄控面 + 快照只读）。
 - **断点（P3-bp，`code888.runtime.breakpoint` 纯叶 + P3-bp-wire turn 接线 + P3-bpui1 server 管理面）**：`TBreakpointRegistry`（设/覆/清/列表/命中/计数；键 = `MakeApprovalKey` 精确匹配；空 Id/Key 拒；命中不写 ApprovalStore、不记 deny）。接线：`TTurnRunner.PrepareToolCall` 在 Decision.Allowed 之后、ApprovalHas 之前命中检查→`ConfirmAsk('__breakpoint__:'+Id)` 人工门；批准即本次一次性放行（跳过常规确认、不写 store，下次同 key 仍命中）；拒绝即 `'breakpoint paused: <tool>'`（与 'user denied' 区分）；无确认通道即暂停 fail-closed。装配：`TRuntime.SetBreakpoints`→簇→runner 全量替换（默认空）。管理面（server CONTRACT §9.5）：`code888.server.breakpoint` 纯表（会话域内存真源，`TBreakpointTable` 锁包装，`code888/breakpoint/set|clear|list` 经 `TAgentServer`，key 服务端单源生成，exact-only，忙态 `IsHeld` 拒，64 封顶 shed，`ReloadEntry` 换血后 `ReinstallBreakpoints` 回装；caps `Breakpoint` 保持 False 直到逐次确认闭环；P3-bpui2 逐次命中确认（server 单模块，runtime 零改动）：`code888/breakpoint/decide` 首决/后到 superseded/无在飞 expired + `ServerBreakpointConfirm` 前缀分流等决 + `breakpoint-hit` 事件 + daemon 段共享表，caps 翻 True）。对照：借 grok pause/resume 词义，拒其 goal 级状态 + codex/opencode 无复用（codex skill 请教 gpt-6.1-sol xhigh；用户面裁决全文见 server CONTRACT §9.5）。
 - **跨模块说明**：`EK_JOB_*` 常量与稳定集注册落在 protocol 模块（2 行
   additive，系 protocol CONTRACT §2.9.1 明示的扩类流程；knife 5 的
@@ -402,13 +411,15 @@ function GetState: SessionSnapshot;
   D2 十三项：单占位 + nil 门直通 + 预算纯面 + 预算超时 + 饥饿归因 + 未知回落 +
   活帽跟随 + 等待镜像 + 拒因前缀 + 换门隔离 + 双释计数 + 零路径锁 + 预算冻结 +
   G0-4 shed 等待双面（payload wait 零/正 + diag wait 零/正同源）；
-  `tests/runtime/test_jobs.lpr` **25 用例**（D32 九项：key 严格判定 +
+  `tests/runtime/test_jobs.lpr` **28 用例**（D32 九项：key 严格判定 +
   启动/等待/超时/取消/转前台/回注幂等/表满/未知；E2 四项：占位/落轨释 +
   门满具名 + 表门两道独立 + 双注册表共享门；E3 一项：turn 文件 lane
   双门贯通读 + 双席位归零；截帽/turn 接线四项 + K6.4 两项；
   D 章一项：门拒绝落 `sched_shed` 审计（D-T4）；
   R-G26 一项：终态恰一次/进度可丢；M-P2L1 一项：心跳纯函数 tick/hold/钳零；
-  P3-bp 一项：断点纯 registry 设覆清列命中计数；
+  P2-4 一项：宿主节拍收割（running 心跳/nil 只推心跳/终态恰一次）；
+  P3-bp 一项：断点纯 registry 设覆清列命中计数；P3-bptui 两项：
+  命中名形 + 列表行文快照；
   P3-bp-wire 一项：断点 turn 接线拒暂停/批放行不写 store/无通道 fail-closed）。
 
 ### 3.8.1 D 章执行接线（2026-10-04：全局 16/144 与七通道映射到 dispatch/turn 双池落盘；D2 单占位/共享预算/前缀/wait-ms 收口）

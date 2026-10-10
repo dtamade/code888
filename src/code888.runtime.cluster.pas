@@ -176,6 +176,11 @@ type
     function CancelBackgroundJob(const AId: string): Boolean;
     function PromoteBackgroundJob(const AId: string; ASession: TSession;
       const ANowTs: string; out AOut: string; out AOk: Boolean): Boolean;
+    { P2-4 宿主节拍收割面（无前台 turn 时推进心跳 + 终态落轨；簇薄转发）。 }
+    function TickBackgroundJobs(ASession: TSession;
+      const ANowTs: string): Integer;
+    function BackgroundJobBeat(const AId: string;
+      out ABeat: Int64): Boolean;
     function TryTakeHead(ASession: TSession; const ANowTs: string;
       out AMsg: TMessage; out AQueueId: string): Boolean;
     procedure RestoreQueue(ASession: TSession);
@@ -853,6 +858,27 @@ begin
   begin
     AOut := '';
     AOk := False;
+    Result := False;
+  end;
+end;
+
+function TRuntimeCluster.TickBackgroundJobs(ASession: TSession;
+  const ANowTs: string): Integer;
+begin
+  if FCJobReg <> nil then
+    Result := FCJobReg.Tick(ASession, ANowTs)
+  else
+    Result := 0;
+end;
+
+function TRuntimeCluster.BackgroundJobBeat(const AId: string;
+  out ABeat: Int64): Boolean;
+begin
+  if FCJobReg <> nil then
+    Result := FCJobReg.BeatById(AId, ABeat)
+  else
+  begin
+    ABeat := 0;
     Result := False;
   end;
 end;
