@@ -85,6 +85,9 @@ type
     既不允许方法指针隐式/显式转成 TMethod 形参，`CodePointer(@Method)`
     还会触发 Internal error 200408162。Pointer 是唯一干净的路子。}
   PTurnCtx = ^TTurnCtx;
+  { P3-bpui2 段会话指针（堆分配 ansistring 持有者，避 FPC 对方法指针形参
+    同链不稳，见 TTurnCtx 注释同因）。 }
+  PSegSess = ^string;
   TTurnCtx = record
     Server: Pointer;
     { K74：端到端延迟起点。异步路下 turn 任务的帧在首段后就返回了，端到端
@@ -102,6 +105,10 @@ type
     Ticket: Int64;
     { S1：入口排队初位（收尾钩子凭此判尾位帧；-1=未排队）。 }
     QPos0: Int64;
+    { P3-bpui2：续跑段会话（堆分配 sessId 串，StartTurnMachine 建、
+      收尾钩子释；TurnSegmentEnter 据此重装线程级 GBreakpointSess，
+      使池线程上的断点命中能定位会话域 pending）。nil=同步路（不用段）。 }
+    SegSess: Pointer;
   end;
 
 { M12 S10: 注入预算——单文件截断 + 次 turn 总预算（对照 tools 50KB；单源 CODE888_INJECT_*） }
@@ -193,6 +200,9 @@ type
       进程内存，重启清空）。 }
     FBreakpoints: TBreakpointTable;
     FOwnBreakpoints: Boolean;
+    { P3-bpui2 逐次命中等待上限（ms；缺省 kBreakpointWaitDefaultMs；
+      SetBreakpointWaitMs 为门测缝，生产不动）。 }
+    FBreakpointWaitMs: Int64;
     { 订阅表专用递归锁：事件过滤在池线程（turn hook）执行，subscribe/
       unsubscribe 在连接线程执行；hook 回调本身可发生在 FTableMut 持锁
       上下文（BindEntry/ReloadEntry 锁内 BindSession），故不能共用表锁
@@ -329,6 +339,12 @@ type
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue; const SessId: string;
       const Ent: TAgentEntryHandle): Boolean;
+    { P3-bpui2 逐次命中裁决（不过 gate：turn 持门等待中，他端可决；
+      两端同权，与审批双端同形）。 }
+    function HandleBreakpointDecide(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue; const SessId: string;
+      const Ent: TAgentEntryHandle): Boolean;
     { P3-bpui1 断点重装（BindLocal 尾调用：表快照→新 Rt.SetBreakpoints；
       缺席即空 registry）。 }
     procedure ReinstallBreakpoints(const ASessId: string;
@@ -424,6 +440,11 @@ type
       AQPos0: Int64 = -1): Boolean;
     { M12 S5: provider 注入（测试）；nil = fake 兜底 }
     procedure SetProviderOverride(const AProvider: TLLMProvider);
+    { P3-bpui2 门测缝（在飞命中等待上限 ms；缺省 kBreakpointWaitDefaultMs；
+      超时即暂停 fail-closed，迟到 decide 见 expired）。 }
+    procedure SetBreakpointWaitMs(AMs: Int64);
+    { P3-bpui2 在飞命中只读（门测轮询：turn 命中阻塞中即 True）。 }
+    function BreakpointHitPending(const ASessId, AId: string): Boolean;
     { M13×D-Deep7 刀 9: 生效档位（config 提取；nil → ppUnspecified；坏值 →
       ppReadOnly fail-closed——诊断/门测锚点，装配点同源单点提取） }
     function PermissionProfile: TPermissionProfile;
@@ -467,6 +488,10 @@ procedure AgentHandlerProc(const AMsg: TJsonRpcMessage;
   多实例/多服务器/多连接互不串扰（S4 注释语义自动每线程成立）。 }
 threadvar
   GAgentNotifier: TAgentServer;
+  { P3-bpui2：本线程在跑 turn 的会话（同步路由 HandleTurnRun 置/复；
+    异步路由 TurnSegmentEnter 按段重装；断点确认回调据此定位会话域
+    pending；空=不在 turn 内，断点命中 fail-closed 暂停）。 }
+  GBreakpointSess: string;
 
 procedure AgentHookCallback(const ACtx: THookContext);
 
@@ -482,6 +507,19 @@ function AgentInternalErrorCount: Int64;
 function DefaultServerConfirm(const AToolName, AReason: string;
   out AApproved: Boolean; out AFeedback: string;
   out AAlways: Boolean): Boolean;
+
+{ P3-bpui2 逐次命中确认（装配点见 ApplyEntryToolsLocal，经 threadvar
+  定位 server + 会话；`__breakpoint__:` 前缀分流断点命中，其余委托默认；
+  无 server/会话即暂停 fail-closed）。 }
+function ServerBreakpointConfirm(const AToolName, AReason: string;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
+
+{ P3-bpui2 逐次命中等待上限/切片（单源；门测经 SetBreakpointWaitMs 覆盖）。 }
+const
+  kBreakpointWaitDefaultMs = 30000;
+  kBreakpointWaitSliceMs = 10;
+  kBreakpointHitEventKind = 'breakpoint-hit';
 
 { M12 S10: 注入单文件截断（32 KB 上限 + 截断标记） }
 function TruncateInjectText(const AText: string): string;
@@ -888,6 +926,8 @@ begin
     FBreakpoints := TBreakpointTable.Create
   else
     FBreakpoints := ABreakpointTable;
+  { P3-bpui2：逐次命中等待上限缺省 30s（超时暂停 fail-closed）。 }
+  FBreakpointWaitMs := kBreakpointWaitDefaultMs;
 end;
 
 function TAgentServer.PermissionProfile: TPermissionProfile;
@@ -924,6 +964,18 @@ begin
   FProviderOverride := AProvider;
 end;
 
+procedure TAgentServer.SetBreakpointWaitMs(AMs: Int64);
+begin
+  if AMs > 0 then
+    FBreakpointWaitMs := AMs;
+end;
+
+function TAgentServer.BreakpointHitPending(const ASessId,
+  AId: string): Boolean;
+begin
+  Result := (FBreakpoints <> nil) and FBreakpoints.HitPending(ASessId, AId);
+end;
+
 procedure TAgentServer.SetAsyncPump(const APump: ILLMPumpSubmit;
   const APool: IThreadPool);
 begin
@@ -941,6 +993,10 @@ begin
   { GAgentNotifier 是 threadvar（M12 S12：多连接并发下每 worker 线程独立）。
     续跑跑在别的池线程上，不装则续跑段里的 tool hook 路由到别的连接或丢。}
   GAgentNotifier := TAgentServer(AOwner);
+  { P3-bpui2：段携带会话（StartTurnMachine 堆分配，收尾钩子释放；
+    挂起期间 worker 跑他任务会覆盖，每次续跑重装即复位）。 }
+  if AData <> nil then
+    GBreakpointSess := PSegSess(AData)^;
 end;
 
 procedure TAgentServer.ApplyEntryToolsLocal(var AEntry: TAgentEntry);
@@ -953,7 +1009,8 @@ begin
       cli 启动层打一次） }
     AEntry.Rt.Assembly.EnablePhase3Tools(
       code888.runtime.env.BuildDefaultPermissionContext(code888.runtime.env.PermissionProfileFromConfig(FConfig), FConfig));
-    AEntry.Rt.Assembly.SetConfirmCallback(@DefaultServerConfirm);
+    { P3-bpui2：逐次命中确认（含断点分流；常规确认委托默认，行为零变）。 }
+    AEntry.Rt.Assembly.SetConfirmCallback(@ServerBreakpointConfirm);
   end
   else
   begin
@@ -2802,6 +2859,83 @@ begin
   RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
 end;
 
+{ P3-bpui2 逐次命中裁决：params {sessionId!, id!, approved!}（id=断点 Id）。
+  首决 `{ok:true,first:true,approved}`；后到 `-32602` + data
+  `{"code":"breakpoint-superseded","retryable":false,"approved":<首决>}`
+  （与 approval 双端同形）；无在飞命中（超时摘除后迟到/从未命中）`-32602` +
+  `{"code":"breakpoint-expired","retryable":false}`（重跑 turn 即重命中，
+  重决无意义）。跟随端可决（双端之第二端）；未知会话走 absent 三分码；
+  缺参 `-32602`。本方法**不过 session gate**——turn 持门等待中他端可决；
+  state/get 只读分支不变。 }
+function TAgentServer.HandleBreakpointDecide(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue; const SessId: string;
+  const Ent: TAgentEntryHandle): Boolean;
+var
+  IdV, ApprovedV: TJsonValue;
+  Id, Owner, Data: string;
+  Approved, WinnerApproved: Boolean;
+  Outcome: TBreakpointDecideOutcome;
+  B: IJsonBuilder;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/breakpoint/decide' then
+    Exit;
+  Result := True;
+  { P/Ent 未用（不过门不占席；签名与四方法同形，引用防未用提示）。 }
+  if P.IsValid then ;
+  if Ent < -1 then ;
+  Id := '';
+  IdV := P.ObjectGet('id');
+  if IdV.IsValid and (IdV.Kind = jnkString) then
+    Id := IdV.AsStr.ToString;
+  ApprovedV := P.ObjectGet('approved');
+  if (Id = '') or (not ApprovedV.IsValid) or (not ApprovedV.IsBool) then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'id and approved are required', AResponse, AHasResponse);
+    Exit;
+  end;
+  Approved := ApprovedV.AsBool;
+  if IsFollower then
+    Owner := 'follower'
+  else
+    Owner := 'leader';
+  if Owner = '' then ;
+  Outcome := FBreakpoints.DecideHit(SessId, Id, Approved, WinnerApproved);
+  case Outcome of
+    bdoFirst:
+      begin
+        B := JsonBuilder(32);
+        B.BeginObject;
+        B.Key('ok');
+        B.Bool(True);
+        B.Key('first');
+        B.Bool(True);
+        B.Key('approved');
+        B.Bool(Approved);
+        B.EndObject;
+        RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+      end;
+    bdoSuperseded:
+      begin
+        Data := BreakpointSupersededData(WinnerApproved);
+        AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
+          'breakpoint already decided by first end', Data);
+        CopyJsonRpcId(AMsg, AResponse);
+        AHasResponse := True;
+      end;
+  else
+    begin
+      Data := BreakpointExpiredData;
+      AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
+        'no pending breakpoint hit (expired)', Data);
+      CopyJsonRpcId(AMsg, AResponse);
+      AHasResponse := True;
+    end;
+  end;
+end;
+
 { M12 S8: 可选 files 注入——S7 文档表内已打开文档拼入 prompt；未打开跳过。
   开文档经 GetOpenDocText 锁内重读（didClose 并发安全）；未打开走磁盘回退
   （仅 root 内 file://）；单文件 32KB 截断 + 次 turn 总预算封顶；
@@ -3090,6 +3224,12 @@ begin
   { ④ 释放在飞占位（Destroy 等它归零）。机器的 owner 票由机器自己在
     StopNow 归还（钩子跑完之后），故此处不碰机器。 }
   Srv.ReleaseInFlight;
+  { P3-bpui2：段会话堆释放（续跑段已全部结束，无他线程再读）。 }
+  if C^.SegSess <> nil then
+  begin
+    Dispose(PSegSess(C^.SegSess));
+    C^.SegSess := nil;
+  end;
   Dispose(C);
 end;
 
@@ -3100,6 +3240,7 @@ function TAgentServer.StartTurnMachine(const AMsg: TJsonRpcMessage;
       AQPos0: Int64 = -1): Boolean;
 var
   Ctx: PTurnCtx;
+  Seg: PSegSess;
 begin
   Result := False;
   AErrMsg := '';
@@ -3124,15 +3265,22 @@ begin
   Ctx^.CancelBind := ABind;
   Ctx^.Ticket := ATicket;
   Ctx^.QPos0 := AQPos0;
+  { P3-bpui2：段会话堆分配（机器存续期持有，收尾钩子释放；
+    起机失败两路当场释放，不泄）。 }
+  New(Seg);
+  Seg^ := SessId;
+  Ctx^.SegSess := Seg;
   try
     FEntries[Ent].Rt.SetProvider(EnsureProvider);
-    FEntries[Ent].Rt.SetTurnSegment(@TurnSegmentEnter, Self, nil);
+    FEntries[Ent].Rt.SetTurnSegment(@TurnSegmentEnter, Self, Ctx^.SegSess);
     Result := FEntries[Ent].Rt.RunTurnMachine(AText, FAsyncPump, FTurnPool,
       @TurnMachineDoneTramp, Ctx);
   except
     on E: TObject do
     begin
       AErrMsg := CurrentExceptionMessage;
+      Dispose(Seg);
+      Ctx^.SegSess := nil;
       Dispose(Ctx);
       ReleaseInFlight;
       Exit;
@@ -3140,6 +3288,8 @@ begin
   end;
   if Result then
     Exit;   { 交出去了：gate/响应/在飞归收尾钩子 }
+  Dispose(Seg);
+  Ctx^.SegSess := nil;
   Dispose(Ctx);
   ReleaseInFlight;
 end;
@@ -3318,6 +3468,9 @@ begin
   { L3/T1：准入事件（曾排队才推；位 -1 空闲）。 }
   if QPos0 >= 0 then
     EmitQueueChanged(SessId, -1, 0, QOrder0, True);
+  { P3-bpui2：同步路由会话装配（断点确认回调线程级定位；交出去的异步路由
+    首段进来即 TurnSegmentEnter 重装；finally 复位，见下）。 }
+  GBreakpointSess := SessId;
   try
     if DiskHasMoreEvents(FHome, FEntries[Ent].Sess.WorkspaceKey, SessId,
       FEntries[Ent].LoadedEvents) then
@@ -3394,6 +3547,8 @@ begin
       if (QPos0 >= 0) or (FGates.QueueDepth(SessId) > 0) then
         EmitQueueTail(SessId);
     end;
+    { P3-bpui2：同步路 threadvar 会话复位（同线程后续帧不误认在 turn 内）。 }
+    GBreakpointSess := '';
   end;
   if AsyncHanded then
   begin
@@ -3609,6 +3764,7 @@ begin
      (AMsg.Method <> 'code888/breakpoint/set') and
      (AMsg.Method <> 'code888/breakpoint/clear') and
      (AMsg.Method <> 'code888/breakpoint/list') and
+     (AMsg.Method <> 'code888/breakpoint/decide') and
      (AMsg.Method <> 'code888/session/bind') and
      (AMsg.Method <> 'code888/session/unbind') then
     Exit;
@@ -3746,6 +3902,8 @@ begin
   if HandleBreakpointClear(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
     Exit;
   if HandleBreakpointList(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
+    Exit;
+  if HandleBreakpointDecide(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
     Exit;
   if HandleStateGet(AMsg, AResponse, AHasResponse, SessId, Ent) then
     Exit;
@@ -3912,6 +4070,70 @@ begin
     AApproved := True
   else if FindToolSpec(AToolName, Spec) and Spec.Capabilities.IsReadOnly then
     AApproved := True;
+  Result := True;
+end;
+
+{ P3-bpui2 逐次命中确认：命中登记在飞→事件→切片等决（`__breakpoint__:` 前缀
+  剥 Id；断点失活（已 clear）仍逐次问——deny/清除语义由 turn 侧 BreakpointHitCheck
+  决定，本回调只管"等决"，不解释 registry；等决期间 decide 经独立 RPC 到达，
+  本线程只做 poll 消费（不回调重入），与 approval 单端回调等待同形；
+  超时/取消即暂停 fail-closed 并 Expire 摘除（迟到 decide 见 expired）。
+  非断点名委托 DefaultServerConfirm（装配点同源，常规确认行为零变）。 }
+function ServerBreakpointConfirm(const AToolName, AReason: string;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
+var
+  Srv: TAgentServer;
+  SessId, HitId, SkipBy: string;
+  Elapsed, WaitMs: Int64;
+  LApproved: Boolean;
+  B: IJsonBuilder;
+begin
+  AFeedback := '';
+  AApproved := False;
+  AAlways := False;
+  if Copy(AToolName, 1, Length(kBreakpointHitPrefix)) <>
+    kBreakpointHitPrefix then
+    Exit(DefaultServerConfirm(AToolName, AReason, AApproved, AFeedback,
+      AAlways));
+  Srv := GAgentNotifier;
+  SessId := GBreakpointSess;
+  { 无 server/会话即暂停 fail-closed（与 bp-wire 无通道暂停同形）。 }
+  if (Srv = nil) or (Srv.FBreakpoints = nil) or (SessId = '') then
+    Exit(True);
+  HitId := Copy(AToolName, Length(kBreakpointHitPrefix) + 1,
+    Length(AToolName));
+  if HitId = '' then
+    Exit(True);
+  { 登记在飞（同命中 join 首赢；key/tool 仅审计留痕不进确认面）。 }
+  Srv.FBreakpoints.PushHit(SessId, HitId, '', AReason);
+  { 逐次事件（订阅白名单外即丢，SDK 按需订阅；S12 只回本连接不变）。 }
+  B := JsonBuilder(32);
+  B.BeginObject;
+  B.Key('id');
+  B.Str(HitId);
+  B.EndObject;
+  Srv.EmitEvent(SessId, kBreakpointHitEventKind, B.ToString);
+  { 切片等决（10ms 起 Slice 单源；poll 取决 consume 一次性；取消即停）。 }
+  WaitMs := Srv.FBreakpointWaitMs;
+  if WaitMs <= 0 then
+    WaitMs := kBreakpointWaitDefaultMs;
+  Elapsed := 0;
+  while Elapsed < WaitMs do
+  begin
+    TSleep.ForDuration(TDuration.FromMilliseconds(kBreakpointWaitSliceMs));
+    Inc(Elapsed, kBreakpointWaitSliceMs);
+    if Srv.FBreakpoints.PollHit(SessId, HitId, LApproved) then
+    begin
+      AApproved := LApproved;
+      Exit(True);
+    end;
+    if (Srv.FGates <> nil) and Srv.FGates.IsCancelled(SessId, SkipBy) then
+      Break;
+  end;
+  { 超时/取消即暂停 fail-closed（deny 本次阻断不断点失活：断点仍在表，
+    下次重跑同 key 仍命中重问；过期摘除后迟到 decide 见 expired）。 }
+  Srv.FBreakpoints.ExpireHit(SessId, HitId);
   Result := True;
 end;
 

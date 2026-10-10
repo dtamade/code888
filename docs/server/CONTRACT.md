@@ -306,7 +306,7 @@ function ParseIdentityParams(const P: TJsonValue;
 | 形名 | 线形 |
 |------|------|
 | `InitCaps` | `{capabilities:{textDocumentSync:{openClose,change}}}` |
-| `IdeCaps` | P2-1 IDE L1 能力声明（`TIdeCaps`/`IdeCapsSupported`，daemon 纯函数）：`{run,plan,toolStream,question,checkpoint,background,changeSet,terminal:true（changeSet 系 P2-2 起，terminal 系 P2-3b-tool 起）; breakpoint:false（P3-bpui1 管理 RPC 落地后仍 False，管理+逐次确认双闭环才翻 True，见 §9.5）; cost:false（服务端计费不支持）}`；L1 八件回执表 + P2 兑现轨的代码单源，前端按 caps 灰显 |
+| `IdeCaps` | P2-1 IDE L1 能力声明（`TIdeCaps`/`IdeCapsSupported`，daemon 纯函数）：`{run,plan,toolStream,question,checkpoint,background,changeSet,terminal,breakpoint:true（changeSet 系 P2-2 起，terminal 系 P2-3b-tool 起，breakpoint 系 P3-bpui2 起：管理 + 逐次确认双闭环，见 §9.5）; cost:false（服务端计费不支持）}`；L1 八件回执表 + P2 兑现轨的代码单源，前端按 caps 灰显 |
 | `Null` | JSON `null`（auth/订阅/取消/关停） |
 | `NoResult` | 无响应帧（`shutdown`/`exit`/`didOpen`/`didChange`/`didClose` 通知） |
 | `SessionRef` | `{id,bound_worktree_id?}`；load-fork 为 `{id,parent?}` |
@@ -370,14 +370,15 @@ function ParseIdentityParams(const P: TJsonValue;
 - **M14-L5-⑤ 租户级计数本地硬化（2026-10-07）**：`TAgentServer.SetStatTenant/StatTenant`（daemon 双入口 `ATenant` 经 `GDaemonStatTenant` 透传；空即本地聚合键 `''`，行为不变）+ 去重分支改记 `('local', FTenant)` + 溢出共享读（`RelayStatsDroppedKeys`/`RelayAuditDroppedOldest`，自锁，cap 不动）+ 快照行（`DiagOverflowLine` 两列 + `DiagTenantDeliveryLine` tenant/balanced，判据与 `TenantDeliveryBalanced` 同形）+ shed 细节 additive（`RelayShedDetailsData`，旧形逐字节不动，缺席省略，顺序稳定；rate/quota 分类：本仓唯一发射形为 rate `retryable:true`）+ 未知串拒绝记数（`RelayStatsRecordUnknownTransport/RelayStatsUnknownTransportDrops` + 共享键数读 `RelayStatsKeyCount`，不建空桶；窗口/复杂度预算书面冻结，零分片）+ 引擎永不建影子桶（hub 权威；bridge TQ1）；门测 `test_http` +6 常驻（双租户隔离 + 空租户回退 + shed 细节 + 溢出 surfacing + 未知串记数 + 审计映射）+ gated5 contention 升级（4 线程双租户 + 审计混合 + 真 Handle 去重隔离 + 耗时只记不卡）+ `test_agent` +1（租户等式行）；gated5 toward-DoD 映射见主源 §13.1a⑤。
 > **M14-L5-⑤ F-series 冻结（2026-10-08，打磨单源见 `docs/remediation.md` F-series 章）**：crash 语义——stats/audit 为进程累计表，crash/重启后计数归零可接受，真相（`events.jsonl`）与去重正确性不受影响，运维以 `RelayStatsReset` 复位后重采为准；均值语义——`RelayStatsAvgHandshakeMs` 随运行稀释，窗口均值列后继，复位后重采为现行操作位。
 
-## 9.5 断点管理 RPC（P3-bpui1，2026-10-10；对照 codex 审批/opencode permission reply/grok workflow runs 用户控制入口，三仓均无 per-tool breakpoint 前例，见 gpt-6.1-sol xhigh 裁决）
+## 9.5 断点管理 RPC（P3-bpui1，2026-10-10；P3-bpui2 逐次命中确认，2026-10-10；对照 codex 审批/opencode permission reply/grok workflow runs 用户控制入口，三仓均无 per-tool breakpoint 前例，见 gpt-6.1-sol xhigh 裁决）
 
 - **面**：`code888/breakpoint/set{sessionId!,id!,tool!,input!,enabled?缺省true}`→`Ack` + `code888/breakpoint/clear{sessionId!,id!}`→`Ack`（幂等，无此 id 仍 ok）+ `code888/breakpoint/list{sessionId!}`→`BreakpointList`。key 一律服务端 `MakeApprovalKey(tool,input)` 生成，客户端禁重序列化 JSON（空白/字段序漂移致漏命中由服务端单源杜绝）。exact-only v1（同调用重复调试；tool-name-only/子串后继，见 runtime CONTRACT §3.3）。
 - **真源**：`TAgentServer` 私有会话域断点表（`SessId→TBreakpointRegistry`，`FTableMut` 守护；`nil` 门无；进程内存，独立于 ApprovalStore/仲裁表）。`BindLocal` 尾经 `Rt.SetBreakpoints` 重装（含 ReloadEntry 换血后回装）；跨连接一致（同 daemon 用户控制面，跟随端同权）；换会话不继承；重启/进程退出清空；会话删除无 server 路径（L3 T4 审计结论：删除经 TUI 桥直调磁盘层），故清理 = daemon 存续期保证 + 会话条目随 FEntries 4096 哲学有界（单会话断点 64 封顶，超限 `-32002` + `data.code=breakpoint-shed,retryable:true`）。
 - **忙态**：set/clear 在 `IsHeld`（turn 在飞，只读不占席；`HoldMs` 同 tick 恒 0 歧义不用，`TryEnter` 不得用于检查）时 `-32602` + `data.code=breakpoint-busy,retryable:true`；list 只读放行。未知/缺失 sessionId 走 scope 门既有 `-32602`；缺参 `-32602`。
-- **caps**：`TIdeCaps.Breakpoint` 缺省 False（管理 RPC 落地后仍 False；管理 + 逐次人工确认双闭环才翻 True；不解释为"有启用断点/有挂起 turn"）。逐次命中确认归第 2 刀（当前 server 默认回调拒 `__breakpoint__:` 前缀，CRUD 完成不宣告交互可用）。
+- **caps**：`TIdeCaps.Breakpoint` 缺省 False（P3-bpui1 管理 RPC 落地后仍 False；P3-bpui2 起管理 + 逐次人工确认双闭环翻 True；不解释为"有启用断点/有挂起 turn"）。
+- **逐次命中确认（P3-bpui2）**：`code888/breakpoint/decide{sessionId!,id!,approved!}`→首决 `{ok:true,first:true,approved}`；后到 `-32602` + `data.code=breakpoint-superseded,retryable:false`（附首决 `approved`，与审批双端同形）；无在飞命中（超时摘除后迟到/从未命中）`-32602` + `data.code=breakpoint-expired,retryable:false`（重跑 turn 即重命中，重决无意义）；跟随端可决；**不过 session gate**（turn 持门等决中他端可决）；缺参/未知会话走既有 `-32602`。turn 侧 `ServerBreakpointConfirm`：`__breakpoint__:` 前缀分流断点命中（余下委托默认确认，常规确认行为零变）→登记在飞→`breakpoint-hit{id}` 事件（订阅白名单可配，仍只回本连接）→10ms 切片 poll 等决（缺省 30s，门测缝覆盖）→超时/取消即暂停 fail-closed 并摘除（deny 本次阻断不断点失活：断点仍在表，下次重跑同 key 仍命中重问）。线程路由：同步路 `HandleTurnRun` 置 threadvar 会话、finally 复位；异步路段会话堆串随机器、段进入重装、收尾释放。daemon 段共享断点表（含在飞 pending，与 Approvals 同生命周期同收尾；HTTP `/rpc`+`/ws` 每请求自持有隔离，面不变）。
 - **拒绝**：LLM 工具面先行（被测 agent 自改断点）、CLI/TUI/配置多入口同铺、持久化（项目 DB/配置）、模糊匹配、sticky resume/自动禁用、连带取消（opencode reject 同会话 pending 全取对象）。deny 本次阻断不断点失活（第 2 刀语义，见 runtime CONTRACT §3.3）。
-- **门测**：`test_agent` +2（管理 RPC 全路：设/列/清/覆盖/跨连接一致/未知会话/缺参/幂等清/忙态拒，TC-BPUI1-001/002 + caps False 钉死 TC-IDECAPS-001）+ schema 快照三方法（approval 后/permission 前，方法集 27→30，loopback golden `>=27` 下界不动）。
+- **门测**：`test_agent` +2（管理 RPC 全路：设/列/清/覆盖/跨连接一致/未知会话/缺参/幂等清/忙态拒，TC-BPUI1-001/002 + caps False 钉死 TC-IDECAPS-001）+ schema 快照三方法（approval 后/permission 前，方法集 27→30，loopback golden `>=27` 下界不动）+ P3-bpui2 **+4**（在飞纯面 TC-BPUI2-001 + 逐次命中全路 TC-BPUI2-002：批放行不写 store/拒暂停具名/迟到 expired/缺参未知会话 + 持门可决 TC-BPUI2-003 + 超时暂停重问 TC-BPUI2-004；caps True 同步 TC-IDECAPS-001）+ schema 快照一方法（decide 在 list 后/permission 前，结果形复用 `ApprovalRace`，方法集 30→31）+ 事件 kinds 6→7（`breakpoint-hit` 增补）。
 
 ## 10. 相关文档
 

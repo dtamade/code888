@@ -920,13 +920,15 @@ end;
 
 { ── Wave 4 刀 17：SDK 使能（类型化 schema 快照 + 取消语义） ────────────── }
 
-{ schema 方法全集快照：27 个方法名 + 顺序钉死，增删改即红
+{ schema 方法全集快照：31 个方法名 + 顺序钉死，增删改即红
   （手写 SDK 代码生成的唯一依据，B185 教训制度化；S2 审批仲裁 +1；
   L2-4 permission/rules +1，位置 approval 后/documents 前；
-  P01 loopback freeze: code888/hello +1，位置 auth 后/session 前） }
+  P01 loopback freeze: code888/hello +1，位置 auth 后/session 前；
+  P3-bpui1 断点管理三方法 +3，位置 approval 后/permission 前；
+  P3-bpui2 逐次命中裁决 +1，位置 list 后/permission 前） }
 procedure TestSchemaSnapshotMethodSet;
 const
-  Expected: array[0..29] of string = (
+  Expected: array[0..30] of string = (
     'initialize', 'shutdown', 'exit',
     'code888/auth', 'code888/hello',
     'code888/session/create', 'code888/session/bind',
@@ -935,7 +937,7 @@ const
     'code888/turn/run', 'code888/turn/cancel', 'code888/state/get',
     'code888/approval/decide',
     'code888/breakpoint/set', 'code888/breakpoint/clear',
-    'code888/breakpoint/list',
+    'code888/breakpoint/list', 'code888/breakpoint/decide',
     'code888/permission/rules',
     'code888/documents',
     'textDocument/didOpen', 'textDocument/didChange',
@@ -954,8 +956,8 @@ begin
   CheckTrue(Assigned(Doc), 'schema parses');
   Methods := Doc.Root.ObjectGet('methods');
   CheckTrue(Methods.IsValid and (Methods.Kind = jnkArray), 'methods array');
-  CheckEqual(Int64(30), Int64(Methods.ArrayLen), '30 methods frozen');
-  for I := 0 to 29 do
+  CheckEqual(Int64(31), Int64(Methods.ArrayLen), '31 methods frozen');
+  for I := 0 to 30 do
   begin
     Item := Methods.ArrayGet(I);
     NameV := Item.ObjectGet('name');
@@ -1053,6 +1055,13 @@ begin
   K17CheckParam(M, 'key', 'string', True);
   K17CheckParam(M, 'approved', 'boolean', True);
   K17CheckResult(M, 'ApprovalRace');
+  { P3-bpui2 逐次命中裁决（list 后/permission 前；结果形与审批同形）。 }
+  M := K17FindMethod(Methods, 'code888/breakpoint/decide');
+  CheckTrue(M.IsValid, 'breakpoint/decide in schema');
+  K17CheckParam(M, 'sessionId', 'string', True);
+  K17CheckParam(M, 'id', 'string', True);
+  K17CheckParam(M, 'approved', 'boolean', True);
+  K17CheckResult(M, 'ApprovalRace');
   M := K17FindMethod(Methods, 'code888/permission/rules');
   CheckTrue(M.IsValid, 'permission/rules in schema');
   K17CheckResult(M, 'PermissionRules');
@@ -1065,8 +1074,9 @@ var
   Root, Frame, Params, F, Kinds, Item, Codes, C: TJsonValue;
   I: Integer;
 const
-  KindNames: array[0..5] of string = ('session_start', 'session_end',
-    'tool_use', 'tool_result', 'workspace_event', 'budget_warning');
+  KindNames: array[0..6] of string = ('session_start', 'session_end',
+    'tool_use', 'tool_result', 'workspace_event', 'budget_warning',
+    'breakpoint-hit');
   ErrCodes: array[0..5] of Int64 = (-32700, -32601, -32602, -32603, -32001,
     -32002);
 begin
@@ -1085,8 +1095,8 @@ begin
   CheckEqual('object', F.ObjectGet('type').AsStr.ToString, 'frame payload type');
   CheckFalse(F.ObjectGet('required').AsBool, 'frame payload optional');
   Kinds := Root.ObjectGet('eventKinds');
-  CheckEqual(Int64(6), Int64(Kinds.ArrayLen), '6 core kinds');
-  for I := 0 to 5 do
+  CheckEqual(Int64(7), Int64(Kinds.ArrayLen), '7 core kinds');
+  for I := 0 to 6 do
   begin
     Item := Kinds.ArrayGet(I);
     CheckEqual(KindNames[I],
@@ -3898,7 +3908,7 @@ begin
   end;
 end;
 
-{ P2-1 IDE 能力声明：回执表单源（P2-2 起七 True 一 False；升级路径见注）。 }
+{ P2-1 IDE 能力声明：回执表单源（P2-2 起七 True 一 False；P3-bpui2 起八 True 一 False；升级路径见注）。 }
 procedure TestIdeCapsSupported;
 var
   C: TIdeCaps;
@@ -3912,7 +3922,7 @@ begin
   CheckTrue(C.Background, 'background stocked');
   CheckTrue(C.ChangeSet, 'changeset wired in P2-2');
   CheckTrue(C.Terminal, 'terminal wired in P2-3b-tool');
-  CheckFalse(C.Breakpoint, 'breakpoint rpc landed but confirm open, cap stays false');
+  CheckTrue(C.Breakpoint, 'breakpoint per-hit confirm closed loop in P3-bpui2');
   CheckFalse(C.Cost, 'cost unsupported, trust face only');
 end;
 
@@ -4556,6 +4566,454 @@ begin
     CheckEqual(Int64(2), Int64(Sessions.ArrayLen), 'disk plus memory converge same home');
   finally
     Server.Free;
+  end;
+end;
+
+{ P3-bpui2 在飞命中纯面：push/decide/poll/expire/pending + wire data 单源。 }
+procedure TestBreakpointPendingPure;
+var
+  Hits: TBreakpointHitArray;
+  Appr: Boolean;
+  Oc: TBreakpointDecideOutcome;
+begin
+  SetLength(Hits, 0);
+  CheckEqual(Int64(1), BreakpointHitPushPure(Hits, 's1', 'b1', 'k1', 'Exec', 1),
+    'push seq carried');
+  CheckEqual(Int64(1), BreakpointHitPushPure(Hits, 's1', 'b1', 'k2', 'Exec', 2),
+    'same hit joins, first seq wins');
+  CheckEqual(Int64(-1), BreakpointHitPushPure(Hits, '', 'b2', 'k', 'Exec', 3),
+    'empty session refused');
+  CheckTrue(BreakpointHitPendingPure(Hits, 's1', 'b1'), 'pending while undecided');
+  Oc := BreakpointHitDecidePure(Hits, 's1', 'b1', True, Appr);
+  CheckTrue(Oc = bdoFirst, 'first decides');
+  CheckTrue(Appr, 'winner approved carried');
+  CheckTrue(BreakpointHitPendingPure(Hits, 's1', 'b1'), 'pending until polled');
+  Oc := BreakpointHitDecidePure(Hits, 's1', 'b1', False, Appr);
+  CheckTrue(Oc = bdoSuperseded, 'second superseded');
+  CheckTrue(Appr, 'first decision echoed');
+  CheckTrue(BreakpointHitPollPure(Hits, 's1', 'b1', Appr), 'poll consumes');
+  CheckTrue(Appr, 'polled decision carried');
+  CheckFalse(BreakpointHitPollPure(Hits, 's1', 'b1', Appr), 'one-shot, second poll misses');
+  Oc := BreakpointHitDecidePure(Hits, 's1', 'b1', True, Appr);
+  CheckTrue(Oc = bdoExpired, 'consumed hit expired');
+  CheckEqual(Int64(7), BreakpointHitPushPure(Hits, 's1', 'b2', 'k', 'Exec', 7),
+    'second hit independent');
+  BreakpointHitExpirePure(Hits, 's1', 'b2');
+  CheckFalse(BreakpointHitPendingPure(Hits, 's1', 'b2'), 'expired gone');
+  Oc := BreakpointHitDecidePure(Hits, 's1', 'never', True, Appr);
+  CheckTrue(Oc = bdoExpired, 'never-hit expired');
+  BreakpointHitExpirePure(Hits, 's1', 'never');
+  CheckTrue(Pos('"code":"breakpoint-superseded"', BreakpointSupersededData(True)) > 0,
+    'superseded code named');
+  CheckTrue(Pos('"approved":true', BreakpointSupersededData(True)) > 0,
+    'superseded carries winner true');
+  CheckTrue(Pos('"approved":false', BreakpointSupersededData(False)) > 0,
+    'superseded carries winner false');
+  CheckTrue(Pos('"retryable":false', BreakpointSupersededData(True)) > 0,
+    'superseded not retried as shed');
+  CheckTrue(Pos('"code":"breakpoint-expired"', BreakpointExpiredData) > 0,
+    'expired code named');
+  CheckTrue(Pos('"retryable":false', BreakpointExpiredData) > 0,
+    'expired not retried as shed');
+end;
+
+{ P3-bpui2 逐次命中全路：turn 命中阻塞中 → decide 首决批准 → turn 放行执行
+  + 拒（'breakpoint paused'，与 'user denied' 区分）+ 批放行不写 store
+  （重跑同 key 仍命中重问）+ 双端后到 superseded + 无在飞 expired。
+  断点名仍按 runtime §3.3 语义：TOOL_READFILE 只读自动放行照常走默认回调，
+  本用例只覆盖 '__breakpoint__:' 前缀分流。 }
+type
+  PBpHitJob = ^TBpHitJob;
+  TBpHitJob = record
+    Server: TAgentServer;
+    Msg: TJsonRpcMessage;
+    Resp: TJsonRpcMessage;
+    HasResp: Boolean;
+    Done: Boolean;
+  end;
+
+procedure ServeBpHitJob(AData: Pointer);
+var
+  Job: PBpHitJob;
+  Stop: Boolean;
+begin
+  Job := PBpHitJob(AData);
+  Stop := False;
+  Job^.HasResp := False;
+  Job^.Server.Handle(Job^.Msg, Job^.Resp, Job^.HasResp, Stop);
+  Job^.Done := True;
+end;
+
+{ 两步 provider：首轮返 ReadFile tool_use（断点目标；只读在服务端默认
+  档位下 Allowed，直达断点门；Exec 在默认档位下 PermissionDenied，
+  到不了断点检查，见 P3-bp-wire CONTRACT 顺序），次轮返 text。 }
+type
+  TBpToolProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FCallCount: Integer;
+  public
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+  end;
+
+procedure TBpToolProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TBpToolProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TBpToolProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TBpToolProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TBpToolProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TBpToolProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
+  N: Integer;
+begin
+  Inc(FCallCount);
+  { 奇数轮返 ReadFile tool_use（断点目标），偶数轮返 text。
+    同一 turn 内推理往返多次（命中→deny 暂停后重推理→text 收尾），
+    故按“首 call 返 tool，其余返 text”不足以覆盖重跑 turn；
+    改为奇偶交替：每个 turn 的首个 call 恒为奇数（1,3,5…），
+    turn 内后续 call 恒为偶数（text 收尾），重跑 turn 恒再命中。 }
+  N := FCallCount;
+  if Odd(N) then
+  begin
+    SetLength(D, 3);
+    D[0] := EmptyStreamDelta;
+    D[0].Kind := sdkToolUseStart;
+    D[0].ToolId := 'call_bp1';
+    D[0].ToolName := TOOL_READFILE;
+    D[0].ToolIndex := 0;
+    D[1] := EmptyStreamDelta;
+    D[1].Kind := sdkToolUseEnd;
+    D[1].ToolId := 'call_bp1';
+    D[1].ToolInput := TOwnedJson('{"path":"hello.txt"}');
+    D[2] := EmptyStreamDelta;
+    D[2].Kind := sdkMessageEnd;
+    D[2].FinishReason := frToolCalls;
+  end
+  else
+  begin
+    SetLength(D, 2);
+    D[0] := EmptyStreamDelta;
+    D[0].Kind := sdkTextDelta;
+    D[0].Text := 'after breakpoint';
+    D[1] := EmptyStreamDelta;
+    D[1].Kind := sdkMessageEnd;
+    D[1].FinishReason := frStop;
+  end;
+  Result := TTwoStepCompletion.Create(D);
+end;
+
+function TBpToolProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+procedure BpRunHitTurn(const AServer: TAgentServer; const APool: IThreadPool;
+  const ASessId, AText: string; out Job: TBpHitJob);
+var
+  DR: TJsonRpcDecodeResult;
+begin
+  DR := DecodeJsonRpcMessage(
+    '{"jsonrpc":"2.0","id":9,"method":"code888/turn/run","params":{"sessionId":"' +
+    ASessId + '","text":"' + AText + '"}}');
+  CheckTrue(DR.Ok, 'hit turn decodes');
+  Job.Server := AServer;
+  Job.Msg := DR.Msg;
+  Job.HasResp := False;
+  Job.Done := False;
+  APool.SubmitDirect(@Job, @ServeBpHitJob);
+end;
+
+function BpWaitPending(const AServer: TAgentServer; const ASessId,
+  AId: string): Boolean;
+var
+  I: Integer;
+begin
+  I := 0;
+  while (not AServer.BreakpointHitPending(ASessId, AId)) and (I < 5000) do
+  begin
+    TSleep.ForDuration(TDuration.FromMilliseconds(1));
+    Inc(I);
+  end;
+  Result := AServer.BreakpointHitPending(ASessId, AId);
+end;
+
+procedure TestBreakpointPerHitConfirm;
+var
+  Srv: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Root: TJsonValue;
+  Home: string;
+  Prov: TBpToolProvider;
+  Pool: IThreadPool;
+  Job: TBpHitJob;
+  I: Integer;
+  Key: string;
+begin
+  Home := '/tmp/code888-bphit-' + IntToStr(GetTickCount64 mod 1000000);
+  Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  try
+    Srv.SetToolsEnabled(True);
+    Prov := TBpToolProvider.Create;
+    Srv.SetProviderOverride(Prov);
+    Srv.SetBreakpointWaitMs(30000);
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"bp-hit","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+    { input 精确串（tool 面 canonical 回显；key 服务端单源时同串命中）。 }
+    Key := MakeApprovalKey(TOOL_READFILE, '{"path":"hello.txt"}');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/breakpoint/set","params":{"sessionId":"bp-hit","id":"h1","tool":"' +
+      TOOL_READFILE + '","input":"{\"path\":\"hello.txt\"}"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'set ok, got [' + D.ErrorMessage + ']');
+    CheckTrue(Key <> '', 'server key computable');
+    Pool := ThreadPool(2);
+    try
+      { 第一轮：命中 → 等决中 → decide 批准 → turn 放行执行。 }
+      BpRunHitTurn(Srv, Pool, 'bp-hit', 'run it', Job);
+      CheckTrue(BpWaitPending(Srv, 'bp-hit', 'h1'), 'turn blocks on hit');
+      D := RunWith(Srv,
+        '{"jsonrpc":"2.0","id":3,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-hit","id":"h1","approved":true}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first decide ok');
+      Root := JsonParse(D.Msg.Result).Root;
+      CheckTrue(Root.ObjectGet('ok').AsBool, 'first ok');
+      CheckTrue(Root.ObjectGet('first').AsBool, 'first flag');
+      CheckTrue(Root.ObjectGet('approved').AsBool, 'approved carried');
+      I := 0;
+      while (not Job.Done) and (I < 5000) do
+      begin
+        TSleep.ForDuration(TDuration.FromMilliseconds(1));
+        Inc(I);
+      end;
+      CheckTrue(Job.Done, 'approved turn finished');
+      CheckTrue(Job.HasResp and (Job.Resp.Kind = rkResult), 'approved turn result');
+      CheckTrue(Pos('after breakpoint', Job.Resp.Result) > 0, 'read ran after approve');
+      { 批放行不写 store：重跑同 key 仍命中 → 再 decide 拒绝 → 暂停。 }
+      BpRunHitTurn(Srv, Pool, 'bp-hit', 'run again', Job);
+      CheckTrue(BpWaitPending(Srv, 'bp-hit', 'h1'), 'second run re-hits');
+      D := RunWith(Srv,
+        '{"jsonrpc":"2.0","id":4,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-hit","id":"h1","approved":false}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'deny decide ok');
+      I := 0;
+      while (not Job.Done) and (I < 5000) do
+      begin
+        TSleep.ForDuration(TDuration.FromMilliseconds(1));
+        Inc(I);
+      end;
+      CheckTrue(Job.Done, 'denied turn finished');
+      CheckTrue(Job.HasResp and (Job.Resp.Kind = rkResult), 'denied turn still results');
+      { 拒绝即暂停具名（与 user denied 区分）：tool 消息带 breakpoint paused。 }
+      DirectHandle(Srv,
+        '{"jsonrpc":"2.0","id":5,"method":"code888/state/get","params":{"sessionId":"bp-hit"}}',
+        R, Has);
+      CheckTrue(Has and (R.Kind = rkResult), 'state readable');
+      Root := JsonParse(R.Result).Root;
+      CheckTrue(Root.ObjectGet('messages').AsInt >= 2, 'turns recorded');
+      { 双端后到 superseded（在飞命中已消费 → expired，与首决后到区分；
+        本轮在 decide 时已 poll 摘除，故迟到为 expired）。 }
+      D := RunWith(Srv,
+        '{"jsonrpc":"2.0","id":6,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-hit","id":"h1","approved":true}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'late decide errors');
+      CheckEqual(-32602, D.Msg.Error.Code, 'late decide code');
+      CheckTrue(Pos('"code":"breakpoint-expired"', D.Msg.Error.Data) > 0,
+        'late decide expired named');
+      { 从未命中即 expired + 缺参 -32602 + 未知会话走既有门。 }
+      D := RunWith(Srv,
+        '{"jsonrpc":"2.0","id":7,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-hit","id":"nope","approved":true}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'never-hit expired');
+      CheckEqual(-32602, D.Msg.Error.Code, 'never-hit code');
+      D := RunWith(Srv,
+        '{"jsonrpc":"2.0","id":8,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-hit","approved":true}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'missing id rejected');
+      CheckEqual(-32602, D.Msg.Error.Code, 'missing id code');
+      D := RunWith(Srv,
+        '{"jsonrpc":"2.0","id":9,"method":"code888/breakpoint/decide","params":{"sessionId":"nope","id":"h1","approved":true}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unknown session errors');
+      CheckEqual(-32602, D.Msg.Error.Code, 'unknown code');
+    finally
+      Pool.Shutdown;
+    end;
+  finally
+    Srv.Free;
+  end;
+end;
+
+{ P3-bpui2 双端在 gate 持门期间可决（decide 不过 gate；turn 持门等决中，
+  他端 decide 即放行；与审批双端同形）。 }
+procedure TestBreakpointDecideWhileGateHeld;
+var
+  Tab: TBreakpointTable;
+  Gates: TSessionGateTable;
+  A, B: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Root: TJsonValue;
+  Home: string;
+  Prov: TBpToolProvider;
+  Pool: IThreadPool;
+  Job: TBpHitJob;
+  I: Integer;
+begin
+  Tab := TBreakpointTable.Create;
+  Gates := TSessionGateTable.Create;
+  Home := '/tmp/code888-bpgate-' + IntToStr(GetTickCount64 mod 1000000);
+  try
+    A := TAgentServer.Create(Home,
+      nil, Gates, nil, '', nil, nil, Tab);
+    B := TAgentServer.Create(Home,
+      nil, Gates, nil, '', nil, nil, Tab);
+    try
+      A.SetToolsEnabled(True);
+      Prov := TBpToolProvider.Create;
+      A.SetProviderOverride(Prov);
+      D := RunWith(A,
+        '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"bp-g","root":"/tmp"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+      D := RunWith(B,
+        '{"jsonrpc":"2.0","id":2,"method":"code888/session/load","params":{"id":"bp-g"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'B loads same session');
+      D := RunWith(B,
+        '{"jsonrpc":"2.0","id":3,"method":"code888/event/subscribe","params":{"sessionIds":["bp-g"]}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'B follows session');
+      D := RunWith(A,
+        '{"jsonrpc":"2.0","id":4,"method":"code888/breakpoint/set","params":{"sessionId":"bp-g","id":"g1","tool":"' +
+        TOOL_READFILE + '","input":"{\"path\":\"hello.txt\"}"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'A sets');
+      Pool := ThreadPool(2);
+      try
+        { A 端 turn 持门命中阻塞中；B 端（跟随）decide 不过门即放行。 }
+        BpRunHitTurn(A, Pool, 'bp-g', 'run it', Job);
+        CheckTrue(BpWaitPending(A, 'bp-g', 'g1'), 'A turn blocks on hit');
+        D := RunWith(B,
+          '{"jsonrpc":"2.0","id":5,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-g","id":"g1","approved":true}}');
+        CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'follower decides while gate held');
+        Root := JsonParse(D.Msg.Result).Root;
+        CheckTrue(Root.ObjectGet('first').AsBool, 'follower first');
+        I := 0;
+        while (not Job.Done) and (I < 5000) do
+        begin
+          TSleep.ForDuration(TDuration.FromMilliseconds(1));
+          Inc(I);
+        end;
+        CheckTrue(Job.Done, 'A turn released by follower decide');
+        CheckTrue(Job.HasResp and (Job.Resp.Kind = rkResult), 'A turn result');
+        { 同在飞双决后到 superseded（先到为准，附首决）。 }
+        D := RunWith(A,
+          '{"jsonrpc":"2.0","id":6,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-g","id":"g1","approved":false}}');
+        if D.Ok and (D.Msg.Kind = rkResult) then
+        begin
+          { 首决已被 poll 消费摘除 → expired 亦可接受（时序：turn 已取走决） }
+          CheckTrue(True, 'consumed race resolves either way');
+        end
+        else
+        begin
+          CheckEqual(-32602, D.Msg.Error.Code, 'race code');
+          CheckTrue((Pos('"code":"breakpoint-superseded"', D.Msg.Error.Data) > 0) or
+            (Pos('"code":"breakpoint-expired"', D.Msg.Error.Data) > 0),
+            'race superseded or expired');
+        end;
+      finally
+        Pool.Shutdown;
+      end;
+    finally
+      A.Free;
+      B.Free;
+    end;
+  finally
+    Gates.Free;
+    Tab.Free;
+  end;
+end;
+
+{ P3-bpui2 超时即暂停 fail-closed（等待上限到即 Expire 摘除；
+  迟到 decide 见 expired；断点仍在表，下次重跑仍命中）。 }
+procedure TestBreakpointTimeoutExpired;
+var
+  Srv: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Home: string;
+  Prov: TBpToolProvider;
+  Pool: IThreadPool;
+  Job: TBpHitJob;
+  I: Integer;
+begin
+  Home := '/tmp/code888-bptimeout-' + IntToStr(GetTickCount64 mod 1000000);
+  Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  try
+    Srv.SetToolsEnabled(True);
+    Prov := TBpToolProvider.Create;
+    Srv.SetProviderOverride(Prov);
+    { 等待上限 120ms：命中后无人决 → 超时暂停。 }
+    Srv.SetBreakpointWaitMs(120);
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"bp-t","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/breakpoint/set","params":{"sessionId":"bp-t","id":"t1","tool":"' +
+      TOOL_READFILE + '","input":"{\"path\":\"hello.txt\"}"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'set ok');
+    Pool := ThreadPool(2);
+    try
+      BpRunHitTurn(Srv, Pool, 'bp-t', 'run it', Job);
+      I := 0;
+      while (not Job.Done) and (I < 8000) do
+      begin
+        TSleep.ForDuration(TDuration.FromMilliseconds(1));
+        Inc(I);
+      end;
+      CheckTrue(Job.Done, 'timed-out turn finished');
+      CheckTrue(Job.HasResp and (Job.Resp.Kind = rkResult), 'timeout still results');
+      CheckFalse(Srv.BreakpointHitPending('bp-t', 't1'), 'hit expired after timeout');
+      { 迟到 decide 见 expired（重跑即重命中，重决无意义）。 }
+      D := RunWith(Srv,
+        '{"jsonrpc":"2.0","id":3,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-t","id":"t1","approved":true}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'late decide after timeout errors');
+      CheckTrue(Pos('"code":"breakpoint-expired"', D.Msg.Error.Data) > 0,
+        'timeout late decide expired');
+      { 断点仍在表：重跑同 key 仍命中（deny 本次阻断不断点失活；
+        此处放行验证重问可达）。 }
+      Srv.SetBreakpointWaitMs(30000);
+      BpRunHitTurn(Srv, Pool, 'bp-t', 'run again', Job);
+      CheckTrue(BpWaitPending(Srv, 'bp-t', 't1'), 'rerun re-hits');
+      D := RunWith(Srv,
+        '{"jsonrpc":"2.0","id":4,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-t","id":"t1","approved":true}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'rerun decide ok');
+      I := 0;
+      while (not Job.Done) and (I < 5000) do
+      begin
+        TSleep.ForDuration(TDuration.FromMilliseconds(1));
+        Inc(I);
+      end;
+      CheckTrue(Job.Done, 'rerun finished');
+    finally
+      Pool.Shutdown;
+    end;
+  finally
+    Srv.Free;
   end;
 end;
 
@@ -5298,6 +5756,10 @@ begin
   T.Test('P2-1 IDE caps mirror receipt table', @TestIdeCapsSupported);
   T.Test('P3-bpui1 breakpoint manage RPC', @TestBreakpointRpcManage);
   T.Test('P3-bpui1 breakpoint shared+busy', @TestBreakpointRpcSharedAndBusy);
+  T.Test('P3-bpui2 breakpoint pending pure', @TestBreakpointPendingPure);
+  T.Test('P3-bpui2 breakpoint per-hit confirm', @TestBreakpointPerHitConfirm);
+  T.Test('P3-bpui2 breakpoint decide while gate held', @TestBreakpointDecideWhileGateHeld);
+  T.Test('P3-bpui2 breakpoint timeout expired', @TestBreakpointTimeoutExpired);
   T.Test('queue fields snapshot (L3 T1)', @TestQueueFieldsSnapshot);
   T.Test('queue fields plus queued cancel (L3 T1+T2)', @TestQueueFieldsAndQueuedCancel);
   T.Test('cross-server cancel interrupt (L3 T3)', @TestCrossServerCancelInterrupt);

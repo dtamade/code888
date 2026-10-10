@@ -25,7 +25,7 @@ const
 { Frozen method count (WriteMethod table length, hello included).
   Hello result echoes this; golden test_loopback_freeze pins table length. }
 const
-  kServerMethodCount = 30;
+  kServerMethodCount = 31;
 
 { 返回服务器 JSON-RPC 面 schema 文本（JsonBuilder 构造）。 }
 function BuildServerSchema: string;
@@ -165,6 +165,12 @@ begin
     [SF('sessionId', 'string', True), SF('id', 'string', True)], 'Ack');
   WriteMethod(B, 'code888/breakpoint/list',
     [SF('sessionId', 'string', True)], 'BreakpointList');
+  { P3-bpui2 逐次命中裁决（等决中他端可决；首决 ApprovalRace 形，
+    后到 -32602 breakpoint-superseded，无在飞 -32602 breakpoint-expired；
+    不过 gate，位置钉死：list 后、permission 前）。 }
+  WriteMethod(B, 'code888/breakpoint/decide',
+    [SF('sessionId', 'string', True), SF('id', 'string', True),
+     SF('approved', 'boolean', True)], 'ApprovalRace');
   { L2-4：daemon 生效档位查询（无参；响应 PermissionRules{rules:行协议}；
     CLI permission rules RPC-first 消费本方法；位置钉死：approval 后、
     documents 前）。 }
@@ -216,6 +222,8 @@ begin
   B.BeginObject; B.Key('name'); B.Str('tool_result'); B.EndObject;
   B.BeginObject; B.Key('name'); B.Str('workspace_event'); B.EndObject;
   B.BeginObject; B.Key('name'); B.Str('budget_warning'); B.EndObject;
+  { P3-bpui2：逐次命中事件（订阅白名单可配，缺省全收即达；线面可携带）。 }
+  B.BeginObject; B.Key('name'); B.Str('breakpoint-hit'); B.EndObject;
   B.EndArray;
 
   { Wave 4 刀 17：流式事件帧冻结（SDK 线序契约，见 CONTRACT §9.2）：
