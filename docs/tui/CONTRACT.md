@@ -1412,6 +1412,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 层规：窄口末位追加（既有 GUID 不动）；桥 `uses` 加 `code888.runtime.jobs` 一条（`TJobSnapshotArray` + `JobStateToStr` 行文单源；registry 允许 tui→runtime 门面，见 module-registry）；slash 内置不可注销注记 16→18（TuiSlashCommands 增两刀所致，旧注记欠账本刀订正）。
 - 门测：`test_loop` `jobs list effect via ports`（真 loop 落 Fake 窄口：空表空文/有行回显/调用计数）+ `test_app` slash 参数式（裸词/`list` ≡ `efJobsList`，未知子式 → `efStatusNote`）+ `test_slash` 命令表 17→18（parity 自动覆盖 + 注册表计数同步）。
 
+## 46.1 P2-13 jobs 跟随读（2026-10-11 落地；§46 后追加，只增不改旧节）
+
+> 范围：`/jobs` 在 UDS 跟随链路在场时读 daemon 在表（缺席/失败即回退本地窄口；硬错即错行回显禁回退）。D-UDS-L1 §40.1 路由三分（urLocal/urDaemon/urHardError）逐字沿用，不另立路由。
+
+- 落点：`ClientJobsList`（server.client 查询形，与 `ClientStateGet` 同形）+ `UdsJobsList`（server.udsrpc 通道形，与 `UdsStateSnapshot` 同形）+ `TuiUdsFetchJobs`（udssnap 取数形，与上二取数同形；`tui → server.*` 仍仅 udssnap 一处例外）+ `TuiJobsNoteOf`（tui.port 行文单源：JobsList 原文 → `id state beat` 逗点拼接，坏形 False；与桥 `JobsList` 同文）+ loop `efJobsList` 分支（UDS 在场即跟随读：daemon 即行文回显/坏形即错行，硬错即错行，缺席即回退本地窄口；与 breakpoint list 同路由决策）。
+- 三仓对照择优：opencode 后台列表 daemon 读（借跟随读形）+ grok 跟随快照只读（借只读不驱动 Tick）+ codex 无复用（拒跨会话聚合）。
+- 层规：取数只经 udssnap（loop/services 不直引 server）；行文单源 `TuiJobsNoteOf`（桥侧改用另刀收敛，本刀只增面不搬桥）。
+- 门测：`test_rpc` `client jobs list shape`（方法 + sessionId 形）+ `test_loop` `jobs note single source`（好形/空表/坏形）+ `d2 uds absent fallback` 续断言（缺席 jobs 即 urLocal 无错）。
+
 ## 47. P2-11 jobs 完成回显（2026-10-11 落地；§46 后追加，只增不改旧节）
 
 > 范围：后台收割完成那拍"完叫人"（收割>0 即经 `SetCopyHint` 回显完成行；与断点/jobs-list 同一条反馈通路，零新通道）。L1-7"后台跑（离线跑，完叫人，接心跳）"至此三动词全现货：离线跑（jobs 注册表）+ 接心跳（P2-4 节拍收割 + P2-6 泵）+ 完叫人（本刀）。
