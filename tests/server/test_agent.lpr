@@ -3756,6 +3756,7 @@ begin
   CheckTrue(C.Checkpoint, 'checkpoint stocked');
   CheckTrue(C.Background, 'background stocked');
   CheckTrue(C.ChangeSet, 'changeset wired in P2-2');
+  CheckTrue(C.Terminal, 'terminal wired in P2-3b-tool');
   CheckFalse(C.Cost, 'cost unsupported, trust face only');
 end;
 

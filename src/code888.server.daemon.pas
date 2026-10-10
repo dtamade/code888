@@ -152,6 +152,7 @@ type
     ChangeSet: Boolean;   { 变更集落盘批（P2-2 已接线） }
     Checkpoint: Boolean;  { 快照/回滚 }
     Background: Boolean;  { 后台跑 + 心跳 }
+    Terminal: Boolean;    { 伪终端会话（P2-3b-tool 已接线） }
     Cost: Boolean;        { 花费服务端口径（永 False） }
   end;
 function IdeCapsSupported: TIdeCaps;
@@ -544,6 +545,8 @@ begin
   Result.ChangeSet := True;
   Result.Checkpoint := True;
   Result.Background := True;
+  { P2-3b-tool：终端工具面已接线（Terminal 六 op），翻 True。 }
+  Result.Terminal := True;
   Result.Cost := False;
 end;
 

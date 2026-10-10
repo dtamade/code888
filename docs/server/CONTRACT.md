@@ -306,7 +306,7 @@ function ParseIdentityParams(const P: TJsonValue;
 | 形名 | 线形 |
 |------|------|
 | `InitCaps` | `{capabilities:{textDocumentSync:{openClose,change}}}` |
-| `IdeCaps` | P2-1 IDE L1 能力声明（`TIdeCaps`/`IdeCapsSupported`，daemon 纯函数）：`{run,plan,toolStream,question,checkpoint,background:true; changeSet:true（P2-2 起，`ApplyApprovedChangeSet` 门控重入已接线）; cost:false（服务端计费不支持）}`；L1 八件回执表的代码单源，前端按 caps 灰显 |
+| `IdeCaps` | P2-1 IDE L1 能力声明（`TIdeCaps`/`IdeCapsSupported`，daemon 纯函数）：`{run,plan,toolStream,question,checkpoint,background,changeSet,terminal:true（changeSet 系 P2-2 起，terminal 系 P2-3b-tool 起）; cost:false（服务端计费不支持）}`；L1 八件回执表 + P2 兑现轨的代码单源，前端按 caps 灰显 |
 | `Null` | JSON `null`（auth/订阅/取消/关停） |
 | `NoResult` | 无响应帧（`shutdown`/`exit`/`didOpen`/`didChange`/`didClose` 通知） |
 | `SessionRef` | `{id,bound_worktree_id?}`；load-fork 为 `{id,parent?}` |
