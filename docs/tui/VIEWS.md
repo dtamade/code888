@@ -122,6 +122,9 @@ end;
 - 数据源：runtime 快照的 subagent 事件流（**T1 真终端集成后填充**；
   S11 先空态/静态注入用于门测）。
 - 容量：最多显示 8 条（超出滚动；环形缓冲 32）。
+- P2-7 后台归并：`TuiSubagentsMergeJobs`（`job:` 回注 tool_result 配
+  `background:true` 的 run_agent 调用；配对行状态跟终态走 + 名称 ` (bg)`
+  溯源；前景项同名 Id 永不误配；未配对/空回注即原样。见 §3.4）。
 
 ### 3.2 渲染规范
 
@@ -173,6 +176,7 @@ scrollback 块 ──→ 块渲染器（注册表分发）──→ 行流 ─�
 |------|------|------|
 | S14 块渲染器体系 | 注册表 + 内置渲染器（text/tool/diff/thinking）+ SubKind 投影（S4 增量，`file_write/file_edit/file_read` 三值仅旧构造兼容，渲染走 tool 通用）+ 覆盖层统一机制（slash/picker） | 每渲染器行流断言（样式标记/折叠/空块）；注册表分发（未命中→默认）；diff 特征识别 |
 | S15 子代理面板 | TSubagentInfo 投影 + SubagentsPanel 渲染 + 空态隐藏 | 面板行流/状态点/截断/空态断言 |
+| P2-7 后台归并 | `TuiSubagentsMergeJobs` 纯归并（`job:` 回注配后台调用） | `test_session` 归并 1 项（配对 done/失败 failed/前景不动/坏串不动/空表不动/原数组不动） |
 
 切片独立绿门；S14 依赖 S12（折叠通用化作用于行流）与 S10（会话接入）；
 S15 依赖 S11（右栏面板栈）。

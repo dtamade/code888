@@ -23,6 +23,12 @@ uses
 
 function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;
 function TuiSubagentsFromSnapshot(const ASnap: TSessionSnapshot): TSubagentInfoArray;
+{ P2-7 后台任务归并（纯；`job:` 回注 tool_result → 前景 run_agent 调用：
+  回注 Id `job:<jobid>` 配 run_agent 的 CallId（`background:true` 项）；
+  配对上即该行状态跟终态走（ok=done/!ok=failed；名称后缀 ` (bg)` 溯源，
+  与前景行文区分）；未配对/空回注即原数组不动（零行为差）；只读不抛）。 }
+function TuiSubagentsMergeJobs(const ASubs: TSubagentInfoArray;
+  const ASnap: TSessionSnapshot): TSubagentInfoArray;
 function TuiTodoFromSnapshot(const ASnap: TSessionSnapshot): TTodoItemArray;
 function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
 { P3-panel row5：断点行文解析（纯；桥 BreakpointList ANote 反向解析：
@@ -85,8 +91,11 @@ begin
         end;
       end;
   end;
-  { S32: 子代理面板数据源——run_agent 调用配对 tool_result }
-  Result.Subagents := TuiSubagentsFromSnapshot(ASnap);
+  { S32: 子代理面板数据源——run_agent 调用配对 tool_result；
+    P2-7：后台回注归并（`job:` tool_result 配 `background:true` 调用，
+    同快照同表一次归并，见 MergeJobs 注记）。 }
+  Result.Subagents := TuiSubagentsMergeJobs(
+    TuiSubagentsFromSnapshot(ASnap), ASnap);
 end;
 
 { ── S32: subagents 派生 ─────────────────────────────────────────────────── }
@@ -221,6 +230,99 @@ begin
   end;
   if LFill < LCap then
     System.SetLength(Result, LFill);
+end;
+
+{ P2-7 后台 `background:true` 判定（与 runtime.jobs.InputWantsBackground
+  同判据：JSON 对象 + `background` 真布尔；坏串/异型即 False，不抛）。 }
+function JobInputIsBackground(const AInput: string): Boolean;
+var
+  LDoc: IJsonDocument;
+  LV: TJsonValue;
+begin
+  Result := False;
+  if not (TryJsonParse(AInput, LDoc) and Assigned(LDoc)) then
+    Exit;
+  if not LDoc.Root.IsObject then
+    Exit;
+  LV := LDoc.Root.ObjectGet('background');
+  Result := LV.IsValid and (LV.Kind = jnkBool) and LV.AsBool;
+end;
+
+{ P2-7 后台任务归并实现（见接口注）：先扫 `job:` 回注成小表
+  （R×Res，S32 同构），再逐行配对（行下标 LN ↔ run_agent 调用序 LN，
+  S32 Id `subagent-<n>` 同源；CallId 必须同时是 `background:true` 项——
+  前景项同名 Id 永不误配；`job:` 命名空间即来源证据）。 }
+function TuiSubagentsMergeJobs(const ASubs: TSubagentInfoArray;
+  const ASnap: TSessionSnapshot): TSubagentInfoArray;
+var
+  LM, LP, LI, LN, LRunN, LResN: Integer;
+  LRunId: array of string;
+  LRunBg: array of Boolean;
+  LResJob: array of string;
+  LResOk: array of Boolean;
+begin
+  Result := ASubs;
+  LRunN := 0;
+  LResN := 0;
+  for LM := 0 to System.Length(ASnap.Messages) - 1 do
+    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
+    begin
+      if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
+        (ASnap.Messages[LM].Parts[LP].ToolUse.Name = 'run_agent') then
+        Inc(LRunN);
+      if (ASnap.Messages[LM].Parts[LP].Kind = pkToolResult) and
+        (System.Copy(ASnap.Messages[LM].Parts[LP].ToolResult.Id, 1, 4) = 'job:') then
+        Inc(LResN);
+    end;
+  if (LRunN = 0) or (LResN = 0) then
+    Exit;
+  System.SetLength(LRunId, LRunN);
+  System.SetLength(LRunBg, LRunN);
+  System.SetLength(LResJob, LResN);
+  System.SetLength(LResOk, LResN);
+  LRunN := 0;
+  LResN := 0;
+  for LM := 0 to System.Length(ASnap.Messages) - 1 do
+    for LP := 0 to System.Length(ASnap.Messages[LM].Parts) - 1 do
+    begin
+      if (ASnap.Messages[LM].Parts[LP].Kind = pkToolUse) and
+        (ASnap.Messages[LM].Parts[LP].ToolUse.Name = 'run_agent') then
+      begin
+        LRunId[LRunN] :=
+          ASnap.Messages[LM].Parts[LP].ToolUse.Id;
+        LRunBg[LRunN] := JobInputIsBackground(
+          string(ASnap.Messages[LM].Parts[LP].ToolUse.Input));
+        Inc(LRunN);
+      end;
+      if (ASnap.Messages[LM].Parts[LP].Kind = pkToolResult) and
+        (System.Copy(ASnap.Messages[LM].Parts[LP].ToolResult.Id, 1, 4) = 'job:') then
+      begin
+        LResJob[LResN] := System.Copy(
+          ASnap.Messages[LM].Parts[LP].ToolResult.Id, 5,
+          System.Length(ASnap.Messages[LM].Parts[LP].ToolResult.Id));
+        LResOk[LResN] :=
+          ASnap.Messages[LM].Parts[LP].ToolResult.Ok;
+        Inc(LResN);
+      end;
+    end;
+  { 原数组不动语义：先整表拷贝再改行（调用方别名不被写穿）。 }
+  Result := System.Copy(ASubs, 0, System.Length(ASubs));
+  for LN := 0 to System.Length(Result) - 1 do
+    for LI := 0 to LResN - 1 do
+    begin
+      if (LN < LRunN) and LRunBg[LN] and
+        (LResJob[LI] = LRunId[LN]) then
+      begin
+        if LResOk[LI] then
+          Result[LN].Status := ssDone
+        else
+          Result[LN].Status := ssFailed;
+        if System.Pos(' (bg)',
+          Result[LN].Name) = 0 then
+          Result[LN].Name := Result[LN].Name + ' (bg)';
+        Break;
+      end;
+    end;
 end;
 
 function TuiTodoFromSnapshot(const ASnap: TSessionSnapshot): TTodoItemArray;

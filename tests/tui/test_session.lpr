@@ -2962,6 +2962,69 @@ begin
   CheckEqual(0, System.Length(Subs), 'empty snapshot -> empty');
 end;
 
+{ P2-7 后台归并：`job:` 回注配 `background:true` 调用（前景项同名 Id
+  永不误配；未配对/空回注/坏串 background 键即原样；原数组不动；
+  状态跟终态走 + 名称 ` (bg)` 溯源）。 }
+procedure TestSubagentsMergeJobs;
+var
+  Snap: TSessionSnapshot;
+  Subs, Merged: TSubagentInfoArray;
+begin
+  Snap := MakeSnap('sub-bg');
+  System.SetLength(Snap.Messages, 2);
+  { 1: background:true + job:J1 ok → done + (bg) }
+  System.SetLength(Snap.Messages[0].Parts, 2);
+  Snap.Messages[0].Parts[0].Kind := pkToolUse;
+  Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('J1', TOOL_RUN_AGENT,
+    '{"prompt":"nightly build","background":true}', tsPending);
+  Snap.Messages[0].Parts[1].Kind := pkToolUse;
+  Snap.Messages[0].Parts[1].ToolUse := MakeToolCall('F1', TOOL_RUN_AGENT,
+    '{"prompt":"foreground lint"}', tsPending);
+  { 2: job:J1 ok + job:F1 ok（前景项同名回注亦在表，判据只看 background 键） }
+  System.SetLength(Snap.Messages[1].Parts, 2);
+  Snap.Messages[1].Parts[0].Kind := pkToolResult;
+  Snap.Messages[1].Parts[0].ToolResult := MakeToolResultOkText('job:J1', 'built');
+  Snap.Messages[1].Parts[1].Kind := pkToolResult;
+  Snap.Messages[1].Parts[1].ToolResult := MakeToolResultOkText('job:F1', 'linted');
+  Subs := code888.tui.session.derive.TuiSubagentsFromSnapshot(Snap);
+  CheckEqual(2, System.Length(Subs), 'two run_agent rows');
+  CheckEqual(Ord(ssRunning), Ord(Subs[0].Status), 'bg unpaired base running');
+  Merged := code888.tui.session.derive.TuiSubagentsMergeJobs(Subs, Snap);
+  CheckEqual(2, System.Length(Merged), 'merge keeps row count');
+  CheckEqual(Ord(ssDone), Ord(Merged[0].Status), 'bg paired done');
+  CheckTrue(System.Pos(' (bg)', Merged[0].Name) > 0, 'bg name tagged');
+  CheckEqual(Ord(ssRunning), Ord(Merged[1].Status), 'foreground untouched');
+  CheckTrue(System.Pos(' (bg)', Merged[1].Name) = 0, 'foreground untagged');
+  CheckEqual(Ord(ssRunning), Ord(Subs[0].Status), 'input array unmutated');
+  { 失败回注 → failed }
+  Snap.Messages[1].Parts[0].ToolResult :=
+    MakeToolResultError('job:J1', esExecuting, 'boom');
+  Merged := code888.tui.session.derive.TuiSubagentsMergeJobs(Subs, Snap);
+  CheckEqual(Ord(ssFailed), Ord(Merged[0].Status), 'bg error = failed');
+  { 无 job: 回注 → 原样 }
+  System.SetLength(Snap.Messages[1].Parts, 1);
+  Snap.Messages[1].Parts[0].Kind := pkToolResult;
+  Snap.Messages[1].Parts[0].ToolResult := MakeToolResultOkText('F1', 'linted');
+  Merged := code888.tui.session.derive.TuiSubagentsMergeJobs(Subs, Snap);
+  CheckEqual(Ord(ssRunning), Ord(Merged[0].Status), 'no job: stays running');
+  { 坏串 background 键 → 前景项误配拒 }
+  System.SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkToolUse;
+  Snap.Messages[0].Parts[0].ToolUse := MakeToolCall('J1', TOOL_RUN_AGENT,
+    'not-json', tsPending);
+  System.SetLength(Snap.Messages[1].Parts, 1);
+  Snap.Messages[1].Parts[0].Kind := pkToolResult;
+  Snap.Messages[1].Parts[0].ToolResult := MakeToolResultOkText('job:J1', 'built');
+  Subs := code888.tui.session.derive.TuiSubagentsFromSnapshot(Snap);
+  Merged := code888.tui.session.derive.TuiSubagentsMergeJobs(Subs, Snap);
+  CheckEqual(Ord(ssRunning), Ord(Merged[0].Status), 'bad input stays running');
+  { 空表 → 空 }
+  Snap := MakeSnap('sub-bg-empty');
+  Subs := code888.tui.session.derive.TuiSubagentsFromSnapshot(Snap);
+  Merged := code888.tui.session.derive.TuiSubagentsMergeJobs(Subs, Snap);
+  CheckEqual(0, System.Length(Merged), 'empty stays empty');
+end;
+
 { ── S32+: 键盘流录制矩阵 ────────────────────────────────────────────────── }
 
 { 注入字节序列 → 取第一个解析出的键事件；无事件返回 False }
@@ -10140,6 +10203,7 @@ begin
   T.Test('plan from snapshot (k22)', @TestPlanFromSnapshot);
   T.Test('plan denied fallback (B3b)', @TestPlanFromSnapshotDenied);
   T.Test('subagents from snapshot (S32)', @TestSubagentsFromSnapshot);
+  T.Test('subagents merge jobs (P2-7)', @TestSubagentsMergeJobs);
   T.Test('key stream matrix bytes->keys', @TestKeyStreamMatrix);
   T.Test('mermaid affordance copy (K37)', @TestMermaidAffordanceCopy);
   T.Test('mermaid setting slash (K38)', @TestMermaidSettingSlash);

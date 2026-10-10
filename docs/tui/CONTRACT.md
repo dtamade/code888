@@ -1393,6 +1393,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 三仓对照择优：opencode `BackgroundJob` 窄面（借 started/running/done 状态机，本刀只取收割触发形）+ grok `emit_background_tasks_snapshot`（借“节拍驱动快照”语义，拒其命令队列合并重发——本仓 OnTick 泵缝直驱，无队列无重试无线程）+ codex 端口分组显式化（借窄口末位追加形；`ISnapshotPort.JobsTick` + `IRuntimePort` 组合口径一致，既有 GUID 不动）。
 - 层规：窄口末位追加（既有 GUID 不动）；泵双入口（`PumpSnapshot` + `PumpHead` 同缝，协议=0/会话=1/runtime=3/tui=4 单向，tui→tui 经 allowlist）；桥 `uses` 加 `nextpas.core.time` 一条（registry 已登记 TUI 可用，见 module-registry）。
 - 门测：`test_loop` `jobs tick pump`（真泵落 Fake 窄口：0 即空表恒驱不重渲；1 即收割需重渲；缝直驱窄口一次；teardown 单所有权 `Fake:=nil`，禁 `Free` 后悬垂）。
+
+## 45. P2-7 后台面板行（2026-10-10 落地；§44 后追加，只增不改旧节）
+
+> 范围：Subagents 面板后台行归并（`job:` 回注 tool_result 配 `background:true` 的 run_agent 调用；配对行状态跟终态走 + 名称 ` (bg)` 溯源；只 TUI 快照派生纯面，不碰 runtime/回注路径）。
+
+- 落点：`TuiSubagentsMergeJobs`（纯；`TuiSideFromSnapshot` 末尾同快照同表一次归并）+ `JobInputIsBackground`（与 `runtime.jobs.InputWantsBackground` 同判据：JSON 对象 + 真布尔；坏串/异型即 False。判据文本双源并存理由：derive 域禁 `uses` runtime 实现（tui 域 allowlist + layer 3→4 单向），以门测钉住同判据代替共享实现——见下）。
+- 三仓对照择优：opencode `BackgroundJob.Info`（借“同一列表含前后 [SEP] 台”的归并形——本仓以前景行为主表、后台只改行状态；拒其 Effect Scope 持有）+ grok `BackgroundTaskRow.from_snapshot`（借“行文与状态快照分离”——本仓状态跟回注终态、名称后缀溯源；拒其 output_file/exit_code 列）+ codex 无复用（TUI 无后台行，拒）。
+- 层规：tui session 域内聚（derive 单元自有判据，不 `uses` runtime 实现；判据一致性由门测 `bad input stays running` + runtime `test_jobs` 背景键严格判定双侧钉住）。
+- 门测：`test_session` `subagents merge jobs`（配对 done/失败 failed/前景同名回注不动/无回注不动/坏串不动/空表不动/原数组不动）。
 ---
 
 本文件作为 tui 层稳定契约。
