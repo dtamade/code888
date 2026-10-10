@@ -130,6 +130,9 @@ type
     { L3/T1：turn 延迟峰值（共享 max；只读；0=尚无样本）。 }
     procedure RecordTurnLatency(AMs: Int64);
     function TurnPeakMs: Int64;
+    { P3-bpui1：持有中读面（HoldSinceMs>0 即持有；只读不阻塞；
+      HoldMs 同 tick 恒 0 歧义，本函数零歧义）。 }
+    function IsHeld(const AId: string): Boolean;
     { L3/T2：排队取消（cancel 置位，等待者消费跳过；Depth=0 时调用方不置位）。
       Request 返回 True=已挂起；Consume 返回 True=本次消费到挂起并清零。 }
     function RequestQueuedCancel(const AId, ABy: string): Boolean;
@@ -626,6 +629,42 @@ begin
         else
           Result := 0;
       end;
+    finally
+      G^.Mut.Release;
+    end;
+  finally
+    UnrefGate(AId);
+  end;
+end;
+
+{ P3-bpui1：持有中读面（HoldMs 同 tick 歧义的精确替代）。 }
+function TSessionGateTable.IsHeld(const AId: string): Boolean;
+var
+  Idx: Integer;
+  G: PSessionGate;
+begin
+  Result := False;
+  if AId = '' then
+    Exit;
+  FLock.Acquire;
+  try
+    if not FindIndexLocked(AId, Idx) then
+      Exit;
+    G := FItems[Idx].G;
+    if G <> nil then
+    begin
+      Inc(FItems[Idx].UseCount);
+      FItems[Idx].LastMs := QWord(GetTickCount64);
+    end;
+  finally
+    FLock.Release;
+  end;
+  if G = nil then
+    Exit;
+  try
+    G^.Mut.Acquire;
+    try
+      Result := G^.HoldSinceMs <> 0;
     finally
       G^.Mut.Release;
     end;

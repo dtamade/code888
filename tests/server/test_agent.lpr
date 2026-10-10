@@ -31,6 +31,7 @@ uses
   code888.server.gate,
   code888.server.signals,
   code888.server.approval,
+  code888.server.breakpoint,
   code888.server.conn,
   code888.server.diag,
   code888.server.schema,
@@ -925,7 +926,7 @@ end;
   P01 loopback freeze: code888/hello +1，位置 auth 后/session 前） }
 procedure TestSchemaSnapshotMethodSet;
 const
-  Expected: array[0..26] of string = (
+  Expected: array[0..29] of string = (
     'initialize', 'shutdown', 'exit',
     'code888/auth', 'code888/hello',
     'code888/session/create', 'code888/session/bind',
@@ -933,6 +934,8 @@ const
     'code888/session/export',
     'code888/turn/run', 'code888/turn/cancel', 'code888/state/get',
     'code888/approval/decide',
+    'code888/breakpoint/set', 'code888/breakpoint/clear',
+    'code888/breakpoint/list',
     'code888/permission/rules',
     'code888/documents',
     'textDocument/didOpen', 'textDocument/didChange',
@@ -951,8 +954,8 @@ begin
   CheckTrue(Assigned(Doc), 'schema parses');
   Methods := Doc.Root.ObjectGet('methods');
   CheckTrue(Methods.IsValid and (Methods.Kind = jnkArray), 'methods array');
-  CheckEqual(Int64(27), Int64(Methods.ArrayLen), '27 methods frozen');
-  for I := 0 to 26 do
+  CheckEqual(Int64(30), Int64(Methods.ArrayLen), '30 methods frozen');
+  for I := 0 to 29 do
   begin
     Item := Methods.ArrayGet(I);
     NameV := Item.ObjectGet('name');
@@ -3743,6 +3746,158 @@ begin
   CheckEqual(D0.PumpLostBytes, D1.PumpLostBytes, 'shed full never touches PumpLost');
 end;
 
+{ P3-bpui1 断点管理 RPC 全路：设/列/清/覆盖/缺参/未知会话/幂等清 +
+  key 服务端单源（key=`Exec:{"path":"x"}` 精确回显）。 }
+procedure TestBreakpointRpcManage;
+var
+  Srv: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Root, L, Item, IdV, EnV, KeyV: TJsonValue;
+  Home: string;
+begin
+  Home := '/tmp/code888-bp-' + IntToStr(GetTickCount64 mod 1000000);
+  Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  try
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"bp-1","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/breakpoint/set","params":{"sessionId":"bp-1","id":"bp1","tool":"Exec","input":"{\"path\":\"x\"}"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'set ok');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/breakpoint/list","params":{"sessionId":"bp-1"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'list ok');
+    Root := JsonParse(D.Msg.Result).Root;
+    L := Root.ObjectGet('breakpoints');
+    CheckTrue(L.IsValid and (L.Kind = jnkArray), 'breakpoints array');
+    CheckEqual(Int64(1), Int64(L.ArrayLen), 'one entry');
+    Item := L.ArrayGet(0);
+    IdV := Item.ObjectGet('id');
+    EnV := Item.ObjectGet('enabled');
+    KeyV := Item.ObjectGet('key');
+    CheckEqual('bp1', IdV.AsStr.ToString, 'id echoed');
+    CheckTrue(EnV.AsBool, 'enabled default true');
+    CheckEqual('Exec:{"path":"x"}', KeyV.AsStr.ToString, 'key server-made exact');
+    { 同 Id 覆盖（enabled 翻 false，不增行）。 }
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/breakpoint/set","params":{"sessionId":"bp-1","id":"bp1","tool":"Exec","input":"{\"path\":\"y\"}","enabled":false}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'overwrite ok');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":5,"method":"code888/breakpoint/list","params":{"sessionId":"bp-1"}}');
+    Root := JsonParse(D.Msg.Result).Root;
+    L := Root.ObjectGet('breakpoints');
+    CheckEqual(Int64(1), Int64(L.ArrayLen), 'no dup rows');
+    CheckTrue(not L.ArrayGet(0).ObjectGet('enabled').AsBool, 'enabled flipped');
+    CheckEqual('Exec:{"path":"y"}', L.ArrayGet(0).ObjectGet('key').AsStr.ToString, 'key replaced');
+    { 清 + 幂等清 + 空列。 }
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":6,"method":"code888/breakpoint/clear","params":{"sessionId":"bp-1","id":"bp1"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'clear ok');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":7,"method":"code888/breakpoint/clear","params":{"sessionId":"bp-1","id":"bp1"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'double clear still ok');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":8,"method":"code888/breakpoint/list","params":{"sessionId":"bp-1"}}');
+    Root := JsonParse(D.Msg.Result).Root;
+    CheckEqual(Int64(0), Int64(Root.ObjectGet('breakpoints').ArrayLen), 'empty after clear');
+    { 未知会话 + 缺参 + 非 bool enabled。 }
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":9,"method":"code888/breakpoint/set","params":{"sessionId":"nope","id":"b","tool":"Exec","input":"{}"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unknown session errors');
+    CheckEqual(-32602, D.Msg.Error.Code, 'unknown code');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":10,"method":"code888/breakpoint/set","params":{"sessionId":"bp-1","id":"b"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'missing tool/input rejected');
+    CheckEqual(-32602, D.Msg.Error.Code, 'missing code');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":11,"method":"code888/breakpoint/set","params":{"sessionId":"bp-1","id":"b","tool":"Exec","input":"{}","enabled":"yes"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'non-bool enabled rejected');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":12,"method":"code888/breakpoint/clear","params":{"sessionId":"bp-1"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'missing id rejected');
+  finally
+    Srv.Free;
+  end;
+end;
+
+{ P3-bpui1 跨连接一致 + 忙态拒：A 设 B（共享表）立见；gate 占席时 set/clear
+  具名 busy（list 只读放行）；64 封顶 shed。 }
+procedure TestBreakpointRpcSharedAndBusy;
+var
+  Tab: TBreakpointTable;
+  Gates: TSessionGateTable;
+  A, B: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Root: TJsonValue;
+  Home: string;
+  I: Integer;
+begin
+  Home := '/tmp/code888-bpsh-' + IntToStr(GetTickCount64 mod 1000000);
+  Tab := TBreakpointTable.Create;
+  Gates := TSessionGateTable.Create;
+  try
+    A := TAgentServer.Create(Home, nil, Gates, nil, '', nil, nil, Tab);
+    B := TAgentServer.Create(Home, nil, Gates, nil, '', nil, nil, Tab);
+    try
+      D := RunWith(A,
+        '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"bp-sh","root":"/tmp"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+      D := RunWith(B,
+        '{"jsonrpc":"2.0","id":2,"method":"code888/session/load","params":{"id":"bp-sh"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'B loads same session');
+      D := RunWith(A,
+        '{"jsonrpc":"2.0","id":3,"method":"code888/breakpoint/set","params":{"sessionId":"bp-sh","id":"s1","tool":"ReadFile","input":"{\"p\":\"a\"}"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'A sets');
+      D := RunWith(B,
+        '{"jsonrpc":"2.0","id":4,"method":"code888/breakpoint/list","params":{"sessionId":"bp-sh"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'B lists');
+      Root := JsonParse(D.Msg.Result).Root;
+      CheckEqual(Int64(1), Int64(Root.ObjectGet('breakpoints').ArrayLen), 'shared visible');
+      CheckEqual('ReadFile:{"p":"a"}',
+        Root.ObjectGet('breakpoints').ArrayGet(0).ObjectGet('key').AsStr.ToString, 'shared key exact');
+      { 忙态：占席后 set/clear 拒，list 放行。 }
+      Gates.Acquire('bp-sh');
+      try
+        D := RunWith(A,
+          '{"jsonrpc":"2.0","id":5,"method":"code888/breakpoint/set","params":{"sessionId":"bp-sh","id":"s2","tool":"Exec","input":"{}"}}');
+        CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'busy set refused');
+        CheckEqual(-32602, D.Msg.Error.Code, 'busy code');
+        CheckTrue(Pos('"code":"breakpoint-busy"', D.Msg.Error.Data) > 0, 'busy named');
+        CheckTrue(Pos('"retryable":true', D.Msg.Error.Data) > 0, 'busy retryable');
+        D := RunWith(A,
+          '{"jsonrpc":"2.0","id":6,"method":"code888/breakpoint/clear","params":{"sessionId":"bp-sh","id":"s1"}}');
+        CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'busy clear refused');
+        D := RunWith(A,
+          '{"jsonrpc":"2.0","id":7,"method":"code888/breakpoint/list","params":{"sessionId":"bp-sh"}}');
+        CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'busy list passes');
+      finally
+        Gates.Release('bp-sh');
+      end;
+      { 封顶：64 满后新 Id shed（同 Id 覆盖不触顶）。 }
+      for I := 2 to 64 do
+      begin
+        D := RunWith(A,
+          '{"jsonrpc":"2.0","id":10,"method":"code888/breakpoint/set","params":{"sessionId":"bp-sh","id":"k' + IntToStr(I) + '","tool":"Exec","input":"{}"}}');
+        CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'fill ' + IntToStr(I));
+      end;
+      D := RunWith(A,
+        '{"jsonrpc":"2.0","id":11,"method":"code888/breakpoint/set","params":{"sessionId":"bp-sh","id":"over","tool":"Exec","input":"{}"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'over cap shed');
+      CheckEqual(-32002, D.Msg.Error.Code, 'shed code');
+      CheckTrue(Pos('"code":"breakpoint-shed"', D.Msg.Error.Data) > 0, 'shed named');
+      D := RunWith(A,
+        '{"jsonrpc":"2.0","id":12,"method":"code888/breakpoint/set","params":{"sessionId":"bp-sh","id":"s1","tool":"Exec","input":"{}"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'same-id overwrite passes at cap');
+    finally
+      A.Free;
+      B.Free;
+    end;
+  finally
+    Gates.Free;
+    Tab.Free;
+  end;
+end;
+
 { P2-1 IDE 能力声明：回执表单源（P2-2 起七 True 一 False；升级路径见注）。 }
 procedure TestIdeCapsSupported;
 var
@@ -3757,6 +3912,7 @@ begin
   CheckTrue(C.Background, 'background stocked');
   CheckTrue(C.ChangeSet, 'changeset wired in P2-2');
   CheckTrue(C.Terminal, 'terminal wired in P2-3b-tool');
+  CheckFalse(C.Breakpoint, 'breakpoint rpc landed but confirm open, cap stays false');
   CheckFalse(C.Cost, 'cost unsupported, trust face only');
 end;
 
@@ -5140,6 +5296,8 @@ begin
   T.Test('turn wait shed closed drops dropclosed (H-H)', @TestTurnWaitShedClosedDropsDropClosed);
   T.Test('out sink cap single source (H2)', @TestOutSinkCapSingleSource);
   T.Test('P2-1 IDE caps mirror receipt table', @TestIdeCapsSupported);
+  T.Test('P3-bpui1 breakpoint manage RPC', @TestBreakpointRpcManage);
+  T.Test('P3-bpui1 breakpoint shared+busy', @TestBreakpointRpcSharedAndBusy);
   T.Test('queue fields snapshot (L3 T1)', @TestQueueFieldsSnapshot);
   T.Test('queue fields plus queued cancel (L3 T1+T2)', @TestQueueFieldsAndQueuedCancel);
   T.Test('cross-server cancel interrupt (L3 T3)', @TestCrossServerCancelInterrupt);

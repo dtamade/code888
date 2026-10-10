@@ -319,7 +319,9 @@
 | TC-MS-008 同连接 FIFO 保序 | 单连接单次 write 拼包连发 8 帧（id 奇=session/create 走磁盘重、id 偶=未知方法 -32601 纯 CPU 快），drain FIFO 逐帧分发 → 收齐 8 个 result/error 且**到达 id 顺序 = 发送顺序 1..8**（修复前每帧一任务并发，未知方法先完成 → 乱序） |
 | TC-MS-008a 延迟释放非阻塞 | `TAgentServer` 有在飞（`RetainInFlight`）时 `FreeDeferred` 立即返回且不释放；最后一个 `ReleaseInFlight` 触发实际析构（`AgentServerFreedCount` +1）——reactor 摘除连接绝不等在飞 turn（否则冻住 epoll 循环） |
 | TC-MS-009 长 turn 不饿死读帧 + turn 埋点 | dispatch/turn 两池各设 2 + 慢 fake 400ms/turn；A/B 各异步发起慢 turn 占满 turn 池，此时 C 的 `session/create` 仍须 <250ms 返回（回退单池实测挂死——长 turn 占满唯一池，读帧排队致死锁）；turn 跑完后 `TurnStats` delta 断言提交/完成各 ≥2、延迟峰值 ≥400ms、队列深度归零（C7 埋点被记录） |
-| TC-IDECAPS-001 IDE 能力声明镜像回执表（P2-1，P2-3b-tool 起八 True 一 False） | `IdeCapsSupported` 八 True（run/plan/toolStream/question/checkpoint/background/changeSet/terminal）一 False（cost 不支持）；回执表代码单源 |
+| TC-IDECAPS-001 IDE 能力声明镜像回执表（P2-1，P2-3b-tool 起八 True 两 False） | `IdeCapsSupported` 八 True（run/plan/toolStream/question/checkpoint/background/changeSet/terminal）两 False（breakpoint 管理 RPC 落地但逐次确认未闭环 + cost 不支持）；回执表代码单源 |
+| TC-BPUI1-001 breakpoint manage RPC（P3-bpui1） | 设/列/清/覆盖/缺参/未知会话/幂等清；key 服务端 `MakeApprovalKey` 精确回显；客户端禁重序列化 |
+| TC-BPUI1-002 breakpoint shared+busy（P3-bpui1） | 跨连接共享表立见；占席时 set/clear 具名 busy（list 放行）；64 封顶 shed；同 Id 覆盖不触顶 |
 
 ---
 

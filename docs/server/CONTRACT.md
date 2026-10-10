@@ -306,7 +306,7 @@ function ParseIdentityParams(const P: TJsonValue;
 | 形名 | 线形 |
 |------|------|
 | `InitCaps` | `{capabilities:{textDocumentSync:{openClose,change}}}` |
-| `IdeCaps` | P2-1 IDE L1 能力声明（`TIdeCaps`/`IdeCapsSupported`，daemon 纯函数）：`{run,plan,toolStream,question,checkpoint,background,changeSet,terminal:true（changeSet 系 P2-2 起，terminal 系 P2-3b-tool 起）; cost:false（服务端计费不支持）}`；L1 八件回执表 + P2 兑现轨的代码单源，前端按 caps 灰显 |
+| `IdeCaps` | P2-1 IDE L1 能力声明（`TIdeCaps`/`IdeCapsSupported`，daemon 纯函数）：`{run,plan,toolStream,question,checkpoint,background,changeSet,terminal:true（changeSet 系 P2-2 起，terminal 系 P2-3b-tool 起）; breakpoint:false（P3-bpui1 管理 RPC 落地后仍 False，管理+逐次确认双闭环才翻 True，见 §9.5）; cost:false（服务端计费不支持）}`；L1 八件回执表 + P2 兑现轨的代码单源，前端按 caps 灰显 |
 | `Null` | JSON `null`（auth/订阅/取消/关停） |
 | `NoResult` | 无响应帧（`shutdown`/`exit`/`didOpen`/`didChange`/`didClose` 通知） |
 | `SessionRef` | `{id,bound_worktree_id?}`；load-fork 为 `{id,parent?}` |
@@ -319,6 +319,7 @@ function ParseIdentityParams(const P: TJsonValue;
 | `Pong` | `"pong"` |
 | `StatusInfo` | `{version,authed,sessions,subscribed}` |
 | `ExportDoc` | `{version:1,session,workspace,sanitized,redactions,destination,events[]}`（刀 18；坏行/超限不落半文档，直接错） |
+| `BreakpointList` | `{breakpoints:[{id,enabled,key}]}`（P3-bpui1；key=服务端 `MakeApprovalKey` 生成回显，客户端禁重序列化；见 §9.5） |
 
 ### 取消 signal 语义（冻结，S6/S14 行为）
 
@@ -368,6 +369,15 @@ function ParseIdentityParams(const P: TJsonValue;
 - **门测**：`test_http` **17→32** 绿（R1/R2 当时口径：往返/坏帧/未授权/装配/跟随排队可写 + 重连 cursor 续传零重放（含 isReplay 记数/dedup 审计断言） + 出站 link 十四件 + 三页装配/Bearer 单源 fail-closed/事件驱动缺省 + 动词判定/sniff 回环/同连接 200 回环；现行 83 注册 = 77 通过 + 6 门控跳过（=82+1 H-T2d heartbeat honored；+1 peer matrix 常驻（S1–S4；gated ②在场 78 通过 + 5 跳过）；H-series +12 常驻：backoff-reset + liveness-reap + outbox-bounded + forward-gate + cursor-window + first-verdict + link-wiring + auth-kind + enqueue-gate + drain-ack + liveness-reap-link + verdict-wiring；另 M14-L5-③ +3 纯面/矩阵：quic facade available single-source + relay quic baseline frozen + relay quic effective matrix；另 M14-L5-⑤ +6 常驻：dedup tenant isolation + dedup empty tenant fallback + shed details additive + overflow surfaced + unknown transport counted + audit hub mapping；N-T4 +1：daemon shed recorded；N-T4b +1：daemon fast shed recorded（第二臂真路径，非空租户，租户释放前快照防 UAF）；另 M14-L5-④ +4 常驻：stitch timing-cursor-local + effective values + rebuild window + audit gap；另 U-T1/U-T3 +4 常驻：response tap inbound seam + app code verdict + response admitted + hub transport effective single-source（gated ①本地配对不占新注册）+ H-T2d +1（relay link config heartbeat honored）；6 跳过系 `CODE888_TEST_*` 缺席项，见 focused-gate 口径注记；39 为 R-series 时点值，50 为 H-series 起点值，63 为 H-series+③落定值（62 系③矩阵未计口径），70 为⑤+N-T4合入值，78 为 N-T4b 合入值，82 为 U-T1/U-T3 合入值，83 为 H-T2d 合入现行值；实测以 `make test-server` 为准）；`test_agent` S2 三命名后套件计数见门测输出（schema 25→26 冻结，L2-4 permission/rules 在 approval 后/documents 前）。**D3 本地双端深化（2026-10-04）**：`code888.server.conn.ConnDeliveryBalanced` 活记录字节守恒纯算 + `code888.server.diag.DiagDeliveryLine` 等式快照行纯构造 + `code888.server.relay.link.RelayLinkRecordLocalShed` 本地 shed 落租户桶（Transport 落定值键，未知串 no-op 不建空桶，hub 真发射不动）；门测 `test_agent` +1（`D3 dual-end local deepen`：两位排队位锁步 + 小帽表满 shed + 等式正负配对）、`test_daemon` 既有 cancel 用例 +2 断言（快照 `state` 面可观测 + 对端再取消仍 null 幂等）、`test_http` 既有 S3 用例 +6 断言（cursor=0/isReplay=false 负向 + 本地 shed 落定键配对 + 未知串无桶增长）。
 - **M14-L5-⑤ 租户级计数本地硬化（2026-10-07）**：`TAgentServer.SetStatTenant/StatTenant`（daemon 双入口 `ATenant` 经 `GDaemonStatTenant` 透传；空即本地聚合键 `''`，行为不变）+ 去重分支改记 `('local', FTenant)` + 溢出共享读（`RelayStatsDroppedKeys`/`RelayAuditDroppedOldest`，自锁，cap 不动）+ 快照行（`DiagOverflowLine` 两列 + `DiagTenantDeliveryLine` tenant/balanced，判据与 `TenantDeliveryBalanced` 同形）+ shed 细节 additive（`RelayShedDetailsData`，旧形逐字节不动，缺席省略，顺序稳定；rate/quota 分类：本仓唯一发射形为 rate `retryable:true`）+ 未知串拒绝记数（`RelayStatsRecordUnknownTransport/RelayStatsUnknownTransportDrops` + 共享键数读 `RelayStatsKeyCount`，不建空桶；窗口/复杂度预算书面冻结，零分片）+ 引擎永不建影子桶（hub 权威；bridge TQ1）；门测 `test_http` +6 常驻（双租户隔离 + 空租户回退 + shed 细节 + 溢出 surfacing + 未知串记数 + 审计映射）+ gated5 contention 升级（4 线程双租户 + 审计混合 + 真 Handle 去重隔离 + 耗时只记不卡）+ `test_agent` +1（租户等式行）；gated5 toward-DoD 映射见主源 §13.1a⑤。
 > **M14-L5-⑤ F-series 冻结（2026-10-08，打磨单源见 `docs/remediation.md` F-series 章）**：crash 语义——stats/audit 为进程累计表，crash/重启后计数归零可接受，真相（`events.jsonl`）与去重正确性不受影响，运维以 `RelayStatsReset` 复位后重采为准；均值语义——`RelayStatsAvgHandshakeMs` 随运行稀释，窗口均值列后继，复位后重采为现行操作位。
+
+## 9.5 断点管理 RPC（P3-bpui1，2026-10-10；对照 codex 审批/opencode permission reply/grok workflow runs 用户控制入口，三仓均无 per-tool breakpoint 前例，见 gpt-6.1-sol xhigh 裁决）
+
+- **面**：`code888/breakpoint/set{sessionId!,id!,tool!,input!,enabled?缺省true}`→`Ack` + `code888/breakpoint/clear{sessionId!,id!}`→`Ack`（幂等，无此 id 仍 ok）+ `code888/breakpoint/list{sessionId!}`→`BreakpointList`。key 一律服务端 `MakeApprovalKey(tool,input)` 生成，客户端禁重序列化 JSON（空白/字段序漂移致漏命中由服务端单源杜绝）。exact-only v1（同调用重复调试；tool-name-only/子串后继，见 runtime CONTRACT §3.3）。
+- **真源**：`TAgentServer` 私有会话域断点表（`SessId→TBreakpointRegistry`，`FTableMut` 守护；`nil` 门无；进程内存，独立于 ApprovalStore/仲裁表）。`BindLocal` 尾经 `Rt.SetBreakpoints` 重装（含 ReloadEntry 换血后回装）；跨连接一致（同 daemon 用户控制面，跟随端同权）；换会话不继承；重启/进程退出清空；会话删除无 server 路径（L3 T4 审计结论：删除经 TUI 桥直调磁盘层），故清理 = daemon 存续期保证 + 会话条目随 FEntries 4096 哲学有界（单会话断点 64 封顶，超限 `-32002` + `data.code=breakpoint-shed,retryable:true`）。
+- **忙态**：set/clear 在 `IsHeld`（turn 在飞，只读不占席；`HoldMs` 同 tick 恒 0 歧义不用，`TryEnter` 不得用于检查）时 `-32602` + `data.code=breakpoint-busy,retryable:true`；list 只读放行。未知/缺失 sessionId 走 scope 门既有 `-32602`；缺参 `-32602`。
+- **caps**：`TIdeCaps.Breakpoint` 缺省 False（管理 RPC 落地后仍 False；管理 + 逐次人工确认双闭环才翻 True；不解释为"有启用断点/有挂起 turn"）。逐次命中确认归第 2 刀（当前 server 默认回调拒 `__breakpoint__:` 前缀，CRUD 完成不宣告交互可用）。
+- **拒绝**：LLM 工具面先行（被测 agent 自改断点）、CLI/TUI/配置多入口同铺、持久化（项目 DB/配置）、模糊匹配、sticky resume/自动禁用、连带取消（opencode reject 同会话 pending 全取对象）。deny 本次阻断不断点失活（第 2 刀语义，见 runtime CONTRACT §3.3）。
+- **门测**：`test_agent` +2（管理 RPC 全路：设/列/清/覆盖/跨连接一致/未知会话/缺参/幂等清/忙态拒，TC-BPUI1-001/002 + caps False 钉死 TC-IDECAPS-001）+ schema 快照三方法（approval 后/permission 前，方法集 27→30，loopback golden `>=27` 下界不动）。
 
 ## 10. 相关文档
 

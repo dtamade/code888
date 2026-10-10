@@ -33,6 +33,7 @@ uses
   code888.config,
   code888.runtime,
   code888.runtime.turn,     { K74：TTurnMachine（异步 turn 的机器） }
+  code888.server.breakpoint, { P3-bpui1：TBreakpointTable（会话域断点表） }
   code888.workspace.permission,
   code888.provider;
   { 接口仅留签名必需：实现体专用移实现段（exception/fs/json+value/
@@ -187,6 +188,11 @@ type
       所有权随 FOwnApprovals；首决恒定，详见 approval 单元）。 }
     FApprovals: TApprovalRegistry;
     FOwnApprovals: Boolean;
+    { P3-bpui1 断点表（daemon 作用域共享，各连接共用；nil 参即自持私有，
+      所有权随 FOwnBreakpoints；会话域内存真源，独立于审批仲裁表；
+      进程内存，重启清空）。 }
+    FBreakpoints: TBreakpointTable;
+    FOwnBreakpoints: Boolean;
     { 订阅表专用递归锁：事件过滤在池线程（turn hook）执行，subscribe/
       unsubscribe 在连接线程执行；hook 回调本身可发生在 FTableMut 持锁
       上下文（BindEntry/ReloadEntry 锁内 BindSession），故不能共用表锁
@@ -309,6 +315,26 @@ type
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue; const SessId: string;
       const Ent: TAgentEntryHandle): Boolean;
+    { P3-bpui1 断点管理三方法（set/clear/list；key 服务端 MakeApprovalKey
+      生成；会话域内存真源 FBreakpoints；跟随端同权）。 }
+    function HandleBreakpointSet(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue; const SessId: string;
+      const Ent: TAgentEntryHandle): Boolean;
+    function HandleBreakpointClear(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue; const SessId: string;
+      const Ent: TAgentEntryHandle): Boolean;
+    function HandleBreakpointList(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue; const SessId: string;
+      const Ent: TAgentEntryHandle): Boolean;
+    { P3-bpui1 断点重装（BindLocal 尾调用：表快照→新 Rt.SetBreakpoints；
+      缺席即空 registry）。 }
+    procedure ReinstallBreakpoints(const ASessId: string;
+      ARt: TRuntime);
+    { P3-bpui1 忙态只读判定（HoldMs 只读不占席；FGates=nil 恒不忙）。 }
+    function BreakpointBusy(const ASessId: string): Boolean;
     function HandleStateGet(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const SessId: string; const Ent: TAgentEntryHandle): Boolean;
@@ -354,7 +380,8 @@ type
     constructor Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn = nil;
       const AGates: TSessionGateTable = nil; const ASink: IConnSink = nil;
       const AAuthToken: string = ''; const ACfg: TConfig = nil;
-      const AApprovalReg: TApprovalRegistry = nil);
+      const AApprovalReg: TApprovalRegistry = nil;
+      const ABreakpointTable: TBreakpointTable = nil);
     destructor Destroy; override;
     { C9 修复：装配方（daemon）写入本连接所属 daemon 的停机事件；
       code888/control/shutdown 优先用它停**本** daemon 的 accept 循环。 }
@@ -828,7 +855,8 @@ end;
 
 constructor TAgentServer.Create(const AHome: string; const AWriteFn: TJsonRpcWriteFn;
   const AGates: TSessionGateTable; const ASink: IConnSink; const AAuthToken: string;
-  const ACfg: TConfig; const AApprovalReg: TApprovalRegistry);
+  const ACfg: TConfig; const AApprovalReg: TApprovalRegistry;
+  const ABreakpointTable: TBreakpointTable);
 begin
   inherited Create;
   FHome := AHome;
@@ -854,6 +882,12 @@ begin
     FApprovals := TApprovalRegistry.Create
   else
     FApprovals := AApprovalReg;
+  { P3-bpui1：同上（断点表 daemon 作用域共享跨连接一致；单测自持）。 }
+  FOwnBreakpoints := ABreakpointTable = nil;
+  if FOwnBreakpoints then
+    FBreakpoints := TBreakpointTable.Create
+  else
+    FBreakpoints := ABreakpointTable;
 end;
 
 function TAgentServer.PermissionProfile: TPermissionProfile;
@@ -1030,6 +1064,9 @@ begin
   if FOwnApprovals then
     FApprovals.Free;
   FApprovals := nil;
+  if FOwnBreakpoints then
+    FBreakpoints.Free;
+  FBreakpoints := nil;
   if GAgentServerFreedMut = nil then
     GAgentServerFreedMut := Mutex;
   GAgentServerFreedMut.Acquire;
@@ -1181,6 +1218,8 @@ begin
     if AEntry.Sess.Root <> '' then
       AEntry.Rt.Assembly.SetLogicalRoot(AEntry.Sess.Root);
     ApplyEntryToolsLocal(AEntry);
+    { P3-bpui1 断点重装（ReloadEntry 换血后新 Rt 回装表真相；缺席即空）。 }
+    ReinstallBreakpoints(AEntry.FId, AEntry.FRt);
     { S-identity: config 派生执行上下文自动固化（对齐 TUI NewBound/刀 4；
       显式请求在途时跳过——调用方比对后部分更新，拒收不写记录）。 }
     if (not AExplicitIdentity) and (FConfig <> nil) then
@@ -2592,6 +2631,177 @@ begin
   end;
 end;
 
+procedure TAgentServer.ReinstallBreakpoints(const ASessId: string;
+  ARt: TRuntime);
+begin
+  { 表内自锁快照；缺席即空 registry；锁外调 runner。 }
+  if ARt <> nil then
+    ARt.SetBreakpoints(FBreakpoints.Snapshot(ASessId));
+end;
+
+{ P3-bpui1 忙态只读判定（IsHeld 只读不占席；TryEnter 禁用于检查；
+  FGates=nil 即测试直连无门，恒不忙）。 }
+function TAgentServer.BreakpointBusy(const ASessId: string): Boolean;
+begin
+  Result := (FGates <> nil) and FGates.IsHeld(ASessId);
+end;
+
+function TAgentServer.HandleBreakpointSet(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue; const SessId: string;
+  const Ent: TAgentEntryHandle): Boolean;
+var
+  IdV, ToolV, InputV, EnV: TJsonValue;
+  Id, Tool, Input, Key: string;
+  Enabled: Boolean;
+  Rt: TRuntime;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/breakpoint/set' then
+    Exit;
+  Result := True;
+  Id := '';
+  Tool := '';
+  Input := '';
+  IdV := P.ObjectGet('id');
+  if IdV.IsValid and (IdV.Kind = jnkString) then
+    Id := IdV.AsStr.ToString;
+  ToolV := P.ObjectGet('tool');
+  if ToolV.IsValid and (ToolV.Kind = jnkString) then
+    Tool := ToolV.AsStr.ToString;
+  InputV := P.ObjectGet('input');
+  if InputV.IsValid and (InputV.Kind = jnkString) then
+    Input := InputV.AsStr.ToString;
+  Enabled := True;
+  EnV := P.ObjectGet('enabled');
+  if EnV.IsValid then
+  begin
+    if EnV.Kind <> jnkBool then
+    begin
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+        'enabled must be boolean', AResponse, AHasResponse);
+      Exit;
+    end;
+    Enabled := EnV.AsBool;
+  end;
+  if (Id = '') or (Tool = '') or (Input = '') then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'id, tool and input are required', AResponse, AHasResponse);
+    Exit;
+  end;
+  { key 服务端单源生成（客户端禁重序列化，空白/字段序漂移防漏命中）。 }
+  Key := MakeApprovalKey(Tool, Input);
+  if BreakpointBusy(SessId) then
+  begin
+    AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
+      'breakpoint table busy (turn in flight)', BreakpointBusyData);
+    CopyJsonRpcId(AMsg, AResponse);
+    AHasResponse := True;
+    Exit;
+  end;
+  { 封顶即 shed（表内判定；同 Id 覆盖不增行不触顶）。 }
+  if not FBreakpoints.SetPoint(SessId, Id, Key, Enabled) then
+  begin
+    AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
+      'server busy; breakpoint table shed (retryable)', BreakpointShedData);
+    CopyJsonRpcId(AMsg, AResponse);
+    AHasResponse := True;
+    Exit;
+  end;
+  { 快照重装进 entry Rt（表内自锁；runner 侧 turn 外无并发写）。 }
+  FTableMut.Acquire;
+  try
+    Rt := FEntries[Ent].Rt;
+  finally
+    FTableMut.Release;
+  end;
+  if Rt <> nil then
+    Rt.SetBreakpoints(FBreakpoints.Snapshot(SessId));
+  RespondResult(AMsg, '{"ok":true}', AResponse, AHasResponse);
+end;
+
+function TAgentServer.HandleBreakpointClear(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue; const SessId: string;
+  const Ent: TAgentEntryHandle): Boolean;
+var
+  IdV: TJsonValue;
+  Id: string;
+  Rt: TRuntime;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/breakpoint/clear' then
+    Exit;
+  Result := True;
+  Id := '';
+  IdV := P.ObjectGet('id');
+  if IdV.IsValid and (IdV.Kind = jnkString) then
+    Id := IdV.AsStr.ToString;
+  if Id = '' then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'id is required', AResponse, AHasResponse);
+    Exit;
+  end;
+  if BreakpointBusy(SessId) then
+  begin
+    AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
+      'breakpoint table busy (turn in flight)', BreakpointBusyData);
+    CopyJsonRpcId(AMsg, AResponse);
+    AHasResponse := True;
+    Exit;
+  end;
+  { 幂等：无此 id 仍 ok（CancelJob 先例）。 }
+  FBreakpoints.ClearPoint(SessId, Id);
+  FTableMut.Acquire;
+  try
+    Rt := FEntries[Ent].Rt;
+  finally
+    FTableMut.Release;
+  end;
+  if Rt <> nil then
+    Rt.SetBreakpoints(FBreakpoints.Snapshot(SessId));
+  RespondResult(AMsg, '{"ok":true}', AResponse, AHasResponse);
+end;
+
+function TAgentServer.HandleBreakpointList(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue; const SessId: string;
+  const Ent: TAgentEntryHandle): Boolean;
+var
+  I: Integer;
+  L: TBreakpointArray;
+  B: IJsonBuilder;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/breakpoint/list' then
+    Exit;
+  Result := True;
+  { 只读放行（忙态可查；P/Ent 未用，签名与三方法同形；引用防未用提示）。 }
+  if P.IsValid then ;
+  if Ent < -1 then ;
+  L := FBreakpoints.ListPoints(SessId);
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('breakpoints');
+  B.BeginArray;
+  for I := 0 to High(L) do
+  begin
+    B.BeginObject;
+    B.Key('id');
+    B.Str(L[I].Id);
+    B.Key('enabled');
+    B.Bool(L[I].Enabled);
+    B.Key('key');
+    B.Str(L[I].ApprovalKey);
+    B.EndObject;
+  end;
+  B.EndArray;
+  B.EndObject;
+  RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+end;
+
 { M12 S8: 可选 files 注入——S7 文档表内已打开文档拼入 prompt；未打开跳过。
   开文档经 GetOpenDocText 锁内重读（didClose 并发安全）；未打开走磁盘回退
   （仅 root 内 file://）；单文件 32KB 截断 + 次 turn 总预算封顶；
@@ -3396,6 +3606,9 @@ begin
   if (AMsg.Method <> 'code888/turn/run') and (AMsg.Method <> 'code888/turn/cancel') and
      (AMsg.Method <> 'code888/state/get') and
      (AMsg.Method <> 'code888/approval/decide') and
+     (AMsg.Method <> 'code888/breakpoint/set') and
+     (AMsg.Method <> 'code888/breakpoint/clear') and
+     (AMsg.Method <> 'code888/breakpoint/list') and
      (AMsg.Method <> 'code888/session/bind') and
      (AMsg.Method <> 'code888/session/unbind') then
     Exit;
@@ -3527,6 +3740,12 @@ begin
   if HandleTurnRun(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
     Exit;
   if HandleApprovalDecide(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
+    Exit;
+  if HandleBreakpointSet(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
+    Exit;
+  if HandleBreakpointClear(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
+    Exit;
+  if HandleBreakpointList(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
     Exit;
   if HandleStateGet(AMsg, AResponse, AHasResponse, SessId, Ent) then
     Exit;

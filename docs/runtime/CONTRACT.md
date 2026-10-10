@@ -213,7 +213,7 @@ function GetState: SessionSnapshot;
 - **心跳（M-P2L1）**：`JobHeartbeatTick` 纯函数（running 即 +1，终态保持，
   负基线钳零）+ `JobStateIsTerminal` 纯判定（done/failed/cancelled 即终态）；
   调用方节拍驱动，不持线程/计时器。
-- **断点（P3-bp，`code888.runtime.breakpoint` 纯叶 + P3-bp-wire turn 接线）**：`TBreakpointRegistry`（设/覆/清/列表/命中/计数；键 = `MakeApprovalKey` 精确匹配；空 Id/Key 拒；命中不写 ApprovalStore、不记 deny）。接线：`TTurnRunner.PrepareToolCall` 在 Decision.Allowed 之后、ApprovalHas 之前命中检查→`ConfirmAsk('__breakpoint__:'+Id)` 人工门；批准即本次一次性放行（跳过常规确认、不写 store，下次同 key 仍命中）；拒绝即 `'breakpoint paused: <tool>'`（与 'user denied' 区分）；无确认通道即暂停 fail-closed。装配：`TRuntime.SetBreakpoints`→簇→runner 全量替换（默认空）。对照：借 grok pause/resume 词义，拒其 goal 级状态 + codex/opencode 无复用（codex skill 请教 gpt-6.1-sol xhigh）。
+- **断点（P3-bp，`code888.runtime.breakpoint` 纯叶 + P3-bp-wire turn 接线 + P3-bpui1 server 管理面）**：`TBreakpointRegistry`（设/覆/清/列表/命中/计数；键 = `MakeApprovalKey` 精确匹配；空 Id/Key 拒；命中不写 ApprovalStore、不记 deny）。接线：`TTurnRunner.PrepareToolCall` 在 Decision.Allowed 之后、ApprovalHas 之前命中检查→`ConfirmAsk('__breakpoint__:'+Id)` 人工门；批准即本次一次性放行（跳过常规确认、不写 store，下次同 key 仍命中）；拒绝即 `'breakpoint paused: <tool>'`（与 'user denied' 区分）；无确认通道即暂停 fail-closed。装配：`TRuntime.SetBreakpoints`→簇→runner 全量替换（默认空）。管理面（server CONTRACT §9.5）：`code888.server.breakpoint` 纯表（会话域内存真源，`TBreakpointTable` 锁包装，`code888/breakpoint/set|clear|list` 经 `TAgentServer`，key 服务端单源生成，exact-only，忙态 `IsHeld` 拒，64 封顶 shed，`ReloadEntry` 换血后 `ReinstallBreakpoints` 回装；caps `Breakpoint` 保持 False 直到逐次确认闭环）。对照：借 grok pause/resume 词义，拒其 goal 级状态 + codex/opencode 无复用（codex skill 请教 gpt-6.1-sol xhigh；用户面裁决全文见 server CONTRACT §9.5）。
 - **跨模块说明**：`EK_JOB_*` 常量与稳定集注册落在 protocol 模块（2 行
   additive，系 protocol CONTRACT §2.9.1 明示的扩类流程；knife 5 的
   `user_message_steered` 表行一并补齐）。

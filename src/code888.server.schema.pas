@@ -25,7 +25,7 @@ const
 { Frozen method count (WriteMethod table length, hello included).
   Hello result echoes this; golden test_loopback_freeze pins table length. }
 const
-  kServerMethodCount = 27;
+  kServerMethodCount = 30;
 
 { 返回服务器 JSON-RPC 面 schema 文本（JsonBuilder 构造）。 }
 function BuildServerSchema: string;
@@ -154,6 +154,17 @@ begin
   WriteMethod(B, 'code888/approval/decide',
     [SF('sessionId', 'string', True), SF('key', 'string', True),
      SF('approved', 'boolean', True)], 'ApprovalRace');
+  { P3-bpui1 断点管理三方法（key 服务端 MakeApprovalKey 生成；set/clear
+    忙态 -32602 breakpoint-busy；单会话 64 封顶 -32002 breakpoint-shed；
+    位置钉死：approval 后、permission 前）。 }
+  WriteMethod(B, 'code888/breakpoint/set',
+    [SF('sessionId', 'string', True), SF('id', 'string', True),
+     SF('tool', 'string', True), SF('input', 'string', True),
+     SF('enabled', 'boolean', False)], 'Ack');
+  WriteMethod(B, 'code888/breakpoint/clear',
+    [SF('sessionId', 'string', True), SF('id', 'string', True)], 'Ack');
+  WriteMethod(B, 'code888/breakpoint/list',
+    [SF('sessionId', 'string', True)], 'BreakpointList');
   { L2-4：daemon 生效档位查询（无参；响应 PermissionRules{rules:行协议}；
     CLI permission rules RPC-first 消费本方法；位置钉死：approval 后、
     documents 前）。 }
