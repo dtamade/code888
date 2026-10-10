@@ -392,6 +392,8 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 
 > **批量批准语义（2026-08-14 对照登记，P2）**：多文件写场景（对照 codex `apply_patch`）——同一工具调用内多文件 key 组，**全批 approved 才跳过确认**；任一文件 denied → 整批拒绝。跨会话持久化仅登记为「显式修订决策候选」：现「运行时内存不跨会话」为**有意保守默认，不改**（S10 冻结语义）。
 
+> **变更集对象（M-P2L1，L1 变更集缺口落地）**：`TChangeSet`（`code888.tools.patch` 纯函数层，`ToolApplyPatch` 执行路径零改动）——`ChangeSetBuild` 复用 `ParseUnifiedPatch` 单源拆条（非法即 False 无半集；条目 `{Path, PatchText, IsCreate, IsDelete, Approved=False}`；片段可回喂解析器）；`ChangeSetApproveAll` 整批 / `ChangeSetApproveOne(Path)` 逐文件（不可变返回，未知 Path 一律不批 fail-closed）；`ChangeSetPendingCount` 未批计数（空集=0，前端灰显/可落盘判定依据）。三仓对照：借 opencode 写类同许可面思想 + codex 变更累积形，拒 codex 历史投影域 + opencode 会话级 revert 粒度 + grok jj 直通（本仓 git 面只读门面）。caps 降级 plumbing（传输/caps 面）归 P2 执行语义整刀，本刀只给对象。
+
 对照：
 - codex `ApprovalStore`：跨会话 JSON 持久化，键含命令主名
 - code888：运行时内存，键含工具名 + 完整输入，更保守（未归一化 → 语义安全）

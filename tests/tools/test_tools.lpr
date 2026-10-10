@@ -3824,6 +3824,12 @@ const
   kPatchModify = '--- a/note.txt' + #10 + '+++ b/note.txt' + #10 +
     '@@ -1,3 +1,3 @@' + #10 + ' line one' + #10 + '-line two' + #10 +
     '+LINE TWO' + #10 + ' line three' + #10;
+  { M-P2L1 变更集双文件夹具（第二文件独立头，供拆条断言）。 }
+  kPatchTwoFiles = '--- a/note.txt' + #10 + '+++ b/note.txt' + #10 +
+    '@@ -1,3 +1,3 @@' + #10 + ' line one' + #10 + '-line two' + #10 +
+    '+LINE TWO' + #10 + ' line three' + #10 +
+    '--- a/other.txt' + #10 + '+++ b/other.txt' + #10 +
+    '@@ -1,1 +1,1 @@' + #10 + '-old' + #10 + '+new' + #10;
 
 function RunPatch(const ARoot, APatch: string; ADry: Boolean;
   out AText: string; out AOk: Boolean): Boolean;
@@ -4006,6 +4012,57 @@ begin
   finally
     CleanupTmpDir(Root);
   end;
+end;
+
+{ M-P2L1 变更集对象：拆条/整批/逐文件三用例。 }
+procedure TestChangeSetBuildSplits;
+var
+  CS: TChangeSet;
+  Err: string;
+  Files: TPatchFileArray;
+begin
+  CheckTrue(ChangeSetBuild(kPatchTwoFiles, CS, Err), 'builds: ' + Err);
+  CheckEqual(Int64(2), Int64(Length(CS)), 'two entries');
+  CheckEqual('note.txt', CS[0].Path, 'first path');
+  CheckEqual('other.txt', CS[1].Path, 'second path');
+  CheckFalse(CS[0].Approved, 'unapproved by default');
+  CheckFalse(CS[1].Approved, 'unapproved by default');
+  CheckEqual(Int64(2), Int64(ChangeSetPendingCount(CS)), 'pending 2');
+  { 片段可回喂解析器（双向兼容）：每条独立成合法单文件 patch。 }
+  CheckTrue(ParseUnifiedPatch(CS[0].PatchText, Files, Err), 'frag0 reparses');
+  CheckEqual(Int64(1), Int64(Length(Files)), 'frag0 one file');
+  CheckTrue(ParseUnifiedPatch(CS[1].PatchText, Files, Err), 'frag1 reparses');
+  CheckFalse(ChangeSetBuild('just some text' + #10, CS, Err), 'garbage fails');
+  CheckEqual(Int64(0), Int64(Length(CS)), 'no half set');
+end;
+
+procedure TestChangeSetApproveAll;
+var
+  CS, Next: TChangeSet;
+  Err: string;
+begin
+  CheckTrue(ChangeSetBuild(kPatchTwoFiles, CS, Err), 'builds');
+  Next := ChangeSetApproveAll(CS);
+  CheckEqual(Int64(0), Int64(ChangeSetPendingCount(Next)), 'pending 0');
+  CheckTrue(Next[0].Approved and Next[1].Approved, 'all approved');
+  { 不可变：原值不动。 }
+  CheckEqual(Int64(2), Int64(ChangeSetPendingCount(CS)), 'source holds');
+end;
+
+procedure TestChangeSetApproveOne;
+var
+  CS, Next: TChangeSet;
+  Err: string;
+begin
+  CheckTrue(ChangeSetBuild(kPatchTwoFiles, CS, Err), 'builds');
+  Next := ChangeSetApproveOne(CS, 'other.txt');
+  CheckEqual(Int64(1), Int64(ChangeSetPendingCount(Next)), 'pending 1');
+  CheckFalse(Next[0].Approved, 'first holds');
+  CheckTrue(Next[1].Approved, 'second approved');
+  CheckEqual(Int64(2), Int64(ChangeSetPendingCount(CS)), 'source holds');
+  { 未知路径 fail-closed：一律不批。 }
+  Next := ChangeSetApproveOne(CS, 'nope.txt');
+  CheckEqual(Int64(2), Int64(ChangeSetPendingCount(Next)), 'unknown approves none');
 end;
 
 procedure TestPatchOutsideRoot;
@@ -6456,6 +6513,9 @@ begin
   T.Test('patch newline preserved', @TestPatchNewline);
   T.Test('patch dry run validates only', @TestPatchDryRun);
   T.Test('patch real apply roundtrip', @TestPatchRoundtrip);
+  T.Test('M-P2L1 changeset build splits', @TestChangeSetBuildSplits);
+  T.Test('M-P2L1 changeset approve all', @TestChangeSetApproveAll);
+  T.Test('M-P2L1 changeset approve one', @TestChangeSetApproveOne);
   T.Test('patch outside root refused', @TestPatchOutsideRoot);
 
   { S12: per-tool Exec 超时 }

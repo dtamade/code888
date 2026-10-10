@@ -5364,7 +5364,7 @@ make docs-check
 - Wave 3（R-T2 落盘后，串行）：R-T4（server/sched 去重，需 R-T2 后的最终形态为基；同 `daemon.pas`/`link.pas`/`relay.pas` 写串行）。
 - Wave 4（R-T4 落盘后，两并行）：R-T5（sched-cap + bench/probes）‖ R-T6 + R-T7（R-T6 信封/成文 + R-T7 三仓小件；`sched.pas` vs `relay.pas` 互不交；未知字段策略待 hub 答复，未复则 R-T6 只交构造器+分类+modal+allowlist）。
 - 每波合入前跑本波 lane + docs-check；波末跑扩大验证（`test-server` 全量相关面）。总并发 ≤3，重型构建占 1 槽。
-- 显式不排入本章：scrollback 留存窗（M-P2S DONE，见 tui SCROLL.md M-P2S 节）、QUIC 真门面（外部，解堵见 codeServer888 §13.1a③）、hub 审计 DB（外部，解堵见 §13.1a⑥）、计费表（拒）、`SchedDecide` 语义改（禁，只收敛子串）、modal code-改 72→56（PTY 代价，另刀）、检查点 FTS 索引（M-P2F1 DONE，R-G29 闭环）、会话打分排序（M-P2F2 DONE，R-G30 闭环）、后台心跳+金额换算（M-P2L1 DONE：`JobHeartbeatTick`/`JobStateIsTerminal` + `BillingToMicroCents`，见 runtime CONTRACT §3.3/tools CONTRACT）、信封 `seq/cursor/幂等键`（已决不加字段，见 envelope 头注；解堵仅当 hub v2 强制新 REQUIRED 字段）。
+- 显式不排入本章：scrollback 留存窗（M-P2S DONE，见 tui SCROLL.md M-P2S 节）、QUIC 真门面（外部，解堵见 codeServer888 §13.1a③）、hub 审计 DB（外部，解堵见 §13.1a⑥）、计费表（拒）、`SchedDecide` 语义改（禁，只收敛子串）、modal code-改 72→56（PTY 代价，另刀）、检查点 FTS 索引（M-P2F1 DONE，R-G29 闭环）、会话打分排序（M-P2F2 DONE，R-G30 闭环）、后台心跳+金额换算+变更集对象（M-P2L1 DONE：`JobHeartbeatTick`/`JobStateIsTerminal` + `BillingToMicroCents` + `TChangeSet`，见 runtime CONTRACT §3.3/tools CONTRACT）、信封 `seq/cursor/幂等键`（已决不加字段，见 envelope 头注；解堵仅当 hub v2 强制新 REQUIRED 字段）。
 
 ## R4. 最终验收流程（严格、可执行）
 
@@ -5375,7 +5375,7 @@ make docs-check
 5. `grep -rn "RelayLinkStart(" src/ --include=*.pas | grep -v "procedure RelayLinkStart" | grep -v REFERENCE` 零命中 + `grep -rn REFERENCE-ONLY src/code888.server.relay.link.pas` 在位（R-G9 旧名验收谓词为"除 `已退役` 历史注记外零命中"：`config.pas:328` + `stats.pas` 相关注释行为"已退役"历史说明，非 stale 引用）。
 6. 七数组下限断言（`grep -c`，只增不减；新增用例同步更新本文计数行；现行下限：http ≥89 注册=83 通过+6 跳过、agent ≥127、daemon ≥79、protocol ≥66、provider ≥214、session ≥157）：`test_http ≥89`、`test_agent ≥127`、`test_daemon ≥79`、`test_provider ≥214`、`test_session ≥157` + `Makefile` test-tui 目标数（30 执行 + layout 仅编译 + fork 仅编译经 pty，lane 共 32） + `bench-check` 族名（含 relay；旧 R0 "≥83/≥126/≥75 + 五族"为 R-T1 时点值，本句为准）。
 7. `git status --porcelain` 干净 + `git worktree list` 仅 main + 无残留分支；`ROADMAP §8` 本章登记行在位；`CHANGELOG` 快照 2026-10-09。
-8. 未决项清单：无模糊未决；外部解堵条件见 codeServer888 §13.1a 开关表（缺席 Skip，置 env 即重入），P2 backlog 见 ROADMAP §4（M-P2F1/M-P2F2/M-P2S/M-P2L1 心跳+金额），信封已决见 envelope 头注。
+8. 未决项清单：无模糊未决；外部解堵条件见 codeServer888 §13.1a 开关表（缺席 Skip，置 env 即重入），P2 backlog 见 ROADMAP §4（M-P2F1/M-P2F2/M-P2S/M-P2L1 心跳+金额+变更集），信封已决见 envelope 头注。
 
 ## R5. 三轮审查记录（本版已修复，只留终版）+ 并发优化
 

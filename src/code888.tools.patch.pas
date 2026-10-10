@@ -46,6 +46,32 @@ type
   end;
   TPatchFileArray = array of TPatchFile;
 
+{ M-P2L1 变更集条目：单文件 patch 片段 + 逐文件批核位。
+  Path=目标相对路径（delete 取 OldPath）；PatchText=该文件 unified patch
+  片段（---/+++ 头 + hunks，可回喂 ParseUnifiedPatch；a//b/ 前缀不保留，
+  解析器双向兼容）；Approved=该文件已批（整批/逐文件两级批核见下）。 }
+type
+  TChangeEntry = record
+    Path: string;
+    PatchText: string;
+    IsCreate: Boolean;
+    IsDelete: Boolean;
+    Approved: Boolean;
+  end;
+  TChangeSet = array of TChangeEntry;
+
+{ M-P2L1 变更集对象（纯函数，不碰 FS/执行路径，ToolApplyPatch 零改动）：
+  Build 复用 ParseUnifiedPatch 单源拆条（非法 patch 即 False + AErr，
+  不产半集）；ApproveAll/ApproveOne 不可变返回新数组（原值不动；
+  未知 Path 一律不批，fail-closed）；PendingCount 未批计数
+  （空集=0，前端据此灰显/判定可落盘）。 }
+function ChangeSetBuild(const APatchText: string; out ASet: TChangeSet;
+  out AErr: string): Boolean;
+function ChangeSetApproveAll(const ASet: TChangeSet): TChangeSet;
+function ChangeSetApproveOne(const ASet: TChangeSet;
+  const APath: string): TChangeSet;
+function ChangeSetPendingCount(const ASet: TChangeSet): Integer;
+
 { 窄主路（P1-B2：文件域取 LogicalRoot；const 引用零拷贝）。旧重载仅 deprecated 转发。 }
 function ToolApplyPatch(const ACtx: TExecCtx; const AInput: TJsonValue;
   out AResult: TToolResult): Boolean; overload;
@@ -500,6 +526,95 @@ function GetStrField(const AInput: TJsonValue; const AName: string): string;
 begin
   { K2.1: 单源委托（旧名保留转发一版本；缺字段/非串 → ''） }
   Result := JsonScalarStr(AInput, AName, '');
+end;
+
+{ 单文件 patch 片段序列化（Build 单源；与 ParseUnifiedPatch 双向兼容：
+  头行无 a//b/ 前缀，StripAB 原样保留；hunk 头恒带计数，解析器兼容）。 }
+function SerializeChangeFile(const AFile: TPatchFile; out AText: string): Boolean;
+var
+  B: IStringBuilder;
+  HI, LI: Integer;
+begin
+  Result := False;
+  AText := '';
+  if AFile.IsCreate then
+    B := MakeStringBuilder(256)
+  else
+    B := MakeStringBuilder(1024);
+  if AFile.IsCreate then
+    B.AppendStr('--- /dev/null'#10)
+  else
+    B.AppendStr('--- ' + AFile.OldPath + #10);
+  if AFile.IsDelete then
+    B.AppendStr('+++ /dev/null'#10)
+  else
+    B.AppendStr('+++ ' + AFile.NewPath + #10);
+  for HI := 0 to High(AFile.Hunks) do
+  begin
+    B.AppendStr('@@ -' + IntToStr(AFile.Hunks[HI].OldStart) + ',' +
+      IntToStr(AFile.Hunks[HI].OldCount) + ' +' +
+      IntToStr(AFile.Hunks[HI].NewStart) + ',' +
+      IntToStr(AFile.Hunks[HI].NewCount) + ' @@'#10);
+    for LI := 0 to High(AFile.Hunks[HI].Lines) do
+      B.AppendStr(AFile.Hunks[HI].Lines[LI] + #10);
+  end;
+  AText := B.ToString;
+  Result := True;
+end;
+
+function ChangeSetBuild(const APatchText: string; out ASet: TChangeSet;
+  out AErr: string): Boolean;
+var
+  Files: TPatchFileArray;
+  I: Integer;
+begin
+  Result := False;
+  ASet := nil;
+  if not ParseUnifiedPatch(APatchText, Files, AErr) then
+    Exit;
+  SetLength(ASet, Length(Files));
+  for I := 0 to High(Files) do
+  begin
+    if Files[I].IsDelete then
+      ASet[I].Path := Files[I].OldPath
+    else
+      ASet[I].Path := Files[I].NewPath;
+    ASet[I].IsCreate := Files[I].IsCreate;
+    ASet[I].IsDelete := Files[I].IsDelete;
+    ASet[I].Approved := False;
+    SerializeChangeFile(Files[I], ASet[I].PatchText);
+  end;
+  Result := True;
+end;
+
+function ChangeSetApproveAll(const ASet: TChangeSet): TChangeSet;
+var
+  I: Integer;
+begin
+  Result := Copy(ASet, 0, Length(ASet));
+  for I := 0 to High(Result) do
+    Result[I].Approved := True;
+end;
+
+function ChangeSetApproveOne(const ASet: TChangeSet;
+  const APath: string): TChangeSet;
+var
+  I: Integer;
+begin
+  Result := Copy(ASet, 0, Length(ASet));
+  for I := 0 to High(Result) do
+    if Result[I].Path = APath then
+      Result[I].Approved := True;
+end;
+
+function ChangeSetPendingCount(const ASet: TChangeSet): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(ASet) do
+    if not ASet[I].Approved then
+      Inc(Result);
 end;
 
 function ToolApplyPatch(const ACtx: TExecCtx; const AInput: TJsonValue;

@@ -371,6 +371,14 @@
 | TC-OS-007 patch devnull（`T.Test('T8 patch devnull', @TestPatchDevNull)`） | `/dev/null`、`dev/null`、`NUL`（大小写不敏感）同判空设备；后缀/空串反例 |
 | TC-OS-008 write preserves exec（`T.Test('T8 write preserves exec', @TestWritePreservesExecBit)`） | 覆盖写保留可执行位（core Stat 门面；新建走默认） |
 
+### 变更集对象门测（tests/tools/test_tools.lpr，M-P2L1，2026-10-10）
+
+| 用例 | 断言 |
+|------|------|
+| TC-CS-001 changeset build splits（`T.Test('M-P2L1 changeset build splits', @TestChangeSetBuildSplits)`） | 双文件 patch 拆 2 条目（Path/未批/pending=2）；片段可回喂解析器；非法 patch 即 False 无半集 |
+| TC-CS-002 changeset approve all（`T.Test('M-P2L1 changeset approve all', @TestChangeSetApproveAll)`） | 整批后 pending=0 全 Approved；原值不动（不可变） |
+| TC-CS-003 changeset approve one（`T.Test('M-P2L1 changeset approve one', @TestChangeSetApproveOne)`） | 逐文件批后 pending=1（首条保持）；未知 Path 一律不批 fail-closed |
+
 ---
 
 本文件作为 tools 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段。
