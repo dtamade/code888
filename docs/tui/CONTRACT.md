@@ -939,6 +939,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - **G13-7 后刀候选（本轮不做，记分布表）**——粘贴侧 `TuiLoadImageRefUri`
   读后加全门；`CODE888_TUI_IMAGE_MAX_BYTES` 删键；解码炸弹双帽
   （`kTuiPngMaxSide/kTuiPngMaxPixels`）是否进 version 单源。均由主代理排期。
+  P2-16 兑现首项（粘贴侧全门；删键/双帽进 version 仍后刀）。
 - **门测与谓词**——fixture（`tests/tui/fixtures/image/`，5 文件复用 tools 侧
   md5，落 tui 一份防跨模块引用）：`inspect-file-fixtures` + `datauri-five-gates`
  （deny-ext/mismatch/broken 三红转绿，真 PNG/真 JPEG/真 GIF 保持 True 锁零变；
@@ -1446,6 +1447,16 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 三仓对照择优：opencode `tui` 经 network 旗（`--port/--hostname` + `withNetworkOptions`，借“跟随目标 CLI 旗覆盖形”）+ grok WSS 连接串显式（借显式优先、缺省回退）+ codex 无同形（TUI 无 daemon 跟随面，拒）；env 覆盖拒（`CODE888_*` 已有 48 键 schema 语义，socket 是调用址装配意图；沿 opencode 旗优先于配置）。
 - 层规：cli 只做纯解析 + 薄转发（facade 已有 `tui.facade` 边；不新增 server/runtime 引用）；`--local` 在 tui 面无装配意图，按未知项拒（与 analyze 本地豁免区分）。
 - 门测：`test_phase1` `cli tui uds override options`（空/显式/重复/缺值/空白/未知/TCP/位置 8 断言）+ `cli tui uds override dispatch`（7 用法错全 1；`test_phase1` 191/0/0）+ `test_runner` facade 窄面 1→2（`test_runner` 12/0/0）。
+---
+
+## 47.3 P2-16 粘贴侧全门（2026-10-11 落地；§47.2 后追加，只增不改旧节）
+
+> 范围：G13-7 分布表首项兑现——`TuiLoadImageRefUri` 读后经 `TuiImageInspect` 五级门（错后缀/坏魔数/坏头即拒，不等渲染网关才降级）。旧拒项（坏后缀/缺席/目录/超限/空文件/读异常）沿旧判据零变；旧放行项中坏图（错后缀配真字节/截断头）转拒。删键/解码双帽进 version 仍后刀。
+
+- 落点：`TuiLoadImageRefUri` 读后加 `TuiImageInspect`（同单元纯面复用，零新依赖；调用方 `RunTurnAsync` 剥占位符分支零改——False 仍剥）。
+- 三仓对照择优：沿 G13 结论（grok 50MB 锚 + codex 空失败不抛不重试；本刀非产品面变更（早拒 vs 晚降级，同 fail-closed 族），不另立对照）。
+- 层规：tui 单模块（img 纯面 + bridge 调用方零改；server/runtime/cli 零改动）。
+- 门测：`test_img` `paste-side full gate`（真 PNG 放行 + 错后缀/截断即拒 + 缺席/目录/坏后缀沿旧拒；`test_img` 22/0/0；fixture `fake.jpg` = 真 PNG 字节配 jpg 后缀，复用 valid.png 字节零新二进制语义）。
 ---
 
 本文件作为 tui 层稳定契约。
