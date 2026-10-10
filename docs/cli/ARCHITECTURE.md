@@ -67,6 +67,7 @@ type
     ccBreakpointClear, // code888 breakpoint clear（P3-bpcli：幂等）
     ccBreakpointList,  // code888 breakpoint list（P3-bpcli：逐行）
     ccBreakpointDecide, // code888 breakpoint decide（P3-bpcli：一决）
+    ccJobsList,        // code888 jobs list（P2-9：逐行）
     ccUnknown          // 未知子命令 → 退出 1
   );
 ```
@@ -88,6 +89,7 @@ flowchart TD
     C -->|server lsp| G[ccServerLsp]
     C -->|permission rules| P[ccPermissionRules → 审计导出]
     C -->|breakpoint …| Bp[ccBreakpoint* → 引擎 RPC（set/clear/list/decide）]
+    C -->|jobs list| Jb[ccJobsList → 引擎 RPC（jobs/list 只读）]
     C -->|无法匹配| H[输出错误 → exit 1]
 
     F --> I[DispatchAnalyze]
@@ -95,6 +97,7 @@ flowchart TD
     G --> J[DispatchServerLsp]
     P --> Q[ExportPermRules 行协议打印 → exit 0]
     Bp --> R[CliBreakpoint*（sessionops）：ParseBreakpointOptions → BpCall UDS/TCP → ok/列表行；用法错 1/不可达·硬错 2]
+    Jb --> Rj[CliJobsList（sessionops）：ParseBreakpointOptions('list') → BpCall UDS/TCP → 列表行；用法错 1/不可达·硬错 2]
 
     I -->|委托| K[runtime 状态机]
     J -->|委托| L[server.StartLspServer]
