@@ -115,6 +115,9 @@ type
     FWasRunning: Boolean;
     FTurnStartedAt: Double;
     FTurnEnded: Boolean;
+    { P2-11 jobs 完成下降沿（收割>0 那拍置位，读走即清 → 一轮至多一次；
+      与 FTurnEnded 同形：泵置位、loop 消费呈现）。 }
+    FJobsDone: Boolean;
     FLastText: string;
     FLastThink: string;
     FLastPhase: TStreamPhase;
@@ -147,6 +150,10 @@ type
       至多一次）：loop 据此重读左树只读面（当前会话元数据此刻才落盘）。
       与 TuiLatchTurnStart 同源，不另设闩。 }
     function ConsumeTurnEnded: Boolean;
+    { P2-11 jobs 完成下降沿（收割>0 那拍为真，读走即清 → 一轮至多一次）：
+      loop 据此经 SetCopyHint 回显完成行（与断点/jobs-list 同一条反馈
+      通路，零新通道）。 }
+    function ConsumeJobsDone: Boolean;
     property LastStreamText: string read FLastText;
     property LastStreamThink: string read FLastThink;
     property LastPhase: TStreamPhase read FLastPhase;
@@ -608,6 +615,7 @@ begin
   FWasRunning := False;
   FTurnStartedAt := 0;
   FTurnEnded := False;
+  FJobsDone := False;
   FLastText := '';
   FLastThink := '';
   FLastPhase := spNone;
@@ -617,6 +625,13 @@ function TLoopStatePump.ConsumeTurnEnded: Boolean;
 begin
   Result := FTurnEnded;
   FTurnEnded := False;
+end;
+
+{ P2-11 jobs 完成下降沿实现（见上注）。 }
+function TLoopStatePump.ConsumeJobsDone: Boolean;
+begin
+  Result := FJobsDone;
+  FJobsDone := False;
 end;
 
 { P2-6 jobs 宿主节拍泵缝实现（见上注）。 }
@@ -734,10 +749,14 @@ begin
   ASession.UpdateTodo(code888.tui.session.derive.TuiTodoFromSnapshot(Snap));
   ASession.UpdatePlan(code888.tui.session.derive.TuiPlanFromSnapshot(Snap));
   { P2-6 jobs 宿主节拍泵（与快照同 tick 同分支，见 PumpHead 同位注记；
-    先取值再判，短路写法会吞空表那一次驱动）。 }
+    先取值再判，短路写法会吞空表那一次驱动）+ P2-11 完成下降沿
+    （收割>0 即置 FJobsDone，loop 消费后回显完成行）。 }
   LJobs := LoopJobsTick(ASnapPort);
   if LJobs > 0 then
+  begin
     Result := True;
+    FJobsDone := True;
+  end;
   ASession.RequestStatusRefresh;
 end;
 
@@ -901,10 +920,14 @@ begin
   ASession.UpdatePlan(code888.tui.session.derive.TuiPlanFromSnapshot(Snap));
   { P2-6 jobs 宿主节拍泵（与快照同 tick 同分支：无前台 turn 时推进
     心跳 + 终态落轨；每拍恒驱一次（空表即 0 零行为差）；收割>0 即
-    需重渲。先取值再判——短路写法会吞空表那一次驱动）。 }
+    需重渲。先取值再判——短路写法会吞空表那一次驱动）+ P2-11 完成
+    下降沿（收割>0 即置 FJobsDone，loop 消费后回显完成行）。 }
   LJobs := LoopJobsTick(ASnapPort);
   if LJobs > 0 then
+  begin
     Result := True;
+    FJobsDone := True;
+  end;
   ASession.RequestStatusRefresh;
 end;
 

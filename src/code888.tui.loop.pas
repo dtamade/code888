@@ -730,6 +730,7 @@ end;
 procedure TuiAppLoop.OnTick;
 var
   LHome, LRoot: string;
+  LNote: string;
   LNow: Double;
   LNeed: Boolean;
   LCachedW, LCachedH: Integer;
@@ -770,6 +771,17 @@ begin
   if FPump.ConsumeTurnEnded then
   begin
     RefreshSessionTree;
+    LNeed := True;
+  end;
+  { P2-11 jobs 完成回显：收割下降沿（收割>0 那拍）经 SetCopyHint 回显
+    完成行（与断点/jobs-list 同一条反馈通路；行文经窄口 JobsList 现读，
+    空表竞态即 'no background jobs'，不抛）。 }
+  if FPump.ConsumeJobsDone then
+  begin
+    if (FSnap <> nil) and FSnap.JobsList(LNote) then
+      FSession.SetCopyHint('done: ' + LNote)
+    else
+      FSession.SetCopyHint('done: background jobs finished');
     LNeed := True;
   end;
   { t13m 拖选边缘自滚：每拍推进一格（滚完把选区头跟到新露出的行）。

@@ -1951,7 +1951,14 @@ begin
     CheckTrue(Pump.PumpSnapshot(Sess, SnapIf, nil, 11.0,
       Fold, FoldIf, '', ''), 'harvest redraws');
     CheckEqual(2, Port.JobsTickCalls, 'tick driven again');
+    { P2-11 jobs 完成下降沿（收割>0 那拍置位；读走即清；空表不置）。 }
+    CheckTrue(Pump.ConsumeJobsDone, 'harvest sets jobs-done');
+    CheckFalse(Pump.ConsumeJobsDone, 'jobs-done read clears');
     Port.JobsTickResult := 0;
+    ServeJobsSnap('jobs3');
+    CheckTrue(Pump.PumpSnapshot(Sess, SnapIf, nil, 12.0,
+      Fold, FoldIf, '', ''), 'empty redraws');
+    CheckFalse(Pump.ConsumeJobsDone, 'empty tick sets nothing');
   finally
     Snap := Default(TSessionSnapshot);
     SnapIf := nil;
