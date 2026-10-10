@@ -66,7 +66,9 @@ origin=https://github.com/dtamade/nextPas.git
 # 本仓 tools/runtime/server 编译红；隔离 worktree（/tmp/core-pin-aeb6c7f，已清）验证：
 # code888 链接 OK + test_tools 244/test_k8 5/runtime 全家桶（steer 17/team 28/
 # jobs 23/interject 7/compact 16/checkpoint_wire 6/plan 7/retry 10/sched 58/
-# workflow 9/coord 4）+ test_agent 128 全绿后追认；sibling 检出归位待 core 方确认，
-# 在此之前门以 pin worktree 隔离验证为准）。
+# workflow 9/coord 4）+ test_agent 128 全绿后追认；2026-10-10 sibling 检出经作者
+# 授权归位 main（与 origin/main 一致，他人脏 tui.canvas.view WIP 原样保留零冲突），
+# 默认 `make test-tools` 244/5 + `make test-runtime` 全家桶（team 30）全绿复核，
+# 外部噪声清零）。
 rev=aeb6c7f71d1e07a24bac7257aa0a463b9acb1c93
 date=2026-10-08
