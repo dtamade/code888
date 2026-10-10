@@ -59,5 +59,14 @@ origin=https://github.com/dtamade/nextPas.git
 # SortFlat 去 inline（FPC 3.3.1 内联跨单元丢泛型实例化，merge.engine 链接
 # 报 DIFF_$$_SORT$1$ 未定义引用；WsAppendChunk 先例）；core test_git_native
 # 329/0 heaptrc OK + 本仓 test_git 40/0 链接通过；冷树全量链接恢复）。
-rev=6deec8ca137230b4731c46e27e7c7fc019ee9481
+# 2026-10-10 跟到 core main aeb6c7f71d（6deec8ca13 的快进后继：hub pin-blockers
+# db 双补丁 + origin/main 合流；本仓消费的 process/thread/http 面相对 pin 零变动，
+# TimeoutGrace/MemoryLimitBytes/CpuQuotaPct/OomScoreAdj 面齐；动因：sibling 检出被
+# 外部挪到 b108c29 旁线（NOT-IN-MAIN）+ 脏 tui.canvas.view WIP，缺 reland 符号致
+# 本仓 tools/runtime/server 编译红；隔离 worktree（/tmp/core-pin-aeb6c7f，已清）验证：
+# code888 链接 OK + test_tools 244/test_k8 5/runtime 全家桶（steer 17/team 28/
+# jobs 23/interject 7/compact 16/checkpoint_wire 6/plan 7/retry 10/sched 58/
+# workflow 9/coord 4）+ test_agent 128 全绿后追认；sibling 检出归位待 core 方确认，
+# 在此之前门以 pin worktree 隔离验证为准）。
+rev=aeb6c7f71d1e07a24bac7257aa0a463b9acb1c93
 date=2026-10-08
