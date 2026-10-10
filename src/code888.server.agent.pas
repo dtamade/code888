@@ -326,8 +326,9 @@ type
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue; const SessId: string;
       const Ent: TAgentEntryHandle): Boolean;
-    { P3-bpui1 断点管理三方法（set/clear/list；key 服务端 MakeApprovalKey
-      生成；会话域内存真源 FBreakpoints；跟随端同权）。 }
+    { P3-bpui1 断点管理三方法（set/clear/list；key 服务端
+      BreakpointServerKeyOf 单源生成（input 缺席/空即名键）；会话域内存
+      真源 FBreakpoints；跟随端同权）。 }
     function HandleBreakpointSet(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue; const SessId: string;
@@ -2734,8 +2735,16 @@ begin
   if ToolV.IsValid and (ToolV.Kind = jnkString) then
     Tool := ToolV.AsStr.ToString;
   InputV := P.ObjectGet('input');
-  if InputV.IsValid and (InputV.Kind = jnkString) then
+  if InputV.IsValid then
+  begin
+    if InputV.Kind <> jnkString then
+    begin
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+        'input must be string', AResponse, AHasResponse);
+      Exit;
+    end;
     Input := InputV.AsStr.ToString;
+  end;
   Enabled := True;
   EnV := P.ObjectGet('enabled');
   if EnV.IsValid then
@@ -2748,14 +2757,15 @@ begin
     end;
     Enabled := EnV.AsBool;
   end;
-  if (Id = '') or (Tool = '') or (Input = '') then
+  if (Id = '') or (Tool = '') then
   begin
     RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-      'id, tool and input are required', AResponse, AHasResponse);
+      'id and tool are required', AResponse, AHasResponse);
     Exit;
   end;
-  { key 服务端单源生成（客户端禁重序列化，空白/字段序漂移防漏命中）。 }
-  Key := MakeApprovalKey(Tool, Input);
+  { key 服务端单源生成（P2-18：input 缺席/空即 tool-name-only 名键，
+    命中该 tool 全调用；客户端禁重序列化，空白/字段序漂移防漏命中）。 }
+  Key := BreakpointServerKeyOf(Tool, Input);
   if BreakpointBusy(SessId) then
   begin
     AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,

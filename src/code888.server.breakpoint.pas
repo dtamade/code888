@@ -5,8 +5,10 @@
   （门测直驱），TBreakpointTable 加锁包装供 agent/daemon 共用
   （daemon 作用域一例跨连接一致；nil 时各 server 自持私有）。
 
-  key 为服务端 MakeApprovalKey(tool,input) 生成（客户端禁重序列化）；
-  exact-only v1。单会话 64 封顶（超限 shed fail-closed，approval 4096
+  key 由服务端 BreakpointServerKeyOf 单源生成（input 非空即
+  MakeApprovalKey(tool,input) exact，缺席/空即 BreakpointNameKeyOf(tool)
+  名键；客户端禁重序列化）；
+  exact-only v1（名键供给见 P2-18，registry 宽匹配见 P2-17）。单会话 64 封顶（超限 shed fail-closed，approval 4096
   同哲学收紧版）；忙态（turn 在飞）由调用方经 gate HoldMs 只读判定，
   本单元不持 gate（wire data 单源只给码形）。
 
@@ -66,6 +68,10 @@ function BreakpointScopeSnapshotPure(const Scopes: TBreakpointScopeArray;
   与 approval-superseded false 正交）。 }
 function BreakpointBusyData: string;
 function BreakpointShedData: string;
+{ P2-18 名键供给单源（set 侧 key 生成唯一入口：input 非空即 exact
+  MakeApprovalKey(tool,input)，缺席/空即 tool-name-only 名键
+  BreakpointNameKeyOf(tool)；空 tool 即 ''，调用方视为空拒）。 }
+function BreakpointServerKeyOf(const ATool, AInput: string): string;
 
 type
   { P3-bpui2 在飞命中（turn 内断点命中即登记一条，decide 首决消费；
@@ -237,6 +243,13 @@ end;
 function BreakpointShedData: string;
 begin
   Result := '{"code":"' + kBreakpointShedCode + '","retryable":true}';
+end;
+
+function BreakpointServerKeyOf(const ATool, AInput: string): string;
+begin
+  if AInput <> '' then
+    Exit(code888.protocol.types.MakeApprovalKey(ATool, AInput));
+  Result := BreakpointNameKeyOf(ATool);
 end;
 
 function FindHit(const Hits: TBreakpointHitArray;

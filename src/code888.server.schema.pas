@@ -154,12 +154,13 @@ begin
   WriteMethod(B, 'code888/approval/decide',
     [SF('sessionId', 'string', True), SF('key', 'string', True),
      SF('approved', 'boolean', True)], 'ApprovalRace');
-  { P3-bpui1 断点管理三方法（key 服务端 MakeApprovalKey 生成；set/clear
+  { P3-bpui1 断点管理三方法（key 服务端 BreakpointServerKeyOf 单源生成
+    （P2-18：input 缺席即 tool-name-only 名键）；set/clear
     忙态 -32602 breakpoint-busy；单会话 64 封顶 -32002 breakpoint-shed；
     位置钉死：approval 后、permission 前）。 }
   WriteMethod(B, 'code888/breakpoint/set',
     [SF('sessionId', 'string', True), SF('id', 'string', True),
-     SF('tool', 'string', True), SF('input', 'string', True),
+     SF('tool', 'string', True), SF('input', 'string', False),
      SF('enabled', 'boolean', False)], 'Ack');
   WriteMethod(B, 'code888/breakpoint/clear',
     [SF('sessionId', 'string', True), SF('id', 'string', True)], 'Ack');

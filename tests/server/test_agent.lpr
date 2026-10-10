@@ -1064,6 +1064,14 @@ begin
   K17CheckParam(M, 'id', 'string', True);
   K17CheckParam(M, 'approved', 'boolean', True);
   K17CheckResult(M, 'ApprovalRace');
+  { P2-18 名键供给：set input 缺席即名键（False），其余必填不变。 }
+  M := K17FindMethod(Methods, 'code888/breakpoint/set');
+  CheckTrue(M.IsValid, 'breakpoint/set in schema');
+  K17CheckParam(M, 'sessionId', 'string', True);
+  K17CheckParam(M, 'id', 'string', True);
+  K17CheckParam(M, 'tool', 'string', True);
+  K17CheckParam(M, 'input', 'string', False);
+  K17CheckResult(M, 'Ack');
   M := K17FindMethod(Methods, 'code888/permission/rules');
   CheckTrue(M.IsValid, 'permission/rules in schema');
   K17CheckResult(M, 'PermissionRules');
@@ -3819,7 +3827,7 @@ begin
     CheckEqual(-32602, D.Msg.Error.Code, 'unknown code');
     D := RunWith(Srv,
       '{"jsonrpc":"2.0","id":10,"method":"code888/breakpoint/set","params":{"sessionId":"bp-1","id":"b"}}');
-    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'missing tool/input rejected');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'missing tool rejected');
     CheckEqual(-32602, D.Msg.Error.Code, 'missing code');
     D := RunWith(Srv,
       '{"jsonrpc":"2.0","id":11,"method":"code888/breakpoint/set","params":{"sessionId":"bp-1","id":"b","tool":"Exec","input":"{}","enabled":"yes"}}');
@@ -3907,6 +3915,50 @@ begin
   finally
     Gates.Free;
     Tab.Free;
+  end;
+end;
+
+{ P2-18 名键供给（server 单模块）：set 缺 input 即 tool-name-only 名键
+  （key=裸 tool 名，命中该 tool 全调用）；空串 input 同缺席；非串 input
+  即 -32602；exact 路径零变（既有 manage 用例钉死）。 }
+procedure TestBreakpointSetNameKey;
+var
+  Srv: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Root, L: TJsonValue;
+  Home: string;
+begin
+  Home := '/tmp/code888-bpnk-' + IntToStr(GetTickCount64 mod 1000000);
+  Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  try
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"bp-nk","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+    { 缺 input 即名键。 }
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/breakpoint/set","params":{"sessionId":"bp-nk","id":"w1","tool":"Exec"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'name-key set ok');
+    { 空串 input 同缺席（同 Id 覆盖，行数不变）。 }
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/breakpoint/set","params":{"sessionId":"bp-nk","id":"w1","tool":"Exec","input":""}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'empty input same as absent');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/breakpoint/list","params":{"sessionId":"bp-nk"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'list ok');
+    Root := JsonParse(D.Msg.Result).Root;
+    L := Root.ObjectGet('breakpoints');
+    CheckEqual(Int64(1), Int64(L.ArrayLen), 'no dup rows');
+    CheckEqual('Exec', L.ArrayGet(0).ObjectGet('key').AsStr.ToString, 'key is bare tool name');
+    { 非串 input 即 -32602。 }
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":5,"method":"code888/breakpoint/set","params":{"sessionId":"bp-nk","id":"w2","tool":"Exec","input":7}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'non-string input rejected');
+    CheckEqual(-32602, D.Msg.Error.Code, 'non-string code');
+    { 单源：ServerKeyOf 直驱（input 非空 exact，缺席名键）。 }
+    CheckEqual('Exec:{"a":1}', BreakpointServerKeyOf('Exec', '{"a":1}'), 'server key exact');
+    CheckEqual('Exec', BreakpointServerKeyOf('Exec', ''), 'server key name-only');
+  finally
+    Srv.Free;
   end;
 end;
 
@@ -5794,6 +5846,7 @@ begin
   T.Test('P3-bpui2 breakpoint per-hit confirm', @TestBreakpointPerHitConfirm);
   T.Test('P3-bpui2 breakpoint decide while gate held', @TestBreakpointDecideWhileGateHeld);
   T.Test('P3-bpui2 breakpoint timeout expired', @TestBreakpointTimeoutExpired);
+  T.Test('P2-18 breakpoint set name-key supply', @TestBreakpointSetNameKey);
   T.Test('P2-8 jobs list readonly', @TestJobsListReadOnly);
   T.Test('queue fields snapshot (L3 T1)', @TestQueueFieldsSnapshot);
   T.Test('queue fields plus queued cancel (L3 T1+T2)', @TestQueueFieldsAndQueuedCancel);
