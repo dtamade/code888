@@ -398,6 +398,8 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 
 > **花费上报纯面（P2-3a）**：`UsageToBilling`（`TTokenUsage`→`TToolBilling` 腿 verbatim 桥：in/out 原样，cache=读+写饱和加，calls=0，负腿钳 0）+ `BuildCostReport`（billing 回显 + `BillingToMicroCents` 单源金额标量）。对照：借 opencode 每消息 cost 标量 + grok saturating 累加，拒 codex 无上报构造 + grok total 派生重算（Total 腿不动，不造第二真相）+ 服务端计费（只上报显示）。
 
+> **终端会话/游标纯语义（P2-3b，code888 侧）**：`TTerminalCursor`（会话域绝对字节偏移 wire `session:epoch:offset`）+ 编解码/饱和推进 + `TerminalReplayWindow`（低于 RetainedFrom 即过期显式，不静默跳；超上界钳头）+ `TerminalStateAdvance`（终态粘滞，非法迁移 False 状态不动）+ `TerminalSizeValid`（1..1024 双向门）。对照：借 opencode attach→replay→live-tail + codex 每流游标重连，拒应用层 script/tmux 伪造第二套 PTY（spawn/pump/ring 全归 core 受管门面反哺，见 ROADMAP P2-3b-core）。沙箱姿态沿现货 fail-closed；建连超时只用于握手，不做生命周期超时。
+
 对照：
 - codex `ApprovalStore`：跨会话 JSON 持久化，键含命令主名
 - code888：运行时内存，键含工具名 + 完整输入，更保守（未归一化 → 语义安全）

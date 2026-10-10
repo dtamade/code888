@@ -381,6 +381,10 @@
 | TC-CS-004 changeset apply gate（P2-2） | 未批/部分批/空集一律拒绝（具名 pending/empty，文件零触碰）；全批重入应用双文件齐落；dry 全批只验不写 |
 | TC-COST-001 usage to billing bridge（P2-3a） | in/out 腿 verbatim（含 reasoning 不扣）；cache 读写和；calls=0；负腿钳 0 |
 | TC-COST-002 cost report scalar（P2-3a） | billing 回显 + 金额经 `BillingToMicroCents` 单源；零报告零金额 |
+| TC-TERM-001 terminal cursor codec（P2-3b） | wire `session:epoch:offset` 往返；饱和推进；空/无冒号/空会话/负 epoch/非数字偏移一律拒 |
+| TC-TERM-002 terminal replay window（P2-3b） | 下界/中段活；低于 RetainedFrom 过期回下界；超上界钳头不判过期 |
+| TC-TERM-003 terminal state machine（P2-3b） | 三终态粘滞；starting→running/failed；running→终态；非法迁移 False 状态不动 |
+| TC-TERM-004 terminal size gate（P2-3b） | 80×24 过；0/负/超 1024 双向拒；1024 边界过 |
 
 ---
 

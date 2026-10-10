@@ -98,6 +98,51 @@ function ExecLimitDeniedReason(const AWhich: string; AValue: Int64;
   生产仍经 ExecRun 内部构造，行为一致。 }
 function CreateTurnCancelAdapter(const ASrc: ICancellationToken): IAsyncCancellationToken;
 
+{ P2-3b 终端会话/游标纯语义（IDE P3 终端对象形状，IO 等 core 受管 PTY 门面
+  反哺；本层只定可单测的纯契约，spawn/pump/ring 全归门面，应用层不伪造
+  第二套 PTY。游标 = 会话域绝对字节偏移（opencode attach 借 + codex 每流
+  游标借；grok 无持久 PTY 面 N/A）；断线重连 = 同 cursor 重读，重放与
+  存活判定全经下述纯函数，过期显式 `expired` 不静默跳过。
+  沙箱姿态沿用现货：不可布防即创建拒绝（fail-closed，不降级裸 shell）；
+  spawn/握手超时只用于建连，不做终端生命周期超时（长后台任务不杀）。 }
+type
+  TTerminalState = (tsStarting, tsRunning, tsExited, tsKilled, tsFailed);
+  TTerminalCursor = record
+    SessionId: string;
+    Epoch: UInt64;
+    Offset: UInt64; { PTY 原始字节绝对偏移 }
+  end;
+  TTerminalView = record
+    State: TTerminalState;
+    Epoch: UInt64;
+    RetainedFrom: UInt64; { spool 下界（低于此即过期） }
+    NextOffset: UInt64;   { 已落盘字节上界 }
+    Cols: Integer;
+    Rows: Integer;
+    ExitCode: Integer;
+  end;
+const
+  kTermMaxCols = 1024;
+  kTermMaxRows = 1024;
+  kTermMaxReadBytes = 1048576; { 单次重放上限 1MiB }
+{ 尺寸合法：1..1024 双向（非法即 False，调用方拒建）。 }
+function TerminalSizeValid(ACols, ARows: Integer): Boolean;
+{ 游标编解码（wire 形 `session:epoch:offset`；非法即 False 不抛）。 }
+function TerminalCursorEncode(const ACursor: TTerminalCursor): string;
+function TerminalCursorDecode(const S: string; out ACursor: TTerminalCursor): Boolean;
+{ 推进 N 字节（饱和，上限 High(UInt64)；会话/epoch 不变）。 }
+function TerminalCursorAdvance(const ACursor: TTerminalCursor;
+  NBytes: UInt64): TTerminalCursor;
+{ 重放窗判定：After < RetainedFrom 即过期（Start=RetainedFrom）；
+  否则 Start=After, Expired=False；Count 钳 1MiB。 }
+procedure TerminalReplayWindow(RetainedFrom, NextOffset, After: UInt64;
+  out Start: UInt64; out Expired: Boolean);
+{ 状态机：终态（Exited/Killed/Failed）粘滞；Starting→Running→终态；
+  非法迁移即 False 状态不动（调用方落审计）。 }
+function TerminalStateAdvance(var AState: TTerminalState;
+  ANext: TTerminalState): Boolean;
+function TerminalStateIsFinal(AState: TTerminalState): Boolean;
+
 implementation
 
 uses
@@ -378,6 +423,93 @@ end;
 function CreateTurnCancelAdapter(const ASrc: ICancellationToken): IAsyncCancellationToken;
 begin
   Result := TTurnCancelAdapter.Create(ASrc);
+end;
+
+{ P2-3b 纯语义实体（零 IO；饱和/粘滞/显式过期三习语与本单元钳制一致）。 }
+function TerminalSizeValid(ACols, ARows: Integer): Boolean;
+begin
+  Result := (ACols >= 1) and (ACols <= kTermMaxCols) and
+    (ARows >= 1) and (ARows <= kTermMaxRows);
+end;
+
+function TerminalCursorEncode(const ACursor: TTerminalCursor): string;
+begin
+  Result := ACursor.SessionId + ':' + IntToStr(ACursor.Epoch) + ':' +
+    IntToStr(ACursor.Offset);
+end;
+
+function TerminalCursorDecode(const S: string; out ACursor: TTerminalCursor): Boolean;
+var
+  I, J: Integer;
+  Ep, Off: Int64;
+begin
+  Result := False;
+  ACursor := Default(TTerminalCursor);
+  I := Pos(':', S);
+  if I <= 1 then
+    Exit;
+  J := I + 1;
+  while (J <= Length(S)) and (S[J] <> ':') do
+    Inc(J);
+  if J > Length(S) then
+    Exit;
+  if not TryStrToInt64(Copy(S, I + 1, J - I - 1), Ep) or (Ep < 0) then
+    Exit;
+  if not TryStrToInt64(Copy(S, J + 1, MaxInt), Off) or (Off < 0) then
+    Exit;
+  ACursor.SessionId := Copy(S, 1, I - 1);
+  ACursor.Epoch := UInt64(Ep);
+  ACursor.Offset := UInt64(Off);
+  Result := True;
+end;
+
+function TerminalCursorAdvance(const ACursor: TTerminalCursor;
+  NBytes: UInt64): TTerminalCursor;
+begin
+  Result := ACursor;
+  if NBytes > High(UInt64) - Result.Offset then
+    Result.Offset := High(UInt64)
+  else
+    Result.Offset := Result.Offset + NBytes;
+end;
+
+procedure TerminalReplayWindow(RetainedFrom, NextOffset, After: UInt64;
+  out Start: UInt64; out Expired: Boolean);
+begin
+  if After < RetainedFrom then
+  begin
+    Start := RetainedFrom;
+    Expired := True;
+    Exit;
+  end;
+  if After > NextOffset then
+    Start := NextOffset
+  else
+    Start := After;
+  Expired := False;
+end;
+
+function TerminalStateIsFinal(AState: TTerminalState): Boolean;
+begin
+  Result := AState in [tsExited, tsKilled, tsFailed];
+end;
+
+function TerminalStateAdvance(var AState: TTerminalState;
+  ANext: TTerminalState): Boolean;
+begin
+  Result := False;
+  if TerminalStateIsFinal(AState) then
+    Exit; { 终态粘滞 }
+  case AState of
+    tsStarting:
+      if not (ANext in [tsRunning, tsFailed]) then
+        Exit;
+    tsRunning:
+      if not (ANext in [tsExited, tsKilled, tsFailed]) then
+        Exit;
+  end;
+  AState := ANext;
+  Result := True;
 end;
 
 { Exec 执行单点（超时 + 可选取消 + 内存帽 + CPU 配额 + 进程组 + 宽限）：

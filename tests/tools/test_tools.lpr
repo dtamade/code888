@@ -1214,6 +1214,81 @@ begin
   CheckTokens('   ', []);
 end;
 
+{ P2-3b 终端会话/游标纯语义：编解码往返 + 窗判定 + 状态机 + 尺寸门。 }
+procedure TestTerminalCursorCodec;
+var
+  C, D: TTerminalCursor;
+begin
+  C.SessionId := 'tty-7';
+  C.Epoch := 3;
+  C.Offset := 4096;
+  CheckEqual('tty-7:3:4096', TerminalCursorEncode(C), 'wire shape');
+  CheckTrue(TerminalCursorDecode('tty-7:3:4096', D), 'decodes');
+  CheckEqual('tty-7', D.SessionId, 'session kept');
+  CheckEqual(Int64(3), Int64(D.Epoch), 'epoch kept');
+  CheckEqual(Int64(4096), Int64(D.Offset), 'offset kept');
+  D := TerminalCursorAdvance(C, 100);
+  CheckEqual(Int64(4196), Int64(D.Offset), 'advances');
+  CheckEqual('tty-7', D.SessionId, 'advance keeps session');
+  D := TerminalCursorAdvance(C, High(UInt64));
+  CheckEqual(Int64(High(UInt64)), Int64(D.Offset), 'advance saturates');
+  CheckFalse(TerminalCursorDecode('', D), 'empty refused');
+  CheckFalse(TerminalCursorDecode('no-colons', D), 'bare refused');
+  CheckFalse(TerminalCursorDecode(':3:4', D), 'empty session refused');
+  CheckFalse(TerminalCursorDecode('s:-1:4', D), 'negative epoch refused');
+  CheckFalse(TerminalCursorDecode('s:3:x', D), 'non-numeric offset refused');
+end;
+
+procedure TestTerminalReplayWindow;
+var
+  Start: UInt64;
+  Expired: Boolean;
+begin
+  TerminalReplayWindow(100, 500, 100, Start, Expired);
+  CheckFalse(Expired, 'lower bound live');
+  CheckEqual(Int64(100), Int64(Start), 'starts at cursor');
+  TerminalReplayWindow(100, 500, 300, Start, Expired);
+  CheckFalse(Expired, 'mid live');
+  CheckEqual(Int64(300), Int64(Start), 'starts mid');
+  TerminalReplayWindow(100, 500, 99, Start, Expired);
+  CheckTrue(Expired, 'below retained expires');
+  CheckEqual(Int64(100), Int64(Start), 'expired restarts at retained');
+  TerminalReplayWindow(100, 500, 900, Start, Expired);
+  CheckFalse(Expired, 'beyond head not expired');
+  CheckEqual(Int64(500), Int64(Start), 'clamped to head');
+end;
+
+procedure TestTerminalStateMachine;
+var
+  S: TTerminalState;
+begin
+  CheckTrue(TerminalStateIsFinal(tsExited), 'exited final');
+  CheckTrue(TerminalStateIsFinal(tsKilled), 'killed final');
+  CheckTrue(TerminalStateIsFinal(tsFailed), 'failed final');
+  CheckFalse(TerminalStateIsFinal(tsStarting), 'starting live');
+  CheckFalse(TerminalStateIsFinal(tsRunning), 'running live');
+  S := tsStarting;
+  CheckTrue(TerminalStateAdvance(S, tsRunning), 'start runs');
+  CheckFalse(TerminalStateAdvance(S, tsStarting), 'no step back');
+  CheckTrue(S = tsRunning, 'state holds on refusal');
+  CheckTrue(TerminalStateAdvance(S, tsExited), 'run exits');
+  CheckFalse(TerminalStateAdvance(S, tsRunning), 'final sticky');
+  S := tsStarting;
+  CheckTrue(TerminalStateAdvance(S, tsFailed), 'start may fail');
+  CheckFalse(TerminalStateAdvance(S, tsKilled), 'failed sticky');
+end;
+
+procedure TestTerminalSizeValid;
+begin
+  CheckTrue(TerminalSizeValid(80, 24), 'classic passes');
+  CheckFalse(TerminalSizeValid(0, 24), 'zero cols refused');
+  CheckFalse(TerminalSizeValid(80, 0), 'zero rows refused');
+  CheckFalse(TerminalSizeValid(-1, 24), 'negative refused');
+  CheckFalse(TerminalSizeValid(4096, 24), 'oversize cols refused');
+  CheckFalse(TerminalSizeValid(80, 4096), 'oversize rows refused');
+  CheckTrue(TerminalSizeValid(1024, 1024), 'max edge passes');
+end;
+
 { ── S7: 工具进度流式测试 ──────────────────────────────────────────────────── }
 
 var
@@ -6519,6 +6594,10 @@ begin
   T.Test('exec non-zero exit surfaces code', @TestExecRunFail);
   T.Test('exec unclosed quote rejected', @TestExecUnclosedQuote);
   T.Test('exec tokenize quote edges (B121)', @TestTokenizeQuoteEdges);
+  T.Test('P2-3b terminal cursor codec', @TestTerminalCursorCodec);
+  T.Test('P2-3b terminal replay window', @TestTerminalReplayWindow);
+  T.Test('P2-3b terminal state machine', @TestTerminalStateMachine);
+  T.Test('P2-3b terminal size gate', @TestTerminalSizeValid);
 
   { 输出截断 S4 }
   T.Test('truncate short text', @TestTruncateShortText);
