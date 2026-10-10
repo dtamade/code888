@@ -156,6 +156,10 @@ type
     function ListRecent: TSessionMetaArray;
     { P3-bptui：断点列表行文（管理表现状只读；忙态可读；ANote 即行文）。 }
     function BreakpointList(out ANote: string): Boolean;
+    { P3-panel row5：断点 cap 回执（本地窄口恒 True；daemon 面
+      IdeCapsSupported().Breakpoint 另见 server CONTRACT §9.5；
+      灰显判据取反，见 view.panel；末位追加，既有 GUID 不动）。 }
+    function BreakpointCapped(out ACapped: Boolean): Boolean;
   end;
 
   { t09 折叠窄口：折叠 Id 取回/写回；失败静默不崩。 }
@@ -217,6 +221,8 @@ type
     function BreakpointClear(const AId: string;
       out ANote: string): Boolean;
     function BreakpointList(out ANote: string): Boolean;
+    { P3-panel row5：cap 回执（ISnapshotPort 同签名；组合口径一致）。 }
+    function BreakpointCapped(out ACapped: Boolean): Boolean;
     function TakeFoldIds: TuiFoldIdArray;
     procedure SaveUiFoldState(const AIds: array of string);
     function RepoDiscover(const AStartPath: string): string;

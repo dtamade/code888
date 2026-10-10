@@ -592,6 +592,12 @@ end;
 
 { ── TLoopStatePump ── }
 
+{ P3-panel row5：断点面板泵缝（只读；ASnapPort=nil 即空行文；
+  False 即空表不断旧行；cap 经快照窄口 BreakpointCapped（本地桥恒
+  False=不灰；daemon 面 IdeCaps 另见 server CONTRACT §9.5）。 }
+function LoopBpListNote(ASnapPort: ISnapshotPort): string; forward;
+function LoopBpCapped(ASnapPort: ISnapshotPort): Boolean; forward;
+
 constructor TLoopStatePump.Create;
 begin
   inherited Create;
@@ -607,6 +613,30 @@ function TLoopStatePump.ConsumeTurnEnded: Boolean;
 begin
   Result := FTurnEnded;
   FTurnEnded := False;
+end;
+
+{ P3-panel row5 缝实现（见上注）。 }
+function LoopBpListNote(ASnapPort: ISnapshotPort): string;
+var
+  LNote: string;
+begin
+  Result := 'no breakpoints';
+  if ASnapPort = nil then
+    Exit;
+  if ASnapPort.BreakpointList(LNote) then
+    Result := LNote;
+end;
+
+function LoopBpCapped(ASnapPort: ISnapshotPort): Boolean;
+var
+  LCapped: Boolean;
+begin
+  { 窄口 fail-closed：nil/False 即不灰（恒显面板）；True 即 cap=False 灰显。 }
+  Result := False;
+  if ASnapPort = nil then
+    Exit;
+  if ASnapPort.BreakpointCapped(LCapped) then
+    Result := LCapped;
 end;
 
 function TLoopStatePump.PumpStream(ASession: TuiSession;
@@ -681,6 +711,10 @@ begin
   St.TurnStartedAt := FTurnStartedAt;
   ASession.UpdateStatus(St);
   ASession.UpdateSide(code888.tui.session.derive.TuiSideFromSnapshot(Snap));
+  ASession.UpdateBreakpoints(
+    code888.tui.session.derive.TuiBreakpointPanelRowsFromNote(
+      LoopBpListNote(ASnapPort), CODE888_TUI_BREAKPOINT_CAND_CAP),
+    LoopBpCapped(ASnapPort));
   ASession.UpdateTodo(code888.tui.session.derive.TuiTodoFromSnapshot(Snap));
   ASession.UpdatePlan(code888.tui.session.derive.TuiPlanFromSnapshot(Snap));
   ASession.RequestStatusRefresh;
@@ -837,6 +871,10 @@ begin
   St.TurnStartedAt := FTurnStartedAt;
   ASession.UpdateStatus(St);
   ASession.UpdateSide(code888.tui.session.derive.TuiSideFromSnapshot(Snap));
+  ASession.UpdateBreakpoints(
+    code888.tui.session.derive.TuiBreakpointPanelRowsFromNote(
+      LoopBpListNote(ASnapPort), CODE888_TUI_BREAKPOINT_CAND_CAP),
+    LoopBpCapped(ASnapPort));
   ASession.UpdateTodo(code888.tui.session.derive.TuiTodoFromSnapshot(Snap));
   ASession.UpdatePlan(code888.tui.session.derive.TuiPlanFromSnapshot(Snap));
   ASession.RequestStatusRefresh;

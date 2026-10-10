@@ -1377,6 +1377,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 候选派生：`TuiBreakpointCands`（根消息起至下一 mrUser 区间内 pkToolUse，Name 非空，input 原文直通，cap 64）；会话 `FMsgs` 快照同代留存（快跳亦换装）；模态动作与 `/breakpoint set` 双入口同源注入。
 - 门测：`test_session` `breakpoint confirm render/picker flow`（吞 a/渲染/选择器 E2E/载荷直通/slash list-clear）+ `test_loop` `breakpoint effects via ports`（真 loop 落 Fake 窄口三效果+失败回执）+ `test_slash` 17 命令（含 `/breakpoint` sgRun）+ runtime `test_jobs` breakpoint 叶（27 项）。
 
+## 43. P3-panel row5 断点面板（2026-10-10 落地；§42 后追加，只增不改旧节）
+
+> 范围：右栏只读面板（Tools 与 Subagents 之间侧栈槽；行=Id+启停位；空表标题+`no breakpoints` 占位；cap=False 全块 Dim 灰显行文不变；无 Always/Resume）。复用管理面（桥本地表 + `SetBreakpoints` 推送）；面板回填经快照泵缝（与 Side 同 tick 同分支）。
+
+- 落点与数据源：`UpdateBreakpoints`（只写 `Side.Breakpoints/Capped`，与 `UpdateSide` 同分支同 tick 正交不覆盖）+ 行文解析 `TuiBreakpointPanelRowsFromNote`（纯；`ListNote` 反向解析：空/`no breakpoints` 即空；`id on|off` 逗点段，坏段跳过，cap 封顶 64）+ 泵缝 `LoopBpListNote/LoopBpCapped`（fail-closed：nil/False 即不灰；cap 经快照窄口 `BreakpointCapped`，本地桥恒 False，daemon IdeCaps 另见 server CONTRACT §9.5）。
+- 层规：窄口末位追加（`ISnapshotPort.BreakpointCapped` + `IRuntimePort` 组合口径一致；既有 GUID 不动）；泵双入口（`PumpSnapshot` + `PumpHead` 同缝，协议=0/会话=1/runtime=3/tui=4 单向，tui→tui 经 allowlist）。
+- 门测：`test_session` 纯面（空/双行/灰显行文不变 + 行文解析往返/坏段/封顶）+ `test_loop` `breakpoint panel pump`（真泵落 Fake 真源：空→0 行；set→1 行回填；clear→摘除；cap 预置→灰显开关；teardown 单所有权 `Fake:=nil`，禁 `Free` 后悬垂）。
 ---
 
 本文件作为 tui 层稳定契约。

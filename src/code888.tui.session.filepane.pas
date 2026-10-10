@@ -118,6 +118,7 @@ type
       AChangesFailed: Boolean;
       ABudgetPct: Integer; const AModel, ASessionId: string;
       const ATools: array of string; const ASubs: array of TSubagentInfo;
+      const ABpRows: array of TBreakpointPanelRow; ABpCapped: Boolean;
       ANowSec: Double);
   private
     FTheme: TSessionTheme;
@@ -754,6 +755,7 @@ procedure TFilePaneCtl.Render(ABuf: TBuffer; const ALayout: TSessionLayout;
   AChangesFailed: Boolean;
   ABudgetPct: Integer; const AModel, ASessionId: string;
   const ATools: array of string; const ASubs: array of TSubagentInfo;
+  const ABpRows: array of TBreakpointPanelRow; ABpCapped: Boolean;
   ANowSec: Double);
 var
   LHead: string;
@@ -837,7 +839,8 @@ begin
   else
     LRow := SessionViewSideContextPage(ABuf, ALayout.Side.X,
       ALayout.Side.Y + 1, ALayout.Side.Bottom, ALayout.Side.Width,
-      ABudgetPct, AModel, ASessionId, ATools, ASubs, FTheme, ANowSec);
+      ABudgetPct, AModel, ASessionId, ATools, ASubs,
+      ABpRows, ABpCapped, FTheme, ANowSec);
   end;
   if LRow < ALayout.Side.Bottom then
     ABuf.SetString(ALayout.Side.X, ALayout.Side.Bottom - 1,

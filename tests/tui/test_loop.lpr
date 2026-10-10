@@ -1531,6 +1531,8 @@ type
     function ListRecent: TSessionMetaArray;
     { P3-bptui：快照窄口断点列表桩（默认空表行文；门测可预置）。 }
     function BreakpointList(out ANote: string): Boolean;
+    { P3-panel row5：cap 桩（默认 False）。 }
+    function BreakpointCapped(out ACapped: Boolean): Boolean;
     function _AddRef: LongInt; cdecl;
     function _Release: LongInt; cdecl;
   end;
@@ -1672,6 +1674,17 @@ begin
   Result := True;
 end;
 
+function TTestSnapPort.BreakpointCapped(out ACapped: Boolean): Boolean;
+begin
+  ACapped := False;
+  Result := True;
+end;
+
+{ P3-panel row5 门测：泵缝经真 PumpSnapshot 落会话面板镜像（Fake 真源：
+  set→行回填；clear→摘除；capped 预置→灰显开关；与 Side 同 tick 同分支；
+  Fake.PreloadedSnap 逐轮重注（PollSnapshot 单次消费）。 }
+procedure TestLoopBreakpointPanelPump; forward;
+
 function MakeLoopSession: TuiSession;
 begin
   Result := TuiSession.Create(TuiThemeBuild(ttGrokNight));
@@ -1740,6 +1753,76 @@ begin
     WorkIf := nil;
     TreeIf := nil;
     Fake := nil;
+  end;
+end;
+
+{ P3-panel row5 门测：泵缝经真 PumpSnapshot 落会话面板镜像（Fake 真源：
+  set→行回填；clear→摘除；capped 预置→灰显开关；与 Side 同 tick 同分支；
+  Fake.PreloadedSnap 逐轮重注（PollSnapshot 单次消费）。 }
+procedure TestLoopBreakpointPanelPump;
+var
+  Pump: TLoopStatePump;
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  SnapIf: ISnapshotPort;
+  Snap: TSessionSnapshot;
+  LNote: string;
+
+  procedure ServePanelSnap;
+  begin
+    Snap := Default(TSessionSnapshot);
+    Snap.Id := 'panel1';
+    Snap.State := 'idle';
+    Snap.Root := '/ws/panel';
+    System.SetLength(Snap.Messages, 1);
+    Snap.Messages[0].Id := 'm1';
+    Snap.Messages[0].Role := mrUser;
+    System.SetLength(Snap.Messages[0].Parts, 1);
+    Snap.Messages[0].Parts[0].Kind := pkText;
+    Snap.Messages[0].Parts[0].Text := 'hello panel';
+    Fake.PreloadedSnap := Snap;
+    Fake.ServePreloaded := True;
+    Snap := Default(TSessionSnapshot);
+  end;
+begin
+  Pump := TLoopStatePump.Create;
+  Sess := MakeLoopSession;
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap narrow QI');
+  try
+    ServePanelSnap;
+    CheckTrue(Pump.PumpSnapshot(Sess, SnapIf, nil, 10.0, nil, nil, '', ''),
+      'pump redraws');
+    CheckEqual(0, System.Length(Sess.State.Side.Breakpoints), 'empty panel');
+    CheckTrue(not Sess.State.Side.BreakpointCapped, 'uncapped by default');
+    CheckTrue(Fake.BreakpointList(LNote), 'fake lists');
+    CheckEqual('no breakpoints', LNote, 'fake empty note');
+    CheckTrue(Fake.BreakpointSet('bash', '{"cmd":"ls"}', LNote), 'fake sets');
+    ServePanelSnap;
+    CheckTrue(Pump.PumpSnapshot(Sess, SnapIf, nil, 11.0, nil, nil, '', ''),
+      'pump redraws after set');
+    CheckEqual(1, System.Length(Sess.State.Side.Breakpoints), 'one row filled');
+    CheckEqual('bash', Sess.State.Side.Breakpoints[0].Id, 'row id');
+    CheckTrue(Sess.State.Side.Breakpoints[0].Enabled, 'row enabled');
+    CheckTrue(Fake.BreakpointList(LNote), 'fake lists after set');
+    CheckTrue(LNote <> 'no breakpoints', 'note carries row');
+    CheckTrue(Fake.BreakpointClear('bash', LNote), 'fake clears');
+    ServePanelSnap;
+    CheckTrue(Pump.PumpSnapshot(Sess, SnapIf, nil, 12.0, nil, nil, '', ''),
+      'pump redraws after clear');
+    CheckEqual(0, System.Length(Sess.State.Side.Breakpoints), 'row removed');
+    Fake.FakeBpCapped := True;
+    ServePanelSnap;
+    CheckTrue(Pump.PumpSnapshot(Sess, SnapIf, nil, 13.0, nil, nil, '', ''),
+      'pump redraws capped');
+    CheckTrue(Sess.State.Side.BreakpointCapped, 'capped surfaces');
+    Fake.FakeBpCapped := False;
+  finally
+    Snap := Default(TSessionSnapshot);
+    SnapIf := nil;
+    Fake := nil;
+    Sess.Free;
+    Pump.Free;
   end;
 end;
 
@@ -3210,6 +3293,7 @@ begin
   T.Test('narrow ports wiring (G12)', @TestLoopNarrowPortsWiring);
   T.Test('breakpoint effects via ports (P3-bptui)', @TestLoopBreakpointEffects);
   T.Test('breakpoint prefix parity (P3-bptui)', @TestLoopBreakpointPrefixParity);
+  T.Test('breakpoint panel pump (P3-panel)', @TestLoopBreakpointPanelPump);
   T.Test('notify title seq (G23)', @TestLoopNotifyTitleSeq);
   T.Test('notify bel gated (G23)', @TestLoopNotifyBelGated);
   T.Test('d2 uds route pure', @TestD2UdsRoute);

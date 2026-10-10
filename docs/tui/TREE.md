@@ -129,6 +129,7 @@ end;
   - **分叉**（FH-D2-①）：动作栏「fork」→ fork picker（候选=当前树用户消息 id 倒序最新在前，↑↓ 不回绕、Enter 经 `ForkRunAtSel` 执行；成功 `efResumeSession` 跳新会话，失败 `efStatusNote` 载 `ForkLastError` 留 picker；空候选诚实 'no targets'，Enter 静默 no-op；Esc 回动作栏选中落 fork）。恒可见（会话级动作）。
   - **跨会话对比**（FH-D2-①）：动作栏「xdiff」→ 跨 picker（候选=门面 `ListSessionsRecent` 近 12 会话剔除自身与隐藏，↑↓ 不回绕、Enter 一次计算进 result）→ result（统计行 + `=`/`-`/`+` 行 + 无差异空态 'no differences'，与 S44 result 同形；数据源为 `RebuildCrossDiff` 文本面镜像）；result Enter 关模态回动作栏（选中落 xdiff），Esc 两段（result→picker→动作栏）。恒可见（会话级动作）。
   - **断点**（P3-bptui）：动作栏「breakpoint@4」→ 调用选择器（候选=快照派生 `TuiBreakpointCands`——根消息起至下一 mrUser 区间内 tool_use，input 原文直通；↑↓ 不回绕、Enter 装配 `efBreakpointSet` 载荷 `tool#10input` 关 picker 回动作栏；空候选诚实 'no targets'，Enter 静默 no-op；Esc 回动作栏选中落 breakpoint）。恒显（调用级动作，与 fold 内容组相邻）。
+  - **断点面板**（P3-panel row5）：右栏只读（Tools 与 Subagents 之间侧栈槽；行=Id+启停位，`BreakpointListNote` 同形；空表标题+`no breakpoints` 占位；cap=False 全块 Dim 灰显行文不变；与 Side 同 tick 同分支，`UpdateBreakpoints` 回填）。
   - 动作栏尾部连续隐藏：无失败 → 藏「diff」；单根 → 再藏「locate ✗」
     （count 值域 10/9/8；无失败双根时 locate@8 显示但为 no-op，对比入口仅 count=10
     可达——已知产品限制）。全序：copy0/export1/search2/fold3/breakpoint4/close5/fork6/xdiff7/locate8/diff9。

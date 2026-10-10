@@ -633,6 +633,10 @@ type
     { 外部注入只读元信息（右栏数据源；dispatch 无关的展示数据） }
     procedure UpdateStatus(const AInfo: TTuiStatusInfo);
     procedure UpdateSide(const AExt: TTuiSideExt);
+    { P3-panel row5：断点面板回填（泵缝经 derive 行文解析注入；
+      与 UpdateSide 同一快照分支同 tick；只写 Side.Breakpoints/Capped）。 }
+    procedure UpdateBreakpoints(const ARows: TBreakpointPanelRowArray;
+      ACapped: Boolean);
     procedure UpdateTodo(const ATodo: TTodoItemArray); { S27 待办投影注入 }
     procedure UpdatePlan(const APlan: string);          { 刀 22: plan 投影注入 }
     { K65/K66 流式渐进：turn 进行中的部分 assistant 思考/文本（双双 ''=清）。
@@ -1622,6 +1626,15 @@ end;
 procedure TuiSession.UpdateSide(const AExt: TTuiSideExt);
 begin
   FState.Side := AExt;
+end;
+
+{ P3-panel row5：断点面板回填实现（只写 Side.Breakpoints/Capped；
+  与 UpdateSide 同一快照分支同 tick，不同字段正交不覆盖）。 }
+procedure TuiSession.UpdateBreakpoints(const ARows: TBreakpointPanelRowArray;
+  ACapped: Boolean);
+begin
+  FState.Side.Breakpoints := ARows;
+  FState.Side.BreakpointCapped := ACapped;
 end;
 
 { S27：待办投影注入（镜像权威；与 UpdateStatus 分离避免全量覆盖冲突） }
@@ -2857,7 +2870,8 @@ begin
     LTodo := FState.Todo;
     FFilePaneCtl.Render(ABuf, ALayout, LTodo, FChangeSummary, FChangesFailed,
       FState.Status.BudgetPct, FState.Side.Model, FState.Status.SessionId,
-      FState.Side.RecentTools, FState.Side.Subagents, FClock.NowSec);
+      FState.Side.RecentTools, FState.Side.Subagents,
+      FState.Side.Breakpoints, FState.Side.BreakpointCapped, FClock.NowSec);
     Exit;
   end;
   FFrameCtl.Side(ABuf, ALayout, FrameParams);

@@ -80,11 +80,25 @@ type
   用量）、timer≈turn-timer（新增；codex StatusIndicatorWidget elapsed 同源）。
   默认 = 刀 40 前既有全套（零回归）。 }
 
+  { 断点面板行（P3-panel row5：会话作用域只读展示；Id + 启停位；
+    空表 'no breakpoints'，否则 'id on|off' 逗点拼接；
+    行文单源 runtime.breakpoint.BreakpointListNote，cap=False 灰显走
+    Dim 样式门（渲染侧判据，见 view.panel）；键明细不出面板行（v1 最小）。 }
+  TBreakpointPanelRow = record
+    Id: string;
+    Enabled: Boolean;
+  end;
+  TBreakpointPanelRowArray = array of TBreakpointPanelRow;
+
   { 右栏面板数据（LAYOUT §4.3：Model/RecentTools/Subagents 派生；只读元信息） }
   TTuiSideExt = record
     Model: string;
     RecentTools: array of string;
     Subagents: TSubagentInfoArray;
+    { P3-panel row5：断点面板只读镜像（桥 BreakpointList 行文解析回填；
+      空=nil；cap=False 灰显开关随行，见 ABreakpointCapped）。 }
+    Breakpoints: TBreakpointPanelRowArray;
+    BreakpointCapped: Boolean;
   end;
 
   { 分组子状态：按职责聚合，降低 TTuiState 顶层字段簇数量 }

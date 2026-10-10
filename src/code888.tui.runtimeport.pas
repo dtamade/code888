@@ -194,6 +194,9 @@ type
     function BreakpointClear(const AId: string;
       out ANote: string): Boolean;
     function BreakpointList(out ANote: string): Boolean;
+    { P3-panel row5：cap 回执（本地窄口恒 False=不灰；
+      daemon IdeCaps 另见 server CONTRACT §9.5；不抛）。 }
+    function BreakpointCapped(out ACapped: Boolean): Boolean;
     { t14a 只读仓储面（IWorkspaceRead；复用 core git 只读，不触 workspace 写路径；不抛） }
     function RepoDiscover(const AStartPath: string): string;
     function DiffQuery(const AWorkRoot, ARef: string;
@@ -1796,6 +1799,14 @@ function TRuntimeBridge.BreakpointList(out ANote: string): Boolean;
 begin
   { 只读放行（忙态可查；server HandleBreakpointList 同形）。 }
   ANote := code888.runtime.breakpoint.BreakpointListNote(FBp);
+  Result := True;
+end;
+
+function TRuntimeBridge.BreakpointCapped(out ACapped: Boolean): Boolean;
+begin
+  { 本地窄口恒不灰（桥直连本地 runtime；daemon cap 回执面另见
+    server CONTRACT §9.5，TUI 本地泵不直取引擎面）。 }
+  ACapped := False;
   Result := True;
 end;
 

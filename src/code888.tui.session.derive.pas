@@ -25,6 +25,11 @@ function TuiSideFromSnapshot(const ASnap: TSessionSnapshot): TTuiSideExt;
 function TuiSubagentsFromSnapshot(const ASnap: TSessionSnapshot): TSubagentInfoArray;
 function TuiTodoFromSnapshot(const ASnap: TSessionSnapshot): TTodoItemArray;
 function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
+{ P3-panel row5：断点行文解析（纯；桥 BreakpointList ANote 反向解析：
+  'no breakpoints' 即空；否则 'id on|off' 逗点段；坏段跳过不抛；
+  ACap 封顶（≤0 即 64），面板有界）。 }
+function TuiBreakpointPanelRowsFromNote(const ANote: string;
+  ACap: Integer): TBreakpointPanelRowArray;
 { P3-bptui 断点调用候选（纯；const 零拷贝只读）：ARootId 所在消息
   起至下一 mrUser（不含）区间内的 pkToolUse（Name 非空；input 原文直通，
   不重序列化）；时序收集至 ACap（≤0 即 64）；根缺席/空区间即空数组。 }
@@ -37,6 +42,7 @@ uses
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
+  nextpas.core.text.conv,
   code888.version;
 
 const
@@ -434,6 +440,56 @@ begin
       Result[LN].Input := string(AMsgs[LM].Parts[LP].ToolUse.Input);
       Inc(LN);
     end;
+end;
+
+{ P3-panel row5：行文解析实现（'no breakpoints'/空即空；'id on|off'
+  逗点段逐一切分：段 trim 后按末空格切 id/state；state 非 on/off 即
+  坏段跳过；id 空跳过；ACap 封顶保面板有界）。 }
+function TuiBreakpointPanelRowsFromNote(const ANote: string;
+  ACap: Integer): TBreakpointPanelRowArray;
+var
+  LRest, LSeg: string;
+  LP, LS, LN: Integer;
+  LId, LState: string;
+begin
+  Result := nil;
+  if ACap <= 0 then
+    ACap := 64;
+  LRest := Trim(ANote);
+  if (LRest = '') or (LRest = 'no breakpoints') then
+    Exit;
+  LN := 0;
+  while LRest <> '' do
+  begin
+    LP := System.Pos(',', LRest);
+    if LP > 0 then
+    begin
+      LSeg := Trim(System.Copy(LRest, 1, LP - 1));
+      LRest := Trim(System.Copy(LRest, LP + 1, System.Length(LRest)));
+    end
+    else
+    begin
+      LSeg := Trim(LRest);
+      LRest := '';
+    end;
+    if LSeg = '' then
+      Continue;
+    LS := LastDelimiter(' ', LSeg);
+    if LS <= 1 then
+      Continue;
+    LId := Trim(System.Copy(LSeg, 1, LS - 1));
+    LState := Trim(System.Copy(LSeg, LS + 1, System.Length(LSeg)));
+    if LId = '' then
+      Continue;
+    if (LState <> 'on') and (LState <> 'off') then
+      Continue;
+    if LN >= ACap then
+      Exit;
+    System.SetLength(Result, LN + 1);
+    Result[LN].Id := LId;
+    Result[LN].Enabled := LState = 'on';
+    Inc(LN);
+  end;
 end;
 
 end.

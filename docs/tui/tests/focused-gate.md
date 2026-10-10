@@ -373,6 +373,12 @@
 |------|------|
 | `/breakpoint [list\|clear]` + 模态 `breakpoint@4` + 命中确认 | slash 17 命令（sgRun）；picker 候选快照派生、载荷 `tool#10input` 直通；桥本地表+推送 runtime；确认仅放行一次/阻断本次（无 Always 四层禁）；门测 `test_session breakpoint confirm render/picker flow` + `test_loop breakpoint effects via ports` |
 
+**TC-D27-015**：断点面板（P3-panel row5）
+
+| 输入 | 预期 |
+|------|------|
+| 右栏面板 + cap 预置 | Tools/Subagents 间侧栈槽；行=Id+启停位（ListNote 同形）；空表标题+`no breakpoints`；cap=False 全块 Dim 行文不变；门测 `test_session` 纯面（渲染+解析）+ `test_loop breakpoint panel pump`（真泵落 Fake：set 回填/clear 摘除/cap 灰显） |
+
 ---
 
 ## 测试矩阵

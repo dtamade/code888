@@ -69,6 +69,7 @@ uses
   code888.tui.review,
   code888.tui.filepane,
   code888.tui.session.view.panel,
+  code888.tui.loop.services,
   nextpas.core.tui.widget.file_tree,
   tuitest.fakeport,
   tuitest.pngheader,
@@ -9478,6 +9479,7 @@ var
   EmptyBools: array of Boolean;
   EmptyTools: array of string;
   EmptySubs: TSubagentInfoArray;
+  EmptyBpRows: TBreakpointPanelRowArray;
   NoCollapse: array of string;
   FtState: TFileTreeState;
 begin
@@ -9521,10 +9523,71 @@ begin
   CheckTrue(R = 2, 'two todo rows');
   CheckTrue(Pos('●', RowAsString(B, 0)) > 0, 'running dot');
   CheckTrue(Pos('✓', RowAsString(B, 1)) > 0, 'done check');
-  R := SessionViewSideContextPage(B, 0, 0, 20, 40, 50, 'm', 's', EmptyTools, EmptySubs, Th, 0);
+  R := SessionViewSideContextPage(B, 0, 0, 20, 40, 50, 'm', 's', EmptyTools, EmptySubs, EmptyBpRows, False, Th, 0);
   CheckTrue(R >= 0, 'context page renders legacy panels');
   B.Free;
 end;
+
+{ P3-panel row5 门测：断点面板纯渲染（行文/占位/灰显三件经真 view.panel 面；
+  不重实现行文逻辑；capped 全块 Dim 灰显但行文不变）。 }
+procedure TestBreakpointPanelRender;
+var
+  B: TBuffer;
+  Th: TTuiTheme;
+  Rows, EmptyBpRows: TBreakpointPanelRowArray;
+  R: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 20), TCell(CELL_EMPTY));
+  { 空表：标题 + 'no breakpoints' 占位 }
+  R := SessionViewSideBreakpointsRender(B, 0, 0, 20, 40, EmptyBpRows, False, Th);
+  CheckTrue(R = 2, 'empty panel title+placeholder');
+  CheckTrue(Pos('Breakpoints', RowAsString(B, 0)) > 0, 'panel title renders');
+  CheckTrue(Pos('no breakpoints', RowAsString(B, 1)) > 0, 'empty placeholder');
+  { 两行：'bash on' + 'read off'（行文与 ListNote 同形） }
+  SetLength(Rows, 2);
+  Rows[0].Id := 'bash'; Rows[0].Enabled := True;
+  Rows[1].Id := 'read'; Rows[1].Enabled := False;
+  R := SessionViewSideBreakpointsRender(B, 0, 0, 20, 40, Rows, False, Th);
+  CheckTrue(R = 3, 'two rows panel title+2');
+  CheckTrue(Pos('bash on', RowAsString(B, 1)) > 0, 'enabled row on');
+  CheckTrue(Pos('read off', RowAsString(B, 2)) > 0, 'disabled row off');
+  { 灰显：行文不变（cap=False 全块 Dim，字同形） }
+  R := SessionViewSideBreakpointsRender(B, 0, 0, 20, 40, Rows, True, Th);
+  CheckTrue(R = 3, 'capped panel same rows');
+  CheckTrue(Pos('bash on', RowAsString(B, 1)) > 0, 'capped keeps text');
+  CheckTrue(Pos('read off', RowAsString(B, 2)) > 0, 'capped keeps text');
+  B.Free;
+end;
+
+{ P3-panel row5 门测：行文解析纯面（桥 ANote 反向解析；'no breakpoints'
+  即空；坏段跳过；cap 封顶；与 BreakpointListNote 往返一致）。 }
+procedure TestBreakpointPanelRowsParse;
+var
+  Rows: TBreakpointPanelRowArray;
+begin
+  Rows := TuiBreakpointPanelRowsFromNote('no breakpoints', 64);
+  CheckEqual(0, System.Length(Rows), 'empty note parses empty');
+  Rows := TuiBreakpointPanelRowsFromNote('', 64);
+  CheckEqual(0, System.Length(Rows), 'blank note parses empty');
+  Rows := TuiBreakpointPanelRowsFromNote('bash on, read off', 64);
+  CheckEqual(2, System.Length(Rows), 'two segs parse');
+  CheckEqual('bash', Rows[0].Id, 'first id');
+  CheckTrue(Rows[0].Enabled, 'first enabled');
+  CheckEqual('read', Rows[1].Id, 'second id');
+  CheckTrue(not Rows[1].Enabled, 'second disabled');
+  Rows := TuiBreakpointPanelRowsFromNote('bash on, bogus, read maybe', 64);
+  CheckEqual(1, System.Length(Rows), 'bad segs skipped');
+  CheckEqual('bash', Rows[0].Id, 'good seg kept');
+  Rows := TuiBreakpointPanelRowsFromNote('bash on, read off', 1);
+  CheckEqual(1, System.Length(Rows), 'cap truncates');
+end;
+
+{ P3-panel row5 门测：泵缝经真 loop 落 Fake 窄口（set→面板行回填；
+  clear→行摘除；capped 预置→灰显开关；与 Side 同 tick 同分支）。
+  Fake 即快照窄口真源（PreloadedSnap 供 PumpSnapshot；Bp 表供面板行文）。 }
+{ P3-panel pump 缝见 test_loop（同 Fake 真源；test_session 只覆纯面，避免跨单元泵重复）。 }
+
 
 { FM-A tab-cycle dispatch：taFilePaneNext/Prev 经 ApplyMsg 真路循环切页 }
 procedure TestFilePaneTabCycle;
@@ -10126,6 +10189,8 @@ begin
   T.Test('confirm deny submit normalize (B82)', @TestConfirmDenySubmitNormalize);
   T.Test('breakpoint confirm render (P3-bptui)', @TestBreakpointConfirmRender);
   T.Test('breakpoint picker flow (P3-bptui)', @TestBreakpointPickerFlow);
+  T.Test('breakpoint panel render (P3-panel)', @TestBreakpointPanelRender);
+  T.Test('breakpoint panel rows parse (P3-panel)', @TestBreakpointPanelRowsParse);
   T.Test('effect count integrity (B3a)', @TestEffectCountIntegrity);
   T.Test('todo subview nav (B4)', @TestTodoSubviewNav);
   T.Test('review diff via bridge (t15)', @TestReviewDiffViaBridge);

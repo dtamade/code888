@@ -84,6 +84,21 @@ function SessionViewSideSubagentsRender(ABuf: TBuffer; LX, LRow, ABottom, AWidth
   const ASubs: array of TSubagentInfo; const ATheme: TTuiTheme;
   ANowSec: Double): Integer;
 
+{ P3-panel row5：断点面板行文纯函数（'id on|off' + 按宽截断；
+  与 runtime.breakpoint.BreakpointListNote 同形逐行版：空表调用方
+  以 'no breakpoints' 占位行，行数语义见 Render；cap 灰显走样式门，
+  行文不变（灰的是样式不是字）。 }
+function SessionViewBreakpointRowText(const AId: string; AEnabled: Boolean;
+  AWidth: Integer): string;
+
+{ P3-panel row5：断点面板整块（标题 ' Breakpoints ' + 行/占位；
+  高度不够整块隐藏（与 Tools 面板同门）；ABreakpointCapped=True 即
+  全块 Dim 灰显（cap=False），行文不变；空表恒显标题 + 'no breakpoints'
+  占位（与 Tools 空态 '▸ —' 同形，面板恒显）。 }
+function SessionViewSideBreakpointsRender(ABuf: TBuffer; LX, LRow, ABottom,
+  AWidth: Integer; const ARows: array of TBreakpointPanelRow;
+  ABreakpointCapped: Boolean; const ATheme: TTuiTheme): Integer;
+
 { FM-A 右栏页签头纯面（默认 tabFiles；活动 Text BOLD + 非活动 Dim；
   计数进头：变更 N / 待办 d/t；Context 页沿用既有标题语义）。
   右栏只读展示，不承载对话语义，不改变消息流（RIGHT-TABS §1）。 }
@@ -91,10 +106,11 @@ function SessionViewSideTabHeader(ATab: TSideTab; AFileN, AChangeN,
   ATodoDone, ATodoTotal, AWidth: Integer): string;
 
 { FM-A 右栏 Context 页（既有四面板原样承载：Budget → Context → Tools →
-  Subagents；与旧内联四段逐分支一致；默认 tab 之外的保底面）。 }
+  Breakpoints → Subagents；与旧内联四段逐分支一致；默认 tab 之外的保底面）。 }
 function SessionViewSideContextPage(ABuf: TBuffer; LX, LY, ABottom, AWidth: Integer;
   ABudgetPct: Integer; const AModel, ASessionId: string;
   const ATools: array of string; const ASubs: array of TSubagentInfo;
+  const ABpRows: array of TBreakpointPanelRow; ABpCapped: Boolean;
   const ATheme: TTuiTheme; ANowSec: Double): Integer;
 
 { FM-A 右栏文件页（只读文件树行经 core IFileTree.RenderStateful：
@@ -338,6 +354,7 @@ end;
 function SessionViewSideContextPage(ABuf: TBuffer; LX, LY, ABottom, AWidth: Integer;
   ABudgetPct: Integer; const AModel, ASessionId: string;
   const ATools: array of string; const ASubs: array of TSubagentInfo;
+  const ABpRows: array of TBreakpointPanelRow; ABpCapped: Boolean;
   const ATheme: TTuiTheme; ANowSec: Double): Integer;
 var
   LRow: Integer;
@@ -352,8 +369,69 @@ begin
     AModel, ASessionId, ATheme);
   LRow := SessionViewSideToolsRender(ABuf, LX, LRow, ABottom, AWidth,
     ATools, ATheme);
+  { P3-panel row5：Tools 与 Subagents 之间（面板栈位固定；高度不够整块
+    隐藏由 BreakpointsRender 内部门控，与 Tools 同门）。 }
+  LRow := SessionViewSideBreakpointsRender(ABuf, LX, LRow, ABottom, AWidth,
+    ABpRows, ABpCapped, ATheme);
   Result := SessionViewSideSubagentsRender(ABuf, LX, LRow, ABottom, AWidth,
     ASubs, ATheme, ANowSec);
+end;
+
+{ P3-panel row5：断点面板实现（行文/占位/灰显三件；判据见接口注）。 }
+function SessionViewBreakpointRowText(const AId: string; AEnabled: Boolean;
+  AWidth: Integer): string;
+var
+  LState: string;
+begin
+  if AEnabled then
+    LState := 'on'
+  else
+    LState := 'off';
+  Result := AId + ' ' + LState;
+  if System.Length(Result) > AWidth then
+    Result := System.Copy(Result, 1, AWidth);
+end;
+
+function SessionViewSideBreakpointsRender(ABuf: TBuffer; LX, LRow, ABottom,
+  AWidth: Integer; const ARows: array of TBreakpointPanelRow;
+  ABreakpointCapped: Boolean; const ATheme: TTuiTheme): Integer;
+var
+  LI: Integer;
+  LStyle: TStyle;
+begin
+  Result := LRow;
+  if not SessionViewSidePanelFits(Result, ABottom) then
+    Exit;
+  if ABreakpointCapped then
+    LStyle := ThemeStyleDim(ATheme)
+  else
+    LStyle := ThemeStyleFocus(ATheme);
+  ABuf.SetString(LX, Result,
+    SessionViewPanelTitleText(' Breakpoints ', AWidth), LStyle);
+  Inc(Result);
+  if System.Length(ARows) = 0 then
+  begin
+    if Result < ABottom then
+      ABuf.SetString(LX, Result,
+        SessionViewSideLineText('', 'no breakpoints', AWidth),
+        ThemeStyleDim(ATheme));
+    Inc(Result);
+    Exit;
+  end;
+  for LI := 0 to System.Length(ARows) - 1 do
+  begin
+    if Result >= ABottom then
+      Break;
+    if ABreakpointCapped then
+      ABuf.SetString(LX, Result,
+        SessionViewBreakpointRowText(ARows[LI].Id, ARows[LI].Enabled, AWidth),
+        ThemeStyleDim(ATheme))
+    else
+      ABuf.SetString(LX, Result,
+        SessionViewBreakpointRowText(ARows[LI].Id, ARows[LI].Enabled, AWidth),
+        ThemeStyleText(ATheme));
+    Inc(Result);
+  end;
 end;
 
 function SessionViewSideFilesPage(ABuf: TBuffer; LX, LY, ABottom, AWidth: Integer;

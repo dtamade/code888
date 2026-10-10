@@ -56,6 +56,8 @@ type
     FakeBpSetOk: Boolean;
     FakeBpClearOk: Boolean;
     FakeBpNote: string;
+    { P3-panel row5：cap 预置（默认 False；True 即灰显腿）。 }
+    FakeBpCapped: Boolean;
     constructor Create;
     procedure RunRequest(const AText: string);
     procedure CancelRun;
@@ -82,6 +84,8 @@ type
     function BreakpointClear(const AId: string;
       out ANote: string): Boolean;
     function BreakpointList(out ANote: string): Boolean;
+    { P3-panel row5：cap 回执桩（FakeBpCapped 预置，默认 False=不灰）。 }
+    function BreakpointCapped(out ACapped: Boolean): Boolean;
     function TakeFoldIds: TuiFoldIdArray;
     procedure SaveUiFoldState(const AIds: array of string);
     function TakeTreeFoldKeys: TuiFoldIdArray;
@@ -281,10 +285,18 @@ begin
     P := System.Pos(#10, BpTable[I] + #10);
     if I > 0 then
       ANote := ANote + ', ';
-    ANote := ANote + System.Copy(BpTable[I], 1, P - 1);
+    { 行文与 runtime.breakpoint.BreakpointListNote 同形（'id on|off'；
+      桩表无启停位，新建恒 on，见 P3-panel 面板解析口径）。 }
+    ANote := ANote + System.Copy(BpTable[I], 1, P - 1) + ' on';
   end;
   if ANote = '' then
     ANote := 'no breakpoints';
+  Result := True;
+end;
+
+function TFakeRuntimePort.BreakpointCapped(out ACapped: Boolean): Boolean;
+begin
+  ACapped := FakeBpCapped;
   Result := True;
 end;
 

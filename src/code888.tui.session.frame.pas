@@ -202,9 +202,9 @@ begin
     Exit;
   LX := ALayout.Side.X;
   LY := ALayout.Side.Y;
-  { Budget/Context/Tools/Subagents 四面板整块单源见 session.view
-    （BudgetRender/ContextRender/ToolsRender/SubagentsRender 纯编排；
-    与旧内联四段逐字节一致）。 }
+  { Budget/Context/Tools/Breakpoints/Subagents 五面板整块单源见 session.view
+    （BudgetRender/ContextRender/ToolsRender/BreakpointsRender/SubagentsRender
+    纯编排；与旧内联四段逐字节一致，断点段插 Tools 与 Subagents 之间）。 }
   SessionViewSideBudgetRender(ABuf, LX, LY, ALayout.Side.Width,
     ALayout.Side.Height, AParams.PState^.Status.BudgetPct, AParams.FTheme);
   LRow := SessionViewSideBudgetNextRow(LY, ALayout.Side.Height);
@@ -214,6 +214,10 @@ begin
   LRow := SessionViewSideToolsRender(ABuf, LX, LRow,
     ALayout.Side.Bottom, ALayout.Side.Width, AParams.PState^.Side.RecentTools,
     AParams.FTheme);
+  LRow := SessionViewSideBreakpointsRender(ABuf, LX, LRow,
+    ALayout.Side.Bottom, ALayout.Side.Width,
+    AParams.PState^.Side.Breakpoints,
+    AParams.PState^.Side.BreakpointCapped, AParams.FTheme);
   SessionViewSideSubagentsRender(ABuf, LX, LRow,
     ALayout.Side.Bottom, ALayout.Side.Width, AParams.PState^.Side.Subagents,
     AParams.FTheme, AParams.FClock.NowSec);
