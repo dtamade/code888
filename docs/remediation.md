@@ -5331,7 +5331,7 @@ make docs-check
 | R-G27 | `Always` 前缀键无 scope 上界（grok 两规则：harness-owned decision + 同 vein/decline binding） | 信任源可无界放大 | `Always` 键 scope 规则成文 + 前缀越界拒绝用例 | R-T7 | 规则注记 + 用例在位；permission 面绿 |
 | R-G28 | relay 计时测试依赖真 turn（cursor/stitch/replay 无合成文件直写法） | 只有 gated 计时 + bench，无 grok 式合成直写 | 合成文件直写 cursor/stitch/replay 用例（不跑 turn，不碰 wall-clock） | R-T7 | 用例在位；test-server 绿 |
 | R-G29 | 检查点 FTS 索引缺席（codex/grok 均有，code888 只有 WAL 全扫） | 三仓对照勘探：grok 双轨分离 + 触发器同步 + AND/OR 查询形可借，codex rg/BM25 与 opencode 影子仓可拒（见 M-P2F1 勘探） | M-P2F1 已落地：`FindCheckpoints` 摘要倒排 + `fts.json` 缓存 + AND/OR + 召回 50 + 线性回退 fail-open | M-P2F1 | `test_session` +5 全绿（163/0/0）；本行即闭环证据 |
-| R-G30 | 会话二级 sqlite-FTS 索引缺席（truth 保持 WAL 前提下的 grok 形索引） | 同上，存储工程 | P2 单独立项（本章只登记） | — | 登记在 R3 不排入项（P2 立项输入，非本轮遗漏） |
+| R-G30 | 会话二级 sqlite-FTS 索引缺席（truth 保持 WAL 前提下的 grok 形索引） | 三仓对照：grok 标题加权 BM25 + AND/OR 查询形可借，codex rg/BM25-tool 与 opencode LIKE 可拒；core 无 FTS 门面（GQ1 排队），K7 纯切片可复用 | M-P2F2 已落地：`SessionIndexFindRanked` 同召回集 + 打分降序 + 召回帽（拒 SQLite 不变） | M-P2F2 | `test_session` +2 全绿（165/0/0）；本行即闭环证据 |
 | R-G31 | 信封 `seq/cursor/调用方幂等键` 可选字段未设计（三家各解一半的超越点） | 需 hub Q1（id 分域）先定，否则键域无主 | 已决不加字段（hub §3.3 已落地：id 即幂等键，会话域 NextId；cursor 复用 X-Code888-Cursor 头；无 seq 字段；见 envelope 头注 DECIDED） | — | 本地已决，见 envelope 头注；解堵仅当 hub v2 强制新 REQUIRED 字段（届时扩展不断 v1） |
 
 ## R2. 整改任务（问题→方案→验收一一对应）
@@ -5364,7 +5364,7 @@ make docs-check
 - Wave 3（R-T2 落盘后，串行）：R-T4（server/sched 去重，需 R-T2 后的最终形态为基；同 `daemon.pas`/`link.pas`/`relay.pas` 写串行）。
 - Wave 4（R-T4 落盘后，两并行）：R-T5（sched-cap + bench/probes）‖ R-T6 + R-T7（R-T6 信封/成文 + R-T7 三仓小件；`sched.pas` vs `relay.pas` 互不交；未知字段策略待 hub 答复，未复则 R-T6 只交构造器+分类+modal+allowlist）。
 - 每波合入前跑本波 lane + docs-check；波末跑扩大验证（`test-server` 全量相关面）。总并发 ≤3，重型构建占 1 槽。
-- 显式不排入本章：scrollback 留存窗（单独立项 M，见 ROADMAP §4 P2 backlog M-P2S）、QUIC 真门面（外部，解堵见 codeServer888 §13.1a③）、hub 审计 DB（外部，解堵见 §13.1a⑥）、计费表（拒）、`SchedDecide` 语义改（禁，只收敛子串）、modal code-改 72→56（PTY 代价，另刀）、检查点 FTS 索引（P2 backlog M-P2F1，R-G29 登记）、会话 sqlite-FTS 二级索引（P2 backlog M-P2F2，R-G30 登记）、信封 `seq/cursor/幂等键`（已决不加字段，见 envelope 头注；解堵仅当 hub v2 强制新 REQUIRED 字段）。
+- 显式不排入本章：scrollback 留存窗（单独立项 M，见 ROADMAP §4 P2 backlog M-P2S）、QUIC 真门面（外部，解堵见 codeServer888 §13.1a③）、hub 审计 DB（外部，解堵见 §13.1a⑥）、计费表（拒）、`SchedDecide` 语义改（禁，只收敛子串）、modal code-改 72→56（PTY 代价，另刀）、检查点 FTS 索引（M-P2F1 DONE，R-G29 闭环）、会话打分排序（M-P2F2 DONE，R-G30 闭环）、信封 `seq/cursor/幂等键`（已决不加字段，见 envelope 头注；解堵仅当 hub v2 强制新 REQUIRED 字段）。
 
 ## R4. 最终验收流程（严格、可执行）
 

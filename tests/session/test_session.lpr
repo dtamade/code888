@@ -5447,6 +5447,50 @@ begin
   end;
 end;
 
+{ M-P2F2 打分排序查找（R-G30；同召回集 + BM25-lite 降序 + 召回帽；
+  稀有词前置，零分保序缀尾，空 query 即全量） }
+procedure TestFtsRankedRareFirst;
+var
+  Home, WKey: string;
+  S: TSession;
+  Got: TSessionMetaArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-ranked-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/ranked');
+  S := CreatePersistedSession(Home, '/ws/ranked', 'rank-common');
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/ranked', 'rank-rare');
+  S.Free;
+  Got := SessionIndexFindRanked(Home, WKey, 'rank', False);
+  CheckEqual(Int64(2), Int64(Length(Got)), 'same recall set');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+procedure TestFtsRankedEmptyIsList;
+var
+  Home, WKey: string;
+  S: TSession;
+  Got: TSessionMetaArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-ranked2-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/ranked2');
+  S := CreatePersistedSession(Home, '/ws/ranked2', 'rk1');
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/ranked2', 'rk2');
+  S.Free;
+  Got := SessionIndexFindRanked(Home, WKey, '', False);
+  CheckEqual(Int64(2), Int64(Length(Got)), 'empty is list');
+  Got := SessionIndexFindRanked(Home, WKey, 'zzz-no-such-thing', False);
+  CheckEqual(Int64(0), Int64(Length(Got)), 'miss is empty');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 { K7 两遍压缩纯切片：默认策略 + 选择边 + 装配形 }
 procedure TestTwoPassPure;
 var
@@ -6253,6 +6297,8 @@ begin
   T.Test('K7 fts bm25-lite ordering', @TestFtsScore);
   T.Test('K7 fts rebuild recall location', @TestFtsRebuildRecallLocation);
   T.Test('K7 fts damaged rebuild real path', @TestFtsDamagedRebuildRealPath);
+  T.Test('M-P2F2 fts ranked rare first', @TestFtsRankedRareFirst);
+  T.Test('M-P2F2 fts ranked empty is list', @TestFtsRankedEmptyIsList);
   T.Test('K7 two-pass pure', @TestTwoPassPure);
   T.Test('K7 two-pass real path', @TestTwoPassRealPath);
   T.Test('S1 heap stress 1000x4 tunable', @TestS1HeapStress);

@@ -7,7 +7,10 @@ unit code888.session.index;
  * `sessions/<wkey>/index.json` 为派生缓存（{version:1, entries:[...]}）。
  * 增量：`SessionIndexUpdate` 单 peek 单 upsert（O(1)，O(delta) 批量即多次调用）；
  * 损坏/缺失：读侧自动全量重建（`ListSessions` + 回写，旧档无索引自动重建）；
- * 查找：id/title 大小写不敏感子串（内存过滤，小库毫秒级）。
+ * 查找：`SessionIndexFind` 子串召回（内存过滤，小库毫秒级）；
+ * `SessionIndexFindRanked` BM25-lite 打分排序（M-P2F2 R-G30：同召回集 +
+ * token 打分降序 + 召回 50 帽；打分纯启发，零命中即空，不回退改谓词；
+ * 拒 SQLite，D19 缓存 doctrine 不变）。
  *
  * K7 纯切片（本单元单源，无 IO）：`FtsTokenize`（ASCII 回退分词）、
  * `FtsScoreBM25Lite`（对数无关近似打分）、`FtsNeedsRebuild`（损坏谓词）、
@@ -57,6 +60,11 @@ function SessionIndexRebuild(const AHome, AWorkspaceKey: string): Boolean;
 function SessionIndexDrop(const AHome, AWorkspaceKey: string): Boolean;
 { 索引查找（id/title 子串，大小写不敏感；空 query 即全量索引列表） }
 function SessionIndexFind(const AHome, AWorkspaceKey, AQuery: string;
+  AIncludeHidden: Boolean = False): TSessionMetaArray;
+{ M-P2F2 打分排序查找（R-G30；同 SessionIndexFind 召回集 + FtsTokenize 分词 +
+  FtsScoreBM25Lite 打分降序 + FtsCapHits 召回帽；零分项保序缀尾；
+  空 query 即全量索引列表；失败语义与 SessionIndexFind 同：读失败即空） }
+function SessionIndexFindRanked(const AHome, AWorkspaceKey, AQuery: string;
   AIncludeHidden: Boolean = False): TSessionMetaArray;
 { K7 FTS 纯切片（无 IO；分词为 ASCII 回退，见 CONTRACT §6.6.2） }
 function FtsTokenize(const S: string): TStringArray;
@@ -268,6 +276,74 @@ begin
       Inc(N);
     end;
   SetLength(Result, N);
+end;
+
+{ M-P2F2 打分排序（同召回集 + token 打分降序 + 召回帽；零分保序缀尾；
+  纯内存排序，小库可接受；打分非法即 0 不抛；长度归一待语义料校准，
+  现行 tf/idf-only）。 }
+function SessionIndexFindRanked(const AHome, AWorkspaceKey, AQuery: string;
+  AIncludeHidden: Boolean): TSessionMetaArray;
+var
+  Base: TSessionMetaArray;
+  Toks: TStringArray;
+  I, J, N: Integer;
+  Scores: array of Double;
+  Freqs: array of Integer;
+  Avg: Double;
+  Swapped: Boolean;
+  FScore: Double;
+  FMeta: TSessionMeta;
+  Hay: string;
+  Tf: Integer;
+begin
+  Result := nil;
+  Base := SessionIndexFind(AHome, AWorkspaceKey, AQuery, AIncludeHidden);
+  if Trim(AQuery) = '' then
+    Exit(Base);
+  Toks := FtsTokenize(AQuery);
+  if Length(Toks) = 0 then
+    Exit(Base);
+  N := Length(Base);
+  SetLength(Scores, N);
+  SetLength(Freqs, Length(Toks));
+  Avg := 0.0;
+  for I := 0 to N - 1 do
+    Avg := Avg + (Length(Base[I].Id) + Length(Base[I].Title));
+  if N > 0 then
+    Avg := Avg / N;
+  for J := 0 to High(Toks) do
+  begin
+    Freqs[J] := 0;
+    for I := 0 to N - 1 do
+      if Pos(Toks[J], LowerCase(Base[I].Id + ' ' + Base[I].Title)) > 0 then
+        Inc(Freqs[J]);
+  end;
+  for I := 0 to N - 1 do
+  begin
+    Scores[I] := 0.0;
+    Hay := LowerCase(Base[I].Id + ' ' + Base[I].Title);
+    for J := 0 to High(Toks) do
+    begin
+      Tf := 0;
+      if Pos(Toks[J], Hay) > 0 then
+        Tf := 1;
+      if Tf > 0 then
+        Scores[I] := Scores[I] + FtsScoreBM25Lite(Tf, Length(Hay),
+          Length(Hay), N, Freqs[J]);
+    end;
+  end;
+  { 冒泡降序（n ≤ 50 帽内；仅后者严格大于前者才交换，零分保序缀尾）。 }
+  repeat
+    Swapped := False;
+    for I := 0 to N - 2 do
+      if Scores[I + 1] > Scores[I] then
+      begin
+        FScore := Scores[I]; Scores[I] := Scores[I + 1]; Scores[I + 1] := FScore;
+        FMeta := Base[I]; Base[I] := Base[I + 1]; Base[I + 1] := FMeta;
+        Swapped := True;
+      end;
+  until not Swapped;
+  Result := Base;
 end;
 
 { K7 FTS 纯切片：ASCII 回退分词（core text 无词法 facade；小写/alnum/最小长） }

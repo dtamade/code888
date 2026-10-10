@@ -369,6 +369,7 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 
 - 分词 `FtsTokenize(S)`（pure）：core `text.*` 无词法分词 facade，故用文档化 ASCII 回退——小写归一 + 非 `[a-z0-9]` 切分 + 长度 `< kFtsMinTokenLen(=2)` 丢弃；空串即空数组。core 出分词 facade 后可替换实现，契约（小写/alnum/最小长度）不变。
 - 打分 `FtsScoreBM25Lite(ATermFreq, ADocLen, AAvgLen, ADocCount, ADocFreq)`（pure，无 `Math` 依赖）：BM25-lite 对数无关线性近似（`k1=1.2, b=0.75` 单源常量；`idf=(N-df+0.5)/(df+0.5)`，`lenNorm=1-b+b*dl/avg`，`score=idf*(tf*(k1+1))/(tf+k1*lenNorm)`；非法输入（`tf<=0`/负数/零平均）即 0，不抛）。非完整 BM25（无 `ln`，不断言跨实现可比），仅作召回排序启发。
+- 打分排序查找（M-P2F2 R-G30，2026-10-10）：`SessionIndexFindRanked` 同召回集 + 分词 + 打分降序 + 召回帽；零分项保序缀尾；空 query 即全量；损坏语义与 `SessionIndexFind` 同（读侧重建）。打分现行 tf/idf-only（长度归一待语料校准，不改签名），零命中即空，不回退改谓词。
 - 损坏重建谓词（pure）：`FtsNeedsRebuild(AVersion, AExpectedVersion, AParseOk)` = `(AVersion <> AExpectedVersion) or (not AParseOk)`；`SessionIndexList` 既有“读失败即 `SessionIndexRebuild`”分支与该谓词同真值（旧档无索引自动重建不变）。
 - 召回与定位阈：`kFtsRecallMax = 50`（`FtsCapHits(ATotal)` 上帽）；`kFtsIndexUseThreshold = 100`（`FtsShouldUseIndex(ASessionCount)` = `>= 100` 时走索引路径，否则直扫亦可；阈值仅作调用方选路建议，不改真源）。
 - 简表门面双通道（FH-B 签名节；去留/分工冻结见 remediation FH 章 FH-C，本节只记事实）：

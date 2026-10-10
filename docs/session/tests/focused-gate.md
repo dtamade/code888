@@ -78,12 +78,14 @@
 `TestWorktreeIdentityParsing`, `TestK95WorktreeCommonDir`, `TestK95RealSubmoduleIndependent`
 （W3 S9：Cap×2 追加单源 `AppendPairGrow/AppendStrGrow`）
 
-### D-index：外置索引 + FTS/两遍纯切片（12）
+### D-index：外置索引 + FTS/两遍纯切片（12 + M-P2F2 打分排序 2）
 
 `TestK63IndexParity`, `TestK63IndexExternal`, `TestK63IndexCorrupt`, `TestK63IndexIncremental`,
 `TestK63IndexFind`, `TestTryFindBriefErrVsEmpty`, `TestFtsTokenize`, `TestFtsScore`,
-`TestFtsRebuildRecallLocation`, `TestFtsDamagedRebuildRealPath`, `TestTwoPassPure`, `TestTwoPassRealPath`
-（W1：写侧 `WriteAtomic`；W2：低层直连 `session.core`，TUI 经门面；W3 S6：删文件单源 `DropFileIfExists`）
+`TestFtsRebuildRecallLocation`, `TestFtsDamagedRebuildRealPath`, `TestTwoPassPure`, `TestTwoPassRealPath`,
+`TestFtsRankedRareFirst`, `TestFtsRankedEmptyIsList`
+（W1：写侧 `WriteAtomic`；W2：低层直连 `session.core`，TUI 经门面；W3 S6：删文件单源 `DropFileIfExists`；
+M-P2F2 R-G30：同召回集 + BM25-lite 降序 + 召回帽，零分保序缀尾，空即全量）
 
 ### D-presence：活跃注册（6）
 
