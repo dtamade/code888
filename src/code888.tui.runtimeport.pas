@@ -1721,9 +1721,12 @@ begin
 end;
 
 { P3-bptui：本地断点管理三法（server HandleBreakpoint* 同语义本地版：
-  key 本地 MakeApprovalKey 单源生成；同 Id 覆盖不增行；新 Id 64 封顶
-  shed；忙态写拒（turn 在飞，server BreakpointBusy 同形）；清幂等；
-  列表只读放行。写成功即快照推送 FRuntime（server 快照重装同形）；
+  key 本地组装（P2-20：input 非空即 `tool:input` exact，空即
+  `BreakpointNameKeyOf` 名键，与 server P2-18 `BreakpointServerKeyOf`
+  同形；TUI→server 跨层直引禁，语义由 runtime 叶单源保证）；同 Id
+  覆盖不增行；新 Id 64 封顶 shed；忙态写拒（turn 在飞，
+  server BreakpointBusy 同形）；清幂等；列表只读放行。写成功即快照
+  推送 FRuntime（server 快照重装同形）；
   无 FRuntime（未装配）仍写表成功但不推送——NewBound 后快照带表重装。
   不抛；ANote 即用户可见回执行文）。 }
 function TRuntimeBridge.BreakpointSet(const ATool, AInput: string;
@@ -1733,9 +1736,10 @@ var
 begin
   ANote := '';
   Result := False;
-  if (ATool = '') or (AInput = '') or (FSession = nil) then
+  { P2-20：空 input 即名键（server P2-18 同形）；空 tool 仍用法错。 }
+  if (ATool = '') or (FSession = nil) then
   begin
-    ANote := 'usage: tool and input are required';
+    ANote := 'usage: tool is required';
     Exit;
   end;
   if BridgeIsBusy(Self) then
@@ -1744,12 +1748,14 @@ begin
     Exit;
   end;
   LKey := code888.protocol.MakeApprovalKey(ATool, AInput);
+  if AInput = '' then
+    LKey := code888.runtime.breakpoint.BreakpointNameKeyOf(ATool);
   { 本地 Id：tool 即 Id（picker 候选 tool 唯一面；同 tool 覆盖不增行，
     server 以显式 id 键，TUI 以 tool 键——两表面互不共享）。 }
   LId := ATool;
   if not code888.runtime.breakpoint.BreakpointSet(FBp, LId, LKey, True) then
   begin
-    ANote := 'usage: tool and input are required';
+    ANote := 'usage: tool is required';
     Exit;
   end;
   if Length(FBp.Entries) > 64 then

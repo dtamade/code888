@@ -3354,6 +3354,29 @@ begin
   end;
 end;
 
+{ P2-20 TUI 桥名键同步（真桥直驱）：空 input 即名键（与 server P2-18
+  同形；语义由 runtime 叶 `BreakpointNameKeyOf` 单源保证，跨层直引禁）；
+  exact 路径零变；空 tool 仍用法错。 }
+procedure TestBreakpointBridgeNameKey;
+var
+  Br: TRuntimeBridge;
+  BrNote: string;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bpnamekey');
+  try
+    CheckTrue(Br.BreakpointSet('Exec', '', BrNote), 'name-key set ok');
+    CheckEqual('breakpoint set: Exec', BrNote, 'name-key note');
+    CheckTrue(Br.BreakpointList(BrNote), 'list ok');
+    CheckTrue(Pos('Exec on', BrNote) > 0, 'row present');
+    CheckTrue(Br.BreakpointSet('Exec', '{"a":1}', BrNote), 'exact overwrite ok');
+    CheckTrue(Br.BreakpointList(BrNote), 'list after overwrite ok');
+    CheckFalse(Br.BreakpointSet('', '', BrNote), 'empty tool refused');
+    CheckEqual('usage: tool is required', BrNote, 'usage note synced');
+  finally
+    Br.Free;
+  end;
+end;
+
 { D-UDS-L1 接线：启动决议纯面 + 节流纯面 + 跟随轮询缺席组 + loop 链路注入
   （零 daemon 可测；daemon-backed 见 test_daemon `d uds wired pollfollow`）。 }
 procedure TestDUdsResolveSock;
@@ -3525,6 +3548,7 @@ begin
   T.Test('breakpoint effects via ports (P3-bptui)', @TestLoopBreakpointEffects);
   T.Test('breakpoint prefix parity (P3-bptui)', @TestLoopBreakpointPrefixParity);
   T.Test('breakpoint panel pump (P3-panel)', @TestLoopBreakpointPanelPump);
+  T.Test('breakpoint bridge name-key (P2-20)', @TestBreakpointBridgeNameKey);
   T.Test('jobs tick pump (P2-6)', @TestLoopJobsTickPump);
   T.Test('jobs list effect via ports (P2-10)', @TestLoopJobsListEffect);
   T.Test('jobs note single source (P2-13)', @TestJobsNoteOf);
