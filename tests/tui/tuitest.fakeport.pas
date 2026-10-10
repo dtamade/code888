@@ -58,6 +58,9 @@ type
     FakeBpNote: string;
     { P3-panel row5：cap 预置（默认 False；True 即灰显腿）。 }
     FakeBpCapped: Boolean;
+    { P2-6 jobs 宿主节拍泵桩（调用计数 + 预置收割数；默认 0=空表零行为）。 }
+    JobsTickCalls: Integer;
+    JobsTickResult: Integer;
     constructor Create;
     procedure RunRequest(const AText: string);
     procedure CancelRun;
@@ -86,6 +89,8 @@ type
     function BreakpointList(out ANote: string): Boolean;
     { P3-panel row5：cap 回执桩（FakeBpCapped 预置，默认 False=不灰）。 }
     function BreakpointCapped(out ACapped: Boolean): Boolean;
+    { P2-6 jobs 宿主节拍泵桩（记一笔调用，回预置收割数）。 }
+    function JobsTick: Integer;
     function TakeFoldIds: TuiFoldIdArray;
     procedure SaveUiFoldState(const AIds: array of string);
     function TakeTreeFoldKeys: TuiFoldIdArray;
@@ -298,6 +303,14 @@ function TFakeRuntimePort.BreakpointCapped(out ACapped: Boolean): Boolean;
 begin
   ACapped := FakeBpCapped;
   Result := True;
+end;
+
+function TFakeRuntimePort.JobsTick: Integer;
+begin
+  Inc(JobsTickCalls);
+  Result := JobsTickResult;
+  if Result < 0 then
+    Result := 0;
 end;
 
 function TFakeRuntimePort.TakeFoldIds: TuiFoldIdArray;

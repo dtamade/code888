@@ -1522,6 +1522,9 @@ type
     ConfirmTool: string;
     ConfirmReason: string;
     AnswerCalls: Integer;
+    { P2-6 jobs 泵桩态（调用计数 + 预置收割数）。 }
+    JobsTickCalls: Integer;
+    JobsTickResult: Integer;
     function PollSnapshot(out ASnap: TSessionSnapshot): Boolean;
     function PollStreamTail(out AThink, AText: string): TStreamPhase;
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
@@ -1533,6 +1536,8 @@ type
     function BreakpointList(out ANote: string): Boolean;
     { P3-panel row5：cap 桩（默认 False）。 }
     function BreakpointCapped(out ACapped: Boolean): Boolean;
+    { P2-6 jobs 宿主节拍泵桩（调用计数 + 预置收割数；默认 0）。 }
+    function JobsTick: Integer;
     function _AddRef: LongInt; cdecl;
     function _Release: LongInt; cdecl;
   end;
@@ -1680,10 +1685,20 @@ begin
   Result := True;
 end;
 
+function TTestSnapPort.JobsTick: Integer;
+begin
+  Inc(JobsTickCalls);
+  Result := JobsTickResult;
+  if Result < 0 then
+    Result := 0;
+end;
+
 { P3-panel row5 门测：泵缝经真 PumpSnapshot 落会话面板镜像（Fake 真源：
   set→行回填；clear→摘除；capped 预置→灰显开关；与 Side 同 tick 同分支；
   Fake.PreloadedSnap 逐轮重注（PollSnapshot 单次消费）。 }
 procedure TestLoopBreakpointPanelPump; forward;
+procedure FillLoopSnapWithMsg(out ASnap: TSessionSnapshot;
+  const AId: string); forward;
 
 function MakeLoopSession: TuiSession;
 begin
@@ -1821,6 +1836,61 @@ begin
     Snap := Default(TSessionSnapshot);
     SnapIf := nil;
     Fake := nil;
+    Sess.Free;
+    Pump.Free;
+  end;
+end;
+
+{ P2-6 jobs 宿主节拍泵门测：真 PumpSnapshot 同 tick 直驱窄口
+  （Fake 预置收割数：0 即空表零行为（仍重渲于快照，不因子泵多渲）；
+  1 即收割（泵缝+快照同真）；nil 缝 covered by PumpSnapshot nil-safe
+  既有用例。收割前后各一拍，快照逐轮重注（PollSnapshot 单次消费）。 }
+procedure TestLoopJobsTickPump;
+var
+  Pump: TLoopStatePump;
+  Sess: TuiSession;
+  Port: TTestSnapPort;
+  Fold: TLoopFoldSync;
+  FoldPort: TTestFoldPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  Snap: TSessionSnapshot;
+
+  procedure ServeJobsSnap(const AId: string);
+  begin
+    FillLoopSnapWithMsg(Snap, AId);
+    Snap.State := 'idle';
+    Port.HasSnap := True;
+    Port.Snap := Snap;
+    Snap := Default(TSessionSnapshot);
+  end;
+begin
+  Pump := TLoopStatePump.Create;
+  Sess := MakeLoopSession;
+  Port := TTestSnapPort.Create;
+  Fold := TLoopFoldSync.Create;
+  FoldPort := TTestFoldPort.Create;
+  CheckTrue(Port.GetInterface(ISnapshotPort, SnapIf), 'snap narrow QI');
+  CheckTrue(FoldPort.GetInterface(IFoldPort, FoldIf), 'fold narrow QI');
+  try
+    Port.JobsTickResult := 0;
+    ServeJobsSnap('jobs1');
+    CheckTrue(Pump.PumpSnapshot(Sess, SnapIf, nil, 10.0,
+      Fold, FoldIf, '', ''), 'snapshot redraws');
+    CheckEqual(1, Port.JobsTickCalls, 'tick driven once per pump');
+    Port.JobsTickResult := 1;
+    ServeJobsSnap('jobs2');
+    CheckTrue(Pump.PumpSnapshot(Sess, SnapIf, nil, 11.0,
+      Fold, FoldIf, '', ''), 'harvest redraws');
+    CheckEqual(2, Port.JobsTickCalls, 'tick driven again');
+    Port.JobsTickResult := 0;
+  finally
+    Snap := Default(TSessionSnapshot);
+    SnapIf := nil;
+    FoldIf := nil;
+    FoldPort.Free;
+    Fold.Free;
+    Port.Free;
     Sess.Free;
     Pump.Free;
   end;
@@ -3294,6 +3364,7 @@ begin
   T.Test('breakpoint effects via ports (P3-bptui)', @TestLoopBreakpointEffects);
   T.Test('breakpoint prefix parity (P3-bptui)', @TestLoopBreakpointPrefixParity);
   T.Test('breakpoint panel pump (P3-panel)', @TestLoopBreakpointPanelPump);
+  T.Test('jobs tick pump (P2-6)', @TestLoopJobsTickPump);
   T.Test('notify title seq (G23)', @TestLoopNotifyTitleSeq);
   T.Test('notify bel gated (G23)', @TestLoopNotifyBelGated);
   T.Test('d2 uds route pure', @TestD2UdsRoute);

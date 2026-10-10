@@ -197,6 +197,11 @@ type
     { P3-panel row5：cap 回执（本地窄口恒 False=不灰；
       daemon IdeCaps 另见 server CONTRACT §9.5；不抛）。 }
     function BreakpointCapped(out ACapped: Boolean): Boolean;
+    { P2-6 jobs 宿主节拍泵（TUI OnTick 每拍直驱：无前台 turn 时推进
+      心跳 + 终态落轨一次；返回收割到的终态数；FRuntime=nil 即 0；
+      FSession=nil 即只推心跳不落轨（Tick 侧语义）；收割>0 即同步
+      刷新镜像（下拍 PollSnapshot 即见 job_finished）；不抛）。 }
+    function JobsTick: Integer;
     { t14a 只读仓储面（IWorkspaceRead；复用 core git 只读，不触 workspace 写路径；不抛） }
     function RepoDiscover(const AStartPath: string): string;
     function DiffQuery(const AWorkRoot, ARef: string;
@@ -249,6 +254,7 @@ uses
   nextpas.core.encoding,
   nextpas.core.exception,
   nextpas.core.text.conv,
+  nextpas.core.time,
   code888.tui.img,
   code888.version,
   code888.workspace.git;
@@ -1808,6 +1814,28 @@ begin
     server CONTRACT §9.5，TUI 本地泵不直取引擎面）。 }
   ACapped := False;
   Result := True;
+end;
+
+{ P2-6 jobs 宿主节拍泵实现（见类注）：FRuntime.Jobs.Tick 薄转发；
+  时间戳与 runtime.NowTs 同源（nextpas.core.time 门面）；
+  收割>0 即 SetMirror（镜像刷新与落轨同 tick，下拍即见）；
+  全程不抛（UI tick 永不因后台泵崩）。 }
+function TRuntimeBridge.JobsTick: Integer;
+var
+  LNow: string;
+begin
+  Result := 0;
+  if FRuntime = nil then
+    Exit;
+  try
+    LNow := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
+    Result := FRuntime.Jobs.Tick(FSession, LNow);
+    if Result > 0 then
+      SetMirror;
+  except
+    on E: Exception do
+      Result := 0;
+  end;
 end;
 
 end.

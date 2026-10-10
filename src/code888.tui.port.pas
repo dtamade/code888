@@ -160,6 +160,11 @@ type
       IdeCapsSupported().Breakpoint 另见 server CONTRACT §9.5；
       灰显判据取反，见 view.panel；末位追加，既有 GUID 不动）。 }
     function BreakpointCapped(out ACapped: Boolean): Boolean;
+    { P2-6 jobs 宿主节拍泵（TUI OnTick 每拍直驱：无前台 turn 时推进
+      心跳 + 终态落轨一次；返回收割到的终态数；空表/无会话即 0，
+      不抛。nil 会话只推心跳不落轨语义由 Tick 侧保证，本缝恒传
+      当前绑定会话；fail-closed 逐分支）。 }
+    function JobsTick: Integer;
   end;
 
   { t09 折叠窄口：折叠 Id 取回/写回；失败静默不崩。 }
@@ -223,6 +228,8 @@ type
     function BreakpointList(out ANote: string): Boolean;
     { P3-panel row5：cap 回执（ISnapshotPort 同签名；组合口径一致）。 }
     function BreakpointCapped(out ACapped: Boolean): Boolean;
+    { P2-6 jobs 宿主节拍泵（ISnapshotPort 同签名；组合口径一致）。 }
+    function JobsTick: Integer;
     function TakeFoldIds: TuiFoldIdArray;
     procedure SaveUiFoldState(const AIds: array of string);
     function RepoDiscover(const AStartPath: string): string;

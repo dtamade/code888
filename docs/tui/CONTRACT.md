@@ -1384,6 +1384,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点与数据源：`UpdateBreakpoints`（只写 `Side.Breakpoints/Capped`，与 `UpdateSide` 同分支同 tick 正交不覆盖）+ 行文解析 `TuiBreakpointPanelRowsFromNote`（纯；`ListNote` 反向解析：空/`no breakpoints` 即空；`id on|off` 逗点段，坏段跳过，cap 封顶 64）+ 泵缝 `LoopBpListNote/LoopBpCapped`（fail-closed：nil/False 即不灰；cap 经快照窄口 `BreakpointCapped`，本地桥恒 False，daemon IdeCaps 另见 server CONTRACT §9.5）。
 - 层规：窄口末位追加（`ISnapshotPort.BreakpointCapped` + `IRuntimePort` 组合口径一致；既有 GUID 不动）；泵双入口（`PumpSnapshot` + `PumpHead` 同缝，协议=0/会话=1/runtime=3/tui=4 单向，tui→tui 经 allowlist）。
 - 门测：`test_session` 纯面（空/双行/灰显行文不变 + 行文解析往返/坏段/封顶）+ `test_loop` `breakpoint panel pump`（真泵落 Fake 真源：空→0 行；set→1 行回填；clear→摘除；cap 预置→灰显开关；teardown 单所有权 `Fake:=nil`，禁 `Free` 后悬垂）。
+
+## 44. P2-6 jobs 宿主节拍泵（2026-10-10 落地；§43 后追加，只增不改旧节）
+
+> 范围：TUI OnTick 每拍直驱后台收割（无前台 turn 时推进心跳 + 终态落轨一次；只 TUI 本地 runtime 面，不经 daemon RPC）。复用 P2-4/P2-5 端口双面（`Tick` 收割 + `Snapshot` 只读，见 runtime CONTRACT §3.3）。
+
+- 落点与数据源：`TRuntimeBridge.JobsTick`（`FRuntime=nil` 即 0；`FSession=nil` 即只推心跳不落轨，由 Tick 侧语义保证；时间戳与 `TRuntime.NowTs` 同源 `nextpas.core.time` 门面；收割>0 即 `SetMirror` 同 tick 刷新镜像，下拍 `PollSnapshot` 即见 `job_finished`；全程不抛）+ 泵缝 `LoopJobsTick`（fail-closed：nil 即 0；负值钳零）+ 双入口（`PumpSnapshot` + `PumpHead` 与快照同 tick 同分支；每拍恒驱一次，空表即 0 零行为差；收割>0 即需重渲。先取值再判——短路写法会吞空表那一次驱动）。
+- 三仓对照择优：opencode `BackgroundJob` 窄面（借 started/running/done 状态机，本刀只取收割触发形）+ grok `emit_background_tasks_snapshot`（借“节拍驱动快照”语义，拒其命令队列合并重发——本仓 OnTick 泵缝直驱，无队列无重试无线程）+ codex 端口分组显式化（借窄口末位追加形；`ISnapshotPort.JobsTick` + `IRuntimePort` 组合口径一致，既有 GUID 不动）。
+- 层规：窄口末位追加（既有 GUID 不动）；泵双入口（`PumpSnapshot` + `PumpHead` 同缝，协议=0/会话=1/runtime=3/tui=4 单向，tui→tui 经 allowlist）；桥 `uses` 加 `nextpas.core.time` 一条（registry 已登记 TUI 可用，见 module-registry）。
+- 门测：`test_loop` `jobs tick pump`（真泵落 Fake 窄口：0 即空表恒驱不重渲；1 即收割需重渲；缝直驱窄口一次；teardown 单所有权 `Fake:=nil`，禁 `Free` 后悬垂）。
 ---
 
 本文件作为 tui 层稳定契约。

@@ -597,6 +597,10 @@ end;
   False=不灰；daemon 面 IdeCaps 另见 server CONTRACT §9.5）。 }
 function LoopBpListNote(ASnapPort: ISnapshotPort): string; forward;
 function LoopBpCapped(ASnapPort: ISnapshotPort): Boolean; forward;
+{ P2-6 jobs 宿主节拍泵缝（只读泵形：ASnapPort=nil 即 0；
+  收割>0 即需重渲（镜像已由桥侧同步刷新，下拍 PollSnapshot 即见）；
+  空表/无会话即 0，fail-closed 不抛）。 }
+function LoopJobsTick(ASnapPort: ISnapshotPort): Integer; forward;
 
 constructor TLoopStatePump.Create;
 begin
@@ -613,6 +617,17 @@ function TLoopStatePump.ConsumeTurnEnded: Boolean;
 begin
   Result := FTurnEnded;
   FTurnEnded := False;
+end;
+
+{ P2-6 jobs 宿主节拍泵缝实现（见上注）。 }
+function LoopJobsTick(ASnapPort: ISnapshotPort): Integer;
+begin
+  Result := 0;
+  if ASnapPort = nil then
+    Exit;
+  Result := ASnapPort.JobsTick;
+  if Result < 0 then
+    Result := 0;
 end;
 
 { P3-panel row5 缝实现（见上注）。 }
@@ -675,6 +690,7 @@ var
   St: TTuiStatusInfo;
   WI: TTuiWorkspaceInfo;
   LRun: Boolean;
+  LJobs: Integer;
 begin
   Result := False;
   if (ASession = nil) or (ASnapPort = nil) then
@@ -717,6 +733,11 @@ begin
     LoopBpCapped(ASnapPort));
   ASession.UpdateTodo(code888.tui.session.derive.TuiTodoFromSnapshot(Snap));
   ASession.UpdatePlan(code888.tui.session.derive.TuiPlanFromSnapshot(Snap));
+  { P2-6 jobs 宿主节拍泵（与快照同 tick 同分支，见 PumpHead 同位注记；
+    先取值再判，短路写法会吞空表那一次驱动）。 }
+  LJobs := LoopJobsTick(ASnapPort);
+  if LJobs > 0 then
+    Result := True;
   ASession.RequestStatusRefresh;
 end;
 
@@ -814,6 +835,7 @@ var
   St: TTuiStatusInfo;
   WI: TTuiWorkspaceInfo;
   LRun: Boolean;
+  LJobs: Integer;
 begin
   Result := False;
   if ASession = nil then
@@ -877,6 +899,12 @@ begin
     LoopBpCapped(ASnapPort));
   ASession.UpdateTodo(code888.tui.session.derive.TuiTodoFromSnapshot(Snap));
   ASession.UpdatePlan(code888.tui.session.derive.TuiPlanFromSnapshot(Snap));
+  { P2-6 jobs 宿主节拍泵（与快照同 tick 同分支：无前台 turn 时推进
+    心跳 + 终态落轨；每拍恒驱一次（空表即 0 零行为差）；收割>0 即
+    需重渲。先取值再判——短路写法会吞空表那一次驱动）。 }
+  LJobs := LoopJobsTick(ASnapPort);
+  if LJobs > 0 then
+    Result := True;
   ASession.RequestStatusRefresh;
 end;
 
