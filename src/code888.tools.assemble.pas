@@ -208,6 +208,21 @@ begin
   B.Key('command'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
   B.Key('cmd'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject; B.EndObject; B.EndObject;
   if not AReg.RegisterExecInvoke(TOOL_EXEC, 'Execute a shell command', TOwnedJson(B.ToString), pcExec, seProcess, @code888.tools.exec.ToolExec, ExecCap) then Result := False;
+  B := JsonBuilder(512);
+  B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
+  B.Key('op'); B.BeginObject; B.Key('type'); B.Str('string'); B.Key('description'); B.Str('create|write|read|resize|kill|snapshot'); B.EndObject;
+  B.Key('id'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.Key('path'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.Key('args'); B.BeginObject; B.Key('type'); B.Str('array'); B.EndObject;
+  B.Key('cwd'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.Key('cols'); B.BeginObject; B.Key('type'); B.Str('integer'); B.EndObject;
+  B.Key('rows'); B.BeginObject; B.Key('type'); B.Str('integer'); B.EndObject;
+  B.Key('data'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject;
+  B.Key('after'); B.BeginObject; B.Key('type'); B.Str('integer'); B.EndObject;
+  B.Key('max_bytes'); B.BeginObject; B.Key('type'); B.Str('integer'); B.EndObject;
+  B.EndObject;
+  B.Key('required'); B.BeginArray; B.Str('op'); B.Str('id'); B.EndArray; B.EndObject;
+  if not AReg.RegisterExecInvoke(code888.tools.exec.TOOL_TERMINAL, 'Run an interactive pseudo-terminal session (create/write/read/resize/kill/snapshot; cursor replay; sandboxed create only)', TOwnedJson(B.ToString), pcExec, seProcess, @code888.tools.exec.ToolTerminal, ExecCap) then Result := False;
   B := JsonBuilder(128);
   B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
   B.Key('prompt'); B.BeginObject; B.Key('type'); B.Str('string'); B.EndObject; B.EndObject;
@@ -346,6 +361,7 @@ begin
   if not AReg.RegisterFatBridge(TOOL_GITDIFF, TToolInvoke(@code888.tools.git.ToolGitDiff)) then Result := False;
   if not AReg.RegisterFatBridge(TOOL_WRITEFILE, TToolInvoke(@code888.tools.fs.ToolWriteFile)) then Result := False;
   if not AReg.RegisterFatBridge(TOOL_EXEC, TToolInvoke(@code888.tools.exec.ToolExec)) then Result := False;
+  if not AReg.RegisterFatBridge(code888.tools.exec.TOOL_TERMINAL, TToolInvoke(@code888.tools.exec.ToolTerminal)) then Result := False;
   if not AReg.RegisterFatBridge(TOOL_RUN_AGENT, TToolInvoke(@code888.tools.meta.ToolRunAgentGuard)) then Result := False;
   if not AReg.RegisterFatBridge(TOOL_TODO, TToolInvoke(@code888.tools.meta.ToolTodo)) then Result := False;
   if not AReg.RegisterFatBridge(TOOL_PLAN, TToolInvoke(@code888.tools.meta.ToolPlan)) then Result := False;
@@ -372,6 +388,7 @@ begin
   if not AReg.SetToolLane(TOOL_GITDIFF, tlFile) then Result := False;
   if not AReg.SetToolLane(TOOL_WRITEFILE, tlFile) then Result := False;
   if not AReg.SetToolLane(TOOL_EXEC, tlExec) then Result := False;
+  if not AReg.SetToolLane(code888.tools.exec.TOOL_TERMINAL, tlExec) then Result := False;
   if not AReg.SetToolLane(TOOL_RUN_AGENT, tlAgent) then Result := False;
   if not AReg.SetToolLane(TOOL_TODO, tlMeta) then Result := False;
   if not AReg.SetToolLane(TOOL_PLAN, tlMeta) then Result := False;

@@ -127,15 +127,25 @@ type
     Rows: Integer;
     ExitCode: Integer;
   end;
-{ P2-3b-wire 终端会话接线（tools/exec 单模块；IO 全经 core 受管门面，
-  pump 以外无裸线程：单 pump 线程/会话，mutex 护 spool+状态，join 在
-  Destroy/Kill 内收敛，泄漏即门测红。
-  创建 = 尺寸门 + 沙箱门（fail-closed 拒建）+ Spawn + pump 起；
-  写入 = 主端直写；读取 = spool 重放（窗判定单源）+ 存活尾随；
-  杀 = KillTree + Wait 收尸（状态粘滞）；退出事件只记一次（sticky）。
-  spool 有界 1MiB 环形（满即丢头，RetainedFrom 前进，旧游标显式过期）。 }
+{ P2-3b-tool 终端工具面（tools 单模块；五 op 一函数，多路分发）：
+  op=create|write|read|resize|kill|snapshot；会话表驻本单元（id 键，
+  上限 32，满即具名拒，Free 即删——泄漏即红）。
+  create：尺寸门 + 空 id 拒 + 沙箱门（ACtx.Sandbox 空即 fail-closed 拒建，
+  不降级裸 shell；与现货 Exec 沙箱姿态同源）+ Spawn；
+  write：input base64？不——input 原样字节（JSON string UTF-8 直写主端，
+  二进制经上层转义，工具面不做第二套编解码）；
+  read：after+max_bytes 经重放窗（过期显式 error 字段，不静默跳）；
+  输出一律 JSON 文（cursor/state/expired/data，data 为原文，
+  tool 结果 Text 通道，问答面同形）。 }
 const
+  TOOL_TERMINAL = 'Terminal';
+  kTermMaxSessions = 32;
   kTermSpoolCap = 1048576; { spool 上限 1MiB 环形 }
+function ToolTerminal(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+{ 门测缝：表占用数（Free 即删不断言泄漏数，只断言可重建）。 }
+function TerminalSessionCount: Integer;
+const
   kTermMaxCols = 1024;
   kTermMaxRows = 1024;
   kTermMaxReadBytes = 1048576; { 单次重放上限 1MiB }
@@ -201,6 +211,7 @@ implementation
 
 uses
   nextpas.core.exception,
+  nextpas.core.json.builder,
   nextpas.core.text.conv,
   nextpas.core.text.utils,
   nextpas.core.path,
@@ -208,8 +219,17 @@ uses
   nextpas.core.checksum.fnv64,
   nextpas.core.time.base,
   code888.config,
+  code888.shared.jsonscalar,
   code888.workspace.permission,
   code888.tools.errors;
+
+var
+  GTermSessions: array of TTerminalSession;
+
+function TerminalSessionCount: Integer;
+begin
+  Result := Length(GTermSessions);
+end;
 
 function ExecOutputLimitedHint(ABufferedBytes: Integer): string;
 begin
@@ -764,6 +784,305 @@ function TerminalSessionCreate(const AId, APath: string;
   ACols, ARows: Integer): TTerminalSession;
 begin
   Result := TTerminalSession.Create(AId, APath, AArgs, ACwd, ACols, ARows);
+end;
+
+function TerminalFindLocked(const AId: string): TTerminalSession;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to High(GTermSessions) do
+    if (GTermSessions[I] <> nil) and (GTermSessions[I].SessionId = AId) then
+      Exit(GTermSessions[I]);
+end;
+
+procedure TerminalDrop(S: TTerminalSession);
+var
+  I, J: Integer;
+begin
+  for I := 0 to High(GTermSessions) do
+    if GTermSessions[I] = S then
+    begin
+      for J := I to High(GTermSessions) - 1 do
+        GTermSessions[J] := GTermSessions[J + 1];
+      SetLength(GTermSessions, Length(GTermSessions) - 1);
+      Exit;
+    end;
+end;
+
+function TerminalStateName(AState: TTerminalState): string;
+begin
+  case AState of
+    tsStarting: Result := 'starting';
+    tsRunning: Result := 'running';
+    tsExited: Result := 'exited';
+    tsKilled: Result := 'killed';
+    tsFailed: Result := 'failed';
+  else
+    Result := 'unknown';
+  end;
+end;
+
+function ToolTerminal(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+var
+  Op, Id, Path, Cwd, Data, ErrText: string;
+  V: TJsonValue;
+  Args: TStringArray;
+  Arr: TJsonValue;
+  I, Cols, Rows: Integer;
+  After, MaxB: Int64;
+  S: TTerminalSession;
+  D: TBytes;
+  N: TTerminalCursor;
+  Exp: Boolean;
+  B: IJsonBuilder;
+  K: Integer;
+begin
+  Result := False;
+  AResult := Default(TToolResult);
+  if not AInput.IsObject then
+  begin
+    AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+      'input must be an object');
+    Exit(False);
+  end;
+  Op := JsonScalarStr(AInput, 'op', '');
+  Id := JsonScalarStr(AInput, 'id', '');
+  if Op = 'create' then
+  begin
+    if Id = '' then
+    begin
+      AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+        'missing required field: id');
+      Exit(False);
+    end;
+    if TerminalFindLocked(Id) <> nil then
+    begin
+      AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+        'session already exists: ' + Id);
+      Exit(False);
+    end;
+    if Length(GTermSessions) >= kTermMaxSessions then
+    begin
+      AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+        'terminal table full (32)');
+      Exit(False);
+    end;
+    Path := JsonScalarStr(AInput, 'path', '');
+    if Path = '' then
+    begin
+      AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+        'missing required field: path');
+      Exit(False);
+    end;
+    if IsEmptySandboxSpec(ACtx.Sandbox) then
+    begin
+      AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+        'terminal create refused: no sandbox spec (fail-closed)');
+      Exit(False);
+    end;
+    Cwd := JsonScalarStr(AInput, 'cwd', ACtx.LogicalRoot);
+    Cols := Integer(JsonScalarInt(AInput, 'cols', 80));
+    Rows := Integer(JsonScalarInt(AInput, 'rows', 24));
+    Args := nil;
+    Arr := AInput.ObjectGet('args');
+    if Arr.IsValid and (Arr.Kind = jnkArray) then
+    begin
+      SetLength(Args, Arr.ArrayLen);
+      for I := 0 to Arr.ArrayLen - 1 do
+      begin
+        V := Arr.ArrayGet(I);
+        if V.IsValid and (V.Kind = jnkString) then
+          Args[I] := V.AsStr.ToString
+        else
+          Args[I] := '';
+      end;
+    end;
+    try
+      S := TerminalSessionCreate(Id, Path, Args, Cwd, Cols, Rows);
+    except
+      on E: Exception do
+      begin
+        AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+          'terminal create failed: ' + E.Message);
+        Exit(False);
+      end;
+    end;
+    SetLength(GTermSessions, Length(GTermSessions) + 1);
+    GTermSessions[High(GTermSessions)] := S;
+    B := JsonBuilder(128);
+    B.BeginObject;
+    B.Key('id');
+    B.Str(Id);
+    N.SessionId := Id;
+    N.Epoch := 0;
+    N.Offset := 0;
+    B.Key('cursor');
+    B.Str(TerminalCursorEncode(N));
+    B.Key('state');
+    B.Str('running');
+    B.EndObject;
+    AResult := MakeToolResultOkText('', B.ToString);
+    Result := True;
+    Exit;
+  end;
+  if Id = '' then
+  begin
+    AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+      'missing required field: id');
+    Exit(False);
+  end;
+  if (Op <> 'create') and (Op <> 'write') and (Op <> 'read') and
+    (Op <> 'resize') and (Op <> 'kill') and (Op <> 'snapshot') then
+  begin
+    AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+      'unknown op (create|write|read|resize|kill|snapshot): ' + Op);
+    Exit(False);
+  end;
+  S := TerminalFindLocked(Id);
+  if S = nil then
+  begin
+    AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+      'unknown session: ' + Id);
+    Exit(False);
+  end;
+  if Op = 'write' then
+  begin
+    Data := JsonScalarStr(AInput, 'data', '');
+    if Data = '' then
+    begin
+      AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+        'missing required field: data');
+      Exit(False);
+    end;
+    try
+      K := Integer(S.Write(Data[1], Length(Data)));
+    except
+      on E: Exception do
+      begin
+        AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+          'terminal write failed: ' + E.Message);
+        Exit(False);
+      end;
+    end;
+    B := JsonBuilder(128);
+    B.BeginObject;
+    B.Key('id');
+    B.Str(Id);
+    B.Key('written');
+    B.Int(K);
+    B.Key('state');
+    B.Str(TerminalStateName(S.Snapshot.State));
+    B.EndObject;
+    AResult := MakeToolResultOkText('', B.ToString);
+    Result := True;
+    Exit;
+  end;
+  if Op = 'read' then
+  begin
+    After := JsonScalarInt(AInput, 'after', 0);
+    if After < 0 then
+      After := 0;
+    MaxB := JsonScalarInt(AInput, 'max_bytes', kTermMaxReadBytes);
+    if not S.Read(UInt64(After), MaxB, D, N, Exp) then
+    begin
+      AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+        'terminal read failed');
+      Exit(False);
+    end;
+    SetLength(Args, 0);
+    B := JsonBuilder(Length(D) + 128);
+    B.BeginObject;
+    B.Key('id');
+    B.Str(Id);
+    B.Key('cursor');
+    B.Str(TerminalCursorEncode(N));
+    B.Key('expired');
+    B.Bool(Exp);
+    B.Key('state');
+    B.Str(TerminalStateName(S.Snapshot.State));
+    B.Key('data');
+    if Length(D) = 0 then
+      B.Str('')
+    else
+    begin
+      ErrText := '';
+      SetLength(ErrText, Length(D));
+      for K := 0 to High(D) do
+        ErrText[K + 1] := AnsiChar(D[K]);
+      B.Str(ErrText);
+    end;
+    B.EndObject;
+    AResult := MakeToolResultOkText('', B.ToString);
+    Result := True;
+    Exit;
+  end;
+  if Op = 'resize' then
+  begin
+    Cols := Integer(JsonScalarInt(AInput, 'cols', 0));
+    Rows := Integer(JsonScalarInt(AInput, 'rows', 0));
+    try
+      S.Resize(Cols, Rows);
+    except
+      on E: Exception do
+      begin
+        AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+          'terminal resize failed: ' + E.Message);
+        Exit(False);
+      end;
+    end;
+    B := JsonBuilder(64);
+    B.BeginObject;
+    B.Key('id');
+    B.Str(Id);
+    B.Key('state');
+    B.Str(TerminalStateName(S.Snapshot.State));
+    B.EndObject;
+    AResult := MakeToolResultOkText('', B.ToString);
+    Result := True;
+    Exit;
+  end;
+  if (Op = 'kill') or (Op = 'snapshot') then
+  begin
+    if Op = 'kill' then
+    begin
+      S.Kill;
+      TerminalDrop(S);
+      S.Free;
+      B := JsonBuilder(64);
+      B.BeginObject;
+      B.Key('id');
+      B.Str(Id);
+      B.Key('state');
+      B.Str('killed');
+      B.EndObject;
+      AResult := MakeToolResultOkText('', B.ToString);
+      Result := True;
+      Exit;
+    end;
+    B := JsonBuilder(128);
+    B.BeginObject;
+    B.Key('id');
+    B.Str(Id);
+    B.Key('state');
+    B.Str(TerminalStateName(S.Snapshot.State));
+    B.Key('cursor');
+    N.SessionId := Id;
+    N.Epoch := 0;
+    N.Offset := S.Snapshot.NextOffset;
+    B.Str(TerminalCursorEncode(N));
+    B.Key('exit_code');
+    B.Int(S.Snapshot.ExitCode);
+    B.EndObject;
+    AResult := MakeToolResultOkText('', B.ToString);
+    Result := True;
+    Exit;
+  end;
+  { 不可达：op 白名单已在入口拒（上）。 }
+  AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+    'unknown op (create|write|read|resize|kill|snapshot): ' + Op);
+  Result := False;
 end;
 
 { P2-3b 纯语义实体（零 IO；饱和/粘滞/显式过期三习语与本单元钳制一致）。 }

@@ -1411,6 +1411,114 @@ begin
   CheckTrue(Refused, 'empty id refused');
 end;
 
+{ P2-3b-tool 工具面：op 分发全路（真 PTY 走工具 JSON 入口，非直调会话）。
+  沙箱门要求非空规格：DefaultSandboxSpec 全字段隔离关即空（IsEmpty 注记），
+  故门测用 Writable 挂载置非空； spawning 用 /bin 路（bwrap 路径用户环境定）。 }
+function RunTerminal(const AInputJson: string; ASandboxed: Boolean;
+  out AText: string; out AOk: Boolean): Boolean;
+var
+  Ctx: TExecCtx;
+  B: IJsonBuilder;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  Ctx := Default(TExecCtx);
+  Ctx.LogicalRoot := '/tmp';
+  if ASandboxed then
+  begin
+    Ctx.Sandbox := DefaultSandboxSpec;
+    SetLength(Ctx.Sandbox.Writable, 1);
+    Ctx.Sandbox.Writable[0] := '/tmp';
+  end;
+  B := JsonBuilder(Length(AInputJson) + 32);
+  B.BeginObject;
+  B.Key('raw');
+  B.Str(AInputJson);
+  B.EndObject;
+  if not TryJsonParse(AInputJson, Doc) or not Assigned(Doc) then
+  begin
+    AText := 'input must parse';
+    AOk := False;
+    Exit(False);
+  end;
+  Result := ToolTerminal(Ctx, Doc.Root, Res);
+  AOk := Res.Ok;
+  if Res.Ok then
+    AText := Res.Text
+  else
+    AText := Res.Error;
+end;
+
+procedure TestTerminalToolRefusesNoSandbox;
+var
+  Text: string;
+  Ok: Boolean;
+begin
+  CheckFalse(RunTerminal('{"op":"create","id":"t-nosb","path":"/bin/echo"}',
+    False, Text, Ok), 'no sandbox refused');
+  CheckFalse(Ok, 'not ok');
+  CheckTrue(Pos('no sandbox spec', Text) > 0, 'names sandbox cause');
+end;
+
+procedure TestTerminalToolCreateReadKill;
+var
+  Text: string;
+  Ok: Boolean;
+  I: Integer;
+  Found: Boolean;
+begin
+  CheckTrue(RunTerminal(
+    '{"op":"create","id":"t-tool-1","path":"/bin/echo","args":["tool-marker-7"]}',
+    True, Text, Ok), 'tool create runs, got=' + Copy(Text, 1, 200));
+  CheckTrue(Ok, 'create ok, got=' + Copy(Text, 1, 200));
+  CheckTrue(Pos('t-tool-1', Text) > 0, 'id echoed, got=' + Copy(Text, 1, 200));
+  CheckTrue(TerminalSessionCount >= 1, 'table holds session');
+  Found := False;
+  for I := 1 to 100 do
+  begin
+    CheckTrue(RunTerminal('{"op":"read","id":"t-tool-1","after":0}',
+      True, Text, Ok), 'tool read runs');
+    if Pos('tool-marker-7', Text) > 0 then
+    begin
+      Found := True;
+      Break;
+    end;
+    MsSleep(20);
+  end;
+  CheckTrue(Found, 'marker replayed via tool');
+  CheckTrue(Pos('"expired":false', Text) > 0, 'fresh cursor live');
+  CheckTrue(RunTerminal('{"op":"snapshot","id":"t-tool-1"}',
+    True, Text, Ok), 'snapshot runs');
+  CheckTrue(Pos('exited', Text) > 0, 'echo exits');
+  CheckTrue(RunTerminal('{"op":"kill","id":"t-tool-1"}',
+    True, Text, Ok), 'kill runs');
+  CheckEqual(Int64(0), Int64(TerminalSessionCount), 'table drains');
+  CheckFalse(RunTerminal('{"op":"read","id":"t-tool-1"}',
+    True, Text, Ok), 'killed unknown');
+  CheckTrue(Pos('unknown session', Text) > 0, 'names session');
+  CheckFalse(RunTerminal('{"op":"frobnicate","id":"t-tool-9"}',
+    True, Text, Ok), 'unknown op refused');
+  CheckTrue(Pos('unknown op', Text) > 0, 'names op');
+end;
+
+procedure TestTerminalToolBadOps;
+var
+  Text: string;
+  Ok: Boolean;
+begin
+  CheckTrue(RunTerminal('{"op":"create","id":"t-dup","path":"/bin/echo"}',
+    True, Text, Ok), 'first dup create runs');
+  CheckTrue(Ok, 'dup first ok');
+  try
+    CheckFalse(RunTerminal('{"op":"create","id":"t-dup","path":"/bin/echo"}',
+      True, Text, Ok), 'dup id refused');
+    CheckTrue(RunTerminal('{"op":"kill","id":"t-dup"}',
+      True, Text, Ok), 'dup cleanup runs');
+  finally
+    CheckEqual(Int64(0), Int64(TerminalSessionCount), 'no leak');
+  end;
+end;
+
 { ── S7: 工具进度流式测试 ──────────────────────────────────────────────────── }
 
 var
@@ -2311,10 +2419,11 @@ begin
     TOOL_GITDIFF, TOOL_WRITEFILE, TOOL_EXEC, TOOL_RUN_AGENT,
     TOOL_TODO, TOOL_PLAN, TOOL_GREP, TOOL_GLOB, TOOL_QUESTION,
     TOOL_APPLYPATCH, TOOL_LSP, TOOL_LSPDIAGNOSTICS, TOOL_PLAN_EXIT,
-    TOOL_SKILL, TOOL_FETCHURL, TOOL_IMAGE_GENERATE);
+    TOOL_SKILL, TOOL_FETCHURL, TOOL_IMAGE_GENERATE,
+    code888.tools.exec.TOOL_TERMINAL);
 
   Names := ListTools;
-  CheckEqual(Length(Expected), Length(Names), '19 tools registered');
+  CheckEqual(Length(Expected), Length(Names), '20 tools registered');
 
   for I := 0 to High(Expected) do
   begin
@@ -2419,6 +2528,10 @@ begin
     CheckTrue(Err <> '', 'missing exec names reason');
     CheckFalse(RequireToolNetInvoke(Reg, 'NoSuchTool', NetInv, Err), 'missing net fails');
     CheckTrue(Err <> '', 'missing net names reason');
+    CheckTrue(RequireToolExecInvoke(Reg, code888.tools.exec.TOOL_TERMINAL, ExecInv, Err), 'terminal narrow bound');
+    CheckTrue(Assigned(ExecInv), 'terminal narrow assigned');
+    CheckTrue(RequireToolInvoke(Reg, code888.tools.exec.TOOL_TERMINAL, FatInv, Err), 'terminal fat bound');
+    CheckTrue(Assigned(FatInv), 'terminal fat assigned');
   finally
     FreeToolRegistry(Reg);
   end;
@@ -6723,6 +6836,9 @@ begin
   T.Test('P2-3b-wire session echo roundtrip', @TestTerminalSessionEchoRoundtrip);
   T.Test('P2-3b-wire session cat write read', @TestTerminalSessionCatWriteRead);
   T.Test('P2-3b-wire session refuses bad create', @TestTerminalSessionRefusesBadCreate);
+  T.Test('P2-3b-tool refuses no sandbox', @TestTerminalToolRefusesNoSandbox);
+  T.Test('P2-3b-tool create read kill', @TestTerminalToolCreateReadKill);
+  T.Test('P2-3b-tool bad ops', @TestTerminalToolBadOps);
 
   { 输出截断 S4 }
   T.Test('truncate short text', @TestTruncateShortText);

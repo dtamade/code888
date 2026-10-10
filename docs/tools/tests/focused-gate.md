@@ -388,6 +388,9 @@
 | TC-TERM-005 wire session echo roundtrip（P2-3b-wire） | 真 PTY echo 标记回放；新游标不过期；自退 tsExited 码 0；字节留存 |
 | TC-TERM-006 wire session cat write read（P2-3b-wire） | 主端写 cat 回显；Kill 后终态（tsKilled/tsExited）码非零 |
 | TC-TERM-007 wire session refuses bad create（P2-3b-wire） | 零列/空 id 拒建（EProcessError） |
+| TC-TERM-008 tool refuses no sandbox（P2-3b-tool） | 空沙箱规格 create 拒建（具名 no sandbox spec，不降级裸 shell） |
+| TC-TERM-009 tool create read kill（P2-3b-tool） | 工具入口 create→read 回放标记（expired=false）→snapshot 自退→kill→表归零→读旧 id 拒 + 未知 op 拒 |
+| TC-TERM-010 tool bad ops（P2-3b-tool） | 重复 id 拒建；kill 清理后表归零无泄漏；窄/胖双绑定 + 注册表 20 |
 
 ---
 

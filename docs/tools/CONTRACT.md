@@ -402,6 +402,8 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 
 > **终端会话接线（P2-3b-wire，tools/exec）**：`TTerminalSession`（尺寸门 + 空 id 拒建 + `TPtyProcess.Spawn` + 单 pump 线程/会话落 spool）+ `Write`（主端直写）+ `Read`（spool 重放，窗判定单源；零字节即空集不 AV）+ `Kill`（树杀 + Wait 收尸；pump/调用方谁先收尸谁记终态码，Kill 再补推进 tsKilled，终态粘滞）+ `Snapshot`（spool 下界/上界/尺寸/码）+ `Resize`。spool 1MiB 环形丢头，旧游标显式过期。锁＝`Mutex` Acquire/Release 显式（jobs 同习语；guard RAII 在 pump 线程跨帧析构时 EBUSY，禁），析构顺序＝收尸→join→释参→杀残→等→释 pty→释锁（锁最后释放，泄漏即红）。线程＝`platform_thread_create/join`（relay 同形）；异常路径 pump 起失败即释锁。门测 TC-TERM-005..007（真 PTY：echo 回放+自退码 0 / cat 写读+杀非零 / 坏尺寸空 id 拒建）。
 
+> **终端工具面（P2-3b-tool，tools/exec+assemble）**：`Terminal`（`TOOL_TERMINAL`，pcExec/seProcess/ExecCap 需确认可流式；窄槽 + 胖桥 + tlExec 三处注册，与 Exec 同位）——op 白名单入口拒（未知 op 先于未知会话判定）/ create（id 非空 + 表 32 满拒 + path 必填 + **沙箱非空门**fail-closed + 尺寸错透传）/ write（data 必填，主端直写回 written）/ read（after/max_bytes 重放，cursor+expired+state+data）/ resize / kill（树杀收尸 + **Free 即删表**，泄漏即红）/ snapshot（state+cursor+exit_code）。输出 JSON 文（Text 通道，问答面同形；data 原文不转义第二套编解码）。门测 TC-TERM-008..010 + 注册表 20 + 窄/胖绑定。
+
 对照：
 - codex `ApprovalStore`：跨会话 JSON 持久化，键含命令主名
 - code888：运行时内存，键含工具名 + 完整输入，更保守（未归一化 → 语义安全）
