@@ -60,6 +60,9 @@ begin
   CheckTrue(TuiCommandParse('/animations') = tcAnimations, 'animations');
   CheckTrue(TuiCommandParse('/animations off') = tcAnimations,
     'animations with arg');
+  CheckTrue(TuiCommandParse('/jobs') = tcJobs, 'jobs');
+  CheckTrue(TuiCommandParse('/jobs list') = tcJobs, 'jobs with arg');
+  CheckEqual('/jobs [list]', TuiCommandName(tcJobs), 'jobs name');
   CheckTrue(TuiCommandParse('/animationsbogus') = tcUnknown,
     'prefix is not a match');
   CheckEqual('/animations [on|off]', TuiCommandName(tcAnimations),
@@ -525,6 +528,14 @@ begin
   N := TuiDispatchMsg(St, TuiMsgSlashCommand('/continue'), Fx);
   CheckTrue((N = 1) and (Fx[0].Kind = efContinueRun),
     'continue effect (S37: not a bare run-request)');
+  { P2-10：/jobs 只读面参数式（裸词/`list` ≡ efJobsList；未知子式给用法
+    回执无效果）。 }
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/jobs'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efJobsList), 'jobs bare lists');
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/jobs list'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efJobsList), 'jobs list lists');
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/jobs bogus'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efStatusNote), 'jobs bogus usage note');
 end;
 
 { S37：/compact 一键折叠；/help 打开命令菜单 }

@@ -156,6 +156,10 @@ type
     function ListRecent: TSessionMetaArray;
     { P3-bptui：断点列表行文（管理表现状只读；忙态可读；ANote 即行文）。 }
     function BreakpointList(out ANote: string): Boolean;
+    { P2-10 jobs slash 只读面（在表快照只读行文；忙态可读；
+      空表即 'no background jobs'；行 `id state beat` 逗点拼接，
+      与 BreakpointList 同形回显；末位追加，既有 GUID 不动）。 }
+    function JobsList(out ANote: string): Boolean;
     { P3-panel row5：断点 cap 回执（本地窄口恒 True；daemon 面
       IdeCapsSupported().Breakpoint 另见 server CONTRACT §9.5；
       灰显判据取反，见 view.panel；末位追加，既有 GUID 不动）。 }
@@ -226,6 +230,8 @@ type
     function BreakpointClear(const AId: string;
       out ANote: string): Boolean;
     function BreakpointList(out ANote: string): Boolean;
+    { P2-10 jobs slash 只读面（ISnapshotPort 同签名；组合口径一致）。 }
+    function JobsList(out ANote: string): Boolean;
     { P3-panel row5：cap 回执（ISnapshotPort 同签名；组合口径一致）。 }
     function BreakpointCapped(out ACapped: Boolean): Boolean;
     { P2-6 jobs 宿主节拍泵（ISnapshotPort 同签名；组合口径一致）。 }

@@ -1534,6 +1534,8 @@ type
     function ListRecent: TSessionMetaArray;
     { P3-bptui：快照窄口断点列表桩（默认空表行文；门测可预置）。 }
     function BreakpointList(out ANote: string): Boolean;
+    { P2-10：快照窄口 jobs 列表桩（默认空表行文，与桥同文）。 }
+    function JobsList(out ANote: string): Boolean;
     { P3-panel row5：cap 桩（默认 False）。 }
     function BreakpointCapped(out ACapped: Boolean): Boolean;
     { P2-6 jobs 宿主节拍泵桩（调用计数 + 预置收割数；默认 0）。 }
@@ -1679,6 +1681,12 @@ begin
   Result := True;
 end;
 
+function TTestSnapPort.JobsList(out ANote: string): Boolean;
+begin
+  ANote := 'no background jobs';
+  Result := True;
+end;
+
 function TTestSnapPort.BreakpointCapped(out ACapped: Boolean): Boolean;
 begin
   ACapped := False;
@@ -1774,6 +1782,66 @@ end;
 { P3-panel row5 门测：泵缝经真 PumpSnapshot 落会话面板镜像（Fake 真源：
   set→行回填；clear→摘除；capped 预置→灰显开关；与 Side 同 tick 同分支；
   Fake.PreloadedSnap 逐轮重注（PollSnapshot 单次消费）。 }
+{ P2-10 门测：jobs 只读面经真 loop EffectToPort 落窄口（Fake 全真源）—
+  efJobsList 一效果 + 空表/有行回执。cracker 仅开 EffectToPort 可见性
+  （与断点三效果同形，不重实现分派）。 }
+procedure TestLoopJobsListEffect;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+  LNote: string;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run narrow QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap narrow QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold narrow QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work narrow QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'treefold narrow QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  RunIf := nil;
+  SnapIf := nil;
+  FoldIf := nil;
+  WorkIf := nil;
+  TreeIf := nil;
+  try
+    E.Kind := efJobsList;
+    E.Payload := '';
+    CheckTrue(Lp.FireEffectForTest(E), 'list dispatches');
+    CheckEqual(1, Fake.JobsListCalls, 'list calls once');
+    CheckTrue(Sess.CopyHint <> '', 'list receipts hint');
+    CheckTrue(Fake.JobsList(LNote), 'fake lists');
+    CheckEqual('no background jobs', LNote, 'fake empty note');
+    System.SetLength(Fake.JobsTable, 2);
+    Fake.JobsTable[0] := 'job:1 running 3';
+    Fake.JobsTable[1] := 'job:2 done 7';
+    E.Kind := efJobsList;
+    E.Payload := '';
+    CheckTrue(Lp.FireEffectForTest(E), 'list dispatches again');
+    CheckEqual(3, Fake.JobsListCalls, 'list calls again');
+    CheckTrue(Pos('job:1 running 3', Sess.CopyHint) > 0, 'rows surface');
+  finally
+    Lp.Free;
+    Sess.Free;
+    RunIf := nil;
+    SnapIf := nil;
+    FoldIf := nil;
+    WorkIf := nil;
+    TreeIf := nil;
+    Fake := nil;
+  end;
+end;
+
 procedure TestLoopBreakpointPanelPump;
 var
   Pump: TLoopStatePump;
@@ -3365,6 +3433,7 @@ begin
   T.Test('breakpoint prefix parity (P3-bptui)', @TestLoopBreakpointPrefixParity);
   T.Test('breakpoint panel pump (P3-panel)', @TestLoopBreakpointPanelPump);
   T.Test('jobs tick pump (P2-6)', @TestLoopJobsTickPump);
+  T.Test('jobs list effect via ports (P2-10)', @TestLoopJobsListEffect);
   T.Test('notify title seq (G23)', @TestLoopNotifyTitleSeq);
   T.Test('notify bel gated (G23)', @TestLoopNotifyBelGated);
   T.Test('d2 uds route pure', @TestD2UdsRoute);

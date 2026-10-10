@@ -61,6 +61,9 @@ type
     { P2-6 jobs 宿主节拍泵桩（调用计数 + 预置收割数；默认 0=空表零行为）。 }
     JobsTickCalls: Integer;
     JobsTickResult: Integer;
+    { P2-10 jobs slash 只读面桩表（内存真源 + 列表调用计数）。 }
+    JobsTable: array of string;
+    JobsListCalls: Integer;
     constructor Create;
     procedure RunRequest(const AText: string);
     procedure CancelRun;
@@ -87,6 +90,9 @@ type
     function BreakpointClear(const AId: string;
       out ANote: string): Boolean;
     function BreakpointList(out ANote: string): Boolean;
+    { P2-10 jobs slash 只读面桩（JobsTable 内存真源行文 `id state beat`；
+      空表即 'no background jobs'，与桥同文）。 }
+    function JobsList(out ANote: string): Boolean;
     { P3-panel row5：cap 回执桩（FakeBpCapped 预置，默认 False=不灰）。 }
     function BreakpointCapped(out ACapped: Boolean): Boolean;
     { P2-6 jobs 宿主节拍泵桩（记一笔调用，回预置收割数）。 }
@@ -302,6 +308,25 @@ end;
 function TFakeRuntimePort.BreakpointCapped(out ACapped: Boolean): Boolean;
 begin
   ACapped := FakeBpCapped;
+  Result := True;
+end;
+
+{ P2-10 jobs slash 只读面桩实现（见接口注）：JobsTable 行文直存
+  （`id state beat` 预组串，逗点拼接）；空表即桥同文。 }
+function TFakeRuntimePort.JobsList(out ANote: string): Boolean;
+var
+  I: Integer;
+begin
+  Inc(JobsListCalls);
+  ANote := '';
+  for I := 0 to System.Length(JobsTable) - 1 do
+  begin
+    if I > 0 then
+      ANote := ANote + ', ';
+    ANote := ANote + JobsTable[I];
+  end;
+  if ANote = '' then
+    ANote := 'no background jobs';
   Result := True;
 end;
 

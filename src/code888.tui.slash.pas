@@ -111,6 +111,9 @@ begin
   { P3-bptui：/breakpoint（调用选择设点/list/clear；sgRun 执行控制组，
     review 后；parity 门测自动覆盖枚举↔表一致）。 }
   Add('/breakpoint', sgRun, '◉', '断点管理');
+  { P2-10：/jobs（在表快照只读；sgRun 执行控制组，breakpoint 后；
+    parity 门测自动覆盖枚举↔表一致）。 }
+  Add('/jobs', sgRun, '◌', '后台任务');
   Add('/panels', sgView, '⊞', '面板开关');
   Add('/status', sgView, '⚙', '状态');
   Add('/todo', sgView, '☑', '待办视图');
@@ -274,7 +277,7 @@ var
   I, J: Integer;
 begin
   Result := False;
-  { 内置 16 命令不可注销（按名比对 TuiSlashCommands 表） }
+  { 内置 18 命令不可注销（按名比对 TuiSlashCommands 表） }
   C := TuiSlashCommands;
   for I := 0 to System.Length(C) - 1 do
     if C[I].Name = AName then

@@ -545,6 +545,16 @@ begin
         else
           FSession.SetCopyHint(LNote2);
       end;
+    { P2-10 jobs slash 只读面（末位追加；失败回执经 SetCopyHint 同通道；
+      成功亦回 ANote，失败不抛）。 }
+    efJobsList:
+      begin
+        if FSnap = nil then Exit;
+        if FSnap.JobsList(LNote2) then
+          FSession.SetCopyHint(LNote2)
+        else
+          FSession.SetCopyHint(LNote2);
+      end;
     efQuit:
       begin
         if FRun = nil then Exit;

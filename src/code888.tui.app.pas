@@ -258,7 +258,11 @@ type
       efBreakpointClear：Payload = 断点 Id → IRunPort.BreakpointClear（幂等）；
       efBreakpointList：Payload 空 → ISnapshotPort.BreakpointList，
       行文经 efStatusNote 回显（与 /status 同一条反馈通路，零新通道）。 }
-    efBreakpointSet, efBreakpointClear, efBreakpointList);
+    efBreakpointSet, efBreakpointClear, efBreakpointList,
+    { P2-10 jobs slash 只读面（末位追加，既有序号不动；
+      efJobsList：Payload 空 → ISnapshotPort.JobsList，
+      行文经 SetCopyHint 回显（与断点 list 同一条反馈通路）。 }
+    efJobsList);
   TTuiEffect = record
     Kind: TTuiEffectKind;
     Payload: string;
@@ -292,9 +296,10 @@ type
   { slash 命令（CONTRACT §4.1：help/new/resume/continue/cancel/quit/status/compact/panels…） }
   { t13j：tcAnimations 末位追加（既有序号不动）。}
   { P3-bptui：tcBreakpoint 末位追加（既有序号不动；parity 门测自动覆盖）。}
+  { P2-10：tcJobs 末位追加（既有序号不动；parity 门测自动覆盖）。}
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
     tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan,
-    tcMermaid, tcReview, tcAnimations, tcMemo, tcBreakpoint);
+    tcMermaid, tcReview, tcAnimations, tcMemo, tcBreakpoint, tcJobs);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -416,7 +421,8 @@ begin
   else if LName = 'review' then Result := tcReview
   else if LName = 'animations' then Result := tcAnimations
   else if LName = 'memo' then Result := tcMemo
-  else if LName = 'breakpoint' then Result := tcBreakpoint;
+  else if LName = 'breakpoint' then Result := tcBreakpoint
+  else if LName = 'jobs' then Result := tcJobs;
 end;
 
 function TuiCommandName(ACmd: TTuiCommand): string;
@@ -439,6 +445,7 @@ begin
     tcMemo: Result := '/memo';
     tcAnimations: Result := '/animations [on|off]';
     tcBreakpoint: Result := '/breakpoint [list|clear <id>]';
+    tcJobs: Result := '/jobs [list]';
     else Result := 'unknown';
   end;
 end;
@@ -995,6 +1002,18 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
           end
           else
             Push(efStatusNote, 'usage: /breakpoint [list|clear <id>]');
+        end;
+      tcJobs:
+        { P2-10：/jobs 只读面参数式（裸词/`list` ≡ 快照只读；未知子式
+          给用法行；与 /breakpoint list 同一条反馈通路）。 }
+        begin
+          LArg := System.Copy(ACmd, 6, MaxInt);
+          while (System.Length(LArg) > 0) and (LArg[1] = ' ') do
+            System.Delete(LArg, 1, 1);
+          if (LArg = '') or (LArg = 'list') then
+            Push(efJobsList, '')
+          else
+            Push(efStatusNote, 'usage: /jobs [list]');
         end;
       tcAnimations:
         { t13j：/animations [on|off]——动画运行时开关（UX §1.1）。无参 = 切换，

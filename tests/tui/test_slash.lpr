@@ -29,7 +29,7 @@ begin
   Result.Name := '';
 end;
 
-{ 命令表：17 命令、4 组、图标/描述齐全（P3-bptui +/breakpoint） }
+{ 命令表：18 命令、4 组、图标/描述齐全（P3-bptui +/breakpoint；P2-10 +/jobs） }
 procedure TestTable;
 var
   C: TuiCommandMetaArray;
@@ -37,7 +37,7 @@ var
   I: Integer;
 begin
   C := TuiSlashCommands;
-  CheckEqual(17, System.Length(C), 'seventeen commands');
+  CheckEqual(18, System.Length(C), 'eighteen commands');
   CheckTrue(FindCmd('/resume').Group = sgSession, 'resume in session');
   CheckTrue(FindCmd('/new').Group = sgSession, 'new in session');
   CheckTrue(FindCmd('/optimize').Group = sgRun, 'optimize in run');
@@ -49,6 +49,7 @@ begin
   CheckTrue(FindCmd('/compact').Group = sgSettings, 'compact in settings');
   CheckTrue(FindCmd('/memo').Group = sgSettings, 'memo in settings');
   CheckTrue(FindCmd('/breakpoint').Group = sgRun, 'breakpoint in run');
+  CheckTrue(FindCmd('/jobs').Group = sgRun, 'jobs in run');
   CheckTrue(FindCmd('/quit').Group = sgSettings, 'quit in settings');
   { t13j：/animations 落在设置组，且排在 compact 之后（渲染序 = 分组序） }
   CheckTrue(FindCmd('/animations').Group = sgSettings,
@@ -127,14 +128,14 @@ begin
   CheckEqual('st', TuiSlashTabComplete('st', ''), 'no selection keeps filter');
 end;
 
-{ T11 registry-reject-dup：注册/重名拒绝/注销/内置保护（17 内置行为不变） }
+{ T11 registry-reject-dup：注册/重名拒绝/注销/内置保护（18 内置行为不变；P2-10 +/jobs） }
 procedure TestRegistryRejectDup;
 var
   R: TSlashRegistry;
   M: TuiCommandMeta;
 begin
   R := SlashRegistryInit;
-  CheckEqual(17, System.Length(R.Entries), 'init loads 17 builtins');
+  CheckEqual(18, System.Length(R.Entries), 'init loads 18 builtins');
   CheckFalse(R.Open, 'registry closed by default');
   { 非法注册一律拒绝且表不变 }
   M.Name := ''; M.Group := sgView; M.Icon := '*'; M.Desc := 'empty';
@@ -143,22 +144,23 @@ begin
   CheckFalse(SlashRegister(R, M), 'missing slash prefix rejected');
   M.Name := '/status';
   CheckFalse(SlashRegister(R, M), 'duplicate builtin rejected');
-  CheckEqual(17, System.Length(R.Entries), 'rejections leave table intact');
+  CheckEqual(18, System.Length(R.Entries), 'rejections leave table intact');
   { 第三方注册成功 → 可查 → 重注拒绝 → 可注销 }
   M.Name := '/myplug'; M.Group := sgView; M.Icon := '*'; M.Desc := 'third party';
   CheckTrue(SlashRegister(R, M), 'third-party registers');
-  CheckEqual(18, System.Length(R.Entries), 'table grows by one');
-  CheckEqual(17, SlashLookup(R, '/myplug'), 'lookup hits new entry');
+  CheckEqual(19, System.Length(R.Entries), 'table grows by one');
+  CheckEqual(18, SlashLookup(R, '/myplug'), 'lookup hits new entry');
   CheckFalse(SlashRegister(R, M), 're-register same name rejected');
   CheckTrue(SlashUnregister(R, '/myplug'), 'third-party unregisters');
   CheckEqual(-1, SlashLookup(R, '/myplug'), 'lookup misses after unregister');
-  CheckEqual(17, System.Length(R.Entries), 'table back to 17');
+  CheckEqual(18, System.Length(R.Entries), 'table back to 18');
   { 内置保护 + 未知名 }
   CheckFalse(SlashUnregister(R, '/status'), 'builtin cannot unregister');
   CheckFalse(SlashUnregister(R, '/nosuch'), 'unknown cannot unregister');
   CheckFalse(SlashUnregister(R, '/memo'), 'memo builtin cannot unregister');
   CheckFalse(SlashUnregister(R, '/breakpoint'), 'breakpoint builtin cannot unregister');
-  CheckEqual(17, System.Length(R.Entries), 'builtin protection keeps table');
+  CheckFalse(SlashUnregister(R, '/jobs'), 'jobs builtin cannot unregister');
+  CheckEqual(18, System.Length(R.Entries), 'builtin protection keeps table');
   CheckEqual(-1, SlashLookup(R, '/nosuch'), 'lookup misses unknown');
 end;
 

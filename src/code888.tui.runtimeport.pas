@@ -194,6 +194,9 @@ type
     function BreakpointClear(const AId: string;
       out ANote: string): Boolean;
     function BreakpointList(out ANote: string): Boolean;
+    { P2-10 jobs slash 只读面（在表快照只读行文；FRuntime=nil 即
+      'no background jobs'；忙态可读；不抛）。 }
+    function JobsList(out ANote: string): Boolean;
     { P3-panel row5：cap 回执（本地窄口恒 False=不灰；
       daemon IdeCaps 另见 server CONTRACT §9.5；不抛）。 }
     function BreakpointCapped(out ACapped: Boolean): Boolean;
@@ -255,6 +258,7 @@ uses
   nextpas.core.exception,
   nextpas.core.text.conv,
   nextpas.core.time,
+  code888.runtime.jobs,
   code888.tui.img,
   code888.version,
   code888.workspace.git;
@@ -1806,6 +1810,39 @@ begin
   { 只读放行（忙态可查；server HandleBreakpointList 同形）。 }
   ANote := code888.runtime.breakpoint.BreakpointListNote(FBp);
   Result := True;
+end;
+
+{ P2-10 jobs slash 只读面实现（见类注）：FRuntime.Jobs.Snapshots
+  单锁值拷贝行文（`id state beat` 逗点拼接，与 BreakpointListNote
+  同形；recorded 不上行文——回执是人读摘要，脚本走 CLI 四列）；
+  FRuntime=nil 即 'no background jobs'；空表同文；全程不抛。 }
+function TRuntimeBridge.JobsList(out ANote: string): Boolean;
+var
+  JL: TJobSnapshotArray;
+  J: Integer;
+begin
+  Result := True;
+  try
+    if FRuntime = nil then
+    begin
+      ANote := 'no background jobs';
+      Exit;
+    end;
+    JL := FRuntime.Jobs.Snapshots;
+    ANote := '';
+    for J := 0 to High(JL) do
+    begin
+      if ANote <> '' then
+        ANote := ANote + ', ';
+      ANote := ANote + JL[J].Id + ' ' +
+        JobStateToStr(JL[J].State) + ' ' + IntToStr(JL[J].Beat);
+    end;
+    if ANote = '' then
+      ANote := 'no background jobs';
+  except
+    on E: Exception do
+      ANote := 'no background jobs';
+  end;
 end;
 
 function TRuntimeBridge.BreakpointCapped(out ACapped: Boolean): Boolean;
