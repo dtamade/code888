@@ -1418,8 +1418,17 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 - 落点：`ClientJobsList`（server.client 查询形，与 `ClientStateGet` 同形）+ `UdsJobsList`（server.udsrpc 通道形，与 `UdsStateSnapshot` 同形）+ `TuiUdsFetchJobs`（udssnap 取数形，与上二取数同形；`tui → server.*` 仍仅 udssnap 一处例外）+ `TuiJobsNoteOf`（tui.port 行文单源：JobsList 原文 → `id state beat` 逗点拼接，坏形 False；与桥 `JobsList` 同文）+ loop `efJobsList` 分支（UDS 在场即跟随读：daemon 即行文回显/坏形即错行，硬错即错行，缺席即回退本地窄口；与 breakpoint list 同路由决策）。
 - 三仓对照择优：opencode 后台列表 daemon 读（借跟随读形）+ grok 跟随快照只读（借只读不驱动 Tick）+ codex 无复用（拒跨会话聚合）。
-- 层规：取数只经 udssnap（loop/services 不直引 server）；行文单源 `TuiJobsNoteOf`（桥侧改用另刀收敛，本刀只增面不搬桥）。
+- 层规：取数只经 udssnap（loop/services 不直引 server）；行文单源 `TuiJobsNoteOf`（P2-14 起桥侧同源消费，收敛完成）。
 - 门测：`test_rpc` `client jobs list shape`（方法 + sessionId 形）+ `test_loop` `jobs note single source`（好形/空表/坏形）+ `d2 uds absent fallback` 续断言（缺席 jobs 即 urLocal 无错）。
+
+## 47.1 P2-14 jobs 桥行文单源收敛（2026-10-11 落地；§47 后追加，只增不改旧节）
+
+> 范围：P2-13 遗留"桥侧改用另刀收敛"兑现——桥 `JobsList` 手工拼串并入 `TuiJobsNoteOf` 单源。行为零变（空表/nil/异常同文；recorded 不上行文）；`tui → server.*` 仍仅 udssnap 一处例外。
+
+- 落点：`TRuntimeBridge.JobsList`（快照 → 行数组 → 行文单源 `TuiJobsRowsNote`（`id state beat` 逗点拼接；recorded 不上行文——回执是人读摘要，脚本走 CLI 四列；与 daemon 跟随读同文）+ `TuiJobsNoteOf` 解析后同源拼串（wire 形 `{"jobs":[...]}` 行备数组，三键齐且类型对，坏形 False）+ 双单元头注同步（port.pas / runtimeport.pas 实现注）；窄口签名/GUID 不动，接口 `uses` 零新增（行类型 `TUiJobRow` 落 port 接口，桥实现段直用）。
+- 三仓对照择优：沿 P2-13 结论（opencode 跟随读形 + grok 只读 + codex 拒聚合），本刀非产品面变更（同文换实现：双文本环并一），不另立对照。
+- 层规：行渲染唯一文本环（`tui.port` 纯函数；桥/跟随两路只备行数组）；`tui → server.*` 仍仅 udssnap 一处例外。
+- 门测：`test_loop` `jobs bridge single source`（真桥空表同文 + 手写行数组同值 + 行/空双断言；`test_loop` 75/0/0）。
 
 ## 47. P2-11 jobs 完成回显（2026-10-11 落地；§46 后追加，只增不改旧节）
 
