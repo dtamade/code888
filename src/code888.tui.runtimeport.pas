@@ -1813,32 +1813,32 @@ begin
 end;
 
 { P2-10 jobs slash 只读面实现（见类注）：FRuntime.Jobs.Snapshots
-  单锁值拷贝行文（`id state beat` 逗点拼接，与 BreakpointListNote
-  同形；recorded 不上行文——回执是人读摘要，脚本走 CLI 四列）；
-  FRuntime=nil 即 'no background jobs'；空表同文；全程不抛。 }
+  单锁值拷贝 → 行数组 → 行文单源 `TuiJobsRowsNote`
+  （`id state beat` 逗点拼接，recorded 不上行文——回执是人读摘要，
+  脚本走 CLI 四列；与 daemon 跟随读同文）；
+  FRuntime=nil 即空表同文；全程不抛。
+  P2-14 收敛：先前手工拼串已并入单源（P2-13 `TuiJobsNoteOf`
+  同一单源），同文由 `test_loop jobs bridge single source` 钉住。 }
 function TRuntimeBridge.JobsList(out ANote: string): Boolean;
 var
   JL: TJobSnapshotArray;
   J: Integer;
+  LRows: code888.tui.port.TUiJobRowArray;
 begin
   Result := True;
   try
-    if FRuntime = nil then
-    begin
-      ANote := 'no background jobs';
-      Exit;
-    end;
-    JL := FRuntime.Jobs.Snapshots;
-    ANote := '';
+    if FRuntime <> nil then
+      JL := FRuntime.Jobs.Snapshots
+    else
+      JL := nil;
+    SetLength(LRows, Length(JL));
     for J := 0 to High(JL) do
     begin
-      if ANote <> '' then
-        ANote := ANote + ', ';
-      ANote := ANote + JL[J].Id + ' ' +
-        JobStateToStr(JL[J].State) + ' ' + IntToStr(JL[J].Beat);
+      LRows[J].Id := JL[J].Id;
+      LRows[J].State := JobStateToStr(JL[J].State);
+      LRows[J].Beat := JL[J].Beat;
     end;
-    if ANote = '' then
-      ANote := 'no background jobs';
+    ANote := code888.tui.port.TuiJobsRowsNote(LRows);
   except
     on E: Exception do
       ANote := 'no background jobs';

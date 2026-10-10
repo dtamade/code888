@@ -101,6 +101,16 @@ type
   end;
   TWorkspaceDiffHunkArray = array of TWorkspaceDiffHunk;
 
+  { P2-14 jobs 在表行（单源行文的最小行单位；解析/快照两路只备行数组，
+    文本环唯一）：Id/State 为行文原串（State 取 `JobStateToStr` 值），
+    Beat 为心跳数。 }
+  TUiJobRow = record
+    Id: string;
+    State: string;
+    Beat: Int64;
+  end;
+  TUiJobRowArray = array of TUiJobRow;
+
   IWorkspaceRead = interface
     ['{3F1A2B4C-5D6E-4F70-A8B9-C0D1E2F30405}']
     { 向上查找 .git，命中返仓根，否则 ''；空参/异常收敛 ''，不抛。 }
@@ -261,10 +271,17 @@ type
 function TuiBreakpointSetPayloadBuild(const ATool, AInput: string): string;
 function TuiBreakpointSetPayloadParse(const APayload: string;
   out ATool, AInput: string): Boolean;
-{ P2-13 jobs 在表行文单源（TUI slash 回显与 daemon 跟随同文：
-  `id state beat` 逗点拼接，recorded 不上行文；空表即
-  'no background jobs'；AResultJson 为 JobsList 原文，坏形即 False）。 }
+{ P2-13 jobs 在表行文单源（TUI slash 回显与 daemon 跟随同文）：
+  wire 形 `{"jobs":[...]}` 经本函数解析行（id/state/beat 三键齐且
+  类型对，recorded 不上行文；坏形即 False）→ 行文单源
+  `TuiJobsRowsNote` 拼串。空表即 'no background jobs'。
+  P2-14 收敛：桥 `JobsList` 同一单源消费（快照 → 行数组 →
+  `TuiJobsRowsNote`），同文由 `test_loop jobs bridge single source` 钉住。 }
 function TuiJobsNoteOf(const AResultJson: string; out ANote: string): Boolean;
+{ P2-14 jobs 在表行渲染单源（纯函数；行 `id state beat` 逗点拼接；
+  空数组即 'no background jobs'；不抛）：桥本地行文与 daemon 跟随
+  行文唯一文本环，解析/快照两路只备行数组。 }
+function TuiJobsRowsNote(const ARows: array of TUiJobRow): string;
 
 implementation
 
@@ -289,13 +306,14 @@ begin
   Result := True;
 end;
 
-{ P2-13 jobs 在表行文实现（见上注；与桥 JobsList 同文，
-  桥侧改用本函数则另刀收敛，本刀只增面不搬桥）。 }
+{ P2-13 jobs 在表行文实现（见上注；桥 `JobsList` 同一单源消费，
+  P2-14 起桥侧快照经行数组调 `TuiJobsRowsNote` 行文）。 }
 function TuiJobsNoteOf(const AResultJson: string; out ANote: string): Boolean;
 var
   Doc: IJsonDocument;
   Root, L, Item, IdV, StateV, BeatV: TJsonValue;
   I: Integer;
+  LRows: TUiJobRowArray;
 begin
   ANote := '';
   Result := False;
@@ -308,6 +326,7 @@ begin
   L := Root.ObjectGet('jobs');
   if not (L.IsValid and (L.Kind = jnkArray)) then
     Exit;
+  SetLength(LRows, Integer(L.ArrayLen));
   for I := 0 to Integer(L.ArrayLen) - 1 do
   begin
     Item := L.ArrayGet(I);
@@ -322,14 +341,30 @@ begin
       Exit;
     if not (BeatV.IsValid and (BeatV.Kind = jnkInt)) then
       Exit;
-    if ANote <> '' then
-      ANote := ANote + ', ';
-    ANote := ANote + IdV.AsStr.ToString + ' ' +
-      StateV.AsStr.ToString + ' ' + IntToStr(BeatV.AsInt);
+    LRows[I].Id := IdV.AsStr.ToString;
+    LRows[I].State := StateV.AsStr.ToString;
+    LRows[I].Beat := BeatV.AsInt;
   end;
-  if ANote = '' then
-    ANote := 'no background jobs';
+  ANote := TuiJobsRowsNote(LRows);
   Result := True;
+end;
+
+{ P2-14 jobs 在表行渲染单源实现（见上注；唯一 `id state beat`
+  逗点拼接文本环）。 }
+function TuiJobsRowsNote(const ARows: array of TUiJobRow): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(ARows) do
+  begin
+    if Result <> '' then
+      Result := Result + ', ';
+    Result := Result + ARows[I].Id + ' ' + ARows[I].State + ' ' +
+      IntToStr(ARows[I].Beat);
+  end;
+  if Result = '' then
+    Result := 'no background jobs';
 end;
 
 end.

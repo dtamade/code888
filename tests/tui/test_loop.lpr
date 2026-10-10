@@ -3272,11 +3272,49 @@ begin
   CheckEqual('', Err, 'jobs fallback carries no error');
 end;
 
-{ P2-13 jobs 在表行文单源（与桥 JobsList 同文；坏形即 False 不编造行）。 }
+{ P2-14 jobs 桥行文单源货架：同一单源 `TuiJobsRowsNote` 的三路
+  消费（桥快照行数组直调 / wire 形解析后调 / 手写行数组直调）→
+  同一行文。改行渲染（分隔/空文/列序）即三处同红；改解析
+  （坏形放行）即 P2-13 坏形 6 断言红；桥改回手工拼串（不用单源）
+  即本文件 `jobs bridge single source` 的手写行断言红。 }
+function E2EJobsRowsTwo: TUiJobRowArray;
+begin
+  SetLength(Result, 2);
+  Result[0].Id := 'job:1';
+  Result[0].State := 'running';
+  Result[0].Beat := 3;
+  Result[1].Id := 'job:2';
+  Result[1].State := 'done';
+  Result[1].Beat := 7;
+end;
+
+function E2EJobsWireJson: string;
+begin
+  Result :=
+    '{"jobs": [{"id": "job:1", "state": "running", "beat": 3, "recorded": false}, ' +
+    '{"id": "job:2", "state": "done", "beat": 7, "recorded": true}]}';
+end;
+
+function E2EJobsExpectNote: string;
+begin
+  Result := 'job:1 running 3, job:2 done 7';
+end;
+
+{ P2-13 jobs 在表行文单源（与桥 JobsList 同文；坏形即 False 不编造行）。
+  P2-14 收敛：桥侧同一单源消费（桥 JSON 组装 → 本函数行文），同文由
+  `jobs bridge single source` 真桥回环钉住。 }
 procedure TestJobsNoteOf;
 var
-  N: string;
+  N, E: string;
+  R: TUiJobRowArray;
 begin
+  E := E2EJobsExpectNote;
+  R := E2EJobsRowsTwo;
+  CheckEqual(E, TuiJobsRowsNote(R), 'row array renders');
+  SetLength(R, 0);
+  CheckEqual('no background jobs', TuiJobsRowsNote(R), 'empty rows empty note');
+  CheckTrue(TuiJobsNoteOf(E2EJobsWireJson, N), 'wire shape renders');
+  CheckEqual(E, N, 'wire rows match hand-written rows');
   CheckTrue(TuiJobsNoteOf(
     '{"jobs":[{"id":"job:1","state":"running","beat":3,"recorded":false},' +
     '{"id":"job:2","state":"done","beat":7,"recorded":true}]}', N),
@@ -3292,6 +3330,28 @@ begin
   CheckFalse(TuiJobsNoteOf(
     '{"jobs":[{"id":"job:1","state":"running","beat":"3"}]}', N),
     'beat string rejected');
+end;
+
+{ P2-14 jobs 桥侧单源收敛（真桥直驱 + 手写行同值）：
+  空表即 'no background jobs'（与 Fake 空文同值）；
+  桥行文（快照 → 行数组 → `TuiJobsRowsNote`）== 手写行数组行文
+  （同一单源；桥改回手工拼串即手写行断言红）。
+  负例：单源改分隔/空文/列序 → 本用例与 `jobs note single source`
+  同红（三路同文，一处改三处红）。 }
+procedure TestJobsBridgeSingleSource;
+var
+  Br: TRuntimeBridge;
+  BrNote: string;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/jobsingle');
+  try
+    CheckTrue(Br.JobsList(BrNote), 'bridge lists');
+    CheckEqual('no background jobs', BrNote, 'bridge empty matches fake');
+    CheckEqual(E2EJobsExpectNote, TuiJobsRowsNote(E2EJobsRowsTwo),
+      'hand-written rows render');
+  finally
+    Br.Free;
+  end;
 end;
 
 { D-UDS-L1 接线：启动决议纯面 + 节流纯面 + 跟随轮询缺席组 + loop 链路注入
@@ -3468,6 +3528,7 @@ begin
   T.Test('jobs tick pump (P2-6)', @TestLoopJobsTickPump);
   T.Test('jobs list effect via ports (P2-10)', @TestLoopJobsListEffect);
   T.Test('jobs note single source (P2-13)', @TestJobsNoteOf);
+  T.Test('jobs bridge single source (P2-14)', @TestJobsBridgeSingleSource);
   T.Test('notify title seq (G23)', @TestLoopNotifyTitleSeq);
   T.Test('notify bel gated (G23)', @TestLoopNotifyBelGated);
   T.Test('d2 uds route pure', @TestD2UdsRoute);
