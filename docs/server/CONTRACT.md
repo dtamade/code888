@@ -374,7 +374,7 @@ function ParseIdentityParams(const P: TJsonValue;
 
 ## 9.5 断点管理 RPC（P3-bpui1，2026-10-10；P3-bpui2 逐次命中确认，2026-10-10；对照 codex 审批/opencode permission reply/grok workflow runs 用户控制入口，三仓均无 per-tool breakpoint 前例，见 gpt-6.1-sol xhigh 裁决）
 
-- **面**：`code888/breakpoint/set{sessionId!,id!,tool!,input!,enabled?缺省true}`→`Ack` + `code888/breakpoint/clear{sessionId!,id!}`→`Ack`（幂等，无此 id 仍 ok）+ `code888/breakpoint/list{sessionId!}`→`BreakpointList`。key 一律服务端 `MakeApprovalKey(tool,input)` 生成，客户端禁重序列化 JSON（空白/字段序漂移致漏命中由服务端单源杜绝）。exact-only v1（同调用重复调试；tool-name-only/子串后继，见 runtime CONTRACT §3.3）。
+- **面**：`code888/breakpoint/set{sessionId!,id!,tool!,input!,enabled?缺省true}`→`Ack` + `code888/breakpoint/clear{sessionId!,id!}`→`Ack`（幂等，无此 id 仍 ok）+ `code888/breakpoint/list{sessionId!}`→`BreakpointList`。key 一律服务端 `MakeApprovalKey(tool,input)` 生成，客户端禁重序列化 JSON（空白/字段序漂移致漏命中由服务端单源杜绝）。exact-only v1（同调用重复调试；P2-17 起 registry 侧 tool-name-only 宽匹配兑现（裸 tool 名条目命中全调用，exact 优先），管理面 key 生成仍 exact-only（名键供给面另刀）；子串仍后继，见 runtime CONTRACT §3.3）。
 - **真源**：`TAgentServer` 私有会话域断点表（`SessId→TBreakpointRegistry`，`FTableMut` 守护；`nil` 门无；进程内存，独立于 ApprovalStore/仲裁表）。`BindLocal` 尾经 `Rt.SetBreakpoints` 重装（含 ReloadEntry 换血后回装）；跨连接一致（同 daemon 用户控制面，跟随端同权）；换会话不继承；重启/进程退出清空；会话删除无 server 路径（L3 T4 审计结论：删除经 TUI 桥直调磁盘层），故清理 = daemon 存续期保证 + 会话条目随 FEntries 4096 哲学有界（单会话断点 64 封顶，超限 `-32002` + `data.code=breakpoint-shed,retryable:true`）。
 - **忙态**：set/clear 在 `IsHeld`（turn 在飞，只读不占席；`HoldMs` 同 tick 恒 0 歧义不用，`TryEnter` 不得用于检查）时 `-32602` + `data.code=breakpoint-busy,retryable:true`；list 只读放行。未知/缺失 sessionId 走 scope 门既有 `-32602`；缺参 `-32602`。
 - **caps**：`TIdeCaps.Breakpoint` 缺省 False（P3-bpui1 管理 RPC 落地后仍 False；P3-bpui2 起管理 + 逐次人工确认双闭环翻 True；不解释为"有启用断点/有挂起 turn"）。
