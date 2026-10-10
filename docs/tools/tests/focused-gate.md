@@ -385,6 +385,9 @@
 | TC-TERM-002 terminal replay window（P2-3b） | 下界/中段活；低于 RetainedFrom 过期回下界；超上界钳头不判过期 |
 | TC-TERM-003 terminal state machine（P2-3b） | 三终态粘滞；starting→running/failed；running→终态；非法迁移 False 状态不动 |
 | TC-TERM-004 terminal size gate（P2-3b） | 80×24 过；0/负/超 1024 双向拒；1024 边界过 |
+| TC-TERM-005 wire session echo roundtrip（P2-3b-wire） | 真 PTY echo 标记回放；新游标不过期；自退 tsExited 码 0；字节留存 |
+| TC-TERM-006 wire session cat write read（P2-3b-wire） | 主端写 cat 回显；Kill 后终态（tsKilled/tsExited）码非零 |
+| TC-TERM-007 wire session refuses bad create（P2-3b-wire） | 零列/空 id 拒建（EProcessError） |
 
 ---
 

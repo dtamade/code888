@@ -15,9 +15,13 @@ uses
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
+  nextpas.core.platform.thread,
+  nextpas.core.platform.process.base,
   nextpas.core.process,
   nextpas.core.process.base,
+  nextpas.core.process.pty,
   nextpas.core.process.sandbox,
+  nextpas.core.sync,
   nextpas.core.thread.intf,
   code888.protocol,
   code888.shared.shell,
@@ -106,6 +110,8 @@ function CreateTurnCancelAdapter(const ASrc: ICancellationToken): IAsyncCancella
   沙箱姿态沿用现货：不可布防即创建拒绝（fail-closed，不降级裸 shell）；
   spawn/握手超时只用于建连，不做终端生命周期超时（长后台任务不杀）。 }
 type
+  { tsKilled = 调用方 Kill 树杀收尸；tsExited = 子进程自退（pump 收尸）。
+    两者皆终态粘滞，Kill 后 pump 若先收尸则 Kill 侧补推进。 }
   TTerminalState = (tsStarting, tsRunning, tsExited, tsKilled, tsFailed);
   TTerminalCursor = record
     SessionId: string;
@@ -121,10 +127,58 @@ type
     Rows: Integer;
     ExitCode: Integer;
   end;
+{ P2-3b-wire 终端会话接线（tools/exec 单模块；IO 全经 core 受管门面，
+  pump 以外无裸线程：单 pump 线程/会话，mutex 护 spool+状态，join 在
+  Destroy/Kill 内收敛，泄漏即门测红。
+  创建 = 尺寸门 + 沙箱门（fail-closed 拒建）+ Spawn + pump 起；
+  写入 = 主端直写；读取 = spool 重放（窗判定单源）+ 存活尾随；
+  杀 = KillTree + Wait 收尸（状态粘滞）；退出事件只记一次（sticky）。
+  spool 有界 1MiB 环形（满即丢头，RetainedFrom 前进，旧游标显式过期）。 }
 const
+  kTermSpoolCap = 1048576; { spool 上限 1MiB 环形 }
   kTermMaxCols = 1024;
   kTermMaxRows = 1024;
   kTermMaxReadBytes = 1048576; { 单次重放上限 1MiB }
+type
+  TTerminalSession = class
+  private
+    FMu: INativeMutex;
+    FPty: TPtyProcess;
+    FId: string;
+    FState: TTerminalState;
+    FEpoch: UInt64;
+    FSpool: TBytes; { 环形：FHead 起 FCount 字节有效 }
+    FHead: Integer;
+    FCount: Integer;
+    FNextOffset: UInt64; { 绝对字节上界 }
+    FExited: Boolean;
+    FExitCode: Integer;
+    FPump: TPlatformThreadHandle;
+    FPumpArgs: Pointer;
+    FPumpStop: Boolean;
+    FCols: Integer;
+    FRows: Integer;
+    procedure LockSpoolAppend(const ABuf; ACount: Integer);
+    procedure PumpLoop;
+  public
+    constructor Create(const AId, APath: string; const AArgs: array of string;
+      const ACwd: string; ACols, ARows: Integer);
+    destructor Destroy; override;
+    { 主端写；回写入字节（错抛 EProcessError，门面语义直通）。 }
+    function Write(const ABuf; ACount: Int64): Int64;
+    { cursor 重放读：Start 经 TerminalReplayWindow；回字节 + Next cursor；
+      Expired 即旧游标（数据从 RetainedFrom 起）；MaxBytes 钳 1MiB。 }
+    function Read(After: UInt64; AMaxBytes: Int64; out AData: TBytes;
+      out ANext: TTerminalCursor; out AExpired: Boolean): Boolean;
+    procedure Resize(ACols, ARows: Integer);
+    { 树杀 + 收尸 + 状态粘滞（Kill 即 tsKilled；已终态不动）。 }
+    procedure Kill;
+    function Snapshot: TTerminalView;
+    property SessionId: string read FId;
+  end;
+function TerminalSessionCreate(const AId, APath: string;
+  const AArgs: array of string; const ACwd: string;
+  ACols, ARows: Integer): TTerminalSession;
 { 尺寸合法：1..1024 双向（非法即 False，调用方拒建）。 }
 function TerminalSizeValid(ACols, ARows: Integer): Boolean;
 { 游标编解码（wire 形 `session:epoch:offset`；非法即 False 不抛）。 }
@@ -423,6 +477,293 @@ end;
 function CreateTurnCancelAdapter(const ASrc: ICancellationToken): IAsyncCancellationToken;
 begin
   Result := TTurnCancelAdapter.Create(ASrc);
+end;
+
+{ P2-3b-wire 实体：pump 回调经 args 回指（relay 同形）；spool 环形丢头；
+  退出 sticky（首个 TryWait-True 即记终态码，后续 pump 见 EOF 即停）。 }
+type
+  PTerminalPumpArgs = ^TTerminalPumpArgs;
+  TTerminalPumpArgs = record
+    Session: TTerminalSession;
+  end;
+
+function TerminalPumpProc(AData: Pointer): Pointer; cdecl; forward;
+
+constructor TTerminalSession.Create(const AId, APath: string;
+  const AArgs: array of string; const ACwd: string;
+  ACols, ARows: Integer);
+var
+  LArgs: PTerminalPumpArgs;
+begin
+  inherited Create;
+  if not TerminalSizeValid(ACols, ARows) then
+    raise EProcessError.Create('terminal: bad size', -22);
+  if AId = '' then
+    raise EProcessError.Create('terminal: empty session id', -22);
+  FMu := Mutex;
+  FPty := TPtyProcess.Create;
+  FId := AId;
+  FState := tsStarting;
+  FEpoch := 0;
+  SetLength(FSpool, kTermSpoolCap);
+  FHead := 0;
+  FCount := 0;
+  FNextOffset := 0;
+  FExited := False;
+  FExitCode := 0;
+  FPump := nil;
+  FPumpArgs := nil;
+  FPumpStop := False;
+  FCols := ACols;
+  FRows := ARows;
+  try
+    FPty.Spawn(APath, AArgs, ACwd, ACols, ARows);
+  except
+    FPty.Free;
+    raise;
+  end;
+  TerminalStateAdvance(FState, tsRunning);
+  New(LArgs);
+  LArgs^.Session := Self;
+  FPumpArgs := LArgs;
+  if platform_thread_create(FPump, @TerminalPumpProc, LArgs) <> 0 then
+  begin
+    Dispose(LArgs);
+    FPumpArgs := nil;
+    FPty.Free;
+    FPty := nil;
+    FMu := nil;
+    raise EProcessError.Create('terminal: pump thread failed', -12);
+  end;
+end;
+
+destructor TTerminalSession.Destroy;
+var
+  LDummy: Pointer;
+  LRes: TPlatformProcessResult;
+begin
+  FPumpStop := True;
+  try
+    if Assigned(FPty) and FPty.TryWait(LRes) then
+    begin
+      FMu.Acquire;
+      if not FExited then
+      begin
+        FExited := True;
+        FExitCode := LRes.ExitCode;
+        TerminalStateAdvance(FState, tsExited);
+      end;
+      FMu.Release;
+    end;
+  except
+  end;
+  if (FPump <> nil) then
+  begin
+    platform_thread_join(FPump, LDummy);
+    FPump := nil;
+  end;
+  if FPumpArgs <> nil then
+  begin
+    Dispose(PTerminalPumpArgs(FPumpArgs));
+    FPumpArgs := nil;
+  end;
+  try
+    if Assigned(FPty) then
+      FPty.KillTree;
+  except
+  end;
+  try
+    if Assigned(FPty) then
+      FPty.Wait;
+  except
+  end;
+  FPty.Free;
+  FPty := nil;
+  FMu := nil;
+  inherited Destroy;
+end;
+
+procedure TTerminalSession.LockSpoolAppend(const ABuf; ACount: Integer);
+var
+  P: PByte;
+  I, Tail: Integer;
+begin
+  if ACount <= 0 then
+    Exit;
+  FMu.Acquire;
+  P := PByte(@ABuf);
+  for I := 0 to ACount - 1 do
+  begin
+    if FCount >= kTermSpoolCap then
+    begin
+      { 满即丢头：head 前进，count 不动（RetainedFrom 隐式 = Next - Count） }
+      FHead := (FHead + 1) mod kTermSpoolCap;
+      Dec(FCount);
+    end;
+    Tail := (FHead + FCount) mod kTermSpoolCap;
+    FSpool[Tail] := P[I];
+    Inc(FCount);
+    Inc(FNextOffset);
+  end;
+  FMu.Release;
+end;
+
+procedure TTerminalSession.PumpLoop;
+var
+  LBuf: array[0..4095] of Byte;
+  LN: Int64;
+  LExit: TPlatformProcessResult;
+begin
+  while not FPumpStop do
+  begin
+    try
+      LN := FPty.PtyRead(LBuf, SizeOf(LBuf));
+    except
+      Break;
+    end;
+    if LN <= 0 then
+      Break; { EOF/主端关 = 子进程已退；收尸记终态 }
+    LockSpoolAppend(LBuf, Integer(LN));
+  end;
+  try
+    if FPty.TryWait(LExit) then
+    begin
+      FMu.Acquire;
+      if not FExited then
+      begin
+        FExited := True;
+        FExitCode := LExit.ExitCode;
+        TerminalStateAdvance(FState, tsExited);
+      end;
+      FMu.Release;
+    end;
+  except
+  end;
+end;
+
+function TerminalPumpProc(AData: Pointer): Pointer; cdecl;
+begin
+  Result := nil;
+  try
+    PTerminalPumpArgs(AData)^.Session.PumpLoop;
+  except
+  end;
+end;
+
+function TTerminalSession.Write(const ABuf; ACount: Int64): Int64;
+begin
+  if not Assigned(FPty) then
+    raise EProcessError.Create('terminal: closed', -22);
+  Result := FPty.PtyWrite(ABuf, ACount);
+end;
+
+function TTerminalSession.Read(After: UInt64; AMaxBytes: Int64;
+  out AData: TBytes; out ANext: TTerminalCursor; out AExpired: Boolean): Boolean;
+var
+  Start, RetainedFrom, Avail, Want, I: UInt64;
+  N: Int64;
+begin
+  Result := False;
+  AData := nil;
+  ANext.SessionId := FId;
+  ANext.Epoch := FEpoch;
+  ANext.Offset := FNextOffset;
+  FMu.Acquire;
+  if FCount >= kTermSpoolCap then
+    RetainedFrom := FNextOffset - UInt64(FCount)
+  else if FNextOffset >= UInt64(FCount) then
+    RetainedFrom := FNextOffset - UInt64(FCount)
+  else
+    RetainedFrom := 0;
+  TerminalReplayWindow(RetainedFrom, FNextOffset, After, Start, AExpired);
+  Avail := 0;
+  if FNextOffset > Start then
+    Avail := FNextOffset - Start;
+  Want := Avail;
+  if (AMaxBytes >= 0) and (Want > UInt64(AMaxBytes)) then
+    Want := UInt64(AMaxBytes);
+  if Want > UInt64(kTermMaxReadBytes) then
+    Want := UInt64(kTermMaxReadBytes);
+  N := Int64(Want);
+  if N > 0 then
+  begin
+    SetLength(AData, N);
+    for I := 0 to UInt64(N) - 1 do
+      AData[I] := FSpool[(Integer((Start - RetainedFrom) + I) + FHead) mod kTermSpoolCap];
+  end
+  else
+    AData := nil;
+  ANext.Offset := Start + UInt64(N);
+  FMu.Release;
+  Result := True;
+end;
+
+procedure TTerminalSession.Resize(ACols, ARows: Integer);
+begin
+  if not TerminalSizeValid(ACols, ARows) then
+    raise EProcessError.Create('terminal: bad size', -22);
+  FPty.Resize(ACols, ARows);
+  FCols := ACols;
+  FRows := ARows;
+end;
+
+procedure TTerminalSession.Kill;
+var
+  LExit: TPlatformProcessResult;
+  LDummy: Pointer;
+begin
+  FPumpStop := True;
+  try
+    FPty.KillTree;
+  except
+    try
+      FPty.Kill;
+    except
+    end;
+  end;
+  if FPump <> nil then
+  begin
+    platform_thread_join(FPump, LDummy);
+    FPump := nil;
+  end;
+  try
+    LExit := FPty.Wait;
+    FMu.Acquire;
+    if not FExited then
+    begin
+      FExited := True;
+      FExitCode := LExit.ExitCode;
+      TerminalStateAdvance(FState, tsExited);
+    end;
+    TerminalStateAdvance(FState, tsKilled);
+    FMu.Release;
+  except
+  end;
+end;
+
+function TTerminalSession.Snapshot: TTerminalView;
+begin
+  FMu.Acquire;
+  Result.State := FState;
+  Result.Epoch := FEpoch;
+  if FCount >= kTermSpoolCap then
+    Result.RetainedFrom := FNextOffset - UInt64(FCount)
+  else if FNextOffset >= UInt64(FCount) then
+    Result.RetainedFrom := FNextOffset - UInt64(FCount)
+  else
+    Result.RetainedFrom := 0;
+  Result.NextOffset := FNextOffset;
+  Result.Cols := FCols;
+  Result.Rows := FRows;
+  Result.ExitCode := FExitCode;
+  FMu.Release;
+end;
+
+function TerminalSessionCreate(const AId, APath: string;
+  const AArgs: array of string; const ACwd: string;
+  ACols, ARows: Integer): TTerminalSession;
+begin
+  Result := TTerminalSession.Create(AId, APath, AArgs, ACwd, ACols, ARows);
 end;
 
 { P2-3b 纯语义实体（零 IO；饱和/粘滞/显式过期三习语与本单元钳制一致）。 }

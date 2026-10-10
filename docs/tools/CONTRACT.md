@@ -400,6 +400,8 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 
 > **终端会话/游标纯语义（P2-3b，code888 侧）**：`TTerminalCursor`（会话域绝对字节偏移 wire `session:epoch:offset`）+ 编解码/饱和推进 + `TerminalReplayWindow`（低于 RetainedFrom 即过期显式，不静默跳；超上界钳头）+ `TerminalStateAdvance`（终态粘滞，非法迁移 False 状态不动）+ `TerminalSizeValid`（1..1024 双向门）。对照：借 opencode attach→replay→live-tail + codex 每流游标重连，拒应用层 script/tmux 伪造第二套 PTY（spawn/pump/ring 全归 core 受管门面反哺，见 ROADMAP P2-3b-core）。沙箱姿态沿现货 fail-closed；建连超时只用于握手，不做生命周期超时。
 
+> **终端会话接线（P2-3b-wire，tools/exec）**：`TTerminalSession`（尺寸门 + 空 id 拒建 + `TPtyProcess.Spawn` + 单 pump 线程/会话落 spool）+ `Write`（主端直写）+ `Read`（spool 重放，窗判定单源；零字节即空集不 AV）+ `Kill`（树杀 + Wait 收尸；pump/调用方谁先收尸谁记终态码，Kill 再补推进 tsKilled，终态粘滞）+ `Snapshot`（spool 下界/上界/尺寸/码）+ `Resize`。spool 1MiB 环形丢头，旧游标显式过期。锁＝`Mutex` Acquire/Release 显式（jobs 同习语；guard RAII 在 pump 线程跨帧析构时 EBUSY，禁），析构顺序＝收尸→join→释参→杀残→等→释 pty→释锁（锁最后释放，泄漏即红）。线程＝`platform_thread_create/join`（relay 同形）；异常路径 pump 起失败即释锁。门测 TC-TERM-005..007（真 PTY：echo 回放+自退码 0 / cat 写读+杀非零 / 坏尺寸空 id 拒建）。
+
 对照：
 - codex `ApprovalStore`：跨会话 JSON 持久化，键含命令主名
 - code888：运行时内存，键含工具名 + 完整输入，更保守（未归一化 → 语义安全）

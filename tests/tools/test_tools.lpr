@@ -23,6 +23,7 @@ uses
   nextpas.core.thread,
   nextpas.core.thread.cancel,
   nextpas.core.thread.intf,
+  nextpas.core.time,
   nextpas.core.time.cpu,
   code888.version,
   code888.config,
@@ -1287,6 +1288,127 @@ begin
   CheckFalse(TerminalSizeValid(4096, 24), 'oversize cols refused');
   CheckFalse(TerminalSizeValid(80, 4096), 'oversize rows refused');
   CheckTrue(TerminalSizeValid(1024, 1024), 'max edge passes');
+end;
+
+{ P2-3b-wire 会话接线：真 PTY（/bin 路，无 shell 依赖）spawn→写→读→杀→快照。
+  慢轨：cat 回显 + echo 退出码；拒建两条（坏尺寸/空 id）。 }
+procedure TestTerminalSessionEchoRoundtrip;
+var
+  S: TTerminalSession;
+  V: TTerminalView;
+  D: TBytes;
+  N: TTerminalCursor;
+  Exp: Boolean;
+  Msg: AnsiString;
+  W: Int64;
+  I: Integer;
+  Found: Boolean;
+begin
+  S := TerminalSessionCreate('wire-echo', '/bin/echo', ['wire-marker-42'], '', 80, 24);
+  try
+    I := 0;
+    Found := False;
+    while I < 100 do
+    begin
+      CheckTrue(S.Read(0, 65536, D, N, Exp), 'reads');
+      if Length(D) > 0 then
+      begin
+        Msg := '';
+        for W := 0 to High(D) do
+          Msg := Msg + AnsiChar(D[W]);
+        if Pos('wire-marker-42', string(Msg)) > 0 then
+        begin
+          Found := True;
+          Break;
+        end;
+      end;
+      MsSleep(20);
+      Inc(I);
+    end;
+    CheckTrue(Found, 'echo marker replayed');
+    CheckFalse(Exp, 'fresh cursor not expired');
+    I := 0;
+    while (I < 100) and (S.Snapshot.State = tsRunning) do
+    begin
+      MsSleep(20);
+      Inc(I);
+    end;
+    V := S.Snapshot;
+    CheckTrue(V.State = tsExited, 'echo session exits');
+    CheckEqual(Int64(0), Int64(V.ExitCode), 'exit 0');
+    CheckTrue(V.NextOffset > 0, 'bytes retained');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestTerminalSessionCatWriteRead;
+var
+  S: TTerminalSession;
+  D: TBytes;
+  N: TTerminalCursor;
+  Exp: Boolean;
+  Msg: AnsiString;
+  W: Int64;
+  I: Integer;
+  Found: Boolean;
+  Out: AnsiString;
+begin
+  S := TerminalSessionCreate('wire-cat', '/bin/cat', [], '', 80, 24);
+  try
+    Out := 'ping_wire'#10;
+    CheckTrue(S.Write(Out[1], Length(Out)) > 0, 'writes to cat');
+    I := 0;
+    Found := False;
+    while I < 100 do
+    begin
+      CheckTrue(S.Read(0, 65536, D, N, Exp), 'reads');
+      if Length(D) > 0 then
+      begin
+        Msg := '';
+        for W := 0 to High(D) do
+          Msg := Msg + AnsiChar(D[W]);
+        if Pos('ping_wire', string(Msg)) > 0 then
+        begin
+          Found := True;
+          Break;
+        end;
+      end;
+      MsSleep(20);
+      Inc(I);
+    end;
+    CheckTrue(Found, 'cat echoes write');
+    S.Kill;
+    CheckTrue(S.Snapshot.State in [tsKilled, tsExited], 'kill sticks');
+    CheckTrue(S.Snapshot.ExitCode <> 0, 'kill exit nonzero');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestTerminalSessionRefusesBadCreate;
+var
+  S: TTerminalSession;
+  Refused: Boolean;
+begin
+  Refused := False;
+  try
+    S := TerminalSessionCreate('wire-bad', '/bin/echo', ['x'], '', 0, 24);
+    S.Free;
+  except
+    on E: EProcessError do
+      Refused := True;
+  end;
+  CheckTrue(Refused, 'zero cols refused');
+  Refused := False;
+  try
+    S := TerminalSessionCreate('', '/bin/echo', ['x'], '', 80, 24);
+    S.Free;
+  except
+    on E: EProcessError do
+      Refused := True;
+  end;
+  CheckTrue(Refused, 'empty id refused');
 end;
 
 { ── S7: 工具进度流式测试 ──────────────────────────────────────────────────── }
@@ -6598,6 +6720,9 @@ begin
   T.Test('P2-3b terminal replay window', @TestTerminalReplayWindow);
   T.Test('P2-3b terminal state machine', @TestTerminalStateMachine);
   T.Test('P2-3b terminal size gate', @TestTerminalSizeValid);
+  T.Test('P2-3b-wire session echo roundtrip', @TestTerminalSessionEchoRoundtrip);
+  T.Test('P2-3b-wire session cat write read', @TestTerminalSessionCatWriteRead);
+  T.Test('P2-3b-wire session refuses bad create', @TestTerminalSessionRefusesBadCreate);
 
   { 输出截断 S4 }
   T.Test('truncate short text', @TestTruncateShortText);
