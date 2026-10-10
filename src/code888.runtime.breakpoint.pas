@@ -1,0 +1,119 @@
+unit code888.runtime.breakpoint;
+{**
+ * runtime breakpoint 叶（P3 断点对象；纯 registry，零 IO 零线程）。
+ * 用户在 agent 执行流上设暂停点：命中即走现有 ConfirmAsk 人工门（不停第二套
+ * 暂停机制），与审批拒绝区分（命中不写 ApprovalStore、不记 user denied；
+ * 接线归 turn wiring 另刀，本单元只给 registry）。
+ * 键形 = MakeApprovalKey(tool, raw_input_json) 精确匹配（现货键单源）；
+ * 暂无 glob/计数/持久化（v1 最小交集）。
+ * 对照：借 grok pause/resume 词义，拒其 goal 级状态 + codex/opencode 无复用
+ * （codex skill 已请教 gpt-6.1-sol xhigh，结论落本单元头注）。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base;
+
+type
+  TBreakpoint = record
+    Id: string;          { 稳定 UI 标识（空即非法，Set 拒） }
+    ApprovalKey: string; { MakeApprovalKey 形（空即非法，Set 拒） }
+    Enabled: Boolean;
+  end;
+  TBreakpointArray = array of TBreakpoint;
+  TBreakpointRegistry = record
+    Entries: TBreakpointArray;
+  end;
+
+{ 设点（同 Id 即覆盖更新；空 Id/空 Key 即 False 无副作用）。 }
+function BreakpointSet(var R: TBreakpointRegistry;
+  const AId, AApprovalKey: string; AEnabled: Boolean): Boolean;
+{ 清点（无此 Id 即 False）。 }
+function BreakpointClear(var R: TBreakpointRegistry;
+  const AId: string): Boolean;
+{ 全量值拷贝（调用方可读 UI 列表）。 }
+function BreakpointList(const R: TBreakpointRegistry): TBreakpointArray;
+{ 命中判定（精确 Key + Enabled；命中即 Hit 回条目，否则 False）。 }
+function BreakpointHitCheck(const R: TBreakpointRegistry;
+  const AApprovalKey: string; out AHit: TBreakpoint): Boolean;
+{ 启用位数（门测缝；UI 角标计数单源）。 }
+function BreakpointEnabledCount(const R: TBreakpointRegistry): Integer;
+
+implementation
+
+function BreakpointSet(var R: TBreakpointRegistry;
+  const AId, AApprovalKey: string; AEnabled: Boolean): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if (AId = '') or (AApprovalKey = '') then
+    Exit;
+  for I := 0 to High(R.Entries) do
+    if R.Entries[I].Id = AId then
+    begin
+      R.Entries[I].ApprovalKey := AApprovalKey;
+      R.Entries[I].Enabled := AEnabled;
+      Exit(True);
+    end;
+  SetLength(R.Entries, Length(R.Entries) + 1);
+  R.Entries[High(R.Entries)].Id := AId;
+  R.Entries[High(R.Entries)].ApprovalKey := AApprovalKey;
+  R.Entries[High(R.Entries)].Enabled := AEnabled;
+  Result := True;
+end;
+
+function BreakpointClear(var R: TBreakpointRegistry;
+  const AId: string): Boolean;
+var
+  I, J: Integer;
+begin
+  Result := False;
+  if AId = '' then
+    Exit;
+  for I := 0 to High(R.Entries) do
+    if R.Entries[I].Id = AId then
+    begin
+      for J := I to High(R.Entries) - 1 do
+        R.Entries[J] := R.Entries[J + 1];
+      SetLength(R.Entries, Length(R.Entries) - 1);
+      Exit(True);
+    end;
+end;
+
+function BreakpointList(const R: TBreakpointRegistry): TBreakpointArray;
+begin
+  Result := Copy(R.Entries, 0, Length(R.Entries));
+end;
+
+function BreakpointHitCheck(const R: TBreakpointRegistry;
+  const AApprovalKey: string; out AHit: TBreakpoint): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  AHit := Default(TBreakpoint);
+  if AApprovalKey = '' then
+    Exit;
+  for I := 0 to High(R.Entries) do
+    if R.Entries[I].Enabled and (R.Entries[I].ApprovalKey = AApprovalKey) then
+    begin
+      AHit := R.Entries[I];
+      Exit(True);
+    end;
+end;
+
+function BreakpointEnabledCount(const R: TBreakpointRegistry): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(R.Entries) do
+    if R.Entries[I].Enabled then
+      Inc(Result);
+end;
+
+end.

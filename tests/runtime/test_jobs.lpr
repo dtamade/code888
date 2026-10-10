@@ -32,6 +32,7 @@ uses
   code888.runtime.subagent,
   code888.runtime.steer,
   code888.runtime.jobs,
+  code888.runtime.breakpoint,
   code888.runtime.sched,
   code888.hooks,
   code888.tools,
@@ -1162,6 +1163,37 @@ begin
   CheckEqual(Int64(0), JobHeartbeatTick(jsDone, -2), 'terminal neg clamps');
 end;
 
+{ P3-bp 断点纯 registry：设/覆/清/列表/命中/计数（零 IO，键精确匹配）。 }
+procedure TestBreakpointRegistry;
+var
+  R: TBreakpointRegistry;
+  Hit: TBreakpoint;
+  L: TBreakpointArray;
+begin
+  R := Default(TBreakpointRegistry);
+  CheckFalse(BreakpointSet(R, '', 'k1', True), 'empty id refused');
+  CheckFalse(BreakpointSet(R, 'b1', '', True), 'empty key refused');
+  CheckTrue(BreakpointSet(R, 'b1', 'Exec:{"a":1}', True), 'set b1');
+  CheckTrue(BreakpointSet(R, 'b2', 'ReadFile:{"p":"x"}', False), 'set b2 off');
+  CheckEqual(Int64(2), Int64(Length(BreakpointList(R))), 'two entries');
+  CheckEqual(Int64(1), Int64(BreakpointEnabledCount(R)), 'one enabled');
+  CheckTrue(BreakpointHitCheck(R, 'Exec:{"a":1}', Hit), 'exact key hits');
+  CheckEqual('b1', Hit.Id, 'hit carries id');
+  CheckFalse(BreakpointHitCheck(R, 'ReadFile:{"p":"x"}', Hit), 'disabled misses');
+  CheckFalse(BreakpointHitCheck(R, 'Exec:{"a":2}', Hit), 'near key misses');
+  CheckFalse(BreakpointHitCheck(R, '', Hit), 'empty key misses');
+  CheckTrue(BreakpointSet(R, 'b1', 'Exec:{"a":9}', False), 'same id overwrites');
+  CheckEqual(Int64(2), Int64(Length(BreakpointList(R))), 'no dup rows');
+  CheckFalse(BreakpointHitCheck(R, 'Exec:{"a":1}', Hit), 'old key gone');
+  CheckTrue(BreakpointClear(R, 'b2'), 'clear b2');
+  CheckFalse(BreakpointClear(R, 'b2'), 'double clear false');
+  CheckFalse(BreakpointClear(R, ''), 'empty clear false');
+  L := BreakpointList(R);
+  CheckEqual(Int64(1), Int64(Length(L)), 'one left');
+  CheckEqual('b1', L[0].Id, 'b1 remains');
+  CheckEqual(Int64(0), Int64(BreakpointEnabledCount(R)), 'none enabled');
+end;
+
 begin
   ProbeMu := Mutex;
   T := TTestSuite.Create('jobs');
@@ -1188,6 +1220,7 @@ begin
   T.Test('D-T4 job gate shed audited', @TestJobGateShedAudited);
   T.Test('Jobs drain terminal once (R-G26)', @TestJobsDrainTerminalOnce);
   T.Test('M-P2L1 job heartbeat tick', @TestJobHeartbeat);
+  T.Test('P3-bp breakpoint registry', @TestBreakpointRegistry);
   if not T.Run then
     Halt(1);
 end.
