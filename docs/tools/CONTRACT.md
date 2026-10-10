@@ -570,6 +570,10 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
   （Kind/Detail/Source 非空，Details 可空）。
 - `billing 4-part`：`TToolBilling{InputTokens,OutputTokens,CacheTokens,ToolCalls}` +
   `ZeroBilling` / `AddBilling`。
+- `billing 金额换算`（M-P2L1 L1 花费缺口，2026-10-10）：`BillingToMicroCents`
+ （token→金额显示换算，纯整数毫厘无浮点；费率调用方注入/千 token 毫厘；
+  负值钳 0，溢出钳 MaxInt64；hub L1 花费接金额面即消费此面；只换算显示，
+  不做扣费真相）。
 - `ToolCapabilities full set`：`CheckCapabilitiesDeclared`（Timeout>=0）。
 - `BehaviorVersion unknown-hard-error`：`KnownBehaviorVersion=(1,0)`，
   他值 `CheckBehaviorVersion=False`。

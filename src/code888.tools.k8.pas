@@ -80,6 +80,14 @@ type
 function ZeroBilling: TToolBilling;
 function AddBilling(const A, B: TToolBilling): TToolBilling;
 
+{ M-P2L1 金额换算纯面（L1 花费缺口；token→金额显示换算，纯整数毫厘，
+  无浮点半点模式不确定；费率由调用方注入（单价/千token毫厘），本单元
+  只做乘加钳制；负值钳 0；溢出钳 MaxInt64；hub L1 花费接金额面即消费此面；
+  三仓对照：grok 计费底稿信任面（借显示换算与调用方供率），拒 codex/opencode
+  服务端计费（本仓只换算显示，不做扣费真相）。 }
+function BillingToMicroCents(const ABilling: TToolBilling;
+  AInputPerK, AOutputPerK, ACachePerK: Int64): Int64;
+
 { BehaviorVersion unknown-hard-error: only Known passes. }
 type
   TBehaviorVersion = record
@@ -250,6 +258,39 @@ begin
   Result.OutputTokens := A.OutputTokens + B.OutputTokens;
   Result.CacheTokens := A.CacheTokens + B.CacheTokens;
   Result.ToolCalls := A.ToolCalls + B.ToolCalls;
+end;
+
+{ M-P2L1：金额 = input/1000*inRate + output/1000*outRate + cache/1000*cacheRate
+  （整数除先行防溢出：(t div 1000)*rate + (t mod 1000)*rate div 1000；
+  任一输入<0 即钳 0 项；和超 MaxInt64 即钳 MaxInt64）。 }
+function BillingToMicroCents(const ABilling: TToolBilling;
+  AInputPerK, AOutputPerK, ACachePerK: Int64): Int64;
+var
+  LPart: Int64;
+  function AddClamped(A, B: Int64): Int64;
+  begin
+    if B > High(Int64) - A then
+      Exit(High(Int64));
+    Result := A + B;
+  end;
+  function Term(ATokens, ARate: Int64): Int64;
+  var
+    LQ, LR: Int64;
+  begin
+    if (ATokens <= 0) or (ARate <= 0) then
+      Exit(0);
+    LQ := ATokens div 1000;
+    LR := ATokens mod 1000;
+    Result := AddClamped(LQ * ARate, (LR * ARate) div 1000);
+  end;
+begin
+  Result := 0;
+  LPart := Term(ABilling.InputTokens, AInputPerK);
+  Result := AddClamped(Result, LPart);
+  LPart := Term(ABilling.OutputTokens, AOutputPerK);
+  Result := AddClamped(Result, LPart);
+  LPart := Term(ABilling.CacheTokens, ACachePerK);
+  Result := AddClamped(Result, LPart);
 end;
 
 function KnownBehaviorVersion: TBehaviorVersion;

@@ -129,12 +129,38 @@ begin
   CheckFalse(CheckMcpModelOutput('   ', R), 'mcp blank rejected');
 end;
 
+{ M-P2L1 金额换算纯面（L1 花费缺口；整数毫厘，无浮点；负值钳 0；溢出钳 Max） }
+procedure TestBillingToMicroCents;
+var
+  B: TToolBilling;
+begin
+  B := ZeroBilling;
+  CheckEqual(Int64(0), BillingToMicroCents(B, 100, 200, 50), 'zero billing zero');
+  B := ZeroBilling;
+  B.InputTokens := 1000;
+  CheckEqual(Int64(100), BillingToMicroCents(B, 100, 200, 50), 'per-k exact');
+  B := ZeroBilling;
+  B.InputTokens := 1500;
+  B.OutputTokens := 500;
+  B.CacheTokens := 2000;
+  CheckEqual(Int64(150 + 100 + 100),
+    BillingToMicroCents(B, 100, 200, 50), 'mixed adds');
+  B := ZeroBilling;
+  B.InputTokens := -10;
+  CheckEqual(Int64(0), BillingToMicroCents(B, 100, 200, 50), 'negative clamped');
+  CheckEqual(Int64(0), BillingToMicroCents(ZeroBilling, -5, 200, 50), 'negative rate clamped');
+  B := ZeroBilling;
+  B.InputTokens := High(Int64);
+  CheckEqual(High(Int64), BillingToMicroCents(B, High(Int64), 0, 0), 'overflow clamped');
+end;
+
 begin
   T := TTestSuite.Create('k8');
   T.Test('error quad', @TestErrorQuad);
   T.Test('stream invariant 3-ctor', @TestStreamInvariant);
   T.Test('caps merge decl', @TestCapsAndMerge);
   T.Test('billing version ext search mcp', @TestBillingVersionExtSearchMcp);
+  T.Test('M-P2L1 billing to microcents', @TestBillingToMicroCents);
   if not T.Run then
     Halt(1);
 end.
