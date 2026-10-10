@@ -265,6 +265,13 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
   （无半搬迁；W7 门测钉住）。
 - **索引**：`checkpoints.json` 是缓存（拒 SQLite，D19）——每点自带
   `meta.json`，索引缺失/损坏/失配即扫目录重建。
+- **FTS 检索**（M-P2F1 R-G29，2026-10-10）：`FindCheckpoints` 摘要面倒排
+  （label + 文件 relpath；快照文件内容不进索引，双轨分离，借 grok
+  `Meta 轻量 picker + 本体点查`；拒 codex rg 子进程全文；实现不 `uses`
+  对照仓）+ `fts.json` 缓存（{version:1, docs:[{id,text}]}，原子发布，
+  D19 同 doctrine）+ 查询 AND 首选空即 OR 兜底（借 grok 查询形）+
+  召回上限 50 + 空 query 即全量列表 + 缺失/损坏/版本失配即重建 +
+  重建失败即线性回退全扫（fail-open 永不抛 False）。
 - **每 prompt 落点**：runtime `cluster.RunTurn` 顶部（用户消息已 admit，
   工具零生效前）+ `SetCheckpointPerPrompt`（默认关 = 零行为变化）+
   `SetCheckpointHost`（`TRuntimeCheckpointHost`：root + 懒 git，异常转

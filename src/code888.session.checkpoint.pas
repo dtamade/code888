@@ -46,6 +46,17 @@ const
   CHECKPOINT_PATCH_MAX = 32768;
   { 单检查点文件数上限（超截断 + FilesTruncated 置位，fail-open 索引诚实） }
   CHECKPOINT_FILES_MAX = 1024;
+  { M-P2F1 检查点 FTS（R-G29；拒 SQLite，D19 缓存 doctrine）：
+    摘要面倒排索引，落盘 `checkpoints/fts.json` 缓存（{version:1, docs:[...]}），
+    缺失/损坏/失配即全量重建（与 checkpoints.json 同 doctrine）。
+    索引面 = label + 文件 relpath（双轨分离：快照文件内容不进索引，
+    借 grok `Meta 轻量 picker + 本体点查`；拒 codex rg 子进程全文）。
+    查询 = AND 首选 + OR 兜底（借 grok 查询形）；召回上限
+    kCkptFtsRecallMax；空 query 即全量列表。 }
+  CHECKPOINT_FTS_VERSION = 1;
+  CHECKPOINT_FTS_FILE = 'fts.json';
+  kCkptFtsRecallMax = 50;
+  kCkptFtsMinTokenLen = 2;
 
 type
   { 检查点宿主端口（装配方实现；nil 宿主 = 轨迹模式） }
@@ -115,6 +126,25 @@ type
     function WriteCheckpointMeta(const CP: TCheckpoint; out Err: string): Boolean;
     function RebuildIndex(out Err: string): Boolean;
     function FindCheckpoint(const AId: string; out CP: TCheckpoint): Boolean;
+    { M-P2F1 fts.json 缓存面（派生缓存，原子发布；D19 同 doctrine） }
+    function WriteFtsIndex(const AList: TCheckpointArray;
+      out Err: string): Boolean;
+    function ReadFtsIndex(out AIds, ATexts: TStringArray;
+      out Err: string): Boolean;
+    function RebuildFtsIndex(out Err: string): Boolean;
+    function MatchFtsIndex(const AIds, ATexts: TStringArray;
+      const AQueryToks: TStringArray; const ARawQuery: string;
+      ARequireAll: Boolean;
+      out AList: TCheckpointArray; out Err: string): Boolean;
+    function ScanCheckpointsLinear(const AQueryToks: TStringArray;
+      const ARawQuery: string; ARequireAll: Boolean;
+      out AList: TCheckpointArray;
+      out Err: string): Boolean;
+    { M-P2F1 两遍选路（先 AND 后 OR；索引面/线性面各走一遍） }
+    function FindCheckpointsTwoPass(
+      const AUseIndex: Boolean; const AIds, ATexts: TStringArray;
+      const AQueryToks: TStringArray; const ARawQuery: string;
+      out AList: TCheckpointArray; out Err: string): Boolean;
     function RestoreCheckpointFiles(const CP: TCheckpoint;
       out AFSRestored: Boolean; out Err: string): Boolean;
     function CreateCheckpointInner(ASession: TSession; const ALabel: string;
@@ -141,6 +171,11 @@ type
     function ListCheckpoints(out AList: TCheckpointArray;
       out Err: string): Boolean;
     function CheckpointCount: Integer;
+    { M-P2F1 检查点 FTS 检索（R-G29；摘要面 label + 文件 relpath 倒排，
+      快照文件内容不进索引；空 query 即全量列表；索引缺失/损坏即重建，
+      重建失败即线性回退全扫，fail-open 永不抛 False）。 }
+    function FindCheckpoints(const AQuery: string; out AList: TCheckpointArray;
+      out Err: string): Boolean;
   end;
 
 function EmptyCheckpoint: TCheckpoint;
@@ -494,6 +529,328 @@ begin
   Result := True;
 end;
 
+{ ── M-P2F1 检查点 FTS（R-G29；纯摘要倒排 + fts.json 缓存 + 线性回退） ── }
+
+function CkptFtsPath(const ACheckpointsDir: string): string;
+begin
+  Result := PathJoin2(ACheckpointsDir, CHECKPOINT_FTS_FILE);
+end;
+
+{ ASCII 回退分词（与 session.index FtsTokenize 同形：小写/alnum/最小长；
+  core text 无词法 facade；CJK 整段即一 token，子串命中由匹配侧兜底）。 }
+function CkptFtsTokenize(const S: string; out ATokens: TStringArray): Boolean;
+var
+  I, N: Integer;
+  C: Char;
+  Cur: string;
+begin
+  Result := True;
+  SetLength(ATokens, 0);
+  N := 0;
+  Cur := '';
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if (C >= 'A') and (C <= 'Z') then
+      C := Chr(Ord(C) + 32);
+    if ((C >= 'a') and (C <= 'z')) or ((C >= '0') and (C <= '9')) then
+      Cur := Cur + C
+    else
+    begin
+      if Length(Cur) >= kCkptFtsMinTokenLen then
+      begin
+        SetLength(ATokens, N + 1);
+        ATokens[N] := Cur;
+        Inc(N);
+      end;
+      Cur := '';
+    end;
+  end;
+  if Length(Cur) >= kCkptFtsMinTokenLen then
+  begin
+    SetLength(ATokens, N + 1);
+    ATokens[N] := Cur;
+  end;
+end;
+
+{ 摘要面取词：label + 文件 relpath（快照文件内容不进索引，双轨分离）。 }
+function CkptFtsDocText(const CP: TCheckpoint): string;
+var
+  I: Integer;
+begin
+  Result := CP.ALabel;
+  for I := 0 to High(CP.Files) do
+    Result := Result + ' ' + CP.Files[I].RelPath;
+end;
+
+{ token 在摘要面的命中（分词命中其一，或 CJK 整段子串命中；
+  大小写已在分词侧折叠，子串侧再折一次防 CJK 整段大小写）。 }
+function CkptFtsTokenHits(const AToken, ADocLower, ARawLower: string;
+  const ADocToks: TStringArray): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(ADocToks) do
+    if ADocToks[I] = AToken then
+      Exit(True);
+  if (AToken <> '') and (Pos(AToken, ADocLower) > 0) then
+    Exit(True);
+  if (ARawLower <> '') and (ARawLower <> AToken) and
+    (Pos(ARawLower, ADocLower) > 0) then
+    Exit(True);
+end;
+
+{ 查询匹配：AND/OR 由调用方选路（借 grok 查询形：先 AND 全命中，
+  空即 OR 任一命中；空 query 由调用方短路；CJK 等零 token 查询走 raw 子串）。 }
+function CkptFtsQueryMatches(const AQueryToks: TStringArray;
+  const ARawQuery, ADocText: string; ARequireAll: Boolean): Boolean;
+var
+  DocToks: TStringArray;
+  DocLower, RawLower: string;
+  I, Hits: Integer;
+begin
+  Result := False;
+  DocLower := LowerCase(ADocText);
+  RawLower := LowerCase(Trim(ARawQuery));
+  if Length(AQueryToks) = 0 then
+  begin
+    { 零 token（CJK 整段等）：raw 子串即判据 }
+    if RawLower <> '' then
+      Result := Pos(RawLower, DocLower) > 0;
+    Exit;
+  end;
+  CkptFtsTokenize(ADocText, DocToks);
+  Hits := 0;
+  for I := 0 to High(AQueryToks) do
+    if CkptFtsTokenHits(AQueryToks[I], DocLower, '', DocToks) then
+      Inc(Hits);
+  if ARequireAll then
+    Result := Hits = Length(AQueryToks)
+  else
+    Result := Hits > 0;
+end;
+
+{ fts.json 写回（{version, docs:[{id, text}]}；派生缓存，原子发布）。 }
+function TCheckpointManager.WriteFtsIndex(const AList: TCheckpointArray;
+  out Err: string): Boolean;
+var
+  B: IJsonBuilder;
+  I: Integer;
+begin
+  Result := False;
+  Err := '';
+  try
+    B := JsonBuilder(1024);
+    B.BeginObject;
+    B.Key('version'); B.Int(CHECKPOINT_FTS_VERSION);
+    B.Key('docs');
+    B.BeginArray;
+    for I := 0 to High(AList) do
+    begin
+      B.BeginObject;
+      B.Key('id'); B.Str(AList[I].Id);
+      B.Key('text'); B.Str(CkptFtsDocText(AList[I]));
+      B.EndObject;
+    end;
+    B.EndArray;
+    B.EndObject;
+    WriteAtomic(CkptFtsPath(CheckpointsDir), StringToBytes(B.ToString));
+  except
+    on E: Exception do
+    begin
+      Err := 'checkpoint: fts write failed: ' + E.Message;
+      Exit(False);
+    end;
+  end;
+  Result := True;
+end;
+
+{ fts.json 读回（版本失配/损坏即 False，调用方全量重建）。 }
+function TCheckpointManager.ReadFtsIndex(out AIds, ATexts: TStringArray;
+  out Err: string): Boolean;
+var
+  Text: string;
+  Doc: IJsonDocument;
+  R, Item: TJsonValue;
+  N, K: UInt32;
+begin
+  Result := False;
+  SetLength(AIds, 0);
+  SetLength(ATexts, 0);
+  Err := '';
+  if not TryReadFileText(CkptFtsPath(CheckpointsDir), Text) then
+  begin
+    Err := 'checkpoint: fts missing';
+    Exit(False);
+  end;
+  Doc := JsonParse(Text);
+  if Doc.HasError or not Doc.Root.IsObject then
+  begin
+    Err := 'checkpoint: fts corrupt';
+    Exit(False);
+  end;
+  R := Doc.Root;
+  if not R.ObjectHas('version') or
+    (Integer(R.ObjectGet('version').AsInt) <> CHECKPOINT_FTS_VERSION) then
+  begin
+    Err := 'checkpoint: fts version mismatch';
+    Exit(False);
+  end;
+  if not R.ObjectHas('docs') or not R.ObjectGet('docs').IsArray then
+  begin
+    Err := 'checkpoint: fts corrupt';
+    Exit(False);
+  end;
+  R := R.ObjectGet('docs');
+  N := R.ArrayLen;
+  for K := 1 to N do
+  begin
+    Item := R.ArrayGet(K - 1);
+    if not Item.IsObject or not Item.ObjectHas('id') or
+      not Item.ObjectHas('text') then
+      Continue;
+    SetLength(AIds, Length(AIds) + 1);
+    AIds[High(AIds)] := ViewToStrLocal(Item.ObjectGet('id'));
+    SetLength(ATexts, Length(ATexts) + 1);
+    ATexts[High(ATexts)] := ViewToStrLocal(Item.ObjectGet('text'));
+  end;
+  Result := True;
+end;
+
+{ fts.json 全量重建（List 真源 + 写回；失败 False）。 }
+function TCheckpointManager.RebuildFtsIndex(out Err: string): Boolean;
+var
+  L: TCheckpointArray;
+begin
+  Result := False;
+  Err := '';
+  if not ListCheckpoints(L, Err) then
+    Exit(False);
+  if not WriteFtsIndex(L, Err) then
+    Exit(False);
+  Result := True;
+end;
+
+{ 索引面线性匹配（fts.json docs 全量内存过滤；id 失配 meta 即跳过，
+  不触发重建——重建由缺失/损坏/版本失配驱动；ARequireAll=True 即 AND，
+  False 即 OR，选路由调用方做，先 AND 后 OR）。 }
+function TCheckpointManager.MatchFtsIndex(const AIds, ATexts: TStringArray;
+  const AQueryToks: TStringArray; const ARawQuery: string;
+  ARequireAll: Boolean;
+  out AList: TCheckpointArray; out Err: string): Boolean;
+var
+  I, N: Integer;
+  CP: TCheckpoint;
+begin
+  Result := True;
+  SetLength(AList, 0);
+  Err := '';
+  N := 0;
+  SetLength(AList, Length(AIds));
+  for I := 0 to High(AIds) do
+  begin
+    if not IsValidCheckpointId(AIds[I]) then
+      Continue;
+    if not CkptFtsQueryMatches(AQueryToks, ARawQuery, ATexts[I], ARequireAll) then
+      Continue;
+    if not FindCheckpoint(AIds[I], CP) then
+      Continue;
+    AList[N] := CP;
+    Inc(N);
+    if N >= kCkptFtsRecallMax then
+      Break;
+  end;
+  SetLength(AList, N);
+end;
+
+{ 线性回退全扫（索引不可用时 List 真源 + 同谓词内存过滤；fail-open；
+  ARequireAll=True 即 AND，False 即 OR，选路由调用方做，先 AND 后 OR）。 }
+function TCheckpointManager.ScanCheckpointsLinear(const AQueryToks: TStringArray;
+  const ARawQuery: string; ARequireAll: Boolean; out AList: TCheckpointArray;
+  out Err: string): Boolean;
+var
+  L: TCheckpointArray;
+  I, N: Integer;
+begin
+  Result := False;
+  SetLength(AList, 0);
+  Err := '';
+  if not ListCheckpoints(L, Err) then
+    Exit(False);
+  N := 0;
+  SetLength(AList, Length(L));
+  for I := 0 to High(L) do
+  begin
+    if not CkptFtsQueryMatches(AQueryToks, ARawQuery, CkptFtsDocText(L[I]),
+      ARequireAll) then
+      Continue;
+    AList[N] := L[I];
+    Inc(N);
+    if N >= kCkptFtsRecallMax then
+      Break;
+  end;
+  SetLength(AList, N);
+  Result := True;
+end;
+
+{ 两遍选路：先 AND 全命中，空即 OR 任一命中（借 grok 先 AND 后 OR；
+  两遍同谓词，索引面与线性面各走一遍，fail-open 语义不变）。 }
+function TCheckpointManager.FindCheckpointsTwoPass(
+  const AUseIndex: Boolean; const AIds, ATexts: TStringArray;
+  const AQueryToks: TStringArray; const ARawQuery: string;
+  out AList: TCheckpointArray; out Err: string): Boolean;
+begin
+  Result := False;
+  SetLength(AList, 0);
+  Err := '';
+  if AUseIndex then
+  begin
+    if not MatchFtsIndex(AIds, ATexts, AQueryToks, ARawQuery, True,
+      AList, Err) then
+      Exit(False);
+    if Length(AList) > 0 then
+      Exit(True);
+    Exit(MatchFtsIndex(AIds, ATexts, AQueryToks, ARawQuery, False,
+      AList, Err));
+  end;
+  if not ScanCheckpointsLinear(AQueryToks, ARawQuery, True, AList, Err) then
+    Exit(False);
+  if Length(AList) > 0 then
+    Exit(True);
+  Result := ScanCheckpointsLinear(AQueryToks, ARawQuery, False, AList, Err);
+end;
+
+function TCheckpointManager.FindCheckpoints(const AQuery: string;
+  out AList: TCheckpointArray; out Err: string): Boolean;
+var
+  QToks, Ids, Texts: TStringArray;
+  FtsErr: string;
+begin
+  Result := False;
+  SetLength(AList, 0);
+  Err := '';
+  if Trim(AQuery) = '' then
+    Exit(ListCheckpoints(AList, Err));
+  CkptFtsTokenize(AQuery, QToks);
+  if not ReadFtsIndex(Ids, Texts, FtsErr) then
+  begin
+    { 缺失/损坏/版本失配即重建；重建失败即线性回退，fail-open 永不抛 False }
+    if RebuildFtsIndex(FtsErr) then
+    begin
+      if ReadFtsIndex(Ids, Texts, FtsErr) then
+        Exit(FindCheckpointsTwoPass(True, Ids, Texts, QToks, AQuery,
+          AList, Err));
+    end;
+    SetLength(Ids, 0);
+    SetLength(Texts, 0);
+    Exit(FindCheckpointsTwoPass(False, Ids, Texts, QToks, AQuery,
+      AList, Err));
+  end;
+  Result := FindCheckpointsTwoPass(True, Ids, Texts, QToks, AQuery,
+    AList, Err);
+end;
+
 function TCheckpointManager.CreateCheckpointInner(ASession: TSession;
   const ALabel: string; out CP: TCheckpoint; out Err: string): Boolean;
 var
@@ -560,6 +917,10 @@ begin
     Exit(False);
   if not RebuildIndex(Err) then
     Exit(False);
+  { M-P2F1：fts.json 增量刷新 best-effort（失败不卡建点，读侧重建兜底；
+    R-G29 增量纪律：单点单 upsert 语义 = 重建全量当量，点数小库可接受） }
+  RebuildFtsIndex(Err);
+  Err := '';
   B := JsonBuilder(128);
   B.BeginObject;
   B.Key('checkpoint_id'); B.Str(CP.Id);

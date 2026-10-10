@@ -8,6 +8,7 @@ program test_session;
 uses
   nextpas.core.thread.init,   { 线程驱动：必须在任何启线程的单元之前（Linux=cthreads） }
   nextpas.core.base,
+  nextpas.core.bytes.ops,
   nextpas.core.fs,
   nextpas.core.git,
   nextpas.core.git.factory,
@@ -4376,6 +4377,153 @@ begin
   end;
 end;
 
+{ ── M-P2F1 检查点 FTS（R-G29；label + 文件 relpath 摘要倒排；
+  fts.json 缓存；缺失/损坏即重建；重建失败即线性回退 fail-open） ── }
+
+procedure TestCkptFtsFindByLabel;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  L: TCheckpointArray;
+  Err: string;
+begin
+  Home := CkTempHome('fts-label');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-ftslab');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'hi'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 'deploy backend', CP, Err), 'c1: ' + Err);
+      CheckTrue(Mgr.CreateCheckpoint(S, 'fix frontend typo', CP, Err), 'c2: ' + Err);
+      CheckTrue(Mgr.FindCheckpoints('backend', L, Err), 'find: ' + Err);
+      CheckEqual(Int64(1), Int64(Length(L)), 'one hit');
+      CheckTrue(Pos('backend', LowerCase(L[0].ALabel)) > 0, 'label hit');
+      CheckTrue(Mgr.FindCheckpoints('BACKEND', L, Err), 'upper: ' + Err);
+      CheckEqual(Int64(1), Int64(Length(L)), 'case-insensitive');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptFtsAndOr;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  L: TCheckpointArray;
+  Err: string;
+begin
+  Home := CkTempHome('fts-andor');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-ftsao');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'hi'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 'deploy backend api', CP, Err), 'c1: ' + Err);
+      CheckTrue(Mgr.CreateCheckpoint(S, 'deploy frontend view', CP, Err), 'c2: ' + Err);
+      CheckTrue(Mgr.FindCheckpoints('deploy backend', L, Err), 'and: ' + Err);
+      CheckEqual(Int64(1), Int64(Length(L)), 'and narrows');
+      CheckTrue(Mgr.FindCheckpoints('backend frontend', L, Err), 'or: ' + Err);
+      CheckEqual(Int64(2), Int64(Length(L)), 'or widens');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptFtsMissingRebuilds;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  L: TCheckpointArray;
+  Err: string;
+begin
+  Home := CkTempHome('fts-miss');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-ftsmiss');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'hi'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 'release notes', CP, Err), 'c1: ' + Err);
+      CheckTrue(DropFileIfExists(PathJoin3(S.PersistDir,
+        'checkpoints', 'fts.json')), 'drop fts');
+      CheckTrue(Mgr.FindCheckpoints('release', L, Err), 'rebuild: ' + Err);
+      CheckEqual(Int64(1), Int64(Length(L)), 'rebuilt hit');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptFtsCorruptFallsBack;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  L: TCheckpointArray;
+  Err: string;
+begin
+  Home := CkTempHome('fts-corrupt');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-ftscor');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'hi'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 'hotfix payment', CP, Err), 'c1: ' + Err);
+      WriteAtomic(PathJoin3(S.PersistDir,
+        'checkpoints', 'fts.json'), StringToBytes('{broken'));
+      CheckTrue(Mgr.FindCheckpoints('payment', L, Err), 'fallback: ' + Err);
+      CheckEqual(Int64(1), Int64(Length(L)), 'linear hit');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestCkptFtsEmptyIsList;
+var
+  Home: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  CP: TCheckpoint;
+  L: TCheckpointArray;
+  Err: string;
+begin
+  Home := CkTempHome('fts-empty');
+  S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-ftsempty');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'hi'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 'alpha point', CP, Err), 'c1: ' + Err);
+      CheckTrue(Mgr.CreateCheckpoint(S, 'beta point', CP, Err), 'c2: ' + Err);
+      CheckTrue(Mgr.FindCheckpoints('', L, Err), 'empty: ' + Err);
+      CheckEqual(Int64(2), Int64(Length(L)), 'empty is list');
+      CheckTrue(Mgr.FindCheckpoints('zzz-no-such-thing', L, Err), 'miss: ' + Err);
+      CheckEqual(Int64(0), Int64(Length(L)), 'miss is empty');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
 { ── Wave 4 刀 18：脱敏导出 + 分享三态 ──────────────────────────────── }
 
 function K18Home: string;
@@ -6047,6 +6195,11 @@ begin
   T.Test('ckpt archive child', @TestCkptArchiveChild);
   T.Test('ckpt rollback to newer fails', @TestCkptRollbackToNewer);
   T.Test('ckpt count', @TestCkptCount);
+  T.Test('ckpt fts find by label', @TestCkptFtsFindByLabel);
+  T.Test('ckpt fts and-or', @TestCkptFtsAndOr);
+  T.Test('ckpt fts missing rebuilds', @TestCkptFtsMissingRebuilds);
+  T.Test('ckpt fts corrupt falls back', @TestCkptFtsCorruptFallsBack);
+  T.Test('ckpt fts empty is list', @TestCkptFtsEmptyIsList);
   T.Test('export sanitize json pair (k18)', @TestExportSanitizeJsonPair);
   T.Test('export sanitize env pair (k18)', @TestExportSanitizeEnvPair);
   T.Test('export sanitize bearer+pkey (k18)', @TestExportSanitizeBearerPkey);

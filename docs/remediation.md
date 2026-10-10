@@ -5330,7 +5330,7 @@ make docs-check
 | R-G26 | jobs 进度无 `Progress可丢/Terminal恰一次` 纪律（grok 形） | DrainJobs 只有功能断言，无丢弃语义契约 | 进度纪律成文 + drain 端到端断言（terminal 恰一次，progress 可丢不影响终态） | R-T7 | 纪律注记 + 用例在位；test-runtime 绿 |
 | R-G27 | `Always` 前缀键无 scope 上界（grok 两规则：harness-owned decision + 同 vein/decline binding） | 信任源可无界放大 | `Always` 键 scope 规则成文 + 前缀越界拒绝用例 | R-T7 | 规则注记 + 用例在位；permission 面绿 |
 | R-G28 | relay 计时测试依赖真 turn（cursor/stitch/replay 无合成文件直写法） | 只有 gated 计时 + bench，无 grok 式合成直写 | 合成文件直写 cursor/stitch/replay 用例（不跑 turn，不碰 wall-clock） | R-T7 | 用例在位；test-server 绿 |
-| R-G29 | 检查点 FTS 索引缺席（codex/grok 均有，code888 只有 WAL 全扫） | 索引是独立存储工程，非本刀可附带 | P2 单独立项（本章只登记，不建任务） | — | 登记在 R3 不排入项（P2 立项输入，非本轮遗漏） |
+| R-G29 | 检查点 FTS 索引缺席（codex/grok 均有，code888 只有 WAL 全扫） | 三仓对照勘探：grok 双轨分离 + 触发器同步 + AND/OR 查询形可借，codex rg/BM25 与 opencode 影子仓可拒（见 M-P2F1 勘探） | M-P2F1 已落地：`FindCheckpoints` 摘要倒排 + `fts.json` 缓存 + AND/OR + 召回 50 + 线性回退 fail-open | M-P2F1 | `test_session` +5 全绿（163/0/0）；本行即闭环证据 |
 | R-G30 | 会话二级 sqlite-FTS 索引缺席（truth 保持 WAL 前提下的 grok 形索引） | 同上，存储工程 | P2 单独立项（本章只登记） | — | 登记在 R3 不排入项（P2 立项输入，非本轮遗漏） |
 | R-G31 | 信封 `seq/cursor/调用方幂等键` 可选字段未设计（三家各解一半的超越点） | 需 hub Q1（id 分域）先定，否则键域无主 | 已决不加字段（hub §3.3 已落地：id 即幂等键，会话域 NextId；cursor 复用 X-Code888-Cursor 头；无 seq 字段；见 envelope 头注 DECIDED） | — | 本地已决，见 envelope 头注；解堵仅当 hub v2 强制新 REQUIRED 字段（届时扩展不断 v1） |
 

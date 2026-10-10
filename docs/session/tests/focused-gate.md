@@ -46,14 +46,17 @@
 | K87 interleave / concurrent stress / terminated rename | `TestK87InterleavedMetaSnapshot`, `TestK87ConcurrentAppendTitleStress`, `TestK87RenameTerminatedRaises` |
 | R3 L1a 只读 cursor | `TestEventCursorFind`：`m2/m3` 行位递增、未知 id 即 0（CONTRACT §6.3 只读语义：物理行 1-based 含空白、0 不抛、遇坏即止、不愈合 torn-tail、非窗口下标） |
 
-### D-checkpoint：多域检查点（20）
+### D-checkpoint：多域检查点（20 + M-P2F1 FTS 5）
 
 `TestCkptTrailOnly`, `TestCkptWatermark`, `TestCkptIndexRebuild`, `TestCkptCorruptIndex`,
 `TestCkptSessionMismatch`, `TestCkptNonPersisted`, `TestCkptSnapshotRestore`,
 `TestCkptCreatedRemoved`, `TestCkptDeletedRecreated`, `TestCkptUntrackedAfterRemoved`,
 `TestCkptPatchTruncated`, `TestCkptRollbackTurns`, `TestCkptRollbackClamp`,
 `TestCkptRollbackInvalid`, `TestCkptFoldOnLoad`, `TestCkptNoUserTurns`,
-`TestCkptArchiveSelf`, `TestCkptArchiveChild`, `TestCkptRollbackToNewer`, `TestCkptCount`
+`TestCkptArchiveSelf`, `TestCkptArchiveChild`, `TestCkptRollbackToNewer`, `TestCkptCount`,
+`TestCkptFtsFindByLabel`, `TestCkptFtsAndOr`, `TestCkptFtsMissingRebuilds`,
+`TestCkptFtsCorruptFallsBack`, `TestCkptFtsEmptyIsList`
+（M-P2F1 R-G29：label + 文件 relpath 摘要倒排 + `fts.json` 缓存 + 缺失重建 + 损坏线性回退 fail-open；快照文件内容不进索引）
 
 ### D-export：脱敏导出 + 分享三态（8）
 
