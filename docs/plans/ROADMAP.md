@@ -140,6 +140,19 @@ Phase 关闭 ⟺ 相关模块行达到约定状态 + 集成门测绿
 
 **P2 backlog（显式立项，非遗留；触发即排刀，一次一刀）**：M-P2F1 检查点 FTS 索引 DONE 2026-10-10（R-G29；DoD 达成：`FindCheckpoints` 摘要倒排 + `fts.json` 缓存 + AND/OR + 线性回退 fail-open + 门测 +5；见 session CONTRACT §6.3.2）→ M-P2F2 会话打分排序 DONE 2026-10-10（R-G30；DoD 达成：`SessionIndexFindRanked` 同召回集 + 打分降序 + 召回帽 + 门测 +2；拒 SQLite 不变，见 session CONTRACT §6.6.2）→ M-P2S scrollback 留存窗 DONE 2026-10-10（R-standalone M；DoD 达成：`SetRetainBlocks` 0=不限默认 + >0 只留尾部 + 世代递增 + RetainedDropped 可观测 + 真源不动 + 门测 +4；见 tui SCROLL.md M-P2S 节）→ M-P2L1 金额换算 DONE 2026-10-10（L1 花费缺口首刀；DoD 达成：`BillingToMicroCents` 纯整数毫厘 + 负值钳 0 + 溢出钳 Max + 门测 +1；见 tools CONTRACT）→ M-P2L1 作业心跳 DONE 2026-10-10（L1 花费缺口次刀；DoD 达成：`JobHeartbeatTick` running 即 +1 终态保持 + `JobStateIsTerminal` 纯判定 + 门测 +1；见 runtime CONTRACT §3.3）→ M-P2L1 变更集对象 DONE 2026-10-10（L1 变更集缺口收官刀；DoD 达成：`TChangeSet` 拆条 + 整批/逐文件批 + pending 计数 + 执行路径零改动 + 门测 +3；见 tools CONTRACT）。五项各有 DoD 与触发序，不设模糊“后继”。
 
+**L1 八件回执表（hub 协作函 P1 节验收件，落本计划文档；三态：现货 / 需新增 / 不支持走 caps 灰显）**：
+
+| # | L1 件（IDE spec §3.2） | 回执 | 证据落点 |
+|---|---|---|---|
+| 1 | run（create/cancel/status） | 现货 | runtime jobs：`StartJob`/`CancelJob`/`JobById` + turn 接线（`test_jobs` 23/0/0） |
+| 2 | plan（先计划改批再执行） | 现货 | session `plan_approved/plan_denied` 事件 + runtime plan（`test_plan`） |
+| 3 | tool 事件流（边做边播） | 现货 | turn 工具循环 + `DrainFinished` 回注（`job:` 命名空间 tool 消息） |
+| 4 | 反问（中途要内容） | 现货 | tools `Question`（`code888.tools.question`，Wave 1 刀 3）+ 确认回调面 |
+| 5 | 变更集（落盘前 diff，整批/逐文件批） | 部分现货 | 对象 DONE（M-P2L1 `TChangeSet`，`test_tools` TC-CS-001..003）；落盘执行 + caps plumbing 需新增（P2 整刀） |
+| 6 | 检查点（危险前快照，可回滚） | 现货 | session checkpoint：`SnapshotFiles` + `RollbackTurns`/`RollbackTo`（pre-rollback 点 fail-closed）+ M-P2F1 FTS 索引 |
+| 7 | 后台跑（离线跑，完叫人，接心跳） | 现货 | runtime jobs + M-P2L1 心跳（`JobHeartbeatTick`/`JobStateIsTerminal`） |
+| 8 | 花费（token/成本/压力信任面） | 部分现货 | 换算 DONE（M-P2L1 `BillingToMicroCents`）；服务端计费不支持（hub 侧已定不做，前端灰显） |
+
 **R3 阶段（Phase 8，状态：R3-spec 最小闭环 DONE 2026-10-01，codelink P0-1/P0-2/P1 DONE，下一刀 L1 缺口 / P2 M-P2F1；旧 L0–L6 NEXT 口径作废，见 §4 codelink 行）**：愿景 = 注册用户凭 API key 从开发机接入公网 hub，手机 PWA 与外部 web 回连自己机子；服务谁 = 多租户个人旗舰用户。范围边界 = 本期做薄 hub 路由管控 + 内核出站 WSS 常驻纯面（历史快照：P0-2 起出站主体移交 codelink888，daemon 只接回环不再拨号，见 §4 codelink 行） + `(tenant,sessionId)` 路由 + 续传去重 + 按租户限流审计 + PWA 三页纯面；不做 = QUIC 首版（后继，见证阻塞中）原生 APP（后继）hub 存 agent 状态真出站拨号（待 core 出站 WSS 门面反哺）。阶段依赖 = R1/R2 骨架已 DONE，`resume` 刀（L1a session 索引 → L1b server 去重）先于 `relay` 刀。里程碑 = 多租户最小闭环一轮绿（注册/接入/路由/问答/审批纯面）+ 洪泛按租户 `retryable:true` 纯面（2 租户 × 128 并发口径，hub 桶 64+32/s）+ `tests/server` 全绿（时点冻结值 rpc 18/transport 13/agent 109/daemon 55/superset 7/http 32，冻结时点 2026-10-03 L5 双门，现行时点值见 §8；旧 R3-spec 基数 14/13/102/44/4/16 为 2026-10-01 冻结备查；SHUT 收尾 +2 即 daemon 57 见 §8 另行，不在 R3 里程碑口径内）+ 真 daemon live e2e（`/healthz` 200 `/readyz` 200 `/rpc` 无鉴权 `-32001`，LSP+HTTP 共存）；`bench_quic` 仅见证（core `bench_quic` 编译期 FPC 内部错阻塞，已记录，未豁免；pin `e50f4c6`）。变更记录 = 2026-09-30 由 R1/R2 收口新增 R3；2026-10-01 L0-L3b 全刀合入（L0b/L0c 文档 → L1a cursor → L1b 去重三分 → L2 票据退避 → L3a 配对 → L3b-hub 分桶审计 → L3b-server 租户等式），原因见 R3 spec 审查（QUIC 不可达拆后继、六单元拆序）。
 
 剩余增量队列（按依赖序；M8 四刀 / M11 收口点 / M10 S4-S5 / M5 首刀 / M12 后置刀 / M13 tui 收口 / **M10 外部执行器落地** / **env-secrets 前缀漂移**均已收口，2026-08-14~16，见 §8，不再列出）：
