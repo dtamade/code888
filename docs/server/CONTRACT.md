@@ -166,6 +166,7 @@ LSP/JSON-RPC 请求
 | 请求 | `code888/ide/context` | **扩展面 Freeze（Wave 4 刀 16）**：IDE 单向推送 selection/tab 引用 `{selections:[{path,startLine,startChar,endLine,endChar}],openTabs:[...],activeTab}`；全可选键，path 必需 + 行列 ≥1 整数，否则 -32602；成功 `{"ok":true}`（server 级存最近一次；P2 刀 16 起消费注入 turn，见下行；扩展本体仓外实现） |
 | 请求 | `code888/ide/context/get` | **扩展面 Freeze（Wave 4 刀 16）**：查询最近一次推送（未推送过 = 空上下文） |
 | 请求 | `code888/session/export` | **导出 Freeze（Wave 4 刀 18）**：脱敏全量导出 `{sessionId!, sanitize?=true, destination?=file}` → 导出文档 `ExportDoc`；缺席 -32602；`destination:"link"` 恒过分享三态门（`disabled`→配置禁用理由，余→无 relay 理由；公网 relay 列非目标）；L2-2 起 CLI `export` 经 `server.udsrpc` 通道消费本方法（RPC 优先本地兜底，文案口径与本地同源） |
+| 请求 | `code888/jobs/list` | **jobs 只读面（P2-8，2026-10-11）**：会话域在表快照只读 `{sessionId!}` → `JobsList`（见 §9.6）；只读放行（忙态可查）；缺席/未知会话走 scope 门既有 `-32602` |
 | 请求 | `code888/permission/rules` | **L2-4 生效档位查询（无参只读，2026-10-03）**：daemon 自身装配单源（`PermissionProfileFromConfig` + 默认上下文，与 `SetToolsEnabled` 装配同源）→ `{"rules":行协议}`（`ExportPermRules` 行协议：`profile:` 首行 + `profile_status:` 档位审计行 + 规则/学习/外部询问/doom 阈值行）；CLI override 旗（`--allow/--deny/--profile`）是本地审计意图，不经 RPC（在场即走本地，B176 同族）；follower 放行（无 sessionId，不经 scope 门）；schema 方法集 25→26（位置 approval 后/documents 前）；门测 `test_agent`（daemon 方法 + schema 快照）+ `test_superset`（rules 文本边）+ `test_daemon`（L2-4 通道件 E2E） |
 | 通知 | `code888/progress` | 可选：阶段/百分比 |
 
@@ -320,6 +321,7 @@ function ParseIdentityParams(const P: TJsonValue;
 | `StatusInfo` | `{version,authed,sessions,subscribed}` |
 | `ExportDoc` | `{version:1,session,workspace,sanitized,redactions,destination,events[]}`（刀 18；坏行/超限不落半文档，直接错） |
 | `BreakpointList` | `{breakpoints:[{id,enabled,key}]}`（P3-bpui1；key=服务端 `MakeApprovalKey` 生成回显，客户端禁重序列化；见 §9.5） |
+| `JobsList` | `{jobs:[{id,state,beat,recorded}]}`（P2-8；state=`JobStateToStr` 与 runtime 落轨载荷同源 `running/done/failed/cancelled`；空表即 `jobs:[]`；见 §9.6） |
 
 ### 取消 signal 语义（冻结，S6/S14 行为）
 
@@ -379,6 +381,13 @@ function ParseIdentityParams(const P: TJsonValue;
 - **逐次命中确认（P3-bpui2）**：`code888/breakpoint/decide{sessionId!,id!,approved!}`→首决 `{ok:true,first:true,approved}`；后到 `-32602` + `data.code=breakpoint-superseded,retryable:false`（附首决 `approved`，与审批双端同形）；无在飞命中（超时摘除后迟到/从未命中）`-32602` + `data.code=breakpoint-expired,retryable:false`（重跑 turn 即重命中，重决无意义）；跟随端可决；**不过 session gate**（turn 持门等决中他端可决）；缺参/未知会话走既有 `-32602`。turn 侧 `ServerBreakpointConfirm`：`__breakpoint__:` 前缀分流断点命中（余下委托默认确认，常规确认行为零变）→登记在飞→`breakpoint-hit{id}` 事件（订阅白名单可配，仍只回本连接）→10ms 切片 poll 等决（缺省 30s，门测缝覆盖）→超时/取消即暂停 fail-closed 并摘除（deny 本次阻断不断点失活：断点仍在表，下次重跑同 key 仍命中重问）。线程路由：同步路 `HandleTurnRun` 置 threadvar 会话、finally 复位；异步路段会话堆串随机器、段进入重装、收尾释放。daemon 段共享断点表（含在飞 pending，与 Approvals 同生命周期同收尾；HTTP `/rpc`+`/ws` 每请求自持有隔离，面不变）。
 - **拒绝**：LLM 工具面先行（被测 agent 自改断点）、CLI/TUI/配置多入口同铺、持久化（项目 DB/配置）、模糊匹配、sticky resume/自动禁用、连带取消（opencode reject 同会话 pending 全取对象）。deny 本次阻断不断点失活（第 2 刀语义，见 runtime CONTRACT §3.3）。
 - **门测**：`test_agent` +2（管理 RPC 全路：设/列/清/覆盖/跨连接一致/未知会话/缺参/幂等清/忙态拒，TC-BPUI1-001/002 + caps False 钉死 TC-IDECAPS-001）+ schema 快照三方法（approval 后/permission 前，方法集 27→30，loopback golden `>=27` 下界不动）+ P3-bpui2 **+4**（在飞纯面 TC-BPUI2-001 + 逐次命中全路 TC-BPUI2-002：批放行不写 store/拒暂停具名/迟到 expired/缺参未知会话 + 持门可决 TC-BPUI2-003 + 超时暂停重问 TC-BPUI2-004；caps True 同步 TC-IDECAPS-001）+ schema 快照一方法（decide 在 list 后/permission 前，结果形复用 `ApprovalRace`，方法集 30→31）+ 事件 kinds 6→7（`breakpoint-hit` 增补）。
+
+## 9.6 后台任务只读面（P2-8 jobs/list，2026-10-11；对照 opencode BackgroundJob 列表只读面/grok TasksPane 快照只读/codex agents-overview 只读聚合，三仓皆 list-only 不经 RPC 启停）
+
+- **面**：`code888/jobs/list{sessionId!}`→`JobsList`（行 `{id,state,beat,recorded}`；行文 `JobStateToStr` 单源，与 runtime 落轨载荷同值 `running/done/failed/cancelled`；空表即 `jobs:[]`，不抛）。
+- **真源**：entry `Rt.Jobs.Snapshots` 单锁值拷贝（`FTableMut` 内取 Rt 句柄，出锁后读快照；与 `BreakpointList` 同形只读放行——忙态可查）。
+- **拒绝**：RPC 启停/等待/取消/提权（start/wait/cancel/promote 一律无 RPC 方法；受权启动仍走宿主 `PrepareToolCall` 审批门，server 层不另开入口）。
+- **门测**：`test_agent` +1（空表空数组/未知会话 `-32602`）+ schema 快照一方法（decide 后/permission 前，结果形行数组形复用，方法集 31→32）。
 
 ## 10. 相关文档
 
