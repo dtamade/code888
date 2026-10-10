@@ -1318,6 +1318,33 @@ begin
   CheckEqual(Int64(0), Int64(BreakpointEnabledCount(R)), 'none enabled');
 end;
 
+{ P2-17 tool-name-only 宽匹配（exact 优先，宽匹配兜底；裸 tool 名条目
+  命中该 tool 全调用；禁 tool 名关闭宽匹配；子串/通配不做；名键单源）。 }
+procedure TestBreakpointNameOnly;
+var
+  R: TBreakpointRegistry;
+  Hit: TBreakpoint;
+begin
+  R := Default(TBreakpointRegistry);
+  CheckTrue(BreakpointSet(R, 'w1', BreakpointNameKeyOf('Exec'), True),
+    'name-only entry set');
+  CheckTrue(BreakpointHitCheck(R, 'Exec:{"a":1}', Hit), 'name hits any input');
+  CheckEqual('w1', Hit.Id, 'wide hit carries id');
+  CheckTrue(BreakpointHitCheck(R, 'Exec:{"b":[1,2]}', Hit),
+    'name hits other input');
+  CheckFalse(BreakpointHitCheck(R, 'Read:{"a":1}', Hit),
+    'other tool misses');
+  CheckFalse(BreakpointHitCheck(R, '', Hit), 'empty misses');
+  CheckEqual('', BreakpointNameKeyOf(''), 'empty name empty key');
+  CheckTrue(BreakpointSet(R, 'e1', 'Exec:{"a":1}', True), 'exact entry set');
+  CheckTrue(BreakpointHitCheck(R, 'Exec:{"a":1}', Hit), 'exact still hits');
+  CheckEqual('e1', Hit.Id, 'exact wins over wide');
+  CheckTrue(BreakpointSet(R, 'w1', BreakpointNameKeyOf('Exec'), False),
+    'wide disabled');
+  CheckFalse(BreakpointHitCheck(R, 'Exec:{"z":0}', Hit),
+    'disabled wide misses');
+end;
+
 { P3-bptui 命中名形纯面：起始保留前缀判定 + Id 提取（TUI 确认框双选项/
   键路吞 a/桥拒 Always 三方同判据；中缀/空串/大小写变形一律 False）。 }
 procedure TestBreakpointHitPolicy;
@@ -1473,6 +1500,7 @@ begin
   T.Test('M-P2L1 job heartbeat tick', @TestJobHeartbeat);
   T.Test('P2-4 jobs tick harvest', @TestJobsTickHarvest);
   T.Test('P2-5 jobs snapshot', @TestJobsSnapshot);
+  T.Test('P2-17 breakpoint tool-name-only', @TestBreakpointNameOnly);
   T.Test('P3-bp breakpoint registry', @TestBreakpointRegistry);
   T.Test('P3-bptui breakpoint hit policy', @TestBreakpointHitPolicy);
   T.Test('P3-bptui breakpoint list note+snapshot', @TestBreakpointListNoteSnapshot);

@@ -5,6 +5,10 @@ unit code888.runtime.breakpoint;
  * 暂停机制），与审批拒绝区分（命中不写 ApprovalStore、不记 user denied；
  * 接线归 turn wiring 另刀，本单元只给 registry）。
  * 键形 = MakeApprovalKey(tool, raw_input_json) 精确匹配（现货键单源）；
+ * P2-17 起 tool-name-only 宽匹配：key 为裸 tool 名（无 ':'）的条目命中
+ * 该 tool 全调用（exact 优先，宽匹配只在 exact 未命中时兜底；Enabled 门
+ * 与 ApprovalKey 空拒不变；子串/通配符不做——精确前缀 `tool:` 即边界，
+ * 见 BreakpointNameKeyOf 单源）。
  * 暂无 glob/计数/持久化（v1 最小交集）。
  * 对照：借 grok pause/resume 词义，拒其 goal 级状态 + codex/opencode 无复用
  * （codex skill 已请教 gpt-6.1-sol xhigh，结论落本单元头注）。
@@ -39,6 +43,9 @@ function BreakpointList(const R: TBreakpointRegistry): TBreakpointArray;
 { 命中判定（精确 Key + Enabled；命中即 Hit 回条目，否则 False）。 }
 function BreakpointHitCheck(const R: TBreakpointRegistry;
   const AApprovalKey: string; out AHit: TBreakpoint): Boolean;
+{ P2-17 tool 名键单源（裸 tool 名即宽匹配键；`tool:` 前缀精确即边界，
+  子串/通配符不做）：空名即 ''（调用方视为空拒，不建宽匹配条目）。 }
+function BreakpointNameKeyOf(const AToolName: string): string;
 { 启用位数（门测缝；UI 角标计数单源）。 }
 function BreakpointEnabledCount(const R: TBreakpointRegistry): Integer;
 { 管理表快照（值拷贝数组：推送 runtime 前与管理表断引用共享，
@@ -98,7 +105,8 @@ end;
 function BreakpointHitCheck(const R: TBreakpointRegistry;
   const AApprovalKey: string; out AHit: TBreakpoint): Boolean;
 var
-  I: Integer;
+  I, C: Integer;
+  LTool: string;
 begin
   Result := False;
   AHit := Default(TBreakpoint);
@@ -110,6 +118,27 @@ begin
       AHit := R.Entries[I];
       Exit(True);
     end;
+  { P2-17 tool-name-only 兜底：exact 未命中时，裸 tool 名条目命中该 tool
+    全调用。tool 名取 key 首个 ':' 之前（MakeApprovalKey 形恒 `tool:json`；
+    无 ':' 即整串——调用方恒传此形，无 ':' 形不误宽匹配别家 key）。 }
+  C := System.Pos(':', AApprovalKey);
+  if C > 1 then
+    LTool := System.Copy(AApprovalKey, 1, C - 1)
+  else
+    LTool := AApprovalKey;
+  for I := 0 to High(R.Entries) do
+    if R.Entries[I].Enabled and (R.Entries[I].ApprovalKey = LTool) then
+    begin
+      AHit := R.Entries[I];
+      Exit(True);
+    end;
+end;
+
+{ P2-17 tool 名键单源实现（见上注；trim 不做——tool 名恒标识无空白，
+  空白 tool 名由 Set 侧空 Key 拒收，见 BreakpointSet）。 }
+function BreakpointNameKeyOf(const AToolName: string): string;
+begin
+  Result := AToolName;
 end;
 
 function BreakpointEnabledCount(const R: TBreakpointRegistry): Integer;
