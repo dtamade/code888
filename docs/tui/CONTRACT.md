@@ -1370,12 +1370,12 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 > 范围：slash `/breakpoint [list|clear <id>]`（`set` 只开调用选择器，不手输 JSON）+ 对话模态 `breakpoint@4` 动作 + 逐次命中人工确认（`放行一次/阻断本次`二选项，无 Always）。本地窄口控制（桥持表 + 推送本地 runtime），不经 daemon RPC。
 
 - 三仓对照择优（codex skill gpt-6.1-sol xhigh 裁决）：slash 归 TUI（opencode `/pause` 形借词义，拒 codex goal 级状态）；调用选择经同一控制面管理（grok 全键盘三键拒，取 opencode 二元 y/n 同构）；确认仅 `放行一次/阻断本次`（codex 三档 approve/edit/deny 拒，F-F always 在断点域恒禁——policy+key+render+bridge 四层同判据）。
-- 键/载荷 exact-only：`MakeApprovalKey(tool, raw_input_json)` 唯一键单源（客户端禁重序列化）；picker 携原文 input；`efBreakpointSet` 载荷 `tool#10input` 首个 `#10` 分隔（编解码单源 `code888.tui.port`）。
+- 键/载荷（P2-20 名键同步）：input 非空即 `tool:input` exact，空即 `BreakpointNameKeyOf` 名键（与 server P2-18 `BreakpointServerKeyOf` 同形；跨层直引禁，语义由 runtime 叶单源保证）；picker 携原文 input；`efBreakpointSet` 载荷 `tool#10input` 首个 `#10` 分隔（编解码单源 `code888.tui.port`）。
 - 动作栏 `kModalActBreakpoint=4`（fold 后内容组相邻，恒显；close/fork/xdiff/locate/diff 后移一位，`kModalActCount 9→10`，尾部隐藏只动末两项）；picker 与 fork 同形（open 互斥一位、候选 `FCache.BpCands` 同生共灭、游标 `BpSel` 纯面）。
-- 桥语义（server `HandleBreakpoint*` 同形本地版）：set（忙态/无会话/坏参 False+ANote；同 tool 覆盖；64 封顶 shed；成功推送 `SetBreakpoints` 快照）；clear 幂等（未知 Id 亦 True，ANote 区分在席/缺席）；list 只读放行（ANote=`BreakpointListNote` 行文）。`NewBound` 后快照带表重装。
+- 桥语义（server `HandleBreakpoint*` 同形本地版）：set（忙态/无会话/空 tool False+ANote；空 input 即名键；同 tool 覆盖；64 封顶 shed；成功推送 `SetBreakpoints` 快照）；clear 幂等（未知 Id 亦 True，ANote 区分在席/缺席）；list 只读放行（ANote=`BreakpointListNote` 行文）。`NewBound` 后快照带表重装。
 - Always 四层禁：policy（turn 断点路不写 store 不看 Always）+ key（input 吞 `a`，`ckoIgnore` 零 effect 待决保持）+ render（动作行/标题/footer 同判据换二选项行）+ bridge/loop（桥 `AnswerConfirmAlways` 拒收待决断点；loop `approve-always` 遇断点收敛普通批准）。
 - 候选派生：`TuiBreakpointCands`（根消息起至下一 mrUser 区间内 pkToolUse，Name 非空，input 原文直通，cap 64）；会话 `FMsgs` 快照同代留存（快跳亦换装）；模态动作与 `/breakpoint set` 双入口同源注入。
-- 门测：`test_session` `breakpoint confirm render/picker flow`（吞 a/渲染/选择器 E2E/载荷直通/slash list-clear）+ `test_loop` `breakpoint effects via ports`（真 loop 落 Fake 窄口三效果+失败回执）+ `test_slash` 17 命令（含 `/breakpoint` sgRun）+ runtime `test_jobs` breakpoint 叶（27 项）。
+- 门测：`test_session` `breakpoint confirm render/picker flow`（吞 a/渲染/选择器 E2E/载荷直通/slash list-clear）+ `test_loop` `breakpoint effects via ports`（真 loop 落 Fake 窄口三效果+失败回执）+ `test_loop` `breakpoint bridge name-key`（P2-20：真桥空 input 即名键 + exact 覆盖 + 空 tool 用法错）+ `test_slash` 17 命令（含 `/breakpoint` sgRun）+ runtime `test_jobs` breakpoint 叶（27 项）。
 
 ## 43. P3-panel row5 断点面板（2026-10-10 落地；§42 后追加，只增不改旧节）
 
