@@ -30,7 +30,7 @@ type
   TCliCommand = (
     ccNone,          // 内部：未匹配/缺省
     ccVersion,       // code888 version
-    ccTui,           // code888 tui（M13 S23：LaunchTui 真终端）
+    ccTui,           // code888 tui [--uds]（M13 S23：LaunchTui 真终端；P2-15：--uds 跟随链路覆盖经 LaunchTuiSock）
     ccHelp,          // --help / 无参
     ccAnalyze,       // code888 analyze <prompt…>（--format/--tools/--allow/--deny/--local；L2-A：bare+plain RPC 优先经 UDS 走 daemon turn，两步暖加载+本地兜底，override 旗/json 系/显式 config/--local 走本地）
     ccServerLsp,     // code888 server lsp [--stdio] [--tools]（M12 S2 + 刀 13）

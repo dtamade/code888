@@ -1336,9 +1336,8 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   时间戳比对（`TuiUdsPollDue`，5000ms 状态面节律），不新增全局节流器。
 - **接线形状**：启动点经 `udssnap` 薄 helper 一次决议
   （决议序：显式路径（调用方给定时）> 缺省 `<Code888Home>/codeServer888.sock`
-  > 空即 `--local`；当前 `code888 tui` 无 `--uds` 旗标（`tui takes no arguments`），
-  装配点显式参数固定 `''` 即恒走缺省，显式臂由 `TuiUdsResolveSock` 纯面承载
-  （门测锁定），CLI 旗标后刀另加；
+  > 空即 `--local`；`code888 tui` 经 `--uds <path>` 显式供给（P2-15；
+  `ParseTuiOptions` 纯解析 + `LaunchTuiSock` 薄通道路由，缺省恒走缺省臂），
   token 经 `UdsLocalToken` 只读；0700/僵尸/就绪沿 `discover` 纯面，失败
   fail-closed 回本地）→ loop 节流 `PumpUdsFollow` → 会话既有 setters +
   新增 `SetUdsError/ClearUdsError` 错行。`tui → server.*` 仍仅 `udssnap` 一处
@@ -1438,6 +1437,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 三仓对照择优：opencode 后台完成通知（借完成即回显形）+ grok 后台行状态跟终态（借终态即呈现，拒其 output_file 列）+ codex 无复用（TUI 无后台完成面，拒）。
 - 层规：泵置位、loop 消费呈现（与 turn 结束下降沿同形：泵只记位，呈现归 loop；双泵入口同置位，消费点唯一）。
 - 门测：`test_loop` `jobs tick pump` 续断言（收割置位/读走即清/空表不置）。
+
+## 47.2 P2-15 tui 跟随链路覆盖（2026-10-11 落地；§47.1 后追加，只增不改旧节）
+
+> 范围：`code888 tui --uds <path>` 显式覆盖跟随链路（缺省恒走缺省决议；`tui takes no arguments` 旧 frozen 文案退役，改“只收 `--uds`”）。D-UDS-L1 §40.1 路由三分逐字沿用，不另立路由；facade 窄面 1→2（`LaunchTuiSock` 与 `LaunchTui` 同装配，旧入口即新入口空串薄转发）。
+
+- 落点：`ParseTuiOptions`（cli.parse 纯解析：只认 `--uds <path>`，空 Rest 即缺省；重复/空值/未知/`--addr`/`--port`/位置参数一律 False；与 `ParseTcpEndpointOptions` 同 strict 族）+ cli 分发（`ccTui` 有 Rest 即细解析，用法错 1 不进 TUI；`tui takes no arguments` 守卫退役）+ `LaunchTuiSock`（facade + launch 薄转发：旧 `LaunchTui` = 新入口 `''`，`TuiUdsResolveSock(AUdsSock, …)` 单源收敛）+ runner 窄面门测同步（1→2 + 透传断言）。
+- 三仓对照择优：opencode `tui` 经 network 旗（`--port/--hostname` + `withNetworkOptions`，借“跟随目标 CLI 旗覆盖形”）+ grok WSS 连接串显式（借显式优先、缺省回退）+ codex 无同形（TUI 无 daemon 跟随面，拒）；env 覆盖拒（`CODE888_*` 已有 48 键 schema 语义，socket 是调用址装配意图；沿 opencode 旗优先于配置）。
+- 层规：cli 只做纯解析 + 薄转发（facade 已有 `tui.facade` 边；不新增 server/runtime 引用）；`--local` 在 tui 面无装配意图，按未知项拒（与 analyze 本地豁免区分）。
+- 门测：`test_phase1` `cli tui uds override options`（空/显式/重复/缺值/空白/未知/TCP/位置 8 断言）+ `cli tui uds override dispatch`（7 用法错全 1；`test_phase1` 191/0/0）+ `test_runner` facade 窄面 1→2（`test_runner` 12/0/0）。
 ---
 
 本文件作为 tui 层稳定契约。
