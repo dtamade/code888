@@ -1029,6 +1029,12 @@ begin
     Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
     'set disabled ok: ' + Err);
   CheckTrue(Dis, 'set disabled flag');
+  { P2-19：set 缺 --input 即名键（server P2-18 同形；params 文缺 input 键）。 }
+  CheckTrue(ParseBreakpointOptions('set',
+    ['--session', 's', '--id', 'b', '--tool', 'Read'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'set name-key ok: ' + Err);
+  CheckTrue((Input = '') and (Tool = 'Read'), 'set name-key fields');
   CheckTrue(ParseBreakpointOptions('clear', ['--session', 's', '--id', 'b'],
     Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
     'clear ok: ' + Err);
@@ -1052,7 +1058,10 @@ begin
   CheckTrue(HasTcp and (Addr = '10.0.0.2') and (Port = 99), 'tcp fields');
   CheckFalse(ParseBreakpointOptions('set', ['--session', 's'],
     Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
-    'set missing id/tool/input rejected');
+    'set missing id/tool rejected');
+  CheckFalse(ParseBreakpointOptions('set', ['--session', 's', '--id', 'b'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'set missing tool rejected');
   CheckFalse(ParseBreakpointOptions('set',
     ['--session', 's', '--id', 'b', '--tool', 'R', '--input', '{}',
      '--approve'],
@@ -1138,6 +1147,10 @@ begin
   V := Root.ObjectGet('enabled');
   CheckTrue(V.IsValid and V.IsBool and (not V.AsBool), 'params disabled');
   CheckFalse(Root.ObjectGet('approved').IsValid, 'params no approved');
+  { P2-19：名键 params 缺 input 键（server 缺席即名键同形）。 }
+  Doc := JsonParse(BpParamsJson('s', 'b', 'Read', '', True, True, False, False));
+  CheckFalse(Doc.HasError, 'name-key params parse');
+  CheckFalse(Doc.Root.ObjectGet('input').IsValid, 'name-key no input key');
   Doc := JsonParse(BpParamsJson('s', 'b', '', '', False, False, True, True));
   CheckFalse(Doc.HasError, 'decide params parse');
   CheckTrue(Doc.Root.ObjectGet('approved').AsBool, 'params approved true');

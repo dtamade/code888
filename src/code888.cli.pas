@@ -663,7 +663,7 @@ begin
     ccBreakpointDecide, ccJobsList]) and (Length(Rest) = 0) then
   begin
     case Cmd of
-      ccBreakpointSet: WriteLn(StdErr, 'error: breakpoint set takes --session <id> --id <bid> --tool <name> --input <json> [--disabled] [--addr <h> --port <p>]');
+      ccBreakpointSet: WriteLn(StdErr, 'error: breakpoint set takes --session <id> --id <bid> --tool <name> [--input <json>] [--disabled] [--addr <h> --port <p>]');
       ccBreakpointClear: WriteLn(StdErr, 'error: breakpoint clear takes --session <id> --id <bid> [--addr <h> --port <p>]');
       ccBreakpointList: WriteLn(StdErr, 'error: breakpoint list takes --session <id> [--addr <h> --port <p>]');
       ccJobsList: WriteLn(StdErr, 'error: jobs list takes --session <id> [--addr <h> --port <p>]');

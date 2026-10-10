@@ -1305,11 +1305,8 @@ begin
       AErr := '--tool is required';
       Exit;
     end;
-    if AInput = '' then
-    begin
-      AErr := '--input is required';
-      Exit;
-    end;
+    { P2-19：--input 可选（缺席即 tool-name-only 名键，与 server P2-18
+      BreakpointServerKeyOf 同形；BpParamsJson 缺席即不送 input 键）。 }
     if ApprSeen or DenySeen then
     begin
       AErr := '--approve/--deny is only valid with decide';
