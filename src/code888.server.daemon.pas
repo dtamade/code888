@@ -136,6 +136,25 @@ const
     在此常量上钉边界值；真机注入另刀）。 }
   kReactorFirstFrameTimeoutMs = 30000;
 function NewOutSinkCap: Integer;
+{ P2-1 IDE 能力声明（L1 八件回执表的代码单源，见 ROADMAP §4 回执表；
+  前端按 caps 灰显降级，opencode visibleTools 借；initialize 时已知，
+  不做 live 探测，grok feature-flag 借；codex InitializeCapabilities
+  借结构化对象 + 缺省 False，拒其 client 声明方向 + 认证域字段）。
+  语义 = 回执列：True=后端现货可调；False=不支持（ChangeSet 执行待 P2
+  整刀翻 True；Cost 服务端计费永 False，hub 侧已定不做，信任面另见
+  tools `BillingToMicroCents`）。 }
+type
+  TIdeCaps = record
+    Run: Boolean;         { create/cancel/status }
+    Plan: Boolean;        { 计划改批 }
+    ToolStream: Boolean;  { tool 事件流 }
+    Question: Boolean;    { 反问 }
+    ChangeSet: Boolean;   { 变更集落盘批（执行待 P2，今 False） }
+    Checkpoint: Boolean;  { 快照/回滚 }
+    Background: Boolean;  { 后台跑 + 心跳 }
+    Cost: Boolean;        { 花费服务端口径（永 False） }
+  end;
+function IdeCapsSupported: TIdeCaps;
 { K74：异步 turn 放行开关（见实现处说明） }
 procedure SetAsyncTurnEnabled(AValue: Boolean);
 function AsyncTurnEnabled: Boolean;
@@ -512,6 +531,19 @@ begin
     Result := GConnMaxOutCap
   else
     Result := kDefaultOutCap;
+end;
+
+{ P2-1：IDE 能力声明实体（回执表单源；False 两项见接口头注升级路径）。 }
+function IdeCapsSupported: TIdeCaps;
+begin
+  Result.Run := True;
+  Result.Plan := True;
+  Result.ToolStream := True;
+  Result.Question := True;
+  Result.ChangeSet := False;
+  Result.Checkpoint := True;
+  Result.Background := True;
+  Result.Cost := False;
 end;
 
 { C1：连接层 worker 上限注入（0=自适应；测试/运维可配固定值；负值归零） }

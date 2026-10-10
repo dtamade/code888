@@ -3743,6 +3743,22 @@ begin
   CheckEqual(D0.PumpLostBytes, D1.PumpLostBytes, 'shed full never touches PumpLost');
 end;
 
+{ P2-1 IDE 能力声明：回执表单源（六 True 两 False；升级路径见注）。 }
+procedure TestIdeCapsSupported;
+var
+  C: TIdeCaps;
+begin
+  C := IdeCapsSupported;
+  CheckTrue(C.Run, 'run stocked');
+  CheckTrue(C.Plan, 'plan stocked');
+  CheckTrue(C.ToolStream, 'tool stream stocked');
+  CheckTrue(C.Question, 'question stocked');
+  CheckTrue(C.Checkpoint, 'checkpoint stocked');
+  CheckTrue(C.Background, 'background stocked');
+  CheckFalse(C.ChangeSet, 'changeset greyed until P2 execution');
+  CheckFalse(C.Cost, 'cost unsupported, trust face only');
+end;
+
 { H-H：关后迟到分桶——关着的 Sink 直调 shed：DropClosed +1，SlowDrop 零动；
   满着的 Sink：SlowDrop +字节，DropClosed 零动。单线程确定性，
   entry-relative 差值。 }
@@ -5122,6 +5138,7 @@ begin
   T.Test('turn wait shed full drops slowdrop (F12)', @TestTurnWaitShedFullDropsSlowDrop);
   T.Test('turn wait shed closed drops dropclosed (H-H)', @TestTurnWaitShedClosedDropsDropClosed);
   T.Test('out sink cap single source (H2)', @TestOutSinkCapSingleSource);
+  T.Test('P2-1 IDE caps mirror receipt table', @TestIdeCapsSupported);
   T.Test('queue fields snapshot (L3 T1)', @TestQueueFieldsSnapshot);
   T.Test('queue fields plus queued cancel (L3 T1+T2)', @TestQueueFieldsAndQueuedCancel);
   T.Test('cross-server cancel interrupt (L3 T3)', @TestCrossServerCancelInterrupt);
