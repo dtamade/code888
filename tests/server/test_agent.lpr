@@ -920,15 +920,16 @@ end;
 
 { ── Wave 4 刀 17：SDK 使能（类型化 schema 快照 + 取消语义） ────────────── }
 
-{ schema 方法全集快照：31 个方法名 + 顺序钉死，增删改即红
+{ schema 方法全集快照：32 个方法名 + 顺序钉死，增删改即红
   （手写 SDK 代码生成的唯一依据，B185 教训制度化；S2 审批仲裁 +1；
   L2-4 permission/rules +1，位置 approval 后/documents 前；
   P01 loopback freeze: code888/hello +1，位置 auth 后/session 前；
   P3-bpui1 断点管理三方法 +3，位置 approval 后/permission 前；
-  P3-bpui2 逐次命中裁决 +1，位置 list 后/permission 前） }
+  P3-bpui2 逐次命中裁决 +1，位置 list 后/permission 前；
+  P2-8 jobs 只读面 +1，位置 decide 后/permission 前） }
 procedure TestSchemaSnapshotMethodSet;
 const
-  Expected: array[0..30] of string = (
+  Expected: array[0..31] of string = (
     'initialize', 'shutdown', 'exit',
     'code888/auth', 'code888/hello',
     'code888/session/create', 'code888/session/bind',
@@ -938,6 +939,7 @@ const
     'code888/approval/decide',
     'code888/breakpoint/set', 'code888/breakpoint/clear',
     'code888/breakpoint/list', 'code888/breakpoint/decide',
+    'code888/jobs/list',
     'code888/permission/rules',
     'code888/documents',
     'textDocument/didOpen', 'textDocument/didChange',
@@ -956,8 +958,8 @@ begin
   CheckTrue(Assigned(Doc), 'schema parses');
   Methods := Doc.Root.ObjectGet('methods');
   CheckTrue(Methods.IsValid and (Methods.Kind = jnkArray), 'methods array');
-  CheckEqual(Int64(31), Int64(Methods.ArrayLen), '31 methods frozen');
-  for I := 0 to 30 do
+  CheckEqual(Int64(32), Int64(Methods.ArrayLen), '32 methods frozen');
+  for I := 0 to 31 do
   begin
     Item := Methods.ArrayGet(I);
     NameV := Item.ObjectGet('name');
@@ -3908,6 +3910,38 @@ begin
   end;
 end;
 
+{ P2-8 jobs 只读面：空表即 `jobs:[]`；未知会话 -32602；跟随端同权只读；
+  行文 `JobStateToStr` 单源（空表无行可验，行形由 runtime test_jobs 快照
+  门测钉住，见 runtime CONTRACT §3.3）。 }
+procedure TestJobsListReadOnly;
+var
+  Srv: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Root, L: TJsonValue;
+  Home: string;
+begin
+  Home := '/tmp/code888-jobs-' + IntToStr(GetTickCount64 mod 1000000);
+  Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  try
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"jobs-1","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/jobs/list","params":{"sessionId":"jobs-1"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'list ok');
+    Root := JsonParse(D.Msg.Result).Root;
+    L := Root.ObjectGet('jobs');
+    CheckTrue(L.IsValid and (L.Kind = jnkArray), 'jobs array');
+    CheckEqual(Int64(0), Int64(L.ArrayLen), 'empty table empty array');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/jobs/list","params":{"sessionId":"nope"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unknown session errors');
+    CheckEqual(-32602, D.Msg.Error.Code, 'unknown code');
+  finally
+    Srv.Free;
+  end;
+end;
+
 { P2-1 IDE 能力声明：回执表单源（P2-2 起七 True 一 False；P3-bpui2 起八 True 一 False；升级路径见注）。 }
 procedure TestIdeCapsSupported;
 var
@@ -5760,6 +5794,7 @@ begin
   T.Test('P3-bpui2 breakpoint per-hit confirm', @TestBreakpointPerHitConfirm);
   T.Test('P3-bpui2 breakpoint decide while gate held', @TestBreakpointDecideWhileGateHeld);
   T.Test('P3-bpui2 breakpoint timeout expired', @TestBreakpointTimeoutExpired);
+  T.Test('P2-8 jobs list readonly', @TestJobsListReadOnly);
   T.Test('queue fields snapshot (L3 T1)', @TestQueueFieldsSnapshot);
   T.Test('queue fields plus queued cancel (L3 T1+T2)', @TestQueueFieldsAndQueuedCancel);
   T.Test('cross-server cancel interrupt (L3 T3)', @TestCrossServerCancelInterrupt);

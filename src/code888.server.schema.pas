@@ -171,6 +171,11 @@ begin
   WriteMethod(B, 'code888/breakpoint/decide',
     [SF('sessionId', 'string', True), SF('id', 'string', True),
      SF('approved', 'boolean', True)], 'ApprovalRace');
+  { P2-8 jobs 只读面（会话域在表快照只读；结果形复用 BreakpointList
+    行数组形（行键不同：id/state/beat/recorded）；位置钉死：decide 后、
+    permission 前）。 }
+  WriteMethod(B, 'code888/jobs/list',
+    [SF('sessionId', 'string', True)], 'BreakpointList');
   { L2-4：daemon 生效档位查询（无参；响应 PermissionRules{rules:行协议}；
     CLI permission rules RPC-first 消费本方法；位置钉死：approval 后、
     documents 前）。 }

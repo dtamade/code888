@@ -139,6 +139,9 @@ function InputWantsBackground(const AInputJson: string): Boolean;
 function JobValidateInput(const AInputJson: string; out AErr: string): Boolean;
 { 后台回执 tool 结果文面（单源，turn 与测试共用） }
 function JobStartedText(const AId: string): string;
+{ 任务状态串（单源：落轨载荷 + server 只读面同值；
+  'running/done/failed/cancelled'）。 }
+function JobStateToStr(S: TJobState): string;
 { M-P2L1 心跳（纯函数）：running 即 +1（调用方节拍驱动），终态保持
   （hold，不回退）；负基线钳零。 }
 function JobHeartbeatTick(AState: TJobState; ALastBeat: Int64): Int64;

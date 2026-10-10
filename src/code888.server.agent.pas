@@ -32,6 +32,7 @@ uses
   code888.session,
   code888.config,
   code888.runtime,
+  code888.runtime.jobs, { P2-8：TJobSnapshot/JobStateToStr 只读面（快照行文单源） }
   code888.runtime.turn,     { K74：TTurnMachine（异步 turn 的机器） }
   code888.server.breakpoint, { P3-bpui1：TBreakpointTable（会话域断点表） }
   code888.workspace.permission,
@@ -328,6 +329,12 @@ type
     { P3-bpui1 断点管理三方法（set/clear/list；key 服务端 MakeApprovalKey
       生成；会话域内存真源 FBreakpoints；跟随端同权）。 }
     function HandleBreakpointSet(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue; const SessId: string;
+      const Ent: TAgentEntryHandle): Boolean;
+    { P2-8 jobs 只读面（list：会话域在表快照只读；跟随端同权；
+      状态串与 runtime JobStateToStr 同源 'running/done/failed/cancelled'）。 }
+    function HandleJobsList(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue; const SessId: string;
       const Ent: TAgentEntryHandle): Boolean;
@@ -2859,6 +2866,57 @@ begin
   RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
 end;
 
+{ P2-8 jobs 只读面实现（见类注）：entry Rt.Jobs.Snapshots 单锁值拷贝；
+  只读放行（忙态可查，与 BreakpointList 同形）；行文 `JobStateToStr`
+  单源（状态串与 runtime 落轨载荷同值）；空表即 `jobs:[]`，不抛。 }
+function TAgentServer.HandleJobsList(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue; const SessId: string;
+  const Ent: TAgentEntryHandle): Boolean;
+var
+  J: Integer;
+  JL: TJobSnapshotArray;
+  JB: IJsonBuilder;
+  JRt: TRuntime;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/jobs/list' then
+    Exit;
+  Result := True;
+  { 只读放行（忙态可查；P 未用，签名与断点三方法同形）。 }
+  if P.IsValid then ;
+  FTableMut.Acquire;
+  try
+    JRt := FEntries[Ent].Rt;
+  finally
+    FTableMut.Release;
+  end;
+  if JRt = nil then
+    JL := nil
+  else
+    JL := JRt.Jobs.Snapshots;
+  JB := JsonBuilder(64);
+  JB.BeginObject;
+  JB.Key('jobs');
+  JB.BeginArray;
+  for J := 0 to High(JL) do
+  begin
+    JB.BeginObject;
+    JB.Key('id');
+    JB.Str(JL[J].Id);
+    JB.Key('state');
+    JB.Str(JobStateToStr(JL[J].State));
+    JB.Key('beat');
+    JB.Int(JL[J].Beat);
+    JB.Key('recorded');
+    JB.Bool(JL[J].Recorded);
+    JB.EndObject;
+  end;
+  JB.EndArray;
+  JB.EndObject;
+  RespondResult(AMsg, JB.ToString, AResponse, AHasResponse);
+end;
+
 { P3-bpui2 逐次命中裁决：params {sessionId!, id!, approved!}（id=断点 Id）。
   首决 `{ok:true,first:true,approved}`；后到 `-32602` + data
   `{"code":"breakpoint-superseded","retryable":false,"approved":<首决>}`
@@ -3765,6 +3823,7 @@ begin
      (AMsg.Method <> 'code888/breakpoint/clear') and
      (AMsg.Method <> 'code888/breakpoint/list') and
      (AMsg.Method <> 'code888/breakpoint/decide') and
+     (AMsg.Method <> 'code888/jobs/list') and
      (AMsg.Method <> 'code888/session/bind') and
      (AMsg.Method <> 'code888/session/unbind') then
     Exit;
@@ -3904,6 +3963,8 @@ begin
   if HandleBreakpointList(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
     Exit;
   if HandleBreakpointDecide(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
+    Exit;
+  if HandleJobsList(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
     Exit;
   if HandleStateGet(AMsg, AResponse, AHasResponse, SessId, Ent) then
     Exit;
