@@ -28,6 +28,8 @@ function BuildDoctorDiag(const AExePath, AHome, ACwd: string;
 { F-H（G9）：daemon 启动快照行（与 doctor 第 6 行同源同字面，前缀区分；
   启动期上限可观测，diag 可查）。 }
 function BuildDaemonLimitsSnapshotLine(ACfg: TConfig): string;
+{ P2-12 本地估算锚点纯面（见 implementation 注）。 }
+function DoctorCostDetail: string;
 function TrustedServerProfileWarning(const ACfg: TConfig): string;
 procedure WarnTrustedServerProfile(const ACfg: TConfig);
 function RunLspStdioServer(const ACfg: TConfig = nil;
@@ -50,6 +52,7 @@ uses
   code888.version,
   code888.runtime,
   code888.runtime.env,
+  code888.tools.k8,
   code888.server.facade,
   code888.workspace.restore,
   code888.cli.format,
@@ -589,12 +592,30 @@ begin
   end;
   { L1-8 cost 灰显行（第 8 行，只报不拦：caps.Cost 永 False=服务端计费不
     支持，hub 侧已定不做；本地换算现货指 tools BillingToMicroCents；
-    行文单源 version CODE888_COST_CAPS_NOTE；非 Severe 不抬退出码）。 }
+    行文单源 version CODE888_COST_CAPS_NOTE + 本地示例锚点
+    DoctorCostDetail（1k/1k/0 示例腿确定性换算，证换算面可达）；
+    非 Severe 不抬退出码）。 }
   SetLength(Result, 8);
   Result[7].Name := 'cost caps';
   Result[7].Ok := True;
   Result[7].Severe := False;
-  Result[7].Detail := CODE888_COST_CAPS_NOTE;
+  Result[7].Detail := CODE888_COST_CAPS_NOTE + '; ' + DoctorCostDetail;
+end;
+
+{ P2-12 本地估算锚点纯面（cli 单模块：示例腿 1k in/1k out/0 cache 经
+  tools.k8 BillingToMicroCents 确定性换算，费率 1000µ¢/k-token 三腿同率；
+  行文 `local 1k/1k/0 = <N>mc`；N 恒 2000（(1分1k)*1000*2 腿），门测钉住；
+  无 IO、无 config 依赖——费率键未立项前用示例锚点证面可达，不臆造键）。 }
+function DoctorCostDetail: string;
+var
+  B: TToolBilling;
+begin
+  B.InputTokens := 1000;
+  B.OutputTokens := 1000;
+  B.CacheTokens := 0;
+  B.ToolCalls := 0;
+  Result := 'local 1k/1k/0 = ' +
+    IntToStr(BillingToMicroCents(B, 1000, 1000, 1000)) + 'mc';
 end;
 
 function TrustedServerProfileWarning(const ACfg: TConfig): string;

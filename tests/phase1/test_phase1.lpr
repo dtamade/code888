@@ -1543,11 +1543,17 @@ begin
   CheckTrue(Pos('CODE888_TEST_CROSS_HOST', Diag[6].Detail) > 0, 'probe names cross-host switch');
   CheckTrue(Pos('CODE888_TEST_LAN_IP', Diag[6].Detail) > 0, 'probe names lan switch');
   { L1-8 cost 灰显行（第 8 行，只报不拦；caps.Cost 永 False=服务端计费不
-    支持；本地换算指 tools；行文与 version 单源逐字一致）。 }
+    支持；本地换算指 tools；行文= version 单源前缀 + 本地示例锚点后缀；
+    P2-12：DoctorCostDetail 确定性值钉住）。 }
   CheckEqual('cost caps', Diag[7].Name, 'row 8 cost caps');
   CheckTrue(Diag[7].Ok, 'cost row reports unsupported');
   CheckFalse(Diag[7].Severe, 'cost never severe');
-  CheckEqual(CODE888_COST_CAPS_NOTE, Diag[7].Detail, 'cost note single-source');
+  CheckTrue(Pos(CODE888_COST_CAPS_NOTE, Diag[7].Detail) = 1,
+    'cost note single-source prefix');
+  CheckEqual('local 1k/1k/0 = 2000mc', DoctorCostDetail,
+    'cost anchor deterministic');
+  CheckTrue(Pos(DoctorCostDetail, Diag[7].Detail) > 0,
+    'cost anchor surfaces in row');
   { TOML 生效值：hub.enabled + transport + heartbeat + backoff + exec 两键 }
   CfgPath := PathJoinN([CfgBase(), 'doctor-limits.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);
