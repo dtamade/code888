@@ -1243,6 +1243,50 @@ begin
   end;
 end;
 
+{ P2-5 jobs 状态快照：单锁整表值拷贝（Id/State/Beat/Recorded），只读不收割
+  （空表即空数组；running 行 Recorded=False；Tick 推心跳后 Beat 可见；
+  放行终态后 Recorded=True；fmGated 安全模式：finally 前必放行）。 }
+procedure TestJobsSnapshot;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err, OutTxt: string;
+  Ok: Boolean;
+  S: TJobSnapshotArray;
+  St: TJobState;
+begin
+  MakeJobs(fmGated, H, HostRef, G, R, Reg, Sess, 'job-snapshot');
+  try
+    CheckEqual(Int64(0), Int64(Length(Reg.Snapshot)), 'empty table empty snap');
+    CheckTrue(Reg.StartJob('{"prompt":"gated"}', [], Sess, 't0', Id, Err), 'start');
+    CheckTrue(H.Entered.WaitTimeout(5000000000), 'member entered');
+    S := Reg.Snapshot;
+    CheckEqual(Int64(1), Int64(Length(S)), 'one row while running');
+    CheckTrue(S[0].Id = Id, 'row carries id');
+    CheckTrue(Reg.JobById(Id, St) and (S[0].State = St), 'row state matches query');
+    CheckTrue(S[0].State = jsRunning, 'running while gated');
+    CheckFalse(S[0].Recorded, 'not recorded while running');
+    CheckEqual(Int64(0), S[0].Beat, 'beat zero before tick');
+    CheckEqual(Int64(0), Int64(Reg.Tick(Sess, 't-beat1')), 'running tick reaps none');
+    S := Reg.Snapshot;
+    CheckEqual(Int64(1), S[0].Beat, 'beat advanced by tick');
+    CheckFalse(S[0].Recorded, 'tick alone records nothing while running');
+    H.ReleaseEv.SetEvent;
+    CheckTrue(Reg.WaitJob(Id, Sess, 't1', -1, OutTxt, Ok), 'wait terminal');
+    S := Reg.Snapshot;
+    CheckEqual(Int64(1), Int64(Length(S)), 'row survives harvest');
+    CheckTrue(S[0].State <> jsRunning, 'terminal after release');
+    CheckTrue(S[0].Recorded, 'recorded after terminal');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
 { P3-bp 断点纯 registry：设/覆/清/列表/命中/计数（零 IO，键精确匹配）。 }
 procedure TestBreakpointRegistry;
 var
@@ -1428,6 +1472,7 @@ begin
   T.Test('Jobs drain terminal once (R-G26)', @TestJobsDrainTerminalOnce);
   T.Test('M-P2L1 job heartbeat tick', @TestJobHeartbeat);
   T.Test('P2-4 jobs tick harvest', @TestJobsTickHarvest);
+  T.Test('P2-5 jobs snapshot', @TestJobsSnapshot);
   T.Test('P3-bp breakpoint registry', @TestBreakpointRegistry);
   T.Test('P3-bptui breakpoint hit policy', @TestBreakpointHitPolicy);
   T.Test('P3-bptui breakpoint list note+snapshot', @TestBreakpointListNoteSnapshot);

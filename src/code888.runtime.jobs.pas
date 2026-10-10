@@ -45,6 +45,16 @@ const
 type
   TJobState = (jsRunning, jsDone, jsFailed, jsCancelled);
 
+  { P2-5 状态快照行（单锁整表值拷贝：Id + State + Beat + Recorded；
+    只读不收割——收割仍归 Tick/Wait/Drain，见 Snapshot 注记）。 }
+  TJobSnapshot = record
+    Id: string;
+    State: TJobState;
+    Beat: Int64;
+    Recorded: Boolean;
+  end;
+  TJobSnapshotArray = array of TJobSnapshot;
+
   { 后台任务注册表（拥有全部 team；锁守卫；不持 session——回注需调用方
     传入 session + 时间戳，turn 线程 / TUI 线程皆可驱动；锁序恒为
     注册表锁 → session 锁，session 永不反向持有注册表；
@@ -115,6 +125,10 @@ type
     function Tick(ASession: TSession; const ANowTs: string): Integer;
     { P2-4 心跳只读（值拷贝查询；False=无此 id）。 }
     function BeatById(const AId: string; out ABeat: Int64): Boolean;
+    { P2-5 状态快照（单锁整表值拷贝：Id/State/Beat/Recorded；
+      只读不收割不落轨——宿主节拍驱动与观测面板共用，收割语义恒归
+      Tick/Wait/Drain；空表即空数组，不抛）。 }
+    function Snapshot: TJobSnapshotArray;
   end;
 
 { run_agent 输入键 `background` 严格判定（true 布尔方为后台；缺省/异型=前台） }
@@ -735,6 +749,28 @@ begin
       Exit;
     ABeat := FBeat[Idx];
     Result := True;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TJobRegistry.Snapshot: TJobSnapshotArray;
+var
+  I: Integer;
+  OutTxt: string;
+  Ok: Boolean;
+begin
+  Result := nil;
+  FMu.Acquire;
+  try
+    SetLength(Result, Length(FIds));
+    for I := 0 to High(FIds) do
+    begin
+      Result[I].Id := FIds[I];
+      Result[I].State := TeamStateLocked(I, OutTxt, Ok);
+      Result[I].Beat := FBeat[I];
+      Result[I].Recorded := FRecorded[I];
+    end;
   finally
     FMu.Release;
   end;

@@ -181,6 +181,8 @@ type
       const ANowTs: string): Integer;
     function BackgroundJobBeat(const AId: string;
       out ABeat: Int64): Boolean;
+    { P2-5 状态快照面（单锁整表值拷贝，只读不收割；簇薄转发）。 }
+    function BackgroundJobSnapshots: TJobSnapshotArray;
     function TryTakeHead(ASession: TSession; const ANowTs: string;
       out AMsg: TMessage; out AQueueId: string): Boolean;
     procedure RestoreQueue(ASession: TSession);
@@ -881,6 +883,14 @@ begin
     ABeat := 0;
     Result := False;
   end;
+end;
+
+function TRuntimeCluster.BackgroundJobSnapshots: TJobSnapshotArray;
+begin
+  if FCJobReg <> nil then
+    Result := FCJobReg.Snapshot
+  else
+    Result := nil;
 end;
 
 function TRuntimeCluster.TryTakeHead(ASession: TSession; const ANowTs: string;

@@ -207,12 +207,18 @@ function GetState: SessionSnapshot;
 - **线程**：注册表锁守卫；锁序恒为注册表锁 → session 锁；`WaitJob`
   锁外等待（成员回填只取 team 锁）；析构先中断再 `Shutdown`（调用方应
   先等待，否则阻塞至成员退出）。
-- 门测：`tests/runtime/test_jobs.lpr` **28 用例**（D32 九项 + E2 四项 + E3 一项 +
+- 门测：`tests/runtime/test_jobs.lpr` **29 用例**（D32 九项 + E2 四项 + E3 一项 +
   截帽/turn 接线四项 + K6.4 两项 + D-T4 门拒绝审计一项 + R-G26 终态恰一次一项 +
-  M-P2L1 心跳纯函数一项 + P2-4 宿主节拍收割一项 + P3-bp 断点纯 registry 一项 + P3-bptui 命中/列表两项 + P3-bp-wire 断点 turn 接线一项；构成明细见 §3.8 E3 门测块）；protocol 稳定集 +2（`job_started/finished`，§2.9.1 登记）。
+  M-P2L1 心跳纯函数一项 + P2-4 宿主节拍收割一项 + P2-5 状态快照一项 + P3-bp 断点纯 registry 一项 + P3-bptui 命中/列表两项 + P3-bp-wire 断点 turn 接线一项；构成明细见 §3.8 E3 门测块）；protocol 稳定集 +2（`job_started/finished`，§2.9.1 登记）。
 - **心跳（M-P2L1）**：`JobHeartbeatTick` 纯函数（running 即 +1，终态保持，
   负基线钳零）+ `JobStateIsTerminal` 纯判定（done/failed/cancelled 即终态）；
   调用方节拍驱动，不持线程/计时器。
+- **状态快照（P2-5）**：`TJobRegistry.Snapshot` 单锁整表值拷贝（行 = Id/State/
+  Beat/Recorded；只读不收割不落轨，收割语义恒归 Tick/Wait/Drain；空表即空数组，
+  不抛）+ 簇/端口薄透出（`TRuntimeCluster.BackgroundJobSnapshots`/
+  `TRuntimeJobsPort.Snapshots`，`FCJobReg=nil` 即空数组）；宿主节拍驱动与观测
+  面板共用。对照：codex SessionTask（借状态快照语义）/ opencode list（借值拷贝
+  行形）/ grok TasksPane（借面板只读）。
 - **宿主节拍收割（P2-4）**：`TJobRegistry.Tick`（无前台 turn 时的完成/心跳推进：
   全表 running 即 `FBeat` 心跳 +1，终态即 `RecordLocked` 落轨一次；只落轨不组
   `job:` 消息——回注仍由 `DrainFinished` 做，`FRecorded` 幂等保证终态恰一次；
@@ -411,13 +417,14 @@ function GetState: SessionSnapshot;
   D2 十三项：单占位 + nil 门直通 + 预算纯面 + 预算超时 + 饥饿归因 + 未知回落 +
   活帽跟随 + 等待镜像 + 拒因前缀 + 换门隔离 + 双释计数 + 零路径锁 + 预算冻结 +
   G0-4 shed 等待双面（payload wait 零/正 + diag wait 零/正同源）；
-  `tests/runtime/test_jobs.lpr` **28 用例**（D32 九项：key 严格判定 +
+  `tests/runtime/test_jobs.lpr` **29 用例**（D32 九项：key 严格判定 +
   启动/等待/超时/取消/转前台/回注幂等/表满/未知；E2 四项：占位/落轨释 +
   门满具名 + 表门两道独立 + 双注册表共享门；E3 一项：turn 文件 lane
   双门贯通读 + 双席位归零；截帽/turn 接线四项 + K6.4 两项；
   D 章一项：门拒绝落 `sched_shed` 审计（D-T4）；
   R-G26 一项：终态恰一次/进度可丢；M-P2L1 一项：心跳纯函数 tick/hold/钳零；
   P2-4 一项：宿主节拍收割（running 心跳/nil 只推心跳/终态恰一次）；
+  P2-5 一项：状态快照（空表空数组/running 行未记/Beat 可见/终态已记）；
   P3-bp 一项：断点纯 registry 设覆清列命中计数；P3-bptui 两项：
   命中名形 + 列表行文快照；
   P3-bp-wire 一项：断点 turn 接线拒暂停/批放行不写 store/无通道 fail-closed）。

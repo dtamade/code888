@@ -127,6 +127,9 @@ type
       ASession=nil 即只推心跳不落轨；返回收割到的终态数）。 }
     function Tick(ASession: TSession; const ANowTs: string): Integer;
     function BeatOf(const AId: string; out ABeat: Int64): Boolean;
+    { P2-5 状态快照透出（单锁整表值拷贝，只读不收割；宿主节拍驱动与
+      观测面板共用，收割语义恒归 Tick/Wait/Drain）。 }
+    function Snapshots: TJobSnapshotArray;
   end;
 
   { 子代理端口（句柄值拷贝查询；登记簿弱引用语义保持） }
@@ -428,6 +431,11 @@ function TRuntimeJobsPort.BeatOf(const AId: string;
   out ABeat: Int64): Boolean;
 begin
   Result := FCluster.BackgroundJobBeat(AId, ABeat);
+end;
+
+function TRuntimeJobsPort.Snapshots: TJobSnapshotArray;
+begin
+  Result := FCluster.BackgroundJobSnapshots;
 end;
 
 { ── TRuntimeSubagentPort ──────────────────────────────────────────────── }
