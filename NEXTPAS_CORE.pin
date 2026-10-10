@@ -70,5 +70,10 @@ origin=https://github.com/dtamade/nextPas.git
 # 授权归位 main（与 origin/main 一致，他人脏 tui.canvas.view WIP 原样保留零冲突），
 # 默认 `make test-tools` 244/5 + `make test-runtime` 全家桶（team 30）全绿复核，
 # 外部噪声清零）。
-rev=aeb6c7f71d1e07a24bac7257aa0a463b9acb1c93
-date=2026-10-08
+# 2026-10-10 P2-3b-core 反哺合流（32e86faaf6：受管 PTY 门面 TPtyProcess +
+# platform_pty_spawn 句柄形 + test_process_pty 6；worktree 隔离自测（新门测 6 +
+# 平台裸 20 + 命令 21 + 管约 17 + 沙箱 ALL PASS 全绿）→ 安全合回 main →
+# worktree 已清；code888 侧 P2-3b 纯语义（TTerminalCursor/窗/状态机）已先行，
+# 接线待 pin 跟进另刀）。
+rev=32e86faaf663c058af397db0be350c2b1d7de655
+date=2026-10-10
