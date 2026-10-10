@@ -1317,6 +1317,92 @@ begin
   CheckFalse(ScrollbackCheckpointIsFrozen(200, 100, 7, 7), 'over-boundary unfrozen');
 end;
 
+{ M-P2S 留存窗（R-standalone M；默认不限零行为变化；>0 只留尾部 N 块；
+  真源不动，窗外即忘，恢复走会话真源重建） }
+procedure TestRetainWindowOffByDefault;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  AddTextMsg(Snap, 'u1', mrUser, 'a');
+  AddTextMsg(Snap, 'a1', mrAssistant, 'b');
+  M := TScrollbackModel.Create(Snap);
+  try
+    CheckFalse(M.IsRetaining, 'default off');
+    CheckEqual(0, M.RetainBlocks, 'default zero');
+    CheckEqual(Int64(0), M.RetainedDropped, 'nothing dropped');
+    CheckEqual(2, M.BlockCount, 'both blocks kept');
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TestRetainWindowKeepsTail;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  AddTextMsg(Snap, 'u1', mrUser, 'a');
+  AddTextMsg(Snap, 'a1', mrAssistant, 'b');
+  AddTextMsg(Snap, 'u2', mrUser, 'c');
+  AddTextMsg(Snap, 'a2', mrAssistant, 'd');
+  M := TScrollbackModel.Create;
+  try
+    M.SetRetainBlocks(2);
+    CheckTrue(M.IsRetaining, 'window armed');
+    M.ProjectSnapshot(Snap);
+    CheckEqual(2, M.BlockCount, 'tail two kept');
+    CheckEqual(Int64(2), M.RetainedDropped, 'two dropped');
+    CheckEqual('u2', M.BlockAt(0).MessageId, 'head is third');
+    CheckEqual('a2', M.BlockAt(1).MessageId, 'tail is fourth');
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TestRetainWindowNegativeIsZero;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  AddTextMsg(Snap, 'u1', mrUser, 'a');
+  M := TScrollbackModel.Create(Snap);
+  try
+    M.SetRetainBlocks(-5);
+    CheckFalse(M.IsRetaining, 'negative is off');
+    CheckEqual(1, M.BlockCount, 'kept');
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TestRetainWindowViewportClamped;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  V: array of TScrollbackViewLine;
+  N: Integer;
+begin
+  AddTextMsg(Snap, 'u1', mrUser, 'l1'#10'l2');
+  AddTextMsg(Snap, 'a1', mrAssistant, 'l3'#10'l4');
+  AddTextMsg(Snap, 'u2', mrUser, 'l5');
+  M := TScrollbackModel.Create;
+  try
+    M.SetRetainBlocks(1);
+    M.ProjectSnapshot(Snap);
+    CheckEqual(1, M.BlockCount, 'one block');
+    SetLength(V, 40);
+    N := M.ViewportLinesFold(0, 40,
+      Default(TScrollbackFoldOptions), V, Default(TTextSelection));
+    CheckTrue(N > 0, 'viewport renders retained tail');
+    N := M.ViewportLinesFold(M.TotalRows + 100, 40,
+      Default(TScrollbackFoldOptions), V, Default(TTextSelection));
+    CheckEqual(0, N, 'out-of-range still clips');
+  finally
+    M.Free;
+  end;
+end;
+
 { B-wire 视口裁剪接入：完全越界 row0 → 0 行；checkpoint 接入点：
   增量 tail 重建后行数与全量一致 }
 procedure TestViewportClipOutOfRange;
@@ -1401,6 +1487,10 @@ begin
   T.Test('status glyph matrix (B18)', @TestStatusGlyphMatrix);
   T.Test('checkpoint tail/frozen (U7)', @TestCheckpointTail);
   T.Test('viewport clip out-of-range (B-wire)', @TestViewportClipOutOfRange);
+  T.Test('retain window off by default (M-P2S)', @TestRetainWindowOffByDefault);
+  T.Test('retain window keeps tail (M-P2S)', @TestRetainWindowKeepsTail);
+  T.Test('retain window negative is zero (M-P2S)', @TestRetainWindowNegativeIsZero);
+  T.Test('retain window viewport clamped (M-P2S)', @TestRetainWindowViewportClamped);
   T.Test('checkpoint incremental tail (B-wire)', @TestCheckpointIncrementalTail);
 
   if not T.Run then

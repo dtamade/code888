@@ -6,6 +6,13 @@ unit code888.tui.scrollback.model;
  * mermaid/viewport/projection 承载；本单元仅做 Model 编排委托。
  * scrollback.pas 转为兼容转发壳（TScrollbackModel 别名 + Create 别名）。
  * 分层：render 经本单元拿模型类型；本单元不引 render（单向，消循环）。
+ *
+ * M-P2S 留存窗（R-standalone M；拒 codex 覆盖式 compaction、拒 grok 有界
+ * journal Full 错、拒 opencode 上下文超限才 compact：本窗只管渲染模型内存，
+ * 真源 `events.jsonl` 永不动——窗外块丢弃即忘，恢复走会话真源重建）：
+ * `SetRetainBlocks(0)` = 不限（默认，零行为变化）；>0 即最多保留尾部 N 块，
+ * 超量从头丢弃（快照/流尾/行追加三入口同语义）；`RetainedDropped` 累计丢弃
+ * 块数（可观测窗是否生效）；`IsRetaining` 判窗开否。
  *}
 
 {$mode objfpc}{$H+}
@@ -34,12 +41,18 @@ type
     FMermaid: TScrollbackMermaidFacade;
     FStreamThink: string;
     FStreamTail: string;
+    { M-P2S 留存窗：0=不限（默认）；>0=最多保留尾部 N 块 }
+    FRetainBlocks: Integer;
+    { M-P2S 累计丢弃块数（窗生效可观测；真源不动，窗外即忘） }
+    FRetainedDropped: Int64;
     { 增量投影缓存收敛到 projection.TScrollbackProjCache（指纹/配置/块数前缀）；
       本类仅持有一个值语义缓存，零堆分配/零间接，前缀命中零拷贝复用。 }
     FProj: TScrollbackProjCache;
     procedure RecomputeBlockRow(ABlock: Integer);
     procedure RecomputeTotal;
     function FindBlockForRow(AViewRow0: Int64; out ABlock, AWithinRow: Integer): Boolean;
+    { M-P2S 留存窗整形（快照/追加同语义，超量从头丢弃 + 世代递增） }
+    procedure ApplyRetainWindow;
   public
     constructor Create; overload;
     constructor Create(const ASnap: TSessionSnapshot); overload;
@@ -47,6 +60,11 @@ type
     procedure ProjectSnapshot(const ASnap: TSessionSnapshot);
     procedure SetStreamTail(const AThink, AText: string);
     procedure AppendLines(AMessageId: string; const ALines: TAnsiLineArray);
+    { M-P2S 留存窗整形（0=不限；>0=只留尾部 N 块；<0 即 0；丢弃累计计数） }
+    procedure SetRetainBlocks(ACount: Integer);
+    function RetainBlocks: Integer;
+    function RetainedDropped: Int64;
+    function IsRetaining: Boolean;
     procedure SetWrapWidth(AWidth: Integer);
     procedure SetRenderMermaid(AMode: TRenderMermaid);
     function RenderMermaid: TRenderMermaid;
@@ -161,6 +179,51 @@ procedure TScrollbackModel.ProjectSnapshot(const ASnap: TSessionSnapshot);
 begin
   ScrollbackBuildSnapshot(ASnap, FBlocks,
     FLayout, FMermaid, FProj, FStreamThink, FStreamTail, FGen);
+  ApplyRetainWindow;
+end;
+
+{ M-P2S 留存窗整形：三入口同语义（快照/流尾 AppendLines/行追加），
+  超量从头丢弃 + 世代递增（丢弃即布局失效，视口按新总量钳制）。 }
+procedure TScrollbackModel.ApplyRetainWindow;
+var
+  LDrop, I: Integer;
+begin
+  if FRetainBlocks <= 0 then
+    Exit;
+  if System.Length(FBlocks) <= FRetainBlocks then
+    Exit;
+  LDrop := System.Length(FBlocks) - FRetainBlocks;
+  for I := 0 to System.Length(FBlocks) - LDrop - 1 do
+    FBlocks[I] := FBlocks[I + LDrop];
+  System.SetLength(FBlocks, FRetainBlocks);
+  Inc(FRetainedDropped, LDrop);
+  Inc(FGen);
+  FLayout.RecomputeAll(FBlocks);
+end;
+
+procedure TScrollbackModel.SetRetainBlocks(ACount: Integer);
+begin
+  if ACount < 0 then
+    ACount := 0;
+  if FRetainBlocks = ACount then
+    Exit;
+  FRetainBlocks := ACount;
+  ApplyRetainWindow;
+end;
+
+function TScrollbackModel.RetainBlocks: Integer;
+begin
+  Result := FRetainBlocks;
+end;
+
+function TScrollbackModel.RetainedDropped: Int64;
+begin
+  Result := FRetainedDropped;
+end;
+
+function TScrollbackModel.IsRetaining: Boolean;
+begin
+  Result := FRetainBlocks > 0;
 end;
 
 procedure TScrollbackModel.SetStreamTail(const AThink, AText: string);
@@ -222,6 +285,8 @@ begin
   Inc(FBlocks[LBlock].RowCount, LAdded);
   FLayout.ShiftOffsets(LBlock, FBlocks);
   FLayout.IncTotal(LAdded);
+  { M-P2S：行追加同窗（新块把旧块挤出窗即忘；真源重建走 ProjectSnapshot） }
+  ApplyRetainWindow;
 end;
 
 function TScrollbackModel.FindBlockForRow(AViewRow0: Int64;

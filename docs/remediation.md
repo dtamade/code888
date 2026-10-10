@@ -5364,7 +5364,7 @@ make docs-check
 - Wave 3（R-T2 落盘后，串行）：R-T4（server/sched 去重，需 R-T2 后的最终形态为基；同 `daemon.pas`/`link.pas`/`relay.pas` 写串行）。
 - Wave 4（R-T4 落盘后，两并行）：R-T5（sched-cap + bench/probes）‖ R-T6 + R-T7（R-T6 信封/成文 + R-T7 三仓小件；`sched.pas` vs `relay.pas` 互不交；未知字段策略待 hub 答复，未复则 R-T6 只交构造器+分类+modal+allowlist）。
 - 每波合入前跑本波 lane + docs-check；波末跑扩大验证（`test-server` 全量相关面）。总并发 ≤3，重型构建占 1 槽。
-- 显式不排入本章：scrollback 留存窗（单独立项 M，见 ROADMAP §4 P2 backlog M-P2S）、QUIC 真门面（外部，解堵见 codeServer888 §13.1a③）、hub 审计 DB（外部，解堵见 §13.1a⑥）、计费表（拒）、`SchedDecide` 语义改（禁，只收敛子串）、modal code-改 72→56（PTY 代价，另刀）、检查点 FTS 索引（M-P2F1 DONE，R-G29 闭环）、会话打分排序（M-P2F2 DONE，R-G30 闭环）、信封 `seq/cursor/幂等键`（已决不加字段，见 envelope 头注；解堵仅当 hub v2 强制新 REQUIRED 字段）。
+- 显式不排入本章：scrollback 留存窗（M-P2S DONE，见 tui SCROLL.md M-P2S 节）、QUIC 真门面（外部，解堵见 codeServer888 §13.1a③）、hub 审计 DB（外部，解堵见 §13.1a⑥）、计费表（拒）、`SchedDecide` 语义改（禁，只收敛子串）、modal code-改 72→56（PTY 代价，另刀）、检查点 FTS 索引（M-P2F1 DONE，R-G29 闭环）、会话打分排序（M-P2F2 DONE，R-G30 闭环）、信封 `seq/cursor/幂等键`（已决不加字段，见 envelope 头注；解堵仅当 hub v2 强制新 REQUIRED 字段）。
 
 ## R4. 最终验收流程（严格、可执行）
 

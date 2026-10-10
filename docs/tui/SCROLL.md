@@ -111,6 +111,8 @@ end;
 
 S21 依赖 S9（槽位 rect）与 S10（会话接入）；子视图接入随 S14/S20（list 组件）。
 
+> M-P2S 留存窗（R-standalone M，2026-10-10）：`TScrollbackModel.SetRetainBlocks`（0=不限默认零行为变化；>0=只留尾部 N 块，超量从头丢弃 + 世代递增 + 布局全量重建；RetainedDropped 累计可观测）+ 快照/行追加三入口同语义；真源 `events.jsonl` 永不动，窗外即忘，恢复走会话真源重建。三仓对照：借 grok 按需度量/视口钳制思想（丢弃后视口按新总量钳制），拒 codex 覆盖式 compaction（改写历史）+ grok 有界 journal Full 错（渲染模型不抛错）+ opencode 上下文超限才 compact（渲染与上下文分层）；实现不 \`uses\` 对照仓。门测 `test_scrollback` +4（默认关/留尾/负即零/视口钳制）。
+
 ## 8. 未决问题
 
 1. 工作台子视图内的滚动条形态（窄条/省略）——实现时按空间定。
