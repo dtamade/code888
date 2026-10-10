@@ -637,6 +637,29 @@ begin
     Base64Encode(ReadFile(ADir + '/' + AFile));
 end;
 
+{ P2-16 粘贴侧全门（G13-7 分布表首项兑现）：`TuiLoadImageRefUri`
+  读后经 `TuiImageInspect` 五级门——真 PNG 文件放行（data URI 头对），
+  坏魔数/错后缀/截断 fixture 即拒（不等渲染网关才降级）；缺席/目录/
+  坏后缀沿旧判据拒，行为零变。门测直驱出货函数 + 磁盘 fixture，
+  禁测试作假（路径即断言对象本身）。 }
+procedure TestPasteSideFullGate;
+var
+  LUri: string;
+begin
+  CheckTrue(TuiLoadImageRefUri(kImgFixtureDir + '/valid.png', LUri)
+    and (Pos('data:image/png;base64,', LUri) = 1), '真 PNG 粘贴放行');
+  CheckFalse(TuiLoadImageRefUri(kImgFixtureDir + '/fake.jpg', LUri),
+    '错后缀粘贴即拒 mime-mismatch（旧放行，渲染才降级；fixture 为真 PNG 字节配 jpg 后缀）');
+  CheckFalse(TuiLoadImageRefUri(kImgFixtureDir + '/truncated.png', LUri),
+    '截断粘贴即拒（旧放行，渲染才降级）');
+  CheckFalse(TuiLoadImageRefUri(kImgFixtureDir + '/no-such-file.png', LUri),
+    '缺席沿旧判据拒');
+  CheckFalse(TuiLoadImageRefUri(kImgFixtureDir, LUri),
+    '目录沿旧判据拒');
+  CheckFalse(TuiLoadImageRefUri(kImgFixtureDir + '/denied.qoi', LUri),
+    '坏后缀沿旧判据拒');
+end;
+
 { G13 data-URI 门与 inspect 五级门对齐：只增校验，网关 signature 不变；
   旧 True（+Valid=False）现 False 的三处即收紧点；真图锁零变。 }
 procedure TestDataUriFiveGates;
@@ -719,5 +742,6 @@ begin
   T.Test('image-cap-single-source (G13)', @TestImageCapSingleSource);
   T.Test('inspect-file-fixtures (G13)', @TestInspectFileFixtures);
   T.Test('datauri-five-gates (G13)', @TestDataUriFiveGates);
+  T.Test('paste-side full gate (P2-16)', @TestPasteSideFullGate);
   if not T.Run then Halt(1);
 end.

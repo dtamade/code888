@@ -134,7 +134,9 @@ function TuiImageMimeOfBytes(const AData: TBytes): string;
 
 { T3 A6：占位符附件读取 → data URI（单个路径；失败 False，调用方剥占位符）。
   下沉自 runtimeport.RunTurnAsync 内嵌 LoadRef（桥只编排，IO 判据归 img 面；
-  行为零变：后缀白名单 + 存在性 + 上限 + 空文件拒收 + 读异常吞 False）。 }
+  行为零变：后缀白名单 + 存在性 + 上限 + 空文件拒收 + 读异常吞 False）。
+  P2-16 粘贴侧全门：读后经 `TuiImageInspect` 五级门（错后缀/坏魔数/坏头
+  即拒，不等渲染才降级；上限/空文件沿旧判据，行为零变）。 }
 function TuiLoadImageRefUri(const APath: string; out AUri: string): Boolean;
 
 { T6 F3：内存字节五级校验查询（纯函数，零 IO；fixture 用内存字节构造）。
@@ -584,6 +586,8 @@ function TuiLoadImageRefUri(const APath: string; out AUri: string): Boolean;
 var
   LMime: string;
   LB: TBytes;
+  LDummyW, LDummyH: Integer;
+  LReject: string;
 begin
   Result := False;
   AUri := '';
@@ -598,6 +602,11 @@ begin
     on E: EArgumentError do Exit;
   end;
   if System.Length(LB) = 0 then
+    Exit;
+  { P2-16 粘贴侧全门（G13-7 分布表首项兑现）：读后经 `TuiImageInspect`
+    五级门（错后缀/坏魔数/坏头即拒，不等渲染网关才降级；上限/空文件
+    沿旧判据先行，行为零变——旧拒项仍拒，旧放行项中坏图转拒）。 }
+  if not TuiImageInspect(LB, APath, LMime, LDummyW, LDummyH, LReject) then
     Exit;
   AUri := 'data:' + LMime + ';base64,' + Base64Encode(LB);
   Result := True;
