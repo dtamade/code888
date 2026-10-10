@@ -1411,6 +1411,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 三仓对照择优：opencode 后台列表只读面（借 list-only 行文回显形）+ grok TasksPane 快照只读（借快照行文与节拍泵分离——本刀只读不驱动 Tick）+ codex agents-overview 只读聚合（借聚合行文形；拒其跨会话聚合——本仓会话域在表快照）。
 - 层规：窄口末位追加（既有 GUID 不动）；桥 `uses` 加 `code888.runtime.jobs` 一条（`TJobSnapshotArray` + `JobStateToStr` 行文单源；registry 允许 tui→runtime 门面，见 module-registry）；slash 内置不可注销注记 16→18（TuiSlashCommands 增两刀所致，旧注记欠账本刀订正）。
 - 门测：`test_loop` `jobs list effect via ports`（真 loop 落 Fake 窄口：空表空文/有行回显/调用计数）+ `test_app` slash 参数式（裸词/`list` ≡ `efJobsList`，未知子式 → `efStatusNote`）+ `test_slash` 命令表 17→18（parity 自动覆盖 + 注册表计数同步）。
+
+## 47. P2-11 jobs 完成回显（2026-10-11 落地；§46 后追加，只增不改旧节）
+
+> 范围：后台收割完成那拍"完叫人"（收割>0 即经 `SetCopyHint` 回显完成行；与断点/jobs-list 同一条反馈通路，零新通道）。L1-7"后台跑（离线跑，完叫人，接心跳）"至此三动词全现货：离线跑（jobs 注册表）+ 接心跳（P2-4 节拍收割 + P2-6 泵）+ 完叫人（本刀）。
+
+- 落点：泵 `FJobsDone` 下降沿（`PumpSnapshot` + `PumpHead` 收割>0 即置位；`ConsumeJobsDone` 读走即清，一轮至多一次；与 `FTurnEnded` 同形）+ loop `OnTick` 消费（`FSnap.JobsList` 现读行文，前缀 `done: `；窄口 nil/异常即兜底 `'done: background jobs finished'`，不抛）。
+- 三仓对照择优：opencode 后台完成通知（借完成即回显形）+ grok 后台行状态跟终态（借终态即呈现，拒其 output_file 列）+ codex 无复用（TUI 无后台完成面，拒）。
+- 层规：泵置位、loop 消费呈现（与 turn 结束下降沿同形：泵只记位，呈现归 loop；双泵入口同置位，消费点唯一）。
+- 门测：`test_loop` `jobs tick pump` 续断言（收割置位/读走即清/空表不置）。
 ---
 
 本文件作为 tui 层稳定契约。
