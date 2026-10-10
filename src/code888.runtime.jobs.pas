@@ -115,6 +115,11 @@ function InputWantsBackground(const AInputJson: string): Boolean;
 function JobValidateInput(const AInputJson: string; out AErr: string): Boolean;
 { 后台回执 tool 结果文面（单源，turn 与测试共用） }
 function JobStartedText(const AId: string): string;
+{ M-P2L1 心跳（纯函数）：running 即 +1（调用方节拍驱动），终态保持
+  （hold，不回退）；负基线钳零。 }
+function JobHeartbeatTick(AState: TJobState; ALastBeat: Int64): Int64;
+{ M-P2L1 终态判定（纯函数）：done/failed/cancelled 即终态。 }
+function JobStateIsTerminal(AState: TJobState): Boolean;
 { D 章 T4：门拒绝审计（只审计不恢复；后台 lane=agent；载荷形状见
   protocol.types EK_SCHED_SHED 注记） }
 procedure AppendSchedShedEvent(ASession: TSession; const ANowTs: string;
@@ -172,6 +177,27 @@ function JobStartedText(const AId: string): string;
 begin
   Result := 'job ' + AId +
     ' started in background; its result will be delivered automatically';
+end;
+
+function JobHeartbeatTick(AState: TJobState; ALastBeat: Int64): Int64;
+begin
+  if JobStateIsTerminal(AState) then
+  begin
+    if ALastBeat < 0 then
+      Result := 0
+    else
+      Result := ALastBeat;
+    Exit;
+  end;
+  if ALastBeat < 0 then
+    Result := 1
+  else
+    Result := ALastBeat + 1;
+end;
+
+function JobStateIsTerminal(AState: TJobState): Boolean;
+begin
+  Result := AState <> jsRunning;
 end;
 
 function JobJournalCovers(const AKind: string): Boolean;

@@ -252,6 +252,8 @@
 | TC-JOB-GATE-003 table and gate distinct | 表满与门满两道独立拒绝（表优先 job table full） |
 | TC-JOB-GATE-004 shared gate registries | 双注册表共门收敛，第三个拒绝具名 |
 | TC-JOB-GATE-005 turn file lane | turn ReadFile 经 file 通道位 + 同路径读锁，结果直达，双席位归零 |
+| TC-JOB-HB-001 heartbeat tick/hold | running 即 +1（负基线钳零）；done/failed/cancelled 保持（负基线钳零） |
+| TC-JOB-HB-002 terminal predicate | running 非终态；done/failed/cancelled 即终态 |
 
 ---
 

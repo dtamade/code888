@@ -1146,6 +1146,22 @@ begin
   end;
 end;
 
+{ M-P2L1 心跳纯函数：running 即 +1，终态保持，负基线钳零。 }
+procedure TestJobHeartbeat;
+begin
+  CheckFalse(JobStateIsTerminal(jsRunning), 'running not terminal');
+  CheckTrue(JobStateIsTerminal(jsDone), 'done terminal');
+  CheckTrue(JobStateIsTerminal(jsFailed), 'failed terminal');
+  CheckTrue(JobStateIsTerminal(jsCancelled), 'cancelled terminal');
+  CheckEqual(Int64(1), JobHeartbeatTick(jsRunning, 0), 'running 0->1');
+  CheckEqual(Int64(6), JobHeartbeatTick(jsRunning, 5), 'running 5->6');
+  CheckEqual(Int64(1), JobHeartbeatTick(jsRunning, -3), 'running neg clamps');
+  CheckEqual(Int64(7), JobHeartbeatTick(jsDone, 7), 'done holds');
+  CheckEqual(Int64(7), JobHeartbeatTick(jsFailed, 7), 'failed holds');
+  CheckEqual(Int64(7), JobHeartbeatTick(jsCancelled, 7), 'cancelled holds');
+  CheckEqual(Int64(0), JobHeartbeatTick(jsDone, -2), 'terminal neg clamps');
+end;
+
 begin
   ProbeMu := Mutex;
   T := TTestSuite.Create('jobs');
@@ -1171,6 +1187,7 @@ begin
   T.Test('K6.4 job journal replays', @TestK64JournalReplay);
   T.Test('D-T4 job gate shed audited', @TestJobGateShedAudited);
   T.Test('Jobs drain terminal once (R-G26)', @TestJobsDrainTerminalOnce);
+  T.Test('M-P2L1 job heartbeat tick', @TestJobHeartbeat);
   if not T.Run then
     Halt(1);
 end.
