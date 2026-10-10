@@ -4084,6 +4084,133 @@ begin
   end;
 end;
 
+{ P2-2 变更集门控落盘：未全批/空集 fail-closed，全批重入单源应用。 }
+function RunChangeSet(const ARoot: string; const ASet: TChangeSet;
+  ADry: Boolean; out AText: string; out AOk: Boolean): Boolean;
+var
+  Ctx: TToolContext;
+  Exec: TExecCtx;
+  Res: TToolResult;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := ARoot;
+  Exec := ExecCtxFromToolCtx(Ctx);
+  Result := ApplyApprovedChangeSet(Exec, ASet, ADry, Res);
+  AOk := Res.Ok;
+  if Res.Ok then
+    AText := string(Res.Output)
+  else
+    AText := Res.Error;
+end;
+
+procedure MakeTwoFileRoot(out ARoot: string);
+begin
+  ARoot := MakeTmpDir;
+  WriteFileText(PathJoinN([ARoot, 'note.txt']),
+    'line one' + #10 + 'line two' + #10 + 'line three' + #10, PermDefault);
+  WriteFileText(PathJoinN([ARoot, 'other.txt']),
+    'old' + #10, PermDefault);
+end;
+
+procedure TestChangeSetApplyRefusesUnapproved;
+var
+  Root, Text: string;
+  Ok: Boolean;
+  CS: TChangeSet;
+  Err: string;
+begin
+  MakeTwoFileRoot(Root);
+  try
+    CheckTrue(ChangeSetBuild(kPatchTwoFiles, CS, Err), 'builds');
+    CheckFalse(RunChangeSet(Root, CS, False, Text, Ok), 'unapproved refused');
+    CheckFalse(Ok, 'not ok');
+    CheckTrue(Pos('not fully approved', Text) > 0, 'names pending');
+    CheckEqual('old' + #10, ReadFileText(PathJoinN([Root, 'other.txt'])),
+      'file untouched');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestChangeSetApplyPartialRefuses;
+var
+  Root, Text: string;
+  Ok: Boolean;
+  CS: TChangeSet;
+  Err: string;
+begin
+  MakeTwoFileRoot(Root);
+  try
+    CheckTrue(ChangeSetBuild(kPatchTwoFiles, CS, Err), 'builds');
+    CS := ChangeSetApproveOne(CS, 'note.txt');
+    CheckFalse(RunChangeSet(Root, CS, False, Text, Ok), 'partial refused');
+    CheckTrue(Pos('1 file(s) pending', Text) > 0, 'counts pending');
+    CheckEqual('line two' + #10 + 'line three' + #10,
+      Copy(ReadFileText(PathJoinN([Root, 'note.txt'])), 10, MaxInt),
+      'first file untouched');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestChangeSetApplyEmptyRefuses;
+var
+  Root, Text: string;
+  Ok: Boolean;
+  CS: TChangeSet;
+begin
+  Root := MakeTmpDir;
+  try
+    CS := nil;
+    CheckFalse(RunChangeSet(Root, CS, False, Text, Ok), 'empty refused');
+    CheckTrue(Pos('empty', Text) > 0, 'names empty');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestChangeSetApplyApprovedRoundtrip;
+var
+  Root, Text: string;
+  Ok: Boolean;
+  CS: TChangeSet;
+  Err: string;
+begin
+  MakeTwoFileRoot(Root);
+  try
+    CheckTrue(ChangeSetBuild(kPatchTwoFiles, CS, Err), 'builds');
+    CS := ChangeSetApproveAll(CS);
+    CheckTrue(RunChangeSet(Root, CS, False, Text, Ok), 'applies');
+    CheckTrue(Ok, 'ok');
+    CheckEqual('line one' + #10 + 'LINE TWO' + #10 + 'line three' + #10,
+      ReadFileText(PathJoinN([Root, 'note.txt'])), 'first patched');
+    CheckEqual('new' + #10,
+      ReadFileText(PathJoinN([Root, 'other.txt'])), 'second patched');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestChangeSetApplyDryRun;
+var
+  Root, Text: string;
+  Ok: Boolean;
+  CS: TChangeSet;
+  Err: string;
+begin
+  MakeTwoFileRoot(Root);
+  try
+    CheckTrue(ChangeSetBuild(kPatchTwoFiles, CS, Err), 'builds');
+    CS := ChangeSetApproveAll(CS);
+    CheckTrue(RunChangeSet(Root, CS, True, Text, Ok), 'dry runs');
+    CheckTrue(Ok, 'dry ok');
+    CheckEqual('old' + #10, ReadFileText(PathJoinN([Root, 'other.txt'])),
+      'dry touches nothing');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
 { ── Wave 3 刀 11：LSP 感知 ─────────────────────────────────────────────── }
 
 procedure TestLspFrameEncode;
@@ -6516,6 +6643,11 @@ begin
   T.Test('M-P2L1 changeset build splits', @TestChangeSetBuildSplits);
   T.Test('M-P2L1 changeset approve all', @TestChangeSetApproveAll);
   T.Test('M-P2L1 changeset approve one', @TestChangeSetApproveOne);
+  T.Test('P2-2 changeset apply refuses unapproved', @TestChangeSetApplyRefusesUnapproved);
+  T.Test('P2-2 changeset apply partial refuses', @TestChangeSetApplyPartialRefuses);
+  T.Test('P2-2 changeset apply empty refuses', @TestChangeSetApplyEmptyRefuses);
+  T.Test('P2-2 changeset apply approved roundtrip', @TestChangeSetApplyApprovedRoundtrip);
+  T.Test('P2-2 changeset apply dry run', @TestChangeSetApplyDryRun);
   T.Test('patch outside root refused', @TestPatchOutsideRoot);
 
   { S12: per-tool Exec 超时 }

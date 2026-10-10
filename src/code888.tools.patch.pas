@@ -71,6 +71,9 @@ function ChangeSetApproveAll(const ASet: TChangeSet): TChangeSet;
 function ChangeSetApproveOne(const ASet: TChangeSet;
   const APath: string): TChangeSet;
 function ChangeSetPendingCount(const ASet: TChangeSet): Integer;
+{ P2-2 门控落盘（空集/未全批 fail-closed，全批重入 ToolApplyPatch 单源）。 }
+function ApplyApprovedChangeSet(const ACtx: TExecCtx; const ASet: TChangeSet;
+  ADryRun: Boolean; out AResult: TToolResult): Boolean;
 
 { 窄主路（P1-B2：文件域取 LogicalRoot；const 引用零拷贝）。旧重载仅 deprecated 转发。 }
 function ToolApplyPatch(const ACtx: TExecCtx; const AInput: TJsonValue;
@@ -615,6 +618,57 @@ begin
   for I := 0 to High(ASet) do
     if not ASet[I].Approved then
       Inc(Result);
+end;
+
+{ P2-2 变更集落盘执行（门控重入，无第二套 IO/解析：对照 opencode 许可判定
+  前置于执行器之外，借；拒把批核位塞进 ToolApplyPatch 主路——现货行为不动）。
+  空集/任一条未批即 fail-closed（False + 具名 error，文件零触碰）；
+  全批即把各条目 PatchText 拼成一份多文件 patch 重入 ToolApplyPatch
+  （解析 + 应用单源不变，32 文件/1MB 帽与现货同口径）；
+  ADryRun 透传 dry_run（True=只验不写，供前端预览确认）。 }
+function ApplyApprovedChangeSet(const ACtx: TExecCtx; const ASet: TChangeSet;
+  ADryRun: Boolean; out AResult: TToolResult): Boolean;
+var
+  I: Integer;
+  Combined: string;
+  B: IJsonBuilder;
+  Doc: IJsonDocument;
+begin
+  Result := False;
+  AResult := Default(TToolResult);
+  if Length(ASet) = 0 then
+  begin
+    AResult := MakeToolResultError('', esExecuting,
+      'changeset is empty: nothing approved to apply');
+    Exit;
+  end;
+  if ChangeSetPendingCount(ASet) > 0 then
+  begin
+    AResult := MakeToolResultError('', esExecuting,
+      'changeset not fully approved: ' +
+      IntToStr(ChangeSetPendingCount(ASet)) + ' file(s) pending');
+    Exit;
+  end;
+  Combined := '';
+  for I := 0 to High(ASet) do
+    Combined := Combined + ASet[I].PatchText;
+  B := JsonBuilder(Length(Combined) + 64);
+  B.BeginObject;
+  B.Key('patch');
+  B.Str(Combined);
+  if ADryRun then
+  begin
+    B.Key('dry_run');
+    B.Bool(True);
+  end;
+  B.EndObject;
+  if not TryJsonParse(B.ToString, Doc) or not Assigned(Doc) then
+  begin
+    AResult := MakeToolResultError('', esExecuting,
+      'changeset recombine failed');
+    Exit;
+  end;
+  Result := ToolApplyPatch(ACtx, Doc.Root, AResult);
 end;
 
 function ToolApplyPatch(const ACtx: TExecCtx; const AInput: TJsonValue;

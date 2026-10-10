@@ -140,16 +140,16 @@ function NewOutSinkCap: Integer;
   前端按 caps 灰显降级，opencode visibleTools 借；initialize 时已知，
   不做 live 探测，grok feature-flag 借；codex InitializeCapabilities
   借结构化对象 + 缺省 False，拒其 client 声明方向 + 认证域字段）。
-  语义 = 回执列：True=后端现货可调；False=不支持（ChangeSet 执行待 P2
-  整刀翻 True；Cost 服务端计费永 False，hub 侧已定不做，信任面另见
-  tools `BillingToMicroCents`）。 }
+  语义 = 回执列：True=后端现货可调；False=不支持（Cost 服务端计费永 False，
+  hub 侧已定不做，信任面另见 tools `BillingToMicroCents`；
+  ChangeSet 于 P2-2 翻 True，见 `ApplyApprovedChangeSet`）。 }
 type
   TIdeCaps = record
     Run: Boolean;         { create/cancel/status }
     Plan: Boolean;        { 计划改批 }
     ToolStream: Boolean;  { tool 事件流 }
     Question: Boolean;    { 反问 }
-    ChangeSet: Boolean;   { 变更集落盘批（执行待 P2，今 False） }
+    ChangeSet: Boolean;   { 变更集落盘批（P2-2 已接线） }
     Checkpoint: Boolean;  { 快照/回滚 }
     Background: Boolean;  { 后台跑 + 心跳 }
     Cost: Boolean;        { 花费服务端口径（永 False） }
@@ -540,7 +540,8 @@ begin
   Result.Plan := True;
   Result.ToolStream := True;
   Result.Question := True;
-  Result.ChangeSet := False;
+  { P2-2：变更集落盘执行已接线（ApplyApprovedChangeSet 门控重入），翻 True。 }
+  Result.ChangeSet := True;
   Result.Checkpoint := True;
   Result.Background := True;
   Result.Cost := False;

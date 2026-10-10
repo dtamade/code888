@@ -378,6 +378,7 @@
 | TC-CS-001 changeset build splits（`T.Test('M-P2L1 changeset build splits', @TestChangeSetBuildSplits)`） | 双文件 patch 拆 2 条目（Path/未批/pending=2）；片段可回喂解析器；非法 patch 即 False 无半集 |
 | TC-CS-002 changeset approve all（`T.Test('M-P2L1 changeset approve all', @TestChangeSetApproveAll)`） | 整批后 pending=0 全 Approved；原值不动（不可变） |
 | TC-CS-003 changeset approve one（`T.Test('M-P2L1 changeset approve one', @TestChangeSetApproveOne)`） | 逐文件批后 pending=1（首条保持）；未知 Path 一律不批 fail-closed |
+| TC-CS-004 changeset apply gate（P2-2） | 未批/部分批/空集一律拒绝（具名 pending/empty，文件零触碰）；全批重入应用双文件齐落；dry 全批只验不写 |
 
 ---
 

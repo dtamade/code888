@@ -3743,7 +3743,7 @@ begin
   CheckEqual(D0.PumpLostBytes, D1.PumpLostBytes, 'shed full never touches PumpLost');
 end;
 
-{ P2-1 IDE 能力声明：回执表单源（六 True 两 False；升级路径见注）。 }
+{ P2-1 IDE 能力声明：回执表单源（P2-2 起七 True 一 False；升级路径见注）。 }
 procedure TestIdeCapsSupported;
 var
   C: TIdeCaps;
@@ -3755,7 +3755,7 @@ begin
   CheckTrue(C.Question, 'question stocked');
   CheckTrue(C.Checkpoint, 'checkpoint stocked');
   CheckTrue(C.Background, 'background stocked');
-  CheckFalse(C.ChangeSet, 'changeset greyed until P2 execution');
+  CheckTrue(C.ChangeSet, 'changeset wired in P2-2');
   CheckFalse(C.Cost, 'cost unsupported, trust face only');
 end;
 

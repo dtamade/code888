@@ -394,6 +394,8 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 
 > **变更集对象（M-P2L1，L1 变更集缺口落地）**：`TChangeSet`（`code888.tools.patch` 纯函数层，`ToolApplyPatch` 执行路径零改动）——`ChangeSetBuild` 复用 `ParseUnifiedPatch` 单源拆条（非法即 False 无半集；条目 `{Path, PatchText, IsCreate, IsDelete, Approved=False}`；片段可回喂解析器）；`ChangeSetApproveAll` 整批 / `ChangeSetApproveOne(Path)` 逐文件（不可变返回，未知 Path 一律不批 fail-closed）；`ChangeSetPendingCount` 未批计数（空集=0，前端灰显/可落盘判定依据）。三仓对照：借 opencode 写类同许可面思想 + codex 变更累积形，拒 codex 历史投影域 + opencode 会话级 revert 粒度 + grok jj 直通（本仓 git 面只读门面）。caps 降级 plumbing（传输/caps 面）归 P2 执行语义整刀，本刀只给对象。
 
+> **变更集落盘执行（P2-2）**：`ApplyApprovedChangeSet` 门控重入——空集/任一条未批即 fail-closed（具名 error，文件零触碰）；全批即拼多文件 patch 重入 `ToolApplyPatch`（解析 + 应用单源不变，32 文件/1MB 帽同口径）；`dry_run` 透传供预览确认。对照 opencode 许可判定前置于执行器之外（借）；拒批核位塞主路（现货行为不动）。执行接线后 `IdeCapsSupported.ChangeSet` 翻 True（见 server CONTRACT `IdeCaps`）。
+
 对照：
 - codex `ApprovalStore`：跨会话 JSON 持久化，键含命令主名
 - code888：运行时内存，键含工具名 + 完整输入，更保守（未归一化 → 语义安全）
