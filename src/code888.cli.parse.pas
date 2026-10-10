@@ -61,6 +61,12 @@ function ParseStateOptionsTcp(const ARest: array of string; out ASession: string
 function ParseTcpEndpointOptions(const ARest: array of string;
   out AAddr: string; out APort: UInt16; out AHasTcp: Boolean;
   out AErr: string): Boolean;
+{ P2-15 tui 跟随链路覆盖纯解析（只认 `--uds <path>`；空 Rest 即缺省
+  AUds=''；重复/空值/未知一律 False + AErr，与 ParseTcpEndpointOptions
+  同 strict 族；`--addr/--port` 在此禁（TUI 跟随只走 UDS，TCP 另刀），
+  互斥由调用方判）。 }
+function ParseTuiOptions(const ARest: array of string; out AUds: string;
+  out AErr: string): Boolean;
 { P3-bpcli：断点旗标纯解析（子命令定必需集：set=session/id/tool/input
   [+disabled]，clear=session/id，list=session，decide=session/id+approve^deny；
   --addr/--port 四式通用须成对；重复/空值/未知/互斥一律 False + AErr，
@@ -956,6 +962,52 @@ begin
     Exit;
   end;
   AHasTcp := AddrSeen and PortSeen;
+  Result := True;
+end;
+
+{ P2-15 tui 跟随链路覆盖纯解析实现（见上注；`--uds` 路径原文直通，
+  trim/空判由 `TuiUdsResolveSock` 单源收敛，不在此二次裁决）。 }
+function ParseTuiOptions(const ARest: array of string; out AUds: string;
+  out AErr: string): Boolean;
+var
+  I: Integer;
+  UdsSeen: Boolean;
+begin
+  Result := False;
+  AUds := '';
+  AErr := '';
+  UdsSeen := False;
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--uds' then
+    begin
+      if UdsSeen then
+      begin
+        AErr := 'duplicate --uds';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--uds requires a path';
+        Exit;
+      end;
+      Inc(I);
+      if Trim(ARest[I]) = '' then
+      begin
+        AErr := '--uds requires a non-empty path';
+        Exit;
+      end;
+      AUds := ARest[I];
+      UdsSeen := True;
+    end
+    else
+    begin
+      AErr := 'unknown tui flag: ' + ARest[I];
+      Exit;
+    end;
+    Inc(I);
+  end;
   Result := True;
 end;
 

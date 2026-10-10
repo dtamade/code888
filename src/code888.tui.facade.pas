@@ -33,6 +33,11 @@ const
 
 { TUI 装配入口；ACfgObj 为不透明配置借用（nil=无配置），所有权移交 Launch 消费并释放。 }
 function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject = nil): Integer;
+{ P2-15 tui 跟随链路覆盖入口（与 LaunchTui 同装配；AUdsSock 为 `--uds`
+  显式路径原文（''=缺省决议），trim/空判由 `TuiUdsResolveSock` 单源收敛；
+  薄转发：const 透传，无额外串/数组拷贝）。 }
+function LaunchTuiSock(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
+  const AUdsSock: string): Integer;
 
 implementation
 
@@ -42,6 +47,12 @@ uses
 function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject): Integer;
 begin
   Result := code888.tui.launch.LaunchTui(AThemeId, ACfgObj);
+end;
+
+function LaunchTuiSock(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
+  const AUdsSock: string): Integer;
+begin
+  Result := code888.tui.launch.LaunchTuiSock(AThemeId, ACfgObj, AUdsSock);
 end;
 
 end.

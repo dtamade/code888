@@ -1829,6 +1829,53 @@ begin
     AAddr, APort, HasTcp, AErr), 'unknown flag rejected');
 end;
 
+{ P2-15 tui 跟随链路覆盖纯解析（只认 `--uds <path>`；空即缺省；
+  重复/空值/未知一律 False，与 TcpEndpoint 同 strict 族；
+  `--addr/--port` 在此禁，调用方判互斥）。 }
+procedure TestParseTuiOptions;
+var
+  AUds, AErr: string;
+begin
+  CheckTrue(ParseTuiOptions([], AUds, AErr) and (AUds = ''),
+    'absent is default');
+  CheckTrue(ParseTuiOptions(['--uds', '/tmp/x.sock'], AUds, AErr)
+    and (AUds = '/tmp/x.sock'), 'explicit path passes');
+  CheckFalse(ParseTuiOptions(['--uds', '--uds', 'a'], AUds, AErr),
+    'dup uds rejected');
+  CheckFalse(ParseTuiOptions(['--uds'], AUds, AErr),
+    'missing value rejected');
+  CheckFalse(ParseTuiOptions(['--uds', '  '], AUds, AErr),
+    'blank path rejected');
+  CheckFalse(ParseTuiOptions(['--bogus'], AUds, AErr),
+    'unknown flag rejected');
+  CheckFalse(ParseTuiOptions(['--addr', 'a'], AUds, AErr),
+    'tcp addr refused here');
+  CheckFalse(ParseTuiOptions(['x.sock'], AUds, AErr),
+    'positional refused');
+end;
+
+{ P2-15 tui 跟随链路覆盖分发（`tui --uds` 进新解析；未知/重复/空值
+  一律用法错 1，不进 TUI；旧裸 `tui` 零 Rest 路径不动——非 TTY 下
+  仍走 launch B170 退出 2，不断言其值，只断言非常驻 1/0 误判；
+  `--local` 在 tui 面无装配意图，按未知项拒）。 }
+procedure TestTuiUdsDispatch;
+begin
+  CheckEqual(Int64(1), Int64(RunCli(['tui', '--bogus'])),
+    'tui unknown flag -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['tui', '--uds'])),
+    'tui missing value -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['tui', '--uds', '  '])),
+    'tui blank path -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['tui', '--uds', 'a', '--uds', 'b'])),
+    'tui dup uds -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['tui', '--addr', 'a'])),
+    'tui tcp addr refused -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['tui', 'junk'])),
+    'tui positional -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['tui', '--local'])),
+    'tui local flag refused -> 1');
+end;
+
 { M14-L5-② T-X2：state 兼容体远端加性（--session 必需保持；--addr/--port
   须双给；旧三件行为零变）。 }
 procedure TestParseStateOptionsTcp;
@@ -11323,6 +11370,8 @@ begin
   T.Test('cli lan dial host (M14-L5-2)', @TestLanDialHost);
   T.Test('cli lan non-loopback parity (M14-L5-2)', @TestLanBindIsNonLoopback);
   T.Test('cli tcp endpoint options (M14-L5-2 T-X2)', @TestParseTcpEndpointOptions);
+  T.Test('cli tui uds override options (P2-15)', @TestParseTuiOptions);
+  T.Test('cli tui uds override dispatch (P2-15)', @TestTuiUdsDispatch);
   T.Test('cli state options tcp (M14-L5-2 T-X2)', @TestParseStateOptionsTcp);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);

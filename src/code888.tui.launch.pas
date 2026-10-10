@@ -47,6 +47,11 @@ type
 { M13 S23: TUI 装配入口；ACfgObj 为不透明配置借用（cli 移交；nil=无配置）。
   经 runtime 不透明装配（TRuntimeBridge 内 ConfigureAssembly），末尾释放；TUI 不直连 config。 }
 function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject = nil): Integer;
+{ P2-15 tui 跟随链路覆盖入口（与 LaunchTui 同装配；AUdsSock 为 `--uds`
+  显式路径原文（''=缺省决议），由 `TuiUdsResolveSock` 单源收敛；
+  LaunchTui = 本函数 AUdsSock='' 薄转发，零行为差）。 }
+function LaunchTuiSock(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
+  const AUdsSock: string): Integer;
 
 { 呈现配置解析（t13r）：ACfgObj 为不透明配置借用（同 LaunchTui 约定，借用
   不 owns）；nil = 无配置 → 全缺省。装配点唯一调用，六键一次灌齐。
@@ -213,6 +218,15 @@ begin
 end;
 
 function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject): Integer;
+begin
+  Result := LaunchTuiSock(AThemeId, ACfgObj, '');
+end;
+
+{ P2-15 tui 跟随链路覆盖实现（见上注）：唯一行为差 = UDS 决议显式臂
+  由调用方 `--uds` 供给（经 `TuiUdsResolveSock` 单源收敛；缺省/空与旧
+  调用同值，旧 LaunchTui 语义逐字保留）。 }
+function LaunchTuiSock(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
+  const AUdsSock: string): Integer;
 var
   Th: TTuiTheme;
   Sess: TuiSession;
@@ -312,9 +326,11 @@ begin
     try
       { D-UDS-L1 UDS 跟随链路一次决议（首帧前注入；显式路径优先，
         否则缺省 Code888Home 下 codeServer888.sock，空即 --local；
-        token 只读不生成；失败 fail-closed 走本地，loop 内静默）。 }
+        token 只读不生成；失败 fail-closed 走本地，loop 内静默）。
+        P2-15：显式臂由 `--uds` 供给（AUdsSock 经 `TuiUdsResolveSock`
+        单源收敛；缺省/空与旧调用同值）。 }
       Lp.SetUdsLink(
-        TuiUdsResolveSock('', Code888Home),
+        TuiUdsResolveSock(AUdsSock, Code888Home),
         TuiUdsLocalToken(Code888Home));
       { S38+：请求 DECSET 2004 bracketed paste——终端粘贴整包落地
         （core 默认 off；开启后粘贴不再逐字符触发快捷键） }

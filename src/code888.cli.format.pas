@@ -265,6 +265,7 @@ begin
   WriteLn('  version          Print version and exit');
   WriteLn('  help, --help     Show this help');
   WriteLn('  analyze <prompt…>  Run a single analysis turn (RPC-first when daemon up, --local forces local)');
+  WriteLn('  tui [--uds <path>]  Run the interactive TUI (UDS follow link override; default follows home daemon)');
   WriteLn('  doctor           Environment self-check (--format json)');
   WriteLn('  session list     List sessions under the current workspace');
   WriteLn('  session state --session <id>  Show one session snapshot (RPC-first when daemon up)');

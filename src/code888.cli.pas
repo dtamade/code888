@@ -287,6 +287,7 @@ var
   ProvSeen: Boolean;
   ProfileParsed: TPermissionProfile;
   BpMode: Boolean;
+  TuiSock, TuiSockErr: string;
 begin
   Cfg := nil;
   { P3-bpcli：断点预判（全局 --deny<cls> 与 decide --deny 开关同形；
@@ -629,13 +630,12 @@ begin
     WriteLn(StdErr, 'error: breakpoint takes no --format (plain text RPC surface)');
     Exit(1);
   end;
-  if (Cmd in [ccVersion, ccTui, ccServerLsp, ccDoctor,
+  if (Cmd in [ccVersion, ccServerLsp, ccDoctor,
     ccWorktreeList, ccPermissionRules]) and
     (Length(Rest) > 0) then
   begin
     case Cmd of
       ccVersion: WriteLn(StdErr, 'error: version takes no arguments');
-      ccTui: WriteLn(StdErr, 'error: tui takes no arguments');
       ccServerLsp: WriteLn(StdErr, 'error: server lsp takes no arguments');
       ccDoctor: WriteLn(StdErr, 'error: doctor takes no arguments');
       ccWorktreeList: WriteLn(StdErr, 'error: worktree list takes no arguments');
@@ -644,6 +644,18 @@ begin
       WriteLn(StdErr, 'error: session list takes no arguments');
     end;
     Exit(1);
+  end;
+  { P2-15 tui 跟随链路覆盖（只收 `--uds <path>`；空 Rest 即缺省决议；
+    细解析下沉 ParseTuiOptions；未知/重复/空值一律用法错，不进 TUI；
+    `--local` 在 tui 面无装配意图，仍按未知项拒（与 analyze 本地豁免
+    区分：tui 本地态 = 缺席回退，不是旗标）。 }
+  if (Cmd = ccTui) and (Length(Rest) > 0) then
+  begin
+    if not ParseTuiOptions(Rest, TuiSock, TuiSockErr) then
+    begin
+      WriteLn(StdErr, 'error: tui ', TuiSockErr);
+      Exit(1);
+    end;
   end;
   { P3-bpcli：断点四式旗标必填（空 Rest 即用法错，不进 RPC/落盘；
     细解析下沉 ParseBreakpointOptions，纯位置参数误用给用法错）。 }
@@ -687,7 +699,7 @@ begin
       end;
     ccTui:
       begin
-        Exit(LaunchTui(ttGrokNight, Cfg));
+        Exit(LaunchTuiSock(ttGrokNight, Cfg, TuiSock));
       end;
     ccResume:
       Exit(CliResume(SessId));
