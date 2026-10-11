@@ -288,7 +288,7 @@ begin
       ANote := 'ok';
       Exit(True);
     end;
-  ANote := 'absent (idempotent)';
+  ANote := code888.tui.port.TuiBpNoteAbsent;
   Result := True;
 end;
 

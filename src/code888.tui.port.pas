@@ -271,6 +271,17 @@ type
     property SessionHome: string read GetSessionHome;
   end deprecated 'use IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort (REMOVAL_IN 0.2.0)';
 
+{ P3-bptui 断点桥回执 note 文本单源（P2-67：桥 10 处 + 桩 1 处手写字面
+  同值多写，改词须多改；本节 6 常量唯一文本环，桥/桩/门测同词消费；
+  server agent 同形英文短语另见 server CONTRACT §9.5，跨层不互引）。 }
+const
+  TuiBpNoteUsageToolRequired = 'usage: tool is required';
+  TuiBpNoteTableBusy = 'breakpoint table busy (turn in flight)';
+  TuiBpNoteTableShed = 'server busy; breakpoint table shed (retryable)';
+  TuiBpNoteSetPrefix = 'breakpoint set: ';
+  TuiBpNoteClearedPrefix = 'breakpoint cleared: ';
+  TuiBpNoteAbsent = 'absent (idempotent)';
+
 { P3-bptui：efBreakpointSet 载荷编解码单源（'tool'#10'input'#10'on|off'，
   BuildEx 装配 / ParseEx 解析；tool 为标识恒不含 #10，input 原文直通可含
   #10（末段定位）；tool 空即 False。picker 侧装配、loop 侧解析、桥侧消费

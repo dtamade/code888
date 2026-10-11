@@ -1800,11 +1800,11 @@ begin
     CheckEqual(1, Fake.BpListCalls, 'list calls once');
     CheckTrue(Sess.CopyHint <> '', 'list receipts hint');
     Fake.FakeBpSetOk := False;
-    Fake.FakeBpNote := 'breakpoint table busy (turn in flight)';
+    Fake.FakeBpNote := code888.tui.port.TuiBpNoteTableBusy;
     E.Kind := efBreakpointSet;
     E.Payload := TuiBreakpointSetPayloadBuildEx('bash', '{}', True);
     CheckTrue(Lp.FireEffectForTest(E), 'failed set dispatches');
-    CheckEqual('breakpoint table busy (turn in flight)', Sess.CopyHint,
+    CheckEqual(code888.tui.port.TuiBpNoteTableBusy, Sess.CopyHint,
       'failed set surfaces note');
     Fake.FakeBpSetOk := True;
   finally
@@ -3568,15 +3568,15 @@ begin
   Br := TRuntimeBridge.Create(GHome, '/ws/bpnamekey');
   try
     CheckTrue(Br.BreakpointSetEnabled('Exec', '', True, BrNote), 'name-key set ok');
-    CheckEqual('breakpoint set: Exec', BrNote, 'name-key note');
+    CheckEqual(code888.tui.port.TuiBpNoteSetPrefix + 'Exec', BrNote, 'name-key note');
     CheckTrue(Br.BreakpointList(BrNote), 'list ok');
     CheckTrue(Pos('Exec on', BrNote) > 0, 'row present');
     CheckTrue(Br.BreakpointSetEnabled('Exec', '{"a":1}', True, BrNote), 'exact overwrite ok');
     CheckTrue(Br.BreakpointList(BrNote), 'list after overwrite ok');
     CheckFalse(Br.BreakpointSetEnabled('', '', True, BrNote), 'empty tool refused');
-    CheckEqual('usage: tool is required', BrNote, 'usage note synced');
+    CheckEqual(code888.tui.port.TuiBpNoteUsageToolRequired, BrNote, 'usage note synced');
     CheckTrue(Br.BreakpointSetEnabled('Sed', '', False, BrNote), 'disabled set ok');
-    CheckEqual('breakpoint set: Sed', BrNote, 'disabled note');
+    CheckEqual(code888.tui.port.TuiBpNoteSetPrefix + 'Sed', BrNote, 'disabled note');
     CheckTrue(Br.BreakpointList(BrNote), 'list after disabled ok');
     CheckTrue(Pos('Sed off', BrNote) > 0, 'disabled row off');
     CheckTrue(Br.BreakpointSetEnabled('Sed', '', True, BrNote), 'reenable ok');

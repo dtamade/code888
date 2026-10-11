@@ -1744,12 +1744,12 @@ begin
   { P2-20：空 input 即名键（server P2-18 同形）；空 tool 仍用法错。 }
   if (ATool = '') or (FSession = nil) then
   begin
-    ANote := 'usage: tool is required';
+    ANote := code888.tui.port.TuiBpNoteUsageToolRequired;
     Exit;
   end;
   if BridgeIsBusy(Self) then
   begin
-    ANote := 'breakpoint table busy (turn in flight)';
+    ANote := code888.tui.port.TuiBpNoteTableBusy;
     Exit;
   end;
   LKey := code888.protocol.MakeApprovalKey(ATool, AInput);
@@ -1760,19 +1760,19 @@ begin
   LId := ATool;
   if not code888.runtime.breakpoint.BreakpointSet(FBp, LId, LKey, AEnabled) then
   begin
-    ANote := 'usage: tool is required';
+    ANote := code888.tui.port.TuiBpNoteUsageToolRequired;
     Exit;
   end;
   if Length(FBp.Entries) > 64 then
   begin
     code888.runtime.breakpoint.BreakpointClear(FBp, LId);
-    ANote := 'server busy; breakpoint table shed (retryable)';
+    ANote := code888.tui.port.TuiBpNoteTableShed;
     Exit;
   end;
   if FRuntime <> nil then
     FRuntime.SetBreakpoints(
       code888.runtime.breakpoint.BreakpointSnapshot(FBp));
-  ANote := 'breakpoint set: ' + LId;
+  ANote := code888.tui.port.TuiBpNoteSetPrefix + LId;
   Result := True;
 end;
 
@@ -1785,17 +1785,17 @@ begin
   { 幂等：空参/缺席仍 True（server BreakpointScopeClearPure 同形）。 }
   if AId = '' then
   begin
-    ANote := 'absent (idempotent)';
+    ANote := code888.tui.port.TuiBpNoteAbsent;
     Exit(True);
   end;
   if FSession = nil then
   begin
-    ANote := 'absent (idempotent)';
+    ANote := code888.tui.port.TuiBpNoteAbsent;
     Exit(True);
   end;
   if BridgeIsBusy(Self) then
   begin
-    ANote := 'breakpoint table busy (turn in flight)';
+    ANote := code888.tui.port.TuiBpNoteTableBusy;
     Exit(False);
   end;
   LHad := False;
@@ -1810,9 +1810,9 @@ begin
     FRuntime.SetBreakpoints(
       code888.runtime.breakpoint.BreakpointSnapshot(FBp));
   if LHad then
-    ANote := 'breakpoint cleared: ' + AId
+    ANote := code888.tui.port.TuiBpNoteClearedPrefix + AId
   else
-    ANote := 'absent (idempotent)';
+    ANote := code888.tui.port.TuiBpNoteAbsent;
   Result := True;
 end;
 

@@ -1818,6 +1818,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：runtime 叶 + tui 双薄层（jobs 叶纯函数 + port/bridge 各一处 + 桩一处 + loop 双断言；server/cli/derive/services 零改动；core 零改动）。
 - 三仓对照择优：沿 §47.29 结论（本刀只立空表词单源，不断言新语义，不另立对照）。
 - 门测：`test_loop` 85/0/0（含改写空表双断言：空行数组 + 空表同词）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
+## 47.46 P2-67 桥 note 文本单源（2026-10-11 落地；§47.45 后追加，只增不改旧节）
+
+> 范围：桥回执 6 个 note 文本在桥 10 处 + 桩 1 处 + 门测 5 处手写字面（同值多写，改词须多改；P2-57/65/66 单源先例）。收敛：立 port 级 6 常量（`TuiBpNoteUsageToolRequired/TableBusy/TableShed/SetPrefix/ClearedPrefix/Absent`）唯一文本环，桥/桩/门测同词消费（port 既有 tui→runtime 边不动，零新依赖边；server agent 同形英文短语分属 daemon 面，跨层不互引）；行文零变 + 钉住腿（名键/用法/禁用/忙腿改单源词，改词即红）；回归即门。
+
+- 落点：tui 单模块（port 6 常量 + runtimeport 10 处 + 桩 1 处 + loop 5 断言；server/runtime/cli/loop/src 零改动；core 零改动）。
+- 三仓对照择优：沿 §47.29 结论（本刀只立文本常量，不断言新语义，不另立对照）。
+- 门测：`test_loop` 85/0/0（含改写名键/用法/禁用/忙 5 断言）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
 ---
 
 本文件作为 tui 层稳定契约。
