@@ -1769,8 +1769,8 @@ begin
     E.Payload := TuiBreakpointSetPayloadBuildEx('bash', '{"cmd":"ls"}', True);
     CheckTrue(Lp.FireEffectForTest(E), 'set dispatches');
     CheckEqual(1, System.Length(Fake.BpSetCalls), 'set calls once');
-    { P2-48：loop 写穿显式化（picker 载荷仍只产启用点：本地收敛走
-      BreakpointSetEnabled(True)，Fake 记 on 位）。 }
+    { P2-48/P2-52：loop 写穿显式化（picker Enter=BuildEx(True) 显式 on：
+      本地收敛走 BreakpointSetEnabled(True)，Fake 记 on 位）。 }
     CheckEqual('bash' + #10 + '{"cmd":"ls"}' + #10 + 'on',
       Fake.BpSetCalls[0], 'set carries explicit on');
     { P2-49：三段载荷禁用位（BuildEx(off) → loop ParseEx 直出 False →

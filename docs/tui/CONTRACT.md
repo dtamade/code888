@@ -1723,6 +1723,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：门测夹具单文件（`tuitest.fakeport` 注释+单行；src/loop/server/runtime/cli 零改）。
 - 三仓对照择优：沿 §47.29 结论（本刀非产品面变更，只收测试夹具重复，不另立对照）。
 - 门测：`test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
+
+## 47.34 P2-55 loop 注释收敛（2026-10-11 落地；§47.33 后追加，只增不改旧节）
+
+> 范围：P2-52/53 后 loop 注释仍写“picker 载荷仍只产启用点”“picker 仍产旧形”（P2-48/49 遗留），与现状漂移（Enter=BuildEx(True)/Space=BuildEx(False) 双显式，旧形构造器已删）。本刀收敛两处注释（loop 主注 + test_loop 断言注）；零行为改，回归即门。
+
+- 落点：tui 单模块（loop 注释 + test_loop 注释各一处；server/runtime/cli 零改）。
+- 三仓对照择优：沿 §47.29 结论（本刀纯注释收敛，不另立对照）。
+- 门测：`test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
 ---
 
 本文件作为 tui 层稳定契约。

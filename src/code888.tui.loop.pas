@@ -620,11 +620,13 @@ begin
             P2-30 TCP 臂（FFollowTcp 即 TuiTcpStoreBreakpoint 同语义；
             UDS/TCP 正交（launch 已互斥）：TCP 在场即 TCP 臂，余下 UDS
             旧路，缺席双双走本地）。
-            P2-48 显式化（picker 载荷仍只产启用点，零语义变：跟随双臂
-            改显式 True 透传 + 本地收敛改 BreakpointSetEnabled(True)；
-            wire 形与旧缺省逐字节同形，见 test_rpc 缺省无键腿）。
+            P2-48 显式化（跟随双臂改显式 True 透传 + 本地收敛改
+            BreakpointSetEnabled(True)；wire 形与旧缺省逐字节同形，
+            见 test_rpc 缺省无键腿）。
             P2-49 载荷位（ParseEx 直出 LOn2：跟随双臂 + 本地收敛全走
-            本位；旧二段恒 on 兼容；picker 仍产旧形，后刀键路产禁用）。 }
+            本位；旧二段恒 on 兼容）。
+            P2-52 双键路全显式（Enter=BuildEx(True)/Space=BuildEx(False)；
+            P2-53 旧形构造器已删，线上旧二段只读兼容）。 }
           if FFollowTcp then
           begin
             LSessId2 := '';
