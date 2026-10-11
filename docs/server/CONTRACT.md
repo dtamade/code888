@@ -484,6 +484,11 @@ function ParseIdentityParams(const P: TJsonValue;
   M14-L3 增量（`test_agent` +9 命名，`test_daemon` L3c 双端 cancelled 断言收紧 + L3q queue wire 断言）见 §9.4；
   daemon-backed 接线由 TUI 侧 `uds wired pollfollow` 复用本层 UDS 具柄。
 
+## 9.20 写穿 set params 单源收敛（P2-43，2026-10-11；§9.19 后追加，只增不改旧节）
+
+- **面**：`UdsBreakpointSetPrimed` 手工 JsonBuilder 组 params 并入 `UdsFollowParams` 写形单源（与 clear/cancel 读形 + TCP `TcpBreakpointSetPrimed` 同源；服务端缺席键与空串键同等 `-32602 'id and tool are required'`，见 `HandleBreakpointSet`，故收敛保行为；行数净减）。
+- **门测**：`test_rpc` 23/0/0（params 纯面 + parity 零回归）+ `test_daemon` 81/0/0（live UDS 用例续 exact 腿：有 input 写穿落活 + 双行回读 + 双清零空表）+ `test_loop` 84/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0。
+
 ---
 
 本文件作为 server 层稳定契约。

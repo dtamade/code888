@@ -1635,4 +1635,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_loop` 84/0/0 + `test_daemon` 81/0/0（live 双用例零回归：两路仍达且 ok + 缺席/硬错面不变）+ `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0。
 ---
 
+## 47.23 P2-43 写穿 set 单源收敛 live 腿（2026-10-11 落地；§47.22 后追加，只增不改旧节）
+
+> 范围：server 侧 `UdsBreakpointSetPrimed` 收敛走 `UdsFollowParams` 单源（见 server CONTRACT §9.20），TUI 臂零改自动对齐——本刀 TUI 侧只落 live exact 腿（有 input 写穿真路径 + 双行回读 + 双清空表），不断言新语义。
+
+- 落点：门测单文件（test_daemon UDS live 用例续 exact 腿）。
+- 三仓对照择优：沿 §47.22 结论（本刀非产品面变更，只落活既有臂单源收敛，不另立对照）。
+- 门测：`test_daemon` 81/0/0（含新增 exact 腿）+ `test_loop` 84/0/0 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0。
+---
+
 本文件作为 tui 层稳定契约。
