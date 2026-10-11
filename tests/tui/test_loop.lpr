@@ -1919,8 +1919,8 @@ begin
     CheckTrue(not Sess.State.Side.BreakpointCapped, 'uncapped by default');
     CheckTrue(Fake.BreakpointList(LNote), 'fake lists');
     CheckEqual('no breakpoints', LNote, 'fake empty note');
-    { P2-56：Fake 启用腿迁显式入口（与旧别名同值 True；旧别名由桥/Fake
-      实现薄转发保证，不再经门测调用）。 }
+    { P2-56：Fake 启用腿迁显式入口（P2-61 旧别名已删，显式单轨；
+      不再经门测调用旧形）。 }
     CheckTrue(Fake.BreakpointSetEnabled('bash', '{"cmd":"ls"}', True, LNote), 'fake sets');
     ServePanelSnap;
     CheckTrue(Pump.PumpSnapshot(Sess, SnapIf, nil, 11.0, nil, nil, '', ''),
@@ -3555,10 +3555,10 @@ end;
 { P2-20 TUI 桥名键同步（真桥直驱）：空 input 即名键（与 server P2-18
   同形；语义由 runtime 叶 `BreakpointNameKeyOf` 单源保证，跨层直引禁）；
   exact 路径零变；空 tool 仍用法错。
-  P2-47 显式 enabled 入口（真桥直驱）：BreakpointSet 恒 on 薄转发；
+  P2-47 显式 enabled 入口（真桥直驱；P2-61 旧恒启用别名已删，显式单轨）；
   BreakpointSetEnabled(False) 落表 off + 行文 off + 覆盖翻位。
-  P2-56 门测迁显式入口（启用腿改 BreakpointSetEnabled(True)，与旧
-  别名同值；旧别名回归由桥实现薄转发保证，不再经门测调用）。 }
+  P2-56 门测迁显式入口（启用腿改 BreakpointSetEnabled(True)；
+  P2-61 旧别名已删，不再经门测调用旧形）。 }
 procedure TestBreakpointBridgeNameKey;
 var
   Br: TRuntimeBridge;
