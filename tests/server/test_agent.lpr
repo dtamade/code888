@@ -29,6 +29,7 @@ uses
   code888.server.daemon,
   code888.server.agent.documents,
   code888.server.gate,
+  code888.server.relay,
   code888.server.signals,
   code888.server.approval,
   code888.server.breakpoint,
@@ -4271,7 +4272,7 @@ begin
     D := DecodeJsonRpcMessage(Body);
     CheckTrue(D.Ok, 'shed frame decodes');
     CheckEqual(JSONRPC_SERVER_BUSY, D.Msg.Error.Code, 'shed frame is -32002');
-    CheckTrue(Pos('retryable', D.Msg.Error.Data) > 0, 'shed frame retryable');
+    CheckEqual(code888.server.relay.RelayShedData(code888.server.relay.kRelayShedSourceLocal), D.Msg.Error.Data, 'shed frame data single-source');
   finally
     DaemonSetShutdownPhaseForTest(psRunning);
   end;
@@ -4308,7 +4309,7 @@ begin
       CheckEqual(Base, Server.InFlightCount, 'inflight paired back');
       CheckTrue(AResp.Kind = rkError, 'fast refusal responds error');
       CheckEqual(JSONRPC_SERVER_BUSY, AResp.Error.Code, 'refusal is -32002');
-      CheckTrue(Pos('retryable', AResp.Error.Data) > 0, 'refusal retryable');
+      CheckTrue(Pos('"' + code888.server.relay.kRelayShedCode + '"', AResp.Error.Data) > 0, 'refusal code single-source');
     finally
       Server.Free;
       Gates.Free;

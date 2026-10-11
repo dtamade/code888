@@ -38,6 +38,7 @@ uses
   code888.server.auth,
   code888.server.discover,
   code888.server.gate,
+  code888.server.relay,
   code888.server.relay.link,
   code888.server.client,
   code888.server.udsrpc,
@@ -4149,16 +4150,15 @@ begin
         begin
           if D.Msg.Error.Code = JSONRPC_SERVER_BUSY then
           begin
-            CheckTrue(Pos('retryable', D.Msg.Error.Data) > 0,
-              'shed error retryable (conn ' + IntToStr(K) + ')');
-            { L3 codeServer888 §6：shed 同形不同源——本地 D37 shed 必带
-              source=local-d37，出站租户桶带 source=tenant-relay。
+            CheckEqual(code888.server.relay.RelayShedData(code888.server.relay.kRelayShedSourceLocal), D.Msg.Error.Data,
+              'shed error data single-source (conn ' + IntToStr(K) + ')');
+            { L3 codeServer888 §6：shed 同形不同源——本地 D37 shed 整串等值
+              已在上断言钉住；出站租户桶带 source=tenant-relay（整串见
+              `RelayShedData(kRelayShedSourceTenant)`）。
               R-T4 精确匹配（含收引号）：裸子串会把派生值误判为命中。 }
-            CheckTrue(Pos('"source":"local-d37"', D.Msg.Error.Data) > 0,
-              'shed source local-d37 (conn ' + IntToStr(K) + ')');
-            if Pos('"source":"local-d37"', D.Msg.Error.Data) > 0 then
+            if Pos('"source":"' + code888.server.relay.kRelayShedSourceLocal + '"', D.Msg.Error.Data) > 0 then
               ShedSawLocal := True;
-            if Pos('"source":"tenant-relay"', D.Msg.Error.Data) > 0 then
+            if Pos('"source":"' + code888.server.relay.kRelayShedSourceTenant + '"', D.Msg.Error.Data) > 0 then
               ShedSawTenant := True;
             Inc(ShedN);
           end
@@ -4364,8 +4364,8 @@ begin
         begin
           if D.Msg.Error.Code = JSONRPC_SERVER_BUSY then
           begin
-            CheckTrue(Pos('retryable', D.Msg.Error.Data) > 0,
-              'waiter shed retryable (conn ' + IntToStr(K) + ')');
+            CheckTrue(Pos('"' + code888.server.relay.kRelayShedCode + '"', D.Msg.Error.Data) > 0,
+              'waiter shed code single-source (conn ' + IntToStr(K) + ')');
             Inc(ShedN);
           end
           { F7 输入：运行中 turn 跨关停摘除抛 EAccessViolation（-32603），与等位

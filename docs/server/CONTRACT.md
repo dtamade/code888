@@ -581,6 +581,13 @@ function ParseIdentityParams(const P: TJsonValue;
 
 - **门测**：`test_rpc` 23/0/0（含改写散点码五断言）+ `test_http` 全绿（含改写散点码三断言）+ `test_agent` 137/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
 
+## 9.36 shed 片段整串单源（P2-83，2026-10-11；§9.35 后追加，只增不改旧节）
+
+> 范围：门测 shed 裸 `retryable/source` 片段 5 处手写（agent 双处 + daemon 双处 + http 零处；叶 `RelayShedData/Source` 在 relay 单元已单源，P2-76 过载码单源先例；R-G14 三臂同形看守已钉逐字节一致）。收敛：整串可判两处改 `CheckEqual(RelayShedData(Local))`（agent shed 帧 + daemon 本地桶；daemon 删一冗余源断言，整串等值已蕴含）+ 源键两处改单源拼串（daemon 租户分支）+ 码片段两处改码拼串（agent 快拒 + daemon 等位）；双测试文件加 relay uses 边（agent/daemon 皆无既有）；wire 零变 + 钉住腿（改 data 即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只改门测断言等值拼形，不断言新语义，不另立对照）。
+
+- **门测**：`test_agent` 137/0/0（含改写 shed 双断言）+ `test_daemon` 81/0/0（含改写 shed 三断言）+ `test_http` 全绿 + `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
+
 ## 9.35 鉴权拒码单源（P2-80，2026-10-11；§9.34 后追加，只增不改旧节）
 
 > 范围：应用层鉴权拒码 `-32000` 在 relay 分类器手写 + 门测 5 处手写（http 五处：裁决三分 + 应用 code 缝双注；叶常量此前无，P2-76 过载码单源先例；出站注释/daemon `-32002` 口径注分属它码不动）。收敛：立 relay 叶常量（`kRelayAppAuthRejectedCode`）唯一数值环，分类器同值消费 + 门测 5 处改单源值（http 既有用零新增）+ 三注释改常量名口径（relay 一 + http 二）；wire 零变 + 钉住腿（改码即红）；回归即门。
