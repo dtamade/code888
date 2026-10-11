@@ -59,12 +59,12 @@ var
   E: string;
   D: TJsonRpcDecodeResult;
 begin
-  E := EncodeJsonRpcMessage(MakeJsonRpcError('7', -32601, 'method not found', ''));
+  E := EncodeJsonRpcMessage(MakeJsonRpcError('7', JSONRPC_METHOD_NOT_FOUND, 'method not found', ''));
   D := DecodeJsonRpcMessage(E);
   CheckTrue(D.Ok, 'decode ok: ' + E);
   CheckTrue(D.Msg.Kind = rkError, 'kind error');
   CheckEqual('7', D.Msg.IdStr, 'id');
-  CheckEqual(-32601, D.Msg.Error.Code, 'error code');
+  CheckEqual(JSONRPC_METHOD_NOT_FOUND, D.Msg.Error.Code, 'error code');
   CheckEqual('method not found', D.Msg.Error.Message, 'error message');
 end;
 
@@ -93,7 +93,7 @@ var
 begin
   D := DecodeJsonRpcMessage('{}');
   CheckFalse(D.Ok, 'empty object rejected');
-  CheckEqual(-32600, D.ErrorCode, 'invalid request code');
+  CheckEqual(JSONRPC_INVALID_REQUEST, D.ErrorCode, 'invalid request code');
 
   D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","method":"m"}');
   CheckTrue(D.Ok, 'no-id method is a valid notification');
@@ -331,9 +331,9 @@ begin
   A := ClientClassify(EncodeJsonRpcMessage(MakeJsonRpcResult('1', '{"ok":true}')));
   CheckTrue(A.Kind = cakResult, 'result classified');
   CheckTrue(Pos('"ok":true', A.ResultJson) > 0, 'result carried');
-  A := ClientClassify(EncodeJsonRpcMessage(MakeJsonRpcError('1', -32602, 'bad params', '')));
+  A := ClientClassify(EncodeJsonRpcMessage(MakeJsonRpcError('1', JSONRPC_INVALID_PARAMS, 'bad params', '')));
   CheckTrue(A.Kind = cakError, 'error classified');
-  CheckEqual(-32602, A.ErrorCode, 'code carried');
+  CheckEqual(JSONRPC_INVALID_PARAMS, A.ErrorCode, 'code carried');
   CheckTrue(Pos('bad params', A.ErrorMessage) > 0, 'message carried');
   A := ClientClassify('this is not json');
   CheckTrue(A.Kind = cakBadFrame, 'bad frame classified');

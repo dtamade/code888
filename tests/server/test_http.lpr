@@ -98,7 +98,7 @@ begin
       LDec := DecodeJsonRpcMessage(LResp);
       CheckTrue(LDec.Ok, 'bridge error envelope decodes');
       CheckTrue(LDec.Msg.Kind = rkError, 'bad frame returns error');
-      CheckEqual(-32700, LDec.Msg.Error.Code, 'parse error code');
+      CheckEqual(JSONRPC_PARSE_ERROR, LDec.Msg.Error.Code, 'parse error code');
     finally
       LServer.Free;
     end;
@@ -123,7 +123,7 @@ begin
       LDec := DecodeJsonRpcMessage(LResp);
       CheckTrue(LDec.Ok, 'auth error envelope decodes');
       CheckTrue(LDec.Msg.Kind = rkError, 'unauthenticated blocked');
-      CheckEqual(-32001, LDec.Msg.Error.Code, 'unauthorized code');
+      CheckEqual(JSONRPC_UNAUTHORIZED, LDec.Msg.Error.Code, 'unauthorized code');
     finally
       LServer.Free;
     end;
@@ -4449,7 +4449,7 @@ begin
   CheckTrue(RelayFirstVerdictOf(-32000, True) = rfvAuthRejected, 'auth wins over close');
   CheckTrue(RelayFirstVerdictOf(1000, True) = rfvCleanClose, 'close frame clean');
   CheckTrue(RelayFirstVerdictOf(0, False) = rfvNetworkError, 'plain failure network');
-  CheckTrue(RelayFirstVerdictOf(-32603, False) = rfvNetworkError, 'other code network');
+  CheckTrue(RelayFirstVerdictOf(JSONRPC_INTERNAL_ERROR, False) = rfvNetworkError, 'other code network');
 end;
 
 { H-T3c：link 接线（复位消费 + outbox 满 shed 记数 + cursor 组头单源；

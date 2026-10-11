@@ -574,6 +574,13 @@ function ParseIdentityParams(const P: TJsonValue;
 
 - **门测**：`test_agent` 137/0/0（含改写数字码十三断言）+ `test_http` 全绿（含改写数字码四断言）+ `test_daemon` 81/0/0 + `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
 
+## 9.34 散点码具名单源（P2-79，2026-10-11；§9.33 后追加，只增不改旧节）
+
+> 范围：门测数字码散点 8 处手写（rpc 纯面五处：`-32601` 方法缺席双处 + `-32600` 非法请求 + `-32602` 分类携带双处；http 三处：`-32700` 解析错 + `-32001` 鉴权拒 + `-32603` 裁决它码；具名常量 `METHOD_NOT_FOUND/INVALID_REQUEST/PARSE_ERROR/UNAUTHORIZED/INTERNAL_ERROR` 在 rpc 单元已单源，双测试文件既有 uses 边不动，零新依赖边；P2-78 数字码具名单源先例）。收敛：8 断言改具名常量等值；wire 零变 + 钉住腿（改码即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只改门测断言字面拼形，不断言新语义，不另立对照）。
+
+- **门测**：`test_rpc` 23/0/0（含改写散点码五断言）+ `test_http` 全绿（含改写散点码三断言）+ `test_agent` 137/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
+
 ---
 
 本文件作为 server 层稳定契约。
