@@ -35,6 +35,7 @@ uses
   code888.tui.loop,
   code888.tui.loop.services,
   code888.tui.udssnap,
+  code888.tui.session.derive,
   code888.server.client,
   code888.tui.mermaid,
   nextpas.core.tui.base,
@@ -1939,6 +1940,18 @@ begin
   CheckEqual('', N, 'absent follow empty note');
 end;
 
+{ P2-27 面板 cap 推导（满表精确判据：行数 >= 封顶即 True；
+  63/0/空即 False；ACap ≤0 即 64；泵 OR 窄口由面板泵既有用例覆盖）。 }
+procedure TestBreakpointCappedOf;
+begin
+  CheckFalse(TuiBreakpointCappedOf(0, 64), 'empty not capped');
+  CheckFalse(TuiBreakpointCappedOf(63, 64), 'one below not capped');
+  CheckTrue(TuiBreakpointCappedOf(64, 64), 'full is capped');
+  CheckTrue(TuiBreakpointCappedOf(65, 64), 'over is capped');
+  CheckTrue(TuiBreakpointCappedOf(64, 0), 'default cap 64');
+  CheckFalse(TuiBreakpointCappedOf(3, 0), 'default cap small not capped');
+end;
+
 { P2-6 jobs 宿主节拍泵门测：真 PumpSnapshot 同 tick 直驱窄口
   （Fake 预置收割数：0 即空表零行为（仍重渲于快照，不因子泵多渲）；
   1 即收割（泵缝+快照同真）；nil 缝 covered by PumpSnapshot nil-safe
@@ -3650,6 +3663,7 @@ begin
   T.Test('breakpoint list note single source (P2-24)', @TestBreakpointListNoteOf);
   T.Test('breakpoint write-through absent (P2-25)', @TestBreakpointWriteThroughAbsent);
   T.Test('breakpoint panel follow absent (P2-26)', @TestLoopBpFollowAbsent);
+  T.Test('breakpoint capped derivation (P2-27)', @TestBreakpointCappedOf);
   T.Test('jobs bridge single source (P2-14)', @TestJobsBridgeSingleSource);
   T.Test('notify title seq (G23)', @TestLoopNotifyTitleSeq);
   T.Test('notify bel gated (G23)', @TestLoopNotifyBelGated);

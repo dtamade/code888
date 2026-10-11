@@ -36,6 +36,10 @@ function TuiPlanFromSnapshot(const ASnap: TSessionSnapshot): string;
   ACap 封顶（≤0 即 64），面板有界）。 }
 function TuiBreakpointPanelRowsFromNote(const ANote: string;
   ACap: Integer): TBreakpointPanelRowArray;
+{ P2-27 面板 cap 推导（纯；行数 >= 封顶即满表灰显：server
+  `kBreakpointMaxPerSession=64` 新 Id 即 shed，本地桥同值封顶，
+  两源行数恒 ≤64，>= 即精确满表判据非启发式；ACap ≤0 即 64）。 }
+function TuiBreakpointCappedOf(ARowCount, ACap: Integer): Boolean;
 { P3-bptui 断点调用候选（纯；const 零拷贝只读）：ARootId 所在消息
   起至下一 mrUser（不含）区间内的 pkToolUse（Name 非空；input 原文直通，
   不重序列化）；时序收集至 ACap（≤0 即 64）；根缺席/空区间即空数组。 }
@@ -592,6 +596,14 @@ begin
     Result[LN].Enabled := LState = 'on';
     Inc(LN);
   end;
+end;
+
+{ P2-27 面板 cap 推导实现（见上注）。 }
+function TuiBreakpointCappedOf(ARowCount, ACap: Integer): Boolean;
+begin
+  if ACap <= 0 then
+    ACap := 64;
+  Result := ARowCount >= ACap;
 end;
 
 end.

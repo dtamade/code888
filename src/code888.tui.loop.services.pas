@@ -229,6 +229,7 @@ implementation
 
 uses
   nextpas.core.text.conv,
+  code888.tui.app,
   code888.tui.udssnap;
 
 { ── TLoopRenderCache ── }
@@ -740,6 +741,7 @@ var
   LJobs: Integer;
   LBpNote: string;
   LBpFollowed: Boolean;
+  LBpRows: code888.tui.app.TBreakpointPanelRowArray;
 begin
   Result := False;
   if (ASession = nil) or (ASnapPort = nil) then
@@ -779,15 +781,16 @@ begin
   { P2-26：跟随在场即面板行先读 daemon（好形即覆盖本地行；余下走本地）。 }
   LBpFollowed := LoopBpFollowNote(AUdsSock, AUdsToken, Snap.Id, LBpNote);
   if LBpFollowed then
-    ASession.UpdateBreakpoints(
-      code888.tui.session.derive.TuiBreakpointPanelRowsFromNote(
-        LBpNote, CODE888_TUI_BREAKPOINT_CAND_CAP),
-      LoopBpCapped(ASnapPort))
+    LBpNote := LBpNote
   else
-    ASession.UpdateBreakpoints(
-      code888.tui.session.derive.TuiBreakpointPanelRowsFromNote(
-        LoopBpListNote(ASnapPort), CODE888_TUI_BREAKPOINT_CAND_CAP),
-      LoopBpCapped(ASnapPort));
+    LBpNote := LoopBpListNote(ASnapPort);
+  { P2-27：cap = 窄口 OR 行数推导（满表精确判据；跟随/本地双分支同口径）。 }
+  LBpRows := code888.tui.session.derive.TuiBreakpointPanelRowsFromNote(
+    LBpNote, CODE888_TUI_BREAKPOINT_CAND_CAP);
+  ASession.UpdateBreakpoints(LBpRows,
+    LoopBpCapped(ASnapPort) or
+    code888.tui.session.derive.TuiBreakpointCappedOf(
+      Length(LBpRows), CODE888_TUI_BREAKPOINT_CAND_CAP));
   ASession.UpdateTodo(code888.tui.session.derive.TuiTodoFromSnapshot(Snap));
   ASession.UpdatePlan(code888.tui.session.derive.TuiPlanFromSnapshot(Snap));
   { P2-6 jobs 宿主节拍泵（与快照同 tick 同分支，见 PumpHead 同位注记；
@@ -900,6 +903,7 @@ var
   LJobs: Integer;
   LBpNote: string;
   LBpFollowed: Boolean;
+  LBpRows: code888.tui.app.TBreakpointPanelRowArray;
 begin
   Result := False;
   if ASession = nil then
@@ -960,15 +964,16 @@ begin
   { P2-26：跟随在场即面板行先读 daemon（与 PumpSnapshot 同位同语义）。 }
   LBpFollowed := LoopBpFollowNote(AUdsSock, AUdsToken, Snap.Id, LBpNote);
   if LBpFollowed then
-    ASession.UpdateBreakpoints(
-      code888.tui.session.derive.TuiBreakpointPanelRowsFromNote(
-        LBpNote, CODE888_TUI_BREAKPOINT_CAND_CAP),
-      LoopBpCapped(ASnapPort))
+    LBpNote := LBpNote
   else
-    ASession.UpdateBreakpoints(
-      code888.tui.session.derive.TuiBreakpointPanelRowsFromNote(
-        LoopBpListNote(ASnapPort), CODE888_TUI_BREAKPOINT_CAND_CAP),
-      LoopBpCapped(ASnapPort));
+    LBpNote := LoopBpListNote(ASnapPort);
+  { P2-27：cap = 窄口 OR 行数推导（满表精确判据；跟随/本地双分支同口径）。 }
+  LBpRows := code888.tui.session.derive.TuiBreakpointPanelRowsFromNote(
+    LBpNote, CODE888_TUI_BREAKPOINT_CAND_CAP);
+  ASession.UpdateBreakpoints(LBpRows,
+    LoopBpCapped(ASnapPort) or
+    code888.tui.session.derive.TuiBreakpointCappedOf(
+      Length(LBpRows), CODE888_TUI_BREAKPOINT_CAND_CAP));
   ASession.UpdateTodo(code888.tui.session.derive.TuiTodoFromSnapshot(Snap));
   ASession.UpdatePlan(code888.tui.session.derive.TuiPlanFromSnapshot(Snap));
   { P2-6 jobs 宿主节拍泵（与快照同 tick 同分支：无前台 turn 时推进
