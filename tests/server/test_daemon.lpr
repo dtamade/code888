@@ -1821,8 +1821,9 @@ begin
 end;
 
 { D-UDS-L1 接线 daemon-backed：TUI 薄 helper 直驱真 daemon（TuiUdsFetchList /
-  FetchSnapshot / Subscribe / PollFollow 全组）：列表与种子快照达且 ok，
-  未知 id 硬错禁回退，缺席回本地静默。驱动的是 shipped 单元本体，非重实现。 }
+  FetchSnapshot / 显式 Subscribe / PollFollow 两路）：列表与种子快照达且 ok，
+  未知 id 硬错禁回退，缺席回本地静默。驱动的是 shipped 单元本体，非重实现。
+  P2-42：轮询两路（list + snapshot），订阅声明只经显式 Subscribe 单腿。 }
 procedure TestDUDSWiredPollFollow;
 const
   DW_TOKEN = 'sekret-token';

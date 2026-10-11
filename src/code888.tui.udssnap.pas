@@ -21,7 +21,10 @@
       `cancel{cancelled}` 经同缝投影到对端取消 latch（P2-37；
       `by` 只定真伪不上行文，`canCancel` 无会话槽位不消费）。
     - `code888/event/subscribe` 短连接调用只做覆盖写跟随集声明
-      （**订阅声明**，发后即关连接）；长连接**事件流**（`code888/event`
+      （**订阅声明**，发后即关连接；P2-42 起跟随轮询不再发此声明：
+      每连接 `TAgentServer` 自持 FSub，关连接即丢，故每轮重申零持久
+      效果；显式 `TuiUdsSubscribe/TuiTcpSubscribe` 保留供长连接后刀）；
+      长连接**事件流**（`code888/event`
       帧持续消费 + cursor 续传）属后刀。
       TODO(L1-next): 事件流长连接消费（首帧快照 + 心跳 + cursor 续传 +
       isReplay 去重，口径见 TUI CONTRACT §40.1）后刀，本单元保持短连接。
@@ -142,8 +145,10 @@ function TuiUdsLocalToken(const AHome: string): string;
 function TuiUdsPollDue(ALastMs, ANowMs: QWord): Boolean;
 
 { 跟随轮询一次（短连接组；语义见单元头）：列表取数 + 有会话 id 时快照取数
-  + 有 id 时订阅声明；三路最差路由获胜（硬错 > daemon > 本地），
-  AErr 为硬错文案 `'; '` 拼接，urLocal 时 `AErr=''`。 }
+  两路（P2-42 起不再发订阅声明：短连接声明随关连接即丢零持久效果；
+  显式 Subscribe 保留供长连接事件流后刀）；两路最差路由获胜
+  （硬错 > daemon > 本地），AErr 为硬错文案 `'; '` 拼接，
+  urLocal 时 `AErr=''`。 }
 function TuiUdsPollFollow(const ASockPath, AToken, ASessionId: string;
   out AListJson, ASnapJson, AErr: string): TUdsSnapRoute;
 
@@ -648,19 +653,8 @@ begin
         Result := urHardError;
       end;
   end;
-  R := TuiTcpSubscribe(AAddr, APort, AHasTcp, AToken, ASessionId, LE);
-  case R of
-    urDaemon:
-      begin
-        if Result = urLocal then
-          Result := urDaemon;
-      end;
-    urHardError:
-      begin
-        JoinErr(LE);
-        Result := urHardError;
-      end;
-  end;
+  { P2-42：与 UDS 臂同因（短连接订阅零持久效果），轮询只做两路；
+    TuiTcpSubscribe 保留供长连接后刀。 }
 end;
 
 function TuiUdsPollDue(ALastMs, ANowMs: QWord): Boolean;
@@ -721,19 +715,10 @@ begin
         Result := urHardError;
       end;
   end;
-  R := TuiUdsSubscribe(ASockPath, AToken, ASessionId, LE);
-  case R of
-    urDaemon:
-      begin
-        if Result = urLocal then
-          Result := urDaemon;
-      end;
-    urHardError:
-      begin
-        JoinErr(LE);
-        Result := urHardError;
-      end;
-  end;
+  { P2-42：短连接订阅声明随连接关闭即丢（daemon 侧 FSub 跟随集为
+    per-connection 内存态，见 server.agent ServeAgentConnection；
+    每轮 poll 发 subscribe 即多一次往返零持久效果），故轮询只做
+    列表 + 快照两路；显式 TuiUdsSubscribe 保留供长连接事件流后刀。 }
 end;
 
 { S5：快照 queue/cancel 纯解析（坏帧/缺键即 False；旧快照无键即 idle 缺省）。 }
