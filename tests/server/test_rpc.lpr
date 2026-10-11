@@ -9,6 +9,7 @@ uses
   nextpas.core.test,
   code888.server.rpc,
   code888.server.client,
+  code888.server.udsrpc,
   code888.server.tcprpc;
 
 procedure TestEncodeDecodeRequest;
@@ -351,6 +352,26 @@ begin
   CheckEqual('tcp-1', TcpExpectedIdOf('this is not json'), 'bad frame default');
 end;
 
+{ P2-33 UDS 跟随 params 内点（四参；缺席键不送；读形只 sessionId，
+  写形加 id/tool/input；与 TCP `TcpFollowParams` 同形同语义）。 }
+procedure TestP33UdsFollowParams;
+var
+  S: string;
+begin
+  S := UdsFollowParams('s9', '', '', '');
+  CheckTrue(Pos('"sessionId":"s9"', S) > 0, 'read carries session');
+  CheckFalse(Pos('"id"', S) > 0, 'read no id key');
+  S := UdsFollowParams('s9', 'b1', 'Read', '{"a":1}');
+  CheckTrue(Pos('"sessionId":"s9"', S) > 0, 'write carries session');
+  CheckTrue(Pos('"id":"b1"', S) > 0, 'write carries id');
+  CheckTrue(Pos('"tool":"Read"', S) > 0, 'write carries tool');
+  CheckTrue(Pos('"input":"{', S) > 0, 'write carries input');
+  S := UdsFollowParams('s9', 'b1', 'Read', '');
+  CheckFalse(Pos('input', S) > 0, 'name-key no input key');
+  S := UdsFollowParams('s9', 'b1', '', '');
+  CheckFalse(Pos('tool', S) > 0, 'clear no tool key');
+end;
+
 var
   T: TTestSuite;
 
@@ -376,6 +397,7 @@ begin
   T.Test('P2-13 client jobs list shape', @TestP213ClientJobsList);
   T.Test('P2-28 client prime shapes', @TestP28ClientPrimeShapes);
   T.Test('P2-29 tcp expected id', @TestP29TcpExpectedId);
+  T.Test('P2-33 uds follow params', @TestP33UdsFollowParams);
   T.Test('K6.7 client classify roundtrip', @TestK67ClientClassify);
   if not T.Run then
     Halt(1);

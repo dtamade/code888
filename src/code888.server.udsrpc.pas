@@ -66,9 +66,11 @@ function UdsJobsList(const ASockPath, AToken, ASessionId: string): TUdsRpcResult
   P2-32：经预载直调组，与 TCP 臂对齐）。 }
 function UdsBreakpointList(const ASockPath, AToken,
   ASessionId: string): TUdsRpcResult;
-{ P2-32 UDS 跟随读 params 内点（JsonBuilder 逐项编码；只送 sessionId，
-  与 TCP `TcpFollowParams` 单源同形，缺席键不送）。 }
-function UdsFollowParams(const ASession: string): string;
+{ P2-32 UDS 跟随读 params 内点（JsonBuilder 逐项编码；缺席键不送，
+  与 TCP `TcpFollowParams` 单源同形；P2-33 扩为四参：读形只送 sessionId，
+  写形加 id/tool/input，名键语义由服务端 `BreakpointServerKeyOf` 单源保证）。
+  P2-33：写穿组经本内点 + 预载直调组，与 TCP 臂一一对称，删 bespoke 三帧。 }
+function UdsFollowParams(const ASession, ABpId, ATool, AInput: string): string;
 { P2-25：breakpoint set/clear 写穿形（ResultJson 即 `Ack` 原文；
   缺席 id/忙态/封顶由 daemon 判错，调用方按 `TUdsSnapRoute` 同语义
   消费：daemon 即成功，硬错即错行，缺席走本地，与 UdsJobsList 同形）。 }
@@ -395,16 +397,9 @@ end;
 { P2-13：jobs/list 通道实现（见上注；P2-32 经预载直调组，与 TCP 臂对齐；
   id 调用方给 'uds-1'，见 UdsSessionPrimeAndCall 注）。 }
 function UdsJobsList(const ASockPath, AToken, ASessionId: string): TUdsRpcResult;
-var
-  LB: IJsonBuilder;
 begin
-  LB := JsonBuilder(64);
-  LB.BeginObject;
-  LB.Key('sessionId');
-  LB.Str(ASessionId);
-  LB.EndObject;
   Result := UdsSessionPrimeAndCall(ASockPath, AToken, 'code888/jobs/list',
-    LB.ToString);
+    UdsFollowParams(ASessionId, '', '', ''));
 end;
 
 { P2-24：breakpoint/list 通道实现（见上注；P2-32 经预载直调组，与 TCP 臂对齐）。 }
@@ -412,12 +407,12 @@ function UdsBreakpointList(const ASockPath, AToken,
   ASessionId: string): TUdsRpcResult;
 begin
   Result := UdsSessionPrimeAndCall(ASockPath, AToken,
-    'code888/breakpoint/list', UdsFollowParams(ASessionId));
+    'code888/breakpoint/list', UdsFollowParams(ASessionId, '', '', ''));
 end;
 
 { P2-32 UDS 跟随读 params 内点实现（见上注；与 TCP `TcpFollowParams`
-  单源同形）。 }
-function UdsFollowParams(const ASession: string): string;
+  单源同形；P2-33 四参：缺席键不送）。 }
+function UdsFollowParams(const ASession, ABpId, ATool, AInput: string): string;
 var
   B: IJsonBuilder;
 begin
@@ -425,6 +420,21 @@ begin
   B.BeginObject;
   B.Key('sessionId');
   B.Str(ASession);
+  if ABpId <> '' then
+  begin
+    B.Key('id');
+    B.Str(ABpId);
+  end;
+  if ATool <> '' then
+  begin
+    B.Key('tool');
+    B.Str(ATool);
+  end;
+  if AInput <> '' then
+  begin
+    B.Key('input');
+    B.Str(AInput);
+  end;
   B.EndObject;
   Result := B.ToString;
 end;
@@ -459,109 +469,41 @@ begin
     ClientSessionLoad('uds-1', ASessionId));
 end;
 
-{ P2-28 写穿连接组实现（见上注）。 }
+{ P2-28 写穿连接组实现（见上注；P2-33 收敛为预载直调组薄转发：
+  同连接 auth → load → 主请求由 `UdsSessionPrimeAndCall` 单源组装，
+  主请求文由 `ClientBreakpointSet` 单源构造（缺席键不送，名键语义
+  由服务端 `BreakpointServerKeyOf` 单源保证）；与 TCP `TcpBreakpointSetPrimed`
+  一一对称，删 bespoke 三帧。ResultJson 即末帧 Ack 原文）。 }
 function UdsBreakpointSetPrimed(const ASockPath, AToken, ASessionId,
   ABpId, ATool, AInput: string): TUdsRpcResult;
 var
-  Conn: ITcpStream;
-  Resp: string;
+  B: IJsonBuilder;
 begin
-  Result := Default(TUdsRpcResult);
-  Result.Reached := False;
-  Conn := UdsDial(ASockPath, kUdsReadTimeoutMs);
-  if Conn = nil then
-    Exit;
-  Result.Reached := True;
-  try
-    try
-      if not UdsTransact(Conn, AToken,
-        ClientSessionLoad('uds-load', ASessionId), Resp) then
-      begin
-        Result.Ok := False;
-        Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-        Result.ErrorMessage := 'uds: no response (peer closed or timeout)';
-        Exit;
-      end;
-      { load 回事件帧即连接异常（load 恒有终态；事件帧无 id，
-        UdsRecvResponse 只收终态——此处无终态即对端提前关连接）。 }
-      UdsFillResult(Resp, Result);
-      if not Result.Ok then
-        Exit;
-      { P2-28 注：load 成功附带 session_start 事件帧（BindSession 经 hook
-        发射，只回本连接；UdsRecvResponse 已跳过事件帧取终态，后继 set
-        帧对齐无碍——create 同理，见 e2e want=2 取双帧）。 }
-      if not UdsTransact(Conn, '',
-        ClientBreakpointSet('uds-1', ASessionId, ABpId, ATool, AInput,
-          False, True), Resp) then
-      begin
-        Result.Ok := False;
-        Result.ResultJson := '';
-        Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-        Result.ErrorMessage := 'uds: no response (peer closed or timeout)';
-        Exit;
-      end;
-      UdsFillResult(Resp, Result);
-    except
-      on E: Exception do
-      begin
-        Result.Ok := False;
-        Result.ResultJson := '';
-        Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-        Result.ErrorMessage := 'uds: ' + E.ClassName + ': ' + E.Message;
-      end;
-    end;
-  finally
-    UdsClose(Conn);
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('sessionId');
+  B.Str(ASessionId);
+  B.Key('id');
+  B.Str(ABpId);
+  B.Key('tool');
+  B.Str(ATool);
+  if AInput <> '' then
+  begin
+    B.Key('input');
+    B.Str(AInput);
   end;
+  B.EndObject;
+  Result := UdsSessionPrimeAndCall(ASockPath, AToken,
+    'code888/breakpoint/set', B.ToString);
 end;
 
+{ P2-28 写穿连接组实现（见上注；P2-33 同 set 收敛：预载直调组薄转发，
+  与 TCP `TcpBreakpointClearPrimed` 一一对称）。 }
 function UdsBreakpointClearPrimed(const ASockPath, AToken, ASessionId,
   ABpId: string): TUdsRpcResult;
-var
-  Conn: ITcpStream;
-  Resp: string;
 begin
-  Result := Default(TUdsRpcResult);
-  Result.Reached := False;
-  Conn := UdsDial(ASockPath, kUdsReadTimeoutMs);
-  if Conn = nil then
-    Exit;
-  Result.Reached := True;
-  try
-    try
-      if not UdsTransact(Conn, AToken,
-        ClientSessionLoad('uds-load', ASessionId), Resp) then
-      begin
-        Result.Ok := False;
-        Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-        Result.ErrorMessage := 'uds: no response (peer closed or timeout)';
-        Exit;
-      end;
-      UdsFillResult(Resp, Result);
-      if not Result.Ok then
-        Exit;
-      if not UdsTransact(Conn, '',
-        ClientBreakpointClear('uds-1', ASessionId, ABpId), Resp) then
-      begin
-        Result.Ok := False;
-        Result.ResultJson := '';
-        Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-        Result.ErrorMessage := 'uds: no response (peer closed or timeout)';
-        Exit;
-      end;
-      UdsFillResult(Resp, Result);
-    except
-      on E: Exception do
-      begin
-        Result.Ok := False;
-        Result.ResultJson := '';
-        Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-        Result.ErrorMessage := 'uds: ' + E.ClassName + ': ' + E.Message;
-      end;
-    end;
-  finally
-    UdsClose(Conn);
-  end;
+  Result := UdsSessionPrimeAndCall(ASockPath, AToken,
+    'code888/breakpoint/clear', UdsFollowParams(ASessionId, ABpId, '', ''));
 end;
 
 { P2-28 预载直调组实现（见上注；主请求帧调用方组装原文直发；
