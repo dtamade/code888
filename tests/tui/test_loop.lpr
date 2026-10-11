@@ -1771,6 +1771,20 @@ begin
       BreakpointSetEnabled(True)，Fake 记 on 位）。 }
     CheckEqual('bash' + #10 + '{"cmd":"ls"}' + #10 + 'on',
       Fake.BpSetCalls[0], 'set carries explicit on');
+    { P2-49：三段载荷禁用位（BuildEx(off) → loop ParseEx 直出 False →
+      本地收敛记 off；input 含 #10 仍末段定位）。 }
+    E.Kind := efBreakpointSet;
+    E.Payload := TuiBreakpointSetPayloadBuildEx('bash', '{"cmd":"ls"}', False);
+    CheckTrue(Lp.FireEffectForTest(E), 'disabled set dispatches');
+    CheckEqual(2, System.Length(Fake.BpSetCalls), 'disabled set calls again');
+    CheckEqual('bash' + #10 + '{"cmd":"ls"}' + #10 + 'off',
+      Fake.BpSetCalls[1], 'disabled set carries off');
+    E.Kind := efBreakpointSet;
+    E.Payload := TuiBreakpointSetPayloadBuildEx('bash', 'a#10b', False);
+    CheckTrue(Lp.FireEffectForTest(E), 'hash input disabled dispatches');
+    CheckEqual(3, System.Length(Fake.BpSetCalls), 'hash input calls again');
+    CheckEqual('bash' + #10 + 'a#10b' + #10 + 'off',
+      Fake.BpSetCalls[2], 'hash input off passthrough');
     CheckTrue(Sess.CopyHint <> '', 'set receipts hint');
     E.Kind := efBreakpointClear;
     E.Payload := 'bash';
@@ -3563,6 +3577,38 @@ begin
   end;
 end;
 
+{ P2-49 载荷三段纯面（BuildEx/ParseEx 直驱 shipped 编解码：三段 on/off
+  回环 + 旧二段恒 on 兼容 + input 含 #10 末段定位 + 空 tool 拒）。 }
+procedure TestBreakpointPayloadEx;
+var
+  LTool, LInput: string;
+  LOn: Boolean;
+begin
+  CheckTrue(TuiBreakpointSetPayloadParseEx(
+    TuiBreakpointSetPayloadBuildEx('bash', '{"a":1}', True),
+    LTool, LInput, LOn), 'on roundtrip parses');
+  CheckEqual('bash', LTool, 'on tool');
+  CheckEqual('{"a":1}', LInput, 'on input');
+  CheckTrue(LOn, 'on bit true');
+  CheckTrue(TuiBreakpointSetPayloadParseEx(
+    TuiBreakpointSetPayloadBuildEx('bash', '{"a":1}', False),
+    LTool, LInput, LOn), 'off roundtrip parses');
+  CheckFalse(LOn, 'off bit false');
+  CheckTrue(TuiBreakpointSetPayloadParseEx(
+    TuiBreakpointSetPayloadBuild('bash', '{"a":1}'),
+    LTool, LInput, LOn), 'legacy parses');
+  CheckTrue(LOn, 'legacy defaults on');
+  CheckTrue(TuiBreakpointSetPayloadParseEx(
+    TuiBreakpointSetPayloadBuildEx('bash', 'a#10b', False),
+    LTool, LInput, LOn), 'hash input parses');
+  CheckEqual('a#10b', LInput, 'hash input passthrough');
+  CheckFalse(LOn, 'hash input off');
+  CheckFalse(TuiBreakpointSetPayloadParseEx('', LTool, LInput, LOn),
+    'empty refused');
+  CheckFalse(TuiBreakpointSetPayloadParseEx(#10 + 'x', LTool, LInput, LOn),
+    'empty tool refused');
+end;
+
 { D-UDS-L1 接线：启动决议纯面 + 节流纯面 + 跟随轮询缺席组 + loop 链路注入
   （零 daemon 可测；daemon-backed 见 test_daemon `d uds wired pollfollow`）。 }
 procedure TestDUdsResolveSock;
@@ -3905,6 +3951,7 @@ begin
   T.Test('breakpoint prefix parity (P3-bptui)', @TestLoopBreakpointPrefixParity);
   T.Test('breakpoint panel pump (P3-panel)', @TestLoopBreakpointPanelPump);
   T.Test('breakpoint bridge name-key (P2-20)', @TestBreakpointBridgeNameKey);
+  T.Test('breakpoint payload ex (P2-49)', @TestBreakpointPayloadEx);
   T.Test('jobs tick pump (P2-6)', @TestLoopJobsTickPump);
   T.Test('jobs list effect via ports (P2-10)', @TestLoopJobsListEffect);
   T.Test('jobs note single source (P2-13)', @TestJobsNoteOf);

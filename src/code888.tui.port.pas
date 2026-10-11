@@ -274,10 +274,17 @@ type
 
 { P3-bptui：efBreakpointSet 载荷编解码单源（'tool'#10'input'，首个 #10
   分隔；tool 为标识恒不含 #10，input 原文直通可含 #10；tool 空即 False。
-  picker 侧装配、loop 侧解析、桥侧消费三方同源，不各自切串）。 }
+  picker 侧装配、loop 侧解析、桥侧消费三方同源，不各自切串。
+  P2-49 三段形（'tool'#10'input'#10'on|off'）：input 恒末段（可含 #10，
+  故解析取首个与末个 #10 定位 tool/enabled）；旧二段恒 on 兼容；
+  picker 仍产旧形（后刀键路产禁用），loop 经 ParseEx 消费显式位）。 }
 function TuiBreakpointSetPayloadBuild(const ATool, AInput: string): string;
 function TuiBreakpointSetPayloadParse(const APayload: string;
   out ATool, AInput: string): Boolean;
+function TuiBreakpointSetPayloadBuildEx(const ATool, AInput: string;
+  AEnabled: Boolean): string;
+function TuiBreakpointSetPayloadParseEx(const APayload: string;
+  out ATool, AInput: string; out AEnabled: Boolean): Boolean;
 { P2-13 jobs 在表行文单源（TUI slash 回显与 daemon 跟随同文）：
   wire 形 `{"jobs":[...]}` 经本函数解析行（id/state/beat 三键齐且
   类型对，recorded 不上行文；坏形即 False）→ 行文单源
@@ -306,16 +313,57 @@ end;
 function TuiBreakpointSetPayloadParse(const APayload: string;
   out ATool, AInput: string): Boolean;
 var
-  I: Integer;
+  LEnabled: Boolean;
+begin
+  Result := TuiBreakpointSetPayloadParseEx(APayload, ATool, AInput, LEnabled);
+end;
+
+{ P2-49 三段载荷实现（见上注；input 恒末段定位：首个 #10 前为 tool，
+  末个 #10 后为 on|off 位（仅 'off' 即 False，其余缺省 True）；
+  无末位即旧二段恒 on；tool 空恒 False）。 }
+function TuiBreakpointSetPayloadBuildEx(const ATool, AInput: string;
+  AEnabled: Boolean): string;
+begin
+  if AEnabled then
+    Result := ATool + #10 + AInput + #10 + 'on'
+  else
+    Result := ATool + #10 + AInput + #10 + 'off';
+end;
+
+function TuiBreakpointSetPayloadParseEx(const APayload: string;
+  out ATool, AInput: string; out AEnabled: Boolean): Boolean;
+var
+  I, J: Integer;
+  LBit: string;
 begin
   ATool := '';
   AInput := '';
+  AEnabled := True;
   Result := False;
   I := System.Pos(#10, APayload);
   if I <= 1 then
     Exit;
   ATool := System.Copy(APayload, 1, I - 1);
-  AInput := System.Copy(APayload, I + 1, System.Length(APayload));
+  J := System.Length(APayload);
+  while (J > I) and (APayload[J] <> #10) do
+    Dec(J);
+  if J <= I then
+  begin
+    { 旧二段形：input 直通余串，恒 on。 }
+    AInput := System.Copy(APayload, I + 1, System.Length(APayload));
+    Result := True;
+    Exit;
+  end;
+  LBit := System.Copy(APayload, J + 1, System.Length(APayload));
+  if (LBit <> 'on') and (LBit <> 'off') then
+  begin
+    { 末段非位即 input 含 #10 的旧二段：余串直通，恒 on。 }
+    AInput := System.Copy(APayload, I + 1, System.Length(APayload));
+    Result := True;
+    Exit;
+  end;
+  AEnabled := LBit = 'on';
+  AInput := System.Copy(APayload, I + 1, J - I - 1);
   Result := True;
 end;
 

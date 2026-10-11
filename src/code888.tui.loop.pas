@@ -478,6 +478,9 @@ end;
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
 var
   LTool2, LReason2, LNote2: string;
+  { P2-49 载荷显式位暂存（ParseEx 直出，缺省 True；跟随双臂 + 本地
+    收敛全走本位，旧二段恒 on 兼容）。 }
+  LOn2: Boolean;
   { P2-13 daemon 跟随读暂存（jobs 分支专用；与 PumpUdsFollow 同源）。 }
   LSessId2, LJobsJson, LErr2: string;
   { P2-24 断点跟随读暂存（breakpoint 分支专用；与上同源）。 }
@@ -605,7 +608,7 @@ begin
     efBreakpointSet:
       begin
         if FRun = nil then Exit;
-        if not TuiBreakpointSetPayloadParse(E.Payload, LTool2, LReason2) then
+        if not TuiBreakpointSetPayloadParseEx(E.Payload, LTool2, LReason2, LOn2) then
           FSession.SetCopyHint('usage: /breakpoint [list|clear <id>]')
         else
         begin
@@ -619,7 +622,9 @@ begin
             旧路，缺席双双走本地）。
             P2-48 显式化（picker 载荷仍只产启用点，零语义变：跟随双臂
             改显式 True 透传 + 本地收敛改 BreakpointSetEnabled(True)；
-            wire 形与旧缺省逐字节同形，见 test_rpc 缺省无键腿）。 }
+            wire 形与旧缺省逐字节同形，见 test_rpc 缺省无键腿）。
+            P2-49 载荷位（ParseEx 直出 LOn2：跟随双臂 + 本地收敛全走
+            本位；旧二段恒 on 兼容；picker 仍产旧形，后刀键路产禁用）。 }
           if FFollowTcp then
           begin
             LSessId2 := '';
@@ -627,10 +632,10 @@ begin
               LSessId2 := FSession.State.Status.SessionId;
             case TuiTcpStoreBreakpoint(FFollowAddr, FFollowPort, FFollowTcp,
               FUdsToken, LSessId2, LTool2, LTool2, LReason2, LErr2,
-              True, True) of
+              True, LOn2) of
               urDaemon:
                 begin
-                  if not FRun.BreakpointSetEnabled(LTool2, LReason2, True, LNote2) then
+                  if not FRun.BreakpointSetEnabled(LTool2, LReason2, LOn2, LNote2) then
                     FSession.SetCopyHint(LNote2)
                   else
                     FSession.SetCopyHint(LNote2);
@@ -649,10 +654,10 @@ begin
             if FSession <> nil then
               LSessId2 := FSession.State.Status.SessionId;
             case TuiUdsStoreBreakpoint(FUdsSock, FUdsToken, LSessId2,
-              LTool2, LTool2, LReason2, LErr2, True, True) of
+              LTool2, LTool2, LReason2, LErr2, True, LOn2) of
               urDaemon:
                 begin
-                  if not FRun.BreakpointSetEnabled(LTool2, LReason2, True, LNote2) then
+                  if not FRun.BreakpointSetEnabled(LTool2, LReason2, LOn2, LNote2) then
                     FSession.SetCopyHint(LNote2)
                   else
                     FSession.SetCopyHint(LNote2);
@@ -665,7 +670,7 @@ begin
                 end;
             end;
           end;
-          if not FRun.BreakpointSetEnabled(LTool2, LReason2, True, LNote2) then
+          if not FRun.BreakpointSetEnabled(LTool2, LReason2, LOn2, LNote2) then
             FSession.SetCopyHint(LNote2)
           else
             FSession.SetCopyHint(LNote2);
