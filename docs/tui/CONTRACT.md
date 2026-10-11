@@ -1644,4 +1644,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_daemon` 81/0/0（含新增 exact 腿）+ `test_loop` 84/0/0 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0。
 ---
 
+## 47.24 P2-44 独立预载旧形删除（2026-10-11 落地；§47.23 后追加，只增不改旧节）
+
+> 范围：`TuiUdsPrimeSession` 独立单帧预载删除（与 server 侧 `UdsSessionPrime` 同因：短连接发后即关零暖效果；全仓精确名命中仅声明 + 实现 + 缺席门测腿；门测腿随删，余下缺席族不断言删除）。
+
+- 落点：tui 单模块（udssnap 声明 + 实现双删 + test_loop 门测腿删；server/runtime/cli 零改）。
+- 三仓对照择优：沿 §47.22 结论（本刀非产品面变更，只删零效果旧形，不另立对照）。
+- 门测：回归即门（`test_loop` 84/0/0 + `test_daemon` 81/0/0 live 双绿 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0 + e2e A–G 18 PASS）。
+---
+
 本文件作为 tui 层稳定契约。

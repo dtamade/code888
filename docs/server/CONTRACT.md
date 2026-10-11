@@ -489,6 +489,11 @@ function ParseIdentityParams(const P: TJsonValue;
 - **面**：`UdsBreakpointSetPrimed` 手工 JsonBuilder 组 params 并入 `UdsFollowParams` 写形单源（与 clear/cancel 读形 + TCP `TcpBreakpointSetPrimed` 同源；服务端缺席键与空串键同等 `-32602 'id and tool are required'`，见 `HandleBreakpointSet`，故收敛保行为；行数净减）。
 - **门测**：`test_rpc` 23/0/0（params 纯面 + parity 零回归）+ `test_daemon` 81/0/0（live UDS 用例续 exact 腿：有 input 写穿落活 + 双行回读 + 双清零空表）+ `test_loop` 84/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0。
 
+## 9.21 独立预载旧形删除（P2-44，2026-10-11；§9.20 后追加，只增不改旧节）
+
+- **面**：`UdsSessionPrime` 独立单帧预载删除（P2-28 起全线经 `UdsSessionPrimeAndCall` 同连接三帧组装；独立形短连接发后即关零暖效果，零生产调用——全仓精确名命中仅声明 + 实现；`ClientSessionLoad` 查询形保留，门测纯面引用）。
+- **门测**：回归即门（`test_rpc` 23/0/0 + `test_daemon` 81/0/0 live 双绿 + `test_loop` 84/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0 + e2e A–G 18 PASS）。
+
 ---
 
 本文件作为 server 层稳定契约。
