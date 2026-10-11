@@ -435,6 +435,11 @@ function ParseIdentityParams(const P: TJsonValue;
 - **面**：server 零改动（本刀纯 TUI 接线；daemon `cancel{cancelled,by}` 形见 §11 H S5 跟进，`turn/cancel` 双路径 + `IsCancelled` 可查态零变）。TUI 泵缝经快照 `cancelled` 投影对端 latch 到状态条“已取消（对端）”段，行为由 `test_daemon` live 双用例零回归保证（81/0/0）。
 - **门测**：`test_daemon` 81/0/0（零回归）+ `test_loop` 83→84/0/0（TUI 侧新增 1，见 tui CONTRACT §47.17）。
 
+## 9.16 跟随取消写穿（P2-38，2026-10-11；§9.15 后追加，只增不改旧节）
+
+- **面**：`UdsTurnCancelPrimed/TcpTurnCancelPrimed`（预载直调组同连接 auth → load → `code888/turn/cancel`；params 复用 `UdsFollowParams` 读形（只送 sessionId）；cancel 幂等 null 可预载——decide/approve 仲裁禁预载，cancel 广播不禁；TUI 臂经 udssnap `TuiUdsCancelTurn/TuiTcpCancelTurn` 同组装；daemon 侧 `HandleTurnCancel` L3/T3 双路径语义零变）。
+- **门测**：`test_daemon` live 双用例续断言（TUI 臂 + 类型化 null 双腿，81/0/0）+ `test_loop` 缺席/拒连续断言（84/0/0）+ `test_rpc` 23/0/0 + `test_agent` 137/0/0。
+
 ## 10. 相关文档
 
 | 文档 | 说明 |

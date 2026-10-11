@@ -1590,4 +1590,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_loop` 83→**84/0/0**（含新增 1：对端 latch 置位/双段并列/位翻转重渲/同帧零噪音/`ClearFollow` 保留/双清归零；两腿首版断言污染（排队尾缀含“取消”二字 + 排队残值）收紧即绿，真门）+ `test_tui_session` 226/0/0 + `test_daemon` 81/0/0 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 191/0/0。
 ---
 
+## 47.18 P2-38 跟随取消写穿（2026-10-11 落地；§47.17 后追加，只增不改旧节）
+
+> 范围：P2-37 只收敛了取消的“读面”（快照归因投影），“写面”仍单端——跟随在场按 Esc 只取消本地 Rt，对端在飞 turn 不知情（server `HandleTurnCancel` L3/T3 跨端广播语义闲置；P2-25 断点写穿同缺口已收敛）。本刀写穿，server 只增两类型化通道。
+
+- 落点：server 加性两通道（udsrpc `UdsTurnCancelPrimed` + tcprpc `TcpTurnCancelPrimed`：预载直调组同连接 auth → load → turn/cancel；params 复用 `UdsFollowParams` 读形单源；cancel 幂等 null 可预载——与 decide/approve 仲裁禁预载不同）+ tui 薄三件（udssnap `TuiUdsCancelTurn/TuiTcpCancelTurn`：缺席即本地/拒连即硬错，与写穿同路由；loop `efCancelRun` 双臂写穿后恒走本地窄口——本地在飞打断语义不变，daemon 侧管对端广播与归因；硬错抄 copy-hint 禁吞没）。
+- 三仓对照择优：codex `AppCommand::interrupt`（TUI 事件直达执行键，本端直达 + 远端事件模型）+ opencode `session.abort`（HTTP 显式 abort 端点，远端可达）+ grok per-session 取消注册表（tombstone 预挂 + teardown 全关）；借三家“取消直达远端”同形，拒 codex/toplvl 事件总线形（本仓跟随链路已有 UDS/TCP 双臂，沿写穿旧路）与 grok tombstone 预挂（cancel 幂等无需预挂）。
+- 门测：`test_loop` 缺席/拒连 2 族续断言（84/0/0 零新增计数）+ `test_daemon` live 双用例续断言（TUI 臂 + 类型化直驱 null 双腿，81/0/0）+ `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 191/0/0 + `test_tui_session` 226/0/0。
+---
+
 本文件作为 tui 层稳定契约。
