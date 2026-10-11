@@ -76,9 +76,13 @@ function TuiUdsFetchBreakpoints(const ASockPath, AToken, ASessionId: string;
   out AResultJson, AErr: string): TUdsSnapRoute;
 { P2-25 断点写穿（UDS 短连接；语义见上注；路由分类与取数同形；
   ResultJson 即 `Ack` 原文，成功与否由路由终态判定，不解析行；
-  缺席（sock 空/拨号失败）即 urLocal 走本地写，硬错即错行禁回退）。 }
+  缺席（sock 空/拨号失败）即 urLocal 走本地写，硬错即错行禁回退）。
+  P2-46 六参：写形加 AWithEnabled/AEnabled（与 server `UdsBreakpointSetPrimed`/
+  `UdsFollowParams` 同对形；缺省不送，daemon 侧缺席即缺省 true；
+  TUI loop 仍走缺省，与本地窄口恒启用同形）。 }
 function TuiUdsStoreBreakpoint(const ASockPath, AToken, ASessionId, ABpId,
-  ATool, AInput: string; out AErr: string): TUdsSnapRoute;
+  ATool, AInput: string; out AErr: string;
+  AWithEnabled: Boolean = False; AEnabled: Boolean = True): TUdsSnapRoute;
 function TuiUdsDropBreakpoint(const ASockPath, AToken, ASessionId,
   ABpId: string; out AErr: string): TUdsSnapRoute;
 { P2-38 跟随取消写穿（UDS 短连接；与写穿同路由分类；result null 幂等，
@@ -108,7 +112,8 @@ function TuiTcpFetchBreakpoints(const AAddr: string; APort: UInt16;
   out AResultJson, AErr: string): TUdsSnapRoute;
 function TuiTcpStoreBreakpoint(const AAddr: string; APort: UInt16;
   AHasTcp: Boolean; const AToken, ASessionId, ABpId, ATool, AInput: string;
-  out AErr: string): TUdsSnapRoute;
+  out AErr: string; AWithEnabled: Boolean = False;
+  AEnabled: Boolean = True): TUdsSnapRoute;
 function TuiTcpDropBreakpoint(const AAddr: string; APort: UInt16;
   AHasTcp: Boolean; const AToken, ASessionId, ABpId: string;
   out AErr: string): TUdsSnapRoute;
@@ -293,9 +298,11 @@ begin
 end;
 
 { P2-25 断点写穿实现（见上注；与取数同路由分类；Ack 原文不解析，
-  成功即 urDaemon，调用方随后走本地窄口收敛行文）。 }
+  成功即 urDaemon，调用方随后走本地窄口收敛行文；
+  P2-46 六参透传 server `UdsBreakpointSetPrimed` 同对形）。 }
 function TuiUdsStoreBreakpoint(const ASockPath, AToken, ASessionId, ABpId,
-  ATool, AInput: string; out AErr: string): TUdsSnapRoute;
+  ATool, AInput: string; out AErr: string;
+  AWithEnabled: Boolean = False; AEnabled: Boolean = True): TUdsSnapRoute;
 var
   Res: TUdsRpcResult;
 begin
@@ -304,7 +311,7 @@ begin
     Exit(urLocal);
   { P2-28：预载连接组（短连接内存隔离：同连接 load→set，跨连接写恒 miss）。 }
   Res := code888.server.udsrpc.UdsBreakpointSetPrimed(ASockPath, AToken,
-    ASessionId, ABpId, ATool, AInput);
+    ASessionId, ABpId, ATool, AInput, AWithEnabled, AEnabled);
   Result := SnapRouteOfRes(ASockPath, Res);
   if Result = urHardError then
     AErr := 'uds: daemon: ' + Res.ErrorMessage +
@@ -493,10 +500,12 @@ begin
   end;
 end;
 
-{ P2-30 TCP 写穿实现（见上注；与 UDS 写穿同路由分类；Ack 原文不解析）。 }
+{ P2-30 TCP 写穿实现（见上注；与 UDS 写穿同路由分类；Ack 原文不解析；
+  P2-46 六参透传 server `TcpBreakpointSetPrimed` 同对形）。 }
 function TuiTcpStoreBreakpoint(const AAddr: string; APort: UInt16;
   AHasTcp: Boolean; const AToken, ASessionId, ABpId, ATool, AInput: string;
-  out AErr: string): TUdsSnapRoute;
+  out AErr: string; AWithEnabled: Boolean = False;
+  AEnabled: Boolean = True): TUdsSnapRoute;
 var
   Res: TUdsRpcResult;
 begin
@@ -504,7 +513,7 @@ begin
   if not AHasTcp then
     Exit(urLocal);
   Res := code888.server.tcprpc.TcpBreakpointSetPrimed(AAddr, APort, AToken,
-    ASessionId, ABpId, ATool, AInput);
+    ASessionId, ABpId, ATool, AInput, AWithEnabled, AEnabled);
   Result := TcpRouteOfRes(AHasTcp, Res);
   if Result = urHardError then
     if not Res.Reached then
