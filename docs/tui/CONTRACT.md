@@ -1581,4 +1581,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_loop` 81→**83/0/0**（含新增缝 2：apply 全路 + 泵本地清零；live 双绿零回归由 `test_daemon` 81/0/0 保证）+ `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 191/0/0。
 ---
 
+## 47.17 P2-37 对端取消归因接线（2026-10-11 落地；§47.16 后追加，只增不改旧节）
+
+> 范围：P2-36 遗留“对端 cancel 归因仍后刀”——快照 `cancel{cancelled,by}` 解析（`TuiUdsParseFollowQueue`）已有多时，会话只有本端 latch（`FCancelLocal`），`SessionViewCancelAttributionText(True)`（“已取消（对端）”）零生产者。本刀接线，server 零改动。
+
+- 落点：tui 单模块（session 写点/投影 + 状态条双段 + 泵缝 + loop 新 turn 清 + test_loop 用例 1）：`NotePeerCancel/ClearPeerCancelNote`（与本端/排队/stale/`ClearFollow` 全正交；`ClearFollow` 不清 latch，新 turn `efRunRequest` 双清）+ `FollowStateProj/TFollowStateFn` 六参（`ACancelPeer` 与 `ACancelLocal` 正交）+ 状态条双段并列（`SessionViewCancelAttributionText(True)` 单源行文，`by` 只定真伪不上行文）+ `LoopFollowQueueApply` 附带投影（`cancelled` 置/清对端位；位翻转求重渲，与排队同口径；`canCancel` 无槽位不消费）+ loop `efRunRequest` 加清对端 latch。
+- 三仓对照择优：沿 §47.16 结论（本刀非产品面变更（只接既有解析到既有行文），不另立对照）。
+- 门测：`test_loop` 83→**84/0/0**（含新增 1：对端 latch 置位/双段并列/位翻转重渲/同帧零噪音/`ClearFollow` 保留/双清归零；两腿首版断言污染（排队尾缀含“取消”二字 + 排队残值）收紧即绿，真门）+ `test_tui_session` 226/0/0 + `test_daemon` 81/0/0 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 191/0/0。
+---
+
 本文件作为 tui 层稳定契约。

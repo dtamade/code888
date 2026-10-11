@@ -430,6 +430,11 @@ function ParseIdentityParams(const P: TJsonValue;
 - **面**：server 零改动（本刀纯 TUI 接线；daemon 快照 `queue/cancel/stale` 形见 §11 H S5 跟进，零变）。TUI 双泵经 `LoopFollowQueueApply/Clear` 投影 queue/stale 到会话写点，行为由 `test_daemon` live 双用例零回归保证（81/0/0）。
 - **门测**：`test_daemon` 81/0/0（零回归）+ `test_loop` 81→83/0/0（TUI 侧新增缝 2，见 tui CONTRACT §47.16）。
 
+## 9.15 对端取消归因接线（P2-37，2026-10-11；§9.14 后追加，只增不改旧节）
+
+- **面**：server 零改动（本刀纯 TUI 接线；daemon `cancel{cancelled,by}` 形见 §11 H S5 跟进，`turn/cancel` 双路径 + `IsCancelled` 可查态零变）。TUI 泵缝经快照 `cancelled` 投影对端 latch 到状态条“已取消（对端）”段，行为由 `test_daemon` live 双用例零回归保证（81/0/0）。
+- **门测**：`test_daemon` 81/0/0（零回归）+ `test_loop` 83→84/0/0（TUI 侧新增 1，见 tui CONTRACT §47.17）。
+
 ## 10. 相关文档
 
 | 文档 | 说明 |
