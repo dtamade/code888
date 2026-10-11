@@ -13,6 +13,9 @@
   D. daemon 断点名键 live（P2-18 落活 daemon）：set 无 input 即裸 tool
      名键（经 list 读 key 断言）+ 有 input 即 exact 键零回归 +
      双 clear 后空表 + 优雅关停。
+  E. CLI 跨进程预载 live（P2-28 落活 daemon）：A 连接 create 后关连接，
+     CLI 新进程 set/list/jobs/clear 全过（同连接 load 预载 + 主请求）+
+     缺席会话仍 -32602 + 优雅关停。
 返回 0 = 全部通过；非 0 = 任一场景失败。
 """
 import json
@@ -125,7 +128,10 @@ def run_daemon(tools: bool, with_config: bool) -> tuple[int, str, str]:
     home = fresh_home()
     if with_config:
         write_workspace_config(home)
-    sock = os.path.join(home, "e2e.sock")
+    cfgdir = os.path.join(home, ".code888")
+    os.makedirs(cfgdir, exist_ok=True)
+    os.chmod(cfgdir, 0o700)
+    sock = os.path.join(cfgdir, "codeServer888.sock")
     env = dict(os.environ)
     env["HOME"] = home
     args = [BIN, "server", "daemon", "--uds", sock]
@@ -210,6 +216,59 @@ def breakpoint_namekey(sockpath: str, home: str) -> None:
         r = c.rpc("code888/breakpoint/list", {"sessionId": "e2e-bp"})
         assert '"breakpoints":[]' in r, f"list not empty after clear: {r[:200]}"
 
+        r = c.rpc("code888/control/shutdown")
+        assert '"result":null' in r, f"shutdown failed: {r[:120]}"
+    finally:
+        c.close()
+
+
+def cli_preload(sockpath: str, home: str) -> None:
+    """E. CLI 跨进程预载 live（P2-28 落活 daemon）：A 连接 create 后关连接，
+    CLI 新进程经缺省发现 sock 预载 + 主请求同连接组装。
+    set/list/jobs/clear 全过 + 缺席会话仍 -32602（预载 miss 真缺席）。"""
+    tokfile = os.path.join(home, ".code888", "server.auth")
+    tok = open(tokfile).read().strip()
+    assert tok, "server.auth token missing"
+    c = RpcClient(sockpath)
+    try:
+        r = c.rpc("code888/auth", {"token": tok})
+        assert '"result":null' in r, f"auth failed: {r[:120]}"
+        r = c.rpc("code888/session/create", {"id": "e2e-cli", "root": "/tmp"},
+                  want=2)
+        assert '"result":{"id":"e2e-cli"' in r, f"create failed: {r[:120]}"
+    finally:
+        c.close()
+    import time
+    time.sleep(1)
+    env = dict(os.environ)
+    env["HOME"] = home
+    env["CODE888_HOME"] = os.path.join(home, ".code888")
+
+    def cli(args: list) -> tuple:
+        q = subprocess.run([BIN, *args], capture_output=True, timeout=30,
+                           env=env)
+        return (q.returncode, q.stdout.decode(errors="replace"),
+                q.stderr.decode(errors="replace"))
+
+    rc, out, err = cli(["breakpoint", "set", "--session", "e2e-cli",
+                        "--id", "c1", "--tool", "read"])
+    assert rc == 0 and out.strip() == "ok", f"cli set failed: rc={rc} {err[:120]}"
+    rc, out, err = cli(["breakpoint", "list", "--session", "e2e-cli"])
+    assert rc == 0 and "c1  enabled  read" in out, f"cli list failed: {out[:120]}"
+    rc, out, err = cli(["jobs", "list", "--session", "e2e-cli"])
+    assert rc == 0, f"cli jobs failed: rc={rc} {err[:120]}"
+    rc, out, err = cli(["breakpoint", "clear", "--session", "e2e-cli",
+                        "--id", "c1"])
+    assert rc == 0 and out.strip() == "ok", f"cli clear failed: {err[:120]}"
+    rc, out, err = cli(["breakpoint", "list", "--session", "e2e-cli"])
+    assert rc == 0 and out.strip() == "", f"cli list2 not empty: {out[:120]}"
+    rc, out, err = cli(["breakpoint", "list", "--session", "e2e-nope"])
+    assert rc == 1 and "unknown session" in err, f"cli missing wrong: rc={rc} {err[:120]}"
+
+    c = RpcClient(sockpath)
+    try:
+        r = c.rpc("code888/auth", {"token": tok})
+        assert '"result":null' in r, f"e-shutdown auth failed: {r[:120]}"
         r = c.rpc("code888/control/shutdown")
         assert '"result":null' in r, f"shutdown failed: {r[:120]}"
     finally:
@@ -323,6 +382,33 @@ def main() -> int:
             print(f"{'PASS' if d1 else 'FAIL'}: daemon breakpoint shutdown "
                   f"exit 0 (rc={rc})")
             ok = ok and d1
+    finally:
+        if p.poll() is None:
+            p.kill()
+        p.wait(timeout=5)
+        import shutil
+        shutil.rmtree(home, ignore_errors=True)
+
+    # E. CLI 跨进程预载 live（P2-28：A 连接 create 后关连接，
+    #    CLI 新进程经缺省发现 sock 同连接 load 预载 + 主请求）。
+    p, sock, home = run_daemon(tools=True, with_config=True)
+    try:
+        if not wait_sock(sock):
+            print("FAIL: daemon (cli-preload) socket never appeared")
+            ok = False
+        else:
+            try:
+                cli_preload(sock, home)
+                print("PASS: cli cross-process preload live "
+                      "(set/list/jobs/clear/missing)")
+            except AssertionError as e:
+                print(f"FAIL: cli cross-process preload: {e}")
+                ok = False
+            rc = p.wait(timeout=10)
+            e1 = rc == 0
+            print(f"{'PASS' if e1 else 'FAIL'}: cli-preload shutdown "
+                  f"exit 0 (rc={rc})")
+            ok = ok and e1
     finally:
         if p.poll() is None:
             p.kill()

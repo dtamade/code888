@@ -658,6 +658,33 @@ begin
     Exit;
   end;
   Tok := UdsLocalToken(Code888Home);
+  { P2-28：断点/任务面先 load 预载（短连接内存隔离：CLI 每调用新连接，
+    无预载则 daemon 侧 entry miss 即 'unknown session'；预载 miss 即
+    真缺席（不创建），直接回该错不发主请求——与 UdsAnalyzeTurn 暖加载
+    同形；其余方法（decide/approve 系在飞语义）禁预载，走直调旧路）。
+    预载与主请求须同拨号同连接，故由 UdsSessionPrimeAndCall 组装
+    （auth → load → 主请求三帧同连接）；TCP 臂沿旧直调路（LAN 语义另刀）。 }
+  if (not AHasTcp) and ((AMethod = 'code888/breakpoint/set') or
+     (AMethod = 'code888/breakpoint/clear') or
+     (AMethod = 'code888/breakpoint/list') or
+     (AMethod = 'code888/jobs/list')) then
+  begin
+    Res := UdsSessionPrimeAndCall(Sock, Tok, AMethod, AParamsJson);
+    if not Res.Reached then
+    begin
+      AErrText := 'daemon unreachable (is the daemon running?)';
+      Exit;
+    end;
+    if not Res.Ok then
+    begin
+      AErrText := Res.ErrorMessage;
+      AErrCode := Res.ErrorCode;
+      Exit;
+    end;
+    AResultJson := Res.ResultJson;
+    Result := True;
+    Exit;
+  end;
   Res := UdsRpcCall(Sock, Tok,
     '{"jsonrpc":"2.0","id":"bp-1","method":"' + AMethod +
     '","params":' + AParamsJson + '}');

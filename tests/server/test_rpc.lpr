@@ -297,6 +297,31 @@ begin
   CheckTrue(Pos('"sessionId":"s9"', D.Msg.Params) > 0, 'jobs session camelCase');
 end;
 
+{ P2-28：session/load + 断点写穿构造器（方法 + 键形钉住；
+  load 取 id 键（与 HandleSessionLoad 同形）；set 缺 input/enabled
+  即不送（与 BpParamsJson 同形）；clear 取 id 键）。 }
+procedure TestP28ClientPrimeShapes;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  D := DecodeJsonRpcMessage(ClientSessionLoad('l1', 's9'));
+  CheckTrue(D.Ok and (D.Msg.Method = 'code888/session/load'), 'load method');
+  CheckTrue(Pos('"id":"s9"', D.Msg.Params) > 0, 'load id');
+  D := DecodeJsonRpcMessage(ClientBreakpointSet('w1', 's9', 'b1', 'Read',
+    '{"a":1}', False, True));
+  CheckTrue(D.Ok and (D.Msg.Method = 'code888/breakpoint/set'), 'set method');
+  CheckTrue(Pos('"sessionId":"s9"', D.Msg.Params) > 0, 'set session');
+  CheckTrue(Pos('"input":"{', D.Msg.Params) > 0, 'set input');
+  CheckFalse(Pos('enabled', D.Msg.Params) > 0, 'set no enabled by default');
+  D := DecodeJsonRpcMessage(ClientBreakpointSet('w2', 's9', 'b1', 'Read',
+    '', False, True));
+  CheckFalse(Pos('input', D.Msg.Params) > 0, 'name-key no input key');
+  D := DecodeJsonRpcMessage(ClientBreakpointClear('w3', 's9', 'b1'));
+  CheckTrue(D.Ok and (D.Msg.Method = 'code888/breakpoint/clear'),
+    'clear method');
+  CheckTrue(Pos('"id":"b1"', D.Msg.Params) > 0, 'clear id');
+end;
+
 procedure TestK67ClientClassify;
 var
   A: TClientAnswer;
@@ -335,6 +360,7 @@ begin
   T.Test('L2 client control status shape', @TestL2ClientControlStatus);
   T.Test('L2-2 client session export shape', @TestL2ClientSessionExport);
   T.Test('P2-13 client jobs list shape', @TestP213ClientJobsList);
+  T.Test('P2-28 client prime shapes', @TestP28ClientPrimeShapes);
   T.Test('K6.7 client classify roundtrip', @TestK67ClientClassify);
   if not T.Run then
     Halt(1);

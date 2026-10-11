@@ -34,6 +34,9 @@ type
 { 类型化请求构造（id 调用方给；params 经 JSON 构造非拼串） }
 function ClientAuth(const AId, AToken: string): string;
 function ClientSessionCreate(const AId: string): string;
+{ P2-28 会话预载查询形（id!；磁盘有即载入本连接，无即 -32602；
+  纯 load 语义，见 server.agent HandleSessionLoad）。 }
+function ClientSessionLoad(const AId, ASessionId: string): string;
 function ClientTurnRun(const AId, ASessionId, AText: string): string;
 function ClientTurnCancel(const AId, ASessionId: string): string;
 function ClientStateGet(const AId, ASessionId: string): string;
@@ -93,6 +96,20 @@ begin
   B.BeginObject;
   B.EndObject;
   Result := EncodeReq(AId, 'code888/session/create', B.ToString);
+end;
+
+{ P2-28：session/load 预载实现（见上注；与 ClientStateGet 同键形，
+  方法不同：load 走幂等载入分支，state/get 走只读分支）。 }
+function ClientSessionLoad(const AId, ASessionId: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('id');
+  B.Str(ASessionId);
+  B.EndObject;
+  Result := EncodeReq(AId, 'code888/session/load', B.ToString);
 end;
 
 function ClientTurnRun(const AId, ASessionId, AText: string): string;

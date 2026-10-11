@@ -75,6 +75,11 @@ function TuiUdsStoreBreakpoint(const ASockPath, AToken, ASessionId, ABpId,
   ATool, AInput: string; out AErr: string): TUdsSnapRoute;
 function TuiUdsDropBreakpoint(const ASockPath, AToken, ASessionId,
   ABpId: string; out AErr: string): TUdsSnapRoute;
+{ P2-28 注：单帧预载只暖目标连接（短连接发后即关），故产品面不直用
+  （写穿/直调组内同连接三帧组装，见 server.udsrpc 注记）；本函数仅
+  供门测直测路由分类（缺席即 urLocal，硬错即错文禁回退）。 }
+function TuiUdsPrimeSession(const ASockPath, AToken, ASessionId: string;
+  out AErr: string): TUdsSnapRoute;
 function TuiUdsSubscribe(const ASockPath, AToken, ASessionId: string;
   out AErr: string): TUdsSnapRoute;
 
@@ -251,7 +256,8 @@ begin
   AErr := '';
   if Trim(ASockPath) = '' then
     Exit(urLocal);
-  Res := code888.server.udsrpc.UdsBreakpointSet(ASockPath, AToken,
+  { P2-28：预载连接组（短连接内存隔离：同连接 load→set，跨连接写恒 miss）。 }
+  Res := code888.server.udsrpc.UdsBreakpointSetPrimed(ASockPath, AToken,
     ASessionId, ABpId, ATool, AInput);
   Result := SnapRouteOfRes(ASockPath, Res);
   if Result = urHardError then
@@ -267,8 +273,26 @@ begin
   AErr := '';
   if Trim(ASockPath) = '' then
     Exit(urLocal);
-  Res := code888.server.udsrpc.UdsBreakpointClear(ASockPath, AToken,
+  { P2-28：预载连接组（与 set 同形：同连接 load→clear）。 }
+  Res := code888.server.udsrpc.UdsBreakpointClearPrimed(ASockPath, AToken,
     ASessionId, ABpId);
+  Result := SnapRouteOfRes(ASockPath, Res);
+  if Result = urHardError then
+    AErr := 'uds: daemon: ' + Res.ErrorMessage +
+      ' (code ' + IntToStr(Res.ErrorCode) + ')';
+end;
+
+{ P2-28 会话预载实现（见上注；与写穿同路由分类；result 原文不解析）。 }
+function TuiUdsPrimeSession(const ASockPath, AToken, ASessionId: string;
+  out AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AErr := '';
+  if Trim(ASockPath) = '' then
+    Exit(urLocal);
+  Res := code888.server.udsrpc.UdsSessionPrime(ASockPath, AToken,
+    ASessionId);
   Result := SnapRouteOfRes(ASockPath, Res);
   if Result = urHardError then
     AErr := 'uds: daemon: ' + Res.ErrorMessage +
