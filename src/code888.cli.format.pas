@@ -271,8 +271,9 @@ begin
   WriteLn('  session state --session <id>  Show one session snapshot (RPC-first when daemon up)');
   WriteLn('  export --session <id> [--out <file>] [--raw] [--share-link]');
   WriteLn('  permission rules   Print effective permission rules (D33 audit export)');
-  WriteLn('  breakpoint set --session <id> --id <bid> --tool <name> --input <json> [--disabled]');
-  WriteLn('                   Set a tool breakpoint on the engine (RPC-only, no local state)');
+  WriteLn('  breakpoint set --session <id> --id <bid> --tool <name> [--input <json>] [--disabled]');
+  WriteLn('                   Set a tool breakpoint on the engine (RPC-only, no local state;');
+  WriteLn('                   no --input = tool-name-only key, hits every call of the tool)');
   WriteLn('  breakpoint clear --session <id> --id <bid>  Clear a tool breakpoint (idempotent)');
   WriteLn('  breakpoint list --session <id>  List tool breakpoints (id, enabled, key)');
   WriteLn('  breakpoint decide --session <id> --id <bid> (--approve|--deny)');

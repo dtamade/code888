@@ -1135,6 +1135,7 @@ procedure TestBreakpointParamsJson;
 var
   Doc: IJsonDocument;
   Root, V: TJsonValue;
+  Txt: string;
 begin
   Doc := JsonParse(BpParamsJson('s', 'b', 'Read', '{"a":1}', True, False,
     False, False));
@@ -1165,6 +1166,10 @@ begin
   CheckEqual(Int64(2), Int64(BpErrToExit(-32603)), 'parse error -> 2');
   CheckEqual(Int64(2), Int64(BpErrToExit(0)), 'channel fail -> 2');
   CheckEqual(Int64(2), Int64(BpErrToExit(-32000)), 'busy -> 2');
+  { P2-23：名键行文（裸 tool 名 key 即名键行；exact 行同形不断言语义，只钉渲染）。 }
+  CheckTrue(BpListToText('{"breakpoints":[{"id":"n1","enabled":true,' +
+    '"key":"Read"}]}', Txt), 'name-key shape renders');
+  CheckEqual('n1  enabled  Read' + #10, Txt, 'name-key row is bare tool name');
 end;
 
 { P3-bpcli：list 渲染纯面（好形出三列行；坏 JSON/坏形即 False，
