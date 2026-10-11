@@ -691,7 +691,7 @@ begin
     LRoot := '';
   end;
   FPump.PumpSnapshot(FSession, FSnap, FWork, ElapsedMs / 1000.0,
-    FFold, FFoldPort, LHome, LRoot);
+    FFold, FFoldPort, LHome, LRoot, FUdsSock, FUdsToken);
   { 换绑后当前会话 Id 变了（SetSnapshot 落账）→ 左树重算 Loaded/未加载。 }
   RefreshSessionTree;
   { FM-H：换绑附带刷新变更页（DiffQuery 只读，失败收敛空）。 }
@@ -861,7 +861,7 @@ begin
   end;
   LNow := ElapsedMs / 1000.0;
   LNeed := FPump.PumpHead(FSession, FSnap, FWork, LNow,
-    FFold, FFoldPort, LHome, LRoot);
+    FFold, FFoldPort, LHome, LRoot, FUdsSock, FUdsToken);
   FCache.CachedSize(LCachedW, LCachedH);
   if (LCachedW > 0) and (LCachedH > 0) then
     FSession.UpdateViewport(LCachedW, LCachedH)

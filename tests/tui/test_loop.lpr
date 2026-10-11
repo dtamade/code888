@@ -1926,6 +1926,19 @@ begin
   end;
 end;
 
+{ P2-26 面板跟随缺席面（sock 空/缺席即 False 走本地窄口，不断本地行；
+  跟随取数与 slash 分支同 `TuiUdsFetchBreakpoints` 单源）。 }
+procedure TestLoopBpFollowAbsent;
+var
+  N: string;
+begin
+  CheckFalse(LoopBpFollowNote('', '', 's', N), 'empty sock no follow');
+  CheckEqual('', N, 'no follow empty note');
+  CheckFalse(LoopBpFollowNote('/tmp/code888-p26-absent-abcdef.sock', '',
+    's', N), 'absent sock no follow');
+  CheckEqual('', N, 'absent follow empty note');
+end;
+
 { P2-6 jobs 宿主节拍泵门测：真 PumpSnapshot 同 tick 直驱窄口
   （Fake 预置收割数：0 即空表零行为（仍重渲于快照，不因子泵多渲）；
   1 即收割（泵缝+快照同真）；nil 缝 covered by PumpSnapshot nil-safe
@@ -3636,6 +3649,7 @@ begin
   T.Test('jobs note single source (P2-13)', @TestJobsNoteOf);
   T.Test('breakpoint list note single source (P2-24)', @TestBreakpointListNoteOf);
   T.Test('breakpoint write-through absent (P2-25)', @TestBreakpointWriteThroughAbsent);
+  T.Test('breakpoint panel follow absent (P2-26)', @TestLoopBpFollowAbsent);
   T.Test('jobs bridge single source (P2-14)', @TestJobsBridgeSingleSource);
   T.Test('notify title seq (G23)', @TestLoopNotifyTitleSeq);
   T.Test('notify bel gated (G23)', @TestLoopNotifyBelGated);

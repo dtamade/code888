@@ -125,17 +125,22 @@ type
     constructor Create;
     { 流尾 poll+注入（桥通道变化 → session 尾块重投影；返回是否需重渲）。 }
     function PumpStream(ASession: TuiSession; ASnapPort: ISnapshotPort): Boolean;
-    { 快照分支（SetSnapshot + 折叠恢复 + 状态条/右栏 + 世代守卫；返回需重渲）。 }
+    { 快照分支（SetSnapshot + 折叠恢复 + 状态条/右栏 + 世代守卫；返回需重渲）。
+      AUdsSock/Token 非空即面板断点行先读 daemon 跟随（P2-26；在场 daemon
+      好形即覆盖本地行，余下走本地窄口；缺省空即纯本地，旧调用点零改）。 }
     function PumpSnapshot(ASession: TuiSession; ASnapPort: ISnapshotPort;
       AWorkspace: IWorkspacePort; ANowSec: Double; AFold: TLoopFoldSync;
-      AFoldPort: IFoldPort; const AHome, ARoot: string): Boolean;
+      AFoldPort: IFoldPort; const AHome, ARoot: string;
+      const AUdsSock: string = ''; const AUdsToken: string = ''): Boolean;
     { 辅助泵（滚动流/复制 hint/命令段/倒计时/优化/问询；返回需重渲）。 }
     function PumpAux(ASession: TuiSession; ASnapPort: ISnapshotPort;
       ANowSec: Double): Boolean;
-    { 头泵（NowSeconds + 流 + 滚动/复制 + 快照；供 loop.OnTick 一次调用）。 }
+    { 头泵（NowSeconds + 流 + 滚动/复制 + 快照；供 loop.OnTick 一次调用；
+      跟随参数与 PumpSnapshot 同语义）。 }
     function PumpHead(ASession: TuiSession; ASnapPort: ISnapshotPort;
       AWorkspace: IWorkspacePort; ANowSec: Double; AFold: TLoopFoldSync;
-      AFoldPort: IFoldPort; const AHome, ARoot: string): Boolean;
+      AFoldPort: IFoldPort; const AHome, ARoot: string;
+      const AUdsSock: string = ''; const AUdsToken: string = ''): Boolean;
     { 尾泵（命令/倒计时/优化/问询 + 折叠落盘；viewport 与 Tick 胶水留 loop）。 }
     function PumpTail(ASession: TuiSession; ASnapPort: ISnapshotPort;
       AFoldPort: IFoldPort; ANowSec: Double; AFold: TLoopFoldSync): Boolean;
@@ -164,6 +169,10 @@ type
     否则保持原值（他方节拍/自定义不误清）。纯函数可独立测试。 }
   function LoopArbitrateTick(AScrollActive, ARetryActive: Boolean;
     ACurrentMs: Integer): Integer;
+  { P2-26 面板跟随取数缝（纯取数 + 行文；门测直测缺席面；daemon 好形
+    路径由 slash 分支同源函数覆盖，见 P2-24）。 }
+  function LoopBpFollowNote(const ASockPath, AToken, ASessionId: string;
+    out ANote: string): Boolean;
 
 type
   { T2 resize 记因：evResize 自愈语义保持（窄宽 CellAt=nil 按不等处理，
@@ -601,7 +610,10 @@ end;
 
 { P3-panel row5：断点面板泵缝（只读；ASnapPort=nil 即空行文；
   False 即空表不断旧行；cap 经快照窄口 BreakpointCapped（本地桥恒
-  False=不灰；daemon 面 IdeCaps 另见 server CONTRACT §9.5）。 }
+  False=不灰；daemon 面 IdeCaps 另见 server CONTRACT §9.5）。
+  P2-26：跟随在场时行文先读 daemon（LoopBpFollowNote 好形即覆盖，
+  余下走本地；面板是状态面，硬错/坏形不断本地行——命令面错行语义
+  只属 slash 回显分支）。 }
 function LoopBpListNote(ASnapPort: ISnapshotPort): string; forward;
 function LoopBpCapped(ASnapPort: ISnapshotPort): Boolean; forward;
 { P2-6 jobs 宿主节拍泵缝（只读泵形：ASnapPort=nil 即 0；
@@ -657,6 +669,25 @@ begin
     Result := LNote;
 end;
 
+{ P2-26 面板跟随取数（见上注；daemon 好形即 True + 行文，余下 False
+  走本地窄口；硬错/坏形不断本地行——面板是状态面非命令面）。 }
+function LoopBpFollowNote(const ASockPath, AToken, ASessionId: string;
+  out ANote: string): Boolean;
+var
+  LJson, LErr: string;
+begin
+  ANote := '';
+  Result := False;
+  if Trim(ASockPath) = '' then
+    Exit;
+  if TuiUdsFetchBreakpoints(ASockPath, AToken, ASessionId, LJson, LErr) <>
+    urDaemon then
+    Exit;
+  if not TuiBreakpointListNoteOf(LJson, ANote) then
+    Exit;
+  Result := True;
+end;
+
 function LoopBpCapped(ASnapPort: ISnapshotPort): Boolean;
 var
   LCapped: Boolean;
@@ -699,13 +730,16 @@ end;
 function TLoopStatePump.PumpSnapshot(ASession: TuiSession;
   ASnapPort: ISnapshotPort; AWorkspace: IWorkspacePort; ANowSec: Double;
   AFold: TLoopFoldSync; AFoldPort: IFoldPort;
-  const AHome, ARoot: string): Boolean;
+  const AHome, ARoot: string;
+  const AUdsSock: string = ''; const AUdsToken: string = ''): Boolean;
 var
   Snap: TSessionSnapshot;
   St: TTuiStatusInfo;
   WI: TTuiWorkspaceInfo;
   LRun: Boolean;
   LJobs: Integer;
+  LBpNote: string;
+  LBpFollowed: Boolean;
 begin
   Result := False;
   if (ASession = nil) or (ASnapPort = nil) then
@@ -742,10 +776,18 @@ begin
   St.TurnStartedAt := FTurnStartedAt;
   ASession.UpdateStatus(St);
   ASession.UpdateSide(code888.tui.session.derive.TuiSideFromSnapshot(Snap));
-  ASession.UpdateBreakpoints(
-    code888.tui.session.derive.TuiBreakpointPanelRowsFromNote(
-      LoopBpListNote(ASnapPort), CODE888_TUI_BREAKPOINT_CAND_CAP),
-    LoopBpCapped(ASnapPort));
+  { P2-26：跟随在场即面板行先读 daemon（好形即覆盖本地行；余下走本地）。 }
+  LBpFollowed := LoopBpFollowNote(AUdsSock, AUdsToken, Snap.Id, LBpNote);
+  if LBpFollowed then
+    ASession.UpdateBreakpoints(
+      code888.tui.session.derive.TuiBreakpointPanelRowsFromNote(
+        LBpNote, CODE888_TUI_BREAKPOINT_CAND_CAP),
+      LoopBpCapped(ASnapPort))
+  else
+    ASession.UpdateBreakpoints(
+      code888.tui.session.derive.TuiBreakpointPanelRowsFromNote(
+        LoopBpListNote(ASnapPort), CODE888_TUI_BREAKPOINT_CAND_CAP),
+      LoopBpCapped(ASnapPort));
   ASession.UpdateTodo(code888.tui.session.derive.TuiTodoFromSnapshot(Snap));
   ASession.UpdatePlan(code888.tui.session.derive.TuiPlanFromSnapshot(Snap));
   { P2-6 jobs 宿主节拍泵（与快照同 tick 同分支，见 PumpHead 同位注记；
@@ -846,7 +888,8 @@ end;
 function TLoopStatePump.PumpHead(ASession: TuiSession;
   ASnapPort: ISnapshotPort; AWorkspace: IWorkspacePort; ANowSec: Double;
   AFold: TLoopFoldSync; AFoldPort: IFoldPort;
-  const AHome, ARoot: string): Boolean;
+  const AHome, ARoot: string;
+  const AUdsSock: string = ''; const AUdsToken: string = ''): Boolean;
 var
   LStream, LThink: string;
   LPhase: TStreamPhase;
@@ -855,6 +898,8 @@ var
   WI: TTuiWorkspaceInfo;
   LRun: Boolean;
   LJobs: Integer;
+  LBpNote: string;
+  LBpFollowed: Boolean;
 begin
   Result := False;
   if ASession = nil then
@@ -912,10 +957,18 @@ begin
   St.TurnStartedAt := FTurnStartedAt;
   ASession.UpdateStatus(St);
   ASession.UpdateSide(code888.tui.session.derive.TuiSideFromSnapshot(Snap));
-  ASession.UpdateBreakpoints(
-    code888.tui.session.derive.TuiBreakpointPanelRowsFromNote(
-      LoopBpListNote(ASnapPort), CODE888_TUI_BREAKPOINT_CAND_CAP),
-    LoopBpCapped(ASnapPort));
+  { P2-26：跟随在场即面板行先读 daemon（与 PumpSnapshot 同位同语义）。 }
+  LBpFollowed := LoopBpFollowNote(AUdsSock, AUdsToken, Snap.Id, LBpNote);
+  if LBpFollowed then
+    ASession.UpdateBreakpoints(
+      code888.tui.session.derive.TuiBreakpointPanelRowsFromNote(
+        LBpNote, CODE888_TUI_BREAKPOINT_CAND_CAP),
+      LoopBpCapped(ASnapPort))
+  else
+    ASession.UpdateBreakpoints(
+      code888.tui.session.derive.TuiBreakpointPanelRowsFromNote(
+        LoopBpListNote(ASnapPort), CODE888_TUI_BREAKPOINT_CAND_CAP),
+      LoopBpCapped(ASnapPort));
   ASession.UpdateTodo(code888.tui.session.derive.TuiTodoFromSnapshot(Snap));
   ASession.UpdatePlan(code888.tui.session.derive.TuiPlanFromSnapshot(Snap));
   { P2-6 jobs 宿主节拍泵（与快照同 tick 同分支：无前台 turn 时推进
