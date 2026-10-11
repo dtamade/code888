@@ -410,7 +410,7 @@ procedure TestRunRequestWithImage;
 var
   Br: TRuntimeBridge;
   Snap: TSessionSnapshot;
-  LDir, LPath: string;
+  LDir, LPath, LBad: string;
   M: TMessage;
   I, LImgIdx: Integer;
 begin
@@ -418,7 +418,10 @@ begin
   if Exists(LDir) then RemoveAll(LDir);
   MkdirAll(LDir, $1ED);
   LPath := PathJoin2(LDir, 'red.png');
-  WriteFileText(LPath, 'fake-png-bytes');
+  { P2-16 读后门：坏魔数字节即拒——正例须用真 PNG 固件拷贝 }
+  WriteFile(LPath, ReadFile('tests/tui/fixtures/image/valid.png'));
+  LBad := PathJoin2(LDir, 'bad.png');
+  WriteFileText(LBad, 'fake-png-bytes');
   try
     Br := TRuntimeBridge.Create(GHome, '/ws/k57');
     try
@@ -442,6 +445,19 @@ begin
         CheckTrue(System.Pos('data:image/png;base64,',
           string(M.Parts[LImgIdx].ImageRef)) = 1,
           'image part carries png data uri');
+
+      { 坏魔数面（P2-16 桥 E2E 钉子）：读后门拒收 → 占位符剥离、无 image part、文本保留 }
+      Br.RunRequest('[Image #2: ' + LBad + '] look here');
+      WaitIdle(Br, Snap);
+      M := Snap.Messages[Snap.MessageCount - 2];
+      CheckTrue(M.Role = mrUser, 'bad-magic user message');
+      CheckTrue(M.Parts[0].Kind = pkText, 'text-only bad-magic fallback');
+      CheckTrue(System.Pos('[Image #2', string(M.Parts[0].Text)) = 0,
+        'bad-magic placeholder stripped');
+      CheckTrue(System.Pos('look here', string(M.Parts[0].Text)) > 0,
+        'text preserved after bad-magic strip');
+      for I := 0 to System.Length(M.Parts) - 1 do
+        CheckFalse(M.Parts[I].Kind = pkImage, 'no image part on bad-magic');
 
       { 失败面：文件不存在 → 占位符剥离、纯文本消息 }
       Br.RunRequest('[Image #9: /nonexistent/x.png] hi there');
