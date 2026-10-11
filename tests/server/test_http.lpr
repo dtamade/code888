@@ -177,7 +177,7 @@ begin
       CheckTrue(LHas and (LResp.Kind = rkError), 'follower turn unknown session errors');
       LDec := DecodeJsonRpcMessage(EncodeJsonRpcMessage(LResp));
       CheckTrue(LDec.Ok, 'follower turn error envelope decodes');
-      CheckEqual(-32602, LDec.Msg.Error.Code, 'follower turn normal-path code');
+      CheckEqual(JSONRPC_INVALID_PARAMS, LDec.Msg.Error.Code, 'follower turn normal-path code');
       CheckTrue(Pos('"code":"' + code888.server.agent.kResumeAbsentCode + '"', LDec.Msg.Error.Data) > 0, 'follower turn absent not readonly single-source');
       LServer.Handle(DecodeJsonRpcMessage(
         EncodeJsonRpcMessage(MakeJsonRpcRequest('3',
@@ -185,7 +185,7 @@ begin
         LResp, LHas, LStop);
       CheckTrue(LHas and (LResp.Kind = rkError), 'follower cancel unknown errors');
       LDec := DecodeJsonRpcMessage(EncodeJsonRpcMessage(LResp));
-      CheckEqual(-32602, LDec.Msg.Error.Code, 'follower cancel normal-path code');
+      CheckEqual(JSONRPC_INVALID_PARAMS, LDec.Msg.Error.Code, 'follower cancel normal-path code');
       CheckTrue(Pos('"code":"' + code888.server.agent.kResumeAbsentCode + '"', LDec.Msg.Error.Data) > 0, 'follower cancel absent not readonly single-source');
       LServer.Handle(DecodeJsonRpcMessage(
         EncodeJsonRpcMessage(MakeJsonRpcRequest('4',
@@ -208,7 +208,7 @@ begin
         LResp, LHas, LStop);
       CheckTrue(LHas and (LResp.Kind = rkError), 'follower bind still refused');
       LDec := DecodeJsonRpcMessage(EncodeJsonRpcMessage(LResp));
-      CheckEqual(-32602, LDec.Msg.Error.Code, 'follower bind code');
+      CheckEqual(JSONRPC_INVALID_PARAMS, LDec.Msg.Error.Code, 'follower bind code');
       CheckTrue(Pos('"code":"' + code888.server.agent.kResumeReadonlyCode + '"', LDec.Msg.Error.Data) > 0, 'follower bind readonly kept single-source');
     finally
       LServer.Free;
@@ -262,7 +262,7 @@ begin
           'code888/turn/run', '{"sessionId":"nope","text":"hi"}'))).Msg,
         LResp, LHas, LStop);
       CheckTrue(LHas and (LResp.Kind = rkError), 'absent session refused');
-      CheckEqual(-32602, LResp.Error.Code, 'absent code');
+      CheckEqual(JSONRPC_INVALID_PARAMS, LResp.Error.Code, 'absent code');
       CheckTrue(Pos('"code":"' + code888.server.agent.kResumeAbsentCode + '"', LResp.Error.Data) > 0, 'absent data code single-source');
     finally
       LServer.Free;

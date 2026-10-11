@@ -1087,8 +1087,9 @@ const
   KindNames: array[0..6] of string = ('session_start', 'session_end',
     'tool_use', 'tool_result', 'workspace_event', 'budget_warning',
     'breakpoint-hit');
-  ErrCodes: array[0..5] of Int64 = (-32700, -32601, -32602, -32603, -32001,
-    -32002);
+  ErrCodes: array[0..5] of Int64 = (JSONRPC_PARSE_ERROR,
+    JSONRPC_METHOD_NOT_FOUND, JSONRPC_INVALID_PARAMS, JSONRPC_INTERNAL_ERROR,
+    JSONRPC_UNAUTHORIZED, JSONRPC_SERVER_BUSY);
 begin
   Doc := JsonParse(BuildServerSchema);
   Root := Doc.Root;
@@ -1164,7 +1165,7 @@ begin
       CheckTrue(D.Msg.Kind = rkError, 'second end explicit error, kind=' +
         IntToStr(Ord(D.Msg.Kind)) + ' result=[' + D.Msg.Result +
         '] errdata=[' + D.Msg.Error.Data + ']');
-      CheckEqual(-32602, D.Msg.Error.Code, 'second code -32602');
+      CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'second code -32602');
       CheckEqual(code888.server.approval.ApprovalSupersededData(True), D.Msg.Error.Data,
         'second data superseded data single-source');
       D := RunWith(B,
@@ -1174,7 +1175,7 @@ begin
       D := RunWith(A,
         '{"jsonrpc":"2.0","id":7,"method":"code888/approval/decide","params":{"sessionId":"appr-1","approved":true}}');
       CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'missing key rejected');
-      CheckEqual(-32602, D.Msg.Error.Code, 'missing key code');
+      CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'missing key code');
     finally
       A.Free;
       B.Free;
@@ -3814,11 +3815,11 @@ begin
     D := RunWith(Srv,
       '{"jsonrpc":"2.0","id":9,"method":"code888/breakpoint/set","params":{"sessionId":"nope","id":"b","tool":"Exec","input":"{}"}}');
     CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unknown session errors');
-    CheckEqual(-32602, D.Msg.Error.Code, 'unknown code');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'unknown code');
     D := RunWith(Srv,
       '{"jsonrpc":"2.0","id":10,"method":"code888/breakpoint/set","params":{"sessionId":"bp-1","id":"b"}}');
     CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'missing tool rejected');
-    CheckEqual(-32602, D.Msg.Error.Code, 'missing code');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'missing code');
     D := RunWith(Srv,
       '{"jsonrpc":"2.0","id":11,"method":"code888/breakpoint/set","params":{"sessionId":"bp-1","id":"b","tool":"Exec","input":"{}","enabled":"yes"}}');
     CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'non-bool enabled rejected');
@@ -3871,7 +3872,7 @@ begin
         D := RunWith(A,
           '{"jsonrpc":"2.0","id":5,"method":"code888/breakpoint/set","params":{"sessionId":"bp-sh","id":"s2","tool":"Exec","input":"{}"}}');
         CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'busy set refused');
-        CheckEqual(-32602, D.Msg.Error.Code, 'busy code');
+        CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'busy code');
         CheckEqual(code888.server.breakpoint.kBreakpointBusyNote, D.Msg.Error.Message, 'busy note single-source');
         CheckEqual(code888.server.breakpoint.BreakpointBusyData, D.Msg.Error.Data, 'busy data single-source');
         D := RunWith(A,
@@ -3893,7 +3894,7 @@ begin
       D := RunWith(A,
         '{"jsonrpc":"2.0","id":11,"method":"code888/breakpoint/set","params":{"sessionId":"bp-sh","id":"over","tool":"Exec","input":"{}"}}');
       CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'over cap shed');
-      CheckEqual(-32002, D.Msg.Error.Code, 'shed code');
+      CheckEqual(JSONRPC_SERVER_BUSY, D.Msg.Error.Code, 'shed code');
       CheckEqual(code888.server.breakpoint.kBreakpointShedNote, D.Msg.Error.Message, 'shed note single-source');
       CheckEqual(code888.server.breakpoint.BreakpointShedData, D.Msg.Error.Data, 'shed data single-source');
       D := RunWith(A,
@@ -3944,7 +3945,7 @@ begin
     D := RunWith(Srv,
       '{"jsonrpc":"2.0","id":5,"method":"code888/breakpoint/set","params":{"sessionId":"bp-nk","id":"w2","tool":"Exec","input":7}}');
     CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'non-string input rejected');
-    CheckEqual(-32602, D.Msg.Error.Code, 'non-string code');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'non-string code');
     { 单源：ServerKeyOf 直驱（input 非空 exact，缺席名键）。 }
     CheckEqual('Exec:{"a":1}', BreakpointServerKeyOf('Exec', '{"a":1}'), 'server key exact');
     CheckEqual('Exec', BreakpointServerKeyOf('Exec', ''), 'server key name-only');
@@ -4036,7 +4037,7 @@ begin
     D := RunWith(Srv,
       '{"jsonrpc":"2.0","id":3,"method":"code888/jobs/list","params":{"sessionId":"nope"}}');
     CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unknown session errors');
-    CheckEqual(-32602, D.Msg.Error.Code, 'unknown code');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'unknown code');
   finally
     Srv.Free;
   end;
@@ -4970,21 +4971,21 @@ begin
       D := RunWith(Srv,
         '{"jsonrpc":"2.0","id":6,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-hit","id":"h1","approved":true}}');
       CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'late decide errors');
-      CheckEqual(-32602, D.Msg.Error.Code, 'late decide code');
+      CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'late decide code');
       CheckEqual(code888.server.breakpoint.BreakpointExpiredData, D.Msg.Error.Data, 'late decide expired data single-source');
       { 从未命中即 expired + 缺参 -32602 + 未知会话走既有门。 }
       D := RunWith(Srv,
         '{"jsonrpc":"2.0","id":7,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-hit","id":"nope","approved":true}}');
       CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'never-hit expired');
-      CheckEqual(-32602, D.Msg.Error.Code, 'never-hit code');
+      CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'never-hit code');
       D := RunWith(Srv,
         '{"jsonrpc":"2.0","id":8,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-hit","approved":true}}');
       CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'missing id rejected');
-      CheckEqual(-32602, D.Msg.Error.Code, 'missing id code');
+      CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'missing id code');
       D := RunWith(Srv,
         '{"jsonrpc":"2.0","id":9,"method":"code888/breakpoint/decide","params":{"sessionId":"nope","id":"h1","approved":true}}');
       CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unknown session errors');
-      CheckEqual(-32602, D.Msg.Error.Code, 'unknown code');
+      CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'unknown code');
     finally
       Pool.Shutdown;
     end;
@@ -5061,7 +5062,7 @@ begin
         end
         else
         begin
-          CheckEqual(-32602, D.Msg.Error.Code, 'race code');
+          CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'race code');
           CheckTrue((D.Msg.Error.Data = BreakpointSupersededData(True)) or
             (D.Msg.Error.Data = BreakpointSupersededData(False)) or
             (D.Msg.Error.Data = BreakpointExpiredData),

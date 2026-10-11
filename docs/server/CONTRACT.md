@@ -567,6 +567,13 @@ function ParseIdentityParams(const P: TJsonValue;
 
 - **门测**：`test_agent` 137/0/0（含改写后到构造器三断言）+ `test_daemon` 81/0/0（含改写 l3d 整串一断言）+ `test_http` 全绿 + `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
 
+## 9.33 数字码具名单源（P2-78，2026-10-11；§9.32 后追加，只增不改旧节）
+
+> 范围：门测数字码字面 `-32602/-32002` 18 处手写（agent 十三处 + http 四处 + schema 码表数组一处；具名常量 `JSONRPC_INVALID_PARAMS/SERVER_BUSY` 在 rpc 单元已单源，门测既有 uses 边不动，零新依赖边；P2-70/71/72/75/76 码值单源先例；rpc 纯面/daemon `-32601/-32700/-32600/-32001` 散点另刀）。收敛：18 断言改具名常量等值；wire 零变 + 钉住腿（改码即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只改门测断言字面拼形，不断言新语义，不另立对照）。
+
+- **门测**：`test_agent` 137/0/0（含改写数字码十三断言）+ `test_http` 全绿（含改写数字码四断言）+ `test_daemon` 81/0/0 + `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
+
 ---
 
 本文件作为 server 层稳定契约。
