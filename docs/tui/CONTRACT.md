@@ -1825,6 +1825,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块（port 6 常量 + runtimeport 10 处 + 桩 1 处 + loop 5 断言；server/runtime/cli/loop/src 零改动；core 零改动）。
 - 三仓对照择优：沿 §47.29 结论（本刀只立文本常量，不断言新语义，不另立对照）。
 - 门测：`test_loop` 85/0/0（含改写名键/用法/禁用/忙 5 断言）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
+## 47.47 P2-68 面板占位词单源（2026-10-11 落地；§47.46 后追加，只增不改旧节）
+
+> 范围：面板空表占位 `'no breakpoints'` 手写字面（与 ListNote 空表同词，P2-65 空表词单源先例；panel 已有 tui→runtime 边——行文 `SessionViewBreakpointRowText` 经 `BreakpointEnabledStateText`，零新增）。收敛：占位改 `BreakpointEmptyNoteText` 单源消费 + 钉住腿（占位断言 + 解析字面/空表双断言改单源词，改词即红）；渲染零变，回归即门。
+
+- 落点：tui 单模块（panel 占位一处 + session 双断言；server/runtime/cli/loop 零改动；core 零改动）。
+- 三仓对照择优：沿 §47.29 结论（本刀只改占位字面，不断言新语义，不另立对照）。
+- 门测：`test_tui_session` 226/0/0（含改写占位/解析 3 断言）+ `test_loop` 85/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
 ---
 
 本文件作为 tui 层稳定契约。

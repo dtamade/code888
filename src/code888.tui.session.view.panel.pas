@@ -410,7 +410,7 @@ begin
   begin
     if Result < ABottom then
       ABuf.SetString(LX, Result,
-        SessionViewSideLineText('', 'no breakpoints', AWidth),
+        SessionViewSideLineText('', BreakpointEmptyNoteText, AWidth),
         ThemeStyleDim(ATheme));
     Inc(Result);
     Exit;

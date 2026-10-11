@@ -9631,11 +9631,11 @@ var
 begin
   Th := TuiThemeBuild(ttGrokNight);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 20), TCell(CELL_EMPTY));
-  { 空表：标题 + 'no breakpoints' 占位 }
+  { 空表：标题 + 空表词占位（与 ListNote 空表同词，P2-68 单源） }
   R := SessionViewSideBreakpointsRender(B, 0, 0, 20, 40, EmptyBpRows, False, Th);
   CheckTrue(R = 2, 'empty panel title+placeholder');
   CheckTrue(Pos('Breakpoints', RowAsString(B, 0)) > 0, 'panel title renders');
-  CheckTrue(Pos('no breakpoints', RowAsString(B, 1)) > 0, 'empty placeholder');
+  CheckTrue(Pos(BreakpointEmptyNoteText, RowAsString(B, 1)) > 0, 'empty placeholder');
   { 两行：'bash on' + 'read off'（行文与 ListNote 同形） }
   SetLength(Rows, 2);
   Rows[0].Id := 'bash'; Rows[0].Enabled := True;
@@ -9661,7 +9661,8 @@ var
 begin
   CheckEqual('on', BreakpointEnabledStateText(True), 'parse word on single-source');
   CheckEqual('off', BreakpointEnabledStateText(False), 'parse word off single-source');
-  Rows := TuiBreakpointPanelRowsFromNote('no breakpoints', 64);
+  CheckEqual(BreakpointEmptyNoteText, 'no breakpoints', 'empty word literal');
+  Rows := TuiBreakpointPanelRowsFromNote(BreakpointEmptyNoteText, 64);
   CheckEqual(0, System.Length(Rows), 'empty note parses empty');
   Rows := TuiBreakpointPanelRowsFromNote('', 64);
   CheckEqual(0, System.Length(Rows), 'blank note parses empty');
