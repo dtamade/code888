@@ -1554,4 +1554,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_rpc` 21→**22/0/0** + daemon live 双绿。
 ---
 
+## 47.14 P2-34 跟随 params 跨传输单源（2026-10-11 落地；§47.13 后追加，只增不改旧节）
+
+> 范围：`TcpFollowParams` 与 `UdsFollowParams` 逐字重复（P2-33 只收敛了 UDS 侧组装，params builder 仍双份）——本刀删 TCP 直构，TUI 臂零改动。
+
+- 落点：server 单模块（tcprpc 转发 + test_rpc 等值纯面 1）；行为零变由 live 双绿零回归保证。
+- 三仓对照择优：沿 §47.13 结论（本刀非产品面变更（只删重复构造），不另立对照）。
+- 门测：`test_rpc` 22→**23/0/0** + daemon live 双绿。
+---
+
 本文件作为 tui 层稳定契约。

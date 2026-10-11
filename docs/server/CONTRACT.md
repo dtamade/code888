@@ -415,6 +415,11 @@ function ParseIdentityParams(const P: TJsonValue;
 - **面**：`UdsBreakpointSetPrimed/ClearPrimed` bespoke 三帧删并入 `UdsSessionPrimeAndCall` 薄转发（params 由 `UdsFollowParams` 四参单源构造，与 TCP `TcpFollowParams` 一一对称；主请求文缺席键不送，名键语义不变；`UdsJobsList` 内联 builder 并入同单源）。行为零变，行数净减。
 - **门测**：`test_rpc` 21→**22/0/0**（含新增 `P2-33 uds follow params` 纯面 1：读形/写形/名键无 input/clear 无 tool）+ P2-32 live 双用例零回归（UDS 27ms + TCP 102ms 同绿，收敛真伪由既有裸键行双断言保证）。
 
+## 9.12 跟随 params 跨传输单源（P2-34，2026-10-11；§9.11 后追加，只增不改旧节）
+
+- **面**：`TcpFollowParams` 删 JsonBuilder 直构改薄转发 UDS `UdsFollowParams` 单源（两传输四形逐字等值；`TcpJobsList/BreakpointList/SetPrimed/ClearPrimed` 经同单源；`TcpFollowParams` 接口声明补齐供纯面直测；tcprpc `json.builder` 引用摘除）。行为零变。
+- **门测**：`test_rpc` 22→**23/0/0**（含新增 `P2-34 follow params parity` 纯面 1：读/写/名键/clear 四形等值）+ live 双绿零回归。
+
 ## 10. 相关文档
 
 | 文档 | 说明 |
