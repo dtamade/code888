@@ -1498,4 +1498,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_loop` `breakpoint capped derivation`（0/63 即 False + 64/65 即 True + 缺省 64）；`test_loop` 80/0/0。
 ---
 
+## 47.8 P2-28 跨进程预载（2026-10-11 落地；§47.7 后追加，只增不改旧节）
+
+> 范围：CLI 跨进程断点/任务面先 load 预载（短连接内存隔离：CLI 每调用新连接，无预载则 daemon 侧 entry miss 即 'unknown session'）。TUI 跟随读/写穿仍短连接单帧（跟随链路常驻进程内，跨调用连接不断——预载只暖目标连接，单帧后即关故无效；跟随面不受影响）。
+
+- 落点：`ClientSessionLoad`（client 查询形，与 `ClientStateGet` 同键形，取 `id` 键）+ `UdsSessionPrimeAndCall`（udsrpc 预载直调组：同拨号同连接 auth → load → 主请求三帧；load miss 即真缺席直接回错不发主请求；坏 params 即 -32602 不遮缺参错；TCP 臂沿旧直调路）+ CLI `BpCall` 四方法预载组装（set/clear/list/jobs；decide/approve 系在飞语义禁预载）+ `UdsBreakpointSet/ClearPrimed`（TUI 写穿连接组：同连接 load → 写）+ `TuiUdsPrimeSession`（udssnap 单帧预载判定：仅门测直测路由分类，产品面不直用）。
+- 三仓对照择优：沿 UdsAnalyzeTurn 暖加载结论（同连接 load → 主请求，见 L2-A 注记；本刀非产品面变更（哪条连接载入），不另立对照）。
+- 层规：server 加性只增查询形/通道形/连接组；cli 薄组装；tui 写穿组内同连接；runtime/core 零改动。
+- 门测：`test_rpc` `P2-28 client prime shapes`（load/set/clear 键形）+ `test_loop` `d2 uds absent fallback` 续断言（预载缺席即 urLocal）+ e2e 场景 E（真 daemon 跨进程 set/list/jobs/clear/missing 全过）；`test_rpc` 20/0/0 + `test_loop` 80/0/0 + `test_phase1` 191/0/0 + `test_agent` 137/0/0。
+---
+
 本文件作为 tui 层稳定契约。
