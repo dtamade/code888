@@ -35,6 +35,7 @@ uses
   code888.tui.loop,
   code888.tui.loop.services,
   code888.tui.udssnap,
+  code888.server.client,
   code888.tui.mermaid,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
@@ -3316,6 +3317,43 @@ begin
     'enabled string rejected');
 end;
 
+{ P2-25 断点写穿缺席面（sock 空/拨号失败即 urLocal 走本地写）+
+  写穿查询形（set 方法 + 同键 + input 缺席不送 + enabled 缺席不送；
+  clear 方法 + 同键）。 }
+procedure TestBreakpointWriteThroughAbsent;
+var
+  R: TUdsSnapRoute;
+  Err: string;
+  S: string;
+begin
+  R := TuiUdsStoreBreakpoint('', '', 's', 'b', 'Read', '{}', Err);
+  CheckTrue(R = urLocal, 'empty sock store falls back local');
+  CheckEqual('', Err, 'store fallback carries no error');
+  R := TuiUdsStoreBreakpoint('/tmp/code888-p25-absent-abcdef.sock', '',
+    's', 'b', 'Read', '{}', Err);
+  CheckTrue(R = urLocal, 'absent store falls back local');
+  CheckEqual('', Err, 'absent store carries no error');
+  R := TuiUdsDropBreakpoint('', '', 's', 'b', Err);
+  CheckTrue(R = urLocal, 'empty sock drop falls back local');
+  CheckEqual('', Err, 'drop fallback carries no error');
+  R := TuiUdsDropBreakpoint('/tmp/code888-p25-absent-abcdef.sock', '',
+    's', 'b', Err);
+  CheckTrue(R = urLocal, 'absent drop falls back local');
+  CheckEqual('', Err, 'absent drop carries no error');
+  S := ClientBreakpointSet('w1', 's9', 'b1', 'Read', '{"a":1}', False, True);
+  CheckTrue(Pos('code888/breakpoint/set', S) > 0, 'set method');
+  CheckTrue(Pos('"sessionId":"s9"', S) > 0, 'set session camelCase');
+  CheckTrue(Pos('"id":"b1"', S) > 0, 'set id');
+  CheckTrue(Pos('"tool":"Read"', S) > 0, 'set tool');
+  CheckTrue(Pos('"input":"{', S) > 0, 'set input');
+  CheckFalse(Pos('enabled', S) > 0, 'set no enabled by default');
+  S := ClientBreakpointSet('w2', 's9', 'b1', 'Read', '', False, True);
+  CheckFalse(Pos('input', S) > 0, 'name-key no input key');
+  S := ClientBreakpointClear('w3', 's9', 'b1');
+  CheckTrue(Pos('code888/breakpoint/clear', S) > 0, 'clear method');
+  CheckTrue(Pos('"id":"b1"', S) > 0, 'clear id');
+end;
+
 { P2-14 jobs 桥行文单源货架：同一单源 `TuiJobsRowsNote` 的三路
   消费（桥快照行数组直调 / wire 形解析后调 / 手写行数组直调）→
   同一行文。改行渲染（分隔/空文/列序）即三处同红；改解析
@@ -3597,6 +3635,7 @@ begin
   T.Test('jobs list effect via ports (P2-10)', @TestLoopJobsListEffect);
   T.Test('jobs note single source (P2-13)', @TestJobsNoteOf);
   T.Test('breakpoint list note single source (P2-24)', @TestBreakpointListNoteOf);
+  T.Test('breakpoint write-through absent (P2-25)', @TestBreakpointWriteThroughAbsent);
   T.Test('jobs bridge single source (P2-14)', @TestJobsBridgeSingleSource);
   T.Test('notify title seq (G23)', @TestLoopNotifyTitleSeq);
   T.Test('notify bel gated (G23)', @TestLoopNotifyBelGated);

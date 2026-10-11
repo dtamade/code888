@@ -528,14 +528,68 @@ begin
         if FRun = nil then Exit;
         if not TuiBreakpointSetPayloadParse(E.Payload, LTool2, LReason2) then
           FSession.SetCopyHint('usage: /breakpoint [list|clear <id>]')
-        else if not FRun.BreakpointSet(LTool2, LReason2, LNote2) then
-          FSession.SetCopyHint(LNote2)
         else
-          FSession.SetCopyHint(LNote2);
+        begin
+          { P2-25 daemon 写穿（跟随在场即先写 daemon 在表：daemon 成功
+            亦写本地窄口收敛（同 Id 覆盖，任一成功即成功）；硬错即错行
+            禁回退；缺席即走本地窄口。写穿与写本地同属单轮单写，
+            不双记行；转交 daemon 的 Id 与本地同键 LTool2（TUI 以 tool
+            键面，见桥注）。 }
+          if Trim(FUdsSock) <> '' then
+          begin
+            LSessId2 := '';
+            if FSession <> nil then
+              LSessId2 := FSession.State.Status.SessionId;
+            case TuiUdsStoreBreakpoint(FUdsSock, FUdsToken, LSessId2,
+              LTool2, LTool2, LReason2, LErr2) of
+              urDaemon:
+                begin
+                  if not FRun.BreakpointSet(LTool2, LReason2, LNote2) then
+                    FSession.SetCopyHint(LNote2)
+                  else
+                    FSession.SetCopyHint(LNote2);
+                  Exit(True);
+                end;
+              urHardError:
+                begin
+                  FSession.SetCopyHint(LErr2);
+                  Exit(True);
+                end;
+            end;
+          end;
+          if not FRun.BreakpointSet(LTool2, LReason2, LNote2) then
+            FSession.SetCopyHint(LNote2)
+          else
+            FSession.SetCopyHint(LNote2);
+        end;
       end;
     efBreakpointClear:
       begin
         if FRun = nil then Exit;
+        { P2-25 daemon 写穿（与 set 同路由决策：daemon 成功亦清本地
+          窄口（幂等）；硬错即错行禁回退；缺席即走本地窄口）。 }
+        if Trim(FUdsSock) <> '' then
+        begin
+          LSessId2 := '';
+          if FSession <> nil then
+            LSessId2 := FSession.State.Status.SessionId;
+          case TuiUdsDropBreakpoint(FUdsSock, FUdsToken, LSessId2,
+            E.Payload, LErr2) of
+            urDaemon:
+              begin
+                if not FRun.BreakpointClear(E.Payload, LNote2) then
+                  FSession.SetCopyHint(LNote2)
+                else
+                  FSession.SetCopyHint(LNote2);
+                Exit(True);
+              end;
+            urHardError:
+              begin
+                FSession.SetCopyHint(LErr2);
+                Exit(True);
+              end;
+          end;
+        end;
         if not FRun.BreakpointClear(E.Payload, LNote2) then
           FSession.SetCopyHint(LNote2)
         else

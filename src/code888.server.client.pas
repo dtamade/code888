@@ -53,6 +53,12 @@ function ClientJobsList(const AId, ASessionId: string): string;
 { P2-24 断点只读面查询形（sessionId!；daemon 在表快照只读；
   结果 `BreakpointList` 行 id/enabled/key，见 server CONTRACT §9.5） }
 function ClientBreakpointList(const AId, ASessionId: string): string;
+{ P2-25 断点写穿查询形（sessionId! + id! + tool! + input?/enabled?；
+  结果 `Ack`，见 server CONTRACT §9.5；与 CLI `BpParamsJson` 同键，
+  行文由 server 回执 Ack 判定，不解析行） }
+function ClientBreakpointSet(const AId, ASessionId, ABpId, ATool,
+  AInput: string; AWithEnabled, AEnabled: Boolean): string;
+function ClientBreakpointClear(const AId, ASessionId, ABpId: string): string;
 
 { 应答分类（坏帧即 cakBadFrame，不抛） }
 function ClientClassify(const AResponseJson: string): TClientAnswer;
@@ -168,6 +174,50 @@ begin
   B.Str(ASessionId);
   B.EndObject;
   Result := EncodeReq(AId, 'code888/breakpoint/list', B.ToString);
+end;
+
+{ P2-25：breakpoint set/clear 写穿查询形（见上注；与 CLI `BpParamsJson`
+  同键：缺席键不送，input 空即名键由服务端 `BreakpointServerKeyOf`
+  单源生成；enabled 缺席即缺省 true 由服务端补）。 }
+function ClientBreakpointSet(const AId, ASessionId, ABpId, ATool,
+  AInput: string; AWithEnabled, AEnabled: Boolean): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('sessionId');
+  B.Str(ASessionId);
+  B.Key('id');
+  B.Str(ABpId);
+  B.Key('tool');
+  B.Str(ATool);
+  if AInput <> '' then
+  begin
+    B.Key('input');
+    B.Str(AInput);
+  end;
+  if AWithEnabled then
+  begin
+    B.Key('enabled');
+    B.Bool(AEnabled);
+  end;
+  B.EndObject;
+  Result := EncodeReq(AId, 'code888/breakpoint/set', B.ToString);
+end;
+
+function ClientBreakpointClear(const AId, ASessionId, ABpId: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('sessionId');
+  B.Str(ASessionId);
+  B.Key('id');
+  B.Str(ABpId);
+  B.EndObject;
+  Result := EncodeReq(AId, 'code888/breakpoint/clear', B.ToString);
 end;
 
 function ClientSessionExport(const AId, ASessionId: string;

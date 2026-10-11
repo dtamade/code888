@@ -64,6 +64,13 @@ function UdsJobsList(const ASockPath, AToken, ASessionId: string): TUdsRpcResult
   缺席 id 由 daemon 判 -32602，调用方禁回退本地，与 UdsJobsList 同形）。 }
 function UdsBreakpointList(const ASockPath, AToken,
   ASessionId: string): TUdsRpcResult;
+{ P2-25：breakpoint set/clear 写穿形（ResultJson 即 `Ack` 原文；
+  缺席 id/忙态/封顶由 daemon 判错，调用方按 `TUdsSnapRoute` 同语义
+  消费：daemon 即成功，硬错即错行，缺席走本地，与 UdsJobsList 同形）。 }
+function UdsBreakpointSet(const ASockPath, AToken, ASessionId, ABpId,
+  ATool, AInput: string): TUdsRpcResult;
+function UdsBreakpointClear(const ASockPath, AToken, ASessionId,
+  ABpId: string): TUdsRpcResult;
 { L2-A：turn/run 执行形（ResultJson 即 `{"assistant":...,"injected":...}`
   原文；同连接先 `state/get` 暖加载（触发 daemon 侧磁盘真相载入，
   server 内存逐连接隔离，跨连接暖加载无效）再 `turn/run`；
@@ -369,6 +376,23 @@ function UdsBreakpointList(const ASockPath, AToken,
 begin
   Result := UdsRpcCall(ASockPath, AToken,
     ClientBreakpointList('uds-1', ASessionId));
+end;
+
+{ P2-25：breakpoint set/clear 写穿实现（见上注；id 固定 'uds-1'，
+  与短命令同形；enabled 缺省 true 不送，由服务端补）。 }
+function UdsBreakpointSet(const ASockPath, AToken, ASessionId, ABpId,
+  ATool, AInput: string): TUdsRpcResult;
+begin
+  Result := UdsRpcCall(ASockPath, AToken,
+    ClientBreakpointSet('uds-1', ASessionId, ABpId, ATool, AInput,
+      False, True));
+end;
+
+function UdsBreakpointClear(const ASockPath, AToken, ASessionId,
+  ABpId: string): TUdsRpcResult;
+begin
+  Result := UdsRpcCall(ASockPath, AToken,
+    ClientBreakpointClear('uds-1', ASessionId, ABpId));
 end;
 
 function UdsPermissionRules(const ASockPath, AToken: string): TUdsRpcResult;

@@ -68,6 +68,13 @@ function TuiUdsFetchJobs(const ASockPath, AToken, ASessionId: string;
   ResultJson 即 `BreakpointList` 原文，见 server CONTRACT §9.5）。 }
 function TuiUdsFetchBreakpoints(const ASockPath, AToken, ASessionId: string;
   out AResultJson, AErr: string): TUdsSnapRoute;
+{ P2-25 断点写穿（UDS 短连接；语义见上注；路由分类与取数同形；
+  ResultJson 即 `Ack` 原文，成功与否由路由终态判定，不解析行；
+  缺席（sock 空/拨号失败）即 urLocal 走本地写，硬错即错行禁回退）。 }
+function TuiUdsStoreBreakpoint(const ASockPath, AToken, ASessionId, ABpId,
+  ATool, AInput: string; out AErr: string): TUdsSnapRoute;
+function TuiUdsDropBreakpoint(const ASockPath, AToken, ASessionId,
+  ABpId: string; out AErr: string): TUdsSnapRoute;
 function TuiUdsSubscribe(const ASockPath, AToken, ASessionId: string;
   out AErr: string): TUdsSnapRoute;
 
@@ -232,6 +239,40 @@ begin
           ' (code ' + IntToStr(Res.ErrorCode) + ')';
       end;
   end;
+end;
+
+{ P2-25 断点写穿实现（见上注；与取数同路由分类；Ack 原文不解析，
+  成功即 urDaemon，调用方随后走本地窄口收敛行文）。 }
+function TuiUdsStoreBreakpoint(const ASockPath, AToken, ASessionId, ABpId,
+  ATool, AInput: string; out AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AErr := '';
+  if Trim(ASockPath) = '' then
+    Exit(urLocal);
+  Res := code888.server.udsrpc.UdsBreakpointSet(ASockPath, AToken,
+    ASessionId, ABpId, ATool, AInput);
+  Result := SnapRouteOfRes(ASockPath, Res);
+  if Result = urHardError then
+    AErr := 'uds: daemon: ' + Res.ErrorMessage +
+      ' (code ' + IntToStr(Res.ErrorCode) + ')';
+end;
+
+function TuiUdsDropBreakpoint(const ASockPath, AToken, ASessionId,
+  ABpId: string; out AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AErr := '';
+  if Trim(ASockPath) = '' then
+    Exit(urLocal);
+  Res := code888.server.udsrpc.UdsBreakpointClear(ASockPath, AToken,
+    ASessionId, ABpId);
+  Result := SnapRouteOfRes(ASockPath, Res);
+  if Result = urHardError then
+    AErr := 'uds: daemon: ' + Res.ErrorMessage +
+      ' (code ' + IntToStr(Res.ErrorCode) + ')';
 end;
 
 function TuiUdsSubscribe(const ASockPath, AToken, ASessionId: string;
