@@ -5212,6 +5212,8 @@ var
   C: TToolCall;
   I: Integer;
   LTool, LInput: string;
+  LOn: Boolean;
+  LEv: nextpas.core.tui.event.TEvent;
 begin
   SetLength(A, 3);
   A[0].Id := 'u1'; A[0].Role := mrUser;
@@ -5257,6 +5259,27 @@ begin
     CheckEqual('{"cmd":"ls"}', LInput, 'bp payload input passthrough');
     CheckTrue(not Sess.State.Modal.BpOpen, 'bp closes picker');
     CheckEqual(4, Sess.ModalSel, 'bp esc sel lands breakpoint');
+    { P2-50 Space 设禁用点（真 picker 路径：重开 → Space → off 载荷 →
+      关 picker 回动作栏；Enter 启用腿零回归）。 }
+    Sess.ApplyMsg(TuiMsgModalAction(kModalActBreakpoint), Fx);
+    CheckTrue(Sess.State.Modal.BpOpen, 'bp reopens for space');
+    for I := 0 to 3 do
+    begin
+      Fx[I].Kind := efNone;
+      Fx[I].Payload := '';
+    end;
+    LEv := KeyCodeEvent(kcChar, []);
+    LEv.Key.Ch := 32;
+    I := Sess.ApplyEvent(LEv.Key, Fx);
+    CheckTrue(I >= 1, 'bp space emits effect');
+    CheckTrue(Fx[0].Kind = efBreakpointSet, 'bp space set effect kind');
+    CheckTrue(TuiBreakpointSetPayloadParseEx(Fx[0].Payload, LTool, LInput, LOn),
+      'bp space payload parses');
+    CheckEqual('bash', LTool, 'bp space payload tool');
+    CheckEqual('{"cmd":"ls"}', LInput, 'bp space payload input passthrough');
+    CheckFalse(LOn, 'bp space payload off');
+    CheckTrue(not Sess.State.Modal.BpOpen, 'bp space closes picker');
+    CheckEqual(4, Sess.ModalSel, 'bp space sel lands breakpoint');
     { Esc 关 picker 回动作栏腿：重开 → Esc → 选中落 breakpoint }
     Sess.ApplyMsg(TuiMsgModalAction(kModalActBreakpoint), Fx);
     CheckTrue(Sess.State.Modal.BpOpen, 'bp reopens via action');

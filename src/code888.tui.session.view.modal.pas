@@ -499,7 +499,9 @@ begin
     end;
   end;
   ModalRenderTrack(ABuf, LG, LContentN, LTop, ATheme);
-  ModalRenderFooter(ABuf, LG, ' [select]  [close] ',
+  { P2-50：Space 设禁用点提示（Enter 启用/Space 禁用双入口，借 codex
+    space-toggle 形；空态仍只读，提示恒显）。 }
+  ModalRenderFooter(ABuf, LG, ' [select]  [space=off]  [close] ',
     SessionExportModalSelectOn(LHitN), ATheme);
 end;
 

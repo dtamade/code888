@@ -64,8 +64,10 @@ type
     mkoXResUp, mkoXResDown, mkoXJump, mkoXBackToPicker,
     mkoXUp, mkoXDown, mkoXBuild, mkoXClose,
     { P3-bptui：断点调用选择器独占（与 mkoFork* 同形；空 picker Enter
-      上浮由执行侧静默 no-op；末位追加，既有序号不动）。 }
-    mkoBpUp, mkoBpDown, mkoBpRun, mkoBpClose,
+      上浮由执行侧静默 no-op；末位追加，既有序号不动；
+      P2-50 加 mkoBpRunDisabled（Space 设禁用点，借 codex picker
+      space-toggle 形 + review rkToggle 同形；Enter 仍启用点）。 }
+    mkoBpUp, mkoBpDown, mkoBpRun, mkoBpClose, mkoBpRunDisabled,
     mkoActPrev, mkoActNext, mkoActRun, mkoActClose);
 
 { 对话模态键路决策（const 模态态/事件零拷贝只读；命中/候选/记录长度
@@ -673,7 +675,9 @@ begin
     end;
   end;
   { P3-bptui 断点调用选择器独占（fork 同形；空候选 Enter 照发 Run，
-    由执行侧静默 no-op；互斥序：fork 段在前，Bp 独立 open 位）。 }
+    由执行侧静默 no-op；互斥序：fork 段在前，Bp 独立 open 位；
+    P2-50：Space 设禁用点（codex space-toggle 形；裸空格无修饰，
+    修饰键穿透落后续键路）。 }
   if AModal.BpOpen then
   begin
     case AEv.Code of
@@ -691,6 +695,11 @@ begin
         Exit(mkoBpRun);
       kcEsc:
         Exit(mkoBpClose);
+      kcChar:
+        if (AEv.Ch = 32) and (AEv.Modifiers = []) then
+          Exit(mkoBpRunDisabled)
+        else
+          Exit(mkoIgnore);
     else
       Exit(mkoIgnore);
     end;

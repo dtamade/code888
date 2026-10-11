@@ -285,6 +285,9 @@ type
     procedure ClearBpCache;
     procedure SetBpCands(const ACands: TBreakpointCandArray);
     procedure BpSetAtSel(out AEffects: array of TTuiEffect);
+    { P2-50：Space 设禁用点（与 BpSetAtSel 同形，唯载荷经 BuildEx(off)；
+      loop 经 ParseEx 直出 False 落本地/跟随双表 off）。 }
+    procedure BpSetAtSelDisabled(out AEffects: array of TTuiEffect);
     procedure ForkCandsToCache;
     procedure ForkRunAtSel(const AHome, AWorkspaceKey: string;
       out AEffects: array of TTuiEffect);
@@ -1698,6 +1701,28 @@ begin
   AEffects[0].Kind := efBreakpointSet;
   AEffects[0].Payload := TuiBreakpointSetPayloadBuild(
     FCache.BpCands[LSel].Tool, FCache.BpCands[LSel].Input);
+  SessionModalBpClose(FState^.Modal);
+  ClearBpCache;
+end;
+
+{ P2-50 Space 设禁用点实现（见上注；空候选/越界/关态静默 no-op 同形）。 }
+procedure TNodeModalCtl.BpSetAtSelDisabled(out AEffects: array of TTuiEffect);
+var
+  LSel, LN: Integer;
+begin
+  if (FState = nil) or not FState^.Modal.BpOpen then
+    Exit;
+  LN := System.Length(FCache.BpCands);
+  if LN = 0 then
+    Exit;
+  LSel := FState^.Modal.BpSel;
+  if (LSel < 0) or (LSel >= LN) then
+    Exit;
+  if System.Length(AEffects) = 0 then
+    Exit;
+  AEffects[0].Kind := efBreakpointSet;
+  AEffects[0].Payload := TuiBreakpointSetPayloadBuildEx(
+    FCache.BpCands[LSel].Tool, FCache.BpCands[LSel].Input, False);
   SessionModalBpClose(FState^.Modal);
   ClearBpCache;
 end;

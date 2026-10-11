@@ -572,7 +572,8 @@ begin
         Exit(0);
       end;
     { P3-bptui：断点调用选择器键路（fork 同形；Enter 经 nodemodal 装配
-      efBreakpointSet，空候选静默 no-op；Esc 关回动作栏选中落 breakpoint）。 }
+      efBreakpointSet，空候选静默 no-op；Esc 关回动作栏选中落 breakpoint；
+      P2-50：Space 经 BpSetAtSelDisabled 装配 off 载荷，同关 picker）。 }
     mkoBpUp:
       begin
         SessionModalBpMove(FState^.Modal, -1);
@@ -586,6 +587,13 @@ begin
     mkoBpRun:
       begin
         FNodeModal.BpSetAtSel(AEffects);
+        if (System.Length(AEffects) >= 1) and (AEffects[0].Kind <> efNone) then
+          Exit(1);
+        Exit(0);
+      end;
+    mkoBpRunDisabled:
+      begin
+        FNodeModal.BpSetAtSelDisabled(AEffects);
         if (System.Length(AEffects) >= 1) and (AEffects[0].Kind <> efNone) then
           Exit(1);
         Exit(0);
