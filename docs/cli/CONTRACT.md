@@ -105,6 +105,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 194/0/0（BpErrToExit/AnalyzeTurnErrToExit 腿零改）+ `test_agent` 137/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0。
 
+### 5.2 phase1 码输入单源（P2-82，2026-10-11；§5.1 后追加，只增不改旧节）
+
+> 范围：phase1 退出码分类腿数字码输入 12 处手写（BpErrToExit 四处 + AnalyzeTurnErrToExit 八处；具名常量在 server.rpc/relay 已单源，phase1 加双 uses 边——分类器归属 cli 叶，门测直驱既有用零层级新方向；`BpErrToExit(0)` 通道失败 `0` 为域外哨兵非码值不动；P2-78/79 门测数字码具名单源先例）。收敛：12 输入改具名常量值；wire 零变 + 钉住腿（改码即红）；回归即门。
+> 对照：沿 server CONTRACT §9.22 结论（本刀只改门测输入字面拼形，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 194/0/0（含改写码输入十二处）+ `test_agent` 137/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。

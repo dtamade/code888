@@ -26,6 +26,9 @@ uses
   nextpas.core.tui.event,
   nextpas.core.process,
   nextpas.core.system.sysutils,
+  code888.server.rpc,
+  code888.server.agent,
+  code888.server.relay,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -1237,10 +1240,10 @@ begin
   CheckTrue(Root.ObjectGet('sessionId').AsStr.ToString = 's"x', 'escape session');
   CheckTrue(Root.ObjectGet('id').AsStr.ToString = 'b\y', 'escape id');
   CheckTrue(Root.ObjectGet('input').AsStr.ToString = 'i\\n', 'escape input');
-  CheckEqual(Int64(1), Int64(BpErrToExit(-32602)), 'absent class -> 1');
-  CheckEqual(Int64(2), Int64(BpErrToExit(-32603)), 'parse error -> 2');
+  CheckEqual(Int64(1), Int64(BpErrToExit(JSONRPC_INVALID_PARAMS)), 'absent class -> 1');
+  CheckEqual(Int64(2), Int64(BpErrToExit(JSONRPC_INTERNAL_ERROR)), 'parse error -> 2');
   CheckEqual(Int64(2), Int64(BpErrToExit(0)), 'channel fail -> 2');
-  CheckEqual(Int64(2), Int64(BpErrToExit(-32000)), 'busy -> 2');
+  CheckEqual(Int64(2), Int64(BpErrToExit(code888.server.relay.kRelayAppAuthRejectedCode)), 'busy -> 2');
   { P2-23：名键行文（裸 tool 名 key 即名键行；exact 行同形不断言语义，只钉渲染）。 }
   CheckTrue(BpListToText('{"breakpoints":[{"id":"n1","enabled":true,' +
     '"key":"Read"}]}', Txt), 'name-key shape renders');
@@ -2966,15 +2969,15 @@ end;
 { L2-A 退出码单源（D7）：缺席（码值或文案）→ 1，其余硬错 → 2。 }
 procedure TestCliAnalyzeTurnErrToExit;
 begin
-  CheckEqual(Int64(1), Int64(AnalyzeTurnErrToExit(-32602, 'unknown session: x')), '-32602 -> 1');
-  CheckEqual(Int64(1), Int64(AnalyzeTurnErrToExit(-32603, 'sessionId is required')), 'missing id -> 1');
-  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(-32603, 'session not found')), 'not found text w/o -32602 -> 2');
-  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(-32603, 'model not found: foo')), 'model not found -> 2');
-  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(-32002, 'turn shed')), 'shed -> 2');
-  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(-32001, 'unauthorized')), 'auth -> 2');
-  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(-32603, 'turn failed: boom')), 'internal -> 2');
-  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(-32603, 'uds: no response (peer closed or timeout)')), 'timeout -> 2');
-  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(-32603, 'uds: bad frame')), 'bad frame -> 2');
+  CheckEqual(Int64(1), Int64(AnalyzeTurnErrToExit(JSONRPC_INVALID_PARAMS, 'unknown session: x')), '-32602 -> 1');
+  CheckEqual(Int64(1), Int64(AnalyzeTurnErrToExit(JSONRPC_INTERNAL_ERROR, 'sessionId is required')), 'missing id -> 1');
+  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(JSONRPC_INTERNAL_ERROR, 'session not found')), 'not found text w/o -32602 -> 2');
+  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(JSONRPC_INTERNAL_ERROR, 'model not found: foo')), 'model not found -> 2');
+  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(JSONRPC_SERVER_BUSY, 'turn shed')), 'shed -> 2');
+  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(code888.server.agent.JSONRPC_UNAUTHORIZED, 'unauthorized')), 'auth -> 2');
+  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(JSONRPC_INTERNAL_ERROR, 'turn failed: boom')), 'internal -> 2');
+  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(JSONRPC_INTERNAL_ERROR, 'uds: no response (peer closed or timeout)')), 'timeout -> 2');
+  CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(JSONRPC_INTERNAL_ERROR, 'uds: bad frame')), 'bad frame -> 2');
 end;
 
 { L2-A `--local` 承诺域（D1）：仅 analyze 可带；重复 → 1；analyze + `--local`
