@@ -1488,4 +1488,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_loop` `breakpoint panel follow absent`（sock 空/缺席即 False + 空行文）；`test_loop` 79/0/0。
 ---
 
+## 47.7 P2-27 面板 cap 推导（2026-10-11 落地；§47.6 后追加，只增不改旧节）
+
+> 范围：面板 cap = 窄口 OR 行数推导（跟随/本地双分支同口径）。此前 cap 只读窄口（本地桥恒 False，满表不灰）；server `kBreakpointMaxPerSession=64` 新 Id 即 shed、本地桥同值封顶，两源行数恒 ≤64——行数 >= 封顶即精确满表判据，非启发式。
+
+- 落点：`TuiBreakpointCappedOf`（derive 纯面：行数 >= ACap 即 True，ACap ≤0 即 64）+ 双泵同位收敛（行数组一次解析，cap = `LoopBpCapped` OR 推导；窄口既有语义零变，Fake 灰显既有用例同绿）。
+- 三仓对照择优：沿 P2-26 结论（本刀非产品面变更（何时灰显），不另立对照）。
+- 层规：tui 单模块（derive 纯面 + 泵同位；server/runtime/cli 零改动）。
+- 门测：`test_loop` `breakpoint capped derivation`（0/63 即 False + 64/65 即 True + 缺省 64）；`test_loop` 80/0/0。
+---
+
 本文件作为 tui 层稳定契约。
