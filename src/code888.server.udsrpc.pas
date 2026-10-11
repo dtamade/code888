@@ -71,13 +71,6 @@ function UdsBreakpointList(const ASockPath, AToken,
   写形加 id/tool/input，名键语义由服务端 `BreakpointServerKeyOf` 单源保证）。
   P2-33：写穿组经本内点 + 预载直调组，与 TCP 臂一一对称，删 bespoke 三帧。 }
 function UdsFollowParams(const ASession, ABpId, ATool, AInput: string): string;
-{ P2-25：breakpoint set/clear 写穿形（ResultJson 即 `Ack` 原文；
-  缺席 id/忙态/封顶由 daemon 判错，调用方按 `TUdsSnapRoute` 同语义
-  消费：daemon 即成功，硬错即错行，缺席走本地，与 UdsJobsList 同形）。 }
-function UdsBreakpointSet(const ASockPath, AToken, ASessionId, ABpId,
-  ATool, AInput: string): TUdsRpcResult;
-function UdsBreakpointClear(const ASockPath, AToken, ASessionId,
-  ABpId: string): TUdsRpcResult;
 { UDS 会话预载（同连接内存载入；纯 load 语义：磁盘有即载入本连接
   条目，无即 -32602 不创建；供同连接后继写/读形复用，见单元头注记。
   缺席回调用方走本地；只读列表形禁预载（state/get 只读语义已够）。 }
@@ -439,23 +432,6 @@ begin
   Result := B.ToString;
 end;
 
-{ P2-25：breakpoint set/clear 写穿实现（见上注；id 固定 'uds-1'，
-  与短命令同形；enabled 缺省 true 不送，由服务端补）。 }
-function UdsBreakpointSet(const ASockPath, AToken, ASessionId, ABpId,
-  ATool, AInput: string): TUdsRpcResult;
-begin
-  Result := UdsRpcCall(ASockPath, AToken,
-    ClientBreakpointSet('uds-1', ASessionId, ABpId, ATool, AInput,
-      False, True));
-end;
-
-function UdsBreakpointClear(const ASockPath, AToken, ASessionId,
-  ABpId: string): TUdsRpcResult;
-begin
-  Result := UdsRpcCall(ASockPath, AToken,
-    ClientBreakpointClear('uds-1', ASessionId, ABpId));
-end;
-
 function UdsPermissionRules(const ASockPath, AToken: string): TUdsRpcResult;
 begin
   Result := UdsRpcCall(ASockPath, AToken, ClientPermissionRules('uds-1'));
@@ -471,7 +447,7 @@ end;
 
 { P2-28 写穿连接组实现（见上注；P2-33 收敛为预载直调组薄转发：
   同连接 auth → load → 主请求由 `UdsSessionPrimeAndCall` 单源组装，
-  主请求文由 `ClientBreakpointSet` 单源构造（缺席键不送，名键语义
+  主请求文由 `UdsFollowParams` 单源构造（缺席键不送，名键语义
   由服务端 `BreakpointServerKeyOf` 单源保证）；与 TCP `TcpBreakpointSetPrimed`
   一一对称，删 bespoke 三帧。ResultJson 即末帧 Ack 原文）。 }
 function UdsBreakpointSetPrimed(const ASockPath, AToken, ASessionId,
