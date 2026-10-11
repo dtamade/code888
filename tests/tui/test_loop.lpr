@@ -1918,7 +1918,9 @@ begin
     CheckTrue(not Sess.State.Side.BreakpointCapped, 'uncapped by default');
     CheckTrue(Fake.BreakpointList(LNote), 'fake lists');
     CheckEqual('no breakpoints', LNote, 'fake empty note');
-    CheckTrue(Fake.BreakpointSet('bash', '{"cmd":"ls"}', LNote), 'fake sets');
+    { P2-56：Fake 启用腿迁显式入口（与旧别名同值 True；旧别名由桥/Fake
+      实现薄转发保证，不再经门测调用）。 }
+    CheckTrue(Fake.BreakpointSetEnabled('bash', '{"cmd":"ls"}', True, LNote), 'fake sets');
     ServePanelSnap;
     CheckTrue(Pump.PumpSnapshot(Sess, SnapIf, nil, 11.0, nil, nil, '', ''),
       'pump redraws after set');
@@ -3550,7 +3552,9 @@ end;
   同形；语义由 runtime 叶 `BreakpointNameKeyOf` 单源保证，跨层直引禁）；
   exact 路径零变；空 tool 仍用法错。
   P2-47 显式 enabled 入口（真桥直驱）：BreakpointSet 恒 on 薄转发；
-  BreakpointSetEnabled(False) 落表 off + 行文 off + 覆盖翻位。 }
+  BreakpointSetEnabled(False) 落表 off + 行文 off + 覆盖翻位。
+  P2-56 门测迁显式入口（启用腿改 BreakpointSetEnabled(True)，与旧
+  别名同值；旧别名回归由桥实现薄转发保证，不再经门测调用）。 }
 procedure TestBreakpointBridgeNameKey;
 var
   Br: TRuntimeBridge;
@@ -3558,13 +3562,13 @@ var
 begin
   Br := TRuntimeBridge.Create(GHome, '/ws/bpnamekey');
   try
-    CheckTrue(Br.BreakpointSet('Exec', '', BrNote), 'name-key set ok');
+    CheckTrue(Br.BreakpointSetEnabled('Exec', '', True, BrNote), 'name-key set ok');
     CheckEqual('breakpoint set: Exec', BrNote, 'name-key note');
     CheckTrue(Br.BreakpointList(BrNote), 'list ok');
     CheckTrue(Pos('Exec on', BrNote) > 0, 'row present');
-    CheckTrue(Br.BreakpointSet('Exec', '{"a":1}', BrNote), 'exact overwrite ok');
+    CheckTrue(Br.BreakpointSetEnabled('Exec', '{"a":1}', True, BrNote), 'exact overwrite ok');
     CheckTrue(Br.BreakpointList(BrNote), 'list after overwrite ok');
-    CheckFalse(Br.BreakpointSet('', '', BrNote), 'empty tool refused');
+    CheckFalse(Br.BreakpointSetEnabled('', '', True, BrNote), 'empty tool refused');
     CheckEqual('usage: tool is required', BrNote, 'usage note synced');
     CheckTrue(Br.BreakpointSetEnabled('Sed', '', False, BrNote), 'disabled set ok');
     CheckEqual('breakpoint set: Sed', BrNote, 'disabled note');
