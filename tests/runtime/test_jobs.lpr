@@ -1477,7 +1477,7 @@ begin
     Rt.RunTurnText('go fg');
     S := SessionToolText(Sess);
     CheckTrue(Pos(code888.runtime.turn.kTurnBreakpointPausedPrefix + ': run_agent', S) > 0, 'no channel pauses single-source');
-    CheckTrue(Pos('no confirm channel', S) > 0, 'no channel named');
+    CheckTrue(Pos(code888.runtime.turn.kTurnNoConfirmChannelSuffix, S) > 0, 'no channel named single-source');
   finally
     Rt.Free;
     Sess.Free;
