@@ -1380,11 +1380,15 @@ begin
 end;
 
 { P2-57 启停显示词单源纯面（True 即 'on'，False 即 'off'；
-  ListNote 与面板行同词消费，见 runtime CONTRACT §3.3）。 }
+  ListNote 与面板行同词消费，见 runtime CONTRACT §3.3）。
+  P2-65 空表词单源纯面（BreakpointEmptyNoteText 即 ListNote 空表词；
+  跟随行文/桩空表/泵缺席/解析空判五处同词消费）。 }
 procedure TestBreakpointEnabledStateText;
 begin
   CheckEqual('on', BreakpointEnabledStateText(True), 'enabled word on');
+  CheckEqual(BreakpointEmptyNoteText, 'no breakpoints', 'empty word literal');
   CheckEqual('off', BreakpointEnabledStateText(False), 'disabled word off');
+  CheckEqual(BreakpointEmptyNoteText, BreakpointListNote(Default(TBreakpointRegistry)), 'empty note single-source');
 end;
 
 { P3-bp-wire 接线门测：命中→人工门（具名 __breakpoint__:）；拒即暂停

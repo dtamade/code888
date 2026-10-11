@@ -57,6 +57,9 @@ function BreakpointListNote(const R: TBreakpointRegistry): string;
 { 启停显示词（纯；行文 on|off 单源：ListNote 与面板行同词；
   P2-57 收敛手写 if/else 双源）。 }
 function BreakpointEnabledStateText(AEnabled: Boolean): string;
+{ 空表词（纯；'no breakpoints' 单源：ListNote 空表 + 跟随行文空表 +
+  桩空表 + 泵缺席 + 解析空判五处同词；P2-65 收敛手写字面）。 }
+function BreakpointEmptyNoteText: string;
 
 implementation
 
@@ -165,7 +168,7 @@ var
   I: Integer;
 begin
   if System.Length(R.Entries) = 0 then
-    Exit('no breakpoints');
+    Exit(BreakpointEmptyNoteText);
   Result := '';
   for I := 0 to High(R.Entries) do
   begin
@@ -183,6 +186,12 @@ begin
     Result := 'on'
   else
     Result := 'off';
+end;
+
+{ P2-65 空表词实现（见上注；与 ListNote 空表同值）。 }
+function BreakpointEmptyNoteText: string;
+begin
+  Result := 'no breakpoints';
 end;
 
 end.

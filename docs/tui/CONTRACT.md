@@ -1804,6 +1804,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块收敛（loop 单文件 8 处；跟随读/作业面语义分支零改；server/runtime/cli 零改动；core 零改动）。
 - 三仓对照择优：沿 §47.29 结论（本刀只删空条件，不断言新语义，不另立对照）。
 - 门测：回归即门（`test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0）。
+## 47.44 P2-65 空表词叶单源（2026-10-11 落地；§47.43 后追加，只增不改旧节）
+
+> 范围：`'no breakpoints'` 空表词在 runtime 叶外四处手写（跟随行文空表 + 桩空表 + 泵缺席 + 解析空判；叶内 ListNote 空表自含，同词六源，改词须多改；P2-57 显示词单源先例）。收敛：立 runtime 叶纯函数 `BreakpointEmptyNoteText` 单源，四处同词消费（port/derive 经既有 tui→runtime 依赖零新增；services 加体-only 依赖，装配顶聚合允许全向，分层门绿）；行文零变 + 纯面腿（空表词字面 + 空表即 ListNote 双断言）；回归即门。
+
+- 落点：runtime 叶 + tui 三薄层（breakpoint 叶纯函数 + port/derive/services 各一处 + jobs 钉住腿；server/cli 零改动；core 零改动）。
+- 三仓对照择优：沿 §47.29 结论（本刀只立空表词单源，不断言新语义，不另立对照）。
+- 门测：`test_jobs` 31/0/0（含新增空表单源 1：字面 + 空表即 ListNote）+ `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
 ---
 
 本文件作为 tui 层稳定契约。

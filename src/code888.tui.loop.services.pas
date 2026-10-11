@@ -267,6 +267,7 @@ implementation
 
 uses
   nextpas.core.text.conv,
+  code888.runtime.breakpoint,
   code888.tui.app,
   code888.tui.udssnap;
 
@@ -701,7 +702,7 @@ function LoopBpListNote(ASnapPort: ISnapshotPort): string;
 var
   LNote: string;
 begin
-  Result := 'no breakpoints';
+  Result := BreakpointEmptyNoteText;
   if ASnapPort = nil then
     Exit;
   if ASnapPort.BreakpointList(LNote) then

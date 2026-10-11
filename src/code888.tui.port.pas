@@ -457,7 +457,7 @@ begin
       BreakpointEnabledStateText(EnV.AsBool);
   end;
   if ANote = '' then
-    ANote := 'no breakpoints';
+    ANote := BreakpointEmptyNoteText;
   Result := True;
 end;
 

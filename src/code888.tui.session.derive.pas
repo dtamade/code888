@@ -563,7 +563,7 @@ begin
   if ACap <= 0 then
     ACap := 64;
   LRest := Trim(ANote);
-  if (LRest = '') or (LRest = 'no breakpoints') then
+  if (LRest = '') or (LRest = BreakpointEmptyNoteText) then
     Exit;
   LN := 0;
   while LRest <> '' do
