@@ -78,6 +78,11 @@ function TuiUdsStoreBreakpoint(const ASockPath, AToken, ASessionId, ABpId,
   ATool, AInput: string; out AErr: string): TUdsSnapRoute;
 function TuiUdsDropBreakpoint(const ASockPath, AToken, ASessionId,
   ABpId: string; out AErr: string): TUdsSnapRoute;
+{ P2-38 跟随取消写穿（UDS 短连接；与写穿同路由分类；result null 幂等，
+  成功与否由路由终态判定，不解析；缺席即 urLocal 走纯本地取消，
+  硬错即错文禁回退吞没（调用方经 copy-hint 行文呈现，见 loop 注））。 }
+function TuiUdsCancelTurn(const ASockPath, AToken, ASessionId: string;
+  out AErr: string): TUdsSnapRoute;
 { P2-28 注：单帧预载只暖目标连接（短连接发后即关），故产品面不直用
   （写穿/直调组内同连接三帧组装，见 server.udsrpc 注记）；本函数仅
   供门测直测路由分类（缺席即 urLocal，硬错即错文禁回退）。 }
@@ -106,6 +111,11 @@ function TuiTcpStoreBreakpoint(const AAddr: string; APort: UInt16;
   out AErr: string): TUdsSnapRoute;
 function TuiTcpDropBreakpoint(const AAddr: string; APort: UInt16;
   AHasTcp: Boolean; const AToken, ASessionId, ABpId: string;
+  out AErr: string): TUdsSnapRoute;
+{ P2-38 跟随取消 TCP 臂（与 `TuiUdsCancelTurn` 同语义，唯传输为 TCP；
+  AHasTcp=False 即 urLocal 走纯本地；拒连即硬错禁回退）。 }
+function TuiTcpCancelTurn(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId: string;
   out AErr: string): TUdsSnapRoute;
 function TuiTcpSubscribe(const AAddr: string; APort: UInt16; AHasTcp: Boolean;
   const AToken, ASessionId: string; out AErr: string): TUdsSnapRoute;
@@ -315,6 +325,24 @@ begin
       ' (code ' + IntToStr(Res.ErrorCode) + ')';
 end;
 
+{ P2-38 跟随取消写穿实现（见上注；与断点写穿同预载连接组：
+  同连接 load→cancel；null 幂等不解析）。 }
+function TuiUdsCancelTurn(const ASockPath, AToken, ASessionId: string;
+  out AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AErr := '';
+  if Trim(ASockPath) = '' then
+    Exit(urLocal);
+  Res := code888.server.udsrpc.UdsTurnCancelPrimed(ASockPath, AToken,
+    ASessionId);
+  Result := SnapRouteOfRes(ASockPath, Res);
+  if Result = urHardError then
+    AErr := 'uds: daemon: ' + Res.ErrorMessage +
+      ' (code ' + IntToStr(Res.ErrorCode) + ')';
+end;
+
 { P2-28 会话预载实现（见上注；与写穿同路由分类；result 原文不解析）。 }
 function TuiUdsPrimeSession(const ASockPath, AToken, ASessionId: string;
   out AErr: string): TUdsSnapRoute;
@@ -509,6 +537,27 @@ begin
     Exit(urLocal);
   Res := code888.server.tcprpc.TcpBreakpointClearPrimed(AAddr, APort, AToken,
     ASessionId, ABpId);
+  Result := TcpRouteOfRes(AHasTcp, Res);
+  if Result = urHardError then
+    if not Res.Reached then
+      AErr := 'tcp: daemon unreachable (is the daemon running?)'
+    else
+      AErr := 'tcp: daemon: ' + Res.ErrorMessage +
+        ' (code ' + IntToStr(Res.ErrorCode) + ')';
+end;
+
+{ P2-38 跟随取消 TCP 臂实现（见上注；与 UDS 取消同预载连接组）。 }
+function TuiTcpCancelTurn(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId: string;
+  out AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AErr := '';
+  if not AHasTcp then
+    Exit(urLocal);
+  Res := code888.server.tcprpc.TcpTurnCancelPrimed(AAddr, APort, AToken,
+    ASessionId);
   Result := TcpRouteOfRes(AHasTcp, Res);
   if Result = urHardError then
     if not Res.Reached then

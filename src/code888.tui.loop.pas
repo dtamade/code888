@@ -503,6 +503,38 @@ begin
       begin
         if FRun = nil then Exit;
         FSession.NoteLocalCancel;
+        { P2-38 跟随取消写穿（与断点写穿同路由决策：跟随在场即先送
+          daemon turn/cancel（预载连接组幂等 null），随后恒走本地窄口
+          （在飞打断 + 排队挂起语义只归本地 Rt，daemon 侧只管对端实例
+          广播与归因留痕）；硬错抄 copy-hint 行文禁吞没（P2-25 同形，
+          UDS/TCP 双臂正交）；缺席即纯本地。 }
+        if FFollowTcp then
+        begin
+          LSessId2 := '';
+          if FSession <> nil then
+            LSessId2 := FSession.State.Status.SessionId;
+          case TuiTcpCancelTurn(FFollowAddr, FFollowPort, FFollowTcp,
+            FUdsToken, LSessId2, LErr2) of
+            urDaemon: ;
+            urHardError:
+              begin
+                FSession.SetCopyHint(LErr2);
+              end;
+          end;
+        end
+        else if Trim(FUdsSock) <> '' then
+        begin
+          LSessId2 := '';
+          if FSession <> nil then
+            LSessId2 := FSession.State.Status.SessionId;
+          case TuiUdsCancelTurn(FUdsSock, FUdsToken, LSessId2, LErr2) of
+            urDaemon: ;
+            urHardError:
+              begin
+                FSession.SetCopyHint(LErr2);
+              end;
+          end;
+        end;
         FRun.CancelRun;
       end;
     efResumeSession:

@@ -1488,6 +1488,15 @@ begin
     'tcp-tui-1', J, E);
   CheckTrue(Rt = urDaemon, 'tcp tui relist ok: ' + E);
   CheckTrue(Pos('"breakpoints":[]', J) > 0, 'table empty after drop');
+  { P2-38 跟随取消写穿 live（预载组幂等 null；TUI 臂经同组装） }
+  Rt := TuiTcpCancelTurn('127.0.0.1', L.LocalAddr.Port, True, '',
+    'tcp-tui-1', E);
+  CheckTrue(Rt = urDaemon, 'tcp tui cancel reaches daemon: ' + E);
+  Res := TcpTurnCancelPrimed('127.0.0.1', L.LocalAddr.Port, '',
+    'tcp-tui-1');
+  CheckTrue(Res.Reached and Res.Ok,
+    'typed tcp cancel ok: ' + Res.ErrorMessage);
+  CheckTrue(Pos('null', Res.ResultJson) > 0, 'typed tcp cancel null');
   { 缺席即硬错禁回退（TCP 显式远端语义，与 UDS 缺席回退不同） }
   Rt := TuiTcpFetchBreakpoints('127.0.0.1', L.LocalAddr.Port, True, '',
     'tcp-tui-nope', J, E);
@@ -1627,6 +1636,13 @@ begin
     'uds-tui-1', J, E);
   CheckTrue(Rt = urDaemon, 'uds tui relist ok: ' + E);
   CheckTrue(Pos('"breakpoints":[]', J) > 0, 'uds table empty after drop');
+  { P2-38 跟随取消写穿 live（预载组幂等 null；TUI 臂经同组装） }
+  Rt := TuiUdsCancelTurn(GUdsPath, 'sekret-token', 'uds-tui-1', E);
+  CheckTrue(Rt = urDaemon, 'uds tui cancel reaches daemon: ' + E);
+  Res := UdsTurnCancelPrimed(GUdsPath, 'sekret-token', 'uds-tui-1');
+  CheckTrue(Res.Reached and Res.Ok,
+    'typed uds cancel ok: ' + Res.ErrorMessage);
+  CheckTrue(Pos('null', Res.ResultJson) > 0, 'typed uds cancel null');
   { 缺席即硬错禁回退（load miss 真缺席，与 TCP 臂同语义） }
   Rt := TuiUdsFetchBreakpoints(GUdsPath, 'sekret-token',
     'uds-tui-nope', J, E);

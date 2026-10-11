@@ -56,6 +56,12 @@ function TcpBreakpointSetPrimed(const AHost: string; APort: UInt16;
   const AToken, ASessionId, ABpId, ATool, AInput: string): TUdsRpcResult;
 function TcpBreakpointClearPrimed(const AHost: string; APort: UInt16;
   const AToken, ASessionId, ABpId: string): TUdsRpcResult;
+{ P2-38 跟随取消 TCP 臂（与 `UdsTurnCancelPrimed` 一一对称，唯传输为 TCP；
+  内部经 TcpSessionPrimeAndCall 同连接 auth → load → turn/cancel；
+  params 经 UDS `UdsFollowParams` 读形单源；cancel 系幂等广播可预载
+  （与 decide/approve 仲裁语义不同，不禁）。 }
+function TcpTurnCancelPrimed(const AHost: string; APort: UInt16;
+  const AToken, ASessionId: string): TUdsRpcResult;
 { P2-29 TCP 预载直调组（与 UdsSessionPrimeAndCall 同形，唯传输为 TCP：
   同拨号同连接 auth → load → 主请求三帧；load miss 即真缺席直接回错
   不发主请求；坏 params 即 -32602 不遮缺参错；decide/approve 系在飞
@@ -427,6 +433,14 @@ begin
   Result := TcpSessionPrimeAndCall(AHost, APort, AToken,
     'code888/breakpoint/clear',
     UdsFollowParams(ASessionId, ABpId, '', ''));
+end;
+
+{ P2-38 跟随取消 TCP 臂实现（见上注；ResultJson 即末帧 null 原文）。 }
+function TcpTurnCancelPrimed(const AHost: string; APort: UInt16;
+  const AToken, ASessionId: string): TUdsRpcResult;
+begin
+  Result := TcpSessionPrimeAndCall(AHost, APort, AToken,
+    'code888/turn/cancel', UdsFollowParams(ASessionId, '', '', ''));
 end;
 
 { P2-29 TCP 预载直调组实现（见上注；与 UdsSessionPrimeAndCall 同形：

@@ -84,6 +84,12 @@ function UdsBreakpointSetPrimed(const ASockPath, AToken, ASessionId,
   ABpId, ATool, AInput: string): TUdsRpcResult;
 function UdsBreakpointClearPrimed(const ASockPath, AToken, ASessionId,
   ABpId: string): TUdsRpcResult;
+{ P2-38 跟随取消写穿通道（与读臂同 params 读形：只送 sessionId；
+  内部经预载直调组同连接 auth → load → turn/cancel；
+  cancel 幂等 null，load miss 即真缺席；与 TCP `TcpTurnCancelPrimed`
+  一一对称）。 }
+function UdsTurnCancelPrimed(const ASockPath, AToken,
+  ASessionId: string): TUdsRpcResult;
 { P2-28 预载直调组（同连接预载 + 任意主请求：auth → load → 主请求三帧
   同连接；load miss 即真缺席直接回错不发主请求；主请求原文调用方给
   （CLI BpCall 组装，含 id/method/params）；ResultJson 即末帧原文。
@@ -480,6 +486,15 @@ function UdsBreakpointClearPrimed(const ASockPath, AToken, ASessionId,
 begin
   Result := UdsSessionPrimeAndCall(ASockPath, AToken,
     'code888/breakpoint/clear', UdsFollowParams(ASessionId, ABpId, '', ''));
+end;
+
+{ P2-38 跟随取消写穿实现（见上注；params 复用读形单源，名键/断点键零耦合；
+  ResultJson 即末帧 null 原文，不解析）。 }
+function UdsTurnCancelPrimed(const ASockPath, AToken,
+  ASessionId: string): TUdsRpcResult;
+begin
+  Result := UdsSessionPrimeAndCall(ASockPath, AToken,
+    'code888/turn/cancel', UdsFollowParams(ASessionId, '', '', ''));
 end;
 
 { P2-28 预载直调组实现（见上注；主请求帧调用方组装原文直发；

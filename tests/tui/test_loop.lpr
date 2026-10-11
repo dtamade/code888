@@ -3329,6 +3329,13 @@ begin
     'sess-1', Err);
   CheckTrue(R = urLocal, 'absent prime falls back local');
   CheckEqual('', Err, 'prime fallback carries no error');
+  R := TuiUdsCancelTurn('/tmp/code888-d2-absent-abcdef.sock', '',
+    'sess-1', Err);
+  CheckTrue(R = urLocal, 'absent cancel falls back local');
+  CheckEqual('', Err, 'cancel fallback carries no error');
+  R := TuiUdsCancelTurn('', '', 'sess-1', Err);
+  CheckTrue(R = urLocal, 'empty sock cancel falls back local');
+  CheckEqual('', Err, 'empty cancel carries no error');
 end;
 
 { P2-30 TCP 臂路由分类（未配端点即 urLocal 走本地；拒连/关口即 urHardError
@@ -3361,6 +3368,12 @@ begin
   R := TuiTcpPollFollow('127.0.0.1', 1, True, '', 'sess-1', Res, Res, Err);
   CheckTrue(R = urHardError, 'refused pollfollow is hard error');
   CheckTrue(Pos('tcp:', Err) > 0, 'refused poll tcp prefix');
+  R := TuiTcpCancelTurn('', 0, False, '', 'sess-1', Err);
+  CheckTrue(R = urLocal, 'unconfigured cancel falls back local');
+  CheckEqual('', Err, 'unconfigured cancel carries no error');
+  R := TuiTcpCancelTurn('127.0.0.1', 1, True, '', 'sess-1', Err);
+  CheckTrue(R = urHardError, 'refused cancel is hard error');
+  CheckTrue(Pos('tcp:', Err) > 0, 'refused cancel tcp prefix');
 end;
 
 { P2-24 断点在表行文单源（与桥 `BreakpointList` 同 `id on|off` 形；
