@@ -745,10 +745,12 @@ end;
 { P3-bpcli 断点 daemon 硬错映射内点：远端码直通原则——缺席类 -32602 映 1
   （未知会话/无在飞命中/缺参同族，与 state 同源），其余硬错映 2（忙态
   breakpoint-busy 属 transient 但通道恒定，调用方按文案重试，不回退；
-  shed 同理——不回退本地是铁律，见裁决）。 }
+  shed 同理——不回退本地是铁律，见裁决）。
+  P2-81 数字码直写收敛（P2-78/79 门测数字码具名单源先例；cli 叶 `uses`
+  不扩，保持窄依赖，码值注释保留）： }
 function BpErrToExit(AErrCode: Integer): Integer;
 begin
-  if AErrCode = -32602 then
+  if AErrCode = -32602 then { = JSONRPC_INVALID_PARAMS，单源在 server.rpc }
     Exit(1);
   Exit(2);
 end;

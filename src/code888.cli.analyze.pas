@@ -67,9 +67,11 @@ const
 function IsUnknownSessionErr(AErrCode: Integer; const AErrMsg: string): Boolean;
 begin
   { -32602 = JSONRPC_INVALID_PARAMS（字面，cf server.rpc；cli 不直引
-    server.rpc，常量单源在彼； daemon -32602 只发会话缺席/参数缺失两类，
-    码值分支覆盖两者，文案分支只认会话缺席）。 }
-  Result := (AErrCode = -32602) or (Pos('unknown session', AErrMsg) > 0) or
+    server.rpc，常量单源在彼；daemon -32602 只发会话缺席/参数缺失两类，
+    码值分支覆盖两者，文案分支只认会话缺席）。
+    P2-81 数字码直写收敛（P2-78/79 门测数字码具名单源先例；cli 叶 `uses`
+    不扩，保持窄依赖，码值注释保留）： }
+  Result := (AErrCode = -32602) { = JSONRPC_INVALID_PARAMS，单源在 server.rpc } or (Pos('unknown session', AErrMsg) > 0) or
     (Pos('sessionId is required', AErrMsg) > 0);
 end;
 

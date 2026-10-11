@@ -98,6 +98,13 @@ procedure PrintHelp;
 | 4 | doctor 自检发现环境问题（core 缺失 / 密钥缺失 / config 损坏） |
 | 5 | completion 生成失败（shell 不支持） |
 
+### 5.1 daemon 码直写收敛（P2-81，2026-10-11；§5 后追加，只增不改旧节）
+
+> 范围：cli 叶 `BpErrToExit/IsUnknownSessionErr` 内 `-32602` 直写两处（具名常量在 server.rpc 已单源；cli 叶 `uses` 不扩、保持窄依赖是既有冻结口径，见 `IsUnknownSessionErr` 头注；门测数字码具名单源 P2-78/79 先例）。收敛：两处直写加 `= JSONRPC_INVALID_PARAMS，单源在 server.rpc` 行内注（零行为改，回归即门）。
+> 对照：沿 server CONTRACT §9.22 结论（本刀只加注释不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 194/0/0（BpErrToExit/AnalyzeTurnErrToExit 腿零改）+ `test_agent` 137/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
