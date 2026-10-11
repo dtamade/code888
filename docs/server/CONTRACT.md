@@ -532,6 +532,15 @@ function ParseIdentityParams(const P: TJsonValue;
 
 - **门测**：`test_agent` 137/0/0（含改写 superseded/expired 六断言）+ `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
 
+## 9.28 门测 data 整串等值（P2-73，2026-10-11；§9.27 后追加，只增不改旧节）
+
+> 范围：门测 wire data 片段字面（`retryable/approved` 子串断言，含 P2-71/72 码值拼串旁的残 fragment；叶 `Busy/Shed/Superseded/ExpiredData` 构造器已是整串单源，agent 生产侧全走叶构造器）。收敛：整串可判三处改 `CheckEqual(叶Data, Error.Data)`（busy/shed/late-expired），叶自含三处改整串拼形等值（superseded 双胜负 + expired），竞赛分支改三 data 整串或等，approval 后到改整串等值 + 删三冗余子串（整串等值已蕴含）；测试文件双 uses 边既有不动，零新依赖边；wire 零变 + 钉住腿（改 data 即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只改门测断言等值形，不断言新语义，不另立对照）。
+
+- **门测**：`test_agent` 137/0/0（含改写 data 整串九断言）+ `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
+
+- **门测**：`test_agent` 137/0/0（含改写 superseded/expired 六断言）+ `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
+
 ---
 
 本文件作为 server 层稳定契约。
