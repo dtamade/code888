@@ -2630,7 +2630,7 @@ end;
 { S2 双端审批仲裁：params {sessionId!, key!, approved!}（key=
   MakeApprovalKey(tool,input)，调用方 opaque 非空串）。
   首决 `{ok:true,first:true,approved}`；后到 `-32602` + data
-  `{"code":"approval-superseded","retryable":false,"approved":<首决>}`；
+  （码 `kApprovalSupersededCode`，形 `{"code":<码>,"retryable":false,"approved":<首决>}`）；
   表满 `-32002` + `retryable:true`（fail-closed）。
   跟随端可决（双端之第二端）；未知会话走 absent 三分码。 }
 function TAgentServer.HandleApprovalDecide(const AMsg: TJsonRpcMessage;

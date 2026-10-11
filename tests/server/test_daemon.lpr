@@ -29,6 +29,7 @@ uses
   code888.server.rpc,
   code888.server.transport,
   code888.server.agent,
+  code888.server.approval,
   code888.server.daemon,
   code888.server.conn,
   code888.server.diag,
@@ -1272,7 +1273,7 @@ begin
   D := DecodeJsonRpcMessage(R);
   CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'lan second end explicit error');
   CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'lan second code -32602');
-  CheckTrue(Pos('"code":"approval-superseded"', D.Msg.Error.Data) > 0, 'lan second superseded');
+  CheckTrue(Pos('"code":"' + code888.server.approval.kApprovalSupersededCode + '"', D.Msg.Error.Data) > 0, 'lan second superseded single-source');
   ClientClose(CA);
   ClientClose(CB);
   PoolClientOpenAt(CA, L, '127.0.0.1');
@@ -2577,12 +2578,9 @@ begin
   CheckTrue(D.Ok, 'l3d second end decodes');
   CheckTrue(D.Msg.Kind = rkError, 'l3d second end explicit error');
   CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'l3d second code -32602');
-  CheckTrue(Pos('"code":"approval-superseded"', D.Msg.Error.Data) > 0,
-    'l3d second data code superseded');
-  CheckTrue(Pos('"retryable":false', D.Msg.Error.Data) > 0,
-    'l3d superseded not retried as shed');
-  CheckTrue(Pos('"approved":true', D.Msg.Error.Data) > 0,
-    'l3d first decision echoed');
+  CheckEqual('{"code":"' + code888.server.approval.kApprovalSupersededCode +
+    '","retryable":false,"approved":true}', D.Msg.Error.Data,
+    'l3d second data superseded data single-source');
   ClientClose(CA);
   ClientClose(CB);
   { 收尾：直连 auth + shutdown 停 daemon；发完即关，ack 由循环退出见证 }

@@ -546,7 +546,12 @@ function ParseIdentityParams(const P: TJsonValue;
 
 - **门测**：`test_agent` 137/0/0（含改写 absent 单源一断言）+ `test_http` 全绿（含改写 absent/readonly 四断言）+ `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
 
-- **门测**：`test_agent` 137/0/0（含改写 superseded/expired 六断言）+ `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
+## 9.30 approval 码门测单源（P2-75，2026-10-11；§9.29 后追加，只增不改旧节）
+
+> 范围：门测 `'"code":"approval-superseded"'` 字面 6 处手写（daemon 两处 + http 三处 + agent 一处；叶 `kApprovalSupersededCode` 在 approval 单元已单源，agent 生产侧拼串消费；P2-71/72 码值单源先例）。收敛：6 断言改单源拼串（daemon 加 approval uses 边——agent/http 既有用零新增；src 注释一处字面改常量名口径）；整串可判的 l3d 腿改整串等值 + 删两冗余子串（整串等值已蕴含）；wire 零变 + 钉住腿（改码即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只改门测断言字面拼形，不断言新语义，不另立对照）。
+
+- **门测**：`test_daemon` 81/0/0（含改写 superseded 双断言）+ `test_http` 全绿（含改写 superseded 三断言）+ `test_agent` 137/0/0（含改写 superseded 整串一断言）+ `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
 
 ---
 

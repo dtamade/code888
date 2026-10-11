@@ -3543,8 +3543,8 @@ begin
       LPS2 + '","key":"gx-peer:exec-r' + LTag + '","approved":false}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkError), 'peer S2 second explicit error');
     CheckEqual(JSONRPC_INVALID_PARAMS, LD.Msg.Error.Code, 'peer S2 second code -32602');
-    CheckTrue(Pos('"code":"approval-superseded"', LD.Msg.Error.Data) > 0,
-      'peer S2 second superseded');
+    CheckTrue(Pos('"code":"' + code888.server.approval.kApprovalSupersededCode + '"', LD.Msg.Error.Data) > 0,
+      'peer S2 second superseded single-source');
     { S3：真断开重连幂等快照零重放。 }
     LD := PeerRpc(CA, 40,
       '{"jsonrpc":"2.0","id":40,"method":"code888/session/create","params":{"id":"' +
@@ -3919,8 +3919,8 @@ begin
       LS2 + '","key":"' + LKey + '","approved":false}}');
     CheckTrue(LD.Ok and (LD.Msg.Kind = rkError), 'cross-host S2 second explicit error');
     CheckEqual(JSONRPC_INVALID_PARAMS, LD.Msg.Error.Code, 'cross-host S2 second code -32602');
-    CheckTrue(Pos('"code":"approval-superseded"', LD.Msg.Error.Data) > 0,
-      'cross-host S2 second superseded');
+    CheckTrue(Pos('"code":"' + code888.server.approval.kApprovalSupersededCode + '"', LD.Msg.Error.Data) > 0,
+      'cross-host S2 second superseded single-source');
     { S3：断开重连幂等快照零重放（回环之外第二身份上重放昨日真机证据链）。 }
     LD := RpcRoundTrip(40,
       '{"jsonrpc":"2.0","id":40,"method":"code888/session/create","params":{"id":"' +
