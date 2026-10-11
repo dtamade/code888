@@ -1457,6 +1457,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 三仓对照择优：沿 G13 结论（grok 50MB 锚 + codex 空失败不抛不重试；本刀非产品面变更（早拒 vs 晚降级，同 fail-closed 族），不另立对照）。
 - 层规：tui 单模块（img 纯面 + bridge 调用方零改；server/runtime/cli 零改动）。
 - 门测：`test_img` `paste-side full gate`（真 PNG 放行 + 错后缀/截断即拒 + 缺席/目录/坏后缀沿旧拒；`test_img` 22/0/0；fixture `fake.jpg` = 真 PNG 字节配 jpg 后缀，复用 valid.png 字节零新二进制语义）。
+
+## 47.4 P2-24 断点跟随读（2026-10-11 落地；§47.3 后追加，只增不改旧节）
+
+> 范围：`/breakpoint list` 在 UDS 跟随链路在场时读 daemon 在表（缺席/失败即回退本地窄口；硬错即错行回显禁回退）。D-UDS-L1 §40.1 路由三分逐字沿用，不另立路由；P2-13 jobs 跟随读同形。
+
+- 落点：`ClientBreakpointList`（server.client 查询形，与 `ClientJobsList` 同形）+ `UdsBreakpointList`（server.udsrpc 通道形，与 `UdsJobsList` 同形）+ `TuiUdsFetchBreakpoints`（udssnap 取数形，与上三取数同形；`tui → server.*` 仍仅 udssnap 一处例外）+ `TuiBreakpointListNoteOf`（tui.port 行文单源：BreakpointList 原文 → `id on|off` 逗点拼接，key 不上行文，坏形 False；与桥 `BreakpointListNote` 同文，面板 parser 同形消费）+ loop `efBreakpointList` 分支（UDS 在场即跟随读：daemon 即行文回显/坏形即错行，硬错即错行，缺席即回退本地窄口；与 efJobsList 同路由决策）。
+- 三仓对照择优：沿 P2-13 结论（opencode 列表 daemon 读 + grok 跟随快照只读 + codex 无复用拒聚合；本刀非产品面变更（读哪张表），不另立对照）。
+- 层规：取数只经 udssnap（loop 不直引 server）；server/runtime/cli 零改动（查询形/通道形加性只增）。
+- 门测：`test_loop` `breakpoint list note single source`（好形/空表/坏形）+ `d2 uds absent fallback` 续断言（缺席 breakpoints 即 urLocal 无错）；`test_loop` 77/0/0。
 ---
 
 本文件作为 tui 层稳定契约。
