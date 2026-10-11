@@ -1626,4 +1626,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：e2e A–G 全绿（含新增 G/G2 四腿）+ `test_phase1` 194/0/0 + `test_loop` 84/0/0 + `test_daemon` 81/0/0 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_tui_session` 226/0/0。
 ---
 
+## 47.22 P2-42 跟随轮询订阅声明删除（2026-10-11 落地；§47.21 后追加，只增不改旧节）
+
+> 范围：每轮跟随轮询发 `code888/event/subscribe` 订阅声明纯属冗余写——daemon 侧跟随集（`FSubKinds`/`FSubSessionIds`）为 per-connection 内存态（每连接 `TAgentServer` 自持，`ServeAgentConnection` 关连接即随 server 释放），短连接发后即关，故每 5s 重申零持久效果（多一次往返）。本刀轮询收敛为列表 + 快照两路；显式 `TuiUdsSubscribe`/`TuiTcpSubscribe` + `TuiUdsSubscribeReq` 保留供长连接事件流后刀（门测直驱不断言删除）。
+
+- 落点：tui 单模块（udssnap 双臂轮询删第三腿 + 单元头/接口注口径同步 + test_daemon 注记两路同步）：`TuiUdsPollFollow`/`TuiTcpPollFollow` 删订阅腿（两路最差路由获胜，硬错 > daemon > 本地语义不变；空 id 早退、缺席回退、硬错禁回退全沿旧判据）。
+- 三仓对照择优：沿 §40.1 长连接设计冻结（本刀非产品面变更，只删零效果往返，不另立对照）。
+- 门测：`test_loop` 84/0/0 + `test_daemon` 81/0/0（live 双用例零回归：两路仍达且 ok + 缺席/硬错面不变）+ `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0。
+---
+
 本文件作为 tui 层稳定契约。
