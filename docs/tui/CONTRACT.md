@@ -1832,6 +1832,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块（panel 占位一处 + session 双断言；server/runtime/cli/loop 零改动；core 零改动）。
 - 三仓对照择优：沿 §47.29 结论（本刀只改占位字面，不断言新语义，不另立对照）。
 - 门测：`test_tui_session` 226/0/0（含改写占位/解析 3 断言）+ `test_loop` 85/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
+## 47.48 P2-69 桥 Clear 单扫描（2026-10-11 落地；§47.47 后追加，只增不改旧节）
+
+> 范围：桥 `BreakpointClear` 预扫循环与叶 `BreakpointClear` 内扫描双重遍历（在席判据同值；空参前置已拒，叶空拒不触发——语义零差）。收敛：删预扫循环 + `LI` 计数器，在席判据即叶返回；此前真桥 Clear 零门测直驱（仅 Fake 清表腿），补在席/缺席/空参三态真桥腿（回执走 P2-67 单源常量，改词即红）；回归即门。
+
+- 落点：tui 单模块（runtimeport 单扫描 + loop 真桥 clear 三态腿；server/runtime/cli 零改动；core 零改动）。
+- 三仓对照择优：沿 §47.29 结论（本刀只删重复遍历，不断言新语义，不另立对照）。
+- 门测：`test_loop` 85/0/0（含新增真桥 clear 三态 1：`cleared:`/缺席/空参同单源回执）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
 ---
 
 本文件作为 tui 层稳定契约。

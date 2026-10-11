@@ -1780,7 +1780,6 @@ function TRuntimeBridge.BreakpointClear(const AId: string;
   out ANote: string): Boolean;
 var
   LHad: Boolean;
-  LI: Integer;
 begin
   { 幂等：空参/缺席仍 True（server BreakpointScopeClearPure 同形）。 }
   if AId = '' then
@@ -1798,14 +1797,9 @@ begin
     ANote := code888.tui.port.TuiBpNoteTableBusy;
     Exit(False);
   end;
-  LHad := False;
-  for LI := 0 to High(FBp.Entries) do
-    if FBp.Entries[LI].Id = AId then
-    begin
-      LHad := True;
-      Break;
-    end;
-  code888.runtime.breakpoint.BreakpointClear(FBp, AId);
+  { P2-69 单扫描：在席判据即叶 Clear 返回（空参前置已拒，见上；
+    预扫循环与叶内扫描同值，删预扫——行为零变，见真桥 clear 腿）。 }
+  LHad := code888.runtime.breakpoint.BreakpointClear(FBp, AId);
   if FRuntime <> nil then
     FRuntime.SetBreakpoints(
       code888.runtime.breakpoint.BreakpointSnapshot(FBp));

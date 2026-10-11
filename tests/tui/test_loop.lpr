@@ -3583,6 +3583,15 @@ begin
     CheckTrue(Br.BreakpointList(BrNote), 'list after reenable ok');
     CheckTrue(Pos('Sed on', BrNote) > 0, 'reenabled row on');
     CheckFalse(Br.BreakpointSetEnabled('', '', False, BrNote), 'empty tool refused enabled');
+    { P2-69 真桥 clear 腿（在席/缺席/空参三态 + 单源回执；桥 Clear 此前零门测直驱，
+      仅 Fake 清表腿覆盖——在席判据改叶返回即本腿钉）。 }
+    CheckTrue(Br.BreakpointClear('Sed', BrNote), 'bridge clears present');
+    CheckEqual(code888.tui.port.TuiBpNoteClearedPrefix + 'Sed', BrNote, 'cleared note');
+    CheckTrue(Br.BreakpointList(BrNote), 'list after clear ok');
+    CheckTrue(Br.BreakpointClear('Sed', BrNote), 'bridge reclear idempotent');
+    CheckEqual(code888.tui.port.TuiBpNoteAbsent, BrNote, 'absent note');
+    CheckTrue(Br.BreakpointClear('', BrNote), 'bridge clear empty idempotent');
+    CheckEqual(code888.tui.port.TuiBpNoteAbsent, BrNote, 'empty absent note');
   finally
     Br.Free;
   end;
