@@ -1478,4 +1478,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_loop` `breakpoint write-through absent`（sock 空/缺席即 urLocal 无错 + set/clear 查询形：方法/同键/input 缺席不送/enabled 缺省不送）；`test_loop` 78/0/0。
 ---
 
+## 47.6 P2-26 面板泵跟随（2026-10-11 落地；§47.5 后追加，只增不改旧节）
+
+> 范围：跟随在场时面板断点行先读 daemon（好形即覆盖本地行；余下走本地窄口）。跟随在场而面板只读本地，则 daemon 侧经 CLI/他端设的点面板不可见——状态面滞后；泵跟随后面板与 slash 回显同真相。cap 仍本地窄口（daemon IdeCaps 面另刀）。
+
+- 落点：`LoopBpFollowNote`（loop.services 取数缝：sock 空/非 daemon/坏形即 False 走本地，硬错/坏形不断本地行——面板是状态面，命令面错行语义只属 slash 回显分支）+ `PumpSnapshot/PumpHead` 跟随双参（缺省空即纯本地，旧调用点零改；id 取新鲜快照 `Snap.Id`，与 pre-snapshot 旧 id 错位禁）+ loop 双泵点传 `FUdsSock/FUdsToken`。
+- 三仓对照择优：沿 P2-25 结论（本刀非产品面变更（读哪张表），不另立对照）。
+- 层规：取数只经 udssnap（services 实现段已引，接口零新增 server 引用；D2 守卫绿）；server/runtime/cli 零改动。
+- 门测：`test_loop` `breakpoint panel follow absent`（sock 空/缺席即 False + 空行文）；`test_loop` 79/0/0。
+---
+
 本文件作为 tui 层稳定契约。
