@@ -410,6 +410,11 @@ function ParseIdentityParams(const P: TJsonValue;
 - **面**：`UdsJobsList/UdsBreakpointList` 改经 `UdsSessionPrimeAndCall` 同连接 auth → load → 主请求（与 TCP 臂 `TcpJobsList/TcpBreakpointList` 对齐；P2-13/P2-24 旧直调路在短连接内存隔离下跨进程恒 `unknown session`，写穿组 P2-28 早已预载，读臂本刀收敛）+ `UdsFollowParams` 内点（只送 sessionId，与 `TcpFollowParams` 同形）。
 - **门测**：`TestUdsTuiFollowLiveViaProductDial`（test_daemon 真 UDS daemon + `RunAgentDaemonUds`：A 连接 create 后关连接，TUI UDS 臂新拨号同连接 load 预载 + 主请求；名键 set → list 见裸 `read` 键 → 类型化 list/jobs 直驱同形 → clear 空表 → 缺席硬错禁回退；旧直调路下本用例即红）→ `test_daemon` 80→**81/0/0**。环境注记：`/tmp` 满时 create 落盘失败而内存绿，load 扫不到即 miss（本刀实证：清 `/tmp` 孤儿 2.9G 后转绿；属环境非产品）。
 
+## 9.11 UDS 写穿组收敛（P2-33，2026-10-11；§9.10 后追加，只增不改旧节）
+
+- **面**：`UdsBreakpointSetPrimed/ClearPrimed` bespoke 三帧删并入 `UdsSessionPrimeAndCall` 薄转发（params 由 `UdsFollowParams` 四参单源构造，与 TCP `TcpFollowParams` 一一对称；主请求文缺席键不送，名键语义不变；`UdsJobsList` 内联 builder 并入同单源）。行为零变，行数净减。
+- **门测**：`test_rpc` 21→**22/0/0**（含新增 `P2-33 uds follow params` 纯面 1：读形/写形/名键无 input/clear 无 tool）+ P2-32 live 双用例零回归（UDS 27ms + TCP 102ms 同绿，收敛真伪由既有裸键行双断言保证）。
+
 ## 10. 相关文档
 
 | 文档 | 说明 |
