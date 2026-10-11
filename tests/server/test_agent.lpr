@@ -1171,7 +1171,7 @@ begin
       D := RunWith(B,
         '{"jsonrpc":"2.0","id":6,"method":"code888/approval/decide","params":{"sessionId":"nope","key":"k","approved":true}}');
       CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unknown session errors');
-      CheckTrue(Pos('"code":"absent"', D.Msg.Error.Data) > 0, 'absent not superseded');
+      CheckTrue(Pos('"code":"' + code888.server.agent.kResumeAbsentCode + '"', D.Msg.Error.Data) > 0, 'absent not superseded single-source');
       D := RunWith(A,
         '{"jsonrpc":"2.0","id":7,"method":"code888/approval/decide","params":{"sessionId":"appr-1","approved":true}}');
       CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'missing key rejected');

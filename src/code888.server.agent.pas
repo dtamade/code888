@@ -529,6 +529,14 @@ const
   kBreakpointWaitSliceMs = 10;
   kBreakpointHitEventKind = 'breakpoint-hit';
 
+{ P2-74 resume 缺席三分码单源（P2-70/71/72 breakpoint 码值单源先例：
+  `absent/forbidden/readonly` 手写字面改词须多改；此处叶常量唯一文本环，
+  `ResumeAbsentDataCode` 同词消费，门测同词钉住）。 }
+const
+  kResumeAbsentCode = 'absent';
+  kResumeForbiddenCode = 'forbidden';
+  kResumeReadonlyCode = 'readonly';
+
 { M12 S10: 注入单文件截断（32 KB 上限 + 截断标记） }
 function TruncateInjectText(const AText: string): string;
 
@@ -3371,11 +3379,11 @@ end;
 function ResumeAbsentDataCode(AFound: Boolean; AForbidden, AReadonly: Boolean): string; inline;
 begin
   if not AFound then
-    Exit('absent');
+    Exit(kResumeAbsentCode);
   if AForbidden then
-    Exit('forbidden');
+    Exit(kResumeForbiddenCode);
   if AReadonly then
-    Exit('readonly');
+    Exit(kResumeReadonlyCode);
   Result := '';
 end;
 

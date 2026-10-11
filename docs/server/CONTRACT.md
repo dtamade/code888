@@ -539,6 +539,13 @@ function ParseIdentityParams(const P: TJsonValue;
 
 - **门测**：`test_agent` 137/0/0（含改写 data 整串九断言）+ `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
 
+## 9.29 resume 三分码单源（P2-74，2026-10-11；§9.28 后追加，只增不改旧节）
+
+> 范围：resume 缺席三分码 `absent/forbidden/readonly` 在 agent 叶函数 `ResumeAbsentDataCode` 三处手写（`forbidden` 为死分支——生产四调用全传 False，但语义分支保留；门测 `'"code":"absent/readonly"'` 5 处手写：http 四处 + agent 一处；P2-70/71/72 breakpoint 码值单源先例）。收敛：立 agent 叶 3 常量（`kResumeAbsentCode/ForbiddenCode/ReadonlyCode`）唯一文本环，叶函数三处同词消费，门测 5 断言改单源拼串（双测试文件既有 uses 边不动，零新依赖边）；wire 零变 + 钉住腿（改码即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只立文本常量改字面拼形，不断言新语义，不另立对照）。
+
+- **门测**：`test_agent` 137/0/0（含改写 absent 单源一断言）+ `test_http` 全绿（含改写 absent/readonly 四断言）+ `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
+
 - **门测**：`test_agent` 137/0/0（含改写 superseded/expired 六断言）+ `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
 
 ---

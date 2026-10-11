@@ -178,7 +178,7 @@ begin
       LDec := DecodeJsonRpcMessage(EncodeJsonRpcMessage(LResp));
       CheckTrue(LDec.Ok, 'follower turn error envelope decodes');
       CheckEqual(-32602, LDec.Msg.Error.Code, 'follower turn normal-path code');
-      CheckTrue(Pos('"code":"absent"', LDec.Msg.Error.Data) > 0, 'follower turn absent not readonly');
+      CheckTrue(Pos('"code":"' + code888.server.agent.kResumeAbsentCode + '"', LDec.Msg.Error.Data) > 0, 'follower turn absent not readonly single-source');
       LServer.Handle(DecodeJsonRpcMessage(
         EncodeJsonRpcMessage(MakeJsonRpcRequest('3',
           'code888/turn/cancel', '{"sessionId":"nope"}'))).Msg,
@@ -186,7 +186,7 @@ begin
       CheckTrue(LHas and (LResp.Kind = rkError), 'follower cancel unknown errors');
       LDec := DecodeJsonRpcMessage(EncodeJsonRpcMessage(LResp));
       CheckEqual(-32602, LDec.Msg.Error.Code, 'follower cancel normal-path code');
-      CheckTrue(Pos('"code":"absent"', LDec.Msg.Error.Data) > 0, 'follower cancel absent not readonly');
+      CheckTrue(Pos('"code":"' + code888.server.agent.kResumeAbsentCode + '"', LDec.Msg.Error.Data) > 0, 'follower cancel absent not readonly single-source');
       LServer.Handle(DecodeJsonRpcMessage(
         EncodeJsonRpcMessage(MakeJsonRpcRequest('4',
           'code888/session/create', '{"id":"follow-q1","root":"/tmp"}'))).Msg,
@@ -209,7 +209,7 @@ begin
       CheckTrue(LHas and (LResp.Kind = rkError), 'follower bind still refused');
       LDec := DecodeJsonRpcMessage(EncodeJsonRpcMessage(LResp));
       CheckEqual(-32602, LDec.Msg.Error.Code, 'follower bind code');
-      CheckTrue(Pos('"code":"readonly"', LDec.Msg.Error.Data) > 0, 'follower bind readonly kept');
+      CheckTrue(Pos('"code":"' + code888.server.agent.kResumeReadonlyCode + '"', LDec.Msg.Error.Data) > 0, 'follower bind readonly kept single-source');
     finally
       LServer.Free;
     end;
@@ -263,7 +263,7 @@ begin
         LResp, LHas, LStop);
       CheckTrue(LHas and (LResp.Kind = rkError), 'absent session refused');
       CheckEqual(-32602, LResp.Error.Code, 'absent code');
-      CheckTrue(Pos('"code":"absent"', LResp.Error.Data) > 0, 'absent data code');
+      CheckTrue(Pos('"code":"' + code888.server.agent.kResumeAbsentCode + '"', LResp.Error.Data) > 0, 'absent data code single-source');
     finally
       LServer.Free;
     end;
