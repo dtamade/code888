@@ -1715,6 +1715,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块（port 注释+双删 + test_loop 三处迁移；server/runtime/cli/loop/src 零行为改）。
 - 三仓对照择优：沿 §47.29 结论（本刀非产品面变更，只删零调用旧形，不另立对照）。
 - 门测：`test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
+
+## 47.33 P2-54 Fake 记键单源（2026-10-11 落地；§47.32 后追加，只增不改旧节）
+
+> 范围：Fake `BreakpointSetEnabled` 手拼 `tool#10input#10on|off` 与 `BuildEx` 逐字重复（P2-14 桥单源先例）。本刀改经 `TuiBreakpointSetPayloadBuildEx` 单源记键（`tuitest.fakeport` 已 uses port，零新增依赖）；行为零变，回归即门。
+
+- 落点：门测夹具单文件（`tuitest.fakeport` 注释+单行；src/loop/server/runtime/cli 零改）。
+- 三仓对照择优：沿 §47.29 结论（本刀非产品面变更，只收测试夹具重复，不另立对照）。
+- 门测：`test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
 ---
 
 本文件作为 tui 层稳定契约。
