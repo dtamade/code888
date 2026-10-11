@@ -1615,12 +1615,19 @@ begin
   Rt := TuiUdsStoreBreakpoint(GUdsPath, 'sekret-token',
     'uds-tui-1', 'g1', 'read', '', E);
   CheckTrue(Rt = urDaemon, 'uds tui store reaches daemon: ' + E);
+  { P2-43：exact 形 set（有 input）经同单源 params 落活 daemon
+    （与 TCP 臂 `TcpBreakpointSetPrimed` 同 params 单源；
+    单源前后非空键逐字节同形，本腿钉住 exact 路真路径）。 }
+  Rt := TuiUdsStoreBreakpoint(GUdsPath, 'sekret-token',
+    'uds-tui-1', 'g2', 'read', '{"path":"/tmp/x"}', E);
+  CheckTrue(Rt = urDaemon, 'uds tui exact store reaches daemon: ' + E);
   { 跟随读：list 见裸名键行（预载组，无预载即 'unknown session' 硬错） }
   Rt := TuiUdsFetchBreakpoints(GUdsPath, 'sekret-token',
     'uds-tui-1', J, E);
   CheckTrue(Rt = urDaemon, 'uds tui list reaches daemon: ' + E);
   CheckTrue(Pos('"id":"g1"', J) > 0, 'stored row visible via uds tui arm');
   CheckTrue(Pos('"key":"read"', J) > 0, 'name-key bare tool key via uds tui arm');
+  CheckTrue(Pos('"id":"g2"', J) > 0, 'exact row visible via uds tui arm');
   { 类型化通道直驱同形（server 层原文语义；TUI 臂经同组装，行文同源） }
   Res := UdsBreakpointList(GUdsPath, 'sekret-token', 'uds-tui-1');
   CheckTrue(Res.Reached and Res.Ok,
@@ -1633,10 +1640,13 @@ begin
   Rt := TuiUdsFetchJobs(GUdsPath, 'sekret-token', 'uds-tui-1', J, E);
   CheckTrue(Rt = urDaemon, 'uds tui jobs reaches daemon: ' + E);
   CheckTrue(Pos('"jobs":', J) > 0, 'uds tui jobs shape');
-  { 清除 + 空表（类型化 clear 直驱 + TUI 臂复读） }
+  { 清除 + 空表（类型化 clear 直驱 + TUI 臂复读；g2 一并清） }
   Res := UdsBreakpointClearPrimed(GUdsPath, 'sekret-token', 'uds-tui-1', 'g1');
   CheckTrue(Res.Reached and Res.Ok,
     'typed uds breakpoint clear ok: ' + Res.ErrorMessage);
+  Res := UdsBreakpointClearPrimed(GUdsPath, 'sekret-token', 'uds-tui-1', 'g2');
+  CheckTrue(Res.Reached and Res.Ok,
+    'typed uds exact breakpoint clear ok: ' + Res.ErrorMessage);
   Rt := TuiUdsFetchBreakpoints(GUdsPath, 'sekret-token',
     'uds-tui-1', J, E);
   CheckTrue(Rt = urDaemon, 'uds tui relist ok: ' + E);

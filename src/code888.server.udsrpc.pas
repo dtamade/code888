@@ -451,32 +451,19 @@ begin
     ClientSessionLoad('uds-1', ASessionId));
 end;
 
-{ P2-28 写穿连接组实现（见上注；P2-33 收敛为预载直调组薄转发：
-  同连接 auth → load → 主请求由 `UdsSessionPrimeAndCall` 单源组装，
-  主请求文由 `UdsFollowParams` 单源构造（缺席键不送，名键语义
-  由服务端 `BreakpointServerKeyOf` 单源保证）；与 TCP `TcpBreakpointSetPrimed`
-  一一对称，删 bespoke 三帧。ResultJson 即末帧 Ack 原文）。 }
+{ P2-28 写穿连接组实现（见上注；P2-43 与 clear 同形收敛为预载直调组
+  薄转发：主请求文由 `UdsFollowParams` 写形单源构造（缺席键不送；
+  服务端缺席键与空串键同等 `-32602 'id and tool are required'`，
+  见 server.agent HandleBreakpointSet，故收敛保行为；名键语义由服务端
+  `BreakpointServerKeyOf` 单源保证）；与 TCP `TcpBreakpointSetPrimed`
+  一一对称（该臂 P2-33 起已走单源，本刀 UDS 臂对齐）。
+  ResultJson 即末帧 Ack 原文）。 }
 function UdsBreakpointSetPrimed(const ASockPath, AToken, ASessionId,
   ABpId, ATool, AInput: string): TUdsRpcResult;
-var
-  B: IJsonBuilder;
 begin
-  B := JsonBuilder(64);
-  B.BeginObject;
-  B.Key('sessionId');
-  B.Str(ASessionId);
-  B.Key('id');
-  B.Str(ABpId);
-  B.Key('tool');
-  B.Str(ATool);
-  if AInput <> '' then
-  begin
-    B.Key('input');
-    B.Str(AInput);
-  end;
-  B.EndObject;
   Result := UdsSessionPrimeAndCall(ASockPath, AToken,
-    'code888/breakpoint/set', B.ToString);
+    'code888/breakpoint/set', UdsFollowParams(ASessionId, ABpId, ATool,
+    AInput));
 end;
 
 { P2-28 写穿连接组实现（见上注；P2-33 同 set 收敛：预载直调组薄转发，
