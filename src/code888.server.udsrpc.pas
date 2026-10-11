@@ -68,15 +68,21 @@ function UdsBreakpointList(const ASockPath, AToken,
   ASessionId: string): TUdsRpcResult;
 { P2-32 UDS 跟随读 params 内点（JsonBuilder 逐项编码；缺席键不送，
   与 TCP `TcpFollowParams` 单源同形；P2-33 扩为四参：读形只送 sessionId，
-  写形加 id/tool/input，名键语义由服务端 `BreakpointServerKeyOf` 单源保证）。
+  写形加 id/tool/input，名键语义由服务端 `BreakpointServerKeyOf` 单源保证；
+  P2-45 扩为六参：写形加 AWithEnabled/AEnabled（与 CLI `BpParamsJson`/
+  `ClientBreakpointSet` 同对形；缺省不送，daemon 侧缺席即缺省 true，
+  见 server.agent HandleBreakpointSet，故缺省零行为变；TUI 跟随臂仍走缺省，
+  与本地窄口恒启用同形，见 runtimeport BreakpointSet）。
   P2-33：写穿组经本内点 + 预载直调组，与 TCP 臂一一对称，删 bespoke 三帧。 }
-function UdsFollowParams(const ASession, ABpId, ATool, AInput: string): string;
+function UdsFollowParams(const ASession, ABpId, ATool, AInput: string;
+  AWithEnabled: Boolean = False; AEnabled: Boolean = True): string;
 { P2-28 写穿连接组（同连接预载 + 写：短连接语义下预载只暖本连接，
   故写穿组须同拨号同连接三帧：auth → load → set；任一失败即停，
   后继不发（保帧对齐，与 UdsAnalyzeTurn 同形）；token 首帧鉴权，
   后继空 token。clear 组同形。ResultJson 即末帧 Ack 原文。 }
 function UdsBreakpointSetPrimed(const ASockPath, AToken, ASessionId,
-  ABpId, ATool, AInput: string): TUdsRpcResult;
+  ABpId, ATool, AInput: string; AWithEnabled: Boolean = False;
+  AEnabled: Boolean = True): TUdsRpcResult;
 function UdsBreakpointClearPrimed(const ASockPath, AToken, ASessionId,
   ABpId: string): TUdsRpcResult;
 { P2-38 跟随取消写穿通道（与读臂同 params 读形：只送 sessionId；
@@ -405,8 +411,11 @@ begin
 end;
 
 { P2-32 UDS 跟随读 params 内点实现（见上注；与 TCP `TcpFollowParams`
-  单源同形；P2-33 四参：缺席键不送）。 }
-function UdsFollowParams(const ASession, ABpId, ATool, AInput: string): string;
+  单源同形；P2-33 四参：缺席键不送；P2-45 六参：AWithEnabled 为 False 即
+  不送 enabled 键（daemon 侧缺席即缺省 true），True 即送 AEnabled 值，
+  与 CLI `BpParamsJson`/`ClientBreakpointSet` 同对形）。 }
+function UdsFollowParams(const ASession, ABpId, ATool, AInput: string;
+  AWithEnabled: Boolean = False; AEnabled: Boolean = True): string;
 var
   B: IJsonBuilder;
 begin
@@ -429,6 +438,11 @@ begin
     B.Key('input');
     B.Str(AInput);
   end;
+  if AWithEnabled then
+  begin
+    B.Key('enabled');
+    B.Bool(AEnabled);
+  end;
   B.EndObject;
   Result := B.ToString;
 end;
@@ -444,13 +458,16 @@ end;
   见 server.agent HandleBreakpointSet，故收敛保行为；名键语义由服务端
   `BreakpointServerKeyOf` 单源保证）；与 TCP `TcpBreakpointSetPrimed`
   一一对称（该臂 P2-33 起已走单源，本刀 UDS 臂对齐）。
+  P2-45：enabled 透传（缺省不送，daemon 侧缺席即缺省 true 零行为变；
+  TUI 跟随臂仍走缺省，与本地窄口恒启用同形）。
   ResultJson 即末帧 Ack 原文）。 }
 function UdsBreakpointSetPrimed(const ASockPath, AToken, ASessionId,
-  ABpId, ATool, AInput: string): TUdsRpcResult;
+  ABpId, ATool, AInput: string; AWithEnabled: Boolean = False;
+  AEnabled: Boolean = True): TUdsRpcResult;
 begin
   Result := UdsSessionPrimeAndCall(ASockPath, AToken,
     'code888/breakpoint/set', UdsFollowParams(ASessionId, ABpId, ATool,
-    AInput));
+    AInput, AWithEnabled, AEnabled));
 end;
 
 { P2-28 写穿连接组实现（见上注；P2-33 同 set 收敛：预载直调组薄转发，

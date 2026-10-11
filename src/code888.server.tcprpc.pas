@@ -53,7 +53,8 @@ function TcpJobsList(const AHost: string; APort: UInt16;
 function TcpBreakpointList(const AHost: string; APort: UInt16;
   const AToken, ASessionId: string): TUdsRpcResult;
 function TcpBreakpointSetPrimed(const AHost: string; APort: UInt16;
-  const AToken, ASessionId, ABpId, ATool, AInput: string): TUdsRpcResult;
+  const AToken, ASessionId, ABpId, ATool, AInput: string;
+  AWithEnabled: Boolean = False; AEnabled: Boolean = True): TUdsRpcResult;
 function TcpBreakpointClearPrimed(const AHost: string; APort: UInt16;
   const AToken, ASessionId, ABpId: string): TUdsRpcResult;
 { P2-38 跟随取消 TCP 臂（与 `UdsTurnCancelPrimed` 一一对称，唯传输为 TCP；
@@ -73,8 +74,9 @@ function TcpSessionPrimeAndCall(const AHost: string; APort: UInt16;
   P2-28 前硬编码 'tcp-1' 致 bp-1 主请求永等不到终态）。 }
 function TcpExpectedIdOf(const AReqJson: string): string;
 { P2-30 跟随 params 内点（P2-34 起薄转发 UDS `UdsFollowParams` 单源；
-  缺席键不送；纯面可单测等值）。 }
-function TcpFollowParams(const ASession, ABpId, ATool, AInput: string): string;
+  缺席键不送；纯面可单测等值；P2-45 六参同形跟进）。 }
+function TcpFollowParams(const ASession, ABpId, ATool, AInput: string;
+  AWithEnabled: Boolean = False; AEnabled: Boolean = True): string;
 
 implementation
 
@@ -399,10 +401,12 @@ end;
 
 { P2-30 TCP 跟随通道 params 内点（P2-34 薄转发单源：经 UDS
   `UdsFollowParams` 同源构造，缺席键不送，名键语义不变；
-  与 CLI BpParamsJson 同形）。 }
-function TcpFollowParams(const ASession, ABpId, ATool, AInput: string): string;
+  与 CLI BpParamsJson 同形；P2-45 六参同形跟进，缺省不送零行为变）。 }
+function TcpFollowParams(const ASession, ABpId, ATool, AInput: string;
+  AWithEnabled: Boolean = False; AEnabled: Boolean = True): string;
 begin
-  Result := UdsFollowParams(ASession, ABpId, ATool, AInput);
+  Result := UdsFollowParams(ASession, ABpId, ATool, AInput, AWithEnabled,
+    AEnabled);
 end;
 
 function TcpJobsList(const AHost: string; APort: UInt16;
@@ -420,11 +424,13 @@ begin
 end;
 
 function TcpBreakpointSetPrimed(const AHost: string; APort: UInt16;
-  const AToken, ASessionId, ABpId, ATool, AInput: string): TUdsRpcResult;
+  const AToken, ASessionId, ABpId, ATool, AInput: string;
+  AWithEnabled: Boolean = False; AEnabled: Boolean = True): TUdsRpcResult;
 begin
   Result := TcpSessionPrimeAndCall(AHost, APort, AToken,
     'code888/breakpoint/set',
-    UdsFollowParams(ASessionId, ABpId, ATool, AInput));
+    UdsFollowParams(ASessionId, ABpId, ATool, AInput, AWithEnabled,
+    AEnabled));
 end;
 
 function TcpBreakpointClearPrimed(const AHost: string; APort: UInt16;

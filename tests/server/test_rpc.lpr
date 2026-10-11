@@ -353,7 +353,8 @@ begin
 end;
 
 { P2-33 UDS 跟随 params 内点（四参；缺席键不送；读形只 sessionId，
-  写形加 id/tool/input；与 TCP `TcpFollowParams` 同形同语义）。 }
+  写形加 id/tool/input；与 TCP `TcpFollowParams` 同形同语义；
+  P2-45 六参：缺省不送 enabled 键）。 }
 procedure TestP33UdsFollowParams;
 var
   S: string;
@@ -361,11 +362,13 @@ begin
   S := UdsFollowParams('s9', '', '', '');
   CheckTrue(Pos('"sessionId":"s9"', S) > 0, 'read carries session');
   CheckFalse(Pos('"id"', S) > 0, 'read no id key');
+  CheckFalse(Pos('enabled', S) > 0, 'read no enabled key');
   S := UdsFollowParams('s9', 'b1', 'Read', '{"a":1}');
   CheckTrue(Pos('"sessionId":"s9"', S) > 0, 'write carries session');
   CheckTrue(Pos('"id":"b1"', S) > 0, 'write carries id');
   CheckTrue(Pos('"tool":"Read"', S) > 0, 'write carries tool');
   CheckTrue(Pos('"input":"{', S) > 0, 'write carries input');
+  CheckFalse(Pos('enabled', S) > 0, 'write default no enabled key');
   S := UdsFollowParams('s9', 'b1', 'Read', '');
   CheckFalse(Pos('input', S) > 0, 'name-key no input key');
   S := UdsFollowParams('s9', 'b1', '', '');
@@ -373,7 +376,8 @@ begin
 end;
 
 { P2-34 跟随 params 跨传输单源（TCP 薄转发 UDS 同源：四形逐字等值；
-  行为零变由 P2-32 live 双用例保证，本用例钉住等值防分叉）。 }
+  行为零变由 P2-32 live 双用例保证，本用例钉住等值防分叉；
+  P2-45 六参同形跟进：enabled 缺省不送 + 显式双值等值）。 }
 procedure TestP34FollowParamsParity;
 var
   A, B: string;
@@ -390,6 +394,16 @@ begin
   A := UdsFollowParams('s9', 'b1', '', '');
   B := TcpFollowParams('s9', 'b1', '', '');
   CheckEqual(A, B, 'clear parity');
+  A := UdsFollowParams('s9', 'b1', 'Read', '{"a":1}');
+  CheckFalse(Pos('enabled', A) > 0, 'write default no enabled key');
+  A := UdsFollowParams('s9', 'b1', 'Read', '{"a":1}', True, True);
+  B := TcpFollowParams('s9', 'b1', 'Read', '{"a":1}', True, True);
+  CheckEqual(A, B, 'enabled true parity');
+  CheckTrue(Pos('"enabled":true', A) > 0, 'enabled true carried');
+  A := UdsFollowParams('s9', 'b1', 'Read', '{"a":1}', True, False);
+  B := TcpFollowParams('s9', 'b1', 'Read', '{"a":1}', True, False);
+  CheckEqual(A, B, 'enabled false parity');
+  CheckTrue(Pos('"enabled":false', A) > 0, 'enabled false carried');
 end;
 
 var
