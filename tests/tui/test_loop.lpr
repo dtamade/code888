@@ -1767,6 +1767,10 @@ begin
     E.Payload := TuiBreakpointSetPayloadBuild('bash', '{"cmd":"ls"}');
     CheckTrue(Lp.FireEffectForTest(E), 'set dispatches');
     CheckEqual(1, System.Length(Fake.BpSetCalls), 'set calls once');
+    { P2-48：loop 写穿显式化（picker 载荷仍只产启用点：本地收敛走
+      BreakpointSetEnabled(True)，Fake 记 on 位）。 }
+    CheckEqual('bash' + #10 + '{"cmd":"ls"}' + #10 + 'on',
+      Fake.BpSetCalls[0], 'set carries explicit on');
     CheckTrue(Sess.CopyHint <> '', 'set receipts hint');
     E.Kind := efBreakpointClear;
     E.Payload := 'bash';

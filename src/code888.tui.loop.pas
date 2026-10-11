@@ -616,17 +616,21 @@ begin
             键面，见桥注）。
             P2-30 TCP 臂（FFollowTcp 即 TuiTcpStoreBreakpoint 同语义；
             UDS/TCP 正交（launch 已互斥）：TCP 在场即 TCP 臂，余下 UDS
-            旧路，缺席双双走本地）。 }
+            旧路，缺席双双走本地）。
+            P2-48 显式化（picker 载荷仍只产启用点，零语义变：跟随双臂
+            改显式 True 透传 + 本地收敛改 BreakpointSetEnabled(True)；
+            wire 形与旧缺省逐字节同形，见 test_rpc 缺省无键腿）。 }
           if FFollowTcp then
           begin
             LSessId2 := '';
             if FSession <> nil then
               LSessId2 := FSession.State.Status.SessionId;
             case TuiTcpStoreBreakpoint(FFollowAddr, FFollowPort, FFollowTcp,
-              FUdsToken, LSessId2, LTool2, LTool2, LReason2, LErr2) of
+              FUdsToken, LSessId2, LTool2, LTool2, LReason2, LErr2,
+              True, True) of
               urDaemon:
                 begin
-                  if not FRun.BreakpointSet(LTool2, LReason2, LNote2) then
+                  if not FRun.BreakpointSetEnabled(LTool2, LReason2, True, LNote2) then
                     FSession.SetCopyHint(LNote2)
                   else
                     FSession.SetCopyHint(LNote2);
@@ -645,10 +649,10 @@ begin
             if FSession <> nil then
               LSessId2 := FSession.State.Status.SessionId;
             case TuiUdsStoreBreakpoint(FUdsSock, FUdsToken, LSessId2,
-              LTool2, LTool2, LReason2, LErr2) of
+              LTool2, LTool2, LReason2, LErr2, True, True) of
               urDaemon:
                 begin
-                  if not FRun.BreakpointSet(LTool2, LReason2, LNote2) then
+                  if not FRun.BreakpointSetEnabled(LTool2, LReason2, True, LNote2) then
                     FSession.SetCopyHint(LNote2)
                   else
                     FSession.SetCopyHint(LNote2);
@@ -661,7 +665,7 @@ begin
                 end;
             end;
           end;
-          if not FRun.BreakpointSet(LTool2, LReason2, LNote2) then
+          if not FRun.BreakpointSetEnabled(LTool2, LReason2, True, LNote2) then
             FSession.SetCopyHint(LNote2)
           else
             FSession.SetCopyHint(LNote2);
