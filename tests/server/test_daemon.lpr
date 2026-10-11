@@ -1420,6 +1420,12 @@ end;
   同连接 load 预载 + 主请求；名键 set/list（含 key）/jobs/类型化通道直驱/
   drop 空表/缺席硬错全过；与 e2e 场景 F（CLI 臂）同形，补 TUI 臂 live 缺口；
   TUI 臂写穿/跟随读经本面落活 daemon，面板泵缝由 test_loop 纯面覆盖）。 }
+
+{ P2-31 TUI 跟随 TCP 臂 live（P2-30 四类型化通道 + udssnap TCP 件落活：
+  真 listener + 真 ServeAcceptLoop；A 连接 create 后关连接，TUI 臂新拨号
+  同连接 load 预载 + 主请求；名键 set/list（含 key）/jobs/类型化通道直驱/
+  drop 空表/缺席硬错全过；与 e2e 场景 F（CLI 臂）同形，补 TUI 臂 live 缺口；
+  TUI 臂写穿/跟随读经本面落活 daemon，面板泵缝由 test_loop 纯面覆盖）。 }
 procedure TestTcpTuiFollowLiveViaProductDial;
 var
   Cfg: PAcceptCfg;
@@ -1542,6 +1548,112 @@ procedure UdsDaemonTask;
 begin
   RunAgentDaemonUds(GHome, GUdsPath, 'sekret-token');
   GUdsDone.SetEvent;
+end;
+
+{ P2-32 UDS 跟随读预载对齐 live（与 P2-31 TCP 臂同形，唯传输为 UDS：
+  A 连接 create 后关连接→TUI 臂 `TuiUdsStoreBreakpoint` 写穿（同连接
+  load 预载组）→ `TuiUdsFetchBreakpoints` 见名键行 → 类型化
+  `UdsBreakpointList/UdsJobsList` 直驱同形 → clear + drop 空表 →
+  缺席硬错禁回退。旧直调路下 list 跨连接恒 'unknown session'，
+  本用例即红——假实现（桩/回显/缺预载）过不了名键行双断言）。 }
+procedure TestUdsTuiFollowLiveViaProductDial;
+var
+  C: TClient;
+  I: Integer;
+  Rt: TUdsSnapRoute;
+  J, E: string;
+  Res: TUdsRpcResult;
+begin
+  GUdsPath := '/tmp/code888-udstui-' + IntToStr(GetTickCount64) + '.sock';
+  GHome := '/tmp/code888-udstui-home-' + IntToStr(GetTickCount64);
+  if Exists(GHome) then
+    RemoveAll(GHome);
+  MkdirAll(GHome);
+  GUdsDone := Event;
+  Pool.Submit(@UdsDaemonTask);
+  C.Conn := nil;
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  CheckTrue(C.Conn <> nil, 'uds tui session seed connect ready');
+  if C.Conn = nil then
+  begin
+    CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'uds tui daemon loop exited after shutdown');
+    Exit;
+  end;
+  C.Buf := '';
+  C.Pos := 1;
+  CheckTrue(ClientSend(C,
+    '{"jsonrpc":"2.0","id":9,"method":"code888/auth","params":{"token":"sekret-token"}}') <> '',
+    'uds tui seed auth ok');
+  CheckTrue(ClientSend(C,
+    '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"uds-tui-1","root":"/tmp"}}') <> '',
+    'uds tui session created');
+  ClientClose(C);
+  { 写穿：名键 set（无 input）经 TUI UDS 臂落活 daemon }
+  Rt := TuiUdsStoreBreakpoint(GUdsPath, 'sekret-token',
+    'uds-tui-1', 'g1', 'read', '', E);
+  CheckTrue(Rt = urDaemon, 'uds tui store reaches daemon: ' + E);
+  { 跟随读：list 见裸名键行（预载组，无预载即 'unknown session' 硬错） }
+  Rt := TuiUdsFetchBreakpoints(GUdsPath, 'sekret-token',
+    'uds-tui-1', J, E);
+  CheckTrue(Rt = urDaemon, 'uds tui list reaches daemon: ' + E);
+  CheckTrue(Pos('"id":"g1"', J) > 0, 'stored row visible via uds tui arm');
+  CheckTrue(Pos('"key":"read"', J) > 0, 'name-key bare tool key via uds tui arm');
+  { 类型化通道直驱同形（server 层原文语义；TUI 臂经同组装，行文同源） }
+  Res := UdsBreakpointList(GUdsPath, 'sekret-token', 'uds-tui-1');
+  CheckTrue(Res.Reached and Res.Ok,
+    'typed uds breakpoint list ok: ' + Res.ErrorMessage);
+  CheckTrue(Pos('"id":"g1"', Res.ResultJson) > 0, 'typed uds list carries row');
+  Res := UdsJobsList(GUdsPath, 'sekret-token', 'uds-tui-1');
+  CheckTrue(Res.Reached and Res.Ok,
+    'typed uds jobs list ok: ' + Res.ErrorMessage);
+  CheckTrue(Pos('"jobs":', Res.ResultJson) > 0, 'typed uds jobs shape');
+  Rt := TuiUdsFetchJobs(GUdsPath, 'sekret-token', 'uds-tui-1', J, E);
+  CheckTrue(Rt = urDaemon, 'uds tui jobs reaches daemon: ' + E);
+  CheckTrue(Pos('"jobs":', J) > 0, 'uds tui jobs shape');
+  { 清除 + 空表（类型化 clear 直驱 + TUI 臂复读） }
+  Res := UdsBreakpointClearPrimed(GUdsPath, 'sekret-token', 'uds-tui-1', 'g1');
+  CheckTrue(Res.Reached and Res.Ok,
+    'typed uds breakpoint clear ok: ' + Res.ErrorMessage);
+  Rt := TuiUdsFetchBreakpoints(GUdsPath, 'sekret-token',
+    'uds-tui-1', J, E);
+  CheckTrue(Rt = urDaemon, 'uds tui relist ok: ' + E);
+  CheckTrue(Pos('"breakpoints":[]', J) > 0, 'uds table empty after drop');
+  { 缺席即硬错禁回退（load miss 真缺席，与 TCP 臂同语义） }
+  Rt := TuiUdsFetchBreakpoints(GUdsPath, 'sekret-token',
+    'uds-tui-nope', J, E);
+  CheckTrue(Rt = urHardError, 'uds unknown session is hard error');
+  CheckTrue(Pos('uds:', E) > 0, 'uds hard error prefix');
+  { 收尾：直连 auth + shutdown 停 daemon；发完即关，ack 由循环退出见证 }
+  C.Conn := nil;
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  if C.Conn <> nil then
+  begin
+    C.Buf := '';
+    C.Pos := 1;
+    ClientSend(C,
+      '{"jsonrpc":"2.0","id":98,"method":"code888/auth","params":{"token":"sekret-token"}}');
+    ClientSend(C, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(C);
+  end;
+  CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'uds tui loop drained');
 end;
 
 { L2-3 通道件 E2E 用 UDS 服务器直连 E2E 的连接归属：直驱任务 Accept 到连接后
@@ -5135,6 +5247,7 @@ begin
   T.Test('tcp channel refused is explicit (M14-L5-2 T-X2)', @TestTcpChannelRefusedIsExplicit);
   T.Test('tcp channel snapshot via product dial (M14-L5-2 T-X2)', @TestTcpChannelSnapshotViaProductDial);
   T.Test('tcp tui follow live via product dial (P2-31)', @TestTcpTuiFollowLiveViaProductDial);
+  T.Test('uds tui follow live via product dial (P2-32)', @TestUdsTuiFollowLiveViaProductDial);
   T.Test('tcp channel wrong token is explicit (M14-L5-2 T-X2)', @TestTcpChannelWrongTokenIsExplicit);
   T.Test('uds control + shutdown', @TestDaemonUdsControl);
   T.Test('L2 uds channel state list + status (codeServer888 L2)', @TestL2UdsChannelStateList);

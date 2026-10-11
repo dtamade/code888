@@ -58,12 +58,17 @@ function UdsPermissionRules(const ASockPath, AToken: string): TUdsRpcResult;
   判 -32602 'unknown session'，调用方按文案映射退出码）。 }
 function UdsStateSnapshot(const ASockPath, AToken, ASessionId: string): TUdsRpcResult;
 { P2-13：jobs/list 在表快照形（ResultJson 即 `JobsList` 原文；缺席 id 由
-  daemon 判 -32602，调用方禁回退本地，与 UdsStateSnapshot 同形）。 }
+  daemon 判 -32602，调用方禁回退本地，与 UdsStateSnapshot 同形；
+  P2-32：经预载直调组（同连接 auth → load → 主请求），与 TCP 臂对齐）。 }
 function UdsJobsList(const ASockPath, AToken, ASessionId: string): TUdsRpcResult;
 { P2-24：breakpoint/list 在表快照形（ResultJson 即 `BreakpointList` 原文；
-  缺席 id 由 daemon 判 -32602，调用方禁回退本地，与 UdsJobsList 同形）。 }
+  缺席 id 由 daemon 判 -32602，调用方禁回退本地，与 UdsJobsList 同形；
+  P2-32：经预载直调组，与 TCP 臂对齐）。 }
 function UdsBreakpointList(const ASockPath, AToken,
   ASessionId: string): TUdsRpcResult;
+{ P2-32 UDS 跟随读 params 内点（JsonBuilder 逐项编码；只送 sessionId，
+  与 TCP `TcpFollowParams` 单源同形，缺席键不送）。 }
+function UdsFollowParams(const ASession: string): string;
 { P2-25：breakpoint set/clear 写穿形（ResultJson 即 `Ack` 原文；
   缺席 id/忙态/封顶由 daemon 判错，调用方按 `TUdsSnapRoute` 同语义
   消费：daemon 即成功，硬错即错行，缺席走本地，与 UdsJobsList 同形）。 }
@@ -119,6 +124,7 @@ uses
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
+  nextpas.core.json.builder,
   code888.server.rpc,
   code888.server.client;
 
@@ -386,18 +392,41 @@ begin
   Result := UdsRpcCall(ASockPath, AToken, ClientStateGet('uds-1', ASessionId));
 end;
 
-{ P2-13：jobs/list 通道实现（见上注；id 固定 'uds-1'，与短命令同形）。 }
+{ P2-13：jobs/list 通道实现（见上注；P2-32 经预载直调组，与 TCP 臂对齐；
+  id 调用方给 'uds-1'，见 UdsSessionPrimeAndCall 注）。 }
 function UdsJobsList(const ASockPath, AToken, ASessionId: string): TUdsRpcResult;
+var
+  LB: IJsonBuilder;
 begin
-  Result := UdsRpcCall(ASockPath, AToken, ClientJobsList('uds-1', ASessionId));
+  LB := JsonBuilder(64);
+  LB.BeginObject;
+  LB.Key('sessionId');
+  LB.Str(ASessionId);
+  LB.EndObject;
+  Result := UdsSessionPrimeAndCall(ASockPath, AToken, 'code888/jobs/list',
+    LB.ToString);
 end;
 
-{ P2-24：breakpoint/list 通道实现（见上注；与 UdsJobsList 同形）。 }
+{ P2-24：breakpoint/list 通道实现（见上注；P2-32 经预载直调组，与 TCP 臂对齐）。 }
 function UdsBreakpointList(const ASockPath, AToken,
   ASessionId: string): TUdsRpcResult;
 begin
-  Result := UdsRpcCall(ASockPath, AToken,
-    ClientBreakpointList('uds-1', ASessionId));
+  Result := UdsSessionPrimeAndCall(ASockPath, AToken,
+    'code888/breakpoint/list', UdsFollowParams(ASessionId));
+end;
+
+{ P2-32 UDS 跟随读 params 内点实现（见上注；与 TCP `TcpFollowParams`
+  单源同形）。 }
+function UdsFollowParams(const ASession: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('sessionId');
+  B.Str(ASession);
+  B.EndObject;
+  Result := B.ToString;
 end;
 
 { P2-25：breakpoint set/clear 写穿实现（见上注；id 固定 'uds-1'，
