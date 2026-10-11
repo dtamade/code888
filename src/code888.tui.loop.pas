@@ -637,10 +637,8 @@ begin
               True, LOn2) of
               urDaemon:
                 begin
-                  if not FRun.BreakpointSetEnabled(LTool2, LReason2, LOn2, LNote2) then
-                    FSession.SetCopyHint(LNote2)
-                  else
-                    FSession.SetCopyHint(LNote2);
+                  FRun.BreakpointSetEnabled(LTool2, LReason2, LOn2, LNote2);
+                  FSession.SetCopyHint(LNote2);
                   Exit(True);
                 end;
               urHardError:
@@ -659,10 +657,8 @@ begin
               LTool2, LTool2, LReason2, LErr2, True, LOn2) of
               urDaemon:
                 begin
-                  if not FRun.BreakpointSetEnabled(LTool2, LReason2, LOn2, LNote2) then
-                    FSession.SetCopyHint(LNote2)
-                  else
-                    FSession.SetCopyHint(LNote2);
+                  FRun.BreakpointSetEnabled(LTool2, LReason2, LOn2, LNote2);
+                  FSession.SetCopyHint(LNote2);
                   Exit(True);
                 end;
               urHardError:
@@ -672,10 +668,8 @@ begin
                 end;
             end;
           end;
-          if not FRun.BreakpointSetEnabled(LTool2, LReason2, LOn2, LNote2) then
-            FSession.SetCopyHint(LNote2)
-          else
-            FSession.SetCopyHint(LNote2);
+          FRun.BreakpointSetEnabled(LTool2, LReason2, LOn2, LNote2);
+          FSession.SetCopyHint(LNote2);
         end;
       end;
     efBreakpointClear:
@@ -693,10 +687,8 @@ begin
             FUdsToken, LSessId2, E.Payload, LErr2) of
             urDaemon:
               begin
-                if not FRun.BreakpointClear(E.Payload, LNote2) then
-                  FSession.SetCopyHint(LNote2)
-                else
-                  FSession.SetCopyHint(LNote2);
+                FRun.BreakpointClear(E.Payload, LNote2);
+                FSession.SetCopyHint(LNote2);
                 Exit(True);
               end;
             urHardError:
@@ -715,10 +707,8 @@ begin
             E.Payload, LErr2) of
             urDaemon:
               begin
-                if not FRun.BreakpointClear(E.Payload, LNote2) then
-                  FSession.SetCopyHint(LNote2)
-                else
-                  FSession.SetCopyHint(LNote2);
+                FRun.BreakpointClear(E.Payload, LNote2);
+                FSession.SetCopyHint(LNote2);
                 Exit(True);
               end;
             urHardError:
@@ -728,10 +718,8 @@ begin
               end;
           end;
         end;
-        if not FRun.BreakpointClear(E.Payload, LNote2) then
-          FSession.SetCopyHint(LNote2)
-        else
-          FSession.SetCopyHint(LNote2);
+        FRun.BreakpointClear(E.Payload, LNote2);
+        FSession.SetCopyHint(LNote2);
       end;
     efBreakpointList:
       begin
@@ -785,10 +773,8 @@ begin
           end;
         end;
         if FSnap = nil then Exit;
-        if FSnap.BreakpointList(LNote2) then
-          FSession.SetCopyHint(LNote2)
-        else
-          FSession.SetCopyHint(LNote2);
+        FSnap.BreakpointList(LNote2);
+        FSession.SetCopyHint(LNote2);
       end;
     { P2-10 jobs slash 只读面（末位追加；失败回执经 SetCopyHint 同通道；
       成功亦回 ANote，失败不抛）。 }
@@ -843,10 +829,8 @@ begin
           end;
         end;
         if FSnap = nil then Exit;
-        if FSnap.JobsList(LNote2) then
-          FSession.SetCopyHint(LNote2)
-        else
-          FSession.SetCopyHint(LNote2);
+        FSnap.JobsList(LNote2);
+        FSession.SetCopyHint(LNote2);
       end;
     efQuit:
       begin

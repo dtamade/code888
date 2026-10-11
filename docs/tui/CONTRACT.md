@@ -1797,6 +1797,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：门测单文件收敛（test_loop 三注；src 零改动；server/runtime/cli 零改动；core 零改动）。
 - 三仓对照择优：沿 §47.29 结论（本刀只改门测注释，不断言新语义，不另立对照）。
 - 门测：回归即门（`test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0）。
+## 47.43 P2-64 loop 同分支收敛（2026-10-11 落地；§47.42 后追加，只增不改旧节）
+
+> 范围：loop 断点三效果 8 处 `if not FRun.Breakpoint*(...) then SetCopyHint(LNote2) else SetCopyHint(LNote2)` 同分支冗余（set 跟随双臂/本地收敛 3 + clear 跟随双臂/本地收敛 3 + list 本地收敛 1 + jobs 本地收敛 1；成功失败同回执，条件判空——桥窄口全程不抛，ANote 即回执行文）。本刀 8 处收敛为直调 + 单回显；跟随读坏形分支（真假不同文）不动；§47.5 三效果注“失败回执经 efStatusNote 同通道”口径不变；零行为改，回归即门。
+
+- 落点：tui 单模块收敛（loop 单文件 8 处；跟随读/作业面语义分支零改；server/runtime/cli 零改动；core 零改动）。
+- 三仓对照择优：沿 §47.29 结论（本刀只删空条件，不断言新语义，不另立对照）。
+- 门测：回归即门（`test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0）。
 ---
 
 本文件作为 tui 层稳定契约。
