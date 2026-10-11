@@ -79,7 +79,8 @@ function TuiUdsFetchBreakpoints(const ASockPath, AToken, ASessionId: string;
   缺席（sock 空/拨号失败）即 urLocal 走本地写，硬错即错行禁回退）。
   P2-46 六参：写形加 AWithEnabled/AEnabled（与 server `UdsBreakpointSetPrimed`/
   `UdsFollowParams` 同对形；缺省不送，daemon 侧缺席即缺省 true；
-  TUI loop 仍走缺省，与本地窄口恒启用同形）。 }
+  TUI loop 仍走缺省，与本地窄口显式 on 同形，见 runtimeport
+  BreakpointSetEnabled(...,True)（P2-61 旧恒启用别名已删））。 }
 function TuiUdsStoreBreakpoint(const ASockPath, AToken, ASessionId, ABpId,
   ATool, AInput: string; out AErr: string;
   AWithEnabled: Boolean = False; AEnabled: Boolean = True): TUdsSnapRoute;

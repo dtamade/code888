@@ -504,6 +504,13 @@ function ParseIdentityParams(const P: TJsonValue;
 - **面**：`TestTcp/UdsTuiFollowLiveViaProductDial` 禁用腿改走 picker 载荷形（`TuiBreakpointSetPayloadBuildEx('read','',False)` → `TuiBreakpointSetPayloadParseEx` 解析位 → 跟随臂 `AWithEnabled/AEnabled`；硬编码 `True,False` 改走解析出的 `LTool/LInput/LOn`，wire 逐字节同形——见 P2-43 单源 + P2-45 缺省无键腿）。对照：沿 §9.22 结论（本刀非产品面变更，只改门测不断言新语义，不另立对照）。
 - **门测**：`test_daemon` 81/0/0（含改写禁用双腿：载荷解析 + off 位 + 回读 `enabled:false` + 清表）+ `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0。
 
+## 9.24 悬空别名引用收敛（P2-62，2026-10-11；§9.23 后追加，只增不改旧节）
+
+> 范围：P2-61 删 tui 恒启用旧别名后，server/udssnap 侧三处旧引用悬空（`UdsFollowParams` 头注 + `UdsBreakpointSetPrimed` 实现注（src 双处）+ `TuiUdsStoreBreakpoint` 头注（tui 侧跟随参对形注））。本刀三注改“本地窄口显式 on 同形，见 runtimeport `BreakpointSetEnabled(...,True)`（P2-61 旧别名已删）”；历史 §9.22 当时语义冻结不动；TUI CONTRACT 另由后刀记一节；零行为改，回归即门。
+> 对照：沿 §9.22 结论（本刀非产品面变更，只改注释不断言新语义，不另立对照）。
+
+- **门测**：回归即门（`test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0 + `test_jobs` 31/0/0 + `test_version` 19/0/0）。
+
 ---
 
 本文件作为 server 层稳定契约。

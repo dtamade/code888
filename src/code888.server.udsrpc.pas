@@ -72,7 +72,8 @@ function UdsBreakpointList(const ASockPath, AToken,
   P2-45 扩为六参：写形加 AWithEnabled/AEnabled（与 CLI `BpParamsJson`/
   `ClientBreakpointSet` 同对形；缺省不送，daemon 侧缺席即缺省 true，
   见 server.agent HandleBreakpointSet，故缺省零行为变；TUI 跟随臂仍走缺省，
-  与本地窄口恒启用同形，见 runtimeport BreakpointSet）。
+  与本地窄口显式 on 同形，见 runtimeport BreakpointSetEnabled(...,True)
+  （P2-61 旧恒启用别名已删）。）
   P2-33：写穿组经本内点 + 预载直调组，与 TCP 臂一一对称，删 bespoke 三帧。 }
 function UdsFollowParams(const ASession, ABpId, ATool, AInput: string;
   AWithEnabled: Boolean = False; AEnabled: Boolean = True): string;
@@ -459,7 +460,8 @@ end;
   `BreakpointServerKeyOf` 单源保证）；与 TCP `TcpBreakpointSetPrimed`
   一一对称（该臂 P2-33 起已走单源，本刀 UDS 臂对齐）。
   P2-45：enabled 透传（缺省不送，daemon 侧缺席即缺省 true 零行为变；
-  TUI 跟随臂仍走缺省，与本地窄口恒启用同形）。
+  TUI 跟随臂仍走缺省，与本地窄口显式 on 同形，见 runtimeport
+  BreakpointSetEnabled(...,True)（P2-61 旧恒启用别名已删））。
   ResultJson 即末帧 Ack 原文）。 }
 function UdsBreakpointSetPrimed(const ASockPath, AToken, ASessionId,
   ABpId, ATool, AInput: string; AWithEnabled: Boolean = False;

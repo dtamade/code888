@@ -1783,6 +1783,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块（port 双声明 + runtimeport 声明实现 + fake 声明实现 + gate 文档行；server/runtime/cli/loop 零改）。
 - 三仓对照择优：沿 §47.29 结论（本刀只删零调用旧形，不另立对照）。
 - 门测：`test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
+## 47.41 P2-62 悬空别名引用收敛（2026-10-11 落地；§47.40 后追加，只增不改旧节）
+
+> 范围：P2-61 删旧别名后三处旧引用悬空——server 侧 `UdsFollowParams` 头注 + `UdsBreakpointSetPrimed` 实现注（server CONTRACT §9.24 同记）+ tui 侧 `TuiUdsStoreBreakpoint` 头注。本刀三注改“本地窄口显式 on 同形，见 runtimeport `BreakpointSetEnabled(...,True)`（P2-61 旧别名已删）”；tui 落点仅 udssnap 单注；历史节冻结不动；零行为改，回归即门。
+
+- 落点：tui 单注收敛（udssnap 头注一处；server 双注见 server CONTRACT §9.24；runtime/cli/tests 零改）。
+- 三仓对照择优：沿 §47.29 结论（本刀只改注释，不断言新语义，不另立对照）。
+- 门测：回归即门（`test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0）。
 ---
 
 本文件作为 tui 层稳定契约。
