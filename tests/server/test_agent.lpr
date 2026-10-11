@@ -3957,8 +3957,65 @@ begin
     { 单源：ServerKeyOf 直驱（input 非空 exact，缺席名键）。 }
     CheckEqual('Exec:{"a":1}', BreakpointServerKeyOf('Exec', '{"a":1}'), 'server key exact');
     CheckEqual('Exec', BreakpointServerKeyOf('Exec', ''), 'server key name-only');
+    { P2-22 跨连接名键：第二 Server 共享表（daemon 段 ABreakpoints 同形），
+      A 设无 input 名键 → B list 立见裸名（经磁盘 reload 亦可见；
+      跨连接收敛走共享表 + load，不走 FEntries 内存直连）。 }
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":6,"method":"code888/breakpoint/set","params":{"sessionId":"bp-nk","id":"w3","tool":"Read"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'cross-conn set ok');
   finally
     Srv.Free;
+  end;
+end;
+
+{ P2-22 跨连接名键（server 单模块）：共享断点表双 Server（daemon 段共享
+  形）+ 磁盘 reload，A 设无 input 名键 → B list 立见裸名；
+  B 设 exact → A list 见 exact 键；行数 2（同表跨连接一致，P3-bpui1 同形）。 }
+procedure TestBreakpointNameKeyAcrossConns;
+var
+  Tab: TBreakpointTable;
+  A, B: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Root, L: TJsonValue;
+  Home: string;
+begin
+  Home := '/tmp/code888-bpnkxc-' + IntToStr(GetTickCount64 mod 1000000);
+  Tab := TBreakpointTable.Create;
+  try
+    A := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, Tab);
+    B := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, Tab);
+    try
+      D := RunWith(A,
+        '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"bp-xc","root":"/tmp"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'A create ok');
+      D := RunWith(B,
+        '{"jsonrpc":"2.0","id":2,"method":"code888/session/load","params":{"id":"bp-xc"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'B loads same session');
+      D := RunWith(A,
+        '{"jsonrpc":"2.0","id":3,"method":"code888/breakpoint/set","params":{"sessionId":"bp-xc","id":"n1","tool":"Read"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'A sets name-key');
+      D := RunWith(B,
+        '{"jsonrpc":"2.0","id":4,"method":"code888/breakpoint/list","params":{"sessionId":"bp-xc"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'B lists');
+      Root := JsonParse(D.Msg.Result).Root;
+      L := Root.ObjectGet('breakpoints');
+      CheckEqual(Int64(1), Int64(L.ArrayLen), 'shared one row');
+      CheckEqual('Read', L.ArrayGet(0).ObjectGet('key').AsStr.ToString, 'cross-conn bare name');
+      D := RunWith(B,
+        '{"jsonrpc":"2.0","id":5,"method":"code888/breakpoint/set","params":{"sessionId":"bp-xc","id":"e1","tool":"Read","input":"{\"p\":\"a\"}"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'B sets exact');
+      D := RunWith(A,
+        '{"jsonrpc":"2.0","id":6,"method":"code888/breakpoint/list","params":{"sessionId":"bp-xc"}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'A lists');
+      Root := JsonParse(D.Msg.Result).Root;
+      L := Root.ObjectGet('breakpoints');
+      CheckEqual(Int64(2), Int64(L.ArrayLen), 'two rows shared');
+    finally
+      B.Free;
+      A.Free;
+    end;
+  finally
+    Tab.Free;
   end;
 end;
 
@@ -5847,6 +5904,7 @@ begin
   T.Test('P3-bpui2 breakpoint decide while gate held', @TestBreakpointDecideWhileGateHeld);
   T.Test('P3-bpui2 breakpoint timeout expired', @TestBreakpointTimeoutExpired);
   T.Test('P2-18 breakpoint set name-key supply', @TestBreakpointSetNameKey);
+  T.Test('P2-22 breakpoint name-key across conns', @TestBreakpointNameKeyAcrossConns);
   T.Test('P2-8 jobs list readonly', @TestJobsListReadOnly);
   T.Test('queue fields snapshot (L3 T1)', @TestQueueFieldsSnapshot);
   T.Test('queue fields plus queued cancel (L3 T1+T2)', @TestQueueFieldsAndQueuedCancel);
