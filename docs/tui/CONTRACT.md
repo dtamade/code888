@@ -1666,6 +1666,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块（port 双接口 + 桥实现直写 Enabled + Fake 记 `on|off` + 真桥 `off→on` 覆盖腿；server/runtime/cli 零改）。
 - 三仓对照择优：三家均无调用键断点禁用入口先例（codex 仅 turn 中断直达/opencode 仅 abort 端点与 max-steps 工具禁用/grok 仅采样消息面，enabled 皆全局开关非逐断点键），本刀沿 CLI `--disabled` 既有对形，不另立对照。
 - 门测：`test_loop` 84/0/0（真桥名键用例续断言：禁用 off 行 + 重启用 on 行 + 空参拒）+ `test_tui_session` 226/0/0。
+
+## 47.27 P2-48 loop 写穿显式化（2026-10-11 落地；§47.26 后追加，只增不改旧节）
+
+> 范围：loop `efBreakpointSet` 三处写收敛全走显式 enabled（跟随 UDS/TCP 双臂改显式 `True,True` 透传 + daemon 成功/缺席本地收敛改 `BreakpointSetEnabled(...,True)`；picker 载荷仍只产启用点，零语义变；wire 形与旧缺省逐字节同形——见 `test_rpc` 缺省无键腿）。
+
+- 落点：tui 单模块（loop 单文件三处 + test_loop 断言 Fake 记 `on` 位；server/runtime/cli 零改）。
+- 三仓对照择优：沿 §47.26 结论（本刀非产品面变更，只显式化既有恒启用语义，不另立对照）。
+- 门测：`test_loop` 84/0/0（含新增显式 on 位腿）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0。
 - 门测：回归即门（`test_loop` 84/0/0 + `test_daemon` 81/0/0 live 双绿 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0 + e2e A–G 18 PASS）。
 ---
 
