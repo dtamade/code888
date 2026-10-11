@@ -19,6 +19,10 @@
   F. CLI TCP 预载 live（P2-29 落活 daemon）：与 E 同形，唯传输为 TCP
     （daemon --addr/--port + CLI --addr/--port；同拨号同连接 auth →
      load → 主请求；bp-1 终态 id 由 TcpExpectedIdOf 感知；缺席仍 -32602）。
+  G. CLI turn 取消 live（P2-41 落活 daemon，UDS + TCP 双臂）：A 连接
+     create 后关连接，CLI 新进程 `turn cancel` 幂等 null（同连接 load
+     预载 + 主请求）+ 缺席会话仍 -32602 + 优雅关停（P2-40 CLI 面 + P2-38
+     预载组落活；与 E/F 同形，唯主请求为 cancel）。
 返回 0 = 全部通过；非 0 = 任一场景失败。
 """
 import json
@@ -278,6 +282,51 @@ def cli_preload(sockpath: str, home: str) -> None:
         c.close()
 
 
+def cli_turn_cancel(sockpath: str, home: str) -> None:
+    """G. CLI turn 取消 live UDS 臂（P2-41 落活 daemon）：A 连接 create 后
+    关连接，CLI 新进程 `turn cancel` 幂等 null（同连接 load 预载 +
+    主请求）+ 缺席会话仍 -32602（预载 miss 真缺席）。与 E 同形，
+    唯主请求为 cancel（P2-40 CLI 面 + P2-38 预载组落活）。"""
+    tokfile = os.path.join(home, ".code888", "server.auth")
+    tok = open(tokfile).read().strip()
+    assert tok, "server.auth token missing"
+    c = RpcClient(sockpath)
+    try:
+        r = c.rpc("code888/auth", {"token": tok})
+        assert '"result":null' in r, f"auth failed: {r[:120]}"
+        r = c.rpc("code888/session/create", {"id": "e2e-cancel", "root": "/tmp"},
+                  want=2)
+        assert '"result":{"id":"e2e-cancel"' in r, f"create failed: {r[:120]}"
+    finally:
+        c.close()
+    time.sleep(1)
+    env = dict(os.environ)
+    env["HOME"] = home
+    env["CODE888_HOME"] = os.path.join(home, ".code888")
+
+    def cli(args: list) -> tuple:
+        q = subprocess.run([BIN, *args], capture_output=True, timeout=30,
+                           env=env)
+        return (q.returncode, q.stdout.decode(errors="replace"),
+                q.stderr.decode(errors="replace"))
+
+    rc, out, err = cli(["turn", "cancel", "--session", "e2e-cancel"])
+    assert rc == 0 and out.strip() == "cancelled", f"cli cancel failed: rc={rc} {err[:120]}"
+    rc, out, err = cli(["turn", "cancel", "--session", "e2e-cancel"])
+    assert rc == 0 and out.strip() == "cancelled", f"cli cancel idempotent: rc={rc} {err[:120]}"
+    rc, out, err = cli(["turn", "cancel", "--session", "e2e-cancel-nope"])
+    assert rc == 1 and "unknown session" in err, f"cli cancel missing wrong: rc={rc} {err[:120]}"
+
+    c = RpcClient(sockpath)
+    try:
+        r = c.rpc("code888/auth", {"token": tok})
+        assert '"result":null' in r, f"g-shutdown auth failed: {r[:120]}"
+        r = c.rpc("code888/control/shutdown")
+        assert '"result":null' in r, f"shutdown failed: {r[:120]}"
+    finally:
+        c.close()
+
+
 class TcpRpcClient:
     """TCP 上的 LSP Content-Length 帧 JSON-RPC 客户端（与 RpcClient 同帧）。"""
 
@@ -405,6 +454,50 @@ def tcp_preload(addr: str, port: int, home: str) -> None:
     try:
         r = c.rpc("code888/auth", {"token": tok})
         assert '"result":null' in r, f"f-shutdown auth failed: {r[:120]}"
+        r = c.rpc("code888/control/shutdown")
+        assert '"result":null' in r, f"shutdown failed: {r[:120]}"
+    finally:
+        c.close()
+
+
+def tcp_turn_cancel(addr: str, port: int, home: str) -> None:
+    """G. CLI turn 取消 live TCP 臂（P2-41 落活 daemon）：与 UDS 臂同形，
+    唯传输为 TCP（CLI --addr/--port 经预载组；缺席仍 -32602）。"""
+    tokfile = os.path.join(home, ".code888", "server.auth")
+    tok = open(tokfile).read().strip()
+    assert tok, "server.auth token missing"
+    c = TcpRpcClient(addr, port)
+    try:
+        r = c.rpc("code888/auth", {"token": tok})
+        assert '"result":null' in r, f"auth failed: {r[:120]}"
+        r = c.rpc("code888/session/create", {"id": "e2e-tcp-cancel", "root": "/tmp"},
+                  want=2)
+        assert '"result":{"id":"e2e-tcp-cancel"' in r, f"create failed: {r[:120]}"
+    finally:
+        c.close()
+    time.sleep(1)
+    env = dict(os.environ)
+    env["HOME"] = home
+    env["CODE888_HOME"] = os.path.join(home, ".code888")
+
+    def cli(args: list) -> tuple:
+        q = subprocess.run([BIN, *args], capture_output=True, timeout=30,
+                           env=env)
+        return (q.returncode, q.stdout.decode(errors="replace"),
+                q.stderr.decode(errors="replace"))
+
+    ep = ["--addr", addr, "--port", str(port)]
+    rc, out, err = cli(["turn", "cancel", "--session", "e2e-tcp-cancel", *ep])
+    assert rc == 0 and out.strip() == "cancelled", f"tcp cli cancel failed: rc={rc} {err[:120]}"
+    rc, out, err = cli(["turn", "cancel", "--session", "e2e-tcp-cancel", *ep])
+    assert rc == 0 and out.strip() == "cancelled", f"tcp cli cancel idempotent: rc={rc} {err[:120]}"
+    rc, out, err = cli(["turn", "cancel", "--session", "e2e-tcp-cancel-nope", *ep])
+    assert rc == 1 and "unknown session" in err, f"tcp cli cancel missing wrong: rc={rc} {err[:120]}"
+
+    c = TcpRpcClient(addr, port)
+    try:
+        r = c.rpc("code888/auth", {"token": tok})
+        assert '"result":null' in r, f"g-tcp-shutdown auth failed: {r[:120]}"
         r = c.rpc("code888/control/shutdown")
         assert '"result":null' in r, f"shutdown failed: {r[:120]}"
     finally:
@@ -573,6 +666,61 @@ def main() -> int:
             rc = p.wait(timeout=10)
             e1 = rc == 0
             print(f"{'PASS' if e1 else 'FAIL'}: tcp-preload shutdown "
+                  f"exit 0 (rc={rc})")
+            ok = ok and e1
+    finally:
+        if p.poll() is None:
+            p.kill()
+        p.wait(timeout=5)
+        import shutil
+        shutil.rmtree(home, ignore_errors=True)
+
+    # G. CLI turn 取消 live UDS 臂（P2-41：A 连接 create 后关连接，
+    #    CLI 新进程 `turn cancel` 同连接 load 预载 + 主请求幂等 null）。
+    p, sock, home = run_daemon(tools=True, with_config=True)
+    try:
+        if not wait_sock(sock):
+            print("FAIL: daemon (cli-cancel) socket never appeared")
+            ok = False
+        else:
+            try:
+                cli_turn_cancel(sock, home)
+                print("PASS: cli turn cancel live (cancel/cancel/missing)")
+            except AssertionError as e:
+                print(f"FAIL: cli turn cancel: {e}")
+                ok = False
+            rc = p.wait(timeout=10)
+            e1 = rc == 0
+            print(f"{'PASS' if e1 else 'FAIL'}: cli-cancel shutdown "
+                  f"exit 0 (rc={rc})")
+            ok = ok and e1
+    finally:
+        if p.poll() is None:
+            p.kill()
+        p.wait(timeout=5)
+        import shutil
+        shutil.rmtree(home, ignore_errors=True)
+
+    # G2. CLI turn 取消 live TCP 臂（P2-41：与 UDS 臂同形，唯传输为 TCP）。
+    p, addr, port, home = run_daemon_tcp(tools=True, with_config=True)
+    try:
+        if not wait_tcp(addr, port):
+            print("FAIL: daemon (tcp-cancel) never reachable")
+            ok = False
+        else:
+            try:
+                tcp_turn_cancel(addr, port, home)
+                print("PASS: cli tcp turn cancel live "
+                      "(cancel/cancel/missing)")
+            except AssertionError as e:
+                print(f"FAIL: cli tcp turn cancel: {e}")
+                ok = False
+            except (socket.error, OSError) as e:
+                print(f"FAIL: cli tcp cancel connect: {e}")
+                ok = False
+            rc = p.wait(timeout=10)
+            e1 = rc == 0
+            print(f"{'PASS' if e1 else 'FAIL'}: tcp-cancel shutdown "
                   f"exit 0 (rc={rc})")
             ok = ok and e1
     finally:
