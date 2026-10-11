@@ -372,6 +372,26 @@ begin
   CheckFalse(Pos('tool', S) > 0, 'clear no tool key');
 end;
 
+{ P2-34 跟随 params 跨传输单源（TCP 薄转发 UDS 同源：四形逐字等值；
+  行为零变由 P2-32 live 双用例保证，本用例钉住等值防分叉）。 }
+procedure TestP34FollowParamsParity;
+var
+  A, B: string;
+begin
+  A := UdsFollowParams('s9', '', '', '');
+  B := TcpFollowParams('s9', '', '', '');
+  CheckEqual(A, B, 'read parity');
+  A := UdsFollowParams('s9', 'b1', 'Read', '{"a":1}');
+  B := TcpFollowParams('s9', 'b1', 'Read', '{"a":1}');
+  CheckEqual(A, B, 'write parity');
+  A := UdsFollowParams('s9', 'b1', 'Read', '');
+  B := TcpFollowParams('s9', 'b1', 'Read', '');
+  CheckEqual(A, B, 'name-key parity');
+  A := UdsFollowParams('s9', 'b1', '', '');
+  B := TcpFollowParams('s9', 'b1', '', '');
+  CheckEqual(A, B, 'clear parity');
+end;
+
 var
   T: TTestSuite;
 
@@ -398,6 +418,7 @@ begin
   T.Test('P2-28 client prime shapes', @TestP28ClientPrimeShapes);
   T.Test('P2-29 tcp expected id', @TestP29TcpExpectedId);
   T.Test('P2-33 uds follow params', @TestP33UdsFollowParams);
+  T.Test('P2-34 follow params parity', @TestP34FollowParamsParity);
   T.Test('K6.7 client classify roundtrip', @TestK67ClientClassify);
   if not T.Run then
     Halt(1);
