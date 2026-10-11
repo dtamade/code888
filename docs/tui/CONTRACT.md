@@ -1468,4 +1468,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_loop` `breakpoint list note single source`（好形/空表/坏形）+ `d2 uds absent fallback` 续断言（缺席 breakpoints 即 urLocal 无错）；`test_loop` 77/0/0。
 ---
 
+## 47.5 P2-25 断点写穿（2026-10-11 落地；§47.4 后追加，只增不改旧节）
+
+> 范围：`/breakpoint set|clear` 在 UDS 跟随链路在场时先写 daemon 在表、亦写本地窄口收敛（任一成功即成功）。跟随在场而只写本地，则 list 读 daemon 真相时刚设的点不可见——三表面互打；写穿后三表面一致。panel 泵仍本地快照（泵跟随另刀）。
+
+- 落点：`ClientBreakpointSet/Clear`（server.client 写穿查询形，与 CLI `BpParamsJson` 同键：缺席键不送，input 空即名键由服务端单源生成，enabled 缺省不送）+ `UdsBreakpointSet/Clear`（server.udsrpc 写穿形，与 `UdsJobsList` 同形）+ `TuiUdsStoreBreakpoint/TuiUdsDropBreakpoint`（udssnap 写穿形，与取数同路由分类；Ack 原文不解析；`tui → server.*` 仍仅 udssnap 一处例外）+ loop `efBreakpointSet/Clear` 分支（在场先写穿：daemon 成功亦写本地窄口收敛（同 tool 覆盖，单轮单写不双记）；硬错即错行禁回退；缺席即走本地窄口；转交 Id 与本地同键 tool（TUI 以 tool 键面））。
+- 三仓对照择优：沿 P2-24 结论（本刀非产品面变更（写哪张表），不另立对照）。
+- 层规：取数/写穿只经 udssnap（loop 不直引 server）；server 加性只增查询形/通道形；runtime/cli 零改动。
+- 门测：`test_loop` `breakpoint write-through absent`（sock 空/缺席即 urLocal 无错 + set/clear 查询形：方法/同键/input 缺席不送/enabled 缺省不送）；`test_loop` 78/0/0。
+---
+
 本文件作为 tui 层稳定契约。
