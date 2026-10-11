@@ -1650,6 +1650,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 - 落点：tui 单模块（udssnap 声明 + 实现双删 + test_loop 门测腿删；server/runtime/cli 零改）。
 - 三仓对照择优：沿 §47.22 结论（本刀非产品面变更，只删零效果旧形，不另立对照）。
+
+## 47.25 P2-46 TUI 双臂 enabled 透传（2026-10-11 落地；§47.24 后追加，只增不改旧节）
+
+> 范围：`TuiUdsStoreBreakpoint`/`TuiTcpStoreBreakpoint` 双臂扩为六参透传（`AWithEnabled/AEnabled`，与 server 双 `SetPrimed`/`FollowParams` 同对形；缺省不送零行为变；TUI loop 调用点仍走缺省，与本地窄口恒启用同形——见 runtimeport `BreakpointSet`）。
+
+- 落点：tui 单模块（udssnap 双臂声明 + 实现透传 + test_daemon live 禁用双腿；server/runtime/cli 零改）。
+- 三仓对照择优：三仓均无调用键断点 enabled 输送先例（codex 仅中断直达/opencode 仅 abort 端点/grok 仅幂等注册表，均无 enabled 键面；实测 grep 零命中），本刀沿 P2-45 既有对形，不另立对照。
+- 门测：`test_daemon` 81/0/0（含新增禁用双腿：UDS/TCP 显式 False 写穿 + 列表 `enabled:false` + 清表）+ `test_rpc` 23/0/0 + `test_loop` 84/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0。
 - 门测：回归即门（`test_loop` 84/0/0 + `test_daemon` 81/0/0 live 双绿 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0 + e2e A–G 18 PASS）。
 ---
 
