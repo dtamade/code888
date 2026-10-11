@@ -420,6 +420,11 @@ function ParseIdentityParams(const P: TJsonValue;
 - **面**：`TcpFollowParams` 删 JsonBuilder 直构改薄转发 UDS `UdsFollowParams` 单源（两传输四形逐字等值；`TcpJobsList/BreakpointList/SetPrimed/ClearPrimed` 经同单源；`TcpFollowParams` 接口声明补齐供纯面直测；tcprpc `json.builder` 引用摘除）。行为零变。
 - **门测**：`test_rpc` 22→**23/0/0**（含新增 `P2-34 follow params parity` 纯面 1：读/写/名键/clear 四形等值）+ live 双绿零回归。
 
+## 9.13 UDS 直写旧通道删除（P2-35，2026-10-11；§9.12 后追加，只增不改旧节）
+
+- **面**：`UdsBreakpointSet/Clear` 直调旧形删除（零调用点；P2-25 落地后 P2-28 预载组替代，P2-32/33 起读/写全线经预载直调组单路；tui CONTRACT §47.5 同步改 Primed 口径）。`server.client` 查询形保留（门测纯面直测引用，不删）。
+- **门测**：`test_rpc` 23/0/0 + live 双绿零回归（删死码行为零变）。
+
 ## 10. 相关文档
 
 | 文档 | 说明 |

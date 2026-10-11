@@ -1472,7 +1472,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 > 范围：`/breakpoint set|clear` 在 UDS 跟随链路在场时先写 daemon 在表、亦写本地窄口收敛（任一成功即成功）。跟随在场而只写本地，则 list 读 daemon 真相时刚设的点不可见——三表面互打；写穿后三表面一致。panel 泵仍本地快照（泵跟随另刀）。
 
-- 落点：`ClientBreakpointSet/Clear`（server.client 写穿查询形，与 CLI `BpParamsJson` 同键：缺席键不送，input 空即名键由服务端单源生成，enabled 缺省不送）+ `UdsBreakpointSet/Clear`（server.udsrpc 写穿形，与 `UdsJobsList` 同形）+ `TuiUdsStoreBreakpoint/TuiUdsDropBreakpoint`（udssnap 写穿形，与取数同路由分类；Ack 原文不解析；`tui → server.*` 仍仅 udssnap 一处例外）+ loop `efBreakpointSet/Clear` 分支（在场先写穿：daemon 成功亦写本地窄口收敛（同 tool 覆盖，单轮单写不双记）；硬错即错行禁回退；缺席即走本地窄口；转交 Id 与本地同键 tool（TUI 以 tool 键面））。
+- 落点：`ClientBreakpointSet/Clear`（server.client 写穿查询形，与 CLI `BpParamsJson` 同键：缺席键不送，input 空即名键由服务端单源生成，enabled 缺省不送）+ `UdsBreakpointSetPrimed/ClearPrimed`（server.udsrpc 写穿连接组，P2-28 起同连接预载组装，P2-33 起经预载直调组薄转发；P2-35 起直调旧形已删，单路；与 `UdsJobsList` 同组）+ `TuiUdsStoreBreakpoint/TuiUdsDropBreakpoint`（udssnap 写穿形，与取数同路由分类；Ack 原文不解析；`tui → server.*` 仍仅 udssnap 一处例外）+ loop `efBreakpointSet/Clear` 分支（在场先写穿：daemon 成功亦写本地窄口收敛（同 tool 覆盖，单轮单写不双记）；硬错即错行禁回退；缺席即走本地窄口；转交 Id 与本地同键 tool（TUI 以 tool 键面））。
 - 三仓对照择优：沿 P2-24 结论（本刀非产品面变更（写哪张表），不另立对照）。
 - 层规：取数/写穿只经 udssnap（loop 不直引 server）；server 加性只增查询形/通道形；runtime/cli 零改动。
 - 门测：`test_loop` `breakpoint write-through absent`（sock 空/缺席即 urLocal 无错 + set/clear 查询形：方法/同键/input 缺席不送/enabled 缺省不送）；`test_loop` 78/0/0。
@@ -1561,6 +1561,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：server 单模块（tcprpc 转发 + test_rpc 等值纯面 1）；行为零变由 live 双绿零回归保证。
 - 三仓对照择优：沿 §47.13 结论（本刀非产品面变更（只删重复构造），不另立对照）。
 - 门测：`test_rpc` 22→**23/0/0** + daemon live 双绿。
+---
+
+## 47.15 P2-35 UDS 直写旧通道删除（2026-10-11 落地；§47.14 后追加，只增不改旧节）
+
+> 范围：`UdsBreakpointSet/Clear` 直调旧形（P2-25 遗留）零调用点——P2-28 起写穿经预载组，P2-33 起读亦经组，旧形恒 miss 无消费者。本刀删除，TUI 臂零改动。
+
+- 落点：server 单模块（udsrpc 删旧形 + §47.5 口径同步 Primed）；行为零变由 live 双绿零回归保证。
+- 三仓对照择优：沿 §47.14 结论（本刀非产品面变更（只删死码），不另立对照）。
+- 门测：`test_rpc` 23/0/0 + daemon live 双绿（零回归）。
 ---
 
 本文件作为 tui 层稳定契约。
