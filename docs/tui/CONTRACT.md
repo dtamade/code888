@@ -1767,4 +1767,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
 ---
 
+## 47.39 P2-60 行文解析单源（2026-10-11 落地；§47.38 后追加，只增不改旧节）
+
+> 范围：`TuiBreakpointPanelRowsFromNote`（行文反向解析）手写 state 字面比对（`<> 'on'/'off'` + `= 'on'` 两处），与显示词单源同词逐字重复（P2-57/58/59 先例）。本刀比对与取值全经 `BreakpointEnabledStateText`（derive 已有 session 允许 runtime 依赖——同 panel 前例，分层门绿）；解析语义零变 + 单源钉住腿（认可词即单源词），回归即门。
+
+- 落点：tui 单模块（derive 注释+uses+两处 + test_session 单源钉住腿；server/runtime/cli/loop/src 零改）。
+- 三仓对照择优：沿 §47.29 结论（本刀只收解析字面，不另立对照）。
+- 门测：`test_tui_session` 226/0/0（含单源钉住腿）+ `test_loop` 85/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
+---
+
 本文件作为 tui 层稳定契约。

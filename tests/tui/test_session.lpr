@@ -51,6 +51,7 @@ uses
   code888.tui.session.input,
   code888.tui.session.escarm,
   code888.tui.session.derive,
+  code888.runtime.breakpoint,
   code888.tui.session.state,
   code888.tui.session.nodemodal,
   code888.tui.settings,
@@ -9652,11 +9653,14 @@ begin
 end;
 
 { P3-panel row5 门测：行文解析纯面（桥 ANote 反向解析；'no breakpoints'
-  即空；坏段跳过；cap 封顶；与 BreakpointListNote 往返一致）。 }
+  即空；坏段跳过；cap 封顶；与 BreakpointListNote 往返一致；
+  P2-60 解析词单源钉住：认可词即单源词，改词即本腿红）。 }
 procedure TestBreakpointPanelRowsParse;
 var
   Rows: TBreakpointPanelRowArray;
 begin
+  CheckEqual('on', BreakpointEnabledStateText(True), 'parse word on single-source');
+  CheckEqual('off', BreakpointEnabledStateText(False), 'parse word off single-source');
   Rows := TuiBreakpointPanelRowsFromNote('no breakpoints', 64);
   CheckEqual(0, System.Length(Rows), 'empty note parses empty');
   Rows := TuiBreakpointPanelRowsFromNote('', 64);

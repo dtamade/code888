@@ -53,6 +53,7 @@ uses
   nextpas.core.json.value,
   nextpas.core.json.types,
   nextpas.core.text.conv,
+  code888.runtime.breakpoint,
   code888.version;
 
 const
@@ -549,8 +550,8 @@ begin
 end;
 
 { P3-panel row5：行文解析实现（'no breakpoints'/空即空；'id on|off'
-  逗点段逐一切分：段 trim 后按末空格切 id/state；state 非 on/off 即
-  坏段跳过；id 空跳过；ACap 封顶保面板有界）。 }
+  逗点段逐一切分：段 trim 后按末空格切 id/state；state 经显示词单源
+  校验（P2-60，非单源词即坏段跳过）；id 空跳过；ACap 封顶保面板有界）。 }
 function TuiBreakpointPanelRowsFromNote(const ANote: string;
   ACap: Integer): TBreakpointPanelRowArray;
 var
@@ -587,13 +588,14 @@ begin
     LState := Trim(System.Copy(LSeg, LS + 1, System.Length(LSeg)));
     if LId = '' then
       Continue;
-    if (LState <> 'on') and (LState <> 'off') then
+    if (LState <> BreakpointEnabledStateText(True)) and
+      (LState <> BreakpointEnabledStateText(False)) then
       Continue;
     if LN >= ACap then
       Exit;
     System.SetLength(Result, LN + 1);
     Result[LN].Id := LId;
-    Result[LN].Enabled := LState = 'on';
+    Result[LN].Enabled := LState = BreakpointEnabledStateText(True);
     Inc(LN);
   end;
 end;
