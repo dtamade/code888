@@ -35,6 +35,10 @@ const
   kBreakpointMaxPerSession = 64;
   kBreakpointBusyCode = 'breakpoint-busy';
   kBreakpointShedCode = 'breakpoint-shed';
+  { P2-70 daemon 英文短语单源（P2-67 TUI 桥 note 常量先例：同值多写，
+    改词须多改；此处 leaf 常量唯一文本环，agent 三处同词消费）。 }
+  kBreakpointBusyNote = 'breakpoint table busy (turn in flight)';
+  kBreakpointShedNote = 'server busy; breakpoint table shed (retryable)';
   { P3-bptui：命中前缀单源下沉 protocol.types（此处别名保 server.agent
     引用名稳定，零行为差）。 }
   kBreakpointHitPrefix = code888.protocol.types.kBreakpointHitPrefix;

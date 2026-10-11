@@ -2769,7 +2769,7 @@ begin
   if BreakpointBusy(SessId) then
   begin
     AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
-      'breakpoint table busy (turn in flight)', BreakpointBusyData);
+      code888.server.breakpoint.kBreakpointBusyNote, BreakpointBusyData);
     CopyJsonRpcId(AMsg, AResponse);
     AHasResponse := True;
     Exit;
@@ -2778,7 +2778,7 @@ begin
   if not FBreakpoints.SetPoint(SessId, Id, Key, Enabled) then
   begin
     AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_SERVER_BUSY,
-      'server busy; breakpoint table shed (retryable)', BreakpointShedData);
+      code888.server.breakpoint.kBreakpointShedNote, BreakpointShedData);
     CopyJsonRpcId(AMsg, AResponse);
     AHasResponse := True;
     Exit;
@@ -2821,7 +2821,7 @@ begin
   if BreakpointBusy(SessId) then
   begin
     AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
-      'breakpoint table busy (turn in flight)', BreakpointBusyData);
+      code888.server.breakpoint.kBreakpointBusyNote, BreakpointBusyData);
     CopyJsonRpcId(AMsg, AResponse);
     AHasResponse := True;
     Exit;

@@ -3882,6 +3882,7 @@ begin
           '{"jsonrpc":"2.0","id":5,"method":"code888/breakpoint/set","params":{"sessionId":"bp-sh","id":"s2","tool":"Exec","input":"{}"}}');
         CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'busy set refused');
         CheckEqual(-32602, D.Msg.Error.Code, 'busy code');
+        CheckEqual(code888.server.breakpoint.kBreakpointBusyNote, D.Msg.Error.Message, 'busy note single-source');
         CheckTrue(Pos('"code":"breakpoint-busy"', D.Msg.Error.Data) > 0, 'busy named');
         CheckTrue(Pos('"retryable":true', D.Msg.Error.Data) > 0, 'busy retryable');
         D := RunWith(A,
@@ -3904,6 +3905,7 @@ begin
         '{"jsonrpc":"2.0","id":11,"method":"code888/breakpoint/set","params":{"sessionId":"bp-sh","id":"over","tool":"Exec","input":"{}"}}');
       CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'over cap shed');
       CheckEqual(-32002, D.Msg.Error.Code, 'shed code');
+      CheckEqual(code888.server.breakpoint.kBreakpointShedNote, D.Msg.Error.Message, 'shed note single-source');
       CheckTrue(Pos('"code":"breakpoint-shed"', D.Msg.Error.Data) > 0, 'shed named');
       D := RunWith(A,
         '{"jsonrpc":"2.0","id":12,"method":"code888/breakpoint/set","params":{"sessionId":"bp-sh","id":"s1","tool":"Exec","input":"{}"}}');

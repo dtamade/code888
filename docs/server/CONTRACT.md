@@ -511,6 +511,13 @@ function ParseIdentityParams(const P: TJsonValue;
 
 - **门测**：回归即门（`test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0 + `test_jobs` 31/0/0 + `test_version` 19/0/0）。
 
+## 9.25 daemon 短语叶单源（P2-70，2026-10-11；§9.24 后追加，只增不改旧节）
+
+> 范围：daemon 英文短语 `busy/shed` 在 agent 三处手写字面（同值多写，改词须多改；P2-67 TUI 桥 note 常量先例；wire data 另有 `BreakpointBusyData/ShedData` 码值单源，本刀只收英文短语）。收敛：立 breakpoint 叶 2 常量（`kBreakpointBusyNote/ShedNote`）唯一文本环，agent 三处同词消费（既有 uses 边不动，零新依赖边）；行文零变 + 钉住腿（busy/shed 英文短语改单源等值，改词即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只立文本常量，不断言新语义，不另立对照）。
+
+- **门测**：`test_agent` 137/0/0（含改写 busy/shed 短语双断言）+ `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
+
 ---
 
 本文件作为 server 层稳定契约。
