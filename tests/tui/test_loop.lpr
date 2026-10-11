@@ -3336,6 +3336,13 @@ begin
   R := TuiUdsCancelTurn('', '', 'sess-1', Err);
   CheckTrue(R = urLocal, 'empty sock cancel falls back local');
   CheckEqual('', Err, 'empty cancel carries no error');
+  { P2-39：空会话 id 即纯本地（无远端可取消；与轮询空 id 早退同形）。 }
+  R := TuiUdsCancelTurn('/tmp/code888-d2-absent-abcdef.sock', '', '', Err);
+  CheckTrue(R = urLocal, 'empty session cancel falls back local');
+  CheckEqual('', Err, 'empty session cancel carries no error');
+  R := TuiUdsCancelTurn('/tmp/code888-d2-absent-abcdef.sock', '', '  ', Err);
+  CheckTrue(R = urLocal, 'blank session cancel falls back local');
+  CheckEqual('', Err, 'blank session cancel carries no error');
 end;
 
 { P2-30 TCP 臂路由分类（未配端点即 urLocal 走本地；拒连/关口即 urHardError
@@ -3374,6 +3381,10 @@ begin
   R := TuiTcpCancelTurn('127.0.0.1', 1, True, '', 'sess-1', Err);
   CheckTrue(R = urHardError, 'refused cancel is hard error');
   CheckTrue(Pos('tcp:', Err) > 0, 'refused cancel tcp prefix');
+  { P2-39：空会话 id 即纯本地（与 UDS 臂同形；拒连前早退）。 }
+  R := TuiTcpCancelTurn('127.0.0.1', 1, True, '', '', Err);
+  CheckTrue(R = urLocal, 'empty session cancel falls back local');
+  CheckEqual('', Err, 'empty session cancel carries no error');
 end;
 
 { P2-24 断点在表行文单源（与桥 `BreakpointList` 同 `id on|off` 形；

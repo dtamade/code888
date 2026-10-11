@@ -80,7 +80,9 @@ function TuiUdsDropBreakpoint(const ASockPath, AToken, ASessionId,
   ABpId: string; out AErr: string): TUdsSnapRoute;
 { P2-38 跟随取消写穿（UDS 短连接；与写穿同路由分类；result null 幂等，
   成功与否由路由终态判定，不解析；缺席即 urLocal 走纯本地取消，
-  硬错即错文禁回退吞没（调用方经 copy-hint 行文呈现，见 loop 注））。 }
+  硬错即错文禁回退吞没（调用方经 copy-hint 行文呈现，见 loop 注）；
+  P2-39：空会话 id 即 urLocal（无远端可取消，纯本地零噪音；
+  与轮询空 id 早退同形，防 Esc 在未绑会话时刷 daemon 错行）。 }
 function TuiUdsCancelTurn(const ASockPath, AToken, ASessionId: string;
   out AErr: string): TUdsSnapRoute;
 { P2-28 注：单帧预载只暖目标连接（短连接发后即关），故产品面不直用
@@ -113,7 +115,8 @@ function TuiTcpDropBreakpoint(const AAddr: string; APort: UInt16;
   AHasTcp: Boolean; const AToken, ASessionId, ABpId: string;
   out AErr: string): TUdsSnapRoute;
 { P2-38 跟随取消 TCP 臂（与 `TuiUdsCancelTurn` 同语义，唯传输为 TCP；
-  AHasTcp=False 即 urLocal 走纯本地；拒连即硬错禁回退）。 }
+  AHasTcp=False 即 urLocal 走纯本地；拒连即硬错禁回退；
+  P2-39：空会话 id 即 urLocal，与 UDS 臂同形）。 }
 function TuiTcpCancelTurn(const AAddr: string; APort: UInt16;
   AHasTcp: Boolean; const AToken, ASessionId: string;
   out AErr: string): TUdsSnapRoute;
@@ -326,7 +329,7 @@ begin
 end;
 
 { P2-38 跟随取消写穿实现（见上注；与断点写穿同预载连接组：
-  同连接 load→cancel；null 幂等不解析）。 }
+  同连接 load→cancel；null 幂等不解析；P2-39 空 id 早退纯本地）。 }
 function TuiUdsCancelTurn(const ASockPath, AToken, ASessionId: string;
   out AErr: string): TUdsSnapRoute;
 var
@@ -334,6 +337,8 @@ var
 begin
   AErr := '';
   if Trim(ASockPath) = '' then
+    Exit(urLocal);
+  if Trim(ASessionId) = '' then
     Exit(urLocal);
   Res := code888.server.udsrpc.UdsTurnCancelPrimed(ASockPath, AToken,
     ASessionId);
@@ -546,7 +551,8 @@ begin
         ' (code ' + IntToStr(Res.ErrorCode) + ')';
 end;
 
-{ P2-38 跟随取消 TCP 臂实现（见上注；与 UDS 取消同预载连接组）。 }
+{ P2-38 跟随取消 TCP 臂实现（见上注；与 UDS 取消同预载连接组；
+  P2-39 空 id 早退纯本地）。 }
 function TuiTcpCancelTurn(const AAddr: string; APort: UInt16;
   AHasTcp: Boolean; const AToken, ASessionId: string;
   out AErr: string): TUdsSnapRoute;
@@ -555,6 +561,8 @@ var
 begin
   AErr := '';
   if not AHasTcp then
+    Exit(urLocal);
+  if Trim(ASessionId) = '' then
     Exit(urLocal);
   Res := code888.server.tcprpc.TcpTurnCancelPrimed(AAddr, APort, AToken,
     ASessionId);

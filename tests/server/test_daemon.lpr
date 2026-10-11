@@ -1497,6 +1497,11 @@ begin
   CheckTrue(Res.Reached and Res.Ok,
     'typed tcp cancel ok: ' + Res.ErrorMessage);
   CheckTrue(Pos('null', Res.ResultJson) > 0, 'typed tcp cancel null');
+  { P2-39：空会话 id 即纯本地（live 真门：无守卫时空 id 走预载组 load miss
+    即硬错；有守卫即 urLocal 零噪音）。 }
+  Rt := TuiTcpCancelTurn('127.0.0.1', L.LocalAddr.Port, True, '', '', E);
+  CheckTrue(Rt = urLocal, 'tcp empty session cancel stays local');
+  CheckEqual('', E, 'tcp empty session cancel carries no error');
   { 缺席即硬错禁回退（TCP 显式远端语义，与 UDS 缺席回退不同） }
   Rt := TuiTcpFetchBreakpoints('127.0.0.1', L.LocalAddr.Port, True, '',
     'tcp-tui-nope', J, E);
@@ -1643,6 +1648,10 @@ begin
   CheckTrue(Res.Reached and Res.Ok,
     'typed uds cancel ok: ' + Res.ErrorMessage);
   CheckTrue(Pos('null', Res.ResultJson) > 0, 'typed uds cancel null');
+  { P2-39：空会话 id 即纯本地（live 真门，同 TCP 臂）。 }
+  Rt := TuiUdsCancelTurn(GUdsPath, 'sekret-token', '', E);
+  CheckTrue(Rt = urLocal, 'uds empty session cancel stays local');
+  CheckEqual('', E, 'uds empty session cancel carries no error');
   { 缺席即硬错禁回退（load miss 真缺席，与 TCP 臂同语义） }
   Rt := TuiUdsFetchBreakpoints(GUdsPath, 'sekret-token',
     'uds-tui-nope', J, E);
