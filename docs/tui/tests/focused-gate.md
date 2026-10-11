@@ -371,7 +371,7 @@
 
 | 输入 | 预期 |
 |------|------|
-| `/breakpoint [list\|clear]` + 模态 `breakpoint@4` + 命中确认 | slash 17 命令（sgRun）；picker 候选快照派生、载荷 `tool#10input` 直通；桥本地表+推送 runtime；确认仅放行一次/阻断本次（无 Always 四层禁）；门测 `test_session breakpoint confirm render/picker flow` + `test_loop breakpoint effects via ports` |
+| `/breakpoint [list\|clear]` + 模态 `breakpoint@4` + 命中确认 | slash 17 命令（sgRun）；picker 候选快照派生、载荷三段显式位直通（Enter=on/Space=off，P2-52；旧二段构造器已删，P2-53）；桥本地表+推送 runtime；确认仅放行一次/阻断本次（无 Always 四层禁）；门测 `test_session breakpoint confirm render/picker flow` + `test_loop breakpoint effects via ports` |
 
 **TC-D27-015**：断点面板（P3-panel row5）
 

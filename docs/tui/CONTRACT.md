@@ -1776,4 +1776,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_tui_session` 226/0/0（含单源钉住腿）+ `test_loop` 85/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
 ---
 
+## 47.40 P2-61 恒启用旧别名删除（2026-10-11 落地；§47.39 后追加，只增不改旧节）
+
+> 范围：P2-47 立显式入口后旧 `BreakpointSet` 别名（恒启用薄转发）零生产/门测调用（P2-56 门测迁显式，全仓 grep 零命中；残留仅声明+实现）。本刀删 IRunPort/IRuntimePort 双声明 + 桥/Fake 双实现（runtime 叶 `BreakpointSet` 真源保留；GUID 不动，只减方法）；focused-gate 载荷行同步三段显式位；零行为改，回归即门。
+
+- 落点：tui 单模块（port 双声明 + runtimeport 声明实现 + fake 声明实现 + gate 文档行；server/runtime/cli/loop 零改）。
+- 三仓对照择优：沿 §47.29 结论（本刀只删零调用旧形，不另立对照）。
+- 门测：`test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
+---
+
 本文件作为 tui 层稳定契约。

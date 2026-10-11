@@ -84,10 +84,9 @@ type
     function ListRecent: TSessionMetaArray;
     function ListDir(const ABase: string): TDirEntryArray;
     function ListDirFailed: Boolean;
-    { P3-bptui：断点面三法（IRunPort 写二 + ISnapshotPort 读一；
-      P2-47 加显式 enabled 入口，桩记 enabled 位）。 }
-    function BreakpointSet(const ATool, AInput: string;
-      out ANote: string): Boolean;
+    { P3-bptui：断点面二法（IRunPort 写一 + ISnapshotPort 读一；
+      P2-47 加显式 enabled 入口，桩记 enabled 位；
+      P2-61 删恒启用旧别名）。 }
     function BreakpointSetEnabled(const ATool, AInput: string;
       AEnabled: Boolean; out ANote: string): Boolean;
     function BreakpointClear(const AId: string;
@@ -236,16 +235,10 @@ end;
 
 { P3-bptui：断点面桩实现（表内存真源；同 Id 覆盖；缺席清幂等 True；
   Fake*Ok=False 注入失败（ANote 载 FakeBpNote），供 loop 回执断言；
-  P2-47：显式 enabled 入口记 `tool#10input#10on|off`，BreakpointSet
-  薄转发恒 on。
+  P2-47 显式 enabled 入口记单源载荷位；
   P2-54 单源：记键经 `TuiBreakpointSetPayloadBuildEx`（与 picker/loop
-  同编解码，不手拼 on|off 后缀）。 }
-function TFakeRuntimePort.BreakpointSet(const ATool, AInput: string;
-  out ANote: string): Boolean;
-begin
-  Result := BreakpointSetEnabled(ATool, AInput, True, ANote);
-end;
-
+  同编解码，不手拼 on|off 后缀）；
+  P2-61 删恒启用旧别名（旧语义由 BreakpointSetEnabled(...,True) 承载）。 }
 function TFakeRuntimePort.BreakpointSetEnabled(const ATool, AInput: string;
   AEnabled: Boolean; out ANote: string): Boolean;
 var

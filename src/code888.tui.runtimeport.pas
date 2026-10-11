@@ -187,11 +187,9 @@ type
     procedure SaveTreeFoldJson(const AJson: string);
     { M7×D19 刀 3：工作树恢复状态（状态条展示；nil 安全——'unavailable' 带 error） }
     function WorkspaceInfo: TTuiWorkspaceInfo;
-    { P3-bptui：断点面三法（IRunPort 写二 + ISnapshotPort 读一；
+    { P3-bptui：断点面二法（IRunPort 写一 + ISnapshotPort 读一；
       本地表 + 推送 FRuntime；忙态写拒、读放行；不抛；
-      P2-47 加显式 enabled 入口，BreakpointSet 恒启用薄转发）。 }
-    function BreakpointSet(const ATool, AInput: string;
-      out ANote: string): Boolean;
+      P2-47 加显式 enabled 入口；P2-61 删恒启用旧别名）。 }
     function BreakpointSetEnabled(const ATool, AInput: string;
       AEnabled: Boolean; out ANote: string): Boolean;
     function BreakpointClear(const AId: string;
@@ -1731,17 +1729,11 @@ end;
   server BreakpointBusy 同形）；清幂等；列表只读放行。写成功即快照
   推送 FRuntime（server 快照重装同形）；
   无 FRuntime（未装配）仍写表成功但不推送——NewBound 后快照带表重装。
-  不抛；ANote 即用户可见回执行文）。 }
-function TRuntimeBridge.BreakpointSet(const ATool, AInput: string;
-  out ANote: string): Boolean;
-begin
-  { P2-47：恒启用薄转发显式入口（零行为变；loop/picker 仍走本形）。 }
-  Result := BreakpointSetEnabled(ATool, AInput, True, ANote);
-end;
-
+  不抛；ANote 即用户可见回执行文）。
+  P2-61 删恒启用旧别名（旧语义由 BreakpointSetEnabled(...,True) 承载）。 }
 { P2-47 显式 enabled 入口实现（与 CLI `--disabled`/daemon 同语义：
   本地表 Enabled 直写 + 快照推送；同 Id 覆盖不增行；封顶/忙态/空参
-  与 BreakpointSet 同形）。 }
+  fail-closed）。 }
 function TRuntimeBridge.BreakpointSetEnabled(const ATool, AInput: string;
   AEnabled: Boolean; out ANote: string): Boolean;
 var

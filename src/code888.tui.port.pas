@@ -142,10 +142,9 @@ type
     procedure RequestStatus;
     { P3-bptui：断点设点（管理表 + 推送本地 runtime；忙态/无会话/坏参
       即 False + ANote 回执，不抛）。
-      P2-47：显式 enabled 入口（与 CLI `--disabled`/daemon 同语义；
-      BreakpointSet 恒启用薄转发，零行为变）。 }
-    function BreakpointSet(const ATool, AInput: string;
-      out ANote: string): Boolean;
+      P2-47：显式 enabled 入口（与 CLI `--disabled`/daemon 同语义）；
+      P2-61：恒启用旧别名删除（零生产/门测调用，见 P2-56；旧形语义由
+      BreakpointSetEnabled(...,True) 单源承载）。 }
     function BreakpointSetEnabled(const ATool, AInput: string;
       AEnabled: Boolean; out ANote: string): Boolean;
     { P3-bptui：断点清除（幂等：未知 Id 亦 True，ANote 区分在席/缺席）。 }
@@ -243,10 +242,8 @@ type
     { F-F：always 批准应答（同批准 + Always 置位）。 }
     procedure AnswerConfirmAlways;
     function ListRecent: TSessionMetaArray;
-    { P3-bptui：断点面三法（IRunPort/ISnapshotPort 同签名；组合口径一致；
-      P2-47 加显式 enabled 入口）。 }
-    function BreakpointSet(const ATool, AInput: string;
-      out ANote: string): Boolean;
+    { P3-bptui：断点面二法（IRunPort/ISnapshotPort 同签名；组合口径一致；
+      P2-47 加显式 enabled 入口；P2-61 删恒启用旧别名）。 }
     function BreakpointSetEnabled(const ATool, AInput: string;
       AEnabled: Boolean; out ANote: string): Boolean;
     function BreakpointClear(const AId: string;
