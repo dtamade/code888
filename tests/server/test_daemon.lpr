@@ -43,6 +43,7 @@ uses
   code888.server.tcprpc,
   code888.server.superset,
   code888.tui.udssnap,
+  code888.tui.port,
   code888.tui.theme,
   code888.tui.session,
   code888.tui.loop.services,
@@ -1434,6 +1435,8 @@ var
   D: TJsonRpcDecodeResult;
   L: ITcpListener;
   Home, R, J, E: string;
+  LPayload, LTool, LInput: string;
+  LOn: Boolean;
   Rt: TUdsSnapRoute;
   Res: TUdsRpcResult;
 begin
@@ -1453,9 +1456,15 @@ begin
   Rt := TuiTcpStoreBreakpoint('127.0.0.1', L.LocalAddr.Port, True, '',
     'tcp-tui-1', 'g1', 'read', '', E);
   CheckTrue(Rt = urDaemon, 'tcp tui store reaches daemon: ' + E);
-  { P2-46：禁点写穿（TUI TCP 臂六参显式 False 落活 daemon）。 }
+  { P2-46：禁点写穿（TUI TCP 臂六参显式 False 落活 daemon）。
+    P2-51：picker off 载荷形（BuildEx(off)→ParseEx→跟随臂解析位；
+    硬编码 False 改走载荷，wire 形逐字节同形）。 }
+  LPayload := TuiBreakpointSetPayloadBuildEx('read', '', False);
+  CheckTrue(TuiBreakpointSetPayloadParseEx(LPayload, LTool, LInput, LOn),
+    'tcp picker off payload parses');
+  CheckFalse(LOn, 'tcp picker off payload carries off');
   Rt := TuiTcpStoreBreakpoint('127.0.0.1', L.LocalAddr.Port, True, '',
-    'tcp-tui-1', 'g3', 'read', '', E, True, False);
+    'tcp-tui-1', 'g3', LTool, LInput, E, True, LOn);
   CheckTrue(Rt = urDaemon, 'tcp tui disabled store reaches daemon: ' + E);
   { 跟随读：list 见裸名键行 }
   Rt := TuiTcpFetchBreakpoints('127.0.0.1', L.LocalAddr.Port, True, '',
@@ -1586,6 +1595,8 @@ var
   I: Integer;
   Rt: TUdsSnapRoute;
   J, E: string;
+  LPayload, LTool, LInput: string;
+  LOn: Boolean;
   Res: TUdsRpcResult;
 begin
   GUdsPath := '/tmp/code888-udstui-' + IntToStr(GetTickCount64) + '.sock';
@@ -1632,9 +1643,15 @@ begin
     'uds-tui-1', 'g2', 'read', '{"path":"/tmp/x"}', E);
   CheckTrue(Rt = urDaemon, 'uds tui exact store reaches daemon: ' + E);
   { P2-46：禁点写穿（TUI UDS 臂六参显式 False 落活 daemon；
-    缺省仍不送，见 test_rpc 纯面）。 }
+    缺省仍不送，见 test_rpc 纯面）。
+    P2-51：picker off 载荷形（BuildEx(off)→ParseEx→跟随臂解析位；
+    硬编码 False 改走载荷，wire 形逐字节同形）。 }
+  LPayload := TuiBreakpointSetPayloadBuildEx('read', '', False);
+  CheckTrue(TuiBreakpointSetPayloadParseEx(LPayload, LTool, LInput, LOn),
+    'uds picker off payload parses');
+  CheckFalse(LOn, 'uds picker off payload carries off');
   Rt := TuiUdsStoreBreakpoint(GUdsPath, 'sekret-token',
-    'uds-tui-1', 'g3', 'read', '', E, True, False);
+    'uds-tui-1', 'g3', LTool, LInput, E, True, LOn);
   CheckTrue(Rt = urDaemon, 'uds tui disabled store reaches daemon: ' + E);
   { 跟随读：list 见裸名键行（预载组，无预载即 'unknown session' 硬错） }
   Rt := TuiUdsFetchBreakpoints(GUdsPath, 'sekret-token',
