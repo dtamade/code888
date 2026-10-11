@@ -142,6 +142,9 @@ function JobStartedText(const AId: string): string;
 { 任务状态串（单源：落轨载荷 + server 只读面同值；
   'running/done/failed/cancelled'）。 }
 function JobStateToStr(S: TJobState): string;
+{ 空表词（纯；'no background jobs' 单源：行渲染空数组 + 桥异常 +
+  桩空表三处同词；P2-66 收敛手写字面，P2-65 断点空表词先例）。 }
+function JobsEmptyNoteText: string;
 { M-P2L1 心跳（纯函数）：running 即 +1（调用方节拍驱动），终态保持
   （hold，不回退）；负基线钳零。 }
 function JobHeartbeatTick(AState: TJobState; ALastBeat: Int64): Int64;
@@ -299,6 +302,12 @@ begin
     jsFailed: Result := 'failed';
     jsCancelled: Result := 'cancelled';
   end;
+end;
+
+{ P2-66 空表词实现（见上注；与行渲染空数组同值）。 }
+function JobsEmptyNoteText: string;
+begin
+  Result := 'no background jobs';
 end;
 
 constructor TJobRegistry.Create(AHost: ISubagentHost; AReg: TSubagentRegistry);

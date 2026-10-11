@@ -24,6 +24,7 @@ uses
   code888.session.migration,
   code888.config,
   code888.runtime.breakpoint,
+  code888.runtime.jobs,
   code888.workspace.permission,
   code888.tui.foldpersist,
   code888.tui.port,
@@ -3510,7 +3511,7 @@ begin
   R := E2EJobsRowsTwo;
   CheckEqual(E, TuiJobsRowsNote(R), 'row array renders');
   SetLength(R, 0);
-  CheckEqual('no background jobs', TuiJobsRowsNote(R), 'empty rows empty note');
+  CheckEqual(JobsEmptyNoteText, TuiJobsRowsNote(R), 'empty rows empty note');
   CheckTrue(TuiJobsNoteOf(E2EJobsWireJson, N), 'wire shape renders');
   CheckEqual(E, N, 'wire rows match hand-written rows');
   CheckTrue(TuiJobsNoteOf(
@@ -3518,7 +3519,7 @@ begin
     '{"id":"job:2","state":"done","beat":7,"recorded":true}]}', N),
     'good shape renders');
   CheckEqual('job:1 running 3, job:2 done 7', N, 'note rows');
-  CheckTrue(TuiJobsNoteOf('{"jobs":[]}', N) and (N = 'no background jobs'),
+  CheckTrue(TuiJobsNoteOf('{"jobs":[]}', N) and (N = JobsEmptyNoteText),
     'empty table empty note');
   CheckFalse(TuiJobsNoteOf('not json', N), 'bad json rejected');
   CheckFalse(TuiJobsNoteOf('{}', N), 'missing array rejected');

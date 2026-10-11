@@ -218,7 +218,7 @@ function GetState: SessionSnapshot;
   不抛）+ 簇/端口薄透出（`TRuntimeCluster.BackgroundJobSnapshots`/
   `TRuntimeJobsPort.Snapshots`，`FCJobReg=nil` 即空数组）；宿主节拍驱动与观测
   面板共用；状态串单源 `JobStateToStr`（P2-8 起 interface 导出，落轨载荷与
-  server 只读面同值 `running/done/failed/cancelled`）。对照：codex SessionTask（借状态快照语义）/ opencode list（借值拷贝
+  server 只读面同值 `running/done/failed/cancelled`）+ 空表词单源 `JobsEmptyNoteText`（行渲染空数组与桥异常/桩空表同词，P2-66）。对照：codex SessionTask（借状态快照语义）/ opencode list（借值拷贝
   行形）/ grok TasksPane（借面板只读）。
 - **宿主节拍收割（P2-4）**：`TJobRegistry.Tick`（无前台 turn 时的完成/心跳推进：
   全表 running 即 `FBeat` 心跳 +1，终态即 `RecordLocked` 落轨一次；只落轨不组

@@ -22,6 +22,7 @@ uses
   nextpas.core.json.types,
   nextpas.core.text.conv,
   code888.runtime.breakpoint,
+  code888.runtime.jobs,
   code888.session,
   code888.tui.foldpersist;
 
@@ -412,7 +413,7 @@ begin
       IntToStr(ARows[I].Beat);
   end;
   if Result = '' then
-    Result := 'no background jobs';
+    Result := JobsEmptyNoteText;
 end;
 
 { P2-24 断点在表行文实现（见上注；行文与桥 `BreakpointListNote`

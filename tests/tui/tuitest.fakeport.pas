@@ -7,6 +7,7 @@ interface
 
 uses
   nextpas.core.fs.base,
+  code888.runtime.jobs,
   code888.session,
   code888.tui.foldpersist,
   code888.tui.port;
@@ -332,7 +333,7 @@ begin
     ANote := ANote + JobsTable[I];
   end;
   if ANote = '' then
-    ANote := 'no background jobs';
+    ANote := JobsEmptyNoteText;
   Result := True;
 end;
 

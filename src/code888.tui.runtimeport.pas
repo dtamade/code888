@@ -1852,7 +1852,7 @@ begin
     ANote := code888.tui.port.TuiJobsRowsNote(LRows);
   except
     on E: Exception do
-      ANote := 'no background jobs';
+      ANote := code888.runtime.jobs.JobsEmptyNoteText;
   end;
 end;
 
