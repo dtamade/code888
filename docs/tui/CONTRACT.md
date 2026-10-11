@@ -1535,4 +1535,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_daemon` 79→**80/0/0**（含新增 live 1）。
 ---
 
+## 47.12 P2-32 UDS 跟随读预载对齐（2026-10-11 落地；§47.11 后追加，只增不改旧节）
+
+> 范围：UDS 跟随读（`TuiUdsFetchJobs/FetchBreakpoints` 经 `UdsJobsList/UdsBreakpointList`）沿旧直调路，跨进程恒 `unknown session`——TCP 臂 P2-30 早已预载对齐，本刀收敛 UDS 读臂。
+
+- 落点：server 侧 `UdsJobsList/UdsBreakpointList` 改经预载直调组 + `UdsFollowParams` 内点；TUI 臂零改动（经同通道自动对齐）；`TestUdsTuiFollowLiveViaProductDial` 落活（与 P2-31 TCP 臂同形，唯传输为 UDS）。
+- 三仓对照择优：沿 §47.11 结论（本刀非产品面变更（不断言新语义，只收敛传输组装），不另立对照）。
+- 层规：server 单模块 + 门测单文件范围（tui/cli/runtime 零改动；core 零改动）。
+- 门测：`test_daemon` 80→**81/0/0**（含新增 live 1）。
+---
+
 本文件作为 tui 层稳定契约。
