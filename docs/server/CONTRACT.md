@@ -400,6 +400,11 @@ function ParseIdentityParams(const P: TJsonValue;
 - **面**：`TcpJobsList/TcpBreakpointList/TcpBreakpointSetPrimed/TcpBreakpointClearPrimed`（与 `UdsJobsList/UdsBreakpointList/UdsBreakpointSetPrimed/UdsBreakpointClearPrimed` 一一对称，唯传输为 TCP：内部经 `TcpSessionPrimeAndCall` 同连接 auth → load → 主请求；params 由 `TcpFollowParams` JsonBuilder 单源构造，缺席键不送；decide/approve 系无 TCP 通道，禁预载不变）。
 - **门测**：`test_loop` `tcp follow absent hard-error` 经本四通道直驱（拒连即硬错）；e2e A–F 零回归。
 
+## 9.9 TCP-TUI live 落活（P2-31，2026-10-11；§9.8 后追加，只增不改旧节）
+
+- **面**：`TestTcpTuiFollowLiveViaProductDial`（test_daemon 真 listener + 真 ServeAcceptLoop：A 连接 create 后关连接，TUI TCP 臂新拨号同连接 load 预载 + 主请求；名键 set（无 input）→ list 见裸 `read` 键 → 类型化 set/list/jobs 直驱同形 → clear + drop 空表 → 缺席硬错禁回退；与 e2e 场景 F（CLI 臂）同形，补 TUI 臂 live 缺口）。
+- **门测**：`test_daemon` 79→**80/0/0**（含新增 live 1；拒连/缺席硬错由 P2-30 门测覆盖，面板泵缝由 test_loop 纯面覆盖）。
+
 ## 10. 相关文档
 
 | 文档 | 说明 |

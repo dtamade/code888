@@ -1524,6 +1524,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 三仓对照择优：沿 §47.9 结论（同连接 load → 主请求；本刀非产品面变更（哪条链路跟随），不另立对照）。
 - 层规：tui 单模块 + server 加性只增 TCP 类型化通道（tcprpc 四通道 + params 内点）+ cli 解析/装配/help 薄层；runtime/core 零改动。
 - 门测：`test_phase1` `cli tui tcp arm`（解析双给/单给/互斥/非法端口 + 分发 1 族；191/0/0）+ `test_loop` `tcp follow absent hard-error`（未配即本地/拒连即硬错 + tcp: 前缀；面板缝缺席双面）+ `test_runner` facade 窄面 2→3；`test_loop` 81/0/0 + `test_phase1` 191/0/0 + `test_runner` 12/0/0 + `test_rpc` 21/0/0 + `test_agent` 137/0/0。
+
+## 47.11 P2-31 TCP-TUI live 落活（2026-10-11 落地；§47.10 后追加，只增不改旧节）
+
+> 范围：P2-30 的 TCP 臂只有拒连/缺席门测，零 live 覆盖——本刀经 test_daemon 真拨号落活 TUI 臂（与 e2e 场景 F 的 CLI 臂同形）。
+
+- 落点：`TestTcpTuiFollowLiveViaProductDial`（真 listener + 真 ServeAcceptLoop；A 连接 create 后关连接→TUI 臂写穿/跟随读/类型化通道/jobs/清除/空表/缺席硬错全过）。
+- 三仓对照择优：沿 §47.10 结论（本刀非产品面变更（不断言新语义，只落活既有臂），不另立对照）。
+- 层规：server 门测单文件范围（src 零改动；tui/cli/runtime/core 零改动）。
+- 门测：`test_daemon` 79→**80/0/0**（含新增 live 1）。
 ---
 
 本文件作为 tui 层稳定契约。
