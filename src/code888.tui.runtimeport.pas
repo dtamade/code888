@@ -188,9 +188,12 @@ type
     { M7×D19 刀 3：工作树恢复状态（状态条展示；nil 安全——'unavailable' 带 error） }
     function WorkspaceInfo: TTuiWorkspaceInfo;
     { P3-bptui：断点面三法（IRunPort 写二 + ISnapshotPort 读一；
-      本地表 + 推送 FRuntime；忙态写拒、读放行；不抛）。 }
+      本地表 + 推送 FRuntime；忙态写拒、读放行；不抛；
+      P2-47 加显式 enabled 入口，BreakpointSet 恒启用薄转发）。 }
     function BreakpointSet(const ATool, AInput: string;
       out ANote: string): Boolean;
+    function BreakpointSetEnabled(const ATool, AInput: string;
+      AEnabled: Boolean; out ANote: string): Boolean;
     function BreakpointClear(const AId: string;
       out ANote: string): Boolean;
     function BreakpointList(out ANote: string): Boolean;
@@ -1731,6 +1734,16 @@ end;
   不抛；ANote 即用户可见回执行文）。 }
 function TRuntimeBridge.BreakpointSet(const ATool, AInput: string;
   out ANote: string): Boolean;
+begin
+  { P2-47：恒启用薄转发显式入口（零行为变；loop/picker 仍走本形）。 }
+  Result := BreakpointSetEnabled(ATool, AInput, True, ANote);
+end;
+
+{ P2-47 显式 enabled 入口实现（与 CLI `--disabled`/daemon 同语义：
+  本地表 Enabled 直写 + 快照推送；同 Id 覆盖不增行；封顶/忙态/空参
+  与 BreakpointSet 同形）。 }
+function TRuntimeBridge.BreakpointSetEnabled(const ATool, AInput: string;
+  AEnabled: Boolean; out ANote: string): Boolean;
 var
   LKey, LId: string;
 begin
@@ -1753,7 +1766,7 @@ begin
   { 本地 Id：tool 即 Id（picker 候选 tool 唯一面；同 tool 覆盖不增行，
     server 以显式 id 键，TUI 以 tool 键——两表面互不共享）。 }
   LId := ATool;
-  if not code888.runtime.breakpoint.BreakpointSet(FBp, LId, LKey, True) then
+  if not code888.runtime.breakpoint.BreakpointSet(FBp, LId, LKey, AEnabled) then
   begin
     ANote := 'usage: tool is required';
     Exit;

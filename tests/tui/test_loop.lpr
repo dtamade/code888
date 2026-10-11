@@ -3528,7 +3528,9 @@ end;
 
 { P2-20 TUI 桥名键同步（真桥直驱）：空 input 即名键（与 server P2-18
   同形；语义由 runtime 叶 `BreakpointNameKeyOf` 单源保证，跨层直引禁）；
-  exact 路径零变；空 tool 仍用法错。 }
+  exact 路径零变；空 tool 仍用法错。
+  P2-47 显式 enabled 入口（真桥直驱）：BreakpointSet 恒 on 薄转发；
+  BreakpointSetEnabled(False) 落表 off + 行文 off + 覆盖翻位。 }
 procedure TestBreakpointBridgeNameKey;
 var
   Br: TRuntimeBridge;
@@ -3544,6 +3546,14 @@ begin
     CheckTrue(Br.BreakpointList(BrNote), 'list after overwrite ok');
     CheckFalse(Br.BreakpointSet('', '', BrNote), 'empty tool refused');
     CheckEqual('usage: tool is required', BrNote, 'usage note synced');
+    CheckTrue(Br.BreakpointSetEnabled('Sed', '', False, BrNote), 'disabled set ok');
+    CheckEqual('breakpoint set: Sed', BrNote, 'disabled note');
+    CheckTrue(Br.BreakpointList(BrNote), 'list after disabled ok');
+    CheckTrue(Pos('Sed off', BrNote) > 0, 'disabled row off');
+    CheckTrue(Br.BreakpointSetEnabled('Sed', '', True, BrNote), 'reenable ok');
+    CheckTrue(Br.BreakpointList(BrNote), 'list after reenable ok');
+    CheckTrue(Pos('Sed on', BrNote) > 0, 'reenabled row on');
+    CheckFalse(Br.BreakpointSetEnabled('', '', False, BrNote), 'empty tool refused enabled');
   finally
     Br.Free;
   end;

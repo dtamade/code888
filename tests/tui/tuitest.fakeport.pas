@@ -84,9 +84,12 @@ type
     function ListRecent: TSessionMetaArray;
     function ListDir(const ABase: string): TDirEntryArray;
     function ListDirFailed: Boolean;
-    { P3-bptui：断点面三法（IRunPort 写二 + ISnapshotPort 读一） }
+    { P3-bptui：断点面三法（IRunPort 写二 + ISnapshotPort 读一；
+      P2-47 加显式 enabled 入口，桩记 enabled 位）。 }
     function BreakpointSet(const ATool, AInput: string;
       out ANote: string): Boolean;
+    function BreakpointSetEnabled(const ATool, AInput: string;
+      AEnabled: Boolean; out ANote: string): Boolean;
     function BreakpointClear(const AId: string;
       out ANote: string): Boolean;
     function BreakpointList(out ANote: string): Boolean;
@@ -232,14 +235,25 @@ begin
 end;
 
 { P3-bptui：断点面桩实现（表内存真源；同 Id 覆盖；缺席清幂等 True；
-  Fake*Ok=False 注入失败（ANote 载 FakeBpNote），供 loop 回执断言）。 }
+  Fake*Ok=False 注入失败（ANote 载 FakeBpNote），供 loop 回执断言；
+  P2-47：显式 enabled 入口记 `tool#10input#10on|off`，BreakpointSet
+  薄转发恒 on）。 }
 function TFakeRuntimePort.BreakpointSet(const ATool, AInput: string;
   out ANote: string): Boolean;
+begin
+  Result := BreakpointSetEnabled(ATool, AInput, True, ANote);
+end;
+
+function TFakeRuntimePort.BreakpointSetEnabled(const ATool, AInput: string;
+  AEnabled: Boolean; out ANote: string): Boolean;
 var
   I: Integer;
   LKey: string;
 begin
-  LKey := ATool + #10 + AInput;
+  if AEnabled then
+    LKey := ATool + #10 + AInput + #10 + 'on'
+  else
+    LKey := ATool + #10 + AInput + #10 + 'off';
   System.SetLength(BpSetCalls, System.Length(BpSetCalls) + 1);
   BpSetCalls[System.Length(BpSetCalls) - 1] := LKey;
   if not FakeBpSetOk then
