@@ -499,6 +499,11 @@ function ParseIdentityParams(const P: TJsonValue;
 - **面**：`UdsFollowParams`/`TcpFollowParams`/`UdsBreakpointSetPrimed`/`TcpBreakpointSetPrimed` 四形扩为六参（`AWithEnabled/AEnabled`，与 CLI `BpParamsJson`/`ClientBreakpointSet` 同对形；缺省不送，daemon 侧缺席即缺省 true——见 `HandleBreakpointSet`，故缺省零行为变；TUI 跟随臂仍走缺省，与本地窄口恒启用同形——见 runtimeport `BreakpointSet`）。对照：三仓均无调用键断点 enabled 输送先例（codex/opencode/grok-breakpoint 无此键），本刀沿既有对形，不另立对照。
 - **门测**：`test_rpc` 23/0/0（params 纯面 + parity 续断言：缺省无键 + 显式双值跨传输等值）+ `test_daemon` 81/0/0 + `test_loop` 84/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0。
 
+## 9.23 跟随禁用 picker 载荷形（P2-51，2026-10-11；§9.22 后追加，只增不改旧节）
+
+- **面**：`TestTcp/UdsTuiFollowLiveViaProductDial` 禁用腿改走 picker 载荷形（`TuiBreakpointSetPayloadBuildEx('read','',False)` → `TuiBreakpointSetPayloadParseEx` 解析位 → 跟随臂 `AWithEnabled/AEnabled`；硬编码 `True,False` 改走解析出的 `LTool/LInput/LOn`，wire 逐字节同形——见 P2-43 单源 + P2-45 缺省无键腿）。对照：沿 §9.22 结论（本刀非产品面变更，只改门测不断言新语义，不另立对照）。
+- **门测**：`test_daemon` 81/0/0（含改写禁用双腿：载荷解析 + off 位 + 回读 `enabled:false` + 清表）+ `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0。
+
 ---
 
 本文件作为 server 层稳定契约。

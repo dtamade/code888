@@ -1690,6 +1690,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块（input 决策 + nodemodal 装配 + keyroute 执行 + view footer + test_session 真路 Space 腿；server/runtime/cli/loop 零改）。
 - 三仓对照择优：借 codex picker `space to toggle` 形（`external_agent_config_migration` 快照行）+ review 面 `rkToggle` 同形（`AEv.Ch = 32` 先例）；opencode/grok 无逐断点禁用键，三家均无调用键断点 enabled 键面，输送形沿 CLI `--disabled` 对形。
 - 门测：`test_tui_session` 226/0/0（含新增真路 Space 腿：off 载荷 + 关 picker + 选中落位）+ `test_loop` 85/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0。
+
+## 47.30 P2-51 跟随禁用 picker 载荷形（2026-10-11 落地；§47.29 后追加，只增不改旧节）
+
+> 范围：server 门测双 live 腿改走 picker 载荷形（`BuildEx('read','',False)` → `ParseEx` 解析位 → 跟随臂 `LTool/LInput/LOn`；硬编码 `True,False` 改走解析值，wire 逐字节同形——见 §47.28 三段形 + server §9.22 缺省无键腿；src 零改，门测单文件）。
+
+- 落点：server 门测单文件（test_daemon 双腿 + `code888.tui.port` uses；src/tui/cli/runtime 零改）。
+- 三仓对照择优：沿 §47.29 结论（本刀非产品面变更，只改门测不断言新语义，不另立对照）。
+- 门测：`test_daemon` 81/0/0（含改写禁用双腿：载荷解析 + off 位 + 回读 `enabled:false` + 清表）+ `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0。
 - 门测：回归即门（`test_loop` 84/0/0 + `test_daemon` 81/0/0 live 双绿 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0 + e2e A–G 18 PASS）。
 ---
 
