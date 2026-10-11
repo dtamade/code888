@@ -10,6 +10,9 @@
      → control/status → control/shutdown 优雅关停（退出码 0——刀 14 修复
      case 尾部 Result := 1 兜底覆盖 daemon 退出码的缺陷）。
   C. daemon 无 --tools：无 warning；auth + status 回归。
+  D. daemon 断点名键 live（P2-18 落活 daemon）：set 无 input 即裸 tool
+     名键（经 list 读 key 断言）+ 有 input 即 exact 键零回归 +
+     双 clear 后空表 + 优雅关停。
 返回 0 = 全部通过；非 0 = 任一场景失败。
 """
 import json
@@ -162,6 +165,57 @@ def daemon_handshake(sockpath: str, home: str) -> None:
         c.close()
 
 
+def breakpoint_namekey(sockpath: str, home: str) -> None:
+    """D. 断点名键 live E2E（P2-18 落活 daemon）：无 input 即裸 tool 名键。
+
+    set 只回 `{"ok":true}`（key 不回显），经 list 读 key 断言；
+    exact 面（有 input 即 `tool:input`）同跑零回归；双 clear 后空表。"""
+    tokfile = os.path.join(home, ".code888", "server.auth")
+    tok = open(tokfile).read().strip()
+    assert tok, "server.auth token missing"
+    c = RpcClient(sockpath)
+    try:
+        r = c.rpc("code888/auth", {"token": tok})
+        assert '"result":null' in r, f"auth failed: {r[:120]}"
+
+        r = c.rpc("initialize")
+        assert 'capabilities' in r, f"initialize failed: {r[:120]}"
+
+        r = c.rpc("code888/session/create", {"id": "e2e-bp", "root": "/tmp"},
+                  want=2)
+        assert '"result":{"id":"e2e-bp"' in r, f"create failed: {r[:120]}"
+
+        r = c.rpc("code888/breakpoint/set",
+                  {"sessionId": "e2e-bp", "id": "bp1", "tool": "read"})
+        assert '"ok":true' in r, f"breakpoint/set failed: {r[:160]}"
+
+        r = c.rpc("code888/breakpoint/list", {"sessionId": "e2e-bp"})
+        assert '"key":"read"' in r, f"name-key missing in list: {r[:200]}"
+
+        r = c.rpc("code888/breakpoint/set",
+                  {"sessionId": "e2e-bp", "id": "bp2", "tool": "read",
+                   "input": '{"path":"a"}'})
+        assert '"ok":true' in r, f"exact set failed: {r[:160]}"
+
+        r = c.rpc("code888/breakpoint/list", {"sessionId": "e2e-bp"})
+        assert 'read:{' in r, f"exact key missing in list: {r[:200]}"
+
+        r = c.rpc("code888/breakpoint/clear",
+                  {"sessionId": "e2e-bp", "id": "bp1"})
+        assert '"ok":true' in r, f"clear bp1 failed: {r[:160]}"
+        r = c.rpc("code888/breakpoint/clear",
+                  {"sessionId": "e2e-bp", "id": "bp2"})
+        assert '"ok":true' in r, f"clear bp2 failed: {r[:160]}"
+
+        r = c.rpc("code888/breakpoint/list", {"sessionId": "e2e-bp"})
+        assert '"breakpoints":[]' in r, f"list not empty after clear: {r[:200]}"
+
+        r = c.rpc("code888/control/shutdown")
+        assert '"result":null' in r, f"shutdown failed: {r[:120]}"
+    finally:
+        c.close()
+
+
 def main() -> int:
     global BIN
     ap = __import__("argparse").ArgumentParser()
@@ -240,6 +294,35 @@ def main() -> int:
             print(f"{'PASS' if c1 else 'FAIL'}: daemon no-tools -> no warning"
                   f" (exit rc={rc})")
             ok = ok and c1
+    finally:
+        if p.poll() is None:
+            p.kill()
+        p.wait(timeout=5)
+        import shutil
+        shutil.rmtree(home, ignore_errors=True)
+
+    # D. daemon 断点名键 live E2E（P2-18 落活 daemon）
+    p, sock, home = run_daemon(tools=True, with_config=True)
+    try:
+        if not wait_sock(sock):
+            print("FAIL: daemon (breakpoint) socket never appeared")
+            ok = False
+        else:
+            try:
+                breakpoint_namekey(sock, home)
+                print("PASS: daemon breakpoint name-key live "
+                      "(set-nokey/list/exact/clear-empty/shutdown)")
+            except AssertionError as e:
+                print(f"FAIL: daemon breakpoint name-key: {e}")
+                ok = False
+            except (socket.error, OSError) as e:
+                print(f"FAIL: daemon breakpoint connect: {e}")
+                ok = False
+            rc = p.wait(timeout=10)
+            d1 = rc == 0
+            print(f"{'PASS' if d1 else 'FAIL'}: daemon breakpoint shutdown "
+                  f"exit 0 (rc={rc})")
+            ok = ok and d1
     finally:
         if p.poll() is None:
             p.kill()
