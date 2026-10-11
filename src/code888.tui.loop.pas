@@ -436,6 +436,8 @@ var
   LTool2, LReason2, LNote2: string;
   { P2-13 daemon 跟随读暂存（jobs 分支专用；与 PumpUdsFollow 同源）。 }
   LSessId2, LJobsJson, LErr2: string;
+  { P2-24 断点跟随读暂存（breakpoint 分支专用；与上同源）。 }
+  LBpJson: string;
 begin
   { G12：全窄口 nil 即整效果无操作（兼容旧 `FBridge=nil` 早退语义）；
     部分窄口缺席只禁对应分支，其余照走（fail-closed 逐分支）。 }
@@ -541,6 +543,31 @@ begin
       end;
     efBreakpointList:
       begin
+        { P2-24 daemon 跟随读（与 efJobsList P2-13 同路由决策：
+          UDS 跟随链路在场即读 daemon 在表，缺席/取数失败即回退本地
+          窄口；硬错即错行回显禁回退，与 udssnap 同语义）。 }
+        if Trim(FUdsSock) <> '' then
+        begin
+          LSessId2 := '';
+          if FSession <> nil then
+            LSessId2 := FSession.State.Status.SessionId;
+          case TuiUdsFetchBreakpoints(FUdsSock, FUdsToken, LSessId2,
+            LBpJson, LErr2) of
+            urDaemon:
+              begin
+                if TuiBreakpointListNoteOf(LBpJson, LNote2) then
+                  FSession.SetCopyHint(LNote2)
+                else
+                  FSession.SetCopyHint('uds: daemon: bad breakpoint shape');
+                Exit(True);
+              end;
+            urHardError:
+              begin
+                FSession.SetCopyHint(LErr2);
+                Exit(True);
+              end;
+          end;
+        end;
         if FSnap = nil then Exit;
         if FSnap.BreakpointList(LNote2) then
           FSession.SetCopyHint(LNote2)

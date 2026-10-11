@@ -282,6 +282,12 @@ function TuiJobsNoteOf(const AResultJson: string; out ANote: string): Boolean;
   空数组即 'no background jobs'；不抛）：桥本地行文与 daemon 跟随
   行文唯一文本环，解析/快照两路只备行数组。 }
 function TuiJobsRowsNote(const ARows: array of TUiJobRow): string;
+{ P2-24 断点在表行文单源（TUI slash 回显与 daemon 跟随同文）：
+  wire 形 `{"breakpoints":[...]}` 经本函数解析行（id/enabled/key 三键齐且
+  类型对；key 不上行文，行文与桥 `BreakpointList` 同 `id on|off` 形；
+  坏形即 False）→ 行文拼串。空表即 'no breakpoints'。 }
+function TuiBreakpointListNoteOf(const AResultJson: string;
+  out ANote: string): Boolean;
 
 implementation
 
@@ -365,6 +371,54 @@ begin
   end;
   if Result = '' then
     Result := 'no background jobs';
+end;
+
+{ P2-24 断点在表行文实现（见上注；行文与桥 `BreakpointListNote`
+  同 `id on|off` 形，key 不上行文——面板行/parser 同形消费）。 }
+function TuiBreakpointListNoteOf(const AResultJson: string;
+  out ANote: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root, L, Item, IdV, EnV, KeyV: TJsonValue;
+  I: Integer;
+  LState: string;
+begin
+  ANote := '';
+  Result := False;
+  Doc := JsonParse(AResultJson);
+  if Doc.HasError then
+    Exit;
+  Root := Doc.Root;
+  if not Root.IsObject then
+    Exit;
+  L := Root.ObjectGet('breakpoints');
+  if not (L.IsValid and (L.Kind = jnkArray)) then
+    Exit;
+  for I := 0 to Integer(L.ArrayLen) - 1 do
+  begin
+    Item := L.ArrayGet(I);
+    if not Item.IsObject then
+      Exit;
+    IdV := Item.ObjectGet('id');
+    EnV := Item.ObjectGet('enabled');
+    KeyV := Item.ObjectGet('key');
+    if not (IdV.IsValid and (IdV.Kind = jnkString)) then
+      Exit;
+    if not (EnV.IsValid and EnV.IsBool) then
+      Exit;
+    if not (KeyV.IsValid and (KeyV.Kind = jnkString)) then
+      Exit;
+    if EnV.AsBool then
+      LState := 'on'
+    else
+      LState := 'off';
+    if ANote <> '' then
+      ANote := ANote + ', ';
+    ANote := ANote + IdV.AsStr.ToString + ' ' + LState;
+  end;
+  if ANote = '' then
+    ANote := 'no breakpoints';
+  Result := True;
 end;
 
 end.

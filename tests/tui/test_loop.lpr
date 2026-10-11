@@ -3286,6 +3286,34 @@ begin
     Res, Err);
   CheckTrue(R = urLocal, 'absent jobs falls back local');
   CheckEqual('', Err, 'jobs fallback carries no error');
+  R := TuiUdsFetchBreakpoints('/tmp/code888-d2-absent-abcdef.sock', '',
+    'sess-1', Res, Err);
+  CheckTrue(R = urLocal, 'absent breakpoints falls back local');
+  CheckEqual('', Err, 'breakpoints fallback carries no error');
+end;
+
+{ P2-24 断点在表行文单源（与桥 `BreakpointList` 同 `id on|off` 形；
+  key 不上行文；坏形即 False 不编造行）。 }
+procedure TestBreakpointListNoteOf;
+var
+  N: string;
+begin
+  CheckTrue(TuiBreakpointListNoteOf(
+    '{"breakpoints":[{"id":"n1","enabled":true,"key":"Read"},' +
+    '{"id":"e1","enabled":false,"key":"Read:{\"p\":\"a\"}"}]}', N),
+    'wire shape renders');
+  CheckEqual('n1 on, e1 off', N, 'note rows');
+  CheckTrue(TuiBreakpointListNoteOf('{"breakpoints":[]}', N) and
+    (N = 'no breakpoints'), 'empty table empty note');
+  CheckFalse(TuiBreakpointListNoteOf('not json', N), 'bad json rejected');
+  CheckFalse(TuiBreakpointListNoteOf('{}', N), 'missing array rejected');
+  CheckFalse(TuiBreakpointListNoteOf('{"breakpoints":{}}', N),
+    'object rejected');
+  CheckFalse(TuiBreakpointListNoteOf(
+    '{"breakpoints":[{"id":"n1"}]}', N), 'row missing fields rejected');
+  CheckFalse(TuiBreakpointListNoteOf(
+    '{"breakpoints":[{"id":"n1","enabled":"yes","key":"Read"}]}', N),
+    'enabled string rejected');
 end;
 
 { P2-14 jobs 桥行文单源货架：同一单源 `TuiJobsRowsNote` 的三路
@@ -3568,6 +3596,7 @@ begin
   T.Test('jobs tick pump (P2-6)', @TestLoopJobsTickPump);
   T.Test('jobs list effect via ports (P2-10)', @TestLoopJobsListEffect);
   T.Test('jobs note single source (P2-13)', @TestJobsNoteOf);
+  T.Test('breakpoint list note single source (P2-24)', @TestBreakpointListNoteOf);
   T.Test('jobs bridge single source (P2-14)', @TestJobsBridgeSingleSource);
   T.Test('notify title seq (G23)', @TestLoopNotifyTitleSeq);
   T.Test('notify bel gated (G23)', @TestLoopNotifyBelGated);

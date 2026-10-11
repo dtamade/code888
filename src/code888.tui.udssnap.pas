@@ -64,6 +64,10 @@ function TuiUdsFetchSnapshot(const ASockPath, AToken, ASessionId: string;
 { P2-13 jobs 在表取数（UDS 短连接；语义见上注；路由分类与上二者同形）。 }
 function TuiUdsFetchJobs(const ASockPath, AToken, ASessionId: string;
   out AResultJson, AErr: string): TUdsSnapRoute;
+{ P2-24 断点在表取数（UDS 短连接；语义见上注；路由分类与上三者同形；
+  ResultJson 即 `BreakpointList` 原文，见 server CONTRACT §9.5）。 }
+function TuiUdsFetchBreakpoints(const ASockPath, AToken, ASessionId: string;
+  out AResultJson, AErr: string): TUdsSnapRoute;
 function TuiUdsSubscribe(const ASockPath, AToken, ASessionId: string;
   out AErr: string): TUdsSnapRoute;
 
@@ -196,6 +200,29 @@ begin
   if Trim(ASockPath) = '' then
     Exit(urLocal);
   Res := code888.server.udsrpc.UdsJobsList(ASockPath, AToken, ASessionId);
+  Result := SnapRouteOfRes(ASockPath, Res);
+  case Result of
+    urDaemon: AResultJson := Res.ResultJson;
+    urHardError:
+      begin
+        AErr := 'uds: daemon: ' + Res.ErrorMessage +
+          ' (code ' + IntToStr(Res.ErrorCode) + ')';
+      end;
+  end;
+end;
+
+{ P2-24 断点在表取数实现（见上注；与上三者同形）。 }
+function TuiUdsFetchBreakpoints(const ASockPath, AToken, ASessionId: string;
+  out AResultJson, AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AResultJson := '';
+  AErr := '';
+  if Trim(ASockPath) = '' then
+    Exit(urLocal);
+  Res := code888.server.udsrpc.UdsBreakpointList(ASockPath, AToken,
+    ASessionId);
   Result := SnapRouteOfRes(ASockPath, Res);
   case Result of
     urDaemon: AResultJson := Res.ResultJson;

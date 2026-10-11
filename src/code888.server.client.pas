@@ -50,6 +50,9 @@ function ClientPermissionRules(const AId: string): string;
 { P2-8 jobs 只读面查询形（sessionId!；daemon 在表快照只读；
   结果 `JobsList` 行 id/state/beat/recorded，见 server CONTRACT §9.6） }
 function ClientJobsList(const AId, ASessionId: string): string;
+{ P2-24 断点只读面查询形（sessionId!；daemon 在表快照只读；
+  结果 `BreakpointList` 行 id/enabled/key，见 server CONTRACT §9.5） }
+function ClientBreakpointList(const AId, ASessionId: string): string;
 
 { 应答分类（坏帧即 cakBadFrame，不抛） }
 function ClientClassify(const AResponseJson: string): TClientAnswer;
@@ -152,6 +155,19 @@ begin
   B.Str(ASessionId);
   B.EndObject;
   Result := EncodeReq(AId, 'code888/jobs/list', B.ToString);
+end;
+
+{ P2-24：breakpoint/list 通道查询形（见上注；与 ClientJobsList 同形）。 }
+function ClientBreakpointList(const AId, ASessionId: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('sessionId');
+  B.Str(ASessionId);
+  B.EndObject;
+  Result := EncodeReq(AId, 'code888/breakpoint/list', B.ToString);
 end;
 
 function ClientSessionExport(const AId, ASessionId: string;
