@@ -1572,4 +1572,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_rpc` 23/0/0 + daemon live 双绿（零回归）。
 ---
 
+## 47.16 P2-36 跟随 queue 投影接线（2026-10-11 落地；§47.15 后追加，只增不改旧节）
+
+> 范围：跟随 queue 解析（`TuiUdsParseFollowQueue`，H S5）与会话写点（`SetFollowQueue/SetFollowStale` + `FollowStateProj` + 状态条 `FollowNote`）之间断线——双泵只清 stale/错行，从不投影 queue（接口注“无排队数据可投影”已过期，daemon `HandleStateGet` 早回 `queue{position,waitMs,canCancel,order}+cancel+stale`）。本刀接线，server 零改动。
+
+- 落点：tui 单模块（loop.services 缝 + 双泵 + udssnap 注记 + test_loop 用例 2）：`LoopFollowQueueApply`（快照→写点，排队变化即 True，纯 stale 翻转只写态不求重渲——沿 D-UDS-L1 旧口径，live 门 `dw pump daemon clean no redraw` pin 住）+ `LoopFollowClear`（无远端/无快照即清排队/stale，同口径）+ 双泵 daemon 臂投影（有快照即 Apply，无快照即 Clear；硬错不动排队 fail-closed）+ 本地臂 Clear（无远端即无排队）+ 对端 cancel 归因仍后刀（无会话槽位，`FCancelLocal` 只记本端 latch，不消费 `cancelled/by/canCancel`）。
+- 三仓对照择优：沿 §47.15 结论（本刀非产品面变更（只接既有解析到既有写点），不另立对照）。
+- 门测：`test_loop` 81→**83/0/0**（含新增缝 2：apply 全路 + 泵本地清零；live 双绿零回归由 `test_daemon` 81/0/0 保证）+ `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 191/0/0。
+---
+
 本文件作为 tui 层稳定契约。

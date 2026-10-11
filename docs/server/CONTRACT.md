@@ -425,6 +425,11 @@ function ParseIdentityParams(const P: TJsonValue;
 - **面**：`UdsBreakpointSet/Clear` 直调旧形删除（零调用点；P2-25 落地后 P2-28 预载组替代，P2-32/33 起读/写全线经预载直调组单路；tui CONTRACT §47.5 同步改 Primed 口径）。`server.client` 查询形保留（门测纯面直测引用，不删）。
 - **门测**：`test_rpc` 23/0/0 + live 双绿零回归（删死码行为零变）。
 
+## 9.14 跟随 queue 投影接线（P2-36，2026-10-11；§9.13 后追加，只增不改旧节）
+
+- **面**：server 零改动（本刀纯 TUI 接线；daemon 快照 `queue/cancel/stale` 形见 §11 H S5 跟进，零变）。TUI 双泵经 `LoopFollowQueueApply/Clear` 投影 queue/stale 到会话写点，行为由 `test_daemon` live 双用例零回归保证（81/0/0）。
+- **门测**：`test_daemon` 81/0/0（零回归）+ `test_loop` 81→83/0/0（TUI 侧新增缝 2，见 tui CONTRACT §47.16）。
+
 ## 10. 相关文档
 
 | 文档 | 说明 |
