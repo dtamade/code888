@@ -21,6 +21,7 @@ uses
   nextpas.core.json.value,
   nextpas.core.json.types,
   nextpas.core.text.conv,
+  code888.runtime.breakpoint,
   code888.session,
   code888.tui.foldpersist;
 
@@ -299,6 +300,7 @@ function TuiJobsRowsNote(const ARows: array of TUiJobRow): string;
 { P2-24 断点在表行文单源（TUI slash 回显与 daemon 跟随同文）：
   wire 形 `{"breakpoints":[...]}` 经本函数解析行（id/enabled/key 三键齐且
   类型对；key 不上行文，行文与桥 `BreakpointList` 同 `id on|off` 形；
+  显示词经 runtime.breakpoint.BreakpointEnabledStateText 单源（P2-58）；
   坏形即 False）→ 行文拼串。空表即 'no breakpoints'。 }
 function TuiBreakpointListNoteOf(const AResultJson: string;
   out ANote: string): Boolean;
@@ -416,14 +418,15 @@ begin
 end;
 
 { P2-24 断点在表行文实现（见上注；行文与桥 `BreakpointListNote`
-  同 `id on|off` 形，key 不上行文——面板行/parser 同形消费）。 }
+  同 `id on|off` 形，key 不上行文——面板行/parser 同形消费；
+  P2-58 显示词单源：经 runtime.breakpoint.BreakpointEnabledStateText，
+  与 ListNote/面板行同词，不手写 on|off 分支）。 }
 function TuiBreakpointListNoteOf(const AResultJson: string;
   out ANote: string): Boolean;
 var
   Doc: IJsonDocument;
   Root, L, Item, IdV, EnV, KeyV: TJsonValue;
   I: Integer;
-  LState: string;
 begin
   ANote := '';
   Result := False;
@@ -450,13 +453,10 @@ begin
       Exit;
     if not (KeyV.IsValid and (KeyV.Kind = jnkString)) then
       Exit;
-    if EnV.AsBool then
-      LState := 'on'
-    else
-      LState := 'off';
     if ANote <> '' then
       ANote := ANote + ', ';
-    ANote := ANote + IdV.AsStr.ToString + ' ' + LState;
+    ANote := ANote + IdV.AsStr.ToString + ' ' +
+      BreakpointEnabledStateText(EnV.AsBool);
   end;
   if ANote = '' then
     ANote := 'no breakpoints';

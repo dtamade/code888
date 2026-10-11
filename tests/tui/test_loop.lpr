@@ -23,6 +23,7 @@ uses
   code888.session.core,
   code888.session.migration,
   code888.config,
+  code888.runtime.breakpoint,
   code888.workspace.permission,
   code888.tui.foldpersist,
   code888.tui.port,
@@ -3406,7 +3407,8 @@ begin
 end;
 
 { P2-24 断点在表行文单源（与桥 `BreakpointList` 同 `id on|off` 形；
-  key 不上行文；坏形即 False 不编造行）。 }
+  key 不上行文；坏形即 False 不编造行）。
+  P2-58 显示词单源钉住：行文词即 runtime.breakpoint 单源词（改词即本腿红）。 }
 procedure TestBreakpointListNoteOf;
 var
   N: string;
@@ -3416,6 +3418,8 @@ begin
     '{"id":"e1","enabled":false,"key":"Read:{\"p\":\"a\"}"}]}', N),
     'wire shape renders');
   CheckEqual('n1 on, e1 off', N, 'note rows');
+  CheckEqual('n1 ' + BreakpointEnabledStateText(True) + ', e1 ' +
+    BreakpointEnabledStateText(False), N, 'note words single-source');
   CheckTrue(TuiBreakpointListNoteOf('{"breakpoints":[]}', N) and
     (N = 'no breakpoints'), 'empty table empty note');
   CheckFalse(TuiBreakpointListNoteOf('not json', N), 'bad json rejected');
