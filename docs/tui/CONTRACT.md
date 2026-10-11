@@ -1674,6 +1674,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块（loop 单文件三处 + test_loop 断言 Fake 记 `on` 位；server/runtime/cli 零改）。
 - 三仓对照择优：沿 §47.26 结论（本刀非产品面变更，只显式化既有恒启用语义，不另立对照）。
 - 门测：`test_loop` 84/0/0（含新增显式 on 位腿）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0。
+
+## 47.28 P2-49 载荷 enabled 位（2026-10-11 落地；§47.27 后追加，只增不改旧节）
+
+> 范围：`TuiBreakpointSetPayloadBuildEx/ParseEx` 三段形（`tool#10input#10on|off`；input 恒末段定位可含 #10；旧二段恒 on 兼容）+ loop `efBreakpointSet` 改 ParseEx 消费显式位（跟随双臂 + 本地收敛全走解析位；旧载荷恒 on 零行为变；picker 仍产旧形，后刀键路产禁用）。
+
+- 落点：tui 单模块（port 编解码 + loop 消费 + test_loop 纯面回环腿 + 写穿 off 透传双腿；server/runtime/cli 零改）。
+- 三仓对照择优：沿 §47.26 结论（本刀非产品面变更，只扩展载荷不断言新键路，不另立对照）。
+- 门测：`test_loop` 84→85/0/0（含新增纯面回环 + 写穿 off 透传双腿）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0。
 - 门测：回归即门（`test_loop` 84/0/0 + `test_daemon` 81/0/0 live 双绿 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0 + e2e A–G 18 PASS）。
 ---
 
