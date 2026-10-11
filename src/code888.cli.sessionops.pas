@@ -632,6 +632,33 @@ begin
   if AHasTcp then
   begin
     Tok := UdsLocalToken(Code888Home);
+    { P2-29：TCP 臂预载对齐（与 UDS 臂同形：短连接内存隔离下无预载
+      则 daemon 侧 entry miss 即 'unknown session'；预载 miss 即真缺席，
+      直接回该错不发主请求；decide/approve 系在飞语义禁预载，走直调旧路；
+      P2-28 前 TCP 臂沿旧直调路 + TcpTransact 硬编码 'tcp-1' 致 bp-1
+      主请求永等不到终态，双缺口本刀同收）。 }
+    if (AMethod = 'code888/breakpoint/set') or
+       (AMethod = 'code888/breakpoint/clear') or
+       (AMethod = 'code888/breakpoint/list') or
+       (AMethod = 'code888/jobs/list') then
+    begin
+      Res := TcpSessionPrimeAndCall(AAddr, APort, Tok, AMethod, AParamsJson);
+      if not Res.Reached then
+      begin
+        AErrText := 'tcp ' + AAddr + ':' + IntToStr(APort) +
+          ' unreachable (run `code888 doctor` and check `lan tcp probe`)';
+        Exit;
+      end;
+      if not Res.Ok then
+      begin
+        AErrText := Res.ErrorMessage;
+        AErrCode := Res.ErrorCode;
+        Exit;
+      end;
+      AResultJson := Res.ResultJson;
+      Result := True;
+      Exit;
+    end;
     Res := TcpRpcCall(AAddr, APort, Tok,
       '{"jsonrpc":"2.0","id":"bp-1","method":"' + AMethod +
       '","params":' + AParamsJson + '}');
@@ -662,8 +689,9 @@ begin
     无预载则 daemon 侧 entry miss 即 'unknown session'；预载 miss 即
     真缺席（不创建），直接回该错不发主请求——与 UdsAnalyzeTurn 暖加载
     同形；其余方法（decide/approve 系在飞语义）禁预载，走直调旧路）。
-    预载与主请求须同拨号同连接，故由 UdsSessionPrimeAndCall 组装
-    （auth → load → 主请求三帧同连接）；TCP 臂沿旧直调路（LAN 语义另刀）。 }
+    预载与主请求须同拨号同连接，故 UDS 由 UdsSessionPrimeAndCall 组装
+    （auth → load → 主请求三帧同连接）；TCP 臂由 TcpSessionPrimeAndCall
+    同形组装（P2-29 对齐）。 }
   if (not AHasTcp) and ((AMethod = 'code888/breakpoint/set') or
      (AMethod = 'code888/breakpoint/clear') or
      (AMethod = 'code888/breakpoint/list') or

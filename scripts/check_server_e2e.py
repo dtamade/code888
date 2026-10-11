@@ -16,6 +16,9 @@
   E. CLI 跨进程预载 live（P2-28 落活 daemon）：A 连接 create 后关连接，
      CLI 新进程 set/list/jobs/clear 全过（同连接 load 预载 + 主请求）+
      缺席会话仍 -32602 + 优雅关停。
+  F. CLI TCP 预载 live（P2-29 落活 daemon）：与 E 同形，唯传输为 TCP
+    （daemon --addr/--port + CLI --addr/--port；同拨号同连接 auth →
+     load → 主请求；bp-1 终态 id 由 TcpExpectedIdOf 感知；缺席仍 -32602）。
 返回 0 = 全部通过；非 0 = 任一场景失败。
 """
 import json
@@ -275,6 +278,139 @@ def cli_preload(sockpath: str, home: str) -> None:
         c.close()
 
 
+class TcpRpcClient:
+    """TCP 上的 LSP Content-Length 帧 JSON-RPC 客户端（与 RpcClient 同帧）。"""
+
+    def __init__(self, addr: str, port: int):
+        self.s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.s.connect((addr, port))
+        self.s.settimeout(2)
+        self.id = 0
+
+    def _read_frames(self, want: int, idle_rounds: int = 3) -> bytes:
+        import re
+
+        data = b""
+        quiet = 0
+        self.s.settimeout(0.2)
+        try:
+            while quiet < idle_rounds:
+                try:
+                    chunk = self.s.recv(65536)
+                except socket.timeout:
+                    quiet += 1
+                    continue
+                if not chunk:
+                    break
+                data += chunk
+                quiet = 0
+                if len(re.findall(rb"Content-Length:", data)) >= want:
+                    break
+        finally:
+            self.s.settimeout(2)
+        return data
+
+    def rpc(self, method: str, params=None, want: int = 1) -> str:
+        self.id += 1
+        req = {"jsonrpc": "2.0", "id": self.id, "method": method}
+        if params is not None:
+            req["params"] = params
+        self.s.sendall(frame(json.dumps(req)))
+        return self._read_frames(want).decode(errors="replace").strip()
+
+    def close(self):
+        self.s.close()
+
+
+def wait_tcp(addr: str, port: int, timeout: float = SOCK_WAIT) -> bool:
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(0.5)
+            s.connect((addr, port))
+            s.close()
+            return True
+        except OSError:
+            time.sleep(0.1)
+    return False
+
+
+def run_daemon_tcp(tools: bool, with_config: bool) -> tuple:
+    """起 TCP daemon（127.0.0.1 + 空闲端口），返回 (进程, addr, port, home)。"""
+    home = fresh_home()
+    if with_config:
+        write_workspace_config(home)
+    cfgdir = os.path.join(home, ".code888")
+    os.makedirs(cfgdir, exist_ok=True)
+    os.chmod(cfgdir, 0o700)
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    env = dict(os.environ)
+    env["HOME"] = home
+    args = [BIN, "server", "daemon", "--addr", "127.0.0.1",
+            "--port", str(port)]
+    if tools:
+        args.append("--tools")
+    p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env)
+    return p, "127.0.0.1", port, home
+
+
+def tcp_preload(addr: str, port: int, home: str) -> None:
+    """F. CLI TCP 预载 live（P2-29 落活 daemon）：A 连接 create 后关连接，
+    CLI 新进程经 --addr/--port 预载 + 主请求同连接组装。
+    set/list/jobs/clear 全过 + 缺席会话仍 -32602（预载 miss 真缺席）。"""
+    tokfile = os.path.join(home, ".code888", "server.auth")
+    tok = open(tokfile).read().strip()
+    assert tok, "server.auth token missing"
+    c = TcpRpcClient(addr, port)
+    try:
+        r = c.rpc("code888/auth", {"token": tok})
+        assert '"result":null' in r, f"auth failed: {r[:120]}"
+        r = c.rpc("code888/session/create", {"id": "e2e-tcp-cli", "root": "/tmp"},
+                  want=2)
+        assert '"result":{"id":"e2e-tcp-cli"' in r, f"create failed: {r[:120]}"
+    finally:
+        c.close()
+    time.sleep(1)
+    env = dict(os.environ)
+    env["HOME"] = home
+    env["CODE888_HOME"] = os.path.join(home, ".code888")
+
+    def cli(args: list) -> tuple:
+        q = subprocess.run([BIN, *args], capture_output=True, timeout=30,
+                           env=env)
+        return (q.returncode, q.stdout.decode(errors="replace"),
+                q.stderr.decode(errors="replace"))
+
+    ep = ["--addr", addr, "--port", str(port)]
+    rc, out, err = cli(["breakpoint", "set", "--session", "e2e-tcp-cli",
+                        "--id", "t1", "--tool", "read", *ep])
+    assert rc == 0 and out.strip() == "ok", f"tcp cli set failed: rc={rc} {err[:120]}"
+    rc, out, err = cli(["breakpoint", "list", "--session", "e2e-tcp-cli", *ep])
+    assert rc == 0 and "t1  enabled  read" in out, f"tcp cli list failed: {out[:120]}"
+    rc, out, err = cli(["jobs", "list", "--session", "e2e-tcp-cli", *ep])
+    assert rc == 0, f"tcp cli jobs failed: rc={rc} {err[:120]}"
+    rc, out, err = cli(["breakpoint", "clear", "--session", "e2e-tcp-cli",
+                        "--id", "t1", *ep])
+    assert rc == 0 and out.strip() == "ok", f"tcp cli clear failed: {err[:120]}"
+    rc, out, err = cli(["breakpoint", "list", "--session", "e2e-tcp-cli", *ep])
+    assert rc == 0 and out.strip() == "", f"tcp cli list2 not empty: {out[:120]}"
+    rc, out, err = cli(["breakpoint", "list", "--session", "e2e-tcp-nope", *ep])
+    assert rc == 1 and "unknown session" in err, f"tcp cli missing wrong: rc={rc} {err[:120]}"
+
+    c = TcpRpcClient(addr, port)
+    try:
+        r = c.rpc("code888/auth", {"token": tok})
+        assert '"result":null' in r, f"f-shutdown auth failed: {r[:120]}"
+        r = c.rpc("code888/control/shutdown")
+        assert '"result":null' in r, f"shutdown failed: {r[:120]}"
+    finally:
+        c.close()
+
+
 def main() -> int:
     global BIN
     ap = __import__("argparse").ArgumentParser()
@@ -407,6 +543,36 @@ def main() -> int:
             rc = p.wait(timeout=10)
             e1 = rc == 0
             print(f"{'PASS' if e1 else 'FAIL'}: cli-preload shutdown "
+                  f"exit 0 (rc={rc})")
+            ok = ok and e1
+    finally:
+        if p.poll() is None:
+            p.kill()
+        p.wait(timeout=5)
+        import shutil
+        shutil.rmtree(home, ignore_errors=True)
+
+    # F. CLI TCP 预载 live（P2-29：A 连接 create 后关连接，
+    #    CLI 新进程经 --addr/--port 同连接 load 预载 + 主请求）。
+    p, addr, port, home = run_daemon_tcp(tools=True, with_config=True)
+    try:
+        if not wait_tcp(addr, port):
+            print("FAIL: daemon (tcp-preload) never reachable")
+            ok = False
+        else:
+            try:
+                tcp_preload(addr, port, home)
+                print("PASS: cli tcp preload live "
+                      "(set/list/jobs/clear/missing)")
+            except AssertionError as e:
+                print(f"FAIL: cli tcp preload: {e}")
+                ok = False
+            except (socket.error, OSError) as e:
+                print(f"FAIL: cli tcp connect: {e}")
+                ok = False
+            rc = p.wait(timeout=10)
+            e1 = rc == 0
+            print(f"{'PASS' if e1 else 'FAIL'}: tcp-preload shutdown "
                   f"exit 0 (rc={rc})")
             ok = ok and e1
     finally:

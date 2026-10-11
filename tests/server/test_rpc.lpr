@@ -8,7 +8,8 @@ uses
   nextpas.core.json,
   nextpas.core.test,
   code888.server.rpc,
-  code888.server.client;
+  code888.server.client,
+  code888.server.tcprpc;
 
 procedure TestEncodeDecodeRequest;
 var
@@ -337,6 +338,19 @@ begin
   CheckTrue(A.Kind = cakBadFrame, 'bad frame classified');
 end;
 
+{ P2-29：TCP 期望 id 纯面（请求文取终态 id；bp-1 主请求此前被硬编码
+  'tcp-1' 误收致永超时；无 id/坏帧即缺省 'tcp-1'）。 }
+procedure TestP29TcpExpectedId;
+begin
+  CheckEqual('bp-1', TcpExpectedIdOf(
+    '{"jsonrpc":"2.0","id":"bp-1","method":"code888/breakpoint/list",' +
+    '"params":{"sessionId":"s9"}}'), 'bp-1 carried');
+  CheckEqual('tcp-1', TcpExpectedIdOf(ClientStateList('tcp-1')), 'tcp-1 kept');
+  CheckEqual('tcp-load', TcpExpectedIdOf(ClientSessionLoad('tcp-load', 's9')),
+    'load id carried');
+  CheckEqual('tcp-1', TcpExpectedIdOf('this is not json'), 'bad frame default');
+end;
+
 var
   T: TTestSuite;
 
@@ -361,6 +375,7 @@ begin
   T.Test('L2-2 client session export shape', @TestL2ClientSessionExport);
   T.Test('P2-13 client jobs list shape', @TestP213ClientJobsList);
   T.Test('P2-28 client prime shapes', @TestP28ClientPrimeShapes);
+  T.Test('P2-29 tcp expected id', @TestP29TcpExpectedId);
   T.Test('K6.7 client classify roundtrip', @TestK67ClientClassify);
   if not T.Run then
     Halt(1);

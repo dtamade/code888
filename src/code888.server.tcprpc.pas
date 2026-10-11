@@ -41,6 +41,16 @@ function TcpControlStatus(const AHost: string; APort: UInt16;
   -32602，调用方按文案映射退出码，与 UDS 同口径）。 }
 function TcpStateSnapshot(const AHost: string; APort: UInt16;
   const AToken, ASessionId: string): TUdsRpcResult;
+{ P2-29 TCP 预载直调组（与 UdsSessionPrimeAndCall 同形，唯传输为 TCP：
+  同拨号同连接 auth → load → 主请求三帧；load miss 即真缺席直接回错
+  不发主请求；坏 params 即 -32602 不遮缺参错；decide/approve 系在飞
+  语义禁预载，调用方不组装）。ResultJson 即末帧原文。 }
+function TcpSessionPrimeAndCall(const AHost: string; APort: UInt16;
+  const AToken, AMethod, AParamsJson: string): TUdsRpcResult;
+{ P2-29 纯面（单测直测）：请求文取期望终态 id（有 id 即该 id，
+  无 id/坏帧即 'tcp-1' 缺省；TcpTransact 收端认此 id，
+  P2-28 前硬编码 'tcp-1' 致 bp-1 主请求永等不到终态）。 }
+function TcpExpectedIdOf(const AReqJson: string): string;
 
 implementation
 
@@ -53,6 +63,9 @@ uses
   nextpas.core.time,
   nextpas.core.sync,
   nextpas.core.sync.intf,
+  nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.json.types,
   code888.server.rpc,
   code888.server.client;
 
@@ -238,8 +251,19 @@ begin
   until False;
 end;
 
+{ P2-29 纯面实现（见上注）。 }
+function TcpExpectedIdOf(const AReqJson: string): string;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  Result := 'tcp-1';
+  D := DecodeJsonRpcMessage(AReqJson);
+  if D.Ok and D.Msg.HasId then
+    Result := D.Msg.IdStr;
+end;
+
 { 内点：按需 auth + 发请求收终态（与 UdsTransact 同语义，唯读写原语不同；
-  请求 id 固定（auth 恒 'tcp-auth'，主请求恒 'tcp-1'），收端按 id 认终态；
+  auth 恒 'tcp-auth'，主请求认 TcpExpectedIdOf（P2-29 前硬编码 'tcp-1'）；
   auth 错即停保帧对齐）。AReadBudgetMs<=0 即缺省读预算。 }
 function TcpTransact(AConn: ITcpStream; const AToken, AReqJson: string;
   out AResp: string; AReadBudgetMs: LongInt): Boolean;
@@ -270,7 +294,7 @@ begin
     end;
   end;
   TcpWriteAll(AConn, FramePayload(AReqJson));
-  if not TcpRecvResponse(AConn, 'tcp-1', AResp, Budget) then
+  if not TcpRecvResponse(AConn, TcpExpectedIdOf(AReqJson), AResp, Budget) then
     Exit;
   Result := True;
 end;
@@ -347,6 +371,88 @@ function TcpStateSnapshot(const AHost: string; APort: UInt16;
 begin
   Result := TcpRpcCall(AHost, APort, AToken,
     ClientStateGet('tcp-1', ASessionId));
+end;
+
+{ P2-29 TCP 预载直调组实现（见上注；与 UdsSessionPrimeAndCall 同形：
+  主请求帧调用方组装原文直发；load 帧 id 固定 'tcp-load'，
+  主请求 id 调用方给（'bp-1' 等）；load miss 即回该错，主请求不发；
+  同拨号同连接三帧：auth → load → 主请求）。 }
+function TcpSessionPrimeAndCall(const AHost: string; APort: UInt16;
+  const AToken, AMethod, AParamsJson: string): TUdsRpcResult;
+var
+  Conn: ITcpStream;
+  Resp, MainReq: string;
+  Doc: IJsonDocument;
+  Root, V: TJsonValue;
+  SessId: string;
+begin
+  Result := Default(TUdsRpcResult);
+  Result.Reached := False;
+  Conn := TcpDial(AHost, APort);
+  if Conn = nil then
+    Exit;
+  Result.Reached := True;
+  try
+    try
+      { 会话提取（params 文取 sessionId；坏形即缺参错，不拨 load——
+        预载永不遮缺参错，由本组直接回 -32602 同形，与 UDS 组同口径）。 }
+      SessId := '';
+      Doc := JsonParse(AParamsJson);
+      if Doc.HasError then
+      begin
+        Result.Ok := False;
+        Result.ErrorCode := JSONRPC_INVALID_PARAMS;
+        Result.ErrorMessage := 'sessionId is required';
+        Exit;
+      end;
+      Root := Doc.Root;
+      if Root.IsObject then
+      begin
+        V := Root.ObjectGet('sessionId');
+        if V.IsValid and (V.Kind = jnkString) then
+          SessId := V.AsStr.ToString;
+      end;
+      if SessId = '' then
+      begin
+        Result.Ok := False;
+        Result.ErrorCode := JSONRPC_INVALID_PARAMS;
+        Result.ErrorMessage := 'sessionId is required';
+        Exit;
+      end;
+      if not TcpTransact(Conn, AToken,
+        ClientSessionLoad('tcp-load', SessId), Resp, kTcpReadTimeoutMs) then
+      begin
+        Result.Ok := False;
+        Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
+        Result.ErrorMessage := 'tcp: no response (peer closed or timeout)';
+        Exit;
+      end;
+      UdsFillResult(Resp, Result);
+      if not Result.Ok then
+        Exit;
+      MainReq := '{"jsonrpc":"2.0","id":"bp-1","method":"' + AMethod +
+        '","params":' + AParamsJson + '}';
+      if not TcpTransact(Conn, '', MainReq, Resp, kTcpReadTimeoutMs) then
+      begin
+        Result.Ok := False;
+        Result.ResultJson := '';
+        Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
+        Result.ErrorMessage := 'tcp: no response (peer closed or timeout)';
+        Exit;
+      end;
+      UdsFillResult(Resp, Result);
+    except
+      on E: Exception do
+      begin
+        Result.Ok := False;
+        Result.ResultJson := '';
+        Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
+        Result.ErrorMessage := 'tcp: ' + E.ClassName + ': ' + E.Message;
+      end;
+    end;
+  finally
+    TcpClose(Conn);
+  end;
 end;
 
 end.
