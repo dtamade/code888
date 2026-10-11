@@ -2630,7 +2630,7 @@ end;
 { S2 双端审批仲裁：params {sessionId!, key!, approved!}（key=
   MakeApprovalKey(tool,input)，调用方 opaque 非空串）。
   首决 `{ok:true,first:true,approved}`；后到 `-32602` + data
-  （码 `kApprovalSupersededCode`，形 `{"code":<码>,"retryable":false,"approved":<首决>}`）；
+  （`ApprovalSupersededData` 单源，形 `{"code":<码>,"retryable":false,"approved":<首决>}`）；
   表满 `-32002` + `retryable:true`（fail-closed）。
   跟随端可决（双端之第二端）；未知会话走 absent 三分码。 }
 function TAgentServer.HandleApprovalDecide(const AMsg: TJsonRpcMessage;
@@ -2639,7 +2639,7 @@ function TAgentServer.HandleApprovalDecide(const AMsg: TJsonRpcMessage;
   const Ent: TAgentEntryHandle): Boolean;
 var
   KeyV, ApprovedV: TJsonValue;
-  Key, Owner, WinnerBit, Data: string;
+  Key, Owner, Data: string;
   Approved, WinnerApproved: Boolean;
   Outcome: TApprovalClaimOutcome;
   B: IJsonBuilder;
@@ -2681,12 +2681,9 @@ begin
       end;
     acoSuperseded:
       begin
-        if WinnerApproved then
-          WinnerBit := 'true'
-        else
-          WinnerBit := 'false';
-        Data := '{"code":"' + kApprovalSupersededCode +
-          '","retryable":false,"approved":' + WinnerBit + '}';
+        { P2-77 后到数据走 ApprovalSupersededData 单源（与 shed 分支
+          `ApprovalShedData` 同形；wire 逐字节不变）。 }
+        Data := ApprovalSupersededData(WinnerApproved);
         AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
           'approval already decided by first end', Data);
         CopyJsonRpcId(AMsg, AResponse);
@@ -2937,9 +2934,8 @@ end;
 
 { P3-bpui2 逐次命中裁决：params {sessionId!, id!, approved!}（id=断点 Id）。
   首决 `{ok:true,first:true,approved}`；后到 `-32602` + data
-  `{"code":"breakpoint-superseded","retryable":false,"approved":<首决>}`
-  （与 approval 双端同形）；无在飞命中（超时摘除后迟到/从未命中）`-32602` +
-  `{"code":"breakpoint-expired","retryable":false}`（重跑 turn 即重命中，
+  （`ApprovalSupersededData` 单源；与 approval 双端同形）；无在飞命中（超时摘除后迟到/从未命中）`-32602` +
+  `BreakpointExpiredData` 单源（重跑 turn 即重命中，
   重决无意义）。跟随端可决（双端之第二端）；未知会话走 absent 三分码；
   缺参 `-32602`。本方法**不过 session gate**——turn 持门等待中他端可决；
   state/get 只读分支不变。 }

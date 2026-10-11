@@ -53,6 +53,9 @@ function ApprovalWinnerPure(const Claims: TApprovalClaimArray;
 { S3：仲裁 shed 数据单源（码值形 `{"code":"approval-shed","retryable":true}`；
   与 turn shed `data.source` 键正交，调用方按码分流）。 }
 function ApprovalShedData: string;
+{ P2-77：仲裁后到数据单源（与 breakpoint `BreakpointSupersededData`
+  同形；agent 后到分支手拼收敛至此，wire 逐字节不变）。 }
+function ApprovalSupersededData(AWinnerApproved: Boolean): string;
 
 type
   { 跨连接共享仲裁表（daemon 作用域一例，各连接共用；nil 时各 server 自持）。 }
@@ -119,6 +122,17 @@ end;
 function ApprovalShedData: string;
 begin
   Result := '{"code":"' + kApprovalShedCode + '","retryable":true}';
+end;
+
+{ P2-77：后到数据单源（wire 逐字节冻结；agent 后到分支 + 门测同源消费）。 }
+function ApprovalSupersededData(AWinnerApproved: Boolean): string;
+begin
+  if AWinnerApproved then
+    Result := '{"code":"' + kApprovalSupersededCode +
+      '","retryable":false,"approved":true}'
+  else
+    Result := '{"code":"' + kApprovalSupersededCode +
+      '","retryable":false,"approved":false}';
 end;
 
 constructor TApprovalRegistry.Create;

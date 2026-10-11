@@ -560,6 +560,13 @@ function ParseIdentityParams(const P: TJsonValue;
 
 - **门测**：`test_http` 全绿（含改写 shed 整串十断言）+ `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
 
+## 9.32 后到数据构造器单源（P2-77，2026-10-11；§9.31 后追加，只增不改旧节）
+
+> 范围：approval 后到分支在 agent 手拼 data 整串（码值已单源 P2-75，整串仍手拼；breakpoint 侧 `BreakpointSupersededData` 已有同形构造器，agent 双分支（approval 后到 + 断点后到）皆手拼之外唯二残留；门测三处拼串断言 + agent 双注释字面；P2-70/71/72/75/76 码值单源先例）。收敛：立 approval 叶构造器（`ApprovalSupersededData`，与 breakpoint 同形）+ agent 后到分支改构造器消费（删 WinnerBit 局部，减 5 行）+ 门测三断言改构造器等值（agent/l3d 整串两处 + breakpoint 纯面双胜负改双等值：胜/负各钉构造器）+ agent 双注释改构造器名口径；wire 逐字节不变 + 钉住腿（改构造器即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只立构造器改拼形，不断言新语义，不另立对照）。
+
+- **门测**：`test_agent` 137/0/0（含改写后到构造器三断言）+ `test_daemon` 81/0/0（含改写 l3d 整串一断言）+ `test_http` 全绿 + `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
+
 ---
 
 本文件作为 server 层稳定契约。

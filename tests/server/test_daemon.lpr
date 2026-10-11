@@ -2578,8 +2578,7 @@ begin
   CheckTrue(D.Ok, 'l3d second end decodes');
   CheckTrue(D.Msg.Kind = rkError, 'l3d second end explicit error');
   CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'l3d second code -32602');
-  CheckEqual('{"code":"' + code888.server.approval.kApprovalSupersededCode +
-    '","retryable":false,"approved":true}', D.Msg.Error.Data,
+  CheckEqual(code888.server.approval.ApprovalSupersededData(True), D.Msg.Error.Data,
     'l3d second data superseded data single-source');
   ClientClose(CA);
   ClientClose(CB);

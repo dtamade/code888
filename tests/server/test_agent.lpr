@@ -1165,8 +1165,7 @@ begin
         IntToStr(Ord(D.Msg.Kind)) + ' result=[' + D.Msg.Result +
         '] errdata=[' + D.Msg.Error.Data + ']');
       CheckEqual(-32602, D.Msg.Error.Code, 'second code -32602');
-      CheckEqual('{"code":"' + code888.server.approval.kApprovalSupersededCode +
-        '","retryable":false,"approved":true}', D.Msg.Error.Data,
+      CheckEqual(code888.server.approval.ApprovalSupersededData(True), D.Msg.Error.Data,
         'second data superseded data single-source');
       D := RunWith(B,
         '{"jsonrpc":"2.0","id":6,"method":"code888/approval/decide","params":{"sessionId":"nope","key":"k","approved":true}}');
