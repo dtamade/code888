@@ -849,7 +849,7 @@ begin
     if not ApproveOk then
     begin
       APart := MakeToolResultPart(
-        MakeToolResultError(ACall.Id, esAuthorizing, 'user denied: ' + ACall.Name));
+        MakeToolResultError(ACall.Id, esAuthorizing, SubagentDenyText(ACall.Name, '')));
       Exit(True);
     end;
     Exit(False);
@@ -866,7 +866,7 @@ begin
     if not ApproveOk then
     begin
       APart := MakeToolResultPart(
-        MakeToolResultError(ACall.Id, esAuthorizing, 'user denied: ' + ACall.Name));
+        MakeToolResultError(ACall.Id, esAuthorizing, SubagentDenyText(ACall.Name, '')));
       Exit(True);
     end;
     Exit(False); { 前缀批准 → 免问直行，不经确认回调。 }

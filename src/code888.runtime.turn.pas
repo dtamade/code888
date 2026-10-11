@@ -337,6 +337,13 @@ type
 { G0-4b shed 载荷构造已下沉至 runtime.sched（BuildSchedShedPayload），
   本单元与 jobs 共源直调（冻结注记见 sched 侧）。 }
 
+{ P2-84 暂停前缀单源（P2-65/66 空表词叶单源先例：`breakpoint paused`
+  在双分支手写，改词须多改；此处叶常量唯一文本环，turn 双分支同词消费，
+  门测同词钉住；`user denied` 侧 turn 双分支改 `ConfirmDenyMessage`
+  单源消费——与 B69/B81 文面镜像同源，零新依赖边）。 }
+const
+  kTurnBreakpointPausedPrefix = 'breakpoint paused';
+
 implementation
 
 uses
@@ -464,7 +471,7 @@ begin
     begin
       APart := MakeToolResultPart(
         MakeToolResultError(ACall.Id, esAuthorizing,
-          'breakpoint paused: ' + ACall.Name + ' (no confirm channel)'));
+          kTurnBreakpointPausedPrefix + ': ' + ACall.Name + ' (no confirm channel)'));
       Exit(False);
     end;
     BreakFeedback := '';
@@ -480,7 +487,7 @@ begin
     begin
       APart := MakeToolResultPart(
         MakeToolResultError(ACall.Id, esAuthorizing,
-          'breakpoint paused: ' + ACall.Name));
+          kTurnBreakpointPausedPrefix + ': ' + ACall.Name));
       Exit(False);
     end;
     BreakpointPassed := True;
@@ -505,7 +512,7 @@ begin
       if not ApproveOk then
       begin
         APart := MakeToolResultPart(
-          MakeToolResultError(ACall.Id, esAuthorizing, 'user denied: ' + ACall.Name));
+          MakeToolResultError(ACall.Id, esAuthorizing, ConfirmDenyMessage(ACall.Name, '')));
         Exit(False);
       end;
       { 精确键批准 → 直行，无需问。 }
@@ -525,7 +532,7 @@ begin
         if not ApproveOk then
         begin
           APart := MakeToolResultPart(
-            MakeToolResultError(ACall.Id, esAuthorizing, 'user denied: ' + ACall.Name));
+            MakeToolResultError(ACall.Id, esAuthorizing, ConfirmDenyMessage(ACall.Name, '')));
           Exit(False);
         end;
         { 前缀批准 → 免问直行（下方执行，不经确认回调）。 }

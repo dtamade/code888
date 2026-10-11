@@ -36,6 +36,7 @@ uses
   code888.protocol.types,
   code888.runtime.sched,
   code888.hooks,
+  code888.runtime.turn,
   code888.tools,
   code888.tools.base,
   code888.workspace.permission;
@@ -1425,7 +1426,7 @@ begin
     CheckEqual(Int64(1), Int64(BpConfirmCalls), 'deny asks once');
     CheckTrue(Pos('__breakpoint__:bp1', BpConfirmName) = 1, 'deny names bp');
     S := SessionToolText(Sess);
-    CheckTrue(Pos('breakpoint paused: run_agent', S) > 0, 'deny pauses named');
+    CheckTrue(Pos(code888.runtime.turn.kTurnBreakpointPausedPrefix + ': run_agent', S) > 0, 'deny pauses named single-source');
     CheckTrue(Pos('user denied', S) = 0, 'deny not misworded');
     CheckFalse(Pos('bg-out', S) > 0, 'deny blocks exec');
   finally
@@ -1453,7 +1454,7 @@ begin
     CheckTrue(Pos('__breakpoint__:bp1', BpConfirmName) = 1, 'allow names bp');
     S := SessionToolText(Sess);
     CheckTrue(Pos('bg-out', S) > 0, 'allow executes');
-    CheckTrue(Pos('breakpoint paused', S) = 0, 'allow not paused');
+    CheckTrue(Pos(code888.runtime.turn.kTurnBreakpointPausedPrefix, S) = 0, 'allow not paused single-source');
     Store := Rt.Assembly.GetApprovalStore;
     CheckFalse(ApprovalStoreHas(Store, Key, Ok), 'allow writes no store');
   finally
@@ -1475,7 +1476,7 @@ begin
     Rt.BindSession(Sess, False);
     Rt.RunTurnText('go fg');
     S := SessionToolText(Sess);
-    CheckTrue(Pos('breakpoint paused: run_agent', S) > 0, 'no channel pauses');
+    CheckTrue(Pos(code888.runtime.turn.kTurnBreakpointPausedPrefix + ': run_agent', S) > 0, 'no channel pauses single-source');
     CheckTrue(Pos('no confirm channel', S) > 0, 'no channel named');
   finally
     Rt.Free;
