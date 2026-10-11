@@ -1608,4 +1608,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_loop` 缺席族续断言（空/白 id 双腿 + TCP 空 id 腿，84/0/0 零新增计数）+ `test_daemon` live 双用例续断言（空 id 即本地真门：无守卫即 load miss 硬错，81/0/0）+ `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 191/0/0 + `test_tui_session` 226/0/0。
 ---
 
+## 47.20 P2-40 CLI turn 取消面（2026-10-11 落地；§47.19 后追加，只增不改旧节）
+
+> 范围：P2-38 只收敛了 TUI 跟随取消写穿，CLI 无 `turn cancel` 面——跨进程取消只能走 TUI Esc 或裸调 RPC（server `turn/cancel` 幂等广播语义闲置；jobs/breakpoint 四件 CLI 面已齐，cancel 缺口）。本刀补 CLI 面，server 零改动。
+
+- 落点：cli 单模块（枚举 + 解析 + params 单源 + 通道 + 分发 + help/补全 + 门测 3）：`ccTurnCancel`（枚举 26→27，README/CONTRACT/ARCHITECTURE 三处同步）+ `turn cancel` 解析（jobs `list` 同形：cancel 单式，裸词/坏子式即 1）+ `TurnCancelParamsJson`（薄转发 `JobsParamsJson` 单源，等值钉死）+ `BpCall` 双臂预载（`turn/cancel` 进预载白名单，UDS/TCP 同形）+ `CliTurnCancel`（`cancelled` 行文；`BpErrToExit` 直用）+ help/补全词表（`turn` 命令词，选项无新增，zsh spec 钉住）。
+- 三仓对照择优：opencode `session.abort`（HTTP 显式 abort 端点）+ codex 中断命令面（TUI 事件直达执行键，CLI 侧同命令直调）+ grok 取消注册表（幂等语义）；借三家“取消有显式命令面”同形，拒 opencode Effect abort 形（本仓 RPC-only 薄 CLI，无 Effect 运行时）与 codex 事件总线形（本仓 BpCall 直调旧路）。
+- 门测：`test_phase1` 191→**194/0/0**（含新增 3：解析/params 等值/分发全族；补全双腿续断言）+ `test_loop` 84/0/0 + `test_daemon` 81/0/0 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_tui_session` 226/0/0。
+---
+
 本文件作为 tui 层稳定契约。

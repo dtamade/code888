@@ -54,6 +54,7 @@ type
     ccBreakpointList,  // code888 breakpoint list --session（P3-bpcli：id enabled key 逐行）
     ccBreakpointDecide, // code888 breakpoint decide --session --id (--approve|--deny)（P3-bpcli：一决）
     ccJobsList,        // code888 jobs list --session（P2-9：id state beat recorded 逐行）
+    ccTurnCancel,      // code888 turn cancel --session（P2-40：幂等取消，打印 cancelled）
     ccUnknown        // 未知子命令 → 退出 1
   );
 ```
@@ -83,6 +84,7 @@ function RunCli(args: array of string): int;
 9b. 匹配 `permission rules` → 返回 `ccPermissionRules`（P2 刀 1：零参数，多余参数 → 1；M11 `--allow/--deny` 经上下文优先；恒退出 0）
 9c. 匹配 `breakpoint set|clear|list|decide` → 返回 `ccBreakpointSet`/`ccBreakpointClear`/`ccBreakpointList`/`ccBreakpointDecide`（P3-bpcli：旗标细解析下沉 `ParseBreakpointOptions`；裸词/坏子式 → 1；全局 `--deny` 与 decide 开关同形由 `ArgsHaveBreakpointCommand` 预判消解）
 9d. 匹配 `jobs list` → 返回 `ccJobsList`（P2-9：旗标集复用 `ParseBreakpointOptions('list')`；裸词/坏子式 → 1；无 `--deny/--approve` 开关，不需预判）
+9e. 匹配 `turn cancel` → 返回 `ccTurnCancel`（P2-40：旗标集复用 `ParseBreakpointOptions('list')`；裸词/坏子式 → 1；幂等广播，在飞打断 + 排队挂起）
 10. 匹配 `version` → 返回 `ccVersion`
 11. 会话旗标 `-r/-c/-s` → `ccResume`/`ccContinue`/`ccSessionId`
 12. 无法匹配 → 输出错误信息，返回 1

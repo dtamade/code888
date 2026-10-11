@@ -445,6 +445,11 @@ function ParseIdentityParams(const P: TJsonValue;
 - **面**：server 零改动（本刀纯 TUI 守卫；预载组 `Uds/TcpTurnCancelPrimed` 语义零变，空 id 仍走 load miss 硬错——守卫在 udssnap 臂内拒连前早退，行为由 `test_daemon` live 双用例空 id 腿零回归保证（81/0/0）。
 - **门测**：`test_daemon` 81/0/0（空 id 即本地续断言）+ `test_loop` 84/0/0（缺席族续断言，见 tui CONTRACT §47.19）。
 
+## 9.18 CLI turn 取消面（P2-40，2026-10-11；§9.17 后追加，只增不改旧节）
+
+- **面**：server 零改动（本刀纯 CLI 面；`turn/cancel` 幂等广播语义见 §9.16，`Uds/TcpTurnCancelPrimed` 预载组由 CLI `BpCall` 复用；daemon 侧零变）。
+- **门测**：`test_phase1` 191→194/0/0（CLI 侧新增 3，见 cli CONTRACT §4 + tui CONTRACT §47.20）+ `test_daemon` 81/0/0 + `test_loop` 84/0/0 + `test_rpc` 23/0/0 + `test_agent` 137/0/0。
+
 ## 10. 相关文档
 
 | 文档 | 说明 |
