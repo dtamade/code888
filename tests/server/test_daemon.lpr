@@ -1415,6 +1415,85 @@ begin
   Ctl := nil;
 end;
 
+{ P2-31 TUI 跟随 TCP 臂 live（P2-30 四类型化通道 + udssnap TCP 件落活：
+  真 listener + 真 ServeAcceptLoop；A 连接 create 后关连接，TUI 臂新拨号
+  同连接 load 预载 + 主请求；名键 set/list（含 key）/jobs/类型化通道直驱/
+  drop 空表/缺席硬错全过；与 e2e 场景 F（CLI 臂）同形，补 TUI 臂 live 缺口；
+  TUI 臂写穿/跟随读经本面落活 daemon，面板泵缝由 test_loop 纯面覆盖）。 }
+procedure TestTcpTuiFollowLiveViaProductDial;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  C: TClient;
+  D: TJsonRpcDecodeResult;
+  L: ITcpListener;
+  Home, R, J, E: string;
+  Rt: TUdsSnapRoute;
+  Res: TUdsRpcResult;
+begin
+  Home := '/tmp/code888-tcptui-' + IntToStr(GetTickCount64);
+  L := TcpListen('127.0.0.1', 0);
+  New(Cfg);
+  Cfg^.Listener := L;
+  Cfg^.Home := Home;
+  Ctl := CreateThreadPool(1);
+  Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+  PoolClientOpen(C, L);
+  R := ClientSend(C, '{"jsonrpc":"2.0","id":10,"method":"code888/session/create","params":{"id":"tcp-tui-1","root":"/tmp"}}');
+  D := DecodeJsonRpcMessage(R);
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'tcp tui session created');
+  ClientClose(C);
+  { 写穿：名键 set（无 input）经 TUI TCP 臂落活 daemon }
+  Rt := TuiTcpStoreBreakpoint('127.0.0.1', L.LocalAddr.Port, True, '',
+    'tcp-tui-1', 'g1', 'read', '', E);
+  CheckTrue(Rt = urDaemon, 'tcp tui store reaches daemon: ' + E);
+  { 跟随读：list 见裸名键行 }
+  Rt := TuiTcpFetchBreakpoints('127.0.0.1', L.LocalAddr.Port, True, '',
+    'tcp-tui-1', J, E);
+  CheckTrue(Rt = urDaemon, 'tcp tui list reaches daemon: ' + E);
+  CheckTrue(Pos('"id":"g1"', J) > 0, 'stored row visible via tui arm');
+  CheckTrue(Pos('"key":"read"', J) > 0, 'name-key bare tool key via tui arm');
+  { 类型化通道直驱同形（server 层原文语义；TUI 臂经同组装，行文同源） }
+  Res := TcpBreakpointList('127.0.0.1', L.LocalAddr.Port, '', 'tcp-tui-1');
+  CheckTrue(Res.Reached and Res.Ok,
+    'typed breakpoint list ok: ' + Res.ErrorMessage);
+  CheckTrue(Pos('"id":"g1"', Res.ResultJson) > 0, 'typed list carries row');
+  Res := TcpBreakpointSetPrimed('127.0.0.1', L.LocalAddr.Port, '',
+    'tcp-tui-1', 'g2', 'read', '');
+  CheckTrue(Res.Reached and Res.Ok,
+    'typed breakpoint set ok: ' + Res.ErrorMessage);
+  Res := TcpJobsList('127.0.0.1', L.LocalAddr.Port, '', 'tcp-tui-1');
+  CheckTrue(Res.Reached and Res.Ok,
+    'typed jobs list ok: ' + Res.ErrorMessage);
+  CheckTrue(Pos('"jobs":', Res.ResultJson) > 0, 'typed jobs shape');
+  Rt := TuiTcpFetchJobs('127.0.0.1', L.LocalAddr.Port, True, '',
+    'tcp-tui-1', J, E);
+  CheckTrue(Rt = urDaemon, 'tcp tui jobs reaches daemon: ' + E);
+  CheckTrue(Pos('"jobs":', J) > 0, 'tui jobs shape');
+  { 清除 + 空表（类型化 clear 直驱 + TUI 臂复读） }
+  Res := TcpBreakpointClearPrimed('127.0.0.1', L.LocalAddr.Port, '',
+    'tcp-tui-1', 'g2');
+  CheckTrue(Res.Reached and Res.Ok,
+    'typed breakpoint clear ok: ' + Res.ErrorMessage);
+  Rt := TuiTcpDropBreakpoint('127.0.0.1', L.LocalAddr.Port, True, '',
+    'tcp-tui-1', 'g1', E);
+  CheckTrue(Rt = urDaemon, 'tcp tui drop reaches daemon: ' + E);
+  Rt := TuiTcpFetchBreakpoints('127.0.0.1', L.LocalAddr.Port, True, '',
+    'tcp-tui-1', J, E);
+  CheckTrue(Rt = urDaemon, 'tcp tui relist ok: ' + E);
+  CheckTrue(Pos('"breakpoints":[]', J) > 0, 'table empty after drop');
+  { 缺席即硬错禁回退（TCP 显式远端语义，与 UDS 缺席回退不同） }
+  Rt := TuiTcpFetchBreakpoints('127.0.0.1', L.LocalAddr.Port, True, '',
+    'tcp-tui-nope', J, E);
+  CheckTrue(Rt = urHardError, 'tcp unknown session is hard error');
+  CheckTrue(Pos('tcp:', E) > 0, 'tcp hard error prefix');
+  PoolClientOpen(C, L);
+  ClientSend(C, '{"jsonrpc":"2.0","id":9,"method":"code888/control/shutdown"}');
+  ClientClose(C);
+  CheckTrue(Ctl.WaitAllTimeout(10000000000), 'tcp tui loop drained');
+  Ctl := nil;
+end;
+
 { M14-L5-② T-X2 鉴权钉：带 token 的 accept 循环（与 ServeAcceptTask 同形，
   唯 token 由 '' 换 'sekret-token'；生产 RunAgentDaemon 传 token 同入口）。 }
 procedure ServeAcceptTaskTcpAuth(AData: Pointer);
@@ -5055,6 +5134,7 @@ begin
   T.Test('tcp channel state list via product dial (M14-L5-2 T-X2)', @TestTcpChannelStateListViaProductDial);
   T.Test('tcp channel refused is explicit (M14-L5-2 T-X2)', @TestTcpChannelRefusedIsExplicit);
   T.Test('tcp channel snapshot via product dial (M14-L5-2 T-X2)', @TestTcpChannelSnapshotViaProductDial);
+  T.Test('tcp tui follow live via product dial (P2-31)', @TestTcpTuiFollowLiveViaProductDial);
   T.Test('tcp channel wrong token is explicit (M14-L5-2 T-X2)', @TestTcpChannelWrongTokenIsExplicit);
   T.Test('uds control + shutdown', @TestDaemonUdsControl);
   T.Test('L2 uds channel state list + status (codeServer888 L2)', @TestL2UdsChannelStateList);
