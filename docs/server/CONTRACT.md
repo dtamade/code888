@@ -518,6 +518,13 @@ function ParseIdentityParams(const P: TJsonValue;
 
 - **门测**：`test_agent` 137/0/0（含改写 busy/shed 短语双断言）+ `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
 
+## 9.26 门测码字单源（P2-71，2026-10-11；§9.25 后追加，只增不改旧节）
+
+> 范围：门测 wire 码字面 `'"code":"breakpoint-busy/shed"'` 在 test_agent 两处手写（与叶 `kBreakpointBusyCode/ShedCode` 同值多写，改码须多改；P2-70 短语单源先例，本刀收码值侧；expired/superseded 同形另刀）。收敛：两断言改叶码值拼串（测试文件既有 uses 边不动，零新依赖边）；wire 零变 + 钉住腿（busy/shed 码值改单源拼串，改码即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只改门测断言字面拼形，不断言新语义，不另立对照）。
+
+- **门测**：`test_agent` 137/0/0（含改写 busy/shed 码值双断言）+ `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
+
 ---
 
 本文件作为 server 层稳定契约。
