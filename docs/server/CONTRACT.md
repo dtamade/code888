@@ -395,6 +395,11 @@ function ParseIdentityParams(const P: TJsonValue;
 - **调用方**：CLI `BpCall` TCP 臂四方法（set/clear/list/jobs）切预载组；decide 直调不变；不可达文案（`tcp h:p unreachable`）沿旧路。
 - **门测**：`test_rpc` +1（`P2-29 tcp expected id`：bp-1/tcp-1/tcp-load/坏帧缺省）→ **21** 绿；e2e 场景 F（真 TCP daemon：空闲端口绑定 + `wait_tcp` 就绪门 + A 连接 create 后关连接 + CLI 新进程 set/list/jobs/clear/missing + 缺席 -32602 + 优雅关停退出 0）全绿（A–F 全绿）。
 
+## 9.8 TUI 跟随 TCP 臂类型化通道（P2-30，2026-10-11；§9.7 后追加，只增不改旧节）
+
+- **面**：`TcpJobsList/TcpBreakpointList/TcpBreakpointSetPrimed/TcpBreakpointClearPrimed`（与 `UdsJobsList/UdsBreakpointList/UdsBreakpointSetPrimed/UdsBreakpointClearPrimed` 一一对称，唯传输为 TCP：内部经 `TcpSessionPrimeAndCall` 同连接 auth → load → 主请求；params 由 `TcpFollowParams` JsonBuilder 单源构造，缺席键不送；decide/approve 系无 TCP 通道，禁预载不变）。
+- **门测**：`test_loop` `tcp follow absent hard-error` 经本四通道直驱（拒连即硬错）；e2e A–F 零回归。
+
 ## 10. 相关文档
 
 | 文档 | 说明 |

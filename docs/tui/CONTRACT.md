@@ -1515,6 +1515,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 三仓对照择优：沿 §47.8 结论（同连接 load → 主请求；本刀非产品面变更（哪条连接载入），不另立对照）。
 - 层规：server 加性只增通道形/连接组/纯面；cli 薄组装；tui/runtime/core 零改动。
 - 门测：`test_rpc` `P2-29 tcp expected id`（bp-1/tcp-1/tcp-load/坏帧缺省四断言）+ e2e 场景 F（真 TCP daemon 跨进程 set/list/jobs/clear/missing 全过）；`test_rpc` 21/0/0 + `test_loop` 80/0/0 + `test_phase1` 191/0/0 + `test_agent` 137/0/0。
+
+## 47.10 P2-30 TUI 跟随 TCP 臂（2026-10-11 落地；§47.9 后追加，只增不改旧节）
+
+> 范围：P2-15 冻结“`--addr/--port` 在此禁（TUI 跟随只走 UDS，TCP 另刀）”收敛——`tui --addr <h> --port <p>` 显式 TCP 跟随，与 UDS 跟随正交（launch 已互斥，恒至多一臂在场）。server/cli 零行为差（TCP 类型化通道只增，CLI 预载组零改）。
+
+- 落点：`ParseTuiOptions` 五参（`--uds` 与 TCP 臂互斥 fail-closed；TCP 臂复用远端端点同语义同文案）+ `LaunchTuiTcp`（facade/launch 双薄转发；经 `LaunchTuiSock` 同装配复用；UDS 链路注空 + `SetFollowTcp` 注入）+ `TuiAppLoop.SetFollowTcp`（与 `SetUdsLink` 正交双注入 + `FollowTcpForTest` 探针）+ udssnap TCP 八件（取数 list/snapshot/jobs/breakpoints + 写穿 store/drop + subscribe + pollfollow；未配即 urLocal，拒连即 urHardError 永不回退本地，与 UDS 缺席回退不同）+ loop 四分支 TCP 臂（set/clear/list/jobs：TCP 在场即 TCP 臂，余下 UDS 旧路）+ pump 双泵（`PumpTcpFollow` + `PumpSnapshot/PumpHead` 三参 + `LoopBpFollowTcpNote` 面板缝；TCP/UDP 正交，节流窗共享）+ D2 门稳（server 引用仍仅 udssnap 一处）。
+- 三仓对照择优：沿 §47.9 结论（同连接 load → 主请求；本刀非产品面变更（哪条链路跟随），不另立对照）。
+- 层规：tui 单模块 + server 加性只增 TCP 类型化通道（tcprpc 四通道 + params 内点）+ cli 解析/装配/help 薄层；runtime/core 零改动。
+- 门测：`test_phase1` `cli tui tcp arm`（解析双给/单给/互斥/非法端口 + 分发 1 族；191/0/0）+ `test_loop` `tcp follow absent hard-error`（未配即本地/拒连即硬错 + tcp: 前缀；面板缝缺席双面）+ `test_runner` facade 窄面 2→3；`test_loop` 81/0/0 + `test_phase1` 191/0/0 + `test_runner` 12/0/0 + `test_rpc` 21/0/0 + `test_agent` 137/0/0。
 ---
 
 本文件作为 tui 层稳定契约。
