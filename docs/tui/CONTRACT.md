@@ -1682,6 +1682,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块（port 编解码 + loop 消费 + test_loop 纯面回环腿 + 写穿 off 透传双腿；server/runtime/cli 零改）。
 - 三仓对照择优：沿 §47.26 结论（本刀非产品面变更，只扩展载荷不断言新键路，不另立对照）。
 - 门测：`test_loop` 84→85/0/0（含新增纯面回环 + 写穿 off 透传双腿）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0。
+
+## 47.29 P2-50 picker 禁用键路（2026-10-11 落地；§47.28 后追加，只增不改旧节）
+
+> 范围：picker `Space` 设禁用点（`mkoBpRunDisabled` + `BpSetAtSelDisabled` 经 `BuildEx(off)` + keyroute 同关 picker + footer `space=off` 提示；Enter 启用腿零行为变；空候选/越界/修饰空格同旧形 no-op/穿透）。
+
+- 落点：tui 单模块（input 决策 + nodemodal 装配 + keyroute 执行 + view footer + test_session 真路 Space 腿；server/runtime/cli/loop 零改）。
+- 三仓对照择优：借 codex picker `space to toggle` 形（`external_agent_config_migration` 快照行）+ review 面 `rkToggle` 同形（`AEv.Ch = 32` 先例）；opencode/grok 无逐断点禁用键，三家均无调用键断点 enabled 键面，输送形沿 CLI `--disabled` 对形。
+- 门测：`test_tui_session` 226/0/0（含新增真路 Space 腿：off 载荷 + 关 picker + 选中落位）+ `test_loop` 85/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0。
 - 门测：回归即门（`test_loop` 84/0/0 + `test_daemon` 81/0/0 live 双绿 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0 + e2e A–G 18 PASS）。
 ---
 
