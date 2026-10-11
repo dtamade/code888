@@ -3197,7 +3197,7 @@ begin
   LPairOk := RelayLinkEnqueueResponse('pair-q1', '{"jsonrpc":"2.0","id":"q1"}');
   CheckTrue(LPairOk, 'pair: Q&A-shaped response admitted via tap');
   CheckTrue(RelayResponseAdmitted(True, 3), 'pair: response admission live');
-  RelayLinkNoteAppCode(-32000, False, False, 0);
+  RelayLinkNoteAppCode(code888.server.relay.kRelayAppAuthRejectedCode, False, False, 0);
   CheckTrue(RelayAuditSharedCountByKind(rakRoute) >= 1, 'pair: approval-shaped auth verdict routes');
   CheckEqual('rm1', RelayCursorHeaderValue('rm1'), 'pair: cursor header single source');
   while RelayLinkDrain(LPairId, LPairPay) do
@@ -4442,11 +4442,11 @@ begin
   CheckTrue(not RelayUnackedAck(W, 'rm-missing'), 'unknown ack misses');
 end;
 
-{ H-T5：首帧 verdict 三分（-32000 鉴权拒/关闭帧正常关/余下网络错）。 }
+{ H-T5：首帧 verdict 三分（鉴权拒/关闭帧正常关/余下网络错；码值见 `kRelayAppAuthRejectedCode`）。 }
 procedure TestRelayFirstVerdict;
 begin
-  CheckTrue(RelayFirstVerdictOf(-32000, False) = rfvAuthRejected, 'auth error classed');
-  CheckTrue(RelayFirstVerdictOf(-32000, True) = rfvAuthRejected, 'auth wins over close');
+  CheckTrue(RelayFirstVerdictOf(code888.server.relay.kRelayAppAuthRejectedCode, False) = rfvAuthRejected, 'auth error classed single-source');
+  CheckTrue(RelayFirstVerdictOf(code888.server.relay.kRelayAppAuthRejectedCode, True) = rfvAuthRejected, 'auth wins over close single-source');
   CheckTrue(RelayFirstVerdictOf(1000, True) = rfvCleanClose, 'close frame clean');
   CheckTrue(RelayFirstVerdictOf(0, False) = rfvNetworkError, 'plain failure network');
   CheckTrue(RelayFirstVerdictOf(JSONRPC_INTERNAL_ERROR, False) = rfvNetworkError, 'other code network');
@@ -4637,14 +4637,14 @@ begin
   RelayAuditReset;
 end;
 
-{ U-T1 应用层 code 缝（-32000 即鉴权拒记 route + 不复位；余下走传输三分；
+{ U-T1 应用层 code 缝（鉴权拒记 route + 不复位，码值见 `kRelayAppAuthRejectedCode`；余下走传输三分；
   无帧消费者时 DialOnce 旧硬编码 0 行为保持）。 }
 procedure TestRelayAppCodeVerdict;
 begin
   RelayLinkStop;
   RelayStatsReset;
   RelayAuditReset;
-  RelayLinkNoteAppCode(-32000, False, False, 0);
+  RelayLinkNoteAppCode(code888.server.relay.kRelayAppAuthRejectedCode, False, False, 0);
   CheckTrue(RelayAuditSharedCountByKind(rakRoute) >= 1, 'auth refused routes');
   CheckTrue(not RelayLinkHealthyLatched, 'auth refused never latches healthy');
   RelayLinkNoteAppCode(0, True, False, 0);
@@ -4926,7 +4926,7 @@ procedure TestRelayAuthAuditKind;
 begin
   CheckEqual('route', RelayAuditHubCategory(rakReconnect), 'reconnect maps route');
   CheckEqual('route', RelayAuditHubCategory(rakRoute), 'route maps route');
-  CheckTrue(RelayFirstVerdictOf(-32000, False) = rfvAuthRejected, 'auth verdict pinned');
+  CheckTrue(RelayFirstVerdictOf(code888.server.relay.kRelayAppAuthRejectedCode, False) = rfvAuthRejected, 'auth verdict pinned single-source');
 end;
 
 { ⑥ hub 审计 DB 落盘：CODE888_TEST_AUDIT_DB 在场即断言六环→四类映射

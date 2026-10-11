@@ -94,6 +94,12 @@ type
   { 票据校验结果（纯判定；存储/撤销表归 hub DB，见 L3b-hub） }
   TRelayTicketVerdict = (rtvOk, rtvExpired, rtvRevoked, rtvWindow);
 
+const
+  { P2-80 应用层鉴权拒码单源（P2-76 过载码单源先例：`-32000` 在分类器
+    手写，门测五处手写，改码须多改；此处叶常量唯一数值环，分类器 +
+    门测同值消费）。 }
+  kRelayAppAuthRejectedCode = -32000;
+
 { 票据窗判定（now/issuedAt 同单位秒；revoked 由调用方查撤销表传入） }
 function RelayTicketCheck(ANowSec, AIssuedAtSec: Int64; ARevoked: Boolean): TRelayTicketVerdict; inline;
 { 轮换窗判定（old 仍在 300s 窗内即放行不断链） }
@@ -167,7 +173,7 @@ function RelayLivenessShouldReap(ALastActivityMs, ANowMs: QWord;
   AHeartbeatSec: Int64): Boolean; inline;
 { 出站 cursor 头值单源（空即 ''，调用方空值不组头）。 }
 function RelayCursorHeaderValue(const ACursor: string): string; inline;
-{ 首帧 verdict 分类（纯三分；-32000 形判鉴权拒；关闭帧判正常关；
+{ 首帧 verdict 分类（纯三分；`kRelayAppAuthRejectedCode` 形判鉴权拒；关闭帧判正常关；
   余下网络错）。 }
 function RelayFirstVerdictOf(ACode: Int64;
   AIsCloseFrame: Boolean): TRelayFirstVerdict; inline;
@@ -427,7 +433,7 @@ end;
 function RelayFirstVerdictOf(ACode: Int64;
   AIsCloseFrame: Boolean): TRelayFirstVerdict; inline;
 begin
-  if ACode = -32000 then
+  if ACode = kRelayAppAuthRejectedCode then
     Exit(rfvAuthRejected);
   if AIsCloseFrame then
     Exit(rfvCleanClose);

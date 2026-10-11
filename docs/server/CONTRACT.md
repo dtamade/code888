@@ -581,6 +581,13 @@ function ParseIdentityParams(const P: TJsonValue;
 
 - **门测**：`test_rpc` 23/0/0（含改写散点码五断言）+ `test_http` 全绿（含改写散点码三断言）+ `test_agent` 137/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
 
+## 9.35 鉴权拒码单源（P2-80，2026-10-11；§9.34 后追加，只增不改旧节）
+
+> 范围：应用层鉴权拒码 `-32000` 在 relay 分类器手写 + 门测 5 处手写（http 五处：裁决三分 + 应用 code 缝双注；叶常量此前无，P2-76 过载码单源先例；出站注释/daemon `-32002` 口径注分属它码不动）。收敛：立 relay 叶常量（`kRelayAppAuthRejectedCode`）唯一数值环，分类器同值消费 + 门测 5 处改单源值（http 既有用零新增）+ 三注释改常量名口径（relay 一 + http 二）；wire 零变 + 钉住腿（改码即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只立数值常量改字面拼形，不断言新语义，不另立对照）。
+
+- **门测**：`test_http` 全绿（含改写鉴权拒码五处）+ `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
+
 ---
 
 本文件作为 server 层稳定契约。
