@@ -494,6 +494,11 @@ function ParseIdentityParams(const P: TJsonValue;
 - **面**：`UdsSessionPrime` 独立单帧预载删除（P2-28 起全线经 `UdsSessionPrimeAndCall` 同连接三帧组装；独立形短连接发后即关零暖效果，零生产调用——全仓精确名命中仅声明 + 实现；`ClientSessionLoad` 查询形保留，门测纯面引用）。
 - **门测**：回归即门（`test_rpc` 23/0/0 + `test_daemon` 81/0/0 live 双绿 + `test_loop` 84/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0 + e2e A–G 18 PASS）。
 
+## 9.22 跟随 params 携 enabled（P2-45，2026-10-11；§9.21 后追加，只增不改旧节）
+
+- **面**：`UdsFollowParams`/`TcpFollowParams`/`UdsBreakpointSetPrimed`/`TcpBreakpointSetPrimed` 四形扩为六参（`AWithEnabled/AEnabled`，与 CLI `BpParamsJson`/`ClientBreakpointSet` 同对形；缺省不送，daemon 侧缺席即缺省 true——见 `HandleBreakpointSet`，故缺省零行为变；TUI 跟随臂仍走缺省，与本地窄口恒启用同形——见 runtimeport `BreakpointSet`）。对照：三仓均无调用键断点 enabled 输送先例（codex/opencode/grok-breakpoint 无此键），本刀沿既有对形，不另立对照。
+- **门测**：`test_rpc` 23/0/0（params 纯面 + parity 续断言：缺省无键 + 显式双值跨传输等值）+ `test_daemon` 81/0/0 + `test_loop` 84/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0。
+
 ---
 
 本文件作为 server 层稳定契约。
