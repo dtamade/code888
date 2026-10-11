@@ -1599,4 +1599,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_loop` 缺席/拒连 2 族续断言（84/0/0 零新增计数）+ `test_daemon` live 双用例续断言（TUI 臂 + 类型化直驱 null 双腿，81/0/0）+ `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 191/0/0 + `test_tui_session` 226/0/0。
 ---
 
+## 47.19 P2-39 跟随取消空会话守卫（2026-10-11 落地；§47.18 后追加，只增不改旧节）
+
+> 范围：P2-38 遗留空 id 拨号——未绑会话按 Esc 时 `TuiUds/TcpCancelTurn` 照常拨号，load miss 即硬错刷错行（本地纯取消语义被远端缺席错污染；轮询臂早有空 id 早退，取消臂漏网）。本刀守卫，server 零改动。
+
+- 落点：tui 单模块（udssnap 双臂 + 缺席/拒连门测续断言 + live 真门）：空/白会话 id 即 urLocal 纯本地零噪音（与 `TuiUds/TcpPollFollow` 空 id 早退同形；拒连前早退）。
+- 三仓对照择优：沿 §47.18 结论（本刀非产品面变更（只加 fail-closed 守卫），不另立对照）。
+- 门测：`test_loop` 缺席族续断言（空/白 id 双腿 + TCP 空 id 腿，84/0/0 零新增计数）+ `test_daemon` live 双用例续断言（空 id 即本地真门：无守卫即 load miss 硬错，81/0/0）+ `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 191/0/0 + `test_tui_session` 226/0/0。
+---
+
 本文件作为 tui 层稳定契约。
