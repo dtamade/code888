@@ -389,6 +389,12 @@ function ParseIdentityParams(const P: TJsonValue;
 - **拒绝**：RPC 启停/等待/取消/提权（start/wait/cancel/promote 一律无 RPC 方法；受权启动仍走宿主 `PrepareToolCall` 审批门，server 层不另开入口）。
 - **门测**：`test_agent` +1（空表空数组/未知会话 `-32602`）+ schema 快照一方法（decide 后/permission 前，结果形行数组形复用，方法集 31→32）。
 
+## 9.7 TCP 预载对齐（P2-29，2026-10-11；§9.5/§9.6 后追加，只增不改旧节）
+
+- **面**：`TcpSessionPrimeAndCall(host,port,token,method,params)`（tcprpc 预载直调组，与 `UdsSessionPrimeAndCall` 同形，唯传输为 TCP：同拨号同连接 auth → load → 主请求三帧；load miss 即真缺席直接回错不发主请求；坏 params 即 -32602 不遮缺参错；decide/approve 系在飞语义禁预载，调用方不组装）+ `TcpExpectedIdOf(reqJson)` 纯面（请求文取期望终态 id；无 id/坏帧即 'tcp-1' 缺省）。`TcpTransact` 收端改认期望 id（P2-28 前硬编码 'tcp-1'：bp-1 主请求响应永等不到终态，短命令恒超时硬错——TCP 臂此前既无预载又有 id 误收，双缺口本刀同收）。
+- **调用方**：CLI `BpCall` TCP 臂四方法（set/clear/list/jobs）切预载组；decide 直调不变；不可达文案（`tcp h:p unreachable`）沿旧路。
+- **门测**：`test_rpc` +1（`P2-29 tcp expected id`：bp-1/tcp-1/tcp-load/坏帧缺省）→ **21** 绿；e2e 场景 F（真 TCP daemon：空闲端口绑定 + `wait_tcp` 就绪门 + A 连接 create 后关连接 + CLI 新进程 set/list/jobs/clear/missing + 缺席 -32602 + 优雅关停退出 0）全绿（A–F 全绿）。
+
 ## 10. 相关文档
 
 | 文档 | 说明 |

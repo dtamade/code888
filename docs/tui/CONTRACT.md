@@ -1506,6 +1506,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 三仓对照择优：沿 UdsAnalyzeTurn 暖加载结论（同连接 load → 主请求，见 L2-A 注记；本刀非产品面变更（哪条连接载入），不另立对照）。
 - 层规：server 加性只增查询形/通道形/连接组；cli 薄组装；tui 写穿组内同连接；runtime/core 零改动。
 - 门测：`test_rpc` `P2-28 client prime shapes`（load/set/clear 键形）+ `test_loop` `d2 uds absent fallback` 续断言（预载缺席即 urLocal）+ e2e 场景 E（真 daemon 跨进程 set/list/jobs/clear/missing 全过）；`test_rpc` 20/0/0 + `test_loop` 80/0/0 + `test_phase1` 191/0/0 + `test_agent` 137/0/0。
+
+## 47.9 P2-29 TCP 预载对齐（2026-10-11 落地；§47.8 后追加，只增不改旧节）
+
+> 范围：§47.8“TCP 臂沿旧直调路”收敛——CLI `--addr/--port` TCP 臂四方法（set/clear/list/jobs）亦同连接 load 预载，与 UDS 同形；decide/approve 系在飞语义仍禁预载走直调。TUI 面零改动（跟随读/写穿/面板泵仍 UDS 短连接单帧与连接组，既有语义零变）。
+
+- 落点：`TcpSessionPrimeAndCall`（tcprpc 预载直调组：同拨号同连接 auth → load → 主请求三帧；load miss 即真缺席直接回错不发主请求；坏 params 即 -32602 不遮缺参错；与 `UdsSessionPrimeAndCall` 同形，唯传输为 TCP）+ `TcpExpectedIdOf`（纯面：请求文取期望终态 id，无 id/坏帧即 'tcp-1' 缺省；P2-28 前 `TcpTransact` 硬编码 'tcp-1' 致 bp-1 主请求永等不到终态，双缺口本刀同收）+ CLI `BpCall` TCP 臂切预载组（四方法组装，decide 直调不变；不可达文案沿旧路）+ e2e 场景 F（真 TCP daemon 跨进程 set/list/jobs/clear/missing 全过；空闲端口绑定 + `wait_tcp` 就绪门）。
+- 三仓对照择优：沿 §47.8 结论（同连接 load → 主请求；本刀非产品面变更（哪条连接载入），不另立对照）。
+- 层规：server 加性只增通道形/连接组/纯面；cli 薄组装；tui/runtime/core 零改动。
+- 门测：`test_rpc` `P2-29 tcp expected id`（bp-1/tcp-1/tcp-load/坏帧缺省四断言）+ e2e 场景 F（真 TCP daemon 跨进程 set/list/jobs/clear/missing 全过）；`test_rpc` 21/0/0 + `test_loop` 80/0/0 + `test_phase1` 191/0/0 + `test_agent` 137/0/0。
 ---
 
 本文件作为 tui 层稳定契约。
