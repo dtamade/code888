@@ -272,15 +272,15 @@ type
     property SessionHome: string read GetSessionHome;
   end deprecated 'use IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort (REMOVAL_IN 0.2.0)';
 
-{ P3-bptui：efBreakpointSet 载荷编解码单源（'tool'#10'input'，首个 #10
-  分隔；tool 为标识恒不含 #10，input 原文直通可含 #10；tool 空即 False。
-  picker 侧装配、loop 侧解析、桥侧消费三方同源，不各自切串。
+{ P3-bptui：efBreakpointSet 载荷编解码单源（'tool'#10'input'#10'on|off'，
+  BuildEx 装配 / ParseEx 解析；tool 为标识恒不含 #10，input 原文直通可含
+  #10（末段定位）；tool 空即 False。picker 侧装配、loop 侧解析、桥侧消费
+  三方同源，不各自切串。
   P2-49 三段形（'tool'#10'input'#10'on|off'）：input 恒末段（可含 #10，
   故解析取首个与末个 #10 定位 tool/enabled）；旧二段恒 on 兼容；
-  picker 仍产旧形（后刀键路产禁用），loop 经 ParseEx 消费显式位）。 }
-function TuiBreakpointSetPayloadBuild(const ATool, AInput: string): string;
-function TuiBreakpointSetPayloadParse(const APayload: string;
-  out ATool, AInput: string): Boolean;
+  P2-52 双键路全显式（Enter=BuildEx(True)/Space=BuildEx(False)）。
+  P2-53 旧二段构造器删除（Build/Parse 零生产调用，tests 已迁显式形；
+  线上旧二段仍由 ParseEx 兼容读，不再有旧形生产者）。 }
 function TuiBreakpointSetPayloadBuildEx(const ATool, AInput: string;
   AEnabled: Boolean): string;
 function TuiBreakpointSetPayloadParseEx(const APayload: string;
@@ -304,19 +304,6 @@ function TuiBreakpointListNoteOf(const AResultJson: string;
   out ANote: string): Boolean;
 
 implementation
-
-function TuiBreakpointSetPayloadBuild(const ATool, AInput: string): string;
-begin
-  Result := ATool + #10 + AInput;
-end;
-
-function TuiBreakpointSetPayloadParse(const APayload: string;
-  out ATool, AInput: string): Boolean;
-var
-  LEnabled: Boolean;
-begin
-  Result := TuiBreakpointSetPayloadParseEx(APayload, ATool, AInput, LEnabled);
-end;
 
 { P2-49 三段载荷实现（见上注；input 恒末段定位：首个 #10 前为 tool，
   末个 #10 后为 on|off 位（仅 'off' 即 False，其余缺省 True）；

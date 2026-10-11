@@ -1707,6 +1707,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块（nodemodal `BpSetAtSel` 单行 + app 载荷注释 + test_session 真路 Enter 腿显式 on 断言 + version 门测 pin 同步；server/runtime/cli/loop 零改）。
 - 三仓对照择优：沿 §47.29 结论（本刀非产品面变更，只显式化既有恒启用语义，不另立对照）。
 - 门测：`test_tui_session` 226/0/0（含 Enter 显式 on 腿：ParseEx 位 + wire 形）+ `test_loop` 85/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
+
+## 47.32 P2-53 旧二段构造器删除（2026-10-11 落地；§47.31 后追加，只增不改旧节）
+
+> 范围：P2-52 后 Enter/Space 双键路全走显式三段，旧 `Build/Parse` 零生产调用（src 全仓 grep 零命中）。本刀删旧形声明+实现（port 双函数），tests 三处迁显式形（loop 启用/失败腿改 `BuildEx(True)`，纯面旧形改字面二段直写不断言构造器）；线上旧二段仍由 ParseEx 兼容读（§47.28 兼容分支不动），不再有旧形生产者。
+
+- 落点：tui 单模块（port 注释+双删 + test_loop 三处迁移；server/runtime/cli/loop/src 零行为改）。
+- 三仓对照择优：沿 §47.29 结论（本刀非产品面变更，只删零调用旧形，不另立对照）。
+- 门测：`test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
 ---
 
 本文件作为 tui 层稳定契约。

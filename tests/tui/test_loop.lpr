@@ -1764,7 +1764,9 @@ begin
   TreeIf := nil;
   try
     E.Kind := efBreakpointSet;
-    E.Payload := TuiBreakpointSetPayloadBuild('bash', '{"cmd":"ls"}');
+    { P2-53：旧构造器删除后显式 on 形（与 picker Enter 同形；loop 经
+      ParseEx 直出 True，Fake 记 on 位不变）。 }
+    E.Payload := TuiBreakpointSetPayloadBuildEx('bash', '{"cmd":"ls"}', True);
     CheckTrue(Lp.FireEffectForTest(E), 'set dispatches');
     CheckEqual(1, System.Length(Fake.BpSetCalls), 'set calls once');
     { P2-48：loop 写穿显式化（picker 载荷仍只产启用点：本地收敛走
@@ -1798,7 +1800,7 @@ begin
     Fake.FakeBpSetOk := False;
     Fake.FakeBpNote := 'breakpoint table busy (turn in flight)';
     E.Kind := efBreakpointSet;
-    E.Payload := TuiBreakpointSetPayloadBuild('bash', '{}');
+    E.Payload := TuiBreakpointSetPayloadBuildEx('bash', '{}', True);
     CheckTrue(Lp.FireEffectForTest(E), 'failed set dispatches');
     CheckEqual('breakpoint table busy (turn in flight)', Sess.CopyHint,
       'failed set surfaces note');
@@ -3578,7 +3580,8 @@ begin
 end;
 
 { P2-49 载荷三段纯面（BuildEx/ParseEx 直驱 shipped 编解码：三段 on/off
-  回环 + 旧二段恒 on 兼容 + input 含 #10 末段定位 + 空 tool 拒）。 }
+  回环 + 旧二段恒 on 兼容 + input 含 #10 末段定位 + 空 tool 拒）。
+  P2-53 旧构造器删除：旧形改字面二段直写（ParseEx 兼容读不断言构造器）。 }
 procedure TestBreakpointPayloadEx;
 var
   LTool, LInput: string;
@@ -3595,7 +3598,7 @@ begin
     LTool, LInput, LOn), 'off roundtrip parses');
   CheckFalse(LOn, 'off bit false');
   CheckTrue(TuiBreakpointSetPayloadParseEx(
-    TuiBreakpointSetPayloadBuild('bash', '{"a":1}'),
+    'bash' + #10 + '{"a":1}',
     LTool, LInput, LOn), 'legacy parses');
   CheckTrue(LOn, 'legacy defaults on');
   CheckTrue(TuiBreakpointSetPayloadParseEx(
