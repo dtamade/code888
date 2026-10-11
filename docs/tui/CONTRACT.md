@@ -1617,4 +1617,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_phase1` 191→**194/0/0**（含新增 3：解析/params 等值/分发全族；补全双腿续断言）+ `test_loop` 84/0/0 + `test_daemon` 81/0/0 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_tui_session` 226/0/0。
 ---
 
+## 47.21 P2-41 CLI turn 取消 e2e 落活（2026-10-11 落地；§47.20 后追加，只增不改旧节）
+
+> 范围：P2-40 的 CLI cancel 面只有解析/分发门测，零 live 覆盖——本刀经 e2e 场景 G 落活 CLI 臂（与 P2-21 名键场景 D 同形；src 零改动，脚本单文件）。
+
+- 落点：脚本单文件（`check_server_e2e.py` 场景 G + G2）：UDS 臂（A 连接 create 后关连接→CLI 新进程 `turn cancel` 幂等 null 双腿→缺席 -32602→shutdown 退出 0）+ TCP 臂（同形，唯 `--addr/--port`）。
+- 三仓对照择优：沿 §47.20 结论（本刀非产品面变更（不断言新语义，只落活既有臂），不另立对照）。
+- 门测：e2e A–G 全绿（含新增 G/G2 四腿）+ `test_phase1` 194/0/0 + `test_loop` 84/0/0 + `test_daemon` 81/0/0 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_tui_session` 226/0/0。
+---
+
 本文件作为 tui 层稳定契约。

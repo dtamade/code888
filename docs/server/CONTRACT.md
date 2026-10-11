@@ -450,6 +450,11 @@ function ParseIdentityParams(const P: TJsonValue;
 - **面**：server 零改动（本刀纯 CLI 面；`turn/cancel` 幂等广播语义见 §9.16，`Uds/TcpTurnCancelPrimed` 预载组由 CLI `BpCall` 复用；daemon 侧零变）。
 - **门测**：`test_phase1` 191→194/0/0（CLI 侧新增 3，见 cli CONTRACT §4 + tui CONTRACT §47.20）+ `test_daemon` 81/0/0 + `test_loop` 84/0/0 + `test_rpc` 23/0/0 + `test_agent` 137/0/0。
 
+## 9.19 CLI turn 取消 e2e 落活（P2-41，2026-10-11；§9.18 后追加，只增不改旧节）
+
+- **面**：`check_server_e2e.py` 场景 G + G2（脚本单文件，src 零改动；UDS/TCP 双臂 `turn cancel` 幂等 null + 缺席 -32602 + 关停退出 0；与 E/F 预载场景同形，补 P2-40 CLI 面 live 缺口）。
+- **门测**：e2e A–G 全绿 + `test_phase1` 194/0/0 + `test_daemon` 81/0/0 + `test_loop` 84/0/0 + `test_rpc` 23/0/0 + `test_agent` 137/0/0。
+
 ## 10. 相关文档
 
 | 文档 | 说明 |
