@@ -1658,6 +1658,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块（udssnap 双臂声明 + 实现透传 + test_daemon live 禁用双腿；server/runtime/cli 零改）。
 - 三仓对照择优：三仓均无调用键断点 enabled 输送先例（codex 仅中断直达/opencode 仅 abort 端点/grok 仅幂等注册表，均无 enabled 键面；实测 grep 零命中），本刀沿 P2-45 既有对形，不另立对照。
 - 门测：`test_daemon` 81/0/0（含新增禁用双腿：UDS/TCP 显式 False 写穿 + 列表 `enabled:false` + 清表）+ `test_rpc` 23/0/0 + `test_loop` 84/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0。
+
+## 47.26 P2-47 桥窄口显式 enabled 入口（2026-10-11 落地；§47.25 后追加，只增不改旧节）
+
+> 范围：`IRunPort/IRuntimePort/TRuntimeBridge/TFakeRuntimePort` 加 `BreakpointSetEnabled(ATool,AInput,AEnabled)` 显式入口（与 CLI `--disabled`/daemon 同语义；`BreakpointSet` 恒启用薄转发零行为变；loop/picker 仍走旧形）。
+
+- 落点：tui 单模块（port 双接口 + 桥实现直写 Enabled + Fake 记 `on|off` + 真桥 `off→on` 覆盖腿；server/runtime/cli 零改）。
+- 三仓对照择优：三家均无调用键断点禁用入口先例（codex 仅 turn 中断直达/opencode 仅 abort 端点与 max-steps 工具禁用/grok 仅采样消息面，enabled 皆全局开关非逐断点键），本刀沿 CLI `--disabled` 既有对形，不另立对照。
+- 门测：`test_loop` 84/0/0（真桥名键用例续断言：禁用 off 行 + 重启用 on 行 + 空参拒）+ `test_tui_session` 226/0/0。
 - 门测：回归即门（`test_loop` 84/0/0 + `test_daemon` 81/0/0 live 双绿 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0 + e2e A–G 18 PASS）。
 ---
 
