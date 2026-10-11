@@ -494,6 +494,9 @@ begin
       begin
         if FRun = nil then Exit;
         FSession.ClearCancelNote;
+        { P2-37：新 turn 超越旧取消归因（本端/对端双 latch 同清；
+          对端 latch 由跟随泵经快照置位，此处只清）。 }
+        FSession.ClearPeerCancelNote;
         FRun.RunRequest(E.Payload);
       end;
     efCancelRun:

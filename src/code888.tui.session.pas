@@ -353,13 +353,14 @@ type
     { K88：倒计时衰减装配单源见 session.state（TSessionRetryCountdown
       值语义；FRetryNote 为快照派生薄镜，装配内 Note 同源）。 }
     FRetry: TSessionRetryCountdown;
-    { D2 双端跟随一致性瞬态（会话自持；排队位/远端 stale/本端取消 latch。
-      全空即无注记，状态条零扰动。生产者：门测 setters 直驱；
+    { D2 双端跟随一致性瞬态（会话自持；排队位/远端 stale/本端取消 latch/
+      P2-37 对端取消 latch。 全空即无注记，状态条零扰动。生产者：门测 setters 直驱；
       daemon 事件到达后由 loop 经同 setters 注入，不改签名。） }
     FFollowQueuePos: Integer;
     FFollowQueueWaitMs: Int64;
     FFollowStale: Boolean;
     FCancelLocal: Boolean;
+    FCancelPeer: Boolean;
     { D-UDS-L1 UDS 错行瞬态（loop 跟随轮询注入；''=无错行，状态条零扰动。
       置错只经 SetUdsError（硬错），清错只经 ClearUdsError（本地回退/走通），
       与排队/stale latch 正交，不随 ClearFollow 清除。） }
@@ -888,22 +889,27 @@ type
       AComposerEmpty: Boolean);
     { D2 双端跟随一致性写点（状态条渲染面消费；只读投影见下。
       SetFollowQueue：APos<=0 即清排队；NoteLocalCancel 由 loop
-      efCancelRun 置位、efRunRequest 清除；对端事件由 daemon 到达后
-      经同 setters 注入。） }
+      efCancelRun 置位、efRunRequest 清除；P2-37 NotePeerCancel 由跟随泵
+      经快照 cancel{cancelled} 置位/清除（daemon 侧取消恒视为对端，
+      本端 Esc 只走本地 latch），efRunRequest 同清除；
+      对端事件由 daemon 到达后经同 setters 注入。） }
     procedure SetFollowQueue(APos: Integer; AWaitMs: Int64);
     procedure SetFollowStale(AStale: Boolean);
     procedure ClearFollow;
     procedure NoteLocalCancel;
     procedure ClearCancelNote;
+    procedure NotePeerCancel;
+    procedure ClearPeerCancelNote;
     { D-UDS-L1 UDS 错行写点/只读出口（状态条渲染面消费经下投影的 AUdsError；
       空串即无错行）。 }
     procedure SetUdsError(const AErr: string);
     procedure ClearUdsError;
     function UdsError: string;
-    { D2 跟随态只读投影（状态条窄口；与 TCopyHintFn 同形跨域窄口）。 }
+    { D2 跟随态只读投影（状态条窄口；与 TCopyHintFn 同形跨域窄口；
+      P2-37 起带对端取消位 ACancelPeer，与 ACancelLocal 正交双段）。 }
     procedure FollowStateProj(out AQueuePos: Integer;
       out AQueueWaitMs: Int64; out AStale, ACancelLocal: Boolean;
-      out AUdsError: string);
+      out ACancelPeer: Boolean; out AUdsError: string);
     { 动画开关（UX §1.1；关闭退化为静态；装配属性桥） }
     property AnimationsEnabled: Boolean read GetAnimationsEnabled write SetAnimationsEnabled;
     { 刀 40：状态行设置（config `status_line`/`status_line_items` 注入；渲染消费）
@@ -2453,14 +2459,28 @@ begin
   FCancelLocal := False;
 end;
 
+{ P2-37 对端取消 latch 写点（跟随泵经快照 cancel{cancelled} 注入；
+  与本端 latch/排队/stale/ClearFollow 全正交：ClearFollow 不清除，
+  新 turn（efRunRequest）清除。） }
+procedure TuiSession.NotePeerCancel;
+begin
+  FCancelPeer := True;
+end;
+
+procedure TuiSession.ClearPeerCancelNote;
+begin
+  FCancelPeer := False;
+end;
+
 procedure TuiSession.FollowStateProj(out AQueuePos: Integer;
   out AQueueWaitMs: Int64; out AStale, ACancelLocal: Boolean;
-  out AUdsError: string);
+  out ACancelPeer: Boolean; out AUdsError: string);
 begin
   AQueuePos := FFollowQueuePos;
   AQueueWaitMs := FFollowQueueWaitMs;
   AStale := FFollowStale;
   ACancelLocal := FCancelLocal;
+  ACancelPeer := FCancelPeer;
   AUdsError := FUdsError;
 end;
 

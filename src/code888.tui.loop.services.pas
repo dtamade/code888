@@ -151,9 +151,9 @@ type
     function PumpTail(ASession: TuiSession; ASnapPort: ISnapshotPort;
       AFoldPort: IFoldPort; ANowSec: Double; AFold: TLoopFoldSync): Boolean;
     { D-UDS-L1 跟随轮询泵（UDS 短连接组一次；路由终态进 surfaces，见单元头
-      口径：daemon 清错行 + 快照 queue/stale 投影（P2-36），硬错置错行
-      禁回退，本地静默清错行 + 清排队/stale（无远端即无排队）；
-      对端 cancel 归因无会话槽位，仍后刀（见 P2-36 注）；返回是否需重渲）。 }
+      口径：daemon 清错行 + 快照 queue/stale/对端取消投影（P2-36/P2-37），
+      硬错置错行禁回退，本地静默清错行 + 清排队/stale（无远端即无排队，
+      双 cancel latch 正交不动）；返回是否需重渲）。 }
     function PumpUdsFollow(ASession: TuiSession; const ASockPath, AToken,
       ASessionId: string): Boolean;
     { P2-30 TCP 臂跟随轮询泵（与 PumpUdsFollow 同口径，唯传输为 TCP；
@@ -193,14 +193,17 @@ type
     即清排队；排队变化（位/等待任一不等）即 True（调用方重渲），
     纯 stale 翻转只写态不求重渲（沿 D-UDS-L1 旧口径“stale 照清无错
     即 False”，live 门 `dw pump daemon clean no redraw`  pin 住）；
-    对端 cancel 归因（cancelled/by/canCancel）无会话槽位（`FCancelLocal`
-    只记本端 latch，与 `ClearFollow` 正交），本缝不消费，仍后刀。） }
+    P2-37 起附带对端取消投影（`cancel{cancelled}` → `NotePeerCancel`/
+    `ClearPeerCancelNote`：daemon 侧取消恒视为对端；`by` 只定真伪
+    不上行文，行文由 `SessionViewCancelAttributionText(True)` 单源；
+    对端位翻转同样求重渲（新注记进状态条）；`canCancel` 无会话槽位
+    不消费）。 }
   function LoopFollowQueueApply(ASession: TuiSession;
     const ASnapJson: string): Boolean;
   { P2-36 跟随清零缝（零 IO；无远端即无排队：空路径/本地回退/无快照时
     经 `ClearFollow` 清排队/stale；排队变化即 True（调用方重渲），
     纯 stale 清零只写态不求重渲（与 `LoopFollowQueueApply` 同口径）；
-    cancel latch 与错行正交不动）。 }
+    双 cancel latch 与错行正交不动（P2-37 对端 latch 同理）。 }
   function LoopFollowClear(ASession: TuiSession): Boolean;
   { P2-30 TCP 臂面板跟随取数缝（与 LoopBpFollowNote 同语义，唯传输为 TCP；
     AHasTcp=False 即 False 走本地；拒连即 False 走本地（面板是状态面
@@ -725,7 +728,8 @@ begin
 end;
 
 { P2-36 跟随 queue 快照应用实现（见上注；只读投影比对，写点只经
-  session 公开 setters，不碰内部域；stale 只写态不求重渲）。 }
+  session 公开 setters，不碰内部域；stale 只写态不求重渲；
+  P2-37 对端位翻转求重渲）。 }
 function LoopFollowQueueApply(ASession: TuiSession;
   const ASnapJson: string): Boolean;
 var
@@ -735,11 +739,11 @@ var
   LBy: string;
   LOldPos: Integer;
   LOldWait: Int64;
-  LOldStale, LOldCancel: Boolean;
+  LOldStale, LOldCancel, LOldPeer: Boolean;
   LOldErr: string;
   LNewPos: Integer;
   LNewWait: Int64;
-  LNewStale, LNewCancel: Boolean;
+  LNewStale, LNewCancel, LNewPeer: Boolean;
   LNewErr: string;
 begin
   Result := False;
@@ -750,11 +754,18 @@ begin
   if not TuiUdsParseFollowQueue(ASnapJson, LPos, LWait, LCan, LCancelled,
     LStale, LBy) then
     Exit;
-  ASession.FollowStateProj(LOldPos, LOldWait, LOldStale, LOldCancel, LOldErr);
+  ASession.FollowStateProj(LOldPos, LOldWait, LOldStale, LOldCancel,
+    LOldPeer, LOldErr);
   ASession.SetFollowQueue(LPos, LWait);
   ASession.SetFollowStale(LStale);
-  ASession.FollowStateProj(LNewPos, LNewWait, LNewStale, LNewCancel, LNewErr);
-  Result := (LNewPos <> LOldPos) or (LNewWait <> LOldWait);
+  if LCancelled then
+    ASession.NotePeerCancel
+  else
+    ASession.ClearPeerCancelNote;
+  ASession.FollowStateProj(LNewPos, LNewWait, LNewStale, LNewCancel,
+    LNewPeer, LNewErr);
+  Result := (LNewPos <> LOldPos) or (LNewWait <> LOldWait) or
+    (LNewPeer <> LOldPeer);
 end;
 
 { P2-36 跟随清零实现（见上注；只经公开 setters 投影比对；
@@ -763,19 +774,21 @@ function LoopFollowClear(ASession: TuiSession): Boolean;
 var
   LOldPos: Integer;
   LOldWait: Int64;
-  LOldStale, LOldCancel: Boolean;
+  LOldStale, LOldCancel, LOldPeer: Boolean;
   LOldErr: string;
   LNewPos: Integer;
   LNewWait: Int64;
-  LNewStale, LNewCancel: Boolean;
+  LNewStale, LNewCancel, LNewPeer: Boolean;
   LNewErr: string;
 begin
   Result := False;
   if ASession = nil then
     Exit;
-  ASession.FollowStateProj(LOldPos, LOldWait, LOldStale, LOldCancel, LOldErr);
+  ASession.FollowStateProj(LOldPos, LOldWait, LOldStale, LOldCancel,
+    LOldPeer, LOldErr);
   ASession.ClearFollow;
-  ASession.FollowStateProj(LNewPos, LNewWait, LNewStale, LNewCancel, LNewErr);
+  ASession.FollowStateProj(LNewPos, LNewWait, LNewStale, LNewCancel,
+    LNewPeer, LNewErr);
   Result := (LNewPos <> LOldPos) or (LNewWait <> LOldWait);
 end;
 

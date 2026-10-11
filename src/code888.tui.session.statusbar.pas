@@ -63,12 +63,13 @@ type
     AComposerEmpty: Boolean) of object;
   { D2 双端跟随一致性只读投影（会话自持瞬态，状态条渲染面消费；
     与 `TCopyHintFn` 同形跨域窄口——渲染只读，不推进时钟。
-    AQueuePos<=0 即无排队；三者全空即无跟随注记，零扰动。
+    AQueuePos<=0 即无排队；四者全空即无跟随注记，零扰动。
     数据源待 L1 长连接接通，本刀生产者为会话 setters（门测驱动），
-    daemon 事件到达后由 loop 经同 setters 注入，不改签名。 }
+    daemon 事件到达后由 loop 经同 setters 注入，不改签名。
+    P2-37 起带对端取消位 ACancelPeer（与 ACancelLocal 正交双段）。 }
   TFollowStateFn = procedure(out AQueuePos: Integer;
     out AQueueWaitMs: Int64; out AStale, ACancelLocal: Boolean;
-    out AUdsError: string) of object;
+    out ACancelPeer: Boolean; out AUdsError: string) of object;
 
   TStatusBarCtl = class
   public
@@ -253,7 +254,7 @@ var
   LUntil: Double;
   LQPos: Integer;
   LQWait: Int64;
-  LStale, LCancelLocal: Boolean;
+  LStale, LCancelLocal, LCancelPeer: Boolean;
   LUdsErr: string;
 begin
   FCopyHint(LHint, LUntil);
@@ -263,9 +264,10 @@ begin
   LView.RetryRemainS := PRetry^.RemainS;
   LView.CopyHint := LHint;
   LView.CopyHintUntil := LUntil;
-  { D2 跟随注记尾缀（三者全空即 ''，下游零扰动；格式化宽度取 120 足容，
-    最终截断仍由渲染侧 StatusBodyText 按 AAvail 收敛）。 }
-  FFollowState(LQPos, LQWait, LStale, LCancelLocal, LUdsErr);
+  { D2 跟随注记尾缀（四者全空即 ''，下游零扰动；格式化宽度取 120 足容，
+    最终截断仍由渲染侧 StatusBodyText 按 AAvail 收敛；
+    P2-37 本端/对端取消双段正交，双置位即双段并列）。 }
+  FFollowState(LQPos, LQWait, LStale, LCancelLocal, LCancelPeer, LUdsErr);
   LView.FollowNote := '';
   if LQPos > 0 then
     LView.FollowNote := SessionViewFollowQueueText(LQPos, LQWait, 120);
@@ -275,6 +277,9 @@ begin
   if LCancelLocal then
     LView.FollowNote := FollowNoteJoin(LView.FollowNote,
       SessionViewCancelAttributionText(False, 120));
+  if LCancelPeer then
+    LView.FollowNote := FollowNoteJoin(LView.FollowNote,
+      SessionViewCancelAttributionText(True, 120));
   { D-UDS-L1 UDS 错行尾缀（非空即 hard-error 注记，静态行文 + 明细 retained
     在会话 FUdsError 可读出口；空串零扰动）。 }
   if LUdsErr <> '' then

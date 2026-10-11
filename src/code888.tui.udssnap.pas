@@ -17,8 +17,9 @@
       全量方法后刀另立任务（见 TUI CONTRACT §40.1）；
       本面 fetch 到的摘要以路由终态消费到跟随/状态面（达且 ok 清错行，
       硬错置 UDS 错行），快照 `queue{position,waitMs}` + `stale` 经
-      `LoopFollowQueueApply` 投影到会话排队/stale 写点（P2-36；
-      对端 cancel 归因无会话槽位仍后刀，不臆造消费）。
+      `LoopFollowQueueApply` 投影到会话排队/stale 写点（P2-36），
+      `cancel{cancelled}` 经同缝投影到对端取消 latch（P2-37；
+      `by` 只定真伪不上行文，`canCancel` 无会话槽位不消费）。
     - `code888/event/subscribe` 短连接调用只做覆盖写跟随集声明
       （**订阅声明**，发后即关连接）；长连接**事件流**（`code888/event`
       帧持续消费 + cursor 续传）属后刀。

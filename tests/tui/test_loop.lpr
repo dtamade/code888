@@ -3686,6 +3686,79 @@ begin
   end;
 end;
 
+{ P2-37 对端取消归因投影（快照 cancel{cancelled} → 会话对端 latch →
+  状态条“已取消（对端）”段；daemon 侧取消恒视为对端，本端 latch 正交；
+  by 只定真伪不上行文；位翻转求重渲，同帧零噪音；
+  fail-closed（nil/空/坏帧）不触会话；ClearFollow 不清 latch，
+  新 turn（loop efRunRequest）清——loop 侧由真 effect 覆盖，见下注）。 }
+procedure TestFollowPeerCancel;
+var
+  Sess: TuiSession;
+  Snap: TSessionSnapshot;
+  SInfo: TTuiStatusInfo;
+begin
+  Sess := MakeLoopSession;
+  try
+    FillLoopSnapWithMsg(Snap, 'fc1');
+    Sess.SetSnapshot(Snap);
+    SInfo := Default(TTuiStatusInfo);
+    Sess.UpdateStatus(SInfo);
+    CheckTrue(Pos('对端', Sess.StatusLinePreview) = 0,
+      'default zero disturbance');
+    CheckFalse(LoopFollowQueueApply(nil,
+      '{"id":"s","cancel":{"cancelled":true,"by":"leader"},"stale":false}'),
+      'nil fail-closed');
+    CheckFalse(LoopFollowQueueApply(Sess, ''),
+      'empty frame fail-closed');
+    CheckFalse(LoopFollowQueueApply(Sess, '{bad'),
+      'bad frame fail-closed');
+    CheckTrue(Pos('对端', Sess.StatusLinePreview) = 0,
+      'fail-closed zero disturbance');
+    CheckTrue(LoopFollowQueueApply(Sess,
+      '{"id":"s","messages":1,"events":1,"state":"Idle",' +
+      '"queue":{"position":-1,"waitMs":0,"canCancel":true,"order":1},' +
+      '"cancel":{"cancelled":true,"by":"leader"},"stale":false}'),
+      'peer cancel applies');
+    CheckTrue(Pos('已取消（对端）', Sess.StatusLinePreview) > 0,
+      'peer suffix');
+    CheckTrue(Pos('本端', Sess.StatusLinePreview) = 0,
+      'local latch untouched');
+    CheckFalse(LoopFollowQueueApply(Sess,
+      '{"id":"s","messages":1,"events":1,"state":"Idle",' +
+      '"queue":{"position":-1,"waitMs":0,"canCancel":true,"order":1},' +
+      '"cancel":{"cancelled":true,"by":"leader"},"stale":false}'),
+      'same frame no redraw');
+    Sess.NoteLocalCancel;
+    CheckTrue(Pos('已取消（本端）', Sess.StatusLinePreview) > 0,
+      'local suffix joins');
+    CheckTrue(Pos('已取消（对端）', Sess.StatusLinePreview) > 0,
+      'peer suffix retained');
+    CheckTrue(LoopFollowQueueApply(Sess,
+      '{"id":"s","messages":1,"events":1,"state":"Idle",' +
+      '"queue":{"position":2,"waitMs":400,"canCancel":true,"order":1},' +
+      '"cancel":{"cancelled":true,"by":"follower"},"stale":false}'),
+      'queue change with sticky peer needs redraw');
+    CheckTrue(Pos('对端', Sess.StatusLinePreview) > 0,
+      'peer survives queue change');
+    Sess.ClearCancelNote;
+    Sess.ClearPeerCancelNote;
+    Sess.SetFollowQueue(-1, 0);
+    CheckTrue(Pos('已取消', Sess.StatusLinePreview) = 0,
+      'dual clear removes attribution');
+    CheckFalse(LoopFollowClear(Sess), 'clean clear no redraw');
+    Sess.NotePeerCancel;
+    CheckTrue(Pos('已取消（对端）', Sess.StatusLinePreview) > 0,
+      'direct peer setter projects');
+    CheckFalse(LoopFollowClear(Sess), 'clear keeps peer latch');
+    CheckTrue(Pos('已取消（对端）', Sess.StatusLinePreview) > 0,
+      'peer survives ClearFollow');
+    Sess.ClearPeerCancelNote;
+    CheckTrue(Pos('对端', Sess.StatusLinePreview) = 0, 'peer cleared');
+  finally
+    Sess.Free;
+  end;
+end;
+
 procedure TestDUdsLoopLinkAbsent;
 var
   Sess: TuiSession;
@@ -3818,6 +3891,7 @@ begin
   T.Test('d uds follow queue parse (H S5)', @TestDUdsParseFollowQueue);
   T.Test('follow queue apply (P2-36)', @TestFollowQueueApply);
   T.Test('follow pump queue clear (P2-36)', @TestFollowPumpQueueClear);
+  T.Test('follow peer cancel (P2-37)', @TestFollowPeerCancel);
   T.Test('d uds loop link absent', @TestDUdsLoopLinkAbsent);
   if not T.Run then
     Halt(1);
