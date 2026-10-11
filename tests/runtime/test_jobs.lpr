@@ -1379,6 +1379,14 @@ begin
   CheckEqual('Exec:{"a":1}', S.Entries[0].ApprovalKey, 'snapshot key frozen');
 end;
 
+{ P2-57 启停显示词单源纯面（True 即 'on'，False 即 'off'；
+  ListNote 与面板行同词消费，见 runtime CONTRACT §3.3）。 }
+procedure TestBreakpointEnabledStateText;
+begin
+  CheckEqual('on', BreakpointEnabledStateText(True), 'enabled word on');
+  CheckEqual('off', BreakpointEnabledStateText(False), 'disabled word off');
+end;
+
 { P3-bp-wire 接线门测：命中→人工门（具名 __breakpoint__:）；拒即暂停
   （'breakpoint paused'，与 'user denied' 区分）；批即本次放行且不写
   ApprovalStore（下次同 key 仍命中）；无确认通道即暂停 fail-closed。 }
@@ -1501,6 +1509,7 @@ begin
   T.Test('P2-4 jobs tick harvest', @TestJobsTickHarvest);
   T.Test('P2-5 jobs snapshot', @TestJobsSnapshot);
   T.Test('P2-17 breakpoint tool-name-only', @TestBreakpointNameOnly);
+  T.Test('P2-57 breakpoint enabled state text', @TestBreakpointEnabledStateText);
   T.Test('P3-bp breakpoint registry', @TestBreakpointRegistry);
   T.Test('P3-bptui breakpoint hit policy', @TestBreakpointHitPolicy);
   T.Test('P3-bptui breakpoint list note+snapshot', @TestBreakpointListNoteSnapshot);

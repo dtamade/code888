@@ -1739,6 +1739,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：门测单文件（test_loop 四腿 + 注释；src/server/runtime/cli 零改）。
 - 三仓对照择优：沿 §47.29 结论（本刀只迁门测调用不断言新语义，不另立对照）。
 - 门测：`test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
+
+## 47.36 P2-57 启停显示词单源（2026-10-11 落地；§47.35 后追加，只增不改旧节）
+
+> 范围：`ListNote`（runtime）与面板行（view.panel）各手写 `Enabled→on|off` 分支（逐字重复，改词须双改）。本刀立 `BreakpointEnabledStateText` 单源（runtime 叶纯函数），双侧同词消费；面板域经 session 允许 runtime 依赖（前例 `session.state→runtime.retry`，分层门绿）；行为零变，回归即门。
+
+- 落点：runtime 叶 + tui view.panel（单源声明实现 + 双侧消费 + test_jobs 纯面腿；server/cli/loop 零改）。
+- 三仓对照择优：沿 §47.29 结论（本刀只收显示词重复，不另立对照）。
+- 门测：`test_jobs` 31/0/0（含新增单源纯面腿）+ `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
 ---
 
 本文件作为 tui 层稳定契约。

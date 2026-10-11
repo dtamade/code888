@@ -13,6 +13,7 @@ unit code888.tui.session.view.panel;
 interface
 
 uses
+  code888.runtime.breakpoint,
   code888.tui.app,
   code888.tui.app.status,
   code888.tui.complete,
@@ -377,17 +378,13 @@ begin
     ASubs, ATheme, ANowSec);
 end;
 
-{ P3-panel row5：断点面板实现（行文/占位/灰显三件；判据见接口注）。 }
+{ P3-panel row5：断点面板实现（行文/占位/灰显三件；判据见接口注）。
+  P2-57 显示词单源（经 runtime.breakpoint.BreakpointEnabledStateText，
+  与 ListNote 同词，不手写 on|off 分支）。 }
 function SessionViewBreakpointRowText(const AId: string; AEnabled: Boolean;
   AWidth: Integer): string;
-var
-  LState: string;
 begin
-  if AEnabled then
-    LState := 'on'
-  else
-    LState := 'off';
-  Result := AId + ' ' + LState;
+  Result := AId + ' ' + BreakpointEnabledStateText(AEnabled);
   if System.Length(Result) > AWidth then
     Result := System.Copy(Result, 1, AWidth);
 end;

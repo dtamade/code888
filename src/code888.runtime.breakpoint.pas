@@ -54,6 +54,9 @@ function BreakpointSnapshot(const R: TBreakpointRegistry): TBreakpointRegistry;
 { 列表行文（纯；TUI 状态行/UI 角标单源：空表 'no breakpoints'，
   否则 'id on|off' 逗点拼接；key 不出 UI 行，v1 最小）。 }
 function BreakpointListNote(const R: TBreakpointRegistry): string;
+{ 启停显示词（纯；行文 on|off 单源：ListNote 与面板行同词；
+  P2-57 收敛手写 if/else 双源）。 }
+function BreakpointEnabledStateText(AEnabled: Boolean): string;
 
 implementation
 
@@ -160,21 +163,26 @@ end;
 function BreakpointListNote(const R: TBreakpointRegistry): string;
 var
   I: Integer;
-  LState: string;
 begin
   if System.Length(R.Entries) = 0 then
     Exit('no breakpoints');
   Result := '';
   for I := 0 to High(R.Entries) do
   begin
-    if R.Entries[I].Enabled then
-      LState := 'on'
-    else
-      LState := 'off';
     if I > 0 then
       Result := Result + ', ';
-    Result := Result + R.Entries[I].Id + ' ' + LState;
+    Result := Result + R.Entries[I].Id + ' ' +
+      BreakpointEnabledStateText(R.Entries[I].Enabled);
   end;
+end;
+
+{ P2-57 启停显示词实现（见上注；True 即 'on'，False 即 'off'）。 }
+function BreakpointEnabledStateText(AEnabled: Boolean): string;
+begin
+  if AEnabled then
+    Result := 'on'
+  else
+    Result := 'off';
 end;
 
 end.
