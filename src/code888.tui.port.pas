@@ -309,14 +309,14 @@ implementation
 
 { P2-49 三段载荷实现（见上注；input 恒末段定位：首个 #10 前为 tool，
   末个 #10 后为 on|off 位（仅 'off' 即 False，其余缺省 True）；
-  无末位即旧二段恒 on；tool 空恒 False）。 }
+  无末位即旧二段恒 on；tool 空恒 False）。
+  P2-59 载荷位单源（经 runtime.breakpoint.BreakpointEnabledStateText，
+  与 ListNote/面板行/跟随读同词，不手写 on|off 字面）。 }
 function TuiBreakpointSetPayloadBuildEx(const ATool, AInput: string;
   AEnabled: Boolean): string;
 begin
-  if AEnabled then
-    Result := ATool + #10 + AInput + #10 + 'on'
-  else
-    Result := ATool + #10 + AInput + #10 + 'off';
+  Result := ATool + #10 + AInput + #10 +
+    BreakpointEnabledStateText(AEnabled);
 end;
 
 function TuiBreakpointSetPayloadParseEx(const APayload: string;
@@ -344,14 +344,15 @@ begin
     Exit;
   end;
   LBit := System.Copy(APayload, J + 1, System.Length(APayload));
-  if (LBit <> 'on') and (LBit <> 'off') then
+  if (LBit <> BreakpointEnabledStateText(True)) and
+    (LBit <> BreakpointEnabledStateText(False)) then
   begin
     { 末段非位即 input 含 #10 的旧二段：余串直通，恒 on。 }
     AInput := System.Copy(APayload, I + 1, System.Length(APayload));
     Result := True;
     Exit;
   end;
-  AEnabled := LBit = 'on';
+  AEnabled := LBit = BreakpointEnabledStateText(True);
   AInput := System.Copy(APayload, I + 1, J - I - 1);
   Result := True;
 end;

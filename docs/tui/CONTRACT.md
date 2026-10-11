@@ -1758,4 +1758,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 门测：`test_loop` 85/0/0（含单源钉住腿）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
 ---
 
+## 47.38 P2-59 载荷位单源（2026-10-11 落地；§47.37 后追加，只增不改旧节）
+
+> 范围：`BuildEx/ParseEx` 手写载荷位 `'on'/'off'` 字面（装配分支 + 解析比对三处），与显示词单源同词逐字重复（P2-57/58 先例）。本刀装配与比对全经 `BreakpointEnabledStateText`（port 已有 tui→runtime 依赖，零新增）；wire 逐字节同形（既有回环/透传/兼容腿即钉），回归即门。
+
+- 落点：tui 单模块（port 三处 + 注释；server/runtime/cli/loop/tests 零改）。
+- 三仓对照择优：沿 §47.29 结论（本刀只收载荷位字面，不另立对照）。
+- 门测：`test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
+---
+
 本文件作为 tui 层稳定契约。
