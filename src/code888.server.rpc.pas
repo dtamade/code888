@@ -66,8 +66,8 @@ const
 
 { C10 turn shed（D37 scTurn 满/超时）：-320xx 服务器扩展段（-32001 鉴权前例；
   S13 记 codex exec-server 用 -32010 拒活跃连接——本码另取 -32002，不照抄）。
-  data 恒带 {"code":"turn_shed","retryable":true,"source":"local-d37"}（grok -32016 tool_busy 同形，
-  码值自立）。schema errorCodes 同步登记，门测钉住顺序。 }
+  data 恒带过载帧（码 `code888.server.relay.kRelayShedCode`，源 local-d37；
+  形见 `RelayShedData` 单源；grok -32016 tool_busy 同形，码值自立）。schema errorCodes 同步登记，门测钉住顺序。 }
   JSONRPC_SERVER_BUSY      = -32002;
 
 { 帧头上限（防御性；8 MiB） }

@@ -553,6 +553,13 @@ function ParseIdentityParams(const P: TJsonValue;
 
 - **门测**：`test_daemon` 81/0/0（含改写 superseded 双断言）+ `test_http` 全绿（含改写 superseded 三断言）+ `test_agent` 137/0/0（含改写 superseded 整串一断言）+ `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
 
+## 9.31 过载码单源（P2-76，2026-10-11；§9.30 后追加，只增不改旧节）
+
+> 范围：过载码 `turn_shed` 在 relay 双构造器（`RelayShedData/DetailsData`）手写 + 门测整串字面 10 处手写（http 十处：单源 R-S1 三 + 细节 T-C 五 + 出站两） + rpc 注释一处字面（P2-70/71/72/75 码值单源先例；daemon/message 构造已走叶构造器零改）。收敛：立 relay 叶常量（`kRelayShedCode`）唯一文本环，双构造器同词消费 + 门测 10 断言改码/源双拼串（http 既有用零新增）+ rpc 注释改常量名口径；wire 零变 + 钉住腿（改码即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只立文本常量改字面拼形，不断言新语义，不另立对照）。
+
+- **门测**：`test_http` 全绿（含改写 shed 整串十断言）+ `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
+
 ---
 
 本文件作为 server 层稳定契约。

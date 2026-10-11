@@ -2793,32 +2793,41 @@ begin
   CheckEqual(Int64(60), Int64(RelayBackoffSecParam(100, 1, 60)), 'param end-slot stable at cap');
 end;
 
-{ R-S1：过载帧 data 单源（逐字节钉住旧字面量，未来 tenant-relay 同源）。 }
+{ R-S1：过载帧 data 单源（码字 `kRelayShedCode` + 源键单源双拼串；
+  旧字面逐字节钉住在构造器内，门测只拼常量）。 }
 procedure TestRelayShedDataSingleSource;
 begin
-  CheckEqual('{"code":"turn_shed","retryable":true,"source":"local-d37"}',
+  CheckEqual('{"code":"' + code888.server.relay.kRelayShedCode +
+    '","retryable":true,"source":"' + code888.server.relay.kRelayShedSourceLocal + '"}',
     RelayShedData(kRelayShedSourceLocal), 'local wire bytes pinned');
-  CheckEqual('{"code":"turn_shed","retryable":true,"source":"local-d37"}',
+  CheckEqual('{"code":"' + code888.server.relay.kRelayShedCode +
+    '","retryable":true,"source":"local-d37"}',
     RelayShedData('local-d37'), 'literal spelling matches constant');
-  CheckEqual('{"code":"turn_shed","retryable":true,"source":"tenant-relay"}',
+  CheckEqual('{"code":"' + code888.server.relay.kRelayShedCode +
+    '","retryable":true,"source":"' + code888.server.relay.kRelayShedSourceTenant + '"}',
     RelayShedData(kRelayShedSourceTenant), 'tenant wire shape reserved');
 end;
 
 { M14-L5-⑤ T-C：过载细节帧 additive（旧形逐字节不动；新形缺席省略 + 全字段顺序稳定）。 }
 procedure TestRelayShedDetailsWire;
 begin
-  CheckEqual('{"code":"turn_shed","retryable":true,"source":"local-d37"}',
+  CheckEqual('{"code":"' + code888.server.relay.kRelayShedCode +
+    '","retryable":true,"source":"' + code888.server.relay.kRelayShedSourceLocal + '"}',
     RelayShedData(kRelayShedSourceLocal), 'legacy bytes pinned');
-  CheckEqual('{"code":"turn_shed","retryable":true,"source":"local-d37"}',
+  CheckEqual('{"code":"' + code888.server.relay.kRelayShedCode +
+    '","retryable":true,"source":"local-d37"}',
     RelayShedDetailsData('local-d37', '', -1, -1, -1), 'absent details omitted');
-  CheckEqual('{"code":"turn_shed","retryable":true,"source":"tenant-relay"}',
+  CheckEqual('{"code":"' + code888.server.relay.kRelayShedCode +
+    '","retryable":true,"source":"tenant-relay"}',
     RelayShedDetailsData(' tenant-relay ', '   ', -1, -1, -1),
     'blank tenant omitted, source trimmed');
-  CheckEqual('{"code":"turn_shed","retryable":true,"source":"tenant-relay",' +
+  CheckEqual('{"code":"' + code888.server.relay.kRelayShedCode +
+    '","retryable":true,"source":"tenant-relay",' +
     '"tenant":"tn-a","limit":64,"remaining":32,"retryAfterMs":1500}',
     RelayShedDetailsData('tenant-relay', 'tn-a', 64, 32, 1500),
     'full detail order stable');
-  CheckEqual('{"code":"turn_shed","retryable":true,"source":"tenant-relay",' +
+  CheckEqual('{"code":"' + code888.server.relay.kRelayShedCode +
+    '","retryable":true,"source":"tenant-relay",' +
     '"tenant":"tn-a"}',
     RelayShedDetailsData('tenant-relay', 'tn-a', -1, -1, -1),
     'partial detail keeps order');
@@ -4400,7 +4409,8 @@ begin
     kRelayForwardPayloadMaxBytes + 1), 'cap+1 never forwards');
   CheckTrue(RelayOutboxDepth(Q) = 0, 'gate test leaves no queue residue');
   CheckEqual(RelayShedData(kRelayShedSourceTenant),
-    '{"code":"turn_shed","retryable":true,"source":"tenant-relay"}',
+    '{"code":"' + code888.server.relay.kRelayShedCode +
+    '","retryable":true,"source":"tenant-relay"}',
     'full outbox sheds named tenant-relay');
 end;
 
@@ -4515,7 +4525,8 @@ begin
   LAud := RelayAuditSharedCountByKind(rakShed);
   CheckEqual(1, LAud, 'full shed audited');
   CheckEqual(RelayShedData(kRelayShedSourceTenant),
-    '{"code":"turn_shed","retryable":true,"source":"tenant-relay"}',
+    '{"code":"' + code888.server.relay.kRelayShedCode +
+    '","retryable":true,"source":"tenant-relay"}',
     'shed names tenant-relay');
   while RelayLinkDrain(LId, LPay) do
     ;

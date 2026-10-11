@@ -68,6 +68,10 @@ const
     共用 RelayShedData 构造，逐字节稳定）。 }
   kRelayShedSourceLocal = 'local-d37';
   kRelayShedSourceTenant = 'tenant-relay';
+  { P2-76 过载码字单源（P2-70/71/72 breakpoint/approval 码值单源先例：
+    `turn_shed` 在双构造器手写，改码须多改；此处叶常量唯一文本环，
+    双构造器同词消费）。 }
+  kRelayShedCode = 'turn_shed';
   { 转发载荷上限（bytes；与 session 64KiB 截断同源；超限桩侧 REFUSED，
     调用方截断保证，环内不二次校验）。 }
   kRelayForwardPayloadMaxBytes = 65536;
@@ -346,14 +350,14 @@ end;
 
 function RelayShedData(const ASource: string): string; inline;
 begin
-  Result := '{"code":"turn_shed","retryable":true,"source":"' +
+  Result := '{"code":"' + kRelayShedCode + '","retryable":true,"source":"' +
     Trim(ASource) + '"}';
 end;
 
 function RelayShedDetailsData(const ASource, ATenant: string;
   ALimit, ARemaining: Int64; ARetryAfterMs: Int64): string;
 begin
-  Result := '{"code":"turn_shed","retryable":true,"source":"' +
+  Result := '{"code":"' + kRelayShedCode + '","retryable":true,"source":"' +
     Trim(ASource) + '"';
   if Trim(ATenant) <> '' then
     Result := Result + ',"tenant":"' + Trim(ATenant) + '"';
