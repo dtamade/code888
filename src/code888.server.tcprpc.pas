@@ -41,6 +41,20 @@ function TcpControlStatus(const AHost: string; APort: UInt16;
   -32602，调用方按文案映射退出码，与 UDS 同口径）。 }
 function TcpStateSnapshot(const AHost: string; APort: UInt16;
   const AToken, ASessionId: string): TUdsRpcResult;
+{ P2-30 TUI 跟随 TCP 臂类型化通道（与 UdsBreakpointList/UdsJobsList/
+  UdsBreakpointSetPrimed/UdsBreakpointClearPrimed 一一对称，唯传输为 TCP；
+  内部经 TcpSessionPrimeAndCall 同连接 auth → load → 主请求组装；
+  load miss 即真缺席，坏 params 不送（params 由本单元 JsonBuilder 单源
+  构造，缺席键不送，名键语义与 UDS 同形）；decide/approve 系在飞语义
+  无 TCP 通道（禁预载，见 P2-28）。 }
+function TcpJobsList(const AHost: string; APort: UInt16;
+  const AToken, ASessionId: string): TUdsRpcResult;
+function TcpBreakpointList(const AHost: string; APort: UInt16;
+  const AToken, ASessionId: string): TUdsRpcResult;
+function TcpBreakpointSetPrimed(const AHost: string; APort: UInt16;
+  const AToken, ASessionId, ABpId, ATool, AInput: string): TUdsRpcResult;
+function TcpBreakpointClearPrimed(const AHost: string; APort: UInt16;
+  const AToken, ASessionId, ABpId: string): TUdsRpcResult;
 { P2-29 TCP 预载直调组（与 UdsSessionPrimeAndCall 同形，唯传输为 TCP：
   同拨号同连接 auth → load → 主请求三帧；load miss 即真缺席直接回错
   不发主请求；坏 params 即 -32602 不遮缺参错；decide/approve 系在飞
@@ -66,6 +80,7 @@ uses
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
+  nextpas.core.json.builder,
   code888.server.rpc,
   code888.server.client;
 
@@ -371,6 +386,66 @@ function TcpStateSnapshot(const AHost: string; APort: UInt16;
 begin
   Result := TcpRpcCall(AHost, APort, AToken,
     ClientStateGet('tcp-1', ASessionId));
+end;
+
+{ P2-30 TCP 跟随通道 params 内点（JsonBuilder 逐项编码；缺席键不送，
+  名键语义（无 input 即 tool 全调用键）由服务端 BreakpointServerKeyOf
+  单源保证，与 CLI BpParamsJson 同形）。 }
+function TcpFollowParams(const ASession, ABpId, ATool, AInput: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('sessionId');
+  B.Str(ASession);
+  if ABpId <> '' then
+  begin
+    B.Key('id');
+    B.Str(ABpId);
+  end;
+  if ATool <> '' then
+  begin
+    B.Key('tool');
+    B.Str(ATool);
+  end;
+  if AInput <> '' then
+  begin
+    B.Key('input');
+    B.Str(AInput);
+  end;
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function TcpJobsList(const AHost: string; APort: UInt16;
+  const AToken, ASessionId: string): TUdsRpcResult;
+begin
+  Result := TcpSessionPrimeAndCall(AHost, APort, AToken,
+    'code888/jobs/list', TcpFollowParams(ASessionId, '', '', ''));
+end;
+
+function TcpBreakpointList(const AHost: string; APort: UInt16;
+  const AToken, ASessionId: string): TUdsRpcResult;
+begin
+  Result := TcpSessionPrimeAndCall(AHost, APort, AToken,
+    'code888/breakpoint/list', TcpFollowParams(ASessionId, '', '', ''));
+end;
+
+function TcpBreakpointSetPrimed(const AHost: string; APort: UInt16;
+  const AToken, ASessionId, ABpId, ATool, AInput: string): TUdsRpcResult;
+begin
+  Result := TcpSessionPrimeAndCall(AHost, APort, AToken,
+    'code888/breakpoint/set',
+    TcpFollowParams(ASessionId, ABpId, ATool, AInput));
+end;
+
+function TcpBreakpointClearPrimed(const AHost: string; APort: UInt16;
+  const AToken, ASessionId, ABpId: string): TUdsRpcResult;
+begin
+  Result := TcpSessionPrimeAndCall(AHost, APort, AToken,
+    'code888/breakpoint/clear',
+    TcpFollowParams(ASessionId, ABpId, '', ''));
 end;
 
 { P2-29 TCP 预载直调组实现（见上注；与 UdsSessionPrimeAndCall 同形：

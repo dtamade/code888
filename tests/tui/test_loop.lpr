@@ -1928,7 +1928,9 @@ begin
 end;
 
 { P2-26 面板跟随缺席面（sock 空/缺席即 False 走本地窄口，不断本地行；
-  跟随取数与 slash 分支同 `TuiUdsFetchBreakpoints` 单源）。 }
+  跟随取数与 slash 分支同 `TuiUdsFetchBreakpoints` 单源）+ P2-30 TCP 臂
+  （未配端点即 False 走本地；拒连即 False 走本地（面板状态面不断行，
+  与 UDS 同口径；命令面分支仍错行禁回退）。 }
 procedure TestLoopBpFollowAbsent;
 var
   N: string;
@@ -1938,6 +1940,12 @@ begin
   CheckFalse(LoopBpFollowNote('/tmp/code888-p26-absent-abcdef.sock', '',
     's', N), 'absent sock no follow');
   CheckEqual('', N, 'absent follow empty note');
+  CheckFalse(LoopBpFollowTcpNote('', 0, False, '', 's', N),
+    'tcp unconfigured no follow');
+  CheckEqual('', N, 'tcp no follow empty note');
+  CheckFalse(LoopBpFollowTcpNote('127.0.0.1', 1, True, '', 's', N),
+    'tcp refused no follow');
+  CheckEqual('', N, 'tcp refused empty note');
 end;
 
 { P2-27 面板 cap 推导（满表精确判据：行数 >= 封顶即 True；
@@ -3323,6 +3331,38 @@ begin
   CheckEqual('', Err, 'prime fallback carries no error');
 end;
 
+{ P2-30 TCP 臂路由分类（未配端点即 urLocal 走本地；拒连/关口即 urHardError
+  禁回退（TCP 显式远端语义，与 UDS 缺席回退不同）；错文 tcp: 前缀）。 }
+procedure TestTcpFollowAbsent;
+var
+  Res, Err: string;
+  R: TUdsSnapRoute;
+begin
+  R := TuiTcpFetchList('', 0, False, '', Res, Err);
+  CheckTrue(R = urLocal, 'unconfigured list falls back local');
+  CheckEqual('', Err, 'unconfigured carries no error');
+  R := TuiTcpFetchList('127.0.0.1', 1, True, '', Res, Err);
+  CheckTrue(R = urHardError, 'refused list is hard error');
+  CheckTrue(Pos('tcp:', Err) > 0, 'refused list tcp prefix');
+  R := TuiTcpFetchJobs('127.0.0.1', 1, True, '', 'sess-1', Res, Err);
+  CheckTrue(R = urHardError, 'refused jobs is hard error');
+  R := TuiTcpFetchBreakpoints('127.0.0.1', 1, True, '', 'sess-1', Res, Err);
+  CheckTrue(R = urHardError, 'refused breakpoints is hard error');
+  R := TuiTcpStoreBreakpoint('127.0.0.1', 1, True, '', 's', 'b', 'Read',
+    '{}', Err);
+  CheckTrue(R = urHardError, 'refused store is hard error');
+  CheckTrue(Pos('tcp:', Err) > 0, 'refused store tcp prefix');
+  R := TuiTcpDropBreakpoint('127.0.0.1', 1, True, '', 's', 'b', Err);
+  CheckTrue(R = urHardError, 'refused drop is hard error');
+  R := TuiTcpFetchSnapshot('127.0.0.1', 1, True, '', 'sess-1', Res, Err);
+  CheckTrue(R = urHardError, 'refused snapshot is hard error');
+  R := TuiTcpSubscribe('127.0.0.1', 1, True, '', 'sess-1', Err);
+  CheckTrue(R = urHardError, 'refused subscribe is hard error');
+  R := TuiTcpPollFollow('127.0.0.1', 1, True, '', 'sess-1', Res, Res, Err);
+  CheckTrue(R = urHardError, 'refused pollfollow is hard error');
+  CheckTrue(Pos('tcp:', Err) > 0, 'refused poll tcp prefix');
+end;
+
 { P2-24 断点在表行文单源（与桥 `BreakpointList` 同 `id on|off` 形；
   key 不上行文；坏形即 False 不编造行）。 }
 procedure TestBreakpointListNoteOf;
@@ -3674,6 +3714,7 @@ begin
   T.Test('d2 uds route pure', @TestD2UdsRoute);
   T.Test('d2 uds subscribe req', @TestD2UdsSubscribeReq);
   T.Test('d2 uds absent fallback', @TestD2UdsAbsentFallback);
+  T.Test('tcp follow absent hard-error (P2-30)', @TestTcpFollowAbsent);
   T.Test('d uds resolve sock', @TestDUdsResolveSock);
   T.Test('d uds poll due', @TestDUdsPollDue);
   T.Test('d uds pollfollow absent', @TestDUdsPollFollowAbsent);

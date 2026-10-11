@@ -1847,35 +1847,60 @@ begin
     AAddr, APort, HasTcp, AErr), 'unknown flag rejected');
 end;
 
-{ P2-15 tui 跟随链路覆盖纯解析（只认 `--uds <path>`；空即缺省；
-  重复/空值/未知一律 False，与 TcpEndpoint 同 strict 族；
-  `--addr/--port` 在此禁，调用方判互斥）。 }
+{ P2-15 tui 跟随链路覆盖纯解析（空即缺省；重复/空值/未知一律 False，
+  与 TcpEndpoint 同 strict 族）+ P2-30 TCP 臂（`--addr/--port` 须双给，
+  复用远端端点同语义同文案；`--uds` 与 TCP 臂互斥）。 }
 procedure TestParseTuiOptions;
 var
-  AUds, AErr: string;
+  AUds, AAddr, AErr: string;
+  APort: UInt16;
+  AHasTcp: Boolean;
 begin
-  CheckTrue(ParseTuiOptions([], AUds, AErr) and (AUds = ''),
+  CheckTrue(ParseTuiOptions([], AUds, AAddr, APort, AHasTcp, AErr) and
+    (AUds = '') and (not AHasTcp),
     'absent is default');
-  CheckTrue(ParseTuiOptions(['--uds', '/tmp/x.sock'], AUds, AErr)
-    and (AUds = '/tmp/x.sock'), 'explicit path passes');
-  CheckFalse(ParseTuiOptions(['--uds', '--uds', 'a'], AUds, AErr),
+  CheckTrue(ParseTuiOptions(['--uds', '/tmp/x.sock'], AUds, AAddr, APort,
+    AHasTcp, AErr) and (AUds = '/tmp/x.sock') and (not AHasTcp),
+    'explicit path passes');
+  CheckFalse(ParseTuiOptions(['--uds', '--uds', 'a'], AUds, AAddr, APort,
+    AHasTcp, AErr),
     'dup uds rejected');
-  CheckFalse(ParseTuiOptions(['--uds'], AUds, AErr),
+  CheckFalse(ParseTuiOptions(['--uds'], AUds, AAddr, APort, AHasTcp, AErr),
     'missing value rejected');
-  CheckFalse(ParseTuiOptions(['--uds', '  '], AUds, AErr),
+  CheckFalse(ParseTuiOptions(['--uds', '  '], AUds, AAddr, APort, AHasTcp,
+    AErr),
     'blank path rejected');
-  CheckFalse(ParseTuiOptions(['--bogus'], AUds, AErr),
+  CheckFalse(ParseTuiOptions(['--bogus'], AUds, AAddr, APort, AHasTcp, AErr),
     'unknown flag rejected');
-  CheckFalse(ParseTuiOptions(['--addr', 'a'], AUds, AErr),
-    'tcp addr refused here');
-  CheckFalse(ParseTuiOptions(['x.sock'], AUds, AErr),
+  CheckTrue(ParseTuiOptions(['--addr', '127.0.0.1', '--port', '18923'], AUds,
+    AAddr, APort, AHasTcp, AErr) and AHasTcp and (AAddr = '127.0.0.1') and
+    (APort = 18923),
+    'tcp pair passes');
+  CheckFalse(ParseTuiOptions(['--addr', 'a'], AUds, AAddr, APort, AHasTcp,
+    AErr),
+    'tcp addr alone rejected');
+  CheckFalse(ParseTuiOptions(['--port', '18923'], AUds, AAddr, APort, AHasTcp,
+    AErr),
+    'tcp port alone rejected');
+  CheckFalse(ParseTuiOptions(['--uds', 'a', '--addr', 'h', '--port', '1'],
+    AUds, AAddr, APort, AHasTcp, AErr),
+    'uds tcp exclusive');
+  CheckFalse(ParseTuiOptions(['--addr', 'a', '--addr', 'b', '--port', '1'],
+    AUds, AAddr, APort, AHasTcp, AErr),
+    'dup addr rejected');
+  CheckFalse(ParseTuiOptions(['--addr', 'h', '--port', '0'],
+    AUds, AAddr, APort, AHasTcp, AErr),
+    'zero port rejected');
+  CheckFalse(ParseTuiOptions(['x.sock'], AUds, AAddr, APort, AHasTcp, AErr),
     'positional refused');
 end;
 
 { P2-15 tui 跟随链路覆盖分发（`tui --uds` 进新解析；未知/重复/空值
   一律用法错 1，不进 TUI；旧裸 `tui` 零 Rest 路径不动——非 TTY 下
   仍走 launch B170 退出 2，不断言其值，只断言非常驻 1/0 误判；
-  `--local` 在 tui 面无装配意图，按未知项拒）。 }
+  `--local` 在 tui 面无装配意图，按未知项拒）+ P2-30 TCP 臂
+  （单给/互斥/非法端口一律 1；双给进 TCP 装配（非 TTY 下 B170 退出 2，
+  与裸 tui 同形——不断言装配内，只断言分发出臂）。 }
 procedure TestTuiUdsDispatch;
 begin
   CheckEqual(Int64(1), Int64(RunCli(['tui', '--bogus'])),
@@ -1886,8 +1911,15 @@ begin
     'tui blank path -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['tui', '--uds', 'a', '--uds', 'b'])),
     'tui dup uds -> 1');
-  CheckEqual(Int64(1), Int64(RunCli(['tui', '--addr', 'a'])),
-    'tui tcp addr refused -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['tui', '--addr', '127.0.0.1'])),
+    'tui tcp addr alone -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['tui', '--port', '18923'])),
+    'tui tcp port alone -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['tui', '--uds', 'a', '--addr', 'h',
+    '--port', '1'])),
+    'tui uds tcp exclusive -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['tui', '--addr', 'h', '--port', '0'])),
+    'tui tcp zero port -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['tui', 'junk'])),
     'tui positional -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['tui', '--local'])),

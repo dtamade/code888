@@ -80,6 +80,35 @@ function TuiUdsDropBreakpoint(const ASockPath, AToken, ASessionId,
   供门测直测路由分类（缺席即 urLocal，硬错即错文禁回退）。 }
 function TuiUdsPrimeSession(const ASockPath, AToken, ASessionId: string;
   out AErr: string): TUdsSnapRoute;
+{ P2-30 TUI 跟随 TCP 臂（与上八者一一对称，唯传输为 TCP：
+  AHasTcp=False（未配端点）即 urLocal 走本地；端点已配而拨号失败/
+  拒连即 urHardError（TCP 显式远端永不回退本地，与 UDS 缺席回退不同，
+  见 server.tcprpc 单元头）；连上后硬错即错行禁回退。
+  内部经 server.tcprpc 类型化通道（同连接 load 预载 + 主请求）；
+  取数形 ResultJson 原文语义与 UDS 同形；写穿形成功与否由路由终态判定；
+  订阅/轮询形与 UDS 同三路最差路由。 }
+function TuiTcpFetchList(const AAddr: string; APort: UInt16; AHasTcp: Boolean;
+  const AToken: string; out AResultJson, AErr: string): TUdsSnapRoute;
+function TuiTcpFetchSnapshot(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId: string;
+  out AResultJson, AErr: string): TUdsSnapRoute;
+function TuiTcpFetchJobs(const AAddr: string; APort: UInt16; AHasTcp: Boolean;
+  const AToken, ASessionId: string;
+  out AResultJson, AErr: string): TUdsSnapRoute;
+function TuiTcpFetchBreakpoints(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId: string;
+  out AResultJson, AErr: string): TUdsSnapRoute;
+function TuiTcpStoreBreakpoint(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId, ABpId, ATool, AInput: string;
+  out AErr: string): TUdsSnapRoute;
+function TuiTcpDropBreakpoint(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId, ABpId: string;
+  out AErr: string): TUdsSnapRoute;
+function TuiTcpSubscribe(const AAddr: string; APort: UInt16; AHasTcp: Boolean;
+  const AToken, ASessionId: string; out AErr: string): TUdsSnapRoute;
+function TuiTcpPollFollow(const AAddr: string; APort: UInt16; AHasTcp: Boolean;
+  const AToken, ASessionId: string;
+  out AListJson, ASnapJson, AErr: string): TUdsSnapRoute;
 function TuiUdsSubscribe(const ASockPath, AToken, ASessionId: string;
   out AErr: string): TUdsSnapRoute;
 
@@ -124,7 +153,8 @@ uses
   code888.server.rpc,
   code888.server.client,
   code888.server.discover,
-  code888.server.udsrpc;
+  code888.server.udsrpc,
+  code888.server.tcprpc;
 
 function TuiUdsSnapRouteOf(const ASockPath: string; AReached,
   AOk: Boolean): TUdsSnapRoute;
@@ -325,6 +355,252 @@ end;
 function TuiUdsLocalToken(const AHome: string): string;
 begin
   Result := code888.server.udsrpc.UdsLocalToken(AHome);
+end;
+
+{ P2-30 TCP 路由内点（见上注；未配端点即本地，余下按终态分类；
+  UDS 的“拨号失败即本地”在此不适用——TCP 显式远端拒连即硬错）。 }
+function TcpRouteOfRes(AHasTcp: Boolean;
+  const ARes: TUdsRpcResult): TUdsSnapRoute;
+begin
+  if not AHasTcp then
+    Exit(urLocal);
+  if not ARes.Reached then
+    Exit(urHardError);
+  if ARes.Ok then
+    Exit(urDaemon);
+  Result := urHardError;
+end;
+
+{ P2-30 TCP 取数实现（见上注；与 UDS 取数同形，唯通道为 TCP 类型化组
+  + 错文前缀 tcp:）。 }
+function TuiTcpFetchList(const AAddr: string; APort: UInt16; AHasTcp: Boolean;
+  const AToken: string; out AResultJson, AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AResultJson := '';
+  AErr := '';
+  if not AHasTcp then
+    Exit(urLocal);
+  Res := code888.server.tcprpc.TcpStateList(AAddr, APort, AToken);
+  Result := TcpRouteOfRes(AHasTcp, Res);
+  case Result of
+    urDaemon: AResultJson := Res.ResultJson;
+    urHardError:
+      begin
+        if not Res.Reached then
+          AErr := 'tcp: daemon unreachable (is the daemon running?)'
+        else
+          AErr := 'tcp: daemon: ' + Res.ErrorMessage +
+            ' (code ' + IntToStr(Res.ErrorCode) + ')';
+      end;
+  end;
+end;
+
+function TuiTcpFetchSnapshot(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId: string;
+  out AResultJson, AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AResultJson := '';
+  AErr := '';
+  if not AHasTcp then
+    Exit(urLocal);
+  Res := code888.server.tcprpc.TcpStateSnapshot(AAddr, APort, AToken,
+    ASessionId);
+  Result := TcpRouteOfRes(AHasTcp, Res);
+  case Result of
+    urDaemon: AResultJson := Res.ResultJson;
+    urHardError:
+      begin
+        if not Res.Reached then
+          AErr := 'tcp: daemon unreachable (is the daemon running?)'
+        else
+          AErr := 'tcp: daemon: ' + Res.ErrorMessage +
+            ' (code ' + IntToStr(Res.ErrorCode) + ')';
+      end;
+  end;
+end;
+
+function TuiTcpFetchJobs(const AAddr: string; APort: UInt16; AHasTcp: Boolean;
+  const AToken, ASessionId: string;
+  out AResultJson, AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AResultJson := '';
+  AErr := '';
+  if not AHasTcp then
+    Exit(urLocal);
+  Res := code888.server.tcprpc.TcpJobsList(AAddr, APort, AToken, ASessionId);
+  Result := TcpRouteOfRes(AHasTcp, Res);
+  case Result of
+    urDaemon: AResultJson := Res.ResultJson;
+    urHardError:
+      begin
+        if not Res.Reached then
+          AErr := 'tcp: daemon unreachable (is the daemon running?)'
+        else
+          AErr := 'tcp: daemon: ' + Res.ErrorMessage +
+            ' (code ' + IntToStr(Res.ErrorCode) + ')';
+      end;
+  end;
+end;
+
+function TuiTcpFetchBreakpoints(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId: string;
+  out AResultJson, AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AResultJson := '';
+  AErr := '';
+  if not AHasTcp then
+    Exit(urLocal);
+  Res := code888.server.tcprpc.TcpBreakpointList(AAddr, APort, AToken,
+    ASessionId);
+  Result := TcpRouteOfRes(AHasTcp, Res);
+  case Result of
+    urDaemon: AResultJson := Res.ResultJson;
+    urHardError:
+      begin
+        if not Res.Reached then
+          AErr := 'tcp: daemon unreachable (is the daemon running?)'
+        else
+          AErr := 'tcp: daemon: ' + Res.ErrorMessage +
+            ' (code ' + IntToStr(Res.ErrorCode) + ')';
+      end;
+  end;
+end;
+
+{ P2-30 TCP 写穿实现（见上注；与 UDS 写穿同路由分类；Ack 原文不解析）。 }
+function TuiTcpStoreBreakpoint(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId, ABpId, ATool, AInput: string;
+  out AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AErr := '';
+  if not AHasTcp then
+    Exit(urLocal);
+  Res := code888.server.tcprpc.TcpBreakpointSetPrimed(AAddr, APort, AToken,
+    ASessionId, ABpId, ATool, AInput);
+  Result := TcpRouteOfRes(AHasTcp, Res);
+  if Result = urHardError then
+    if not Res.Reached then
+      AErr := 'tcp: daemon unreachable (is the daemon running?)'
+    else
+      AErr := 'tcp: daemon: ' + Res.ErrorMessage +
+        ' (code ' + IntToStr(Res.ErrorCode) + ')';
+end;
+
+function TuiTcpDropBreakpoint(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId, ABpId: string;
+  out AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AErr := '';
+  if not AHasTcp then
+    Exit(urLocal);
+  Res := code888.server.tcprpc.TcpBreakpointClearPrimed(AAddr, APort, AToken,
+    ASessionId, ABpId);
+  Result := TcpRouteOfRes(AHasTcp, Res);
+  if Result = urHardError then
+    if not Res.Reached then
+      AErr := 'tcp: daemon unreachable (is the daemon running?)'
+    else
+      AErr := 'tcp: daemon: ' + Res.ErrorMessage +
+        ' (code ' + IntToStr(Res.ErrorCode) + ')';
+end;
+
+function TuiTcpSubscribe(const AAddr: string; APort: UInt16; AHasTcp: Boolean;
+  const AToken, ASessionId: string; out AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AErr := '';
+  if not AHasTcp then
+    Exit(urLocal);
+  Res := code888.server.tcprpc.TcpRpcCall(AAddr, APort, AToken,
+    TuiUdsSubscribeReq('tui-tcp-1', ASessionId));
+  Result := TcpRouteOfRes(AHasTcp, Res);
+  if Result = urHardError then
+    if not Res.Reached then
+      AErr := 'tcp: daemon unreachable (is the daemon running?)'
+    else
+      AErr := 'tcp: daemon: ' + Res.ErrorMessage +
+        ' (code ' + IntToStr(Res.ErrorCode) + ')';
+end;
+
+{ P2-30 TCP 轮询实现（见上注；与 UDS 轮询同三路最差路由）。 }
+function TuiTcpPollFollow(const AAddr: string; APort: UInt16; AHasTcp: Boolean;
+  const AToken, ASessionId: string;
+  out AListJson, ASnapJson, AErr: string): TUdsSnapRoute;
+var
+  LTmp, LE: string;
+  R: TUdsSnapRoute;
+
+  procedure JoinErr(const APart: string);
+  begin
+    if APart = '' then
+      Exit;
+    if AErr <> '' then
+      AErr := AErr + '; ';
+    AErr := AErr + APart;
+  end;
+
+begin
+  AListJson := '';
+  ASnapJson := '';
+  AErr := '';
+  if not AHasTcp then
+    Exit(urLocal);
+  Result := urLocal;
+  R := TuiTcpFetchList(AAddr, APort, AHasTcp, AToken, LTmp, LE);
+  case R of
+    urDaemon:
+      begin
+        AListJson := LTmp;
+        Result := urDaemon;
+      end;
+    urHardError:
+      begin
+        JoinErr(LE);
+        Result := urHardError;
+      end;
+  end;
+  if Trim(ASessionId) = '' then
+    Exit(Result);
+  R := TuiTcpFetchSnapshot(AAddr, APort, AHasTcp, AToken, ASessionId,
+    LTmp, LE);
+  case R of
+    urDaemon:
+      begin
+        ASnapJson := LTmp;
+        if Result = urLocal then
+          Result := urDaemon;
+      end;
+    urHardError:
+      begin
+        JoinErr(LE);
+        Result := urHardError;
+      end;
+  end;
+  R := TuiTcpSubscribe(AAddr, APort, AHasTcp, AToken, ASessionId, LE);
+  case R of
+    urDaemon:
+      begin
+        if Result = urLocal then
+          Result := urDaemon;
+      end;
+    urHardError:
+      begin
+        JoinErr(LE);
+        Result := urHardError;
+      end;
+  end;
 end;
 
 function TuiUdsPollDue(ALastMs, ANowMs: QWord): Boolean;

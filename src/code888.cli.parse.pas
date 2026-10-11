@@ -61,12 +61,11 @@ function ParseStateOptionsTcp(const ARest: array of string; out ASession: string
 function ParseTcpEndpointOptions(const ARest: array of string;
   out AAddr: string; out APort: UInt16; out AHasTcp: Boolean;
   out AErr: string): Boolean;
-{ P2-15 tui 跟随链路覆盖纯解析（只认 `--uds <path>`；空 Rest 即缺省
-  AUds=''；重复/空值/未知一律 False + AErr，与 ParseTcpEndpointOptions
-  同 strict 族；`--addr/--port` 在此禁（TUI 跟随只走 UDS，TCP 另刀），
-  互斥由调用方判）。 }
-function ParseTuiOptions(const ARest: array of string; out AUds: string;
-  out AErr: string): Boolean;
+{ P2-15 tui 跟随链路覆盖纯解析（空 Rest 即缺省；与 ParseTcpEndpointOptions
+  同 strict 族）+ P2-30 TCP 臂（`--addr/--port` 须双给，复用远端端点同语义
+  同文案；`--uds` 与 TCP 臂互斥 fail-closed）。 }
+function ParseTuiOptions(const ARest: array of string; out AUds, AAddr: string;
+  out APort: UInt16; out AHasTcp: Boolean; out AErr: string): Boolean;
 { P3-bpcli：断点旗标纯解析（子命令定必需集：set=session/id/tool/input
   [+disabled]，clear=session/id，list=session，decide=session/id+approve^deny；
   --addr/--port 四式通用须成对；重复/空值/未知/互斥一律 False + AErr，
@@ -966,17 +965,24 @@ begin
 end;
 
 { P2-15 tui 跟随链路覆盖纯解析实现（见上注；`--uds` 路径原文直通，
-  trim/空判由 `TuiUdsResolveSock` 单源收敛，不在此二次裁决）。 }
-function ParseTuiOptions(const ARest: array of string; out AUds: string;
-  out AErr: string): Boolean;
+  trim/空判由 `TuiUdsResolveSock` 单源收敛，不在此二次裁决；
+  P2-30 TCP 臂：`--addr/--port` 复用 ParseTcpEndpointOptions 同语义
+  同文案（重复/空值/非法端口/单给），`--uds` 与 TCP 臂互斥）。 }
+function ParseTuiOptions(const ARest: array of string; out AUds, AAddr: string;
+  out APort: UInt16; out AHasTcp: Boolean; out AErr: string): Boolean;
 var
   I: Integer;
-  UdsSeen: Boolean;
+  UdsSeen, AddrSeen, PortSeen: Boolean;
 begin
   Result := False;
   AUds := '';
+  AAddr := '';
+  APort := 0;
+  AHasTcp := False;
   AErr := '';
   UdsSeen := False;
+  AddrSeen := False;
+  PortSeen := False;
   I := 0;
   while I <= High(ARest) do
   begin
@@ -1001,6 +1007,48 @@ begin
       AUds := ARest[I];
       UdsSeen := True;
     end
+    else if ARest[I] = '--addr' then
+    begin
+      if AddrSeen then
+      begin
+        AErr := 'duplicate --addr';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--addr requires a value';
+        Exit;
+      end;
+      Inc(I);
+      if Trim(ARest[I]) = '' then
+      begin
+        AErr := '--addr requires a non-empty value';
+        Exit;
+      end;
+      AAddr := Trim(ARest[I]);
+      AddrSeen := True;
+    end
+    else if ARest[I] = '--port' then
+    begin
+      if PortSeen then
+      begin
+        AErr := 'duplicate --port';
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := '--port requires a value';
+        Exit;
+      end;
+      Inc(I);
+      APort := StrToUInt16Safe(ARest[I]);
+      if APort = 0 then
+      begin
+        AErr := '--port invalid (want 1..65535)';
+        Exit;
+      end;
+      PortSeen := True;
+    end
     else
     begin
       AErr := 'unknown tui flag: ' + ARest[I];
@@ -1008,6 +1056,17 @@ begin
     end;
     Inc(I);
   end;
+  if UdsSeen and (AddrSeen or PortSeen) then
+  begin
+    AErr := '--uds cannot be combined with --addr/--port';
+    Exit;
+  end;
+  if AddrSeen <> PortSeen then
+  begin
+    AErr := '--addr and --port must be given together';
+    Exit;
+  end;
+  AHasTcp := AddrSeen and PortSeen;
   Result := True;
 end;
 

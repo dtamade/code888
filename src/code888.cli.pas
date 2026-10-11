@@ -287,7 +287,9 @@ var
   ProvSeen: Boolean;
   ProfileParsed: TPermissionProfile;
   BpMode: Boolean;
-  TuiSock, TuiSockErr: string;
+  TuiSock, TuiSockErr, TuiAddr: string;
+  TuiPort: UInt16;
+  TuiHasTcp: Boolean;
 begin
   Cfg := nil;
   { P3-bpcli：断点预判（全局 --deny<cls> 与 decide --deny 开关同形；
@@ -645,13 +647,15 @@ begin
     end;
     Exit(1);
   end;
-  { P2-15 tui 跟随链路覆盖（只收 `--uds <path>`；空 Rest 即缺省决议；
-    细解析下沉 ParseTuiOptions；未知/重复/空值一律用法错，不进 TUI；
-    `--local` 在 tui 面无装配意图，仍按未知项拒（与 analyze 本地豁免
-    区分：tui 本地态 = 缺席回退，不是旗标）。 }
+  { P2-15 tui 跟随链路覆盖（细解析下沉 ParseTuiOptions；未知/重复/
+    空值/单给/互斥一律用法错，不进 TUI；P2-30 起收 `--addr/--port`
+    TCP 臂（须双给，与 `--uds` 互斥）；`--local` 在 tui 面无装配意图，
+    仍按未知项拒（与 analyze 本地豁免区分：tui 本地态 = 缺席回退，
+    不是旗标）。 }
   if (Cmd = ccTui) and (Length(Rest) > 0) then
   begin
-    if not ParseTuiOptions(Rest, TuiSock, TuiSockErr) then
+    if not ParseTuiOptions(Rest, TuiSock, TuiAddr, TuiPort, TuiHasTcp,
+      TuiSockErr) then
     begin
       WriteLn(StdErr, 'error: tui ', TuiSockErr);
       Exit(1);
@@ -699,6 +703,10 @@ begin
       end;
     ccTui:
       begin
+        { P2-30：TCP 臂经 LaunchTuiTcp 进装配（与 LaunchTuiSock 同形；
+          缺省/UDS 臂沿旧路零变）。 }
+        if TuiHasTcp then
+          Exit(LaunchTuiTcp(ttGrokNight, Cfg, TuiAddr, TuiPort));
         Exit(LaunchTuiSock(ttGrokNight, Cfg, TuiSock));
       end;
     ccResume:

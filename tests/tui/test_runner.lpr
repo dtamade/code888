@@ -385,9 +385,10 @@ begin
   CheckTrue(Pos('code888.runtime', LStripped) = 0, 'no runtime direct');
 end;
 
-{ 窄面：接口仅两例程 LaunchTui/LaunchTuiSock + 主题窄类型，无深类型泄漏。
-  P2-15：跟随链路覆盖入口与 LaunchTui 同装配（AUdsSock 显式路径原文；
-  旧 LaunchTui = 新入口 AUdsSock='' 薄转发，见 launch 实现）。 }
+{ 窄面：接口三例程 LaunchTui/LaunchTuiSock/LaunchTuiTcp + 主题窄类型，
+  无深类型泄漏。P2-15：跟随链路覆盖入口与 LaunchTui 同装配（AUdsSock
+  显式路径原文；旧 LaunchTui = 新入口 AUdsSock='' 薄转发，见 launch 实现）。
+  P2-30：TCP 臂入口与 Sock 同装配（AAddr/APort 显式远端）。 }
 procedure TestFacadeNarrowSurface;
 var
   LPath, LText, LStripped, LIfText: string;
@@ -407,9 +408,10 @@ begin
   LIfText := System.Copy(LStripped, LIfPos, LImplPos - LIfPos);
   CheckTrue(Pos('function LaunchTui(', LIfText) > 0, 'narrow: exposes LaunchTui');
   CheckTrue(Pos('function LaunchTuiSock(', LIfText) > 0, 'narrow: exposes LaunchTuiSock');
+  CheckTrue(Pos('function LaunchTuiTcp(', LIfText) > 0, 'narrow: exposes LaunchTuiTcp');
   CheckTrue(Pos('TTuiThemeId', LIfText) > 0, 'narrow: exposes theme id');
   LFuncCount := CountSubStr(LIfText, 'function ') + CountSubStr(LIfText, 'procedure ');
-  CheckEqual(Int64(2), Int64(LFuncCount), 'facade exposes two routines LaunchTui/LaunchTuiSock');
+  CheckEqual(Int64(3), Int64(LFuncCount), 'facade exposes three routines LaunchTui/LaunchTuiSock/LaunchTuiTcp');
   CheckTrue(Pos('TuiSession', LIfText) = 0, 'no session type leak');
   CheckTrue(Pos('TuiAppLoop', LIfText) = 0, 'no loop type leak');
   CheckTrue(Pos('TRuntimeBridge', LIfText) = 0, 'no bridge leak');
@@ -417,6 +419,7 @@ begin
   CheckTrue(Pos('TScrollback', LIfText) = 0, 'no scrollback leak');
   CheckTrue(Pos('code888.tui.launch.LaunchTui', LStripped) > 0, 'thin forward to launch');
   CheckTrue(Pos('code888.tui.launch.LaunchTuiSock', LStripped) > 0, 'thin forward sock to launch');
+  CheckTrue(Pos('code888.tui.launch.LaunchTuiTcp', LStripped) > 0, 'thin forward tcp to launch');
 end;
 
 { t13r：装配点源文本上「呈现配置注入缝」判据自证（防门测恒绿）。三段分别是

@@ -63,10 +63,15 @@ type
     { U3 首键窗一次闩：首个 evKey 即置位（吞/放均关窗，后续键直通）。 }
     FStartupKeyDone: Boolean;
     { D-UDS-L1 UDS 跟随链路（launch 经 SetUdsLink 一次注入；''=--local，
-      本地直跑零轮询。FUdsLastPollMs=0 即从未轮询，首 tick 即到点。） }
+      本地直跑零轮询。FUdsLastPollMs=0 即从未轮询，首 tick 即到点。）
+      P2-30 TCP 臂（launch 经 SetFollowTcp 一次注入；FFollowTcp=False
+      即无 TCP 端点，四分支/pump 全走 UDS 旧路零变）。 }
     FUdsSock: string;
     FUdsToken: string;
     FUdsLastPollMs: QWord;
+    FFollowAddr: string;
+    FFollowPort: UInt16;
+    FFollowTcp: Boolean;
   protected
     function EffectToPort(const E: TTuiEffect): Boolean;
     { S24/K94 换绑同步缝：Resume/NewSession 经桥 NewBound 后镜像已就绪，
@@ -120,14 +125,19 @@ type
       ASnap: ISnapshotPort; AFold: IFoldPort; AWork: IWorkspacePort;
       ATreeFold: ITreeFoldPort; const ATheme: TTuiTheme);
     { D-UDS-L1 UDS 跟随链路注入（launch 装配点首帧前调用一次；空串即
-      --local，零轮询零噪音。会话 id 每 tick 取现绑快照，不在此快照。） }
+      --local，零轮询零噪音。会话 id 每 tick 取现绑快照，不在此快照。）
+      P2-30 TCP 臂注入（launch TCP 装配点调用一次；与 SetUdsLink 正交：
+      TCP 在场时四分支/pump 走 TCP 臂，UDS 字段保持本地空串）。 }
     procedure SetUdsLink(const ASockPath, AToken: string);
+    procedure SetFollowTcp(const AAddr: string; APort: UInt16);
     { D-UDS-L1 跟随轮询节流泵（OnTick 调用；到点才拨一次短连接组，
       经 FPump.PumpUdsFollow 进 surfaces；TODO(L1-next): cursor 续传
       接入点——当前按现绑会话 id 声明，无断线续传，事件流后刀）。 }
     procedure PumpUdsLink;
     { 只读探针（单测直驱用；空串 = 未注入即 --local）。 }
     function UdsSockForTest: string;
+    { P2-30 TCP 臂只读探针（单测直驱用；False = 无 TCP 端点走 UDS 旧路）。 }
+    function FollowTcpForTest: Boolean;
     { COMPAT 一版：旧组合桥转发到窄口主构造（deprecated；新代码用
       CreateWithPorts；launch 装配点经此直通；T4 去向删除，
       REMOVAL_IN 0.2.0）。 }
@@ -183,6 +193,9 @@ begin
   FUdsSock := '';
   FUdsToken := '';
   FUdsLastPollMs := 0;
+  FFollowAddr := '';
+  FFollowPort := 0;
+  FFollowTcp := False;
 end;
 
 constructor TuiAppLoop.Create(ASession: TuiSession; ABridge: IRuntimePort;
@@ -226,6 +239,9 @@ begin
   FUdsSock := '';
   FUdsToken := '';
   FUdsLastPollMs := 0;
+  FFollowAddr := '';
+  FFollowPort := 0;
+  FFollowTcp := False;
 end;
 
 { D-UDS-L1 UDS 跟随链路注入 + 节流泵 + 只读探针（见接口注）。 }
@@ -236,9 +252,23 @@ begin
   FUdsLastPollMs := 0;
 end;
 
+{ P2-30 TCP 臂注入实现（见接口注；与 SetUdsLink 正交）。 }
+procedure TuiAppLoop.SetFollowTcp(const AAddr: string; APort: UInt16);
+begin
+  FFollowAddr := AAddr;
+  FFollowPort := APort;
+  FFollowTcp := (Trim(AAddr) <> '') and (APort <> 0);
+end;
+
 function TuiAppLoop.UdsSockForTest: string;
 begin
   Result := FUdsSock;
+end;
+
+{ P2-30 TCP 臂只读探针（单测直驱用；False = 无 TCP 端点走 UDS 旧路）。 }
+function TuiAppLoop.FollowTcpForTest: Boolean;
+begin
+  Result := FFollowTcp;
 end;
 
 procedure TuiAppLoop.PumpUdsLink;
@@ -248,6 +278,20 @@ var
 begin
   if FSession = nil then
     Exit;
+  { P2-30 TCP 臂（端点已配即 TCP 轮询：未配/缺席恒本地零噪音由泵内判；
+    UDS 空串恒本地；TCP 与 UDS 正交双泵（launch 已互斥，恒至多一臂在场；
+    同 tick 双到点即双泵，节流窗共享）。 }
+  if FFollowTcp then
+  begin
+    LNowMs := ElapsedMs;
+    if not TuiUdsPollDue(FUdsLastPollMs, LNowMs) then
+      Exit;
+    FUdsLastPollMs := LNowMs;
+    LSessId := FSession.State.Status.SessionId;
+    if FPump.PumpTcpFollow(FSession, FFollowAddr, FFollowPort, FFollowTcp,
+      FUdsToken, LSessId) then
+      FCache.RequestRedraw;
+  end;
   if Trim(FUdsSock) = '' then
     Exit;
   LNowMs := ElapsedMs;
@@ -534,8 +578,33 @@ begin
             亦写本地窄口收敛（同 Id 覆盖，任一成功即成功）；硬错即错行
             禁回退；缺席即走本地窄口。写穿与写本地同属单轮单写，
             不双记行；转交 daemon 的 Id 与本地同键 LTool2（TUI 以 tool
-            键面，见桥注）。 }
-          if Trim(FUdsSock) <> '' then
+            键面，见桥注）。
+            P2-30 TCP 臂（FFollowTcp 即 TuiTcpStoreBreakpoint 同语义；
+            UDS/TCP 正交（launch 已互斥）：TCP 在场即 TCP 臂，余下 UDS
+            旧路，缺席双双走本地）。 }
+          if FFollowTcp then
+          begin
+            LSessId2 := '';
+            if FSession <> nil then
+              LSessId2 := FSession.State.Status.SessionId;
+            case TuiTcpStoreBreakpoint(FFollowAddr, FFollowPort, FFollowTcp,
+              FUdsToken, LSessId2, LTool2, LTool2, LReason2, LErr2) of
+              urDaemon:
+                begin
+                  if not FRun.BreakpointSet(LTool2, LReason2, LNote2) then
+                    FSession.SetCopyHint(LNote2)
+                  else
+                    FSession.SetCopyHint(LNote2);
+                  Exit(True);
+                end;
+              urHardError:
+                begin
+                  FSession.SetCopyHint(LErr2);
+                  Exit(True);
+                end;
+            end;
+          end
+          else if Trim(FUdsSock) <> '' then
           begin
             LSessId2 := '';
             if FSession <> nil then
@@ -567,8 +636,31 @@ begin
       begin
         if FRun = nil then Exit;
         { P2-25 daemon 写穿（与 set 同路由决策：daemon 成功亦清本地
-          窄口（幂等）；硬错即错行禁回退；缺席即走本地窄口）。 }
-        if Trim(FUdsSock) <> '' then
+          窄口（幂等）；硬错即错行禁回退；缺席即走本地窄口）。
+          P2-30 TCP 臂（同 set 臂决策）。 }
+        if FFollowTcp then
+        begin
+          LSessId2 := '';
+          if FSession <> nil then
+            LSessId2 := FSession.State.Status.SessionId;
+          case TuiTcpDropBreakpoint(FFollowAddr, FFollowPort, FFollowTcp,
+            FUdsToken, LSessId2, E.Payload, LErr2) of
+            urDaemon:
+              begin
+                if not FRun.BreakpointClear(E.Payload, LNote2) then
+                  FSession.SetCopyHint(LNote2)
+                else
+                  FSession.SetCopyHint(LNote2);
+                Exit(True);
+              end;
+            urHardError:
+              begin
+                FSession.SetCopyHint(LErr2);
+                Exit(True);
+              end;
+          end;
+        end
+        else if Trim(FUdsSock) <> '' then
         begin
           LSessId2 := '';
           if FSession <> nil then
@@ -599,8 +691,32 @@ begin
       begin
         { P2-24 daemon 跟随读（与 efJobsList P2-13 同路由决策：
           UDS 跟随链路在场即读 daemon 在表，缺席/取数失败即回退本地
-          窄口；硬错即错行回显禁回退，与 udssnap 同语义）。 }
-        if Trim(FUdsSock) <> '' then
+          窄口；硬错即错行回显禁回退，与 udssnap 同语义）。
+          P2-30 TCP 臂（FFollowTcp 即 TuiTcpFetchBreakpoints 同语义；
+          UDS/TCP 正交）。 }
+        if FFollowTcp then
+        begin
+          LSessId2 := '';
+          if FSession <> nil then
+            LSessId2 := FSession.State.Status.SessionId;
+          case TuiTcpFetchBreakpoints(FFollowAddr, FFollowPort, FFollowTcp,
+            FUdsToken, LSessId2, LBpJson, LErr2) of
+            urDaemon:
+              begin
+                if TuiBreakpointListNoteOf(LBpJson, LNote2) then
+                  FSession.SetCopyHint(LNote2)
+                else
+                  FSession.SetCopyHint('tcp: daemon: bad breakpoint shape');
+                Exit(True);
+              end;
+            urHardError:
+              begin
+                FSession.SetCopyHint(LErr2);
+                Exit(True);
+              end;
+          end;
+        end
+        else if Trim(FUdsSock) <> '' then
         begin
           LSessId2 := '';
           if FSession <> nil then
@@ -634,8 +750,32 @@ begin
       begin
         { P2-13 daemon 跟随读（与 breakpoint list 同路由决策：
           UDS 跟随链路在场即读 daemon 在表，缺席/取数失败即回退本地
-          窄口；硬错即错行回显禁回退，与 udssnap 同语义）。 }
-        if Trim(FUdsSock) <> '' then
+          窄口；硬错即错行回显禁回退，与 udssnap 同语义）。
+          P2-30 TCP 臂（FFollowTcp 即 TuiTcpFetchJobs 同语义；
+          UDS/TCP 正交）。 }
+        if FFollowTcp then
+        begin
+          LSessId2 := '';
+          if FSession <> nil then
+            LSessId2 := FSession.State.Status.SessionId;
+          case TuiTcpFetchJobs(FFollowAddr, FFollowPort, FFollowTcp,
+            FUdsToken, LSessId2, LJobsJson, LErr2) of
+            urDaemon:
+              begin
+                if TuiJobsNoteOf(LJobsJson, LNote2) then
+                  FSession.SetCopyHint(LNote2)
+                else
+                  FSession.SetCopyHint('tcp: daemon: bad jobs shape');
+                Exit(True);
+              end;
+            urHardError:
+              begin
+                FSession.SetCopyHint(LErr2);
+                Exit(True);
+              end;
+          end;
+        end
+        else if Trim(FUdsSock) <> '' then
         begin
           LSessId2 := '';
           if FSession <> nil then
@@ -691,7 +831,8 @@ begin
     LRoot := '';
   end;
   FPump.PumpSnapshot(FSession, FSnap, FWork, ElapsedMs / 1000.0,
-    FFold, FFoldPort, LHome, LRoot, FUdsSock, FUdsToken);
+    FFold, FFoldPort, LHome, LRoot, FUdsSock, FUdsToken,
+    FFollowAddr, FFollowPort, FFollowTcp);
   { 换绑后当前会话 Id 变了（SetSnapshot 落账）→ 左树重算 Loaded/未加载。 }
   RefreshSessionTree;
   { FM-H：换绑附带刷新变更页（DiffQuery 只读，失败收敛空）。 }
@@ -861,7 +1002,8 @@ begin
   end;
   LNow := ElapsedMs / 1000.0;
   LNeed := FPump.PumpHead(FSession, FSnap, FWork, LNow,
-    FFold, FFoldPort, LHome, LRoot, FUdsSock, FUdsToken);
+    FFold, FFoldPort, LHome, LRoot, FUdsSock, FUdsToken,
+    FFollowAddr, FFollowPort, FFollowTcp);
   FCache.CachedSize(LCachedW, LCachedH);
   if (LCachedW > 0) and (LCachedH > 0) then
     FSession.UpdateViewport(LCachedW, LCachedH)

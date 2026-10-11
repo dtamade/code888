@@ -127,11 +127,15 @@ type
     function PumpStream(ASession: TuiSession; ASnapPort: ISnapshotPort): Boolean;
     { 快照分支（SetSnapshot + 折叠恢复 + 状态条/右栏 + 世代守卫；返回需重渲）。
       AUdsSock/Token 非空即面板断点行先读 daemon 跟随（P2-26；在场 daemon
-      好形即覆盖本地行，余下走本地窄口；缺省空即纯本地，旧调用点零改）。 }
+      好形即覆盖本地行，余下走本地窄口；缺省空即纯本地，旧调用点零改）。
+      P2-30 TCP 臂（AFollowTcp 即 TuiTcpFetchBreakpoints 同语义；
+      UDS/TCP 正交（AFollowTcp 在场即 TCP 臂，余下 UDS 旧路，旧调用零改）。 }
     function PumpSnapshot(ASession: TuiSession; ASnapPort: ISnapshotPort;
       AWorkspace: IWorkspacePort; ANowSec: Double; AFold: TLoopFoldSync;
       AFoldPort: IFoldPort; const AHome, ARoot: string;
-      const AUdsSock: string = ''; const AUdsToken: string = ''): Boolean;
+      const AUdsSock: string = ''; const AUdsToken: string = '';
+      const AFollowAddr: string = ''; AFollowPort: UInt16 = 0;
+      AFollowTcp: Boolean = False): Boolean;
     { 辅助泵（滚动流/复制 hint/命令段/倒计时/优化/问询；返回需重渲）。 }
     function PumpAux(ASession: TuiSession; ASnapPort: ISnapshotPort;
       ANowSec: Double): Boolean;
@@ -140,7 +144,9 @@ type
     function PumpHead(ASession: TuiSession; ASnapPort: ISnapshotPort;
       AWorkspace: IWorkspacePort; ANowSec: Double; AFold: TLoopFoldSync;
       AFoldPort: IFoldPort; const AHome, ARoot: string;
-      const AUdsSock: string = ''; const AUdsToken: string = ''): Boolean;
+      const AUdsSock: string = ''; const AUdsToken: string = '';
+      const AFollowAddr: string = ''; AFollowPort: UInt16 = 0;
+      AFollowTcp: Boolean = False): Boolean;
     { 尾泵（命令/倒计时/优化/问询 + 折叠落盘；viewport 与 Tick 胶水留 loop）。 }
     function PumpTail(ASession: TuiSession; ASnapPort: ISnapshotPort;
       AFoldPort: IFoldPort; ANowSec: Double; AFold: TLoopFoldSync): Boolean;
@@ -148,6 +154,11 @@ type
       口径：daemon 清错行 + 清 stale，硬错置错行禁回退，本地静默清错行；
       摘要字段无排队数据可投影，不臆造消费；返回是否需重渲）。 }
     function PumpUdsFollow(ASession: TuiSession; const ASockPath, AToken,
+      ASessionId: string): Boolean;
+    { P2-30 TCP 臂跟随轮询泵（与 PumpUdsFollow 同口径，唯传输为 TCP；
+      AHasTcp=False 即本地零噪音（泵内判，不抛）；拒连即硬错禁回退）。 }
+    function PumpTcpFollow(ASession: TuiSession; const AAddr: string;
+      APort: UInt16; AHasTcp: Boolean; const AToken,
       ASessionId: string): Boolean;
     property TurnStartedAt: Double read FTurnStartedAt;
     property WasRunning: Boolean read FWasRunning;
@@ -172,6 +183,12 @@ type
   { P2-26 面板跟随取数缝（纯取数 + 行文；门测直测缺席面；daemon 好形
     路径由 slash 分支同源函数覆盖，见 P2-24）。 }
   function LoopBpFollowNote(const ASockPath, AToken, ASessionId: string;
+    out ANote: string): Boolean;
+  { P2-30 TCP 臂面板跟随取数缝（与 LoopBpFollowNote 同语义，唯传输为 TCP；
+    AHasTcp=False 即 False 走本地；拒连即 False 走本地（面板是状态面
+    非命令面，硬错不断行——与 UDS 同口径；命令面分支仍错行禁回退）。 }
+  function LoopBpFollowTcpNote(const AAddr: string; APort: UInt16;
+    AHasTcp: Boolean; const AToken, ASessionId: string;
     out ANote: string): Boolean;
 
 type
@@ -689,6 +706,25 @@ begin
   Result := True;
 end;
 
+{ P2-30 TCP 臂面板跟随取数实现（见上注）。 }
+function LoopBpFollowTcpNote(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId: string;
+  out ANote: string): Boolean;
+var
+  LJson, LErr: string;
+begin
+  ANote := '';
+  Result := False;
+  if not AHasTcp then
+    Exit;
+  if TuiTcpFetchBreakpoints(AAddr, APort, AHasTcp, AToken, ASessionId,
+    LJson, LErr) <> urDaemon then
+    Exit;
+  if not TuiBreakpointListNoteOf(LJson, ANote) then
+    Exit;
+  Result := True;
+end;
+
 function LoopBpCapped(ASnapPort: ISnapshotPort): Boolean;
 var
   LCapped: Boolean;
@@ -732,7 +768,9 @@ function TLoopStatePump.PumpSnapshot(ASession: TuiSession;
   ASnapPort: ISnapshotPort; AWorkspace: IWorkspacePort; ANowSec: Double;
   AFold: TLoopFoldSync; AFoldPort: IFoldPort;
   const AHome, ARoot: string;
-  const AUdsSock: string = ''; const AUdsToken: string = ''): Boolean;
+  const AUdsSock: string = ''; const AUdsToken: string = '';
+  const AFollowAddr: string = ''; AFollowPort: UInt16 = 0;
+  AFollowTcp: Boolean = False): Boolean;
 var
   Snap: TSessionSnapshot;
   St: TTuiStatusInfo;
@@ -778,8 +816,13 @@ begin
   St.TurnStartedAt := FTurnStartedAt;
   ASession.UpdateStatus(St);
   ASession.UpdateSide(code888.tui.session.derive.TuiSideFromSnapshot(Snap));
-  { P2-26：跟随在场即面板行先读 daemon（好形即覆盖本地行；余下走本地）。 }
-  LBpFollowed := LoopBpFollowNote(AUdsSock, AUdsToken, Snap.Id, LBpNote);
+  { P2-26：跟随在场即面板行先读 daemon（好形即覆盖本地行；余下走本地）。
+    P2-30 TCP 臂（AFollowTcp 即 LoopBpFollowTcpNote 同语义；正交）。 }
+  if AFollowTcp then
+    LBpFollowed := LoopBpFollowTcpNote(AFollowAddr, AFollowPort, AFollowTcp,
+      AUdsToken, Snap.Id, LBpNote)
+  else
+    LBpFollowed := LoopBpFollowNote(AUdsSock, AUdsToken, Snap.Id, LBpNote);
   if LBpFollowed then
     LBpNote := LBpNote
   else
@@ -853,6 +896,55 @@ begin
   end;
 end;
 
+{ P2-30 TCP 臂跟随轮询泵实现（见接口注；与 PumpUdsFollow 同口径；
+  AHasTcp=False 即本地零噪音；拒连即硬错禁回退）。 }
+function TLoopStatePump.PumpTcpFollow(ASession: TuiSession; const AAddr: string;
+  APort: UInt16; AHasTcp: Boolean; const AToken,
+  ASessionId: string): Boolean;
+var
+  LList, LSnap, LErr: string;
+  R: TUdsSnapRoute;
+begin
+  Result := False;
+  if ASession = nil then
+    Exit;
+  if not AHasTcp then
+  begin
+    if ASession.UdsError <> '' then
+    begin
+      ASession.ClearUdsError;
+      Result := True;
+    end;
+    Exit;
+  end;
+  R := TuiTcpPollFollow(AAddr, APort, AHasTcp, AToken, ASessionId,
+    LList, LSnap, LErr);
+  case R of
+    urDaemon:
+      begin
+        if ASession.UdsError <> '' then
+        begin
+          ASession.ClearUdsError;
+          Result := True;
+        end;
+        ASession.SetFollowStale(False);
+      end;
+    urHardError:
+      begin
+        ASession.SetUdsError(LErr);
+        Result := True;
+      end;
+    urLocal:
+      begin
+        if ASession.UdsError <> '' then
+        begin
+          ASession.ClearUdsError;
+          Result := True;
+        end;
+      end;
+  end;
+end;
+
 function TLoopStatePump.PumpAux(ASession: TuiSession;
   ASnapPort: ISnapshotPort; ANowSec: Double): Boolean;
 var
@@ -892,7 +984,9 @@ function TLoopStatePump.PumpHead(ASession: TuiSession;
   ASnapPort: ISnapshotPort; AWorkspace: IWorkspacePort; ANowSec: Double;
   AFold: TLoopFoldSync; AFoldPort: IFoldPort;
   const AHome, ARoot: string;
-  const AUdsSock: string = ''; const AUdsToken: string = ''): Boolean;
+  const AUdsSock: string = ''; const AUdsToken: string = '';
+  const AFollowAddr: string = ''; AFollowPort: UInt16 = 0;
+  AFollowTcp: Boolean = False): Boolean;
 var
   LStream, LThink: string;
   LPhase: TStreamPhase;
@@ -961,8 +1055,13 @@ begin
   St.TurnStartedAt := FTurnStartedAt;
   ASession.UpdateStatus(St);
   ASession.UpdateSide(code888.tui.session.derive.TuiSideFromSnapshot(Snap));
-  { P2-26：跟随在场即面板行先读 daemon（与 PumpSnapshot 同位同语义）。 }
-  LBpFollowed := LoopBpFollowNote(AUdsSock, AUdsToken, Snap.Id, LBpNote);
+  { P2-26：跟随在场即面板行先读 daemon（与 PumpSnapshot 同位同语义）。
+    P2-30 TCP 臂（AFollowTcp 即 LoopBpFollowTcpNote 同语义；正交）。 }
+  if AFollowTcp then
+    LBpFollowed := LoopBpFollowTcpNote(AFollowAddr, AFollowPort, AFollowTcp,
+      AUdsToken, Snap.Id, LBpNote)
+  else
+    LBpFollowed := LoopBpFollowNote(AUdsSock, AUdsToken, Snap.Id, LBpNote);
   if LBpFollowed then
     LBpNote := LBpNote
   else

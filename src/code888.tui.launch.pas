@@ -49,9 +49,16 @@ type
 function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject = nil): Integer;
 { P2-15 tui 跟随链路覆盖入口（与 LaunchTui 同装配；AUdsSock 为 `--uds`
   显式路径原文（''=缺省决议），由 `TuiUdsResolveSock` 单源收敛；
-  LaunchTui = 本函数 AUdsSock='' 薄转发，零行为差）。 }
+  LaunchTui = 本函数 AUdsSock='' 薄转发，零行为差；
+  P2-30 TCP 臂（AAddr/APort 双给即 TCP 跟随，缺省空/0 即 UDS 旧路；
+  旧三参调用零改零行为差）。 }
 function LaunchTuiSock(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
-  const AUdsSock: string): Integer;
+  const AUdsSock: string; const AAddr: string = ''; APort: UInt16 = 0): Integer;
+{ P2-30 tui 跟随 TCP 臂入口（与 LaunchTuiSock 同装配；AAddr/APort 为
+  `--addr/--port` 显式远端（须双给，调用方已裁决）；loop 经 SetUdsLink
+  空串（UDS 本地）+ SetFollowTcp（TCP 跟随）双注入）。 }
+function LaunchTuiTcp(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
+  const AAddr: string; APort: UInt16): Integer;
 
 { 呈现配置解析（t13r）：ACfgObj 为不透明配置借用（同 LaunchTui 约定，借用
   不 owns）；nil = 无配置 → 全缺省。装配点唯一调用，六键一次灌齐。
@@ -226,7 +233,7 @@ end;
   由调用方 `--uds` 供给（经 `TuiUdsResolveSock` 单源收敛；缺省/空与旧
   调用同值，旧 LaunchTui 语义逐字保留）。 }
 function LaunchTuiSock(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
-  const AUdsSock: string): Integer;
+  const AUdsSock: string; const AAddr: string; APort: UInt16): Integer;
 var
   Th: TTuiTheme;
   Sess: TuiSession;
@@ -328,10 +335,19 @@ begin
         否则缺省 Code888Home 下 codeServer888.sock，空即 --local；
         token 只读不生成；失败 fail-closed 走本地，loop 内静默）。
         P2-15：显式臂由 `--uds` 供给（AUdsSock 经 `TuiUdsResolveSock`
-        单源收敛；缺省/空与旧调用同值）。 }
-      Lp.SetUdsLink(
-        TuiUdsResolveSock(AUdsSock, Code888Home),
-        TuiUdsLocalToken(Code888Home));
+        单源收敛；缺省/空与旧调用同值）。
+        P2-30 TCP 臂（AAddr/APort 双给即 TCP 跟随：UDS 链路注空
+        （本地），TCP 端点经 SetFollowTcp 注入；单给/空串非法态调用方
+        已裁决，此处双给即信）。 }
+      if (Trim(AAddr) <> '') and (APort <> 0) then
+      begin
+        Lp.SetUdsLink('', TuiUdsLocalToken(Code888Home));
+        Lp.SetFollowTcp(AAddr, APort);
+      end
+      else
+        Lp.SetUdsLink(
+          TuiUdsResolveSock(AUdsSock, Code888Home),
+          TuiUdsLocalToken(Code888Home));
       { S38+：请求 DECSET 2004 bracketed paste——终端粘贴整包落地
         （core 默认 off；开启后粘贴不再逐字符触发快捷键） }
       LO := Lp.TerminalOptions;
@@ -371,6 +387,15 @@ begin
   finally
     Guard.Leave;
   end;
+end;
+
+{ P2-30 tui 跟随 TCP 臂实现（见上注；经 LaunchTuiSock 同装配复用，
+  AUdsSock 空即 UDS 本地，TCP 端点双给即信——调用方 ParseTuiOptions
+  已裁决，此处不二次裁决）。 }
+function LaunchTuiTcp(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
+  const AAddr: string; APort: UInt16): Integer;
+begin
+  Result := LaunchTuiSock(AThemeId, ACfgObj, '', AAddr, APort);
 end;
 
 end.

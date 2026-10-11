@@ -38,6 +38,10 @@ function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject = nil): I
   薄转发：const 透传，无额外串/数组拷贝）。 }
 function LaunchTuiSock(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
   const AUdsSock: string): Integer;
+{ P2-30 tui 跟随 TCP 臂入口（与 LaunchTuiSock 同装配；`--addr/--port`
+  显式远端（须双给，调用方 ParseTuiOptions 已裁决）；薄转发同形）。 }
+function LaunchTuiTcp(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
+  const AAddr: string; APort: UInt16): Integer;
 
 implementation
 
@@ -53,6 +57,12 @@ function LaunchTuiSock(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
   const AUdsSock: string): Integer;
 begin
   Result := code888.tui.launch.LaunchTuiSock(AThemeId, ACfgObj, AUdsSock);
+end;
+
+function LaunchTuiTcp(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
+  const AAddr: string; APort: UInt16): Integer;
+begin
+  Result := code888.tui.launch.LaunchTuiTcp(AThemeId, ACfgObj, AAddr, APort);
 end;
 
 end.
