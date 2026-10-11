@@ -525,6 +525,13 @@ function ParseIdentityParams(const P: TJsonValue;
 
 - **门测**：`test_agent` 137/0/0（含改写 busy/shed 码值双断言）+ `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
 
+## 9.27 门测码字收官（P2-72，2026-10-11；§9.26 后追加，只增不改旧节）
+
+> 范围：门测 wire 码字面剩余 6 处手写（breakpoint 叶 `superseded/expired` 5 处 + approval 叶 `approval-superseded` 1 处；P2-71 收 busy/shed 后本刀收官；测试文件双 uses 边既有不动，零新依赖边）。收敛：6 断言改叶码值拼串；wire 零变 + 钉住腿（改码即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只改门测断言字面拼形，不断言新语义，不另立对照）。
+
+- **门测**：`test_agent` 137/0/0（含改写 superseded/expired 六断言）+ `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
+
 ---
 
 本文件作为 server 层稳定契约。

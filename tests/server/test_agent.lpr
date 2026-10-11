@@ -1165,8 +1165,8 @@ begin
         IntToStr(Ord(D.Msg.Kind)) + ' result=[' + D.Msg.Result +
         '] errdata=[' + D.Msg.Error.Data + ']');
       CheckEqual(-32602, D.Msg.Error.Code, 'second code -32602');
-      CheckTrue(Pos('"code":"approval-superseded"', D.Msg.Error.Data) > 0,
-        'second data code superseded');
+      CheckTrue(Pos('"code":"' + code888.server.approval.kApprovalSupersededCode + '"', D.Msg.Error.Data) > 0,
+        'second data code superseded single-source');
       CheckTrue(Pos('"retryable":false', D.Msg.Error.Data) > 0,
         'superseded not retried as shed');
       CheckTrue(Pos('"approved":true', D.Msg.Error.Data) > 0,
@@ -4748,16 +4748,16 @@ begin
   Oc := BreakpointHitDecidePure(Hits, 's1', 'never', True, Appr);
   CheckTrue(Oc = bdoExpired, 'never-hit expired');
   BreakpointHitExpirePure(Hits, 's1', 'never');
-  CheckTrue(Pos('"code":"breakpoint-superseded"', BreakpointSupersededData(True)) > 0,
-    'superseded code named');
+  CheckTrue(Pos('"code":"' + code888.server.breakpoint.kBreakpointSupersededCode + '"', BreakpointSupersededData(True)) > 0,
+    'superseded code named single-source');
   CheckTrue(Pos('"approved":true', BreakpointSupersededData(True)) > 0,
     'superseded carries winner true');
   CheckTrue(Pos('"approved":false', BreakpointSupersededData(False)) > 0,
     'superseded carries winner false');
   CheckTrue(Pos('"retryable":false', BreakpointSupersededData(True)) > 0,
     'superseded not retried as shed');
-  CheckTrue(Pos('"code":"breakpoint-expired"', BreakpointExpiredData) > 0,
-    'expired code named');
+  CheckTrue(Pos('"code":"' + code888.server.breakpoint.kBreakpointExpiredCode + '"', BreakpointExpiredData) > 0,
+    'expired code named single-source');
   CheckTrue(Pos('"retryable":false', BreakpointExpiredData) > 0,
     'expired not retried as shed');
 end;
@@ -4985,8 +4985,8 @@ begin
         '{"jsonrpc":"2.0","id":6,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-hit","id":"h1","approved":true}}');
       CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'late decide errors');
       CheckEqual(-32602, D.Msg.Error.Code, 'late decide code');
-      CheckTrue(Pos('"code":"breakpoint-expired"', D.Msg.Error.Data) > 0,
-        'late decide expired named');
+      CheckTrue(Pos('"code":"' + code888.server.breakpoint.kBreakpointExpiredCode + '"', D.Msg.Error.Data) > 0,
+        'late decide expired named single-source');
       { 从未命中即 expired + 缺参 -32602 + 未知会话走既有门。 }
       D := RunWith(Srv,
         '{"jsonrpc":"2.0","id":7,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-hit","id":"nope","approved":true}}');
@@ -5077,9 +5077,9 @@ begin
         else
         begin
           CheckEqual(-32602, D.Msg.Error.Code, 'race code');
-          CheckTrue((Pos('"code":"breakpoint-superseded"', D.Msg.Error.Data) > 0) or
-            (Pos('"code":"breakpoint-expired"', D.Msg.Error.Data) > 0),
-            'race superseded or expired');
+          CheckTrue((Pos('"code":"' + code888.server.breakpoint.kBreakpointSupersededCode + '"', D.Msg.Error.Data) > 0) or
+            (Pos('"code":"' + code888.server.breakpoint.kBreakpointExpiredCode + '"', D.Msg.Error.Data) > 0),
+            'race superseded or expired single-source');
         end;
       finally
         Pool.Shutdown;
@@ -5137,8 +5137,8 @@ begin
       D := RunWith(Srv,
         '{"jsonrpc":"2.0","id":3,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-t","id":"t1","approved":true}}');
       CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'late decide after timeout errors');
-      CheckTrue(Pos('"code":"breakpoint-expired"', D.Msg.Error.Data) > 0,
-        'timeout late decide expired');
+      CheckTrue(Pos('"code":"' + code888.server.breakpoint.kBreakpointExpiredCode + '"', D.Msg.Error.Data) > 0,
+        'timeout late decide expired single-source');
       { 断点仍在表：重跑同 key 仍命中（deny 本次阻断不断点失活；
         此处放行验证重问可达）。 }
       Srv.SetBreakpointWaitMs(30000);
