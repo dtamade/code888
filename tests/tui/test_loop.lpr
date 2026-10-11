@@ -3325,10 +3325,6 @@ begin
     'sess-1', Res, Err);
   CheckTrue(R = urLocal, 'absent breakpoints falls back local');
   CheckEqual('', Err, 'breakpoints fallback carries no error');
-  R := TuiUdsPrimeSession('/tmp/code888-d2-absent-abcdef.sock', '',
-    'sess-1', Err);
-  CheckTrue(R = urLocal, 'absent prime falls back local');
-  CheckEqual('', Err, 'prime fallback carries no error');
   R := TuiUdsCancelTurn('/tmp/code888-d2-absent-abcdef.sock', '',
     'sess-1', Err);
   CheckTrue(R = urLocal, 'absent cancel falls back local');

@@ -71,11 +71,6 @@ function UdsBreakpointList(const ASockPath, AToken,
   写形加 id/tool/input，名键语义由服务端 `BreakpointServerKeyOf` 单源保证）。
   P2-33：写穿组经本内点 + 预载直调组，与 TCP 臂一一对称，删 bespoke 三帧。 }
 function UdsFollowParams(const ASession, ABpId, ATool, AInput: string): string;
-{ UDS 会话预载（同连接内存载入；纯 load 语义：磁盘有即载入本连接
-  条目，无即 -32602 不创建；供同连接后继写/读形复用，见单元头注记。
-  缺席回调用方走本地；只读列表形禁预载（state/get 只读语义已够）。 }
-function UdsSessionPrime(const ASockPath, AToken,
-  ASessionId: string): TUdsRpcResult;
 { P2-28 写穿连接组（同连接预载 + 写：短连接语义下预载只暖本连接，
   故写穿组须同拨号同连接三帧：auth → load → set；任一失败即停，
   后继不发（保帧对齐，与 UdsAnalyzeTurn 同形）；token 首帧鉴权，
@@ -441,14 +436,6 @@ end;
 function UdsPermissionRules(const ASockPath, AToken: string): TUdsRpcResult;
 begin
   Result := UdsRpcCall(ASockPath, AToken, ClientPermissionRules('uds-1'));
-end;
-
-{ P2-28：session/load 预载实现（见上注；id 固定 'uds-1'，与短命令同形）。 }
-function UdsSessionPrime(const ASockPath, AToken,
-  ASessionId: string): TUdsRpcResult;
-begin
-  Result := UdsRpcCall(ASockPath, AToken,
-    ClientSessionLoad('uds-1', ASessionId));
 end;
 
 { P2-28 写穿连接组实现（见上注；P2-43 与 clear 同形收敛为预载直调组
