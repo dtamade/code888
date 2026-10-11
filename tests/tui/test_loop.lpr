@@ -3589,6 +3589,103 @@ begin
     'empty fails closed');
 end;
 
+{ P2-36 跟随 queue 应用缝（快照 queue/stale → 会话写点；只读投影比对，
+  变化即 True；nil/空帧/坏帧即 False 不触会话；idle 形即清排队；
+  对端 cancel 归因无会话槽位不消费。） }
+procedure TestFollowQueueApply;
+var
+  Sess: TuiSession;
+  Snap: TSessionSnapshot;
+  SInfo: TTuiStatusInfo;
+begin
+  Sess := MakeLoopSession;
+  try
+    FillLoopSnapWithMsg(Snap, 'fq1');
+    Sess.SetSnapshot(Snap);
+    SInfo := Default(TTuiStatusInfo);
+    Sess.UpdateStatus(SInfo);
+    CheckTrue(Pos('排队', Sess.StatusLinePreview) = 0,
+      'default zero disturbance');
+    CheckFalse(LoopFollowQueueApply(nil,
+      '{"id":"s","queue":{"position":2,"waitMs":400},"stale":false}'),
+      'nil fail-closed');
+    CheckFalse(LoopFollowQueueApply(Sess, ''),
+      'empty frame fail-closed');
+    CheckFalse(LoopFollowQueueApply(Sess, '{bad'),
+      'bad frame fail-closed');
+    CheckTrue(Pos('排队', Sess.StatusLinePreview) = 0,
+      'fail-closed zero disturbance');
+    CheckTrue(LoopFollowQueueApply(Sess,
+      '{"id":"s","messages":1,"events":1,"state":"Idle",' +
+      '"queue":{"position":2,"waitMs":400,"canCancel":true,"order":1},' +
+      '"cancel":{"cancelled":false,"by":""},"stale":false}'),
+      'queued frame applies');
+    CheckTrue(Pos('排队 #2', Sess.StatusLinePreview) > 0, 'queue suffix');
+    CheckFalse(LoopFollowQueueApply(Sess,
+      '{"id":"s","messages":1,"events":1,"state":"Idle",' +
+      '"queue":{"position":2,"waitMs":400,"canCancel":true,"order":1},' +
+      '"cancel":{"cancelled":false,"by":""},"stale":false}'),
+      'same frame no redraw');
+    CheckTrue(LoopFollowQueueApply(Sess, '{"id":"s"}'),
+      'legacy snapshot clears queue');
+    CheckTrue(Pos('排队', Sess.StatusLinePreview) = 0, 'queue cleared');
+    LoopFollowQueueApply(Sess,
+      '{"id":"s","messages":1,"events":1,"state":"Idle",' +
+      '"queue":{"position":-1,"waitMs":0,"canCancel":true,"order":1},' +
+      '"cancel":{"cancelled":false,"by":""},"stale":true}');
+    CheckTrue(Pos('stale', Sess.StatusLinePreview) > 0, 'stale suffix');
+    CheckTrue(Pos('排队', Sess.StatusLinePreview) = 0,
+      'idle no queue suffix');
+    CheckFalse(LoopFollowClear(Sess), 'stale-only clear no redraw');
+    CheckTrue(Pos('stale', Sess.StatusLinePreview) = 0, 'stale cleared');
+    CheckFalse(LoopFollowClear(Sess), 'clean clear no redraw');
+    CheckFalse(LoopFollowClear(nil), 'nil clear fail-closed');
+  finally
+    Sess.Free;
+  end;
+end;
+
+{ P2-36 跟随泵 queue 投影（空路径/缺席本地臂清排队零噪音；nil fail-closed；
+  泵内缝与上缝同口径， daemon 臂 live 见 test_daemon 双用例）。 }
+procedure TestFollowPumpQueueClear;
+var
+  Sess: TuiSession;
+  Snap: TSessionSnapshot;
+  SInfo: TTuiStatusInfo;
+  Pump: TLoopStatePump;
+begin
+  Pump := TLoopStatePump.Create;
+  try
+    CheckFalse(Pump.PumpUdsFollow(nil, '/tmp/x.sock', '', 's'),
+      'nil uds fail-closed');
+    CheckFalse(Pump.PumpTcpFollow(nil, '127.0.0.1', 1, True, '', 's'),
+      'nil tcp fail-closed');
+    Sess := MakeLoopSession;
+    try
+      FillLoopSnapWithMsg(Snap, 'fp1');
+      Sess.SetSnapshot(Snap);
+      SInfo := Default(TTuiStatusInfo);
+      Sess.UpdateStatus(SInfo);
+      Sess.SetFollowQueue(3, 900);
+      CheckTrue(Pump.PumpUdsFollow(Sess, '', '', ''),
+        'local clears queued projection');
+      CheckTrue(Pos('排队', Sess.StatusLinePreview) = 0,
+        'uds local queue cleared');
+      Sess.SetFollowQueue(3, 900);
+      CheckTrue(Pump.PumpTcpFollow(Sess, '', 0, False, '', ''),
+        'unconfigured tcp clears queued projection');
+      CheckTrue(Pos('排队', Sess.StatusLinePreview) = 0,
+        'tcp local queue cleared');
+      CheckFalse(Pump.PumpTcpFollow(Sess, '', 0, False, '', ''),
+        'clean local no redraw');
+    finally
+      Sess.Free;
+    end;
+  finally
+    Pump.Free;
+  end;
+end;
+
 procedure TestDUdsLoopLinkAbsent;
 var
   Sess: TuiSession;
@@ -3719,6 +3816,8 @@ begin
   T.Test('d uds poll due', @TestDUdsPollDue);
   T.Test('d uds pollfollow absent', @TestDUdsPollFollowAbsent);
   T.Test('d uds follow queue parse (H S5)', @TestDUdsParseFollowQueue);
+  T.Test('follow queue apply (P2-36)', @TestFollowQueueApply);
+  T.Test('follow pump queue clear (P2-36)', @TestFollowPumpQueueClear);
   T.Test('d uds loop link absent', @TestDUdsLoopLinkAbsent);
   if not T.Run then
     Halt(1);

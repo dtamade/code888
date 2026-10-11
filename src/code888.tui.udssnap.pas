@@ -15,8 +15,10 @@
       bound_worktree_id/sandbox_*，见 server.agent HandleStateGet），
       不含全量消息；D-UDS-L1 裁决 A：摘要即收尾终值，渲染仍走本地桥，
       全量方法后刀另立任务（见 TUI CONTRACT §40.1）；
-      本面 fetch 到的摘要以路由终态消费到跟随/状态面（达且 ok 清错行与
-      stale，硬错置 UDS 错行），摘要字段无排队数据可供投影，不臆造消费。
+      本面 fetch 到的摘要以路由终态消费到跟随/状态面（达且 ok 清错行，
+      硬错置 UDS 错行），快照 `queue{position,waitMs}` + `stale` 经
+      `LoopFollowQueueApply` 投影到会话排队/stale 写点（P2-36；
+      对端 cancel 归因无会话槽位仍后刀，不臆造消费）。
     - `code888/event/subscribe` 短连接调用只做覆盖写跟随集声明
       （**订阅声明**，发后即关连接）；长连接**事件流**（`code888/event`
       帧持续消费 + cursor 续传）属后刀。

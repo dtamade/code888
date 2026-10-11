@@ -151,12 +151,14 @@ type
     function PumpTail(ASession: TuiSession; ASnapPort: ISnapshotPort;
       AFoldPort: IFoldPort; ANowSec: Double; AFold: TLoopFoldSync): Boolean;
     { D-UDS-L1 跟随轮询泵（UDS 短连接组一次；路由终态进 surfaces，见单元头
-      口径：daemon 清错行 + 清 stale，硬错置错行禁回退，本地静默清错行；
-      摘要字段无排队数据可投影，不臆造消费；返回是否需重渲）。 }
+      口径：daemon 清错行 + 快照 queue/stale 投影（P2-36），硬错置错行
+      禁回退，本地静默清错行 + 清排队/stale（无远端即无排队）；
+      对端 cancel 归因无会话槽位，仍后刀（见 P2-36 注）；返回是否需重渲）。 }
     function PumpUdsFollow(ASession: TuiSession; const ASockPath, AToken,
       ASessionId: string): Boolean;
     { P2-30 TCP 臂跟随轮询泵（与 PumpUdsFollow 同口径，唯传输为 TCP；
-      AHasTcp=False 即本地零噪音（泵内判，不抛）；拒连即硬错禁回退）。 }
+      AHasTcp=False 即本地零噪音（泵内判，不抛）；拒连即硬错禁回退；
+      P2-36 queue/stale 投影与 UDS 同形）。 }
     function PumpTcpFollow(ASession: TuiSession; const AAddr: string;
       APort: UInt16; AHasTcp: Boolean; const AToken,
       ASessionId: string): Boolean;
@@ -184,6 +186,22 @@ type
     路径由 slash 分支同源函数覆盖，见 P2-24）。 }
   function LoopBpFollowNote(const ASockPath, AToken, ASessionId: string;
     out ANote: string): Boolean;
+  { P2-36 跟随 queue 快照应用缝（零 IO，门测直测面；daemon 快照同形
+    `queue{position,waitMs}` + `stale` 经 `TuiUdsParseFollowQueue` 投影到
+    会话写点（`SetFollowQueue` + `SetFollowStale`）：解析失败/空帧/nil
+    即 False 不触会话；`SetFollowQueue` 钳位保证 idle 形（position<=0）
+    即清排队；排队变化（位/等待任一不等）即 True（调用方重渲），
+    纯 stale 翻转只写态不求重渲（沿 D-UDS-L1 旧口径“stale 照清无错
+    即 False”，live 门 `dw pump daemon clean no redraw`  pin 住）；
+    对端 cancel 归因（cancelled/by/canCancel）无会话槽位（`FCancelLocal`
+    只记本端 latch，与 `ClearFollow` 正交），本缝不消费，仍后刀。） }
+  function LoopFollowQueueApply(ASession: TuiSession;
+    const ASnapJson: string): Boolean;
+  { P2-36 跟随清零缝（零 IO；无远端即无排队：空路径/本地回退/无快照时
+    经 `ClearFollow` 清排队/stale；排队变化即 True（调用方重渲），
+    纯 stale 清零只写态不求重渲（与 `LoopFollowQueueApply` 同口径）；
+    cancel latch 与错行正交不动）。 }
+  function LoopFollowClear(ASession: TuiSession): Boolean;
   { P2-30 TCP 臂面板跟随取数缝（与 LoopBpFollowNote 同语义，唯传输为 TCP；
     AHasTcp=False 即 False 走本地；拒连即 False 走本地（面板是状态面
     非命令面，硬错不断行——与 UDS 同口径；命令面分支仍错行禁回退）。 }
@@ -706,6 +724,61 @@ begin
   Result := True;
 end;
 
+{ P2-36 跟随 queue 快照应用实现（见上注；只读投影比对，写点只经
+  session 公开 setters，不碰内部域；stale 只写态不求重渲）。 }
+function LoopFollowQueueApply(ASession: TuiSession;
+  const ASnapJson: string): Boolean;
+var
+  LPos: Integer;
+  LWait: Int64;
+  LCan, LCancelled, LStale: Boolean;
+  LBy: string;
+  LOldPos: Integer;
+  LOldWait: Int64;
+  LOldStale, LOldCancel: Boolean;
+  LOldErr: string;
+  LNewPos: Integer;
+  LNewWait: Int64;
+  LNewStale, LNewCancel: Boolean;
+  LNewErr: string;
+begin
+  Result := False;
+  if ASession = nil then
+    Exit;
+  if Trim(ASnapJson) = '' then
+    Exit;
+  if not TuiUdsParseFollowQueue(ASnapJson, LPos, LWait, LCan, LCancelled,
+    LStale, LBy) then
+    Exit;
+  ASession.FollowStateProj(LOldPos, LOldWait, LOldStale, LOldCancel, LOldErr);
+  ASession.SetFollowQueue(LPos, LWait);
+  ASession.SetFollowStale(LStale);
+  ASession.FollowStateProj(LNewPos, LNewWait, LNewStale, LNewCancel, LNewErr);
+  Result := (LNewPos <> LOldPos) or (LNewWait <> LOldWait);
+end;
+
+{ P2-36 跟随清零实现（见上注；只经公开 setters 投影比对；
+  纯 stale 清零只写态不求重渲）。 }
+function LoopFollowClear(ASession: TuiSession): Boolean;
+var
+  LOldPos: Integer;
+  LOldWait: Int64;
+  LOldStale, LOldCancel: Boolean;
+  LOldErr: string;
+  LNewPos: Integer;
+  LNewWait: Int64;
+  LNewStale, LNewCancel: Boolean;
+  LNewErr: string;
+begin
+  Result := False;
+  if ASession = nil then
+    Exit;
+  ASession.FollowStateProj(LOldPos, LOldWait, LOldStale, LOldCancel, LOldErr);
+  ASession.ClearFollow;
+  ASession.FollowStateProj(LNewPos, LNewWait, LNewStale, LNewCancel, LNewErr);
+  Result := (LNewPos <> LOldPos) or (LNewWait <> LOldWait);
+end;
+
 { P2-30 TCP 臂面板跟随取数实现（见上注）。 }
 function LoopBpFollowTcpNote(const AAddr: string; APort: UInt16;
   AHasTcp: Boolean; const AToken, ASessionId: string;
@@ -850,7 +923,10 @@ end;
 
 { D-UDS-L1 跟随轮询泵（见接口注）：短连接组经 udssnap 单源，server 接触
   不出 udssnap（D2-TUI-SERVER-USES 守卫）；nil 会话/空路径 fail-closed
-  （空路径即 --local，静默清错行无操作）。 }
+  （空路径即 --local，静默清错行 + 清排队/stale 无操作）。
+  P2-36：daemon 臂经 `LoopFollowQueueApply` 投影快照 queue/stale
+  （无快照即 `LoopFollowClear` 清零）；本地臂经 `LoopFollowClear`
+  （无远端即无排队）；硬错不动排队（无有效快照 fail-closed）。 }
 function TLoopStatePump.PumpUdsFollow(ASession: TuiSession;
   const ASockPath, AToken, ASessionId: string): Boolean;
 var
@@ -867,6 +943,8 @@ begin
       ASession.ClearUdsError;
       Result := True;
     end;
+    if LoopFollowClear(ASession) then
+      Result := True;
     Exit;
   end;
   R := TuiUdsPollFollow(ASockPath, AToken, ASessionId, LList, LSnap, LErr);
@@ -878,7 +956,13 @@ begin
           ASession.ClearUdsError;
           Result := True;
         end;
-        ASession.SetFollowStale(False);
+        if Trim(LSnap) = '' then
+        begin
+          if LoopFollowClear(ASession) then
+            Result := True;
+        end
+        else if LoopFollowQueueApply(ASession, LSnap) then
+          Result := True;
       end;
     urHardError:
       begin
@@ -892,12 +976,15 @@ begin
           ASession.ClearUdsError;
           Result := True;
         end;
+        if LoopFollowClear(ASession) then
+          Result := True;
       end;
   end;
 end;
 
 { P2-30 TCP 臂跟随轮询泵实现（见接口注；与 PumpUdsFollow 同口径；
-  AHasTcp=False 即本地零噪音；拒连即硬错禁回退）。 }
+  AHasTcp=False 即本地零噪音；拒连即硬错禁回退；
+  P2-36 queue 投影与 UDS 同形）。 }
 function TLoopStatePump.PumpTcpFollow(ASession: TuiSession; const AAddr: string;
   APort: UInt16; AHasTcp: Boolean; const AToken,
   ASessionId: string): Boolean;
@@ -915,6 +1002,8 @@ begin
       ASession.ClearUdsError;
       Result := True;
     end;
+    if LoopFollowClear(ASession) then
+      Result := True;
     Exit;
   end;
   R := TuiTcpPollFollow(AAddr, APort, AHasTcp, AToken, ASessionId,
@@ -927,7 +1016,13 @@ begin
           ASession.ClearUdsError;
           Result := True;
         end;
-        ASession.SetFollowStale(False);
+        if Trim(LSnap) = '' then
+        begin
+          if LoopFollowClear(ASession) then
+            Result := True;
+        end
+        else if LoopFollowQueueApply(ASession, LSnap) then
+          Result := True;
       end;
     urHardError:
       begin
@@ -941,6 +1036,8 @@ begin
           ASession.ClearUdsError;
           Result := True;
         end;
+        if LoopFollowClear(ASession) then
+          Result := True;
       end;
   end;
 end;
