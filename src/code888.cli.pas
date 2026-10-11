@@ -53,6 +53,7 @@ const
   ccBreakpointList = code888.cli.base.ccBreakpointList;
   ccBreakpointDecide = code888.cli.base.ccBreakpointDecide;
   ccJobsList = code888.cli.base.ccJobsList;
+  ccTurnCancel = code888.cli.base.ccTurnCancel;
   ccUnknown = code888.cli.base.ccUnknown;
   csmNone = code888.cli.base.csmNone;
   csmContinue = code888.cli.base.csmContinue;
@@ -627,7 +628,7 @@ begin
     Exit(1);
   end;
   if (Cmd in [ccBreakpointSet, ccBreakpointClear, ccBreakpointList,
-    ccBreakpointDecide, ccJobsList]) and (Fmt <> 'plain') then
+    ccBreakpointDecide, ccJobsList, ccTurnCancel]) and (Fmt <> 'plain') then
   begin
     WriteLn(StdErr, 'error: breakpoint takes no --format (plain text RPC surface)');
     Exit(1);
@@ -664,13 +665,14 @@ begin
   { P3-bpcli：断点四式旗标必填（空 Rest 即用法错，不进 RPC/落盘；
     细解析下沉 ParseBreakpointOptions，纯位置参数误用给用法错）。 }
   if (Cmd in [ccBreakpointSet, ccBreakpointClear, ccBreakpointList,
-    ccBreakpointDecide, ccJobsList]) and (Length(Rest) = 0) then
+    ccBreakpointDecide, ccJobsList, ccTurnCancel]) and (Length(Rest) = 0) then
   begin
     case Cmd of
       ccBreakpointSet: WriteLn(StdErr, 'error: breakpoint set takes --session <id> --id <bid> --tool <name> [--input <json>] [--disabled] [--addr <h> --port <p>]');
       ccBreakpointClear: WriteLn(StdErr, 'error: breakpoint clear takes --session <id> --id <bid> [--addr <h> --port <p>]');
       ccBreakpointList: WriteLn(StdErr, 'error: breakpoint list takes --session <id> [--addr <h> --port <p>]');
       ccJobsList: WriteLn(StdErr, 'error: jobs list takes --session <id> [--addr <h> --port <p>]');
+      ccTurnCancel: WriteLn(StdErr, 'error: turn cancel takes --session <id> [--addr <h> --port <p>]');
     else
       WriteLn(StdErr, 'error: breakpoint decide takes --session <id> --id <bid> (--approve|--deny) [--addr <h> --port <p>]');
     end;
@@ -760,6 +762,8 @@ begin
       Exit(CliBreakpointDecide(Rest));
     ccJobsList:
       Exit(CliJobsList(Rest));
+    ccTurnCancel:
+      Exit(CliTurnCancel(Rest));
     ccUnknown:
       begin
         WriteLn(StdErr, 'error: unknown command');

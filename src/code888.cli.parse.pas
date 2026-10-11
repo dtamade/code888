@@ -788,6 +788,25 @@ begin
     Result := 1;
     Exit;
   end;
+  if A = 'turn' then
+  begin
+    { P2-40：turn 取消面 argv 入口（cancel 单式；旗标集与 jobs list
+      同形：--session 必需 + --addr/--port 须成对；细解析复用
+      ParseBreakpointOptions('list')（cancel 无 --id/--tool 开关，
+      域外旗一律 1）；裸词/未知子式即 1，用法错误先于副作用）。 }
+    if (PCount >= 2) and (Positional[1] = 'cancel') then
+    begin
+      Cmd := ccTurnCancel;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
   if (SessMode = csmResume) or (SessMode = csmContinue) or
     (SessMode = csmSessionId) then
   begin

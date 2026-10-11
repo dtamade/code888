@@ -966,6 +966,81 @@ begin
     '--session', 's'])), 'jobs rejects -r');
 end;
 
+{ P2-40：turn 取消面命令解析（cancel 单式进 ccTurnCancel，Rest 原样透传；
+  裸词/坏子式 → 1，不进 RPC；与 jobs list 同 strict 族）。 }
+procedure TestTurnCancelCliParse;
+var
+  Cmd: TCliCommand;
+  Rest: TCliStringArray;
+  Mode: TCliSessionMode;
+  Id: string;
+begin
+  Cmd := ccHelp;
+  CheckEqual(Int64(0), Int64(
+    ParseCliCommand(['turn', 'cancel', '--session', 's'],
+      Cmd, Rest, Mode, Id)), 'turn cancel parses');
+  CheckTrue(Cmd = ccTurnCancel, 'cancel cmd enum');
+  CheckEqual(Int64(2), Int64(Length(Rest)), 'cancel rest passthrough');
+  Cmd := ccHelp;
+  CheckEqual(Int64(1), Int64(
+    ParseCliCommand(['turn'], Cmd, Rest, Mode, Id)),
+    'bare turn -> 1');
+  CheckEqual(Int64(1), Int64(
+    ParseCliCommand(['turn', 'bogus'], Cmd, Rest, Mode, Id)),
+    'turn bogus -> 1');
+end;
+
+{ P2-40：turn 取消 params 文单源（与 JobsParamsJson 逐字等值：只送
+  sessionId；分叉即红——cancel 与 jobs 读形同键，见 P2-34 单源注）。 }
+procedure TestTurnCancelParamsJson;
+var
+  Doc: IJsonDocument;
+begin
+  CheckEqual(TurnCancelParamsJson('s1'), JobsParamsJson('s1'),
+    'cancel params equal jobs params');
+  Doc := JsonParse(TurnCancelParamsJson('s"x'));
+  CheckFalse(Doc.HasError, 'cancel params json parses');
+  CheckTrue(Doc.Root.ObjectGet('sessionId').AsStr.ToString = 's"x',
+    'cancel params session escaped');
+end;
+
+{ P2-40：turn 取消面分发（用法错 → 1，不进 RPC；关口 TCP（127.0.0.1:1 恒拒）
+  → 2；--format/--tools/--local/--provider/--output-last-message/-r 一律 → 1；
+  域外旗 --id/--tool/--input/--disabled/--approve → 1；与 jobs 同 strict 族）。 }
+procedure TestTurnCancelCliDispatch;
+begin
+  CheckEqual(Int64(1), Int64(RunCli(['turn'])), 'bare -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['turn', 'bogus'])), 'bogus -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['turn', 'cancel'])), 'cancel empty -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['turn', 'cancel', '--session', 's',
+    '--id', 'b'])), 'cancel rejects id -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['turn', 'cancel', '--session', 's',
+    '--tool', 'R'])), 'cancel rejects tool -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['turn', 'cancel', '--session', 's',
+    '--input', '{}'])), 'cancel rejects input -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['turn', 'cancel', '--session', 's',
+    '--disabled'])), 'cancel rejects disabled -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['turn', 'cancel', '--session', 's',
+    '--approve'])), 'cancel rejects approve -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['turn', 'cancel', '--session', 's',
+    '--addr', '127.0.0.1'])), 'lone addr -> 1');
+  CheckEqual(Int64(2), Int64(RunCli(['turn', 'cancel', '--session', 's',
+    '--addr', '127.0.0.1', '--port', '1'])), 'cancel closed tcp -> 2');
+  CheckEqual(Int64(1), Int64(RunCli(['--format', 'json', 'turn', 'cancel',
+    '--session', 's', '--addr', '127.0.0.1', '--port', '1'])),
+    'cancel rejects --format');
+  CheckEqual(Int64(1), Int64(RunCli(['turn', 'cancel', '--session', 's',
+    '--tools'])), 'cancel rejects --tools');
+  CheckEqual(Int64(1), Int64(RunCli(['turn', 'cancel', '--session', 's',
+    '--local'])), 'cancel rejects --local');
+  CheckEqual(Int64(1), Int64(RunCli(['turn', 'cancel', '--session', 's',
+    '--provider', 'x'])), 'cancel rejects --provider');
+  CheckEqual(Int64(1), Int64(RunCli(['turn', 'cancel', '--session', 's',
+    '--output-last-message'])), 'cancel rejects --output-last-message');
+  CheckEqual(Int64(1), Int64(RunCli(['-r', 'x', 'turn', 'cancel',
+    '--session', 's'])), 'cancel rejects -r');
+end;
+
 { P3-bpcli：断点命令解析（set/clear/list/decide 四式进对应枚举，
   Rest 原样透传；裸词/坏子式 → 1，不进 RPC） }
 procedure TestBreakpointCliParse;
@@ -2666,6 +2741,7 @@ begin
   CheckTrue(Pos(' analyze ', W) > 0, 'keeps commands');
   CheckTrue(Pos(' breakpoint ', W) > 0, 'completes breakpoint (P3-bpcli)');
   CheckTrue(Pos(' jobs ', W) > 0, 'completes jobs (P2-9)');
+  CheckTrue(Pos(' turn ', W) > 0, 'completes turn (P2-40)');
   CheckTrue(Pos(' --id ', W) > 0, 'completes --id (P3-bpcli)');
   CheckTrue(Pos(' --tool ', W) > 0, 'completes --tool (P3-bpcli)');
   CheckTrue(Pos(' --input ', W) > 0, 'completes --input (P3-bpcli)');
@@ -2689,7 +2765,7 @@ begin
   Z := CompletionZshText;
   CheckTrue(Pos('#compdef code888', Z) = 1, 'zsh compdef header');
   CheckTrue(Pos('_arguments', Z) > 0, 'zsh uses _arguments');
-  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor completion export permission breakpoint jobs)''', Z) > 0, 'zsh command spec');
+  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor completion export permission breakpoint jobs turn)''', Z) > 0, 'zsh command spec');
   CheckTrue(Pos('''--provider''', Z) > 0, 'zsh completes --provider');
   CheckTrue(Pos('''--output-last-message''', Z) > 0, 'zsh completes --output-last-message');
   CheckTrue(Pos('''--stdio''', Z) > 0, 'zsh completes --stdio');
@@ -11398,6 +11474,9 @@ begin
   T.Test('cli jobs parse (P2-9)', @TestJobsCliParse);
   T.Test('cli jobs list text (P2-9)', @TestJobsListText);
   T.Test('cli jobs dispatch (P2-9)', @TestJobsCliDispatch);
+  T.Test('cli turn cancel parse (P2-40)', @TestTurnCancelCliParse);
+  T.Test('cli turn cancel params (P2-40)', @TestTurnCancelParamsJson);
+  T.Test('cli turn cancel dispatch (P2-40)', @TestTurnCancelCliDispatch);
   T.Test('cli small provider assembly (P2 knife-12)', @TestSmallProviderAssembly);
   T.Test('cli worktree apply mode pure (B172)', @TestWorktreeApplyModePure);
   T.Test('cli worktree non-repo fail-closed (B155)', @TestWorktreeCliNonRepo);

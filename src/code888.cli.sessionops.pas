@@ -46,6 +46,15 @@ function CliBreakpointDecide(const ARest: array of string): Integer;
   不可达/daemon 硬错 → 2；用法错 → 1；
   成功打印 id/state/beat/recorded 逐行 → 0） }
 function CliJobsList(const ARest: array of string): Integer;
+{ P2-40 turn 取消面 argv 入口（引擎 RPC-only，无本地状态；
+  cancel=幂等广播（--session 必需，UDS 缺省，--addr/--port 走 TCP，
+  预载组同连接 auth → load → cancel，见 BpCall 注）；
+  不可达/daemon 硬错 → 2；用法错 → 1；成功打印 cancelled → 0） }
+function CliTurnCancel(const ARest: array of string): Integer;
+{ P2-40 turn 取消 params 文单源（与 JobsParamsJson 逐字等值：只送
+  sessionId；独立命名供 cancel 语义直读，单测钉等值，分叉即红；
+  与 server `UdsFollowParams` 读形同键，见 P2-34 单源注）。 }
+function TurnCancelParamsJson(const ASession: string): string;
 { P2-9 jobs 只读面纯面（单测直测，不经 RPC）：JobsParamsJson=params 文单源
   （JsonBuilder 逐项编码，与 BpParamsJson 同形，jobs/list 只送 sessionId）；
   JobsListToText=list 结果渲染（坏形 False）；缺席类 -32602→1，其余→2
@@ -640,7 +649,8 @@ begin
     if (AMethod = 'code888/breakpoint/set') or
        (AMethod = 'code888/breakpoint/clear') or
        (AMethod = 'code888/breakpoint/list') or
-       (AMethod = 'code888/jobs/list') then
+       (AMethod = 'code888/jobs/list') or
+       (AMethod = 'code888/turn/cancel') then
     begin
       Res := TcpSessionPrimeAndCall(AAddr, APort, Tok, AMethod, AParamsJson);
       if not Res.Reached then
@@ -695,7 +705,8 @@ begin
   if (not AHasTcp) and ((AMethod = 'code888/breakpoint/set') or
      (AMethod = 'code888/breakpoint/clear') or
      (AMethod = 'code888/breakpoint/list') or
-     (AMethod = 'code888/jobs/list')) then
+     (AMethod = 'code888/jobs/list') or
+     (AMethod = 'code888/turn/cancel')) then
   begin
     Res := UdsSessionPrimeAndCall(Sock, Tok, AMethod, AParamsJson);
     if not Res.Reached then
@@ -1009,6 +1020,46 @@ begin
     Exit(2);
   end;
   Write(Txt);
+  Result := 0;
+end;
+
+{ P2-40 turn 取消 params 文实现（见上注；薄转发 jobs 读形单源，零直构）。 }
+function TurnCancelParamsJson(const ASession: string): string;
+begin
+  Result := JobsParamsJson(ASession);
+end;
+
+{ P2-40 turn 取消面实现（见上注；旗标集复用 ParseBreakpointOptions('list')
+  （--session 必需 + --addr/--port 须成对；域外旗一律 1）；
+  通道复用 BpCall 预载组（UDS/TCP 双臂；cancel 幂等 null 不解析）；
+  错码沿 BpErrToExit（缺席类 1，其余 2）。 }
+function CliTurnCancel(const ARest: array of string): Integer;
+var
+  Sess, Id, Tool, Input, Addr, Err, ResJson, ErrText: string;
+  Dis: Boolean;
+  Appr, ErrCode: Integer;
+  Port: UInt16;
+  HasTcp: Boolean;
+begin
+  if not ParseBreakpointOptions('list', ARest, Sess, Id, Tool, Input, Dis,
+    Appr, Addr, Port, HasTcp, Err) then
+  begin
+    WriteLn(StdErr, 'error: turn cancel: ', Err);
+    Exit(1);
+  end;
+  if not BpCall('code888/turn/cancel',
+    TurnCancelParamsJson(Sess),
+    Addr, Port, HasTcp, ResJson, ErrText, ErrCode) then
+  begin
+    if (ResJson = '') and (ErrCode = 0) then
+    begin
+      WriteLn(StdErr, 'error: turn cancel: ', ErrText);
+      Exit(2);
+    end;
+    WriteLn(StdErr, 'error: turn cancel: daemon: ', ErrText);
+    Exit(BpErrToExit(ErrCode));
+  end;
+  WriteLn('cancelled');
   Result := 0;
 end;
 

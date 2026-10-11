@@ -37,6 +37,7 @@ type
     ccBreakpointList,
     ccBreakpointDecide,
     ccJobsList,
+    ccTurnCancel,
     ccUnknown
   );
 
