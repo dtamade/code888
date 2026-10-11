@@ -253,8 +253,9 @@ type
     efComposerClear,
     { P3-bptui：断点面三效果（末位追加，既有序号不动；枚举为内存序、
       非持久化 ABI）。
-      efBreakpointSet：Payload = TuiBreakpointSetPayloadBuild('tool'#10'input')
-      → loop 调 IRunPort.BreakpointSet（管理表 + 推送 runtime）；
+      efBreakpointSet：Payload = TuiBreakpointSetPayloadBuildEx('tool'#10'input'#10'on|off')
+      （Enter 显式 on，Space 显式 off，见 P2-52；loop 经 ParseEx 消费显式位）
+      → loop 调 IRunPort.BreakpointSetEnabled（管理表 + 推送 runtime）；
       efBreakpointClear：Payload = 断点 Id → IRunPort.BreakpointClear（幂等）；
       efBreakpointList：Payload 空 → ISnapshotPort.BreakpointList，
       行文经 efStatusNote 回显（与 /status 同一条反馈通路，零新通道）。 }

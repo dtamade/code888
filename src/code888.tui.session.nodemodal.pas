@@ -1683,7 +1683,10 @@ end;
 
 { P3-bptui：断点设点执行（游标位候选 → efBreakpointSet 载荷；
   成功关 picker 回动作栏（选中落 breakpoint）；空候选/越界游标静默
-  no-op（AEffects 不动，调用方判零 effect）；键路永不抛）。 }
+  no-op（AEffects 不动，调用方判零 effect）；键路永不抛）。
+  P2-52 收敛：Enter 启用点改走 BuildEx(True) 显式 on（与 Space 禁用点
+  BuildEx(False) 同形；loop 经 ParseEx 直出 True，wire 与旧缺省逐字节
+  同形——见 test_rpc 缺省无键腿；旧二段仍兼容，见 P2-49）。 }
 procedure TNodeModalCtl.BpSetAtSel(out AEffects: array of TTuiEffect);
 var
   LSel, LN: Integer;
@@ -1699,8 +1702,8 @@ begin
   if System.Length(AEffects) = 0 then
     Exit;
   AEffects[0].Kind := efBreakpointSet;
-  AEffects[0].Payload := TuiBreakpointSetPayloadBuild(
-    FCache.BpCands[LSel].Tool, FCache.BpCands[LSel].Input);
+  AEffects[0].Payload := TuiBreakpointSetPayloadBuildEx(
+    FCache.BpCands[LSel].Tool, FCache.BpCands[LSel].Input, True);
   SessionModalBpClose(FState^.Modal);
   ClearBpCache;
 end;

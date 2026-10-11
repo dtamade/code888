@@ -1699,6 +1699,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 三仓对照择优：沿 §47.29 结论（本刀非产品面变更，只改门测不断言新语义，不另立对照）。
 - 门测：`test_daemon` 81/0/0（含改写禁用双腿：载荷解析 + off 位 + 回读 `enabled:false` + 清表）+ `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0。
 - 门测：回归即门（`test_loop` 84/0/0 + `test_daemon` 81/0/0 live 双绿 + `test_rpc` 23/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_tui_session` 226/0/0 + e2e A–G 18 PASS）。
+
+## 47.31 P2-52 picker 启用显式 on（2026-10-11 落地；§47.30 后追加，只增不改旧节）
+
+> 范围：picker Enter 启用点改走 `BuildEx(True)` 显式 on（与 Space `BuildEx(False)` 同形；loop 经 ParseEx 直出 True，wire 与旧缺省逐字节同形——见 test_rpc 缺省无键腿；旧二段仍兼容，见 §47.28）。顺手收 version pin 漂移：P3-bptui 已把 `MODAL_ACT_COUNT` 9→10，门测仍钉 9（F-series 遗留），本刀同步 10。
+
+- 落点：tui 单模块（nodemodal `BpSetAtSel` 单行 + app 载荷注释 + test_session 真路 Enter 腿显式 on 断言 + version 门测 pin 同步；server/runtime/cli/loop 零改）。
+- 三仓对照择优：沿 §47.29 结论（本刀非产品面变更，只显式化既有恒启用语义，不另立对照）。
+- 门测：`test_tui_session` 226/0/0（含 Enter 显式 on 腿：ParseEx 位 + wire 形）+ `test_loop` 85/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
 ---
 
 本文件作为 tui 层稳定契约。

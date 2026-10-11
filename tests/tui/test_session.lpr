@@ -5253,10 +5253,15 @@ begin
     I := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
     CheckTrue(I >= 1, 'bp emits effect');
     CheckTrue(Fx[0].Kind = efBreakpointSet, 'bp set effect kind');
-    CheckTrue(TuiBreakpointSetPayloadParse(Fx[0].Payload, LTool, LInput),
+    { P2-52：Enter 启用点显式 on（BuildEx(True) 形；ParseEx 直出 True；
+      wire 与旧缺省逐字节同形，见 test_rpc 缺省无键腿）。 }
+    CheckTrue(TuiBreakpointSetPayloadParseEx(Fx[0].Payload, LTool, LInput, LOn),
       'bp payload parses');
     CheckEqual('bash', LTool, 'bp payload tool');
     CheckEqual('{"cmd":"ls"}', LInput, 'bp payload input passthrough');
+    CheckTrue(LOn, 'bp payload explicit on');
+    CheckEqual(TuiBreakpointSetPayloadBuildEx('bash', '{"cmd":"ls"}', True),
+      Fx[0].Payload, 'bp payload explicit on wire shape');
     CheckTrue(not Sess.State.Modal.BpOpen, 'bp closes picker');
     CheckEqual(4, Sess.ModalSel, 'bp esc sel lands breakpoint');
     { P2-50 Space 设禁用点（真 picker 路径：重开 → Space → off 载荷 →
