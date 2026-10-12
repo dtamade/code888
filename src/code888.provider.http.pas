@@ -99,6 +99,11 @@ function HttpIdleTimeoutText(AIdleMs: Integer): string;
   纯函数，三腿同词消费，门测同词钉住）。 }
 function HttpFallbackCopyText(const AErr: string): string; inline;
 function HttpFallbackCopyForeignText(const AErr: string): string; inline;
+{ P2-133 通用传输错误单源（feeder ECore/ENextPasError 双腿 + 异类 foreign
+  一腿 + RoundTrip 整包 ECore/ENextPasError 双腿共五处手写，改词须五改；
+  此处叶常量双前缀唯一文本环 + 纯函数，五腿同词消费，门测同词钉住）。 }
+function HttpTransportErrorText(const AErr: string): string; inline;
+function HttpTransportErrorForeignText(const AErr: string): string; inline;
 
 type
   TCannedCoreHttpTransport = class(TInterfacedObject, IHttpTransport)
@@ -157,6 +162,10 @@ const
     FallbackCopy 双腿 + 异类 foreign 一腿同词消费，门测同词钉住）。 }
   kHttpFallbackCopyPrefix = 'http transport error: fallback copy: ';
   kHttpFallbackCopyForeignPrefix = 'http transport error: fallback copy foreign: ';
+  { P2-133 通用传输错误叶常量唯一文本环（双前缀；
+    feeder 双腿 + 异类 foreign 一腿 + 整包双腿同词消费，门测同词钉住）。 }
+  kHttpTransportErrorPrefix = 'http transport error: ';
+  kHttpTransportErrorForeignPrefix = 'http transport error: foreign: ';
 
 { P2-129 传输文面纯函数（叶常量唯一文本环） }
 function HttpNoTransportText: string; inline;
@@ -206,6 +215,17 @@ end;
 function HttpFallbackCopyForeignText(const AErr: string): string; inline;
 begin
   Result := kHttpFallbackCopyForeignPrefix + AErr;
+end;
+
+{ P2-133 通用传输错误纯函数（叶常量唯一文本环） }
+function HttpTransportErrorText(const AErr: string): string; inline;
+begin
+  Result := kHttpTransportErrorPrefix + AErr;
+end;
+
+function HttpTransportErrorForeignText(const AErr: string): string; inline;
+begin
+  Result := kHttpTransportErrorForeignPrefix + AErr;
 end;
 
 { ── K65 活流出站 v2 ──────────────────────────────────────────────────
@@ -1235,16 +1255,16 @@ begin
       end;
     except
       on E: ECore do
-        Msg := 'http transport error: ' + E.Message;
+        Msg := HttpTransportErrorText(E.Message);
       on E: ENextPasError do
-        Msg := 'http transport error: ' + E.Message;
+        Msg := HttpTransportErrorText(E.Message);
       { B10 feeder 兜底：core 系之外的异类异常也必须封口（本单元禁 SysUtils，
         on E: Exception 只认 core 系；TObject 全接 + CurrentExceptionMessage
         取因，无消息落类名）。旧代码逃逸线程 proc → Finish 永不执行 →
         WaitForHeaders 空转 5s 收束上限才报假因（K70 还可能再重试两次）；
         现即时 Finish 真因，K69「绝不静默定稿」补全最后一块。 }
       on E: TObject do
-        Msg := 'http transport error: foreign: ' + CurrentExceptionMessage;
+        Msg := HttpTransportErrorForeignText(CurrentExceptionMessage);
     end;
     Resp := nil;
     Args^.Bridge.Finish(Msg);
@@ -1357,14 +1377,14 @@ begin
     on E: ECore do
     begin
       Result.Status := 0;
-      Result.Body := 'http transport error: ' + E.Message;
+      Result.Body := HttpTransportErrorText(E.Message);
       Result.ContentType := 'text/plain';
       Exit;
     end;
     on E: ENextPasError do
     begin
       Result.Status := 0;
-      Result.Body := 'http transport error: ' + E.Message;
+      Result.Body := HttpTransportErrorText(E.Message);
       Result.ContentType := 'text/plain';
       Exit;
     end;

@@ -6117,6 +6117,48 @@ begin
     HttpFallbackCopyForeignText('EB10Boom'), 'fallback-copy foreign leg pinned');
 end;
 
+{ P2-133：通用传输错误单源直测（双纯函数，feeder 双腿 + 异类 foreign 一腿 +
+  整包双腿生产同调：纯函数同参确定 + 字面全串三钉住 + 真路整包腿等值；
+  改词即五处生产 + 本腿同红） }
+type
+  TBoomCoreHttpTransport = class(TInterfacedObject, IHttpTransport)
+  public
+    function RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+  end;
+
+function TBoomCoreHttpTransport.RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+begin
+  Result := nil;
+  raise ECore.Create('boom-core');
+end;
+
+procedure TestHttpTransportErrorTextSingleSource;
+var
+  Core: TBoomCoreHttpTransport;
+  HttpObj: THttpLLMTransport;
+  Req: TLLMHttpRequest;
+  Resp: TLLMHttpResponse;
+begin
+  CheckEqual(HttpTransportErrorText('x'), HttpTransportErrorText('x'),
+    'transport-error wrapper deterministic');
+  CheckEqual('http transport error: boom',
+    HttpTransportErrorText('boom'), 'transport-error leg pinned');
+  CheckEqual('http transport error: foreign: EB10Boom',
+    HttpTransportErrorForeignText('EB10Boom'), 'transport-error foreign leg pinned');
+  { 真路整包腿：RoundTrip 抛 ECore → Body 等值（SysUtils 系异类走 feeder
+    foreign 腿，整包 RoundTrip 只接 ECore 系，此处 ECore 双件直达） }
+  Core := TBoomCoreHttpTransport.Create;
+  HttpObj := THttpLLMTransport.Create(Core as IHttpTransport);
+  Req := EmptyLLMRequest;
+  Req.Method := 'GET';
+  Req.URL := 'https://mock.local/v1/models';
+  Req.Body := '';
+  Resp := HttpObj.RoundTrip(Req);
+  CheckEqual(HttpTransportErrorText('boom-core'), Resp.Body,
+    'true-path RoundTrip ECore leg equal');
+  HttpObj := nil;
+end;
+
 { B10：feeder 异类异常（非 core 系，如 SysUtils 家族）也必须封口。
   旧代码逃逸线程 proc → Finish 永不执行 → WaitForHeaders 空转 120s 才报假因；
   现即时 Finish 真因。（旧代码下本用例 120s+ 才返且断言红；30s 界纯属防呆） }
@@ -9547,6 +9589,7 @@ begin
   T.Test('P2-130 http wait text single-source', @TestHttpWaitTextSingleSource);
   T.Test('P2-131 http idle-timeout text single-source', @TestHttpIdleTimeoutTextSingleSource);
   T.Test('P2-132 http fallback-copy text single-source', @TestHttpFallbackCopyTextSingleSource);
+  T.Test('P2-133 http transport-error text single-source', @TestHttpTransportErrorTextSingleSource);
   T.Test('Responses outbound shape', @TestResponsesOutboundShape);
   T.Test('Responses outbound tools', @TestResponsesOutboundTools);
   T.Test('Responses non-stream parse', @TestResponsesNonStreamParse);
