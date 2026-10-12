@@ -112,6 +112,11 @@ function PatchBadHunkHeaderText(const ALine: string): string;
 function PatchBadHunkBodyText(const ALine: string): string;
 function PatchUnexpectedLineText(const ALine: string): string;
 function PatchNoFilesText: string;
+{ P2-121 装配目标后缀单源（ToolApplyPatch 读/删/写失败三对共六处手写，
+  改词须六改；此处叶常量唯一文本环 + 纯函数，六腿同词消费，门测同词钉住）。 }
+function PatchReadFailedText(const ATarget: string): string;
+function PatchDeleteFailedText(const ATarget: string): string;
+function PatchWriteFailedText(const ATarget: string): string;
 { 文本 <-> 行数组（含尾换行标记 + 原换行种类；T4 换行保留：
   SplitPatchText 记 AEOL（crlf/lf/cr/none，按首次命中；混合换行文件按首签归一写回，
   属已知诚实边界）；JoinPatchLines 按 AEOL 写回；
@@ -157,6 +162,12 @@ const
   kPatchBadHunkBodyPrefix = 'bad hunk body line: ';
   kPatchUnexpectedLinePrefix = 'unexpected line outside hunk: ';
   kPatchNoFilesText = 'patch contains no files';
+
+  { P2-121 装配目标后缀叶常量唯一文本环（读/删/写失败三对；
+    ToolApplyPatch 六腿同词消费，门测同词钉住）。 }
+  kPatchReadFailedPrefix = 'read failed: ';
+  kPatchDeleteFailedPrefix = 'delete failed: ';
+  kPatchWriteFailedPrefix = 'write failed: ';
 
 { P2-115 应用前缀纯函数（叶常量唯一文本环） }
 function PatchHunkPrefixText(const AHunk: Integer): string;
@@ -208,6 +219,22 @@ end;
 function PatchNoFilesText: string;
 begin
   Result := kPatchNoFilesText;
+end;
+
+{ P2-121 装配目标后缀纯函数（叶常量唯一文本环） }
+function PatchReadFailedText(const ATarget: string): string;
+begin
+  Result := kPatchReadFailedPrefix + ATarget;
+end;
+
+function PatchDeleteFailedText(const ATarget: string): string;
+begin
+  Result := kPatchDeleteFailedPrefix + ATarget;
+end;
+
+function PatchWriteFailedText(const ATarget: string): string;
+begin
+  Result := kPatchWriteFailedPrefix + ATarget;
 end;
 
 function StripAB(const APath: string): string;
@@ -824,9 +851,9 @@ begin
           Content := ReadFileText(Full);
         except
           on E: ECore do
-            Exit(Fail('read failed: ' + Target));
+            Exit(Fail(PatchReadFailedText(Target)));
           on E: ENextPasError do
-            Exit(Fail('read failed: ' + Target));
+            Exit(Fail(PatchReadFailedText(Target)));
         end;
         if Pos(#0, Content) > 0 then
           Exit(Fail('binary file refused: ' + Target));
@@ -842,9 +869,9 @@ begin
             DeleteFile(Full);
           except
             on E: ECore do
-              Exit(Fail('delete failed: ' + Target));
+              Exit(Fail(PatchDeleteFailedText(Target)));
             on E: ENextPasError do
-              Exit(Fail('delete failed: ' + Target));
+              Exit(Fail(PatchDeleteFailedText(Target)));
           end;
       end
       else if not DryRun then
@@ -865,9 +892,9 @@ begin
             WriteFileText(Full, JoinPatchLines(NewLines, NewEnds, OrigEOL), PermDefault);
         except
           on E: ECore do
-            Exit(Fail('write failed: ' + Target));
+            Exit(Fail(PatchWriteFailedText(Target)));
           on E: ENextPasError do
-            Exit(Fail('write failed: ' + Target));
+            Exit(Fail(PatchWriteFailedText(Target)));
         end;
       end;
       SetLength(AppliedList, Length(AppliedList) + 1);

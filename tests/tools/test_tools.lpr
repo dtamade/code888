@@ -4423,6 +4423,22 @@ begin
     Err, 'true-path wild-line leg equal');
 end;
 
+{ P2-121：装配目标后缀单源直测（三纯函数，ToolApplyPatch 读/删/写失败
+  三对六腿生产同调：纯函数同参确定 + 字面全串三钉住；
+  改词即六处生产 + 本腿同红） }
+procedure TestPatchTargetSuffixSingleSource;
+begin
+  CheckEqual(PatchReadFailedText('note.txt'),
+    PatchReadFailedText('note.txt'),
+    'read-failed wrapper deterministic');
+  CheckEqual('read failed: note.txt',
+    PatchReadFailedText('note.txt'), 'read leg pinned');
+  CheckEqual('delete failed: note.txt',
+    PatchDeleteFailedText('note.txt'), 'delete leg pinned');
+  CheckEqual('write failed: note.txt',
+    PatchWriteFailedText('note.txt'), 'write leg pinned');
+end;
+
 procedure TestPatchApplyModify;
 var
   Orig, NewOut: TStringArray;
@@ -7244,6 +7260,7 @@ begin
   T.Test('patch apply mismatch fails', @TestPatchApplyMismatch);
   T.Test('P2-115 patch hunk prefix single-source', @TestPatchHunkPrefixSingleSource);
   T.Test('P2-118 patch parse-text single-source', @TestPatchParseTextSingleSource);
+  T.Test('P2-121 patch target-suffix single-source', @TestPatchTargetSuffixSingleSource);
   T.Test('patch apply offset gap copy', @TestPatchApplyOffset);
   T.Test('patch newline preserved', @TestPatchNewline);
   T.Test('patch dry run validates only', @TestPatchDryRun);
