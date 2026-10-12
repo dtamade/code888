@@ -361,7 +361,7 @@ begin
     begin
       if AddrSeen then
       begin
-        AErr := 'duplicate --addr';
+        AErr := CliDuplicateText('--addr');
         Exit;
       end;
       if I >= High(ARest) then
@@ -382,7 +382,7 @@ begin
     begin
       if PortSeen then
       begin
-        AErr := 'duplicate --port';
+        AErr := CliDuplicateText('--port');
         Exit;
       end;
       if I >= High(ARest) then
@@ -410,7 +410,7 @@ begin
     begin
       if UdsSeen then
       begin
-        AErr := 'duplicate --uds';
+        AErr := CliDuplicateText('--uds');
         Exit;
       end;
       if I >= High(ARest) then
@@ -1031,7 +1031,7 @@ begin
     begin
       if ASession <> '' then
       begin
-        AErr := 'duplicate --session';
+        AErr := CliDuplicateText('--session');
         Exit;
       end;
       if I >= High(ARest) then
@@ -1051,7 +1051,7 @@ begin
     begin
       if AOut <> '' then
       begin
-        AErr := 'duplicate --out';
+        AErr := CliDuplicateText('--out');
         Exit;
       end;
       if I >= High(ARest) then
@@ -1119,7 +1119,7 @@ begin
     begin
       if AddrSeen then
       begin
-        AErr := 'duplicate --addr';
+        AErr := CliDuplicateText('--addr');
         Exit;
       end;
       if I >= High(ARest) then
@@ -1140,7 +1140,7 @@ begin
     begin
       if PortSeen then
       begin
-        AErr := 'duplicate --port';
+        AErr := CliDuplicateText('--port');
         Exit;
       end;
       if I >= High(ARest) then
@@ -1199,7 +1199,7 @@ begin
     begin
       if UdsSeen then
       begin
-        AErr := 'duplicate --uds';
+        AErr := CliDuplicateText('--uds');
         Exit;
       end;
       if I >= High(ARest) then
@@ -1220,7 +1220,7 @@ begin
     begin
       if AddrSeen then
       begin
-        AErr := 'duplicate --addr';
+        AErr := CliDuplicateText('--addr');
         Exit;
       end;
       if I >= High(ARest) then
@@ -1241,7 +1241,7 @@ begin
     begin
       if PortSeen then
       begin
-        AErr := 'duplicate --port';
+        AErr := CliDuplicateText('--port');
         Exit;
       end;
       if I >= High(ARest) then
@@ -1301,7 +1301,7 @@ begin
     begin
       if ASession <> '' then
       begin
-        AErr := 'duplicate --session';
+        AErr := CliDuplicateText('--session');
         Exit;
       end;
       if I >= High(ARest) then
@@ -1321,7 +1321,7 @@ begin
     begin
       if AddrSeen then
       begin
-        AErr := 'duplicate --addr';
+        AErr := CliDuplicateText('--addr');
         Exit;
       end;
       if I >= High(ARest) then
@@ -1342,7 +1342,7 @@ begin
     begin
       if PortSeen then
       begin
-        AErr := 'duplicate --port';
+        AErr := CliDuplicateText('--port');
         Exit;
       end;
       if I >= High(ARest) then
@@ -1525,7 +1525,7 @@ begin
       end;
       if PortSeen then
       begin
-        AErr := 'duplicate --port';
+        AErr := CliDuplicateText('--port');
         Exit;
       end;
       Inc(I);

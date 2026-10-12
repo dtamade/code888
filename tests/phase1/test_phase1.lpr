@@ -1224,6 +1224,103 @@ begin
     'true-path SkipRelayFlag leg equal');
 end;
 
+{ P2-143：重复直写单源直测（十四直写腿收敛 CliDuplicateText：
+  Daemon addr/port/uds 三腿 + Export session/out 双腿 +
+  Endpoint addr/port 双腿 + Tui uds/addr/port 三腿 +
+  StateTcp session/addr/port 三腿 + Breakpoint port 一腿；
+  纯函数确定 + 字面全串钉住 + 真路十四腿等值；改词即十四处生产 + 本腿同红） }
+procedure TestCliDuplicateDirectSingleSource;
+var
+  DAddr, DUds, DErr: string;
+  DPort: UInt16;
+  XSession, XOut, XErr: string;
+  XSan, XLink: Boolean;
+  EAddr, EErr: string;
+  EPort: UInt16;
+  EHasTcp: Boolean;
+  TUds, TAddr, TErr: string;
+  TPort: UInt16;
+  THasTcp: Boolean;
+  SSession, SAddr, SErr: string;
+  SPort: UInt16;
+  SHasTcp: Boolean;
+  BSess, BId, BTool, BInput, BAddr, BErr: string;
+  BDis: Boolean;
+  BAppr: Integer;
+  BPort: UInt16;
+  BHasTcp: Boolean;
+begin
+  CheckEqual(CliDuplicateText('--addr'), CliDuplicateText('--addr'),
+    'duplicate-direct wrapper deterministic');
+  CheckEqual('duplicate --addr', CliDuplicateText('--addr'),
+    'duplicate-direct addr pinned');
+  CheckEqual('duplicate --port', CliDuplicateText('--port'),
+    'duplicate-direct port pinned');
+  CheckEqual('duplicate --uds', CliDuplicateText('--uds'),
+    'duplicate-direct uds pinned');
+  CheckEqual('duplicate --session', CliDuplicateText('--session'),
+    'duplicate-direct session pinned');
+  CheckEqual('duplicate --out', CliDuplicateText('--out'),
+    'duplicate-direct out pinned');
+  CheckFalse(ParseServerDaemonOptions(['--addr', 'a', '--addr', 'b'],
+    DAddr, DPort, DUds, DErr), 'daemon dup addr rejected');
+  CheckEqual(CliDuplicateText('--addr'), DErr,
+    'true-path daemon dup addr equal');
+  CheckFalse(ParseServerDaemonOptions(['--port', '1', '--port', '2'],
+    DAddr, DPort, DUds, DErr), 'daemon dup port rejected');
+  CheckEqual(CliDuplicateText('--port'), DErr,
+    'true-path daemon dup port equal');
+  CheckFalse(ParseServerDaemonOptions(['--uds', 'a', '--uds', 'b'],
+    DAddr, DPort, DUds, DErr), 'daemon dup uds rejected');
+  CheckEqual(CliDuplicateText('--uds'), DErr,
+    'true-path daemon dup uds equal');
+  CheckFalse(ParseExportOptions(['--session', 'a', '--session', 'b'],
+    XSession, XOut, XSan, XLink, XErr), 'export dup session rejected');
+  CheckEqual(CliDuplicateText('--session'), XErr,
+    'true-path export dup session equal');
+  CheckFalse(ParseExportOptions(['--session', 's', '--out', 'a', '--out', 'b'],
+    XSession, XOut, XSan, XLink, XErr), 'export dup out rejected');
+  CheckEqual(CliDuplicateText('--out'), XErr,
+    'true-path export dup out equal');
+  CheckFalse(ParseTcpEndpointOptions(['--addr', 'a', '--addr', 'b', '--port', '1'],
+    EAddr, EPort, EHasTcp, EErr), 'endpoint dup addr rejected');
+  CheckEqual(CliDuplicateText('--addr'), EErr,
+    'true-path endpoint dup addr equal');
+  CheckFalse(ParseTcpEndpointOptions(['--addr', 'a', '--port', '1', '--port', '2'],
+    EAddr, EPort, EHasTcp, EErr), 'endpoint dup port rejected');
+  CheckEqual(CliDuplicateText('--port'), EErr,
+    'true-path endpoint dup port equal');
+  CheckFalse(ParseTuiOptions(['--uds', 'a', '--uds', 'b'],
+    TUds, TAddr, TPort, THasTcp, TErr), 'tui dup uds rejected');
+  CheckEqual(CliDuplicateText('--uds'), TErr,
+    'true-path tui dup uds equal');
+  CheckFalse(ParseTuiOptions(['--addr', 'a', '--addr', 'b', '--port', '1'],
+    TUds, TAddr, TPort, THasTcp, TErr), 'tui dup addr rejected');
+  CheckEqual(CliDuplicateText('--addr'), TErr,
+    'true-path tui dup addr equal');
+  CheckFalse(ParseTuiOptions(['--addr', 'a', '--port', '1', '--port', '2'],
+    TUds, TAddr, TPort, THasTcp, TErr), 'tui dup port rejected');
+  CheckEqual(CliDuplicateText('--port'), TErr,
+    'true-path tui dup port equal');
+  CheckFalse(ParseStateOptionsTcp(['--session', 'a', '--session', 'b'],
+    SSession, SAddr, SPort, SHasTcp, SErr), 'statetcp dup session rejected');
+  CheckEqual(CliDuplicateText('--session'), SErr,
+    'true-path statetcp dup session equal');
+  CheckFalse(ParseStateOptionsTcp(['--session', 's', '--addr', 'a', '--addr', 'b'],
+    SSession, SAddr, SPort, SHasTcp, SErr), 'statetcp dup addr rejected');
+  CheckEqual(CliDuplicateText('--addr'), SErr,
+    'true-path statetcp dup addr equal');
+  CheckFalse(ParseStateOptionsTcp(['--session', 's', '--addr', 'a', '--port', '1', '--port', '2'],
+    SSession, SAddr, SPort, SHasTcp, SErr), 'statetcp dup port rejected');
+  CheckEqual(CliDuplicateText('--port'), SErr,
+    'true-path statetcp dup port equal');
+  CheckFalse(ParseBreakpointOptions('list', ['--port', '1', '--port', '2'],
+    BSess, BId, BTool, BInput, BDis, BAppr, BAddr, BPort, BHasTcp, BErr),
+    'breakpoint dup port rejected');
+  CheckEqual(CliDuplicateText('--port'), BErr,
+    'true-path breakpoint dup port equal');
+end;
+
 { P2-135：取值后缀单源直测（双纯函数，SkipRelayFlag + TakeRelayValue +
   breakpoint TakeValue 六腿生产同调：纯函数同参确定 + 字面全串双钉住 +
   真路缺值/空值双腿等值；改词即六处生产 + 本腿同红） }
@@ -11782,6 +11879,7 @@ begin
   T.Test('cli breakpoint parse (P3-bpcli)', @TestBreakpointCliParse);
   T.Test('cli breakpoint options (P3-bpcli)', @TestBreakpointOptionsParse);
   T.Test('P2-134 cli duplicate prefix single-source', @TestCliDuplicateTextSingleSource);
+  T.Test('P2-143 cli duplicate-direct single-source', @TestCliDuplicateDirectSingleSource);
   T.Test('P2-135 cli requires suffix single-source', @TestCliRequiresTextSingleSource);
   T.Test('P2-136 cli unknown prefix single-source', @TestCliUnknownTextSingleSource);
   T.Test('P2-137 cli uds-tcp mutex single-source', @TestCliUdsTcpMutexSingleSource);
