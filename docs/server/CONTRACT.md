@@ -292,7 +292,15 @@ function ParseIdentityParams(const P: TJsonValue;
 - 方法表见 §4.2；schema 同步三行（客户端代码生成依据）。
 - 门测：`test_agent` **+7**（合并顺序/来源×1 + 内建胜冲突×1 + 预留空×1 +
   列表内置/RPC×1 + 列表带技能/RPC×1 + 非法推送×1 + 推送查询往返×1）+
-  schema 断言 **+3** → **64** 绿。
+  schema 断言 **+3** → **64** 绿 +
+  P2-155 IDE 校验文本单源 1（`test_agent` 137→138：叶常量全串十一钉住 + 真路十一腿等值）。
+
+### 9.1.1 IDE 校验文本单源（P2-155，2026-10-12；§9.1 后追加，只增不改旧节）
+
+> 范围：`ParseIdeContext` 十一腿手写（params 对象一腿 + selections 数组一腿 + selection 对象一腿 + path 必需一腿 + 行列四腿 + openTabs 数组/字符串双腿 + activeTab 一腿；`IdeContextToJson` 查询体/注入拼块分属它形不动）。收敛：立 `code888.server.ide` 叶常量十一件唯一文本环（同单元内，零新依赖边），十一腿同词消费 + 门测 server 纯面直测一腿（`test_agent` 137→138：叶常量全串十一钉住 + 真路十一腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-151/152/153/154 导出错误三元/残留六件/share 名称理由/workflow 校验单源先例（本刀只收 IDE 校验残留，不断言新语义，不另立对照）。
+
+- **门测**：`test_agent` 138/0/0。
 
 ## 9.2 SDK 使能 Freeze（Wave 4 刀 17，对照 codex SDK TS/Python 双实现）
 
