@@ -64,6 +64,10 @@ type
 const
   { K105: 门档超时分级 fail-closed 统一退出码；文案 timed out after (ms) 对齐 grok 但决策相反（grok fail-open） }
   GATE_EXIT_CODE = 2;
+  { P2-109 门超时/拦截前缀叶常量唯一文本环（`timed out after ` + `blocked by gate: `；
+    外部显式腿 + 同步核超时腿 + 同步核拦截腿同词消费，门测同词钉住）。 }
+  kGateTimeoutPrefix = 'timed out after ';
+  kGateBlockedPrefix = 'blocked by gate: ';
 
 type
   { 内部：注册表条目 }
@@ -159,6 +163,14 @@ function ConfirmCallbackFailedText: string;
   改词须多改；此处纯函数唯一文本环，双分支同词消费，门测同词钉住，
   零新依赖边——turn/subagent/phase1 门测既有 hooks 边不动）。 }
 function NeedsConfirmText(const AToolName: string): string;
+{ P2-109：门超时文面单源（`timed out after <ms>ms (GATE_EXIT_CODE=2)` 在
+  外部执行器/同步核超时分支 + 门拦截分支嵌套同值多写，改词须多改；
+  此处叶常量唯一文本环 + 纯函数，四腿同词消费，门测同词钉住）。 }
+function GateTimeoutText(ATimeoutMs: Int64): string;
+{ P2-109：门拦截文面单源（`blocked by gate: <timeout>` 在同步核 hdBlock
+  分支手写嵌套超时文面；此处前缀叶常量 + 超时纯函数同词消费，
+  门测同词钉住）。 }
+function GateBlockedTimeoutText(ATimeoutMs: Int64): string;
 { budget_exhausted 专属段：reason }
 function HookPayloadBudgetExhausted(const AReason: string): string;
 { L6 OOM 观测段（post-tool 域：tool + limit_mb + error；沿 budget_exhausted
@@ -239,6 +251,19 @@ end;
 function NeedsConfirmText(const AToolName: string): string;
 begin
   Result := 'needs confirm: ' + AToolName;
+end;
+
+{ P2-109 门超时文面纯函数（叶常量唯一文本环） }
+function GateTimeoutText(ATimeoutMs: Int64): string;
+begin
+  Result := kGateTimeoutPrefix + IntToStr(ATimeoutMs) + 'ms (GATE_EXIT_CODE=' +
+    IntToStr(GATE_EXIT_CODE) + ')';
+end;
+
+{ P2-109 门拦截文面纯函数（叶常量唯一文本环：前缀 + 超时纯函数同词消费） }
+function GateBlockedTimeoutText(ATimeoutMs: Int64): string;
+begin
+  Result := kGateBlockedPrefix + GateTimeoutText(ATimeoutMs);
 end;
 
 function HookPayloadBudgetExhausted(const AReason: string): string;
@@ -540,7 +565,7 @@ begin
         if LTimeoutMs <= 0 then
           FLastGateError := 'timed out after executor-default timeout (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')'
         else
-          FLastGateError := 'timed out after ' + IntToStr(LTimeoutMs) + 'ms (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')';
+          FLastGateError := GateTimeoutText(LTimeoutMs);
         Exit(hfrBlocked);
       end;
       if F = hfrStop then
@@ -579,14 +604,14 @@ begin
     t1 := GetTickCount64;
     if (t1 - t0) > UInt64(LTimeoutMs) then
     begin
-      FLastGateError := 'timed out after ' + IntToStr(LTimeoutMs) + 'ms (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')';
+      FLastGateError := GateTimeoutText(LTimeoutMs);
       Exit(hfrBlocked);
     end;
     case D of
       hdContinue: ; { 门放行 → 下方 observe 派发 }
       hdBlock:
         begin
-          FLastGateError := 'blocked by gate: timed out after ' + IntToStr(LTimeoutMs) + 'ms (GATE_EXIT_CODE=' + IntToStr(GATE_EXIT_CODE) + ')';
+          FLastGateError := GateBlockedTimeoutText(LTimeoutMs);
           Exit(hfrBlocked);
         end;
       hdStop:

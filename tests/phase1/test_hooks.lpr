@@ -1190,6 +1190,21 @@ begin
     'needs keeps tool suffix verbatim');
 end;
 
+{ P2-109：门超时/拦截文面单源直测（hooks GateTimeoutText/GateBlockedTimeoutText，
+  外部显式腿 + 同步核超时腿 + 同步核拦截腿三消费：纯函数同参确定 + 字面全串钉住；
+  改词即三处生产 + 本腿同红） }
+procedure TestGateTimeoutText;
+begin
+  CheckEqual(GateTimeoutText(5000), GateTimeoutText(5000),
+    'timeout wrapper deterministic');
+  CheckEqual('timed out after 5000ms (GATE_EXIT_CODE=2)', GateTimeoutText(5000),
+    'timeout word pinned');
+  CheckEqual(GateBlockedTimeoutText(5000), GateBlockedTimeoutText(5000),
+    'blocked wrapper deterministic');
+  CheckEqual('blocked by gate: timed out after 5000ms (GATE_EXIT_CODE=2)',
+    GateBlockedTimeoutText(5000), 'blocked word pinned');
+end;
+
 { B122：payload wire 形状直测（纯函数；派发门测手写字面量，
   构造侧字段漂移无钉——外部执行器跨进程按字段解析）。 }
 procedure TestHookPayloadWireShapes;
@@ -1333,6 +1348,7 @@ begin
   T.Test('hooks confirm deny message single source (B81)', @TestConfirmDenyMessage);
   T.Test('hooks confirm callback failed single source (P2-86)', @TestConfirmCallbackFailedText);
   T.Test('hooks needs confirm single source (P2-87)', @TestNeedsConfirmText);
+  T.Test('hooks gate timeout text single source (P2-109)', @TestGateTimeoutText);
   T.Test('hooks payload wire shapes (B122)', @TestHookPayloadWireShapes);
   T.Test('K5.3 exec burst FIFO pressure', @TestK53ExecBurstFifo);
 
