@@ -596,7 +596,7 @@ begin
     O.Cancel := Src.Token;
     CheckFalse(RunSubagentOpts(H, '{"prompt":"job"}', O, OutTxt, Ok),
       'cancelled false');
-    CheckEqual('run_agent: cancelled', OutTxt, 'cancel text');
+    CheckEqual(code888.runtime.subagent.SubagentCancelledText, OutTxt, 'cancel text single-source');
   finally
     R.Free;
     G.Free;
@@ -945,7 +945,7 @@ begin
     CheckTrue(Team.MemberResult(0, OutTxt, Ok, St), 'result');
     CheckFalse(Ok, 'not ok');
     CheckEqual(Ord(tsCancelled), Ord(St), 'cancelled state');
-    CheckEqual('run_agent: cancelled', OutTxt, 'cancel text');
+    CheckEqual(code888.runtime.subagent.SubagentCancelledText, OutTxt, 'cancel text single-source');
     CheckEqual(Ord(ssCancelled), Ord(R.HandleAt(0).State),
       'registry cancelled');
   finally
@@ -1015,7 +1015,7 @@ begin
     CheckTrue(Team.MemberResult(0, OutTxt, Ok, St), 'result 0');
     CheckFalse(Ok, 'not ok');
     CheckEqual(Ord(tsCancelled), Ord(St), 'cancelled state 0');
-    CheckEqual('run_agent: cancelled', OutTxt, 'cancel text 0');
+    CheckEqual(code888.runtime.subagent.SubagentCancelledText, OutTxt, 'cancel text 0 single-source');
     CheckTrue(Team.MemberResult(1, OutTxt, Ok, St), 'result 1');
     CheckEqual(Ord(tsCancelled), Ord(St), 'cancelled state 1');
   finally

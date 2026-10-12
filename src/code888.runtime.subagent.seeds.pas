@@ -64,6 +64,11 @@ function SubagentInvokeNotFoundPart(const ACall: TToolCall): TPart;
 
 { B69/B81 文面镜像：与 hooks.ConfirmDenyMessage 逐字一致，本层不 trim }
 function SubagentDenyText(const AToolName, AFeedback: string): string;
+{ P2-91：取消文面单源（子代理取消七分支 + 主 turn 取消比对分支手写同值多写，
+  改词须多改；此处中断盒归属叶常量唯一文本环，八分支同词消费，门测同词钉住，
+  零新依赖边——subagent/turn/jobs/team 门测既有 subagent 边不动）。 }
+const
+  kSubagentCancelledText = 'run_agent: cancelled';
 
 implementation
 

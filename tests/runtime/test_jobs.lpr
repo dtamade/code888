@@ -223,7 +223,7 @@ begin
     CheckTrue(Reg.WaitJob(Id, Sess, 't1', -1, OutTxt, Ok), 'wait');
     CheckFalse(Ok, 'not ok');
     CheckTrue(Reg.JobById(Id, St) and (St = jsCancelled), 'cancelled');
-    CheckEqual('run_agent: cancelled', OutTxt, 'cancel text');
+    CheckEqual(code888.runtime.subagent.SubagentCancelledText, OutTxt, 'cancel text single-source');
     CheckTrue(EventPayloadWith(Sess, EK_JOB_FINISHED, 'cancelled'),
       'finished marks cancelled');
   finally
@@ -1018,7 +1018,7 @@ begin
     Prov.ReleaseEv.SetEvent;
     CheckTrue(Rt.Jobs.Wait(Id, -1, OutTxt, Ok), 'wait');
     CheckFalse(Ok, 'not ok');
-    CheckEqual('run_agent: cancelled', OutTxt, 'cancel text');
+    CheckEqual(code888.runtime.subagent.SubagentCancelledText, OutTxt, 'cancel text single-source');
     CheckTrue(HasEventKind(Sess, EK_JOB_FINISHED), 'finished trail');
     St := jsRunning;
     CheckTrue(Rt.Jobs.At(0, Id, Ord_), 'still listed');

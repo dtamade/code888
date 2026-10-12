@@ -368,6 +368,9 @@ function SubagentConfirmReason(ANeedPolicy: Boolean): string; inline;
 function SubagentInvokeNotFoundPart(const ACall: TToolCall): TPart; inline;
 { B69/B81 文面镜像：与 hooks.ConfirmDenyMessage 逐字一致，本层不 trim }
 function SubagentDenyText(const AToolName, AFeedback: string): string; inline;
+{ P2-91 取消文面转调（seeds 叶常量唯一文本环；本层 inline 薄转调，
+  既有 subagent 消费方零新增边）。 }
+function SubagentCancelledText: string; inline;
 { True=已决断（APart 已填，调用方 Continue），False=放行执行 }
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
@@ -643,7 +646,7 @@ begin
       on E: EAbort do
       begin
         if AH.CancelPendingNow then
-          AErr := 'run_agent: cancelled'
+          AErr := SubagentCancelledText
         else
           AErr := 'run_agent: aborted: ' + E.Message;
         Exit(False);
@@ -825,6 +828,12 @@ end;
 function SubagentDenyText(const AToolName, AFeedback: string): string; inline;
 begin
   Result := code888.runtime.subagent.seeds.SubagentDenyText(AToolName, AFeedback);
+end;
+
+{ P2-91 取消文面转调（seeds 叶常量唯一文本环） }
+function SubagentCancelledText: string; inline;
+begin
+  Result := code888.runtime.subagent.seeds.kSubagentCancelledText;
 end;
 
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
@@ -1058,7 +1067,7 @@ begin
       begin
         AOut := SubErr;
         if (AOut = '') or SubagentCancelFired(AH, AOpts) then
-          AOut := 'run_agent: cancelled';
+          AOut := SubagentCancelledText;
         Exit(False);
       end;
     soFoldError:
@@ -1075,7 +1084,7 @@ begin
   begin
     if SubagentCancelFired(AH, AOpts) then
     begin
-      AOut := 'run_agent: cancelled';
+      AOut := SubagentCancelledText;
       Exit(False);
     end;
     if AH.BudgetExhausted then
@@ -1107,7 +1116,7 @@ begin
           begin
             AOut := SubErr;
             if (AOut = '') or SubagentCancelFired(AH, AOpts) then
-              AOut := 'run_agent: cancelled';
+              AOut := SubagentCancelledText;
             Exit(False);
           end;
         soFoldError:
@@ -1328,7 +1337,7 @@ begin
         begin
           AOut := SubErr;
           if AOut = '' then
-            AOut := 'run_agent: cancelled';
+            AOut := SubagentCancelledText;
           Exit(False);
         end;
       soFoldError:
@@ -1674,7 +1683,7 @@ begin
       else
       begin
         if OutTxt = '' then
-          OutTxt := 'run_agent: cancelled';
+          OutTxt := SubagentCancelledText;
         if SubagentCancelFired(C^.Host, Opts) then
           St := tsCancelled
         else
@@ -1683,7 +1692,7 @@ begin
     except
       on E: EAbort do
       begin
-        OutTxt := 'run_agent: cancelled';
+        OutTxt := SubagentCancelledText;
         Ok := False;
         St := tsCancelled;
       end;

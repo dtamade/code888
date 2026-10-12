@@ -752,7 +752,7 @@ begin
       end
       else
       begin
-        FTeam.RegisterSubagentEnd(SubIdx, SubOut, False, SubOut = 'run_agent: cancelled');
+        FTeam.RegisterSubagentEnd(SubIdx, SubOut, False, SubOut = code888.runtime.subagent.SubagentCancelledText);
         ToolRes := MakeToolResultError(ACall.Id, esExecuting, SubOut);
       end;
     finally

@@ -145,7 +145,9 @@ function GetState: SessionSnapshot;
   语义一致；超时 False）→ `Interrupt`（-1=全部，唤醒成员等待）→
   `SendMessage` / `PendingMessages`（晚到留盒可观测）→ `MemberResult`
  （按装配序回填，与完成序无关，确定性）。结果收敛：done / failed /
-  cancelled（取消文面恒为 `run_agent: cancelled`，与串行映射同义）；
+  cancelled（取消文面恒为 `run_agent: cancelled`，与串行映射同义；
+  叶常量 `kSubagentCancelledText` 单源，中断盒归属，子代理七分支 + 主 turn
+  比对分支同词消费，门测 team/jobs 五断言同词钉住，P2-91）；
   登记簿经 `RegisterEnd` 落终态（cancelled > done > failed 保持）。
   析构先 `Shutdown`（调用方应先 `WaitAll`，否则阻塞至成员退出）。
 - **池默认共享单例**（Q-series Q-T2 + 补刀 B2）：`TeamPoolRegistry` 进程共享单例
