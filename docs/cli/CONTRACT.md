@@ -133,6 +133,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 199/0/0。
 
+### 5.6 互斥文面单源（P2-137，2026-10-12；§5.5 后追加，只增不改旧节）
+
+> 范围：cli.parse 双处 `'--uds cannot be combined with --addr/--port'` 手写（ParseServerDaemonOptions + ParseTuiOptions 双腿；成对/单给诸腿分属它形不动）。收敛：立 parse 叶常量 `kCliUdsTcpMutexText` 唯一文本环 + 纯函数 `CliUdsTcpMutexText`（纯字面转调 inline，同单元内零新依赖边），双腿同词消费 + 门测 phase1 纯面直测一腿（`test_phase1` 199→200：纯函数确定 + 字面全串钉住 + 真路双腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-134/135/136 前缀后缀未知单源先例（本刀只收互斥单形，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 200/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
