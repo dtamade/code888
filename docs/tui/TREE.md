@@ -184,6 +184,7 @@ end;
   换绑时 restore 先于同 tick sync，diff 指纹只写变更，efQuit 前最后落盘）。门测：test_foldpersist 9 +
   test_tree 9 + test_session 48 + test_loop 11，全量 41 套件（S41 落地时 33，今 41）；smoke 轮 8.7a/b
   （SGR 鼠标折叠 → 重启 /resume 摘要「❯」免鼠标还原）真字节闭环。
+  P2-156 拒绝文本单源（2026-10-12）：`TuiTryFoldIdsFromJson` 拒绝三腿（超 1MiB/坏 JSON/根非对象）立叶常量三件唯一文本环（同单元内，零新依赖边），三腿同词消费 + 门测 `test_foldpersist` 直测一腿（17→18：叶常量全串三钉住 + 真路三腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）。
   **已知边界（如实记录）**：① 崩溃窗口——折叠变更后进程若在下一
   OnTick/efQuit 前被杀则该次变更丢失（diff-sync 固有取舍）；② 并发——
   同 home/workspace/session 双 TUI 实例对 ui.json 为全量替换（互相覆盖），
