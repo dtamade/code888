@@ -18,10 +18,14 @@ bad() { printf 'FAIL: %s\n' "$*"; fail=1; }
 [ -f "$MK" ] || { bad "Makefile missing: $MK"; echo "gen-test-count: FAILED"; exit 1; }
 [ -d "$ROOT/tests" ] || { bad "tests dir missing"; echo "gen-test-count: FAILED"; exit 1; }
 
-# 1. 轻门目标：`^test:` 行中 test-* 词（ guards 不计）。
+# 1. 轻门目标：`^test:` 行中 test-* 词（guards 不计）。
 #    若该行用变量拼接（TEST_SELECTED + TEST_ONLY 过滤），则解析 TEST_ALL 定义行，
 #    保持“默认全量”口径与直接写法一致。
+#    P2-90：test 经 gate-run 锁下钻 test-inner（配方行）后，`^test:` 行无字面
+#    目标——跟随内聚目标 `^test-inner:` 行（配方跟随，见 Makefile test/test-inner）。
+#    注：依赖行配方（@gate-run…）在下一行，`^test:` 本行恒空——空即跟随。
 testline_targets=$(sed -n 's/^test:[[:space:]]*//p' "$MK")
+if [ -z "$testline_targets" ]; then testline_targets=$(sed -n 's/^test-inner:[[:space:]]*//p' "$MK"); fi
 case "$testline_targets" in *'$('*)
   testline_targets=$(sed -n 's/^TEST_ALL[[:space:]]*[^=]*=[[:space:]]*//p' "$MK")
 esac
@@ -36,7 +40,11 @@ case "$testline" in
 esac
 
 # 3. 重门存在且聚合重型六件（含 stress-setmeta 与 check-cancel-feeder 两钉子）
-fullline=$(sed -n '/^test-full:/p' "$MK")
+#    P2-90：test-full 经 gate-run 锁下钻 test-full-inner（配方行）后，
+#    `^test-full:` 行无字面依赖——跟随内聚目标 `^test-full-inner:` 行（配方跟随）。
+#    注：依赖行配方（@gate-run…）在下一行，`^test-full:` 本行恒空——空即跟随。
+fullline=$(sed -n '/^test-full:/p' "$MK" | head -n 1)
+if [ "$fullline" = "test-full:" ]; then fullline=$(sed -n '/^test-full-inner:/p' "$MK" | head -n 1); fi
 [ -n "$fullline" ] || bad "test-full target missing in Makefile"
 case "$fullline" in *test*) :;; *) bad "test-full must depend on test";; esac
 for h in bench-check smoke-tui check-idle-cpu check-server-e2e stress-setmeta check-cancel-feeder; do
