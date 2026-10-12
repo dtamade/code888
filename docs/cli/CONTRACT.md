@@ -224,6 +224,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 212/0/0。
 
+### 5.19 daemon turn 提文单源（P2-159，2026-10-13；§5.18 后追加，只增不改旧节）
+
+> 范围：cli.analyze 三处 daemon turn 提文手写（DaemonTurnAssistant 非 JSON/非对象/缺 assistant 三腿；回退哨兵/缺席判定/退出码诸腿分属它环不动）。收敛：立 analyze 叶常量 `kDaemonTurnNotJsonText` / `kDaemonTurnNotObjectText` / `kDaemonTurnMissingAssistantText` 三件唯一文本环 + 三纯函数 `DaemonTurnNotJsonText` / `DaemonTurnNotObjectText` / `DaemonTurnMissingAssistantText`（纯字面转调 inline，同单元内零新依赖边）+ `DaemonTurnAssistant` 接口导出（供门测直驱；此前实现区私有，门测不可达）+ 三腿同词消费 + 门测 phase1 纯面直测一腿（`test_phase1` 212→213：三纯函数确定 + 字面全串三钉住 + 真路三腿等值；首版门测直驱报标识符未找到，补接口导出转绿，无 flake）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-134/135/145/146/147/148/149 前缀/取值/互斥/必需/域内/裸端口单源先例（本刀只收 daemon turn 提文三形，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 213/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
