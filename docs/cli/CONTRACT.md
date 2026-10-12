@@ -189,6 +189,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 207/0/0。
 
+### 5.14 会话必需单源（P2-145，2026-10-12；§5.13 后追加，只增不改旧节）
+
+> 范围：cli.parse 三处会话必需手写（ParseExportOptions + ParseStateOptionsTcp + ParseBreakpointOptions 三腿；缺值/空值/重复诸腿分属它环不动）。收敛：立 parse 叶常量 `kCliSessionRequiredText` 唯一文本环 + 纯函数 `CliSessionRequiredText`（纯字面转调 inline，同单元内零新依赖边），三腿同词消费（replaceAll 同形三腿逐个核实恰三处）+ 门测 phase1 纯面直测一腿（`test_phase1` 207→208：纯函数确定 + 字面全串钉住 + 真路三腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-134/135 重复/取值单源先例（本刀只收会话必需单形，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 208/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
