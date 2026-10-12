@@ -1576,6 +1576,56 @@ begin
     'true-path breakpoint mutex equal');
 end;
 
+{ P2-148：域内有效性五腿单源直测（五纯函数，ParseBreakpointOptions
+  decide/set 域内五腿生产同调：纯函数确定 + 字面全串五钉住 +
+  真路五腿等值；改词即五处生产 + 本腿同红） }
+procedure TestCliDomainValiditySingleSource;
+var
+  BSess, BId, BTool, BInput, BAddr, BErr: string;
+  BDis: Boolean;
+  BAppr: Integer;
+  BPort: UInt16;
+  BHasTcp: Boolean;
+begin
+  CheckEqual(CliApproveDenyOnlyDecideText, CliApproveDenyOnlyDecideText,
+    'domain-validity wrapper deterministic');
+  CheckEqual('--approve/--deny is only valid with decide', CliApproveDenyOnlyDecideText,
+    'approve-decide-only pinned');
+  CheckEqual('--tool/--input/--disabled/--approve/--deny is only valid with set/decide', CliToolSetDecideOnlyText,
+    'tool-set-decide-only pinned');
+  CheckEqual('--id is only valid with set/clear/decide', CliIdSetClearDecideOnlyText,
+    'id-set-clear-decide pinned');
+  CheckEqual('--tool/--input/--disabled is only valid with set', CliToolSetOnlyText,
+    'tool-set-only pinned');
+  CheckEqual('--approve or --deny is required', CliApproveOrDenyRequiredText,
+    'approve-or-deny pinned');
+  CheckFalse(ParseBreakpointOptions('set', ['--session', 's', '--id', 'b', '--tool', 't', '--approve'],
+    BSess, BId, BTool, BInput, BDis, BAppr, BAddr, BPort, BHasTcp, BErr),
+    'set approve rejected');
+  CheckEqual(CliApproveDenyOnlyDecideText, BErr,
+    'true-path approve-decide-only equal');
+  CheckFalse(ParseBreakpointOptions('clear', ['--session', 's', '--id', 'b', '--tool', 't'],
+    BSess, BId, BTool, BInput, BDis, BAppr, BAddr, BPort, BHasTcp, BErr),
+    'clear tool rejected');
+  CheckEqual(CliToolSetDecideOnlyText, BErr,
+    'true-path tool-set-decide-only equal');
+  CheckFalse(ParseBreakpointOptions('list', ['--session', 's', '--id', 'b'],
+    BSess, BId, BTool, BInput, BDis, BAppr, BAddr, BPort, BHasTcp, BErr),
+    'list id rejected');
+  CheckEqual(CliIdSetClearDecideOnlyText, BErr,
+    'true-path id-set-clear-decide equal');
+  CheckFalse(ParseBreakpointOptions('decide', ['--session', 's', '--id', 'b', '--tool', 't', '--approve'],
+    BSess, BId, BTool, BInput, BDis, BAppr, BAddr, BPort, BHasTcp, BErr),
+    'decide tool rejected');
+  CheckEqual(CliToolSetOnlyText, BErr,
+    'true-path tool-set-only equal');
+  CheckFalse(ParseBreakpointOptions('decide', ['--session', 's', '--id', 'b'],
+    BSess, BId, BTool, BInput, BDis, BAppr, BAddr, BPort, BHasTcp, BErr),
+    'decide missing approve rejected');
+  CheckEqual(CliApproveOrDenyRequiredText, BErr,
+    'true-path approve-or-deny equal');
+end;
+
 { P2-136：未知项前缀单源直测（三纯函数，daemon unknown option 一腿 +
   breakpoint subcommand/flag 双腿生产同调：纯函数同参确定 +
   字面全串三钉住 + 真路三腿等值；改词即三处生产 + 本腿同红） }
@@ -12102,6 +12152,7 @@ begin
   T.Test('P2-145 cli session-required single-source', @TestCliSessionRequiredSingleSource);
   T.Test('P2-146 cli breakpoint-required single-source', @TestCliBreakpointRequiredSingleSource);
   T.Test('P2-147 cli mutex-pair single-source', @TestCliMutexPairSingleSource);
+  T.Test('P2-148 cli domain-validity single-source', @TestCliDomainValiditySingleSource);
   T.Test('P2-136 cli unknown prefix single-source', @TestCliUnknownTextSingleSource);
   T.Test('P2-137 cli uds-tcp mutex single-source', @TestCliUdsTcpMutexSingleSource);
   T.Test('P2-138 cli tcp pair single-source', @TestCliTcpPairSingleSource);

@@ -142,6 +142,14 @@ function CliToolRequiredText: string; inline;
   门测同词钉住）。 }
 function CliSanitizeRawMutexText: string; inline;
 function CliApproveDenyMutexText: string; inline;
+{ P2-148 域内有效性五腿单源（ParseBreakpointOptions decide/set 域内五处手写，
+  改词须五改；此处叶常量五件唯一文本环 + 五纯函数，五腿同词消费，
+  门测同词钉住）。 }
+function CliApproveDenyOnlyDecideText: string; inline;
+function CliToolSetDecideOnlyText: string; inline;
+function CliIdSetClearDecideOnlyText: string; inline;
+function CliToolSetOnlyText: string; inline;
+function CliApproveOrDenyRequiredText: string; inline;
 
 implementation
 
@@ -338,6 +346,41 @@ end;
 function CliApproveDenyMutexText: string; inline;
 begin
   Result := kCliApproveDenyMutexText;
+end;
+
+  { P2-148 域内有效性叶常量唯一文本环（五件；
+    decide/set 域内五腿同词消费，门测同词钉住）。 }
+const
+  kCliApproveDenyOnlyDecideText = '--approve/--deny is only valid with decide';
+  kCliToolSetDecideOnlyText = '--tool/--input/--disabled/--approve/--deny is only valid with set/decide';
+  kCliIdSetClearDecideOnlyText = '--id is only valid with set/clear/decide';
+  kCliToolSetOnlyText = '--tool/--input/--disabled is only valid with set';
+  kCliApproveOrDenyRequiredText = '--approve or --deny is required';
+
+{ P2-148 域内有效性纯函数（叶常量唯一文本环） }
+function CliApproveDenyOnlyDecideText: string; inline;
+begin
+  Result := kCliApproveDenyOnlyDecideText;
+end;
+
+function CliToolSetDecideOnlyText: string; inline;
+begin
+  Result := kCliToolSetDecideOnlyText;
+end;
+
+function CliIdSetClearDecideOnlyText: string; inline;
+begin
+  Result := kCliIdSetClearDecideOnlyText;
+end;
+
+function CliToolSetOnlyText: string; inline;
+begin
+  Result := kCliToolSetOnlyText;
+end;
+
+function CliApproveOrDenyRequiredText: string; inline;
+begin
+  Result := kCliApproveOrDenyRequiredText;
 end;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
@@ -1642,7 +1685,7 @@ begin
       BreakpointServerKeyOf 同形；BpParamsJson 缺席即不送 input 键）。 }
     if ApprSeen or DenySeen then
     begin
-      AErr := '--approve/--deny is only valid with decide';
+      AErr := CliApproveDenyOnlyDecideText;
       Exit;
     end;
   end;
@@ -1650,12 +1693,12 @@ begin
   begin
     if ToolSeen or InputSeen or DisSeen or ApprSeen or DenySeen then
     begin
-      AErr := '--tool/--input/--disabled/--approve/--deny is only valid with set/decide';
+      AErr := CliToolSetDecideOnlyText;
       Exit;
     end;
     if (ASub = 'list') and IdSeen then
     begin
-      AErr := '--id is only valid with set/clear/decide';
+      AErr := CliIdSetClearDecideOnlyText;
       Exit;
     end;
   end;
@@ -1663,12 +1706,12 @@ begin
   begin
     if ToolSeen or InputSeen or DisSeen then
     begin
-      AErr := '--tool/--input/--disabled is only valid with set';
+      AErr := CliToolSetOnlyText;
       Exit;
     end;
     if AApprove < 0 then
     begin
-      AErr := '--approve or --deny is required';
+      AErr := CliApproveOrDenyRequiredText;
       Exit;
     end;
   end;
