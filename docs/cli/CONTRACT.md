@@ -147,6 +147,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 201/0/0。
 
+### 5.8 端口非法单源（P2-139，2026-10-12；§5.7 后追加，只增不改旧节）
+
+> 范围：cli.parse 四处 `'--port invalid (want 1..65535)'` 手写（ParseTcpEndpointOptions + ParseTuiOptions + ParseStateOptionsTcp + ParseBreakpointOptions 四腿；daemon `'--port invalid'` 裸形分属它文不动）。收敛：立 parse 叶常量 `kCliPortInvalidText` 唯一文本环 + 纯函数 `CliPortInvalidText`（纯字面转调 inline，同单元内零新依赖边），四腿同词消费（replaceAll 同形四腿逐个核实恰四处）+ 门测 phase1 纯面直测一腿（`test_phase1` 201→202：纯函数确定 + 字面全串钉住 + 真路双腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-134/135/136/137/138 前缀后缀未知互斥成对单源先例（本刀只收端口非法单形，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 202/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
