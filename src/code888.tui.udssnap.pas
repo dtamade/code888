@@ -159,6 +159,11 @@ function TuiUdsPollFollow(const ASockPath, AToken, ASessionId: string;
 function TuiUdsParseFollowQueue(const ASnapJson: string; out APos: Integer;
   out AWaitMs: Int64; out ACanCancel, ACancelled, AStale: Boolean;
   out ABy: string): Boolean;
+{ P2-150 跟随硬错文面单源（udssnap UDS daemon 八腿 + TCP 拒连八腿 + TCP 远错八腿共二十四处手写，改词须二十四改；
+  此处叶常量五件唯一文本环 + 三纯函数，二十四腿同词消费，门测同词钉住）。 }
+function TuiUdsDaemonErrText(const AMsg: string; ACode: Integer): string;
+function TuiTcpDaemonErrText(const AMsg: string; ACode: Integer): string;
+function TuiTcpUnreachableText: string; inline;
 
 const
   { 跟随轮询节流窗（状态面节律；TuiUdsPollDue 唯一消费处）。 }
@@ -177,6 +182,35 @@ uses
   code888.server.discover,
   code888.server.udsrpc,
   code888.server.tcprpc;
+
+  { P2-150 跟随硬错文面叶常量唯一文本环（五件；
+    UDS/TCP daemon 前缀双件 + 码缀双件 + 拒连整句单件，
+    二十四腿同词消费，门测同词钉住）。 }
+const
+  kTuiUdsDaemonErrPrefix = 'uds: daemon: ';
+  kTuiTcpDaemonErrPrefix = 'tcp: daemon: ';
+  kTuiTcpUnreachableText = 'tcp: daemon unreachable (is the daemon running?)';
+  kTuiDaemonErrCodePrefix = ' (code ';
+  kTuiDaemonErrCodeSuffix = ')';
+
+{ P2-150 跟随硬错文面纯函数（叶常量唯一文本环；带数形非 inline：
+  IntToStr 经实现区既有 text.conv 边，接口段不新增 uses）。 }
+function TuiUdsDaemonErrText(const AMsg: string; ACode: Integer): string;
+begin
+  Result := kTuiUdsDaemonErrPrefix + AMsg + kTuiDaemonErrCodePrefix +
+    IntToStr(ACode) + kTuiDaemonErrCodeSuffix;
+end;
+
+function TuiTcpDaemonErrText(const AMsg: string; ACode: Integer): string;
+begin
+  Result := kTuiTcpDaemonErrPrefix + AMsg + kTuiDaemonErrCodePrefix +
+    IntToStr(ACode) + kTuiDaemonErrCodeSuffix;
+end;
+
+function TuiTcpUnreachableText: string; inline;
+begin
+  Result := kTuiTcpUnreachableText;
+end;
 
 function TuiUdsSnapRouteOf(const ASockPath: string; AReached,
   AOk: Boolean): TUdsSnapRoute;
@@ -226,8 +260,7 @@ begin
     urDaemon: AResultJson := Res.ResultJson;
     urHardError:
       begin
-        AErr := 'uds: daemon: ' + Res.ErrorMessage +
-          ' (code ' + IntToStr(Res.ErrorCode) + ')';
+        AErr := TuiUdsDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
       end;
   end;
 end;
@@ -247,8 +280,7 @@ begin
     urDaemon: AResultJson := Res.ResultJson;
     urHardError:
       begin
-        AErr := 'uds: daemon: ' + Res.ErrorMessage +
-          ' (code ' + IntToStr(Res.ErrorCode) + ')';
+        AErr := TuiUdsDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
       end;
   end;
 end;
@@ -269,8 +301,7 @@ begin
     urDaemon: AResultJson := Res.ResultJson;
     urHardError:
       begin
-        AErr := 'uds: daemon: ' + Res.ErrorMessage +
-          ' (code ' + IntToStr(Res.ErrorCode) + ')';
+        AErr := TuiUdsDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
       end;
   end;
 end;
@@ -292,8 +323,7 @@ begin
     urDaemon: AResultJson := Res.ResultJson;
     urHardError:
       begin
-        AErr := 'uds: daemon: ' + Res.ErrorMessage +
-          ' (code ' + IntToStr(Res.ErrorCode) + ')';
+        AErr := TuiUdsDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
       end;
   end;
 end;
@@ -315,8 +345,7 @@ begin
     ASessionId, ABpId, ATool, AInput, AWithEnabled, AEnabled);
   Result := SnapRouteOfRes(ASockPath, Res);
   if Result = urHardError then
-    AErr := 'uds: daemon: ' + Res.ErrorMessage +
-      ' (code ' + IntToStr(Res.ErrorCode) + ')';
+    AErr := TuiUdsDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
 end;
 
 function TuiUdsDropBreakpoint(const ASockPath, AToken, ASessionId,
@@ -332,8 +361,7 @@ begin
     ASessionId, ABpId);
   Result := SnapRouteOfRes(ASockPath, Res);
   if Result = urHardError then
-    AErr := 'uds: daemon: ' + Res.ErrorMessage +
-      ' (code ' + IntToStr(Res.ErrorCode) + ')';
+    AErr := TuiUdsDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
 end;
 
 { P2-38 跟随取消写穿实现（见上注；与断点写穿同预载连接组：
@@ -352,8 +380,7 @@ begin
     ASessionId);
   Result := SnapRouteOfRes(ASockPath, Res);
   if Result = urHardError then
-    AErr := 'uds: daemon: ' + Res.ErrorMessage +
-      ' (code ' + IntToStr(Res.ErrorCode) + ')';
+    AErr := TuiUdsDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
 end;
 
 function TuiUdsSubscribe(const ASockPath, AToken, ASessionId: string;
@@ -368,8 +395,7 @@ begin
     TuiUdsSubscribeReq('tui-uds-1', ASessionId));
   Result := SnapRouteOfRes(ASockPath, Res);
   if Result = urHardError then
-    AErr := 'uds: daemon: ' + Res.ErrorMessage +
-      ' (code ' + IntToStr(Res.ErrorCode) + ')';
+    AErr := TuiUdsDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
 end;
 
 function TuiUdsResolveSock(const AExplicitSock, AHome: string): string;
@@ -416,10 +442,9 @@ begin
     urHardError:
       begin
         if not Res.Reached then
-          AErr := 'tcp: daemon unreachable (is the daemon running?)'
+          AErr := TuiTcpUnreachableText
         else
-          AErr := 'tcp: daemon: ' + Res.ErrorMessage +
-            ' (code ' + IntToStr(Res.ErrorCode) + ')';
+          AErr := TuiTcpDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
       end;
   end;
 end;
@@ -442,10 +467,9 @@ begin
     urHardError:
       begin
         if not Res.Reached then
-          AErr := 'tcp: daemon unreachable (is the daemon running?)'
+          AErr := TuiTcpUnreachableText
         else
-          AErr := 'tcp: daemon: ' + Res.ErrorMessage +
-            ' (code ' + IntToStr(Res.ErrorCode) + ')';
+          AErr := TuiTcpDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
       end;
   end;
 end;
@@ -467,10 +491,9 @@ begin
     urHardError:
       begin
         if not Res.Reached then
-          AErr := 'tcp: daemon unreachable (is the daemon running?)'
+          AErr := TuiTcpUnreachableText
         else
-          AErr := 'tcp: daemon: ' + Res.ErrorMessage +
-            ' (code ' + IntToStr(Res.ErrorCode) + ')';
+          AErr := TuiTcpDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
       end;
   end;
 end;
@@ -493,10 +516,9 @@ begin
     urHardError:
       begin
         if not Res.Reached then
-          AErr := 'tcp: daemon unreachable (is the daemon running?)'
+          AErr := TuiTcpUnreachableText
         else
-          AErr := 'tcp: daemon: ' + Res.ErrorMessage +
-            ' (code ' + IntToStr(Res.ErrorCode) + ')';
+          AErr := TuiTcpDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
       end;
   end;
 end;
@@ -518,10 +540,9 @@ begin
   Result := TcpRouteOfRes(AHasTcp, Res);
   if Result = urHardError then
     if not Res.Reached then
-      AErr := 'tcp: daemon unreachable (is the daemon running?)'
+      AErr := TuiTcpUnreachableText
     else
-      AErr := 'tcp: daemon: ' + Res.ErrorMessage +
-        ' (code ' + IntToStr(Res.ErrorCode) + ')';
+      AErr := TuiTcpDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
 end;
 
 function TuiTcpDropBreakpoint(const AAddr: string; APort: UInt16;
@@ -538,10 +559,9 @@ begin
   Result := TcpRouteOfRes(AHasTcp, Res);
   if Result = urHardError then
     if not Res.Reached then
-      AErr := 'tcp: daemon unreachable (is the daemon running?)'
+      AErr := TuiTcpUnreachableText
     else
-      AErr := 'tcp: daemon: ' + Res.ErrorMessage +
-        ' (code ' + IntToStr(Res.ErrorCode) + ')';
+      AErr := TuiTcpDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
 end;
 
 { P2-38 跟随取消 TCP 臂实现（见上注；与 UDS 取消同预载连接组；
@@ -562,10 +582,9 @@ begin
   Result := TcpRouteOfRes(AHasTcp, Res);
   if Result = urHardError then
     if not Res.Reached then
-      AErr := 'tcp: daemon unreachable (is the daemon running?)'
+      AErr := TuiTcpUnreachableText
     else
-      AErr := 'tcp: daemon: ' + Res.ErrorMessage +
-        ' (code ' + IntToStr(Res.ErrorCode) + ')';
+      AErr := TuiTcpDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
 end;
 
 function TuiTcpSubscribe(const AAddr: string; APort: UInt16; AHasTcp: Boolean;
@@ -581,10 +600,9 @@ begin
   Result := TcpRouteOfRes(AHasTcp, Res);
   if Result = urHardError then
     if not Res.Reached then
-      AErr := 'tcp: daemon unreachable (is the daemon running?)'
+      AErr := TuiTcpUnreachableText
     else
-      AErr := 'tcp: daemon: ' + Res.ErrorMessage +
-        ' (code ' + IntToStr(Res.ErrorCode) + ')';
+      AErr := TuiTcpDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
 end;
 
 { P2-30 TCP 轮询实现（见上注；与 UDS 轮询同三路最差路由）。 }

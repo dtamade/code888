@@ -3410,6 +3410,32 @@ begin
   CheckEqual('', Err, 'empty session cancel carries no error');
 end;
 
+{ P2-150：跟随硬错文面三件单源直测（三纯函数，udssnap UDS daemon 八腿 + TCP 拒连八腿 + TCP 远错八腿生产同调：
+  纯函数确定 + 字面全串三钉住 + 真路拒连腿等值；改词即二十四处生产 + 本腿同红；
+  UDS daemon 真路需 live daemon（test_daemon 未知会话腿已钉路由，文面由本纯面覆盖），TCP 远错真路同 UDS 形对称 } 
+procedure TestTuiFollowHardErrSingleSource;
+var
+  Res, Err: string;
+  R: TUdsSnapRoute;
+begin
+  CheckEqual(TuiUdsDaemonErrText('boom', -32602), TuiUdsDaemonErrText('boom', -32602),
+    'uds-daemon wrapper deterministic');
+  CheckEqual('uds: daemon: boom (code -32602)', TuiUdsDaemonErrText('boom', -32602),
+    'uds-daemon leg pinned');
+  CheckEqual(TuiTcpDaemonErrText('boom', -32602), TuiTcpDaemonErrText('boom', -32602),
+    'tcp-daemon wrapper deterministic');
+  CheckEqual('tcp: daemon: boom (code -32602)', TuiTcpDaemonErrText('boom', -32602),
+    'tcp-daemon leg pinned');
+  CheckEqual(TuiTcpUnreachableText, TuiTcpUnreachableText,
+    'tcp-unreachable wrapper deterministic');
+  CheckEqual('tcp: daemon unreachable (is the daemon running?)', TuiTcpUnreachableText,
+    'tcp-unreachable leg pinned');
+  R := TuiTcpFetchList('127.0.0.1', 1, True, '', Res, Err);
+  CheckTrue(R = urHardError, 'refused list is hard error');
+  CheckEqual(TuiTcpUnreachableText, Err,
+    'true-path refused unreachable equal');
+end;
+
 { P2-24 断点在表行文单源（与桥 `BreakpointList` 同 `id on|off` 形；
   key 不上行文；坏形即 False 不编造行）。
   P2-58 显示词单源钉住：行文词即 runtime.breakpoint 单源词（改词即本腿红）。 }
@@ -3990,6 +4016,7 @@ begin
   T.Test('d2 uds subscribe req', @TestD2UdsSubscribeReq);
   T.Test('d2 uds absent fallback', @TestD2UdsAbsentFallback);
   T.Test('tcp follow absent hard-error (P2-30)', @TestTcpFollowAbsent);
+  T.Test('P2-150 tui follow hard-error single-source', @TestTuiFollowHardErrSingleSource);
   T.Test('d uds resolve sock', @TestDUdsResolveSock);
   T.Test('d uds poll due', @TestDUdsPollDue);
   T.Test('d uds pollfollow absent', @TestDUdsPollFollowAbsent);
