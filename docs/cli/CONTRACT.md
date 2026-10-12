@@ -119,6 +119,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 197/0/0。
 
+### 5.4 取值后缀单源（P2-135，2026-10-12；§5.3 后追加，只增不改旧节）
+
+> 范围：cli.parse 六处 `AFlag + ' requires …'` 手写（SkipRelayFlag 缺值/空值双腿 + TakeRelayValue 缺值/空值双腿 + breakpoint TakeValue 缺值/空值双腿；具名旗标诸腿分属它形不动）。收敛：立 parse 叶常量 `kCliRequiresValueSuffix` / `kCliRequiresNonEmptySuffix` 双后缀唯一文本环 + 双纯函数 `CliRequiresValueText` / `CliRequiresNonEmptyText`（纯字面转调 inline，同单元内零新依赖边），六腿同词消费 + 门测 phase1 纯面直测一腿（`test_phase1` 197→198：双纯函数确定 + 字面全串双钉住 + 真路缺值/空值四腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-134 重复旗标前缀单源先例（本刀只收后缀双形，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 198/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
