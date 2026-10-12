@@ -137,6 +137,14 @@ function ListToolSpecs: TToolSpecArray;
 // 清空注册表（测试用）
 procedure ClearTools;
 
+// p1-registry-guard 具名守卫缺席文面单源（P2-112）：
+// `tool registry unavailable: …` 在 RequireRegistry 默认空守卫 +
+// 四 Require* 显式空守卫（空名裸形/具名双形）共九处手写收敛；
+// 叶常量 `kToolRegistryUnavailablePrefix` / `kToolRegistryDefaultNilSuffix` /
+// `kToolRegistryNilEmptySuffix` / `kToolRegistryNilSuffix` 唯一文本环 +
+// 纯函数 `RegistryUnavailableDefaultText` / `RegistryUnavailableNilText`
+// 九腿同词消费，门测 tools 纯面直测一腿钉住，改词即红；wire 零变。
+
 // S9: 发出流式输出块；OnStream=nil 时静默 no-op
 procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem);
 ```
