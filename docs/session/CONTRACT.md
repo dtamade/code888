@@ -316,6 +316,13 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 
 - **门测**：`test_session` 167/0/0。
 
+### 6.3.6 share 名称理由单源（P2-153，2026-10-12；§6.3.5 后追加，只增不改旧节）
+
+> 范围：share 九腿手写（ShareModeName 三名 + ResolveShareMode 归一双因/未知复合句三腿 + ShareLinkAllowed link 三因；P2-151/152 错误环分属它环不动；ParseShareMode 比对腿为匹配非生产，保持字面直比另刀再议）。收敛：立 share 叶常量十件唯一文本环 + 纯函数 `ShareUnknownModeText`（纯字面转调 inline，同单元内零新依赖边），九腿同词消费 + 门测 session 纯面直测一腿（`test_session` 167→168：名称三钉住 + 未知复合句确定全串钉住 + link 三因全串钉住 + 真路归一双因/未知腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-151/152 导出错误三元/残留六件单源先例（本刀只收 share 名称理由残留，不断言新语义，不另立对照）。
+
+- **门测**：`test_session` 168/0/0。
+
 ### 6.3.1 三仓对照（实现结论 · 含 borrow/refuse）
 
 | 轴 | codex | opencode | grok-build | **code888 选择** | 借鉴 / 拒绝 |
