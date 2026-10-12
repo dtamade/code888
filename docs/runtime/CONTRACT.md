@@ -275,6 +275,15 @@ function GetState: SessionSnapshot;
 - 门测：`tests/runtime/test_jobs.lpr` **29 用例**（D32 九项 + E2 四项 + E3 一项 +
   截帽/turn 接线四项 + K6.4 两项 + D-T4 门拒绝审计一项 + R-G26 终态恰一次一项 +
   M-P2L1 心跳纯函数一项 + P2-4 宿主节拍收割一项 + P2-5 状态快照一项 + P3-bp 断点纯 registry 一项 + P3-bptui 命中/列表两项 + P3-bp-wire 断点 turn 接线一项；构成明细见 §3.8 E3 门测块）；protocol 稳定集 +2（`job_started/finished`，§2.9.1 登记）。
+- **输入校验文面单源（P2-125）**：
+  `JobValidateInput` 校验三腿（非对象/缺 prompt/空 prompt）+ `StartJob` 表满双腿
+  （预检腿 + 占位竞态腿）+ `Team.Spawn` 落子失败一腿共六处手写收敛；
+  叶常量 `kJobInputMustBeObjectText` / `kJobMissingPromptText` /
+  `kJobPromptEmptyText` / `kJobTableFullText` / `kJobSpawnFailedText` 唯一文本环 +
+  纯函数 `JobInputMustBeObjectText` / `JobMissingPromptText` /
+  `JobPromptEmptyText` / `JobTableFullText` / `JobSpawnFailedText`
+  六腿同词消费（同单元内，零新依赖边），门测 jobs 纯面直测一腿钉住
+  （真路校验三腿等值），改词即红；wire 零变。
 - **心跳（M-P2L1）**：`JobHeartbeatTick` 纯函数（running 即 +1，终态保持，
   负基线钳零）+ `JobStateIsTerminal` 纯判定（done/failed/cancelled 即终态）；
   调用方节拍驱动，不持线程/计时器。
