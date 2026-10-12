@@ -210,6 +210,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 210/0/0。
 
+### 5.17 域内有效性单源（P2-148，2026-10-12；§5.16 后追加，只增不改旧节）
+
+> 范围：cli.parse 五处域内有效性手写（ParseBreakpointOptions decide/set 域内：approve/deny 仅 decide 一腿 + tool 系仅 set/decide 一腿 + id 仅 set/clear/decide 一腿 + tool 系仅 set 一腿 + approve/deny 必需一腿；互斥/必需/缺值诸腿分属它环不动）。收敛：立 parse 叶常量五件唯一文本环 + 五纯函数 `CliApproveDenyOnlyDecideText` / `CliToolSetDecideOnlyText` / `CliIdSetClearDecideOnlyText` / `CliToolSetOnlyText` / `CliApproveOrDenyRequiredText`（纯字面转调 inline，同单元内零新依赖边），五腿同词消费 + 门测 phase1 纯面直测一腿（`test_phase1` 210→211：五纯函数确定 + 字面全串五钉住 + 真路五腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-134/135/145/146/147 重复/取值/会话必需/断点必需/互斥对单源先例（本刀只收域内有效性五形，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 211/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
