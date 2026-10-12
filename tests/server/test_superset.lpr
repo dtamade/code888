@@ -247,6 +247,50 @@ begin
   CheckFalse(DaemonRulesToText('not json', Txt, Err), 'bad frame false');
 end;
 
+{ P2-127：daemon 文面单源直测（十一纯函数，DaemonListSessions 三腿 +
+  DaemonSnapshotToPlain 五腿 + DaemonRulesToText 三腿生产同调：纯函数同参确定 +
+  字面全串十一钉住 + 真路十一腿等值；改词即十一处生产 + 本腿同红） }
+procedure TestDaemonTextSingleSource;
+var
+  Txt, Err: string;
+begin
+  CheckEqual(DaemonListNotJsonText, DaemonListNotJsonText,
+    'list-not-json wrapper deterministic');
+  CheckEqual('daemon list: result is not JSON', DaemonListNotJsonText, 'list-not-json pinned');
+  CheckEqual('daemon list: result is not an object', DaemonListNotObjectText, 'list-not-object pinned');
+  CheckEqual('daemon list: missing sessions array', DaemonListMissingSessionsText, 'list-missing-sessions pinned');
+  CheckEqual('daemon snapshot: result is not JSON', DaemonSnapshotNotJsonText, 'snap-not-json pinned');
+  CheckEqual('daemon snapshot: result is not an object', DaemonSnapshotNotObjectText, 'snap-not-object pinned');
+  CheckEqual('daemon snapshot: missing state', DaemonSnapshotMissingStateText, 'snap-missing-state pinned');
+  CheckEqual('daemon snapshot: missing messages', DaemonSnapshotMissingMessagesText, 'snap-missing-messages pinned');
+  CheckEqual('daemon snapshot: missing events', DaemonSnapshotMissingEventsText, 'snap-missing-events pinned');
+  CheckEqual('daemon rules: result is not JSON', DaemonRulesNotJsonText, 'rules-not-json pinned');
+  CheckEqual('daemon rules: result is not an object', DaemonRulesNotObjectText, 'rules-not-object pinned');
+  CheckEqual('daemon rules: missing rules', DaemonRulesMissingRulesText, 'rules-missing-rules pinned');
+  CheckFalse(DaemonListToPlain('not json', Txt, Err), 'list bad frame false');
+  CheckEqual(DaemonListNotJsonText, Err, 'true-path list-not-json equal');
+  CheckFalse(DaemonListToPlain('[1]', Txt, Err), 'list not-object false');
+  CheckEqual(DaemonListNotObjectText, Err, 'true-path list-not-object equal');
+  CheckFalse(DaemonListToPlain('{"nope":1}', Txt, Err), 'list missing sessions false');
+  CheckEqual(DaemonListMissingSessionsText, Err, 'true-path list-missing-sessions equal');
+  CheckFalse(DaemonSnapshotToPlain('not json', 's', Txt, Err), 'snap bad frame false');
+  CheckEqual(DaemonSnapshotNotJsonText, Err, 'true-path snap-not-json equal');
+  CheckFalse(DaemonSnapshotToPlain('[1]', 's', Txt, Err), 'snap not-object false');
+  CheckEqual(DaemonSnapshotNotObjectText, Err, 'true-path snap-not-object equal');
+  CheckFalse(DaemonSnapshotToPlain('{"messages":1,"events":1}', 's', Txt, Err), 'snap missing state false');
+  CheckEqual(DaemonSnapshotMissingStateText, Err, 'true-path snap-missing-state equal');
+  CheckFalse(DaemonSnapshotToPlain('{"state":"Idle","events":1}', 's', Txt, Err), 'snap missing messages false');
+  CheckEqual(DaemonSnapshotMissingMessagesText, Err, 'true-path snap-missing-messages equal');
+  CheckFalse(DaemonSnapshotToPlain('{"state":"Idle","messages":0}', 's', Txt, Err), 'snap missing events false');
+  CheckEqual(DaemonSnapshotMissingEventsText, Err, 'true-path snap-missing-events equal');
+  CheckFalse(DaemonRulesToText('not json', Txt, Err), 'rules bad frame false');
+  CheckEqual(DaemonRulesNotJsonText, Err, 'true-path rules-not-json equal');
+  CheckFalse(DaemonRulesToText('[1]', Txt, Err), 'rules not-object false');
+  CheckEqual(DaemonRulesNotObjectText, Err, 'true-path rules-not-object equal');
+  CheckFalse(DaemonRulesToText('{"norules":1}', Txt, Err), 'rules missing rules false');
+  CheckEqual(DaemonRulesMissingRulesText, Err, 'true-path rules-missing-rules equal');
+end;
+
 { D5 纯数据等价覆盖：shared 四单元在既有 test_superset 二进制内补用例（不新增 Makefile 目标；RetryWait 仅测 nil/非正零等待快返，不测时序）。 }
 procedure TestSharedTokensExtraBoundaries;
 begin
@@ -346,6 +390,7 @@ begin
   T.Test('L2-3 local snapshot renders (codeServer888 L2)', @TestL23LocalSnapshotRenders);
   T.Test('L2-3 snapshot plain edges (codeServer888 L2)', @TestL23SnapshotPlainEdges);
   T.Test('L2-4 rules text edges (codeServer888 L2)', @TestL24RulesTextEdges);
+  T.Test('P2-127 daemon text single-source', @TestDaemonTextSingleSource);
   T.Test('shared tokens extra boundaries (D5)', @TestSharedTokensExtraBoundaries);
   T.Test('shared jsonscalar defaults (D5)', @TestSharedJsonScalarDefaults);
   T.Test('shared text pure (D5)', @TestSharedTextPure);

@@ -62,6 +62,20 @@ function DaemonSnapshotToPlain(const AResultJson, ASessionId: string;
   rules 键缺失/非串即 False（渲染失败 CLI 映退出码 2）。 }
 function DaemonRulesToText(const AResultJson: string;
   out AText, AErr: string): Boolean;
+{ P2-127 daemon 文面单源（DaemonListSessions 三腿 + DaemonSnapshotToPlain
+  五腿 + DaemonRulesToText 三腿共十一处手写，改词须十一改；
+  此处叶常量唯一文本环 + 纯函数，十一腿同词消费，门测同词钉住）。 }
+function DaemonListNotJsonText: string; inline;
+function DaemonListNotObjectText: string; inline;
+function DaemonListMissingSessionsText: string; inline;
+function DaemonSnapshotNotJsonText: string; inline;
+function DaemonSnapshotNotObjectText: string; inline;
+function DaemonSnapshotMissingStateText: string; inline;
+function DaemonSnapshotMissingMessagesText: string; inline;
+function DaemonSnapshotMissingEventsText: string; inline;
+function DaemonRulesNotJsonText: string; inline;
+function DaemonRulesNotObjectText: string; inline;
+function DaemonRulesMissingRulesText: string; inline;
 
 implementation
 
@@ -74,6 +88,77 @@ uses
   code888.protocol,
   code888.session,
   code888.shared.tokens;
+
+const
+  { P2-127 daemon 叶常量唯一文本环（list 三裸形 + snapshot 五裸形 +
+    rules 三裸形；十一腿同词消费，门测同词钉住）。 }
+  kDaemonListNotJsonText = 'daemon list: result is not JSON';
+  kDaemonListNotObjectText = 'daemon list: result is not an object';
+  kDaemonListMissingSessionsText = 'daemon list: missing sessions array';
+  kDaemonSnapshotNotJsonText = 'daemon snapshot: result is not JSON';
+  kDaemonSnapshotNotObjectText = 'daemon snapshot: result is not an object';
+  kDaemonSnapshotMissingStateText = 'daemon snapshot: missing state';
+  kDaemonSnapshotMissingMessagesText = 'daemon snapshot: missing messages';
+  kDaemonSnapshotMissingEventsText = 'daemon snapshot: missing events';
+  kDaemonRulesNotJsonText = 'daemon rules: result is not JSON';
+  kDaemonRulesNotObjectText = 'daemon rules: result is not an object';
+  kDaemonRulesMissingRulesText = 'daemon rules: missing rules';
+
+{ P2-127 daemon 文面纯函数（叶常量唯一文本环） }
+function DaemonListNotJsonText: string; inline;
+begin
+  Result := kDaemonListNotJsonText;
+end;
+
+function DaemonListNotObjectText: string; inline;
+begin
+  Result := kDaemonListNotObjectText;
+end;
+
+function DaemonListMissingSessionsText: string; inline;
+begin
+  Result := kDaemonListMissingSessionsText;
+end;
+
+function DaemonSnapshotNotJsonText: string; inline;
+begin
+  Result := kDaemonSnapshotNotJsonText;
+end;
+
+function DaemonSnapshotNotObjectText: string; inline;
+begin
+  Result := kDaemonSnapshotNotObjectText;
+end;
+
+function DaemonSnapshotMissingStateText: string; inline;
+begin
+  Result := kDaemonSnapshotMissingStateText;
+end;
+
+function DaemonSnapshotMissingMessagesText: string; inline;
+begin
+  Result := kDaemonSnapshotMissingMessagesText;
+end;
+
+function DaemonSnapshotMissingEventsText: string; inline;
+begin
+  Result := kDaemonSnapshotMissingEventsText;
+end;
+
+function DaemonRulesNotJsonText: string; inline;
+begin
+  Result := kDaemonRulesNotJsonText;
+end;
+
+function DaemonRulesNotObjectText: string; inline;
+begin
+  Result := kDaemonRulesNotObjectText;
+end;
+
+function DaemonRulesMissingRulesText: string; inline;
+begin
+  Result := kDaemonRulesMissingRulesText;
+end;
 
 function Utf8Truncate(const S: string; AMaxChars: Integer): string;
 var
@@ -264,19 +349,19 @@ begin
   ADoc := JsonParse(AResultJson);
   if ADoc.HasError then
   begin
-    AErr := 'daemon list: result is not JSON';
+    AErr := DaemonListNotJsonText;
     Exit;
   end;
   Root := ADoc.Root;
   if not Root.IsObject then
   begin
-    AErr := 'daemon list: result is not an object';
+    AErr := DaemonListNotObjectText;
     Exit;
   end;
   ASessions := Root.ObjectGet('sessions');
   if not (ASessions.IsValid and (ASessions.Kind = jnkArray)) then
   begin
-    AErr := 'daemon list: missing sessions array';
+    AErr := DaemonListMissingSessionsText;
     Exit;
   end;
   Result := True;
@@ -346,29 +431,29 @@ begin
   Doc := JsonParse(AResultJson);
   if Doc.HasError then
   begin
-    AErr := 'daemon snapshot: result is not JSON';
+    AErr := DaemonSnapshotNotJsonText;
     Exit(False);
   end;
   Root := Doc.Root;
   if not Root.IsObject then
   begin
-    AErr := 'daemon snapshot: result is not an object';
+    AErr := DaemonSnapshotNotObjectText;
     Exit(False);
   end;
   State := DaemonRowStr(Root, 'state');
   if State = '' then
   begin
-    AErr := 'daemon snapshot: missing state';
+    AErr := DaemonSnapshotMissingStateText;
     Exit(False);
   end;
   if not DaemonSnapInt(Root, 'messages', Msgs) then
   begin
-    AErr := 'daemon snapshot: missing messages';
+    AErr := DaemonSnapshotMissingMessagesText;
     Exit(False);
   end;
   if not DaemonSnapInt(Root, 'events', Events) then
   begin
-    AErr := 'daemon snapshot: missing events';
+    AErr := DaemonSnapshotMissingEventsText;
     Exit(False);
   end;
   AText := ASessionId + ' ' + State + ' msgs=' + IntToStr(Msgs) +
@@ -387,19 +472,19 @@ begin
   Doc := JsonParse(AResultJson);
   if Doc.HasError then
   begin
-    AErr := 'daemon rules: result is not JSON';
+    AErr := DaemonRulesNotJsonText;
     Exit(False);
   end;
   Root := Doc.Root;
   if not Root.IsObject then
   begin
-    AErr := 'daemon rules: result is not an object';
+    AErr := DaemonRulesNotObjectText;
     Exit(False);
   end;
   Rules := Root.ObjectGet('rules');
   if not Rules.IsValid or (Rules.Kind <> jnkString) then
   begin
-    AErr := 'daemon rules: missing rules';
+    AErr := DaemonRulesMissingRulesText;
     Exit(False);
   end;
   AText := Rules.AsStr.ToString;
