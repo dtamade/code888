@@ -635,6 +635,15 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 - 门测：`test_tools` **+8**（解析×2/发现×2/调用×2/注册/分级门）+
   `test-runtime/test_plan` **+2**（分级拒写/分级只读行）+
   `test_promptlib` **+2**（候选/截帽）。
+- **装配文本单源（P2-157）**：`LoadSkillBody` 缺失/读失败/超限/解析失败四腿 +
+  `LoadAgentBody` 未知/缺失/读失败/超限/解析失败五腿共九处手写收敛；立 skill
+  叶常量九前缀唯一文本环 + 九纯函数 `SkillFileMissingText` /
+  `SkillReadFailedText` / `SkillTooLargeText` / `SkillParseFailedText` /
+  `UnknownAgentText` / `AgentFileMissingText` / `AgentReadFailedText` /
+  `AgentTooLargeText` / `AgentParseFailedText`（纯字面转调 inline，同单元内
+  零新依赖边），九腿同词消费 + 门测 tools 纯面直测一腿（`test_tools`
+  273→274：九纯函数确定 + 字面全串九钉住 + 真路七腿等值，读失败双腿为异常
+  注入面仅字面钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
 
 ## 10.6 MCP 生产级（K3，对照 grok-build xai-grok-mcp servers/owned_clients/oauth/elicitation/tool_name/generation）
 
