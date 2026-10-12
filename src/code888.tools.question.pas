@@ -69,6 +69,13 @@ function QuestionOptionPrefixText(const AQ, AO: Integer): string;
   纯函数，双腿同词消费，门测同词钉住）。inline：纯字面转调，P2-95/96
   纯函数同形。 }
 function QuestionEmptyArrayText: string; inline;
+{ P2-119 残余双腿单源（`too many questions (max <n>)` 题数帽一腿 +
+  `answer count must match question count` 答数对齐一腿共两处手写，
+  改词须两改；此处叶常量唯一文本环 + 纯函数，双腿同词消费，门测同词钉住）。
+  题数帽非 inline：IntToStr 经实现区既有 text.conv 边，接口段不新增 uses；
+  答数对齐 inline：纯字面转调。 }
+function QuestionTooManyText(const AMax: Integer): string;
+function QuestionAnswerCountText: string; inline;
 function AnswersToJson(const AQuestions: TQuestionArray;
   const AAnswers: TQuestionAnswerArray): string;
 
@@ -96,6 +103,12 @@ const
     门测同词钉住）。 }
   kQuestionEmptyArrayText = 'questions must be a non-empty array';
 
+  { P2-119 残余双腿叶常量唯一文本环（题数帽带数形 + 答数对齐裸形；
+    双腿同词消费，门测同词钉住）。 }
+  kQuestionTooManyPrefix = 'too many questions (max ';
+  kQuestionTooManySuffix = ')';
+  kQuestionAnswerCountText = 'answer count must match question count';
+
 { P2-114 校验前缀纯函数（叶常量唯一文本环） }
 function QuestionErrPrefixText(const AIdx: Integer): string;
 begin
@@ -112,6 +125,17 @@ end;
 function QuestionEmptyArrayText: string; inline;
 begin
   Result := kQuestionEmptyArrayText;
+end;
+
+{ P2-119 残余双腿纯函数（叶常量唯一文本环） }
+function QuestionTooManyText(const AMax: Integer): string;
+begin
+  Result := kQuestionTooManyPrefix + IntToStr(AMax) + kQuestionTooManySuffix;
+end;
+
+function QuestionAnswerCountText: string; inline;
+begin
+  Result := kQuestionAnswerCountText;
 end;
 
 procedure SetQuestionProvider(const AProvider: TQuestionProvider);
@@ -174,7 +198,7 @@ begin
   end;
   if Qs.ArrayLen > kQuestionMaxQuestions then
   begin
-    AErr := 'too many questions (max ' + IntToStr(kQuestionMaxQuestions) + ')';
+    AErr := QuestionTooManyText(kQuestionMaxQuestions);
     Exit;
   end;
   NQ := Integer(Qs.ArrayLen);
@@ -262,7 +286,7 @@ begin
   AErr := '';
   if Length(AAnswers) <> Length(AQuestions) then
   begin
-    AErr := 'answer count must match question count';
+    AErr := QuestionAnswerCountText;
     Exit;
   end;
   for I := 0 to High(AQuestions) do

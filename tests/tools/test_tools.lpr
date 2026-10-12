@@ -4135,6 +4135,51 @@ begin
   end;
 end;
 
+{ P2-119：残余双腿单源直测（QuestionTooManyText /
+  QuestionAnswerCountText，题数帽一腿 + 答数对齐一腿双腿生产同调：
+  纯函数同参确定 + 字面全串双钉住 + 真路题数帽腿等值；
+  改词即两处生产 + 本腿同红） }
+procedure TestQuestionResidualSingleSource;
+var
+  Text: string;
+  Ok: Boolean;
+  Ran: Boolean;
+  I: Integer;
+  Big: string;
+  Doc: IJsonDocument;
+  Qs: TQuestionArray;
+  Err: string;
+begin
+  CheckEqual(QuestionTooManyText(8),
+    QuestionTooManyText(8),
+    'question too-many wrapper deterministic');
+  CheckEqual('too many questions (max 8)',
+    QuestionTooManyText(8), 'too-many leg pinned');
+  CheckEqual('answer count must match question count',
+    QuestionAnswerCountText, 'answer-count leg pinned');
+  SetQuestionProvider(@StubAnswerSingle);
+  try
+    Big := '{"questions":[';
+    for I := 1 to 9 do
+    begin
+      if I > 1 then
+        Big := Big + ',';
+      Big := Big + '{"question":"q' + IntToStr(I) + '","options":["a"]}';
+    end;
+    Big := Big + ']}';
+    Ran := RunQuestion(Big, Text, Ok);
+    CheckFalse(Ran, 'nine questions capped');
+    CheckFalse(Ok, 'not ok');
+    TryJsonParse(Big, Doc);
+    CheckTrue(Assigned(Doc), 'too-many probe input parses');
+    CheckFalse(ParseQuestions(Doc.Root, Qs, Err), 'too-many probe parse fails');
+    CheckEqual(QuestionTooManyText(8),
+      Err, 'true-path too-many leg equal');
+  finally
+    ClearQuestionProvider;
+  end;
+end;
+
 procedure TestQuestionSingleTwo;
 var
   Text: string;
@@ -7288,6 +7333,7 @@ begin
   T.Test('P2-113 registry instance-missing single-source', @TestRegistryInstanceMissingText);
   T.Test('P2-114 question prefix single-source', @TestQuestionPrefixSingleSource);
   T.Test('P2-116 question empty-array single-source', @TestQuestionEmptyArraySingleSource);
+  T.Test('P2-119 question residual single-source', @TestQuestionResidualSingleSource);
   T.Test('wstools facade injection (ban-first + stamp)', @TestWsToolsFacadeInjection);
 
   if not T.Run then
