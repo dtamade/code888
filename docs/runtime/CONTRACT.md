@@ -165,7 +165,12 @@ function GetState: SessionSnapshot;
   属并行固有约束。装配失败（超帽）逐条串行回落（确认经 store 幂等）。
   存在性门以窄槽为主路：胖桥缺席但窄槽在位时放行（窄路不消费胖 `Invoke`；
   胖桥 REMOVAL_IN t18b 删除后窄槽独立发货；E-series 窄槽门测钉住）。
-  未知工具仍具名失败（`tool invoke not found`）。
+  未知工具仍具名失败（`tool invoke not found`；P2-92 起 turn 缺席分支
+  改消费 subagent 包装 `SubagentInvokeNotFoundPart` 单源（与 subagent 窄槽
+  缺席腿同值同形；turn 接口段既有 subagent 边，零新依赖边），门测 team
+  纯面等值一腿（同一 `TToolCall` 双调包装逐字节等 + 词/阶段字面双钉住；
+  缺席腿真路不可达——FoundSpec/缺席腿双查全局表，旧槽判空落盘但后段回落
+  真执行、窄槽即命中放行，论证见门测注记）。
 - **线程安全契约**：provider 须线程安全（内置 HTTP 系按调用隔离）；
   session 加锁（`NextId`/`AppendEvent`/`RecordMessage`）；登记簿加锁；
   预算/重试事件/审批读写经 team 锁；stream observer 并发回调由 TUI 桥
