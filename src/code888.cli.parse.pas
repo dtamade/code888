@@ -130,6 +130,12 @@ function CliUdsRequiresNonEmptyPathText: string; inline;
   此处叶常量唯一文本环 + 纯函数，三腿同词消费，
   门测同词钉住）。 }
 function CliSessionRequiredText: string; inline;
+{ P2-146 断点必需双腿单源（ParseBreakpointOptions `--id is required` 一腿 +
+  `--tool is required` 一腿共两处手写，改词须两改；
+  此处叶常量双件唯一文本环 + 双纯函数，双腿同词消费，
+  门测同词钉住）。 }
+function CliIdRequiredText: string; inline;
+function CliToolRequiredText: string; inline;
 
 implementation
 
@@ -290,6 +296,24 @@ const
 function CliSessionRequiredText: string; inline;
 begin
   Result := kCliSessionRequiredText;
+end;
+
+  { P2-146 断点必需叶常量唯一文本环（双件；
+    `--id is required` 一腿 + `--tool is required` 一腿同词消费，
+    门测同词钉住）。 }
+const
+  kCliIdRequiredText = '--id is required';
+  kCliToolRequiredText = '--tool is required';
+
+{ P2-146 断点必需纯函数（叶常量唯一文本环） }
+function CliIdRequiredText: string; inline;
+begin
+  Result := kCliIdRequiredText;
+end;
+
+function CliToolRequiredText: string; inline;
+begin
+  Result := kCliToolRequiredText;
 end;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
@@ -1580,14 +1604,14 @@ begin
   if (ASub = 'set') or (ASub = 'clear') or (ASub = 'decide') then
     if AId = '' then
     begin
-      AErr := '--id is required';
+      AErr := CliIdRequiredText;
       Exit;
     end;
   if ASub = 'set' then
   begin
     if ATool = '' then
     begin
-      AErr := '--tool is required';
+      AErr := CliToolRequiredText;
       Exit;
     end;
     { P2-19：--input 可选（缺席即 tool-name-only 名键，与 server P2-18

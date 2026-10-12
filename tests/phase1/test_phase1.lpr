@@ -1511,6 +1511,41 @@ begin
     'true-path breakpoint session-required equal');
 end;
 
+{ P2-146：断点必需双腿单源直测（双纯函数，ParseBreakpointOptions
+  `--id is required` 一腿 + `--tool is required` 一腿生产同调：
+  纯函数确定 + 字面全串双钉住 + 真路双腿等值；
+  改词即双处生产 + 本腿同红） }
+procedure TestCliBreakpointRequiredSingleSource;
+var
+  BSess, BId, BTool, BInput, BAddr, BErr: string;
+  BDis: Boolean;
+  BAppr: Integer;
+  BPort: UInt16;
+  BHasTcp: Boolean;
+begin
+  CheckEqual(CliIdRequiredText, CliIdRequiredText,
+    'bp-required wrapper deterministic');
+  CheckEqual('--id is required', CliIdRequiredText,
+    'bp-id leg pinned');
+  CheckEqual('--tool is required', CliToolRequiredText,
+    'bp-tool leg pinned');
+  CheckFalse(ParseBreakpointOptions('set', [],
+    BSess, BId, BTool, BInput, BDis, BAppr, BAddr, BPort, BHasTcp, BErr),
+    'breakpoint set missing session rejected');
+  CheckEqual(CliSessionRequiredText, BErr,
+    'set missing session stays session-required');
+  CheckFalse(ParseBreakpointOptions('clear', ['--session', 's'],
+    BSess, BId, BTool, BInput, BDis, BAppr, BAddr, BPort, BHasTcp, BErr),
+    'breakpoint clear missing id rejected');
+  CheckEqual(CliIdRequiredText, BErr,
+    'true-path breakpoint id-required equal');
+  CheckFalse(ParseBreakpointOptions('set', ['--session', 's', '--id', 'b'],
+    BSess, BId, BTool, BInput, BDis, BAppr, BAddr, BPort, BHasTcp, BErr),
+    'breakpoint set missing tool rejected');
+  CheckEqual(CliToolRequiredText, BErr,
+    'true-path breakpoint tool-required equal');
+end;
+
 { P2-136：未知项前缀单源直测（三纯函数，daemon unknown option 一腿 +
   breakpoint subcommand/flag 双腿生产同调：纯函数同参确定 +
   字面全串三钉住 + 真路三腿等值；改词即三处生产 + 本腿同红） }
@@ -12035,6 +12070,7 @@ begin
   T.Test('P2-135 cli requires suffix single-source', @TestCliRequiresTextSingleSource);
   T.Test('P2-144 cli requires-direct single-source', @TestCliRequiresDirectSingleSource);
   T.Test('P2-145 cli session-required single-source', @TestCliSessionRequiredSingleSource);
+  T.Test('P2-146 cli breakpoint-required single-source', @TestCliBreakpointRequiredSingleSource);
   T.Test('P2-136 cli unknown prefix single-source', @TestCliUnknownTextSingleSource);
   T.Test('P2-137 cli uds-tcp mutex single-source', @TestCliUdsTcpMutexSingleSource);
   T.Test('P2-138 cli tcp pair single-source', @TestCliTcpPairSingleSource);
