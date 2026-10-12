@@ -731,6 +731,25 @@ begin
   CheckEqual('OK', T, 'escapes stripped via real executor');
 end;
 
+{ P2-128：执行文面单源直测（四纯函数，StatusCmdExecute 空输出失败四形 +
+  异常双腿生产同调：纯函数同参确定 + 字面全串四钉住 + 真路退码腿等值；
+  改词即六处生产 + 本腿同红） }
+procedure TestStatusExecTextSingleSource;
+var
+  SText, SErr: string;
+begin
+  CheckEqual(StatusTimedOutText, StatusTimedOutText,
+    'timed-out wrapper deterministic');
+  CheckEqual('timed out', StatusTimedOutText, 'timed-out leg pinned');
+  CheckEqual('killed by signal', StatusKilledBySignalText, 'signaled leg pinned');
+  CheckEqual('exit 3', StatusExitText(3), 'exit-code leg pinned');
+  CheckEqual('failed', StatusFailedText, 'failed leg pinned');
+  CheckTrue(StatusCmdExecute('exit 3', GetTempDir, SText, SErr),
+    'exit 3 runs (report ok)');
+  CheckEqual('', SText, 'no output');
+  CheckEqual(StatusExitText(3), SErr, 'true-path exit-code leg equal');
+end;
+
 begin
   GFake := TFakeStarter.Create;
   T := TTestSuite.Create('code888.tui.statusproc (K103)');
@@ -759,6 +778,7 @@ begin
   T.Test('script omit never fabricates (G18)', @TestStatusScriptOmit);
   T.Test('refresh trigger + keep-last (G18)', @TestStatusRefreshKeep);
   T.Test('real script limits 64KiB (G18)', @TestRealScriptLimits);
+  T.Test('P2-128 exec text single-source', @TestStatusExecTextSingleSource);
   if not T.Run then
     Halt(1);
 end.

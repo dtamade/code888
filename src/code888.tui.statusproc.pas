@@ -38,6 +38,13 @@ const
   kStatusCmdMaxBytes = CODE888_STATUS_CMD_MAX_BYTES;
   kStatusFailPaintAfter = CODE888_STATUS_CMD_FAIL_PAINT_AFTER;
 
+  { P2-128 执行叶常量唯一文本环（超时/信号/退码前缀/失败四裸形；
+    StatusCmdExecute 六腿同词消费，门测同词钉住）。 }
+  kStatusTimedOutText = 'timed out';
+  kStatusKilledBySignalText = 'killed by signal';
+  kStatusExitPrefix = 'exit ';
+  kStatusFailedText = 'failed';
+
 type
   { 启动钩子——生产=SpawnRealRun（线程槽）；测试注入假启动后手动 FinishRun。
     ACmd 为配置原文；shell 组合在执行层做，注入面只看命令串。 }
@@ -160,6 +167,13 @@ function ClampStatusRefreshSec(AValue: Integer): Integer;
 
 { G18 失败保留判据：有展示且 streak<3 即保留（与 AbsorbLocked 同源，见 §37） }
 function StatusShouldKeepLast(AHasDisplay: Boolean; AFailStreak: Integer): Boolean;
+{ P2-128 执行文面单源（StatusCmdExecute 空输出失败四形 + 异常双腿共六处手写，
+  改词须六改；此处叶常量唯一文本环 + 纯函数，六腿同词消费，门测同词钉住）。
+  非 inline 带码形经实现区既有 text.conv 边，接口段不新增 uses。 }
+function StatusTimedOutText: string; inline;
+function StatusKilledBySignalText: string; inline;
+function StatusExitText(Acode: Integer): string;
+function StatusFailedText: string; inline;
 
 type
   { T11 — status leaf 契约：Raw（serde 层装配入参）→ Resolved（纯文本结果）两层书面化。
@@ -202,6 +216,7 @@ uses
   nextpas.core.json.builder,
   nextpas.core.io.intf,
   nextpas.core.process.child,
+  nextpas.core.text.conv,
   code888.workspace.permission;
 
 function StatusWorkerBody(AArg: Pointer): Pointer; cdecl; forward;
@@ -429,6 +444,27 @@ begin
   Result := AHasDisplay and (AFailStreak < kStatusFailPaintAfter);
 end;
 
+{ P2-128 执行文面纯函数（叶常量唯一文本环） }
+function StatusTimedOutText: string; inline;
+begin
+  Result := kStatusTimedOutText;
+end;
+
+function StatusKilledBySignalText: string; inline;
+begin
+  Result := kStatusKilledBySignalText;
+end;
+
+function StatusExitText(Acode: Integer): string;
+begin
+  Result := kStatusExitPrefix + IntToStr(Acode);
+end;
+
+function StatusFailedText: string; inline;
+begin
+  Result := kStatusFailedText;
+end;
+
 function StatusResolve(const ARaw: TStatusRaw; AAvail: Integer): TStatusResolved;
 var
   LBody: string;
@@ -503,21 +539,21 @@ begin
     if AText <> '' then
       Exit;
     if Out_.TimedOut or Out_.Cancelled then
-      AErr := 'timed out'
+      AErr := StatusTimedOutText
     else if Out_.Status = psSignaled then
-      AErr := 'killed by signal'
+      AErr := StatusKilledBySignalText
     else if Out_.ExitCode <> 0 then
-      AErr := 'exit ' + IntToStr(Out_.ExitCode);
+      AErr := StatusExitText(Out_.ExitCode);
   except
     on PE: EProcessError do
     begin
       if PE.TimedOut then
-        AErr := 'timed out'
+        AErr := StatusTimedOutText
       else
-        AErr := 'failed';
+        AErr := StatusFailedText;
     end;
     on ECore: Exception do
-      AErr := 'failed';
+      AErr := StatusFailedText;
   end;
 end;
 
