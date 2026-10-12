@@ -456,7 +456,9 @@ begin
   else
   begin
     Decision.Allowed := False;
-    Decision.Reason := 'unknown tool: ' + ACall.Name;
+    { P2-101 未知工具前缀单源（与 subagent 缺席腿同值同形；
+      接口段既有 subagent 边，零新依赖边）。 }
+    Decision.Reason := code888.runtime.subagent.SubagentUnknownToolText(ACall.Name);
     Decision.NeedConfirm := False;
   end;
   if not Decision.Allowed then

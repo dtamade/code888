@@ -264,6 +264,9 @@ const
   { P2-99：裸前缀拼串家族（唯一文本环：韧性 except 块 ELLMError 非重试腿 +
     流中断重试耗尽腿 + 三处 soFoldError 腿同词消费，门测同词钉住，改词即红）。 }
   kSubagentPrefix = 'run_agent: ';
+  { P2-101：未知工具前缀（唯一文本环：turn 缺席腿 + subagent 缺席腿同词
+    消费，门测同词钉住，改词即红）。 }
+  kSubagentUnknownToolPrefix = 'unknown tool: ';
   { bare 'recent' 缺 N 时的默认条数（单源 seeds） }
   kForkDefaultRecent = code888.runtime.subagent.seeds.kForkDefaultRecent;
 
@@ -412,6 +415,9 @@ function SubagentContextOverflowText(const AMsg: string): string; inline;
 { P2-99 裸前缀拼串纯函数（叶常量唯一文本环；韧性 except 块双腿 +
   三处 soFoldError 腿同词消费，门测同词钉住，改词即红）。 }
 function SubagentPrefixText(const AMsg: string): string; inline;
+{ P2-101 未知工具前缀纯函数（叶常量唯一文本环；turn 缺席腿 + subagent
+  缺席腿同词消费，门测同词钉住，改词即红）。 }
+function SubagentUnknownToolText(const AToolName: string): string; inline;
 { True=已决断（APart 已填，调用方 Continue），False=放行执行 }
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
@@ -917,6 +923,12 @@ begin
   Result := kSubagentPrefix + AMsg;
 end;
 
+{ P2-101 未知工具前缀纯函数（叶常量唯一文本环） }
+function SubagentUnknownToolText(const AToolName: string): string; inline;
+begin
+  Result := kSubagentUnknownToolPrefix + AToolName;
+end;
+
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
   out APart: TPart): Boolean;
@@ -1223,7 +1235,7 @@ begin
       else
       begin
         Decision.Allowed := False;
-        Decision.Reason := 'unknown tool: ' + SubCalls[I].Name;
+        Decision.Reason := SubagentUnknownToolText(SubCalls[I].Name);
         Decision.NeedConfirm := False;
       end;
       if not Decision.Allowed then

@@ -2183,6 +2183,19 @@ begin
   CheckTrue(Pos('boom', S) > 0, 'prefix message kept');
 end;
 
+{ P2-101：未知工具前缀单源（纯面直测：纯函数同参确定 + 字面前缀/工具名双钉住；
+  turn 缺席腿 + subagent 缺席腿生产同调，改词即红）。 }
+procedure TestSubagentUnknownToolTextSingleSource;
+var
+  S: string;
+begin
+  S := code888.runtime.subagent.SubagentUnknownToolText('NoSuch');
+  CheckEqual(S, code888.runtime.subagent.SubagentUnknownToolText('NoSuch'),
+    'unknown-tool wrapper deterministic');
+  CheckTrue(Pos('unknown tool: ', S) = 1, 'unknown-tool word pinned');
+  CheckTrue(Pos('NoSuch', S) > 0, 'unknown-tool name kept');
+end;
+
 procedure TestTurnMixedSerial;
 var
   Sess: TSession;
@@ -2335,6 +2348,7 @@ begin
   T.Test('P2-97 input-validation text single-source', @TestSubagentInputValidationTextSingleSource);
   T.Test('P2-98 resilient text single-source', @TestSubagentResilientTextSingleSource);
   T.Test('P2-99 prefix text single-source', @TestSubagentPrefixTextSingleSource);
+  T.Test('P2-101 unknown-tool text single-source', @TestSubagentUnknownToolTextSingleSource);
   if not T.Run then
     Halt(1);
 end.
