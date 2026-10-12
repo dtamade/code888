@@ -189,6 +189,10 @@ function GetState: SessionSnapshot;
   `kSubagentMemberFailedPrefix` 单源 + 纯函数 `SubagentMemberFailedText`：
   team worker except 块 Exception 腿同词消费，
   门测 team 纯面直测钉住，P2-105）。
+  成员缺席文面恒为 `team member missing`（叶常量
+  `kTurnMemberMissingText` 单源 + 纯函数 `TurnMemberMissingText`：
+  ExecuteAgentTeam MemberResult 失败分支单腿同词消费，
+  门测 team 纯面直测钉住（test_team 加 turn uses 边一条），P2-106）。
 - **`TSubagentTeam`**（core `ThreadPool` 扇出，一次性 Spawn，cap
   `kTeamMaxMembers = 8`）：`Spawn`（空表/超帽/重复=无副作用 False；
   登记簿 `RegisterStart` 主线程有序先行）→ `WaitAll`（<0 无限，与串行
