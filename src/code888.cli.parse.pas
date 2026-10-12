@@ -79,11 +79,27 @@ function ParseBreakpointOptions(const ASub: string; const ARest: array of string
   对，首个命令候选词为 breakpoint 即 True；analyze prompt 含断点词不误判，
   因首候选词为 analyze 即 False；未知横杠词即 False，不猜）。 }
 function ArgsHaveBreakpointCommand(const Args: array of string): Boolean;
+{ P2-134 重复旗标前缀单源（SkipRelayFlag + TakeRelayValue + breakpoint
+  TakeValue/TakeSwitch 共四处手写，改词须四改；此处叶常量唯一文本环 +
+  纯函数，四腿同词消费，门测同词钉住）。 }
+function CliDuplicateText(const AFlag: string): string; inline;
 
 implementation
 
 uses
   nextpas.core.text.conv;
+
+const
+  { P2-134 重复旗标叶常量唯一文本环（前缀单件；
+    SkipRelayFlag + TakeRelayValue + breakpoint TakeValue/TakeSwitch
+    四腿同词消费，门测同词钉住）。 }
+  kCliDuplicatePrefix = 'duplicate ';
+
+{ P2-134 重复旗标纯函数（叶常量唯一文本环） }
+function CliDuplicateText(const AFlag: string): string; inline;
+begin
+  Result := kCliDuplicatePrefix + AFlag;
+end;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
   const AHasValue: Boolean; var ACurMode: TCliSessionMode; var ASessId: string): Boolean;
@@ -134,7 +150,7 @@ var
     Result := False;
     if HubSeen[AIdx] then
     begin
-      AErr := 'duplicate ' + AFlag;
+      AErr := CliDuplicateText(AFlag);
       Exit;
     end;
     if I >= High(ARest) then
@@ -279,7 +295,7 @@ var
     Result := False;
     if ASeen then
     begin
-      AErr := 'duplicate ' + AFlag;
+      AErr := CliDuplicateText(AFlag);
       Exit;
     end;
     if I >= High(ARest) then
@@ -1221,7 +1237,7 @@ var
     Result := False;
     if ASeen then
     begin
-      AErr := 'duplicate ' + AFlag;
+      AErr := CliDuplicateText(AFlag);
       Exit;
     end;
     if I >= High(ARest) then
@@ -1245,7 +1261,7 @@ var
     Result := False;
     if ASeen then
     begin
-      AErr := 'duplicate ' + AFlag;
+      AErr := CliDuplicateText(AFlag);
       Exit;
     end;
     ASeen := True;

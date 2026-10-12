@@ -1188,6 +1188,42 @@ begin
     'missing session rejected');
 end;
 
+{ P2-134：重复旗标前缀单源直测（纯函数，SkipRelayFlag + TakeRelayValue +
+  breakpoint TakeValue/TakeSwitch 四腿生产同调：纯函数同参确定 +
+  字面全串钉住 + 真路重复腿等值；改词即四处生产 + 本腿同红） }
+procedure TestCliDuplicateTextSingleSource;
+var
+  Sess, Bid, Tool, Input, Addr, Err: string;
+  Dis: Boolean;
+  Appr: Integer;
+  Port: UInt16;
+  HasTcp: Boolean;
+  HUrl, HTicket, HTenant, RErr: string;
+  DAddr: string;
+  DPort: UInt16;
+  DUds, DErr: string;
+begin
+  CheckEqual(CliDuplicateText('--session'), CliDuplicateText('--session'),
+    'duplicate wrapper deterministic');
+  CheckEqual('duplicate --session', CliDuplicateText('--session'),
+    'duplicate session leg pinned');
+  CheckEqual('duplicate --hub-url', CliDuplicateText('--hub-url'),
+    'duplicate hub-url leg pinned');
+  CheckFalse(ParseBreakpointOptions('list', ['--session', 's', '--session', 't'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'duplicate session rejected');
+  CheckEqual(CliDuplicateText('--session'), Err,
+    'true-path breakpoint TakeValue leg equal');
+  CheckFalse(ParseRelayOutboundOptions(['--hub-url', 'a', '--hub-url', 'b'],
+    HUrl, HTicket, HTenant, RErr), 'duplicate hub-url rejected');
+  CheckEqual(CliDuplicateText('--hub-url'), RErr,
+    'true-path TakeRelayValue leg equal');
+  CheckFalse(ParseServerDaemonOptions(['--hub-url', 'a', '--hub-url', 'b'],
+    DAddr, DPort, DUds, DErr), 'duplicate hub-url rejected');
+  CheckEqual(CliDuplicateText('--hub-url'), DErr,
+    'true-path SkipRelayFlag leg equal');
+end;
+
 { P3-bpcli：argv 断点预判（全局 --deny<cls> 与 decide --deny 消解单源；
   analyze prompt 含断点词不误判；未知横杠词即 False） }
 procedure TestBreakpointPreScan;
@@ -11496,6 +11532,7 @@ begin
   T.Test('cli permission rules dispatch (P2 knife-1)', @TestPermissionRulesCliDispatch);
   T.Test('cli breakpoint parse (P3-bpcli)', @TestBreakpointCliParse);
   T.Test('cli breakpoint options (P3-bpcli)', @TestBreakpointOptionsParse);
+  T.Test('P2-134 cli duplicate prefix single-source', @TestCliDuplicateTextSingleSource);
   T.Test('cli breakpoint prescan (P3-bpcli)', @TestBreakpointPreScan);
   T.Test('cli breakpoint params json (P3-bpcli)', @TestBreakpointParamsJson);
   T.Test('cli breakpoint list text (P3-bpcli)', @TestBreakpointListText);
