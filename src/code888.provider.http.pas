@@ -90,6 +90,10 @@ function HttpFeederSpawnFailedText: string; inline;
 function HttpCancelledText: string; inline;
 function HttpHeadersNotReceivedText: string; inline;
 function HttpNilResponseText: string; inline;
+{ P2-131 空闲超时文面单源（TryFireIdleTimeout + WaitForHeaders 无头等待
+  双腿共两处手写，改词须两改；此处叶常量前后缀唯一文本环 + 纯函数，
+  双腿同词消费，门测同词钉住）。 }
+function HttpIdleTimeoutText(AIdleMs: Integer): string;
 
 type
   TCannedCoreHttpTransport = class(TInterfacedObject, IHttpTransport)
@@ -139,6 +143,11 @@ const
   kHttpCancelledText = 'http transport: cancelled';
   kHttpHeadersNotReceivedText = 'http transport: sse headers not received';
   kHttpNilResponseText = 'http transport: nil response';
+  { P2-131 空闲超时叶常量唯一文本环（前后缀双件；
+    TryFireIdleTimeout + WaitForHeaders 无头等待双腿同词消费，
+    门测同词钉住）。 }
+  kHttpIdleTimeoutPrefix = 'http transport error: sse idle timeout (no chunk for ';
+  kHttpIdleTimeoutSuffix = ' ms)';
 
 { P2-129 传输文面纯函数（叶常量唯一文本环） }
 function HttpNoTransportText: string; inline;
@@ -170,6 +179,13 @@ end;
 function HttpNilResponseText: string; inline;
 begin
   Result := kHttpNilResponseText;
+end;
+
+{ P2-131 空闲超时文面纯函数（叶常量唯一文本环；带数形经实现区既有
+  text.conv 边，不 inline） }
+function HttpIdleTimeoutText(AIdleMs: Integer): string;
+begin
+  Result := kHttpIdleTimeoutPrefix + IntToStr(AIdleMs) + kHttpIdleTimeoutSuffix;
 end;
 
 { ── K65 活流出站 v2 ──────────────────────────────────────────────────
@@ -605,8 +621,7 @@ begin
     Result := (not FDone) and
       (GetTickCount64 - FLastActivityMs >= UInt64(FIdleLimitMs));
     if Result then
-      AMsg := 'http transport error: sse idle timeout (no chunk for ' +
-        IntToStr(FIdleLimitMs) + ' ms)';
+      AMsg := HttpIdleTimeoutText(FIdleLimitMs);
   finally
     FMu.Release;
   end;
@@ -875,8 +890,7 @@ begin
           (GetTickCount64 - FLastActivityMs >= UInt64(FIdleLimitMs));
         if LExpired then
         begin
-          LMsg := 'http transport error: sse idle timeout (no chunk for ' +
-            IntToStr(FIdleLimitMs) + ' ms)';
+          LMsg := HttpIdleTimeoutText(FIdleLimitMs);
           FErrMsg := LMsg;
           FDone := True;
           FCond.Broadcast;
