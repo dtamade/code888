@@ -178,6 +178,9 @@ function GetState: SessionSnapshot;
   前置钩拦截前缀恒为 `blocked by pre-tool hook`（叶常量
   `kTurnPreToolBlockedPrefix` 单源：turn pre-hook 拦截分支同词消费，
   门测 phase1 三断言同词钉住（phase1 加 turn uses 边），P2-102）。
+  步限前缀恒为 `step limit reached: `（叶常量 `kTurnStepLimitPrefix`
+  单源：turn 步限回填分支同词消费，
+  门测 phase1 步限腿同词钉住（phase1 既有 turn 边），P2-103）。
 - **`TSubagentTeam`**（core `ThreadPool` 扇出，一次性 Spawn，cap
   `kTeamMaxMembers = 8`）：`Spawn`（空表/超帽/重复=无副作用 False；
   登记簿 `RegisterStart` 主线程有序先行）→ `WaitAll`（<0 无限，与串行
