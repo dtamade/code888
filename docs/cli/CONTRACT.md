@@ -196,6 +196,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 208/0/0。
 
+### 5.15 断点必需单源（P2-146，2026-10-12；§5.14 后追加，只增不改旧节）
+
+> 范围：cli.parse 两处断点必需手写（ParseBreakpointOptions `--id is required` 一腿 + `--tool is required` 一腿；会话必需/缺值/域外诸腿分属它环不动）。收敛：立 parse 叶常量 `kCliIdRequiredText` / `kCliToolRequiredText` 双件唯一文本环 + 双纯函数 `CliIdRequiredText` / `CliToolRequiredText`（纯字面转调 inline，同单元内零新依赖边），双腿同词消费 + 门测 phase1 纯面直测一腿（`test_phase1` 208→209：双纯函数确定 + 字面全串双钉住 + 真路双腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-134/135/145 重复/取值/会话必需单源先例（本刀只收断点必需双形，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 209/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
