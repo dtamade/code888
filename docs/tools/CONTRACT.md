@@ -210,6 +210,29 @@ procedure ClearTools;
 // 改词即红；wire 零变。
 // 题数帽非 inline：IntToStr 经实现区既有 text.conv 边；答数对齐 inline：纯字面转调。
 
+// 反问校验后缀单源（P2-124）：
+// ParseQuestions 题形七腿（非对象/空文本/空选项/选项超帽/标签重复 +
+// 选项超帽带数一腿）+ 选项形三腿（不可用/非串非对象/空标签）+
+// ValidateAnswers 三腿（空选/单选/非选项）+ 无通道/提供者失败双腿
+// 共十五处手写收敛；
+// 叶常量 `kQuestionMustBeObjectSuffix` / `kQuestionNeedsTextSuffix` /
+// `kQuestionNeedsOptionsSuffix` / `kQuestionTooManyOptionsPrefix` /
+// `kQuestionTooManyOptionsSuffix` / `kQuestionOptionNotUsableSuffix` /
+// `kQuestionOptionMustBeStrSuffix` / `kQuestionOptionNeedsLabelSuffix` /
+// `kQuestionDupLabelSuffix` / `kQuestionNoSelectionSuffix` /
+// `kQuestionSingleSelectionSuffix` / `kQuestionNotOptionSuffix` /
+// `kQuestionNoChannelPrefix` / `kQuestionNoChannelMiddle` /
+// `kQuestionProviderFailedPrefix` / `kQuestionOptionInfix` 唯一文本环 +
+// 纯函数 `QuestionMustBeObjectText` / `QuestionNeedsTextText` /
+// `QuestionNeedsOptionsText` / `QuestionTooManyOptionsText` /
+// `QuestionOptionNotUsableText` / `QuestionOptionMustBeStrText` /
+// `QuestionOptionNeedsLabelText` / `QuestionDupLabelText` /
+// `QuestionNoSelectionText` / `QuestionSingleSelectionText` /
+// `QuestionNotOptionText` / `QuestionNoChannelText` /
+// `QuestionProviderFailedText`（前缀嵌套转调，选项缀经 `kQuestionOptionInfix` 单源）
+// 十五腿同词消费（同单元内，零新依赖边；带数形经实现区既有 text.conv 边），
+// 门测 tools 纯面直测一腿钉住，改词即红；wire 零变。
+
 // 空根文面单源（P2-120）：
 // `empty logical root` 在 search/lsp/patch 空根守卫三腿手写收敛；
 // 叶常量 `kToolEmptyLogicalRoot` 唯一文本环（errors 叶）+
