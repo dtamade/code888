@@ -9066,7 +9066,7 @@ begin
     ToolResults := CollectToolResults(Msg);
     CheckEqual(1, Length(ToolResults), '1 tool result');
     CheckFalse(ToolResults[0].Ok, 'step limit error');
-    CheckTrue(Pos('limit', ToolResults[0].Error) > 0, 'limit reason');
+    CheckTrue(Pos(code888.runtime.turn.kTurnStepLimitPrefix, ToolResults[0].Error) > 0, 'limit reason');
     { 收尾总结为纯文本（无 tool_use） }
     Msg := Sess.GetMessage(6);
     CheckEqual(Ord(mrAssistant), Ord(Msg.Role), 'msg 7 assistant finish');

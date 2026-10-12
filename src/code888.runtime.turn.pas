@@ -350,6 +350,10 @@ const
     拦截分支手写，改词须多改；此处叶常量唯一文本环，turn 拦截分支同词消费，
     门测同词钉住）。 }
   kTurnPreToolBlockedPrefix = 'blocked by pre-tool hook';
+  { P2-103 步限前缀单源（`step limit reached: ` 在步限回填分支手写，
+    改词须多改；此处叶常量唯一文本环，turn 步限分支同词消费，
+    门测同词钉住）。 }
+  kTurnStepLimitPrefix = 'step limit reached: ';
 
 implementation
 
@@ -1552,7 +1556,7 @@ begin
           for I := 0 to High(FToolCalls) do
             FParts[I] := MakeToolResultPart(
               MakeToolResultError(FToolCalls[I].Id, esExecuting,
-                'step limit reached: ' +
+                kTurnStepLimitPrefix +
                 IntToStr(FRunner.FBudget.BudgetMgr.MaxToolRounds) + ' rounds'));
           FToolMsg := Default(TMessage);
           FToolMsg.Id := S.NextId('msg');
