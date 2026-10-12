@@ -1862,6 +1862,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块门测 + protocol facade 一行透传（server/runtime/cli 零改动；core 零改动）。
 - 三仓对照择优：沿 §47.29 结论（本刀只改门测断言等值拼形，不断言新语义，不另立对照）。
 - 门测：`test_loop` 85/0/0（含改写 parity 腿一直等）+ `test_jobs` 31/0/0（含改写纯面/接线五处）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
+## 47.50 P2-150 跟随硬错文面单源（2026-10-12 落地；§47.49 后追加，只增不改旧节）
+
+> 范围：udssnap 跟随硬错文面二十四处手写（UDS daemon `uds: daemon: <msg> (code <n>)` 八腿 + TCP 拒连 `tcp: daemon unreachable (is the daemon running?)` 八腿 + TCP 远错 `tcp: daemon: <msg> (code <n>)` 八腿；P2-134/135/145 前缀后缀单源 + P2-139 端口非法单源先例）。收敛：立 udssnap 叶常量五件唯一文本环（UDS/TCP daemon 前缀双件 + 码缀双件 + 拒连整句单件）+ 三纯函数 `TuiUdsDaemonErrText` / `TuiTcpDaemonErrText` / `TuiTcpUnreachableText`（带数形非 inline：IntToStr 经实现区既有 text.conv 边，接口段不新增 uses；拒连单件 inline 纯字面转调，同单元内零新依赖边），二十四腿同词消费 + 门测 loop 纯面直测一腿（`test_loop` 85→86：三纯函数确定 + 字面全串三钉住 + 真路拒连腿等值；UDS/TCP 远错真路需 live daemon，文面由纯面覆盖，test_daemon 未知会话腿已钉路由；首跑即绿，无 flake）+ 本节口径；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：tui 单模块（src 单文件 udssnap + tests 单文件 loop + tui CONTRACT §47.50 + ROADMAP 链/§8；server/runtime/cli/tools/provider 零改动；core 零改动；corepin 隔离基直编直跑实测，无新 worktree）。
+- 三仓对照择优：沿 §47.29 结论（本刀只收跟随硬错文面残留，不断言新语义，不另立对照）。
+- 门测：`test_loop` 86/0/0（含新增跟随硬错三件 1）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + check-modules/check-duplication/docs-check 绿 + `make code888` 绿 + launch x2（`code888 0.1.0 (phase6)` 双一致）。
 ---
 
 本文件作为 tui 层稳定契约。
