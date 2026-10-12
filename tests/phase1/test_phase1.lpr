@@ -1359,6 +1359,123 @@ begin
     'true-path TakeValue empty leg equal');
 end;
 
+{ P2-144：取值直写单源直测（十九直写腿收敛双纯函数：
+  Daemon addr/port 缺值 + addr 空值三腿 + Export session/out 缺值/空值四腿 +
+  Endpoint addr/port 缺值 + addr 空值三腿 + Tui addr/port 缺值 + addr 空值三腿 +
+  StateTcp session/addr/port 缺值 + session/addr 空值五腿 + Breakpoint port 缺值一腿；
+  纯函数确定 + 字面全串钉住 + 真路十九腿等值；改词即十九处生产 + 本腿同红） }
+procedure TestCliRequiresDirectSingleSource;
+var
+  DAddr, DUds, DErr: string;
+  DPort: UInt16;
+  XSession, XOut, XErr: string;
+  XSan, XLink: Boolean;
+  EAddr, EErr: string;
+  EPort: UInt16;
+  EHasTcp: Boolean;
+  TUds, TAddr, TErr: string;
+  TPort: UInt16;
+  THasTcp: Boolean;
+  SSession, SAddr, SErr: string;
+  SPort: UInt16;
+  SHasTcp: Boolean;
+  BSess, BId, BTool, BInput, BAddr, BErr: string;
+  BDis: Boolean;
+  BAppr: Integer;
+  BPort: UInt16;
+  BHasTcp: Boolean;
+begin
+  CheckEqual(CliRequiresValueText('--addr'), CliRequiresValueText('--addr'),
+    'requires-direct wrapper deterministic');
+  CheckEqual('--addr requires a value', CliRequiresValueText('--addr'),
+    'requires-direct value pinned');
+  CheckEqual('--addr requires a non-empty value', CliRequiresNonEmptyText('--addr'),
+    'requires-direct nonempty pinned');
+  CheckEqual('--port requires a value', CliRequiresValueText('--port'),
+    'requires-direct port pinned');
+  CheckEqual('--session requires a value', CliRequiresValueText('--session'),
+    'requires-direct session pinned');
+  CheckEqual('--out requires a value', CliRequiresValueText('--out'),
+    'requires-direct out pinned');
+  CheckFalse(ParseServerDaemonOptions(['--addr'],
+    DAddr, DPort, DUds, DErr), 'daemon missing addr rejected');
+  CheckEqual(CliRequiresValueText('--addr'), DErr,
+    'true-path daemon missing addr equal');
+  CheckFalse(ParseServerDaemonOptions(['--addr', ''],
+    DAddr, DPort, DUds, DErr), 'daemon empty addr rejected');
+  CheckEqual(CliRequiresNonEmptyText('--addr'), DErr,
+    'true-path daemon empty addr equal');
+  CheckFalse(ParseServerDaemonOptions(['--port'],
+    DAddr, DPort, DUds, DErr), 'daemon missing port rejected');
+  CheckEqual(CliRequiresValueText('--port'), DErr,
+    'true-path daemon missing port equal');
+  CheckFalse(ParseExportOptions(['--session'],
+    XSession, XOut, XSan, XLink, XErr), 'export missing session rejected');
+  CheckEqual(CliRequiresValueText('--session'), XErr,
+    'true-path export missing session equal');
+  CheckFalse(ParseExportOptions(['--session', ''],
+    XSession, XOut, XSan, XLink, XErr), 'export empty session rejected');
+  CheckEqual(CliRequiresNonEmptyText('--session'), XErr,
+    'true-path export empty session equal');
+  CheckFalse(ParseExportOptions(['--session', 's', '--out'],
+    XSession, XOut, XSan, XLink, XErr), 'export missing out rejected');
+  CheckEqual(CliRequiresValueText('--out'), XErr,
+    'true-path export missing out equal');
+  CheckFalse(ParseExportOptions(['--session', 's', '--out', ''],
+    XSession, XOut, XSan, XLink, XErr), 'export empty out rejected');
+  CheckEqual(CliRequiresNonEmptyText('--out'), XErr,
+    'true-path export empty out equal');
+  CheckFalse(ParseTcpEndpointOptions(['--addr'],
+    EAddr, EPort, EHasTcp, EErr), 'endpoint missing addr rejected');
+  CheckEqual(CliRequiresValueText('--addr'), EErr,
+    'true-path endpoint missing addr equal');
+  CheckFalse(ParseTcpEndpointOptions(['--addr', '', '--port', '1'],
+    EAddr, EPort, EHasTcp, EErr), 'endpoint empty addr rejected');
+  CheckEqual(CliRequiresNonEmptyText('--addr'), EErr,
+    'true-path endpoint empty addr equal');
+  CheckFalse(ParseTcpEndpointOptions(['--addr', 'a', '--port'],
+    EAddr, EPort, EHasTcp, EErr), 'endpoint missing port rejected');
+  CheckEqual(CliRequiresValueText('--port'), EErr,
+    'true-path endpoint missing port equal');
+  CheckFalse(ParseTuiOptions(['--addr'],
+    TUds, TAddr, TPort, THasTcp, TErr), 'tui missing addr rejected');
+  CheckEqual(CliRequiresValueText('--addr'), TErr,
+    'true-path tui missing addr equal');
+  CheckFalse(ParseTuiOptions(['--addr', '', '--port', '1'],
+    TUds, TAddr, TPort, THasTcp, TErr), 'tui empty addr rejected');
+  CheckEqual(CliRequiresNonEmptyText('--addr'), TErr,
+    'true-path tui empty addr equal');
+  CheckFalse(ParseTuiOptions(['--addr', 'a', '--port'],
+    TUds, TAddr, TPort, THasTcp, TErr), 'tui missing port rejected');
+  CheckEqual(CliRequiresValueText('--port'), TErr,
+    'true-path tui missing port equal');
+  CheckFalse(ParseStateOptionsTcp(['--session'],
+    SSession, SAddr, SPort, SHasTcp, SErr), 'statetcp missing session rejected');
+  CheckEqual(CliRequiresValueText('--session'), SErr,
+    'true-path statetcp missing session equal');
+  CheckFalse(ParseStateOptionsTcp(['--session', ''],
+    SSession, SAddr, SPort, SHasTcp, SErr), 'statetcp empty session rejected');
+  CheckEqual(CliRequiresNonEmptyText('--session'), SErr,
+    'true-path statetcp empty session equal');
+  CheckFalse(ParseStateOptionsTcp(['--session', 's', '--addr'],
+    SSession, SAddr, SPort, SHasTcp, SErr), 'statetcp missing addr rejected');
+  CheckEqual(CliRequiresValueText('--addr'), SErr,
+    'true-path statetcp missing addr equal');
+  CheckFalse(ParseStateOptionsTcp(['--session', 's', '--addr', ''],
+    SSession, SAddr, SPort, SHasTcp, SErr), 'statetcp empty addr rejected');
+  CheckEqual(CliRequiresNonEmptyText('--addr'), SErr,
+    'true-path statetcp empty addr equal');
+  CheckFalse(ParseStateOptionsTcp(['--session', 's', '--addr', 'a', '--port'],
+    SSession, SAddr, SPort, SHasTcp, SErr), 'statetcp missing port rejected');
+  CheckEqual(CliRequiresValueText('--port'), SErr,
+    'true-path statetcp missing port equal');
+  CheckFalse(ParseBreakpointOptions('list', ['--port'],
+    BSess, BId, BTool, BInput, BDis, BAppr, BAddr, BPort, BHasTcp, BErr),
+    'breakpoint missing port rejected');
+  CheckEqual(CliRequiresValueText('--port'), BErr,
+    'true-path breakpoint missing port equal');
+end;
+
 { P2-136：未知项前缀单源直测（三纯函数，daemon unknown option 一腿 +
   breakpoint subcommand/flag 双腿生产同调：纯函数同参确定 +
   字面全串三钉住 + 真路三腿等值；改词即三处生产 + 本腿同红） }
@@ -11881,6 +11998,7 @@ begin
   T.Test('P2-134 cli duplicate prefix single-source', @TestCliDuplicateTextSingleSource);
   T.Test('P2-143 cli duplicate-direct single-source', @TestCliDuplicateDirectSingleSource);
   T.Test('P2-135 cli requires suffix single-source', @TestCliRequiresTextSingleSource);
+  T.Test('P2-144 cli requires-direct single-source', @TestCliRequiresDirectSingleSource);
   T.Test('P2-136 cli unknown prefix single-source', @TestCliUnknownTextSingleSource);
   T.Test('P2-137 cli uds-tcp mutex single-source', @TestCliUdsTcpMutexSingleSource);
   T.Test('P2-138 cli tcp pair single-source', @TestCliTcpPairSingleSource);

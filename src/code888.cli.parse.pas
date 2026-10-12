@@ -366,13 +366,13 @@ begin
       end;
       if I >= High(ARest) then
       begin
-        AErr := '--addr requires a value';
+        AErr := CliRequiresValueText('--addr');
         Exit;
       end;
       Inc(I);
       if ARest[I] = '' then
       begin
-        AErr := '--addr requires a non-empty value';
+        AErr := CliRequiresNonEmptyText('--addr');
         Exit;
       end;
       AAddr := ARest[I];
@@ -387,7 +387,7 @@ begin
       end;
       if I >= High(ARest) then
       begin
-        AErr := '--port requires a value';
+        AErr := CliRequiresValueText('--port');
         Exit;
       end;
       Inc(I);
@@ -1036,13 +1036,13 @@ begin
       end;
       if I >= High(ARest) then
       begin
-        AErr := '--session requires a value';
+        AErr := CliRequiresValueText('--session');
         Exit;
       end;
       Inc(I);
       if ARest[I] = '' then
       begin
-        AErr := '--session requires a non-empty value';
+        AErr := CliRequiresNonEmptyText('--session');
         Exit;
       end;
       ASession := ARest[I];
@@ -1056,13 +1056,13 @@ begin
       end;
       if I >= High(ARest) then
       begin
-        AErr := '--out requires a value';
+        AErr := CliRequiresValueText('--out');
         Exit;
       end;
       Inc(I);
       if ARest[I] = '' then
       begin
-        AErr := '--out requires a non-empty value';
+        AErr := CliRequiresNonEmptyText('--out');
         Exit;
       end;
       AOut := ARest[I];
@@ -1124,13 +1124,13 @@ begin
       end;
       if I >= High(ARest) then
       begin
-        AErr := '--addr requires a value';
+        AErr := CliRequiresValueText('--addr');
         Exit;
       end;
       Inc(I);
       if Trim(ARest[I]) = '' then
       begin
-        AErr := '--addr requires a non-empty value';
+        AErr := CliRequiresNonEmptyText('--addr');
         Exit;
       end;
       AAddr := Trim(ARest[I]);
@@ -1145,7 +1145,7 @@ begin
       end;
       if I >= High(ARest) then
       begin
-        AErr := '--port requires a value';
+        AErr := CliRequiresValueText('--port');
         Exit;
       end;
       Inc(I);
@@ -1225,13 +1225,13 @@ begin
       end;
       if I >= High(ARest) then
       begin
-        AErr := '--addr requires a value';
+        AErr := CliRequiresValueText('--addr');
         Exit;
       end;
       Inc(I);
       if Trim(ARest[I]) = '' then
       begin
-        AErr := '--addr requires a non-empty value';
+        AErr := CliRequiresNonEmptyText('--addr');
         Exit;
       end;
       AAddr := Trim(ARest[I]);
@@ -1246,7 +1246,7 @@ begin
       end;
       if I >= High(ARest) then
       begin
-        AErr := '--port requires a value';
+        AErr := CliRequiresValueText('--port');
         Exit;
       end;
       Inc(I);
@@ -1306,13 +1306,13 @@ begin
       end;
       if I >= High(ARest) then
       begin
-        AErr := '--session requires a value';
+        AErr := CliRequiresValueText('--session');
         Exit;
       end;
       Inc(I);
       if ARest[I] = '' then
       begin
-        AErr := '--session requires a non-empty value';
+        AErr := CliRequiresNonEmptyText('--session');
         Exit;
       end;
       ASession := ARest[I];
@@ -1326,13 +1326,13 @@ begin
       end;
       if I >= High(ARest) then
       begin
-        AErr := '--addr requires a value';
+        AErr := CliRequiresValueText('--addr');
         Exit;
       end;
       Inc(I);
       if Trim(ARest[I]) = '' then
       begin
-        AErr := '--addr requires a non-empty value';
+        AErr := CliRequiresNonEmptyText('--addr');
         Exit;
       end;
       AAddr := Trim(ARest[I]);
@@ -1347,7 +1347,7 @@ begin
       end;
       if I >= High(ARest) then
       begin
-        AErr := '--port requires a value';
+        AErr := CliRequiresValueText('--port');
         Exit;
       end;
       Inc(I);
@@ -1520,7 +1520,7 @@ begin
     begin
       if I >= High(ARest) then
       begin
-        AErr := '--port requires a value';
+        AErr := CliRequiresValueText('--port');
         Exit;
       end;
       if PortSeen then
