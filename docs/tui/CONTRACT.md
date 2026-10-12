@@ -1162,6 +1162,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 > `/memory` 模态（借每条一文件 + index 台账 + 哈希守卫删除形；
 > 拒 SQLite/FTS 技术直搬——台账为 `index.json` 派生缓存，禁 SQLite，D19）。
 > 本节冻结 memo 完成语义；门测 `test_memo` 32 项。
+- **编解码文面单源（P2-126）**：
+  `TryMemoEntryFromJson` 超帽/坏体/根非对象/缺键四腿手写收敛；
+  叶常量 `kMemoJsonTooLargeText` / `kMemoJsonParseErrorText` /
+  `kMemoRootNotObjectText` / `kMemoMissingIdTextText` 唯一文本环 +
+  纯函数 `MemoJsonTooLargeText` / `MemoJsonParseErrorText` /
+  `MemoRootNotObjectText` / `MemoMissingIdTextText`
+  四腿同词消费（同单元内，零新依赖边），门测 memo 纯面直测一腿钉住
+  （真路四腿等值），改词即红；wire 零变。
 
 - **命名**：恒叫 memo（`runtime.inbox` 已是 turn 待执行队列，不复用 inbox 名）。
 - **归属**：备忘录属于项目工作区桶（`<home>/memo/<workspaceKey>/…`），
