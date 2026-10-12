@@ -2196,6 +2196,19 @@ begin
   CheckTrue(Pos('NoSuch', S) > 0, 'unknown-tool name kept');
 end;
 
+{ P2-105：成员失败前缀单源（纯面直测：纯函数同参确定 + 字面前缀/消息双钉住；
+  team worker except 块 Exception 腿生产同调，改词即红）。 }
+procedure TestSubagentMemberFailedTextSingleSource;
+var
+  S: string;
+begin
+  S := code888.runtime.subagent.SubagentMemberFailedText('boom');
+  CheckEqual(S, code888.runtime.subagent.SubagentMemberFailedText('boom'),
+    'member-failed wrapper deterministic');
+  CheckTrue(Pos('team member failed: ', S) = 1, 'member-failed word pinned');
+  CheckTrue(Pos('boom', S) > 0, 'member-failed message kept');
+end;
+
 procedure TestTurnMixedSerial;
 var
   Sess: TSession;
@@ -2349,6 +2362,7 @@ begin
   T.Test('P2-98 resilient text single-source', @TestSubagentResilientTextSingleSource);
   T.Test('P2-99 prefix text single-source', @TestSubagentPrefixTextSingleSource);
   T.Test('P2-101 unknown-tool text single-source', @TestSubagentUnknownToolTextSingleSource);
+  T.Test('P2-105 member-failed text single-source', @TestSubagentMemberFailedTextSingleSource);
   if not T.Run then
     Halt(1);
 end.

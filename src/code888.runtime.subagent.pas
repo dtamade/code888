@@ -267,6 +267,9 @@ const
   { P2-101：未知工具前缀（唯一文本环：turn 缺席腿 + subagent 缺席腿同词
     消费，门测同词钉住，改词即红）。 }
   kSubagentUnknownToolPrefix = 'unknown tool: ';
+  { P2-105：成员失败前缀（唯一文本环：team worker except 块 Exception 腿
+    同词消费，门测同词钉住，改词即红）。 }
+  kSubagentMemberFailedPrefix = 'team member failed: ';
   { bare 'recent' 缺 N 时的默认条数（单源 seeds） }
   kForkDefaultRecent = code888.runtime.subagent.seeds.kForkDefaultRecent;
 
@@ -418,6 +421,9 @@ function SubagentPrefixText(const AMsg: string): string; inline;
 { P2-101 未知工具前缀纯函数（叶常量唯一文本环；turn 缺席腿 + subagent
   缺席腿同词消费，门测同词钉住，改词即红）。 }
 function SubagentUnknownToolText(const AToolName: string): string; inline;
+{ P2-105 成员失败前缀纯函数（叶常量唯一文本环；team worker except 块
+  Exception 腿同词消费，门测同词钉住，改词即红）。 }
+function SubagentMemberFailedText(const AMsg: string): string; inline;
 { True=已决断（APart 已填，调用方 Continue），False=放行执行 }
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
@@ -927,6 +933,12 @@ end;
 function SubagentUnknownToolText(const AToolName: string): string; inline;
 begin
   Result := kSubagentUnknownToolPrefix + AToolName;
+end;
+
+{ P2-105 成员失败前缀纯函数（叶常量唯一文本环） }
+function SubagentMemberFailedText(const AMsg: string): string; inline;
+begin
+  Result := kSubagentMemberFailedPrefix + AMsg;
 end;
 
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
@@ -1792,7 +1804,7 @@ begin
       end;
       on E: Exception do
       begin
-        OutTxt := 'team member failed: ' + E.Message;
+        OutTxt := SubagentMemberFailedText(E.Message);
         Ok := False;
         St := tsFailed;
       end;
