@@ -4211,6 +4211,42 @@ begin
   end;
 end;
 
+{ P2-124：校验后缀单源直测（十三纯函数，ParseQuestions 题形七腿 + 选项形三腿 +
+  ValidateAnswers 三腿 + 无通道/提供者失败双腿生产同调：纯函数同参确定 +
+  字面全串十三钉住；改词即十五处生产 + 本腿同红） }
+procedure TestQuestionCheckSuffixSingleSource;
+begin
+  CheckEqual(QuestionMustBeObjectText(0),
+    QuestionMustBeObjectText(0),
+    'must-be-object wrapper deterministic');
+  CheckEqual('question 0 must be an object',
+    QuestionMustBeObjectText(0), 'must-be-object leg pinned');
+  CheckEqual('question 1 needs non-empty question text',
+    QuestionNeedsTextText(1), 'needs-text leg pinned');
+  CheckEqual('question 1 needs a non-empty options array',
+    QuestionNeedsOptionsText(1), 'needs-options leg pinned');
+  CheckEqual('question 0 has too many options (max 12)',
+    QuestionTooManyOptionsText(0, 12), 'too-many-options leg pinned');
+  CheckEqual('question 0 option 1 is not usable',
+    QuestionOptionNotUsableText(0, 1), 'option-not-usable leg pinned');
+  CheckEqual('question 0 option 1 must be a string or {label, description}',
+    QuestionOptionMustBeStrText(0, 1), 'option-must-be-str leg pinned');
+  CheckEqual('question 0 option 1 needs a non-empty label',
+    QuestionOptionNeedsLabelText(0, 1), 'option-needs-label leg pinned');
+  CheckEqual('question 0 has duplicate option label',
+    QuestionDupLabelText(0), 'dup-label leg pinned');
+  CheckEqual('question 0 has no selection',
+    QuestionNoSelectionText(0), 'no-selection leg pinned');
+  CheckEqual('question 0 allows a single selection',
+    QuestionSingleSelectionText(0), 'single-selection leg pinned');
+  CheckEqual('question 0 selection is not an option',
+    QuestionNotOptionText(0), 'not-option leg pinned');
+  CheckEqual('question requires an interactive channel (no answer provider); 2 question(s) recorded: q',
+    QuestionNoChannelText(2, 'q'), 'no-channel leg pinned');
+  CheckEqual('answer provider failed: boom',
+    QuestionProviderFailedText('boom'), 'provider-failed leg pinned');
+end;
+
 procedure TestQuestionSingleTwo;
 var
   Text: string;
@@ -7443,6 +7479,7 @@ begin
   T.Test('P2-114 question prefix single-source', @TestQuestionPrefixSingleSource);
   T.Test('P2-116 question empty-array single-source', @TestQuestionEmptyArraySingleSource);
   T.Test('P2-119 question residual single-source', @TestQuestionResidualSingleSource);
+  T.Test('P2-124 question check-suffix single-source', @TestQuestionCheckSuffixSingleSource);
   T.Test('wstools facade injection (ban-first + stamp)', @TestWsToolsFacadeInjection);
 
   if not T.Run then

@@ -76,6 +76,23 @@ function QuestionEmptyArrayText: string; inline;
   答数对齐 inline：纯字面转调。 }
 function QuestionTooManyText(const AMax: Integer): string;
 function QuestionAnswerCountText: string; inline;
+{ P2-124 校验后缀单源（ParseQuestions 题形七腿 + 选项形三腿 +
+  ValidateAnswers 三腿 + 无通道/提供者失败双腿共十五处手写，改词须十五改；
+  此处叶常量唯一文本环 + 纯函数，十五腿同词消费，门测同词钉住）。
+  非 inline 带数形经实现区既有 text.conv 边，接口段不新增 uses。 }
+function QuestionMustBeObjectText(const AIdx: Integer): string;
+function QuestionNeedsTextText(const AIdx: Integer): string;
+function QuestionNeedsOptionsText(const AIdx: Integer): string;
+function QuestionTooManyOptionsText(const AIdx, AMax: Integer): string;
+function QuestionOptionNotUsableText(const AQ, AO: Integer): string;
+function QuestionOptionMustBeStrText(const AQ, AO: Integer): string;
+function QuestionOptionNeedsLabelText(const AQ, AO: Integer): string;
+function QuestionDupLabelText(const AIdx: Integer): string;
+function QuestionNoSelectionText(const AIdx: Integer): string;
+function QuestionSingleSelectionText(const AIdx: Integer): string;
+function QuestionNotOptionText(const AIdx: Integer): string;
+function QuestionNoChannelText(const ACount: Integer; const ADigest: string): string;
+function QuestionProviderFailedText(const AMsg: string): string;
 function AnswersToJson(const AQuestions: TQuestionArray;
   const AAnswers: TQuestionAnswerArray): string;
 
@@ -109,6 +126,26 @@ const
   kQuestionTooManySuffix = ')';
   kQuestionAnswerCountText = 'answer count must match question count';
 
+  { P2-124 校验后缀叶常量唯一文本环（题形七后缀 + 选项形三后缀 +
+    校验三后缀 + 无通道前缀/中缀 + 提供者失败前缀 + 选项中缀；
+    十五腿同词消费，门测同词钉住）。 }
+  kQuestionMustBeObjectSuffix = ' must be an object';
+  kQuestionNeedsTextSuffix = ' needs non-empty question text';
+  kQuestionNeedsOptionsSuffix = ' needs a non-empty options array';
+  kQuestionTooManyOptionsPrefix = ' has too many options (max ';
+  kQuestionTooManyOptionsSuffix = ')';
+  kQuestionOptionNotUsableSuffix = ' is not usable';
+  kQuestionOptionMustBeStrSuffix = ' must be a string or {label, description}';
+  kQuestionOptionNeedsLabelSuffix = ' needs a non-empty label';
+  kQuestionDupLabelSuffix = ' has duplicate option label';
+  kQuestionNoSelectionSuffix = ' has no selection';
+  kQuestionSingleSelectionSuffix = ' allows a single selection';
+  kQuestionNotOptionSuffix = ' selection is not an option';
+  kQuestionNoChannelPrefix = 'question requires an interactive channel (no answer provider); ';
+  kQuestionNoChannelMiddle = ' question(s) recorded: ';
+  kQuestionProviderFailedPrefix = 'answer provider failed: ';
+  kQuestionOptionInfix = ' option ';
+
 { P2-114 校验前缀纯函数（叶常量唯一文本环） }
 function QuestionErrPrefixText(const AIdx: Integer): string;
 begin
@@ -118,7 +155,7 @@ end;
 { P2-114 选项前缀纯函数（叶常量唯一文本环：题前缀 + 选项缀） }
 function QuestionOptionPrefixText(const AQ, AO: Integer): string;
 begin
-  Result := QuestionErrPrefixText(AQ) + ' option ' + IntToStr(AO);
+  Result := QuestionErrPrefixText(AQ) + kQuestionOptionInfix + IntToStr(AO);
 end;
 
 { P2-116 空数组文面纯函数（叶常量唯一文本环） }
@@ -136,6 +173,72 @@ end;
 function QuestionAnswerCountText: string; inline;
 begin
   Result := kQuestionAnswerCountText;
+end;
+
+{ P2-124 校验后缀纯函数（叶常量唯一文本环） }
+function QuestionMustBeObjectText(const AIdx: Integer): string;
+begin
+  Result := QuestionErrPrefixText(AIdx) + kQuestionMustBeObjectSuffix;
+end;
+
+function QuestionNeedsTextText(const AIdx: Integer): string;
+begin
+  Result := QuestionErrPrefixText(AIdx) + kQuestionNeedsTextSuffix;
+end;
+
+function QuestionNeedsOptionsText(const AIdx: Integer): string;
+begin
+  Result := QuestionErrPrefixText(AIdx) + kQuestionNeedsOptionsSuffix;
+end;
+
+function QuestionTooManyOptionsText(const AIdx, AMax: Integer): string;
+begin
+  Result := QuestionErrPrefixText(AIdx) + kQuestionTooManyOptionsPrefix + IntToStr(AMax) + kQuestionTooManyOptionsSuffix;
+end;
+
+function QuestionOptionNotUsableText(const AQ, AO: Integer): string;
+begin
+  Result := QuestionOptionPrefixText(AQ, AO) + kQuestionOptionNotUsableSuffix;
+end;
+
+function QuestionOptionMustBeStrText(const AQ, AO: Integer): string;
+begin
+  Result := QuestionOptionPrefixText(AQ, AO) + kQuestionOptionMustBeStrSuffix;
+end;
+
+function QuestionOptionNeedsLabelText(const AQ, AO: Integer): string;
+begin
+  Result := QuestionOptionPrefixText(AQ, AO) + kQuestionOptionNeedsLabelSuffix;
+end;
+
+function QuestionDupLabelText(const AIdx: Integer): string;
+begin
+  Result := QuestionErrPrefixText(AIdx) + kQuestionDupLabelSuffix;
+end;
+
+function QuestionNoSelectionText(const AIdx: Integer): string;
+begin
+  Result := QuestionErrPrefixText(AIdx) + kQuestionNoSelectionSuffix;
+end;
+
+function QuestionSingleSelectionText(const AIdx: Integer): string;
+begin
+  Result := QuestionErrPrefixText(AIdx) + kQuestionSingleSelectionSuffix;
+end;
+
+function QuestionNotOptionText(const AIdx: Integer): string;
+begin
+  Result := QuestionErrPrefixText(AIdx) + kQuestionNotOptionSuffix;
+end;
+
+function QuestionNoChannelText(const ACount: Integer; const ADigest: string): string;
+begin
+  Result := kQuestionNoChannelPrefix + IntToStr(ACount) + kQuestionNoChannelMiddle + ADigest;
+end;
+
+function QuestionProviderFailedText(const AMsg: string): string;
+begin
+  Result := kQuestionProviderFailedPrefix + AMsg;
 end;
 
 procedure SetQuestionProvider(const AProvider: TQuestionProvider);
@@ -208,27 +311,26 @@ begin
     Q := Qs.ArrayGet(I);
     if (not Q.IsValid) or (not Q.IsObject) then
     begin
-      AErr := QuestionErrPrefixText(I) + ' must be an object';
+      AErr := QuestionMustBeObjectText(I);
       Exit;
     end;
     AQuestions[I].Header := GetStr(Q, 'header', '');
     AQuestions[I].Text := GetStr(Q, 'question', '');
     if Trim(AQuestions[I].Text) = '' then
     begin
-      AErr := QuestionErrPrefixText(I) + ' needs non-empty question text';
+      AErr := QuestionNeedsTextText(I);
       Exit;
     end;
     AQuestions[I].Multi := GetBool(Q, 'multi_select', False);
     Opts := Q.ObjectGet('options');
     if (not Opts.IsValid) or (Opts.Kind <> jnkArray) or (Opts.ArrayLen = 0) then
     begin
-      AErr := QuestionErrPrefixText(I) + ' needs a non-empty options array';
+      AErr := QuestionNeedsOptionsText(I);
       Exit;
     end;
     if Opts.ArrayLen > kQuestionMaxOptions then
     begin
-      AErr := QuestionErrPrefixText(I) + ' has too many options (max ' +
-        IntToStr(kQuestionMaxOptions) + ')';
+      AErr := QuestionTooManyOptionsText(I, kQuestionMaxOptions);
       Exit;
     end;
     NOpts := Integer(Opts.ArrayLen);
@@ -238,8 +340,7 @@ begin
       Opt := Opts.ArrayGet(J);
       if (not Opt.IsValid) then
       begin
-        AErr := QuestionOptionPrefixText(I, J) +
-          ' is not usable';
+        AErr := QuestionOptionNotUsableText(I, J);
         Exit;
       end;
       if Opt.Kind = jnkString then
@@ -254,21 +355,19 @@ begin
       end
       else
       begin
-        AErr := QuestionOptionPrefixText(I, J) +
-          ' must be a string or {label, description}';
+        AErr := QuestionOptionMustBeStrText(I, J);
         Exit;
       end;
       if Trim(AQuestions[I].Options[J].Caption) = '' then
       begin
-        AErr := QuestionOptionPrefixText(I, J) +
-          ' needs a non-empty label';
+        AErr := QuestionOptionNeedsLabelText(I, J);
         Exit;
       end;
       for K := 0 to J - 1 do
         if AQuestions[I].Options[K].Caption =
            AQuestions[I].Options[J].Caption then
         begin
-          AErr := QuestionErrPrefixText(I) + ' has duplicate option label';
+          AErr := QuestionDupLabelText(I);
           Exit;
         end;
     end;
@@ -293,12 +392,12 @@ begin
   begin
     if Length(AAnswers[I]) = 0 then
     begin
-      AErr := QuestionErrPrefixText(I) + ' has no selection';
+      AErr := QuestionNoSelectionText(I);
       Exit;
     end;
     if (not AQuestions[I].Multi) and (Length(AAnswers[I]) <> 1) then
     begin
-      AErr := QuestionErrPrefixText(I) + ' allows a single selection';
+      AErr := QuestionSingleSelectionText(I);
       Exit;
     end;
     for J := 0 to High(AAnswers[I]) do
@@ -312,7 +411,7 @@ begin
         end;
       if not Found then
       begin
-        AErr := QuestionErrPrefixText(I) + ' selection is not an option';
+        AErr := QuestionNotOptionText(I);
         Exit;
       end;
     end;
@@ -387,9 +486,7 @@ begin
   begin
     { headless fail-closed：拒绝并把问题记入结果（落事件轨可审计） }
     AResult := MakeErrResultCtx(TOOL_QUESTION, ACtx.LogicalRoot, AInput,
-      'question requires an interactive channel (no answer provider); ' +
-      IntToStr(Length(Questions)) + ' question(s) recorded: ' +
-      QuestionsDigest(Questions));
+      QuestionNoChannelText(Length(Questions), QuestionsDigest(Questions)));
     Exit(False);
   end;
   try
@@ -398,7 +495,7 @@ begin
     on E: Exception do
     begin
       AResult := MakeErrResultCtx(TOOL_QUESTION, ACtx.LogicalRoot, AInput,
-        'answer provider failed: ' + E.Message);
+        QuestionProviderFailedText(E.Message));
       Exit(False);
     end;
   end;
