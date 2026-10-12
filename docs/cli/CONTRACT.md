@@ -168,6 +168,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 204/0/0。
 
+### 5.11 uds 路径单源（P2-142，2026-10-12；§5.10 后追加，只增不改旧节）
+
+> 范围：cli.parse 四处 uds 路径后缀手写（ParseServerDaemonOptions 缺值/空值双腿 + ParseTuiOptions 缺值/空值双腿；重复/未知/互斥诸腿分属它环不动）。收敛：立 parse 叶常量 `kCliUdsRequiresPathText` / `kCliUdsRequiresNonEmptyPathText` 双后缀唯一文本环 + 双纯函数 `CliUdsRequiresPathText` / `CliUdsRequiresNonEmptyPathText`（纯字面转调 inline，同单元内零新依赖边），四腿同词消费 + 门测 phase1 纯面直测一腿（`test_phase1` 204→205：双纯函数确定 + 字面全串双钉住 + 真路四腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-134/135/136/137/138/139/140/141 前缀后缀未知互斥成对端口非法端点导出状态单源先例（本刀只收 uds 路径双形，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 205/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
