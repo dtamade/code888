@@ -136,6 +136,12 @@ function CliSessionRequiredText: string; inline;
   门测同词钉住）。 }
 function CliIdRequiredText: string; inline;
 function CliToolRequiredText: string; inline;
+{ P2-147 互斥对双腿单源（ParseExportOptions `--sanitize and --raw are mutually exclusive` 一腿 +
+  ParseBreakpointOptions `--approve and --deny are mutually exclusive` 一腿共两处手写，改词须两改；
+  此处叶常量双件唯一文本环 + 双纯函数，双腿同词消费，
+  门测同词钉住）。 }
+function CliSanitizeRawMutexText: string; inline;
+function CliApproveDenyMutexText: string; inline;
 
 implementation
 
@@ -314,6 +320,24 @@ end;
 function CliToolRequiredText: string; inline;
 begin
   Result := kCliToolRequiredText;
+end;
+
+  { P2-147 互斥对叶常量唯一文本环（双件；
+    Export sanitize/raw 一腿 + Breakpoint approve/deny 一腿同词消费，
+    门测同词钉住）。 }
+const
+  kCliSanitizeRawMutexText = '--sanitize and --raw are mutually exclusive';
+  kCliApproveDenyMutexText = '--approve and --deny are mutually exclusive';
+
+{ P2-147 互斥对纯函数（叶常量唯一文本环） }
+function CliSanitizeRawMutexText: string; inline;
+begin
+  Result := kCliSanitizeRawMutexText;
+end;
+
+function CliApproveDenyMutexText: string; inline;
+begin
+  Result := kCliApproveDenyMutexText;
 end;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
@@ -1123,7 +1147,7 @@ begin
   end;
   if SanSeen and RawSeen then
   begin
-    AErr := '--sanitize and --raw are mutually exclusive';
+    AErr := CliSanitizeRawMutexText;
     Exit;
   end;
   ASanitize := not RawSeen;
@@ -1598,7 +1622,7 @@ begin
   AHasTcp := AddrSeen and PortSeen;
   if ApprSeen and DenySeen then
   begin
-    AErr := '--approve and --deny are mutually exclusive';
+    AErr := CliApproveDenyMutexText;
     Exit;
   end;
   if (ASub = 'set') or (ASub = 'clear') or (ASub = 'decide') then
