@@ -113,6 +113,12 @@ function CliPortInvalidText: string; inline;
   门测同词钉住）。 }
 function CliUnknownTcpFlagText(const AOpt: string): string; inline;
 function CliUnknownTuiFlagText(const AOpt: string): string; inline;
+{ P2-141 未知导出/状态前缀单源（ParseExportOptions unknown export 一腿 +
+  ParseStateOptionsTcp unknown state 一腿共两处手写，改词须两改；
+  此处叶常量双前缀唯一文本环 + 双纯函数，双腿同词消费，
+  门测同词钉住）。 }
+function CliUnknownExportFlagText(const AOpt: string): string; inline;
+function CliUnknownStateFlagText(const AOpt: string): string; inline;
 
 implementation
 
@@ -225,6 +231,24 @@ end;
 function CliUnknownTuiFlagText(const AOpt: string): string; inline;
 begin
   Result := kCliUnknownTuiFlagPrefix + AOpt;
+end;
+
+  { P2-141 未知导出/状态叶常量唯一文本环（双前缀；
+    Export unknown export 一腿 + StateTcp unknown state 一腿同词消费，
+    门测同词钉住）。 }
+const
+  kCliUnknownExportFlagPrefix = 'unknown export flag: ';
+  kCliUnknownStateFlagPrefix = 'unknown state flag: ';
+
+{ P2-141 未知导出/状态纯函数（叶常量唯一文本环） }
+function CliUnknownExportFlagText(const AOpt: string): string; inline;
+begin
+  Result := kCliUnknownExportFlagPrefix + AOpt;
+end;
+
+function CliUnknownStateFlagText(const AOpt: string): string; inline;
+begin
+  Result := kCliUnknownStateFlagPrefix + AOpt;
 end;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
@@ -1027,7 +1051,7 @@ begin
       AShareLink := True
     else
     begin
-      AErr := 'unknown export flag: ' + ARest[I];
+      AErr := CliUnknownExportFlagText(ARest[I]);
       Exit;
     end;
     Inc(I);
@@ -1313,7 +1337,7 @@ begin
     end
     else
     begin
-      AErr := 'unknown state flag: ' + ARest[I];
+      AErr := CliUnknownStateFlagText(ARest[I]);
       Exit;
     end;
     Inc(I);

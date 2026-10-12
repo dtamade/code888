@@ -1411,6 +1411,33 @@ begin
     'true-path tui unknown leg equal');
 end;
 
+{ P2-141：未知导出/状态前缀单源直测（双纯函数，Export unknown export 一腿 +
+  StateTcp unknown state 一腿生产同调：纯函数同参确定 + 字面全串双钉住 +
+  真路双腿等值；改词即双处生产 + 本腿同红） }
+procedure TestCliUnknownExportStateSingleSource;
+var
+  XSession, XOut, XErr: string;
+  XSanitize, XShareLink: Boolean;
+  SSession, SAddr, SErr: string;
+  SPort: UInt16;
+  SHasTcp: Boolean;
+begin
+  CheckEqual(CliUnknownExportFlagText('--bogus'), CliUnknownExportFlagText('--bogus'),
+    'unknown-export wrapper deterministic');
+  CheckEqual('unknown export flag: --bogus', CliUnknownExportFlagText('--bogus'),
+    'unknown-export leg pinned');
+  CheckEqual('unknown state flag: --bogus', CliUnknownStateFlagText('--bogus'),
+    'unknown-state leg pinned');
+  CheckFalse(ParseExportOptions(['--bogus'],
+    XSession, XOut, XSanitize, XShareLink, XErr), 'export unknown rejected');
+  CheckEqual(CliUnknownExportFlagText('--bogus'), XErr,
+    'true-path export unknown leg equal');
+  CheckFalse(ParseStateOptionsTcp(['--bogus'],
+    SSession, SAddr, SPort, SHasTcp, SErr), 'state unknown rejected');
+  CheckEqual(CliUnknownStateFlagText('--bogus'), SErr,
+    'true-path state unknown leg equal');
+end;
+
 { P3-bpcli：argv 断点预判（全局 --deny<cls> 与 decide --deny 消解单源；
   analyze prompt 含断点词不误判；未知横杠词即 False） }
 procedure TestBreakpointPreScan;
@@ -11726,6 +11753,7 @@ begin
   T.Test('P2-138 cli tcp pair single-source', @TestCliTcpPairSingleSource);
   T.Test('P2-139 cli port-invalid single-source', @TestCliPortInvalidSingleSource);
   T.Test('P2-140 cli unknown-endpoint single-source', @TestCliUnknownEndpointSingleSource);
+  T.Test('P2-141 cli unknown-export-state single-source', @TestCliUnknownExportStateSingleSource);
   T.Test('cli breakpoint prescan (P3-bpcli)', @TestBreakpointPreScan);
   T.Test('cli breakpoint params json (P3-bpcli)', @TestBreakpointParamsJson);
   T.Test('cli breakpoint list text (P3-bpcli)', @TestBreakpointListText);
