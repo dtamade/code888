@@ -60,7 +60,8 @@ uses
   code888.tui.port,
   code888.tui.app.status,
   code888.version,
-  code888.hooks.executor;
+  code888.hooks.executor,
+  code888.runtime.turn;
 
 var
   T: TTestSuite;
@@ -10687,7 +10688,7 @@ begin
     ToolResults := CollectToolResults(Msg);
     CheckEqual(1, Length(ToolResults), '1 tool result');
     CheckFalse(ToolResults[0].Ok, 'blocked error');
-    CheckTrue(Pos('blocked by pre-tool hook', ToolResults[0].Error) > 0,
+    CheckTrue(Pos(code888.runtime.turn.kTurnPreToolBlockedPrefix, ToolResults[0].Error) > 0,
       'blocked reason');
     CheckEqual('Idle', Rt.GetState.State, 'end Idle');
   finally
@@ -10792,14 +10793,14 @@ begin
     ToolResults := CollectToolResults(Msg);
     CheckEqual(1, Length(ToolResults), '1 tool result');
     CheckFalse(ToolResults[0].Ok, 'blocked error');
-    CheckTrue(Pos('blocked by pre-tool hook', ToolResults[0].Error) > 0,
+    CheckTrue(Pos(code888.runtime.turn.kTurnPreToolBlockedPrefix, ToolResults[0].Error) > 0,
       'blocked reason');
     { post hook 观察到被拦结果 }
     I := 0;
     while (I < Length(GHookKinds)) and (GHookKinds[I] <> 'tool_result') do
       Inc(I);
     CheckTrue(I < Length(GHookKinds), 'post tool_result fired');
-    CheckTrue(Pos('blocked by pre-tool hook', GHookPayloads[I]) > 0,
+    CheckTrue(Pos(code888.runtime.turn.kTurnPreToolBlockedPrefix, GHookPayloads[I]) > 0,
       'post payload blocked');
     CheckEqual('Idle', Rt.GetState.State, 'end Idle');
   finally

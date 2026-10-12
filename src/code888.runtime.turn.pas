@@ -346,6 +346,10 @@ type
 const
   kTurnBreakpointPausedPrefix = 'breakpoint paused';
   kTurnNoConfirmChannelSuffix = 'no confirm channel';
+  { P2-102 前置钩拦截前缀单源（`blocked by pre-tool hook` 在 pre-hook
+    拦截分支手写，改词须多改；此处叶常量唯一文本环，turn 拦截分支同词消费，
+    门测同词钉住）。 }
+  kTurnPreToolBlockedPrefix = 'blocked by pre-tool hook';
 
 implementation
 
@@ -622,7 +626,7 @@ begin
     hfrBlocked:
       begin
         ToolRes := MakeToolResultError(ACall.Id, esExecuting,
-          'blocked by pre-tool hook: ' + ACall.Name);
+          kTurnPreToolBlockedPrefix + ': ' + ACall.Name);
         APart := MakeToolResultPart(ToolRes);
         FHook.FireHook(htPostToolUse, 'tool_result',
           HookPayloadToolResult(ACall.Name, ToolRes));
