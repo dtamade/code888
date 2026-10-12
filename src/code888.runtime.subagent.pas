@@ -883,7 +883,7 @@ begin
     ConfirmAlways) then
   begin
     APart := MakeToolResultPart(
-      MakeToolResultError(ACall.Id, esAuthorizing, 'confirm callback failed'));
+      MakeToolResultError(ACall.Id, esAuthorizing, ConfirmCallbackFailedText));
     Exit(True);
   end;
   AH.ApprovePut(ApproveKey, ApproveOk);

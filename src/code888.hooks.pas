@@ -149,6 +149,11 @@ function HookPayloadSessionId(const ASessionId: string): string;
 { B69：拒绝错误文面单源（主 turn/子代理双消费防漂移）：无理由保持
   'user denied: <tool>' 旧文面逐字；有理由追加 ' (feedback: <text>)' }
 function ConfirmDenyMessage(const AToolName, AFeedback: string): string;
+{ P2-86：确认回调失败文面单源（turn 双分支 + 子代理单分支三消费防漂移：
+  B87/B88 确认梯子终端分支由 RunCase 钉住字面，生产侧三处手写同值多写，
+  改词须多改；此处纯函数唯一文本环，三分支同词消费，门测同词钉住，
+  零新依赖边——turn/subagent/phase1 门测既有 hooks 边不动）。 }
+function ConfirmCallbackFailedText: string;
 { budget_exhausted 专属段：reason }
 function HookPayloadBudgetExhausted(const AReason: string): string;
 { L6 OOM 观测段（post-tool 域：tool + limit_mb + error；沿 budget_exhausted
@@ -219,6 +224,11 @@ begin
   Result := 'user denied: ' + AToolName;
   if AFeedback <> '' then
     Result := Result + ' (feedback: ' + AFeedback + ')';
+end;
+
+function ConfirmCallbackFailedText: string;
+begin
+  Result := 'confirm callback failed';
 end;
 
 function HookPayloadBudgetExhausted(const AReason: string): string;

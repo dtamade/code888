@@ -1172,6 +1172,15 @@ begin
     ConfirmDenyMessage('Bash', 'no'), 'shape shared across tools');
 end;
 
+{ P2-86：确认回调失败文面单源直测（hooks ConfirmCallbackFailedText，
+  turn 双分支 + 子代理单分支三消费：回调返 False 即独立错误面，
+  与 needs-confirm/denied 分支互斥；改词即三处生产 + 两处门测同红） }
+procedure TestConfirmCallbackFailedText;
+begin
+  CheckEqual('confirm callback failed', ConfirmCallbackFailedText,
+    'failed keeps verbatim');
+end;
+
 { B122：payload wire 形状直测（纯函数；派发门测手写字面量，
   构造侧字段漂移无钉——外部执行器跨进程按字段解析）。 }
 procedure TestHookPayloadWireShapes;
@@ -1313,6 +1322,7 @@ begin
   T.Test('hooks gate fail-closed on timeout (K105)', @TestGateFailClosedOnTimeout);
   T.Test('hooks gate invoke command timeout (K105)', @TestGateInvokeCommandTimeout);
   T.Test('hooks confirm deny message single source (B81)', @TestConfirmDenyMessage);
+  T.Test('hooks confirm callback failed single source (P2-86)', @TestConfirmCallbackFailedText);
   T.Test('hooks payload wire shapes (B122)', @TestHookPayloadWireShapes);
   T.Test('K5.3 exec burst FIFO pressure', @TestK53ExecBurstFifo);
 

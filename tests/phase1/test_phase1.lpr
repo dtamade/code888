@@ -4958,7 +4958,7 @@ begin
     '[Authorizing] user denied: plan', 1);
   { 回调失败独立错误面 }
   RunCase('callback-fail', False, True, False, False,
-    '[Authorizing] confirm callback failed', 2);
+    '[Authorizing] ' + ConfirmCallbackFailedText, 2);
   { 无回调（run_agent 走存储批准）→ needs-confirm }
   RunCase('no-callback', False, False, True, True,
     '[Authorizing] needs confirm: plan', 0);
@@ -11274,7 +11274,7 @@ begin
   { 存储重放拒绝保持裸文且不再问 }
   RunCase('store-deny', True, False, '[Authorizing] user denied: plan', 0);
   { 回调失败独立错误面 }
-  RunCase('callback-fail', False, True, '[Authorizing] confirm callback failed', 1);
+  RunCase('callback-fail', False, True, '[Authorizing] ' + ConfirmCallbackFailedText, 1);
 end;
 
 procedure TestRuntimePlanConfirm;
