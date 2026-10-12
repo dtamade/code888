@@ -153,6 +153,11 @@ function GetState: SessionSnapshot;
   单源 + 纯函数 `SubagentToolReturnedFalseText`：turn 主路腿 + subagent
   嵌套腿同词消费（turn 经既有 subagent 边，零新依赖边），门测 team 纯面
   直测钉住，P2-96）。
+  输入校验文面恒为 `run_agent: invalid input json` / `run_agent: missing prompt`
+  （叶常量 `kSubagentInvalidInputJson` / `kSubagentMissingPrompt` 单源 +
+  纯函数 `SubagentInvalidInputJsonText` / `SubagentMissingPromptText`：
+  `RunSubagentOpts` 解析段双腿同词消费，门测 team 纯面字面双钉住 +
+  真路双腿等值双断言钉住，P2-97）。
 - **`TSubagentTeam`**（core `ThreadPool` 扇出，一次性 Spawn，cap
   `kTeamMaxMembers = 8`）：`Spawn`（空表/超帽/重复=无副作用 False；
   登记簿 `RegisterStart` 主线程有序先行）→ `WaitAll`（<0 无限，与串行
