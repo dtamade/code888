@@ -790,7 +790,7 @@ begin
   V := AInput.ObjectGet('dry_run');
   DryRun := (V.IsValid) and (V.Kind = jnkBool) and V.AsBool;
   if ACtx.LogicalRoot = '' then
-    Exit(Fail('empty logical root'));
+    Exit(Fail(ToolEmptyLogicalRootText));
   if not ParseUnifiedPatch(PatchText, Files, Err) then
     Exit(Fail(Err));
   AppliedList := nil;

@@ -31,11 +31,18 @@ const
     tools.* 输入守卫同词消费，门测同词钉住）。 }
   kToolInputMustBeObject = 'input must be an object';
 
+  { P2-120 空根叶常量唯一文本环（`empty logical root` 三腿；
+    search/lsp/patch 空根守卫同词消费，门测同词钉住）。 }
+  kToolEmptyLogicalRoot = 'empty logical root';
+
 { L6：是否为 OOM 具名失败（纯函数） }
 function IsOomToolError(const AError: string): Boolean;
 { P2-117 输入形文面单源（叶常量唯一文本环 + 纯函数，十七腿同词消费，
   门测同词钉住）。 }
 function ToolInputMustBeObjectText: string; inline;
+{ P2-120 空根文面单源（叶常量唯一文本环 + 纯函数，三腿同词消费，
+  门测同词钉住）。 }
+function ToolEmptyLogicalRootText: string; inline;
 
 implementation
 
@@ -98,6 +105,12 @@ end;
 function ToolInputMustBeObjectText: string; inline;
 begin
   Result := kToolInputMustBeObject;
+end;
+
+{ P2-120 空根文面纯函数（叶常量唯一文本环） }
+function ToolEmptyLogicalRootText: string; inline;
+begin
+  Result := kToolEmptyLogicalRoot;
 end;
 
 end.

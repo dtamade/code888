@@ -2323,6 +2323,37 @@ begin
     'true-path leg contained');
 end;
 
+{ P2-120：空根文面单源直测（ToolEmptyLogicalRootText，search/lsp/patch
+  空根守卫三腿生产同调：纯函数确定 + 字面全串钉住 + 真路含子串；
+  改词即三处生产 + 本腿同红） }
+procedure TestToolEmptyLogicalRootSingleSource;
+var
+  Ctx: TToolContext;
+  B: IJsonBuilder;
+  Doc: IJsonDocument;
+  R: TToolResult;
+begin
+  CheckEqual(ToolEmptyLogicalRootText,
+    ToolEmptyLogicalRootText,
+    'empty-root wrapper deterministic');
+  CheckEqual('empty logical root',
+    ToolEmptyLogicalRootText, 'empty-root leg pinned');
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '';
+  B := JsonBuilder(64);
+  B.BeginObject;
+  B.Key('patch');
+  B.Str('--- a/note.txt' + #10 + '+++ b/note.txt' + #10 +
+    '@@ -1,1 +1,1 @@' + #10 + '-a' + #10 + '+b' + #10);
+  B.EndObject;
+  TryJsonParse(B.ToString, Doc);
+  CheckTrue(Assigned(Doc), 'empty-root probe input parses');
+  CheckFalse(ToolApplyPatch(Ctx, Doc.Root, R), 'empty root fails');
+  CheckFalse(R.Ok, 'result not ok');
+  CheckTrue(Pos(ToolEmptyLogicalRootText, R.Error) > 0,
+    'true-path leg contained');
+end;
+
 { B104：非法输入进 Exec 必须落干净错误而非崩溃（守卫自身的 IsObject
   在空 doc 上即 AV；修后经 snippet fail-closed 通道返回）。 }
 procedure TestExecInvalidInputCleanError;
@@ -7099,6 +7130,7 @@ begin
   T.Test('tool input snippet (B104)', @TestToolInputSnippet);
   T.Test('tool error text (B104)', @TestMakeToolErrText);
   T.Test('P2-117 input-shape single-source', @TestToolInputMustBeObjectSingleSource);
+  T.Test('P2-120 empty-root single-source', @TestToolEmptyLogicalRootSingleSource);
   T.Test('exec invalid input clean error (B104)', @TestExecInvalidInputCleanError);
   T.Test('truncate exact max lines (B99)', @TestTruncateExactMaxLinesUntouched);
   T.Test('truncate over max lines marker (B99)', @TestTruncateOverMaxLinesMarker);

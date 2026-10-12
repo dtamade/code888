@@ -483,7 +483,7 @@ begin
   ARoot := ACtx.LogicalRoot;
   if ARoot = '' then
   begin
-    AResult := MakeErrResultCtx(ATool, '', AInput, 'empty logical root');
+    AResult := MakeErrResultCtx(ATool, '', AInput, ToolEmptyLogicalRootText);
     Exit;
   end;
   Sub := StrField(AInput, 'path', '');
