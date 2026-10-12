@@ -217,6 +217,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 211/0/0。
 
+### 5.18 daemon 裸端口非法单源（P2-149，2026-10-12；§5.17 后追加，只增不改旧节）
+
+> 范围：cli.parse 一处 daemon 裸形 `'--port invalid'` 手写（ParseServerDaemonOptions daemon 裸端口一腿；P2-139 带后缀 `'--port invalid (want 1..65535)'` 四腿分属它文不动）。收敛：立 parse 叶常量 `kCliDaemonPortInvalidText` 唯一文本环 + 纯函数 `CliDaemonPortInvalidText`（纯字面转调 inline，同单元内零新依赖边），一腿同词消费 + 门测 phase1 纯面直测一腿（`test_phase1` 211→212：纯函数确定 + 字面全串钉住 + 真路一腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-139 端口非法单源先例（本刀只收 daemon 裸形残留，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 212/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
