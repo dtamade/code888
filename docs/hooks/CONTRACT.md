@@ -103,6 +103,11 @@ procedure SetExternalExecutor(AExecutor: THookExecutor);
   B87/B88 确认梯子无回调分支由 phase1 RunCase 钉住字面）——纯函数唯一文本环，
   生产/门测同词消费，改词即红；phase1 门测期望经既有 hooks 边拼串，
   turn/subagent 经既有 hooks 边直调，零新依赖边。
+- **门超时/拦截文面单源（P2-109）**：`GateTimeoutText`（超时形，外部显式腿 +
+  同步核超时腿双消费）+ `GateBlockedTimeoutText`（拦截形，同步核 hdBlock
+  腿消费 = 前缀 + 超时纯函数同词）——叶常量 `kGateTimeoutPrefix` /
+  `kGateBlockedPrefix` 唯一文本环，生产三腿同词消费，门测 hooks 纯面直测
+  一腿钉住，改词即红；执行器默认腿分属它文不动；零新依赖边。
 
 不变量 #3a-#3e 已并入 §4 #3（2026-08-15 落地修订）。内置参考实现 `THookExecutorImpl`（`code888.hooks.executor`）：专用消费者线程保 FIFO + 有界任务队列 + gate 有界等待裁决（超时/异常/投递失败 → `hfrBlocked` fail-closed）+ Shutdown 排空后 join。设计详文见 [EXECUTOR.md](./EXECUTOR.md)。B21 加固：构造容量 `<1` 抛错、构造超时 `≤0` 回落默认、荒谬等待（溢出域）不投递直接拒绝。
 
