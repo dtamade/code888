@@ -4170,6 +4170,39 @@ begin
   end;
 end;
 
+{ P2-116：空数组文面单源直测（QuestionEmptyArrayText，非数组形 +
+  空数组形双腿生产同调：纯函数确定 + 字面全串钉住 + 真路空数组腿等值；
+  改词即两处生产 + 本腿同红） }
+procedure TestQuestionEmptyArraySingleSource;
+var
+  Text: string;
+  Ok: Boolean;
+  Ran: Boolean;
+  Doc: IJsonDocument;
+  Qs: TQuestionArray;
+  Err: string;
+begin
+  CheckEqual(QuestionEmptyArrayText,
+    QuestionEmptyArrayText,
+    'question empty-array wrapper deterministic');
+  CheckEqual('questions must be a non-empty array',
+    QuestionEmptyArrayText, 'empty-array leg pinned');
+  SetQuestionProvider(@StubAnswerSingle);
+  try
+    Ran := RunQuestion('{"questions":[]}',
+      Text, Ok);
+    CheckFalse(Ran, 'empty array fails');
+    CheckFalse(Ok, 'not ok');
+    TryJsonParse('{"questions":[]}', Doc);
+    CheckTrue(Assigned(Doc), 'empty-array probe input parses');
+    CheckFalse(ParseQuestions(Doc.Root, Qs, Err), 'empty-array probe parse fails');
+    CheckEqual(QuestionEmptyArrayText,
+      Err, 'true-path empty-array leg equal');
+  finally
+    ClearQuestionProvider;
+  end;
+end;
+
 { ── Wave 1 刀 4：补丁工具 ─────────────────────────────────────────────── }
 
 const
@@ -7195,6 +7228,7 @@ begin
   T.Test('P2-112 registry unavailable single-source', @TestRegistryUnavailableText);
   T.Test('P2-113 registry instance-missing single-source', @TestRegistryInstanceMissingText);
   T.Test('P2-114 question prefix single-source', @TestQuestionPrefixSingleSource);
+  T.Test('P2-116 question empty-array single-source', @TestQuestionEmptyArraySingleSource);
   T.Test('wstools facade injection (ban-first + stamp)', @TestWsToolsFacadeInjection);
 
   if not T.Run then

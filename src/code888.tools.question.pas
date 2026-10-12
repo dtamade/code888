@@ -64,6 +64,11 @@ function ValidateAnswers(const AQuestions: TQuestionArray;
   text.conv 边，接口段不新增 uses。 }
 function QuestionErrPrefixText(const AIdx: Integer): string;
 function QuestionOptionPrefixText(const AQ, AO: Integer): string;
+{ P2-116 空数组文面单源（`questions must be a non-empty array` 双腿：
+  非数组形 + 空数组形共两处手写，改词须两改；此处叶常量唯一文本环 +
+  纯函数，双腿同词消费，门测同词钉住）。inline：纯字面转调，P2-95/96
+  纯函数同形。 }
+function QuestionEmptyArrayText: string; inline;
 function AnswersToJson(const AQuestions: TQuestionArray;
   const AAnswers: TQuestionAnswerArray): string;
 
@@ -87,6 +92,10 @@ const
     ValidateAnswers 六腿同词消费，门测同词钉住）。 }
   kQuestionErrPrefix = 'question ';
 
+  { P2-116 空数组叶常量唯一文本环（非数组形 + 空数组形双腿同词消费，
+    门测同词钉住）。 }
+  kQuestionEmptyArrayText = 'questions must be a non-empty array';
+
 { P2-114 校验前缀纯函数（叶常量唯一文本环） }
 function QuestionErrPrefixText(const AIdx: Integer): string;
 begin
@@ -97,6 +106,12 @@ end;
 function QuestionOptionPrefixText(const AQ, AO: Integer): string;
 begin
   Result := QuestionErrPrefixText(AQ) + ' option ' + IntToStr(AO);
+end;
+
+{ P2-116 空数组文面纯函数（叶常量唯一文本环） }
+function QuestionEmptyArrayText: string; inline;
+begin
+  Result := kQuestionEmptyArrayText;
 end;
 
 procedure SetQuestionProvider(const AProvider: TQuestionProvider);
@@ -149,12 +164,12 @@ begin
   Qs := AInput.ObjectGet('questions');
   if (not Qs.IsValid) or (Qs.Kind <> jnkArray) then
   begin
-    AErr := 'questions must be a non-empty array';
+    AErr := QuestionEmptyArrayText;
     Exit;
   end;
   if Qs.ArrayLen = 0 then
   begin
-    AErr := 'questions must be a non-empty array';
+    AErr := QuestionEmptyArrayText;
     Exit;
   end;
   if Qs.ArrayLen > kQuestionMaxQuestions then
