@@ -71,6 +71,9 @@ end;
 // ExecCtxFromToolCtx / NetCtxFromToolCtx / ToolCtxFromSlices（后者 LogicalRoot/Cancel 以 Exec 侧为准，裁决面取 Net 侧）。
 // 窄签名新代码优先：TExecToolInvoke / TNetToolInvoke；注册表 TToolInvoke 保持旧签名一轮。
 // 窄 emit 与旧语义同：EmitExecProgress / EmitExecStream（nil 安全 no-op）。
+// 缺席文面单源（P2-111）：`converter: <kind> invoke is nil` 在三桥接 nil 守卫（exec/net/tool）手写收敛；
+// 叶常量 `kConverterNilPrefix` / `kConverterNilSuffix` 唯一文本环 + 纯函数 `ConverterInvokeNilText`
+// 三腿同词消费，门测 tools 纯面直测一腿钉住，改词即红；wire 零变。
 
 type TToolProgress = record
   Kind: TToolProgressKind   // tpStarted / tpProgress / tpCompleted
