@@ -455,6 +455,10 @@ function ParseIdentityParams(const P: TJsonValue;
 - **面**：`check_server_e2e.py` 场景 G + G2（脚本单文件，src 零改动；UDS/TCP 双臂 `turn cancel` 幂等 null + 缺席 -32602 + 关停退出 0；与 E/F 预载场景同形，补 P2-40 CLI 面 live 缺口）。
 - **门测**：e2e A–G 全绿 + `test_phase1` 194/0/0 + `test_daemon` 81/0/0 + `test_loop` 84/0/0 + `test_rpc` 23/0/0 + `test_agent` 137/0/0。
 
+## 9.20 daemon 文面单源（P2-127，2026-10-12；§9.19 后追加，只增不改旧节）
+
+- **面**：`DaemonListSessions` 三腿（坏帧/根非对象/缺 sessions 数组）+ `DaemonSnapshotToPlain` 五腿（坏帧/根非对象/缺 state/缺 messages/缺 events）+ `DaemonRulesToText` 三腿（坏帧/根非对象/缺 rules）共十一处手写收敛；叶常量 `kDaemonListNotJsonText` / `kDaemonListNotObjectText` / `kDaemonListMissingSessionsText` / `kDaemonSnapshotNotJsonText` / `kDaemonSnapshotNotObjectText` / `kDaemonSnapshotMissingStateText` / `kDaemonSnapshotMissingMessagesText` / `kDaemonSnapshotMissingEventsText` / `kDaemonRulesNotJsonText` / `kDaemonRulesNotObjectText` / `kDaemonRulesMissingRulesText` 唯一文本环 + 纯函数 `DaemonListNotJsonText` / `DaemonListNotObjectText` / `DaemonListMissingSessionsText` / `DaemonSnapshotNotJsonText` / `DaemonSnapshotNotObjectText` / `DaemonSnapshotMissingStateText` / `DaemonSnapshotMissingMessagesText` / `DaemonSnapshotMissingEventsText` / `DaemonRulesNotJsonText` / `DaemonRulesNotObjectText` / `DaemonRulesMissingRulesText` 十一腿同词消费（同单元内，零新依赖边），门测 superset 纯面直测一腿钉住（真路十一腿等值），改词即红；wire 零变。
+
 ## 10. 相关文档
 
 | 文档 | 说明 |
