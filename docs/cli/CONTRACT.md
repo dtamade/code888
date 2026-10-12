@@ -182,6 +182,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 206/0/0。
 
+### 5.13 取值直写单源（P2-144，2026-10-12；§5.12 后追加，只增不改旧节）
+
+> 范围：cli.parse 十九处取值直写手写（Daemon addr 缺值/空值 + port 缺值三腿 + Export session 缺值/空值 + out 缺值/空值四腿 + Endpoint addr 缺值/空值 + port 缺值三腿 + Tui addr 缺值/空值 + port 缺值三腿 + StateTcp session 缺值/空值 + addr 缺值/空值 + port 缺值五腿 + Breakpoint port 缺值一腿；SkipRelay/TakeRelay/TakeValue 三形已单源不动）。收敛：十九腿改 `CliRequiresValueText` / `CliRequiresNonEmptyText` 同词消费（replaceAll 同形十九腿逐个核实恰十九处；同单元内零新依赖边）+ 门测 phase1 纯面直测一腿（`test_phase1` 206→207：双纯函数确定 + 字面全串六钉住 + 真路十九腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-135 取值后缀单源先例（本刀只收取值直写残留，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 207/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
