@@ -354,6 +354,13 @@ const
     改词须多改；此处叶常量唯一文本环，turn 步限分支同词消费，
     门测同词钉住）。 }
   kTurnStepLimitPrefix = 'step limit reached: ';
+  { P2-104 宿主缺席前缀单源（`TTurnRunner: host lacks X` 在构造九路
+    QueryInterface 守卫手写，改词须九改；此处叶常量唯一文本环 + 纯函数，
+    九腿同词消费，门测同词钉住）。 }
+  kTurnHostLacksPrefix = 'TTurnRunner: host lacks ';
+
+{ 宿主缺席文面纯函数（叶常量唯一文本环；构造九路守卫同词消费）。 }
+function TurnHostLacksText(const AIntfName: string): string; inline;
 
 implementation
 
@@ -370,29 +377,35 @@ uses
     P2-89 单源收敛）。 }
   code888.runtime.steer;
 
+{ P2-104 宿主缺席文面纯函数（叶常量唯一文本环） }
+function TurnHostLacksText(const AIntfName: string): string; inline;
+begin
+  Result := kTurnHostLacksPrefix + AIntfName;
+end;
+
 constructor TTurnRunner.Create(AHost: ITurnHost);
 begin
   inherited Create;
   { K2：小接口逐一解析（QueryInterface 能力探测，沿 provider/agentbridge 惯例）；
     任一缺失说明宿主未实现聚合别名，直接拒收 }
   if AHost.QueryInterface(IBudgetHost, FBudget) <> 0 then
-    raise ECore.Create('TTurnRunner: host lacks IBudgetHost');
+    raise ECore.Create(TurnHostLacksText('IBudgetHost'));
   if AHost.QueryInterface(IApprovalHost, FApproval) <> 0 then
-    raise ECore.Create('TTurnRunner: host lacks IApprovalHost');
+    raise ECore.Create(TurnHostLacksText('IApprovalHost'));
   if AHost.QueryInterface(IToolCtxHost, FToolCtx) <> 0 then
-    raise ECore.Create('TTurnRunner: host lacks IToolCtxHost');
+    raise ECore.Create(TurnHostLacksText('IToolCtxHost'));
   if AHost.QueryInterface(IHookHost, FHook) <> 0 then
-    raise ECore.Create('TTurnRunner: host lacks IHookHost');
+    raise ECore.Create(TurnHostLacksText('IHookHost'));
   if AHost.QueryInterface(IDrainHost, FDrain) <> 0 then
-    raise ECore.Create('TTurnRunner: host lacks IDrainHost');
+    raise ECore.Create(TurnHostLacksText('IDrainHost'));
   if AHost.QueryInterface(IContextHost, FCtx) <> 0 then
-    raise ECore.Create('TTurnRunner: host lacks IContextHost');
+    raise ECore.Create(TurnHostLacksText('IContextHost'));
   if AHost.QueryInterface(IRequestHost, FReq) <> 0 then
-    raise ECore.Create('TTurnRunner: host lacks IRequestHost');
+    raise ECore.Create(TurnHostLacksText('IRequestHost'));
   if AHost.QueryInterface(IFinishHost, FFin) <> 0 then
-    raise ECore.Create('TTurnRunner: host lacks IFinishHost');
+    raise ECore.Create(TurnHostLacksText('IFinishHost'));
   if AHost.QueryInterface(ITeamHost, FTeam) <> 0 then
-    raise ECore.Create('TTurnRunner: host lacks ITeamHost');
+    raise ECore.Create(TurnHostLacksText('ITeamHost'));
   { 推理宿主不在 turn 宿主链上：经 ITeamHost.SubHost 方法取得（原 FHost.SubHost） }
   FSub := FTeam.SubHost;
   if FSub = nil then

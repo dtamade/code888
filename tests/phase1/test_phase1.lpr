@@ -8991,6 +8991,18 @@ begin
   end;
 end;
 
+procedure TestTurnHostLacksTextSingleSource;
+var
+  S: string;
+begin
+  S := code888.runtime.turn.TurnHostLacksText('IBudgetHost');
+  CheckEqual(S, code888.runtime.turn.TurnHostLacksText('IBudgetHost'),
+    'host-lacks wrapper deterministic');
+  CheckEqual('TTurnRunner: host lacks IBudgetHost', S, 'host-lacks word pinned');
+  CheckEqual('TTurnRunner: host lacks ITeamHost',
+    code888.runtime.turn.TurnHostLacksText('ITeamHost'), 'host-lacks tail leg same ring');
+end;
+
 procedure TestRuntimeStepLimit;
 var
   Sess: TSession;
@@ -11599,6 +11611,7 @@ begin
   T.Test('runtime budget tools (M8 S11)', @TestRuntimeBudgetToolsExhausted);
   T.Test('runtime provider error to failed (M8 S12)', @TestRuntimeProviderErrorToFailed);
   T.Test('runtime step limit (M8 S13)', @TestRuntimeStepLimit);
+  T.Test('turn host-lacks text single-source (P2-104)', @TestTurnHostLacksTextSingleSource);
   T.Test('runtime doom-loop ask stop (M8 ③)', @TestRuntimeDoomLoopAskStop);
   T.Test('runtime doom-loop ask continue (M8 ③)', @TestRuntimeDoomLoopAskContinue);
   T.Test('runtime doom-loop no callback stops (M8 ③)', @TestRuntimeDoomLoopNoCallbackStops);
