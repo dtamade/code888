@@ -874,7 +874,7 @@ begin
   if not AH.HasConfirmCallback then
   begin
     APart := MakeToolResultPart(
-      MakeToolResultError(ACall.Id, esAuthorizing, 'needs confirm: ' + ACall.Name));
+      MakeToolResultError(ACall.Id, esAuthorizing, NeedsConfirmText(ACall.Name)));
     Exit(True);
   end;
   ConfirmFeedback := '';

@@ -4961,7 +4961,7 @@ begin
     '[Authorizing] ' + ConfirmCallbackFailedText, 2);
   { 无回调（run_agent 走存储批准）→ needs-confirm }
   RunCase('no-callback', False, False, True, True,
-    '[Authorizing] needs confirm: plan', 0);
+    '[Authorizing] ' + NeedsConfirmText('plan'), 0);
 end;
 
 procedure TestRuntimeToolPermissionDenied;
@@ -11400,7 +11400,7 @@ begin
   RunCase(False, False, LConfirmN, LLastTool, LErr, LOk, LApprovedN,
     LDeniedN);
   CheckFalse(LOk, 'no callback: plan not executed');
-  CheckTrue(Pos('needs confirm: plan', LErr) > 0, 'needs-confirm recorded');
+  CheckTrue(Pos(NeedsConfirmText('plan'), LErr) > 0, 'needs-confirm recorded');
   CheckEqual(0, LApprovedN, 'no callback: no approval audit');
   CheckEqual(0, LDeniedN, 'no callback: no deny audit');
   { 批准 → 执行 ok，经 plan 回调 }

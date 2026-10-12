@@ -1181,6 +1181,15 @@ begin
     'failed keeps verbatim');
 end;
 
+{ P2-87：无回调待确认文面单源直测（hooks NeedsConfirmText，
+  turn 单分支 + 子代理单分支双消费：无确认回调即独立待确认面，
+  与 needs-confirm/denied/failed 三分支互斥；改词即双处生产 + 两处门测同红） }
+procedure TestNeedsConfirmText;
+begin
+  CheckEqual('needs confirm: plan', NeedsConfirmText('plan'),
+    'needs keeps tool suffix verbatim');
+end;
+
 { B122：payload wire 形状直测（纯函数；派发门测手写字面量，
   构造侧字段漂移无钉——外部执行器跨进程按字段解析）。 }
 procedure TestHookPayloadWireShapes;
@@ -1323,6 +1332,7 @@ begin
   T.Test('hooks gate invoke command timeout (K105)', @TestGateInvokeCommandTimeout);
   T.Test('hooks confirm deny message single source (B81)', @TestConfirmDenyMessage);
   T.Test('hooks confirm callback failed single source (P2-86)', @TestConfirmCallbackFailedText);
+  T.Test('hooks needs confirm single source (P2-87)', @TestNeedsConfirmText);
   T.Test('hooks payload wire shapes (B122)', @TestHookPayloadWireShapes);
   T.Test('K5.3 exec burst FIFO pressure', @TestK53ExecBurstFifo);
 

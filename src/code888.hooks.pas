@@ -154,6 +154,11 @@ function ConfirmDenyMessage(const AToolName, AFeedback: string): string;
   改词须多改；此处纯函数唯一文本环，三分支同词消费，门测同词钉住，
   零新依赖边——turn/subagent/phase1 门测既有 hooks 边不动）。 }
 function ConfirmCallbackFailedText: string;
+{ P2-87：无回调待确认文面单源（turn 单分支 + 子代理单分支双消费防漂移：
+  B87/B88 确认梯子无回调分支由 RunCase 钉住字面，生产侧双处手写同值多写，
+  改词须多改；此处纯函数唯一文本环，双分支同词消费，门测同词钉住，
+  零新依赖边——turn/subagent/phase1 门测既有 hooks 边不动）。 }
+function NeedsConfirmText(const AToolName: string): string;
 { budget_exhausted 专属段：reason }
 function HookPayloadBudgetExhausted(const AReason: string): string;
 { L6 OOM 观测段（post-tool 域：tool + limit_mb + error；沿 budget_exhausted
@@ -229,6 +234,11 @@ end;
 function ConfirmCallbackFailedText: string;
 begin
   Result := 'confirm callback failed';
+end;
+
+function NeedsConfirmText(const AToolName: string): string;
+begin
+  Result := 'needs confirm: ' + AToolName;
 end;
 
 function HookPayloadBudgetExhausted(const AReason: string): string;

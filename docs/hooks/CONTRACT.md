@@ -56,7 +56,7 @@ function DeregisterHook(id: HookId): void
 
 ### 3.2 外部执行器（已落地，2026-08-15）
 
-> **状态**：`落地`——实现 + 门测 46 项全绿（test_hooks 24→30→45→46；落地时 EXEC-* 6 项，现行含 K105/B81/B122/K5.3/S6/P2-86 增量）；激活条件 1/2 均已满足（module-registry 审查结论与门测见 [EXECUTOR.md](./EXECUTOR.md)）。
+> **状态**：`落地`——实现 + 门测 47 项全绿（test_hooks 24→30→45→46→47；落地时 EXEC-* 6 项，现行含 K105/B81/B122/K5.3/S6/P2-86/P2-87 增量）；激活条件 1/2 均已满足（module-registry 审查结论与门测见 [EXECUTOR.md](./EXECUTOR.md)）。
 > **动机**：同步核（§3.1）的「回调快速返回」君子协定对慢回调（网络审计、跨进程插件协议）不友好；三家对照均有回调外置形态（见下）。
 > **定位**：可选投递目标，不改变同步核；未设置时行为与现状完全一致（向后兼容，#3a）。
 
@@ -96,9 +96,11 @@ procedure SetExternalExecutor(AExecutor: THookExecutor);
 - **失败文案口径**：`GateLastError` 的 `timed out after` 前缀为 fail-closed 统一文案，
   不区分决策阻断（`hdBlock`）与真实超时/异常/投递失败——三者同归 `hfrBlocked`，
   调用方按拒绝处理即可，无需区分。
-- **确认错误文面单源（P2-86）**：`ConfirmDenyMessage`（B69/B81：拒因形）+
+- **确认错误文面单源（P2-86/P2-87）**：`ConfirmDenyMessage`（B69/B81：拒因形）+
   `ConfirmCallbackFailedText`（确认回调失败形，turn 双分支 + 子代理单分支三消费；
-  B87/B88 确认梯子终端分支由 phase1 RunCase 钉住字面）——纯函数唯一文本环，
+  B87/B88 确认梯子终端分支由 phase1 RunCase 钉住字面）+
+  `NeedsConfirmText`（无回调待确认形，turn 单分支 + 子代理单分支双消费；
+  B87/B88 确认梯子无回调分支由 phase1 RunCase 钉住字面）——纯函数唯一文本环，
   生产/门测同词消费，改词即红；phase1 门测期望经既有 hooks 边拼串，
   turn/subagent 经既有 hooks 边直调，零新依赖边。
 

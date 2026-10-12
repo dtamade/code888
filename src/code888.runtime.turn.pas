@@ -591,7 +591,7 @@ begin
     else
     begin
       APart := MakeToolResultPart(
-        MakeToolResultError(ACall.Id, esAuthorizing, 'needs confirm: ' + ACall.Name));
+        MakeToolResultError(ACall.Id, esAuthorizing, NeedsConfirmText(ACall.Name)));
       Exit(False);
     end;
     end;
