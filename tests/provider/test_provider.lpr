@@ -6039,6 +6039,43 @@ begin
   SetFeederMaxWorkers(OldMax);
 end;
 
+{ P2-129：传输文面单源直测（三纯函数，OpenSSE 无传输/忙碌/落子失败三腿 +
+  RoundTrip 无传输一腿生产同调：纯函数同参确定 + 字面全串三钉住 +
+  真路无传输腿等值；改词即四处生产 + 本腿同红） }
+procedure TestHttpTransportTextSingleSource;
+var
+  HttpObj: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Req: TLLMHttpRequest;
+  Resp: TLLMHttpResponse;
+  Status: Integer;
+  Rd: IReader;
+  Er: string;
+  Ok: Boolean;
+begin
+  CheckEqual(HttpNoTransportText, HttpNoTransportText,
+    'no-transport wrapper deterministic');
+  CheckEqual('http transport: no IHttpTransport', HttpNoTransportText,
+    'no-transport leg pinned');
+  CheckEqual('http transport: feeder busy, retryable', HttpFeederBusyText,
+    'feeder-busy leg pinned');
+  CheckEqual('http transport: sse feeder spawn failed', HttpFeederSpawnFailedText,
+    'spawn-failed leg pinned');
+  HttpObj := THttpLLMTransport.Create(nil);
+  ST := HttpObj as ILLMStreamTransport;
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  Ok := ST.OpenSSE(Req, Status, Rd, Er);
+  CheckFalse(Ok, 'nil core OpenSSE false');
+  CheckEqual(HttpNoTransportText, Er, 'true-path no-transport leg equal');
+  Resp := HttpObj.RoundTrip(Req);
+  CheckEqual(HttpNoTransportText, Resp.Body, 'true-path RoundTrip leg equal');
+  ST := nil;
+  Rd := nil;
+end;
+
 { B10：feeder 异类异常（非 core 系，如 SysUtils 家族）也必须封口。
   旧代码逃逸线程 proc → Finish 永不执行 → WaitForHeaders 空转 120s 才报假因；
   现即时 Finish 真因。（旧代码下本用例 120s+ 才返且断言红；30s 界纯属防呆） }
@@ -9465,6 +9502,7 @@ begin
   T.Test('B10 feeder non-core error sealed', @TestB10FeederNonCoreErrorSealed);
   T.Test('T2 feeder shed when full', @TestT2FeederShedWhenFull);
   T.Test('T2 feeder peak bounded', @TestT2FeederPeakBounded);
+  T.Test('P2-129 http transport text single-source', @TestHttpTransportTextSingleSource);
   T.Test('Responses outbound shape', @TestResponsesOutboundShape);
   T.Test('Responses outbound tools', @TestResponsesOutboundTools);
   T.Test('Responses non-stream parse', @TestResponsesNonStreamParse);

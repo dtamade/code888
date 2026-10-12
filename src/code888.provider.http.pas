@@ -78,6 +78,12 @@ const
 function FeederMaxWorkers: Integer;
 function FeederLivePeak: Integer;
 procedure SetFeederMaxWorkers(AMax: Integer);
+{ P2-129 传输文面单源（OpenSSE 无传输/忙碌/落子失败三腿 + RoundTrip 无传输一腿
+  共四处手写，改词须四改；此处叶常量唯一文本环 + 纯函数，四腿同词消费，
+  门测同词钉住）。 }
+function HttpNoTransportText: string; inline;
+function HttpFeederBusyText: string; inline;
+function HttpFeederSpawnFailedText: string; inline;
 
 type
   TCannedCoreHttpTransport = class(TInterfacedObject, IHttpTransport)
@@ -116,6 +122,28 @@ uses
 const
   kSSEErrBodyCap = CODE888_SSE_ERR_BODY_CAP;   { K74：非 200 错误体累积上限；单源 version }
   { kSSEErrSettleMs/kSSEWaitGranMs 单源 shared.tokens（本单元不复刻常量，防漂移） }
+
+  { P2-129 传输叶常量唯一文本环（无传输/忙碌/落子失败三裸形；
+    OpenSSE 三腿 + RoundTrip 无传输一腿同词消费，门测同词钉住）。 }
+  kHttpNoTransportText = 'http transport: no IHttpTransport';
+  kHttpFeederBusyText = 'http transport: feeder busy, retryable';
+  kHttpFeederSpawnFailedText = 'http transport: sse feeder spawn failed';
+
+{ P2-129 传输文面纯函数（叶常量唯一文本环） }
+function HttpNoTransportText: string; inline;
+begin
+  Result := kHttpNoTransportText;
+end;
+
+function HttpFeederBusyText: string; inline;
+begin
+  Result := kHttpFeederBusyText;
+end;
+
+function HttpFeederSpawnFailedText: string; inline;
+begin
+  Result := kHttpFeederSpawnFailedText;
+end;
 
 { ── K65 活流出站 v2 ──────────────────────────────────────────────────
   core 客户端的活流原语是 RoundTrip 阻塞期间的推回调（ResponseBodyChunk /
@@ -1254,7 +1282,7 @@ begin
   if FCore = nil then
   begin
     Result.Status := 500;
-    Result.Body := 'http transport: no IHttpTransport';
+    Result.Body := HttpNoTransportText;
     Result.ContentType := 'text/plain';
     Exit;
   end;
@@ -1336,7 +1364,7 @@ begin
   Result := False;
   if FCore = nil then
   begin
-    AErr := 'http transport: no IHttpTransport';
+    AErr := HttpNoTransportText;
     Exit;
   end;
 
@@ -1365,7 +1393,7 @@ begin
   if not FeederTryAcquire then
   begin
     Dispose(Args);
-    AErr := 'http transport: feeder busy, retryable';
+    AErr := HttpFeederBusyText;
     Bridge.Finish(AErr);
     Bridge := nil;
     Rd := nil;
@@ -1377,7 +1405,7 @@ begin
   begin
     FeederReleaseSlot;
     Dispose(Args);
-    AErr := 'http transport: sse feeder spawn failed';
+    AErr := HttpFeederSpawnFailedText;
     Bridge.Finish(AErr);   { 封口管道，防读侧悬挂 }
     Bridge := nil;
     Rd := nil;
