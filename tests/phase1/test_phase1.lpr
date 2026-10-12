@@ -1353,6 +1353,35 @@ begin
     'true-path tui pair leg equal');
 end;
 
+{ P2-139：端口非法单源直测（纯函数，TcpEndpoint + Tui + StateTcp +
+  Breakpoint 四腿生产同调：纯函数同参确定 + 字面全串钉住 +
+  真路双腿等值；改词即四处生产 + 本腿同红） }
+procedure TestCliPortInvalidSingleSource;
+var
+  EAddr: string;
+  EPort: UInt16;
+  EHasTcp: Boolean;
+  EErr: string;
+  Sess: string;
+  SAddr: string;
+  SPort: UInt16;
+  SHasTcp: Boolean;
+  SErr: string;
+begin
+  CheckEqual(CliPortInvalidText, CliPortInvalidText,
+    'port-invalid wrapper deterministic');
+  CheckEqual('--port invalid (want 1..65535)', CliPortInvalidText,
+    'port-invalid leg pinned');
+  CheckFalse(ParseTcpEndpointOptions(['--addr', 'h', '--port', '0'],
+    EAddr, EPort, EHasTcp, EErr), 'endpoint port 0 rejected');
+  CheckEqual(CliPortInvalidText, EErr,
+    'true-path endpoint port leg equal');
+  CheckFalse(ParseStateOptionsTcp(['--session', 's', '--addr', 'h', '--port', '0'],
+    Sess, SAddr, SPort, SHasTcp, SErr), 'state port 0 rejected');
+  CheckEqual(CliPortInvalidText, SErr,
+    'true-path state port leg equal');
+end;
+
 { P3-bpcli：argv 断点预判（全局 --deny<cls> 与 decide --deny 消解单源；
   analyze prompt 含断点词不误判；未知横杠词即 False） }
 procedure TestBreakpointPreScan;
@@ -11666,6 +11695,7 @@ begin
   T.Test('P2-136 cli unknown prefix single-source', @TestCliUnknownTextSingleSource);
   T.Test('P2-137 cli uds-tcp mutex single-source', @TestCliUdsTcpMutexSingleSource);
   T.Test('P2-138 cli tcp pair single-source', @TestCliTcpPairSingleSource);
+  T.Test('P2-139 cli port-invalid single-source', @TestCliPortInvalidSingleSource);
   T.Test('cli breakpoint prescan (P3-bpcli)', @TestBreakpointPreScan);
   T.Test('cli breakpoint params json (P3-bpcli)', @TestBreakpointParamsJson);
   T.Test('cli breakpoint list text (P3-bpcli)', @TestBreakpointListText);

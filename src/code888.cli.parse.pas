@@ -102,6 +102,11 @@ function CliUdsTcpMutexText: string; inline;
   ParseStateOptionsTcp + ParseBreakpointOptions 共四处手写，改词须四改；
   此处叶常量唯一文本环 + 纯函数，四腿同词消费，门测同词钉住）。 }
 function CliTcpPairText: string; inline;
+{ P2-139 端口非法单源（ParseTcpEndpointOptions + ParseTuiOptions +
+  ParseStateOptionsTcp + ParseBreakpointOptions 共四处手写，改词须四改；
+  daemon `'--port invalid'` 裸形分属它文不动；此处叶常量唯一文本环 +
+  纯函数，四腿同词消费，门测同词钉住）。 }
+function CliPortInvalidText: string; inline;
 
 implementation
 
@@ -184,6 +189,18 @@ const
 function CliTcpPairText: string; inline;
 begin
   Result := kCliTcpPairText;
+end;
+
+  { P2-139 端口非法叶常量唯一文本环（单件；
+    TcpEndpoint + Tui + StateTcp + Breakpoint 四腿同词消费，
+    门测同词钉住）。 }
+const
+  kCliPortInvalidText = '--port invalid (want 1..65535)';
+
+{ P2-139 端口非法纯函数（叶常量唯一文本环） }
+function CliPortInvalidText: string; inline;
+begin
+  Result := kCliPortInvalidText;
 end;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
@@ -1063,7 +1080,7 @@ begin
       APort := StrToUInt16Safe(ARest[I]);
       if APort = 0 then
       begin
-        AErr := '--port invalid (want 1..65535)';
+        AErr := CliPortInvalidText;
         Exit;
       end;
       PortSeen := True;
@@ -1164,7 +1181,7 @@ begin
       APort := StrToUInt16Safe(ARest[I]);
       if APort = 0 then
       begin
-        AErr := '--port invalid (want 1..65535)';
+        AErr := CliPortInvalidText;
         Exit;
       end;
       PortSeen := True;
@@ -1265,7 +1282,7 @@ begin
       APort := StrToUInt16Safe(ARest[I]);
       if APort = 0 then
       begin
-        AErr := '--port invalid (want 1..65535)';
+        AErr := CliPortInvalidText;
         Exit;
       end;
       PortSeen := True;
@@ -1443,7 +1460,7 @@ begin
       APort := StrToUInt16Safe(ARest[I]);
       if APort = 0 then
       begin
-        AErr := '--port invalid (want 1..65535)';
+        AErr := CliPortInvalidText;
         Exit;
       end;
       PortSeen := True;
