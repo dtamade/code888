@@ -2150,6 +2150,25 @@ begin
   end;
 end;
 
+{ P2-98：韧性异常双腿文面单源（纯面直测：纯函数同参确定 + 字面前缀/消息双钉住；
+  EAbort 非取消腿 + ELLMError 溢出腿生产同调，改词即红；
+  真路需宿主抛 EAbort/ELLMError，fake 宿主无注入面，纯面直测即覆盖双腿同源）。 }
+procedure TestSubagentResilientTextSingleSource;
+var
+  S: string;
+begin
+  S := code888.runtime.subagent.SubagentAbortedText('boom');
+  CheckEqual(S, code888.runtime.subagent.SubagentAbortedText('boom'),
+    'aborted wrapper deterministic');
+  CheckTrue(Pos('run_agent: aborted: ', S) = 1, 'aborted word pinned');
+  CheckTrue(Pos('boom', S) > 0, 'aborted message kept');
+  S := code888.runtime.subagent.SubagentContextOverflowText('boom');
+  CheckEqual(S, code888.runtime.subagent.SubagentContextOverflowText('boom'),
+    'overflow wrapper deterministic');
+  CheckTrue(Pos('run_agent: context overflow: ', S) = 1, 'overflow word pinned');
+  CheckTrue(Pos('boom', S) > 0, 'overflow message kept');
+end;
+
 procedure TestTurnMixedSerial;
 var
   Sess: TSession;
@@ -2300,6 +2319,7 @@ begin
   T.Test('P2-95 subagent internal text single-source', @TestSubagentInternalTextSingleSource);
   T.Test('P2-96 tool returned-false text single-source', @TestSubagentToolReturnedFalseTextSingleSource);
   T.Test('P2-97 input-validation text single-source', @TestSubagentInputValidationTextSingleSource);
+  T.Test('P2-98 resilient text single-source', @TestSubagentResilientTextSingleSource);
   if not T.Run then
     Halt(1);
 end.

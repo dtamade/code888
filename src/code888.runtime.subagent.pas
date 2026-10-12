@@ -257,6 +257,10 @@ const
     消费，门测同词钉住，改词即红）。 }
   kSubagentInvalidInputJson = 'run_agent: invalid input json';
   kSubagentMissingPrompt = 'run_agent: missing prompt';
+  { P2-98：韧性异常双腿文面（唯一文本环：SubagentResilient except 块
+    EAbort 非取消腿 + ELLMError 溢出腿同词消费，门测同词钉住，改词即红）。 }
+  kSubagentAborted = 'run_agent: aborted: ';
+  kSubagentContextOverflow = 'run_agent: context overflow: ';
   { bare 'recent' 缺 N 时的默认条数（单源 seeds） }
   kForkDefaultRecent = code888.runtime.subagent.seeds.kForkDefaultRecent;
 
@@ -398,6 +402,10 @@ function SubagentToolReturnedFalseText: string; inline;
   双腿同词消费，门测同词钉住，改词即红）。 }
 function SubagentInvalidInputJsonText: string; inline;
 function SubagentMissingPromptText: string; inline;
+{ P2-98 韧性异常双腿文面纯函数（叶常量唯一文本环；SubagentResilient
+  except 块双腿同词消费，门测同词钉住，改词即红）。 }
+function SubagentAbortedText(const AMsg: string): string; inline;
+function SubagentContextOverflowText(const AMsg: string): string; inline;
 { True=已决断（APart 已填，调用方 Continue），False=放行执行 }
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
@@ -675,7 +683,7 @@ begin
         if AH.CancelPendingNow then
           AErr := SubagentCancelledText
         else
-          AErr := 'run_agent: aborted: ' + E.Message;
+          AErr := SubagentAbortedText(E.Message);
         Exit(False);
       end;
       on E: ELLMError do
@@ -684,7 +692,7 @@ begin
           错误转字符串返回，不落 session 失败状态（主 turn 继续） }
         if E.Code = lecContextOverflow then
         begin
-          AErr := 'run_agent: context overflow: ' + E.Message;
+          AErr := SubagentContextOverflowText(E.Message);
           Exit(False);
         end;
         if not RetryShouldRetry(AH.ErrorRetryable(E), Attempt,
@@ -884,6 +892,17 @@ end;
 function SubagentMissingPromptText: string; inline;
 begin
   Result := kSubagentMissingPrompt;
+end;
+
+{ P2-98 韧性异常双腿文面纯函数（叶常量唯一文本环） }
+function SubagentAbortedText(const AMsg: string): string; inline;
+begin
+  Result := kSubagentAborted + AMsg;
+end;
+
+function SubagentContextOverflowText(const AMsg: string): string; inline;
+begin
+  Result := kSubagentContextOverflow + AMsg;
 end;
 
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
