@@ -34,11 +34,26 @@ function NetInvokeThroughToolCtx(const ANet: TNetToolInvoke;
 function ToolInvokeThroughSlices(const ATool: TToolInvoke;
   const AExec: TExecCtx; const ANet: TNetCtx; const AInput: TJsonValue;
   out AResult: TToolResult): Boolean;
+{ P2-111 缺席文面单源（`converter: <kind> invoke is nil` 在三桥接 nil 守卫手写，
+  改词须三改；此处叶常量唯一文本环 + 纯函数，三腿同词消费，门测同词钉住）。 }
+function ConverterInvokeNilText(const AKind: string): string; inline;
 
 implementation
 
 uses
   code888.tools.errors;
+
+const
+  { P2-111 缺席前缀叶常量唯一文本环（`converter: ` + `<kind> invoke is nil`；
+    三桥接 nil 守卫同词消费，门测同词钉住）。 }
+  kConverterNilPrefix = 'converter: ';
+  kConverterNilSuffix = ' invoke is nil';
+
+{ P2-111 缺席文面纯函数（叶常量唯一文本环） }
+function ConverterInvokeNilText(const AKind: string): string; inline;
+begin
+  Result := kConverterNilPrefix + AKind + kConverterNilSuffix;
+end;
 
 function ExecInvokeThroughToolCtx(const AExec: TExecToolInvoke;
   const ACtx: TToolContext; const AInput: TJsonValue;
@@ -49,7 +64,7 @@ begin
   if not Assigned(AExec) then
   begin
     AResult := MakeErrResultCtx('', ACtx.LogicalRoot, AInput,
-      'converter: exec invoke is nil');
+      ConverterInvokeNilText('exec'));
     Exit(False);
   end;
   LExec := ExecCtxFromToolCtx(ACtx);
@@ -65,7 +80,7 @@ begin
   if not Assigned(ANet) then
   begin
     AResult := MakeErrResultCtx('', ACtx.LogicalRoot, AInput,
-      'converter: net invoke is nil');
+      ConverterInvokeNilText('net'));
     Exit(False);
   end;
   LNet := NetCtxFromToolCtx(ACtx);
@@ -81,7 +96,7 @@ begin
   if not Assigned(ATool) then
   begin
     AResult := MakeErrResultCtx('', AExec.LogicalRoot, AInput,
-      'converter: tool invoke is nil');
+      ConverterInvokeNilText('tool'));
     Exit(False);
   end;
   LCtx := ToolCtxFromSlices(AExec, ANet);
