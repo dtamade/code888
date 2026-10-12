@@ -96,6 +96,10 @@ function ParseUnifiedPatch(const APatch: string; out AFiles: TPatchFileArray;
 function ApplyPatchToLines(const AOrig: TStringArray; AOrigEndsNL: Boolean;
   const AFile: TPatchFile; out ANew: TStringArray; out ANewEndsNL: Boolean;
   out AErr: string): Boolean;
+{ P2-115 应用前缀单源（`hunk <i>` 四腿共四处手写，改前缀须四改；
+  此处叶常量唯一文本环 + 纯函数，四腿同词消费，门测同词钉住）。
+  非 inline：IntToStr 经实现区既有 text.conv 边，接口段不新增 uses。 }
+function PatchHunkPrefixText(const AHunk: Integer): string;
 { 文本 <-> 行数组（含尾换行标记 + 原换行种类；T4 换行保留：
   SplitPatchText 记 AEOL（crlf/lf/cr/none，按首次命中；混合换行文件按首签归一写回，
   属已知诚实边界）；JoinPatchLines 按 AEOL 写回；
@@ -121,6 +125,17 @@ uses
   code888.tools.errors,
   code888.tools.fs,
   code888.tools.truncate;
+
+const
+  { P2-115 应用前缀叶常量唯一文本环（`hunk ` + `<i>` 形四腿；
+    ApplyPatchToLines 四腿同词消费，门测同词钉住）。 }
+  kPatchHunkPrefix = 'hunk ';
+
+{ P2-115 应用前缀纯函数（叶常量唯一文本环） }
+function PatchHunkPrefixText(const AHunk: Integer): string;
+begin
+  Result := kPatchHunkPrefix + IntToStr(AHunk);
+end;
 
 function StripAB(const APath: string): string;
 begin  { iface declared above (T8) }
@@ -469,7 +484,7 @@ begin
       Start := 1; { -0,0 新建头：空原文从首行起 }
     if (Start < Cursor) or (Start - 1 > Length(AOrig)) then
     begin
-      AErr := 'hunk ' + IntToStr(HI) + ' starts outside file';
+      AErr := PatchHunkPrefixText(HI) + ' starts outside file';
       SetLength(ANew, NNew);
       Exit;
     end;
@@ -482,7 +497,7 @@ begin
     begin
       if H.Lines[LI] = '' then
       begin
-        AErr := 'hunk ' + IntToStr(HI) + ' has empty body line';
+        AErr := PatchHunkPrefixText(HI) + ' has empty body line';
         SetLength(ANew, NNew);
         Exit;
       end;
@@ -492,7 +507,7 @@ begin
           begin
             if (Cursor > Length(AOrig)) or (AOrig[Cursor - 1] <> Body) then
             begin
-              AErr := 'hunk ' + IntToStr(HI) + ' context mismatch at line ' +
+              AErr := PatchHunkPrefixText(HI) + ' context mismatch at line ' +
                 IntToStr(Cursor);
               SetLength(ANew, NNew);
               Exit;
@@ -504,7 +519,7 @@ begin
           begin
             if (Cursor > Length(AOrig)) or (AOrig[Cursor - 1] <> Body) then
             begin
-              AErr := 'hunk ' + IntToStr(HI) + ' removal mismatch at line ' +
+              AErr := PatchHunkPrefixText(HI) + ' removal mismatch at line ' +
                 IntToStr(Cursor);
               SetLength(ANew, NNew);
               Exit;

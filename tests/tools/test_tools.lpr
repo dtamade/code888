@@ -4288,6 +4288,30 @@ begin
   CheckTrue(Pos('mismatch', Err) > 0, 'mismatch reason');
 end;
 
+{ P2-115：应用前缀单源直测（PatchHunkPrefixText，ApplyPatchToLines 四腿
+  生产同调：纯函数同参确定 + 字面全串钉住 + 真路失配腿等值；
+  改前缀即四处生产 + 本腿同红） }
+procedure TestPatchHunkPrefixSingleSource;
+var
+  Orig, NewOut: TStringArray;
+  OrigEnds, NewEnds: Boolean;
+  Files: TPatchFileArray;
+  Err: string;
+begin
+  CheckEqual(PatchHunkPrefixText(0),
+    PatchHunkPrefixText(0),
+    'patch hunk prefix wrapper deterministic');
+  CheckEqual('hunk 0',
+    PatchHunkPrefixText(0), 'hunk prefix pinned');
+  SplitPatchText('line one' + #10 + 'CHANGED' + #10 + 'line three' + #10,
+    Orig, OrigEnds);
+  CheckTrue(ParseUnifiedPatch(kPatchModify, Files, Err), 'parses');
+  CheckFalse(ApplyPatchToLines(Orig, OrigEnds, Files[0], NewOut, NewEnds, Err),
+    'mismatch fails');
+  CheckEqual(PatchHunkPrefixText(0) + ' removal mismatch at line 2',
+    Err, 'true-path removal leg equal');
+end;
+
 procedure TestPatchApplyOffset;
 var
   Orig, NewOut: TStringArray;
@@ -7050,6 +7074,7 @@ begin
   T.Test('patch parse garbage fails', @TestPatchParseGarbage);
   T.Test('patch apply modify exact', @TestPatchApplyModify);
   T.Test('patch apply mismatch fails', @TestPatchApplyMismatch);
+  T.Test('P2-115 patch hunk prefix single-source', @TestPatchHunkPrefixSingleSource);
   T.Test('patch apply offset gap copy', @TestPatchApplyOffset);
   T.Test('patch newline preserved', @TestPatchNewline);
   T.Test('patch dry run validates only', @TestPatchDryRun);
