@@ -149,6 +149,10 @@ function GetState: SessionSnapshot;
   内部异常文面恒为 `run_agent: internal: <msg>`（叶常量 `kSubagentInternal`
   单源 + 纯函数 `SubagentInternalText`：ECore 非预算腿 + ENextPasError 腿
   同词消费，门测 team 纯面直测钉住，P2-95）。
+  工具假返文面恒为 `tool returned false`（叶常量 `kSubagentToolReturnedFalse`
+  单源 + 纯函数 `SubagentToolReturnedFalseText`：turn 主路腿 + subagent
+  嵌套腿同词消费（turn 经既有 subagent 边，零新依赖边），门测 team 纯面
+  直测钉住，P2-96）。
 - **`TSubagentTeam`**（core `ThreadPool` 扇出，一次性 Spawn，cap
   `kTeamMaxMembers = 8`）：`Spawn`（空表/超帽/重复=无副作用 False；
   登记簿 `RegisterStart` 主线程有序先行）→ `WaitAll`（<0 无限，与串行
