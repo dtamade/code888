@@ -175,6 +175,9 @@ function GetState: SessionSnapshot;
   单源 + 纯函数 `SubagentUnknownToolText`：turn 缺席腿 + subagent 缺席腿
   同词消费（turn 经接口段既有 subagent 边，零新依赖边），门测 team 纯面
   直测钉住，P2-101）。
+  前置钩拦截前缀恒为 `blocked by pre-tool hook`（叶常量
+  `kTurnPreToolBlockedPrefix` 单源：turn pre-hook 拦截分支同词消费，
+  门测 phase1 三断言同词钉住（phase1 加 turn uses 边），P2-102）。
 - **`TSubagentTeam`**（core `ThreadPool` 扇出，一次性 Spawn，cap
   `kTeamMaxMembers = 8`）：`Spawn`（空表/超帽/重复=无副作用 False；
   登记簿 `RegisterStart` 主线程有序先行）→ `WaitAll`（<0 无限，与串行
