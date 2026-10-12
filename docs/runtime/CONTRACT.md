@@ -166,6 +166,11 @@ function GetState: SessionSnapshot;
   裸前缀拼串恒为 `run_agent: <msg>`（叶常量 `kSubagentPrefix` 单源 +
   纯函数 `SubagentPrefixText`：韧性 except 块 ELLMError 非重试腿 +
   流中断重试耗尽腿 + 三处 soFoldError 腿同词消费，门测 team 纯面直测钉住，P2-99）。
+  确认理由恒为 `permission policy requires confirmation` /
+  `tool capability requires confirmation`（seeds `SubagentConfirmReason`
+  单源：turn `PrepareToolCall` 确认分支改单调同值消费（与 seeds 纯函数
+  同极性；turn 接口段既有 subagent 边，零新依赖边），门测 phase1 许可腿
+  改既有 subagent 边全串等值钉住，P2-100）。
 - **`TSubagentTeam`**（core `ThreadPool` 扇出，一次性 Spawn，cap
   `kTeamMaxMembers = 8`）：`Spawn`（空表/超帽/重复=无副作用 False；
   登记簿 `RegisterStart` 主线程有序先行）→ `WaitAll`（<0 无限，与串行
