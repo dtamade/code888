@@ -84,6 +84,12 @@ procedure SetFeederMaxWorkers(AMax: Integer);
 function HttpNoTransportText: string; inline;
 function HttpFeederBusyText: string; inline;
 function HttpFeederSpawnFailedText: string; inline;
+{ P2-130 等待文面单源（WaitForHeaders 取消/头缺失双腿 + feeder 空响应/整包空响应
+  双腿共四处手写，改词须四改；此处叶常量唯一文本环 + 纯函数，四腿同词消费，
+  门测同词钉住）。 }
+function HttpCancelledText: string; inline;
+function HttpHeadersNotReceivedText: string; inline;
+function HttpNilResponseText: string; inline;
 
 type
   TCannedCoreHttpTransport = class(TInterfacedObject, IHttpTransport)
@@ -128,6 +134,11 @@ const
   kHttpNoTransportText = 'http transport: no IHttpTransport';
   kHttpFeederBusyText = 'http transport: feeder busy, retryable';
   kHttpFeederSpawnFailedText = 'http transport: sse feeder spawn failed';
+  { P2-130 等待叶常量唯一文本环（取消/头缺失/空响应三裸形；
+    WaitForHeaders 双腿 + 空响应双腿同词消费，门测同词钉住）。 }
+  kHttpCancelledText = 'http transport: cancelled';
+  kHttpHeadersNotReceivedText = 'http transport: sse headers not received';
+  kHttpNilResponseText = 'http transport: nil response';
 
 { P2-129 传输文面纯函数（叶常量唯一文本环） }
 function HttpNoTransportText: string; inline;
@@ -143,6 +154,22 @@ end;
 function HttpFeederSpawnFailedText: string; inline;
 begin
   Result := kHttpFeederSpawnFailedText;
+end;
+
+{ P2-130 等待文面纯函数（叶常量唯一文本环） }
+function HttpCancelledText: string; inline;
+begin
+  Result := kHttpCancelledText;
+end;
+
+function HttpHeadersNotReceivedText: string; inline;
+begin
+  Result := kHttpHeadersNotReceivedText;
+end;
+
+function HttpNilResponseText: string; inline;
+begin
+  Result := kHttpNilResponseText;
 end;
 
 { ── K65 活流出站 v2 ──────────────────────────────────────────────────
@@ -837,7 +864,7 @@ begin
       LCancelled := (FCancelToken <> nil) and FCancelToken.IsCanceled;
       if LCancelled then
       begin
-        AErrMsg := 'http transport: cancelled';
+        AErrMsg := HttpCancelledText;
         Break;
       end;
       if not FCond.WaitTimeout(FMu, Int64(kSSEWaitGranMs) * 1000000) then
@@ -874,7 +901,7 @@ begin
       begin
         AErrMsg := FErrMsg;
         if AErrMsg = '' then
-          AErrMsg := 'http transport: sse headers not received';
+          AErrMsg := HttpHeadersNotReceivedText;
       end;
       if (LWriter = nil) and FDone then
       begin
@@ -1156,7 +1183,7 @@ begin
         Args^.Bridge.SetStatusIfAbsent(Integer(Resp.StatusCode));
       end
       else if Msg = '' then
-        Msg := 'http transport: nil response';
+        Msg := HttpNilResponseText;
       if (Resp <> nil) and (not Args^.Bridge.SawChunk) and (Resp.Body <> nil) then
       begin
         try
@@ -1311,7 +1338,7 @@ begin
   if HttpResp = nil then
   begin
     Result.Status := 0;
-    Result.Body := 'http transport: nil response';
+    Result.Body := HttpNilResponseText;
     Result.ContentType := 'text/plain';
     Exit;
   end;

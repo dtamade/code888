@@ -6076,6 +6076,21 @@ begin
   Rd := nil;
 end;
 
+{ P2-130：等待文面单源直测（三纯函数，WaitForHeaders 取消/头缺失双腿 +
+  空响应双腿生产同调：纯函数同参确定 + 字面全串三钉住；
+  改词即四处生产 + 本腿同红） }
+procedure TestHttpWaitTextSingleSource;
+begin
+  CheckEqual(HttpCancelledText, HttpCancelledText,
+    'cancelled wrapper deterministic');
+  CheckEqual('http transport: cancelled', HttpCancelledText,
+    'cancelled leg pinned');
+  CheckEqual('http transport: sse headers not received', HttpHeadersNotReceivedText,
+    'headers-not-received leg pinned');
+  CheckEqual('http transport: nil response', HttpNilResponseText,
+    'nil-response leg pinned');
+end;
+
 { B10：feeder 异类异常（非 core 系，如 SysUtils 家族）也必须封口。
   旧代码逃逸线程 proc → Finish 永不执行 → WaitForHeaders 空转 120s 才报假因；
   现即时 Finish 真因。（旧代码下本用例 120s+ 才返且断言红；30s 界纯属防呆） }
@@ -9503,6 +9518,7 @@ begin
   T.Test('T2 feeder shed when full', @TestT2FeederShedWhenFull);
   T.Test('T2 feeder peak bounded', @TestT2FeederPeakBounded);
   T.Test('P2-129 http transport text single-source', @TestHttpTransportTextSingleSource);
+  T.Test('P2-130 http wait text single-source', @TestHttpWaitTextSingleSource);
   T.Test('Responses outbound shape', @TestResponsesOutboundShape);
   T.Test('Responses outbound tools', @TestResponsesOutboundTools);
   T.Test('Responses non-stream parse', @TestResponsesNonStreamParse);
