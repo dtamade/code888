@@ -336,6 +336,15 @@ end;
 
 **拒绝：** 公开 raw body 当协议；runtime 拼 tool args；无附录的「感觉映射」；仅 `SetScripted` 跳过请求构建；拉 full `nextpas.core.http` 进 surface。
 
+- **传输文面单源（P2-129）**：
+  `OpenSSE` 无传输/忙碌/落子失败三腿 + `RoundTrip` 无传输一腿共四处手写收敛；
+  叶常量 `kHttpNoTransportText` / `kHttpFeederBusyText` /
+  `kHttpFeederSpawnFailedText` 唯一文本环 +
+  纯函数 `HttpNoTransportText` / `HttpFeederBusyText` /
+  `HttpFeederSpawnFailedText`
+  四腿同词消费（同单元内，零新依赖边），门测 provider 纯面直测一腿钉住
+  （真路无传输双腿等值），改词即红；wire 零变。
+
 ### 9.2 扩展纪律（D3，N9 收敛 2026-09-30）
 
 > 新增第 4 协议只加 mapper，零生产代码。`test_mapper_extend` 为扩展门：
