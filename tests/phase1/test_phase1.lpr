@@ -3648,6 +3648,30 @@ begin
   CheckEqual(Int64(2), Int64(AnalyzeTurnErrToExit(JSONRPC_INTERNAL_ERROR, 'uds: bad frame')), 'bad frame -> 2');
 end;
 
+{ P2-159：daemon turn提文本单源直测（叶常量三件唯一文本环；
+  DaemonTurnAssistant 三腿生产同词消费：纯函数同参确定 +
+  字面全串三钉住 + 真路三腿等值；改词即三处生产 + 本腿同红） }
+procedure TestCliAnalyzeDaemonTurnTextsSingleSource;
+var
+  Txt, Err: string;
+begin
+  CheckEqual(DaemonTurnNotJsonText,
+    DaemonTurnNotJsonText,
+    'daemon not-json wrapper deterministic');
+  CheckEqual('daemon turn: result is not JSON',
+    DaemonTurnNotJsonText, 'not-json leg pinned');
+  CheckEqual('daemon turn: result is not an object',
+    DaemonTurnNotObjectText, 'not-object leg pinned');
+  CheckEqual('daemon turn: missing assistant',
+    DaemonTurnMissingAssistantText, 'missing-assistant leg pinned');
+  CheckFalse(DaemonTurnAssistant('not json{{{', Txt, Err), 'bad json false');
+  CheckEqual(DaemonTurnNotJsonText, Err, 'true-path not-json leg equal');
+  CheckFalse(DaemonTurnAssistant('[1,2]', Txt, Err), 'non-object false');
+  CheckEqual(DaemonTurnNotObjectText, Err, 'true-path not-object leg equal');
+  CheckFalse(DaemonTurnAssistant('{"assistant":42}', Txt, Err), 'missing assistant false');
+  CheckEqual(DaemonTurnMissingAssistantText, Err, 'true-path missing leg equal');
+end;
+
 { L2-A `--local` 承诺域（D1）：仅 analyze 可带；重复 → 1；analyze + `--local`
   恒本地（隔离 HOME 无 sock，退出 0 且会话落盘 = 本地 turn 实跑）；
   补全双词表含新旗。 }
@@ -12226,6 +12250,7 @@ begin
   T.Test('cli analyze runs (M11)', @TestCliAnalyzeRuns);
   T.Test('cli analyze routing pure (L2-A D5)', @TestCliAnalyzeRoutingPure);
   T.Test('cli analyze turn err to exit (L2-A D7)', @TestCliAnalyzeTurnErrToExit);
+  T.Test('P2-159 daemon turn texts single-source', @TestCliAnalyzeDaemonTurnTextsSingleSource);
   T.Test('cli local flag (L2-A D1)', @TestCliLocalFlag);
   T.Test('cli output-last-message stripped (B177)', @TestCliOutputLastMessageStripped);
   T.Test('cli analyze honors session flags (B178)', @TestCliAnalyzeHonorsSessionFlags);

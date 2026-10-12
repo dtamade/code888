@@ -28,6 +28,13 @@ function ShouldAnalyzeUseRpc(ALocalWanted: Boolean; const AFmt: string;
 { L2-A 退出码单源（码值或文案认缺席 →1，其余硬错 →2；与 ExportErrToExit/
   StateErrToExit 同族分立，不合一避免跨命令误映射）。 }
 function AnalyzeTurnErrToExit(AErrCode: Integer; const AErrMsg: string): Integer;
+{ P2-159 daemon turn提文本纯函数（叶常量三件唯一文本环；DaemonTurnAssistant 三腿同词消费，门测同词钉住） }
+function DaemonTurnNotJsonText: string; inline;
+function DaemonTurnNotObjectText: string; inline;
+function DaemonTurnMissingAssistantText: string; inline;
+{ L2-A 内点出口（纯；门测直驱）：turn 终态 `{"assistant":...}` 提文本 }
+function DaemonTurnAssistant(const AResultJson: string; out AText,
+  AErr: string): Boolean;
 
 implementation
 
@@ -60,6 +67,10 @@ uses
 { L2-A 内点：RPC 回退哨兵（退出码域 0..5 外，永不漏到进程退出码）。 }
 const
   kAnalyzeFallbackLocal = -1;
+  { P2-159 daemon turn提文本叶常量唯一文本环（三件；DaemonTurnAssistant 三腿同词消费，门测同词钉住） }
+  kDaemonTurnNotJsonText = 'daemon turn: result is not JSON';
+  kDaemonTurnNotObjectText = 'daemon turn: result is not an object';
+  kDaemonTurnMissingAssistantText = 'daemon turn: missing assistant';
 
 { L2-A 内点：缺席判定（码值或文案；daemon 方法面发出，直驱/生产同源；
   文案只认会话缺席两短语——`not found` 故意不认：`model not found` 等
@@ -76,6 +87,22 @@ begin
 end;
 
 { L2-A 内点：turn 终态 `{"assistant":...}` 提文本（纯；缺键即 False → 2）。 }
+{ P2-159 daemon turn提文本纯函数（叶常量唯一文本环） }
+function DaemonTurnNotJsonText: string; inline;
+begin
+  Result := kDaemonTurnNotJsonText;
+end;
+
+function DaemonTurnNotObjectText: string; inline;
+begin
+  Result := kDaemonTurnNotObjectText;
+end;
+
+function DaemonTurnMissingAssistantText: string; inline;
+begin
+  Result := kDaemonTurnMissingAssistantText;
+end;
+
 function DaemonTurnAssistant(const AResultJson: string; out AText,
   AErr: string): Boolean;
 var
@@ -87,19 +114,19 @@ begin
   Doc := JsonParse(AResultJson);
   if Doc.HasError then
   begin
-    AErr := 'daemon turn: result is not JSON';
+    AErr := DaemonTurnNotJsonText;
     Exit(False);
   end;
   Root := Doc.Root;
   if not Root.IsObject then
   begin
-    AErr := 'daemon turn: result is not an object';
+    AErr := DaemonTurnNotObjectText;
     Exit(False);
   end;
   V := Root.ObjectGet('assistant');
   if not (V.IsValid and (V.Kind = jnkString)) then
   begin
-    AErr := 'daemon turn: missing assistant';
+    AErr := DaemonTurnMissingAssistantText;
     Exit(False);
   end;
   AText := V.AsStr.ToString;
