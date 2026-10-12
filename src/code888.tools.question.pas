@@ -58,6 +58,12 @@ function ParseQuestions(const AInput: TJsonValue; out AQuestions: TQuestionArray
 { 作答校验（fail-closed）：每题选中 ⊆ options；单选恰 1；空选中拒绝。 }
 function ValidateAnswers(const AQuestions: TQuestionArray;
   const AAnswers: TQuestionAnswerArray; out AErr: string): Boolean;
+{ P2-114 校验前缀单源（`question <i>` 十一腿 + `question <i> option <j>`
+  三腿共十四处手写，改前缀须十四改；此处叶常量唯一文本环 + 纯函数，
+  十四腿同词消费，门测同词钉住）。非 inline：IntToStr 经实现区既有
+  text.conv 边，接口段不新增 uses。 }
+function QuestionErrPrefixText(const AIdx: Integer): string;
+function QuestionOptionPrefixText(const AQ, AO: Integer): string;
 function AnswersToJson(const AQuestions: TQuestionArray;
   const AAnswers: TQuestionAnswerArray): string;
 
@@ -74,6 +80,24 @@ uses
 
 var
   GProvider: TQuestionProvider = nil;
+
+const
+  { P2-114 校验前缀叶常量唯一文本环（`question ` + `<i>` 形十一腿 +
+    `question <i> option ` + `<j>` 形三腿；ParseQuestions 八腿 +
+    ValidateAnswers 六腿同词消费，门测同词钉住）。 }
+  kQuestionErrPrefix = 'question ';
+
+{ P2-114 校验前缀纯函数（叶常量唯一文本环） }
+function QuestionErrPrefixText(const AIdx: Integer): string;
+begin
+  Result := kQuestionErrPrefix + IntToStr(AIdx);
+end;
+
+{ P2-114 选项前缀纯函数（叶常量唯一文本环：题前缀 + 选项缀） }
+function QuestionOptionPrefixText(const AQ, AO: Integer): string;
+begin
+  Result := QuestionErrPrefixText(AQ) + ' option ' + IntToStr(AO);
+end;
 
 procedure SetQuestionProvider(const AProvider: TQuestionProvider);
 begin
@@ -145,26 +169,26 @@ begin
     Q := Qs.ArrayGet(I);
     if (not Q.IsValid) or (not Q.IsObject) then
     begin
-      AErr := 'question ' + IntToStr(I) + ' must be an object';
+      AErr := QuestionErrPrefixText(I) + ' must be an object';
       Exit;
     end;
     AQuestions[I].Header := GetStr(Q, 'header', '');
     AQuestions[I].Text := GetStr(Q, 'question', '');
     if Trim(AQuestions[I].Text) = '' then
     begin
-      AErr := 'question ' + IntToStr(I) + ' needs non-empty question text';
+      AErr := QuestionErrPrefixText(I) + ' needs non-empty question text';
       Exit;
     end;
     AQuestions[I].Multi := GetBool(Q, 'multi_select', False);
     Opts := Q.ObjectGet('options');
     if (not Opts.IsValid) or (Opts.Kind <> jnkArray) or (Opts.ArrayLen = 0) then
     begin
-      AErr := 'question ' + IntToStr(I) + ' needs a non-empty options array';
+      AErr := QuestionErrPrefixText(I) + ' needs a non-empty options array';
       Exit;
     end;
     if Opts.ArrayLen > kQuestionMaxOptions then
     begin
-      AErr := 'question ' + IntToStr(I) + ' has too many options (max ' +
+      AErr := QuestionErrPrefixText(I) + ' has too many options (max ' +
         IntToStr(kQuestionMaxOptions) + ')';
       Exit;
     end;
@@ -175,7 +199,7 @@ begin
       Opt := Opts.ArrayGet(J);
       if (not Opt.IsValid) then
       begin
-        AErr := 'question ' + IntToStr(I) + ' option ' + IntToStr(J) +
+        AErr := QuestionOptionPrefixText(I, J) +
           ' is not usable';
         Exit;
       end;
@@ -191,13 +215,13 @@ begin
       end
       else
       begin
-        AErr := 'question ' + IntToStr(I) + ' option ' + IntToStr(J) +
+        AErr := QuestionOptionPrefixText(I, J) +
           ' must be a string or {label, description}';
         Exit;
       end;
       if Trim(AQuestions[I].Options[J].Caption) = '' then
       begin
-        AErr := 'question ' + IntToStr(I) + ' option ' + IntToStr(J) +
+        AErr := QuestionOptionPrefixText(I, J) +
           ' needs a non-empty label';
         Exit;
       end;
@@ -205,7 +229,7 @@ begin
         if AQuestions[I].Options[K].Caption =
            AQuestions[I].Options[J].Caption then
         begin
-          AErr := 'question ' + IntToStr(I) + ' has duplicate option label';
+          AErr := QuestionErrPrefixText(I) + ' has duplicate option label';
           Exit;
         end;
     end;
@@ -230,12 +254,12 @@ begin
   begin
     if Length(AAnswers[I]) = 0 then
     begin
-      AErr := 'question ' + IntToStr(I) + ' has no selection';
+      AErr := QuestionErrPrefixText(I) + ' has no selection';
       Exit;
     end;
     if (not AQuestions[I].Multi) and (Length(AAnswers[I]) <> 1) then
     begin
-      AErr := 'question ' + IntToStr(I) + ' allows a single selection';
+      AErr := QuestionErrPrefixText(I) + ' allows a single selection';
       Exit;
     end;
     for J := 0 to High(AAnswers[I]) do
@@ -249,7 +273,7 @@ begin
         end;
       if not Found then
       begin
-        AErr := 'question ' + IntToStr(I) + ' selection is not an option';
+        AErr := QuestionErrPrefixText(I) + ' selection is not an option';
         Exit;
       end;
     end;

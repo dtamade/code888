@@ -4129,6 +4129,47 @@ begin
   end;
 end;
 
+{ P2-114：校验前缀单源直测（QuestionErrPrefixText /
+  QuestionOptionPrefixText，ParseQuestions 八腿 + ValidateAnswers 六腿
+  十四腿生产同调：纯函数同参确定 + 字面全串三钉住 +
+  真路缺题腿等值；改前缀即十四处生产 + 本腿同红） }
+procedure TestQuestionPrefixSingleSource;
+var
+  Text: string;
+  Ok: Boolean;
+  Ran: Boolean;
+  Doc: IJsonDocument;
+  Qs: TQuestionArray;
+  Err: string;
+begin
+  CheckEqual(QuestionErrPrefixText(0),
+    QuestionErrPrefixText(0),
+    'question prefix wrapper deterministic');
+  CheckEqual('question 0',
+    QuestionErrPrefixText(0), 'question prefix pinned');
+  CheckEqual('question 0 option 1',
+    QuestionOptionPrefixText(0, 1), 'question option prefix pinned');
+  CheckEqual('question 1 needs a non-empty options array',
+    QuestionErrPrefixText(1) + ' needs a non-empty options array',
+    'validate leg shape pinned');
+  SetQuestionProvider(@StubAnswerSingle);
+  try
+    Ran := RunQuestion('{"questions":[{"question":"q?","options":[]}]}',
+      Text, Ok);
+    CheckFalse(Ran, 'optionless fails');
+    CheckFalse(Ok, 'not ok');
+    CheckTrue(Pos(QuestionErrPrefixText(0) + ' needs a non-empty options array',
+      Text) > 0, 'true-path optionless leg contained');
+    TryJsonParse('{"questions":[{"question":"q?","options":[]}]}', Doc);
+    CheckTrue(Assigned(Doc), 'prefix probe input parses');
+    CheckFalse(ParseQuestions(Doc.Root, Qs, Err), 'prefix probe parse fails');
+    CheckEqual(QuestionErrPrefixText(0) + ' needs a non-empty options array',
+      Err, 'true-path optionless leg equal');
+  finally
+    ClearQuestionProvider;
+  end;
+end;
+
 { ── Wave 1 刀 4：补丁工具 ─────────────────────────────────────────────── }
 
 const
@@ -7128,6 +7169,7 @@ begin
   T.Test('P2-111 converter invoke-nil single-source', @TestConverterInvokeNilText);
   T.Test('P2-112 registry unavailable single-source', @TestRegistryUnavailableText);
   T.Test('P2-113 registry instance-missing single-source', @TestRegistryInstanceMissingText);
+  T.Test('P2-114 question prefix single-source', @TestQuestionPrefixSingleSource);
   T.Test('wstools facade injection (ban-first + stamp)', @TestWsToolsFacadeInjection);
 
   if not T.Run then
