@@ -1111,6 +1111,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - **leaf 两层保持**：`TStatusRaw{Text,Spin,AnimOn}` → `TStatusResolved{Body,AnimOn}` 经 `StatusResolve` 零改（截断预留动画 7 列 + 动画后缀；与 `session.view.status.SessionViewStatusBodyText` 同源内联保持，feature→session 不跨调）。
 - **15 内置行为不变**：slash 注册表 15 内置零动；默认五段不含 `slCommand`（opt-in 零回归）；`app.status/session.statusbar/session.view.status` 本刀逻辑零改（拼装/装配/绘制既有语义即契约实现）。
 - **门测**：`test_statusproc` +3（`script-omit-never-fabricates`/`refresh-trigger-keep-last`/`real-script-limits-64KiB`；旧 21 项保留）；先红证据为新标识编译红（`TStatusScriptCtx` 未找到），后绿 `24/0/0`。
+- **执行文面单源（P2-128）**：
+  `StatusCmdExecute` 空输出失败四形（超时/信号/退码/失败）+ 异常双腿共六处手写收敛；
+  叶常量 `kStatusTimedOutText` / `kStatusKilledBySignalText` /
+  `kStatusExitPrefix` / `kStatusFailedText` 唯一文本环 +
+  纯函数 `StatusTimedOutText` / `StatusKilledBySignalText` /
+  `StatusExitText` / `StatusFailedText`
+  六腿同词消费（同单元内，零新依赖边；带码形经实现区既有 text.conv 边），
+  门测 statusproc 纯面直测一腿钉住（含真路退码腿等值），改词即红；wire 零变。
 
 ## 38. G25 mermaid worker 裁决执行（2026-09-30 落地；§37 后追加，只增不改旧节）
 
