@@ -247,6 +247,9 @@ const
   { P2-94：预算耗尽文面（唯一文本环：预算门裸文 + 推理异常后缀腿同词消费，
     门测同词钉住，改词即红）。 }
   kSubagentBudgetExhausted = 'run_agent: budget exhausted';
+  { P2-95：内部异常文面（唯一文本环：ECore 非预算腿 + ENextPasError 腿同词
+    消费，门测同词钉住，改词即红）。 }
+  kSubagentInternal = 'run_agent: internal: ';
   { bare 'recent' 缺 N 时的默认条数（单源 seeds） }
   kForkDefaultRecent = code888.runtime.subagent.seeds.kForkDefaultRecent;
 
@@ -378,6 +381,9 @@ function SubagentDenyText(const AToolName, AFeedback: string): string; inline;
 { P2-91 取消文面转调（seeds 叶常量唯一文本环；本层 inline 薄转调，
   既有 subagent 消费方零新增边）。 }
 function SubagentCancelledText: string; inline;
+{ P2-95 内部异常文面纯函数（叶常量唯一文本环；ECore 非预算腿 +
+  ENextPasError 腿同词消费，门测同词钉住，改词即红）。 }
+function SubagentInternalText(const AMsg: string): string; inline;
 { True=已决断（APart 已填，调用方 Continue），False=放行执行 }
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
@@ -681,12 +687,12 @@ begin
         if AH.BudgetExhausted then
           AErr := kSubagentBudgetExhausted + ': ' + E.Message
         else
-          AErr := 'run_agent: internal: ' + E.Message;
+          AErr := SubagentInternalText(E.Message);
         Exit(False);
       end;
       on E: ENextPasError do
       begin
-        AErr := 'run_agent: internal: ' + E.Message;
+        AErr := SubagentInternalText(E.Message);
         Exit(False);
       end;
     end;
@@ -841,6 +847,12 @@ end;
 function SubagentCancelledText: string; inline;
 begin
   Result := code888.runtime.subagent.seeds.kSubagentCancelledText;
+end;
+
+{ P2-95 内部异常文面纯函数（叶常量唯一文本环） }
+function SubagentInternalText(const AMsg: string): string; inline;
+begin
+  Result := kSubagentInternal + AMsg;
 end;
 
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;

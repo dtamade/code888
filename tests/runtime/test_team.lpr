@@ -2082,6 +2082,19 @@ begin
     'invoke-not-found stage pinned');
 end;
 
+{ P2-95：内部异常文面单源（纯面直测：纯函数同参确定 + 字面双钉住；
+  ECore 非预算腿 + ENextPasError 双腿生产同调，改词即红）。 }
+procedure TestSubagentInternalTextSingleSource;
+var
+  S: string;
+begin
+  S := code888.runtime.subagent.SubagentInternalText('boom');
+  CheckEqual(S, code888.runtime.subagent.SubagentInternalText('boom'),
+    'internal wrapper deterministic');
+  CheckTrue(Pos('run_agent: internal: ', S) = 1, 'internal word pinned');
+  CheckTrue(Pos('boom', S) > 0, 'internal message kept');
+end;
+
 procedure TestTurnMixedSerial;
 var
   Sess: TSession;
@@ -2229,6 +2242,7 @@ begin
   T.Test('E OOM hook-before-truncate turn', @TestTurnOomHookBeforeTruncate);
   T.Test('D2-T1 exec single seat turn path', @TestExecSingleSeatTurnPath);
   T.Test('P2-92 turn invoke-not-found single-source', @TestTurnInvokeNotFoundSingleSource);
+  T.Test('P2-95 subagent internal text single-source', @TestSubagentInternalTextSingleSource);
   if not T.Run then
     Halt(1);
 end.
