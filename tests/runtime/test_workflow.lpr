@@ -223,6 +223,52 @@ begin
   CheckTrue(WorkflowJournalToEventPayload(E) <> '', 'event payload non-empty');
 end;
 
+{ P2-154：workflow 校验文本单源直测（ValidateScript 五腿 + ValidateMeta 三腿生产同调：
+  拦截句纯函数确定 + 前缀/整句全串钉住 + 真路八腿等值；改词即八处生产 + 本腿同红） }
+procedure TestValidateTextsSingleSource;
+var
+  E: string;
+  M: TWorkflowMeta;
+  I: Integer;
+begin
+  CheckEqual(WorkflowBannedText('eval'), WorkflowBannedText('eval'),
+    'banned wrapper deterministic');
+  CheckEqual('workflow banned: eval', WorkflowBannedText('eval'), 'ban eval pinned');
+  CheckEqual('workflow banned: sleep', WorkflowBannedText('sleep'), 'ban sleep pinned');
+  CheckEqual('workflow banned: exit', WorkflowBannedText('exit'), 'ban exit pinned');
+  CheckEqual('workflow banned: timestamp', WorkflowBannedText('timestamp'), 'ban timestamp pinned');
+  CheckEqual('workflow banned: wall-clock', WorkflowBannedText('wall-clock'), 'ban wallclock pinned');
+  CheckEqual('workflow missing name', kWorkflowMissingNameText, 'missing name pinned');
+  CheckEqual('workflow too many phases', kWorkflowTooManyPhasesText, 'too many pinned');
+  CheckEqual('workflow phase missing title', kWorkflowPhaseMissingTitleText, 'missing title pinned');
+  CheckFalse(WorkflowValidateScriptText('run eval(x)', E), 'eval banned');
+  CheckEqual(WorkflowBannedText('eval'), E, 'true-path eval equal');
+  CheckFalse(WorkflowValidateScriptText('sleep(1)', E), 'sleep banned');
+  CheckEqual(WorkflowBannedText('sleep'), E, 'true-path sleep equal');
+  CheckFalse(WorkflowValidateScriptText('exit()', E), 'exit banned');
+  CheckEqual(WorkflowBannedText('exit'), E, 'true-path exit equal');
+  CheckFalse(WorkflowValidateScriptText('t = timestamp()', E), 'timestamp banned');
+  CheckEqual(WorkflowBannedText('timestamp'), E, 'true-path timestamp equal');
+  CheckFalse(WorkflowValidateScriptText('t = now()', E), 'wallclock banned');
+  CheckEqual(WorkflowBannedText('wall-clock'), E, 'true-path wallclock equal');
+  M := Default(TWorkflowMeta);
+  M.Name := '';
+  CheckFalse(WorkflowValidateMeta(M, E), 'missing name rejected');
+  CheckEqual(kWorkflowMissingNameText, E, 'true-path missing name equal');
+  M.Name := 'big-flow';
+  SetLength(M.Phases, CODE888_WORKFLOW_MAX_PHASES + 1);
+  for I := 0 to High(M.Phases) do
+    M.Phases[I].Title := 'p' + IntToStr(Int64(I));
+  CheckFalse(WorkflowValidateMeta(M, E), 'too many rejected');
+  CheckEqual(kWorkflowTooManyPhasesText, E, 'true-path too many equal');
+  M := Default(TWorkflowMeta);
+  M.Name := 't-flow';
+  SetLength(M.Phases, 1);
+  M.Phases[0].Title := '';
+  CheckFalse(WorkflowValidateMeta(M, E), 'missing title rejected');
+  CheckEqual(kWorkflowPhaseMissingTitleText, E, 'true-path missing title equal');
+end;
+
 begin
   T := TTestSuite.Create('runtime workflow K11');
   T.Test('default off', @TestDefaultOff);
@@ -234,6 +280,7 @@ begin
   T.Test('pause await_user token', @TestPauseAwaitUser);
   T.Test('host channels seven', @TestHostChannels);
   T.Test('jobs journal compatible D32', @TestJobsJournalCompatible);
+  T.Test('P2-154 validate texts single-source', @TestValidateTextsSingleSource);
   if not T.Run then
     Halt(1);
 end.

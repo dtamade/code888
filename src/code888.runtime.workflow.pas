@@ -57,6 +57,12 @@ const
   kWorkflowBanSleep = 'sleep';
   kWorkflowBanExit = 'exit';
   kWorkflowBanTimestamp = 'timestamp';
+  { P2-154 校验错误文本叶常量唯一文本环（banned 前缀单件 + 缺名/超帽/缺标题三整句；
+    ValidateScript 五腿 + ValidateMeta 三腿共八腿同词消费，门测同词钉住） }
+  kWorkflowBannedPrefix = 'workflow banned: ';
+  kWorkflowMissingNameText = 'workflow missing name';
+  kWorkflowTooManyPhasesText = 'workflow too many phases';
+  kWorkflowPhaseMissingTitleText = 'workflow phase missing title';
 
 type
   EWorkflowError = class(ECore);
@@ -177,6 +183,8 @@ function WorkflowValidateMeta(const AMeta: TWorkflowMeta;
   out AErr: string): Boolean;
 function WorkflowValidateScriptText(const AScript: string;
   out AErr: string): Boolean;
+{ P2-154 拦截句纯函数（叶常量前缀唯一文本环；ValidateScript 五腿同词消费，门测同词钉住） }
+function WorkflowBannedText(const ABan: string): string; inline;
 
 { journal 兼容（jobs 落轨 kind 认领；D32 不退化） }
 function WorkflowJournalCoversJobKind(const AKind: string): Boolean;
@@ -269,6 +277,12 @@ begin
   Result := P > 0;
 end;
 
+{ P2-154 拦截句纯函数（叶常量前缀唯一文本环） }
+function WorkflowBannedText(const ABan: string): string; inline;
+begin
+  Result := kWorkflowBannedPrefix + ABan;
+end;
+
 function WorkflowValidateScriptText(const AScript: string;
   out AErr: string): Boolean;
 var
@@ -279,29 +293,29 @@ begin
   L := LowerCase(AScript);
   if HasBanWord(L, kWorkflowBanEval) then
   begin
-    AErr := 'workflow banned: eval';
+    AErr := WorkflowBannedText(kWorkflowBanEval);
     Exit;
   end;
   if HasBanWord(L, kWorkflowBanSleep) then
   begin
-    AErr := 'workflow banned: sleep';
+    AErr := WorkflowBannedText(kWorkflowBanSleep);
     Exit;
   end;
   if HasBanWord(L, kWorkflowBanExit) then
   begin
-    AErr := 'workflow banned: exit';
+    AErr := WorkflowBannedText(kWorkflowBanExit);
     Exit;
   end;
   if HasBanWord(L, kWorkflowBanTimestamp) then
   begin
-    AErr := 'workflow banned: timestamp';
+    AErr := WorkflowBannedText(kWorkflowBanTimestamp);
     Exit;
   end;
   if HasBanWord(L, 'now(') or HasBanWord(L, 'gettick') or
     HasBanWord(L, 'datetime') or HasBanWord(L, 'wall-clock') or
     HasBanWord(L, 'wallclock') then
   begin
-    AErr := 'workflow banned: wall-clock';
+    AErr := WorkflowBannedText('wall-clock');
     Exit;
   end;
   Result := True;
@@ -316,19 +330,19 @@ begin
   AErr := '';
   if Trim(AMeta.Name) = '' then
   begin
-    AErr := 'workflow missing name';
+    AErr := kWorkflowMissingNameText;
     Exit;
   end;
   if Length(AMeta.Phases) > CODE888_WORKFLOW_MAX_PHASES then
   begin
-    AErr := 'workflow too many phases';
+    AErr := kWorkflowTooManyPhasesText;
     Exit;
   end;
   for I := 0 to High(AMeta.Phases) do
   begin
     if Trim(AMeta.Phases[I].Title) = '' then
     begin
-      AErr := 'workflow phase missing title';
+      AErr := kWorkflowPhaseMissingTitleText;
       Exit;
     end;
     if not WorkflowValidateScriptText(AMeta.Phases[I].Title + #10 +
