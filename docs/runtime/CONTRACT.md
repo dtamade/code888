@@ -163,6 +163,9 @@ function GetState: SessionSnapshot;
   纯函数 `SubagentAbortedText` / `SubagentContextOverflowText`：
   `SubagentResilient` except 块 EAbort 非取消腿 + ELLMError 溢出腿同词消费，
   门测 team 纯面直测钉住，P2-98）。
+  裸前缀拼串恒为 `run_agent: <msg>`（叶常量 `kSubagentPrefix` 单源 +
+  纯函数 `SubagentPrefixText`：韧性 except 块 ELLMError 非重试腿 +
+  流中断重试耗尽腿 + 三处 soFoldError 腿同词消费，门测 team 纯面直测钉住，P2-99）。
 - **`TSubagentTeam`**（core `ThreadPool` 扇出，一次性 Spawn，cap
   `kTeamMaxMembers = 8`）：`Spawn`（空表/超帽/重复=无副作用 False；
   登记簿 `RegisterStart` 主线程有序先行）→ `WaitAll`（<0 无限，与串行
