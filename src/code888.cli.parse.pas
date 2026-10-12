@@ -150,6 +150,10 @@ function CliToolSetDecideOnlyText: string; inline;
 function CliIdSetClearDecideOnlyText: string; inline;
 function CliToolSetOnlyText: string; inline;
 function CliApproveOrDenyRequiredText: string; inline;
+{ P2-149 daemon 裸端口非法单源（ParseServerDaemonOptions daemon 裸形一处手写，
+  改词须一改；P2-139 `'--port invalid (want 1..65535)'` 分属它文不动；
+  此处叶常量唯一文本环 + 纯函数，一腿同词消费，门测同词钉住）。 }
+function CliDaemonPortInvalidText: string; inline;
 
 implementation
 
@@ -383,6 +387,18 @@ begin
   Result := kCliApproveOrDenyRequiredText;
 end;
 
+  { P2-149 daemon 裸端口非法叶常量唯一文本环（单件；
+    ParseServerDaemonOptions daemon 裸形一腿同词消费，
+    门测同词钉住）。 }
+const
+  kCliDaemonPortInvalidText = '--port invalid';
+
+{ P2-149 daemon 裸端口非法纯函数（叶常量唯一文本环） }
+function CliDaemonPortInvalidText: string; inline;
+begin
+  Result := kCliDaemonPortInvalidText;
+end;
+
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
   const AHasValue: Boolean; var ACurMode: TCliSessionMode; var ASessId: string): Boolean;
 begin
@@ -508,7 +524,7 @@ begin
             ZeroOK := False;
         if not ZeroOK then
         begin
-          AErr := '--port invalid';
+          AErr := CliDaemonPortInvalidText;
           Exit;
         end;
       end;

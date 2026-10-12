@@ -1626,6 +1626,24 @@ begin
     'true-path approve-or-deny equal');
 end;
 
+{ P2-149：daemon 裸端口非法单件单源直测（纯函数，ParseServerDaemonOptions
+  daemon 裸形一腿生产同调：纯函数确定 + 字面全串钉住 +
+  真路一腿等值；改词即一处生产 + 本腿同红；P2-139 带后缀形分属它文不动） }
+procedure TestCliDaemonPortInvalidSingleSource;
+var
+  DAddr, DUds, DErr: string;
+  DPort: UInt16;
+begin
+  CheckEqual(CliDaemonPortInvalidText, CliDaemonPortInvalidText,
+    'daemon-port-invalid wrapper deterministic');
+  CheckEqual('--port invalid', CliDaemonPortInvalidText,
+    'daemon-port-invalid leg pinned');
+  CheckFalse(ParseServerDaemonOptions(['--port', 'abc'],
+    DAddr, DPort, DUds, DErr), 'daemon bad port rejected');
+  CheckEqual(CliDaemonPortInvalidText, DErr,
+    'true-path daemon port leg equal');
+end;
+
 { P2-136：未知项前缀单源直测（三纯函数，daemon unknown option 一腿 +
   breakpoint subcommand/flag 双腿生产同调：纯函数同参确定 +
   字面全串三钉住 + 真路三腿等值；改词即三处生产 + 本腿同红） }
@@ -12153,6 +12171,7 @@ begin
   T.Test('P2-146 cli breakpoint-required single-source', @TestCliBreakpointRequiredSingleSource);
   T.Test('P2-147 cli mutex-pair single-source', @TestCliMutexPairSingleSource);
   T.Test('P2-148 cli domain-validity single-source', @TestCliDomainValiditySingleSource);
+  T.Test('P2-149 cli daemon-port-invalid single-source', @TestCliDaemonPortInvalidSingleSource);
   T.Test('P2-136 cli unknown prefix single-source', @TestCliUnknownTextSingleSource);
   T.Test('P2-137 cli uds-tcp mutex single-source', @TestCliUdsTcpMutexSingleSource);
   T.Test('P2-138 cli tcp pair single-source', @TestCliTcpPairSingleSource);
