@@ -362,6 +362,13 @@ const
     MemberResult 失败分支手写，改词须多改；此处叶常量唯一文本环 + 纯函数，
     单腿同词消费，门测同词钉住）。 }
   kTurnMemberMissingText = 'team member missing';
+  { P2-107 断点命中理由单源（`breakpoint hit: <tool>` 在 PrepareToolCall
+    断点 ConfirmAsk 理由手写，改词须多改；此处叶常量唯一文本环 + 纯函数，
+    单腿同词消费，门测同词钉住）。 }
+  kTurnBreakpointHitReasonPrefix = 'breakpoint hit: ';
+
+{ 断点命中理由纯函数（叶常量唯一文本环；PrepareToolCall 断点确认腿同词消费）。 }
+function TurnBreakpointHitReasonText(const AToolName: string): string; inline;
 
 { 成员缺席文面纯函数（叶常量唯一文本环；ExecuteAgentTeam 缺席腿同词消费）。 }
 function TurnMemberMissingText: string; inline;
@@ -394,6 +401,12 @@ end;
 function TurnMemberMissingText: string; inline;
 begin
   Result := kTurnMemberMissingText;
+end;
+
+{ P2-107 断点命中理由纯函数（叶常量唯一文本环） }
+function TurnBreakpointHitReasonText(const AToolName: string): string; inline;
+begin
+  Result := kTurnBreakpointHitReasonPrefix + AToolName;
 end;
 
 constructor TTurnRunner.Create(AHost: ITurnHost);
@@ -519,7 +532,7 @@ begin
     BreakFeedback := '';
     BreakAlways := False;
     if not FApproval.ConfirmAsk(kBreakpointHitPrefix + BreakHit.Id,
-      'breakpoint hit: ' + ACall.Name, BreakOk, BreakFeedback, BreakAlways) then
+      TurnBreakpointHitReasonText(ACall.Name), BreakOk, BreakFeedback, BreakAlways) then
     begin
       APart := MakeToolResultPart(
         MakeToolResultError(ACall.Id, esAuthorizing, ConfirmCallbackFailedText));

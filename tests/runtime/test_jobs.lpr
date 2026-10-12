@@ -795,6 +795,7 @@ var
   JobsConfirmCount: Integer;
   BpConfirmCalls: Integer;
   BpConfirmName: string;
+  BpConfirmReason: string;
   BpApproveValue: Boolean;
 
 function JobsConfirmHandler(const AToolName, AReason: string;
@@ -815,6 +816,7 @@ function BpConfirmHandler(const AToolName, AReason: string;
 begin
   Inc(BpConfirmCalls);
   BpConfirmName := AToolName;
+  BpConfirmReason := AReason;
   AApproved := BpApproveValue;
   AFeedback := '';
   AAlways := False;
@@ -1419,12 +1421,14 @@ begin
     Rt.SetBreakpoints(R);
     BpConfirmCalls := 0;
     BpConfirmName := '';
+    BpConfirmReason := '';
     BpApproveValue := False;
     Rt.Assembly.SetConfirmCallback(@BpConfirmHandler);
     Rt.BindSession(Sess, False);
     Rt.RunTurnText('go fg');
     CheckEqual(Int64(1), Int64(BpConfirmCalls), 'deny asks once');
     CheckTrue(Pos(kBreakpointHitPrefix + 'bp1', BpConfirmName) = 1, 'deny names bp single-source');
+    CheckEqual(code888.runtime.turn.TurnBreakpointHitReasonText('run_agent'), BpConfirmReason, 'deny reason single-source');
     S := SessionToolText(Sess);
     CheckTrue(Pos(code888.runtime.turn.kTurnBreakpointPausedPrefix + ': run_agent', S) > 0, 'deny pauses named single-source');
     CheckTrue(Pos('user denied', S) = 0, 'deny not misworded');
