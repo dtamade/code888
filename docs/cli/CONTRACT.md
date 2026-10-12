@@ -161,6 +161,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 203/0/0。
 
+### 5.10 未知导出/状态单源（P2-141，2026-10-12；§5.9 后追加，只增不改旧节）
+
+> 范围：cli.parse 两处未知前缀手写（ParseExportOptions `unknown export flag: ` 一腿 + ParseStateOptionsTcp `unknown state flag: ` 一腿；daemon/断点/端点未知诸腿分属它环不动）。收敛：立 parse 叶常量 `kCliUnknownExportFlagPrefix` / `kCliUnknownStateFlagPrefix` 双前缀唯一文本环 + 双纯函数 `CliUnknownExportFlagText` / `CliUnknownStateFlagText`（纯字面转调 inline，同单元内零新依赖边），双腿同词消费 + 门测 phase1 纯面直测一腿（`test_phase1` 203→204：双纯函数确定 + 字面全串双钉住 + 真路双腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-134/135/136/137/138/139/140 前缀后缀未知互斥成对端口非法端点单源先例（本刀只收未知导出/状态双形，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 204/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
