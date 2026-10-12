@@ -513,7 +513,7 @@ begin
   if not AInput.IsObject then
   begin
     AResult := MakeErrResultCtx(TOOL_GREP, ACtx.LogicalRoot, AInput,
-      'input must be an object');
+      ToolInputMustBeObjectText);
     Exit(False);
   end;
   Pattern := StrField(AInput, 'pattern', '');
@@ -572,7 +572,7 @@ begin
   if not AInput.IsObject then
   begin
     AResult := MakeErrResultCtx(TOOL_GLOB, ACtx.LogicalRoot, AInput,
-      'input must be an object');
+      ToolInputMustBeObjectText);
     Exit(False);
   end;
   Pattern := StrField(AInput, 'pattern', '');

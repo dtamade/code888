@@ -309,7 +309,7 @@ begin
   if not AInput.IsObject then
   begin
     AResult := MakeErrResultCtx(TOOL_FETCHURL, ACtx.LogicalRoot, AInput,
-      'input must be an object');
+      ToolInputMustBeObjectText);
     Exit(False);
   end;
   if not AInput.ObjectGet('url').IsValid then

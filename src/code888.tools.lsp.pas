@@ -1307,7 +1307,7 @@ begin
   if not AInput.IsObject then
   begin
     AResult := MakeErrResultCtx(TOOL_LSP, ACtx.LogicalRoot, AInput,
-      'input must be an object');
+      ToolInputMustBeObjectText);
     Exit(False);
   end;
   OpStr := LspStrField(AInput, 'operation', '');
@@ -1357,7 +1357,7 @@ begin
   if not AInput.IsObject then
   begin
     AResult := MakeErrResultCtx(TOOL_LSPDIAGNOSTICS, ACtx.LogicalRoot,
-      AInput, 'input must be an object');
+      AInput, ToolInputMustBeObjectText);
     Exit(False);
   end;
   if not LspResolveScope(ACtx, AInput, TOOL_LSPDIAGNOSTICS, Root, AResult) then

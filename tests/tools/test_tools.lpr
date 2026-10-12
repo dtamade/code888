@@ -2300,6 +2300,29 @@ begin
     'root only');
 end;
 
+{ P2-117：输入形文面单源直测（ToolInputMustBeObjectText，tools.* 输入守卫
+  十七腿生产同调：纯函数确定 + 字面全串钉住 + 真路含子串；
+  改词即十七处生产 + 本腿同红） }
+procedure TestToolInputMustBeObjectSingleSource;
+var
+  Ctx: TToolContext;
+  Val: TJsonValue;
+  R: TToolResult;
+begin
+  CheckEqual(ToolInputMustBeObjectText,
+    ToolInputMustBeObjectText,
+    'input-shape wrapper deterministic');
+  CheckEqual('input must be an object',
+    ToolInputMustBeObjectText, 'input-shape leg pinned');
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  Val := Default(TJsonValue);
+  CheckFalse(ToolExec(Ctx, Val, R), 'invalid input fails the call');
+  CheckFalse(R.Ok, 'result not ok');
+  CheckTrue(Pos(ToolInputMustBeObjectText, R.Error) > 0,
+    'true-path leg contained');
+end;
+
 { B104：非法输入进 Exec 必须落干净错误而非崩溃（守卫自身的 IsObject
   在空 doc 上即 AV；修后经 snippet fail-closed 通道返回）。 }
 procedure TestExecInvalidInputCleanError;
@@ -6996,6 +7019,7 @@ begin
   T.Test('truncation marker text (B104)', @TestTruncationMarkerText);
   T.Test('tool input snippet (B104)', @TestToolInputSnippet);
   T.Test('tool error text (B104)', @TestMakeToolErrText);
+  T.Test('P2-117 input-shape single-source', @TestToolInputMustBeObjectSingleSource);
   T.Test('exec invalid input clean error (B104)', @TestExecInvalidInputCleanError);
   T.Test('truncate exact max lines (B99)', @TestTruncateExactMaxLinesUntouched);
   T.Test('truncate over max lines marker (B99)', @TestTruncateOverMaxLinesMarker);

@@ -80,7 +80,7 @@ begin
   if not AInput.IsObject then
   begin
     AResult := MakeErrResultCtx(TOOL_IMAGE_GENERATE, ACtx.LogicalRoot,
-      AInput, 'input must be an object');
+      AInput, ToolInputMustBeObjectText);
     Exit(False);
   end;
   LKind := JsonScalarStr(AInput, 'kind', 'image');

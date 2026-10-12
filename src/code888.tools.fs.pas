@@ -303,7 +303,7 @@ begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
   begin
-    AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, 'input must be an object');
+    AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, ToolInputMustBeObjectText);
     Exit(False);
   end;
   PathVal := AInput.ObjectGet('path');
@@ -445,7 +445,7 @@ begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
   begin
-    AResult := MakeErrResultCtx(TOOL_LISTDIR, ACtx.LogicalRoot, AInput, 'input must be an object');
+    AResult := MakeErrResultCtx(TOOL_LISTDIR, ACtx.LogicalRoot, AInput, ToolInputMustBeObjectText);
     Exit(False);
   end;
   PathVal := AInput.ObjectGet('path');
@@ -508,7 +508,7 @@ begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
   begin
-    AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput, 'input must be an object');
+    AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput, ToolInputMustBeObjectText);
     Exit(False);
   end;
   PathVal := AInput.ObjectGet('path');

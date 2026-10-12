@@ -27,8 +27,15 @@ function MakeErrResultSimple(const ATool, AMsg: string): TToolResult;
 const
   OOM_ERROR_PREFIX = 'out of memory (limit ';
 
+  { P2-117 输入形叶常量唯一文本环（`input must be an object` 十七腿；
+    tools.* 输入守卫同词消费，门测同词钉住）。 }
+  kToolInputMustBeObject = 'input must be an object';
+
 { L6：是否为 OOM 具名失败（纯函数） }
 function IsOomToolError(const AError: string): Boolean;
+{ P2-117 输入形文面单源（叶常量唯一文本环 + 纯函数，十七腿同词消费，
+  门测同词钉住）。 }
+function ToolInputMustBeObjectText: string; inline;
 
 implementation
 
@@ -85,6 +92,12 @@ end;
 function IsOomToolError(const AError: string): Boolean;
 begin
   Result := Pos(OOM_ERROR_PREFIX, AError) > 0;
+end;
+
+{ P2-117 输入形文面纯函数（叶常量唯一文本环） }
+function ToolInputMustBeObjectText: string; inline;
+begin
+  Result := kToolInputMustBeObject;
 end;
 
 end.

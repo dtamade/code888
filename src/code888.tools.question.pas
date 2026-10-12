@@ -158,7 +158,7 @@ begin
   AErr := '';
   if not AInput.IsObject then
   begin
-    AErr := 'input must be an object';
+    AErr := ToolInputMustBeObjectText;
     Exit;
   end;
   Qs := AInput.ObjectGet('questions');

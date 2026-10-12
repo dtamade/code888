@@ -844,7 +844,7 @@ begin
   if not AInput.IsObject then
   begin
     AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-      'input must be an object');
+      ToolInputMustBeObjectText);
     Exit(False);
   end;
   Op := JsonScalarStr(AInput, 'op', '');
@@ -1441,7 +1441,7 @@ begin
   end;
   if not InputIsObj then
   begin
-    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'input must be an object');
+    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ToolInputMustBeObjectText);
     Exit(False);
   end;
   Cmd := '';

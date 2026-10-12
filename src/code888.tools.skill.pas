@@ -327,7 +327,7 @@ begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
   begin
-    AResult := MakeErrResultCtx(TOOL_SKILL, ACtx.LogicalRoot, AInput, 'input must be an object');
+    AResult := MakeErrResultCtx(TOOL_SKILL, ACtx.LogicalRoot, AInput, ToolInputMustBeObjectText);
     Exit(False);
   end;
   NV := AInput.ObjectGet('name');

@@ -710,7 +710,7 @@ var
 begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
-    Exit(Fail('input must be an object'));
+    Exit(Fail(ToolInputMustBeObjectText));
   PatchText := GetStrField(AInput, 'patch');
   if PatchText = '' then
     Exit(Fail('patch must be a non-empty string'));

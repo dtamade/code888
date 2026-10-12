@@ -54,7 +54,7 @@ begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
   begin
-    AResult := MakeErrResultCtx(TOOL_TODO, ACtx.LogicalRoot, AInput, 'input must be an object');
+    AResult := MakeErrResultCtx(TOOL_TODO, ACtx.LogicalRoot, AInput, ToolInputMustBeObjectText);
     Exit(False);
   end;
   Items := AInput.ObjectGet('items');
@@ -121,7 +121,7 @@ begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
   begin
-    AResult := MakeErrResultCtx(TOOL_PLAN, ACtx.LogicalRoot, AInput, 'input must be an object');
+    AResult := MakeErrResultCtx(TOOL_PLAN, ACtx.LogicalRoot, AInput, ToolInputMustBeObjectText);
     Exit(False);
   end;
   CV := AInput.ObjectGet('content');
@@ -156,7 +156,7 @@ begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
   begin
-    AResult := MakeErrResultCtx(TOOL_PLAN_EXIT, ACtx.LogicalRoot, AInput, 'input must be an object');
+    AResult := MakeErrResultCtx(TOOL_PLAN_EXIT, ACtx.LogicalRoot, AInput, ToolInputMustBeObjectText);
     Exit(False);
   end;
   B := JsonBuilder(32);
