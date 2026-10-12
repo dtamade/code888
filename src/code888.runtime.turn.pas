@@ -358,6 +358,13 @@ const
     QueryInterface 守卫手写，改词须九改；此处叶常量唯一文本环 + 纯函数，
     九腿同词消费，门测同词钉住）。 }
   kTurnHostLacksPrefix = 'TTurnRunner: host lacks ';
+  { P2-106 成员缺席文面单源（`team member missing` 在 ExecuteAgentTeam
+    MemberResult 失败分支手写，改词须多改；此处叶常量唯一文本环 + 纯函数，
+    单腿同词消费，门测同词钉住）。 }
+  kTurnMemberMissingText = 'team member missing';
+
+{ 成员缺席文面纯函数（叶常量唯一文本环；ExecuteAgentTeam 缺席腿同词消费）。 }
+function TurnMemberMissingText: string; inline;
 
 { 宿主缺席文面纯函数（叶常量唯一文本环；构造九路守卫同词消费）。 }
 function TurnHostLacksText(const AIntfName: string): string; inline;
@@ -381,6 +388,12 @@ uses
 function TurnHostLacksText(const AIntfName: string): string; inline;
 begin
   Result := kTurnHostLacksPrefix + AIntfName;
+end;
+
+{ P2-106 成员缺席文面纯函数（叶常量唯一文本环） }
+function TurnMemberMissingText: string; inline;
+begin
+  Result := kTurnMemberMissingText;
 end;
 
 constructor TTurnRunner.Create(AHost: ITurnHost);
@@ -1195,7 +1208,7 @@ begin
       end
       else
         ToolRes := MakeToolResultError(ACalls[Fg[I]].Id, esExecuting,
-          'team member missing');
+          TurnMemberMissingText);
       TruncateToolResult(ToolRes);
       AParts[Fg[I]] := MakeToolResultPart(ToolRes);
       FHook.FireHook(htPostToolUse, 'tool_result',

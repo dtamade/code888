@@ -37,6 +37,7 @@ uses
   code888.runtime.pool,
   code888.runtime.sched,
   code888.runtime.subagent,
+  code888.runtime.turn,
   code888.runtime.steer,
   code888.hooks,
   code888.tools,
@@ -2209,6 +2210,18 @@ begin
   CheckTrue(Pos('boom', S) > 0, 'member-failed message kept');
 end;
 
+{ P2-106：成员缺席文面单源（纯面直测：纯函数确定 + 字面全串钉住；
+  ExecuteAgentTeam MemberResult 失败分支生产同调，改词即红）。 }
+procedure TestTurnMemberMissingTextSingleSource;
+var
+  S: string;
+begin
+  S := code888.runtime.turn.TurnMemberMissingText;
+  CheckEqual(S, code888.runtime.turn.TurnMemberMissingText,
+    'member-missing wrapper deterministic');
+  CheckEqual('team member missing', S, 'member-missing word pinned');
+end;
+
 procedure TestTurnMixedSerial;
 var
   Sess: TSession;
@@ -2363,6 +2376,7 @@ begin
   T.Test('P2-99 prefix text single-source', @TestSubagentPrefixTextSingleSource);
   T.Test('P2-101 unknown-tool text single-source', @TestSubagentUnknownToolTextSingleSource);
   T.Test('P2-105 member-failed text single-source', @TestSubagentMemberFailedTextSingleSource);
+  T.Test('P2-106 member-missing text single-source', @TestTurnMemberMissingTextSingleSource);
   if not T.Run then
     Halt(1);
 end.
