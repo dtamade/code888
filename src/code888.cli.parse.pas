@@ -125,6 +125,11 @@ function CliUnknownStateFlagText(const AOpt: string): string; inline;
   门测同词钉住）。 }
 function CliUdsRequiresPathText: string; inline;
 function CliUdsRequiresNonEmptyPathText: string; inline;
+{ P2-145 会话必需单源（ParseExportOptions + ParseStateOptionsTcp +
+  ParseBreakpointOptions 共三处手写，改词须三改；
+  此处叶常量唯一文本环 + 纯函数，三腿同词消费，
+  门测同词钉住）。 }
+function CliSessionRequiredText: string; inline;
 
 implementation
 
@@ -273,6 +278,18 @@ end;
 function CliUdsRequiresNonEmptyPathText: string; inline;
 begin
   Result := kCliUdsRequiresNonEmptyPathText;
+end;
+
+  { P2-145 会话必需叶常量唯一文本环（单件；
+    Export + StateTcp + Breakpoint 三腿同词消费，
+    门测同词钉住）。 }
+const
+  kCliSessionRequiredText = '--session is required';
+
+{ P2-145 会话必需纯函数（叶常量唯一文本环） }
+function CliSessionRequiredText: string; inline;
+begin
+  Result := kCliSessionRequiredText;
 end;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
@@ -1088,7 +1105,7 @@ begin
   ASanitize := not RawSeen;
   if ASession = '' then
   begin
-    AErr := '--session is required';
+    AErr := CliSessionRequiredText;
     Exit;
   end;
   Result := True;
@@ -1368,7 +1385,7 @@ begin
   end;
   if ASession = '' then
   begin
-    AErr := '--session is required';
+    AErr := CliSessionRequiredText;
     Exit;
   end;
   if AddrSeen <> PortSeen then
@@ -1546,7 +1563,7 @@ begin
   end;
   if ASession = '' then
   begin
-    AErr := '--session is required';
+    AErr := CliSessionRequiredText;
     Exit;
   end;
   if AddrSeen <> PortSeen then
