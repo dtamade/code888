@@ -83,6 +83,11 @@ function ArgsHaveBreakpointCommand(const Args: array of string): Boolean;
   TakeValue/TakeSwitch 共四处手写，改词须四改；此处叶常量唯一文本环 +
   纯函数，四腿同词消费，门测同词钉住）。 }
 function CliDuplicateText(const AFlag: string): string; inline;
+{ P2-135 取值后缀单源（SkipRelayFlag + TakeRelayValue + breakpoint
+  TakeValue 共六处手写，改词须六改；此处叶常量双后缀唯一文本环 +
+  双纯函数，六腿同词消费，门测同词钉住）。 }
+function CliRequiresValueText(const AFlag: string): string; inline;
+function CliRequiresNonEmptyText(const AFlag: string): string; inline;
 
 implementation
 
@@ -99,6 +104,24 @@ const
 function CliDuplicateText(const AFlag: string): string; inline;
 begin
   Result := kCliDuplicatePrefix + AFlag;
+end;
+
+  { P2-135 取值后缀叶常量唯一文本环（双后缀；
+    SkipRelayFlag + TakeRelayValue + breakpoint TakeValue 六腿同词消费，
+    门测同词钉住）。 }
+const
+  kCliRequiresValueSuffix = ' requires a value';
+  kCliRequiresNonEmptySuffix = ' requires a non-empty value';
+
+{ P2-135 取值后缀纯函数（叶常量唯一文本环） }
+function CliRequiresValueText(const AFlag: string): string; inline;
+begin
+  Result := AFlag + kCliRequiresValueSuffix;
+end;
+
+function CliRequiresNonEmptyText(const AFlag: string): string; inline;
+begin
+  Result := AFlag + kCliRequiresNonEmptySuffix;
 end;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
@@ -155,13 +178,13 @@ var
     end;
     if I >= High(ARest) then
     begin
-      AErr := AFlag + ' requires a value';
+      AErr := CliRequiresValueText(AFlag);
       Exit;
     end;
     Inc(I);
     if ARest[I] = '' then
     begin
-      AErr := AFlag + ' requires a non-empty value';
+      AErr := CliRequiresNonEmptyText(AFlag);
       Exit;
     end;
     HubSeen[AIdx] := True;
@@ -300,13 +323,13 @@ var
     end;
     if I >= High(ARest) then
     begin
-      AErr := AFlag + ' requires a value';
+      AErr := CliRequiresValueText(AFlag);
       Exit;
     end;
     Inc(I);
     if ARest[I] = '' then
     begin
-      AErr := AFlag + ' requires a non-empty value';
+      AErr := CliRequiresNonEmptyText(AFlag);
       Exit;
     end;
     AOut := ARest[I];
@@ -1242,13 +1265,13 @@ var
     end;
     if I >= High(ARest) then
     begin
-      AErr := AFlag + ' requires a value';
+      AErr := CliRequiresValueText(AFlag);
       Exit;
     end;
     Inc(I);
     if Trim(ARest[I]) = '' then
     begin
-      AErr := AFlag + ' requires a non-empty value';
+      AErr := CliRequiresNonEmptyText(AFlag);
       Exit;
     end;
     ASeen := True;

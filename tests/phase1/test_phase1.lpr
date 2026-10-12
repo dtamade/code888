@@ -1224,6 +1224,44 @@ begin
     'true-path SkipRelayFlag leg equal');
 end;
 
+{ P2-135：取值后缀单源直测（双纯函数，SkipRelayFlag + TakeRelayValue +
+  breakpoint TakeValue 六腿生产同调：纯函数同参确定 + 字面全串双钉住 +
+  真路缺值/空值双腿等值；改词即六处生产 + 本腿同红） }
+procedure TestCliRequiresTextSingleSource;
+var
+  Sess, Bid, Tool, Input, Addr, Err: string;
+  Dis: Boolean;
+  Appr: Integer;
+  Port: UInt16;
+  HasTcp: Boolean;
+  HUrl, HTicket, HTenant, RErr: string;
+begin
+  CheckEqual(CliRequiresValueText('--hub-url'), CliRequiresValueText('--hub-url'),
+    'requires-value wrapper deterministic');
+  CheckEqual('--hub-url requires a value', CliRequiresValueText('--hub-url'),
+    'requires-value leg pinned');
+  CheckEqual('--session requires a non-empty value',
+    CliRequiresNonEmptyText('--session'), 'requires-nonempty leg pinned');
+  CheckFalse(ParseRelayOutboundOptions(['--hub-url'],
+    HUrl, HTicket, HTenant, RErr), 'missing hub-url value rejected');
+  CheckEqual(CliRequiresValueText('--hub-url'), RErr,
+    'true-path TakeRelayValue missing leg equal');
+  CheckFalse(ParseRelayOutboundOptions(['--hub-url', ''],
+    HUrl, HTicket, HTenant, RErr), 'empty hub-url value rejected');
+  CheckEqual(CliRequiresNonEmptyText('--hub-url'), RErr,
+    'true-path TakeRelayValue empty leg equal');
+  CheckFalse(ParseBreakpointOptions('list', ['--session'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'missing session value rejected');
+  CheckEqual(CliRequiresValueText('--session'), Err,
+    'true-path TakeValue missing leg equal');
+  CheckFalse(ParseBreakpointOptions('list', ['--session', ''],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'empty session value rejected');
+  CheckEqual(CliRequiresNonEmptyText('--session'), Err,
+    'true-path TakeValue empty leg equal');
+end;
+
 { P3-bpcli：argv 断点预判（全局 --deny<cls> 与 decide --deny 消解单源；
   analyze prompt 含断点词不误判；未知横杠词即 False） }
 procedure TestBreakpointPreScan;
@@ -11533,6 +11571,7 @@ begin
   T.Test('cli breakpoint parse (P3-bpcli)', @TestBreakpointCliParse);
   T.Test('cli breakpoint options (P3-bpcli)', @TestBreakpointOptionsParse);
   T.Test('P2-134 cli duplicate prefix single-source', @TestCliDuplicateTextSingleSource);
+  T.Test('P2-135 cli requires suffix single-source', @TestCliRequiresTextSingleSource);
   T.Test('cli breakpoint prescan (P3-bpcli)', @TestBreakpointPreScan);
   T.Test('cli breakpoint params json (P3-bpcli)', @TestBreakpointParamsJson);
   T.Test('cli breakpoint list text (P3-bpcli)', @TestBreakpointListText);
