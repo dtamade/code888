@@ -185,6 +185,10 @@ function GetState: SessionSnapshot;
   `kTurnHostLacksPrefix` 单源 + 纯函数 `TurnHostLacksText`：
   构造九路 QueryInterface 守卫同词消费，
   门测 phase1 纯面直测钉住（phase1 既有 turn 边），P2-104）。
+  成员失败前缀恒为 `team member failed: <msg>`（叶常量
+  `kSubagentMemberFailedPrefix` 单源 + 纯函数 `SubagentMemberFailedText`：
+  team worker except 块 Exception 腿同词消费，
+  门测 team 纯面直测钉住，P2-105）。
 - **`TSubagentTeam`**（core `ThreadPool` 扇出，一次性 Spawn，cap
   `kTeamMaxMembers = 8`）：`Spawn`（空表/超帽/重复=无副作用 False；
   登记簿 `RegisterStart` 主线程有序先行）→ `WaitAll`（<0 无限，与串行
