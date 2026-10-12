@@ -210,6 +210,13 @@ procedure ClearTools;
 // 改词即红；wire 零变。
 // 题数帽非 inline：IntToStr 经实现区既有 text.conv 边；答数对齐 inline：纯字面转调。
 
+// 空根文面单源（P2-120）：
+// `empty logical root` 在 search/lsp/patch 空根守卫三腿手写收敛；
+// 叶常量 `kToolEmptyLogicalRoot` 唯一文本环（errors 叶）+
+// 纯函数 `ToolEmptyLogicalRootText`
+// 三腿同词消费（全经既有 errors 边，零新依赖边），门测 tools 纯面直测
+// 一腿钉住，改词即红；wire 零变。
+
 // S9: 发出流式输出块；OnStream=nil 时静默 no-op
 procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem);
 ```
