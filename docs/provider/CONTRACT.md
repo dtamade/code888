@@ -345,6 +345,15 @@ end;
   四腿同词消费（同单元内，零新依赖边），门测 provider 纯面直测一腿钉住
   （真路无传输双腿等值），改词即红；wire 零变。
 
+- **等待文面单源（P2-130）**：
+  `WaitForHeaders` 取消/头缺失双腿 + feeder 空响应/整包空响应双腿共四处手写收敛；
+  叶常量 `kHttpCancelledText` / `kHttpHeadersNotReceivedText` /
+  `kHttpNilResponseText` 唯一文本环 +
+  纯函数 `HttpCancelledText` / `HttpHeadersNotReceivedText` /
+  `HttpNilResponseText`
+  四腿同词消费（同单元内，零新依赖边），门测 provider 纯面直测一腿钉住，
+  改词即红；wire 零变。
+
 ### 9.2 扩展纪律（D3，N9 收敛 2026-09-30）
 
 > 新增第 4 协议只加 mapper，零生产代码。`test_mapper_extend` 为扩展门：
