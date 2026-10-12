@@ -226,6 +226,20 @@ procedure ClearTools;
 // 六腿同词消费（同单元内，零新依赖边），门测 tools 纯面直测一腿钉住，
 // 改词即红；wire 零变。
 
+// 装配剩余单源（P2-122）：
+// ToolApplyPatch 空串/无目标/越根/已存/缺失/超大/二进制拒/兜底八腿手写收敛；
+// 叶常量 `kPatchEmptyStringText` / `kPatchNoTargetPathPrefix` /
+// `kPatchNoTargetPathSuffix` / `kPatchOutsideRootPrefix` /
+// `kPatchCreateExistsPrefix` / `kPatchTargetNotFoundPrefix` /
+// `kPatchTargetTooLargePrefix` / `kPatchBinaryRefusedPrefix` /
+// `kPatchApplyFailedPrefix` 唯一文本环 +
+// 纯函数 `PatchEmptyStringText` / `PatchNoTargetPathText` /
+// `PatchOutsideRootText` / `PatchCreateExistsText` /
+// `PatchTargetNotFoundText` / `PatchTargetTooLargeText` /
+// `PatchBinaryRefusedText` / `PatchApplyFailedText`
+// 八腿同词消费（同单元内，零新依赖边；带数形经实现区既有 text.conv 边），
+// 门测 tools 纯面直测一腿钉住，改词即红；wire 零变。
+
 // S9: 发出流式输出块；OnStream=nil 时静默 no-op
 procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem);
 ```
