@@ -10195,7 +10195,8 @@ begin
     CheckTrue(RunSubagentText(H, '{"prompt":"x"}', OutTxt, OkFlag),
       'budget gate is a completed failure');
     CheckFalse(OkFlag, 'not ok at budget gate');
-    CheckEqual('run_agent: budget exhausted', OutTxt, 'budget reason');
+    { P2-94：预算耗尽文面与生产同环（subagent 叶常量；改词即红）。 }
+    CheckEqual(code888.runtime.subagent.kSubagentBudgetExhausted, OutTxt, 'budget reason');
     CheckEqual(0, H.ChatCount, 'no inference at budget gate');
   finally
     H.Free;

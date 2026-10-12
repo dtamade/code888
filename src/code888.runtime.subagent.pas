@@ -244,6 +244,9 @@ const
     唯一文本环：直接决断腿 error + 成员宿主 ConfirmAsk 反馈腿同词消费，
     门测同词钉住，改词即红）。 }
   kTeamConfirmUnavailable = 'team: confirm unavailable in parallel run';
+  { P2-94：预算耗尽文面（唯一文本环：预算门裸文 + 推理异常后缀腿同词消费，
+    门测同词钉住，改词即红）。 }
+  kSubagentBudgetExhausted = 'run_agent: budget exhausted';
   { bare 'recent' 缺 N 时的默认条数（单源 seeds） }
   kForkDefaultRecent = code888.runtime.subagent.seeds.kForkDefaultRecent;
 
@@ -676,7 +679,7 @@ begin
       on E: ECore do
       begin
         if AH.BudgetExhausted then
-          AErr := 'run_agent: budget exhausted: ' + E.Message
+          AErr := kSubagentBudgetExhausted + ': ' + E.Message
         else
           AErr := 'run_agent: internal: ' + E.Message;
         Exit(False);
@@ -1004,7 +1007,7 @@ begin
 
   if AH.BudgetExhausted then
   begin
-    AOut := 'run_agent: budget exhausted';
+    AOut := kSubagentBudgetExhausted;
     Exit(True);
   end;
 
