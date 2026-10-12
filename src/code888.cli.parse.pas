@@ -98,6 +98,10 @@ function CliUnknownBpFlagText(const AOpt: string): string; inline;
   双腿共两处手写，改词须两改；此处叶常量唯一文本环 + 纯函数，
   双腿同词消费，门测同词钉住）。 }
 function CliUdsTcpMutexText: string; inline;
+{ P2-138 成对文面单源（ParseTcpEndpointOptions + ParseTuiOptions +
+  ParseStateOptionsTcp + ParseBreakpointOptions 共四处手写，改词须四改；
+  此处叶常量唯一文本环 + 纯函数，四腿同词消费，门测同词钉住）。 }
+function CliTcpPairText: string; inline;
 
 implementation
 
@@ -168,6 +172,18 @@ const
 function CliUdsTcpMutexText: string; inline;
 begin
   Result := kCliUdsTcpMutexText;
+end;
+
+  { P2-138 成对叶常量唯一文本环（单件；
+    TcpEndpoint + Tui + StateTcp + Breakpoint 四腿同词消费，
+    门测同词钉住）。 }
+const
+  kCliTcpPairText = '--addr and --port must be given together';
+
+{ P2-138 成对纯函数（叶常量唯一文本环） }
+function CliTcpPairText: string; inline;
+begin
+  Result := kCliTcpPairText;
 end;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
@@ -1061,7 +1077,7 @@ begin
   end;
   if AddrSeen <> PortSeen then
   begin
-    AErr := '--addr and --port must be given together';
+    AErr := CliTcpPairText;
     Exit;
   end;
   AHasTcp := AddrSeen and PortSeen;
@@ -1167,7 +1183,7 @@ begin
   end;
   if AddrSeen <> PortSeen then
   begin
-    AErr := '--addr and --port must be given together';
+    AErr := CliTcpPairText;
     Exit;
   end;
   AHasTcp := AddrSeen and PortSeen;
@@ -1268,7 +1284,7 @@ begin
   end;
   if AddrSeen <> PortSeen then
   begin
-    AErr := '--addr and --port must be given together';
+    AErr := CliTcpPairText;
     Exit;
   end;
   AHasTcp := AddrSeen and PortSeen;
@@ -1446,7 +1462,7 @@ begin
   end;
   if AddrSeen <> PortSeen then
   begin
-    AErr := '--addr and --port must be given together';
+    AErr := CliTcpPairText;
     Exit;
   end;
   AHasTcp := AddrSeen and PortSeen;

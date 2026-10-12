@@ -1326,6 +1326,33 @@ begin
     'true-path tui mutex leg equal');
 end;
 
+{ P2-138：成对文面单源直测（纯函数，TcpEndpoint + Tui + StateTcp +
+  Breakpoint 四腿生产同调：纯函数同参确定 + 字面全串钉住 +
+  真路双腿等值；改词即四处生产 + 本腿同红） }
+procedure TestCliTcpPairSingleSource;
+var
+  EAddr: string;
+  EPort: UInt16;
+  EHasTcp: Boolean;
+  EErr: string;
+  TUds, TAddr, TErr: string;
+  TPort: UInt16;
+  THasTcp: Boolean;
+begin
+  CheckEqual(CliTcpPairText, CliTcpPairText,
+    'pair wrapper deterministic');
+  CheckEqual('--addr and --port must be given together', CliTcpPairText,
+    'pair leg pinned');
+  CheckFalse(ParseTcpEndpointOptions(['--addr', 'h'],
+    EAddr, EPort, EHasTcp, EErr), 'endpoint lone addr rejected');
+  CheckEqual(CliTcpPairText, EErr,
+    'true-path endpoint pair leg equal');
+  CheckFalse(ParseTuiOptions(['--addr', 'h'],
+    TUds, TAddr, TPort, THasTcp, TErr), 'tui lone addr rejected');
+  CheckEqual(CliTcpPairText, TErr,
+    'true-path tui pair leg equal');
+end;
+
 { P3-bpcli：argv 断点预判（全局 --deny<cls> 与 decide --deny 消解单源；
   analyze prompt 含断点词不误判；未知横杠词即 False） }
 procedure TestBreakpointPreScan;
@@ -11638,6 +11665,7 @@ begin
   T.Test('P2-135 cli requires suffix single-source', @TestCliRequiresTextSingleSource);
   T.Test('P2-136 cli unknown prefix single-source', @TestCliUnknownTextSingleSource);
   T.Test('P2-137 cli uds-tcp mutex single-source', @TestCliUdsTcpMutexSingleSource);
+  T.Test('P2-138 cli tcp pair single-source', @TestCliTcpPairSingleSource);
   T.Test('cli breakpoint prescan (P3-bpcli)', @TestBreakpointPreScan);
   T.Test('cli breakpoint params json (P3-bpcli)', @TestBreakpointParamsJson);
   T.Test('cli breakpoint list text (P3-bpcli)', @TestBreakpointListText);
