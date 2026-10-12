@@ -309,6 +309,13 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 
 - **门测**：`test_session` 166/0/0。
 
+### 6.3.5 导出残留六件单源（P2-152，2026-10-12；§6.3.4 后追加，只增不改旧节）
+
+> 范围：export 残留六腿各一处手写（ExportSessionToJson share-link/read/too-large/corrupt 四腿 + SessionToolNames tool-extract 一腿 + SessionMessageTexts msg-extract 一腿；P2-151 三元九腿分属它环不动）。收敛：立 export 叶常量六前缀唯一文本环 + 六纯函数 `ExportShareLinkRefusedText` / `ExportReadFailedText` / `ExportTooLargeText` / `ExportCorruptText` / `ExportToolNamesFailedText` / `ExportMsgTextsFailedText`（纯字面转调 inline，同单元内零新依赖边），六腿同词消费 + 门测 session 纯面直测一腿（`test_session` 166→167：六纯函数确定 + 字面全串六钉住 + 真路 share-link 拒腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-151 导出错误三元单源先例（本刀只收导出残留六件，不断言新语义，不另立对照）。
+
+- **门测**：`test_session` 167/0/0。
+
 ### 6.3.1 三仓对照（实现结论 · 含 borrow/refuse）
 
 | 轴 | codex | opencode | grok-build | **code888 选择** | 借鉴 / 拒绝 |
