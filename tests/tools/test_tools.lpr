@@ -4313,6 +4313,40 @@ begin
   CheckFalse(ParseUnifiedPatch('@@ -1 +1 @@' + #10, Files, Err), 'bare hunk fails');
 end;
 
+{ P2-118：解析文面单源直测（九纯函数，ParseUnifiedPatch 九腿生产同调：
+  纯函数同参确定 + 字面全串钉住 + 真路野行腿等值；
+  改词即九处生产 + 本腿同红） }
+procedure TestPatchParseTextSingleSource;
+var
+  Files: TPatchFileArray;
+  Err: string;
+begin
+  CheckEqual(PatchTooManyFilesText(32),
+    PatchTooManyFilesText(32),
+    'parse too-many wrapper deterministic');
+  CheckEqual('too many files in patch (max 32)',
+    PatchTooManyFilesText(32), 'too-many leg pinned');
+  CheckEqual('patch too large (max 1048576 bytes)',
+    PatchTooLargeText(1048576), 'too-large leg pinned');
+  CheckEqual('+++ without --- header',
+    PatchNoHeaderPairText, 'no-header-pair leg pinned');
+  CheckEqual('both sides /dev/null',
+    PatchBothDevNullText, 'both-devnull leg pinned');
+  CheckEqual('hunk without file header',
+    PatchHunkNoFileText, 'hunk-no-file leg pinned');
+  CheckEqual('bad hunk header: @@ x',
+    PatchBadHunkHeaderText('@@ x'), 'bad-header leg pinned');
+  CheckEqual('bad hunk body line: ?x',
+    PatchBadHunkBodyText('?x'), 'bad-body leg pinned');
+  CheckEqual('unexpected line outside hunk: zzz',
+    PatchUnexpectedLineText('zzz'), 'wild-line leg pinned');
+  CheckEqual('patch contains no files',
+    PatchNoFilesText, 'no-files leg pinned');
+  CheckFalse(ParseUnifiedPatch('just some text' + #10, Files, Err), 'garbage fails');
+  CheckEqual(PatchUnexpectedLineText('just some text'),
+    Err, 'true-path wild-line leg equal');
+end;
+
 procedure TestPatchApplyModify;
 var
   Orig, NewOut: TStringArray;
@@ -7132,6 +7166,7 @@ begin
   T.Test('patch apply modify exact', @TestPatchApplyModify);
   T.Test('patch apply mismatch fails', @TestPatchApplyMismatch);
   T.Test('P2-115 patch hunk prefix single-source', @TestPatchHunkPrefixSingleSource);
+  T.Test('P2-118 patch parse-text single-source', @TestPatchParseTextSingleSource);
   T.Test('patch apply offset gap copy', @TestPatchApplyOffset);
   T.Test('patch newline preserved', @TestPatchNewline);
   T.Test('patch dry run validates only', @TestPatchDryRun);

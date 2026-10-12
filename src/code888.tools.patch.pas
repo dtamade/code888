@@ -100,6 +100,18 @@ function ApplyPatchToLines(const AOrig: TStringArray; AOrigEndsNL: Boolean;
   此处叶常量唯一文本环 + 纯函数，四腿同词消费，门测同词钉住）。
   非 inline：IntToStr 经实现区既有 text.conv 边，接口段不新增 uses。 }
 function PatchHunkPrefixText(const AHunk: Integer): string;
+{ P2-118 解析文面单源（ParseUnifiedPatch 九腿共九处手写，改词须九改；
+  此处叶常量唯一文本环 + 纯函数，九腿同词消费，门测同词钉住）。
+  非 inline：IntToStr 经实现区既有 text.conv 边，接口段不新增 uses。 }
+function PatchTooManyFilesText(const AMax: Integer): string;
+function PatchTooLargeText(const AMax: Integer): string;
+function PatchNoHeaderPairText: string;
+function PatchBothDevNullText: string;
+function PatchHunkNoFileText: string;
+function PatchBadHunkHeaderText(const ALine: string): string;
+function PatchBadHunkBodyText(const ALine: string): string;
+function PatchUnexpectedLineText(const ALine: string): string;
+function PatchNoFilesText: string;
 { 文本 <-> 行数组（含尾换行标记 + 原换行种类；T4 换行保留：
   SplitPatchText 记 AEOL（crlf/lf/cr/none，按首次命中；混合换行文件按首签归一写回，
   属已知诚实边界）；JoinPatchLines 按 AEOL 写回；
@@ -131,10 +143,71 @@ const
     ApplyPatchToLines 四腿同词消费，门测同词钉住）。 }
   kPatchHunkPrefix = 'hunk ';
 
+  { P2-118 解析叶常量唯一文本环（ParseUnifiedPatch 九腿：文件帽/字节帽
+    双带数形 + 无头对/双空/裸 hunk 三裸形 + 坏头/坏体/野行三带行形 +
+    空集裸形；九腿同词消费，门测同词钉住）。 }
+  kPatchTooManyFilesPrefix = 'too many files in patch (max ';
+  kPatchTooLargePrefix = 'patch too large (max ';
+  kPatchSizeSuffix = ')';
+  kPatchBytesSuffix = ' bytes)';
+  kPatchNoHeaderPairText = '+++ without --- header';
+  kPatchBothDevNullText = 'both sides /dev/null';
+  kPatchHunkNoFileText = 'hunk without file header';
+  kPatchBadHunkHeaderPrefix = 'bad hunk header: ';
+  kPatchBadHunkBodyPrefix = 'bad hunk body line: ';
+  kPatchUnexpectedLinePrefix = 'unexpected line outside hunk: ';
+  kPatchNoFilesText = 'patch contains no files';
+
 { P2-115 应用前缀纯函数（叶常量唯一文本环） }
 function PatchHunkPrefixText(const AHunk: Integer): string;
 begin
   Result := kPatchHunkPrefix + IntToStr(AHunk);
+end;
+
+{ P2-118 解析文面纯函数（叶常量唯一文本环） }
+function PatchTooManyFilesText(const AMax: Integer): string;
+begin
+  Result := kPatchTooManyFilesPrefix + IntToStr(AMax) + kPatchSizeSuffix;
+end;
+
+function PatchTooLargeText(const AMax: Integer): string;
+begin
+  Result := kPatchTooLargePrefix + IntToStr(AMax) + kPatchBytesSuffix;
+end;
+
+function PatchNoHeaderPairText: string;
+begin
+  Result := kPatchNoHeaderPairText;
+end;
+
+function PatchBothDevNullText: string;
+begin
+  Result := kPatchBothDevNullText;
+end;
+
+function PatchHunkNoFileText: string;
+begin
+  Result := kPatchHunkNoFileText;
+end;
+
+function PatchBadHunkHeaderText(const ALine: string): string;
+begin
+  Result := kPatchBadHunkHeaderPrefix + ALine;
+end;
+
+function PatchBadHunkBodyText(const ALine: string): string;
+begin
+  Result := kPatchBadHunkBodyPrefix + ALine;
+end;
+
+function PatchUnexpectedLineText(const ALine: string): string;
+begin
+  Result := kPatchUnexpectedLinePrefix + ALine;
+end;
+
+function PatchNoFilesText: string;
+begin
+  Result := kPatchNoFilesText;
 end;
 
 function StripAB(const APath: string): string;
@@ -325,7 +398,7 @@ var
       Exit;
     if Length(AFiles) >= kPatchMaxFiles then
     begin
-      AErr := 'too many files in patch (max ' + IntToStr(kPatchMaxFiles) + ')';
+      AErr := PatchTooManyFilesText(kPatchMaxFiles);
       HaveFile := False;
       Exit;
     end;
@@ -351,7 +424,7 @@ begin
   AErr := '';
   if Length(APatch) > kPatchMaxBytes then
   begin
-    AErr := 'patch too large (max ' + IntToStr(kPatchMaxBytes) + ' bytes)';
+    AErr := PatchTooLargeText(kPatchMaxBytes);
     Exit;
   end;
   SplitPatchText(APatch, Lines, EndsNL);
@@ -378,7 +451,7 @@ begin
     begin
       if not HaveFile then
       begin
-        AErr := '+++ without --- header';
+        AErr := PatchNoHeaderPairText;
         Exit;
       end;
       Cur.NewPath := StripAB(Trim(Copy(Line, 5, MaxInt)));
@@ -386,7 +459,7 @@ begin
       Cur.IsDelete := IsDevNull(Cur.NewPath);
       if Cur.IsCreate and Cur.IsDelete then
       begin
-        AErr := 'both sides /dev/null';
+        AErr := PatchBothDevNullText;
         Exit;
       end;
     end
@@ -394,7 +467,7 @@ begin
     begin
       if not HaveFile then
       begin
-        AErr := 'hunk without file header';
+        AErr := PatchHunkNoFileText;
         Exit;
       end;
       FlushHunk(H, HasHunk);
@@ -402,7 +475,7 @@ begin
       if not ParseHunkHeader(Line, H.OldStart, H.OldCount,
         H.NewStart, H.NewCount) then
       begin
-        AErr := 'bad hunk header: ' + Line;
+        AErr := PatchBadHunkHeaderText(Line);
         Exit;
       end;
       H.Lines := nil;
@@ -414,7 +487,7 @@ begin
     begin
       if (Line = '') or not (Line[1] in [' ', '-', '+']) then
       begin
-        AErr := 'bad hunk body line: ' + Line;
+        AErr := PatchBadHunkBodyText(Line);
         Exit;
       end;
       SetLength(H.Lines, Length(H.Lines) + 1);
@@ -422,7 +495,7 @@ begin
     end
     else if Trim(Line) <> '' then
     begin
-      AErr := 'unexpected line outside hunk: ' + Line;
+      AErr := PatchUnexpectedLineText(Line);
       Exit;
     end;
   end;
@@ -432,7 +505,7 @@ begin
     Exit;
   if Length(AFiles) = 0 then
   begin
-    AErr := 'patch contains no files';
+    AErr := PatchNoFilesText;
     Exit;
   end;
   Result := True;
