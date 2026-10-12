@@ -146,6 +146,9 @@ function GetState: SessionSnapshot;
   `kTeamConfirmUnavailable` 单源：直接决断腿 error + 成员宿主 `ConfirmAsk`
   反馈腿同词消费；成员恒 `AllowConfirm = False` 故反馈腿为防御性不可达，
   与直接决断腿同环，门测 team 直接腿全串钉住，P2-93）。
+  内部异常文面恒为 `run_agent: internal: <msg>`（叶常量 `kSubagentInternal`
+  单源 + 纯函数 `SubagentInternalText`：ECore 非预算腿 + ENextPasError 腿
+  同词消费，门测 team 纯面直测钉住，P2-95）。
 - **`TSubagentTeam`**（core `ThreadPool` 扇出，一次性 Spawn，cap
   `kTeamMaxMembers = 8`）：`Spawn`（空表/超帽/重复=无副作用 False；
   登记簿 `RegisterStart` 主线程有序先行）→ `WaitAll`（<0 无限，与串行
