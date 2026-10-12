@@ -370,6 +370,15 @@ end;
   三腿同词消费（同单元内，零新依赖边），门测 provider 纯面直测一腿钉住，
   改词即红；wire 零变。
 
+- **通用传输错误单源（P2-133）**：
+  feeder ECore/ENextPasError 双腿 + 异类 foreign 一腿 + RoundTrip 整包
+  ECore/ENextPasError 双腿共五处手写收敛；
+  叶常量 `kHttpTransportErrorPrefix` / `kHttpTransportErrorForeignPrefix`
+  唯一文本环 +
+  纯函数 `HttpTransportErrorText` / `HttpTransportErrorForeignText`
+  五腿同词消费（同单元内，零新依赖边），门测 provider 纯面直测一腿钉住
+  （真路整包 ECore 腿等值），改词即红；wire 零变。
+
 ### 9.2 扩展纪律（D3，N9 收敛 2026-09-30）
 
 > 新增第 4 协议只加 mapper，零生产代码。`test_mapper_extend` 为扩展门：
