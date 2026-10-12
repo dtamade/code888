@@ -139,6 +139,10 @@ function GetState: SessionSnapshot;
   interrupt（与宿主取消或关系；退避后补轮询截停，不再补一次推理）；
   `AllowConfirm = False` 时 `NeedConfirm` 直接决断拒绝（worker 线程永不弹
   确认，fail-closed）。预算继承 = 共享账户实扣 + `max_rounds` 单成员轮次帽。
+  确认缺席文面恒为 `team: confirm unavailable in parallel run`（叶常量
+  `kTeamConfirmUnavailable` 单源：直接决断腿 error + 成员宿主 `ConfirmAsk`
+  反馈腿同词消费；成员恒 `AllowConfirm = False` 故反馈腿为防御性不可达，
+  与直接决断腿同环，门测 team 直接腿全串钉住，P2-93）。
 - **`TSubagentTeam`**（core `ThreadPool` 扇出，一次性 Spawn，cap
   `kTeamMaxMembers = 8`）：`Spawn`（空表/超帽/重复=无副作用 False；
   登记簿 `RegisterStart` 主线程有序先行）→ `WaitAll`（<0 无限，与串行
