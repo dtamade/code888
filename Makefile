@@ -31,6 +31,9 @@ LIB_DIR  := $(BUILD)/lib
 BENCH_LIB_DIR := $(BUILD)/lib-bench
 BIN_DIR  := $(BUILD)/bin
 
+# 增量源闭包（plan §1.3）：测试二进制新于 .lpr+src 则跳过重编；编译/运行 timeout 600 保留（§8.1）
+CODE888_SRC_ALL := $(shell find $(ROOT)/src $(ROOT)/tests -type f \( -name '*.pas' -o -name '*.inc' \) 2>/dev/null)
+
 # sibling: <parent>/code888 + <parent>/nextPas/core
 NEXTPAS_CORE ?= $(abspath $(ROOT)/../nextPas/core)
 CORE_SRC     := $(NEXTPAS_CORE)/src
@@ -102,102 +105,130 @@ code888: dirs check-core
 	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/code888 $(PROG_DIR)/code888.lpr
 
 # Phase 1 门测子集 — nextpas.core.test (TTestSuite + Check*)
-test-phase1: dirs check-core code888
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_phase1 $(TEST_DIR)/test_phase1.lpr
+test-phase1: dirs check-core code888 $(BIN_DIR)/test_phase1
 	timeout 600 $(BIN_DIR)/test_phase1
+$(BIN_DIR)/test_phase1: $(TEST_DIR)/test_phase1.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_phase1 $(TEST_DIR)/test_phase1.lpr
 
 # M1 protocol 模块门测 — nextpas.core.test
-test-protocol: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_protocol $(PROTO_TEST_DIR)/test_protocol.lpr
+test-protocol: dirs check-core $(BIN_DIR)/test_protocol
 	timeout 600 $(BIN_DIR)/test_protocol
+$(BIN_DIR)/test_protocol: $(PROTO_TEST_DIR)/test_protocol.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_protocol $(PROTO_TEST_DIR)/test_protocol.lpr
 
 # M2 session 模块门测
-test-session: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_session $(SESS_TEST_DIR)/test_session.lpr
+test-session: dirs check-core $(BIN_DIR)/test_session
 	timeout 600 $(BIN_DIR)/test_session
 	@sh scripts/run-session-shards.sh $(BIN_DIR)/test_session || true  # 复核 INFO-only：权威门为上行二进制全量；分片逐片复核，多进程复跑残留即 INFO 跳过，不判红
+$(BIN_DIR)/test_session: $(SESS_TEST_DIR)/test_session.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_session $(SESS_TEST_DIR)/test_session.lpr
 
 # M3 provider 模块门测（mock 双协议；默认无公网）
-test-provider: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_provider $(PROV_TEST_DIR)/test_provider.lpr
+test-provider: dirs check-core $(BIN_DIR)/test_provider $(BIN_DIR)/test_mapper_extend
 	timeout 600 $(BIN_DIR)/test_provider
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_mapper_extend $(PROV_TEST_DIR)/test_mapper_extend.lpr
 	timeout 600 $(BIN_DIR)/test_mapper_extend
+$(BIN_DIR)/test_provider: $(PROV_TEST_DIR)/test_provider.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_provider $(PROV_TEST_DIR)/test_provider.lpr
+$(BIN_DIR)/test_mapper_extend: $(PROV_TEST_DIR)/test_mapper_extend.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_mapper_extend $(PROV_TEST_DIR)/test_mapper_extend.lpr
 
 # M4 workspace/permission 模块门测（无 IO 裁决）
-test-permission: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_permission $(PERM_TEST_DIR)/test_permission.lpr
+test-permission: dirs check-core $(BIN_DIR)/test_permission
 	timeout 600 $(BIN_DIR)/test_permission
+$(BIN_DIR)/test_permission: $(PERM_TEST_DIR)/test_permission.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_permission $(PERM_TEST_DIR)/test_permission.lpr
 
 # M5 workspace/git 模块门测（core.git 只读门面）
-test-git: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_git $(GIT_TEST_DIR)/test_git.lpr
+test-git: dirs check-core $(BIN_DIR)/test_git
 	timeout 600 $(BIN_DIR)/test_git
+$(BIN_DIR)/test_git: $(GIT_TEST_DIR)/test_git.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_git $(GIT_TEST_DIR)/test_git.lpr
 
 # M7 workspace 父模块门测（Command/Event 总线 + 状态机 + 逻辑根）
-test-workspace: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_workspace $(WS_TEST_DIR)/test_workspace.lpr
+test-workspace: dirs check-core $(BIN_DIR)/test_workspace
 	timeout 600 $(BIN_DIR)/test_workspace
+$(BIN_DIR)/test_workspace: $(WS_TEST_DIR)/test_workspace.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_workspace $(WS_TEST_DIR)/test_workspace.lpr
 
 # M7 worktree lifecycle 门测（实际 git worktree create/remove/apply）
-test-worktree: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_worktree $(WS_TEST_DIR)/test_worktree.lpr
+test-worktree: dirs check-core $(BIN_DIR)/test_worktree
 	timeout 600 $(BIN_DIR)/test_worktree
+$(BIN_DIR)/test_worktree: $(WS_TEST_DIR)/test_worktree.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_worktree $(WS_TEST_DIR)/test_worktree.lpr
 
 # Phase 2 门测别名
 test-phase2: test-provider
 
 # M7 tools Phase 3 门测（语义工具注册表 + 工具实现）
-test-tools: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tools $(TOOLS_TEST_DIR)/test_tools.lpr
+test-tools: dirs check-core $(BIN_DIR)/test_tools $(BIN_DIR)/test_k8
 	timeout 600 $(BIN_DIR)/test_tools
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_k8 $(TOOLS_TEST_DIR)/test_k8.lpr
 	timeout 600 $(BIN_DIR)/test_k8
+$(BIN_DIR)/test_tools: $(TOOLS_TEST_DIR)/test_tools.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tools $(TOOLS_TEST_DIR)/test_tools.lpr
+$(BIN_DIR)/test_k8: $(TOOLS_TEST_DIR)/test_k8.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_k8 $(TOOLS_TEST_DIR)/test_k8.lpr
 
 # Wave 2 刀 5 runtime steer 门测（stCurrent 重定向 / stNext 排队 / 取消保留）
-test-runtime: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_runtime $(RUNTIME_TEST_DIR)/test_steer.lpr
+test-runtime: dirs check-core $(BIN_DIR)/test_runtime $(BIN_DIR)/test_team $(BIN_DIR)/test_jobs $(BIN_DIR)/test_interject $(BIN_DIR)/test_compact $(BIN_DIR)/test_checkpoint_wire $(BIN_DIR)/test_plan $(BIN_DIR)/test_retry $(BIN_DIR)/test_sched $(BIN_DIR)/test_workflow $(BIN_DIR)/test_coord
 	timeout 600 $(BIN_DIR)/test_runtime
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_team $(RUNTIME_TEST_DIR)/test_team.lpr
 	timeout 600 $(BIN_DIR)/test_team
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_jobs $(RUNTIME_TEST_DIR)/test_jobs.lpr
 	timeout 600 $(BIN_DIR)/test_jobs
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_interject $(RUNTIME_TEST_DIR)/test_interject.lpr
 	timeout 600 $(BIN_DIR)/test_interject
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_compact $(RUNTIME_TEST_DIR)/test_compact.lpr
 	timeout 600 $(BIN_DIR)/test_compact
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_checkpoint_wire $(RUNTIME_TEST_DIR)/test_checkpoint_wire.lpr
 	timeout 600 $(BIN_DIR)/test_checkpoint_wire
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_plan $(RUNTIME_TEST_DIR)/test_plan.lpr
 	timeout 600 $(BIN_DIR)/test_plan
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_retry $(RUNTIME_TEST_DIR)/test_retry.lpr
 	timeout 600 $(BIN_DIR)/test_retry
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_sched $(RUNTIME_TEST_DIR)/test_sched.lpr
 	timeout 600 $(BIN_DIR)/test_sched
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_workflow $(RUNTIME_TEST_DIR)/test_workflow.lpr
 	timeout 600 $(BIN_DIR)/test_workflow
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_coord $(RUNTIME_TEST_DIR)/test_coord.lpr
 	timeout 600 $(BIN_DIR)/test_coord
+$(BIN_DIR)/test_runtime: $(RUNTIME_TEST_DIR)/test_steer.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_runtime $(RUNTIME_TEST_DIR)/test_steer.lpr
+$(BIN_DIR)/test_team: $(RUNTIME_TEST_DIR)/test_team.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_team $(RUNTIME_TEST_DIR)/test_team.lpr
+$(BIN_DIR)/test_jobs: $(RUNTIME_TEST_DIR)/test_jobs.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_jobs $(RUNTIME_TEST_DIR)/test_jobs.lpr
+$(BIN_DIR)/test_interject: $(RUNTIME_TEST_DIR)/test_interject.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_interject $(RUNTIME_TEST_DIR)/test_interject.lpr
+$(BIN_DIR)/test_compact: $(RUNTIME_TEST_DIR)/test_compact.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_compact $(RUNTIME_TEST_DIR)/test_compact.lpr
+$(BIN_DIR)/test_checkpoint_wire: $(RUNTIME_TEST_DIR)/test_checkpoint_wire.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_checkpoint_wire $(RUNTIME_TEST_DIR)/test_checkpoint_wire.lpr
+$(BIN_DIR)/test_plan: $(RUNTIME_TEST_DIR)/test_plan.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_plan $(RUNTIME_TEST_DIR)/test_plan.lpr
+$(BIN_DIR)/test_retry: $(RUNTIME_TEST_DIR)/test_retry.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_retry $(RUNTIME_TEST_DIR)/test_retry.lpr
+$(BIN_DIR)/test_sched: $(RUNTIME_TEST_DIR)/test_sched.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_sched $(RUNTIME_TEST_DIR)/test_sched.lpr
+$(BIN_DIR)/test_workflow: $(RUNTIME_TEST_DIR)/test_workflow.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_workflow $(RUNTIME_TEST_DIR)/test_workflow.lpr
+$(BIN_DIR)/test_coord: $(RUNTIME_TEST_DIR)/test_coord.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_coord $(RUNTIME_TEST_DIR)/test_coord.lpr
 
 # M10 hooks 注册表门测
-test-hooks: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_hooks $(TEST_DIR)/test_hooks.lpr
+test-hooks: dirs check-core $(BIN_DIR)/test_hooks
 	timeout 600 $(BIN_DIR)/test_hooks
+$(BIN_DIR)/test_hooks: $(TEST_DIR)/test_hooks.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_hooks $(TEST_DIR)/test_hooks.lpr
 
 # M9 config 门测
-test-config: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_config tests/config/test_config.lpr
+test-config: dirs check-core $(BIN_DIR)/test_config
 	timeout 600 $(BIN_DIR)/test_config
+$(BIN_DIR)/test_config: tests/config/test_config.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_config tests/config/test_config.lpr
 
-test-tui: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tui_theme tests/tui/test_tui_theme.lpr
+test-tui: dirs check-core $(BIN_DIR)/test_tui_theme $(BIN_DIR)/test_scrollback $(BIN_DIR)/test_render $(BIN_DIR)/test_layout
 	timeout 600 $(BIN_DIR)/test_tui_theme
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_scrollback tests/tui/test_scrollback.lpr
 	timeout 600 $(BIN_DIR)/test_scrollback
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_render tests/tui/test_render.lpr
 	timeout 600 $(BIN_DIR)/test_render
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_layout tests/tui/test_layout.lpr
 	timeout 600 $(BIN_DIR)/test_layout
+$(BIN_DIR)/test_tui_theme: tests/tui/test_tui_theme.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_tui_theme tests/tui/test_tui_theme.lpr
+$(BIN_DIR)/test_scrollback: tests/tui/test_scrollback.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_scrollback tests/tui/test_scrollback.lpr
+$(BIN_DIR)/test_render: tests/tui/test_render.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_render tests/tui/test_render.lpr
+$(BIN_DIR)/test_layout: tests/tui/test_layout.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_layout tests/tui/test_layout.lpr
 # R-T5 layout_rect_probe：compile-only（此处只编不跑，无新增执行）；
 # 消费者：tests/tui/pty/layout-rect-*.yaml（含 snapshots/ 逐字节比对）经 check-tui-pty 真跑，
 # 数值与 tests/tui/test_layout.lpr 预算装配 pin 同源（见探针头注）。
@@ -255,21 +286,25 @@ test-tui: dirs check-core
 	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_dirty tests/tui/test_dirty.lpr
 	timeout 600 $(BIN_DIR)/test_dirty
 
-test-statusproc: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_statusproc tests/tui/test_statusproc.lpr
+test-statusproc: dirs check-core $(BIN_DIR)/test_statusproc
 	timeout 600 $(BIN_DIR)/test_statusproc
+$(BIN_DIR)/test_statusproc: tests/tui/test_statusproc.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_statusproc tests/tui/test_statusproc.lpr
 
-test-runner: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_runner tests/tui/test_runner.lpr
+test-runner: dirs check-core $(BIN_DIR)/test_runner
 	timeout 600 $(BIN_DIR)/test_runner
+$(BIN_DIR)/test_runner: tests/tui/test_runner.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_runner tests/tui/test_runner.lpr
 
-test-terminal: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_terminal tests/tui/test_terminal.lpr
+test-terminal: dirs check-core $(BIN_DIR)/test_terminal
 	timeout 600 $(BIN_DIR)/test_terminal
+$(BIN_DIR)/test_terminal: tests/tui/test_terminal.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_terminal tests/tui/test_terminal.lpr
 
-test-dirty: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_dirty tests/tui/test_dirty.lpr
+test-dirty: dirs check-core $(BIN_DIR)/test_dirty
 	timeout 600 $(BIN_DIR)/test_dirty
+$(BIN_DIR)/test_dirty: tests/tui/test_dirty.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_dirty tests/tui/test_dirty.lpr
 
 # R-series L5 重入开关透传（缺席即 Skip，默认零加时；置值即跑真检查）：
 # CODE888_TEST_HUB_URL / CODE888_TEST_CROSS_HOST / CODE888_TEST_QUIC_FACADE /
@@ -277,41 +312,52 @@ test-dirty: dirs check-core
 # 另 CODE888_TEST_SLOW=1 放宽停机静默窗（慢机档）。环境继承自动透传，此处显式 export 备查。
 export CODE888_TEST_HUB_URL CODE888_TEST_CROSS_HOST CODE888_TEST_QUIC_FACADE CODE888_TEST_CHAOS CODE888_TEST_TENANT_SCALE CODE888_TEST_AUDIT_DB CODE888_TEST_SLOW CODE888_TEST_LAN_IP CODE888_TEST_CROSS_HOST_TOKEN
 
-test-server: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr
+test-server: dirs check-core $(BIN_DIR)/test_rpc $(BIN_DIR)/test_transport $(BIN_DIR)/test_agent $(BIN_DIR)/test_daemon $(BIN_DIR)/test_superset $(BIN_DIR)/test_http $(BIN_DIR)/test_loopback_freeze
 	timeout 600 $(BIN_DIR)/test_rpc
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_transport $(SERVER_TEST_DIR)/test_transport.lpr
 	timeout 600 $(BIN_DIR)/test_transport
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_agent $(SERVER_TEST_DIR)/test_agent.lpr
 	timeout 600 $(BIN_DIR)/test_agent
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_daemon $(SERVER_TEST_DIR)/test_daemon.lpr
 	timeout 600 $(BIN_DIR)/test_daemon
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_superset $(SERVER_TEST_DIR)/test_superset.lpr
 	timeout 600 $(BIN_DIR)/test_superset
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_http $(SERVER_TEST_DIR)/test_http.lpr
 	timeout 600 $(BIN_DIR)/test_http
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_loopback_freeze $(SERVER_TEST_DIR)/test_loopback_freeze.lpr
 	timeout 600 $(BIN_DIR)/test_loopback_freeze
+$(BIN_DIR)/test_rpc: $(SERVER_TEST_DIR)/test_rpc.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr
+$(BIN_DIR)/test_transport: $(SERVER_TEST_DIR)/test_transport.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_transport $(SERVER_TEST_DIR)/test_transport.lpr
+$(BIN_DIR)/test_agent: $(SERVER_TEST_DIR)/test_agent.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_agent $(SERVER_TEST_DIR)/test_agent.lpr
+$(BIN_DIR)/test_daemon: $(SERVER_TEST_DIR)/test_daemon.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_daemon $(SERVER_TEST_DIR)/test_daemon.lpr
+$(BIN_DIR)/test_superset: $(SERVER_TEST_DIR)/test_superset.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_superset $(SERVER_TEST_DIR)/test_superset.lpr
+$(BIN_DIR)/test_http: $(SERVER_TEST_DIR)/test_http.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_http $(SERVER_TEST_DIR)/test_http.lpr
+$(BIN_DIR)/test_loopback_freeze: $(SERVER_TEST_DIR)/test_loopback_freeze.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_loopback_freeze $(SERVER_TEST_DIR)/test_loopback_freeze.lpr
 
 # version 常量单源门测（pin：值漂移即红）
-test-version: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_version $(ROOT)/tests/version/test_version.lpr
+test-version: dirs check-core $(BIN_DIR)/test_version
 	timeout 600 $(BIN_DIR)/test_version
+$(BIN_DIR)/test_version: $(ROOT)/tests/version/test_version.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_version $(ROOT)/tests/version/test_version.lpr
 
 # promptlib 常量词库契约门测（tui 消费侧 test_promptlib 之外）
-test-promptlib-contract: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_promptlib_contract $(ROOT)/tests/promptlib/test_promptlib_contract.lpr
+test-promptlib-contract: dirs check-core $(BIN_DIR)/test_promptlib_contract
 	timeout 600 $(BIN_DIR)/test_promptlib_contract
+$(BIN_DIR)/test_promptlib_contract: $(ROOT)/tests/promptlib/test_promptlib_contract.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_promptlib_contract $(ROOT)/tests/promptlib/test_promptlib_contract.lpr
 
 # worktree.util 无状态工具函数契约门测
-test-worktree-util: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_worktree_util $(WS_TEST_DIR)/worktree.util/test_worktree_util.lpr
+test-worktree-util: dirs check-core $(BIN_DIR)/test_worktree_util
 	timeout 600 $(BIN_DIR)/test_worktree_util
+$(BIN_DIR)/test_worktree_util: $(WS_TEST_DIR)/worktree.util/test_worktree_util.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_worktree_util $(WS_TEST_DIR)/worktree.util/test_worktree_util.lpr
 
 # worktree.store 注册表契约缝隙门测（CRUD/集成由 test-worktree 覆盖）
-test-worktree-store: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_worktree_store $(WS_TEST_DIR)/worktree.store/test_worktree_store.lpr
+test-worktree-store: dirs check-core $(BIN_DIR)/test_worktree_store
 	timeout 600 $(BIN_DIR)/test_worktree_store
+$(BIN_DIR)/test_worktree_store: $(WS_TEST_DIR)/worktree.store/test_worktree_store.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_worktree_store $(WS_TEST_DIR)/worktree.store/test_worktree_store.lpr
 
 # 轻门：仅聚合 test-* 单元门测 + 静态守护，不含 bench/smoke/e2e 重型
 test: $(TEST_SELECTED) check-modules check-duplication docs-check check-core-negatives
@@ -322,9 +368,10 @@ test: $(TEST_SELECTED) check-modules check-duplication docs-check check-core-neg
 test-full: test bench-check smoke-tui check-idle-cpu check-server-e2e stress-setmeta check-cancel-feeder
 
 # 分层审查回归门测（逐单元审计实锤修复钉子测试）
-test-review: dirs check-core
-	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_review_fixes $(ROOT)/tests/review/test_review_fixes.lpr
+test-review: dirs check-core $(BIN_DIR)/test_review_fixes
 	timeout 600 $(BIN_DIR)/test_review_fixes
+$(BIN_DIR)/test_review_fixes: $(ROOT)/tests/review/test_review_fixes.lpr $(CODE888_SRC_ALL)
+	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_review_fixes $(ROOT)/tests/review/test_review_fixes.lpr
 
 # Phase 1 微基准 — nextpas.core.bench
 # 短跑默认；加长: make bench-phase1 BENCH_MIN_MS=1000
