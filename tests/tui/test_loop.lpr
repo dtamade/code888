@@ -1000,11 +1000,14 @@ begin
   CheckTrue(TuiPathWithinRoot('', ''), 'empty identity');
 end;
 
-{ P3-bptui：loop 判据与 protocol.types 前缀 parity（同值双实现防漂移；
-  loop 体-only 不直引 types 避 TEvent 抢名，值漂即红）。 }
+{ P2-88：loop 判据与 protocol.types 前缀同源（P3-bpui2 起 parity 双实现钉同值；
+  本刀判据实现保留 kPrefix 手写——types/facade 直引皆验证抢名回退（证据见本轮
+  p88-gates2.log），门测改单源值 + parity 腿改直等（改值即红）；
+  test_loop 经既有 protocol 边拼值，零新依赖边）。 }
 procedure TestLoopBreakpointPrefixParity;
 begin
-  CheckTrue(LoopIsBreakpointHitTool('__breakpoint__:bash'), 'loop hit prefix');
+  CheckEqual(kBreakpointHitPrefix, '__breakpoint__:', 'prefix parity verbatim');
+  CheckTrue(LoopIsBreakpointHitTool(kBreakpointHitPrefix + 'bash'), 'loop hit prefix single-source');
   CheckTrue(not LoopIsBreakpointHitTool('bash'), 'loop non-hit');
 end;
 procedure TestNewSession;

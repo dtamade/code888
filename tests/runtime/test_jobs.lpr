@@ -1350,13 +1350,13 @@ end;
   键路吞 a/桥拒 Always 三方同判据；中缀/空串/大小写变形一律 False）。 }
 procedure TestBreakpointHitPolicy;
 begin
-  CheckTrue(IsBreakpointHitTool('__breakpoint__:bp1'), 'hit prefix true');
+  CheckTrue(IsBreakpointHitTool(kBreakpointHitPrefix + 'bp1'), 'hit prefix true single-source');
   CheckFalse(IsBreakpointHitTool('__doom_loop__'), 'doom loop false');
   CheckFalse(IsBreakpointHitTool('Read'), 'plain tool false');
   CheckFalse(IsBreakpointHitTool(''), 'empty false');
-  CheckFalse(IsBreakpointHitTool('x__breakpoint__:bp1'), 'infix false');
+  CheckFalse(IsBreakpointHitTool('x' + kBreakpointHitPrefix + 'bp1'), 'infix false single-source');
   CheckFalse(IsBreakpointHitTool('__BREAKPOINT__:bp1'), 'case differs false');
-  CheckEqual('bp1', BreakpointHitIdOf('__breakpoint__:bp1'), 'id extracted');
+  CheckEqual('bp1', BreakpointHitIdOf(kBreakpointHitPrefix + 'bp1'), 'id extracted single-source');
   CheckEqual('', BreakpointHitIdOf('Read'), 'non-hit no id');
   CheckEqual('', BreakpointHitIdOf(''), 'empty no id');
 end;
@@ -1424,7 +1424,7 @@ begin
     Rt.BindSession(Sess, False);
     Rt.RunTurnText('go fg');
     CheckEqual(Int64(1), Int64(BpConfirmCalls), 'deny asks once');
-    CheckTrue(Pos('__breakpoint__:bp1', BpConfirmName) = 1, 'deny names bp');
+    CheckTrue(Pos(kBreakpointHitPrefix + 'bp1', BpConfirmName) = 1, 'deny names bp single-source');
     S := SessionToolText(Sess);
     CheckTrue(Pos(code888.runtime.turn.kTurnBreakpointPausedPrefix + ': run_agent', S) > 0, 'deny pauses named single-source');
     CheckTrue(Pos('user denied', S) = 0, 'deny not misworded');
@@ -1451,7 +1451,7 @@ begin
     Rt.BindSession(Sess, False);
     Rt.RunTurnText('go fg');
     CheckEqual(Int64(1), Int64(BpConfirmCalls), 'allow asks once');
-    CheckTrue(Pos('__breakpoint__:bp1', BpConfirmName) = 1, 'allow names bp');
+    CheckTrue(Pos(kBreakpointHitPrefix + 'bp1', BpConfirmName) = 1, 'allow names bp single-source');
     S := SessionToolText(Sess);
     CheckTrue(Pos('bg-out', S) > 0, 'allow executes');
     CheckTrue(Pos(code888.runtime.turn.kTurnBreakpointPausedPrefix, S) = 0, 'allow not paused single-source');

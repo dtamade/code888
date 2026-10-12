@@ -85,6 +85,9 @@ const
   EK_SCHED_SHED = code888.protocol.types.EK_SCHED_SHED;
   EK_SCHED_PEAK = code888.protocol.types.EK_SCHED_PEAK;
   JSON_EMPTY_OBJECT = code888.protocol.types.JSON_EMPTY_OBJECT;
+  { P2-88：断点命中前缀透传（server.breakpoint 已有同形透传；门测 test_loop
+    经既有 protocol 边拼单源值，零新依赖边）。 }
+  kBreakpointHitPrefix = code888.protocol.types.kBreakpointHitPrefix;
 
 // —— 枚举值透传（types；Pascal 枚举标识符不随类型别名透传）——
 const

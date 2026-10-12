@@ -29,7 +29,14 @@ uses
   code888.version;
 
 { P3-bptui 断点命中判据（实现见 implementation，常量值与
-  protocol.types.kBreakpointHitPrefix 同源，parity 门测锁定）。 }
+  protocol.types.kBreakpointHitPrefix 同源，parity 门测锁定）。
+  P2-88 前缀硬字面收敛（kPrefix 手写 '__breakpoint__:' 与 protocol.types
+  叶常量同值双实现，改值须双改；types 直引与 facade 引皆验证抢名回退——
+  本单元接口/实现段裸 TEvent 须恒解析到 core 那份（见 tui.session 同名不同源
+  注），任何 protocol 系引法皆漂实现段解析（types 直引 41 错 + facade 引
+  同形错，证据见本轮 p88-gates2.log）；故判据实现保留、门测侧单源化 +
+  parity 腿改直等（同值双实现改同源断言，改值即红；零生产边变更，
+  零抢名风险）。 }
 function LoopIsBreakpointHitTool(const ATool: string): Boolean;
 
 type
@@ -163,7 +170,13 @@ uses
   code888.tui.udssnap;
 
 { P3-bptui 判据实现（值与 protocol.types.kBreakpointHitPrefix 同源；
-  全限定调用保单源，见 CONTRACT §42；parity 由 test_loop 钉同值）。 }
+  全限定调用保单源，见 CONTRACT §42；parity 由 test_loop 钉同值）。
+  P2-88 前缀硬字面收敛（kPrefix 手写 '__breakpoint__:' 与 protocol.types
+  叶常量同值双实现，改值须双改；types 直引与 facade 引皆验证抢名回退——
+  本单元接口/实现段裸 TEvent 须恒解析到 core 那份（见 tui.session 同名不同源
+  注），任何 protocol 系引法皆漂实现段解析（types 直引 41 错 + facade 引
+  同形错，证据见本轮 p88-gates2.log）；故判据实现保留 kPrefix 手写、
+  门测侧单源化 + parity 腿改直等（改值即红；零生产边变更，零抢名风险）。 }
 function LoopIsBreakpointHitTool(const ATool: string): Boolean;
 const
   kPrefix = '__breakpoint__:';

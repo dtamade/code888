@@ -1839,6 +1839,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块（runtimeport 单扫描 + loop 真桥 clear 三态腿；server/runtime/cli 零改动；core 零改动）。
 - 三仓对照择优：沿 §47.29 结论（本刀只删重复遍历，不断言新语义，不另立对照）。
 - 门测：`test_loop` 85/0/0（含新增真桥 clear 三态 1：`cleared:`/缺席/空参同单源回执）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_jobs` 31/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
+## 47.49 P2-88 断点前缀门测单源（2026-10-12 落地；§47.48 后追加，只增不改旧节）
+
+> 范围：门测断点前缀字面 `'__breakpoint__:'` 五处手写（loop parity 腿一处 + jobs 纯面/接线四处；叶 `kBreakpointHitPrefix` 在 protocol.types 已单源，server.breakpoint 有同形透传；P2-70/71/72/76 码值单源先例）。收敛：立 protocol facade 透传别名（既有 EK_*/JSON_EMPTY_OBJECT 透传同形）+ 门测五处改单源拼串（test_loop/job 双文件既有 protocol/types 边不动，零新依赖边）+ loop parity 腿改直等（叶值逐字等 + 判据消费同源值）；判据实现保留 kPrefix 手写——types 直引与 facade 引皆验证 TEvent 抢名回退（本单元接口/实现段裸 TEvent 须恒解析 core 那份，见 tui.session 同名不同源注；types 直引 41 错 + facade 引同形错，证据 p88-gates2.log）。wire 零变 + 钉住腿（改值即红）；回归即门。
+
+- 落点：tui 单模块门测 + protocol facade 一行透传（server/runtime/cli 零改动；core 零改动）。
+- 三仓对照择优：沿 §47.29 结论（本刀只改门测断言等值拼形，不断言新语义，不另立对照）。
+- 门测：`test_loop` 85/0/0（含改写 parity 腿一直等）+ `test_jobs` 31/0/0（含改写纯面/接线五处）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + `test_phase1` 194/0/0 + `test_version` 19/0/0。
 ---
 
 本文件作为 tui 层稳定契约。
