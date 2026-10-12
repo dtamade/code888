@@ -161,6 +161,13 @@ procedure ClearTools;
 // 十四腿同词消费，门测 tools 纯面直测一腿钉住，改前缀即红；wire 零变。
 // 纯函数非 inline：IntToStr 经实现区既有 text.conv 边，接口段不新增 uses。
 
+// 补丁应用前缀单源（P2-115）：
+// `hunk <i>` 在 ApplyPatchToLines 越界/空体/上下文/删除四腿手写收敛；
+// 叶常量 `kPatchHunkPrefix` 唯一文本环 +
+// 纯函数 `PatchHunkPrefixText`
+// 四腿同词消费，门测 tools 纯面直测一腿钉住，改前缀即红；wire 零变。
+// 纯函数非 inline：IntToStr 经实现区既有 text.conv 边，接口段不新增 uses。
+
 // S9: 发出流式输出块；OnStream=nil 时静默 no-op
 procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem);
 ```
