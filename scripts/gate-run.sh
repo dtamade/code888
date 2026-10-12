@@ -55,6 +55,12 @@ if [ "$SELFTEST" = "1" ]; then run_selftest; exit $?; fi
 
 if [ $# -eq 0 ]; then echo "gate-run: no command (see header)" >&2; exit 2; fi
 
+# ---- 重入（plan §10.1）：祖先 wrapper 已持锁时（同树 sub-make 下钻，
+# 如 gate→test→bench 全包 heavy），直接放行。排他锁对自己再加锁会自死锁，
+# 故用环境变量逐代传递（sub-$(MAKE) 自动继承 exported vars）。
+if [ "${GATE_RUN_HELD:-}" = "1" ]; then exec "$@"; fi
+export GATE_RUN_HELD=1
+
 # ---- load guard（只拦heavy；PASCAL_TEST_LOAD为自检桩，生产永不设置）----
 load_guard() {
   local load nproc thr
@@ -102,3 +108,7 @@ else
   # 轻目标：共享锁，最多4并行由调用方自觉（FOCUS单测）；此处只保证互斥段有序。
   exec flock -s "$LOCK" "$@"
 fi
+
+# 注：配方含 $(MAKE) 时 make -n 会真 spawn wrapper（make 递归语义），
+# 但只闪一下锁+renice 瞬态进程，所有实活靠 MAKEFLAGS -n 正确空转；高负载下
+# make -n 可能被 load-guard 拒绝，属预期行为（会告诉你现在跑不动）。

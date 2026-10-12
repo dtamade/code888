@@ -47,7 +47,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \
+.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \ test-inner test-full-inner
 	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
@@ -360,12 +360,16 @@ $(BIN_DIR)/test_worktree_store: $(WS_TEST_DIR)/worktree.store/test_worktree_stor
 	timeout 600 $(FPC) $(FPC_FLAGS) -o$(BIN_DIR)/test_worktree_store $(WS_TEST_DIR)/worktree.store/test_worktree_store.lpr
 
 # 轻门：仅聚合 test-* 单元门测 + 静态守护，不含 bench/smoke/e2e 重型
-test: $(TEST_SELECTED) check-modules check-duplication docs-check check-core-negatives
+test:
+	@scripts/gate-run.sh --heavy -- $(MAKE) --no-print-directory test-inner
+test-inner: $(TEST_SELECTED) check-modules check-duplication docs-check check-core-negatives
 	@sh scripts/gen-test-count.sh --check
 
 # 重门：轻门 + 重型（bench-check 双轨 + smoke-tui + check-idle-cpu + check-server-e2e + stress 钉子；耗时抖动仅此承担）
 # G16 lane 裁决：check-tui-pixels/resize/pty/snapshots 留 test-full 之外（tmux 依赖 + 时耗约 120s；由 G28 验收流程步骤⑤显式调用，不在日常重门重复跑）
-test-full: test bench-check smoke-tui check-idle-cpu check-server-e2e stress-setmeta check-cancel-feeder
+test-full:
+	@scripts/gate-run.sh --heavy -- $(MAKE) --no-print-directory test-full-inner
+test-full-inner: test bench-check smoke-tui check-idle-cpu check-server-e2e stress-setmeta check-cancel-feeder
 
 # 分层审查回归门测（逐单元审计实锤修复钉子测试）
 test-review: dirs check-core $(BIN_DIR)/test_review_fixes
