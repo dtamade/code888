@@ -139,6 +139,9 @@ function GetState: SessionSnapshot;
   interrupt（与宿主取消或关系；退避后补轮询截停，不再补一次推理）；
   `AllowConfirm = False` 时 `NeedConfirm` 直接决断拒绝（worker 线程永不弹
   确认，fail-closed）。预算继承 = 共享账户实扣 + `max_rounds` 单成员轮次帽。
+  预算耗尽文面恒为 `run_agent: budget exhausted`（叶常量
+  `kSubagentBudgetExhausted` 单源：预算门裸文腿 + 推理异常后缀腿同词消费，
+  门测 phase1 全串钉住，P2-94）。
   确认缺席文面恒为 `team: confirm unavailable in parallel run`（叶常量
   `kTeamConfirmUnavailable` 单源：直接决断腿 error + 成员宿主 `ConfirmAsk`
   反馈腿同词消费；成员恒 `AllowConfirm = False` 故反馈腿为防御性不可达，
