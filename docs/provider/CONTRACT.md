@@ -354,6 +354,14 @@ end;
   四腿同词消费（同单元内，零新依赖边），门测 provider 纯面直测一腿钉住，
   改词即红；wire 零变。
 
+- **空闲超时文面单源（P2-131）**：
+  `TryFireIdleTimeout` + `WaitForHeaders` 无头等待双腿共两处手写收敛；
+  叶常量 `kHttpIdleTimeoutPrefix` / `kHttpIdleTimeoutSuffix` 唯一文本环 +
+  纯函数 `HttpIdleTimeoutText`（带数形非 inline：IntToStr 经实现区既有
+  text.conv 边，接口段不新增 uses）
+  双腿同词消费（同单元内，零新依赖边），门测 provider 纯面直测一腿钉住，
+  改词即红；wire 零变。
+
 ### 9.2 扩展纪律（D3，N9 收敛 2026-09-30）
 
 > 新增第 4 协议只加 mapper，零生产代码。`test_mapper_extend` 为扩展门：
