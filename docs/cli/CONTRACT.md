@@ -154,6 +154,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 202/0/0。
 
+### 5.9 未知端点单源（P2-140，2026-10-12；§5.8 后追加，只增不改旧节）
+
+> 范围：cli.parse 两处未知端点前缀手写（ParseTcpEndpointOptions `unknown tcp flag: ` 一腿 + ParseTuiOptions `unknown tui flag: ` 一腿；daemon 未知/互斥/成对/端口非法诸腿分属它环不动）。收敛：立 parse 叶常量 `kCliUnknownTcpFlagPrefix` / `kCliUnknownTuiFlagPrefix` 双前缀唯一文本环 + 双纯函数 `CliUnknownTcpFlagText` / `CliUnknownTuiFlagText`（纯字面转调 inline，同单元内零新依赖边），双腿同词消费 + 门测 phase1 纯面直测一腿（`test_phase1` 202→203：双纯函数确定 + 字面全串双钉住 + 真路双腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-134/135/136/137/138/139 前缀后缀未知互斥成对端口非法单源先例（本刀只收未知端点双形，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 203/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
