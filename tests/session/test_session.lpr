@@ -4762,6 +4762,36 @@ begin
     'true-path msgtexts invalid equal');
 end;
 
+{ P2-152：导出残留六件单源直测（六纯函数，ExportSessionToJson 四腿 + SessionToolNames + SessionMessageTexts 各一腿生产同调：
+  纯函数确定 + 字面全串六钉住 + 真路 share-link 拒腿等值（edLink disabled 真路直达；read/too-large/corrupt/extract
+  真路需 IO 失败/超 8MB/坏行/提取异常，文面由纯面覆盖）；改词即六处生产 + 本腿同红） }
+procedure TestExportResidualSingleSource;
+var
+  Home, Json, Err, Reason: string;
+begin
+  CheckEqual(ExportShareLinkRefusedText('r'), ExportShareLinkRefusedText('r'),
+    'sharelink wrapper deterministic');
+  CheckEqual('share link refused: why-here', ExportShareLinkRefusedText('why-here'),
+    'sharelink leg pinned');
+  CheckEqual('export read failed: s1', ExportReadFailedText('s1'),
+    'read leg pinned');
+  CheckEqual('session too large to export: s1', ExportTooLargeText('s1'),
+    'too-large leg pinned');
+  CheckEqual('session corrupt at event line, export aborted: s1', ExportCorruptText('s1'),
+    'corrupt leg pinned');
+  CheckEqual('tool names extract failed: s1', ExportToolNamesFailedText('s1'),
+    'toolnames leg pinned');
+  CheckEqual('message texts extract failed: s1', ExportMsgTextsFailedText('s1'),
+    'msgtexts leg pinned');
+  Home := K18Home;
+  K18MakeSecretSession(Home, 'expresid');
+  CheckFalse(ExportSessionToJson(Home, 'expresid', True, edLink, smDisabled,
+    Json, Err), 'link export refused');
+  ShareLinkAllowed(smDisabled, Reason);
+  CheckEqual(ExportShareLinkRefusedText(Reason), Err,
+    'true-path sharelink equal');
+end;
+
 { 三态骨架：归一 + link 三理由 + disabled 下本地导出仍行 }
 procedure TestExportShareModes;
 var
@@ -6294,6 +6324,7 @@ begin
   T.Test('export raw keeps (k18)', @TestExportRawKeeps);
   T.Test('export missing fail-closed (k18)', @TestExportMissing);
   T.Test('P2-151 export error triple single-source', @TestExportErrorTripleSingleSource);
+  T.Test('P2-152 export residual single-source', @TestExportResidualSingleSource);
   T.Test('export share tri-state (k18)', @TestExportShareModes);
   T.Test('K1 atomic meta roundtrip', @TestAtomicMetaRoundtrip);
   T.Test('K1 atomic fork bytes equal', @TestAtomicForkBytesEqual);

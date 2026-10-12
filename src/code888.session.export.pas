@@ -78,10 +78,18 @@ function ExportSessionToJson(const AHome, ASessId: string;
   ASanitize: Boolean; ADestination: TExportDestination;
   AMode: TShareMode; out AJson, AErr: string): Boolean;
 { P2-151 导出错误三元单源（ExportSessionToJson + SessionToolNames + SessionMessageTexts 三函数各 invalid/not-found/unreadable 一腿共九处手写，改词须九改；
-  此处叶常量三前缀唯一文本环 + 三纯函数，九腿同词消费，门测同词钉住）。 }
+  此处叶常量三前缀唯一文本环 + 三纯函数，九腿同词消费，门测同词钉住）。
+  P2-152 导出残留六件单源（share-link/read/too-large/corrupt/tool-extract/msg-extract 六腿各一处手写，改词须六改；
+  此处叶常量六前缀唯一文本环 + 六纯函数，六腿同词消费，门测同词钉住）。 }
 function ExportInvalidSessionText(const ASessId: string): string; inline;
 function ExportNotFoundText(const ASessId: string): string; inline;
 function ExportUnreadableText(const ASessId: string): string; inline;
+function ExportShareLinkRefusedText(const AReason: string): string; inline;
+function ExportReadFailedText(const ASessId: string): string; inline;
+function ExportTooLargeText(const ASessId: string): string; inline;
+function ExportCorruptText(const ASessId: string): string; inline;
+function ExportToolNamesFailedText(const ASessId: string): string; inline;
+function ExportMsgTextsFailedText(const ASessId: string): string; inline;
 
 { F-series Wave 2: 双会话比较底座（结构 tool 名序列 + 文本消息序列双面；
   任一提取失败即 False + AErr，无半输出；消息轨为内存窗口径 2000，与 meta 同口径）。 }
@@ -132,6 +140,14 @@ const
   kExportInvalidPrefix = 'invalid session id: ';
   kExportNotFoundPrefix = 'session not found: ';
   kExportUnreadablePrefix = 'session unreadable: ';
+  { P2-152 导出残留六件叶常量唯一文本环（share-link/read/too-large/corrupt/tool-extract/msg-extract 六前缀；
+    ExportSessionToJson 四腿 + SessionToolNames/SessionMessageTexts 各一腿共六腿同词消费，门测同词钉住）。 }
+  kExportShareLinkPrefix = 'share link refused: ';
+  kExportReadPrefix = 'export read failed: ';
+  kExportTooLargePrefix = 'session too large to export: ';
+  kExportCorruptPrefix = 'session corrupt at event line, export aborted: ';
+  kExportToolNamesPrefix = 'tool names extract failed: ';
+  kExportMsgTextsPrefix = 'message texts extract failed: ';
 
 { P2-151 导出错误三元纯函数（叶常量唯一文本环） }
 function ExportInvalidSessionText(const ASessId: string): string; inline;
@@ -147,6 +163,37 @@ end;
 function ExportUnreadableText(const ASessId: string): string; inline;
 begin
   Result := kExportUnreadablePrefix + ASessId;
+end;
+
+{ P2-152 导出残留六件纯函数（叶常量唯一文本环） }
+function ExportShareLinkRefusedText(const AReason: string): string; inline;
+begin
+  Result := kExportShareLinkPrefix + AReason;
+end;
+
+function ExportReadFailedText(const ASessId: string): string; inline;
+begin
+  Result := kExportReadPrefix + ASessId;
+end;
+
+function ExportTooLargeText(const ASessId: string): string; inline;
+begin
+  Result := kExportTooLargePrefix + ASessId;
+end;
+
+function ExportCorruptText(const ASessId: string): string; inline;
+begin
+  Result := kExportCorruptPrefix + ASessId;
+end;
+
+function ExportToolNamesFailedText(const ASessId: string): string; inline;
+begin
+  Result := kExportToolNamesPrefix + ASessId;
+end;
+
+function ExportMsgTextsFailedText(const ASessId: string): string; inline;
+begin
+  Result := kExportMsgTextsPrefix + ASessId;
 end;
 
 function ShareModeName(AMode: TShareMode): string;
@@ -601,7 +648,7 @@ begin
   begin
     if not ShareLinkAllowed(AMode, LinkReason) then
     begin
-      AErr := 'share link refused: ' + LinkReason;
+      AErr := ExportShareLinkRefusedText(LinkReason);
       Exit;
     end;
   end;
@@ -637,13 +684,13 @@ begin
     except
       on E: Exception do
       begin
-        AErr := 'export read failed: ' + ASessId;
+        AErr := ExportReadFailedText(ASessId);
         Exit;
       end;
     end;
     if Length(Body) > EXPORT_MAX_BYTES then
     begin
-      AErr := 'session too large to export: ' + ASessId;
+      AErr := ExportTooLargeText(ASessId);
       Exit;
     end;
     Lines := SplitExportLines(Body);
@@ -685,7 +732,7 @@ begin
           Continue;
         if not TryJsonParse(Line, Doc) then
         begin
-          AErr := 'session corrupt at event line, export aborted: ' + ASessId;
+          AErr := ExportCorruptText(ASessId);
           Exit;
         end;
         if ASanitize then
@@ -934,7 +981,7 @@ begin
     except
       on E: Exception do
       begin
-        AErr := 'tool names extract failed: ' + ASessId;
+        AErr := ExportToolNamesFailedText(ASessId);
         ANames := nil;
         Exit;
       end;
@@ -1005,7 +1052,7 @@ begin
     except
       on E: Exception do
       begin
-        AErr := 'message texts extract failed: ' + ASessId;
+        AErr := ExportMsgTextsFailedText(ASessId);
         ATexts := nil;
         Exit;
       end;
