@@ -500,10 +500,10 @@ begin
   end;
   if Decision.NeedConfirm or ASpec.Capabilities.NeedsConfirm then
   begin
-    if Decision.NeedConfirm then
-      ConfirmReason := 'permission policy requires confirmation'
-    else
-      ConfirmReason := 'tool capability requires confirmation';
+    { P2-100 确认理由单源（与 seeds.SubagentConfirmReason 同值同形；
+      接口段既有 subagent 边，零新依赖边）。 }
+    ConfirmReason := code888.runtime.subagent.SubagentConfirmReason(
+      Decision.NeedConfirm);
     ApproveKey := MakeApprovalKey(ACall.Name, string(ACall.Input));
     { P3-bp-wire：断点一次性放行跳过常规确认（本次已人工点头，不二次问；
       不写 store，下次同 key 仍命中）。F-F 精确键优先注释见下（拒接恒胜，

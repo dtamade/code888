@@ -5197,7 +5197,7 @@ begin
 
     CheckEqual(1, S10ConfirmCount, 'confirm called once');
     CheckEqual(TOOL_READFILE, S10LastToolName, 'tool name');
-    CheckEqual('permission policy requires confirmation', S10LastReason,
+    CheckEqual(code888.runtime.subagent.SubagentConfirmReason(True), S10LastReason,
       'permission confirmation reason');
 
     Msg := Sess.GetMessage(2);
