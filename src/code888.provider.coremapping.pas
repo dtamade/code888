@@ -25,6 +25,11 @@ uses
   code888.protocol,
   code888.provider;
 
+const
+  { P2-110 非法响应后缀叶常量唯一文本环（` invalid response: `；
+    三家非流解码 except 腿同词消费，门测同词钉住）。 }
+  kProviderInvalidResponseSuffix = ' invalid response: ';
+
 { core finish → code888 finish（frNone→frUnknown 缺省收敛；其余按名）。 }
 function CoreFinishToCode888Finish(
   const ACore: nextpas.core.agent.base.TFinishReason): TFinishReason;
@@ -75,8 +80,18 @@ function CoreDecodeAnthropicNonStream(const ABody: string;
   用量明细覆盖见 OverlayResponsesUsageDetails。 }
 function CoreDecodeResponsesNonStream(const ABody: string;
   out Acc: TStreamDeltaArray; out Err: string): Boolean;
+{ P2-110 非法响应文面单源（`openai/anthropic/responses invalid response: <msg>`
+  在三家非流解码 except 腿手写，改词须三改；此处叶常量唯一文本环 + 纯函数，
+  三腿同词消费，门测同词钉住）。 }
+function ProviderInvalidResponseText(const AVendor, AMsg: string): string;
 
 implementation
+
+{ P2-110 非法响应文面纯函数（叶常量唯一文本环） }
+function ProviderInvalidResponseText(const AVendor, AMsg: string): string;
+begin
+  Result := AVendor + kProviderInvalidResponseSuffix + AMsg;
+end;
 
 function CoreFinishToCode888Finish(
   const ACore: nextpas.core.agent.base.TFinishReason): TFinishReason;
@@ -272,7 +287,7 @@ begin
   except
     on E: Exception do
     begin
-      Err := 'openai invalid response: ' + E.Message;
+      Err := ProviderInvalidResponseText('openai', E.Message);
       Exit;
     end;
   end;
@@ -346,7 +361,7 @@ begin
   except
     on E: Exception do
     begin
-      Err := 'anthropic invalid response: ' + E.Message;
+      Err := ProviderInvalidResponseText('anthropic', E.Message);
       Exit;
     end;
   end;
@@ -375,7 +390,7 @@ begin
   except
     on E: Exception do
     begin
-      Err := 'responses invalid response: ' + E.Message;
+      Err := ProviderInvalidResponseText('responses', E.Message);
       Exit;
     end;
   end;

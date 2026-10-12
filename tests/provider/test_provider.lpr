@@ -4349,6 +4349,22 @@ begin
     Ord(CoreErrorToLLMCode(nextpas.core.agent.base.aecNone)), 'none totality');
 end;
 
+{ P2-110：非法响应文面单源直测（ProviderInvalidResponseText，
+  openai/anthropic/responses 三腿生产同调：纯函数同参确定 + 字面全串三钉住；
+  改词即三处生产 + 本腿同红） }
+procedure TestProviderInvalidResponseText;
+begin
+  CheckEqual(ProviderInvalidResponseText('openai', 'boom'),
+    ProviderInvalidResponseText('openai', 'boom'),
+    'invalid wrapper deterministic');
+  CheckEqual('openai invalid response: boom',
+    ProviderInvalidResponseText('openai', 'boom'), 'openai leg pinned');
+  CheckEqual('anthropic invalid response: boom',
+    ProviderInvalidResponseText('anthropic', 'boom'), 'anthropic leg pinned');
+  CheckEqual('responses invalid response: boom',
+    ProviderInvalidResponseText('responses', 'boom'), 'responses leg pinned');
+end;
+
 { ── 刀 42：环境仓库配置扫描（D-Deep8 下半场）────────────────────────────── }
 
 { 在 AParent 下建临时 git 仓库；失败返回 '' }
@@ -9480,6 +9496,7 @@ begin
   T.Test('B198 core mapping finish', @TestCoreMappingFinish);
   T.Test('B198 core mapping usage', @TestCoreMappingUsage);
   T.Test('B198 core mapping error', @TestCoreMappingError);
+  T.Test('P2-110 provider invalid response single-source', @TestProviderInvalidResponseText);
 
   { Wave 3 刀 12：模型路由 }
   T.Test('route variant register resolve', @TestRouteVariantRegisterResolve);
