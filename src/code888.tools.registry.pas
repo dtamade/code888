@@ -116,6 +116,11 @@ function RequireToolExecInvoke(AReg: TToolRegistry; const AName: string;
   out AInvoke: TExecToolInvoke; out AErr: string): Boolean;
 function RequireToolNetInvoke(AReg: TToolRegistry; const AName: string;
   out AInvoke: TNetToolInvoke; out AErr: string): Boolean;
+{ P2-112 缺席文面单源（`tool registry unavailable: …` 在 RequireRegistry
+  默认空守卫 + 四 Require* 显式空守卫（空名/具名双形）共九处手写，
+  改词须九改；此处叶常量唯一文本环 + 纯函数，九腿同词消费，门测同词钉住）。 }
+function RegistryUnavailableDefaultText: string; inline;
+function RegistryUnavailableNilText(const AName: string): string; inline;
 
 implementation
 
@@ -126,6 +131,31 @@ var
   { 刀 81 私有化：默认单例仅本单元实现区可见，非单元 var 裸露；
     free 函数薄委托到此，外部无法直接篡改跨会话污染 }
   GDefault: TToolRegistry = nil;
+
+const
+  { P2-112 缺席前缀叶常量唯一文本环（`tool registry unavailable: ` +
+    默认空/显式空双形后缀；RequireRegistry 一腿 + 四 Require* 双形八腿
+    同词消费，门测同词钉住）。 }
+  kToolRegistryUnavailablePrefix = 'tool registry unavailable: ';
+  kToolRegistryDefaultNilSuffix = 'default registry is nil';
+  kToolRegistryNilEmptySuffix = 'registry is nil, name is empty';
+  kToolRegistryNilSuffix = 'registry is nil';
+
+{ P2-112 缺席文面纯函数（叶常量唯一文本环） }
+function RegistryUnavailableDefaultText: string; inline;
+begin
+  Result := kToolRegistryUnavailablePrefix + kToolRegistryDefaultNilSuffix;
+end;
+
+{ P2-112 显式空守卫纯函数（叶常量唯一文本环：空名裸形/具名前缀双形） }
+function RegistryUnavailableNilText(const AName: string): string; inline;
+begin
+  if AName = '' then
+    Result := kToolRegistryUnavailablePrefix + kToolRegistryNilEmptySuffix
+  else
+    Result := '[' + AName + '] ' + kToolRegistryUnavailablePrefix +
+      kToolRegistryNilSuffix;
+end;
 
 function CreateToolRegistry: TToolRegistry;
 begin
@@ -659,7 +689,7 @@ function RequireRegistry(out AErr: string): TToolRegistry;
 begin
   if GDefault = nil then
   begin
-    AErr := 'tool registry unavailable: default registry is nil';
+    AErr := RegistryUnavailableDefaultText;
     Result := nil;
     Exit;
   end;
@@ -673,10 +703,7 @@ begin
   AInvoke := nil;
   if AReg = nil then
   begin
-    if AName = '' then
-      AErr := 'tool registry unavailable: registry is nil, name is empty'
-    else
-      AErr := '[' + AName + '] tool registry unavailable: registry is nil';
+    AErr := RegistryUnavailableNilText(AName);
     Exit(False);
   end;
   Result := AReg.RequireInvoke(AName, AInvoke, AErr);
@@ -688,10 +715,7 @@ begin
   if AReg = nil then
   begin
     ASpec := Default(TToolSpec);
-    if AName = '' then
-      AErr := 'tool registry unavailable: registry is nil, name is empty'
-    else
-      AErr := '[' + AName + '] tool registry unavailable: registry is nil';
+    AErr := RegistryUnavailableNilText(AName);
     Exit(False);
   end;
   Result := AReg.RequireSpec(AName, ASpec, AErr);
@@ -703,10 +727,7 @@ begin
   AInvoke := nil;
   if AReg = nil then
   begin
-    if AName = '' then
-      AErr := 'tool registry unavailable: registry is nil, name is empty'
-    else
-      AErr := '[' + AName + '] tool registry unavailable: registry is nil';
+    AErr := RegistryUnavailableNilText(AName);
     Exit(False);
   end;
   Result := AReg.RequireExecInvoke(AName, AInvoke, AErr);
@@ -718,10 +739,7 @@ begin
   AInvoke := nil;
   if AReg = nil then
   begin
-    if AName = '' then
-      AErr := 'tool registry unavailable: registry is nil, name is empty'
-    else
-      AErr := '[' + AName + '] tool registry unavailable: registry is nil';
+    AErr := RegistryUnavailableNilText(AName);
     Exit(False);
   end;
   Result := AReg.RequireNetInvoke(AName, AInvoke, AErr);

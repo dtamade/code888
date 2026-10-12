@@ -6118,6 +6118,23 @@ begin
     ConverterInvokeNilText('tool'), 'tool leg pinned');
 end;
 
+{ P2-112：注册表缺席文面单源直测（RegistryUnavailableDefaultText /
+  RegistryUnavailableNilText，RequireRegistry 默认腿 + 四 Require*
+  显式空守卫（空名裸形/具名双形）九腿生产同调：纯函数同参确定 +
+  字面全串三钉住；改词即九处生产 + 本腿同红） }
+procedure TestRegistryUnavailableText;
+begin
+  CheckEqual(RegistryUnavailableDefaultText,
+    RegistryUnavailableDefaultText,
+    'registry default wrapper deterministic');
+  CheckEqual('tool registry unavailable: default registry is nil',
+    RegistryUnavailableDefaultText, 'default leg pinned');
+  CheckEqual('tool registry unavailable: registry is nil, name is empty',
+    RegistryUnavailableNilText(''), 'empty-name leg pinned');
+  CheckEqual('[ReadFile] tool registry unavailable: registry is nil',
+    RegistryUnavailableNilText('ReadFile'), 'named leg pinned');
+end;
+
 { wstools-explicit-cap：禁令优先于同层合法 + 门面注入收敛 ── }
 { 同一裁决面 Decide 放行后经 ToolCtxFromSlices 盖章的 TNetCtx 进窄主路须同语义
   放行（值面经 runtime 门面注入，不直调 Decide）；GitRepo=nil 时 GitStatus/
@@ -7090,6 +7107,7 @@ begin
   T.Test('T8 write preserves exec', @TestWritePreservesExecBit);
   T.Test('T8 patch devnull', @TestPatchDevNull);
   T.Test('P2-111 converter invoke-nil single-source', @TestConverterInvokeNilText);
+  T.Test('P2-112 registry unavailable single-source', @TestRegistryUnavailableText);
   T.Test('wstools facade injection (ban-first + stamp)', @TestWsToolsFacadeInjection);
 
   if not T.Run then
