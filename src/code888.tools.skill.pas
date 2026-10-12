@@ -52,6 +52,10 @@ const
   kAgentReadFailedPrefix = 'agent read failed: ';
   kAgentTooLargePrefix = 'agent too large: ';
   kAgentParseFailedPrefix = 'agent parse failed: ';
+  { P2-158 skill调用文本叶常量唯一文本环（三件；ToolSkill 缺名/空名/未知三腿同词消费，门测同词钉住） }
+  kSkillNameMissingText = 'missing required field: name';
+  kSkillNameEmptyText = 'name must not be empty';
+  kUnknownSkillPrefix = 'unknown skill: ';
 
 type
   TSkillSource = (ssProject, ssGlobal);
@@ -119,6 +123,10 @@ function AgentFileMissingText(const AName: string): string; inline;
 function AgentReadFailedText(const AName: string): string; inline;
 function AgentTooLargeText(const AName: string): string; inline;
 function AgentParseFailedText(const AName: string): string; inline;
+{ P2-158 skill调用文本纯函数（叶常量三件唯一文本环；ToolSkill 缺名/空名/未知三腿同词消费，门测同词钉住） }
+function SkillNameMissingText: string; inline;
+function SkillNameEmptyText: string; inline;
+function UnknownSkillText(const AName64: string): string; inline;
 
 { skill 工具：{name} → 正文（头注名/源/描述一行 + 空行 + 正文） }
 function ToolSkill(const ACtx: TToolContext; const AInput: TJsonValue;
@@ -183,6 +191,22 @@ end;
 function AgentParseFailedText(const AName: string): string; inline;
 begin
   Result := kAgentParseFailedPrefix + AName;
+end;
+
+{ P2-158 skill调用文本纯函数（叶常量唯一文本环） }
+function SkillNameMissingText: string; inline;
+begin
+  Result := kSkillNameMissingText;
+end;
+
+function SkillNameEmptyText: string; inline;
+begin
+  Result := kSkillNameEmptyText;
+end;
+
+function UnknownSkillText(const AName64: string): string; inline;
+begin
+  Result := kUnknownSkillPrefix + AName64;
 end;
 
 function SkillNextLine(const S: string; var APos: Integer): string;
@@ -399,19 +423,19 @@ begin
   NV := AInput.ObjectGet('name');
   if (not NV.IsValid) or (NV.Kind <> jnkString) then
   begin
-    AResult := MakeErrResultCtx(TOOL_SKILL, ACtx.LogicalRoot, AInput, 'missing required field: name');
+    AResult := MakeErrResultCtx(TOOL_SKILL, ACtx.LogicalRoot, AInput, SkillNameMissingText);
     Exit(False);
   end;
   LName := NV.AsStr.ToString;
   if Trim(LName) = '' then
   begin
-    AResult := MakeErrResultCtx(TOOL_SKILL, ACtx.LogicalRoot, AInput, 'name must not be empty');
+    AResult := MakeErrResultCtx(TOOL_SKILL, ACtx.LogicalRoot, AInput, SkillNameEmptyText);
     Exit(False);
   end;
   LSkills := DiscoverSkills(ACtx.LogicalRoot, SkillGlobalBase);
   if not FindSkill(LSkills, LName, LMeta) then
   begin
-    AResult := MakeErrResultCtx(TOOL_SKILL, ACtx.LogicalRoot, AInput, 'unknown skill: ' + Copy(LName, 1, 64));
+    AResult := MakeErrResultCtx(TOOL_SKILL, ACtx.LogicalRoot, AInput, UnknownSkillText(Copy(LName, 1, 64)));
     Exit(False);
   end;
   if not LoadSkillBody(LMeta, LBody, LErr) then

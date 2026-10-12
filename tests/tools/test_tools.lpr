@@ -7033,6 +7033,41 @@ begin
   CheckFalse(ToolSkill(Ctx, Doc.Root, Res), 'missing name fails');
 end;
 
+{ P2-158：skill调用文本单源直测（叶常量三件唯一文本环；
+  ToolSkill 缺名/空名/未知三腿生产同词消费：纯函数同参确定 +
+  字面全串三钉住 + 真路三腿含入落面（Res.Error 经 MakeErrResultCtx 带调用
+  上下文包装，断纯函数全串含入；改词即三处生产 + 本腿同红） }
+procedure TestSkillCallTextsSingleSource;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+begin
+  CheckEqual(SkillNameMissingText,
+    SkillNameMissingText,
+    'skill missing wrapper deterministic');
+  CheckEqual('missing required field: name',
+    SkillNameMissingText, 'missing leg pinned');
+  CheckEqual('name must not be empty',
+    SkillNameEmptyText, 'empty leg pinned');
+  CheckEqual('unknown skill: nope',
+    UnknownSkillText('nope'), 'unknown leg pinned');
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := MakeSkillTmp;
+  TryJsonParse('{"name":"nope"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  CheckFalse(ToolSkill(Ctx, Doc.Root, Res), 'unknown fails');
+  CheckTrue(Pos(UnknownSkillText('nope'), Res.Error) > 0, 'true-path unknown leg surfaces');
+  TryJsonParse('{}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  CheckFalse(ToolSkill(Ctx, Doc.Root, Res), 'missing name fails');
+  CheckTrue(Pos(SkillNameMissingText, Res.Error) > 0, 'true-path missing leg surfaces');
+  TryJsonParse('{"name":"  "}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  CheckFalse(ToolSkill(Ctx, Doc.Root, Res), 'empty name fails');
+  CheckTrue(Pos(SkillNameEmptyText, Res.Error) > 0, 'true-path empty leg surfaces');
+end;
+
 { Wave 4 刀 15：explore 分级门（比 plan 更严：连 plan/todo 落笔也拒） }
 procedure TestExploreGate;
 var
@@ -7500,6 +7535,7 @@ begin
   T.Test('skill tool ok', @TestSkillToolOk);
   T.Test('skill tool errors', @TestSkillToolErrors);
   T.Test('P2-157 skill/agent texts single-source', @TestSkillAgentTextsSingleSource);
+  T.Test('P2-158 skill call texts single-source', @TestSkillCallTextsSingleSource);
   T.Test('skill registered', @TestSkillRegistered);
   T.Test('explore gate', @TestExploreGate);
 
