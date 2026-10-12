@@ -119,6 +119,12 @@ function CliUnknownTuiFlagText(const AOpt: string): string; inline;
   门测同词钉住）。 }
 function CliUnknownExportFlagText(const AOpt: string): string; inline;
 function CliUnknownStateFlagText(const AOpt: string): string; inline;
+{ P2-142 uds 路径后缀单源（ParseServerDaemonOptions 缺值/空值双腿 +
+  ParseTuiOptions 缺值/空值双腿共四处手写，改词须四改；
+  此处叶常量双后缀唯一文本环 + 双纯函数，四腿同词消费，
+  门测同词钉住）。 }
+function CliUdsRequiresPathText: string; inline;
+function CliUdsRequiresNonEmptyPathText: string; inline;
 
 implementation
 
@@ -249,6 +255,24 @@ end;
 function CliUnknownStateFlagText(const AOpt: string): string; inline;
 begin
   Result := kCliUnknownStateFlagPrefix + AOpt;
+end;
+
+  { P2-142 uds 路径叶常量唯一文本环（双后缀；
+    Daemon 缺值/空值双腿 + Tui 缺值/空值双腿同词消费，
+    门测同词钉住）。 }
+const
+  kCliUdsRequiresPathText = '--uds requires a path';
+  kCliUdsRequiresNonEmptyPathText = '--uds requires a non-empty path';
+
+{ P2-142 uds 路径纯函数（叶常量唯一文本环） }
+function CliUdsRequiresPathText: string; inline;
+begin
+  Result := kCliUdsRequiresPathText;
+end;
+
+function CliUdsRequiresNonEmptyPathText: string; inline;
+begin
+  Result := kCliUdsRequiresNonEmptyPathText;
 end;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
@@ -391,13 +415,13 @@ begin
       end;
       if I >= High(ARest) then
       begin
-        AErr := '--uds requires a path';
+        AErr := CliUdsRequiresPathText;
         Exit;
       end;
       Inc(I);
       if ARest[I] = '' then
       begin
-        AErr := '--uds requires a non-empty path';
+        AErr := CliUdsRequiresNonEmptyPathText;
         Exit;
       end;
       AUds := ARest[I];
@@ -1180,13 +1204,13 @@ begin
       end;
       if I >= High(ARest) then
       begin
-        AErr := '--uds requires a path';
+        AErr := CliUdsRequiresPathText;
         Exit;
       end;
       Inc(I);
       if Trim(ARest[I]) = '' then
       begin
-        AErr := '--uds requires a non-empty path';
+        AErr := CliUdsRequiresNonEmptyPathText;
         Exit;
       end;
       AUds := ARest[I];

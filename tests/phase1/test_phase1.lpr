@@ -1438,6 +1438,41 @@ begin
     'true-path state unknown leg equal');
 end;
 
+{ P2-142：uds 路径后缀单源直测（双纯函数，Daemon 缺值/空值双腿 +
+  Tui 缺值/空值双腿生产同调：纯函数确定 + 字面全串双钉住 +
+  真路四腿等值；改词即四处生产 + 本腿同红） }
+procedure TestCliUdsPathSingleSource;
+var
+  DAddr, DUds, DErr: string;
+  DPort: UInt16;
+  TUds, TAddr, TErr: string;
+  TPort: UInt16;
+  THasTcp: Boolean;
+begin
+  CheckEqual(CliUdsRequiresPathText, CliUdsRequiresPathText,
+    'uds-path wrapper deterministic');
+  CheckEqual('--uds requires a path', CliUdsRequiresPathText,
+    'uds-path leg pinned');
+  CheckEqual('--uds requires a non-empty path', CliUdsRequiresNonEmptyPathText,
+    'uds-nonempty leg pinned');
+  CheckFalse(ParseServerDaemonOptions(['--uds'],
+    DAddr, DPort, DUds, DErr), 'daemon uds missing rejected');
+  CheckEqual(CliUdsRequiresPathText, DErr,
+    'true-path daemon missing leg equal');
+  CheckFalse(ParseServerDaemonOptions(['--uds', ''],
+    DAddr, DPort, DUds, DErr), 'daemon uds empty rejected');
+  CheckEqual(CliUdsRequiresNonEmptyPathText, DErr,
+    'true-path daemon empty leg equal');
+  CheckFalse(ParseTuiOptions(['--uds'],
+    TUds, TAddr, TPort, THasTcp, TErr), 'tui uds missing rejected');
+  CheckEqual(CliUdsRequiresPathText, TErr,
+    'true-path tui missing leg equal');
+  CheckFalse(ParseTuiOptions(['--uds', ''],
+    TUds, TAddr, TPort, THasTcp, TErr), 'tui uds empty rejected');
+  CheckEqual(CliUdsRequiresNonEmptyPathText, TErr,
+    'true-path tui empty leg equal');
+end;
+
 { P3-bpcli：argv 断点预判（全局 --deny<cls> 与 decide --deny 消解单源；
   analyze prompt 含断点词不误判；未知横杠词即 False） }
 procedure TestBreakpointPreScan;
@@ -11754,6 +11789,7 @@ begin
   T.Test('P2-139 cli port-invalid single-source', @TestCliPortInvalidSingleSource);
   T.Test('P2-140 cli unknown-endpoint single-source', @TestCliUnknownEndpointSingleSource);
   T.Test('P2-141 cli unknown-export-state single-source', @TestCliUnknownExportStateSingleSource);
+  T.Test('P2-142 cli uds-path single-source', @TestCliUdsPathSingleSource);
   T.Test('cli breakpoint prescan (P3-bpcli)', @TestBreakpointPreScan);
   T.Test('cli breakpoint params json (P3-bpcli)', @TestBreakpointParamsJson);
   T.Test('cli breakpoint list text (P3-bpcli)', @TestBreakpointListText);
