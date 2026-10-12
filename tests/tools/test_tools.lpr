@@ -4465,6 +4465,38 @@ begin
     PatchApplyFailedText('boom'), 'apply-failed leg pinned');
 end;
 
+{ P2-123：应用后缀单源直测（五纯函数，ApplyPatchToLines 四腿 + ToolApplyPatch
+  目标错组合一腿生产同调：纯函数同参确定 + 字面全串五钉住 + 真路失配腿等值；
+  改词即五处生产 + 本腿同红） }
+procedure TestPatchApplySuffixSingleSource;
+var
+  Orig, NewOut: TStringArray;
+  OrigEnds, NewEnds: Boolean;
+  Files: TPatchFileArray;
+  Err: string;
+begin
+  CheckEqual(PatchStartsOutsideText(0),
+    PatchStartsOutsideText(0),
+    'starts-outside wrapper deterministic');
+  CheckEqual('hunk 0 starts outside file',
+    PatchStartsOutsideText(0), 'starts-outside leg pinned');
+  CheckEqual('hunk 0 has empty body line',
+    PatchEmptyBodyLineText(0), 'empty-body leg pinned');
+  CheckEqual('hunk 1 context mismatch at line 2',
+    PatchContextMismatchText(1, 2), 'context-mismatch leg pinned');
+  CheckEqual('hunk 1 removal mismatch at line 2',
+    PatchRemovalMismatchText(1, 2), 'removal-mismatch leg pinned');
+  CheckEqual('note.txt: boom',
+    PatchTargetErrText('note.txt', 'boom'), 'target-err leg pinned');
+  SplitPatchText('line one' + #10 + 'CHANGED' + #10 + 'line three' + #10,
+    Orig, OrigEnds);
+  CheckTrue(ParseUnifiedPatch(kPatchModify, Files, Err), 'parses');
+  CheckFalse(ApplyPatchToLines(Orig, OrigEnds, Files[0], NewOut, NewEnds, Err),
+    'mismatch fails');
+  CheckEqual(PatchRemovalMismatchText(0, 2),
+    Err, 'true-path removal-mismatch leg equal');
+end;
+
 procedure TestPatchApplyModify;
 var
   Orig, NewOut: TStringArray;
@@ -7288,6 +7320,7 @@ begin
   T.Test('P2-118 patch parse-text single-source', @TestPatchParseTextSingleSource);
   T.Test('P2-121 patch target-suffix single-source', @TestPatchTargetSuffixSingleSource);
   T.Test('P2-122 patch assembly-remain single-source', @TestPatchAssemblyRemainSingleSource);
+  T.Test('P2-123 patch apply-suffix single-source', @TestPatchApplySuffixSingleSource);
   T.Test('patch apply offset gap copy', @TestPatchApplyOffset);
   T.Test('patch newline preserved', @TestPatchNewline);
   T.Test('patch dry run validates only', @TestPatchDryRun);

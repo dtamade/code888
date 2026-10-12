@@ -129,6 +129,15 @@ function PatchTargetNotFoundText(const ATarget: string): string;
 function PatchTargetTooLargeText(const ATarget: string): string;
 function PatchBinaryRefusedText(const ATarget: string): string;
 function PatchApplyFailedText(const AMsg: string): string;
+{ P2-123 应用后缀单源（ApplyPatchToLines 越界/空体/上下文/删除四腿后缀
+  共四处手写 + ToolApplyPatch 目标错组合一腿，改词须五改；
+  此处叶常量唯一文本环 + 纯函数，五腿同词消费，门测同词钉住）。
+  非 inline 带数形经实现区既有 text.conv 边，接口段不新增 uses。 }
+function PatchStartsOutsideText(const AHunk: Integer): string;
+function PatchEmptyBodyLineText(const AHunk: Integer): string;
+function PatchContextMismatchText(const AHunk, ACursor: Integer): string;
+function PatchRemovalMismatchText(const AHunk, ACursor: Integer): string;
+function PatchTargetErrText(const ATarget, AErr: string): string;
 { 文本 <-> 行数组（含尾换行标记 + 原换行种类；T4 换行保留：
   SplitPatchText 记 AEOL（crlf/lf/cr/none，按首次命中；混合换行文件按首签归一写回，
   属已知诚实边界）；JoinPatchLines 按 AEOL 写回；
@@ -193,6 +202,15 @@ const
   kPatchTargetTooLargePrefix = 'target too large: ';
   kPatchBinaryRefusedPrefix = 'binary file refused: ';
   kPatchApplyFailedPrefix = 'apply failed: ';
+
+  { P2-123 应用后缀叶常量唯一文本环（越界/空体/上下文/删除四后缀 +
+    目标错组合分隔；ApplyPatchToLines 四腿 + ToolApplyPatch 一腿同词消费，
+    门测同词钉住）。 }
+  kPatchStartsOutsideSuffix = ' starts outside file';
+  kPatchEmptyBodySuffix = ' has empty body line';
+  kPatchContextMismatchPrefix = ' context mismatch at line ';
+  kPatchRemovalMismatchPrefix = ' removal mismatch at line ';
+  kPatchTargetErrSep = ': ';
 
 { P2-115 应用前缀纯函数（叶常量唯一文本环） }
 function PatchHunkPrefixText(const AHunk: Integer): string;
@@ -301,6 +319,32 @@ end;
 function PatchApplyFailedText(const AMsg: string): string;
 begin
   Result := kPatchApplyFailedPrefix + AMsg;
+end;
+
+{ P2-123 应用后缀纯函数（叶常量唯一文本环） }
+function PatchStartsOutsideText(const AHunk: Integer): string;
+begin
+  Result := PatchHunkPrefixText(AHunk) + kPatchStartsOutsideSuffix;
+end;
+
+function PatchEmptyBodyLineText(const AHunk: Integer): string;
+begin
+  Result := PatchHunkPrefixText(AHunk) + kPatchEmptyBodySuffix;
+end;
+
+function PatchContextMismatchText(const AHunk, ACursor: Integer): string;
+begin
+  Result := PatchHunkPrefixText(AHunk) + kPatchContextMismatchPrefix + IntToStr(ACursor);
+end;
+
+function PatchRemovalMismatchText(const AHunk, ACursor: Integer): string;
+begin
+  Result := PatchHunkPrefixText(AHunk) + kPatchRemovalMismatchPrefix + IntToStr(ACursor);
+end;
+
+function PatchTargetErrText(const ATarget, AErr: string): string;
+begin
+  Result := ATarget + kPatchTargetErrSep + AErr;
 end;
 
 function StripAB(const APath: string): string;
@@ -650,7 +694,7 @@ begin
       Start := 1; { -0,0 新建头：空原文从首行起 }
     if (Start < Cursor) or (Start - 1 > Length(AOrig)) then
     begin
-      AErr := PatchHunkPrefixText(HI) + ' starts outside file';
+      AErr := PatchStartsOutsideText(HI);
       SetLength(ANew, NNew);
       Exit;
     end;
@@ -663,7 +707,7 @@ begin
     begin
       if H.Lines[LI] = '' then
       begin
-        AErr := PatchHunkPrefixText(HI) + ' has empty body line';
+        AErr := PatchEmptyBodyLineText(HI);
         SetLength(ANew, NNew);
         Exit;
       end;
@@ -673,8 +717,7 @@ begin
           begin
             if (Cursor > Length(AOrig)) or (AOrig[Cursor - 1] <> Body) then
             begin
-              AErr := PatchHunkPrefixText(HI) + ' context mismatch at line ' +
-                IntToStr(Cursor);
+              AErr := PatchContextMismatchText(HI, Cursor);
               SetLength(ANew, NNew);
               Exit;
             end;
@@ -685,8 +728,7 @@ begin
           begin
             if (Cursor > Length(AOrig)) or (AOrig[Cursor - 1] <> Body) then
             begin
-              AErr := PatchHunkPrefixText(HI) + ' removal mismatch at line ' +
-                IntToStr(Cursor);
+              AErr := PatchRemovalMismatchText(HI, Cursor);
               SetLength(ANew, NNew);
               Exit;
             end;
@@ -927,7 +969,7 @@ begin
       end;
       if not ApplyPatchToLines(OrigLines, OrigEnds, Files[FI],
         NewLines, NewEnds, Err) then
-        Exit(Fail(Target + ': ' + Err));
+        Exit(Fail(PatchTargetErrText(Target, Err)));
       if Files[FI].IsDelete then
       begin
         if not DryRun then
