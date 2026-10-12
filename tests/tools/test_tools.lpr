@@ -6808,6 +6808,99 @@ begin
     PermDefault);
 end;
 
+{ P2-157：skill/agent装配文本单源直测（叶常量九件唯一文本环；
+  LoadSkillBody 四腿 + LoadAgentBody 五腿生产同词消费：纯函数同参确定 +
+  字面全串九钉住 + 真路七腿等值；读失败两腿为异常注入面，仅字面钉住；
+  改词即九处生产 + 本腿同红） }
+procedure TestSkillAgentTextsSingleSource;
+var
+  M: TSkillMeta;
+  Ms: TSkillMetaArray;
+  Body, Err, Big: string;
+  Def: TAgentDef;
+  R, R2: string;
+  I: Integer;
+begin
+  CheckEqual(SkillFileMissingText('demo'),
+    SkillFileMissingText('demo'),
+    'skill missing wrapper deterministic');
+  CheckEqual('skill file missing: demo',
+    SkillFileMissingText('demo'), 'skill missing leg pinned');
+  CheckEqual('skill read failed: demo',
+    SkillReadFailedText('demo'), 'skill read-failed leg pinned');
+  CheckEqual('skill too large: demo',
+    SkillTooLargeText('demo'), 'skill too-large leg pinned');
+  CheckEqual('skill parse failed: demo',
+    SkillParseFailedText('demo'), 'skill parse-failed leg pinned');
+  CheckEqual('unknown agent: ghost',
+    UnknownAgentText('ghost'), 'unknown-agent leg pinned');
+  CheckEqual('agent file missing: demo',
+    AgentFileMissingText('demo'), 'agent missing leg pinned');
+  CheckEqual('agent read failed: demo',
+    AgentReadFailedText('demo'), 'agent read-failed leg pinned');
+  CheckEqual('agent too large: demo',
+    AgentTooLargeText('demo'), 'agent too-large leg pinned');
+  CheckEqual('agent parse failed: demo',
+    AgentParseFailedText('demo'), 'agent parse-failed leg pinned');
+  M.Name := 'ghost-skill';
+  M.Description := '';
+  M.Source := ssProject;
+  M.Dir := PathJoin2(GetTempDir, 'code888-p157-never-here-' + IntToStr(GetTickCount64));
+  CheckFalse(LoadSkillBody(M, Body, Err), 'skill missing false');
+  CheckEqual(SkillFileMissingText('ghost-skill'), Err, 'true-path skill missing leg equal');
+  R := MakeTmpDir + '-p157-' + IntToStr(GetTickCount64);
+  MkdirAll(R, PermDirDefault);
+  MkdirAll(PathJoin(PathJoin(R, '.code888/skills'), 'badskill'), PermDirDefault);
+  WriteFileText(PathJoin(PathJoin(PathJoin(R, '.code888/skills'), 'badskill'), SKILL_FILE),
+    'plain text, no frontmatter'#10, PermDefault);
+  M.Name := 'badskill';
+  M.Dir := PathJoin(PathJoin(R, '.code888/skills'), 'badskill');
+  CheckFalse(LoadSkillBody(M, Body, Err), 'skill parse-failed false');
+  CheckEqual(SkillParseFailedText('badskill'), Err, 'true-path skill parse leg equal');
+  R2 := MakeTmpDir + '-p157b-' + IntToStr(GetTickCount64);
+  MkdirAll(R2, PermDirDefault);
+  Big := '---'#10'name: bigskill'#10'---'#10#10;
+  for I := 1 to 70000 do
+    Big := Big + 'x';
+  WriteAgentFile(PathJoin(R2, '.code888/skills'), 'bigskill', Big);
+  M.Name := 'bigskill';
+  M.Dir := PathJoin(PathJoin(R2, '.code888/skills'), 'bigskill');
+  CheckFalse(LoadSkillBody(M, Body, Err), 'skill too-large false');
+  CheckEqual(SkillTooLargeText('bigskill'), Err, 'true-path skill too-large leg equal');
+  SetLength(Ms, 0);
+  AgentCacheClear;
+  try
+    CheckFalse(LoadAgentBody(Ms, 'ghost-agent', Def, Err), 'unknown agent false');
+    CheckEqual(UnknownAgentText('ghost-agent'), Err, 'true-path unknown leg equal');
+    SetLength(Ms, 1);
+    Ms[0].Name := 'gone-agent';
+    Ms[0].Description := '';
+    Ms[0].Source := ssProject;
+    Ms[0].Dir := PathJoin2(GetTempDir, 'code888-p157-never-here2-' + IntToStr(GetTickCount64));
+    CheckFalse(LoadAgentBody(Ms, 'gone-agent', Def, Err), 'agent missing false');
+    CheckEqual(AgentFileMissingText('gone-agent'), Err, 'true-path agent missing leg equal');
+    R := MakeTmpDir + '-p157c-' + IntToStr(GetTickCount64);
+  MkdirAll(R, PermDirDefault);
+  WriteAgentFile(PathJoin(R, '.code888/skills'), 'badagent', 'plain text, no frontmatter'#10);
+    Ms[0].Name := 'badagent';
+    Ms[0].Dir := PathJoin(PathJoin(R, '.code888/skills'), 'badagent');
+    CheckFalse(LoadAgentBody(Ms, 'badagent', Def, Err), 'agent parse-failed false');
+    CheckEqual(AgentParseFailedText('badagent'), Err, 'true-path agent parse leg equal');
+    R2 := MakeTmpDir + '-p157d-' + IntToStr(GetTickCount64);
+  MkdirAll(R2, PermDirDefault);
+  Big := '---'#10'name: bigagent'#10'---'#10#10;
+    for I := 1 to 70000 do
+      Big := Big + 'x';
+    WriteAgentFile(PathJoin(R2, '.code888/skills'), 'bigagent', Big);
+    Ms[0].Name := 'bigagent';
+    Ms[0].Dir := PathJoin(PathJoin(R2, '.code888/skills'), 'bigagent');
+    CheckFalse(LoadAgentBody(Ms, 'bigagent', Def, Err), 'agent too-large false');
+    CheckEqual(AgentTooLargeText('bigagent'), Err, 'true-path agent too-large leg equal');
+  finally
+    AgentCacheClear;
+  end;
+end;
+
 procedure TestAgentLoadCache;
 var
   R: string;
@@ -7406,6 +7499,7 @@ begin
   T.Test('skill discover dedup', @TestSkillDiscoverDedup);
   T.Test('skill tool ok', @TestSkillToolOk);
   T.Test('skill tool errors', @TestSkillToolErrors);
+  T.Test('P2-157 skill/agent texts single-source', @TestSkillAgentTextsSingleSource);
   T.Test('skill registered', @TestSkillRegistered);
   T.Test('explore gate', @TestExploreGate);
 

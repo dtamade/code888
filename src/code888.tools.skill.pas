@@ -42,6 +42,16 @@ const
   SKILL_GLOBAL_SUB = '.code888/skills';
   kSkillMaxFileBytes = 65536;
   kSkillMaxCount = 64;
+  { P2-157 skill/agent装配文本叶常量唯一文本环（九件；LoadSkillBody 四腿 + LoadAgentBody 五腿共九腿同词消费，门测同词钉住） }
+  kSkillFileMissingPrefix = 'skill file missing: ';
+  kSkillReadFailedPrefix = 'skill read failed: ';
+  kSkillTooLargePrefix = 'skill too large: ';
+  kSkillParseFailedPrefix = 'skill parse failed: ';
+  kUnknownAgentPrefix = 'unknown agent: ';
+  kAgentFileMissingPrefix = 'agent file missing: ';
+  kAgentReadFailedPrefix = 'agent read failed: ';
+  kAgentTooLargePrefix = 'agent too large: ';
+  kAgentParseFailedPrefix = 'agent parse failed: ';
 
 type
   TSkillSource = (ssProject, ssGlobal);
@@ -99,6 +109,16 @@ function LoadAgentBody(const ASkills: array of TSkillMeta; const AName: string;
 function AgentCacheHits: Integer;
 function AgentCacheParses: Integer;
 procedure AgentCacheClear;
+{ P2-157 skill/agent装配文本纯函数（叶常量九件唯一文本环；LoadSkillBody 四腿 + LoadAgentBody 五腿同词消费，门测同词钉住） }
+function SkillFileMissingText(const AName: string): string; inline;
+function SkillReadFailedText(const AName: string): string; inline;
+function SkillTooLargeText(const AName: string): string; inline;
+function SkillParseFailedText(const AName: string): string; inline;
+function UnknownAgentText(const AName64: string): string; inline;
+function AgentFileMissingText(const AName: string): string; inline;
+function AgentReadFailedText(const AName: string): string; inline;
+function AgentTooLargeText(const AName: string): string; inline;
+function AgentParseFailedText(const AName: string): string; inline;
 
 { skill 工具：{name} → 正文（头注名/源/描述一行 + 空行 + 正文） }
 function ToolSkill(const ACtx: TToolContext; const AInput: TJsonValue;
@@ -117,6 +137,52 @@ begin
     ssProject: Result := 'project';
     ssGlobal: Result := 'global';
   end;
+end;
+
+{ P2-157 skill/agent装配文本纯函数（叶常量唯一文本环） }
+function SkillFileMissingText(const AName: string): string; inline;
+begin
+  Result := kSkillFileMissingPrefix + AName;
+end;
+
+function SkillReadFailedText(const AName: string): string; inline;
+begin
+  Result := kSkillReadFailedPrefix + AName;
+end;
+
+function SkillTooLargeText(const AName: string): string; inline;
+begin
+  Result := kSkillTooLargePrefix + AName;
+end;
+
+function SkillParseFailedText(const AName: string): string; inline;
+begin
+  Result := kSkillParseFailedPrefix + AName;
+end;
+
+function UnknownAgentText(const AName64: string): string; inline;
+begin
+  Result := kUnknownAgentPrefix + AName64;
+end;
+
+function AgentFileMissingText(const AName: string): string; inline;
+begin
+  Result := kAgentFileMissingPrefix + AName;
+end;
+
+function AgentReadFailedText(const AName: string): string; inline;
+begin
+  Result := kAgentReadFailedPrefix + AName;
+end;
+
+function AgentTooLargeText(const AName: string): string; inline;
+begin
+  Result := kAgentTooLargePrefix + AName;
+end;
+
+function AgentParseFailedText(const AName: string): string; inline;
+begin
+  Result := kAgentParseFailedPrefix + AName;
 end;
 
 function SkillNextLine(const S: string; var APos: Integer): string;
@@ -291,25 +357,25 @@ begin
   try
     if not FileExists(PathJoin(AMeta.Dir, SKILL_FILE)) then
     begin
-      AErr := 'skill file missing: ' + AMeta.Name;
+      AErr := SkillFileMissingText(AMeta.Name);
       Exit;
     end;
     LBytes := ReadFile(PathJoin(AMeta.Dir, SKILL_FILE));
   except
     on E: Exception do
     begin
-      AErr := 'skill read failed: ' + AMeta.Name;
+      AErr := SkillReadFailedText(AMeta.Name);
       Exit;
     end;
   end;
   if Length(LBytes) > kSkillMaxFileBytes then
   begin
-    AErr := 'skill too large: ' + AMeta.Name;
+    AErr := SkillTooLargeText(AMeta.Name);
     Exit;
   end;
   if not ParseSkillFile(BytesToUTF8(LBytes), LName, LDesc, ABody) then
   begin
-    AErr := 'skill parse failed: ' + AMeta.Name;
+    AErr := SkillParseFailedText(AMeta.Name);
     Exit;
   end;
   Result := True;
@@ -470,26 +536,26 @@ begin
   AErr := '';
   if not FindSkill(ASkills, AName, LMeta) then
   begin
-    AErr := 'unknown agent: ' + Copy(AName, 1, 64);
+    AErr := UnknownAgentText(Copy(AName, 1, 64));
     Exit;
   end;
   try
     if not FileExists(PathJoin(LMeta.Dir, SKILL_FILE)) then
     begin
-      AErr := 'agent file missing: ' + LMeta.Name;
+      AErr := AgentFileMissingText(LMeta.Name);
       Exit;
     end;
     LBytes := ReadFile(PathJoin(LMeta.Dir, SKILL_FILE));
   except
     on E: Exception do
     begin
-      AErr := 'agent read failed: ' + LMeta.Name;
+      AErr := AgentReadFailedText(LMeta.Name);
       Exit;
     end;
   end;
   if Length(LBytes) > kSkillMaxFileBytes then
   begin
-    AErr := 'agent too large: ' + LMeta.Name;
+    AErr := AgentTooLargeText(LMeta.Name);
     Exit;
   end;
   LText := BytesToUTF8(LBytes);
@@ -504,7 +570,7 @@ begin
     end;
   if not ParseAgentFile(LText, ADef) then
   begin
-    AErr := 'agent parse failed: ' + LMeta.Name;
+    AErr := AgentParseFailedText(LMeta.Name);
     Exit;
   end;
   if Length(GAgentCacheKeys) >= kSkillMaxCount then
