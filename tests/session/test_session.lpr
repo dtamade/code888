@@ -4722,6 +4722,46 @@ begin
   CheckTrue(Pos('invalid session id', Err) > 0, 'invalid named');
 end;
 
+{ P2-151：导出错误三元单源直测（三纯函数，ExportSessionToJson + SessionToolNames + SessionMessageTexts
+  三函数 invalid/not-found/unreadable 九腿生产同调：纯函数确定 + 字面全串三钉住 +
+  真路六腿等值（缺席/非法双形 × 三函数；unreadable 真路需损坏会话，文面由纯面覆盖）；改词即九处生产 + 本腿同红） }
+procedure TestExportErrorTripleSingleSource;
+var
+  Home, Json, Err: string;
+  Names: TStringArray;
+  Texts: TStringArray;
+begin
+  CheckEqual(ExportInvalidSessionText('s'), ExportInvalidSessionText('s'),
+    'invalid wrapper deterministic');
+  CheckEqual('invalid session id: bad/id', ExportInvalidSessionText('bad/id'),
+    'invalid leg pinned');
+  CheckEqual('session not found: nope-xyz', ExportNotFoundText('nope-xyz'),
+    'not-found leg pinned');
+  CheckEqual('session unreadable: nope-xyz', ExportUnreadableText('nope-xyz'),
+    'unreadable leg pinned');
+  Home := K18Home;
+  CheckFalse(ExportSessionToJson(Home, 'nope-xyz', True, edFile, smManual,
+    Json, Err), 'export missing fails');
+  CheckEqual(ExportNotFoundText('nope-xyz'), Err,
+    'true-path export not-found equal');
+  CheckFalse(ExportSessionToJson(Home, 'bad/id', True, edFile, smManual,
+    Json, Err), 'export invalid fails');
+  CheckEqual(ExportInvalidSessionText('bad/id'), Err,
+    'true-path export invalid equal');
+  CheckFalse(SessionToolNames(Home, 'nope-xyz', Names, Err), 'toolnames missing fails');
+  CheckEqual(ExportNotFoundText('nope-xyz'), Err,
+    'true-path toolnames not-found equal');
+  CheckFalse(SessionToolNames(Home, 'bad/id', Names, Err), 'toolnames invalid fails');
+  CheckEqual(ExportInvalidSessionText('bad/id'), Err,
+    'true-path toolnames invalid equal');
+  CheckFalse(SessionMessageTexts(Home, 'nope-xyz', Texts, Err), 'msgtexts missing fails');
+  CheckEqual(ExportNotFoundText('nope-xyz'), Err,
+    'true-path msgtexts not-found equal');
+  CheckFalse(SessionMessageTexts(Home, 'bad/id', Texts, Err), 'msgtexts invalid fails');
+  CheckEqual(ExportInvalidSessionText('bad/id'), Err,
+    'true-path msgtexts invalid equal');
+end;
+
 { 三态骨架：归一 + link 三理由 + disabled 下本地导出仍行 }
 procedure TestExportShareModes;
 var
@@ -6253,6 +6293,7 @@ begin
   T.Test('export sanitized roundtrip (k18)', @TestExportSanitizedRoundtrip);
   T.Test('export raw keeps (k18)', @TestExportRawKeeps);
   T.Test('export missing fail-closed (k18)', @TestExportMissing);
+  T.Test('P2-151 export error triple single-source', @TestExportErrorTripleSingleSource);
   T.Test('export share tri-state (k18)', @TestExportShareModes);
   T.Test('K1 atomic meta roundtrip', @TestAtomicMetaRoundtrip);
   T.Test('K1 atomic fork bytes equal', @TestAtomicForkBytesEqual);

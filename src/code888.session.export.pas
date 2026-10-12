@@ -77,6 +77,11 @@ function SplitExportLines(const S: string): TStringArray;
 function ExportSessionToJson(const AHome, ASessId: string;
   ASanitize: Boolean; ADestination: TExportDestination;
   AMode: TShareMode; out AJson, AErr: string): Boolean;
+{ P2-151 导出错误三元单源（ExportSessionToJson + SessionToolNames + SessionMessageTexts 三函数各 invalid/not-found/unreadable 一腿共九处手写，改词须九改；
+  此处叶常量三前缀唯一文本环 + 三纯函数，九腿同词消费，门测同词钉住）。 }
+function ExportInvalidSessionText(const ASessId: string): string; inline;
+function ExportNotFoundText(const ASessId: string): string; inline;
+function ExportUnreadableText(const ASessId: string): string; inline;
 
 { F-series Wave 2: 双会话比较底座（结构 tool 名序列 + 文本消息序列双面；
   任一提取失败即 False + AErr，无半输出；消息轨为内存窗口径 2000，与 meta 同口径）。 }
@@ -119,6 +124,30 @@ implementation
 
 uses
   nextpas.core.exception;
+
+  { P2-151 导出错误三元叶常量唯一文本环（三前缀；
+    ExportSessionToJson + SessionToolNames + SessionMessageTexts 三函数 invalid/not-found/unreadable 九腿同词消费，
+    门测同词钉住）。 }
+const
+  kExportInvalidPrefix = 'invalid session id: ';
+  kExportNotFoundPrefix = 'session not found: ';
+  kExportUnreadablePrefix = 'session unreadable: ';
+
+{ P2-151 导出错误三元纯函数（叶常量唯一文本环） }
+function ExportInvalidSessionText(const ASessId: string): string; inline;
+begin
+  Result := kExportInvalidPrefix + ASessId;
+end;
+
+function ExportNotFoundText(const ASessId: string): string; inline;
+begin
+  Result := kExportNotFoundPrefix + ASessId;
+end;
+
+function ExportUnreadableText(const ASessId: string): string; inline;
+begin
+  Result := kExportUnreadablePrefix + ASessId;
+end;
 
 function ShareModeName(AMode: TShareMode): string;
 begin
@@ -581,7 +610,7 @@ begin
   except
     on E: EInvalidArgument do
     begin
-      AErr := 'invalid session id: ' + ASessId;
+      AErr := ExportInvalidSessionText(ASessId);
       Exit;
     end;
   end;
@@ -590,12 +619,12 @@ begin
   except
     on E: ESessionNotFound do
     begin
-      AErr := 'session not found: ' + ASessId;
+      AErr := ExportNotFoundText(ASessId);
       Exit;
     end;
     on E: ESessionError do
     begin
-      AErr := 'session unreadable: ' + ASessId;
+      AErr := ExportUnreadableText(ASessId);
       Exit;
     end;
   end;
@@ -869,7 +898,7 @@ begin
   except
     on E: EInvalidArgument do
     begin
-      AErr := 'invalid session id: ' + ASessId;
+      AErr := ExportInvalidSessionText(ASessId);
       Exit;
     end;
   end;
@@ -878,12 +907,12 @@ begin
   except
     on E: ESessionNotFound do
     begin
-      AErr := 'session not found: ' + ASessId;
+      AErr := ExportNotFoundText(ASessId);
       Exit;
     end;
     on E: ESessionError do
     begin
-      AErr := 'session unreadable: ' + ASessId;
+      AErr := ExportUnreadableText(ASessId);
       Exit;
     end;
   end;
@@ -934,7 +963,7 @@ begin
   except
     on E: EInvalidArgument do
     begin
-      AErr := 'invalid session id: ' + ASessId;
+      AErr := ExportInvalidSessionText(ASessId);
       Exit;
     end;
   end;
@@ -943,12 +972,12 @@ begin
   except
     on E: ESessionNotFound do
     begin
-      AErr := 'session not found: ' + ASessId;
+      AErr := ExportNotFoundText(ASessId);
       Exit;
     end;
     on E: ESessionError do
     begin
-      AErr := 'session unreadable: ' + ASessId;
+      AErr := ExportUnreadableText(ASessId);
       Exit;
     end;
   end;
