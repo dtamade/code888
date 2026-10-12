@@ -2169,6 +2169,20 @@ begin
   CheckTrue(Pos('boom', S) > 0, 'overflow message kept');
 end;
 
+{ P2-99：裸前缀拼串家族单源（纯面直测：纯函数同参确定 + 字面前缀/消息双钉住；
+  韧性 except 块 ELLMError 非重试腿 + 流中断重试耗尽腿 + 三处 soFoldError 腿
+  生产同调，改词即红）。 }
+procedure TestSubagentPrefixTextSingleSource;
+var
+  S: string;
+begin
+  S := code888.runtime.subagent.SubagentPrefixText('boom');
+  CheckEqual(S, code888.runtime.subagent.SubagentPrefixText('boom'),
+    'prefix wrapper deterministic');
+  CheckTrue(Pos('run_agent: ', S) = 1, 'prefix word pinned');
+  CheckTrue(Pos('boom', S) > 0, 'prefix message kept');
+end;
+
 procedure TestTurnMixedSerial;
 var
   Sess: TSession;
@@ -2320,6 +2334,7 @@ begin
   T.Test('P2-96 tool returned-false text single-source', @TestSubagentToolReturnedFalseTextSingleSource);
   T.Test('P2-97 input-validation text single-source', @TestSubagentInputValidationTextSingleSource);
   T.Test('P2-98 resilient text single-source', @TestSubagentResilientTextSingleSource);
+  T.Test('P2-99 prefix text single-source', @TestSubagentPrefixTextSingleSource);
   if not T.Run then
     Halt(1);
 end.

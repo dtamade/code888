@@ -261,6 +261,9 @@ const
     EAbort 非取消腿 + ELLMError 溢出腿同词消费，门测同词钉住，改词即红）。 }
   kSubagentAborted = 'run_agent: aborted: ';
   kSubagentContextOverflow = 'run_agent: context overflow: ';
+  { P2-99：裸前缀拼串家族（唯一文本环：韧性 except 块 ELLMError 非重试腿 +
+    流中断重试耗尽腿 + 三处 soFoldError 腿同词消费，门测同词钉住，改词即红）。 }
+  kSubagentPrefix = 'run_agent: ';
   { bare 'recent' 缺 N 时的默认条数（单源 seeds） }
   kForkDefaultRecent = code888.runtime.subagent.seeds.kForkDefaultRecent;
 
@@ -406,6 +409,9 @@ function SubagentMissingPromptText: string; inline;
   except 块双腿同词消费，门测同词钉住，改词即红）。 }
 function SubagentAbortedText(const AMsg: string): string; inline;
 function SubagentContextOverflowText(const AMsg: string): string; inline;
+{ P2-99 裸前缀拼串纯函数（叶常量唯一文本环；韧性 except 块双腿 +
+  三处 soFoldError 腿同词消费，门测同词钉住，改词即红）。 }
+function SubagentPrefixText(const AMsg: string): string; inline;
 { True=已决断（APart 已填，调用方 Continue），False=放行执行 }
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
@@ -698,7 +704,7 @@ begin
         if not RetryShouldRetry(AH.ErrorRetryable(E), Attempt,
           AH.ProviderMaxRetries) then
         begin
-          AErr := 'run_agent: ' + E.Message;
+          AErr := SubagentPrefixText(E.Message);
           Exit(False);
         end;
         DelayMs := AH.RetryDelayMs(E, Attempt + 1);
@@ -775,7 +781,7 @@ begin
         Exit(soFoldError);
       { 流中断重试耗尽 = 瞬态传输失败 → 工具失败出口（与 M8 transport
         异常耗尽同族；AErr 补前缀对齐 SubagentCompletion 格式） }
-      AErr := 'run_agent: ' + AErr;
+      AErr := SubagentPrefixText(AErr);
       Exit(soAbort);
     end;
     Inc(Attempt);
@@ -903,6 +909,12 @@ end;
 function SubagentContextOverflowText(const AMsg: string): string; inline;
 begin
   Result := kSubagentContextOverflow + AMsg;
+end;
+
+{ P2-99 裸前缀拼串纯函数（叶常量唯一文本环） }
+function SubagentPrefixText(const AMsg: string): string; inline;
+begin
+  Result := kSubagentPrefix + AMsg;
 end;
 
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
@@ -1141,7 +1153,7 @@ begin
       end;
     soFoldError:
       begin
-        AOut := 'run_agent: ' + SubErr;
+        AOut := SubagentPrefixText(SubErr);
         Exit(True);
       end;
   end;
@@ -1190,7 +1202,7 @@ begin
           end;
         soFoldError:
           begin
-            AOut := 'run_agent: ' + SubErr;
+            AOut := SubagentPrefixText(SubErr);
             Exit(True);
           end;
       end;
@@ -1411,7 +1423,7 @@ begin
         end;
       soFoldError:
         begin
-          AOut := 'run_agent: ' + SubErr;
+          AOut := SubagentPrefixText(SubErr);
           Exit(True);
         end;
     end;
