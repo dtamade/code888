@@ -27,6 +27,10 @@ const
   { K2.3: 有界 cap 与 kJobMaxJobs 同值 8 系有意同量级（锁守卫跨线程盒 vs
     落轨淘汰表，语义不同不共享实现；分野见 TSteerBox/TInputQueue 头注）。 }
   kSteerMaxPending = 8;
+  { P2-89：插话抢占错误文面单源（turn 批首/批间双分支手写同值多写，
+    改词须双改；此处中断盒归属叶常量唯一文本环，双分支同词消费，
+    门测同词钉住）。 }
+  kSteerInterjectInterrupted = 'interrupted by user interject';
 
 type
   { steer 目标：当前 turn 上下文 vs 下一轮队列 }

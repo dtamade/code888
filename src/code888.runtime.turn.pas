@@ -357,7 +357,10 @@ uses
   nextpas.core.json.builder,
   code888.tools.registry,
   code888.tools.validate,
-  code888.tools.truncate;
+  code888.tools.truncate,
+  { 体-only：插话抢占文面叶常量（中断盒归属；接口段未用盒类型故不前置，
+    P2-89 单源收敛）。 }
+  code888.runtime.steer;
 
 constructor TTurnRunner.Create(AHost: ITurnHost);
 begin
@@ -1093,7 +1096,7 @@ begin
     for I := 0 to FgN - 1 do
     begin
       ToolRes := MakeToolResultError(ACalls[Fg[I]].Id, esExecuting,
-        'interrupted by user interject');
+        kSteerInterjectInterrupted);
       TruncateToolResult(ToolRes);
       AParts[Fg[I]] := MakeToolResultPart(ToolRes);
       FHook.FireHook(htPostToolUse, 'tool_result',
@@ -1207,7 +1210,7 @@ begin
       for J := I to High(ACalls) do
       begin
         ToolRes := MakeToolResultError(ACalls[J].Id, esExecuting,
-          'interrupted by user interject');
+          kSteerInterjectInterrupted);
         TruncateToolResult(ToolRes);
         AParts[J] := MakeToolResultPart(ToolRes);
         FHook.FireHook(htPostToolUse, 'tool_result',

@@ -367,6 +367,22 @@ begin
     Result := M.Parts[0].Text;
 end;
 
+{ P2-89：会话 tool 错误文串（批首/批间抢占腿同词钉住用；经 protocol 既有边
+  CollectToolResults 取 Text+Error 全串，零新依赖边）。 }
+function InterjectToolErrors(ASess: TSession): string;
+var
+  I, J: Integer;
+  TRs: TToolResultArray;
+begin
+  Result := '';
+  for I := 0 to ASess.MessageCount - 1 do
+  begin
+    TRs := CollectToolResults(ASess.GetMessage(I));
+    for J := 0 to High(TRs) do
+      Result := Result + '|' + TRs[J].Text + '|' + TRs[J].Error;
+  end;
+end;
+
 { ── 插话 ────────────────────────────────────────────────────────────────── }
 
 procedure TestInterjectMidBatch;
@@ -387,8 +403,8 @@ begin
     GInterjectRt := nil;
     CheckEqual(Int64(1), Int64(ExecA), 'a ran');
     CheckEqual(Int64(0), Int64(ExecB), 'b interrupted');
-    CheckTrue(UserTextHas(Sess, 'stop now'), 'interject recorded');
-    CheckEqual(Int64(1), Int64(CountKind(Sess, EK_USER_MESSAGE_INTERJECTED)),
+    CheckTrue(Pos(kSteerInterjectInterrupted, InterjectToolErrors(Sess)) > 0, 'b error text single-source');
+    CheckTrue(UserTextHas(Sess, 'stop now'), 'interject recorded');    CheckEqual(Int64(1), Int64(CountKind(Sess, EK_USER_MESSAGE_INTERJECTED)),
       'audit event');
     CheckTrue(Prov.SawIj, 're-infer saw it');
     CheckTrue(Pos('batch-final', FinalText(Sess)) > 0, 'final');

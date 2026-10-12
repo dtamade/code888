@@ -243,7 +243,8 @@ function GetState: SessionSnapshot;
   审计事件（`{id, target:interrupt, text}`）。steer 是轮次边界重定向；
   插话还在批首/批间抢占——`ExecuteBatch` 串行循环每调用前
   取用：命中即落盘用户消息，剩余调用全部标 `interrupted by user interject`
-  错误（附 post-hook），不再执行，调用方照常组 tool 消息 + 重推理。
+  错误（叶常量 `kSteerInterjectInterrupted` 单源，中断盒归属，turn 批首/批间
+  双分支同词消费，门测批中腿同词钉住，P2-89；附 post-hook），不再执行，调用方照常组 tool 消息 + 重推理。
   team 路径只在起跑前边界拦截（在途 team 跑满全程，不可抢占）；
   在途单工具/单成员执行不可抢占（批粒度，诚实边界）。
 - **取消三态**（`TTurnCancelPreference`，protocol 共享枚举；默认
