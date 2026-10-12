@@ -919,6 +919,67 @@ begin
   CheckTrue(Pos('"activeTab":"/a.pas"', D.Msg.Result) > 0, 'roundtrip keeps activeTab');
 end;
 
+{ P2-155：IDE 校验文本单源直测（ParseIdeContext 十一腿生产同调：
+  叶常量全串十一钉住 + 真路十一腿等值；改词即十一处生产 + 本腿同红） }
+procedure TestIdeTextsSingleSource;
+var
+  Ctx: TIdeContext;
+  Err: string;
+  P: TJsonValue;
+  Doc: IJsonDocument;
+  function ParamsOf(const S: string): TJsonValue;
+  begin
+    Doc := JsonParse(S);
+    CheckTrue(Assigned(Doc), 'params parse: ' + S);
+    Result := Doc.Root;
+  end;
+begin
+  CheckEqual('ide context params must be an object', kIdeParamsMustBeObject, 'params object pinned');
+  CheckEqual('selections must be an array', kIdeSelectionsMustBeArray, 'selections array pinned');
+  CheckEqual('selection must be an object', kIdeSelectionMustBeObject, 'selection object pinned');
+  CheckEqual('selection.path required', kIdeSelectionPathRequired, 'path pinned');
+  CheckEqual('selection.startLine must be int >= 1', kIdeStartLineMustBeInt, 'startline pinned');
+  CheckEqual('selection.startChar must be int >= 1', kIdeStartCharMustBeInt, 'startchar pinned');
+  CheckEqual('selection.endLine must be int >= 1', kIdeEndLineMustBeInt, 'endline pinned');
+  CheckEqual('selection.endChar must be int >= 1', kIdeEndCharMustBeInt, 'endchar pinned');
+  CheckEqual('openTabs must be an array', kIdeOpenTabsMustBeArray, 'opentabs array pinned');
+  CheckEqual('openTabs must be strings', kIdeOpenTabsMustBeStrings, 'opentabs strings pinned');
+  CheckEqual('activeTab must be a string', kIdeActiveTabMustBeString, 'activetab pinned');
+  P := ParamsOf('[]');
+  CheckFalse(ParseIdeContext(P, Ctx, Err), 'params array rejected');
+  CheckEqual(kIdeParamsMustBeObject, Err, 'true-path params object equal');
+  P := ParamsOf('{"selections":{}}');
+  CheckFalse(ParseIdeContext(P, Ctx, Err), 'selections object rejected');
+  CheckEqual(kIdeSelectionsMustBeArray, Err, 'true-path selections array equal');
+  P := ParamsOf('{"selections":[1]}');
+  CheckFalse(ParseIdeContext(P, Ctx, Err), 'selection int rejected');
+  CheckEqual(kIdeSelectionMustBeObject, Err, 'true-path selection object equal');
+  P := ParamsOf('{"selections":[{}]}');
+  CheckFalse(ParseIdeContext(P, Ctx, Err), 'selection nopath rejected');
+  CheckEqual(kIdeSelectionPathRequired, Err, 'true-path path equal');
+  P := ParamsOf('{"selections":[{"path":"/a","startLine":0,"startChar":1,"endLine":1,"endChar":1}]}');
+  CheckFalse(ParseIdeContext(P, Ctx, Err), 'startline 0 rejected');
+  CheckEqual(kIdeStartLineMustBeInt, Err, 'true-path startline equal');
+  P := ParamsOf('{"selections":[{"path":"/a","startLine":1,"startChar":0,"endLine":1,"endChar":1}]}');
+  CheckFalse(ParseIdeContext(P, Ctx, Err), 'startchar 0 rejected');
+  CheckEqual(kIdeStartCharMustBeInt, Err, 'true-path startchar equal');
+  P := ParamsOf('{"selections":[{"path":"/a","startLine":1,"startChar":1,"endLine":0,"endChar":1}]}');
+  CheckFalse(ParseIdeContext(P, Ctx, Err), 'endline 0 rejected');
+  CheckEqual(kIdeEndLineMustBeInt, Err, 'true-path endline equal');
+  P := ParamsOf('{"selections":[{"path":"/a","startLine":1,"startChar":1,"endLine":1,"endChar":0}]}');
+  CheckFalse(ParseIdeContext(P, Ctx, Err), 'endchar 0 rejected');
+  CheckEqual(kIdeEndCharMustBeInt, Err, 'true-path endchar equal');
+  P := ParamsOf('{"openTabs":{}}');
+  CheckFalse(ParseIdeContext(P, Ctx, Err), 'opentabs object rejected');
+  CheckEqual(kIdeOpenTabsMustBeArray, Err, 'true-path opentabs array equal');
+  P := ParamsOf('{"openTabs":[1]}');
+  CheckFalse(ParseIdeContext(P, Ctx, Err), 'opentabs int rejected');
+  CheckEqual(kIdeOpenTabsMustBeStrings, Err, 'true-path opentabs strings equal');
+  P := ParamsOf('{"activeTab":1}');
+  CheckFalse(ParseIdeContext(P, Ctx, Err), 'activetab int rejected');
+  CheckEqual(kIdeActiveTabMustBeString, Err, 'true-path activetab equal');
+end;
+
 { ── Wave 4 刀 17：SDK 使能（类型化 schema 快照 + 取消语义） ────────────── }
 
 { schema 方法全集快照：32 个方法名 + 顺序钉死，增删改即红
@@ -5794,6 +5855,7 @@ begin
   T.Test('commands/list with skill (k16)', @TestCommandsListWithSkill);
   T.Test('ide/context invalid -32602 (k16)', @TestIdeContextInvalid);
   T.Test('ide/context roundtrip (k16)', @TestIdeContextRoundtrip);
+  T.Test('P2-155 ide texts single-source', @TestIdeTextsSingleSource);
   T.Test('schema snapshot method set (k17)', @TestSchemaSnapshotMethodSet);
   T.Test('schema snapshot typed params (k17)', @TestSchemaSnapshotTypedParams);
   T.Test('schema snapshot events+errors (k17)',

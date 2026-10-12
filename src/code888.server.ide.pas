@@ -32,6 +32,20 @@ const
   METHOD_IDE_CONTEXT = 'code888/ide/context';
   METHOD_IDE_CONTEXT_GET = 'code888/ide/context/get';
 
+{ P2-155 IDE校验文本叶常量唯一文本环（11件；ParseIdeContext 十一腿同词消费，门测同词钉住） }
+const
+  kIdeParamsMustBeObject = 'ide context params must be an object';
+  kIdeSelectionsMustBeArray = 'selections must be an array';
+  kIdeSelectionMustBeObject = 'selection must be an object';
+  kIdeSelectionPathRequired = 'selection.path required';
+  kIdeStartLineMustBeInt = 'selection.startLine must be int >= 1';
+  kIdeStartCharMustBeInt = 'selection.startChar must be int >= 1';
+  kIdeEndLineMustBeInt = 'selection.endLine must be int >= 1';
+  kIdeEndCharMustBeInt = 'selection.endChar must be int >= 1';
+  kIdeOpenTabsMustBeArray = 'openTabs must be an array';
+  kIdeOpenTabsMustBeStrings = 'openTabs must be strings';
+  kIdeActiveTabMustBeString = 'activeTab must be a string';
+
 type
   TIdeSelection = record
     Path: string;
@@ -96,7 +110,7 @@ begin
     Exit(True);
   if not AParams.IsObject then
   begin
-    AErr := 'ide context params must be an object';
+    AErr := kIdeParamsMustBeObject;
     Exit;
   end;
   V := AParams.ObjectGet('selections');
@@ -104,7 +118,7 @@ begin
   begin
     if V.Kind <> jnkArray then
     begin
-      AErr := 'selections must be an array';
+      AErr := kIdeSelectionsMustBeArray;
       Exit;
     end;
     N := V.ArrayLen;
@@ -113,35 +127,35 @@ begin
       Item := V.ArrayGet(K - 1);
       if (not Item.IsValid) or (not Item.IsObject) then
       begin
-        AErr := 'selection must be an object';
+        AErr := kIdeSelectionMustBeObject;
         Exit;
       end;
       W := Item.ObjectGet('path');
       if (not W.IsValid) or (W.Kind <> jnkString) or
         (Trim(W.AsStr.ToString) = '') then
       begin
-        AErr := 'selection.path required';
+        AErr := kIdeSelectionPathRequired;
         Exit;
       end;
       Sel.Path := W.AsStr.ToString;
       if not GetIntField(Item, 'startLine', Sel.StartLine) then
       begin
-        AErr := 'selection.startLine must be int >= 1';
+        AErr := kIdeStartLineMustBeInt;
         Exit;
       end;
       if not GetIntField(Item, 'startChar', Sel.StartChar) then
       begin
-        AErr := 'selection.startChar must be int >= 1';
+        AErr := kIdeStartCharMustBeInt;
         Exit;
       end;
       if not GetIntField(Item, 'endLine', Sel.EndLine) then
       begin
-        AErr := 'selection.endLine must be int >= 1';
+        AErr := kIdeEndLineMustBeInt;
         Exit;
       end;
       if not GetIntField(Item, 'endChar', Sel.EndChar) then
       begin
-        AErr := 'selection.endChar must be int >= 1';
+        AErr := kIdeEndCharMustBeInt;
         Exit;
       end;
       I := Length(ACtx.Selections);
@@ -154,7 +168,7 @@ begin
   begin
     if V.Kind <> jnkArray then
     begin
-      AErr := 'openTabs must be an array';
+      AErr := kIdeOpenTabsMustBeArray;
       Exit;
     end;
     N := V.ArrayLen;
@@ -164,7 +178,7 @@ begin
       Item := V.ArrayGet(K - 1);
       if (not Item.IsValid) or (Item.Kind <> jnkString) then
       begin
-        AErr := 'openTabs must be strings';
+        AErr := kIdeOpenTabsMustBeStrings;
         Exit;
       end;
       ACtx.OpenTabs[K - 1] := Item.AsStr.ToString;
@@ -175,7 +189,7 @@ begin
   begin
     if V.Kind <> jnkString then
     begin
-      AErr := 'activeTab must be a string';
+      AErr := kIdeActiveTabMustBeString;
       Exit;
     end;
     ACtx.ActiveTab := V.AsStr.ToString;
