@@ -88,6 +88,12 @@ function CliDuplicateText(const AFlag: string): string; inline;
   双纯函数，六腿同词消费，门测同词钉住）。 }
 function CliRequiresValueText(const AFlag: string): string; inline;
 function CliRequiresNonEmptyText(const AFlag: string): string; inline;
+{ P2-136 未知项前缀单源（daemon unknown option 一腿 + breakpoint
+  unknown subcommand/flag 双腿共三处手写，改词须三改；此处叶常量三前缀
+  唯一文本环 + 三纯函数，三腿同词消费，门测同词钉住）。 }
+function CliUnknownOptionText(const AOpt: string): string; inline;
+function CliUnknownBpSubcommandText(const ASub: string): string; inline;
+function CliUnknownBpFlagText(const AOpt: string): string; inline;
 
 implementation
 
@@ -122,6 +128,30 @@ end;
 function CliRequiresNonEmptyText(const AFlag: string): string; inline;
 begin
   Result := AFlag + kCliRequiresNonEmptySuffix;
+end;
+
+  { P2-136 未知项叶常量唯一文本环（三前缀；
+    daemon unknown option 一腿 + breakpoint subcommand/flag 双腿同词消费，
+    门测同词钉住）。 }
+const
+  kCliUnknownOptionPrefix = 'unknown option: ';
+  kCliUnknownBpSubcommandPrefix = 'unknown breakpoint subcommand: ';
+  kCliUnknownBpFlagPrefix = 'unknown breakpoint flag: ';
+
+{ P2-136 未知项纯函数（叶常量唯一文本环） }
+function CliUnknownOptionText(const AOpt: string): string; inline;
+begin
+  Result := kCliUnknownOptionPrefix + AOpt;
+end;
+
+function CliUnknownBpSubcommandText(const ASub: string): string; inline;
+begin
+  Result := kCliUnknownBpSubcommandPrefix + ASub;
+end;
+
+function CliUnknownBpFlagText(const AOpt: string): string; inline;
+begin
+  Result := kCliUnknownBpFlagPrefix + AOpt;
 end;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
@@ -293,7 +323,7 @@ begin
     end
     else
     begin
-      AErr := 'unknown option: ' + ARest[I];
+      AErr := CliUnknownOptionText(ARest[I]);
       Exit;
     end;
     Inc(I);
@@ -1315,7 +1345,7 @@ begin
   if (ASub <> 'set') and (ASub <> 'clear') and (ASub <> 'list') and
     (ASub <> 'decide') then
   begin
-    AErr := 'unknown breakpoint subcommand: ' + ASub;
+    AErr := CliUnknownBpSubcommandText(ASub);
     Exit;
   end;
   I := 0;
@@ -1388,7 +1418,7 @@ begin
     end
     else
     begin
-      AErr := 'unknown breakpoint flag: ' + ARest[I];
+      AErr := CliUnknownBpFlagText(ARest[I]);
       Exit;
     end;
     Inc(I);

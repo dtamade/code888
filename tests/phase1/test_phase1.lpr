@@ -1262,6 +1262,44 @@ begin
     'true-path TakeValue empty leg equal');
 end;
 
+{ P2-136：未知项前缀单源直测（三纯函数，daemon unknown option 一腿 +
+  breakpoint subcommand/flag 双腿生产同调：纯函数同参确定 +
+  字面全串三钉住 + 真路三腿等值；改词即三处生产 + 本腿同红） }
+procedure TestCliUnknownTextSingleSource;
+var
+  Sess, Bid, Tool, Input, Addr, Err: string;
+  Dis: Boolean;
+  Appr: Integer;
+  Port: UInt16;
+  HasTcp: Boolean;
+  DAddr: string;
+  DPort: UInt16;
+  DUds, DErr: string;
+begin
+  CheckEqual(CliUnknownOptionText('--bogus'), CliUnknownOptionText('--bogus'),
+    'unknown-option wrapper deterministic');
+  CheckEqual('unknown option: --bogus', CliUnknownOptionText('--bogus'),
+    'unknown-option leg pinned');
+  CheckEqual('unknown breakpoint subcommand: frobnicate',
+    CliUnknownBpSubcommandText('frobnicate'), 'unknown-subcommand leg pinned');
+  CheckEqual('unknown breakpoint flag: --bogus',
+    CliUnknownBpFlagText('--bogus'), 'unknown-flag leg pinned');
+  CheckFalse(ParseServerDaemonOptions(['--bogus'],
+    DAddr, DPort, DUds, DErr), 'unknown option rejected');
+  CheckEqual(CliUnknownOptionText('--bogus'), DErr,
+    'true-path daemon unknown leg equal');
+  CheckFalse(ParseBreakpointOptions('frobnicate', ['--session', 's'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'unknown subcommand rejected');
+  CheckEqual(CliUnknownBpSubcommandText('frobnicate'), Err,
+    'true-path unknown subcommand leg equal');
+  CheckFalse(ParseBreakpointOptions('list', ['--session', 's', '--bogus'],
+    Sess, Bid, Tool, Input, Dis, Appr, Addr, Port, HasTcp, Err),
+    'unknown flag rejected');
+  CheckEqual(CliUnknownBpFlagText('--bogus'), Err,
+    'true-path unknown flag leg equal');
+end;
+
 { P3-bpcli：argv 断点预判（全局 --deny<cls> 与 decide --deny 消解单源；
   analyze prompt 含断点词不误判；未知横杠词即 False） }
 procedure TestBreakpointPreScan;
@@ -11572,6 +11610,7 @@ begin
   T.Test('cli breakpoint options (P3-bpcli)', @TestBreakpointOptionsParse);
   T.Test('P2-134 cli duplicate prefix single-source', @TestCliDuplicateTextSingleSource);
   T.Test('P2-135 cli requires suffix single-source', @TestCliRequiresTextSingleSource);
+  T.Test('P2-136 cli unknown prefix single-source', @TestCliUnknownTextSingleSource);
   T.Test('cli breakpoint prescan (P3-bpcli)', @TestBreakpointPreScan);
   T.Test('cli breakpoint params json (P3-bpcli)', @TestBreakpointParamsJson);
   T.Test('cli breakpoint list text (P3-bpcli)', @TestBreakpointListText);
