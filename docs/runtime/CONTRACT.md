@@ -181,6 +181,10 @@ function GetState: SessionSnapshot;
   步限前缀恒为 `step limit reached: `（叶常量 `kTurnStepLimitPrefix`
   单源：turn 步限回填分支同词消费，
   门测 phase1 步限腿同词钉住（phase1 既有 turn 边），P2-103）。
+  宿主缺席文面恒为 `TTurnRunner: host lacks <intf>`（叶常量
+  `kTurnHostLacksPrefix` 单源 + 纯函数 `TurnHostLacksText`：
+  构造九路 QueryInterface 守卫同词消费，
+  门测 phase1 纯面直测钉住（phase1 既有 turn 边），P2-104）。
 - **`TSubagentTeam`**（core `ThreadPool` 扇出，一次性 Spawn，cap
   `kTeamMaxMembers = 8`）：`Spawn`（空表/超帽/重复=无副作用 False；
   登记簿 `RegisterStart` 主线程有序先行）→ `WaitAll`（<0 无限，与串行
