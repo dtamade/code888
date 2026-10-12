@@ -145,6 +145,15 @@ procedure ClearTools;
 // 纯函数 `RegistryUnavailableDefaultText` / `RegistryUnavailableNilText`
 // 九腿同词消费，门测 tools 纯面直测一腿钉住，改词即红；wire 零变。
 
+// p1-registry-guard 实例侧具名守卫缺席文面单源（P2-113）：
+// `invalid tool name: name is empty` 四腿 + `[<name>] unknown tool:
+// not registered` 四腿 + `[<name>] <kind> invoke not registered:
+// use converters bridge` 双腿共十处手写收敛；
+// 叶常量 `kToolInvalidNameText` / `kToolUnknownSuffix` /
+// `kToolBridgeSlotSuffix` 唯一文本环 +
+// 纯函数 `ToolInvalidNameText` / `ToolUnknownText` / `ToolBridgeSlotText`
+// 十腿同词消费，门测 tools 纯面直测一腿钉住，改词即红；wire 零变。
+
 // S9: 发出流式输出块；OnStream=nil 时静默 no-op
 procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem);
 ```
