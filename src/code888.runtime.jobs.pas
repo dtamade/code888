@@ -42,6 +42,15 @@ const
   { 事件载荷输出截帽（全量经 Wait/Promote 取） }
   kJobEventMaxChars = 4000;
 
+  { P2-125 输入校验叶常量唯一文本环（校验三裸形 + 表满裸形 + 落子失败裸形；
+    JobValidateInput 三腿 + StartJob 表满双腿 + 落子失败一腿同词消费，
+    门测同词钉住）。 }
+  kJobInputMustBeObjectText = 'job input must be an object';
+  kJobMissingPromptText = 'job missing required field: prompt';
+  kJobPromptEmptyText = 'job prompt must not be empty';
+  kJobTableFullText = 'job table full';
+  kJobSpawnFailedText = 'job spawn failed';
+
 type
   TJobState = (jsRunning, jsDone, jsFailed, jsCancelled);
 
@@ -137,6 +146,14 @@ function InputWantsBackground(const AInputJson: string): Boolean;
   失败 AErr 具名（'not an object' / 'missing required field: prompt' /
   'prompt must not be empty'），供 StartJob 先行拒绝（未建 team，无副作用）。 }
 function JobValidateInput(const AInputJson: string; out AErr: string): Boolean;
+{ P2-125 输入校验文面单源（JobValidateInput 三腿 + StartJob 表满双腿 +
+  Team.Spawn 失败一腿共六处手写，改词须六改；
+  此处叶常量唯一文本环 + 纯函数，六腿同词消费，门测同词钉住）。 }
+function JobInputMustBeObjectText: string; inline;
+function JobMissingPromptText: string; inline;
+function JobPromptEmptyText: string; inline;
+function JobTableFullText: string; inline;
+function JobSpawnFailedText: string; inline;
 { 后台回执 tool 结果文面（单源，turn 与测试共用） }
 function JobStartedText(const AId: string): string;
 { 任务状态串（单源：落轨载荷 + server 只读面同值；
@@ -162,6 +179,32 @@ implementation
 uses
   nextpas.core.text.conv;
 
+{ P2-125 输入校验纯函数（叶常量唯一文本环） }
+function JobInputMustBeObjectText: string; inline;
+begin
+  Result := kJobInputMustBeObjectText;
+end;
+
+function JobMissingPromptText: string; inline;
+begin
+  Result := kJobMissingPromptText;
+end;
+
+function JobPromptEmptyText: string; inline;
+begin
+  Result := kJobPromptEmptyText;
+end;
+
+function JobTableFullText: string; inline;
+begin
+  Result := kJobTableFullText;
+end;
+
+function JobSpawnFailedText: string; inline;
+begin
+  Result := kJobSpawnFailedText;
+end;
+
 function InputWantsBackground(const AInputJson: string): Boolean;
 var
   Doc: IJsonDocument;
@@ -186,18 +229,18 @@ begin
   if not (TryJsonParse(AInputJson, Doc) and Assigned(Doc)) or
     not Doc.Root.IsObject then
   begin
-    AErr := 'job input must be an object';
+    AErr := JobInputMustBeObjectText;
     Exit;
   end;
   V := Doc.Root.ObjectGet('prompt');
   if not V.IsValid or (V.Kind <> jnkString) then
   begin
-    AErr := 'job missing required field: prompt';
+    AErr := JobMissingPromptText;
     Exit;
   end;
   if Trim(V.AsStr.ToString) = '' then
   begin
-    AErr := 'job prompt must not be empty';
+    AErr := JobPromptEmptyText;
     Exit;
   end;
   Result := True;
@@ -486,7 +529,7 @@ begin
   try
     if (Length(FIds) >= kJobMaxJobs) and (FindEvictableLocked < 0) then
     begin
-      AErr := 'job table full';
+      AErr := JobTableFullText;
       Exit(False);
     end;
   finally
@@ -514,7 +557,7 @@ begin
     Inputs[0] := AInputJson;
     if not Team.Spawn(Inputs, AParent, ANowTs) then
     begin
-      AErr := 'job spawn failed';
+      AErr := JobSpawnFailedText;
       Gate.Leave(scAgent, 1);
       GateHeld := False;
       Exit(False);
@@ -528,7 +571,7 @@ begin
         Victim := FindEvictableLocked;
         if Victim < 0 then
         begin
-          AErr := 'job table full';
+          AErr := JobTableFullText;
           Gate.Leave(scAgent, 1);
           GateHeld := False;
           Exit(False);

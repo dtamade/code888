@@ -1066,6 +1066,34 @@ begin
   end;
 end;
 
+{ P2-125：输入校验文面单源直测（五纯函数，JobValidateInput 三腿 + StartJob
+  表满双腿 + 落子失败一腿生产同调：纯函数同参确定 + 字面全串五钉住 +
+  真路校验三腿等值；改词即六处生产 + 本腿同红） }
+procedure TestJobInputCheckSingleSource;
+var
+  Err: string;
+begin
+  CheckEqual(JobInputMustBeObjectText,
+    JobInputMustBeObjectText,
+    'input-object wrapper deterministic');
+  CheckEqual('job input must be an object',
+    JobInputMustBeObjectText, 'input-object leg pinned');
+  CheckEqual('job missing required field: prompt',
+    JobMissingPromptText, 'missing-prompt leg pinned');
+  CheckEqual('job prompt must not be empty',
+    JobPromptEmptyText, 'prompt-empty leg pinned');
+  CheckEqual('job table full',
+    JobTableFullText, 'table-full leg pinned');
+  CheckEqual('job spawn failed',
+    JobSpawnFailedText, 'spawn-failed leg pinned');
+  CheckFalse(JobValidateInput('not-json', Err), 'bad json false');
+  CheckEqual(JobInputMustBeObjectText, Err, 'true-path input-object leg equal');
+  CheckFalse(JobValidateInput('{"background":true}', Err), 'no prompt false');
+  CheckEqual(JobMissingPromptText, Err, 'true-path missing-prompt leg equal');
+  CheckFalse(JobValidateInput('{"prompt":"  "}', Err), 'blank false');
+  CheckEqual(JobPromptEmptyText, Err, 'true-path prompt-empty leg equal');
+end;
+
 { D 章 T4：后台门拒绝即落 sched_shed 审计（具名 + agent 通道载荷） }
 procedure TestJobGateShedAudited;
 var
@@ -1511,6 +1539,7 @@ begin
   T.Test('turn non-bool foreground', @TestTurnBackgroundSerial);
   T.Test('turn cancel job api', @TestTurnCancelJob);
   T.Test('K6.4 job validate rejects illegal', @TestK64ValidateRejects);
+  T.Test('P2-125 job input-check single-source', @TestJobInputCheckSingleSource);
   T.Test('K6.4 job journal replays', @TestK64JournalReplay);
   T.Test('D-T4 job gate shed audited', @TestJobGateShedAudited);
   T.Test('Jobs drain terminal once (R-G26)', @TestJobsDrainTerminalOnce);
