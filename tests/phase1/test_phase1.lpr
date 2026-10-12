@@ -1382,6 +1382,35 @@ begin
     'true-path state port leg equal');
 end;
 
+{ P2-140：未知端点前缀单源直测（双纯函数，TcpEndpoint unknown tcp 一腿 +
+  Tui unknown tui 一腿生产同调：纯函数同参确定 + 字面全串双钉住 +
+  真路双腿等值；改词即双处生产 + 本腿同红） }
+procedure TestCliUnknownEndpointSingleSource;
+var
+  EAddr: string;
+  EPort: UInt16;
+  EHasTcp: Boolean;
+  EErr: string;
+  TUds, TAddr, TErr: string;
+  TPort: UInt16;
+  THasTcp: Boolean;
+begin
+  CheckEqual(CliUnknownTcpFlagText('--bogus'), CliUnknownTcpFlagText('--bogus'),
+    'unknown-tcp wrapper deterministic');
+  CheckEqual('unknown tcp flag: --bogus', CliUnknownTcpFlagText('--bogus'),
+    'unknown-tcp leg pinned');
+  CheckEqual('unknown tui flag: --bogus', CliUnknownTuiFlagText('--bogus'),
+    'unknown-tui leg pinned');
+  CheckFalse(ParseTcpEndpointOptions(['--bogus'],
+    EAddr, EPort, EHasTcp, EErr), 'endpoint unknown rejected');
+  CheckEqual(CliUnknownTcpFlagText('--bogus'), EErr,
+    'true-path endpoint unknown leg equal');
+  CheckFalse(ParseTuiOptions(['--bogus'],
+    TUds, TAddr, TPort, THasTcp, TErr), 'tui unknown rejected');
+  CheckEqual(CliUnknownTuiFlagText('--bogus'), TErr,
+    'true-path tui unknown leg equal');
+end;
+
 { P3-bpcli：argv 断点预判（全局 --deny<cls> 与 decide --deny 消解单源；
   analyze prompt 含断点词不误判；未知横杠词即 False） }
 procedure TestBreakpointPreScan;
@@ -11696,6 +11725,7 @@ begin
   T.Test('P2-137 cli uds-tcp mutex single-source', @TestCliUdsTcpMutexSingleSource);
   T.Test('P2-138 cli tcp pair single-source', @TestCliTcpPairSingleSource);
   T.Test('P2-139 cli port-invalid single-source', @TestCliPortInvalidSingleSource);
+  T.Test('P2-140 cli unknown-endpoint single-source', @TestCliUnknownEndpointSingleSource);
   T.Test('cli breakpoint prescan (P3-bpcli)', @TestBreakpointPreScan);
   T.Test('cli breakpoint params json (P3-bpcli)', @TestBreakpointParamsJson);
   T.Test('cli breakpoint list text (P3-bpcli)', @TestBreakpointListText);

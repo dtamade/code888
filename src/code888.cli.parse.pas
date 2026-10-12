@@ -107,6 +107,12 @@ function CliTcpPairText: string; inline;
   daemon `'--port invalid'` 裸形分属它文不动；此处叶常量唯一文本环 +
   纯函数，四腿同词消费，门测同词钉住）。 }
 function CliPortInvalidText: string; inline;
+{ P2-140 未知端点前缀单源（ParseTcpEndpointOptions unknown tcp 一腿 +
+  ParseTuiOptions unknown tui 一腿共两处手写，改词须两改；
+  此处叶常量双前缀唯一文本环 + 双纯函数，双腿同词消费，
+  门测同词钉住）。 }
+function CliUnknownTcpFlagText(const AOpt: string): string; inline;
+function CliUnknownTuiFlagText(const AOpt: string): string; inline;
 
 implementation
 
@@ -201,6 +207,24 @@ const
 function CliPortInvalidText: string; inline;
 begin
   Result := kCliPortInvalidText;
+end;
+
+  { P2-140 未知端点叶常量唯一文本环（双前缀；
+    TcpEndpoint unknown tcp 一腿 + Tui unknown tui 一腿同词消费，
+    门测同词钉住）。 }
+const
+  kCliUnknownTcpFlagPrefix = 'unknown tcp flag: ';
+  kCliUnknownTuiFlagPrefix = 'unknown tui flag: ';
+
+{ P2-140 未知端点纯函数（叶常量唯一文本环） }
+function CliUnknownTcpFlagText(const AOpt: string): string; inline;
+begin
+  Result := kCliUnknownTcpFlagPrefix + AOpt;
+end;
+
+function CliUnknownTuiFlagText(const AOpt: string): string; inline;
+begin
+  Result := kCliUnknownTuiFlagPrefix + AOpt;
 end;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
@@ -1087,7 +1111,7 @@ begin
     end
     else
     begin
-      AErr := 'unknown tcp flag: ' + ARest[I];
+      AErr := CliUnknownTcpFlagText(ARest[I]);
       Exit;
     end;
     Inc(I);
@@ -1188,7 +1212,7 @@ begin
     end
     else
     begin
-      AErr := 'unknown tui flag: ' + ARest[I];
+      AErr := CliUnknownTuiFlagText(ARest[I]);
       Exit;
     end;
     Inc(I);
