@@ -603,13 +603,14 @@ begin
   if not Assigned(AInvoke) then
   begin
     { L6 窄槽为主路：胖桥缺席但窄槽在位时放行（窄路不消费 AInvoke；
-      胖桥 REMOVAL_IN t18b 删除后窄槽独立发货，E-series 窄槽门测钉住）。 }
+      胖桥 REMOVAL_IN t18b 删除后窄槽独立发货，E-series 窄槽门测钉住）。
+      P2-92：缺席文面单源 subagent 包装（与 subagent 窄槽缺席腿同值同形，
+      手写多写收敛；零新依赖边——turn 接口段已有 subagent 边）。 }
     NarrowReg := RequireRegistry(NarrowRegErr);
     if (NarrowReg = nil) or
       not RequireToolExecInvoke(NarrowReg, ACall.Name, NarrowInv, NarrowErr) then
     begin
-      APart := MakeToolResultPart(
-        MakeToolResultError(ACall.Id, esExecuting, 'tool invoke not found'));
+      APart := code888.runtime.subagent.SubagentInvokeNotFoundPart(ACall);
       Exit(False);
     end;
   end;

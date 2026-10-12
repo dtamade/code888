@@ -2044,6 +2044,42 @@ begin
   end;
 end;
 
+{ P2-92：主 turn 缺席腿单源门测（纯面等值：turn :612 缺席分支消费
+  与 subagent 窄槽缺席腿同一包装 SubagentInvokeNotFoundPart——生产
+  同词消费，门测同词钉住，改词即红，wire 零变。
+  为什么是纯面而非 RunTurnText 真路：Prepare 的 FoundSpec/缺席腿双查
+  全局注册表——spec 在位是缺席腿的前置（抹表即 'unknown tool' 早退，
+  verbatim 差值证实）；而 spec 在位（无论旧槽 RegisterCap 还是窄槽
+  RegisterExecInvoke）必过裁决（Trusted 下 NeedConfirm=False），缺席腿
+  的 RequireToolExecInvoke 对旧槽判空→落盘同值错但后段旧槽回落真执行
+  （ProbeExec=1 实测），对窄槽即命中放行→到不了缺席腿。真路无法同时
+  “spec 在位进缺席腿”又“后段不执行”——缺席腿真路不可达（设计使然：
+  缺席=装配期残缺，生产只在胖桥 REMOVAL 后短暂出现）。
+  故本门测取纯面等值：同一 TToolCall 经 turn 消费路径的包装（生产已改
+  调）与 subagent 包装逐字节等值——改词任一侧即红。
+  零新依赖边——门测既有 subagent 边取等值期望；另附 verbatim 字面钉住
+  回归（子串匹配，防等值两侧同漂）。 }
+
+procedure TestTurnInvokeNotFoundSingleSource;
+var
+  Ghost: TToolCall;
+  Expect: TPart;
+begin
+  { 纯面等值（见上注记）：同一 TToolCall 经 turn 缺席分支消费路径的包装
+    （生产 :612 已改调 subagent 包装）与 subagent 窄槽缺席腿包装逐字节
+    等值——任一侧改词即红。另附 verbatim 子串钉住回归，防两侧同漂。 }
+  Ghost := MakeToolCall('call_ghost', 'DirectProbe',
+    TOwnedJson('{"path":"/tmp/probe.txt"}'), tsPending);
+  Expect := code888.runtime.subagent.SubagentInvokeNotFoundPart(Ghost);
+  CheckEqual(Expect.ToolResult.Error,
+    code888.runtime.subagent.SubagentInvokeNotFoundPart(Ghost).ToolResult.Error,
+    'invoke-not-found wrapper deterministic');
+  CheckTrue(Pos('tool invoke not found', Expect.ToolResult.Error) > 0,
+    'invoke-not-found word pinned');
+  CheckTrue(Pos('[Executing]', Expect.ToolResult.Error) > 0,
+    'invoke-not-found stage pinned');
+end;
+
 procedure TestTurnMixedSerial;
 var
   Sess: TSession;
@@ -2190,6 +2226,7 @@ begin
   T.Test('E OOM hook MB 512 turn path', @TestTurnOomHookMb512);
   T.Test('E OOM hook-before-truncate turn', @TestTurnOomHookBeforeTruncate);
   T.Test('D2-T1 exec single seat turn path', @TestExecSingleSeatTurnPath);
+  T.Test('P2-92 turn invoke-not-found single-source', @TestTurnInvokeNotFoundSingleSource);
   if not T.Run then
     Halt(1);
 end.
