@@ -217,6 +217,15 @@ procedure ClearTools;
 // 三腿同词消费（全经既有 errors 边，零新依赖边），门测 tools 纯面直测
 // 一腿钉住，改词即红；wire 零变。
 
+// 装配目标后缀单源（P2-121）：
+// ToolApplyPatch 读/删/写失败三对六腿手写收敛；
+// 叶常量 `kPatchReadFailedPrefix` / `kPatchDeleteFailedPrefix` /
+// `kPatchWriteFailedPrefix` 唯一文本环 +
+// 纯函数 `PatchReadFailedText` / `PatchDeleteFailedText` /
+// `PatchWriteFailedText`
+// 六腿同词消费（同单元内，零新依赖边），门测 tools 纯面直测一腿钉住，
+// 改词即红；wire 零变。
+
 // S9: 发出流式输出块；OnStream=nil 时静默 no-op
 procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem);
 ```
