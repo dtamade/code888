@@ -589,7 +589,15 @@ function GetState: SessionSnapshot;
   （`JobJournalCovers` 认领，执行语义零改，D32）；workflow 超 800 行才拆
   host/journal/run（当前单文件，不拆）。
 - 门测：`tests/runtime/test_workflow.lpr`（开关默认关 + 通道名 + validate 禁令 +
-  journal record/replay/covers/prune + parallel 预留 + pause + 三护栏 + jobs 认领）。
+  journal record/replay/covers/prune + parallel 预留 + pause + 三护栏 + jobs 认领 +
+  P2-154 校验文本单源 1（`test_workflow` 9→10：拦截句纯函数确定 + 前缀/整句全串钉住 + 真路八腿等值））。
+
+### 3.9.1 Workflow 校验文本单源（P2-154，2026-10-12；§3.9 后追加，只增不改旧节）
+
+> 范围：workflow 校验八腿手写（ValidateScript banned 五腿 + ValidateMeta 缺名/超帽/缺标题三腿；禁令子串匹配腿为匹配非生产，保持字面直比另刀再议；host 名/journal/护栏分属它环不动）。收敛：立叶常量四件唯一文本环（banned 前缀单件 + 缺名/超帽/缺标题三整句）+ 纯函数 `WorkflowBannedText`（纯字面转调 inline，同单元内零新依赖边），八腿同词消费 + 门测 workflow 纯面直测一腿（`test_workflow` 9→10：纯函数确定 + 前缀/整句全串钉住 + 真路八腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-151/152/153 导出错误三元/残留六件/share 名称理由单源先例（本刀只收 workflow 校验残留，不断言新语义，不另立对照）。
+
+- **门测**：`test_workflow` 10/0/0。
 
 ## 4. 与 Session 交界（D21）
 
