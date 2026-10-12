@@ -366,6 +366,13 @@ const
     断点 ConfirmAsk 理由手写，改词须多改；此处叶常量唯一文本环 + 纯函数，
     单腿同词消费，门测同词钉住）。 }
   kTurnBreakpointHitReasonPrefix = 'breakpoint hit: ';
+  { P2-108 推理宿主缺席文面单源（`TTurnRunner: host SubHost is nil` 在构造
+    SubHost 空守卫手写，改词须多改；此处叶常量唯一文本环 + 纯函数，
+    单腿同词消费，门测同词钉住）。 }
+  kTurnSubHostNilText = 'TTurnRunner: host SubHost is nil';
+
+{ 推理宿主缺席文面纯函数（叶常量唯一文本环；构造 SubHost 空守卫同词消费）。 }
+function TurnSubHostNilText: string; inline;
 
 { 断点命中理由纯函数（叶常量唯一文本环；PrepareToolCall 断点确认腿同词消费）。 }
 function TurnBreakpointHitReasonText(const AToolName: string): string; inline;
@@ -409,6 +416,12 @@ begin
   Result := kTurnBreakpointHitReasonPrefix + AToolName;
 end;
 
+{ P2-108 推理宿主缺席文面纯函数（叶常量唯一文本环） }
+function TurnSubHostNilText: string; inline;
+begin
+  Result := kTurnSubHostNilText;
+end;
+
 constructor TTurnRunner.Create(AHost: ITurnHost);
 begin
   inherited Create;
@@ -435,7 +448,7 @@ begin
   { 推理宿主不在 turn 宿主链上：经 ITeamHost.SubHost 方法取得（原 FHost.SubHost） }
   FSub := FTeam.SubHost;
   if FSub = nil then
-    raise ECore.Create('TTurnRunner: host SubHost is nil');
+    raise ECore.Create(TurnSubHostNilText);
 end;
 
 function TTurnRunner.BuildVisibleTools(out ATools: TToolSpecArray): Integer;

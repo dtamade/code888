@@ -9003,6 +9003,18 @@ begin
     code888.runtime.turn.TurnHostLacksText('ITeamHost'), 'host-lacks tail leg same ring');
 end;
 
+{ P2-108：推理宿主缺席文面单源（纯面直测：纯函数确定 + 字面全串钉住；
+  构造 SubHost 空守卫生产同调，改词即红）。 }
+procedure TestTurnSubHostNilTextSingleSource;
+var
+  S: string;
+begin
+  S := code888.runtime.turn.TurnSubHostNilText;
+  CheckEqual(S, code888.runtime.turn.TurnSubHostNilText,
+    'subhost-nil wrapper deterministic');
+  CheckEqual('TTurnRunner: host SubHost is nil', S, 'subhost-nil word pinned');
+end;
+
 procedure TestRuntimeStepLimit;
 var
   Sess: TSession;
@@ -11612,6 +11624,7 @@ begin
   T.Test('runtime provider error to failed (M8 S12)', @TestRuntimeProviderErrorToFailed);
   T.Test('runtime step limit (M8 S13)', @TestRuntimeStepLimit);
   T.Test('turn host-lacks text single-source (P2-104)', @TestTurnHostLacksTextSingleSource);
+  T.Test('turn subhost-nil text single-source (P2-108)', @TestTurnSubHostNilTextSingleSource);
   T.Test('runtime doom-loop ask stop (M8 ③)', @TestRuntimeDoomLoopAskStop);
   T.Test('runtime doom-loop ask continue (M8 ③)', @TestRuntimeDoomLoopAskContinue);
   T.Test('runtime doom-loop no callback stops (M8 ③)', @TestRuntimeDoomLoopNoCallbackStops);
