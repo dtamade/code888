@@ -117,6 +117,18 @@ function PatchNoFilesText: string;
 function PatchReadFailedText(const ATarget: string): string;
 function PatchDeleteFailedText(const ATarget: string): string;
 function PatchWriteFailedText(const ATarget: string): string;
+{ P2-122 装配剩余单源（ToolApplyPatch 空串/无目标/越根/已存/缺失/超大/
+  二进制拒/兜底八腿共八处手写，改词须八改；
+  此处叶常量唯一文本环 + 纯函数，八腿同词消费，门测同词钉住）。
+  非 inline 带数形经实现区既有 text.conv 边，接口段不新增 uses。 }
+function PatchEmptyStringText: string;
+function PatchNoTargetPathText(const AIndex: Integer): string;
+function PatchOutsideRootText(const ATarget: string): string;
+function PatchCreateExistsText(const ATarget: string): string;
+function PatchTargetNotFoundText(const ATarget: string): string;
+function PatchTargetTooLargeText(const ATarget: string): string;
+function PatchBinaryRefusedText(const ATarget: string): string;
+function PatchApplyFailedText(const AMsg: string): string;
 { 文本 <-> 行数组（含尾换行标记 + 原换行种类；T4 换行保留：
   SplitPatchText 记 AEOL（crlf/lf/cr/none，按首次命中；混合换行文件按首签归一写回，
   属已知诚实边界）；JoinPatchLines 按 AEOL 写回；
@@ -168,6 +180,19 @@ const
   kPatchReadFailedPrefix = 'read failed: ';
   kPatchDeleteFailedPrefix = 'delete failed: ';
   kPatchWriteFailedPrefix = 'write failed: ';
+
+  { P2-122 装配剩余叶常量唯一文本环（空串裸形 + 无目标双带数形 +
+    越根/已存/缺失/超大/二进制拒五带标形 + 兜底带信形；
+    ToolApplyPatch 八腿同词消费，门测同词钉住）。 }
+  kPatchEmptyStringText = 'patch must be a non-empty string';
+  kPatchNoTargetPathPrefix = 'file ';
+  kPatchNoTargetPathSuffix = ' has no target path';
+  kPatchOutsideRootPrefix = 'path outside logical root: ';
+  kPatchCreateExistsPrefix = 'create target already exists: ';
+  kPatchTargetNotFoundPrefix = 'target not found: ';
+  kPatchTargetTooLargePrefix = 'target too large: ';
+  kPatchBinaryRefusedPrefix = 'binary file refused: ';
+  kPatchApplyFailedPrefix = 'apply failed: ';
 
 { P2-115 应用前缀纯函数（叶常量唯一文本环） }
 function PatchHunkPrefixText(const AHunk: Integer): string;
@@ -235,6 +260,47 @@ end;
 function PatchWriteFailedText(const ATarget: string): string;
 begin
   Result := kPatchWriteFailedPrefix + ATarget;
+end;
+
+{ P2-122 装配剩余纯函数（叶常量唯一文本环） }
+function PatchEmptyStringText: string;
+begin
+  Result := kPatchEmptyStringText;
+end;
+
+function PatchNoTargetPathText(const AIndex: Integer): string;
+begin
+  Result := kPatchNoTargetPathPrefix + IntToStr(AIndex) + kPatchNoTargetPathSuffix;
+end;
+
+function PatchOutsideRootText(const ATarget: string): string;
+begin
+  Result := kPatchOutsideRootPrefix + ATarget;
+end;
+
+function PatchCreateExistsText(const ATarget: string): string;
+begin
+  Result := kPatchCreateExistsPrefix + ATarget;
+end;
+
+function PatchTargetNotFoundText(const ATarget: string): string;
+begin
+  Result := kPatchTargetNotFoundPrefix + ATarget;
+end;
+
+function PatchTargetTooLargeText(const ATarget: string): string;
+begin
+  Result := kPatchTargetTooLargePrefix + ATarget;
+end;
+
+function PatchBinaryRefusedText(const ATarget: string): string;
+begin
+  Result := kPatchBinaryRefusedPrefix + ATarget;
+end;
+
+function PatchApplyFailedText(const AMsg: string): string;
+begin
+  Result := kPatchApplyFailedPrefix + AMsg;
 end;
 
 function StripAB(const APath: string): string;
@@ -813,7 +879,7 @@ begin
     Exit(Fail(ToolInputMustBeObjectText));
   PatchText := GetStrField(AInput, 'patch');
   if PatchText = '' then
-    Exit(Fail('patch must be a non-empty string'));
+    Exit(Fail(PatchEmptyStringText));
   V := AInput.ObjectGet('dry_run');
   DryRun := (V.IsValid) and (V.Kind = jnkBool) and V.AsBool;
   if ACtx.LogicalRoot = '' then
@@ -829,14 +895,14 @@ begin
       else
         Target := Files[FI].NewPath;
       if (Target = '') or IsDevNull(Target) then
-        Exit(Fail('file ' + IntToStr(FI) + ' has no target path'));
+        Exit(Fail(PatchNoTargetPathText(FI)));
       if not IsPathSafe(ACtx.LogicalRoot, Target) then
-        Exit(Fail('path outside logical root: ' + Target));
+        Exit(Fail(PatchOutsideRootText(Target)));
       Full := PathNormalize(PathJoinN([ACtx.LogicalRoot, Target]));
       if Files[FI].IsCreate then
       begin
         if FileExists(Full) then
-          Exit(Fail('create target already exists: ' + Target));
+          Exit(Fail(PatchCreateExistsText(Target)));
         OrigLines := nil;
         OrigEnds := True;
       end
@@ -844,9 +910,9 @@ begin
       begin
         OrigEOL := 'lf';
         if not FileExists(Full) then
-          Exit(Fail('target not found: ' + Target));
+          Exit(Fail(PatchTargetNotFoundText(Target)));
         if FileSize(Full) > kPatchMaxFileBytes then
-          Exit(Fail('target too large: ' + Target));
+          Exit(Fail(PatchTargetTooLargeText(Target)));
         try
           Content := ReadFileText(Full);
         except
@@ -856,7 +922,7 @@ begin
             Exit(Fail(PatchReadFailedText(Target)));
         end;
         if Pos(#0, Content) > 0 then
-          Exit(Fail('binary file refused: ' + Target));
+          Exit(Fail(PatchBinaryRefusedText(Target)));
         SplitPatchText(Content, OrigLines, OrigEnds, OrigEOL);
       end;
       if not ApplyPatchToLines(OrigLines, OrigEnds, Files[FI],
@@ -902,7 +968,7 @@ begin
     end;
   except
     on E: Exception do
-      Exit(Fail('apply failed: ' + E.Message));
+      Exit(Fail(PatchApplyFailedText(E.Message)));
   end;
   B := JsonBuilder(128);
   B.BeginObject;

@@ -4439,6 +4439,32 @@ begin
     PatchWriteFailedText('note.txt'), 'write leg pinned');
 end;
 
+{ P2-122：装配剩余单源直测（八纯函数，ToolApplyPatch 空串/无目标/越根/
+  已存/缺失/超大/二进制拒/兜底八腿生产同调：纯函数同参确定 + 字面全串八钉住；
+  改词即八处生产 + 本腿同红） }
+procedure TestPatchAssemblyRemainSingleSource;
+begin
+  CheckEqual(PatchEmptyStringText,
+    PatchEmptyStringText,
+    'empty-string wrapper deterministic');
+  CheckEqual('patch must be a non-empty string',
+    PatchEmptyStringText, 'empty-string leg pinned');
+  CheckEqual('file 0 has no target path',
+    PatchNoTargetPathText(0), 'no-target leg pinned');
+  CheckEqual('path outside logical root: note.txt',
+    PatchOutsideRootText('note.txt'), 'outside-root leg pinned');
+  CheckEqual('create target already exists: note.txt',
+    PatchCreateExistsText('note.txt'), 'create-exists leg pinned');
+  CheckEqual('target not found: note.txt',
+    PatchTargetNotFoundText('note.txt'), 'not-found leg pinned');
+  CheckEqual('target too large: note.txt',
+    PatchTargetTooLargeText('note.txt'), 'too-large leg pinned');
+  CheckEqual('binary file refused: note.txt',
+    PatchBinaryRefusedText('note.txt'), 'binary-refused leg pinned');
+  CheckEqual('apply failed: boom',
+    PatchApplyFailedText('boom'), 'apply-failed leg pinned');
+end;
+
 procedure TestPatchApplyModify;
 var
   Orig, NewOut: TStringArray;
@@ -7261,6 +7287,7 @@ begin
   T.Test('P2-115 patch hunk prefix single-source', @TestPatchHunkPrefixSingleSource);
   T.Test('P2-118 patch parse-text single-source', @TestPatchParseTextSingleSource);
   T.Test('P2-121 patch target-suffix single-source', @TestPatchTargetSuffixSingleSource);
+  T.Test('P2-122 patch assembly-remain single-source', @TestPatchAssemblyRemainSingleSource);
   T.Test('patch apply offset gap copy', @TestPatchApplyOffset);
   T.Test('patch newline preserved', @TestPatchNewline);
   T.Test('patch dry run validates only', @TestPatchDryRun);
