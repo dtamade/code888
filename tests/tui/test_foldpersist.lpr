@@ -307,6 +307,30 @@ begin
   end;
 end;
 
+{ P2-156：拒绝文本单源直测（三腿生产同调：叶常量全串三钉住 + 真路三腿等值；
+  改词即三处生产 + 本腿同红） }
+procedure TestRejectTextsSingleSource;
+var
+  LIds: TuiFoldIdArray;
+  LErr: string;
+  LOk: Boolean;
+  LJson: string;
+begin
+  CheckEqual('fold json too large', kFoldTooLargeText, 'too-large pinned');
+  CheckEqual('fold json parse error', kFoldParseErrorText, 'parse-error pinned');
+  CheckEqual('fold root not object', kFoldRootNotObjectText, 'root-not-object pinned');
+  LJson := '{"v":1,"folds":["' + StringOfChar('x', kFoldMaxBytes + 16) + '"]}';
+  LOk := TuiTryFoldIdsFromJson(LJson, LIds, LErr);
+  CheckFalse(LOk, 'over 1MiB rejected');
+  CheckEqual(kFoldTooLargeText, LErr, 'true-path too-large equal');
+  LOk := TuiTryFoldIdsFromJson('not json at all', LIds, LErr);
+  CheckFalse(LOk, 'bad json rejected');
+  CheckEqual(kFoldParseErrorText, LErr, 'true-path parse-error equal');
+  LOk := TuiTryFoldIdsFromJson('[1,2]', LIds, LErr);
+  CheckFalse(LOk, 'array root rejected');
+  CheckEqual(kFoldRootNotObjectText, LErr, 'true-path root-not-object equal');
+end;
+
 begin
   T := TTestSuite.Create('code888.tui.foldpersist (S41 + S45b)');
   T.Test('fold ids empty json', @TestEmptyJson);
@@ -326,6 +350,7 @@ begin
   T.Test('tree fold cache load missing', @TestTreeCacheLoadMissing);
   T.Test('tree fold cache save rejects', @TestTreeCacheSaveRejects);
   T.Test('tree fold cache per workspace', @TestTreeCacheSeparatesWorkspaces);
+  T.Test('P2-156 reject texts single-source', @TestRejectTextsSingleSource);
   if not T.Run then
     Halt(1);
 end.

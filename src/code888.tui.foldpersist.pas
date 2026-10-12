@@ -46,6 +46,10 @@ const
   kFoldMaxCount = CODE888_FOLD_MAX_COUNT;
   { 折叠态文件字节帽（>1MiB 拒；桥层读前挡，这里解析二次防御） }
   kFoldMaxBytes = CODE888_FOLD_MAX_BYTES;
+  { P2-156 拒绝文本叶常量唯一文本环（三件；TuiTryFoldIdsFromJson 三腿同词消费，门测同词钉住） }
+  kFoldTooLargeText = 'fold json too large';
+  kFoldParseErrorText = 'fold json parse error';
+  kFoldRootNotObjectText = 'fold root not object';
 
 { 序列化：折叠 Id 集 → ("v":1,"folds":[...])（空集 → folds:[]；跳过空串） }
 function TuiFoldIdsToJson(const AIds: array of string): string;
@@ -134,19 +138,19 @@ begin
   AErr := '';
   if System.Length(AJson) > kFoldMaxBytes then
   begin
-    AErr := 'fold json too large';
+    AErr := kFoldTooLargeText;
     Exit(False);
   end;
   Doc := JsonParse(AJson);
   if Doc.HasError then
   begin
-    AErr := 'fold json parse error';
+    AErr := kFoldParseErrorText;
     Exit(False);
   end;
   Root := Doc.Root;
   if not Root.IsObject then
   begin
-    AErr := 'fold root not object';
+    AErr := kFoldRootNotObjectText;
     Exit(False);
   end;
   { folds 缺失 / 非数组 → 合法文件但无折叠（全展开语义） }
