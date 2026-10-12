@@ -620,7 +620,9 @@ begin
   R := MakeReg(G);
   try
     H.ProbeName := 'TeamConfirmProbe';
-    H.Needle := 'team: confirm unavailable';
+    { P2-93：确认缺席文面与生产同环（subagent 叶常量全串等值，
+      改词即红）。 }
+    H.Needle := code888.runtime.subagent.kTeamConfirmUnavailable;
     O := DefaultSubagentRunOpts;
     O.AllowConfirm := False;
     CheckTrue(RunSubagentOpts(H, '{"prompt":"job"}', O, OutTxt, Ok),

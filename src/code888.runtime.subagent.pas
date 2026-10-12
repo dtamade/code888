@@ -240,6 +240,10 @@ const
   kForkMaxMsgs = code888.runtime.subagent.seeds.kForkMaxMsgs;
   { 单 team 成员上限（与 steer 盒 cap 同量级；team 装配自用，seeds 未用） }
   kTeamMaxMembers = 8;
+  { P2-93：team 并行确认缺席文面（worker 线程永不弹确认 fail-closed；
+    唯一文本环：直接决断腿 error + 成员宿主 ConfirmAsk 反馈腿同词消费，
+    门测同词钉住，改词即红）。 }
+  kTeamConfirmUnavailable = 'team: confirm unavailable in parallel run';
   { bare 'recent' 缺 N 时的默认条数（单源 seeds） }
   kForkDefaultRecent = code888.runtime.subagent.seeds.kForkDefaultRecent;
 
@@ -1176,7 +1180,7 @@ begin
         (Decision.NeedConfirm or Spec.Capabilities.NeedsConfirm) then
       begin
         SubParts[I] := MakeToolResultPart(MakeToolResultError(SubCalls[I].Id,
-          esAuthorizing, 'team: confirm unavailable in parallel run'));
+          esAuthorizing, kTeamConfirmUnavailable));
         Continue;
       end;
 
@@ -1580,9 +1584,10 @@ begin
   AAlways := False;
   if not FAllowConfirm then
   begin
-    { worker 线程永不弹 TUI 确认：已决断拒绝（fail-closed） }
+    { worker 线程永不弹 TUI 确认：已决断拒绝（fail-closed；
+      反馈文面与直接决断腿同环，见 kTeamConfirmUnavailable） }
     AApproved := False;
-    AFeedback := 'team: confirm unavailable in parallel run';
+    AFeedback := kTeamConfirmUnavailable;
     Exit(True);
   end;
   Result := FBase.ConfirmAsk(AName, AReason, AApproved, AFeedback, AAlways);
