@@ -175,6 +175,15 @@ procedure ClearTools;
 // 双腿同词消费，门测 tools 纯面直测一腿钉住，改词即红；wire 零变。
 // 纯函数 inline：纯字面转调，同单元内零新依赖边。
 
+// 输入形文面单源（P2-117）：
+// `input must be an object` 在 tools.* 十单元输入守卫十七腿手写收敛
+// （exec 双腿 + fetch 一腿 + fs 三腿 + lsp 双腿 + media 一腿 + meta 三腿 +
+// patch 一腿 + question 一腿 + search 双腿 + skill 一腿）；
+// 叶常量 `kToolInputMustBeObject` 唯一文本环（errors 叶）+
+// 纯函数 `ToolInputMustBeObjectText`
+// 十七腿同词消费（全经既有 errors 边，零新依赖边），门测 tools 纯面直测
+// 一腿钉住，改词即红；wire 零变。
+
 // S9: 发出流式输出块；OnStream=nil 时静默 no-op
 procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem);
 ```
