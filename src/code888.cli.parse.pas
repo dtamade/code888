@@ -94,6 +94,10 @@ function CliRequiresNonEmptyText(const AFlag: string): string; inline;
 function CliUnknownOptionText(const AOpt: string): string; inline;
 function CliUnknownBpSubcommandText(const ASub: string): string; inline;
 function CliUnknownBpFlagText(const AOpt: string): string; inline;
+{ P2-137 互斥文面单源（ParseServerDaemonOptions + ParseTuiOptions
+  双腿共两处手写，改词须两改；此处叶常量唯一文本环 + 纯函数，
+  双腿同词消费，门测同词钉住）。 }
+function CliUdsTcpMutexText: string; inline;
 
 implementation
 
@@ -152,6 +156,18 @@ end;
 function CliUnknownBpFlagText(const AOpt: string): string; inline;
 begin
   Result := kCliUnknownBpFlagPrefix + AOpt;
+end;
+
+  { P2-137 互斥叶常量唯一文本环（单件；
+    ParseServerDaemonOptions + ParseTuiOptions 双腿同词消费，
+    门测同词钉住）。 }
+const
+  kCliUdsTcpMutexText = '--uds cannot be combined with --addr/--port';
+
+{ P2-137 互斥纯函数（叶常量唯一文本环） }
+function CliUdsTcpMutexText: string; inline;
+begin
+  Result := kCliUdsTcpMutexText;
 end;
 
 function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
@@ -330,7 +346,7 @@ begin
   end;
   if (AUds <> '') and (AddrSeen or PortSeen) then
   begin
-    AErr := '--uds cannot be combined with --addr/--port';
+    AErr := CliUdsTcpMutexText;
     Exit;
   end;
   Result := True;
@@ -1146,7 +1162,7 @@ begin
   end;
   if UdsSeen and (AddrSeen or PortSeen) then
   begin
-    AErr := '--uds cannot be combined with --addr/--port';
+    AErr := CliUdsTcpMutexText;
     Exit;
   end;
   if AddrSeen <> PortSeen then
