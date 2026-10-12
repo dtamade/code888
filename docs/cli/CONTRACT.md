@@ -112,6 +112,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 194/0/0（含改写码输入十二处）+ `test_agent` 137/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0。
 
+### 5.3 重复旗标前缀单源（P2-134，2026-10-12；§5.2 后追加，只增不改旧节）
+
+> 范围：cli.parse 四处 `'duplicate ' + AFlag` 手写（SkipRelayFlag + TakeRelayValue + breakpoint TakeValue/TakeSwitch；`requires a value/non-empty` 诸腿分属它形不动）。收敛：立 parse 叶常量 `kCliDuplicatePrefix` 唯一文本环 + 纯函数 `CliDuplicateText`（纯字面转调 inline，同单元内零新依赖边），四腿同词消费 + 门测 phase1 纯面直测一腿（`test_phase1` 196→197：纯函数确定 + 字面全串双钉住 + 真路三腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-95/96 纯函数同形先例（本刀只收前缀一形，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 197/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
