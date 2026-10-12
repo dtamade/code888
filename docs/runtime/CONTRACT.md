@@ -158,6 +158,11 @@ function GetState: SessionSnapshot;
   纯函数 `SubagentInvalidInputJsonText` / `SubagentMissingPromptText`：
   `RunSubagentOpts` 解析段双腿同词消费，门测 team 纯面字面双钉住 +
   真路双腿等值双断言钉住，P2-97）。
+  韧性异常文面恒为 `run_agent: aborted: <msg>` / `run_agent: context overflow: <msg>`
+  （叶常量 `kSubagentAborted` / `kSubagentContextOverflow` 单源 +
+  纯函数 `SubagentAbortedText` / `SubagentContextOverflowText`：
+  `SubagentResilient` except 块 EAbort 非取消腿 + ELLMError 溢出腿同词消费，
+  门测 team 纯面直测钉住，P2-98）。
 - **`TSubagentTeam`**（core `ThreadPool` 扇出，一次性 Spawn，cap
   `kTeamMaxMembers = 8`）：`Spawn`（空表/超帽/重复=无副作用 False；
   登记簿 `RegisterStart` 主线程有序先行）→ `WaitAll`（<0 无限，与串行
