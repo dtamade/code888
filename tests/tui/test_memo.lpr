@@ -166,6 +166,35 @@ begin
     'missing id rejected');
 end;
 
+{ P2-126：编解码文面单源直测（四纯函数，TryMemoEntryFromJson 超帽/坏体/
+  根非对象/缺键四腿生产同调：纯函数同参确定 + 字面全串四钉住 +
+  真路四腿等值；改词即四处生产 + 本腿同红） }
+procedure TestCodecTextSingleSource;
+var
+  LOut: TMemoEntry;
+  LErr: string;
+  LBig: string;
+  I: Integer;
+begin
+  CheckEqual(MemoJsonTooLargeText, MemoJsonTooLargeText,
+    'too-large wrapper deterministic');
+  CheckEqual('memo json too large', MemoJsonTooLargeText, 'too-large pinned');
+  CheckEqual('memo json parse error', MemoJsonParseErrorText, 'parse-error pinned');
+  CheckEqual('memo root not object', MemoRootNotObjectText, 'root-not-object pinned');
+  CheckEqual('memo missing id/text', MemoMissingIdTextText, 'missing-id pinned');
+  LBig := '';
+  for I := 1 to kMemoMaxBytes + 8 do
+    LBig := LBig + 'x';
+  CheckFalse(TryMemoEntryFromJson(LBig, LOut, LErr), 'over-cap rejected');
+  CheckEqual(MemoJsonTooLargeText, LErr, 'true-path too-large equal');
+  CheckFalse(TryMemoEntryFromJson('{oops', LOut, LErr), 'bad json rejected');
+  CheckEqual(MemoJsonParseErrorText, LErr, 'true-path parse-error equal');
+  CheckFalse(TryMemoEntryFromJson('[1,2]', LOut, LErr), 'array root rejected');
+  CheckEqual(MemoRootNotObjectText, LErr, 'true-path root-not-object equal');
+  CheckFalse(TryMemoEntryFromJson('{"id":"x"}', LOut, LErr), 'missing text rejected');
+  CheckEqual(MemoMissingIdTextText, LErr, 'true-path missing-id equal');
+end;
+
 procedure TestCodecTooLarge;
 var
   LOut: TMemoEntry;
@@ -1080,6 +1109,7 @@ begin
   T.Test('filter session', @TestFilterSession);
   T.Test('codec bad json', @TestCodecBadJson);
   T.Test('codec over cap', @TestCodecTooLarge);
+  T.Test('P2-126 codec text single-source', @TestCodecTextSingleSource);
   T.Test('codec non-string tolerated', @TestCodecNonStringTolerated);
   T.Test('ids normalize', @TestIdsNormalize);
   T.Test('paths', @TestPaths);

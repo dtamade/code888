@@ -61,6 +61,13 @@ const
   kMemoMaxBytes = CODE888_TUI_MEMO_MAX_BYTES;
   kMemoMaxCount = CODE888_TUI_MEMO_MAX_COUNT;
 
+  { P2-126 编解码叶常量唯一文本环（超帽/坏体/根非对象/缺键四裸形；
+    TryMemoEntryFromJson 四腿同词消费，门测同词钉住）。 }
+  kMemoJsonTooLargeText = 'memo json too large';
+  kMemoJsonParseErrorText = 'memo json parse error';
+  kMemoRootNotObjectText = 'memo root not object';
+  kMemoMissingIdTextText = 'memo missing id/text';
+
 { Id："m-<compactTs>-<tick6>"（复用 NewSessionId 形；调用方供时钟，纯函数） }
 function MemoIdNew(const ATsCompact: string; ATick: QWord): string;
 { Id 合法：非空、无 / \、无 ..、无单点、无控制字符（复用会话 id 安全形；
@@ -75,6 +82,13 @@ function MemoEntryToJson(const AEntry: TMemoEntry): string;
   session_ref 缺键/非字符串即空，老数据零迁移） }
 function TryMemoEntryFromJson(const AJson: string; out AEntry: TMemoEntry;
   out AErr: string): Boolean;
+{ P2-126 编解码文面单源（TryMemoEntryFromJson 超帽/坏体/根非对象/缺键四腿
+  共四处手写，改词须四改；此处叶常量唯一文本环 + 纯函数，四腿同词消费，
+  门测同词钉住）。 }
+function MemoJsonTooLargeText: string; inline;
+function MemoJsonParseErrorText: string; inline;
+function MemoRootNotObjectText: string; inline;
+function MemoMissingIdTextText: string; inline;
 
 { 归一（读写共用单源）：跳空串 → 去重保首 → 上限 kMemoMaxCount 截断保首 }
 function MemoIdsNormalize(const AIds: array of string): TStringArray;
@@ -140,6 +154,27 @@ begin
   Result := 'm-' + ATsCompact + '-' + LTick;
 end;
 
+{ P2-126 编解码文面纯函数（叶常量唯一文本环） }
+function MemoJsonTooLargeText: string; inline;
+begin
+  Result := kMemoJsonTooLargeText;
+end;
+
+function MemoJsonParseErrorText: string; inline;
+begin
+  Result := kMemoJsonParseErrorText;
+end;
+
+function MemoRootNotObjectText: string; inline;
+begin
+  Result := kMemoRootNotObjectText;
+end;
+
+function MemoMissingIdTextText: string; inline;
+begin
+  Result := kMemoMissingIdTextText;
+end;
+
 function MemoIsValidId(const AId: string): Boolean;
 var
   I: Integer;
@@ -190,19 +225,19 @@ begin
   AErr := '';
   if System.Length(AJson) > kMemoMaxBytes then
   begin
-    AErr := 'memo json too large';
+    AErr := MemoJsonTooLargeText;
     Exit(False);
   end;
   Doc := JsonParse(AJson);
   if Doc.HasError then
   begin
-    AErr := 'memo json parse error';
+    AErr := MemoJsonParseErrorText;
     Exit(False);
   end;
   Root := Doc.Root;
   if not Root.IsObject then
   begin
-    AErr := 'memo root not object';
+    AErr := MemoRootNotObjectText;
     Exit(False);
   end;
   if Root.ObjectHas('id') and Root.ObjectGet('id').IsStr then
@@ -230,7 +265,7 @@ begin
   AEntry.Hash := MemoHashOf(AEntry.Text);
   if (AEntry.Id = '') or (AEntry.Text = '') then
   begin
-    AErr := 'memo missing id/text';
+    AErr := MemoMissingIdTextText;
     Exit(False);
   end;
   Result := True;
