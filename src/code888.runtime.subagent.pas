@@ -253,6 +253,10 @@ const
   { P2-96：工具假返文面（唯一文本环：turn 主路腿 + subagent 嵌套腿同词
     消费，门测同词钉住，改词即红）。 }
   kSubagentToolReturnedFalse = 'tool returned false';
+  { P2-97：输入校验双腿文面（唯一文本环：RunSubagentOpts 解析段双腿同词
+    消费，门测同词钉住，改词即红）。 }
+  kSubagentInvalidInputJson = 'run_agent: invalid input json';
+  kSubagentMissingPrompt = 'run_agent: missing prompt';
   { bare 'recent' 缺 N 时的默认条数（单源 seeds） }
   kForkDefaultRecent = code888.runtime.subagent.seeds.kForkDefaultRecent;
 
@@ -390,6 +394,10 @@ function SubagentInternalText(const AMsg: string): string; inline;
 { P2-96 工具假返文面纯函数（叶常量唯一文本环；turn 主路腿 + subagent
   嵌套腿同词消费，门测同词钉住，改词即红）。 }
 function SubagentToolReturnedFalseText: string; inline;
+{ P2-97 输入校验双腿文面纯函数（叶常量唯一文本环；RunSubagentOpts 解析段
+  双腿同词消费，门测同词钉住，改词即红）。 }
+function SubagentInvalidInputJsonText: string; inline;
+function SubagentMissingPromptText: string; inline;
 { True=已决断（APart 已填，调用方 Continue），False=放行执行 }
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
@@ -867,6 +875,17 @@ begin
   Result := kSubagentToolReturnedFalse;
 end;
 
+{ P2-97 输入校验双腿文面纯函数（叶常量唯一文本环） }
+function SubagentInvalidInputJsonText: string; inline;
+begin
+  Result := kSubagentInvalidInputJson;
+end;
+
+function SubagentMissingPromptText: string; inline;
+begin
+  Result := kSubagentMissingPrompt;
+end;
+
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
   out APart: TPart): Boolean;
@@ -1013,7 +1032,7 @@ begin
   { 解析 prompt；语义错误 → ok:false（函数值 True=完成但失败） }
   if not (TryJsonParse(AInput, Doc) and Assigned(Doc)) then
   begin
-    AOut := 'run_agent: invalid input json';
+    AOut := SubagentInvalidInputJsonText;
     Exit(True);
   end;
   Prompt := '';
@@ -1025,7 +1044,7 @@ begin
   end;
   if Prompt = '' then
   begin
-    AOut := 'run_agent: missing prompt';
+    AOut := SubagentMissingPromptText;
     Exit(True);
   end;
 

@@ -2107,6 +2107,49 @@ begin
   CheckEqual('tool returned false', S, 'returned-false word pinned');
 end;
 
+{ P2-97：输入校验双腿文面单源（纯面直测：纯函数确定 + 字面双钉住；
+  真路双腿：RunSubagentOpts 解析段两腿生产同调，改词即红）。 }
+procedure TestSubagentInputValidationTextSingleSource;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  O: TSubagentRunOpts;
+  S, OutTxt: string;
+  Ok: Boolean;
+begin
+  S := code888.runtime.subagent.SubagentInvalidInputJsonText;
+  CheckEqual(S, code888.runtime.subagent.SubagentInvalidInputJsonText,
+    'invalid-json wrapper deterministic');
+  CheckEqual('run_agent: invalid input json', S, 'invalid-json word pinned');
+  S := code888.runtime.subagent.SubagentMissingPromptText;
+  CheckEqual(S, code888.runtime.subagent.SubagentMissingPromptText,
+    'missing-prompt wrapper deterministic');
+  CheckEqual('run_agent: missing prompt', S, 'missing-prompt word pinned');
+  H := MakeHost(fmToolThenText);
+  HostRef := H; { interface guard: refcount owns H }
+  G := nil;
+  R := MakeReg(G);
+  try
+    O := DefaultSubagentRunOpts;
+    CheckTrue(RunSubagentOpts(H, 'not-json{{{', O, OutTxt, Ok),
+      'invalid json completes');
+    CheckFalse(Ok, 'invalid json not ok');
+    CheckEqual(code888.runtime.subagent.SubagentInvalidInputJsonText,
+      OutTxt, 'invalid-json leg consumes wrapper');
+    CheckTrue(RunSubagentOpts(H, '{}', O, OutTxt, Ok),
+      'missing prompt completes');
+    CheckFalse(Ok, 'missing prompt not ok');
+    CheckEqual(code888.runtime.subagent.SubagentMissingPromptText,
+      OutTxt, 'missing-prompt leg consumes wrapper');
+  finally
+    R.Free;
+    G.Free;
+    ClearTools;
+  end;
+end;
+
 procedure TestTurnMixedSerial;
 var
   Sess: TSession;
@@ -2256,6 +2299,7 @@ begin
   T.Test('P2-92 turn invoke-not-found single-source', @TestTurnInvokeNotFoundSingleSource);
   T.Test('P2-95 subagent internal text single-source', @TestSubagentInternalTextSingleSource);
   T.Test('P2-96 tool returned-false text single-source', @TestSubagentToolReturnedFalseTextSingleSource);
+  T.Test('P2-97 input-validation text single-source', @TestSubagentInputValidationTextSingleSource);
   if not T.Run then
     Halt(1);
 end.
