@@ -4792,6 +4792,40 @@ begin
     'true-path sharelink equal');
 end;
 
+{ P2-153：share 名称/理由九件单源直测（ShareModeName 三腿 + ResolveShareMode 三腿 + ShareLinkAllowed 三腿生产同调：
+  名称三钉住 + 未知复合句纯函数确定全串钉住 + link 三因全串钉住 +
+  真路归一双因/未知腿等值；ParseShareMode 比对腿为匹配非生产，保持字面直比另刀再议；
+  改词即九处生产 + 本腿同红） }
+procedure TestShareTextsSingleSource;
+var
+  M: TShareMode;
+  Reason: string;
+begin
+  CheckEqual('manual', ShareModeName(smManual), 'mode manual pinned');
+  CheckEqual('auto', ShareModeName(smAuto), 'mode auto pinned');
+  CheckEqual('disabled', ShareModeName(smDisabled), 'mode disabled pinned');
+  CheckEqual(ShareUnknownModeText('bogus'), ShareUnknownModeText('bogus'),
+    'unknown wrapper deterministic');
+  CheckEqual('unknown share mode "bogus", fail-closed to disabled',
+    ShareUnknownModeText('bogus'), 'unknown leg pinned');
+  CheckTrue(ResolveShareMode('', M, Reason), 'empty ok');
+  CheckEqual('default', Reason, 'true-path default equal');
+  CheckTrue(ResolveShareMode('auto', M, Reason), 'configured ok');
+  CheckEqual('configured', Reason, 'true-path configured equal');
+  CheckFalse(ResolveShareMode('bogus', M, Reason), 'unknown rejected');
+  CheckEqual(ShareUnknownModeText('bogus'), Reason,
+    'true-path unknown equal');
+  CheckFalse(ShareLinkAllowed(smDisabled, Reason), 'disabled link refused');
+  CheckEqual('sharing is disabled in configuration', Reason,
+    'link disabled pinned');
+  CheckFalse(ShareLinkAllowed(smManual, Reason), 'manual link refused');
+  CheckEqual('no share relay configured (manual mode keeps export local)', Reason,
+    'link manual pinned');
+  CheckFalse(ShareLinkAllowed(smAuto, Reason), 'auto link refused');
+  CheckEqual('no share relay configured (auto-share needs a relay)', Reason,
+    'link auto pinned');
+end;
+
 { 三态骨架：归一 + link 三理由 + disabled 下本地导出仍行 }
 procedure TestExportShareModes;
 var
@@ -6325,6 +6359,7 @@ begin
   T.Test('export missing fail-closed (k18)', @TestExportMissing);
   T.Test('P2-151 export error triple single-source', @TestExportErrorTripleSingleSource);
   T.Test('P2-152 export residual single-source', @TestExportResidualSingleSource);
+  T.Test('P2-153 share texts single-source', @TestShareTextsSingleSource);
   T.Test('export share tri-state (k18)', @TestExportShareModes);
   T.Test('K1 atomic meta roundtrip', @TestAtomicMetaRoundtrip);
   T.Test('K1 atomic fork bytes equal', @TestAtomicForkBytesEqual);

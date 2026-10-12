@@ -60,6 +60,8 @@ function EffectiveShareMode(const AConfigured: string): TShareMode;
 { link 目的门：本地 relay 缺席的诚实骨架——三态恒 False，各给其理由；
   file 目的恒 True（本地落盘不是分享）。 }
 function ShareLinkAllowed(AMode: TShareMode; out AReason: string): Boolean;
+{ P2-153 share 未知取值复合句纯函数（叶常量前后缀唯一文本环；ResolveShareMode 未知腿同词消费，门测同词钉住）。 }
+function ShareUnknownModeText(const ATrimmed: string): string; inline;
 
 { 脱敏单源（纯函数；ACount 返标记数；干净文本字节一致）。
   本单元 SanitizeText 为正源超集（含 JSON 转义键形 + PEM 双形 + 干净零拷贝）；
@@ -196,13 +198,34 @@ begin
   Result := kExportMsgTextsPrefix + ASessId;
 end;
 
+{ P2-153 share 名称/理由叶常量唯一文本环（三名 + 归一双因 + 未知前后缀 + link 三因共十件；
+  ShareModeName 三腿 + ResolveShareMode 三腿 + ShareLinkAllowed 三腿共九腿同词消费，门测同词钉住；
+  ParseShareMode 比对腿为匹配非生产，保持字面直比，另刀再议）。 }
+const
+  kShareModeManual = 'manual';
+  kShareModeAuto = 'auto';
+  kShareModeDisabled = 'disabled';
+  kShareReasonDefault = 'default';
+  kShareReasonConfigured = 'configured';
+  kShareUnknownPrefix = 'unknown share mode "';
+  kShareUnknownSuffix = '", fail-closed to disabled';
+  kShareLinkDisabledReason = 'sharing is disabled in configuration';
+  kShareLinkManualReason = 'no share relay configured (manual mode keeps export local)';
+  kShareLinkAutoReason = 'no share relay configured (auto-share needs a relay)';
+
 function ShareModeName(AMode: TShareMode): string;
 begin
   case AMode of
-    smManual: Result := 'manual';
-    smAuto: Result := 'auto';
-    smDisabled: Result := 'disabled';
+    smManual: Result := kShareModeManual;
+    smAuto: Result := kShareModeAuto;
+    smDisabled: Result := kShareModeDisabled;
   end;
+end;
+
+{ P2-153 share 未知取值复合句纯函数（叶常量唯一文本环） }
+function ShareUnknownModeText(const ATrimmed: string): string; inline;
+begin
+  Result := kShareUnknownPrefix + ATrimmed + kShareUnknownSuffix;
 end;
 
 function ParseShareMode(const S: string; out AMode: TShareMode): Boolean;
@@ -228,16 +251,16 @@ begin
   if L = '' then
   begin
     AMode := smManual;
-    AReason := 'default';
+    AReason := kShareReasonDefault;
     Exit;
   end;
   if ParseShareMode(L, AMode) then
   begin
-    AReason := 'configured';
+    AReason := kShareReasonConfigured;
     Exit;
   end;
   AMode := smDisabled;
-  AReason := 'unknown share mode "' + L + '", fail-closed to disabled';
+  AReason := ShareUnknownModeText(L);
   Result := False;
 end;
 
@@ -260,11 +283,11 @@ begin
   Result := False;
   case AMode of
     smDisabled:
-      AReason := 'sharing is disabled in configuration';
+      AReason := kShareLinkDisabledReason;
     smManual:
-      AReason := 'no share relay configured (manual mode keeps export local)';
+      AReason := kShareLinkManualReason;
     smAuto:
-      AReason := 'no share relay configured (auto-share needs a relay)';
+      AReason := kShareLinkAutoReason;
   end;
 end;
 
