@@ -121,6 +121,13 @@ function RequireToolNetInvoke(AReg: TToolRegistry; const AName: string;
   改词须九改；此处叶常量唯一文本环 + 纯函数，九腿同词消费，门测同词钉住）。 }
 function RegistryUnavailableDefaultText: string; inline;
 function RegistryUnavailableNilText(const AName: string): string; inline;
+{ P2-113 实例侧缺席文面单源（`invalid tool name: name is empty` 四腿 +
+  `[<name>] unknown tool: not registered` 四腿 + `[<name>] <kind> invoke
+  not registered: use converters bridge` 双腿共十处手写，改词须十改；
+  此处叶常量唯一文本环 + 纯函数，十腿同词消费，门测同词钉住）。 }
+function ToolInvalidNameText: string; inline;
+function ToolUnknownText(const AName: string): string; inline;
+function ToolBridgeSlotText(const AName, AKind: string): string; inline;
 
 implementation
 
@@ -141,6 +148,14 @@ const
   kToolRegistryNilEmptySuffix = 'registry is nil, name is empty';
   kToolRegistryNilSuffix = 'registry is nil';
 
+  { P2-113 实例侧缺席叶常量唯一文本环（空名裸形 + `[<name>] unknown tool:
+    not registered` 缺席形 + `[<name>] <kind> invoke not registered:
+    use converters bridge` 窄槽桥接形；四 Require* 实例守卫十腿同词消费，
+    门测同词钉住）。 }
+  kToolInvalidNameText = 'invalid tool name: name is empty';
+  kToolUnknownSuffix = 'unknown tool: not registered';
+  kToolBridgeSlotSuffix = 'invoke not registered: use converters bridge';
+
 { P2-112 缺席文面纯函数（叶常量唯一文本环） }
 function RegistryUnavailableDefaultText: string; inline;
 begin
@@ -155,6 +170,24 @@ begin
   else
     Result := '[' + AName + '] ' + kToolRegistryUnavailablePrefix +
       kToolRegistryNilSuffix;
+end;
+
+{ P2-113 实例侧缺席文面纯函数（叶常量唯一文本环） }
+function ToolInvalidNameText: string; inline;
+begin
+  Result := kToolInvalidNameText;
+end;
+
+{ P2-113 实例缺席纯函数（叶常量唯一文本环：具名前缀 + 缺席后缀） }
+function ToolUnknownText(const AName: string): string; inline;
+begin
+  Result := '[' + AName + '] ' + kToolUnknownSuffix;
+end;
+
+{ P2-113 窄槽桥接纯函数（叶常量唯一文本环：具名前缀 + 槽位 + 桥接后缀） }
+function ToolBridgeSlotText(const AName, AKind: string): string; inline;
+begin
+  Result := '[' + AName + '] ' + AKind + ' ' + kToolBridgeSlotSuffix;
 end;
 
 function CreateToolRegistry: TToolRegistry;
@@ -475,7 +508,7 @@ begin
   AInvoke := nil;
   if AName = '' then
   begin
-    AErr := 'invalid tool name: name is empty';
+    AErr := ToolInvalidNameText;
     Exit(False);
   end;
   FMu.Acquire;
@@ -486,7 +519,7 @@ begin
       AErr := '';
       Exit(True);
     end;
-    AErr := '[' + AName + '] unknown tool: not registered';
+    AErr := ToolUnknownText(AName);
     Result := False;
   finally
     FMu.Release;
@@ -502,7 +535,7 @@ begin
   AInvoke := nil;
   if AName = '' then
   begin
-    AErr := 'invalid tool name: name is empty';
+    AErr := ToolInvalidNameText;
     Exit(False);
   end;
   FMu.Acquire;
@@ -516,10 +549,10 @@ begin
           AErr := '';
           Exit(True);
         end;
-        AErr := '[' + AName + '] exec invoke not registered: use converters bridge';
+        AErr := ToolBridgeSlotText(AName, 'exec');
         Exit(False);
       end;
-    AErr := '[' + AName + '] unknown tool: not registered';
+    AErr := ToolUnknownText(AName);
     Result := False;
   finally
     FMu.Release;
@@ -535,7 +568,7 @@ begin
   AInvoke := nil;
   if AName = '' then
   begin
-    AErr := 'invalid tool name: name is empty';
+    AErr := ToolInvalidNameText;
     Exit(False);
   end;
   FMu.Acquire;
@@ -549,10 +582,10 @@ begin
           AErr := '';
           Exit(True);
         end;
-        AErr := '[' + AName + '] net invoke not registered: use converters bridge';
+        AErr := ToolBridgeSlotText(AName, 'net');
         Exit(False);
       end;
-    AErr := '[' + AName + '] unknown tool: not registered';
+    AErr := ToolUnknownText(AName);
     Result := False;
   finally
     FMu.Release;
@@ -565,7 +598,7 @@ begin
   if AName = '' then
   begin
     ASpec := Default(TToolSpec);
-    AErr := 'invalid tool name: name is empty';
+    AErr := ToolInvalidNameText;
     Exit(False);
   end;
   FMu.Acquire;
@@ -576,7 +609,7 @@ begin
       Exit(True);
     end;
     ASpec := Default(TToolSpec);
-    AErr := '[' + AName + '] unknown tool: not registered';
+    AErr := ToolUnknownText(AName);
     Result := False;
   finally
     FMu.Release;

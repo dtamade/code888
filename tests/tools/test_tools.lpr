@@ -6135,6 +6135,25 @@ begin
     RegistryUnavailableNilText('ReadFile'), 'named leg pinned');
 end;
 
+{ P2-113：实例侧缺席文面单源直测（ToolInvalidNameText /
+  ToolUnknownText / ToolBridgeSlotText，四 Require* 实例守卫空名四腿 +
+  缺席四腿 + 窄槽桥接双腿十腿生产同调：纯函数同参确定 + 字面全串四钉住；
+  改词即十处生产 + 本腿同红） }
+procedure TestRegistryInstanceMissingText;
+begin
+  CheckEqual(ToolInvalidNameText,
+    ToolInvalidNameText,
+    'instance invalid-name wrapper deterministic');
+  CheckEqual('invalid tool name: name is empty',
+    ToolInvalidNameText, 'invalid-name leg pinned');
+  CheckEqual('[ReadFile] unknown tool: not registered',
+    ToolUnknownText('ReadFile'), 'unknown leg pinned');
+  CheckEqual('[ReadFile] exec invoke not registered: use converters bridge',
+    ToolBridgeSlotText('ReadFile', 'exec'), 'exec bridge leg pinned');
+  CheckEqual('[ReadFile] net invoke not registered: use converters bridge',
+    ToolBridgeSlotText('ReadFile', 'net'), 'net bridge leg pinned');
+end;
+
 { wstools-explicit-cap：禁令优先于同层合法 + 门面注入收敛 ── }
 { 同一裁决面 Decide 放行后经 ToolCtxFromSlices 盖章的 TNetCtx 进窄主路须同语义
   放行（值面经 runtime 门面注入，不直调 Decide）；GitRepo=nil 时 GitStatus/
@@ -7108,6 +7127,7 @@ begin
   T.Test('T8 patch devnull', @TestPatchDevNull);
   T.Test('P2-111 converter invoke-nil single-source', @TestConverterInvokeNilText);
   T.Test('P2-112 registry unavailable single-source', @TestRegistryUnavailableText);
+  T.Test('P2-113 registry instance-missing single-source', @TestRegistryInstanceMissingText);
   T.Test('wstools facade injection (ban-first + stamp)', @TestWsToolsFacadeInjection);
 
   if not T.Run then
