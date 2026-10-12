@@ -185,6 +185,10 @@ function GetState: SessionSnapshot;
   `kTurnHostLacksPrefix` 单源 + 纯函数 `TurnHostLacksText`：
   构造九路 QueryInterface 守卫同词消费，
   门测 phase1 纯面直测钉住（phase1 既有 turn 边），P2-104）。
+  推理宿主缺席文面恒为 `TTurnRunner: host SubHost is nil`（叶常量
+  `kTurnSubHostNilText` 单源 + 纯函数 `TurnSubHostNilText`：
+  构造 SubHost 空守卫单腿同词消费，
+  门测 phase1 纯面直测钉住（phase1 既有 turn 边），P2-108）。
   成员失败前缀恒为 `team member failed: <msg>`（叶常量
   `kSubagentMemberFailedPrefix` 单源 + 纯函数 `SubagentMemberFailedText`：
   team worker except 块 Exception 腿同词消费，
