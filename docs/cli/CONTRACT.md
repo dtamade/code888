@@ -203,6 +203,13 @@ procedure PrintHelp;
 
 - **门测**：`test_phase1` 209/0/0。
 
+### 5.16 互斥对单源（P2-147，2026-10-12；§5.15 后追加，只增不改旧节）
+
+> 范围：cli.parse 两处互斥对手写（ParseExportOptions `--sanitize and --raw are mutually exclusive` 一腿 + ParseBreakpointOptions `--approve and --deny are mutually exclusive` 一腿；uds-tcp 互斥/成对/必需诸腿分属它环不动）。收敛：立 parse 叶常量 `kCliSanitizeRawMutexText` / `kCliApproveDenyMutexText` 双件唯一文本环 + 双纯函数 `CliSanitizeRawMutexText` / `CliApproveDenyMutexText`（纯字面转调 inline，同单元内零新依赖边），双腿同词消费 + 门测 phase1 纯面直测一腿（`test_phase1` 209→210：双纯函数确定 + 字面全串双钉住 + 真路双腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-137 互斥文面单源先例（本刀只收互斥对残留，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 210/0/0。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。
