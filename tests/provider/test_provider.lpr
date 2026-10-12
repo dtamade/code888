@@ -6104,6 +6104,19 @@ begin
     HttpIdleTimeoutText(50), 'idle-timeout 50 leg pinned');
 end;
 
+{ P2-132：兜底拷贝文面单源直测（双纯函数，FallbackCopy 双腿 + 异类 foreign
+  一腿生产同调：纯函数同参确定 + 字面全串三钉住；
+  改词即三处生产 + 本腿同红） }
+procedure TestHttpFallbackCopyTextSingleSource;
+begin
+  CheckEqual(HttpFallbackCopyText('x'), HttpFallbackCopyText('x'),
+    'fallback-copy wrapper deterministic');
+  CheckEqual('http transport error: fallback copy: boom',
+    HttpFallbackCopyText('boom'), 'fallback-copy leg pinned');
+  CheckEqual('http transport error: fallback copy foreign: EB10Boom',
+    HttpFallbackCopyForeignText('EB10Boom'), 'fallback-copy foreign leg pinned');
+end;
+
 { B10：feeder 异类异常（非 core 系，如 SysUtils 家族）也必须封口。
   旧代码逃逸线程 proc → Finish 永不执行 → WaitForHeaders 空转 120s 才报假因；
   现即时 Finish 真因。（旧代码下本用例 120s+ 才返且断言红；30s 界纯属防呆） }
@@ -9533,6 +9546,7 @@ begin
   T.Test('P2-129 http transport text single-source', @TestHttpTransportTextSingleSource);
   T.Test('P2-130 http wait text single-source', @TestHttpWaitTextSingleSource);
   T.Test('P2-131 http idle-timeout text single-source', @TestHttpIdleTimeoutTextSingleSource);
+  T.Test('P2-132 http fallback-copy text single-source', @TestHttpFallbackCopyTextSingleSource);
   T.Test('Responses outbound shape', @TestResponsesOutboundShape);
   T.Test('Responses outbound tools', @TestResponsesOutboundTools);
   T.Test('Responses non-stream parse', @TestResponsesNonStreamParse);

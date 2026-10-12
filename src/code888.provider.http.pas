@@ -94,6 +94,11 @@ function HttpNilResponseText: string; inline;
   双腿共两处手写，改词须两改；此处叶常量前后缀唯一文本环 + 纯函数，
   双腿同词消费，门测同词钉住）。 }
 function HttpIdleTimeoutText(AIdleMs: Integer): string;
+{ P2-132 兜底拷贝文面单源（FallbackCopy ECore/ENextPasError 双腿 +
+  异类 foreign 一腿共三处手写，改词须三改；此处叶常量双前缀唯一文本环 +
+  纯函数，三腿同词消费，门测同词钉住）。 }
+function HttpFallbackCopyText(const AErr: string): string; inline;
+function HttpFallbackCopyForeignText(const AErr: string): string; inline;
 
 type
   TCannedCoreHttpTransport = class(TInterfacedObject, IHttpTransport)
@@ -148,6 +153,10 @@ const
     门测同词钉住）。 }
   kHttpIdleTimeoutPrefix = 'http transport error: sse idle timeout (no chunk for ';
   kHttpIdleTimeoutSuffix = ' ms)';
+  { P2-132 兜底拷贝叶常量唯一文本环（双前缀；
+    FallbackCopy 双腿 + 异类 foreign 一腿同词消费，门测同词钉住）。 }
+  kHttpFallbackCopyPrefix = 'http transport error: fallback copy: ';
+  kHttpFallbackCopyForeignPrefix = 'http transport error: fallback copy foreign: ';
 
 { P2-129 传输文面纯函数（叶常量唯一文本环） }
 function HttpNoTransportText: string; inline;
@@ -186,6 +195,17 @@ end;
 function HttpIdleTimeoutText(AIdleMs: Integer): string;
 begin
   Result := kHttpIdleTimeoutPrefix + IntToStr(AIdleMs) + kHttpIdleTimeoutSuffix;
+end;
+
+{ P2-132 兜底拷贝文面纯函数（叶常量唯一文本环） }
+function HttpFallbackCopyText(const AErr: string): string; inline;
+begin
+  Result := kHttpFallbackCopyPrefix + AErr;
+end;
+
+function HttpFallbackCopyForeignText(const AErr: string): string; inline;
+begin
+  Result := kHttpFallbackCopyForeignPrefix + AErr;
 end;
 
 { ── K65 活流出站 v2 ──────────────────────────────────────────────────
@@ -1206,11 +1226,11 @@ begin
           { 拷贝失败 = 体读半途中断：必须落错误定稿，绝不能 200 空文本成功
            （K69 最后一块）。异类同样封口（B10：feeder 线程不逃逸）。 }
           on E: ECore do
-            Msg := 'http transport error: fallback copy: ' + E.Message;
+            Msg := HttpFallbackCopyText(E.Message);
           on E: ENextPasError do
-            Msg := 'http transport error: fallback copy: ' + E.Message;
+            Msg := HttpFallbackCopyText(E.Message);
           on E: TObject do
-            Msg := 'http transport error: fallback copy foreign: ' + CurrentExceptionMessage;
+            Msg := HttpFallbackCopyForeignText(CurrentExceptionMessage);
         end;
       end;
     except
