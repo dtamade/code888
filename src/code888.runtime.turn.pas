@@ -864,7 +864,7 @@ begin
       if ToolRes.Error <> '' then
         ToolRes := MakeToolResultError(ACall.Id, esExecuting, ToolRes.Error)
       else
-        ToolRes := MakeToolResultError(ACall.Id, esExecuting, 'tool returned false');
+        ToolRes := MakeToolResultError(ACall.Id, esExecuting, code888.runtime.subagent.SubagentToolReturnedFalseText);
     end;
   finally
     ReleaseFileLane;

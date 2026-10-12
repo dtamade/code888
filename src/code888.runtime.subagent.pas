@@ -250,6 +250,9 @@ const
   { P2-95：内部异常文面（唯一文本环：ECore 非预算腿 + ENextPasError 腿同词
     消费，门测同词钉住，改词即红）。 }
   kSubagentInternal = 'run_agent: internal: ';
+  { P2-96：工具假返文面（唯一文本环：turn 主路腿 + subagent 嵌套腿同词
+    消费，门测同词钉住，改词即红）。 }
+  kSubagentToolReturnedFalse = 'tool returned false';
   { bare 'recent' 缺 N 时的默认条数（单源 seeds） }
   kForkDefaultRecent = code888.runtime.subagent.seeds.kForkDefaultRecent;
 
@@ -384,6 +387,9 @@ function SubagentCancelledText: string; inline;
 { P2-95 内部异常文面纯函数（叶常量唯一文本环；ECore 非预算腿 +
   ENextPasError 腿同词消费，门测同词钉住，改词即红）。 }
 function SubagentInternalText(const AMsg: string): string; inline;
+{ P2-96 工具假返文面纯函数（叶常量唯一文本环；turn 主路腿 + subagent
+  嵌套腿同词消费，门测同词钉住，改词即红）。 }
+function SubagentToolReturnedFalseText: string; inline;
 { True=已决断（APart 已填，调用方 Continue），False=放行执行 }
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
@@ -855,6 +861,12 @@ begin
   Result := kSubagentInternal + AMsg;
 end;
 
+{ P2-96 工具假返文面纯函数（叶常量唯一文本环） }
+function SubagentToolReturnedFalseText: string; inline;
+begin
+  Result := kSubagentToolReturnedFalse;
+end;
+
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
   out APart: TPart): Boolean;
@@ -1315,7 +1327,7 @@ begin
         if ToolRes.Error <> '' then
           ToolRes := MakeToolResultError(SubCalls[I].Id, esExecuting, ToolRes.Error)
         else
-          ToolRes := MakeToolResultError(SubCalls[I].Id, esExecuting, 'tool returned false');
+          ToolRes := MakeToolResultError(SubCalls[I].Id, esExecuting, SubagentToolReturnedFalseText);
       end;
       { E-series T-E2：与 turn 主路同序（先 hook 后截断）；Mb 取有效值，
         未配 0→512 与 ToolExec 具名前缀一致；旧槽无快照时同样走缺省有效值

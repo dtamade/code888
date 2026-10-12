@@ -2095,6 +2095,18 @@ begin
   CheckTrue(Pos('boom', S) > 0, 'internal message kept');
 end;
 
+{ P2-96：工具假返文面单源（纯面直测：纯函数确定 + 字面钉住；
+  turn 主路腿 + subagent 嵌套腿生产同调，改词即红）。 }
+procedure TestSubagentToolReturnedFalseTextSingleSource;
+var
+  S: string;
+begin
+  S := code888.runtime.subagent.SubagentToolReturnedFalseText;
+  CheckEqual(S, code888.runtime.subagent.SubagentToolReturnedFalseText,
+    'returned-false wrapper deterministic');
+  CheckEqual('tool returned false', S, 'returned-false word pinned');
+end;
+
 procedure TestTurnMixedSerial;
 var
   Sess: TSession;
@@ -2243,6 +2255,7 @@ begin
   T.Test('D2-T1 exec single seat turn path', @TestExecSingleSeatTurnPath);
   T.Test('P2-92 turn invoke-not-found single-source', @TestTurnInvokeNotFoundSingleSource);
   T.Test('P2-95 subagent internal text single-source', @TestSubagentInternalTextSingleSource);
+  T.Test('P2-96 tool returned-false text single-source', @TestSubagentToolReturnedFalseTextSingleSource);
   if not T.Run then
     Halt(1);
 end.
