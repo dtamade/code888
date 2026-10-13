@@ -20,6 +20,7 @@ uses
   nextpas.core.base,
   nextpas.core.git.intf,
   code888.session.core,
+  code888.session.index,
   code888.session.project,
   code888.session.checkpoint,
   code888.session.migration;
@@ -48,6 +49,10 @@ type
   TSessionBriefArray = array of TSessionBrief;
   { W7 全局搜索命中：全量表下标数组（会话→树映射未立前仅展示计数） }
   TGlobalSearchSessionHits = array of Integer;
+  { S-T1 真分页 cursor 记录（门面透传 index 单源；调用方不解析） }
+  TSessionPageCursor = code888.session.index.TSessionPageCursor;
+  { S-T6 索引健康快照（门面透传 index 单源；只读） }
+  TSessionIndexHealth = code888.session.index.TSessionIndexHealth;
 
 // —— 类型透传（project）——
 type
@@ -86,7 +91,7 @@ procedure RequireValidSessionId(const AId, ACtx: string); inline;
 function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession; inline;
 function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession; inline;
 { F-series Wave 4a: 命名 fork 薄转发（ATitle='' 即默认 Title+' (fork)'；实现单源 core） }
-function ForkSessionEx(const AHome, ASourceId, ABeforeMessageId, ATitle: string): TSession; inline;
+function ForkSessionEx(const AHome, ASourceId, ABeforeMessageId, ATitle: string): TSession;
 { F-series Wave 1c/1d: 分支查询与预览薄转发（实现单源 core；TUI 经本门面取用，不直连 core） }
 function ListForkChildren(const AHome, AWorkspaceKey, AParentId: string): TSessionMetaArray; inline;
 type
@@ -106,9 +111,18 @@ function EmptySessionBudget: TSessionBudget; inline;
 function MetaToJSON(const M: TSessionMeta): string; inline;
 function TryMetaFromJSON(const Json: string; out M: TSessionMeta; out Err: string): Boolean; inline;
 function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string; out M: TSessionMeta; out Err: string): Boolean; inline;
-function RenameSession(const AHome, AWorkspaceKey, ASessionId, ANewTitle: string): Boolean; inline;
+function RenameSession(const AHome, AWorkspaceKey, ASessionId, ANewTitle: string): Boolean;
 function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer; inline;
 function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string; ALoaded: Integer): Boolean; inline;
+{ S-T1 真分页薄转发（实现单源 index/core；cursor 非法即从头；limit<=0 即全量） }
+function SessionIndexListPaged(const AHome, AWorkspaceKey: string;
+  ALimit: Integer; const ACursor: string; out ANextCursor: string;
+  out AMore: Boolean; AIncludeHidden: Boolean = False): TSessionMetaArray;
+function SessionEventListPaged(const AHome, AWorkspaceKey, ASessionId: string;
+  AAfterSeq: Int64; ALimit: Integer; out ANextSeq: Int64;
+  out AMore: Boolean): TStringArray;
+{ S-T6 健康快照薄转发（实现单源 index；只读） }
+function SessionIndexHealth(const AHome, AWorkspaceKey: string): TSessionIndexHealth;
 { 三字段窄投影（内部经 session.index 派生缓存，缺失/损坏自动重建；
   字符串赋值引用计数零字符拷贝，单次预分配线性投影） }
 function TrySessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;
@@ -158,8 +172,7 @@ implementation
 
 uses
   nextpas.core.exception,
-  nextpas.core.text.conv,
-  code888.session.index;
+  nextpas.core.text.conv;
 
 function Code888Home: string; inline;
 begin
@@ -201,9 +214,21 @@ begin
   Result := code888.session.core.ForkSession(AHome, ASourceId, ABeforeMessageId);
 end;
 
-function ForkSessionEx(const AHome, ASourceId, ABeforeMessageId, ATitle: string): TSession; inline;
+function ForkSessionEx(const AHome, ASourceId, ABeforeMessageId, ATitle: string): TSession;
+var
+  WKey: string;
 begin
   Result := code888.session.core.ForkSessionEx(AHome, ASourceId, ABeforeMessageId, ATitle);
+  { S-T5 写路径增量：fork 成功后增量 upsert（失败降级读侧重建，不抛；
+    CreatePersistedSession 批量建档路径不接（O(n²) 写放大），读侧重建覆盖） }
+  try
+    WKey := Result.WorkspaceKey;
+    if WKey <> '' then
+      code888.session.index.SessionIndexUpdate(AHome, WKey, Result.Id);
+  except
+    on E: Exception do
+      ;
+  end;
 end;
 
 function ListForkChildren(const AHome, AWorkspaceKey, AParentId: string): TSessionMetaArray; inline;
@@ -299,6 +324,27 @@ end;
 function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string; ALoaded: Integer): Boolean; inline;
 begin
   Result := code888.session.core.DiskHasMoreEvents(AHome, AWorkspaceKey, ASessionId, ALoaded);
+end;
+
+function SessionIndexListPaged(const AHome, AWorkspaceKey: string;
+  ALimit: Integer; const ACursor: string; out ANextCursor: string;
+  out AMore: Boolean; AIncludeHidden: Boolean): TSessionMetaArray;
+begin
+  Result := code888.session.index.SessionIndexListPaged(AHome, AWorkspaceKey,
+    ALimit, ACursor, ANextCursor, AMore, AIncludeHidden);
+end;
+
+function SessionEventListPaged(const AHome, AWorkspaceKey, ASessionId: string;
+  AAfterSeq: Int64; ALimit: Integer; out ANextSeq: Int64;
+  out AMore: Boolean): TStringArray;
+begin
+  Result := code888.session.core.SessionEventListPaged(AHome, AWorkspaceKey,
+    ASessionId, AAfterSeq, ALimit, ANextSeq, AMore);
+end;
+
+function SessionIndexHealth(const AHome, AWorkspaceKey: string): TSessionIndexHealth;
+begin
+  Result := code888.session.index.SessionIndexHealth(AHome, AWorkspaceKey);
 end;
 
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution; inline;

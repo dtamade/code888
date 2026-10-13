@@ -46,6 +46,24 @@ type
     PruneTools: Boolean;
   end;
 
+  { S-T1 真分页 keyset cursor（不透明 base64；解码失败即非法游标从头） }
+  TSessionPageCursor = record
+    AnchorUpdatedAt: string;
+    AnchorId: string;
+    Valid: Boolean;
+  end;
+
+  { S-T6 索引健康只读快照（无锁快照；损坏/版本/租约状态可查询） }
+  TSessionIndexHealth = record
+    NumScanned: Integer;
+    ReachedCap: Boolean;
+    Skipped: Integer;
+    Unchanged: Integer;
+    BytesRead: Int64;
+    BootstrapGen: Integer;
+    Healthy: Boolean;
+  end;
+
 { 索引路径（sessions/<wkey>/index.json；空参即 ''） }
 function SessionIndexPath(const AHome, AWorkspaceKey: string): string;
 { 增量更新（单 peek 单 upsert；peek 失败 False；写回失败 False） }
@@ -79,11 +97,26 @@ function DefaultTwoPassPolicy: TTwoPassPolicy;
 function TwoPassSelect(AMsgCount, AKeepLast: Integer): Integer;
 function TwoPassAssemble(const ASummary: string; AKept,
   ADropped: Integer): string;
+{ S-T1 真分页（keyset；不透明 cursor；limit+1 探边；旧全量入口保留兼容） }
+function SessionPageCursorEncode(const AUpdatedAt, AId: string): string;
+function SessionPageCursorDecode(const ACursor: string; out AUpdatedAt,
+  AId: string): Boolean;
+function SessionIndexListPaged(const AHome, AWorkspaceKey: string;
+  ALimit: Integer; const ACursor: string; out ANextCursor: string;
+  out AMore: Boolean; AIncludeHidden: Boolean = False): TSessionMetaArray;
+{ S-T4 查询整形（切分→丢空→保守 stemming→AND；CJK raw 保底；契约不变） }
+function FtsStemToken(const S: string): string;
+function FtsBuildMatchQueries(const S: string): TStringArray;
+function FtsIsDirectIdQuery(const S: string): Boolean;
+function FtsHasCjk(const S: string): Boolean;
+{ S-T6 健康快照（只读；无 IO 抛错；缺失/损坏即 Healthy=False） }
+function SessionIndexHealth(const AHome, AWorkspaceKey: string): TSessionIndexHealth;
 
 implementation
 
 uses
   nextpas.core.bytes.ops,
+  nextpas.core.encoding,
   nextpas.core.exception,
   nextpas.core.json,
   nextpas.core.json.value,
@@ -280,13 +313,15 @@ end;
 
 { M-P2F2 打分排序（同召回集 + token 打分降序 + 召回帽；零分保序缀尾；
   纯内存排序，小库可接受；打分非法即 0 不抛；长度归一待语义料校准，
-  现行 tf/idf-only）。 }
+  现行 tf/idf-only）。
+  S-series 对称收敛：非空查询一律 FtsCapHits 截帽；UUID/hex 直查短路；
+  零 token（CJK 等）走 raw 子串保底不空页；分词经 FtsBuildMatchQueries 单源。 }
 function SessionIndexFindRanked(const AHome, AWorkspaceKey, AQuery: string;
   AIncludeHidden: Boolean): TSessionMetaArray;
 var
   Base: TSessionMetaArray;
   Toks: TStringArray;
-  I, J, N: Integer;
+  I, J, N, LCap, LOut, LDirect: Integer;
   Scores: array of Double;
   Freqs: array of Integer;
   Avg: Double;
@@ -300,9 +335,30 @@ begin
   Base := SessionIndexFind(AHome, AWorkspaceKey, AQuery, AIncludeHidden);
   if Trim(AQuery) = '' then
     Exit(Base);
-  Toks := FtsTokenize(AQuery);
-  if Length(Toks) = 0 then
+  { UUID/hex 特路：id 直查，不进分词（借 grok UUID 短路思想，不抄 API） }
+  if FtsIsDirectIdQuery(AQuery) then
+  begin
+    Hay := LowerCase(Trim(AQuery));
+    LDirect := 0;
+    for I := 0 to High(Base) do
+      if Pos(Hay, LowerCase(Base[I].Id)) > 0 then
+      begin
+        Base[LDirect] := Base[I];
+        Inc(LDirect);
+      end;
+    SetLength(Base, LDirect);
+    LCap := FtsCapHits(LDirect);
+    SetLength(Base, LCap);
     Exit(Base);
+  end;
+  Toks := FtsBuildMatchQueries(AQuery);
+  if Length(Toks) = 0 then
+  begin
+    { 零 token（CJK 整段等）：raw 子串即判据，保底不空页 }
+    LCap := FtsCapHits(Length(Base));
+    SetLength(Base, LCap);
+    Exit(Base);
+  end;
   N := Length(Base);
   SetLength(Scores, N);
   SetLength(Freqs, Length(Toks));
@@ -343,6 +399,9 @@ begin
         Swapped := True;
       end;
   until not Swapped;
+  { S-series 对称：补 50 帽（CONTRACT 已有 kFtsRecallMax，本次补实现） }
+  LOut := FtsCapHits(N);
+  SetLength(Base, LOut);
   Result := Base;
 end;
 
@@ -429,6 +488,204 @@ end;
 function FtsShouldUseIndex(ASessionCount: Integer): Boolean; inline;
 begin
   Result := ASessionCount >= kFtsIndexUseThreshold;
+end;
+
+{ S-T1 不透明 keyset cursor（AnchorUpdatedAt|AnchorId 经 base64；非法即 False 从头） }
+function SessionPageCursorEncode(const AUpdatedAt, AId: string): string;
+begin
+  Result := Base64Encode(StringToBytes(AUpdatedAt + '|' + AId));
+end;
+
+function SessionPageCursorDecode(const ACursor: string; out AUpdatedAt,
+  AId: string): Boolean;
+var
+  Raw: TBytes;
+  S: string;
+  P: Integer;
+begin
+  Result := False;
+  AUpdatedAt := '';
+  AId := '';
+  if Trim(ACursor) = '' then
+    Exit;
+  try
+    Raw := Base64Decode(Trim(ACursor));
+  except
+    on E: Exception do
+      Exit;
+  end;
+  if System.Length(Raw) = 0 then
+    Exit;
+  S := BytesToString(Raw);
+  P := Pos('|', S);
+  if P <= 0 then
+    Exit;
+  AUpdatedAt := Copy(S, 1, P - 1);
+  AId := Copy(S, P + 1, System.Length(S) - P);
+  if (AUpdatedAt = '') or (AId = '') then
+    Exit;
+  Result := True;
+end;
+
+{ S-T1 keyset 分页（(updated_at DESC,id DESC) 稳定序；limit+1 探边；
+  cursor 非法/空即首面；limit<=0 即不限全量；损坏语义与 List 同：重建后分页） }
+function SessionIndexListPaged(const AHome, AWorkspaceKey: string;
+  ALimit: Integer; const ACursor: string; out ANextCursor: string;
+  out AMore: Boolean; AIncludeHidden: Boolean): TSessionMetaArray;
+var
+  All: TSessionMetaArray;
+  AU, AId: string;
+  HasCursor: Boolean;
+  I, Start, Take, N: Integer;
+
+  function IsOlder(const M: TSessionMeta): Boolean;
+  begin
+    { keyset older 谓词（借 opencode older() 思想，不抄 API）：
+      (updated_at < anchor) 或 (= 且 id < anchorId)；双键稳定不漂移 }
+    if M.UpdatedAt < AU then
+      Exit(True);
+    if M.UpdatedAt > AU then
+      Exit(False);
+    Result := M.Id < AId;
+  end;
+
+begin
+  Result := nil;
+  ANextCursor := '';
+  AMore := False;
+  All := SessionIndexList(AHome, AWorkspaceKey, AIncludeHidden);
+  if (ALimit <= 0) then
+    Exit(All);
+  HasCursor := SessionPageCursorDecode(ACursor, AU, AId);
+  Start := 0;
+  if HasCursor then
+  begin
+    Start := System.Length(All);
+    for I := 0 to System.Length(All) - 1 do
+      if IsOlder(All[I]) then
+      begin
+        Start := I;
+        Break;
+      end;
+  end;
+  if Start >= System.Length(All) then
+    Exit(nil);
+  { limit+1 探边（借 codex/opencode limit+1 思想）：多取一条判 more }
+  Take := ALimit + 1;
+  N := System.Length(All) - Start;
+  if N > Take then
+    N := Take;
+  SetLength(Result, N);
+  for I := 0 to N - 1 do
+    Result[I] := All[Start + I];
+  if System.Length(Result) > ALimit then
+  begin
+    AMore := True;
+    SetLength(Result, ALimit);
+    ANextCursor := SessionPageCursorEncode(
+      Result[System.Length(Result) - 1].UpdatedAt,
+      Result[System.Length(Result) - 1].Id);
+  end;
+end;
+
+{ S-T4 保守 stemming（仅纯字母≥4；含数字/_/-/ss 结尾保持精确；拒英文规则套中文） }
+function FtsStemToken(const S: string): string;
+var
+  I: Integer;
+begin
+  Result := S;
+  if System.Length(S) < 4 then
+    Exit;
+  for I := 1 to System.Length(S) do
+    if not (S[I] in ['a'..'z']) then
+      Exit;
+  if (System.Length(S) >= 2) and
+    (Copy(S, System.Length(S) - 1, 2) = 'ss') then
+    Exit;
+  if (System.Length(S) > 4) and (S[System.Length(S)] = 's') and
+    (S[System.Length(S) - 1] <> 's') then
+    SetLength(Result, System.Length(S) - 1);
+end;
+
+{ S-T4 CJK 判定（非 ASCII 字节存在即真；raw 保底用） }
+function FtsHasCjk(const S: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to System.Length(S) do
+    if Ord(S[I]) > 127 then
+      Exit(True);
+  Result := False;
+end;
+
+{ S-T4 UUID/hex 直查判定（连字符 UUID 或 ≥8 hex 前缀；不进分词） }
+function FtsIsDirectIdQuery(const S: string): Boolean;
+var
+  T: string;
+  I, HexN: Integer;
+begin
+  Result := False;
+  T := LowerCase(Trim(S));
+  if T = '' then
+    Exit;
+  if Pos('-', T) > 0 then
+  begin
+    HexN := 0;
+    for I := 1 to System.Length(T) do
+      if T[I] in ['0'..'9', 'a'..'f', '-'] then
+        Inc(HexN);
+    if (HexN >= 8) and (HexN = System.Length(T)) then
+      Exit(True);
+    Exit(False);
+  end;
+  if System.Length(T) < 8 then
+    Exit;
+  for I := 1 to System.Length(T) do
+    if not (T[I] in ['0'..'9', 'a'..'f']) then
+      Exit;
+  Result := True;
+end;
+
+{ S-T4 查询整形（切分→丢空→保守 stemming；零 token 即空数组由调用方 raw 保底） }
+function FtsBuildMatchQueries(const S: string): TStringArray;
+var
+  Base: TStringArray;
+  I: Integer;
+begin
+  Result := nil;
+  Base := FtsTokenize(S);
+  SetLength(Result, System.Length(Base));
+  for I := 0 to System.Length(Base) - 1 do
+    Result[I] := FtsStemToken(Base[I]);
+end;
+
+{ S-T6 健康快照（只读；index 可读即 Healthy，真源会话数附计数） }
+function SessionIndexHealth(const AHome, AWorkspaceKey: string): TSessionIndexHealth;
+var
+  Cur: TSessionMetaArray;
+  IdxPath: string;
+begin
+  Result.NumScanned := 0;
+  Result.ReachedCap := False;
+  Result.Skipped := 0;
+  Result.Unchanged := 0;
+  Result.BytesRead := 0;
+  Result.BootstrapGen := kSessionIndexVersion;
+  Result.Healthy := False;
+  IdxPath := SessionIndexPath(AHome, AWorkspaceKey);
+  if IdxPath = '' then
+    Exit;
+  if not IndexRead(IdxPath, Cur) then
+    Exit;
+  Result.NumScanned := System.Length(Cur);
+  Result.ReachedCap := System.Length(Cur) >= kFtsRecallMax;
+  try
+    Result.BytesRead := FileSize(IdxPath);
+  except
+    on E: Exception do
+      Result.BytesRead := 0;
+  end;
+  Result.Healthy := True;
 end;
 
 function DefaultTwoPassPolicy: TTwoPassPolicy;

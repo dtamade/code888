@@ -39,7 +39,8 @@ uses
   nextpas.core.text.view,
   nextpas.core.time,
   code888.protocol,
-  code888.session.core;
+  code888.session.core,
+  code888.session.index;
 
 const
   { 单检查点 patch 上限（超截断 + PatchTruncated 置位；快照拷贝不受限） }
@@ -180,6 +181,8 @@ type
 
 function EmptyCheckpoint: TCheckpoint;
 function IsValidCheckpointId(const AId: string): Boolean;
+{ S-T4 分词单源：门测直驱（委托 index.FtsTokenize；实现见实现区）。 }
+function CkptFtsTokenize(const S: string; out ATokens: TStringArray): Boolean;
 
 implementation
 
@@ -536,41 +539,13 @@ begin
   Result := PathJoin2(ACheckpointsDir, CHECKPOINT_FTS_FILE);
 end;
 
-{ ASCII 回退分词（与 session.index FtsTokenize 同形：小写/alnum/最小长；
-  core text 无词法 facade；CJK 整段即一 token，子串命中由匹配侧兜底）。 }
+{ S-T4 分词单源：委托 session.index.FtsTokenize（签名保留薄转发；
+  raw 子串兜底在匹配侧 CkptFtsTokenHits/CkptFtsQueryMatches 合一；
+  CJK 零 token 即空数组由调用方 raw 保底，不空页）。 }
 function CkptFtsTokenize(const S: string; out ATokens: TStringArray): Boolean;
-var
-  I, N: Integer;
-  C: Char;
-  Cur: string;
 begin
   Result := True;
-  SetLength(ATokens, 0);
-  N := 0;
-  Cur := '';
-  for I := 1 to Length(S) do
-  begin
-    C := S[I];
-    if (C >= 'A') and (C <= 'Z') then
-      C := Chr(Ord(C) + 32);
-    if ((C >= 'a') and (C <= 'z')) or ((C >= '0') and (C <= '9')) then
-      Cur := Cur + C
-    else
-    begin
-      if Length(Cur) >= kCkptFtsMinTokenLen then
-      begin
-        SetLength(ATokens, N + 1);
-        ATokens[N] := Cur;
-        Inc(N);
-      end;
-      Cur := '';
-    end;
-  end;
-  if Length(Cur) >= kCkptFtsMinTokenLen then
-  begin
-    SetLength(ATokens, N + 1);
-    ATokens[N] := Cur;
-  end;
+  ATokens := FtsTokenize(S);
 end;
 
 { 摘要面取词：label + 文件 relpath（快照文件内容不进索引，双轨分离）。 }

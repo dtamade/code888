@@ -333,6 +333,10 @@ function IsForkAdmittedKind(const AKind: string): Boolean; inline;
 function SessionMetaHasMessages(const M: TSessionMeta): Boolean; inline;
 { W3 S6 删文件单源（空 path 即 False；缺失亦 True；删败 False；异常 False） }
 function DropFileIfExists(const APath: string): Boolean;
+{ S-T1 事件真分页（afterSeq 追尾；只读；limit+1 探边；非法即空游标从头） }
+function SessionEventListPaged(const AHome, AWorkspaceKey, ASessionId: string;
+  AAfterSeq: Int64; ALimit: Integer; out ANextSeq: Int64;
+  out AMore: Boolean): TStringArray;
 
 implementation
 
@@ -2855,6 +2859,70 @@ begin
     Exit;
   end;
   Result := CountEventLinesOnDisk(AHome, AWorkspaceKey, ASessionId) > ALoaded;
+end;
+
+{ S-T1 事件真分页（afterSeq 追尾；行位 1-based；limit+1 探边；
+  limit<=0 即全量；读错 fail-open 空页；调用方按行位续传） }
+function SessionEventListPaged(const AHome, AWorkspaceKey, ASessionId: string;
+  AAfterSeq: Int64; ALimit: Integer; out ANextSeq: Int64;
+  out AMore: Boolean): TStringArray;
+var
+  Path: string;
+  Lines: TStringArray;
+  I, N, Seq, Take: Integer;
+begin
+  Result := nil;
+  ANextSeq := AAfterSeq;
+  AMore := False;
+  if not IsValidSessionId(ASessionId) then
+    Exit;
+  Path := PathJoin2(SessionPersistPath(AHome, AWorkspaceKey, ASessionId), 'events.jsonl');
+  if not Exists(Path) then
+    Exit;
+  try
+    Lines := ReadFileLines(Path);
+  except
+    on E: ECore do
+      Exit;
+    on E: ENextPasError do
+      Exit;
+  end;
+  if AAfterSeq < 0 then
+    AAfterSeq := 0;
+  { 上限：limit<=0 即不限（容量按全文件行数）；否则 limit+1 探边 }
+  if ALimit <= 0 then
+    Take := System.Length(Lines) + 1
+  else
+    Take := ALimit + 1;
+  { 单遍收集 afterSeq 之后非空行，最多 Take 条（limit+1 探边） }
+  N := 0;
+  SetLength(Result, Take);
+  Seq := 0;
+  for I := 0 to System.High(Lines) do
+  begin
+    if Trim(Lines[I]) = '' then
+      Continue;
+    Inc(Seq);
+    if Seq <= AAfterSeq then
+      Continue;
+    if N < System.Length(Result) then
+      Result[N] := Lines[I];
+    Inc(N);
+    if N >= Take then
+      Break;
+  end;
+  if (ALimit > 0) and (N > ALimit) then
+  begin
+    AMore := True;
+    SetLength(Result, ALimit);
+    ANextSeq := AAfterSeq + ALimit;
+  end
+  else
+  begin
+    if N < System.Length(Result) then
+      SetLength(Result, N);
+    ANextSeq := AAfterSeq + N;
+  end;
 end;
 
 end.

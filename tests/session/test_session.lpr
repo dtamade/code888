@@ -6247,6 +6247,121 @@ begin
   end;
 end;
 
+{ S-T1 真分页 keyset cursor（shipped SessionPageCursorEncode/Decode 直驱：
+  不透明往返保真；非法即 False 从头）。 }
+procedure TestSPageCursorRoundTrip;
+var
+  U, I: string;
+begin
+  CheckTrue(SessionPageCursorDecode(SessionPageCursorEncode('2026-10-13', 'abc123'), U, I), 'round-trip decodes');
+  CheckEqual('2026-10-13', U, 'anchor updated');
+  CheckEqual('abc123', I, 'anchor id');
+  CheckFalse(SessionPageCursorDecode('', U, I), 'empty illegal');
+  CheckFalse(SessionPageCursorDecode('!!!not-base64!!!', U, I), 'garbage illegal');
+  CheckFalse(SessionPageCursorDecode('bm90LWEta3k=', U, I), 'no-separator illegal');
+end;
+
+{ S-T1 事件真分页（shipped SessionEventListPaged 直驱：真落盘两消息 +
+  FlushPersist 后 limit+1 探边 + afterSeq 追尾）。 }
+procedure TestSEventListPaged;
+var
+  Home, WKey: string;
+  S: TSession;
+  Got: TStringArray;
+  Next: Int64;
+  More: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-sevp-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/sevp');
+  S := CreatePersistedSession(Home, '/ws/sevp', 'sevp1');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'one'), 'test');
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'two'), 'test');
+    S.FlushPersist;
+    Got := SessionEventListPaged(Home, WKey, 'sevp1', 0, 1, Next, More);
+    CheckEqual(Int64(1), Int64(Length(Got)), 'first page one row');
+    CheckTrue(More, 'more after first page');
+    CheckEqual(Int64(1), Next, 'next seq advances one');
+    Got := SessionEventListPaged(Home, WKey, 'sevp1', Next, 10, Next, More);
+    CheckEqual(Int64(1), Int64(Length(Got)), 'second page one row');
+    CheckFalse(More, 'no more at tail');
+    Got := SessionEventListPaged(Home, WKey, 'sevp1', 0, 0, Next, More);
+    CheckEqual(Int64(2), Int64(Length(Got)), 'limit zero full');
+    Got := SessionEventListPaged(Home, WKey, 'sevp1', 0, 1, Next, More);
+    CheckTrue(Pos('one', Got[0]) > 0, 'page order head first');
+  finally
+    S.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ S-T4 查询整形（shipped FtsStemToken/FtsBuildMatchQueries/
+  FtsIsDirectIdQuery/FtsHasCjk 直驱）。 }
+procedure TestSFtsQueryShaping;
+var
+  Q: TStringArray;
+begin
+  CheckEqual('run', FtsStemToken('run'), 'short kept');
+  CheckEqual('runs', FtsStemToken('runs'), 'len4 kept');
+  CheckEqual('book', FtsStemToken('books'), 'plural stemmed');
+  CheckEqual('class', FtsStemToken('class'), 'ss kept');
+  CheckTrue(FtsHasCjk('修复构建'), 'cjk true');
+  CheckFalse(FtsHasCjk('hello'), 'ascii false');
+  CheckTrue(FtsIsDirectIdQuery('abcdef12'), 'hex direct');
+  CheckTrue(FtsIsDirectIdQuery('123e4567-e89b-12d3-a456-426614174000'), 'uuid direct');
+  CheckFalse(FtsIsDirectIdQuery('hello world'), 'text not direct');
+  Q := FtsBuildMatchQueries('running fast');
+  CheckEqual(Int64(2), Int64(Length(Q)), 'two queries');
+  CheckEqual('running', Q[0], 'first kept');
+  Q := FtsBuildMatchQueries('修复');
+  CheckEqual(Int64(0), Int64(Length(Q)), 'cjk zero tokens');
+end;
+
+{ S-T4 分词单源（shipped CkptFtsTokenize 委托 index.FtsTokenize：同输入同输出）。 }
+procedure TestSCkptTokenizeSingleSource;
+var
+  A, B: TStringArray;
+  I: Integer;
+begin
+  CheckTrue(CkptFtsTokenize('Hello, World!', A), 'ckpt tokenizes');
+  B := FtsTokenize('Hello, World!');
+  CheckEqual(Int64(Length(B)), Int64(Length(A)), 'same count');
+  for I := 0 to High(A) do
+    CheckEqual(B[I], A[I], 'token agreement');
+  CheckTrue(CkptFtsTokenize('', A), 'empty ok');
+  CheckEqual(Int64(0), Int64(Length(A)), 'empty none');
+end;
+
+{ S-T6 索引健康快照（shipped SessionIndexHealth 直驱：建档两会话后 Healthy）。 }
+procedure TestSIndexHealth;
+var
+  Home, WKey: string;
+  S: TSession;
+  H: TSessionIndexHealth;
+  Got: TSessionMetaArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-shealth-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/shealth');
+  S := CreatePersistedSession(Home, '/ws/shealth', 'sh1');
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/shealth', 'sh2');
+  S.Free;
+  Got := SessionIndexList(Home, WKey);
+  CheckEqual(Int64(2), Int64(Length(Got)), 'index built');
+  H := SessionIndexHealth(Home, WKey);
+  CheckTrue(H.Healthy, 'healthy after build');
+  CheckEqual(Int64(2), Int64(H.NumScanned), 'two scanned');
+  H := SessionIndexHealth(PathJoin2(GetTempDir, 'code888-shealth-nohome-' + IntToStr(Random(1000000))), 'k');
+  CheckFalse(H.Healthy, 'missing home unhealthy');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 
 begin
   Randomize;
@@ -6421,6 +6536,11 @@ begin
   T.Test('F torn-tail scan vs load divergence', @TestFTornTailScanVsLoadDivergence);
   T.Test('F concurrent double fork', @TestFConcurrentDoubleFork);
   T.Test('F global search facade', @TestFGlobalSearchFacade);
+  T.Test('S-T1 page cursor round-trip', @TestSPageCursorRoundTrip);
+  T.Test('S-T1 event list paged', @TestSEventListPaged);
+  T.Test('S-T4 fts query shaping', @TestSFtsQueryShaping);
+  T.Test('S-T4 ckpt tokenize single-source', @TestSCkptTokenizeSingleSource);
+  T.Test('S-T6 index health', @TestSIndexHealth);
   if not T.Run then
     Halt(1);
 end.
