@@ -851,17 +851,32 @@ begin
       { L6 T4 + D2-T1/T6/E-T6：RAM 乘法纯判定 + exec 槽非阻塞占位。
         D2-T1 单占位：filelane 已持 scExec 时窄槽只做预算纯检，跳过二次
         TryEnter（一调用一席位，席位归属 filelane，finally 经 ReleaseFileLane
-        归还）；E-T6 nil 门早退：stub 宿主门=nil 时跳过预算纯检与占位直调
-        Invoke；活门取门 live RunningCap/QueuedCap + SnapshotChannel 诊断，
+        归还）；E-T6 nil 门冻结常量纯检直通：stub 宿主门=nil 时预算纯检用
+        kSchedExec* 冻结常量 + 零快照（不建临时门），通过直调 Invoke；
+        活门取门 live RunningCap/QueuedCap + SnapshotChannel 诊断，
         最终以 TryEnter/预算为准；深度 1 纪律保持。
         E-series T-E1：准入统一用有效 MB（0 未配→512），与 ToolExec
         Resolve 同值，小 RAM 未配不再多放行。 }
       LExecEffMb := SchedExecEffectiveMb(ExecSnap.ExecMemLimitMb);
       if FTeam.SchedGate = nil then
       begin
-        { E-T6：nil 门早退直调（stub 无门：无预算纯检、无占位、无快照）。 }
-        LExecSlotHeld := False;
-        InvokeOk := ExecInv(ExecSnap, InputVal, ToolRes);
+        { E-T6：nil 门冻结常量纯检直通（stub 无门：预算纯检用 kSchedExec*
+          冻结常量 + 零运行/排队快照，不建临时门；通过即直调无占位，
+          拒绝即具名错误；与旧临时门快照 (0,0) 行为等值）。 }
+        LExecAdmit := SchedExecAdmit(kSchedExecMaxRunning, kSchedExecMaxQueued,
+          0, 0, LExecEffMb, SchedExecRamBytes);
+        if LExecAdmit <> sdRun then
+        begin
+          GateReason := SchedExecAdmitReason(kSchedExecMaxRunning,
+            kSchedExecMaxQueued, 0, 0, LExecEffMb, SchedExecRamBytes);
+          ToolRes.Error := GateReason;
+          InvokeOk := False;
+        end
+        else
+        begin
+          LExecSlotHeld := False;
+          InvokeOk := ExecInv(ExecSnap, InputVal, ToolRes);
+        end;
       end
       else
       begin

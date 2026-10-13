@@ -477,7 +477,7 @@ function GetState: SessionSnapshot;
   filelane/scAgent 槽亦安全；嵌套路走进程共享门，per-runtime 门拦不住
   跨会话并发）。stub 宿主门=nil 时纯判定守旧 + 跳过占位（`test_steer/
   subagent_fake/TK78` 桩语义）。
-- 门测：`tests/runtime/test_sched.lpr` **59 用例**
+- 门测：`tests/runtime/test_sched.lpr` **60 用例**
  （D37 九项：默认钉死 + 映射矩阵 + 放行 + agent 通道排队/拒绝 +
   通道排队/拒绝 + 全局优先 + 同路径串行 + 50 agent 进 8 跑 42 排；
   E1 六项：占位峰值 + 排队唤醒 + 队列满具名拒绝 + 取消/超时 +
@@ -495,6 +495,7 @@ function GetState: SessionSnapshot;
   G0-4 shed 等待双面（payload wait 零/正 + diag wait 零/正同源）；
   R-G16/R-G19/R-G20/K补刀四项：计时钳零 + 拒因状态全覆盖 + 通道名七加未知冻结 + 小帽排队拒绝；
   E-T2 一项：peak 并列单源（与 shed 同函数族，键零新增）；
+  E-T6 一项：nil 门冻结纯检（冻结帽 + 零快照，预算内放行超预算具名 shed，不建临时门）；
   `tests/runtime/test_jobs.lpr` **36 用例**（D32 九项：key 严格判定 +
   启动/等待/超时/取消/转前台/回注幂等/表满/未知；E2 四项：占位/落轨释 +
   门满具名 + 表门两道独立 + 双注册表共享门；E3 一项：turn 文件 lane
