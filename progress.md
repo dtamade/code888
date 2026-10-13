@@ -171,3 +171,20 @@
   - 未验证：`make test-*` 经默认 sibling `NEXTPAS_CORE` 路径仍 pin 漂移（本 worktree 预存外部状态，非本轮引入；本次全量证据经 `NEXTPAS_CORE=/home/dtamade/projects/nextPas/core` 直编直跑同源取得）；`FULL=1` 全量门按槽位纪律延后。
 - 结论：E-T1..T8 全落地，E-G1..G30 + E-O1 部分 31 项逐行闭环，验收标准全达成，无范围漂移。
 - 下一步：分组提交（本轮）；`FULL=1 make test-full` 收尾复验另轮。
+
+## R9-fix Skeptic四项补齐（nil-gate等值+全量证据重建）
+
+- 时间：开始 2026-10-14 06:30，结束 2026-10-14 07:25（UTC）
+- 目标：关闭验证面板四项：nil-gate预算跳过bug、tests.log全量transcript、bench-check绿色、E6全序列。
+- 改动：
+  - `src/code888.runtime.turn.pas`：nil分支改冻结常量纯检（`SchedExecAdmit/Reason(kSchedExecMaxRunning,kSchedExecMaxQueued,0,0,...)`，通过直调、拒绝具名，不建临时门，与旧快照(0,0)等值）；注释同步。
+  - `tests/runtime/test_sched.lpr`：新增 `TestNilGateBudgetEnforced` 腿（同参run/queue/shed三断言），注册 `nil gate budget enforced (E-T6)`；60/0/0。
+  - `docs/runtime/tests/focused-gate.md`：+TC-SCHED-060行，59→60，合计96→97，覆盖行扩展；`docs/runtime/CONTRACT.md`：59→60用例 + E-T6枚举项。
+  - 提交 `952ae21b`（4文件 +46/-9）。
+- 验证：
+  - clean core：`git archive d50572fc53` pin rev抽到 `{SCRATCH}/core-src`（src-only），`check-core-pin.sh` PASS。
+  - tests.log：六套件全量transcript（sched 60/jobs 36/daemon 82/protocol 70/session 173/tools 275，均为0失败0跳过）。
+  - accept.log（E6 accept3）：check-modules/duplication/docs-check/gen-test-count/test-runtime/test-server/test-session/bench-check exit全0，`accept3 exit=0`。
+  - bench_check.out：各轮 `bench-check: 全部断言通过`，零FAIL（有WARN零红）；sched 7阈值PASS，wait-observe no-threshold。
+  - `git diff --check`干净；TODO/占位零命中。
+- 结论：四项gap全关闭，无范围漂移。
