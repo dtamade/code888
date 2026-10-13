@@ -759,7 +759,7 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 | ListDir | error quad：空根/越界具名；capabilities：ReadCap 全集声明不变 |
 | GitStatus | error quad：无仓库具名；billing：只读调用计 `ToolCalls+1` |
 | GitDiff | error quad：无仓库具名；stream：大 diff 进度块 + 终态 |
-| WriteFile | error quad：越界/写失败具名；BehaviorVersion：写路径走 `(1,0)` 门 |
+| WriteFile | error quad：空 path/越界/写失败具名（空 content 合法，写空文件）；BehaviorVersion：写路径走 `(1,0)` 门 |
 | Exec | error quad：白名单/超时/复核具名；stream：输出块 + 终态必须有 Terminal |
 | run_agent | error quad：prompt 缺失/预算具名；background 走 jobs D32 回注（语义不变） |
 | todo | error quad：空表具名；merge_defaults：Timeout 取缺省 |

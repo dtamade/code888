@@ -9,7 +9,8 @@ program test_protocol;
 uses
   nextpas.core.base,
   nextpas.core.test,
-  code888.protocol;
+  code888.protocol,
+  code888.protocol.types;
 
 var
   T: TTestSuite;
@@ -177,6 +178,31 @@ begin
   R := MakeToolResultError('c1', esExecuting, 'boom');
   AssertOk(ValidateToolResult(R, Err), Err, 'error with stage');
   CheckTrue(Pos('[Executing]', R.Error) = 1, 'exec prefix');
+end;
+
+procedure TestTypesClearSingleSource;
+var
+  C: TToolCall;
+  R: TToolResult;
+  P: TPart;
+begin
+  { Audit fix: codec/fold Clear* delegate onto types (single source). }
+  C := MakeToolCall('c1', 'Read', '{"a":1}', tsCompleted);
+  ClearToolCall(C);
+  CheckEqual('', C.Id, 'call id cleared');
+  CheckEqual('', C.Name, 'call name cleared');
+  CheckEqual('', string(C.Input), 'call input cleared');
+  CheckEqual(Ord(tsPending), Ord(C.Status), 'call status reset');
+  R := MakeToolResultOkText('c1', 'hello');
+  ClearToolResult(R);
+  CheckEqual('', R.Id, 'result id cleared');
+  CheckFalse(R.Ok, 'result ok cleared');
+  CheckEqual('', R.Text, 'result text cleared');
+  P := MakeTextPart('t');
+  ClearPartPayload(P);
+  CheckEqual('', P.Text, 'part text cleared');
+  CheckEqual('{}', string(JsonObjOrEmpty('')), 'empty obj');
+  CheckEqual('{"a":1}', string(JsonObjOrEmpty('{"a":1}')), 'passthrough');
 end;
 
 procedure TestFuncBudget;
@@ -1497,6 +1523,7 @@ begin
   T.Test('FUNC tool spec', @TestFuncToolSpec);
   T.Test('FUNC tool call status', @TestFuncToolCallStatus);
   T.Test('FUNC tool result', @TestFuncToolResult);
+  T.Test('FUNC types clear single source', @TestTypesClearSingleSource);
   T.Test('FUNC budget mount', @TestFuncBudget);
   T.Test('FUNC stream delta lifecycle', @TestFuncStreamDeltaLifecycle);
   T.Test('FUNC usage visible', @TestFuncUsageVisible);

@@ -119,7 +119,7 @@ function RelayAuditClipDetail(const ADetail: string): string;
 begin
   if Length(ADetail) <= kRelayAuditDetailMax then
     Exit(ADetail);
-  Result := System.Copy(ADetail, 1, kRelayAuditDetailMax) + '...[truncated]';
+  Result := Copy(ADetail, 1, kRelayAuditDetailMax) + '...[truncated]';
 end;
 
 procedure RelayAuditAppend(var L: TRelayAuditLog; AKind: TRelayAuditKind;

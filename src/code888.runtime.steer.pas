@@ -193,6 +193,7 @@ begin
   FMu.Acquire;
   try
     FItems := nil;
+    FDropped := 0;
   finally
     FMu.Release;
   end;

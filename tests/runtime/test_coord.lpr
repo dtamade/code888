@@ -14,7 +14,8 @@ uses
   nextpas.core.base,
   nextpas.core.test,
   code888.protocol,
-  code888.runtime.coord;
+  code888.runtime.coord,
+  code888.runtime.jobs;
 
 var
   T: TTestSuite;
@@ -87,12 +88,22 @@ begin
     CoordBackgroundFinishedText('job1', False)) > 0, 'failed text');
 end;
 
+procedure TestCoordStartedDelegates;
+begin
+  { Audit fix: coord started text delegates to jobs.JobStartedText. }
+  CheckEqual(JobStartedText('job1'), CoordBackgroundStartedText('job1'),
+    'started delegates single source');
+  CheckEqual(JobStartedText('x-9'), CoordBackgroundStartedText('x-9'),
+    'started delegates id');
+end;
+
 begin
   T := TTestSuite.Create('coord');
   T.Test('admit queue state', @TestAdmitQueueState);
   T.Test('deadline quota', @TestDeadlineQuota);
   T.Test('resolution precedence', @TestResolution);
   T.Test('cancel matrix background', @TestCancelMatrixBackground);
+  T.Test('started delegates jobs', @TestCoordStartedDelegates);
   if not T.Run then
     Halt(1);
 end.
