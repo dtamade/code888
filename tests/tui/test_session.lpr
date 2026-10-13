@@ -8786,7 +8786,7 @@ begin
   end;
 end;
 
-{ FH-E: 回退折叠口径——ASCII LowerCase + 逐行子串（与树内 UTF8ToLower 差异书面见
+{ FH-E + T-T4: 回退折叠口径——UTF8ToLower + 逐行子串（与树内同判据；
   session CONTRACT；CJK 逐字节子串可命中，ß 不折 ss 与树内一致）；上限走 FtsCapHits。 }
 procedure TestFSearchFallbackFold;
 var
@@ -8810,6 +8810,31 @@ begin
   CheckEqual(Int64(0), Int64(Length(V)), 'empty query empty');
   V := GlobalSearchFallback(Msgs, '   ');
   CheckEqual(Int64(0), Int64(Length(V)), 'blank query empty');
+end;
+
+{ T-T4: 回退大小写统一 UTF8ToLower（ASCII 行为等值 + 非 ASCII 逐码位折叠；
+  无归一化：'naive' 不命中 'naïve'）。 }
+procedure TestFSearchFallbackUnicodeFold;
+var
+  Msgs: array of string;
+  V: TGlobalSearchHits;
+begin
+  System.SetLength(Msgs, 4);
+  Msgs[0] := 'CAFÉ au lait';
+  Msgs[1] := 'naïve approach';
+  Msgs[2] := 'STRASSE note';
+  Msgs[3] := 'unrelated';
+  V := GlobalSearchFallback(Msgs, 'café');
+  CheckEqual(Int64(1), Int64(Length(V)), 'accent fold 1 hit');
+  CheckEqual(Int64(0), Int64(V[0]), 'accent hit line 0');
+  V := GlobalSearchFallback(Msgs, 'CAFÉ');
+  CheckEqual(Int64(1), Int64(Length(V)), 'upper accent folds');
+  V := GlobalSearchFallback(Msgs, 'naive');
+  CheckEqual(Int64(0), Int64(Length(V)), 'no normalization');
+  V := GlobalSearchFallback(Msgs, 'naïve');
+  CheckEqual(Int64(1), Int64(Length(V)), 'exact accent hits');
+  V := GlobalSearchFallback(Msgs, 'strasse');
+  CheckEqual(Int64(1), Int64(Length(V)), 'ascii fold still 1 hit');
 end;
 
 { FH-E: 阈值下 Run 走回退即节点源（回退一致性：源=节点 + hits=逐行 Fallback 同值）。 }
@@ -10328,6 +10353,7 @@ begin
   T.Test('f-search-workspace-key-encoded (F3f)', @TestFSearchWorkspaceKeyEncoded);
   T.Test('f-search-standalone-row (F3d)', @TestFSearchStandaloneRow);
   T.Test('f-search-fallback-fold (FH-E)', @TestFSearchFallbackFold);
+  T.Test('f-search-fallback-unicode-fold (T-T4)', @TestFSearchFallbackUnicodeFold);
   T.Test('f-search-run-below-threshold-source (FH-E)', @TestFSearchRunBelowThresholdSource);
   T.Test('f-search-phase-text-honest (FH-E)', @TestFSearchPhaseTextHonest);
   T.Test('f-fork-picker-flow (F4a)', @TestFForkPickerFlow);

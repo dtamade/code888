@@ -33,6 +33,7 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.event,
+  nextpas.core.text.unicode,
   code888.tui.app,
   code888.tui.port,
   code888.tui.theme,
@@ -725,14 +726,14 @@ var
   LCap, LI, N: Integer;
 begin
   Result := nil;
-  LNeedle := LowerCase(Trim(AQuery));
+  LNeedle := UTF8ToLower(Trim(AQuery));
   if LNeedle = '' then
     Exit;
   LCap := FtsCapHits(System.Length(AMessages));
   N := 0;
   System.SetLength(Result, System.Length(AMessages));
   for LI := 0 to System.Length(AMessages) - 1 do
-    if Pos(LNeedle, LowerCase(AMessages[LI])) > 0 then
+    if Pos(LNeedle, UTF8ToLower(AMessages[LI])) > 0 then
     begin
       Result[N] := LI;
       N := N + 1;

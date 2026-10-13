@@ -404,7 +404,7 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
   | 面 | 函数 | 折叠口径 | 例 |
   |----|------|----------|----|
   | meta | `SessionMetaMatchesQuery`（id/title） | FPC `LowerCase` ASCII 形（CJK 逐字节透传可命中；ß 不折 ss；NFD 不归一） | `BASH→bash` 命中；`STRASSE→2`（含 `strasse lower`）；CJK 子串可命中 |
-  | 回退 | `GlobalSearchFallback`（逐行） | 同 meta（`LowerCase(Trim)+Pos`，上限 `FtsCapHits`） | 同上（门测 `f-search-fallback-fold`） |
+  | 回退 | `GlobalSearchFallback`（逐行） | core `text.unicode.UTF8ToLower`（与树内同判据，上限 `FtsCapHits`） | 同上（门测 `f-search-fallback-fold` + `f-search-fallback-unicode-fold`） |
   | 树内 | `TuiSearchTree`（SearchText 全文） | core `text.unicode.UTF8ToLower` 逐码位 simple lowercase + 连续子串（`test_tree` 钉 ß≠ss/NFD miss/CJK；ASCII 快速路径等价） | 树内为准（S43）；meta/回退未达 Unicode 级为书面差异（标题/行级召回 vs 全文级定位，阈值下“全局搜索”实为本会话召回，见 FH-E 诚实结论） |
 - 去留冻结（FH-C 结论，2026-10-05；三选一取 ③ 书面保留，无第四态）：`FtsTokenize/FtsScoreBM25Lite` 保留为死代码——保留原因：分词/打分语义待 core 全文分词 facade（bridge §6.10 GQ1）到位后一次性接线，本轮不动召回语义；调用方：门测（`test_session` Tokenize/Score 四用例）+ 本节文档；解冻条件：core 出分词 facade 或召回改排序（另立项，同步改门测 + bench + 本节）。`SessionIndexFind`（index.json 缓存路，server.presence 消费）与 `CollectSearchMatches`（真源单快照路，TUI 消费）书面分工保留：前者服务 server 侧 presence 快查（缓存可删，缺失/损坏读侧重建），后者服务 TUI 全局搜索（阈值选路 + 回退）；两者匹配谓词同源（`core.SessionMetaMatchesQuery`），互链注释见三处实现（core.pas 声明处 + index.pas 引用处 + session.pas 门面处）。写路径结论：读侧重建即够用——`SessionIndexList` 缺失/版本错/损坏自动重建，本轮生产零 `SessionIndexUpdate` 调用为设计状态（增量更新保留供门测与后继优化调用，不删）。
 
