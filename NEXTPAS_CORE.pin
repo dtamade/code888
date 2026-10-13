@@ -75,5 +75,7 @@ origin=https://github.com/dtamade/nextPas.git
 # 平台裸 20 + 命令 21 + 管约 17 + 沙箱 ALL PASS 全绿）→ 安全合回 main →
 # worktree 已清；code888 侧 P2-3b 纯语义（TTerminalCursor/窗/状态机）已先行，
 # 接线待 pin 跟进另刀）。
-rev=32e86faaf663c058af397db0be350c2b1d7de655
-date=2026-10-10
+# 2026-10-13 直接跟进 core main 最新（origin/main d50572fc53，不锁旧版：
+# 用户指令不 pin 旧版、直接消费最新 main；有问题修本仓代码）。
+rev=d50572fc532e69cdb4b345598c7160947d4eff14
+date=2026-10-13

@@ -102,3 +102,36 @@
   - `git diff --check` 干净；活代码 `gate-run` 零引用（仅历史日志 `progress.md`/`ROADMAP.md` 保留原文）。
 - 结论：排队已拆，直调生效；机器保护改由编译/冒烟两锁 + `JOBS` 上限承担。
 - 下一步：锁空后补 `FULL=1 make test-full` + `release-check`。
+
+## R6 Jobs控制面RPC写面反思+对标+整改Plan（J-series 落盘）
+
+- 时间：开始 2026-10-13 10:30，结束 2026-10-13 11:20（+0800）
+- 目标：jobs 写面（启停/等待/取消/提权与 CLI/TUI 接线）基于事实的深度反思与三仓对标，输出差距/问题/机会与优先级清单，制定可执行整改 Plan 落盘 `docs/remediation.md` 并完成四轮自审。
+- 改动：
+  - `docs/remediation.md`：追加 J-series 章（J0 基线 + J1 问题表 15+4 + J2 任务 T1..T8 + J3 波序 + J4 覆盖矩阵 + J5 验收流程 + J6 四轮审查 + 附录 J-A/J-B），228 行。
+  - 取证：6 路并发子代理（runtime jobs / server RPC / CLI-TUI / 测试文档构建 / codex / opencode+grok），全部只读，行号证据收敛。
+- 验证（通过数/失败数/跳过数）：
+  - `make docs-check` PASS（20 目标/66 二进制/2883 条目，0 失败，相对链接全 OK）。
+  - `git diff --check` 干净；`git status` 仅 `M docs/remediation.md` 单文件可说明。
+  - 未验证：全量 `make test` + bench 三口径（重型构建按槽位纪律延后，以 J5 收尾为准）；`test_jobs` 32 vs §8 尾差 1 以 `gen-test-count --check` 实测为准。
+- 结论：差距 15 项 + 超越 4 项全收敛为 T1..T8；四轮自审二轮修复 10 项（枚举误写/参数式悬空/常量跳变/缺省 silent 破坏性变更等）已落盘；J-series 为最终可执行版本。
+- 下一步：按 J3 波序执行（Wave 1 runtime → Wave 2 server → Wave 3 CLI ∥ bench → Wave 4 TUI → Wave 5 收尾）；core 零改动不开 worktree。
+
+## R7 八worktree未尽事项收口合入main（8脏+1净）
+
+- 时间：开始 2026-10-13 14:12，结束 2026-10-13 16:40（+0800）
+- 目标：9 个 worktree（8 脏 + 1 净 `c22701b0` 空）意图零丢失合入 main：重叠热点双侧保留、门测补齐、守卫全绿、工作区可说明。
+- 改动：
+  - provider：P6 七文件 + 新 `src/code888.provider.grok.pas`（TGrokProvider 薄继承）+ `probes/probe_grok_named.lpr`（35 断言探针）+ Q-T2 `kLLMDialConnectTimeoutMs` 单源接线；门测 +4（具名装配/默认址/网关分类/dial 预算）。
+  - session：四文件（keyset 真分页/事件真分页/FTS 查询整形/分词单源/健康快照/增量 upsert）+ `CkptFtsTokenize` 接口导出；门测 +5。
+  - server：L5-① agent 双 tap + link 注释 + `test_http` 3 腿（89→92）；L5-②+④ CONTRACT Z-T6 行 + `testing.md` §8 + dup 看守 Z-T5/Z-T9 + stitch 断言。
+  - runtime：jobs 6 实现（CancelJobPrev/KnownIds/WaitAny/ExtendJob/CancelSessionJobs/SetSilent + 静默过滤 + 数组同伸缩）；门测 +4。
+  - tui：nodemodal 回退改 `UTF8ToLower`；门测 +1（unicode fold）；session CONTRACT 回退行同步。
+  - docs：remediation 八章顺序追加 1900 行零删除；bridge/codeServer888 pin 指针跟进；ROADMAP P2-160；`NEXTPAS_CORE.pin` 直跟 origin/main `d50572fc53`（用户指令不锁旧版）。
+  - 本仓适配最新 core 修：Base64Encode 显式字节、`session.pas` 去重 uses、`ForkSessionEx` 去 inline（FPC 内部错）、probe 补 transport uses、三 stem 期望订正。
+- 验证（通过数/失败数/跳过数）：
+  - `test_server` 364/0/6（rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86 + loopback 10）+ `test_session` 173/0/0 + `test_provider` 225/0/0 + mapper 3/0/0 + `test_protocol` 70/0/0 + `test_runtime` 全家桶（含 jobs 36/0/0）+ `test_tui_session` 227/0/0 + probe 35/35 全过。
+  - `docs-check` OK + `gen-test-count --check` PASS（20/66/2902）+ `check-modules` 绿 + `check-duplication` 绿 + `make code888` 绿（均经 `NEXTPAS_CORE` 干净 worktree；默认 sibling 检出漂移为外部预存）。
+  - 未验证：`FULL=1` 全量门（槽位纪律延后）。
+- 结论：八 worktree 意图全数落 main，重叠双侧保留，无 `<<<<<<<`，`git diff --check` 干净。
+- 下一步：分组提交后做干净 worktree 全量复验并收口 worktree 清单（删 worktree/分支等用户确认）。
