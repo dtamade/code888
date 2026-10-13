@@ -133,7 +133,11 @@ function RelayLinkHealthyLatched: Boolean;
 function RelayLinkWatchBeats: Int64;
 { 出站入队（H-T3：三门内执行——租户允许 + 方法可重放 + 载荷 64KiB，
   即 RelayForwardDecision 原样；门拒静默 False 不记 shed，
-  满拒才 False + shed 记数审计）。 }
+  满拒才 False + shed 记数审计）。
+  L5-① T1 执行态强制门冻结：不可重放执行帧（turn/run、turn/cancel、
+  approval/decide、session/*、auth、shutdown 及未知方法）永不经本函数；
+  turn/审批载荷走 RelayLinkEnqueueResponse 响应 tap（无方法门）。
+  本函数仅供查询/订阅帧与门测直驱。 }
 function RelayLinkEnqueue(const AMethod, AFrameId, APayload: string;
   ATenantAllowed: Boolean): Boolean;
 function RelayLinkOutboxDepth: Integer;

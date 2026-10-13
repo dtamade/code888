@@ -2678,6 +2678,17 @@ begin
         B.Bool(Approved);
         B.EndObject;
         RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+        { L5-① T1 approval 首决 tap（hub 只透传首决帧；best-effort，
+          异常吞掉保响应路，满忽略；仲裁语义零变；后到 superseded/shed 不 tap）。 }
+        try
+          if AMsg.IdIsInt then
+            Data := IntToStr(AMsg.IdInt)
+          else
+            Data := AMsg.IdStr;
+          RelayLinkEnqueueResponse(Data, MakeEnvelope(kEnvelopeOpApproval, B.ToString, Data));
+        except
+          on E: Exception do ;
+        end;
       end;
     acoSuperseded:
       begin
@@ -3215,7 +3226,7 @@ var
   HasResp: Boolean;
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
-  F, Text: string;
+  F, Text, LTapPayload, LTapFrame: string;
   I: Integer;
 begin
   C := PTurnCtx(AData);
@@ -3262,6 +3273,19 @@ begin
       if not Srv.FSink.TryEnqueue(F) then
         { H-H：关后迟到分桶（daemon 同形）。 }
         OutStatSlowDropUnlessClosed(Srv.FSink, Int64(Length(F)));
+  end;
+  { L5-① T1 异步 answer tap（与同步 HandleTurnRun 尾同形；best-effort，
+    异常吞掉保响应路，满忽略；只在结果帧 tap，错误帧不进 outbox）。 }
+  if HasResp and (AResponse.Kind = rkResult) then
+  try
+    LTapPayload := B.ToString;
+    if C^.Msg.IdIsInt then
+      LTapFrame := IntToStr(C^.Msg.IdInt)
+    else
+      LTapFrame := C^.Msg.IdStr;
+    RelayLinkEnqueueResponse(LTapFrame, MakeEnvelope(kEnvelopeOpAnswer, LTapPayload, LTapFrame));
+  except
+    on E: Exception do ;
   end;
   { C7：异步路的端到端延迟在**机器终态**这里收口（首段早已返回，不能用
     turn 任务帧里的 T0 记账）。同步路不经本函数，由 turn 任务自己记。 }

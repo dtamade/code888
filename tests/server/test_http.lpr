@@ -32,9 +32,11 @@ uses
   nextpas.core.system.sysutils,
   nextpas.core.http.middleware.healthcheck,
   nextpas.core.net.server.base,
+  nextpas.core.thread,
   nextpas.core.thread.pool,
   code888.server.rpc,
   code888.server.agent,
+  code888.server.conn,
   code888.server.daemon,
   code888.server.gate,
   code888.runtime.sched,
@@ -1364,6 +1366,7 @@ var
   LDownGapMs: Int64;
   LRestartBudget: Integer;
   LSlow: Boolean;
+  LKeyT, LKeyN: string;
 begin
   RelayLinkStop;
   RelayStatsReset;
@@ -1562,6 +1565,14 @@ begin
                 'stitch: disconnect audited from kill');
               CheckTrue(RelayStatsSnapshot('tcp', 'l5-stitch-tenant').Reconnects >= 1,
                 'stitch: reconnect counted');
+              { L5-2+4 Z-T2: stat-key stable across rebind + reconnect audit
+                monotonic (same transport/tenant key before/after restart;
+                no new timing bound, observational only). }
+              RelayLinkStatKey(LKeyT, LKeyN);
+              CheckEqual('tcp', LKeyT, 'stitch: stat transport stable across rebind');
+              CheckEqual('l5-stitch-tenant', LKeyN, 'stitch: stat tenant stable across rebind');
+              CheckTrue(RelayAuditSharedCountByKind(rakReconnect) >= 1,
+                'stitch: reconnect audit monotonic after rebind');
               { cursor 续传零重放（F-P1 缝合断言）：一次补齐，零重放。 }
               LServer.Handle(DecodeJsonRpcMessage(
                 EncodeJsonRpcMessage(MakeJsonRpcRequest('2',
@@ -2152,6 +2163,147 @@ begin
   RelayLinkStop;
   RelayStatsReset;
   RelayAuditReset;
+end;
+
+{ L5-① T1 异步 answer tap（真异步路：sink + 池 + 泵经 RunTurnAsync 起机器，
+  机器终态收尾钩子 tap answer 信封；best-effort；不真拨；sink 轮询有界等，
+  无 wall-clock 单点断言）。 }
+procedure TestRelayTapAsyncAnswer;
+var
+  LServer: TAgentServer;
+  LGates: TSessionGateTable;
+  LSink: IConnSink;
+  LPool: IThreadPool;
+  LPump: ILLMPumpSubmit;
+  LResp: TJsonRpcMessage;
+  LHas, LStop, LAsync: Boolean;
+  LHome, LId, LPay: string;
+  LWait: Integer;
+begin
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+  while RelayLinkDrain(LId, LPay) do
+    ;
+  LHome := GetTempDir + 'code888-tap-async-' + IntToStr(GetTickCount64);
+  LGates := TSessionGateTable.Create;
+  LPool := ThreadPool(2);
+  try
+    LPump := NewPoolPump(LPool);
+    LSink := TConnSink.Create(256);
+    LServer := TAgentServer.Create(LHome, nil, LGates, LSink, '', nil);
+    try
+      LServer.SetAsyncPump(LPump, LPool);
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('1',
+          'code888/session/create', '{"id":"tapasync1","root":"/tmp"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'async tap session created');
+      while RelayLinkDrain(LId, LPay) do
+        ;
+      LServer.RunTurnAsync(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('2',
+          'code888/turn/run', '{"sessionId":"tapasync1","text":"hi"}'))).Msg, LAsync);
+      CheckTrue(LAsync, 'async tap turn handed to machine');
+      LWait := 0;
+      while (RelayLinkOutboxDepth < 1) and (LWait < 400) do
+      begin
+        TSleep.ForDuration(TDuration.FromMilliseconds(25));
+        Inc(LWait);
+      end;
+      CheckTrue(RelayLinkOutboxDepth >= 1, 'async tap enqueues one envelope');
+      CheckTrue(RelayLinkDrain(LId, LPay), 'async tap frame drains');
+      CheckTrue(Pos('"op":"answer"', LPay) > 0, 'async tap payload is answer op');
+      CheckTrue(Pos('"id":"2"', LPay) > 0, 'async tap id echoes frame id 2');
+      CheckTrue(LPool.WaitAllTimeout(10000000000), 'async machine drains');
+      while RelayLinkDrain(LId, LPay) do
+        ;
+    finally
+      LServer.Free;
+    end;
+  finally
+    LPool.Shutdown;
+    LGates.Free;
+  end;
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+end;
+
+{ L5-① T1 approval 首决 tap（真 Handle 双调：首决 ok/first + approval 信封
+  入队；后到 superseded 无新增 tap；仲裁语义零变）。 }
+procedure TestRelayTapApprovalFirst;
+var
+  LServer: TAgentServer;
+  LGates: TSessionGateTable;
+  LResp: TJsonRpcMessage;
+  LHas, LStop: Boolean;
+  LHome, LId, LPay: string;
+begin
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+  while RelayLinkDrain(LId, LPay) do
+    ;
+  LHome := GetTempDir + 'code888-tap-approval-' + IntToStr(GetTickCount64);
+  LGates := TSessionGateTable.Create;
+  try
+    LServer := TAgentServer.Create(LHome, nil, LGates, nil, '', nil);
+    try
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('1',
+          'code888/session/create', '{"id":"tapappr1","root":"/tmp"}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'approval tap session created');
+      while RelayLinkDrain(LId, LPay) do
+        ;
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('2',
+          'code888/approval/decide', '{"sessionId":"tapappr1","key":"tap-k1","approved":true}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkResult), 'approval first decides');
+      CheckTrue(RelayLinkOutboxDepth >= 1, 'approval first enqueues one envelope');
+      CheckTrue(RelayLinkDrain(LId, LPay), 'approval frame drains');
+      CheckTrue(Pos('"op":"approval"', LPay) > 0, 'approval tap payload is approval op');
+      LServer.Handle(DecodeJsonRpcMessage(
+        EncodeJsonRpcMessage(MakeJsonRpcRequest('3',
+          'code888/approval/decide', '{"sessionId":"tapappr1","key":"tap-k1","approved":false}'))).Msg,
+        LResp, LHas, LStop);
+      CheckTrue(LHas and (LResp.Kind = rkError), 'approval second superseded');
+      CheckEqual(0, RelayLinkOutboxDepth, 'superseded adds no tap');
+      while RelayLinkDrain(LId, LPay) do
+        ;
+    finally
+      LServer.Free;
+    end;
+  finally
+    LGates.Free;
+  end;
+  RelayLinkStop;
+  RelayStatsReset;
+  RelayAuditReset;
+end;
+
+{ L5-① T1 执行态强制门（不可重放执行帧永不经 RelayLinkEnqueue 请求侧三门；
+  纯面直驱，不跑 turn；查询帧仍放行对照）。 }
+procedure TestRelayTapUnreplayableRefused;
+var
+  LId, LPay: string;
+begin
+  RelayLinkStop;
+  while RelayLinkDrain(LId, LPay) do
+    ;
+  CheckTrue(not RelayLinkEnqueue('code888/turn/run', 'f1', '{}', True), 'turn never enters request gate');
+  CheckTrue(not RelayLinkEnqueue('code888/turn/cancel', 'f2', '{}', True), 'cancel never enters request gate');
+  CheckTrue(not RelayLinkEnqueue('code888/approval/decide', 'f3', '{}', True), 'approval never enters request gate');
+  CheckTrue(not RelayLinkEnqueue('code888/session/create', 'f4', '{}', True), 'session create never enters request gate');
+  CheckTrue(not RelayLinkEnqueue('nope/unknown', 'f5', '{}', True), 'unknown never enters request gate');
+  CheckEqual(0, RelayLinkOutboxDepth, 'refused gates enqueue nothing');
+  CheckTrue(RelayLinkEnqueue('code888/control/ping', 'f6', '{}', True), 'query frame still admitted');
+  CheckEqual(1, RelayLinkOutboxDepth, 'admitted query enqueues one');
+  while RelayLinkDrain(LId, LPay) do
+    ;
+  RelayLinkStop;
 end;
 
 { R-G28 合成文件 cursor（无 live turn、无 wall-clock：TSession 落三消息文件，
@@ -2791,6 +2943,17 @@ begin
   CheckTrue((RelayReconnectDelayMs(100, -1) >= 60000) and
     (RelayReconnectDelayMs(100, -1) < 60500), 'end-slot stays in 60s+jitter window');
   CheckEqual(Int64(60), Int64(RelayBackoffSecParam(100, 1, 60)), 'param end-slot stable at cap');
+  { L5-2+4 Z-T3: param-variant global clamp + hint edges, thresholds unchanged. }
+  LMax := 0;
+  for I := 0 to 30 do
+    if RelayReconnectDelayMsParam(I, 1000000000, 1, 60) > LMax then
+      LMax := RelayReconnectDelayMsParam(I, 1000000000, 1, 60);
+  CheckTrue(LMax <= 300000, 'param global clamp holds across attempts and hints');
+  CheckTrue(RelayReconnectDelayMsParam(0, 0, 1, 60) <= RelayReconnectDelayMsParam(0, -1, 1, 60),
+    'zero hint wins over local backoff');
+  CheckTrue(RelayReconnectDelayMsParam(0, -1, 1, 60) >= 1000, 'param attempt 0 keeps 1s floor');
+  CheckTrue(RelayBackoffSecParam(-5, 1, 60) = RelayBackoffSec(0), 'param negative attempt clamped');
+  CheckTrue(RelayRebuildDelayMs(100) < 2500, 'rebuild end-slot stays under 2s+jitter cap');
 end;
 
 { R-S1：过载帧 data 单源（码字 `kRelayShedCode` + 源键单源双拼串；
@@ -5015,6 +5178,9 @@ begin
   T.Test('relay response admitted (U-T1)', @TestRelayResponseAdmitted);
   T.Test('envelope tap constructor (R-G22)', @TestEnvelopeTapConstructor);
   T.Test('envelope tap answer enqueues (R-G22)', @TestEnvelopeTapAnswerEnqueues);
+  T.Test('relay tap async answer (L5-① T1)', @TestRelayTapAsyncAnswer);
+  T.Test('relay tap approval first (L5-① T1)', @TestRelayTapApprovalFirst);
+  T.Test('relay tap unreplayable refused (L5-① T1)', @TestRelayTapUnreplayableRefused);
   T.Test('relay synth cursor (R-G28)', @TestRelaySynthCursor);
   T.Test('relay synth stitch (R-G28)', @TestRelaySynthStitch);
   T.Test('relay synth replay (R-G28)', @TestRelaySynthReplay);

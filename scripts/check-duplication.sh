@@ -481,6 +481,32 @@ if [ -f "$SRC/code888.server.relay.pas" ]; then
   fi
 fi
 
+# 17. L5-②+④ 跨机与真重连看守（Z-T5/Z-T9：REFERENCE-ONLY 零生产调用 +
+# 溢出配对读 + shed 原形稳定；门测直调白名单 tests/）。
+# 参照冻结：RelayLinkStart( 实现调用在 src/ 内只允许声明与实现两处
+# （relay.link.pas 内）；其余 src/ 生产调用即复活漂移（tests/ 直调为参照行为门，白名单）。
+if [ -f "$SRC/code888.server.relay.link.pas" ]; then
+  if ! grep -q "REFERENCE-ONLY" "$SRC/code888.server.relay.link.pas"; then
+    echo "DRIFT: code888.server.relay.link.pas 缺 REFERENCE-ONLY 标记（Z-T5）"
+    fail=1
+  fi
+  L5START_CALLS=$(grep -rn "RelayLinkStart(" "$SRC" --include="*.pas" | grep -v "procedure RelayLinkStart" | grep -v "RelayLinkStart/Stop" | wc -l)
+  if [ "$L5START_CALLS" != "0" ]; then
+    echo "DRIFT: src/ 新增 RelayLinkStart 生产调用 $L5START_CALLS 处（参照冻结，见 Z-T5；门测直调归 tests/）"
+    fail=1
+  fi
+fi
+# 溢出配对读：DroppedKeys/DroppedOldest/UnknownTransportDrops 须有共享读单源
+# （只写不读即漂移；读函数名冻结三件）。
+for fn in RelayStatsDroppedKeys RelayAuditDroppedOldest RelayStatsUnknownTransportDrops; do
+  if grep -rq "$fn" "$SRC" --include="*.pas"; then
+    if ! grep -rq "function $fn" "$SRC" --include="*.pas"; then
+      echo "DRIFT: $fn 有调用无定义（溢出配对读单源丢失，见 Z-T9）"
+      fail=1
+    fi
+  fi
+done
+
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"
 fi

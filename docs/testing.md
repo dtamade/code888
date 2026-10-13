@@ -85,3 +85,9 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 - 收尾全量表：`FULL=1 make test`、`FULL=1 make test-full`、`FULL=1 make bench-check`、`FULL=1 make bench-slow`、`FULL=1 make smoke-tui`、`FULL=1 make check-idle-cpu`、`FULL=1 make check-server-e2e`、`FULL=1 make stress-setmeta`、`FULL=1 make release-check`、`FULL=1 make purge`（全清持锁独占；日常用 `make clean` 只清二进制与临时并保留共享缓存）。
 - 增量构建：产物新于源码闭包且指纹一致即跳过编译器调用（毫秒级 `SKIP`）；指纹三部分 = 源码清单哈希（stat 纳秒快筛 + 命中后验全内容哈希） + 选项/编译器版本哈希 + 依赖 HEAD/脏状态/mtime；删文件/换选项/依赖脏/内容漂移全部失效；编译+指纹回写同一 `build/.build.lock` 内原子完成（锁内重读去重，SKIP 路径不回写），锁文件不被 `clean` 删除。
 - 脚本节流：`--only`/`--quick`/`--seeds`（1..64）/`--events`（1..5000）/`--cycles`（1..5），空输入/超限/缺二进制 `exit 2`；每轮独立临时目录（成功即删、失败保留并打印路径）；输出缓冲 8MB 上限（截断标注）；失败保留证据文件；可复用产物加文件锁（锁内重读去重）。
+
+## 8. L5-②+④ 跨机与混沌隔离矩阵（文档-only 冻结，不新建编排与 CI job）
+
+- 已冻隔离：每场景独立 HOME（成功删失败留）+ TCP 一律 `bind 127.0.0.1:0` 取空闲端口 + UDS tick 唯一 sock + 每 turn 独立会话 + run-id 唯一防复用 home 撞 stale 快照 + 无外部 DB（真相为每 HOME `events.jsonl`）+ 输出 8MB 截断失败留证 + `FULL=1` 节流。
+- 缺席标记：无容器网络命名空间/Compose 编排（`Dockerfile` 仅发布构建镜像）；无 `tc qdisc/iptables/toxiproxy` 故障注入 harness；真断线手段由环境提供，门测只验时序不造断线。
+- CI 腿定义：CI 现行 hermetic（tools-cross + ci），不新增跨机/混沌 job；缺席全 Skip + 套件绿 + 零加时；在场手动重入（`CODE888_TEST_CROSS_HOST`/`CODE888_TEST_CHAOS` 透传）+ 落盘 `docs/plans/verify/cross-host-<date>.log`（格式以 `cross-host-TEMPLATE.log` 为准）；`cross-host.log` 缺席不得标 DONE。
