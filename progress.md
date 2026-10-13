@@ -135,3 +135,17 @@
   - 未验证：`FULL=1` 全量门（槽位纪律延后）。
 - 结论：八 worktree 意图全数落 main，重叠双侧保留，无 `<<<<<<<`，`git diff --check` 干净。
 - 下一步：分组提交后做干净 worktree 全量复验并收口 worktree 清单（删 worktree/分支等用户确认）。
+
+## R8 Worktree全量清理收尾（删10树+残留目录）
+
+- 时间：开始 2026-10-14 03:10，结束 2026-10-14 03:15（+0800）
+- 目标：用户明确指令清掉所有 worktree；删前备份防丢、逐树核对已合入，删后只剩 main。
+- 改动：
+  - 备份：scratch `worktree-backups-20261014/` 存 10 树全量 `git diff` + untracked tar（含 `8df54691` 的 `probes/` + `grok.pas`）。
+  - 核对：8 脏树跟踪文件逐个 `grep` 在 `5dbff992..a96652ee` 差集中（37 文件 +3824/-66），untracked 两件在 main 在位，零 MISSING。
+  - 删除：`git worktree remove --force` ×10（8 脏 + `c22701b0` 空 + `verify-merge-20261013`）+ `worktree prune`；残留 `2026-10-08-f4a5c796/` 仅 `.keep` 非注册 worktree，已 `rm -rf`。
+- 验证（通过数/失败数/跳过数）：
+  - `git worktree list` 仅剩 `/home/dtamade/projects/code888 [main]`；管理目录 `worktrees/projects-code888/` 为空；`git status --porcelain` 空；HEAD `a96652ee`。
+  - 未验证：`FULL=1` 全量门（沿用 R7 结论，按槽位纪律延后）。
+- 结论：worktree 清零，意图零丢失（备份在 scratch，仓库干净）。
+- 下一步：`FULL=1 make test-full` + `release-check` 收尾复验。
