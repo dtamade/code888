@@ -6,6 +6,12 @@ unit code888.server.relay.link;
  * REFERENCE-ONLY（参照冻结）：出站 WSS 持有主体归 codelink888；
  * 本单元为参照实现（codelink 按它重写），daemon 不再启动
  * （`RelayLinkStart/Stop` 无生产调用方），逻辑零改——只加注记，不动逻辑。
+ * E-T3 抬走清单（docs-only）：dial 可抬走 / link 随行 / tcprpc 留仓三分
+ * （dial 首跳回环可整体抬走，link 随 dial 同形随行，tcprpc 留仓不随出站走；
+ * P0-2 冻结不变，daemon 只接回环）。
+ * E-T3 参照门活性（docs-only）：参照门保留伪帧直驱（RelayLinkDeliverInbound
+ * 伪 TWebSocketFrame）+ 纯面门（RelayForwardDecision/RelayResponseAdmitted
+ * 直断）；真拨号缺席显式 Skip，不虚构绿。
  *
  * 薄编排：relay.pas 纯算（RelayBackoffSec/RelayLivenessExpired）+
  * core `ConnectWebSocket` facade 出站（与 relay.dial 同门面，不扩 dial
@@ -134,6 +140,9 @@ function RelayLinkWatchBeats: Int64;
 { 出站入队（H-T3：三门内执行——租户允许 + 方法可重放 + 载荷 64KiB，
   即 RelayForwardDecision 原样；门拒静默 False 不记 shed，
   满拒才 False + shed 记数审计）。
+  E-T3 记数口径冻结（docs-only，行为零改）：门拒不触 RelayStats/Audit
+  任一计数器；未知串落定为空即 no-op（RelayLinkRecordLocalShed 先记
+  RelayStatsRecordUnknownTransport 一笔，不建空 transport 桶，见 stats.pas T-Funk）。
   L5-① T1 执行态强制门冻结：不可重放执行帧（turn/run、turn/cancel、
   approval/decide、session/*、auth、shutdown 及未知方法）永不经本函数；
   turn/审批载荷走 RelayLinkEnqueueResponse 响应 tap（无方法门）。
@@ -196,6 +205,7 @@ uses
   nextpas.core.http.base,
   nextpas.core.bytes.ops.text,
   nextpas.core.os.env,
+  code888.runtime.sched,
   code888.server.relay.stats,
   code888.server.relay.audit;
 
@@ -456,7 +466,8 @@ begin
   end;
 end;
 
-{ 出站入队（H-T3：三门内执行；门拒静默 False，满拒才 shed 记数审计）。 }
+{ 出站入队（H-T3：三门内执行；门拒静默 False 不记数，满拒才 shed 记数审计；
+  E-T3 口径：门拒零计数器触碰，未知串 no-op 见 RelayLinkRecordLocalShed/stats.pas T-Funk，行为零改）。 }
 function RelayLinkEnqueue(const AMethod, AFrameId, APayload: string;
   ATenantAllowed: Boolean): Boolean;
 var
@@ -822,9 +833,9 @@ begin
       Exit;
     end;
   end;
-  LDialElapsedMs := GetTickCount64 - LDialStartMs;
-  if LDialElapsedMs < 0 then
-    LDialElapsedMs := 0;
+  { E-T6：握手耗时经 SchedElapsedMs 单源（钳零语义与旧三行等值）；RelayAuditGapMs
+    （QWord 双参补齐间隔纯算）保留豁免：双参审计面与单起点经过语义不同源，不收敛。 }
+  LDialElapsedMs := SchedElapsedMs(QWord(LDialStartMs));
   { §5a 统计：握手耗时按（transport, tenant）分列记（失败轮不记，只记
     attempts 侧重连；均值由 RelayStatsAvgHandshakeMs 派生）。 }
   RelayStatsRecordHandshake(LStatTransport, LStatTenant, LDialElapsedMs);

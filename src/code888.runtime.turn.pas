@@ -390,7 +390,6 @@ uses
   nextpas.core.thread,
   nextpas.core.sync,
   nextpas.core.exception,
-  nextpas.core.json.builder,
   code888.tools.registry,
   code888.tools.validate,
   code888.tools.truncate,
@@ -691,7 +690,7 @@ begin
     hfrStop:
       begin
         AHookStop := True;
-        FFin.AppendTurnFinished('hook_stop');
+        FFin.AppendTurnFinished(kTurnFinishedHookStop);
         Exit(False);
       end;
   end;
@@ -729,8 +728,6 @@ var
   UseNarrow: Boolean;
   LOomMb: Int64;
   LExecEffMb: Int64;
-  LExecGate: TSchedGate;
-  LExecGateOwn: Boolean;
   LExecAdmit: TSchedDecision;
   LExecMaxR, LExecMaxQ, LExecR, LExecQ, LExecP: Integer;
   LExecSlotHeld: Boolean;
@@ -851,65 +848,55 @@ begin
     if UseNarrow then
     begin
       ExecSnap := FToolCtx.AcquireExecCtx();
-      { L6 T4 + D2-T1/T6：RAM 乘法纯判定 + exec 槽非阻塞占位。
+      { L6 T4 + D2-T1/T6/E-T6：RAM 乘法纯判定 + exec 槽非阻塞占位。
         D2-T1 单占位：filelane 已持 scExec 时窄槽只做预算纯检，跳过二次
         TryEnter（一调用一席位，席位归属 filelane，finally 经 ReleaseFileLane
-        归还）；其余情况（filelane 未持，如 Gate=nil stub）沿旧路单次 TryEnter。
-        D2-T6 活帽：门存在时 Max 取门 live RunningCap/QueuedCap，
-        nil 门守旧冻结常量；快照仅诊断，最终以 TryEnter/预算为准。
-        stub 宿主 Gate=nil 时纯判定守旧+跳过占位；深度 1 纪律保持。
+        归还）；E-T6 nil 门早退：stub 宿主门=nil 时跳过预算纯检与占位直调
+        Invoke；活门取门 live RunningCap/QueuedCap + SnapshotChannel 诊断，
+        最终以 TryEnter/预算为准；深度 1 纪律保持。
         E-series T-E1：准入统一用有效 MB（0 未配→512），与 ToolExec
         Resolve 同值，小 RAM 未配不再多放行。 }
-      LExecGate := FTeam.SchedGate;
-      if LExecGate <> nil then
-      begin
-        LExecMaxR := LExecGate.RunningCap(scExec);
-        LExecMaxQ := LExecGate.QueuedCap(scExec);
-      end
-      else
-      begin
-        LExecMaxR := kSchedExecMaxRunning;
-        LExecMaxQ := kSchedExecMaxQueued;
-      end;
-      LExecGateOwn := False;
-      if LExecGate = nil then
-      begin
-        LExecGate := TSchedGate.Create(DefaultSchedLimits);
-        LExecGateOwn := True;
-      end;
       LExecEffMb := SchedExecEffectiveMb(ExecSnap.ExecMemLimitMb);
-      LExecGate.SnapshotChannel(scExec, LExecR, LExecQ, LExecP);
-      LExecAdmit := SchedExecAdmit(LExecMaxR, LExecMaxQ, LExecR, LExecQ,
-        LExecEffMb, SchedExecRamBytes);
-      if LExecGateOwn then
-        LExecGate.Free;
-      if LExecAdmit <> sdRun then
+      if FTeam.SchedGate = nil then
       begin
-        GateReason := SchedExecAdmitReason(LExecMaxR, LExecMaxQ, LExecR,
-          LExecQ, LExecEffMb, SchedExecRamBytes);
-        ToolRes.Error := GateReason;
-        InvokeOk := False;
-      end
-      else if ExecLaneAlreadyHeld(FFileLane) then
-      begin
-        { D2-T1：席位已由 filelane 持有，预算已过即直行，不二次占位。 }
+        { E-T6：nil 门早退直调（stub 无门：无预算纯检、无占位、无快照）。 }
         LExecSlotHeld := False;
         InvokeOk := ExecInv(ExecSnap, InputVal, ToolRes);
       end
-      else if (FTeam.SchedGate <> nil) and
-        (FTeam.SchedGate.TryEnter(scExec, 1, GateReason) <> sdRun) then
-      begin
-        ToolRes.Error := GateReason;
-        InvokeOk := False;
-      end
       else
       begin
-        LExecSlotHeld := FTeam.SchedGate <> nil;
-        try
+        LExecMaxR := FTeam.SchedGate.RunningCap(scExec);
+        LExecMaxQ := FTeam.SchedGate.QueuedCap(scExec);
+        FTeam.SchedGate.SnapshotChannel(scExec, LExecR, LExecQ, LExecP);
+        LExecAdmit := SchedExecAdmit(LExecMaxR, LExecMaxQ, LExecR, LExecQ,
+          LExecEffMb, SchedExecRamBytes);
+        if LExecAdmit <> sdRun then
+        begin
+          GateReason := SchedExecAdmitReason(LExecMaxR, LExecMaxQ, LExecR,
+            LExecQ, LExecEffMb, SchedExecRamBytes);
+          ToolRes.Error := GateReason;
+          InvokeOk := False;
+        end
+        else if ExecLaneAlreadyHeld(FFileLane) then
+        begin
+          { D2-T1：席位已由 filelane 持有，预算已过即直行，不二次占位。 }
+          LExecSlotHeld := False;
           InvokeOk := ExecInv(ExecSnap, InputVal, ToolRes);
-        finally
-          if LExecSlotHeld then
-            FTeam.SchedGate.Leave(scExec, 1);
+        end
+        else if FTeam.SchedGate.TryEnter(scExec, 1, GateReason) <> sdRun then
+        begin
+          ToolRes.Error := GateReason;
+          InvokeOk := False;
+        end
+        else
+        begin
+          LExecSlotHeld := True;
+          try
+            InvokeOk := ExecInv(ExecSnap, InputVal, ToolRes);
+          finally
+            if LExecSlotHeld then
+              FTeam.SchedGate.Leave(scExec, 1);
+          end;
         end;
       end;
     end
@@ -989,7 +976,6 @@ end;
 
 procedure TTurnRunner.AppendSchedPeakIfAdvanced(AChannel: TSchedChannel);
 var
-  B: IJsonBuilder;
   Gate: TSchedGate;
   R, Q, P: Integer;
   Ev: TEvent;
@@ -1003,14 +989,8 @@ begin
   if P <= FPeakSeen[AChannel] then
     Exit;
   FPeakSeen[AChannel] := P;
-  B := JsonBuilder(128);
-  B.BeginObject;
-  B.Key('channel'); B.Str(SchedChannelToStr(AChannel));
-  B.Key('peak'); B.Int(P);
-  B.Key('running'); B.Int(R);
-  B.EndObject;
   Ev := MakeEvent(FCtx.Session.NextId('ev'), FCtx.NowTs, 'runtime',
-    EK_SCHED_PEAK, TOwnedJson(B.ToString));
+    EK_SCHED_PEAK, TOwnedJson(BuildSchedPeakPayload(AChannel, P, R)));
   FCtx.Session.AppendEvent(Ev);
 end;
 
@@ -1616,7 +1596,7 @@ begin
           FToolMsg.Parts := FParts;
           S.RecordMessage(FToolMsg, 'runtime');
           SetLength(FToolCalls, 0);
-          if not FRunner.FFin.FinishWithText('max_steps') then
+          if not FRunner.FFin.FinishWithText(kTurnFinishedMaxSteps) then
           begin
             FEarlyStop := True;   { 原 `Exit`：不 flush、不走收尾态迁移 }
             FPhase := tmDone;

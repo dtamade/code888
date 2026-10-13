@@ -1637,6 +1637,23 @@ begin
     'payload negative clamps zero');
 end;
 
+{ E-T2: peak 并列单源 (与 shed 同函数族并列, 键仍为 channel/peak/running
+  零新增, 不复用 shed 函数; 改词即红; 不断言新键). }
+procedure TestSchedPeakSingleSource;
+var
+  P: string;
+begin
+  P := BuildSchedPeakPayload(scAgent, 8, 3);
+  CheckTrue(P = '{"channel":"agent","peak":8,"running":3}',
+    'peak payload bytes single source');
+  CheckTrue(Pos('"channel":"agent"', P) > 0, 'peak carries channel');
+  CheckTrue(Pos('"peak":8', P) > 0, 'peak carries peak');
+  CheckTrue(Pos('"running":3', P) > 0, 'peak carries running');
+  CheckTrue(Pos('reason', P) <= 0, 'peak adds no shed reason key');
+  CheckTrue(Pos('waitMs', P) <= 0, 'peak adds no shed waitMs key');
+  CheckTrue(Pos('queued', P) <= 0, 'peak adds no shed queued key');
+end;
+
 begin
   T := TTestSuite.Create('sched');
   T.Test('defaults frozen', @TestDefaults);
@@ -1697,6 +1714,7 @@ begin
   T.Test('no path zero lock (D2-T8)', @TestNoPathZeroLock);
   T.Test('budget constant frozen (D2-T8)', @TestBudgetConstantFrozen);
   T.Test('sched elapsed clamp (R-G16)', @TestSchedElapsedMsClamp);
+  T.Test('sched peak single source (E-T2)', @TestSchedPeakSingleSource);
   if not T.Run then
     Halt(1);
 end.

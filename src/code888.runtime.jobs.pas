@@ -934,7 +934,7 @@ begin
         Exit;
       if Budget > 0 then
       begin
-        if Int64(GetTickCount64 - Start) >= Budget then
+        if SchedElapsedMs(Start) >= Budget then
         begin
           Result := -1;
           Exit;

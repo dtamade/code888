@@ -221,6 +221,14 @@ function SchedShedPrefix(AChannel: TSchedChannel): string;
 function BuildSchedShedPayload(AChannel: TSchedChannel; const AReason: string;
   ARunning, AQueued, APeak: Integer; AWaitMs: Int64): string;
 
+{ E-T2：peak 载荷并列单源（与 shed 同函数族并列，不复用 shed 函数；
+  生产 turn AppendSchedPeakIfAdvanced 唯一调用方，门测同源；
+  纯 JSON 拼装，无门无会话无副作用；JsonBuilder 构造，不拼串。
+  键集合冻结：channel/peak/running 零新增，不复用 shed 的
+  reason/queued/waitMs 键，增键另行评审）。 }
+function BuildSchedPeakPayload(AChannel: TSchedChannel;
+  APeak, ARunning: Integer): string;
+
 { R-G16: waitMs 钳零单源（GetTickCount64 差值负值钳零：时钟回拨/起点在未来
   永不为负；门等待三处 + EnterTimed 一处 + payload 一处共用；无 RTL）。 }
 function SchedElapsedMs(const AStartTick: QWord): Int64;
@@ -602,6 +610,22 @@ begin
   B.Key('queued'); B.Int(AQueued);
   B.Key('peak'); B.Int(APeak);
   B.Key('waitMs'); B.Int(SchedClampWaitMs(AWaitMs));
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+{ E-T2：peak 并列单源实体（与 shed 同单元并列，不复用 shed 函数；
+  键序沿 turn 旧内联 channel/peak/running，载荷逐字节一致）。 }
+function BuildSchedPeakPayload(AChannel: TSchedChannel;
+  APeak, ARunning: Integer): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('channel'); B.Str(SchedChannelToStr(AChannel));
+  B.Key('peak'); B.Int(APeak);
+  B.Key('running'); B.Int(ARunning);
   B.EndObject;
   Result := B.ToString;
 end;

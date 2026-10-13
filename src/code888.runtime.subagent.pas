@@ -335,7 +335,8 @@ type
     FSpawned: Boolean;
     { T8：取消 tombstone（Cancel 先于 register 到达窗口：Spawn 循环内逐槽
       咨询，已取消即出生即停；Interrupt(-1) 直接 Close。FMu 守卫，单源
-      runtime.sched，借 grok CancelRegistry 有界语义）。 }
+      runtime.sched，借 grok CancelRegistry 有界语义；E-T5 窗口口径：单 team
+      内保证 + 跨批不覆盖，不建簇级新表）。 }
     FTomb: TCancelTombstones;
     { T6：池三指标（峰值/在用/排空残留；只观测不改调度，FMu 守卫）。 }
     FPeakPending: Integer;

@@ -84,6 +84,7 @@ const
   EK_MEMORY_RECALLED = code888.protocol.types.EK_MEMORY_RECALLED;
   EK_SCHED_SHED = code888.protocol.types.EK_SCHED_SHED;
   EK_SCHED_PEAK = code888.protocol.types.EK_SCHED_PEAK;
+  EK_WORKFLOW_JOURNAL = code888.protocol.types.EK_WORKFLOW_JOURNAL;
   JSON_EMPTY_OBJECT = code888.protocol.types.JSON_EMPTY_OBJECT;
   { P2-88：断点命中前缀透传（server.breakpoint 已有同形透传；门测 test_loop
     经既有 protocol 边拼单源值，零新依赖边）。 }

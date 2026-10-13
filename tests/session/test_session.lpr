@@ -20,6 +20,7 @@ uses
   nextpas.core.thread,
   nextpas.core.platform.env,
   code888.protocol,
+  code888.protocol.types,
   code888.session,
   code888.session.core,
   code888.session.phase,
@@ -5300,6 +5301,8 @@ begin
   CheckTrue(ClassifySessionEventPhase(EK_SCHED_PEAK) = sphSession, 'sched peak');
   CheckTrue(IsStableEventKind(EK_SCHED_SHED), 'shed stable');
   CheckTrue(IsStableEventKind(EK_SCHED_PEAK), 'peak stable');
+  CheckTrue(ClassifySessionEventPhase(EK_WORKFLOW_JOURNAL) = sphSession, 'workflow journal');
+  CheckTrue(IsStableEventKind(EK_WORKFLOW_JOURNAL), 'workflow journal stable');
   CheckTrue(ClassifySessionEventPhase(EK_TURN_FINISHED) = sphTurnEnd, 'turn end');
 end;
 

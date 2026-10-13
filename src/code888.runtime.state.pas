@@ -56,6 +56,17 @@ type
     property CancelEventRecorded: Boolean read FCancelEventRecorded write FCancelEventRecorded;
   end;
 
+{ E-T2 turn_finished reason 枚举冻结单源（开放串备选已否决：开放串不可断言，
+  冻结可测；越界 other 兜底；改词即红；turn/compact/hosts 三调用方经
+  AppendTurnFinished 统一归一，调用方传裸词亦收敛）。 }
+const
+  kTurnFinishedMaxSteps = 'max_steps';
+  kTurnFinishedDoomLoop = 'doom_loop';
+  kTurnFinishedHookStop = 'hook_stop';
+  kTurnFinishedOther = 'other';
+
+function TurnFinishedReasonNormalize(const AReason: string): string; inline;
+
 function AgentStateToStr(const S: TStateEnum): string;
 
 implementation
@@ -80,6 +91,17 @@ begin
     seFailed: Result := 'Failed';
     sePausedWorkspace: Result := 'PausedWorkspace';
   end;
+end;
+
+{ E-T2 turn_finished reason 归一实体（冻结三值透传，越界 other 兜底；
+  turn/compact/hosts 三调用方经 AppendTurnFinished 统一归一）。 }
+function TurnFinishedReasonNormalize(const AReason: string): string; inline;
+begin
+  if (AReason = kTurnFinishedMaxSteps) or
+    (AReason = kTurnFinishedDoomLoop) or
+    (AReason = kTurnFinishedHookStop) then
+    Exit(AReason);
+  Result := kTurnFinishedOther;
 end;
 
 constructor TRuntimeState.Create;
@@ -133,7 +155,7 @@ begin
     Exit;
   B := JsonBuilder(64);
   B.BeginObject;
-  B.Key('reason'); B.Str(AReason);
+  B.Key('reason'); B.Str(TurnFinishedReasonNormalize(AReason));
   B.EndObject;
   FSession.AppendEvent(MakeEvent(FSession.NextId('ev'), NowTs, 'runtime',
     EK_TURN_FINISHED, TOwnedJson(B.ToString)));

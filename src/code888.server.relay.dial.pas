@@ -5,6 +5,8 @@ unit code888.server.relay.dial;
  *
  * P0-2 出站移交注记：出站 WSS 持有主体归 codelink888；本单元为参照实现
  * （codelink 按它重写），daemon 不再启动，逻辑零改。
+ * E-T3 抬走清单（docs-only）：dial 可抬走 / link 随行 / tcprpc 留仓三分
+ * （本单元为可抬走件，link 随行，tcprpc 留仓；P0-2 冻结不变，daemon 只接回环）。
  *
  * 薄装配：只经 `nextpas.core.http` facade 的 `ConnectWebSocket` 出站，
  * 不直链 `http.impl.*`；回环 serve 走 `THttpServer` 全栈 + ListenAndServe

@@ -149,3 +149,25 @@
   - 未验证：`FULL=1` 全量门（沿用 R7 结论，按槽位纪律延后）。
 - 结论：worktree 清零，意图零丢失（备份在 scratch，仓库干净）。
 - 下一步：`FULL=1 make test-full` + `release-check` 收尾复验。
+
+## R9 E-series 出站 turn 载荷转发与租户 shed 分界执行（E-T1..T8 全落地）
+
+- 时间：开始 2026-10-14 04:00，结束 2026-10-14 07:30（UTC）
+- 目标：按 docs/remediation.md E 章 Plan 完整执行 E-T1..T8，无跳过无 TODO 无占位，全验收标准达成。
+- 改动：
+  - E-T1 三门口径冻结（docs-only）：`docs/runtime/ARCHITECTURE.md §6.5` + `docs/plans/concurrency-scheduling-draft.md §3.2` + `docs/plans/codeServer888.md §6b` 同口径注记 + `daemon.pas` 门序注释一行；`check-duplication.sh` 豁免锚 196-199→197-200（注记顶表一行所致）。
+  - E-T2 拒绝信封收敛：`sched.pas` 新增 `BuildSchedPeakPayload`（与 shed 同族并列单源，键冻结 channel/peak/running）；`state.pas` 新增 `TurnFinishedReasonNormalize` + 四常量（`AppendTurnFinished` 唯一归一，turn/compact/hosts 三方收敛）；`turn.pas` 去内联 JsonBuilder 调用共源；`protocol.types.pas` sched_shed 载荷注记补 waitMs 第六键；`test_sched` +1 腿（peak 单源，59 绿）。
+  - E-T3 出站参照完整性（docs-only 零行为）：dial/link/tcprpc 抬走清单注记 + 禁预载注记 + 参照门活性注记；`server CONTRACT §9.4` 同步。
+  - E-T4 可观测一屏：`diag.pas` 新增 `DiagSchedLineWithQueue`（旧两签名不动）；`daemon.pas` 新增 `TurnWaitDepthSnapshot`（单锁快照）；`test_daemon` +1 腿（TenantDeliveryBalancedFaces）；`server CONTRACT §9.4` + E-T4 bullet。
+  - E-T5 释放与取消窗口：daemon 三处分流注记 + C10 尾 `UnbalancedCount=0` 断言；`subagent.pas` FTomb 窗口注记 + `runtime CONTRACT` 一行；`server CONTRACT §9.5` +2 行。
+  - E-T6 调度 clarity：`turn.pas` 删临时门四件套改 nil 早退（`TSchedGate.Create` 零命中）；filelane/jobs/flock/link 计时经 `SchedElapsedMs`（flock 本地钳零内联保 L2→L3 分层，`RelayAuditGapMs` 豁免）；daemon 等位帽改读 `SharedSchedGate.QueuedCap(scTurn)`；`test_sched` 59 + `test_jobs` 36 + `test_tools` 275 全绿。
+  - E-T7 审计注册表：`protocol.types.pas` 末尾追加 `EK_WORKFLOW_JOURNAL` + 稳定集注册；`session.phase.pas` 映 `sphSession` + 计数 24→25；`protocol.pas` 门面透传；三 CONTRACT 表行对齐；`test_protocol` 70 + `test_session` 173 全绿。
+  - E-T8 门测/基准/文档对齐：focused-gate 补 TC-SCHED-056..059 + 55→59 + 92→96；CONTRACT 58→59 + 枚举补齐；D2-T4 注记对齐代码注释（E-G30 闭环）；双 bench 加 `Gate.wait-observe`（只观测无阈值）；`server CONTRACT §9.4` + 缺席 Skip/重入判据 bullet。
+- 验证（通过数/失败数/跳过数）：
+  - `test_sched` 59/0/0 + `test_jobs` 36/0/0 + `test_daemon` 82/0/0 + `test_protocol` 70/0/0 + `test_session` 173/0/0 + `test_tools` 275/0/0 + runtime 余家桶全绿 + server 余套件（rpc 23/transport 13/agent 138/superset 13/http 86/0/6/loopback 10）全绿；accept sweep 15 套件 pass=15 fail=0；session 分片 13/0。
+  - `docs-check` PASS + `gen-test-count --check` PASS（20/66/2904）+ `check-modules` 绿 + `check-duplication` 绿（EXIT:0）+ `git diff --check` 干净。
+  - bench：`BENCH_MIN_MS=300 bench_phase1` RC=0；`bench-check` 全部断言通过（sched 7 阈值 PASS，wait-observe 46.73µs/op no-threshold 仅观测，零 FAIL）；阈值零改动。
+  - 无 TODO：diff 内 TODO/PLACEHOLDER/FIXME/XXX（除 stub 散文）零命中。
+  - 未验证：`make test-*` 经默认 sibling `NEXTPAS_CORE` 路径仍 pin 漂移（本 worktree 预存外部状态，非本轮引入；本次全量证据经 `NEXTPAS_CORE=/home/dtamade/projects/nextPas/core` 直编直跑同源取得）；`FULL=1` 全量门按槽位纪律延后。
+- 结论：E-T1..T8 全落地，E-G1..G30 + E-O1 部分 31 项逐行闭环，验收标准全达成，无范围漂移。
+- 下一步：分组提交（本轮）；`FULL=1 make test-full` 收尾复验另轮。

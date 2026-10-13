@@ -167,7 +167,7 @@ begin
   begin
     { 锁模式取自同一 ASpec（只读共享/写独占；与通道判定同源）。 }
     Mode := PathLockModeOf(ACall.Name, not ASpec.Capabilities.IsReadOnly);
-    LeftMs := FileLaneBudgetLeft(ABudgetMs, Int64(GetTickCount64) - StartTick);
+    LeftMs := FileLaneBudgetLeft(ABudgetMs, SchedElapsedMs(QWord(StartTick)));
     if ATbl.Acquire(LockPath, Mode, LeftMs, ACancel,
       LockReason) <> pldHold then
     begin

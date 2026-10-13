@@ -1120,6 +1120,17 @@ begin
   Result := Length(GTurnWait) - GTurnWaitHead;
 end;
 
+{ E-T4：等位深度持锁快照（单锁只读长度差，不嵌其他锁；diag 一屏行取数用）。 }
+function TurnWaitDepthSnapshot: Integer;
+begin
+  TurnWaitMu.Acquire;
+  try
+    Result := TurnWaitDepthLocked;
+  finally
+    TurnWaitMu.Release;
+  end;
+end;
+
 procedure TurnWaitPush(const AServer: TAgentServer; const AMsg: TJsonRpcMessage;
   const ASink: IConnSink; const ADeadlineMs: Int64);
 var
@@ -1374,7 +1385,8 @@ begin
   TurnStatDone(ALatencyMs);
   { C10：异步路的门席位在这里归还（与 TurnStatDone 同点：整段结束）。
     同步路在 TurnTaskProc finally 归还。两条路恰一次——finally 按
-    AsyncTurn 分流，钩子只走异步路（FTurnDone 只在机器终态回调里触发）。 }
+    AsyncTurn 分流，钩子只走异步路（FTurnDone 只在机器终态回调里触发）。
+    E-T5：恰一次靠分流条件配平，失衡进 FUnbalanced 计数，C10 尾显式断言。 }
   SharedSchedGate.Leave(scTurn, 1);
   { K79：异步终态响应已在 TurnMachineDoneTramp 里入 OutSink——此处唤醒
     reactor 刷出。TurnTaskProc 帧里的 Wake 只覆盖首段（响应尚未产生），
@@ -1393,6 +1405,8 @@ var
   T0: Int64;
 begin
   Args := PTurnArgs(AData);
+  { E-T5：AsyncTurn 翻转点——RunTurnAsync 内按异步成段翻转，finally 按此
+    分流恰一次归还门席位，失衡进 FUnbalanced 计数，C10 尾显式断言。 }
   Args^.AsyncTurn := False;
   T0 := GetTickCount64;   { C7：turn 延迟起点 }
   TurnStatStart;          { C7：running++ }
@@ -1406,9 +1420,10 @@ begin
       否则一轮 turn 被数两次 completed，且延迟只剩首段。}
     if not Args^.AsyncTurn then
     begin
-      TurnStatDone(GetTickCount64 - T0);   { C7：running--/completed++/延迟 }
+      TurnStatDone(SchedElapsedMs(QWord(T0)));   { C7：running--/completed++/延迟 }
       { C10：同步路的门席位在这里归还。异步路跳过（由 DaemonTurnDone 归还，
-        与 TurnStatDone 的分流同条件，恰一次）。 }
+        与 TurnStatDone 的分流同条件，恰一次）。
+        E-T5：恰一次靠分流条件配平，失衡进 FUnbalanced 计数，C10 尾显式断言。 }
       SharedSchedGate.Leave(scTurn, 1);
       { F10：同步完成唤醒泵刷出站（与 DaemonTurnDone 的 Leave→Wake→Retry
         同序；此前同步响应躺在 Sink 里等下一次无关唤醒，及时读的客户端
@@ -1489,7 +1504,8 @@ begin
       有界等位队列（交出 worker，Leave 时完成事件驱动重试，无轮询线程）；
       等位队列满 / 门直拒则具名 shed（-32002，data 带 retryable）。
       队非空时新到者直接排队尾（粗 FIFO，不抢等位者前面的运行位）。
-      三仓对照见 reference-codebases §3.18（取 grok-build 事件唤醒形）。 }
+      三仓对照见 reference-codebases §3.18（取 grok-build 事件唤醒形）。
+      E-T1 门序冻结：会话 FIFO→全局/通道门→TurnWait 有界→池（行为零改）。 }
     GateDec := sdQueue;
     TurnWaitMu.Acquire;
     try
@@ -1502,7 +1518,7 @@ begin
         { 即交：占位已在 TryEnter 内完成 }
       end
       else if TurnWaitDepthLocked >=
-        DefaultSchedLimits.TurnCaps.MaxQueued then
+        SharedSchedGate.QueuedCap(scTurn) then
       begin
         TurnStatShed;
         AResponse := MakeTurnShedMessage(AMsg, GateReason);

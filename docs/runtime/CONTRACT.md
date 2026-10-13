@@ -272,7 +272,7 @@ function GetState: SessionSnapshot;
 - **线程**：注册表锁守卫；锁序恒为注册表锁 → session 锁；`WaitJob`
   锁外等待（成员回填只取 team 锁）；析构先中断再 `Shutdown`（调用方应
   先等待，否则阻塞至成员退出）。
-- 门测：`tests/runtime/test_jobs.lpr` **29 用例**（D32 九项 + E2 四项 + E3 一项 +
+- 门测：`tests/runtime/test_jobs.lpr` **36 用例**（D32 九项 + E2 四项 + E3 一项 +
   截帽/turn 接线四项 + K6.4 两项 + D-T4 门拒绝审计一项 + R-G26 终态恰一次一项 +
   M-P2L1 心跳纯函数一项 + P2-4 宿主节拍收割一项 + P2-5 状态快照一项 + P3-bp 断点纯 registry 一项 + P3-bptui 命中/列表两项 + P3-bp-wire 断点 turn 接线一项；构成明细见 §3.8 E3 门测块）；protocol 稳定集 +2（`job_started/finished`，§2.9.1 登记）。
 - **输入校验文面单源（P2-125）**：
@@ -477,7 +477,7 @@ function GetState: SessionSnapshot;
   filelane/scAgent 槽亦安全；嵌套路走进程共享门，per-runtime 门拦不住
   跨会话并发）。stub 宿主门=nil 时纯判定守旧 + 跳过占位（`test_steer/
   subagent_fake/TK78` 桩语义）。
-- 门测：`tests/runtime/test_sched.lpr` **55 用例**
+- 门测：`tests/runtime/test_sched.lpr` **59 用例**
  （D37 九项：默认钉死 + 映射矩阵 + 放行 + agent 通道排队/拒绝 +
   通道排队/拒绝 + 全局优先 + 同路径串行 + 50 agent 进 8 跑 42 排；
   E1 六项：占位峰值 + 排队唤醒 + 队列满具名拒绝 + 取消/超时 +
@@ -493,7 +493,9 @@ function GetState: SessionSnapshot;
   D2 十三项：单占位 + nil 门直通 + 预算纯面 + 预算超时 + 饥饿归因 + 未知回落 +
   活帽跟随 + 等待镜像 + 拒因前缀 + 换门隔离 + 双释计数 + 零路径锁 + 预算冻结 +
   G0-4 shed 等待双面（payload wait 零/正 + diag wait 零/正同源）；
-  `tests/runtime/test_jobs.lpr` **29 用例**（D32 九项：key 严格判定 +
+  R-G16/R-G19/R-G20/K补刀四项：计时钳零 + 拒因状态全覆盖 + 通道名七加未知冻结 + 小帽排队拒绝；
+  E-T2 一项：peak 并列单源（与 shed 同函数族，键零新增）；
+  `tests/runtime/test_jobs.lpr` **36 用例**（D32 九项：key 严格判定 +
   启动/等待/超时/取消/转前台/回注幂等/表满/未知；E2 四项：占位/落轨释 +
   门满具名 + 表门两道独立 + 双注册表共享门；E3 一项：turn 文件 lane
   双门贯通读 + 双席位归零；截帽/turn 接线四项 + K6.4 两项；
@@ -522,14 +524,19 @@ function GetState: SessionSnapshot;
   `kSchedTurnEnterTimeoutMs=30s`（取消令牌可打断）；超时/取消具名拒绝并
   归还已占位。后台 jobs 仍 `TryEnter` 非阻塞（turn 线程不等后台）。
 - **T4 调度审计落盘**：拒绝即 `EK_SCHED_SHED`（载荷
-  `{channel, reason, running, queued, peak}`），占位成功且通道峰值刷新即
-  `EK_SCHED_PEAK`（载荷 `{channel, peak, running}`）；只审计不恢复
+  `{channel, reason, running, queued, peak[, waitMs]}`；`waitMs` 为加法键，
+  旧端忽略，`EnterTimed` 可归因只观测不改判定），占位成功且通道峰值刷新即
+  `EK_SCHED_PEAK`（载荷 `{channel, peak, running}`，经 `BuildSchedPeakPayload`
+  与 shed 同函数族并列单源，不复用 shed 函数）；工具拒绝 part 同形不同源三键
+  （code/retryable/source，不新颁码）；`turn_finished reason` 冻结
+  （max_steps/doom_loop/hook_stop + other 越界兜底）；只审计不恢复
   （`meta.json` 不加调度键，重启席位重建）；diag `sched:` 行
   （`DiagSchedLine` 纯构造 + `DiagSnapshot` 门侧实时行）。
 - **T8 三仓增量**：`EnterTimed` 排队等待可归因（只观测不改判定）；
   `NormalizeSchedLimits` 运行帽 `<=0` 钳 `1`（限额可调不可关）；
   `TCancelTombstones`（有界 8192，`Close` 后注册即取消）由 team 持有：
   `Interrupt(-1)` 关闭 + 取消已出生源，各槽出生即咨询（FMu 同锁）。
+  窗口口径冻结（E-T5）：tombstone 单 team 内保证 + 跨批不覆盖，不建簇级新表。
 - 门测增量：`test_sched` +7（全表映射 + exec 通道拒绝/放行 + file 双门取消 +
   池帽单源 + 钳制 + 计时等待 + tombstone），`test_jobs` +1（门拒绝审计），
   `test_team` +2（池三指标 + 先到取消）+ peak 审计断言，`test_daemon` +2

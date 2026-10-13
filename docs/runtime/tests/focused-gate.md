@@ -247,6 +247,10 @@
 | TC-SCHED-053 no path zero lock (D2-T8) | 無路径工具只走通道位，路径表零条目 |
 | TC-SCHED-054 budget constant frozen (D2-T8) | 30s 总预算常量钉死，三路同源 |
 | TC-SCHED-055 sched shed wait faces (G0-4) | EK_SCHED 载荷 wait 零/正 + diag wait 零/正，同源 Lane.GateWaitMs |
+| TC-SCHED-056 channel tostr frozen seven plus unknown (K补刀) | 七通道名 + 未知回落 frozen，旧文面保留 |
+| TC-SCHED-057 cap state exhaustive (R-G19/R-G20) | 拒因状态枚举全覆盖，无遗漏分支 |
+| TC-SCHED-058 sched elapsed clamp (R-G16) | elapsed 负钳零，时钟回拨永不为负 |
+| TC-SCHED-059 sched peak single source (E-T2) | peak 载荷与 shed 同函数族并列单源，键零新增 |
 | TC-JOB-GATE-001 gate slot | 后台启动占 1 席位；WaitJob 落轨后归零 |
 | TC-JOB-GATE-002 gate full rejects | 门满具名 agent 拒绝 |
 | TC-JOB-GATE-003 table and gate distinct | 表满与门满两道独立拒绝（表优先 job table full） |
@@ -365,8 +369,8 @@
 | 错误处理 | TC-ERR | 4 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 4 | P1 |
-| 调度策略 | TC-SCHED | 55 | P0 |
-| **合计** | — | **92** | — |
+| 调度策略 | TC-SCHED | 59 | P0 |
+| **合计** | — | **96** | — |
 
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
@@ -395,7 +399,7 @@
 | CONTRACT §3.8 目标8池单源 | TC-SCHED-026..030（test_sched：注册表单源/同名重建/长度冻结/三指标/边缘守卫） |
 | CONTRACT §3.8.1 D 章 T1/T2/T8 | TC-SCHED-031..038（test_sched：全表映射/exec 占位/门满拒绝/路径归还 + 池帽单源 + 钳制/计时/tombstone） |
 | CONTRACT §3.8 Q-T5 活帽/聚合 | TC-SCHED-039..041（test_sched：活帽配对/一屏聚合/net-media 竞争） |
-| CONTRACT §3.8 D2 残留收口 | TC-SCHED-042..054（test_sched：单占位/nil 门/预算纯面/预算超时/饥饿归因/未知回落/活帽跟随/等待镜像/拒因前缀/换门隔离/双释计数/零路径锁/预算冻结） + TC-SCHED-055（G0-4 shed 等待双面） |
+| CONTRACT §3.8 D2 残留收口 | TC-SCHED-042..054（test_sched：单占位/nil 门/预算纯面/预算超时/饥饿归因/未知回落/活帽跟随/等待镜像/拒因前缀/换门隔离/双释计数/零路径锁/预算冻结） + TC-SCHED-055（G0-4 shed 等待双面） + TC-SCHED-056（K补刀通道名冻结） + TC-SCHED-057（R-G19/R-G20 拒因全覆盖） + TC-SCHED-058（R-G16 计时钳零） + TC-SCHED-059（E-T2 peak 并列单源） |
 | CONTRACT §3.8 E2 后台接线 | TC-JOB-GATE-001..004（test_jobs：占位落轨释/门满具名/表门两道/双注册表共享门） |
 | CONTRACT §3.8 E3 文件 lane | TC-JOB-GATE-005（test_jobs：turn 双门贯通读+双席位归零） |
 

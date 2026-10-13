@@ -47,7 +47,11 @@ function TcpStateSnapshot(const AHost: string; APort: UInt16;
   load miss 即真缺席，坏 params 不送（params 经 UDS `UdsFollowParams`
   单源构造，缺席键不送，名键语义与 UDS 同形；P2-34 起本单元零直构）；
   decide/approve 系在飞语义
-  无 TCP 通道（禁预载，见 P2-28）。 }
+  无 TCP 通道（禁预载，见 P2-28）。
+  E-T3 禁预载注记成文（docs-only，行为零改）：无 TCP 通道调用方不组装
+  约定（本组不新增 decide/approve 臂，不新增拒码门测，零新增腿）。
+  E-T3 抬走清单（docs-only）：dial 可抬走 / link 随行 / tcprpc 留仓三分
+  （本单元留仓不随出站走；P0-2 冻结不变）。 }
 function TcpJobsList(const AHost: string; APort: UInt16;
   const AToken, ASessionId: string): TUdsRpcResult;
 function TcpBreakpointList(const AHost: string; APort: UInt16;
@@ -60,13 +64,16 @@ function TcpBreakpointClearPrimed(const AHost: string; APort: UInt16;
 { P2-38 跟随取消 TCP 臂（与 `UdsTurnCancelPrimed` 一一对称，唯传输为 TCP；
   内部经 TcpSessionPrimeAndCall 同连接 auth → load → turn/cancel；
   params 经 UDS `UdsFollowParams` 读形单源；cancel 系幂等广播可预载
-  （与 decide/approve 仲裁语义不同，不禁）。 }
+  （与 decide/approve 仲裁语义不同，不禁；E-T3 幂等广播例外成文，行为零改）。
+  E-T3 抬走清单：tcprpc 留仓（docs-only）。 }
 function TcpTurnCancelPrimed(const AHost: string; APort: UInt16;
   const AToken, ASessionId: string): TUdsRpcResult;
 { P2-29 TCP 预载直调组（与 UdsSessionPrimeAndCall 同形，唯传输为 TCP：
   同拨号同连接 auth → load → 主请求三帧；load miss 即真缺席直接回错
   不发主请求；坏 params 即 -32602 不遮缺参错；decide/approve 系在飞
-  语义禁预载，调用方不组装）。ResultJson 即末帧原文。 }
+  语义禁预载，调用方不组装（E-T3 成文：无 TCP 通道调用方不组装约定；
+  TcpTurnCancelPrimed 可预载系幂等广播例外 tcprpc.pas:62-63；
+  不新增拒码门测，零新增腿，行为零改））。ResultJson 即末帧原文。 }
 function TcpSessionPrimeAndCall(const AHost: string; APort: UInt16;
   const AToken, AMethod, AParamsJson: string): TUdsRpcResult;
 { P2-29 纯面（单测直测）：请求文取期望终态 id（有 id 即该 id，

@@ -33,7 +33,7 @@ type
     sphBudget,    { 预算：budget_updated/budget_warning }
     sphCompact,   { 压缩：meta_compacted }
     sphWorkspace, { 工作区：workspace_changed/workspace_op_failed }
-    sphSession,   { 会话域：session_state/session_moved/checkpoint_*/plan_approved/plan_denied/memory_recalled }
+    sphSession,   { 会话域：session_state/session_moved/checkpoint_*/plan_approved/plan_denied/memory_recalled/workflow_journal }
     sphJob,       { 后台任务：job_started/job_finished }
     sphTurnEnd,   { 回合收尾：turn_finished }
     sphUnknown    { 未登记 kind（显式未知） }
@@ -42,7 +42,7 @@ type
 function SessionEventPhaseToStr(APhase: TSessionEventPhase): string;
 function TryStrToSessionEventPhase(const S: string;
   out APhase: TSessionEventPhase): Boolean;
-{ kind → 相位全映射（23 个 EK_* 全覆盖；其余 → sphUnknown，不抛） }
+{ kind → 相位全映射（25 个 EK_* 全覆盖；其余 → sphUnknown，不抛） }
 function ClassifySessionEventPhase(const AKind: string): TSessionEventPhase;
 
 implementation
@@ -108,7 +108,8 @@ begin
      (AKind = EK_PLAN_DENIED) or
      (AKind = EK_SCHED_SHED) or
      (AKind = EK_SCHED_PEAK) or
-     (AKind = EK_MEMORY_RECALLED) then
+     (AKind = EK_MEMORY_RECALLED) or
+     (AKind = EK_WORKFLOW_JOURNAL) then
     Exit(sphSession);
   if (AKind = EK_JOB_STARTED) or
      (AKind = EK_JOB_FINISHED) then
