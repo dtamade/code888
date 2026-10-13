@@ -662,6 +662,21 @@ begin
     MsgFinal('a3')]));
   CheckTrue(System.Length(TR.Summary(0, 0)) = System.Length(TR.Summary(0)),
     'budget <=0 no clip');
+  { D-T4 恒保宽 1..4：字节长<=宽且非空，不钉具体截断字符
+    （字节口径，列宽归视图，与 40 宽腿对照） }
+  TR := TuiBuildTree(FullSnap);
+  LS := TR.Summary(0, 1);
+  CheckTrue(LS <> '', 'narrow 1 non-empty');
+  CheckTrue(System.Length(LS) <= 1, 'narrow 1 width');
+  LS := TR.Summary(0, 2);
+  CheckTrue(LS <> '', 'narrow 2 non-empty');
+  CheckTrue(System.Length(LS) <= 2, 'narrow 2 width');
+  LS := TR.Summary(0, 3);
+  CheckTrue(LS <> '', 'narrow 3 non-empty');
+  CheckTrue(System.Length(LS) <= 3, 'narrow 3 width');
+  LS := TR.Summary(0, 4);
+  CheckTrue(LS <> '', 'narrow 4 non-empty');
+  CheckTrue(System.Length(LS) <= 4, 'narrow 4 width');
 end;
 
 { S42：FormatTokensCompact——整数 half-up 就近舍入、大写 K/M/B/T、

@@ -40,16 +40,17 @@ type
   TuiFoldIdArray = array of string;
 
 const
-  { 协议版本（未来格式演进判据；读侧暂不按版本分支；单源 CODE888_TUI_FOLD_VERSION） }
+  { 协议版本（显式拒收未知版本；单源 CODE888_TUI_FOLD_VERSION） }
   kFoldVersion = CODE888_TUI_FOLD_VERSION;
   { 折叠集上限：读侧收集帽 + 归一截断帽（均截断保首） }
   kFoldMaxCount = CODE888_FOLD_MAX_COUNT;
   { 折叠态文件字节帽（>1MiB 拒；桥层读前挡，这里解析二次防御） }
   kFoldMaxBytes = CODE888_FOLD_MAX_BYTES;
-  { P2-156 拒绝文本叶常量唯一文本环（三件；TuiTryFoldIdsFromJson 三腿同词消费，门测同词钉住） }
+  { P2-156 拒绝文本叶常量唯一文本环（四件；TuiTryFoldIdsFromJson 四腿同词消费，门测同词钉住） }
   kFoldTooLargeText = 'fold json too large';
   kFoldParseErrorText = 'fold json parse error';
   kFoldRootNotObjectText = 'fold root not object';
+  kFoldBadVersionText = 'fold bad version';
 
 { 序列化：折叠 Id 集 → ("v":1,"folds":[...])（空集 → folds:[]；跳过空串） }
 function TuiFoldIdsToJson(const AIds: array of string): string;
@@ -130,7 +131,7 @@ function TuiTryFoldIdsFromJson(const AJson: string; out AIds: TuiFoldIdArray;
   out AErr: string): Boolean;
 var
   Doc: IJsonDocument;
-  Root, Folds, Elem: TJsonValue;
+  Root, Folds, Elem, VVers: TJsonValue;
   LRaw: TuiFoldIdArray;
   I, LK: Integer;
 begin
@@ -152,6 +153,17 @@ begin
   begin
     AErr := kFoldRootNotObjectText;
     Exit(False);
+  end;
+  { D-T2：v 显式分支——缺失视为 v1 兼容（旧文件照读）；存在且非 v1 即拒，
+    空恢复全展开 + AErr 记因（调用方记 WARN，只记不弹）。 }
+  if Root.ObjectHas('v') then
+  begin
+    VVers := Root.ObjectGet('v');
+    if not VVers.IsInt or (Integer(VVers.AsInt) <> kFoldVersion) then
+    begin
+      AErr := kFoldBadVersionText;
+      Exit(False);
+    end;
   end;
   { folds 缺失 / 非数组 → 合法文件但无折叠（全展开语义） }
   if (not Root.ObjectHas('folds')) or (not Root.ObjectGet('folds').IsArray) then

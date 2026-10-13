@@ -26,6 +26,10 @@
 | 快照门 + 场景库持续扩（U8） | U8 | `scripts/check-tui-snapshots.sh` 场景逐字节比对 |
 | 备忘录 codec/store/装配（M-memo） | M | `test_memo`：codec 往返/容错/归一/路径/id/哈希/预览/过滤排序/模板/键分类 + store 写读/拒收/重建/坏条目/删确认/置顶归档/重开 + 装配 parity/loop/render |
 
+| fork选择执行双阶段（D-T6） | D-T6 | `test_session`：`f-fork-keyroute`/`f-fork-keyroute-failure`（TC-FORK-001倒序/空诚实、002空槽不落盘、003失败留picker；CONTRACT §26 D-T3句 + `test_session.lpr:4610/4617/5065-5090`） |
+| 跨会话对比双面口径（D-T6） | D-T6 | `test_session`：`f-cross-keyroute`（TC-XDIFF-001 12帽剔除、002自比全零、003缺席空结果；跨口径冻结 `LeftTools`=总数/`RightTools`恒0，见CONTRACT §36 + `nodemodal.pas:1080-1125`） |
+| 折叠崩溃恢复双轨（D-T6） | D-T6 | `test_loop` + `test_foldpersist`：`Restore→Sync`顺序/合并保首/`v=2`拒/兜底自愈（TC-FOLD-CRASH-001换绑拒写、002合并保首、003 `v=2`拒、004兜底自愈；S41会话桶 vs S45b工作区桶见TREE §3.4双轨表） |
+| 动作值域10/9/8同步（D-T6） | D-T6 | `test_session`值域门测 + `test_version` pin=10（全序 `copy0/export1/search2/fold3/breakpoint4/close5/fork6/xdiff7/locate8/diff9`，`kModalActCount=10`；单源CONTRACT §42 P3-bptui） |
 现状门测与 PTY 场景数以 ROADMAP §8 唯一源为准（本文件不抄数）；
 目标场景库 ≥45（T12/U8，≥45 为持续目标）；每刀新增门测名单回写 `docs/remediation.md §5`。
 数字唯一源：`docs/plans/ROADMAP.md §8`（本文件不抄数）。

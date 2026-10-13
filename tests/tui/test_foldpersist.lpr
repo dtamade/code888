@@ -12,6 +12,7 @@ uses
   nextpas.core.time,
   nextpas.core.text.conv,
   nextpas.core.fs,
+  code888.session,
   code888.tui.foldpersist,
   code888.tui.runtimeport.cells;
 
@@ -307,6 +308,223 @@ begin
   end;
 end;
 
+{ D-T2 v=2 拒收：未知版本即 False + 空集（与缺 v 兼容腿对照） }
+procedure TestFoldVersionReject;
+var
+  LIds: TuiFoldIdArray;
+  LErr: string;
+  LOk: Boolean;
+begin
+  LOk := TuiTryFoldIdsFromJson('{"v":2,"folds":["m-a"]}', LIds, LErr);
+  CheckFalse(LOk, 'v=2 rejected');
+  CheckEqual(kFoldBadVersionText, LErr, 'v=2 reason pinned');
+  CheckEqual(0, System.Length(LIds), 'v=2 yields empty');
+end;
+
+{ D-T2 缺 v 兼容：旧文件无 v 即 v1 照读（与 v 拒腿对照） }
+procedure TestFoldNoVersionCompat;
+var
+  LIds: TuiFoldIdArray;
+  LErr: string;
+  LOk: Boolean;
+begin
+  LOk := TuiTryFoldIdsFromJson('{"folds":["m-a"]}', LIds, LErr);
+  CheckTrue(LOk, 'missing v reads as v1');
+  CheckEqual(1, System.Length(LIds), 'one id kept');
+  CheckEqual('m-a', LIds[0], 'id value kept');
+end;
+
+{ D-T1 S41 同桶合并保首：盘上旧集 + 本次并集归一；空输入即清空 }
+procedure TestFoldCacheMergeKeepFirst;
+var
+  LHome: string;
+  LC, LC2: TFoldCache;
+  LIds, LGot: TuiFoldIdArray;
+begin
+  LHome := TestTmpRoot('fold-merge');
+  try
+    System.SetLength(LIds, 1);
+    LIds[0] := 'm-old';
+    FoldCacheSave(LC, LHome, 'k1', 's1', LIds);
+    System.SetLength(LIds, 1);
+    LIds[0] := 'm-new';
+    FoldCacheSave(LC, LHome, 'k1', 's1', LIds);
+    LC2 := Default(TFoldCache);
+    FoldCacheLoad(LC2, LHome, 'k1', 's1');
+    LGot := FoldTakeCopy(LC2);
+    CheckEqual(2, System.Length(LGot), 'merged union keeps both');
+    CheckEqual('m-old', LGot[0], 'disk set keeps first');
+    CheckEqual('m-new', LGot[1], 'new key appended');
+    { 空输入清空腿：Save[] 后 Load 空 }
+    LIds := nil;
+    FoldCacheSave(LC, LHome, 'k1', 's1', LIds);
+    LC2 := Default(TFoldCache);
+    FoldCacheLoad(LC2, LHome, 'k1', 's1');
+    CheckEqual(0, System.Length(FoldTakeCopy(LC2)), 'empty input clears');
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
+{ D-T1 S45b 同桶合并保首：JSON 载荷两次并集；空载荷清空 }
+procedure TestTreeCacheMergeKeepFirst;
+var
+  LHome: string;
+  LC, LC2: TFoldCache;
+  LIds, LGot: TuiFoldIdArray;
+begin
+  LHome := TestTmpRoot('tfold-merge');
+  try
+    System.SetLength(LIds, 1);
+    LIds[0] := 'p-old';
+    TreeFoldCacheSave(LC, LHome, 'ws1', TuiFoldIdsToJson(LIds));
+    System.SetLength(LIds, 1);
+    LIds[0] := 'p-new';
+    TreeFoldCacheSave(LC, LHome, 'ws1', TuiFoldIdsToJson(LIds));
+    LC2 := Default(TFoldCache);
+    TreeFoldCacheLoad(LC2, LHome, 'ws1');
+    LGot := FoldTakeCopy(LC2);
+    CheckEqual(2, System.Length(LGot), 'tree merged union keeps both');
+    CheckEqual('p-old', LGot[0], 'tree disk set keeps first');
+    CheckEqual('p-new', LGot[1], 'tree new key appended');
+    LIds := nil;
+    TreeFoldCacheSave(LC, LHome, 'ws1', TuiFoldIdsToJson(LIds));
+    LC2 := Default(TFoldCache);
+    TreeFoldCacheLoad(LC2, LHome, 'ws1');
+    CheckEqual(0, System.Length(FoldTakeCopy(LC2)), 'tree empty payload clears');
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
+{ S41 超帽：>1MiB 文件 → TooLarge=1 且空 }
+procedure TestFoldCacheOverCapWarn;
+var
+  LHome, LDir: string;
+  LC: TFoldCache;
+begin
+  LHome := TestTmpRoot('fold-overcap');
+  try
+    LDir := SessionPersistPath(LHome, 'k1', 's1');
+    MkdirAll(LDir);
+    WriteFileText(PathJoin2(LDir, 'ui.json'),
+      StringOfChar('x', kFoldMaxBytes + 16));
+    LC := Default(TFoldCache);
+    FoldCacheLoad(LC, LHome, 'k1', 's1');
+    CheckEqual(0, System.Length(FoldTakeCopy(LC)), 'over-cap yields empty');
+    CheckEqual(1, LC.Warn.TooLarge, 'over-cap counts TooLarge');
+    CheckEqual(0, LC.Warn.BadJson, 'no BadJson on over-cap');
+    CheckEqual(0, LC.Warn.NonObject, 'no NonObject on over-cap');
+    CheckEqual(0, LC.Warn.BadVersion, 'no BadVersion on over-cap');
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
+{ S45b 超帽：>1MiB 文件 → TooLarge=1 且空 }
+procedure TestTreeCacheOverCapWarn;
+var
+  LHome: string;
+  LC: TFoldCache;
+begin
+  LHome := TestTmpRoot('tfold-overcap');
+  try
+    MkdirAll(PathJoin2(PathJoin2(LHome, 'tree'), 'ws1'));
+    WriteFileText(TreeFoldPersistPath(LHome, 'ws1'),
+      StringOfChar('x', kFoldMaxBytes + 16));
+    LC := Default(TFoldCache);
+    TreeFoldCacheLoad(LC, LHome, 'ws1');
+    CheckEqual(0, System.Length(FoldTakeCopy(LC)), 'tree over-cap empty');
+    CheckEqual(1, LC.Warn.TooLarge, 'tree over-cap counts TooLarge');
+    CheckEqual(0, LC.Warn.BadJson, 'tree no BadJson on over-cap');
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
+{ S41 坏文件计数：坏 JSON / 数组根 / v=2 各精确一笔 }
+procedure TestFoldCacheWarnCounts;
+var
+  LHome, LDir: string;
+  LC: TFoldCache;
+begin
+  LHome := TestTmpRoot('fold-warn');
+  try
+    LDir := SessionPersistPath(LHome, 'k1', 's1');
+    MkdirAll(LDir);
+    WriteFileText(PathJoin2(LDir, 'ui.json'), 'not json at all');
+    LC := Default(TFoldCache);
+    FoldCacheLoad(LC, LHome, 'k1', 's1');
+    CheckEqual(0, System.Length(FoldTakeCopy(LC)), 'bad json empty');
+    CheckEqual(1, LC.Warn.BadJson, 'bad json counts once');
+    CheckEqual(0, LC.Warn.NonObject, 'bad json touches nothing else');
+    CheckEqual(0, LC.Warn.BadVersion, 'bad json touches no version');
+    WriteFileText(PathJoin2(LDir, 'ui.json'), '[1,2]');
+    LC := Default(TFoldCache);
+    FoldCacheLoad(LC, LHome, 'k1', 's1');
+    CheckEqual(1, LC.Warn.NonObject, 'array root counts NonObject');
+    CheckEqual(0, LC.Warn.BadJson, 'array root touches no BadJson');
+    WriteFileText(PathJoin2(LDir, 'ui.json'), '{"v":2,"folds":["m-a"]}');
+    LC := Default(TFoldCache);
+    FoldCacheLoad(LC, LHome, 'k1', 's1');
+    CheckEqual(1, LC.Warn.BadVersion, 'v=2 counts BadVersion');
+    CheckEqual(0, LC.Warn.BadJson, 'v=2 touches no BadJson');
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
+{ S45b 坏文件计数：坏 JSON / 数组根 / v=2 各精确一笔 }
+procedure TestTreeCacheWarnCounts;
+var
+  LHome: string;
+  LC: TFoldCache;
+begin
+  LHome := TestTmpRoot('tfold-warn');
+  try
+    MkdirAll(PathJoin2(PathJoin2(LHome, 'tree'), 'ws1'));
+    WriteFileText(TreeFoldPersistPath(LHome, 'ws1'), 'not json at all');
+    LC := Default(TFoldCache);
+    TreeFoldCacheLoad(LC, LHome, 'ws1');
+    CheckEqual(1, LC.Warn.BadJson, 'tree bad json counts once');
+    WriteFileText(TreeFoldPersistPath(LHome, 'ws1'), '[1,2]');
+    LC := Default(TFoldCache);
+    TreeFoldCacheLoad(LC, LHome, 'ws1');
+    CheckEqual(1, LC.Warn.NonObject, 'tree array root counts NonObject');
+    WriteFileText(TreeFoldPersistPath(LHome, 'ws1'),
+      '{"v":2,"folds":["p-a"]}');
+    LC := Default(TFoldCache);
+    TreeFoldCacheLoad(LC, LHome, 'ws1');
+    CheckEqual(1, LC.Warn.BadVersion, 'tree v=2 counts BadVersion');
+    CheckEqual(0, LC.Warn.BadJson, 'tree v=2 touches no BadJson');
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
+{ S41 空桶：空 SessId 不写盘 + 空读不崩（会话桶以 SessId 为桶主键） }
+procedure TestFoldEmptyBucket;
+var
+  LHome: string;
+  LC: TFoldCache;
+  LIds: TuiFoldIdArray;
+begin
+  LHome := TestTmpRoot('fold-emptybuck');
+  try
+    LC := Default(TFoldCache);
+    System.SetLength(LIds, 1);
+    LIds[0] := 'm-a';
+    FoldCacheSave(LC, LHome, 'k1', '', LIds);
+    CheckFalse(Exists(PathJoin2(SessionPersistPath(LHome, 'k1', ''),
+      'ui.json')), 'empty SessId writes nothing');
+    FoldReplace(LC, LIds);
+    FoldCacheLoad(LC, LHome, 'k1', '');
+    CheckEqual(0, System.Length(FoldTakeCopy(LC)), 'empty SessId reads empty');
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
 { P2-156：拒绝文本单源直测（三腿生产同调：叶常量全串三钉住 + 真路三腿等值；
   改词即三处生产 + 本腿同红） }
 procedure TestRejectTextsSingleSource;
@@ -342,6 +560,8 @@ begin
   T.Test('fold ids dedup', @TestDedup);
   T.Test('fold ids cap 512', @TestCap512);
   T.Test('fold ids over 1MiB reject', @TestTooLarge);
+  T.Test('fold v=2 rejected (D-T2)', @TestFoldVersionReject);
+  T.Test('fold missing v reads as v1 (D-T2)', @TestFoldNoVersionCompat);
   T.Test('fold set normalize skips empty + dedups', @TestNormalizeSkipsEmptyDedups);
   T.Test('fold set normalize empty', @TestNormalizeEmpty);
   T.Test('fold set normalize cap 512', @TestNormalizeCap);
@@ -350,6 +570,13 @@ begin
   T.Test('tree fold cache load missing', @TestTreeCacheLoadMissing);
   T.Test('tree fold cache save rejects', @TestTreeCacheSaveRejects);
   T.Test('tree fold cache per workspace', @TestTreeCacheSeparatesWorkspaces);
+  T.Test('fold cache merge keeps first (D-T1 S41)', @TestFoldCacheMergeKeepFirst);
+  T.Test('tree cache merge keeps first (D-T1 S45b)', @TestTreeCacheMergeKeepFirst);
+  T.Test('fold cache over-cap warns (S41)', @TestFoldCacheOverCapWarn);
+  T.Test('tree cache over-cap warns (S45b)', @TestTreeCacheOverCapWarn);
+  T.Test('fold cache warn counts (S41)', @TestFoldCacheWarnCounts);
+  T.Test('tree cache warn counts (S45b)', @TestTreeCacheWarnCounts);
+  T.Test('fold empty bucket (S41)', @TestFoldEmptyBucket);
   T.Test('P2-156 reject texts single-source', @TestRejectTextsSingleSource);
   if not T.Run then
     Halt(1);

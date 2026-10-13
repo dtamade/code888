@@ -141,3 +141,11 @@ procedure ModalRenderTrack(ABuf: TBuffer; const AGeom: TModalGeom;
   轨道命中三态、拖拽映射、空内容/单行/满屏边界。
 - 现有 `tests/tui` 全绿，`test_runner` 聚合清单 +1。
 - 主题五套 `ThemeValidate` 不新增失败（复用 Popup token，无新颜色）。
+
+## 9. fork / xdiff / breakpoint 分段（D-T6收口，动作号以 CONTRACT §42 P3-bptui 10序为单源）
+
+> 本节只写分段与动作号引用，不复述键值细节（键路/载荷/门测见 CONTRACT §26/§42 + `focused-gate.md` TC-FORK/XDIFF/FOLD-CRASH）。
+
+- **fork两阶段（动作 `fork@6`）**：picker（候选=当前树用户消息 id 倒序最新在前，`RebuildForkCands`；空候选诚实 `no targets`）→ run（游标位经 `ForkRunAtSel`→`ForkRun` 执行；成功 `efResumeSession` 跳新会话，失败 `efStatusNote` 载 `ForkLastError` 留 picker；空槽先验槽长再 `ForkSessionEx`，空即 False 且不落盘，见 CONTRACT §26 D-T3句）。
+- **xdiff两阶段（动作 `xdiff@7`）**：picker（候选=门面 `ListSessionsRecent` 近12会话剔除自身与隐藏）→ result（统计行 + `=`/`-`/`+` 行 + 无差异空态 `no differences`，与 S44 result同形；数据源为 `RebuildCrossDiff` 文本面镜像；跨口径冻结见 CONTRACT §36：`CrossDiffStats.LeftTools`=工具面总数`RightTools`恒0）。
+- **breakpoint三段（动作 `breakpoint@4`）**：picker（候选=快照派生 `TuiBreakpointCands`，调用选择器）→ set（`efBreakpointSet` 载荷 `tool#10input` 关picker回动作栏）→ confirm（逐次命中人工确认，仅放行一次/阻断本次，无Always四层禁）；面板 row5只读见 CONTRACT §43。

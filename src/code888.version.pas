@@ -40,6 +40,8 @@ const
   // 事件/布局上限（复用单源：session 64 攒批 / fold 512 截断 / tui image 40×24 占位 / runtime 16 缓存）
   CODE888_EVENT_SYNC_BATCH = 64;
   CODE888_FOLD_MAX_COUNT = 512;
+  // D-T5/D-T7 diff 降级阈值唯一单源（中缀 n·m>1e6 降级左删+右增；tui.tree×2 + session.export×1 四处互链，改值须四处同改；改值先改 pin，见 version CONTRACT §5）
+  CODE888_DIFF_DEGRADE_PROD = 1000000;
   CODE888_TUI_IMAGE_MAX_COLS = 40;
   CODE888_TUI_IMAGE_MAX_ROWS = 24;
   // T2：半块解码 LRU 槽数（复用单源：同屏多图轮替不重解；round-robin 逐出；

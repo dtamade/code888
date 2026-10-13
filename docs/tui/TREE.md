@@ -142,9 +142,9 @@ end;
 | ~~错误路径~~ **✅ S39 已落地** | 模态「定位 ✗」（失败子树动态动作）+ `FirstFailedTool` 跳转失败点 | 树 + 滚动 |
 | ~~树导航~~ **✅ S39 已落地** | Alt+↑/↓ 在根节点间跳转（视口首行定位当前根，边界不回绕） | 树 + 滚动 |
 | ~~折叠持久化~~ **✅ S41 已落地** | FoldTree 存会话文件 `ui.json`（重启静默恢复） | config/io |
-| ~~对话对比~~ **✅ S44 已落地** | 会话内双根子树 rkTool 序列 (ToolName, Ok) 精确对比（公共前后缀+LCS DP，>1e6 降级近似）+ 对比子模态两阶段 picker→result（统计『N 步·K 同·L 删·M 增』/步骤 =/−/+ ▸/无差异空态 'no differences'/单键原子跳）；纯函数 `TuiDiffSubtree`；入口=动作栏「diff」（无失败藏、单根藏，count=7 可达）；跨会话对比见 F-series（`docs/remediation.md` F-series 章，TUI 跨会话 diff 真入口；旧“文档占位”口径自 F-series Wave 4 起作废）；三仓对照：codex TurnDiff=文件编辑 unified diff（有差异才输出）/opencode 无对话对比（两段式 picker 借交互形状）/grok-build 无工具序列对比（N/A）→ 差异化定位 | 树构建；门测计数见 ROADMAP §8 |
+| ~~对话对比~~ **✅ S44 已落地** | 会话内双根子树 rkTool 序列 (ToolName, Ok) 精确对比（公共前后缀+LCS DP，>1e6 降级近似）+ 对比子模态两阶段 picker→result（统计『N 步·K 同·L 删·M 增』/步骤 =/−/+ ▸/无差异空态 'no differences'/单键原子跳）；纯函数 `TuiDiffSubtree`；入口=动作栏「diff」（无失败藏、单根藏，count=10 可达；D-T6同步10序，单源CONTRACT §42 P3-bptui）；跨会话对比见 F-series（`docs/remediation.md` F-series 章，TUI 跨会话 diff 真入口；旧“文档占位”口径自 F-series Wave 4 起作废）；三仓对照：codex TurnDiff=文件编辑 unified diff（有差异才输出）/opencode 无对话对比（两段式 picker 借交互形状）/grok-build 无工具序列对比（N/A）→ 差异化定位 | 树构建；门测计数见 ROADMAP §8 |
 | ~~子树搜索~~ **✅ S43 已落地** | 模态「搜索」动作：匹配面=节点 SearchText（构建期 parts 拼装整条消息全文、part 间 #10、不截断）+ 仅 rkTool 并入 ToolName；大小写不敏感=逐码位 Unicode simple lowercase（core `text.unicode.UTF8ToLower`，不做 full casefold：ß 不折 ss；不 NFC/NFD；非法 UTF-8→U+FFFD；ASCII 快速路径等价）+ 连续子串 Pos，零评分零排序（S26 picker Pos 纯子串范式同构复用；fuzzy 仅 S18 TuiSlashMatch 反例）；纯函数 `TuiSearchTree`（作用域 [ARoot,下一根)、空查询 0、ARoot<0 恒 0 命中——-1 为全局语义文档占位，未来全局搜索须新独立入口）；回车跳转=单键原子『复位搜索态→关模态→taScrollToRow』（与 S39 定位同构）+ 搜索框 4+max(1,min(命中,8)) 上限 12 底部锚定；Esc 两段 | 树构建；门测计数见 ROADMAP §8 |
-| 会话分叉 | 根下多分支（branch）——树天然支持，TUI 树分叉 UI 未来；session 层 `ForkSession` 物理复制＋`parent_session_id` 溯源已落地（刀 18，见 `session/CONTRACT.md` §6.3），F-series 补分支查询/预览与 TUI 入口（见 `docs/remediation.md` F-series 章） | 协议扩展 |
+| 会话分叉 | 根下多分支（branch）——树天然支持，TUI树分叉UI已落地 `RebuildForkCands`/`ForkRun`（FH-D2-① fork picker→run，动作 `fork@6`，空槽先验槽长再 `ForkSessionEx` 空即False且不落盘）；session层 `ForkSession` 物理复制＋`parent_session_id` 溯源已落地（刀18，见 `session/CONTRACT.md` §6.3），F-series分支查询/预览与TUI入口见 `docs/remediation.md` F-series章 | 协议扩展 |
 
 - 当前切片（S22）只做：树构建 + 树级折叠 + 模态（拷贝/导出/折叠/关闭）。
 - S22 已落地（2026-08-09）：`code888.tui.tree`（TuiBuildTree + RootOf 二分 +
@@ -192,6 +192,27 @@ end;
   Remote grok 对照描述修正：其 cache.rs 为启动预读各 key + 按 key 一次性缓存
   + fail-soft（非『启动零阻塞』），code888 适配『会话绑定时读一次』不变。
 
+### 3.4 S41独立节（会话桶 ui.json，D-T6收口）
+
+- 会话桶：`<home>/sessions/<ws>/<sid>/ui.json`（`{"v":1,"folds":[...]}`，与events/meta同目录）。
+- 事件驱动：折叠切换即记脏，tick泵经 `TLoopFoldSync.Sync` diff指纹只写变更（无变更零写盘）。
+- diff-sync：指纹比对后写变更全量替换（非append-only，并发双实例互相覆盖，见已知边界②）。
+- 换绑不重注：`Restore`首帧一次（`TakeFoldIds`注回），换绑/turn收尾 `RefreshSessionTree`不重注，否则盖掉用户刚折行；`Restore`先于同tick `Sync`。
+- 退出双保险：`efQuit`前最后落盘 + loop teardown同步刷盘（`TTuiTerminalGuard`不动，纯终端语义）。
+- 门测指针：focused-gate TC-D27-009-S41 → CONTRACT §42前S41节 → `test_foldpersist.lpr`往返/容错腿。
+
+```
+// 双轨对照（S41会话桶 vs S45b工作区桶，D-T6收口）
+| 维度 | S41会话桶 | S45b工作区桶 |
+|------|-----------|--------------|
+| 桶 | sessions/<ws>/<sid>/ui.json（按会话分桶） | tree/<workspaceKey>/fold.json（按工作区键分桶，跨会话恒定） |
+| 驱动 | tick diff-sync（指纹只写变更） | 事件驱动（切换即落一次盘，tick泵零I/O） |
+| 换绑语义 | 换绑先restore再sync，旧会话sync拒写（D-T1加固） | 首帧前TakeTreeFoldKeys注回一次，换绑不重注 |
+| 退出行为 | efQuit前最后落盘 + teardown同步刷盘 | 事件直写无teardown依赖（丢事件即丢折叠，D-T2 turn边界兜底） |
+```
+
+- 残余窗声明（书面冻结）：折叠变更后、下一OnTick/`efQuit`前被kill-9则该次变更丢失（diff-sync固有取舍）；并发双实例同桶全量替换互相覆盖（弱于events.jsonl append-only）；D-T1已加固退出teardown同步刷盘 + 换绑拒写 + 同桶读-合并-写（残余TOCTOU冻结），残余窗口不再收窄。
+
 ### 3.5 子树三方向收口索引（S42 统计 / S43 搜索 / S44 对比，2026-09-28 并入）
 
 > 本节只做对应关系索引，不复述规格：三方向均已落地（§3.3 三行 ✅），本轮工作 =
@@ -214,7 +235,7 @@ end;
   两阶段子模态 picker→result；跨会话对比见 F-series 真入口（Wave 4c `RebuildCrossDiff` 双面），
   旧“文档占位”口径自 F-series 起作废）。评审 8 缺口落点核实
   （2026-09-08，直读源码）：① 入口索引 `kModalActDiff = 6` 末尾追加
-  （`tui.app.pas:213`），`kModalActCount=7`，既有索引零触碰；② 对比子模态候选根
+  （`tui.app.pas:213`），`kModalActCount=7`，既有索引零触碰（S44落地时7序；D-T6已同步10序 `copy0/export1/search2/fold3/breakpoint4/close5/fork6/xdiff7/locate8/diff9`，`kModalActCount=10`，值域10/9/8，单源CONTRACT §42 P3-bptui）；② 对比子模态候选根
   选择器（`FModalDiffCands`/`RebuildDiffCandidates`，与 S43 搜索子模态同构）；
   ③ 算法口径 `TuiDiffSubtree`（`tui.tree.pas:664`），两侧 rkTool 块序序列 LCS
   （`TuiDiffItem/TuiDiffStats` 记录数组）；④ 结果记录视图 + 统计行 + `=/−/+ ▸`

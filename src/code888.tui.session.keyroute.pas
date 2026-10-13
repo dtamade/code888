@@ -616,7 +616,9 @@ begin
       end;
     mkoXBuild:
       begin
-        FNodeModal.CrossBuildAtSel(AHome, AWorkspaceKey);
+        FNodeModal.CrossBuildAtSel(AHome, AWorkspaceKey, AEffects);
+        if (System.Length(AEffects) >= 1) and (AEffects[0].Kind <> efNone) then
+          Exit(1);
         Exit(0);
       end;
     mkoXJump:

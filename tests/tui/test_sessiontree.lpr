@@ -5,12 +5,14 @@ program test_sessiontree;
 uses
   nextpas.core.base,
   nextpas.core.test,
+  nextpas.core.text.utf8,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
   nextpas.core.tui.color,
   nextpas.core.tui.modifier,
   code888.session.core,
+  code888.tui.app,
   code888.tui.scrollback.types,
   code888.tui.theme,
   code888.tui.sessiontree,
@@ -127,6 +129,21 @@ begin
   CheckEqual(1, Length(F), 'summary hit');
   F := TreeFilter(A, 'nomatchxyz');
   CheckEqual(0, Length(F), 'no match empty');
+end;
+
+{ D-T4 CJK Backspace：真路 = TTreeCtl.ApplyMsg(TuiMsgTreeFilterSet(
+  UTF8TrimLastChar(Filter)))；ApplyMsg 为 TuiDispatchMsg 直通，
+  门测直调 reducer 等价真路，不自实现删逻辑、不判字节中间态 }
+procedure TestFilterBackspaceCjk;
+var
+  S: TTuiState;
+  E: array of TTuiEffect;
+begin
+  S := TuiStateInit;
+  S.Tree.Filter := 'abc行';
+  SetLength(E, 4);
+  TuiDispatchMsg(S, TuiMsgTreeFilterSet(UTF8TrimLastChar(S.Tree.Filter)), E);
+  CheckEqual('abc', S.Tree.Filter, 'cjk backspace one codepoint');
 end;
 
 procedure TestTitle;
@@ -1023,6 +1040,7 @@ begin
   T.Test('sort tiers', @TestSort);
   T.Test('sort same rank time', @TestSortSameRankTime);
   T.Test('filter', @TestFilter);
+  T.Test('filter backspace cjk (D-T4)', @TestFilterBackspaceCjk);
   T.Test('title', @TestTitle);
   T.Test('summary2', @TestSummary2);
   T.Test('header', @TestHeader);

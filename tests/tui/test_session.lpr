@@ -8713,7 +8713,7 @@ end;
 
 { F-series Wave 4b: 左树分支徽标——子拼⑂、孙拼⑂⑂、根无徽标；深度封顶 2。 }
 { FH-D: fork 失败显式化——三失败腿 + AEffects 空数组腿各一断言 Err 非空 + 会话未切换；
-  空数组腿 fork 已建（ListSessions +1）但 False（调用方必须传 ≥1 长数组）。 }
+  空数组腿 D-T3 起不落盘（先验槽长再 ForkSessionEx，无副作用）。 }
 procedure TestFForkErrorSurfaced;
 var
   Home, WKey, EvPath, Good: string;
@@ -8745,12 +8745,12 @@ begin
     Ctl.SetCurrentSessionId('ffe');
     Ctl.RebuildForkCands;
     CheckEqual(2, Ctl.ForkCandidateCount, 'two user roots');
-    { 腿 1：AEffects 空数组——fork 已建但 False + Err 指调用方 }
+    { 腿 1：AEffects 空数组——D-T3 起不落盘 False + Err 指调用方 }
     SetLength(EmptyFx, 0);
     Before := Length(ListSessions(Home, WKey, True));
     CheckTrue(not Ctl.ForkRun(Home, WKey, 0, '', EmptyFx), 'empty effects fails');
     After := Length(ListSessions(Home, WKey, True));
-    CheckEqual(Int64(Before + 1), Int64(After), 'fork created despite empty effects');
+    CheckEqual(Int64(Before), Int64(After), 'fork not created on empty effects');
     CheckTrue(Pos('AEffects', Ctl.ForkLastError) > 0, 'empty effects error names slot');
     { 腿 2：非法下标 }
     Fx[0].Kind := efNone;
@@ -9337,6 +9337,238 @@ begin
     Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
     CheckTrue(not Sess.State.Modal.XOpen, 'esc2 closes cross');
     CheckEqual(7, Sess.ModalSel, 'esc2 sel lands xdiff');
+  finally
+    Sess.Free;
+    B.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ D-T3/D-T5 picker复位：Fork/X/Diff选中开关后复零（state.pas:871-941纯面）。 }
+procedure TestDCrossPickerReset;
+var
+  M: TTuiModalState;
+begin
+  M := Default(TTuiModalState);
+  M.ForkSel := 3;
+  SessionModalForkClose(M);
+  CheckEqual(0, M.ForkSel, 'fork close resets sel');
+  M.XSel := 2;
+  M.XResSel := 5;
+  SessionModalXClose(M);
+  CheckEqual(0, M.XSel, 'x close resets sel');
+  CheckEqual(0, M.XResSel, 'x close resets ressel');
+  M.XResSel := 4;
+  SessionModalXBackToPicker(M);
+  CheckEqual(0, M.XResSel, 'x back resets ressel');
+  M.DiffSel := 4;
+  M.DiffResSel := 6;
+  SessionModalDiffClose(M);
+  CheckEqual(0, M.DiffSel, 'diff close resets sel');
+  CheckEqual(0, M.DiffResSel, 'diff close resets ressel');
+end;
+
+{ D-T5 口径钉住：RebuildCrossDiff后LeftTools=工具总数且RightTools=0
+  （文本面借统计字段；dcb含1 tool_use）。 }
+procedure TestDCrossStatsCaliber;
+var
+  Home, WKey: string;
+  A, B: TSession;
+  Msg: TMessage;
+  SnapA: TSessionSnapshot;
+  CtlTree: TResponseTree;
+  Ctl: TNodeModalCtl;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-dcal-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/dcal');
+  A := CreatePersistedSession(Home, '/ws/dcal', 'dca');
+  A.RecordMessage(MakeTextMessage('m1', mrUser, 'same line'), 'test');
+  A.SaveMeta;
+  A.Free;
+  B := CreatePersistedSession(Home, '/ws/dcal', 'dcb');
+  B.RecordMessage(MakeTextMessage('m1', mrUser, 'same line'), 'test');
+  Msg := Default(TMessage);
+  Msg.Id := 'a1';
+  Msg.Role := mrAssistant;
+  SetLength(Msg.Parts, 1);
+  Msg.Parts[0].Kind := pkToolUse;
+  Msg.Parts[0].ToolUse := MakeToolCall('c1', 'bash', '{}', tsPending);
+  B.RecordMessage(Msg, 'test');
+  B.SaveMeta;
+  B.Free;
+  A := LoadSessionById(Home, 'dca');
+  try
+    SnapA := A.SnapshotOf('Idle');
+  finally
+    A.Free;
+  end;
+  CtlTree := TuiBuildTree(SnapA);
+  Ctl := TNodeModalCtl.Create(nil, @CtlTree, nil, nil,
+    TuiThemeBuild(ttGrokNight), nil, nil, nil, nil, nil, nil, nil, nil, nil);
+  try
+    Ctl.SetCurrentSessionId('dca');
+    Ctl.RebuildCrossDiff(Home, WKey, 'dcb');
+    CheckEqual(Int64(1), Int64(Ctl.CrossDiffStats.LeftTools), 'left tools equals tool total');
+    CheckEqual(Int64(0), Int64(Ctl.CrossDiffStats.RightTools), 'right tools zero');
+  finally
+    Ctl.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ D-T5 CrossLastError：空目标/树未绑定/比较失败三路记因，成功留空。 }
+procedure TestDCrossLastError;
+var
+  Home, WKey: string;
+  A: TSession;
+  SnapA: TSessionSnapshot;
+  CtlTree: TResponseTree;
+  Ctl, CtlNil: TNodeModalCtl;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-dcerr-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/dcerr');
+  A := CreatePersistedSession(Home, '/ws/dcerr', 'dea');
+  A.RecordMessage(MakeTextMessage('m1', mrUser, 'hello'), 'test');
+  A.SaveMeta;
+  A.Free;
+  A := CreatePersistedSession(Home, '/ws/dcerr', 'deb');
+  A.RecordMessage(MakeTextMessage('m1', mrUser, 'hello'), 'test');
+  A.SaveMeta;
+  A.Free;
+  A := LoadSessionById(Home, 'dea');
+  try
+    SnapA := A.SnapshotOf('Idle');
+  finally
+    A.Free;
+  end;
+  CtlTree := TuiBuildTree(SnapA);
+  Ctl := TNodeModalCtl.Create(nil, @CtlTree, nil, nil,
+    TuiThemeBuild(ttGrokNight), nil, nil, nil, nil, nil, nil, nil, nil, nil);
+  CtlNil := TNodeModalCtl.Create(nil, nil, nil, nil,
+    TuiThemeBuild(ttGrokNight), nil, nil, nil, nil, nil, nil, nil, nil, nil);
+  try
+    Ctl.SetCurrentSessionId('dea');
+    Ctl.RebuildCrossDiff(Home, WKey, '');
+    CheckTrue(Ctl.CrossLastError <> '', 'empty target errors');
+    Ctl.RebuildCrossDiff(Home, WKey, 'missing');
+    CheckTrue(Ctl.CrossLastError <> '', 'unknown other errors');
+    CtlNil.RebuildCrossDiff(Home, WKey, 'deb');
+    CheckTrue(CtlNil.CrossLastError <> '', 'unbound tree errors');
+    Ctl.RebuildCrossDiff(Home, WKey, 'deb');
+    CheckEqual('', Ctl.CrossLastError, 'success leaves empty');
+  finally
+    Ctl.Free;
+    CtlNil.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ D-T5 行文复用：CrossDiffRows前缀'= ▸ '/'- ▸ '/'+ ▸ '且无'✗/tok'后缀。 }
+procedure TestDCrossRowText;
+var
+  Home, WKey: string;
+  A, B: TSession;
+  SnapA: TSessionSnapshot;
+  CtlTree: TResponseTree;
+  Ctl: TNodeModalCtl;
+  Rows: array[0..15] of string;
+  N, I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-dcrow-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/dcrow');
+  A := CreatePersistedSession(Home, '/ws/dcrow', 'dra');
+  A.RecordMessage(MakeTextMessage('m1', mrUser, 'same line'), 'test');
+  A.RecordMessage(MakeTextMessage('m2', mrUser, 'only a'), 'test');
+  A.SaveMeta;
+  A.Free;
+  B := CreatePersistedSession(Home, '/ws/dcrow', 'drb');
+  B.RecordMessage(MakeTextMessage('m1', mrUser, 'same line'), 'test');
+  B.RecordMessage(MakeTextMessage('m2', mrUser, 'only b'), 'test');
+  B.SaveMeta;
+  B.Free;
+  A := LoadSessionById(Home, 'dra');
+  try
+    SnapA := A.SnapshotOf('Idle');
+  finally
+    A.Free;
+  end;
+  CtlTree := TuiBuildTree(SnapA);
+  Ctl := TNodeModalCtl.Create(nil, @CtlTree, nil, nil,
+    TuiThemeBuild(ttGrokNight), nil, nil, nil, nil, nil, nil, nil, nil, nil);
+  try
+    Ctl.SetCurrentSessionId('dra');
+    Ctl.RebuildCrossDiff(Home, WKey, 'drb');
+    N := Ctl.CrossDiffRows(Rows);
+    CheckTrue(N > 0, 'cross rows produced');
+    for I := 0 to N - 1 do
+    begin
+      CheckTrue((Pos('= ▸ ', Rows[I]) = 1) or (Pos('- ▸ ', Rows[I]) = 1) or
+        (Pos('+ ▸ ', Rows[I]) = 1), 'row prefix');
+      CheckTrue(Pos('✗', Rows[I]) = 0, 'no fail suffix');
+      CheckTrue(Pos('tok', Rows[I]) = 0, 'no tok suffix');
+    end;
+  finally
+    Ctl.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ D-T5 阈值四处同值：符号单源pin（tree.pas两处+export.pas一处直读符号）。 }
+procedure TestDDegradeThresholdPin;
+begin
+  CheckEqual(Int64(1000000), Int64(CODE888_DIFF_DEGRADE_PROD), 'degrade threshold pin');
+end;
+
+{ D-T3 空槽键路级：真TuiSession空AEffects→零effect（Ctl级已钉False+AEffects判据，此处不断言落盘计数）。 }
+procedure TestDForkEmptySlotKeyRoute;
+var
+  Home: string;
+  Src: TSession;
+  Snap: TSessionSnapshot;
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  EmptyFx: array of TTuiEffect;
+  N: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-dfslot-' + IntToStr(Random(1000000)));
+  Src := CreatePersistedSession(Home, '/ws/dfslot', 'dfs');
+  Src.RecordMessage(MakeTextMessage('m1', mrUser, 'only'), 'test');
+  Src.SaveMeta;
+  Src.Free;
+  Src := LoadSessionById(Home, 'dfs');
+  try
+    Snap := Src.SnapshotOf('Idle');
+  finally
+    Src.Free;
+  end;
+  Snap.Id := 'no-such-session';
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  try
+    Sess.SetSessionHome(Home);
+    Sess.SetWorkRoot('/ws/dfslot');
+    Sess.SetSnapshot(Snap);
+    Sess.Render(B);
+    CheckTrue(Sess.ModalOpenRoot('m1'), 'modal opens');
+    Sess.ApplyMsg(TuiMsgModalAction(kModalActFork), Fx);
+    CheckTrue(Sess.State.Modal.ForkOpen, 'fork opens via action');
+    SetLength(EmptyFx, 0);
+    N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, EmptyFx);
+    CheckEqual(0, N, 'empty slot emits no effect');
+    CheckTrue(Sess.State.Modal.ForkOpen, 'failure keeps picker');
   finally
     Sess.Free;
     B.Free;
@@ -10366,6 +10598,12 @@ begin
   T.Test('f-cross-diff-flow (F4c)', @TestFCrossDiffFlow);
   T.Test('f-cross-diff-self-empty (FH-F)', @TestFCrossDiffSelfEmpty);
   T.Test('f-lcs-consistency-large (FH-F)', @TestFLcsConsistencyLarge);
+  T.Test('d-cross-picker-reset (D-T3/D-T5)', @TestDCrossPickerReset);
+  T.Test('d-cross-stats-caliber (D-T5)', @TestDCrossStatsCaliber);
+  T.Test('d-cross-lasterror (D-T5)', @TestDCrossLastError);
+  T.Test('d-cross-rowtext (D-T5)', @TestDCrossRowText);
+  T.Test('d-degrade-threshold-pin (D-T5)', @TestDDegradeThresholdPin);
+  T.Test('d-fork-emptyslot-keyroute (D-T3)', @TestDForkEmptySlotKeyRoute);
   T.Test('settings-modal-open-render', @TestSettingsModalOpenRender);
   T.Test('settings-modal-esc-close', @TestSettingsModalEscClose);
   T.Test('settings-modal-orthogonal-search', @TestSettingsModalOrthogonalSearch);

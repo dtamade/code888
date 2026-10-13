@@ -97,10 +97,13 @@ type
   private
     FBoundId: string;
     FSyncedJson: string;
+    FTreeSyncedJson: string;
   public
     procedure Restore(ASession: TuiSession; AFold: IFoldPort;
       const AHome, ARoot: string; const ASnap: TSessionSnapshot);
     procedure Sync(ASession: TuiSession; AFold: IFoldPort);
+    { S45b turn边界对账：指纹 diff 命中才落盘（事件驱动外一次兜底） }
+    procedure SyncTree(ASession: TuiSession; ATree: ITreeFoldPort);
     property BoundSessionId: string read FBoundId;
     property SyncedJson: string read FSyncedJson;
   end;
@@ -638,12 +641,39 @@ var
 begin
   if (ASession = nil) or (AFold = nil) then
     Exit;
+  { D-T1 bound 守卫：换绑后旧会话 Sync 拒写，顺序由代码保证不由调用方保证。
+    FBoundId 只在 Restore 更新；此处比对会话当前 Status.SessionId，不一致即旧会话残留调用。 }
+  if (FBoundId <> '') and (ASession.State.Status.SessionId <> '') and
+    (ASession.State.Status.SessionId <> FBoundId) then
+    Exit;
   LIds := ASession.FoldTreeIds;
   LJson := TuiFoldIdsToJson(LIds);
   if LJson = FSyncedJson then
     Exit;
   AFold.SaveUiFoldState(LIds);
   FSyncedJson := LJson;
+end;
+
+{ S45b turn边界对账：只在turn结束拍调用；常态指纹命中零写 }
+procedure TLoopFoldSync.SyncTree(ASession: TuiSession; ATree: ITreeFoldPort);
+var
+  LJson, LEmptyJson: string;
+  LEmpty: TuiFoldIdArray;
+begin
+  if (ASession = nil) or (ATree = nil) then
+    Exit;
+  { 空基线即空集指纹，首拍空对空零写 }
+  if FTreeSyncedJson = '' then
+  begin
+    LEmpty := nil;
+    LEmptyJson := TuiFoldIdsToJson(LEmpty);
+    FTreeSyncedJson := LEmptyJson;
+  end;
+  LJson := TuiFoldIdsToJson(TuiFoldSetNormalize(ASession.State.Tree.Collapsed));
+  if LJson = FTreeSyncedJson then
+    Exit;
+  ATree.SaveTreeFoldJson(LJson);
+  FTreeSyncedJson := LJson;
 end;
 
 { ── TLoopStatePump ── }

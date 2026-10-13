@@ -81,9 +81,17 @@ type
   end;
 
   { 折叠 Id 缓存 cell（S41 会话内消息折叠 / S45b 左栏项目折叠：
-    NewBound 读一次；写回 S41 走指纹 diff、S45b 走 efTreeFoldSave 事件） }
+    NewBound 读一次；写回 S41 走指纹 diff、S45b 走 efTreeFoldSave 事件；
+    D-T1/T-T2：Warn 只记不弹的内存计数，doctor 后刀只读展示） }
+  TFoldWarn = record
+    TooLarge: Integer;
+    BadJson: Integer;
+    NonObject: Integer;
+    BadVersion: Integer;
+  end;
   TFoldCache = record
     Ids: TuiFoldIdArray;
+    Warn: TFoldWarn;
   end;
 
 { 快照：整体赋值 + 版本++（调用方已持短锁；Version/WriteSeq 经原子存发布，
@@ -667,7 +675,7 @@ begin
   Result := TuiTryFoldIdsFromJson(AJson, AIds, AErr);
 end;
 
-{ 读绑定会话 ui.json → 缓存（不存在/坏文件/超帽 → 空；fail-soft） }
+{ 读绑定会话 ui.json → 缓存（不存在/坏文件/超帽 → 空；fail-soft，只记不弹） }
 procedure FoldCacheLoad(var C: TFoldCache; const AHome, AKey, ASessId: string);
 var
   LPath: string;
@@ -675,43 +683,78 @@ var
   LErr: string;
 begin
   FoldClear(C);
-  if ASessId = '' then
+  if (ASessId = '') or (AHome = '') or (AKey = '') then
     Exit;
   LPath := PathJoin2(SessionPersistPath(AHome, AKey, ASessId), 'ui.json');
   try
     if not Exists(LPath) then
       Exit;
     if FileSize(LPath) > kFoldMaxBytes then
+    begin
+      Inc(C.Warn.TooLarge);
       Exit;
+    end;
     if TuiTryFoldIdsFromJson(ReadFileText(LPath), LIds, LErr) then
-      FoldReplace(C, LIds);
+      FoldReplace(C, LIds)
+    else if LErr = kFoldBadVersionText then
+      Inc(C.Warn.BadVersion)
+    else if LErr = kFoldTooLargeText then
+      Inc(C.Warn.TooLarge)
+    else if LErr = kFoldRootNotObjectText then
+      Inc(C.Warn.NonObject)
+    else
+      Inc(C.Warn.BadJson);
   except
     on E: ECore do
       ;
     on E: ENextPasError do
       ;
+    on E: Exception do
+      Inc(C.Warn.BadJson);
   end;
 end;
 
-{ 缓存 → ui.json 原子写（失败静默；成功同步缓存；幂等重试） }
+{ 缓存 → ui.json 原子写（同桶读-合并-写：禁跨桶，删键并集；失败静默；成功同步缓存；幂等重试） }
 procedure FoldCacheSave(var C: TFoldCache; const AHome, AKey, ASessId: string;
   const AIds: array of string);
 var
   LDir, LPath: string;
+  LOld, LMerged: TuiFoldIdArray;
+  LErr: string;
+  LI: Integer;
 begin
-  if ASessId = '' then
+  { 会话桶以SessId为桶主键；家目录/工作键缺席即无桶可写 }
+  if (ASessId = '') or (AHome = '') or (AKey = '') then
     Exit;
   LDir := SessionPersistPath(AHome, AKey, ASessId);
   LPath := PathJoin2(LDir, 'ui.json');
   try
+    { D-T1 同桶合并：先读盘上旧集（坏/超帽即空，不抛），与本次并集合并后归一落盘；
+      残余 TOCTOU 书面冻结（与 events append-only 一致，不宣称根治）。 }
+    LOld := nil;
+    if Exists(LPath) and (FileSize(LPath) <= kFoldMaxBytes) then
+      if not TuiTryFoldIdsFromJson(ReadFileText(LPath), LOld, LErr) then
+        LOld := nil;
+    System.SetLength(LMerged, System.Length(LOld) + System.Length(AIds));
+    for LI := 0 to System.Length(LOld) - 1 do
+      LMerged[LI] := LOld[LI];
+    for LI := 0 to System.Length(AIds) - 1 do
+      LMerged[System.Length(LOld) + LI] := AIds[LI];
+    LMerged := TuiFoldSetNormalize(LMerged);
+    { D-T1 删键并集语义：合并集已含旧键，调用方清空即空数组→旧键仍留？不——
+      空输入语义为清空（/new 残留收口），故空输入直接落空集，不合并。 }
+    if System.Length(AIds) = 0 then
+      LMerged := nil;
     MkdirAll(LDir);
-    WriteAtomic(LPath, StringToBytes(TuiFoldIdsToJson(AIds)));
-    FoldReplace(C, AIds);
+    WriteAtomic(LPath, StringToBytes(TuiFoldIdsToJson(LMerged)));
+    FoldReplace(C, LMerged);
   except
     on E: ECore do
       ;
     on E: ENextPasError do
       ;
+    on E: Exception do
+      Inc(C.Warn.BadJson);
   end;
 end;
 
@@ -721,7 +764,7 @@ begin
   Result := PathWithinRoot(ARoot, APath);
 end;
 
-{ S45b 读左栏折叠态 → 缓存（工作区桶；不存/坏文件/超帽 → 空；fail-soft） }
+{ S45b 读左栏折叠态 → 缓存（工作区桶；不存/坏文件/超帽 → 空；fail-soft，只记不弹） }
 procedure TreeFoldCacheLoad(var C: TFoldCache; const AHome, AKey: string);
 var
   LPath: string;
@@ -736,42 +779,89 @@ begin
     if not Exists(LPath) then
       Exit;
     if FileSize(LPath) > kFoldMaxBytes then
+    begin
+      Inc(C.Warn.TooLarge);
       Exit;
+    end;
     if TuiTryFoldIdsFromJson(ReadFileText(LPath), LIds, LErr) then
-      FoldReplace(C, LIds);
+      FoldReplace(C, LIds)
+    else if LErr = kFoldBadVersionText then
+      Inc(C.Warn.BadVersion)
+    else if LErr = kFoldTooLargeText then
+      Inc(C.Warn.TooLarge)
+    else if LErr = kFoldRootNotObjectText then
+      Inc(C.Warn.NonObject)
+    else
+      Inc(C.Warn.BadJson);
   except
     on E: ECore do
       ;
     on E: ENextPasError do
       ;
+    on E: Exception do
+      Inc(C.Warn.BadJson);
   end;
 end;
 
 { S45b 缓存 → tree/<wsKey>/fold.json 原子写。载荷是 reducer 已归一好的
   规范 JSON：这里过三道闸（无桶不写 / 超帽不写 / 解析不过不写），过了才
-  落盘并回填缓存——坏载荷永远不落地。失败静默。 }
+  落盘并回填缓存——坏载荷永远不落地。D-T1 同桶读-合并-写（禁跨桶；
+  空载荷即清空，不合并）。失败静默，只记不弹。 }
 procedure TreeFoldCacheSave(var C: TFoldCache; const AHome, AKey: string;
   const AJson: string);
 var
   LPath, LDir: string;
-  LIds: TuiFoldIdArray;
+  LIds, LOld, LMerged: TuiFoldIdArray;
   LErr: string;
+  LI: Integer;
 begin
   LPath := TreeFoldPersistPath(AHome, AKey);
   if (LPath = '') or (System.Length(AJson) > kFoldMaxBytes) then
+  begin
+    if (LPath <> '') and (System.Length(AJson) > kFoldMaxBytes) then
+      Inc(C.Warn.TooLarge);
     Exit;
+  end;
   if not TuiTryFoldIdsFromJson(AJson, LIds, LErr) then
+  begin
+    if LErr = kFoldBadVersionText then
+      Inc(C.Warn.BadVersion)
+    else if LErr = kFoldTooLargeText then
+      Inc(C.Warn.TooLarge)
+    else if LErr = kFoldRootNotObjectText then
+      Inc(C.Warn.NonObject)
+    else
+      Inc(C.Warn.BadJson);
     Exit;
+  end;
   LDir := FsPathDir(LPath);
   try
+    { D-T1 同桶合并：读盘上旧集与本次并集后归一；空输入即清空（视图偏好清空语义）。 }
+    LOld := nil;
+    if Exists(LPath) and (FileSize(LPath) <= kFoldMaxBytes) then
+      if not TuiTryFoldIdsFromJson(ReadFileText(LPath), LOld, LErr) then
+        LOld := nil;
+    if System.Length(LIds) = 0 then
+      LMerged := nil
+    else
+    begin
+      System.SetLength(LMerged, System.Length(LOld) + System.Length(LIds));
+      for LI := 0 to System.Length(LOld) - 1 do
+        LMerged[LI] := LOld[LI];
+      for LI := 0 to System.Length(LIds) - 1 do
+        LMerged[System.Length(LOld) + LI] := LIds[LI];
+      LMerged := TuiFoldSetNormalize(LMerged);
+    end;
     MkdirAll(LDir);
-    WriteAtomic(LPath, StringToBytes(AJson));
-    FoldReplace(C, LIds);
+    WriteAtomic(LPath, StringToBytes(TuiFoldIdsToJson(LMerged)));
+    FoldReplace(C, LMerged);
   except
     on E: ECore do
       ;
     on E: ENextPasError do
       ;
+    on E: Exception do
+      Inc(C.Warn.BadJson);
   end;
 end;
 
