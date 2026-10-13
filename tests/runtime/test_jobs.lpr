@@ -1318,6 +1318,165 @@ begin
   end;
 end;
 
+{ J-T1 三值取消（shipped CancelJobPrev 直驱：快照先于打断；运行中=killed，
+  终态=already_exited 幂等，缺席=not_found）。 }
+procedure TestJCancelPrevThreeValued;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err, OutTxt: string;
+  Ok: Boolean;
+  Prev: TJobState;
+  Outcome: TJobKillOutcome;
+begin
+  MakeJobs(fmGated, H, HostRef, G, R, Reg, Sess, 'job-prev');
+  try
+    CheckTrue(Reg.StartJob('{"prompt":"gated"}', [], Sess, 't0', Id, Err), 'start');
+    CheckTrue(H.Entered.WaitTimeout(5000000000), 'member entered');
+    CheckTrue(Reg.CancelJobPrev(Id, Prev, Outcome), 'prev ok');
+    CheckTrue(Prev = jsRunning, 'prev running');
+    CheckTrue(Outcome = koKilled, 'outcome killed');
+    CheckEqual('killed', JobKillOutcomeToStr(koKilled), 'killed text');
+    CheckEqual('already_exited', JobKillOutcomeToStr(koAlreadyExited), 'exited text');
+    CheckEqual('not_found', JobKillOutcomeToStr(koNotFound), 'notfound text');
+    H.ReleaseEv.SetEvent;
+    CheckTrue(Reg.WaitJob(Id, Sess, 't1', -1, OutTxt, Ok), 'wait');
+    CheckTrue(Reg.CancelJobPrev(Id, Prev, Outcome), 'second prev ok');
+    CheckTrue(Outcome = koAlreadyExited, 'terminal already exited');
+    CheckTrue(Reg.CancelJobPrev('jobzzz', Prev, Outcome) = False, 'unknown prev false');
+    CheckTrue(Outcome = koNotFound, 'unknown not found');
+    CheckTrue(Length(Reg.KnownIds) >= 1, 'known ids non-empty');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+{ J-T1 首个终态等待（shipped WaitAny 直驱：空即-1；终态下标；只读不收割）。 }
+procedure TestJWaitAnyFirstTerminal;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id1, Id2, Err, OutTxt: string;
+  Ok: Boolean;
+  Ids: array of string;
+begin
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-waitany');
+  try
+    CheckEqual(Int64(-1), Int64(Reg.WaitAny([], 0)), 'empty array -1');
+    CheckTrue(Reg.StartJob('{"prompt":"echo one"}', [], Sess, 't0', Id1, Err), 'start 1');
+    CheckTrue(Reg.StartJob('{"prompt":"echo two"}', [], Sess, 't0', Id2, Err), 'start 2');
+    CheckTrue(Reg.WaitJob(Id1, Sess, 't1', -1, OutTxt, Ok), 'wait 1');
+    SetLength(Ids, 2);
+    Ids[0] := Id1;
+    Ids[1] := Id2;
+    CheckEqual(Int64(0), Int64(Reg.WaitAny(Ids, 0)), 'first terminal index 0');
+    CheckTrue(Reg.WaitJob(Id2, Sess, 't1', -1, OutTxt, Ok), 'wait 2');
+    CheckEqual(Int64(0), Int64(Reg.WaitAny(Ids, 0)), 'still first wins');
+    CheckEqual(Int64(-1), Int64(Reg.WaitAny(['jobzzz'], 0)), 'unknown -1');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+{ J-T1 追料 + 钳制纯面（shipped ExtendJob/JobWaitClamp 直驱）。 }
+procedure TestJExtendAndClamp;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id, Err: string;
+  Ok: Boolean;
+  OutTxt: string;
+begin
+  CheckEqual(Int64(3600000), JobWaitClamp(99999999), 'large clamped');
+  CheckEqual(Int64(-1), JobWaitClamp(-1), 'infinite kept');
+  CheckEqual(Int64(0), JobWaitClamp(0), 'zero kept');
+  CheckEqual(Int64(100), JobWaitClamp(100), 'small passthrough');
+  MakeJobs(fmGated, H, HostRef, G, R, Reg, Sess, 'job-extend');
+  try
+    CheckTrue(Reg.StartJob('{"prompt":"gated job"}', [], Sess, 't0', Id, Err), 'start');
+    CheckTrue(H.Entered.WaitTimeout(5000000000), 'member entered');
+    CheckFalse(Reg.ExtendJob(Id, 'garbage', Err), 'illegal rejected');
+    CheckTrue(Err <> '', 'reason named');
+    CheckTrue(Reg.ExtendJob(Id, '{"prompt":"followup"}', Err), 'extend ok');
+    H.ReleaseEv.SetEvent;
+    CheckTrue(Reg.WaitJob(Id, Sess, 't1', -1, OutTxt, Ok), 'wait');
+    CheckFalse(Reg.ExtendJob(Id, '{"prompt":"late"}', Err), 'terminal refused');
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
+{ J-T2 会话级联 + 静默 + 归因 + 提醒（shipped CancelSessionJobs/SetSilent/
+  JobReasonForState/JobsResumeReminder 直驱）。 }
+procedure TestJCancelSessionSilentReason;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  Reg: TJobRegistry;
+  Sess: TSession;
+  Id1, Id2, Err, OutTxt: string;
+  Ok: Boolean;
+  Msg: TMessage;
+  TRs: TToolResultArray;
+  Snap: TJobSnapshotArray;
+  Rem: string;
+  Owners: array of string;
+begin
+  CheckEqual('completed', JobReasonForState(jsDone), 'done reason');
+  CheckEqual('failed', JobReasonForState(jsFailed), 'failed reason');
+  CheckEqual('interrupted', JobReasonForState(jsCancelled), 'cancel reason');
+  MakeJobs(fmGated, H, HostRef, G, R, Reg, Sess, 'job-sess');
+  try
+    CheckTrue(Reg.StartJob('{"prompt":"gated one"}', [], Sess, 't0', Id1, Err), 'start 1');
+    CheckTrue(H.Entered.WaitTimeout(5000000000), 'entered 1');
+    SetLength(Owners, 1);
+    Owners[0] := Sess.Id;
+    CheckEqual(Int64(1), Int64(Reg.CancelSessionJobs(Owners)), 'cascade cancels one');
+    CheckEqual(Int64(0), Int64(Reg.CancelSessionJobs(['no-such-session'])), 'no match zero');
+    CheckTrue(Reg.StartJob('{"prompt":"gated two"}', [], Sess, 't1', Id2, Err), 'start 2');
+    Snap := Reg.Snapshot;
+    Rem := JobsResumeReminder(Snap);
+    CheckTrue(Pos('background jobs still running', Rem) > 0, 'reminder names running');
+    Reg.SetSilent(True);
+    H.ReleaseEv.SetEvent;
+    CheckTrue(Reg.WaitJob(Id1, Sess, 't2', -1, OutTxt, Ok), 'wait cancelled');
+    CheckTrue(Reg.WaitJob(Id2, Sess, 't2', -1, OutTxt, Ok), 'wait second');
+    CheckFalse(Reg.DrainFinished(Sess, 't3', Msg), 'silent done drains nothing new');
+    Reg.SetSilent(False);
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+  MakeJobs(fmEcho, H, HostRef, G, R, Reg, Sess, 'job-silent-echo');
+  try
+    Reg.SetSilent(True);
+    CheckTrue(Reg.StartJob('{"prompt":"echo one"}', [], Sess, 't0', Id1, Err), 'start echo');
+    CheckTrue(Reg.WaitJob(Id1, Sess, 't1', -1, OutTxt, Ok), 'wait echo');
+    CheckFalse(Reg.DrainFinished(Sess, 't2', Msg), 'silent done no message');
+    Reg.SetSilent(False);
+  finally
+    FreeJobs(H, G, R, Reg, Sess);
+    ClearTools;
+  end;
+end;
+
 { P3-bp 断点纯 registry：设/覆/清/列表/命中/计数（零 IO，键精确匹配）。 }
 procedure TestBreakpointRegistry;
 var
@@ -1546,6 +1705,10 @@ begin
   T.Test('M-P2L1 job heartbeat tick', @TestJobHeartbeat);
   T.Test('P2-4 jobs tick harvest', @TestJobsTickHarvest);
   T.Test('P2-5 jobs snapshot', @TestJobsSnapshot);
+  T.Test('J-T1 cancel prev three-valued', @TestJCancelPrevThreeValued);
+  T.Test('J-T1 wait-any first terminal', @TestJWaitAnyFirstTerminal);
+  T.Test('J-T1 extend and clamp', @TestJExtendAndClamp);
+  T.Test('J-T2 cancel session silent reason', @TestJCancelSessionSilentReason);
   T.Test('P2-17 breakpoint tool-name-only', @TestBreakpointNameOnly);
   T.Test('P2-57 breakpoint enabled state text', @TestBreakpointEnabledStateText);
   T.Test('P3-bp breakpoint registry', @TestBreakpointRegistry);

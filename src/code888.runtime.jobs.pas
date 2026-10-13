@@ -41,6 +41,10 @@ const
   kJobMaxJobs = 8;
   { 事件载荷输出截帽（全量经 Wait/Promote 取） }
   kJobEventMaxChars = 4000;
+  { J-T1 等待封顶（grok MAX_WAIT_BLOCK_MS_DEFAULT=1h 同源；Wait/WaitAny
+    传大值钳制到此帽，<0 仍为无限语义由调用方显式选择；缺省上限成文，
+    不钉单点时序）。 }
+  kJobWaitMaxMs = 3600000;
 
   { P2-125 输入校验叶常量唯一文本环（校验三裸形 + 表满裸形 + 落子失败裸形；
     JobValidateInput 三腿 + StartJob 表满双腿 + 落子失败一腿同词消费，
@@ -53,6 +57,12 @@ const
 
 type
   TJobState = (jsRunning, jsDone, jsFailed, jsCancelled);
+
+  { J-T1 取消三值（grok KillOutcome 思想，Pascal 域实现）：
+    koKilled=运行中打断；koAlreadyExited=已终态；koNotFound=无此 id。
+    纯映射，不持锁不碰 IO。 }
+  TJobKillOutcome = (koKilled, koAlreadyExited, koNotFound);
+  TJobIdArray = array of string;
 
   { P2-5 状态快照行（单锁整表值拷贝：Id + State + Beat + Recorded；
     只读不收割——收割仍归 Tick/Wait/Drain，见 Snapshot 注记）。 }
@@ -87,6 +97,13 @@ type
     { P2-4 jobs Tick 收割：每在表任务心跳计数（running 即 +1，终态保持；
       与 FIds 同伸缩，见 StartJob/DeleteLocked；纯计数可观测，不持线程）。 }
     FBeat: array of Int64;
+    { J-T1/T2：归属会话 + 追料计数 + 静默开关（wire 不扩，仅内部用）。
+      FOwner 与 FIds 同伸缩；FExtendPending 计 Extend 追料次数；
+      FSilent 缺省 False（保持现行全量回注）。 }
+    FOwner: array of string;
+    FExtendPending: array of Integer;
+    FKillFlags: array of Byte;
+    FSilent: Boolean;
     function JobGate: TSchedGate;
     { 锁内调用：首个已落轨完成项下标（无则 -1；锁内调用） }
     function FindEvictableLocked: Integer;
@@ -120,9 +137,32 @@ type
       out AOk: Boolean): Boolean;
     { 中断（运行中成员；幂等，无此 id=False） }
     function CancelJob(const AId: string): Boolean;
+    { J-T1 三值取消（codex 快照先行对标）：锁内 TeamStateLocked 快照先于
+      Interrupt；AOutcome=koKilled（运行中打断）/koAlreadyExited（已终态，
+      仍 True 幂等）/koNotFound（无此 id，False）；APrev 为打断前状态，
+      无此 id 时为 jsRunning 缺省。旧 CancelJob 为本函数薄转发（丢 Prev）。 }
+    function CancelJobPrev(const AId: string; out APrev: TJobState;
+      out AOutcome: TJobKillOutcome): Boolean;
+    { J-T1 在表 ID 快照（unknown 附 knownIds 用；值拷贝，不抛）。 }
+    function KnownIds: TJobIdArray;
     { 转前台：无限等待 + 取回全量输出（兼落轨） }
     function PromoteJob(const AId: string; ASession: TSession;
       const ANowTs: string; out AOut: string; out AOk: Boolean): Boolean;
+    { J-T1 首个终态等待（grok wait_any 思想，Drain 只读扫实现）：
+      返回 AIds 中首个终态下标，无终态=-1；ATimeoutMs<0=无限（钳 kJobWaitMaxMs），
+      0=立即扫一次；只读不收割不落轨（收割仍归 Tick/Wait/Drain）；不抛。 }
+    function WaitAny(const AIds: array of string; ATimeoutMs: Int64): Integer;
+    { J-T1 追料（opencode extend 尾链思想，Effect 换锁+队实现）：
+      同 JobValidateInput 校验（非法具名拒）；运行中即经成员盒 SendMessage(0)
+      投递 + FExtendPending 计数；终态/无此 id=False；不动 FRecorded 幂等。 }
+    function ExtendJob(const AId, AInputJson: string; out AErr: string): Boolean;
+    { J-T2 会话级联（opencode BFS 思想，单表精确匹配实现）：
+      取消 Owner 在 AIds 任一中的全部在表任务（防 lane 泄漏）；返回取消数。 }
+    function CancelSessionJobs(const AIds: array of string): Integer;
+    { J-T2 静默开关（opencode 成功静默思想）：缺省 False 保持现行全量回注；
+      True 后 DrainFinished 只回注非 done（failed/cancelled），done 仍
+      RecordLocked 落轨但不组 job: 件；wire 不变。 }
+    procedure SetSilent(AOn: Boolean);
     { 回收全部新完成项为一条 tool 消息（合成 id `job:<id>` 命名空间；
       调用方 RecordMessage；无新完成=False） }
     function DrainFinished(ASession: TSession; const ANowTs: string;
@@ -159,6 +199,18 @@ function JobStartedText(const AId: string): string;
 { 任务状态串（单源：落轨载荷 + server 只读面同值；
   'running/done/failed/cancelled'）。 }
 function JobStateToStr(S: TJobState): string;
+{ J-T1 三值串（单源：RPC outcome + CLI 行文同值；
+  'killed/already_exited/not_found'）。 }
+function JobKillOutcomeToStr(O: TJobKillOutcome): string;
+{ J-T2 终态归因（单源：job_finished reason 加性载荷；旧消费者忽略）：
+  done→'completed'；failed→'failed'；cancelled→'interrupted'；
+  'replaced/budget/table-full/gate-shed' 为保留值（淘汰/门满路径用）。 }
+function JobReasonForState(S: TJobState): string;
+{ J-T1 等待钳制（纯）：>kJobWaitMaxMs 即钳帽；<0 保持无限；其余直通。 }
+function JobWaitClamp(ATimeoutMs: Int64): Int64;
+{ J-T2 resume 只读提醒（纯，不恢复执行）：有未落轨 running 即
+  'background jobs still running: <id...>'，无则 ''。 }
+function JobsResumeReminder(const AJobs: TJobSnapshotArray): string;
 { 空表词（纯；'no background jobs' 单源：行渲染空数组 + 桥异常 +
   桩空表三处同词；P2-66 收敛手写字面，P2-65 断点空表词先例）。 }
 function JobsEmptyNoteText: string;
@@ -177,7 +229,8 @@ function JobJournalCovers(const AKind: string): Boolean;
 implementation
 
 uses
-  nextpas.core.text.conv;
+  nextpas.core.text.conv,
+  nextpas.core.time;
 
 { P2-125 输入校验纯函数（叶常量唯一文本环） }
 function JobInputMustBeObjectText: string; inline;
@@ -347,6 +400,60 @@ begin
   end;
 end;
 
+{ J-T1 三值串实现（见上注；改词即红）。 }
+function JobKillOutcomeToStr(O: TJobKillOutcome): string;
+begin
+  case O of
+    koKilled: Result := 'killed';
+    koAlreadyExited: Result := 'already_exited';
+    koNotFound: Result := 'not_found';
+  end;
+end;
+
+{ J-T2 归因实现（见上注；保留值供淘汰/门满路径，当前映射三值）。 }
+function JobReasonForState(S: TJobState): string;
+begin
+  case S of
+    jsDone: Result := 'completed';
+    jsFailed: Result := 'failed';
+    jsCancelled: Result := 'interrupted';
+  else
+    Result := 'running';
+  end;
+end;
+
+{ J-T1 钳制实现（见上注）。 }
+function JobWaitClamp(ATimeoutMs: Int64): Int64;
+begin
+  if (ATimeoutMs >= 0) and (ATimeoutMs > kJobWaitMaxMs) then
+    Result := kJobWaitMaxMs
+  else
+    Result := ATimeoutMs;
+end;
+
+{ J-T2 提醒实现（见上注；只读不恢复）。 }
+function JobsResumeReminder(const AJobs: TJobSnapshotArray): string;
+var
+  I: Integer;
+  First: Boolean;
+begin
+  Result := '';
+  First := True;
+  for I := 0 to High(AJobs) do
+  begin
+    if (AJobs[I].State = jsRunning) and (not AJobs[I].Recorded) then
+    begin
+      if First then
+      begin
+        Result := 'background jobs still running: ' + AJobs[I].Id;
+        First := False;
+      end
+      else
+        Result := Result + ',' + AJobs[I].Id;
+    end;
+  end;
+end;
+
 { P2-66 空表词实现（见上注；与行渲染空数组同值）。 }
 function JobsEmptyNoteText: string;
 begin
@@ -495,6 +602,9 @@ begin
     FGateHeld[I] := FGateHeld[I + 1];
     FGates[I] := FGates[I + 1];
     FBeat[I] := FBeat[I + 1];
+    FOwner[I] := FOwner[I + 1];
+    FExtendPending[I] := FExtendPending[I + 1];
+    FKillFlags[I] := FKillFlags[I + 1];
   end;
   SetLength(FIds, High(FIds));
   SetLength(FTeams, High(FTeams));
@@ -502,6 +612,9 @@ begin
   SetLength(FGateHeld, High(FGateHeld));
   SetLength(FGates, High(FGates));
   SetLength(FBeat, High(FBeat));
+  SetLength(FOwner, High(FOwner));
+  SetLength(FExtendPending, High(FExtendPending));
+  SetLength(FKillFlags, High(FKillFlags));
 end;
 
 function TJobRegistry.StartJob(const AInputJson: string;
@@ -596,6 +709,15 @@ begin
       GateHeld := False;
       SetLength(FBeat, SlotIdx + 1);
       FBeat[SlotIdx] := 0;
+      SetLength(FOwner, SlotIdx + 1);
+      if ASession <> nil then
+        FOwner[SlotIdx] := ASession.Id
+      else
+        FOwner[SlotIdx] := '';
+      SetLength(FExtendPending, SlotIdx + 1);
+      FExtendPending[SlotIdx] := 0;
+      SetLength(FKillFlags, SlotIdx + 1);
+      FKillFlags[SlotIdx] := 0;
       Team := nil;
       Result := True;
     finally
@@ -703,16 +825,52 @@ end;
 
 function TJobRegistry.CancelJob(const AId: string): Boolean;
 var
+  Prev: TJobState;
+  Outcome: TJobKillOutcome;
+begin
+  Result := CancelJobPrev(AId, Prev, Outcome);
+end;
+
+{ J-T1 三值取消实现（快照先于打断；锁内快照 + 锁内 Interrupt；
+  Interrupt 为成员唤醒非阻塞，锁内调用安全）。 }
+function TJobRegistry.CancelJobPrev(const AId: string; out APrev: TJobState;
+  out AOutcome: TJobKillOutcome): Boolean;
+var
   Idx: Integer;
+  OutTxt: string;
+  Ok: Boolean;
 begin
   Result := False;
+  APrev := jsRunning;
+  AOutcome := koNotFound;
   FMu.Acquire;
   try
     Idx := FindLocked(AId);
     if Idx < 0 then
       Exit;
+    APrev := TeamStateLocked(Idx, OutTxt, Ok);
     FTeams[Idx].Interrupt(-1);
+    if APrev = jsRunning then
+      AOutcome := koKilled
+    else
+      AOutcome := koAlreadyExited;
     Result := True;
+  finally
+    FMu.Release;
+  end;
+end;
+
+{ J-T1 在表 ID 快照实现（值拷贝，不抛）。 }
+function TJobRegistry.KnownIds: TJobIdArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  FMu.Acquire;
+  try
+    SetLength(Result, Length(FIds));
+    for I := 0 to High(FIds) do
+      Result[I] := FIds[I];
   finally
     FMu.Release;
   end;
@@ -722,6 +880,153 @@ function TJobRegistry.PromoteJob(const AId: string; ASession: TSession;
   const ANowTs: string; out AOut: string; out AOk: Boolean): Boolean;
 begin
   Result := WaitJob(AId, ASession, ANowTs, -1, AOut, AOk);
+end;
+
+{ J-T1 首个终态等待实现（只读扫：单锁逐个 TeamStateLocked；
+  0=立即扫一次；>0 钳帽后轮询；<0 无限轮询；10ms 切片；不收割不落轨）。 }
+function TJobRegistry.WaitAny(const AIds: array of string;
+  ATimeoutMs: Int64): Integer;
+var
+  Budget: Int64;
+  Start: UInt64;
+  I, Idx: Integer;
+  OutTxt: string;
+  Ok: Boolean;
+  St: TJobState;
+
+  function ScanLocked: Integer;
+  var
+    J: Integer;
+  begin
+    Result := -1;
+    for J := 0 to High(AIds) do
+    begin
+      Idx := FindLocked(AIds[J]);
+      if Idx < 0 then
+        Continue;
+      St := TeamStateLocked(Idx, OutTxt, Ok);
+      if St <> jsRunning then
+        Exit(J);
+    end;
+  end;
+
+begin
+  Result := -1;
+  if Length(AIds) = 0 then
+    Exit;
+  Budget := JobWaitClamp(ATimeoutMs);
+  Start := GetTickCount64;
+  FMu.Acquire;
+  try
+    Result := ScanLocked;
+    if (Result >= 0) or (Budget = 0) then
+      Exit;
+  finally
+    FMu.Release;
+  end;
+  while True do
+  begin
+    MsSleep(10);
+    FMu.Acquire;
+    try
+      Result := ScanLocked;
+      if Result >= 0 then
+        Exit;
+      if Budget > 0 then
+      begin
+        if Int64(GetTickCount64 - Start) >= Budget then
+        begin
+          Result := -1;
+          Exit;
+        end;
+      end;
+    finally
+      FMu.Release;
+    end;
+  end;
+end;
+
+{ J-T1 追料实现（先校验输入；运行中经成员盒投递 + 计数；
+  终态/无此 id=False；不动 FRecorded）。 }
+function TJobRegistry.ExtendJob(const AId, AInputJson: string;
+  out AErr: string): Boolean;
+var
+  Idx: Integer;
+  OutTxt: string;
+  Ok: Boolean;
+  St: TJobState;
+begin
+  Result := False;
+  AErr := '';
+  if not JobValidateInput(AInputJson, AErr) then
+    Exit(False);
+  FMu.Acquire;
+  try
+    Idx := FindLocked(AId);
+    if Idx < 0 then
+    begin
+      AErr := 'unknown job: ' + AId;
+      Exit(False);
+    end;
+    St := TeamStateLocked(Idx, OutTxt, Ok);
+    if St <> jsRunning then
+    begin
+      AErr := 'job already finished: ' + AId;
+      Exit(False);
+    end;
+    if not FTeams[Idx].SendMessage(0, AInputJson) then
+    begin
+      AErr := 'job extend refused: ' + AId;
+      Exit(False);
+    end;
+    Inc(FExtendPending[Idx]);
+    Result := True;
+  finally
+    FMu.Release;
+  end;
+end;
+
+{ J-T2 会话级联实现（单表精确匹配 Owner；运行中即打断；返回打断数）。 }
+function TJobRegistry.CancelSessionJobs(const AIds: array of string): Integer;
+var
+  I, J: Integer;
+  OutTxt: string;
+  Ok: Boolean;
+  St: TJobState;
+begin
+  Result := 0;
+  if Length(AIds) = 0 then
+    Exit;
+  FMu.Acquire;
+  try
+    for I := 0 to High(FIds) do
+    begin
+      for J := 0 to High(AIds) do
+        if FOwner[I] = AIds[J] then
+        begin
+          St := TeamStateLocked(I, OutTxt, Ok);
+          if St = jsRunning then
+          begin
+            FTeams[I].Interrupt(-1);
+            Inc(Result);
+          end;
+          Break;
+        end;
+    end;
+  finally
+    FMu.Release;
+  end;
+end;
+
+{ J-T2 静默开关实现（叶锁置位；缺省 False 保持全量回注）。 }
+procedure TJobRegistry.SetSilent(AOn: Boolean);
+begin
+  FMu.Acquire;
+  try
+    FSilent := AOn;
+  finally
+    FMu.Release;
+  end;
 end;
 
 function TJobRegistry.DrainFinished(ASession: TSession; const ANowTs: string;
@@ -745,6 +1050,9 @@ begin
       if St = jsRunning then
         Continue;
       RecordLocked(ASession, ANowTs, I);
+      { J-T2 静默：done 仍落轨但不组 job: 件；failed/cancelled 照常回注。 }
+      if FSilent and (St = jsDone) then
+        Continue;
       if St = jsDone then
         Res := MakeToolResultOkText('job:' + FIds[I], OutTxt)
       else
