@@ -646,7 +646,9 @@ begin
   if (FBoundId <> '') and (ASession.State.Status.SessionId <> '') and
     (ASession.State.Status.SessionId <> FBoundId) then
     Exit;
-  LIds := ASession.FoldTreeIds;
+  { 权威覆盖对账：指纹取归一后盘形（与 SaveUiFoldState 落盘字节一致），
+    避免预归一 LJson 与盘上归一形分叉。 }
+  LIds := TuiFoldSetNormalize(ASession.FoldTreeIds);
   LJson := TuiFoldIdsToJson(LIds);
   if LJson = FSyncedJson then
     Exit;

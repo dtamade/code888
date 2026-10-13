@@ -7756,7 +7756,7 @@ git status --short && git worktree list
 |----|--------------|------|----------|------------|
 | D-G1 | 崩溃窗丢折叠：`Sync` 仅 tick 指纹泵 + `efQuit`，kill-9 丢变更；`TFoldWarn` 缺（D0） | diff-sync 取舍未收窄 | 退出 teardown 同步刷盘 + 残余窗书面冻结 + WARN 内存计数 | D-T1→A-D1 |
 | D-G2 | 换绑竞态：`Sync` 不校验 `FBoundId`（`loop.services.pas:634-646`），顺序靠调用方 | 守卫缺 | `Sync` 加 bound 守卫，旧会话拒写由代码保证 | D-T1→A-D1 |
-| D-G3 | 双实例覆写：同桶全量替换无合并（`cells.pas` 直接 `WriteAtomic`） | 无锁无合并 | 同桶读-合并-写（禁跨桶，删键并集；残余 TOCTOU 冻结） | D-T1→A-D1 |
+| D-G3 | 双实例覆写：同桶全量替换无合并（`cells.pas` 直接 `WriteAtomic`） | 无锁无合并 | 权威覆盖（内存态唯一真源，落盘全量替换；禁跨桶；删键靠覆盖生效；残余 TOCTOU 冻结） | D-T1→A-D1 |
 | D-G4 | `v!=1` 静默误读（`foldpersist.pas` 读侧无分支） | 版本仅判据 | `v!=1` 显式拒 + 空恢复 + WARN | D-T2→A-D2 |
 | D-G5 | 超帽/坏文件静默（`1MiB/512` 无提示） | fail-soft 只静默 | WARN 四键计数（只记不弹，doctor 后刀展示） | D-T2→A-D2 |
 | D-G6 | 异常收窄未书面：折叠 IO 仅捕 `ECore/ENextPasError`，`Exception` 穿透是否故意未定 | 收窄未裁决 | 与 `WorkspaceRefresh` 全捕同形，或书面声明故意收窄（复核定，不悬空） | D-T2→A-D2 |
@@ -7784,7 +7784,7 @@ git status --short && git worktree list
 
 ### D-T1 崩溃窗加固（D-G1/G2/G3，P0，tui）
 - 问题/根因/目标：见 D1（退出必不丢 + bound 守卫 + 同桶合并 + WARN）。
-- 整改方案：`src/code888.tui.loop.services.pas`（`Sync` 加 `FBoundId` 守卫 + 复用 `FSyncedJson`）+ `src/code888.tui.loop.pas`（`efQuit` 后 teardown 同步刷盘，`Guard.Leave` 不动）+ `src/code888.tui.runtimeport.cells.pas`（双 `Save` 同桶读-合并-写 + WARN 计数，不改 fail-soft）+ TREE 边界改“已加固 + 残余窗”。
+- 整改方案：`src/code888.tui.loop.services.pas`（`Sync` 加 `FBoundId` 守卫 + 指纹取归一后盘形）+ `src/code888.tui.loop.pas`（`efQuit` 后 teardown 同步刷盘，`Guard.Leave` 不动）+ `src/code888.tui.runtimeport.cells.pas`（双 `Save` 权威覆盖 + WARN 计数，不改 fail-soft）+ TREE 边界改“已加固 + 残余窗”。
 - 涉及范围：上列 3 文件 + TREE 注记；不碰 core（`WriteAtomic` 语义 `[未验证]` 只记候选）；不改协议。
 - API/架构调整：无新公开 API；registry/bridge 不变。
 - 实现顺序/前置依赖：首波（P0 无前置，可与 D-T3 并行，文件集不交）。
@@ -7839,7 +7839,7 @@ git status --short && git worktree list
 
 ### D-T6 文档门测收敛（D-G19/G20，P0，docs-only + gate；先 grep 定分支）
 - 问题/根因/目标：见 D1（CONTRACT 10 + MODAL 三段 + TREE 清理 + S41 独立节 + 双轨表 + TC 号 + gap 四行 + PTY 复核 + 值域同步）。
-- 整改方案：改 6 份文档（CONTRACT/TREE/SESSION-TREE/focused-gate/test-gap-matrix/U3-U6-resilience）+ 2 yaml 复核；TC 分配：TC-FORK-001 倒序/空诚实、002 空槽不落盘、003 失败留 picker；TC-XDIFF-001 12 帽剔除、002 自比全零、003 缺席空结果；TC-FOLD-CRASH-001 换绑拒写、002 合并保首、003 `v=2` 拒、004 兜底自愈；若测试值域仍钉 9 则扩为 docs+断言同步，不硬称 docs-only。
+- 整改方案：改 6 份文档（CONTRACT/TREE/SESSION-TREE/focused-gate/test-gap-matrix/U3-U6-resilience）+ 2 yaml 复核；TC 分配：TC-FORK-001 倒序/空诚实、002 空槽不落盘、003 失败留 picker；TC-XDIFF-001 12 帽剔除、002 自比全零、003 缺席空结果；TC-FOLD-CRASH-001 换绑拒写、002 收缩删键（子集覆盖，已删键不复活）、003 `v=2` 拒、004 兜底自愈；若测试值域仍钉 9 则扩为 docs+断言同步，不硬称 docs-only。
 - 涉及范围：上列文档 + yaml；不碰 `src/`；不碰脚本（守卫归 D-T7）；与 P3-bptui 同改 CONTRACT 处串行 rebase。
 - API/架构调整：无；分层不变（ROADMAP §8 / CONTRACT 单源 / gate 指针-only）。
 - 实现顺序/前置依赖：D-T1..T5 注记稳定后合入；Wave 0 只出草稿。

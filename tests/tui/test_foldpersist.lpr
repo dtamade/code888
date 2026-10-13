@@ -334,8 +334,8 @@ begin
   CheckEqual('m-a', LIds[0], 'id value kept');
 end;
 
-{ D-T1 S41 同桶合并保首：盘上旧集 + 本次并集归一；空输入即清空 }
-procedure TestFoldCacheMergeKeepFirst;
+{ S41 权威覆盖：Save 即全量替换；子集收缩即删键（unfold 落盘）；空输入即清空 }
+procedure TestFoldCacheOverwriteShrink;
 var
   LHome: string;
   LC, LC2: TFoldCache;
@@ -343,18 +343,19 @@ var
 begin
   LHome := TestTmpRoot('fold-merge');
   try
-    System.SetLength(LIds, 1);
-    LIds[0] := 'm-old';
+    System.SetLength(LIds, 2);
+    LIds[0] := 'm-a';
+    LIds[1] := 'm-b';
     FoldCacheSave(LC, LHome, 'k1', 's1', LIds);
+    { 收缩为子集：盘上 [a,b] + Save([a]) 必须落 [a]，已删键不得复活 }
     System.SetLength(LIds, 1);
-    LIds[0] := 'm-new';
+    LIds[0] := 'm-a';
     FoldCacheSave(LC, LHome, 'k1', 's1', LIds);
     LC2 := Default(TFoldCache);
     FoldCacheLoad(LC2, LHome, 'k1', 's1');
     LGot := FoldTakeCopy(LC2);
-    CheckEqual(2, System.Length(LGot), 'merged union keeps both');
-    CheckEqual('m-old', LGot[0], 'disk set keeps first');
-    CheckEqual('m-new', LGot[1], 'new key appended');
+    CheckEqual(1, System.Length(LGot), 'shrink to subset persists subset');
+    CheckEqual('m-a', LGot[0], 'kept key survives shrink');
     { 空输入清空腿：Save[] 后 Load 空 }
     LIds := nil;
     FoldCacheSave(LC, LHome, 'k1', 's1', LIds);
@@ -366,8 +367,8 @@ begin
   end;
 end;
 
-{ D-T1 S45b 同桶合并保首：JSON 载荷两次并集；空载荷清空 }
-procedure TestTreeCacheMergeKeepFirst;
+{ S45b 权威覆盖：JSON 载荷全量替换；子集收缩即删键；空载荷清空 }
+procedure TestTreeCacheOverwriteShrink;
 var
   LHome: string;
   LC, LC2: TFoldCache;
@@ -375,18 +376,19 @@ var
 begin
   LHome := TestTmpRoot('tfold-merge');
   try
-    System.SetLength(LIds, 1);
-    LIds[0] := 'p-old';
+    System.SetLength(LIds, 2);
+    LIds[0] := 'p-a';
+    LIds[1] := 'p-b';
     TreeFoldCacheSave(LC, LHome, 'ws1', TuiFoldIdsToJson(LIds));
+    { 收缩为子集：盘上 [a,b] + Save([a]) 必须落 [a]，已删键不得复活 }
     System.SetLength(LIds, 1);
-    LIds[0] := 'p-new';
+    LIds[0] := 'p-a';
     TreeFoldCacheSave(LC, LHome, 'ws1', TuiFoldIdsToJson(LIds));
     LC2 := Default(TFoldCache);
     TreeFoldCacheLoad(LC2, LHome, 'ws1');
     LGot := FoldTakeCopy(LC2);
-    CheckEqual(2, System.Length(LGot), 'tree merged union keeps both');
-    CheckEqual('p-old', LGot[0], 'tree disk set keeps first');
-    CheckEqual('p-new', LGot[1], 'tree new key appended');
+    CheckEqual(1, System.Length(LGot), 'tree shrink to subset persists subset');
+    CheckEqual('p-a', LGot[0], 'tree kept key survives shrink');
     LIds := nil;
     TreeFoldCacheSave(LC, LHome, 'ws1', TuiFoldIdsToJson(LIds));
     LC2 := Default(TFoldCache);
@@ -570,8 +572,8 @@ begin
   T.Test('tree fold cache load missing', @TestTreeCacheLoadMissing);
   T.Test('tree fold cache save rejects', @TestTreeCacheSaveRejects);
   T.Test('tree fold cache per workspace', @TestTreeCacheSeparatesWorkspaces);
-  T.Test('fold cache merge keeps first (D-T1 S41)', @TestFoldCacheMergeKeepFirst);
-  T.Test('tree cache merge keeps first (D-T1 S45b)', @TestTreeCacheMergeKeepFirst);
+  T.Test('fold cache overwrite shrinks honestly (D-T1 S41)', @TestFoldCacheOverwriteShrink);
+  T.Test('tree cache overwrite shrinks honestly (D-T1 S45b)', @TestTreeCacheOverwriteShrink);
   T.Test('fold cache over-cap warns (S41)', @TestFoldCacheOverCapWarn);
   T.Test('tree cache over-cap warns (S45b)', @TestTreeCacheOverCapWarn);
   T.Test('fold cache warn counts (S41)', @TestFoldCacheWarnCounts);

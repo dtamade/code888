@@ -436,12 +436,12 @@
 | 换绑后旧会话Sync | `Restore`先于同tick `Sync`，旧会话`Sync`拒写由代码保证 |
 | 指针2跳 | 本行 → TREE §3.4 S41独立节 → `test_loop` `Restore→Sync`顺序腿 |
 
-**TC-FOLD-CRASH-002**：合并保首
+**TC-FOLD-CRASH-002**：收缩删键
 
 | 输入 | 预期 |
 |------|------|
-| 双写同桶 | 同桶读-合并-写（禁跨桶，删键并集；残余TOCTOU冻结） |
-| 指针2跳 | 本行 → TREE §3.4双轨表 → `test_foldpersist` 合并腿 |
+| 子集覆盖同桶 | 权威覆盖（禁跨桶，删键靠覆盖生效，已删键不复活；残余TOCTOU冻结） |
+| 指针2跳 | 本行 → TREE §3.4双轨表 → `test_foldpersist` 收缩腿 |
 
 **TC-FOLD-CRASH-003**：`v=2`拒
 

@@ -197,3 +197,18 @@
   - 环境注记：sibling core 检出旁线漂移（`2c67123` + 脏），隔离 pin 检出 `corepin`@d50572 跑门；首次 bench-check 遇根盘满（Fatal I/O Disk Full），重试 + scratch 被外部清理后重建证据，复绿；corepin 事后注销。
 - 结论：Plan 验收 1..4 全满足；D-O1a/b/c 仍后继（随 hub）。
 - 下一步：分支删除等用户确认（worktree 清单已报）；`FULL=1 make test` 全量发布门为后继收尾（本轮 test-tui + test-session + bench-check 已覆盖受影响域）。
+
+## R12 Skeptic unfold-loss 修复（merge→权威覆盖）
+
+- 时间：开始 2026-10-14 07:00，结束 2026-10-14 07:30（+0800）
+- 目标：skeptic panel 4 项全关——双 Save 改权威覆盖 + Sync 指纹归一 + 诚实收缩门测 + Plan 先修订。
+- 改动：
+  - `src/code888.tui.runtimeport.cells.pas`：`FoldCacheSave`/`TreeFoldCacheSave` 删读盘并集合并，改归一后全量替换（内存态唯一真源；删键靠覆盖生效；双实例末写胜出，TOCTOU 冻结保持）。
+  - `src/code888.tui.loop.services.pas`：`Sync` 指纹取归一后盘形（与落盘字节一致）；`SyncTree` 本就归一在前，无需动。
+  - `tests/tui/test_foldpersist.lpr`：两腿改名 `*OverwriteShrink` + 断言反转（盘上 [a,b] + Save([a]) 必落 [a]；空清空腿保留）。
+  - Plan 先修订：remediation D-G3/D-T1/TC-002、TREE 残余窗、focused-gate TC-002、gap-matrix 同步权威覆盖语。
+- 验证（通过数/失败数/跳过数）：
+  - foldpersist 27/0/0（含两条收缩新腿名）+ loop 89/0/0 + tree 28/0/0 + tui_session 233/0/0 + sessiontree 46/0/0（后三者强制重编 07:26 新鲜二进制复绿；中途一次并行编译噪音 error 行复查为零 error）。
+  - `check-duplication` 绿；`docs-check` 绿；`git diff --check` 干净。
+- 结论：4 项全关；unfold 重启丢失根除（覆盖语义）；空清空与 fail-soft 保持。
+- 下一步：提交 → 注销 corepin → 最终成果。

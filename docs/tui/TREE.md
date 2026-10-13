@@ -211,7 +211,7 @@ end;
 | 退出行为 | efQuit前最后落盘 + teardown同步刷盘 | 事件直写无teardown依赖（丢事件即丢折叠，D-T2 turn边界兜底） |
 ```
 
-- 残余窗声明（书面冻结）：折叠变更后、下一OnTick/`efQuit`前被kill-9则该次变更丢失（diff-sync固有取舍）；并发双实例同桶全量替换互相覆盖（弱于events.jsonl append-only）；D-T1已加固退出teardown同步刷盘 + 换绑拒写 + 同桶读-合并-写（残余TOCTOU冻结），残余窗口不再收窄。
+- 残余窗声明（书面冻结）：折叠变更后、下一OnTick/`efQuit`前被kill-9则该次变更丢失（diff-sync固有取舍）；并发双实例同桶全量替换互相覆盖（弱于events.jsonl append-only）；D-T1已加固退出teardown同步刷盘 + 换绑拒写 + 权威覆盖（残余TOCTOU冻结），残余窗口不再收窄。
 
 ### 3.5 子树三方向收口索引（S42 统计 / S43 搜索 / S44 对比，2026-09-28 并入）
 

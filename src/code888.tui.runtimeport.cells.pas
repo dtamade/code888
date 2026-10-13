@@ -714,14 +714,14 @@ begin
   end;
 end;
 
-{ 缓存 → ui.json 原子写（同桶读-合并-写：禁跨桶，删键并集；失败静默；成功同步缓存；幂等重试） }
+{ 缓存 → ui.json 原子写（权威覆盖：内存态为唯一真源，落盘即归一后全量替换；
+  删键（unfold）靠覆盖自然生效；双实例同桶末写胜出，残余 TOCTOU 书面冻结。
+  失败静默；成功同步缓存；幂等重试） }
 procedure FoldCacheSave(var C: TFoldCache; const AHome, AKey, ASessId: string;
   const AIds: array of string);
 var
   LDir, LPath: string;
-  LOld, LMerged: TuiFoldIdArray;
-  LErr: string;
-  LI: Integer;
+  LMerged: TuiFoldIdArray;
 begin
   { 会话桶以SessId为桶主键；家目录/工作键缺席即无桶可写 }
   if (ASessId = '') or (AHome = '') or (AKey = '') then
@@ -729,22 +729,9 @@ begin
   LDir := SessionPersistPath(AHome, AKey, ASessId);
   LPath := PathJoin2(LDir, 'ui.json');
   try
-    { D-T1 同桶合并：先读盘上旧集（坏/超帽即空，不抛），与本次并集合并后归一落盘；
-      残余 TOCTOU 书面冻结（与 events append-only 一致，不宣称根治）。 }
-    LOld := nil;
-    if Exists(LPath) and (FileSize(LPath) <= kFoldMaxBytes) then
-      if not TuiTryFoldIdsFromJson(ReadFileText(LPath), LOld, LErr) then
-        LOld := nil;
-    System.SetLength(LMerged, System.Length(LOld) + System.Length(AIds));
-    for LI := 0 to System.Length(LOld) - 1 do
-      LMerged[LI] := LOld[LI];
-    for LI := 0 to System.Length(AIds) - 1 do
-      LMerged[System.Length(LOld) + LI] := AIds[LI];
-    LMerged := TuiFoldSetNormalize(LMerged);
-    { D-T1 删键并集语义：合并集已含旧键，调用方清空即空数组→旧键仍留？不——
-      空输入语义为清空（/new 残留收口），故空输入直接落空集，不合并。 }
-    if System.Length(AIds) = 0 then
-      LMerged := nil;
+    { 权威覆盖：归一即盘形（空集即清空，/new 残留收口）；
+      不读盘上旧集——旧集参与会复活已删键（unfold-loss）。 }
+    LMerged := TuiFoldSetNormalize(AIds);
     MkdirAll(LDir);
     WriteAtomic(LPath, StringToBytes(TuiFoldIdsToJson(LMerged)));
     FoldReplace(C, LMerged);
@@ -805,15 +792,14 @@ end;
 
 { S45b 缓存 → tree/<wsKey>/fold.json 原子写。载荷是 reducer 已归一好的
   规范 JSON：这里过三道闸（无桶不写 / 超帽不写 / 解析不过不写），过了才
-  落盘并回填缓存——坏载荷永远不落地。D-T1 同桶读-合并-写（禁跨桶；
-  空载荷即清空，不合并）。失败静默，只记不弹。 }
+  落盘并回填缓存——坏载荷永远不落地。权威覆盖（禁跨桶；
+  空载荷即清空；删键靠覆盖生效，不读旧集并集）。失败静默，只记不弹。 }
 procedure TreeFoldCacheSave(var C: TFoldCache; const AHome, AKey: string;
   const AJson: string);
 var
   LPath, LDir: string;
-  LIds, LOld, LMerged: TuiFoldIdArray;
+  LIds, LMerged: TuiFoldIdArray;
   LErr: string;
-  LI: Integer;
 begin
   LPath := TreeFoldPersistPath(AHome, AKey);
   if (LPath = '') or (System.Length(AJson) > kFoldMaxBytes) then
@@ -836,22 +822,8 @@ begin
   end;
   LDir := FsPathDir(LPath);
   try
-    { D-T1 同桶合并：读盘上旧集与本次并集后归一；空输入即清空（视图偏好清空语义）。 }
-    LOld := nil;
-    if Exists(LPath) and (FileSize(LPath) <= kFoldMaxBytes) then
-      if not TuiTryFoldIdsFromJson(ReadFileText(LPath), LOld, LErr) then
-        LOld := nil;
-    if System.Length(LIds) = 0 then
-      LMerged := nil
-    else
-    begin
-      System.SetLength(LMerged, System.Length(LOld) + System.Length(LIds));
-      for LI := 0 to System.Length(LOld) - 1 do
-        LMerged[LI] := LOld[LI];
-      for LI := 0 to System.Length(LIds) - 1 do
-        LMerged[System.Length(LOld) + LI] := LIds[LI];
-      LMerged := TuiFoldSetNormalize(LMerged);
-    end;
+    { 权威覆盖：解析后归一即盘形；不读盘上旧集并集——旧集参与会复活已删键。 }
+    LMerged := TuiFoldSetNormalize(LIds);
     MkdirAll(LDir);
     WriteAtomic(LPath, StringToBytes(TuiFoldIdsToJson(LMerged)));
     FoldReplace(C, LMerged);
