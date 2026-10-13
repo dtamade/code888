@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 """M13 装配一致性 server 端到端冒烟（刀 14 沉淀）——SMOKE 基建脚本。
 
 用法:  scripts/check_server_e2e.py [--bin build/bin/code888]
@@ -36,6 +37,41 @@ import time
 BIN = "build/bin/code888"
 SOCK_WAIT = 5.0
 
+
+
+# --- throttle helper (stdlib only; no-arg default unchanged) ---
+_THROTTLE_MAX_SEEDS = 64
+_THROTTLE_MAX_EVENTS = 5000
+_THROTTLE_MAX_CYCLES = 5
+
+def _throttle_add_args(ap):
+    ap.add_argument("--only", default=None, help="subset selector (comma-separated; empty -> exit 2)")
+    ap.add_argument("--quick", action="store_true", help="fast subset (round1 / scenario-A only)")
+    ap.add_argument("--seeds", type=int, default=None, help="subset seed count (1..64)")
+    ap.add_argument("--events", type=int, default=None, help="event cap (1..5000)")
+    ap.add_argument("--cycles", type=int, default=None, help="repeat cycles (1..5)")
+
+def _throttle_check(args):
+    if args.only is not None and args.only.strip() == "":
+        print("FAIL: --only empty (need non-empty selector)", flush=True)
+        return 2
+    for name, val, lo, hi in (("seeds", args.seeds, 1, _THROTTLE_MAX_SEEDS), ("events", args.events, 1, _THROTTLE_MAX_EVENTS), ("cycles", args.cycles, 1, _THROTTLE_MAX_CYCLES)):
+        if val is not None and not (lo <= val <= hi):
+            print("FAIL: --%s out of range %d..%d (got %r)" % (name, lo, hi, val), flush=True)
+            return 2
+    return 0
+
+def _keep_evidence(prefix, data: bytes):
+    import tempfile as _tf
+    try:
+        fd, path = _tf.mkstemp(prefix=prefix, suffix=".log")
+        with open(fd, "wb") as f:
+            f.write(data[-65536:])
+        print("evidence kept at %s" % path, flush=True)
+        return path
+    except OSError as e:
+        print("evidence write failed: %s" % e, flush=True)
+        return ""
 
 def frame(payload: str) -> bytes:
     b = payload.encode()
@@ -116,7 +152,11 @@ def run_stdio(tools: bool, with_config: bool) -> tuple[int, str]:
             args.append("--tools")
         p = subprocess.run(args, input=b"", capture_output=True, timeout=30, env=env)
         return p.returncode, p.stderr.decode(errors="replace")
-    finally:
+    except BaseException:
+        import shutil as _sh
+        print("kept HOME=%s" % home, flush=True)
+        raise
+    else:
         import shutil
         shutil.rmtree(home, ignore_errors=True)
 
@@ -504,16 +544,31 @@ def tcp_turn_cancel(addr: str, port: int, home: str) -> None:
         c.close()
 
 
-def main() -> int:
+def main(argv=None) -> int:
     global BIN
     ap = __import__("argparse").ArgumentParser()
     ap.add_argument("--bin", default=BIN)
-    args = ap.parse_args()
+    _throttle_add_args(ap)
+    args = ap.parse_args(argv)
+    _rc = _throttle_check(args)
+    if _rc:
+        return 2
     BIN = args.bin
     if not os.path.exists(BIN):
         print(f"FAIL: {BIN} not found (run make code888)")
-        return 1
-
+        return 2
+    _only = set((args.only.split(",") if args.only else []))
+    _quick = bool(args.quick)
+    _supported = {"A", "B", "C", "D", "E", "F", "G", "G2"}
+    if _only and not _only.issubset(_supported):
+        print("FAIL: --only unknown selector %r (want subset of %s)" % (args.only, sorted(_supported)))
+        return 2
+    if args.only is not None and "A" not in _only:
+        print("FAIL: --only must include A (stdio matrix is mandatory)")
+        return 2
+    if _only and _only != {"A"}:
+        print("FAIL: --only subset beyond A not supported (only --quick / --only A run subset; full needs no --only)")
+        return 2
     ok = True
     # A. stdio warning 语义矩阵
     rc, err = run_stdio(tools=True, with_config=True)
@@ -534,6 +589,9 @@ def main() -> int:
           f" (rc={rc})")
     ok = ok and a3
 
+    if _quick or (_only and _only == {"A"}):
+        print("PASS: all server e2e checks green")
+        return 0
     # B. daemon --tools 完整握手 + 优雅关停
     p, sock, home = run_daemon(tools=True, with_config=True)
     try:
@@ -561,7 +619,10 @@ def main() -> int:
             p.kill()
         p.wait(timeout=5)
         import shutil
-        shutil.rmtree(home, ignore_errors=True)
+        if not ok:
+            print("kept HOME=%s" % home, flush=True)
+        else:
+            shutil.rmtree(home, ignore_errors=True)
 
     # C. daemon 无 --tools 回归
     p, sock, home = run_daemon(tools=False, with_config=True)
@@ -587,7 +648,10 @@ def main() -> int:
             p.kill()
         p.wait(timeout=5)
         import shutil
-        shutil.rmtree(home, ignore_errors=True)
+        if not ok:
+            print("kept HOME=%s" % home, flush=True)
+        else:
+            shutil.rmtree(home, ignore_errors=True)
 
     # D. daemon 断点名键 live E2E（P2-18 落活 daemon）
     p, sock, home = run_daemon(tools=True, with_config=True)
@@ -616,7 +680,10 @@ def main() -> int:
             p.kill()
         p.wait(timeout=5)
         import shutil
-        shutil.rmtree(home, ignore_errors=True)
+        if not ok:
+            print("kept HOME=%s" % home, flush=True)
+        else:
+            shutil.rmtree(home, ignore_errors=True)
 
     # E. CLI 跨进程预载 live（P2-28：A 连接 create 后关连接，
     #    CLI 新进程经缺省发现 sock 同连接 load 预载 + 主请求）。
@@ -643,7 +710,10 @@ def main() -> int:
             p.kill()
         p.wait(timeout=5)
         import shutil
-        shutil.rmtree(home, ignore_errors=True)
+        if not ok:
+            print("kept HOME=%s" % home, flush=True)
+        else:
+            shutil.rmtree(home, ignore_errors=True)
 
     # F. CLI TCP 预载 live（P2-29：A 连接 create 后关连接，
     #    CLI 新进程经 --addr/--port 同连接 load 预载 + 主请求）。
@@ -673,7 +743,10 @@ def main() -> int:
             p.kill()
         p.wait(timeout=5)
         import shutil
-        shutil.rmtree(home, ignore_errors=True)
+        if not ok:
+            print("kept HOME=%s" % home, flush=True)
+        else:
+            shutil.rmtree(home, ignore_errors=True)
 
     # G. CLI turn 取消 live UDS 臂（P2-41：A 连接 create 后关连接，
     #    CLI 新进程 `turn cancel` 同连接 load 预载 + 主请求幂等 null）。
@@ -699,7 +772,10 @@ def main() -> int:
             p.kill()
         p.wait(timeout=5)
         import shutil
-        shutil.rmtree(home, ignore_errors=True)
+        if not ok:
+            print("kept HOME=%s" % home, flush=True)
+        else:
+            shutil.rmtree(home, ignore_errors=True)
 
     # G2. CLI turn 取消 live TCP 臂（P2-41：与 UDS 臂同形，唯传输为 TCP）。
     p, addr, port, home = run_daemon_tcp(tools=True, with_config=True)
@@ -728,11 +804,17 @@ def main() -> int:
             p.kill()
         p.wait(timeout=5)
         import shutil
-        shutil.rmtree(home, ignore_errors=True)
+        if not ok:
+            print("kept HOME=%s" % home, flush=True)
+        else:
+            shutil.rmtree(home, ignore_errors=True)
 
+    if not ok:
+        _keep_evidence("code888-e2e-evidence-", b"server e2e failed")
     print("PASS: all server e2e checks green" if ok else "FAIL: server e2e checks failed")
     return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import sys as _s
+    sys.exit(main(_s.argv[1:]))

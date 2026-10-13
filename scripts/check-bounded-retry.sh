@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # check-bounded-retry.sh — 无界循环/忙等 lint（plan §8.2）。
 # 测试与pv端重试必须有界（计数器cap + 超时/jitter），否则一个hang用例吃满核数小时
 # （实证：test_pp888_subscription 空转 2.7h，test_zg888_gateway 含 while True）。

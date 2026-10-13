@@ -34,11 +34,26 @@ nextpas.core.* = 唯一底层能力
 ## 构建 / 测试 / 基准
 
 ```text
-make code888          # build/bin/code888
-make test-phase1      # nextpas.core.test
-make bench-phase1     # nextpas.core.bench（可选；BENCH_MIN_MS=1000 加长）
+make code888                        # build/bin/code888（增量：指纹命中即毫秒级 SKIP）
+make test TEST_ONLY=protocol        # 日常子集（模块过滤；秒级快跑：make test-quick MOD=protocol）
+make check-quick                    # 日常静态子集
+make bench-quick                    # 日常基准小窗（非门）
+FULL=1 make test                    # 全量轻门（收尾/发布，需显式放行）
+FULL=1 make test-full               # 全量重门（收尾/发布，需显式放行）
+FULL=1 make bench-check             # 全量性能回归门（收尾/发布；BENCH_MIN_MS<300 降档硬拒绝）
+FULL=1 make smoke-tui               # 全量冒烟（收尾/发布；日常用 make smoke-quick）
+FULL=1 make stress-setmeta          # 全量压测（收尾/发布；日常用 make stress-quick）
+FULL=1 make purge                   # 全清（需 FULL=1 并持锁独占；日常用 make clean）
 make version
 ```
+
+### 资源纪律（默认锁死全量，日常走增量子集）
+
+- 全量默认拒绝：`test`（无子集时）/`test-full`/`bench-*`（运行）/`bench-check`/`smoke-tui`/`check-idle-cpu`/`check-server-e2e`/`stress-setmeta`/`check-cancel-feeder`/`e2e-move-changes`/`release-check`/`purge` 无 `FULL=1` 即 `exit 1` 拒绝并打印可用子集命令；`FULL=1` 显式下传子调用（`FULL=$(FULL)`）。
+- 增量构建：产物新于源码闭包且指纹一致即跳过编译器调用（毫秒级 `SKIP`）；指纹 = 源码清单哈希（stat 纳秒快筛 + 命中后验全内容哈希） + 选项/编译器版本哈希 + 依赖 HEAD/脏状态/mtime；删文件/换选项/依赖脏/内容漂移全部失效；编译+指纹回写同一 `build/.build.lock` 内原子完成（锁内重读去重，SKIP 路径不回写），锁文件不被 `clean` 删除。
+- 清理分级：`clean` 只清二进制与临时并保留共享缓存（含 `lib`/`lib-bench`/`lib-stress`/指纹/锁）；`purge` 全清需 `FULL=1` 并持锁独占。
+- 日常通道：`make test TEST_ONLY=<mod>`、`make test-quick MOD=<mod>`、`make test-parallel MOD=<mod> JOBS=1..8`（编译仍串行）、`make check-quick`、`make bench-quick`（ROUNDS=1..10 重复轮数，默认 1）、`make smoke-quick`、`make stress-quick`（2 进程×5 key，ROUNDS=1..10 重复轮数，默认 1）；非法 `JOBS`/`ROUNDS` 直接失败。
+- 脚本节流：`--only`/`--quick`/`--seeds`（1..64）/`--events`（1..5000）/`--cycles`（1..5）子集参数，空输入/超限/缺二进制 `exit 2`；每轮独立临时目录（成功即删、失败保留并打印路径）；输出缓冲 8MB 上限（截断标注）；失败保留证据文件；可复用产物加文件锁（锁内重读去重）。
 
 - unit path 默认 sibling `../nextPas/core/src`（覆盖：`NEXTPAS_CORE=/path/to/nextPas/core`）  
 - **测试只认** `nextpas.core.test`；**基准只认** `nextpas.core.bench`  

@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # U8 快照门（insta 对等：文本快照零字节漂移）。
 # 对每个 backend: tmux 的场景复刻 capture-pane 全量输出，与
 # tests/tui/pty/snapshots/<name>.txt 逐字节比对；漂移即红。

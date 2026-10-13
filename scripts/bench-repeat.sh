@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # bench 双轨重复取最优（高负载机单轮调度毛刺即红，重复 N 轮取每用例最优再判）。
 # 用法：BENCH_MIN_MS=300 BENCH_REPEAT=3 sh scripts/bench-repeat.sh build/bin/bench_phase1
 # 规则：跑 BENCH_REPEAT 轮（默认 3），每用例取最优值（上限取最小 µs/op，下限取最大
@@ -12,18 +13,20 @@ BIN="${1:-}"
 [ -x "$BIN" ] || { echo "bench-repeat: not executable: $BIN" >&2; exit 2; }
 
 N="${BENCH_REPEAT:-3}"
-case "$N" in ''|*[!0-9]*) N=3;; esac
-[ "$N" -ge 1 ] || N=1
-[ "$N" -le 9 ] || N=9
+case "$N" in ''|*[!0-9]*) echo "bench-repeat: 非法轮数 BENCH_REPEAT=$N (需 1..9)" >&2; exit 2;; esac
+if [ "$N" -lt 1 ] || [ "$N" -gt 9 ] 2>/dev/null; then echo "bench-repeat: 非法轮数 BENCH_REPEAT=$N (需 1..9)" >&2; exit 2; fi
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 tmpdir=$(mktemp -d) || { echo "bench-repeat: mktemp failed" >&2; exit 2; }
-trap 'rm -rf "$tmpdir"' EXIT INT TERM HUP
+FAILED=0
+cleanup_repeat() { if [ "$FAILED" = "0" ]; then rm -rf "$tmpdir"; else echo "bench-repeat evidence kept at $tmpdir" >&2; fi; }
+trap 'cleanup_repeat' EXIT INT TERM HUP
 
 i=1
 while [ "$i" -le "$N" ]; do
   if ! "$BIN" 2>/dev/null > "$tmpdir/round$i.txt"; then
     echo "bench-repeat: $BIN round $i failed" >&2
+    FAILED=1
     exit 1
   fi
   echo "bench-repeat: round $i done ($BIN)" >&2

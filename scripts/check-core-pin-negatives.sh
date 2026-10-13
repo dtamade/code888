@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # pin 反例门（check-core-pin.sh 的可执行反例覆盖；见 NEXTPAS_CORE.pin）：
 # valid pin 须 PASS；missing / malformed / drifted 三探针须 fail-closed（exit 非零）。
 # 探针自建暂存仅删自身产物（禁 destructive git：不碰 core 工作树内容，只读 rev-parse）。

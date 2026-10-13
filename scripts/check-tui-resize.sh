@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # K124 resize 原子事务验收：tmux 80x24 -> 120x40 -> 200x50 无负列裁剪
 set -eu
 FAIL=0

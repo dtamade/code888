@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # 测试计数单源（见 docs/testing.md + docs/plans/ROADMAP.md §8）
 # 规则：轻门 `make test` 仅聚合 test-* 目标，不含 bench/smoke/e2e；
 # 重门 `make test-full` = 轻门 + 重型（bench-check/smoke-tui/check-idle-cpu/check-server-e2e/stress-setmeta/check-cancel-feeder）。

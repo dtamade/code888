@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 """code888 TUI 真终端冒烟（S29/S30）。
 
 用法: python3 scripts/smoke_tui.py [--home DIR]
@@ -35,6 +36,50 @@ import tempfile
 import termios
 import time
 
+
+
+# --- throttle helper (stdlib only; no-arg default unchanged) ---
+_THROTTLE_MAX_SEEDS = 64
+_THROTTLE_MAX_EVENTS = 5000
+_THROTTLE_MAX_CYCLES = 5
+_THROTTLE_BUF_CAP = 8 * 1024 * 1024
+
+def _throttle_add_args(ap):
+    ap.add_argument("--only", default=None, help="subset selector (comma-separated; empty -> exit 2)")
+    ap.add_argument("--quick", action="store_true", help="fast subset (round1 / scenario-A only)")
+    ap.add_argument("--seeds", type=int, default=None, help="subset seed count (1..64)")
+    ap.add_argument("--events", type=int, default=None, help="event cap (1..5000)")
+    ap.add_argument("--cycles", type=int, default=None, help="repeat cycles (1..5)")
+
+def _throttle_check(args):
+    if args.only is not None and args.only.strip() == "":
+        print("FAIL: --only empty (need non-empty selector)", flush=True)
+        return 2
+    for name, val, lo, hi in (("seeds", args.seeds, 1, _THROTTLE_MAX_SEEDS), ("events", args.events, 1, _THROTTLE_MAX_EVENTS), ("cycles", args.cycles, 1, _THROTTLE_MAX_CYCLES)):
+        if val is not None and not (lo <= val <= hi):
+            print("FAIL: --%s out of range %d..%d (got %r)" % (name, lo, hi, val), flush=True)
+            return 2
+    return 0
+
+def _buf_append(buf, chunk):
+    if len(buf) >= _THROTTLE_BUF_CAP:
+        return buf, len(chunk)
+    room = _THROTTLE_BUF_CAP - len(buf)
+    if len(chunk) <= room:
+        return buf + chunk, 0
+    return buf + chunk[:room] + ("\n...[truncated %d bytes]...\n" % (len(chunk) - room)).encode(), len(chunk) - room
+
+def _keep_evidence(prefix, data: bytes):
+    import tempfile as _tf
+    try:
+        fd, path = _tf.mkstemp(prefix=prefix, suffix=".log")
+        with open(fd, "wb") as f:
+            f.write(data[-65536:])
+        print("evidence kept at %s" % path, flush=True)
+        return path
+    except OSError as e:
+        print("evidence write failed: %s" % e, flush=True)
+        return ""
 
 def render_screen(data: bytes) -> list:
     """迷你终端仿真：光标定位 + 清屏 + 文本 → 40x120 字符屏。"""
@@ -132,7 +177,7 @@ def run_tui(
                 d = os.read(fd, 65536)
                 if not d:
                     break
-                data += d
+                data, _tr = _buf_append(data, d)
         except OSError:
             break
 
@@ -186,18 +231,43 @@ def run_tui(
     return data
 
 
-def main() -> int:
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--home", default=None, help="HOME 目录（会话落盘点）")
     ap.add_argument("--reply", default="fake-reply", help="期望的 fake 回显文本")
-    args = ap.parse_args()
-
+    _throttle_add_args(ap)
+    args = ap.parse_args(argv)
+    _rc = _throttle_check(args)
+    if _rc:
+        return 2
+    if not os.path.exists("build/bin/code888"):
+        print("FAIL: build/bin/code888 missing (run make code888)")
+        return 2
+    _lockf = None
+    try:
+        import fcntl as _fc
+        _lockf = open("build/.smoke.lock", "w")
+        _fc.flock(_lockf, _fc.LOCK_EX)
+    except OSError as e:
+        print("FAIL: cannot hold build/.smoke.lock (%s)" % e)
+        try:
+            if _lockf is not None:
+                _lockf.close()
+        except OSError:
+            pass
+        return 2
     temp_home = None
     home = args.home
     if not home:
         temp_home = tempfile.mkdtemp(prefix="code888-smoke-")
         home = temp_home
+    _only = set((args.only.split(",") if args.only else []))
+    _quick = bool(args.quick)
+    _failed = False
     try:
+        if args.only is not None and "round1" not in _only:
+            print("FAIL: --only must include round1 (round1 is mandatory)", flush=True)
+            return 2
         print("PHASE round1", flush=True)
         # 轮 1：对话闭环（2.5s 启动 → 输入 → 等 turn → /quit）
         d1 = run_tui(home, [(2.5, b"hi from smoke\n"), (9.0, b"/quit\n")])
@@ -212,6 +282,12 @@ def main() -> int:
         if f1:
             raise SystemExit("FAIL(round1): " + "; ".join(f1) + "\n--- screen ---\n" + s1)
 
+        if _quick:
+            print("SMOKE OK: quick subset round1 only (clean exit)")
+            return 0
+        if _only and _only == {"round1"}:
+            print("SMOKE OK: subset round1 only (clean exit)")
+            return 0
         print("PHASE round2", flush=True)
         # 轮 2：重启 → /resume → picker → ↓（单段 ESC 序列，同真实 xterm）
         # 选第 1 条（round1 带历史的会话）→ Enter 恢复 → /quit
@@ -858,44 +934,69 @@ def main() -> int:
             "(clean exits on 1-3,5-7)"
         )
         return 0
+    except SystemExit as e:
+        _failed = True
+        try:
+            _keep_evidence("code888-smoke-evidence-", str(e).encode(errors="replace"))
+        except Exception:
+            pass
+        raise
+    except BaseException as e:
+        _failed = True
+        try:
+            _keep_evidence("code888-smoke-evidence-", str(e).encode(errors="replace"))
+        except Exception:
+            pass
+        raise
     finally:
-        if "temp_home5" in dir():
+        try:
+            if _lockf is not None:
+                _lockf.close()
+        except OSError:
+            pass
+        if _failed:
+            print("temp homes kept for debug: %s" % (temp_home if temp_home else home), flush=True)
+            print("evidence: see paths above", flush=True)
+        if "temp_home5" in dir() and not _failed:
             shutil.rmtree(temp_home5, ignore_errors=True)
-        if "temp_home6" in dir():
+        if "temp_home6" in dir() and not _failed:
             shutil.rmtree(temp_home6, ignore_errors=True)
-        if "temp_home78" in dir():
+        if "temp_home78" in dir() and not _failed:
             shutil.rmtree(temp_home78, ignore_errors=True)
-        if "temp_home75" in dir():
+        if "temp_home75" in dir() and not _failed:
             shutil.rmtree(temp_home75, ignore_errors=True)
-        if "temp_home7" in dir():
+        if "temp_home7" in dir() and not _failed:
             shutil.rmtree(temp_home7, ignore_errors=True)
-        if "temp_home81" in dir():
+        if "temp_home81" in dir() and not _failed:
             shutil.rmtree(temp_home81, ignore_errors=True)
-        if "temp_home82" in dir():
+        if "temp_home82" in dir() and not _failed:
             shutil.rmtree(temp_home82, ignore_errors=True)
-        if "temp_home83" in dir():
+        if "temp_home83" in dir() and not _failed:
             shutil.rmtree(temp_home83, ignore_errors=True)
-        if "temp_home84a" in dir():
+        if "temp_home84a" in dir() and not _failed:
             shutil.rmtree(temp_home84a, ignore_errors=True)
-        if "temp_home84b" in dir():
+        if "temp_home84b" in dir() and not _failed:
             shutil.rmtree(temp_home84b, ignore_errors=True)
-        if "temp_home86a" in dir():
+        if "temp_home86a" in dir() and not _failed:
             shutil.rmtree(temp_home86a, ignore_errors=True)
-        if "temp_home86b" in dir():
+        if "temp_home86b" in dir() and not _failed:
             shutil.rmtree(temp_home86b, ignore_errors=True)
-        if "temp_home87" in dir():
+        if "temp_home87" in dir() and not _failed:
             shutil.rmtree(temp_home87, ignore_errors=True)
-        if "temp_home89" in dir():
+        if "temp_home89" in dir() and not _failed:
             shutil.rmtree(temp_home89, ignore_errors=True)
-        if "temp_home810" in dir():
+        if "temp_home810" in dir() and not _failed:
             shutil.rmtree(temp_home810, ignore_errors=True)
-        if "temp_home811" in dir():
+        if "temp_home811" in dir() and not _failed:
             shutil.rmtree(temp_home811, ignore_errors=True)
-        if "temp_home812" in dir():
+        if "temp_home812" in dir() and not _failed:
             shutil.rmtree(temp_home812, ignore_errors=True)
-        if temp_home:
+        if temp_home and not _failed:
             shutil.rmtree(temp_home, ignore_errors=True)
+        elif temp_home and _failed:
+            print("kept temp_home=%s" % temp_home, flush=True)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import sys as _s
+    sys.exit(main(_s.argv[1:]))

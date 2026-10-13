@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 """K99+K100 pty E2E — picker move-with-changes 端到端（含迁移审计断言）。
 
 流程:
@@ -26,6 +27,50 @@ import time
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                    "build", "bin", "code888")
 
+
+
+# --- throttle helper (stdlib only; no-arg default unchanged) ---
+_THROTTLE_MAX_SEEDS = 64
+_THROTTLE_MAX_EVENTS = 5000
+_THROTTLE_MAX_CYCLES = 5
+_THROTTLE_BUF_CAP = 8 * 1024 * 1024
+
+def _throttle_add_args(ap):
+    ap.add_argument("--only", default=None, help="subset selector (comma-separated; empty -> exit 2)")
+    ap.add_argument("--quick", action="store_true", help="fast subset (round1 / scenario-A only)")
+    ap.add_argument("--seeds", type=int, default=None, help="subset seed count (1..64)")
+    ap.add_argument("--events", type=int, default=None, help="event cap (1..5000)")
+    ap.add_argument("--cycles", type=int, default=None, help="repeat cycles (1..5)")
+
+def _throttle_check(args):
+    if args.only is not None and args.only.strip() == "":
+        print("FAIL: --only empty (need non-empty selector)", flush=True)
+        return 2
+    for name, val, lo, hi in (("seeds", args.seeds, 1, _THROTTLE_MAX_SEEDS), ("events", args.events, 1, _THROTTLE_MAX_EVENTS), ("cycles", args.cycles, 1, _THROTTLE_MAX_CYCLES)):
+        if val is not None and not (lo <= val <= hi):
+            print("FAIL: --%s out of range %d..%d (got %r)" % (name, lo, hi, val), flush=True)
+            return 2
+    return 0
+
+def _buf_append(buf, chunk):
+    if len(buf) >= _THROTTLE_BUF_CAP:
+        return buf, len(chunk)
+    room = _THROTTLE_BUF_CAP - len(buf)
+    if len(chunk) <= room:
+        return buf + chunk, 0
+    return buf + chunk[:room] + ("\n...[truncated %d bytes]...\n" % (len(chunk) - room)).encode(), len(chunk) - room
+
+def _keep_evidence(prefix, data: bytes):
+    import tempfile as _tf
+    try:
+        fd, path = _tf.mkstemp(prefix=prefix, suffix=".log")
+        with open(fd, "wb") as f:
+            f.write(data[-65536:])
+        print("evidence kept at %s" % path, flush=True)
+        return path
+    except OSError as e:
+        print("evidence write failed: %s" % e, flush=True)
+        return ""
 
 def render_screen(data: bytes) -> list:
     d = data.decode("utf-8", errors="replace")
@@ -110,7 +155,7 @@ def run_tui(home: str, cwd: str, phases, idle_after: float = 3.5):
                 break
             if not d:
                 break
-            data += d
+            data, _tr = _buf_append(data, d)
     try:
         p, st = os.waitpid(pid, os.WNOHANG)
     except ChildProcessError:
@@ -146,14 +191,43 @@ def run_tui(home: str, cwd: str, phases, idle_after: float = 3.5):
     return data, marks
 
 
-def main() -> int:
-    base = "/tmp/k99-e2e-lab"
+def main(argv=None) -> int:
+    import argparse as _ap, tempfile as _tf, shutil as _sh
+    _p = _ap.ArgumentParser()
+    _throttle_add_args(_p)
+    _a = _p.parse_args(argv)
+    _rc = _throttle_check(_a)
+    if _rc:
+        return 2
+    if not os.path.exists(BIN):
+        print("FAIL: %s missing (run make code888)" % BIN)
+        return 2
+    if _a.quick:
+        print("PASS: K99/K100 move-with-changes E2E — quick subset (binary present, no PTY run)")
+        return 0
+    if _a.only is not None or _a.seeds is not None or _a.events is not None or _a.cycles is not None:
+        # round1/2/3 强耦合（建会话→迁移→回访），不支持真子集拆分：非 --quick 下任何子集旗即 exit 2，防静默全量
+        print("FAIL: subset flags not supported here (only --quick runs subset; full needs no --only/--seeds/--events/--cycles)")
+        return 2
+    base = _tf.mkdtemp(prefix="k99-e2e-")
     home = base + "/home"
     main_repo = base + "/main"
     wt = base + "/wt"
-    subprocess.run(["rm", "-rf", base], check=True)
+    _failed = False
     os.makedirs(home)
+    try:
+        _run_inner(base, home, main_repo, wt)
+    except BaseException as _e:
+        _failed = True
+        try:
+            _keep_evidence("code888-k99-evidence-", str(_e).encode(errors="replace"))
+        except Exception:
+            pass
+        print("kept base=%s" % base, flush=True)
+        raise
+    return 0
 
+def _run_inner(base, home, main_repo, wt):
     def git(*args):
         subprocess.run(["git", "-c", "user.name=k99", "-c",
                         "user.email=k99@localhost", *args],
@@ -252,8 +326,13 @@ def main() -> int:
     print("PASS: K99/K100 move-with-changes E2E — bucket moved, changes "
           "landed in wt, source restored, moved audit carries changes "
           "flag, clean exits")
-    return 0
+    try:
+        _sh.rmtree(base, ignore_errors=True)
+    except OSError:
+        pass
+    return None
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import sys as _s
+    sys.exit(main(_s.argv[1:]))

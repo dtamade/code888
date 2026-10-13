@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # core pin 单源校验（见 NEXTPAS_CORE.pin + docs/nextpas-core-bridge.md §2.4）
 # 规则：缺 pin / 格式错 / 本地 HEAD 与 pin rev 不一致即红（exit 1）。
 # 用法: sh scripts/check-core-pin.sh [nextpas-core-root]

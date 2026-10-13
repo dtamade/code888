@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # 发布验收常驻门（重型）：make release-check 先跑 test-full（含 bench-check/smoke-tui/check-idle-cpu/check-server-e2e），
 # 本脚本只做入口构建 + version/--help 双跑一致 + 模块门复核 + 安装路径冒烟，不重复单列重型。
 # 收紧（release-gate-tighten-last）：PREFIX/DESTDIR 暂存安装 version 一致 + package tar 内容/解包/可复现 +

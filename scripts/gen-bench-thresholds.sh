@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # 生成 bench-check 建议阈值（中位数 *5 自适应，防手工漂移）
 # 用法：BENCH_MIN_MS=80 build/bin/bench_tui 2>&1 | scripts/gen-bench-thresholds.sh
 # 输出：建议的 THR 行（可直接贴入 scripts/bench-check.sh）

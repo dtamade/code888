@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 """M13 空闲 CPU 复核（PERFORMANCE.md §4.2 可重复测法）——SMOKE 基建脚本。
 
 用法:  scripts/check_idle_cpu.py [--seconds 15] [--rounds 2]
@@ -22,6 +23,41 @@ import time
 
 CLK_TCK = os.sysconf("SC_CLK_TCK")
 
+
+
+# --- throttle helper (stdlib only; no-arg default unchanged) ---
+_THROTTLE_MAX_SEEDS = 64
+_THROTTLE_MAX_EVENTS = 5000
+_THROTTLE_MAX_CYCLES = 5
+
+def _throttle_add_args(ap):
+    ap.add_argument("--only", default=None, help="subset selector (comma-separated; empty -> exit 2)")
+    ap.add_argument("--quick", action="store_true", help="fast subset (round1 / scenario-A only)")
+    ap.add_argument("--seeds", type=int, default=None, help="subset seed count (1..64)")
+    ap.add_argument("--events", type=int, default=None, help="event cap (1..5000)")
+    ap.add_argument("--cycles", type=int, default=None, help="repeat cycles (1..5)")
+
+def _throttle_check(args):
+    if args.only is not None and args.only.strip() == "":
+        print("FAIL: --only empty (need non-empty selector)", flush=True)
+        return 2
+    for name, val, lo, hi in (("seeds", args.seeds, 1, _THROTTLE_MAX_SEEDS), ("events", args.events, 1, _THROTTLE_MAX_EVENTS), ("cycles", args.cycles, 1, _THROTTLE_MAX_CYCLES)):
+        if val is not None and not (lo <= val <= hi):
+            print("FAIL: --%s out of range %d..%d (got %r)" % (name, lo, hi, val), flush=True)
+            return 2
+    return 0
+
+def _keep_evidence(prefix, data: bytes):
+    import tempfile as _tf
+    try:
+        fd, path = _tf.mkstemp(prefix=prefix, suffix=".log")
+        with open(fd, "wb") as f:
+            f.write(data[-65536:])
+        print("evidence kept at %s" % path, flush=True)
+        return path
+    except OSError as e:
+        print("evidence write failed: %s" % e, flush=True)
+        return ""
 
 def proc_ticks(pid: int) -> tuple[int, int]:
     with open(f"/proc/{pid}/stat", "rb") as f:
@@ -52,7 +88,7 @@ def sample(pid: int, fd: int, seconds: float) -> tuple[float, int, int]:
     return pct, u1 - u0, s1 - s0
 
 
-def main() -> int:
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--seconds", type=float, default=15.0)
     ap.add_argument("--rounds", type=int, default=2,
@@ -61,17 +97,50 @@ def main() -> int:
     ap.add_argument("--cols", type=int, default=80)
     ap.add_argument("--limit", type=float, default=0.1,
                     help="空闲 CPU 关闸百分比(默认 0.1,PERFORMANCE §4.2)")
-    args = ap.parse_args()
+    _throttle_add_args(ap)
+    args = ap.parse_args(argv)
+    _rc = _throttle_check(args)
+    if _rc:
+        return 2
+    if args.quick:
+        args.seconds = min(args.seconds, 2.0)
+        args.rounds = 1
+    if args.only is not None:
+        # only supports roundN selector like round1; empty already rejected; unknown -> exit 2
+        import re as _re
+        for _s in args.only.split(","):
+            if not _re.match(r"^round\d+$", _s.strip()):
+                print("FAIL: --only unknown selector %r (want roundN)" % _s)
+                return 2
+        # limit rounds to selector count (cap 2 default behaviour preserved when no only)
+        args.rounds = min(args.rounds, len(args.only.split(",")))
+    if args.seeds is not None:
+        args.rounds = min(args.rounds, args.seeds)
+    if args.events is not None:
+        args.seconds = min(args.seconds, args.events)
+    if args.cycles is not None:
+        args.rounds = min(args.rounds, args.cycles)
     if args.rounds < 1:
         print("FAIL: --rounds must be >= 1")
-        return 1
+        return 2
+    if args.rounds > 10:
+        print("FAIL: --rounds out of range 1..10 (got %r, use --cycles subset, max 5)" % (args.rounds,))
+        return 2
+    if args.seconds > 120:
+        print("FAIL: --seconds out of range (got %r, max 120)" % (args.seconds,))
+        return 2
+    if not __import__("os").path.exists("build/bin/code888"):
+        print("FAIL: build/bin/code888 missing (run make code888)")
+        return 2
 
     env = dict(os.environ)
     env["TERM"] = "xterm-256color"
     for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
         env.pop(k, None)
-    import tempfile
-    env["HOME"] = tempfile.mkdtemp(prefix="code888-idle-")
+    import tempfile, shutil as _sh
+    _home = tempfile.mkdtemp(prefix="code888-idle-")
+    env["HOME"] = _home
+    _failed = False
 
     pid, fd = pty.fork()
     if pid == 0:
@@ -109,15 +178,32 @@ def main() -> int:
               f"(wall {wall:.1f}s each, {ut}+{st} ticks)")
         if pct > args.limit:
             print(f"FAIL: idle cpu {pct:.3f}% > gate {args.limit}%")
+            _failed = True
+            _keep_evidence("code888-idle-evidence-", ("idle %s" % pct).encode())
             return 1
         print(f"PASS: idle cpu <= {args.limit}% (PERFORMANCE.md 4.2 gate)")
         return 0
+    except BaseException as _e:
+        _failed = True
+        try:
+            _keep_evidence("code888-idle-evidence-", str(_e).encode(errors="replace"))
+        except Exception:
+            pass
+        raise
     finally:
         try:
             os.close(fd)
         except OSError:
             pass
+        try:
+            if _failed:
+                print("kept HOME=%s" % _home, flush=True)
+            else:
+                _sh.rmtree(_home, ignore_errors=True)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import sys as _s
+    sys.exit(main(_s.argv[1:]))

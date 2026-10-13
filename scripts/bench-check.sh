@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # 性能回归门（nextpas.core.bench 输出解析 + 阈值断言）
 # THR 表仍为 5 轮实测最差值 ×5（docs/tui/PERFORMANCE.md §4.1 验收线已内含，
 # 证据见下）；有效门为双层：WARN≈基线×1.25（20%级退化可见，不红）、

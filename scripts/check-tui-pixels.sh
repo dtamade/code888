@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # K123 高级感双轨自动化：tmux 三尺寸像素 + 可选 Firefox Playwright
 # 对照 grok-build paint_diagram_affordances 三像素 + codex 无此域
 set -eu

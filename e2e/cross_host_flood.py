@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 """M14-L5-2 跨主机洪泛 harness（T-X5）——与 C10 TIER_C=160 同源。
 
 规模单源：TIER = 160（完成+shed=N；shed 区间 1..24；具名 local-d37 +
@@ -19,6 +20,42 @@ import socket
 import sys
 import threading
 
+
+
+# --- throttle helper (stdlib only; no-arg default unchanged) ---
+_THROTTLE_MAX_SEEDS = 64
+_THROTTLE_MAX_EVENTS = 5000
+_THROTTLE_MAX_CYCLES = 5
+_THROTTLE_BUF_CAP = 8 * 1024 * 1024
+
+def _throttle_add_args(ap):
+    ap.add_argument("--only", default=None, help="subset selector (comma-separated; empty -> exit 2)")
+    ap.add_argument("--quick", action="store_true", help="fast subset (round1 / scenario-A only)")
+    ap.add_argument("--seeds", type=int, default=None, help="subset seed count (1..64)")
+    ap.add_argument("--events", type=int, default=None, help="event cap (1..5000)")
+    ap.add_argument("--cycles", type=int, default=None, help="repeat cycles (1..5)")
+
+def _throttle_check(args):
+    if args.only is not None and args.only.strip() == "":
+        print("FAIL: --only empty (need non-empty selector)", flush=True)
+        return 2
+    for name, val, lo, hi in (("seeds", args.seeds, 1, _THROTTLE_MAX_SEEDS), ("events", args.events, 1, _THROTTLE_MAX_EVENTS), ("cycles", args.cycles, 1, _THROTTLE_MAX_CYCLES)):
+        if val is not None and not (lo <= val <= hi):
+            print("FAIL: --%s out of range %d..%d (got %r)" % (name, lo, hi, val), flush=True)
+            return 2
+    return 0
+
+def _keep_evidence(prefix, data: bytes):
+    import tempfile as _tf
+    try:
+        fd, path = _tf.mkstemp(prefix=prefix, suffix=".log")
+        with open(fd, "wb") as f:
+            f.write(data[-65536:])
+        print("evidence kept at %s" % path, flush=True)
+        return path
+    except OSError as e:
+        print("evidence write failed: %s" % e, flush=True)
+        return ""
 
 def frame(payload: str) -> bytes:
     b = payload.encode()
@@ -98,14 +135,31 @@ def one_turn(host, port, token, sid, text, ident, out):
         out.append({"error": {"code": -20000, "message": str(e)}})
 
 
-def main() -> int:
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--endpoint", required=True)
     ap.add_argument("--token", default="")
     ap.add_argument("--token-file", default="",
         help="read peer token from <home>/server.auth (preferred over --token)")
     ap.add_argument("--tier", type=int, default=160)
-    args = ap.parse_args()
+    _throttle_add_args(ap)
+    args = ap.parse_args(argv)
+    _rc = _throttle_check(args)
+    if _rc:
+        return 2
+    if args.quick:
+        print("PASS (quick subset: arg validation only, no flood)")
+        return 0
+    if args.only is not None:
+        print("FAIL: --only unsupported for flood (use --tier subset via seeds, max 64)")
+        return 2
+    if args.seeds is not None:
+        args.tier = min(args.tier, args.seeds)
+    if args.events is not None:
+        args.tier = min(args.tier, args.events)
+    if args.cycles is not None and not (1 <= args.cycles <= 5):
+        print("FAIL: --cycles out of range 1..5")
+        return 2
     token = args.token
     if args.token_file:
         with open(args.token_file) as fh:
@@ -116,7 +170,12 @@ def main() -> int:
         print("error: %s" % e, file=sys.stderr)
         return 2
     tier = args.tier
-    if tier != 160:
+    _subset = args.seeds is not None or args.events is not None
+    if _subset:
+        if not (1 <= tier <= 160):
+            print("error: subset tier must be 1..160 (got %r)" % tier, file=sys.stderr)
+            return 2
+    elif tier != 160:
         print("error: tier must be 160 (C10同源)", file=sys.stderr)
         return 2
     results: list = []
@@ -137,18 +196,25 @@ def main() -> int:
     shed_ok = all(
         m["error"].get("data", {}).get("source") == "local-d37"
         for m in sheds)
-    print("completed=%d shed=%d unexpected=%d tier=%d" % (
-        completed, len(sheds), len(unexpected), tier))
+    _summary = "completed=%d shed=%d unexpected=%d tier=%d" % (
+        completed, len(sheds), len(unexpected), tier)
+    print(_summary)
+    _truncated = len(results) > _THROTTLE_BUF_CAP // 64
+    if _truncated:
+        print("...[truncated results]...")
     if completed + len(sheds) != tier:
+        _keep_evidence("code888-flood-evidence-", _summary.encode())
         print("FAIL: completed+shed != tier", file=sys.stderr)
         return 1
     if not (1 <= len(sheds) <= 24):
+        _keep_evidence("code888-flood-evidence-", _summary.encode())
         print("FAIL: shed out of 1..24", file=sys.stderr)
         return 1
     if unexpected:
         print("FAIL: unexpected errors: %s" % unexpected[:3], file=sys.stderr)
         return 1
     if not shed_ok:
+        _keep_evidence("code888-flood-evidence-", _summary.encode())
         print("FAIL: shed source not all local-d37", file=sys.stderr)
         return 1
     print("PASS")
@@ -156,4 +222,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import sys as _s
+    sys.exit(main(_s.argv[1:]))

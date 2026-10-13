@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # worktrees.json 主表跨进程并发压测（D1 钉子 harness）
 # 目标：多进程并发 Upsert 零丢更新（阈值 LOST=0，条目数 == NPROCS*NPER）。
 # 原理：N 进程 × M 去重 id 并发 Upsert 同一 repo 的 worktrees.json；
@@ -16,23 +17,31 @@ if [ ! -d "$NEXTPAS_CORE/src" ]; then
     NEXTPAS_CORE="$ROOT/../nextPas/core"
   fi
 fi
+if [ $# -ge 1 ] && [ -z "$1" ]; then echo "STRESS FAIL: nprocs 空输入" >&2; exit 2; fi
+if [ $# -ge 2 ] && [ -z "$2" ]; then echo "STRESS FAIL: per 空输入" >&2; exit 2; fi
 NPROCS="${1:-6}"
 NPER="${2:-10}"
 
-fail() { echo "STRESS-STORE-UPSERT FAIL: $1" >&2; exit 1; }
+fail() { FAILED=1; echo "STRESS-STORE-UPSERT FAIL: $1" >&2; exit 1; }
 
-case "$NPROCS" in ''|*[!0-9]*) fail "nprocs 非数字: $NPROCS" ;; esac
-case "$NPER" in ''|*[!0-9]*) fail "per 非数字: $NPER" ;; esac
+case "$NPROCS" in ''|*[!0-9]*) echo "STRESS FAIL: nprocs 非数字/空输入: $NPROCS" >&2; exit 2 ;; esac
+case "$NPER" in ''|*[!0-9]*) echo "STRESS FAIL: per 非数字/空输入: $NPER" >&2; exit 2 ;; esac
+[ "$NPROCS" -ge 1 ] 2>/dev/null && [ "$NPROCS" -le 16 ] 2>/dev/null || { echo "STRESS FAIL: 非法并发数 nprocs=$NPROCS (需 1..16)" >&2; exit 2; }
+[ "$NPER" -ge 1 ] 2>/dev/null && [ "$NPER" -le 100 ] 2>/dev/null || { echo "STRESS FAIL: 非法轮数 per=$NPER (需 1..100)" >&2; exit 2; }
 [ "$NPROCS" -ge 1 ] 2>/dev/null || fail "nprocs>=1"
 [ -d "$SRC_DIR" ] || fail "src 缺失: $SRC_DIR"
 [ -f "$SRC_DIR/code888.workspace.worktree.store.pas" ] || fail "store 单元缺失"
 [ -d "$NEXTPAS_CORE/src" ] || fail "NEXTPAS_CORE 缺失: $NEXTPAS_CORE (export NEXTPAS_CORE=...)"
-command -v fpc >/dev/null 2>&1 || fail "fpc 不可用"
-command -v python3 >/dev/null 2>&1 || fail "python3 不可用"
+command -v fpc >/dev/null 2>&1 || { echo "STRESS FAIL: fpc 缺二进制" >&2; exit 2; }
+command -v python3 >/dev/null 2>&1 || { echo "STRESS FAIL: python3 缺二进制" >&2; exit 2; }
 
-TMPD="$(mktemp -d "${TMPDIR:-/tmp}/store-upsert-stress-XXXXXX")" || fail "mktemp 失败"
-trap 'rm -rf "$TMPD"' EXIT INT TERM
+TMPD="$(mktemp -d "${TMPDIR:-/tmp}/store-upsert-stress-XXXXXX")" || { echo "STRESS-STORE-UPSERT FAIL: mktemp 失败" >&2; exit 2; }
+FAILED=0
+cleanup() { if [ "$FAILED" = "0" ]; then rm -rf "$TMPD"; else echo "STRESS evidence kept at $TMPD" >&2; fi; }
+trap 'cleanup' EXIT INT TERM
 REPO="$TMPD/repo"
+touch "$ROOT/build/.build.lock" 2>/dev/null || true
+flock -s "$ROOT/build/.build.lock" sh -c 'mkdir -p "$0/build/lib-stress"' "$ROOT" 2>/dev/null || true
 LIBD="$ROOT/build/lib-stress"
 if ! mkdir -p "$LIBD" 2>/dev/null; then
   LIBD="$TMPD/lib"

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # gate-run.sh — 并发配额与桌面保留包装器（plan §10）。
 # 重目标（test-full/gate/gate-report/bench-avg/stress）独占排队 + 降权；
 # 轻目标（单FOCUS测试/build）共享并发。判据零改动，只管“什么时候跑”。

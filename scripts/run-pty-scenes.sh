@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # K15 PTY 场景库 harness（tmux 后端；裁决见 docs/tui/pty-harness-ruling.md）。
 # 后端取 B（复用 tmux 链）；真 pty 交互时序面仍由 smoke_tui.py 覆盖，
 # backend: pty-smoke 的 YAML 为索引，不在此执行。

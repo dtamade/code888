@@ -7,10 +7,17 @@
 ## 1. 运行方式
 
 ```bash
-make test          # 中门（定义见 §6；日常跨模块改动跑本门）
-make test-full     # 重门（定义见 §6；仅发布前与公共接口变化时跑）
-make release-check # 发布重门（定义见 §6；仅发布前跑）
-make test-<mod>    # 快门（单模块，如 make test-session；改哪块验哪块）
+make test TEST_ONLY=session   # 日常子集（模块过滤；秒级快跑：make test-quick MOD=session）
+make test-quick MOD=session   # 秒级快跑目标
+make test-parallel MOD=session JOBS=4  # 受控并行（编译仍串行；JOBS 1..8，非法直接失败）
+make check-quick               # 日常静态子集
+make bench-quick               # 日常基准小窗（非门）
+make smoke-quick               # 日常冒烟子集（--quick --only round1 透传）
+make stress-quick              # 日常压测小轮（2 进程×5 key）
+FULL=1 make test               # 全量轻门（收尾/发布，需显式放行）
+FULL=1 make test-full          # 全量重门（收尾/发布，需显式放行）
+FULL=1 make bench-check        # 全量性能回归门（收尾/发布；BENCH_MIN_MS<300 降档硬拒绝）
+FULL=1 make release-check      # 发布重门（收尾/发布，需显式放行）
 ```
 
 所有测试经由 `tests/<module>/<lpr>` 编译为 `build/bin/test_*` 运行；输出统一
@@ -63,10 +70,18 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 ## 6. 三级门与按范围选验证（频繁全量降载单源）
 
 - **快门**：`make test-<mod>`（单模块；改哪块验哪块，日常默认）。
-- **中门**：`make test`（轻门 = 全部 `test-*` 单元门测 + `check-modules`/`check-duplication`/`docs-check`/`check-core-negatives` + `gen-test-count --check`；跨模块改动、改 `uses`/门面签名、改共享单源时跑）。
-- **重门**：`make test-full`（中门 + `bench-check`/`smoke-tui`/`check-idle-cpu`/`check-server-e2e`/`stress-setmeta`/`check-cancel-feeder`，见 Makefile `test-full` 行）；`make release-check`（重门 + 入口构建/version 双跑/安装冒烟，仅发布前跑）。
-- **基准**：`nextpas.core.bench`（不在快门/中门路径内，重型仅重门承担）；性能回归门 `make bench-check`（解析 bench 输出 + 阈值断言，阈值依据 PERFORMANCE.md；提交/发布前跑）。
+- **中门**：`FULL=1 make test`（轻门 = 全部 `test-*` 单元门测 + `check-modules`/`check-duplication`/`docs-check`/`check-core-negatives` + `gen-test-count --check`；跨模块改动、改 `uses`/门面签名、改共享单源时跑）。
+- **重门**：`FULL=1 make test-full`（中门 + `bench-check`/`smoke-tui`/`check-idle-cpu`/`check-server-e2e`/`stress-setmeta`/`check-cancel-feeder`，见 Makefile `test-full` 行）；`FULL=1 make release-check`（重门 + 入口构建/version 双跑/安装冒烟，仅发布前跑）。
+- **基准**：`nextpas.core.bench`（不在快门/中门路径内，重型仅重门承担）；性能回归门 `FULL=1 make bench-check`（解析 bench 输出 + 阈值断言，阈值依据 PERFORMANCE.md；提交/发布前跑）。
 - **按范围选验证**：单模块改动跑该模块快门；跨模块/门面/运行时改动跑中门；发布前与公共接口变化时跑重门/发布门并扩大范围验证。
-- **G16 调用规则（TUI 四项留门外）**：`check-tui-pixels`/`check-tui-resize`/`check-tui-pty`/`check-tui-snapshots`不进日常门（tmux 依赖与分钟级耗时；见 Makefile `G16 lane` 裁决注）；调用时机为 G28 验收显式调用，日常回归不重复跑；本轮 Makefile/scripts 零改动。
-- **session 分片 fail-open 说明与修提案**：`make test-session`权威为全量单进程一次；`run-session-shards.sh`逐片复核仅 INFO（多进程复跑残留计入本片，见脚本头注），Makefile 再以 `|| true` 吞一次；分片红不判红门，门测只看全量；修提案（另刀）：待临时家目录唯一命名稳定后，去 `|| true` 并令分片非零即红，另补分片覆盖率断言；本轮脚本零改动，仅文档立约。
-- **bench 快体缺口提案**：`bench-check`双轨——`bench_phase1`/`bench_tui`全量进门，`bench_turn`/`bench_turn_real`/`bench_reactor`仅 `BENCH_FAST` 快体经 `iters` 行进门，重型波形只打印不进门；重复取最优降误报；阈值生成器仅预警永不为门；缺口提案（另刀）：重型定期跑留痕（`docs/plans/verify/` 日志加机器指纹）或书面延期触发条件；本轮阈值零改动。
+- **G16 调用规则（TUI 四项留门外）**：`check-tui-pixels`/`check-tui-resize`/`check-tui-pty`/`check-tui-snapshots`不进日常门（tmux 依赖与分钟级耗时；见 Makefile `G16 lane` 裁决注）；调用时机为 G28 验收显式调用，日常回归不重复跑。
+- **session 分片复检恒跑**：`make test-session`权威为全量单进程一次；`run-session-shards.sh`逐片复核恒跑（无跳过旋钮：分片非零即红，零命中片即红，空参数真空通过）。
+- **bench 双轨**：`bench-check`双轨——`bench_phase1`/`bench_tui`全量进门，`bench_turn`/`bench_turn_real`/`bench_reactor`仅 `BENCH_FAST` 快体经 `iters` 行进门，重型波形只打印不进门；重复取最优降误报（`BENCH_REPEAT` 1..9，非法直接失败）；阈值生成器仅预警永不为门；`BENCH_MIN_MS<300` 显式降档硬拒绝（日常小窗走 `bench-quick`）。
+
+## 7. 资源纪律（全量默认锁死，日常走增量子集）
+
+- 规则引言：非必要不得全量门禁/全量基准/全量测试；全量默认锁死，需 `FULL=1` 显式放行，仅限收尾/发布；日常走增量子集；构建缓存默认受保护；多任务并行不拖死机器。
+- 日常子集命令：`make test TEST_ONLY=<mod>`、`make test-quick MOD=<mod>`、`make test-parallel MOD=<mod> JOBS=1..8`（编译仍串行）、`make check-quick`、`make bench-quick`（ROUNDS=1..10 重复轮数，默认 1）、`make smoke-quick`、`make stress-quick`（2 进程×5 key，ROUNDS=1..10 重复轮数，默认 1）；非法 `JOBS`/`ROUNDS` 直接失败。
+- 收尾全量表：`FULL=1 make test`、`FULL=1 make test-full`、`FULL=1 make bench-check`、`FULL=1 make bench-slow`、`FULL=1 make smoke-tui`、`FULL=1 make check-idle-cpu`、`FULL=1 make check-server-e2e`、`FULL=1 make stress-setmeta`、`FULL=1 make release-check`、`FULL=1 make purge`（全清持锁独占；日常用 `make clean` 只清二进制与临时并保留共享缓存）。
+- 增量构建：产物新于源码闭包且指纹一致即跳过编译器调用（毫秒级 `SKIP`）；指纹三部分 = 源码清单哈希（stat 纳秒快筛 + 命中后验全内容哈希） + 选项/编译器版本哈希 + 依赖 HEAD/脏状态/mtime；删文件/换选项/依赖脏/内容漂移全部失效；编译+指纹回写同一 `build/.build.lock` 内原子完成（锁内重读去重，SKIP 路径不回写），锁文件不被 `clean` 删除。
+- 脚本节流：`--only`/`--quick`/`--seeds`（1..64）/`--events`（1..5000）/`--cycles`（1..5），空输入/超限/缺二进制 `exit 2`；每轮独立临时目录（成功即删、失败保留并打印路径）；输出缓冲 8MB 上限（截断标注）；失败保留证据文件；可复用产物加文件锁（锁内重读去重）。
