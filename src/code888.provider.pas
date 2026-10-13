@@ -48,6 +48,12 @@ type
     PresencePenalty: Double;
     { Anthropic top_k；0 = 不上送 }
     TopK: Integer;
+    { T-P3/T-P9 末尾 additive：ReasoningEffort 原串（''=不上送）；
+      ThinkingBudgetTokens（CThinkingBudgetUnset=不上送）；
+      ReturnCitations（False=不上送） }
+    ReasoningEffort: string;
+    ThinkingBudgetTokens: Int64;
+    ReturnCitations: Boolean;
   end;
 
   { LLM 语义错误（映射 401/429/协议坏帧等；非传输层） }
@@ -229,6 +235,9 @@ const
   CPenaltyUnset = -999.0;
   { seed 哨兵：极大负数，避免与常见非负 seed 冲突 }
   CSeedUnset = Low(Int64);
+  { T-P3 thinking 预算哨兵：0 = 不上送；值面等同 core CMaxTokensUnset(0)，
+    本单元自立常量以免拉入 agent.base 依赖 }
+  CThinkingBudgetUnset = 0;
 
 function DefaultCompletionOptions: TCompletionOptions;
 function CompletionOptions(const AModel: string; ATemperature: Double;
@@ -239,6 +248,10 @@ function TemperatureIsSet(ATemperature: Double): Boolean;
 function TopPIsSet(ATopP: Double): Boolean;
 function PenaltyIsSet(APenalty: Double): Boolean;
 function SeedIsSet(ASeed: Int64): Boolean;
+{ T-P3/T-P9 哨兵谓词：不上送判定单源 }
+function ReasoningEffortIsSet(const AEffort: string): Boolean;
+function ThinkingBudgetIsSet(ABudget: Int64): Boolean;
+function ReturnCitationsIsSet(AValue: Boolean): Boolean;
 function UnsetToolChoice: TToolChoice;
 function ToolChoiceAuto: TToolChoice;
 function ToolChoiceNone: TToolChoice;
@@ -373,6 +386,9 @@ begin
   Result.FrequencyPenalty := CPenaltyUnset;
   Result.PresencePenalty := CPenaltyUnset;
   Result.TopK := 0;
+  Result.ReasoningEffort := '';
+  Result.ThinkingBudgetTokens := CThinkingBudgetUnset;
+  Result.ReturnCitations := False;
 end;
 
 function CompletionOptions(const AModel: string; ATemperature: Double;
@@ -390,7 +406,10 @@ begin
     (O.MaxTokens = 0) and (O.ToolChoice.Kind = tckUnset) and
     (O.TopP = CTopPUnset) and (Length(O.Stop) = 0) and
     (O.Seed = CSeedUnset) and (O.FrequencyPenalty = CPenaltyUnset) and
-    (O.PresencePenalty = CPenaltyUnset) and (O.TopK = 0);
+    (O.PresencePenalty = CPenaltyUnset) and (O.TopK = 0) and
+    (O.ReasoningEffort = '') and
+    (O.ThinkingBudgetTokens = CThinkingBudgetUnset) and
+    (not O.ReturnCitations);
 end;
 
 function ProviderChatCompletion(const Provider: TLLMProvider;
@@ -512,6 +531,21 @@ end;
 function SeedIsSet(ASeed: Int64): Boolean;
 begin
   Result := ASeed <> CSeedUnset;
+end;
+
+function ReasoningEffortIsSet(const AEffort: string): Boolean;
+begin
+  Result := AEffort <> '';
+end;
+
+function ThinkingBudgetIsSet(ABudget: Int64): Boolean;
+begin
+  Result := ABudget <> CThinkingBudgetUnset;
+end;
+
+function ReturnCitationsIsSet(AValue: Boolean): Boolean;
+begin
+  Result := AValue;
 end;
 
 function TopPIsSet(ATopP: Double): Boolean;

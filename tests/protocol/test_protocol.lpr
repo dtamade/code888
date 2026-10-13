@@ -721,6 +721,57 @@ begin
   CheckEqual('r', P2.Text, 'text');
 end;
 
+{ P6 T-P9: Metadata 不透明透传（空不上送旧兼容；有键子树收纳往返保真）。 }
+procedure TestP9MetadataCodec;
+var
+  P, P2: TPart;
+  Json, Err: string;
+begin
+  P := MakeTextPart('hi');
+  CheckTrue(P.Metadata = '', 'metadata defaults empty');
+  Json := PartToJSON(P);
+  CheckFalse(Pos('metadata', Json) > 0, 'empty metadata omitted');
+  AssertOk(TryPartFromJSON(Json, P2, Err), Err, 'nometa part from');
+  CheckTrue(P2.Metadata = '', 'absent metadata parses empty');
+  P.Metadata := '{"citations":[]}';
+  Json := PartToJSON(P);
+  CheckTrue(Pos('metadata', Json) > 0, 'nonempty metadata emitted');
+  AssertOk(TryPartFromJSON(Json, P2, Err), Err, 'meta part from');
+  CheckTrue(Pos('citations', string(P2.Metadata)) > 0, 'metadata round-trip');
+end;
+
+{ P6 T-P9: CostNanos 编解码（0=未知不上送缺键即0；>0 往返保真；负值软校验红）。 }
+procedure TestP9CostNanosCodec;
+var
+  D, D2: TStreamDelta;
+  Json, Err: string;
+  U: TTokenUsage;
+  Warn: string;
+begin
+  D := Default(TStreamDelta);
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.HasUsage := True;
+  D.Usage := EmptyUsage;
+  D.Usage.InputTokens := 1;
+  D.Usage.OutputTokens := 2;
+  D.Usage.TotalTokens := 3;
+  CheckTrue(D.Usage.CostNanos = 0, 'cost defaults unknown');
+  Json := StreamDeltaToJSON(D);
+  CheckFalse(Pos('cost_nanos', Json) > 0, 'zero cost omitted');
+  AssertOk(TryStreamDeltaFromJSON(Json, D2, Err), Err, 'nocost delta from');
+  CheckTrue(D2.Usage.CostNanos = 0, 'absent cost parses zero');
+  D.Usage.CostNanos := 20000;
+  Json := StreamDeltaToJSON(D);
+  CheckTrue(Pos('cost_nanos', Json) > 0, 'nonzero cost emitted');
+  AssertOk(TryStreamDeltaFromJSON(Json, D2, Err), Err, 'cost delta from');
+  CheckEqual(Int64(20000), D2.Usage.CostNanos, 'cost round-trip');
+  U := EmptyUsage;
+  U.CostNanos := -1;
+  CheckFalse(ValidateUsageSoft(U, Warn), 'negative cost soft fail');
+  CheckTrue(Length(Warn) > 0, 'cost warn set');
+end;
+
 { K68：thinking part 时长——缺省 0（未知）→ 编码省略 → 解析回 0；
   >0 编解码往返保真（旧存档/新存档双向兼容） }
 procedure TestThinkDurationCodec;
@@ -1505,6 +1556,8 @@ begin
   T.Test('P9 duplicate empty-id start rejected', @TestDuplicateEmptyIdStartRejected);
   T.Test('R-G13 fold orphan end rejected', @TestFoldOrphanEndRejected);
   T.Test('R-G13 fold orphan delta tolerated', @TestFoldOrphanDeltaTolerated);
+  T.Test('P6 metadata codec', @TestP9MetadataCodec);
+  T.Test('P6 cost nanos codec', @TestP9CostNanosCodec);
   if not T.Run then
     Halt(1);
 end.

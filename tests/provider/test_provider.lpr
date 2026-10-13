@@ -39,6 +39,7 @@ uses
   code888.provider.reqmapping, { 角色映射纯函数直测 }
   code888.provider.agentbridge, { R4 门面桥 }
   code888.provider.gateway, { R-series T-PR6 网关分类纯面 }
+  code888.provider.grok, { P6 T-P2 grok 具名适配器直测 }
   nextpas.core.os.env,
   nextpas.core.platform.time,
   code888.runtime,
@@ -4259,8 +4260,120 @@ begin
   CheckTrue(Pos('migrated', Note) > 0, 'drift migrated marker');
 end;
 
-{ B198 R1: core 值词汇桥（终端 shaping 三件：finish/usage/error）。
-  按名映射，永不 Ord() 直转——两边同名枚举序不同
+{ P6 T-P2/T-P6：grok 具名装配 + 判定优先级（shipped
+  ResolveNamedProvider / ConfiguredProviderName 直驱；env 用后复原）。 }
+procedure TestP6GrokNamedAssemble;
+var
+  OldClaude, OldGemini, OldGrok, OldOpenAI, OldProv: string;
+  P: TLLMProvider;
+  Raised: Boolean;
+begin
+  OldClaude := GetEnv('CODE888_CLAUDE_API_KEY');
+  OldGemini := GetEnv('CODE888_GEMINI_API_KEY');
+  OldGrok := GetEnv('CODE888_GROK_API_KEY');
+  OldOpenAI := GetEnv('CODE888_OPENAI_API_KEY');
+  OldProv := GetEnv('CODE888_PROVIDER');
+  try
+    UnsetEnv('CODE888_CLAUDE_API_KEY');
+    UnsetEnv('CODE888_GEMINI_API_KEY');
+    UnsetEnv('CODE888_GROK_API_KEY');
+    UnsetEnv('CODE888_OPENAI_API_KEY');
+    UnsetEnv('CODE888_PROVIDER');
+    ClearProviderRegistry;
+    CheckEqual('grok', CanonicalProviderName('xai'), 'xai folds to grok');
+    CheckEqual('grok', CanonicalProviderName('XAI'), 'case folds to grok');
+    CheckEqual('fake', ConfiguredProviderName, 'no keys fake');
+    Raised := False;
+    try
+      ResolveNamedProvider('grok');
+    except
+      on E: EInvalidArgument do
+        Raised := True;
+    end;
+    CheckTrue(Raised, 'no key no assemble');
+    SetEnv('CODE888_OPENAI_API_KEY', 'k-test');
+    CheckEqual('openai_compat', ConfiguredProviderName, 'openai key alone');
+    SetEnv('CODE888_GROK_API_KEY', 'k-test');
+    CheckEqual('grok', ConfiguredProviderName, 'grok beats openai');
+    P := ResolveNamedProvider('grok');
+    CheckTrue(P <> nil, 'grok assembles with key');
+    ClearProviderRegistry;
+    P := ResolveNamedProvider('xai');
+    CheckTrue(P <> nil, 'alias xai resolves');
+    SetEnv('CODE888_GEMINI_API_KEY', 'k-test');
+    CheckEqual('gemini', ConfiguredProviderName, 'gemini beats grok');
+    SetEnv('CODE888_CLAUDE_API_KEY', 'k-test');
+    CheckEqual('anthropic', ConfiguredProviderName, 'claude beats all');
+  finally
+    if OldClaude = '' then UnsetEnv('CODE888_CLAUDE_API_KEY')
+    else SetEnv('CODE888_CLAUDE_API_KEY', OldClaude);
+    if OldGemini = '' then UnsetEnv('CODE888_GEMINI_API_KEY')
+    else SetEnv('CODE888_GEMINI_API_KEY', OldGemini);
+    if OldGrok = '' then UnsetEnv('CODE888_GROK_API_KEY')
+    else SetEnv('CODE888_GROK_API_KEY', OldGrok);
+    if OldOpenAI = '' then UnsetEnv('CODE888_OPENAI_API_KEY')
+    else SetEnv('CODE888_OPENAI_API_KEY', OldOpenAI);
+    if OldProv = '' then UnsetEnv('CODE888_PROVIDER')
+    else SetEnv('CODE888_PROVIDER', OldProv);
+    ClearProviderRegistry;
+    EnsureFakeRegistered;
+  end;
+end;
+
+{ P6 T-P2：TGrokProvider 薄继承面（默认址 + 模型 + 展示名经 shipped 类直驱）。 }
+procedure TestP6GrokAdapterDefaults;
+var
+  P: TGrokProvider;
+  M: specialize TArray<TLLMModel>;
+begin
+  P := TGrokProvider.Create('grok-beta');
+  try
+    CheckEqual('grok-beta', P.Model, 'default model passthrough');
+    CheckEqual(CODE888_GROK_DEFAULT_BASE_URL, P.BaseURL, 'grok default base');
+    CheckEqual('https://api.x.ai/v1', P.BaseURL, 'grok base literal');
+    M := P.GetModels;
+    CheckEqual(Int64(1), Int64(Length(M)), 'one model');
+    CheckEqual('grok-beta', M[0].Id, 'model id');
+    CheckTrue(Pos('Grok', M[0].DisplayName) > 0, 'display names grok');
+  finally
+    P.Free;
+  end;
+end;
+
+{ P6 T-P8：两家错误判定纯面（shipped ClassifyGeminiError /
+  ClassifyGrokError 直驱）。 }
+procedure TestP6GatewayClassify;
+begin
+  CheckEqual(Ord(code888.protocol.frStop),
+    Ord(ClassifyGeminiError('STOP', '')), 'gemini stop');
+  CheckEqual(Ord(code888.protocol.frLength),
+    Ord(ClassifyGeminiError('MAX_TOKENS', '')), 'gemini max tokens');
+  CheckEqual(Ord(code888.protocol.frContentFilter),
+    Ord(ClassifyGeminiError('SAFETY', '')), 'gemini safety');
+  CheckEqual(Ord(code888.protocol.frContentFilter),
+    Ord(ClassifyGeminiError('RECITATION', '')), 'gemini recitation');
+  CheckEqual(Ord(code888.protocol.frContentFilter),
+    Ord(ClassifyGeminiError('BLOCKLIST', '')), 'gemini blocklist');
+  CheckEqual(Ord(code888.protocol.frError),
+    Ord(ClassifyGeminiError('MALFORMED_FUNCTION_CALL', '')), 'gemini malformed');
+  CheckEqual(Ord(code888.protocol.frUnknown),
+    Ord(ClassifyGeminiError('IMAGE_OTHER', '')), 'gemini unmapped unknown');
+  CheckEqual(Ord(code888.protocol.frContentFilter),
+    Ord(ClassifyGeminiError('STOP', 'SAFETY')), 'gemini block veto');
+  CheckFalse(ClassifyGrokError(True, 0), 'grok hint zero vetoes');
+  CheckTrue(ClassifyGrokError(True, -1), 'grok absent hint follows status');
+  CheckTrue(ClassifyGrokError(True, 1), 'grok hint true retryable');
+  CheckFalse(ClassifyGrokError(False, -1), 'grok terminal stays');
+end;
+
+{ Q-DIAL Q-T2: dial connect 预算单源（shipped kLLMDialConnectTimeoutMs 直驱；
+  值面 10000 与 assemble DefaultLLMTransport 消费同源）。 }
+procedure TestQDialBudgetConstant;
+begin
+  CheckEqual(Int64(10000), Int64(kLLMDialConnectTimeoutMs), 'dial connect budget');
+end;
+
+{ B198 R1: core 值词汇桥（终端 shaping 三件：finish/usage/error）。  按名映射，永不 Ord() 直转——两边同名枚举序不同
   （role/fr/kind 皆然，见 pain-red 类型对照），直转即静默错位。 }
 procedure TestCoreMappingFinish;
 begin
@@ -9618,6 +9731,10 @@ begin
   T.Test('B188 canonical provider name', @TestCanonicalProviderName);
   T.Test('B193 configured provider name', @TestConfiguredProviderName);
   T.Test('B193 compare resume provider', @TestCompareResumeProvider);
+  T.Test('P6 grok named assemble', @TestP6GrokNamedAssemble);
+  T.Test('P6 grok adapter defaults', @TestP6GrokAdapterDefaults);
+  T.Test('P6 gateway classify', @TestP6GatewayClassify);
+  T.Test('Q-DIAL dial budget constant', @TestQDialBudgetConstant);
   T.Test('B198 core mapping finish', @TestCoreMappingFinish);
   T.Test('B198 core mapping usage', @TestCoreMappingUsage);
   T.Test('B198 core mapping error', @TestCoreMappingError);

@@ -357,6 +357,7 @@ begin
   CU.CacheReadInputTokens := AU.CacheReadInputTokens;
   CU.CacheWriteInputTokens := AU.CacheWriteInputTokens;
   CU.ReasoningTokens := AU.ReasoningTokens;
+  { T-P9 CostNanos：core TTokenUsage 无成本载体，舍去（pricing 侧按用量重算） }
 end;
 
 constructor TBridgeCompletion.Create(const AInner: ILLMCompletion;
@@ -905,6 +906,7 @@ begin
       S.Usage.CacheReadInputTokens := D.Usage.CacheReadInputTokens;
       S.Usage.CacheWriteInputTokens := D.Usage.CacheWriteInputTokens;
       S.Usage.ReasoningTokens := D.Usage.ReasoningTokens;
+      S.Usage.CostNanos := 0; { T-P9：core 无成本载体，恒未知 }
       S.HasUsage := D.Usage.Known;
       S.Done := True;
       Result := True;

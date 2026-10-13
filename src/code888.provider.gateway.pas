@@ -16,6 +16,9 @@ unit code888.provider.gateway;
 
 interface
 
+uses
+  code888.protocol.types; { TFinishReason：底层 types 单源，零 code888 依赖，无环 }
+
 type
   TGatewayVerdict = (
     gvRotateEgress,   { 403 FreeTier 指纹门：换出口 IP 再试（有界，不冷却整 IP） }
@@ -45,6 +48,25 @@ const
   429 等待可重试；透传/预算沿既有映射，预算内可重试与否由调用方映射定，
   本函数只答“是否值得切下一家”：rotate/wait=True，其余 False）。 }
 function GatewayVerdictToRetryable(AVerdict: TGatewayVerdict): Boolean;
+
+{ P6 T-P8：Gemini finish/block 原因纯分类（core decode 单源镜像，不分裂：
+  SAFETY 家族 SAFETY/PROHIBITED_CONTENT/BLOCKLIST/SPII（沿 core
+  GeminiContentFilter）+ opencode 超集 RECITATION（core 无此键，此处显式
+  加法收敛并注记，不回写 core）→ frContentFilter；STOP → frStop（tool-calls
+  升级由解码点按 parts 有无判定，沿 core decode 298-299，本纯面不臆造）；
+  MAX_TOKENS → frLength；MALFORMED_FUNCTION_CALL → frError；空/
+  FINISH_REASON_UNSPECIFIED/未映射 → frUnknown（core frNone 经 coremapping
+  收敛 frUnknown）。blockReason 非空非 BLOCK_REASON_UNSPECIFIED 一票
+  contentFilter（沿 core promptFeedback 拦截）。确值比对（wire 大写枚举，
+  大小写不归一）。context-overflow 不在此判定（LLMBodyIsContextOverflow
+  单源，不立第二正则）。 }
+function ClassifyGeminiError(const AFinishReason, ABlockReason: string): TFinishReason;
+{ P6 T-P8：Grok should_retry 否决纯面（AShouldRetryHint 沿 core
+  AgentShouldRetryHeader：1=true / 0=false / -1=缺席；0 即一票否决返 False，
+  状态纵可重试亦不重试；其余沿 AStatusRetryable——调用方传入
+  LLMStatusIsRetryable 结果，状态表不分裂。429 独立阈值语义注记：
+  Grok 429 仍走通用 429 腿，无独立阈值，阈值诉求待网关遥测立项后评估。） }
+function ClassifyGrokError(AStatusRetryable: Boolean; AShouldRetryHint: Integer): Boolean;
 
 implementation
 
@@ -91,6 +113,30 @@ begin
   else
     Result := False;
   end;
+end;
+
+function ClassifyGeminiError(const AFinishReason, ABlockReason: string): TFinishReason;
+begin
+  if (ABlockReason <> '') and (ABlockReason <> 'BLOCK_REASON_UNSPECIFIED') then
+    Exit(frContentFilter);
+  if AFinishReason = 'STOP' then
+    Exit(frStop);
+  if AFinishReason = 'MAX_TOKENS' then
+    Exit(frLength);
+  if (AFinishReason = 'SAFETY') or (AFinishReason = 'PROHIBITED_CONTENT') or
+    (AFinishReason = 'BLOCKLIST') or (AFinishReason = 'SPII') or
+    (AFinishReason = 'RECITATION') then
+    Exit(frContentFilter);
+  if AFinishReason = 'MALFORMED_FUNCTION_CALL' then
+    Exit(frError);
+  Result := frUnknown;
+end;
+
+function ClassifyGrokError(AStatusRetryable: Boolean; AShouldRetryHint: Integer): Boolean;
+begin
+  if AShouldRetryHint = 0 then
+    Exit(False);
+  Result := AStatusRetryable;
 end;
 
 end.

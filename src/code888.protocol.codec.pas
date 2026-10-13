@@ -76,6 +76,7 @@ begin
   ClearToolResult(P.ToolResult);
   P.ImageRef := '';
   P.DurationMs := 0;
+  P.Metadata := '';
 end;
 
 function ViewToStr(const V: TStringView): string;
@@ -160,6 +161,11 @@ begin
   B.Key('cache_read_input_tokens'); B.Int(U.CacheReadInputTokens);
   B.Key('cache_write_input_tokens'); B.Int(U.CacheWriteInputTokens);
   B.Key('reasoning_tokens'); B.Int(U.ReasoningTokens);
+  { T-P9：0=未知不上送（缺键即0，旧快照兼容） }
+  if U.CostNanos <> 0 then
+  begin
+    B.Key('cost_nanos'); B.Int(U.CostNanos);
+  end;
   B.EndObject;
   Result := True;
 end;
@@ -259,6 +265,12 @@ begin
           B.Str(P.ToolResult.Error);
         end;
       end;
+  end;
+  { T-P9：空=无不上送（旧读取兼容） }
+  if P.Metadata <> '' then
+  begin
+    B.Key('metadata');
+    B.RawJson(RawOrEmptyObject(P.Metadata));
   end;
   B.EndObject;
   Result := True;
@@ -486,6 +498,9 @@ begin
   F := V.ObjectGet('reasoning_tokens');
   if F.IsValid and (F.Kind in [jnkInt, jnkReal]) then
     U.ReasoningTokens := F.AsInt;
+  F := V.ObjectGet('cost_nanos');
+  if F.IsValid and (F.Kind in [jnkInt, jnkReal]) then
+    U.CostNanos := F.AsInt;
   Result := True;
 end;
 
@@ -609,6 +624,9 @@ begin
         P.ToolResult := Res;
       end;
   end;
+  { T-P9：缺键即空（旧存档兼容）；有键则子树收纳 }
+  if V.ObjectHas('metadata') then
+    P.Metadata := ReadOwnedJsonSubtree(V.ObjectGet('metadata'));
   Err := '';
   Result := True;
 end;

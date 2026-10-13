@@ -152,6 +152,7 @@ type
     ToolResult: TToolResult;
     ImageRef: string;
     DurationMs: Int64;  { K68：思考窗口时长（仅 pkThinking；0=未知——旧存档/无测量） }
+    Metadata: TOwnedJson; { T-P9：不透明元数据（citations/safety/grounding；空=无） }
   end;
 
   TBudget = record
@@ -177,6 +178,7 @@ type
     CacheReadInputTokens: Int64;
     CacheWriteInputTokens: Int64;
     ReasoningTokens: Int64;
+    CostNanos: Int64; { T-P9：计费纳单位（1USD=1e10；0=未知） }
   end;
 
   TStreamDelta = record
@@ -365,6 +367,7 @@ begin
   Result.CacheReadInputTokens := 0;
   Result.CacheWriteInputTokens := 0;
   Result.ReasoningTokens := 0;
+  Result.CostNanos := 0;
 end;
 
 function EmptyBudget: TBudget;
@@ -506,6 +509,7 @@ begin
   ClearToolResult(P.ToolResult);
   P.ImageRef := '';
   P.DurationMs := 0;
+  P.Metadata := '';
 end;
 
 function JsonObjOrEmpty(const S: TOwnedJson): TOwnedJson;

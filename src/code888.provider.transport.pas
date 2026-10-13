@@ -23,6 +23,9 @@ const
     Req.TimeoutMs > 0 则透传覆盖）。锚 codex 10min 长读窗 / 普通 30s }
   kLLMHttpTimeoutMs = 30000;
   kLLMHttpSSETimeoutMs = 600000;
+  { Q-DIAL Q-T2 dial connect 预算单源（H1 ConnectTimeout；total Timeout 仍走
+    上两常量；assemble DefaultLLMTransport 消费本常量，值面零变）。 }
+  kLLMDialConnectTimeoutMs = 10000;
 
 type
   TLLMHttpHeader = record

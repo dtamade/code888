@@ -4,11 +4,16 @@ unit code888.provider.assemble;
  * S25 — provider 装配点：环境变量驱动解析默认 provider。
  *
  * 前缀契约（env-secrets-draft.md §1）：供应商 env 统一 `CODE888_<VENDOR>_`。
- * 优先级：
+ * 优先级（P6 T-P6 书面冻结，改序只改 ConfiguredProviderName 一处）：
  *   1. CODE888_CLAUDE_API_KEY      → anthropic（模型 CODE888_CLAUDE_MODEL，缺省 claude-sonnet-4）
- *   2. CODE888_OPENAI_API_KEY      → openai_compat（模型 CODE888_OPENAI_MODEL 缺省 gpt-4o-mini；
+ *   2. CODE888_GEMINI_API_KEY      → gemini（模型 CODE888_GEMINI_MODEL 缺省 gemini-2.5-flash；
+ *                                    base URL CODE888_GEMINI_BASE_URL 可覆写；T-P1 原生未落地前
+ *                                    经 openai_compat 形代装）
+ *   3. CODE888_GROK_API_KEY        → grok（模型 CODE888_GROK_MODEL 缺省 grok-beta；
+ *                                    base URL CODE888_GROK_BASE_URL 可覆写）
+ *   4. CODE888_OPENAI_API_KEY      → openai_compat（模型 CODE888_OPENAI_MODEL 缺省 gpt-4o-mini；
  *                                    base URL CODE888_OPENAI_BASE_URL 可覆写）
- *   3. 两者皆无                    → fake（零网络默认，TUI 首跑可直接演示）
+ *   5. 皆无                          → fake（零网络默认，TUI 首跑可直接演示）
  *
  * 与 cli/server 的 fake-兜底语义一致；TUI 与后续 CLI 真跑共用此装配点。
  * 禁止 uses FPC SysUtils。
@@ -137,12 +142,17 @@ uses
   code888.provider.replay,
   code888.provider.http,
   code888.provider.anthropic,
+  code888.provider.grok,
   code888.provider.openai,
   code888.provider.responses;
 
 { B186 前向：family 装配单源（定义在后，默认与命名装配共用） }
 function TryAssembleAnthropic(out AProv: TLLMProvider): Boolean; forward;
 function TryAssembleOpenAI(out AProv: TLLMProvider; AResponses: Boolean): Boolean; forward;
+{ P6 T-P6：两家装配前向（gemini  Interim 容：原生 T-P1 未落地前经
+  openai_compat 形代装，落地后切原生，签名不变） }
+function TryAssembleGemini(out AProv: TLLMProvider): Boolean; forward;
+function TryAssembleGrok(out AProv: TLLMProvider): Boolean; forward;
 
 { 刀 56：env 装配的真 provider 注入生产 H1 transport——修复既有缺口
   （此前 env 配 KEY 后 provider 无 transport 必失败，真 HTTP 出站不可达；
@@ -153,7 +163,7 @@ var
 begin
   Opts := Default(TH1ClientTransportOptions);
   Opts.Timeout := 30000;
-  Opts.ConnectTimeout := 10000;
+  Opts.ConnectTimeout := kLLMDialConnectTimeoutMs;
   Result := THttpLLMTransport.Create(NewH1ClientTransport(Opts));
 end;
 
@@ -233,6 +243,66 @@ begin
   Result := True;
 end;
 
+{ P6 T-P6: gemini 装配（CODE888_GEMINI_API_KEY 缺席 → False，调用方定
+  fail-open/fail-closed）。Interim 容：原生 TGeminiProvider（T-P1）未落地前，
+  经 TOpenAICompatProvider 形代装（默认址沿 core CGEMINI_DEFAULT_BASE_URL；
+  原生 generateContent 线形落地后切 EnsureGeminiRegistered，调用点零改）。
+  缺省模型 gemini-2.5-flash（core 门测同值；T-P7 收口版本单源时迁 version）。 }
+function TryAssembleGemini(out AProv: TLLMProvider): Boolean;
+var
+  Key, Model, Base: string;
+  P: TOpenAICompatProvider;
+begin
+  Key := GetEnv('CODE888_GEMINI_API_KEY');
+  if Key = '' then
+    Exit(False);
+  Model := GetEnv('CODE888_GEMINI_MODEL');
+  if Model = '' then
+    Model := 'gemini-2.5-flash';
+  if not ProviderRegistered('gemini') then
+  begin
+    P := TOpenAICompatProvider.Create(Model);
+    P.SetBaseURL('https://generativelanguage.googleapis.com');
+    RegisterProvider('gemini', P);
+  end;
+  AProv := ResolveProvider('gemini');
+  AProv.SetAPIKey(Key);
+  AProv.SetKeyEnvName('CODE888_GEMINI_API_KEY');
+  (AProv as TOpenAICompatProvider).SetTransport(DefaultLLMTransport);
+  Base := GetEnv('CODE888_GEMINI_BASE_URL');
+  if Base <> '' then
+    AProv.SetBaseURL(Base);
+  if GetEnv('CODE888_GEMINI_STREAM') = '1' then
+    (AProv as TOpenAICompatProvider).SetStream(True);
+  Result := True;
+end;
+
+{ P6 T-P2/T-P6: grok 装配（CODE888_GROK_API_KEY 缺席 → False）。
+  实例经 EnsureGrokRegistered（TGrokProvider 薄继承，默认址
+  https://api.x.ai/v1 沿 core）；transport + stream 开关与三家同形。 }
+function TryAssembleGrok(out AProv: TLLMProvider): Boolean;
+var
+  Key, Model, Base: string;
+begin
+  Key := GetEnv('CODE888_GROK_API_KEY');
+  if Key = '' then
+    Exit(False);
+  Model := GetEnv('CODE888_GROK_MODEL');
+  if Model = '' then
+    Model := 'grok-beta';
+  EnsureGrokRegistered(Model);
+  AProv := ResolveProvider('grok');
+  AProv.SetAPIKey(Key);
+  AProv.SetKeyEnvName('CODE888_GROK_API_KEY');
+  (AProv as TGrokProvider).SetTransport(DefaultLLMTransport);
+  Base := GetEnv('CODE888_GROK_BASE_URL');
+  if Base <> '' then
+    AProv.SetBaseURL(Base);
+  if GetEnv('CODE888_GROK_STREAM') = '1' then
+    (AProv as TGrokProvider).SetStream(True);
+  Result := True;
+end;
+
 { B188: 请求名词 → 注册表规范名（B186 别名表单源；纯函数，漂移对比用） }
 function CanonicalProviderName(const AName: string): string;
 begin
@@ -241,14 +311,22 @@ begin
     Exit('anthropic');
   if Result = 'openai' then
     Exit('openai_compat');
+  { P6 T-P6: 两家折叠（gemini 恒等；xai → grok；grok 恒等经小写归一） }
+  if Result = 'xai' then
+    Exit('grok');
 end;
 
-{ B193: 判定单源（B194 起为默认装配唯一判定点；anthropic key → openai key
-  （responses opt-in） → fake）；只读 env，不注册不构造。 }
+{ B193: 判定单源（B194 起为默认装配唯一判定点；优先级书面冻结：
+  claude → gemini → grok → openai（responses opt-in） → fake；
+  改序只改此一处）；只读 env，不注册不构造。 }
 function ConfiguredProviderName: string;
 begin
   if GetEnv('CODE888_CLAUDE_API_KEY') <> '' then
     Exit('anthropic');
+  if GetEnv('CODE888_GEMINI_API_KEY') <> '' then
+    Exit('gemini');
+  if GetEnv('CODE888_GROK_API_KEY') <> '' then
+    Exit('grok');
   if GetEnv('CODE888_OPENAI_API_KEY') <> '' then
   begin
     if LowerCase(GetEnv('CODE888_PROVIDER')) = 'openai_responses' then
@@ -315,8 +393,23 @@ begin
         '" requires CODE888_OPENAI_API_KEY');
     Exit(P);
   end;
+  { P6 T-P6: 两家命名装配（点名缺 key → fail-closed 点名 env） }
+  if Key = 'gemini' then
+  begin
+    if not TryAssembleGemini(P) then
+      raise EInvalidArgument.Create('provider "' + AName +
+        '" requires CODE888_GEMINI_API_KEY');
+    Exit(P);
+  end;
+  if Key = 'grok' then
+  begin
+    if not TryAssembleGrok(P) then
+      raise EInvalidArgument.Create('provider "' + AName +
+        '" requires CODE888_GROK_API_KEY');
+    Exit(P);
+  end;
   raise EInvalidArgument.Create('unknown provider "' + AName +
-    '" (known: fake|anthropic|openai|openai_compat|openai_responses|replay)');
+    '" (known: fake|anthropic|gemini|grok|xai|openai|openai_compat|openai_responses|replay)');
 end;
 
 { C2-C4: 韧性链装配 — 最外层 throttle→retry→fallback→hedge（API.md §装饰器组合）。

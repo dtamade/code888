@@ -115,6 +115,7 @@ end;
 
 function ValidatePart(const P: TPart; out Err: string): Boolean;
 begin
+  { T-P9 Metadata 不透明透传，各 kind 均放行，不校验内容 }
   case P.Kind of
     pkText:
       begin
@@ -355,7 +356,7 @@ begin
     end;
   end;
   if (U.InputTokens < 0) or (U.OutputTokens < 0) or (U.TotalTokens < 0) or
-     (U.ReasoningTokens < 0) then
+     (U.ReasoningTokens < 0) or (U.CostNanos < 0) then
   begin
     if Warn <> '' then
       Warn := Warn + '; ';
