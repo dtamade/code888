@@ -380,7 +380,7 @@ $(BIN_DIR)/test_worktree_store: $(WS_TEST_DIR)/worktree.store/test_worktree_stor
 test:
 	@if [ -z "$(strip $(TEST_ONLY))" ] && [ -z "$(strip $(MOD))" ]; then sh scripts/full-guard.sh test; fi
 	@if [ -n "$(strip $(TEST_ONLY))" ]; then nsel=$$(echo "$(TEST_SELECTED)" | wc -w); nall=$$(echo "$(TEST_ALL)" | wc -w); if [ "$$nsel" -ge "$$nall" ]; then sh scripts/full-guard.sh test full-coverage; fi; fi
-	@scripts/gate-run.sh --heavy -- $(MAKE) --no-print-directory FULL=$(FULL) test-inner
+	@$(MAKE) --no-print-directory FULL=$(FULL) test-inner
 test-inner: guard-test-inner $(TEST_SELECTED) check-modules check-duplication docs-check check-core-negatives
 	@sh scripts/gen-test-count.sh --check
 guard-test-inner:
@@ -407,7 +407,7 @@ check-quick:
 # G16 lane 裁决：check-tui-pixels/resize/pty/snapshots 留 test-full 之外（tmux 依赖 + 时耗约 120s；由 G28 验收流程步骤⑤显式调用，不在日常重门重复跑）
 test-full:
 	@sh scripts/full-guard.sh test test-full
-	@scripts/gate-run.sh --heavy -- $(MAKE) --no-print-directory FULL=$(FULL) test-full-inner
+	@$(MAKE) --no-print-directory FULL=$(FULL) test-full-inner
 test-full-inner: guard-test-full-inner test bench-check smoke-tui check-idle-cpu check-server-e2e stress-setmeta check-cancel-feeder
 guard-test-full-inner:
 	@sh scripts/full-guard.sh test test-full-inner

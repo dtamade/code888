@@ -88,3 +88,17 @@
   - 未验证：`FULL=1 make test`/`test-full`/`release-check`（全局锁被占，收尾放行但资源让路，锁空后补跑）；core pin 漂移仍红（预存：sibling 被挪到 `fix/canvas-docstore` 分支又被 revert 回 main 线，`e5ec63e2`，本轮不动 core，pin 台架 `32e86faa` 全程 PASS）。
 - 结论：除全局锁挡住的 FULL 轻/重门外全部验证通过；工作区可说明；提交收口。
 - 下一步：锁空后补 `FULL=1 make test-full` + `release-check`；core 归属方定 pin 去留。
+
+## R5 去排队（gate-run 拆除）
+
+- 时间：开始 2026-10-13 09:45，结束 2026-10-13 09:52（+0800）
+- 目标：用户要直干：拆掉全局 `/tmp/pascal-gate.lock` 排队，`test`/`test-full` 直调子 make。
+- 改动：
+  - `Makefile`：`test`/`test-full` 去 `gate-run.sh --heavy` 包装，直调 `test-inner`/`test-full-inner`；守卫保持最左前置。
+  - `scripts/gate-run.sh`：整文件删除（`git rm`）；`gen-test-count.sh` 头注排队字样同步。
+  - 串行仍在：编译经 `build/.build.lock`（`compile-pas.sh`），冒烟经 `build/.smoke.lock`，`JOBS` 1..8（编译串行）。
+- 验证（通过数/失败数/跳过数）：
+  - `gen-test-count --check` PASS（20/66/2883，0 失败）。
+  - `git diff --check` 干净；活代码 `gate-run` 零引用（仅历史日志 `progress.md`/`ROADMAP.md` 保留原文）。
+- 结论：排队已拆，直调生效；机器保护改由编译/冒烟两锁 + `JOBS` 上限承担。
+- 下一步：锁空后补 `FULL=1 make test-full` + `release-check`。
