@@ -28,6 +28,22 @@ const
   kLLMDialConnectTimeoutMs = 10000;
 
 type
+  { GW-T4 拨号预算形状冻结：纯记录三 timer（Connect/Timeout/SSETimeout 对应
+    connect/total/SSE 总窗；total 无默认不引入 infinity；初值全同现行常量，
+    provider 名仅归一不分档，行为零变）。三 timer 语义：Timeout=整包总窗
+    （普通 30s）/ SSETimeout=SSE 长读窗（600s）/ ConnectTimeout=H1 连接建立窗
+    （10s）；Req.TimeoutMs>0 仍透传覆盖（LLMRequestTimeoutMs 单源）。 }
+  TDialBudget = record
+    ConnectTimeoutMs: Int64;
+    TimeoutMs: Int64;
+    SSETimeoutMs: Int64;
+  end;
+
+{ GW-T4 拨号预算纯函数单源（初值全同现行 10000/30000/600000；AProviderName
+  仅 LowerCase+Trim 归一，不分档——未来分档扩展点，行为冻结；纯函数零 IO）。 }
+function DialBudgetFor(const AProviderName: string): TDialBudget;
+
+type
   TLLMHttpHeader = record
     Name: string;
     Value: string;
@@ -83,7 +99,27 @@ type
     ['{A7C88802-0D01-4F18-9B01-C0DE888F0174}']
     function LastRetryAfterMs: Int64;
   end;
+  { GW-T1：Grok x-should-retry 提示探测（沿 ISSERetryHint 同形：QueryInterface
+    探测，无装饰 = -1 沿既有状态语义，零回归）。非 200 时读侧查询最近响应的
+    x-should-retry 解析值（1=true / 0=false / -1=缺席他值）；泵经
+    LLMGrokStatusRetryable 消费，0 即一票否决。 }
+  ISSEGrokHint = interface
+    ['{A7C88802-0D01-4F18-9B01-C0DE888F01A1}']
+    function LastShouldRetryHint: Integer;
+  end;
+{ GW-T1：Grok x-should-retry 值解析单源（'true'→1 / 'false'→0 /
+  缺席他值→-1；大小写不敏感，前后空白容忍；纯函数零 IO）。数组版与
+  IHttpHeaders 版皆经此处，不分裂。 }
+function ParseGrokShouldRetryValue(const AValue: string): Integer;
+{ GW-T1：Grok x-should-retry 提示解析纯函数（沿 core AgentShouldRetryHeader：
+  'true'→1 / 'false'→0 / 缺席/他值→-1；大小写不敏感，前后空白容忍；
+  调用方缺席沿既有状态语义，0 即一票否决。纯函数零 IO，可门测直驱）。 }
+function ParseGrokShouldRetryHint(const AHeaders: TLLMHttpHeaderArray): Integer;
+{ GW-T1：IHttpHeaders 直解重载（http 桥 CaptureResponseMeta 唯一调用方；
+  数组版与此版皆经 ParseGrokShouldRetryValue 单源）。 }
+function ParseGrokShouldRetryHint(const AHeaders: IHttpHeaders): Integer; overload;
 
+type
   { D4 活流取消传导：OpenSSE 读侧 reader 可选实现（QueryInterface 探测，
     无能力 = 仅置完成侧取消旗，零回归）。泵 Cancel 时经本面放行在飞
     RoundTrip（core 取消令牌），防管道与 feeder 线程滞留；canned/fake
@@ -256,6 +292,19 @@ begin
   Result.Headers := nil;
 end;
 
+function DialBudgetFor(const AProviderName: string): TDialBudget;
+var
+  N: string;
+begin
+  { GW-T4：初值全同现行常量（行为冻结）；名仅归一不分档。 }
+  N := LowerCase(Trim(AProviderName));
+  if N = '' then
+    N := 'default';
+  Result.ConnectTimeoutMs := kLLMDialConnectTimeoutMs;
+  Result.TimeoutMs := kLLMHttpTimeoutMs;
+  Result.SSETimeoutMs := kLLMHttpSSETimeoutMs;
+end;
+
 function ParseRetryAfterValueMs(const AKey, AValue: string): Int64;
 var
   Sec, U, NowU: Int64;
@@ -311,6 +360,34 @@ begin
     Exit;
   Result := ParseRetryAfterValueMs('retry-after',
     AHeaders.Get('retry-after'));
+end;
+
+function ParseGrokShouldRetryValue(const AValue: string): Integer;
+var
+  S: string;
+begin
+  { GW-T1 单源：沿 core AgentShouldRetryHeader（缺席/他值→-1；'true'→1；'false'→0）。 }
+  S := LowerCase(Trim(AValue));
+  if S = '' then
+    Exit(-1);
+  if S = 'true' then
+    Exit(1);
+  if S = 'false' then
+    Exit(0);
+  Result := -1;
+end;
+
+function ParseGrokShouldRetryHint(const AHeaders: TLLMHttpHeaderArray): Integer;
+begin
+  Result := ParseGrokShouldRetryValue(FindLLMHeader(AHeaders, 'x-should-retry'));
+end;
+
+function ParseGrokShouldRetryHint(const AHeaders: IHttpHeaders): Integer;
+begin
+  Result := -1;
+  if AHeaders = nil then
+    Exit;
+  Result := ParseGrokShouldRetryValue(AHeaders.Get('x-should-retry'));
 end;
 
 function RateHeaderIsDetail(const AName: string): Boolean;

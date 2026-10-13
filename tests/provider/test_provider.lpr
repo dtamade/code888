@@ -4373,6 +4373,211 @@ begin
   CheckEqual(Int64(10000), Int64(kLLMDialConnectTimeoutMs), 'dial connect budget');
 end;
 
+{ GW-T4 leg1：拨号预算形状默认等价（shipped DialBudgetFor 直驱；初值全同现行
+  10000/30000/600000，行为冻结）。 }
+procedure TestGWT4DialBudgetDefault;
+var
+  B: TDialBudget;
+begin
+  B := DialBudgetFor('');
+  CheckEqual(Int64(10000), B.ConnectTimeoutMs, 'connect default');
+  CheckEqual(Int64(30000), B.TimeoutMs, 'timeout default');
+  CheckEqual(Int64(600000), B.SSETimeoutMs, 'sse default');
+  B := DialBudgetFor('openai_compat');
+  CheckEqual(Int64(10000), B.ConnectTimeoutMs, 'named same connect');
+  CheckEqual(Int64(30000), B.TimeoutMs, 'named same timeout');
+  CheckEqual(Int64(600000), B.SSETimeoutMs, 'named same sse');
+end;
+
+{ GW-T4 leg2：未知 provider 名回默认（归一不分档；大小写/空白容忍，行为冻结）。 }
+procedure TestGWT4DialBudgetUnknown;
+var
+  B: TDialBudget;
+begin
+  B := DialBudgetFor('  UNKNOWN-NoSuch  ');
+  CheckEqual(Int64(10000), B.ConnectTimeoutMs, 'unknown connect');
+  CheckEqual(Int64(30000), B.TimeoutMs, 'unknown timeout');
+  CheckEqual(Int64(600000), B.SSETimeoutMs, 'unknown sse');
+  B := DialBudgetFor('GROK');
+  CheckEqual(Int64(10000), B.ConnectTimeoutMs, 'case folded');
+end;
+
+{ GW-T1 leg1：x-should-retry 解析纯函数直驱（shipped ParseGrokShouldRetryHint /
+  ParseGrokShouldRetryValue；大小写/空白容忍，缺席他值 -1）。 }
+procedure TestGW1aGrokHintParse;
+var
+  H: TLLMHttpHeaderArray;
+begin
+  H := nil;
+  CheckEqual(Int64(-1), Int64(ParseGrokShouldRetryHint(H)), 'absent -1');
+  H := nil;
+  AppendLLMHeader(H, 'x-should-retry', 'true');
+  CheckEqual(Int64(1), Int64(ParseGrokShouldRetryHint(H)), 'true 1');
+  H := nil;
+  AppendLLMHeader(H, 'x-should-retry', 'false');
+  CheckEqual(Int64(0), Int64(ParseGrokShouldRetryHint(H)), 'false 0');
+  H := nil;
+  AppendLLMHeader(H, 'X-Should-Retry', ' False ');
+  CheckEqual(Int64(0), Int64(ParseGrokShouldRetryHint(H)), 'case space 0');
+  H := nil;
+  AppendLLMHeader(H, 'x-should-retry', 'TRUE');
+  CheckEqual(Int64(1), Int64(ParseGrokShouldRetryHint(H)), 'upper true 1');
+  H := nil;
+  AppendLLMHeader(H, 'x-should-retry', 'maybe');
+  CheckEqual(Int64(-1), Int64(ParseGrokShouldRetryHint(H)), 'garbage -1');
+  CheckEqual(Int64(1), Int64(ParseGrokShouldRetryValue('true')), 'value true');
+  CheckEqual(Int64(0), Int64(ParseGrokShouldRetryValue('false')), 'value false');
+  CheckEqual(Int64(-1), Int64(ParseGrokShouldRetryValue('')), 'value empty');
+end;
+
+{ GW-T1 leg2：否决谓词直驱（shipped LLMGrokStatusRetryable；0 一票否决，
+  缺席沿状态语义，状态表不分裂）。 }
+procedure TestGW1aGrokVetoPredicate;
+begin
+  CheckFalse(LLMGrokStatusRetryable(500, 0), '500 hint0 veto');
+  CheckTrue(LLMGrokStatusRetryable(500, -1), '500 absent retryable');
+  CheckTrue(LLMGrokStatusRetryable(500, 1), '500 hint1 retryable');
+  CheckFalse(LLMGrokStatusRetryable(429, 0), '429 hint0 veto');
+  CheckTrue(LLMGrokStatusRetryable(429, -1), '429 absent retryable');
+  CheckFalse(LLMGrokStatusRetryable(400, 0), '400 hint0 stays terminal');
+  CheckFalse(LLMGrokStatusRetryable(400, -1), '400 absent terminal');
+end;
+
+{ GW-T1 leg3：Gemini finish 回落 + 非流否决真路径（shipped MapOpenAIFinish 直驱；
+  非流经 TOpenAICompatProvider + TMockLLMTransport.EnqueueResponseEx 实走
+  ChatCompletionOpts veto 腿，500 + x-should-retry:false → lecOther veto）。 }
+procedure TestGW1aGeminiFinishAndVeto;
+var
+  Mock: TMockLLMTransport;
+  P: TOpenAICompatProvider;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Hdrs: TLLMHttpHeaderArray;
+  Raised: Boolean;
+begin
+  CheckEqual(Ord(code888.protocol.frContentFilter),
+    Ord(MapOpenAIFinish('SAFETY')), 'safety filter');
+  CheckEqual(Ord(code888.protocol.frContentFilter),
+    Ord(MapOpenAIFinish('RECITATION')), 'recitation filter');
+  CheckEqual(Ord(code888.protocol.frContentFilter),
+    Ord(MapOpenAIFinish('BLOCKLIST')), 'blocklist filter');
+  CheckEqual(Ord(code888.protocol.frUnknown),
+    Ord(MapOpenAIFinish('IMAGE_OTHER')), 'unmapped unknown');
+  CheckEqual(Ord(code888.protocol.frStop),
+    Ord(MapOpenAIFinish('stop')), 'stop stays');
+  Hdrs := nil;
+  AppendLLMHeader(Hdrs, 'x-should-retry', 'false');
+  Mock := TMockLLMTransport.Create;
+  Mock.EnqueueResponseEx(500, '{"error":"boom"}', 'application/json', Hdrs);
+  P := TOpenAICompatProvider.Create('gpt-veto');
+  P.SetStream(False);
+  P.SetTransport(Mock);
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('u', mrUser, 'hi');
+  SetLength(Tools, 0);
+  Raised := False;
+  try
+    P.ChatCompletion(Msgs, Tools);
+  except
+    on Ex: ELLMError do
+    begin
+      Raised := True;
+      CheckEqual(Ord(lecOther), Ord(Ex.Code), 'veto code other');
+      CheckTrue(Pos('veto', Ex.Message) > 0, 'msg veto: ' + Ex.Message);
+    end;
+  end;
+  CheckTrue(Raised, 'raised veto');
+  P.Free;
+end;
+
+{ GW-T5 leg1：gateway 旁挂编解码往返（shipped BridgeHintToCodeWithGateway /
+  BridgeGatewayFromCode + BridgeHintMsFromCode 容忍后缀）。 }
+procedure TestGWT5GatewayRoundtrip;
+var
+  C: string;
+begin
+  C := BridgeHintToCodeWithGateway(2500, 'rotate-egress');
+  CheckEqual('transport_error:2500;gateway=rotate-egress', C, 'encode rotate');
+  CheckEqual(Int64(2500), BridgeHintMsFromCode(C), 'ms survives suffix');
+  CheckEqual('rotate-egress', BridgeGatewayFromCode(C), 'gateway parses');
+  C := BridgeHintToCodeWithGateway(-1, 'wait-retry');
+  CheckEqual('transport_error;gateway=wait-retry', C, 'encode nameless ms');
+  CheckEqual('wait-retry', BridgeGatewayFromCode(C), 'wait parses');
+end;
+
+{ GW-T5 leg2：缺席/未知容忍 + 旧串照读（旧 hint 语义冻结）。 }
+procedure TestGWT5GatewayAbsentTolerant;
+begin
+  CheckEqual('', BridgeGatewayFromCode('transport_error:2500'), 'absent empty');
+  CheckEqual('', BridgeGatewayFromCode('transport_error'), 'bare empty');
+  CheckEqual('', BridgeGatewayFromCode('protocol_malformed'), 'other empty');
+  CheckEqual('', BridgeGatewayFromCode('transport_error:100;gateway=bogus'), 'unknown empty');
+  CheckEqual(Int64(2500), BridgeHintMsFromCode('transport_error:2500'), 'old ms');
+  CheckEqual(Int64(2500), BridgeHintMsFromCode('transport_error:2500;gateway=rotate-egress'), 'new ms same');
+  CheckEqual('transport_error:2500', BridgeHintToCodeWithGateway(2500, ''), 'empty gateway no suffix');
+  CheckEqual('transport_error:2500', BridgeHintToCodeWithGateway(2500, 'bogus'), 'bogus no suffix');
+end;
+
+{ GW-T5 leg3：调度表谓词（rotate 切下一家；wait/缺席/未知透传不切）。 }
+procedure TestGWT5GatewayScheduling;
+begin
+  CheckTrue(BridgeGatewayShouldSwitch('rotate-egress'), 'rotate switches');
+  CheckFalse(BridgeGatewayShouldSwitch('wait-retry'), 'wait honors same ip');
+  CheckFalse(BridgeGatewayShouldSwitch(''), 'absent no switch');
+  CheckFalse(BridgeGatewayShouldSwitch('bogus'), 'unknown no switch');
+end;
+
+{ GW-T6 leg1：本地计数累加（shipped TGatewayStats + GatewayStatsRecord 直驱；
+  verdict×4 + switch/wait/hedge 手工累加，内存有界无 IO）。 }
+procedure TestGWT6StatsAccumulate;
+var
+  S: TGatewayStats;
+begin
+  S := EmptyGatewayStats;
+  GatewayStatsRecord(S, gvRotateEgress);
+  GatewayStatsRecord(S, gvRotateEgress);
+  GatewayStatsRecord(S, gvWaitRetry);
+  GatewayStatsRecord(S, gvToBudget);
+  GatewayStatsRecord(S, gvPassthrough);
+  CheckEqual(Int64(2), S.Rotate, 'rotate 2');
+  CheckEqual(Int64(1), S.Wait, 'wait 1');
+  CheckEqual(Int64(1), S.Budget, 'budget 1');
+  CheckEqual(Int64(1), S.Passthrough, 'passthrough 1');
+  Inc(S.Switches);
+  Inc(S.Waits);
+  Inc(S.Hedges);
+  CheckEqual(Int64(1), S.Switches, 'switch 1');
+  CheckEqual(Int64(1), S.Waits, 'waits 1');
+  CheckEqual(Int64(1), S.Hedges, 'hedge 1');
+end;
+
+{ GW-T6 leg2：reset/snapshot（归零 + 值拷贝，调用方串行上下文）。 }
+procedure TestGWT6StatsReset;
+var
+  S, C: TGatewayStats;
+begin
+  S := EmptyGatewayStats;
+  GatewayStatsRecord(S, gvRotateEgress);
+  C := GatewayStatsSnapshot(S);
+  CheckEqual(Int64(1), C.Rotate, 'snapshot rotate 1');
+  GatewayStatsReset(S);
+  CheckEqual(Int64(0), S.Rotate, 'reset rotate 0');
+  CheckEqual(Int64(0), S.Wait, 'reset wait 0');
+  CheckEqual(Int64(0), S.Switches, 'reset switches 0');
+  CheckEqual(Int64(1), C.Rotate, 'snapshot unaffected');
+end;
+
+{ GW-T6 leg3：熔断谓词默认关闭 fail-open（阈值<=0 恒 False；启用后达阈值即开）。 }
+procedure TestGWT6BreakerPredicate;
+begin
+  CheckEqual(Int64(0), Int64(GatewayBreakerThreshold), 'default threshold 0 off');
+  CheckFalse(GatewayBreakerShouldOpen(999, GatewayBreakerThreshold), 'default off fail-open');
+  CheckFalse(GatewayBreakerShouldOpen(999, 0), 'zero threshold off');
+  CheckFalse(GatewayBreakerShouldOpen(2, 3), 'below threshold closed');
+  CheckTrue(GatewayBreakerShouldOpen(3, 3), 'at threshold open');
+  CheckTrue(GatewayBreakerShouldOpen(5, 3), 'above threshold open');
+end;
+
 { B198 R1: core 值词汇桥（终端 shaping 三件：finish/usage/error）。  按名映射，永不 Ord() 直转——两边同名枚举序不同
   （role/fr/kind 皆然，见 pain-red 类型对照），直转即静默错位。 }
 procedure TestCoreMappingFinish;
@@ -9735,6 +9940,17 @@ begin
   T.Test('P6 grok adapter defaults', @TestP6GrokAdapterDefaults);
   T.Test('P6 gateway classify', @TestP6GatewayClassify);
   T.Test('Q-DIAL dial budget constant', @TestQDialBudgetConstant);
+  T.Test('GW-T4 dial budget default', @TestGWT4DialBudgetDefault);
+  T.Test('GW-T4 dial budget unknown', @TestGWT4DialBudgetUnknown);
+  T.Test('GW-T1 grok hint parse', @TestGW1aGrokHintParse);
+  T.Test('GW-T1 grok veto predicate', @TestGW1aGrokVetoPredicate);
+  T.Test('GW-T1 gemini finish and veto', @TestGW1aGeminiFinishAndVeto);
+  T.Test('GW-T5 gateway roundtrip', @TestGWT5GatewayRoundtrip);
+  T.Test('GW-T5 gateway absent tolerant', @TestGWT5GatewayAbsentTolerant);
+  T.Test('GW-T5 gateway scheduling', @TestGWT5GatewayScheduling);
+  T.Test('GW-T6 stats accumulate', @TestGWT6StatsAccumulate);
+  T.Test('GW-T6 stats reset', @TestGWT6StatsReset);
+  T.Test('GW-T6 breaker predicate', @TestGWT6BreakerPredicate);
   T.Test('B198 core mapping finish', @TestCoreMappingFinish);
   T.Test('B198 core mapping usage', @TestCoreMappingUsage);
   T.Test('B198 core mapping error', @TestCoreMappingError);

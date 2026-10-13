@@ -149,3 +149,36 @@
   - 未验证：`FULL=1` 全量门（沿用 R7 结论，按槽位纪律延后）。
 - 结论：worktree 清零，意图零丢失（备份在 scratch，仓库干净）。
 - 下一步：`FULL=1 make test-full` + `release-check` 收尾复验。
+
+## R9 Provider多适配器与遥测网关反思+整改Plan（GW-series）
+
+- 时间：开始 2026-10-14 03:20，结束 2026-10-14 04:10（+0800）
+- 目标：目标6深度反思与对标 + 整改Plan落盘 `docs/remediation.md`（GW-series），三轮审查 + 并发优化。
+- 改动：
+  - `docs/remediation.md`：追加 GW 章 167 行（GW0 基线 + GW1 差距 8+1 + GW2 任务 8 + GW3 波序 + GW4 矩阵 + GW5 验收 + GW6 三轮审查 + 附录 GW-A/GW-B），零删除（7740→7907 行）。
+  - 取证：4 路并发子代理（provider 盘点 / 遥测散落 / 文档契约 / 三仓对照）+ 主代理 grep/read 复核（sampling/gateway/dial/fallback/circuit 全量）。
+- 验证（通过数/失败数/跳过数）：
+  - `make docs-check` PASS（20/66/2902，0 失败）；`git diff --check` 干净；`grep -c T.Test(` 225+3 与 R7 一致。
+  - 未验证：全量 `make test` + bench（重型构建按槽位纪律延后，以 GW5 收尾为准）。
+- 结论：差距 8 项 + 超越 1 项全收敛为 GW-T1..T8；三轮自审 5 项遗漏已修复落盘；GW-series 为最终可执行版本。
+- 下一步：按 GW3 波序执行（Wave 1 GW-T1‖T2‖T3‖T7草稿 → Wave 2 T4→T5 → Wave 3 T6→T7定稿→T8）；core 零改动不开 worktree。
+
+## R10 GW-series 执行收敛（GW-T1..T7 落码 + GW-T8 验收）
+
+- 时间：开始 2026-10-14 04:10，结束 2026-10-14 05:40（+0800）
+- 目标：按 GW3 波序把 GW-T1..T7 全部落码并跑通 GW5 验收口令，无占位、无 TODO。
+- 改动：
+  - Wave 1a（GW-T1）：`gateway` 零改；`provider.pas` 加 `LLMGrokStatusRetryable` + 判定序注记；`transport` 加 `ParseGrokShouldRetryHint/Value` + `ISSEGrokHint`；`http` 桥捕获 `FGrokHint` + 读侧透出；`adaptercommon` 泵经 `LLMGrokStatusRetryable` 消费；`openai` 非流否决腿 + `MapOpenAIFinish` 经 `ClassifyGeminiError` 回落 + `MapOpenAIFinish` 接口导出；门测 +3。
+  - Wave 1b（GW-T2）：`sampling` 的 `SamplingServerSignal` 薄转发 `LLMClampRetryHintMs` + jitter 域注记；CONTRACT 估算/计费边界 3 行；mapper 扩展 +2。
+  - Wave 1c（GW-T3）：`runtime.retry.RetryWait` 薄转发 `shared.tokens.RetryWait`；`check-duplication.sh` 加规则 18 + 红触发验证（临时复刻 FAIL→恢复绿）。
+  - Wave 2（GW-T4/T5）：`transport` 加 `TDialBudget` + `DialBudgetFor` + `assemble.DefaultLLMTransport` 改调；`agentbridge` 加 `BridgeGateway*/BridgeHintToCodeWithGateway/BridgeGatewayShouldSwitch`（旧 hint 容忍后缀）+ `assemble.BuildProductionChain` 调度表注释；CONTRACT 预算行 +2；门测 +5（T4 +2/T5 +3）。
+  - Wave 3（GW-T6/T7）：`gateway` 加 `TGatewayStats` + Record/Reset/Snapshot + `GatewayBreakerShouldOpen/Threshold`（默认 0 关闭）；`cluster` 加 `FGatewayStats` + 四钩记数 4 行；CONTRACT 遥测/熔断/双维 3+1 行；mappings §7 回退行 1 行；ARCH/READ ME/vendor-protocols/ROADMAP M3/focused-gate 指针行；门测 +3；ROADMAP §8 流水行。
+- 验证（通过数/失败数/跳过数）：
+  - `make test-provider`：`test_provider` 236 通过/0 失败/0 跳过 + `test_mapper_extend` 5 通过/0 失败/0 跳过（基线 225+3，本章 +11+2）。
+  - `make test-runtime`：相关套件绿（含 retry 10/0/0；全家桶尾段 workflow 10/0/0 + coord 4/0/0）。
+  - `check-modules` 绿（253 单元朝内/RTL 干净/TC-DEP 收敛）+ `check-duplication` 绿（含规则 18）+ `docs-check` 绿（20/66/2915）。
+  - 生产调用 grep：`DialBudgetFor`（transport+assemble）、`BridgeGatewayFromCode`（agentbridge+门测）、`TGatewayStats`（gateway+cluster+门测）命中；`TODO/FIXME/PLACEHOLDER` 触达路径零命中。
+  - 证据落盘 `{SCRATCH}`：`test-provider.log` + `gates.log` + `docs-check.log` + `test-runtime.log` + `guard-red-trigger.log`。
+  - 未验证：无（收尾环节已跑：`FULL=1 make test` EXIT:0 全套绿 + `FULL=1 make bench-check` EXIT:0 全部断言通过，阈值零改，证据见 `{SCRATCH}/test-full.log` + `bench-check.log`）。
+- 结论：GW-T1..T7 完成标准全达成，GW5 口令全绿，无 TODO/占位/临时方案。
+- 下一步：作者自行 `git commit feat(provider): …`（本章不代提交）；worktree/分支删除等待用户确认。

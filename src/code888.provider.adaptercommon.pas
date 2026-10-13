@@ -465,6 +465,8 @@ var
   LBody: string;
   LHintMs: Int64;
   LHint: ISSERetryHint;
+  LGrokHint: Integer;
+  LGrok: ISSEGrokHint;
   StStatusLocal: Integer;
   StReaderLocal: IReader;
   StErr: string;
@@ -515,7 +517,16 @@ begin
         (StReaderLocal.QueryInterface(ISSERetryHint, LHint) = 0) then
         LHintMs := LHint.LastRetryAfterMs;
       LHint := nil;
-      if (LAttempt < AMaxRetries) and LLMStatusIsRetryable(StStatusLocal) then
+      { GW-T1：Grok x-should-retry 否决经 ISSEGrokHint 消费（无装饰=-1沿状态语义；
+        0 即一票否决；谓词单源 LLMGrokStatusRetryable，状态表不分裂）。 }
+      LGrokHint := -1;
+      LGrok := nil;
+      if (StReaderLocal <> nil) and
+        (StReaderLocal.QueryInterface(ISSEGrokHint, LGrok) = 0) then
+        LGrokHint := LGrok.LastShouldRetryHint;
+      LGrok := nil;
+      if (LAttempt < AMaxRetries) and
+        LLMGrokStatusRetryable(StStatusLocal, LGrokHint) then
       begin
         Inc(LAttempt);
         StReaderLocal := nil;

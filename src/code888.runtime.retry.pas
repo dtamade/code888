@@ -82,7 +82,8 @@ implementation
 uses
   nextpas.core.agent.resilience,
   nextpas.core.json,
-  nextpas.core.json.builder;
+  nextpas.core.json.builder,
+  code888.shared.tokens;
 
 function RetryNoteText(AAttempt, AMax: Integer; const AErrorCode: string): string;
 begin
@@ -121,10 +122,11 @@ begin
   Result := ABroken and (AAttempt < AMaxRetries);
 end;
 
+{ 单源落 shared.tokens，直调 core 禁止 }
 function RetryWait(const ACancel: IAsyncCancellationToken;
   ADelayMs: Int64): Boolean;
 begin
-  Result := WaitCancelMs(ACancel, ADelayMs);
+  Result := code888.shared.tokens.RetryWait(ACancel, ADelayMs);
 end;
 
 constructor TRuntimeRetry.Create;

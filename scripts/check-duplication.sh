@@ -507,6 +507,20 @@ for fn in RelayStatsDroppedKeys RelayAuditDroppedOldest RelayStatsUnknownTranspo
   fi
 done
 
+# 18. 取消等待单源 = shared.tokens.RetryWait（GW-series GW-T3；
+# runtime.retry.RetryWait 须纯转发 shared 单源，体内禁 WaitCancelMs 直调；
+# 白名单仅 shared.tokens.pas 允许直调 core WaitCancelMs）
+if [ -f "$SRC/code888.runtime.retry.pas" ]; then
+  impl=$(awk 'BEGIN{p=0} /^implementation/{p=1} p==1 && index($0, "function RetryWait")>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' "$SRC/code888.runtime.retry.pas")
+  if echo "$impl" | grep -q "WaitCancelMs"; then
+    echo "DRIFT: code888.runtime.retry.pas RetryWait 直调 core WaitCancelMs（须薄转发 shared.tokens.RetryWait 单源，见 GW-T3）"
+    fail=1
+  elif ! echo "$impl" | grep -q "shared.tokens.RetryWait"; then
+    echo "DRIFT: code888.runtime.retry.pas RetryWait 未转发 shared.tokens 单源（见 GW-T3）"
+    fail=1
+  fi
+fi
+
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"
 fi

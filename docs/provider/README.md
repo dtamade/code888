@@ -10,7 +10,8 @@
 - **映射附录（实现必遵）：**  
   - [mappings/openai-compat.md](./mappings/openai-compat.md)  
   - [mappings/anthropic-messages.md](./mappings/anthropic-messages.md)  
-  - [mappings/opencode-gateway.md](./mappings/opencode-gateway.md)（兼容网关，复用 openai_compat 换址）  
+  - [mappings/opencode-gateway.md](./mappings/opencode-gateway.md)（兼容网关，复用 openai_compat 换址）
+  - grok 走 `openai_compat` 换址（不新开映射文件；见 `vendor-protocols` R7 注记）
 - 工具 JSON **在适配器内**按 index 拼装  
 - Fake/Replay 与真适配同一形状；默认 mock、无公网 CI  
 

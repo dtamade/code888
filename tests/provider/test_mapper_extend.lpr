@@ -138,11 +138,43 @@ begin
   CheckEqual(Int64(1500), SamplingServerSignal(1500), 'signal passthrough');
 end;
 
+procedure TestSamplingCapForward;
+begin
+  CheckEqual(LLMClampRetryHintMs(-1), SamplingServerSignal(-1), 'sentinel forward -1');
+  CheckEqual(Int64(-1), SamplingServerSignal(-1), 'sentinel stays -1');
+  CheckEqual(LLMClampRetryHintMs(1500), SamplingServerSignal(1500), 'cap forward passthrough');
+  CheckEqual(LLMClampRetryHintMs(99999), SamplingServerSignal(99999), 'cap forward equivalence');
+  CheckEqual(Int64(10000), SamplingServerSignal(99999), 'cap 10s frozen');
+end;
+
+procedure TestEstimateImageExcluded;
+var
+  TextOnly, WithImage, ImageOnly: array of TMessage;
+  Parts: array of TPart;
+begin
+  SetLength(TextOnly, 1);
+  TextOnly[0] := MakeTextMessage('t', mrUser, 'abcd');
+  SetLength(Parts, 2);
+  Parts[0] := MakeTextPart('abcd');
+  Parts[1] := MakeImagePart('data:image/png;base64,AAA');
+  SetLength(WithImage, 1);
+  WithImage[0] := MakeMessage('m', mrUser, Parts);
+  SetLength(Parts, 1);
+  Parts[0] := MakeImagePart('data:image/png;base64,AAA');
+  SetLength(ImageOnly, 1);
+  ImageOnly[0] := MakeMessage('i', mrUser, Parts);
+  CheckEqual(EstimateMessageTokens(TextOnly), EstimateMessageTokens(WithImage), 'image uncounted');
+  CheckEqual(Int64(1), EstimateMessageTokens(WithImage), 'text 4 chars 1 token with image');
+  CheckEqual(Int64(0), EstimateMessageTokens(ImageOnly), 'image only zero');
+end;
+
 begin
   T := TTestSuite.Create('mapper-extend');
   T.Test('fourth mapper extends', @TestFourthMapperExtend);
   T.Test('product mappers shape', @TestProductMappersShape);
   T.Test('sampling rulings', @TestSamplingRulings);
+  T.Test('sampling cap forward', @TestSamplingCapForward);
+  T.Test('estimate image excluded', @TestEstimateImageExcluded);
   if not T.Run then
     Halt(1);
 end.

@@ -257,6 +257,7 @@ type
     FErrMsg: string;
     FSawChunk: Boolean;
     FRetryAfterMs: Int64;   { K74：响应头 Retry-After 解析值（<0 = 无） }
+    FGrokHint: Integer;     { GW-T1：x-should-retry 解析值（1/0/-1缺席；缺席沿状态语义） }
     FCancelToken: IHttpCancelToken;
     FLastActivityMs: UInt64; { idle 事件：最近块/头/建桥时刻 }
     FIdleLimitMs: Int64;     { idle 事件：超此毫秒无活动即终端错误 }
@@ -301,6 +302,8 @@ type
       False=超时（降级为无提示，语义同 K70） }
     function WaitSettled(ATimeoutMs: Integer): Boolean;
     function RetryAfterMs: Int64;
+    { GW-T1：x-should-retry 解析值只读观测（1/0/-1缺席；与 RetryAfterMs 同锁） }
+    function GrokHint: Integer;
     { P0 feeder 句柄池：建流后主线程登记，失败/收敛路径限时 join，feeder 退出自清 }
     procedure SetFeederHandle(const H: TPlatformThreadHandle);
     procedure ClearFeederOnExit;
@@ -466,6 +469,7 @@ begin
   FMu := Mutex;
   FCond := CondVar;
   FRetryAfterMs := -1;
+  FGrokHint := -1;
   FPending := 0;
   FPeakPending := 0;
   FFeederHandle := nil;
@@ -988,17 +992,21 @@ begin
 end;
 
 { K74→单入口：feeder 在 RoundTrip 返回后调用——响应头此时已定。
-  经 transport 头重载单调（秒/ms/date 全链），无头/解析失败保持 -1 不臆造 }
+  经 transport 头重载单调（秒/ms/date 全链），无头/解析失败保持 -1 不臆造；
+  GW-T1：同点捕获 x-should-retry（经 ParseGrokShouldRetryHint 单源，
+  缺席 -1，不臆造；与 RetryAfterMs 同锁，泵经 ISSEGrokHint 消费）。 }
 procedure TSSEBridge.CaptureResponseMeta(const AHeaders: IHttpHeaders);
 var
   R: Int64;
+  G: Integer;
 begin
   R := ParseRetryAfterMs(AHeaders);
-  if R < 0 then
-    Exit;
+  G := ParseGrokShouldRetryHint(AHeaders);
   FMu.Acquire;
   try
-    FRetryAfterMs := R;
+    if R >= 0 then
+      FRetryAfterMs := R;
+    FGrokHint := G;
   finally
     FMu.Release;
   end;
@@ -1036,14 +1044,26 @@ begin
   end;
 end;
 
+{ GW-T1：x-should-retry 解析值只读观测（1/0/-1缺席；缺席沿状态语义） }
+function TSSEBridge.GrokHint: Integer;
+begin
+  FMu.Acquire;
+  try
+    Result := FGrokHint;
+  finally
+    FMu.Release;
+  end;
+end;
+
 { K69：读侧装饰器——Read 直通管道；携带桥引用（保活 + 终端错误探测面）。
   泵 QueryInterface ISSEErrorAware 探测能力，无装饰 = 干净 EOF 语义。
   K74：同对象实现 ISSERetryHint——非 200 收敛后读侧可查 Retry-After 提示
+  GW-T1：同对象实现 ISSEGrokHint——非 200 收敛后读侧可查 x-should-retry 提示
   P0：同对象实现 ISSEBridge 全量——settled/pending 计数经 QI 单一出口可观测
   D4：同对象实现 ISSECancel——Cancel 时放行在飞 RoundTrip（桥令牌），防滞留 }
 type
   TSSEErrorReader = class(TInterfacedObject, IReader, ISSEErrorAware,
-    ISSERetryHint, ISSEBridge, ISSECancel)
+    ISSERetryHint, ISSEGrokHint, ISSEBridge, ISSECancel)
   private
     FRd: IReader;
     FBridgeRef: IInterface;   { 保活：泵存活期桥不析构 }
@@ -1054,6 +1074,7 @@ type
     function Read(var ABuf; const ACount: SizeUInt): SizeUInt;
     function TerminalError(out AMsg: string): Boolean;
     function LastRetryAfterMs: Int64;
+    function LastShouldRetryHint: Integer;
     procedure Finish(const AErrMsg: string);
     function WaitForHeaders(out AStatus: Integer; out AErrMsg: string): Boolean;
     function WaitSettled(ATimeoutMs: Integer): Boolean;
@@ -1121,6 +1142,14 @@ end;
 function TSSEErrorReader.LastRetryAfterMs: Int64;
 begin
   Result := FBridge.RetryAfterMs;
+end;
+
+{ GW-T1：非 200 收敛后桥内已捕获 x-should-retry 解析值（-1 = 缺席/无头） }
+function TSSEErrorReader.LastShouldRetryHint: Integer;
+begin
+  if FBridge = nil then
+    Exit(-1);
+  Result := FBridge.GrokHint;
 end;
 
 { K3.2：ISSEBridge 探测面经装饰读侧透出（桥单源；门测 QI 观测峰值/pending/settled） }

@@ -274,8 +274,11 @@ function LLMBodyIsContextOverflow(const ABody: string): Boolean;
 { R-series T-PR5：终结例外表（provider 侧先拦截再委托 core，不碰 core：
   501/505 未实现、525/526 origin-TLS（借 grok edge_client）、408 超时归终结
   ——旧语义 501 进 lecTransport 必重试浪费、408 落 lecOther 恒终结但码错，
-  本刀收敛为终结 + 正确码）。 }
+  本刀收敛为终结 + 正确码）。
+  GW-T1：Grok should_retry 否决谓词见 LLMGrokStatusRetryable（状态表不分裂；
+  0 即一票否决，缺席沿既有状态语义；429 无独立阈值，走通用 429 腿）。 }
 function LLMStatusIsTerminalException(AStatus: Integer): Boolean;
+function LLMGrokStatusRetryable(AStatus: Integer; AShouldRetryHint: Integer): Boolean;
 function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string;
   ARetryAfterMs: Int64): ELLMError; overload;
 { K70 活流头前重试：可重试状态分类——429 与整个 5xx；其余 4xx 终结。
@@ -690,6 +693,14 @@ begin
   Result := HttpStatusIsRetryable(THttpStatus(AStatus));
 end;
 
+function LLMGrokStatusRetryable(AStatus: Integer; AShouldRetryHint: Integer): Boolean;
+begin
+  { GW-T1：Grok 否决腿生产载体——ClassifyGrokError 薄转发（0 即一票否决；
+    缺席 -1 沿既有状态语义；状态表不分裂，429 无独立阈值）。
+    调用方：OpenStreamWithRetry 头前泵经 Grok 适配器覆写谓词（见 adaptercommon）。 }
+  Result := ClassifyGrokError(LLMStatusIsRetryable(AStatus), AShouldRetryHint);
+end;
+
 const
   kLLMRetryCapMs = CODE888_LLM_RETRY_CAP_MS;   { K70/K74 共享封顶：退避与 Retry-After 提示同帽；单源 CODE888_LLM_RETRY_CAP_MS }
 
@@ -803,6 +814,12 @@ function MapHttpStatusToLLMError(AStatus: Integer; const ABody: string;
 var
   Msg: string;
 begin
+  { GW-T1 判定序书面：B8(401) → FreeTier(403指纹) → Gemini/Grok(内容/否决) → 通用映射。
+    B8 由调用方 AuthRefreshOnce 前置（本函数只见 401 终态）；FreeTier 经
+    ClassifyGatewayError + GatewayVerdictToRetryable 单源；Gemini SAFETY 等
+    finish/block 词表由解码点经 ClassifyGeminiError 消费（本函数不判 body
+    finish 串，不立第二正则）；Grok should_retry 否决由 LLMGrokStatusRetryable
+    在重试谓词消费（本函数不吞 hint）。 }
   Msg := 'HTTP ' + IntToStr(AStatus);
   if ABody <> '' then
   begin

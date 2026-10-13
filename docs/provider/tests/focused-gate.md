@@ -470,6 +470,9 @@
 | ARCHITECTURE §6 | Error 可恢复 | TC-ERR-007 |
 | ARCHITECTURE §5.1 | 依赖朝内 | TC-COMPILE-005, TC-DEP-001/002 |
 | module-registry | provider → protocol | TC-DEP-001 |
+| GW-T1..T6 | verdict/hint/预算/遥测/熔断 | GW-T1 +3 + T4 +2 + T5 +3 + T6 +3（`test_provider.lpr`） |
+
+**GW 新增腿指针（Wave3 末合入）：** GW-T1 +3（Gemini 解码/Grok 否决/判定序）+ T4 +2（Q-DIAL 形状）+ T5 +3（hint 编解码/缺席容忍/调度表）+ T6 +3（计数累加/reset/熔断谓词），落 `tests/provider/test_provider.lpr`，2 跳可达（指针→CONTRACT→用例名）。
 
 ---
 

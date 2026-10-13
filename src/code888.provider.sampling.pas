@@ -61,12 +61,13 @@ function AdaptRulingToStr(ARuling: TAdaptRuling): string;
 function SamplingLayerToStr(ALayer: TSamplingLayer): string;
 { Retry top: negative clamps to 0. }
 function SamplingRetryTop(AMaxRetries: Integer): Integer;
-{ Deterministic jitter: base +/-10pct hashed by attempt (no floats). }
+{ Deterministic jitter: base +/-10pct hashed by attempt (no floats).
+  采样域独立抖动，退避 shaping 归 LLMBackoffCoreMs. }
 function SamplingJitterMs(ABaseMs: Int64; AAttempt: Integer): Int64;
 { Doom per-attempt isolation: value copy (mutating result never touches base). }
 function SamplingDoomIsolated(const ABase: TCompletionOptions;
   AAttempt: Integer): TCompletionOptions;
-{ Server signal passthrough: <0 stays -1 (no signal), else capped at 10s. }
+{ Server signal: thin forward LLMClampRetryHintMs, single source provider fast cap 10s, <0 passthrough. }
 function SamplingServerSignal(ARetryAfterMs: Int64): Int64;
 
 implementation
@@ -263,11 +264,7 @@ end;
 
 function SamplingServerSignal(ARetryAfterMs: Int64): Int64;
 begin
-  if ARetryAfterMs < 0 then
-    Exit(-1);
-  if ARetryAfterMs > 10000 then
-    Exit(10000);
-  Result := ARetryAfterMs;
+  Result := LLMClampRetryHintMs(ARetryAfterMs);
 end;
 
 end.

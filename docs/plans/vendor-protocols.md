@@ -35,7 +35,7 @@ runtime → TLLMProvider
 | `openai_responses` | OpenAI **Responses** | `/v1/responses` | 事件流 | 是 | 2.x，**不挡** P2 | ✅ 2026-09-08 落地（`code888.provider.responses` + test_provider 10 项；见 provider CONTRACT §5） |
 | `anthropic_messages` | Anthropic **Messages** | `/v1/messages` | 官方 stream | 是 | **2 必达** | [mappings/anthropic-messages.md](../provider/mappings/anthropic-messages.md) · TC-D28 |
 | `gemini` | generateContent 等 | 后登记 | 是 | 是 | 后移 | — |
-| `grok` / xAI | 专用或 **走 openai_compat** | 优先兼容端点 | 是 | 是 | 后移 | — |
+| `grok` / xAI | 专用或 **走 openai_compat**（R7 薄继承已落地，不新开实现） | 优先兼容端点 | 是 | 是 | 后移→R7 落定 | 同上 · 登记纪律：先改本表+CONTRACT §6+gate |
 | DeepSeek / Moonshot / … | 多走 **openai_compat** | 其 OpenAI 兼容 BaseURL | — | — | 不新开实现 | — |
 
 **流 → protocol 映射（P2 最小；权威见 protocol/provider CONTRACT）**：

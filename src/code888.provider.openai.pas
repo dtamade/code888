@@ -78,6 +78,8 @@ function ParseOpenAINonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
 function ParseOpenAISSE(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
+{ GW-T1：finish 词表（含 Gemini 原生大写回落）可测面；实现单源 MapOpenAIFinish }
+function MapOpenAIFinish(const S: string): TFinishReason;
 procedure EnsureOpenAICompatRegistered(const AModel: string = 'gpt-4o-mini');
 
 implementation
@@ -85,7 +87,8 @@ implementation
 uses
   nextpas.core.agent.client.openai.decode,
   nextpas.core.http.sse,
-  nextpas.core.io.intf;
+  nextpas.core.io.intf,
+  code888.provider.gateway;
 
 type
   TToolBucket = record
@@ -261,7 +264,10 @@ begin
   else if L = 'content_filter' then
     Result := frContentFilter
   else
-    Result := frUnknown;
+    { GW-T1: Gemini finish 词表回落——compat 形代装收到的 Gemini 原生串
+      （SAFETY/RECITATION/BLOCKLIST 等大写）经 ClassifyGeminiError 消费，
+      不立第二映射表；未知仍 frUnknown。 }
+    Result := ClassifyGeminiError(S, '');
 end;
 
 function ExtractOpenAIErrorFields(const Root: TJsonValue;
@@ -768,6 +774,7 @@ var
   Resp: TLLMHttpResponse;
   Eff: TCompletionOptions;
   RetryMs: Int64;
+  GrokHint: Integer; { GW-T1: Grok x-should-retry 提示（-1=缺席沿状态语义；0=一票否决） }
   ST: ILLMStreamTransport;
   StStatus: Integer;
   StReader: IReader;
@@ -809,6 +816,10 @@ begin
   if Resp.Status <> 200 then
   begin
     RetryMs := ParseRetryAfterMs(Resp.Headers);
+    GrokHint := ParseGrokShouldRetryHint(Resp.Headers);
+    if (GrokHint = 0) and LLMStatusIsRetryable(Resp.Status) then
+      raise ELLMError.CreateEx(lecOther,
+        'HTTP ' + IntToStr(Resp.Status) + ': grok should_retry=false veto');
     RaiseStatusError(Resp.Status, Resp.Body, RetryMs);
   end;
   if FStream then

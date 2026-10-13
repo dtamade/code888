@@ -39,6 +39,9 @@ flowchart LR
     REG --> REPL
     REG --> OA
     REG --> AN
+    GW["gateway纯面（Classify/verdict，无执行/无调度）"]
+    REG --> GW
+    GW -.-> OA（换址复用 openai_compat；执行仍沿名单链，GW-T5 defer 书面）
     OA --> HTTP
     AN --> HTTP
     OA --> SSE

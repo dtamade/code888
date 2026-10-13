@@ -7738,3 +7738,170 @@ git status --short && git worktree list
 - 全量 `make test` 与 bench 本章 `[未重跑]`（重型构建按槽位纪律延后，证据以收尾环节为准）。
 
 本章为当前目标最终版本，无其他已知遗漏、冲突或无法执行项，可直接按波执行。
+
+# Provider多适配器与遥测网关整改 Plan（GW-series · 2026-10-14 · 现行单源追加章）
+
+> 关系声明（一事一主源）：本章是当前目标“6. Provider多适配器与遥测网关：装配分类加采样估算加拨号预算与fallback桥”唯一实施主源。前任 R-series（韧性供给链 2026-10-04）、P6（Gemini/Grok 适配器 2026-10-13）、Q-series（Q-T1/Q-T2/Q-T3/Q-T4）保持不动，历史以 `git log -- docs/remediation.md` 为准。执行只认本章。
+> 目标：装配分类收敛、采样估算接线、拨号预算形状冻结、fallback桥网关感知、本地遥测网关（非 OTel 外发）收敛到最佳形态；最佳形态、最佳实践、模块化、性能、高级感、复用度、稳定性、完整性。
+> 纪律：底层只 `nextpas.core.*` facade，禁 RTL 直用；一次主攻 provider 一个模块；关键设计写借鉴/拒绝/理由，实现不 `uses` 对照仓；core 反哺必须开 worktree（AGENTS.md §7），本章 core 零改动不开 worktree；公网探针不进 CI；`provider.rate_/hedge_/fallback` 禁 env 覆写只走文件层 fail-closed 保持。
+
+## GW0. 基线事实（2026-10-14 只读证据，不猜）
+
+- provider 现状 18 文件（`src/code888.provider.*.pas` glob 实证：门面 `provider.pas` + `adaptercommon/agentbridge/anthropic/assemble/coremapping/fake/gateway/grok/http/openai/replay/reqmapping/responses/routing/sampling/sse/transport`；`ls src/code888.provider.*.pas` 18 项；`code888.provider.telemetry/fallback/budget/dial` 四名 glob 零命中）。
+- 网关分类纯面已闭环：`gateway.pas:23-33` 四型 `gvRotateEgress/gvWaitRetry/gvPassthrough/gvToBudget` + `:36-50` `ClassifyGatewayError/GatewayIsFreeTier/GatewayRotateHint/GatewayVerdictToRetryable` + `:73-107` 指纹集仅 403 生效；生产闭环仅 `provider.pas:820-831` 一处（注释明示走 `Classify+VerdictToRetryable` 单源，不直调 `GatewayIsFreeTier`）；`check-duplication.sh:310-324` 14e 看守；ARCH mermaid 无 gateway 节点（`docs/provider/ARCHITECTURE.md:26-50`）。
+- Gemini/Grok 纯面悬空：`gateway.pas:52-69,118-140` `ClassifyGeminiError/ClassifyGrokError` 在位；`src/` 内生产调用零命中（grep 仅回 gateway 定义行）；调用仅 `probes/probe_grok_named.lpr:177-179` + `tests/provider/test_provider.lpr:4343-4366`；`provider.pas:800-850` `MapHttpStatusToLLMError` 无两家分支。
+- 采样面悬空：`sampling.pas:24,76-96` `EstimateMessageTokens=(Chars+3)div4`（image 有意不计）+ `:27-44,99-190` `ISamplingPolicy` 仅 `default` 直通（头注拒绝臆造数值 preset）+ `:52-70,192-270` K10 `slPrewarm=adopt` 余 `defer`/`RetryTop/Jitter/DoomIsolated/ServerSignal(10s cap)`；`src/` 内生产消费零命中（grep 仅回 sampling 定义行）；估算链已收敛 `sampling→provider.pas:782-785→runtime.compact.pas:111-114→runtime.ops.pas:593-597` 三级薄转发（非重复）；`check-duplication.sh:256` jitter 白名单。
+- 拨号预算仅常量：`transport.pas:22-28` `kLLMHttpTimeoutMs=30000/kLLMHttpSSETimeoutMs=600000/kLLMDialConnectTimeoutMs=10000` + `:359-365` `LLMRequestTimeoutMs` + `assemble.pas:159-167` `DefaultLLMTransport` 消费；`bench_mockllm.pas:402` `ConnectTimeout=5000` 为 bench 夹具非生产值；无拨号池/分配器单元。
+- fallback 桥已落地：`agentbridge.pas:31-39,139-170,658-670` 双向桥 + hint `transport_error[:ms]` + `provider.pas:769-780` `BudgetTotalAttempts` + `assemble.pas:58-99,430-494,566-611` `throttle→retry→fallback→hedge` + `BuildProductionChain` 坏名 fail-open + 零配置直通谓词；生产接线 `runtime.cluster.pas:1016-1056` 四钩全进 `FCRetry`；网关 rotate 仅借可重试切下一家语义，无 egress 感知调度；换出口 IP/备用基址执行书面 defer（`gateway.pas:6-9`）。
+- 重复 1 真 + 2 待收敛：`RetryWait` 双落点（`shared.tokens.pas:50-52` vs `runtime.retry.pas:76-78,127-129` 同调 `WaitCancelMs`，注释互称单源）；`SamplingJitterMs` vs `LLMBackoffCoreMs` 两套 ±10%（输入/分布不统一，白名单暂留）；`SamplingServerSignal(10s)` vs `LLMClampRetryHintMs(10s)` 双帽分离。
+- 遥测无中央模块：`workflow.pas:47,146,614-628` 仅 journal + `server.relay.stats/audit` 仅握手/重连/shed + `tui.settings.pas:162` 开关默认关；`diag-coverage.md:16` OTel 不做 + `scope-rulings.md:64,72` 拒绝 analytics 全量/xai 全栈外发；`circuit|breaker` src 零命中（熔断器完全缺失；限流仅 throttle + retry cap）。
+- 门测 225+3（`grep -c T.Test(` 实测；`test_provider.lpr:1556-1570,1633-1903,9610-9620,9643` 网关/verdict/throttle/hedge/预算/headers/QDial/sampling 直测在位；`test_mapper_extend.lpr:121-138` K10 直测在位）。
+- 三仓对照结论（只读源码，实现不 uses）：codex trait + 能力上界 + manager 四分离 + deadline 传递 + 200ms 退避 + 换传输尊重 deadline + route 分池 16 + 副凭证保留表 + otel 缓冲 256 + TTFT/cost/api_request；opencode 四轴 Route + 兼容表 + 断点 cap4 + thinking 钳制 + total/header/chunk 三 timer + 双家限流头 + classify/isRetryable 二分 + delivery/recovery 语义 + finish 才挂网关元数据 + 错误信封截 2000；grok 估算 crate bytes4/image765 + RetryDecision 六态 + Strip + 525/526 永不重试 + 熔断双预设 + 401 记 tail + telemetry 目录形状；egress-proxy 为沙箱出口非 LLM 网关（拒绝照抄）。
+- 架构根本性判断：双门面 + 出站委托 core + 适配器内拼装 + D18/D22/D28 分层正确，**不改技术路线**，只收敛悬空与单源。
+
+借鉴/拒绝（本章增量视角，引用不搬运）：借 codex 能力上界 + deadline 传递 + 换传输尊重 deadline + 连接复用思想（本章 GW-T1/T4）；借 opencode 四轴正交 + 兼容表 + 三 timer + classify/isRetryable 二分 + delivery/recovery 语义 + finish 才挂元数据 + 信封截断（本章 GW-T1/T4/T5）；借 grok 估算常量 + 整数阈值 + 六态 + Strip 独立档 + 525/526 永不重试 + 熔断双预设形状 + 401 记 tail（本章 GW-T1/T6）。拒绝 bytes/4 作结算、15 次照抄、DoomLoop 重采样整套、600s Hold、Vercel 隐式选 API、NONE 一刀切、WorkspaceRouting allowlist、remote_compaction 厂商嗅探、OTel 全量透传、egress-proxy 当 LLM 网关（理由见附录 GW-A）。
+
+## GW1. 问题—根因—目标总表（全部有 GW0 证据行，每行必有任务与验收）
+
+| ID | 问题（证据） | 根因 | 目标形态 | 任务→验收 |
+|----|--------------|------|----------|------------|
+| GW-G1 | 装配分类缺两家执行腿：`ClassifyGeminiError/ClassifyGrokError` 生产零调用（GW0），`MapHttpStatusToLLMError:800-850` 无分支；Gemini 形代装（`assemble.pas:247-249` T-P1 未落地） | P6 纯面先行，解码/错误路径未消费；原生线未到 | 判定序书面 `B8→FreeTier→Gemini/Grok→通用` + 解码点消费 Gemini 腿 + Grok 否决腿进重试谓词；执行循环零改 | GW-T1→GW-A1 |
+| GW-G2 | 采样估算悬空：`Sampling*` 生产零消费（GW0），策略仅 `default`，估算与 `WeightedTokens(output*4+input)` 口径分裂（`budget.pas:182-189`） | K10 纯面先行，无生产消费者；估算=启发 vs 计费=结算边界未书面 | 采样帽收敛单源 + jitter 域边界书面 + 估算/计费边界书面 + image 口径钉住（行为零变） | GW-T2→GW-A2 |
+| GW-G3 | `RetryWait` 双落点真重复（GW0） | 两单元各包一层 `WaitCancelMs`，注释互称单源 | `runtime.retry.RetryWait` 薄转发 `shared.tokens.RetryWait`（单源落 shared），守卫钉住 | GW-T3→GW-A3 |
+| GW-G4 | 拨号预算仅常量无形状：无 per-provider 表、无三 timer 语义（GW0） | Q-DIAL 仅单常量先行 | `TDialBudget` 纯记录 + `DialBudgetFor` 纯函数单源（初值全同现行常量，行为零变）+ 三 timer 语义书面 | GW-T4→GW-A4 |
+| GW-G5 | fallback 桥缺网关感知：rotate 仅借可重试语义（GW0），无 verdict→调度映射 | 执行层 defer 后无调度器形状 | verdict 感知 hint 透传（`transport_error` 旁挂 `gateway=` 值对象，执行仍沿名单链，行为零变）+ 调度表书面 | GW-T5→GW-A5 |
+| GW-G6 | 本地遥测网关缺载体：无计数/直方图/按模型聚合（GW0）；OTel 外发已拒绝不得新建 | journal/stats/开关三碎片，无 provider 本地聚合 | provider 本地 `gateway.stats` 纯计数（verdict×4 + switch/wait/hedge + estimate/actual 偏差，内存営、无外发、无 OTel）+ 经既有 `FCRetry` 事件落轨 | GW-T6→GW-A6 |
+| GW-G7 | 熔断器完全缺失（src 零命中） | throttle + cap 覆盖限流，但无连续失败熔断 | 最小连续失败熔断纯面（阈值+冷却+半开单探针，默认关闭 fail-open）+ 与 fallback 联动书面；不抄 grok 双预设全表 | GW-T6→GW-A6（同刀，不另起单元） |
+| GW-G8 | 文档口径滞后：M3 双协议 vs responses 已落地；ARCH 无 gateway 节点；vendor-protocols grok 后移 vs R7 薄继承已落地 | 切片收口文档同步遗漏 | CONTRACT/ARCH/mappings/README/ROADMAP 口径同批收敛（只改指针与注记，零语义改） | GW-T7→GW-A7 |
+| GW-O1 | 超越机会（三家空白）：估算↔实际闭环 + 预算统一货币 + 熔断×fallback 联动 + 终态挂载 | 三家估算结算分离、预算单位分裂、熔断路由脱节 | 本章只收可落地两项：终态 `message_end` 挂 `gateway+estimate_error`（只读透传，沿 opencode finish 才挂）+ 统一 `Budget{attempts,time}` 双维书面；其余书面后继 | GW-T5/T6→GW-A5/A6 |
+
+## GW2. 整改任务（问题→方案→验收一一对应；每刀含 12 要素）
+
+### GW-T1 网关两家腿接线（GW-G1，P0；`gateway` + `provider` + `coremapping/agentbridge` 读侧）
+- 问题：两家纯面悬空。根因：纯面先行无消费。目标形态：`MapHttpStatusToLLMError` 判定序注释 `B8→FreeTier→Gemini/Grok→通用`；Gemini `SAFETY/RECITATION/BLOCKLIST/SPII/MALFORMED` 在 `coremapping` 非流解码点消费（沿 core decode，不立第二正则）；Grok `should_retry=0` 否决进 `LLMStatusIsRetryable` 调用方谓词（状态表不分裂，429 无独立阈值保持）。
+- 方案：只加调用点 + 判定序注释；`ClassifyGeminiError/GrokError` 签名零改；Gemini 形代装保持（原生 T-P1 另刀）。
+- 范围：`src/code888.provider.gateway.pas`（注释）+ `src/code888.provider.pas`（判定序注释 + Grok 否决 1 分支）+ `src/code888.provider.coremapping.pas`（Gemini 1 分支）+ `tests/provider/test_provider.lpr`（+3：Gemini 解码腿 + Grok 否决腿 + 判定序腿）；不碰传输/泵/装配优先级。
+- API/架构调整：无新单元无新 `uses`；registry/bridge 不变（同模块内聚）。
+- 前置依赖：无（Wave 1 首刀）。测试与验证：`make test-provider` 绿（225+3 基线 +3）；`grep -n ClassifyGeminiError/ClassifyGrokError src/code888.provider.*.pas` 生产引用 ≥2。
+- 性能要求：纯函数零堆分配保持。兼容性/迁移影响：Gemini contentFilter 检出率上升（安全方向）；Grok 否决腿减少无效重试（支出减少）；旧断言若依赖全文需同步（先行 grep `HTTP 5` 断言）。
+- 完成标准 GW-A1：+3 腿绿 + 生产引用命中 + CONTRACT Q-T1 行判定序同步 1 行。
+
+### GW-T2 采样帽单源 + 口径冻结（GW-G2，P0；`sampling` + `provider` + docs）
+- 问题：双帽分离 + jitter 双数学 + 估算/计费边界未书面。根因：纯面先行。目标形态：`SamplingServerSignal` 薄转发 `LLMClampRetryHintMs`（单源落 provider 快帽 10s；`<0` 透传保持）；`SamplingJitterMs` 头注域边界“采样域独立抖动（throttle/wait 采样），退避指数 shaping 归 `LLMBackoffCoreMs`”（代码零改，白名单保留）；估算/计费边界 CONTRACT 3 行（估算=压缩规划启发 bytes/4 + image 不计；计费=turn 扣减 `WeightedTokens`；二者不互算）。
+- 方案：1 薄转发 + 2 注释 + 3 门测（cap 等价 + 哨兵透传 + 估算 image 不计钉住）；数值 preset 仍拒绝臆造（注册表保持扩展点）。
+- 范围：`src/code888.provider.sampling.pas` + `docs/provider/CONTRACT.md` §2.5/Q-T1 尾 + `tests/provider/test_mapper_extend.lpr`（+2）；不改退避数学、不改计费公式。
+- API/架构调整：无签名改（转发函数同名同参）。前置依赖：无（与 GW-T1 文件不交，可并行）。测试与验证：`make test-provider` + mapper 绿；`grep -n SamplingServerSignal src/code888.provider.sampling.pas` 转发单行。
+- 性能要求：纯函数。兼容性/迁移影响：零（cap 同值 10s，行为零变）。
+- 完成标准 GW-A2：cap 等价腿绿 + 边界 3 行落字 + `check-duplication` 绿。
+
+### GW-T3 `RetryWait` 单源收敛（GW-G3，P0；`shared.tokens` + `runtime.retry` + 守卫）
+- 问题：真重复。根因：各包一层。目标形态：`runtime.retry.RetryWait` 改调 `shared.tokens.RetryWait`（注释“单源落 shared.tokens，直调 core 禁止”）；`shared.tokens` 实现零改。
+- 方案：1 转发 + `check-duplication.sh` 加规则（`runtime.retry` 内 `WaitCancelMs` 直调即红，白名单仅 shared）。
+- 范围：`src/code888.runtime.retry.pas` 1 函数 + `scripts/check-duplication.sh` 1 规则 + `tests/runtime/test_retry.lpr` 既有腿（零新增，若归属无此文件则落 `test_sched.lpr` 既有腿复用，不新建套件）。
+- API/架构调整：无签名改；依赖方向 `runtime→shared`（registry 若禁则改 shared→runtime 反向，本刀落盘时按 registry 裁决单分支，不悬空）。
+- 前置依赖：无（与 GW-T1/T2 文件不交，可并行）。测试与验证：`make test-runtime` 相关套件绿 + 守卫绿 + 故意触发红验证（临时复刻即 FAIL，恢复后绿，记 progress）。
+- 性能要求：零额外分配（接口薄转发）。兼容性/迁移影响：零。
+- 完成标准 GW-A3：转发 1 行 + 规则绿 + 触发红记录。
+
+### GW-T4 拨号预算形状冻结（GW-G4，P0；`transport` + `assemble` + docs）
+- 问题：仅常量。根因：单常量先行。目标形态：新增纯记录 `TDialBudget{ConnectTimeoutMs,TimeoutMs,SSETimeoutMs}` + 纯函数 `DialBudgetFor(const AProviderName: string): TDialBudget`（初值全同现行 10000/30000/600000，provider 名仅归一不分档，行为零变）+ `DefaultLLMTransport` 改调单源；三 timer 语义书面（total/header/chunk 对应 `Timeout/Idle/Connect`，total 无默认不引入 infinity）。
+- 方案：1 记录 + 1 函数 + 1 改调 + 2 门测（默认址等价 + 未知名回默认）；拒绝 route 分池 16 照搬（单二进制无此规模，书面拒）。
+- 范围：`src/code888.provider.transport.pas` + `src/code888.provider.assemble.pas`（改调 1 行）+ `tests/provider/test_provider.lpr`（+2 Q-DIAL 形状腿）；不改 H1 工厂语义。
+- API/架构调整：新增 1 纯类型 + 1 纯函数（无 IO）；registry 不变。
+- 前置依赖：GW-T2（cap 单源名冻结后引用稳定；文件不交但语义串行，列后序）。测试与验证：`make test-provider` 绿；`grep -n DialBudgetFor src/code888.provider.transport.pas` 命中。
+- 性能要求：纯函数 O(1)。兼容性/迁移影响：加性；旧常量保留转发（改词即红谓词保持）。
+- 完成标准 GW-A4：+2 腿绿 + 改调 1 行 + CONTRACT §2.5 预算行同步 2 行。
+
+### GW-T5 fallback 网关感知 hint（GW-G5 + GW-O1 前半，P1；`agentbridge` + `assemble` + docs）
+- 问题：rotate 无调度维度。根因：执行 defer。目标形态：hint 载体旁挂 `gateway=` 值对象（`transport_error[:ms][;gateway=rotate-egress|wait-retry]`，解析缺席容忍，旧串照读；`BridgeHintMsFromCode/ToCode` 同源扩展，签名零改决议二选一：A 同函数扩展 vs B 新增 `BridgeGatewayFromCode`，本章按 B 立项（旧 hint 语义冻结），A 为回退）；`BuildProductionChain` 注释调度表（rotate→切下一家不冷却整 IP；wait→同 IP honor hint；budget→烧预算；passthrough→透传不切）；终态 `message_end` 透传 `gateway` 值（只读，沿 opencode finish 才挂）。
+- 方案：B 新增 1 纯函数 + hint 读写 2 分支 + 调度表注释 + 3 门测（编解码往返 + 缺席容忍 + 调度表谓词）。
+- 范围：`src/code888.provider.agentbridge.pas` + `src/code888.provider.assemble.pas`（注释）+ `tests/provider/test_provider.lpr`（+3）；不建出口管理面、不做备用基址自动切换（仍 defer）。
+- API/架构调整：新增 1 纯函数；registry 不变。前置依赖：GW-T1（verdict 语义冻结后 hint 值域稳定）。测试与验证：`make test-provider` 绿；旧 hint 串回归绿。
+- 性能要求：纯函数。兼容性/迁移影响：加性旁挂；旧链行为零变（执行仍沿名单链）。
+- 完成标准 GW-A5：+3 腿绿 + 调度表落字 + mappings §7 复用注记同步 1 行。
+
+### GW-T6 本地遥测 + 最小熔断（GW-G6 + GW-G7 + GW-O1 后半，P1；`gateway` 内聚 + `cluster` 事件）
+- 问题：无聚合 + 无熔断。根因：三碎片 + throttle/cap 覆盖限流。目标形态：`gateway.pas` 内新增纯计数 `TGatewayStats{Rotate,Wait,Budget,Passthrough,Switches,Waits,Hedges,EstimateErrSum,EstimateErrN}` + `GatewayStatsRecord/Reset/Snapshot` 纯函数（内存営、有界、无 IO、无 OTel、无外发）；`cluster.pas:1016-1056` 四钩处加记数 4 行（经既有 `FCRetry` 事件落轨，不新增通道）；最小熔断纯面 `GatewayBreakerShouldOpen(AConsecutiveFailures,ACooldownMs): Boolean`（阈值默认关闭 fail-open，半开单探针，形状 frozen，默认不启用）；统一 `Budget{attempts,time}` 双维书面（次数沿 `BudgetTotalAttempts`，时间沿 hedge 30000 + 快 10s/外 30s/总 120s）。
+- 方案：1 记录 + 3 纯函数 + 4 记数行 + 3 门测（计数累加 + reset + 熔断谓词）；拒绝 grok 双预设全表/107 文件引擎/百分位（单二进制无此体量，书面拒）；拒绝 OTel/外部上报（裁决已定，红线）。
+- 范围：`src/code888.provider.gateway.pas` + `src/code888.runtime.cluster.pas`（4 行）+ `tests/provider/test_provider.lpr`（+3）；不新增单元（内聚守一次一模块）。
+- API/架构调整：gateway 内加法（无新 `uses`）；registry 不变。前置依赖：GW-T4/T5（预算/hint 值域冻结）。测试与验证：`make test-provider` + `make test-runtime` 相关套件绿；`grep -n TGatewayStats src/code888.provider.gateway.pas` 命中。
+- 性能要求：计数 O(1)，无锁（调用方串行上下文沿现有链）；门测 p99<1ms 量级。兼容性/迁移影响：加性；默认熔断关闭零行为变。
+- 完成标准 GW-A6：+3 腿绿 + 记数 4 行 + CONTRACT §2.5 遥测 3 行 + 熔断默认关闭谓词绿。
+
+### GW-T7 文档口径收敛（GW-G8，P1；docs-only，可与 Wave 1 并行）
+- 问题：三处滞后。根因：同步遗漏。目标形态：CONTRACT §5 加 grok 薄继承行 + §2.5 判定序/预算/遥测注记；ARCH mermaid 补 gateway 纯面节点（无执行层）；mappings 目录列表补 grok 换址行；vendor-protocols grok 行注记 R7 薄继承已落地（登记纪律）；ROADMAP M3 行“双协议”更新为四形态（含 fake/replay 口径注记）；focused-gate 补 GW 新增腿指针行。
+- 方案：只改 6 份文档，每处 1-3 行；不预写实现。
+- 范围：`docs/provider/CONTRACT.md` + `ARCHITECTURE.md` + `README.md` + `mappings/opencode-gateway.md` §7 + `docs/plans/vendor-protocols.md` + `docs/plans/ROADMAP.md` §1.3/§8 + `docs/provider/tests/focused-gate.md`；不碰 src/tests/脚本。
+- API/架构调整：无。前置依赖：无（可与 Wave 1 并行；终稿以 GW-T1..T6 落定值为准，docs 合入放 Wave 3 末）。测试与验证：`make docs-check` 绿；新人按 focused-gate 指针 2 跳可达。
+- 性能要求：无。兼容性/迁移影响：零。
+- 完成标准 GW-A7：上列 grep 命中 + docs-check 绿。
+
+### GW-T8 总验收（前置：GW-T1..T7；只读验证 + 同步）
+- 问题：全章落地确认。目标形态：GW3 矩阵全绿；ROADMAP §8 补本章流水行；工作区可说明。
+- 方案：按 GW4 口令按序执行，任一步红即停。范围：验证 + 同步。API/架构调整：无。顺序：最后。前置：GW-T1..T7 完成标准全达成。
+- 测试与验证：本刀即验证。性能要求：bench 全绿（阈值零改）。兼容性/迁移影响：本刀只验证。
+- 完成标准：GW4 全绿 + 矩阵无红 + 工作区可说明（改动清单明确或已提交——提交需作者显式授权，本章不代提交；worktree/分支删除等待用户确认）。
+
+## GW3. 实施顺序、依赖与并发优化（按依赖×风险×收益，不简单罗列）
+
+- Wave 1（并行 3 组，文件集不交）：GW-T1（`gateway/provider/coremapping`）‖ GW-T2（`sampling` + mapper 扩展）‖ GW-T3（`runtime.retry/shared` + 守卫）‖ GW-T7 草稿（docs-only）。理由：三产品刀互无依赖且为后序前置；docs 草稿先行，合入放 Wave 3 末。并行度 4（3 产品 + 1 docs），总写并发 ≤2（同仓重型构建只占 1 槽），读多写少。
+- Wave 2（串行 1 组）：GW-T4（拨号形状）→ GW-T5（hint 感知）。理由：hint 值域依赖 verdict + 预算形状冻结；同 `test_provider.lpr` 累加门测串行防冲突。
+- Wave 3（串行收尾）：GW-T6（遥测/熔断）→ GW-T7 合入（docs 定稿）→ GW-T8 总验收。理由：遥测依赖预算/hint 值域；docs 写实现不预写；门测最后全量收敛。上一层验收落盘后派发下一层。
+- 跨波串行；波内并行仅 Wave 1；`test_provider.lpr` 同文件累加串行；core 零改不开 worktree。
+
+## GW4. 覆盖矩阵（问题→任务→验收，无遗漏）
+
+| 问题 | 任务 | 验收 |
+|------|------|------|
+| GW-G1 | GW-T1 | GW-A1 |
+| GW-G2 | GW-T2 | GW-A2 |
+| GW-G3 | GW-T3 | GW-A3 |
+| GW-G4 | GW-T4 | GW-A4 |
+| GW-G5 | GW-T5 | GW-A5 |
+| GW-G6/GW-G7 | GW-T6 | GW-A6 |
+| GW-G8 | GW-T7 | GW-A7 |
+| 全章 | GW-T8 | GW4 全绿 |
+| GW-O1 | GW-T5/T6 | GW-A5/A6（终态挂载 + 双维书面；其余后继） |
+
+## GW5. 最终验收流程（严格可执行）
+
+```sh
+git status --porcelain && git log --oneline -5 && git worktree list
+grep -E '^(rev|date)=' NEXTPAS_CORE.pin
+make check-modules
+make check-duplication
+make docs-check
+make test-provider
+make test-runtime
+git status --short && git worktree list
+```
+
+- 通过条件：每步贴命令 + 通过/失败/跳过三数；`test-provider` 基线 225+3 + 本章 +11（T1 +3/T4 +2/T5 +3/T6 +3）全绿且 `grep -c 'T.Test(' tests/provider/test_provider.lpr` 与 CONTRACT 回写一致；`test_mapper_extend` 3+2 全绿；任一步红即停并回写 GW1 对应行。
+- 缺席态预期（无真 hub / 无 FTS 门面 / 无第二 provider / 无 kill-9）：上列全绿即验收码；公网探针不进 CI（`probes/` 手工，不计门测）。
+- 在场态（任一重入到位）：对应 gated 跑满；无真网则在场项记 Skip 并写明缺 peer，不虚构绿。
+- 全量收尾（收尾环节一次，需 FULL=1）：`make FULL=1 test`（聚合绿）+ `make bench-check`（阈值零改，结果落盘后进程即退出）。
+- 回滚与卫生：一次性草稿放 `/tmp`；探针放 `probes/`、单测放 `tests/`、基准放 `benchmarks/`；提交前 `git status` 清单明确；重要变更作者自行 `git commit feat(provider): …`；分支删除等待用户确认，不自行 `git worktree remove`。
+- 文档同步：实现落 `provider`（+ `runtime.retry/shared/cluster` dwelling 行），CONTRACT + focused-gate + ARCH/mappings/ROADMAP/vendor-protocols 同批绿（本章 GW-T7 收敛）。
+
+## GW6. 三轮审查记录（落盘前已执行，受影响部分已修复；最终只留终版） + 并发优化
+
+- 完整性审查：GW-G1..GW-G8 + GW-O1 共 9 项逐行对 GW-T1..T8（T1 覆 G1、T2 覆 G2、T3 覆 G3、T4 覆 G4、T5 覆 G5 + O1 前半、T6 覆 G6 + G7 + O1 后半、T7 覆 G8、T8 覆全章）。初稿遗漏已修复：① `SamplingEffectiveOptions` 生产零消费无归属（现归 T2 扩展点冻结 + 守卫）；② `BridgeHintMs` 旧串兼容无归属（现归 T5 缺席容忍腿）；③ 熔断默认开关无归属（现归 T6 默认关闭谓词）；④ bench 占位无归属（现归 GW5 收尾阈值零改，不另起 bench）；⑤ core 反哺流程无归属（现归纪律行 core 零改）。
+- 一致性审查：T1 解码点消费与 R3c/d/e 出站委托 core 纪律一致（只加解码分支，不手写装配）；T2 转发与层级帽 `inner≤outer≤total` 一致（同值 10s，行为零变）；T3 转发方向与依赖朝内一致（落盘时按 registry 裁决单分支）；T4 初值全同现行常量与行为冻结一致；T5 B 分支与旧 hint 冻结一致（A 为回退）；T6 无 OTel/无外发与 scope 裁决一致；T7 docs-only 与一次一模块一致。无过度设计（route 分池 16/双预设全表/107 文件引擎/百分位/75+ 目录/cost 表/跨厂商自动 fallback/出口管理面书面拒，不建任务）。
+- 可执行性审查：每任务修改对象到文件/函数级；验证命令均为现存目标（`check-modules/check-duplication/docs-check/test-provider/test-runtime` 已验证存在）；完成标准均为可断言谓词（+腿绿 + grep 命中 + docs-check 绿）；无无法验收项（core 缺面只登记不开工，公网探针不进门测）。
+- 并发优化：Wave 1 四并行（3 产品 + 1 docs 草稿，文件集不交）；Wave 2 串行（预算→hint，同测文件）；Wave 3 串行收尾（遥测→docs 定稿→验收）。总写并发 ≤2，同仓重型构建 1 槽，读多写少。主仓直写需确认；本章 core 零改不开 worktree。
+
+## 附录 GW-A 三仓锚点（引用不搬运）
+
+- codex：`model-provider/src/provider.rs:109-320,337-359`（trait + 工厂）+ `capabilities.rs:12-52`（上界）+ `models-manager/src/manager.rs:38-112,186-260`（四分离）+ `http-client/src/retry_after.rs:11-49`（deadline）+ `async-utils/src/backoff.rs:1-18`（200ms）+ `core/src/responses_retry.rs:1-173`（换传输尊重 deadline）+ `model-provider/src/workspace_routing.rs:12-103`（origin-only）+ `http-client/src/route_aware_client_pool.rs:42-61`（分池 16）+ `model-provider-info/src/gateway_oauth.rs:14-28`（副凭证保留表）+ `otel/src/metrics/buffered.rs:14-16`（缓冲 256）+ `otel/src/events/session_telemetry.rs:84-119`（TTFT/cost/api_request）。
+- opencode：`packages/ai/src/provider.ts:8-35` + `route/client.ts:510-552` + `protocol.ts:1-50` + `schema/options.ts:187-240`（四轴 + 兼容表）+ `cache-policy.ts:14-65`（cap4）+ `protocols/shared.ts:120-125`（thinking 钳制）+ `route/transport/http.ts:100-142`（三 timer）+ `route/executor.ts:23-77`（双家限流头）+ `provider-error.ts:63-310`（classify/isRetryable）+ `schema/errors.ts:103-122`（delivery/recovery）+ `protocols/utils/gateway-protocol.ts:42-90`（finish 才挂）+ `schema/errors.ts:8-20`（信封截 2000）。
+- grok-build：`crates/codegen/xai-grok-sampler/src/config.rs:35-170` + `crates/codegen/xai-token-estimation/src/lib.rs:10-99`（bytes4/image765）+ `crates/codegen/xai-grok-sampler/src/retry.rs:5-69,72-162`（15/2 + 六态 + Strip）+ `crates/common/xai-circuit-breaker/src/lib.rs:1-33,config.rs:34-60`（双预设）+ `crates/codegen/xai-grok-auth/src/retry_middleware.rs:1-99`（记 tail）+ `crates/codegen/xai-grok-telemetry/src/lib.rs:1-44`（目录形状）；`xai-grok-egress-proxy` 为沙箱出口非 LLM 网关（拒绝照抄）。
+- 本仓冻结：`docs/provider/CONTRACT.md §2.5/§4/Q-T1` + `docs/provider/ARCHITECTURE.md` + `docs/reference-codebases.md` 三仓行。
+
+## 附录 GW-B 不确定项（明确标记，非事实）
+
+- `SamplingEffectiveOptions/NewSamplingPolicy` 是否后继有数值 preset 消费者 `[未验证]`，本章按扩展点冻结 + 守卫处理，不预设策略名。
+- `server.relay.stats` 是否拟兼 LLM 网关遥测载体 `[未验证]`，本章按不兼处理（provider 本地聚合，不跨域）。
+- `NEXTPAS_CORE WriteAtomic` 与 FTS 语义 `[未验证]`，本章不依赖。
+- 全量 `make test` 与 bench 本章 `[未重跑]`（重型构建按槽位纪律延后，证据以收尾环节为准）。
+
+本章为当前目标最终版本，无其他已知遗漏、冲突或无法执行项，可直接按波执行。

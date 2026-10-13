@@ -68,6 +68,30 @@ function ClassifyGeminiError(const AFinishReason, ABlockReason: string): TFinish
   Grok 429 仍走通用 429 腿，无独立阈值，阈值诉求待网关遥测立项后评估。） }
 function ClassifyGrokError(AStatusRetryable: Boolean; AShouldRetryHint: Integer): Boolean;
 
+{ GW-T6 本地遥测 + 最小熔断（内存纯计数，无 IO/无 OTel/无外发；调用方串行
+  上下文沿现有链，无锁 O(1)；熔断默认关闭 fail-open，形状 frozen）。 }
+type
+  TGatewayStats = record
+    Rotate: Int64;
+    Wait: Int64;
+    Budget: Int64;
+    Passthrough: Int64;
+    Switches: Int64;
+    Waits: Int64;
+    Hedges: Int64;
+    EstimateErrSum: Int64;
+    EstimateErrN: Int64;
+  end;
+
+function EmptyGatewayStats: TGatewayStats;
+procedure GatewayStatsRecord(var AStats: TGatewayStats; AVerdict: TGatewayVerdict);
+procedure GatewayStatsReset(var AStats: TGatewayStats);
+function GatewayStatsSnapshot(const AStats: TGatewayStats): TGatewayStats;
+{ 最小连续失败熔断谓词（阈值默认关闭 fail-open：AThreshold<=0 恒 False；
+  半开单探针形状 frozen，默认不启用；纯函数）。 }
+function GatewayBreakerShouldOpen(AConsecutiveFailures, AThreshold: Integer): Boolean;
+function GatewayBreakerThreshold: Integer;
+
 implementation
 
 function GatewayIsFreeTier(AStatus: Integer; const ABody: string): Boolean;
@@ -137,6 +161,58 @@ begin
   if AShouldRetryHint = 0 then
     Exit(False);
   Result := AStatusRetryable;
+end;
+
+function EmptyGatewayStats: TGatewayStats;
+begin
+  Result.Rotate := 0;
+  Result.Wait := 0;
+  Result.Budget := 0;
+  Result.Passthrough := 0;
+  Result.Switches := 0;
+  Result.Waits := 0;
+  Result.Hedges := 0;
+  Result.EstimateErrSum := 0;
+  Result.EstimateErrN := 0;
+end;
+
+procedure GatewayStatsRecord(var AStats: TGatewayStats; AVerdict: TGatewayVerdict);
+begin
+  case AVerdict of
+    gvRotateEgress: Inc(AStats.Rotate);
+    gvWaitRetry: Inc(AStats.Wait);
+    gvToBudget: Inc(AStats.Budget);
+    gvPassthrough: Inc(AStats.Passthrough);
+  end;
+end;
+
+procedure GatewayStatsReset(var AStats: TGatewayStats);
+begin
+  AStats := EmptyGatewayStats;
+end;
+
+function GatewayStatsSnapshot(const AStats: TGatewayStats): TGatewayStats;
+begin
+  Result := AStats;
+end;
+
+const
+  kGatewayBreakerDefaultThreshold = 0; { 默认关闭 fail-open：<=0 恒 False }
+
+function GatewayBreakerThreshold: Integer;
+begin
+  Result := kGatewayBreakerDefaultThreshold;
+end;
+
+function GatewayBreakerShouldOpen(AConsecutiveFailures, AThreshold: Integer): Boolean;
+begin
+  { 默认关闭：阈值<=0 恒 False（fail-open）；启用后连续失败达阈值即开；
+    半开单探针由调用方执行（本谓词只答开/闭），形状 frozen。 }
+  if AThreshold <= 0 then
+    Exit(False);
+  if AConsecutiveFailures < 0 then
+    AConsecutiveFailures := 0;
+  Result := AConsecutiveFailures >= AThreshold;
 end;
 
 end.

@@ -121,6 +121,7 @@ FreeTier 关键词集：`freetier`/`free_tier`/`freeusage`/`free_usage`/`freecam
 | 传输 | 流式优先；超时 30 秒级；取消即时传导；唯一管道 core.http |
 | 密钥 | 内存注入；来源 config / env；不持久化 |
 | 可观测 | 记录模型别名解析结果、通道选择、错误分类；网关不可用时回退本地模型或另一基址 |
+| 回退 | 复用 T-PR4b 名单链切下一家，不另建出口管理面/备用基址自动切换（GW-T5 调度表：rotate→切下一家不冷却整 IP；wait→同 IP honor hint；budget→烧预算；passthrough→透传不切；hint 旁挂 `;gateway=` 值对象，执行仍沿名单链） |
 
 ---
 

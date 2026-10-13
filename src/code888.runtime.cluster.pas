@@ -25,6 +25,7 @@ uses
   code888.protocol,
   code888.session,
   code888.provider,
+  code888.provider.gateway, { GW-T6 本地网关计数类型（runtime→provider 依赖朝内） }
   code888.tools,
   code888.hooks,
   code888.config,
@@ -90,6 +91,9 @@ type
       CreateConfiguredProvider 经 ResilienceCacheTuning + BuildProductionChain
       组活链；缺省 = 现状直通零变化）。 }
     FCResilience: TResilienceCache;
+    { GW-T6 provider 本地网关计数（verdict×4 + switch/wait/hedge + estimate 偏差；
+      内存有界、无 IO/无 OTel/无外发；经既有 FCRetry 事件落轨，不新增通道）。 }
+    FGatewayStats: TGatewayStats;
     procedure MaybeCheckpointPrompt;
   public
     constructor Create(AIdFn: TClusterIdFn; ANowFn: TClusterNowFn);
@@ -1029,6 +1033,7 @@ begin
     procedure(AIndex: Integer; const AProviderName: string;
       AErrCode: nextpas.core.agent.base.TAgentErrorCode; const AErrMsg: string)
     begin
+      Inc(FGatewayStats.Switches); { GW-T6 记数 1/4：fallback 切换 }
       FCRetry.AppendStreamRetryEvent(
         'fallback switch to ' + AProviderName + ' idx=' +
         nextpas.core.text.conv.IntToStr(AIndex) + ': ' + AErrMsg,
@@ -1037,6 +1042,7 @@ begin
   LHooks.OnWait :=
     procedure(AWaitNo: Integer; ANextRetryAfterMs: Int64)
     begin
+      Inc(FGatewayStats.Waits); { GW-T6 记数 2/4：throttle 等待 }
       FCRetry.AppendStreamRetryEvent(
         'throttle wait #' + nextpas.core.text.conv.IntToStr(AWaitNo),
         AWaitNo, AWaitNo, ANextRetryAfterMs);
@@ -1044,6 +1050,7 @@ begin
   LHooks.OnHedged :=
     procedure(ADelayMs: Int64)
     begin
+      Inc(FGatewayStats.Hedges); { GW-T6 记数 3/4：hedge 发射 }
       FCRetry.AppendStreamRetryEvent(
         'hedge fired delay_ms=' + nextpas.core.text.conv.IntToStr(ADelayMs),
         1, 1, ADelayMs);
@@ -1052,6 +1059,8 @@ begin
     FCResilience.FallbackNames, LTuning, LHooks,
     procedure(const AName, AReason: string)
     begin
+      { GW-T6 记数 4/4：坏名/缺 key 跳过——fail-open 继续走余链，记透传口径。 }
+      GatewayStatsRecord(FGatewayStats, gvPassthrough);
       FCRetry.AppendStreamRetryEvent(
         'skip fallback ' + AName + ': ' + AReason, 1, 1, 0);
     end);

@@ -160,10 +160,13 @@ function TryAssembleGrok(out AProv: TLLMProvider): Boolean; forward;
 function DefaultLLMTransport: ILLMTransport;
 var
   Opts: TH1ClientTransportOptions;
+  B: TDialBudget;
 begin
+  { GW-T4：拨号预算单源消费（初值同现行 10000/30000，行为零变）。 }
+  B := DialBudgetFor('');
   Opts := Default(TH1ClientTransportOptions);
-  Opts.Timeout := 30000;
-  Opts.ConnectTimeout := kLLMDialConnectTimeoutMs;
+  Opts.Timeout := B.TimeoutMs;
+  Opts.ConnectTimeout := B.ConnectTimeoutMs;
   Result := THttpLLMTransport.Create(NewH1ClientTransport(Opts));
 end;
 
@@ -562,7 +565,13 @@ end;
 { R-series T-PR4b 生产链：名单逐个 ResolveNamedProvider（坏名/缺 key 跳过 +
   AOnSkip 记一笔）→ Bridge → AssembleResilientAgentProvider（调参 + 钩子）。
   本单元 uses 已有 agentbridge？无——经实现段引用（接口段禁增 uses 防循环；
-  agentbridge 接口段只见 provider，单向无环，实现段引用合法）。 }
+  agentbridge 接口段只见 provider，单向无环，实现段引用合法）。
+  GW-T5 verdict→调度表（书面，执行仍沿名单链，行为零变；终态 message_end
+  透传 gateway 值只读，沿 opencode finish 才挂）：
+  rotate-egress→切下一家不冷却整 IP（BridgeGatewayShouldSwitch=True）；
+  wait-retry→同 IP honor hint（Retry-After 由调用方 honor，不切）；
+  to-budget→烧预算（5xx/传输错进重试预算）；
+  passthrough→透传不切（400/401，401 走 B8 单次刷新）。 }
 function BuildProductionChain(AMain: TLLMProvider; const ANames: array of string;
   const ATuning: IResilienceTuning; const AHooks: TAssemblyResilienceHooks;
   const AOnSkip: TAssemblySkipEvent): TLLMProvider;

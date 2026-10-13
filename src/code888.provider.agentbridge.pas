@@ -74,9 +74,18 @@ type
     procedure Cancel;
   end;
 { R-series T-PR2：hint 载体约定纯函数（TStreamDelta 无 RetryAfterMs 位）：
-  `transport_error[:<ms>]` ↔ ms；`<0`/缺席/非数 → CRetryAfterUnknown。 }
+  `transport_error[:<ms>]` ↔ ms；`<0`/缺席/非数 → CRetryAfterUnknown。
+  GW-T5：网关感知旁挂 `;gateway=rotate-egress|wait-retry`（缺席容忍，旧串照读；
+  旧 hint 语义冻结，B 分支新增 BridgeGateway*，不改旧函数签名）。 }
 function BridgeHintMsFromCode(const ACode: string): Int64;
 function BridgeHintMsToCode(ARetryAfterMs: Int64): string;
+{ GW-T5 B 分支：gateway 值对象编解码 + 调度谓词（纯函数零 IO；值域仅
+  rotate-egress|wait-retry，其余缺席/未知→'' 容忍；执行仍沿名单链，行为零变）。 }
+function BridgeGatewayFromCode(const ACode: string): string;
+function BridgeHintToCodeWithGateway(ARetryAfterMs: Int64; const AGateway: string): string;
+{ GW-T5 调度表谓词：rotate-egress→True 切下一家不冷却整 IP；wait-retry→False
+  同 IP honor hint；其余（含缺席/未知）→False 透传不切。 }
+function BridgeGatewayShouldSwitch(const AGateway: string): Boolean;
 
 implementation
 
@@ -144,7 +153,7 @@ end;
 
 function BridgeHintMsFromCode(const ACode: string): Int64;
 var
-  P: Integer;
+  P, Q: Integer;
   S: string;
   V: Int64;
 begin
@@ -155,6 +164,10 @@ begin
   if P <= 0 then
     Exit;
   S := Copy(ACode, P + 1, High(Integer));
+  { GW-T5：旁挂容忍——';gateway=' 后缀不进 ms 解析（旧串无';'行为零变）。 }
+  Q := Pos(';', S);
+  if Q > 0 then
+    S := Copy(S, 1, Q - 1);
   V := nextpas.core.text.conv.StrToInt64Def(S, -1);
   if V < 0 then
     Exit;
@@ -166,6 +179,42 @@ begin
   if ARetryAfterMs < 0 then
     Exit('transport_error');
   Result := 'transport_error:' + nextpas.core.text.conv.IntToStr(ARetryAfterMs);
+end;
+
+{ GW-T5 B 分支：gateway 值对象（缺席/未知→'' 容忍；确值比对，大小写不归一）。 }
+function BridgeGatewayFromCode(const ACode: string): string;
+var
+  P: Integer;
+  S: string;
+begin
+  Result := '';
+  if Pos('transport_error', ACode) <> 1 then
+    Exit;
+  P := Pos(';gateway=', ACode);
+  if P <= 0 then
+    Exit;
+  S := Copy(ACode, P + Length(';gateway='), High(Integer));
+  { 截断后续 ';'（未来扩展旁挂容忍）；空即缺席。 }
+  P := Pos(';', S);
+  if P > 0 then
+    S := Copy(S, 1, P - 1);
+  if (S = 'rotate-egress') or (S = 'wait-retry') then
+    Result := S
+  else
+    Result := '';
+end;
+
+function BridgeHintToCodeWithGateway(ARetryAfterMs: Int64; const AGateway: string): string;
+begin
+  Result := BridgeHintMsToCode(ARetryAfterMs);
+  if (AGateway = 'rotate-egress') or (AGateway = 'wait-retry') then
+    Result := Result + ';gateway=' + AGateway;
+end;
+
+function BridgeGatewayShouldSwitch(const AGateway: string): Boolean;
+begin
+  { GW-T5 调度表谓词单源：仅 rotate 切下一家；wait 同 IP honor；其余透传不切。 }
+  Result := AGateway = 'rotate-egress';
 end;
 
 { ---- 错误：ELLMError → EAgentError（码按名，消息与 retry 透传） ---- }
