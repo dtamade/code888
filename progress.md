@@ -182,3 +182,18 @@
   - 波折记录：`session.tree.pas` 他人重复 uses 由 B lane 顺手删一行（构建阻断）；主代理误删 3 二进制后按 dry-run 精确命令重建；D-T7 `forward` 与接口声明冲突改直调；均已复绿。
 - 结论：A-D1..A-D7 全达成；D-O1a/b/c 仍后继（随 hub）；`FULL=1` 全量与 bench 为收尾发布门残留（槽位纪律）。
 - 下一步：分组提交（`feat(tui): …`）→ 清理 scratch corepin worktree 注册 → `FULL=1` 发布门收尾。
+
+## R11 FULL gate 收尾（test-tui 全聚合 + bench-check + 验收再确认）
+
+- 时间：开始 2026-10-14 06:07，结束 2026-10-14 07:30（+0800）
+- 目标：跑 `FULL=1 test-tui` 全聚合 + `FULL=1 bench-check` 性能门，零回归后重认 Plan 验收 1..4。
+- 改动：零（基线即 `b0f5e88c` 已提交态；本轮只跑门禁不改代码）。
+- 验证（通过数/失败数/跳过数）：
+  - `FULL=1 test-tui` RC=0：theme 86/0/0 + scrollback 45/0/0 + render 30/0/0 + layout 15/0/0（dry-run 确认 test-tui 聚合恰为此 4 套件）。
+  - D-series 5 套件重跑：sessiontree 46/0/0 + tree 28/0/0 + tui_session 233/0/0 + foldpersist 27/0/0 + loop 89/0/0。
+  - `check-duplication` 绿（RC=0）；`check-modules` 绿；`docs-check` 绿（ttest 2921，相对链接 OK）；规则 18 触发红（scratch 伪根裸 `1000000` 即 DRIFT）。
+  - `FULL=1 bench-check` RC=0：tui/turn/reactor 全断言 PASS（`bench-check: 全部断言通过`），`relay-stats.table-add-get iters=20000 elapsed_ms=188` shape-only 零阈值。
+  - 验收再确认：提交差分无 TODO/占位（grep 零命中）；`git diff --check` 干净；模块边界 intact（`session.core` 零动，core 零改动）；Plan 偏差已先修订（D-T7 as-built + D-T6 docs-only 落字）。
+  - 环境注记：sibling core 检出旁线漂移（`2c67123` + 脏），隔离 pin 检出 `corepin`@d50572 跑门；首次 bench-check 遇根盘满（Fatal I/O Disk Full），重试 + scratch 被外部清理后重建证据，复绿；corepin 事后注销。
+- 结论：Plan 验收 1..4 全满足；D-O1a/b/c 仍后继（随 hub）。
+- 下一步：分支删除等用户确认（worktree 清单已报）；`FULL=1 make test` 全量发布门为后继收尾（本轮 test-tui + test-session + bench-check 已覆盖受影响域）。
