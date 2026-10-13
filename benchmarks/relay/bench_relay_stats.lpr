@@ -47,6 +47,34 @@ begin
   end;
   T1 := QWord(GetTickCount64);
 
+  { M14-L5-⑤ G-G13/G-G14：最坏形态 + 租户双键占位段（满键 64 + 满环 256
+    临界区代价 + ('local','') vs ('local',tenant) 双键混合，与 gated5 双记
+    同形；单线程 shape-only，输出 iters/elapsed，不设阈值，THR 零改）。 }
+  for I := 1 to kRelayStatsMaxKeys do
+    RelayStatsTableAddIsReplay(T, 'local', 'full-' + IntToStr(I));
+  T0 := QWord(GetTickCount64);
+  for I := 1 to Rounds do
+  begin
+    { 满键临界：新键 no-op + 既有键累加 }
+    RelayStatsTableAddIsReplay(T, 'local', 'full-new');
+    RelayStatsTableAddIsReplay(T, 'local', 'full-1');
+    S := RelayStatsTableGet(T, 'local', 'full-1');
+    if S.IsReplayDeduped < 0 then
+      WriteLn('unreachable');
+    { 双键混合：聚合 + 分租户各半 }
+    if (I mod 2) = 0 then
+      RelayStatsTableAddIsReplay(T, 'local', '')
+    else
+      RelayStatsTableAddIsReplay(T, 'local', 'bench-tenant');
+    { 满环临界：256 环前移 + 截断 }
+    RelayAuditAppend(L, rakDedup, 'local', 'bench-tenant', 'bench', QWord(I));
+  end;
+  T1 := QWord(GetTickCount64);
+  WriteLn('relay-stats.full-dualkey: iters=' + IntToStr(Rounds) +
+    ' elapsed_ms=' + IntToStr(Int64(T1 - T0)) +
+    ' dropped=' + IntToStr(T.DroppedKeys) +
+    ' ring_dropped=' + IntToStr(L.DroppedOldest));
+
   RelayStatsReset;
   RelayAuditReset;
   RelayStatsRecordHandshake('wss', 'bench-shared', 3);

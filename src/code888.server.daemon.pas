@@ -652,6 +652,8 @@ var
   { H-F：turn 池关停丢弃数（门测锚点；收尾接线一次记入，只加不减）。 }
   GTurnDropped: Int64;
   GTurnLatencySumMs, GTurnLatencyMaxMs: Int64;
+  { M14-L5-⑤ G-G1：非 relay.stats 租户表锁（同名不同实例，
+    见 relay.stats.pas GStatsMu 段互指注记）。 }
   GStatsMu: INativeMutex;
 
 function StatsMu: INativeMutex; forward;
@@ -1504,7 +1506,11 @@ begin
       else if TurnWaitDepthLocked >=
         DefaultSchedLimits.TurnCaps.MaxQueued then
       begin
+        { M14-L5-⑤ G-G17 分支A：等位满与等位者 shed 同形记租户桶
+          （Server 为调用方 live 对象，与 TurnWaitShedLocked 先取 Server 同形；
+          租户口径以 ('local',tenant) 为准）。 }
         TurnStatShed;
+        RecordDaemonShed(Server, GateReason);
         AResponse := MakeTurnShedMessage(AMsg, GateReason);
         AHasResponse := True;
         Exit;
@@ -3310,6 +3316,9 @@ begin
   { P0-2 出站移交收窄：AHubUrl/AHubTicket 死参删除（daemon 不拨号，无消费者）；
     段统计租户由 ATenant 直注（CLI 经 exit-3 门恒 ''；facade 注入仅此一路，
     不再读 flag/env 回退链）。 }
+  { M14-L5-⑤ G-G11 线程模型：现行恒 '' 单值无竞态；hub 恢复透传时转值参
+    快照（如 RecordDaemonShedTenant 先例），不加锁；FTenant 归属连接实例，
+    跨连接不共享写。 }
   { M14-L5-⑤：段统计租户随 ATenant 落定（恒记，供本地去重统计）。 }
   GDaemonStatTenant := RelayNormalizeTenant(ATenant);
   ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);

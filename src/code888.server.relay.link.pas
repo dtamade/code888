@@ -229,8 +229,8 @@ begin
   Result := GLinkMu;
 end;
 
-{ 本 link 统计键：transport 取配置落定值（空即 auto→wss，经 config
-  HubTransportEffective 单源；P0-2 门退役后 link 侧不再自备生效函数），
+{ 本 link 统计键：transport 取配置落定值（经 config HubTransportEffective 单源落定，
+  空即 auto→wss；P0-2 门退役后 link 侧不再自备生效函数），
   tenant 取配置租户（Trim；空即本地直连键）。拨号/统计/审计三处同键，
   不漂移。 }
 function LinkStatTransport: string;
@@ -726,7 +726,7 @@ procedure RelayLinkRecordLocalShed(const ATransport, ATenant: string);
 var
   LEff: string;
 begin
-  LEff := HubTransportEffective(ATransport);
+  LEff := HubTransportEffective(ATransport); { 落定值以 config HubTransportEffective 单源为准 }
   if LEff = '' then
   begin
     { M14-L5-⑤ T-Funk：未知串拒绝记数（不建空桶；既有“无桶增长”语义不变）。 }

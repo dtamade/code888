@@ -149,3 +149,19 @@
   - 未验证：`FULL=1` 全量门（沿用 R7 结论，按槽位纪律延后）。
 - 结论：worktree 清零，意图零丢失（备份在 scratch，仓库干净）。
 - 下一步：`FULL=1 make test-full` + `release-check` 收尾复验。
+
+## R9 租户级isReplay计数本地最佳形态反思+对标+整改Plan（G-series 落盘）
+
+- 时间：开始 2026-10-14 03:35，结束 2026-10-14 03:55（+0800）
+- 目标：对“租户级isReplay计数本地最佳形态：修整单源+守卫+contention+测量占位”做基于事实的深度反思与三仓对标，输出差距/问题/机会与优先级清单，制定可执行整改 Plan 落盘 `docs/remediation.md` 并完成三轮自审。
+- 改动：
+  - `docs/remediation.md`：追加 G-series 收口章（G0 基线 + G1 问题表 G-G1..G-G18 + G2 任务 T-G1..T-G7 + G3 波序 + G4 覆盖矩阵 + G5 验收流程 + G6 四轮审查 + 附录 G-A/G-B），约 220 行；T-series/F-series 两章零改动。
+  - 取证：5 路并发子代理（计数链/门测守卫/文档契约/三仓对照/锁性能），全部只读，行号证据收敛；复核发现单源 A 路径已落、守卫 16/17 已有、hammer 双记已落、bench 占位已有，残留 18 项收敛为 T-G1..T-G7。
+- 验证（通过数/失败数/跳过数）：
+  - `make docs-check` PASS（20 目标/66 二进制/2902 条目，0 失败，相对链接全 OK）。
+  - `scripts/check-duplication.sh` PASS（EXIT=0，约 122s）。
+  - `scripts/check-modules.sh` PASS（EXIT=0）。
+  - `git diff --check` 干净；`git status` 仅 `M docs/remediation.md` 单文件可说明。
+  - 未验证：全量 `make test` + `make test-server` + bench 三口径（docs-only 改动按验证分级 L1 即可，重型留 G5 收尾；load 15-23/nproc 44）。
+- 结论：差距 18 项 + 超越 1 项全收敛为 T-G1..T-G7；三轮自审修复 3 项（尾部重复行/波次计数/Wave 并行数与 T-G5 处数措辞）已落盘；G-series 为最终可执行版本，可直接按波执行。
+- 下一步：按 G3 波序执行（Wave0 docs-only 5 并行 → Wave1 守卫门测窄并发 → Wave2 串行收尾）；core 零改动不开 worktree；重要变更作者自行 `git commit feat(server): …`。

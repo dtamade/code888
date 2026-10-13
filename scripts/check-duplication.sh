@@ -458,6 +458,8 @@ for f in "$SRC/code888.server.relay.link.pas" "$SRC/code888.server.agent.pas"; d
     fail=1
   fi
 done
+# relay.pas 域冻结（G-G2）：帧体/拨号头域内 Trim 为同形防御（见 relay.pas G-G2 注记），
+# 键归一仍走单源；上环只禁 link/agent 自写，relay.pas 豁免。
 # 去重生产调用：RelayStatsRecordIsReplay(kRelayStatsLocalTransport 唯一生产行
 # 为 agent.pas 去重分支；其余 src 新增直调即漂移（tests/ 直调白名单）。
 for f in "$SRC"/*.pas; do
@@ -470,6 +472,16 @@ done
 if ! strip "$SRC/code888.server.agent.pas" | grep -q "RelayStatsRecordIsReplay(kRelayStatsLocalTransport"; then
   echo "DRIFT: code888.server.agent.pas 去重生产调用丢失（F-G4）"
   fail=1
+fi
+# hammer 双记配对（G-G4）：gated5 双记口径（分租户形 + 聚合总量形同锤出现，
+# 总量可加语义见 test 内总量断言）；漏一记即总量红，先行提示在此。
+if [ -f "$ROOT/tests/server/test_http.lpr" ]; then
+  if grep -q "RelayStatsRecordIsReplay('local', LArgs" "$ROOT/tests/server/test_http.lpr"; then
+    if ! grep -q "RelayStatsRecordIsReplay('local', '')" "$ROOT/tests/server/test_http.lpr"; then
+      echo "DRIFT: test_http hammer 缺聚合总量形双记（分租户形在，聚合形丢，见 G-G4）"
+      fail=1
+    fi
+  fi
 fi
 # 溢出配对：新增 DroppedOldest/DroppedKeys/UnknownTransportDrops 计数器须有
 # 共享读（新增只写不读即漂移；既有三对已配对，此处只拦新计数器形态）。
