@@ -3190,6 +3190,48 @@ begin
   RelayAuditReset;
 end;
 
+{ M14-L5-⑤ G-G17 分支A：等位满直拒与等位者 shed 同形（直驱分支动作过程
+  DaemonShedWaitersFull，即等位满分支所调同体：TurnStatShed + 非空租户
+  ('local', tenant) 统计 + rakShed 审计 + -32002 retryable 错帧；cap 值不动）。 }
+procedure TestDaemonShedWaitersFull;
+var
+  LGates: TSessionGateTable;
+  LServer: TAgentServer;
+  LMsg, LResp: TJsonRpcMessage;
+  S0, S1: Int64;
+  A0, A1: Int64;
+begin
+  RelayStatsReset;
+  RelayAuditReset;
+  LGates := TSessionGateTable.Create;
+  try
+    LServer := TAgentServer.Create(GetTempDir + 'code888-shed-full-' + IntToStr(GetTickCount64),
+      nil, LGates, nil, '', nil);
+    try
+      LServer.SetStatTenant('n-t4c-tenant');
+      LMsg := MakeJsonRpcRequest('11', 'code888/turn/run', '{}');
+      S0 := RelayStatsSnapshot(kRelayStatsLocalTransport, 'n-t4c-tenant').ShedDropped;
+      A0 := RelayAuditSharedCountByKind(rakShed);
+      DaemonShedWaitersFull(LServer, LMsg, 'n-t4c waiters full', LResp);
+      S1 := RelayStatsSnapshot(kRelayStatsLocalTransport, 'n-t4c-tenant').ShedDropped;
+      A1 := RelayAuditSharedCountByKind(rakShed);
+      CheckEqual(S0 + 1, S1, 'waiters-full shed counted under tenant bucket');
+      CheckEqual(A0 + 1, A1, 'waiters-full shed audited as shed kind');
+      CheckTrue(RelayAuditHasKind(rakShed, kRelayStatsLocalTransport, 'n-t4c-tenant'),
+        'waiters-full shed audit carries tenant');
+      CheckEqual(JSONRPC_SERVER_BUSY, LResp.Error.Code, 'waiters-full keeps -32002');
+      CheckTrue(Pos('retryable', LowerCase(LResp.Error.Message)) > 0,
+        'waiters-full message retryable');
+    finally
+      LServer.Free;
+    end;
+  finally
+    LGates.Free;
+  end;
+  RelayStatsReset;
+  RelayAuditReset;
+end;
+
 { M14-L5-⑤ T-F：未知 transport 拒绝记数（no-op 前记一笔，不建空桶；
   既有“无桶增长”语义不变）。 }
 procedure TestRelayUnknownTransportCounted;
@@ -5188,6 +5230,7 @@ begin
   T.Test('relay overflow surfaced (L5-⑤)', @TestRelayOverflowSurfaced);
   T.Test('relay unknown transport counted (L5-⑤)', @TestRelayUnknownTransportCounted);
   T.Test('daemon shed recorded (N-T4)', @TestDaemonShedRecorded);
+  T.Test('daemon waiters-full shed (G-G17 branch A)', @TestDaemonShedWaitersFull);
   T.Test('daemon fast shed recorded (N-T4b)', @TestDaemonFastShedRecorded);
   T.Test('relay dial headers single-source (R-S3)', @TestRelayDialHeadersSingleSource);
   T.Test('relay frame replayable table (R-S2)', @TestRelayFrameReplayableTable);

@@ -251,6 +251,11 @@ procedure TurnWaitAdmitOrShedLocked(var AWaiter: TTurnWaiter);
 procedure TurnFastSubmitRefused(AServer: TAgentServer;
   const AMsg: TJsonRpcMessage; var AResponse: TJsonRpcMessage;
   const AReason: string);
+{ M14-L5-⑤ G-G17 分支A：等位满直拒动作（TurnStatShed + 租户桶记数审计 +
+  具名 shed 错帧；AgentHandlerDaemon 等位满分支与本过程同体，门测直驱
+  断言统计/审计/错帧三件）。 }
+procedure DaemonShedWaitersFull(AServer: TAgentServer; const AMsg: TJsonRpcMessage;
+  const AReason: string; out AResponse: TJsonRpcMessage);
 { R-G14: turn shed 帧体单源（message 构造 + string 帧装配；三臂共用：
   waiter shed / fast refused / waiters-full 直拒；code/message/data/id
   逐字节同形，TurnShedSameShape 看守）。 }
@@ -699,6 +704,15 @@ begin
   RelayStatsRecordShed(ATransport, ATenant);
   RelayAuditEmit(rakShed, ATransport, ATenant,
     RelayAuditClipDetail(AReason), QWord(GetTickCount64));
+end;
+
+{ M14-L5-⑤ G-G17 分支A实体：等位满直拒与等位者 shed 同形（见上接口注记）。 }
+procedure DaemonShedWaitersFull(AServer: TAgentServer; const AMsg: TJsonRpcMessage;
+  const AReason: string; out AResponse: TJsonRpcMessage);
+begin
+  TurnStatShed;
+  RecordDaemonShed(AServer, AReason);
+  AResponse := MakeTurnShedMessage(AMsg, AReason);
 end;
 
 { C10：turn shed 埋点（准入失败同步记数，不经提交/起止对；R-G17 单体，
@@ -1507,11 +1521,9 @@ begin
         DefaultSchedLimits.TurnCaps.MaxQueued then
       begin
         { M14-L5-⑤ G-G17 分支A：等位满与等位者 shed 同形记租户桶
-          （Server 为调用方 live 对象，与 TurnWaitShedLocked 先取 Server 同形；
+          （动作体见 DaemonShedWaitersFull，本分支只调同体；
           租户口径以 ('local',tenant) 为准）。 }
-        TurnStatShed;
-        RecordDaemonShed(Server, GateReason);
-        AResponse := MakeTurnShedMessage(AMsg, GateReason);
+        DaemonShedWaitersFull(Server, AMsg, GateReason, AResponse);
         AHasResponse := True;
         Exit;
       end
