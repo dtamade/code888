@@ -211,6 +211,11 @@ type
 
 { ── 构造 ─────────────────────────────────────────────────────────────── }
 
+procedure ClearToolCall(var C: TToolCall);
+procedure ClearToolResult(var R: TToolResult);
+procedure ClearPartPayload(var P: TPart);
+function JsonObjOrEmpty(const S: TOwnedJson): TOwnedJson;
+
 function MakeTextPart(const AText: string): TPart;
 function MakeThinkingPart(const AText: string): TPart;
 function MakeImagePart(const AImageRef: string): TPart;
@@ -403,7 +408,7 @@ end;
 function IsBreakpointHitTool(const ATool: string): Boolean;
 begin
   Result := (ATool <> '') and
-    (System.Copy(ATool, 1, System.Length(kBreakpointHitPrefix)) =
+    (Copy(ATool, 1, Length(kBreakpointHitPrefix)) =
       kBreakpointHitPrefix);
 end;
 
@@ -411,8 +416,8 @@ function BreakpointHitIdOf(const ATool: string): string;
 begin
   if not IsBreakpointHitTool(ATool) then
     Exit('');
-  Result := System.Copy(ATool, System.Length(kBreakpointHitPrefix) + 1,
-    System.Length(ATool));
+  Result := Copy(ATool, Length(kBreakpointHitPrefix) + 1,
+    Length(ATool));
 end;
 
 function MakeApprovalKey(const AToolName, AInputJson: string): string;

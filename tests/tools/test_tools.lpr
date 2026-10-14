@@ -1042,6 +1042,35 @@ begin
   end;
 end;
 
+procedure TestWriteFileEmptyContentOk;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  TmpDir, FilePath: string;
+  Ok: Boolean;
+  Content: string;
+begin
+  { Audit fix: empty content is valid (only empty path is rejected). }
+  TmpDir := MakeTmpDir;
+  try
+    Ctx.LogicalRoot := TmpDir;
+    FilePath := PathJoinN([TmpDir, 'empty.txt']);
+    TryJsonParse('{"path":"empty.txt","content":""}', Doc);
+    CheckTrue(Assigned(Doc), 'parse ok');
+    Input := Doc.Root;
+    Ok := ToolWriteFile(Ctx, Input, Result);
+    CheckTrue(Ok, 'empty content write ok');
+    CheckTrue(Result.Ok, 'result ok');
+    CheckTrue(Exists(FilePath), 'file exists');
+    Content := ReadFileText(FilePath);
+    CheckEqual('', Content, 'empty content');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
 procedure TestWriteFileOutsideRoot;
 var
   Ctx: TToolContext;
@@ -7354,6 +7383,7 @@ begin
 
   { WriteFile }
   T.Test('writefile ok', @TestWriteFileOk);
+  T.Test('writefile empty content ok', @TestWriteFileEmptyContentOk);
   T.Test('writefile outside root', @TestWriteFileOutsideRoot);
   T.Test('writefile prefix boundary', @TestWriteFilePrefixBoundary);
 

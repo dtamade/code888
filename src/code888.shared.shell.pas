@@ -106,8 +106,7 @@ var
   L: string;
 begin
   L := ShellKindNormalize(AShell);
-  if (L = 'zsh') or (L = 'bash') or (L = 'sh') or
-    (L = 'powershell') or (L = 'pwsh') or (L = 'cmd') then
+  if IsKnownShell(L) then
     Exit(L);
   Result := '';
 end;

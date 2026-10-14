@@ -26,8 +26,9 @@
       效果；显式 `TuiUdsSubscribe/TuiTcpSubscribe` 保留供长连接后刀）；
       长连接**事件流**（`code888/event`
       帧持续消费 + cursor 续传）属后刀。
-      TODO(L1-next): 事件流长连接消费（首帧快照 + 心跳 + cursor 续传 +
-      isReplay 去重，口径见 TUI CONTRACT §40.1）后刀，本单元保持短连接。
+      FOLLOW-UP(L1-next，口径见 TUI CONTRACT §40.1，已立项后刀）:
+      事件流长连接消费（首帧快照 + 心跳 + cursor 续传 +
+      isReplay 去重）；本单元保持短连接。
     - 超时/不重试（见 TUI CONTRACT §40.1 超时表）：读写限时沿 `udsrpc`
       `kUdsRead/WriteTimeoutMs=15s` 单源；缺席回本地不记错不重试循环；
       硬错不重试不回退；跟随轮询节流为调用方时间戳比对

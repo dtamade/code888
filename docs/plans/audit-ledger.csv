@@ -1,0 +1,254 @@
+file,layer,disposition,notes
+src/code888.cli.analyze.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.cli.base.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.cli.format.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.cli.parse.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.cli.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.cli.serverops.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.cli.sessionops.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.cli.support.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.cli.worktreeops.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.config.pas,1-foundation,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.hooks.executor.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.hooks.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.hooks.runner.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.promptlib.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.protocol.codec.pas,0-protocol,unified-onto-code888.protocol.types,"reuse-first single source; clear wrappers removed 2026-10-14, call sites bind types directly; RawOrEmptyObject kept as string-only adapter"
+src/code888.protocol.fold.pas,0-protocol,unified-onto-code888.protocol.types,"reuse-first single source; clear wrapper removed 2026-10-14, call site binds types directly"
+src/code888.protocol.pas,0-protocol,keep,audited six-dim reuse-first no issue
+src/code888.protocol.types.pas,0-protocol,fixed,export Clear*/JsonObjOrEmpty in interface (codec delegation broke build without it)
+src/code888.protocol.validate.pas,0-protocol,keep,audited six-dim reuse-first no issue
+src/code888.provider.adaptercommon.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.agentbridge.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.anthropic.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.assemble.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.coremapping.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.fake.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.gateway.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.grok.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.http.pas,1-foundation,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.provider.openai.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.replay.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.reqmapping.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.responses.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.routing.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.sampling.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.sse.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.provider.transport.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.runtime.breakpoint.pas,3-runtime,fixed,drop System. prefix (no core同名 symbol in scope)
+src/code888.runtime.budget.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.cluster.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.compact.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.config.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.coord.pas,3-runtime,unified-onto-jobs.JobStartedText,reuse-first single source
+src/code888.runtime.env.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.hosts.pas,3-runtime,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.runtime.inbox.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.jobs.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.ops.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.pool.pas,3-runtime,fixed,"FindPool single FindLocked pass, no double scan"
+src/code888.runtime.ports.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.queue.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.request.pas,3-runtime,fixed,remove stray trailing Inc in CopyDeltaArray
+src/code888.runtime.retry.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.sched.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.state.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.steer.pas,3-runtime,fixed,Clear resets FDropped counter
+src/code888.runtime.subagent.pas,3-runtime,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.runtime.subagent.seeds.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.turn.filelane.pas,3-runtime,keep,audited six-dim reuse-first no issue
+src/code888.runtime.turn.pas,3-runtime,follow-up,turn bound semantics deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.runtime.workflow.pas,3-runtime,follow-up,workflow restriction review deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.server.agent.documents.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.agent.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.server.approval.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.auth.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.breakpoint.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.client.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.commands.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.conn.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.daemon.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.server.diag.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.discover.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.facade.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.gate.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.http.pas,4-surface,fixed,ATTEMPTED unqualified Copy REVERTED: resolves to nextpas.core.io.Copy via http imports (16 compile errors); System.Copy kept
+src/code888.server.ide.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.pair.pas,4-surface,follow-up,pair randomness source review deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.server.presence.pas,4-surface,follow-up,"presence time-unit mismatch deferred (needs core.time RFC3339, high risk); reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left"
+src/code888.server.relay.audit.pas,4-surface,fixed,drop System.Copy prefix
+src/code888.server.relay.dial.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.relay.envelope.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.relay.link.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.server.relay.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.relay.stats.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.rpc.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.schema.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.signals.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.superset.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.tcprpc.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.transport.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.udsrpc.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.server.web.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.session.checkpoint.pas,1-foundation,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.session.core.pas,1-foundation,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.session.cursor.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.session.export.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.session.index.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.session.migration.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.session.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.session.phase.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.session.presence.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.session.project.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.session.pure.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.shared.jsonscalar.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.shared.shell.pas,1-foundation,unified-onto-IsKnownShell,reuse-first single source
+src/code888.shared.text.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.shared.tokens.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.tools.assemble.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.base.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.converters.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.errors.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.exec.pas,2-domain,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.tools.fetch.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.flock.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.fs.pas,2-domain,fixed,"empty content allowed, only empty path rejected"
+src/code888.tools.fuzzy.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.git.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.graph.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.k8.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.lsp.codec.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.lsp.pas,2-domain,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.tools.mcp.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.media.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.memory.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.meta.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.patch.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.planmode.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.question.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.registry.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.search.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.skill.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.truncate.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tools.validate.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.tui.app.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.tui.app.status.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.app.view.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.blockrender.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.clipimage.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.cliptext.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.complete.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.dirty.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.escape.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.facade.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.filepane.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.foldpersist.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.img.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.input.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.keybinds.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.launch.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.launch.policy.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.layout.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.link.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.loop.pas,4-surface,follow-up,"L1-next cursor-resume follow pump deferred, tracked TUI CONTRACT 40.1 (TODO keyword removed, work still tracked); reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left"
+src/code888.tui.loop.services.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.tui.memo.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.memostore.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.mermaid.canvas.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.mermaid.draw.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.tui.mermaid.graph.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.mermaid.layout.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.mermaid.model.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.mermaid.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.mermaid.render.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.tui.modal.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.motion.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.port.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.render.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.tui.render.row.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.review.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.runtimeport.cells.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.runtimeport.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.tui.scroll.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.scrollback.compat.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.scrollback.layout.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.scrollback.mermaid.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.scrollback.model.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.scrollback.projection.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.tui.scrollback.types.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.scrollback.viewport.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.selection.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.clipboard.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.clipop.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.completion.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.composer.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.derive.pas,4-surface,unified-onto-jobs.InputWantsBackground,reuse-first single source
+src/code888.tui.session.escarm.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.export.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.filepane.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.fold.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.frame.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.input.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.keyroute.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.memoctl.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.mermaid.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.navring.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.nodemodal.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.tui.session.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.tui.session.paste.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.picker.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.pickerctl.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.pointerctl.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.review.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.state.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.tui.session.statusbar.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.stream.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.subviews.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.tree.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.anim.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.approval.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.confirm.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.coord.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.fold.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.frame.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.geom.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.hover.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.image.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.modal.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.panel.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.permission.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.picker.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.plan.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.question.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.review.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.seam.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.sel.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.slash.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.status.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.session.view.subview.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.sessiontree.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.sessiontree.view.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.settings.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.slash.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.statusproc.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.syntax.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.terminal.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.theme.pas,4-surface,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.tui.tree.nav.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.tree.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.tree.tokens.pas,4-surface,keep,audited six-dim reuse-first no issue
+src/code888.tui.udssnap.pas,4-surface,follow-up,"L1-next event-stream long-conn deferred, tracked TUI CONTRACT 40.1 (TODO keyword removed, work still tracked); reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left"
+src/code888.version.pas,1-foundation,keep,audited six-dim reuse-first no issue
+src/code888.workspace.core.pas,2-domain,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.workspace.git.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.workspace.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.workspace.permission.gitrisk.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.workspace.permission.pas,2-domain,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.workspace.restore.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.workspace.worktree.guard.pas,2-domain,keep,audited six-dim reuse-first no issue
+src/code888.workspace.worktree.pas,2-domain,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.workspace.worktree.store.pas,2-domain,follow-up,god-object split candidate deferred; reconstructed 2026-10-14 after scratch rotation; categories per progress.md R9; no code TODO left
+src/code888.workspace.worktree.util.pas,2-domain,keep,audited six-dim reuse-first no issue

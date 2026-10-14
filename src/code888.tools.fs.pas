@@ -525,9 +525,9 @@ begin
   end;
   RelPath := PathVal.AsStr.ToString;
   Content := ContentVal.AsStr.ToString;
-  if (RelPath = '') or (Content = '') then
+  if RelPath = '' then
   begin
-    AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput, 'path and content must not be empty (path=' + RelPath + ')');
+    AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput, 'path must not be empty');
     Exit(False);
   end;
   if not IsPathSafe(ACtx.LogicalRoot, RelPath) then

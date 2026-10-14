@@ -739,7 +739,6 @@ begin
   SetLength(ATo, Length(AFrom));
   for I := 0 to High(AFrom) do
     ATo[I] := AFrom[I];
-  Inc(I);
 end;
 
 function TRequestMachine.TakeResult(out AAsst: TMessage;

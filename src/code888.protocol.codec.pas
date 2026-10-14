@@ -51,45 +51,16 @@ function MakeSessionStateEvent(const AId, ATs, ASource, AStateJson: string): TEv
 
 implementation
 
-procedure ClearToolCall(var C: TToolCall);
-begin
-  C.Id := '';
-  C.Name := '';
-  C.Input := '';
-  C.Status := tsPending;
-end;
-
-procedure ClearToolResult(var R: TToolResult);
-begin
-  R.Id := '';
-  R.Ok := False;
-  R.BodyKind := trbJson;
-  R.Output := '';
-  R.Text := '';
-  R.Error := '';
-end;
-
-procedure ClearPartPayload(var P: TPart);
-begin
-  P.Text := '';
-  ClearToolCall(P.ToolUse);
-  ClearToolResult(P.ToolResult);
-  P.ImageRef := '';
-  P.DurationMs := 0;
-  P.Metadata := '';
-end;
-
 function ViewToStr(const V: TStringView): string;
 begin
   Result := V.ToString;
 end;
 
+{ codec-local string adapter over types.JsonObjOrEmpty (single semantic
+  source stays in types; this only fixes the string type for RawJson emit). }
 function RawOrEmptyObject(const Raw: TOwnedJson): string;
 begin
-  if Raw = '' then
-    Result := JSON_EMPTY_OBJECT
-  else
-    Result := string(Raw);
+  Result := string(code888.protocol.types.JsonObjOrEmpty(Raw));
 end;
 
 { ── S8: ToolCapabilities 编解码 ────────────────────────────────────────── }

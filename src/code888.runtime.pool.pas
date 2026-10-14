@@ -185,12 +185,15 @@ begin
 end;
 
 function TPoolRegistry.FindPool(const AName: string): IThreadPool;
+var
+  Idx: Integer;
 begin
   Result := nil;
   FMu.Acquire;
   try
-    if FindLocked(AName) >= 0 then
-      Result := FEntries[FindLocked(AName)].Pool;
+    Idx := FindLocked(AName);
+    if Idx >= 0 then
+      Result := FEntries[Idx].Pool;
   finally
     FMu.Release;
   end;

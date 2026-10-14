@@ -233,6 +233,27 @@ begin
     CheckEqual('s3', Item.Id, 'oldest dropped');
     Box.Clear;
     CheckFalse(Box.HasPending, 'cleared');
+    CheckEqual(Int64(0), Int64(Box.DroppedCount), 'clear resets dropped');
+  finally
+    Box.Free;
+  end;
+end;
+
+procedure TestClearResetsDropped;
+var
+  Box: TSteerBox;
+  I: Integer;
+begin
+  { Audit fix: Clear must reset FDropped, not just the queue. }
+  Box := TSteerBox.Create;
+  try
+    for I := 1 to kSteerMaxPending + 1 do
+      Box.Submit(MakeSteerItem('s' + IntToStr(I), 't' + IntToStr(I),
+        stCurrent));
+    CheckTrue(Box.DroppedCount > 0, 'dropped recorded');
+    Box.Clear;
+    CheckEqual(Int64(0), Int64(Box.DroppedCount), 'dropped reset');
+    CheckFalse(Box.HasPending, 'queue emptied');
   finally
     Box.Free;
   end;
@@ -996,6 +1017,7 @@ begin
   T := TTestSuite.Create('steer');
   T.Test('box fifo order', @TestBoxOrder);
   T.Test('box cap drops oldest', @TestBoxCapDrop);
+  T.Test('clear resets dropped', @TestClearResetsDropped);
   T.Test('target strings', @TestTargetStr);
   T.Test('drain records message', @TestDrainToSession);
   T.Test('blank steer rejected', @TestBlankRejected);

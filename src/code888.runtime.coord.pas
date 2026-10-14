@@ -22,7 +22,8 @@ interface
 
 uses
   nextpas.core.base,
-  code888.protocol;
+  code888.protocol,
+  code888.runtime.jobs;
 
 type
   TCoordState = (csIdle, csAdmitting, csRunning, csDone, csFailed);
@@ -268,8 +269,7 @@ end;
 
 function CoordBackgroundStartedText(const AId: string): string;
 begin
-  Result := 'job ' + AId +
-    ' started in background; its result will be delivered automatically';
+  Result := JobStartedText(AId);
 end;
 
 function CoordBackgroundFinishedText(const AId: string; AOk: Boolean): string;
