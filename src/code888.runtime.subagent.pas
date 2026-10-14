@@ -1376,7 +1376,6 @@ begin
               SharedSchedGate.Leave(scExec, 1);
           end;
         end;
-        end;
       end
       else
         InvokeOk := Invoke(ToolCtxSnap, InputVal, ToolRes);
