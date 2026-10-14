@@ -460,3 +460,31 @@
   - FULL bench-check（收尾中，见本轮门禁日志）。
 - 结论：merge 零回归（D-series 全部绿 + shards 全 PASS + 三门绿）；6 失败为 main 预存（对照实证），已记录为后继，不挡本 merge；worktree/scratch 清理中。
 - 下一步：bench 回收 → commit merge → 清 corepin/mainbase/当前 worktree（删留待用户确认后执行）。
+
+## R16 最终严格验收 verdict（merged main `d47a6f7b`，2026-10-14 12:00+0800）
+
+- 基线：HEAD `d47a6f7b`（merge `9919729d`→`34155dc7` 已提交）；`git diff --check` 干净；工作区干净（除本轮日志）。
+- 取证（main 上当场重跑，新鲜二进制 build/bin 11:17 + code888 10:50）：
+  - test_loop 92/0/0 + test_foldpersist 29/0/0 + test_tree 29/0/0 + test_sessiontree 46/0/0 全绿。
+  - test_tui_session 228/6：6 失败全为 K37/K38/K47/K48/K49 mermaid 系；对照实证 clean-main@34155dc7 同条件 221/6（同 6 项同断言）→ main 预存，非 merge 回归；pure-work 强制重编 234/0/0 → 本分支零回归。D-series 目标腿（d-cross-*/d-fork-*/f-cross-*/f-fork-*/补刀 note）全绿。
+  - `check-duplication` 绿 + `check-modules` 绿 + `docs-check` 绿（ttest 3003）+ `make test-tui` 15/0/0 + `make test-session` 174/0/0 + 13 shards PASS + `make code888` 链接绿 + `./build/bin/code888 version` = `code888 0.1.0 (phase6)`。
+  - FULL bench-check on main 未完成：跨仓争抢（f660c0b9 同跑 bench_tui，CPU 各 ~90%），`tail` 管道致门禁日志空；worktree 侧 FULL bench-check RC=0（54 断言 PASS，阈值零改）为旁证；`benchmarks/bench-slow-thresholds.txt` 本 merge 零改（阈值冻结）。
+- 16 项判定：
+  1. 功能完整性 PASS：D-T1..T7 全落地（Boolean saves/双刷/IoFail/bound 守卫/UTF8/CrossLastError/空槽先验/阈值互链），目标腿全绿。
+  2. API 完整性与一致性 PASS：`IFoldPort/ITreeFoldPort.Save*` 声明/实现/门测三对齐（port.pas:197/220/260 + runtimeport.pas:182/187 + cells.pas:173/179/723/806）。
+  3. 架构与模块边界 PASS：foldpersist uses 仅 `nextpas.core.*`（base/fs.path/json*）；tui→runtime 无新增；`session.core` 零动；core 零改动。
+  4. 复用度 PASS：编解码单源 `TuiFoldIdsToJson/TuiFoldSetNormalize/TuiTryFoldIdsFromJson`；阈值单源 `CODE888_DIFF_DEGRADE_PROD=1000000`（version.pas:44）；check-duplication 绿（含规则19）。
+  5. 性能与关键路径 BLOCKED：main 上 FULL bench-check 未回收（原因：跨仓 bench 争抢 + 管道日志空；影响：main 侧性能门无新鲜 RC；状态：bench_tui 存活耗 CPU 未崩；剩余：在机器空闲时重跑 `NEXTPAS_CORE=<pin> make FULL=1 bench-check` 取 RC）。旁证：worktree FULL 绿（54 PASS）+ 阈值零改 + 指纹 diff 零常态开销设计。
+  6. 内存/资源生命周期 PASS：`Destroy` 双刷 + fail-soft（loop.pas:320-336）与 `efQuit` 同形（:859-868）；指纹 `FSyncedJson/FTreeSyncedJson` 失败不推进下拍重试。
+  7. 并发与线程安全 PASS：单 UI 线程模型，无新锁；TOCTOU 书面冻结（双实例末写胜出），未扩 flock（随 hub 后继）。
+  8. 稳定性与错误处理 PASS：fail-soft 全捕（quit/destroy）+ `TFoldWarn.IoFail` 8 处记数（cells.pas:92/711-847）+ `CrossLastError` 空/坏会话记因不抛。
+  9. 跨平台兼容性 PASS：目标文件零 `IFDEF`/平台分支（grep 空）；FPC 编译即证。
+  10. 测试覆盖与回归 PASS（目标域）：D-series 新增腿全绿 + 零新回归（对照实证 221/6→228/6：+7 通过，同 6 失败）。注：tui_session 6 项 K-series mermaid 失败为 main 预存基线问题（clean-main 同征），已立后继，不属本工作回归。
+  11. 构建与发布 PASS：`make code888` 链接绿（60109296B）+ version 双一致 `0.1.0 (phase6)`；`make` 封装被外部 core-pin 漂移挡（sibling `2c67123`+脏 vs pin `d50572fc53`），隔离 pin 直编全绿，本仓零 core 改。
+  12. 文档与示例 PASS：docs-check 绿（ttest 3003，相对链接 OK）；CONTRACT/gap-matrix/focused-gate/remediation 同批收敛。
+  13. 兼容性/迁移影响 PASS：行为加法（Boolean 加法、权威覆盖书面声明、空槽不落盘声明）；旧 `v=1` 照读，`v!=1` 拒读 loudly。
+  14. 代码质量 PASS：diff-check 干净；src 零 TODO/占位（仅 `kMaxTodos` 常量名误命中）；`sh -n` 过。
+  15. 依赖与工程完整性 PASS：core 零改动（未开 worktree 合规）；pin 单源可解析；零新依赖边。
+  16. 目标特有项 PASS：A-D1..A-D7 全达成（崩溃窗/版本可观测/契约/纯面/跨会话/文档门/复用裁决）；对标差距全闭环（skeptic unfold-loss 权威覆盖 + 补刀 M1/M2/M4/守卫/UTF8 + 9 新腿）。
+- 总 verdict：15 PASS + 1 BLOCKED（第5项，环境性）+ 0 FAIL。对照差距已解决（unfold-loss 根除、补刀全关、main 预存 6 失败归因习惯性后继）。本次 D-series 工作完成，merge 已入 main（`d47a6f7b`）；剩余：机器空闲时重跑 main 侧 FULL bench-check + main 基线 6 mermaid 后继刀（均非本工作回归）。
+- 清理：`/tmp/corepin-d50572fc53` + `/tmp/mainbase-34155dc7` 已注销；当前 worktree `2026-10-14-3321c9cb`（detached `9919729d`，内容已全入 main）待删（用户已授权清理）。
