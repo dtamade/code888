@@ -188,3 +188,13 @@
   - bench_check.out：各轮 `bench-check: 全部断言通过`，零FAIL（有WARN零红）；sched 7阈值PASS，wait-observe no-threshold。
   - `git diff --check`干净；TODO/占位零命中。
 - 结论：四项gap全关闭，无范围漂移。
+
+## R10 最终补刀审查（E-G15 关项 + 文档勘误 + 四门复验）
+
+- 时间：开始 2026-10-14 08:20，结束 2026-10-14 09:10（UTC+8）
+- 目标：独立最终补刀审查；真修 5 项，拒噪声 3 项（ClampWaitMs 单源正确/flock 分层有意/IsDevNull 后刀；compact D34 注记已存在）。
+- 改动（提交 `058e71b0`，7 文件 +56/-39）：
+  - `sched.pas`：新增 `SchedUnknownChannelFallback` 内联单源，两处终端默认分支同调；`subagent.pas`：删临时门四件套，nil 冻结常量纯检（与 turn 主路同形）；`test_sched`：+1 回落单源断言（仍 60 项内）。
+  - `runtime CONTRACT`：shed 括号对齐实现；`session.phase`：冻结措辞改肯定句；`bench-check.sh`：E-T8 观测项注记；`remediation`：E-T6 范围+转义、E-T7 23→25、E-T8 55→60/58→60 四处勘误。
+- 验证：test_sched 60/0/0 + test_team 39/0/0 + test_jobs 36/0/0；docs-check、gen-test-count（20/66/2905）、check-modules、check-duplication 全绿；`git diff --check` 干净；TODO/占位零命中。
+- 结论：补刀后无遗留关键问题；性能阈值零改，模块边界/API/wire/兼容均守住。
