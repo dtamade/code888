@@ -583,6 +583,8 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 > | Landlock 沙箱 | 缺席 fail-closed（mac/win 无替代隔离面） | core 反哺队列尾部 |
 > | macOS `RLIMIT_AS` 实测有效性 | 以 core 门面为准（未验证） | core 侧实测结论 |
 > | fetch-overflow 与模型面截断合并 | 各司其职，互不合并（§5 三面划界） | 书面 defer（见 §5） |
+>
+> X8 冻结（2026-10-14，A-X8-4 口径）：`RLIMIT_AS/RSS` 硬帽永不立——cgroup `memory.max` + 输出封顶 + OOM 分数三件套代替（反哺队列 bridge §6.10 XQ1/XQ2）；总量账本（turn 级多 exec 总和/跨 turn 累积）列后继，本轮不做。
 
 ## 10.3 LSP 感知（Wave 3 刀 11，对照 opencode lsp 工具）
 
@@ -681,6 +683,8 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 - 门测：`tests/tools/test_tools.lpr` K3 组（init/命名/退避既有 + OAuth/diff/
   配额/disabled 本刀新增）+ `tests/version` 配额 pin + `tests/server/
   test_agent.lpr` 空/非空装配两态。
+- **X8-T6 Streamable wire 规格冻结（2026-10-14，docs-only；wire 零实现、零新 `uses`）**：`TStreamableChannel{probe POST, no-GET}`（探活不用 GET：合法永不结束 SSE 会挂发现）+ `Accept: application/json, text/event-stream` + `Mcp-Session-Id` 独立传输会话头（禁复用 agent `(tenant,sessionId)` 路由键充数，X8-G31）+ `Last-Event-ID` 重放/outbox/未 ack 窗（借 relay `TRelayOutbox128/Unacked32/cursor` 形，另立 MCP 语义，不直复用）+ GET 独立流端点订阅循环（复用 core `StartSSE/ISSEEventWriter` + 白名单过滤 + 15s 心跳/onActivity 双保活）+ 发现→握手→恢复分层（codex rmcp 同形）+ stdio 复用 `core.process` + `server.rpc` 帧（MCP 不写第三套成帧/组包）+ 失败表（404 会话过期仅恢复一次、401/403 透传不重试、瞬态 HTTP 与 JSON-RPC 分层重试）+ 中断三态（`ToolFailure`/中断/缺陷不可互吞，`abort→cancelAll` 双发 + `reader.cancel` 必 finally）；TC-DEP 冻结：MCP 单元直连 `http` 即红，`fetch` 白名单不扩；OAuth 保持纯函数（授权 URL/令牌 HTTP 列后继）。
+- **X8-T8 B 回退冻结（2026-10-14，本轮不循环）**：`/event` 保持单帧 `server.connected` 即 Close（行为零变）；订阅循环 + 白名单过滤 + 心跳/onActivity 列后继（待 X8-T10 帧上限反推后另刀）；不在 `server.http` 内打补丁第二套 SSE。
 
 ## 10.7 跨平台（T3–T8，2026-10-01 落地）
 
@@ -759,7 +763,7 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 | ListDir | error quad：空根/越界具名；capabilities：ReadCap 全集声明不变 |
 | GitStatus | error quad：无仓库具名；billing：只读调用计 `ToolCalls+1` |
 | GitDiff | error quad：无仓库具名；stream：大 diff 进度块 + 终态 |
-| WriteFile | error quad：越界/写失败具名；BehaviorVersion：写路径走 `(1,0)` 门 |
+| WriteFile | error quad：空 path/越界/写失败具名（空 content 合法，写空文件）；BehaviorVersion：写路径走 `(1,0)` 门 |
 | Exec | error quad：白名单/超时/复核具名；stream：输出块 + 终态必须有 Terminal |
 | run_agent | error quad：prompt 缺失/预算具名；background 走 jobs D32 回注（语义不变） |
 | todo | error quad：空表具名；merge_defaults：Timeout 取缺省 |

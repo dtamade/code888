@@ -299,6 +299,29 @@ type
   跨会话并发；宿主默认返回此实例，测试用自建实例隔离） }
 function SharedSchedGate: TSchedGate;
 
+{ X8-T3 exec 槽模板单源（turn 主路 + subagent 嵌套路同调，行为零变）。
+  活帽：门存在取 live RunningCap/QueuedCap，nil 守旧冻结常量。
+  计数：门存在取 SnapshotChannel 运行/排队快照，nil 即 0/0（等价旧临时门
+  新建即释读零——旧两路 nil 门建 D37 默认门只做读槽纯判定并即释，不留实例）。
+  PTY 注记：终端 spool（kTermSpoolCap/kTermMaxSessions）不计入本乘法，
+  总量账本列后继（X8-G10/G11）。 }
+procedure SchedExecSlotCaps(AGate: TSchedGate; out AMaxRunning,
+  AMaxQueued: Integer);
+procedure SchedExecSlotCounts(AGate: TSchedGate; out ARunning,
+  AQueued: Integer);
+{ X8-T3 OOM 上报 Mb 单源（判定 IsOomToolError 仍归 tools.errors，hook 触发
+  仍归调用方 FireHook，截断序 hook 先于 TruncateToolResult 不变；本函数只定
+  Mb：窄路取快照有效值，旧槽无快照走缺省有效值 SchedExecEffectiveMb(0)。 }
+function SchedOomHookMb(AUseNarrow: Boolean; ANarrowEffMb: Int64): Int64;
+{ X8-T3 OOM 上报单源（turn 主路 + subagent 嵌套路同调，行为零变）：
+  判定→hook→截断同一序（判定 IsOomToolError 归 tools.errors，hook 载荷经
+  HookPayloadOomKilled 由调用方 FireHook，截断 hook 先于 TruncateToolResult；
+  AFire 传接口方法指针在 FPC 下不可作 of-object，故本 helper 只做判定 + Mb，
+  调用方按 True 分支 Fire 后 Truncate，顺序由本注记冻结）。
+  返回 True = 调用方必须先 Fire oom_killed hook 再 Truncate；AMb 为 hook 载荷 Mb。 }
+function SchedOomShouldFire(AOk: Boolean; const AErr: string;
+  AUseNarrow: Boolean; ANarrowEffMb: Int64; out AMb: Int64): Boolean;
+
 { T3 池注册表注入面（team/server 建池单源；默认经表，直建仅建表失败兜底。
   server 三池已进表；team 默认经表）。
   进程共享单例（`initialization` 即建，与 SharedSchedGate 同生命周期语义；
@@ -351,7 +374,8 @@ uses
   nextpas.core.os.procinfo,
   nextpas.core.time,
   nextpas.core.json.builder,
-  code888.config;
+  code888.config,
+  code888.tools.errors;
 
 function DefaultSchedLimits: TSchedLimits;
 begin
@@ -1059,6 +1083,53 @@ var
 function SharedSchedGate: TSchedGate;
 begin
   Result := GSharedGate;
+end;
+
+{ X8-T3：exec 槽活帽/计数/OOM-Mb 单源实现（纯函数，无 IO 无锁；门方法自锁）。 }
+procedure SchedExecSlotCaps(AGate: TSchedGate; out AMaxRunning,
+  AMaxQueued: Integer);
+begin
+  if AGate <> nil then
+  begin
+    AMaxRunning := AGate.RunningCap(scExec);
+    AMaxQueued := AGate.QueuedCap(scExec);
+  end
+  else
+  begin
+    AMaxRunning := kSchedExecMaxRunning;
+    AMaxQueued := kSchedExecMaxQueued;
+  end;
+end;
+
+procedure SchedExecSlotCounts(AGate: TSchedGate; out ARunning,
+  AQueued: Integer);
+var
+  LPeak: Integer;
+begin
+  if AGate <> nil then
+    AGate.SnapshotChannel(scExec, ARunning, AQueued, LPeak)
+  else
+  begin
+    { 等价旧临时门新建即释读零（旧两路 nil 门建 D37 默认门只做读槽纯判定
+      并即释，不留实例）；PTY spool 不计入本乘法（X8-G11）。 }
+    ARunning := 0;
+    AQueued := 0;
+  end;
+end;
+
+function SchedOomHookMb(AUseNarrow: Boolean; ANarrowEffMb: Int64): Int64;
+begin
+  if AUseNarrow then
+    Result := ANarrowEffMb
+  else
+    Result := SchedExecEffectiveMb(0);
+end;
+
+function SchedOomShouldFire(AOk: Boolean; const AErr: string;
+  AUseNarrow: Boolean; ANarrowEffMb: Int64; out AMb: Int64): Boolean;
+begin
+  AMb := SchedOomHookMb(AUseNarrow, ANarrowEffMb);
+  Result := (not AOk) and IsOomToolError(AErr);
 end;
 
 function TeamPoolRegistry: TPoolRegistry;

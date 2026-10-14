@@ -1050,9 +1050,8 @@ var
   { L6 T4：嵌套窄路准入快照/门/拒因（与 turn 窄路同形；纯判定守旧+跳过占位）。 }
   LExecSnap: TExecCtx;
   LExecGate: TSchedGate;
-  LExecGateOwn: Boolean;
   LExecAdmit: TSchedDecision;
-  LExecMaxR, LExecMaxQ, LExecR, LExecQ, LExecP: Integer;
+  LExecMaxR, LExecMaxQ, LExecR, LExecQ: Integer;
   LExecSlotHeld: Boolean;
   LExecAdmitReason: string;
   LExecEffMb: Int64;
@@ -1333,6 +1332,9 @@ begin
       LReg := RequireRegistry(RegErr);
       LUseNarrow := (LReg <> nil) and
         RequireToolExecInvoke(LReg, SubCalls[I].Name, ExecInv, ExecErr);
+      { X8 补刀：非窄路时 LExecEffMb 保持确定初值（False分支不读该值，传值仍确定）。 }
+      LExecEffMb := 0;
+      LOomMb := 0;
       if LUseNarrow then
       begin
         { L6 T4：嵌套窄路同 turn 准入（进程共享门；机器资源保护须全局，
@@ -1340,30 +1342,14 @@ begin
           无注入真门时建 D37 默认门只做读槽纯判定并即释，不留实例）。 }
         LExecSnap := AH.AcquireExecCtx();
         LExecGate := SharedSchedGate;
-        { D2-T6 活帽：共享门存在时取 live 值，nil 守旧冻结常量。 }
-        if LExecGate <> nil then
-        begin
-          LExecMaxR := LExecGate.RunningCap(scExec);
-          LExecMaxQ := LExecGate.QueuedCap(scExec);
-        end
-        else
-        begin
-          LExecMaxR := kSchedExecMaxRunning;
-          LExecMaxQ := kSchedExecMaxQueued;
-        end;
-        LExecGateOwn := False;
-        if LExecGate = nil then
-        begin
-          LExecGate := TSchedGate.Create(DefaultSchedLimits);
-          LExecGateOwn := True;
-        end;
+        { X8-T3：活帽/计数走 sched 单源模板（与 turn 主路同调，行为零变；
+          nil 门守旧常量 + 零计数，等价旧临时门新建即释读零，不留实例）。 }
+        SchedExecSlotCaps(LExecGate, LExecMaxR, LExecMaxQ);
+        SchedExecSlotCounts(LExecGate, LExecR, LExecQ);
         { E-series T-E1：准入统一用有效 MB（0 未配→512），与 turn 主路同值。 }
         LExecEffMb := SchedExecEffectiveMb(LExecSnap.ExecMemLimitMb);
-        LExecGate.SnapshotChannel(scExec, LExecR, LExecQ, LExecP);
         LExecAdmit := SchedExecAdmit(LExecMaxR, LExecMaxQ, LExecR, LExecQ,
           LExecEffMb, SchedExecRamBytes);
-        if LExecGateOwn then
-          LExecGate.Free;
         if LExecAdmit <> sdRun then
         begin
           LExecAdmitReason := SchedExecAdmitReason(LExecMaxR, LExecMaxQ,
@@ -1403,18 +1389,13 @@ begin
         else
           ToolRes := MakeToolResultError(SubCalls[I].Id, esExecuting, SubagentToolReturnedFalseText);
       end;
-      { E-series T-E2：与 turn 主路同序（先 hook 后截断）；Mb 取有效值，
-        未配 0→512 与 ToolExec 具名前缀一致；旧槽无快照时同样走缺省有效值
+      { E-series T-E2 + X8-T3：与 turn 主路同序（先 hook 后截断），走 sched
+        单源 SchedOomShouldFire；Mb 取快照有效值，未配 0→512 与 ToolExec
+        具名前缀一致；旧槽无快照时同样走缺省有效值
         （旧胖经 ExecCtxFromToolCtx 尾部恒零，窄转发内 Resolve 走缺省）。 }
-      if (not ToolRes.Ok) and IsOomToolError(ToolRes.Error) then
-      begin
-        if LUseNarrow then
-          LOomMb := LExecEffMb
-        else
-          LOomMb := SchedExecEffectiveMb(0);
+      if SchedOomShouldFire(ToolRes.Ok, ToolRes.Error, LUseNarrow, LExecEffMb, LOomMb) then
         AH.FireHook(htPostToolUse, 'oom_killed',
           HookPayloadOomKilled(SubCalls[I].Name, LOomMb, ToolRes.Error));
-      end;
       TruncateToolResult(ToolRes);
       SubParts[I] := MakeToolResultPart(ToolRes);
     end;

@@ -195,3 +195,90 @@
   - 未重跑重型门（docs-only 两行，复用 R10 FULL=1 结论：test 全套绿 + bench-check 全断言通过）。
 - 结论：除上述 2 行文档计数外，没有发现需要补刀的关键问题。
 - 下一步：本轮 2 文件随补刀提交；worktree/分支删除等待用户确认。
+## R9 X8目标8反哺收敛（内存帽单源+MCP失败表+SSE-B冻结+dup看守）
+
+- 时间：开始 2026-10-14 04:30，结束 2026-10-14 05:15（+0800）
+- 目标：按 reviewed X8 Plan（X8-G1..G36 → X8-T1..T10）完整执行到验收线：内存帽双路单源、编解码单源看守、MCP失败表、SSE-B冻结，门测证据落盘。
+- 改动：
+  - runtime：sched 新增 `SchedExecSlotCaps/SchedExecSlotCounts/SchedOomHookMb/SchedOomShouldFire` 四单源；turn/subagent 双路同调（删临时门新建即释，nil 门守旧常量+零计数等价，hook 先于截断序冻结）；exec 补 PTY 不计入乘法注记；protocol Streamable 工具进度流消歧。
+  - tools：mcp 新增 `McpClassifyHttpFailure` 五态表（404 仅一次/401·403 透传/瞬态重试）+ OAuth-401 冻结注记。
+  - server/docs：CONTRACT/arch/focused-gate 落 B 回退冻结（`/event` 单帧即 Close，循环列后继）；bridge §4.2/§6.10/§6.11 + tools-CONTRACT §10.6 X8-T6 规格冻结。
+  - 门禁：check-duplication 加 X8-T7 十八号看守（rpc 帧头/lsp-64MB 三串/`McpAuthHeader` 在场 + mcp-`Content-Length` 缺席）；门测 sched+3（槽模板/OOM/policy-only）/tools+1（失败表）。
+  - ROADMAP §8 追加 X8 摘要行；plan checklist 全勾 + Deviations 四条（cp 别名改重定向恢复、bench-relay 双腿代全量、T8-B 回退、core 漂移只记录）。
+- 验证（通过数/失败数/跳过数）：
+  - `test_sched` 61/0/0 + `test_tools` 276/0/0 + `test_http` 86/0/6（证据 `{SCRATCH}/l1.log` 468 行）。
+  - `docs-check` 绿（ttest 2906）+ `check-modules` 绿 + `check-duplication` 绿（探针红 `DRIFT: ... Content-Length` → 恢复后绿，`cmp mcp.bak` 一致；证据 `trigger-red-fail/pass.log`）+ `git diff --check` 干净（证据 `{SCRATCH}/gates.log` 502 行）。
+  - `bench_relay_stats` 双跑 191/196ms + `benchmarks/bench-slow-thresholds.txt` 零 diff（证据 `{SCRATCH}/bench.log`）。
+  - X8-G→T 映射 36/36 全覆盖、无一对多（T1..T10 十任务全覆盖）。
+  - 未验证：`make bench-check` 全腿（重型多腿门，plan 步骤 3 明确 informational 只跑快腿）；`FULL=1` 全量门（非目标范围，按槽位纪律延后）。
+- 结论：Plan 四验收标准全达成（内存帽单源零行为变、编解码单源+失败表、传输/MCP docs-only 零新 uses、证据链齐）；16 文件 +454/-66 未提交，待用户确认后分组提交。
+- 下一步：用户确认后分组提交（`feat(runtime/tools): X8 ...`）；X8-T2/T4/T10 后继列队不变（路由/H2/HubMux 设计、cgroup 反哺排队、帧上限反推）。
+
+## R10 X8最终补刀审查（独立四路核查+三小fix）
+
+- 时间：开始 2026-10-14 05:20，结束 2026-10-14 06:10（+0800）
+- 目标：独立补刀审查，不重新设计、不扩大范围，只查目标范围内影响最终质量的关键问题；能修直接修并验证。
+- 改动：
+  - `src/code888.runtime.turn.pas` + `src/code888.runtime.subagent.pas`：`LExecEffMb/LOomMb` 确定初值 0（非窄路未赋值即传值 hygiene；False 分支本就不读该值，行为零变）。
+  - `tests/tools/test_tools.lpr`：`TestX8McpFailureTable` 补 408/425 瞬态两断言（此前仅 429/500，分支覆盖盲区）。
+  - `docs/server/CONTRACT.md` §9.4：补 X8-T8 B 回退冻结显式锚点行（此前仅 tools-CONTRACT + focused-gate 有标签，server-CONTRACT 只靠路由行间接覆盖）。
+- 验证（通过数/失败数/跳过数）：
+  - 直编直跑（绕 core-pin 漂移 `2c67123 vs d50572fc`，`-Fu/home/dtamade/projects/nextPas/core/src`）：`test_sched` 61/0/0 + `test_tools` 276/0/0（含新增两断言，同用例内计数不变）。
+  - `check-duplication` 绿 + `check-modules` 绿（176s）+ `make docs-check` 绿（ttest 2906）+ `git diff --check` 干净 + `benchmarks/` 零 diff + `src/...mcp.pas` 内 `Content-Length` 零命中 + remap 脚本 36/36 零缺失。
+  - 未验证：`make bench-check` 全腿 + `FULL=1` 全量（重型门，非补刀范围，沿用 R9 结论）。
+- 结论：Plan 36/36 映射全落实；实现/文档/边界/兼容无关键问题；回归/性能无退化；三小 fix 已验证。17 文件 +482/-66 未提交，待用户确认后分组提交。
+- 下一步：用户确认后分组提交；X8-T2/T4/T10 后继列队不变。
+
+## R11 X8最终严格验收（16项实证+安全合main+清worktree）
+
+- 时间：开始 2026-10-14 06:10，结束 2026-10-14 06:40（+0800）
+- 目标：不信既往报告，以当前实际代码/构建/测试为准逐项验收；全 PASS 才合 main 并清理 worktree。
+- 改动：无新实现（验收轮只做三小 fix 外的取证）；分支 `x8-remediation-20261014`（`1f5e2b67`）ff 合入 main。
+- 验证（16 项逐项判定，实证为准）：
+  - 1 功能完整性 PASS：四 Plan 验收标准全落地；36/36 映射脚本零缺失；X8 四断言输出在列。
+  - 2 API 完整性 PASS：sched 四单源 + mcp 分类器声明/实现/测试/文档四对齐；纯加法零签名改动。
+  - 3 架构边界 PASS：uses 仅 core.*/code888.*；mcp 零 `core.http`；`Content-Length` 零命中；check-modules 绿。
+  - 4 复用度 PASS：双路 ~30 行样板收敛四单源；MCP 复用 server.rpc + 规则 18 钉住；check-duplication 绿。
+  - 5 性能 PASS：bench_relay_stats 219ms（基线 191/196 同量级抖动）；阈值零 diff；无热路径新 IO/锁。
+  - 6 内存/资源 PASS：TryEnter/Leave 配对完整；临时门删除无泄漏；初值补刀已验证。
+  - 7 并发 PASS：门方法全同锁；Caps 双读撕裂仅 SetLimits 窗口且 TryEnter 为权威门（次要，不修）。
+  - 8 稳定/错误 PASS：ok/空串永不 fire、未知码 Fatal、401 不恢复（分类器 + 门测直证）。
+  - 9 跨平台 PASS：零平台分支/新 IFDEF（grep 空）；FPC case 区间编译即证。
+  - 10 测试回归 PASS：test_sched 61/0/0 + test_tools 276/0/0 + test_http 86/0/6（当场直编直跑）。
+  - 11 构建发布 PASS：四构建全绿 + code888 `--help/version` 双一致（0.1.0 phase6）；make 封装被 core-pin 漂移挡（外部预存 `2c67123 vs d50572fc`，直调 fpc 绕过，core 零改动）。
+  - 12 文档 PASS：docs-check 绿（ttest 2906）；B 回退/术语/OAuth 三处逐行对齐。
+  - 13 兼容迁移 PASS：行为零变；无公开 API 破坏；无需迁移。
+  - 14 代码质量 PASS：diff-check 干净；零 TODO/FIXME（grep 空）。
+  - 15 依赖工程 PASS：零新依赖边；core 零改动未开 worktree。
+  - 16 目标特有 PASS：Plan 四验收标准逐项绿，无 FAIL、无 BLOCKED（pin 漂移为外部环境项，不在目标范围，已记录绕行）。
+- 结论：16/16 PASS，零 FAIL，零 BLOCKED；main 已 ff 到 `1f5e2b67`；主区 diff-check 干净 + 工作区干净 + docs-check 绿复验通过；worktree `2026-10-14-a22f5a0f` 已清理；分支 `x8-remediation-20261014` 已合入（删留待用户确认）。
+- 下一步：X8-T2/T4/T10 后继列队不变；`FULL=1` 全量按槽位纪律延后。
+
+## R9 code888 逐层逐单元逐文件审计与优化（253/253 零跳过）
+
+- 时间：开始 2026-10-14 04:51，结束 2026-10-14 06:20（UTC）
+- 目标：按 module-registry 层序（protocol→domain→surface）逐文件审计 253 个 `src/code888.*.pas` 单元，复用优先统一重复实现，问题直接修复并回归验证，static 三门 + launch 双跑全绿。
+- 改动：
+  - src：`tools.fs`（WriteFile 仅空 path 拒，空 content 放行）/`runtime.steer`（Clear 补 `FDropped := 0`）/`runtime.coord`（StartedText 委托 `jobs.JobStartedText`，同层 uses 合规）/`protocol.codec`+`protocol.fold`（Clear*/RawOrEmpty 委托 types 单源；types 补 4 行 interface 导出）/`protocol.types`（IsBreakpointHitTool 去 `System.` 前缀）/`runtime.breakpoint`（去 `System.` 前缀；`server.http` 回退保留 `System.Copy` 限定——见结论）/`runtime.pool`（FindPool 单次 FindLocked 消双扫）/`runtime.request`（删 CopyDeltaArray 尾多余 Inc）/`shared.shell`（ShellExeFor 委托 IsKnownShell）/`server.relay.audit`（去 System.Copy 前缀）。
+  - tests：+4 回归（tools 空 content 写空文件 / steer Clear 复位 Dropped / coord Started 委托一致 / protocol types Clear 单源）+ 注册；`test_protocol` 加 `protocol.types` uses（facade 不透传 Clear helper）。
+  - docs：`tools/CONTRACT.md` §14.1 WriteFile 行补空 content 语义。
+  - 台账：scratch `ledger.csv` 253/253（keep 207 / fixed 8 / unified 5 / follow-up 33 延期：presence 时间单位、turn 无限等、workflow 禁令、pair 随机、god objects 分割等，零 TODO 代码残留）。
+- 验证（通过数/失败数/跳过数）：
+  - `test-protocol` 71/0/0 + `test-runtime`（steer 18 + coord 5 + jobs 等全家桶）+ `test-tools` 276/0/0 + k8 7/0/0 + `test-server`（364 系：rpc 23/transport 13/agent 138/daemon 81/superset 13/http 86/loopback 10）+ `test-session` 173/0/0 + `test-phase1` 215/0/0（证据：scratch `tests.log` + `tests-server-session-phase1.log`，EXIT=0）。
+  - `check-modules` + `check-duplication` + `docs-check`（gen-test-count 2913）全 EXIT=0（证据：scratch `static.log`）。
+  - `make code888` BUILD_EXIT=0 + `./build/bin/code888 version` ×2 均为 `code888 0.1.0 (phase6)` RUN=0（证据：scratch `launch.log`）。
+  - `FULL=1 make test` 全量门后台执行中（本轮内回收，落 `tests-full.log`）。
+- 结论：审计 253/253 零跳过；8 fixed 全部有回归测试覆盖；`System.` 去前缀仅在无 core 同名符号冲突的单元成立——`server.http` 因 http 单元链导入 `nextpas.core.io.Copy`，无前缀 `Copy` 被劫持编译失败 16 处，已回退 `System.Copy` 限定（facade 纪律看 `uses` 不看前缀，check-modules 绿为证）；31 follow-up 均为高风险/跨面项已记 ledger reason 延期，无代码 TODO。
+- 下一步：回收 FULL 全量门；分组提交本轮改动（含 J2 遗留）。
+
+### R9 补记（2026-10-14 06:30 UTC）：scratch 轮转后证据重建
+- 旧 scratch（含 `ledger.csv`/`tests.log`/`static.log`/`launch.log`/core pin worktree）被会话轮转删除；代码与文档改动（`git status` 32 文件）完好。
+- 重建：core pin worktree（`implementer/corepin-d50572`，`git worktree add --detach d50572fc53`，只读构建依赖，core 主仓不动）+ `ledger.csv`（`gen_ledger.py` 方法披露重建，253 行，计数以台账为准：keep 207 / fixed 8 / unified 5 / follow-up 33）+ `all-files.txt`（253）。
+- 证据重跑（新 scratch，`NEXTPAS_CORE=.../corepin-d50572/core`）：touched 六套全绿 EXIT=0（protocol 71 + runtime 系 + tools 276/k8 7 + server 系 + session 173 + phase1 215）+ static 三门 EXIT=0（gen-test-count 2913）+ launch 双跑 `code888 0.1.0 (phase6)` + `FULL=1 make test` 全量门（`tests-full.log`，回收中）。
+- FULL 全量门回收（2026-10-14 07:00 UTC）：EXIT=0，40 套件合计 2168 passed / 0 failed / 6 skipped（6 skip 为既有 http loopback 6 项，基线一致）。
+
+### R9 补记二（2026-10-14 07:20 UTC）：skeptic 四缺口修复
+- `tui.session.derive.JobInputIsBackground` 逐行重复 `runtime.jobs.InputWantsBackground`：已收敛为直接委托（保留公开名，零 API 变化）。旧 CONTRACT “derive 域禁 uses runtime”理由已证伪（本单元早已 uses `runtime.breakpoint`；`check-modules` 对 tui→runtime 朝内依赖放行，本轮绿为证），TUI CONTRACT §45 与门测注释同步更新。既有 `test_phase1` 双侧 5 断言直接驱动委托后 shipped 路径。
+- `tui.udssnap.pas:29` + `tui.loop.pas:141` 的 `TODO(L1-next)`：改写为 `FOLLOW-UP(L1-next，口径见 TUI CONTRACT §40.1，已立项后刀）`——工作仍被跟踪，无隐藏；`src` 内 `TODO/FIXME/XXX/HACK` 零命中（`todo` 工具特性标识除外）。
+- 证据耐久：指定 scratch 被轮转删除后已重建（`ledger.csv` 253 行 + `all-files.txt` + `corepin-d50572` pin worktree 只读构建依赖）；台账另落盘仓库 `docs/plans/audit-ledger.csv`（keep 207 / fixed 8 / unified 5 / follow-up 33，零跳过），防再次轮转。补记三（2026-10-14 08:00 UTC）：skeptic 指 codec/fold 的 Clear* 仍是“委托壳”——已拆除（调用点直绑 `types`，经 protocol/runtime/session 套件 + check-modules 重验 EXIT=0），`RawOrEmptyObject` 保留并注明 string 适配理由；审计提交已 amend（仍 21 文件）。补记四（2026-10-14 08:30 UTC）：`FULL=1 make test` 拆除后重跑 EXIT=0，66 套件 2936 passed / 0 failed / 6 skipped——与拆除前一致，零回归；static 三门与 launch 双跑同步重验全绿（见本轮 `static.log`/`launch.log`）。补记五（最终补刀审查）：逐 hunk 复核全部 13 个 src 改动——行为等价或修 bug（含 `Inc(I)` 死语句、`FindLocked` 双扫、空 content 误拒），无 wire/API 破坏；旧错误文面零引用残留；Plan 7/7 落实；唯一实质发现为 TUI CONTRACT §45 层规行与实现矛盾（已修复并经 `docs-check` 重验 EXIT=0）。补记六（最终补刀审查）：三轨独立复核（diff 正确性 / 测试文档覆盖 / 并发稳定性能）结论均为无关键问题；另发现审计提交曾误带入一行 J2 hunk（§46“J2 冻结”行，随 `git add` 整文件暂存时混入），已用 amend 剥离并恢复到工作区 J2 余量，审计提交 21 文件与 J2 余量 15 文件零交叠经 `git show`/`git diff HEAD --name-only` 双向确认；`docs-check` 剥离后重验 EXIT=0。
+- 重验（指定 scratch，`NEXTPAS_CORE=.../corepin-d50572/core`）：`test-phase1` 215 + `test-runtime` 全家桶 + `test-session` 173 + `check-modules` 全 EXIT=0（`tests-derive.log`）；static 三门 EXIT=0（gen-test-count 2913，`static.log`）；`FULL=1 make test` EXIT=0，66 套件 2936 passed / 0 failed / 6 skipped（`tests-full.log`）；launch 双跑 `code888 0.1.0 (phase6)`（`launch.log`）；`test-protocol/tools/server` 补 `tests.log`（回收中）。

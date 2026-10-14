@@ -204,14 +204,6 @@ begin
   Inc(B.ToolPartCount);
 end;
 
-procedure ClearToolCall(var C: TToolCall);
-begin
-  C.Id := '';
-  C.Name := '';
-  C.Input := '';
-  C.Status := tsPending;
-end;
-
 function InitAssistantBuild: TAssistantBuild;
 begin
   Result.TextAcc := '';

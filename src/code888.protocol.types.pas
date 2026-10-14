@@ -97,7 +97,7 @@ type
     Idempotent: Boolean;    { 幂等，安全重试 }
     NeedsConfirm: Boolean;  { 执行前需用户确认 }
     Timeout: Integer;       { 超时毫秒；0=默认 }
-    Streamable: Boolean;    { 支持进度流式 }
+    Streamable: Boolean;    { 支持进度流式（工具进度流，与 MCP 传输 Streamable HTTP 无关，见 X8-G30；禁以本位当传输落地证据） }
     IsReadOnly: Boolean;    { 只读，不改变外部状态 }
   end;
 
@@ -210,6 +210,11 @@ type
   TToolResultArray = array of TToolResult;
 
 { ── 构造 ─────────────────────────────────────────────────────────────── }
+
+procedure ClearToolCall(var C: TToolCall);
+procedure ClearToolResult(var R: TToolResult);
+procedure ClearPartPayload(var P: TPart);
+function JsonObjOrEmpty(const S: TOwnedJson): TOwnedJson;
 
 function MakeTextPart(const AText: string): TPart;
 function MakeThinkingPart(const AText: string): TPart;
@@ -403,7 +408,7 @@ end;
 function IsBreakpointHitTool(const ATool: string): Boolean;
 begin
   Result := (ATool <> '') and
-    (System.Copy(ATool, 1, System.Length(kBreakpointHitPrefix)) =
+    (Copy(ATool, 1, Length(kBreakpointHitPrefix)) =
       kBreakpointHitPrefix);
 end;
 
@@ -411,8 +416,8 @@ function BreakpointHitIdOf(const ATool: string): string;
 begin
   if not IsBreakpointHitTool(ATool) then
     Exit('');
-  Result := System.Copy(ATool, System.Length(kBreakpointHitPrefix) + 1,
-    System.Length(ATool));
+  Result := Copy(ATool, Length(kBreakpointHitPrefix) + 1,
+    Length(ATool));
 end;
 
 function MakeApprovalKey(const AToolName, AInputJson: string): string;

@@ -521,6 +521,45 @@ if [ -f "$SRC/code888.runtime.retry.pas" ]; then
   fi
 fi
 
+# 18. X8-T7 编解码单源守卫（成帧上限/组包错串/Bearer 口径差值钉住；
+# MCP 不写第三套成帧/组包；改上限先改门测 + 本规则）。
+# 成帧上限差值冻结：server.rpc 经 RPC_MAX_FRAME_HEADER（见 code888.server.base
+# CODE888_RPC_MAX_FRAME_HEADER 单源），lsp.codec 64MB 帧帽 + 16MB 读缓冲帽；
+# 双源并存为冻结态（MCP stdio 复用 server.rpc，不写第三套）。
+if [ -f "$SRC/code888.server.rpc.pas" ]; then
+  if ! strip "$SRC/code888.server.rpc.pas" | grep -q "RPC_MAX_FRAME_HEADER"; then
+    echo "DRIFT: code888.server.rpc.pas 缺 RPC_MAX_FRAME_HEADER 单源（X8-T7）"
+    fail=1
+  fi
+fi
+if [ -f "$SRC/code888.tools.lsp.codec.pas" ]; then
+  if ! strip "$SRC/code888.tools.lsp.codec.pas" | grep -q "64 \* 1024 \* 1024"; then
+    echo "DRIFT: code888.tools.lsp.codec.pas 64MB 帧帽改动（X8-T7 差值冻结，改上限先改门测）"
+    fail=1
+  fi
+  for s in "lsp: bad response json" "lsp: id mismatch" "lsp: no result"; do
+    if ! strip "$SRC/code888.tools.lsp.codec.pas" | grep -qF "$s"; then
+      echo "DRIFT: code888.tools.lsp.codec.pas 组包错串丢失 $s（X8-T7）"
+      fail=1
+    fi
+  done
+fi
+# Bearer 口径：server.http ExtractBearer/ExtractAuthToken 为解形单源，
+# tools.mcp McpAuthHeader 为构形；MCP HTTP 鉴权抄 server.http 形状（X8-T6）。
+if [ -f "$SRC/code888.tools.mcp.pas" ]; then
+  if ! strip "$SRC/code888.tools.mcp.pas" | grep -q "function McpAuthHeader"; then
+    echo "DRIFT: code888.tools.mcp.pas 缺 McpAuthHeader 构形（X8-T7）"
+    fail=1
+  fi
+fi
+# MCP 第三套成帧禁令：tools.mcp 内出现 Content-Length 自拼即红
+if [ -f "$SRC/code888.tools.mcp.pas" ]; then
+  if strip "$SRC/code888.tools.mcp.pas" | grep -q "Content-Length"; then
+    echo "DRIFT: code888.tools.mcp.pas 自拼 Content-Length（MCP 成帧复用 server.rpc，不写第三套，见 X8-T7）"
+    fail=1
+  fi
+fi
+
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"
 fi

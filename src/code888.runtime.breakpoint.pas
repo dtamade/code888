@@ -127,9 +127,9 @@ begin
   { P2-17 tool-name-only 兜底：exact 未命中时，裸 tool 名条目命中该 tool
     全调用。tool 名取 key 首个 ':' 之前（MakeApprovalKey 形恒 `tool:json`；
     无 ':' 即整串——调用方恒传此形，无 ':' 形不误宽匹配别家 key）。 }
-  C := System.Pos(':', AApprovalKey);
+  C := Pos(':', AApprovalKey);
   if C > 1 then
-    LTool := System.Copy(AApprovalKey, 1, C - 1)
+    LTool := Copy(AApprovalKey, 1, C - 1)
   else
     LTool := AApprovalKey;
   for I := 0 to High(R.Entries) do
@@ -160,14 +160,14 @@ end;
 function BreakpointSnapshot(const R: TBreakpointRegistry): TBreakpointRegistry;
 begin
   Result := Default(TBreakpointRegistry);
-  Result.Entries := System.Copy(R.Entries, 0, System.Length(R.Entries));
+  Result.Entries := Copy(R.Entries, 0, Length(R.Entries));
 end;
 
 function BreakpointListNote(const R: TBreakpointRegistry): string;
 var
   I: Integer;
 begin
-  if System.Length(R.Entries) = 0 then
+  if Length(R.Entries) = 0 then
     Exit(BreakpointEmptyNoteText);
   Result := '';
   for I := 0 to High(R.Entries) do

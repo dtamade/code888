@@ -7903,5 +7903,198 @@ git status --short && git worktree list
 - `server.relay.stats` 是否拟兼 LLM 网关遥测载体 `[未验证]`，本章按不兼处理（provider 本地聚合，不跨域）。
 - `NEXTPAS_CORE WriteAtomic` 与 FTS 语义 `[未验证]`，本章不依赖。
 - 全量 `make test` 与 bench 本章 `[未重跑]`（重型构建按槽位纪律延后，证据以收尾环节为准）。
+# 目标8 Core传输与执行上限反哺整改 Plan（X8-series · 2026-10-14 · 现行单源）
+
+> 关系声明（一事一主源）：本章为目标8 `QUIC门面 + 进程内存帽 + MCP Streamable通道` 的**执行单源**。前任 Q 章（2026-10-07 quic）、V 章（2026-10-08 quic转验收）、B 章（M14-L4双边对标）、R 章（L5 hub深化）、F 章（isReplay打磨）、D 章（D37接线）、T 章（TUI树）保持不动为历史证据；本章只新增 X8-G/X8-T，不与之竞争“实施单源”。bridge §4.2（QUIC重入规格）、§6.11（T8连接复用B分支）、§6.10（EQ/GQ队列）仍为跨仓指针，本章不复制语义，只引用。
+> 主模块序：`server`（传输/Streamable）→ `runtime/tools`（内存帽）→ `provider`（出站装配），一次一模块；core 改动按 AGENTS.md #7 先开 worktree，本章落盘轮零 core 改动不开 worktree。
+> 纪律：底层只 `nextpas.core.*` facade，禁 RTL 直用；关键设计写借鉴/拒绝/理由，实现不 `uses` 对照仓；pin 单源 `NEXTPAS_CORE.pin`（现行 `rev=d50572fc532e69cdb4b345598c7160947d4eff14 date=2026-10-13`）。
+
+## X8-0. 基线事实（2026-10-14 只读证据，不猜）
+
+- pin 与构建：`NEXTPAS_CORE.pin:80-81` 现行 rev/date；`Makefile:42` `NEXTPAS_CORE ?= $(abspath $(ROOT)/../nextPas/core)` 经 `-Fu$(CORE_SRC)` 消费；core 公共 `nextpas.core.http.pas:639-651` 仅 `UpgradeWebSocket/ConnectWebSocket/StartSSE/NewHttpServer/NewHttpClient`，零 `quic/h3/UdpDial/WebTransport` 符号（grep 零命中）。
+- core 零件冻结：`nextpas.core.net.quic.*` 19 单元为协议栈零件（`net.quic.conn.pas:1-36` 头注“0-RTT/Key Update/迁移/VN 后续不做”）；`http.impl.h3.pas:1-14` + `http.impl.h3.client.pas:1-19` 头注冻结为 TCP 回环 framing（`not QUIC-UDP`）。bridge §4.2:240-241 只读结论“门面未到达”成立。
+- 出站面：`provider.assemble.pas:132,160-167` 唯一例外 `http.impl.h1.client` 经 `NewH1ClientTransport(Timeout=30000)` 装配；`provider.http.pas:27-42` `THttpLLMTransport` 仅 uses `http.base/intf/headers/message`；`provider.transport.pas:53-95` `RoundTrip/OpenSSE/ISSEErrorAware/ISSERetryHint/ISSECancel` 缝。LLM 出站走 H1，QUIC 零消费。
+- relay 参照冻结：`server.relay.dial.pas:1-16,163` 只经 `ConnectWebSocket`（P0-2 起留仓参照，daemon 不拨号）；`server.relay.link.pas:1-49,77-89,757-989` 单线程半双工 + 存续期唯一看守，`Transport` 仅统计键（`:82`），拨号恒 WSS（`:814`）；`config.pas:322,331` + `link.pas:233-238` `HubTransportEffective` 单源，`quic` 键零值可读可记零拨号。禁令门 `scripts/check-modules.sh:302-312`（`impl/ext` 一律禁，`h1.client` 仅 provider）有效。
+- 门测：`tests/server/test_http.lpr:625 TestRelayTransportGate / :2581 TestRelayQuicBaselineFrozen / :2613 TestRelayQuicEffectiveMatrix / :4161 TestReentryQuicFacade（CODE888_TEST_QUIC_FACADE 缺席 Skip）`；`focused-gate.md:282,284` 指针-only；`CONTRACT.md:360,368` 转交禁直链。
+- 内存帽已落地：`config.pas:379-430` 四 resolve（mem 0→512/64..8192，cpuS 0→60/5..3600，quota 0=关/1..400，oom 0=继承）；`runtime.env.pas:46-55,304-343` 存储 + `ApplyExecLimits/BuildExecCtx` 唯一出口；`runtime.config.pas:264-269` TOML 装配 + `:22-90` 引擎自保 -200 幂等 fail-soft；`cli.serverops.pas:112-161` 启动 fail-closed exit3 + 快照；`cli.support.pas:410-483` doctor 第6行；`tools.exec.pas:63-99,1195-1243,1245-1291,1462-1491,1559-1608,1630-1654` pre-spawn 拒 + 双路径恒 `NewProcessGroup/TimeoutGrace/MemoryLimitBytes/CpuQuotaPct/OomScoreAdj/CancelToken` + `ExecMaxOutputFor=min(64MiB,memCap)` + 溢出落盘 `.code888/artifacts/exec-overflow-*.txt(:243-279)`；`runtime.sched.pas:60-100,165-180,626-678,718-726,822-1003` 全局16/144 + 六通道 + `(running+1)×memMb ≤ RAM×60%` 除法形 + 未配帽回落 D37 + `SchedExecEffectiveMb` 单源 + 叶锁；双接线 `runtime.turn.pas:853-909` vs `runtime.subagent.pas:1341-1384`；`tools.errors.pas:28,99-102` OOM 具名；bridge §6.10 EQ3/EQ4 已合流已消费，EQ1/EQ2 书面 defer。
+- MCP 现状：`tools.mcp.pas:1-22,42-47,70-73,100-171,352-358` 定义/状态/装配面（`Url` 仅登记，`Command` 仅登记，握手纯内存，OAuth 纯函数，头注“wire 后继不虚构”）；`server.http.pas:83-91,159-238` `/rpc` 单次 `application/json` + `/ws` 双向 + `/event` GET 单帧即 Close；`server.rpc.pas:60-70,160-343,350-438` 编解码 + 帧（8MiB/CRLF-only）；`server.transport.pas:33-83` 双 deadline + 退避桶；`tools.lsp*.pas` 有 `core.process` 实传对照；`tools.fetch.pas:11,29-30` 唯一 client 白名单。`grep Mcp.*session|mcp-session|Last-Event|resum` MCP 零命中；`Streamable` 一词双义（`protocol.types.pas:100` 工具进度流 vs `mcp.pas:45` 传输）。
+- 三仓对照（2026-10-14 只读 HEAD：codex@b12ac84be / opencode@ba82b370c1 / grok-build@2bdd1d6a，实现不 uses）：三家一致无真 QUIC（quinn/h3 零一手封装）；内存帽皆半截（codex 仅输出帽 + RLIMIT_CORE=0，opencode 仅逻辑 bound + 三态，grok 远端 `memory_limit_bytes` + 本地 cgroup 围栏 + OOM 梯度 + 四列遥测）；Streamable 成熟形为 rmcp StreamableHTTP 主 + legacy SSE 兼容 + 探活不用 GET + 404 仅恢复一次 + 401 不恢复 + capped 退避 + 15s 心跳/onActivity + `\n\n` 切帧 + 帧上限 + counting_server/arm_* /sse flood 夹具。详见附录 X8-A。
+- 门禁：四件套齐（server/provider/tools/runtime README+CONTRACT+ARCHITECTURE+focused-gate）；验证分级 design-conventions §10（L1 受影响套件 / L2 全量仅三处 / L3 bench 仅三处）；bench 默认 6 腿（phase1/tui/turn/turn_real/reactor/relay_stats）+ THR 双层门；`check-duplication.sh` 零 `tenant|replay|relay|stats` 外本章新增前无 X 规则。
+
+## X8-1. 问题—根因—目标总表（全部有行级证据，每行必有任务与验收）
+
+| ID | 问题（证据） | 根因 | 目标形态 | 任务→验收 |
+|----|--------------|------|----------|------------|
+| X8-G1 | 出站 QUIC-UDP dial facade 缺席（公共 http.pas 零 quic 符号；net.quic 为零件，h3 为 TCP 回环） | core 侧协议栈未收敛为可消费 facade | docs-only 冻结保持 + 重入三要素模板（rev40hex+date+core 落定门测名 + 本仓 gated3 在场绿），缺一即 fail-closed exit3 不静默回落 | X8-T1→A-X8-1 |
+| X8-G2 | 路由感知选路缺席（无按完整 URL 选路/≤16 缓存/逐跳重选/跨 origin 脱敏；codex `http-client/README:8,80-105` 对照） | 出站装配散在 provider/fetch/relay 三处，无选路面 | `TRouteSlot` 接口位 + 重定向逐跳重选 + 跨 origin 脱敏规格冻结；QUIC 只留插槽不付今天账 | X8-T2→A-X8-2 |
+| X8-G3 | 共享 H2 + 无池 H1 逃生缺席（毒化连接可传染后续；grok `shared_http.rs:36-55,160-171,447` 对照） | 常驻 client 无毒化隔离与 kill-switch | `TSharedH2` 常驻 + `TNoPoolH1` 逃生 + 环境旋钮/kill-switch 规格；构建失败不缓存 | X8-T2→A-X8-2 |
+| X8-G4 | Hub 单线多会话未成池（link 单常驻线程；grok `hub.rs:8,209` `(url,principal)` 复用对照） | 每 link 独立拨号，无会话复用面 | `THubMux` 按 `(url,principal)` 一线多会话规格（先包 WSS 再换底，禁每消息建线程） | X8-T2→A-X8-2 |
+| X8-G5 | T8 连接复用 B 分支 defer 正确但缺量化重入判据（bridge §6.11 只写“owner 评审或 bench 热点时另立 A 分支”） | 重入条件无可量门 | B 保持 + A 重入判据冻结（pool 锁开放评审 或 同路由复用命中可测差值 + `PoolHit` 计数 + entry-relative 门测） | X8-T1→A-X8-1 |
+| X8-G6 | `hub.transport=quic` 键仅审计 + Gate 退役后重入需重建（P0-2 后无独立 `RelayTransportGate`，仅 `HubTransportEffective` 直断） | P0-2 退役时门随实现同退，未留重入钩 | 到达刀重建 `RelayTransportGate(quic, QuicFacadeAvailable)` 纯面 + `Gate(quic,False)` 启动拒 exit3 形状冻结，本轮零实现 | X8-T1→A-X8-1 |
+| X8-G7 | 白名单冻结正确但需 pin 模板三要素保持（check-modules:302-312 现行 `ConnectWebSocket` 唯一面） | 到达前放行即破门 | 到达刀才新增确切落定 facade 名，本轮不放行新 `uses`（registry + bridge 同步登记为前置） | X8-T1→A-X8-1 |
+| X8-G8 | 无 RSS 上限（全仓仅 `MemoryLimitBytes(RLIMIT_AS)/Job`，无 RSS 轮询/kill；bench 仅测 RSS 非帽） | RLIMIT_AS 控地址空间不控常驻，allocator 下易误杀故三家皆不用硬帽 | core 反哺排队：cgroup `memory.max` + 输出封顶 + OOM 分数三件套代替 `RLIMIT_AS/RSS` 硬帽；本仓先有数字契约 + 可观测 | X8-T4→A-X8-4 |
+| X8-G9 | 无 cgroup 内存控制器直控（CPU 有配额池，内存无对应池） | 内存 enforcement 面缺席 | 同 X8-G8 排队，规格先行（`memory_limit_bytes: UInt64 option` 本地先 admission + 遥测分母） | X8-T4→A-X8-4 |
+| X8-G10 | 总量聚合只到 `(running+1)×单帽`，无 turn 级多 exec 总和实时追踪/跨 turn 累积账本（仅 token 预算） | 准入只看单帽乘法，不看并发总和 | 本仓 docs-only 冻结“总量账本列后继”，core 侧随 cgroup 面同排队；本轮不做总量账本 | X8-T4→A-X8-4 |
+| X8-G11 | 终端 PTY 内存未联动（`kTermSpoolCap=1MiB环形+kTermMaxSessions=32 exec.pas:142-150` 不计入帽） | PTY spool 与 exec 帽两本账 | 本仓收敛：PTY 上限记入 doctor/注释 + 准入注记“PTY 不计入乘法”，总量随 X8-G10 后继 | X8-T3→A-X8-3 |
+| X8-G12 | RAM 准入样板双路重复各 ~30 行（`turn.pas:853-909` vs `subagent.pas:1341-1384` 快照→有效化→判定→TryEnter→finally） | 两接线各写一次同一判定序 | `WithExecSlot` 模板单源（turn/subagent 同调），行为零变 | X8-T3→A-X8-3 |
+| X8-G13 | OOM 上报双路样板未共享（判定→hook→截断序各写 ~10 行，曾不一致） | 缺共享 helper | `ReportOomIfNeeded` 单源（判定+hook+截断序），双路同调 | X8-T3→A-X8-3 |
+| X8-G14 | OOM hook Mb 取值存疑（`turn.pas:942` 与 `subagent.pas:1414` 现为 `SchedExecEffectiveMb(0)` 恒512字面） | 快照有效值未透传 | 抽取时核对：取快照有效值，缺快照才回落默认；门测钉住 | X8-T3→A-X8-3 |
+| X8-G15 | `SchedExecRamBytes` 热路径成本未验证（每准入一次调 procinfo，是否缓存未亲读） | 热路径未量 | 只读审计 + 微测占位（命中率/耗时只记不卡），缓存当且仅当实测热点才加 | X8-T5→A-X8-5 |
+| X8-G16 | policy-only 下 `OutOfMemory` 恒假 + hook 永不 fire 无显式门测（`platform_process_memory_limit_supported=False` 宿主） | 结构正确但无观测钉住 | 补 policy-only 恒假门测 + doctor `kernel=policy-only` 口径冻结 | X8-T5→A-X8-5 |
+| X8-G17 | 子 OOM 继承 0 vs grok 重置策略差（本仓子保持 0=继承；grok `daemonize:62-65,100-132` 子默认重置 + server -900 > proxy -500 > user 0 梯度） | 杀谁不杀谁未成梯度 | 本仓：引擎 -200 已有；子默认重置列 core 反哺候选（EQ4 后继），本轮书面冻结不改行为 | X8-T5→A-X8-5 |
+| X8-G18 | macOS RLIMIT_AS 实测有效性未验证（CONTRACT §10.2 明示以 core 门面为准） | 平台差异未实测 | docs-only 注记 + core 门面为准，本轮不立新门 | X8-T5→A-X8-5 |
+| X8-G19 | POST+SSE 单 POST 长流缺席（`/rpc` 单次 200 json；`/event` GET 单帧即 Close `http.pas:159-238`） | 入站 HTTP 只有单次/单帧，无常驻流循环 | MCP wire docs-only 规格：POST 可升级 `text/event-stream` 长流 + GET 独立流端点订阅循环（复用 core `StartSSE/ISSEEventWriter`），本轮零 wire 实现 | X8-T6→A-X8-6 |
+| X8-G20 | Content-Type 协商缺席（MCP 侧零引用；provider 读侧 `text/event-stream` vs `/rpc` 写回 `application/json` 各一端） | MCP 无协商面 | 规格冻结：`Accept: application/json, text/event-stream`（opencode/grok 同形）+ 非 200/非流/超大帧/坏 JSON 转错并 `reader.cancel()` | X8-T6→A-X8-6 |
+| X8-G21 | `Mcp-Session-Id` 缺席（全仓零命中；agent `(tenant,sessionId)` 为另一域） | 传输会话面缺席 | 规格冻结：MCP 会话头独立于 agent 路由键，不复用充数；404 会话过期仅恢复一次 | X8-T6→A-X8-6 |
+| X8-G22 | Resumability 缺席（`Last-Event-ID`/outbox/未 ack 窗 MCP 零命中；relay outbox 为 hub 域不可直接复用） | 重放面缺席 | 规格冻结：`Last-Event-ID` 重放/outbox/窗形状借 relay 纯面（`TRelayOutbox128/Unacked32/cursor`）但另立 MCP 语义，不直复用 | X8-T6→A-X8-6 |
+| X8-G23 | GET SSE 订阅循环缺席（`/event` 无循环/无白名单过滤，对比 TCP `subscribe` 有 `FSubKinds`） | 写侧无流循环 | 骨架任务：GET 流端点循环复用 core SSE writer + 白名单过滤 + 15s 心跳/onActivity 双保活（X8-T8 实现或 docs-only 二选一，见 T8 裁决） | X8-T8→A-X8-8 |
+| X8-G24 | init/handshake wire 缺席（`McpInitBegin/AddHandshake/Finish/Complete` 纯内存，`AEndpoint` 仅字符串） | 无 HTTP 往返 | 规格冻结：发现→握手→恢复分层（codex rmcp 同形），wire 落地前不虚构可用 | X8-T6→A-X8-6 |
+| X8-G25 | stdio 拉起缺席（`TMcpServerDef.Command` 仅登记，无 `core.process` spawn/管道/帧循环，对比 lsp 有实传） | 执行接线缺席 | 规格冻结：复用 `core.process` + `server.rpc` 帧（不写第三套），落地前禁直链 `http`（TC-DEP） | X8-T6→A-X8-6 |
+| X8-G26 | OAuth wire 缺席（`McpOAuthCan/Step` 纯函数，头注“传输为后继”） | 有意推迟 | 保持纯函数 + 薄寄存，wire 列后继；401 不恢复透传转工具错（codex recovery 同形） | X8-T9→A-X8-9 |
+| X8-G27 | Content-Length 成帧 ×2 双源（`server.rpc:350,390-438` 8MiB/CRLF-only vs `lsp.codec:153-209` 64MB/大小写不敏感） | 两域各写一次成帧 | 收敛到 `server.rpc` 单源（lsp 侧委托或守卫钉住差值，MCP stdio 不写第三套） | X8-T7→A-X8-7 |
+| X8-G28 | JSON-RPC 组包 ×2（`server.rpc Encode/Decode` 严格 -32600 vs `lsp.codec Build/Parse` 自定错串） | 同一 jsonrpc2.0 双实现 | MCP wire 复用 `server.rpc`，lsp 侧差异守卫冻结（不强行合并不兼容面） | X8-T7→A-X8-7 |
+| X8-G29 | Bearer 解析 ×2（一构 `McpAuthHeader` vs 一解 `ExtractBearer/ExtractAuthToken` 大小写/空串口径各写） | 构造与解析分离 | 统一到 `server.http` 形状（MCP HTTP 鉴权抄 `ExtractBearer→?auth_token?→401/-32001` + 最小豁免），构造侧委托 | X8-T7→A-X8-7 |
+| X8-G30 | `Streamable` 一词双义（protocol 工具进度流 vs mcp 传输） | 同词不同义 | 术语冻结 + 注释消歧，禁以工具 `Streamable=True` 当传输落地证据 | X8-T7→A-X8-7 |
+| X8-G31 | sessionId 双域混淆风险（agent 路由 + gate 串行 vs MCP 传输会话） | 同名不同义 | 冻结：MCP `Mcp-Session-Id` 不可复用 agent `sessionId` 语义充数（X8-T6 规格引用） | X8-T6→A-X8-6 |
+| X8-G32 | SSE 读侧已收敛 vs 写侧无流循环（`provider.sse` 已委托 core `ParseSSE`，`/event` 仅 `WriteEventSimple一次+Close`） | 读单源已成，写无循环 | 写端补循环只经 core SSE writer（X8-T8），不在 `server.http` 内打补丁第二套 | X8-T8→A-X8-8 |
+| X8-G33 | bench 缺传输/内存/流故障注入（无 counting_server 线行为/毒池逃生/cgroup 缺席 skip/OOM 排序/SSE 洪水/arm_* 矩阵/帧超限三边界） | 只能靠故障注入证明的三者无夹具 | 测量占位：counting_server + `arm_*_failure` + `repro_sse_flood` 黑盒 + 缺席 skip（只记不卡起步，基线落盘后下轮定门） | X8-T10→A-X8-10 |
+| X8-G34 | 帧上限数字无 bench 反推（opencode 16MB 不可照抄） | 常量移植风险 | 上限经 `nextpas.core.bench` + 真机内存帽反推，规格先占位不钉数 | X8-T10→A-X8-10 |
+| X8-G35 | 401 自动恢复拒绝需钉住（codex 已证伪：401 不恢复/403 透传/404 仅一次） | 正确语义无门测 | 失败表门测：404 恢复一次、401/403 透传不重试、瞬态 HTTP 与 JSON-RPC 分层重试 | X8-T9→A-X8-9 |
+| X8-G36 | 中断三态分离需核对（opencode `ToolFailure`/中断/缺陷不可互吞；本仓 `Cancelled/TimedOut` 优先 + spawn 前归一已做，宽 catch 待查） | 取消语义不清则帽/超时不可测 | 全仓扫宽 catch 包 execute（禁吞中断），`abort→cancelAll` 双发 + `reader.cancel` 必 finally | X8-T9→A-X8-9 |
+
+借鉴/拒绝（实现不 uses 对照仓，引用不搬运）：借 codex 路由池 + 有界背压 + 探活不用 GET + 404/401 表 + 输出封顶；借 opencode 两段分离（Framing 字节/帧）+ 生产者 cap/注册表 bound 分权如实报损 + 中断三态 + 心跳/onActivity + 失败转 `ClientError`；借 grok 共享 H2 + 无池 H1 逃生 + kill-switch + Hub 单线复用 + `memory_limit_bytes` 数字契约 + OOM 梯度 + 四列遥测 + `McpHttpClient` 退避 + fake streamable 矩阵。拒绝真 QUIC 依赖（三年协议不付今天账，先立选路/逃生/可观测）、拒绝 Chromium 共享池直用（长 SSE 污染普通池，必须物理隔离）、拒绝 `RLIMIT_AS/RSS` 硬帽（cgroup 三件套代替）、拒绝 16MB 照抄（bench 反推）、拒绝 401 自动恢复。超越点：路由感知门面 + QUIC 插槽先立契约；配额数字契约 + 执行分档 + cgroup 围栏 + OOM 梯度 + 四列遥测一次配齐；`Expiration+Outcome` + 三态统一为 Pascal 可测性代差；本地闭环可告警计数三件套（沿 F 章）。
+
+## X8-2. 整改任务（问题→方案→验收一一对应）
+
+### X8-T1 传输重入冻结（X8-G1/G5/G6/G7，P0，docs-only）
+- 问题：门面未到 + B 分支判据缺 + Gate 退役 + 白名单保持。
+- 根因：core 未收敛；重入钩随实现同退；放行即破门。
+- 目标形态：bridge §4.2 规格 + pin 三要素 + registry 登记 + `Gate(quic,True)` + gated3 在场绿五件齐才重入；B 分支 A 重入判据冻结；`Gate(quic,False)` 启动拒 exit3 不静默回落。
+- 方案：只改 3 份文档（bridge §4.2 / CONTRACT §9.4 出站行 / focused-gate 指针行）各 1-3 行：A 判据句 + Gate 重建钩句 + 白名单“本轮不放行新 uses”句；不改 pin 值，不改 src。
+- 范围：上列文档；不碰 `relay.dial/link` 逻辑、不碰 `check-modules.sh`。
+- API/架构调整：无；到达刀才新增确切 facade 名 + registry server 行登记。
+- 前置依赖：X0 证据已齐；与 X8-T6 并行可。
+- 测试与验证：`make docs-check` 绿；`grep -n "Gate(quic" docs/server/CONTRACT.md docs/nextpas-core-bridge.md` 命中；`CODE888_TEST_QUIC_FACADE=` 缺席 `TestReentryQuicFacade` Skip 绿（L1 `test_http` 单腿）。
+- 性能要求：无。兼容性：零（键仍只审计）。完成标准 A-X8-1：上列 grep 命中 + docs-check 绿 + 缺席 Skip 绿。
+
+### X8-T2 传输门面最佳形态设计（X8-G2/G3/G4，P1，docs-only 先行，代码另刀）
+- 问题：无选路/无逃生/无 Hub 复用池。
+- 根因：装配散三处，无选路面；常驻无毒化隔离；每 link 独立拨号。
+- 目标形态：`TRouteSlot`（`BuildClient(url,routeClass)/Get(url)` + 逐跳重选 + 跨 origin 脱敏）+ `TSharedH2` 常驻 + `TNoPoolH1` 逃生 + 环境旋钮/kill-switch + `THubMux(url,principal)` 一线多会话 + `TQuicSlot` 接口位；QUIC-ready 不 QUIC-first。
+- 方案：docs-only 设计页（`docs/server/ARCHITECTURE.md` 传输节增量或 `docs/plans/codeServer888.md` §13.1③尾注记，二选一落定，≤40 行）+ core 反哺候选登记（bridge §6.10 队尾，不开 worktree）；本轮零 src 新建（`code888.transport` 抽取待 ≥2 处重复装配实证后另刀，YAGNI 保持）。
+- 范围：上列文档 1 处；不新建单元、不改 provider/fetch/relay 装配。
+- API/架构调整：无（设计冻结，接口另刀评审后才进 registry/bridge）。
+- 前置依赖：X8-T1 术语冻结。测试与验证：docs-check 绿；设计页含“借 codex 路由池 / 借 grok 共享 H2+逃生+HubMux / 拒真 QUIC / 拒 Chromium 池”四句。性能：无。兼容性：零。完成标准 A-X8-2：设计页落盘 + docs-check 绿 + 反哺候选登记行。
+
+### X8-T3 内存帽本仓收敛（X8-G11/G12/G13/G14，P0，code）
+- 问题：双路样板重复 + Mb 字面 + PTY 未联动注记缺。
+- 根因：两接线各写判定序；helper 缺席；快照未透传。
+- 目标形态：`WithExecSlot` 模板单源（turn/subagent 同调）+ `ReportOomIfNeeded` 单源（判定→hook→截断序 + 快照有效 Mb，缺快照回落默认）+ PTY 上限注释联动（`kTermSpoolCap/kTermMaxSessions` 不计入乘法声明）。
+- 方案：`runtime.sched` 新增 `WithExecSlot` 纯模板（非阻塞占位 + finally Leave，拒因透传）+ `tools.exec`（或 `runtime` 内聚，落定后全仓引用）新增 `ReportOomIfNeeded` + 双路各 ~30 行改调 + 各 ~10 行改调 + 2 注释行；`ExecTimeoutCpuMin/ExecLimitDeniedReason/SchedExecEffectiveMb` 保持单源不扩。
+- 范围：`src/code888.runtime.sched.pas` + `src/code888.runtime.turn.pas:853-909` + `src/code888.runtime.subagent.pas:1341-1384` + OOM 双路 + 注释；不改 core、不改限额数值。
+- API/架构调整：新增 2 纯面（无 IO 无锁）；registry/bridge 不变（同模块内聚）。
+- 前置依赖：无（可与 Wave0 并行）。测试与验证：`make test-runtime test-tools test-sched`（L1）绿既有数不变 + 新纯面断言（空/边界/拒因字面）绿；`scripts/check-duplication.sh` 绿；`check-modules` 绿。
+- 性能要求：模板 O(1)；`sched.*` bench 行零退化（THR 双层门内）。兼容性：加性 helper，旧行为零变。完成标准 A-X8-3：双路同调 + 既有门测数不变 + 新断言绿 + bench-check 受影响腿绿。
+
+### X8-T4 内存 enforcement 反哺排队（X8-G8/G9/G10，P1，docs-only + 队列）
+- 问题：无 RSS/cgroup/总量账本。
+- 根因：RLIMIT 硬帽不可移植；enforcement 面缺席。
+- 目标形态：core 反哺规格先行（cgroup `memory.max` + 输出封顶 + OOM 分数三件套；`memory_limit_bytes: UInt64 option` 本地先 admission + 遥测分母；总量账本列后继），本仓行为零变。
+- 方案：bridge §6.10 队尾新增 2 行（RSS/cgroup 内存面 + Job 内存轮询面，串行排队，EQ1/EQ2 后）；`docs/tools/CONTRACT.md` §10 尾加 2 行（三件套代替硬帽声明 + 总量后继声明）；本轮不开 worktree、不改 src。
+- 范围：上列文档；越界禁区：core 实现、总量账本实现、PTY 联动实现（X8-T3 已收）。
+- API/架构调整：无。 前置依赖：X8-T3 单源名冻结（遥测分母引用）。测试与验证：docs-check 绿；`grep -n "memory.max.*三件套\|总量账本.*后继" docs/tools/CONTRACT.md docs/nextpas-core-bridge.md` 命中。完成标准 A-X8-4：上列命中 + docs-check 绿。
+
+### X8-T5 可观测与平台口径（X8-G15/G16/G17/G18，P1，门测 + docs）
+- 问题：热成本未量 + policy-only 无钉 + OOM 梯度差 + mac 未验。
+- 根因：热路径未审计；正确结构无观测；平台差异未实测。
+- 目标形态：`SchedExecRamBytes` 只读审计 + 微测占位（只记不卡）+ policy-only 恒假门测 + 子重置书面冻结 + mac 以 core 为准注记。
+- 方案：`tests/runtime/test_sched.lpr` 增量小用例 1 个（policy-only 恒假 + `SchedExecEffectiveMb` 委托）+ `doctor` 口径注释 1 行 + CONTRACT 注记 2 行；缓存当且仅当实测热点才加（本轮不加）。
+- 范围：`tests/runtime/test_sched.lpr` + `cli.support` 注释 + CONTRACT；不改 src 逻辑。API/架构调整：无。前置依赖：X8-T3（有效 Mb 单源）。测试与验证：L1 `test_sched/test_config` 绿；policy-only 用例缺席/在场双态绿。性能：占位只记不卡，不设阈值。完成标准 A-X8-5：新用例绿 + docs-check 绿。
+
+### X8-T6 MCP wire 规格冻结（X8-G19/G20/G21/G22/G24/G25/G31，P0，docs-only）
+- 问题：POST 长流/协商/会话/重放/GET 循环/握手/stdio 全缺 + 双域混淆风险。
+- 根因：wire 未立项，定义面先行正确，不可虚构可用。
+- 目标形态：`TStreamableChannel{probe POST, no-GET}` + `Accept: application/json, text/event-stream` + `Mcp-Session-Id` 独立 + `Last-Event-ID` 重放/outbox/窗（借 relay 形另立语义）+ GET 订阅循环 + 发现→握手→恢复分层 + stdio 复用 `core.process` + `server.rpc` 帧；TC-DEP 冻结（MCP 单元直连 `http` 即红，`fetch` 白名单不扩）。
+- 方案：`docs/server/CONTRACT.md` MCP 节或 `docs/tools/CONTRACT.md` MCP 节（二选一落定）增量 ≤50 行规格 + `tools.mcp.pas` 头注加 2 行指向规格；零 wire 实现、零新 `uses`。
+- 范围：上列文档 1 处 + 头注；不碰 `server.http/rpc` 逻辑。API/架构调整：无。前置依赖：X8-T1（TC-DEP 术语）。测试与验证：docs-check 绿；`grep -rn "Streamable.*后继\|Mcp-Session-Id" src/code888.tools.mcp.pas docs/server/CONTRACT.md docs/tools/CONTRACT.md` 命中；`check-modules` 绿（无新 uses）。完成标准 A-X8-6：上列命中 + 双门绿。
+
+### X8-T7 编解码单源收敛（X8-G27/G28/G29/G30，P0，code 小刀 + docs）
+- 问题：成帧/组包/Bearer 双源 + 一词双义。
+- 根因：两域各写一次；构造解析分离；同词不同义。
+- 目标形态：`server.rpc` 为 Content-Length/JSON-RPC 单源（lsp 侧委托或差值守卫）+ Bearer 统一到 `server.http` 形状 + 术语冻结。
+- 方案：二选一预裁决单分支：A（委托）`lsp.codec` 帧编解码委托 `server.rpc`（上限/容忍差以参数化保留，行为零变）或 B（守卫）`check-duplication.sh` 新增 1 规则组（成帧上限/组包错串/Bearer 口径差值钉住，改动即红）；术语注释 2 行（`Streamable` 双义消歧）；MCP 不写第三套。
+- 范围：`src/code888.tools.lsp.codec.pas:153-299` 或脚本 1 组 + `server.rpc/http` 注释；不改帧语义。API/架构调整：委托或守卫其一，registry 不变。前置依赖：X8-T6（MCP 引用单源名）。测试与验证：`make test-server test-tools` 绿既有数不变；故意触发一次红恢复后绿（记录 progress）。完成标准 A-X8-7：A 或 B 其一绿 + 触发红记录 + 术语命中。
+
+### X8-T8 SSE 写端与通道骨架（X8-G23/G32，P1，code 小刀，二选一已裁决）
+- 问题：写侧无流循环。
+- 根因：读单源已成，写只有单帧。
+- 目标形态（预裁决单分支 A 实现，B docs-only 为回退）：`server.http` `/event` 循环复用 core `ISSEEventWriter` + 白名单过滤（抄 TCP `FSubKinds` 形）+ 15s 心跳/onActivity 双保活 + `\n\n` 切帧/`data:` 聚合/帧上限占位（数待 X8-T10 反推）；不在 `server.http` 内另写第二套 SSE。
+- 方案：A 为 `/event` 段增量循环（订阅→循环→Close，鉴权沿 `ExtractBearer` 形，异常 finally `Close`）+ 门测小用例 1 个（单帧兼容 + 订阅过滤）；B 回退为 X8-T6 规格加 3 行（本轮不循环，理由记 progress）。范围：`src/code888.server.http.pas:218-238` + `tests/server/test_http.lpr` 增量；不改 `/rpc//ws`。API/架构调整：无新 facade。前置依赖：X8-T6/X8-T7 单源。测试与验证：L1 `test_http` 绿；缺席零加时；在场订阅/心跳不断言时序只断言帧合法。性能：循环不增常驻线程（同连接线程内缝）。完成标准 A-X8-8：A 路径用例绿或 B 路径冻结句 + 记录。
+
+### X8-T9 失败/取消/限额语义钉住（X8-G26/G35/G36，P0，门测 + 扫）
+- 问题：401 语义无钉 + 宽 catch 待查 + OAuth 有意推迟需冻结。
+- 根因：正确语义无门测；取消不清则帽不可测。
+- 目标形态：失败表（404 恢复一次、401/403 透传不重试、瞬态 HTTP 与 JSON-RPC 分层重试）+ 中断三态（`ToolFailure`/中断/缺陷不可互吞，`abort→cancelAll` 双发 + `reader.cancel` 必 finally）+ OAuth 保持纯函数。
+- 方案：全仓扫宽 catch 包 execute（`grep -rn "on E: Exception" src/code888.tools.* src/code888.server.*` 逐条核对，吞中断即修）+ `test_http` 或 `test_tools` 加失败表断言 3 行 + OAuth 头注保持句。
+- 范围：上列扫 + 门测增量；不改限额数值。API/架构调整：无。前置依赖：X8-T6。测试与验证：L1 双套件绿；失败表三断言绿。完成标准 A-X8-9：扫记录 + 三断言绿 + OAuth 冻结句。
+
+### X8-T10 测量占位与故障注入（X8-G33/G34，P2，bench 占位）
+- 问题：三者只能靠故障注入证明但无夹具；帧上限无反推。
+- 根因：有界先行未补测量。
+- 目标形态：counting_server 线行为 + `arm_*_failure` 矩阵 + `repro_sse_flood` 黑盒 + cgroup 缺席 skip + OOM 排序 + 帧超限/坏 JSON/探活挂起三边界（只记不卡起步）+ 帧上限待 bench 反推（本轮不钉数）。
+- 方案：`benchmarks/` 占位小 bench 或既有 bench 加 stats/audit 快照段（编译过不卡门，结果落盘，不设阈值；`bench-slow-thresholds.txt` 不动）+ `tests/server/test_http.lpr` gated 耗时延续只记不卡；L4 THR 零改。
+- 范围：`benchmarks/` + verify 落盘；不改 src 逻辑。前置依赖：无（可与 Wave0 并行）。测试与验证：bench-check 沿 L4 基线绿；`git diff -- benchmarks/bench-slow-thresholds.txt` 空。完成标准 A-X8-10：占位落盘 + 阈值零改 + bench-check 绿。
+
+## X8-3. 实施顺序、依赖与并发优化（按依赖×风险×收益，不简单罗列）
+
+- Wave 0（docs-only 双并行，零风险先收敛口径）：X8-T1 ∥ X8-T6（文件集不交：bridge/CONTRACT-server vs CONTRACT-mcp/mcp 头注）→ 同波 X8-T4 排队行可顺手合入（同为 docs-only，需 X8-T1 术语先冻，串在 T1 后 10 行内）。
+- Wave 1（本仓收敛双并行，写并发 ≤2）：X8-T3（runtime/tools）∥ X8-T7 守卫分支 B（脚本）——若 T7 走委托 A 则与 T3 同文件不交（`lsp.codec` vs `sched/turn/subagent`），仍可并行；`load>核数` 只做 docs-only。
+- Wave 2（规格消费串行链最短）：X8-T5（门测，需 T3 单源名）→ X8-T9（需 T6 失败表名）→ X8-T8（需 T6+T7 单源，A/B 落盘时定，不悬空）；T5 与 T9 文件集不交可并行，但同为门测增量建议串行以稳门测数。
+- Wave 3（测量收尾并行）：X8-T2 设计页 ∥ X8-T10 占位（均为 docs/bench，不碰 src 逻辑，重型构建只占 1 槽）。
+- 总写并发 ≤2，重型（`make test/bench-check`）永远后台 + `build/logs/`（gitignored），等待期只做只读收尾；串行链：T1→T2→T8，T3→T5→T9，T6→T7→T8，T4/T10 自由尾。
+- 越界禁区（另刀，只留判据）：core QUIC/桶/DB 实现、跨主机组网、真 hub 双端、真重连时序、审计 DB 落盘、总量账本实现、滑动窗口/衰减/持久化计数；`runtime/session/cli/tui` 业务零碰。
+
+## X8-4. 最终验收流程（严格、可执行）
+
+```sh
+git status --short && git worktree list
+# 本章落盘轮 core 零改：git -C <nextPas> status --short 无本任务改动（有脏先停问，不合流）
+make docs-check
+scripts/check-modules.sh
+scripts/check-duplication.sh
+# L1 受影响套件（改哪块跑哪块，不 routinized 全量）：
+make test-server test-runtime test-tools
+# 缺席态预期：TestReentryQuicFacade Skip + policy-only 恒假 + 失败表三断言 + 单帧兼容全绿，make 退出码即验收码
+# 在场态（任一重入到位）：对应 gated 跑满（QUIC facade / tenant scale / SSE 循环），无 peer 则记 Skip 并写明缺 peer，不虚构绿
+# focused-gate 2 跳可达记录：gate TC 行 → CONTRACT 节 → test_*.lpr 符号行（记 progress）
+# 阈值触发红验证记录：改一处限额字面即 check-duplication FAIL，恢复后绿（记 progress）
+# 全量收尾（收尾环节一次，需 FULL=1）：make FULL=1 test（聚合绿）+ make bench-check（阈值零改，结果落盘）
+git status --short && git worktree list
+```
+
+- 通过条件：每步贴命令 + 通过/失败/跳过三数；失败零容忍；弱负载绿洗视为未验证（pin + 负载窗 + 重跑次数必带）。
+- 回滚与卫生：一次性草稿放 `/tmp`；探针放 `probes/`、e2e 放 `e2e/`、单测放 `tests/`、基准放 `benchmarks/`；提交前 `git status` 清单明确；重要变更作者自行 `git commit feat(<module>): …`；分支删除等用户确认，不自行 `git worktree remove`。
+- 文档同步：实现落 `server/runtime/tools`，CONTRACT + focused-gate + bridge/registry 同批绿；ROADMAP §8 登记门测数（`T.Test(` 口径），§1.3 状态行当日同步。
+
+## X8-5. 审查记录（4 轮，本版已修复，只留终版）
+
+- 完整性审查：X8-G1..X8-G36 共 36 项逐行对 X8-T1..X8-T10（T1 覆 G1+G5+G6+G7、T2 覆 G2+G3+G4、T3 覆 G11+G12+G13+G14、T4 覆 G8+G9+G10、T5 覆 G15+G16+G17+G18、T6 覆 G19+G20+G21+G22+G24+G25+G31、T7 覆 G27+G28+G29+G30、T8 覆 G23+G32、T9 覆 G26+G35+G36、T10 覆 G33+G34）。初稿遗漏已修复：① PTY 联动（现归 T3）、② mac 口径（现归 T5）、③ OAuth 冻结（现归 T9）、④ B 分支判据（现归 T1）、⑤ HubMux（现归 T2）。
+- 一致性审查：docs-only 与 YAGNI 一致（T2/T4/T6 零 src 新建，transport 抽取待实证）；T3/T7 同模块内聚与一次一模块一致（T3 主 runtime/tools、T7 主 tools/server-rpc，波内文件不交）；T8 单分支预裁决与 fail-closed 一致（A 实现或 B 冻结，不悬空）；T9 失败表与 codex 证伪一致（401 不恢复）；无过度设计（真 QUIC/总量账本/DB 书面拒，真 bench 随反推）。
+- 可执行性审查：文件名全 `src/` 全路径 + 符号锚（禁硬行号）；T3 双路行号对已给锚（turn/subagent 接线段）；T7 A/B 二选一预裁决单分支；T8 A/B 预裁决单分支；验证命令均为现存目标（docs-check/check-modules/check-duplication/test-server/test-runtime/test-tools/bench-check 已验证存在）；pin-rev 占位、`FULL=1` 全量、`bench-check` 阈值零改口令已齐。
+- 并发优化：Wave 0 双并行（T1∥T6）→ Wave 1 双并行（T3∥T7-B/A）→ Wave 2 串行短链（T5→T9→T8）→ Wave 3 双并行（T2∥T10）。总写并发 ≤2，重型只占 1 槽，读多写少。
+
+## 附录 X8-A 三仓锚点（引用不搬运；行为判定以本仓门测为准）
+
+- codex：`codex-rs/http-client/README.md:8,80-105`（路由池/重定向/脱敏）+ `exec.rs:64-80,150-170`（输出帽/Expiration/124/128+n）+ `rmcp-client/Cargo.toml:36-47` + `recovery.rs:285-374`（404 一次/401 不恢复）+ `mcp_2026_*` 矩阵。
+- opencode：`packages/gui-extensions/browser/pane.ts:59`（长池隔离反例）+ `specs/v2/tools.md:150-178`（cap/bound 分权 + 三态 + 四定律）+ `httpapi-codegen/index.ts:961ff`（SSE 切帧/16MB/错转）+ `server/handlers/event.ts:20-30`（心跳/无缓存）+ `core/mcp/oauth.ts:407`（Accept 双值）。
+- grok-build：`xai-grok-sampler/shared_http.rs:5,56,90-171,447`（共享 H2/逃生/kill-switch）+ `xai-grok-workspace/hub.rs:8,209`（Hub 复用）+ `xai-grok-mcp/servers.rs:2349,3840-3860`（探活不用 GET/共池）+ `mcp_http_client.rs:128-256,372-404`（重连退避/热换）+ `sandbox_types.rs:296`（memory_limit_bytes）+ `worktree_lifecycle_bench/runtime.rs:43-470`（cgroup 围栏）+ `daemonize.rs:62-132,1196-1198`（OOM 梯度）+ `telemetry/events/process.rs:14-64`（四列遥测）+ `repro_sse_flood.rs:1` + `servers_tests.rs:4651-4824`。
+- 本仓冻结：`docs/nextpas-core-bridge.md §4.1/§4.2/§6.10-§6.11` + `docs/server/CONTRACT.md §9.4` + `docs/reference-codebases.md` 三仓行。
+
+## 附录 X8-B 不确定项（标 `[未验证]`，不得当事实）
+
+- 本地 core 检出 HEAD 是否等于 pin `d50572fc…` `[未验证]`（未执行 `git rev-parse`，以 pin 为准，不锁旧版）。
+- core `net.quic.*` 内是否有未暴露 dial 雏形 `[未验证]`（限定路径外未审计，不排除）。
+- `SchedExecRamBytes` 是否缓存、macOS RLIMIT_AS 实测有效性、cgroup 本地 `memory.max` 行 `[未验证]`（以 core 门面 + X8-T5 审计为准）。
+- 全量 `make test` 与 bench 本章 `[未重跑]`（重型按槽位纪律延后，证据以收尾环节为准）。
 
 本章为当前目标最终版本，无其他已知遗漏、冲突或无法执行项，可直接按波执行。

@@ -1414,9 +1414,9 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 > 范围：Subagents 面板后台行归并（`job:` 回注 tool_result 配 `background:true` 的 run_agent 调用；配对行状态跟终态走 + 名称 ` (bg)` 溯源；只 TUI 快照派生纯面，不碰 runtime/回注路径）。
 
-- 落点：`TuiSubagentsMergeJobs`（纯；`TuiSideFromSnapshot` 末尾同快照同表一次归并）+ `JobInputIsBackground`（与 `runtime.jobs.InputWantsBackground` 同判据：JSON 对象 + 真布尔；坏串/异型即 False。判据文本双源并存理由：derive 域禁 `uses` runtime 实现（tui 域 allowlist + layer 3→4 单向），以门测钉住同判据代替共享实现——见下）。
+- 落点：`TuiSubagentsMergeJobs`（纯；`TuiSideFromSnapshot` 末尾同快照同表一次归并）+ `JobInputIsBackground`（单源：直接委托 `runtime.jobs.InputWantsBackground` 实现，JSON 对象 + 真布尔；坏串/异型即 False。旧“双源并存”理由（derive 域禁 `uses` runtime 实现）已证伪——本单元早已 `uses runtime.breakpoint` 且 `check-modules` 对 tui→runtime 朝内依赖放行，2026-10-14 审计轮收敛为委托单源）。
 - 三仓对照择优：opencode `BackgroundJob.Info`（借“同一列表含前后 [SEP] 台”的归并形——本仓以前景行为主表、后台只改行状态；拒其 Effect Scope 持有）+ grok `BackgroundTaskRow.from_snapshot`（借“行文与状态快照分离”——本仓状态跟回注终态、名称后缀溯源；拒其 output_file/exit_code 列）+ codex 无复用（TUI 无后台行，拒）。
-- 层规：tui session 域内聚（derive 单元自有判据，不 `uses` runtime 实现；判据一致性由门测 `bad input stays running` + runtime `test_jobs` 背景键严格判定双侧钉住）。
+- 层规：tui session 域内聚（判据单源委托 `runtime.jobs`，tui→runtime 朝内依赖经 `check-modules` 放行；一致性由门测 `bad input stays running` + runtime `test_jobs` 背景键严格判定双侧驱动委托后路径钉住）。
 - 门测：`test_session` `subagents merge jobs`（配对 done/失败 failed/前景同名回注不动/无回注不动/坏串不动/空表不动/原数组不动）。
 
 ## 46. P2-10 jobs slash 只读面（2026-10-11 落地；§45 后追加，只增不改旧节）

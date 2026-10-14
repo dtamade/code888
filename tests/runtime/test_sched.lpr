@@ -1041,6 +1041,63 @@ begin
   end;
 end;
 
+{ ── X8-T3 槽模板 + OOM 上报单源直测 ── }
+
+procedure TestX8SlotTemplateNilAndLive;
+var
+  G: TSchedGate;
+  MaxR, MaxQ, R, Q: Integer;
+begin
+  { nil 门守旧冻结常量 + 零计数（等价旧临时门新建即释读零）。 }
+  SchedExecSlotCaps(nil, MaxR, MaxQ);
+  CheckEqual(Int64(kSchedExecMaxRunning), Int64(MaxR), 'nil gate running frozen');
+  CheckEqual(Int64(kSchedExecMaxQueued), Int64(MaxQ), 'nil gate queued frozen');
+  SchedExecSlotCounts(nil, R, Q);
+  CheckEqual(Int64(0), Int64(R), 'nil gate running zero');
+  CheckEqual(Int64(0), Int64(Q), 'nil gate queued zero');
+  { 活门取 live 帽 + 快照计数。 }
+  G := TSchedGate.Create(DefaultSchedLimits);
+  try
+    SchedExecSlotCaps(G, MaxR, MaxQ);
+    CheckEqual(Int64(G.RunningCap(scExec)), Int64(MaxR), 'live running cap');
+    CheckEqual(Int64(G.QueuedCap(scExec)), Int64(MaxQ), 'live queued cap');
+    SchedExecSlotCounts(G, R, Q);
+    CheckEqual(Int64(0), Int64(R), 'idle running zero');
+    CheckEqual(Int64(0), Int64(Q), 'idle queued zero');
+  finally
+    G.Free;
+  end;
+end;
+
+procedure TestX8OomMbAndShouldFire;
+var
+  Mb: Int64;
+begin
+  { 窄路取快照有效值；旧槽走缺省有效值。 }
+  CheckEqual(Int64(512), SchedOomHookMb(True, 512), 'narrow mb passthrough');
+  CheckEqual(SchedExecEffectiveMb(0), SchedOomHookMb(False, 0), 'old slot default mb');
+  { 判定：仅 OOM 具名失败才 fire；ok 或普通失败永不 fire。 }
+  CheckTrue(SchedOomShouldFire(False, 'out of memory (limit 512MB): x', True, 512, Mb), 'oom fires');
+  CheckEqual(Int64(512), Mb, 'oom mb snapshot');
+  CheckTrue(SchedOomShouldFire(False, 'out of memory (limit 512MB): x', False, 0, Mb), 'oom fires default mb');
+  CheckEqual(SchedExecEffectiveMb(0), Mb, 'oom default mb');
+  CheckTrue(not SchedOomShouldFire(True, 'out of memory (limit 512MB): x', True, 512, Mb), 'ok never fires');
+  CheckTrue(not SchedOomShouldFire(False, 'exec failed: foreign: boom', True, 512, Mb), 'plain failure never fires');
+  CheckTrue(not SchedOomShouldFire(False, '', True, 512, Mb), 'empty never fires');
+end;
+
+{ ── X8-T5 policy-only 恒假（无布防宿主 OutOfMemory 永假 → hook 永不 fire） ── }
+procedure TestX8PolicyOnlyOomFalse;
+var
+  Mb: Int64;
+begin
+  { policy-only 等价形：无 OOM 标记的失败永不 fire（core 侧 FMemoryLimitBytes<=0
+    或 spawn UNSUPPORTED 时 Out.OutOfMemory 恒假，IsOomToolError 永假）。 }
+  CheckTrue(not SchedOomShouldFire(False, 'exec failed: cancelled', True, 512, Mb), 'policy-only cancelled never fires');
+  CheckTrue(not SchedOomShouldFire(False, 'exec failed: timed out', False, 0, Mb), 'policy-only timeout never fires');
+  CheckEqual(SchedExecEffectiveMb(0), SchedOomHookMb(False, 0), 'policy-only mb default');
+end;
+
 procedure TestNetMediaLaneContention;
 var
   L: TSchedLimits;
@@ -1680,6 +1737,9 @@ begin
   T.Test('cancel tombstone (D-T8)', @TestCancelTombstone);
   T.Test('live caps pair (Q-T5)', @TestLiveCapsPair);
   T.Test('sched pool snapshot all (Q-T5)', @TestSchedPoolSnapshotAll);
+  T.Test('X8 slot template nil and live', @TestX8SlotTemplateNilAndLive);
+  T.Test('X8 oom mb and should-fire', @TestX8OomMbAndShouldFire);
+  T.Test('X8 policy-only oom false', @TestX8PolicyOnlyOomFalse);
   T.Test('net media lane contention (Q-T5)', @TestNetMediaLaneContention);
   T.Test('exec single seat (D2-T1)', @TestExecSingleSeat);
   T.Test('nil gate passthrough (D2-T1)', @TestNilGatePassthrough);
