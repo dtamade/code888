@@ -212,3 +212,18 @@
   - `check-duplication` 绿；`docs-check` 绿；`git diff --check` 干净。
 - 结论：4 项全关；unfold 重启丢失根除（覆盖语义）；空清空与 fail-soft 保持。
 - 下一步：提交 → 注销 corepin → 最终成果。
+
+## R13 独立终审补刀（M1/M2/M4/守卫/测试/文档收敛）
+
+- 时间：开始 2026-10-14 08:00，结束 2026-10-14 09:00（+0800）
+- 目标：五路只读审计 + 实修复伪闭环，不扩大范围。
+- 改动：
+  - M1：`FoldCacheSave/TreeFoldCacheSave` 与 `IFoldPort/ITreeFoldPort/IRuntimePort` 加 Boolean（失败 False，调用方不推进指纹下拍重试；早退 True）。
+  - M2：`efQuit` 刷盘加 fail-soft + 双刷 S45b；`Destroy` 兜底补 `SyncTree`。
+  - M4：`TFoldWarn` 加 `IoFail`，8 处 ECore/ENextPasError 由吞转记数。
+  - `SyncTree` 补 bound 守卫（与 Sync 同形）。
+  - `Summary` 窄窗 + 40 字截断改 `UTF8SafeTruncate`（有效性优先于非空）。
+  - 门测 +9：loop 重试×2/rebind×1、foldpersist IoFail×2 + 互斥零、tree 降级文本×1 + CJK 宽×1、session 降级×1、tui cross-note×1。
+  - 文档：CONTRACT 旧括号清、AtSel 签名转正、硬行号改符号名、TC-D27 指针修正、remediation merge 字面 as-built 澄清。
+- 验证：loop 92/0/0、foldpersist 29/0/0、tree 29/0/0、tui_session 234/0/0、session_mod 174/0/0；duplication/modules 待收尾复核；docs-check 绿；diff-check 干净。
+- 未修（记录不扩围）：M3 turn 线程尾刷（runtime 域外）、PTY 统计行（harness 原语限制）、AEffects 零初值（SetLength 零填已证无风险）。

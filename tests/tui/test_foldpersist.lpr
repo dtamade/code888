@@ -418,6 +418,7 @@ begin
     CheckEqual(0, LC.Warn.BadJson, 'no BadJson on over-cap');
     CheckEqual(0, LC.Warn.NonObject, 'no NonObject on over-cap');
     CheckEqual(0, LC.Warn.BadVersion, 'no BadVersion on over-cap');
+    CheckEqual(0, LC.Warn.IoFail, 'no IoFail on over-cap');
   finally
     RemoveAll(LHome);
   end;
@@ -439,6 +440,9 @@ begin
     CheckEqual(0, System.Length(FoldTakeCopy(LC)), 'tree over-cap empty');
     CheckEqual(1, LC.Warn.TooLarge, 'tree over-cap counts TooLarge');
     CheckEqual(0, LC.Warn.BadJson, 'tree no BadJson on over-cap');
+    CheckEqual(0, LC.Warn.NonObject, 'tree no NonObject on over-cap');
+    CheckEqual(0, LC.Warn.BadVersion, 'tree no BadVersion on over-cap');
+    CheckEqual(0, LC.Warn.IoFail, 'tree no IoFail on over-cap');
   finally
     RemoveAll(LHome);
   end;
@@ -489,16 +493,71 @@ begin
     LC := Default(TFoldCache);
     TreeFoldCacheLoad(LC, LHome, 'ws1');
     CheckEqual(1, LC.Warn.BadJson, 'tree bad json counts once');
+    CheckEqual(0, LC.Warn.NonObject, 'tree bad json touches nothing else');
+    CheckEqual(0, LC.Warn.BadVersion, 'tree bad json touches no version');
+    CheckEqual(0, LC.Warn.IoFail, 'tree bad json touches no IoFail');
     WriteFileText(TreeFoldPersistPath(LHome, 'ws1'), '[1,2]');
     LC := Default(TFoldCache);
     TreeFoldCacheLoad(LC, LHome, 'ws1');
     CheckEqual(1, LC.Warn.NonObject, 'tree array root counts NonObject');
+    CheckEqual(0, LC.Warn.BadJson, 'tree array root touches no BadJson');
     WriteFileText(TreeFoldPersistPath(LHome, 'ws1'),
       '{"v":2,"folds":["p-a"]}');
     LC := Default(TFoldCache);
     TreeFoldCacheLoad(LC, LHome, 'ws1');
     CheckEqual(1, LC.Warn.BadVersion, 'tree v=2 counts BadVersion');
     CheckEqual(0, LC.Warn.BadJson, 'tree v=2 touches no BadJson');
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
+{ 补刀 M4：IO 失败可观测——落盘路径被非空目录占位，写失败回 False，
+  记一笔（IoFail 或 BadJson，按 core 抛类），缓存与盘不变 }
+procedure TestFoldSaveIoFailCounts;
+var
+  LHome, LDir, LPath: string;
+  LC: TFoldCache;
+  LIds: TuiFoldIdArray;
+begin
+  LHome := TestTmpRoot('fold-iofail');
+  try
+    LDir := SessionPersistPath(LHome, 'k1', 's1');
+    MkdirAll(LDir);
+    LPath := PathJoin2(LDir, 'ui.json');
+    MkdirAll(LPath);
+    WriteFileText(PathJoin2(LPath, 'child'), 'x');
+    LC := Default(TFoldCache);
+    System.SetLength(LIds, 1);
+    LIds[0] := 'm-a';
+    CheckFalse(FoldCacheSave(LC, LHome, 'k1', 's1', LIds), 'io failure returns false');
+    CheckEqual(1, LC.Warn.IoFail + LC.Warn.BadJson, 'io failure counted once');
+    CheckEqual(0, LC.Warn.TooLarge, 'io failure touches no TooLarge');
+    CheckEqual(0, System.Length(FoldTakeCopy(LC)), 'failed save keeps cache empty');
+  finally
+    RemoveAll(LHome);
+  end;
+end;
+
+{ 补刀 M4：S45b 同形 }
+procedure TestTreeSaveIoFailCounts;
+var
+  LHome, LPath: string;
+  LC: TFoldCache;
+  LIds: TuiFoldIdArray;
+begin
+  LHome := TestTmpRoot('tfold-iofail');
+  try
+    LPath := TreeFoldPersistPath(LHome, 'ws1');
+    MkdirAll(LPath);
+    WriteFileText(PathJoin2(LPath, 'child'), 'x');
+    LC := Default(TFoldCache);
+    System.SetLength(LIds, 1);
+    LIds[0] := 'p-a';
+    CheckFalse(TreeFoldCacheSave(LC, LHome, 'ws1', TuiFoldIdsToJson(LIds)),
+      'tree io failure returns false');
+    CheckEqual(1, LC.Warn.IoFail + LC.Warn.BadJson, 'tree io failure counted once');
+    CheckEqual(0, System.Length(FoldTakeCopy(LC)), 'tree failed save keeps cache empty');
   finally
     RemoveAll(LHome);
   end;
@@ -578,6 +637,8 @@ begin
   T.Test('tree cache over-cap warns (S45b)', @TestTreeCacheOverCapWarn);
   T.Test('fold cache warn counts (S41)', @TestFoldCacheWarnCounts);
   T.Test('tree cache warn counts (S45b)', @TestTreeCacheWarnCounts);
+  T.Test('fold save io failure counts (补刀 M4)', @TestFoldSaveIoFailCounts);
+  T.Test('tree save io failure counts (补刀 M4)', @TestTreeSaveIoFailCounts);
   T.Test('fold empty bucket (S41)', @TestFoldEmptyBucket);
   T.Test('P2-156 reject texts single-source', @TestRejectTextsSingleSource);
   if not T.Run then

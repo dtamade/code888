@@ -652,8 +652,9 @@ begin
   LJson := TuiFoldIdsToJson(LIds);
   if LJson = FSyncedJson then
     Exit;
-  AFold.SaveUiFoldState(LIds);
-  FSyncedJson := LJson;
+  { 补刀 M1：落盘失败不推进指纹，下拍重试（Save 静默报 False，见 cells）。 }
+  if AFold.SaveUiFoldState(LIds) then
+    FSyncedJson := LJson;
 end;
 
 { S45b turn边界对账：只在turn结束拍调用；常态指纹命中零写 }
@@ -663,6 +664,10 @@ var
   LEmpty: TuiFoldIdArray;
 begin
   if (ASession = nil) or (ATree = nil) then
+    Exit;
+  { 补刀：与 Sync 同形 bound 守卫，旧会话残留调用拒写工作区桶。 }
+  if (FBoundId <> '') and (ASession.State.Status.SessionId <> '') and
+    (ASession.State.Status.SessionId <> FBoundId) then
     Exit;
   { 空基线即空集指纹，首拍空对空零写 }
   if FTreeSyncedJson = '' then
@@ -674,8 +679,9 @@ begin
   LJson := TuiFoldIdsToJson(TuiFoldSetNormalize(ASession.State.Tree.Collapsed));
   if LJson = FTreeSyncedJson then
     Exit;
-  ATree.SaveTreeFoldJson(LJson);
-  FTreeSyncedJson := LJson;
+  { 补刀 M1：失败不推进指纹，下拍重试。 }
+  if ATree.SaveTreeFoldJson(LJson) then
+    FTreeSyncedJson := LJson;
 end;
 
 { ── TLoopStatePump ── }

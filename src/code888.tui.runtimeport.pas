@@ -179,12 +179,12 @@ type
     { S41 折叠持久化：当前绑定会话的折叠 Id 集（取回；NewBound 读一次缓存） }
     function TakeFoldIds: TuiFoldIdArray;
     { S41 折叠持久化：差异写回当前绑定会话 ui.json（原子写；失败静默不崩） }
-    procedure SaveUiFoldState(const AIds: array of string);
+    function SaveUiFoldState(const AIds: array of string): Boolean;
     { S45b 左栏折叠态：工作区桶的折叠项目键集（取回；NewBound 读一次缓存，
       跨会话恒定故不随换绑重读） }
     function TakeTreeFoldKeys: TuiFoldIdArray;
     { S45b 左栏折叠态：规范 JSON 原子写 tree/<wsKey>/fold.json（失败静默） }
-    procedure SaveTreeFoldJson(const AJson: string);
+    function SaveTreeFoldJson(const AJson: string): Boolean;
     { M7×D19 刀 3：工作树恢复状态（状态条展示；nil 安全——'unavailable' 带 error） }
     function WorkspaceInfo: TTuiWorkspaceInfo;
     { P3-bptui：断点面二法（IRunPort 写一 + ISnapshotPort 读一；
@@ -1638,12 +1638,14 @@ begin
   Result := FoldTakeCopy(FFold);
 end;
 
-{ S41 折叠持久化写回经 cells（原子写；失败静默不崩；幂等重试）。 }
-procedure TRuntimeBridge.SaveUiFoldState(const AIds: array of string);
+{ S41 折叠持久化写回经 cells（原子写；失败静默不崩；幂等重试；
+  补刀 M1：返回落盘成败，调用方失败不推进指纹）。 }
+function TRuntimeBridge.SaveUiFoldState(const AIds: array of string): Boolean;
 begin
+  Result := True;
   if FSession = nil then
     Exit;
-  FoldCacheSave(FFold, FHome, EncodeWorkspaceKey(FRoot), FSession.Id, AIds);
+  Result := FoldCacheSave(FFold, FHome, EncodeWorkspaceKey(FRoot), FSession.Id, AIds);
 end;
 
 { S45b 左栏折叠态取回：工作区桶的折叠项目键集（NewBound 读一次缓存；
@@ -1653,10 +1655,11 @@ begin
   Result := FoldTakeCopy(FTreeFold);
 end;
 
-{ S45b 左栏折叠态写回经 cells（原子写；失败静默不崩；幂等重试）。 }
-procedure TRuntimeBridge.SaveTreeFoldJson(const AJson: string);
+{ S45b 左栏折叠态写回经 cells（原子写；失败静默不崩；幂等重试；
+  补刀 M1：返回落盘成败）。 }
+function TRuntimeBridge.SaveTreeFoldJson(const AJson: string): Boolean;
 begin
-  TreeFoldCacheSave(FTreeFold, FHome, EncodeWorkspaceKey(FRoot), AJson);
+  Result := TreeFoldCacheSave(FTreeFold, FHome, EncodeWorkspaceKey(FRoot), AJson);
 end;
 
 { S33：补全目录条目（只读单层；隐藏剔除；≤500；基 = 会话根内；单源 CODE888_TUI_RUNTIMEPORT_MAX_ENTRIES） }

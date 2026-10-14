@@ -6025,6 +6025,28 @@ begin
   end;
 end;
 
+{ 补刀：中缀 n·m>1e6 降级『左删+右增』零虚假 keep（与 TuiDiffSubtree 同形） }
+procedure TestFSessionDiffStringsDegrade;
+var
+  LA, LB: array of string;
+  Stats: TSessionCompareStats;
+  Items: TSessionCompareItems;
+  I: Integer;
+begin
+  SetLength(LA, 1001);
+  SetLength(LB, 1001);
+  for I := 0 to 1000 do
+  begin
+    LA[I] := 't' + IntToStr(I);
+    LB[I] := 'u' + IntToStr(I);
+  end;
+  Items := SessionDiffStrings(LA, LB, Stats);
+  CheckEqual(Int64(0), Int64(Stats.Kept), 'degrade no keep');
+  CheckEqual(Int64(1001), Int64(Stats.Dropped), 'degrade dropped');
+  CheckEqual(Int64(1001), Int64(Stats.Added), 'degrade added');
+  CheckEqual(Int64(2002), Int64(Length(Items)), 'degrade items total');
+end;
+
 { F-series Wave 1b/3e: 全局搜索门面（阈值上下 + 空参早退；失败形 ESessionOpFailed）。 }
 { FH-E: 阈值谓词边界——99 未达、100/101 到达（FtsShouldUseIndex = >=100；
   集成腿见 TestFSearchBelow99Empty/TestFSearchAt100Indexed）。 }
@@ -6529,7 +6551,7 @@ begin
   T.Test('F list fork children', @TestFListForkChildren);
   T.Test('F fork preview', @TestFForkPreview);
   T.Test('F session diff dual face', @TestFSessionDiff);
-  T.Test('F threshold predicate 99/100/101', @TestFThresholdPredicate99_100_101);
+  T.Test('F session diff strings degrade (补刀)', @TestFSessionDiffStringsDegrade);  T.Test('F threshold predicate 99/100/101', @TestFThresholdPredicate99_100_101);
   T.Test('F search below 99 empty', @TestFSearchBelow99Empty);
   T.Test('F search at 100 indexed', @TestFSearchAt100Indexed);
   T.Test('F search empty query no io', @TestFSearchEmptyQueryNoIO);

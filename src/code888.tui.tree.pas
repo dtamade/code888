@@ -23,6 +23,7 @@ uses
   nextpas.core.base,
   nextpas.core.text.conv,
   nextpas.core.text.unicode,
+  nextpas.core.text.utf8,
   code888.protocol,
   code888.session,
   code888.tui.scrollback.projection,
@@ -249,7 +250,8 @@ begin
   if LMsg = '' then
     LMsg := '…';
   if System.Length(LMsg) > 40 then
-    LMsg := System.Copy(LMsg, 1, 40) + '…';
+    { 补刀：字节截断改 UTF-8 安全截断（同 40 上限，不裂 rune）。 }
+    LMsg := UTF8SafeTruncate(LMsg, 40) + '…';
   LStats := SubtreeStats(Self, ARoot);
   LS := '';
   if LStats.Nodes > 1 then
@@ -268,9 +270,9 @@ begin
     if LLimit >= 5 then
       Result := '❯ ' + System.Copy(LMsg, 1, LLimit - 4) + LSegs
     else
-      { D-T4 恒保宽：LLimit<5 时截断至宽内（字节截断，与既有 40 字截断同口径；
-        显示列宽截断仍归视图，此处保证字节长不超宽）。 }
-      Result := System.Copy(LFull, 1, AMaxWidth);
+      { 补刀：恒保宽 + UTF-8 安全（窄窗不裂多字节序列；
+        宽容不下首 rune 时回空串，有效性优先于非空）。 }
+      Result := UTF8SafeTruncate(LFull, AMaxWidth);
     Exit;
   end;
   Result := LFull;

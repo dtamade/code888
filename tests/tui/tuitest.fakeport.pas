@@ -101,9 +101,9 @@ type
     { P2-6 jobs 宿主节拍泵桩（记一笔调用，回预置收割数）。 }
     function JobsTick: Integer;
     function TakeFoldIds: TuiFoldIdArray;
-    procedure SaveUiFoldState(const AIds: array of string);
+    function SaveUiFoldState(const AIds: array of string): Boolean;
     function TakeTreeFoldKeys: TuiFoldIdArray;
-    procedure SaveTreeFoldJson(const AJson: string);
+    function SaveTreeFoldJson(const AJson: string): Boolean;
     function WorkspaceInfo: TTuiWorkspaceInfo;
     function GetSessionRoot: string;
     function GetSessionHome: string;
@@ -350,8 +350,9 @@ begin
   Result := nil;
 end;
 
-procedure TFakeRuntimePort.SaveUiFoldState(const AIds: array of string);
+function TFakeRuntimePort.SaveUiFoldState(const AIds: array of string): Boolean;
 begin
+  Result := True;
 end;
 
 function TFakeRuntimePort.TakeTreeFoldKeys: TuiFoldIdArray;
@@ -359,8 +360,9 @@ begin
   Result := TreeFoldKeys;
 end;
 
-procedure TFakeRuntimePort.SaveTreeFoldJson(const AJson: string);
+function TFakeRuntimePort.SaveTreeFoldJson(const AJson: string): Boolean;
 begin
+  Result := True;
   System.SetLength(TreeFoldSaves, System.Length(TreeFoldSaves) + 1);
   TreeFoldSaves[System.Length(TreeFoldSaves) - 1] := AJson;
 end;

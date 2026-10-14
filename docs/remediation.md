@@ -7783,8 +7783,9 @@ git status --short && git worktree list
 ## D2. 整改任务（问题→方案→验收；每刀 12 要素）
 
 ### D-T1 崩溃窗加固（D-G1/G2/G3，P0，tui）
-- 问题/根因/目标：见 D1（退出必不丢 + bound 守卫 + 同桶合并 + WARN）。
-- 整改方案：`src/code888.tui.loop.services.pas`（`Sync` 加 `FBoundId` 守卫 + 指纹取归一后盘形）+ `src/code888.tui.loop.pas`（`efQuit` 后 teardown 同步刷盘，`Guard.Leave` 不动）+ `src/code888.tui.runtimeport.cells.pas`（双 `Save` 权威覆盖 + WARN 计数，不改 fail-soft）+ TREE 边界改“已加固 + 残余窗”。
+- 问题/根因/目标：见 D1（退出必不丢 + bound 守卫 + 权威覆盖 + WARN）。
+- 落地修订（2026-10-14 as-built，事实为准）：T-series 章内“读-合并-写/删键并集”为历史预裁决，已被本章权威覆盖取代（内存态唯一真源，落盘全量替换，删键靠覆盖生效；双实例末写胜出）。历史章节原文保留，语义以本章为准。
+- 补刀修订（2026-10-14 终审）：`Save` 系返回落盘成败（`IFoldPort/ITreeFoldPort` 加 Boolean），`Sync/SyncTree` 失败不推进指纹下拍重试；`efQuit` 刷盘加 fail-soft（与 Destroy 同形）+ 双刷 S45b；`SyncTree` 补 bound 守卫；`TFoldWarn` 加 `IoFail`（IO 失败与内容拒因分离计数）。
 - 涉及范围：上列 3 文件 + TREE 注记；不碰 core（`WriteAtomic` 语义 `[未验证]` 只记候选）；不改协议。
 - API/架构调整：无新公开 API；registry/bridge 不变。
 - 实现顺序/前置依赖：首波（P0 无前置，可与 D-T3 并行，文件集不交）。

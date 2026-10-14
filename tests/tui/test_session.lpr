@@ -9347,6 +9347,67 @@ begin
   end;
 end;
 
+{ 补刀：cross 失败键路（候选会话落盘后被删 → Enter 经 efStatusNote 载 CrossLastError，
+  与 TestFForkKeyRouteFailure 同形）。 }
+procedure TestFCrossKeyRouteNote;
+var
+  Home: string;
+  S1, S2: TSession;
+  Snap: TSessionSnapshot;
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fxnote-' + IntToStr(Random(1000000)));
+  S1 := CreatePersistedSession(Home, '/ws/fxkey', 'fxa');
+  S1.Title := 'alpha session';
+  S1.RecordMessage(MakeTextMessage('m1', mrUser, 'alpha one'), 'test');
+  S1.SaveMeta;
+  S1.Free;
+  S2 := CreatePersistedSession(Home, '/ws/fxkey', 'fxb');
+  S2.Title := 'beta session';
+  S2.RecordMessage(MakeTextMessage('n1', mrUser, 'beta one'), 'test');
+  S2.SaveMeta;
+  S2.Free;
+  S1 := LoadSessionById(Home, 'fxa');
+  try
+    Snap := S1.SnapshotOf('Idle');
+  finally
+    S1.Free;
+  end;
+  Snap.Id := 'fxa';
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  try
+    Sess.SetSessionHome(Home);
+    Sess.SetWorkRoot('/ws/fxkey');
+    Sess.SetSnapshot(Snap);
+    Sess.Render(B);
+    CheckTrue(Sess.ModalOpenRoot('m1'), 'modal opens');
+    for I := 1 to 7 do
+      Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckTrue(Sess.State.Modal.XOpen, 'cross picker opens');
+    CheckEqual(1, Sess.ModalCrossCandidateCountForTest, 'one other session');
+    { 候选落盘后删除 → Enter 重建失败 → efStatusNote 载因
+      （工作区键落盘态为编码形，删错键删不掉，见 TestDCrossLastError） }
+    RemoveAll(SessionPersistPath(Home, EncodeWorkspaceKey('/ws/fxkey'), 'fxb'));
+    Fx[0].Kind := efNone;
+    Fx[0].Payload := '';
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckEqual(Int64(Ord(efStatusNote)), Int64(Ord(Fx[0].Kind)), 'cross failure surfaces note');
+    CheckTrue(Fx[0].Payload <> '', 'note carries CrossLastError');
+  finally
+    Sess.Free;
+    B.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 { D-T3/D-T5 picker复位：Fork/X/Diff选中开关后复零（state.pas:871-941纯面）。 }
 procedure TestDCrossPickerReset;
 var
@@ -10593,6 +10654,7 @@ begin
   T.Test('f-fork-keyroute (FH-D2-①)', @TestFForkKeyRoute);
   T.Test('f-fork-keyroute-failure (FH-D2-①)', @TestFForkKeyRouteFailure);
   T.Test('f-cross-keyroute (FH-D2-①)', @TestFCrossKeyRoute);
+  T.Test('f-cross-keyroute-note (补刀)', @TestFCrossKeyRouteNote);
   T.Test('f-tree-fork-badge (F4b)', @TestFTreeForkBadge);
   T.Test('f-tree-fork-badge-ring-broken (FH-F)', @TestFTreeForkBadgeRingBroken);
   T.Test('f-cross-diff-flow (F4c)', @TestFCrossDiffFlow);

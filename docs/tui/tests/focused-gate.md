@@ -337,7 +337,7 @@
 | 输入 | 预期 |
 |------|------|
 | 折叠状态变更后重启 | 会话桶 `sessions/<ws>/<sid>/ui.json`（`{"v":1,"folds":[...]}`，`TuiTryFoldIdsFromJson` + `WriteAtomic` + 损坏自愈），resume后保持；失败静默不崩溃 |
-| 指针2跳 | 本行 → CONTRACT §42前S41节（`TLoopFoldSync.Restore/Sync` + `efQuit`前最后落盘） → `test_foldpersist.lpr` 往返/容错腿 |
+| 指针2跳 | 本行 → TREE.md §3.4 S41独立节 + CONTRACT §26签名节（`TLoopFoldSync.Restore/Sync` + `efQuit`前最后落盘） → `test_foldpersist.lpr` 往返/容错腿 |
 
 **TC-D27-009-S45b**：折叠持久化·工作区桶（S45b）
 

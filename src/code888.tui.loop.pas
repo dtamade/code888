@@ -323,6 +323,9 @@ begin
   try
     if (FFold <> nil) and (FSession <> nil) and (FFoldPort <> nil) then
       FFold.Sync(FSession, FFoldPort);
+    { 补刀 M2：析构兜底补 S45b（quit 时树脏未落盘不再丢）。 }
+    if (FFold <> nil) and (FSession <> nil) and (FTreeFold <> nil) then
+      FFold.SyncTree(FSession, FTreeFold);
   except
   end;
   FPump.Free;
@@ -855,7 +858,12 @@ begin
     efQuit:
       begin
         if FRun = nil then Exit;
-        FFold.Sync(FSession, FFoldPort);
+        { 补刀 M2：刷盘 fail-soft（与 Destroy 同形），S41+S45b 双刷。 }
+        try
+          FFold.Sync(FSession, FFoldPort);
+          FFold.SyncTree(FSession, FTreeFold);
+        except
+        end;
         FRun.Quit;
         Quit;
       end;
