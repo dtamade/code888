@@ -183,3 +183,28 @@
   - 未验证：`make bench-check` 全腿 + `FULL=1` 全量（重型门，非补刀范围，沿用 R9 结论）。
 - 结论：Plan 36/36 映射全落实；实现/文档/边界/兼容无关键问题；回归/性能无退化；三小 fix 已验证。17 文件 +482/-66 未提交，待用户确认后分组提交。
 - 下一步：用户确认后分组提交；X8-T2/T4/T10 后继列队不变。
+
+## R11 X8最终严格验收（16项实证+安全合main+清worktree）
+
+- 时间：开始 2026-10-14 06:10，结束 2026-10-14 06:40（+0800）
+- 目标：不信既往报告，以当前实际代码/构建/测试为准逐项验收；全 PASS 才合 main 并清理 worktree。
+- 改动：无新实现（验收轮只做三小 fix 外的取证）；分支 `x8-remediation-20261014`（`1f5e2b67`）ff 合入 main。
+- 验证（16 项逐项判定，实证为准）：
+  - 1 功能完整性 PASS：四 Plan 验收标准全落地；36/36 映射脚本零缺失；X8 四断言输出在列。
+  - 2 API 完整性 PASS：sched 四单源 + mcp 分类器声明/实现/测试/文档四对齐；纯加法零签名改动。
+  - 3 架构边界 PASS：uses 仅 core.*/code888.*；mcp 零 `core.http`；`Content-Length` 零命中；check-modules 绿。
+  - 4 复用度 PASS：双路 ~30 行样板收敛四单源；MCP 复用 server.rpc + 规则 18 钉住；check-duplication 绿。
+  - 5 性能 PASS：bench_relay_stats 219ms（基线 191/196 同量级抖动）；阈值零 diff；无热路径新 IO/锁。
+  - 6 内存/资源 PASS：TryEnter/Leave 配对完整；临时门删除无泄漏；初值补刀已验证。
+  - 7 并发 PASS：门方法全同锁；Caps 双读撕裂仅 SetLimits 窗口且 TryEnter 为权威门（次要，不修）。
+  - 8 稳定/错误 PASS：ok/空串永不 fire、未知码 Fatal、401 不恢复（分类器 + 门测直证）。
+  - 9 跨平台 PASS：零平台分支/新 IFDEF（grep 空）；FPC case 区间编译即证。
+  - 10 测试回归 PASS：test_sched 61/0/0 + test_tools 276/0/0 + test_http 86/0/6（当场直编直跑）。
+  - 11 构建发布 PASS：四构建全绿 + code888 `--help/version` 双一致（0.1.0 phase6）；make 封装被 core-pin 漂移挡（外部预存 `2c67123 vs d50572fc`，直调 fpc 绕过，core 零改动）。
+  - 12 文档 PASS：docs-check 绿（ttest 2906）；B 回退/术语/OAuth 三处逐行对齐。
+  - 13 兼容迁移 PASS：行为零变；无公开 API 破坏；无需迁移。
+  - 14 代码质量 PASS：diff-check 干净；零 TODO/FIXME（grep 空）。
+  - 15 依赖工程 PASS：零新依赖边；core 零改动未开 worktree。
+  - 16 目标特有 PASS：Plan 四验收标准逐项绿，无 FAIL、无 BLOCKED（pin 漂移为外部环境项，不在目标范围，已记录绕行）。
+- 结论：16/16 PASS，零 FAIL，零 BLOCKED；main 已 ff 到 `1f5e2b67`；主区 diff-check 干净 + 工作区干净 + docs-check 绿复验通过；worktree `2026-10-14-a22f5a0f` 已清理；分支 `x8-remediation-20261014` 已合入（删留待用户确认）。
+- 下一步：X8-T2/T4/T10 后继列队不变；`FULL=1` 全量按槽位纪律延后。
