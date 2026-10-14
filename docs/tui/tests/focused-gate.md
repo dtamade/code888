@@ -332,11 +332,19 @@
 |------|------|
 | `/` 任意已实现 slash | 无 ExecuteTool、无 git 直调 |
 
-**TC-D27-009**：折叠持久化（S41）
+**TC-D27-009-S41**：折叠持久化·会话桶（S41）
 
 | 输入 | 预期 |
 |------|------|
-| 折叠状态变更后重启 | 左树折叠键经 `tree/<key>/fold.json` 持久化（S45i `foldpersist`：`TuiTryFoldIdsFromJson` + `WriteAtomic` + 损坏自愈），resume 后保持；mermaid 折叠为内存态不持久（见 LAYOUT §7.X：resume 全展开）；失败静默不崩溃 |
+| 折叠状态变更后重启 | 会话桶 `sessions/<ws>/<sid>/ui.json`（`{"v":1,"folds":[...]}`，`TuiTryFoldIdsFromJson` + `WriteAtomic` + 损坏自愈），resume后保持；失败静默不崩溃 |
+| 指针2跳 | 本行 → TREE.md §3.4 S41独立节 + CONTRACT §26签名节（`TLoopFoldSync.Restore/Sync` + `efQuit`前最后落盘） → `test_foldpersist.lpr` 往返/容错腿 |
+
+**TC-D27-009-S45b**：折叠持久化·工作区桶（S45b）
+
+| 输入 | 预期 |
+|------|------|
+| 左树折叠键变更后重启 | 工作区桶 `tree/<key>/fold.json`（协议与S41同族，`TuiFoldSetNormalize`归一读写共用单源；首帧前经 `ITreeFoldPort.TakeTreeFoldKeys`注回一次，换绑不重注；写盘三道闸：无桶/超帽/坏载荷不落盘）；mermaid折叠为内存态不持久（见LAYOUT §7.X：resume全展开） |
+| 指针2跳 | 本行 → CONTRACT §4左树段 + `docs/tui/SESSION-TREE.md` §6折叠段 → `test_sessiontree.lpr` 归一/注回腿 |
 
 **TC-D27-013**：备忘录（M-memo，CONTRACT §39）
 
@@ -378,6 +386,76 @@
 | 输入 | 预期 |
 |------|------|
 | 右栏面板 + cap 预置 | Tools/Subagents 间侧栈槽；行=Id+启停位（ListNote 同形）；空表标题+`no breakpoints`；cap=False 全块 Dim 行文不变；门测 `test_session` 纯面（渲染+解析）+ `test_loop breakpoint panel pump`（真泵落 Fake：set 回填/clear 摘除/cap 灰显） |
+
+**TC-FORK-001**：fork候选倒序/空诚实
+
+| 输入 | 预期 |
+|------|------|
+| 多用户消息树开fork picker | 候选=当前树用户消息id倒序最新在前，↑↓不回绕；空树/无用户消息即空候选诚实 `no targets`，Enter静默no-op |
+| 指针2跳 | 本行 → CONTRACT §26 F-series签名节（`RebuildForkCands`） → `test_session.lpr:4610` fork picker腿 |
+
+**TC-FORK-002**：fork空槽不落盘
+
+| 输入 | 预期 |
+|------|------|
+| 空槽调ForkRun | 空槽先验槽长再`ForkSessionEx`，空即False且不落盘（D-T3句，旧“空数组腿”以本句为准） |
+| 指针2跳 | 本行 → CONTRACT §26 D-T3句 → `test_session.lpr:4617` 空槽腿 |
+
+**TC-FORK-003**：fork失败留picker
+
+| 输入 | 预期 |
+|------|------|
+| ForkRun失败 | fail-closed留原会话，`efStatusNote`载`ForkLastError`留picker；成功且会话id有效即`efResumeSession`跳新会话 |
+| 指针2跳 | 本行 → CONTRACT §26 + remediation FH-D Err语义 → `test_session.lpr:5065-5090` 失败/成功腿 |
+
+**TC-XDIFF-001**：xdiff 12帽剔除
+
+| 输入 | 预期 |
+|------|------|
+| 跨会话picker | 候选=门面`ListSessionsRecent`近12会话剔除自身与隐藏，↑↓不回绕，Enter一次计算进result |
+| 指针2跳 | 本行 → CONTRACT §36 F-series索引节（`CrossBuildAtSel`） → `test_session` `f-cross-keyroute`腿 |
+
+**TC-XDIFF-002**：xdiff自比全零
+
+| 输入 | 预期 |
+|------|------|
+| 自比/同文本会话 | 空结果 + 统计全零，不抛；结果以内层文本面为准 |
+| 指针2跳 | 本行 → CONTRACT §36跨口径冻结句 → `nodemodal.pas:1080-1125` 口径段 |
+
+**TC-XDIFF-003**：xdiff缺席空结果
+
+| 输入 | 预期 |
+|------|------|
+| 他会话坏/空 | 空结果 + 统计全零，不抛；result无差异空态 `no differences` |
+| 指针2跳 | 本行 → CONTRACT §26 `RebuildCrossDiff`签名行 → `test_session` cross空结果腿 |
+
+**TC-FOLD-CRASH-001**：换绑拒写
+
+| 输入 | 预期 |
+|------|------|
+| 换绑后旧会话Sync | `Restore`先于同tick `Sync`，旧会话`Sync`拒写由代码保证 |
+| 指针2跳 | 本行 → TREE §3.4 S41独立节 → `test_loop` `Restore→Sync`顺序腿 |
+
+**TC-FOLD-CRASH-002**：收缩删键
+
+| 输入 | 预期 |
+|------|------|
+| 子集覆盖同桶 | 权威覆盖（禁跨桶，删键靠覆盖生效，已删键不复活；残余TOCTOU冻结） |
+| 指针2跳 | 本行 → TREE §3.4双轨表 → `test_foldpersist` 收缩腿 |
+
+**TC-FOLD-CRASH-003**：`v=2`拒
+
+| 输入 | 预期 |
+|------|------|
+| `{"v":2,...}` | 显式拒 + 空恢复全展开 + WARN记因（`TFoldWarn.BadVersion`） |
+| 指针2跳 | 本行 → remediation D-series T-T2目标形态 → `test_foldpersist` v拒腿 |
+
+**TC-FOLD-CRASH-004**：兜底自愈
+
+| 输入 | 预期 |
+|------|------|
+| 坏文件/超帽/丢事件 | 坏JSON/非对象/超1MiB即空恢复不崩 + WARN计数（`TooLarge/BadJson/NonObject/BadVersion`）；512截断保首静默无OverCap计数是设计内；turn边界兜底自愈 |
+| 指针2跳 | 本行 → remediation D-series WARN四键句 → `test_foldpersist` 兜底腿 |
 
 ---
 

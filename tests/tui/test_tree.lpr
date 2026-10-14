@@ -9,6 +9,7 @@ uses
   nextpas.core.test,
   nextpas.core.tui.base,
   nextpas.core.text.conv,
+  nextpas.core.text.utf8,
   nextpas.core.text.width,
   code888.protocol,
   code888.session,
@@ -662,6 +663,31 @@ begin
     MsgFinal('a3')]));
   CheckTrue(System.Length(TR.Summary(0, 0)) = System.Length(TR.Summary(0)),
     'budget <=0 no clip');
+  { 补刀：恒保宽 1..4 + UTF-8 有效（窄窗不裂 rune；
+    宽容不下首 rune 时回空串，有效性优先于非空） }
+  TR := TuiBuildTree(FullSnap);
+  LS := TR.Summary(0, 1);
+  CheckTrue(System.Length(LS) <= 1, 'narrow 1 width');
+  CheckTrue(UTF8ValidString(LS), 'narrow 1 valid utf8');
+  LS := TR.Summary(0, 2);
+  CheckTrue(System.Length(LS) <= 2, 'narrow 2 width');
+  CheckTrue(UTF8ValidString(LS), 'narrow 2 valid utf8');
+  LS := TR.Summary(0, 3);
+  CheckTrue(System.Length(LS) <= 3, 'narrow 3 width');
+  CheckTrue(UTF8ValidString(LS), 'narrow 3 valid utf8');
+  LS := TR.Summary(0, 4);
+  CheckTrue(System.Length(LS) <= 4, 'narrow 4 width');
+  CheckTrue(UTF8ValidString(LS), 'narrow 4 valid utf8');
+  { 补刀：CJK 40 宽——字节保宽 + 有效 UTF-8 + 保前缀 }
+  LLong := '';
+  for I := 1 to 20 do
+    LLong := LLong + '行';
+  TR := TuiBuildTree(Snap([MsgWithText(mrUser, 'u1', LLong),
+    MsgFinal('a3')]));
+  LS := TR.Summary(0, 40);
+  CheckTrue(System.Length(LS) <= 40, 'cjk 40 width');
+  CheckTrue(UTF8ValidString(LS), 'cjk 40 valid utf8');
+  CheckTrue(Pos('❯', LS) = 1, 'cjk 40 keeps prefix');
 end;
 
 { S42：FormatTokensCompact——整数 half-up 就近舍入、大写 K/M/B/T、
@@ -1079,6 +1105,28 @@ begin
   CheckEqual(2002, ST.Total, 'degrade record cap = left+right');
 end;
 
+{ 补刀：TuiDiffSessionsText 同形降级（1001×1001 全异 → 零 keep/左右各 1001） }
+procedure TestDiffDegradeText;
+var
+  A, BArr: array of string;
+  V: array of TuiDiffItem;
+  ST: TuiDiffStats;
+  I: Integer;
+begin
+  SetLength(A, 1001);
+  SetLength(BArr, 1001);
+  for I := 0 to 1000 do
+  begin
+    A[I] := 't' + IntToStr(I);
+    BArr[I] := 'u' + IntToStr(I);
+  end;
+  SetLength(V, 3000);
+  ST := TuiDiffSessionsText(A, BArr, V);
+  CheckEqual(0, ST.Kept, 'text degrade no keep');
+  CheckEqual(1001, ST.Dropped, 'text degrade dropped');
+  CheckEqual(1001, ST.Added, 'text degrade added');
+end;
+
 begin
   T := TTestSuite.Create('code888.tui.tree');
   T.Test('ownership', @TestOwnership);
@@ -1109,6 +1157,7 @@ begin
   T.Test('diff alignment (S44)', @TestDiffAlignment);
   T.Test('diff case sensitive (S44)', @TestDiffCaseSensitive);
   T.Test('diff degrade (S44)', @TestDiffDegrade);
+  T.Test('diff degrade text (补刀)', @TestDiffDegradeText);
   if not T.Run then
     Halt(1);
 end.

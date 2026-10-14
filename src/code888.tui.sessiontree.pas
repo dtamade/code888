@@ -121,7 +121,8 @@ function TreeState(ALoaded: Boolean; ARun: TReqSpanState): TTreeSessionState;
 function TreeRank(AState: TTreeSessionState): Integer;
 { 稳定排序：档升序，同档 UpdatedAt（ISO）降序。 }
 procedure TreeSort(var A: TTreeSessionArray);
-{ 子串过滤（标题+摘要1+摘要2，大小写无关）；空串全回。 }
+{ 子串过滤（标题+摘要1+摘要2，大小写无关；D-T4 与 S43 同判据：ß 不折 ss、
+  非法 UTF-8→U+FFFD、CJK 同判据；TextContainsI 单源）；空串全回。 }
 function TreeFilter(const A: TTreeSessionArray;
   const Q: string): TTreeSessionArray;
 { meta.Title 优先，空取首条 user 72 字，缺失回退 id。 }
@@ -482,58 +483,26 @@ begin
 end;
 
 { F-series Wave 4b: parent 链深度（sources 内上溯，断链/环/超 2 即停封顶 2；
-  自环一次即 1；纯函数，零 IO）。 }
+  自环一次即 1；纯函数，零 IO）。
+  D-T7 叶抽取：sources→TParentMap 一次映射后委托 TreeForkDepthOf 单步行实现；
+  双 FindParent 嵌套只留 map 版一处；首匹配/空断链/环封顶 2 语义等值。 }
 function TreeForkDepthOfSources(const ASources: array of TTreeSessionSource;
   const AId: string): Integer;
 var
-  LCur, LParent: string;
-  LStep: Integer;
-
-  function FindParent(const AChild: string; out APar: string): Boolean;
-  var
-    K: Integer;
-  begin
-    for K := 0 to System.High(ASources) do
-      if ASources[K].Meta.Id = AChild then
-      begin
-        APar := ASources[K].Meta.ParentSessionId;
-        Exit(True);
-      end;
-    APar := '';
-    Result := False;
-  end;
-
+  LMap: TParentMap;
+  I: Integer;
 begin
-  Result := 0;
-  if AId = '' then
-    Exit;
-  if not FindParent(AId, LParent) then
-    Exit;
-  if LParent = '' then
-    Exit;
-  Result := 1;
-  LCur := LParent;
-  for LStep := 1 to 8 do
+  System.SetLength(LMap, System.Length(ASources));
+  for I := 0 to System.High(ASources) do
   begin
-    if not FindParent(LCur, LParent) then
-      Exit;
-    if LParent = '' then
-      Exit;
-    if LParent = AId then
-    begin
-      if Result < 2 then
-        Result := 2;
-      Exit;
-    end;
-    Inc(Result);
-    if Result >= 2 then
-      Exit(2);
-    LCur := LParent;
+    LMap[I].Id := ASources[I].Meta.Id;
+    LMap[I].Parent := ASources[I].Meta.ParentSessionId;
   end;
-  Result := 2;
+  Result := TreeForkDepthOf(LMap, AId);
 end;
 
-{ F-series Wave 4b: map 形深度（供非 sources 调用方；map 内上溯同口径封顶 2）。 }
+{ F-series Wave 4b: map 形深度（供非 sources 调用方；map 内上溯同口径封顶 2；
+  D-T7 步行唯一实现）。 }
 function TreeForkDepthOf(const AIdToParent: TParentMap; const AId: string): Integer;
 var
   LCur, LParent: string;

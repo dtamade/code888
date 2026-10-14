@@ -319,6 +319,16 @@ end;
 
 destructor TuiAppLoop.Destroy;
 begin
+  { D-T1 退出双保险：析构前同步刷盘（正常退出必不丢；fail-soft 静默，异常不抛；
+    Guard.Leave 纯终端语义不动，数据刷盘归 loop）。 }
+  try
+    if (FFold <> nil) and (FSession <> nil) and (FFoldPort <> nil) then
+      FFold.Sync(FSession, FFoldPort);
+    { 补刀 M2：析构兜底补 S45b（quit 时树脏未落盘不再丢）。 }
+    if (FFold <> nil) and (FSession <> nil) and (FTreeFold <> nil) then
+      FFold.SyncTree(FSession, FTreeFold);
+  except
+  end;
   FPump.Free;
   FFold.Free;
   FLinks.Free;
@@ -849,7 +859,12 @@ begin
     efQuit:
       begin
         if FRun = nil then Exit;
-        FFold.Sync(FSession, FFoldPort);
+        { 补刀 M2：刷盘 fail-soft（与 Destroy 同形），S41+S45b 双刷。 }
+        try
+          FFold.Sync(FSession, FFoldPort);
+          FFold.SyncTree(FSession, FTreeFold);
+        except
+        end;
         FRun.Quit;
         Quit;
       end;
@@ -1064,6 +1079,8 @@ begin
   if FPump.ConsumeTurnEnded then
   begin
     RefreshSessionTree;
+    { S45b turn边界对账：事件丢失一次补齐；常态指纹命中零写 }
+    FFold.SyncTree(FSession, FTreeFold);
     LNeed := True;
   end;
   { P2-11 jobs 完成回显：收割下降沿（收割>0 那拍）经 SetCopyHint 回显

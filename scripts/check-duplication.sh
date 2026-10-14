@@ -591,6 +591,33 @@ if grep -rn "mcp-auth\.json" "$SRC" --include="*.pas" | grep -v "src/code888.too
   echo "DRIFT: mcp-auth.json touched outside oauth leaf (auth persist single-source)"
   fail=1
 fi
+# 19. D-T5/D-T7 diff 降级阈值互链（DP 核各一：tui.tree×2 + session.export×1；
+# 阈值单源 version.CODE888_DIFF_DEGRADE_PROD；实现体裸 1000000 未引单源即漂移）
+# 触发示例：实现体内写 `if LProd > 1000000 then` 即红，须改 `> CODE888_DIFF_DEGRADE_PROD`；
+# 实现体内写裸 `1e6` 浮点字面亦红（须走整数单源）；注释中的 `1e6/1_000_000`
+# 语义描述不计（strip 已剥离 // 与 { } 注释行）。
+for f in "$SRC"/code888.tui.tree.pas "$SRC"/code888.session.export.pas; do
+  [ -f "$f" ] || continue
+  body=$(strip "$f")
+  if echo "$body" | grep -q "1000000"; then
+    if ! echo "$body" | grep -q "CODE888_DIFF_DEGRADE_PROD"; then
+      echo "DRIFT: $f diff 降级阈值未引 version 单源（D-T5/D-T7，需四处同改，见规则19）"
+      fail=1
+    fi
+  fi
+  if echo "$body" | grep -qE "(^|[^A-Za-z0-9_])1e6([^A-Za-z0-9_]|$)"; then
+    echo "DRIFT: $f 含裸 1e6 浮点字面，须引 version.CODE888_DIFF_DEGRADE_PROD（见规则19）"
+    fail=1
+  fi
+done
+# version 单源计数口径：CODE888_DIFF_DEGRADE_PROD 定义恰一处（多定义即漂移）
+if [ -f "$SRC"/code888.version.pas ]; then
+  DEFCNT=$(grep -c "CODE888_DIFF_DEGRADE_PROD *=" "$SRC"/code888.version.pas || true)
+  if [ "$DEFCNT" != "1" ]; then
+    echo "DRIFT: version.pas CODE888_DIFF_DEGRADE_PROD 定义须恰一处，实 $DEFCNT（见规则19）"
+    fail=1
+  fi
+fi
 
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"

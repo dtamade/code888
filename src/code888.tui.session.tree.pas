@@ -27,6 +27,7 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.event,
+  nextpas.core.text.utf8,
   nextpas.core.tui.widget.scrollbar,
   code888.session,
   code888.tui.app,
@@ -149,7 +150,6 @@ implementation
 
 uses
   nextpas.core.text.conv,
-  nextpas.core.text.utf8,
   code888.tui.sessiontree.view,
   code888.tui.session.input;
 
@@ -458,8 +458,9 @@ begin
       end;
     tsoBackspace:
       begin
-        ApplyMsg(TuiMsgTreeFilterSet(Copy(FState^.Tree.Filter, 1,
-          System.Length(FState^.Tree.Filter) - 1)), AEffects);
+        { D-T4：UTF-8 安全删末字符（与 tsoAppend 的 UTF8EncodeToStr 同源；
+          按字节 Copy 会切半 CJK，改走 core text.utf8.UTF8TrimLastChar）。 }
+        ApplyMsg(TuiMsgTreeFilterSet(UTF8TrimLastChar(FState^.Tree.Filter)), AEffects);
         Refilter;
         AHandled := True;
         Exit(0);
@@ -502,7 +503,9 @@ end;
   无浮层争用（slash 菜单 / 补全面板）时，↑↓/Home/End 切会话（钳制不
   回绕）、←/→ 折叠/展开光标所在项目、Enter 经 runtime 窄口恢复选中；
   决策单源见 session.input（SessionTreeKeyOp 纯决策），本方法仅执行。
-  域外键交还调用方——树只夺导航键，composer 有文本时光标键不受影响。 }
+  域外键交还调用方——树只夺导航键，composer 有文本时光标键不受影响。
+  左树对比入口：复用模态 xdiff picker 只读通道（kModalActXDiff），不新增键/焦点环
+  （树↑↓/Enter已有导航/恢复语义，加键冲突，故只注记不加键）。 }
 function TTreeCtl.NavKeyOp(ASlashMenu, ACompletionOpen: Boolean;
   const AEv: TKeyEvent; out AEffects: array of TTuiEffect;
   out AHandled: Boolean): Integer;

@@ -29,6 +29,7 @@ uses
   code888.tui.foldpersist,
   code888.tui.port,
   code888.tui.runtimeport,
+  code888.tui.runtimeport.cells,
   code888.tui.theme,
   code888.tui.session,
   code888.tui.session.input,
@@ -1526,7 +1527,7 @@ type
     SaveCalls: Integer;
     TakeCalls: Integer;
     function TakeFoldIds: TuiFoldIdArray;
-    procedure SaveUiFoldState(const AIds: array of string);
+    function SaveUiFoldState(const AIds: array of string): Boolean;
     function _AddRef: LongInt; cdecl;
     function _Release: LongInt; cdecl;
   end;
@@ -1633,14 +1634,144 @@ begin
   Result := TakeIds;
 end;
 
-procedure TTestFoldPort.SaveUiFoldState(const AIds: array of string);
+function TTestFoldPort.SaveUiFoldState(const AIds: array of string): Boolean;
 var
   I: Integer;
 begin
+  Result := True;
   Inc(SaveCalls);
   System.SetLength(SavedIds, System.Length(AIds));
   for I := 0 to System.Length(AIds) - 1 do
     SavedIds[I] := AIds[I];
+end;
+
+{ D-T1/D-T2：S45b 树折叠测试替身（ITreeFoldPort 可控件） }
+type
+  TTestTreeFoldPort = class(TInterfacedObject, ITreeFoldPort)
+  public
+    TakeKeys: TuiFoldIdArray;
+    SavedJsons: array of string;
+    SaveCalls: Integer;
+    function TakeTreeFoldKeys: TuiFoldIdArray;
+    function SaveTreeFoldJson(const AJson: string): Boolean;
+    function _AddRef: LongInt; cdecl;
+    function _Release: LongInt; cdecl;
+  end;
+
+{ D-T1 退出双保险探针：写侧恒抛（真桥 cells 永不抛，此处只证 Destroy 吞异常） }
+type
+  TTestFoldRaisePort = class(TInterfacedObject, IFoldPort)
+  public
+    function TakeFoldIds: TuiFoldIdArray;
+    function SaveUiFoldState(const AIds: array of string): Boolean;
+    function _AddRef: LongInt; cdecl;
+    function _Release: LongInt; cdecl;
+  end;
+
+function TTestTreeFoldPort._AddRef: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestTreeFoldPort._Release: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestFoldRaisePort._AddRef: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestFoldRaisePort._Release: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestTreeFoldPort.TakeTreeFoldKeys: TuiFoldIdArray;
+begin
+  Result := TakeKeys;
+end;
+
+function TTestTreeFoldPort.SaveTreeFoldJson(const AJson: string): Boolean;
+begin
+  Result := True;
+  Inc(SaveCalls);
+  System.SetLength(SavedJsons, System.Length(SavedJsons) + 1);
+  SavedJsons[System.Length(SavedJsons) - 1] := AJson;
+end;
+
+function TTestFoldRaisePort.TakeFoldIds: TuiFoldIdArray;
+begin
+  Result := nil;
+end;
+
+function TTestFoldRaisePort.SaveUiFoldState(const AIds: array of string): Boolean;
+begin
+  Result := False;
+  raise Exception.Create('boom: fold write failed');
+end;
+
+{ 补刀 M1：写侧恒败（返回 False 不抛），证失败不推进指纹下拍重试 }
+type
+  TTestFoldFalsePort = class(TInterfacedObject, IFoldPort)
+  public
+    SaveCalls: Integer;
+    function TakeFoldIds: TuiFoldIdArray;
+    function SaveUiFoldState(const AIds: array of string): Boolean;
+    function _AddRef: LongInt; cdecl;
+    function _Release: LongInt; cdecl;
+  end;
+
+  TTestTreeFoldFalsePort = class(TInterfacedObject, ITreeFoldPort)
+  public
+    SaveCalls: Integer;
+    function TakeTreeFoldKeys: TuiFoldIdArray;
+    function SaveTreeFoldJson(const AJson: string): Boolean;
+    function _AddRef: LongInt; cdecl;
+    function _Release: LongInt; cdecl;
+  end;
+
+function TTestFoldFalsePort._AddRef: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestFoldFalsePort._Release: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestTreeFoldFalsePort._AddRef: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestTreeFoldFalsePort._Release: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestFoldFalsePort.TakeFoldIds: TuiFoldIdArray;
+begin
+  Result := nil;
+end;
+
+function TTestFoldFalsePort.SaveUiFoldState(const AIds: array of string): Boolean;
+begin
+  Result := False;
+  Inc(SaveCalls);
+end;
+
+function TTestTreeFoldFalsePort.TakeTreeFoldKeys: TuiFoldIdArray;
+begin
+  Result := nil;
+end;
+
+function TTestTreeFoldFalsePort.SaveTreeFoldJson(const AJson: string): Boolean;
+begin
+  Result := False;
+  Inc(SaveCalls);
 end;
 
 function TTestSnapPort.PollSnapshot(out ASnap: TSessionSnapshot): Boolean;
@@ -2230,6 +2361,262 @@ begin
     { 具名接口引用先于对象释放清零；本过程已无 `as` 临时，
       过程尾无悬垂递减（-gh 门测钉）。Port.Free 之后禁止再触达。 }
     FoldIf := nil;
+    Port.Free;
+    Fold.Free;
+    Sess.Free;
+  end;
+end;
+
+{ D-T1 换绑拒写：Restore 绑 A 后会话切 B 再 Sync，SaveCalls 不增 }
+procedure TestLoopServicesFoldSyncRebindReject;
+var
+  Sess: TuiSession;
+  Fold: TLoopFoldSync;
+  Port: TTestFoldPort;
+  FoldIf: IFoldPort;
+  Snap: TSessionSnapshot;
+  St: TTuiStatusInfo;
+begin
+  Sess := MakeLoopSession;
+  Fold := TLoopFoldSync.Create;
+  Port := TTestFoldPort.Create;
+  CheckTrue(Port.GetInterface(IFoldPort, FoldIf), 'fold port QI');
+  try
+    FillLoopSnapWithMsg(Snap, 'sA');
+    Sess.SetSnapshot(Snap);
+    System.SetLength(Port.TakeIds, 1);
+    Port.TakeIds[0] := 'm1';
+    Fold.Restore(Sess, FoldIf, '/home/u', '/ws/loop', Snap);
+    CheckEqual(Int64(0), Int64(Port.SaveCalls), 'in sync no write yet');
+    Sess.RestoreFoldIds([]);
+    St := Default(TTuiStatusInfo);
+    St.SessionId := 'sB';
+    St.State := 'idle';
+    Sess.UpdateStatus(St);
+    Fold.Sync(Sess, FoldIf);
+    CheckEqual(Int64(0), Int64(Port.SaveCalls), 'rebound sync refused');
+  finally
+    Snap := Default(TSessionSnapshot);
+    FoldIf := nil;
+    Port.Free;
+    Fold.Free;
+    Sess.Free;
+  end;
+end;
+
+{ D-T1 退出双保险：写侧恒抛下 Destroy 不逃逸；坏文件缓存空恢复；efQuit 走通 }
+procedure TestLoopDestroyQuitFailSoft;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  RaisePort: TTestFoldRaisePort;
+  RaiseIf: IFoldPort;
+  FoldIf: IFoldPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+  LHome, LDir: string;
+  LC: TFoldCache;
+begin
+  { 坏文件缓存空恢复（真路 cells，不 mock 被测单元） }
+  LHome := PathJoin2(GetTempDir,
+    'code888-loop-failsoft-' + IntToStr(GetTickCount64));
+  try
+    LDir := SessionPersistPath(LHome, 'k1', 's1');
+    MkdirAll(LDir, PermDirDefault);
+    WriteFileText(PathJoin2(LDir, 'ui.json'), '{not json', PermDefault);
+    LC := Default(TFoldCache);
+    FoldCacheLoad(LC, LHome, 'k1', 's1');
+    CheckEqual(0, System.Length(FoldTakeCopy(LC)), 'bad file recovers empty');
+  finally
+    RemoveAll(LHome);
+  end;
+  { Destroy 写侧恒抛不逃逸（落盘次数不钉，只证 fail-soft） }
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  RaisePort := TTestFoldRaisePort.Create;
+  CheckTrue(RaisePort.GetInterface(IFoldPort, RaiseIf), 'raise port QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, nil, RaiseIf, nil,
+    nil, Th);
+  RaiseIf := nil;
+  try
+    Lp.Free;
+  except
+    on E2: Exception do
+      CheckTrue(False, 'destroy swallows fold write failure: ' +
+        E2.Message);
+  end;
+  RaisePort.Free;
+  Sess.Free;
+  { efQuit 真路走到 Quit（落盘次数不钉，只证效果链通） }
+  Sess := MakeLoopSession;
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run port QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold port QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, RunIf, nil, FoldIf, nil,
+    nil, Th);
+  RunIf := nil;
+  FoldIf := nil;
+  try
+    E := Default(TTuiEffect);
+    E.Kind := efQuit;
+    E.Payload := '';
+    CheckTrue(Lp.FireEffectForTest(E), 'efQuit dispatches');
+    CheckEqual(Int64(1), Int64(Fake.QuitCalls), 'quit reached');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
+{ S45b turn 边界对账：空对空零写；事件丢失一次自愈；指纹命中不再写 }
+procedure TestLoopSyncTreeSelfHeal;
+var
+  Sess: TuiSession;
+  Fold: TLoopFoldSync;
+  Port: TTestTreeFoldPort;
+  TreeIf: ITreeFoldPort;
+  LKeys: TuiFoldIdArray;
+  LGot: TuiFoldIdArray;
+  LErr: string;
+begin
+  Sess := MakeLoopSession;
+  Fold := TLoopFoldSync.Create;
+  Port := TTestTreeFoldPort.Create;
+  CheckTrue(Port.GetInterface(ITreeFoldPort, TreeIf), 'tree port QI');
+  try
+    Fold.SyncTree(Sess, TreeIf);
+    CheckEqual(Int64(0), Int64(Port.SaveCalls), 'empty needs no reconcile');
+    System.SetLength(LKeys, 1);
+    LKeys[0] := 'proj-a';
+    Sess.RestoreTreeFold(LKeys);
+    Fold.SyncTree(Sess, TreeIf);
+    CheckEqual(Int64(1), Int64(Port.SaveCalls), 'lost event healed once');
+    CheckTrue(TuiTryFoldIdsFromJson(Port.SavedJsons[0], LGot, LErr),
+      'healed payload parses');
+    CheckEqual(1, System.Length(LGot), 'healed payload keeps one key');
+    CheckEqual('proj-a', LGot[0], 'healed key value');
+    Fold.SyncTree(Sess, TreeIf);
+    CheckEqual(Int64(1), Int64(Port.SaveCalls), 'synced needs no rewrite');
+    Fold.SyncTree(nil, nil);
+  finally
+    TreeIf := nil;
+    Port.Free;
+    Fold.Free;
+    Sess.Free;
+  end;
+end;
+
+{ 补刀：SyncTree 换绑拒写（与 Sync 同形 bound 守卫；旧会话残留不碰工作区桶） }
+procedure TestLoopSyncTreeRebindReject;
+var
+  Sess: TuiSession;
+  Fold: TLoopFoldSync;
+  Port: TTestTreeFoldPort;
+  TreeIf: ITreeFoldPort;
+  FPort: TTestFoldPort;
+  FoldIf: IFoldPort;
+  Snap: TSessionSnapshot;
+  St: TTuiStatusInfo;
+  LKeys: TuiFoldIdArray;
+begin
+  Sess := MakeLoopSession;
+  Fold := TLoopFoldSync.Create;
+  Port := TTestTreeFoldPort.Create;
+  FPort := TTestFoldPort.Create;
+  CheckTrue(Port.GetInterface(ITreeFoldPort, TreeIf), 'tree port QI');
+  CheckTrue(FPort.GetInterface(IFoldPort, FoldIf), 'fold port QI');
+  try
+    FillLoopSnapWithMsg(Snap, 'sA');
+    Sess.SetSnapshot(Snap);
+    Fold.Restore(Sess, FoldIf, '/home/u', '/ws/loop', Snap);
+    System.SetLength(LKeys, 1);
+    LKeys[0] := 'proj-x';
+    Sess.RestoreTreeFold(LKeys);
+    St := Default(TTuiStatusInfo);
+    St.SessionId := 'sB';
+    St.State := 'idle';
+    Sess.UpdateStatus(St);
+    Fold.SyncTree(Sess, TreeIf);
+    CheckEqual(Int64(0), Int64(Port.SaveCalls), 'rebound synctree refused');
+  finally
+    Snap := Default(TSessionSnapshot);
+    TreeIf := nil;
+    FoldIf := nil;
+    Port.Free;
+    FPort.Free;
+    Fold.Free;
+    Sess.Free;
+  end;
+end;
+
+{ 补刀 M1：落盘失败不推进指纹，下拍重试（S41 写侧恒败两次均尝试） }
+procedure TestLoopSyncRetryOnFailure;
+var
+  Sess: TuiSession;
+  Fold: TLoopFoldSync;
+  Good: TTestFoldPort;
+  GoodIf: IFoldPort;
+  Port: TTestFoldFalsePort;
+  FoldIf: IFoldPort;
+  Snap: TSessionSnapshot;
+begin
+  Sess := MakeLoopSession;
+  Fold := TLoopFoldSync.Create;
+  Good := TTestFoldPort.Create;
+  Port := TTestFoldFalsePort.Create;
+  CheckTrue(Good.GetInterface(IFoldPort, GoodIf), 'good port QI');
+  CheckTrue(Port.GetInterface(IFoldPort, FoldIf), 'false port QI');
+  try
+    FillLoopSnapWithMsg(Snap, 'sA');
+    Sess.SetSnapshot(Snap);
+    System.SetLength(Good.TakeIds, 1);
+    Good.TakeIds[0] := 'm1';
+    Fold.Restore(Sess, GoodIf, '/home/u', '/ws/loop', Snap);
+    Sess.RestoreFoldIds([]);
+    Fold.Sync(Sess, FoldIf);
+    CheckEqual(Int64(1), Int64(Port.SaveCalls), 'first attempt writes');
+    Fold.Sync(Sess, FoldIf);
+    CheckEqual(Int64(2), Int64(Port.SaveCalls), 'failure retries, no fingerprint advance');
+  finally
+    Snap := Default(TSessionSnapshot);
+    FoldIf := nil;
+    GoodIf := nil;
+    Port.Free;
+    Good.Free;
+    Fold.Free;
+    Sess.Free;
+  end;
+end;
+
+{ 补刀 M1：S45b 同形（写侧恒败两次均尝试） }
+procedure TestLoopSyncTreeRetryOnFailure;
+var
+  Sess: TuiSession;
+  Fold: TLoopFoldSync;
+  Port: TTestTreeFoldFalsePort;
+  TreeIf: ITreeFoldPort;
+  Snap: TSessionSnapshot;
+  LKeys: TuiFoldIdArray;
+begin
+  Sess := MakeLoopSession;
+  Fold := TLoopFoldSync.Create;
+  Port := TTestTreeFoldFalsePort.Create;
+  CheckTrue(Port.GetInterface(ITreeFoldPort, TreeIf), 'false tree port QI');
+  try
+    FillLoopSnapWithMsg(Snap, 'sA');
+    Sess.SetSnapshot(Snap);
+    System.SetLength(LKeys, 1);
+    LKeys[0] := 'proj-y';
+    Sess.RestoreTreeFold(LKeys);
+    Fold.SyncTree(Sess, TreeIf);
+    CheckEqual(Int64(1), Int64(Port.SaveCalls), 'tree first attempt writes');
+    Fold.SyncTree(Sess, TreeIf);
+    CheckEqual(Int64(2), Int64(Port.SaveCalls), 'tree failure retries');
+  finally
+    Snap := Default(TSessionSnapshot);
+    TreeIf := nil;
     Port.Free;
     Fold.Free;
     Sess.Free;
@@ -3973,6 +4360,12 @@ begin
   T.Test('confirm cancel denies (B3a)', @TestConfirmCancelDenies);
   T.Test('fake confirm port (B3a)', @TestFakeConfirm);
   T.Test('loop services fold sync (t13a S41)', @TestLoopServicesFoldSync);
+  T.Test('loop services fold sync rebind rejects (D-T1)', @TestLoopServicesFoldSyncRebindReject);
+  T.Test('loop destroy+quit fail-soft (D-T1)', @TestLoopDestroyQuitFailSoft);
+  T.Test('loop synctree self-heal (S45b)', @TestLoopSyncTreeSelfHeal);
+  T.Test('loop synctree rebind rejects (补刀)', @TestLoopSyncTreeRebindReject);
+  T.Test('loop sync retries on failure (补刀 M1)', @TestLoopSyncRetryOnFailure);
+  T.Test('loop synctree retries on failure (补刀 M1)', @TestLoopSyncTreeRetryOnFailure);
   T.Test('loop services render cache (t13a S45+t07)', @TestLoopServicesRenderCache);
   T.Test('loop services link overlay (t13a 刀21/46+t04)', @TestLoopServicesLinkOverlay);
   T.Test('loop services state pump stream (t13a K65/66)', @TestLoopServicesStatePumpStream);

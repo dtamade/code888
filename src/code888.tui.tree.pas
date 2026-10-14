@@ -23,6 +23,7 @@ uses
   nextpas.core.base,
   nextpas.core.text.conv,
   nextpas.core.text.unicode,
+  nextpas.core.text.utf8,
   code888.protocol,
   code888.session,
   code888.tui.scrollback.projection,
@@ -249,7 +250,8 @@ begin
   if LMsg = '' then
     LMsg := '…';
   if System.Length(LMsg) > 40 then
-    LMsg := System.Copy(LMsg, 1, 40) + '…';
+    { 补刀：字节截断改 UTF-8 安全截断（同 40 上限，不裂 rune）。 }
+    LMsg := UTF8SafeTruncate(LMsg, 40) + '…';
   LStats := SubtreeStats(Self, ARoot);
   LS := '';
   if LStats.Nodes > 1 then
@@ -268,9 +270,9 @@ begin
     if LLimit >= 5 then
       Result := '❯ ' + System.Copy(LMsg, 1, LLimit - 4) + LSegs
     else
-      { 已知边界（closeout issue 6）：LLimit<5 时弃 '❯ ' 头直接拼，
-        仍超宽交 SetString 右截断兜底；该路径无门测，仅窄宽极端出现 }
-      Result := LMsg + LSegs;
+      { 补刀：恒保宽 + UTF-8 安全（窄窗不裂多字节序列；
+        宽容不下首 rune 时回空串，有效性优先于非空）。 }
+      Result := UTF8SafeTruncate(LFull, AMaxWidth);
     Exit;
   end;
   Result := LFull;
@@ -549,7 +551,9 @@ begin
   Result.RightTools := RN;
   System.SetLength(LOut, LN + RN + 1);
   LC := 0;
-  { 公共前缀剥离（doKeep 正序段，末尾先写 V；Kept 计数） }
+  { 公共前缀剥离（doKeep 正序段，末尾先写 V；Kept 计数）
+    D-T7 冻结：故意各一（元素域=rkTool 节点 ToolName/Failed，非字符串；
+    与 SessionsText/export 字符串版域不同，硬抽需泛型回调，不做）。 }
   K := 0;
   while (K < LN) and (K < RN) and
     (ATree.Nodes[L[K]].ToolName = ATree.Nodes[R[K]].ToolName) and
@@ -580,7 +584,8 @@ begin
   if NJ < 0 then
     NJ := 0;
   LProd := Int64(NI) * NJ;
-  if LProd > 1000000 then
+  { D-T5/D-T7 互链阈值：改值改 version.CODE888_DIFF_DEGRADE_PROD，四处同改；见规则18。 }
+  if LProd > CODE888_DIFF_DEGRADE_PROD then
   begin
     { 降级（近似）：中缀整体『右增逆序 + 左删逆序』——反转后得
       左删正序 + 右增正序（零虚假 =） }
@@ -751,6 +756,8 @@ begin
   System.SetLength(LOut, LN + RN + 1);
   LC := 0;
   K := 0;
+  { D-T7 冻结：前缀剥离故意各一（输出域=TuiDiffItem；
+    export 版输出域=TSessionCompareItems，域不同；阈值单源互链已锁，见下）。 }
   while (K < LN) and (K < RN) and (ATextsA[K] = ATextsB[K]) do
   begin
     Inc(Result.Kept);
@@ -773,7 +780,8 @@ begin
   if NJ < 0 then
     NJ := 0;
   LProd := Int64(NI) * NJ;
-  if LProd > 1000000 then
+  { D-T5/D-T7 互链阈值：改值改 version.CODE888_DIFF_DEGRADE_PROD，四处同改；见规则18。 }
+  if LProd > CODE888_DIFF_DEGRADE_PROD then
   begin
     for LI := J downto K do
     begin

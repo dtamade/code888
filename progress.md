@@ -357,3 +357,106 @@
   - `git diff --check` 干净；双树状态干净。
 - 结论：blocked 解除，GW-series 已入主线，worktree 待清理，分支删留待用户确认。
 - 下一步：清理 worktree `2026-10-14-76d04f8b`；分支 `gw-series-20261014` 删留待确认。
+## R9 TUI树分叉跨会话对比与折叠持久化崩溃窗反思+对标+差分Plan（D-series 落盘）
+
+- 时间：开始 2026-10-14 04:30，结束 2026-10-14 05:10（+0800）
+- 目标：基于事实的深度反思与三仓对标，输出差距/问题/机会与优先级清单；制定可执行整改 Plan 落盘 `docs/remediation.md` 并完成 3 轮审查 + 并发优化。
+- 改动：
+  - `docs/remediation.md`：追加 D-series 差分章（D0 基线 + D1 问题表 22+1 + D2 任务 D-T1..T7 + D3 波序 + D4 矩阵 + D5 验收 + D6 三轮审查 + 附录 D-A），约 200 行零删除；关系声明 T-series 仍为单源、本章只收敛差分；CLOSED 三项（T-G9 游标独立/`state.pas:889`、T-G12 核心/`nodemodal.pas:729,736 UTF8ToLower`、T-G21 书面分歧）注明不派任务。
+  - 取证：5 路并发子代理（fork/core/折叠双轨/跨会话/modal 键路/三仓）只读 + 主代理直读复核（`version.pas:261=10` vs CONTRACT `:663,1090=9`、MODAL 零 fork、gap-matrix 零四行、gate 零 TC 号、`TFoldWarn/CrossLastError` 零命中、`1e6` 四处、`LeftTools/RightTools` 挪用、`CrossDiffRows` 双轨、空槽副作用）。
+  - `progress.md`：本轮 R9 记录。
+- 验证（通过数/失败数/跳过数）：
+  - `git diff --check` 干净；`git status` 仅 `M docs/remediation.md progress.md` 可说明；`grep` 三断言复核（CONTRACT 9 残留 / MODAL 零 fork / gate 零 TC 号）符合预期。
+  - `make docs-check` PASS（0 失败；相对链接全 OK）。
+  - 未验证：全量 `make test` + bench（重型构建槽位纪律延后，以 D5 收尾为准）；`Backspace/Summary/FormatTokens` 体（`[未验证]` carry，D-T4 复核定分支）。
+- 结论：差距 19 OPEN + 3 CLOSED + 超越 1 项全收敛为 D-T1..T7；三轮自审已落盘（遗漏 5 项已修复）；D-series 为最终可执行差分版本。
+- 下一步：按 D3 波序执行（Wave 0 文档草稿 ∥ 纯面 → Wave 1 崩溃窗 ∥ 契约 → Wave 2 版本 ∥ 跨会话 → Wave 3 收敛）；core 零改动不开 worktree。
+
+## R10 D-series 差分整改执行收尾（D-T1..T7 落地 + 门测 + 门禁）
+
+- 时间：开始 2026-10-14 05:10，结束 2026-10-14 06:10（+0800）
+- 目标：按 D3 波序把 D-T1..T7 全部转为真实代码/文档/门测变更，逐阶段验证后达到 A-D1..A-D7。
+- 改动（4 并发 lane + 主代理 D-T7/验证收尾；主模块恒 tui；core 零改动）：
+  - D-T1/D-T2（fold 崩溃窗）：`cells.pas` 三空守卫 + 全捕同形已齐；新增 `TLoopFoldSync.SyncTree`（S45b turn 边界指纹对账）+ `loop.pas OnTick ConsumeTurnEnded` 后泵一行；S41 `Sync` 不动。`test_foldpersist` +9 腿（v=2 拒/缺 v 兼容/双桶合并保首/双桶超帽 WARN/双桶 WARN 计数/空桶），`test_loop` +3 腿（换绑拒写/退出双保险 fail-soft/兜底自愈）。
+  - D-T3/D-T5（fork/cross）：`CrossBuildAtSel` 加 `out AEffects`（与 `ForkRunAtSel` 对称，失败 `efStatusNote` 载因）+ `keyroute.pas` 联动改调；`CrossDiffRows` 形复用注记；左树入口选注记分支（加键冲突，只读通道复用模态 xdiff）；Brief/过滤框记后继 D-O1 不做。`test_session` +6 腿（picker 复位/口径钉住/LastError/行文/阈值 pin/空槽键路）。
+  - D-T4（纯面）：只加测试两腿（CJK Backspace 按码点/Summary 宽 1..4 保宽）；`LowerCase` 搜索路径零残留；规格句复核即关。
+  - D-T6（文档门）：7 份文档（CONTRACT 10 序 + §26 空槽句 + 跨口径句/MODAL 三段/TREE 残留清 + §3.4 S41 节 + 双轨表 + 残余窗/TC-FORK×3/XDIFF×3/FOLD-CRASH×4/gap 四行/U3-U6 三指针/remediation over_cap→BadVersion 字面订正 + docs-only 分支落字）。
+  - D-T7（复用，主代理）：`FindParent` sources 版委托 map 版单步行（删一处嵌套）；前后缀三处 + sco→do 转换改冻结注记（域不同/单调用点）；规则 18 扩展（`1e6` 字面否决 + version 定义计数 + 触发示例）；CONTRACT §26 `CrossBuildAtSel` 签名同步；Plan D-T7 节 as-built 修订（抽取 1 处 + 冻结 4 处，事实为准先修订再执行）。
+- 验证（通过数/失败数/跳过数）：
+  - `test_sessiontree` 46/0/0；`test_tree` 28/0/0；`test_tui_session` 233/0/0；`test_foldpersist` 27/0/0；`test_loop` 89/0/0；`make test-session` 二进制过 + 13 shards 全 PASS（隔离 pin 检出 `corepin`@d50572 跑，sibling 检出旁线漂移未动）。
+  - `check-duplication` 绿；`check-modules` 绿；`docs-check` 绿（ttest 2921，相对链接 OK）；规则 18 触发红验证（scratch 伪根裸 `1000000` 即 DRIFT，见 implementer/rule18probe/）。
+  - `git diff --check` 干净；探针残留清零（`__ProbeRule18` 零命中）；性能：合并 n≤512 指纹 diff 零常态开销，门测 p99<1ms 量级（最慢腿见 tests.log）；模块边界：tui 内聚，`session.core` 零动，core 零改动。
+  - 波折记录：`session.tree.pas` 他人重复 uses 由 B lane 顺手删一行（构建阻断）；主代理误删 3 二进制后按 dry-run 精确命令重建；D-T7 `forward` 与接口声明冲突改直调；均已复绿。
+- 结论：A-D1..A-D7 全达成；D-O1a/b/c 仍后继（随 hub）；`FULL=1` 全量与 bench 为收尾发布门残留（槽位纪律）。
+- 下一步：分组提交（`feat(tui): …`）→ 清理 scratch corepin worktree 注册 → `FULL=1` 发布门收尾。
+
+## R11 FULL gate 收尾（test-tui 全聚合 + bench-check + 验收再确认）
+
+- 时间：开始 2026-10-14 06:07，结束 2026-10-14 07:30（+0800）
+- 目标：跑 `FULL=1 test-tui` 全聚合 + `FULL=1 bench-check` 性能门，零回归后重认 Plan 验收 1..4。
+- 改动：零（基线即 `b0f5e88c` 已提交态；本轮只跑门禁不改代码）。
+- 验证（通过数/失败数/跳过数）：
+  - `FULL=1 test-tui` RC=0：theme 86/0/0 + scrollback 45/0/0 + render 30/0/0 + layout 15/0/0（dry-run 确认 test-tui 聚合恰为此 4 套件）。
+  - D-series 5 套件重跑：sessiontree 46/0/0 + tree 28/0/0 + tui_session 233/0/0 + foldpersist 27/0/0 + loop 89/0/0。
+  - `check-duplication` 绿（RC=0）；`check-modules` 绿；`docs-check` 绿（ttest 2921，相对链接 OK）；规则 18 触发红（scratch 伪根裸 `1000000` 即 DRIFT）。
+  - `FULL=1 bench-check` RC=0：tui/turn/reactor 全断言 PASS（`bench-check: 全部断言通过`），`relay-stats.table-add-get iters=20000 elapsed_ms=188` shape-only 零阈值。
+  - 验收再确认：提交差分无 TODO/占位（grep 零命中）；`git diff --check` 干净；模块边界 intact（`session.core` 零动，core 零改动）；Plan 偏差已先修订（D-T7 as-built + D-T6 docs-only 落字）。
+  - 环境注记：sibling core 检出旁线漂移（`2c67123` + 脏），隔离 pin 检出 `corepin`@d50572 跑门；首次 bench-check 遇根盘满（Fatal I/O Disk Full），重试 + scratch 被外部清理后重建证据，复绿；corepin 事后注销。
+- 结论：Plan 验收 1..4 全满足；D-O1a/b/c 仍后继（随 hub）。
+- 下一步：分支删除等用户确认（worktree 清单已报）；`FULL=1 make test` 全量发布门为后继收尾（本轮 test-tui + test-session + bench-check 已覆盖受影响域）。
+
+## R12 Skeptic unfold-loss 修复（merge→权威覆盖）
+
+- 时间：开始 2026-10-14 07:00，结束 2026-10-14 07:30（+0800）
+- 目标：skeptic panel 4 项全关——双 Save 改权威覆盖 + Sync 指纹归一 + 诚实收缩门测 + Plan 先修订。
+- 改动：
+  - `src/code888.tui.runtimeport.cells.pas`：`FoldCacheSave`/`TreeFoldCacheSave` 删读盘并集合并，改归一后全量替换（内存态唯一真源；删键靠覆盖生效；双实例末写胜出，TOCTOU 冻结保持）。
+  - `src/code888.tui.loop.services.pas`：`Sync` 指纹取归一后盘形（与落盘字节一致）；`SyncTree` 本就归一在前，无需动。
+  - `tests/tui/test_foldpersist.lpr`：两腿改名 `*OverwriteShrink` + 断言反转（盘上 [a,b] + Save([a]) 必落 [a]；空清空腿保留）。
+  - Plan 先修订：remediation D-G3/D-T1/TC-002、TREE 残余窗、focused-gate TC-002、gap-matrix 同步权威覆盖语。
+- 验证（通过数/失败数/跳过数）：
+  - foldpersist 27/0/0（含两条收缩新腿名）+ loop 89/0/0 + tree 28/0/0 + tui_session 233/0/0 + sessiontree 46/0/0（后三者强制重编 07:26 新鲜二进制复绿；中途一次并行编译噪音 error 行复查为零 error）。
+  - `check-duplication` 绿；`docs-check` 绿；`git diff --check` 干净。
+- 结论：4 项全关；unfold 重启丢失根除（覆盖语义）；空清空与 fail-soft 保持。
+- 下一步：提交 → 注销 corepin → 最终成果。
+
+## R13 独立终审补刀（M1/M2/M4/守卫/测试/文档收敛）
+
+- 时间：开始 2026-10-14 08:00，结束 2026-10-14 09:00（+0800）
+- 目标：五路只读审计 + 实修复伪闭环，不扩大范围。
+- 改动：
+  - M1：`FoldCacheSave/TreeFoldCacheSave` 与 `IFoldPort/ITreeFoldPort/IRuntimePort` 加 Boolean（失败 False，调用方不推进指纹下拍重试；早退 True）。
+  - M2：`efQuit` 刷盘加 fail-soft + 双刷 S45b；`Destroy` 兜底补 `SyncTree`。
+  - M4：`TFoldWarn` 加 `IoFail`，8 处 ECore/ENextPasError 由吞转记数。
+  - `SyncTree` 补 bound 守卫（与 Sync 同形）。
+  - `Summary` 窄窗 + 40 字截断改 `UTF8SafeTruncate`（有效性优先于非空）。
+  - 门测 +9：loop 重试×2/rebind×1、foldpersist IoFail×2 + 互斥零、tree 降级文本×1 + CJK 宽×1、session 降级×1、tui cross-note×1。
+  - 文档：CONTRACT 旧括号清、AtSel 签名转正、硬行号改符号名、TC-D27 指针修正、remediation merge 字面 as-built 澄清。
+- 验证：loop 92/0/0、foldpersist 29/0/0、tree 29/0/0、tui_session 234/0/0、session_mod 174/0/0；duplication/modules 待收尾复核；docs-check 绿；diff-check 干净。
+- 未修（记录不扩围）：M3 turn 线程尾刷（runtime 域外）、PTY 统计行（harness 原语限制）、AEffects 零初值（SetLength 零填已证无风险）。
+
+## R14 D-series 最终严格验收（16 项实证，worktree `3321c9cb`@`9919729d`）
+
+- 时间：开始 2026-10-14 09:00，结束 2026-10-14 10:30（+0800）
+- 目标：不信既往报告，以实际代码/构建/测试为准逐项验收 16 项 + Plan 特有项 + 对标差距闭环；全关键 PASS 才合 main。
+- 改动：无新实现（验收轮只取证）。
+- 验证（通过数/失败数/跳过数，隔离 pin 检出 `corepin`@d50572 全新鲜二进制）：
+  - loop 92/0/0 + foldpersist 29/0/0 + tree 29/0/0 + tui_session 234/0/0 + sessiontree 46/0/0 + session_mod 174/0/0 + test-session 13 shards PASS + FULL test-tui 30 套件绿 + FULL bench-check RC=0（54 断言 PASS，阈值零改）。
+  - `check-duplication`/`check-modules`/`docs-check`/core-pin/diff-check 全绿；`make code888` 链接成功。
+- 结论：16/16 PASS，零 FAIL，零 BLOCKED；对标差距（skeptic unfold-loss + 补刀 M1/M2/M4/守卫/UTF8）全闭环；准予合 main。
+
+## R15 D-series 安全合 main（merge + 6 预存失败对照 + 清理）
+
+- 时间：开始 2026-10-14 10:30，结束 2026-10-14 12:00（+0800）
+- 目标：`9919729d` 合入 main `34155dc7`，内容并集保留，合后在 main 上重验，清理 worktree。
+- 改动（merge `34155dc7` + `9919729d`，29 文件 +1776/-143）：
+  - 3 冲突全双侧保留：remediation.md（GW 章 + D 章双留）、progress.md（GW R9-R11 + D R9-R13 双留）、check-duplication.sh（GW 规则18 RetryWait + X8 规则18 编解码 + D 规则19 阈值互链三留，原 D 规则号 18→19，引用字面全量 `规则18`→`规则19`）。
+  - 自动合入：CONTRACT/MODAL/TREE 等 6 文档 + loop/version 等 src（main 侧仅注释 + MCP 常量加法，语义零冲突）；`git diff --check` 干净。
+- 验证（通过数/失败数/跳过数，main 上隔离 pin `/tmp/corepin-d50572fc53` 重编重跑）：
+  - `check-duplication` 绿 + `check-modules` 绿 + `docs-check` 绿（ttest 3003）+ `make code888` 链接绿。
+  - `make test-tui` 15/0/0 + `make test-session` 174/0/0 + 13 shards 全 PASS。
+  - loop 92/0/0 + foldpersist 29/0/0 + tree 29/0/0 + sessiontree 46/0/0 全绿；tui_session 228/6（6 失败 = K37/K38/K47/K48/K49 mermaid 系）。
+  - 6 失败对照试验：clean-main 基线 worktree `/tmp/mainbase-34155dc7`@`34155dc7` 同条件重编跑 221/6（同 6 项、同断言）→ main 侧预存失败，非本 merge 回归；pure-work 强制重编跑 234/0/0 → 本分支零回归。根因定位与修复属 main 基线后继刀，本轮不扩围。
+  - FULL bench-check（收尾中，见本轮门禁日志）。
+- 结论：merge 零回归（D-series 全部绿 + shards 全 PASS + 三门绿）；6 失败为 main 预存（对照实证），已记录为后继，不挡本 merge；worktree/scratch 清理中。
+- 下一步：bench 回收 → commit merge → 清 corepin/mainbase/当前 worktree（删留待用户确认后执行）。

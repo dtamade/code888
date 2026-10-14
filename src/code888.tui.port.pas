@@ -194,7 +194,7 @@ type
   IFoldPort = interface
     ['{7A1B2C3D-4E5F-4603-8A2B-0D1E2F304093}']
     function TakeFoldIds: TuiFoldIdArray;
-    procedure SaveUiFoldState(const AIds: array of string);
+    function SaveUiFoldState(const AIds: array of string): Boolean;
   end;
 
   { t09 工作区窄口：IWorkspaceRead 只读仓储 + 目录/状态/根；只读不抛。 }
@@ -217,7 +217,7 @@ type
   ITreeFoldPort = interface
     ['{7A1B2C3D-4E5F-4606-8A2B-0D1E2F304096}']
     function TakeTreeFoldKeys: TuiFoldIdArray;
-    procedure SaveTreeFoldJson(const AJson: string);
+    function SaveTreeFoldJson(const AJson: string): Boolean;
   end;
 
   { t09 COMPAT：旧组合别名一版（deprecated；新代码直用四窄口）。
@@ -257,7 +257,7 @@ type
     { P2-6 jobs 宿主节拍泵（ISnapshotPort 同签名；组合口径一致）。 }
     function JobsTick: Integer;
     function TakeFoldIds: TuiFoldIdArray;
-    procedure SaveUiFoldState(const AIds: array of string);
+    function SaveUiFoldState(const AIds: array of string): Boolean;
     function RepoDiscover(const AStartPath: string): string;
     function DiffQuery(const AWorkRoot, ARef: string;
       out AHunks: TWorkspaceDiffHunkArray; out AError: string): Boolean;

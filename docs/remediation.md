@@ -7580,7 +7580,7 @@ git status --short && git worktree list
 ### T-T2 折叠版本/可观测/异常/泵收敛（T-G4/T-G5/T-G6/T-G7，P0，tui）
 - 问题：`v!=1` 静默误读 + 超帽静默 + 异常穿透 + 泵不对称 + 空 home/key 未钉腿。
 - 根因：版本仅判据；fail-soft 只静默；收窄未书面；双机制并存。
-- 目标形态（预裁决单分支）：`v!=1` 显式拒（空恢复全展开 + WARN 记因）+ 超帽/坏文件 WARN 计数（内存计数 `TFoldWarn{too_large,bad_json,non_object,over_cap}`，行为仍不崩不弹；doctor 消费为后刀只读展示，本章先记后消）+ `src/code888.tui.runtimeport.cells.pas` 折叠 IO 补 `on E: Exception` 与同仓 `WorkspaceRefresh` 全捕同形（符号名为键，行号以复核为准；若复核确认故意收窄则转书面声明，不悬空）+ S45b 加 turn 边界低频 tick 兜底对账（复用 `FSyncedJson` 指纹，零常态开销）+ 空 home/key 回 `''` 不写腿。
+- 目标形态（预裁决单分支）：`v!=1` 显式拒（空恢复全展开 + WARN 记因）+ 超帽/坏文件 WARN 计数（内存计数 `TFoldWarn{TooLarge,BadJson,NonObject,BadVersion}`，行为仍不崩不弹；doctor 消费为后刀只读展示，本章先记后消；512截断保首静默无OverCap计数是设计内（防御坏文件膨胀），WARN第四键为BadVersion（v拒因））+ `src/code888.tui.runtimeport.cells.pas` 折叠 IO 补 `on E: Exception` 与同仓 `WorkspaceRefresh` 全捕同形（符号名为键，行号以复核为准；若复核确认故意收窄则转书面声明，不悬空）+ S45b 加 turn 边界低频 tick 兜底对账（复用 `FSyncedJson` 指纹，零常态开销）+ 空 home/key 回 `''` 不写腿。
 - 方案：`src/code888.tui.foldpersist.pas`（`v` 分支 + 叶常量复用 P2-156 形）+ `src/code888.tui.runtimeport.cells.pas`（异常收敛 + WARN 计数 + 兜底对账入口 + 空桶守卫）+ `src/code888.tui.loop.services.pas`（兜底泵缝一行，turn 边界触发）+ `tests/tui/test_foldpersist.lpr`（`v=2` + 超帽 + 坏文件 + 空 home/key 四腿）+ focused-gate TC-FOLD-CRASH-*（见 T-T6）。
 - 范围：上列 3 文件 + 门测；不改桶路径；`1MiB` 帽标注为新增约束（沿 CLOSEOUT §1.4-5）。
 - API/架构调整：无；WARN 计数只记不弹（内存 `TFoldWarn` 四键，doctor 后刀只读展示，本章先记后消）。
@@ -8084,6 +8084,150 @@ git status --short && git worktree list
 | GW-O1 | GW-T5/T6 | GW-A5/A6（终态挂载 + 双维书面；其余后继） |
 
 ## GW5. 最终验收流程（严格可执行）
+# TUI树分叉跨会话对比与折叠持久化崩溃窗加固 R2 差分整改 Plan（D-series · 2026-10-14 · 现行单源追加章）
+
+> 关系声明（一事一主源）：T-series 章（2026-10-13，7519 行起）仍是本目标实施单源，本章是其 24 小时差分：只收敛今日复核仍 OPEN 项 + 今日新证，不重复已 CLOSED 项，不另起路线。结论先行：T-G9（fork 游标独立）今日已 CLOSED（`session.state.pas:889 ForkSel` 与 `:857 DiffSel` 分离）；T-G12 核心已 CLOSED（`session.nodemodal.pas:729,736` 回退段已改 `UTF8ToLower`，与 S43 同源）；T-G21 已 CLOSED（`session/CONTRACT.md §6.3` 书面分歧已落字）。其余 T-G1..G8/G10/G11/G13..G20/G22 今日复核仍 OPEN（证据见 D0），本章逐项给任务，无遗漏。主模块恒为 `tui`（一次一模块；T-T7 愈合分支若选愈合另立 session 刀，不在本章动 `session.core`）。底层只 `nextpas.core.*` facade，禁 RTL 直用；关键设计借鉴/拒绝写清，实现不 `uses` 对照仓；本轮 core 零改动不开 worktree。
+
+## D0. 基线事实（2026-10-14 五路并发 + 主代理直读复核，不猜；不确定标 `[未验证]`）
+
+- 真源：`src/code888.version.pas:261 CODE888_TUI_MODAL_ACT_COUNT=10`（`copy0/export1/search2/fold3/breakpoint4/close5/fork6/xdiff7/locate8/diff9`）；`docs/tui/CONTRACT.md:663,1090` 仍写 9 项旧序（`copy0..fork5/xdiff6/locate7/diff8`，缺 `breakpoint@4`）为漂移；`docs/tui/TREE.md:129-130` fork/xdiff 已落地与 `:147`“分叉 UI 未来”残留矛盾；`docs/tui/MODAL.md` 全文零 `fork|xdiff|bp`（spec 滞后）；`docs/tui/test-gap-matrix.md` 零 `fork|xdiff|foldpersist|crash` 行；`docs/tui/tests/focused-gate.md` 零 `TC-FORK|TC-XDIFF|TC-FOLD-CRASH`。
+- 折叠双轨：`src/code888.tui.foldpersist.pas:43-69,72-178`（`v` 只写不分支；`1MiB/512` 静默；拒绝三腿叶常量 P2-156 保持）；`src/code888.tui.runtimeport.cells.pas:659-773`（`WriteAtomic` + fail-soft，仅吞 `ECore/ENextPasError`）；`src/code888.tui.loop.services.pas:98,104,617-646`（`FBoundId` 只 `Restore` 更新，`Sync` 不校验；指纹 diff 保持）；`src/code888.tui.loop.pas:436,585`（`RestoreTreeFold` 首帧一次 + `efTreeFoldSave` 事件写；S45b 无 tick 兜底）。`TFoldWarn/CrossLastError` 全仓零命中（今日 `grep` 实证，仍未实现）。
+- fork/cross：`src/code888.tui.session.nodemodal.pas:1082-1120`（`RebuildCrossDiff`：`LeftTools=工具总数/RightTools=0` 口径挪用实证）；`:1143-1216`（`ForkRun` 空槽检查在 `ForkSessionEx` 之后，落盘副作用实证）；`:1223-1235`（`CrossDiffRows` 手拼 `=/−/+ +文本`，未走 `DiffRowText` 的 `▸/✗/tok` 后缀；`view.modal.pas:160` 会话内走 `SessionExportDiffRowTexts`，双轨实证）；`:1642-1807`（`FForkCands` 真源 + `FCache` 镜像手工同步，双真源实证）。`1e6` 实存 4 处（`tui.tree.pas:583,776` + `session.export.pas:845` + `:111` 注释，今日 `grep` 实证，未互链）。左树 `Backspace`（`session.tree.pas:459 tsoBackspace` 分支体）与 `Summary LLimit<5` 兜底今日只见符号未逐行复核，标 `[未验证]`  carry，不预断。
+- 三仓（2026-10-13 取证 + 今日复用，实现不 `uses`）：codex 引用型 fork（`history_base + forked_from_ordinal_exclusive + load_for_fork` 截断语义）+ 定额分帧搜索 + panic 先复位；opencode 复制型 fork（`parent_id/children + fork #N + settled-only + tmp+rename`）+ turn snapshot diff；grok 崩溃三件套（预计算恢复序列 + 启动先查后装 + 0600/留5）+ FTS 可重建缓存 + flock 注册表。借鉴/拒绝见 D1 末表；架构判断：单机引擎 + 会话 `ui.json` + 工作区 `fold.json` + 物理复制 fork + 同步 diff 分层正确，本轮不改技术路线。
+
+## D1. 问题—根因—目标总表（全部有 D0 证据；CLOSED 三项注明不派任务）
+
+| ID | 问题（证据） | 根因 | 目标形态 | 任务→验收 |
+|----|--------------|------|----------|------------|
+| D-G1 | 崩溃窗丢折叠：`Sync` 仅 tick 指纹泵 + `efQuit`，kill-9 丢变更；`TFoldWarn` 缺（D0） | diff-sync 取舍未收窄 | 退出 teardown 同步刷盘 + 残余窗书面冻结 + WARN 内存计数 | D-T1→A-D1 |
+| D-G2 | 换绑竞态：`Sync` 不校验 `FBoundId`（`loop.services.pas:634-646`），顺序靠调用方 | 守卫缺 | `Sync` 加 bound 守卫，旧会话拒写由代码保证 | D-T1→A-D1 |
+| D-G3 | 双实例覆写：同桶全量替换无合并（`cells.pas` 直接 `WriteAtomic`） | 无锁无合并 | 权威覆盖（内存态唯一真源，落盘全量替换；禁跨桶；删键靠覆盖生效；残余 TOCTOU 冻结） | D-T1→A-D1 |
+| D-G4 | `v!=1` 静默误读（`foldpersist.pas` 读侧无分支） | 版本仅判据 | `v!=1` 显式拒 + 空恢复 + WARN | D-T2→A-D2 |
+| D-G5 | 超帽/坏文件静默（`1MiB/512` 无提示） | fail-soft 只静默 | WARN 四键计数（只记不弹，doctor 后刀展示） | D-T2→A-D2 |
+| D-G6 | 异常收窄未书面：折叠 IO 仅捕 `ECore/ENextPasError`，`Exception` 穿透是否故意未定 | 收窄未裁决 | 与 `WorkspaceRefresh` 全捕同形，或书面声明故意收窄（复核定，不悬空） | D-T2→A-D2 |
+| D-G7 | S45b 无 tick 兜底：事件直写，丢事件即丢折叠 | 双机制未二选一 | turn 边界低频兜底（复用指纹，零常态开销） | D-T2→A-D2 |
+| D-G8 | `ForkRun` 空槽副作用：先 `ForkSessionEx` 落盘后验槽长（`nodemodal.pas:1143-1216`） | 落盘与返值耦合 | 先验槽长再落盘；CONTRACT §26 修订 | D-T3→A-D3 |
+| D-G9 | CLOSED：`ForkSel` 已独立（`state.pas:889` vs `857`），不派任务 | — | 保持 | — |
+| D-G10 | `CrossStats` 口径挪用：`LeftTools`=总数/`RightTools`=0（`nodemodal.pas:1106-1107`） | 文本面借统计字段 | 口径冻结注记 + 单向转换归 D-T7 | D-T3→A-D3 |
+| D-G11 | 左树 `Backspace` 字节删嫌疑（`session.tree.pas:459`，体 `[未验证]`） | 待复核 | 复核后 UTF-8 安全删除 + CJK 红例（若已安全则转冻结注记） | D-T4→A-D4 |
+| D-G12 | 剩余：左树 `TreeFilter` 规格句缺（核心回退段已统一 `UTF8ToLower`，CLOSED；左树句未立） | 只改代码未立规格 | 补左树过滤规格句（ß/非法 UTF-8/CJK 与 S43 同判据） | D-T4→A-D4 |
+| D-G13 | `Summary LLimit<5` 兜底保宽嫌疑（体 `[未验证]` carry） | 待复核 | 恒保宽 + 宽 1..4 腿（若已保宽则转注记） | D-T4→A-D4 |
+| D-G14 | `FormatTokensCompact` 薄包装迁移半截（`[未验证]` carry） | 待复核 | 调新单源完成或冻结注记，不悬空 | D-T4→A-D4 |
+| D-G15 | 入口寄生：xdiff 无左树直接 A×B 入口（`picker.pas` 仅单会话） | 寄生模态 | 左树加对比入口键（只读，不新增焦点环；模态 xdiff 保持） | D-T5→A-D5 |
+| D-G16 | 行文双轨：`CrossDiffRows` 手拼 vs `DiffRowText(s)` 全形（D0 双轨实证） | 文本简化 | 复用 `DiffRowText(s)` 形（无 tok 省后缀零伪造）+ 粒度注记 | D-T5→A-D5 |
+| D-G17 | 选择器简陋 + 无探针：无过滤/Brief 复用/`CrossLastError` 缺 | 自建候选 | Brief 三字段投影 + 过滤框 + `CrossLastError` | D-T5→A-D5 |
+| D-G18 | 阈值未互链：`1e6` 四处各一 + 2000 窗截断声明散 | 域不同各一 | 四处互链注释 + 截断注记 + 同步保持（不建线程） | D-T5→A-D5 |
+| D-G19 | 文档三漂移（D0 实证：CONTRACT 9≠10 / MODAL 零 fork / TREE 残留未来行） | 只增不改旧节 | CONTRACT 9→10 + MODAL 补三段 + TREE 删残留 + S41 独立节 + 双轨对照表 | D-T6→A-D6 |
+| D-G20 | 门测四缺（D0 实证：无 TC 号 / gap 无行 / PTY 未断言 result / 值域脱节） | gate 欠账 | TC-FORK/XDIFF/FOLD-CRASH + gap 四行 + PTY 统计行 + 值域同步 | D-T6→A-D6 |
+| D-G21 | CLOSED：torn-tail 书面分歧已落字，不派任务 | — | 保持 | — |
+| D-G22 | LCS 四胞胎重复 + 统计/行文/`FindParent`/归一双轨（D0 实证） | 各一实现 | 只抽叶（阈值+前后缀+单向转换+适配器+归一管道），DP 核保持各一互链 | D-T7→A-D7 |
+| D-O1 | 超越：持久化折叠首个（三家空白）+ fork 双向视图 + 崩溃→活跃表闭环 + FTS 并排（后继编号 D-O1a/b/c，随 hub） | 三家空白 | 本轮 D-T1/D-T5/D-T6 即部分超；真 FTS/引用型/真 handler 不冒进 | D-T1/T5/T6 |
+
+借鉴/拒绝（增量视角）：借 codex 截断语义（不改物理复制，记后继 D-O1a）+ 定额分帧思想（同步保持 + 互链收敛，不建线程）+ panic 先复位（teardown 刷盘 + Guard 不动即同形）；借 opencode 最小树契约形（`IsFork/ForkDepth/⑂` 保持）+ `fork #N`（保持）+ `tmp+rename`（已同形）+ 空候选诚实（保持）；借 grok 信号安全三则（恢复序列 + WARN 计数收敛）+ 可重建思想（截断注记收敛，真 FTS 随 hub D-O1c）+ flock 思想（合并收敛，真 flock 随 hub）。拒绝整套异语言 API 照搬 + `sigaction/rusqlite` 直抄（走 `nextpas.core` facade）+ 全量深拷贝最优论 + LIKE 当搜索 + 瞬态折叠当持久（反面参照）。
+
+## D2. 整改任务（问题→方案→验收；每刀 12 要素）
+
+### D-T1 崩溃窗加固（D-G1/G2/G3，P0，tui）
+- 问题/根因/目标：见 D1（退出必不丢 + bound 守卫 + 权威覆盖 + WARN）。
+- 落地修订（2026-10-14 as-built，事实为准）：T-series 章内“读-合并-写/删键并集”为历史预裁决，已被本章权威覆盖取代（内存态唯一真源，落盘全量替换，删键靠覆盖生效；双实例末写胜出）。历史章节原文保留，语义以本章为准。
+- 补刀修订（2026-10-14 终审）：`Save` 系返回落盘成败（`IFoldPort/ITreeFoldPort` 加 Boolean），`Sync/SyncTree` 失败不推进指纹下拍重试；`efQuit` 刷盘加 fail-soft（与 Destroy 同形）+ 双刷 S45b；`SyncTree` 补 bound 守卫；`TFoldWarn` 加 `IoFail`（IO 失败与内容拒因分离计数）。
+- 涉及范围：上列 3 文件 + TREE 注记；不碰 core（`WriteAtomic` 语义 `[未验证]` 只记候选）；不改协议。
+- API/架构调整：无新公开 API；registry/bridge 不变。
+- 实现顺序/前置依赖：首波（P0 无前置，可与 D-T3 并行，文件集不交）。
+- 测试与验证：`test_loop` 顺序断言（换绑旧会话拒写）+ `test_foldpersist` 合并腿 + 退出双保险腿；既有 18 用例绿。
+- 性能要求：指纹 diff 保持（无变更零写）；合并 n≤512 的 O(n²)可忽略；S45b 仍事件驱动（兜底归 D-T2）。
+- 兼容性/迁移影响：加性守卫；旧文件照读；双实例覆写变合并（变好，书面声明）。
+- 完成标准 A-D1：三腿绿 + TREE 残余窗声明 + WARN 可查。
+
+### D-T2 版本/可观测/异常/泵（D-G4/G5/G6/G7，P0，tui）
+- 问题/根因/目标：见 D1（`v!=1` 拒 + WARN 四键 + 全捕或声明 + turn 兜底 + 空桶腿）。
+- 整改方案：`src/code888.tui.foldpersist.pas`（`v` 分支 + 叶常量复用 P2-156 形）+ `src/code888.tui.runtimeport.cells.pas`（异常收敛 + WARN + 兜底入口 + 空桶守卫）+ `src/code888.tui.loop.services.pas`（turn 边界泵缝一行）+ `tests/tui/test_foldpersist.lpr` 四腿 + TC-FOLD-CRASH（见 D-T6）。
+- 涉及范围：上列 3 文件 + 门测；不改桶路径；`1MiB` 仍标新增约束。
+- API/架构调整：无；WARN 只记不弹（`TFoldWarn` 四键，doctor 后刀展示）。
+- 实现顺序/前置依赖：紧随 D-T1 同文件串行合批。
+- 测试与验证：`v=2` + 超帽 + 坏文件 + 空 home/key + 异常注入 + 兜底自愈腿绿；`make test-tui` 绿。
+- 性能要求：解析前字节帽保持；兜底仅 turn 边界。
+- 兼容性/迁移影响：`v=1` 照读；`v>1` 误读变拒（变好，声明）。
+- 完成标准 A-D2：五腿绿 + 双帽一致注释 + docs-check 绿。
+
+### D-T3 fork 契约硬化（D-G8/G10，P1，tui 只读；D-G9/D-G21 CLOSED 不动）
+- 问题/根因/目标：见 D1（先验槽 + 口径冻结注记；转换归 D-T7）。
+- 整改方案：`src/code888.tui.session.nodemodal.pas`（`ForkRun` 槽长先验 + cross 口径注记）+ `src/code888.tui.session.tree.pas`（`ApplyMouse` 注记行）+ `tests/tui/test_session.lpr` 三腿 + CONTRACT §26 修订（见 D-T6）。
+- 涉及范围：上列 2 文件 + 门测 + 注记行；不动 `session.core` 写侧。
+- API/架构调整：无签名改（语义收紧，需 CONTRACT 修订）。
+- 实现顺序/前置依赖：无（可与 D-T1 并行，文件集不交）。
+- 测试与验证：空槽不落盘 + 切 picker 复位 + 口径钉住腿绿；`TestFFork*` 仍绿。
+- 性能要求：无（纯语义）。
+- 兼容性/迁移影响：空槽“落盘但 False”变“不落盘 False”（变好，声明）。
+- 完成标准 A-D3：三腿绿 + §26 修订 + 无落盘副作用。
+
+### D-T4 纯面收敛（D-G11/G12-剩余/G13/G14，P1，tui 纯面；G12 核心已绿）
+- 问题/根因/目标：见 D1（复核定分支：已安全则冻结注记，未安全则修复；左树规格句必补）。
+- 整改方案：`src/code888.tui.session.tree.pas`（`Backspace` 复核 + UTF-8 安全）+ `src/code888.tui.tree.pas`（`Summary` 保宽 + `FormatTokensCompact` 完成或冻结）+ 左树 `TreeFilter` 规格句 + `tests/tui/test_sessiontree.lpr + test_tree.lpr + test_session.lpr`（CJK/ß/非法 UTF-8/宽 1..4/等值腿）。
+- 涉及范围：上列 3 文件纯面；不改渲染链；core `text.unicode` 既有边。
+- API/架构调整：无。
+- 实现顺序/前置依赖：无（Wave 0 可与 D-T6 草稿并行）。
+- 测试与验证：四腿绿；`grep -n "LowerCase" src/code888.tui.session.nodemodal.pas` 搜索路径零残留（豁免行号记录）。
+- 性能要求：ASCII 快速路径等价；`Summary` 热路径行为等值。
+- 兼容性/迁移影响：CJK/ß 变准（变好）；窄宽超宽变保宽。
+- 完成标准 A-D4：四腿绿 + grep 记录 + 规格句 + docs-check 绿。
+
+### D-T5 跨会话可用性（D-G15/G16/G17/G18，P1，tui；拆 a/b 串行）
+- 问题/根因/目标：见 D1（a 口径行文探针互链；b 入口过滤；同步保持，不建线程）。
+- 整改方案：D-T5a：`src/code888.tui.session.nodemodal.pas`（`CrossLastError` + 行文复用 + Brief 投影 + 阈值互链）+ `src/code888.tui.session.view.modal.pas`（result 行文）；D-T5b：`src/code888.tui.sessiontree.pas + src/code888.tui.session.tree.pas`（左树对比入口键）+ 过滤框 + `tests/tui/test_session.lpr` 四腿 + `tests/tui/pty/cross-diff-open.yaml` 统计行（D-T5 先写，D-T6 只复核）。
+- 涉及范围：上列 4 文件 + 门测 + 1 yaml；不改 `session.export` LCS 核；`RECENT_MAX` 符号复核不预设数字。
+- API/架构调整：加 `CrossLastError` 只读 1 个；`CrossJumpToSel` 保持关模态（不可定位声明，不硬做跨会话滚动）。
+- 实现顺序/前置依赖：待 D-T3 口径 + D-T4 判据；a 先 b 后；紧随 D-T3 同文件串行。
+- 测试与验证：四腿绿 + `TestFCrossDiff*` 仍绿 + PTY 双 yaml 绿。
+- 性能要求：同步保持；`1e6` 四处互链；2000 窗截断书面。
+- 兼容性/迁移影响：加性入口 + 探针；旧 xdiff 不动；行文变全形（变好）。
+- 完成标准 A-D5：四腿绿 + PTY 绿 + `RECENT_MAX` 符号记录 + UDS 本地注记。
+
+### D-T6 文档门测收敛（D-G19/G20，P0，docs-only + gate；先 grep 定分支）
+- 问题/根因/目标：见 D1（CONTRACT 10 + MODAL 三段 + TREE 清理 + S41 独立节 + 双轨表 + TC 号 + gap 四行 + PTY 复核 + 值域同步）。
+- 整改方案：改 6 份文档（CONTRACT/TREE/SESSION-TREE/focused-gate/test-gap-matrix/U3-U6-resilience）+ 2 yaml 复核；TC 分配：TC-FORK-001 倒序/空诚实、002 空槽不落盘、003 失败留 picker；TC-XDIFF-001 12 帽剔除、002 自比全零、003 缺席空结果；TC-FOLD-CRASH-001 换绑拒写、002 收缩删键（子集覆盖，已删键不复活）、003 `v=2` 拒、004 兜底自愈；若测试值域仍钉 9 则扩为 docs+断言同步，不硬称 docs-only。
+- 涉及范围：上列文档 + yaml；不碰 `src/`；不碰脚本（守卫归 D-T7）；与 P3-bptui 同改 CONTRACT 处串行 rebase。
+- API/架构调整：无；分层不变（ROADMAP §8 / CONTRACT 单源 / gate 指针-only）。
+- 实现顺序/前置依赖：D-T1..T5 注记稳定后合入；Wave 0 只出草稿。
+- 测试与验证：`make docs-check` 绿；`grep -n "kModalActCount=9\|分叉 UI 未来" docs/tui/CONTRACT.md docs/tui/TREE.md` 零残留；`grep -n "TC-FORK\|TC-XDIFF\|TC-FOLD-CRASH" docs/tui/tests/focused-gate.md` 命中；新人 2 跳可达记录。
+- 性能要求：无。兼容性：零（若扩断言则声明）。
+- 完成标准 A-D6：三 grep 绿 + docs-check 绿 + gap 四行 + 1000 后复核 + U3-U6 同步行。D-T6分支结论：docs-only可行（实现已10，测试已10/9/8），无需扩断言。
+
+### D-T7 复用裁决（D-G22，P2，tui 纯面 + 书面；转换归本刀，注记归 D-T3；抽取归本刀，互链归 D-T5）
+- 问题/根因/目标：见 D1（只抽叶 ≤4 个无 IO 无锁；DP 核保持各一互链；`session.core` 不动）。
+- 整改方案：书面冻结 1 行 + 叶抽取（阈值常量 + 前后缀 + 单向转换 + `FindParent` 适配器 + 归一管道）+ `scripts/check-duplication.sh` 互链规则（文件 + 正则 `1e6|1000000` + 触发示例）+ 门测钉住。
+- 落地修订（2026-10-14 as-built，事实为准，Plan 先修订再执行）：① `FindParent` 适配器已抽取（`sessiontree.pas` sources 版委托 map 版 `TreeForkDepthOf` 单步行实现，双嵌套只留一处；行为等值，`test_sessiontree` 46 绿）；② 前后缀剥离三处改冻结（域不同：`TuiDiffSubtree` 元素域=rkTool 节点、`TuiDiffSessionsText`/`SessionDiffStrings` 输出域分别为 `TuiDiffItem`/`TSessionCompareItems`，硬抽需泛型回调，性价比为负，冻结注记各一处）；③ sco→do 单向转换改冻结（单调用点故意内联，抽出增 API 无复用，冻结注记一处）；④ 归一管道已单源无需抽（`TuiFoldSetNormalize` 读写共用）；⑤ 阈值常量单源已锁（`CODE888_DIFF_DEGRADE_PROD` + 四处互链注释 + 规则 18 扩展 `1e6` 字面否决 + version 定义计数口径 + `TestDDegradeThresholdPin` 门测钉住）。
+- 涉及范围：`src/code888.tui.tree.pas + src/code888.tui.sessiontree.pas + src/code888.tui.foldpersist.pas + src/code888.tui.session.fold.pas` 叶段 + `src/code888.session.export.pas` 转换段 + 脚本 1 规则。
+- API/架构调整：加叶 ≤4 个；registry/bridge 不变。
+- 实现顺序/前置依赖：待 D-T5 互链对象冻结。
+- 测试与验证：叶绿 + 改阈值一处即红（恢复绿，记录 progress）；`check-duplication` + `make test-tui` 绿。
+- 性能要求：叶 O(n)；DP `O(nm)` + 降级不变；不新建 bench。
+- 兼容性/迁移影响：行为等值；冻结零变。
+- 完成标准 A-D7：冻结无悬空 + 叶绿 + 触发红记录。
+
+## D3. 实施顺序、依赖与并发优化（按依赖×风险×收益；写并发 ≤2；重型构建只占 1 槽）
+
+- 文件集冲突：`loop.services.pas` D-T1∩D-T2 串行；`cells.pas` D-T1∩D-T2 串行；`nodemodal.pas` D-T3∩D-T5 串行（禁三并行，D-T4 纯面段同文件亦串行）；`session.tree.pas` D-T4∩D-T5 串行；`tree.pas` D-T4∩D-T7 跨波；`test_session.lpr` D-T3+T4+T5 串行落盘；`test_loop/test_foldpersist` D-T1+T2 串行。
+- Wave 0（P0，并行 2）：D-T6 草稿（动作序 10 + 双轨表，只读不合入）∥ D-T4（纯面 + 规格句）。仅 `docs-check` + grep，不占重型槽。
+- Wave 1（P0，并行 2，文件不交）：D-T1（loop/cells 崩溃窗）∥ D-T3（nodemodal 契约 + §26 修订行）。
+- Wave 2（并行 2）：D-T2（紧随 D-T1 同文件串行）∥ D-T5a→b（紧随 D-T3 同文件串行；a 先 b 后）。
+- Wave 3（并行 2，P0 先合）：D-T6 合入（待注记稳定先合）∥ D-T7（rebase 后追加）。`make test-tui/test-session/check-duplication/docs-check` 全程 1 槽后台跑；`load>核数` 只做 docs-only。
+- 风险序：崩溃窗 D-T1/T2 最先 → 契约 D-T3 → 纯面 D-T4（可并行）→ 可用性 D-T5 → 文档门测 D-T6 → 复用 D-T7 最后。主仓直写需确认；core 零改不开 worktree；分支删除等用户确认。
+
+## D4. 覆盖矩阵（问题→任务→验收，无遗漏；CLOSED 注明）
+
+| 问题 | 任务 | 验收 |
+|------|------|------|
+| D-G1/G2/G3 | D-T1 | A-D1 |
+| D-G4/G5/G6/G7 | D-T2 | A-D2 |
+| D-G8/G10 | D-T3 | A-D3（D-G9 CLOSED 保持） |
+| D-G11/G12-剩余/G13/G14 | D-T4 | A-D4（G12 核心已绿） |
+| D-G15/G16/G17/G18 | D-T5 | A-D5 |
+| D-G19/G20 | D-T6 | A-D6 |
+| D-G22 | D-T7 | A-D7（D-G21 CLOSED 保持） |
+| D-O1 | D-T1/T5/T6 | 部分超即验收；D-O1a/b/c 后继 |
+
+## D5. 最终验收流程（严格可执行；静态 1/0/0，测试三数，红即停）
 
 ```sh
 git status --porcelain && git log --oneline -5 && git worktree list
@@ -8289,6 +8433,12 @@ make test-server test-runtime test-tools
 # focused-gate 2 跳可达记录：gate TC 行 → CONTRACT 节 → test_*.lpr 符号行（记 progress）
 # 阈值触发红验证记录：改一处限额字面即 check-duplication FAIL，恢复后绿（记 progress）
 # 全量收尾（收尾环节一次，需 FULL=1）：make FULL=1 test（聚合绿）+ make bench-check（阈值零改，结果落盘）
+make test-tui
+make test-session
+# 缺席态（无真 hub/第二实例/kill-9 真崩溃）：test_foldpersist 18+新增 + test_tree + test_sessiontree + test_session（含 fork/cross/Backspace/大小写/口径腿）+ test_loop（含顺序/兜底/退出腿）全绿，退出码即验收码
+# 在场态：对应 gated/PTY 跑满（fork-picker-open/cross-diff-open 真驱动 + result 统计行）；无真崩溃则 kill 腿记 Skip 不虚构绿
+# 指针 2 跳可达：gate TC 行 → CONTRACT 节 → test_*.lpr 符号行（记录 progress）；阈值触发红：改一处 1e6 即 check-duplication FAIL，恢复绿（记录 progress）
+# 全量收尾一次（需 FULL=1）：make FULL=1 test + make bench-check（阈值零改）
 git status --short && git worktree list
 ```
 
@@ -8547,3 +8697,22 @@ git status --short && git worktree list
 - 全量 `make test` 与 bench 三口径本轮 `[未重跑]`（开工即落盘 Plan，重型验证随 W2-3 波次执行）。
 
 本章为 MCP最小可用闭环最终版本，无其他已知遗漏、冲突或无法执行项，可直接按波执行。
+- 卫生：草稿放 `/tmp`；探针 `probes/`、e2e `e2e/`、单测 `tests/`、基准 `benchmarks/`；提交前 `git status` 清单明确；重要变更作者自行 `git commit feat(tui): …`；分支删除等确认，不自行 `git worktree remove`。
+- 文档同步：实现落 `tui`，CONTRACT + focused-gate + TREE/SESSION-TREE 同批绿（D-T6 收敛）。
+
+## D6. 三轮审查记录（落盘前已执行，受影响部分已修复；最终只留终版）+ 并发优化
+
+- 完整性审查：D-G1..G22 + D-O1 逐行对 D-T1..T7（D-G9/G21 CLOSED 注明不派任务；G12 核心绿/剩余分工注明）。初稿遗漏已修复：① 左树规格句剩余（归 D-T4）；② `Backspace/Summary/FormatTokens` `[未验证]` carry 分支（归 D-T4 复核定）；③ PTY 双写分工（D-T5 先写，D-T6 只复核）；④ P3-bptui 同改串行（归 D-T6）；⑤ 全捕 `[复核后定]` 不悬空（归 D-T2）。
+- 一致性审查：teardown 刷盘与 Guard 纯终端语义一致（Guard 不动）；合并限同桶 + 残余 TOCTOU 冻结；turn 兜底与 diff-sync 一致；空槽修订 CONTRACT §26；`CrossJumpToSel` 诚实保持；同步保持与拒线程一致；左树只入口键（§4 只读）；D-T5 拆 a/b；D-T6 先 grep 定 docs-only；D-T7 不动 `session.core`（主模块恒 tui）。无过度设计（真 FTS/引用型/真 handler/OT 合并书面拒）；单 UI 线程无新锁序。
+- 可执行性审查：文件名全 `src/` 全路径 + 符号锚（禁硬行号）；`SessionExportDiffRowText(s)` 实名；`1e6` 四处实证；互链规则给草案（文件 + 正则 + 触发示例）；TC 编号 + gap 文案 + S41 大纲 + 对照表表头已给；二选一预裁决单分支（合并/全捕/不落盘/迁移完成/冻结）；口令含 pin-rev、`FULL=1`、退出码、2 跳 + 触发红。命令均为现存目标。
+- 并发优化：Wave 0（D-T6 草稿 ∥ D-T4）；Wave 1（D-T1 ∥ D-T3）；Wave 2（D-T2 ∥ D-T5a→b）；Wave 3（D-T6 合入先合 ∥ D-T7 追加）。总写 ≤2，重型 1 槽，读多写少。
+
+## 附录 D-A 不确定项（标 `[未验证]`，不得当事实）
+
+- `session.tree.pas:459` `Backspace` 体、`tree.pas Summary LLimit<5` 兜底、`FormatTokensCompact` 调用现状今日只见符号未逐行复核，D-T4 落盘时复核定分支，不预断。
+- `WriteAtomic` fsync/rename 语义 `[未验证]`，按既有语义 + 空恢复处理，core 补面只记候选。
+- `RECENT_MAX` 值与 `PumpTail` 频率 `[未验证]`，以符号名复核，不预设数字。
+- cells 全捕 `[复核后定]`（若故意收窄转书面声明）。
+- 全量 `make test` 与 bench `[未重跑]`（槽位纪律延后，收尾为准）。
+
+本章为差分最终版本，无其他已知遗漏、冲突或无法执行项，可直接按波执行。

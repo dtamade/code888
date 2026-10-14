@@ -33,7 +33,8 @@ uses
   nextpas.core.platform.env,
   nextpas.core.text.conv,
   code888.protocol,
-  code888.session.core;
+  code888.session.core,
+  code888.version;
 
 const
   EXPORT_DOC_VERSION = 1;
@@ -819,6 +820,8 @@ begin
   System.SetLength(LOut, LN + RN + 1);
   LC := 0;
   K := 0;
+  { D-T7 冻结：前缀剥离故意各一（输出域=TSessionCompareItems；
+    tui 版输出域=TuiDiffItem，域不同；阈值单源互链已锁，见下）。 }
   while (K < LN) and (K < RN) and (ALeft[K] = ARight[K]) do
   begin
     Inc(AStats.Kept);
@@ -842,7 +845,8 @@ begin
   if NJ < 0 then
     NJ := 0;
   LProd := Int64(NI) * NJ;
-  if LProd > 1000000 then
+  { D-T5/D-T7 互链阈值：改值改 version.CODE888_DIFF_DEGRADE_PROD，四处同改；见规则18。 }
+  if LProd > CODE888_DIFF_DEGRADE_PROD then
   begin
     for LI := J downto K do
     begin

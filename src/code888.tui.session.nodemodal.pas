@@ -249,6 +249,8 @@ type
       const ATitle: string; out AEffects: array of TTuiEffect): Boolean;
     { FH-D：上次 ForkRun 失败原因（''=上次成功或未运行；纯内存，reducer 外纯面） }
     function ForkLastError: string;
+    { D-T5：上次 RebuildCrossDiff 失败原因（''=上次成功或未运行；与 ForkLastError 同形，空/坏会话记因不抛） }
+    function CrossLastError: string;
 
     { 模态载荷（块拼接 / Markdown / 上一帧命中 latch） }
     function CopyPayload: AnsiString;
@@ -292,7 +294,8 @@ type
     procedure ForkCandsToCache;
     procedure ForkRunAtSel(const AHome, AWorkspaceKey: string;
       out AEffects: array of TTuiEffect);
-    procedure CrossBuildAtSel(const AHome, AWorkspaceKey: string);
+    procedure CrossBuildAtSel(const AHome, AWorkspaceKey: string;
+      out AEffects: array of TTuiEffect);
     procedure CrossJumpToSel(out AEffects: array of TTuiEffect);
   private
     FState: PTuiState;
@@ -306,6 +309,8 @@ type
     FCrossOther: string;
     { FH-D：上次 ForkRun 失败原因（ForkLastError 只读探针；入口清零，失败记因） }
     FForkLastError: string;
+    { D-T5：上次跨会话 diff 失败原因（CrossLastError 只读探针；入口清零，失败记因不抛） }
+    FCrossLastError: string;
     FModel: TSessionModel;
     FRenderer: TSessionRenderer;
     FTheme: TSessionTheme;
@@ -1091,14 +1096,29 @@ begin
   FCrossItems := nil;
   FCrossStats := Default(TuiDiffStats);
   FCrossOther := AOtherId;
+  FCrossLastError := '';
   if (FTree = nil) or (AOtherId = '') then
+  begin
+    if AOtherId = '' then
+      FCrossLastError := 'SessionOpFailed: cross target is empty'
+    else
+      FCrossLastError := 'SessionOpFailed: cross tree not bound';
     Exit;
+  end;
   LTextsA := TreeNodeFirstLines(FTree^);
   if not SessionCompareSessionsByTexts(AHome, LTextsA,
     AOtherId, LToolStats, LTextStats, LToolItems, LTextItems, LErr) then
+  begin
+    if LErr <> '' then
+      FCrossLastError := LErr
+    else
+      FCrossLastError := 'SessionOpFailed: cross compare failed';
     Exit;
+  end;
   { 结果以内层文本面为准（结构面经调用方 S44 既有路径复用 TuiDiffSubtree，
     此处只装配跨会话文本行；统计取文本面总数）。 }
+  { D-T7 冻结：sco→do 单向转换单调用点故意内联（抽出增 API 无复用；
+    口径注记归 D-T3，见上）。 }
   FCrossStats.Total := LTextStats.Total;
   FCrossStats.Kept := LTextStats.Kept;
   FCrossStats.Dropped := LTextStats.Dropped;
@@ -1139,7 +1159,7 @@ end;
   预览失败/分支点非法/finish 失败一律 False 留原会话，不抛；
   成功且会话 id 有效即 efResumeSession 跳新会话；
   FH-D：四失败点分类记因经 ForkLastError 透出（下标越界/空 id/预览失败/
-  ForkSessionEx 抛错）；AEffects 空数组腿 fork 已建但 False（调用方必须传 ≥1 长数组）；
+  ForkSessionEx 抛错）；D-T3：空槽即 False 且不落盘（先验槽长再 ForkSessionEx）；
   键路永不抛（foreign 记类名不重抛）。 }
 function TNodeModalCtl.ForkRun(const AHome, AWorkspaceKey: string; AIndex: Integer;
   const ATitle: string; out AEffects: array of TTuiEffect): Boolean;
@@ -1151,6 +1171,12 @@ begin
   Result := False;
   FForkLastError := '';
   LForked := nil;
+  { D-T3 空槽先验：调用方必须传 ≥1 长数组；空槽即 False 且不落盘（无副作用）。 }
+  if System.Length(AEffects) < 1 then
+  begin
+    FForkLastError := 'SessionOpFailed: fork done but AEffects empty (caller must pass >=1 slot)';
+    Exit;
+  end;
   if (AIndex < 0) or (AIndex >= System.Length(FForkCands)) then
   begin
     FForkLastError := 'SessionOpFailed: fork candidate index out of range';
@@ -1201,11 +1227,6 @@ begin
       FForkLastError := 'SessionOpFailed: fork returned empty id';
       Exit;
     end;
-    if System.Length(AEffects) < 1 then
-    begin
-      FForkLastError := 'SessionOpFailed: fork done but AEffects empty (caller must pass >=1 slot)';
-      Exit;
-    end;
     AEffects[0].Kind := efResumeSession;
     AEffects[0].Payload := LForked.Id;
     Result := True;
@@ -1220,16 +1241,23 @@ begin
   Result := FForkLastError;
 end;
 
+{ D-T5：上次跨会话 diff 失败原因只读探针（与 ForkLastError 同形）。 }
+function TNodeModalCtl.CrossLastError: string;
+begin
+  Result := FCrossLastError;
+end;
+
 function TNodeModalCtl.CrossDiffRows(out V: array of string): Integer;
 var
   LI: Integer;
 begin
+  { 形复用非调用复用：'= ▸ '/'- ▸ '/'+ ▸ '与真源同形，无✗/tok后缀因跨无Node/token；真源见session.export.pas:454-468。 }
   for LI := 0 to System.Length(FCrossItems) - 1 do
     if LI < System.Length(V) then
       case FCrossItems[LI].Op of
-        doKeep: V[LI] := '= ' + FCrossItems[LI].ToolName;
-        doDrop: V[LI] := '- ' + FCrossItems[LI].ToolName;
-        doAdd: V[LI] := '+ ' + FCrossItems[LI].ToolName;
+        doKeep: V[LI] := '= ▸ ' + FCrossItems[LI].ToolName;
+        doDrop: V[LI] := '- ▸ ' + FCrossItems[LI].ToolName;
+        doAdd: V[LI] := '+ ▸ ' + FCrossItems[LI].ToolName;
       end;
   Result := System.Length(FCrossItems);
 end;
@@ -1450,6 +1478,7 @@ begin
   end;
   if AAct = kModalActXDiff then
   begin
+    { 候选沿ListSessionsRecent RECENT_MAX=12直取Id/Title，Brief投影/过滤框随hub后继D-O1。 }
     LMetas := ListSessionsRecent(AHome, AWorkspaceKey,
       CODE888_TUI_PICKER_RECENT_MAX, False);
     LN := 0;
@@ -1781,8 +1810,10 @@ end;
 
 { FH-D2-①：跨会话构建（游标位→RebuildCrossDiff→X 结果视图；候选 id
   来自 FCache.CrossCands，落盘坏/空即空结果 + 统计全零（RebuildCrossDiff
-  语义），视图画 'no differences'；空候选静默 no-op）。 }
-procedure TNodeModalCtl.CrossBuildAtSel(const AHome, AWorkspaceKey: string);
+  语义），视图画 'no differences'；空候选静默 no-op；
+  D-T3：失败经 efStatusNote 载 CrossLastError（与 ForkRunAtSel 同形），成功不动）。 }
+procedure TNodeModalCtl.CrossBuildAtSel(const AHome, AWorkspaceKey: string;
+  out AEffects: array of TTuiEffect);
 var
   LSel, LN, LI: Integer;
   LRows: array of string;
@@ -1796,6 +1827,11 @@ begin
   if (LSel < 0) or (LSel >= LN) then
     Exit;
   RebuildCrossDiff(AHome, AWorkspaceKey, FCache.CrossCands[LSel].Id);
+  if (System.Length(AEffects) >= 1) and (CrossLastError <> '') then
+  begin
+    AEffects[0].Kind := efStatusNote;
+    AEffects[0].Payload := CrossLastError;
+  end;
   System.SetLength(LRows, System.Length(FCrossItems));
   CrossDiffRows(LRows);
   System.SetLength(FCache.CrossRows, System.Length(LRows));

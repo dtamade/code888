@@ -110,3 +110,9 @@ test_session 的 `MakeTreeSession`）：`ElapsedMs` 为真实时钟，窗内断�
   `/tmp/grok-goal-65aff363b286/implementer/c-resil-test.log`；
   本刀：`/tmp/grok-goal-65aff363b286/implementer/g-startup-compile.log`、
   `/tmp/grok-goal-65aff363b286/implementer/g-startup-test.log`。
+
+## 5. fold/fork同步行（D-T6指针-only，不展实现）
+
+- S41退出双保险：`TLoopFoldSync.Sync` diff指纹只写变更 + `efQuit`前最后落盘（见 `TREE.md` §3.4 S41独立节 + CONTRACT §26）。
+- 换绑拒写：`Restore`先于同tick `Sync`，旧会话 `Sync`拒写由代码保证（见 focused-gate TC-FOLD-CRASH-001）。
+- 空槽不落盘：空槽先验槽长再 `ForkSessionEx`，空即False且不落盘（见 CONTRACT §26 D-T3句 + focused-gate TC-FORK-002）。
