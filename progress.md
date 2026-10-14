@@ -149,3 +149,37 @@
   - 未验证：`FULL=1` 全量门（沿用 R7 结论，按槽位纪律延后）。
 - 结论：worktree 清零，意图零丢失（备份在 scratch，仓库干净）。
 - 下一步：`FULL=1 make test-full` + `release-check` 收尾复验。
+
+## R9 X8目标8反哺收敛（内存帽单源+MCP失败表+SSE-B冻结+dup看守）
+
+- 时间：开始 2026-10-14 04:30，结束 2026-10-14 05:15（+0800）
+- 目标：按 reviewed X8 Plan（X8-G1..G36 → X8-T1..T10）完整执行到验收线：内存帽双路单源、编解码单源看守、MCP失败表、SSE-B冻结，门测证据落盘。
+- 改动：
+  - runtime：sched 新增 `SchedExecSlotCaps/SchedExecSlotCounts/SchedOomHookMb/SchedOomShouldFire` 四单源；turn/subagent 双路同调（删临时门新建即释，nil 门守旧常量+零计数等价，hook 先于截断序冻结）；exec 补 PTY 不计入乘法注记；protocol Streamable 工具进度流消歧。
+  - tools：mcp 新增 `McpClassifyHttpFailure` 五态表（404 仅一次/401·403 透传/瞬态重试）+ OAuth-401 冻结注记。
+  - server/docs：CONTRACT/arch/focused-gate 落 B 回退冻结（`/event` 单帧即 Close，循环列后继）；bridge §4.2/§6.10/§6.11 + tools-CONTRACT §10.6 X8-T6 规格冻结。
+  - 门禁：check-duplication 加 X8-T7 十八号看守（rpc 帧头/lsp-64MB 三串/`McpAuthHeader` 在场 + mcp-`Content-Length` 缺席）；门测 sched+3（槽模板/OOM/policy-only）/tools+1（失败表）。
+  - ROADMAP §8 追加 X8 摘要行；plan checklist 全勾 + Deviations 四条（cp 别名改重定向恢复、bench-relay 双腿代全量、T8-B 回退、core 漂移只记录）。
+- 验证（通过数/失败数/跳过数）：
+  - `test_sched` 61/0/0 + `test_tools` 276/0/0 + `test_http` 86/0/6（证据 `{SCRATCH}/l1.log` 468 行）。
+  - `docs-check` 绿（ttest 2906）+ `check-modules` 绿 + `check-duplication` 绿（探针红 `DRIFT: ... Content-Length` → 恢复后绿，`cmp mcp.bak` 一致；证据 `trigger-red-fail/pass.log`）+ `git diff --check` 干净（证据 `{SCRATCH}/gates.log` 502 行）。
+  - `bench_relay_stats` 双跑 191/196ms + `benchmarks/bench-slow-thresholds.txt` 零 diff（证据 `{SCRATCH}/bench.log`）。
+  - X8-G→T 映射 36/36 全覆盖、无一对多（T1..T10 十任务全覆盖）。
+  - 未验证：`make bench-check` 全腿（重型多腿门，plan 步骤 3 明确 informational 只跑快腿）；`FULL=1` 全量门（非目标范围，按槽位纪律延后）。
+- 结论：Plan 四验收标准全达成（内存帽单源零行为变、编解码单源+失败表、传输/MCP docs-only 零新 uses、证据链齐）；16 文件 +454/-66 未提交，待用户确认后分组提交。
+- 下一步：用户确认后分组提交（`feat(runtime/tools): X8 ...`）；X8-T2/T4/T10 后继列队不变（路由/H2/HubMux 设计、cgroup 反哺排队、帧上限反推）。
+
+## R10 X8最终补刀审查（独立四路核查+三小fix）
+
+- 时间：开始 2026-10-14 05:20，结束 2026-10-14 06:10（+0800）
+- 目标：独立补刀审查，不重新设计、不扩大范围，只查目标范围内影响最终质量的关键问题；能修直接修并验证。
+- 改动：
+  - `src/code888.runtime.turn.pas` + `src/code888.runtime.subagent.pas`：`LExecEffMb/LOomMb` 确定初值 0（非窄路未赋值即传值 hygiene；False 分支本就不读该值，行为零变）。
+  - `tests/tools/test_tools.lpr`：`TestX8McpFailureTable` 补 408/425 瞬态两断言（此前仅 429/500，分支覆盖盲区）。
+  - `docs/server/CONTRACT.md` §9.4：补 X8-T8 B 回退冻结显式锚点行（此前仅 tools-CONTRACT + focused-gate 有标签，server-CONTRACT 只靠路由行间接覆盖）。
+- 验证（通过数/失败数/跳过数）：
+  - 直编直跑（绕 core-pin 漂移 `2c67123 vs d50572fc`，`-Fu/home/dtamade/projects/nextPas/core/src`）：`test_sched` 61/0/0 + `test_tools` 276/0/0（含新增两断言，同用例内计数不变）。
+  - `check-duplication` 绿 + `check-modules` 绿（176s）+ `make docs-check` 绿（ttest 2906）+ `git diff --check` 干净 + `benchmarks/` 零 diff + `src/...mcp.pas` 内 `Content-Length` 零命中 + remap 脚本 36/36 零缺失。
+  - 未验证：`make bench-check` 全腿 + `FULL=1` 全量（重型门，非补刀范围，沿用 R9 结论）。
+- 结论：Plan 36/36 映射全落实；实现/文档/边界/兼容无关键问题；回归/性能无退化；三小 fix 已验证。17 文件 +482/-66 未提交，待用户确认后分组提交。
+- 下一步：用户确认后分组提交；X8-T2/T4/T10 后继列队不变。

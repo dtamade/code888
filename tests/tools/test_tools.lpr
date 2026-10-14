@@ -3380,6 +3380,20 @@ begin
   CheckEqual('', McpAuthHeader(A), 'non-bearer refused');
 end;
 
+{ ── X8-T9 失败表（404 恢复一次 / 401·403 透传不重试 / 瞬态分层重试） ── }
+procedure TestX8McpFailureTable;
+begin
+  CheckTrue(McpClassifyHttpFailure(200) = mhfOk, '200 ok');
+  CheckTrue(McpClassifyHttpFailure(404) = mhfSessionExpiredOnce, '404 recovers once');
+  CheckTrue(McpClassifyHttpFailure(401) = mhfAuthPassthrough, '401 passthrough');
+  CheckTrue(McpClassifyHttpFailure(403) = mhfAuthPassthrough, '403 passthrough');
+  CheckTrue(McpClassifyHttpFailure(429) = mhfTransientRetry, '429 transient');
+  CheckTrue(McpClassifyHttpFailure(408) = mhfTransientRetry, '408 transient');
+  CheckTrue(McpClassifyHttpFailure(425) = mhfTransientRetry, '425 transient');
+  CheckTrue(McpClassifyHttpFailure(500) = mhfTransientRetry, '500 transient');
+  CheckTrue(McpClassifyHttpFailure(418) = mhfFatal, 'teapot fatal');
+end;
+
 { ── K3 生产级：init 状态机 ─────────────────────────────────────────── }
 procedure TestMcpInitMachine;
 var
@@ -7446,6 +7460,7 @@ begin
   T.Test('K6.1 mcp prompts', @TestMcpPrompts);
   T.Test('K6.1 mcp elicit fail-closed', @TestMcpElicitFailClosed);
   T.Test('K6.1 mcp auth header', @TestMcpAuthHeader);
+  T.Test('X8 mcp failure table', @TestX8McpFailureTable);
   T.Test('K3 mcp init state machine', @TestMcpInitMachine);
   T.Test('K3 mcp tool qualified name', @TestMcpToolName);
   T.Test('K3 mcp unreachable backoff', @TestMcpBackoff);

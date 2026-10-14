@@ -730,9 +730,8 @@ var
   LOomMb: Int64;
   LExecEffMb: Int64;
   LExecGate: TSchedGate;
-  LExecGateOwn: Boolean;
   LExecAdmit: TSchedDecision;
-  LExecMaxR, LExecMaxQ, LExecR, LExecQ, LExecP: Integer;
+  LExecMaxR, LExecMaxQ, LExecR, LExecQ: Integer;
   LExecSlotHeld: Boolean;
   InvokeOk: Boolean;
   ToolRes: TToolResult;
@@ -848,6 +847,9 @@ begin
     LReg := RequireRegistry(RegErr);
     UseNarrow := (LReg <> nil) and
       RequireToolExecInvoke(LReg, ACall.Name, ExecInv, ExecErr);
+    { X8 补刀：非窄路时 LExecEffMb 保持确定初值，SchedOomShouldFire(False分支不读该值，传值仍确定）。 }
+    LExecEffMb := 0;
+    LOomMb := 0;
     if UseNarrow then
     begin
       ExecSnap := FToolCtx.AcquireExecCtx();
@@ -861,28 +863,13 @@ begin
         E-series T-E1：准入统一用有效 MB（0 未配→512），与 ToolExec
         Resolve 同值，小 RAM 未配不再多放行。 }
       LExecGate := FTeam.SchedGate;
-      if LExecGate <> nil then
-      begin
-        LExecMaxR := LExecGate.RunningCap(scExec);
-        LExecMaxQ := LExecGate.QueuedCap(scExec);
-      end
-      else
-      begin
-        LExecMaxR := kSchedExecMaxRunning;
-        LExecMaxQ := kSchedExecMaxQueued;
-      end;
-      LExecGateOwn := False;
-      if LExecGate = nil then
-      begin
-        LExecGate := TSchedGate.Create(DefaultSchedLimits);
-        LExecGateOwn := True;
-      end;
+      { X8-T3：活帽/计数走 sched 单源模板（行为零变；nil 门守旧常量 + 零计数，
+        等价旧临时门新建即释读零，不留实例）。 }
+      SchedExecSlotCaps(LExecGate, LExecMaxR, LExecMaxQ);
+      SchedExecSlotCounts(LExecGate, LExecR, LExecQ);
       LExecEffMb := SchedExecEffectiveMb(ExecSnap.ExecMemLimitMb);
-      LExecGate.SnapshotChannel(scExec, LExecR, LExecQ, LExecP);
       LExecAdmit := SchedExecAdmit(LExecMaxR, LExecMaxQ, LExecR, LExecQ,
         LExecEffMb, SchedExecRamBytes);
-      if LExecGateOwn then
-        LExecGate.Free;
       if LExecAdmit <> sdRun then
       begin
         GateReason := SchedExecAdmitReason(LExecMaxR, LExecMaxQ, LExecR,
@@ -931,18 +918,12 @@ begin
   finally
     ReleaseFileLane;
   end;
-  { E-series T-E2：OOM 先判定后截断（与 subagent 嵌套路同序；Mb 取有效值，
-    未配 0→512 与 ToolExec 具名前缀一致；trbError 本就不截断，
-    故判定不受 marker 污染——门测 TestTruncateErrorNotTruncated 钉住）。 }
-  if (not ToolRes.Ok) and IsOomToolError(ToolRes.Error) then
-  begin
-    if UseNarrow then
-      LOomMb := LExecEffMb
-    else
-      LOomMb := SchedExecEffectiveMb(0);
+  { E-series T-E2 + X8-T3：OOM 上报走 sched 单源 SchedOomShouldFire
+    （判定→hook→截断同一序；Mb 快照有效值经 SchedOomHookMb，缺快照回落缺省；
+    trbError 本就不截断，故判定不受 marker 污染——门测 TestTruncateErrorNotTruncated 钉住）。 }
+  if SchedOomShouldFire(ToolRes.Ok, ToolRes.Error, UseNarrow, LExecEffMb, LOomMb) then
     FHook.FireHook(htPostToolUse, 'oom_killed',
       HookPayloadOomKilled(ACall.Name, LOomMb, ToolRes.Error));
-  end;
   TruncateToolResult(ToolRes);
   APart := MakeToolResultPart(ToolRes);
   FHook.FireHook(htPostToolUse, 'tool_result',

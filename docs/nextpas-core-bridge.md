@@ -244,6 +244,7 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 - 到达刀线程备忘（本轮零实现）：core 门面暴露流接口即走流 demux，否则单流直换；link 单线程半双工保持，另起写线程需 core 并发写面先行（W0b 半双工结论保持）。
 - 到达刀五件清单（按 AGENTS.md#7 开 worktree，在 core 内完成 + 自测 → 安全合流 → 清理）：规格 + pin 三要素 + registry 登记 + Gate True + gated 3 在场绿；daemon 到达刀 fail-closed 形状为 skip Start + 记 audit（另刀实现，本轮只冻形状）。
 - 指针单源：`docs/plans/codeServer888.md` §13.1③ / `docs/server/CONTRACT.md` §9.4 出站行 / `docs/module-registry.md` server 行均指本节，不另复制语义。
+- X8 冻结（2026-10-14，docs-only）：A 分支重入判据见 §6.11（pool 锁开放评审 或 同路由复用命中可测差值 + `PoolHit` 计数 + entry-relative 门测）；到达刀重建 `RelayTransportGate(quic, QuicFacadeAvailable)` 纯面（`Gate(quic,False)` 启动拒 exit 3 形状见 server CONTRACT §9.4 出站 link 行）；本轮不放行新 `uses`（registry + 本节同步登记为到达刀前置）。
 
 ---
 
@@ -986,6 +987,8 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 | EQ3 | CPU 配额内核 Q1（E-series T-E7：`ICommand.CpuQuotaPct` + `spawn_opts.CpuQuotaPct` + `cpu_limit_supported` 门面转发；Win Job 真布防，Linux-cgroup 委托列后继；分支 `task/cpuquota-20261005` 提交 `4141c800b4`，deep 38/38；本仓 T-E9 已消费（窄片尾部 + BuildExecCtx + pre-spawn + ExecRun + doctor 真值 + 引擎一次）；已合流：core main `b1bf60c983`→`4141c800b4` FF，他人脏改动原样保留；pin 已跟进） | `tools.exec` 配额透传 | 已合流已消费（pin 见 §2.4） |
 | EQ4 | OOM 分数分级 Q2（E-series T-E8 收敛：引擎 `set_self_oom_score_adj` + 子 `OomScoreAdj` 面 core 侧已有声明；独立 Q2 worktree 取消，不重复造面；本仓 T-E9 在启动链调引擎保护一次（-200，fail-soft 幂等），子进程分数保持 0=继承） | runtime 启动链引擎保护 | 已消费（D1 收敛） |
 | TQ1 | M14-L5-⑤ 复用裁决（T-H，2026-10-07 登记）：引擎永不建影子租户桶（hub 权威 64+32/s；若将来本地准入需要，复用 `nextpas.core.agent` 的 `NewTokenBucketGate`，provider 侧已消费先例 `provider.assemble.pas:397`，不手写第二套）；`relay.audit` O(n) 左移保留（256 有界 + gated5 耗时证据）；本章零 core 改动不开 worktree | server relay 统计面 | 书面冻结，无代码 |
+| XQ1 | RSS/cgroup 内存 enforcement 面（X8-series T-X8-4 登记，2026-10-14：cgroup `memory.max` + 输出封顶 + OOM 分数三件套代替 `RLIMIT_AS/RSS` 硬帽；`memory_limit_bytes: UInt64 option` 本地先 admission + 遥测分母；总量账本列后继） | `tools.exec` 内存帽后继 | 排队中（EQ1/EQ2 后，串行；触发时按 §6.2 开 worktree） |
+| XQ2 | Job 内存轮询面（X8-series T-X8-4 登记，2026-10-14：Windows Job 内存轮询/kill 语义，Linux cgroup 面同排队；macOS 以 core 门面为准） | `tools.exec` 跨平台内存后继 | 排队中（XQ1 后，串行；触发时按 §6.2 开 worktree） |
 
 ### 6.11 目标 8 T8 连接复用 defer（B 分支，2026-10-04）
 
@@ -993,6 +996,7 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 
 - 现货结论（T0 只读确认）：core 有 `http.pool`（`pool.base/intf/pas` 三单元），但 `http.pool.intf` 头注显式禁新消费者（`do not add new IHttpPool consumers without owner review (locked by test_http_source_contracts)`，单 owner 拓扑）——本仓走 B 分支，不自建第二套池。
 - 重入条件：core 侧 owner 开放新消费者评审，或某 bench 行出现可量握手热点（同路由复用命中可测）时，另立单模块刀走 A 分支（装配单源持有 + `PoolHit` 计数 + 门测 entry-relative 差值），反哺纪律按 §6.1–§6.3（core 改动先开 worktree）。
+- X8 判据冻结（2026-10-14，A-X8-1 口径）：A 分支重入三选一可量门——① core 侧 pool 锁开放评审通过，或 ② 同路由复用命中差值可测（同路由复用 vs 新建：握手/建连耗时差值 + `PoolHit` 计数 + entry-relative 门测），或 ③ 某 bench 行握手热点可量；任一满足即另立单模块刀（装配单源持有），否则 B 分支保持。
 
 ---
 

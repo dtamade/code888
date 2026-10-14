@@ -163,6 +163,17 @@ flowchart LR
 
 > 出站 relay 交界（M14-L5-①，H-series 接线，不复制语义）：出站只有 `server.relay.link` 单常驻线程 + 看守（Connect→Read/Ping→Backoff，单线程半双工 + 看守 5s 切片查到期即 Cancel 建连 token + Abort 当前传输：core 无并发 R/W 锁、无读超时 surface、无 Pong 可见性，W0b 结论）；只经 `ConnectWebSocket` facade，禁 `http.impl.*` 直链；纯面 `server.relay`（票据窗/退避/复位/liveness 驱逐/重连等待/shed 单源/拨号头/cursor 头/首帧 verdict/可重放分类/转发准入/128 有界 outbox（载荷原文 8MB 封顶 + 回补）/32 未 ack 窗）+ `relay.stats` 64 键表 + `relay.audit` 256 环（双生产者：link 记握手/重连，agent 记本地去重；锁序 LinkMu 外层→StatsMu/AuditMu 内层；共享 outbox/未 ack 窗在 LinkMu 内）；传输落定与启动门见 link 纯面；帧级路由在门测桩，产品 link 转发默认关（`hub.enabled=false` 即保活；开后满则 `tenant-relay` shed）。权威语义见 `CONTRACT.md §9.4`，门测见 `test_http`（权威计数见 `docs/server/tests/focused-gate.md` §口径注记，现行 89 注册 = 83 通过 + 6 门控跳过；实测以 `make test-server` 为准），hub 规约见 `codeServer888.md §13`。
 
+### 4.6 传输门面最佳形态（X8-T2，docs-only 设计冻结，2026-10-14）
+
+> QUIC-ready 不 QUIC-first：本轮零 src 新建，`code888.transport` 抽取待 ≥2 处重复装配实证后另刀（YAGNI）。
+
+- `TRouteSlot`：`BuildClient(url,routeClass)/Get(url)` + 重定向逐跳重选 + 跨 origin 脱敏（借 codex 路由池）。
+- `TSharedH2` 常驻 + `TNoPoolH1` 逃生 + 环境旋钮/kill-switch；构建失败不缓存（借 grok 共享 H2+逃生）。
+- `THubMux(url,principal)` 一线多会话，先包 WSS 再换底，禁每消息建线程（借 grok Hub 复用）。
+- `TQuicSlot` 接口位：core 出 QUIC facade 即插，bridge §4.2 五件齐才重入。
+- 拒绝真 QUIC 依赖（三年协议不付今天账）；拒绝 Chromium 共享池直用（长 SSE 污染普通池，物理隔离）。
+- core 反哺候选登记见 bridge §6.10（传输面候选随 XQ 行同列）。
+
 ### 4.5 解码失败计数（F11，2026-09-28 冻结）
 
 `ReactorRunFrame` 见 `DecodeJsonRpcMessage` 不通过即按帧记 `ReactorBenchStats.DecodeFail`（`TReactorBench` 快照口径，与 F2/BUF 同源）。冻结语义：成帧正确但 JSON-RPC 非法只计数，不断连接，无阈值无摘除。门测 `TestDecodeFailCounted`（`tests/server/test_daemon.lpr`，单连接 32 坏帧 + ping 屏障，同连接 FIFO 保证排空）。三仓对照见 `reference-codebases.md` §3.29。

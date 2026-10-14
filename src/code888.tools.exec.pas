@@ -141,6 +141,8 @@ const
   TOOL_TERMINAL = 'Terminal';
   kTermMaxSessions = 32;
   kTermSpoolCap = 1048576; { spool 上限 1MiB 环形 }
+  { X8-T3 PTY 联动注记：终端 spool 上限不计入 exec 内存乘法准入
+    （SchedExecAdmit 只看单 exec 配置帽；总量账本列后继，见 X8-G10/G11）。 }
 function ToolTerminal(const ACtx: TExecCtx; const AInput: TJsonValue;
   out AResult: TToolResult): Boolean;
 { 门测缝：表占用数（Free 即删不断言泄漏数，只断言可重建）。 }

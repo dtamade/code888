@@ -8,6 +8,10 @@ unit code888.tools.mcp;
  * `core.http` 门面 TC-DEP 仅 provider + `tools.fetch` 可用（见 check-modules.sh
  * core_denied），本单元直连即染红门禁；经 fetch 复用会混入工具裁决层。
  * 故本刀只做定义/状态/装配面，wire 执行明确后继，不虚构可用。
+ * X8 指针（2026-10-14，docs-only）：Streamable 规格见 `docs/tools/CONTRACT.md`
+ * §10.6 尾 X8-T6 节；`Mcp-Session-Id` 独立于 agent sessionId（X8-G31）。
+ * TC-DEP：本单元直连 `core.http` 即红（`fetch` 白名单不扩）；成帧/组包复用
+ * `server.rpc`，不写第三套。
  *
  * 装配：server.commands 经 McpListPrompts 取默认库（空库输出逐字节一致，
  * 无配置零回归）；三源优先级 builtin > skill > mcp 不变。
@@ -42,7 +46,8 @@ type
   TMcpServerDef = record
     Name: string;            { 服务器名（命令名前缀域） }
     Command: string;         { stdio 拉起命令（后继执行用，现仅登记） }
-    Url: string;             { Streamable HTTP 端点（后继执行用，现仅登记） }
+    Url: string;             { Streamable HTTP 端点（后继执行用，现仅登记；
+      与 protocol TToolCapabilities.Streamable 工具进度流同词不同义，见 X8-G30） }
     State: TMcpServerState;
   end;
   TMcpServerDefArray = array of TMcpServerDef;
@@ -94,6 +99,15 @@ function McpElicit(const AServer, AKey, APrompt: string): TMcpElicitResult;
 
 { 内存 bearer 头构造（Scheme 非 bearer 或空 token 即 ''） }
 function McpAuthHeader(const AAuth: TMcpAuth): string;
+{ ── X8-T9 失败表（纯分类，无传输；codex recovery 同形） ────────────────
+  404 会话过期仅恢复一次 / 401·403 透传不重试转工具错 /
+  瞬态（408·429·5xx）HTTP 与 JSON-RPC 分层重试；OAuth 保持纯函数
+  （授权 URL/令牌 HTTP 列后继，不在本单元虚构；X8-T9 冻结：401 不恢复透传
+  转工具错，OAuth 状态机只做内存迁移，wire 落地前不虚构可用）。 }
+type
+  TMcpHttpFailure = (mhfOk, mhfSessionExpiredOnce, mhfAuthPassthrough,
+    mhfTransientRetry, mhfFatal);
+function McpClassifyHttpFailure(AStatus: Integer): TMcpHttpFailure;
 
 { ── K3 生产级 ─────────────────────────────────────────────────────── }
 { init 状态机（未知服务器一律 False；非法迁移 False，不抛） }
@@ -356,6 +370,22 @@ begin
   if LowerCase(AAuth.Scheme) <> 'bearer' then
     Exit('');
   Result := 'Bearer ' + AAuth.Token;
+end;
+
+function McpClassifyHttpFailure(AStatus: Integer): TMcpHttpFailure;
+begin
+  case AStatus of
+    200..399:
+      Result := mhfOk;
+    404:
+      Result := mhfSessionExpiredOnce;
+    401, 403:
+      Result := mhfAuthPassthrough;
+    408, 425, 429, 500..599:
+      Result := mhfTransientRetry;
+  else
+    Result := mhfFatal;
+  end;
 end;
 
 { ── K3 生产级实现 ─────────────────────────────────────────────────── }
