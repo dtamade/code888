@@ -341,3 +341,19 @@
   - 合并：`git merge --no-ff c344f5e0` → `312e415f`；diff-check干净；marker残留仅历史行内联代码提及。
 - 结论：14/16 PASS + 2 BLOCKED（均为外部core pin漂移顶层门，非本仓代码红；直编直跑全绿）；FAIL=0；本次工作完成，准予合main。
 - 下一步：core pin跟进另刀（用户授权后显式改rev）；FULL=1全量按槽位纪律延后。
+
+## R13 GW-series 安全合入 main（blocked 修复 + 六门重验 + 快进 + 清理）
+
+- 时间：开始 2026-10-14 10:15，结束 2026-10-14 11:00（+0800）
+- 目标：把 blocked 的 GW-series 分支以最佳形态安全合入本地 main 并清理 worktree。
+- 改动：
+  - 分支 `gw-series-20261014` 从 `4793c2d9` 建，合 `86b34ec3`（R9/X8 主线）：4 文件冲突全部内容并集保留——ROADMAP（GW 行 + X8 行双留）、remediation.md（GW 章 + X8 章双留）、progress.md（GW R9-R11 + X8/Audit R9-R11 双留）、check-duplication.sh（GW 规则18 RetryWait + X8 规则18 编解码双留）。
+  - 冲突切断修复：GW 块 `elif` 尾巴补回（`fail=1 + fi + fi`），`sh -n` + 全量看守重验绿。
+  - 主线又进 `312e415f + d4d589f9`（M14-L5）后二次并入 `6712f9e3`，ort 自动合（12 文件，provider 零动），GW 内容复核在位（236 腿 + TGatewayStats + FGatewayStats 四钩）。
+  - 主树 `git merge --ff-only gw-series-20261014` 快进至 `6712f9e3`。
+- 验证（通过数/失败数/跳过数）：
+  - 合并分支：`test-provider` 236+5/0/0 + `docs-check` 2923-2924 绿 + `code888` 构建绿 + `check-modules` 绿 + `check-duplication` 绿 + `test-runtime` 全家桶绿（含 coord 5/0/0）。
+  - 主树复验：`test-provider` 236+5/0/0 + `docs-check` 2924 绿。
+  - `git diff --check` 干净；双树状态干净。
+- 结论：blocked 解除，GW-series 已入主线，worktree 待清理，分支删留待用户确认。
+- 下一步：清理 worktree `2026-10-14-76d04f8b`；分支 `gw-series-20261014` 删留待确认。
