@@ -182,3 +182,16 @@
   - 未验证：无（收尾环节已跑：`FULL=1 make test` EXIT:0 全套绿 + `FULL=1 make bench-check` EXIT:0 全部断言通过，阈值零改，证据见 `{SCRATCH}/test-full.log` + `bench-check.log`）。
 - 结论：GW-T1..T7 完成标准全达成，GW5 口令全绿，无 TODO/占位/临时方案。
 - 下一步：作者自行 `git commit feat(provider): …`（本章不代提交）；worktree/分支删除等待用户确认。
+
+## R11 GW-series 独立补刀审查（最终质量门）
+
+- 时间：开始 2026-10-14 06:10，结束 2026-10-14 06:40（+0800）
+- 目标：不重新设计、不扩范围，只查目标范围内影响最终质量的关键问题（Plan 落实/遗漏/不一致/回归/性能/边界/API/覆盖/跨平台/稳定性/错误/文档/兼容/短板），有据才修。
+- 改动：
+  - 实修 1 项（文档与实现不一致）：`docs/provider/CONTRACT.md:244` + `docs/provider/tests/focused-gate.md:444` 现行口径 214+3 → 236+5（GW-series +11+2 后更新，`grep -c T.Test(` 对齐；ROADMAP §8 GW-series 流水行已在位，不重复）。
+  - 其余发现经代码/门测证据裁决为非关键，不改：BridgeGateway*/Breaker 零生产调用 = Plan 明确形状冻结+行为零变+默认关闭（GW-T5/T6 完成标准仅要求 +腿绿+落字，无生产发射要求）；EstimateErr 零写 + message_end 未挂 = Plan 明确书面/后继（GW-O1 只收双维书面）；coremapping 落点偏离 = 实际 openai.pas 才是 compat 形代装真路，语义等价无第二表；非流否决谓词 = 终结态需排除，合取写法正确非重复；SSETimeoutMs 未被 DefaultLLMTransport 消费 = H1 选项无此位，形状冻结+门测钉住；IHttpHeaders 重载/cluster 四钩/负值腿/空串腿 = 薄包装/既有事件已覆/纯边角，风险低；FGatewayStats 无锁 = Plan 明确无锁 O(1) + 遥测 best-effort，FCRetry 事件轨为可观测主路（同钩已落轨），加锁属扩范围不做；goal/plan.md 缺失 = 子代理路径误判，Plan 在 sessions goal/plan.md + remediation GW 章在位。
+- 验证（通过数/失败数/跳过数）：
+  - `make docs-check` 绿（20/66/2915，0 失败）；`git diff --check` 干净；`grep -c T.Test(` 236/5 对齐。
+  - 未重跑重型门（docs-only 两行，复用 R10 FULL=1 结论：test 全套绿 + bench-check 全断言通过）。
+- 结论：除上述 2 行文档计数外，没有发现需要补刀的关键问题。
+- 下一步：本轮 2 文件随补刀提交；worktree/分支删除等待用户确认。
