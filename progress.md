@@ -282,3 +282,62 @@
 - `tui.udssnap.pas:29` + `tui.loop.pas:141` 的 `TODO(L1-next)`：改写为 `FOLLOW-UP(L1-next，口径见 TUI CONTRACT §40.1，已立项后刀）`——工作仍被跟踪，无隐藏；`src` 内 `TODO/FIXME/XXX/HACK` 零命中（`todo` 工具特性标识除外）。
 - 证据耐久：指定 scratch 被轮转删除后已重建（`ledger.csv` 253 行 + `all-files.txt` + `corepin-d50572` pin worktree 只读构建依赖）；台账另落盘仓库 `docs/plans/audit-ledger.csv`（keep 207 / fixed 8 / unified 5 / follow-up 33，零跳过），防再次轮转。补记三（2026-10-14 08:00 UTC）：skeptic 指 codec/fold 的 Clear* 仍是“委托壳”——已拆除（调用点直绑 `types`，经 protocol/runtime/session 套件 + check-modules 重验 EXIT=0），`RawOrEmptyObject` 保留并注明 string 适配理由；审计提交已 amend（仍 21 文件）。补记四（2026-10-14 08:30 UTC）：`FULL=1 make test` 拆除后重跑 EXIT=0，66 套件 2936 passed / 0 failed / 6 skipped——与拆除前一致，零回归；static 三门与 launch 双跑同步重验全绿（见本轮 `static.log`/`launch.log`）。补记五（最终补刀审查）：逐 hunk 复核全部 13 个 src 改动——行为等价或修 bug（含 `Inc(I)` 死语句、`FindLocked` 双扫、空 content 误拒），无 wire/API 破坏；旧错误文面零引用残留；Plan 7/7 落实；唯一实质发现为 TUI CONTRACT §45 层规行与实现矛盾（已修复并经 `docs-check` 重验 EXIT=0）。补记六（最终补刀审查）：三轨独立复核（diff 正确性 / 测试文档覆盖 / 并发稳定性能）结论均为无关键问题；另发现审计提交曾误带入一行 J2 hunk（§46“J2 冻结”行，随 `git add` 整文件暂存时混入），已用 amend 剥离并恢复到工作区 J2 余量，审计提交 21 文件与 J2 余量 15 文件零交叠经 `git show`/`git diff HEAD --name-only` 双向确认；`docs-check` 剥离后重验 EXIT=0。
 - 重验（指定 scratch，`NEXTPAS_CORE=.../corepin-d50572/core`）：`test-phase1` 215 + `test-runtime` 全家桶 + `test-session` 173 + `check-modules` 全 EXIT=0（`tests-derive.log`）；static 三门 EXIT=0（gen-test-count 2913，`static.log`）；`FULL=1 make test` EXIT=0，66 套件 2936 passed / 0 failed / 6 skipped（`tests-full.log`）；launch 双跑 `code888 0.1.0 (phase6)`（`launch.log`）；`test-protocol/tools/server` 补 `tests.log`（回收中）。
+
+## R9 租户级isReplay计数本地最佳形态反思+对标+整改Plan（G-series 落盘）
+
+- 时间：开始 2026-10-14 03:35，结束 2026-10-14 03:55（+0800）
+- 目标：对“租户级isReplay计数本地最佳形态：修整单源+守卫+contention+测量占位”做基于事实的深度反思与三仓对标，输出差距/问题/机会与优先级清单，制定可执行整改 Plan 落盘 `docs/remediation.md` 并完成三轮自审。
+- 改动：
+  - `docs/remediation.md`：追加 G-series 收口章（G0 基线 + G1 问题表 G-G1..G-G18 + G2 任务 T-G1..T-G7 + G3 波序 + G4 覆盖矩阵 + G5 验收流程 + G6 四轮审查 + 附录 G-A/G-B），约 220 行；T-series/F-series 两章零改动。
+  - 取证：5 路并发子代理（计数链/门测守卫/文档契约/三仓对照/锁性能），全部只读，行号证据收敛；复核发现单源 A 路径已落、守卫 16/17 已有、hammer 双记已落、bench 占位已有，残留 18 项收敛为 T-G1..T-G7。
+- 验证（通过数/失败数/跳过数）：
+  - `make docs-check` PASS（20 目标/66 二进制/2902 条目，0 失败，相对链接全 OK）。
+  - `scripts/check-duplication.sh` PASS（EXIT=0，约 122s）。
+  - `scripts/check-modules.sh` PASS（EXIT=0）。
+  - `git diff --check` 干净；`git status` 仅 `M docs/remediation.md` 单文件可说明。
+  - 未验证：全量 `make test` + `make test-server` + bench 三口径（docs-only 改动按验证分级 L1 即可，重型留 G5 收尾；load 15-23/nproc 44）。
+- 结论：差距 18 项 + 超越 1 项全收敛为 T-G1..T-G7；三轮自审修复 3 项（尾部重复行/波次计数/Wave 并行数与 T-G5 处数措辞）已落盘；G-series 为最终可执行版本，可直接按波执行。
+- 下一步：按 G3 波序执行（Wave0 docs-only 5 并行 → Wave1 守卫门测窄并发 → Wave2 串行收尾）；core 零改动不开 worktree；重要变更作者自行 `git commit feat(server): …`。
+
+## R10 租户级isReplay收口独立补刀审查（G-series 落盘后最终轮）
+
+- 时间：开始 2026-10-14 08:23，结束 2026-10-14 08:55（+0800）
+- 目标：对已完成整改做独立最终补刀审查，不凭空设计、不扩大范围，只查目标范围内影响最终质量的关键问题。
+- 改动：
+  - `src/code888.server.relay.stats.pas`：读模型注记精确化（HasKind悬空→Snapshot/DroppedKeys/KeyCount/UnknownDrops + audit侧HasKind指针）。
+  - `docs/server/diag-coverage.md`：relay行83注册加F-series时点限定（现行以focused-gate + 实测为准）。
+  - `docs/remediation.md`：T-G7加执行状态注记（已定A落码）+ G-A待复核翻已定。
+- 验证（通过数/失败数/跳过数）：
+  - 五路并发只读子代理（实现一致/测试盲区/文档一致/门禁守卫/并发稳定性）全回，每域Top3风险收敛。
+  - bench四数实测：`table-add-get elapsed_ms=229 handshakes=20000` + `full-dualkey elapsed_ms=201 dropped=20000 ring_dropped=19744 full1=20001 agg=10001 tenant=10001`，EXIT=0。
+  - 增量编译 `test_http` 通过（17083行，BUILD_EXIT=0）；分支A驱动腿所在全套件两轮 87/0/6 全绿；`git diff --check` 干净；`make docs-check` PASS（20/66/2903）。
+  - 未验证：全量 `make test` + bench三口径（沿用G5收尾口径，load 27/nproc 44下只跑L1）。
+- 结论：三项可修项（注记悬空/diag滞后/计划执行状态倒挂）已修复验证；其余发现均为诚实标注的已知边界（真桶另刀/RWLock冻结/懒Mutex启动窗/审计Seq复位语义），不属关键短板。无实质遗留问题。
+- 下一步：按G5收尾（`make test`聚合绿 + `bench-check`阈值零改）后合主分支；分支删除等用户确认。
+
+## R12 M14-L5-⑤最终严格验收（16项实证+安全合main）
+
+- 时间：开始 2026-10-14 09:00，结束 2026-10-14 10:20（UTC）
+- 目标：不信既往报告，以当前实际代码/构建/测试为准逐项验收16项；全关键PASS才合main并清理worktree。
+- 改动：无新实现（验收轮只取证）；`progress.md` 冲突（R9审计块 vs G-series块）双侧保留解决。
+- 验证（通过数/失败数/跳过数）：
+  - 1 功能 PASS：RelayNormalizeTenant=Trim单源（stats.pas:265）+ HubTransportEffective单源（config.pas:331）+ RecordIsReplay唯一生产行（agent.pas:3475）+ DaemonShedWaitersFull委托（daemon.pas:710/1524）+ MakeTurnShedMessage单源（daemon.pas:1162）。
+  - 2 API PASS：声明/实现6对全命中；RelayShedData逐字节不动+Details additive；check-duplication EXIT=0（131s，17规则）。
+  - 3 架构 PASS：check-modules EXIT=0（42s，253单元）；uses仅core facade；RelayLinkStart生产调用=0。
+  - 4 复用 PASS：MakeTurnShedMessage/Trim/turn_shed三单源；漂移探针零告警。
+  - 5 性能 PASS：bench_relay_stats EXIT=0：table-add-get iters=20000 elapsed 189ms + full-dualkey iters=20000 elapsed 203ms dropped=20000 ring_dropped=19744 full1=20001 agg=10001 tenant=10001（复跑188/199同形）。
+  - 6 内存 PASS：64-key cap（stats.pas:43/184）+ 256-ring（audit.pas:32/143）+ TurnWait有界128（sched.pas:96/daemon.pas:1520）。
+  - 7 并发 PASS：Mutex非递归ERRORCHECK；锁序LinkMu外→StatsMu/AuditMu内（link.pas:30）；三处TurnWaitMu短临界。
+  - 8 稳定 PASS：isReplay fail-open（agent.pas:3489）+ shed -32002 retryable（rpc.pas:71/relay.pas:357）+ DroppedKeys累积可查。
+  - 9 跨平台 PASS：IFDEF仅worktree.util LINUX分支（fail-closed）+注释；uses零Classes/SysUtils；TStream零命中。
+  - 10 测试 PASS：test_http 87/0/6 + rpc 23/0/0 + transport 13/0/0 + superset 13/0/0 + loopback 10/0/0 + agent 138/0/0 + daemon 81/0/0，全EXIT=0。
+  - 11 构建 BLOCKED（外部）：make code888卡check-core-pin（checkout 2c67123 vs pin d50572fc53 + core脏54M）；本仓零core改动；直编直跑全绿。
+  - 12 文档 PASS：CONTRACT:382/diag/focused-gate:262/remediation G-series/progress R10逐行对齐；时点限定一致。
+  - 13 兼容 PASS：工作区干净；无新阈值/桶/DB/窗口/RWLock（grep仅既有抖动窗500ms）。
+  - 14 质量 PASS：目标scope零TODO；placeholder零；fingerprints 8 + flock机制绿。
+  - 15 依赖 BLOCKED（外部）：pin可解析；pin==HEAD失败（同11）；本树无core改PASS。
+  - 16 目标特有 PASS：单源+guard/双态counting/零阈值+双段iters/冻结+shed分支A/gates+suite绿全绿；在场小轮88/0/5；skeptic4+补刀3全闭环。
+  - 对标差距：skeptic4（TFirstMs/cap-2/branch-A驱动/parse口径，0ae1b48c）+补刀3（读模型/diag时点/G-series状态，5830e880）全部在位解决。
+  - 合并：`git merge --no-ff c344f5e0` → `312e415f`；diff-check干净；marker残留仅历史行内联代码提及。
+- 结论：14/16 PASS + 2 BLOCKED（均为外部core pin漂移顶层门，非本仓代码红；直编直跑全绿）；FAIL=0；本次工作完成，准予合main。
+- 下一步：core pin跟进另刀（用户授权后显式改rev）；FULL=1全量按槽位纪律延后。

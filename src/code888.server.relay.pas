@@ -383,6 +383,9 @@ begin
   Result := 'Bearer ' + Trim(ATicket);
 end;
 
+{ M14-L5-⑤ G-G2 域冻结：拨号头/帧体域内归一，与
+  relay.stats RelayNormalizeTenant 键单源同形；改动走单源评审，
+  不另立单源（uses 不抬 relay→stats 依赖方向）。 }
 function RelayDialTenantValue(const ATenant: string): string; inline;
 begin
   Result := Trim(ATenant);

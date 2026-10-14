@@ -22,6 +22,10 @@ unit code888.server.relay.stats;
  * 自锁短临界；64 键有界故测量优先不分片（gated5 耗时日志为证）；
  * 累计均值稀释由调用方经 `RelayStatsReset` 复位，窗口均值列后继。
  * 自锁：注册表操作自带锁，调用方无需外锁；纯函数保持无锁。
+ * 读模型（M14-L5-⑤ G-G12）：Snapshot/DroppedKeys/KeyCount/UnknownDrops
+ * 读亦取同一互斥（audit 侧 HasKind/CountByKind 同理，见 relay.audit）；
+ * 高频方以一次 Snapshot 取齐 + Reset 后重采为准，不建索引/读写锁
+ * （沿 T-Fcost 冻结）。
  * 单例语义（冻结，L-TC）：进程单注册表；StatsMu 为内层锁（外层 LinkMu，
  * 单向不交叉，见 relay.link 头注）；并行套件串行复位。
  *}
