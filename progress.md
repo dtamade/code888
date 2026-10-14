@@ -165,3 +165,19 @@
   - 未验证：全量 `make test` + `make test-server` + bench 三口径（docs-only 改动按验证分级 L1 即可，重型留 G5 收尾；load 15-23/nproc 44）。
 - 结论：差距 18 项 + 超越 1 项全收敛为 T-G1..T-G7；三轮自审修复 3 项（尾部重复行/波次计数/Wave 并行数与 T-G5 处数措辞）已落盘；G-series 为最终可执行版本，可直接按波执行。
 - 下一步：按 G3 波序执行（Wave0 docs-only 5 并行 → Wave1 守卫门测窄并发 → Wave2 串行收尾）；core 零改动不开 worktree；重要变更作者自行 `git commit feat(server): …`。
+
+## R10 租户级isReplay收口独立补刀审查（G-series 落盘后最终轮）
+
+- 时间：开始 2026-10-14 08:23，结束 2026-10-14 08:55（+0800）
+- 目标：对已完成整改做独立最终补刀审查，不凭空设计、不扩大范围，只查目标范围内影响最终质量的关键问题。
+- 改动：
+  - `src/code888.server.relay.stats.pas`：读模型注记精确化（HasKind悬空→Snapshot/DroppedKeys/KeyCount/UnknownDrops + audit侧HasKind指针）。
+  - `docs/server/diag-coverage.md`：relay行83注册加F-series时点限定（现行以focused-gate + 实测为准）。
+  - `docs/remediation.md`：T-G7加执行状态注记（已定A落码）+ G-A待复核翻已定。
+- 验证（通过数/失败数/跳过数）：
+  - 五路并发只读子代理（实现一致/测试盲区/文档一致/门禁守卫/并发稳定性）全回，每域Top3风险收敛。
+  - bench四数实测：`table-add-get elapsed_ms=229 handshakes=20000` + `full-dualkey elapsed_ms=201 dropped=20000 ring_dropped=19744 full1=20001 agg=10001 tenant=10001`，EXIT=0。
+  - 增量编译 `test_http` 通过（17083行，BUILD_EXIT=0）；分支A驱动腿所在全套件两轮 87/0/6 全绿；`git diff --check` 干净；`make docs-check` PASS（20/66/2903）。
+  - 未验证：全量 `make test` + bench三口径（沿用G5收尾口径，load 27/nproc 44下只跑L1）。
+- 结论：三项可修项（注记悬空/diag滞后/计划执行状态倒挂）已修复验证；其余发现均为诚实标注的已知边界（真桶另刀/RWLock冻结/懒Mutex启动窗/审计Seq复位语义），不属关键短板。无实质遗留问题。
+- 下一步：按G5收尾（`make test`聚合绿 + `bench-check`阈值零改）后合主分支；分支删除等用户确认。
