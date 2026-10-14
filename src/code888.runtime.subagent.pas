@@ -335,7 +335,8 @@ type
     FSpawned: Boolean;
     { T8：取消 tombstone（Cancel 先于 register 到达窗口：Spawn 循环内逐槽
       咨询，已取消即出生即停；Interrupt(-1) 直接 Close。FMu 守卫，单源
-      runtime.sched，借 grok CancelRegistry 有界语义）。 }
+      runtime.sched，借 grok CancelRegistry 有界语义；E-T5 窗口口径：单 team
+      内保证 + 跨批不覆盖，不建簇级新表）。 }
     FTomb: TCancelTombstones;
     { T6：池三指标（峰值/在用/排空残留；只观测不改调度，FMu 守卫）。 }
     FPeakPending: Integer;
@@ -1338,8 +1339,10 @@ begin
       if LUseNarrow then
       begin
         { L6 T4：嵌套窄路同 turn 准入（进程共享门；机器资源保护须全局，
-          per-runtime 门拦不住跨会话并发，见 sched 共享门注记；
-          无注入真门时建 D37 默认门只做读槽纯判定并即释，不留实例）。 }
+          per-runtime 门拦不住跨会话并发，见 sched 共享门注记）。
+          E-T6 nil 门冻结常量纯检直通：无注入真门时预算纯检用 kSchedExec*
+          冻结常量 + 零快照（不建临时门），通过直调无占位，拒绝即具名错误；
+          与旧临时门快照 (0,0) 行为等值。 }
         LExecSnap := AH.AcquireExecCtx();
         LExecGate := SharedSchedGate;
         { X8-T3：活帽/计数走 sched 单源模板（与 turn 主路同调，行为零变；
@@ -1372,6 +1375,7 @@ begin
             if LExecSlotHeld then
               SharedSchedGate.Leave(scExec, 1);
           end;
+        end;
         end;
       end
       else

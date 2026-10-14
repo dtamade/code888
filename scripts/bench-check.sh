@@ -112,6 +112,8 @@ server.MultiSession.gate-combo:8100
 # 窗内含池首建 + worker 首起，stddev 大，5× 余量覆盖）。
 # 表值余量 5.0×，有效 FAIL 门 2.0×（表值×0.40），挡 ≥2× 级结构性回归。
 sched.Pool.poolReuse:10800
+# E-T8 wait 观测项（sched.Gate.wait-observe）：只观测不设硬红；本表无阈值条目
+# 即 no-threshold 只显示不判红，重型维持不进门，零阈值改动。
 # t18b 新增 bench 套件项（此前 no-threshold 即放行，相对门在 bench_tui 内 t18b-gate；
 # 此处补双层硬门挡 ≥2× 级结构性回归。依据：300ms 门窗本机 3 轮实测（共享机，
 # 高噪声：delta 182–230µs、viewport 151–230µs、export 653–2910µs）；

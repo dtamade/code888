@@ -54,6 +54,11 @@ function DiagSchedLine(ARunningGlobal, AQueuedGlobal, APeakGlobal,
   AShedTurn, AShutdownDropped: Int64): string;
 function DiagSchedLineWithWait(ARunningGlobal, AQueuedGlobal, APeakGlobal,
   AShedTurn, AShutdownDropped, AWaitMs: Int64): string;
+{ E-T4：等位深度 + 失衡计数一屏行（WithWait 六参 + waitdepth/unbalanced；
+  持锁快照 TurnWaitDepthSnapshot 与门 UnbalancedCount 由 daemon 侧传入，
+  本函数只做文本装配；旧 WithWait 语义不动）。 }
+function DiagSchedLineWithQueue(ARunningGlobal, AQueuedGlobal, APeakGlobal,
+  AShedTurn, AShutdownDropped, AWaitMs, AWaitDepth, AUnbalanced: Int64): string;
 { D2-T8：一屏组合纯函数（sched 行 + delivery 行，两行一屏；复用上列两纯构造，
   本函数只做换行拼接，不读锁不读 IO；daemon 侧以 TurnStats + DeliveryStats
   实数调，门测断言双行齐）。 }
@@ -251,6 +256,16 @@ begin
     ' shed=' + IntToStr(AShedTurn) +
     ' dropped=' + IntToStr(AShutdownDropped) +
     ' wait=' + IntToStr(AWaitMs);
+end;
+
+{ E-T4：WithWait 六参 + waitdepth/unbalanced 加法键（旧两函数一字不动）。 }
+function DiagSchedLineWithQueue(ARunningGlobal, AQueuedGlobal, APeakGlobal,
+  AShedTurn, AShutdownDropped, AWaitMs, AWaitDepth, AUnbalanced: Int64): string;
+begin
+  Result := DiagSchedLineWithWait(ARunningGlobal, AQueuedGlobal, APeakGlobal,
+    AShedTurn, AShutdownDropped, AWaitMs) +
+    ' waitdepth=' + IntToStr(AWaitDepth) +
+    ' unbalanced=' + IntToStr(AUnbalanced);
 end;
 
 function DiagSchedDeliveryCombo(const ASchedLine, ADeliveryLine: string): string;

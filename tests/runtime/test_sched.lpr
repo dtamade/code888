@@ -1415,6 +1415,7 @@ begin
   Spec.SideEffect := seFilesystem;
   Spec.Lane := tlInherit;
   CheckEqual(Ord(scFile), Ord(SchedChannelOfSpec(Spec)), 'spec path falls to file');
+  CheckEqual(Ord(scFile), Ord(SchedUnknownChannelFallback), 'unknown fallback single source lands file');
 end;
 
 procedure TestLiveCapsFollowGate;
@@ -1694,6 +1695,42 @@ begin
     'payload negative clamps zero');
 end;
 
+{ E-T2: peak 并列单源 (与 shed 同函数族并列, 键仍为 channel/peak/running
+  零新增, 不复用 shed 函数; 改词即红; 不断言新键). }
+procedure TestSchedPeakSingleSource;
+var
+  P: string;
+begin
+  P := BuildSchedPeakPayload(scAgent, 8, 3);
+  CheckTrue(P = '{"channel":"agent","peak":8,"running":3}',
+    'peak payload bytes single source');
+  CheckTrue(Pos('"channel":"agent"', P) > 0, 'peak carries channel');
+  CheckTrue(Pos('"peak":8', P) > 0, 'peak carries peak');
+  CheckTrue(Pos('"running":3', P) > 0, 'peak carries running');
+  CheckTrue(Pos('reason', P) <= 0, 'peak adds no shed reason key');
+  CheckTrue(Pos('waitMs', P) <= 0, 'peak adds no shed waitMs key');
+  CheckTrue(Pos('queued', P) <= 0, 'peak adds no shed queued key');
+end;
+
+procedure TestNilGateBudgetEnforced;
+var
+  Ram2G: Int64;
+begin
+  { E-T6 nil 门冻结常量纯检：与 turn 窄槽 nil 分支同参（冻结帽 + 零快照），
+    不建临时门；预算内放行无拒因，超预算具名 shed 不直通。 }
+  Ram2G := Int64(2) * 1024 * 1024 * 1024;
+  CheckEqual(Ord(sdRun),
+    Ord(SchedExecAdmit(kSchedExecMaxRunning, kSchedExecMaxQueued, 0, 0, 512, Ram2G)),
+    'nil frozen caps under budget runs');
+  CheckTrue(SchedExecAdmitReason(kSchedExecMaxRunning, kSchedExecMaxQueued,
+    0, 0, 512, Ram2G) = '', 'nil run has no reason');
+  CheckEqual(Ord(sdQueue),
+    Ord(SchedExecAdmit(kSchedExecMaxRunning, kSchedExecMaxQueued, 0, 0, 4096, Ram2G)),
+    'nil frozen caps over budget queues');
+  CheckTrue(Pos('shed', SchedExecAdmitReason(kSchedExecMaxRunning,
+    kSchedExecMaxQueued, 0, 0, 4096, Ram2G)) > 0, 'nil shed reason named');
+end;
+
 begin
   T := TTestSuite.Create('sched');
   T.Test('defaults frozen', @TestDefaults);
@@ -1757,6 +1794,8 @@ begin
   T.Test('no path zero lock (D2-T8)', @TestNoPathZeroLock);
   T.Test('budget constant frozen (D2-T8)', @TestBudgetConstantFrozen);
   T.Test('sched elapsed clamp (R-G16)', @TestSchedElapsedMsClamp);
+  T.Test('sched peak single source (E-T2)', @TestSchedPeakSingleSource);
+  T.Test('nil gate budget enforced (E-T6)', @TestNilGateBudgetEnforced);
   if not T.Run then
     Halt(1);
 end.

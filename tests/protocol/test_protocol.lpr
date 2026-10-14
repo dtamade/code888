@@ -67,6 +67,7 @@ begin
   CheckTrue(IsStableEventKind(EK_PLAN_APPROVED), 'plan_approved (review)');
   CheckTrue(IsStableEventKind(EK_PLAN_DENIED), 'plan_denied (review)');
   CheckTrue(IsStableEventKind(EK_MEMORY_RECALLED), 'memory_recalled (K6.2)');
+  CheckTrue(IsStableEventKind(EK_WORKFLOW_JOURNAL), 'workflow_journal (E-T7)');
   CheckFalse(IsStableEventKind('narrator_said'), 'unknown kind');
 end;
 

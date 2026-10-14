@@ -93,7 +93,7 @@ M-P2F2 R-G30：同召回集 + BM25-lite 降序 + 召回帽，零分保序缀尾�
 `TestW1PresenceTouchHonest`（串行 upsert 语义）/`TestW1PresenceCapTrims`（5000→4096 纯裁剪直驱）/`TestW1PresenceParallelTouch`（4 线程真并发，后写胜出不崩；真锁后移）
 （W1：注释诚实化；W2：屏障委托 pure；W3 S6：删文件单源）
 
-### D-pure-phase：纯规则 + 相位冻结（9+）
+### D-pure-phase：纯规则 + 相位冻结（10+）
 
 `TestPhaseOrdinalsFrozen`, `TestPhaseStrRoundtrip`, `TestPhaseClassifiesAllKinds`,
 `TestPhaseUnknownExplicit`, `TestAckPure`, `TestOwnerOnlyPure`, `TestForkAdmitted`,

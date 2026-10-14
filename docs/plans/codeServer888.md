@@ -135,6 +135,7 @@ flowchart LR
 * 裁决：permission 三档 `read-only / workspace / full-access` + `Exec` 主名白名单 + 网域 allowlist；冒烟与全量测试默认 `workspace` 档，高风险进审批。
 * 执行：超时杀 + 进程组回收 + 64KiB 输出帽 + §5b 内存帽与 CPU 帽（裁决层：pre-spawn 拒 + 超时门合并；内核强制落地为 core 反哺项） + 沙箱经 `core.process.sandbox`（`BuildBwrapCommand` 纯组装 + `BwrapAvailable` 探测，不可用 fail-closed 拒绝；默认禁网、私有 `/tmp`、仅逻辑根可写）；引擎主进程 OOM 分数调低、子进程调高为 core 反哺候选。
 * 观测：租户级 `TurnStats` + 池 `PoolPending` + 出站送达等式 + SHUT 阶段机；慢连接停读不踢，关停先刷再摘。
+* E-T1 三门口径冻结注记（docs-only，行为零改）：门序恒为会话 FIFO（`TSessionGateTable`）→ 全局/通道门（`TSchedGate`，判定序同路径→全局→通道）→ turn 有界等位（`GTurnWait`，帽取 `TurnCaps.MaxQueued` 活值）→ 执行池（dispatch 短帧池 / turn 长池分离）；全局 `144 = turn 排队 128 + 16 余量`，turn 预留仅注记不改判定序、不做配额隔离；租户键二分——引擎侧 `RelayNormalizeTenant` 统计/审计键 vs 外部真桶键，生产 shed 全落本地聚合键，误读真桶即错，真桶 harness 缺席挂账；有界三副本 `O(n)` 冻结（`TRelayOutbox` 128 / `Unacked` 32 / `audit` 256 / `stats` 64，不抽 Ring）；`coord` 悬空（`CoordAdmit/Start/Finish` 无生产调用，`MaxQueued` 含终态不剪，接线另刀）、presence 全量截帽成本（帽 100/标题 72，大 home `[未验证]`，不建分页）、入站 TLS 缺口（仓内无证据 `[不确定]`，不建 TLS/mDNS，公网禁入站）、D 章注记以代码注释为准（P0-2 出站归属不变）。
 
 ## §7 可观测
 

@@ -339,6 +339,7 @@ var
   NPath: string;
   Idx: Integer;
   StartTick: UInt64;
+  ElapsedMs: Int64;
   IsWrite: Boolean;
 begin
   AReason := '';
@@ -398,8 +399,13 @@ begin
           AReason := 'path lock cancelled while queued: ' + NPath;
           Break;
         end;
+        { E-T6：本地 elapsed（时钟回拨钳零；与 SchedElapsedMs 同语义，
+          本单元为 tools-base 叶不得上引 runtime.sched，零 wire 改） }
+        ElapsedMs := Int64(QWord(GetTickCount64) - QWord(StartTick));
+        if ElapsedMs < 0 then
+          ElapsedMs := 0;
         if (ATimeoutMs >= 0) and
-          (GetTickCount64 - StartTick >= UInt64(ATimeoutMs)) then
+          (UInt64(ElapsedMs) >= UInt64(ATimeoutMs)) then
         begin
           AReason := 'path lock queue timeout: ' + NPath;
           Break;

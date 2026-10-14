@@ -98,6 +98,35 @@ begin
   ACtx.SetBytes(200 * 8);
 end;
 
+{ E-T8：wait 观测项（与 bench_phase1 同函数体；只观测不设硬红，
+  bench-check 无阈值条目即 no-threshold 只显示不判红；重型维持不进门）。 }
+procedure BenchSchedGateWaitObserve(const ACtx: IBenchContext);
+var
+  G: TSchedGate;
+  I: Integer;
+  Reason: string;
+  W: Int64;
+  Total: Int64;
+begin
+  G := TSchedGate.Create(DefaultSchedLimits);
+  try
+    Total := 0;
+    for I := 1 to 200 do
+    begin
+      if G.EnterTimed(scFile, 1, 30000, nil, Reason, W) <> sdRun then
+        raise Exception.Create('sched bench: wait-observe must admit');
+      if W < 0 then
+        raise Exception.Create('sched bench: wait must be non-negative');
+      Total := Total + W;
+      G.Leave(scFile, 1);
+    end;
+    BenchBlackBoxInt64(Total + 200);
+  finally
+    G.Free;
+  end;
+  ACtx.SetBytes(200 * 8);
+end;
+
 type
   PBenchBurstCtx = ^TBenchBurstCtx;
   TBenchBurstCtx = record
@@ -357,6 +386,7 @@ begin
     .Add('sched.ExecAdmit.mult', @BenchSchedExecAdmit)
     .Add('sched.Gate.fast-path', @BenchSchedGateFast)
     .Add('sched.Gate.burst-50', @BenchSchedGateBurst50)
+    .Add('sched.Gate.wait-observe', @BenchSchedGateWaitObserve)
     .Add('sched.Team.pool-stats', @BenchTeamPoolStats)
     .Add('sched.Flock.read-write', @BenchFlockReadWrite)
     .Add('server.MultiSession.gate-combo', @BenchServerGateSchedCombo)

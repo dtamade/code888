@@ -16,7 +16,8 @@ const
   EK_TOOL_RESULT_APPENDED = 'tool_result_appended';
   EK_META_COMPACTED       = 'meta_compacted';
   EK_BUDGET_UPDATED       = 'budget_updated';
-  { M8 ②: 预算低余量前置警告（前置 budget_exhausted） }
+  { M8 ②: 预算低余量前置警告（仅警告不保证后继 exhausted 落轨；
+    budget_exhausted 保持 hook-only，不进稳定集） }
   EK_BUDGET_WARNING       = 'budget_warning';
   { M8 ③: turn 强制收尾（max_steps / doom_loop） }
   EK_TURN_FINISHED        = 'turn_finished';
@@ -51,10 +52,14 @@ const
     append-only 事件轨，重启席位重建、排队位不恢复；
     枚举末尾追加，wire 兼容）。
     载荷形状（调用方经 JsonBuilder 构造，不拼串；键固定）：
-    sched_shed = {channel, reason, running, queued, peak}；
+    sched_shed = {channel, reason, running, queued, peak, waitMs}；
     sched_peak = {channel, peak, running}。 }
   EK_SCHED_SHED           = 'sched_shed';
   EK_SCHED_PEAK           = 'sched_peak';
+  { E-T7：工作流 journal 落轨（调用方经 runtime.workflow
+    WorkflowJournalToEventPayload 构造载荷后 AppendEvent；只审计不恢复；
+    枚举末尾追加，wire 兼容）。 }
+  EK_WORKFLOW_JOURNAL     = 'workflow_journal';
 
   JSON_EMPTY_OBJECT = '{}';
 
@@ -1063,7 +1068,8 @@ begin
     (Kind = EK_SCHED_SHED) or
     (Kind = EK_SCHED_PEAK) or
     (Kind = EK_PLAN_APPROVED) or
-    (Kind = EK_PLAN_DENIED);
+    (Kind = EK_PLAN_DENIED) or
+    (Kind = EK_WORKFLOW_JOURNAL);
 end;
 
 end.

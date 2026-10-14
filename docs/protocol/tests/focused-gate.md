@@ -143,7 +143,7 @@
 | 输入 | 预期 |
 |------|------|
 | MakeEvent 五字段 | ValidateEvent：Id/Ts/Source/Kind 非空则通过；缺一失败 |
-| `IsStableEventKind` | P0 表内 kind → True（含 `checkpoint_created/rolled_back/plan_approved/plan_denied` 四新增；随意串 → False |
+| `IsStableEventKind` | P0 表内 kind → True（含 `checkpoint_created/rolled_back/plan_approved/plan_denied` 四新增 + `sched_shed/sched_peak` D-T4 + `workflow_journal` E-T7；随意串 → False |
 
 ### TC-FUNC-012：Phase 缺省
 
@@ -324,7 +324,7 @@
 | 边界 | TC-EDGE | 6 | P1 |
 | 错误 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
-| **合计** | — | **~42** | — |
+| **合计** | — | **~43** | — |
 
 ### 覆盖对照
 

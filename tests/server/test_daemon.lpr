@@ -3452,6 +3452,21 @@ begin
   CheckTrue(Pos('delivery: enq=', C) > 0, 'combo has delivery line');
 end;
 
+{ E-T4：租户级送达等式门测（判据与 TenantDeliveryBalanced 同形；
+  空 tenant 即本地聚合键由 DiagTenantDeliveryLine 覆盖）。 }
+procedure TestTenantDeliveryBalancedFaces;
+var
+  S: string;
+begin
+  CheckTrue(TenantDeliveryBalanced(100, 60, 2, 10, 22, 8), 'balanced true');
+  CheckFalse(TenantDeliveryBalanced(100, 60, 2, 10, 22, 7), 'unbalanced false');
+  CheckFalse(TenantDeliveryBalanced(100, 60, -1, 10, 22, 8), 'negative dropclosed false');
+  S := DiagDeliveryLine(100, 60, 10, 22, 8, 2);
+  CheckTrue(Pos('balanced=true', S) > 0, 'diag delivery balanced pairs true');
+  S := DiagTenantDeliveryLine('', True);
+  CheckTrue(Pos('balanced=true', S) > 0, 'diag tenant empty key pairs true');
+end;
+
 { L3 codeServer888 §6 kill-9 恢复谓词（P1c）：已落盘即重放（在飞亦重放，
   isReplay 去重兜底）；在飞未落盘即取消标记；排队未准入/出站余量即丢弃
   （kKillRecoveryRestoresQueue 冻结 False，门席位重建代替恢复）。 }
@@ -4230,6 +4245,7 @@ begin
 
     WriteLn('  C10 洪泛读数: N=' + IntToStr(TIER_C) + ' completed=' +
       IntToStr(CompletedN) + ' shed=' + IntToStr(ShedN));
+    CheckEqual(0, SharedSchedGate.UnbalancedCount, 'C10 UnbalancedCount=0');
 
     for K := 0 to High(Cs) do if Cs[K].Conn <> nil then ClientClose(Cs[K]);
     SetLength(Cs, 0);
@@ -5344,6 +5360,7 @@ begin
   T.Test('D-T2 turn pool cap effective', @TestTurnPoolCapEffective);
   T.Test('D2-T3 dispatch pool cap branches', @TestDispatchPoolCapEffective);
   T.Test('D2-T6/T8 diag wait plus combo', @TestDiagWaitCombo);
+  T.Test('tenant delivery balanced faces (E-T4)', @TestTenantDeliveryBalancedFaces);
   T.Test('kill recovery predicate (L3 P1c)', @TestKillRecoveryPredicate);
   T.Test('K17 notification typed+lockstep', @TestK17NotificationTyped);
   T.Test('server token resolve edges (B124)', @TestResolveServerToken);
