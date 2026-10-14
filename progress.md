@@ -537,3 +537,22 @@
   - `runtime CONTRACT`：shed 括号对齐实现；`session.phase`：冻结措辞改肯定句；`bench-check.sh`：E-T8 观测项注记；`remediation`：E-T6 范围+转义、E-T7 23→25、E-T8 55→60/58→60 四处勘误。
 - 验证：test_sched 60/0/0 + test_team 39/0/0 + test_jobs 36/0/0；docs-check、gen-test-count（20/66/2905）、check-modules、check-duplication 全绿；`git diff --check` 干净；TODO/占位零命中。
 - 结论：补刀后无遗留关键问题；性能阈值零改，模块边界/API/wire/兼容均守住。
+
+## R11 E-series 安全合入main（双侧保留合并 + 扩大验证）
+
+- 时间：开始 2026-10-14 11:00，结束 2026-10-14 13:05（UTC+8）
+- 目标：E 分支 c8eb93df 安全合入 main 他路合并落定后基线；5 冲突文件双侧保留；合并后扩大验证全绿。
+- 改动（提交 `b534c54b` + `a6d00536`）：
+  - `docs/remediation.md`：E 章按目标号插回 T 章之后、GW 章之前，29 章全连续字节保留（HEAD 28 + E 1）。
+  - `progress.md`：E 侧 R9/R9-fix/R10 三轮追加（append-only）。
+  - `docs/server/CONTRACT.md`：HEAD F-series 冻结长行 + E 侧 E-T4/E-T8 两 bullet 三行融合。
+  - `src/code888.runtime.subagent.pas` + `src/code888.runtime.turn.pas`：以 HEAD X8-T3 单源模板为准收敛（nil 门经 SchedExecSlotCaps/SchedExecSlotCounts 即冻结常量 + 零计数，与 E-T6 显式 nil 分支行为等值；E-T6/E-T1 注记保留注释内）。
+  - 合并构建捕获真问题 1 处：subagent.pas 融合块重复 end，去重一行（`a6d00536`）。
+- 验证（通过数/失败数/跳过数）：
+  - `make docs-check` 绿（gen-test-count PASS，links OK）+ `check-modules` 绿 + `check-duplication` 绿；`git diff --check` 干净。
+  - `FULL=1 test-runtime`：18/39/36/7/16/6/7/11/**63**/10/5 全 0 失败 0 跳过。
+  - `FULL=1 test-server`：23/13/140/**82** 全绿；`test-session`：13/87/6skip/10/**174** 全绿；`test-protocol` 70/0/0。
+  - `FULL=1 make bench-check`：54 PASS / 0 FAIL，5×全部断言通过，阈值零改。
+  - 预存外部态：core pin 漂移（`2c67123 vs d50572fc`），全量证据经 pin 版 core-src 取得；test_daemon 链接期 stale object 报错经 `build/lib*` 全清重建解决（非代码问题）。
+- 结论：16 项最终验收全 PASS（证据见 implementer/final-verdict.md）；E 分支已合入 main（merge-base 确认）；主区干净可说明。
+- 下一步：worktree 清理等待用户确认（`2026-10-14-f660c0b9` E-worktree + `2026-10-14-2afd59e5` 旧基线worktree）。
