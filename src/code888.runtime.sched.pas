@@ -114,6 +114,9 @@ function SchedChannelCapsOf(const ALimits: TSchedLimits;
   image_generate 进媒体）+ SideEffect 主判 + class 回落
  （seFilesystem=文件，seProcess=执行，seNetwork=网络，
   seSessionMeta/seNone=元操作），永不抛 }
+{ E-T6：未知回落单源（未知工具/未知 lane 一律 fail-closed 落 file；
+  SchedChannelOf 默认分支与 ToolLaneToChannel else 分支同调本函数，行为等值）。 }
+function SchedUnknownChannelFallback: TSchedChannel; inline;
 function SchedChannelOf(const AToolName: string; AClass: TPermissionClass;
   ASide: TSideEffect): TSchedChannel;
 
@@ -434,6 +437,12 @@ begin
   end;
 end;
 
+{ E-T6：未知回落单源实体（哑值 scFile；两处终端默认分支同调此处）。 }
+function SchedUnknownChannelFallback: TSchedChannel; inline;
+begin
+  Result := scFile;
+end;
+
 function SchedChannelOf(const AToolName: string; AClass: TPermissionClass;
   ASide: TSideEffect): TSchedChannel;
 var
@@ -463,7 +472,7 @@ begin
     Exit(scNet);
   if (AClass = pcPure) or (AClass = pcMeta) then
     Exit(scMeta);
-  Result := scFile;
+  Result := SchedUnknownChannelFallback;
 end;
 
 function ToolLaneToChannel(ALane: TToolLane): TSchedChannel;
@@ -476,7 +485,7 @@ begin
     tlMedia: Exit(scMedia);
     tlMeta: Exit(scMeta);
   else
-    Result := scFile;
+    Result := SchedUnknownChannelFallback;
   end;
 end;
 

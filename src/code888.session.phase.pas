@@ -8,8 +8,8 @@ unit code888.session.phase;
  * grok-build `SessionEvent{Phase,…}`）。本单元冻结相位枚举 + 全量映射，
  * 未登记 kind 显式归 `sphUnknown`（wire 兼容未来 kind，不断言、不丢弃）。
  *
- * 冻结规则（见 session CONTRACT）：枚举只许追加且追加项必须位于
- * `sphUnknown` 之前是**禁止**的——任何成员增删改序都会触发门测红，
+ * 冻结规则（见 session CONTRACT）：枚举只许追加且 `sphUnknown` 恒居末
+ * （禁止在其前插入）——任何成员增删改序都会触发门测红，
  * 必须先修订 CONTRACT 再改本单元。映射表覆盖全部 `EK_*` 常量（门测逐条钉）。
  * D 章 T4：EK_SCHED_SHED/EK_SCHED_PEAK 归 sphSession（与 session_state 同域的
  * 运行态操作信号；只审计不恢复，席位语义见 diag KillRecoveryAction）。

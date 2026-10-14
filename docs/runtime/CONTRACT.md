@@ -525,7 +525,7 @@ function GetState: SessionSnapshot;
   `kSchedTurnEnterTimeoutMs=30s`（取消令牌可打断）；超时/取消具名拒绝并
   归还已占位。后台 jobs 仍 `TryEnter` 非阻塞（turn 线程不等后台）。
 - **T4 调度审计落盘**：拒绝即 `EK_SCHED_SHED`（载荷
-  `{channel, reason, running, queued, peak[, waitMs]}`；`waitMs` 为加法键，
+  `{channel, reason, running, queued, peak, waitMs}`；`waitMs` 为加法键，
   旧端忽略，`EnterTimed` 可归因只观测不改判定），占位成功且通道峰值刷新即
   `EK_SCHED_PEAK`（载荷 `{channel, peak, running}`，经 `BuildSchedPeakPayload`
   与 shed 同函数族并列单源，不复用 shed 函数）；工具拒绝 part 同形不同源三键

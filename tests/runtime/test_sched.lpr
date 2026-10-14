@@ -1358,6 +1358,7 @@ begin
   Spec.SideEffect := seFilesystem;
   Spec.Lane := tlInherit;
   CheckEqual(Ord(scFile), Ord(SchedChannelOfSpec(Spec)), 'spec path falls to file');
+  CheckEqual(Ord(scFile), Ord(SchedUnknownChannelFallback), 'unknown fallback single source lands file');
 end;
 
 procedure TestLiveCapsFollowGate;

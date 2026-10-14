@@ -1051,7 +1051,6 @@ var
   { L6 T4：嵌套窄路准入快照/门/拒因（与 turn 窄路同形；纯判定守旧+跳过占位）。 }
   LExecSnap: TExecCtx;
   LExecGate: TSchedGate;
-  LExecGateOwn: Boolean;
   LExecAdmit: TSchedDecision;
   LExecMaxR, LExecMaxQ, LExecR, LExecQ, LExecP: Integer;
   LExecSlotHeld: Boolean;
@@ -1337,42 +1336,47 @@ begin
       if LUseNarrow then
       begin
         { L6 T4：嵌套窄路同 turn 准入（进程共享门；机器资源保护须全局，
-          per-runtime 门拦不住跨会话并发，见 sched 共享门注记；
-          无注入真门时建 D37 默认门只做读槽纯判定并即释，不留实例）。 }
+          per-runtime 门拦不住跨会话并发，见 sched 共享门注记）。
+          E-T6 nil 门冻结常量纯检直通：无注入真门时预算纯检用 kSchedExec*
+          冻结常量 + 零快照（不建临时门），通过直调无占位，拒绝即具名错误；
+          与旧临时门快照 (0,0) 行为等值。 }
         LExecSnap := AH.AcquireExecCtx();
         LExecGate := SharedSchedGate;
-        { D2-T6 活帽：共享门存在时取 live 值，nil 守旧冻结常量。 }
-        if LExecGate <> nil then
+        { E-series T-E1：准入统一用有效 MB（0 未配→512），与 turn 主路同值。 }
+        LExecEffMb := SchedExecEffectiveMb(LExecSnap.ExecMemLimitMb);
+        if LExecGate = nil then
         begin
-          LExecMaxR := LExecGate.RunningCap(scExec);
-          LExecMaxQ := LExecGate.QueuedCap(scExec);
+          LExecAdmit := SchedExecAdmit(kSchedExecMaxRunning, kSchedExecMaxQueued,
+            0, 0, LExecEffMb, SchedExecRamBytes);
+          if LExecAdmit <> sdRun then
+          begin
+            LExecAdmitReason := SchedExecAdmitReason(kSchedExecMaxRunning,
+              kSchedExecMaxQueued, 0, 0, LExecEffMb, SchedExecRamBytes);
+            ToolRes.Error := LExecAdmitReason;
+            InvokeOk := False;
+          end
+          else
+          begin
+            LExecSlotHeld := False;
+            InvokeOk := ExecInv(LExecSnap, InputVal, ToolRes);
+          end;
         end
         else
         begin
-          LExecMaxR := kSchedExecMaxRunning;
-          LExecMaxQ := kSchedExecMaxQueued;
-        end;
-        LExecGateOwn := False;
-        if LExecGate = nil then
-        begin
-          LExecGate := TSchedGate.Create(DefaultSchedLimits);
-          LExecGateOwn := True;
-        end;
-        { E-series T-E1：准入统一用有效 MB（0 未配→512），与 turn 主路同值。 }
-        LExecEffMb := SchedExecEffectiveMb(LExecSnap.ExecMemLimitMb);
-        LExecGate.SnapshotChannel(scExec, LExecR, LExecQ, LExecP);
-        LExecAdmit := SchedExecAdmit(LExecMaxR, LExecMaxQ, LExecR, LExecQ,
-          LExecEffMb, SchedExecRamBytes);
-        if LExecGateOwn then
-          LExecGate.Free;
-        if LExecAdmit <> sdRun then
-        begin
-          LExecAdmitReason := SchedExecAdmitReason(LExecMaxR, LExecMaxQ,
-            LExecR, LExecQ, LExecEffMb, SchedExecRamBytes);
-          ToolRes.Error := LExecAdmitReason;
-          InvokeOk := False;
-        end
-        else if (SharedSchedGate <> nil) and
+          { D2-T6 活帽：共享门存在时取 live 值。 }
+          LExecMaxR := LExecGate.RunningCap(scExec);
+          LExecMaxQ := LExecGate.QueuedCap(scExec);
+          LExecGate.SnapshotChannel(scExec, LExecR, LExecQ, LExecP);
+          LExecAdmit := SchedExecAdmit(LExecMaxR, LExecMaxQ, LExecR, LExecQ,
+            LExecEffMb, SchedExecRamBytes);
+          if LExecAdmit <> sdRun then
+          begin
+            LExecAdmitReason := SchedExecAdmitReason(LExecMaxR, LExecMaxQ,
+              LExecR, LExecQ, LExecEffMb, SchedExecRamBytes);
+            ToolRes.Error := LExecAdmitReason;
+            InvokeOk := False;
+          end
+          else if (SharedSchedGate <> nil) and
           (SharedSchedGate.TryEnter(scExec, 1, LExecAdmitReason) <> sdRun) then
         begin
           ToolRes.Error := LExecAdmitReason;
@@ -1387,6 +1391,7 @@ begin
             if LExecSlotHeld then
               SharedSchedGate.Leave(scExec, 1);
           end;
+        end;
         end;
       end
       else
