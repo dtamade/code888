@@ -237,3 +237,35 @@
 - `tui.udssnap.pas:29` + `tui.loop.pas:141` 的 `TODO(L1-next)`：改写为 `FOLLOW-UP(L1-next，口径见 TUI CONTRACT §40.1，已立项后刀）`——工作仍被跟踪，无隐藏；`src` 内 `TODO/FIXME/XXX/HACK` 零命中（`todo` 工具特性标识除外）。
 - 证据耐久：指定 scratch 被轮转删除后已重建（`ledger.csv` 253 行 + `all-files.txt` + `corepin-d50572` pin worktree 只读构建依赖）；台账另落盘仓库 `docs/plans/audit-ledger.csv`（keep 207 / fixed 8 / unified 5 / follow-up 33，零跳过），防再次轮转。补记三（2026-10-14 08:00 UTC）：skeptic 指 codec/fold 的 Clear* 仍是“委托壳”——已拆除（调用点直绑 `types`，经 protocol/runtime/session 套件 + check-modules 重验 EXIT=0），`RawOrEmptyObject` 保留并注明 string 适配理由；审计提交已 amend（仍 21 文件）。补记四（2026-10-14 08:30 UTC）：`FULL=1 make test` 拆除后重跑 EXIT=0，66 套件 2936 passed / 0 failed / 6 skipped——与拆除前一致，零回归；static 三门与 launch 双跑同步重验全绿（见本轮 `static.log`/`launch.log`）。补记五（最终补刀审查）：逐 hunk 复核全部 13 个 src 改动——行为等价或修 bug（含 `Inc(I)` 死语句、`FindLocked` 双扫、空 content 误拒），无 wire/API 破坏；旧错误文面零引用残留；Plan 7/7 落实；唯一实质发现为 TUI CONTRACT §45 层规行与实现矛盾（已修复并经 `docs-check` 重验 EXIT=0）。补记六（最终补刀审查）：三轨独立复核（diff 正确性 / 测试文档覆盖 / 并发稳定性能）结论均为无关键问题；另发现审计提交曾误带入一行 J2 hunk（§46“J2 冻结”行，随 `git add` 整文件暂存时混入），已用 amend 剥离并恢复到工作区 J2 余量，审计提交 21 文件与 J2 余量 15 文件零交叠经 `git show`/`git diff HEAD --name-only` 双向确认；`docs-check` 剥离后重验 EXIT=0。
 - 重验（指定 scratch，`NEXTPAS_CORE=.../corepin-d50572/core`）：`test-phase1` 215 + `test-runtime` 全家桶 + `test-session` 173 + `check-modules` 全 EXIT=0（`tests-derive.log`）；static 三门 EXIT=0（gen-test-count 2913，`static.log`）；`FULL=1 make test` EXIT=0，66 套件 2936 passed / 0 failed / 6 skipped（`tests-full.log`）；launch 双跑 `code888 0.1.0 (phase6)`（`launch.log`）；`test-protocol/tools/server` 补 `tests.log`（回收中）。
+
+## R9 租户级isReplay计数本地最佳形态反思+对标+整改Plan（G-series 落盘）
+
+- 时间：开始 2026-10-14 03:35，结束 2026-10-14 03:55（+0800）
+- 目标：对“租户级isReplay计数本地最佳形态：修整单源+守卫+contention+测量占位”做基于事实的深度反思与三仓对标，输出差距/问题/机会与优先级清单，制定可执行整改 Plan 落盘 `docs/remediation.md` 并完成三轮自审。
+- 改动：
+  - `docs/remediation.md`：追加 G-series 收口章（G0 基线 + G1 问题表 G-G1..G-G18 + G2 任务 T-G1..T-G7 + G3 波序 + G4 覆盖矩阵 + G5 验收流程 + G6 四轮审查 + 附录 G-A/G-B），约 220 行；T-series/F-series 两章零改动。
+  - 取证：5 路并发子代理（计数链/门测守卫/文档契约/三仓对照/锁性能），全部只读，行号证据收敛；复核发现单源 A 路径已落、守卫 16/17 已有、hammer 双记已落、bench 占位已有，残留 18 项收敛为 T-G1..T-G7。
+- 验证（通过数/失败数/跳过数）：
+  - `make docs-check` PASS（20 目标/66 二进制/2902 条目，0 失败，相对链接全 OK）。
+  - `scripts/check-duplication.sh` PASS（EXIT=0，约 122s）。
+  - `scripts/check-modules.sh` PASS（EXIT=0）。
+  - `git diff --check` 干净；`git status` 仅 `M docs/remediation.md` 单文件可说明。
+  - 未验证：全量 `make test` + `make test-server` + bench 三口径（docs-only 改动按验证分级 L1 即可，重型留 G5 收尾；load 15-23/nproc 44）。
+- 结论：差距 18 项 + 超越 1 项全收敛为 T-G1..T-G7；三轮自审修复 3 项（尾部重复行/波次计数/Wave 并行数与 T-G5 处数措辞）已落盘；G-series 为最终可执行版本，可直接按波执行。
+- 下一步：按 G3 波序执行（Wave0 docs-only 5 并行 → Wave1 守卫门测窄并发 → Wave2 串行收尾）；core 零改动不开 worktree；重要变更作者自行 `git commit feat(server): …`。
+
+## R10 租户级isReplay收口独立补刀审查（G-series 落盘后最终轮）
+
+- 时间：开始 2026-10-14 08:23，结束 2026-10-14 08:55（+0800）
+- 目标：对已完成整改做独立最终补刀审查，不凭空设计、不扩大范围，只查目标范围内影响最终质量的关键问题。
+- 改动：
+  - `src/code888.server.relay.stats.pas`：读模型注记精确化（HasKind悬空→Snapshot/DroppedKeys/KeyCount/UnknownDrops + audit侧HasKind指针）。
+  - `docs/server/diag-coverage.md`：relay行83注册加F-series时点限定（现行以focused-gate + 实测为准）。
+  - `docs/remediation.md`：T-G7加执行状态注记（已定A落码）+ G-A待复核翻已定。
+- 验证（通过数/失败数/跳过数）：
+  - 五路并发只读子代理（实现一致/测试盲区/文档一致/门禁守卫/并发稳定性）全回，每域Top3风险收敛。
+  - bench四数实测：`table-add-get elapsed_ms=229 handshakes=20000` + `full-dualkey elapsed_ms=201 dropped=20000 ring_dropped=19744 full1=20001 agg=10001 tenant=10001`，EXIT=0。
+  - 增量编译 `test_http` 通过（17083行，BUILD_EXIT=0）；分支A驱动腿所在全套件两轮 87/0/6 全绿；`git diff --check` 干净；`make docs-check` PASS（20/66/2903）。
+  - 未验证：全量 `make test` + bench三口径（沿用G5收尾口径，load 27/nproc 44下只跑L1）。
+- 结论：三项可修项（注记悬空/diag滞后/计划执行状态倒挂）已修复验证；其余发现均为诚实标注的已知边界（真桶另刀/RWLock冻结/懒Mutex启动窗/审计Seq复位语义），不属关键短板。无实质遗留问题。
+- 下一步：按G5收尾（`make test`聚合绿 + `bench-check`阈值零改）后合主分支；分支删除等用户确认。

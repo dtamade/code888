@@ -251,6 +251,11 @@ procedure TurnWaitAdmitOrShedLocked(var AWaiter: TTurnWaiter);
 procedure TurnFastSubmitRefused(AServer: TAgentServer;
   const AMsg: TJsonRpcMessage; var AResponse: TJsonRpcMessage;
   const AReason: string);
+{ M14-L5-⑤ G-G17 分支A：等位满直拒动作（TurnStatShed + 租户桶记数审计 +
+  具名 shed 错帧；AgentHandlerDaemon 等位满分支与本过程同体，门测直驱
+  断言统计/审计/错帧三件）。 }
+procedure DaemonShedWaitersFull(AServer: TAgentServer; const AMsg: TJsonRpcMessage;
+  const AReason: string; out AResponse: TJsonRpcMessage);
 { R-G14: turn shed 帧体单源（message 构造 + string 帧装配；三臂共用：
   waiter shed / fast refused / waiters-full 直拒；code/message/data/id
   逐字节同形，TurnShedSameShape 看守）。 }
@@ -652,6 +657,8 @@ var
   { H-F：turn 池关停丢弃数（门测锚点；收尾接线一次记入，只加不减）。 }
   GTurnDropped: Int64;
   GTurnLatencySumMs, GTurnLatencyMaxMs: Int64;
+  { M14-L5-⑤ G-G1：非 relay.stats 租户表锁（同名不同实例，
+    见 relay.stats.pas GStatsMu 段互指注记）。 }
   GStatsMu: INativeMutex;
 
 function StatsMu: INativeMutex; forward;
@@ -697,6 +704,15 @@ begin
   RelayStatsRecordShed(ATransport, ATenant);
   RelayAuditEmit(rakShed, ATransport, ATenant,
     RelayAuditClipDetail(AReason), QWord(GetTickCount64));
+end;
+
+{ M14-L5-⑤ G-G17 分支A实体：等位满直拒与等位者 shed 同形（见上接口注记）。 }
+procedure DaemonShedWaitersFull(AServer: TAgentServer; const AMsg: TJsonRpcMessage;
+  const AReason: string; out AResponse: TJsonRpcMessage);
+begin
+  TurnStatShed;
+  RecordDaemonShed(AServer, AReason);
+  AResponse := MakeTurnShedMessage(AMsg, AReason);
 end;
 
 { C10：turn shed 埋点（准入失败同步记数，不经提交/起止对；R-G17 单体，
@@ -1504,8 +1520,10 @@ begin
       else if TurnWaitDepthLocked >=
         DefaultSchedLimits.TurnCaps.MaxQueued then
       begin
-        TurnStatShed;
-        AResponse := MakeTurnShedMessage(AMsg, GateReason);
+        { M14-L5-⑤ G-G17 分支A：等位满与等位者 shed 同形记租户桶
+          （动作体见 DaemonShedWaitersFull，本分支只调同体；
+          租户口径以 ('local',tenant) 为准）。 }
+        DaemonShedWaitersFull(Server, AMsg, GateReason, AResponse);
         AHasResponse := True;
         Exit;
       end
@@ -3310,6 +3328,9 @@ begin
   { P0-2 出站移交收窄：AHubUrl/AHubTicket 死参删除（daemon 不拨号，无消费者）；
     段统计租户由 ATenant 直注（CLI 经 exit-3 门恒 ''；facade 注入仅此一路，
     不再读 flag/env 回退链）。 }
+  { M14-L5-⑤ G-G11 线程模型：现行恒 '' 单值无竞态；hub 恢复透传时转值参
+    快照（如 RecordDaemonShedTenant 先例），不加锁；FTenant 归属连接实例，
+    跨连接不共享写。 }
   { M14-L5-⑤：段统计租户随 ATenant 落定（恒记，供本地去重统计）。 }
   GDaemonStatTenant := RelayNormalizeTenant(ATenant);
   ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);

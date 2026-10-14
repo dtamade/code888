@@ -20,10 +20,10 @@ uses
 var
   T: TRelayStatsTable;
   L: TRelayAuditLog;
-  S: TRelayTenantStats;
+  S, SFull, SAgg, STn: TRelayTenantStats;
   I, Rounds: Integer;
   V: Int64;
-  T0, T1: QWord;
+  T0, T1, TFirstMs: QWord;
 
 begin
   Rounds := 20000;
@@ -46,6 +46,51 @@ begin
     RelayAuditAppend(L, rakRoute, 'wss', 'bench-a', 'bench', QWord(I));
   end;
   T1 := QWord(GetTickCount64);
+  TFirstMs := QWord(Int64(T1 - T0));
+  WriteLn('relay-stats.table-add-get: iters=' + IntToStr(Rounds) +
+    ' elapsed_ms=' + IntToStr(Int64(TFirstMs)) +
+    ' handshakes=' + IntToStr(RelayStatsTableGet(T, 'wss', 'bench-a').Handshakes));
+
+  { M14-L5-⑤ G-G13/G-G14：最坏形态 + 租户双键占位段（满键 64 + 满环 256
+    临界区代价 + ('local','') vs ('local',tenant) 双键混合，与 gated5 双记
+    同形；单线程 shape-only，输出 iters/elapsed，不设阈值，THR 零改）。
+    双键先播种再填满：聚合/分租户键为既有键，每轮累加（contention 形）；
+    满键后新键 no-op 记 DroppedKeys（最坏形），两形同段可分。 }
+  SetLength(T.Items, 0);
+  T.DroppedKeys := 0;
+  SetLength(L.Events, 0);
+  L.NextSeq := 0;
+  L.DroppedOldest := 0;
+  RelayStatsTableAddIsReplay(T, 'local', '');
+  RelayStatsTableAddIsReplay(T, 'local', 'bench-tenant');
+  { 满键 64：已播种 2 键，再填 62 键填满；此后新键 no-op 记 DroppedKeys。 }
+  for I := 1 to kRelayStatsMaxKeys - 2 do
+    RelayStatsTableAddIsReplay(T, 'local', 'full-' + IntToStr(I));
+  T0 := QWord(GetTickCount64);
+  for I := 1 to Rounds do
+  begin
+    { 满键临界：新键 no-op + 既有键累加 }
+    RelayStatsTableAddIsReplay(T, 'local', 'full-new');
+    RelayStatsTableAddIsReplay(T, 'local', 'full-1');
+    { 双键混合：聚合 + 分租户各半（既有键累加，非丢弃） }
+    if (I mod 2) = 0 then
+      RelayStatsTableAddIsReplay(T, 'local', '')
+    else
+      RelayStatsTableAddIsReplay(T, 'local', 'bench-tenant');
+    { 满环临界：256 环前移 + 截断 }
+    RelayAuditAppend(L, rakDedup, 'local', 'bench-tenant', 'bench', QWord(I));
+  end;
+  T1 := QWord(GetTickCount64);
+  SFull := RelayStatsTableGet(T, 'local', 'full-1');
+  SAgg := RelayStatsTableGet(T, 'local', '');
+  STn := RelayStatsTableGet(T, 'local', 'bench-tenant');
+  WriteLn('relay-stats.full-dualkey: iters=' + IntToStr(Rounds) +
+    ' elapsed_ms=' + IntToStr(Int64(T1 - T0)) +
+    ' dropped=' + IntToStr(T.DroppedKeys) +
+    ' ring_dropped=' + IntToStr(L.DroppedOldest) +
+    ' full1=' + IntToStr(SFull.IsReplayDeduped) +
+    ' agg=' + IntToStr(SAgg.IsReplayDeduped) +
+    ' tenant=' + IntToStr(STn.IsReplayDeduped));
 
   RelayStatsReset;
   RelayAuditReset;
@@ -53,8 +98,4 @@ begin
   RelayStatsRecordIsReplay('local', 'bench-shared');
   S := RelayStatsSnapshot('wss', 'bench-shared');
   RelayAuditEmit(rakDedup, 'local', 'bench-shared', 'bench', QWord(T1));
-
-  WriteLn('relay-stats.table-add-get: iters=' + IntToStr(Rounds) +
-    ' elapsed_ms=' + IntToStr(Int64(T1 - T0)) +
-    ' handshakes=' + IntToStr(S.Handshakes));
 end.
