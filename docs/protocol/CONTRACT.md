@@ -344,7 +344,7 @@ end;
 | `meta_compacted` | 压缩/折叠历史 | 范围与摘要；**class 语义 = Meta** |
 | `budget_updated` | 预算视图更新 | Budget |
 | `budget_warning` | 预算低余量前置警告（M8 ②；仅警告不保证后继 exhausted 落轨） | `{"remaining": Int64, "threshold": Int64}`（加权后口径） |
-| `turn_finished` | turn 强制收尾（M8 ③；max_steps / doom_loop） | `{"reason": "max_steps" \| "doom_loop"}` |
+| `turn_finished` | turn 强制收尾（M8 ③；max_steps / doom_loop / hook_stop + other 越界兜底） | `{"reason": "max_steps" \| "doom_loop" \| "hook_stop" \| "other"}` |
 | `session_state` | 会话状态快照/标记 | 状态枚举/对象 |
 | `workspace_changed` | 工作区逻辑根等 | workspace 约定字段 |
 | `session_moved` | from_key/to_key/root | K92 多根迁移审计（docs/plans/multi-root-migration.md） |
