@@ -98,6 +98,7 @@ function AnswersToJson(const AQuestions: TQuestionArray;
 
 procedure SetQuestionProvider(const AProvider: TQuestionProvider);
 procedure ClearQuestionProvider;
+function GetQuestionProvider: TQuestionProvider;
 
 implementation
 
@@ -249,6 +250,11 @@ end;
 procedure ClearQuestionProvider;
 begin
   GProvider := nil;
+end;
+
+function GetQuestionProvider: TQuestionProvider;
+begin
+  Result := GProvider;
 end;
 
 function GetStr(const AObj: TJsonValue; const AName, ADefault: string): string;

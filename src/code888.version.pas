@@ -74,6 +74,13 @@ const
   CODE888_MCP_ICON_MAX_COUNT = 8;
   CODE888_MCP_ICON_MAX_BYTES = 64 * 1024;
   CODE888_MCP_ICON_TOTAL_MAX_BYTES = 512 * 1024;
+  // W2 MCP minimal loop: call timeout + OAuth discover + naming caps
+  // (single source; change requires pin update per version CONTRACT §5)
+  CODE888_MCP_CALL_TIMEOUT_DEFAULT_MS = 30000;
+  CODE888_MCP_CALL_TIMEOUT_MAX_MS = 120000;
+  CODE888_MCP_OAUTH_DISCOVER_MS = 5000;
+  CODE888_MCP_NAME_MAX = 64;
+  CODE888_MCP_QUALIFIED_MAX = 256;
   CODE888_SSE_ERR_SETTLE_MS = 5000;
   // SSE idle 看门狗：超此毫秒无块即终端错误（缺省；总 10min 上限内，防滴流挂死）
   CODE888_SSE_IDLE_TIMEOUT_MS = 120000;

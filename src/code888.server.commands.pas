@@ -167,7 +167,7 @@ begin
 end;
 
 { 装配入口：内置 + root 下 skills + MCP 库提示词一键合并
-  （K6.1 薄接线：只映射 mcp 域形状，不加业务；空库逐字节一致） }
+  （K6.1 薄接线：只映射 mcp 域形状，不加业务；空库逐字节一致；工具装配见 assemble.RegisterMcpToolsTo） }
 function CommandsForRoot(const ARoot: string): TExtCommandArray;
 var
   LSkills: TSkillMetaArray;

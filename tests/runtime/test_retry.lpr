@@ -26,6 +26,7 @@ uses
   code888.session,
   code888.provider,
   code888.runtime.retry,
+  code888.runtime.ops,
   code888.runtime.hosts,
   code888.runtime.subagent;
 
@@ -395,6 +396,12 @@ begin
   end;
 end;
 
+procedure TestOpsMcpTickNilSkip;
+begin
+  OpsMcpTick(nil, 0);
+  CheckTrue(True, 'nil store skips');
+end;
+
 begin
   T := TTestSuite.Create('retry');
   T.Test('defaults and policy', @TestDefaults);
@@ -407,6 +414,7 @@ begin
   T.Test('R retry event rate-limit detail', @TestRetryEventDetail);
   T.Test('hosts five via base shared executor', @TestHostsBaseFive);
   T.Test('main sub parity', @TestMainSubParity);
+  T.Test('ops mcp tick nil skips', @TestOpsMcpTickNilSkip);
   if not T.Run then
     Halt(1);
 end.

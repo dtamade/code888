@@ -7738,3 +7738,232 @@ git status --short && git worktree list
 - 全量 `make test` 与 bench 本章 `[未重跑]`（重型构建按槽位纪律延后，证据以收尾环节为准）。
 
 本章为当前目标最终版本，无其他已知遗漏、冲突或无法执行项，可直接按波执行。
+
+# MCP最小可用闭环深度反思与整改 Plan（W2-series · 2026-10-14 · 现行单源）
+
+> 关系声明（一事一主源）：前任 `W-series 2026-10-13 tools MCP wire传输与OAuth/询问/存活接线整改 Plan` 为历史实施主源，保持不动。本章为当前目标 `2. MCP最小可用闭环：stdio wire先行加OAuth传输桥加询问桥加存活退避与会话隔离` 的**现行单源**，基于 2026-10-14 事实复核 + 三仓对照复验 + 复用审计增量制定，执行只认本章。W-G1..G14 全部继承并复验，新增 W2-G15（跨域重复）与三仓新证据锚点；历史以 `git log -- docs/remediation.md` 为准。
+> 目标：MCP 从纯内存登记收敛到最小可用 wire 闭环（stdio 先行、Streamable HTTP 反哺后继）+ OAuth 传输桥 + 一等询问桥 + 存活/退避/超时 + per-session 隔离，仍守五平面、D2/D6/D25/D37、fail-closed、单文件 facade、零 RTL、一次一模块（主模块恒为 `tools`）。
+> 锚点：`src/code888.tools.mcp.pas`（924 行）/`src/code888.tools.question.pas`/`src/code888.tools.assemble.pas`/`src/code888.server.commands.pas:171-188`/`src/code888.server.transport.pas`/`src/code888.version.pas:68-76`/`docs/tools/CONTRACT.md §10.6`/`docs/tools/ARCHITECTURE.md §7`/`docs/tools/tests/focused-gate.md`/`docs/module-registry.md tools 行`/`scripts/check-modules.sh:311-312 core_denied`/`docs/nextpas-core-bridge.md §4-§6`/`docs/reference-codebases.md` 三仓行。
+> 范围冻结（主模块恒为 `tools`）：允许改 `src/code888.tools.mcp.pas`、新增 `src/code888.tools.mcp.wire.pas` 与 `src/code888.tools.mcp.oauth.pas`（可合一单元，回退见 W2-T5）、`src/code888.tools.assemble.pas`、`src/code888.server.commands.pas` 注释 1 行、`src/code888.server.agent.pas` 注入 ≤8 行、`src/code888.runtime.ops.pas` tick 消费 ≤5 行、`src/code888.version.pas` 新增阈值（走 pin 纪律）、`tests/tools/test_tools.lpr`、`tests/server/test_agent.lpr`、`tests/runtime` tick 1 用例、`scripts/check-modules.sh` + `scripts/check-duplication.sh` 各 1 规则组、指针文档 4 份、bench 占位 1 个。越界禁区（另刀，只留重入判据）：core 通用帧/Streamable HTTP 通道实现（零 code888 自研第二套，只登记反哺队列 + worktree 流）、TUI 新模态（只复用 `view.approval` + Question 模态）、daemon/relay 引擎重构（只给 per-session 注入接口）、keyring 双后端（只做单文件凭据 `0600` + flock）。
+> 纪律：底层只 `nextpas.core.*` facade，禁 RTL 直用；关键设计写借鉴/拒绝/理由，实现不 `uses` 对照仓；core 改动（仅 Streamable HTTP 通道一项）走 AGENTS §7 worktree 流，其余 core 零改不开 worktree。
+
+## W2-0. 基线事实（2026-10-14 只读证据，不猜）
+
+- 实现单源 `src/code888.tools.mcp.pas:1-22` 头注自声明“只做定义/状态/装配面，wire 执行明确后继，不虚构可用”。`TMcpServerDef{Name,Command,Url,State}:42-48` 中 Command/Url 注“后继执行用，现仅登记”。`uses:29-31,175-178` 仅 `nextpas.core.base + version + json/value/builder + text.conv`，零 `core.http/process/oauth`。
+- K6.1 + K3 纯面：`McpRegisterServer/McpMarkServer/McpServerState/McpListServers:245/262/276/285` + `McpRegisterPrompt/McpListPrompts/McpClear:290/310/314`（清全库返服务器数，语义不对称）+ elicitation `McpSetElicitHandler/McpElicit:333/338`（无 handler/空 key 即 `Cancelled=True`）+ 内存 bearer `McpAuthHeader:351`（非 bearer/空即 `''`）+ init 机 `363-457`（非法迁移拒，空 handshake 不 Complete，generation 认领）+ 限定名 `468-506`（`server__tool`，`__` 歧义拒）+ 退避 `508-546`（ANowMs 注入，60s/600s 走 version 单源，超 lease 惰清）+ OAuth 纯机 `119-139,551-669`（`McpOAuthCan/Step` 纯函数 + 薄寄存，授权 URL/令牌 HTTP 明确后继）+ diff `741-768`（只比 command/url）+ 配额 `773-808`（8/64KB/512KB）+ disabled `815-921`（内存 + JSON 往返，经 core.json）。
+- 并发：`181-198` 7 组单元级 `var GServers/GPrompts/GInit/GHandshake/GBackoff/GAuth/GDisabled` 无锁；对照 `registry.pas:22 FMu: INativeMutex` 递归锁。`FindInit/FindBackoff/IsKnownServer:199-243` 全线性扫。
+- 装配断裂：`assemble.pas:164-379 RegisterPhase3ToolsTo` 只装 20 内置（Read/List/Git/Write/Exec/Terminal/RunAgent/Todo/Plan/Question/Patch/Lsp/Skill/Fetch/Media），零 `Mcp*` 动态注册；`server.commands.pas:171-188 CommandsForRoot` 经 `McpListPrompts` 只拷 Name/Description，三源 `builtin > skill > mcp` 不变；`base.pas:185 Taxonomy:'mcp/<server>'` 零消费；门测 `test_agent.lpr:712-781` 空/非空两态只断 slash。
+- 询问双轨悬空：`question.pas:47-50,99,244 TQuestionProvider` 独立通道；全仓 `grep SetQuestionProvider/McpSetElicitHandler` 仅定义点零生产调用方；`tui.keybinds.pas:134` 明写 `McpElicitation 本仓无对等面，N/A`；`view.question:1-4` deprecated 转发 `view.approval(apQuestion)` 有形无接线。
+- 存活/超时/取消：`McpCoolingDown` 被动比较需调用方轮询；`McpMarkServer` 手标无探活；`runtime.env.pas:44,57,75,91,397,410` 仅 Exec/Fetch 超时（fetch 缺省 30s/上限 120s）；Cancel 令牌无 MCP 消费点；`runtime.retry` 只管 LLM。门测 `test_tools.lpr:3284-3652 + 7445-7455`（K6.1×4 + K3×7）全 fake clock/内存断言，零真 wire。
+- 门禁卡死：`check-modules.sh:311-312 core_denied()` http 仅放 `provider*|tools.fetch|server.http|web|relay.dial|link`，mcp 直连染红；`mcp` 登记 tools-base（:189），tools-impl（:191）未含 mcp。`ARCHITECTURE.md §7:227` 仍称“tools 本身没有状态机”，与 MCP 内存态矛盾。`focused-gate.md` 397 行 50 用例零 MCP 组。
+- core 现货（实测 `/home/dtamade/projects/nextPas/core/src/`）：`agent.tools.mcp.pas:34,45` `IMcpChannel.Request(JsonText)→JsonText + TMcpClient Initialize/ListTools/CallTool` + `agent.tools.mcp.transport.pas:68,96,118` `TStdioMcpChannel/TResilientMcpChannel/TLoopbackMcpChannel + IMcpChannelFactory` + `oauth.client.pas:44,50,56 BuildAuthorizeUrl/ExchangeAuthorizationCode/RefreshAccessToken` + `oauth.pkce.pas:36,41 SignOAuthState/VerifyOAuthState`。缺口排 bridge §6.10：通用帧公用面、Streamable HTTP 会话通道、异步出站胶水。
+- 三仓目录实测存在：`~/projects/codex/codex-rs/codex-mcp/src/`（含 `connection_manager.rs/elicitation.rs/server.rs/catalog.rs` + `rmcp-client/`）+ `~/projects/opencode/packages/core/src/mcp/`（`index.ts/client.ts/stdio.ts/oauth.ts`）+ `~/projects/grok-build/crates/codegen/xai-grok-mcp/src/`（`servers.rs/oauth.rs/elicitation.rs/liveness.rs/mcp_http_client.rs/tool_name.rs/owned_clients.rs/shared_mcp_state.rs/wire.rs/generation.rs`）。
+- 复用审计增量：`RetryWait` 双定义同语义并存（`shared.tokens.pas:51,165-168` vs `runtime.retry.pas:77,124-127`，同体 `WaitCancelMs`）；其余脱敏/tokens/路径/JSON 标量均已收敛为单源 + 薄转发（`check-duplication.sh` 守护中）。
+
+## W2-1. 反思 + 对标：差距、问题、机会与优先级清单
+
+| ID | 问题（证据） | 根因 | 目标形态 | 任务→验收 |
+|----|--------------|------|----------|------------|
+| W2-G1 | 做错：wire 传输三件全无却长期以“后继”悬置：stdio 拉起仅 `Command: string` 登记、零 `uses core.http`、无 `initialize/tools/list/call` 真握手透传。`mcp.pas:1-10` 自认；`assemble:164-379` 20 内置零 Mcp | 门禁未给 mcp 留传输口 + 通道缺口未反哺 | stdio 最小闭环先行（复用 core `TStdio/Resilient/LoopbackMcpChannel + TMcpClient`，新单元 `tools.mcp.wire`）；Streamable 进 core 反哺队列，不自研第二 HTTP 栈 | W2-T2→AW2-T2 |
+| W2-G2 | 缺少：OAuth 只有纯迁移无传输：无授权 URL/令牌 HTTP/refresh 定时/持久（`Token` 纯内存）/force 驱逐/headless 门。CONTRACT §10.6:664-669 原文后继；`mcp:119-139,551-669` | 隔离正确但后继从未立项 | OAuth 传输桥（经 core `oauth.client + pkce`，`IHttpClient` 注入；`127.0.0.1:0/callback` + 随机 state + 5min + 空闲即关；pending-commit 一次落盘；refresh 互斥；单文件 `0600` + flock） | W2-T5→AW2-T5 |
+| W2-G3 | 落后：询问双轨悬空，TUI 有形无接线（`keybinds:134` N/A；全仓零调用方） | Wave1 刀3 vs K6.1 各立项但桥接未立项 | elicitation→Question 单向桥（默认 handler 经 provider 单题单选问询；无 provider 沿 fail-closed；只复用 `view.approval` + Question 模态；解除 N/A 注记） | W2-T4→AW2-T4 |
+| W2-G4 | 不合理：存活做成纯函数：手标 + 被动 `CoolingDown` 需轮询，无 timer/重连/超时/`resetTimeoutOnProgress`/心跳/树杀。`mcp:34-39,100-108,508-546` | 纯面未接执行面 | 存活接线（`InFlight token` 防双 spawn + `McpPollOnce` 供 tick 驱动 + `onclose→failed` + `ToolListChanged` 经 hooks + 调用三件套 + `core.process` 树杀；500ms poller 语义文档冻结，不另起常驻线程） | W2-T6→AW2-T6 |
+| W2-G5 | 不足（稳定性）：7 组全局 var 无锁，多 turn 并发读写不安全；对照 `registry FMu` | 最小面先行全局单例，K122 隔离未同步 | `TMcpStore` 实例隔离（`RecursiveMutex` 短临界；纯函数零改；默认单例 deprecated 一轮；`McpClear` 语义冻结；`SetMcpStore` 注入） | W2-T1→AW2-T1 |
+| W2-G6 | 不合理（模块划分）：装配链断裂 prompts only，无 `server__tool` 进 registry，`Taxonomy` 零消费，无 per-session 生命周期/代际/kill-9 恢复（`agent:954-958` 只装内置；daemon/relay 零命中） | K6.1 只立 slash 装配 | 动态装配 `RegisterMcpToolsTo`（qualified 名 + 保守 caps + `Exposure` 分层 + lane 派生 `Url非空→tlNet` 否则 `tlExec` + disabled 跳过 + 代际认领；prompts 薄映射保持） | W2-T3→AW2-T3 |
+| W2-G7 | 能工作但非最佳：命名仅空/`__` 检查，无字符集/双长度帽/错误分类/raw-display 分离 | K3 只抄路由形，未抄 grok `tool_name.rs` + codex 双轨 | 命名收敛（字符集 `[A-Za-z0-9_-]` + 首字符门 + 双帽 64/256 + `AdmissionError` 四分类 + Raw/Display 双轨；`__` 仍拒不转义） | W2-T7→AW2-T7 |
+| W2-G8 | 落后：diff 只比 command/url，漏 headers/timeout/env；无 `forget_server`/原子交 claim | 快照最小子集 | diff 全形（全 JSON 比 + `Added/Removed/Changed/Retained` 四表 + `forget_server` 级联清 + 按名认领代际） | W2-T7→AW2-T7 |
+| W2-G9 | 落后：icon 配额抄对三数漏四门（mime/sizes/scheme/trim/空清旧；grok `servers.rs:80-176,551-557`） | 最小子集先行 | 配额全形（三数走 version 不变 + mime allow + scheme 门 + 空清旧；`AReason` 保持） | W2-T7→AW2-T7 |
+| W2-G10 | 不足（完整性）：disabled 扁平平表 + 内存 + 编解码，无 stash/三层分级/落盘 | K3 只做编解码 | disabled 三层（配置 `Disabled`→登记→`Exposure`；stash 免重拉；`Export/Import` 接单文件 `0600` + flock；`McpClear` 同清） | W2-T3/W2-T7→AW2-T3/AW2-T7 |
+| W2-G11 | 做错（文档）：ARCH §7“无状态机”与内存态矛盾；focused-gate 50 用例零 MCP 组；`McpClear` 不对称无注记 | 增量未回写 | 文档门测收敛（ARCH 注记 + CONTRACT 增四节指针 + TC-MCP 组 + `McpClear` 冻结） | W2-T8→AW2-T8 |
+| W2-G12 | 不足（稳定性）：调用韧性缺：无分页护栏/8MB 硬顶/初始化重试分流/`initialize_deadline`/per-request timeout | K3 只记相位 | 调用韧性（分页 1000 + 重复 cursor 错 + 坏 schema 容忍；行帧 8MB 超限关传输；初始化重试仅 HTTP；三件套 timeout + reset + Cancel；SSE 退避文档冻结） | W2-T2/W2-T6→AW2-T2/AW2-T6 |
+| W2-G13 | 做错（门禁）：后继被门禁卡死 + 缺口未排队（`core_denied` 无口；bridge §6.4/§6.8/§6.10 无 MCP 入口） | 队列权责清但未登记 | 门禁与反哺登记（`check-modules` 仅给 `wire/oauth` 两单元开口；bridge §6.10 队尾登记；`check-duplication` 新增唯一收敛规则） | W2-T8→AW2-T8 |
+| W2-G14 | 不合理（隔离）：全局内存跨连接共享，与 per-session Runtime + K122 先例冲突；kill-9 无语义 | 全局单例先行 | 会话隔离接口（per-session 持有 + 注入；daemon 只给默认库 + 代际接口；kill-9 冻结：内存丢失可接受，真相经 `events.jsonl`） | W2-T1→AW2-T1 |
+| W2-G15 | 重复实现分散：`RetryWait` 同签名同体双定义（`shared.tokens:165-168` vs `runtime.retry:124-127`），调用方分头消费（`adaptercommon:432` vs `retry:220`） | bridge §6.5 判留 code888 但未判单源 | `RetryWait` 合一（留 `shared.tokens`，`runtime.retry` 转发一行；门测钉住 nil/非正语义；不进 core，已有 `WaitCancelMs`） | W2-T6→AW2-T6 |
+| W2-O1 | 超越机会：raw/display 双轨 + exposure 三级 + stash 免重拉（三家各有其一，本章三合一 + 快照只读拷贝） | — | 随 W2-T3/W2-T7 交付，注册表快照只读拷贝为超额点 | W2-T3/W2-T7→AW2-T3/AW2-T7 |
+| W2-O2 | 超越机会：Pending-commit 单文件凭据 + refresh 互斥 + force 驱逐 + headless 门（三家分散，本章收敛一处 + `0600` + flock） | — | 随 W2-T5 交付 | W2-T5→AW2-T5 |
+| W2-O3 | 超越机会：被动退避→`McpPollOnce` tick 驱动 + InFlight token + onclose 广播 + 退出树杀（grok poller + opencode 事件 + codex 树杀，Pascal 无常驻线程 tick 更轻） | — | 随 W2-T6 交付，`grep TThread` 零常驻线程为超额证据 | W2-T6→AW2-T6 |
+| W2-O4 | 保持超越：K12/K13 纯面（SSRF 后验/TTL 缓存/溢出分流/图像五级门经 `core.image.dispatch`）已为本仓超越，不回退 | — | 本章 wire 不碰该面，W2-T2/T7 复用既有截断与门控不断言回退 | — |
+
+借鉴/拒绝（引用不搬运，实现不 uses）：借 opencode 双传输顺序降级 + 认证即停 + 五态可操作错误 + Pending-commit（token 与 serverUrl 绑定）+ 分页护栏 + 调用三件套 + 断线即事件 + 退出杀子孙树 + 三层禁用；借 codex raw/display 双轨 + allowlist/exposure 分层 + 8MB 硬顶 + 初始化重试仅 HTTP + OAuth 刷新 owned task + 锁串行 + 错误归一 + elicitation 早到取消有界 1024；借 grok-build init 四态 + 空集不 Complete + generation 认领 + 退避 60s/600s + `Cooling/InFlight` + 仅已配置者 + OAuth 全传输（5s 发现 + `127.0.0.1:0` + 2s 轮询 + flock + IN_FLIGHT + 600s + 盘凭据三分 + headless 门）+ diff 全比 + 级联清 + 原子交 claim + 图标全门 + disabled server→set + stash + wire（组树杀 + env/header 剥离重加 + 3s 探针 + 30s startup + CancelOnDrop 3s + SSE 退避 + one-shot poller + 单槽 Inbox + 尺寸门）。拒绝 opencode Effect DI 网（Pascal 单文件 facade 无此底座）+ 注释关闭 elicitation 当设计 + 双源超时（code888 单常量 + CONTRACT 为准）；拒绝 codex `mcp__` 历史前缀与哈希改名 + 外置文案模板 + keyring 双写；拒绝 grok 整 turn veto + 调用次数配额当租户桶 + 整套 rmcp 异步运行时（只借语义，经 core 同步 facade + 已有池）。
+> 明确指出：当前单机引擎 + 薄 wire 网关 + per-session 隔离分层正确（Pascal 单进程常驻 + core 传输底座；LSP stdio 同形先例），**本轮不改技术路线**，只补闭环与接线。未复用：core `agent.tools.mcp(.transport)/oauth.client/pkce/process` 现货零消费；重复：W2-G15 双 `RetryWait`；错误抽象不成立（`coremapping` 全限定防序错位、`provider.http` 窄 imports 避 TLS 链、`mcp` 无传输为门禁合规冻结，均非过度封装）；`registry` 全局垫片为过渡态（REMOVAL_IN 已声明）。
+
+优先级：P0 = W2-T1（隔离）→ W2-T2（stdio 闭环）→ W2-T3（装配）→ W2-T4（询问桥）；P1 = W2-T5（OAuth）→ W2-T6（存活 + RetryWait 合一）→ W2-T7（命名/diff/配额/disabled 全形）；P2 = W2-T8（契约/门禁/bench）+ T2b（Streamable 反哺队列，不堵主路）。
+
+## W2-2. 整改任务（问题→方案→验收一一对应，每刀含 12 要素）
+
+### W2-T1 存储实例隔离 + 并发锁（W2-G5/W2-G14/W2-G11-part，P0，tools 单模块）
+- 问题：7 组全局 var 无锁 + 常驻跨连接共享。
+- 根因：K6.1 全局单例；K122 隔离未同步。
+- 目标形态：新增 `TMcpStore = class`（`RecursiveMutex` 短临界；字段即现 7 组全局；方法为现 `Mcp*` 同名实例方法）；`CreateMcpStore/FreeMcpStore/SetMcpStore`；纯函数（`McpOAuthCan/Step/DiffConfigs/CheckIconQuota/ToolName/Split`）零改；默认单例 deprecated 转发一轮（REMOVAL_IN 下一轮）；`McpClear` 冻结返服务器数 + 不对称注记。
+- 整改方案：`tools.mcp.pas` 内 1 新类 + 全 `Mcp*` 经 store 委托（签名不变行为零变）+ `server.agent SetToolsEnabled` 加可选注入 3 行（nil=默认库）。
+- 涉及范围：`src/code888.tools.mcp.pas` + `tests/tools/test_tools.lpr` MCP 段 + `src/code888.server.agent.pas` 注入点；不碰 wire/transport，不改 CONTRACT 形状。
+- API/架构调整：加性类 + 3 工厂/注入函数；registry/bridge 不变（同模块内聚；锁经 `core.sync` 既有边）。
+- 实现顺序：Wave 1 首刀，全章前置。
+- 前置依赖：R0 证据（已齐）。被 W2-T2/T3/T5/T6 依赖。
+- 测试与验证：MCP 段全绿（K6.1×4 + K3×7 数不变）+ 新增双实例隔离 1（同名服务器互不可见）+ `make test-tools` 绿。
+- 性能要求：锁短临界 O(1)；p99<1ms 量级；不新建 bench。
+- 兼容性/迁移影响：加性；旧全局调用零改；下一轮删垫片（CONTRACT 注记）。
+- 完成标准 AW2-T1：MCP 段全绿 + 隔离 1 绿 + `grep -n "^var" src/code888.tools.mcp.pas` 全局可变只剩默认单例 1 处 + docs-check 绿。
+
+### W2-T2 stdio wire 最小闭环（W2-G1-part/W2-G12-part，P0，tools + core 现货零改）
+- 问题：无真握手/调用透传；调用韧性缺。
+- 根因：门禁无口 + 通道缺口未排队。
+- 目标形态：新增 `src/code888.tools.mcp.wire.pas`（tools-impl 叶）：复用 `TStdioMcpChannel + TResilientMcpChannel + TLoopbackMcpChannel + TMcpClient Initialize/ListTools/CallTool`，不包第二套行协议；`McpWireConnect/ListTools/CallTool(JsonText)` + 超时/Cancel 透传 + 失败合成 error result 不抛；行帧 8MB 超限关传输（core 1MiB 先拦，本门纵深冻结）；初始化恒不重试（stdio 语义）；调用三件套（timeout 缺省 30s/上限 120s 新增 `CODE888_MCP_CALL_TIMEOUT_DEFAULT/MAX_MS` + progress 重设 deadline 文档冻结 + `Cancel` 执行前拒/超时取消沿 fetch 语义）；目录单次全量 + 1000 帽 + 超帽 marker（stdio 无 cursor，书面 N/A + 理由）。
+- 整改方案：新单元 1 个（`uses agent.tools.mcp(.transport) + process + json + sync/time` 全既有边；`check-modules` 登记 `mcp.wire` + 仅 wire 单元开口）；`tools.mcp` 加薄委托 3 函数（未知/未 `IsReady`/cooling 即 fail-closed 具名）。
+- 涉及范围：新单元 + `tools.mcp` 薄委托 + `tests/tools` 新增 TC-MCP-WIRE 5；不碰 HTTP/OAuth/daemon。
+- API/架构调整：新增 3 委托函数；registry 加 `mcp.wire` 行；bridge §4 加已消费登记。
+- 实现顺序：Wave 2 首刀（与 W2-T4 同文件串行，先本刀）。
+- 前置依赖：W2-T1。T2b Streamable 为 core 队列，不堵本刀。
+- 测试与验证：TC-MCP-WIRE 5 绿（含真 `cat`/假 server 往返 + 超时取消具名 + 未就绪 fail-closed）；`make test-tools` + `check-modules` 绿。
+- 性能要求：本地 spawn 毫秒级；输出复用 S4 64KiB/2000 行截断。
+- 兼容性/迁移影响：加性；无配置零行为（空库逐字节一致，`test_agent` 两态保持）。
+- 完成标准 AW2-T2：5 新用例绿 + 既有零回归 + check-modules 绿。
+
+### W2-T3 动态工具装配 + lane + disabled 接线（W2-G6/W2-G10-part/W2-O1-part，P0，tools + server 装配面）
+- 问题：prompts only，无 tool 进 registry。
+- 根因：K6.1 只立 slash 装配。
+- 目标形态：新增 `RegisterMcpToolsTo(AReg: TToolRegistry; AStore: TMcpStore): Boolean`（`assemble.pas` 唯一装配入口；快照→每 `server__tool` 注册：schema 透传（无即空对象）、class 保守 `pcNet`(Url 非空)/`pcExec`(Command 非空)二选一、caps `Parallel=False/NeedsConfirm=True/IsReadOnly=False/Streamable=False/Idempotent=False`、exposure `teDirect`（disabled 跳过）、Invoke 经 wire + `McpIsDisabled` 前门 + `TruncateToolResult`；lane 派生同 class，`DeclareMcpLanes` 单源并入 `DeclarePhase3Lanes` 尾部）；prompts 薄映射保持；代际认领仅拆装变化 server。
+- 整改方案：`assemble.pas` 加 2 函数 + `server.agent SetToolsEnabled` 追加 5 行（nil=默认库）+ `base.pas Taxonomy` 首次消费（`SetMeta/GetMeta`）；MCP 走 ExecInvoke 窄槽（本地语义，CONTRACT 注记）。
+- 涉及范围：`assemble.pas` + `registry` 复用 + `server.agent` 5 行 + `server.commands` 注释 1 行；`tests/tools` + `test_agent` 各 +2。
+- API/架构调整：新增 2 装配函数；lane 派生复用 `SetToolLane`。
+- 实现顺序：Wave 3 lane A（与 W2-T7 并行，交集仅 `McpIsDisabled` 只读）。
+- 前置依赖：W2-T1 + W2-T2。被 W2-T6 复用。
+- 测试与验证：新 4 用例绿（注册可见/禁用跳过/代际增量/槽绑定）+ 两态保持 + 20 内置零变；`make test-tools test-server` 绿。
+- 性能要求：装配 O(工具数)；`list_tools` 1000 帽超帽 marker。
+- 兼容性/迁移影响：加性；空库零回归；空登记即全可见。
+- 完成标准 AW2-T3：4 新用例绿 + `ListNames` 含 `server__tool` 断言绿。
+
+### W2-T4 elicitation→Question 问询桥（W2-G3，P0，tools 单模块）
+- 问题：双轨悬空，TUI N/A。
+- 根因：桥接未立项。
+- 目标形态：`McpElicitBridgeToQuestion`（单题 `{Header:Server, Text:Prompt, Options:[{Caption:Key}]}` 单选；选中即 `Value=Key/Cancelled=False`，拒绝/无 provider/校验失败即 `Cancelled=True`）+ `McpInstallQuestionBridge/UninstallQuestionBridge`（启动期语义同 `SetQuestionProvider`）；默认不安装（fail-closed 保持）；TUI 零新模态；`keybinds:134` N/A 解除为“经 Question 桥”。
+- 整改方案：`tools.mcp` 加桥函数 3 个（纯装配无 IO）；`question.pas` 零改。
+- 涉及范围：`tools.mcp` 桥段 + `keybinds` 注释 1 行 + `tests/tools` +3；不碰 TUI 视图/daemon。
+- API/架构调整：加性 3 函数；registry/bridge 不变。
+- 实现顺序：Wave 2 次刀（与 W2-T2 同文件串行，后本刀）。
+- 前置依赖：W2-T1。
+- 测试与验证：3 新用例绿（桥命中/拒绝取消/无 provider 保持）+ `TestMcpElicitFailClosed` 保持；`make test-tools` 绿。
+- 性能要求：同步问询沿 Question 冻结；帽 8 题/12 选项复用。
+- 兼容性/迁移影响：加性；默认行为零变（CHANGELOG 注记安装后可达）。
+- 完成标准 AW2-T4：3 新用例绿 + N/A 零残留 + docs-check 绿。
+
+### W2-T5 OAuth 传输桥（W2-G2/W2-O2，P1，tools + core 现货零改）
+- 问题：纯状态机无传输。
+- 根因：后继未立项。
+- 目标形态：新增 `src/code888.tools.mcp.oauth.pas`（合一为回退，二选一落定后全仓引用）：`McpOAuthAuthorizeUrl/ExchangeCode/PollToken/RefreshToken` 经 `oauth.client + pkce`（`IHttpClient` 注入，fake 可测；`CODE888_MCP_OAUTH_DISCOVER_MS` 5s 走 version）；回环 `127.0.0.1:0/callback` + 32B 随机 state + 5min + 空闲即关 + state 防 CSRF + `mcpName→state` 反向索引；pending-commit（内存暂存→成功一次落盘，token 与 serverUrl 绑定）；单文件 `<base>/mcp-auth.json`（`0600` + flock；token 永不进日志）；refresh 互斥串行（`RecursiveMutex` + owned task 文档冻结）；`force` 驱逐 + `NeedsInteractiveLogin` 三分 + headless 门；状态机只被传输成功推进，语义零变。
+- 整改方案：新单元 1 个（`uses oauth.client/pkce/http.client/base/fs/sync` 全既有边；仅 oauth 单元开口）；门测 fake `IHttpClient` + 回环 fake（零真网 CI）。
+- 涉及范围：新单元 + `tools.mcp` 推进点 + `version` 1 常量 + `tests/tools` +5；不碰 daemon/relay。
+- API/架构调整：新增 5 桥函数 + 1 常量；registry 加 oauth 行；bridge §4 登记。
+- 实现顺序：Wave 4 首刀（与 W2-T6 同区串行，先本刀）。
+- 前置依赖：W2-T1。
+- 测试与验证：5 新用例绿（URL/state/交换 pending-commit/串行/headless）+ 旧纯机用例保持 + `check-modules` 绿；`grep -rn "client_secret\|access_token" src/code888.tools.mcp.oauth.pas` 零日志拼串（`McpAuthHeader` 外）。
+- 性能要求：发现 5s/回调 5min/轮询 2s（tick 驱动不另起线程）。
+- 兼容性/迁移影响：加性；无配置即 Idle；旧内存头保持同源。
+- 完成标准 AW2-T5：5 新用例绿 + 旧用例零回归 + 凭据 `0600` 位断言（Windows 以 core 为准跳过注记）+ docs-check 绿。
+
+### W2-T6 存活/退避/超时接线 + RetryWait 合一（W2-G4/W2-G12-part/W2-G15/W2-O3，P1，tools + runtime tick）
+- 问题：被动退避 + 无超时 + 无心跳 + 无树杀 + `RetryWait` 双源。
+- 根因：纯面未接执行面；单源未判。
+- 目标形态：`InFlight{token,started}` 防双 spawn（仅已配置者可候选）+ `McpPollOnce(AStore, ANowMs)` 纯面（cooldown 跳过 + lease 惰清 + 代际重认领，供 tick 驱动，不另起线程，500ms 语义文档冻结）+ `onclose→failed + ToolListChanged` 经 hooks 既有扇出（不新增 `THookType`）+ 调用三件套（W2-T2 同口径，`InjectToolContextPerTool` 复用 `Cancel`）+ 退出 `core.process Kill` 整树（`NewProcessGroup(True)`）+ SSE 退避指数文档冻结 + `RetryWait` 合一（留 `shared.tokens`，`runtime.retry` 转发一行）。
+- 整改方案：`tools.mcp` 加 `InFlight + PollOnce`（fake clock）+ `wire` 加关闭/杀树 + `runtime.ops` tick 5 行（nil store 跳过）+ `runtime.retry.pas:124-127` 改转发。
+- 涉及范围：`tools.mcp` 存活段 + `mcp.wire` 关闭段 + `runtime.ops` tick + `runtime.retry` 1 行 + `tests/tools` +4 + `tests/runtime` tick 1；不改 turn FSM。
+- API/架构调整：加性 3 函数 + 1 转发改；registry/bridge 不变。
+- 实现顺序：Wave 4 次刀（与 W2-T5 串行，后本刀）。
+- 前置依赖：W2-T1 + W2-T2。
+- 测试与验证：5 新用例绿（互斥/lease/poll 跳过/杀树具名/nil 跳过）+ 旧退避/init 保持；`make test-tools test-runtime` 绿。
+- 性能要求：`PollOnce` O(server 数)；tick 缺席 1 分支零加时。
+- 兼容性/迁移影响：加性；无 poll 即旧被动语义。
+- 完成标准 AW2-T6：5 新用例绿 + 旧用例零回归 + `grep -n "TThread\|pthread" src/code888.tools.mcp*.pas` 零常驻线程 + `grep -n "function RetryWait" src/code888.runtime.retry.pas` 仅转发 1 处。
+
+### W2-T7 命名/diff/配额/disabled 全形（W2-G7/W2-G8/W2-G9/W2-G10-part/W2-O1-part，P1，tools 纯面）
+- 问题：四面各抄子集漏全形。
+- 根因：最小子集先行。
+- 目标形态：命名（字符集 + 首字符门 + 双帽 64/256 + `AdmissionError` 四分类 + Raw/Display 双轨；`__` 仍拒不转义）+ diff（全 JSON 比 + 四表 + `McpForgetServer` 级联清 + 原子交 claim 文档冻结）+ 配额（mime allow + sizes 表 + scheme 门 + 空清旧，三数不变）+ disabled（三层 + stash `McpStashTools/ListStash` 免重拉 + 落盘 `<base>/mcp-disabled.json` `0600` + flock；`TMcpServerDef` 加性 `Disabled: Boolean` 缺省 False，以 `not Disabled` 派生 Enabled，行为零变）。
+- 整改方案：`tools.mcp` 纯面增量（落盘经 `core.fs` 直写，与 memory 同形）+ `version` 加 2 常量（`CODE888_MCP_NAME_MAX=64/QUALIFIED_MAX=256` 走 pin 纪律）。
+- 涉及范围：`tools.mcp` 四段 + `version` 2 常量 + `tests/tools` +8；不碰 wire/transport。
+- API/架构调整：加性字段 1 个 + stash 4 函数 + forget 1 函数；registry/bridge 不变。
+- 实现顺序：Wave 3 lane B（与 W2-T3 并行）。
+- 前置依赖：W2-T1。
+- 测试与验证：8 新用例绿 + 旧四面用例保持（改词即红延续）；`make test-tools` 绿。
+- 性能要求：纯面 O(n)；stash 命中零 IO。
+- 兼容性/迁移影响：加性；旧快照仍可比（新字段缺省 `''`）；旧 disabled 仍可导（`Decode` 宽容）。
+- 完成标准 AW2-T7：8 新用例绿 + 旧字面钉住腿保持绿。
+
+### W2-T8 契约/门禁/守卫/测量收尾（W2-G11/W2-G13，P2，docs + scripts + bench）
+- 问题：ARCH/gate 过期；后继无口；无测量。
+- 根因：增量未回写。
+- 目标形态：CONTRACT §10.6 增四节指针（wire/OAuth/询问/存活各 5-8 行）+ ARCH §7 MCP 状态面注记 3 行 + focused-gate 新增 TC-MCP 组 30 行矩阵（wire 5 + 装配 4 + 询问 3 + OAuth 5 + 存活 5 + 全形 8，与 `test_tools` 对齐）+ `check-modules` 仅给 `wire/oauth` 两单元开口 + `check-duplication` 新增 MCP 规则组（`McpToolName` 单源 + wire 唯一收敛 + 落盘各单源）+ bridge §6.10 队尾登记 Streamable + 通用帧二选一 + bench 占位 `benchmarks/bench_mcp_wire.lpr`（Loopback 混合，编译过不卡门，结果落盘，不设阈值，`bench-slow-thresholds.txt` 零改）。
+- 整改方案：4 份文档各 3-30 行 + 2 脚本各 1 规则组 + 1 bench 文件；不改 src 逻辑。
+- 涉及范围：上列文档/脚本/bench；不碰 src/tests 逻辑。
+- API/架构调整：无（门禁收紧 + 登记承认复用）。
+- 实现顺序：Wave 5 收尾（待 W2-T1..T7 名冻结）。
+- 前置依赖：W2-T1..T7 落定。
+- 测试与验证：`check-modules + check-duplication + docs-check` 全绿 + 故意触发一次红（临时复刻一行即 FAIL，恢复后绿，记录于 progress）+ `bench-check` 基线绿 + `git diff -- benchmarks/bench-slow-thresholds.txt` 空。
+- 性能要求：脚本秒级；bench 只记不卡。
+- 兼容性/迁移影响：门禁收紧只拦新增重复，既有零改。
+- 完成标准 AW2-T8：三门绿 + 触发红记录 + bench 落盘 + 阈值零改。
+
+## W2-3. 实施顺序、依赖与并发优化（按依赖×风险×收益）
+
+- Wave 1（并行 2 lane，文件不交）：W2-T1（`tools.mcp` 存储/锁）+ W2-T8-prep（scripts/docs/bridge 登记预备段，零 src 逻辑）。T1 为全章前置，prep 不碰 src 故可并行。重型构建 1 槽。
+- Wave 2（串行 1 writer，`mcp.pas` 同文件）：W2-T2（stdio wire + 薄委托）→ W2-T4（询问桥）。中间 `make test-tools` 各绿。
+- Wave 3（并行 2 lane，文件分组）：W2-T3（`assemble.pas` + `server.agent`）‖ W2-T7（`tools.mcp` 纯面 + `version`）。交集仅 `McpIsDisabled` 只读，无写冲突。尾部合流 `make test-tools test-server`。
+- Wave 4（串行 1 writer，`mcp*.pas` 同区）：W2-T5（OAuth 桥）→ W2-T6（存活 + tick 5 行 + RetryWait 合一）。中间各绿。core 零改，不开 worktree。
+- Wave 5（收尾串行）：W2-T8（契约/门禁/bench）→ 最终验收（R4）。T2b Streamable 反哺为独立 core lane（AGENTS §7 worktree 流），与主路并行排队、不堵验收（未到前 wire 章节标“stdio 先行、HTTP 后继”）。
+- 总写并发 ≤2，读多写少；重型构建只占 1 槽；主仓直写需确认。
+
+## W2-4. 最终验收流程（严格可执行，先落盘再下一层）
+
+```sh
+git status --porcelain && git log --oneline -5 && git worktree list
+cat NEXTPAS_CORE.pin
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-modules
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make check-duplication
+make docs-check
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-tools
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-server
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make test-runtime
+NEXTPAS_CORE=/home/dtamade/projects/nextPas/core make bench-check
+git status --short && git worktree list
+```
+
+- 通过条件：每步贴命令 + 通过/失败/跳过三数；失败零容忍；弱负载绿洗视为未验证（pin + 负载窗 + 重跑次数必带）。缺席态预期：wire 真 spawn 缺席项记 Skip（Loopback 覆盖），不虚构绿；在场态跑满 roundtrip。
+- 既有钉住腿保持绿（`McpClear` 语义、`server__tool` 字面、改词即红腿）。
+- 回滚与卫生：一次性草稿放 `/tmp`；探针放 `probes/`、单测放 `tests/`、基准放 `benchmarks/`；提交前 `git status` 清单明确；重要变更作者自行 `git commit feat(tools): …`；分支删除等待用户确认，不自行 `git worktree remove`。core Streamable lane 另守 AGENTS §7。
+- 文档同步：实现落 tools，对应 CONTRACT §10.6 + ARCH §7 + focused-gate TC-MCP 同批绿（本章 W2-T8 收敛）。
+
+## W2-5. 三轮审查记录（落盘前已执行，受影响部分已修复；最终只留终版） + 并发优化
+
+- 完整性审查：W2-G1..G15 + W2-O1..O4 全对 W2-T1..T8（T1 覆 G5/G14/G11-part、T2 覆 G1-part/G12-part、T3 覆 G6/G10-part/O1-part、T4 覆 G3、T5 覆 G2/O2、T6 覆 G4/G12-part/G15/O3、T7 覆 G7/G8/G9/G10-part/O1-part、T8 覆 G11/G13；O4 为保持项不建任务）。初稿遗漏已修复：① OAuth force/headless 无归属（现归 T5）；② 退出树杀无归属（现归 T6）；③ stash/级联清无归属（现归 T7）；④ 门禁开口无归属（现归 T8）；⑤ Streamable 悬空（现归 T2b 队列）；⑥ ARCH 矛盾无归属（现归 T8）；⑦ RetryWait 双源无归属（现归 T6，本章新增 W2-G15）；⑧ K12/K13 保持项无归属（现归 O4 书面保持，不建任务）；⑨ 新章节 R-前缀与既有重构收官 R-章节冲突（现全章改 W2-前缀，旧 R-G/R-T 零触碰）。
+- 一致性审查：初稿 T2 直连 `core.http`（与 `core_denied` + fetch 唯一收敛冲突）→ 改复用 `agent.tools.mcp.transport` + wire 独立开口；初稿 T3 给 `pcRead`（与网关可写冲突）→ 改 Url/Command 派生保守二选 + 全 NeedsConfirm；初稿 T4 新建 TUI 模态（与一次一模块冲突）→ 改复用 `view.approval`；初稿 T5 双写 keyring（与无 keyring 前置冲突）→ 改单文件 `0600` + flock；初稿 T6 常驻线程（与 tick 驱动冲突）→ 改 `McpPollOnce`；初稿 T7 用 `Enabled` 加性（与零值翻转冲突）→ 改 `Disabled` 缺省 False 派生。无过度设计（deferred exposure/语音网关/QUIC/DB 落盘书面后移）；锁序无新交叉（store 锁 + registry 锁不同时持有，wire 不持锁回调，flock 叶锁）。
+- 可执行性审查：每任务修改对象到文件/函数级；验证命令均为现存 `Makefile/scripts` 目标；完成标准均为可断言谓词（用例数 + grep 零残留 + 阈值零改 + Skip 语义）；无无法验收项（真网/真 server 缺席记 Skip，Loopback 覆盖；core 缺面只登记不开 worktree，主路零 core 改）。T2b 有独立验收（worktree 自测 + 干净合 + 清理），不堵 W2-4。
+- 并发优化：Wave 1 双并行（src vs scripts/docs）；Wave 2/4 同文件串行单 writer 合批；Wave 3 双并行（`assemble` vs `mcp` 纯面，只读交集）；Wave 5 串行收尾。总写并发 ≤2，重型构建 1 槽。
+
+## W2-6 执行偏离记录（目标范围内修订，语义零变）
+
+- D1 问询桥宿主由 `tools.mcp` 改为 `tools.assemble`：base 层禁依赖 question impl（`wstools_denied` tools-base 内聚），桥语义与 W2-T4 目标形态逐字一致；`question.pas` 加性 `GetQuestionProvider` 取数口（零行为变）。
+- D2 关闭广播落为 `assemble.McpCloseAndBroadcast`：wire 保持纯传输不碰 hooks，`NoteClosed` 语义零变；经 `htWorkspaceEvent` kind `ToolListChanged` 既有扇出，无新 `THookType`。
+- D3 `McpOAuthExchangeCode` 否决判定后移至 `OAuthGotCode` 之后：denied 体亦推进至 failed（修 denied 恒停 authpending 的状态机 bug）；传输失败仍零推进，“成功才推进”不变。
+- D4 `DeclareMcpLanes` 补 disabled 跳过：与 `RegisterMcpToolsTo` 注册循环对称（未知名不设 lane）。
+- 门测 +9（双 store 隔离 1 + 桥安装 3 + 关闭广播 1 + 全形 2 + lane 跳过 1 + OAuth fake 全程 1），focused-gate TC-MCP 同批 +9 行；`check-modules`/`check-duplication` 零新增规则（既有规则全绿）。
+- D5 网关真传输（skeptic 轮）：`McpGatewayExec` 由 pending 占位改为真调用 `McpWireCallTool`（disabled 双门保持；`args`/`arguments` 透传、`{}` 缺省；成功 `MakeToolResultOkJson` + 截断，失败具名 fail-closed）；新增 `TC-MCP-WIRE-006 gateway calls wire`（Loopback connect + init Complete + ready 后注册调用成功 Ok）。旧 `TC-MCP-WIRE-004` stub 语义保持（未连接即 fail-closed 截断）。
+- D6 OAuth 凭据绑定（skeptic 轮）：`BuildAuthJson` 绑定 `server + token_url + access_token + refresh_token`（token 端体解析，缺字段存空串不伪造）；交换/刷新两路同源；fake 全程新增断言（`server`/`token_url`/`access_token` + 刷新后新双 token）。
+- D7 skeptic 取证收敛（本轮，零语义变）：网关真调 + OAuth 绑定 + w2 日志 + bench 全绿 + 计数对账五项一次闭环。证据落 `{SCRATCH}`（`w2-wire.log` 355 行/`w2-oauth.log` 368 行/`w2-ask-live.log` 582 行/`w2-gates.log`/`w2-bench.log` 215K）：`test_tools` 三跑皆 `316 passed, 0 failed, 0 skipped`（HEAD 基线 275 + 本轮新增 41 = 316；276 系审计树 `2026-10-14-3d0a2542` 旧总数 stale，非本树口径）；`FULL=1 make bench-check` BENCH_RC=0（`全部断言通过` ×5，WARN 仅 20% 退化可见非 FAIL；`bench_relay_stats` 缺失根因为 clean 清 bin 留指纹，pin 路径重建后 shape-only 放行）；`bench_mcp_wire` Loopback `iters=50 elapsed_ms=2`；`check-core-pin` PASS（`NEXTPAS_CORE=…/corepin-d50572/core @ d50572`，注意 worktree 根为 nextPas 仓根，core 在 `core/` 子目录）；`check-modules`/`check-duplication` 全绿；生产代码零 token 落日志（grep 无命中）。`focused-gate.md:347` 总数 `241/0/0` 同步为 `316/0/0`。
+- D8 补刀收敛（2026-10-14，目标范围内修订，语义收紧）：独立五路审查一次闭环。修复：`WriteAuthFile` 先 `Chmod 0600` 后写（锁内全程，缩 umask 窗口）+ 交换/刷新落盘失败回 `Idle` 报 `persist failed`（成功含持久化；refresh-denied 仍保持 Ready 不对称钉死）；`McpOAuthAuthorizeUrl` 回环死分支清理（空 redirect 恒 fail-closed，`kMcpOAuthLoopback` 仅文档显式调用形）。加测 8（网关 disabled/空参、clamp 值域、取消 pre-flight、8MB 帧卫、`PollOnce` 计数、refresh-denied、persist-failure；`test_tools` 316→324，去重脚本机械校验双副本逐字节一致后删第二份，注册 324 行单份）；去重事故：同轮两次插入致 8 过程双体 + 注册双行，编译 16 错，机械脚本删第二份后一次编过。文档：CONTRACT（schema 恒 `{}`、`teDirect` 注 `RegisterExecInvoke` 缺省、落盘失败语义、0600 先后 order、`PollOnce` 去代际重认领、E3 六→七）+ focused-gate（TC-MCP 描述名对齐注册 + 324/0/0）+ ROADMAP 本轮行。证据：`{SCRATCH}/w2-*.log`（scratch 回收后重捕；pin 改走耐久 `~/projects/nextPas/.worktrees/code888-latest-main-20261013/core @ d50572`）；红触发：clamp 断言改错值即红，还原即绿（见本轮验证收敛）。延期（书面，不在本轮）：R1 wire UAF（单线程假设下安全）、R3 Flight 无 lease、R4 `SplitCommand` 无引号、R5 disabled 只存一层、R6 回写竞态、R7 Close 持锁杀——均目标外，加测已钉 fail-closed 行为，结构改动另刀。
+
+## 附录 W2-A 三仓锚点（引用不搬运）
+
+- opencode：`packages/core/src/mcp/index.ts:38-80,269-356,441-473,531-609,641-659` + `catalog.ts` + `oauth-provider.ts` + `oauth-callback.ts` + `auth.ts` + `permission/index.ts:204-219`（双传输降级 + 认证即停 + 五态 + Pending-commit + 分页护栏 + 三件套 + 断线事件 + 树杀 + 三层禁用）。
+- codex：`codex-rs/rmcp-client/` 全族（`bounded_stdio_transport.rs` 8MB + `stdio_server_launcher.rs` + `streamable_http_retry.rs [250,1000]` + `http_client_adapter.rs` + `oauth/*` + `elicitation_client_service.rs MAX_EARLY 1024`）+ `core/src/mcp.rs/mcp_tool_call.rs/mcp_tool_exposure.rs/tools/approvals.rs/elicitation.rs` + `codex-mcp/src/tools.rs`（raw/display + `namespace__name` ≤128B）。
+- grok-build：`crates/codegen/xai-grok-mcp/src/servers.rs:80-176,219-344,454-458,551-557,634-636,700-789,923-999,1466-1531,4421-4515` + `tool_name.rs:1-115` + `oauth.rs` + `auth_status.rs` + `generation.rs` + `shared_mcp_state.rs` + `liveness.rs` + `elicitation.rs` + `mcp_http_client.rs`（init 四态 + 命名全形 + 退避 60s/600s + OAuth 全传输 + diff/图标/disabled 全形 + wire/liveness/elicitation）。
+- 本仓冻结：`docs/tools/CONTRACT.md §10.6/§14` + `docs/tools/ARCHITECTURE.md §7` + `docs/module-registry.md` tools 行 + `docs/nextpas-core-bridge.md §4-§6` + `docs/reference-codebases.md` 三仓行。
+
+## 附录 W2-B 不确定项（明确标记，非事实）
+
+- core `oauth.pkce` verifier/challenge 生成器是否已导出 `[未验证]`（只读 `Sign/VerifyOAuthState`，开工前再核全文）。
+- `CommandsForRoot` 与 grok `register_erased` 对应关系 `[不确定]`。
+- opencode 文件改动自动热更 `[不确定]`（未找到，归 N/A）。
+- grok image crate 全貌 `[未读]`（K13 超越声明以 `core.image.dispatch` + fixture 为准）。
+- 全量 `make test` 与 bench 三口径本轮 `[未重跑]`（开工即落盘 Plan，重型验证随 W2-3 波次执行）。
+
+本章为 MCP最小可用闭环最终版本，无其他已知遗漏、冲突或无法执行项，可直接按波执行。

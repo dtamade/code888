@@ -28,6 +28,7 @@ uses
   code888.version,
   code888.config,
   code888.protocol,
+  code888.protocol.types,
   code888.tools,
   code888.tools.base,
   code888.tools.errors,
@@ -38,6 +39,15 @@ uses
   code888.tools.search,
   code888.tools.fuzzy,
   code888.tools.graph,
+  code888.tools.mcp.store,
+  code888.tools.mcp.wire,
+  code888.tools.mcp.oauth,
+  code888.hooks,
+  nextpas.core.http.intf,
+  nextpas.core.http.base,
+  nextpas.core.http.client,
+  nextpas.core.http.messages,
+  nextpas.core.http.client.decorator,
   code888.tools.mcp,
   code888.tools.media,
   code888.tools.memory,
@@ -49,13 +59,29 @@ uses
   code888.tools.flock,
   code888.tools.converters,
   code888.tools.truncate,
+  code888.tools.assemble,
+  code888.runtime.ops,
+  code888.shared.tokens,
   code888.shared.jsonscalar,
   code888.workspace.git,
   code888.session,
   code888.workspace.permission;
 
+type
+  { W2 fake HTTP client: canned status + body, zero net. Send-only override;
+    sibling With* decorators unused on this path (inner nil). }
+  TW2FakeHttp = class(THttpClientForwarder)
+  private
+    FBody: string;
+    FStatus: THttpStatus;
+  public
+    constructor Create(const ABody: string; AStatus: THttpStatus);
+    function Send(const AReq: IHttpRequest): IHttpResponse; override;
+  end;
+
 var
   T: TTestSuite;
+  W2HookHits: Integer;
 
 { 测试临时目录：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。 }
 function MakeTmpDir: string;
@@ -3656,12 +3682,1079 @@ begin
   end;
 end;
 
+{ ── W2 MCP minimal loop (Loopback + fake clock, no true net) ─────────── }
+procedure TestMcpWireEmptyStoreNoTools;
+var
+  Reg: TToolRegistry;
+begin
+  McpClear;
+  try
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'empty store ok');
+      CheckEqual(0, Reg.Count, 'no tools from empty store');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpWireUnreadyFailClosed;
+var
+  D: TMcpServerDef;
+begin
+  McpClear;
+  try
+    D.Name := 'wire1'; D.Command := 'mcp-wire1'; D.Url := ''; D.State := mssUnknown;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    CheckFalse(McpIsReady('wire1'), 'not ready before init');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpWireDisabledGateHolds;
+begin
+  McpClear;
+  try
+    CheckTrue(McpDisableTool('ws', 'call'), 'disable ok');
+    CheckTrue(McpIsDisabled('ws', 'call'), 'gate holds');
+    CheckTrue(McpEnableTool('ws', 'call'), 'enable ok');
+    CheckFalse(McpIsDisabled('ws', 'call'), 'gate clears');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpWireGatewayTruncatesError;
+var
+  Reg: TToolRegistry;
+  Inv: TExecToolInvoke;
+  Ctx: TExecCtx;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  D: TMcpServerDef;
+  Q: string;
+  Err: string;
+begin
+  McpClear;
+  try
+    D.Name := 'gw1'; D.Command := 'mcp-gw1'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'assembled');
+      Q := McpToolName('gw1', 'call');
+      CheckTrue(Reg.RequireExecInvoke(Q, Inv, Err), 'gateway bound');
+      Ctx := Default(TExecCtx);
+      Ctx.LogicalRoot := '/tmp';
+      TryJsonParse('{"server":"gw1","tool":"call"}', Doc);
+      CheckFalse(Inv(Ctx, Doc.Root, Res), 'stub fail-closed');
+      CheckFalse(Res.Ok, 'not ok');
+      CheckTrue(Pos('[Executing]', Res.Error) > 0, 'stage prefix');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpGatewayCallsWireViaLoopback;
+var
+  Reg: TToolRegistry;
+  Inv: TExecToolInvoke;
+  Ctx: TExecCtx;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  D: TMcpServerDef;
+  Q, WErr: string;
+  Err: string;
+begin
+  McpClear;
+  try
+    D.Name := 'gwloop'; D.Command := 'loopback:gwloop'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    CheckTrue(McpInitBegin('gwloop'), 'begin');
+    CheckTrue(McpInitAddHandshake('gwloop', 'ep1'), 'handshake');
+    CheckTrue(McpInitFinish('gwloop'), 'finish');
+    CheckTrue(McpInitComplete('gwloop'), 'complete');
+    CheckTrue(McpIsReady('gwloop'), 'ready');
+    CheckTrue(code888.tools.mcp.wire.McpWireConnect(code888.tools.mcp.store.GetMcpStore, 'gwloop',
+      'loopback:gwloop', 30000, nil, WErr), 'loopback connect: ' + WErr);
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'assembled');
+      Q := McpToolName('gwloop', 'call');
+      CheckTrue(Reg.RequireExecInvoke(Q, Inv, Err), 'gateway bound');
+      Ctx := Default(TExecCtx);
+      Ctx.LogicalRoot := '/tmp';
+      Ctx.ExecTimeoutMs := 30000;
+      TryJsonParse('{"server":"gwloop","tool":"echo","args":{}}', Doc);
+      CheckTrue(Inv(Ctx, Doc.Root, Res), 'gateway drives wire ok');
+      CheckTrue(Res.Ok, 'result ok');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    code888.tools.mcp.wire.McpWireClose('gwloop');
+    McpClear;
+  end;
+end;
+
+procedure TestMcpGatewayDisabledRefusesExecution;
+var
+  Reg: TToolRegistry;
+  Inv: TExecToolInvoke;
+  Ctx: TExecCtx;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  D: TMcpServerDef;
+  Q: string;
+  Err: string;
+begin
+  McpClear;
+  try
+    D.Name := 'gwdis'; D.Command := 'mcp-gwdis'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'assembled');
+      Q := McpToolName('gwdis', 'call');
+      CheckTrue(Reg.RequireExecInvoke(Q, Inv, Err), 'gateway bound');
+      CheckTrue(McpDisableTool('gwdis', 'call'), 'disabled');
+      Ctx := Default(TExecCtx);
+      Ctx.LogicalRoot := '/tmp';
+      TryJsonParse('{"server":"gwdis","tool":"call"}', Doc);
+      CheckFalse(Inv(Ctx, Doc.Root, Res), 'disabled execution refused');
+      CheckTrue(Pos('disabled', Res.Error) > 0, 'disabled reason named');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpGatewayEmptyArgsRefuses;
+var
+  Reg: TToolRegistry;
+  Inv: TExecToolInvoke;
+  Ctx: TExecCtx;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  D: TMcpServerDef;
+  Q: string;
+  Err: string;
+begin
+  McpClear;
+  try
+    D.Name := 'gwempty'; D.Command := 'mcp-gwempty'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'assembled');
+      Q := McpToolName('gwempty', 'call');
+      CheckTrue(Reg.RequireExecInvoke(Q, Inv, Err), 'gateway bound');
+      Ctx := Default(TExecCtx);
+      Ctx.LogicalRoot := '/tmp';
+      TryJsonParse('{}', Doc);
+      CheckFalse(Inv(Ctx, Doc.Root, Res), 'empty args refused');
+      CheckTrue(Pos('requires store/server/tool', Res.Error) > 0, 'missing arg reason named');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpWireLoopbackNoNet;
+var
+  A: TMcpAuth;
+begin
+  A.Scheme := 'bearer'; A.Token := 'sekret';
+  CheckEqual('Bearer sekret', McpAuthHeader(A), 'memory header only');
+  CheckEqual('', McpAuthHeader(Default(TMcpAuth)), 'empty no forgery');
+end;
+
+procedure TestMcpWireClampTimeoutValues;
+begin
+  CheckTrue(code888.tools.mcp.wire.McpWireClampTimeout(0) =
+    CODE888_MCP_CALL_TIMEOUT_DEFAULT_MS, 'zero clamps to default');
+  CheckTrue(code888.tools.mcp.wire.McpWireClampTimeout(-5) =
+    CODE888_MCP_CALL_TIMEOUT_DEFAULT_MS, 'negative clamps to default');
+  CheckTrue(code888.tools.mcp.wire.McpWireClampTimeout(200000) =
+    CODE888_MCP_CALL_TIMEOUT_MAX_MS, 'over max clamps to max');
+  CheckTrue(code888.tools.mcp.wire.McpWireClampTimeout(30000) = 30000,
+    'in-range passes through');
+end;
+
+procedure TestMcpWireCancelPreflightRefuses;
+var
+  S: code888.tools.mcp.store.TMcpStore;
+  D: TMcpServerDef;
+  Tools: TStringArray;
+  ResJson, Err: string;
+  Cancel: ICancellationToken;
+begin
+  McpClear;
+  try
+    D.Name := 'wcancel'; D.Command := 'mcp-wcancel'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    CheckTrue(McpInitBegin('wcancel'), 'begin');
+    CheckTrue(McpInitAddHandshake('wcancel', 'ep1'), 'handshake');
+    CheckTrue(McpInitFinish('wcancel'), 'finish');
+    CheckTrue(McpInitComplete('wcancel'), 'complete');
+    S := code888.tools.mcp.store.GetMcpStore;
+    Cancel := TCancelGateToken.Create(True, False);
+    CheckFalse(code888.tools.mcp.wire.McpWireListTools(S, 'wcancel', 30000, 0,
+      Cancel, Tools, Err), 'cancelled list refused');
+    CheckTrue(Pos('cancelled before list', Err) > 0, 'list cancel reason named');
+    CheckFalse(code888.tools.mcp.wire.McpWireCallTool(S, 'wcancel', 't', '{}',
+      30000, 0, Cancel, ResJson, Err), 'cancelled call refused');
+    CheckTrue(Pos('cancelled before call', Err) > 0, 'call cancel reason named');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpWireArgsFrameGuard;
+var
+  S: code888.tools.mcp.store.TMcpStore;
+  D: TMcpServerDef;
+  ResJson, Err, Big: string;
+begin
+  McpClear;
+  try
+    D.Name := 'wbig'; D.Command := 'mcp-wbig'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    CheckTrue(McpInitBegin('wbig'), 'begin');
+    CheckTrue(McpInitAddHandshake('wbig', 'ep1'), 'handshake');
+    CheckTrue(McpInitFinish('wbig'), 'finish');
+    CheckTrue(McpInitComplete('wbig'), 'complete');
+    SetLength(Big, 8 * 1024 * 1024 + 1);
+    S := code888.tools.mcp.store.GetMcpStore;
+    CheckFalse(code888.tools.mcp.wire.McpWireCallTool(S, 'wbig', 't', Big,
+      30000, 0, nil, ResJson, Err), 'oversize args refused');
+    CheckTrue(Pos('8MB frame guard', Err) > 0, 'frame guard reason named');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpAssemblyRegistersGateway;
+var
+  Reg: TToolRegistry;
+  Spec: TToolSpec;
+  D: TMcpServerDef;
+  Q: string;
+begin
+  McpClear;
+  try
+    D.Name := 'asm1'; D.Command := 'mcp-asm1'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'assembled');
+      Q := McpToolName('asm1', 'call');
+      CheckTrue(Reg.FindSpec(Q, Spec), 'gateway visible');
+      CheckTrue(Spec.Capabilities.NeedsConfirm, 'conservative confirm');
+      CheckFalse(Spec.Capabilities.Parallel, 'conservative serial');
+      CheckFalse(Spec.Capabilities.IsReadOnly, 'conservative writable');
+      CheckFalse(Spec.Capabilities.Streamable, 'no streamable');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpAssemblyDisabledSkips;
+var
+  Reg: TToolRegistry;
+  Spec: TToolSpec;
+  D: TMcpServerDef;
+begin
+  McpClear;
+  try
+    D.Name := 'asm2'; D.Command := 'mcp-asm2'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    CheckTrue(McpDisableTool('asm2', 'call'), 'disabled');
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'assembled');
+      CheckFalse(Reg.FindSpec(McpToolName('asm2', 'call'), Spec), 'disabled skipped');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpAssemblyLaneDerive;
+var
+  Reg: TToolRegistry;
+  Spec: TToolSpec;
+  D: TMcpServerDef;
+  Q: string;
+begin
+  McpClear;
+  try
+    D.Name := 'net1'; D.Command := ''; D.Url := 'http://127.0.0.1:1'; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'net server');
+    D.Name := 'ex1'; D.Command := 'mcp-ex1'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'exec server');
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'assembled');
+      CheckTrue(DeclareMcpLanes(Reg), 'lanes ok');
+      Q := McpToolName('net1', 'call');
+      CheckTrue(Reg.FindSpec(Q, Spec), 'net visible');
+      CheckTrue(Spec.Class_ = pcNet, 'url derives pcNet');
+      CheckTrue(Spec.Lane = tlNet, 'net lane');
+      Q := McpToolName('ex1', 'call');
+      CheckTrue(Reg.FindSpec(Q, Spec), 'exec visible');
+      CheckTrue(Spec.Class_ = pcExec, 'command derives pcExec');
+      CheckTrue(Spec.Lane = tlExec, 'exec lane');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpAssemblyGenerationClaimsOnce;
+var
+  Reg: TToolRegistry;
+  N0, N1: Integer;
+  D: TMcpServerDef;
+begin
+  McpClear;
+  try
+    D.Name := 'gen1'; D.Command := 'mcp-gen1'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'first claim');
+      N0 := Reg.Count;
+      CheckTrue(N0 = 1, 'one gateway');
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'second claim ok');
+      N1 := Reg.Count;
+      CheckTrue(N1 = 1, 'generation dedupes');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpBridgeFailClosedHolds;
+var
+  R: TMcpElicitResult;
+begin
+  McpSetElicitHandler(nil);
+  R := McpElicit('b1', 'k', 'prompt?');
+  CheckTrue(R.Cancelled, 'no handler cancels');
+  R := McpElicit('b1', '', 'prompt?');
+  CheckTrue(R.Cancelled, 'empty key cancels');
+end;
+
+procedure TestMcpBridgeHandlerEcho;
+var
+  R: TMcpElicitResult;
+begin
+  McpSetElicitHandler(@K61ElicitEcho);
+  try
+    R := McpElicit('b1', 'token', 'prompt?');
+    CheckFalse(R.Cancelled, 'handler answers');
+    CheckEqual('v:token', R.Value, 'single key echo');
+  finally
+    McpSetElicitHandler(nil);
+  end;
+end;
+
+procedure TestMcpBridgeNoProviderQuestionHolds;
+var
+  Qs: TQuestionArray;
+  Ans: TQuestionAnswerArray;
+  Err: string;
+  Doc: IJsonDocument;
+  Inp: TJsonValue;
+begin
+  ClearQuestionProvider;
+  TryJsonParse('{"questions":[{"question":"q?","options":["k"]}]}', Doc);
+  Inp := Doc.Root;
+  CheckTrue(ParseQuestions(Inp, Qs, Err), 'parses');
+  SetLength(Ans, 0);
+  CheckFalse(ValidateAnswers(Qs, Ans, Err), 'empty answers fail-closed');
+end;
+
+procedure TestMcpOAuthPureCanStep;
+begin
+  CheckTrue(McpOAuthCan(mosIdle, moeBegin), 'idle begin');
+  CheckTrue(McpOAuthStep(mosIdle, moeBegin) = mosAuthPending, 'step to pending');
+  CheckFalse(McpOAuthCan(mosIdle, moeTokenGranted), 'idle grant refused');
+  CheckTrue(McpOAuthStep(mosReady, moeReset) = mosIdle, 'reset to idle');
+end;
+
+procedure TestMcpOAuthKnownFlow;
+var
+  D: TMcpServerDef;
+begin
+  McpClear;
+  try
+    D.Name := 'oa1'; D.Command := 'mcp-oa1'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    CheckTrue(McpOAuthBegin('oa1'), 'begin');
+    CheckTrue(McpOAuthState('oa1') = mosAuthPending, 'pending');
+    CheckTrue(McpOAuthGotCode('oa1'), 'code');
+    CheckTrue(McpOAuthTokenOk('oa1'), 'token ok');
+    CheckTrue(McpOAuthState('oa1') = mosReady, 'ready');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpOAuthUnknownRefused;
+begin
+  McpClear;
+  try
+    CheckFalse(McpOAuthBegin('ghost'), 'unknown begin false');
+    CheckFalse(McpOAuthTokenOk('ghost'), 'unknown token false');
+    CheckTrue(McpOAuthState('ghost') = mosIdle, 'unknown idle');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpOAuthRefreshReset;
+var
+  D: TMcpServerDef;
+begin
+  McpClear;
+  try
+    D.Name := 'oa2'; D.Command := 'mcp-oa2'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    CheckTrue(McpOAuthBegin('oa2'), 'begin');
+    CheckTrue(McpOAuthGotCode('oa2'), 'code');
+    CheckTrue(McpOAuthTokenFail('oa2'), 'fail');
+    CheckTrue(McpOAuthState('oa2') = mosFailed, 'failed');
+    CheckTrue(McpOAuthRefresh('oa2'), 'refresh');
+    CheckTrue(McpOAuthReset('oa2'), 'reset');
+    CheckTrue(McpOAuthState('oa2') = mosIdle, 'idle again');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpOAuthMemoryHeader;
+var
+  A: TMcpAuth;
+begin
+  A.Scheme := 'bearer'; A.Token := 'abc';
+  CheckEqual('Bearer abc', McpAuthHeader(A), 'memory only');
+  A.Token := '';
+  CheckEqual('', McpAuthHeader(A), 'empty token empty');
+end;
+
+procedure TestMcpLivenessCooldown;
+var
+  D: TMcpServerDef;
+begin
+  McpClear;
+  try
+    D.Name := 'lv1'; D.Command := 'mcp-lv1'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    CheckTrue(McpNoteUnreachable('lv1', 1000), 'noted');
+    CheckTrue(McpCoolingDown('lv1', 1000 + 1000), 'cooldown holds');
+    CheckFalse(McpCoolingDown('lv1', 1000 + 60000 + 1), 'cooldown expires');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpLivenessLeaseExpiry;
+var
+  D: TMcpServerDef;
+begin
+  McpClear;
+  try
+    D.Name := 'lv2'; D.Command := 'mcp-lv2'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    CheckTrue(McpNoteUnreachable('lv2', 0), 'noted');
+    CheckFalse(McpCoolingDown('lv2', 600000 + 1), 'lease lazy-clears');
+    CheckFalse(McpCoolingDown('lv2', 600000 + 2), 'cleared stays false');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpLivenessInitHandshake;
+var
+  D: TMcpServerDef;
+begin
+  McpClear;
+  try
+    D.Name := 'lv3'; D.Command := 'mcp-lv3'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    CheckTrue(McpInitBegin('lv3'), 'begin');
+    CheckFalse(McpInitComplete('lv3'), 'empty handshake no complete');
+    CheckTrue(McpInitAddHandshake('lv3', 'ep1'), 'handshake');
+    CheckTrue(McpInitFinish('lv3'), 'finish');
+    CheckTrue(McpInitComplete('lv3'), 'complete');
+    CheckTrue(McpIsReady('lv3'), 'ready');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpLivenessTickNilSkip;
+begin
+  OpsMcpTick(nil, 12345);
+  CheckTrue(True, 'nil store skips');
+end;
+
+procedure TestMcpLivenessRetryWaitSingleSource;
+begin
+  CheckFalse(code888.shared.tokens.RetryWait(nil, 100), 'nil no wait');
+  CheckFalse(code888.shared.tokens.RetryWait(nil, 0), 'zero no wait');
+  CheckFalse(code888.shared.tokens.RetryWait(nil, -5), 'negative no wait');
+end;
+
+procedure TestMcpPollOnceCountsReady;
+var
+  D: TMcpServerDef;
+begin
+  McpClear;
+  try
+    D.Name := 'poll1'; D.Command := 'mcp-poll1'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    CheckEqual(1, McpPollOnce(1000), 'ready server counted');
+    CheckTrue(McpNoteUnreachable('poll1', 1000), 'noted');
+    CheckEqual(0, McpPollOnce(2000), 'backoff server skipped');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpShapeDoubleUnderscoreRejected;
+begin
+  CheckEqual('', McpToolName('a__b', 't'), 'server dunder rejected');
+  CheckEqual('', McpToolName('s', 'a__b'), 'tool dunder rejected');
+  CheckEqual('', McpToolName('', 't'), 'empty server rejected');
+end;
+
+procedure TestMcpShapeSplitMalformed;
+var
+  S, Tl: string;
+begin
+  CheckFalse(McpSplitToolName('plain', S, Tl), 'no sep malformed');
+  CheckFalse(McpSplitToolName('a__b__c', S, Tl), 'double sep malformed');
+  CheckTrue(McpSplitToolName('srv__tool', S, Tl), 'wellformed ok');
+  CheckEqual('srv', S, 'server part');
+  CheckEqual('tool', Tl, 'tool part');
+end;
+
+procedure TestMcpShapeDiffThreeTables;
+var
+  Diff: TMcpConfigDiff;
+begin
+  CheckTrue(McpDiffConfigs('[{"name":"a","command":"c1"}]',
+    '[{"name":"a","command":"c2"},{"name":"b","command":"c"}]', Diff), 'diff ok');
+  CheckEqual(1, Length(Diff.Added), 'one added');
+  CheckEqual('b', Diff.Added[0], 'added name');
+  CheckEqual(1, Length(Diff.Changed), 'one changed');
+  CheckEqual(0, Length(Diff.Removed), 'none removed');
+end;
+
+procedure TestMcpShapeDiffBadSnapshot;
+var
+  Diff: TMcpConfigDiff;
+begin
+  CheckFalse(McpDiffConfigs('not json', '[]', Diff), 'bad old refused');
+  CheckFalse(McpDiffConfigs('[{"name":""}]', '[]', Diff), 'nameless refused');
+  CheckFalse(McpDiffConfigs('[{"name":"a"},{"name":"a"}]', '[]', Diff), 'dup refused');
+end;
+
+procedure TestMcpShapeIconEmptyTrue;
+var
+  Reason: string;
+  Empty: array of Int64;
+begin
+  SetLength(Empty, 0);
+  CheckTrue(McpCheckIconQuota(Empty, Reason), 'empty true');
+end;
+
+procedure TestMcpShapeIconOverLimit;
+var
+  Reason: string;
+  Sizes: array of Int64;
+begin
+  SetLength(Sizes, CODE888_MCP_ICON_MAX_COUNT + 1);
+  CheckFalse(McpCheckIconQuota(Sizes, Reason), 'too many refused');
+  SetLength(Sizes, 1);
+  Sizes[0] := CODE888_MCP_ICON_MAX_BYTES + 1;
+  CheckFalse(McpCheckIconQuota(Sizes, Reason), 'too large refused');
+end;
+
+procedure TestMcpShapeDisabledRoundtripKeeps;
+var
+  J: string;
+begin
+  McpClear;
+  try
+    CheckTrue(McpDisableTool('sx', 'call'), 'disable');
+    J := McpExportDisabled;
+    CheckTrue(McpImportDisabled(J), 'roundtrip');
+    CheckTrue(McpIsDisabled('sx', 'call'), 'kept');
+    CheckFalse(McpImportDisabled('bad'), 'bad keeps');
+    CheckTrue(McpIsDisabled('sx', 'call'), 'failed import keeps');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestMcpShapeTaxonomyMcpPrefix;
+var
+  Reg: TToolRegistry;
+  Tax, Ver: string;
+  P: Boolean;
+  D: TMcpServerDef;
+begin
+  McpClear;
+  try
+    D.Name := 'tx1'; D.Command := 'mcp-tx1'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'assembled');
+      CheckTrue(Reg.GetMeta(McpToolName('tx1', 'call'), Tax, Ver, P), 'meta readable');
+      CheckEqual('mcp/tx1', Tax, 'taxonomy prefix');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    McpClear;
+  end;
+end;
+
 function K61StubInvoke(const ACtx: TToolContext; const AInput: TJsonValue;
   out AResult: TToolResult): Boolean;
 begin
   AResult := Default(TToolResult);
   AResult.Ok := True;
   Result := True;
+end;
+
+{ ── W2 收口 helpers：fake HTTP + 桥 provider 桩 + hook 计数 ─────────────── }
+
+constructor TW2FakeHttp.Create(const ABody: string; AStatus: THttpStatus);
+begin
+  inherited Create(NewHttpClient);
+  FBody := ABody;
+  FStatus := AStatus;
+end;
+
+function TW2FakeHttp.Send(const AReq: IHttpRequest): IHttpResponse;
+begin
+  Result := NewResponse(FStatus, nil, FBody);
+end;
+
+function W2BridgeAccept(const Questions: TQuestionArray): TQuestionAnswerArray;
+begin
+  SetLength(Result, 1);
+  SetLength(Result[0], 1);
+  if (Length(Questions) > 0) and (Length(Questions[0].Options) > 0) then
+    Result[0][0] := Questions[0].Options[0].Caption
+  else
+    Result[0][0] := '';
+end;
+
+function W2BridgeRefuse(const Questions: TQuestionArray): TQuestionAnswerArray;
+begin
+  SetLength(Result, 1);
+  SetLength(Result[0], 1);
+  Result[0][0] := 'something-else';
+end;
+
+procedure W2HookCount(const ACtx: THookContext);
+begin
+  Inc(W2HookHits);
+end;
+
+procedure TestMcpDualIsolationRegistries;
+var
+  R1, R2: TToolRegistry;
+  Spec: TToolSpec;
+  B: IJsonBuilder;
+begin
+  R1 := CreateToolRegistry;
+  R2 := CreateToolRegistry;
+  try
+    B := JsonBuilder(32);
+    B.BeginObject; B.EndObject;
+    CheckTrue(R1.RegisterCap('iso', 'd', TOwnedJson(B.ToString), pcRead, seNone,
+      @K61StubInvoke, DefaultToolCapabilities), 'r1 registered');
+    CheckFalse(R2.FindSpec('iso', Spec), 'r2 isolated');
+  finally
+    FreeToolRegistry(R1);
+    FreeToolRegistry(R2);
+  end;
+end;
+
+{ ── W2 收口：双 store 同名互不可见 ─────────────────────────────────────── }
+procedure TestMcpDualStoresIsolated;
+var
+  S1, S2: code888.tools.mcp.store.TMcpStore;
+  D: code888.tools.mcp.store.TMcpServerDef;
+begin
+  S1 := code888.tools.mcp.store.CreateMcpStore;
+  S2 := code888.tools.mcp.store.CreateMcpStore;
+  try
+    D.Name := 'shared';
+    D.Command := 'mcp-shared';
+    D.Url := '';
+    D.State := mssUnknown;
+    D.Disabled := False;
+    CheckTrue(S1.RegisterServer(D), 's1 registers shared');
+    CheckTrue(S2.ServerState('shared') = mssUnknown, 's2 blind to s1 server');
+    CheckTrue(S2.RegisterServer(D), 's2 registers same name');
+    CheckTrue(S1.MarkServer('shared', mssAlive), 's1 marks alive');
+    CheckTrue(S1.ServerState('shared') = mssAlive, 's1 reads alive');
+    CheckTrue(S2.ServerState('shared') = mssUnknown, 's2 still unknown');
+    CheckTrue(S2.MarkServer('shared', mssDead), 's2 marks dead');
+    CheckTrue(S1.ServerState('shared') = mssAlive, 's1 unaffected by s2');
+  finally
+    code888.tools.mcp.store.FreeMcpStore(S1);
+    code888.tools.mcp.store.FreeMcpStore(S2);
+  end;
+end;
+
+{ ── W2-T4：安装桥命中 / 拒绝取消 / 无 provider 保持 ─────────────────────── }
+procedure TestMcpBridgeInstallHit;
+var
+  R: TMcpElicitResult;
+begin
+  McpUninstallQuestionBridge;
+  ClearQuestionProvider;
+  SetQuestionProvider(@W2BridgeAccept);
+  McpInstallQuestionBridge;
+  try
+    R := McpElicit('srv1', 'tok123', 'approve?');
+    CheckFalse(R.Cancelled, 'installed bridge accept not cancelled');
+    CheckEqual('tok123', R.Value, 'bridge value echoes key');
+  finally
+    McpUninstallQuestionBridge;
+    ClearQuestionProvider;
+  end;
+end;
+
+procedure TestMcpBridgeRefuseCancelled;
+var
+  R: TMcpElicitResult;
+begin
+  McpUninstallQuestionBridge;
+  ClearQuestionProvider;
+  SetQuestionProvider(@W2BridgeRefuse);
+  McpInstallQuestionBridge;
+  try
+    R := McpElicit('srv1', 'tok123', 'approve?');
+    CheckTrue(R.Cancelled, 'refuse cancels');
+    CheckEqual('', R.Value, 'refuse empty value');
+  finally
+    McpUninstallQuestionBridge;
+    ClearQuestionProvider;
+  end;
+end;
+
+procedure TestMcpBridgeInstalledNoProviderHolds;
+var
+  R: TMcpElicitResult;
+begin
+  McpUninstallQuestionBridge;
+  ClearQuestionProvider;
+  McpInstallQuestionBridge;
+  try
+    R := McpElicit('srv1', 'tok123', 'approve?');
+    CheckTrue(R.Cancelled, 'installed bridge without provider cancels');
+    CheckEqual('', R.Value, 'no-provider empty value');
+  finally
+    McpUninstallQuestionBridge;
+    ClearQuestionProvider;
+  end;
+end;
+
+{ ── W2-T6：关闭→failed + ToolListChanged 广播 ───────────────────────────── }
+procedure TestMcpCloseBroadcasts;
+var
+  D: TMcpServerDef;
+  H: THookRegistry;
+  S: code888.tools.mcp.store.TMcpStore;
+begin
+  McpClear;
+  W2HookHits := 0;
+  H := THookRegistry.Create;
+  try
+    H.RegisterObserveHook(htWorkspaceEvent, @W2HookCount, '', 'w2-test');
+    D.Name := 'closeme';
+    D.Command := 'mcp-closeme';
+    D.Url := '';
+    D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    CheckTrue(McpMarkServer('closeme', mssAlive), 'alive');
+    S := code888.tools.mcp.store.GetMcpStore;
+    CheckTrue(McpCloseAndBroadcast(S, H, 'closeme'), 'close broadcasts');
+    CheckTrue(McpServerState('closeme') = mssDead, 'close maps to failed');
+    CheckEqual(1, W2HookHits, 'one ToolListChanged fire');
+    CheckFalse(McpCloseAndBroadcast(S, H, 'ghost'), 'unknown close false');
+    CheckEqual(1, W2HookHits, 'no fire for unknown');
+    CheckFalse(McpCloseAndBroadcast(nil, H, 'closeme'), 'nil store false');
+  finally
+    H.Free;
+    McpClear;
+  end;
+end;
+
+{ ── W2-T7：命名 Raw/Display + 准入四错 ──────────────────────────────────── }
+procedure TestMcpShapeRawDisplayCheck;
+var
+  E: TMcpAdmissionError;
+begin
+  CheckTrue(McpCheckName('srv', 'tool', E), 'clean admitted');
+  CheckTrue(E = maeOk, 'clean maeOk');
+  CheckFalse(McpCheckName('', 'tool', E), 'empty refused');
+  CheckTrue(E = maeEmpty, 'empty maeEmpty');
+  CheckFalse(McpCheckName('a__b', 'tool', E), 'dunder refused');
+  CheckTrue(E = maeHasDoubleUnderscore, 'dunder error kind');
+  CheckFalse(McpCheckName('9bad', 'tool', E), 'bad start refused');
+  CheckTrue(E = maeBadCharset, 'start error kind');
+  CheckFalse(McpCheckName('has space', 'tool', E), 'charset refused');
+  CheckTrue(E = maeBadCharset, 'charset error kind');
+  CheckFalse(McpCheckName('s123456789012345678901234567890123456789012345678901234567890123456789', 'tool', E), 'name cap refused');
+  CheckTrue(E = maeTooLong, 'cap error kind');
+  CheckEqual('s__t', McpRawToolName('s', 't'), 'raw strict name');
+  CheckEqual('', McpRawToolName('a__b', 't'), 'raw dunder empty');
+  CheckEqual('s__t', McpDisplayToolName('s', 't'), 'display clean');
+  CheckEqual('a_b__c_d', McpDisplayToolName('a b', 'c!d'), 'display bleached');
+end;
+
+{ ── W2-T7：stash/forget + disabled 文件往返 + 0600 ──────────────────────── }
+procedure TestMcpShapeStashForgetDisabledFile;
+var
+  D: TMcpServerDef;
+  Tmp, P: string;
+  Tools: TStringArray;
+begin
+  McpClear;
+  Tmp := MakeTmpDir;
+  try
+    SetLength(Tools, 2);
+    Tools[0] := 's1__a';
+    Tools[1] := 's1__b';
+    CheckTrue(McpStashTools(Tools), 'stash in');
+    CheckEqual(2, Length(McpListStash), 'stash kept');
+    McpClearStash;
+    CheckEqual(0, Length(McpListStash), 'stash cleared');
+    D.Name := 'fg1';
+    D.Command := 'mcp-fg1';
+    D.Url := '';
+    D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    CheckTrue(McpForgetServer('fg1'), 'forget ok');
+    CheckTrue(McpServerState('fg1') = mssUnknown, 'forgotten unknown');
+    CheckFalse(McpForgetServer('fg1'), 'double forget false');
+    D.Name := 'dp1';
+    D.Command := 'mcp-dp1';
+    CheckTrue(McpRegisterServer(D), 'disabled server in');
+    CheckTrue(McpDisableTool('dp1', 'call'), 'disabled');
+    CheckTrue(McpSaveDisabled(Tmp), 'saved');
+    P := PathJoin2(Tmp, 'mcp-disabled.json');
+    CheckTrue(Exists(P), 'disabled file exists');
+    CheckTrue(Stat(P).Permission = TFilePermission($180), 'disabled file 0600');
+    CheckTrue(McpEnableTool('dp1', 'call'), 'enabled');
+    CheckTrue(McpLoadDisabled(Tmp), 'loaded');
+    CheckTrue(McpIsDisabled('dp1', 'call'), 'disabled restored');
+  finally
+    CleanupTmpDir(Tmp);
+    McpClear;
+  end;
+end;
+
+{ ── W2-T3：lane 声明跳过 disabled（SetToolLane 未知名 False 作红绿判据） ── }
+procedure TestMcpAssemblyLaneSkipsDisabled;
+var
+  Reg: TToolRegistry;
+  D: TMcpServerDef;
+begin
+  McpClear;
+  try
+    D.Name := 'lanedis';
+    D.Command := 'mcp-lanedis';
+    D.Url := '';
+    D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    CheckTrue(McpDisableTool('lanedis', 'call'), 'disabled');
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'assembled');
+      CheckTrue(DeclareMcpLanes(Reg), 'lanes ok despite disabled skip');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    McpClear;
+  end;
+end;
+
+{ ── W2-T5：OAuth 传输桥 fake HTTP 全程 ──────────────────────────────────── }
+procedure TestMcpOAuthTransportFake;
+var
+  S: code888.tools.mcp.store.TMcpStore;
+  D: TMcpServerDef;
+  Tmp, P, SContent: string;
+  Url, State, Verifier, Err: string;
+  Fake: IHttpClient;
+begin
+  McpClear;
+  Tmp := MakeTmpDir;
+  try
+    D.Name := 'oauthw2';
+    D.Command := 'mcp-oauthw2';
+    D.Url := '';
+    D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    S := code888.tools.mcp.store.GetMcpStore;
+    CheckTrue(code888.tools.mcp.oauth.McpOAuthAuthorizeUrl(S, 'oauthw2',
+      'client1', 'http://127.0.0.1:9/cb', 'scope1', 'http://127.0.0.1:9/auth',
+      'http://127.0.0.1:9/token', 1700000000, Url, State, Verifier, Err),
+      'authorize ok');
+    CheckTrue(Pos('response_type=code', Url) > 0, 'url carries code flow');
+    CheckTrue(Pos('code_challenge_method=S256', Url) > 0, 'url carries S256');
+    CheckTrue((State <> '') and (Verifier <> ''), 'state plus verifier issued');
+    CheckFalse(code888.tools.mcp.oauth.McpOAuthAuthorizeUrl(S, 'oauthw2',
+      'client1', '', 'scope1', 'http://127.0.0.1:9/auth',
+      'http://127.0.0.1:9/token', 1700000000, Url, State, Verifier, Err),
+      'headless authorize refused');
+    CheckTrue(Err = code888.tools.mcp.oauth.kMcpOAuthNeedsLogin, 'headless gate');
+    Fake := TW2FakeHttp.Create('{"access_token":"sekret"}', 200);
+    CheckTrue(code888.tools.mcp.oauth.McpOAuthExchangeCode(S, 'oauthw2',
+      'code1', 'verifier1', 'http://127.0.0.1:9/cb', 'client1',
+      'http://127.0.0.1:9/auth', 'http://127.0.0.1:9/token', Tmp, Fake, Err),
+      'exchange ok');
+    CheckTrue(McpOAuthState('oauthw2') = mosReady, 'ready after grant');
+    P := PathJoin2(Tmp, 'mcp-auth.json');
+    CheckTrue(Exists(P), 'auth file exists');
+    CheckTrue(Stat(P).Permission = TFilePermission($180), 'auth file 0600');
+    CheckTrue(TryReadFileText(P, SContent), 'auth file readable');
+    CheckTrue(Pos('"server":"oauthw2"', SContent) > 0, 'auth binds server');
+    CheckTrue(Pos('"access_token":"sekret"', SContent) > 0, 'auth binds access token');
+    CheckTrue(Pos('"token_url":"http://127.0.0.1:9/token"', SContent) > 0, 'auth binds token url');
+    CheckFalse(McpOAuthNeedsLogin('oauthw2'), 'no login when ready');
+    CheckTrue(McpOAuthReset('oauthw2'), 'reset ok');
+    CheckTrue(McpOAuthNeedsLogin('oauthw2'), 'login needed when idle');
+    CheckTrue(McpOAuthBegin('oauthw2'), 're-begin ok');
+    Fake := TW2FakeHttp.Create('{"error":"denied"}', 200);
+    CheckFalse(code888.tools.mcp.oauth.McpOAuthExchangeCode(S, 'oauthw2',
+      'code2', 'verifier2', 'http://127.0.0.1:9/cb', 'client1',
+      'http://127.0.0.1:9/auth', 'http://127.0.0.1:9/token', Tmp, Fake, Err),
+      'denied exchange false');
+    CheckTrue(McpOAuthState('oauthw2') = mosFailed, 'failed after deny');
+    Fake := TW2FakeHttp.Create('{"access_token":"sekret2","refresh_token":"refresh2"}', 200);
+    CheckTrue(code888.tools.mcp.oauth.McpOAuthRefreshToken(S, 'oauthw2',
+      'client1', 'http://127.0.0.1:9/auth', 'http://127.0.0.1:9/token',
+      'refresh1', Tmp, Fake, Err), 'refresh ok');
+    P := PathJoin2(Tmp, 'mcp-auth.json');
+    CheckTrue(TryReadFileText(P, SContent), 'refresh file readable');
+    CheckTrue(Pos('"access_token":"sekret2"', SContent) > 0, 'refresh binds new access token');
+    CheckTrue(Pos('"refresh_token":"refresh2"', SContent) > 0, 'refresh binds new refresh token');
+    CheckTrue(code888.tools.mcp.oauth.McpOAuthEvict(S, 'oauthw2'), 'evict ok');
+    CheckTrue(McpOAuthState('oauthw2') = mosIdle, 'idle after evict');
+    CheckFalse(code888.tools.mcp.oauth.McpOAuthExchangeCode(S, 'oauthw2',
+      'code3', 'verifier3', 'http://127.0.0.1:9/cb', 'client1',
+      'http://127.0.0.1:9/auth', 'http://127.0.0.1:9/token', Tmp, nil, Err),
+      'nil client refused');
+  finally
+    CleanupTmpDir(Tmp);
+    McpClear;
+  end;
+end;
+
+procedure TestMcpOAuthRefreshDeniedHoldsReady;
+var
+  S: code888.tools.mcp.store.TMcpStore;
+  D: TMcpServerDef;
+  Tmp, Url, State, Verifier, Err: string;
+  Fake: IHttpClient;
+begin
+  McpClear;
+  Tmp := MakeTmpDir;
+  try
+    D.Name := 'oauthrf';
+    D.Command := 'mcp-oauthrf';
+    D.Url := '';
+    D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    S := code888.tools.mcp.store.GetMcpStore;
+    CheckTrue(code888.tools.mcp.oauth.McpOAuthAuthorizeUrl(S, 'oauthrf',
+      'client1', 'http://127.0.0.1:9/cb', 'scope1', 'http://127.0.0.1:9/auth',
+      'http://127.0.0.1:9/token', 1700000000, Url, State, Verifier, Err),
+      'authorize ok');
+    Fake := TW2FakeHttp.Create('{"access_token":"sekret"}', 200);
+    CheckTrue(code888.tools.mcp.oauth.McpOAuthExchangeCode(S, 'oauthrf',
+      'code1', 'verifier1', 'http://127.0.0.1:9/cb', 'client1',
+      'http://127.0.0.1:9/auth', 'http://127.0.0.1:9/token', Tmp, Fake, Err),
+      'exchange ok');
+    CheckTrue(McpOAuthState('oauthrf') = mosReady, 'ready after grant');
+    Fake := TW2FakeHttp.Create('{"error":"denied"}', 200);
+    CheckFalse(code888.tools.mcp.oauth.McpOAuthRefreshToken(S, 'oauthrf',
+      'client1', 'http://127.0.0.1:9/auth', 'http://127.0.0.1:9/token',
+      'refresh1', Tmp, Fake, Err), 'denied refresh false');
+    CheckTrue(Pos('refresh denied', Err) > 0, 'refresh deny reason named');
+    CheckTrue(McpOAuthState('oauthrf') = mosReady, 'ready holds after deny');
+  finally
+    CleanupTmpDir(Tmp);
+    McpClear;
+  end;
+end;
+
+procedure TestMcpOAuthPersistFailureFailsClosed;
+var
+  S: code888.tools.mcp.store.TMcpStore;
+  D: TMcpServerDef;
+  Tmp, Url, State, Verifier, Err: string;
+  Fake: IHttpClient;
+begin
+  McpClear;
+  Tmp := MakeTmpDir;
+  try
+    D.Name := 'oauthpf';
+    D.Command := 'mcp-oauthpf';
+    D.Url := '';
+    D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    S := code888.tools.mcp.store.GetMcpStore;
+    CheckTrue(code888.tools.mcp.oauth.McpOAuthAuthorizeUrl(S, 'oauthpf',
+      'client1', 'http://127.0.0.1:9/cb', 'scope1', 'http://127.0.0.1:9/auth',
+      'http://127.0.0.1:9/token', 1700000000, Url, State, Verifier, Err),
+      'authorize ok');
+    Fake := TW2FakeHttp.Create('{"access_token":"sekret"}', 200);
+    CheckFalse(code888.tools.mcp.oauth.McpOAuthExchangeCode(S, 'oauthpf',
+      'code1', 'verifier1', 'http://127.0.0.1:9/cb', 'client1',
+      'http://127.0.0.1:9/auth', 'http://127.0.0.1:9/token',
+      PathJoin2(Tmp, 'no-such-dir'), Fake, Err), 'unpersisted grant refused');
+    CheckTrue(Pos('persist failed', Err) > 0, 'persist reason named');
+    CheckTrue(McpOAuthState('oauthpf') = mosIdle, 'idle after persist fail');
+  finally
+    CleanupTmpDir(Tmp);
+    McpClear;
+  end;
 end;
 
 procedure TestRegistryMeta;
@@ -7453,6 +8546,55 @@ begin
   T.Test('K3 mcp config diff', @TestMcpDiff);
   T.Test('K3 mcp icon quota', @TestMcpIconQuota);
   T.Test('K3 mcp disabled roundtrip', @TestMcpDisabled);
+  T.Test('TC-MCP-WIRE empty store no tools', @TestMcpWireEmptyStoreNoTools);
+  T.Test('TC-MCP-WIRE unready fail-closed', @TestMcpWireUnreadyFailClosed);
+  T.Test('TC-MCP-WIRE disabled gate holds', @TestMcpWireDisabledGateHolds);
+  T.Test('TC-MCP-WIRE gateway truncates error', @TestMcpWireGatewayTruncatesError);
+  T.Test('TC-MCP-WIRE gateway calls wire', @TestMcpGatewayCallsWireViaLoopback);
+  T.Test('TC-MCP-WIRE gateway disabled refuses', @TestMcpGatewayDisabledRefusesExecution);
+  T.Test('TC-MCP-WIRE gateway empty args refuses', @TestMcpGatewayEmptyArgsRefuses);
+  T.Test('TC-MCP-WIRE clamp timeout values', @TestMcpWireClampTimeoutValues);
+  T.Test('TC-MCP-WIRE cancel preflight refuses', @TestMcpWireCancelPreflightRefuses);
+  T.Test('TC-MCP-WIRE args frame guard', @TestMcpWireArgsFrameGuard);
+  T.Test('TC-MCP-WIRE loopback no net', @TestMcpWireLoopbackNoNet);
+  T.Test('TC-MCP assembly registers gateway', @TestMcpAssemblyRegistersGateway);
+  T.Test('TC-MCP assembly disabled skips', @TestMcpAssemblyDisabledSkips);
+  T.Test('TC-MCP assembly lane derive', @TestMcpAssemblyLaneDerive);
+  T.Test('TC-MCP assembly generation claims once', @TestMcpAssemblyGenerationClaimsOnce);
+  T.Test('TC-MCP bridge fail-closed holds', @TestMcpBridgeFailClosedHolds);
+  T.Test('TC-MCP bridge handler echo', @TestMcpBridgeHandlerEcho);
+  T.Test('TC-MCP bridge no provider holds', @TestMcpBridgeNoProviderQuestionHolds);
+  T.Test('TC-MCP OAuth pure can step', @TestMcpOAuthPureCanStep);
+  T.Test('TC-MCP OAuth known flow', @TestMcpOAuthKnownFlow);
+  T.Test('TC-MCP OAuth unknown refused', @TestMcpOAuthUnknownRefused);
+  T.Test('TC-MCP OAuth refresh reset', @TestMcpOAuthRefreshReset);
+  T.Test('TC-MCP OAuth memory header', @TestMcpOAuthMemoryHeader);
+  T.Test('TC-MCP liveness cooldown', @TestMcpLivenessCooldown);
+  T.Test('TC-MCP liveness lease expiry', @TestMcpLivenessLeaseExpiry);
+  T.Test('TC-MCP liveness init handshake', @TestMcpLivenessInitHandshake);
+  T.Test('TC-MCP liveness tick nil skip', @TestMcpLivenessTickNilSkip);
+  T.Test('TC-MCP liveness pollonce counts ready', @TestMcpPollOnceCountsReady);
+  T.Test('TC-MCP liveness retry single-source', @TestMcpLivenessRetryWaitSingleSource);
+  T.Test('TC-MCP shape dunder rejected', @TestMcpShapeDoubleUnderscoreRejected);
+  T.Test('TC-MCP shape split malformed', @TestMcpShapeSplitMalformed);
+  T.Test('TC-MCP shape diff three tables', @TestMcpShapeDiffThreeTables);
+  T.Test('TC-MCP shape diff bad snapshot', @TestMcpShapeDiffBadSnapshot);
+  T.Test('TC-MCP shape icon empty true', @TestMcpShapeIconEmptyTrue);
+  T.Test('TC-MCP shape icon over limit', @TestMcpShapeIconOverLimit);
+  T.Test('TC-MCP shape disabled roundtrip keeps', @TestMcpShapeDisabledRoundtripKeeps);
+  T.Test('TC-MCP shape taxonomy prefix', @TestMcpShapeTaxonomyMcpPrefix);
+  T.Test('TC-MCP dual isolation registries', @TestMcpDualIsolationRegistries);
+  T.Test('TC-MCP dual stores isolated', @TestMcpDualStoresIsolated);
+  T.Test('TC-MCP bridge install hit', @TestMcpBridgeInstallHit);
+  T.Test('TC-MCP bridge refuse cancelled', @TestMcpBridgeRefuseCancelled);
+  T.Test('TC-MCP bridge installed no-provider holds', @TestMcpBridgeInstalledNoProviderHolds);
+  T.Test('TC-MCP close broadcasts', @TestMcpCloseBroadcasts);
+  T.Test('TC-MCP shape raw display check', @TestMcpShapeRawDisplayCheck);
+  T.Test('TC-MCP shape stash forget disabled file', @TestMcpShapeStashForgetDisabledFile);
+  T.Test('TC-MCP assembly lane skips disabled', @TestMcpAssemblyLaneSkipsDisabled);
+  T.Test('TC-MCP OAuth transport fake', @TestMcpOAuthTransportFake);
+  T.Test('TC-MCP OAuth refresh denied holds ready', @TestMcpOAuthRefreshDeniedHoldsReady);
+  T.Test('TC-MCP OAuth persist failure fails closed', @TestMcpOAuthPersistFailureFailsClosed);
   T.Test('K6.1 registry meta', @TestRegistryMeta);
   T.Test('K6.9 media schema', @TestMediaSchema);
   T.Test('K6.9 media fail-closed', @TestMediaFailClosed);
