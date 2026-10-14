@@ -7864,6 +7864,7 @@ git status --short && git worktree list
 - 完成标准 A-G6：注记存在 + 双门绿。
 
 ### T-G7 shed 对账复核（G-G17，P1，复核后定，A/B 二选一落盘时定）
+> 执行状态（补刀 2026-10-14）：已定 **A** 落码——等位满分支委托 `DaemonShedWaitersFull` 同体（`daemon.pas` 声明/实体/调用点三处），门测 `TestDaemonShedWaitersFull` 直驱三件绿，详见 CONTRACT ⑤行 F-series 冻结行；下述 A/B 为计划原文保留。
 - 问题：等位满分支是否漏记待复核 + 两域对账无注记。
 - 根因：两域记数分工未文档化。
 - 目标形态（落盘执行时二选一）：A（漏记）：等位满分支补 `RecordDaemonShedTenant` + 断言 2 行；B（有意分工）：冻结 1 行“等位满走 TurnStat 不进租户桶，租户口径以 `('local',tenant)` 为准”。不悬空。
@@ -7944,7 +7945,7 @@ git status --short && git worktree list
 - 全量 `make test` 本轮未重跑 `[未验证]`（待收尾 load 回落后；以 G5 收尾为准）。
 - `core.text.conv.Trim` 是否及 tab/换行 `[未验证]`（T-G2 纯面断言落盘时以实测为准，不符则转声明行）。
 - `RelayAuditCountByKind/HasKind` 是否带 tenant 参全形 `[未验证]`（T-G3 审计分离断言以符号复核为准，不预设签名）。
-- `daemon.pas` 等位满分支是否漏记 `[待复核]`（T-G7 落盘执行时定 A/B，不悬空）。
+- `daemon.pas` 等位满分支是否漏记 `[已定A落码，待复核关闭]`（T-G7 执行状态见上；`DaemonShedWaitersFull` 三处 + `TestDaemonShedWaitersFull` 绿）。
 - `cli.support.pas:393` Effective 调用上下文 `[未读]`（T-G1 加注释前复核，不预设语义）。
 - codex MASQUE metrics 全貌、opencode/grok 数值表 `[未验证]`（未通读，不引为证据；本章不依赖）。
 - 2 租户×128 真桶并发、hub DB 90d、窗口均值后继 `[未验证]`（沿 §13.1⑤⑥另刀，本章只留重入判据）。
