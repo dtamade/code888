@@ -23,7 +23,8 @@ uses
   code888.runtime.state,
   code888.runtime.request,
   code888.runtime.subagent,
-  code888.runtime.hosts;
+  code888.runtime.hosts,
+  code888.tools.mcp.store;
 
 type
   TOpsStreamCallback = procedure(const ADelta: TStreamDelta);
@@ -160,6 +161,9 @@ type
     function CompactionSucceedAuto: Boolean;
     procedure DoFail;
   end;
+
+{ W2-T6 MCP tick entry (consumes store.PollOnce; nil-store skip). }
+procedure OpsMcpTick(AStore: TMcpStore; ANowMs: Int64);
 
 implementation
 
@@ -615,6 +619,12 @@ begin
   if (FShared = nil) or (FShared.State = nil) then
     Exit;
   FShared.State.SetState(seFailed);
+end;
+
+procedure OpsMcpTick(AStore: TMcpStore; ANowMs: Int64);
+begin
+  if AStore = nil then Exit;
+  AStore.PollOnce(ANowMs);
 end;
 
 end.

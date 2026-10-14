@@ -344,7 +344,7 @@
 | **D25** 目录名与 class；Phase3 必达集（GitDiff 显式占位） | TC-FUNC/DOMAIN 与 ReadFile/Git*/Write/Exec |
 | **D6** Read 并行；Write/Exec/Net/Meta 串行 | TC-EDGE-006/007, TC-DOMAIN-002 |
 | **D2** Exec 受控例外 | TC-INV-003, TC-EDGE-008 |
-| CONTRACT §6.1 E3 路径锁 | TC-FLOCK-001..007（test_tools：模式/读共享/写独占/写优先/取消超时/规范化/清槽复用；实现态 241 用例，实测 241/0/0） |
+| CONTRACT §6.1 E3 路径锁 | TC-FLOCK-001..007（test_tools：模式/读共享/写独占/写优先/取消超时/规范化/清槽复用；实现态 324 用例，实测 324/0/0） |
 
 ### 路径锁门测（tests/tools/test_tools.lpr，E3）
 
@@ -391,6 +391,55 @@
 | TC-TERM-008 tool refuses no sandbox（P2-3b-tool） | 空沙箱规格 create 拒建（具名 no sandbox spec，不降级裸 shell） |
 | TC-TERM-009 tool create read kill（P2-3b-tool） | 工具入口 create→read 回放标记（expired=false）→snapshot 自退→kill→表归零→读旧 id 拒 + 未知 op 拒 |
 | TC-TERM-010 tool bad ops（P2-3b-tool） | 重复 id 拒建；kill 清理后表归零无泄漏；窄/胖双绑定 + 注册表 20 |
+| TC-MCP-WIRE-001 empty store no tools | 空库 `RegisterMcpToolsTo` 即 True 且零注册（Loopback，无真网） |
+| TC-MCP-WIRE-002 unready fail-closed | 未 `McpIsReady` 即不可调用（具名，不抛） |
+| TC-MCP-WIRE-003 disabled gate holds | `McpDisable/Enable/IsDisabled` 登记往返（Loopback） |
+| TC-MCP-WIRE-004 gateway truncates error | 网关 stub 经 `McpIsDisabled` 前门 + `TruncateToolResult`（阶段前缀） |
+| TC-MCP-WIRE-005 loopback no net | 内存 bearer 头仅内存；空即空头，无真网（Loopback） |
+| TC-MCP-WIRE-006 gateway calls wire | 网关经 `McpWireCallTool` 真传输：Loopback connect+ready 后调用成功 Ok（`call` 工具名由注册 qualified 名派生处回填，`args`/`arguments` 透传，`{}` 缺省；失败具名 fail-closed） |
+| TC-MCP-WIRE gateway disabled refuses | 禁用后直调网关即 False + disabled 具名（执行层门） |
+| TC-MCP-WIRE gateway empty args refuses | 空参直调即 False + requires 具名 |
+| TC-MCP-WIRE clamp timeout values | 0/负→缺省 30s，超帽→120s，域内直通 |
+| TC-MCP-WIRE cancel preflight refuses | 预取消 list/call 即 False + cancelled 具名 |
+| TC-MCP-WIRE args frame guard | 超 8MB 入参即 False + frame guard 具名 |
+| TC-MCP-ASM-001 registers gateway | 快照→`server__call` 可见；caps 保守（confirm 真/serial/非只读/非流式） |
+| TC-MCP-ASM-002 disabled skips | disabled→跳过注册（未注册即不可见） |
+| TC-MCP-ASM-003 lane derive | `Url非空→pcNet/tlNet` 否则 `pcExec/tlExec`（`DeclareMcpLanes` 单源） |
+| TC-MCP-ASM-004 generation claims once | 同代际二次认领去重（仅拆装变化 server） |
+| TC-MCP-BRIDGE-001 fail-closed holds | 无 handler/空 key 即取消（旧两态保持绿） |
+| TC-MCP-BRIDGE-002 handler echo | 单键回显（单题单选语义） |
+| TC-MCP-BRIDGE-003 no provider holds | 无 provider 空答 fail-closed（Question 桥，复用 approval） |
+| TC-MCP-OAUTH-001 pure can step | `McpOAuthCan/Step` 纯函数迁移（无传输） |
+| TC-MCP-OAUTH-002 known flow | 已知服务器 Begin→Code→TokenOk→Ready（Loopback） |
+| TC-MCP-OAUTH-003 unknown refused | 未知服务器一律 False/Idle（不抛） |
+| TC-MCP-OAUTH-004 refresh reset | Failed→Refresh→Reset→Idle（Loopback） |
+| TC-MCP-OAUTH-005 memory header | 内存头仅内存；空 token 即空头（不落盘/日志） |
+| TC-MCP-LIVE-001 cooldown | fake 时刻注入；cooldown 内真、过期假 |
+| TC-MCP-LIVE-002 lease expiry | 超 lease 惰清后恒假（fake clock） |
+| TC-MCP-LIVE-003 init handshake | 空集不 Complete；有集才 Ready（fake） |
+| TC-MCP-LIVE-004 tick nil skip | `OpsMcpTick(nil)` 即跳过（runtime tick 1 用例同断言） |
+| TC-MCP-LIVE-005 retry single-source | `RetryWait` 留 `shared.tokens`（nil/非正吸收，fake） |
+| TC-MCP liveness pollonce counts ready | Ready 计 1，backoff 跳过计 0（fake 时刻） |
+| TC-MCP-SHAPE-001 dunder rejected | `__` 歧义/空段即 `''`（限定名冻结） |
+| TC-MCP-SHAPE-002 split malformed | 非恰一 `__`/空段即 False（不抛） |
+| TC-MCP-SHAPE-003 diff three tables | Added/Removed/Changed 三名表（同名比 command/url） |
+| TC-MCP-SHAPE-004 diff bad snapshot | 非法/无名/重名即 False（不抛） |
+| TC-MCP-SHAPE-005 icon empty true | 空集即真（配额 pin 走 version 单源） |
+| TC-MCP-SHAPE-006 icon over limit | 超数/超单图即 False + 具名理由（Loopback） |
+| TC-MCP-SHAPE-007 disabled roundtrip keeps | Export/Import 往返保持；失败保持原登记 |
+| TC-MCP-SHAPE-008 taxonomy prefix | `SetMeta` 写入 `mcp/<server>`（`GetMeta` 可查） |
+| TC-MCP-ISO-001 dual stores isolated | 双 `TMcpStore` 同名注册互不可见（per-session 隔离） |
+| TC-MCP dual isolation registries | 双注册表同名装配互不可见（装配层隔离） |
+| TC-MCP-BRIDGE-004 install hit | 安装桥 + provider 作答即 `Value=Key` 非取消（默认未安装） |
+| TC-MCP-BRIDGE-005 refuse cancelled | provider 误答即取消空值（fail-closed） |
+| TC-MCP-BRIDGE-006 installed no-provider holds | 已安装桥无 provider 仍取消（不抛） |
+| TC-MCP-LIVE-006 close broadcasts | `McpCloseAndBroadcast` 置 failed + `ToolListChanged` 经 hooks 既有扇出 |
+| TC-MCP-SHAPE-009 raw display check | Raw 严格/Display 漂白；准入四错（empty/dunder/charset/toolong） |
+| TC-MCP-SHAPE-010 stash forget disabled file | stash/forget 级联；disabled 文件往返 + `0600` 位 |
+| TC-MCP-ASM-005 lane skips disabled | lane 声明跳过 disabled（未知名 `SetToolLane` False 作判据） |
+| TC-MCP-OAUTH-006 transport fake | fake HTTP 全程：URL/state → 交换落盘 `0600` → 拒绝进 failed → 刷新 → 驱逐 Idle |
+| TC-MCP OAuth refresh denied holds ready | 刷新被拒即 False + Ready 保持（不对称钉死） |
+| TC-MCP OAuth persist failure fails closed | 落盘失败即 False + 回 Idle（成功含持久化） |
 
 ---
 

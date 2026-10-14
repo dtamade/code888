@@ -16,13 +16,36 @@ unit code888.tools.assemble;
 interface
 
 uses
+  nextpas.core.base,
   nextpas.core.json,
   code888.protocol.types,
   code888.protocol,
+  code888.hooks,
   code888.tools.base,
-  code888.tools.registry;
+  code888.tools.registry,
+  code888.tools.mcp.store;
 
 function RegisterPhase3ToolsTo(AReg: TToolRegistry): Boolean;
+
+{ W2-T3 MCP dynamic assembly (stdio-first; AStore=nil uses default store). }
+function RegisterMcpToolsTo(AReg: TToolRegistry; AStore: TMcpStore = nil): Boolean;
+function DeclareMcpLanes(AReg: TToolRegistry; AStore: TMcpStore = nil): Boolean;
+
+{ W2-T4 elicitation→Question bridge (reg layer; base cannot depend on
+  question impl). Single question {Header:Server, Text:Prompt,
+  Options:[{Caption:Key}]} single-select; accept maps to Value=Key +
+  not-cancelled, refuse/no-provider/invalid maps to cancelled fail-closed.
+  Default not installed (fail-closed holds); install/uninstall mirror
+  SetQuestionProvider startup semantics. No new TUI modal. }
+function McpElicitBridgeToQuestion(const AReq: TMcpElicitRequest): TMcpElicitResult;
+procedure McpInstallQuestionBridge;
+procedure McpUninstallQuestionBridge;
+
+{ W2-T6 close→failed + ToolListChanged broadcast via hooks existing fanout
+  (htWorkspaceEvent kind 'ToolListChanged'; no new THookType). Composes
+  wire close (transport) + store NoteClosed (failed + flight clear). }
+function McpCloseAndBroadcast(AStore: TMcpStore; AHooks: THookRegistry;
+  const AServer: string): Boolean;
 
 { D2-T4b：全量显式 lane 声明单源（装配尾部下达；值与 SchedChannelOf
   启发输出 1:1 对齐，任一标错即门测 TestLaneTableAgreement 转红。
@@ -34,6 +57,10 @@ implementation
 
 uses
   nextpas.core.json.builder,
+  nextpas.core.json.types,
+  nextpas.core.json.value,
+  nextpas.core.time,
+  code888.version,
   code888.tools.fs,
   code888.tools.git,
   code888.tools.exec,
@@ -44,7 +71,11 @@ uses
   code888.tools.lsp,
   code888.tools.skill,
   code888.tools.fetch,
-  code888.tools.media;
+  code888.tools.media,
+  code888.tools.mcp,
+  code888.tools.mcp.wire,
+  code888.tools.truncate,
+  code888.tools.errors;
 
 { 胖实现窄桥接（Exec 域；经 base ToolCtxFromSlices 单源投影，Net 侧取空；
   本组胖实现仅读 LogicalRoot/GitRepo，其余执行侧字段透传）。 }
@@ -402,6 +433,306 @@ begin
   if not AReg.SetToolLane(TOOL_SKILL, tlFile) then Result := False;
   if not AReg.SetToolLane(TOOL_FETCHURL, tlNet) then Result := False;
   if not AReg.SetToolLane(TOOL_IMAGE_GENERATE, tlMedia) then Result := False;
+  if not DeclareMcpLanes(AReg) then Result := False;
+end;
+
+{ W2-T3 generation claim cache (server -> last claimed generation). }
+var
+  GMcpGenNames: TStringArray = nil;
+  GMcpGenVals: array of Integer = nil;
+
+function McpGenFind(const AServer: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GMcpGenNames) do
+    if GMcpGenNames[I] = AServer then Exit(I);
+  Result := -1;
+end;
+
+procedure McpGenClaim(const AServer: string; AGen: Integer);
+var
+  Idx: Integer;
+begin
+  Idx := McpGenFind(AServer);
+  if Idx < 0 then
+  begin
+    SetLength(GMcpGenNames, Length(GMcpGenNames) + 1);
+    SetLength(GMcpGenVals, Length(GMcpGenVals) + 1);
+    Idx := High(GMcpGenNames);
+    GMcpGenNames[Idx] := AServer;
+  end;
+  GMcpGenVals[Idx] := AGen;
+end;
+
+function McpGenClaimed(const AServer: string; AGen: Integer): Boolean;
+var
+  Idx: Integer;
+begin
+  Idx := McpGenFind(AServer);
+  Result := (Idx >= 0) and (GMcpGenVals[Idx] = AGen);
+end;
+
+function McpInputStr(const AInput: TJsonValue; const AKey: string): string;
+var
+  V: TJsonValue;
+begin
+  Result := '';
+  if not AInput.IsObject then Exit;
+  V := AInput.ObjectGet(AKey);
+  if V.IsValid and (V.Kind = jnkString) then Result := V.AsStr.ToString;
+end;
+
+{ W2-T3 MCP gateway (stdio-first; wire fills transport).
+  Disabled gate + truncate hold; generation-agnostic fail-closed.
+  Registry call path drives McpWireCallTool on the real path. }
+function McpGatewayExec(const ACtx: TExecCtx;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  Srv, Tl: string;
+  S: TMcpStore;
+  ArgsJson, ResJson, WErr: string;
+  V: TJsonValue;
+begin
+  AResult := Default(TToolResult);
+  Srv := McpInputStr(AInput, 'server');
+  Tl := McpInputStr(AInput, 'tool');
+  S := GetMcpStore;
+  if (S <> nil) and (Srv <> '') and (Tl <> '') and S.IsDisabled(Srv, Tl) then
+  begin
+    AResult := MakeToolResultError('', esExecuting, 'mcp tool disabled: ' + Srv + '__' + Tl);
+    TruncateToolResult(AResult);
+    Exit(False);
+  end;
+  if code888.tools.mcp.McpIsDisabled(Srv, Tl) then
+  begin
+    AResult := MakeToolResultError('', esExecuting, 'mcp tool disabled: ' + Srv + '__' + Tl);
+    TruncateToolResult(AResult);
+    Exit(False);
+  end;
+  if (S = nil) or (Srv = '') or (Tl = '') then
+  begin
+    AResult := MakeToolResultError('', esExecuting, 'mcp wire: call requires store/server/tool');
+    TruncateToolResult(AResult);
+    Exit(False);
+  end;
+  ArgsJson := '{}';
+  if AInput.IsObject then
+  begin
+    V := AInput.ObjectGet('args');
+    if not V.IsValid then
+      V := AInput.ObjectGet('arguments');
+    if V.IsValid then
+    begin
+      try
+        ArgsJson := JsonStringify(V);
+      except
+        ArgsJson := '{}';
+      end;
+      if ArgsJson = '' then
+        ArgsJson := '{}';
+    end;
+  end;
+  try
+    if code888.tools.mcp.wire.McpWireCallTool(S, Srv, Tl, ArgsJson,
+      ACtx.ExecTimeoutMs, Int64(GetTickCount64), ACtx.Cancel,
+      ResJson, WErr) then
+    begin
+      if ResJson = '' then
+        ResJson := '{}';
+      AResult := MakeToolResultOkJson('', TOwnedJson(ResJson));
+      TruncateToolResult(AResult);
+      Exit(True);
+    end;
+  except
+    AResult := MakeToolResultError('', esExecuting, 'mcp wire: call failed');
+    TruncateToolResult(AResult);
+    Exit(False);
+  end;
+  if WErr = '' then
+    WErr := 'mcp wire: call failed';
+  AResult := MakeToolResultError('', esExecuting, WErr);
+  TruncateToolResult(AResult);
+  Result := False;
+end;
+
+{ W2-T4 bridge: elicitation single key via Question single-select.
+  No IO here; provider call is synchronous injected function. }
+function McpElicitBridgeToQuestion(const AReq: TMcpElicitRequest): TMcpElicitResult;
+var
+  Qs: TQuestionArray;
+  Ans: TQuestionAnswerArray;
+  Prov: TQuestionProvider;
+  Err: string;
+begin
+  Result.Value := '';
+  Result.Cancelled := True;
+  if AReq.Key = '' then
+    Exit;
+  Prov := GetQuestionProvider;
+  if not Assigned(Prov) then
+    Exit;
+  SetLength(Qs, 1);
+  Qs[0].Header := AReq.Server;
+  Qs[0].Text := AReq.Prompt;
+  Qs[0].Multi := False;
+  SetLength(Qs[0].Options, 1);
+  Qs[0].Options[0].Caption := AReq.Key;
+  Qs[0].Options[0].Description := '';
+  try
+    Ans := Prov(Qs);
+  except
+    Exit;
+  end;
+  if not ValidateAnswers(Qs, Ans, Err) then
+    Exit;
+  if (Length(Ans) <> 1) or (Length(Ans[0]) <> 1) then
+    Exit;
+  if Ans[0][0] <> AReq.Key then
+    Exit;
+  Result.Value := AReq.Key;
+  Result.Cancelled := False;
+end;
+
+procedure McpInstallQuestionBridge;
+begin
+  code888.tools.mcp.store.GetMcpStore.SetElicitHandler(
+    @McpElicitBridgeToQuestion);
+end;
+
+procedure McpUninstallQuestionBridge;
+begin
+  code888.tools.mcp.store.GetMcpStore.SetElicitHandler(nil);
+end;
+
+function McpCloseAndBroadcast(AStore: TMcpStore; AHooks: THookRegistry;
+  const AServer: string): Boolean;
+var
+  Ev: TEvent;
+  Payload: string;
+begin
+  if (AStore = nil) or (AServer = '') then
+    Exit(False);
+  try
+    code888.tools.mcp.wire.McpWireClose(AServer);
+  except
+  end;
+  Result := AStore.NoteClosed(AServer);
+  if not Result then
+    Exit;
+  if AHooks = nil then
+    Exit;
+  Payload := '{"server":"' + AServer + '"}';
+  try
+    Ev := MakeEvent('mcp-' + AServer, '', 'mcp', 'ToolListChanged',
+      TOwnedJson(Payload));
+    AHooks.Fire(htWorkspaceEvent, Ev, nil);
+  except
+  end;
+end;
+
+function RegisterMcpToolsTo(AReg: TToolRegistry; AStore: TMcpStore = nil): Boolean;
+var
+  Snap: code888.tools.mcp.store.TMcpServerDefArray;
+  LSnap: code888.tools.mcp.TMcpServerDefArray;
+  I: Integer;
+  Q, Tax: string;
+  Cls: TPermissionClass;
+  Side: TSideEffect;
+  Caps: TToolCapabilities;
+  S: TMcpStore;
+begin
+  if AReg = nil then Exit(False);
+  Result := True;
+  S := AStore;
+  if S = nil then S := GetMcpStore;
+  if S <> nil then
+  begin
+    Snap := S.ListServers;
+    for I := 0 to High(Snap) do
+    begin
+      if Snap[I].Name = '' then Continue;
+      Q := code888.tools.mcp.store.McpToolName(Snap[I].Name, 'call');
+      if Q = '' then Continue;
+      if S.IsDisabled(Snap[I].Name, 'call') then Continue;
+      if McpGenClaimed(Snap[I].Name, S.InitGeneration(Snap[I].Name)) then Continue;
+      if Snap[I].Url <> '' then begin Cls := pcNet; Side := seNetwork; end
+      else begin Cls := pcExec; Side := seProcess; end;
+      Caps := DefaultToolCapabilities;
+      Caps.Parallel := False; Caps.NeedsConfirm := True;
+      Caps.IsReadOnly := False; Caps.Streamable := False; Caps.Idempotent := False;
+      if not AReg.RegisterExecInvoke(Q, 'MCP gateway ' + Snap[I].Name,
+        TOwnedJson('{}'), Cls, Side, @McpGatewayExec, Caps) then
+      begin
+        Result := False;
+        Continue;
+      end;
+      Tax := 'mcp/' + Snap[I].Name;
+      AReg.SetMeta(Q, Tax, '1.0', False);
+      McpGenClaim(Snap[I].Name, S.InitGeneration(Snap[I].Name));
+    end;
+  end;
+  if AStore <> nil then Exit(Result);
+  LSnap := code888.tools.mcp.McpListServers;
+  for I := 0 to High(LSnap) do
+  begin
+    if LSnap[I].Name = '' then Continue;
+    Q := code888.tools.mcp.store.McpToolName(LSnap[I].Name, 'call');
+    if Q = '' then Continue;
+    if code888.tools.mcp.McpIsDisabled(LSnap[I].Name, 'call') then Continue;
+    if McpGenClaimed(LSnap[I].Name, code888.tools.mcp.McpInitGeneration(LSnap[I].Name)) then Continue;
+    if LSnap[I].Url <> '' then begin Cls := pcNet; Side := seNetwork; end
+    else begin Cls := pcExec; Side := seProcess; end;
+    Caps := DefaultToolCapabilities;
+    Caps.Parallel := False; Caps.NeedsConfirm := True;
+    Caps.IsReadOnly := False; Caps.Streamable := False; Caps.Idempotent := False;
+    if not AReg.RegisterExecInvoke(Q, 'MCP gateway ' + LSnap[I].Name,
+      TOwnedJson('{}'), Cls, Side, @McpGatewayExec, Caps) then
+    begin
+      Result := False;
+      Continue;
+    end;
+    Tax := 'mcp/' + LSnap[I].Name;
+    AReg.SetMeta(Q, Tax, '1.0', False);
+    McpGenClaim(LSnap[I].Name, code888.tools.mcp.McpInitGeneration(LSnap[I].Name));
+  end;
+end;
+
+function DeclareMcpLanes(AReg: TToolRegistry; AStore: TMcpStore = nil): Boolean;
+var
+  Snap: code888.tools.mcp.store.TMcpServerDefArray;
+  LSnap: code888.tools.mcp.TMcpServerDefArray;
+  I: Integer;
+  Q: string;
+  Lane: TToolLane;
+  S: TMcpStore;
+begin
+  if AReg = nil then Exit(False);
+  Result := True;
+  S := AStore;
+  if S = nil then S := GetMcpStore;
+  if S <> nil then
+  begin
+    Snap := S.ListServers;
+    for I := 0 to High(Snap) do
+    begin
+      Q := code888.tools.mcp.store.McpToolName(Snap[I].Name, 'call');
+      if Q = '' then Continue;
+      if S.IsDisabled(Snap[I].Name, 'call') then Continue;
+      if Snap[I].Url <> '' then Lane := tlNet else Lane := tlExec;
+      if not AReg.SetToolLane(Q, Lane) then Result := False;
+    end;
+  end;
+  if AStore <> nil then Exit(Result);
+  LSnap := code888.tools.mcp.McpListServers;
+  for I := 0 to High(LSnap) do
+  begin
+    Q := code888.tools.mcp.store.McpToolName(LSnap[I].Name, 'call');
+    if Q = '' then Continue;
+    if code888.tools.mcp.McpIsDisabled(LSnap[I].Name, 'call') then Continue;
+    if LSnap[I].Url <> '' then Lane := tlNet else Lane := tlExec;
+    if not AReg.SetToolLane(Q, Lane) then Result := False;
+  end;
 end;
 
 end.

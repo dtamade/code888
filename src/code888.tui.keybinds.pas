@@ -131,7 +131,7 @@ function TuiMapKeyBinds(const AKey: TKeyEvent; AViewHeight: Integer;
   纯函数只产判据，复用 modal 壳不新造框架；装配点为调用方既有 confirm/复核/
   模态段，默认键位零变）。 }
 type
-  { 三卡（grok BlockingCard 四型中 McpElicitation 本仓无对等面，记 N/A；
+  { 三卡（grok BlockingCard 四型中 McpElicitation 经 Question 桥（见 tools.mcp 问询桥，复用 view.approval）；
     plan 批准循环属行为层待需求驱动，见 WORKBENCH §9）。 }
   TBlockCardKind = (bcQuestion, bcPermission, bcCancel);
   { Esc 逐级 park（有文本→回行；有选中→消选；其余→park 回 scrollback；

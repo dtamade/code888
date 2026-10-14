@@ -449,8 +449,8 @@ libgit2 非线程安全——通过 `Capabilities.Parallel=False` 自然禁止 G
   无路径工具返回空（不锁，只走通道位）。
 - **进程共享默认表**（`SharedPathLockTable`）：跨会话同路径互斥须全局；
   测试自建实例隔离。空条目（无持有无等待）回收，防表无界增长。
-- 门测：`tests/tools/test_tools.lpr` **E3 六项**
- （模式 + 读共享 + 写独占 + 写优先 + 取消/超时 + 规范化）。
+- 门测：`tests/tools/test_tools.lpr` **E3 七项**
+ （模式 + 读共享 + 写独占 + 写优先 + 取消/超时 + 规范化 + 清槽复用）。
 
 ## 7. 进度流式（S7，对照 grok ToolStream）
 
@@ -668,7 +668,8 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
  （Begin/AuthCodeReceived/TokenGranted/TokenDenied/Refresh/Reset）。
   `McpOAuthCan`/`McpOAuthStep` 为纯函数；`McpOAuthBegin/GotCode/TokenOk/
   TokenFail/Refresh/Reset` 为已知服务器薄寄存（未知一律 False）。
-  授权 URL 构建与令牌 HTTP 为传输后继，不在本单元虚构。
+  传输桥在 `tools.mcp.oauth`（经 core `oauth.pkce` + `HttpPostString`，
+  `IHttpClient` 注入 fake 可测；成功才推进状态机：denied 即 failed）。
 - **配置 diff（无重启）**：`McpDiffConfigs`（旧/新 JSON 数组快照串 →
   Added/Removed/Changed 三名表；同名比 command/url；快照非法/无名/重名即
   False）。调用方按名认领 handshake 代际，仅拆装变化 server。
@@ -680,6 +681,42 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
   False；`McpExportDisabled`/`McpImportDisabled`，失败保持原登记）。
 - **装配**：`server.commands.CommandsForRoot` 经 `McpListPrompts` 读 tools.mcp
   注册表（空/非空两态；同名 builtin 优先，见 test_agent 两门测）。
+- **wire 指针（stdio-first，5-8 行冻结）**：`RegisterMcpToolsTo` 经 `McpListServers`
+  快照逐 `server__call` 注册；schema 恒 `{}`（wire 名表未透传，待后继）；class 保守二选一
+ （`Url 非空→pcNet`，否则 `pcExec`）；caps 保守（`Parallel=False/`
+  `NeedsConfirm=True/IsReadOnly=False/Streamable=False`）；exposure `teDirect`
+ （`RegisterExecInvoke` 缺省，见 registry.pas:276；disabled 跳过，未注册即不可见）；`McpGatewayExec` 真调
+  `McpWireCallTool`（`args`/`arguments` 透传、`{}` 缺省；成功 `MakeToolResultOkJson` +
+  `TruncateToolResult`，失败具名 fail-closed）+ `McpIsDisabled` 前门 +
+  `TruncateToolResult`；lane 同 class 派生（`DeclareMcpLanes` 单源；
+  disabled 跳过，与注册循环对称，未知名不设 lane）。
+  Streamable HTTP 无实现，标 stdio-first。
+- **OAuth 指针（传输桥，5-8 行冻结）**：状态机 `Idle/AuthPending/TokenPending/`
+  `Ready/Failed` + 事件 `Begin/AuthCodeReceived/TokenGranted/TokenDenied/`
+  `Refresh/Reset`；`McpOAuthCan/Step` 纯函数，薄寄存仅已知服务器推进；
+  `McpOAuthAuthorizeUrl/ExchangeCode/RefreshToken` 经 core `oauth.pkce` +
+  `HttpPostString`（`IHttpClient` 注入；`127.0.0.1:0/callback` + 随机 state +
+  5min；pending-commit 单文件 `mcp-auth.json`（`BuildAuthJson` 绑定
+  `server + token_url + access_token + refresh_token`，缺字段存空串不伪造；
+  交换/刷新两路同源；落盘失败回 `Idle` 报 `persist failed`（成功含持久化）；refresh 互斥；force 驱逐；
+  headless 报 `NeedsInteractiveLogin`）；内存 bearer 头（空即空头）；
+  单文件凭据 `0600`（先 `Chmod` 后写，锁内全程）+ flock；token 永不进日志；headless 门 fail-closed。
+- **ask 指针（elicitation→Question 桥，5-8 行冻结）**：单题 `{Header:Server,`
+  `Text:Prompt, Options:[{Caption:Key}]}` 单选；选中即 `Value=Key/` +
+  `Cancelled=False`，拒绝/无 provider/校验失败即 `Cancelled=True`；
+  桥宿主为 `tools.assemble`（reg 层；base 禁依赖 question impl）+
+  `McpInstall/UninstallQuestionBridge`（默认不安装，fail-closed 保持；
+  `question.GetQuestionProvider` 加性取数口）；零新模态，复用 `view.approval` +
+  Question 模态；`keybinds` N/A 注记解除为“经 Question 桥”。
+- **liveness 指针（存活/退避/超时，5-8 行冻结）**：`InFlight{token,started}`
+  防双 spawn（仅已配置者候选）；`McpPollOnce(AStore,ANowMs)` 纯面（cooldown
+  跳过 + lease 惰清，供 tick 驱动，不另起线程，500ms 语义冻结；代际认领在装配层
+  `McpGenClaim/Claimed`，见 assemble.pas:453,468）；
+  `onclose→failed + ToolListChanged` 经 hooks 既有扇出（不新增 `THookType`；
+  `McpCloseAndBroadcast` 组装 wire 关闭 + `NoteClosed` + `htWorkspaceEvent`
+  `ToolListChanged` 广播）；
+  调用三件套（timeout 缺省 30s/上限 120s + progress 重设 deadline + Cancel）；
+  退出 `core.process` 树杀；`RetryWait` 留 `shared.tokens` 单源。
 - 门测：`tests/tools/test_tools.lpr` K3 组（init/命名/退避既有 + OAuth/diff/
   配额/disabled 本刀新增）+ `tests/version` 配额 pin + `tests/server/
   test_agent.lpr` 空/非空装配两态。

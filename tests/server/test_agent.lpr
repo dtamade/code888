@@ -40,6 +40,8 @@ uses
   code888.server.presence,
   code888.runtime.sched,
   code888.tools.mcp,
+  code888.tools.assemble,
+  code888.tools.registry,
   code888.server.ide,
   code888.tools.skill,
   code888.session,
@@ -779,6 +781,67 @@ begin
   R := CommandsForRoot('');
   for I := 0 to High(R) do
     CheckFalse(R[I].Source = csMcp, 'cleared store zero regression');
+end;
+
+{ W2 MCP dynamic: disabled skips registration, enabled registers }
+procedure TestMcpDynamicDisabledSkips;
+var
+  Reg: TToolRegistry;
+  Spec: TToolSpec;
+  D: TMcpServerDef;
+  Q: string;
+begin
+  McpClear;
+  try
+    D.Name := 'dyn1';
+    D.Command := 'mcp-dyn1';
+    D.Url := '';
+    D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'fake server in');
+    CheckTrue(McpDisableTool('dyn1', 'call'), 'disabled');
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'assembled');
+      Q := McpToolName('dyn1', 'call');
+      CheckFalse(Reg.FindSpec(Q, Spec), 'disabled skipped');
+      CheckTrue(McpEnableTool('dyn1', 'call'), 'enabled');
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'reassembled');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    McpClear;
+  end;
+end;
+
+{ W2 MCP dynamic: generation claim dedupes second registration }
+procedure TestMcpDynamicGenerationClaims;
+var
+  Reg: TToolRegistry;
+  N0, N1: Integer;
+  D: TMcpServerDef;
+begin
+  McpClear;
+  try
+    D.Name := 'dyn2';
+    D.Command := 'mcp-dyn2';
+    D.Url := '';
+    D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'fake server in');
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'first claim');
+      N0 := Reg.Count;
+      CheckTrue(N0 = 1, 'one gateway');
+      CheckTrue(RegisterMcpToolsTo(Reg, nil), 'second claim ok');
+      N1 := Reg.Count;
+      CheckTrue(N1 = 1, 'generation dedupes');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    McpClear;
+  end;
 end;
 
 { ── K6.10②：受限发现（元数据 only + 有界） ───────────────────────────── }
@@ -5971,6 +6034,8 @@ begin
   T.Test('state fast path stale (H S1)', @TestStateFastPathStale);
   T.Test('queue tail frame (H S1)', @TestQueueTailFrame);
   T.Test('gate patrol release (H S2)', @TestGatePatrolRelease);
+  T.Test('W2 MCP dynamic disabled skips', @TestMcpDynamicDisabledSkips);
+  T.Test('W2 MCP dynamic generation claims', @TestMcpDynamicGenerationClaims);
   if not T.Run then
     Halt(1);
   GServer.Free;

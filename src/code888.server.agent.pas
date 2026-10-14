@@ -36,7 +36,8 @@ uses
   code888.runtime.turn,     { K74：TTurnMachine（异步 turn 的机器） }
   code888.server.breakpoint, { P3-bpui1：TBreakpointTable（会话域断点表） }
   code888.workspace.permission,
-  code888.provider;
+  code888.provider,
+  code888.tools.mcp.store;
   { 接口仅留签名必需：实现体专用移实现段（exception/fs/json+value/
     text.conv/time/protocol/tools/provider.assemble），builder 留接口（签名需 IJsonBuilder） }
 
@@ -142,6 +143,7 @@ type
     FStopEvent: IEvent;
     FWriteFn: TJsonRpcWriteFn;
     FToolsEnabled: Boolean;
+    FMcpStore: TMcpStore;
     FProviderOverride: TLLMProvider;
     FGates: TSessionGateTable;
     { M13×D-Deep7 刀 9: server 装配 config（不 owns；cli 移交生命周期内有效）——
@@ -421,6 +423,8 @@ type
     function DocumentCount: Integer;
     { M12 S5: 工具装配开关（默认关；开 → 经 Rt.Assembly.EnablePhase3Tools 装配 + 默认权限）}
     procedure SetToolsEnabled(const AValue: Boolean);
+    { W2-T1 per-session MCP store (nil=default store) }
+    procedure SetMcpStore(AStore: TMcpStore);
     { M14-L5-⑤：本地去重统计租户（Trim 后空仍为 ''；只收 link 配置透传，
       不解析票据；统计/审计键用，不做准入）。 }
     procedure SetStatTenant(const AValue: string);
@@ -563,6 +567,7 @@ uses
   nextpas.core.process.sandbox,
   code888.protocol,
   code888.tools,
+  code888.tools.assemble,
   code888.provider.assemble,
   code888.runtime.env,
   code888.server.auth,
@@ -957,6 +962,10 @@ begin
   FToolsEnabled := AValue;
 end;
 
+procedure TAgentServer.SetMcpStore(AStore: TMcpStore); begin
+  FMcpStore := AStore;
+end;
+
 { M14-L5-⑤：经 RelayNormalizeTenant 单源修整（与 link 侧 LinkStatTenant 同源）；
   空仍为 ''（本地聚合键）。 }
 procedure TAgentServer.SetStatTenant(const AValue: string);
@@ -1016,6 +1025,9 @@ begin
 end;
 
 procedure TAgentServer.ApplyEntryToolsLocal(var AEntry: TAgentEntry);
+var
+  LMcpReg: TToolRegistry;
+  LMcpErr: string;
 begin
   if FToolsEnabled then
   begin
@@ -1025,6 +1037,9 @@ begin
       cli 启动层打一次） }
     AEntry.Rt.Assembly.EnablePhase3Tools(
       code888.runtime.env.BuildDefaultPermissionContext(code888.runtime.env.PermissionProfileFromConfig(FConfig), FConfig));
+    LMcpReg := RequireDefaultRegistry(LMcpErr);
+    if LMcpReg <> nil then RegisterMcpToolsTo(LMcpReg, FMcpStore);
+    AEntry.Rt.SetTools(ListToolSpecs);
     { P3-bpui2：逐次命中确认（含断点分流；常规确认委托默认，行为零变）。 }
     AEntry.Rt.Assembly.SetConfirmCallback(@ServerBreakpointConfirm);
   end

@@ -571,6 +571,26 @@ if [ -f "$SRC/code888.tools.mcp.pas" ]; then
     fail=1
   fi
 fi
+# 18. MCP single-source (W2 minimal loop): McpToolName impl only store
+# (mcp.pas thin forward allowed); core channels only wire;
+# persist files each single-source (disabled store, auth oauth).
+# callers (assemble) may use McpToolName but not define it.
+if grep -rn "function McpToolName" "$SRC" --include="*.pas" | grep -v "src/code888.tools.mcp.store.pas" | grep -v "src/code888.tools.mcp.pas" | grep -q .; then
+  echo "DRIFT: McpToolName defined outside store/mcp-forward (must stay store single-source)"
+  fail=1
+fi
+if grep -rn "TStdioMcpChannel\|TLoopbackMcpChannel\|TMcpClient\.Create\|NewMcpClient" "$SRC" --include="*.pas" | grep -v "src/code888.tools.mcp.wire.pas" | grep -q .; then
+  echo "DRIFT: core MCP channel/client constructed outside wire leaf (wire unique convergence)"
+  fail=1
+fi
+if grep -rn "mcp-disabled\.json" "$SRC" --include="*.pas" | grep -v "src/code888.tools.mcp.store.pas" | grep -q .; then
+  echo "DRIFT: mcp-disabled.json touched outside store (disabled persist single-source)"
+  fail=1
+fi
+if grep -rn "mcp-auth\.json" "$SRC" --include="*.pas" | grep -v "src/code888.tools.mcp.oauth.pas" | grep -q .; then
+  echo "DRIFT: mcp-auth.json touched outside oauth leaf (auth persist single-source)"
+  fail=1
+fi
 
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"
