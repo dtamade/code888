@@ -269,3 +269,30 @@
   - 未验证：全量 `make test` + bench三口径（沿用G5收尾口径，load 27/nproc 44下只跑L1）。
 - 结论：三项可修项（注记悬空/diag滞后/计划执行状态倒挂）已修复验证；其余发现均为诚实标注的已知边界（真桶另刀/RWLock冻结/懒Mutex启动窗/审计Seq复位语义），不属关键短板。无实质遗留问题。
 - 下一步：按G5收尾（`make test`聚合绿 + `bench-check`阈值零改）后合主分支；分支删除等用户确认。
+
+## R12 M14-L5-⑤最终严格验收（16项实证+安全合main）
+
+- 时间：开始 2026-10-14 09:00，结束 2026-10-14 10:20（UTC）
+- 目标：不信既往报告，以当前实际代码/构建/测试为准逐项验收16项；全关键PASS才合main并清理worktree。
+- 改动：无新实现（验收轮只取证）；`progress.md` 冲突（R9审计块 vs G-series块）双侧保留解决。
+- 验证（通过数/失败数/跳过数）：
+  - 1 功能 PASS：RelayNormalizeTenant=Trim单源（stats.pas:265）+ HubTransportEffective单源（config.pas:331）+ RecordIsReplay唯一生产行（agent.pas:3475）+ DaemonShedWaitersFull委托（daemon.pas:710/1524）+ MakeTurnShedMessage单源（daemon.pas:1162）。
+  - 2 API PASS：声明/实现6对全命中；RelayShedData逐字节不动+Details additive；check-duplication EXIT=0（131s，17规则）。
+  - 3 架构 PASS：check-modules EXIT=0（42s，253单元）；uses仅core facade；RelayLinkStart生产调用=0。
+  - 4 复用 PASS：MakeTurnShedMessage/Trim/turn_shed三单源；漂移探针零告警。
+  - 5 性能 PASS：bench_relay_stats EXIT=0：table-add-get iters=20000 elapsed 189ms + full-dualkey iters=20000 elapsed 203ms dropped=20000 ring_dropped=19744 full1=20001 agg=10001 tenant=10001（复跑188/199同形）。
+  - 6 内存 PASS：64-key cap（stats.pas:43/184）+ 256-ring（audit.pas:32/143）+ TurnWait有界128（sched.pas:96/daemon.pas:1520）。
+  - 7 并发 PASS：Mutex非递归ERRORCHECK；锁序LinkMu外→StatsMu/AuditMu内（link.pas:30）；三处TurnWaitMu短临界。
+  - 8 稳定 PASS：isReplay fail-open（agent.pas:3489）+ shed -32002 retryable（rpc.pas:71/relay.pas:357）+ DroppedKeys累积可查。
+  - 9 跨平台 PASS：IFDEF仅worktree.util LINUX分支（fail-closed）+注释；uses零Classes/SysUtils；TStream零命中。
+  - 10 测试 PASS：test_http 87/0/6 + rpc 23/0/0 + transport 13/0/0 + superset 13/0/0 + loopback 10/0/0 + agent 138/0/0 + daemon 81/0/0，全EXIT=0。
+  - 11 构建 BLOCKED（外部）：make code888卡check-core-pin（checkout 2c67123 vs pin d50572fc53 + core脏54M）；本仓零core改动；直编直跑全绿。
+  - 12 文档 PASS：CONTRACT:382/diag/focused-gate:262/remediation G-series/progress R10逐行对齐；时点限定一致。
+  - 13 兼容 PASS：工作区干净；无新阈值/桶/DB/窗口/RWLock（grep仅既有抖动窗500ms）。
+  - 14 质量 PASS：目标scope零TODO；placeholder零；fingerprints 8 + flock机制绿。
+  - 15 依赖 BLOCKED（外部）：pin可解析；pin==HEAD失败（同11）；本树无core改PASS。
+  - 16 目标特有 PASS：单源+guard/双态counting/零阈值+双段iters/冻结+shed分支A/gates+suite绿全绿；在场小轮88/0/5；skeptic4+补刀3全闭环。
+  - 对标差距：skeptic4（TFirstMs/cap-2/branch-A驱动/parse口径，0ae1b48c）+补刀3（读模型/diag时点/G-series状态，5830e880）全部在位解决。
+  - 合并：`git merge --no-ff c344f5e0` → `312e415f`；diff-check干净；marker残留仅历史行内联代码提及。
+- 结论：14/16 PASS + 2 BLOCKED（均为外部core pin漂移顶层门，非本仓代码红；直编直跑全绿）；FAIL=0；本次工作完成，准予合main。
+- 下一步：core pin跟进另刀（用户授权后显式改rev）；FULL=1全量按槽位纪律延后。
