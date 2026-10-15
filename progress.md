@@ -680,3 +680,19 @@
 - 提交：`4faebf99`（`chore(core-follow): pin 退役 → NEXTPAS_CORE.rev 记录`，28 文件 460+/246−）；R18 收尾补号 `6643039c`。
 - 证据归档：`build/logs/r18-core865e-full.log`（全量 2235/0/6）、`r18-core865e-tui.log`、`r18-core865e-t3-suites.log` + `r18-coresib-t3-suites.log`（T3 双基线）、`r18-docs-check.log`、`r18-check-modules.log`、`r18-check-duplication.log`（`build/` 在 .gitignore 内，本机留存）。
 - 下一步：回到 E-EDITOR2 波序 —— W1a T1 装配收口（先书面裁决写入路径 A/B 与消费分支 A/B）。
+
+## R19 main 安全合入 + 主工作区单次全量扩大验证（用户指令「按最佳形态做,安全合入main」）
+
+- 时间：开始 2026-10-16 07:14（合入前 worktree 全量只读体检），合入 07:15，验证 07:15–07:31，结束 07:36（本机 CST=UTC+8）
+- 目标：把本 worktree 游离头上的 R12–R18 全部提交安全合入本地 `main`，并在主工作区跑扩大范围验证后收口。
+- 改动（合入，零代码改写）：
+  - 主分支 `main` ff-only 前进：`a712db9d` → `970e69f2`（36 文件 873+/264−，含 E-EDITOR 五单元、T3 高亮正确性、core 跟随口径切换 R18）。
+  - 合入前体检全部 worktree（避让协作，只读）：主工作树干净；`2026-10-14-2afd59e5`（`b0f0450a`）带未提交 WIP（.gitignore/AGENTS.md/benchmarks/docs 等，0 领先 / 36 落后 main）——不动；`2026-10-14-f660c0b9`（`c8eb93df`）干净（0 领先 / 30 落后）——不动。两条兄弟线均未领先 main，无冲突面。
+- 验证（主工作区 `/home/dtamade/projects/code888`）：
+  - `make FULL=1 NEXTPAS_CORE=<最新 core main 865e00673d 只读解包树>/core test` → **rc=0，953 s，单次全量 67 腿 3048 通过 / 0 失败 / 6 跳过**（日志 `build/logs/r19-main-full.log`）。
+  - 覆盖含 tui 家族 33 腿（逐腿由 `timeout 600 <bin>` → 计数行对齐）：`test_editor` 17/0/0、`test_tui_syntax` 9/0/0、`test_tree` 29/0/0、`test_loop` 92/0/0、`test_app` 31/0/0、`test_render` 30/0/0、`test_layout` 15/0/0 等。
+  - 内嵌门禁全过：check-modules（261 单元依赖方向 / RTL 干净 / 17 条单源审计）、check-duplication（用量/路径/token/重试单源收敛）、docs-check（相对链接 OK）、gen-test-count PASS（`light_targets=20 / light_binaries=67 / ttest_entries=3025`）、check-core-negatives（valid + rev-mismatch PASS + 四探针 fail-closed）、check-core（解包树报 `none/unknown` 不误报）。
+  - 口径补记（证据精度）：R18 基线的「40 腿 2235/0/6」与独立 `make test-tui`「31 腿 989/0/0」是**两次**运行；本轮 67 腿 3048/0/6 为**单次全量**，覆盖完整 light 集（`light_binaries=67`），口径严于前者。
+- 结论：合入完成，主工作区扩大验证全绿；兄弟 worktree 零影响；游离头风险解除（提交经 `main` 可达）。
+- 提交：合入线头 `970e69f2`（含 `4faebf99` core 跟随口径切换 / `6643039c`、`970e69f2` 收尾补号）。
+- 下一步：E-EDITOR2 W1a T1 装配收口（书面裁决写入路径 A/B 与 render 消费分支 A/B → port/装配 → render 消费 → loop 泵 → 装配腿 + 只读回归 → L1 门）。
