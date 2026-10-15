@@ -3,3 +3,6 @@ tests/tools/fixtures/image/*.png binary
 tests/tools/fixtures/image/*.bmp binary
 tests/tools/fixtures/image/*.qoi binary
 tests/tools/fixtures/image/*.bin binary
+
+# core rev 记录：CI（windows-latest）与 Dockerfile 逐键 sed 解析，须保持 LF（autocrlf 转 CRLF 会破解析）。
+NEXTPAS_CORE.rev text eol=lf

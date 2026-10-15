@@ -105,26 +105,44 @@ code888 **app 代码**（`src/`、`programs/`、`tests/`、`benchmarks/`）**不
 
 **改 `nextpas.core` 代码时**：权威在 nextPas 侧文档，不在 code888。code888 只声明「我们依赖哪条 facade、反哺候选是什么」。
 
-### 2.4 core pin 可复现（`NEXTPAS_CORE.pin` 单源）
+### 2.4 core 跟随口径（最新 main；`NEXTPAS_CORE.rev` 只作记录）
 
-core 版本唯一真相源为根目录 `NEXTPAS_CORE.pin`（三键 `origin/rev/date`；
-格式与校验门归 pin 任务所有，本任务仅复用其 CI/Docker 取码句式）：
+**开发口径：直接消费最新 `nextpas.core` main，不锁 rev。** core 在迭代，锁旧版必然过期；
+core 有问题或不满足条件时按 AGENTS.md#7 开 worktree 反哺修复（修好合回 core main），
+core 无问题则本仓代码跟进。
+
+门 `make check-core` 三分工（`scripts/check-core.sh`）：
+
+1. 检出存在性/完整性：`<core>/src` + `nextpas.core.base/test/bench.pas` 三 facade，缺即红；
+2. 记录文件 `NEXTPAS_CORE.rev` 三键（`origin/rev/date`）可解析，缺/坏即红（发布取码依赖）；
+3. 检出事实报告：rev / branch / commit date / `src` 脏文件数 + 相对 `origin/main` 领先落后，
+   打印并写 `build/core-head.txt` 证据。
+
+**HEAD 与记录 `rev` 不一致属常态**（记录 = 最近一次全量验证点），只报 note，永不因此红——
+这正是与旧 pin 门的差别（旧门在此处报红）。反例门 `make check-core-negatives` 把语义钉住：
+rev-mismatch 须 PASS，缺件/坏记录四探针 fail-closed。
+
+取码（默认最新 main；复现历史构建时显式 checkout 记录 rev）：
 
 ```sh
 set -eu
-origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.pin)
-rev=$(sed -n 's/^rev=//p' NEXTPAS_CORE.pin)
+origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.rev)
 git clone "$origin" nextPas
-git -C nextPas checkout "$rev"
+git -C nextPas checkout --detach origin/main        # 跟随最新
+# 复现历史构建：git -C nextPas checkout --detach <NEXTPAS_CORE.rev 的 rev>
 # 构建：make NEXTPAS_CORE="$PWD/nextPas/core" check-core
 ```
 
-（Dockerfile 同理：`COPY NEXTPAS_CORE.pin` 后按上取码再构建。）
+（Dockerfile 同理：默认取最新 `origin/main`；`--build-arg CORE_REV=<40hex>` 锁定历史 rev。）
 
-发布收敛（`release-pack-min`）复用本节 pin 口径：
+记录刷新：全量门测绿后 `make core-record`（只改 `rev=`/`date=` 两行，历史注释保留）。
+记录文件由 `.gitattributes` 钉 `text eol=lf`（CI 在 windows-latest 上要 `sed` 逐键解析；脚本侧另有 CRLF 容错，
+两处并存是「成因 + 兜底」：前者防 autocrlf 转 CRLF，后者保证老检出仍可解析）。
+
+发布收敛（`release-pack-min`）复用本节口径：
 `make install PREFIX=… DESTDIR=…`（默认 `/usr/local/bin`，不改默认构建路径）
 + `make package`（`build/code888-<version>.tar.gz`，内含二进制、`LICENSE`、
-`CHANGELOG.md`、`NEXTPAS_CORE.pin`，离线可复现）；版本单源为
+`CHANGELOG.md`、`NEXTPAS_CORE.rev`，离线可复现）；版本单源为
 `src/code888.version.pas`（`CODE888_VERSION`），暂存产物以
 `code888 version` 双跑一致为准。
 
@@ -221,9 +239,9 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 |------|------|
 | `provider` **实现内部** `uses nextpas.core.http` | 私有细节，不导出为 code888 公开 HTTP API |
 | `server` **实现内部** `uses nextpas.core.http` inbound only（M14 R1/R2） | R1：`http.base/intf/server/router/sse` + `http.middleware.healthcheck`；R2：`+ http.websocket`（阻塞 `UpgradeWebSocket` 先行）+ `http.static`（`ServeVfs` 同端口 `/ui`）+ `vfs.embedded/os`；经 `NewHttpServer/NewRouter` 装配；禁 `http.impl.*`/`http.ext.*` 直链，禁出站 client，禁 QUIC-UDP 直连；agent 语义留 server |
-| `server` R3 relay 出站第一跳（`server.relay.dial`，P0-2 起转参照行为） | 出站只经 `ConnectWebSocket` facade（P0-2 前为 `server.relay.dial` 唯一持有；现持有主体归 `codelink888`，本单元留仓参照；禁 `http.impl.*` 直链、禁 QUIC-UDP 直连；回环 serve 走 `THttpServer` 全栈；core pin ≥ 0bb30d6 WsAppendChunk 去 inline） |
+| `server` R3 relay 出站第一跳（`server.relay.dial`，P0-2 起转参照行为） | 出站只经 `ConnectWebSocket` facade（P0-2 前为 `server.relay.dial` 唯一持有；现持有主体归 `codelink888`，本单元留仓参照；禁 `http.impl.*` 直链、禁 QUIC-UDP 直连；回环 serve 走 `THttpServer` 全栈；core 跟随最新 main，含 0bb30d6 WsAppendChunk 去 inline） |
 | `server` H-series 出站 link 常驻（`server.relay.link`，单线程半双工；P0-2 起转参照行为由 `codelink888` 持有） | W0b 只读审计结论（2026-10-08 复核：`IWebSocket` 有 `Abort`（关流幂等不抛，parked 读以传输错误唤醒）vs `Close`（只发帧不断传输）+ 无并发 R/W 锁 + 无读超时 surface（`SetReadDeadline(Infinite)` 无界读）+ Pong 对 `ReadMessage` 不可见（被吞，`ReadFrame` 可见）；旧注“main 已移除 pin 住旧面可用”已过期（现 main 已回补）。故 link 维持单线程半双工：读边界即驱逐边界（`RelayLivenessShouldReap`），到期拆环走先 Cancel 建连 token（waitable 唤醒管即醒 parked 读，唯一可靠唤醒）再 Abort 拆传输，不另起写线程；U-T1 入站缝/响应 tap/应用层 code 缝均为同线程半双工内缝，不新增线程与锁序；缺面（并发写/读超时/Pong 可见）记反哺候选，不开 worktree。QUIC 门面：缺席（公共 `http.pas` 零 quic/h3/UdpDial/WebTransport；`net.quic.*` + `http.impl.h3.*` 冻结为实验回环 TCP framing；默认路径只有 WSS/TCP；`hub.transport=quic` 启动拒 exit 3）。link 另用 `bytes.ops.text`（payload 解码，dial 同形） |
-| `server` QUIC 出站重入（M14-L5-③，未到达，规格见 §4.2） | 到达前出站仍唯一 `ConnectWebSocket`，禁 QUIC-UDP 直连保持；到达刀按 §4.2 白名单条件（规格 + pin 模板三要素 + registry 同步登记）放行确切落定 facade 名，本轮不放行新 `uses` |
+| `server` QUIC 出站重入（M14-L5-③，未到达，规格见 §4.2） | 到达前出站仍唯一 `ConnectWebSocket`，禁 QUIC-UDP 直连保持；到达刀按 §4.2 白名单条件（规格 + 跟进三要素 + registry 同步登记）放行确切落定 facade 名，本轮不放行新 `uses` |
 | `code888.tools.fetch` **唯一**实现内部 `uses` core.http（K3 落地；借 opencode fetch 形，拒云 relay；裁决经 `StrategyNet` pcNet 三道闸） | 经 Tool + `PermissionClass` 暴露能力，不暴露全局客户端 |
 | Phase 1–2：各实现直接 `NewHttpClient` + options | 无独立 transport 模块亦可 |
 | **可选后期** `code888.transport`（或等价） | **仅**策略/工厂：装配 `THttpClientOptions`、持有/产出 **core 的 `IHttpClient`**；**零**新 Get/Post 协议接口 |
@@ -234,15 +252,15 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 
 ### 4.2 QUIC 出站重入规格（M14-L5-③，docs-only，未到前默认路径只有 WSS/TCP）
 
-> 本节是 `docs/plans/codeServer888.md` §13.1③“门面名与 pin 条件见 bridge §4”的确切落点（空指针消空位）。只定需求规格与跟进模板，不预设 core 单元名，不改 pin 值，不放行新 `uses`。
+> 本节是 `docs/plans/codeServer888.md` §13.1③“门面名与 pin 条件见 bridge §4”的确切落点（空指针消空位）。只定需求规格与跟进模板，不预设 core 单元名，不改 core 记录（§2.4），不放行新 `uses`。
 
-- 需求规格（能力面，落定单元名以 core worktree 内 `core/AGENTS.md` + `core/docs/design-conventions.md` 为准，本节不发明单元名）：出站 QUIC-UDP dial facade，含 UDP 承载 + TLS1.3 + ALPN `h3` + 证书必校验 + 0-RTT 关 + bearer/tenant 头同 WSS（`Authorization` + `X-Code888-Tenant`）；H3/WebTransport 为可选承载，不强制；`code888.server.relay.link` 拨号分流（到达刀）+ `RelayTransportGate(quic, QuicFacadeAvailable=True)` 放行 + pin 跟进后才进 opt-in 路径，未到前默认路径只有 WSS/TCP。
+- 需求规格（能力面，落定单元名以 core worktree 内 `core/AGENTS.md` + `core/docs/design-conventions.md` 为准，本节不发明单元名）：出站 QUIC-UDP dial facade，含 UDP 承载 + TLS1.3 + ALPN `h3` + 证书必校验 + 0-RTT 关 + bearer/tenant 头同 WSS（`Authorization` + `X-Code888-Tenant`）；H3/WebTransport 为可选承载，不强制；`code888.server.relay.link` 拨号分流（到达刀）+ `RelayTransportGate(quic, QuicFacadeAvailable=True)` 放行 + 跟进三要素齐后才进 opt-in 路径，未到前默认路径只有 WSS/TCP。
 - 现状（只读证据）：core 内 `nextpas.core.net.quic.*` 为协议栈零件，`nextpas.core.http.impl.h3.*` 头注冻结为实验回环（TCP loopback framing，QUIC-UDP dial pending）；公共 `nextpas.core.http.pas` 仅 `ConnectWebSocket/UpgradeWebSocket`，无可消费的出站 QUIC-UDP facade。以 code888 可消费口径计门面未到达。
-- pin 跟进模板（重入条件；模板 rev/date 以 `NEXTPAS_CORE.pin` 实测为准，现行 `rev=d50572fc532e69cdb4b345598c7160947d4eff14 date=2026-10-13`（直接跟进 origin/main 最新，不锁旧版；举例非门限，到达刀按模板三要素重填）；旧文 `32e86faaf663c058af397db0be350c2b1d7de655/2026-10-10`（P2-3b-core 反哺合流，受管PTY门面）、`6deec8ca137230b4731c46e27e7c7fc019ee9481/2026-10-08`（SortFlat 去 inline）、`d26799188d/2026-10-08`（WsAppendChunk 去 inline）、`90906875df/2026-10-07`、`4141c800b4/2026-10-05` 为过期快照，已删除线；到达刀按模板三要素重填）：`rev` = 40 位小写 hex 全哈希（禁分支名/缩写）+ `date` = 同提交 short 日期 `YYYY-MM-DD` + core 落定门测名（QUIC facade 落定门测，名以 core 落定为准）+ 本仓 `TestReentryQuicFacade` 在 `CODE888_TEST_QUIC_FACADE` 在场下放行。
-- check-modules 白名单条件：到达前出站唯一 `ConnectWebSocket` facade（`server.relay.dial` + `relay.link` 同门面），`http.impl.*`/`http.ext.*` 直链与 QUIC-UDP 直连保持禁令；到达刀 pin 模板三要素齐 + registry 同步登记后，白名单新增确切落定 facade 名（本轮不放行新 `uses`）。
-- TC-DEP：`server → 新 QUIC facade` 允许条件 = 本节规格 + pin 模板三要素齐 + `module-registry.md` server 行同步登记 + `RelayTransportGate('quic', True)` + `TestReentryQuicFacade` 在场绿。缺任一即保持 `Gate('quic', False)` 启动拒退出码 3，不静默回落。
+- core 跟进模板（重入条件；模板 rev/date 以 `NEXTPAS_CORE.rev` 记录为参考（开发口径跟随最新 main，见 §2.4），现行记录 `rev=d50572fc532e69cdb4b345598c7160947d4eff14 date=2026-10-13`（举例非门限）；旧文 `32e86faaf663c058af397db0be350c2b1d7de655/2026-10-10`（P2-3b-core 反哺合流，受管PTY门面）、`6deec8ca137230b4731c46e27e7c7fc019ee9481/2026-10-08`（SortFlat 去 inline）、`d26799188d/2026-10-08`（WsAppendChunk 去 inline）、`90906875df/2026-10-07`、`4141c800b4/2026-10-05` 为过期快照，已删除线；到达刀按跟进三要素齐）：**跟进三要素** = 记录 rev/date 刷新（`make core-record`）+ core 落定门测名（QUIC facade 落定门测，名以 core 落定为准）+ 本仓 `TestReentryQuicFacade` 在 `CODE888_TEST_QUIC_FACADE` 在场下放行。
+- check-modules 白名单条件：到达前出站唯一 `ConnectWebSocket` facade（`server.relay.dial` + `relay.link` 同门面），`http.impl.*`/`http.ext.*` 直链与 QUIC-UDP 直连保持禁令；到达刀跟进三要素齐 + registry 同步登记后，白名单新增确切落定 facade 名（本轮不放行新 `uses`）。
+- TC-DEP：`server → 新 QUIC facade` 允许条件 = 本节规格 + 跟进三要素齐 + `module-registry.md` server 行同步登记 + `RelayTransportGate('quic', True)` + `TestReentryQuicFacade` 在场绿。缺任一即保持 `Gate('quic', False)` 启动拒退出码 3，不静默回落。
 - 到达刀线程备忘（本轮零实现）：core 门面暴露流接口即走流 demux，否则单流直换；link 单线程半双工保持，另起写线程需 core 并发写面先行（W0b 半双工结论保持）。
-- 到达刀五件清单（按 AGENTS.md#7 开 worktree，在 core 内完成 + 自测 → 安全合流 → 清理）：规格 + pin 三要素 + registry 登记 + Gate True + gated 3 在场绿；daemon 到达刀 fail-closed 形状为 skip Start + 记 audit（另刀实现，本轮只冻形状）。
+- 到达刀五件清单（按 AGENTS.md#7 开 worktree，在 core 内完成 + 自测 → 安全合流 → 清理）：规格 + 跟进三要素 + registry 登记 + Gate True + gated 3 在场绿；daemon 到达刀 fail-closed 形状为 skip Start + 记 audit（另刀实现，本轮只冻形状）。
 - 指针单源：`docs/plans/codeServer888.md` §13.1③ / `docs/server/CONTRACT.md` §9.4 出站行 / `docs/module-registry.md` server 行均指本节，不另复制语义。
 - X8 冻结（2026-10-14，docs-only）：A 分支重入判据见 §6.11（pool 锁开放评审 或 同路由复用命中可测差值 + `PoolHit` 计数 + entry-relative 门测）；到达刀重建 `RelayTransportGate(quic, QuicFacadeAvailable)` 纯面（`Gate(quic,False)` 启动拒 exit 3 形状见 server CONTRACT §9.4 出站 link 行）；本轮不放行新 `uses`（registry + 本节同步登记为到达刀前置）。
 
@@ -449,7 +467,7 @@ HTTP 能力缺口 → **反哺 nextpas.core.http**，不在 code888 平行定义
 
 #### 6.7.1 对 code888 的影响
 
-- 改动 1 可用：reactor 可先排空就绪集再决定是否 park（需 code888 重 pin core 后生效）。
+- 改动 1 可用：reactor 可先排空就绪集再决定是否 park（需 code888 跟进新 core 后生效）。
 - 改动 3 可用：turn 池终于能做准入控制，配合 C7 的 `TurnStats.QueueDepth` 做过载拒绝。
 - 盘点同时**推翻了「异步 turn 需要 core 大改造」的判断**：`nextpas.core.async`
   （`TAsyncLoop` + `IAsyncTcpStream` + `AsyncTlsUpgrade`）已完整且有 19 个测试程序，
@@ -984,7 +1002,7 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 | GQ5 | `TuiUcsToUtf8` vs `core.text.*` 等价面审计（G15） | `tui.input` | 有则委托，无则立项 |
 | EQ1 | 超时杀 grace 新终端（E-series T-E10 tail：`Spawn+WaitGraceful` 重组，`ICommand` 一次性终端无 grace 形） | `tools.exec` 超时/取消路径 | 书面 defer，列队尾 |
 | EQ2 | Landlock 纵深（E-series T-E10 tail：fail-closed 保持，mac/win 无替代面） | `tools.exec` 沙箱分支 | 书面 defer，列队尾 |
-| EQ3 | CPU 配额内核 Q1（E-series T-E7：`ICommand.CpuQuotaPct` + `spawn_opts.CpuQuotaPct` + `cpu_limit_supported` 门面转发；Win Job 真布防，Linux-cgroup 委托列后继；分支 `task/cpuquota-20261005` 提交 `4141c800b4`，deep 38/38；本仓 T-E9 已消费（窄片尾部 + BuildExecCtx + pre-spawn + ExecRun + doctor 真值 + 引擎一次）；已合流：core main `b1bf60c983`→`4141c800b4` FF，他人脏改动原样保留；pin 已跟进） | `tools.exec` 配额透传 | 已合流已消费（pin 见 §2.4） |
+| EQ3 | CPU 配额内核 Q1（E-series T-E7：`ICommand.CpuQuotaPct` + `spawn_opts.CpuQuotaPct` + `cpu_limit_supported` 门面转发；Win Job 真布防，Linux-cgroup 委托列后继；分支 `task/cpuquota-20261005` 提交 `4141c800b4`，deep 38/38；本仓 T-E9 已消费（窄片尾部 + BuildExecCtx + pre-spawn + ExecRun + doctor 真值 + 引擎一次）；已合流：core main `b1bf60c983`→`4141c800b4` FF，他人脏改动原样保留；已跟进） | `tools.exec` 配额透传 | 已合流已消费（core 跟随口径见 §2.4） |
 | EQ4 | OOM 分数分级 Q2（E-series T-E8 收敛：引擎 `set_self_oom_score_adj` + 子 `OomScoreAdj` 面 core 侧已有声明；独立 Q2 worktree 取消，不重复造面；本仓 T-E9 在启动链调引擎保护一次（-200，fail-soft 幂等），子进程分数保持 0=继承） | runtime 启动链引擎保护 | 已消费（D1 收敛） |
 | TQ1 | M14-L5-⑤ 复用裁决（T-H，2026-10-07 登记）：引擎永不建影子租户桶（hub 权威 64+32/s；若将来本地准入需要，复用 `nextpas.core.agent` 的 `NewTokenBucketGate`，provider 侧已消费先例 `provider.assemble.pas:397`，不手写第二套）；`relay.audit` O(n) 左移保留（256 有界 + gated5 耗时证据）；本章零 core 改动不开 worktree | server relay 统计面 | 书面冻结，无代码 |
 | XQ1 | RSS/cgroup 内存 enforcement 面（X8-series T-X8-4 登记，2026-10-14：cgroup `memory.max` + 输出封顶 + OOM 分数三件套代替 `RLIMIT_AS/RSS` 硬帽；`memory_limit_bytes: UInt64 option` 本地先 admission + 遥测分母；总量账本列后继） | `tools.exec` 内存帽后继 | 排队中（EQ1/EQ2 后，串行；触发时按 §6.2 开 worktree） |
@@ -994,7 +1012,7 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 | DQ3 | IME 组合输入 + 宽字符光标边界加固（E-EDITOR E-T5 登记：事件仅 key/mouse/resize/paste/focus，无 composition 面；`GraphemeNext/DisplayWidth` 单源已有） | tui 输入层 | 待 existence 审计，缺则排队 |
 | DQ4 | 折叠 / 多光标 / 括号匹配（E-EDITOR E-T5 登记：`TInputEditor` 单 caret 单选区，无 fold/multicursor 面；是否进 core 待三仓对照后立项） | `tui.editor` | 待 existence 审计，缺则排队；code888 禁第二套引擎 |
 | DQ5 | 可变行高 VirtualList / Markdown 增量解析（E-EDITOR E-T5 登记：provider 单串 + `SetSource` Render 时重解析；大会话先量后定） | scrollback 大文档面 | 未验证项先实测再立项 |
-| DQ6 | core 侧新语言高亮器（shell/diff/python/yaml/markdown — E-EDITOR2 T3 登记 2026-10-16：core 现货仅 `TPascal/TJson/TToml`；`lgYaml` 曾借 TOML 引擎，已裁决为错位（`key:` vs `key =` 语义），code888 侧不写第二套 token 上色，上述语言留首屏行级） | `tui.editor.highlight` 升级面（`EditorHighlighterFor`） | 待 existence 审计，缺则排队；触发判据：新 `IHighlighter` 实现 + 门测名 + pin 三要素（AGENTS.md#7 开 worktree） |
+| DQ6 | core 侧新语言高亮器（shell/diff/python/yaml/markdown — E-EDITOR2 T3 登记 2026-10-16：core 现货仅 `TPascal/TJson/TToml`；`lgYaml` 曾借 TOML 引擎，已裁决为错位（`key:` vs `key =` 语义），code888 侧不写第二套 token 上色，上述语言留首屏行级） | `tui.editor.highlight` 升级面（`EditorHighlighterFor`） | 待 existence 审计，缺则排队；触发判据：新 `IHighlighter` 实现 + 门测名 + 记录 rev 跟进（AGENTS.md#7 开 worktree） |
 
 ### 6.11 目标 8 T8 连接复用 defer（B 分支，2026-10-04）
 

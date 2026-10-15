@@ -1,5 +1,7 @@
-# nextpas.core 可复现 pin（单源；权威说明见 docs/nextpas-core-bridge.md §2.4）
-# 升级 core：git -C <nextPas> rev-parse HEAD 取全哈希后显式改 rev（禁分支名/缩写），date 取同提交 short 日期。
+# nextpas.core 最近验证 rev 记录（单源；权威说明见 docs/nextpas-core-bridge.md §2.4）
+# 语义：开发口径 = 直接消费最新 nextpas.core main（不锁 rev）；本文件只记录
+# 「最近一次全量验证通过的 core rev」，供发布取码/离线映射追溯用，永不作为构建门限。
+# 刷新：全量门测绿后 `make core-record`（只改 rev=/date= 两行，历史注释保留）。
 origin=https://github.com/dtamade/nextPas.git
 # 2026-10-03 跟到 core main：IThreadPool.ShutdownTimeout 有界 join（34e7968；
 # codeServer888 关停挂死修复：core TThreadPool.Shutdown 无超时 join 在 worker
@@ -77,5 +79,16 @@ origin=https://github.com/dtamade/nextPas.git
 # 接线待 pin 跟进另刀）。
 # 2026-10-13 直接跟进 core main 最新（origin/main d50572fc53，不锁旧版：
 # 用户指令不 pin 旧版、直接消费最新 main；有问题修本仓代码）。
-rev=d50572fc532e69cdb4b345598c7160947d4eff14
-date=2026-10-13
+# 2026-10-16 退役 pin 门（用户指令：不 pin nextpas.core，直接用最新 main 跟进；core 有问题
+# 或不满足条件 → 按 AGENTS.md#7 开 worktree 反哺修复，core 无问题则本仓代码跟进）：
+# `NEXTPAS_CORE.pin` → `NEXTPAS_CORE.rev`（记录语义，非锁）；`scripts/check-core-pin.sh`
+# → `scripts/check-core.sh`（存在性/完整性 + 记录三键可解析 + 检出事实写 build/core-head.txt，
+# rev 漂移只报 note 不红）；反例门语义反转（rev-mismatch 须 PASS，缺件四探针 fail-closed）；
+# Dockerfile/CI 默认取最新 main（Dockerfile 可 --build-arg CORE_REV=<40hex> 锁历史）。
+# rev/date 于本轮全量验证后由 `make core-record` 刷新到实际验证过的检出。
+# 2026-10-16 刷新依据（R18）：core main 865e00673d 的只读解包树上 `make FULL=1 test` 全量绿
+# （40 套件 2235 通过 / 0 失败 / 6 跳过，rc=0，含 test-tui 家族 31 套件 989/0/0 与
+# `test_syntax` 9/0/0、`test_editor` 17/0/0），sibling 检出 2569a31c68 上两套 26/0/0。
+# 解包树与 rev 内容一致性：`git show <rev>:core/src/… | sha256sum` 三文件逐一对齐。
+rev=865e00673d4943dc8fca22091a7bb654c9be1780
+date=2026-10-16

@@ -93,7 +93,7 @@ fi
 stop_if_red
 
 # 6. package tar：产物存在 + 成员齐 + 解包 version 一致 + 重打逐字节可复现
-#    （Makefile 以 GZIP=-n/--sort-name/--mtime=$pin-date 固定时间戳，见 release-pack-min）
+#    （Makefile 以 GZIP=-n/--sort-name/--mtime=<NEXTPAS_CORE.rev date> 固定时间戳，见 release-pack-min）
 if ! make -C "$ROOT" package >/dev/null 2>&1; then
   bad "make package failed"
 else
@@ -103,7 +103,7 @@ else
     bad "package tarball missing under $ROOT/build"
   else
     members=$(tar -tzf "$pkg" 2>&1)
-    for m in code888 LICENSE CHANGELOG.md NEXTPAS_CORE.pin; do
+    for m in code888 LICENSE CHANGELOG.md NEXTPAS_CORE.rev; do
       printf '%s\n' "$members" | grep -qx "$m" || bad "package member missing: $m ($pkg)"
     done
     pkgdir=$(mktemp -d)
@@ -138,7 +138,13 @@ stop_if_red
 
 # 7. core worktree 只读干净检查（禁 destructive git：本节仅 status/worktree list 读检查，
 #    清理仅限本脚本自建暂存；core 侧残留 worktree 由归属方按 AGENTS.md#7 流程清理，本门只红不删）
-CORESRC="${NEXTPAS_CORE:-$ROOT/../nextPas/core}"
+#    发布期严格性（承 pin 时代口径）：发布包内嵌 `NEXTPAS_CORE.rev` 的 rev/date，
+#    只有「干净检出 / 有 git 元数据」才保证该记录能从 origin/main 复现——脏树或 tar 树在此红属预期。
+#    日常开发不受本节约束（开发口径跟随最新 main，见 docs/nextpas-core-bridge.md §2.4）。
+CORESRC="${NEXTPAS_CORE:-}"
+if [ -z "$CORESRC" ]; then
+  if [ -d "$ROOT/../nextPas/core/src" ]; then CORESRC="$ROOT/../nextPas/core"; else CORESRC="$HOME/projects/nextPas/core"; fi
+fi
 COREROOT=""
 if command -v git >/dev/null 2>&1 && [ -d "$CORESRC" ]; then
   COREROOT=$(git -C "$CORESRC" rev-parse --show-toplevel 2>/dev/null || true)

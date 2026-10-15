@@ -18,6 +18,9 @@ NEXTPAS_CORE="${NEXTPAS_CORE:-$(cd "$ROOT/../nextPas/core" 2>/dev/null && pwd)}"
 if [ ! -d "$NEXTPAS_CORE/src" ]; then
   if [ -d "$ROOT/../nextPas/core/src" ]; then
     NEXTPAS_CORE="$ROOT/../nextPas/core"
+  # 纵深布局（grok worktree 等）退 $HOME 检出（与 Makefile 缺省、check-core.sh 同序）
+  elif [ -d "$HOME/projects/nextPas/core/src" ]; then
+    NEXTPAS_CORE="$HOME/projects/nextPas/core"
   fi
 fi
 

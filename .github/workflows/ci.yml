@@ -12,13 +12,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch nextPas core at pin (NEXTPAS_CORE.pin 单源，禁 sibling 死路径)
+      - name: Fetch nextPas core (跟进最新 main；NEXTPAS_CORE.rev 只作记录，禁 sibling 死路径)
         run: |
           set -eu
-          origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.pin)
-          rev=$(sed -n 's/^rev=//p' NEXTPAS_CORE.pin)
+          origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.rev)
           git clone "$origin" ../nextPas
-          git -C ../nextPas checkout "$rev"
+          git -C ../nextPas checkout --detach origin/main
+          echo "core rev: $(git -C ../nextPas rev-parse HEAD)"
           make NEXTPAS_CORE="$PWD/../nextPas/core" check-core
         shell: bash
       - name: Install FPC 3.3.1 (pinned major; bump one minor at a time, re-run full gates after bump)
@@ -35,13 +35,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch nextPas core at pin (NEXTPAS_CORE.pin 单源，禁 sibling 死路径)
+      - name: Fetch nextPas core (跟进最新 main；NEXTPAS_CORE.rev 只作记录，禁 sibling 死路径)
         run: |
           set -eu
-          origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.pin)
-          rev=$(sed -n 's/^rev=//p' NEXTPAS_CORE.pin)
+          origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.rev)
           git clone "$origin" ../nextPas
-          git -C ../nextPas checkout "$rev"
+          git -C ../nextPas checkout --detach origin/main
+          echo "core rev: $(git -C ../nextPas rev-parse HEAD)"
           make NEXTPAS_CORE="$PWD/../nextPas/core" check-core
       - name: Install FPC 3.3.1 (pinned major; bump one minor at a time, re-run full gates after bump)
         run: |

@@ -37,8 +37,10 @@ BIN_DIR  := $(BUILD)/bin
 CODE888_SRC_ALL := $(shell find $(ROOT)/src $(ROOT)/tests $(ROOT)/benchmarks $(ROOT)/programs -type f \( -name '*.pas' -o -name '*.inc' -o -name '*.lpr' \) 2>/dev/null)
 CODE888_SRC_SUB := $(shell find $(ROOT)/src -type f \( -name '*.pas' -o -name '*.inc' \) 2>/dev/null)
 
-# sibling: <parent>/code888 + <parent>/nextPas/core
-NEXTPAS_CORE ?= $(abspath $(ROOT)/../nextPas/core)
+# core 检出（跟随最新 main，不锁 rev；口径见 docs/nextpas-core-bridge.md §2.4）：
+# 优先 sibling <parent>/nextPas/core；纵深布局（grok worktree 等）下退 $HOME/projects/nextPas/core。
+# 显式覆盖仍走 make NEXTPAS_CORE=/path/to/nextPas/core <target>。
+NEXTPAS_CORE ?= $(if $(wildcard $(abspath $(ROOT)/../nextPas/core)/src),$(abspath $(ROOT)/../nextPas/core),$(HOME)/projects/nextPas/core)
 CORE_SRC     := $(NEXTPAS_CORE)/src
 
 FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
@@ -61,7 +63,7 @@ TEST_ALL := test-protocol test-session test-provider test-permission test-git te
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
 .PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \ test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin smoke-quick stress-quick purge
-	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
+	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
 
@@ -69,12 +71,17 @@ dirs:
 	@mkdir -p $(LIB_DIR) $(BENCH_LIB_DIR) $(BIN_DIR) $(BUILD)/.fingerprints
 	@touch $(BUILD_LOCK)
 
+# core 跟随门：存在性/完整性 + 记录可解析 + 检出事实报告（rev 漂移不红；见 bridge §2.4）
 check-core:
-	@sh scripts/check-core-pin.sh "$(NEXTPAS_CORE)"
+	@sh scripts/check-core.sh "$(NEXTPAS_CORE)"
 
-# pin 反例门（valid PASS + missing/malformed/drifted 三探针 fail-closed；暂存自清理）
+# core-record：记录刷新（rev=/date= 两行；全量验证绿后跑，历史注释保留）
+core-record:
+	@sh scripts/core-record.sh "$(NEXTPAS_CORE)"
+
+# core 跟随门反例（valid + rev-mismatch 须 PASS；missing-dir/facade/record + malformed fail-closed）
 check-core-negatives: dirs
-	@sh scripts/check-core-pin-negatives.sh "$(NEXTPAS_CORE)"
+	@sh scripts/check-core-negatives.sh "$(NEXTPAS_CORE)"
 
 # 文档链接断裂检查（相对链接；http/mailto 跳过）
 docs-check:
@@ -631,14 +638,14 @@ test-examples: hello
 
 # 发布收敛（release-pack-min）：install PREFIX/DESTDIR + package tar.gz
 # 版本单源：src/code888.version.pas CODE888_VERSION（见 docs/version/CONTRACT.md）
-# 注：check-core 存在性门归 pin 任务所有，本任务只新增 install/package，不改 check-core。
+# 注：check-core 门（存在性/完整性 + 记录 + 检出事实报告）归 core 跟随口径所有（bridge §2.4），本任务只新增 install/package。
 VERSION    := $(shell sed -n "s/.*CODE888_VERSION *= *'\([^']*\)'.*/\1/p" $(SRC_DIR)/code888.version.pas | head -n 1)
 PREFIX     ?= /usr/local
 DESTDIR    ?=
 INSTBINDIR := $(DESTDIR)$(PREFIX)/bin
 PACKAGE    := $(BUILD)/code888-$(VERSION).tar.gz
-# 可复现发布 mtime 单源：NEXTPAS_CORE.pin date（tar --mtime/gzip -n 固定时间戳）
-REPRO_MTIME := $(shell sed -n 's/^date=//p' $(ROOT)/NEXTPAS_CORE.pin)
+# 可复现发布 mtime 单源：NEXTPAS_CORE.rev date（tar --mtime/gzip -n 固定时间戳）
+REPRO_MTIME := $(shell sed -n 's/^date=//p' $(ROOT)/NEXTPAS_CORE.rev)
 
 install: code888
 	@mkdir -p $(INSTBINDIR)
@@ -646,7 +653,7 @@ install: code888
 
 package: code888
 	@mkdir -p $(BUILD)
-	GZIP=-n tar --sort-name --owner=0 --group=0 --mtime='$(REPRO_MTIME)' -czf $(PACKAGE) -C $(BIN_DIR) code888 -C $(ROOT) LICENSE CHANGELOG.md THIRD-PARTY-NOTICES NEXTPAS_CORE.pin 2>/dev/null || GZIP=-n tar --sort=name --owner=0 --group=0 --mtime='$(REPRO_MTIME)' -czf $(PACKAGE) -C $(BIN_DIR) code888 -C $(ROOT) LICENSE CHANGELOG.md THIRD-PARTY-NOTICES NEXTPAS_CORE.pin
+	GZIP=-n tar --sort-name --owner=0 --group=0 --mtime='$(REPRO_MTIME)' -czf $(PACKAGE) -C $(BIN_DIR) code888 -C $(ROOT) LICENSE CHANGELOG.md THIRD-PARTY-NOTICES NEXTPAS_CORE.rev 2>/dev/null || GZIP=-n tar --sort=name --owner=0 --group=0 --mtime='$(REPRO_MTIME)' -czf $(PACKAGE) -C $(BIN_DIR) code888 -C $(ROOT) LICENSE CHANGELOG.md THIRD-PARTY-NOTICES NEXTPAS_CORE.rev
 	@ls -l $(PACKAGE)
 
 # 发布验收常驻门：重型（前置 test-full = 轻门 + bench-check/smoke-tui/check-idle-cpu/check-server-e2e，不重复单列重型）+ 入口构建 + version/--help 双跑一致 + 安装路径冒烟
@@ -676,5 +683,5 @@ purge:
 	flock $(BUILD_LOCK) rm -rf $(BUILD)
 	@echo "purge: full clear done (FULL=1, exclusive lock)"
 
-# 路径约定（S0）：不写死家目录；默认 ../nextPas/core，可用:
+# 路径约定（S0）：默认 sibling ../nextPas/core，纵深布局退 $HOME/projects/nextPas/core；可用:
 #   make NEXTPAS_CORE=/path/to/nextPas/core code888

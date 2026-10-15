@@ -3,14 +3,18 @@
 code888 itself is Apache-2.0 (see `LICENSE`). This file lists the only two
 external inputs the build consumes, with their provenance and obligations.
 
-## 1. nextpas.core (source dependency, pinned)
+## 1. nextpas.core (source dependency, follows upstream main)
 
-- Origin: see `NEXTPAS_CORE.pin` (`origin=` + `rev=` + `date=`; rev authoritative).
+- Origin: see `NEXTPAS_CORE.rev` (`origin=` + `rev=` + `date=`; `rev` records the
+  last core revision the full suite was verified against — a traceability point,
+  not a lock: development consumes the latest core `main`).
 - Role: all low-level capability facades (`nextpas.core.*`); code888 never
-  vendors core sources — `make test` compiles them from the pinned checkout.
-- License: as declared in the pinned core tree (`core/LICENSE`); the release
-  tarball (`make package`) embeds `NEXTPAS_CORE.pin` so any artifact maps
-  back to an exact core revision.
+  vendors core sources — `make test` compiles them from the core checkout next
+  to this repo (or `NEXTPAS_CORE=<nextPas/core>`).
+- License: as declared in the core tree (`core/LICENSE`); the release tarball
+  (`make package`) embeds `NEXTPAS_CORE.rev` so an artifact maps back to a
+  recorded core revision, and `make check-core` writes `build/core-head.txt`
+  with the exact revision a given build consumed.
 - Obligation: none beyond attribution; no core code is copied into this repo.
 
 ## 2. Free Pascal Compiler (toolchain, not distributed)

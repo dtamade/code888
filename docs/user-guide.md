@@ -9,18 +9,17 @@
 make code888            # 产物 build/bin/code888
 ```
 
-依赖：FPC 3.3.1+ + 兄弟仓 nextpas.core（默认 `../nextPas/core`，可用 `NEXTPAS_CORE` 覆盖）。
+依赖：FPC 3.3.1+ + 兄弟仓 nextpas.core（默认 `../nextPas/core`，纵深布局退 `$HOME/projects/nextPas/core`，可用 `NEXTPAS_CORE` 覆盖）。core 跟随最新 `main`，不锁 rev。
 
-### 1.1 取码（pin 口径）
+### 1.1 取码（跟随最新 main）
 
-版本单源见 [`../NEXTPAS_CORE.pin`](../NEXTPAS_CORE.pin)（`origin/rev/date` 三键；取码口径见 [`nextpas-core-bridge.md`](./nextpas-core-bridge.md) §2.4）：
+开发口径直接消费最新 core main；[`../NEXTPAS_CORE.rev`](../NEXTPAS_CORE.rev) 只记录最近一次全量验证的 core rev（`origin/rev/date` 三键，发布取码与追溯用；口径见 [`nextpas-core-bridge.md`](./nextpas-core-bridge.md) §2.4）：
 
 ```bash
-origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.pin)
-rev=$(sed -n 's/^rev=//p' NEXTPAS_CORE.pin)
+origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.rev)
 git clone "$origin" ../nextPas
-git -C ../nextPas checkout "$rev"
-make check-core              # pin 单源校验通过才继续
+git -C ../nextPas checkout --detach origin/main    # 跟随最新；复现历史构建改 checkout 记录 rev
+make check-core              # 存在性/完整性 + 记录校验（rev 漂移不红，写 build/core-head.txt）
 ```
 
 ### 1.2 环境核验
@@ -135,19 +134,23 @@ rm -rf "$stage"
 - 写路径受 protected-metadata 保护（`.git`/`.code888` 不可写）
 - `analyze` 与 server 共享同一会话存储——不同入口看到同一历史
 
-## 7. 容器（按 pin 取码构建）
+## 7. 容器（默认取最新 core main）
 
-构建口径见 [`../Dockerfile`](../Dockerfile)（按 [`../NEXTPAS_CORE.pin`](../NEXTPAS_CORE.pin) 的 `origin/rev` 取码）：
+构建口径见 [`../Dockerfile`](../Dockerfile)（默认 `origin/main`；`--build-arg CORE_REV=<40hex>` 复现历史镜像）：
 
 ```bash
 docker build -t code888:0.1.0 .
+docker build --build-arg CORE_REV=$(sed -n 's/^rev=//p' NEXTPAS_CORE.rev) -t code888:0.1.0-repro .
 ```
 
 ## 8. 离线包（可复现 tar）
 
 ```bash
 make package                       # 产物 build/code888-<version>.tar.gz
-tar -tzf build/code888-*.tar.gz    # 成员：code888 LICENSE CHANGELOG.md NEXTPAS_CORE.pin
+tar -tzf build/code888-*.tar.gz    # 成员：code888 LICENSE CHANGELOG.md NEXTPAS_CORE.rev
 tmp=$(mktemp -d) && tar -xzf build/code888-*.tar.gz -C "$tmp" && "$tmp/code888" version && rm -rf "$tmp"
-make package                       # 重打一次，sha256 逐字节一致（mtime 取 pin date，GZIP=-n）
+make package                       # 重打一次，sha256 逐字节一致（mtime 取 NEXTPAS_CORE.rev 的 date，GZIP=-n）
 ```
+
+发布前跑 `make release-check`：其中第 7 节要求 core 检出干净且有 git 元数据（脏树/解包树在此红属预期——
+只有干净检出才能从 `origin/main` 复现记录里的 rev；日常开发不受此约束，见 bridge §2.4）。

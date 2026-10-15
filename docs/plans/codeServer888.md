@@ -258,7 +258,7 @@ L4 双边见证（首份 2026-10-08，见 `docs/plans/verify/codeserver888-l4-bi
   单机 NIC 绑定绿不等价跨主机（见 server CONTRACT §9.4 `lan-ip dial` 行）。
   现行单源见 `docs/remediation.md` X 章（M14-L5-②，2026-10-08）；术语分工：
   入站称 `daemon --addr/--port` 监听绑定，出站称 `hub.transport` 落定键（拨号恒 WSS）。
-* ③ `quic` 真门面：重入条件为 core QUIC 门面到达 + pin 跟进（规格与 pin 模板见 bridge §4.2）；
+* ③ `quic` 真门面：重入条件为 core QUIC 门面到达 + 跟进三要素齐（规格见 bridge §4.2）；
   DoD 为 `hub.transport=quic` 启动不再退出码 3 + §9b 四场景在 QUIC 下见证转验收；
   未到前默认路径只有 WSS/TCP（见 §5 传输表）。
   QUIC 转验收参数（文档-only，零 `src/` 改动）：退避与 WSS 同值（1s 起 60s 封顶 + jitter + 上限 300s 钳制）+ `liveness=min(4×heartbeat,120s)` RTT-only（仅 RTT 重装）+ settle 定义为 serve 重放完成（socket-up 后重放对账完成才标就绪）+ ALPN `h3` / UDP 443 / TLS1.3 必校验 / 0-RTT 关 / bearer-tenant 头同 WSS（`Authorization` + `X-Code888-Tenant`）+ `isReplay` 零重放判据（远端三条写一次补齐=3、去重数可查）+ 首帧预算 QUIC 到达刀 5s 取严（codex MASQUE 握手 timeout 同形；现行 `kRelayFirstFrameBudgetMs=1000` 保持 WSS 路径零变）。

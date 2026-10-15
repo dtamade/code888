@@ -371,7 +371,7 @@ TuiSession = class                     // public API 一字不改
 
 1. 搬迁涉及的套件 + **tests/tui 全 29 套件** + `tests/session` + `tests/phase1`
 2. `scripts/check-modules.sh`（新单元的依赖边合法）
-3. `benchmarks/tui/bench_tui` 四阈（**按 `NEXTPAS_CORE.pin` 取 core 树编译**）
+3. `benchmarks/tui/bench_tui` 四阈（**按当前 core 检出编译，跟随最新 main**）
 4. **负例实测**：把新单元的某个关键决策改坏，确认对应门测转红，再还原
 5. **真 TTY 抓屏 diff**：改动前后 152×36 / 200×50 各抓一帧，**逐字节相同**才算过
 

@@ -657,3 +657,24 @@
 - 验证：只读侦察，无代码改动；三份子代理报告含 file:line 证据；关键锚点已摘入本行。
 - 结论：T1 面已可落码；待办 = 写入路径 A/B 裁决、消费分支 A/B 裁决（书面）、check-modules 白名单时序。
 - 下一步：R18 W1a T1 落码（顺序：书面裁决 → port/装配实现 → render 消费 → loop 泵 → 装配腿 + 只读回归 → L1 门）。
+
+## R18 core 跟随口径：pin 退役 → rev 记录（不锁 rev，追最新 nextpas.core main）
+
+- 时间：开始 2026-10-16 05:55，结束 2026-10-16 06:45（本机 CST=UTC+8）
+- 目标：按用户指令把「pin nextpas.core」改为「直接消费最新 core main 跟进」——core 有问题/不满足条件则按 AGENTS.md#7 开 worktree 反哺修复，core 无问题则本仓代码跟进；并给出该口径可执行、可验证、可追溯的载体（记录文件 + 报告式门 + 反例门 + 刷新目标 + 取码/Docker/CI 一致）。
+- 改动（机制）：
+  - `NEXTPAS_CORE.pin` → `NEXTPAS_CORE.rev`（`git mv` 保历史）：语义改为记录「最近一次全量验证通过的 core rev/date」，**永不作为构建门限**；保留全部历史注释，末尾 `rev=` 于本轮验证后刷新为 `865e00673d4943dc8fca22091a7bb654c9be1780 / 2026-10-16` 并附刷新依据注释。
+  - `scripts/check-core-pin.sh` → `scripts/check-core.sh`（重写）：三分工 = ① core/src + base/test/bench 三门面存在性；② 记录三键 `origin/rev/date` 可解析；③ 检出事实（rev/branch/date/src 脏数/相对 origin/main 领先落后）报告 + 落 `build/core-head.txt` 证据；HEAD≠记录 rev 只报 note；CRLF 容错（Windows 检出）；无 git 元数据的解包树报 `none/unknown` 且不误报 mismatch。
+  - `scripts/check-core-pin-negatives.sh` → `scripts/check-core-negatives.sh`（语义反转）：`rev-mismatch` 必须 PASS；`missing-dir`/`missing-facade`/`missing-record`/`malformed-record` 四探针 fail-closed。
+  - 新增 `scripts/core-record.sh`（`make core-record`）：只改 `rev=`/`date=` 两行 + 形状校验 + 原子落盘 + CRLF 归一，历史注释保留。
+  - `Makefile`：`NEXTPAS_CORE` 缺省双布局回退（sibling `<parent>/nextPas/core` → `$HOME/projects/nextPas/core`）；新增 `check-core`/`core-record`/`check-core-negatives` 目标；`REPRO_MTIME`/`package` 成员名同步。
+  - `scripts/build-inc.sh`：指纹字段 `pin=` → `core-rev=`（`_pin_hash` → `_core_revfile_hash`），dump 标记同步；三个脚本（stress_setmeta/check_cancel_feeder/stress_store_upsert）补 `$HOME` 回退与 Makefile 缺省同序。
+  - `scripts/release-check.sh`：成员名同步 + §7 发布期严格性注释写明白（干净检出才保证记录 rev 可复现）；`Dockerfile`：默认 `checkout --detach origin/main`，`--build-arg CORE_REV=<40hex>` 可锁历史复现；`.github/workflows/ci.yml`：clone 后 `checkout --detach origin/main`（记录只作追溯）；`.gitattributes`：`NEXTPAS_CORE.rev text eol=lf`（防 windows-latest autocrlf 破 CI 的 sed 取码）。
+  - 文档：`docs/nextpas-core-bridge.md` §2.4 重写（三职责 + 「跟进三要素」）+ `docs/user-guide.md`（取码/容器两节）+ `docs/config/CONTRACT.md` + `docs/tools/CONTRACT.md` + `docs/design-conventions.md` + `docs/session/tests/focused-gate.md` + `docs/plans/{ROADMAP,session-split-plan,codeServer888,r3-hub-relay-plan}.md` + `docs/remediation.md`（E0 基线行 + X8 章两处现行 pin 措辞）+ `THIRD-PARTY-NOTICES`。
+- 验证（通过数/失败数/跳过数）：
+  - **跟进门（用户指令的核心）**：最新 core main `865e00673d`（`git archive` 只读解包树，与 rev 内容三文件 sha256 逐一对齐）上 `make FULL=1 NEXTPAS_CORE=<解包树>/core test` → **40 套件 2235 通过 / 0 失败 / 6 跳过，rc=0**（含 `test_syntax` 9/0/0、`test_editor` 17/0/0；门禁行含 check-modules / check-duplication / docs-check / gen-test-count / check-core-negatives 全 PASS）；同基线 `make test-tui` 单跑 31 套件 989/0/0 rc=0。
+  - sibling 检出 `2569a31c68`（另一基线）上直编直跑：`test_tui_syntax` 9/0/0 + `test_editor` 17/0/0（26/0/0）。
+  - 机制门：`make check-core` PASS（sibling 检出，note 报漂移）；解包树事实报告 PASS（no git 元数据 → `none/unknown`，无误报）；`make check-core-negatives` PASS（valid + rev-mismatch PASS + 四探针 fail-closed）；CRLF 记录沙箱演练 PASS（rc=0，修前必红）；`core-record.sh` 沙箱演练 PASS（只改两行、90 行历史保留、40hex 形状校验红→绿）。
+  - `sh -n` 全绿（check-core / check-core-negatives / core-record / stress_setmeta / check_cancel_feeder / stress_store_upsert / release-check）；`git diff --check` 干净。
+- 结论：**最新 core main 直接可用，无需反哺**（无 core worktree 开、core 零改动）；pin 退役后「core 迭代 → 本仓过时」的问题在机制上消失（构建指纹只认实际检出的 core HEAD/脏/mtime + 记录文件哈希，漂移自动触发重编，无锁定语义）。独立只读评审 6 目标全过，报 1 条件性 P1（Windows CRLF）+ 4 P2，其中 P1 + 两处 P2（helper 脚本回退、事实报告误导读数）本轮已修并复验，`release-check` 脏树严格性按发布语义保留并写明。
+- 下一步：回到 E-EDITOR2 波序 —— W1a T1 装配收口（先书面裁决写入路径 A/B 与消费分支 A/B）。

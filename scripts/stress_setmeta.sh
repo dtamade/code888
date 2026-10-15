@@ -17,6 +17,9 @@ if [ ! -d "$NEXTPAS_CORE/src" ]; then
   # 兼容小写 sibling 布局（Makefile 默认 $(ROOT)/../nextPas/core）
   if [ -d "$ROOT/../nextPas/core/src" ]; then
     NEXTPAS_CORE="$ROOT/../nextPas/core"
+  # 纵深布局（grok worktree 等）退 $HOME 检出（与 Makefile 缺省、check-core.sh 同序）
+  elif [ -d "$HOME/projects/nextPas/core/src" ]; then
+    NEXTPAS_CORE="$HOME/projects/nextPas/core"
   fi
 fi
 if [ $# -ge 1 ] && [ -z "$1" ]; then echo "STRESS FAIL: nprocs 空输入" >&2; exit 2; fi

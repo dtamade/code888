@@ -15,7 +15,7 @@
 
 ## 前置条件
 
-- 工具链 FPC 3.3.1+；`NEXTPAS_CORE` 指向 pinned core（`NEXTPAS_CORE.pin`）
+- 工具链 FPC 3.3.1+；`NEXTPAS_CORE` 指向 core 检出（跟随最新 main；`NEXTPAS_CORE.rev` 只记录最近验证 rev，见 bridge §2.4）
 - 测试隔离：真实临时目录（`GetTempDir` + 随机后缀）+ 真实临时 git 仓；无网络大模型
 - 已读 CONTRACT §2 / §6 全节与 ARCHITECTURE §5–§7
 - 单入口：`make test-session`（全量二进制为权威门；`scripts/run-session-shards.sh`

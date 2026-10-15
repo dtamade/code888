@@ -38,7 +38,7 @@
 - 实现：开发机出站 WSS 常驻（1s 指数到 60s + jitter，15s 心跳；空闲驱逐窗内有心跳即续命）+ 租户绑定（透传票据校验：TTL 600s + 每次路由查撤销 + 轮换双窗口 300s；存储面归 L3b-hub hub DB，本刀只验透传票据）
 - 禁止：出站 client 直写 RTL、QUIC-UDP 直连（QUIC 列后继，不进本刀）
 - 门测：`tests/server/test_relay.lpr`（或扩面）：签发轮换撤销一轮、过期票据拒绝、越租拒绝、双窗口 300s 不断链、断线重连退避、心跳续命语义
-- 验收：`make test-server` 全绿；`make check-modules` + `make check-core-pin` PASS；live 前置（本地回环 WSS 直通一轮）
+- 验收：`make test-server` 全绿；`make check-modules` + `make check-core` PASS；live 前置（本地回环 WSS 直通一轮）
 
 ### L3a `web` PWA 线序（`code888.server.web` 单模块，依赖 L1b/L2，串行首发）
 
@@ -63,7 +63,7 @@ L3 顺序：L3a 与 L3b-hub 可并行（不同仓零交叉）；L3b-server 串�
 > SUPERSEDED by P0-2（2026-10-09）：本节出站收敛口径退役，出站 WSS 持有主体移交 codelink888，daemon 只接回环不再拨号；下文冻结备查，不改。
 ### L4 门禁收敛（串行，依赖 L3a/L3b-server）
 
-- 回归：`make test-server` 全绿 + `make check-modules` + `make check-core-pin` + `make docs-check` 全绿
+- 回归：`make test-server` 全绿 + `make check-modules` + `make check-core` + `make docs-check` 全绿
 - live e2e（真 daemon + curl，具体参数）：`CODE888_SERVER_PASSWORD="$E2E_TOKEN" build/bin/code888 server daemon --port 18923` 后台起；`curl -s localhost:18923/healthz` 期望 200 `{"status":"ok"}`；`curl -s localhost:18923/readyz` 期望 200；`curl -s -X POST localhost:18923/rpc` 无鉴权期望 `-32001`（fail-closed）；LSP+HTTP 共存由 `test_http`/`test_daemon` 绿覆盖；出站 WSS 经 hub 回连一轮（问答 + 审批）+ 断线重连续传去重按 L2 门测执行
 - 见证（非门）：`make bench-quic`（负载窗 8 streams x 16384B，3 次重跑，pin 值记录）；外网失败记阻塞，不豁免
 - 验收：四门全绿 + live 一轮绿；散落计划合回 ROADMAP；`git commit feat(server): …`（本轮文件先行，未提交清单见卫生节）
@@ -88,7 +88,7 @@ L3 顺序：L3a 与 L3b-hub 可并行（不同仓零交叉）；L3b-server 串�
 make test-server
 make test-session
 make check-modules
-make check-core-pin
+make check-core
 make docs-check
 make bench-quic
 PORT=18923 E2E_TOKEN=test-token-1 CODE888_SERVER_PASSWORD="$E2E_TOKEN" build/bin/code888 server daemon --port "$PORT" &

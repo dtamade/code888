@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # 增量构建指纹守卫（资源节流）：产物新于源码闭包且指纹一致即跳过编译器调用。
-# 指纹三部分：①源码文件清单哈希（stat 快径：路径+体积+mtime；seal 另存全内容哈希备查）②编译选项+编译器版本哈希 ③外部依赖HEAD+脏状态+最新mtime。
+# 指纹三部分：①源码文件清单哈希（stat 快径：路径+体积+mtime；seal 另存全内容哈希备查）②编译选项+编译器版本哈希 ③外部依赖HEAD+脏状态+最新mtime+core-rev 记录哈希。
 # 用法：sh scripts/build-inc.sh <target-name> <output-bin> <fpc-flags-string> <src-list...>
 #   exit 0 + 输出 SKIP 时调用方直接返回；exit 10 时调用方必须执行编译，成功后调 --seal 回写。
 #   sh scripts/build-inc.sh --seal <target-name> <output-bin> <fpc-flags-string> <src-list...>
@@ -17,6 +17,7 @@ _hash_stdin() { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null || cat; }
 
 _core_head() {
   CORE="${NEXTPAS_CORE:-$ROOT/../nextPas/core}"
+  if [ ! -d "$CORE/src" ] && [ -d "$HOME/projects/nextPas/core/src" ]; then CORE="$HOME/projects/nextPas/core"; fi
   if command -v git >/dev/null 2>&1 && [ -e "$CORE/.git" ]; then
     git -C "$CORE" rev-parse HEAD 2>/dev/null || echo "no-head"
   elif [ -e "$CORE/../.git" ]; then
@@ -28,6 +29,7 @@ _core_head() {
 
 _core_dirty_hash() {
   CORE="${NEXTPAS_CORE:-$ROOT/../nextPas/core}"
+  if [ ! -d "$CORE/src" ] && [ -d "$HOME/projects/nextPas/core/src" ]; then CORE="$HOME/projects/nextPas/core"; fi
   if command -v git >/dev/null 2>&1 && [ -e "$CORE/.git" ]; then
     git -C "$CORE" status --porcelain 2>/dev/null | _hash_stdin | cut -d' ' -f1
   elif [ -e "$CORE/../.git" ]; then
@@ -39,6 +41,7 @@ _core_dirty_hash() {
 
 _core_mtime() {
   CORE="${NEXTPAS_CORE:-$ROOT/../nextPas/core}"
+  if [ ! -d "$CORE/src" ] && [ -d "$HOME/projects/nextPas/core/src" ]; then CORE="$HOME/projects/nextPas/core"; fi
   if command -v git >/dev/null 2>&1 && [ -e "$CORE/.git" ]; then
     git -C "$CORE" log -1 --format=%ct 2>/dev/null || echo "no-time"
   elif [ -e "$CORE/../.git" ]; then
@@ -50,11 +53,11 @@ _core_mtime() {
   fi
 }
 
-_pin_hash() {
-  if [ -f "$ROOT/NEXTPAS_CORE.pin" ]; then
-    _hash_stdin < "$ROOT/NEXTPAS_CORE.pin" | cut -d' ' -f1
+_core_revfile_hash() {
+  if [ -f "$ROOT/NEXTPAS_CORE.rev" ]; then
+    _hash_stdin < "$ROOT/NEXTPAS_CORE.rev" | cut -d' ' -f1
   else
-    echo "no-pin"
+    echo "no-revfile"
   fi
 }
 
@@ -82,12 +85,12 @@ if [ "${1:-}" = "--seal" ]; then
     echo "corehead=$(_core_head)"
     echo "coredirty=$(_core_dirty_hash)"
     echo "coremtime=$(_core_mtime)"
-    echo "pin=$(_pin_hash)"
+    echo "core-rev=$(_core_revfile_hash)"
     echo "srcstat=$(_src_stat_hash "$@")"
     echo "srccount=$#"
     echo "---src-full---"
     for f in "$@"; do [ -e "$f" ] && { sha256sum "$f" 2>/dev/null || shasum -a 256 "$f" 2>/dev/null; }; done | sort
-    if [ -f "$ROOT/NEXTPAS_CORE.pin" ]; then echo "---pin-file---"; cat "$ROOT/NEXTPAS_CORE.pin"; fi
+    if [ -f "$ROOT/NEXTPAS_CORE.rev" ]; then echo "---core-rev-file---"; cat "$ROOT/NEXTPAS_CORE.rev"; fi
   } > "$FP.tmp" && mv "$FP.tmp" "$FP"
   exit 0
 fi
@@ -103,8 +106,8 @@ for f in "$@"; do
   [ -e "$f" ] || exit 10
   if [ "$f" -nt "$OUT" ]; then exit 10; fi
 done
-# 头部快比：选项/版本/HEAD/脏/mtime/pin/清单stat/计数，任一不同即失效（毫秒级，无全内容哈希）
-S_FLAGS=""; S_FPC=""; S_HEAD=""; S_DIRTY=""; S_MTIME=""; S_PIN=""; S_STAT=""; S_COUNT=""
+# 头部快比：选项/版本/HEAD/脏/mtime/core-rev 记录/清单stat/计数，任一不同即失效（毫秒级，无全内容哈希）
+S_FLAGS=""; S_FPC=""; S_HEAD=""; S_DIRTY=""; S_MTIME=""; S_REVFILE=""; S_STAT=""; S_COUNT=""
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
     flags=*) S_FLAGS="${line#flags=}";;
@@ -112,7 +115,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     corehead=*) S_HEAD="${line#corehead=}";;
     coredirty=*) S_DIRTY="${line#coredirty=}";;
     coremtime=*) S_MTIME="${line#coremtime=}";;
-    pin=*) S_PIN="${line#pin=}";;
+    core-rev=*) S_REVFILE="${line#core-rev=}";;
     srcstat=*) S_STAT="${line#srcstat=}";;
     srccount=*) S_COUNT="${line#srccount=}";;
     "---src-full---") break;;
@@ -123,12 +126,12 @@ done < "$FP"
 [ "$(_core_head)" = "$S_HEAD" ] || exit 10
 [ "$(_core_dirty_hash)" = "$S_DIRTY" ] || exit 10
 [ "$(_core_mtime)" = "$S_MTIME" ] || exit 10
-[ "$(_pin_hash)" = "$S_PIN" ] || exit 10
+[ "$(_core_revfile_hash)" = "$S_REVFILE" ] || exit 10
 [ "$#" = "$S_COUNT" ] || exit 10
 [ "$(_src_stat_hash "$@")" = "$S_STAT" ] || exit 10
 # stat 命中后再验全内容哈希：同秒同体积误 SKIP 窗口关闭（纳秒 stat 只做快筛，此处为慢确证）
 if grep -q '^---src-full---$' "$FP" 2>/dev/null; then
-  _sealed_full=$(sed -n '/^---src-full---$/,/^---pin-file---$/p' "$FP" 2>/dev/null | grep -v '^---.*---$' || true)
+  _sealed_full=$(sed -n '/^---src-full---$/,/^---core-rev-file---$/p' "$FP" 2>/dev/null | grep -v '^---.*---$' || true)
   _cur_full=$(for f in "$@"; do [ -e "$f" ] && { sha256sum "$f" 2>/dev/null || shasum -a 256 "$f" 2>/dev/null; }; done | sort || true)
   [ "$_cur_full" = "$_sealed_full" ] || exit 10
 fi
