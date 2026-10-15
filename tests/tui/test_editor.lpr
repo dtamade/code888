@@ -117,6 +117,10 @@ begin
   CheckTrue(EditAtomicExpand(LR, 8, 30, LF, LL), 'span intersects both');
   CheckEqual(Int64(8), Int64(LF), 'span from');
   CheckEqual(Int64(30), Int64(LL), 'span already covers, len kept');
+  { 左扩不丢右沿：[12,22) 起于原子 [10,15) 内部 → [10,22)，旧实现右沿内缩成 [10,20) }
+  CheckTrue(EditAtomicExpand(LR, 12, 10, LF, LL), 'left-grow keeps right edge');
+  CheckEqual(Int64(10), Int64(LF), 'grow from');
+  CheckEqual(Int64(12), Int64(LL), 'grow len');
 end;
 
 { ── undo：合并/断批/分组/上限/撤销重做 ── }
@@ -264,7 +268,16 @@ begin
   Cur := J;
   Cur.Gen := 10;
   CheckFalse(HighlightJobAccept(J, Cur), 'gen change drops stale');
-  Q.Count := 0;
+  FillChar(J, SizeOf(J), 0);
+  FillChar(Cur, SizeOf(Cur), 0);
+  CheckFalse(HighlightJobAccept(J, Cur), 'zero jobs never accept');
+  J.JobId := 1;
+  J.Path := '/a.pas';
+  J.ThemeId := 2;
+  J.Gen := 9;
+  J.Lang := lgPascal;
+  HighlightQueueInit(Q);
+  CheckEqual(Int64(0), Int64(Q.Count), 'queue init zeroes');
   HighlightQueueSubmit(Q, J);
   J.JobId := 2;
   HighlightQueueSubmit(Q, J);
@@ -272,7 +285,7 @@ begin
   CheckTrue(HighlightQueueTake(Q, LTaken), 'take ok');
   CheckEqual(Int64(2), Int64(LTaken.JobId), 'latest wins');
   CheckFalse(HighlightQueueTake(Q, LTaken), 'empty take false');
-  Q.Count := 0;
+  HighlightQueueInit(Q);
   for I := 1 to 12 do
   begin
     J.JobId := I;
@@ -310,6 +323,27 @@ begin
     H.SetLines(LLines);
     LToks := H.FirstPaintTokens(0);
     CheckTrue(System.Length(LToks) > 0, 'first paint non-empty');
+  finally
+    H.Free;
+  end;
+end;
+
+{ 空行升级：GetLine 对空行回 nil/0，core 分词不得崩溃，空行零 token }
+procedure TestHighlightEmptyLine;
+var
+  H: TEditorHighlight;
+  LLines: array[0..2] of string;
+  LBuf: array[0..15] of TToken;
+begin
+  LLines[0] := 'procedure Run;';
+  LLines[1] := '';
+  LLines[2] := 'end;';
+  H := TEditorHighlight.Create(lgPascal);
+  try
+    H.SetLines(LLines);
+    CheckTrue(H.UpgradeToLine(2) >= 3, 'upgrade crosses empty line');
+    CheckEqual(Int64(0), Int64(H.UpgradeTokens(1, @LBuf[0], 16)),
+      'empty line zero tokens');
   finally
     H.Free;
   end;
@@ -377,6 +411,7 @@ begin
   T.Test('external fallback matrix', @TestExternalFallback);
   T.Test('highlight caps/jobs/queue', @TestHighlightCapsAndJobs);
   T.Test('highlight doc upgrade', @TestHighlightDocUpgrade);
+  T.Test('highlight empty line nil path', @TestHighlightEmptyLine);
   T.Test('paste placeholder + expand', @TestPastePlaceholder);
   T.Test('real file roundtrip', @TestRealFileRoundtrip);
 

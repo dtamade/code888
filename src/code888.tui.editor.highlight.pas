@@ -66,6 +66,8 @@ function HighlightJobAccept(const AJob, ACurrent: THighlightJob): Boolean;
 procedure HighlightQueueSubmit(var Q: THighlightQueue; const AJob: THighlightJob);
 { 取出最旧待执行（空返回 False） }
 function HighlightQueueTake(var Q: THighlightQueue; out AJob: THighlightJob): Boolean;
+{ 队列初始化（记录值语义：Count 未初始化为垃圾，使用前必须 Init） }
+procedure HighlightQueueInit(var Q: THighlightQueue);
 
 { 文档升级机：持有行 + core 文档，按需分词（调用方 tick 内分片 Pump） }
 type
@@ -121,9 +123,17 @@ end;
 
 function HighlightJobAccept(const AJob, ACurrent: THighlightJob): Boolean;
 begin
-  Result := (AJob.JobId = ACurrent.JobId) and (AJob.Path = ACurrent.Path) and
+  { JobId 零值永不接受：零值记录（未初始化）与任何记录都不等，避免
+    两个零值记录误判为同任务（stale 保护的第一条） }
+  Result := (AJob.JobId <> 0) and (AJob.JobId = ACurrent.JobId) and
+    (AJob.Path = ACurrent.Path) and
     (AJob.ThemeId = ACurrent.ThemeId) and (AJob.Gen = ACurrent.Gen) and
     (AJob.Lang = ACurrent.Lang);
+end;
+
+procedure HighlightQueueInit(var Q: THighlightQueue);
+begin
+  Q.Count := 0;
 end;
 
 procedure HighlightQueueSubmit(var Q: THighlightQueue; const AJob: THighlightJob);

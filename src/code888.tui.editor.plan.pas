@@ -18,9 +18,6 @@ unit code888.tui.editor.plan;
 
 interface
 
-uses
-  code888.version;
-
 type
   { 应用结果（与 grok EditOutcome 同名同义） }
   TEditPlanOutcome = (epoUnchanged, epoCursorOnly, epoTextOnly, epoTextAndCursor);
@@ -183,10 +180,14 @@ begin
       Continue;
     LEnd := ARanges[I].From + ARanges[I].Len;
     { 相交（非仅端点相接）：替换区间与原子区间有重叠字节 }
-    if (AFrom < LEnd) and (ARanges[I].From < LTo) then
+    if (AFrom2 < LEnd) and (ARanges[I].From < LTo) then
     begin
       if ARanges[I].From < AFrom2 then
+      begin
+        { 左扩：右沿不动，长度补回左移量（否则右沿内缩丢区间） }
+        ALen2 := (AFrom2 + ALen2) - ARanges[I].From;
         AFrom2 := ARanges[I].From;
+      end;
       if LEnd > AFrom2 + ALen2 then
         ALen2 := LEnd - AFrom2;
       LTo := AFrom2 + ALen2;

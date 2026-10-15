@@ -42,6 +42,9 @@ var
   LUpN, LPos, LLines, LDepth: Integer;
   LOutPath: string;
   LOk: Boolean;
+  LLineArr: array of string;
+  LStart, LI: Integer;
+  LOne: string;
 
 function CountLines(const S: string): Integer;
 var
@@ -77,12 +80,35 @@ begin
   LLines := CountLines(LText);
   LLang := DetectLanguageByTool('read', LPath);
 
-  { highlight: first paint + doc upgrade on line 0 }
+  { highlight: first paint + doc upgrade on line 0 (real per-line path:
+    file split on LF, trailing CR stripped; whole-file-as-one-line would
+    bypass the line model the upgrade machine is built for) }
+  SetLength(LLineArr, 0);
+  LStart := 1;
+  for LI := 1 to System.Length(LText) do
+    if LText[LI] = #10 then
+    begin
+      LOne := System.Copy(LText, LStart, LI - LStart);
+      if (System.Length(LOne) > 0) and (LOne[System.Length(LOne)] = #13) then
+        System.Delete(LOne, System.Length(LOne), 1);
+      SetLength(LLineArr, System.Length(LLineArr) + 1);
+      LLineArr[High(LLineArr)] := LOne;
+      LStart := LI + 1;
+    end;
+  if LStart <= System.Length(LText) then
+  begin
+    LOne := System.Copy(LText, LStart, System.Length(LText) - LStart + 1);
+    if (System.Length(LOne) > 0) and (LOne[System.Length(LOne)] = #13) then
+      System.Delete(LOne, System.Length(LOne), 1);
+    SetLength(LLineArr, System.Length(LLineArr) + 1);
+    LLineArr[High(LLineArr)] := LOne;
+  end;
   LH := TEditorHighlight.Create(LLang);
   try
-    LH.SetLines([LText]);
+    LH.SetLines(LLineArr);
     LL0 := LH.FirstPaintTokens(0);
-    LH.UpgradeToLine(0);
+    if System.Length(LLineArr) > 0 then
+      LH.UpgradeToLine(High(LLineArr));
     LUpN := LH.UpgradeTokens(0, @LBuf[0], 64);
   finally
     LH.Free;

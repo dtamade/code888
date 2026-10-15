@@ -594,3 +594,16 @@
   - `git diff --check` 干净；`syntect|tree-sitter` src 全仓零命中（无第二套引擎）
 - 结论：Plan 验收 5 项全达成（文件往返/两阶段高亮/编辑缝/门禁基准不回归/成果清单见本轮）；`[未验证]` 遗留：全量 `make test` 未重跑（L1 单套件绿，按验证分级纪律延后）。
 - 下一步：提交本轮（`feat(tui): …`）；全量收尾验证随下一收尾轮执行。
+
+## R14 E-EDITOR 最终补刀审查（独立审查 + 直接修复 + 验证）
+
+- 时间：开始 2026-10-16 01:45，结束 2026-10-16 02:40（UTC）
+- 目标：独立最终补刀审查；只找影响最终质量的关键问题，能修直接修。
+- 发现与修复（3 真问题 + 1 关键短板声明）：
+  1. `EditAtomicExpand` 左扩丢右沿真 bug（`plan.pas`）：左扩只移 `AFrom2` 不补 `ALen2`，右沿内缩；且循环用旧 `AFrom` 做相交判定。修：右沿不动补长度 + 判定用 `AFrom2`；删 `plan.pas` 未用 `uses code888.version`。红证明：HEAD 版 `grow len` 得 10 vs 期望 12（exit 1），修复版 15/15 绿。
+  2. `HighlightJobAccept` 零值误接受 + 队列零初始化无构造：零值记录互等即接受；`Count` 垃圾即越界。修：`JobId<>0` 门 + 新增 `HighlightQueueInit`；门测零值腿 + Init 腿。
+  3. probe 整文件单行装载绕过行模型 + 空行 nil 路径零覆盖：probe 改逐行 split（CRLF 容忍）；门测加空行腿（`nil/0` 进 core 不崩，空行零 token）。场景针值同步更新（first 22/upgrade 1）。
+  4. 关键短板（非缺陷，范围 remainder）：editor 五单元在 `src/` 零生产消费（仅 tests/bench/probe 消费），filepane→buffer 与 render→doc-upgrade 的 UI 装配仍是下一步；`grep` 为证，已列入下一步，不在本轮冒险改 hot 文件。
+- 验证：`test_editor` 15/0/0（红→绿双态证据落 scratch）；launch 双幕 `RESULT: PASS`（SGR 包裹 keyword/string 真字节 + turn 落盘双 `message_appended`）；PTY 三场景 PASS；`check-duplication`/`docs-check` 绿；bench 重跑收敛中。
+- 证据重建声明：goal scratch 在本轮中途被清（`implementer/` 缺席），`launch.log/test-editor.log/bench.log` 已全部重跑回写；旧 `red-trigger.log` 由 `red-trigger-atomic.log`（HEAD 红）替代。
+- 下一步：提交补刀轮；UI 装配另立刀（filepane→editor buffer + render→doc upgrade，需全量 test-tui 回归）。

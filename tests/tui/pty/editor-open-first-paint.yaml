@@ -6,4 +6,4 @@ size: {cols: 120, rows: 40}
 command: 'build/bin/editor_probe tests/tui/fixtures/editor-sample.pas; sleep 1'
 assert:
   - contains: "probe=ok open=ok"
-  - contains: "first_tokens=48"
+  - contains: "first_tokens=22"
