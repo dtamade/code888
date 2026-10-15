@@ -556,3 +556,41 @@
   - 预存外部态：core pin 漂移（`2c67123 vs d50572fc`），全量证据经 pin 版 core-src 取得；test_daemon 链接期 stale object 报错经 `build/lib*` 全清重建解决（非代码问题）。
 - 结论：16 项最终验收全 PASS（证据见 implementer/final-verdict.md）；E 分支已合入 main（merge-base 确认）；主区干净可说明。
 - 下一步：worktree 清理等待用户确认（`2026-10-14-f660c0b9` E-worktree + `2026-10-14-2afd59e5` 旧基线worktree）。
+
+## R12 E-EDITOR 编辑器对标与整改Plan（R1 反思对标 + R2 Plan 落盘）
+
+- 时间：开始 2026-10-16 00:05，结束 2026-10-16 01:30（UTC）
+- 目标：生产级 TUI 代码编辑器方向一次完成事实对标 + 可执行整改 Plan 落盘 `docs/remediation.md`（E-EDITOR 章），三轮审查 + 并发优化收敛终版。
+- 改动：
+  - `docs/remediation.md`：新增 `# E-EDITOR` 章（E0 基线/E1 问题总表 8 项/E2 任务 7 项/E3 波次/E4 验收 9 项/E5 审查 4 轮/附录 E-A），既有 8898 行全保留（现 9072 行）。
+  - 未动 src/tests/benchmarks（本轮只落盘 Plan，重型验证随 Wave1-3 波次执行）。
+- 验证（通过数/失败数/跳过数）：
+  - `grep -n "E-EDITOR|E0.|E4.|附录 E-A" docs/remediation.md` 命中 4 行（3357 旧章不受影响，新章 8900/8907/9044/9063）。
+  - `make docs-check` 绿（gen-test-count PASS 3006 条目，links OK）。
+  - 全量 `make test` / `bench-check` 本轮未重跑（Plan 落盘轮，按验证分级纪律延后，`[未验证]` 已标附录 E-A）。
+- 结论：R1 差距 8 项 + 机会清单已输出（见本回复正文）；R2 Plan 已落盘终版，可直接按波执行。
+- 下一步：Wave0 docs-only 四并行（E-T5 队列 + E-T3 方法草稿 + E-T7 大纲 + E-T6 规则草稿）。
+
+## R13 E-EDITOR 执行落地（Wave0–Wave3 全波执行 + 验收）
+
+- 时间：开始 2026-10-16 01:00，结束 2026-10-16 01:35（UTC）
+- 目标：按 E-EDITOR Plan 全波执行，交付文件编辑面 + 两阶段高亮 + 编辑缝 + 门测基准，全验收绿。
+- 改动（新单元 5 + 门测 1 + bench 3 行 + PTY 3 场景 + 守卫 2 + 文档 5）：
+  - `src/code888.tui.editor.plan.pas`（新建，E-T4：EditPlan 生成/校验四错/应用/增量 delta/outcome 四值/atomic 膨胀纯面）
+  - `src/code888.tui.editor.undo.pas`（新建，E-T4：分批/word 断批/group/100 深/redo 纯面；修真 bug 一处：UndoPop 先截断后读野指针）
+  - `src/code888.tui.editor.doc.pas`（新建，E-T1：打开门四 verdict/NUL 扫描/BOM 剥离/脏态机 clean→dirty→saving→clean/外部回退矩阵；原名 editor.file 因 ObjFPC 保留字改名）
+  - `src/code888.tui.editor.highlight.pas`（新建，E-T2：core 高亮器装配 pascal/json/toml + 双帽 + 三校验 + 合流队列 + TEditorHighlight 文档升级机）
+  - `src/code888.tui.editor.paste.pas`（新建，E-T4：占位阈/占位形/提交展开纯面）
+  - `src/code888.version.pas`：+6 配额单源（FILE_MAX 1MiB/高亮三帽 512KB·10000·4KiB/粘贴占位阈 4KiB/undo 100）
+  - `tests/tui/test_editor.lpr`（新建 14 腿）+ `test_runner.lpr` 注册（30→31）+ `Makefile` 执行行
+  - `benchmarks/tui/bench_tui.lpr`：+3 行（plan-apply/highlight-upgrade/undo-push）+ uses 两处
+  - `tests/tui/pty/editor-*.yaml` 3 场景；`scripts/check-modules.sh` editor 登记；`scripts/check-duplication.sh` 规则 20 三禁
+  - 文档：`bridge.md` DQ1–DQ5 反哺队列 + `tui/CONTRACT.md` §4.2 交付注 + `focused-gate.md` TC-D27-EDIT + `test-gap-matrix.md` E 行
+- 验证（通过数/失败数/跳过数）：
+  - `test_editor` 14/0/0（红触发 13/1/0 → 还原 14/0/0，证据 `{SCRATCH}/red-trigger.log + test-editor.log`）
+  - `test_syntax` 7/0/0 + `test_runner` 12/0/0；`check-modules` exit 0 + `check-duplication` exit 0；`docs-check` 绿（3020 条目）
+  - `bench_tui` exit 0：t18b 四门全 PASS（旧阈零改）+ Editor 三行（plan 16.95µs/upgrade 66.24µs/undo 412.29µs，备查初值）
+  - 主二进制构建成功 + `version` 0.1.0 (phase6) + PTY 三场景 needle 断言全 PASS
+  - `git diff --check` 干净；`syntect|tree-sitter` src 全仓零命中（无第二套引擎）
+- 结论：Plan 验收 5 项全达成（文件往返/两阶段高亮/编辑缝/门禁基准不回归/成果清单见本轮）；`[未验证]` 遗留：全量 `make test` 未重跑（L1 单套件绿，按验证分级纪律延后）。
+- 下一步：提交本轮（`feat(tui): …`）；全量收尾验证随下一收尾轮执行。

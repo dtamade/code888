@@ -45,7 +45,13 @@ uses
   code888.tui.layout,
   code888.session.export,
   code888.tui.session.export,
-  code888.tui.session.nodemodal;
+  code888.tui.session.nodemodal,
+  code888.tui.syntax,
+  code888.tui.editor.plan,
+  code888.tui.editor.undo,
+  code888.tui.editor.doc,
+  code888.tui.editor.highlight,
+  code888.tui.editor.paste;
 
 var
   GPrev, GCurr: TBuffer;
@@ -641,6 +647,66 @@ begin
   BenchBlackBoxInt64(Stats.Total + Length(Items));
   ACtx.SetBytes(2004 * 48);
 end;
+
+{ E-EDITOR E-T7：plan 校验+应用（1KB 内容单替换 ×100/轮；只测缝本身，
+  不含文件 IO；K121 初值，备查不进旧门）。 }
+procedure BenchEditorPlanApply(const ACtx: IBenchContext);
+var
+  LContent, LNew: string;
+  LPlan: TEditPlan;
+  LDelta: TEditDelta;
+  LOut: TEditPlanOutcome;
+  LErr: TEditPlanError;
+  I: Integer;
+begin
+  LContent := '';
+  for I := 1 to 64 do
+    LContent := LContent + 'procedure Step' + IntToStr(I) + '; // note' + #10;
+  for I := 1 to 100 do
+  begin
+    LPlan := EditPlanForReplace(0, 9, 'procedure', 'function', -1, 7, 3);
+    if EditPlanApply(LPlan, LContent, 7, 3, 0, LNew, LDelta, LOut, LErr) then
+      LContent := LNew;
+  end;
+  BenchBlackBoxInt64(Length(LContent));
+  ACtx.SetBytes(100 * 1024);
+end;
+
+{ E-EDITOR E-T7：文档升级重分词（200 行 pascal 全量 EnsureCleanTo/轮；
+  SetLines 在轮外一次装载，轮内 Invalidate(0) 后重走，测升级本身）。 }
+procedure BenchEditorHighlightUpgrade(const ACtx: IBenchContext);
+var
+  H: TEditorHighlight;
+  LLines: array of string;
+  I: Integer;
+begin
+  SetLength(LLines, 200);
+  for I := 0 to 199 do
+    LLines[I] := 'procedure Step' + IntToStr(I) + '(A: Integer); // n' + IntToStr(I);
+  H := TEditorHighlight.Create(lgPascal);
+  try
+    H.SetLines(LLines);
+    H.UpgradeToLine(199);
+    BenchBlackBoxInt64(H.UpgradeToLine(199));
+  finally
+    H.Free;
+  end;
+  ACtx.SetBytes(200 * 48);
+end;
+
+{ E-EDITOR E-T7：undo 批量入栈（交替 ws 类强制分批 ×200/轮；全文值语义
+  快照，FILE_MAX_BYTES 门外小文件规模；K121 初值）。 }
+procedure BenchEditorUndoPush(const ACtx: IBenchContext);
+var
+  S: TUndoStack;
+  I: Integer;
+begin
+  UndoInit(S);
+  for I := 1 to 200 do
+    UndoPush(S, 'line ' + IntToStr(I), I, emkInsert, (I mod 2) = 0, (I mod 2) = 0);
+  BenchBlackBoxInt64(UndoDepth(S));
+  ACtx.SetBytes(200 * 16);
+end;
 procedure BenchFSearchTree(const ACtx: IBenchContext);
 var
   V: array of Integer;
@@ -942,7 +1008,10 @@ begin
       .Add('tui.F.index-route-99', @BenchFIndexRoute99)
       .Add('tui.F.index-route-101', @BenchFIndexRoute101)
       .Add('tui.F.cross-diff-large', @BenchFCrossDiffLarge)
-      .Add('tui.F.cross-diff-degrade', @BenchFCrossDiffDegrade);
+      .Add('tui.F.cross-diff-degrade', @BenchFCrossDiffDegrade)
+      .Add('tui.Editor.plan-apply', @BenchEditorPlanApply)
+      .Add('tui.Editor.highlight-upgrade', @BenchEditorHighlightUpgrade)
+      .Add('tui.Editor.undo-push', @BenchEditorUndoPush);
     GResults := GSuite.Run;
     RunT18bGates;
     GResults := nil;

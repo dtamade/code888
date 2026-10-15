@@ -332,6 +332,16 @@
 |------|------|
 | `/` 任意已实现 slash | 无 ExecuteTool、无 git 直调 |
 
+**TC-D27-EDIT**：文件编辑器面（E-EDITOR，CONTRACT §4.2/E1）
+
+| 输入 | 预期 |
+|------|------|
+| 真实文件打开 → plan 编辑 → 保存 → 重读 | 脏态机 clean→dirty→saving→clean；超帽/二进制/坏编码进不了 buffer；保存失败 buffer 不丢（`test_editor` 真实文件往返腿） |
+| stale plan / 越界 / 文本失配 / 坏光标 | 四错拒绝，内容不动（`test_editor` plan 四错腿；红触发可复现） |
+| 超帽/超行高亮文件 | 回落首屏行级纯文本，不升级（`test_editor` 双帽腿；`tui.Editor.*` bench 行备查） |
+| 后台升级任务 path/theme/gen 变化 | stale 升级丢弃（`test_editor` 三校验腿；队列 latest-wins） |
+| 指针2跳 | 本行 → CONTRACT §4.2/E1 + `docs/remediation.md` E-EDITOR 章 → `test_editor.lpr` 14 腿 |
+
 **TC-D27-009-S41**：折叠持久化·会话桶（S41）
 
 | 输入 | 预期 |

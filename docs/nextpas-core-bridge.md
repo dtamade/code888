@@ -989,6 +989,11 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 | TQ1 | M14-L5-⑤ 复用裁决（T-H，2026-10-07 登记）：引擎永不建影子租户桶（hub 权威 64+32/s；若将来本地准入需要，复用 `nextpas.core.agent` 的 `NewTokenBucketGate`，provider 侧已消费先例 `provider.assemble.pas:397`，不手写第二套）；`relay.audit` O(n) 左移保留（256 有界 + gated5 耗时证据）；本章零 core 改动不开 worktree | server relay 统计面 | 书面冻结，无代码 |
 | XQ1 | RSS/cgroup 内存 enforcement 面（X8-series T-X8-4 登记，2026-10-14：cgroup `memory.max` + 输出封顶 + OOM 分数三件套代替 `RLIMIT_AS/RSS` 硬帽；`memory_limit_bytes: UInt64 option` 本地先 admission + 遥测分母；总量账本列后继） | `tools.exec` 内存帽后继 | 排队中（EQ1/EQ2 后，串行；触发时按 §6.2 开 worktree） |
 | XQ2 | Job 内存轮询面（X8-series T-X8-4 登记，2026-10-14：Windows Job 内存轮询/kill 语义，Linux cgroup 面同排队；macOS 以 core 门面为准） | `tools.exec` 跨平台内存后继 | 排队中（XQ1 后，串行；触发时按 §6.2 开 worktree） |
+| DQ1 | Markdown 围栏 + `IHighlighter` 一站式（E-EDITOR E-T5 登记 2026-10-16：core `widget.markdown` 无 syntax 引用，`widget.syntax` 无 markdown 引用，`TMarkdown` 无 `SetHighlighter` 面；code 日志全是代码块；code888 不得手搓 token 上色） | `tui.editor.highlight` 首屏外升级面 | 待 existence 审计，缺则排队；仓内禁第二套实现 |
+| DQ2 | 流式 tail-stick 语义（E-EDITOR E-T5 登记：`TScrollView`/`TVirtualList` 只有手动 `ScrollToBottom`/`EnsureVisible`/`Normalize`，无 stick 状态/API；推理流式狂刷场景） | `tui.editor` + scrollback 跟随 | 待 existence 审计，缺则排队 |
+| DQ3 | IME 组合输入 + 宽字符光标边界加固（E-EDITOR E-T5 登记：事件仅 key/mouse/resize/paste/focus，无 composition 面；`GraphemeNext/DisplayWidth` 单源已有） | tui 输入层 | 待 existence 审计，缺则排队 |
+| DQ4 | 折叠 / 多光标 / 括号匹配（E-EDITOR E-T5 登记：`TInputEditor` 单 caret 单选区，无 fold/multicursor 面；是否进 core 待三仓对照后立项） | `tui.editor` | 待 existence 审计，缺则排队；code888 禁第二套引擎 |
+| DQ5 | 可变行高 VirtualList / Markdown 增量解析（E-EDITOR E-T5 登记：provider 单串 + `SetSource` Render 时重解析；大会话先量后定） | scrollback 大文档面 | 未验证项先实测再立项 |
 
 ### 6.11 目标 8 T8 连接复用 defer（B 分支，2026-10-04）
 

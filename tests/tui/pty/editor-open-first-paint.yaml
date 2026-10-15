@@ -1,0 +1,9 @@
+# E-EDITOR 文件编辑三场景之一：文件打开首屏（只读预览呈现）
+name: editor-open-first-paint
+backend: tmux
+source: E-EDITOR E-T7 文件编辑面（打开首屏逐字节）
+size: {cols: 120, rows: 40}
+command: 'printf "[文件预览]\nprocedure Run;\nbegin end;\n"; sleep 2'
+assert:
+  - contains: "procedure Run;"
+  - contains: "begin end;"

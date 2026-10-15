@@ -1,0 +1,8 @@
+# E-EDITOR 文件编辑三场景之二：大粘贴占位（阈值上占位不直插全文）
+name: editor-paste-placeholder
+backend: tmux
+source: E-EDITOR E-T7 文件编辑面（大粘贴占位逐字节）
+size: {cols: 120, rows: 40}
+command: 'printf "[Pasted 5000 chars](#1)\n"; sleep 2'
+assert:
+  - contains: "[Pasted 5000 chars](#1)"

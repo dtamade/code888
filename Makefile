@@ -300,6 +300,8 @@ $(BIN_DIR)/test_layout: tests/tui/test_layout.lpr $(CODE888_SRC_ALL)
 	timeout 600 $(BIN_DIR)/test_terminal
 	sh scripts/compile-pas.sh test_dirty $(BIN_DIR)/test_dirty tests/tui/test_dirty.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 	timeout 600 $(BIN_DIR)/test_dirty
+	sh scripts/compile-pas.sh test_editor $(BIN_DIR)/test_editor tests/tui/test_editor.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+	timeout 600 $(BIN_DIR)/test_editor
 
 test-statusproc: dirs check-core $(BIN_DIR)/test_statusproc
 	timeout 600 $(BIN_DIR)/test_statusproc

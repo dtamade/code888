@@ -619,6 +619,27 @@ if [ -f "$SRC"/code888.version.pas ]; then
   fi
 fi
 
+# 20. E-EDITOR 编辑器三禁（E-G2/E-G4/E-T6：禁第二套 buffer/highlight/线程池）
+# 触发示例：src 内出现 `syntect`/`tree-sitter` 引用、editor 单元自写 token 上色
+# （TokenizeLine 定义出现在 syntax.pas 之外）、editor 单元建线程池即红。
+if grep -rniE "syntect|tree-sitter" "$SRC" --include='*.pas' --include='*.lpr' >/dev/null 2>&1; then
+  echo "DRIFT: src 内出现 syntect/tree-sitter 引用（E-EDITOR：对照仓只对照，禁引入第二套高亮引擎）"
+  fail=1
+fi
+for f in "$SRC"/code888.tui.editor.*.pas; do
+  [ -f "$f" ] || continue
+  case "$f" in *code888.tui.editor.highlight.pas) continue ;; esac
+  body=$(strip "$f")
+  if echo "$body" | grep -q "function TokenizeLine"; then
+    echo "DRIFT: $f 自写 TokenizeLine（E-T2：首屏行级唯一真源 code888.tui.syntax，升级走 core TSyntaxDoc）"
+    fail=1
+  fi
+  if echo "$body" | grep -qiE "TThread|ThreadPool|BeginThread|CreateThread"; then
+    echo "DRIFT: $f 自建线程（E-T4：后台泵走调用方既有 tick + core 面，禁 editor 内线程池）"
+    fail=1
+  fi
+done
+
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"
 fi
