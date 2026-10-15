@@ -640,3 +640,20 @@
 - 结论：A3 全项达成（全绿 + bench 高亮行落盘 + 错位裁决书面行）；一期矩阵冻结（diff/shell/json/yaml/toml/pascal/python + markdown 围栏；新语言上色走 core 反哺不写第二套）。`[未验证]`：全量 `make test`/`bench-check` 未重跑（按分层纪律留合 main 前/收尾）。
 - 记录订正：E-series R12–R15 时间戳原标（UTC）实为本机 CST（UTC+8）墙钟，本轮一并订正标注。
 - 下一步：W1a T1 装配收口（session.filepane owner + render 消费分支裁决 + loop Tick Pump）；随后 W2 T2/T4/T5/T7 → T8 → E2-4 九步最终验收。
+
+## R17 E-EDITOR2 T1（W1a 装配收口）前置侦察（3 路并发只读）
+
+- 时间：开始 2026-10-16 05:20，结束 2026-10-16 05:55（本机 CST=UTC+8）
+- 目标：为 W1a T1 落码绘制事实地图（filepane/effect 装配面、render/tick 泵面、约束与 core 存在性），只读、不写代码。
+- 方法：3 路并发 explore 子代理（filepane 面 / render-tick-upgrade 面 / 约束+core 审计）；core 基线 pin checkout `…/corepin-d50572`（rev `d50572fc53`）。
+- 关键事实（锚点摘要，全文见子代理报告）：
+  - filepane：`fpoPreview` 死胡同 `session.filepane.pas:682-688`（零 effect）；Enter 决策 `filepane.pas:712`；无预览/编辑状态结构（私有字段 `session.filepane.pas:123-149`，新字段落点 `FRect`(145) 与 `ClampSel`(146) 之间）；effect 管道 = 枚举 `app.pas:231-266` → 发射（`session.filepane.pas:568-570` → `session.pas:2580-2594`，`Fx: array[0..3]`）→ 执行 `loop.pas:502-873 EffectToPort`（唯一 fs 分支 `efNeedDirList` 583-590）→ 通用消费 `955-961` 键 / `1029-1031` 鼠标。
+  - session 侧无「编辑文件内容保存」函数可复用（现存写盘均为元数据/会话产物）；`FileOpenCheck/FileDirtyMark/SaveBegin/SaveFinished/ExternalEditDecide` 纯面零生产调用者（`editor.doc.pas`）。
+  - **约束冲突待 T1 首项裁决**：`CONTRACT §40:1256-1258` 明写「任何写（打开编辑/接受变更等）仍只经 runtime 窄口（`IRunPort`），TUI 不自执行」，且 `port.pas:200-212 IWorkspacePort` 无文件文本读/写方法；而 T1 计划原文写「原子写经 core fs」。叠加 `check-modules.sh:339-343` 现禁 `nextpas.core.fs*` 入 `code888.tui.*`（T7 白名单未落）。候选：A 扩窄口（port + runtimeport，TUI 不直引 fs）／B 放宽 editor 白名单直引 fs；按 design-conventions §6.2 权威序（模块 CONTRACT > 计划）倾向 A，T1 落码前书面定分支并同步文档。
+  - core 存在性（pin 基线全在场，无缺口需反哺）：`nextpas.core.fs.WriteAtomic`（`fs.pas:129-130` → `fs.util.pas:262-285` → `platform.fs.copy.pas:368-457`，含 fsync+rename+目录 sync）；`nextpas.core.process` 全族（`ICommand` 默认三流 `stInherit` `process.command.pas:294-296`、`TryLookPath:291`、`TPtyProcess.Spawn` `process.pty.pas:38-39`）+ 终端挂起 `TTerminal.EnterTui/LeaveTui`（`tui.terminal.intf.pas:74-76`）；`text.conv` `LowerCase/Trim/IntToHex`（`text.conv.pas:121-138`）。
+  - render/tick：两消费点 `render.pas:746-752`（`PaintContentRow`，src 零调用=死面，T7 合一目标）与 `1328-1334`（`DoRender` 内联=唯一生产路）；行 token 缓存 `TokensCached` `922-956`（键 Gen/Block/Line/Seg/Lang/Text，256 槽 round-robin）；`TEditorHighlight` 无 `Notify*`/`Invalidate` 包装（编辑增量归 T2）；`HighlightQueueSubmit/Take/UpgradeTokens/FirstPaintTokens` 在 src/ 仅本单元命中（零生产消费已证）；loop tick 泵候选 4 处（`loop.pas:1052/1053`、`1066/1067`、`1073/1076`、`1096/1099`）；8ms 帧预算常量不存在，需新增。
+  - 消费分支证据（T1 书面裁决 A/B）：`TSyntaxView` 无整行更新 API、`New` 全拷、不与 `TSyntaxDoc` 直连（桥接需逐行 `GetTokens`+`WithLineTokens` 拷贝）→ A（直调 `UpgradeTokens` 接入既有行 token 流）与现有管线同构；B 需每帧逐行拷贝。
+  - 文档债（T1 范围内修）：`docs/tui/CONTRACT.md` 无 §E1 小节，而 `focused-gate.md:335/345` 已当指针引用（悬空）；T1 计划本含「CONTRACT §4.2/E1 指针」修订。
+- 验证：只读侦察，无代码改动；三份子代理报告含 file:line 证据；关键锚点已摘入本行。
+- 结论：T1 面已可落码；待办 = 写入路径 A/B 裁决、消费分支 A/B 裁决（书面）、check-modules 白名单时序。
+- 下一步：R18 W1a T1 落码（顺序：书面裁决 → port/装配实现 → render 消费 → loop 泵 → 装配腿 + 只读回归 → L1 门）。
