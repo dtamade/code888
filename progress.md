@@ -694,5 +694,5 @@
   - 内嵌门禁全过：check-modules（261 单元依赖方向 / RTL 干净 / 17 条单源审计）、check-duplication（用量/路径/token/重试单源收敛）、docs-check（相对链接 OK）、gen-test-count PASS（`light_targets=20 / light_binaries=67 / ttest_entries=3025`）、check-core-negatives（valid + rev-mismatch PASS + 四探针 fail-closed）、check-core（解包树报 `none/unknown` 不误报）。
   - 口径补记（证据精度）：R18 基线的「40 腿 2235/0/6」与独立 `make test-tui`「31 腿 989/0/0」是**两次**运行；本轮 67 腿 3048/0/6 为**单次全量**，覆盖完整 light 集（`light_binaries=67`），口径严于前者。
 - 结论：合入完成，主工作区扩大验证全绿；兄弟 worktree 零影响；游离头风险解除（提交经 `main` 可达）。
-- 提交：合入线头 `970e69f2`（含 `4faebf99` core 跟随口径切换 / `6643039c`、`970e69f2` 收尾补号）。
+- 提交：本记录 `4b5a39de`；合入线头 `970e69f2`（含 `4faebf99` core 跟随口径切换 / `6643039c`、`970e69f2` 收尾补号）。
 - 下一步：E-EDITOR2 W1a T1 装配收口（书面裁决写入路径 A/B 与 render 消费分支 A/B → port/装配 → render 消费 → loop 泵 → 装配腿 + 只读回归 → L1 门）。
