@@ -16,7 +16,16 @@ unit code888.tui.editor.highlight;
  * 后台泵：合流队列（同 path latest-wins）+ tick 分片 `Pump`（`EnsureCleanTo`
  * 限 MaxLines 步进，帧预算内），走调用方既有 tick（`loop.services` 定时面），
  * 不新建线程池语义（core.thread 未在 tui 登记，线程化列反哺后继）。
- * 三校验：job_id + path + theme 一致才应用升级，否则丢弃（stale 保护）。
+ * 五校验：job_id + path + theme + gen + lang 全等才应用升级，否则丢弃
+ * （stale 保护；零 JobId 永不接受）。
+ *
+ * 跨行策略（codex hunk 策略 Pascal 重述，E-EDITOR2 T3）：块内保——同一连续
+ * clean 区间内 core 文档域按行携带 TLineState（Pascal `{ }`/`(* *)` 块注释
+ * 跨行保持）；跨块不保——不跨分块拼接状态；首屏行级无跨行状态（近似），
+ * 升到 clean 区间后收敛。
+ * 语言裁决（E-EDITOR2 T3，书面行见 EditorHighlighterFor）：core 现货仅
+ * Pascal/JSON/TOML；lgYaml 不映射 TOML 引擎（`key:` 与 `key =` 语义不同），
+ * yaml 留首屏行级，core 侧 YAML 高亮器进反哺队列（bridge §6.10 DQ6）。
  *
  * 本单元为 feature 域装配（只依 core-base/view/feature：syntax 纯面 +
  * core tui widget.syntax），禁回指 session/装配顶。
@@ -59,7 +68,8 @@ function HighlightCapsOk(AByteLen: Int64; ALineCount: Integer): Boolean;
 { 行帽检查：单行超 CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES 即该行不升级 }
 function HighlightLineCapsOk(AByteLen: Integer): Boolean;
 
-{ 三校验：path + job_id + theme + gen 全等才应用（stale 升级丢弃） }
+{ 五校验：job_id + path + theme + gen + lang 全等才应用（stale 升级丢弃；
+  零 JobId 永不接受，见 HighlightJobAccept） }
 function HighlightJobAccept(const AJob, ACurrent: THighlightJob): Boolean;
 
 { 合流提交：同 path 覆盖（latest-wins），新 path 追加；满 8 丢最旧 }
@@ -98,12 +108,18 @@ implementation
 
 function EditorHighlighterFor(ALang: TLangId): IHighlighter;
 begin
+  { E-EDITOR2 T3 错位裁决（书面行）：core 现货高亮器仅 TPascal / TJson /
+    TToml。lgYaml 曾映射 TTomlHighlighter——TOML 引擎按 `word =` 判键、
+    `[table]` 判段；YAML 是 `key:` 语义，借 TOML 引擎会把 YAML 里的
+    `word =` 行误染关键字且键名永不染色 → 裁决为不映射：lgYaml 留首屏
+    行级（TokenizeLine），core 侧 YAML 高亮器进反哺队列（bridge §6.10
+    DQ6）。lgToml 对位 TTomlHighlighter（首屏 TomlKeyFollows 同判据）。 }
   case ALang of
     lgPascal:
       Result := TPascalHighlighter.Create;
     lgJSON:
       Result := TJsonHighlighter.Create;
-    lgYaml:
+    lgToml:
       Result := TTomlHighlighter.Create;
   else
     Result := nil;

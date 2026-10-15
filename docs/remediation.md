@@ -9216,6 +9216,17 @@ git status --short && git worktree list
 - 可执行性审查：每任务到文件/符号级（`session.filepane/render.pas/loop*.pas/editor.*.pas/bench_tui.lpr/pty/*.yaml` + 符号锚，禁硬行号）；验证均为现存目标（test-tui/docs-check/check-modules/check-duplication/bench-tui/bench-check/run-pty-scenes + grep + 缺席/小轮双态）；完成标准全可断言（门测数 + PASS/Skip + 零加时 + 阈值零改 + grep 命中）；[未验证]单列附录 E2-A。
 - 并发优化：Wave0 4 路 docs-only 并行 + Wave1 2 路窄并发（render 段错峰）+ Wave2 2 路窄并发（bench/pty 段错峰）+ Wave3 串行；总并发 3-4，读多写少，写窄 ≤2；core worktree 本轮不开，到达刀单开 1 个。
 
+## E2-6. 执行状态（增量追加；每任务落盘后更新）
+
+- **W1b T3 高亮正确性（P6/A3）：已完成（2026-10-16，R16）**
+  - 错位裁决落地：`EditorHighlighterFor` 撤 `lgYaml→TTomlHighlighter`（TOML 引擎按 `word =` 判键，与 yaml `key:` 语义不同——书面裁决行在映射函数上方 + `editor.highlight` 头注）；`lgToml→TTomlHighlighter` 对位；首屏 `TomlKeyFollows` 与升级面同判据。
+  - 一期矩阵冻结：diff/shell/json/yaml/toml/pascal/python + markdown 围栏；`syntax.pas` +`lgToml`（枚举尾插，改前安全核查零 `ord`/零按序号索引/零序列化）；shell/diff/python/yaml/markdown 升级面留首屏，core 侧新语言高亮器登记 `bridge §6.10 DQ6` 反哺队列（code888 侧不写第二套上色）。
+  - 跨行策略冻结（codex hunk 策略 Pascal 重述）：块内保（core `TLineState` 在连续 clean 区间携带）/跨块不保/首屏行级无状态。
+  - 超限回落判据（`HighlightCapsOk` 双帽 + `HighlightLineCapsOk` 行帽，含边际值）与五校验 stale（`job_id+path+theme+gen+lang` 全等才应用、零 `JobId` 永不接受）门测在位；调用侧回落接线归 T1。
+  - 证据：`test_syntax` 9/0/0；`test_editor` 17/0/0（红触发 16/1 先红后绿）；`grep -rni "syntect|tree-sitter" src` 零命中；`check-modules` rc=0；`check-duplication` rc=0；`make docs-check` PASS；bench `tui.Editor.highlight-upgrade 570 iters / 90.11 µs/op`（log `build/logs/t3-bench-tui.log`，gitignored）+ t18b 四门 PASS（VIEWPORT_200R 0ms ≤16ms = 首屏同步零回归）；core 零改动（本轮不开 worktree）。
+  - 执行顺序注记：T3 先于 W1a T1 落地，文件域不相交（T3 未触 `render.pas`）；T1 消费分支裁决（A 直调 / B `TSyntaxView`）不改 T3 已冻结的映射与校验面。
+- 待执行（E2-3 波序）：W1a T1 装配收口 → W2 T2 热路径 / T4 光标选区文件语义 / T5 度量与门禁 / T7 结构卫生 → T8 门测基准收尾 → E2-4 九步最终验收（T5 五轮中位数在 T1–T4 落地后）。
+
 ## 附录 E2-A 不确定项（标 `[未验证]`，不得当事实）
 
 - 全量 `make test`/`bench-check` 本轮[未重跑]（Plan 落盘轮，重型随 Wave1-3；单体以 Wave 内实测为准）。

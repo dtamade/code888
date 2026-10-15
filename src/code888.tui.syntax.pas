@@ -3,9 +3,16 @@ unit code888.tui.syntax;
 {**
  * M13 S17a — 轻量语法引擎（UX.md §2）：语言检测 + 行级 token 流。
  *
- * 内置子集（无 C 绑定，留证 UX §2.2）：diff / shell / json / yaml / pascal /
- * python。token = 字节区间 + 类型；高亮在 wrap 前（模型产行时合并进
+ * 内置子集（无 C 绑定，留证 UX §2.2）：diff / shell / json / yaml / toml /
+ * pascal / python。token = 字节区间 + 类型；高亮在 wrap 前（模型产行时合并进
  * TScrollbackViewLine.TokenRuns，S17b）。极性安全在主题层（SyntaxPalette）。
+ *
+ * 一期语言矩阵冻结（E-EDITOR2 T3，2026-10-16）：上列 7 语言 + markdown 围栏
+ * 标记（围栏行经 DetectFenceLanguage 进语言态；markdown 本体不上色——core
+ * 无现货，进反哺队列）。跨行策略：本单元逐行无状态（首屏近似）；块内保 /
+ * 跨块不保由文档域升级面承担（code888.tui.editor.highlight 头注）。
+ * yaml 不借 toml 引擎（`key =` 与 `key:` 语义不同；错位裁决书面行见
+ * code888.tui.editor.highlight.EditorHighlighterFor）。
  *}
 
 {$mode objfpc}{$H+}
@@ -32,7 +39,8 @@ type
   end;
   TTuiTokenArray = array of TTuiToken;
 
-  TLangId = (lgNone, lgDiff, lgShell, lgJSON, lgYaml, lgPascal, lgPython,
+  { 语言 id（无序列化、无按序号索引——增删成员安全；顺序 = 一期矩阵序） }
+  TLangId = (lgNone, lgDiff, lgShell, lgJSON, lgYaml, lgToml, lgPascal, lgPython,
     lgMermaidQuiet);
 
 const
@@ -47,7 +55,8 @@ function DetectFenceLanguage(const AFirstLine: string): TLangId;
 { 工具/文件名检测（UX §2.2：bash→shell，read/write *.json→json，git diff→diff） }
 function DetectLanguageByTool(const AToolName, AFileName: string): TLangId;
 
-{ 行 token 化（每行独立；跨行字符串不做——流式行级语义） }
+{ 行 token 化（每行独立、无跨行状态——首屏近似；跨行字符串不做——流式
+  行级语义。块内保 / 跨块不保由升级面承担，见 editor.highlight 头注） }
 function TokenizeLine(const ALine: string; ALang: TLangId): TTuiTokenArray;
 
 { 关键字集合 }
@@ -62,6 +71,7 @@ begin
     lgShell: Result := 'shell';
     lgJSON: Result := 'json';
     lgYaml: Result := 'yaml';
+    lgToml: Result := 'toml';
     lgPascal: Result := 'pascal';
     lgPython: Result := 'python';
     else Result := '';
@@ -97,6 +107,8 @@ begin
     Result := lgJSON
   else if (L = 'yaml') or (L = 'yml') then
     Result := lgYaml
+  else if L = 'toml' then
+    Result := lgToml
   else if (L = 'pascal') or (L = 'delphi') or (L = 'objectpascal') then
     Result := lgPascal
   else if (L = 'python') or (L = 'py') then
@@ -127,6 +139,8 @@ begin
       Exit(lgYaml);
     if System.Copy(LF, System.Length(LF) - 3, 4) = '.yml' then
       Exit(lgYaml);
+    if System.Copy(LF, System.Length(LF) - 4, 5) = '.toml' then
+      Exit(lgToml);
   end;
   if (LT = 'git') then
     Exit(lgDiff);
@@ -196,6 +210,19 @@ begin
     ((C >= '0') and (C <= '9')) or (C = '_');
 end;
 
+{ TOML 键判定：词后跳空格/制表遇 '=' 即键名（镜像 core `cdToml` 同判据，
+  首屏与升级对同一行判键一致）。YAML 不适用（'key:' 冒号语义）——
+  错位裁决见 editor.highlight.EditorHighlighterFor 书面行。 }
+function TomlKeyFollows(const ALine: string; ALen, AFrom: Integer): Boolean;
+var
+  I: Integer;
+begin
+  I := AFrom;
+  while (I <= ALen) and ((ALine[I] = ' ') or (ALine[I] = #9)) do
+    Inc(I);
+  Result := (I <= ALen) and (ALine[I] = '=');
+end;
+
 { 通用扫描：逐字节分类 → token（单引号/双引号字符串、注释、数字、词、操作符） }
 function TokenizeLine(const ALine: string; ALang: TLangId): TTuiTokenArray;
 var
@@ -230,7 +257,7 @@ begin
     { 注释 }
     LCommentCh := #0;
     case ALang of
-      lgShell, lgPython, lgYaml: if LCh = '#' then LCommentCh := '#';
+      lgShell, lgPython, lgYaml, lgToml: if LCh = '#' then LCommentCh := '#';
       lgPascal:
         if (LCh = '/') and (LPos < LLen) and (ALine[LPos + 1] = '/') then
           LCommentCh := '/';
@@ -281,6 +308,8 @@ begin
       else if (ALang = lgJSON) and
         ((LWord = 'true') or (LWord = 'false') or (LWord = 'null')) then
         LKind := tkType
+      else if (ALang = lgToml) and TomlKeyFollows(ALine, LLen, LPos) then
+        LKind := tkKeyword
       else
         LKind := tkText;
       AddToken(Result, LN, LStart - 1, LPos - LStart, LKind);

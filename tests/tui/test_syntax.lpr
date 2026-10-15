@@ -20,6 +20,7 @@ begin
   CheckTrue(DetectFenceLanguage('```json') = lgJSON, 'json fence');
   CheckTrue(DetectFenceLanguage('```diff') = lgDiff, 'diff fence');
   CheckTrue(DetectFenceLanguage('```pascal') = lgPascal, 'pascal fence');
+  CheckTrue(DetectFenceLanguage('```toml') = lgToml, 'toml fence');
   CheckTrue(DetectFenceLanguage('no fence here') = lgNone, 'no fence');
   CheckTrue(DetectFenceLanguage('') = lgNone, 'empty');
   CheckTrue(DetectFenceLanguage('```') = lgNone, 'bare fence');
@@ -33,6 +34,7 @@ begin
   CheckTrue(DetectLanguageByTool('write', 'x.pas') = lgPascal, 'write pascal');
   CheckTrue(DetectLanguageByTool('edit', 'y.py') = lgPython, 'edit python');
   CheckTrue(DetectLanguageByTool('read', 's.sh') = lgShell, 'read shell');
+  CheckTrue(DetectLanguageByTool('write', 'c.toml') = lgToml, 'write toml');
   CheckTrue(DetectLanguageByTool('git', '') = lgDiff, 'git tool');
   CheckTrue(DetectLanguageByTool('ls', '') = lgNone, 'unknown tool');
 end;
@@ -92,6 +94,50 @@ begin
   CheckTrue(F[4].Kind = tkString, 'pas string');
 end;
 
+{ toml：键前 `=` 判键（镜像 core cdToml）、注释/字符串/数字；yaml 不借该规则 }
+procedure TestToml;
+var
+  F: TTuiTokenArray;
+  I, LPos: Integer;
+begin
+  F := TokenizeLine('name = "code888"  # title', lgToml);
+  CheckTrue(F[0].Kind = tkKeyword, 'toml key before =');
+  CheckEqual('name', System.Copy('name = "code888"  # title', F[0].ByteFrom + 1,
+    F[0].ByteLen), 'toml key text');
+  CheckTrue(F[2].Kind = tkOperator, 'toml equals operator');
+  CheckTrue(F[4].Kind = tkString, 'toml value string');
+  CheckTrue(F[High(F)].Kind = tkComment, 'toml comment tail');
+  F := TokenizeLine('port=8080', lgToml);
+  CheckTrue(F[0].Kind = tkKeyword, 'toml key no space');
+  CheckTrue(F[2].Kind = tkNumber, 'toml number');
+  F := TokenizeLine('# table', lgToml);
+  CheckTrue(F[0].Kind = tkComment, 'toml comment line');
+  { 裁决钉死：yaml 同行不按 toml 键规则染色（'key:' 语义），toml 才是键 }
+  F := TokenizeLine('name = "x"', lgYaml);
+  CheckTrue(F[0].Kind = tkText, 'yaml keeps first paint (no toml key rule)');
+  { 区间无缝覆盖（toml 一行） }
+  F := TokenizeLine('name = "x"  # c', lgToml);
+  LPos := 0;
+  for I := 0 to High(F) do
+  begin
+    CheckTrue(F[I].ByteFrom = LPos, 'toml token start continues');
+    LPos := F[I].ByteFrom + F[I].ByteLen;
+  end;
+  CheckEqual(System.Length('name = "x"  # c'), LPos, 'toml tokens cover line');
+end;
+
+{ 跨行策略首屏侧：TokenizeLine 逐行无状态（pascal 块注释状态不跨行携带；
+  同一行在升级面为 tkComment，见 test_editor 跨行块腿） }
+procedure TestLineStateless;
+var
+  F: TTuiTokenArray;
+begin
+  F := TokenizeLine('still comment', lgPascal);
+  CheckTrue(F[0].Kind = tkText, 'first paint carries no cross-line state');
+  F := TokenizeLine('} end;', lgPascal);
+  CheckTrue(F[1].Kind = tkKeyword, 'end stays keyword on closer line');
+end;
+
 { 拼接：token 区间不重叠且覆盖全文 }
 procedure TestCoverage;
 var
@@ -118,6 +164,8 @@ begin
   T.Test('json tokens', @TestJson);
   T.Test('shell tokens', @TestShell);
   T.Test('pascal tokens', @TestPascal);
+  T.Test('toml tokens + yaml rule boundary', @TestToml);
+  T.Test('first paint line stateless', @TestLineStateless);
   T.Test('token coverage', @TestCoverage);
 
   if not T.Run then

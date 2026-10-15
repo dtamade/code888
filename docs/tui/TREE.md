@@ -406,8 +406,8 @@ S22 依赖 S10（会话接入）与 S13（拷贝链）；导出文件路径依�
    `'```' + LangName(DetectLanguageByTool(名, ''))`（`code888.tui.syntax`，
    session 同层 uses 无环；调用块名取 Title、结果块配对名取 ToolName(D5)；
    未知工具落空围栏不写假标记）。bash→` ```shell `（原 ` ```bash ` 为裸工具名），
-   输出标记恒可被 `DetectFenceLanguage` 回认（shell/diff/json/yaml/pascal/
-   python）。门测 `modal export fence language (B6)`（bash→shell + 未知→空围栏；
+   输出标记恒可被 `DetectFenceLanguage` 回认（shell/diff/json/yaml/toml/
+   pascal/python）。门测 `modal export fence language (B6)`（bash→shell + 未知→空围栏；
    旧代码按字面必红）。
 2. ~~模态默认动作（Enter = 拷贝 or 关闭）——实现时按习惯定（建议 Enter=拷贝）。~~
    **B6 定案（2026-09-05）：Enter = 执行当前选中，初选 = 拷贝（2026-09-05）**——

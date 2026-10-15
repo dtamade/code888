@@ -994,6 +994,7 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 | DQ3 | IME 组合输入 + 宽字符光标边界加固（E-EDITOR E-T5 登记：事件仅 key/mouse/resize/paste/focus，无 composition 面；`GraphemeNext/DisplayWidth` 单源已有） | tui 输入层 | 待 existence 审计，缺则排队 |
 | DQ4 | 折叠 / 多光标 / 括号匹配（E-EDITOR E-T5 登记：`TInputEditor` 单 caret 单选区，无 fold/multicursor 面；是否进 core 待三仓对照后立项） | `tui.editor` | 待 existence 审计，缺则排队；code888 禁第二套引擎 |
 | DQ5 | 可变行高 VirtualList / Markdown 增量解析（E-EDITOR E-T5 登记：provider 单串 + `SetSource` Render 时重解析；大会话先量后定） | scrollback 大文档面 | 未验证项先实测再立项 |
+| DQ6 | core 侧新语言高亮器（shell/diff/python/yaml/markdown — E-EDITOR2 T3 登记 2026-10-16：core 现货仅 `TPascal/TJson/TToml`；`lgYaml` 曾借 TOML 引擎，已裁决为错位（`key:` vs `key =` 语义），code888 侧不写第二套 token 上色，上述语言留首屏行级） | `tui.editor.highlight` 升级面（`EditorHighlighterFor`） | 待 existence 审计，缺则排队；触发判据：新 `IHighlighter` 实现 + 门测名 + pin 三要素（AGENTS.md#7 开 worktree） |
 
 ### 6.11 目标 8 T8 连接复用 defer（B 分支，2026-10-04）
 

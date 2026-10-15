@@ -559,7 +559,7 @@
 
 ## R12 E-EDITOR 编辑器对标与整改Plan（R1 反思对标 + R2 Plan 落盘）
 
-- 时间：开始 2026-10-16 00:05，结束 2026-10-16 01:30（UTC）
+- 时间：开始 2026-10-16 00:05，结束 2026-10-16 01:30（本机 CST=UTC+8）
 - 目标：生产级 TUI 代码编辑器方向一次完成事实对标 + 可执行整改 Plan 落盘 `docs/remediation.md`（E-EDITOR 章），三轮审查 + 并发优化收敛终版。
 - 改动：
   - `docs/remediation.md`：新增 `# E-EDITOR` 章（E0 基线/E1 问题总表 8 项/E2 任务 7 项/E3 波次/E4 验收 9 项/E5 审查 4 轮/附录 E-A），既有 8898 行全保留（现 9072 行）。
@@ -573,7 +573,7 @@
 
 ## R13 E-EDITOR 执行落地（Wave0–Wave3 全波执行 + 验收）
 
-- 时间：开始 2026-10-16 01:00，结束 2026-10-16 01:35（UTC）
+- 时间：开始 2026-10-16 01:00，结束 2026-10-16 01:35（本机 CST=UTC+8）
 - 目标：按 E-EDITOR Plan 全波执行，交付文件编辑面 + 两阶段高亮 + 编辑缝 + 门测基准，全验收绿。
 - 改动（新单元 5 + 门测 1 + bench 3 行 + PTY 3 场景 + 守卫 2 + 文档 5）：
   - `src/code888.tui.editor.plan.pas`（新建，E-T4：EditPlan 生成/校验四错/应用/增量 delta/outcome 四值/atomic 膨胀纯面）
@@ -597,7 +597,7 @@
 
 ## R14 E-EDITOR 最终补刀审查（独立审查 + 直接修复 + 验证）
 
-- 时间：开始 2026-10-16 01:45，结束 2026-10-16 02:40（UTC）
+- 时间：开始 2026-10-16 01:45，结束 2026-10-16 02:40（本机 CST=UTC+8）
 - 目标：独立最终补刀审查；只找影响最终质量的关键问题，能修直接修。
 - 发现与修复（3 真问题 + 1 关键短板声明）：
   1. `EditAtomicExpand` 左扩丢右沿真 bug（`plan.pas`）：左扩只移 `AFrom2` 不补 `ALen2`，右沿内缩；且循环用旧 `AFrom` 做相交判定。修：右沿不动补长度 + 判定用 `AFrom2`；删 `plan.pas` 未用 `uses code888.version`。红证明：HEAD 版 `grow len` 得 10 vs 期望 12（exit 1），修复版 15/15 绿。
@@ -610,7 +610,7 @@
 
 ## R15 E-EDITOR2 反思对标 + 差分收口 Plan（R1 对标 + R2 落盘 + 四轮审查）
 
-- 时间：开始 2026-10-16 03:00，结束 2026-10-16 04:00（UTC）
+- 时间：开始 2026-10-16 03:00，结束 2026-10-16 04:00（本机 CST=UTC+8）
 - 目标：生产级 TUI 代码编辑器方向基于事实深度反思与三仓对标，输出差距/问题/机会与优先级清单，制定可执行整改 Plan 落盘 `docs/remediation.md`（E-EDITOR2 差分章），四轮审查 + 并发优化收敛终版。
 - 改动：
   - `docs/remediation.md`：追加 E-EDITOR2 差分章 156 行（E2-0 基线/E2-1 问题总表 P1..P13/E2-2 任务 T1..T8/E2-3 波序/E2-4 验收 9 项/E2-5 四轮审查/附录 E2-A），E-EDITOR 章零改动；另修关系声明 typo 一处（Planusp→Plan）。
@@ -621,3 +621,22 @@
   - 未验证：全量 `make test` + `bench-check` + 双脚本（Plan 落盘轮，按验证分级纪律延后，E2-A 已标）。
 - 结论：R1 差距 13 项 + 超越 6 项全收敛为 T1..T8；四轮自审完成（完整性 P→T→A 全覆盖、一致性 4 矛盾已改、 可执行全可断言、并发 Wave0-4 并行 3-4）；E-EDITOR2 为最终可执行版本。
 - 下一步：按 E2-3 波序执行（Wave0 docs-only 4 并行 → Wave1 装配 → Wave2 热路径 → Wave3 收尾）；core 零改动不开 worktree；作者自行 `git commit docs: …`。
+
+## R16 E-EDITOR2 T3 高亮正确性落码（Wave1 W1b，P6/A3）
+
+- 时间：开始 2026-10-16 04:00（承接 R15），结束 2026-10-16 05:15（本机 CST=UTC+8）
+- 目标：执行 E-EDITOR2 T3：yaml 错位裁决 + 一期语言矩阵冻结 + 跨行块内保/跨块不保钉死 + 双帽/五校验门测 + bench 高亮行落盘 + 书面行留痕。
+- 改动：
+  - `src/code888.tui.syntax.pas`：+`lgToml` 枚举尾插（改前安全核查：零 `ord`/零按序号索引/零序列化）；`DetectFenceLanguage`/`DetectLanguageByTool`/`LangName`/注释符表同步；+`TomlKeyFollows`（对位 core `CfgPeekNonSpace` 键判据）；头注冻结一期矩阵 + 跨行策略。
+  - `src/code888.tui.editor.highlight.pas`：撤 `lgYaml→TTomlHighlighter` 错位映射、`lgToml→TTomlHighlighter` 对位；映射函数上方书面裁决行 + 头注跨行块策略（codex hunk 策略 Pascal 重述）+ 五校验头注。
+  - `tests/tui/test_syntax.lpr` 7→9 腿（toml 围栏/工具检测/toml 键与 yaml 边界/首屏无状态）；`tests/tui/test_editor.lpr` 15→17 腿（语言裁决 toml 进/yaml 出 + 跨行块 + 双帽边际 + 五校验 stale 全字段）。
+  - 文档：`focused-gate.md`（TC-D27-EDIT 五校验/一期矩阵/跨行块 + 17 腿）、`UX.md` §2.2/S17、`TREE.md` 围栏表、`test-gap-matrix.md` E 行、`bridge.md` §6.10 +DQ6（core 侧新语言高亮器反哺队列）、`remediation.md` +E2-6 执行状态。
+- 验证（通过数/失败数/跳过数）：
+  - `test_syntax` 9/0/0；`test_editor` 17/0/0（红触发 16/1 先红后绿，证据 log 落 scratch）。
+  - `grep -rni "syntect|tree-sitter" src` 零命中；`check-modules` rc=0；`check-duplication` rc=0；`make docs-check` PASS（相对链接全 OK）；`scripts/gen-test-count.sh` PASS（20 目标/67 二进制/3025 条目）。
+  - `bench_tui`（BENCH_MIN_MS=50，exit 0）：t18b 四门 PASS（VIEWPORT_200R 0ms ≤16ms = 首屏同步零回归）；`tui.Editor.highlight-upgrade 570 iters / 90.11 µs/op`（log `build/logs/t3-bench-tui.log`，gitignored；plan-apply 18.38µs / undo-push 313.18µs 备查）。
+  - 基线核对：pin `d50572fc53` 经既有干净 checkout 验证 HEAD 匹配（`check-core-pin: PASS`）；本机 core main HEAD `2569a31c68`（脏 + 领先 pin 11 提交）属环境既有漂移——`make check-core` 对本地 main 失败，是否显式升 pin 待作者决定。
+  - `git diff --check` 干净；`git status --porcelain` 清单可说明。
+- 结论：A3 全项达成（全绿 + bench 高亮行落盘 + 错位裁决书面行）；一期矩阵冻结（diff/shell/json/yaml/toml/pascal/python + markdown 围栏；新语言上色走 core 反哺不写第二套）。`[未验证]`：全量 `make test`/`bench-check` 未重跑（按分层纪律留合 main 前/收尾）。
+- 记录订正：E-series R12–R15 时间戳原标（UTC）实为本机 CST（UTC+8）墙钟，本轮一并订正标注。
+- 下一步：W1a T1 装配收口（session.filepane owner + render 消费分支裁决 + loop Tick Pump）；随后 W2 T2/T4/T5/T7 → T8 → E2-4 九步最终验收。

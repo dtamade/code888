@@ -249,11 +249,15 @@ var
   I: Integer;
 begin
   CheckTrue(HighlightCapsOk(100, 50), 'small ok');
+  CheckTrue(HighlightCapsOk(CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'cap edges ok');
   CheckFalse(HighlightCapsOk(CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES + 1, 10),
     'bytes over');
   CheckFalse(HighlightCapsOk(100, CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES + 1),
     'lines over');
   CheckTrue(HighlightLineCapsOk(100), 'short line ok');
+  CheckTrue(HighlightLineCapsOk(CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES),
+    'line cap edge ok');
   CheckFalse(HighlightLineCapsOk(
     CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES + 1), 'long line capped');
   J.JobId := 1;
@@ -268,6 +272,15 @@ begin
   Cur := J;
   Cur.Gen := 10;
   CheckFalse(HighlightJobAccept(J, Cur), 'gen change drops stale');
+  Cur := J;
+  Cur.Path := '/b.pas';
+  CheckFalse(HighlightJobAccept(J, Cur), 'path change drops stale');
+  Cur := J;
+  Cur.JobId := 2;
+  CheckFalse(HighlightJobAccept(J, Cur), 'job id change drops stale');
+  Cur := J;
+  Cur.Lang := lgToml;
+  CheckFalse(HighlightJobAccept(J, Cur), 'lang change drops stale');
   FillChar(J, SizeOf(J), 0);
   FillChar(Cur, SizeOf(Cur), 0);
   CheckFalse(HighlightJobAccept(J, Cur), 'zero jobs never accept');
@@ -323,6 +336,68 @@ begin
     H.SetLines(LLines);
     LToks := H.FirstPaintTokens(0);
     CheckTrue(System.Length(LToks) > 0, 'first paint non-empty');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── highlight：语言裁决（toml 对位 TToml；yaml 出局留首屏，反哺 DQ6） ── }
+procedure TestHighlightLangAdjudication;
+var
+  LH: IHighlighter;
+  H: TEditorHighlight;
+  LLines: array[0..1] of string;
+  LBuf: array[0..15] of TToken;
+  LToks: TTuiTokenArray;
+begin
+  LH := EditorHighlighterFor(lgToml);
+  CheckTrue(LH <> nil, 'toml highlighter wired');
+  CheckTrue(LH.LangId = 'toml', 'toml lang id');
+  CheckTrue(EditorHighlighterFor(lgYaml) = nil,
+    'yaml adjudicated: first paint only');
+  CheckTrue(EditorHighlighterFor(lgShell) = nil, 'shell stays first paint');
+  LLines[0] := 'name = "code888"';
+  LLines[1] := 'port = 8080';
+  H := TEditorHighlight.Create(lgToml);
+  try
+    CheckTrue(H.HasDocUpgrade, 'toml has doc upgrade');
+    H.SetLines(LLines);
+    CheckTrue(H.UpgradeToLine(1) >= 2, 'toml upgrades lines');
+    CheckTrue(H.UpgradeTokens(0, @LBuf[0], 16) > 0, 'toml doc tokens non-empty');
+    CheckTrue(LBuf[0].Kind = nextpas.core.tui.widget.syntax.tkKeyword,
+      'toml key via doc');
+  finally
+    H.Free;
+  end;
+  H := TEditorHighlight.Create(lgYaml);
+  try
+    CheckFalse(H.HasDocUpgrade, 'yaml keeps first paint (no upgrade)');
+    H.SetLines(LLines);
+    LToks := H.FirstPaintTokens(0);
+    CheckTrue(System.Length(LToks) > 0, 'yaml first paint non-empty');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── highlight：跨行块内保（clean 区间内 TLineState 跨行携带；首屏侧
+   逐行无状态见 test_syntax 无状态腿） ── }
+procedure TestHighlightCrossLineBlock;
+var
+  H: TEditorHighlight;
+  LLines: array[0..2] of string;
+  LBuf: array[0..15] of TToken;
+begin
+  LLines[0] := '{ block';
+  LLines[1] := 'still comment';
+  LLines[2] := '} end;';
+  H := TEditorHighlight.Create(lgPascal);
+  try
+    H.SetLines(LLines);
+    CheckTrue(H.UpgradeToLine(2) >= 3, 'upgrade cleans block lines');
+    CheckTrue(H.UpgradeTokens(1, @LBuf[0], 16) > 0, 'mid block tokens');
+    CheckTrue(LBuf[0].Kind = nextpas.core.tui.widget.syntax.tkComment,
+      'block comment state carried within clean run');
   finally
     H.Free;
   end;
@@ -412,6 +487,9 @@ begin
   T.Test('highlight caps/jobs/queue', @TestHighlightCapsAndJobs);
   T.Test('highlight doc upgrade', @TestHighlightDocUpgrade);
   T.Test('highlight empty line nil path', @TestHighlightEmptyLine);
+  T.Test('highlight lang adjudication (toml in / yaml out)',
+    @TestHighlightLangAdjudication);
+  T.Test('highlight cross-line block state', @TestHighlightCrossLineBlock);
   T.Test('paste placeholder + expand', @TestPastePlaceholder);
   T.Test('real file roundtrip', @TestRealFileRoundtrip);
 
