@@ -1,8 +1,0 @@
-# E-EDITOR 文件编辑三场景之三：超限回落（超帽文件回占位，不进 buffer）
-name: editor-overcap-fallback
-backend: tmux
-source: E-EDITOR E-T7 文件编辑面（超限回落逐字节）
-size: {cols: 120, rows: 40}
-command: 'printf "<binary>\nlisting unavailable\n"; sleep 2'
-assert:
-  - contains: "listing unavailable"

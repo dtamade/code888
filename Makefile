@@ -581,7 +581,7 @@ check-tui-resize:
 
 # K15 — PTY 场景库（G26 起 45 场景：tmux 后端 42 跑 + pty-smoke 3 索引；量测 ~60s）
 # FH-D2-①：fork/cross 双 yaml 由真探针二进制驱动（先编后跑；探针退出码非零即红）。
-check-tui-pty: fork-picker-probe
+check-tui-pty: fork-picker-probe editor-probe
 	sh scripts/run-pty-scenes.sh
 
 # FH-D2-① fork/cross 真驱动探针（shipped TuiSession 真键路；门测级证明行供 PTY contains 断言）
@@ -589,6 +589,13 @@ check-tui-pty: fork-picker-probe
 # tests/tui/pty/fork-picker-open.yaml + cross-diff-open.yaml 真跑，无新增执行）。
 fork-picker-probe: dirs check-core
 	sh scripts/compile-pas.sh fork_picker_probe $(BIN_DIR)/fork_picker_probe tests/tui/fork_picker_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
+# E-EDITOR editor_probe: headless shipped-code probe (open gate + first paint +
+# doc upgrade + plan edit + undo + dirty + save temp copy + re-read verify).
+# PTY scenes editor-*.yaml drive this binary on the committed fixture and
+# assert its computed summary line (FH-D2-① fork-picker-probe 同形).
+editor-probe: dirs check-core
+	sh scripts/compile-pas.sh editor_probe $(BIN_DIR)/editor_probe $(PROG_DIR)/editor_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
 # G26 — PTY 快照逐字节比对（45 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
 check-tui-snapshots:
