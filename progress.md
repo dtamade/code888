@@ -607,3 +607,17 @@
 - 验证：`test_editor` 15/0/0（红→绿双态证据落 scratch）；launch 双幕 `RESULT: PASS`（SGR 包裹 keyword/string 真字节 + turn 落盘双 `message_appended`）；PTY 三场景 PASS；`check-duplication`/`docs-check` 绿；bench 重跑收敛中。
 - 证据重建声明：goal scratch 在本轮中途被清（`implementer/` 缺席），`launch.log/test-editor.log/bench.log` 已全部重跑回写；旧 `red-trigger.log` 由 `red-trigger-atomic.log`（HEAD 红）替代。
 - 下一步：提交补刀轮；UI 装配另立刀（filepane→editor buffer + render→doc upgrade，需全量 test-tui 回归）。
+
+## R15 E-EDITOR2 反思对标 + 差分收口 Plan（R1 对标 + R2 落盘 + 四轮审查）
+
+- 时间：开始 2026-10-16 03:00，结束 2026-10-16 04:00（UTC）
+- 目标：生产级 TUI 代码编辑器方向基于事实深度反思与三仓对标，输出差距/问题/机会与优先级清单，制定可执行整改 Plan 落盘 `docs/remediation.md`（E-EDITOR2 差分章），四轮审查 + 并发优化收敛终版。
+- 改动：
+  - `docs/remediation.md`：追加 E-EDITOR2 差分章 156 行（E2-0 基线/E2-1 问题总表 P1..P13/E2-2 任务 T1..T8/E2-3 波序/E2-4 验收 9 项/E2-5 四轮审查/附录 E2-A），E-EDITOR 章零改动；另修关系声明 typo 一处（Planusp→Plan）。
+  - 取证：6 路并发子代理（5 成功 + codex 路超时后台转主代理直读复核，行号证据收敛）+ 主代理 grep 直验（五单元零生产消费/三处全拷/yaml 错位/口径漂移 14vs15·29vs32）。
+- 验证（通过数/失败数/跳过数）：
+  - `make docs-check` PASS（20 目标/67 二进制/3021 条目，0 失败，相对链接全 OK）。
+  - `git diff --check` 干净；`git status` 仅 `M docs/remediation.md` 单文件可说明。
+  - 未验证：全量 `make test` + `bench-check` + 双脚本（Plan 落盘轮，按验证分级纪律延后，E2-A 已标）。
+- 结论：R1 差距 13 项 + 超越 6 项全收敛为 T1..T8；四轮自审完成（完整性 P→T→A 全覆盖、一致性 4 矛盾已改、 可执行全可断言、并发 Wave0-4 并行 3-4）；E-EDITOR2 为最终可执行版本。
+- 下一步：按 E2-3 波序执行（Wave0 docs-only 4 并行 → Wave1 装配 → Wave2 热路径 → Wave3 收尾）；core 零改动不开 worktree；作者自行 `git commit docs: …`。

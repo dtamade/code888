@@ -9070,3 +9070,159 @@ git status --short && git worktree list
 - grok-build/codex/opencode 行号引用为 2026-10-16 只读快照（70+ 次调用取证 + 本轮复核），对方 main 演进后行号可能漂移，语义以本章 + `docs/reference-codebases.md` 为准。
 
 本章为编辑器最终版本，无其他已知遗漏、冲突或无法执行项，可直接按波执行。
+
+# E-EDITOR2 生产级代码编辑器性能与装配收口 Plan（差分单源 · 2026-10-16）
+
+> 关系声明（一事一主源）：本文件内 `# E-EDITOR` 章（2026-10-16）为历史 Plan；本章（E-EDITOR2）为**现行差分单源**，只收敛 R13 落码后残留：五单元零生产消费装配断裂 + 全拷行存热路径 + 高亮增量链断裂 + 度量口径漂移 + 重复复用债。E-EDITOR 章保持不动，历史以 `git log -- docs/remediation.md` 为准；执行只认本章。
+> 目标：文件打开/编辑/保存产品闭环接线 + 首屏同步行级保持 + 文档域异步升级接通 + 击键热路径从 O(n) 全拷收敛到行脏区间 + 全链路同条件证据 + 三家对照可吸收项落地，渲染与交互性能超越 grok-build。
+> 方法：基于事实深度反思与三仓对照择优（性能/UI 锚 grok-build + codex + opencode），结合 Pascal + nextpas.core 底座定最佳形态，不照抄。主模块恒为 `tui`。底层 100% 来自 `nextpas.core.*`，禁第二套编辑器引擎；core 缺口走反哺（先 `git worktree add` 新 worktree → 完成 + 自测 → 合回 core main → 清理；禁直改 core main 工作树）。
+> 基线快照（2026-10-16 只读，不猜）：`src/code888.tui.editor.{doc,highlight,plan,undo,paste}.pas` 五单元 + `version.pas:301-306` 六配额 + `tests/tui/test_editor.lpr:402-416` 15 腿 + `benchmarks/tui/bench_tui.lpr:1012-1014` 三行 + `tests/tui/pty/editor-*.yaml` 三场景 + `check-duplication.sh:622-640` 规则20三禁 + `check-modules.sh:118,163` editor 登记 feature 域。
+
+## E2-0. 基线事实（只读证据）
+
+- 五单元纯面已落但零生产消费：`FileOpenCheck/TFileDoc/EditPlanForReplace/UndoPush/PasteNeedsPlaceholder/TEditorHighlight` 定义仅命中自单元 + bench/probe（`grep src` 复核：plan/undo/paste/doc 零外部调用；highlight `UpgradeTokens/HighlightQueueSubmit` 零外部调用；`render.pas:940,1329` 仍直调 `TokenizeLine`）。
+- filepane 只读死胡同：`filepane.pas:712 kcEnter→fpoPreview`；`session.filepane.pas:682-688` 注明仅消费键不开 overlay 不调窄口；loop 唯一文件 effect 是补全 `efNeedDirList→ListDir`，无 OpenFile/Save effect。
+- 行存全拷三处：`plan.pas:140-142 Copy+NewText+Copy` O(n)；`undo.pas:130-134` 全文快照每 push + `UndoDropOldest:97-107` O(n) 前移 + 缩容；`highlight.pas:218-227 SetLines` 全行复制 + `SetLineCount+Invalidate(0)` 全量失效（`NotifyInsert/NotifyDelete` 零调用，delta→doc 增量未接）。
+- 升级循环量级风险：`UpgradeToLine:242-259 EnsureCleanTo(AToLine)` 后 `0..AToLine` 逐行 `GetTokens` 计数；Pump 步进粒度在调用方，本单元无帧预算参数。
+- 语言错位嫌疑：`highlight.pas:99-110 lgYaml→TTomlHighlighter`；shell/diff/python/markdown 明确留首屏（门测 shell 无升级 `test_editor.lpr:320-328`）。
+- 三文本模型串级互通：scrollback 块/wrap/chrome/逻辑行 vs editor 字节偏移 plan vs composer core editor，跨层只传整串（`session.input.pas:396-410`）。
+- 渲染双键：`render.pas:713-763 PaintContentRow` vs `:1305-1348 DoRender` 内联同判据（后者多半块豁免/span 索引分支），改键必改两处。
+- 列字节换算五实现同源 `GraphemeNext`：`selection.pas:144-225` vs `render.row.pas:59-98` vs `layout.pas:108-156` vs `render.pas:433-448` vs `viewport.pas:196-243`；`selection.pas:14-15` 自认 core `ColWidthUpTo` 逆映射反哺候选。
+- 口径漂移三处：focused-gate 写 14 腿实 15 腿（`:343` vs `test_editor.lpr:402-416`）；PERFORMANCE 写 29 Adds 实 32 Adds（`:72` vs `bench_tui.lpr:983-1014`）；editor 三行有过程无数字阈无 t18b 门（`bench_tui.lpr:650-651,674-676,698-699` 备查）。
+- 三仓快照（2026-10-16 只读，实现不 uses）：grok `EditBuffer{text,cursor_byte,identity,generation}` + `EditPlan/validate/apply→Delta/Outcome` + `UndoState{100深/ws断批/group}` + 两阶段 hunk-only 同步 + off-thread syntect + byte/line 双帽 + 单线程 mpsc drain 合并 latest-wins + `job_id+path+theme` 三校验 + 整帧 Buffer diff + WrapCache 宽键整表 None + frozen/tail + caps 表全链路 + criterion 夹具 + 332 单测 + 差分回归 + 极性断言，无 rope/piece/gap（grep 零命中），input 同步无合并；codex 无内嵌 editor（`external_editor.rs:resolve_editor_command VISUAL>EDITOR` + shlex/winsplit + `codex_home/editor/*.md` + 拒 symlink + 继承 stdio）+ `highlight.rs:640-646 MAX 512KB/10000/4KiB` + `StreamingCodeHighlighter` fence 流式 + hunk 整块预高亮（块内保状态跨块不保，见 `diff_render.rs` 头注）+ Composer 自研 TextArea（Vim 双模 + 快照 + PasteBurst + 大粘贴占位 + pending_pastes + slash 原子 + @弹窗 + draft 合并）；opencode 无内嵌 editor（`editor.ts:14-40 openEditor` 缺 `VISUAL||EDITOR` 直返 + tmp + suspend/clear/inherit + 非零抛 + finally 删）+ tree-sitter WASM + `highlights.scm` + `syntax.ts:21-69` 主题单函数 + 处处 `syntaxStyle={syntax()}` + 大 patch 分块 `highlightOnce` + 窗口裁剪 + 失败留旧 + `settle` + `>3000` 行虚拟化 128/chunk 视口±1 + `stickyScroll/stickyStart` 声明式 + `markdown: source|rendered` 双模。
+- core 现货与缺口：`IHighlighter + TPascal/TJson/TToml + TSyntaxDoc{Invalidate/NotifyInsert/NotifyDelete/EnsureCleanTo/GetTokens} + TSyntaxView` 可用；缺 shell/diff/python/yaml/markdown；`widget.markdown:190-231 SetSource` Render 重解析无增量；`scrollview/virtual_list` 只有手动 `ScrollToBottom/EnsureVisible/Normalize` 无 stick；`event.pas:25-70` 无 composition；`IInputEditor` 单 caret 单选区无 fold/multi；`GraphemeNext/DisplayWidth` 单源已有；`TTheme/TSyntaxTheme/TMdTheme` 三套分离；DQ1-DQ5 已在 `bridge.md:992-996` 排队。
+
+## E2-1. 问题—根因—目标总表（每行必有任务与验收）
+
+| ID | 问题（证据） | 根因 | 目标形态 | 任务→验收 |
+|----|--------------|------|----------|------------|
+| P1 | 装配断裂：五单元零生产消费，filepane Enter 只读，render 未消费升级，loop 无 Open/Save effect（上节证据） | 纯面先行正确，装配层未立项 | filepane→open gate→buffer(owner)→dirty→save→外部回退→render Upgrade 消费→loop Tick Pump 全接通；只读预览语义不变，编辑态走新 buffer | T1→A1 |
+| P2 | 击键热路径全拷：plan 全串拼 `plan.pas:140-142`，1MiB 内每键 O(n) | 整串值语义先行 | 光标处 O(1) 编辑 + O(log n) 行定位：gap-buffer 或 piece-table + 行首索引；plan 校验 O(1) 保持，delta 只重排 Inserted 区间 | T2→A2 |
+| P3 | undo 全文快照：每 push 存全文 `undo.pas:130-134`，100 深最坏 100MiB（乘积推算，单快照全文为事实）+ 丢最旧 O(n) 前移 | 全文快照先行 | 差分 undo（行区间/字节区间 + 逆操作）或有界快照链 + 环形淘汰 O(1)；合并省深度同时省拷贝；redo 语义保持 | T2→A2 |
+| P4 | 高亮增量断裂：SetLines 全拷 + Invalidate(0)，Notify 零调用；UpgradeToLine 0..N 循环计数 | 全量装载先行 | delta→`NotifyInsert/NotifyDelete` + 脏行区间重染 + 可见窗优先 + 帧预算内 Pump；`SetLines` 只留打开路径，编辑路径走增量 | T2→A2 |
+| P5 | 泵三无：无 Submit 生产者、无 Upgrade 消费者、无 tick pump（scope 内零引用；loop.services 定时面在 scope 外） | 后台面冻结“走调用方 tick”但未接线 | 单线程 worker 语义（经 core thread/time 面，不自建池）+ 合流队列 cap8 latest-wins 已在 + `job_id+path+theme+gen+lang` 五校验已在 + drain 合并 + 断连全回退 | T1→A1 |
+| P6 | 语言错位：lgYaml→TToml（`highlight.pas:102-110`）疑似占位；shell/diff/python/markdown 无升级；跨行块内/跨块语义未钉死 | 现货三语言先行 | 错位裁决（改映射或书面留痕理由）+ 一期语言矩阵冻结 + 跨行块内保/跨块不保（借 codex hunk 策略）+ 超帽回落纯文本 + 主题切换失效 | T3→A3 |
+| P7 | 渲染键双实现：PaintContentRow vs DoRender 内联同判据 | 内联优化残留 | 收敛单一 `PaintContentRow` 调用 + 图片分支；行缓存键变更单点 | T7→A7 |
+| P8 | 行列换算五实现 + 截断散落 + 视口裁剪×2 + 指纹四套 + 选区转发三层 + 首饰双写疑 + UTF8 双实现 | 增量收敛中 | 字节列单源（core `ColWidthUpTo` 逆映射或新 helper，先审计等价面）；截断省略号单源；裁剪区间求交单源；失效总线统一内容 hash 或 bridge 世代契约书面；选区减一层；双写 `viewport:290-308` vs `blockrender:284-307,357-377` 同块画一次确认；`TuiUcsToUtf8` 经 GQ5 等价审计 | T6→A6 |
+| P9 | 光标选区缺：单 Integer 字节偏移（`plan.pas:34,63`），无 selection/range/clamp/affinity/tab 宽/CRLF 映射/宽亲和；`motion` 为动画节拍器同名误导 | composer 让位 core 先行 | 字节↔列单源 + tab 宽冻结 + CRLF 保留往返 + grapheme 边界归一 + 选区 clamp；CONTRACT 显式隔离 `motion` 动画 vs 光标 motion | T4→A4 |
+| P10 | 文件语义缺：无 buffer owner（identity/generation 分配、行表、视口、tick、线程化全在 loop/session 侧[未验证]）；原子写 fsync/rename 未证；pending 存储调用方持有[未验证]；TOCTOU 双实例末写胜出书面冻结无 flock 后继 | 纯判定不做 IO 正确，持有层未立项 | owner 落 `session.filepane` 装配（转发不改只读语义）+ 脏态机已在接线 + 保存失败不丢 + LastError 可诊断 + 外部回退 0600/4MiB/失败留原稿（借 grok 语义按安全基线重定） | T1→A1，T4→A4 |
+| P11 | 粘贴缝半缺：`PasteExpand:49-63` 只替首命中，多占位循环在调用方[未验证]；序号单调调用方分配[未验证]；pending 容量/拒绝上限执行在 `session.paste`[未验证] | 纯面先行 | 首/多占位语义冻结 + 容量帽 + 拒绝式执行对齐 `CODE888_TUI_CLIP_PASTE_MAX_BYTES=65536`；门测钉住 | T4→A4 |
+| P12 | 度量空：三行备查无阈无门；29 vs 32 Adds；14 vs 15 腿；§4.4 全链路[未验证]；grok 同条件复跑缺 | 关闸先行正确 | 三行阈值化 + t18b 门 + §4.4 五轮中位数回写 + PTY 三场景 PASS + 快照逐字节；旧阈零改；未达 5 轮标[未验证]不虚构 | T5→A5 |
+| P13 | 结构债：裸 `System.*` 178+ 处 vs `theme.pas` 合规 exemplar；COMPAT/thin-forward 约 137 处；插入排序 O(n²) n≤500 帽；facade 四族保持待验 | 便利直调残留 | `LowerCase/IntToHex` 走 core（theme 同形）；COMPAT 只减不增；排序帽书面；`workspace.git` 零检出；双脚本绿 | T7→A7 |
+
+借鉴/拒绝（差分视角，三仓复核本轮直读，引用不搬运）：借 grok 计划→校验→应用契约 + grapheme 边界 + 分组 undo + 两阶段首漆廉价后台升级 + 可恢复状态跨帧复用 + memo 字节预算 + 主题失配回退 + caps 双帽文档化 + has_changes 驱动光标去重 + 宽键 wrap 缓存 + scratch 复用 + frozen/tail + bench 夹具仿真真实负载 + 差分回归 + 极性断言；借 codex 三帽 512KB/10000/4KiB + 流式 fence 增量 + hunk 块内保状态 + 大 patch 跳高亮 + 大粘贴占位 + 粘贴队列思想 + 选择单元 Character/Word/Line + URL 感知换行另定；借 opencode 主题单函数 + 分块窗口化失败留旧 + settle + 整文件一次 highlightOnce 再切片 + >3000 行 128/chunk 视口±1 + stick 声明式 + source/rendered 枚举。拒绝 grok 整串 String 快照 buffer/undo + syntect + two-face + syntaxes.bin + .tmTheme + Cell逐拷 + table 永不 wrap + bidi 接管 + portable-pty + 自研 VTE + OsModifierProbe 平台特判 + 无输入合并现状；拒绝 codex VISUAL 沙箱形状照抄 + 与审批同模态 + syntect/diffy/nucleo 栈；拒绝 opencode React 超链接当 OSC8 + SQLite 无界总线 + Effect 纤程。超越机会（合理范围）：gap/piece + 行首索引 vs 朴素 String；wrap 行脏区间失效 + 可见优先 vs 整表 None；真增量行染 + 状态携带 vs 永留 HunkOnly；同帧按键合并 + 8ms 帧预算 vs 同步逐键全量；行脏矩形直写 vs 整帧 Buffer diff；benchmarks 即 CONTRACT（10kL/50kL/2MB + 3000 entry 会话固定夹具每轮贴数）。
+
+## E2-2. 整改任务（问题→方案→验收一一对应）
+
+### T1 装配收口（P1/P5/P10，P0，主面）
+- 方案：`session.filepane` 装配 owner（选中→`FileOpenCheck` 门→buffer 经 core `IInputEditor`→`FileDirtyMark/SaveBegin/SaveFinished`→原子写经 core fs→`ExternalEditDecide` 回退）；`render.pas:940,1329` 消费侧二选一裁决（A 直调 `UpgradeTokens` 或 B 经 `TSyntaxView` 视口零堆，落盘前复核定分支，不预断）；loop Tick 接 `HighlightQueueTake + UpgradeToLine` 分片 Pump + `HighlightQueueSubmit` 生产；filepane 只读语义不变，预览封顶保持。
+- 范围：`session.filepane.pas` 装配段 + `render.pas` 消费点两处 + `loop.pas/loop.services.pas` Tick + `tests/tui/test_editor.lpr` 装配腿 + CONTRACT §4.2/E1 指针；不碰 `session.core` 写路径、provider/http。
+- API/架构：新增装配只增 `tui.ext/full + fs/path + text.*`（外部回退经 `core.process`，刀 11 同形）；registry + bridge §4 tui 行同步；facade 仍四族，editor 不进 facade 直引由 session 装配。
+- 前置：E2-0 证据已齐；CONTRACT §4.2 后移修订（本刀只领文件编辑 + 外部回退，Vim/LSP/图形 diff 仍后移）。
+- 测试验证：`make test-tui` 绿；装配腿（打开→plan→保存→重读真文件往返已在 `test_editor:370-397`，加装配路径腿）；`filepane` 只读回归绿；`check-modules` 绿。
+- 性能：打开 10k 行首屏 ≤16ms（VIEWPORT_200R 同门复用）；保存不卡帧（后台刷盘复用攒批思想，不阻塞 UI 线程）。
+- 兼容迁移：加性新面；旧快照零改；`editor.doc/plan/undo/paste/highlight` 签名冻结（只增装配不改纯面）。
+- 完成标准 A1：装配门测绿 + 只读回归绿 + docs-check 绿 + `grep -rn "UpgradeTokens\|HighlightQueueSubmit" src/code888.tui.render.pas src/code888.tui.loop*.pas` 命中。
+
+### T2 热路径收敛（P2/P3/P4，P0，性能核心）
+- 方案：行存二选一裁决（A gap-buffer + 行首索引 或 B piece-table，落码前以 10kL/1MiB 夹具实测定分支，不预断；拒绝整串快照长期态）；undo 差分（区间逆操作 + 环形 O(1) 淘汰，语义与门测 `TestUndoBatching/Cap` 等价）；`SetLines` 只留打开路径，编辑路径经 `NotifyInsert/NotifyDelete + Invalidate(脏区间)`；`UpgradeToLine` 窗口化（可见窗优先 + 脏区间 + 帧预算 8ms 超限推迟非可见装饰）；wrap 联合 key（width/tab/mode）+ 行号区间失效。
+- 范围：`editor.plan.pas:140-142` 应用路径 + `editor.undo.pas:97-137` 淘汰/合并 + `editor.highlight.pas:214-259` 装载/升级 + `bench_tui.lpr:653-709` 三行夹具；core 线程池语义不新增。
+- API/架构：纯面签名保持（`EditPlan/Delta/Outcome/UndoStack` 只增不改）；`TEditDelta` 注释“只重排 Inserted 区间”兑现为 `Notify` 调用；禁自建线程池（规则20已钉）。
+- 前置：T1 owner 行表冻结（行号来源）；可与 T3 并行（不同函数）。
+- 测试验证：等价门测全绿（plan 四错/delta/outcome/atomic/undo 分批分组上限 redo 全保持）+ 新增热路径腿（10kL 首屏/1MiB 击键/打满淘汰 O(1)）；红触发记录。
+- 性能：1KB plan-apply、200 行 upgrade、200 次 undo 三行初值→阈值化（K121 生成器初值 ×5 备查转正，下轮收紧；旧四门零改）；击键 P99 不回归 VIEWPORT_200R≤16ms。
+- 兼容迁移：行为等价（全文语义不变，只换实现）；旧门测零改（只加腿）。
+- 完成标准 A2：等价全绿 + 三行阈值落盘 + `bench-check` 绿（旧阈零改）+ `grep -rn "NotifyInsert\|NotifyDelete" src/code888.tui.editor.highlight.pas` 命中。
+
+### T3 高亮正确性（P6，P0）
+- 方案：yaml 错位裁决（改 `lgYaml` 映射或书面留痕为何用 Toml，门测钉死）；一期矩阵冻结 diff/shell/json/yaml/toml/pascal/python/markdown-fence；跨行块内保/跨块不保（codex hunk 策略 Pascal 重述）；双帽 + 行帽超限回落首屏纯文本不升级；五校验 stale 丢弃（`JobId<>0` 门 + Init 已在 `highlight.pas:123-137`，生产接线）。
+- 范围：`editor.highlight.pas:99-132` 装配/校验 + `syntax.pas:44-50` 检测单源保留 + `test_syntax` 围栏/跨行块内/超限回落扩展；新语言不自写上色（core 反哺排队）。
+- API/架构：`uses` 只经 `tui.full` syntax 面；禁 `syntect|tree-sitter`（规则20已钉）。
+- 前置：T1 消费分支裁决；可与 T2 并行。
+- 测试验证：围栏/跨行块内/超限/主题切换失效/路径变更丢弃全绿；`grep -rni "syntect|tree-sitter" src` 零命中。
+- 性能：首屏同步零回归（VIEWPORT_200R 保持）；worker 不卡帧（16ms 合并窗断言复用 resize 口径）。
+- 兼容迁移：既有 7 kinds/8 langs 语义保持（只增 toml/markdown-fence，不改既有映射）。
+- 完成标准 A3：上列全绿 + bench 高亮行落盘 + 错位裁决书面行。
+
+### T4 光标选区文件语义（P9/P10/P11，P1）
+- 方案：字节列单源收敛（先审计五实现等价面，有则委托 core `ColWidthUpTo` 逆映射，无则立项 helper；`selection.pas:14-15` 方向已指明）；tab 宽/CRLF 往返/BOM 剥离/grapheme 归一/选区 clamp 冻结；`motion` 动画 vs 光标 motion CONTRACT 隔离行；IME composition existence 审计（缺则 DQ3 前半排队）；保存原子写 + 失败不丢 + LastError；粘贴首/多占位语义冻结 + 容量帽对齐 65536；TOCTOU flock 后继判据书面（随 hub）。
+- 范围：`selection.pas` + `render.row.pas:59-98` + `layout.pas:108-156` + `viewport.pas:196-243`（收敛一处）+ `editor.paste.pas:49-63` + `editor.doc.pas:101-150` 接线；不改 composer 旧直调签名（plan 面只增，旧保留 deprecated）。
+- API/架构：新增 helper 纯面无 IO 无锁；`Trim/LowerCase` 经 `core.text.conv`。
+- 前置：T1 owner；T2 行号索引。
+- 测试验证：CJK Backspace 按码点/Summary 保宽已在两腿保持 + 新增 clamp/affinity/多占位/容量腿；防抖复用补全 50ms 口径。
+- 性能：校验 O(1)；无新时钟。
+- 兼容迁移：composer 单步语义保持。
+- 完成标准 A4：上列绿 + `check-duplication` 绿 + 等价审计书面行。
+
+### T5 度量与门禁（P12，P1，证据）
+- 方案：docs-only 方法执行 + bench 三行阈值化 + t18b 门扩展（只加 Editor 三门，不改旧四门）+ PERFORMANCE §4.4 五轮中位数回写（同机 + 同屏 120×40 + 同编译级 + 真 pty + 同一输入脚本复用 `pty/*.yaml` 同名场景 + ≥5 轮中位数 + 机器留痕）+ PTY 三场景 PASS + 快照逐字节 + focused-gate 14→15 订正 + PERFORMANCE 29→32 Adds 订正 + gap 矩阵行同步。
+- 范围：`PERFORMANCE.md §4.4` + `bench_tui.lpr:653-709,1012-1014` + `pty/editor-*.yaml` + `focused-gate.md:335-343` + `test-gap-matrix.md:28`；不改 src 逻辑。
+- API/架构：无；阈值零改旧门（新增行 K121 初值 ×5）。
+- 前置：T1-T4 落地（被测物先行）；与 T7 并行（不同文件）。
+- 测试验证：`make bench-tui` 全绿 + `bench-check` 绿 + `run-pty-scenes` 三场景 PASS；5 轮落盘；未达标[未验证]。
+- 性能：本轮不对全链路设新硬门（基线后下轮定）。
+- 兼容迁移：零。
+- 完成标准 A5：§4.4 回写行 + 三行阈值 + PTY PASS + `git diff -- benchmarks/bench-slow-thresholds.txt` 旧阈零改。
+
+### T6 复用与反哺（P8，P1，docs-only 为主）
+- 方案：重复清单收敛（NUL/帽/裁剪/指纹/转发/双写/UTF8逐项裁决：抽取或冻结注记，跨行 tokenizer 移植按 `TSyntaxDoc` 契约重写）；DQ1-DQ5/GQ5 existence 审计只读（缺则排队 GQ6 起串行，一次一刀）；code888 书面冻结禁第二套（分词/LSP/IME/图像/折叠/多光标面）。
+- 范围：`bridge.md §6.10` 队列 + `CONTRACT.md §24-§36` 指针 + `core-tui-gap.md` 审计行 + 收敛 helper（`text.*` 或 `widget.syntax` 围栏检测优先）；零 core 改动，本轮不开 worktree。
+- API/架构：到达刀按 AGENTS.md#7 开 worktree（本轮只留重入判据：existence + 门测名 + pin 三要素）。
+- 前置：E2-0 证据；与 T5 并行可。
+- 测试验证：`make docs-check` 绿；`grep -n "DQ1\|DQ2\|DQ3\|GQ5" docs/nextpas-core-bridge.md` 命中。
+- 完成标准 A6：grep 命中 + docs-check 绿 + 收敛 helper 门测绿（若有）。
+
+### T7 结构卫生（P7/P13，P1）
+- 方案：`render.pas` 双键合一；裸 `System.LowerCase/IntToHex` 收敛 core（theme 同形）；COMPAT 不新增（旧 137 只减不增，REMOVAL_IN 0.2.0 保持）；插入排序 n≤500 帽书面（摘帽换比较排序）；`check-modules` 白名单同步（editor 允许 `tui.ext/full + fs/path + text.* + process`，禁 `workspace.git` 实现/深引 runtime/provider http）；规则20终稿引用同步。
+- 范围：`render.pas:713-763,1305-1348` + 裸调逐文件 + 两脚本 + registry/bridge tui 行；不改 `session.core`。
+- API/架构：先改表再改代码；facade 四族保持。
+- 前置：T1/T2 名冻结；T3 映射冻结。
+- 测试验证：双脚本绿 + 触发红记录 + 旧门测数不变 + `grep -rn "workspace\.git" src/code888.tui.editor.*.pas` 零检出 + `test_runner` 30→31 注记若增套件。
+- 完成标准 A7：双绿 + 红记录 + 零检出 + 口径同步。
+
+### T8 门测基准补齐收尾（全 P，P1，验证）
+- 方案：`test_editor` 15 腿保持 + 缺腿补（装配/热路径/clamp/多占位/容量/错位裁决）；`test_syntax` 扩展；bench 三行阈值化；PTY 三场景逐字节；`test_runner` 注册同步；gap/focused-gate/CONTRACT/ROADMAP§8 口径同步。
+- 范围：tests + bench + pty + focused-gate + gap-matrix；不改 src 逻辑（装配腿除外随 T1）。
+- 前置：T1-T4 对象冻结；与 T5 bench/PTY 段错峰串行合入（同文件段串行）。
+- 测试验证：`make test-tui` 全绿 + bench 绿 + PTY PASS + 红触发（改错即红还原即绿）。
+- 完成标准 A8：全绿 + PASS + 口径同步 + 三数落盘。
+
+## E2-3. 实施顺序、依赖与并发优化（按依赖×风险×收益）
+
+- 依赖图：E2-0(已齐)→T1→T2→T3/T4；T1→T7；T2→T7；T1/T2→T5/T8；T6 独立 docs-only。
+- Wave0（docs-only，4 并行，不同文件）：W0a T6 队列审计 + W0b T5 方法空表 + PTY 草稿 + W0c T8 门测大纲（TC 顺延 + gap 行）+ W0d T7 规则草稿（单源名占位符，终稿待 T1/T2）。读多写少 4 并行。
+- Wave1（主面，写窄并发 ≤2）：W1a T1 装配先行串行（session.filepane + render 两点 + loop Tick）；W1b T3 校验/映射随后——`render.pas` 同文件段错峰串行，`test_runner` 注册搭 W1b。
+- Wave2（热路径 + 卫生 + 证据，2 路窄并发）：W2a T2（plan/undo/highlight 三函数，不同文件可 2 并行）+ W2b T7（双键合一 + 裸调收敛）并行；W2c T4（选区单源 + 粘贴语义）随后；W2d T5 bench/PTY 段 + T8 门测终稿（`bench_tui.lpr` + `pty/` 段错峰串行）。
+- Wave3（收尾串行）：T5 五轮回写 → E2-4 最终验收。
+- 重型纪律（design-conventions §10）：日常 L1（改哪验哪：`test-tui` 单套件 + docs-check + check-modules + check-duplication + bench_tui 单 bench）；L2 全量 `make test` 仅合 main 前/公共接口变/收尾；L3 全量 `bench-check` 仅热路径/合 main 后/收尾；重型后台 + 心跳（`build/logs/` gitignored，轮询）；编译 `timeout 1500`，bench `timeout 3000`；证据有效期（代码未变绿继续有效；comment-only 跑 docs-check + L1）。
+- 落盘节奏：每任务先落盘再下一任务；中断从本章 + `progress.md` 恢复；完工合并回 `findings.md`/`CHANGELOG.md`；卫生（草稿 /tmp；探针 `probes/`、e2e `e2e/`、单测 `tests/`、基准 `benchmarks/`；提交前 `git status` 清单；分支删除等确认）。
+
+## E2-4. 最终验收流程（严格、可执行）
+
+1. 装配闭环：`make test-tui` 全绿（三数落盘）；filepane 只读回归绿；`grep -rn "UpgradeTokens\|HighlightQueueSubmit" src/code888.tui.render.pas src/code888.tui.loop*.pas` 命中；`grep -rn "code888.tui.engine" src/` 零命中。
+2. 热路径闭环：等价全绿 + `bench-check` 绿旧阈零改；`grep -rn "NotifyInsert\|NotifyDelete" src/code888.tui.editor.highlight.pas` 命中；`grep -rni "syntect|tree-sitter" src` 零命中；VIEWPORT_200R≤16ms 保持。
+3. 高亮闭环：围栏/跨行块内/超限/主题失效/stale 丢弃绿；错位裁决书面行在位。
+4. 光标文件闭环：clamp/affinity/多占位/容量/原子写失败不丢绿；`check-duplication` 绿。
+5. 度量闭环：§4.4 回写行（场景×中位数×轮数×日期×机器指纹）+ 三行阈值 + PTY PASS + 快照逐字节；未达 5 轮标[未验证]；旧阈 diff 零改。
+6. 反哺闭环：`grep -n "DQ1\|DQ2\|DQ3\|GQ5" docs/nextpas-core-bridge.md` 命中 + docs-check 绿；core main 零改动（本轮不开 worktree 证据）。
+7. 结构闭环：双脚本绿 + 红记录；`grep -rn "workspace\.git" src/code888.tui.editor.*.pas` 零检出；facade 四族；COMPAT 零新增；口径同步（15 腿/32 Adds）。
+8. 全量收尾：`make test` 聚合绿（三数）；`git status --porcelain` 可说明；每步 + 三数入 `progress.md`（E-EDITOR2 编号起止目标改动验证结论下一步），汇总 `findings.md`，对外 `CHANGELOG.md`。
+9. 覆盖矩阵：P1..P13 → T1..T8 → A1..A8 逐项勾选无遗漏；[未验证]单列附录 E2-A。
+
+## E2-5. 审查记录（4 轮，本版已修复，只留终版）
+
+- 完整性审查：P1..P13 → T1..T8 → A1..A8 全覆盖；初稿缺 T5 口径订正（14→15/29→32）已补 T5/T7；初稿缺 yaml 错位裁决已补 T3；初稿缺多占位循环归属已补 T4；初稿缺 TOCTOU/flock 后继判据已补 T4；越界（真多光标协同/OT/自研 VTE/第二套引擎/QUIC/DB/窗口持久化）全退为重入判据。
+- 一致性审查：初稿 T2 自建线程池与禁第二套矛盾→改为经 core 面单线程 worker；初稿 T1 改 composer 旧签名→改为只增不改旧保留 deprecated；初稿 T5 全链路设新硬门与无基线矛盾→改为基线落盘下轮再定；初稿 T1/T3 并行同改 render.pas→改为段错峰串行；T2 行存二选一未预断分支（实测定）；无任务冲突方向错误顺序矛盾；无过度设计。
+- 可执行性审查：每任务到文件/符号级（`session.filepane/render.pas/loop*.pas/editor.*.pas/bench_tui.lpr/pty/*.yaml` + 符号锚，禁硬行号）；验证均为现存目标（test-tui/docs-check/check-modules/check-duplication/bench-tui/bench-check/run-pty-scenes + grep + 缺席/小轮双态）；完成标准全可断言（门测数 + PASS/Skip + 零加时 + 阈值零改 + grep 命中）；[未验证]单列附录 E2-A。
+- 并发优化：Wave0 4 路 docs-only 并行 + Wave1 2 路窄并发（render 段错峰）+ Wave2 2 路窄并发（bench/pty 段错峰）+ Wave3 串行；总并发 3-4，读多写少，写窄 ≤2；core worktree 本轮不开，到达刀单开 1 个。
+
+## 附录 E2-A 不确定项（标 `[未验证]`，不得当事实）
+
+- 全量 `make test`/`bench-check` 本轮[未重跑]（Plan 落盘轮，重型随 Wave1-3；单体以 Wave 内实测为准）。
+- `check-modules/check-duplication` 本轮[未重跑]（终稿以 T7 落盘实测为准）。
+- 现行 tests 全量套件/条目以 ROADMAP §8 为准（本章引用快照不复述为现行断言）。
+- `TSyntaxDoc` 内部行存、`TInputEditor.RenderContent` 行级增量、`WriteAtomic` fsync/rename、`RECENT_MAX/PumpTail` 沿用 D 章口径本轮不重断言（T1/T2 落码复核定分支）。
+- 真实 buffer owner（identity 分配/行表/视口/tick/线程化）、`session.paste` 拒绝/pending、`Notify` 调用方接线、首饰双写互斥性、yaml 错位意图归属待 T1-T4 落码复核。
+- 对照仓行号为 2026-10-16 只读快照（grok/codex/opencode main 演进后漂移，语义以本章 + `reference-codebases.md` 为准）。
+
+本章为 E-EDITOR2 最终版本，无其他已知遗漏、冲突或无法执行项，可直接按波执行。
