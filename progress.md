@@ -677,4 +677,5 @@
   - 机制门：`make check-core` PASS（sibling 检出，note 报漂移）；解包树事实报告 PASS（no git 元数据 → `none/unknown`，无误报）；`make check-core-negatives` PASS（valid + rev-mismatch PASS + 四探针 fail-closed）；CRLF 记录沙箱演练 PASS（rc=0，修前必红）；`core-record.sh` 沙箱演练 PASS（只改两行、90 行历史保留、40hex 形状校验红→绿）。
   - `sh -n` 全绿（check-core / check-core-negatives / core-record / stress_setmeta / check_cancel_feeder / stress_store_upsert / release-check）；`git diff --check` 干净。
 - 结论：**最新 core main 直接可用，无需反哺**（无 core worktree 开、core 零改动）；pin 退役后「core 迭代 → 本仓过时」的问题在机制上消失（构建指纹只认实际检出的 core HEAD/脏/mtime + 记录文件哈希，漂移自动触发重编，无锁定语义）。独立只读评审 6 目标全过，报 1 条件性 P1（Windows CRLF）+ 4 P2，其中 P1 + 两处 P2（helper 脚本回退、事实报告误导读数）本轮已修并复验，`release-check` 脏树严格性按发布语义保留并写明。
+- 提交：`4faebf99`（`chore(core-follow): pin 退役 → NEXTPAS_CORE.rev 记录`，28 文件 460+/246−）。
 - 下一步：回到 E-EDITOR2 波序 —— W1a T1 装配收口（先书面裁决写入路径 A/B 与消费分支 A/B）。
