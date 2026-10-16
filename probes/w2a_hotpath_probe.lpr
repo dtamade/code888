@@ -26,7 +26,9 @@ program w2a_hotpath_probe;
  *      D4 裸 core buffer 逐键 + D4b/D4c/D4e `CursorRowCol`（新装配每帧一次；
  *      D4e = 每键改动后首查）+ D4d 对照 `CursorRow`（旧帧路径 API，已不在架上）/
  *      D5 自有增量文档三态 / D6 `ApplySpan` 逐键增量失效（对位旧 D2 的
- *      「逐键全量重灌」角色）。
+ *      「逐键全量重灌」角色）/ D7 撤销驻留字节（P6 证据腿：bench.memtrack
+ *      真实分配记账，量 100 步历史的无帽驻留；core 第 5 提交后由本腿的
+ *      TARGET 判据钉住）。
  *
  * 口径：
  *   · 真装配链：Enter（文件窗）→ efFileOpen → 窄口读 → 会话建面 → 真帧
@@ -55,7 +57,8 @@ program w2a_hotpath_probe;
  * 断言：
  *   · STRUCT（恒判，红即 Halt(1)）：行数（caret 模型）、升级面在场性（caps
  *     单源判）、泵推进、D1b 增量表与整表重建逐项一致（防回退路径冒充）。
- *   · TARGET（冻结 T2 判据：每键 ≤16ms、排空 ≤16ms 且拍数不随规模放大）。
+ *   · TARGET（冻结 T2 判据：每键 ≤16ms、排空 ≤16ms 且拍数不随规模放大；
+ *     D7 撤销驻留增量 ≤ 2×4MiB 字节预算）。
  *     加 `--report` 只报不红，便于分段测量。
  *
  * 用法：build/bin/w2a_hotpath_probe [--report]
@@ -72,6 +75,7 @@ uses
   nextpas.core.tui.event,
   nextpas.core.fs,
   nextpas.core.text.lineindex,
+  nextpas.core.bench.memtrack,
   code888.version,
   code888.tui.port,
   code888.tui.app,
@@ -91,6 +95,11 @@ const
   kSettleTicksMax = 2;           { 排空拍数上限（增量失效后应 1-2 拍）}
   kBurstKeys = 10;               { 连打条带键数（欠账不推进的证据）}
   kEndRounds = 3;                { 光标末尾条带轮数（帧代价高，取小样本）}
+  kUndoSteps = 100;              { D7 撤销驻留：造 100 步历史（core UNDO_MAX 同量）}
+  kUndoBudgetBytes = 4 * 1024 * 1024;  { D7 判据口径 = core 撤销字节预算
+                                 UNDO_MAX_BYTES 裁决值（钉住：改帽先改此钉；
+                                 探针不引 core 常量是为了同源探针可在未修 core
+                                 上编译——红/绿两跑同一份探针源码） }
   kWarmups = 1;
   kRounds = 6;
   kWidth = 200;
@@ -124,6 +133,7 @@ type
     Settle: TSampleArray;
     Total: TSampleArray;
     SettleTicks: TSampleArray;
+    UndoResidentDelta: Int64;    { D7：100 步历史的驻留增量（字节） }
   end;
 
   { 只开 OnTick/FireEvent 可见性（与 test_editor 装配腿同形，不重实现分派）}
@@ -690,6 +700,64 @@ begin
   end;
 end;
 
+{ D7 撤销驻留字节（P6 证据腿；口径 = 真实分配记账，不是逻辑估算）。
+  core 撤销栈 = 引用共享的**全文快照**：PushUndo 只把当前 FText 记进快照
+  （引用计数 +1），随后改动经 COW 生成新全文副本 ⇒ 无字节帽时 N 步历史驻留
+  ≈ N × 文本字节。本腿用 `nextpas.core.bench.memtrack` 的全局记账
+  （GetMem/AllocMem/FreeMem/ReAllocMem 包装，RTL 干净）测「装载文本后 →
+  kUndoSteps 次改动后」的 `CurrentBytes` 差 = 驻留增量。记账方向：编辑期内
+  只新增本腿自身的分配（编辑器/文本/快照都在开关之后建），免费噪声只会
+  低估增量（保守）。STRUCT：一次 Undo 仍还原最后一步——字节帽落地后史仓
+  不得被清空（至少保一步）。
+  TARGET（增量 ≤ 2×(预算)）：core 撤销字节预算落地后开启，落地前只报数。}
+function CompUndoResident(const AText: string): Int64;
+var
+  LBuf: IInputEditor;
+  LKey: TKeyEvent;
+  I: Integer;
+  LBase, LAfter, LDelta: Int64;
+  LPre, LExpect: string;
+begin
+  Result := 0;
+  if not TryEnableGlobalMemoryTracking then
+  begin
+    WriteLn('  note: memtrack 不可用（heaptrc 在场 / 安装被拒）→ D7 腿未做');
+    Result := -1;
+    Exit;
+  end;
+  try
+    { 记账器是进程级累加：跨档残留（前档 in-flight 对象在开关外释放）会虚高
+      base。本档开关后立刻清零，base = 本档编辑器自身footprint；增量不受
+      残留影响（本档分配/释放都在开关内成对记账）。 }
+    ResetGlobalMemoryTracker;
+    LBuf := TInputEditor.NewWithMaxLines(CODE888_TUI_FILE_MAX_BYTES + 1);
+    LBuf.ReplaceContent(AText, 0);
+    LPre := LBuf.Content;
+    LBase := GetGlobalMemoryStats.CurrentBytes;
+    LKey := KeyCharEvent(Ord('x'), []).Key;
+    for I := 0 to kUndoSteps - 1 do
+    begin
+      LBuf.MoveTo(0);
+      LBuf.HandleKey(LKey);
+    end;
+    LAfter := GetGlobalMemoryStats.CurrentBytes;
+    LDelta := LAfter - LBase;
+    Result := LDelta;
+    WriteLn('  D7 撤销驻留: 装载后 base=', IToS(LBase div 1024), 'KiB / ',
+      IToS(kUndoSteps), ' 步后 after=', IToS(LAfter div 1024), 'KiB / 增量 ',
+      IToS(LDelta div 1024), 'KiB（', IToS(LDelta div kUndoSteps div 1024),
+      'KiB/步；文本 ', IToS(System.Length(AText) div 1024), 'KiB）');
+    { STRUCT：一次 Undo 仍还原最后一步（历史非空；帽落地也不得清空）。
+      期望 = 前 (kUndoSteps-1) 步的 'x' 前缀 + 原文（独立构造，非 LPost 派生）。 }
+    LBuf.Undo;
+    LExpect := StringOfChar('x', kUndoSteps - 1) + LPre;
+    StructCheck(LBuf.Content = LExpect,
+      'D7 一次 Undo 还原最后一步（史仓非空）');
+  finally
+    DisableGlobalMemoryTracking;
+  end;
+end;
+
 { ── 主情景：一条真装配链上量「逐键三段 + 排空」 ─────────────────────── }
 
 procedure RunSize(ASizeIndex: Integer);
@@ -922,6 +990,14 @@ begin
       CompApplySpan(LStore);
       CompCoreBuffer(LContent);
       CompIncremental(LStore);
+      R^.UndoResidentDelta := CompUndoResident(LContent);
+      if R^.UndoResidentDelta >= 0 then
+        TargetCheck(R^.UndoResidentDelta <= 2 * kUndoBudgetBytes,
+          'D7 撤销驻留增量 ≤ 2×预算(' +
+          IToS(2 * kUndoBudgetBytes div 1024 div 1024) + 'MiB) @' +
+          IToS(R^.Lines) + ' 行')
+      else
+        WriteLn('  note: D7 判据未做（memtrack 不可用）');
     finally
       LStore.Free;
     end;
@@ -986,6 +1062,18 @@ begin
   TargetCheck(LSettleRatio <= kRatioPct, '排空 p50 比例 ≤ 2.00');
   TargetCheck(LTicksRatio <= kRatioPct, '排空拍数比例 ≤ 2.00');
   TargetCheck(LEndRatio <= kRatioPct, '末尾逐键帧 p50 比例 ≤ 2.00');
+
+  WriteLn;
+  WriteLn('D7 撤销驻留增量（', IToS(kUndoSteps), ' 步历史；P6）：');
+  for SI := 0 to High(kSizes) do
+  begin
+    Write('  ', IToS(SizeSamples[SI].Bytes), 'B 文本 / ',
+      IToS(SizeSamples[SI].Lines), ' 行: ');
+    if SizeSamples[SI].UndoResidentDelta >= 0 then
+      WriteLn(IToS(SizeSamples[SI].UndoResidentDelta div 1024), 'KiB')
+    else
+      WriteLn('n/a（memtrack 不可用）');
+  end;
 
   WriteLn;
   WriteLn('抽样条带（原序，µs）:');

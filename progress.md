@@ -774,3 +774,27 @@
 - 文档同步：`docs/remediation.md` §T2（P2/P3/P4/P6 行基线锚注记「已随 W2a 退役」+ 裁决 5 / 择优 ④ 落码回写 + 修法分工 app 四行落码锚 + 验收条重写为 16 条全绿 + 新增「基线 → 落码后」对照表与「W2a app 侧落码回写」块 + §E2-6 遗留结清）；`docs/tui/CONTRACT.md` §E1.3/§E1.5/§E1.6/§E1.7（前批已落）。**CHANGELOG 未动**：该文件按自身纪律是 `git log` 离线快照（「保留本头，只换快照段」+「G28 总验收时同步滚动」），本轮非滚动点，对外变更由 ROADMAP §8 + 本记录承载。**user-guide 零命中**（全仓 `docs/user-guide/` 无编辑器/高亮面描述）→ 无需更新。
 - 提交：`40668d89`（15 文件 1408+/666−；含 src 8 + tests/probes/bench/program 5 + 文档 4）
 - 下一步：核心真痛点 **P6 撤销驻留字节无帽**（core 第 5 提交：字节预算 + 驻留字节查询 + D6 探针腿，把 `[未验证]` 变成证据）→ 高亮帽带 512KiB–1MiB 裁决 → T4/T7 → T5/T8 → 九步验收。
+
+## R24 P6 撤销驻留字节预算（core 第 5 提交 + 同源红→绿 + 增量指纹假 SKIP 修复）
+
+- 时间：开始 2026-10-17 01:30 前后（探针 D7 腿首版；首个数字底稿 `r24-d7-before2.log` 01:39），红取证 01:50–01:54，core 落码与门测 01:40–01:57，绿取证 01:57–02:02，文档回写 02:04–02:2x，提交 02:0x（core `b78fb61ea2` 02:02）。（本机 CST=UTC+8）
+- 目标：把 §T2 裁决点名的最后一个 core 侧真痛点 **P6（撤销驻留字节无帽）** 出量闭合——先测（D7 腿，`nextpas.core.bench.memtrack` 真分配记账）再落帽（双帽 + 保底 + 主动释放），红→绿同源；并把落码中撞见的**增量指纹假 SKIP**（改 core 内容骗过快径、旧二进制复用）修掉。
+- 改动（core 2 文件 + app 3 文件 + 文档 3）：
+  - core `src/nextpas.core.tui.widget.input_editor.pas`：双帽常量 `UNDO_MAX=100` 步 + `UNDO_MAX_BYTES = 4 MiB`（undo+redo 合计文本字节，注释冻结口径）；新公开 `IInputEditor.UndoBytes`（预算执行货币）；`TrimHistory`（超限丢最旧：先 undo 队首、再 redo 队首；保底 1 条）与 `DropRedo`（清 redo 前逐槽释放）；`PushUndo` 尾改 `DropRedo; TrimHistory;`；`Undo`/`Redo` 弹出槽主动释放（`Snap := ...` 后清槽引用）——旧形 `FRedoCount := 0` 与弹出槽都让整串仍驻留堆上，释放后 `UndoBytes` = 真实驻留。实现段旧 `UNDO_MAX := 100` 删除（单源）。
+  - core `tests/nextpas.core.tui/test_tui_widget_input_editor/test_tui_widget_input_editor.lpr`：+4 腿（预算紧不变量含内容逐字节 / 小文本深度帽不变 / 单笔超大保底 / 翻搅：20 undo + 20 redo 内容精确 + 预算每步成立 + 新编辑弃 redo 后 Redo no-op）。
+  - app `probes/w2a_hotpath_probe.lpr`：D7 腿（`CompUndoResident`：`TryEnableGlobalMemoryTracking` + 基准清零 + `NewWithMaxLines(文件帽+1)` + 100 步 `MoveTo(0)+InsertChar('x')` 的驻留增量）+ 3 条 TARGET（判据 `≤ 2×kUndoBudgetBytes`，探针本地钉 4 MiB、不引 core 常量 → 一份源码对未修/已修 core 都能编）+ STRUCT 腿（一次 Undo 还原最后一步）+ `-1` 不可用分支（heaptrc 环境诚实跳过）。
+  - app `scripts/build-inc.sh`：`_core_dirty_hash` 脏仓改「`--porcelain` + `git diff HEAD` 内容」一起哈希（干净仓输出与旧口径一致，不扰动既有指纹）。
+  - 文档：`docs/remediation.md`（P6 行、裁决 2 回写、修法分工 core 行、验收条、新块「W2a core 侧第 5 提交（R24）」）、`docs/plans/ROADMAP.md §8`、本记录。
+- 验证（命令 → 通过/失败/跳过）：
+  - 红（同源探针、修前 core = `d350ab6689` 的 `git archive` 抽取树，免开一次性 git worktree）：`NEXTPAS_CORE={SCRATCH}/core-prev/core make w2a-hotpath-probe`（931 461 行全编，`build/logs/r24-probe-build-prev.log`）→ `build/bin/w2a_hotpath_probe --report` → `build/logs/r24-d7-red.log`：三档驻留增量 **4 712 / 23 814 / 94 126 KiB**；**`TARGET: 2 条未达` / `RESULT: PASS (struct 0 fails / target red 2)`**（10000 行两档红；2000 行档 4 712 KiB < 8 MiB 属构造合法绿）。
+  - core 门测（`make focused FOCUS=core/tests/nextpas.core.tui/test_tui_widget_input_editor`）：首跑 **59 passed / 0 failed / 0 skipped**（`build/logs/r24-core-focused.log`）；加弹出槽释放 + 翻搅腿后复跑 **60 passed / 0 failed / 0 skipped**、`[HEAPTRC] OK`（槽位释放无泄漏）、`build-hygiene=pass`（`build/logs/r24-core-focused2.log`）。
+  - 绿（同源探针、带帽 core）：`build/logs/r24-probe-build-after3.log`（真编译 7 单元 + Linking）→ `build/logs/r24-d7-after.log`：三档 **4 094 / 4 173 / 2 928 KiB**（≈帽值）、**19/19 TARGET 全绿**、`RESULT: PASS (struct 0 fails / target red 0)`。
+  - 假 SKIP 修复实证：同一文件追加 1 字节 → 指纹前 6 位 `702f29` → `7874e8`（还原后 sha256 一致）；随后探针目标**真编译**（不再 SKIP）。
+- 结论：
+  - P6 出量闭合：帽前 100 步驻留 ≈100×文本（941KiB 文本 → 91.9 MiB），帽后三档 2.9–4.2 MiB；小文本语义逐字节不变（深度帽独裁），保底 1 条（拒绝 codex 无保底/清史；grok-build 无反例可借——其 textarea 纯深度帽）。
+  - 三仓对照（R24 增量）：借 codex 字节预算；拒其「无保底/单笔超大清史」；grok-build 100 全快照 + 无字节帽 = 反例；opencode 仓内无实现（外部依赖，`[未验证]` 标注保留）。
+  - 顺带修的真缺陷（证据链完整性面）：增量指纹对**脏 core**只哈希路径不哈希内容——本轮实际导致探针假 SKIP（旧二进制 → 证据失真窗口），已修并实证。
+  - 遗留：core 分支 **5 提交未合 core main**（`b78fb61ea2`；落地走 landing lane + `make landing-check` + ff-only，禁直合）；g3c 高亮帽带 512KiB–1MiB 裁决未开；T2 尾项保存异步化未做。
+- 文档同步：见上「改动」文档三条；`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide/` 零命中（无编辑器撤销面描述）→ 无需更新。
+- 提交：core `b78fb61ea2`（2 文件 149+/3−）；app 本轮提交见下（探针 D7 + 文档 + build-inc）。
+- 下一步：**g3c 高亮帽带**（512KiB–1MiB 带裁决 + 实测）→ g4 真链基准与阈值 → T4/T7 → T5/T8 → 九步验收。
