@@ -9271,6 +9271,12 @@ git status --short && git worktree list
 - 测试验证：双脚本绿 + 触发红记录 + 旧门测数不变 + `grep -rn "workspace\.git" src/code888.tui.editor.*.pas` 零检出 + `test_runner` 30→31 注记若增套件。
 - 完成标准 A7：双绿 + 红记录 + 零检出 + 口径同步。
 
+**W2b T7 首切落码回写（2026-10-17，R26）**
+- 落地范围（P13 裸调族首切）：`code888.tui.syntax` / `code888.tui.slash` / `code888.promptlib` / `code888.tui.complete` 的折叠调用（`System.LowerCase/UpperCase`）全部收敛 `nextpas.core.text.conv`（语义口径：仅 ASCII 折叠、locale 无关、与替换前逐字节等价——由探针差分证明）；`scripts/check-modules.sh` 新增 **T7 守卫**：折叠家族（`LowerCase/UpperCase/IntToHex/IntToHexLower/Trim/TrimLeft/TrimRight`）零容忍 → `T7-RTL-CALL`；其余非内建裸 `System.*` 冻结 `T7_BARE_MAX=33`（超则 `T7-RTL-CALL-GROWTH`）；内建（`Length/SetLength/Copy/Pos/High/Low/Ord/Move/Round`）豁免；探针 `probes/t7_system_fold_probe.lpr`（差分口径：单字节 256×2 函数 + 全字节对 65 536 + 4 个真实收敛单元（含 CJK/Latin-1/Kelvin 字面）语料，`%NN` 转义打印，退出码恒 0、结论只认 SUMMARY/BYTE-DIFF/CORPUS-DIFF 行）。
+- 红→绿证据（同源双跑）：从 `39982ab5` 抽收敛前 4 单元（隔离 `-FU` + `-Fu` 前置）编译基线探针 ↔ 发布树探针，`diff` **EMPTY（byte-identical decisions）**：`single-bytes=256 funcs=2 pairwise-diffs=0`、`byte-pairs=65536 … pairwise-diffs=0`、`corpus strings=52 diffs=0`；`test_syntax` 新腿 `fold convergence (T7 ASCII-only)`（upper/mixed 围栏 + `READ`/`Page.JSON` 混合 + U+017F long-s 不折——若换成完全折叠/恒等替换即红）。
+- 门：`test_tui_syntax` **9/0/0** + `check-modules` **rc=0**（38.15 s，尾行 `check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= 33)`）+ `check-duplication` **rc=0** + `docs-check` **rc=0**（`light_binaries=67 / ttest_entries=3044`、`gen-test-count: PASS`）；日志 `build/logs/t7-system-fold-probe-{baseline,post,diff}.log`（两侧各 20 712 B）+ `build/logs/r26-{check-modules,test-syntax-build,test-syntax-run,check-duplication,docs-check}.log`。
+- 余项（未落，归 t-g5）：P7 渲染键双实现折叠（`PaintContentRow` vs `DoRender` 内联，`render.pas` 两段）、COMPAT/thin-forward ≤28、插入排序 n≤500 帽书面、规则20 终稿引用同步、`editor.plan.pas`/`editor.undo.pas` 路径外退役判定。
+
 ### T8 门测基准补齐收尾（全 P，P1，验证）
 - 方案：`test_editor` 15 腿保持 + 缺腿补（装配/热路径/clamp/多占位/容量/错位裁决）；`test_syntax` 扩展；bench 三行阈值化；PTY 三场景逐字节；`test_runner` 注册同步；gap/focused-gate/CONTRACT/ROADMAP§8 口径同步。
 - 范围：tests + bench + pty + focused-gate + gap-matrix；不改 src 逻辑（装配腿除外随 T1）。
@@ -9333,12 +9339,16 @@ git status --short && git worktree list
   - 与 §T2 裁决表的三处偏差已回写该节（`IsCleanTo`→`CleanLineCount`；加性 `CaretByte` 不采用；「6 处调用点」→ 8 处 + 包装层），均为落地实测后的命名/接口面修订，不改变裁决方向。
   - 证据：`test_tui_widget_input_editor` **56/0/0**（新腿 3：文档同步逐单元格 diff、光标行缓存差分含 120 步种子风暴、EditSpan 拼接契约含 300 步种子风暴）、`test_tui_widget_syntax` **41/0/0**（新 `TSyntaxDoc.ResetDoc` 腿含 hazard witness）、`test_lineindex` **10/0/0**；**红**：HEAD 源码 + 新腿 → **54/1**（`Doc sync after mutations: CutSelection doc sync: fg at 0,0`，旧代码 CutSelection 不通知语法文档），**红**：`-Cr` 探针 → `Runtime error 201 … EnsureCleanTo line 699` → 修复后 `PROBE OK`；**53 条既有腿零改且全绿**。日志 `build/logs/core-funnel-{red,run6}.log`、`core-syntax-{run2,rc-red,rc-green}.log`、`core-lineindex-run1.log`。
   - 遗留（R23 已结清大部分）：app 侧消费**已落**（`GetLineP` 零拷贝 / 单串 + 行首索引 / 每帧一次 `CursorRowCol` / 内容欠账仲裁，见 §T2 「W2a app 侧落码回写」）；`ResetDoc` **已接线**——app 整篇替换走 `ReplaceContent`（`filestate.pas:345`），core 内 `ReplaceWhole` 即 `ResetDoc(FLineCount)`（`input_editor.pas:815`），非「已备未用」；core 分支 **5 提交**（最新 `b78fb61ea2`：撤销史字节预算）**未合 core main**（nextPas `AGENTS.md` §7 需 landing lane，禁止直合；落地走 `landing/<task>-YYYYMMDD` + `make landing-check` 绿 + ff-only）。
-- 待执行（E2-3 波序）：W2 T2 热路径 **app 侧消费已完成（R23）**，T2 尾项余 **保存异步化 + core 撤销字节预算（P6）** / T4 光标选区文件语义 / T5 度量与门禁 / T7 结构卫生 → T8 门测基准收尾 → E2-4 九步最终验收（T5 五轮中位数在 T1–T4 落地后）。
+- **W2b T7 结构卫生（P13 裸调族首切）：已落（2026-10-17，R26）**
+  - 裸 `System.*` 折叠族收敛 core `text.conv`（四单元）+ `check-modules.sh` T7 守卫（折叠家族零容忍 / 非内建冻结 `T7_BARE_MAX=33` / 内建豁免）+ 差分探针 `probes/t7_system_fold_probe.lpr`。证据与门见 §T7 「W2b T7 首切落码回写（R26）」块：探针双跑 `diff` EMPTY（`pairwise-diffs=0`）、`test_tui_syntax` 9/0/0、`check-modules`/`check-duplication`/`docs-check` 三绿（`ttest_entries=3044`）。
+  - 落地经过（披露）：该提交原为子代理产物（`afeee3a1`）——孤立在旁枝、未进历史、且差分证据**零落盘**；R26 先 cherry-pick 进本线（`1da6ac16`）并**自造同源差分证据**（基线单元从 `39982ab5` 抽取编译），随后补门与记录。线亦同步保护为分支 `2026-10-16-92154031`（此前 detached HEAD）。
+  - 余项（t-g5）：P7 双实现折叠、COMPAT ≤28、插入排序帽书面、规则20 引用、`editor.plan/undo` 退役判定。
+- 待执行（E2-3 波序口径，R26 刷新）：T2 全闭合（R22 core 地基 → R23 app 消费 → R24 P6 字节预算 → R25 保存异步化；探针 `RESULT: PASS`）；W2b T7 首切已落（裸调族，见上）；余 **T4 光标选区文件语义 + T7 余项（P7/COMPAT/排序帽/规则20/退役判定）** → T5 度量与门禁 → T8 门测基准收尾 → E2-4 九步最终验收（T5 五轮中位数在 T1–T4 落地后）。
 
 ## 附录 E2-A 不确定项（标 `[未验证]`，不得当事实）
 
 - 全量 `make test`/`bench-check` 本轮[未重跑]（Plan 落盘轮，重型随 Wave1-3；单体以 Wave 内实测为准）。
-- `check-modules/check-duplication` 本轮[未重跑]（终稿以 T7 落盘实测为准）。
+- `check-modules/check-duplication` 已于 W2b T7 首切（R26）重跑：`check-modules` rc=0（尾行 T7 收敛句）+ `check-duplication` rc=0 + `docs-check` rc=0（`light_binaries=67 / ttest_entries=3044`）——原「终稿以 T7 落盘实测为准」的挂账结清（余项见 §T7 回写块）。
 - 现行 tests 全量套件/条目以 ROADMAP §8 为准（本章引用快照不复述为现行断言）。
 - `TSyntaxDoc` 内部行存、`TInputEditor.RenderContent` 行级增量、`RECENT_MAX/PumpTail` 沿用 D 章口径本轮不重断言（T1/T2 落码复核定分支）。`WriteAtomic` fsync/rename **已复核并出量**（T1 ③ 段：形态 = 建临时件 + 写满 + 文件 fsync + rename + 目录 fsync；243KB 盘上 p50 8.1ms / tmpfs p50 0.31ms），从本清单移出。
 - 真实 buffer owner（identity 分配/行表/视口/tick/线程化）、`session.paste` 拒绝/pending、`Notify` 调用方接线、首饰双写互斥性、yaml 错位意图归属待 T1-T4 落码复核。

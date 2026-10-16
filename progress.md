@@ -827,3 +827,29 @@
 - 文档同步：见上「改动」文档四条；`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide/` 零命中（无编辑器保存面描述）→ 无需更新；`docs/plans/tui-allowlist.md` 无需动（`TLoopSaveJob` 寄宿已列白的 `loop.services`，无新模块）。
 - 提交：app 本轮提交 `ec24c496`（13 文件 868+/108−；src 4 + tests 3 + probe 1 + 文档 5）。
 - 下一步：**g3c 高亮帽带**（512KiB–1MiB 带裁决 + 实测，三仓对照 grok 2MiB）→ g4 真链基准与阈值 → T4/T7 → T5/T8 → 九步验收。
+
+## R26 线保护 + T7 首切落地验证（分支抢救 + 探针差分证据 + core 落地/滞留 worktree 报告）
+
+- 时间：开始 2026-10-17 03:50 前后；cherry-pick 产出 `1da6ac16` 04:00:08，建分支 04:01:17，探针差分 04:04:53，语法腿 04:05:41，双门 04:07:45/46，check-modules 复跑（留痕）04:12:28。（本机 CST=UTC+8）
+- 目标：闭合两个存量最大风险——「线上 8 提交处于 detached HEAD、无分支引用保护」与「T7 子代理提交孤立在旁枝、且其声称的差分证据零落盘」；随后修账本（R20 `MAIN_FULL_PENDING`）并出 core 落地/滞留 worktree 报告。不改产品行为。
+- 证据扫描（先量后写）：
+  - 工作树此前 detached：`git branch --show-current` 空、`2026-10-16-92154031` 分支此前不存在（8 提交 `40668d89…1da6ac16` 链无引用保护）。
+  - T7 提交 `afeee3a1` **不在历史中**（其父 `1d8bb9ce` 在）；差分证据在 `build/logs` 零落盘（`grep -i t7` 零命中）→ 证据只能自造。
+- 改动：
+  - `git switch -c 2026-10-16-92154031`（分支保护；`git rev-list --left-right --count main...HEAD` = `2 8`）。
+  - `git cherry-pick afeee3a1` → `1da6ac16`（T7 首切：`code888.tui.syntax/slash` + `code888.promptlib` + `code888.tui.complete` 折叠调用收敛 `nextpas.core.text.conv`；`scripts/check-modules.sh` 新增 `T7_BARE_MAX=33` 裸调守卫；`probes/t7_system_fold_probe.lpr`（新，271 行）；`tests/tui/test_syntax.lpr` +15 行；`docs/plans/layer-mapping.md` 注 2 行）。
+  - 证据补造（一次性脚本，`{SCRATCH}/t7-diff-run.sh`）：从 `39982ab5` 抽收敛前 4 单元（`-Fu {SCRATCH}/t7-base-src` 前置 + 隔离 `-FU {SCRATCH}/t7-base-lib` 防旧 ppu 污染）编基线探针 ↔ 发布树探针（共享 `build/lib`）双跑 + `diff -u`。
+- 验证（命令 → 通过/失败/跳过）：
+  - 探针差分：**`DIFF: EMPTY (byte-identical decisions)`**——`SUMMARY sweep single-bytes=256 funcs=2 pairwise-diffs=0`、`SUMMARY sweep byte-pairs=65536 funcs=2 pairwise-diffs=0`、`SUMMARY corpus strings=52 diffs=0`、`SUMMARY all pairwise-diffs=0`（两侧日志逐字节同尺寸 20 712 B；`build/logs/t7-system-fold-probe-{baseline,post,diff}.log`，diff 文件 0 行）。
+  - `make check-modules`：**rc=0**（38.15 s；尾行 `check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= 33)`；日志 `build/logs/r26-check-modules.log`）——守卫在 R23–R25 新增代码（`TLoopSaveJob`/`TuiFileSaveAtomic`/fakeport）之上成立。
+  - `build/bin/test_tui_syntax`：**9 passed / 0 failed / 0 skipped**（含新腿 `fold convergence (T7 ASCII-only)`：upper/mixed 围栏折叠、`READ`/`Page.JSON` 混合折叠、U+017F long-s 不折；日志 `build/logs/r26-test-syntax-{build,run}.log`）。
+  - `make check-duplication`：**rc=0**（`build/logs/r26-check-duplication.log`）。`make docs-check`：**rc=0**（`light_binaries=67 / ttest_entries=3044`、`gen-test-count: PASS`、相对链接全 OK；`build/logs/r26-docs-check.log`）。
+- 结论：
+  - 线有保护：分支 `2026-10-16-92154031` @ `1da6ac16`；T7 首切证据自洽（差分字节空 + 9/0/0 + 三门绿 + 守卫钉住 `T7_BARE_MAX=33`）。
+  - **账本一致性修复（顺带）**：ROADMAP §8 的 R20 行尾仍写 `MAIN_FULL_PENDING`，而 R21 复测早已结清（`build/logs/main-full-r21.log` 头部 `R21 main workspace FULL=1 test (app=1d8bb9ce)`，尾 `MAIN_FULL_RC=0`；本轮从原始日志逐行重数复核：67 条 `N passed, N failed, N skipped` 汇总行合计 **3061 passed / 0 failed / 6 skipped**）——本轮补 R21 行并把 R20 行 PENDING 改成指向 R21 的落定句（不改历史数）。
+  - **core 落地状态（只报不动，t-coreland）**：core worktree `/home/dtamade/projects/nextPas/.worktrees/code888-w2a-hotpath-20261016`（分支 `task/code888-w2a-hotpath-20261016`，5 提交 `98bb8bbeca`/`f3a63fbd3f`/`ce74c5c67a`/`d350ab6689`/`b78fb61ea2`，基线 `2569a31c68`，工作树干净）；主检出 `/home/dtamade/projects/nextPas` 在 `fix/canvas-docstore-rowfromrle-boolean` @ `2569a31c68` 且 **56 文件脏**（`Makefile`/`README.md`/`build/*`/`core/benchmarks/*` 等）→ 按 nextPas `AGENTS.md` §7 **停下问、禁直合**。本轮新增测量：**core main 已推进到 `3f4266dd42`（webview 线），且 `2569a31c68` 不是 main 的祖先**（base 独有 4 提交 / main 独有 34 提交；merge-base `f6be1b3a14`）→ 落地不能 ff-only 直合，须 `landing/<task>-YYYYMMDD` + `make landing-check` 绿后按流程合，并复核与 main 新线冲突面。
+  - **滞留 worktree 报告（待用户确认，不自行清理）**：`subagent-01a143ef-af22-75e2-80d7-5a0a6fcffe70`（detached @ `afeee3a1`，T7 提交原枝；已 cherry-pick 进本线 = `1da6ac16`；工作树干净）→ 候选删除；`2026-10-14-f660c0b9`（detached @ `c8eb93df`，干净、非本线产物）→ 列出待定夺。参照：`/home/dtamade/projects/code888` = main @ `9e7d5400` 干净；`2026-10-14-2afd59e5` = `landing/r634-r833-convergence-20261016` @ `429f74e4` 干净（别线）。
+  - 遗留：T7 余项（P7 `PaintContentRow` 与内联双实现折叠、COMPAT ≤28、插入排序帽书面、规则20 引用同步、`editor.plan/undo` 退役判定）归 t-g5；app 线落地 main 需合并（main 领先 2 提交 `b3594ec8`/`9e7d5400`，且 `scripts/check-modules.sh` 尾区两线同改，需按文本协调）。
+- 文档同步：`docs/plans/ROADMAP.md` §8（补 R21 行 + R20 行 PENDING 落定 + 本 R26 行）、`docs/remediation.md`（§T7 下「W2b T7 首切落码回写（R26）」块 + §E2-6 执行状态 W2b 条 + 「待执行」行口径刷新 + 附录 E2-A 重跑句更新）、本记录。`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide/` 零命中（结构卫生/门禁面无用户可见描述）→ 无需更新。
+- 提交：见下（`docs: R26 记录…`）。
+- 下一步：t-g5（T4 语义 + T7 余项）→ g3c 帽带裁决 → g4 真链基准与阈值 → g6 度量/启动（PTY×2 + smoke×2）→ g7 收尾（E2-4 九步 + 覆盖矩阵 + FULL=1）。
