@@ -798,3 +798,32 @@
 - 文档同步：见上「改动」文档三条；`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide/` 零命中（无编辑器撤销面描述）→ 无需更新。
 - 提交：core `b78fb61ea2`（2 文件 149+/3−）；app 本轮提交见下（探针 D7 + 文档 + build-inc）。
 - 下一步：**g3c 高亮帽带**（512KiB–1MiB 带裁决 + 实测）→ g4 真链基准与阈值 → T4/T7 → T5/T8 → 九步验收。
+
+## R25 编辑器保存异步化（T2 尾项：写盘移出 TUI 线程；tui 单模块，零 core 反哺）
+
+- 时间：开始 2026-10-17 02:30 前后（裁决 + 机制落码首改 02:40:57），测试/probe 迭代 02:50–03:35，全量门 `make test-tui` 03:42–03:44（exit=0），文档回写 03:45–03:5x，提交 04:0x。（本机 CST=UTC+8）
+- 目标：把 §T2 裁决尾项「保存写移出 TUI 线程 / 完成回调（仍挂账）」闭合——真盘写（fsync 支配，243KB 基线 p50 7.147ms / max 24.174ms）不得再占 TUI 线程与单帧预算；语义（成功/失败/note/生命周期/dirty 序）逐字节不变。
+- 裁决（三仓对照 + 择优，落码前）：codex 终端交接期同步 `fs::write`（无 offload）／grok-build 常规 `fs.write_file` 走 `spawn_blocking` offload 但**非原子**，其最强原子写在 `xai-grok-config/src/fs_atomic.rs`（临时件 fsync + 父目录 fsync + rename）／opencode `writeJsonAtomic` 临时件 + rename **无 fsync**、per-path 互斥。**三家均无保存去抖/合并**。择优 = core `WriteAtomic`（已具 grok 级 fsync 纪律）+ `nextpas.core.tui.task` 作业线程（offload + 完成续接）+ **整作业单飞**（比 per-path 互斥更严）；拒同步/非原子/无 fsync 任一面；不引入去抖（Ctrl+S 显式意图）。**零 core 改动**：`tui.task` 为 core main 既有（`13da0da917`，基线 `2569a31c68` 内含），无新反哺项。
+- 改动（app 8 文件 + 文档 4）：
+  - `src/code888.tui.loop.services.pas`：新部件 `TLoopSaveJob`（`TTaskManager` + 单飞：在飞 `Start` 拒绝回 `保存未执行：上一次保存尚未完成`；port nil 回 `保存未执行：保存线程未启动`；快照 Path/Text/Port，`MakeSpec(@LoopSaveJobRun, …, 'tui.save')`；`Pump` 非阻塞单次交付 + `Release`、`WaitDone`、`ShutdownAndWait`、`Busy`）；`LoopArbitrateTick` 第 5 参 `ASaveActive`（在飞并入 16ms 档）。uses 增 `nextpas.core.tui.task`、`nextpas.core.time`。
+  - `src/code888.tui.loop.pas`：`FSaveJob` 字段 + 双 ctor 建/析构排空释放；`PumpEditorSave`（`OnTick` 每拍交付 → `EditorSaveFinished`；`AWait=True` 用于 `efQuit` 与析构）；`efFileSave` 分支改 `EditorSaveBegin` → `FSaveJob.Start`（拒绝即 `EditorSaveFinished(False, note)`）；仲裁 5 参 + 空闲闸含 `not Busy`。
+  - `src/code888.tui.runtimeport.pas`：写面单源抽取 `TuiFileSaveAtomic`（接口暴露仅供门测/探针直驱；体 = core `fs.WriteAtomic` + 沿原文件 `Stat.Permission`，失败 False+note 不抛），桥 `TRuntimeBridge.FileSave` 体只剩转调（§31 写只经窄口不变；R25 起由作业线程调用，无共享态 → 线程内自洽）。
+  - `src/code888.tui.session.editor.pas`：`kEditorSaveFailNote = '保存失败'`（交付空 note 且失败时补）。
+  - `tests/tui/tuitest.fakeport.pas`：真盘模式 `FakeFileSaveToDisk`（逐字走 shipped `TuiFileSaveAtomic` 真落盘；缺省关 = 内存桩不变；另留 `FakeFileSaveDelayMs`/`FileSaveFinishes`/`FakeOpSeq`/`FileSaveFinishSeq` 供在飞窗口与交付序断言）。
+  - `tests/tui/test_editor.lpr`（31→**33**）：`loop editor quit drains save (R25)`（30ms 写面时延注入；`efQuit` 排空：`QuitCalls=1`、`FileSaveFinishes=1`、`FileSaveFinishSeq < QuitSeq`、dirty→clean、路径/文本逐字节；在飞读数组的竞态断言放排空后）+ `loop editor real-disk save (R25)`（250 000B 夹具 = ≥243KB 基线样本量级；两轮 Ctrl+S 覆写 `ReadFileText` 逐字节相等）。
+  - `tests/tui/test_loop.lpr`（92→**93**）：`loop arbitrate tick save tier (R25)`（保存中/保存+滚动/保存压重试 → 16ms；高亮档保持；交付回落 -1；重试/空闲零漂移）。
+  - `probes/e2t1_editor_perf_probe.lpr`：② 腿重排（入队/入队后帧/在飞最差帧/交付墙钟 ≥ 注入；②a 10k/243 804B + ②b 16B 双面）；③ 腿面板化（③a 纯落盘降级 `Report`——盘速参照非 TUI 侧工作量，机器依赖显著；③b R25 前形态 TUI 线程基线；③c tmpfs；③d 真盘全链 = fakeport 真盘模式 + shipped 写面 + 交付）；④ 泵拍。
+  - 文档：`docs/remediation.md`（新块「W2a app 侧第 6 刀（R25）」）、`docs/tui/CONTRACT.md`（§E1.5 Ctrl+S 行 + 仲裁扩两参 + 写面单源段、§E1.6 保存时延归属重写、§E1.7 异步保存腿）、`docs/plans/ROADMAP.md §8`、`docs/nextpas-core-bridge.md`（DQ7 行补 `tui.task` 消费注记）、本记录。
+- 验证（命令 → 通过/失败/跳过）：
+  - 红→绿：改异步前旧同步腿先红（`save called once: expected: 1 / actual: 0`）→ 异步语义改写后绿。
+  - `build/bin/test_editor`：**33 passed / 0 failed / 0 skipped**（含两新腿；quit 排空腿 30ms 注入；真盘腿两轮 250 000B 覆写 + `FileSaveFinishes=2`）。
+  - `build/bin/test_loop`：**93 passed / 0 failed / 0 skipped**（新仲裁腿）。
+  - `make test-tui`（全量）：**31 套件 1006/0/0 rc=0**（日志 `{SCRATCH}/logs/r25-test-tui.log`；R23 基线 1003 → +3 腿）。
+  - 探针 `e2t1_editor_perf_probe`：**RESULT: PASS (0 fails)**（`{SCRATCH}/e2t1-probe-r25.log`）——②a 入队 p50 **0.033ms**/max 0.214ms（10k/243 804B 面，注入 24ms 写面时延）、入队后帧 p50 0.830ms、在飞最差帧 max 0.083ms、交付墙钟 p50 24.239ms ≥ 注入；②b 16B 小面入队 p50 0.035ms（尺寸无关）；③b 前形态基线 p50 6.768ms → TUI 侧 ≈205×；③c tmpfs 0.147ms；③d 真盘全链：243 781B 文本 / 入队 0.035ms / 排空墙钟 6.721ms / 2 573 在飞拍 / 最差在飞拍 0.062ms / 磁盘字节 = buffer 文本 / 写路径 = 真盘面路径；④ 泵拍 p50 0.001ms。
+- 结论：
+  - T2 尾项闭合：写盘（fsync 支配）完全移出 TUI 线程；TUI 侧每存 = 一次快照 + 派发（p50 0.033ms）+ 每拍非阻塞 Poll；保存语义/生命周期/note 逐字节不变；单飞给显式提示不静默丢；quit/析构排空不丢在飞保存；仲裁在飞并入 16ms 档（交付一回回落）。
+  - 三仓对照（R25 增量）：借 grok fsync 纪律 + offload 完成续接 + per-path 串行化思想（取整作业单飞更严）；拒 codex 同步 `fs::write` / opencode 非原子无 fsync；三家均无去抖（我们亦不引入）。
+  - 遗留：512KiB–1MiB 高亮帽带裁决（g3c）；core 分支 5 提交待 landing（t-coreland）。
+- 文档同步：见上「改动」文档四条；`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide/` 零命中（无编辑器保存面描述）→ 无需更新；`docs/plans/tui-allowlist.md` 无需动（`TLoopSaveJob` 寄宿已列白的 `loop.services`，无新模块）。
+- 提交：app 本轮提交见下（提交后补号）。
+- 下一步：**g3c 高亮帽带**（512KiB–1MiB 带裁决 + 实测，三仓对照 grok 2MiB）→ g4 真链基准与阈值 → T4/T7 → T5/T8 → 九步验收。

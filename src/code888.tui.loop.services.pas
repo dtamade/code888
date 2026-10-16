@@ -10,6 +10,8 @@ unit code888.tui.loop.services;
  *   - TLoopLinkOverlay：刀 21/46 链接 overlay（session.ScanLinks 封装 + Terminal 设回）
  *   - TLoopFoldSync：S41 折叠持久化（换绑恢复 + 指纹 diff 落盘，失败静默）
  *   - TLoopStatePump：K65-K67 流尾/快照→状态条/右栏泵（turn 闩 + 优化/问询轮询）
+ *   - TLoopSaveJob：R25 异步保存（写盘移出 TUI 线程；core tui.task 单飞 +
+ *     单次交付；节拍在飞即 16ms 档）
  *   - LoopArbitrateTick：P7 独立仲裁（滚动/高亮欠账 16ms 优先于重试 250ms，
  *     互不覆盖；E2-T1 起第 4 参 AHighlightActive 并入 16ms 档，默认 False
  *     保既有调用零漂移）
@@ -33,6 +35,7 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
+  nextpas.core.tui.task,
   nextpas.core.tui.terminal,
   code888.version,
   code888.tui.theme,
@@ -182,14 +185,57 @@ type
     property LastPhase: TStreamPhase read FLastPhase;
   end;
 
+  { R25 异步保存作业：把保存的写盘段移出 TUI 线程（T2 尾项，CONTRACT §E1.5）。
+    复用 core `nextpas.core.tui.task.TTaskManager`（不自建线程/队列：poll 单次
+    交付 + `ShutdownAndWait` 排空语义现成；二值门 `TUI_TASK_ASYNC_REUSE=False`
+    只冻结「不复用 core.async 事件环」，与本复用无关）。
+    - 单飞：Busy（Start 后未交付）期间 Start 返 False，不覆盖在飞快照。
+    - 快照语义：Start 期把 Path/Text 拷入本对象，worker 只读；此后编辑落 core
+      增量失效，不脏读快照（飞行期本对象字段无并发写——清快照只在交付后）。
+    - core 任务参数按 Move 字节拷贝（`task.pas` GetMem+Move，无引用计数），故
+      参数记录**零托管字段**：这里只放 `Self`（SizeOf(Pointer)）；接口/字符串
+      全留在本对象字段上，靠「飞行期只读 + 先排空后释放」保生命周期。
+    - 线程契约：worker 只调 `IRunPort.FileSave`（`TRuntimeBridge` 实现 =
+      无共享态的纯 core fs 原子写：随机名临时件 + fsync + rename + 目录 fsync，
+      `fs.copy.pas:368-455`）；端口生命周期由 loop 保证（析构先停线再放端口）。
+    - 交付一次：Pump 取回 core 结果（tsCompleted→True；tsFailed/tsCancelled→
+      False 带 note），取后清快照；WaitDone = 轮询到交付（退出前用；core
+      `ShutdownAndWait` 保证已启动的写盘跑完，不撕目标文件）。 }
+  TLoopSaveJob = class
+  private
+    FManager: TTaskManager;
+    FId: TTaskId;
+    FPath: string;
+    FText: string;
+    FPort: IRunPort;
+    procedure ClearSnapshot;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    { 起存：Busy/端口缺席即 False（ANote 出因，不静默）；成功即快照并入队。 }
+    function Start(const APath, AText: string; const APort: IRunPort;
+      out ANote: string): Boolean;
+    function Busy: Boolean;
+    { 完成交付缝（单次；未完成/无在飞即 False）。 }
+    function Pump(out AOk: Boolean; out ANote: string): Boolean;
+    { 退出前排空：轮询至交付（1ms 量子；写盘跑完即回）。 }
+    function WaitDone(out AOk: Boolean; out ANote: string): Boolean;
+    { 停线：core `ShutdownAndWait`（在飞写盘跑完才返回）+ 清快照。 }
+    procedure Shutdown;
+  end;
+
   { P7 独立仲裁：滚动 16ms 优先于重试 250ms；单点赋值互不覆盖。
     双活取 16；单活取对应值；双闲且当前为 16/250 则回 -1（自动），
     否则保持原值（他方节拍/自定义不误清）。纯函数可独立测试。 }
   { E2-T1：第 4 参 AHighlightActive = 编辑页高亮欠账（升级面在场 ∧ 前沿未到
     末行），与滚动并进 16ms 档——升级分片推进按帧节拍走，欠账清完即回落；
-    默认 False = 既有调用逐字节同前（CONTRACT §E1.5 节拍仲裁）。 }
+    默认 False = 既有调用逐字节同前（CONTRACT §E1.5 节拍仲裁）。
+    R25：第 5 参 ASaveActive = 保存作业在飞（`TLoopSaveJob.Busy`）；在飞即
+    16ms 档，完成结果下一拍即交付（不等 250ms 重试档 / 2000ms 空闲闸——
+    保存耗时虽短，空闲闸下「保存中→已保存」会拖到秒级才可见）。 }
   function LoopArbitrateTick(AScrollActive, ARetryActive: Boolean;
-    ACurrentMs: Integer; AHighlightActive: Boolean = False): Integer;
+    ACurrentMs: Integer; AHighlightActive: Boolean = False;
+    ASaveActive: Boolean = False): Integer;
   { P2-26 面板跟随取数缝（纯取数 + 行文；门测直测缺席面；daemon 好形
     路径由 slash 分支同源函数覆盖，见 P2-24）。 }
   function LoopBpFollowNote(const ASockPath, AToken, ASessionId: string;
@@ -275,6 +321,7 @@ implementation
 
 uses
   nextpas.core.text.conv,
+  nextpas.core.time,
   code888.runtime.breakpoint,
   code888.tui.app,
   code888.tui.udssnap;
@@ -421,10 +468,150 @@ begin
   FReplayWanted := True;
 end;
 
-function LoopArbitrateTick(AScrollActive, ARetryActive: Boolean;
-  ACurrentMs: Integer; AHighlightActive: Boolean = False): Integer;
+{ ── TLoopSaveJob（R25 异步保存） ── }
+
+const
+  { 作业级行文（Start 未起存的原因；随 out 参数回给 loop 灌会话状态机）。
+    空 note 不许出现：起存失败必带因（与 §E1.6「失败不静默」同口径）。 }
+  kLoopSaveBusyNote = '保存未执行：上一次保存尚未完成';
+  kLoopSaveStartNote = '保存未执行：保存线程未启动';
+  { core 任务名（仅调试/异常前缀用；kernel 侧不带用户行文）。 }
+  kLoopSaveJobName = 'tui.save';
+
+{ R25 保存 worker（core 任务函数；参数 = 本对象指针，见接口注）。
+  只读本对象快照字段 + 调窄口；失败带端口 note。 }
+function LoopSaveJobRun(const Ctx: TTaskContext): TTaskResult;
+var
+  LJob: TLoopSaveJob;
+  LNote: string;
 begin
-  if AScrollActive or AHighlightActive then
+  Result.Data := nil;
+  Result.DataSize := 0;
+  Result.Error := '';
+  Result.Status := tsFailed;
+  if (Ctx.Param = nil) or (Ctx.ParamSize < SizeOf(Pointer)) then
+  begin
+    Result.Error := kLoopSaveStartNote;
+    Exit;
+  end;
+  LJob := TLoopSaveJob(PPointer(Ctx.Param)^);
+  LNote := '';
+  if LJob.FPort.FileSave(LJob.FPath, LJob.FText, LNote) then
+    Result.Status := tsCompleted
+  else
+    Result.Error := LNote;
+end;
+
+constructor TLoopSaveJob.Create;
+begin
+  inherited Create;
+  FManager := TTaskManager.Create;
+  FId := 0;
+  FPath := '';
+  FText := '';
+  FPort := nil;
+end;
+
+destructor TLoopSaveJob.Destroy;
+begin
+  Shutdown;
+  FManager.Free;
+  inherited Destroy;
+end;
+
+procedure TLoopSaveJob.ClearSnapshot;
+begin
+  FPath := '';
+  FText := '';
+  FPort := nil;
+end;
+
+function TLoopSaveJob.Busy: Boolean;
+begin
+  Result := FId <> 0;
+end;
+
+function TLoopSaveJob.Start(const APath, AText: string; const APort: IRunPort;
+  out ANote: string): Boolean;
+var
+  LSelf: TLoopSaveJob;
+begin
+  Result := False;
+  ANote := '';
+  if FId <> 0 then
+  begin
+    ANote := kLoopSaveBusyNote;
+    Exit;
+  end;
+  if APort = nil then
+  begin
+    ANote := kLoopSaveStartNote;
+    Exit;
+  end;
+  FPath := APath;
+  FText := AText;
+  FPort := APort;
+  LSelf := Self;
+  FId := FManager.Spawn(MakeSpec(@LoopSaveJobRun, @LSelf, SizeOf(LSelf),
+    kLoopSaveJobName));
+  if FId = 0 then
+  begin
+    { 关停窗/线程不可起：快照不留在对象上（避免与下次 Start 的脏读口径含糊）。 }
+    ClearSnapshot;
+    ANote := kLoopSaveStartNote;
+    Exit;
+  end;
+  Result := True;
+end;
+
+function TLoopSaveJob.Pump(out AOk: Boolean; out ANote: string): Boolean;
+var
+  LRes: TTaskResult;
+begin
+  Result := False;
+  AOk := False;
+  ANote := '';
+  if FId = 0 then
+    Exit;
+  if not FManager.Poll(FId, LRes) then
+    Exit;
+  try
+    AOk := LRes.Status = tsCompleted;
+    ANote := LRes.Error;
+  finally
+    LRes.Release;
+  end;
+  FId := 0;
+  ClearSnapshot;
+  Result := True;
+end;
+
+function TLoopSaveJob.WaitDone(out AOk: Boolean; out ANote: string): Boolean;
+begin
+  Result := False;
+  AOk := False;
+  ANote := '';
+  if FId = 0 then
+    Exit;
+  while not Pump(AOk, ANote) do
+    MsSleep(1);
+  Result := True;
+end;
+
+procedure TLoopSaveJob.Shutdown;
+begin
+  if FManager = nil then
+    Exit;
+  FManager.ShutdownAndWait;
+  FId := 0;
+  ClearSnapshot;
+end;
+
+function LoopArbitrateTick(AScrollActive, ARetryActive: Boolean;
+  ACurrentMs: Integer; AHighlightActive: Boolean = False;
+  ASaveActive: Boolean = False): Integer;
+begin
+  if AScrollActive or AHighlightActive or ASaveActive then
     Exit(CODE888_TUI_TICK_STREAM_MS);
   if ARetryActive then
     Exit(CODE888_TUI_TICK_RETRY_MS);

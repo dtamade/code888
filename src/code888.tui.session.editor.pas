@@ -55,6 +55,8 @@ const
   kEditorKeptNote = '外部编辑未采纳 · 原稿保留';
   kEditorNormalizedNote = '行尾已归一为 LF（本版保存写 LF）';
   kEditorSaveNoPortNote = '保存未执行：无运行时窄口';
+  { R25 异步保存：完成交付时端口未给 note 的保底行文（失败不静默） }
+  kEditorSaveFailNote = '保存失败';
   kEditorEditNoPortNote = '外部编辑未执行：无运行时窄口';
   kEditorIdleHint = 'Ctrl+S 保存 · Ctrl+E 外部编辑 · Esc 关闭';
 

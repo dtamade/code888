@@ -2066,7 +2066,7 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 |----|----|------|-------------------|-----------|
 | `Enter`（树页非目录行） | 树页 | `ekoNeedOpen` | `efFileOpen`（相对路径 = `PathJoin2(列表面板基, 条目名)`） | `FWork.ReadFileText(path, CODE888_TUI_FILE_MAX_BYTES, …)` → `FSession.EditorOpen(路径, 文本, 状态, 探测位, note)`（verdict 门 + 失败提示行） |
 | 编辑键（字符/移动/删除/撤销/Ctrl+V…） | 编辑页 | `ekoConsumed`（`IInputEditor.HandleKey`） | 零 effect | — |
-| `Ctrl+S` | 编辑页 | `ekoNeedSave` | `efFileSave`（空） | `FSession.EditorSaveBegin(path, text)` → `FRun.FileSave(path, text, note)` → `FSession.EditorSaveFinished(ok, note)` |
+| `Ctrl+S` | 编辑页 | `ekoNeedSave` | `efFileSave`（空） | `FSession.EditorSaveBegin(path, text)` → `FSaveJob.Start(path, text, FRun, note)`（**R25 单飞**：TUI 侧只快照 + 派发，写盘在作业线程 `nextpas.core.tui.task`；在飞再按回 `保存未执行：上一次保存尚未完成`）→ 泵每拍 `PumpEditorSave` 非阻塞交付 → `FSession.EditorSaveFinished(ok, note)` |
 | `Ctrl+E` | 编辑页 | `ekoNeedExternal` | `efFileExternalEdit`（空） | `FSession.EditorExternalSeed(path, seed)` → `FRun.ExternalEditRun(path, seed, CODE888_TUI_FILE_MAX_BYTES, …)` → `FSession.EditorExternalResult(…, 探测位, note)`（`ExternalEditDecide` 裁决；eeoApplied 即写回 buffer + 置脏） |
 | `Esc`（脏 ∧ 未 arm） | 编辑页 | `ekoConsumed` | 零 effect | 会话置丢弃提示（二次 Esc 才关） |
 | `Esc`（干净 ∨ 已 arm） | 编辑页 | `ekoClose` | 零 effect | 回树页（只读预览语义不变） |
@@ -2099,9 +2099,15 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 > 干净前缀**（core `CleanLineCount`），连打 10 键后排空 = 1 拍（实测：2k/10k
 > 档 p50 排空 1 拍，`build/logs/w2a-hotpath-after2.log`）。
 
-- 节拍仲裁单源扩一参（默认 False，既有调用零漂移）：
-  `LoopArbitrateTick(AScrollActive, ARetryActive, ACurrentMs, AHighlightActive)`——
-  `AScrollActive or AHighlightActive → 16ms`；`OnTick` 传 `FSession.EditorHighlightActive`。
+- 节拍仲裁单源扩两参（均默认 False，既有调用零漂移）：
+  `LoopArbitrateTick(AScrollActive, ARetryActive, ACurrentMs, AHighlightActive,
+  ASaveActive)`——`AScrollActive or AHighlightActive or ASaveActive → 16ms`
+  （保存交付一回即回落）；`OnTick` 传 `FSession.EditorHighlightActive` 与
+  `FSaveJob.Busy`（空闲闸判据同含 `not FSaveJob.Busy`）。
+- 写面单源（R25）：`IRunPort.FileSave` 的桥体 = 接口函数 `TuiFileSaveAtomic`
+  （`runtimeport.pas`，core `fs.WriteAtomic`）；桥与门测/探针真盘腿同源直调，
+  禁第二实现。写路径唯一（§31 窄口不变）——作业线程只负责把窄口调用搬离
+  TUI 线程，不引入第二条写入路径。
 
 ### E1.6 语义、配额与后续项
 
@@ -2135,16 +2141,17 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 - **升级 token 映射单源**：core 七值 → TUI 七值只在 `render.TuiEditorLineTokens` 一处
   落地（两侧枚举同名值 tkKeyword/tkString/tkComment/tkNumber 双域共存；该函数体
   两侧全限定，不靠 uses 序消歧）。
-- **保存时延归属（W1a T1 实测 / W2a 复测）**：窄口内 `WriteAtomic`（建临时件 → 写满
-  → 文件 fsync → rename → 目录 fsync，core `platform.fs.copy`）在 TUI 线程上同步完成
-  （`loop.pas` `ApplyEvent` → `EffectToPort` 同步分派），泵既不参与也不等待。10k 行
-  （243 780 字节）W2a 复测：TUI 侧保存工作量 p50 ≈ 0µs（`SaveBegin` 只做一次
-  `Content` 读 + 生命周期推进，**不重建行表/不重灌高亮**），保存后帧 p50 0.82ms；
-  真盘写随目标盘而变——盘上目录 p50 7.04ms（纯落盘 7.15ms，max 24.2ms），tmpfs
-  同路径 p50 0.149ms（探针 `probes/e2t1_editor_perf_probe.lpr`，日志
-  `build/logs/e2t1-editor-after2.log`；W1a 首测见 `build/logs/e2t1-perf.log`）。
-  故「不阻塞帧」的含义 = TUI 侧零重活 + 泵不等；大文件落慢盘时该帧本身可延迟
-  （T2 项：保存写移出 TUI 线程 / 完成回调，仍挂账）。
+- **保存时延归属（R25 起：写盘移出 TUI 线程）**：生命周期推进（`SaveBegin` 单次
+  `Content` 读，**不重建行表/不重灌高亮**）仍在 TUI 线程，写盘（`WriteAtomic`：临时件
+  写满 → 文件 fsync → rename → 目录 fsync，core `platform.fs.copy`）改由 loop 保存
+  作业线程（`TLoopSaveJob`，`nextpas.core.tui.task`，单飞）执行；TUI 线程每拍只
+  `Poll` 非阻塞取交付。10k/243 780B 实测（探针 `probes/e2t1_editor_perf_probe.lpr`，
+  R25 腿）：入队 p50 **0.033ms**（大面对 16B 小面 0.035ms = 尺寸无关）、在飞最差帧
+  ≤0.083ms（逐拍泵不等待）、交付墙钟 ≥ 真写时延（等真写完）；同文同盘的 R25 前形态
+  基线（生命周期 + 真盘写在 TUI 线程）p50 6.768ms → **TUI 侧 ≈205×**；真盘全链
+  （`tuitest.fakeport` 真盘模式逐字走 shipped `TuiFileSaveAtomic`）交付墙钟 6.721ms /
+  2 573 在飞拍 / 最差在飞拍 0.062ms、磁盘字节逐字节等于 buffer。单飞窗口内再次
+  Ctrl+S → 显式 note；`efQuit`/析构先排空在飞保存再退（不丢在飞保存）。
 
 ### E1.7 门测与验收（W1a T1；W2a 换面后复绿）
 
@@ -2161,6 +2168,13 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 - **增量改面腿（W2a 新增）**：光标移动不置脏（`EditSpan.Gen` 不动）→ 行内插字 /
   回车 / 退格 / 撤销 / `ApplyExternal` 整替五种改动逐条验：改动行文本、行数、行表
   与 core 重建逐项相等、镜像文本相等、前沿回拉值、升级面 token 取到新内容。
+- **异步保存腿（R25 新增）**：`loop editor quit drains save`（写面注入 30ms 时延；
+  Ctrl+S → `fdsSaving`，`efQuit` 排空在飞保存：写完成序早于 Quit 序、dirty→clean、
+  路径/文本逐字节）＋ `loop editor real-disk save`（250 000B 夹具 ≥243KB；真盘模式
+  逐字走 shipped `TuiFileSaveAtomic`；两轮覆写后 `ReadFileText` 与 buffer 逐字节
+  相等、写面计数 2）＋ `test_loop` `loop arbitrate tick save tier`（保存中 → 16ms
+  档；保存压过重试档；交付回落）。探针 ②/③ 腿：入队 ≤ 预算、在飞帧 ≤ 预算、
+  交付不早于注入时延、③d 真盘磁盘字节 = buffer 文本。
 - A1 判据：`grep -rn "UpgradeTokens\|HighlightQueueSubmit" src/code888.tui.render.pas
   src/code888.tui.loop*.pas` 命中（render 消费面 + loop 生产面）。
 - 性能（W2a 复测，`build/logs/w2a-hotpath-after2.log`，视口 200×60）：10k 行

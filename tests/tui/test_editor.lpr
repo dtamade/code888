@@ -7,6 +7,9 @@ program test_editor;
   （TuiEditorLineTokens）+ 真装配链（文件窗 Enter → efFileOpen → loop 窄口
   读回 → 编辑面在场 → 渲染 / 保存 / 外部编辑 / Esc 回树页）经
   TFakeRuntimePort 全真源（CONTRACT §E1.7 验收面）。
+  R25 — 异步保存（写盘移出 TUI 线程）：装配腿入队即 saving → 逐拍交付回
+  clean；退出排空顺序（写完先于窄口 Quit）；真盘全链（作业线程 → shipped
+  写面单源 → 真文件 ≥243KB，覆写腿含存在分支）。
   失败即 Halt(1)。失败形状自证：拒绝类用例断言 False 路径（红触发可复现）。 }
 
 {$I nextpas.core.settings.inc}
@@ -17,6 +20,7 @@ uses
   nextpas.core.fs,
   nextpas.core.os.env,
   nextpas.core.path,
+  nextpas.core.time,
   nextpas.core.text.lineindex,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
@@ -61,6 +65,31 @@ end;
 procedure TEditorLoopCracker.FireTick;
 begin
   inherited OnTick;
+end;
+
+const
+  { R25 保存交付等待预算：tx1ms 让步 × 拍数（写盘作业在测试注入下最多
+    数十毫秒；2000 拍是宽裕上界，超时即判红）。 }
+  kSaveWaitTicks = 2000;
+
+{ R25 保存交付等待（真 loop 逐拍走 OnTick 交付缝）：编辑页在 saving 即继续
+  泵，离开 saving（clean/saveFailed）即 True；面不在场（-1）无保存可等亦
+  True。超时 False 由调用方判红。 }
+function PumpEditorSaveToClean(ALp: TEditorLoopCracker;
+  ASess: TuiSession): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to kSaveWaitTicks - 1 do
+  begin
+    if ASess.EditorDirtyKind <> Ord(fdsSaving) then
+      Exit(True);
+    ALp.FireTick;
+    if ASess.EditorDirtyKind <> Ord(fdsSaving) then
+      Exit(True);
+    MsSleep(1);
+  end;
+  Result := False;
 end;
 
 type
@@ -1331,6 +1360,7 @@ var
   Dirs: TSessionCompleteDirArray;
   Fx: array of TTuiEffect;
   LPath, LJoined: string;
+  LSaveText: string;
 begin
   Fx := nil;
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
@@ -1385,13 +1415,18 @@ begin
     CheckEqual(Int64(1), Int64(Sess.EditorDirtyKind), 'typed -> dirty');
     CheckTrue(Pos('xprocedure Run;', Sess.EditorContentText) = 1,
       'char inserted at caret 0');
-    { Ctrl+S → efFileSave → FRun.FileSave（写面经窄口，TUI 不自写） }
+    { Ctrl+S → efFileSave → 异步保存作业入队（R25：写盘在作业线程，
+      TUI 侧只入队）；完成经 OnTick 交付回灌 → clean。 }
     Lp.FireEvent(KeyCharEvent(Ord('s'), [kmCtrl]));
+    CheckEqual(Int64(2), Int64(Sess.EditorDirtyKind),
+      'ctrl+s enters saving (async, no fold yet)');
+    LSaveText := Sess.EditorContentText;
+    CheckTrue(PumpEditorSaveToClean(Lp, Sess), 'save delivered within budget');
     CheckEqual(Int64(1), Int64(System.Length(Fake.FileSaveCalls)),
       'save called once');
     CheckEqual(LPath, Fake.FileSaveCalls[0], 'save path');
-    CheckEqual(Sess.EditorContentText, Fake.FileSaveTexts[0],
-      'save carries buffer text');
+    CheckEqual(LSaveText, Fake.FileSaveTexts[0],
+      'save carries buffer text (snapshot at ctrl+s)');
     CheckEqual(Int64(0), Int64(Sess.EditorDirtyKind), 'clean after save ok');
     { Ctrl+E → efFileExternalEdit → 机械探测位裁决（eeoApplied 即写回置脏） }
     Fake.FakeExternalNewText := 'external'#10'text';
@@ -1453,6 +1488,172 @@ begin
     WorkIf := nil;
     TreeIf := nil;
     Fake := nil;
+  end;
+end;
+
+{ ── R25 退出排空：在飞保存先落盘再退（退出不丢刚敲的保存） ── }
+procedure TestLoopEditorQuitDrainsSave;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  Lp: TEditorLoopCracker;
+  E: TTuiEffect;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  Fake.FakeReadText := 'a'#10;
+  { 写面刻意慢（30ms）：Ctrl+S 后保存必然在飞，退出径必须等到它落完。 }
+  Fake.FakeFileSaveDelayMs := 30;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run narrow QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap narrow QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold narrow QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work narrow QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'treefold narrow QI');
+  Lp := TEditorLoopCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  RunIf := nil;
+  SnapIf := nil;
+  FoldIf := nil;
+  WorkIf := nil;
+  TreeIf := nil;
+  try
+    { 开面（效果直驱；读面经窄口） }
+    E.Kind := efFileOpen;
+    E.Payload := './a.pas';
+    CheckTrue(Lp.FireEffectForTest(E), 'open dispatches');
+    CheckTrue(Sess.EditorActive, 'page active');
+    { 敲字置脏（真键路：编辑页在场一律吞键） }
+    Lp.FireEvent(KeyCharEvent(Ord('x'), []));
+    CheckEqual(Int64(1), Int64(Sess.EditorDirtyKind), 'typed -> dirty');
+    { Ctrl+S：入队即回（TUI 线程不写盘）；交付只可能经 OnTick/WaitDone，
+      此刻状态必为 saving——与作业快慢无关（单次交付在 TUI 侧）。 }
+    Lp.FireEvent(KeyCharEvent(Ord('s'), [kmCtrl]));
+    CheckEqual(Int64(2), Int64(Sess.EditorDirtyKind),
+      'ctrl+s enters saving while write in flight');
+    { 退出：先排空在飞保存（写完 + 交付一次），再放窄口 Quit。 }
+    E.Kind := efQuit;
+    E.Payload := '';
+    CheckTrue(Lp.FireEffectForTest(E), 'quit dispatches');
+    CheckEqual(Int64(1), Int64(Fake.QuitCalls), 'quit issued once');
+    CheckEqual(Int64(1), Int64(System.Length(Fake.FileSaveCalls)),
+      'write accepted exactly once (single flight)');
+    CheckEqual(Int64(1), Int64(Fake.FileSaveFinishes),
+      'in-flight write finished before quit returned');
+    CheckTrue(Fake.FileSaveFinishSeq < Fake.QuitSeq,
+      'write completion precedes Quit (drain ordering)');
+    CheckEqual(Int64(0), Int64(Sess.EditorDirtyKind),
+      'drained save delivered clean');
+    CheckEqual('./a.pas', Fake.FileSaveCalls[0], 'drained save path');
+    CheckEqual('x' + 'a'#10, Fake.FileSaveTexts[0],
+      'drained save carries buffer text');
+  finally
+    Lp.Free;
+    Sess.Free;
+    RunIf := nil;
+    SnapIf := nil;
+    FoldIf := nil;
+    WorkIf := nil;
+    TreeIf := nil;
+    Fake := nil;
+  end;
+end;
+
+{ ── R25 真盘保存全链：Ctrl+S → 作业线程 → shipped 原子写 → 交付 clean ── }
+{ 大文本夹具：指数倍增到恰好 ATargetBytes 字节（≥243KB = R23 基线样本大小；
+  内容无意义，只求真实大小；倍增拼接避免 O(n²) 拷贝）。 }
+function BuildDiskSaveText(ATargetBytes: Integer): string;
+begin
+  Result := 'procedure Save;'#10'begin'#10'  LOk := True;'#10'end;'#10;
+  while System.Length(Result) < ATargetBytes do
+    Result := Result + Result;
+  Result := System.Copy(Result, 1, ATargetBytes);
+end;
+
+procedure TestLoopEditorRealDiskSave;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  Lp: TEditorLoopCracker;
+  E: TTuiEffect;
+  LDir, LPath, LText, LExpect, LOnDisk: string;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  LText := BuildDiskSaveText(250000);
+  CheckTrue(System.Length(LText) >= 243000, 'fixture >= 243KB');
+  LDir := PathJoin2(GetTempDir, 'code888-test-editor-r25');
+  LPath := PathJoin2(LDir, 'real-save.pas');
+  ForceDirectories(LDir);
+  Fake.FakeReadText := LText;
+  { 真盘模式：写面逐字走 shipped 写面单源（TuiFileSaveAtomic）在作业线程
+    真落盘——「TUI 线程不写盘」与「写盘真完成」两条同时见到。 }
+  Fake.FakeFileSaveToDisk := True;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run narrow QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap narrow QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold narrow QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work narrow QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'treefold narrow QI');
+  Lp := TEditorLoopCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  RunIf := nil;
+  SnapIf := nil;
+  FoldIf := nil;
+  WorkIf := nil;
+  TreeIf := nil;
+  try
+    E.Kind := efFileOpen;
+    E.Payload := LPath;
+    CheckTrue(Lp.FireEffectForTest(E), 'open dispatches');
+    CheckTrue(Sess.EditorActive, 'page active on real path');
+    Lp.FireEvent(KeyCharEvent(Ord('x'), []));
+    CheckEqual(Int64(1), Int64(Sess.EditorDirtyKind), 'typed -> dirty');
+    LExpect := Sess.EditorContentText;
+    Lp.FireEvent(KeyCharEvent(Ord('s'), [kmCtrl]));
+    CheckEqual(Int64(2), Int64(Sess.EditorDirtyKind), 'saving (async)');
+    CheckTrue(PumpEditorSaveToClean(Lp, Sess), 'real-disk save delivered');
+    CheckEqual(Int64(0), Int64(Sess.EditorDirtyKind), 'clean after real save');
+    CheckTrue(Exists(LPath), 'real file on disk');
+    LOnDisk := ReadFileText(LPath);
+    CheckEqual(LExpect, LOnDisk,
+      'disk bytes = buffer text (shipped atomic write, 250KB)');
+    CheckEqual(Int64(1), Int64(Fake.FileSaveFinishes), 'one real write done');
+    { 二轮：覆写已存在文件（Exists 分支：权限沿原文件；temp+rename 落定） }
+    Lp.FireEvent(KeyCharEvent(Ord('y'), []));
+    CheckEqual(Int64(1), Int64(Sess.EditorDirtyKind), 'dirty again');
+    LExpect := Sess.EditorContentText;
+    Lp.FireEvent(KeyCharEvent(Ord('s'), [kmCtrl]));
+    CheckTrue(PumpEditorSaveToClean(Lp, Sess), 'overwrite delivered');
+    CheckEqual(Int64(0), Int64(Sess.EditorDirtyKind), 'clean after overwrite');
+    LOnDisk := ReadFileText(LPath);
+    CheckEqual(LExpect, LOnDisk, 'overwrite keeps exact bytes');
+    CheckEqual(Int64(2), Int64(Fake.FileSaveFinishes), 'two real writes done');
+  finally
+    Lp.Free;
+    Sess.Free;
+    RunIf := nil;
+    SnapIf := nil;
+    FoldIf := nil;
+    WorkIf := nil;
+    TreeIf := nil;
+    Fake := nil;
+    try
+      DeleteFile(LPath);
+    except
+    end;
   end;
 end;
 
@@ -1539,6 +1740,8 @@ begin
   T.Test('filestate incremental realign (W2a)', @TestFilestateIncrementalRealign);
   T.Test('render editor token consumption', @TestRenderEditorTokens);
   T.Test('loop editor assembly (fake port)', @TestLoopEditorAssembly);
+  T.Test('loop editor quit drains save (R25)', @TestLoopEditorQuitDrainsSave);
+  T.Test('loop editor real-disk save (R25)', @TestLoopEditorRealDiskSave);
   T.Test('loop editor no-port fail-closed', @TestLoopEditorNoPort);
 
   if not T.Run then

@@ -4322,6 +4322,35 @@ begin
   end;
 end;
 
+{ ── R25 保存节拍仲裁：在飞并入 16ms 档（与滚动/高亮同权）；交付一回即
+  回落（-1 = 自动）——「保存中→已保存」不拖到 250ms/2000ms 档 ── }
+procedure TestLoopArbitrateSave;
+begin
+  CheckEqual(Int64(CODE888_TUI_TICK_STREAM_MS),
+    Int64(LoopArbitrateTick(False, False, 0, False, True)),
+    'save in flight -> stream tick');
+  CheckEqual(Int64(CODE888_TUI_TICK_STREAM_MS),
+    Int64(LoopArbitrateTick(True, False, 0, False, True)),
+    'save + scroll -> stream tick');
+  CheckEqual(Int64(CODE888_TUI_TICK_STREAM_MS),
+    Int64(LoopArbitrateTick(False, True, 0, False, True)),
+    'save beats retry tier');
+  CheckEqual(Int64(CODE888_TUI_TICK_STREAM_MS),
+    Int64(LoopArbitrateTick(False, False, 0, True, False)),
+    'highlight alone -> stream tick (4th arg tier)');
+  CheckEqual(Int64(CODE888_TUI_TICK_RETRY_MS),
+    Int64(LoopArbitrateTick(False, True, 0, False, False)),
+    'retry tier unchanged when idle');
+  CheckEqual(Int64(-1),
+    Int64(LoopArbitrateTick(False, False, CODE888_TUI_TICK_STREAM_MS,
+      False, False)),
+    'idle from stream tier -> auto (-1)');
+  CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS),
+    Int64(LoopArbitrateTick(False, False, CODE888_TUI_TICK_IDLE_MS,
+      False, False)),
+    'idle floor value preserved when fully idle');
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -4369,6 +4398,7 @@ begin
   T.Test('loop services render cache (t13a S45+t07)', @TestLoopServicesRenderCache);
   T.Test('loop services link overlay (t13a 刀21/46+t04)', @TestLoopServicesLinkOverlay);
   T.Test('loop services state pump stream (t13a K65/66)', @TestLoopServicesStatePumpStream);
+  T.Test('loop arbitrate tick save tier (R25)', @TestLoopArbitrateSave);
   T.Test('loop services state pump snapshot+aux (t13a K67)', @TestLoopServicesStatePumpSnapshotAux);
   T.Test('resume switch sync pull (S24/K94)', @TestResumeSwitchSyncPull);
   T.Test('esc clears composer via effect wiring (t13o)', @TestEscClearComposerEffectWiring);

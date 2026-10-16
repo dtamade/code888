@@ -58,6 +58,9 @@ type
     FLinks: TLoopLinkOverlay;
     FFold: TLoopFoldSync;
     FPump: TLoopStatePump;
+    { R25 异步保存作业（写盘移出 TUI 线程；单飞 + 单次交付）。
+      退出路径先排空（efQuit/Destroy）再放窄口，见 §E1.5。 }
+    FSaveJob: TLoopSaveJob;
     { T2 resize 记因：最近一次 UpdateViewport 异常的原因与尺寸
       （自愈语义不变：仍 RequestRedraw，下帧 render 按不等处理自愈）。 }
     FResizeNote: TLoopResizeNote;
@@ -81,6 +84,12 @@ type
     FFollowTcp: Boolean;
   protected
     function EffectToPort(const E: TTuiEffect): Boolean;
+    { R25 保存完成交付缝（单源）：AWait=False 即 OnTick 非阻塞泵（未完成返
+      False）；AWait=True 即退出路径排空（轮询到写盘跑完再回）。交付一次：
+      取回 core 结果 → 会话 EditorSaveFinished（失败且端口未给 note 时保底
+      kEditorSaveFailNote，失败不静默）；返回 True = 本次交付了一笔
+      （调用方求重渲）。 }
+    function PumpEditorSave(AWait: Boolean = False): Boolean;
     { S24/K94 换绑同步缝：Resume/NewSession 经桥 NewBound 后镜像已就绪，
       此处经与 OnTick 同一 PumpSnapshot 缝同步换装，下帧 Render 即见，
       不再等双闲 2000ms tick；无推新即无操作。 }
@@ -211,6 +220,7 @@ begin
   FLinks := TLoopLinkOverlay.Create;
   FFold := TLoopFoldSync.Create;
   FPump := TLoopStatePump.Create;
+  FSaveJob := TLoopSaveJob.Create;
   FStartupMs := 0;
   FStartupKeyDone := False;
   FUdsSock := '';
@@ -257,6 +267,7 @@ begin
   FLinks := TLoopLinkOverlay.Create;
   FFold := TLoopFoldSync.Create;
   FPump := TLoopStatePump.Create;
+  FSaveJob := TLoopSaveJob.Create;
   FStartupMs := 0;
   FStartupKeyDone := False;
   FUdsSock := '';
@@ -338,10 +349,14 @@ begin
       FFold.SyncTree(FSession, FTreeFold);
   except
   end;
+  { R25：在飞保存先排空（写盘跑完 + 交付一次），再停线放窄口。 }
+  if FSaveJob <> nil then
+    PumpEditorSave(True);
   FPump.Free;
   FFold.Free;
   FLinks.Free;
   FCache.Free;
+  FSaveJob.Free;
   inherited Destroy;
 end;
 
@@ -506,6 +521,26 @@ begin
     FLinks.Clear;
   FLinks.ApplyToTerminal(Terminal);
   FCache.Store(Frame.Buffer);
+end;
+
+{ R25：保存完成交付缝（OnTick 非阻塞泵 / 退出排空同源）。 }
+function TuiAppLoop.PumpEditorSave(AWait: Boolean): Boolean;
+var
+  LOk: Boolean;
+  LNote: string;
+begin
+  LOk := False;
+  LNote := '';
+  if AWait then
+    Result := FSaveJob.WaitDone(LOk, LNote)
+  else
+    Result := FSaveJob.Pump(LOk, LNote);
+  if not Result then
+    Exit;
+  if (not LOk) and (LNote = '') then
+    LNote := kEditorSaveFailNote;
+  if FSession <> nil then
+    FSession.EditorSaveFinished(LOk, LNote);
 end;
 
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
@@ -881,6 +916,8 @@ begin
           FFold.SyncTree(FSession, FTreeFold);
         except
         end;
+        { R25：在飞保存先排空（写盘落地 + 交付一次）再退，退出不丢刚敲的保存。 }
+        PumpEditorSave(True);
         FRun.Quit;
         Quit;
       end;
@@ -914,8 +951,12 @@ begin
         end;
         if not FSession.EditorSaveBegin(LEditPath, LEditText) then
           Exit;                           { 无面/无脏/存中：零操作（不重入） }
-        LEditOk := FRun.FileSave(LEditPath, LEditText, LEditNote);
-        FSession.EditorSaveFinished(LEditOk, LEditNote);
+        { R25：写盘移出 TUI 线程——本帧只入队（快照 Path/Text），完成结果由
+          OnTick 的 PumpEditorSave 交付；起存失败按「执行未发生」回灌（不静默，
+          §E1.5 装配表）。 }
+        LEditNote := '';
+        if not FSaveJob.Start(LEditPath, LEditText, FRun, LEditNote) then
+          FSession.EditorSaveFinished(False, LEditNote);
       end;
     efFileExternalEdit:
       begin
@@ -1174,6 +1215,11 @@ begin
     放在仲裁**之前**——仲裁要用到下面刚读到的 AutoScrollActive 语义。 }
   if FSession.TickAutoScroll then
     LNeed := True;
+  { R25 异步保存交付（每拍；无在飞即零操作——非阻塞，写盘在作业线程）。
+    交付一次即 EditorSaveFinished 回灌（成功回 clean/失败保脏 + note），
+    状态行/页脚下一帧即见；在飞期间的快拍由下方仲裁第 5 参保证。 }
+  if PumpEditorSave then
+    LNeed := True;
   { E2-T1 高亮泵（每拍；CONTRACT §E1.5）。编辑页不在场即零操作
     （EditorFile=nil 早退）；**无欠账（前沿已到末行）同样早退**——欠账即泵，
     清完即停，否则每拍提交/取件会把「平面在场」变成永久 60fps 重渲。
@@ -1211,14 +1257,18 @@ begin
     就回落 2000ms 空闲节拍，拖到边缘会一卡一卡。锚 grok-build 把
     `has_drag_autoscroll()` 列为 TickDemand::Fast 的析取项（app_view.rs:5696）。
     E2-T1 高亮欠账同并 16ms 档（§E1.5 第 4 参；欠账 = 升级面在场 ∧ 前沿未
-    到末行，清完自然回落，故空闲闸只需同看这一位）。 }
+    到末行，清完自然回落，故空闲闸只需同看这一位）。
+    R25 保存在飞同并 16ms 档（第 5 参）：保存本身短（243KB 真盘 p50 7.1ms），
+    但结果要下一拍才交付——空闲闸下会拖到秒级才见「保存中→已保存」；
+    在飞即快拍，交付后自然回落，故空闲闸同看这一位。 }
   TickInterval := LoopArbitrateTick(FSession.ScrollStreamActive or
     FSession.AutoScrollActive, FSession.RetryCountdownActive, TickInterval,
-    FSession.EditorHighlightActive);
+    FSession.EditorHighlightActive, FSaveJob.Busy);
   if (not FSession.ScrollStreamActive) and
      (not FSession.AutoScrollActive) and
      (not FSession.RetryCountdownActive) and
-     (not FSession.EditorHighlightActive) then
+     (not FSession.EditorHighlightActive) and
+     (not FSaveJob.Busy) then
     IdleTickInterval := CODE888_TUI_TICK_IDLE_MS;
   if LNeed then
     FCache.RequestRedraw;
