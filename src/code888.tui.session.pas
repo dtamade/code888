@@ -76,6 +76,12 @@ uses
   { FM-A 右栏文件窗整块（页签/展开/过滤/光标/指纹/世代六件自持态 +
     键鼠视口渲染；`code888.tui.filepane` 纯面由它消费）。 }
   code888.tui.session.filepane,
+  { E2-T1 右栏编辑页整块（buffer/脏态机/升级面三件套 + 页顶跟随/键路/
+    行渲染；`code888.tui.render.TuiEditorLineTokens` 升级消费单源由它消费）。 }
+  code888.tui.session.editor,
+  { E2-T1 编辑态机类型直引（`TEditorFile` 出现在本类公开签名 EditorFile/
+    EditorActive 上；类型单源不重导出，避免第二份别名）。 }
+  code888.tui.editor.filestate,
   { S45d `/resume` 抽屉整块（条目镜像/过滤/删除/重命名/迁移/预览/整列
     渲染）已下沉本单元；`code888.tui.session.picker` 纯面由它消费。 }
   code888.tui.session.pickerctl,
@@ -314,6 +320,11 @@ type
       RenderSide dispatch 以挂载为准而非条目有无；旧条无 ListDir 回包
       （门测/快照路）默认挂载，Render 有条目才经窗，无条目保底旧栈）。 }
     FFilePaneMounted: Boolean;
+    { E2-T1 编辑页整块（FEditorCtl：文件态机 TEditorFile + 页顶跟随/键路/
+      行渲染；编辑页在场即顶替树页占右栏整块，只读语义不变）。
+      loop 泵经 `EditorFile` 直取态机（ContentDirty/QueuePtr/JobRec/
+      AcceptJob/Frontier/AcceptAdvance），本类只留转发 + effect 出口。 }
+    FEditorCtl: TEditorPageCtl;
     { FM-H：变更聚合缓存（DiffQuery→TuiChangeSummaryFromHunks；
       刷新点 = 会话切换泵 + 复核打开；失败收敛失败旗 + 空聚合（与无变更
       区分占位），成功清旗，fail-soft 不抛）。 }
@@ -565,6 +576,34 @@ type
     function FilePaneShowHidden: Boolean;
     { FM-F：装配构建计数读数（指纹命中复用不计数，测试用）。 }
     function FilePaneStateBuildCount: Integer;
+
+    { ── E2-T1 编辑页（装配表见 CONTRACT §E1.5）──
+      打开：loop 经 IWorkspacePort.ReadFileText 读回后注入（verdict 门在
+      本面；拒绝只写状态行，不建面）。返回是否建面成功。 }
+    function EditorOpen(const APath, AText: string; AStatus: TuiFileReadStatus;
+      AByteLen: Int64; AHasNul, AValidUtf8: Boolean;
+      const ANote: string): Boolean;
+    { 保存生命周期：SaveBegin 出路径/文本交 loop 走 IRunPort.FileSave
+      （原子写单源在窄口；TUI 不落盘），结果经 SaveFinished 回灌。 }
+    function EditorSaveBegin(out APath, AText: string): Boolean;
+    procedure EditorSaveFinished(AOk: Boolean; const ANote: string);
+    { 外部编辑：Seed 出路径/种子交 loop 走 IRunPort.ExternalEditRun，
+      机械探测位经 ExternalResult 回灌（裁决单源 = ExternalEditDecide）。 }
+    procedure EditorExternalSeed(out APath, AText: string);
+    function EditorExternalResult(AOk: Boolean; const ANewText: string;
+      AExitCode: Integer; AStale, ANewOverCap, ANewBad: Boolean;
+      const ANote: string): Boolean;
+    { 编辑页在场（渲染分发 / 键鼠抢占 / 泵判据三处同源）。 }
+    function EditorActive: Boolean;
+    { 高亮欠账（loop OnTick 帧节拍判据；无编辑页恒 False）。 }
+    function EditorHighlightActive: Boolean;
+    { loop 泵直取态机（ContentDirty/Resync/QueuePtr/JobRec/AcceptJob/
+      Frontier/AcceptAdvance/Highlight 全在态机上）。 }
+    function EditorFile: TEditorFile;
+    { 门测探针（编辑页读数；未开面走安全缺省）。 }
+    function EditorPathText: string;
+    function EditorContentText: string;
+    function EditorDirtyKind: Integer;
     { FM-D/J：变更聚合刷新（DiffQuery 经 FWorkspaceRead 只读；
       刷新点 = 会话切换泵 + 复核打开；失败收敛失败旗 + 空聚合（与无变更
       区分占位），成功清旗，不抛）。 }
@@ -1061,6 +1100,9 @@ begin
   { FM-A 右栏文件窗控制器：注入主题（三者均不转移所有权）；
     数据由 SetFilePaneEntries 注入，改过滤串只从源重算。 }
   FFilePaneCtl := TFilePaneCtl.Create(FTheme);
+  { E2-T1 编辑页控制器：注入主题（不转移所有权）；态机随控制器同生共灭，
+    文本由 loop 经窄口读回后经 EditorOpen 注入。 }
+  FEditorCtl := TEditorPageCtl.Create(FTheme);
   { S45e 指针控制器：注入 reducer 状态指针 / 只读投影源 / 渲染器 / 视口 /
     滚动控制器 / 左树派发口 / nav 环与主列左缘两个借用指针，以及五条跨
     关注点窄口（视口首行查询 / 根头点击 / 复制发射 / tick 跃迁 / 滚动
@@ -1158,6 +1200,7 @@ begin
   FPickerCtl.Free;
   FTreeCtl.Free;
   FFilePaneCtl.Free;
+  FEditorCtl.Free;
   FScrollCtrl.Free;
   FRenderer.Free;
   FModel.Free;
@@ -1323,11 +1366,22 @@ var
 begin
   { t13w：任何鼠标交互解 arm（与他键清同形；过期不清自有判据兜）。 }
   SessionEscArmDisarm(FEscArm);
-  { FM-I：右栏带优先（栏内整体归文件窗；栏外单击失焦，其余穿透）。 }
-  if (FFilePaneCtl <> nil) and FFilePaneCtl.MouseAt(FilePaneOverlays, AX, AY) then
-    Exit(FFilePaneCtl.ApplyMouse(AKind, AButton, AX, AY));
-  if (AKind = mkDown) and (FFilePaneCtl <> nil) then
-    FFilePaneCtl.Blur;
+  { E2-T1：编辑页在场即占右栏整块——带内鼠标只吞不动作（文件窗选中若被
+    隐式改动即不可见回归；光标定位归 W2c T4），文件窗焦点保留（Esc 回树页
+    后键盘仍在）。带外照旧（主列选区/滚动与编辑页正交）。 }
+  if FEditorCtl.Active then
+  begin
+    if (FFilePaneCtl <> nil) and FFilePaneCtl.MouseAt(FilePaneOverlays, AX, AY) then
+      Exit(False);
+  end
+  else
+  begin
+    { FM-I：右栏带优先（栏内整体归文件窗；栏外单击失焦，其余穿透）。 }
+    if (FFilePaneCtl <> nil) and FFilePaneCtl.MouseAt(FilePaneOverlays, AX, AY) then
+      Exit(FFilePaneCtl.ApplyMouse(AKind, AButton, AX, AY));
+    if (AKind = mkDown) and (FFilePaneCtl <> nil) then
+      FFilePaneCtl.Blur;
+  end;
   Result := FPointerCtl.ApplyEffect(AKind, AButton, AX, AY, ANowMs,
     TreeOverlays, Fx);
 end;
@@ -1341,11 +1395,20 @@ function TuiSession.ApplyMouseEffect(AKind: TMouseEventKind;
 begin
   { t13w：同上，effect 版入口同样解 arm。 }
   SessionEscArmDisarm(FEscArm);
-  { FM-I：右栏带优先（同 ApplyMouse；effect 版经同一控制器只读零 effect）。 }
-  if (FFilePaneCtl <> nil) and FFilePaneCtl.MouseAt(FilePaneOverlays, AX, AY) then
-    Exit(FFilePaneCtl.ApplyMouse(AKind, AButton, AX, AY));
-  if (AKind = mkDown) and (FFilePaneCtl <> nil) then
-    FFilePaneCtl.Blur;
+  { E2-T1：编辑页在场同 ApplyMouse（带内只吞，焦点保留）。 }
+  if FEditorCtl.Active then
+  begin
+    if (FFilePaneCtl <> nil) and FFilePaneCtl.MouseAt(FilePaneOverlays, AX, AY) then
+      Exit(False);
+  end
+  else
+  begin
+    { FM-I：右栏带优先（同 ApplyMouse；effect 版经同一控制器只读零 effect）。 }
+    if (FFilePaneCtl <> nil) and FFilePaneCtl.MouseAt(FilePaneOverlays, AX, AY) then
+      Exit(FFilePaneCtl.ApplyMouse(AKind, AButton, AX, AY));
+    if (AKind = mkDown) and (FFilePaneCtl <> nil) then
+      FFilePaneCtl.Blur;
+  end;
   Result := FPointerCtl.ApplyEffect(AKind, AButton, AX, AY, ANowMs,
     TreeOverlays, AEffects);
 end;
@@ -2164,6 +2227,9 @@ begin
     失败置整页失败旗，成功清旗——见 TFilePaneCtl.SetListError）。 }
   if FFilePaneCtl = nil then
     Exit;
+  { E2-T1：列举基同源注入（与条目同一 efNeedDirList 回包；激活行组
+    窄口路径用，桥侧按同一基解析）。 }
+  FFilePaneCtl.SetBase(ABase);
   if AFailed then
   begin
     FFilePaneMounted := True;
@@ -2582,6 +2648,15 @@ function TuiSession.ApplyEvent(const AEv: TKeyEvent;
 var
   LHandled: Boolean;
 begin
+  { E2-T1 编辑页最优先（§E1.5 键路表）：在场即吞全部键（含 Alt+PgUp/Dn
+    切页、Ctrl+S/Esc 两段），文件窗与全局映射一律不触——不留半可见态。
+    不在场 AHandled=False，照走下面两条，零回归。 }
+  if FEditorCtl <> nil then
+  begin
+    Result := FEditorCtl.KeyOp(AEv, AEffects, LHandled);
+    if LHandled then
+      Exit;
+  end;
   { FM-I：文件窗优先（聚焦时导航/过滤/切页/Esc；失焦穿透零回归；
     Ctrl 修饰穿透左树——判据单源见 filepane 纯面）。 }
   if FFilePaneCtl <> nil then
@@ -2793,6 +2868,102 @@ begin
   Result := FFilePaneCtl.StateBuildCount;
 end;
 
+{ ── E2-T1 编辑页转发（态机与页装配全在 TEditorPageCtl；本类只留形状与
+  状态行出口——verdict 拒绝与保存失败都经 SetCopyHint 行文不静默，§E1.6）。 }
+
+function TuiSession.EditorOpen(const APath, AText: string; AStatus: TuiFileReadStatus;
+  AByteLen: Int64; AHasNul, AValidUtf8: Boolean; const ANote: string): Boolean;
+var
+  LFail: string;
+begin
+  Result := False;
+  if FEditorCtl = nil then
+    Exit;
+  Result := FEditorCtl.Open(APath, AText, AStatus, AByteLen, AHasNul,
+    AValidUtf8, ANote, LFail);
+  if LFail <> '' then
+  begin
+    SetCopyHint(LFail);                   { 拒绝行文（无页面可挂脚） }
+    if not Result then
+      Exit;                              { 拒绝后不得留半开面 }
+  end;
+end;
+
+function TuiSession.EditorSaveBegin(out APath, AText: string): Boolean;
+begin
+  APath := '';
+  AText := '';
+  if FEditorCtl = nil then
+    Exit(False);
+  Result := FEditorCtl.SaveBegin(APath, AText);
+end;
+
+procedure TuiSession.EditorSaveFinished(AOk: Boolean; const ANote: string);
+begin
+  if FEditorCtl = nil then
+    Exit;
+  FEditorCtl.SaveFinished(AOk, ANote);
+  if not AOk then
+    SetCopyHint(ANote);                   { 保存失败：页脚 + 状态行双落（不静默） }
+end;
+
+procedure TuiSession.EditorExternalSeed(out APath, AText: string);
+begin
+  APath := '';
+  AText := '';
+  if FEditorCtl = nil then
+    Exit;
+  FEditorCtl.ExternalSeed(APath, AText);
+end;
+
+function TuiSession.EditorExternalResult(AOk: Boolean; const ANewText: string;
+  AExitCode: Integer; AStale, ANewOverCap, ANewBad: Boolean;
+  const ANote: string): Boolean;
+begin
+  if FEditorCtl = nil then
+    Exit(False);
+  Result := FEditorCtl.ExternalResult(AOk, ANewText, AExitCode, AStale,
+    ANewOverCap, ANewBad, ANote);
+end;
+
+function TuiSession.EditorActive: Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.Active;
+end;
+
+function TuiSession.EditorHighlightActive: Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.HighlightActive;
+end;
+
+function TuiSession.EditorFile: TEditorFile;
+begin
+  if FEditorCtl = nil then
+    Exit(nil);
+  Result := FEditorCtl.Ed;
+end;
+
+function TuiSession.EditorPathText: string;
+begin
+  if (FEditorCtl = nil) or (not FEditorCtl.Active) then
+    Exit('');
+  Result := FEditorCtl.Ed.PathText;
+end;
+
+function TuiSession.EditorContentText: string;
+begin
+  if (FEditorCtl = nil) or (not FEditorCtl.Active) then
+    Exit('');
+  Result := FEditorCtl.Ed.EditorContent;
+end;
+
+function TuiSession.EditorDirtyKind: Integer;
+begin
+  if (FEditorCtl = nil) or (not FEditorCtl.Active) then
+    Exit(-1);                            { 未开面：-1（与 fdsClean=0 区分） }
+  Result := Ord(FEditorCtl.Ed.DirtyFlag);
+end;
+
 { FM-H：变更聚合刷新实现（判据见字段注；聚合纯面见 filepane；
   抛错fail-soft：复核侧弹 HOOK-THROW 语义，TUI 不抛）。 }
 procedure TuiSession.RefreshChanges;
@@ -2878,6 +3049,14 @@ procedure TuiSession.RenderSide(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LTodo: TTodoItemArray;
 begin
+  { E2-T1 编辑页优先：在场即顶替右栏整块（树页四页与预览封顶原样不变，
+    只在编辑页关闭后回窗）。窄屏右栏为空矩形时编辑页同判据不画
+    （`TEditorPageCtl.Render` 内建 Width/Height 门）。 }
+  if (FEditorCtl <> nil) and FEditorCtl.Active then
+  begin
+    FEditorCtl.Render(ABuf, ALayout);
+    Exit;
+  end;
   { FM-A 右栏页签分发：文件窗挂载 + 右栏可见时经其渲染
     （页签头 + 四页；Context 页 = 既有四面板原样；变更页 = RefreshChanges
     缓存聚合；无条目 + 未失败经窗走空占位，旧面板零回归由 Context 页兜）；

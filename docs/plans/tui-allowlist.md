@@ -83,3 +83,4 @@
 
 - `feature` 增补：`code888.tui.settings`（U4 设置注册表，feature 域纯单元，供 view/modal 消费）
 - `feature` 增补：`code888.tui.filepane`（FM 文件面薄适配，feature 域纯单元：模型 + 装配，零通用树库；供 session.frame/panel 消费，渲染经 core `widget.file_tree`）
+- `feature` 增补：`code888.tui.editor.filestate`（E2-T1 编辑状态机装配面，feature 域纯单元：打开裁决/归一/行表纯函数 + buffer(core `IInputEditor`)/脏态机(`editor.doc`)/升级面(`editor.highlight`) 三件套装配，零 I/O 零线程；供 session.editor 编辑页控制与 loop 高亮泵直取消费）

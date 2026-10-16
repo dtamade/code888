@@ -191,6 +191,14 @@ begin
     (CODE888_TUI_MEMO_MAX_COUNT > 0), 'memo caps positive');
 end;
 
+procedure TestEditorHighlightSlicePin;
+begin
+  { E2-T1 高亮泵分片步长 pin（loop tick 每拍推进的 clean 前沿行数；改值先改 pin，
+    见 version CONTRACT §5）——T2 收敛为时间预算时同改本 pin 与 CONTRACT §E1.6 }
+  CheckTrue(CODE888_TUI_EDIT_HIGHLIGHT_SLICE = 64, 'highlight slice 64 lines');
+  CheckTrue(CODE888_TUI_EDIT_HIGHLIGHT_SLICE > 0, 'highlight slice positive');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -214,5 +222,6 @@ begin
   T.Test('file pane caps pins (FM-G/FM-F)', @TestFilePanePins);
   T.Test('turn pool cap pin (D-T2)', @TestTurnPoolCapPin);
   T.Test('memo quota pins (M-memo)', @TestMemoPins);
+  T.Test('editor highlight slice pin (E2-T1)', @TestEditorHighlightSlicePin);
   if not T.Run then Halt(1);
 end.

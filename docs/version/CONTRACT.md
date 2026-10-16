@@ -42,3 +42,4 @@ function Code888VersionLine: string;  // 'code888 0.1.0 (phase6)'
 
 - 2026-09-11：四件套补齐 + `make test-version` 17/17 绿 → Truth 由待定升格为 source-contract；新增 `uses` 解冻，但仍须遵守 §5 与改依赖纪律。
 - 2026-10-06：D 章 T2 turn 池帽 + M-memo 备忘录配额 pin 补齐 → `make test-version` 19/19 绿（本轮深查：MEMO 家族零 pin 违反 §5，补 `memo quota pins`；`turn pool cap` 行此前已实现但本文与 focused-gate 未同步，本轮一并回写）。
+- 2026-10-16：E-EDITOR2 E2-T1 高亮泵分片步长 `CODE888_TUI_EDIT_HIGHLIGHT_SLICE = 64` 落盘并补 pin（`editor highlight slice pin`）→ `make test-version` 20/20 绿；focused-gate §2 表同步加行。

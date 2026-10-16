@@ -263,7 +263,16 @@ type
     { P2-10 jobs slash 只读面（末位追加，既有序号不动；
       efJobsList：Payload 空 → ISnapshotPort.JobsList，
       行文经 SetCopyHint 回显（与断点 list 同一条反馈通路）。 }
-    efJobsList);
+    efJobsList,
+    { E2-T1 文件编辑装配三效果（末位追加，既有序号不动；枚举为内存序、
+      非持久化 ABI；装配表见 docs/tui/CONTRACT.md §E1.5）。
+      efFileOpen：Payload = 相对路径（Files 页非目录行 Enter 出）→ loop 经
+      IWorkspacePort.ReadFileText 读回后交会话开编辑页（verdict 门在会话侧）；
+      efFileSave：Payload 空 → 会话 SaveBegin 取路径/文本，IRunPort.FileSave
+      原子写，回灌 SaveFinished；
+      efFileExternalEdit：Payload 空 → 会话 ExternalSeed 取路径/种子，
+      IRunPort.ExternalEditRun 只回机械探测位，ExternalEditDecide 裁决。 }
+    efFileOpen, efFileSave, efFileExternalEdit);
   TTuiEffect = record
     Kind: TTuiEffectKind;
     Payload: string;

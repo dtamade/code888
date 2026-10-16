@@ -28,6 +28,7 @@ uses
   code888.tui.scrollback.model,
   code888.tui.selection,
   code888.tui.syntax,
+  code888.tui.editor.highlight,
   code888.tui.blockrender,
   code888.tui.img,
   code888.tui.theme,
@@ -66,6 +67,9 @@ const
   kTuiTokenCacheCap = 256;
   { G11 视口 span 索引块区间上限（entries；超限回落旧逐行路，语义不变）。 }
   kTuiSpanIndexCap = 4096;
+  { E2-T1 单行升级 token 帽（超帽截断；core 侧 MaxTokens 语义同形；
+    本地冻结面见 CONTRACT §E1.4）。 }
+  kTuiEditorTokenCap = 256;
 
 type
   { G11 行 tokenize 缓存槽（键：世代/块/逻辑行/段/语言/文本；
@@ -312,6 +316,14 @@ function DefaultRenderTheme(const T: TTuiTheme): TRenderTheme;
 { 按块 Kind 取样式 }
 function StyleForKind(const ATheme: TRenderTheme; AKind: TScrollbackKind): TStyle;
 
+{ E2-T1 升级面 token 消费（render 唯一升级消费点；冻结面见 CONTRACT §E1.4）：
+  ALine 在前沿内（0 <= ALine <= AFrontier）经 core 文档域 `UpgradeTokens`
+  取真分词（栈缓冲 + 七值映射，见 §E1.1-4），否则回落首屏
+  `TokenizeLine(AText, ALang)`——**渲染永不触发同步分词**（前沿外走行级，
+  帧预算零惊喜）。升级面未建（AH=nil）或空结果同样回落。 }
+function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
+  const AText: string; ALang: TLangId): TTuiTokenArray;
+
 { T2 反色单源：反色唯一实现是 render.row.RenderRowInvertStyle，
   本单元不再设转发壳（C5；调用方直调 render.row）。 }
 
@@ -323,6 +335,10 @@ implementation
 
 uses
   nextpas.core.checksum.fnv64,
+  { E2-T1：升级 token 七值映射的源枚举（TToken/TTokenKind/PToken）在此取用；
+    与 code888.tui.syntax 的同名值（tkKeyword/tkString/tkComment/tkNumber）
+    双域共存，故函数体内两侧枚举**全限定**，不靠 uses 序消歧。 }
+  nextpas.core.tui.widget.syntax,
   { U7a：滞留帧有效性经 checkpoint 冻结判据单源（view 内聚，禁回指 session 聚合） }
   code888.tui.scrollback.projection;
 
@@ -350,6 +366,48 @@ begin
     sbError: Result := ATheme.Error;
     sbSystem: Result := ATheme.System;
     sbImage: Result := ATheme.Agent;
+  end;
+end;
+
+{ E2-T1 升级面 token 消费实现（见接口注；七值映射 CONTRACT §E1.1-4：
+  tkNormal→tkText、tkSymbol→tkOperator、tkDirective→tkType，其余四值 1:1。
+  栈缓冲定帽 kTuiEditorTokenCap，超帽由 core 侧 MaxTokens 截断——长行尾段
+  回落行基础色，不重建动态缓冲）。 }
+function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
+  const AText: string; ALang: TLangId): TTuiTokenArray;
+var
+  LBuf: array[0..kTuiEditorTokenCap - 1] of TToken;
+  LN, I: Integer;
+begin
+  Result := nil;
+  { 前沿外（含未建升级面/负行号）：回落首屏行级，渲染不触发同步分词 }
+  if (AH = nil) or (ALine < 0) or (ALine > AFrontier) then
+    Exit(TokenizeLine(AText, ALang));
+  LN := AH.UpgradeTokens(ALine, @LBuf[0], kTuiEditorTokenCap);
+  if LN <= 0 then
+    Exit(TokenizeLine(AText, ALang));
+  System.SetLength(Result, LN);
+  for I := 0 to LN - 1 do
+  begin
+    Result[I].ByteFrom := LBuf[I].Start;
+    Result[I].ByteLen := LBuf[I].Len;
+    case LBuf[I].Kind of
+      nextpas.core.tui.widget.syntax.tkNormal:
+        Result[I].Kind := code888.tui.syntax.tkText;
+      nextpas.core.tui.widget.syntax.tkKeyword:
+        Result[I].Kind := code888.tui.syntax.tkKeyword;
+      nextpas.core.tui.widget.syntax.tkString:
+        Result[I].Kind := code888.tui.syntax.tkString;
+      nextpas.core.tui.widget.syntax.tkComment:
+        Result[I].Kind := code888.tui.syntax.tkComment;
+      nextpas.core.tui.widget.syntax.tkNumber:
+        Result[I].Kind := code888.tui.syntax.tkNumber;
+      nextpas.core.tui.widget.syntax.tkDirective:
+        Result[I].Kind := code888.tui.syntax.tkType;
+    else
+      { tkSymbol → tkOperator（与首屏标点串同色） }
+      Result[I].Kind := code888.tui.syntax.tkOperator;
+    end;
   end;
 end;
 

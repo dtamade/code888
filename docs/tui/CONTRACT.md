@@ -1237,8 +1237,9 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   不进全局 `keybinds` 重绑表——可重绑四动作见 `KeybindHelpRows`，文件窗帮助另见
   `FilePaneHelpRows` 7 行，随设置浮层展示）：
   `Alt+PgDn/PgUp` 切页（失焦亦可，附带聚焦）· `Esc` 逐层后退（过滤模式→失焦；
-  未聚焦穿透）· 聚焦 + `Files` 页内 `←/→` 折叠展开 · `↑/↓/Home/End` 移动
-  （钳制不回绕，滚轮 ±3 行）· `Enter` 只读预览（零 effect，不开 overlay）
+  未聚焦穿透；编辑页在场时先退编辑页，见 §E1.5）· 聚焦 + `Files` 页内 `←/→` 折叠展开 · `↑/↓/Home/End` 移动
+  （钳制不回绕，滚轮 ±3 行）· `Enter` 打开编辑页（非目录行；只读面经桥读文本、
+  单一 Enter 零写 effect——编辑/保存/外部回退接线见 §E1；目录行仍为折叠展开）
   · `/` 进过滤模式（留串增量改，`Enter` 留串退出，`Esc` 清串退出）；
   非 `Files` 页无光标模型，方向键穿透。
 - **鼠标表**（FM-I；右栏带优先，栏内整体消费只读零 effect，栏外单击失焦）：
@@ -1869,6 +1870,270 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块（src 单文件 udssnap + tests 单文件 loop + tui CONTRACT §47.50 + ROADMAP 链/§8；server/runtime/cli/tools/provider 零改动；core 零改动；corepin 隔离基直编直跑实测，无新 worktree）。
 - 三仓对照择优：沿 §47.29 结论（本刀只收跟随硬错文面残留，不断言新语义，不另立对照）。
 - 门测：`test_loop` 86/0/0（含新增跟随硬错三件 1）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + check-modules/check-duplication/docs-check 绿 + `make code888` 绿 + launch x2（`code888 0.1.0 (phase6)` 双一致）。
+---
+
+## E1. 文件编辑装配（E-EDITOR2 W1a T1 落地；E-EDITOR 编辑器面接进产品）
+
+> 范围：`editor.plan/undo/doc/highlight/paste` + `syntax` 此前只在门测/探针被驱动
+> （`src/` 零生产调用者，E2-6 R17 侦察证），本节冻结其产品面装配：**右栏文件窗承载
+> 编辑页、写入经 runtime 窄口、render 消费升级 token、loop tick 分片泵推进 clean 前沿**。
+> 本节签名即冻结面，改签名先改本节（`docs/design-conventions` §6.2 权威序：
+> 模块 CONTRACT > §0/§7/bridge > ROADMAP > ARCHITECTURE > README/focused-gate）。
+> 热路径增量（`NotifyInsert/NotifyDelete`、帧预算时间化）归 W2a T2；光标/选区文件语义归
+> W2c T4；fs 白名单结构卫生归 W2b T7；度量与门测收尾归 W2d T5/T8。
+
+### E1.1 四裁决（书面，落码前定）
+
+1. **写入路径 = 分支 A（扩窄口；TUI 叶子不引 fs 写面）**。依据：本节方为最高权威的 §31
+   「任何写（打开编辑/接受变更等）仍只经 runtime 窄口（`IRunPort`），TUI 不自执行」；
+   `check-modules.sh` 按四子域判依赖，`port` 属 core-base 域（「仅允 core-base 内聚」），
+   故**窄口类型面不得引用 feature 域类型**（verdict/dirty 枚举留在 TUI 侧，窄口只报事实）；
+   计划原文「原子写经 core fs」由**桥内** `nextpas.core.fs.WriteAtomic` 兑现（装配顶域，
+   合法性不变）。拒分支 B（editor 域直引 fs + 放宽白名单）：与 §31 冲突，且把「谁允许写
+   工作区」从 runtime 窄口下移进叶子单元。
+2. **渲染消费 = 分支 A（直调 `UpgradeTokens`，接入既有 `TTuiToken` 行流）**。依据：
+   `TSyntaxView.New` 全量拷行、`WithLineTokens` 逐行拷贝、与 `TSyntaxDoc` 无绑定面
+   （B 需每帧逐行拷贝）；`TSyntaxDoc.GetTokens` 返内部池裸指针（不可跨调用缓存）；
+   render 既有 `TTuiTokenArray` 行形状可直接承载升级结果。**消费点 = `render` 单元级
+   函数 `TuiEditorLineTokens`**（E1.4）；`TokensCached` 不动——scrollback 行号与文档行号
+   不同源，硬绑会把升级 token 错位到消息面。
+3. **产品面承载 = 右栏文件窗（filepane）编辑页**。依据：scrollback model 是
+   `TSessionSnapshot` 纯投影（无任意块缝，插编辑块须改 model 契约）；`TuiSession.Render`
+   经 `SessionViewFrameRender` 分帧装配（新增主区页要动 session.view）——两者均超 T1 范围。
+   filepane 是 T1 点名的装配 owner，且其 `Enter` 原为死胡同（`fpoPreview` 只消费键：
+   零 effect、不开面）。**只读语义不变**：四页（文件/变更/待办/信息）与预览封顶原样；
+   编辑页只在「`Enter` 落在非目录行」时打开——T1 落地即把该键位改名 `fpoActivate`
+   并出 `efFileOpen`（目录行仍折叠/展开）。
+4. **`tkDirective → tkType` 映射**（core 七值 → TUI 七值）：`tkNormal→tkText`、
+   `tkSymbol→tkOperator`（与首屏标点串同色）；`tkDirective→tkType`——`TTuiTokenKind`
+   无指令位，`tkType` 已是「语言结构性/内建标记」位（json `true/false/null`），TOML 表头
+   同类；keyword/string/comment/number 四值 1:1。
+
+### E1.2 窄口追加（`code888.tui.port`；桥只报事实，裁决留 TUI）
+
+```pascal
+type
+  { E2-T1 读面回包状态（verdict 裁决在 feature 域 EditorOpenVerdictOf） }
+  TuiFileReadStatus = (tfrOk, tfrTooLarge, tfrNotFound, tfrIoError);
+```
+
+`IWorkspacePort` 追加（末位，既有 GUID/方法序不动）：
+
+```pascal
+    { E2-T1 只读面：按 ACap 字节帽读文件文本（先查 size，超帽即 tfrTooLarge
+      且不读入内存）；UTF-8 合法性与 NUL 探测同回包；不抛。 }
+    function ReadFileText(const APath: string; ACap: Int64; out AText: string;
+      out AByteLen: Int64; out AHasNul, AValidUtf8: Boolean;
+      out ANote: string): TuiFileReadStatus;
+```
+
+`IRunPort` 追加：
+
+```pascal
+    { E2-T1 写面（§31 D21：写只经窄口）：原子写（core fs.WriteAtomic = 同目录
+      临时 + fsync + rename），权限沿原文件 Stat.Permission；失败即 False +
+      ANote（调用方保 buffer 与 dirty 态，不静默丢字）。 }
+    function FileSave(const APath, AText: string; out ANote: string): Boolean;
+    { E2-T1 外部编辑器回退（机械面）：$VISUAL > $EDITOR > vi，SplitCommandLine
+      解析，临时副本 0600（内容 = ASeedText，原文件不动），stdio 继承（终端
+      挂起/恢复归调用方），结束删临时件；机械探测回包 = 退出码 / 原文件 stale
+      （size+mtime 变）/ 新文超帽 / 新文含 NUL 或非 UTF-8；**裁决不在此**——
+      TUI 侧 ExternalEditDecide 判 eeoApplied/eeoKeptOriginal。无法执行
+      （无编辑器/种子失败）即 False + ANote。 }
+    function ExternalEditRun(const APath, ASeedText: string; ACap: Int64;
+      out ANewText: string; out AExitCode: Integer;
+      out AStale, ANewOverCap, ANewBad: Boolean;
+      out ANote: string): Boolean;
+```
+
+`IRuntimePort`（COMPAT 组合面）同步追加三法，保持全量并集口径；两实现同步
+（`TRuntimeBridge` 真桥 + `tests/tui/tuitest.fakeport.TFakeRuntimePort` 桩）。
+
+三法**路径解析与 `ListDir` 同一判据**（桥经 `CellResolveListDirBase(FRoot, APath)`：
+相对按会话根、绝对须在根内、逃逸回落根），故「列出得到的文件才打得开」是结构性
+事实，不由 TUI 侧白名单维持（fs 白名单结构卫生的 T7 展开面见 §E1.7 后继项）。
+
+### E1.3 编辑状态机（新单元 `code888.tui.editor.filestate`，feature 域；零 I/O）
+
+> 单元名注：本单元**不叫** `code888.tui.editor.file`——`file` 是 FPC 保留字，
+> 既不能作单元名（`Syntax error, "identifier" expected but "FILE" found`），
+> 加 `&` 转义也报 `Illegal unit name`。装配期实测后定为 `filestate`，
+> 域归属与 §E1.1 裁决一致（feature 域，零 I/O，`code888.tui.session.*` 之外）。
+
+```pascal
+type
+  TEditorLineArray = array of string;
+  { 打开裁决：超帽/二进制/非 UTF-8/IO 四拒 + ok（口径与 editor.doc.FileOpenCheck 单源：
+    超帽恒判 AByteLen > ACap） }
+  TEditorOpenVerdict = (eovOk, eovOverCap, eovBinary, eovBadEncoding, eovIoError);
+  { 键路决策（session 侧映射为 effect；本单元零 app 域依赖） }
+  TEditorKeyOp = (ekoPass, ekoConsumed, ekoNeedOpen, ekoNeedSave,
+    ekoNeedExternal, ekoClose);
+
+function EditorOpenVerdictOf(AStatus: TuiFileReadStatus; AByteLen, ACap: Int64;
+  AHasNul, AValidUtf8: Boolean): TEditorOpenVerdict;
+function EditorTextNormalize(const AText: string; out AOut: string): Boolean;
+function EditorSplitLines(const AText: string): TEditorLineArray;
+function EditorHeaderText(const APath: string; const AMark: string;
+  ACursorRow, ALineCount, AWidth: Integer): string;
+```
+
+`TEditorFile` 类（持 buffer = core `IInputEditor`、脏态机 = `editor.doc`、升级面 =
+`editor.highlight`）：
+
+```pascal
+    constructor Create;
+    function Open(const APath, AText: string; ALang: TLangId;
+      AHighlightCapsOk: Boolean): Boolean;   { AText 已归一；超帽不建升级面 }
+    procedure Close;
+    function IsOpen: Boolean;
+    function PathText: string;
+    function Lang: TLangId;
+    function DirtyFlag: TFileDirtyFlag;
+    function DirtyMark: string;              { '' / ' ●' / ' …' / ' !' }
+    function NoteText: string;
+    procedure SetNote(const AValue: string);
+    function LineCount: Integer;             { 行表（脏即重建；见 E1.6） }
+    function LineText(AIndex: Integer): string;
+    function EditorContent: string;
+    function Editor: IInputEditor;
+    function Highlight: TEditorHighlight;
+    function HasUpgrade: Boolean;            { 升级面在场（caps ∧ 语言现货） }
+    function KeyOp(const AEv: TKeyEvent): TEditorKeyOp;
+    procedure ClampTop(AVisibleRows: Integer);
+    function TopRow: Integer;
+    { 保存生命周期 }
+    function SaveBegin(out APath, AText: string): Boolean;
+    procedure SaveFinished(AOk: Boolean; const ANote: string);
+    { 外部编辑 }
+    procedure ExternalSeed(out APath, AText: string);
+    procedure ApplyExternal(const ANewText: string);
+    { 高亮泵面（loop 直驱；见 E1.5） }
+    function ContentDirty: Boolean;
+    function Resync: Boolean;                { 行表重建 + SetLines + Invalidate(0) + 新任务 }
+    function QueuePtr: PHighlightQueue;
+    function JobRec: THighlightJob;
+    function AcceptJob(const AJob: THighlightJob): Boolean;  { 五校验 }
+    function Frontier: Integer;
+    procedure AcceptAdvance(AValue: Integer);
+    function HighlightActive: Boolean;       { 欠账：升级面在场 ∧ 前沿未到末行 }
+```
+
+**补注（装配期补面，唯一写点收口）**：上表原面只给 `ClampTop`/`TopRow` 读口，
+`FTopRow` 无写点 = 光标可走出窗外永不回窗（契约洞，装配期实测发现）。补入：
+
+```pascal
+{ 页顶跟随（纯函数单源）：光标出窗即平移到窗内最近位置，窗内不动；窗高
+  ≤ 0 不动（无窗可谈）。与左树 FollowVisible / 文件窗选中跟随同形。 }
+function EditorPageTop(ACursorRow, ATopRow, AVisibleRows: Integer): Integer;
+
+    procedure FollowCursor(AVisibleRows: Integer);
+    { 页顶跟随光标（EditorPageTop 单源 + ClampTop 收口）。渲染每帧调用，
+      是 FTopRow 的**唯一**写点；AVisibleRows = 正文行数（高 − 页头 − 页脚）。 }
+```
+
+消费点：`code888.tui.session.editor.TEditorPageCtl.Render` 每帧
+`FEd.FollowCursor(LRows)`（`LRows = 高 − 2`），故页顶管道 = 光标行 → `EditorPageTop`
+→ `ClampTop` → `TopRow` → 渲染。装配腿验此链（见 §E1.7）。
+
+### E1.4 渲染消费（`code888.tui.render` 追加单元级函数）
+
+```pascal
+const
+  { 单行升级 token 帽（超帽截断；core 侧 MaxTokens 语义同形） }
+  kTuiEditorTokenCap = 256;
+
+{ E2-T1 升级面 token 消费（render 唯一升级消费点，分支 A）：ALine 在前沿内
+  （0 <= ALine <= AFrontier）经 UpgradeTokens 取 token（栈缓冲 + 七值映射，
+  见 E1.1-4），否则回落首屏 TokenizeLine(AText, ALang)——**渲染永不触发
+  同步分词**（前沿外走行级，帧预算零惊喜）。 }
+function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
+  const AText: string; ALang: TLangId): TTuiTokenArray;
+```
+
+### E1.5 装配（键路 / effect / loop 泵）
+
+| 键 | 面 | 决策 | effect（payload） | loop 落地 |
+|----|----|------|-------------------|-----------|
+| `Enter`（树页非目录行） | 树页 | `ekoNeedOpen` | `efFileOpen`（相对路径 = `PathJoin2(列表面板基, 条目名)`） | `FWork.ReadFileText(path, CODE888_TUI_FILE_MAX_BYTES, …)` → `FSession.EditorOpen(路径, 文本, 状态, 探测位, note)`（verdict 门 + 失败提示行） |
+| 编辑键（字符/移动/删除/撤销/Ctrl+V…） | 编辑页 | `ekoConsumed`（`IInputEditor.HandleKey`） | 零 effect | — |
+| `Ctrl+S` | 编辑页 | `ekoNeedSave` | `efFileSave`（空） | `FSession.EditorSaveBegin(path, text)` → `FRun.FileSave(path, text, note)` → `FSession.EditorSaveFinished(ok, note)` |
+| `Ctrl+E` | 编辑页 | `ekoNeedExternal` | `efFileExternalEdit`（空） | `FSession.EditorExternalSeed(path, seed)` → `FRun.ExternalEditRun(path, seed, CODE888_TUI_FILE_MAX_BYTES, …)` → `FSession.EditorExternalResult(…, 探测位, note)`（`ExternalEditDecide` 裁决；eeoApplied 即写回 buffer + 置脏） |
+| `Esc`（脏 ∧ 未 arm） | 编辑页 | `ekoConsumed` | 零 effect | 会话置丢弃提示（二次 Esc 才关） |
+| `Esc`（干净 ∨ 已 arm） | 编辑页 | `ekoClose` | 零 effect | 回树页（只读预览语义不变） |
+| 其余（`Alt+PgUp/Dn` 切页等） | 编辑页 | `ekoConsumed` | 零 effect | 编辑页在场时不切页（不留半可见态） |
+
+- 会话侧新增面（`code888.tui.session`）：`EditorFile: TEditorFile`（loop 泵直取）、
+  `EditorOpen` / `EditorSaveBegin` / `EditorSaveFinished` / `EditorExternalSeed` /
+  `EditorExternalResult`、`EditorActive`，以及门测探针 `EditorPathText` /
+  `EditorContentText` / `EditorDirtyKind`。
+- 编辑页面（新单元 `code888.tui.session.editor`，类 `TEditorPageCtl`）：持有
+  `TEditorFile` + 主题，负责键路 `KeyOp`（session `ApplyEvent` **先**问它，命中即
+  吞）、保存/外部编辑生命周期转发、以及**渲染**（页头 `EditorHeaderText` + 正文
+  `TuiEditorLineTokens`/`RenderRow` + 光标块 + 页脚提示）。判定：与
+  `code888.tui.session.filepane` / `session.view.panel` 同形——`session.*` 子面，
+  计入 §31 窄口口径（本单元零 I/O、零 port 依赖，只吃会话装配投喂的数据）。
+- loop 侧：`EffectToPort` 增三分支（上表）。`OnTick` 增高亮泵（每拍）：
+
+```pascal
+  { ① 内容脏 → Resync（行表 + 重灌 + Invalidate(0) + 新任务记录） }
+  { ② HighlightQueueSubmit(LEd.QueuePtr^, LEd.JobRec)   { 生产（同 path latest-wins 幂等）} }
+  { ③ HighlightQueueTake → LEd.AcceptJob（五校验，stale 丢弃）→
+       LEd.Highlight.UpgradeToLine(Min(Frontier + CODE888_TUI_EDIT_HIGHLIGHT_SLICE,
+       LineCount - 1)) → LEd.AcceptAdvance；有推进即 FCache.RequestRedraw }
+```
+
+- 节拍仲裁单源扩一参（默认 False，既有调用零漂移）：
+  `LoopArbitrateTick(AScrollActive, ARetryActive, ACurrentMs, AHighlightActive)`——
+  `AScrollActive or AHighlightActive → 16ms`；`OnTick` 传 `FSession.EditorHighlightActive`。
+
+### E1.6 语义、配额与后续项
+
+- **打开**：BOM（`EF BB BF`）剥离 + `CRLF/CR → LF` 归一（`EditorTextNormalize`）；
+  保存写 LF。**BOM/CRLF 保真不在 T1**（列为后续项，见 §E2-6）。
+- **打开门**：`FileOpenCheck` 判据不变（> 1MiB 拒 / 含 NUL 拒 / 非 UTF-8 拒）；
+  读面超帽由桥**前置**判（不读入内存），TUI 侧 verdict 与 `fovOverCap` 同口径。
+- **高亮**：`HighlightCapsOk`（512KiB / 10000 行）不满足 → 不建升级面，留首屏行级；
+  分片步长 `CODE888_TUI_EDIT_HIGHLIGHT_SLICE`（T1 = 64 行；T2 收敛为时间预算）。
+- **行表**：内容脏即全文重建（T1 基线；T2 换 gap-buffer/piece-table 增量）。
+  恢复升级面时全文重灌 + `Invalidate(0)`，前沿归 -1（T2 收敛为 `Invalidate(编辑行)`）。
+- **保存失败**：buffer 与 `fdsSaveFailed` 态保留 + 状态行 note（不静默）。
+- **外部编辑**：临时件 0600 + 结束删除；任一探测命中即保留原稿；`eeoApplied`
+  只写回 buffer 并置脏（落盘仍走 `Ctrl+S`，写入路径单源）。
+- **单行 token 帽**：`kTuiEditorTokenCap = 256`，超帽截断（长行尾段回落基色）。
+- **键委派边界**（`TEditorFile.KeyOp` → core `IInputEditor.HandleKey`）：只委派可打印
+  字符（无 Ctrl/Alt）、`Backspace/Delete/←→↑↓/Home/End/PgUp/PgDn`、`Enter`（经
+  `InsertNewline` 插行——core `HandleKey` 的裸 `kcEnter` 返回 False 且不插行）、`Tab`，
+  以及编辑器自有 Ctrl 集（A/C/X/V/Z/Y/D）；**其余 Ctrl+字母一律不委派**——core
+  `HandleKey` 对未识别 Ctrl+字母走 `InsertChar(K.Ch)`，会把控制字符写进 buffer
+  （core `widget.input_editor` HandleKey `else` 支，实测代码路径）。
+- **升级 token 映射单源**：core 七值 → TUI 七值只在 `render.TuiEditorLineTokens` 一处
+  落地（两侧枚举同名值 tkKeyword/tkString/tkComment/tkNumber 双域共存；该函数体
+  两侧全限定，不靠 uses 序消歧）。
+- **保存时延归属（W1a T1 实测）**：窄口内 `WriteAtomic`（建临时件 → 写满 → 文件
+  fsync → rename → 目录 fsync，core `platform.fs.copy`）在 TUI 线程上同步完成
+  （`loop.pas` `ApplyEvent` → `EffectToPort` 同步分派），泵既不参与也不等待。10k 行
+  （243 780 字节）实测：TUI 侧保存工作量 p50 ≈ 1µs；真盘写随目标盘而变——盘上目录
+  p50 8.1ms（与会话保存生命周期合成 9.6ms，max 20.5ms），tmpfs 同路径 p50 0.31ms
+  （探针 `probes/e2t1_editor_perf_probe.lpr`，日志 `build/logs/e2t1-perf.log`）。
+  故「不阻塞帧」在 T1 的含义 = TUI 侧零重活 + 泵不等；大文件落慢盘时该帧本身可延迟
+  （T2 项：保存写移出 TUI 线程 / 完成回调）。
+
+### E1.7 门测与验收（W1a T1）
+
+- 纯面腿（`tests/tui/test_editor.lpr`）：verdict 映射四态 + 归一（BOM/CRLF/纯 LF）+
+  行切分（末换行不产空尾行）+ 键路决策（编辑键/Ctrl+S/Ctrl+E/Esc 两段）+
+  保存生命周期（`fdsClean→fdsDirty→fdsSaving→fdsDirty/fdsClean/fdsSaveFailed`）+
+  升级泵（Resync 世代推进 → 提交 → 取件 → 五校验 → 前沿分片）+ 行 token 消费
+  （前沿内 = 升级面真分词、前沿外 = 首屏回落、cap 外不触发）。
+- 装配腿：`TFakeRuntimePort` 注入 → `Enter` 发 `efFileOpen` → loop 分支回灌 → 会话编辑态
+  在场 + 树页只读语义不变（预览零 effect 回归腿仍绿）。
+- A1 判据：`grep -rn "UpgradeTokens\|HighlightQueueSubmit" src/code888.tui.render.pas
+  src/code888.tui.loop*.pas` 命中（render 消费面 + loop 生产面）。
+- 性能：打开 10k 行文件首屏 ≤ 16ms（首屏只画视口行 + 前沿外走行级）；保存不阻塞帧
+  （原子写在窄口内一次完成，泵不等待）。
+- 门：`make test-tui` / `make docs-check` / `check-modules` / `check-duplication` 全绿。
+
 ---
 
 本文件作为 tui 层稳定契约。

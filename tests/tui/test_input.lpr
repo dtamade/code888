@@ -325,7 +325,7 @@ begin
   CheckTrue(FilePaneKeyOp(True, K16Key(kcEnd, 0, False), 2, 5) = fpoEnd, 'end');
   CheckTrue(FilePaneKeyOp(True, K16Key(kcLeft, 0, False), 2, 5) = fpoCollapse, 'left folds');
   CheckTrue(FilePaneKeyOp(True, K16Key(kcRight, 0, False), 2, 5) = fpoExpand, 'right expands');
-  CheckTrue(FilePaneKeyOp(True, K16Key(kcEnter, 0, False), 2, 5) = fpoPreview, 'enter previews');
+  CheckTrue(FilePaneKeyOp(True, K16Key(kcEnter, 0, False), 2, 5) = fpoActivate, 'enter activates');
   CheckTrue(FilePaneKeyOp(True, K16Key(kcChar, Ord('/'), False), 2, 5) = fpoFilter,
     'slash activates filter');
   CheckTrue(FilePaneKeyOp(True, K16Key(kcChar, Ord('x'), False), 2, 5) = fpoPass,

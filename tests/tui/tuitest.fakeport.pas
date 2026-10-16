@@ -65,6 +65,34 @@ type
     { P2-10 jobs slash 只读面桩表（内存真源 + 列表调用计数）。 }
     JobsTable: array of string;
     JobsListCalls: Integer;
+    { E2-T1 读面桩（预置文本/状态/探测位/note；AByteLen 取 FakeReadText 实长。
+      缺省 tfrOk + 空文本 + 无 NUL + 合法 UTF-8，既有用例零漂移）。 }
+    FakeReadText: string;
+    FakeReadStatus: TuiFileReadStatus;
+    FakeReadHasNul: Boolean;
+    FakeReadValidUtf8: Boolean;
+    FakeReadNote: string;
+    { E2-T1 读面记录：每次调用路径（数组长度即调用数）。 }
+    ReadFileTextCalls: array of string;
+    { E2-T1 写面桩：预置 ok（constructor 置 True，失败注入须显式置 False）
+      / note（恒回预置，缺省 ''，成功失败两路都可注入断言）。 }
+    FakeFileSaveOk: Boolean;
+    FakeFileSaveNote: string;
+    { E2-T1 写面记录：路径与文本载荷双数组同长（长度即调用数）。 }
+    FileSaveCalls: array of string;
+    FileSaveTexts: array of string;
+    { E2-T1 外部编辑面桩：预置 ok（constructor 置 True）/退出码/三探测位/
+      新文/note（恒回预置，缺省 ''）。 }
+    FakeExternalEditOk: Boolean;
+    FakeExternalExitCode: Integer;
+    FakeExternalStale: Boolean;
+    FakeExternalOverCap: Boolean;
+    FakeExternalBad: Boolean;
+    FakeExternalNewText: string;
+    FakeExternalNote: string;
+    { E2-T1 外部编辑面记录：路径与种子文本双数组同长（长度即调用数）。 }
+    ExternalEditCalls: array of string;
+    ExternalEditSeeds: array of string;
     constructor Create;
     procedure RunRequest(const AText: string);
     procedure CancelRun;
@@ -111,6 +139,16 @@ type
     function RepoDiscover(const AStartPath: string): string;
     function DiffQuery(const AWorkRoot, ARef: string;
       out AHunks: TWorkspaceDiffHunkArray; out AError: string): Boolean;
+    { E2-T1 窄口三法桩（IRunPort/IWorkspacePort 同签名；只回预置、不抛：
+      读面回 FakeRead*，写面回 FakeFileSave*，外部编辑面回 FakeExternal*）。 }
+    function ReadFileText(const APath: string; ACap: Int64; out AText: string;
+      out AByteLen: Int64; out AHasNul, AValidUtf8: Boolean;
+      out ANote: string): TuiFileReadStatus;
+    function FileSave(const APath, AText: string; out ANote: string): Boolean;
+    function ExternalEditRun(const APath, ASeedText: string; ACap: Int64;
+      out ANewText: string; out AExitCode: Integer;
+      out AStale, ANewOverCap, ANewBad: Boolean;
+      out ANote: string): Boolean;
   end;
 
 implementation
@@ -120,6 +158,13 @@ begin
   inherited Create;
   FakeBpSetOk := True;
   FakeBpClearOk := True;
+  { E2-T1 缺省全成功（零改既有用例；失败注入须显式置 False，同 FakeBp*Ok
+    先例）：读面默认无 NUL + 合法 UTF-8，外部编辑默认退出码 0。 }
+  FakeReadStatus := tfrOk;
+  FakeReadValidUtf8 := True;
+  FakeFileSaveOk := True;
+  FakeExternalEditOk := True;
+  FakeExternalExitCode := 0;
 end;
 
 procedure TFakeRuntimePort.RunRequest(const AText: string);
@@ -413,6 +458,53 @@ begin
     AError := FakeDiffError;
     Result := False;
   end;
+end;
+
+{ E2-T1 读面桩（见接口注）：只回预置、不抛；AByteLen 取预置文本实长
+  （桩面自洽，超帽腿由 FakeReadStatus 直给）。 }
+function TFakeRuntimePort.ReadFileText(const APath: string; ACap: Int64;
+  out AText: string; out AByteLen: Int64; out AHasNul, AValidUtf8: Boolean;
+  out ANote: string): TuiFileReadStatus;
+begin
+  System.SetLength(ReadFileTextCalls, System.Length(ReadFileTextCalls) + 1);
+  ReadFileTextCalls[System.Length(ReadFileTextCalls) - 1] := APath;
+  AText := FakeReadText;
+  AByteLen := System.Length(FakeReadText);
+  AHasNul := FakeReadHasNul;
+  AValidUtf8 := FakeReadValidUtf8;
+  ANote := FakeReadNote;
+  Result := FakeReadStatus;
+end;
+
+{ E2-T1 写面桩（见接口注）：记路径+文本载荷，回预置 ok/note，不落盘。 }
+function TFakeRuntimePort.FileSave(const APath, AText: string;
+  out ANote: string): Boolean;
+begin
+  System.SetLength(FileSaveCalls, System.Length(FileSaveCalls) + 1);
+  FileSaveCalls[System.Length(FileSaveCalls) - 1] := APath;
+  System.SetLength(FileSaveTexts, System.Length(FileSaveTexts) + 1);
+  FileSaveTexts[System.Length(FileSaveTexts) - 1] := AText;
+  ANote := FakeFileSaveNote;
+  Result := FakeFileSaveOk;
+end;
+
+{ E2-T1 外部编辑面桩（见接口注）：记路径+种子文本，回预置机械探测，
+  不拉起编辑器、不落盘。 }
+function TFakeRuntimePort.ExternalEditRun(const APath, ASeedText: string;
+  ACap: Int64; out ANewText: string; out AExitCode: Integer;
+  out AStale, ANewOverCap, ANewBad: Boolean; out ANote: string): Boolean;
+begin
+  System.SetLength(ExternalEditCalls, System.Length(ExternalEditCalls) + 1);
+  ExternalEditCalls[System.Length(ExternalEditCalls) - 1] := APath;
+  System.SetLength(ExternalEditSeeds, System.Length(ExternalEditSeeds) + 1);
+  ExternalEditSeeds[System.Length(ExternalEditSeeds) - 1] := ASeedText;
+  ANewText := FakeExternalNewText;
+  AExitCode := FakeExternalExitCode;
+  AStale := FakeExternalStale;
+  ANewOverCap := FakeExternalOverCap;
+  ANewBad := FakeExternalBad;
+  ANote := FakeExternalNote;
+  Result := FakeExternalEditOk;
 end;
 
 end.

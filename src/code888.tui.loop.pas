@@ -168,7 +168,16 @@ uses
   nextpas.core.text.conv,
   { 体-only：UDS 跟随链路节流判据（装配顶聚合允许全向；server 接触不出
     udssnap，D2-TUI-SERVER-USES 守卫）。 }
-  code888.tui.udssnap;
+  code888.tui.udssnap,
+  { E2-T1 高亮泵生产/消费边（队列 + 任务记录类型与纯函数单源，
+    本单元不复制队列实现；消费侧 token 映射单源在 render.TuiEditorLineTokens）。 }
+  code888.tui.editor.highlight,
+  { E2-T1 编辑态机类型直引（泵直取 `FSession.EditorFile` 必须是具名类型；
+    类型单源在 filestate，不重导出）。 }
+  code888.tui.editor.filestate,
+  { E2-T1 编辑页行文单源（打开/保存/外部编辑三处「无窄口」提示；
+    不另写第二份文案）。 }
+  code888.tui.session.editor;
 
 { P3-bptui 判据实现（值与 protocol.types.kBreakpointHitPrefix 同源；
   全限定调用保单源，见 CONTRACT §42；parity 由 test_loop 钉同值）。
@@ -509,6 +518,13 @@ var
   LSessId2, LJobsJson, LErr2: string;
   { P2-24 断点跟随读暂存（breakpoint 分支专用；与上同源）。 }
   LBpJson: string;
+  { E2-T1 文件编辑装配暂存（open/save/external 三分支专用：读回文本 +
+    字节数 + 两探测位 + 状态 + 路径 + 新文 + 退出码 + 三探测位 + 行文）。 }
+  LEditText, LEditPath, LEditNew, LEditNote: string;
+  LEditByteLen: Int64;
+  LEditStatus: TuiFileReadStatus;
+  LEditNul, LEditUtf8, LEditStale, LEditOver, LEditBad, LEditOk: Boolean;
+  LEditExit: Integer;
 begin
   { G12：全窄口 nil 即整效果无操作（兼容旧 `FBridge=nil` 早退语义）；
     部分窄口缺席只禁对应分支，其余照走（fail-closed 逐分支）。 }
@@ -868,6 +884,62 @@ begin
         FRun.Quit;
         Quit;
       end;
+    { E2-T1 文件编辑装配三效果（CONTRACT §E1.5 装配表，末位追加）。
+      读写全在窄口：TUI 不自读不自写（§31），桥只报事实，verdict 门与
+      裁决留会话侧（EditorOpen / FileSave / ExternalEditDecide）。
+      无对应窄口时不静默——按「执行未发生」回灌，态机不留悬置态。 }
+    efFileOpen:
+      begin
+        if FWork = nil then
+        begin
+          FSession.SetCopyHint(kEditorNoWorkPortNote);
+          Exit(True);
+        end;
+        LEditText := '';
+        LEditByteLen := 0;
+        LEditNul := False;
+        LEditUtf8 := False;
+        LEditNote := '';
+        LEditStatus := FWork.ReadFileText(E.Payload, CODE888_TUI_FILE_MAX_BYTES,
+          LEditText, LEditByteLen, LEditNul, LEditUtf8, LEditNote);
+        FSession.EditorOpen(E.Payload, LEditText, LEditStatus, LEditByteLen,
+          LEditNul, LEditUtf8, LEditNote);
+      end;
+    efFileSave:
+      begin
+        if FRun = nil then
+        begin
+          FSession.EditorSaveFinished(False, kEditorSaveNoPortNote);
+          Exit(True);
+        end;
+        if not FSession.EditorSaveBegin(LEditPath, LEditText) then
+          Exit;                           { 无面/无脏/存中：零操作（不重入） }
+        LEditOk := FRun.FileSave(LEditPath, LEditText, LEditNote);
+        FSession.EditorSaveFinished(LEditOk, LEditNote);
+      end;
+    efFileExternalEdit:
+      begin
+        if FRun = nil then
+        begin
+          FSession.EditorExternalResult(False, '', 0, False, False, False,
+            kEditorEditNoPortNote);
+          Exit(True);
+        end;
+        FSession.EditorExternalSeed(LEditPath, LEditText);
+        if LEditPath = '' then
+          Exit;                           { 无编辑面：零操作 }
+        LEditNew := '';
+        LEditExit := 0;
+        LEditStale := False;
+        LEditOver := False;
+        LEditBad := False;
+        LEditNote := '';
+        LEditOk := FRun.ExternalEditRun(LEditPath, LEditText,
+          CODE888_TUI_FILE_MAX_BYTES, LEditNew, LEditExit, LEditStale,
+          LEditOver, LEditBad, LEditNote);
+        FSession.EditorExternalResult(LEditOk, LEditNew, LEditExit,
+          LEditStale, LEditOver, LEditBad, LEditNote);
+      end;
     else Exit;
   end;
   Result := True;
@@ -1041,6 +1113,10 @@ var
   LNow: Double;
   LNeed: Boolean;
   LCachedW, LCachedH: Integer;
+  { E2-T1 高亮泵暂存（编辑页态机 + 取件记录 + 前沿目标 + 末行上界）。 }
+  LEd: TEditorFile;
+  LJob: THighlightJob;
+  LAdvance, LMaxLine: Integer;
 begin
   inherited OnTick;
   if FSession = nil then
@@ -1098,17 +1174,50 @@ begin
     放在仲裁**之前**——仲裁要用到下面刚读到的 AutoScrollActive 语义。 }
   if FSession.TickAutoScroll then
     LNeed := True;
+  { E2-T1 高亮泵（每拍；CONTRACT §E1.5）。编辑页不在场即零操作
+    （EditorFile=nil / 无升级面 / 无欠账都早退）：
+    ① 内容脏 → Resync（行表重建 + 升级面重灌 + 新任务记录）；
+    ② 生产：提交现行任务记录（同 path latest-wins，幂等）；
+    ③ 消费：取件 → 五校验（stale 丢弃）→ 前沿按 SLICE 分片推进 →
+        AcceptAdvance；有推进即求重渲。
+    节拍由下方仲裁第 4 参保证（欠账即 16ms 快拍，欠账清完回空闲闸）。 }
+  LEd := FSession.EditorFile;
+  if LEd <> nil then
+  begin
+    if LEd.Resync then
+      LNeed := True;
+    if LEd.HasUpgrade then
+    begin
+      HighlightQueueSubmit(LEd.QueuePtr^, LEd.JobRec);
+      if HighlightQueueTake(LEd.QueuePtr^, LJob) then
+        if LEd.AcceptJob(LJob) then
+        begin
+          LAdvance := LEd.Frontier + CODE888_TUI_EDIT_HIGHLIGHT_SLICE;
+          LMaxLine := LEd.LineCount - 1;
+          if LAdvance > LMaxLine then
+            LAdvance := LMaxLine;
+          if LEd.Highlight <> nil then
+            LEd.Highlight.UpgradeToLine(LAdvance);
+          LEd.AcceptAdvance(LAdvance);
+          LNeed := True;
+        end;
+    end;
+  end;
   { t13b 单点仲裁：滚动 16ms 优先于重试 250ms，互不覆盖；双闲回 -1
     （core 主循环即回落 IdleTickInterval；此处每 tick 按双闲/活跃同步该值，
     空闲关闸 0.1% 的真正生效点——IdlePollTimeoutMs 供单测直驱决策逻辑）。
     t13m 把「拖选边缘自滚」并进 16ms 那一档：自滚不按滚动节拍出帧，主循环
     就回落 2000ms 空闲节拍，拖到边缘会一卡一卡。锚 grok-build 把
-    `has_drag_autoscroll()` 列为 TickDemand::Fast 的析取项（app_view.rs:5696）。 }
+    `has_drag_autoscroll()` 列为 TickDemand::Fast 的析取项（app_view.rs:5696）。
+    E2-T1 高亮欠账同并 16ms 档（§E1.5 第 4 参；欠账 = 升级面在场 ∧ 前沿未
+    到末行，清完自然回落，故空闲闸只需同看这一位）。 }
   TickInterval := LoopArbitrateTick(FSession.ScrollStreamActive or
-    FSession.AutoScrollActive, FSession.RetryCountdownActive, TickInterval);
+    FSession.AutoScrollActive, FSession.RetryCountdownActive, TickInterval,
+    FSession.EditorHighlightActive);
   if (not FSession.ScrollStreamActive) and
      (not FSession.AutoScrollActive) and
-     (not FSession.RetryCountdownActive) then
+     (not FSession.RetryCountdownActive) and
+     (not FSession.EditorHighlightActive) then
     IdleTickInterval := CODE888_TUI_TICK_IDLE_MS;
   if LNeed then
     FCache.RequestRedraw;

@@ -103,10 +103,10 @@ procedure TuiFileRangeClamp(var AFrom, ATo: Integer; AMaxLines: Integer);
 { 文件窗键路决策（FM-I；纯决策零副作用；`Ctrl+F` 不在此出现——仍归左树，
   文件窗过滤走 `/` 显式激活。fpoPass = 域外落后续键路；fpoIgnore = 空表
   吞键零 effect；其余为唯一执行动作：折叠/展开、移动（钳制不回绕）、
-  首尾、只读预览、过滤激活）。 }
+  首尾、激活（E2-T1：目录行折叠展开，文件行开编辑页）、过滤激活）。 }
 type
   TFilePaneKeyOp = (fpoPass, fpoIgnore, fpoUp, fpoDown, fpoHome, fpoEnd,
-    fpoCollapse, fpoExpand, fpoPreview, fpoFilter);
+    fpoCollapse, fpoExpand, fpoActivate, fpoFilter);
 
 function FilePaneKeyOp(AActive: Boolean; const AEv: TKeyEvent;
   ASel, ACount: Integer): TFilePaneKeyOp;
@@ -709,7 +709,7 @@ begin
     kcEnd: Exit(fpoEnd);
     kcLeft: Exit(fpoCollapse);
     kcRight: Exit(fpoExpand);
-    kcEnter: Exit(fpoPreview);
+    kcEnter: Exit(fpoActivate);
     kcChar:
       if AEv.Ch = Ord('/') then
         Exit(fpoFilter)
@@ -745,7 +745,7 @@ begin
   Result[0] := '文件窗 (file pane)';
   Result[1] := '↑/↓ 移动 · Home/End 首尾';
   Result[2] := '←/→ 折叠/展开目录';
-  Result[3] := 'Enter 只读预览';
+  Result[3] := 'Enter 打开文件（目录行折叠/展开）';
   Result[4] := '/ 过滤（输入/退格，Enter 留串，Esc 清串退出）';
   Result[5] := 'Alt+PgUp/PgDn 切页并聚焦';
   Result[6] := 'Ctrl+F 仍归左树搜索（文件窗不抢）';

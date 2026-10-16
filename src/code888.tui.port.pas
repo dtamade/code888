@@ -113,6 +113,10 @@ type
   end;
   TUiJobRowArray = array of TUiJobRow;
 
+  { E2-T1 读面回包状态（桥只报事实，verdict 裁决在 feature 域
+    EditorOpenVerdictOf；tfrTooLarge 由桥前置判 size，不读入内存）。 }
+  TuiFileReadStatus = (tfrOk, tfrTooLarge, tfrNotFound, tfrIoError);
+
   IWorkspaceRead = interface
     ['{3F1A2B4C-5D6E-4F70-A8B9-C0D1E2F30405}']
     { 向上查找 .git，命中返仓根，否则 ''；空参/异常收敛 ''，不抛。 }
@@ -155,6 +159,22 @@ type
     procedure Quit;
     function GetQuitRequested: Boolean;
     property QuitRequested: Boolean read GetQuitRequested;
+    { E2-T1 写面（CONTRACT §31：写只经窄口，TUI 不自执行）：原子写
+      （core fs.WriteAtomic = 同目录临时 + rename），权限沿原文件
+      Stat.Permission（缺省 PermDefault）；失败即 False + ANote（调用方
+      保 buffer 与 dirty 态，不静默丢字）；不抛。 }
+    function FileSave(const APath, AText: string; out ANote: string): Boolean;
+    { E2-T1 外部编辑器回退（机械面）：$VISUAL > $EDITOR > vi，
+      SplitCommandLine 解析，临时副本 0600（内容 = ASeedText，原文件不动），
+      stdio 继承（终端挂起/恢复归调用方），结束删临时件；机械探测回包 =
+      退出码 / 原文件 stale（size+mtime 变）/ 新文超帽 / 新文含 NUL 或非
+      UTF-8；**裁决不在此**——TUI 侧 ExternalEditDecide 判
+      eeoApplied/eeoKeptOriginal。无法执行（无编辑器/种子失败）即 False +
+      ANote。不抛。 }
+    function ExternalEditRun(const APath, ASeedText: string; ACap: Int64;
+      out ANewText: string; out AExitCode: Integer;
+      out AStale, ANewOverCap, ANewBad: Boolean;
+      out ANote: string): Boolean;
   end;
 
   { t09 快照窄口：轮询只读镜像/流尾/优化/问询 + 最近会话；零拷贝别名，不抛。 }
@@ -209,6 +229,12 @@ type
     function GetSessionHome: string;
     property SessionRoot: string read GetSessionRoot;
     property SessionHome: string read GetSessionHome;
+    { E2-T1 只读面：按 ACap 字节帽读文件文本（先查 size，超帽即 tfrTooLarge
+      且不读入内存）；UTF-8 合法性与 NUL 探测同回包；不抛（ANote 载诊断
+      文本，空即无注；AByteLen 为实际读回字节数，tfrOk 外恒回实际观测值）。 }
+    function ReadFileText(const APath: string; ACap: Int64; out AText: string;
+      out AByteLen: Int64; out AHasNul, AValidUtf8: Boolean;
+      out ANote: string): TuiFileReadStatus;
   end;
 
   { S45b 左栏折叠窄口：折叠项目键取回 + 规范 JSON 落盘（工作区桶，跨会话）。
@@ -269,6 +295,16 @@ type
     function GetSessionHome: string;
     property SessionRoot: string read GetSessionRoot;
     property SessionHome: string read GetSessionHome;
+    { E2-T1 三法（`IWorkspacePort.ReadFileText` / `IRunPort.FileSave` /
+      `IRunPort.ExternalEditRun` 同签名；组合口径一致）。 }
+    function ReadFileText(const APath: string; ACap: Int64; out AText: string;
+      out AByteLen: Int64; out AHasNul, AValidUtf8: Boolean;
+      out ANote: string): TuiFileReadStatus;
+    function FileSave(const APath, AText: string; out ANote: string): Boolean;
+    function ExternalEditRun(const APath, ASeedText: string; ACap: Int64;
+      out ANewText: string; out AExitCode: Integer;
+      out AStale, ANewOverCap, ANewBad: Boolean;
+      out ANote: string): Boolean;
   end deprecated 'use IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort (REMOVAL_IN 0.2.0)';
 
 { P3-bptui 断点桥回执 note 文本单源（P2-67：桥 10 处 + 桩 1 处手写字面

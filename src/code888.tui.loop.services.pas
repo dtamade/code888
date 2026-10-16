@@ -10,7 +10,9 @@ unit code888.tui.loop.services;
  *   - TLoopLinkOverlay：刀 21/46 链接 overlay（session.ScanLinks 封装 + Terminal 设回）
  *   - TLoopFoldSync：S41 折叠持久化（换绑恢复 + 指纹 diff 落盘，失败静默）
  *   - TLoopStatePump：K65-K67 流尾/快照→状态条/右栏泵（turn 闩 + 优化/问询轮询）
- *   - LoopArbitrateTick：P7 独立仲裁（滚动 16ms 优先于重试 250ms，互不覆盖）
+ *   - LoopArbitrateTick：P7 独立仲裁（滚动/高亮欠账 16ms 优先于重试 250ms，
+ *     互不覆盖；E2-T1 起第 4 参 AHighlightActive 并入 16ms 档，默认 False
+ *     保既有调用零漂移）
  *
  * 分层：只依赖 session 门面 + port 窄口 + foldpersist/app.status 纯函数；
  * 不碰 workspace.git/permission/runtime 实现，不碰 render/cells/tree 内部。
@@ -183,8 +185,11 @@ type
   { P7 独立仲裁：滚动 16ms 优先于重试 250ms；单点赋值互不覆盖。
     双活取 16；单活取对应值；双闲且当前为 16/250 则回 -1（自动），
     否则保持原值（他方节拍/自定义不误清）。纯函数可独立测试。 }
+  { E2-T1：第 4 参 AHighlightActive = 编辑页高亮欠账（升级面在场 ∧ 前沿未到
+    末行），与滚动并进 16ms 档——升级分片推进按帧节拍走，欠账清完即回落；
+    默认 False = 既有调用逐字节同前（CONTRACT §E1.5 节拍仲裁）。 }
   function LoopArbitrateTick(AScrollActive, ARetryActive: Boolean;
-    ACurrentMs: Integer): Integer;
+    ACurrentMs: Integer; AHighlightActive: Boolean = False): Integer;
   { P2-26 面板跟随取数缝（纯取数 + 行文；门测直测缺席面；daemon 好形
     路径由 slash 分支同源函数覆盖，见 P2-24）。 }
   function LoopBpFollowNote(const ASockPath, AToken, ASessionId: string;
@@ -417,9 +422,9 @@ begin
 end;
 
 function LoopArbitrateTick(AScrollActive, ARetryActive: Boolean;
-  ACurrentMs: Integer): Integer;
+  ACurrentMs: Integer; AHighlightActive: Boolean = False): Integer;
 begin
-  if AScrollActive then
+  if AScrollActive or AHighlightActive then
     Exit(CODE888_TUI_TICK_STREAM_MS);
   if ARetryActive then
     Exit(CODE888_TUI_TICK_RETRY_MS);

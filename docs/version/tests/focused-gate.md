@@ -35,7 +35,7 @@
 
 ---
 
-## 2. Pin 测试（`make test-version` 19 条目）
+## 2. Pin 测试（`make test-version` 20 条目）
 
 | 条目 | 钉住内容 | 对应 CONTRACT |
 |------|----------|---------------|
@@ -58,6 +58,7 @@
 | file pane caps pins (FM-G/FM-F) | 预览 32 行/行 32KiB/拍平 100K + 全正 | §2 |
 | turn pool cap pin (D-T2) | turn 池帽 8 + 正数 | §2 |
 | memo quota pins (M-memo) | 备忘录版 1/64KiB/1000 条 + 全正 | §2 |
+| editor highlight slice pin (E2-T1) | 高亮泵分片步长 64 行 + 正数 | §E1.6 |
 
 ---
 

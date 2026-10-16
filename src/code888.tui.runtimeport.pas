@@ -206,6 +206,17 @@ type
       FSession=nil 即只推心跳不落轨（Tick 侧语义）；收割>0 即同步
       刷新镜像（下拍 PollSnapshot 即见 job_finished）；不抛）。 }
     function JobsTick: Integer;
+    { E2-T1 窄口三法（port.pas §E1.2 声明面已冻结，签名逐字对齐；桥只报
+      事实，裁决留 TUI 侧 EditorOpenVerdictOf / ExternalEditDecide）：
+      读面入 IWorkspacePort，写面/外部编辑面入 IRunPort（§31 写只经窄口）。 }
+    function ReadFileText(const APath: string; ACap: Int64; out AText: string;
+      out AByteLen: Int64; out AHasNul, AValidUtf8: Boolean;
+      out ANote: string): TuiFileReadStatus;
+    function FileSave(const APath, AText: string; out ANote: string): Boolean;
+    function ExternalEditRun(const APath, ASeedText: string; ACap: Int64;
+      out ANewText: string; out AExitCode: Integer;
+      out AStale, ANewOverCap, ANewBad: Boolean;
+      out ANote: string): Boolean;
     { t14a 只读仓储面（IWorkspaceRead；复用 core git 只读，不触 workspace 写路径；不抛） }
     function RepoDiscover(const AStartPath: string): string;
     function DiffQuery(const AWorkRoot, ARef: string;
@@ -259,6 +270,13 @@ uses
   nextpas.core.exception,
   nextpas.core.text.conv,
   nextpas.core.time,
+  { E2-T1 三法体-only 依赖：读面 UTF-8 校验（text.utf8）+ 写面 string→bytes
+    （bytes.ops 单源）+ 外部编辑（process 原语/env 读面）。接口面零新增。 }
+  nextpas.core.bytes.ops,
+  nextpas.core.os.env,
+  nextpas.core.process,
+  nextpas.core.process.base,
+  nextpas.core.text.utf8,
   code888.runtime.jobs,
   code888.tui.img,
   code888.version,
@@ -1880,6 +1898,277 @@ begin
   except
     on E: Exception do
       Result := 0;
+  end;
+end;
+
+{ E2-T1 读面（IWorkspacePort 窄口追加，签名照 port.pas §E1.2）：桥只报事实
+  （状态 + 探测位 + 诊断 note），裁决在 feature 域 EditorOpenVerdictOf。
+  顺序 = 缺失/目录 → size → 读入：超帽只回实测 size、不进内存；读段经
+  core fs.TryReadFileText（内含尺寸复检）；任何异常形状收敛 tfrIoError；
+  全程不抛。 }
+function TRuntimeBridge.ReadFileText(const APath: string; ACap: Int64;
+  out AText: string; out AByteLen: Int64; out AHasNul, AValidUtf8: Boolean;
+  out ANote: string): TuiFileReadStatus;
+var
+  LInfo: TFileInfo;
+begin
+  { 五 out 先取安全缺省（空文本视作无 NUL 的合法 UTF-8）：任何早退分支都留
+    可判读的回包形状。 }
+  AText := '';
+  AByteLen := 0;
+  AHasNul := False;
+  AValidUtf8 := True;
+  ANote := '';
+  Result := tfrIoError;
+  try
+    if (APath = '') or (not Exists(APath)) or (not IsFile(APath)) then
+    begin
+      { 目录与缺失同拒（不读盘）；符号链接经 Stat 跟随由 IsFile 归类。 }
+      ANote := 'not found: ' + APath;
+      Exit(tfrNotFound);
+    end;
+    LInfo := Stat(APath);
+    AByteLen := LInfo.Size;
+    if LInfo.Size > ACap then
+    begin
+      { 超帽不读入内存（AByteLen 回实测 size；负帽走同臂）。 }
+      ANote := 'size ' + IntToStr(LInfo.Size) + ' over cap ' + IntToStr(ACap);
+      Exit(tfrTooLarge);
+    end;
+    if not TryReadFileText(APath, AText, SizeUInt(ACap)) then
+    begin
+      { 读失败仍回 Stat 实测字节数（观测值不丢）。 }
+      AText := '';
+      ANote := 'read failed: ' + APath;
+      Exit(tfrIoError);
+    end;
+    AByteLen := Length(AText);
+    AHasNul := System.Pos(#0, AText) > 0;
+    AValidUtf8 := UTF8ValidString(AText);
+    Result := tfrOk;
+  except
+    on E: Exception do
+    begin
+      AText := '';
+      ANote := 'read error: ' + E.Message;
+      Result := tfrIoError;
+    end;
+  end;
+end;
+
+{ E2-T1 写面（IRunPort 窄口追加；§31：写只经窄口）：core fs.WriteAtomic
+  （同目录临时 + fsync + rename）原子落盘；权限沿原文件 Stat.Permission
+  （新文件缺省 PermDefault）；失败即 False + ANote（调用方保 buffer 与
+  dirty 态，不静默丢字）；全程不抛。 }
+function TRuntimeBridge.FileSave(const APath, AText: string;
+  out ANote: string): Boolean;
+var
+  LPerm: TFilePermission;
+begin
+  ANote := '';
+  Result := False;
+  if APath = '' then
+  begin
+    ANote := 'save failed: empty path';
+    Exit;
+  end;
+  try
+    LPerm := PermDefault;
+    if Exists(APath) then
+      LPerm := Stat(APath).Permission;
+    WriteAtomic(APath, StringToBytes(AText), LPerm);
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      ANote := 'save failed: ' + E.Message;
+      Result := False;
+    end;
+  end;
+end;
+
+{ E2-T1：编辑器命令分词（空白/制表分隔 + 双引号分组，引号不进 argv，
+  逐字节对齐 core process.SplitCommandLine 语义）。core 该函数只存在于
+  process.pas 实现段（未导出），桥内留最小同形实现；待 core 导出后回退
+  单源（反哺队列 E2-T1-1，见报告）。 }
+function BridgeSplitCommandLine(const S: string): TStringArray;
+var
+  I, J, Start, N: Integer;
+  LInQ: Boolean;
+begin
+  Result := nil;
+  SetLength(Result, 0);
+  N := 0;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    while (I <= Length(S)) and (S[I] in [' ', #9]) do
+      Inc(I);
+    if I > Length(S) then
+      Break;
+    Start := I;
+    LInQ := False;
+    while I <= Length(S) do
+    begin
+      if S[I] = '"' then
+        LInQ := not LInQ
+      else if (not LInQ) and (S[I] in [' ', #9]) then
+        Break;
+      Inc(I);
+    end;
+    Inc(N);
+    SetLength(Result, N);
+    Result[N - 1] := '';
+    for J := Start to I - 1 do
+      if S[J] <> '"' then
+        Result[N - 1] := Result[N - 1] + S[J];
+  end;
+end;
+
+{ E2-T1 外部编辑器回退（IRunPort 窄口追加；机械面，裁决在 TUI 侧
+  ExternalEditDecide）：编辑器命令 $VISUAL > $EDITOR > 'vi'
+  （BridgeSplitCommandLine 解析 argv，TryLookPath 解析可执行）；临时副本 0600
+  （内容 = ASeedText，原文件不动，与目标同目录便于编辑器就地解析）；
+  运行经 core process Command(...).Status（stdio 三流继承 = 交互式编辑器
+  直连终端 + 真实退出码）；结束后只做机械探测（退出码 / 原文件 stale
+  (size+mtime) / 新文超帽 / 新文含 NUL 或非 UTF-8），不做裁决；无论成败
+  都删临时件；只有「无编辑器 / 种子建不出」才 False，编辑器跑了（哪怕
+  非零退出）即 True；全程不抛。 }
+function TRuntimeBridge.ExternalEditRun(const APath, ASeedText: string;
+  ACap: Int64; out ANewText: string; out AExitCode: Integer;
+  out AStale, ANewOverCap, ANewBad: Boolean; out ANote: string): Boolean;
+const
+  { 临时副本权限 0600：core fs 权限位是八进制字面量的十六进制书写
+    （PermDefault = $1A4 = 0644），故 0600 = $180（= 6 shl 6 = 384）。 }
+  kSeedPerm = TFilePermission($180);
+var
+  LEditor, LExe, LDir, LPattern, LTempPath: string;
+  LArgv, LArgs: TStringArray;
+  LBefore, LAfter: TFileInfo;
+  LSeed: TBytes;
+  LTempFile: IFile;
+  LOut: TProcessOutput;
+  LHad, LNow: Boolean;
+  LSize, LWritten: Int64;
+  LChunk: SizeUInt;
+  LI: Integer;
+begin
+  { 安全缺省（AExitCode = -1 = 未跑）：早退分支也留可判读回包。 }
+  ANewText := '';
+  AExitCode := -1;
+  AStale := False;
+  ANewOverCap := False;
+  ANewBad := False;
+  ANote := '';
+  Result := False;
+  LTempPath := '';
+  LHad := False;
+  LBefore := Default(TFileInfo);
+  try
+    try
+      { (1) 编辑器命令：空值视同未设（$VISUAL="" 不吞 $EDITOR）。 }
+      if (not TryGetEnv('VISUAL', LEditor)) or (LEditor = '') then
+        if (not TryGetEnv('EDITOR', LEditor)) or (LEditor = '') then
+          LEditor := 'vi';
+      LArgv := BridgeSplitCommandLine(LEditor);
+      if Length(LArgv) = 0 then
+      begin
+        ANote := 'external edit: no editor';
+        Exit;
+      end;
+      if not TryLookPath(LArgv[0], LExe) then
+      begin
+        ANote := 'external edit: editor not found: ' + LArgv[0];
+        Exit;
+      end;
+
+      { (2) 原文件前像（stale 判据 = 在席性 + size + mtime；缺席即缺席态）。 }
+      LHad := Exists(APath);
+      if LHad then
+        LBefore := Stat(APath);
+
+      { (3) 临时副本 0600：TempFile 同目录 O_EXCL 取唯一名（它按 PermDefault
+          建，故先 chmod 收紧再写内容——种子落盘前已是 0600）；原文件零触碰。 }
+      LDir := FsPathDir(APath);
+      if LDir = '' then
+        LDir := GetTempDir;
+      LPattern := '.code888-edit-' + FsPathBase(APath) + '.';
+      LTempFile := TempFile(LDir, LPattern);
+      LTempPath := LTempFile.Name;
+      Chmod(LTempPath, kSeedPerm);
+      LSeed := StringToBytes(ASeedText);
+      LWritten := 0;
+      while LWritten < Int64(Length(LSeed)) do
+      begin
+        LChunk := LTempFile.Write(LSeed[Integer(LWritten)],
+          SizeUInt(Length(LSeed)) - SizeUInt(LWritten));
+        if LChunk = 0 then
+        begin
+          ANote := 'external edit: seed write failed';
+          Exit;
+        end;
+        Inc(LWritten, Int64(LChunk));
+      end;
+      LTempFile.Sync;
+      LTempFile.Close;
+      LTempFile := nil;
+
+      { (4) 运行：argv = 编辑器自带参数 + 临时件路径。stdio 三流显式 stInherit
+          （core 默认即继承）：交互式编辑器直连终端，挂起/恢复归调用方；
+          Status 只等退出不抓输出 → 拿真实退出码（psExited=退出码 /
+          psSignaled=信号号，均为可判事实）。 }
+      SetLength(LArgs, Length(LArgv));
+      for LI := 1 to Length(LArgv) - 1 do
+        LArgs[LI - 1] := LArgv[LI];
+      LArgs[Length(LArgv) - 1] := LTempPath;
+      LOut := Command(LExe).Args(LArgs).Stdin(stInherit).Stdout(stInherit)
+        .Stderr(stInherit).Status;
+      AExitCode := LOut.ExitCode;
+      ANote := 'external edit: editor exit ' + IntToStr(AExitCode);
+      { 编辑器跑了即「可执行」（非零退出属裁决素材，不是执行失败）。 }
+      Result := True;
+
+      { (5) 机械探测（不做裁决）。 }
+      LNow := Exists(APath);
+      if LHad <> LNow then
+        AStale := True
+      else if LNow then
+      begin
+        LAfter := Stat(APath);
+        AStale := (LAfter.Size <> LBefore.Size) or
+          (LAfter.ModTime <> LBefore.ModTime);
+      end;
+      if not Exists(LTempPath) then
+        ANote := ANote + '; temp copy gone'
+      else
+      begin
+        LSize := FileSize(LTempPath);
+        if LSize > ACap then
+        begin
+          { 超帽不读入内存：ANewText 置空 + 旗标置位（裁决侧只认旗标）。 }
+          ANewOverCap := True;
+          ANote := ANote + '; new text over cap';
+        end
+        else if TryReadFileText(LTempPath, ANewText, SizeUInt(ACap)) then
+          ANewBad := (System.Pos(#0, ANewText) > 0) or
+            (not UTF8ValidString(ANewText))
+        else
+          ANote := ANote + '; temp read failed';
+      end;
+    except
+      on E: Exception do
+      begin
+        { 失败形状收敛（不抛）：编辑器已跑则保 True（探测缺口只入 note）。 }
+        if Result then
+          ANote := ANote + '; probe: ' + E.Message
+        else
+          ANote := 'external edit: ' + E.Message;
+      end;
+    end;
+  finally
+    { 无论成败都删临时件（原文件从未改名/删除）。 }
+    if LTempPath <> '' then
+      DeleteFile(LTempPath);
   end;
 end;
 

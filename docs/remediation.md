@@ -9229,14 +9229,22 @@ git status --short && git worktree list
   - 口径：开发直接消费最新 nextpas.core `main`；`NEXTPAS_CORE.rev` 只记「最近一次全量验证通过的 rev/date」（非构建门限；门的三分工与刷新口令见 `nextpas-core-bridge.md` §2.4）。E2-0 基线行已同步本口径。
   - 跟进验证（本 Plan 的编译基线即最新 main）：解包树 `865e00673d` 上 `make FULL=1 test` 全量绿（40 套件 2235/0/6，rc=0；含 `test_syntax` 9/0/0、`test_editor` 17/0/0），sibling 检出 `2569a31c68` 上两套 26/0/0；记录已由 `make core-record` 刷新到该 rev。
   - 结论：最新 core main 满足 T1–T8 现存依赖门面（`fs.WriteAtomic` / `process` 全族 / `tui.widget.syntax` 三高亮器），**本轮无需 core 反哺**；后续落码按同口径编译，core 缺能力时才按 AGENTS.md#7 开 worktree 反哺。
-- 待执行（E2-3 波序）：W1a T1 装配收口 → W2 T2 热路径 / T4 光标选区文件语义 / T5 度量与门禁 / T7 结构卫生 → T8 门测基准收尾 → E2-4 九步最终验收（T5 五轮中位数在 T1–T4 落地后）。
+- **W1a T1 装配收口（编辑态机 + 会话编辑子面 + loop 泵 + render 消费）：已完成（2026-10-16，R20）**
+  - 四裁决落码（CONTRACT §E1.1，书面先行）：①写入路径 = 分支 A——扩窄口，窄口只报事实（verdict/dirty 枚举留 TUI），原子写在**桥内**经 `nextpas.core.fs.WriteAtomic` 兑现；拒分支 B（叶子直引 fs 写面）；②渲染消费 = 分支 A——`render` 单元级函数 `TuiEditorLineTokens` 直调 `UpgradeTokens` 接既有 `TTuiToken` 行流，`TokensCached` 不动（scrollback 行号与文档行号不同源）；③产品面承载 = 右栏文件窗编辑页——`Enter`（原 `fpoPreview` 死胡同）改名 `fpoActivate` 出 `efFileOpen`，四页只读语义与预览封顶原样；④core 七值 → TUI 七值映射（`tkDirective→tkType`）。
+  - 新增单元：`code888.tui.editor.filestate`（编辑器纯态机：打开裁决/归一/行切分/页顶跟随/键路决策/保存生命周期/外部编辑/升级泵；零 I/O、零线程、零 app 域依赖，S2 域）+ `code888.tui.session.editor`（`TEditorPageCtl`：键先问、生命周期转发、页头/正文行 token/光标块/页脚渲染，session 域）。契约补注 `EditorPageTop`/`FollowCursor`——`FTopRow` 唯一写者，光标不再走出窗口（原 §E1.3 API 只有读口，属落码中发现并补齐的契约洞）。
+  - 装配面：`port.pas` 三窄口方法（`IWorkspacePort.ReadFileText` / `IRunPort.FileSave` / `IRunPort.ExternalEditRun`）+ `runtimeport.pas` 桥实现 + `tuitest.fakeport.pas` 真源替身；`loop.pas` `EffectToPort` 三分支接窄口（窄口缺席 fail-closed：状态行/页脚行文，不静默）+ `OnTick` 升级泵（提交 → 取件 → 五校验 → 分片推进）；`render.pas` 消费面（`kTuiEditorTokenCap = 256` 单行帽）。
+  - 证据：`test_editor` **29/0/0**（本轮新增 12 腿：filestate 纯面 9 + token 消费 1 + 装配腿 1 + 无窄口 fail-closed 1；红触发先红后绿——`TestLoopEditorNoPort` 首版按「全窄口 nil」写，撞上 `EffectToPort` G12 全 nil 守卫后改「留一个窄口」才成立，属真缺陷暴露）；只读回归 `test_loop` 92/0/0、`test_session` 234/0/0、`test_input` 15/0/0；A1 判据命中（`render.pas:386 UpgradeTokens` + `loop.pas:1191 HighlightQueueSubmit`）。
+  - 性能（探针 `probes/e2t1_editor_perf_probe.lpr`，日志 `build/logs/e2t1-perf.log`，`-O1` 与 Makefile 同 flags，预热 4 取样 20）：①10k 行（243 780 字节、视口 200×60）**冷开首屏 7.07ms、p50 5.51ms**（上限 16ms ✓；升级面真建成、前沿 -1、泵活跃——判据走的是真路径）；②保存侧 TUI 工作量 p50 ≈ 1µs ✓、保存后帧 p50 2.8ms ✓、泵单拍 p50 24µs（24 拍前沿 -1→1535，泵真推进）✓；③真盘补测（同 `runtimeport.FileSave` 口径：`Exists/Stat` + `StringToBytes` + `WriteAtomic`）：**盘上目录 p50 8.1ms**（与会话生命周期合成 9.6ms / max 20.5ms）、**tmpfs 同路径 p50 0.31ms** → 该量随目标盘而变，非 TUI 侧工作量；同时证实 `WriteAtomic` 形态 = 建临时件 + 写满 + 文件 fsync + rename + 目录 fsync。
+  - 后续项（登记不落码）：**保存异步化**（大文件落慢盘时该帧可延迟半个到 1 个帧预算；③ 段实证，T2 落「写移出 TUI 线程 / 完成回调」）；BOM/CRLF 保真（§E1.6 已列）；启动即列 session/workspace root；T2 行表增量 / T4 光标选区文件语义 / T7 结构卫生；core 反哺 **E2-T1-1**：`SplitCommandLine` 在 core 仅实现私有（桥侧过渡 `BridgeSplitCommandLine`），待 core 出面后收敛（AGENTS.md#7 开 worktree）。
+  - §4.2 悬空指针裁决：`nextpas-core-bridge.md` §4.2 的 E-EDITOR 注「见 §E1」现解析到本仓 CONTRACT §E1（该节已落），**无需改文**。
+- 待执行（E2-3 波序）：W2 T2 热路径（含保存异步化） / T4 光标选区文件语义 / T5 度量与门禁 / T7 结构卫生 → T8 门测基准收尾 → E2-4 九步最终验收（T5 五轮中位数在 T1–T4 落地后）。
 
 ## 附录 E2-A 不确定项（标 `[未验证]`，不得当事实）
 
 - 全量 `make test`/`bench-check` 本轮[未重跑]（Plan 落盘轮，重型随 Wave1-3；单体以 Wave 内实测为准）。
 - `check-modules/check-duplication` 本轮[未重跑]（终稿以 T7 落盘实测为准）。
 - 现行 tests 全量套件/条目以 ROADMAP §8 为准（本章引用快照不复述为现行断言）。
-- `TSyntaxDoc` 内部行存、`TInputEditor.RenderContent` 行级增量、`WriteAtomic` fsync/rename、`RECENT_MAX/PumpTail` 沿用 D 章口径本轮不重断言（T1/T2 落码复核定分支）。
+- `TSyntaxDoc` 内部行存、`TInputEditor.RenderContent` 行级增量、`RECENT_MAX/PumpTail` 沿用 D 章口径本轮不重断言（T1/T2 落码复核定分支）。`WriteAtomic` fsync/rename **已复核并出量**（T1 ③ 段：形态 = 建临时件 + 写满 + 文件 fsync + rename + 目录 fsync；243KB 盘上 p50 8.1ms / tmpfs p50 0.31ms），从本清单移出。
 - 真实 buffer owner（identity 分配/行表/视口/tick/线程化）、`session.paste` 拒绝/pending、`Notify` 调用方接线、首饰双写互斥性、yaml 错位意图归属待 T1-T4 落码复核。
 - 对照仓行号为 2026-10-16 只读快照（grok/codex/opencode main 演进后漂移，语义以本章 + `reference-codebases.md` 为准）。
 

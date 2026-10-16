@@ -294,7 +294,7 @@ const
   CODE888_TUI_FILE_PREVIEW_MAX_ROWS = 32;
   CODE888_TUI_FILE_PREVIEW_MAX_BYTES = 32768;
   CODE888_TUI_FILE_FLATTEN_MAX = 100000;
-  // E-EDITOR 文件编辑与高亮配额（复用单源：editor.file 打开门 + editor.highlight
+  // E-EDITOR 文件编辑与高亮配额（复用单源：editor.doc 打开门 + editor.highlight
   // 双帽 + editor.paste 占位阈 + editor.undo 深度共用；高亮三帽锚 codex
   // MAX_HIGHLIGHT_BYTES/LINES/LINE_BYTES；undo 深度锚 grok 100；改值先改 pin，
   // 见 version CONTRACT §5）
@@ -304,6 +304,9 @@ const
   CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES = 4096;
   CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES = 4096;
   CODE888_TUI_UNDO_MAX_DEPTH = 100;
+  // E2-T1 高亮泵分片步长（复用单源：loop tick 每拍推进的 clean 前沿行数；
+  // T2 收敛为时间预算；改值先改 pin，见 version CONTRACT §5）
+  CODE888_TUI_EDIT_HIGHLIGHT_SLICE = 64;
 
 function Code888VersionLine: string;
 

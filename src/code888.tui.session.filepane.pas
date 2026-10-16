@@ -5,8 +5,9 @@
   （不入 TTuiState），本单元只执行。
 
   持有什么：上列（FTab/FCollapsed/FFilter/FShowHidden/FSel/FTop/FGen/
-  FEntries/FSource/FRect/FHit）。数据由 SetEntries 注入（会话根相对
-  路径串 + IsDir 平行数组，bridge ListDir 回调），改过滤串只从源重算。
+  FEntries/FSource/FRect/FHit/FBase）。数据由 SetEntries 注入（会话根相对
+  路径串 + IsDir 平行数组，bridge ListDir 回调），列举基由 SetBase 同源注入
+  （E2-T1 激活行时组窄口路径用），改过滤串只从源重算。
   不持有什么：reducer 状态（页签在会话私有态，不进 TTuiState）；
   补全/抽屉/模态/确认四类浮层开合（调用方按 TFilePaneOverlayState 传入）；
   编辑器/主题之外的渲染器（主题借用）。
@@ -56,6 +57,10 @@ type
     { ── 数据面（loop/桥注入；首帧默认 tabFiles）── }
     procedure SetEntries(const ANames: array of string;
       const AIsDir: array of Boolean; AGeneration: Int64);
+    { E2-T1：列举基（与 SetEntries 同源注入——同一 efNeedDirList 回包的
+      ABase）。激活文件行时经 `PathJoin2(FBase, 条目名)` 组出交窄口的
+      相对路径，桥侧按同一基解析，故两侧永不出现「基不同」的错位。 }
+    procedure SetBase(const ABase: string);
     procedure SetTab(ATab: TSideTab);
     function Tab: TSideTab;
     function TabOrd: Integer;
@@ -141,6 +146,8 @@ type
     FEntryDir: array of Boolean;
     FSource: array of string;
     FSourceDir: array of Boolean;
+    { E2-T1：列举基（会话注入；激活行组相对路径用，见 SetBase）。 }
+    FBase: string;
     FRect: TRect;
     function ClampSel(AMax: Integer): Integer;
     { FM-F：装配指纹（FGen + 条目数 + 选中 + 窗首 + 视口高 +
@@ -153,6 +160,8 @@ implementation
 uses
   nextpas.core.checksum.fnv64,
   nextpas.core.text.utf8,
+  { E2-T1：激活行组路径用 `PathJoin2`（纯串拼接，非 I/O；桥侧同一基解析） }
+  nextpas.core.fs,
   code888.tui.session.view.panel;
 
 constructor TFilePaneCtl.Create(const ATheme: TSessionTheme);
@@ -176,6 +185,7 @@ begin
   FEntryDir := nil;
   FSource := nil;
   FSourceDir := nil;
+  FBase := '';
   FRect := Default(TRect);
 end;
 
@@ -205,6 +215,11 @@ begin
   end;
   FHasError := False;
   Refilter;
+end;
+
+procedure TFilePaneCtl.SetBase(const ABase: string);
+begin
+  FBase := ABase;
 end;
 
 procedure TFilePaneCtl.SetTab(ATab: TSideTab);
@@ -679,12 +694,23 @@ begin
         ToggleSel;
         Exit(0);
       end;
-    fpoPreview:
+    fpoActivate:
       begin
-        { 只读预览：行渲染已在文件页可见；此处仅消费键防穿透，
-          不开新 overlay、不调窄口（D21 写经窄口，预览只读）。 }
         AHandled := True;
-        Exit(0);
+        { E2-T1：目录行折叠/展开（只读语义不变）；文件行出 efFileOpen。
+          TUI 不自读不自写——路径交 loop 经 runtime 窄口读回
+          （CONTRACT §31 写经窄口 + §E1.5 装配表）。越界/空表只吞键。 }
+        if (FSel < 0) or (FSel >= System.Length(FEntries)) then
+          Exit;
+        if FEntryDir[FSel] then
+          ToggleSel
+        else
+        begin
+          AEffects[0].Kind := efFileOpen;
+          AEffects[0].Payload := PathJoin2(FBase, FEntries[FSel]);
+          Result := 1;
+        end;
+        Exit;
       end;
     fpoFilter:
       begin
