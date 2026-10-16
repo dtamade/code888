@@ -131,15 +131,39 @@ def render_screen(data: bytes) -> list:
     return ["".join(row).rstrip() for row in scr]
 
 
+# --- 依赖相位同步（刀 25） ---------------------------------------------
+# 补全面板在按键事件的下一拍才构建：'行'+Tab 同批注入时 Tab 看不见面板 →
+# 什么也不采纳（2026-10-17 04:51 round6-zh 假红即外部编译风暴延迟一次
+# 迭代/按键帧，把相邻相位并成一批连发）。带面板/菜单依赖的相位用 wait
+# 谓词同步：写入前先等屏幕内容成立，慢机与高负载下不再有假红。
+# 上限内仍不成立则照常写入——真故障由后续断言报红，不被这里掩盖。
+_PHASE_WAIT_TIMEOUT = 10.0   # 自相位计划时刻起的最长等待（秒）
+
+
+def _screen_text(data: bytes) -> str:
+    return "\n".join(render_screen(data))
+
+
+def _phase_wait_ok(wait, data: bytes) -> bool:
+    """wait: 字符串（整屏包含）或 (整屏文本)->bool 谓词。"""
+    if wait is None:
+        return True
+    txt = _screen_text(data)
+    return bool(wait(txt)) if callable(wait) else (wait in txt)
+
+
 def run_tui(
     home: str,
-    phases: list[tuple[float, bytes]],
+    phases: list[tuple],
     idle_after: float = 3.0,
     expect_exit: bool = True,
 ) -> bytes:
     """启动 TUI，按时间表注入按键（秒 → 字节流），等退出；返回全部 PTY 输出。
 
-    phases: 每项 (自启动起秒数, 写入字节)；最后一项写完后最多等 idle_after。
+    phases: 每项 (自启动起秒数, 写入字节[, wait])；最后一项写完后最多等
+    idle_after。wait 为字符串（整屏包含）或 (整屏文本)->bool 谓词：写入前
+    先等它成立（上限 _PHASE_WAIT_TIMEOUT 秒）——面板/菜单类相位必须用它
+    同步（Tab 采纳、菜单选择），防止慢机/高负载下按键并批先于面板就绪。
     phase 偏移须严格递增（绝对秒数）——非递增会被同批连发（历史踩坑：8.4
     错写成相对间隔，enter/alt-up/quit 在 t=6 一起灌入形成竞态）。
     """
@@ -166,9 +190,17 @@ def run_tui(
     written = 0
     while written < len(phases) or time.time() - start < phases[-1][0] + idle_after:
         now = time.time() - start
-        while written < len(phases) and now >= phases[written][0]:
-            os.write(fd, phases[written][1])
-            written += 1
+        if written < len(phases):
+            t_i, bytes_i = phases[written][0], phases[written][1]
+            wait_i = phases[written][2] if len(phases[written]) > 2 else None
+            # 一次迭代只写一个相位：慢机上一次延迟迭代曾把相邻相位并批连发
+            if now >= t_i and (
+                wait_i is None
+                or now >= t_i + _PHASE_WAIT_TIMEOUT
+                or _phase_wait_ok(wait_i, data)
+            ):
+                os.write(fd, bytes_i)
+                written += 1
         try:
             import select
 
@@ -310,13 +342,14 @@ def main(argv=None) -> int:
         # 轮 3：输入框自动补全（S33）——'./scr' 路径候选 → Tab 补全目录
         # 'scripts/' → 输入 'smo'（触发下一层目录列举）→ Tab 补全文件 →
         # Enter 提交回显（scrollback 出现完整路径）
+        # 两处 Tab 都带候选谓词：面板未渲染前不注入（刀 25 同步）
         d3 = run_tui(
             home,
             [
                 (2.5, b"./scr"),
-                (2.9, b"\t"),
+                (2.9, b"\t", "scripts"),
                 (3.3, b"smo"),
-                (3.6, b"\t"),
+                (3.6, b"\t", "smoke_tui.py"),
                 (4.2, b"\n"),
                 (6.5, b"/quit\n"),
             ],
@@ -416,14 +449,23 @@ def main(argv=None) -> int:
             ("en", "ex", "Explain what this code does"),
             ("ja", "説明して", "このコードを説明して"),
         ]
+        def _composer_has(txt):
+            def _p(scr):
+                return any(
+                    l.lstrip().startswith("❯") and txt in l
+                    for l in scr.splitlines()
+                )
+
+            return _p
+
         for lang, kw, expect in cases:
             print("PHASE round6-" + lang, flush=True)
             d6 = run_tui(
                 temp_home6,
                 [
                     (2.5, kw.encode()),
-                    (3.0, b"\t"),
-                    (4.0, b"\n"),
+                    (3.0, b"\t", expect),                 # 面板出现候选后才采纳
+                    (4.0, b"\n", _composer_has(expect)),  # composer 整体替换后才发送
                     (7.0, b"/quit\n"),
                 ],
             )
