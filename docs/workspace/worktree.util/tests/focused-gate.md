@@ -30,6 +30,8 @@
 | resolve tool path | env 覆盖优先；PATH 命中绝对；全失败回原名 | §3.3 |
 | tool paths | git/df 非空（不钉值） | §2 |
 
+> **口径注记**：上表 5 = 本门测**规范条目**（设计态）；实现态执行 = `tests/workspace/worktree.util/test_worktree_util.lpr`（2026-10-15 `grep -c T.Test(` 复验 5，与表行一一对应；2026-10-15 实跑 `build/bin/test_worktree_util` 5/0/0（R60 round-60-verify.log）；实测以 `make test-worktree-util` 为准）。两者不混算。
+
 ---
 
 ## 3. 历史红记录

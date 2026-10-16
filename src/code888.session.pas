@@ -20,6 +20,7 @@ uses
   nextpas.core.base,
   nextpas.core.git.intf,
   code888.session.core,
+  code888.session.export,
   code888.session.index,
   code888.session.project,
   code888.session.checkpoint,
@@ -74,6 +75,19 @@ type
   TCheckpointArray = code888.session.checkpoint.TCheckpointArray;
   TCheckpointManager = code888.session.checkpoint.TCheckpointManager;
 
+// —— 类型透传（export，Y-T1 分页导出；调用方经门面取用，不直连 export）——
+type
+  TShareMode = code888.session.export.TShareMode;
+  TExportDestination = code888.session.export.TExportDestination;
+
+// —— 枚举值透传（export）：Pascal 枚举标识符不随类型别名透传
+const
+  smManual: TShareMode = code888.session.export.smManual;
+  smAuto: TShareMode = code888.session.export.smAuto;
+  smDisabled: TShareMode = code888.session.export.smDisabled;
+  edFile: TExportDestination = code888.session.export.edFile;
+  edLink: TExportDestination = code888.session.export.edLink;
+
 // —— 枚举值透传（migration）：Pascal 枚举标识符不随类型别名透传，
 // TUI 经本门面取 smo*，不直连 migration（B113 薄转发；零拷贝常量单源）
 const
@@ -89,11 +103,12 @@ function SessionLifeToStr(L: TSessionLife): string; inline;
 function IsValidSessionId(const AId: string): Boolean; inline;
 procedure RequireValidSessionId(const AId, ACtx: string); inline;
 function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession; inline;
-function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession; inline;
+{ S-T5 写路径增量：fork 经 ForkSessionEx 单 upsert 点（失败降级读侧重建，不抛） }
+function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession;
 { F-series Wave 4a: 命名 fork 薄转发（ATitle='' 即默认 Title+' (fork)'；实现单源 core） }
 function ForkSessionEx(const AHome, ASourceId, ABeforeMessageId, ATitle: string): TSession;
-{ F-series Wave 1c/1d: 分支查询与预览薄转发（实现单源 core；TUI 经本门面取用，不直连 core） }
-function ListForkChildren(const AHome, AWorkspaceKey, AParentId: string): TSessionMetaArray; inline;
+{ F-series Wave 1c/1d: 分支查询与预览薄转发（实现单源 index 快照；TUI 经本门面取用，不直连 core） }
+function ListForkChildren(const AHome, AWorkspaceKey, AParentId: string): TSessionMetaArray;
 type
   TForkPreview = code888.session.core.TForkPreview;
 function ForkPreview(const AHome, ASourceId, ABeforeMessageId: string; out P: TForkPreview): Boolean; inline;
@@ -102,7 +117,7 @@ function ListSessions(const AHome, AWorkspaceKey: string; AIncludeHidden: Boolea
 function ListSessionsRecent(const AHome, AWorkspaceKey: string; ALimit: Integer; AIncludeHidden: Boolean = False): TSessionMetaArray; inline;
 procedure SortSessionsByUpdatedDesc(var Arr: TSessionMetaArray); inline;
 function FindRecentSessionId(const AHome, AWorkspaceKey: string): string; inline;
-function CreatePersistedSession(const AHome, ARoot, AId: string): TSession; inline;
+function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;
 function SessionExists(const AHome, AWorkspaceKey, ASessionId: string): Boolean; inline;
 function OpenOrCreateSession(const AHome, ARoot, ASessionId: string): TSession; inline;
 function NewSessionId: string; inline;
@@ -123,6 +138,14 @@ function SessionEventListPaged(const AHome, AWorkspaceKey, ASessionId: string;
   out AMore: Boolean): TStringArray;
 { S-T6 健康快照薄转发（实现单源 index；只读） }
 function SessionIndexHealth(const AHome, AWorkspaceKey: string): TSessionIndexHealth;
+{ Y-T1 导出分页薄转发（实现单源 export；limit<=0 即全量；旧全量入口保留） }
+function ExportSessionToJson(const AHome, ASessId: string;
+  ASanitize: Boolean; ADestination: TExportDestination;
+  AMode: TShareMode; out AJson, AErr: string): Boolean;
+function ExportSessionToJsonPaged(const AHome, ASessId: string;
+  ASanitize: Boolean; AAfterSeq: Int64; ALimit: Integer;
+  out ANextSeq: Int64; out AMore: Boolean; out ATotal: Integer;
+  out AJson, AErr: string): Boolean;
 { 三字段窄投影（内部经 session.index 派生缓存，缺失/损坏自动重建；
   字符串赋值引用计数零字符拷贝，单次预分配线性投影） }
 function TrySessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;
@@ -209,9 +232,10 @@ begin
   Result := code888.session.core.LoadSession(AHome, AWorkspaceKey, ASessionId);
 end;
 
-function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession; inline;
+function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession;
 begin
-  Result := code888.session.core.ForkSession(AHome, ASourceId, ABeforeMessageId);
+  { S-T5 单 upsert 点：经 ForkSessionEx 收口，upsert 仅一处 }
+  Result := ForkSessionEx(AHome, ASourceId, ABeforeMessageId, '');
 end;
 
 function ForkSessionEx(const AHome, ASourceId, ABeforeMessageId, ATitle: string): TSession;
@@ -219,21 +243,44 @@ var
   WKey: string;
 begin
   Result := code888.session.core.ForkSessionEx(AHome, ASourceId, ABeforeMessageId, ATitle);
-  { S-T5 写路径增量：fork 成功后增量 upsert（失败降级读侧重建，不抛；
-    CreatePersistedSession 批量建档路径不接（O(n²) 写放大），读侧重建覆盖） }
+  { S-T5 写路径增量：fork 成功后单 peek 单 upsert（失败降级读侧重建，不抛；
+    批量归档路径不接（逐个 upsert 即 O(n²) 写放大），读侧重建覆盖） }
   try
     WKey := Result.WorkspaceKey;
     if WKey <> '' then
-      code888.session.index.SessionIndexUpdate(AHome, WKey, Result.Id);
+      if not code888.session.index.SessionIndexUpdate(AHome, WKey, Result.Id) then
+        ; { upsert 失败降级：读侧 SessionIndexList 缺失/损坏自动重建，语义不变 }
   except
     on E: Exception do
       ;
   end;
 end;
 
-function ListForkChildren(const AHome, AWorkspaceKey, AParentId: string): TSessionMetaArray; inline;
+function ListForkChildren(const AHome, AWorkspaceKey, AParentId: string): TSessionMetaArray;
+var
+  All: TSessionMetaArray;
+  I, N: Integer;
 begin
-  Result := code888.session.core.ListForkChildren(AHome, AWorkspaceKey, AParentId);
+  Result := nil;
+  if AParentId = '' then
+    Exit;
+  { S-T5 读侧换源：复用索引快照（不再 ListSessions 全扫；缺失/损坏读侧自动重建） }
+  try
+    All := code888.session.index.SessionIndexList(AHome, AWorkspaceKey, True);
+  except
+    on E: Exception do
+      { 失败回退真源全扫（重建语义不变，不抛新错，由上层定语义） }
+      All := code888.session.core.ListSessions(AHome, AWorkspaceKey, True);
+  end;
+  N := 0;
+  SetLength(Result, Length(All));
+  for I := 0 to High(All) do
+    if All[I].ParentSessionId = AParentId then
+    begin
+      Result[N] := All[I];
+      Inc(N);
+    end;
+  SetLength(Result, N);
 end;
 
 function ForkPreview(const AHome, ASourceId, ABeforeMessageId: string; out P: TForkPreview): Boolean; inline;
@@ -266,9 +313,21 @@ begin
   Result := code888.session.core.FindRecentSessionId(AHome, AWorkspaceKey);
 end;
 
-function CreatePersistedSession(const AHome, ARoot, AId: string): TSession; inline;
+function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;
+var
+  WKey: string;
 begin
   Result := code888.session.core.CreatePersistedSession(AHome, ARoot, AId);
+  { S-T5 写路径增量：新建成功后单 peek 单 upsert（失败降级读侧重建，不抛） }
+  try
+    WKey := Result.WorkspaceKey;
+    if WKey <> '' then
+      if not code888.session.index.SessionIndexUpdate(AHome, WKey, Result.Id) then
+        ; { upsert 失败降级：读侧自动重建，语义不变 }
+  except
+    on E: Exception do
+      ;
+  end;
 end;
 
 function SessionExists(const AHome, AWorkspaceKey, ASessionId: string): Boolean; inline;
@@ -311,9 +370,18 @@ begin
   Result := code888.session.core.TryPeekSessionMeta(AHome, AWorkspaceKey, ASessionId, M, Err);
 end;
 
-function RenameSession(const AHome, AWorkspaceKey, ASessionId, ANewTitle: string): Boolean; inline;
+function RenameSession(const AHome, AWorkspaceKey, ASessionId, ANewTitle: string): Boolean;
 begin
   Result := code888.session.core.RenameSession(AHome, AWorkspaceKey, ASessionId, ANewTitle);
+  { S-T5 写路径增量：rename 成功后单 peek 单 upsert（失败降级读侧重建，不抛） }
+  if Result then
+  try
+    if not code888.session.index.SessionIndexUpdate(AHome, AWorkspaceKey, ASessionId) then
+      ; { upsert 失败降级：读侧自动重建，语义不变 }
+  except
+    on E: Exception do
+      ;
+  end;
 end;
 
 function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer; inline;
@@ -345,6 +413,23 @@ end;
 function SessionIndexHealth(const AHome, AWorkspaceKey: string): TSessionIndexHealth;
 begin
   Result := code888.session.index.SessionIndexHealth(AHome, AWorkspaceKey);
+end;
+
+function ExportSessionToJson(const AHome, ASessId: string;
+  ASanitize: Boolean; ADestination: TExportDestination;
+  AMode: TShareMode; out AJson, AErr: string): Boolean;
+begin
+  Result := code888.session.export.ExportSessionToJson(AHome, ASessId,
+    ASanitize, TExportDestination(ADestination), TShareMode(AMode), AJson, AErr);
+end;
+
+function ExportSessionToJsonPaged(const AHome, ASessId: string;
+  ASanitize: Boolean; AAfterSeq: Int64; ALimit: Integer;
+  out ANextSeq: Int64; out AMore: Boolean; out ATotal: Integer;
+  out AJson, AErr: string): Boolean;
+begin
+  Result := code888.session.export.ExportSessionToJsonPaged(AHome, ASessId,
+    ASanitize, AAfterSeq, ALimit, ANextSeq, AMore, ATotal, AJson, AErr);
 end;
 
 function ResolveProjectKeys(const AMgr: IGitManager; const ARoot: string): TProjectResolution; inline;
@@ -415,13 +500,83 @@ function TrySessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;
   AIncludeHidden: Boolean; out Err: string): TSessionBriefArray;
 var
   Found: TSessionMetaArray;
-  I: Integer;
+  LAll: TSessionMetaArray;
+  LNeedle, LNext: string;
+  I, N, LCap: Integer;
+  LMore: Boolean;
 begin
   Result := nil;
   Err := '';
   if (AHome = '') or (AWorkspaceKey = '') then
   begin
     Err := 'SessionFindBrief: empty home/workspace';
+    Exit;
+  end;
+  { Y-T2 + Y-T1：空 query 即全量分页首面（SessionIndexListPaged 首面，50 帽内；
+    与 SessionIndexFind 空即全量同源，分页形状见 Y-T1）。 }
+  if Trim(AQuery) = '' then
+  begin
+    try
+      Found := SessionIndexListPaged(AHome, AWorkspaceKey,
+        code888.session.index.kFtsRecallMax, '', LNext, LMore, AIncludeHidden);
+    except
+      on E: Exception do
+      begin
+        Err := E.Message;
+        if Err = '' then
+          Err := 'SessionFindBrief failed';
+        Exit;
+      end;
+    end;
+    SetLength(Result, Length(Found));
+    for I := 0 to High(Found) do
+    begin
+      Result[I].Id := Found[I].Id;
+      Result[I].Title := Found[I].Title;
+      Result[I].UpdatedAt := Found[I].UpdatedAt;
+    end;
+    if Length(Result) > code888.session.index.FtsCapHits(Length(Result)) then
+      SetLength(Result, code888.session.index.FtsCapHits(Length(Result)));
+    Exit;
+  end;
+  { Y-T2 对称选路：单 ListSessions 快照取总数，未达阈即走真源单快照
+    （与 CollectSearchMatches 同形：同谓词 SessionMetaMatchesQuery + 同帽
+    FtsCapHits，谓词复用不另写；小库 presence 快查直达保持）；达阈走索引缓存路。 }
+  try
+    LAll := code888.session.core.ListSessions(AHome, AWorkspaceKey, True);
+  except
+    on E: Exception do
+    begin
+      Err := E.Message;
+      if Err = '' then
+        Err := 'SessionFindBrief failed';
+      Exit;
+    end;
+  end;
+  if not code888.session.index.FtsShouldUseIndex(Length(LAll)) then
+  begin
+    LNeedle := LowerCase(Trim(AQuery));
+    N := 0;
+    for I := 0 to High(LAll) do
+      if (AIncludeHidden or (not LAll[I].Hidden)) and
+        code888.session.core.SessionMetaMatchesQuery(LAll[I], LNeedle) then
+        Inc(N);
+    LCap := code888.session.index.FtsCapHits(N);
+    SetLength(Result, LCap);
+    N := 0;
+    for I := 0 to High(LAll) do
+    begin
+      if (AIncludeHidden or (not LAll[I].Hidden)) and
+        code888.session.core.SessionMetaMatchesQuery(LAll[I], LNeedle) then
+      begin
+        Result[N].Id := LAll[I].Id;
+        Result[N].Title := LAll[I].Title;
+        Result[N].UpdatedAt := LAll[I].UpdatedAt;
+        Inc(N);
+        if N >= LCap then
+          Break;
+      end;
+    end;
     Exit;
   end;
   try
@@ -442,6 +597,10 @@ begin
     Result[I].Title := Found[I].Title;
     Result[I].UpdatedAt := Found[I].UpdatedAt;
   end;
+  { Y-T2 对称收敛：补 50 帽（与 CollectSearchMatches 同帽；空 query 全量亦帽内；
+    阈值选路见本函数头部分流，帽收敛见此尾；UUID/hex 特路保持于 FindRanked，见 Deviations）。 }
+  if Length(Result) > code888.session.index.FtsCapHits(Length(Result)) then
+    SetLength(Result, code888.session.index.FtsCapHits(Length(Result)));
 end;
 
 function SessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;
@@ -469,10 +628,14 @@ begin
   Result := code888.session.core.SessionMetaHasMessages(M);
 end;
 
-{ F-series Wave 1b/3b: 搜索匹配收集单源（一次 ListSessions 单快照 + 内存过滤；
-  空参/阈值未达即空；隐藏排除与 SessionIndexList 默认一致；帽按匹配数；
+{ F-series Wave 1b/3b: 搜索匹配收集单源（真源单快照计数，未达阈走真源单快照直扫；
+  达阈首选索引快照 + 内存过滤；索引零命中复查真源（陈旧兜底）；
+  隐藏排除与 SessionIndexList 默认一致；帽按匹配数；
   失败以 Err 返回，不抛错，由调用方定语义；谓词与 SessionIndexFind 同源
-  （core.SessionMetaMatchesQuery），互链见 CONTRACT §6.6.2 FH-C）。 }
+  （core.SessionMetaMatchesQuery），互链见 CONTRACT §6.6.2 FH-C；
+  S-T5：达阈用 SessionIndexList 快照（读侧缺失/损坏自动重建），未达阈保持真源直扫；
+  Y-T2 对称收敛：阈值只选路（索引 vs 直扫）不抑制结果，与 TrySessionFindBrief
+  同形同谓词同帽；TUI 回退保留给 Err/零命中） }
 procedure CollectSearchMatches(const AHome, AWorkspaceKey, AQuery: string;
   out AMetas: TSessionMetaArray; out AIdx: TGlobalSearchSessionHits;
   out Err: string);
@@ -480,6 +643,8 @@ var
   LAll: TSessionMetaArray;
   LNeedle: string;
   LI, N, LCap, LMatches: Integer;
+  LIdxSnap: TSessionMetaArray;
+  LUseIdx: Boolean;
 begin
   AMetas := nil;
   AIdx := nil;
@@ -487,6 +652,9 @@ begin
   if (Trim(AHome) = '') or (Trim(AWorkspaceKey) = '') or
     (Trim(AQuery) = '') then
     Exit;
+  { Y-T2 对称收敛（skeptic 对账）：阈值只选路（索引 vs 直扫）不再抑制结果——
+    未达阈走真源单快照直扫（与 TrySessionFindBrief 同形同谓词同帽，不碰 index.json）；
+    达阈首选索引快照（缺失/损坏读侧自动重建）；TUI 回退保留给 Err/零命中。 }
   try
     LAll := code888.session.core.ListSessions(AHome, AWorkspaceKey, True);
   except
@@ -498,26 +666,76 @@ begin
       Exit;
     end;
   end;
+  LUseIdx := False;
   if not code888.session.index.FtsShouldUseIndex(System.Length(LAll)) then
-    Exit;
+  begin
+    LIdxSnap := LAll;
+    LUseIdx := True;
+  end;
+  { 达阈：索引快照；失败降级真源快照（重建语义不变） }
+  if not LUseIdx then
+  begin
+    try
+      LIdxSnap := code888.session.index.SessionIndexList(AHome, AWorkspaceKey, True);
+      LUseIdx := Length(LIdxSnap) > 0;
+    except
+      on E: Exception do
+      begin
+        LIdxSnap := nil;
+        LUseIdx := False;
+      end;
+    end;
+    if not LUseIdx then
+      LIdxSnap := LAll;
+  end;
   LNeedle := LowerCase(Trim(AQuery));
   LMatches := 0;
-  for LI := 0 to System.Length(LAll) - 1 do
-    if (not LAll[LI].Hidden) and
-      code888.session.core.SessionMetaMatchesQuery(LAll[LI], LNeedle) then
+  for LI := 0 to System.Length(LIdxSnap) - 1 do
+    if (not LIdxSnap[LI].Hidden) and
+      code888.session.core.SessionMetaMatchesQuery(LIdxSnap[LI], LNeedle) then
       Inc(LMatches);
+  { S-T5 陈旧兜底：索引零命中时复查真源快照（标题经 S.Title 直写绕过 upsert
+    时索引陈旧；真源在手，零额外 IO；真零命中仍空） }
+  if LMatches = 0 then
+  begin
+    for LI := 0 to System.Length(LAll) - 1 do
+      if (not LAll[LI].Hidden) and
+        code888.session.core.SessionMetaMatchesQuery(LAll[LI], LNeedle) then
+        Inc(LMatches);
+    if LMatches = 0 then
+      Exit;
+    LCap := code888.session.index.FtsCapHits(LMatches);
+    if LCap <= 0 then
+      Exit;
+    SetLength(AMetas, LCap);
+    SetLength(AIdx, LCap);
+    N := 0;
+    for LI := 0 to System.Length(LAll) - 1 do
+    begin
+      if (not LAll[LI].Hidden) and
+        code888.session.core.SessionMetaMatchesQuery(LAll[LI], LNeedle) then
+      begin
+        AMetas[N] := LAll[LI];
+        AIdx[N] := LI;
+        Inc(N);
+        if N >= LCap then
+          Break;
+      end;
+    end;
+    Exit;
+  end;
   LCap := code888.session.index.FtsCapHits(LMatches);
   if LCap <= 0 then
     Exit;
   SetLength(AMetas, LCap);
   SetLength(AIdx, LCap);
   N := 0;
-  for LI := 0 to System.Length(LAll) - 1 do
+  for LI := 0 to System.Length(LIdxSnap) - 1 do
   begin
-    if (not LAll[LI].Hidden) and
-      code888.session.core.SessionMetaMatchesQuery(LAll[LI], LNeedle) then
+    if (not LIdxSnap[LI].Hidden) and
+      code888.session.core.SessionMetaMatchesQuery(LIdxSnap[LI], LNeedle) then
     begin
-      AMetas[N] := LAll[LI];
+      AMetas[N] := LIdxSnap[LI];
       AIdx[N] := LI;
       Inc(N);
       if N >= LCap then

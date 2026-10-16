@@ -325,6 +325,114 @@
 | 路径锁 | TC-FLOCK | 7 | P0 |
 | **合计** | — | **50** | — |
 
+> **R712 终端未知会话文案单源（2026-10-15）**：`test_tools` 277→278（+1 `terminal unknown-session single-source`：纯面全串钉住 + 真路含入落面等值；首版裸等值红转含入绿；wire 零变）。
+>
+> **R716 终端未知 op 文案单源（2026-10-15）**：`test_tools` 278→279（+1 `terminal unknown-op single-source`：纯面全串钉住 + 真路含入落面等值；首跑 PTY 双 flake 红，隔离重跑转绿；wire 零变）。
+>
+> **R718 空 content 文案单源（2026-10-15）**：`test_tools` 279→280（+1 `empty content single-source`：纯面全串钉住 + 双真路含入落面等值；首跑即绿；wire 零变）。
+>
+> **R719 越根文案单源（2026-10-15）**：`test_tools` 280→281（+1 `outside-root single-source`：纯面全串钉住 + read/write 双真路含入落面等值；首版缺 uses 红转绿；wire 零变）。
+>
+> **R772 error-quad reason 三叶单源（2026-10-16）**：`test_k8` reason 直钉（全串 + 叶消费 + 纯函数消费；wire 零变）。
+>
+> **R773 behavior-version/mcp reason 双叶单源（2026-10-16）**：`test_k8` reason 直钉（全串 + 叶消费 + 纯函数消费；wire 零变）。
+>
+> **R774 terminal-state 六叶单源（2026-10-16）**：`test_tools` +1 `terminal-state single-source`（六常量全串钉住 + 纯函数消费叶；wire 零变）。
+>
+> **R775 terminal missing-field 前缀单源（2026-10-16）**：`test_tools` +1 `terminal missing-field single-source`（前缀全串 + 纯面全串钉住；wire 零变）。
+>
+> **R776 terminal session-exists 前缀单源（2026-10-16）**：`test_tools` +1 `terminal session-exists single-source`（前缀全串 + 纯面全串钉住；wire 零变）。
+>
+> **R777 terminal create-guard 双叶单源（2026-10-16）**：`test_tools` +1 `terminal create-guard single-source`（双常量全串 + 双纯面消费叶钉住；wire 零变）。
+>
+> **R778 terminal op-failed 四叶单源（2026-10-16）**：`test_tools` +1 `terminal op-failed single-source`（四常量全串 + 四纯面钉住；wire 零变）。
+>
+> **R779 terminal op-names 六叶单源（2026-10-16）**：`test_tools` +1 `terminal op-names single-source`（六常量全串钉住；wire 零变）。
+>
+> **R780 terminal json-keys 七叶单源（2026-10-16）**：`test_tools` +1 `terminal json-keys single-source`（七常量全串钉住；wire 零变）。
+>
+> **R781 terminal err 四叶单源（2026-10-16）**：`test_tools` +1 `terminal err single-source`（四常量全串 + 四纯面消费叶钉住；wire 零变）。
+>
+> **R782 terminal input-keys 十叶单源（2026-10-16）**：`test_tools` +1 `terminal input-keys single-source`（十常量全串钉住；wire 零变）。
+>
+> **R783 exec error 六叶单源（2026-10-16）**：`test_tools` +1 `exec error single-source`（六常量全串 + 五纯面钉住；wire 零变）。
+>
+> **R784 exec cmd-validation 五叶单源（2026-10-16）**：`test_tools` +1 `exec cmd-validation single-source`（常量全串 + 纯面钉住；wire 零变）。
+>
+> **R785 exec reviewer-denied 四叶单源（2026-10-16）**：`test_tools` +1 `exec reviewer-denied single-source`（四常量全串 + 四纯面钉住；wire 零变）。
+>
+> **R786 exec denied-limit 前缀单源（2026-10-16）**：`test_tools` +1 `exec denied-limit single-source`（前缀全串 + 纯面钉住；wire 零变）。
+>
+> **R787 exec oom-exit 双叶单源（2026-10-16）**：`test_tools` +1 `exec oom-exit single-source`（三常量全串 + 双纯面钉住；wire 零变）。
+>
+> **R788 exec output-limited 双叶单源（2026-10-16）**：`test_tools` +1 `exec output-limited single-source`（双常量全串 + 纯面钉住；wire 零变）。
+>
+> **R789 exec limit-base 五叶单源（2026-10-16）**：`test_tools` +1 `exec limit-base single-source`（五常量全串钉住；wire 零变）。
+>
+> **R790 exec in-keys 双叶单源（2026-10-16）**：`test_tools` +1 `exec in-keys single-source`（双常量全串钉住；wire 零变）。
+>
+> **R791 exec cls-names 四叶单源（2026-10-16）**：`test_tools` +1 `exec cls-names single-source`（四常量全串钉住；wire 零变）。
+>
+> **R792 exec which-keys 四叶单源（2026-10-16）**：`test_tools` +1 `exec which-keys single-source`（四常量全串钉住；wire 零变）。
+>
+> **R793 exec overflow-names 三叶单源（2026-10-16）**：`test_tools` +1 `exec overflow-names single-source`（三常量全串钉住；wire 零变）。
+>
+> **R794 exec probe-names 双叶单源（2026-10-16）**：`test_tools` +1 `exec probe-names single-source`（双常量全串钉住；wire 零变）。
+>
+> **R795 exec verdict-approve 单叶单源（2026-10-16）**：`test_tools` +1 `exec verdict-approve single-source`（单常量全串钉住；wire 零变）。
+>
+> **R796 exec risk-rm 双叶单源（2026-10-16）**：`test_tools` +1 `exec risk-rm single-source`（双常量全串钉住；wire 零变）。
+>
+> **R797 exec risk-rmroot 双叶单源（2026-10-16）**：`test_tools` +1 `exec risk-rmroot single-source`（双常量全串钉住；wire 零变）。
+>
+> **R798 exec risk-disk 三叶单源（2026-10-16）**：`test_tools` +1 `exec risk-disk single-source`（三常量全串钉住；wire 零变）。
+>
+> **R799 exec risk-fork 单叶单源（2026-10-16）**：`test_tools` +1 `exec risk-fork single-source`（单常量全串钉住；wire 零变）。
+>
+> **R800 exec risk-power 三叶单源（2026-10-16）**：`test_tools` +1 `exec risk-power single-source`（三常量全串钉住；wire 零变）。
+>
+> **R801 exec risk-dropdb 单叶单源（2026-10-16）**：`test_tools` +1 `exec risk-dropdb single-source`（单常量全串钉住；wire 零变）。
+>
+> **R802 exec risk-del 双叶单源（2026-10-16）**：`test_tools` +1 `exec risk-del single-source`（双常量全串钉住；wire 零变）。
+>
+> **R803 exec risk-winfmt 双叶单源（2026-10-16）**：`test_tools` +1 `exec risk-winfmt single-source`（双常量全串钉住；wire 零变）。
+>
+> **R804 exec risk-invoke 三叶单源（2026-10-16）**：`test_tools` +1 `exec risk-invoke single-source`（三常量全串钉住；wire 零变）。
+>
+> **R805 terminal cursor-sep 单叶单源（2026-10-16）**：`test_tools` +1 `terminal cursor-sep single-source`（单常量全串钉住；wire 零变）。
+>
+> **R806 exec limit-default 四叶单源（2026-10-16）**：`test_tools` +1 `exec limit-default single-source`（四常量全串钉住；wire 零变）。
+>
+> **R807 exec limit-tail 单叶单源（2026-10-16）**：`test_tools` +1 `exec limit-tail single-source`（单常量全串钉住；wire 零变）。
+>
+> **R808 exec sandbox-unavailable 双叶单源（2026-10-16）**：`test_tools` +1 `exec sandbox-unavailable single-source`（双常量全串钉住；wire 零变）。
+>
+> **R809 exec offloaded-hint 三叶单源（2026-10-16）**：`test_tools` +1 `exec offloaded-hint single-source`（三常量全串 + 纯面钉住；wire 零变）。
+>
+> **R810 exec landlock-flag 单叶单源（2026-10-16）**：`test_tools` +1 `exec landlock-flag single-source`（单常量全串钉住；wire 零变）。
+>
+> **R811 exec landlock-ro 双叶单源（2026-10-16）**：`test_tools` +1 `exec landlock-ro single-source`（双常量全串钉住；wire 零变）。
+>
+> **R812 terminal tool-name 单叶钉住（2026-10-16）**：`test_tools` +1 `terminal tool-name single-source`（单常量全串钉住；src 零改）。
+>
+> **R813 exec cls-sep-len 双叶单源（2026-10-16）**：`test_tools` +1 `exec cls-sep-len single-source`（双常量全串钉住；wire 零变）。
+>
+> **R814 terminal caps 五叶钉住（2026-10-16）**：`test_tools` +1 `terminal caps single-source`（五常量全串钉住；src 零改）。
+>
+> **R815 fs binary-refused 单叶单源（2026-10-16）**：`test_tools` +1 `fs binary-refused single-source`（单常量全串 + 纯面全串 + 页路/全读路双真路含入落面钉住；failing-first 红转绿；wire 零变）。
+>
+> **R816 fs missing-field 单叶单源（2026-10-16）**：`test_tools` +1 `fs missing-field single-source`（单常量全串 + 纯面双全串 + read path/write path/write content 三真路含入落面钉住；failing-first 红转绿；wire 零变）。
+>
+> **R817 flock reason-texts 单源（2026-10-16）**：`test_tools` +1 `flock reason-texts single-source`（三常量全串 + 双纯面全串 + empty path 两入口/table full 两入口真路等值钉住；waiters full 真路成本高故纯面钉住；failing-first 红转绿；wire 零变）。
+>
+> **R818 fetch loopback-literal 单源（2026-10-16）**：`test_tools` +1 `fetch loopback-literal single-source`（三常量全串 + 显式门/解析后验门两腿三字面量真路正负钉住；SSRF 双门防漂移；failing-first 红转绿；wire 零变）。
+>
+> **R819 git no-repo 单源（2026-10-16）**：`test_tools` +1 `git no-repo single-source`（单常量全串 + 纯面全串 + status/diff 两入口真路含入落面钉住；failing-first 红转绿；wire 零变）。
+>
+> **R820 lsp jsonrpc-version 单源（2026-10-16）**：`test_tools` +1 `lsp jsonrpc-version single-source`（单常量全串 + request/notify 两入口真路成帧含入钉住；首覆 LspBuildRequest/LspBuildNotify；failing-first 红转绿；wire 零变）。
+>
+> **口径注记**：合计 50 = 本门测**规范用例数**（设计态）；实现态执行 = `tests/tools/test_tools.lpr` + `test_k8.lpr`（2026-10-17 合流树 `grep -c T.Test(` 复验：381 / 7；2026-10-17 合流树实跑 `build/bin/test_tools` 381/0/0 + `build/bin/test_k8` 7/0/0，见 round-835-merged-suites.log；2026-10-15 `grep -c T.Test(` 复验：281 / 7；2026-10-15 实跑 `build/bin/test_tools` 281/0/0 + `build/bin/test_k8` 7/0/0，见 round-719-full.log；R704 integer-vs-real +1，R709 阈值文面单源/整界 +1，R712 终端未知会话文面单源 +1，R716 终端未知 op 文面单源 +1，R718 空 content 文面单源 +1，R719 越根文面单源 +1；275 为 R692 值；P2-134..159 单源收敛腿与 K8 金额换算腿均在注册段内，明细以注册段为准；实测以 `make test-tools` 为准）。两者不混算。
+
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
 | 来源条款 | 覆盖用例 |
@@ -344,7 +452,7 @@
 | **D25** 目录名与 class；Phase3 必达集（GitDiff 显式占位） | TC-FUNC/DOMAIN 与 ReadFile/Git*/Write/Exec |
 | **D6** Read 并行；Write/Exec/Net/Meta 串行 | TC-EDGE-006/007, TC-DOMAIN-002 |
 | **D2** Exec 受控例外 | TC-INV-003, TC-EDGE-008 |
-| CONTRACT §6.1 E3 路径锁 | TC-FLOCK-001..007（test_tools：模式/读共享/写独占/写优先/取消超时/规范化/清槽复用；实现态 324 用例，实测 324/0/0） |
+| CONTRACT §6.1 E3 路径锁 | TC-FLOCK-001..007（test_tools：模式/读共享/写独占/写优先/取消超时/规范化/清槽复用；2026-10-17 合流树实跑 381/0/0（`grep -c T.Test(` 381 对齐）+ `test_k8` 7/0/0，见 round-835-merged-suites.log；324 为 W2 MCP 闭环时点实测值，275 为 R56 时点值，241 为 E3 落地时点值） |
 
 ### 路径锁门测（tests/tools/test_tools.lpr，E3）
 
@@ -440,6 +548,10 @@
 | TC-MCP-OAUTH-006 transport fake | fake HTTP 全程：URL/state → 交换落盘 `0600` → 拒绝进 failed → 刷新 → 驱逐 Idle |
 | TC-MCP OAuth refresh denied holds ready | 刷新被拒即 False + Ready 保持（不对称钉死） |
 | TC-MCP OAuth persist failure fails closed | 落盘失败即 False + 回 Idle（成功含持久化） |
+
+> **R752 lsp 前缀文案单源（2026-10-15）**：`test_tools` +1 `lsp-texts single-source`（三纯面全串钉住；wire 零变）。
+>
+> **R753 获取错误文案单源（2026-10-15）**：`test_tools` +1 `fetch-error-texts single-source`（五纯面全串钉住；wire 零变）。
 
 ---
 

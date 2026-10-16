@@ -545,6 +545,14 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 
 > **终端工具面（P2-3b-tool，tools/exec+assemble）**：`Terminal`（`TOOL_TERMINAL`，pcExec/seProcess/ExecCap 需确认可流式；窄槽 + 胖桥 + tlExec 三处注册，与 Exec 同位）——op 白名单入口拒（未知 op 先于未知会话判定）/ create（id 非空 + 表 32 满拒 + path 必填 + **沙箱非空门**fail-closed + 尺寸错透传）/ write（data 必填，主端直写回 written）/ read（after/max_bytes 重放，cursor+expired+state+data）/ resize / kill（树杀收尸 + **Free 即删表**，泄漏即红）/ snapshot（state+cursor+exit_code）。输出 JSON 文（Text 通道，问答面同形；data 原文不转义第二套编解码）。门测 TC-TERM-008..010 + 注册表 20 + 窄/胖绑定。
 
+> **终端未知会话文案单源（R712，2026-10-15）**：`ToolTerminal` 未知会话一处 `'unknown session: '+Id` 手写；立本单元 `kTermUnknownSessionPrefix` 叶常量唯一文本环 + `TerminalUnknownSessionText` 纯函数（同单元内，零新依赖边），同词消费 + 门测 tools 直测一腿（`test_tools` 277→278：纯面全串钉住 + 真路含入落面等值；首版裸等值红转含入绿，无 flake）；wire 零变 + 钉住腿（改前缀即红）；回归即门。
+
+> **终端未知 op 文案单源（R716，2026-10-15）**：`ToolTerminal` 未知 op 两处 `'unknown op (…)'` 手写（入口白名单拒一腿 + 尾 unreachable 兜底一腿）；立本单元 `kTermUnknownOpPrefix` 叶常量唯一文本环 + `TerminalUnknownOpText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 tools 直测一腿（`test_tools` 278→279：纯面全串钉住 + 真路含入落面等值；首跑 PTY 双 flake 红，隔离重跑转绿）；wire 零变 + 钉住腿（改前缀即红）；回归即门。
+
+> **空 content 文案单源（R718，2026-10-15）**：`ToolTodo` 索引腿一处 + `ToolPlan` 裸腿一处 `'content must not be empty'` 手写；立本单元 `kMetaContentEmptyText` 叶常量唯一文本环 + `MetaContentEmptyText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 tools 直测三腿（`test_tools` 279→280：纯面全串钉住 + 双真路含入落面等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+> **越根文案单源（R719，2026-10-15）**：`tools.fs` 三处 `'path outside logical root: '+RelPath` 手写（read/list/write 三腿）；立本单元 `kFsOutsideRootPrefix` 叶常量唯一文本环 + `FsOutsideRootText` 纯函数（同单元内，零新依赖边），三腿同词消费 + 门测 tools 直测（`test_tools` 280→281：纯面全串钉住 + read/write 双真路含入落面等值；首版缺 uses 红转绿；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
 对照：
 - codex `ApprovalStore`：跨会话 JSON 持久化，键含命令主名
 - code888：运行时内存，键含工具名 + 完整输入，更保守（未归一化 → 语义安全）
@@ -562,7 +570,7 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 ### 10.1 调用侧输入 schema 校验（S11，2026-08-15 落地）
 
 - `ValidateToolInput(spec, input): string`——按注册 schema 校验**调用侧**输入，返回错误描述，空=通过
-- 支持子集：顶层 `type=object`、`properties{field:type}`、`required[]`；未知字段放行（对既有调用宽松）；`null` 放行
+- 支持子集：顶层 `type=object`、`properties{field:type}`、`required[]`；未知字段放行（对既有调用宽松）；`null` 放行；`integer` 拒小数、`number` 接受整数（R704）
 - 纯 core.json 解析（无 IO）；对照 opencode `Tool.make` decode——**非法 → ToolFailure 不入 Invoke**
 - runtime 接线：Decide/审批通过后、Invoke 前（主 + subagent 两分支），错误落 `esExecuting`，消息前缀 `tool_input_invalid`
 
@@ -838,6 +846,363 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 > TLspCall/TLspDiagnostic` + `kLspMaxItems` 单源）；`code888.tools.lsp` 仅
 > 类型别名 + inline 薄转发，IO/传输/管理器/工具入口语义不动；`check-modules.sh`
 > tools-impl 登记 `lsp.codec`（14 叶）。
+
+## R752 lsp 前缀文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`tools.lsp.codec` LspParseResponse 六腿 `'lsp: …'` 手写（bad response json/response not object/id mismatch/message 直拼/unknown error/no result 各一腿，共享前缀），改词须六改。收敛：立本单元 `kLspPrefix` 叶常量唯一文本环 + `LspText`/`LspDetailText` 双纯函数（同单元内，零新依赖边；`tools.lsp` 门面 inline 薄转发），六腿同词消费 + 门测 tools 直测一腿（`test_tools` +1：三纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：tools 单模块（src 双文件 lsp.codec 叶 + lsp 门面转发 + tests 单文件 test_tools + CONTRACT R752 + focused-gate R752 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R753 获取错误文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`tools.fetch` FetchGateCheck 五腿手写（empty url/bad host/denied/read-only/not allowed 各一腿），改词须五改。收敛：立本单元五叶常量唯一文本环 + 五纯函数（同单元内，零新依赖边），五腿同词消费 + 门测 tools 直测一腿（`test_tools` +1：五纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：tools 单模块（src 单文件 fetch + tests 单文件 test_tools + CONTRACT R753 + focused-gate R753 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R772 error-quad reason 三叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.k8` CheckErrorQuad 三腿 reason 手写（kind/detail/source empty 各一腿），改词须三改。收敛：立本单元 `kToolErrorKindEmptyText`/`kToolErrorDetailEmptyText`/`kToolErrorSourceEmptyText` 三叶常量唯一文本环 + 三纯函数（同单元内，零新依赖边），三腿同词消费 + 门测 k8 直测钉住；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 k8 + tests 单文件 test_k8 + CONTRACT R772 + focused-gate R772 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_k8` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R773 behavior-version/mcp reason 双叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.k8` CheckBehaviorVersion/CheckMcpModelOutput 双腿 reason 手写（unknown behavior version / mcp model_output must not be empty 各一腿），改词须两改。收敛：立本单元 `kBehaviorVersionUnknownText`/`kMcpModelOutputEmptyText` 双叶常量唯一文本环 + 双纯函数（同单元内，零新依赖边），双腿同词消费 + 门测 k8 直测钉住；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 k8 + tests 单文件 test_k8 + CONTRACT R773 + focused-gate R773 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_k8` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R774 terminal-state 六叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` TerminalStateName 六腿状态名手写（starting/running/exited/killed/failed/unknown），改词须六改。收敛：立本单元 `kTermState*Text` 六叶常量唯一文本环，六腿同词消费 + 门测 tools 直测一腿（六常量全串钉住 + 纯函数消费叶）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R774 + focused-gate R774 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R775 terminal missing-field 前缀单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolTerminal 四腿 `'missing required field: …'` 手写（create 段 id/path 各一腿 + 通用段 id/data 各一腿），改词须四改。收敛：立本单元 `kTermMissingFieldPrefix` 叶常量唯一文本环 + `TerminalMissingFieldText(AField)` 纯函数（同单元内，零新依赖边），四腿同词消费 + 门测 tools 直测一腿（前缀全串 + 纯面全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R775 + focused-gate R775 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R776 terminal session-exists 前缀单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolTerminal 一腿 `'session already exists: '+Id` 手写（create 段重名拒）。收敛：立本单元 `kTermSessionExistsPrefix` 叶常量唯一文本环 + `TerminalSessionExistsText(ASessId)` 纯函数（同单元内，零新依赖边），同词消费 + 门测 tools 直测一腿（前缀全串 + 纯面全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R776 + focused-gate R776 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R777 terminal create-guard 双叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolTerminal create 段双腿手写（`terminal table full (32)` 表满拒 + `terminal create refused: no sandbox spec (fail-closed)` 无沙箱拒）。收敛：立本单元 `kTermTableFullText`/`kTermCreateRefusedText` 双叶常量唯一文本环 + 双纯函数（同单元内，零新依赖边），双腿同词消费 + 门测 tools 直测一腿（双常量全串 + 双纯面消费叶钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R777 + focused-gate R777 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R778 terminal op-failed 四叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolTerminal 四腿 op-failed 手写（create/write/resize failed 前缀 + read failed 整句），改词须四改。收敛：立本单元 `kTermCreateFailedPrefix`/`kTermWriteFailedPrefix`/`kTermReadFailedText`/`kTermResizeFailedPrefix` 四叶常量唯一文本环 + 四纯函数（同单元内，零新依赖边），四腿同词消费 + 门测 tools 直测一腿（四常量全串 + 四纯面钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R778 + focused-gate R778 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R779 terminal op-names 六叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolTerminal 六处 op 名手写（create/write/read/resize/kill/snapshot：分派比较 + 白名单拒），改名须多改。收敛：立本单元 `kTermOp*Text` 六叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（六常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R779 + focused-gate R779 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R780 terminal json-keys 七叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolTerminal JSON 键十九腿手写（id/cursor/state/written/expired/data/exit_code 七 distinct：B.Key 各腿）+ 两处状态值直拼（running/killed B.Str）。收敛：立本单元 `kTermKey*` 七叶常量唯一文本环，十九腿同词消费；状态值复用 R774 `kTermStateRunningText`/`kTermStateKilledText` 同词；门测 tools 直测一腿（七常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R780 + focused-gate R780 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R781 terminal err 四叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` 终端类五腿 EProcessError 手写（bad size 两腿 + empty session id/pump thread failed/closed 各一腿）。收敛：立本单元 `kTermErrBadSizeText`/`kTermErrEmptySessionIdText`/`kTermErrPumpFailedText`/`kTermErrClosedText` 四叶常量唯一文本环 + 四纯函数（同单元内，零新依赖边），五腿同词消费 + 门测 tools 直测一腿（四常量全串 + 四纯面消费叶钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R781 + focused-gate R781 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R782 terminal input-keys 十叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolTerminal 输入键十四腿手写（op/id/path/cwd/cols/rows/args/data/after/max_bytes 十 distinct：JsonScalarStr/Int/ObjectGet 各腿）。收敛：立本单元 `kTermInKey*` 十叶常量唯一文本环，十四腿同词消费；missing-field 纯函数入参亦同词；门测 tools 直测一腿（十常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R782 + focused-gate R782 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R783 exec error 六叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolExec 九腿错误面手写（cancelled 两腿 + exec failed 两腿 + external/foreign 各两腿 + timed out 一腿）。收敛：立本单元 `kExecCancelledText`/`kExecFailedPrefix`/`kExecFailedExternalPrefix`/`kExecFailedForeignPrefix`/`kExecTimedOutPrefix`/`kExecTimedOutSuffix` 六叶常量唯一文本环 + 五纯函数（同单元内，零新依赖边），九腿同词消费 + 门测 tools 直测一腿（六常量全串 + 五纯面钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R783 + focused-gate R783 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R784 exec cmd-validation 五叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolExec 命令校验五腿手写（missing command / chain not allowed / invalid command line / empty command name / command not found 各一腿）。收敛：立本单元五叶常量唯一文本环 + 五纯函数（同单元内，零新依赖边），五腿同词消费 + 门测 tools 直测一腿（常量全串 + 纯面钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R784 + focused-gate R784 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R785 exec reviewer-denied 四叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolExec 复核拒四腿手写（needs reviewer / reviewer unavailable / reviewer failed / rejected by reviewer 各一腿，共享 D35 后缀与 120 截断）。收敛：立本单元四叶常量唯一文本环 + 四纯函数（同单元内，零新依赖边），四腿同词消费 + 门测 tools 直测一腿（四常量全串 + 四纯面钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R785 + focused-gate R785 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R786 exec denied-limit 前缀单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolExec 限额拒四腿手写（mem/cpu/quota/oom 各一腿：`'denied: ' + ExecLimitDeniedReason(...)` 直拼）。收敛：复用本单元 `kExecDeniedPrefix` 叶常量（R784 已立，零新依赖边）+ `ExecDeniedLimitText(AWhich,AValue)` 纯函数，四腿同词消费 + 门测 tools 直测一腿（前缀全串 + 纯面钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R786 + focused-gate R786 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R787 exec oom-exit 双叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolExec 尾部分支双腿手写（OOM 具名组装 + exit 非零组装各一腿）。收敛：立本单元 `kExecOomMemSuffix`/`kExecFailedExitPrefix`/`kExecFailedExitInfix` 三叶常量唯一文本环 + `ExecOomText`/`ExecFailedExitText` 双纯函数（同单元内，零新依赖边；OOM 前缀复用 errors 单元 `OOM_ERROR_PREFIX` 跨单元常量），双腿同词消费 + 门测 tools 直测一腿（三常量全串 + 双纯面钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R787 + focused-gate R787 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R788 exec output-limited 双叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ExecOutputLimitedHint 双腿手写（`...[exec output limited at ` 前缀 + ` bytes: increase memory limit for larger buffer]` 后缀）。收敛：立本单元 `kExecOutputLimitedPrefix`/`kExecOutputLimitedSuffix` 双叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（双常量全串 + 纯面钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R788 + focused-gate R788 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R789 exec limit-base 五叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ExecLimitDeniedReason 五腿基座手写（mem/cpu/quota/oom 基座 + unknown 前缀各一腿）。收敛：立本单元 `kExecLimitMemBase`/`kExecLimitCpuBase`/`kExecLimitQuotaBase`/`kExecLimitOomBase`/`kExecLimitUnknownPrefix` 五叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（五常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R789 + focused-gate R789 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R790 exec in-keys 双叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolExec 命令输入键双腿手写（`ObjectGet('command')` / `ObjectGet('cmd')` 各一腿）。收敛：立本单元 `kExecInKeyCommand`/`kExecInKeyCmd` 双叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（双常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R790 + focused-gate R790 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R791 exec cls-names 四叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolExec 异常类名六腿手写（EAccessViolation 两腿 + EExternal/EExternalException 各一腿 + EExternal 前缀两腿）。收敛：立本单元 `kExecClsAccessViolation`/`kExecClsExternal`/`kExecClsExternalException`/`kExecClsExternalPrefix` 四叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（四常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R791 + focused-gate R791 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R792 exec which-keys 四叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ExecLimitDeniedReason 限额类别八腿手写（`'mem'`/`'cpu'`/`'quota'`/`'oom'` 分支判定四腿 + ToolExec `ExecDeniedLimitText` 调用四腿）。收敛：立本单元 `kExecWhichMem`/`kExecWhichCpu`/`kExecWhichQuota`/`kExecWhichOom` 四叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（四常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R792 + focused-gate R792 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R793 exec overflow-names 三叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` WriteExecOverflowArtifact 溢出产物命名六腿手写（LRel 前缀/目录/后缀三腿 + LDir 目录一腿 + LName 前缀/后缀两腿）。收敛：立本单元 `kExecOverflowPrefix`/`kExecOverflowDir`/`kExecOverflowSuffix` 三叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（三常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R793 + focused-gate R793 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R794 exec probe-names 双叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` 探针目标名两腿手写（landlock 预检 `TryLookPath('true')` 一腿 + bwrap 回退 `TryLookPath('bwrap')` 一腿）。收敛：立本单元 `kExecProbeTrue`/`kExecProbeBwrap` 双叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（双常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R794 + focused-gate R794 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R795 exec verdict-approve 单叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ParseReviewVerdict 复核 verdict 双腿手写（`Length('APPROVE')` 一腿 + `= 'APPROVE'` 一腿）。收敛：立本单元 `kExecVerdictApprove` 单叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（单常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R795 + focused-gate R795 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R796 exec risk-rm 双叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` IsHighRiskCommand rm 双腿手写（`Pos('rm -rf')` 一腿 + `Pos('rm -fr')` 一腿）。收敛：立本单元 `kExecRiskRmRf`/`kExecRiskRmFr` 双叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（双常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R796 + focused-gate R796 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R797 exec risk-rmroot 双叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` IsHighRiskCommand rm-root 双腿手写（`Pos('rm -r /')` 一腿 + `Pos('rm --recursive')` 一腿）。收敛：立本单元 `kExecRiskRmRoot`/`kExecRiskRmRecursive` 双叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（双常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R797 + focused-gate R797 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R798 exec risk-disk 三叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` IsHighRiskCommand 磁盘破坏三腿手写（`Pos('mkfs')` 一腿 + `Pos('dd ')`/`Pos('of=')` 组合一腿）。收敛：立本单元 `kExecRiskMkfs`/`kExecRiskDd`/`kExecRiskDdOf` 三叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（三常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R798 + focused-gate R798 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R799 exec risk-fork 单叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` IsHighRiskCommand fork 炸弹一腿手写（`Pos(':(){:|:&};:')`）。收敛：立本单元 `kExecRiskForkBomb` 单叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（单常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R799 + focused-gate R799 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R800 exec risk-power 三叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` IsHighRiskCommand 电源三腿手写（`Pos('shutdown')` 一腿 + `Pos('poweroff')` 一腿 + `Pos('reboot')` 一腿）。收敛：立本单元 `kExecRiskShutdown`/`kExecRiskPoweroff`/`kExecRiskReboot` 三叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（三常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R800 + focused-gate R800 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R801 exec risk-dropdb 单叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` IsHighRiskCommand 删库一腿手写（`Pos('drop database')`）。收敛：立本单元 `kExecRiskDropDb` 单叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（单常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R801 + focused-gate R801 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R802 exec risk-del 双叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` IsHighRiskCommand del 双腿手写（`Pos('del /s')` 一腿 + `Pos('del /f')` 一腿）。收敛：立本单元 `kExecRiskDelS`/`kExecRiskDelF` 双叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（双常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R802 + focused-gate R802 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R803 exec risk-winfmt 双叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` IsHighRiskCommand winfmt 双腿手写（`Pos('format ')` 一腿 + `Pos('remove-item')` 一腿）。收敛：立本单元 `kExecRiskFormat`/`kExecRiskRemoveItem` 双叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（双常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R803 + focused-gate R803 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R804 exec risk-invoke 三叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` IsHighRiskCommand invoke 三腿手写（`Pos('invoke-expression')` 一腿 + `Pos('iex ')` 一腿 + `Pos('rd /s')` 一腿）。收敛：立本单元 `kExecRiskInvokeExpr`/`kExecRiskIex`/`kExecRiskRdS` 三叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（三常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R804 + focused-gate R804 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R805 terminal cursor-sep 单叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` TerminalCursor 编解码冒号四腿手写（Encode 拼接两腿 + Decode `Pos`/`<>` 各一腿）。收敛：立本单元 `kTermCursorSep` 单叶常量唯一文本环，同词消费（Char/ShortString 同字面，经 Char 重载 `Pos`/`<>` 仍同词）+ 门测 tools 直测一腿（单常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R805 + focused-gate R805 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R806 exec limit-default 四叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ExecLimitDeniedReason 缺省后缀四腿手写（`, 0=default 512MB` / `, 0=default 60s` / `, 0=off` / `, 0=inherit` 各一腿）。收敛：立本单元 `kExecLimitDefaultMem`/`kExecLimitDefaultCpu`/`kExecLimitDefaultQuota`/`kExecLimitDefaultOom` 四叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（四常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R806 + focused-gate R806 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R807 exec limit-tail 单叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ExecLimitDeniedReason 尾缀四腿手写（`')： '` + 值四处重复）。收敛：立本单元 `kExecLimitTail` 单叶常量唯一文本环，四腿同词消费 + 门测 tools 直测一腿（单常量全串钉住；failing-first 红转绿）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R807 + focused-gate R807 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R808 exec sandbox-unavailable 双叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` ToolExec 沙箱不可用双腿手写（landlock confine 失败一腿 + landlock 不可用一腿）。收敛：立本单元 `kExecSandboxConfineFailed`/`kExecSandboxUnavailable` 双叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（双常量全串钉住；failing-first 红转绿）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R808 + focused-gate R808 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R809 exec offloaded-hint 三叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` 溢出落盘 hint 行内组装三腿手写（`...[exec output offloaded: ` 前缀 + ` bytes, full output at ` 中缀 + `]` 后缀）。收敛：立本单元 `kExecOffloadedPrefix`/`kExecOffloadedInfix`/`kExecOffloadedSuffix` 三叶常量唯一文本环 + `ExecOffloadedHint` 纯函数，同词消费 + 门测 tools 直测一腿（三常量全串 + 纯面钉住；failing-first 红转绿）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R809 + focused-gate R809 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R810 exec landlock-flag 单叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` Landlock 自重入规格首位 flag 一腿手写（`LSpecArgs[0] := '--landlock-confine-child'`）。收敛：立本单元 `kExecLandlockConfineFlag` 单叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（单常量全串钉住；failing-first 红转绿）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R810 + focused-gate R810 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R811 exec landlock-ro 双叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` Landlock 自重入规格 ReadOnlyRoot 位双腿手写（`'1'`/`'0'` 各一腿）。收敛：立本单元 `kExecLandlockRoOn`/`kExecLandlockRoOff` 双叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（双常量全串钉住；failing-first 红转绿）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R811 + focused-gate R811 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R812 terminal tool-name 单叶钉住（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` 终端工具名 `TOOL_TERMINAL = 'Terminal'` 既有常量无门测钉住。收敛：门测 tools 直测一腿（单常量全串钉住；既有叶，首跑即绿，属钉住）；src 零改 + wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（tests 单文件 test_tools + CONTRACT R812 + focused-gate R812 注记；src/exec 零改；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R813 exec cls-sep-len 双叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` 类名分隔与截断长七腿手写（外部/异类 `': '` 两腿 + `Copy(ACmd,1,120)` 五腿）。收敛：立本单元 `kExecClsSep`/`kExecSnippetLen` 双叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（双常量全串钉住；failing-first 红转绿）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R813 + focused-gate R813 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R814 terminal caps 五叶钉住（2026-10-16；只增不改旧节）
+
+> 范围：`tools.exec` 终端容量五叶（`kTermMaxSessions=32`/`kTermSpoolCap=1048576`/`kTermMaxCols=1024`/`kTermMaxRows=1024`/`kTermMaxReadBytes=1048576`）既有常量无门测钉住（会话表帽/环形上限/尺寸双向帽/单次重放上限）。收敛：门测 tools 直测一腿（五常量全串钉住；既有叶，首跑即绿，属钉住）；src 零改 + wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（tests 单文件 test_tools + CONTRACT R814 + focused-gate R814 注记；src/exec 零改；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿（324/0/0）+ check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R815 fs binary-refused 单叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.fs` 二进制拒收两腿手写（页路 + 全读路 `'binary file refused: '+RelPath` 各一腿），改词须两改。收敛：立本单元 `kFsBinaryRefusedPrefix` 单叶常量唯一文本环 + `FsBinaryRefusedText(ARelPath)` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 tools 直测一腿（单常量全串 + 纯面全串 + 页路/全读路双真路含入落面钉住；failing-first 红转绿）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 fs + tests 单文件 test_tools + CONTRACT R815 + focused-gate R815 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿（325/0/0）+ check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R816 fs missing-field 单叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.fs` 必填字段缺失三腿手写（read path + write path + write content `'missing required field: '+Field` 各一腿），改词须三改。收敛：立本单元 `kFsMissingFieldPrefix` 单叶常量唯一文本环 + `FsMissingFieldText(AField)` 纯函数（同单元内，零新依赖边），三腿同词消费 + 门测 tools 直测一腿（单常量全串 + 纯面双全串 + read path/write path/write content 三真路含入落面钉住；failing-first 红转绿）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 fs + tests 单文件 test_tools + CONTRACT R816 + focused-gate R816 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿（326/0/0）+ check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R817 flock 拒收文面单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.flock` 拒收文面六腿手写（`'path lock: empty path'` 两腿 TryAcquire/Acquire + `'path lock table full: '+NPath` 两腿 + `'path lock waiters full: '+NPath` 两腿），改词须各两改。收敛：立本单元 `kFlockEmptyPathReason`/`kFlockTableFullPrefix`/`kFlockWaitersFullPrefix` 叶常量唯一文本环 + `FlockTableFullReason(APath)`/`FlockWaitersFullReason(APath)` 纯函数（同单元内，零新依赖边），六腿同词消费 + 门测 tools 直测一腿（三常量全串 + 双纯面全串 + empty path 两入口真路等值 + table full 两入口真路（灌满 1024 活条目）等值；waiters full 真路须 ≥64 阻塞线程并发，门测成本过高故纯面即钉住；failing-first 红转绿）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 flock + tests 单文件 test_tools + CONTRACT R817 + focused-gate R817 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿（327/0/0）+ check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R818 fetch 回环字面量单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.fetch` 回环字面量六处手写（`'127.'`/`'::1'`/`'::ffff:127.0.0.1'` 两腿：SSRF 显式主机门 FetchIsExplicitLocalHost + 解析后验门 FetchResolvedIsLoopback），改词须两改，双门漂移即可能开洞。收敛：立本单元 `kFetchLoopbackV4Prefix`/`kFetchLoopbackV6`/`kFetchLoopbackV6Mapped` 三叶常量唯一文本环（同单元内，零新依赖边），两腿同词消费 + 门测 tools 直测一腿（三常量全串 + 显式门三字面量真路正负 + 解析后验门三字面量真路正负；failing-first 红转绿）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 fetch + tests 单文件 test_tools + CONTRACT R818 + focused-gate R818 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿（328/0/0）+ check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R819 git no-repo 文面单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.git` no-repo 拒收文面两腿手写（`'no git repository attached (root=' + root + ')'`：ToolGitStatus + ToolGitDiff），改词须两改。收敛：立本单元 `kGitNoRepoPrefix` 叶常量唯一文本环 + `GitNoRepoText(ARoot)` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 tools 直测（常量全串 + 纯面全串 + status/diff 两入口真路含入落面钉住；failing-first 红转绿）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 单文件 git + tests 单文件 test_tools + CONTRACT R819 + focused-gate R819 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿（329/0/0）+ check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R820 lsp JSON-RPC 版本文面单源（2026-10-16；只增不改旧节）
+
+> 范围：`tools.lsp.codec` JSON-RPC 版本文面两腿手写（`B.Str('2.0')`：LspBuildRequest + LspBuildNotify），改词须两改。收敛：立 codec 单元 `kLspJsonRpcVersion` 叶常量唯一文本环（同单元内，零新依赖边）+ lsp 薄转发别名（kLspPrefix 同款，门测经 lsp 面可见）两腿同词消费 + 门测 tools 直测（常量全串 + request/notify 两入口真路成帧含入钉住；两 builder 首覆；failing-first 红转绿）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tools 单模块（src 双文件 codec 叶 + lsp 别名转发 + tests 单文件 test_tools + CONTRACT R820 + focused-gate R820 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_tools` 全绿（330/0/0）+ check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
 
 ---
 

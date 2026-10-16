@@ -76,7 +76,7 @@ procedure PrintHelp;
 | `code888 turn cancel --session <id>` | **真跑（P2-40，引擎 RPC-only，零本地状态）**：`cancel --session <id>`（幂等广播：在飞打断 + 排队挂起 + 归因留痕，daemon `HandleTurnCancel` L3/T3 双路径；成功打印 `cancelled` → **0**）；UDS 缺省（`DiscoverDefaultSockPath` + 本地 token，与 jobs/breakpoint 同路径），`--addr/--port` 双给走 TCP（须成对，落单 → **1**；UDS/TCP 双臂经预载直调组同连接 auth → load → cancel——cancel 幂等可预载，与 decide/approve 仲裁禁预载不同，见 server CONTRACT §9.16）；用法错（空 Rest、缺 `--session`、域外旗 `--id/--tool/--input/--disabled/--approve/--deny`、重复/空值/未知、裸词/坏子式）→ **1**（旗标集复用 `ParseBreakpointOptions('list')` 同 strict 族，cancel 无 `--id` 开关）；不可达（socket 缺席/TCP 拒连）→ **2**，连上后远端硬错 → 缺席类 `-32602` 映 **1**（未知会话同族）其余 → **2**（`BpErrToExit` 直用；不回退本地）；非 plain `--format`/`-r/-c/-s`/`--tools`/`--local`/`--provider`/`--output-last-message`/`--allow` → **1**（同 jobs 族）；补全词表含 `turn`（选项无新增，zsh spec 钉住） |
 | `code888 session list` | **真跑（M14 codeServer888 L2）**：UDS daemon 可达 → `state/get` 列表形经 `server.udsrpc` 通道取 superset 行（plain `id status display_title` 三段；`--format json` 信封带 `"source":"daemon"`，无 `provider_name`）→ **0**；连上后远端硬错 → **2**（不回退）；socket 缺席/不可达 → 回退 D19 当前 workspace-key 本地直读（plain `provider=` 列；json `provider_name` 键，见 §7.5）→ **0**；多余位置参数/`--format jsonl` → **1** |
 | `code888 session state --session <id>` | **真跑（M14 codeServer888 L2-3）**：UDS daemon 可达 → `state/get` 单快照形经通道取快照 Doc（plain `id state msgs=N events=N`；`--format json` 信封 `{"snapshot":…,"source":"daemon"}`）→ **0**；缺席 id（远端 `-32602 unknown session`）→ **1**；其余远端硬错/渲染失败 → **2**（不回退）；socket 缺席/不可达 → 回退跨 workspace-key 全枚举本地直读（json 信封 `"source":"local"`；未知 id → **1**，损坏/不可读 → **2**）；缺 `--session`/位置参数误用/`--format jsonl` → **1** |
-| `code888 export --session <id> [--out file] [--sanitize\|--raw] [--share-link]` | **真跑（M14 codeServer888 L2-2）**：UDS daemon 可达 → `session/export` 经通道取导出 Doc（stdout 或 `--out` 落盘）→ **0**；缺席 → **1**，损坏/落盘失败 → **2**，分享门拒绝（`destination:link` 文案含 `refused`）→ **3**（连上后硬错不回退）；socket 缺席/不可达 → 本地直读同口径同码；用法错误（缺 `--session`、重复/空值、未知旗标、`--sanitize` 与 `--raw` 同传）/非 plain `--format` → **1** |
+| `code888 export --session <id> [--out file] [--sanitize\|--raw] [--share-link]` | **真跑（M14 codeServer888 L2-2）**：UDS daemon 可达 → `session/export` 经通道取导出 Doc（stdout 或 `--out` 落盘）→ **0**；缺席 → **1**，损坏/落盘失败 → **2**，分享门拒绝（`destination:link` 文案含 `refused`）→ **3**（连上后硬错不回退）；socket 缺席/不可达 → 本地直读同口径同码；用法错误（缺 `--session`、重复/空值、未知旗标、`--sanitize` 与 `--raw` 同传）/非 plain `--format` → **1**；重复 `--sanitize`/`--raw`/`--share-link` → **1**（R703 strict，`CliDuplicateText` 同词） |
 | `--format` 承诺域（B174） | `--format plain|json|jsonl` 只承诺 **analyze（全档）/doctor·session list（plain|json）/worktree（仅 plain）**；域外命令（version/tui/completion/server lsp·daemon·schema/permission rules/breakpoint 四式/jobs list/turn cancel/`-r`/`-c`/`-s`）带非 plain `--format` → **1**（B154/B166 同族：静默忽略是 bug；用法错误先于副作用，daemon 带被忽略旗标照常起服务是最锋利一腿）；显式 plain 与缺省无观测差，按 B154 口径放行；help 元命令不动；重复 `--format` → **1**（B175 strict-dup：last-wins 静默吞首值是 bug，`--profile`/`--config` 同款文案；Fmt 缺省 plain 故专用布尔守卫） |
 | `--tools`/`--allow`/`--deny` 承诺域（B176） | permission 装配面（knife-7 `--profile`/`--sandbox` + B174 `--format` 同族）。`--allow`/`--deny` 消费点是 analyze + permission rules（P2 刀 1：rules 经 `BuildAnalyzePermissionContext` 同一单源优先）；`--output-last-message` 唯一消费点仍是 analyze（纯剥离，见 analyze 行）；`--tools` 只被 analyze + server lsp/daemon 消费；域外带旗 → **1**（静默忽略使用户以为权限覆写生效其实没有；最锋利一腿：daemon 带被忽略权限旗标照常起服务）；用法错误先于副作用，与 B174 门相邻。**P3-bpcli 例外**：`breakpoint decide` 的 `--deny` 是无值开关（与 M11 `--deny <class>` 同形），`ArgsHaveBreakpointCommand` 预判为断点调用时直通子命令解析，不走 M11 提取（非断点调用 strict 路径零变，`analyze --deny bogus` 仍报未知类 → **1**，不进 prompt 烧模型） |
 | `--provider` 承诺域（B186） | 命名装配面（B176 同族）。唯一消费点是 analyze；域外带旗 → **1**（静默忽略使用户以为指定模型生效其实跑 fake）；缺值/重复 → **1**（`--profile`/`--format` 同族）；显式空 → **1**（B187：空与缺省不可区分，B162 同族，专用布尔守卫）；用法错误先于副作用 |
@@ -229,7 +229,26 @@ procedure PrintHelp;
 > 范围：cli.analyze 三处 daemon turn 提文手写（DaemonTurnAssistant 非 JSON/非对象/缺 assistant 三腿；回退哨兵/缺席判定/退出码诸腿分属它环不动）。收敛：立 analyze 叶常量 `kDaemonTurnNotJsonText` / `kDaemonTurnNotObjectText` / `kDaemonTurnMissingAssistantText` 三件唯一文本环 + 三纯函数 `DaemonTurnNotJsonText` / `DaemonTurnNotObjectText` / `DaemonTurnMissingAssistantText`（纯字面转调 inline，同单元内零新依赖边）+ `DaemonTurnAssistant` 接口导出（供门测直驱；此前实现区私有，门测不可达）+ 三腿同词消费 + 门测 phase1 纯面直测一腿（`test_phase1` 212→213：三纯函数确定 + 字面全串三钉住 + 真路三腿等值；首版门测直驱报标识符未找到，补接口导出转绿，无 flake）；wire 零变 + 钉住腿（改词即红）；回归即门。
 > 对照：沿 P2-134/135/145/146/147/148/149 前缀/取值/互斥/必需/域内/裸端口单源先例（本刀只收 daemon turn 提文三形，不断言新语义，不另立对照）。
 
-- **门测**：`test_phase1` 213/0/0。
+- **门测**：`test_phase1` 216/0/0。
+
+### 5.20 导出开关重复单源（R703，2026-10-15；§5.19 后追加，只增不改旧节）
+
+> 范围：cli.parse 三处 export 开关重复手写（ParseExportOptions `--sanitize`/`--raw`/`--share-link` 三腿；session/out 重复 + 未知/互斥/必需诸腿分属它环不动）。收敛：三腿改 `CliDuplicateText` 同词消费（同单元内零新依赖边）+ 门测 phase1 纯面直测一腿（`test_phase1` 213→214：真路三腿等值；首跑红转绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-143 重复直写单源先例（本刀只收 export 开关残留，不断言新语义，不另立对照）。
+
+### 5.21 全局旗标重复单源（R711，2026-10-15；§5.20 后追加，只增不改旧节）
+
+> 范围：RunCli 全局循环 `--local`/`--format`/`--profile`/`--sandbox`/`--provider`/`--config` 六处手写（P2-134 CliDuplicateText 成立后残留的最后 holdout；parse 侧诸腿分属它环不动）。收敛：六腿改 `CliDuplicateText` 同词消费（code888.cli.pas 已 uses cli.parse，零新依赖边）+ 门测 phase1 纯面直测一腿（`test_phase1` 215→216：六纯面全串钉住；真路只钉退出码 1 既有腿；首跑即绿）；wire 零变 + 钉住腿（改前缀即红）；回归即门。
+
+### 5.22 daemon 错误行前缀单源（R827，2026-10-16；§5.21 后追加，只增不改旧节）
+
+> 范围：cli.serverops daemon 九腿手写 `'error: server daemon '` 前缀（`CliServerDaemon` 内 WriteLn(StdErr,...) 九处：解析错 ×2 + exec 上限拒因 ×4 + sandbox_writable 超限 + 非回环无 token + uds 目录权限；改词须九改）。收敛：本单元立 `kServerDaemonErrPrefix` 叶常量 + `ServerDaemonErrText(AMsg)` 助手唯一文本环（同单元内零新依赖边），九腿改助手同调 + 门测 phase1 直测（`test_phase1` 216→217：常量全串钉住 + 助手空/非空两腿 + 两真路（daemon 解析错 DErr + exec 上限拒因）等值；failing-first 红转绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-134/135 与 R703/R711 重复/前缀单源先例（本刀只收 daemon 错误行前缀残留，不断言新语义，不另立对照）。
+
+### 5.23 会话错误行前缀单源（R828，2026-10-16；§5.22 后追加，只增不改旧节）
+
+> 范围：cli.analyze + cli.sessionops 两单元共二十腿手写会话错误行前缀（`'error: session not found: '`×4 + `'error: session corrupt: '`×8 + `'error: session: '`×8；均 WriteLn(StdErr, 前缀, E.Message/SessId) 形，改词须多改）。收敛：共享叶单元 `cli.support` 立三叶常量 `kCliSessionNotFoundPrefix`/`kCliSessionCorruptPrefix`/`kCliSessionErrPrefix` + 三助手 `CliSession*Text(AMsg)` 唯一文本环（两调用方均已 uses cli.support，零新依赖边），二十腿改助手同调 + 门测 phase1 直测（`test_phase1` 217→218：三常量全串钉住 + 三助手空/样腿 + 真路（真实损坏会话加载抛 ESessionCorrupt，Message 行文等值）；failing-first 红转绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 P2-134/135 与 R703/R711/R827 重复/前缀单源先例（本刀只收会话错误行前缀残留，不断言新语义，不另立对照）。
 
 ## 6. 会话旗标（D23）
 

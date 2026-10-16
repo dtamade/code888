@@ -263,17 +263,17 @@ begin
       except
         on E: ESessionCorrupt do
         begin
-          WriteLn(StdErr, 'error: session corrupt: ', E.Message);
+          WriteLn(StdErr, CliSessionCorruptText(E.Message));
           Exit(2);
         end;
         on E: ESessionError do
         begin
-          WriteLn(StdErr, 'error: session: ', E.Message);
+          WriteLn(StdErr, CliSessionErrText(E.Message));
           Exit(1);
         end;
         on E: Exception do
         begin
-          WriteLn(StdErr, 'error: session: ', E.Message);
+          WriteLn(StdErr, CliSessionErrText(E.Message));
           Exit(2);
         end;
       end;
@@ -283,12 +283,12 @@ begin
       except
         on E: ESessionNotFound do
         begin
-          WriteLn(StdErr, 'error: session not found: ', SessId);
+          WriteLn(StdErr, CliSessionNotFoundText(SessId));
           Exit(1);
         end;
         on E: ESessionCorrupt do
         begin
-          WriteLn(StdErr, 'error: session corrupt: ', E.Message);
+          WriteLn(StdErr, CliSessionCorruptText(E.Message));
           Exit(2);
         end;
       end;
@@ -305,12 +305,12 @@ begin
         except
           on E: ESessionNotFound do
           begin
-            WriteLn(StdErr, 'error: session not found: ', Recent);
+            WriteLn(StdErr, CliSessionNotFoundText(Recent));
             Exit(1);
           end;
           on E: ESessionCorrupt do
           begin
-            WriteLn(StdErr, 'error: session corrupt: ', E.Message);
+            WriteLn(StdErr, CliSessionCorruptText(E.Message));
             Exit(2);
           end;
         end;
@@ -321,17 +321,17 @@ begin
     except
       on E: ESessionCorrupt do
       begin
-        WriteLn(StdErr, 'error: session corrupt: ', E.Message);
+        WriteLn(StdErr, CliSessionCorruptText(E.Message));
         Exit(2);
       end;
       on E: ESessionError do
       begin
-        WriteLn(StdErr, 'error: session: ', E.Message);
+        WriteLn(StdErr, CliSessionErrText(E.Message));
         Exit(1);
       end;
       on E: Exception do
       begin
-        WriteLn(StdErr, 'error: session: ', E.Message);
+        WriteLn(StdErr, CliSessionErrText(E.Message));
         Exit(2);
       end;
     end;
@@ -507,17 +507,17 @@ begin
       end;
       on E: ESessionCorrupt do
       begin
-        WriteLn(StdErr, 'error: session corrupt: ', E.Message);
+        WriteLn(StdErr, CliSessionCorruptText(E.Message));
         Exit(2);
       end;
       on E: ESessionError do
       begin
-        WriteLn(StdErr, 'error: session: ', E.Message);
+        WriteLn(StdErr, CliSessionErrText(E.Message));
         Exit(2);
       end;
       on E: Exception do
       begin
-        WriteLn(StdErr, 'error: session: ', E.Message);
+        WriteLn(StdErr, CliSessionErrText(E.Message));
         Exit(2);
       end;
     end;

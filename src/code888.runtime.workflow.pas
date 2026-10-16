@@ -697,6 +697,8 @@ end;
 function TWorkflowRun.ReleaseAgentCalls(ACount: QWord): Boolean;
 begin
   Result := False;
+  if FPaused then
+    Exit;
   if ACount > FReserved then
     ACount := FReserved;
   FReserved := FReserved - ACount;

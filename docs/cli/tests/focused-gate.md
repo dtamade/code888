@@ -542,6 +542,18 @@
 | 依赖约束 | TC-DEP | 4 | P1 |
 | **合计** | — | **72** | — |
 
+> **R711 全局旗标重复单源（2026-10-15）**：`test_phase1` 215→216（+1 `cli duplicate globals single-source`：六纯面全串钉住；首跑即绿；wire 零变）。
+>
+> **R827 daemon 错误行前缀单源（2026-10-16）**：`test_phase1` 216→217（+1 `R827 server-daemon err line single-source`：叶常量全串钉住 + 助手空/非空两腿 + 两真路（daemon 解析错 + exec 上限拒因）等值；failing-first 红转绿（5 unknown identifier）；wire 零变）。
+>
+> **R828 会话错误行前缀单源（2026-10-16）**：`test_phase1` 217→218（+1 `R828 cli session err line single-source`：三叶常量全串钉住 + 三助手空/样腿 + 真路（真实损坏会话加载抛 ESessionCorrupt，Message 行文等值）；failing-first 红转绿（7 unknown identifier）；wire 零变）。
+>
+> **R830 turn guard 文案单源（2026-10-16）**：`test_phase1` 218→219（+1 `R830 turn guard text single-source`：双常量全串钉住 + 四条真路腿（同步/机器 × 缺 provider / 非法态 Inferring）逐腿等值 ERuntimeError 文面；wire 零变）。
+>
+> **R832 hook kind 九常量单源（2026-10-16）**：`test_phase1` 219→220（+1 `R832 hook kind text single-source`：九常量全串钉住 + 三条真路腿（session_start/end 生命周期；cancel→turn_interrupt，wire payload 含 `"source":"cancel"`；工具轮 pre/post→tool_use/tool_result）；wire 零变）。
+>
+> **口径注记**：合计 72 = 本门测**规范用例数**（设计态）；实现态执行 = `tests/phase1/test_phase1.lpr` + `test_hooks.lpr`（2026-10-16 `grep -c T.Test(` 复验：220 / 48（2026-10-15 旧值 213 / 48）；2026-10-15 实跑 `build/bin/test_phase1` 213/0/0，见 round-53-verify.log；P2-134..159 单源收敛腿与 B161–B176 strict 族均在注册段内，明细以注册段为准；2026-10-16 R827 复验 216→217（round-827-phase1.log）实跑 217/0/0；2026-10-16 R828 复验 217→218（round-828-phase1.log）实跑 218/0/0；2026-10-16 收尾实跑 220/0/0（round-834-accept-testfull.log）；实测以 `make test-cli` 为准）。两者不混算。
+
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
 | 来源条款 | 覆盖用例 |

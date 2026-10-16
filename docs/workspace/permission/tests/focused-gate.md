@@ -247,7 +247,9 @@
 | 错误契约 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
 | 依赖约束 | TC-DEP | 3 | P1 |
-| **合计** | — | **32**（实现门测现 **120**：基础 42 + D-Deep1..6 深化 29 + D-Deep7 档位 20 + D-Deep8 git 门 4 + D33 规则层 10 + K 系列 15） | — |
+| **合计** | — | **32**（设计态；分类行加总 4+9+7+3+6+3=32 自洽） | — |
+
+> **口径注记**：合计 32 = 本门测**规范用例数**（设计态）；实现态执行 = `tests/workspace/permission/test_permission.lpr`（2026-10-15 `grep -c T.Test(` 实测 123：基础 42 + D-Deep1..6 深化 29 + D-Deep7 档位 20 + D-Deep8 git 门 4 + D33 规则层 10 + K 系列 15 = 120，差 3 腿待认领；2026-10-15 实跑 `build/bin/test_permission` 123/0/0（R60 round-60-verify.log）；权威数以 `make test-permission` 输出为准）。两者不混算。
 
 ### 覆盖对照
 

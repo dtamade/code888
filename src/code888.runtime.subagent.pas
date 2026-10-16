@@ -1397,7 +1397,7 @@ begin
         具名前缀一致；旧槽无快照时同样走缺省有效值
         （旧胖经 ExecCtxFromToolCtx 尾部恒零，窄转发内 Resolve 走缺省）。 }
       if SchedOomShouldFire(ToolRes.Ok, ToolRes.Error, LUseNarrow, LExecEffMb, LOomMb) then
-        AH.FireHook(htPostToolUse, 'oom_killed',
+        AH.FireHook(htPostToolUse, kHookKindOomKilled,
           HookPayloadOomKilled(SubCalls[I].Name, LOomMb, ToolRes.Error));
       TruncateToolResult(ToolRes);
       SubParts[I] := MakeToolResultPart(ToolRes);

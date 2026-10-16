@@ -319,7 +319,7 @@ begin
       ToolsWanted := True
     else if A = '--local' then
     begin
-      if RejectIfDuplicate(LocalSeen, 'duplicate --local') then
+      if RejectIfDuplicate(LocalSeen, CliDuplicateText('--local')) then
         Exit(1);
       LocalWanted := True;
       LocalSeen := True;
@@ -328,7 +328,7 @@ begin
       LspStdio := True
     else if A = '--format' then
     begin
-      if RejectIfDuplicate(FmtSeen, 'duplicate --format') then
+      if RejectIfDuplicate(FmtSeen, CliDuplicateText('--format')) then
         Exit(1);
       if I >= High(Args) then
       begin
@@ -395,7 +395,7 @@ begin
         Exit(1);
       end;
       Inc(I);
-      if RejectIfDuplicate(ReqProfile <> '', 'duplicate --profile') then
+      if RejectIfDuplicate(ReqProfile <> '', CliDuplicateText('--profile')) then
         Exit(1);
       if (Args[I] <> 'read-only') and (Args[I] <> 'workspace') and
         (Args[I] <> 'full-access') then
@@ -413,7 +413,7 @@ begin
         Exit(1);
       end;
       Inc(I);
-      if RejectIfDuplicate(ReqSandbox <> '', 'duplicate --sandbox') then
+      if RejectIfDuplicate(ReqSandbox <> '', CliDuplicateText('--sandbox')) then
         Exit(1);
       { E-series T-E6：五档 + 兼容 bwrap/off（与 config schema 同值域；
         未知用法错误，不降级）。 }
@@ -435,7 +435,7 @@ begin
         Exit(1);
       end;
       Inc(I);
-      if RejectIfDuplicate(ProvSeen, 'duplicate --provider') then
+      if RejectIfDuplicate(ProvSeen, CliDuplicateText('--provider')) then
         Exit(1);
       if Args[I] = '' then
       begin
@@ -447,7 +447,7 @@ begin
     end
     else if A = '--config' then
     begin
-      if RejectIfDuplicate(Cfg <> nil, 'duplicate --config') then
+      if RejectIfDuplicate(Cfg <> nil, CliDuplicateText('--config')) then
         Exit(1);
       if I >= High(Args) then
       begin

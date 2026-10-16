@@ -39,6 +39,7 @@ uses
   code888.tui.loop.services,
   code888.tui.udssnap,
   code888.tui.session.derive,
+  code888.tui.session.view.review,
   code888.server.client,
   code888.tui.mermaid,
   nextpas.core.tui.base,
@@ -999,6 +1000,72 @@ begin
   CheckTrue(not TuiPathWithinRoot('', 'relative'),
     'empty root denies relative');
   CheckTrue(TuiPathWithinRoot('', ''), 'empty identity');
+end;
+
+{ R720 开仓失败文案单源（开仓抛错/空柄两腿同词消费；改词即本腿红；纯面全串钉住）。 }
+procedure TestPortOpenFailedSingleSource;
+begin
+  CheckEqual('open failed: /repo', PortOpenFailedText('/repo'), 'pure single-source');
+end;
+
+{ R721 非仓文案单源（WorkspaceRefresh 双腿同词消费；改词即本腿红；纯面全串钉住）。 }
+procedure TestCellNotGitSingleSource;
+begin
+  CheckEqual('not a git repository: /repo', CellNotGitRepoText('/repo'), 'pure single-source');
+end;
+
+{ R722 diff 失败文案单源（Discover 双腿同词消费；改词即本腿红；纯面全串钉住）。 }
+procedure TestReviewDiffFailedSingleSource;
+begin
+  CheckEqual('diff failed: HOOK-THROW:boom', ReviewDiffFailedText('HOOK-THROW:boom'), 'pure single-source');
+end;
+
+{ R724 复核非仓裸文案单源（Discover 双腿同词消费；改词即本腿红；纯面全串钉住）。 }
+procedure TestReviewNotGitSingleSource;
+begin
+  CheckEqual('not a git repository', ReviewNotGitText, 'pure single-source');
+end;
+
+{ R725 hook 抛错前缀单源（Discover/Decide 双腿同词消费；改词即本腿红；纯面全串钉住）。 }
+procedure TestReviewHookThrowSingleSource;
+begin
+  CheckEqual('HOOK-THROW:boom', ReviewHookThrowText('boom'), 'pure single-source');
+end;
+
+procedure TestReviewSessionAcceptedSingleSource;
+begin
+  CheckEqual('session-accepted', kReviewSessionAcceptedText, 'prefix single-source');
+  CheckEqual('session-accepted: review skipped (esc closes)', ReviewSessionAcceptedSkippedText, 'pure single-source');
+end;
+
+procedure TestReviewRestoreFailedSingleSource;
+begin
+  CheckEqual('restore failed: boom', ReviewRestoreFailedText('boom'), 'pure single-source');
+end;
+
+procedure TestCellUnavailableStateSingleSource;
+begin
+  CheckEqual('unavailable', kCellWorkspaceUnavailableState, 'state single-source');
+end;
+
+procedure TestCellWorkspaceStatesSingleSource;
+begin
+  CheckEqual('no logical root', kCellNoLogicalRootText, 'no-root single-source');
+  CheckEqual('bound_worktree', kCellBoundWorktreeState, 'worktree single-source');
+  CheckEqual('bound_main', kCellBoundMainState, 'main single-source');
+end;
+
+procedure TestPortDiffQueryTextsSingleSource;
+begin
+  CheckEqual('empty work root', PortEmptyRootText, 'pure single-source');
+  CheckEqual('discover failed', PortDiscoverFailedText, 'pure single-source');
+  CheckEqual('not a git repository: /r', PortNotGitText('/r'), 'pure single-source');
+  CheckEqual('diff failed: boom', PortDiffFailedText('boom'), 'pure single-source');
+end;
+
+procedure TestBridgeDestroyJoinTimeoutSingleSource;
+begin
+  CheckEqual('destroy_join_timeout_10s: turn worker did not exit in 10s, waited until exit', BridgeDestroyJoinTimeoutText, 'pure single-source');
 end;
 
 { P2-88：loop 判据与 protocol.types 前缀同源（P3-bpui2 起 parity 双实现钉同值；
@@ -4349,6 +4416,17 @@ begin
   T.Test('bridge delete guards (B84)', @TestBridgeDeleteSessionGuards);
   T.Test('normalize move dst root (B80)', @TestNormalizeMoveDstRoot);
   T.Test('path within root parity (B106)', @TestTuiPathWithinRoot);
+  T.Test('R720 open-failed single-source', @TestPortOpenFailedSingleSource);
+  T.Test('R721 cell-notgit single-source', @TestCellNotGitSingleSource);
+  T.Test('R722 review-difffailed single-source', @TestReviewDiffFailedSingleSource);
+  T.Test('R724 review-notgit single-source', @TestReviewNotGitSingleSource);
+  T.Test('R725 review-hookthrow single-source', @TestReviewHookThrowSingleSource);
+  T.Test('R729 review-sessionaccepted single-source', @TestReviewSessionAcceptedSingleSource);
+  T.Test('R730 review-restorefailed single-source', @TestReviewRestoreFailedSingleSource);
+  T.Test('R731 cell-unavailable single-source', @TestCellUnavailableStateSingleSource);
+  T.Test('R732 cell-workspace-states single-source', @TestCellWorkspaceStatesSingleSource);
+  T.Test('R750 port-diffquery-texts single-source', @TestPortDiffQueryTextsSingleSource);
+  T.Test('R757 bridge-destroy-join single-source', @TestBridgeDestroyJoinTimeoutSingleSource);
   T.Test('aggregate list + foreign resume (K94)', @TestK94AggregateForeignResume);
   T.Test('new session', @TestNewSession);
   T.Test('continue run', @TestContinueRun);

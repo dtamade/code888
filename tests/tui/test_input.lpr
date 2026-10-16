@@ -395,23 +395,23 @@ begin
   CheckTrue(E.Source = csFile, 'completion file source visible');
 end;
 
-var Suite: TTestSuite;
+var T: TTestSuite;
 begin
-  Suite := TTestSuite.Create('tui-input-fail-closed');
-  Suite.Test('UcsSurrogate', @TestUcsSurrogate);
-  Suite.Test('UcsBeyondMax', @TestUcsBeyondMax);
-  Suite.Test('MapUnknown', @TestMapUnknown);
-  Suite.Test('IncompleteCtrl', @TestIncompleteCtrl);
-  Suite.Test('KeybindParseMatrix (k16)', @TestKeybindParseMatrix);
-  Suite.Test('DefaultKeybindsMatchMapKey (k16)', @TestDefaultKeybindsMatchMapKey);
-  Suite.Test('KeybindOverrideReroute (k16)', @TestKeybindOverrideReroute);
-  Suite.Test('KeybindUnbind (t13t)', @TestKeybindUnbind);
-  Suite.Test('UnbindFallsThroughClean (t13t)', @TestUnbindFallsThroughClean);
-  Suite.Test('LeaderSequence (T8)', @TestLeaderSequence);
-  Suite.Test('RebindRoundtrip (T8)', @TestRebindRoundtrip);
-  Suite.Test('HelpView (T8)', @TestHelpView);
-  Suite.Test('BlockCardNavPark (G22)', @TestBlockCardNavPark);
-  Suite.Test('file-pane-keys (FM-I)', @TestFilePaneKeys);
-  Suite.Test('file-pane-ops (FM-I)', @TestFilePaneOps);
-  if not Suite.Run then Halt(1);
+  T := TTestSuite.Create('tui-input-fail-closed');
+  T.Test('UcsSurrogate', @TestUcsSurrogate);
+  T.Test('UcsBeyondMax', @TestUcsBeyondMax);
+  T.Test('MapUnknown', @TestMapUnknown);
+  T.Test('IncompleteCtrl', @TestIncompleteCtrl);
+  T.Test('KeybindParseMatrix (k16)', @TestKeybindParseMatrix);
+  T.Test('DefaultKeybindsMatchMapKey (k16)', @TestDefaultKeybindsMatchMapKey);
+  T.Test('KeybindOverrideReroute (k16)', @TestKeybindOverrideReroute);
+  T.Test('KeybindUnbind (t13t)', @TestKeybindUnbind);
+  T.Test('UnbindFallsThroughClean (t13t)', @TestUnbindFallsThroughClean);
+  T.Test('LeaderSequence (T8)', @TestLeaderSequence);
+  T.Test('RebindRoundtrip (T8)', @TestRebindRoundtrip);
+  T.Test('HelpView (T8)', @TestHelpView);
+  T.Test('BlockCardNavPark (G22)', @TestBlockCardNavPark);
+  T.Test('file-pane-keys (FM-I)', @TestFilePaneKeys);
+  T.Test('file-pane-ops (FM-I)', @TestFilePaneOps);
+  if not T.Run then Halt(1);
 end.

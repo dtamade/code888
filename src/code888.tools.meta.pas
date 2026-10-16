@@ -15,6 +15,11 @@ uses
 function ToolRunAgentGuard(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolTodo(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 function ToolPlan(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+{ R718 空 content 文案单源（ToolTodo 索引腿 + ToolPlan 裸腿共两处手写，改词须两改；
+  此处叶常量唯一文本环 + 纯函数，两腿同词消费，门测同词钉住）。 }
+const
+  kMetaContentEmptyText = 'content must not be empty';
+function MetaContentEmptyText: string;
 { Wave 4 刀 14：plan_exit——plan 完工问询切 build。静态 NeedsConfirm（注册侧）：
   用户批准 = 同意切 build（返回 approved 标记，agent 据此收尾）；
   拒绝/无通道由裁决层 fail-closed，本函数只产标记文本。 }
@@ -41,6 +46,12 @@ end;
 function ValidTodoPriority(const S: string): Boolean;
 begin
   Result := (S = 'high') or (S = 'medium') or (S = 'low');
+end;
+
+{ R718 空 content 文案单源实现（与 kMetaContentEmptyText 同词；改词即两腿同红）。 }
+function MetaContentEmptyText: string;
+begin
+  Result := kMetaContentEmptyText;
 end;
 
 function ToolTodo(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
@@ -87,7 +98,7 @@ begin
     LContent := CV.AsStr.ToString;
     if LContent = '' then
     begin
-      AResult := MakeErrResultCtx(TOOL_TODO, ACtx.LogicalRoot, AInput, 'items[' + IntToStr(I) + ']: content must not be empty');
+      AResult := MakeErrResultCtx(TOOL_TODO, ACtx.LogicalRoot, AInput, 'items[' + IntToStr(I) + ']: ' + MetaContentEmptyText);
       Exit(False);
     end;
     SV := Item.ObjectGet('status');
@@ -133,7 +144,7 @@ begin
   LContent := CV.AsStr.ToString;
   if LContent = '' then
   begin
-    AResult := MakeErrResultCtx(TOOL_PLAN, ACtx.LogicalRoot, AInput, 'content must not be empty');
+    AResult := MakeErrResultCtx(TOOL_PLAN, ACtx.LogicalRoot, AInput, MetaContentEmptyText);
     Exit(False);
   end;
   if Length(LContent) > MAX_PLAN_CONTENT then

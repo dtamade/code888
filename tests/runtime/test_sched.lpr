@@ -1580,6 +1580,39 @@ begin
     SchedExecAdmitReason(4, 16, 4, 0, 0, Ram2G)) > 0, 'exec count queue face');
 end;
 
+{ R825：sched 尾文面单源（SchedCapStateTail 与 SchedExecAdmitReason 两函数
+  共八腿手写：'sched limit reached' 裸二腿 + 前缀形二腿；'sched queue full: '
+  前缀四腿；改词须多改；两叶常量唯一文本环，门测同词钉住）。 }
+procedure TestSchedTailTextSingleSource;
+var
+  Ram2G: Int64;
+begin
+  CheckEqual('sched limit reached', kSchedLimitReachedText, 'limit text pinned');
+  CheckEqual('sched queue full: ', kSchedQueueFullPrefix, 'queue prefix pinned');
+  { 裸腿真路：SchedCapStateTail 三态逐字（run/global queue/channel queue） }
+  CheckEqual(kSchedLimitReachedText, SchedCapStateTail(scsRun, scFile),
+    'run tail');
+  CheckEqual(kSchedLimitReachedText, SchedCapStateTail(scsGlobalQueue, scFile),
+    'global queue tail');
+  CheckEqual(kSchedLimitReachedText, SchedCapStateTail(scsChannelQueue, scFile),
+    'channel queue tail');
+  { 前缀腿真路：三处 queue full 逐字 }
+  CheckEqual(kSchedQueueFullPrefix + 'same-path busy and global queue full',
+    SchedCapStateTail(scsSamePathQueue, scFile), 'samepath queue tail');
+  CheckEqual(kSchedQueueFullPrefix + 'global running and queued at cap',
+    SchedCapStateTail(scsGlobalFull, scFile), 'global full tail');
+  CheckEqual(kSchedQueueFullPrefix + 'channel file running and queued at cap',
+    SchedCapStateTail(scsChannelFull, scFile), 'channel full tail');
+  { exec 拒因两腿（前缀形同词；放行空串腿不涉） }
+  Ram2G := Int64(2) * 1024 * 1024 * 1024;
+  CheckEqual(SchedShedPrefix(scExec) + ' ' + kSchedLimitReachedText +
+    ': channel exec at cap',
+    SchedExecAdmitReason(4, 16, 4, 0, 0, Ram2G), 'exec count queue face');
+  CheckEqual(SchedShedPrefix(scExec) + ' ' + kSchedQueueFullPrefix +
+    'channel exec running and queued at cap',
+    SchedExecAdmitReason(4, 16, 4, 16, 0, Ram2G), 'exec count full face');
+end;
+
 procedure TestGateSwitchIsolation;
 var
   G1, G2: TSchedGate;
@@ -1789,6 +1822,7 @@ begin
   T.Test('last wait mirrors enter (D2-T6)', @TestLastWaitMirrorsEnter);
   T.Test('refusal prefix stable (D2-T7)', @TestRefusalPrefixStable);
   T.Test('cap state exhaustive (R-G19/R-G20)', @TestCapStateExhaustive);
+  T.Test('R825 sched tail text single-source', @TestSchedTailTextSingleSource);
   T.Test('gate switch isolation (D2-T8)', @TestGateSwitchIsolation);
   T.Test('double leave counted (D2-T8)', @TestDoubleLeaveCounted);
   T.Test('no path zero lock (D2-T8)', @TestNoPathZeroLock);

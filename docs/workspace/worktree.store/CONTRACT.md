@@ -57,3 +57,101 @@ type IWorktreeRegistry = interface ... // List/Find/GC/GCEx/MaybeAutoGc/RefreshO
 - 2026-09-11：四件套补齐 + `make test-worktree-store` 5/5 绿 → Truth 由待定升格为
   source-contract；附带修正 `WorktreeEntryFromJson` 头注释夸大（“任一字段缺失 False”
   实为“id/path 皆空 False”，实现正确，注释错，已改注释 + 门测钉真实契约）。
+
+## 7. R749 注册表不可读文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`workspace.worktree.store` 七腿 `'registry unreadable'` 手写（TryFind/TryList 各一腿 + Upsert/Delete/Touch/GC/Rebuild 各一腿 FLastError），改词须七改。收敛：立本单元 `kWorktreeRegistryUnreadableText` 叶常量唯一文本环 + `WorktreeRegistryUnreadableText` 纯函数（同单元内，零新依赖边），七腿同词消费 + 门测 store 直测一腿（纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：workspace 单模块（src 单文件 worktree.store + tests 单文件 test_worktree_store + CONTRACT R749 + focused-gate R749 注记；server/runtime/cli/tools/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_worktree_store` 15/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 8. R758 主表 save/lock 文案单源（2026-10-16；只增不改旧节）
+
+> 范围：`workspace.worktree.store` 十一腿 `'store save failed'` / `'store lock unavailable'` 手写（Save 异常明细一腿 + 五处 Upsert/Delete/Touch/GC/Rebuild Save 失败腿 + 五处锁不可用腿 FLastError），改词须十一改。收敛：立本单元 `kWorktreeStoreSaveFailedText` / `kWorktreeStoreLockUnavailableText` 叶常量唯一文本环 + `WorktreeStoreSaveFailedText` / `WorktreeStoreLockUnavailableText` / `WorktreeStoreSaveFailedDetailText(AErr)` 三纯函数（同单元内，零新依赖边），十一腿同词消费 + 门测 store 直测三腿（纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：workspace 单模块（src 单文件 worktree.store + tests 单文件 test_worktree_store + CONTRACT R758 + focused-gate R758 注记；server/runtime/cli/tools/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_worktree_store` 16/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 9. R759 主表 aborted 文案单源（2026-10-16；只增不改旧节）
+
+> 范围：`workspace.worktree.store` 九腿 `'<op> aborted: <reason>'` 手写（upsert/delete/touch/rebuild/gc 五 op × lock 不可用 + delete/touch/gc 读失败 + upsert 读失败带 `(no partial overwrite)` 后缀），改词须九改。收敛：立本单元 `kWorktreeStoreAbortedInfixText` / `kWorktreeStoreNoPartialOverwriteSuffixText` 双叶常量唯一文本环 + `WorktreeStoreAbortedText(AOp,AReason)` / `WorktreeStoreAbortedNoOverwriteText(AOp,AReason)` 双纯函数（同单元内，零新依赖边；reason 入参复用 R749/R758 纯函数，同词不直拼），九腿同词消费 + 门测 store 直测一腿（五纯面全串钉住）；wire 零变 + 钉住腿（改中缀/后缀即红）；回归即门。
+
+- 落点：workspace 单模块（src 单文件 worktree.store + tests 单文件 test_worktree_store + CONTRACT R759 + focused-gate R759 注记；server/runtime/cli/tools/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_worktree_store` 17/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 10. R760 kind 编解码双表单源（2026-10-16；只增不改旧节）
+
+> 范围：`workspace.worktree.store` kind 五字面双表手写（`WorktreeKindToStr` 五返回 + `TryStrToWorktreeKind` 五比较，共享五 kind 名），改词须十改。收敛：立本单元 `kWorktreeKind*Text` 五叶常量唯一文本环，双腿同词消费 + 门测 store 直测一腿（五常量全串钉住 + ToStr 消费叶）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：workspace 单模块（src 单文件 worktree.store + tests 单文件 test_worktree_store + CONTRACT R760 + focused-gate R760 注记；server/runtime/cli/tools/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_worktree_store` 18/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 11. R761 materializer 双腿单源（2026-10-16；只增不改旧节）
+
+> 范围：`workspace.worktree.store` materializer 双腿手写（Rebuild 落盘 `'linked'` + ScanOrphans `'unknown'`），改词须两改。收敛：立本单元 `kWorktreeMaterializerLinkedText` / `kWorktreeMaterializerUnknownText` 双叶常量唯一文本环（域内单源；`unknown` 与 kind 域值同形但域不同，不复用 kind 叶），双腿同词消费 + 门测 store 直测一腿（双常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：workspace 单模块（src 单文件 worktree.store + tests 单文件 test_worktree_store + CONTRACT R761 + focused-gate R761 注记；server/runtime/cli/tools/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_worktree_store` 19/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 12. R762 条目 JSON 键双表同源（2026-10-16；只增不改旧节）
+
+> 范围：`workspace.worktree.store` 条目 8 核心键双表手写（`WorktreeEntryToJson` 八 `B.Key` + `WorktreeEntryFromJson` 八 `ObjectGet`，`§4` 宣称共用实为双写），改键须两改。收敛：立本单元 `kWorktreeKey*` 八叶常量唯一文本环，双表同词消费 + 门测 store 直测一腿（八常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：workspace 单模块（src 单文件 worktree.store + tests 单文件 test_worktree_store + CONTRACT R762 + focused-gate R762 注记；server/runtime/cli/tools/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_worktree_store` 20/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 13. R763 日志级别十九腿单源（2026-10-16；只增不改旧节）
+
+> 范围：`workspace.worktree.store` 十九腿 `'WARN'` / `'DEBUG'` 手写（LogEvent 级别十六 WARN + 三 DEBUG），改词须十九改。收敛：立本单元 `kWorktreeLogWarnText` / `kWorktreeLogDebugText` 双叶常量唯一文本环 + `WorktreeLogWarnText` / `WorktreeLogDebugText` 双纯函数（同单元内，零新依赖边），十九腿同词消费 + 门测 store 直测一腿（双常量+双纯面全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：workspace 单模块（src 单文件 worktree.store + tests 单文件 test_worktree_store + CONTRACT R763 + focused-gate R763 注记；server/runtime/cli/tools/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_worktree_store` 21/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 14. R764 注册表 version/worktrees 键双表同源（2026-10-16；只增不改旧节）
+
+> 范围：`workspace.worktree.store` 注册表两键双表手写（`BuildJson` 两 `B.Key` + `ParseJson` 两 `ObjectGet`），改键须两改。收敛：立本单元 `kWorktreeStoreKeyVersion` / `kWorktreeStoreKeyWorktrees` 双叶常量唯一文本环，双表同词消费 + 门测 store 直测一腿（双常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：workspace 单模块（src 单文件 worktree.store + tests 单文件 test_worktree_store + CONTRACT R764 + focused-gate R764 注记；server/runtime/cli/tools/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_worktree_store` 22/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 15. R765 操作名五叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`workspace.worktree.store` aborted 九腿 op 入参五字面手写（upsert/delete/touch/rebuild/gc），改名须九改。收敛：立本单元 `kWorktreeOp*Text` 五叶常量唯一文本环，九腿同词消费 + 门测 store 直测一腿（五常量全串钉住 + 纯函数消费叶）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：workspace 单模块（src 单文件 worktree.store + tests 单文件 test_worktree_store + CONTRACT R765 + focused-gate R765 注记；server/runtime/cli/tools/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_worktree_store` 23/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 16. R766 事件名十三叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`workspace.worktree.store` 十九腿 LogEvent 事件名手写（STORE_* 八种 + META_* 五种，共十三 distinct，十九腿），改名须十九改。收敛：立本单元 `kWorktreeEvent*` 十三叶常量唯一文本环，十九腿同词消费 + 门测 store 直测一腿（十三常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：workspace 单模块（src 单文件 worktree.store + tests 单文件 test_worktree_store + CONTRACT R766 + focused-gate R766 注记；server/runtime/cli/tools/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_worktree_store` 24/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 17. R767 路径段六叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`workspace.worktree.store` 路径段手写（`.code888` 六腿 + `worktrees` / `worktrees.json` / `worktrees.log` / `worktrees.log.lock` / `worktrees.meta.json` 各腿，PathJoin 组装），改名须多改。收敛：立本单元 `kWorktreeDotDirName` / `kWorktreeManagedDirName` / `kWorktreeStoreFileName` / `kWorktreeLogFileName` / `kWorktreeLogLockFileName` / `kWorktreeMetaFileName` 六叶常量唯一文本环，七处 PathJoin 组装腿同词消费 + 门测 store 直测一腿（六常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：workspace 单模块（src 单文件 worktree.store + tests 单文件 test_worktree_store + CONTRACT R767 + focused-gate R767 注记；server/runtime/cli/tools/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_worktree_store` 25/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 18. R768 日志键与明细前缀单源（2026-10-16；只增不改旧节）
+
+> 范围：`workspace.worktree.store` 日志五键（ts/level/event/id/detail）+ 三明细（store load failed / rebuild from disk failed / reserved key write ignored）手写。收敛：立本单元 `kWorktreeLogKey*` 五叶 + `kWorktreeStoreLoadFailedPrefix` / `kWorktreeRebuildFailedPrefix` / `kWorktreeReservedKeyIgnoredText` 三叶唯一文本环，同词消费 + 门测 store 直测一腿（八常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：workspace 单模块（src 单文件 worktree.store + tests 单文件 test_worktree_store + CONTRACT R768 + focused-gate R768 注记；server/runtime/cli/tools/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_worktree_store` 26/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 19. R769 元明细前缀五叶单源（2026-10-16；只增不改旧节）
+
+> 范围：`workspace.worktree.store` 元明细五手写（meta mkdir failed / meta save failed / meta lock not lockable / meta lock busy / waited_ms 中缀）。收敛：立本单元五叶常量唯一文本环，同词消费 + 门测 store 直测一腿（五常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：workspace 单模块（src 单文件 worktree.store + tests 单文件 test_worktree_store + CONTRACT R769 + focused-gate R769 注记；server/runtime/cli/tools/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_worktree_store` 27/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 20. R770 校验名与明细片段单源（2026-10-16；只增不改旧节）
+
+> 范围：`workspace.worktree.store` 校验名（.git/HEAD）三腿 + CAS 明细片段（key=/old_ver=/new_ver=/rebuilt=1）四片段手写。收敛：立本单元 `kWorktreeGitFileName` / `kWorktreeHeadFileName` / `kWorktreeDetail*` 六叶常量唯一文本环，同词消费 + 门测 store 直测一腿（六常量全串钉住）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：workspace 单模块（src 单文件 worktree.store + tests 单文件 test_worktree_store + CONTRACT R770 + focused-gate R770 注记；server/runtime/cli/tools/tui/protocol/session 零改动；core 零改动）。
+- 门测：`test_worktree_store` 28/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。

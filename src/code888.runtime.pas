@@ -102,6 +102,11 @@ const
     'discovered facts, and pending work. Omit verbose tool output unless ' +
     'still needed for the current task.';
 
+  { R830 turn 门禁文面单源（DoRunTurnMachine/RunOneTurn 两腿同词消费；改词
+    改一处；门测同词双钉 + 四腿真路）。 }
+  RT_REQUIRES_PROVIDER_TEXT = 'RunTurn requires SetProvider';
+  RT_ILLEGAL_TURN_PREFIX = 'illegal turn from state ';
+
 type
 
   TRuntime = class
@@ -183,6 +188,8 @@ type
       AAttempt: Integer): Int64;
     class procedure SetNote(ARt: TRuntime; const ANote: string;
       ARemainMs: Int64);
+    { R830：门测注入状态序值（薄转发簇 SetStateOrd，零逻辑） }
+    class procedure SetStateOrd(ARt: TRuntime; AStateOrd: Integer);
   end;
 
 function AgentStateToStr(const S: TAgentState): string;
@@ -307,7 +314,7 @@ begin
   if FCluster <> nil then
     FCluster.CancelTurnToken;
   if FSession <> nil then
-    FireHook(htSessionEnd, 'session_end', HookPayloadSessionId(FSession.Id));
+    FireHook(htSessionEnd, kHookKindSessionEnd, HookPayloadSessionId(FSession.Id));
   if FOwnsSession and (FSession <> nil) then
     FSession.Free;
   FSession := nil;
@@ -395,7 +402,7 @@ begin
   if FCluster <> nil then
     FCluster.BindSession(ASession);
   if ASession <> nil then
-    FireHook(htSessionStart, 'session_start',
+    FireHook(htSessionStart, kHookKindSessionStart,
       HookPayloadSessionId(ASession.Id));
 end;
 
@@ -504,11 +511,11 @@ begin
   { 同步面 RunOneTurn 的等价门校验（同一判据，不重写规则） }
   RequireBound;
   if FProvider = nil then
-    raise ERuntimeError.Create('RunTurn requires SetProvider');
+    raise ERuntimeError.Create(RT_REQUIRES_PROVIDER_TEXT);
   LOrd := FCluster.GetStateOrd;
   LStr := FCluster.GetStateStr;
   if not (TAgentState(LOrd) in [asIdle, asCancelled, asFailed, asCompleting]) then
-    raise ERuntimeError.Create('illegal turn from state ' + LStr);
+    raise ERuntimeError.Create(RT_ILLEGAL_TURN_PREFIX + LStr);
   if TAgentState(LOrd) = asCompleting then
     SetState(asIdle);
   try
@@ -559,6 +566,11 @@ begin
   ARt.FCluster.SetRetryNote(ANote, ARemainMs);
 end;
 
+class procedure TRuntimeTestHook.SetStateOrd(ARt: TRuntime; AStateOrd: Integer);
+begin
+  ARt.FCluster.SetStateOrd(AStateOrd);
+end;
+
 function TRuntime.FireHook(AType: THookType; const AKind, APayload: string): THookFireResult;
 begin
   Result := hfrContinue;
@@ -584,12 +596,12 @@ var
 begin
   RequireBound;
   if FProvider = nil then
-    raise ERuntimeError.Create('RunTurn requires SetProvider');
+    raise ERuntimeError.Create(RT_REQUIRES_PROVIDER_TEXT);
 
   LOrd := FCluster.GetStateOrd;
   LStr := FCluster.GetStateStr;
   if not (TAgentState(LOrd) in [asIdle, asCancelled, asFailed, asCompleting]) then
-    raise ERuntimeError.Create('illegal turn from state ' + LStr);
+    raise ERuntimeError.Create(RT_ILLEGAL_TURN_PREFIX + LStr);
 
   if TAgentState(LOrd) = asCompleting then
     SetState(asIdle);
@@ -620,7 +632,7 @@ begin
     observe-only（裁决忽略，取消必行）；transcript 先行 Flush }
   if FSession.PersistEnabled then
     FSession.FlushPersist;
-  FireHook(htTurnInterrupt, 'turn_interrupt',
+  FireHook(htTurnInterrupt, kHookKindTurnInterrupt,
     HookPayloadTurnInterrupt(FSession.Id, 'cancel'));
   FCluster.CancelSync;
   if FSession.PersistEnabled then
@@ -637,7 +649,7 @@ begin
   { M10 S6：同 Cancel，来源记 request_cancel；线程安全路径不 Flush
     （落盘由 turn 侧/后续 Cancel 承担），只读快照投递 }
   if FSession <> nil then
-    FireHook(htTurnInterrupt, 'turn_interrupt',
+    FireHook(htTurnInterrupt, kHookKindTurnInterrupt,
       HookPayloadTurnInterrupt(FSession.Id, 'request_cancel'));
   FCluster.RequestCancel;
 end;

@@ -47,6 +47,16 @@ begin
   CheckTrue(K = wkUnknown, 'unknown defaults wkUnknown');
 end;
 
+procedure TestKindSingleSource;
+begin
+  CheckEqual('unknown', kWorktreeKindUnknownText, 'const single-source');
+  CheckEqual('main', kWorktreeKindMainText, 'const single-source');
+  CheckEqual('subagent', kWorktreeKindSubagentText, 'const single-source');
+  CheckEqual('fork', kWorktreeKindForkText, 'const single-source');
+  CheckEqual('manual', kWorktreeKindManualText, 'const single-source');
+  CheckEqual(kWorktreeKindForkText, WorktreeKindToStr(wkFork), 'to-str consumes leaf');
+end;
+
 { schema 版本 pin }
 procedure TestSchemaVersion;
 begin
@@ -411,6 +421,128 @@ begin
   CheckTrue(Pos('lost=0', LOut.StdOut) > 0, 'stress reports lost=0: ' + Msg);
 end;
 
+procedure TestRegistryUnreadableSingleSource;
+begin
+  CheckEqual('registry unreadable', WorktreeRegistryUnreadableText, 'pure single-source');
+  CheckEqual('registry unreadable', kWorktreeRegistryUnreadableText, 'const single-source');
+end;
+
+procedure TestStoreSaveLockSingleSource;
+begin
+  CheckEqual('store save failed', WorktreeStoreSaveFailedText, 'pure single-source');
+  CheckEqual('store lock unavailable', WorktreeStoreLockUnavailableText, 'pure single-source');
+  CheckEqual('store save failed: boom', WorktreeStoreSaveFailedDetailText('boom'), 'pure single-source');
+end;
+
+procedure TestStoreAbortedSingleSource;
+begin
+  CheckEqual(' aborted: ', kWorktreeStoreAbortedInfixText, 'const single-source');
+  CheckEqual(' (no partial overwrite)', kWorktreeStoreNoPartialOverwriteSuffixText, 'const single-source');
+  CheckEqual('upsert aborted: store lock unavailable', WorktreeStoreAbortedText('upsert', WorktreeStoreLockUnavailableText), 'pure single-source');
+  CheckEqual('gc aborted: registry unreadable', WorktreeStoreAbortedText('gc', WorktreeRegistryUnreadableText), 'pure single-source');
+  CheckEqual('upsert aborted: registry unreadable (no partial overwrite)', WorktreeStoreAbortedNoOverwriteText('upsert', WorktreeRegistryUnreadableText), 'pure single-source');
+end;
+
+procedure TestMaterializerSingleSource;
+begin
+  CheckEqual('linked', kWorktreeMaterializerLinkedText, 'const single-source');
+  CheckEqual('unknown', kWorktreeMaterializerUnknownText, 'const single-source');
+end;
+
+procedure TestEntryKeysSingleSource;
+begin
+  CheckEqual('id', kWorktreeKeyId, 'const single-source');
+  CheckEqual('path', kWorktreeKeyPath, 'const single-source');
+  CheckEqual('base_ref', kWorktreeKeyBaseRef, 'const single-source');
+  CheckEqual('materializer', kWorktreeKeyMaterializer, 'const single-source');
+  CheckEqual('created_at', kWorktreeKeyCreatedAt, 'const single-source');
+  CheckEqual('last_accessed_at', kWorktreeKeyLastAccessedAt, 'const single-source');
+  CheckEqual('kind', kWorktreeKeyKind, 'const single-source');
+  CheckEqual('creator_pid', kWorktreeKeyCreatorPid, 'const single-source');
+end;
+
+procedure TestLogLevelSingleSource;
+begin
+  CheckEqual('WARN', kWorktreeLogWarnText, 'const single-source');
+  CheckEqual('DEBUG', kWorktreeLogDebugText, 'const single-source');
+  CheckEqual(kWorktreeLogWarnText, WorktreeLogWarnText, 'func consumes leaf');
+  CheckEqual(kWorktreeLogDebugText, WorktreeLogDebugText, 'func consumes leaf');
+end;
+
+procedure TestStoreKeysSingleSource;
+begin
+  CheckEqual('version', kWorktreeStoreKeyVersion, 'const single-source');
+  CheckEqual('worktrees', kWorktreeStoreKeyWorktrees, 'const single-source');
+end;
+
+procedure TestOpNamesSingleSource;
+begin
+  CheckEqual('upsert', kWorktreeOpUpsertText, 'const single-source');
+  CheckEqual('delete', kWorktreeOpDeleteText, 'const single-source');
+  CheckEqual('touch', kWorktreeOpTouchText, 'const single-source');
+  CheckEqual('rebuild', kWorktreeOpRebuildText, 'const single-source');
+  CheckEqual('gc', kWorktreeOpGcText, 'const single-source');
+  CheckEqual('gc aborted: registry unreadable', WorktreeStoreAbortedText(kWorktreeOpGcText, WorktreeRegistryUnreadableText), 'pure single-source');
+end;
+
+procedure TestEventNamesSingleSource;
+begin
+  CheckEqual('STORE_LOAD_EX', kWorktreeEventStoreLoadEx, 'const single-source');
+  CheckEqual('STORE_SAVE_EX', kWorktreeEventStoreSaveEx, 'const single-source');
+  CheckEqual('STORE_LOCK_EX', kWorktreeEventStoreLockEx, 'const single-source');
+  CheckEqual('STORE_UPSERT_LOAD_EX', kWorktreeEventStoreUpsertLoadEx, 'const single-source');
+  CheckEqual('STORE_DELETE_LOAD_EX', kWorktreeEventStoreDeleteLoadEx, 'const single-source');
+  CheckEqual('STORE_TOUCH_LOAD_EX', kWorktreeEventStoreTouchLoadEx, 'const single-source');
+  CheckEqual('STORE_REBUILD_EX', kWorktreeEventStoreRebuildEx, 'const single-source');
+  CheckEqual('STORE_GC_LOAD_EX', kWorktreeEventStoreGcLoadEx, 'const single-source');
+  CheckEqual('META_VERSION_GUARD', kWorktreeEventMetaVersionGuard, 'const single-source');
+  CheckEqual('META_SAVE_EX', kWorktreeEventMetaSaveEx, 'const single-source');
+  CheckEqual('META_LOCK_EX', kWorktreeEventMetaLockEx, 'const single-source');
+  CheckEqual('META_PARSE_EX', kWorktreeEventMetaParseEx, 'const single-source');
+  CheckEqual('META_CAS', kWorktreeEventMetaCas, 'const single-source');
+end;
+
+procedure TestPathNamesSingleSource;
+begin
+  CheckEqual('.code888', kWorktreeDotDirName, 'const single-source');
+  CheckEqual('worktrees', kWorktreeManagedDirName, 'const single-source');
+  CheckEqual('worktrees.json', kWorktreeStoreFileName, 'const single-source');
+  CheckEqual('worktrees.log', kWorktreeLogFileName, 'const single-source');
+  CheckEqual('worktrees.log.lock', kWorktreeLogLockFileName, 'const single-source');
+  CheckEqual('worktrees.meta.json', kWorktreeMetaFileName, 'const single-source');
+end;
+
+procedure TestLogDetailSingleSource;
+begin
+  CheckEqual('ts', kWorktreeLogKeyTs, 'const single-source');
+  CheckEqual('level', kWorktreeLogKeyLevel, 'const single-source');
+  CheckEqual('event', kWorktreeLogKeyEvent, 'const single-source');
+  CheckEqual('id', kWorktreeLogKeyId, 'const single-source');
+  CheckEqual('detail', kWorktreeLogKeyDetail, 'const single-source');
+  CheckEqual('store load failed: ', kWorktreeStoreLoadFailedPrefix, 'const single-source');
+  CheckEqual('rebuild from disk failed: ', kWorktreeRebuildFailedPrefix, 'const single-source');
+  CheckEqual('reserved key write ignored', kWorktreeReservedKeyIgnoredText, 'const single-source');
+end;
+
+procedure TestMetaDetailSingleSource;
+begin
+  CheckEqual('meta mkdir failed: ', kWorktreeMetaMkdirFailedPrefix, 'const single-source');
+  CheckEqual('meta save failed: ', kWorktreeMetaSaveFailedPrefix, 'const single-source');
+  CheckEqual('meta lock not lockable, drop key=', kWorktreeMetaLockNotLockablePrefix, 'const single-source');
+  CheckEqual('meta lock busy, drop key=', kWorktreeMetaLockBusyPrefix, 'const single-source');
+  CheckEqual(' waited_ms=', kWorktreeMetaWaitedMsInfix, 'const single-source');
+end;
+
+procedure TestValidationDetailSingleSource;
+begin
+  CheckEqual('.git', kWorktreeGitFileName, 'const single-source');
+  CheckEqual('HEAD', kWorktreeHeadFileName, 'const single-source');
+  CheckEqual('key=', kWorktreeDetailKeyPrefix, 'const single-source');
+  CheckEqual(' old_ver=', kWorktreeDetailOldVerInfix, 'const single-source');
+  CheckEqual(' new_ver=', kWorktreeDetailNewVerInfix, 'const single-source');
+  CheckEqual(' rebuilt=1', kWorktreeDetailRebuiltSuffix, 'const single-source');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -429,5 +561,19 @@ begin
   T.Test('touch wall clock', @TestTouchWallClock);
   T.Test('tick era grandfathered', @TestTickEraGrandfathered);
   T.Test('store upsert stress harness', @TestStoreUpsertStressHarness);
+  T.Test('R749 registry-unreadable single-source', @TestRegistryUnreadableSingleSource);
+  T.Test('R758 store-save-lock single-source', @TestStoreSaveLockSingleSource);
+  T.Test('R759 store-aborted single-source', @TestStoreAbortedSingleSource);
+  T.Test('R760 kind single-source', @TestKindSingleSource);
+  T.Test('R761 materializer single-source', @TestMaterializerSingleSource);
+  T.Test('R762 entry-keys single-source', @TestEntryKeysSingleSource);
+  T.Test('R763 log-level single-source', @TestLogLevelSingleSource);
+  T.Test('R764 store-keys single-source', @TestStoreKeysSingleSource);
+  T.Test('R765 op-names single-source', @TestOpNamesSingleSource);
+  T.Test('R766 event-names single-source', @TestEventNamesSingleSource);
+  T.Test('R767 path-names single-source', @TestPathNamesSingleSource);
+  T.Test('R768 log-detail single-source', @TestLogDetailSingleSource);
+  T.Test('R769 meta-detail single-source', @TestMetaDetailSingleSource);
+  T.Test('R770 validation-detail single-source', @TestValidationDetailSingleSource);
   if not T.Run then Halt(1);
 end.

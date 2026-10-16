@@ -29,7 +29,12 @@ uses
   code888.provider.fake,
   code888.provider.sampling,
   code888.runtime,
+  code888.runtime.budget,
   code888.runtime.compact,
+  code888.runtime.env,
+  code888.runtime.request,
+  code888.runtime.retry,
+  code888.runtime.state,
   code888.runtime.subagent,
   code888.hooks,
   code888.tools,
@@ -324,11 +329,42 @@ end;
 var
   PostFired: Integer;
   PostPayload: string;
+  BudgetFired: Integer;
+  BudgetPayload: string;
 
 procedure PostCb(const ACtx: THookContext);
 begin
   Inc(PostFired);
   PostPayload := string(ACtx.Event.Payload);
+end;
+
+procedure BudgetCb(const ACtx: THookContext);
+begin
+  Inc(BudgetFired);
+  BudgetPayload := string(ACtx.Event.Payload);
+end;
+
+{ R832/R833：hook kind 捕获（pre/post compact 生产路径首覆盖）。
+  按 hook 类型分列捕获：两处 wiring 常量同时互调换位时两列读到对方
+  kind，等值断言即红（单一共享日志会漏检这种同时互换）。 }
+var
+  GPreKind: string;
+  GPostKind: string;
+
+procedure ClearKindLog;
+begin
+  GPreKind := '';
+  GPostKind := '';
+end;
+
+procedure PreKindCb(const ACtx: THookContext);
+begin
+  GPreKind := ACtx.Event.Kind;
+end;
+
+procedure PostKindCb(const ACtx: THookContext);
+begin
+  GPostKind := ACtx.Event.Kind;
 end;
 
 function GateBlk(const ACtx: THookContext): THookDecision;
@@ -728,6 +764,198 @@ begin
   end;
 end;
 
+{ R826：CompactFinishWithText 直驱桩（唯一 provider 回话：摘要带 usage，
+  供预算命中腿发货）。 }
+type
+  TStubFinishRequestHost = class(TInterfacedObject, IRequestHost)
+  private
+    FSess: TSession;
+    FRetry: TRuntimeRetry;
+    FState: TRuntimeState;
+  public
+    constructor Create(ASess: TSession; ARetry: TRuntimeRetry;
+      AState: TRuntimeState);
+    function Session: TSession;
+    function RetryMgr: TRuntimeRetry;
+    function StateMgr: TRuntimeState;
+    function ChatComplete(const AMessages: array of TMessage;
+      const ATools: array of TToolSpec): ILLMCompletion;
+    procedure ObserveDelta(const ADelta: TStreamDelta);
+    procedure NotifyRestart;
+    function CompactionBudget: Integer;
+    procedure DecCompactionBudget;
+    function CompactionSucceed: Boolean;
+    function CompactionAutoDue(const AMsgs: array of TMessage): Boolean;
+    function CompactionSucceedAuto: Boolean;
+    procedure SetFailed;
+  end;
+
+constructor TStubFinishRequestHost.Create(ASess: TSession;
+  ARetry: TRuntimeRetry; AState: TRuntimeState);
+begin
+  inherited Create;
+  FSess := ASess;
+  FRetry := ARetry;
+  FState := AState;
+end;
+
+function TStubFinishRequestHost.Session: TSession;
+begin
+  Result := FSess;
+end;
+
+function TStubFinishRequestHost.RetryMgr: TRuntimeRetry;
+begin
+  Result := FRetry;
+end;
+
+function TStubFinishRequestHost.StateMgr: TRuntimeState;
+begin
+  Result := FState;
+end;
+
+function TStubFinishRequestHost.ChatComplete(const AMessages: array of TMessage;
+  const ATools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
+begin
+  D := JText('the-summary');
+  if Length(D) > 0 then
+  begin
+    { 摘要带 usage：加权 10*4+1=41 > 限 10 → 收尾 Deduct 命中发货 }
+    D[High(D)].HasUsage := True;
+    D[High(D)].Usage.InputTokens := 1;
+    D[High(D)].Usage.OutputTokens := 10;
+  end;
+  Result := TBufferedCompletion.Create(D);
+end;
+
+procedure TStubFinishRequestHost.ObserveDelta(const ADelta: TStreamDelta);
+begin
+end;
+
+procedure TStubFinishRequestHost.NotifyRestart;
+begin
+end;
+
+function TStubFinishRequestHost.CompactionBudget: Integer;
+begin
+  Result := 0;
+end;
+
+procedure TStubFinishRequestHost.DecCompactionBudget;
+begin
+end;
+
+function TStubFinishRequestHost.CompactionSucceed: Boolean;
+begin
+  Result := True;
+end;
+
+function TStubFinishRequestHost.CompactionAutoDue(
+  const AMsgs: array of TMessage): Boolean;
+begin
+  Result := False;
+end;
+
+function TStubFinishRequestHost.CompactionSucceedAuto: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TStubFinishRequestHost.SetFailed;
+begin
+end;
+
+{ R826：收尾（FinishWithText → CompactFinishWithText）预算耗尽腿单源真路：
+  摘要 usage 命中预算 → htBudgetExhausted 载荷等值叶常量。 }
+procedure TestFinishTextBudgetHookSingleSource;
+var
+  Sess: TSession;
+  Budget: TRuntimeBudget;
+  Env: TRuntimeEnv;
+  State: TRuntimeState;
+  Retry: TRuntimeRetry;
+  Reg: THookRegistry;
+  Host: IRequestHost;
+  D: TCompactDeps;
+begin
+  Sess := TSession.Create('compact-finish-budget');
+  Budget := TRuntimeBudget.Create;
+  Env := TRuntimeEnv.Create;
+  State := TRuntimeState.Create;
+  Retry := TRuntimeRetry.Create;
+  Reg := THookRegistry.Create;
+  try
+    Sess.InitBudget(10, 100);
+    Budget.BindSession(Sess);
+    Env.BindSession(Sess);
+    State.BindSession(Sess);
+    Env.SetHookRegistry(Reg);
+    BudgetFired := 0;
+    BudgetPayload := '';
+    Reg.RegisterHook(htBudgetExhausted, @BudgetCb, 'r826');
+    Host := TStubFinishRequestHost.Create(Sess, Retry, State);
+    D := Default(TCompactDeps);
+    D.Session := Sess;
+    D.Budget := Budget;
+    D.State := State;
+    D.Retry := Retry;
+    D.Env := Env;
+    D.Request := TRequestRunner.Create(Host);
+    try
+      CheckTrue(CompactFinishWithText(D, 'max_steps'), 'finish ok');
+    finally
+      D.Request.Free;
+    end;
+    CheckEqual(Int64(1), Int64(BudgetFired), 'finish fires once');
+    CheckEqual(HookPayloadBudgetExhausted(kBudgetExhaustedReason),
+      BudgetPayload, 'finish payload single-source');
+  finally
+    Reg.Free;
+    Retry.Free;
+    State.Free;
+    Env.Free;
+    Budget.Free;
+    Sess.Free;
+  end;
+end;
+
+{ R832/R833：pre/post_compact 两 kind 的生产真路（此前全仓零覆盖）——
+  真实自动压缩路径按 hook 类型分列捕获，各自断言 kind 等值叶常量
+  （常量全文钉在 test_phase1；分型捕获拦两常量同时互调换位）。 }
+procedure TestCompactHookKindTextSingleSource;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TJCompactProvider;
+  H: THookRegistry;
+begin
+  Sess := TSession.Create('compact-kinds');
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  try
+    Prov := TJCompactProvider.Create;
+    SetupCompactTurn(Rt, Prov);
+    Rt.Assembly.SetHookRegistry(H);
+    H.RegisterHook(htPreCompact, @PreKindCb, 'r832-pre');
+    H.RegisterHook(htPostCompact, @PostKindCb, 'r832-post');
+    Rt.BindSession(Sess, False);
+    FattenSession(Sess, 3);
+    Rt.Assembly.SetCompactionKnobs(1, 0, True);
+    Rt.Assembly.SetCompactionTokenBudget(100);
+    ClearKindLog;
+    Rt.RunTurnText('go');
+    CheckEqual(kHookKindPreCompact, GPreKind, 'pre_compact leg kind');
+    CheckEqual(kHookKindPostCompact, GPostKind, 'post_compact leg kind');
+  finally
+    Rt.Free;
+    H.Free;
+    Sess.Free;
+    ClearTools;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('compact');
   T.Test('plan tail turns', @TestPlanTail);
@@ -746,6 +974,10 @@ begin
   T.Test('prune', @TestPrune);
   T.Test('no prune', @TestNoPrune);
   T.Test('cancel mid summary', @TestCancelMidSummary);
+  T.Test('R826 finish-text budget-hook single-source',
+    @TestFinishTextBudgetHookSingleSource);
+  T.Test('R832 compact hook kinds single-source',
+    @TestCompactHookKindTextSingleSource);
   if not T.Run then
     Halt(1);
 end.

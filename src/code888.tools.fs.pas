@@ -17,6 +17,24 @@ uses
   code888.tools.base;
 
 function IsPathSafe(const ALogicalRoot, APath: string): Boolean;
+{ R719 越根文案单源（本单元 `'path outside logical root: '+RelPath` 三处手写：
+  read/list/write 三腿，改词须三改；此处叶常量唯一文本环 + 纯函数，
+  三腿同词消费，门测同词钉住）。 }
+const
+  kFsOutsideRootPrefix = 'path outside logical root: ';
+function FsOutsideRootText(const ARelPath: string): string;
+{ R815 二进制拒收文面单源（本单元 `'binary file refused: '+RelPath` 两处手写：
+  页路 + 全读路两腿，改词须两改；此处叶常量唯一文本环 + 纯函数，
+  两腿同词消费，门测同词钉住）。 }
+const
+  kFsBinaryRefusedPrefix = 'binary file refused: ';
+function FsBinaryRefusedText(const ARelPath: string): string;
+{ R816 必填字段缺失文面单源（本单元 `'missing required field: '+Field` 三处手写：
+  read path + write path + write content 三腿，改词须三改；此处叶常量唯一文本环 + 纯函数，
+  三腿同词消费，门测同词钉住）。 }
+const
+  kFsMissingFieldPrefix = 'missing required field: ';
+function FsMissingFieldText(const AField: string): string;
 { 有界文件头读（search 复用；超大文件只读前 AMaxBytes 字节） }
 function ReadFileHead(const APath: string; AMaxBytes: SizeUInt): string;
 { 窄主路（P1-B2：文件域取 LogicalRoot；const 引用零拷贝）。旧 TToolContext 重载仅
@@ -43,6 +61,24 @@ uses
   code888.workspace.permission,
   code888.tools.errors,
   code888.tools.truncate;
+
+{ R719 越根文案单源实现（与 kFsOutsideRootPrefix 同词；改词即三腿同红）。 }
+function FsOutsideRootText(const ARelPath: string): string;
+begin
+  Result := kFsOutsideRootPrefix + ARelPath;
+end;
+
+{ R815 二进制拒收文面单源实现（与 kFsBinaryRefusedPrefix 同词；改词即两腿同红）。 }
+function FsBinaryRefusedText(const ARelPath: string): string;
+begin
+  Result := kFsBinaryRefusedPrefix + ARelPath;
+end;
+
+{ R816 必填字段缺失文面单源实现（与 kFsMissingFieldPrefix 同词；改词即三腿同红）。 }
+function FsMissingFieldText(const AField: string): string;
+begin
+  Result := kFsMissingFieldPrefix + AField;
+end;
 
 function IsPathSafe(const ALogicalRoot, APath: string): Boolean;
 var
@@ -309,7 +345,7 @@ begin
   PathVal := AInput.ObjectGet('path');
   if (not PathVal.IsValid) or (PathVal.Kind <> jnkString) then
   begin
-    AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, 'missing required field: path');
+    AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, FsMissingFieldText('path'));
     Exit(False);
   end;
   RelPath := PathVal.AsStr.ToString;
@@ -320,7 +356,7 @@ begin
   end;
   if not IsPathSafe(ACtx.LogicalRoot, RelPath) then
   begin
-    AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, 'path outside logical root: ' + RelPath);
+    AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, FsOutsideRootText(RelPath));
     Exit(False);
   end;
   FullPath := PathNormalize(PathJoinN([ACtx.LogicalRoot, RelPath]));
@@ -359,7 +395,7 @@ begin
         ByteCapped, FirstLine, LastLine);
       if Pos(#0, Page) > 0 then
       begin
-        AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, 'binary file refused: ' + RelPath);
+        AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, FsBinaryRefusedText(RelPath));
         Exit(False);
       end;
       if FirstLine = 0 then
@@ -405,7 +441,7 @@ begin
     end;
     if Pos(#0, Content) > 0 then
     begin
-      AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, 'binary file refused: ' + RelPath);
+      AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput, FsBinaryRefusedText(RelPath));
       Exit(False);
     end;
     AResult := MakeToolResultOkText('', Content);
@@ -455,7 +491,7 @@ begin
   begin
     if not IsPathSafe(ACtx.LogicalRoot, RelPath) then
     begin
-      AResult := MakeErrResultCtx(TOOL_LISTDIR, ACtx.LogicalRoot, AInput, 'path outside logical root: ' + RelPath);
+      AResult := MakeErrResultCtx(TOOL_LISTDIR, ACtx.LogicalRoot, AInput, FsOutsideRootText(RelPath));
       Exit(False);
     end;
     FullPath := PathNormalize(PathJoinN([ACtx.LogicalRoot, RelPath]));
@@ -514,13 +550,13 @@ begin
   PathVal := AInput.ObjectGet('path');
   if (not PathVal.IsValid) or (PathVal.Kind <> jnkString) then
   begin
-    AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput, 'missing required field: path');
+    AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput, FsMissingFieldText('path'));
     Exit(False);
   end;
   ContentVal := AInput.ObjectGet('content');
   if (not ContentVal.IsValid) or (ContentVal.Kind <> jnkString) then
   begin
-    AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput, 'missing required field: content');
+    AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput, FsMissingFieldText('content'));
     Exit(False);
   end;
   RelPath := PathVal.AsStr.ToString;
@@ -532,7 +568,7 @@ begin
   end;
   if not IsPathSafe(ACtx.LogicalRoot, RelPath) then
   begin
-    AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput, 'path outside logical root: ' + RelPath);
+    AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput, FsOutsideRootText(RelPath));
     Exit(False);
   end;
   FullPath := PathNormalize(PathJoinN([ACtx.LogicalRoot, RelPath]));

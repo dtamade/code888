@@ -249,6 +249,26 @@ function NormalizeMoveDstRoot(const APath: string): string;
 
 { t14b 桥错误面诊断串（纯函数；门测直驱契约）。 }
 function TuiBridgeErrToStr(ACode: TTuiBridgeErr): string;
+{ R720 开仓失败文案单源（DiffQuery 开仓抛错/空柄两腿各一处手写，改词须两改；
+  此处叶常量唯一文本环 + 纯函数，两腿同词消费，门测同词钉住）。 }
+const
+  kPortOpenFailedPrefix = 'open failed: ';
+function PortOpenFailedText(const ARepoPath: string): string;
+const
+  kPortEmptyRootText = 'empty work root';
+function PortEmptyRootText: string;
+const
+  kPortDiscoverFailedText = 'discover failed';
+function PortDiscoverFailedText: string;
+const
+  kPortNotGitPrefix = 'not a git repository: ';
+function PortNotGitText(const AWorkRoot: string): string;
+const
+  kPortDiffFailedPrefix = 'diff failed: ';
+function PortDiffFailedText(const AErr: string): string;
+const
+  kBridgeDestroyJoinTimeoutText = 'destroy_join_timeout_10s: turn worker did not exit in 10s, waited until exit';
+function BridgeDestroyJoinTimeoutText: string;
 
 { 词法根内判定经 cells 本地单源（core.path 纯串；门测 parity 面）。 }
 function TuiPathWithinRoot(const ARoot, APath: string): Boolean;
@@ -287,6 +307,32 @@ uses
 function TuiPathWithinRoot(const ARoot, APath: string): Boolean; inline;
 begin
   Result := CellPathWithinRoot(ARoot, APath);
+end;
+
+{ R720 开仓失败文案单源实现（与 kPortOpenFailedPrefix 同词；改词即两腿同红）。 }
+function PortOpenFailedText(const ARepoPath: string): string;
+begin
+  Result := kPortOpenFailedPrefix + ARepoPath;
+end;
+function PortEmptyRootText: string;
+begin
+  Result := kPortEmptyRootText;
+end;
+function PortDiscoverFailedText: string;
+begin
+  Result := kPortDiscoverFailedText;
+end;
+function PortNotGitText(const AWorkRoot: string): string;
+begin
+  Result := kPortNotGitPrefix + AWorkRoot;
+end;
+function PortDiffFailedText(const AErr: string): string;
+begin
+  Result := kPortDiffFailedPrefix + AErr;
+end;
+function BridgeDestroyJoinTimeoutText: string;
+begin
+  Result := kBridgeDestroyJoinTimeoutText;
 end;
 
 { t14b 错误面：分类码→稳定诊断串（UI 日志/断言可读；纯函数无异常）。 }
@@ -631,7 +677,7 @@ begin
   Result := False;
   if AWorkRoot = '' then
   begin
-    AError := 'empty work root';
+    AError := PortEmptyRootText;
     Exit;
   end;
   LRef := ARef;
@@ -643,13 +689,13 @@ begin
   except
     on E: Exception do
     begin
-      AError := 'discover failed';
+      AError := PortDiscoverFailedText;
       Exit;
     end;
   end;
   if LRepoPath = '' then
   begin
-    AError := 'not a git repository: ' + AWorkRoot;
+    AError := PortNotGitText(AWorkRoot);
     Exit;
   end;
   try
@@ -657,13 +703,13 @@ begin
   except
     on E: Exception do
     begin
-      AError := 'open failed: ' + LRepoPath;
+      AError := PortOpenFailedText(LRepoPath);
       Exit;
     end;
   end;
   if (WRepo = nil) or (not WRepo.IsOpen) then
   begin
-    AError := 'open failed: ' + LRepoPath;
+    AError := PortOpenFailedText(LRepoPath);
     Exit;
   end;
   try
@@ -671,7 +717,7 @@ begin
   except
     on E: Exception do
     begin
-      AError := 'diff failed: ' + E.Message;
+      AError := PortDiffFailedText(E.Message);
       Exit;
     end;
   end;
@@ -804,7 +850,7 @@ begin
         FLock.Acquire;
         try
           FDestroyNote :=
-            'destroy_join_timeout_10s: turn worker did not exit in 10s, waited until exit';
+            BridgeDestroyJoinTimeoutText;
           BridgeNoteError(Self, tbeDestroyJoinTimeout, FDestroyNote);
         finally
           FLock.Release;
@@ -813,7 +859,7 @@ begin
       else
       begin
         FDestroyNote :=
-          'destroy_join_timeout_10s: turn worker did not exit in 10s, waited until exit';
+          BridgeDestroyJoinTimeoutText;
       end;
       try
         if FPool <> nil then

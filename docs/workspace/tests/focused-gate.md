@@ -253,6 +253,10 @@
 | 依赖约束 | TC-DEP | 3 | P1 |
 | **合计** | — | **32** | — |
 
+> **R831 worktree op 标签文面单源（2026-10-16）**：`test_worktree` 54→55（+1 `op tag text single-source (R831)`：6 个 op 标签常量全串钉住 + 6 条真实失败腿 `Failed.Op` 归属 —— CreateWorktree 空名 / RemoveWorktree 空 id / Apply 无 active（patch 早失败）/ AdoptOrphan 不存在 / SnapshotWorktree 未注册 / RehydrateFromSnapshot 无快照；同实例各腿互不串扰；failing-first 红转绿（12 unknown identifier）；wire 零变：79 处手写字面量改常量引用，字节文本不变）。
+
+> **口径注记**：合计 32 = 本门测**规范用例数**（设计态）；实现态执行 = `tests/workspace/test_workspace.lpr` + `test_worktree.lpr`（2026-10-15 `grep -c T.Test(` 复验：56 / 54；2026-10-16 R831 复验：56 / 55；2026-10-15 实跑 `build/bin/test_workspace` 56/0/0 + `build/bin/test_worktree` 54/0/0（R60 round-60-verify.log，需 `export NEXTPAS_CORE` 见 store 注记）；2026-10-16 R831 复跑 `test_worktree` 55/0/0（round-831-testworktree.log + 稳定性复跑 round-831-testworktree-rerun.log），同轮回归 `test_workspace` 60/0/0 + `test_worktree_store` 28/0/0 + `test_worktree_util` 5/0/0（round-831-*-build.log）；git/permission/restore/worktree.store/worktree.util 各有专属门控与套件，明细以各注册段为准；实测以 `make test-workspace` 为准）。两者不混算。
+
 ### 覆盖对照（CONTRACT / ARCHITECTURE / 关键不变量）
 
 | 来源条款 | 覆盖用例 |

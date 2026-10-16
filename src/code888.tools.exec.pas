@@ -47,6 +47,9 @@ function ParseReviewVerdict(const AText: string): Boolean;
 { F-E exec 输出上限熔断文面单源（`output limited at …` 字面唯一出处；
   调用方只分支 Out.OutputLimited，不自写字面）。 }
 function ExecOutputLimitedHint(ABufferedBytes: Integer): string;
+{ F-E exec 溢出落盘 hint 文面单源（`offloaded … full output at …` 字面唯一出处；
+  调用方禁自拼）。 }
+function ExecOffloadedHint(ATotalBytes: Integer; const AArtifactPath: string): string;
 { F-E exec 溢出落盘纯判定（可直测；无 IO）：超内联预算即 True。
   语义与 fetch FetchOverflowToArtifact 同（截断或超预算即分流）——exec 侧
   输出恒全量（上游无截断），故 AWasTruncated 恒 False，只比预算。 }
@@ -143,10 +146,176 @@ const
   kTermSpoolCap = 1048576; { spool 上限 1MiB 环形 }
   { X8-T3 PTY 联动注记：终端 spool 上限不计入 exec 内存乘法准入
     （SchedExecAdmit 只看单 exec 配置帽；总量账本列后继，见 X8-G10/G11）。 }
+  kExecCancelledText = 'cancelled';
+  kExecFailedPrefix = 'exec failed: ';
+  kExecFailedExternalPrefix = 'exec failed: external: ';
+  kExecFailedForeignPrefix = 'exec failed: foreign: ';
+  kExecTimedOutPrefix = 'timed out after ';
+  kExecTimedOutSuffix = 'ms';
+  kExecMissingCommandText = 'missing command';
+  kExecDeniedPrefix = 'denied: ';
+  kExecChainNotAllowedPrefix = 'denied: command chain not allowed: ';
+  kExecInvalidCmdLinePrefix = 'invalid command line: ';
+  kExecEmptyCommandNameText = 'empty command name';
+  kExecCommandNotFoundPrefix = 'command not found: ';
+  kExecReviewNeedsReviewerPrefix = 'denied: high-risk command needs reviewer, none bound (D35): ';
+  kExecReviewUnavailablePrefix = 'denied: command reviewer unavailable (D35): ';
+  kExecReviewFailedPrefix = 'denied: command reviewer failed (D35): ';
+  kExecReviewRejectedPrefix = 'denied: command rejected by reviewer (D35): ';
+  kExecInKeyCommand = 'command';
+  kExecInKeyCmd = 'cmd';
+  kExecClsAccessViolation = 'EAccessViolation';
+  kExecClsExternal = 'EExternal';
+  kExecClsExternalException = 'EExternalException';
+  kExecClsExternalPrefix = 'EExternal';
+  kExecWhichMem = 'mem';
+  kExecWhichCpu = 'cpu';
+  kExecWhichQuota = 'quota';
+  kExecWhichOom = 'oom';
+  kExecOverflowPrefix = 'exec-overflow-';
+  kExecOverflowDir = '.code888/artifacts';
+  kExecOverflowSuffix = '.txt';
+  kExecProbeTrue = 'true';
+  kExecProbeBwrap = 'bwrap';
+  kExecVerdictApprove = 'APPROVE';
+  kExecRiskRmRf = 'rm -rf';
+  kExecRiskRmFr = 'rm -fr';
+  kExecRiskRmRoot = 'rm -r /';
+  kExecRiskRmRecursive = 'rm --recursive';
+  kExecRiskMkfs = 'mkfs';
+  kExecRiskDd = 'dd ';
+  kExecRiskDdOf = 'of=';
+  kExecRiskForkBomb = ':(){:|:&};:';
+  kExecRiskShutdown = 'shutdown';
+  kExecRiskPoweroff = 'poweroff';
+  kExecRiskReboot = 'reboot';
+  kExecRiskDropDb = 'drop database';
+  kExecRiskDelS = 'del /s';
+  kExecRiskDelF = 'del /f';
+  kExecRiskFormat = 'format ';
+  kExecRiskRemoveItem = 'remove-item';
+  kExecRiskInvokeExpr = 'invoke-expression';
+  kExecRiskIex = 'iex ';
+  kExecRiskRdS = 'rd /s';
+  kExecOomMemSuffix = 'MB): ';
+  kExecFailedExitPrefix = 'failed (exit ';
+  kExecFailedExitInfix = '): ';
+  kExecOutputLimitedPrefix = '...[exec output limited at ';
+  kExecOutputLimitedSuffix = ' bytes: increase memory limit for larger buffer]';
+  kExecOffloadedPrefix = '...[exec output offloaded: ';
+  kExecOffloadedInfix = ' bytes, full output at ';
+  kExecOffloadedSuffix = ']';
+  kExecLandlockConfineFlag = '--landlock-confine-child';
+  kExecLandlockRoOn = '1';
+  kExecLandlockRoOff = '0';
+  kExecLimitMemBase = 'tools.exec_mem_limit_mb out of range (want 64..8192MB';
+  kExecLimitCpuBase = 'tools.exec_cpu_limit_s out of range (want 5..3600s';
+  kExecLimitQuotaBase = 'tools.exec_cpu_quota_pct out of range (want 1..400pct';
+  kExecLimitOomBase = 'tools.exec_oom_score_adj out of range (want -1000..1000';
+  kExecLimitUnknownPrefix = 'tools.exec limit out of range: ';
+  kExecLimitDefaultMem = ', 0=default 512MB';
+  kExecLimitDefaultCpu = ', 0=default 60s';
+  kExecLimitDefaultQuota = ', 0=off';
+  kExecLimitDefaultOom = ', 0=inherit';
+  kExecLimitTail = '): ';
+  kExecSandboxConfineFailed = 'sandboxed: bwrap unavailable, landlock confine failed';
+  kExecSandboxUnavailable = 'sandboxed: bwrap unavailable, landlock unavailable';
+  kExecClsSep = ': ';
+  kExecSnippetLen = 120;
+function ExecMissingCommandText: string;
+function ExecChainNotAllowedText(const ACmd: string): string;
+function ExecInvalidCmdLineText(const ACmd: string): string;
+function ExecEmptyCommandNameText: string;
+function ExecCommandNotFoundText(const AName: string): string;
+function ExecDeniedLimitText(const AWhich: string; AValue: Int64): string;
+function ExecReviewNeedsReviewerText(const ACmd: string): string;
+function ExecReviewUnavailableText(const ACmd: string): string;
+function ExecReviewFailedText(const AErr: string): string;
+function ExecReviewRejectedText(const ACmd: string): string;
+function ExecOomText(AMemMb: Int64; const AErr: string): string;
+function ExecFailedExitText(AExitCode: Integer; const AErr: string): string;
 function ToolTerminal(const ACtx: TExecCtx; const AInput: TJsonValue;
   out AResult: TToolResult): Boolean;
 { 门测缝：表占用数（Free 即删不断言泄漏数，只断言可重建）。 }
 function TerminalSessionCount: Integer;
+function ExecCancelledText: string;
+function ExecFailedText(const AErr: string): string;
+function ExecFailedExternalText(const ACls, AErr: string): string;
+function ExecFailedForeignText(const ACls, AErr: string): string;
+function ExecTimedOutText(ATimeoutMs: Int64): string;
+{ R712 终端未知会话文案单源（本单元 `'unknown session: '+Id` 一处手写；
+  此处叶常量唯一文本环 + 纯函数，同词消费，门测同词钉住）。 }
+const
+  kTermUnknownSessionPrefix = 'unknown session: ';
+function TerminalUnknownSessionText(const ASessId: string): string;
+{ R716 终端未知 op 文案单源（本单元 `'unknown op (…)'` 两处手写：入口白名单拒一腿 +
+  尾 unreachable 兜底一腿，改词须两改；此处叶常量唯一文本环 + 纯函数，
+  两腿同词消费，门测同词钉住）。 }
+const
+  kTermUnknownOpPrefix = 'unknown op (create|write|read|resize|kill|snapshot): ';
+  kTermStateStartingText = 'starting';
+  kTermStateRunningText = 'running';
+  kTermStateExitedText = 'exited';
+  kTermStateKilledText = 'killed';
+  kTermStateFailedText = 'failed';
+  kTermStateUnknownText = 'unknown';
+function TerminalUnknownOpText(const AOp: string): string;
+const
+  kTermMissingFieldPrefix = 'missing required field: ';
+function TerminalMissingFieldText(const AField: string): string;
+const
+  kTermOpCreateText = 'create';
+  kTermOpWriteText = 'write';
+  kTermOpReadText = 'read';
+  kTermOpResizeText = 'resize';
+  kTermOpKillText = 'kill';
+  kTermOpSnapshotText = 'snapshot';
+  kTermSessionExistsPrefix = 'session already exists: ';
+function TerminalSessionExistsText(const ASessId: string): string;
+const
+  kTermTableFullText = 'terminal table full (32)';
+function TerminalTableFullText: string;
+const
+  kTermCreateRefusedText = 'terminal create refused: no sandbox spec (fail-closed)';
+function TerminalCreateRefusedText: string;
+const
+  kTermCreateFailedPrefix = 'terminal create failed: ';
+  kTermWriteFailedPrefix = 'terminal write failed: ';
+  kTermReadFailedText = 'terminal read failed';
+  kTermResizeFailedPrefix = 'terminal resize failed: ';
+function TerminalCreateFailedText(const AErr: string): string;
+function TerminalWriteFailedText(const AErr: string): string;
+function TerminalReadFailedText: string;
+function TerminalResizeFailedText(const AErr: string): string;
+const
+  kTermKeyId = 'id';
+  kTermKeyCursor = 'cursor';
+  kTermKeyState = 'state';
+  kTermKeyWritten = 'written';
+  kTermKeyExpired = 'expired';
+  kTermKeyData = 'data';
+  kTermKeyExitCode = 'exit_code';
+const
+  kTermInKeyOp = 'op';
+  kTermCursorSep = ':';
+  kTermInKeyId = 'id';
+  kTermInKeyPath = 'path';
+  kTermInKeyCwd = 'cwd';
+  kTermInKeyCols = 'cols';
+  kTermInKeyRows = 'rows';
+  kTermInKeyArgs = 'args';
+  kTermInKeyData = 'data';
+  kTermInKeyAfter = 'after';
+  kTermInKeyMaxBytes = 'max_bytes';
+const
+  kTermErrBadSizeText = 'terminal: bad size';
+  kTermErrEmptySessionIdText = 'terminal: empty session id';
+  kTermErrPumpFailedText = 'terminal: pump thread failed';
+  kTermErrClosedText = 'terminal: closed';
+function TerminalErrBadSizeText: string;
+function TerminalErrEmptySessionIdText: string;
+function TerminalErrPumpFailedText: string;
+function TerminalErrClosedText: string;
 const
   kTermMaxCols = 1024;
   kTermMaxRows = 1024;
@@ -205,6 +374,7 @@ procedure TerminalReplayWindow(RetainedFrom, NextOffset, After: UInt64;
   out Start: UInt64; out Expired: Boolean);
 { 状态机：终态（Exited/Killed/Failed）粘滞；Starting→Running→终态；
   非法迁移即 False 状态不动（调用方落审计）。 }
+function TerminalStateName(AState: TTerminalState): string;
 function TerminalStateAdvance(var AState: TTerminalState;
   ANext: TTerminalState): Boolean;
 function TerminalStateIsFinal(AState: TTerminalState): Boolean;
@@ -233,10 +403,154 @@ begin
   Result := Length(GTermSessions);
 end;
 
+function ExecCancelledText: string;
+begin
+  Result := kExecCancelledText;
+end;
+function ExecFailedText(const AErr: string): string;
+begin
+  Result := kExecFailedPrefix + AErr;
+end;
+function ExecFailedExternalText(const ACls, AErr: string): string;
+begin
+  Result := kExecFailedExternalPrefix + ACls + kExecClsSep + AErr;
+end;
+function ExecFailedForeignText(const ACls, AErr: string): string;
+begin
+  Result := kExecFailedForeignPrefix + ACls + kExecClsSep + AErr;
+end;
+function ExecTimedOutText(ATimeoutMs: Int64): string;
+begin
+  Result := kExecTimedOutPrefix + IntToStr(ATimeoutMs) + kExecTimedOutSuffix;
+end;
+function ExecMissingCommandText: string;
+begin
+  Result := kExecMissingCommandText;
+end;
+function ExecChainNotAllowedText(const ACmd: string): string;
+begin
+  Result := kExecChainNotAllowedPrefix + Copy(ACmd, 1, kExecSnippetLen);
+end;
+function ExecInvalidCmdLineText(const ACmd: string): string;
+begin
+  Result := kExecInvalidCmdLinePrefix + Copy(ACmd, 1, kExecSnippetLen);
+end;
+function ExecEmptyCommandNameText: string;
+begin
+  Result := kExecEmptyCommandNameText;
+end;
+function ExecCommandNotFoundText(const AName: string): string;
+begin
+  Result := kExecCommandNotFoundPrefix + AName;
+end;
+function ExecDeniedLimitText(const AWhich: string; AValue: Int64): string;
+begin
+  Result := kExecDeniedPrefix + ExecLimitDeniedReason(AWhich, AValue);
+end;
+function ExecReviewNeedsReviewerText(const ACmd: string): string;
+begin
+  Result := kExecReviewNeedsReviewerPrefix + Copy(ACmd, 1, kExecSnippetLen);
+end;
+function ExecReviewUnavailableText(const ACmd: string): string;
+begin
+  Result := kExecReviewUnavailablePrefix + Copy(ACmd, 1, kExecSnippetLen);
+end;
+function ExecReviewFailedText(const AErr: string): string;
+begin
+  Result := kExecReviewFailedPrefix + AErr;
+end;
+function ExecReviewRejectedText(const ACmd: string): string;
+begin
+  Result := kExecReviewRejectedPrefix + Copy(ACmd, 1, kExecSnippetLen);
+end;
+function ExecOomText(AMemMb: Int64; const AErr: string): string;
+begin
+  Result := OOM_ERROR_PREFIX + IntToStr(AMemMb) + kExecOomMemSuffix + Trim(AErr);
+end;
+function ExecFailedExitText(AExitCode: Integer; const AErr: string): string;
+begin
+  Result := kExecFailedExitPrefix + IntToStr(AExitCode) + kExecFailedExitInfix + Trim(AErr);
+end;
+
+{ R712 终端未知会话文案单源实现（与 kTermUnknownSessionPrefix 同词；改前缀即本腿红）。 }
+function TerminalUnknownSessionText(const ASessId: string): string;
+begin
+  Result := kTermUnknownSessionPrefix + ASessId;
+end;
+
+function TerminalMissingFieldText(const AField: string): string;
+begin
+  Result := kTermMissingFieldPrefix + AField;
+end;
+
+function TerminalSessionExistsText(const ASessId: string): string;
+begin
+  Result := kTermSessionExistsPrefix + ASessId;
+end;
+
+function TerminalTableFullText: string;
+begin
+  Result := kTermTableFullText;
+end;
+
+function TerminalCreateRefusedText: string;
+begin
+  Result := kTermCreateRefusedText;
+end;
+
+function TerminalCreateFailedText(const AErr: string): string;
+begin
+  Result := kTermCreateFailedPrefix + AErr;
+end;
+
+function TerminalWriteFailedText(const AErr: string): string;
+begin
+  Result := kTermWriteFailedPrefix + AErr;
+end;
+
+function TerminalReadFailedText: string;
+begin
+  Result := kTermReadFailedText;
+end;
+
+function TerminalResizeFailedText(const AErr: string): string;
+begin
+  Result := kTermResizeFailedPrefix + AErr;
+end;
+
+function TerminalErrBadSizeText: string;
+begin
+  Result := kTermErrBadSizeText;
+end;
+function TerminalErrEmptySessionIdText: string;
+begin
+  Result := kTermErrEmptySessionIdText;
+end;
+function TerminalErrPumpFailedText: string;
+begin
+  Result := kTermErrPumpFailedText;
+end;
+function TerminalErrClosedText: string;
+begin
+  Result := kTermErrClosedText;
+end;
+
+{ R716 终端未知 op 文案单源实现（与 kTermUnknownOpPrefix 同词；改前缀即两腿同红）。 }
+function TerminalUnknownOpText(const AOp: string): string;
+begin
+  Result := kTermUnknownOpPrefix + AOp;
+end;
+
 function ExecOutputLimitedHint(ABufferedBytes: Integer): string;
 begin
-  Result := '...[exec output limited at ' + IntToStr(ABufferedBytes) +
-    ' bytes: increase memory limit for larger buffer]';
+  Result := kExecOutputLimitedPrefix + IntToStr(ABufferedBytes) +
+    kExecOutputLimitedSuffix;
+end;
+
+function ExecOffloadedHint(ATotalBytes: Integer; const AArtifactPath: string): string;
+begin
+  Result := kExecOffloadedPrefix + IntToStr(ATotalBytes) +
+    kExecOffloadedInfix + AArtifactPath + kExecOffloadedSuffix;
 end;
 
 { F-E exec 溢出落盘纯判定实现（fetch FetchOverflowToArtifact 同语义：
@@ -261,14 +575,14 @@ begin
   Result := '';
   if (ALogicalRoot = '') or (AStdOut = '') then
     Exit;
-  LRel := '.code888/artifacts/exec-overflow-' + IntToStr(Length(AStdOut)) +
-    '-' + Copy(Fnv1a64HexStr(AStdOut), 1, 16) + '.txt';
+  LRel := kExecOverflowDir + '/' + kExecOverflowPrefix + IntToStr(Length(AStdOut)) +
+    '-' + Copy(Fnv1a64HexStr(AStdOut), 1, 16) + kExecOverflowSuffix;
   if not PathWithinRoot(PathNormalize(ALogicalRoot),
     PathNormalize(nextpas.core.path.PathJoin(ALogicalRoot, LRel))) then
     Exit;
-  LDir := nextpas.core.path.PathJoin(ALogicalRoot, '.code888/artifacts');
-  LName := 'exec-overflow-' + IntToStr(Length(AStdOut)) +
-    '-' + Copy(Fnv1a64HexStr(AStdOut), 1, 16) + '.txt';
+  LDir := nextpas.core.path.PathJoin(ALogicalRoot, kExecOverflowDir);
+  LName := kExecOverflowPrefix + IntToStr(Length(AStdOut)) +
+    '-' + Copy(Fnv1a64HexStr(AStdOut), 1, 16) + kExecOverflowSuffix;
   LFull := nextpas.core.path.PathJoin(LDir, LName);
   try
     MkdirAll(LDir);
@@ -321,13 +635,13 @@ begin
     计数十进制定宽，剩余 argv 即目标参数原样（路径可含任意非 NUL 字节，
     不做分隔符转义）。roro=ReadOnlyRoot（恒 '1'，见 DefaultSandboxSpec）。 }
   SetLength(LSpecArgs, 5 + Length(LSpec.Writable) + Length(LSpec.RoBinds));
-  LSpecArgs[0] := '--landlock-confine-child';
+  LSpecArgs[0] := kExecLandlockConfineFlag;
   LSpecArgs[1] := ''; { 占位：探针/实跑各填真目标 }
   LSpecArgs[2] := ACtx.LogicalRoot;
   if LSpec.ReadOnlyRoot then
-    LSpecArgs[3] := '1'
+    LSpecArgs[3] := kExecLandlockRoOn
   else
-    LSpecArgs[3] := '0';
+    LSpecArgs[3] := kExecLandlockRoOff;
   LSpecArgs[4] := IntToStr(Length(LSpec.Writable));
   for I := 0 to High(LSpec.Writable) do
     LSpecArgs[5 + I] := LSpec.Writable[I];
@@ -341,7 +655,7 @@ begin
     并级联——实证：门测二进制忽略该位，全量套件重跑烧满 120s 默认超时。
     预检以无副作用目标（true）+ 短超时探测，失败即 fail-closed 落双拒因，
     不烧主超时、不执行用户命令。true 不可解析亦拒（无安全探针目标）。 }
-  if not TryLookPath('true', LProbeExe) then
+  if not TryLookPath(kExecProbeTrue, LProbeExe) then
     Exit;
   { 探针 = 同规格前缀 + 真目标 true（无目标参数）。 }
   SetLength(LProbeArgs, Length(LSpecArgs));
@@ -519,9 +833,9 @@ var
 begin
   inherited Create;
   if not TerminalSizeValid(ACols, ARows) then
-    raise EProcessError.Create('terminal: bad size', -22);
+    raise EProcessError.Create(TerminalErrBadSizeText, -22);
   if AId = '' then
-    raise EProcessError.Create('terminal: empty session id', -22);
+    raise EProcessError.Create(TerminalErrEmptySessionIdText, -22);
   FMu := Mutex;
   FPty := TPtyProcess.Create;
   FId := AId;
@@ -555,7 +869,7 @@ begin
     FPty.Free;
     FPty := nil;
     FMu := nil;
-    raise EProcessError.Create('terminal: pump thread failed', -12);
+    raise EProcessError.Create(TerminalErrPumpFailedText, -12);
   end;
 end;
 
@@ -675,7 +989,7 @@ end;
 function TTerminalSession.Write(const ABuf; ACount: Int64): Int64;
 begin
   if not Assigned(FPty) then
-    raise EProcessError.Create('terminal: closed', -22);
+    raise EProcessError.Create(TerminalErrClosedText, -22);
   Result := FPty.PtyWrite(ABuf, ACount);
 end;
 
@@ -723,7 +1037,7 @@ end;
 procedure TTerminalSession.Resize(ACols, ARows: Integer);
 begin
   if not TerminalSizeValid(ACols, ARows) then
-    raise EProcessError.Create('terminal: bad size', -22);
+    raise EProcessError.Create(TerminalErrBadSizeText, -22);
   FPty.Resize(ACols, ARows);
   FCols := ACols;
   FRows := ARows;
@@ -815,13 +1129,13 @@ end;
 function TerminalStateName(AState: TTerminalState): string;
 begin
   case AState of
-    tsStarting: Result := 'starting';
-    tsRunning: Result := 'running';
-    tsExited: Result := 'exited';
-    tsKilled: Result := 'killed';
-    tsFailed: Result := 'failed';
+    tsStarting: Result := kTermStateStartingText;
+    tsRunning: Result := kTermStateRunningText;
+    tsExited: Result := kTermStateExitedText;
+    tsKilled: Result := kTermStateKilledText;
+    tsFailed: Result := kTermStateFailedText;
   else
-    Result := 'unknown';
+    Result := kTermStateUnknownText;
   end;
 end;
 
@@ -849,46 +1163,46 @@ begin
       ToolInputMustBeObjectText);
     Exit(False);
   end;
-  Op := JsonScalarStr(AInput, 'op', '');
-  Id := JsonScalarStr(AInput, 'id', '');
-  if Op = 'create' then
+  Op := JsonScalarStr(AInput, kTermInKeyOp, '');
+  Id := JsonScalarStr(AInput, kTermInKeyId, '');
+  if Op = kTermOpCreateText then
   begin
     if Id = '' then
     begin
       AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-        'missing required field: id');
+        TerminalMissingFieldText(kTermInKeyId));
       Exit(False);
     end;
     if TerminalFindLocked(Id) <> nil then
     begin
       AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-        'session already exists: ' + Id);
+        TerminalSessionExistsText(Id));
       Exit(False);
     end;
     if Length(GTermSessions) >= kTermMaxSessions then
     begin
       AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-        'terminal table full (32)');
+        TerminalTableFullText());
       Exit(False);
     end;
-    Path := JsonScalarStr(AInput, 'path', '');
+    Path := JsonScalarStr(AInput, kTermInKeyPath, '');
     if Path = '' then
     begin
       AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-        'missing required field: path');
+        TerminalMissingFieldText(kTermInKeyPath));
       Exit(False);
     end;
     if IsEmptySandboxSpec(ACtx.Sandbox) then
     begin
       AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-        'terminal create refused: no sandbox spec (fail-closed)');
+        TerminalCreateRefusedText());
       Exit(False);
     end;
-    Cwd := JsonScalarStr(AInput, 'cwd', ACtx.LogicalRoot);
-    Cols := Integer(JsonScalarInt(AInput, 'cols', 80));
-    Rows := Integer(JsonScalarInt(AInput, 'rows', 24));
+    Cwd := JsonScalarStr(AInput, kTermInKeyCwd, ACtx.LogicalRoot);
+    Cols := Integer(JsonScalarInt(AInput, kTermInKeyCols, 80));
+    Rows := Integer(JsonScalarInt(AInput, kTermInKeyRows, 24));
     Args := nil;
-    Arr := AInput.ObjectGet('args');
+    Arr := AInput.ObjectGet(kTermInKeyArgs);
     if Arr.IsValid and (Arr.Kind = jnkArray) then
     begin
       SetLength(Args, Arr.ArrayLen);
@@ -907,7 +1221,7 @@ begin
       on E: Exception do
       begin
         AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-          'terminal create failed: ' + E.Message);
+          TerminalCreateFailedText(E.Message));
         Exit(False);
       end;
     end;
@@ -915,15 +1229,15 @@ begin
     GTermSessions[High(GTermSessions)] := S;
     B := JsonBuilder(128);
     B.BeginObject;
-    B.Key('id');
+    B.Key(kTermKeyId);
     B.Str(Id);
     N.SessionId := Id;
     N.Epoch := 0;
     N.Offset := 0;
-    B.Key('cursor');
+    B.Key(kTermKeyCursor);
     B.Str(TerminalCursorEncode(N));
-    B.Key('state');
-    B.Str('running');
+    B.Key(kTermKeyState);
+    B.Str(kTermStateRunningText);
     B.EndObject;
     AResult := MakeToolResultOkText('', B.ToString);
     Result := True;
@@ -932,30 +1246,30 @@ begin
   if Id = '' then
   begin
     AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-      'missing required field: id');
+      TerminalMissingFieldText(kTermInKeyId));
     Exit(False);
   end;
-  if (Op <> 'create') and (Op <> 'write') and (Op <> 'read') and
-    (Op <> 'resize') and (Op <> 'kill') and (Op <> 'snapshot') then
+  if (Op <> kTermOpCreateText) and (Op <> kTermOpWriteText) and (Op <> kTermOpReadText) and
+    (Op <> kTermOpResizeText) and (Op <> kTermOpKillText) and (Op <> kTermOpSnapshotText) then
   begin
     AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-      'unknown op (create|write|read|resize|kill|snapshot): ' + Op);
+      TerminalUnknownOpText(Op));
     Exit(False);
   end;
   S := TerminalFindLocked(Id);
   if S = nil then
   begin
     AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-      'unknown session: ' + Id);
+      TerminalUnknownSessionText(Id));
     Exit(False);
   end;
-  if Op = 'write' then
+  if Op = kTermOpWriteText then
   begin
-    Data := JsonScalarStr(AInput, 'data', '');
+    Data := JsonScalarStr(AInput, kTermInKeyData, '');
     if Data = '' then
     begin
       AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-        'missing required field: data');
+        TerminalMissingFieldText(kTermInKeyData));
       Exit(False);
     end;
     try
@@ -964,47 +1278,47 @@ begin
       on E: Exception do
       begin
         AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-          'terminal write failed: ' + E.Message);
+          TerminalWriteFailedText(E.Message));
         Exit(False);
       end;
     end;
     B := JsonBuilder(128);
     B.BeginObject;
-    B.Key('id');
+    B.Key(kTermKeyId);
     B.Str(Id);
-    B.Key('written');
+    B.Key(kTermKeyWritten);
     B.Int(K);
-    B.Key('state');
+    B.Key(kTermKeyState);
     B.Str(TerminalStateName(S.Snapshot.State));
     B.EndObject;
     AResult := MakeToolResultOkText('', B.ToString);
     Result := True;
     Exit;
   end;
-  if Op = 'read' then
+  if Op = kTermOpReadText then
   begin
-    After := JsonScalarInt(AInput, 'after', 0);
+    After := JsonScalarInt(AInput, kTermInKeyAfter, 0);
     if After < 0 then
       After := 0;
-    MaxB := JsonScalarInt(AInput, 'max_bytes', kTermMaxReadBytes);
+    MaxB := JsonScalarInt(AInput, kTermInKeyMaxBytes, kTermMaxReadBytes);
     if not S.Read(UInt64(After), MaxB, D, N, Exp) then
     begin
       AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-        'terminal read failed');
+        TerminalReadFailedText());
       Exit(False);
     end;
     SetLength(Args, 0);
     B := JsonBuilder(Length(D) + 128);
     B.BeginObject;
-    B.Key('id');
+    B.Key(kTermKeyId);
     B.Str(Id);
-    B.Key('cursor');
+    B.Key(kTermKeyCursor);
     B.Str(TerminalCursorEncode(N));
-    B.Key('expired');
+    B.Key(kTermKeyExpired);
     B.Bool(Exp);
-    B.Key('state');
+    B.Key(kTermKeyState);
     B.Str(TerminalStateName(S.Snapshot.State));
-    B.Key('data');
+    B.Key(kTermKeyData);
     if Length(D) = 0 then
       B.Str('')
     else
@@ -1020,44 +1334,44 @@ begin
     Result := True;
     Exit;
   end;
-  if Op = 'resize' then
+  if Op = kTermOpResizeText then
   begin
-    Cols := Integer(JsonScalarInt(AInput, 'cols', 0));
-    Rows := Integer(JsonScalarInt(AInput, 'rows', 0));
+    Cols := Integer(JsonScalarInt(AInput, kTermInKeyCols, 0));
+    Rows := Integer(JsonScalarInt(AInput, kTermInKeyRows, 0));
     try
       S.Resize(Cols, Rows);
     except
       on E: Exception do
       begin
         AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-          'terminal resize failed: ' + E.Message);
+          TerminalResizeFailedText(E.Message));
         Exit(False);
       end;
     end;
     B := JsonBuilder(64);
     B.BeginObject;
-    B.Key('id');
+    B.Key(kTermKeyId);
     B.Str(Id);
-    B.Key('state');
+    B.Key(kTermKeyState);
     B.Str(TerminalStateName(S.Snapshot.State));
     B.EndObject;
     AResult := MakeToolResultOkText('', B.ToString);
     Result := True;
     Exit;
   end;
-  if (Op = 'kill') or (Op = 'snapshot') then
+  if (Op = kTermOpKillText) or (Op = kTermOpSnapshotText) then
   begin
-    if Op = 'kill' then
+    if Op = kTermOpKillText then
     begin
       S.Kill;
       TerminalDrop(S);
       S.Free;
       B := JsonBuilder(64);
       B.BeginObject;
-      B.Key('id');
+      B.Key(kTermKeyId);
       B.Str(Id);
-      B.Key('state');
-      B.Str('killed');
+      B.Key(kTermKeyState);
+      B.Str(kTermStateKilledText);
       B.EndObject;
       AResult := MakeToolResultOkText('', B.ToString);
       Result := True;
@@ -1065,16 +1379,16 @@ begin
     end;
     B := JsonBuilder(128);
     B.BeginObject;
-    B.Key('id');
+    B.Key(kTermKeyId);
     B.Str(Id);
-    B.Key('state');
+    B.Key(kTermKeyState);
     B.Str(TerminalStateName(S.Snapshot.State));
-    B.Key('cursor');
+    B.Key(kTermKeyCursor);
     N.SessionId := Id;
     N.Epoch := 0;
     N.Offset := S.Snapshot.NextOffset;
     B.Str(TerminalCursorEncode(N));
-    B.Key('exit_code');
+    B.Key(kTermKeyExitCode);
     B.Int(S.Snapshot.ExitCode);
     B.EndObject;
     AResult := MakeToolResultOkText('', B.ToString);
@@ -1083,7 +1397,7 @@ begin
   end;
   { 不可达：op 白名单已在入口拒（上）。 }
   AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
-    'unknown op (create|write|read|resize|kill|snapshot): ' + Op);
+    TerminalUnknownOpText(Op));
   Result := False;
 end;
 
@@ -1096,7 +1410,7 @@ end;
 
 function TerminalCursorEncode(const ACursor: TTerminalCursor): string;
 begin
-  Result := ACursor.SessionId + ':' + IntToStr(ACursor.Epoch) + ':' +
+  Result := ACursor.SessionId + kTermCursorSep + IntToStr(ACursor.Epoch) + kTermCursorSep +
     IntToStr(ACursor.Offset);
 end;
 
@@ -1107,11 +1421,11 @@ var
 begin
   Result := False;
   ACursor := Default(TTerminalCursor);
-  I := Pos(':', S);
+  I := Pos(kTermCursorSep, S);
   if I <= 1 then
     Exit;
   J := I + 1;
-  while (J <= Length(S)) and (S[J] <> ':') do
+  while (J <= Length(S)) and (S[J] <> kTermCursorSep) do
     Inc(J);
   if J > Length(S) then
     Exit;
@@ -1249,43 +1563,43 @@ end;
 function ExecLimitDeniedReason(const AWhich: string; AValue: Int64;
   AWithDefault: Boolean): string;
 begin
-  if AWhich = 'mem' then
+  if AWhich = kExecWhichMem then
   begin
-    Result := 'tools.exec_mem_limit_mb out of range (want 64..8192MB';
+    Result := kExecLimitMemBase;
     if AWithDefault then
-      Result := Result + ', 0=default 512MB';
-    Result := Result + '): ' + IntToStr(AValue);
+      Result := Result + kExecLimitDefaultMem;
+    Result := Result + kExecLimitTail + IntToStr(AValue);
     Exit;
   end;
-  if AWhich = 'cpu' then
+  if AWhich = kExecWhichCpu then
   begin
-    Result := 'tools.exec_cpu_limit_s out of range (want 5..3600s';
+    Result := kExecLimitCpuBase;
     if AWithDefault then
-      Result := Result + ', 0=default 60s';
-    Result := Result + '): ' + IntToStr(AValue);
+      Result := Result + kExecLimitDefaultCpu;
+    Result := Result + kExecLimitTail + IntToStr(AValue);
     Exit;
   end;
   { E-series T-E9：配额拒因入单源（daemon 门与 ToolExec 同字面；0=关合法只走
     界外分支，调用方先判定 Ok 再取文面）。 }
-  if AWhich = 'quota' then
+  if AWhich = kExecWhichQuota then
   begin
-    Result := 'tools.exec_cpu_quota_pct out of range (want 1..400pct';
+    Result := kExecLimitQuotaBase;
     if AWithDefault then
-      Result := Result + ', 0=off';
-    Result := Result + '): ' + IntToStr(AValue);
+      Result := Result + kExecLimitDefaultQuota;
+    Result := Result + kExecLimitTail + IntToStr(AValue);
     Exit;
   end;
   { F-B：OOM 分数拒因入单源（ToolExec pre-spawn 与 daemon 门同字面；
     0=继承合法只走界外分支）。 }
-  if AWhich = 'oom' then
+  if AWhich = kExecWhichOom then
   begin
-    Result := 'tools.exec_oom_score_adj out of range (want -1000..1000';
+    Result := kExecLimitOomBase;
     if AWithDefault then
-      Result := Result + ', 0=inherit';
-    Result := Result + '): ' + IntToStr(AValue);
+      Result := Result + kExecLimitDefaultOom;
+    Result := Result + kExecLimitTail + IntToStr(AValue);
     Exit;
   end;
-  Result := 'tools.exec limit out of range: ' + IntToStr(AValue);
+  Result := kExecLimitUnknownPrefix + IntToStr(AValue);
 end;
 
 function ResolveExecMemCpuLimits(const ACtx: TExecCtx; out AMemMb, ACpuS: Int64;
@@ -1376,20 +1690,20 @@ var
 begin
   L := LowerCase(Trim(ACmd));
   Result :=
-    (Pos('rm -rf', L) > 0) or (Pos('rm -fr', L) > 0) or
-    (Pos('rm -r /', L) > 0) or (Pos('rm --recursive', L) > 0) or
-    (Pos('mkfs', L) > 0) or
-    ((Pos('dd ', L) > 0) and (Pos('of=', L) > 0)) or
-    (Pos(':(){:|:&};:', L) > 0) or
-    (Pos('shutdown', L) > 0) or (Pos('poweroff', L) > 0) or
-    (Pos('reboot', L) > 0) or
-    (Pos('drop database', L) > 0) or
+    (Pos(kExecRiskRmRf, L) > 0) or (Pos(kExecRiskRmFr, L) > 0) or
+    (Pos(kExecRiskRmRoot, L) > 0) or (Pos(kExecRiskRmRecursive, L) > 0) or
+    (Pos(kExecRiskMkfs, L) > 0) or
+    ((Pos(kExecRiskDd, L) > 0) and (Pos(kExecRiskDdOf, L) > 0)) or
+    (Pos(kExecRiskForkBomb, L) > 0) or
+    (Pos(kExecRiskShutdown, L) > 0) or (Pos(kExecRiskPoweroff, L) > 0) or
+    (Pos(kExecRiskReboot, L) > 0) or
+    (Pos(kExecRiskDropDb, L) > 0) or
     { T5 Windows 高危集（fail-closed 方向：命中即复核；旧直通视为漏洞修复） }
-    (Pos('del /s', L) > 0) or (Pos('del /f', L) > 0) or
-    (Pos('format ', L) > 0) or
-    (Pos('remove-item', L) > 0) or
-    (Pos('invoke-expression', L) > 0) or (Pos('iex ', L) > 0) or
-    (Pos('rd /s', L) > 0);
+    (Pos(kExecRiskDelS, L) > 0) or (Pos(kExecRiskDelF, L) > 0) or
+    (Pos(kExecRiskFormat, L) > 0) or
+    (Pos(kExecRiskRemoveItem, L) > 0) or
+    (Pos(kExecRiskInvokeExpr, L) > 0) or (Pos(kExecRiskIex, L) > 0) or
+    (Pos(kExecRiskRdS, L) > 0);
 end;
 
 function ParseReviewVerdict(const AText: string): Boolean;
@@ -1397,7 +1711,7 @@ var
   L: string;
 begin
   L := UpperCase(Trim(AText));
-  Result := Copy(L, 1, Length('APPROVE')) = 'APPROVE';
+  Result := Copy(L, 1, Length(kExecVerdictApprove)) = kExecVerdictApprove;
 end;
 
 function ToolExec(const ACtx: TExecCtx; const AInput: TJsonValue; out AResult: TToolResult): Boolean; overload;
@@ -1447,16 +1761,16 @@ begin
     Exit(False);
   end;
   Cmd := '';
-  CmdVal := AInput.ObjectGet('command');
+  CmdVal := AInput.ObjectGet(kExecInKeyCommand);
   if CmdVal.IsValid and (CmdVal.Kind = jnkString) then Cmd := CmdVal.AsStr.ToString;
   if Cmd = '' then
   begin
-    CmdVal := AInput.ObjectGet('cmd');
+    CmdVal := AInput.ObjectGet(kExecInKeyCmd);
     if CmdVal.IsValid and (CmdVal.Kind = jnkString) then Cmd := CmdVal.AsStr.ToString;
   end;
   if Cmd = '' then
   begin
-    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'missing command');
+    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecMissingCommandText);
     Exit(False);
   end;
   { L6 codeServer888 §5b：上限裁决走窄片 §5b 两键（pre-spawn 启动拒；
@@ -1468,10 +1782,10 @@ begin
     { E-series T-E4：拒因走单源（字面唯一出处，禁自写）。 }
     if not LMemOk then
       AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
-        'denied: ' + ExecLimitDeniedReason('mem', ACtx.ExecMemLimitMb))
+        ExecDeniedLimitText(kExecWhichMem, ACtx.ExecMemLimitMb))
     else
       AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
-        'denied: ' + ExecLimitDeniedReason('cpu', ACtx.ExecCpuLimitS));
+        ExecDeniedLimitText(kExecWhichCpu, ACtx.ExecCpuLimitS));
     Exit(False);
   end;
   LQuotaRaw := ACtx.ExecCpuQuotaPct;
@@ -1479,7 +1793,7 @@ begin
   if not LQuotaOk then
   begin
     AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
-      'denied: ' + ExecLimitDeniedReason('quota', LQuotaRaw));
+      ExecDeniedLimitText(kExecWhichQuota, LQuotaRaw));
     Exit(False);
   end;
   { F-B：子进程 OOM 分级 pre-spawn 拒（0=继承合法；界外子进程永不建，
@@ -1489,7 +1803,7 @@ begin
   if not LOomOk then
   begin
     AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
-      'denied: ' + ExecLimitDeniedReason('oom', LOomRaw));
+      ExecDeniedLimitText(kExecWhichOom, LOomRaw));
     Exit(False);
   end;
   { Wave 4 刀 14 (D35)：高风险命令第二模型复核（默认开，TOML 可配关；
@@ -1499,7 +1813,7 @@ begin
     if not Assigned(ACtx.OnReviewCommand) then
     begin
       AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
-        'denied: high-risk command needs reviewer, none bound (D35): ' + Copy(Cmd, 1, 120));
+        ExecReviewNeedsReviewerText(Cmd));
       Exit(False);
     end;
     LReviewOk := False;
@@ -1507,43 +1821,43 @@ begin
       if not ACtx.OnReviewCommand(Cmd, LReviewOk) then
       begin
         AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
-          'denied: command reviewer unavailable (D35): ' + Copy(Cmd, 1, 120));
+          ExecReviewUnavailableText(Cmd));
         Exit(False);
       end;
     except
       on E: Exception do
       begin
         AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
-          'denied: command reviewer failed (D35): ' + E.Message);
+          ExecReviewFailedText(E.Message));
         Exit(False);
       end;
     end;
     if not LReviewOk then
     begin
       AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
-        'denied: command rejected by reviewer (D35): ' + Copy(Cmd, 1, 120));
+        ExecReviewRejectedText(Cmd));
       Exit(False);
     end;
   end;
   if HasCommandChain(Cmd) then
   begin
-    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'denied: command chain not allowed: ' + Copy(Cmd,1,120));
+    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecChainNotAllowedText(Cmd));
     Exit(False);
   end;
   Tokens := TokenizeCommandLine(Cmd);
   if Length(Tokens) = 0 then
   begin
-    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'invalid command line: ' + Copy(Cmd,1,120));
+    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecInvalidCmdLineText(Cmd));
     Exit(False);
   end;
   if ExecCommandPrincipal(Cmd) = '' then
   begin
-    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'empty command name');
+    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecEmptyCommandNameText);
     Exit(False);
   end;
   if not TryLookPath(Tokens[0], ExePath) then
   begin
-    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'command not found: ' + Tokens[0]);
+    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecCommandNotFoundText(Tokens[0]));
     Exit(False);
   end;
   SetLength(Args, Length(Tokens) - 1);
@@ -1559,7 +1873,7 @@ begin
   try
     if not IsEmptySandboxSpec(ACtx.Sandbox) then
     begin
-      if TryLookPath('bwrap', BwrapPath) then
+      if TryLookPath(kExecProbeBwrap, BwrapPath) then
       begin
         WrappedArgs := BuildBwrapCommand(ACtx.Sandbox, ExePath, Args);
         Out := ExecRun(BwrapPath, WrappedArgs, ACtx, LTimeoutMs, LMemBytes,
@@ -1577,10 +1891,10 @@ begin
           mac/win 走后者（SandboxLandlockAvailable 恒 False）。 }
         if SandboxLandlockAvailable then
           AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
-            'sandboxed: bwrap unavailable, landlock confine failed')
+            kExecSandboxConfineFailed)
         else
           AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
-            'sandboxed: bwrap unavailable, landlock unavailable');
+            kExecSandboxUnavailable);
         Exit(False);
       end;
     end
@@ -1598,10 +1912,10 @@ begin
         归一为取消错，与中途 Kill 的 Cancelled 映射一致 }
       if (ACtx.Cancel <> nil) and ACtx.Cancel.IsCancelled then
       begin
-        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'cancelled');
+        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecCancelledText);
         Exit(False);
       end;
-      AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'exec failed: ' + E.Message);
+      AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecFailedText(E.Message));
       Exit(False);
     end;
     { B17：异类异常收拢（B10 先例）：core 系之外逃逸会杀 turn（daemon 池 worker
@@ -1611,33 +1925,33 @@ begin
       故 TObject 全接。 }
     on E: Exception do
     begin
-      if (E.ClassName = 'EAccessViolation') or (E.ClassName = 'EExternal') or
-        (E.ClassName = 'EExternalException') or (Pos('EExternal', E.ClassName) = 1) then
-        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'exec failed: external: ' + E.ClassName + ': ' + E.Message)
+      if (E.ClassName = kExecClsAccessViolation) or (E.ClassName = kExecClsExternal) or
+        (E.ClassName = kExecClsExternalException) or (Pos(kExecClsExternalPrefix, E.ClassName) = 1) then
+        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecFailedExternalText(E.ClassName, E.Message))
       else
-        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'exec failed: ' + E.Message);
+        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecFailedText(E.Message));
       Exit(False);
     end;
     { 非 Exception 异类（罕见；RTL 外部错亦可能走此臂）：类名具名前缀，
       AV 家系同样收拢为 external 面，不吞错文。 }
     on E: TObject do
     begin
-      if (E.ClassName = 'EAccessViolation') or (Pos('EExternal', E.ClassName) = 1) then
-        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'exec failed: external: ' + E.ClassName + ': ' + CurrentExceptionMessage)
+      if (E.ClassName = kExecClsAccessViolation) or (Pos(kExecClsExternalPrefix, E.ClassName) = 1) then
+        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecFailedExternalText(E.ClassName, CurrentExceptionMessage))
       else
-        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'exec failed: foreign: ' + E.ClassName + ': ' + CurrentExceptionMessage);
+        AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecFailedForeignText(E.ClassName, CurrentExceptionMessage));
       Exit(False);
     end;
   end;
   if Out.Cancelled then
   begin
     { 取消优先于超时（同 ms 竞争时用户意图为准；对照 opencode abort 盖超时） }
-    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'cancelled');
+    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecCancelledText);
     Exit(False);
   end;
   if Out.TimedOut then
   begin
-    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'timed out after ' + IntToStr(LTimeoutMs) + 'ms');
+    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecTimedOutText(LTimeoutMs));
     Exit(False);
   end;
   { L6 OOM 具名（T3；S0 修正：OutOfMemory 仅信号死亡置位，退出码路径
@@ -1647,13 +1961,13 @@ begin
   begin
     if Out.StdErr <> '' then ErrOut := Out.StdErr else ErrOut := Out.StdOut;
     AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput,
-      OOM_ERROR_PREFIX + IntToStr(LMemMb) + 'MB): ' + Trim(ErrOut));
+      ExecOomText(LMemMb, ErrOut));
     Exit(False);
   end;
   if Out.ExitCode <> 0 then
   begin
     if Out.StdErr <> '' then ErrOut := Out.StdErr else ErrOut := Out.StdOut;
-    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, 'failed (exit ' + IntToStr(Out.ExitCode) + '): ' + Trim(ErrOut));
+    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecFailedExitText(Out.ExitCode, ErrOut));
     Exit(False);
   end;
   { F-E 内联预算先赋值（OutputLimited 熔断臂与落盘臂共用；后置即熔断臂读栈垃圾）。 }
@@ -1679,8 +1993,7 @@ begin
     if LArtifactPath <> '' then
     begin
       AResult := MakeToolResultOkText('', Copy(Out.StdOut, 1, LInlineBudget) +
-        #10 + '...[exec output offloaded: ' + IntToStr(Length(Out.StdOut)) +
-        ' bytes, full output at ' + LArtifactPath + ']');
+        #10 + ExecOffloadedHint(Length(Out.StdOut), LArtifactPath));
       Exit(True);
     end;
     { 产物写失败 fail-soft：落回原文（调用方截断仍生效，不丢输出）。 }

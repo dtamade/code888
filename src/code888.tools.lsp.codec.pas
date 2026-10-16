@@ -20,6 +20,12 @@ uses
 
 const
   kLspMaxItems = 50; { 单次结果上限（截断 marker；lsp 单源） }
+  kLspPrefix = 'lsp: ';
+  { R820 JSON-RPC 版本文面单源（LspBuildRequest + LspBuildNotify 两腿手写
+    '2.0'，改词须两改；此处叶常量唯一文本环，两腿同词消费，门测同词钉住）。 }
+  kLspJsonRpcVersion = '2.0';
+function LspText(const AWhat: string): string;
+function LspDetailText(const AWhat, ADetail: string): string;
 
 type
   TLspOperation = (lopSymbols, lopWorkspaceSymbols, lopDefinition,
@@ -95,6 +101,15 @@ uses
   nextpas.core.json.builder,
   nextpas.core.path,
   nextpas.core.text.conv;
+
+function LspText(const AWhat: string): string;
+begin
+  Result := kLspPrefix + AWhat;
+end;
+function LspDetailText(const AWhat, ADetail: string): string;
+begin
+  Result := kLspPrefix + AWhat + ': ' + ADetail;
+end;
 
 function LastDelimiter(const ADelims, S: string): Integer;
 var
@@ -216,7 +231,7 @@ var
 begin
   B := JsonBuilder(256);
   B.BeginObject;
-  B.Key('jsonrpc'); B.Str('2.0');
+  B.Key('jsonrpc'); B.Str(kLspJsonRpcVersion);
   B.Key('id'); B.Int(AId);
   B.Key('method'); B.Str(AMethod);
   B.Key('params');
@@ -236,7 +251,7 @@ var
 begin
   B := JsonBuilder(256);
   B.BeginObject;
-  B.Key('jsonrpc'); B.Str('2.0');
+  B.Key('jsonrpc'); B.Str(kLspJsonRpcVersion);
   B.Key('method'); B.Str(AMethod);
   B.Key('params');
   if AParamsJson = '' then
@@ -266,32 +281,32 @@ begin
   Doc := JsonParse(AFrameBody);
   if Doc.HasError then
   begin
-    Err := 'lsp: bad response json';
+    Err := LspText('bad response json');
     Exit;
   end;
   R := Doc.Root;
   if not R.IsObject then
   begin
-    Err := 'lsp: response not object';
+    Err := LspText('response not object');
     Exit;
   end;
   if R.ObjectHas('id') and (R.ObjectGet('id').AsInt <> AId) then
   begin
-    Err := 'lsp: id mismatch';
+    Err := LspText('id mismatch');
     Exit;
   end;
   if R.ObjectHas('error') then
   begin
     E := R.ObjectGet('error');
     if E.IsObject and E.ObjectHas('message') then
-      Err := 'lsp: ' + ViewStr(E.ObjectGet('message'))
+      Err := LspText(ViewStr(E.ObjectGet('message')))
     else
-      Err := 'lsp: unknown error';
+      Err := LspText('unknown error');
     Exit;
   end;
   if not R.ObjectHas('result') then
   begin
-    Err := 'lsp: no result';
+    Err := LspText('no result');
     Exit;
   end;
   AResultJson := JsonStringify(R.ObjectGet('result'));

@@ -1415,10 +1415,21 @@ begin
     H.ReleaseEv.SetEvent;
     CheckTrue(Reg.WaitJob(Id, Sess, 't1', -1, OutTxt, Ok), 'wait');
     CheckFalse(Reg.ExtendJob(Id, '{"prompt":"late"}', Err), 'terminal refused');
+    CheckEqual(JobFinishedText(Id), Err, 'finished leg equals single-source');
+    CheckFalse(Reg.ExtendJob('job-nope', '{"prompt":"x"}', Err), 'unknown refused');
+    CheckEqual(JobUnknownText('job-nope'), Err, 'unknown leg equals single-source');
   finally
     FreeJobs(H, G, R, Reg, Sess);
     ClearTools;
   end;
+end;
+
+{ R717 追料三文案单源（三腿同词消费；改词即本腿红；纯面三全串钉住 + 未知/终态双真路等值；拒收腿需 SendMessage 假失败面只钉纯面）。 }
+procedure TestJExtendTextsSingleSource;
+begin
+  CheckEqual('unknown job: j', JobUnknownText('j'), 'unknown pure pinned');
+  CheckEqual('job already finished: j', JobFinishedText('j'), 'finished pure pinned');
+  CheckEqual('job extend refused: j', JobExtendRefusedText('j'), 'refused pure pinned');
 end;
 
 { J-T2 会话级联 + 静默 + 归因 + 提醒（shipped CancelSessionJobs/SetSilent/
@@ -1708,6 +1719,7 @@ begin
   T.Test('J-T1 cancel prev three-valued', @TestJCancelPrevThreeValued);
   T.Test('J-T1 wait-any first terminal', @TestJWaitAnyFirstTerminal);
   T.Test('J-T1 extend and clamp', @TestJExtendAndClamp);
+  T.Test('R717 extend texts single-source', @TestJExtendTextsSingleSource);
   T.Test('J-T2 cancel session silent reason', @TestJCancelSessionSilentReason);
   T.Test('P2-17 breakpoint tool-name-only', @TestBreakpointNameOnly);
   T.Test('P2-57 breakpoint enabled state text', @TestBreakpointEnabledStateText);

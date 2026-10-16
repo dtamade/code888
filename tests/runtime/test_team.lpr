@@ -645,10 +645,12 @@ end;
   TurnHost.DeductBudget 同形）；单次超限 deduct → 恰一次。 }
 var
   BudgetHookCount: Integer;
+  BudgetHookPayload: string;
 
 procedure BudgetHookCb(const ACtx: THookContext);
 begin
   Inc(BudgetHookCount);
+  BudgetHookPayload := string(ACtx.Event.Payload);
 end;
 
 { T2：推理 token 计入预算——usage 脚本回放 + 小 TokLimit，修复后耗尽且
@@ -711,6 +713,66 @@ begin
       CheckEqual(Int64(1), Int64(BudgetHookCount), 'exhaust hook fires once');
     finally
       SubH.Free;
+    end;
+  finally
+    Reg.Free;
+    Env.Free;
+    Budget.Free;
+    Sess.Free;
+  end;
+end;
+
+{ R826：预算耗尽原因文面单源（Subagent/Turn 双宿主 BudgetDeduct 两腿 +
+  compact 收尾一腿共 'budget exhausted'；runtime.budget 叶常量唯一文本环，
+  门测同词钉住：常量全串 + 双宿主真路载荷等值）。 }
+procedure TestBudgetExhaustedTextSingleSource;
+var
+  Sess: TSession;
+  Budget: TRuntimeBudget;
+  Env: TRuntimeEnv;
+  Reg: THookRegistry;
+  Shared: THostShared;
+  SubH: TRuntimeSubagentHost;
+  TurnH: TRuntimeTurnHost;
+begin
+  CheckEqual('budget exhausted', kBudgetExhaustedReason, 'reason pinned');
+  Sess := TSession.Create('budget-text-single');
+  Budget := TRuntimeBudget.Create;
+  Env := TRuntimeEnv.Create;
+  Reg := THookRegistry.Create;
+  try
+    Sess.InitBudget(10, 100);
+    Budget.BindSession(Sess);
+    Env.BindSession(Sess);
+    Env.SetHookRegistry(Reg);
+    Reg.RegisterHook(htBudgetExhausted, @BudgetHookCb, 'r826');
+    Shared := Default(THostShared);
+    Shared.Budget := Budget;
+    Shared.Env := Env;
+    { 腿 1：SubagentHost.BudgetDeduct 真路（超限命中 → 发货） }
+    BudgetHookCount := 0;
+    BudgetHookPayload := '';
+    SubH := TRuntimeSubagentHost.Create(Shared, nil);
+    try
+      SubH.BudgetDeduct(25, 0);
+      CheckEqual(Int64(1), Int64(BudgetHookCount), 'subagent fires once');
+      CheckEqual(HookPayloadBudgetExhausted(kBudgetExhaustedReason),
+        BudgetHookPayload, 'subagent payload single-source');
+    finally
+      SubH.Free;
+    end;
+    { 腿 2：TurnHost.DeductBudget 真路（超限命中 → 发货；超限 deduct 不消费
+      TokensUsed，故仍以超限额直扣） }
+    BudgetHookCount := 0;
+    BudgetHookPayload := '';
+    TurnH := TRuntimeTurnHost.Create(Shared, nil, nil);
+    try
+      TurnH.DeductBudget(25, 0);
+      CheckEqual(Int64(1), Int64(BudgetHookCount), 'turn fires once');
+      CheckEqual(HookPayloadBudgetExhausted(kBudgetExhaustedReason),
+        BudgetHookPayload, 'turn payload single-source');
+    finally
+      TurnH.Free;
     end;
   finally
     Reg.Free;
@@ -2348,6 +2410,8 @@ begin
     @TestSubagentInferenceTokensCharged);
   T.Test('SubagentBudget exhausted hook parity (T2)',
     @TestSubagentBudgetHookFires);
+  T.Test('R826 budget-exhausted text single-source',
+    @TestBudgetExhaustedTextSingleSource);
   T.Test('spawn validation', @TestSpawnValidation);
   T.Test('team parallel overlap', @TestTeamParallel);
   T.Test('team wait timeout', @TestTeamWaitTimeout);

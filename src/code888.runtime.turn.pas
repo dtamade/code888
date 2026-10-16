@@ -675,7 +675,7 @@ begin
       Exit(False);
     end;
   end;
-  case FHook.FireHook(htPreToolUse, 'tool_use',
+  case FHook.FireHook(htPreToolUse, kHookKindToolUse,
     HookPayloadToolUse(ACall.Name, string(ACall.Input))) of
     hfrContinue: ; { 门放行 → 下方正常调用 }
     hfrBlocked:
@@ -683,7 +683,7 @@ begin
         ToolRes := MakeToolResultError(ACall.Id, esExecuting,
           kTurnPreToolBlockedPrefix + ': ' + ACall.Name);
         APart := MakeToolResultPart(ToolRes);
-        FHook.FireHook(htPostToolUse, 'tool_result',
+        FHook.FireHook(htPostToolUse, kHookKindToolResult,
           HookPayloadToolResult(ACall.Name, ToolRes));
         Exit(False);
       end;
@@ -708,7 +708,7 @@ begin
     begin
       ToolRes := MakeToolResultError(ACall.Id, esExecuting, CheckErr);
       APart := MakeToolResultPart(ToolRes);
-      FHook.FireHook(htPostToolUse, 'tool_result',
+      FHook.FireHook(htPostToolUse, kHookKindToolResult,
         HookPayloadToolResult(ACall.Name, ToolRes));
       Exit(False);
     end;
@@ -766,7 +766,7 @@ begin
         ToolRes := MakeToolResultError(ACall.Id, esExecuting, JobErr);
       TruncateToolResult(ToolRes);
       APart := MakeToolResultPart(ToolRes);
-      FHook.FireHook(htPostToolUse, 'tool_result',
+      FHook.FireHook(htPostToolUse, kHookKindToolResult,
         HookPayloadToolResult(ACall.Name, ToolRes));
       Exit(True);
     end;
@@ -789,7 +789,7 @@ begin
         ToolRes := MakeToolResultError(ACall.Id, esExecuting, GateReason);
         TruncateToolResult(ToolRes);
         APart := MakeToolResultPart(ToolRes);
-        FHook.FireHook(htPostToolUse, 'tool_result',
+        FHook.FireHook(htPostToolUse, kHookKindToolResult,
           HookPayloadToolResult(ACall.Name, ToolRes));
         Exit(True);
       end;
@@ -822,7 +822,7 @@ begin
     end;
     TruncateToolResult(ToolRes);
     APart := MakeToolResultPart(ToolRes);
-    FHook.FireHook(htPostToolUse, 'tool_result',
+    FHook.FireHook(htPostToolUse, kHookKindToolResult,
       HookPayloadToolResult(ACall.Name, ToolRes));
     Exit(True);
   end;
@@ -918,14 +918,15 @@ begin
     ReleaseFileLane;
   end;
   { E-series T-E2 + X8-T3：OOM 上报走 sched 单源 SchedOomShouldFire
-    （判定→hook→截断同一序；Mb 快照有效值经 SchedOomHookMb，缺快照回落缺省；
+    （判定→hook→截断同一序；Mb 快照有效值经 SchedOomHookMb，缺快照回落缺省
+    有效值 SchedExecEffectiveMb(0)=512 与 ToolExec 具名前缀一致；
     trbError 本就不截断，故判定不受 marker 污染——门测 TestTruncateErrorNotTruncated 钉住）。 }
   if SchedOomShouldFire(ToolRes.Ok, ToolRes.Error, UseNarrow, LExecEffMb, LOomMb) then
-    FHook.FireHook(htPostToolUse, 'oom_killed',
+    FHook.FireHook(htPostToolUse, kHookKindOomKilled,
       HookPayloadOomKilled(ACall.Name, LOomMb, ToolRes.Error));
   TruncateToolResult(ToolRes);
   APart := MakeToolResultPart(ToolRes);
-  FHook.FireHook(htPostToolUse, 'tool_result',
+  FHook.FireHook(htPostToolUse, kHookKindToolResult,
     HookPayloadToolResult(ACall.Name, ToolRes));
   Result := True;
 end;
@@ -1114,7 +1115,7 @@ begin
           JobErr);
       TruncateToolResult(ToolRes);
       AParts[Surv[I]] := MakeToolResultPart(ToolRes);
-      FHook.FireHook(htPostToolUse, 'tool_result',
+      FHook.FireHook(htPostToolUse, kHookKindToolResult,
         HookPayloadToolResult(ACalls[Surv[I]].Name, ToolRes));
     end
     else
@@ -1135,7 +1136,7 @@ begin
         kSteerInterjectInterrupted);
       TruncateToolResult(ToolRes);
       AParts[Fg[I]] := MakeToolResultPart(ToolRes);
-      FHook.FireHook(htPostToolUse, 'tool_result',
+      FHook.FireHook(htPostToolUse, kHookKindToolResult,
         HookPayloadToolResult(ACalls[Fg[I]].Name, ToolRes));
     end;
     Exit;
@@ -1166,7 +1167,7 @@ begin
           GateReason);
         TruncateToolResult(ToolRes);
         AParts[Fg[I]] := MakeToolResultPart(ToolRes);
-        FHook.FireHook(htPostToolUse, 'tool_result',
+        FHook.FireHook(htPostToolUse, kHookKindToolResult,
           HookPayloadToolResult(ACalls[Fg[I]].Name, ToolRes));
       end;
       Exit;
@@ -1210,7 +1211,7 @@ begin
           TurnMemberMissingText);
       TruncateToolResult(ToolRes);
       AParts[Fg[I]] := MakeToolResultPart(ToolRes);
-      FHook.FireHook(htPostToolUse, 'tool_result',
+      FHook.FireHook(htPostToolUse, kHookKindToolResult,
         HookPayloadToolResult(ACalls[Fg[I]].Name, ToolRes));
     end;
   finally
@@ -1249,7 +1250,7 @@ begin
           kSteerInterjectInterrupted);
         TruncateToolResult(ToolRes);
         AParts[J] := MakeToolResultPart(ToolRes);
-        FHook.FireHook(htPostToolUse, 'tool_result',
+        FHook.FireHook(htPostToolUse, kHookKindToolResult,
           HookPayloadToolResult(ACalls[J].Name, ToolRes));
       end;
       Break;

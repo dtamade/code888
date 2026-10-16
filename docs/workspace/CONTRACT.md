@@ -58,6 +58,7 @@ command := WorkspaceCommand{
 9. **hooks 取主仓仓库层**：workspace 事件（`attached`/`trust_changed`/…）的仓库层 hook 配置以**主仓**为准，worktree 不重复注册
 10. 任何改动前必须先读此 CONTRACT
 11. **woBindWorktree 恢复路径注入**（2026-08-16，M7×D19 刀 2）：`Command.Path` 非空时优先作为绑定后逻辑根（恢复已有托管树场景，不经过 CreateWorktree）；否则用创建流程 pending 路径；两者皆空保持主仓根。状态迁移不变（纯数据面根更新）。**D2 咽喉校验**：显式 `Path` 须绝对路径 + 已知 `FGitRoot` 时须落其内（`..`/逃逸 fail-closed，返 False + `OpFailed` 事件，状态不变）；存在性由调用方（restore）前置检查，不在本咽喉。
+12. **worktree op 标签文面单源**（2026-10-16，R831）：`code888.workspace.worktree` 接口新增 6 个 op 标签常量 —— `kWorktreeOpCreateWorktree` / `kWorktreeOpRemoveWorktree` / `kWorktreeOpApply` / `kWorktreeOpAdoptOrphan` / `kWorktreeOpSnapshotWorktree` / `kWorktreeOpRehydrateFromSnapshot`。此前 `MakeFailed` / `CheckCancelled` / `AFailed.Op` 处 79 处手写 op 字面量全部收敛为常量引用（字节文本零变），单次使用的 `'CreateSubagentWorktree'` / `'BindWorktree'` 保持字面量。**为什么是契约**：`TWorktreeOpFailed.Op` 经 `MakeWorktreeOpFailedEvent` 上浮到父编排层事件、并拼进人类可读消息（`Op + ': ' + Error`），是对外文面；手写漂移即事件面漂移。测试双保险：`tests/workspace/test_worktree.lpr` 钉 6 常量全文 + 6 条真实失败腿的 `Failed.Op` 归属（failing-first 红转绿）。
 
 ## 4. 开发契约
 

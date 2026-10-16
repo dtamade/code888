@@ -194,6 +194,7 @@ function TryStrToPartKind(const S: string; out K: TPartKind): Boolean; inline;
 function PartKindName(const K: TPartKind): string; inline;
 function RoleToStr(R: TMessageRole): string; inline;
 function TryStrToRole(const S: string; out R: TMessageRole): Boolean; inline;
+function UnknownRoleText(const ARole: string): string; inline;
 function PhaseToStr(P: TMessagePhase): string; inline;
 function TryStrToPhase(const S: string; out P: TMessagePhase): Boolean; inline;
 function StreamDeltaKindToStr(K: TStreamDeltaKind): string; inline;
@@ -442,6 +443,11 @@ end;
 function TryStrToRole(const S: string; out R: TMessageRole): Boolean;
 begin
   Result := code888.protocol.types.TryStrToRole(S, R);
+end;
+
+function UnknownRoleText(const ARole: string): string;
+begin
+  Result := code888.protocol.types.UnknownRoleText(ARole);
 end;
 
 function PhaseToStr(P: TMessagePhase): string;

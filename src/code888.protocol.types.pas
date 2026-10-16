@@ -314,6 +314,12 @@ function PartKindName(const K: TPartKind): string; { 别名：新代码用 PartK
 
 function RoleToStr(R: TMessageRole): string;
 function TryStrToRole(const S: string; out R: TMessageRole): Boolean;
+{ R715 未知 role 文案单源（types 一腿 + codec 一腿共两处手写，改词须两改；
+  codec 已 uses types，零新依赖边；此处叶常量唯一文本环 + 纯函数，
+  两腿同词消费，门测同词钉住）。 }
+const
+  kUnknownRolePrefix = 'unknown role: ';
+function UnknownRoleText(const ARole: string): string;
 
 function PhaseToStr(P: TMessagePhase): string;
 function TryStrToPhase(const S: string; out P: TMessagePhase): Boolean;
@@ -597,7 +603,7 @@ begin
     SetLength(M.Parts, 0);
     M.Budget := EmptyBudget;
     M.Phase := mpNone;
-    Err := 'unknown role: ' + ARole;
+    Err := UnknownRoleText(ARole);
     Exit(False);
   end;
   M := MakeTextMessage(AId, R, AText);
@@ -765,6 +771,12 @@ begin
     R := mrUser;
     Result := False;
   end;
+end;
+
+{ R715 未知 role 文案单源实现（与 kUnknownRolePrefix 同词；改词即两腿同红）。 }
+function UnknownRoleText(const ARole: string): string;
+begin
+  Result := kUnknownRolePrefix + ARole;
 end;
 
 function PhaseToStr(P: TMessagePhase): string;

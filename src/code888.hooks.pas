@@ -68,6 +68,20 @@ const
     外部显式腿 + 同步核超时腿 + 同步核拦截腿同词消费，门测同词钉住）。 }
   kGateTimeoutPrefix = 'timed out after ';
   kGateBlockedPrefix = 'blocked by gate: ';
+  { R832 hook kind 文面单源（9 kind × 27 手写发起腿收敛）：kind 经
+    TRuntimeEnv.FireHook 进 TEvent.Kind → 外部执行器 wire 契约 + matcher 过滤键；
+    与 THookType 枚举同域共处，消费方 runtime 六单元均已 uses 本单元，零新依赖边；
+    htWorkspaceEvent 的 kind 是动态事件名（WorkspaceEventKindToStr），不在此列。
+    测试：test_phase1 钉 9 常量全文 + 三条真路；test_compact 钉 pre/post_compact 真路。 }
+  kHookKindToolUse = 'tool_use';
+  kHookKindToolResult = 'tool_result';
+  kHookKindOomKilled = 'oom_killed';
+  kHookKindSessionStart = 'session_start';
+  kHookKindSessionEnd = 'session_end';
+  kHookKindTurnInterrupt = 'turn_interrupt';
+  kHookKindPreCompact = 'pre_compact';
+  kHookKindPostCompact = 'post_compact';
+  kHookKindBudgetExhausted = 'budget_exhausted';
 
 type
   { 内部：注册表条目 }

@@ -275,7 +275,7 @@ begin
     { 溢出应急：全量摘要 + 保留 12 条（M8 S15 语义逐行保持） }
     Snap := D.Session.SnapshotOf('');
     Msgs := Snap.Messages;
-    if (D.Env <> nil) and (D.Env.FireHook(htPreCompact, 'pre_compact',
+    if (D.Env <> nil) and (D.Env.FireHook(htPreCompact, kHookKindPreCompact,
       HookPayloadCompact('overflow', Length(Msgs), Length(Msgs),
       EstimateMessageTokens(Msgs))) <> hfrContinue) then
     begin
@@ -303,7 +303,7 @@ begin
       True);
     { post 纯通知（裁决忽略） }
     if D.Env <> nil then
-      D.Env.FireHook(htPostCompact, 'post_compact',
+      D.Env.FireHook(htPostCompact, kHookKindPostCompact,
         HookPayloadCompact('overflow', Length(Msgs), Length(Msgs),
         EstimateMessageTokens(Msgs)));
     Result := True;
@@ -340,8 +340,8 @@ begin
   end;
   D.Session.RecordMessage(Asst, 'runtime');
   if D.Budget.Deduct(D.Budget.WeightedTokens(Deltas), 0) then
-    D.Env.FireHook(htBudgetExhausted, 'budget_exhausted',
-      HookPayloadBudgetExhausted('budget exhausted'));
+    D.Env.FireHook(htBudgetExhausted, kHookKindBudgetExhausted,
+      HookPayloadBudgetExhausted(kBudgetExhaustedReason));
   D.State.AppendTurnFinished(AReason);
   Result := True;
 end;
@@ -451,7 +451,7 @@ begin
       ADecision := 'compact: nothing to compress';
       Exit(False);
     end;
-    if (D.Env <> nil) and (D.Env.FireHook(htPreCompact, 'pre_compact',
+    if (D.Env <> nil) and (D.Env.FireHook(htPreCompact, kHookKindPreCompact,
       HookPayloadCompact(AReason, Plan.HeadMsgs, Length(All),
       Plan.EstTokens)) <> hfrContinue) then
     begin
@@ -486,7 +486,7 @@ begin
     AppendCompactDecision(D.Session, AReason, AKnobs, Kept,
       Plan.HeadMsgs, Plan.EstTokens, Length(Summary), True);
     if D.Env <> nil then
-      D.Env.FireHook(htPostCompact, 'post_compact',
+      D.Env.FireHook(htPostCompact, kHookKindPostCompact,
         HookPayloadCompact(AReason, Plan.HeadMsgs, Length(All),
         Plan.EstTokens));
     ADecision := 'compact: ok';

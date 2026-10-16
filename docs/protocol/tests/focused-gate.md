@@ -324,7 +324,13 @@
 | 边界 | TC-EDGE | 6 | P1 |
 | 错误 | TC-ERR | 3 | P0 |
 | 不变量 | TC-INV | 6 | P0 |
-| **合计** | — | **~43** | — |
+| **合计** | — | **42** | — |
+
+> **R715 未知 role 文案单源（2026-10-15）**：`test_protocol` 70→71（+1 `unknown role single-source`：纯面全串钉住 + types/codec 双真路等值；首跑即绿；wire 零变）。
+>
+> **R824 json 解析失败文面单源（2026-10-16）**：`test_protocol` 71→72（+1 `R824 json parse error single-source`：常量全串钉住 + TryPartFromJSON/TryMessageFromJSON/TryEventFromJSON 三真路同词等值；failing-first 红转绿；wire 零变）。
+>
+> **口径注记**：合计 42 = 本门测**规范用例数**（设计态；分类行加总 7+14+6+6+3+6=42 自洽；“~42/~43”为历史约数，本轮收紧）；实现态执行 = `tests/protocol/test_protocol.lpr` 单套件（2026-10-17 合流树 `grep -c T.Test(` 复验 73；2026-10-17 合流树实跑 `build/bin/test_protocol` 73/0/0，见 round-835-merged-suites.log；2026-10-16 复验 72（实跑 72/0/0，见 round-824-protocol.log）；71 为 R715 时点值，见 round-715-full.log；编解码/相位/预算腿均在注册段内，明细以注册段为准；实测以 `make test-protocol` 为准）。两者不混算。
 
 ### 覆盖对照
 

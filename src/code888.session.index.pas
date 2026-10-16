@@ -5,6 +5,9 @@ unit code888.session.index;
  *
  * 真源不动：`sessions/<wkey>/<id>/meta.json` 仍是唯一真相；本索引
  * `sessions/<wkey>/index.json` 为派生缓存（{version:1, entries:[...]}）。
+ * Y-T1 流式边车：`sessions/<wkey>/index.jsonl` 与 json 同序快照（一行一 meta，
+ * 单 #10 分隔、无尾换行；双写时边车先行、各自原子发布）；分页首选路经
+ * ScanFileLines 单遍早停，坏行/空洞即退回 json 兼容路并回填自愈。
  * 增量：`SessionIndexUpdate` 单 peek 单 upsert（O(1)，O(delta) 批量即多次调用）；
  * 损坏/缺失：读侧自动全量重建（`ListSessions` + 回写，旧档无索引自动重建）；
  * 查找：`SessionIndexFind` 子串召回（内存过滤，小库毫秒级）；
@@ -33,10 +36,20 @@ uses
 const
   kSessionIndexVersion = 1;
   kSessionIndexFile = 'index.json';
+  { Y-T1 流式边车（与 index.json 同目录；新文件优先旧兼容读） }
+  kSessionIndexJsonlFile = 'index.jsonl';
   { K7 FTS 阈（pure 切片单源；选路建议，不改真源） }
   kFtsRecallMax = 50;
   kFtsMinTokenLen = 2;
   kFtsIndexUseThreshold = 100;
+  { Y-T4 健康抽样上限 32（超限即 ReachedCap，不随库放大） }
+  kHealthSampleMax = 32;
+  { Y-T4 长会话越窗阈值 2000（与 core SessionMemCap 同口径；越窗经 Mismatch 告警） }
+  kHealthLongWindow = 2000;
+  { Y-T3 先帽后排阈（实现常数；召回超此即先截候选再精排，门测钉住） }
+  kFtsRankPresortCap = 200;
+  { Y-T3 词频钳制（防爆炸；同 token 在单档计数上限） }
+  kFtsMaxTermFreq = 32;
 
 type
   { K7 两遍压缩策略（与 runtime.compact 溢出保留 12 同口径；执行不动） }
@@ -54,6 +67,9 @@ type
   end;
 
   { S-T6 索引健康只读快照（无锁快照；损坏/版本/租约状态可查询） }
+  { Y-T4 加法收口：旧字段序值不变；Stale=索引缺失/版本错/损坏，
+    Mismatch=meta.event_count vs WAL 非空行背离数（含>2000越窗告警），
+    TotalSessions=真源会话数；Skipped=抽样外跳过数，Unchanged=抽样内一致数 }
   TSessionIndexHealth = record
     NumScanned: Integer;
     ReachedCap: Boolean;
@@ -62,10 +78,19 @@ type
     BytesRead: Int64;
     BootstrapGen: Integer;
     Healthy: Boolean;
+    Stale: Boolean;
+    Mismatch: Integer;
+    TotalSessions: Integer;
   end;
 
 { 索引路径（sessions/<wkey>/index.json；空参即 ''） }
 function SessionIndexPath(const AHome, AWorkspaceKey: string): string;
+{ 边车路径（sessions/<wkey>/index.jsonl；空参即 ''；Y-T1 首选读路） }
+function SessionIndexJsonlPath(const AHome, AWorkspaceKey: string): string;
+{ 边车写（Updated 降序快照；单 #10 分隔、无尾换行、无尾空行；原子发布；
+  空表即空文件；失败 False） }
+function IndexWriteJsonl(const APath: string;
+  const AEntries: array of TSessionMeta): Boolean;
 { 增量更新（单 peek 单 upsert；peek 失败 False；写回失败 False） }
 function SessionIndexUpdate(const AHome, AWorkspaceKey,
   ASessionId: string): Boolean;
@@ -81,9 +106,11 @@ function SessionIndexFind(const AHome, AWorkspaceKey, AQuery: string;
   AIncludeHidden: Boolean = False): TSessionMetaArray;
 { M-P2F2 打分排序查找（R-G30；同 SessionIndexFind 召回集 + FtsTokenize 分词 +
   FtsScoreBM25Lite 打分降序 + FtsCapHits 召回帽；零分项保序缀尾；
-  空 query 即全量索引列表；失败语义与 SessionIndexFind 同：读失败即空） }
+  空 query 即全量索引列表；失败语义与 SessionIndexFind 同：读失败即空；
+  Y-T3 诚实化：真词频 + 真均长 + token 级 df + 双侧同 stemming + 先帽后排；
+  unicode61 打底，CJK n-gram 仅留 ACjkNgram 参数位，不实现完整词表） }
 function SessionIndexFindRanked(const AHome, AWorkspaceKey, AQuery: string;
-  AIncludeHidden: Boolean = False): TSessionMetaArray;
+  AIncludeHidden: Boolean = False; ACjkNgram: Integer = 0): TSessionMetaArray;
 { K7 FTS 纯切片（无 IO；分词为 ASCII 回退，见 CONTRACT §6.6.2） }
 function FtsTokenize(const S: string): TStringArray;
 function FtsScoreBM25Lite(ATermFreq, ADocLen: Integer; AAvgLen: Double;
@@ -134,11 +161,66 @@ begin
     kSessionIndexFile);
 end;
 
+function SessionIndexJsonlPath(const AHome, AWorkspaceKey: string): string;
+begin
+  if (AHome = '') or (AWorkspaceKey = '') then
+    Exit('');
+  Result := PathJoin(PathJoin(PathJoin(AHome, 'sessions'), AWorkspaceKey),
+    kSessionIndexJsonlFile);
+end;
+
+{ 由 index.json 全路径推导同目录边车（仅目录部分 + 固定文件名；空目录即裸文件名） }
+function IndexJsonlSibling(const AIndexPath: string): string;
+var
+  LDir: string;
+begin
+  if AIndexPath = '' then
+    Exit('');
+  LDir := ExtractFileDir(AIndexPath);
+  if LDir = '' then
+    Exit(kSessionIndexJsonlFile);
+  Result := PathJoin(LDir, kSessionIndexJsonlFile);
+end;
+
+function IndexWriteJsonl(const APath: string;
+  const AEntries: array of TSessionMeta): Boolean;
+var
+  Sorted: TSessionMetaArray;
+  I: Integer;
+  S: string;
+begin
+  { Y-T1 边车写：拷贝后 SortSessionsByUpdatedDesc（Updated 降序，与 json 同序）；
+    join 语义：单 #10 分隔、无尾换行、无尾空行；空表即空文件；
+    Scanner 按行消费与尾换行有无无关，本约定由门测钉住。 }
+  Result := False;
+  if APath = '' then
+    Exit;
+  SetLength(Sorted, System.Length(AEntries));
+  for I := 0 to High(AEntries) do
+    Sorted[I] := AEntries[I];
+  SortSessionsByUpdatedDesc(Sorted);
+  S := '';
+  for I := 0 to High(Sorted) do
+  begin
+    if I > 0 then
+      S := S + #10;
+    S := S + MetaToJSON(Sorted[I]);
+  end;
+  try
+    WriteAtomic(APath, StringToBytes(S));
+  except
+    on E: Exception do
+      Exit;
+  end;
+  Result := True;
+end;
+
 function IndexWrite(const APath: string;
   const AEntries: array of TSessionMeta): Boolean;
 var
   B: IJsonBuilder;
   I: Integer;
+  LJsonl: string;
 begin
   { W3 S5 说明：包络三源（index/presence/checkpoint 的 {version,entries[]}
     写/验形）经评审保持三处独立——回调式收口需匿名函数/方法指针重排，
@@ -147,6 +229,13 @@ begin
   Result := False;
   if APath = '' then
     Exit;
+  { Y-T1 双写：边车 index.jsonl 先行（新文件优先旧兼容读，写侧仍原子发布，
+    两文件各自 WriteAtomic）；崩溃夹缝 = jsonl-newer，首选读路自洽
+    （已排序快照），下次 Update 经首选路读回并双写弥合；边车失败即 False。 }
+  LJsonl := IndexJsonlSibling(APath);
+  if LJsonl <> '' then
+    if not IndexWriteJsonl(LJsonl, AEntries) then
+      Exit(False);
   B := JsonBuilder(1024);
   B.BeginObject;
   B.Key('version');
@@ -209,6 +298,79 @@ begin
   Result := True;
 end;
 
+{ 边车行读（严格：空行跳过，坏行/扫描异常即 False + 空数组；
+  空文件即 True + 空数组，由调用方以 json 为准裁决） }
+function IndexReadJsonlLines(const APath: string;
+  out AEntries: TSessionMetaArray): Boolean;
+var
+  Scanner: IScanner;
+  Line, Err: string;
+  M: TSessionMeta;
+  N: Integer;
+begin
+  Result := False;
+  AEntries := nil;
+  if APath = '' then
+    Exit;
+  try
+    if not FileExists(APath) then
+      Exit;
+    Scanner := ScanFileLines(APath);
+  except
+    on E: Exception do
+      Exit;
+  end;
+  N := 0;
+  try
+    while Scanner.Scan do
+    begin
+      Line := Trim(Scanner.Text);
+      if Line = '' then
+        Continue;
+      if not TryMetaFromJSON(Line, M, Err) then
+      begin
+        AEntries := nil;
+        Exit(False);
+      end;
+      SetLength(AEntries, N + 1);
+      AEntries[N] := M;
+      Inc(N);
+    end;
+  except
+    on E: Exception do
+    begin
+      AEntries := nil;
+      Exit(False);
+    end;
+  end;
+  Result := True;
+end;
+
+{ 首选路读（jsonl 存在且逐行可解析即优先；空边车以 json 为准，
+  json 非空即 json 为准；边车坏行/缺失即退回 json；
+  双不可读即 False，调用方走重建） }
+function IndexReadPreferred(const AHome, AWorkspaceKey: string;
+  out AEntries: TSessionMetaArray): Boolean;
+var
+  LPath, JPath: string;
+begin
+  Result := False;
+  AEntries := nil;
+  LPath := SessionIndexPath(AHome, AWorkspaceKey);
+  JPath := SessionIndexJsonlPath(AHome, AWorkspaceKey);
+  if (JPath <> '') and FileExists(JPath) and
+    IndexReadJsonlLines(JPath, AEntries) then
+  begin
+    if System.Length(AEntries) > 0 then
+      Exit(True);
+    if IndexRead(LPath, AEntries) then
+      Exit(True);
+    AEntries := nil;
+    Exit(False);
+  end;
+  Result := IndexRead(LPath, AEntries);
+end;
+
 function SessionIndexRebuild(const AHome, AWorkspaceKey: string): Boolean;
 var
   All: TSessionMetaArray;
@@ -235,7 +397,9 @@ begin
     Exit;
   if not TryPeekSessionMeta(AHome, AWorkspaceKey, ASessionId, M, Err) then
     Exit;
-  if not IndexRead(LPath, Cur) then
+  { Y-T1 首选路读回（jsonl 优先、json 兼容；双不可读即全量重建）；
+    写回经 IndexWrite 双写边车 + json。 }
+  if not IndexReadPreferred(AHome, AWorkspaceKey, Cur) then
     Exit(SessionIndexRebuild(AHome, AWorkspaceKey));
   LFound := False;
   for I := 0 to High(Cur) do
@@ -281,21 +445,90 @@ begin
 end;
 
 function SessionIndexDrop(const AHome, AWorkspaceKey: string): Boolean;
+var
+  JPath: string;
 begin
-  { W3 S6 单源：删文件收口 core.DropFileIfExists（空参 False；缺失即 True） }
+  { W3 S6 单源：删文件收口 core.DropFileIfExists（空参 False；缺失即 True）；
+    Y-T1 双删：json 与边车 jsonl 同删（下次读侧重建双写回；
+    剩单边即 stale，但 Drop 语义应干净）。 }
   Result := DropFileIfExists(SessionIndexPath(AHome, AWorkspaceKey));
+  JPath := SessionIndexJsonlPath(AHome, AWorkspaceKey);
+  if JPath <> '' then
+    if not DropFileIfExists(JPath) then
+      Result := False;
 end;
 
 function SessionIndexFind(const AHome, AWorkspaceKey, AQuery: string;
   AIncludeHidden: Boolean): TSessionMetaArray;
 var
   All: TSessionMetaArray;
-  LNeedle: string;
-  I, N: Integer;
+  LNeedle, LPath, Line, Err: string;
+  I, N, Cap: Integer;
+  M: TSessionMeta;
+  Scanner: IScanner;
+  Stale: Boolean;
+
+  { 几何增长追加（防逐个 SetLength O(n²) 写放大，大召回仍线性） }
+  procedure Push(const AM: TSessionMeta);
+  begin
+    if N >= Cap then
+    begin
+      if Cap <= 0 then
+        Cap := 64
+      else
+        Cap := Cap * 2;
+      SetLength(Result, Cap);
+    end;
+    Result[N] := AM;
+    Inc(N);
+  end;
+
 begin
   Result := nil;
-  All := SessionIndexList(AHome, AWorkspaceKey, AIncludeHidden);
   LNeedle := LowerCase(Trim(AQuery));
+  { S6 有界门：jsonl 边车存在即流式召回（逐行解析 + 谓词下推，
+    与 ListPaged 首选路同源；坏行即 stale 退回兼容路，不抛）。 }
+  LPath := SessionIndexJsonlPath(AHome, AWorkspaceKey);
+  if (LPath <> '') and FileExists(LPath) then
+  begin
+    N := 0;
+    Cap := 0;
+    Stale := False;
+    try
+      try
+        Scanner := ScanFileLines(LPath);
+      except
+        on E: Exception do
+          Stale := True;
+      end;
+      if not Stale then
+        while Scanner.Scan do
+        begin
+          Line := Trim(Scanner.Text);
+          if Line = '' then
+            Continue;
+          if not TryMetaFromJSON(Line, M, Err) then
+          begin
+            Stale := True;
+            Break;
+          end;
+          if (not AIncludeHidden) and M.Hidden then
+            Continue;
+          if (LNeedle = '') or SessionMetaMatchesQuery(M, LNeedle) then
+            Push(M);
+        end;
+    except
+      on E: Exception do
+        Stale := True;
+    end;
+    if not Stale then
+    begin
+      SetLength(Result, N);
+      Exit;
+    end;
+    Result := nil;
+  end;
+  All := SessionIndexList(AHome, AWorkspaceKey, AIncludeHidden);
   if LNeedle = '' then
     Exit(All);
   N := 0;
@@ -312,24 +545,27 @@ begin
 end;
 
 { M-P2F2 打分排序（同召回集 + token 打分降序 + 召回帽；零分保序缀尾；
-  纯内存排序，小库可接受；打分非法即 0 不抛；长度归一待语义料校准，
-  现行 tf/idf-only）。
+  纯内存排序，小库可接受；打分非法即 0 不抛；
+  Y-T3 诚实化：真词频 + 真均长 + token 级 df + 双侧同 stemming + 先帽后排；
+  unicode61 打底，CJK n-gram 仅留 ACjkNgram 参数位，不实现完整词表。
   S-series 对称收敛：非空查询一律 FtsCapHits 截帽；UUID/hex 直查短路；
-  零 token（CJK 等）走 raw 子串保底不空页；分词经 FtsBuildMatchQueries 单源。 }
+  零 token（CJK 等）走 raw 子串保底不空页；分词经 FtsBuildMatchQueries 单源） }
 function SessionIndexFindRanked(const AHome, AWorkspaceKey, AQuery: string;
-  AIncludeHidden: Boolean): TSessionMetaArray;
+  AIncludeHidden: Boolean; ACjkNgram: Integer): TSessionMetaArray;
 var
   Base: TSessionMetaArray;
   Toks: TStringArray;
-  I, J, N, LCap, LOut, LDirect: Integer;
+  I, J, K, N, LCap, LOut, LDirect: Integer;
   Scores: array of Double;
   Freqs: array of Integer;
+  DocLens: array of Integer;
+  DocToks: array of TStringArray;
   Avg: Double;
   Swapped: Boolean;
   FScore: Double;
   FMeta: TSessionMeta;
   Hay: string;
-  Tf: Integer;
+  Tf, LDocLen: Integer;
 begin
   Result := nil;
   Base := SessionIndexFind(AHome, AWorkspaceKey, AQuery, AIncludeHidden);
@@ -360,32 +596,63 @@ begin
     Exit(Base);
   end;
   N := Length(Base);
+  { Y-T3 先帽后排：召回超 kFtsRankPresortCap 即先截候选再精排，O(n) 截断在先，
+    冒泡精排只在帽内；截断保序，不断言 wall-clock，只保大召回不劣于现行。 }
+  if N > kFtsRankPresortCap then
+  begin
+    SetLength(Base, kFtsRankPresortCap);
+    N := kFtsRankPresortCap;
+  end;
   SetLength(Scores, N);
   SetLength(Freqs, Length(Toks));
+  SetLength(DocLens, N);
+  SetLength(DocToks, N);
   Avg := 0.0;
   for I := 0 to N - 1 do
-    Avg := Avg + (Length(Base[I].Id) + Length(Base[I].Title));
+  begin
+    { 单遍取 hay：字符长与 token 集同源一次算出，不做 Length(Hay) 双传；
+      ACjkNgram 仅留参数位（CJK n-gram 可插拔），本章不实现完整词表。 }
+    Hay := Base[I].Id + ' ' + Base[I].Title;
+    DocToks[I] := FtsBuildMatchQueries(Hay);
+    DocLens[I] := Length(Hay);
+    Avg := Avg + DocLens[I];
+  end;
+  { ACjkNgram 为 CJK n-gram 可插拔预留位：unicode61 打底，本章保持 ASCII 回退
+    不分支；非零值语义后继另刀，不改变本次召回只增不减。 }
   if N > 0 then
     Avg := Avg / N;
   for J := 0 to High(Toks) do
   begin
+    { Y-T3 token 级 df：分词后集合比对，非 raw 子串。 }
     Freqs[J] := 0;
     for I := 0 to N - 1 do
-      if Pos(Toks[J], LowerCase(Base[I].Id + ' ' + Base[I].Title)) > 0 then
-        Inc(Freqs[J]);
+      for K := 0 to High(DocToks[I]) do
+        if DocToks[I][K] = Toks[J] then
+        begin
+          Inc(Freqs[J]);
+          Break;
+        end;
   end;
   for I := 0 to N - 1 do
   begin
     Scores[I] := 0.0;
-    Hay := LowerCase(Base[I].Id + ' ' + Base[I].Title);
+    { Y-T3 真均长入参：复用已算 Avg，单遍 LDocLen 不双调 Length(Hay)。 }
+    LDocLen := DocLens[I];
     for J := 0 to High(Toks) do
     begin
+      { Y-T3 真词频计数：同 token 在 hay token 集内计数，上限钳制防爆炸；
+        双侧同 stemming：hay 侧同样 FtsTokenize+Stem 后比对（见上 DocToks）。 }
       Tf := 0;
-      if Pos(Toks[J], Hay) > 0 then
-        Tf := 1;
+      for K := 0 to High(DocToks[I]) do
+        if DocToks[I][K] = Toks[J] then
+        begin
+          Inc(Tf);
+          if Tf >= kFtsMaxTermFreq then
+            Break;
+        end;
       if Tf > 0 then
-        Scores[I] := Scores[I] + FtsScoreBM25Lite(Tf, Length(Hay),
-          Length(Hay), N, Freqs[J]);
+        Scores[I] := Scores[I] + FtsScoreBM25Lite(Tf, LDocLen,
+          Avg, N, Freqs[J]);
     end;
   end;
   { 冒泡降序（n ≤ 50 帽内；仅后者严格大于前者才交换，零分保序缀尾）。 }
@@ -527,16 +794,26 @@ begin
   Result := True;
 end;
 
-{ S-T1 keyset 分页（(updated_at DESC,id DESC) 稳定序；limit+1 探边；
-  cursor 非法/空即首面；limit<=0 即不限全量；损坏语义与 List 同：重建后分页） }
+{ Y-T1 真流式分页（(updated_at DESC,id DESC) 稳定序；limit+1 探边；
+  cursor 非法/空即首面；limit<=0 即不限全量经 SessionIndexList 不变）。
+  首选路：index.jsonl 经 ScanFileLines 单遍流式（隐藏过滤 + keyset skip
+  下推行内；取满 ALimit+1 即 Break 早停，不做全量物化）。
+  stale 即退回 json 兼容路（旧全量语义）并 best-effort 回填边车：
+  坏行（含 torn-tail 残行）/扫描异常/空边车与 json 背离（json 非空或不可读），
+  仅 json 可读非空时覆盖边车，避免空快照覆盖有效边车；回填失败不影响本页。 }
 function SessionIndexListPaged(const AHome, AWorkspaceKey: string;
   ALimit: Integer; const ACursor: string; out ANextCursor: string;
   out AMore: Boolean; AIncludeHidden: Boolean): TSessionMetaArray;
 var
-  All: TSessionMetaArray;
   AU, AId: string;
   HasCursor: Boolean;
-  I, Start, Take, N: Integer;
+  LPath, JPath: string;
+  Scanner: IScanner;
+  Line, Err: string;
+  M: TSessionMeta;
+  Tmp: TSessionMetaArray;
+  Take, N, LValid: Integer;
+  Stale: Boolean;
 
   function IsOlder(const M: TSessionMeta): Boolean;
   begin
@@ -549,36 +826,123 @@ var
     Result := M.Id < AId;
   end;
 
+  { 兼容路：json 全量 + 内存切片（旧档无 jsonl 时的唯一真相；
+    语义与旧实现完全一致；附带 best-effort 回填边车） }
+  function SliceLegacy: TSessionMetaArray;
+  var
+    All, Full: TSessionMetaArray;
+    I, Start, LTake, LN: Integer;
+  begin
+    Result := nil;
+    All := SessionIndexList(AHome, AWorkspaceKey, AIncludeHidden);
+    Start := 0;
+    if HasCursor then
+    begin
+      Start := System.Length(All);
+      for I := 0 to System.Length(All) - 1 do
+        if IsOlder(All[I]) then
+        begin
+          Start := I;
+          Break;
+        end;
+    end;
+    if Start >= System.Length(All) then
+      Exit(nil);
+    { limit+1 探边（借 codex/opencode limit+1 思想）：多取一条判 more }
+    LTake := ALimit + 1;
+    LN := System.Length(All) - Start;
+    if LN > LTake then
+      LN := LTake;
+    SetLength(Result, LN);
+    for I := 0 to LN - 1 do
+      Result[I] := All[Start + I];
+    if System.Length(Result) > ALimit then
+    begin
+      AMore := True;
+      SetLength(Result, ALimit);
+      ANextCursor := SessionPageCursorEncode(
+        Result[System.Length(Result) - 1].UpdatedAt,
+        Result[System.Length(Result) - 1].Id);
+    end;
+    { 回填边车（fail-soft，不影响本页）：仅 json 可读非空时覆盖 }
+    try
+      if (JPath <> '') and IndexRead(LPath, Full) and
+        (System.Length(Full) > 0) then
+        IndexWriteJsonl(JPath, Full);
+    except
+      on E: Exception do
+        ;
+    end;
+  end;
+
 begin
   Result := nil;
   ANextCursor := '';
   AMore := False;
-  All := SessionIndexList(AHome, AWorkspaceKey, AIncludeHidden);
-  if (ALimit <= 0) then
-    Exit(All);
+  if ALimit <= 0 then
+    Exit(SessionIndexList(AHome, AWorkspaceKey, AIncludeHidden));
   HasCursor := SessionPageCursorDecode(ACursor, AU, AId);
-  Start := 0;
-  if HasCursor then
-  begin
-    Start := System.Length(All);
-    for I := 0 to System.Length(All) - 1 do
-      if IsOlder(All[I]) then
-      begin
-        Start := I;
-        Break;
-      end;
-  end;
-  if Start >= System.Length(All) then
-    Exit(nil);
-  { limit+1 探边（借 codex/opencode limit+1 思想）：多取一条判 more }
+  LPath := SessionIndexPath(AHome, AWorkspaceKey);
+  JPath := SessionIndexJsonlPath(AHome, AWorkspaceKey);
+  if (JPath = '') or (not FileExists(JPath)) then
+    Exit(SliceLegacy);
+  { 首选流式路：逐行解析 + 谓词下推 + 取满即停 }
   Take := ALimit + 1;
-  N := System.Length(All) - Start;
-  if N > Take then
-    N := Take;
+  N := 0;
+  LValid := 0;
+  Stale := False;
+  SetLength(Result, Take);
+  try
+    try
+      Scanner := ScanFileLines(JPath);
+    except
+      on E: Exception do
+        Stale := True;
+    end;
+    if not Stale then
+      while Scanner.Scan do
+      begin
+        Line := Trim(Scanner.Text);
+        if Line = '' then
+          Continue;
+        if not TryMetaFromJSON(Line, M, Err) then
+        begin
+          Stale := True;
+          Break;
+        end;
+        Inc(LValid);
+        if (not AIncludeHidden) and M.Hidden then
+          Continue;
+        if HasCursor and (not IsOlder(M)) then
+          Continue;
+        Result[N] := M;
+        Inc(N);
+        { ReadStop 早停：已取 limit+1 即停，不再消费后续行 }
+        if N >= Take then
+          Break;
+      end;
+  except
+    on E: Exception do
+      Stale := True;
+  end;
+  { 空边车无法自证：以 json 为准；json 非空或不可读即走兼容路
+    （不可读时兼容路承担重建语义；双方皆空即真空，直接空页） }
+  if (not Stale) and (LValid = 0) then
+  begin
+    if IndexRead(LPath, Tmp) then
+      Stale := System.Length(Tmp) > 0
+    else
+      Stale := True;
+  end;
+  if Stale then
+  begin
+    Result := nil;
+    ANextCursor := '';
+    AMore := False;
+    Exit(SliceLegacy);
+  end;
   SetLength(Result, N);
-  for I := 0 to N - 1 do
-    Result[I] := All[Start + I];
-  if System.Length(Result) > ALimit then
+  if N > ALimit then
   begin
     AMore := True;
     SetLength(Result, ALimit);
@@ -659,11 +1023,17 @@ begin
     Result[I] := FtsStemToken(Base[I]);
 end;
 
-{ S-T6 健康快照（只读；index 可读即 Healthy，真源会话数附计数） }
+{ Y-T4 健康快照收口（只读无锁快照，fail-open 不抛；IndexRead 判存活/Stale，
+  ListSessions 真源计数 + 前 32 抽样对账 meta.event_count vs WAL 非空行，
+  超限即 ReachedCap；>2000 越窗经 Mismatch 告警，不新增事件语义；
+  Skipped=抽样外跳过数，Unchanged=抽样内一致数；
+  DiskHasMoreEvents meta 先信语义不动） }
 function SessionIndexHealth(const AHome, AWorkspaceKey: string): TSessionIndexHealth;
 var
   Cur: TSessionMetaArray;
+  TrueAll: TSessionMetaArray;
   IdxPath: string;
+  I, N, DiskN: Integer;
 begin
   Result.NumScanned := 0;
   Result.ReachedCap := False;
@@ -672,20 +1042,67 @@ begin
   Result.BytesRead := 0;
   Result.BootstrapGen := kSessionIndexVersion;
   Result.Healthy := False;
+  Result.Stale := True;
+  Result.Mismatch := 0;
+  Result.TotalSessions := 0;
   IdxPath := SessionIndexPath(AHome, AWorkspaceKey);
   if IdxPath = '' then
     Exit;
-  if not IndexRead(IdxPath, Cur) then
-    Exit;
-  Result.NumScanned := System.Length(Cur);
-  Result.ReachedCap := System.Length(Cur) >= kFtsRecallMax;
   try
-    Result.BytesRead := FileSize(IdxPath);
+    if IndexRead(IdxPath, Cur) then
+    begin
+      Result.NumScanned := System.Length(Cur);
+      Result.ReachedCap := System.Length(Cur) >= kFtsRecallMax;
+      try
+        Result.BytesRead := FileSize(IdxPath);
+      except
+        on E: Exception do
+          Result.BytesRead := 0;
+      end;
+      Result.Healthy := True;
+      Result.Stale := False;
+    end
+    else
+    begin
+      Result.Healthy := False;
+      Result.Stale := True;
+    end;
   except
     on E: Exception do
-      Result.BytesRead := 0;
+    begin
+      Result.Healthy := False;
+      Result.Stale := True;
+    end;
   end;
-  Result.Healthy := True;
+  try
+    TrueAll := ListSessions(AHome, AWorkspaceKey, True);
+  except
+    on E: Exception do
+      TrueAll := nil;
+  end;
+  Result.TotalSessions := System.Length(TrueAll);
+  N := Result.TotalSessions;
+  if N > kHealthSampleMax then
+    N := kHealthSampleMax;
+  Result.Skipped := Result.TotalSessions - N;
+  if Result.TotalSessions > kHealthSampleMax then
+    Result.ReachedCap := True;
+  for I := 0 to N - 1 do
+  begin
+    DiskN := 0;
+    try
+      DiskN := CountEventLinesOnDisk(AHome, AWorkspaceKey, TrueAll[I].Id);
+    except
+      on E: Exception do
+        DiskN := 0;
+    end;
+    if (TrueAll[I].EventCount <> DiskN) or
+      (TrueAll[I].EventCount > kHealthLongWindow) or
+      (DiskN > kHealthLongWindow) then
+      Inc(Result.Mismatch)
+    else
+      Inc(Result.Unchanged);
+  end;
 end;
 
 function DefaultTwoPassPolicy: TTwoPassPolicy;

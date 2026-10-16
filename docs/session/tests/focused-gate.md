@@ -23,7 +23,7 @@
 
 ---
 
-## 1. 域矩阵（9 子域；`tests/session/test_session.lpr` 单文件 157 用例（2026-10-09 `grep -c "T.Test("` 实测；156 为 2026-10-07 时点值），权威数见 `make test-session` 输出；本轮 +1 L3/T5 fail-open）
+## 1. 域矩阵（9 子域；`tests/session/test_session.lpr` 单文件 206 T.Test entries（2026-10-16 `grep -c "T.Test("` 复验=206；二进制实报 206 passed（round-834-accept-testfull.log）；206 为 R741 值，R708–R741 逐刀增量见文末台账，193 为 2026-10-15 时值（R707 复验 193/0/0，EffectiveShareMode env覆盖 +1），192 为 R705 值，191 为 R704 值，190 为 R5 值，186 为 Y-series 收口值），权威数见 `make test-session` 输出；S2 +3（jsonl 流/愈合/回退）、S3 +1（导出早停诚实）、Y-T1 尾后终端 +1、Y-T4 空工作区 +1、Y-T2 空参守卫 +1、S-T1 分页边腿 +1、Y-T5 增量直驱 +1、S4 改 1（F-99 真源直扫）、R705 +1（ByTexts fail-closed）、R707 +1（EffectiveShareMode env覆盖））
 
 ### D-core：消息轨 / Load-List / Budget / 绑定 / 快照 / 只读 cursor（约 58）
 
@@ -65,6 +65,13 @@
 `TestExportMissing`, `TestExportShareModes`
 （本地 `ExportDoc v1` + 8MB 帽 + link 恒拒冻结，见 CONTRACT §6.3.3）
 
+### D-export-paged：分页导出包络 + 早停诚实 + 尾后终端（Y-T1，3）
+
+`TestExportPagedKeyset`, `TestExportPagedEarlyStopHonest`, `TestExportPagedBeyondTail`
+（`ExportSessionToJsonPaged`：`afterSeq/limit` keyset + `events_count/total/more/next_seq` 包络；
+`Next=after+本页行数`，`More=total>Next`；尾后终端页空行 + `more=false` + `next` 回显 `afterSeq`；
+窗内坏 fail-closed，窗外 torn-tail 自愈，全量整文件校验；见 CONTRACT §6.3.3）
+
 ### D-migration：随迁三段 + move（8）
 
 `TestK98CaptureAndApply`, `TestK98GuardsDiscard`, `TestK99MoveWithChanges`,
@@ -86,6 +93,39 @@
 `TestFtsRankedRareFirst`, `TestFtsRankedEmptyIsList`
 （W1：写侧 `WriteAtomic`；W2：低层直连 `session.core`，TUI 经门面；W3 S6：删文件单源 `DropFileIfExists`；
 M-P2F2 R-G30：同召回集 + BM25-lite 降序 + 召回帽，零分保序缀尾，空即全量）
+
+### D-health：索引健康快照 + Stale/Mismatch/越窗（S-T6 + Y-T4，4）
+
+`TestSIndexHealth`, `TestIndexHealthMismatch`, `TestIndexHealthStale`, `TestIndexHealthLongWindowWarn`
+（`SessionIndexHealth` 只读无锁快照 fail-open 不抛：`Stale`=索引缺失/版本错/损坏，
+`Mismatch`=前 32 抽样 `meta.event_count` vs WAL 非空行背离数（含>2000 越窗告警），
+`Skipped/Unchanged`=抽样外跳过/抽样内一致数，超限即 `ReachedCap`；见 CONTRACT §6.2 Y-T4 行）
+
+### D-search：双通道选路 + 阈值 + 帽（F + S-T4 + Y-T2，10）
+
+`TestFThresholdPredicate99_100_101`, `TestFSearchBelow99WalksTrueSource`, `TestFSearchAt100Indexed`,
+`TestFSearchEmptyQueryNoIO`, `TestFGlobalSearchFacade`, `TestSFtsQueryShaping`, `TestSCkptTokenizeSingleSource`,
+`TestTryFindBriefRoutesByThreshold`, `TestFindRankedCapsAt50`, `TestTryFindBriefEmptyHomeKey`
+（`TrySessionFindBrief`：空 query 走分页首面；未达阈（<100）走真源单快照同谓词同帽，
+达阈走索引缓存路；空 home/key 即 Err 不抛；`FindRanked` 打分传递 + 50 帽；
+阈值只选路不抑制结果；见 CONTRACT §6.6.2）
+
+### D-paged：事件真分页 + 索引边车流式分页（S-T1 + Y-T1，6）
+
+`TestSPageCursorRoundTrip`, `TestSEventListPaged`, `TestSEventListPagedEdges`,
+`TestIndexPagedJsonlStreams`, `TestIndexPagedJsonlHealsTornTail`, `TestIndexPagedJsonlMissingFallsBack`
+（`SessionEventListPaged`：`afterSeq` 追尾行位 1-based + `limit+1` 探边早停 + `limit<=0` 即全量 +
+读错 fail-open 空页；`Next=after+本页行数`，尾后/非法即空页 + `next` 回显 `afterSeq` + `more=false`，
+与导出分页同约定；`SessionIndexListPaged`：`(updated_at DESC,id DESC)` 稳定序 + 不透明 keyset cursor
+（非法即首面）+ jsonl 单遍流式早停 + stale 退回 json 兼容路；见 CONTRACT §6.2 S-T1/Y-T1 行）
+
+### D-incr：写路径增量 upsert + fork 子女复用（Y-T5 + F，3）
+
+`TestSessionIndexUpdateDirect`, `TestFListForkChildren`, `TestFForkPreview`
+（`SessionIndexUpdate` 单 peek 单 upsert：未知/空参即 False 不抛，成功后快照与真源一致且总数不变；
+读侧缺失/版本错/损坏即全量重建；新建/fork/rename 成功后增量 upsert，失败降级重建不变；
+`ListForkChildren` 复用索引快照（空/未知 parent 即空）；批量归档路径不接防 `O(n²)` 写放大；
+见 CONTRACT §6.2 Y-T5 行 + §6.6.2 写路径结论）
 
 ### D-presence：活跃注册（6）
 
@@ -124,18 +164,18 @@ M-P2F2 R-G30：同召回集 + BM25-lite 降序 + 召回帽，零分保序缀尾�
 - 默认 `1000` 追加 `× 4` 线程（`CODE888_SESS_STRESS_N` 可调；`<=0` 回落默认；上限钳 `100000`）
 - 真实 `TSession` 路径（内存轨 + `FlushAndAck` 查询形），终态计数精确 + meta 可解析
 - `-gh` 构建下 `unfreed` 须为 0（HeapTrc 门由调用方构建旗标触发，测试本体不绑 `-gh`）
-- 接线确认：`make test-session` 全量包含本用例（156 之一）；`test-full` 收尾复跑见 §4
+- 接线确认：`make test-session` 全量包含本用例（206 T.Test entries 之一，现行，二进制口径 206 passed；193 为 2026-10-15 时值（R707），192 为 R705 值，191 为 R704 值，156 为旧值）；`test-full` 收尾复跑见 §4
 
 ## 3. 依赖与守卫门
 
 - `sh scripts/check-modules.sh` exit 0（含 W2 三守卫：S2 层环、C1 写侧、S20 单入口 + W7 `ListSessions/FtsShouldUseIndex` TUI 面断言）
 - 写侧 `WriteFileText` 在 `session.index`/`session.checkpoint` 零命中（派生缓存全 `WriteAtomic`）
 - `docs-check` exit 0；`type Session = record` 字面在 `docs/session/` 实现文档零命中（仅本行自指）
-- shard 头注 132→141 已过期（`scripts/run-session-shards.sh` 头注，session 外范围本任务不动）；现行 `grep -c "T.Test("`=156，权威数见 `make test-session` 输出，总数断言见 `gen-test-count``
+- shard 头注已对齐 206 entries（2026-10-16 本轮同步 `scripts/run-session-shards.sh` 头注 191→206；二进制实报 206 passed，见 round-834-accept-testfull.log）；现行 `grep -c "T.Test("`=206（2026-10-16 复验；193 为 2026-10-15 时值（R707 EffectiveShareMode env覆盖 +1），191 为 2026-10-14（R59）时值），权威数见 `make test-session` 输出，总数断言见 `gen-test-count``
 
 ## 4. 收尾复跑
 
-- `make test-session` 全量绿（156，失败 0）→ `make test-runtime test-tui test-server` 受影响面绿
+- `make test-session` 全量绿（206 entries / 二进制 206 passed，失败 0；193 为 2026-10-15 时值（R707），192 为 R705 值，191 为 R704 值，156 为旧全量值）→ `make test-runtime test-tui test-server` 受影响面绿
   → 全量 `make test` 收尾一次（日常增量，收尾扩大范围）
 - 性能：500 会话 `ListSessions` 墙钟不劣于基线 10%（`docs/plans/verify/timing-baseline.txt` 口径复测）
 - 兼容：旧档（无 `last_user_text`/`rounds`/`parent_session_id`/`project_id`）Load 宽容；
@@ -163,5 +203,45 @@ M-P2F2 R-G30：同召回集 + BM25-lite 降序 + 召回帽，零分保序缀尾�
 | TC-INV-006/007 | D-core | 事件纯数据 + 有序 |
 | TC-DEP-001..004 | §3 | 落盘 core-only / 无 provider 执行 / registry 一致 / 不反向依赖 runtime |
 | D19/D21/D23 增补 | D-core/D-index/D-presence | Load/List/Fork/Move/checkpoint/export/index/presence/phase（旧矩阵缺失，本轮补齐编号为子域名） |
+
+> **R723 capture 非仓文案单源（2026-10-15）**：`test_session` 193→194（+1 `capture-notgit single-source`：纯面全串钉住 + 非仓真路等值；wire 零变）。
+>
+> **R726 git 恢复失败文案单源（2026-10-15）**：`test_session` 194→195（+1 `ckpt-gitrestore single-source`：纯面全串钉住；wire 零变）。
+>
+> **R727 无可丢文案单源（2026-10-15）**：`test_session` 195→196（+1 `ckpt-nothingtodrop single-source`：纯面全串钉住；wire 零变）。
+>
+> **R728 FTS 损坏文案单源（2026-10-15）**：`test_session` 196→197（+1 `ckpt-ftscorrupt single-source`：纯面全串钉住；wire 零变）。
+>
+> **R733 超限 kind 单源（2026-10-15）**：`test_session` 197→198（+1 `capture-toolarge single-source`：纯面全串钉住；wire 零变）。
+>
+> **R734 应用 kind 双单源（2026-10-15）**：`test_session` 198→199（+1 `apply-kinds single-source`：双纯面全串钉住；wire 零变）。
+>
+> **R735 丢弃非仓文案单源（2026-10-15）**：`test_session` 199→200（+1 `discard-notgit single-source`：纯面全串钉住；wire 零变）。
+>
+> **R736 应用非仓文案单源（2026-10-15）**：`test_session` 200→201（+1 `apply-notgit single-source`：纯面全串钉住；wire 零变）。
+>
+> **R737 应用脏目标文案单源（2026-10-15）**：`test_session` 201→202（+1 `apply-dirty-texts single-source`：双纯面全串钉住；wire 零变）。
+>
+> **R738 无管理者后缀单源（2026-10-15）**：`test_session` 202→203（+1 `no-manager-texts single-source`：三纯面全串钉住；wire 零变）。
+>
+> **R739 应用二进制前缀单源（2026-10-15）**：`test_session` 203→204（+1 `apply-binary-texts single-source`：三纯面全串钉住；wire 零变）。
+>
+> **R740 捕获前缀文案单源（2026-10-15）**：`test_session` 204→205（+1 `capture-prefix-texts single-source`：双纯面全串钉住；wire 零变）。
+>
+> **R741 检查点前缀文案单源（2026-10-15）**：`test_session` 205→206（+1 `ckpt-prefix-texts single-source`：双纯面全串钉住；wire 零变）。
+>
+> **R742 会话守卫文案单源（2026-10-15）**：`test_session` 206→206（同腿扩展断言：`CkptText` 双纯面扩展钉住；wire 零变）。
+>
+> **R743 提交审计文案单源（2026-10-15）**：`test_session` 206→206（同腿扩展断言：`CkptFailText` 双纯面扩展钉住；wire 零变）。
+>
+> **R744 归档三腿文案单源（2026-10-15）**：`test_session` 206→206（同腿扩展断言：`CkptFailText` 三纯面扩展钉住；wire 零变）。
+>
+> **R745 文件恢复三腿文案单源（2026-10-15）**：`test_session` 206→206（同腿扩展断言：`CkptFailText`/`CkptText` 三纯面扩展钉住；wire 零变）。
+>
+> **R746 索引守卫文案单源（2026-10-15）**：`test_session` 206→206（同腿扩展断言：`CkptText` 双纯面扩展钉住；wire 零变）。
+>
+> **R747 零散守卫五腿文案单源（2026-10-15）**：`test_session` 206→206（同腿扩展断言：`CkptText` 五纯面扩展钉住；wire 零变）。
+>
+> **R748 索引归档五腿文案单源（2026-10-15）**：`test_session` 206→206（同腿扩展断言：`CkptText`/`CkptFailText` 五纯面扩展钉住；wire 零变）。
 
 本文件为 session 模块 focused gate 唯一规范。所有 P0（D-core/D-checkpoint/D-export/D-migration/D-W1/§3）用例必须通过后方可进入下一阶段。

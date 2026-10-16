@@ -995,7 +995,7 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 
 | # | 候选 | 消费方 | 状态 |
 |---|------|--------|------|
-| GQ1 | 全文分词面（TUI 全局搜索复用判断，G17） | `tui.session.nodemodal` 只读 | 待 G17 审计存在性，缺则排队 |
+| GQ1 | 全文分词面（TUI 全局搜索复用判断，G17） | `tui.session.nodemodal` 只读 | Y-T3 审计完成（ASCII 回退 + 双侧同 stemming + token 级 df + 真词频真均长；CJK 完整词表缺面排队中，本章只留 `ACjkNgram` 参数位），缺面排队 |
 | GQ2 | LSP 符号面（补全 `@`/符号源，G21） | `tui.complete` | 待审计，缺则排队；仓内禁第二套实现 |
 | GQ3 | screen-reader / IME 面（G13 无障碍裁决后） | tui 感知层 | 待 G13 书面裁决，缺则排队 |
 | GQ4 | 图像多格式面（G13，上限统一后） | `tui.img` 消费侧 | 待审计，缺则排队 |

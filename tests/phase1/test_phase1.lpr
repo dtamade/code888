@@ -42,6 +42,7 @@ uses
   code888.hooks,
   code888.tools,
   code888.tools.base,
+  code888.tools.exec,
   code888.config,
   code888.workspace.permission,
   code888.workspace.core,
@@ -52,6 +53,7 @@ uses
   code888.cli,
   code888.cli.parse,
   code888.cli.sessionops,
+  code888.cli.serverops,
   code888.cli.analyze,
   code888.cli.support,
   code888.tui.launch,
@@ -190,6 +192,125 @@ begin
     CheckTrue(Raised, 'RunTurn without Bind raises ERuntimeError');
   finally
     Rt.Free;
+  end;
+end;
+
+{ R830: turn 门禁文面单源——桩 provider（门禁腿恒在调用前抛出，桩体不被触达） }
+type
+  TR830StubProvider = class(TInterfacedObject, TLLMProvider)
+  public
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+  end;
+
+procedure TR830StubProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TR830StubProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TR830StubProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TR830StubProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TR830StubProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TR830StubProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  Result := nil;
+  raise ELLMError.CreateEx(lecOther, 'r830 stub provider must not be called');
+end;
+
+function TR830StubProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+{ R830 门禁文面单源：两常量全串钉住 + 同步面/机器面各跑
+  provider 缺省与非法态两腿（四腿逐腿真路同词）。 }
+procedure TestTurnGuardTextSingleSource;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Raised: Boolean;
+  LMsg: string;
+  Prov: TR830StubProvider;
+
+  procedure RunLegSync(const ATag, AExpect: string);
+  begin
+    Raised := False;
+    LMsg := '';
+    try
+      Rt.RunTurnText('r830 ' + ATag);
+    except
+      on E: ERuntimeError do
+      begin
+        Raised := True;
+        LMsg := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'sync leg raised: ' + ATag);
+    CheckEqual(AExpect, LMsg, 'sync leg text: ' + ATag);
+  end;
+
+  procedure RunLegMachine(const ATag, AExpect: string);
+  begin
+    Raised := False;
+    LMsg := '';
+    try
+      Rt.RunTurnMachine('r830 ' + ATag, nil, nil, nil, nil);
+    except
+      on E: ERuntimeError do
+      begin
+        Raised := True;
+        LMsg := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'machine leg raised: ' + ATag);
+    CheckEqual(AExpect, LMsg, 'machine leg text: ' + ATag);
+  end;
+
+begin
+  CheckEqual('RunTurn requires SetProvider', RT_REQUIRES_PROVIDER_TEXT,
+    'provider guard const full-string');
+  CheckEqual('illegal turn from state ', RT_ILLEGAL_TURN_PREFIX,
+    'illegal turn prefix const full-string');
+
+  Sess := TSession.Create('r830-guard', '/ws/r830');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    { 腿 1/2：provider 缺省——同步面与机器面同词 }
+    RunLegSync('no-provider', RT_REQUIRES_PROVIDER_TEXT);
+    RunLegMachine('no-provider', RT_REQUIRES_PROVIDER_TEXT);
+
+    { 腿 3/4：provider 在位、状态 Inferring（非法态）——两面同词且带状态字 }
+    Prov := TR830StubProvider.Create;
+    Rt.SetProvider(Prov);
+    TRuntimeTestHook.SetStateOrd(Rt, Ord(asInferring));
+    CheckEqual('Inferring', Rt.GetState.State, 'injected state');
+    RunLegSync('illegal-state', RT_ILLEGAL_TURN_PREFIX + 'Inferring');
+    RunLegMachine('illegal-state', RT_ILLEGAL_TURN_PREFIX + Rt.GetState.State);
+  finally
+    Rt.Free;
+    Sess.Free;
   end;
 end;
 
@@ -1224,6 +1345,20 @@ begin
     'true-path SkipRelayFlag leg equal');
 end;
 
+{ R711：全局旗标六腿收敛 CliDuplicateText（RunCli 全局循环 --local/--format/
+  --profile/--sandbox/--provider/--config 六处手写，改词须六改；
+  纯面全串钉住；RunCli 写 StdErr 故真路只钉退出码 1（既有 TestCliLocalFlag 腿），
+  本腿钉纯面；改前缀即六腿同红）。 }
+procedure TestCliDuplicateGlobalsSingleSource;
+begin
+  CheckEqual('duplicate --local', CliDuplicateText('--local'), 'global --local leg pinned');
+  CheckEqual('duplicate --format', CliDuplicateText('--format'), 'global --format leg pinned');
+  CheckEqual('duplicate --profile', CliDuplicateText('--profile'), 'global --profile leg pinned');
+  CheckEqual('duplicate --sandbox', CliDuplicateText('--sandbox'), 'global --sandbox leg pinned');
+  CheckEqual('duplicate --provider', CliDuplicateText('--provider'), 'global --provider leg pinned');
+  CheckEqual('duplicate --config', CliDuplicateText('--config'), 'global --config leg pinned');
+end;
+
 { P2-143：重复直写单源直测（十四直写腿收敛 CliDuplicateText：
   Daemon addr/port/uds 三腿 + Export session/out 双腿 +
   Endpoint addr/port 双腿 + Tui uds/addr/port 三腿 +
@@ -1576,6 +1711,27 @@ begin
     'true-path breakpoint mutex equal');
 end;
 
+{ R703：export 开关重复三腿单源直测（ParseExportOptions --sanitize/--raw/--share-link
+  重复即 False + CliDuplicateText 同词；纯面直测零 IO；改词即三处生产 + 本腿同红） }
+procedure TestCliExportSwitchDuplicateSingleSource;
+var
+  XSession, XOut, XErr: string;
+  XSan, XLink: Boolean;
+begin
+  CheckFalse(ParseExportOptions(['--session', 's', '--sanitize', '--sanitize'],
+    XSession, XOut, XSan, XLink, XErr), 'export dup sanitize rejected');
+  CheckEqual(CliDuplicateText('--sanitize'), XErr,
+    'true-path export dup sanitize equal');
+  CheckFalse(ParseExportOptions(['--session', 's', '--raw', '--raw'],
+    XSession, XOut, XSan, XLink, XErr), 'export dup raw rejected');
+  CheckEqual(CliDuplicateText('--raw'), XErr,
+    'true-path export dup raw equal');
+  CheckFalse(ParseExportOptions(['--session', 's', '--share-link', '--share-link'],
+    XSession, XOut, XSan, XLink, XErr), 'export dup share-link rejected');
+  CheckEqual(CliDuplicateText('--share-link'), XErr,
+    'true-path export dup share-link equal');
+end;
+
 { P2-148：域内有效性五腿单源直测（五纯函数，ParseBreakpointOptions
   decide/set 域内五腿生产同调：纯函数确定 + 字面全串五钉住 +
   真路五腿等值；改词即五处生产 + 本腿同红） }
@@ -1680,6 +1836,71 @@ begin
     'unknown flag rejected');
   CheckEqual(CliUnknownBpFlagText('--bogus'), Err,
     'true-path unknown flag leg equal');
+end;
+
+{ R827：daemon 错误行前缀单源（cli.serverops 9 腿 WriteLn(StdErr,...) 同词
+  'error: server daemon '；本单元叶常量唯一文本环 + 助手函数生产同调，
+  门测同词钉住：常量全串 + 助手空/非空腿 + 两真路（daemon 解析错 +
+  exec 上限拒因）等值；改词即红）。 }
+procedure TestServerDaemonErrTextSingleSource;
+var
+  DAddr, DUds, DErr: string;
+  DPort: UInt16;
+begin
+  CheckEqual('error: server daemon ', kServerDaemonErrPrefix, 'prefix pinned');
+  CheckEqual('error: server daemon ', ServerDaemonErrText(''), 'empty msg leg');
+  CheckEqual('error: server daemon bad port', ServerDaemonErrText('bad port'),
+    'helper consumes prefix');
+  CheckFalse(ParseServerDaemonOptions(['--bogus'], DAddr, DPort, DUds, DErr),
+    'unknown option rejected');
+  CheckEqual('error: server daemon ' + DErr, ServerDaemonErrText(DErr),
+    'true-path daemon parse err line');
+  CheckEqual('error: server daemon ' + ExecLimitDeniedReason('mem', 1, True),
+    ServerDaemonErrText(ExecLimitDeniedReason('mem', 1, True)),
+    'true-path exec-limit err line');
+end;
+
+{ R828：cli 会话错误行前缀单源（analyze/sessionops 两单元 20 腿同词：
+  not found ×4 + corrupt ×8 + session ×8；cli.support 三叶常量唯一文本环，
+  门测同词钉住：三常量全串 + 三助手空/样腿 + 真路（真实损坏会话加载抛
+  ESessionCorrupt，其 Message 行文等值）；改词即红）。 }
+procedure TestCliSessionErrLineSingleSource;
+var
+  Home, Dir: string;
+  S: TSession;
+begin
+  CheckEqual('error: session not found: ', kCliSessionNotFoundPrefix,
+    'not-found prefix pinned');
+  CheckEqual('error: session corrupt: ', kCliSessionCorruptPrefix,
+    'corrupt prefix pinned');
+  CheckEqual('error: session: ', kCliSessionErrPrefix, 'session prefix pinned');
+  CheckEqual('error: session not found: s1', CliSessionNotFoundText('s1'),
+    'not-found leg');
+  CheckEqual('error: session corrupt: ', CliSessionCorruptText(''),
+    'corrupt empty leg');
+  CheckEqual('error: session: boom', CliSessionErrText('boom'), 'session leg');
+  Home := PathJoin2(GetTempDir,
+    'code888-cli-r828-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  S := CreatePersistedSession(Home, '/ws/cli', 'r828-corr');
+  Dir := S.PersistDir;
+  S.Free;
+  WriteFileText(PathJoin2(Dir, 'events.jsonl'), '{bad-json-line' + #10);
+  try
+    try
+      S := LoadSessionById(Home, 'r828-corr');
+      S.Free;
+      CheckTrue(False, 'corrupt load must raise');
+    except
+      on E: ESessionCorrupt do
+        CheckEqual('error: session corrupt: ' + E.Message,
+          CliSessionCorruptText(E.Message), 'true-path corrupt load err line');
+    end;
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
 end;
 
 { P2-137：互斥文面单源直测（纯函数，ParseServerDaemonOptions +
@@ -8264,6 +8485,147 @@ begin
   end;
 end;
 
+{ R832 hook kind 文面单源：9 常量全串 + 三条真实路径腿
+  （此前 9 种 hook kind 散落 27 处手写字面量；本测试钉常量全文 +
+  session 生命周期 / cancel 中断 / 工具轮三条真路断言捕获 kind 等值；
+  pre/post_compact 两 kind 的真路在 test_compact——同轮零覆盖补齐） }
+procedure TestHookKindTextSingleSource;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TScriptedProvider;
+  H: THookRegistry;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+begin
+  { 常量全文 }
+  CheckEqual('tool_use', kHookKindToolUse, 'kind tool_use text');
+  CheckEqual('tool_result', kHookKindToolResult, 'kind tool_result text');
+  CheckEqual('oom_killed', kHookKindOomKilled, 'kind oom_killed text');
+  CheckEqual('session_start', kHookKindSessionStart, 'kind session_start text');
+  CheckEqual('session_end', kHookKindSessionEnd, 'kind session_end text');
+  CheckEqual('turn_interrupt', kHookKindTurnInterrupt, 'kind turn_interrupt text');
+  CheckEqual('pre_compact', kHookKindPreCompact, 'kind pre_compact text');
+  CheckEqual('post_compact', kHookKindPostCompact, 'kind post_compact text');
+  CheckEqual('budget_exhausted', kHookKindBudgetExhausted,
+    'kind budget_exhausted text');
+
+  { 腿 1：session 生命周期真路（BindSession → session_start；析构 → session_end） }
+  ClearHookLog;
+  ClearTools;
+  Sess := TSession.Create('r832-kind-sess');
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  try
+    Rt.Assembly.SetHookRegistry(H);
+    H.RegisterHook(htSessionStart, @HookCb, 'ss');
+    H.RegisterHook(htSessionEnd, @HookCb, 'se');
+    Rt.BindSession(Sess, False);
+    CheckTrue(Length(GHookKinds) >= 1, 'session_start captured');
+    CheckEqual(kHookKindSessionStart, GHookKinds[0], 'session_start leg kind');
+    Rt.Free;
+    Rt := nil;
+    CheckTrue(HookHasKind(kHookKindSessionEnd), 'session_end leg kind');
+  finally
+    if Rt <> nil then
+      Rt.Free;
+    H.Free;
+    Sess.Free;
+  end;
+
+  { 腿 2：cancel 中断真路（turn_interrupt 生产路径首覆盖） }
+  ClearHookLog;
+  Sess := TSession.Create('r832-kind-int');
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  try
+    Rt.Assembly.SetHookRegistry(H);
+    H.RegisterHook(htTurnInterrupt, @HookCb, 'ti');
+    Rt.BindSession(Sess, False);
+    ClearHookLog;
+    Rt.Cancel;
+    CheckTrue(HookHasKind(kHookKindTurnInterrupt), 'turn_interrupt leg kind');
+    CheckTrue(Pos('"source":"cancel"', GHookPayloads[0]) > 0,
+      'interrupt payload source');
+  finally
+    Rt.Free;
+    H.Free;
+    Sess.Free;
+  end;
+
+  { 腿 3：工具轮真路（pre → tool_use；post → tool_result） }
+  ClearHookLog;
+  ClearTools;
+  CheckTrue(RegisterToolCap('hooks_probe', 'probe', TOwnedJson('{}'),
+    pcRead, seNone, @HookProbeInvoke, DefaultToolCapabilities), 'register probe');
+  Sess := TSession.Create('r832-kind-tool');
+  Rt := TRuntime.Create;
+  H := THookRegistry.Create;
+  try
+    Rt.Assembly.SetHookRegistry(H);
+    H.RegisterHook(htPreToolUse, @HookCb, 'pre');
+    H.RegisterHook(htPostToolUse, @HookCb, 'post');
+    SetLength(Specs, 1);
+    Specs[0] := MakeToolSpecCap('hooks_probe', 'probe', TOwnedJson('{}'),
+      pcRead, seNone, teDirect, DefaultToolCapabilities);
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.Assembly.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.Assembly.SetToolContext(ToolCtx);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := 'hooks_probe';
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"x":1}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'done';
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D2[1] := D;
+
+    Prov := TScriptedProvider.Create;
+    Prov.AddDeltas(D1);
+    Prov.AddDeltas(D2);
+    Rt.SetProvider(Prov);
+
+    ClearHookLog;
+    Rt.RunTurnText('run probe');
+    CheckEqual(kHookKindToolUse, GHookKinds[0], 'tool_use leg kind');
+    CheckEqual(kHookKindToolResult, GHookKinds[1], 'tool_result leg kind');
+  finally
+    Rt.Free;
+    H.Free;
+    Sess.Free;
+  end;
+end;
+
 { 被 deny 的工具不触发 Pre/Post }
 procedure TestHooksDeniedNoFire;
 var
@@ -11099,6 +11461,35 @@ begin
     CheckEqual(3, Length(RebuildQueuedInputs(Evs)), 'rerun idempotent');
 end;
 
+{ R708: queued重复id去重 + 空载荷跳过（纯面直测零 IO；首跑应红） }
+procedure TestK80RebuildDupEmpty;
+var
+  Evs: array of TEvent;
+  OutItems: specialize TArray<TQueuedInput>;
+  I: Integer;
+  HasQe: Boolean;
+begin
+  SetLength(Evs, 5);
+  Evs[0] := MakeEvent('e0', 't', 'runtime', EK_USER_MESSAGE_QUEUED,
+    TOwnedJson('{"id":"qa","text":"a"}'));
+  Evs[1] := MakeEvent('e1', 't', 'runtime', EK_USER_MESSAGE_QUEUED,
+    TOwnedJson('{"id":"qa","text":"a-dup"}'));
+  Evs[2] := MakeEvent('e2', 't', 'runtime', EK_USER_MESSAGE_QUEUED,
+    TOwnedJson('{"id":"qe"}'));
+  Evs[3] := MakeEvent('e3', 't', 'runtime', EK_USER_MESSAGE_QUEUED,
+    TOwnedJson('{"id":"qb","text":"b"}'));
+  Evs[4] := MakeEvent('e4', 't', 'runtime', EK_USER_MESSAGE_PROMOTED,
+    TOwnedJson('{"id":"qb","msg_id":"m2"}'));
+  OutItems := RebuildQueuedInputs(Evs);
+  CheckEqual(1, Length(OutItems), 'dup queued deduped + empty skipped + promoted removed');
+  CheckEqual('qa', OutItems[0].QueueId, 'dup keeps first');
+  HasQe := False;
+  for I := 0 to High(OutItems) do
+    if OutItems[I].QueueId = 'qe' then
+      HasQe := True;
+  CheckFalse(HasQe, 'empty payload skipped');
+end;
+
 { ── K83：重试会话事件 UI 可视化——runtime note 真源 + 快照投影 ────────── }
 { opencode 锚：retry 为会话级 status 投影（attempt/message/next），TUI
   状态行承载；codex 无通用呈现、grok-build 仓内无此面证据。
@@ -12159,6 +12550,7 @@ begin
   T.Test('fake provider deltas + fold', @TestFakeProviderDeltas);
   T.Test('runtime fold main path D21', @TestRuntimeEmptyTurn);
   T.Test('runtime requires bind', @TestRuntimeRequiresBind);
+  T.Test('R830 turn guard text single-source', @TestTurnGuardTextSingleSource);
   T.Test('runtime persist turn writes jsonl', @TestRuntimePersistTurn);
   T.Test('runtime cancel writes session_state', @TestRuntimeCancelWritesEvent);
   T.Test('session events.jsonl persist D19', @TestSessionPersistEvents);
@@ -12188,15 +12580,19 @@ begin
   T.Test('cli breakpoint parse (P3-bpcli)', @TestBreakpointCliParse);
   T.Test('cli breakpoint options (P3-bpcli)', @TestBreakpointOptionsParse);
   T.Test('P2-134 cli duplicate prefix single-source', @TestCliDuplicateTextSingleSource);
+  T.Test('R711 cli duplicate globals single-source', @TestCliDuplicateGlobalsSingleSource);
   T.Test('P2-143 cli duplicate-direct single-source', @TestCliDuplicateDirectSingleSource);
   T.Test('P2-135 cli requires suffix single-source', @TestCliRequiresTextSingleSource);
   T.Test('P2-144 cli requires-direct single-source', @TestCliRequiresDirectSingleSource);
   T.Test('P2-145 cli session-required single-source', @TestCliSessionRequiredSingleSource);
   T.Test('P2-146 cli breakpoint-required single-source', @TestCliBreakpointRequiredSingleSource);
   T.Test('P2-147 cli mutex-pair single-source', @TestCliMutexPairSingleSource);
+  T.Test('R703 cli export-switch duplicate single-source', @TestCliExportSwitchDuplicateSingleSource);
   T.Test('P2-148 cli domain-validity single-source', @TestCliDomainValiditySingleSource);
   T.Test('P2-149 cli daemon-port-invalid single-source', @TestCliDaemonPortInvalidSingleSource);
   T.Test('P2-136 cli unknown prefix single-source', @TestCliUnknownTextSingleSource);
+  T.Test('R827 server-daemon err line single-source', @TestServerDaemonErrTextSingleSource);
+  T.Test('R828 cli session err line single-source', @TestCliSessionErrLineSingleSource);
   T.Test('P2-137 cli uds-tcp mutex single-source', @TestCliUdsTcpMutexSingleSource);
   T.Test('P2-138 cli tcp pair single-source', @TestCliTcpPairSingleSource);
   T.Test('P2-139 cli port-invalid single-source', @TestCliPortInvalidSingleSource);
@@ -12305,6 +12701,7 @@ begin
   T.Test('K79 hook payload session budget', @TestK79HookPayloadSessionBudget);
   T.Test('K80 queue bookkeeping', @TestK80QueueBookkeeping);
   T.Test('K80 rebuild from events', @TestK80RebuildFromEvents);
+  T.Test('R708 rebuild dup empty', @TestK80RebuildDupEmpty);
   T.Test('K83 retry note text', @TestK83RetryNoteText);
   T.Test('K83 retry note error path', @TestK83RetryNoteErrorPath);
   T.Test('K83 retry note transport path', @TestK83RetryNoteTransportPath);
@@ -12367,6 +12764,7 @@ begin
   T.Test('runtime hooks session start/end (M10 S2)', @TestHooksSessionStartEnd);
   T.Test('runtime hooks budget exhausted (M10 S2)', @TestHooksBudgetExhausted);
   T.Test('runtime hooks pre/post order (M10 S2)', @TestHooksPrePostOrder);
+  T.Test('R832 hook kind text single-source', @TestHookKindTextSingleSource);
   T.Test('runtime hooks denied no fire (M10 S2)', @TestHooksDeniedNoFire);
 
   if not T.Run then

@@ -157,7 +157,8 @@ function ImageGateThresholdsText: string;
 begin
   Result := 'L1 sniff magic; L2 allow-list=' + kImageAllowListText +
     '; L3 header probe; L4 max_pixels=' + IntToStr(kImageMaxPixels) +
-    '; L5 transcode passthrough; prompt_chars=2000; count=1..4';
+    '; L5 transcode passthrough; prompt_chars=' + IntToStr(kImageMaxPromptChars) +
+    '; count=1..' + IntToStr(kImageMaxCount);
 end;
 
 function ImageInspectBytes(const AData: TBytes; out AVerdict: TImageInspectVerdict;

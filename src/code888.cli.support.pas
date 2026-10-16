@@ -16,6 +16,18 @@ uses
   code888.workspace.worktree,
   code888.cli.base;
 
+const
+  { R828：cli 会话错误行前缀（唯一文本环：analyze/sessionops 两单元 20 腿
+    同词消费 + 门测同词钉住，改词即红）。 }
+  kCliSessionNotFoundPrefix = 'error: session not found: ';
+  kCliSessionCorruptPrefix = 'error: session corrupt: ';
+  kCliSessionErrPrefix = 'error: session: ';
+
+{ 单源错误行文面：前缀 + AMsg（analyze/sessionops 20 腿生产同调）。 }
+function CliSessionNotFoundText(const AMsg: string): string;
+function CliSessionCorruptText(const AMsg: string): string;
+function CliSessionErrText(const AMsg: string): string;
+
 function BuildCliConfigSchema: TConfigSchema;
 function BuildAnalyzePermissionContext(const AAllowCls, ADenyCls: TPClassSet;
   const AProfile: TPermissionProfile; const ACfg: TConfig): TPermissionContext;
@@ -57,6 +69,21 @@ uses
   code888.workspace.restore,
   code888.cli.format,
   code888.cli.parse;
+
+function CliSessionNotFoundText(const AMsg: string): string;
+begin
+  Result := kCliSessionNotFoundPrefix + AMsg;
+end;
+
+function CliSessionCorruptText(const AMsg: string): string;
+begin
+  Result := kCliSessionCorruptPrefix + AMsg;
+end;
+
+function CliSessionErrText(const AMsg: string): string;
+begin
+  Result := kCliSessionErrPrefix + AMsg;
+end;
 
 function BuildCliConfigSchema: TConfigSchema;
 var

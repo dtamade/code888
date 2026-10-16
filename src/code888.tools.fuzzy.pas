@@ -100,8 +100,6 @@ begin
   Result := AHits[0];
   for I := 1 to LCapped - 1 do
     Result := Result + (AHits[I] - AHits[I - 1] - 1);
-  if ANameLen < 0 then
-    Result := Result + 0; { 占位：长度暂不参评，接口预留 }
 end;
 
 function FuzzyIsIgnoredPath(const ARel: string): Boolean;

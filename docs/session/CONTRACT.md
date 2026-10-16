@@ -164,10 +164,12 @@ $CODE888_HOME/sessions/<workspace-key>/<session-id>/
 
 ### 6.2.1 会话列表外置索引（K6.3）
 
-- 位置：`sessions/<workspace-key>/index.json`（`{version:1, entries:[<meta.json 同形>]}`；单源 `code888.session.index`）。
+- 位置：`sessions/<workspace-key>/index.json`（`{version:1, entries:[<meta.json 同形>]}`）+ `index.jsonl` 边车（一行一 meta，同条目同序、无尾换行；S2，2026-10-14）；单源 `code888.session.index`。写侧双原子发布（jsonl 优先 + json 兼容，`IndexWrite/Update` 双写）；读侧 jsonl 行流早停首选，json 缺失/损坏兼容读 + 回填；torn-tail 经兼容路愈合。
+- 十万行（S2/S5/S6，2026-10-14；skeptic 对账）：20k slim 探针实测 legacy 全解析页 8725ms vs jsonl 流式页 4ms（`{SCRATCH}/probe-paged-20k.log`，一次性探针已删）；bench 夹具 slim 形约 14MB（core JSON DOM 16MB 上限内，json 兼容路可解析；全形 meta 约 36MB 恒解析失败不用）；完整性门（建后 + 终态 jsonl 行数 + ranked 非空，偏离即 `Halt(2)` 作废本次输出）——旧 34µs/op 系空库读数已退役；有界重测（fresh binary；2026-10-15 R73 本机复测：list 779.92µs/op、events 38.47µs/op（均 PASS ≤50000µs），find 1.333 s/op（100 iters，fixture intact：jsonl 100000 行 + ranked 50；见 round-73-raw.log）；724.73/39.12/1.389 为 2026-10-14 时点值，本轮降为历史快照；阈值按实测×5取整到 7000000µs，见 `bench_session_index.lpr` 头注 + `bench-check.sh`），见 `{SCRATCH}/bench-{list,events,find}.log`。
 - 真源不动：`meta.json` 仍唯一真相；索引为派生缓存（可删、可重建；旧档无索引自动重建）。
-- 增量：`SessionIndexUpdate` 单 peek 单 upsert；读侧缺失/版本错/损坏即 `SessionIndexRebuild`（`ListSessions` 真源 + 回写）。写路径结论（FH-C）：读侧重建即够用——本轮生产零 `SessionIndexUpdate` 调用为设计状态（fork/新建会话后读侧按需重建；增量更新保留供门测与后继优化调用，不删）。
+- 增量：`SessionIndexUpdate` 单 peek 单 upsert；读侧缺失/版本错/损坏即 `SessionIndexRebuild`（`ListSessions` 真源 + 回写）。写路径结论（Y-T5，2026-10-14）：读侧重建 + 写侧增量——新建/fork/rename 成功后增量 upsert（失败降级重建不变）；`ListForkChildren` 复用索引快照；批量归档路径不接（防 `O(n²)` 写放大）。
 - 实测（500 会话本机）：直接扫 321ms/20 轮 vs 索引 310ms/20 轮——同量级（索引当前为“正确性 + 外置派生 + 损坏自愈”件，`index.json` 单 JSON 整读整写，解析开销与逐 meta 同源；10 万行 <16ms 级定位列后继：真分页/mmap/增量 diff，不改真源）。
+- 健康视图（Y-T4）：`SessionIndexHealth` 只读无锁快照，fail-open 不抛；`Stale`=索引缺失/版本错/损坏，`Mismatch`=前 32 抽样 `meta.event_count` vs WAL 非空行背离数（含>2000 越窗告警，不新增事件语义），`TotalSessions`=真源会话数，`Skipped/Unchanged`=抽样外跳过/抽样内一致数，超限即 `ReachedCap`；`DiskHasMoreEvents` meta 先信语义不动。
 
 ### 6.3 持久化 API 边界（已实现）
 
@@ -301,6 +303,18 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
   link 三态恒拒各给其理由）。
 - 门测：`tests/session/test_session.lpr` **+8**（JSON 对/env 对/
   Bearer+PEM 双形/干净一致/脱敏往返/raw 保留/缺席 fail-closed/三态骨架）。
+- **分页导出**：`ExportSessionToJsonPaged`（Y-T1 加法；`afterSeq/limit` keyset +
+  `events_count/total/more/next_seq` 包络；`limit<=0` 即全量，`afterSeq<0` 钳 `0`；
+  `Next=afterSeq+本页行数`，`More=total>Next`；尾后终端页（`afterSeq>total`）即空页 +
+  `more=false` + `next` 回显 `afterSeq`，与 `SessionEventListPaged` 同约定；
+  分页两阶段诚实语义——Phase 1 经 `CountEventLinesOnDisk` 探 `total`，
+  Phase 2 流式到页满即停（跳行只判空行边界不解析，仅页内行 `TryJsonParse` 校验，
+  页外坏行不 fail 页；窗内坏行 fail-closed 无半文档；全量路径整文件校验旧语义保持）；
+  8MB 分段 guard 按实际读取字节累积；空 WAL 回退内存快照分页）。
+  旧全量入口 `ExportSessionToJson` 为薄转发（`afterSeq=0/limit<=0`）。
+- 门测：`test_session` Y-T1 三腿（`TestExportPagedKeyset` 页链 + total/more/next 一致 +
+  全量等值；`TestExportPagedEarlyStopHonest` 大页早停 + 窗内坏 fail-closed +
+  窗外 torn-tail 自愈 + 全量遇坏 fail-closed；`TestExportPagedBeyondTail` 尾后终端页锁定）。
 
 ### 6.3.4 导出错误三元单源（P2-151，2026-10-12；§6.3.3 后追加，只增不改旧节）
 
@@ -391,23 +405,25 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 
 - 分词 `FtsTokenize(S)`（pure）：core `text.*` 无词法分词 facade，故用文档化 ASCII 回退——小写归一 + 非 `[a-z0-9]` 切分 + 长度 `< kFtsMinTokenLen(=2)` 丢弃；空串即空数组。core 出分词 facade 后可替换实现，契约（小写/alnum/最小长度）不变。
 - 打分 `FtsScoreBM25Lite(ATermFreq, ADocLen, AAvgLen, ADocCount, ADocFreq)`（pure，无 `Math` 依赖）：BM25-lite 对数无关线性近似（`k1=1.2, b=0.75` 单源常量；`idf=(N-df+0.5)/(df+0.5)`，`lenNorm=1-b+b*dl/avg`，`score=idf*(tf*(k1+1))/(tf+k1*lenNorm)`；非法输入（`tf<=0`/负数/零平均）即 0，不抛）。非完整 BM25（无 `ln`，不断言跨实现可比），仅作召回排序启发。
-- 打分排序查找（M-P2F2 R-G30，2026-10-10）：`SessionIndexFindRanked` 同召回集 + 分词 + 打分降序 + 召回帽；零分项保序缀尾；空 query 即全量；损坏语义与 `SessionIndexFind` 同（读侧重建）。打分现行 tf/idf-only（长度归一待语料校准，不改签名），零命中即空，不回退改谓词。
+- 打分排序查找（M-P2F2 R-G30，2026-10-10；Y-T3 诚实化，2026-10-14）：`SessionIndexFindRanked` 同召回集 + 分词 + 打分降序 + 召回帽；零分项保序缀尾；空 query 即全量；损坏语义与 `SessionIndexFind` 同（读侧重建）。打分真词频 + 真均长（同 token 在 hay token 集内计数、上限 `kFtsMaxTermFreq=32` 钳制；`ADocLen` 单遍实长、`AAvgLen` 复用已算均值；`df` 为 token 级集合比对；hay 侧同样 `FtsTokenize+Stem` 双侧同 stemming；召回 `>kFtsRankPresortCap=200` 先截候选再精排；`unicode61` 打底、CJK n-gram 仅留 `ACjkNgram` 参数位不实现完整词表），零命中即空，不回退改谓词。
 - 损坏重建谓词（pure）：`FtsNeedsRebuild(AVersion, AExpectedVersion, AParseOk)` = `(AVersion <> AExpectedVersion) or (not AParseOk)`；`SessionIndexList` 既有“读失败即 `SessionIndexRebuild`”分支与该谓词同真值（旧档无索引自动重建不变）。
 - 召回与定位阈：`kFtsRecallMax = 50`（`FtsCapHits(ATotal)` 上帽）；`kFtsIndexUseThreshold = 100`（`FtsShouldUseIndex(ASessionCount)` = `>= 100` 时走索引路径，否则直扫亦可；阈值仅作调用方选路建议，不改真源）。
 - 简表门面双通道（FH-B 签名节；去留/分工冻结见 remediation FH 章 FH-C，本节只记事实）：
   ```pascal
-  function TrySessionFindBrief(const AHome, AWorkspaceKey, AQuery: string; AIncludeHidden: Boolean; out Err: string): TSessionBriefArray; // 经 SessionIndexFind（index.json 派生缓存，缺失/损坏自动重建）；空 home/key 即 Err；生产调用方 server.presence
+  function TrySessionFindBrief(const AHome, AWorkspaceKey, AQuery: string; AIncludeHidden: Boolean; out Err: string): TSessionBriefArray; // Y-T2 对称后：空 query 走分页首面；未达阈（<100）走真源单快照同谓词同帽（与 CollectSearchMatches 同形），达阈走索引缓存；空 home/key 即 Err；生产调用方 server.presence
   function SessionFindBrief(const AHome, AWorkspaceKey, AQuery: string; AIncludeHidden: Boolean = False): TSessionBriefArray; // 兼容保留：经 Try 转发，Err 转 ESessionOpFailed；空数组且不抛=成功无命中
-  function GlobalSearchSessionHits(const AHome, AWorkspaceKey, AQuery: string): TGlobalSearchSessionHits; // 经 CollectSearchMatches（ListSessions 单快照 + SessionMetaMatchesQuery 内存过滤，不读 index.json）；阈值未达/空参即 nil（调用方回退 Fallback）；失败抛 ESessionOpFailed；生产调用方 TUI nodemodal.GlobalSearchFetchIds
+  function GlobalSearchSessionHits(const AHome, AWorkspaceKey, AQuery: string): TGlobalSearchSessionHits; // 经 CollectSearchMatches（ListSessions 单快照 + SessionMetaMatchesQuery 内存过滤；未达阈走真源直扫，达阈首选索引快照）；阈值只选路不抑制结果（与 Try 同形同谓词同帽，Y-T2 对称收敛）；空参即 nil；调用方回退 Fallback 保留给 Err/零命中；失败抛 ESessionOpFailed；生产调用方 TUI nodemodal.GlobalSearchFetchIds
   function GlobalSearchSessionBriefs(const AHome, AWorkspaceKey, AQuery: string; out Err: string): TSessionBriefArray; // 与 Hits 同快照同谓词同帽同隐藏口径，只增三字段投影（id/title/updated；TSessionBriefArray）；Err<>''=失败
   ```
-  不变量：两通道匹配谓词同源（`SessionMetaMatchesQuery`，Needle 由调用方预折叠 `LowerCase(Trim)`；空 needle 即 True；隐藏由调用方按需过滤）；`SessionIndexFind` 空 query 即全量索引列表（无帽，调用方自负）；`FtsTokenize/FtsScoreBM25Lite` 生产零调用方（去留见 FH-C）。折叠口径对照表（FH-E）：
+  不变量：两通道匹配谓词同源（`SessionMetaMatchesQuery`，Needle 由调用方预折叠 `LowerCase(Trim)`；空 needle 即 True；隐藏由调用方按需过滤）；`SessionIndexFind` 空 query 即全量索引列表（无帽，调用方自负）；`FtsTokenize` 经 checkpoint 活边（`CkptFtsTokenize` 薄转发）+ `FtsScoreBM25Lite` 经 `FindRanked` 打分（Y-T3 真词频 + 真均长）；`FindRanked` 生产零直接调用方（仅门测直驱），`SessionIndexUpdate` 经新建/fork/rename 增量 upsert（Y-T5）。折叠口径对照表（FH-E）：
   | 面 | 函数 | 折叠口径 | 例 |
   |----|------|----------|----|
   | meta | `SessionMetaMatchesQuery`（id/title） | FPC `LowerCase` ASCII 形（CJK 逐字节透传可命中；ß 不折 ss；NFD 不归一） | `BASH→bash` 命中；`STRASSE→2`（含 `strasse lower`）；CJK 子串可命中 |
   | 回退 | `GlobalSearchFallback`（逐行） | core `text.unicode.UTF8ToLower`（与树内同判据，上限 `FtsCapHits`） | 同上（门测 `f-search-fallback-fold` + `f-search-fallback-unicode-fold`） |
   | 树内 | `TuiSearchTree`（SearchText 全文） | core `text.unicode.UTF8ToLower` 逐码位 simple lowercase + 连续子串（`test_tree` 钉 ß≠ss/NFD miss/CJK；ASCII 快速路径等价） | 树内为准（S43）；meta/回退未达 Unicode 级为书面差异（标题/行级召回 vs 全文级定位，阈值下“全局搜索”实为本会话召回，见 FH-E 诚实结论） |
-- 去留冻结（FH-C 结论，2026-10-05；三选一取 ③ 书面保留，无第四态）：`FtsTokenize/FtsScoreBM25Lite` 保留为死代码——保留原因：分词/打分语义待 core 全文分词 facade（bridge §6.10 GQ1）到位后一次性接线，本轮不动召回语义；调用方：门测（`test_session` Tokenize/Score 四用例）+ 本节文档；解冻条件：core 出分词 facade 或召回改排序（另立项，同步改门测 + bench + 本节）。`SessionIndexFind`（index.json 缓存路，server.presence 消费）与 `CollectSearchMatches`（真源单快照路，TUI 消费）书面分工保留：前者服务 server 侧 presence 快查（缓存可删，缺失/损坏读侧重建），后者服务 TUI 全局搜索（阈值选路 + 回退）；两者匹配谓词同源（`core.SessionMetaMatchesQuery`），互链注释见三处实现（core.pas 声明处 + index.pas 引用处 + session.pas 门面处）。写路径结论：读侧重建即够用——`SessionIndexList` 缺失/版本错/损坏自动重建，本轮生产零 `SessionIndexUpdate` 调用为设计状态（增量更新保留供门测与后继优化调用，不删）。
+  | 检查点 | `CkptFtsTokenize`/`CkptFtsMatches`（摘要 label/relpath） | `FtsTokenize` 单源薄转发（`LowerCase` ASCII 形，与 meta 阵营同口径；匹配侧仍 `LowerCase`，对照表内） | 与 meta 同判据（Y-T6 补行，零行为改） |
+  | 打分召回 | `SessionIndexFindRanked` hay 侧（title/id） | `LowerCase` 归一后 `FtsTokenize+Stem` 双侧同 stemming（Y-T3；hay 侧同样分词后集合比对，非 raw 子串） | meta 阵营（Y-T6 补行，召回只增不减，raw 保底保持） |
+- 去留冻结（FH-C 结论，2026-10-05；三选一取 ③ 书面保留，无第四态）：`FtsTokenize/FtsScoreBM25Lite` 保留为死代码——保留原因：分词/打分语义待 core 全文分词 facade（bridge §6.10 GQ1）到位后一次性接线，本轮不动召回语义；调用方：门测（`test_session` Tokenize/Score 四用例）+ 本节文档；解冻条件：core 出分词 facade 或召回改排序（另立项，同步改门测 + bench + 本节）。`SessionIndexFind`（index.json 缓存路，server.presence 消费）与 `CollectSearchMatches`（真源单快照路，TUI 消费）书面分工保留：前者服务 server 侧 presence 快查（缓存可删，缺失/损坏读侧重建），后者服务 TUI 全局搜索（阈值选路 + 回退）；两者匹配谓词同源（`core.SessionMetaMatchesQuery`），互链注释见三处实现（core.pas 声明处 + index.pas 引用处 + session.pas 门面处）。写路径结论（Y-T5，2026-10-14）：读侧重建 + 写侧增量——新建/fork/rename 成功后 `SessionIndexUpdate` 单 peek 单 upsert（失败降级重建不变）；`ListForkChildren` 复用索引快照；批量归档不接（防 `O(n²)` 写放大）。事实行（Y-T6）：session 召回路 `FindRanked` 打分传递（生产零直接调用，仅门测直驱）/ checkpoint 路 `CkptFtsTokenize` 活边 / fork 单 upsert 已接线。
 
 ### 6.6.3 两遍压缩纯切片（K7；`code888.session.index` 单源，`runtime.compact` 语义不动）
 
@@ -419,7 +435,7 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 
 - `TSSEBridge` 锁竞争面归 `provider.http`，session 域不引桥、不造测试替身（分层：session 落盘仅 `fs+json+git+sync`，禁 `http`）。
 - session 侧压力门为 HeapTrc 零泄漏应力：`tests/session/test_session.lpr` 常驻 `TestS1HeapStress`——默认 `1000` 追加 `× 4` 线程（`CODE888_SESS_STRESS_N` 可调；`<=0` 即回落默认；上限钳 `100000` 防误配），真实 `TSession` 路径（内存轨 + `FlushAndAck` 查询形），终态计数精确 + meta 可解析；`-gh` 构建下 `unfreed` 须为 0（HeapTrc 门由调用方构建旗标触发，测试本体不绑 `-gh`）。
-- `benchmarks/session/bench_session_index.lpr` 本刀不建（非平凡：索引当前与直扫同量级，真分页/mmap 后继见 §6.2.1；建空 bench 即测试剧场）。
+- `benchmarks/session/bench_session_index.lpr` 本刀新建（Y-T6，2026-10-14）：分页首面 50 定位 / 检索 50 帽 / 事件分页三行 + `gen_100k.sh` 十万行夹具（落仓内可复现）；只进 `bench-check` 重门，不进轻门；阈值初值保守只挡 O(n²)/分配爆炸（见 `scripts/bench-check.sh` Y-T6 三行）。
 
 ### 6.6.5 纯规则叶拆分（N5；`code888.session.pure` 单源）
 
@@ -437,5 +453,145 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 ## 7. 与 server 门序交界（T7 冻结指针，目标 8）
 
 多会话门序语义（session FIFO → 全局 lane、死锁自由、取消传播、C5-B Inbox64、gate 调参）的冻结正文见 [`../server/CONTRACT.md`](../server/CONTRACT.md) T7 行；本模块只保证 session 侧三件事：同会话跨连接串行（`TSessionGateTable` FIFO 排号语义）、`QueueDepth` 读面诚实、超限宁超限不断 correctness。两边措辞冲突时以 server 侧 T7 行为准。
+
+## R723 capture 非仓文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.migration` CaptureChangeSnapshot 三腿 `'capture: not a git repository'` 手写（ResolveScope 非仓一腿 + gitfile 边界一腿 + 无 Probe 一腿），改词须三改。收敛：立本单元 `kCaptureNotGitText` 叶常量唯一文本环 + `CaptureNotGitText` 纯函数（同单元内，零新依赖边），三腿同词消费 + 门测 session 直测两腿（纯面全串钉住 + 非仓真路等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 migration + tests 单文件 test_session + session CONTRACT R723 + focused-gate R723 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 194/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R726 git 恢复失败文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.checkpoint` RollbackTurns/RollbackTo 双腿 `'checkpoint: git restore failed: '+GitErr` 手写，改词须两改。收敛：立本单元 `kCkptGitRestoreFailedPrefix` 叶常量唯一文本环 + `CkptGitRestoreFailedText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 session 直测一腿（`test_session` 194→195：纯面全串钉住；真路需 git 恢复失败面，文面由纯面覆盖）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 checkpoint + tests 单文件 test_session + session CONTRACT R726 + focused-gate R726 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 195/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R727 无可丢文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.checkpoint` RollbackTurns/RollbackTo 双腿 `'checkpoint: nothing to drop'` 手写，改词须两改。收敛：立本单元 `kCkptNothingToDropText` 叶常量唯一文本环 + `CkptNothingToDropText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 session 直测一腿（`test_session` 195→196：纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 checkpoint + tests 单文件 test_session + session CONTRACT R727 + focused-gate R727 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 196/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R728 FTS 损坏文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.checkpoint` ReadFtsIndex 双腿 `'checkpoint: fts corrupt'` 手写（非对象一腿 + docs 非数组一腿），改词须两改。收敛：立本单元 `kCkptFtsCorruptText` 叶常量唯一文本环 + `CkptFtsCorruptText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 session 直测一腿（`test_session` 196→197：纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 checkpoint + tests 单文件 test_session + session CONTRACT R728 + focused-gate R728 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 197/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R733 超限 kind 单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.migration` capture 四腿 `'capture-too-large'` kind 手写（tracked patch/track 文件/untracked 文件/总 patch），改词须四改。收敛：立本单元 `kCaptureTooLargeKind` 叶常量唯一文本环 + `CaptureTooLargeKind` 纯函数（同单元内，零新依赖边），四腿同词消费 + 门测 session 直测一腿（`test_session` 197→198：纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 migration + tests 单文件 test_session + session CONTRACT R733 + focused-gate R733 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 198/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R734 应用 kind 双单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.migration` Apply 双 kind 手写（`apply-dirty` 两腿 + `apply-conflict` 四腿），改词须六改。收敛：立本单元 `kApplyDirtyKind`/`kApplyConflictKind` 双叶常量唯一文本环 + `ApplyDirtyKind`/`ApplyConflictKind` 双纯函数（同单元内，零新依赖边），六腿同词消费 + 门测 session 直测一腿（`test_session` 198→199：双纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 migration + tests 单文件 test_session + session CONTRACT R734 + focused-gate R734 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 199/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R735 丢弃非仓文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.migration` DiscardChangeSnapshot 单腿 `'discard: not a git repository'` 手写。收敛：立本单元 `kDiscardNotGitText` 叶常量唯一文本环 + `DiscardNotGitText` 纯函数（同单元内，零新依赖边），单腿同词消费 + 门测 session 直测一腿（`test_session` 199→200：纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 migration + tests 单文件 test_session + session CONTRACT R735 + focused-gate R735 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 200/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R736 应用非仓文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.migration` ApplyChangeSnapshot 单腿 `'apply: not a git repository'` 手写。收敛：立本单元 `kApplyNotGitText` 叶常量唯一文本环 + `ApplyNotGitText` 纯函数（同单元内，零新依赖边），单腿同词消费 + 门测 session 直测一腿（`test_session` 200→201：纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 migration + tests 单文件 test_session + session CONTRACT R736 + focused-gate R736 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 201/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R737 应用脏目标文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.migration` ApplyChangeSnapshot 双腿 `'apply: destination dirty: '+…` 手写（tracked 一腿 + untracked 一腿，共享前缀），改词须两改。收敛：立本单元 `kApplyDirtyPrefix` 叶常量唯一文本环 + `ApplyDirtyText`/`ApplyDirtyUntrackedText` 双纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 session 直测一腿（`test_session` 201→202：双纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 migration + tests 单文件 test_session + session CONTRACT R737 + focused-gate R737 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 202/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R738 无管理者后缀单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.migration` 三腿 `'capture|apply|discard: no git manager'` 手写（capture/apply/discard 各一腿，共享后缀），改词须三改。收敛：立本单元 `kNoGitManagerSuffix` 叶常量唯一文本环 + `NoGitManagerText` 纯函数（同单元内，零新依赖边），三腿同词消费 + 门测 session 直测一腿（`test_session` 202→203：三纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 migration + tests 单文件 test_session + session CONTRACT R738 + focused-gate R738 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 203/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R739 应用二进制前缀单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.migration` Apply 三腿 `'apply: binary …: '+Rel` 手写（section corrupt/too large/write failed 各一腿，共享前缀），改词须三改。收敛：立本单元 `kApplyBinaryPrefix` 叶常量唯一文本环 + `ApplyBinaryText` 纯函数（同单元内，零新依赖边），三腿同词消费 + 门测 session 直测一腿（`test_session` 203→204：三纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 migration + tests 单文件 test_session + session CONTRACT R739 + focused-gate R739 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 204/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R740 捕获前缀文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.migration` capture 四腿 `'capture: …'` 手写（tracked patch/track 文件/untracked 文件/总 patch，共享前缀），改词须四改。收敛：立本单元 `kCapturePrefix` 叶常量唯一文本环 + `CaptureTooLargeText`/`CaptureTooLargePathText` 双纯函数（同单元内，零新依赖边），四腿同词消费 + 门测 session 直测一腿（`test_session` 204→205：双纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 migration + tests 单文件 test_session + session CONTRACT R740 + focused-gate R740 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 205/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R741 检查点前缀文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.checkpoint` 四腿 `'checkpoint: … failed: '+…` 手写（snapshot copy/meta write/index rebuild/fts write 各一腿，共享前缀），改词须四改。收敛：立本单元 `kCkptPrefix` 叶常量唯一文本环 + `CkptText`/`CkptFailText` 双纯函数（同单元内，零新依赖边），四腿同词消费 + 门测 session 直测一腿（`test_session` 205→206：双纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 checkpoint + tests 单文件 test_session + session CONTRACT R741 + focused-gate R741 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 206/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R742 会话守卫文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.checkpoint` CheckSession 四腿 `'checkpoint: …'` 手写（nil session/id mismatch/not persisted/dir mismatch 各一腿，共享前缀），改词须四改。收敛：复用 `kCkptPrefix` + `CkptText` 纯函数（R741 已立，零新依赖边），四腿同词消费 + 门测 session 同腿扩展断言（`test_session` 206→206：双纯面扩展钉住，无新增用例）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 checkpoint + tests 单文件 test_session + session CONTRACT R742 + focused-gate R742 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 206/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R743 提交审计文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.checkpoint` 双腿 `'checkpoint: … failed: '+E.Message` 手写（stage commit/audit event 各一腿，共享前缀），改词须两改。收敛：复用 `kCkptPrefix` + `CkptFailText` 纯函数（R741 已立，零新依赖边），两腿同词消费 + 门测 session 同腿扩展断言（`test_session` 206→206：双纯面扩展钉住，无新增用例）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 checkpoint + tests 单文件 test_session + session CONTRACT R743 + focused-gate R743 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 206/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R744 归档三腿文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.checkpoint` ArchiveSession 三腿 `'checkpoint: … failed: '+E.Message` 手写（list for archive/detach/archive move 各一腿，共享前缀），改词须三改。收敛：复用 `kCkptPrefix` + `CkptFailText` 纯函数（R741 已立，零新依赖边），三腿同词消费 + 门测 session 同腿扩展断言（`test_session` 206→206：三纯面扩展钉住，无新增用例）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 checkpoint + tests 单文件 test_session + session CONTRACT R744 + focused-gate R744 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 206/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R745 文件恢复三腿文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.checkpoint` RestoreCheckpointFiles 三腿 `'checkpoint: …'` 手写（remove created/restore file/remove untracked 各一腿，共享前缀），改词须三改。收敛：复用 `kCkptPrefix` + `CkptFailText`/`CkptText` 纯函数（R741 已立，零新依赖边），三腿同词消费 + 门测 session 同腿扩展断言（`test_session` 206→206：三纯面扩展钉住，无新增用例）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 checkpoint + tests 单文件 test_session + session CONTRACT R745 + focused-gate R745 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 206/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R746 索引守卫文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.checkpoint` ReadFtsIndex 双腿 `'checkpoint: …'` 手写（fts missing/fts version mismatch 各一腿，共享前缀），改词须两改。收敛：复用 `kCkptPrefix` + `CkptText` 纯函数（R741 已立，零新依赖边），两腿同词消费 + 门测 session 同腿扩展断言（`test_session` 206→206：双纯面扩展钉住，无新增用例）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 checkpoint + tests 单文件 test_session + session CONTRACT R746 + focused-gate R746 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 206/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R747 零散守卫五腿文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.checkpoint` 五腿 `'checkpoint: …'` 手写（slot collision/non-positive turns/no user turns/unknown checkpoint/nothing archived 各一腿，共享前缀），改词须五改。收敛：复用 `kCkptPrefix` + `CkptText` 纯函数（R741 已立，零新依赖边），五腿同词消费 + 门测 session 同腿扩展断言（`test_session` 206→206：五纯面扩展钉住，无新增用例）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 checkpoint + tests 单文件 test_session + session CONTRACT R747 + focused-gate R747 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 206/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## R748 索引归档五腿文案单源（2026-10-15；只增不改旧节）
+
+> 范围：`session.checkpoint` 五腿 `'checkpoint: …'` 手写（index unreadable/index corrupt/cannot derive archive layout/invalid session id/archive target exists 各一腿，共享前缀），改词须五改。收敛：复用 `kCkptPrefix` + `CkptText`/`CkptFailText` 纯函数（R741 已立，零新依赖边），五腿同词消费 + 门测 session 同腿扩展断言（`test_session` 206→206：五纯面扩展钉住，无新增用例）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：session 单模块（src 单文件 checkpoint + tests 单文件 test_session + session CONTRACT R748 + focused-gate R748 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
+- 门测：`test_session` 206/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
 
 本文件作为 session 层稳定契约。后续所有模块契约都必须与此对齐。

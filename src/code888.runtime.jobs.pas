@@ -194,6 +194,15 @@ function JobMissingPromptText: string; inline;
 function JobPromptEmptyText: string; inline;
 function JobTableFullText: string; inline;
 function JobSpawnFailedText: string; inline;
+{ R717 追料三文案单源（ExtendJob 未知/终态/拒收三腿各一处手写，改词须三改；
+  此处叶常量三前缀唯一文本环 + 三纯函数，三腿同词消费，门测同词钉住）。 }
+const
+  kJobUnknownPrefix = 'unknown job: ';
+  kJobFinishedPrefix = 'job already finished: ';
+  kJobExtendRefusedPrefix = 'job extend refused: ';
+function JobUnknownText(const AId: string): string; inline;
+function JobFinishedText(const AId: string): string; inline;
+function JobExtendRefusedText(const AId: string): string; inline;
 { 后台回执 tool 结果文面（单源，turn 与测试共用） }
 function JobStartedText(const AId: string): string;
 { 任务状态串（单源：落轨载荷 + server 只读面同值；
@@ -256,6 +265,22 @@ end;
 function JobSpawnFailedText: string; inline;
 begin
   Result := kJobSpawnFailedText;
+end;
+
+{ R717 追料三文案单源实现（与三前缀同词；改词即三腿同红）。 }
+function JobUnknownText(const AId: string): string; inline;
+begin
+  Result := kJobUnknownPrefix + AId;
+end;
+
+function JobFinishedText(const AId: string): string; inline;
+begin
+  Result := kJobFinishedPrefix + AId;
+end;
+
+function JobExtendRefusedText(const AId: string): string; inline;
+begin
+  Result := kJobExtendRefusedPrefix + AId;
 end;
 
 function InputWantsBackground(const AInputJson: string): Boolean;
@@ -965,18 +990,18 @@ begin
     Idx := FindLocked(AId);
     if Idx < 0 then
     begin
-      AErr := 'unknown job: ' + AId;
+      AErr := JobUnknownText(AId);
       Exit(False);
     end;
     St := TeamStateLocked(Idx, OutTxt, Ok);
     if St <> jsRunning then
     begin
-      AErr := 'job already finished: ' + AId;
+      AErr := JobFinishedText(AId);
       Exit(False);
     end;
     if not FTeams[Idx].SendMessage(0, AInputJson) then
     begin
-      AErr := 'job extend refused: ' + AId;
+      AErr := JobExtendRefusedText(AId);
       Exit(False);
     end;
     Inc(FExtendPending[Idx]);

@@ -475,6 +475,8 @@ function ErrorStagePrefix(Stage: TErrorStage): string  // '[Inferring]' 等
 function ErrorHasStagePrefix(const Err: string): Boolean  // 首段含三阶段前缀任一
 ```
 
+> **未知 role 文案单源（R715，2026-10-15）**：`TryMakeTextMessage`（types）+ `TryMessageFromJSON`（codec）两处 `'unknown role: '+Role` 手写；立 types `kUnknownRolePrefix` 叶常量唯一文本环 + `UnknownRoleText` 纯函数（codec 已 uses types，零新依赖边；facade 经 `code888.protocol` 转发），两腿同词消费 + 门测 protocol 直测一腿（`test_protocol` 70→71：纯面全串钉住 + 双真路等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
 ### 3.3 校验
 
 ```pascal
@@ -534,6 +536,8 @@ function ToolResultToJSON(const R: TToolResult): string        // 附带工具�
 ```
 
 失败路径返回 False + 错误串；**不**抛业务异常作为主 API（实现若用异常须可映射到 False）。
+
+> **json 解析失败文面单源（R824，2026-10-16）**：`TryPartFromJSON`（自持解析腿）+ `TryParseRootObject`（公共前奏腿）两处 `'json parse error'` 手写；立 codec `kJsonParseErrorText` 叶常量唯一文本环（同单元内，零新依赖边），两腿同词消费 + 门测 protocol 直测（`test_protocol` 71→72：常量全串钉住 + TryPartFromJSON/TryMessageFromJSON/TryEventFromJSON 三真路同词等值；failing-first：先加门测报 4 unknown identifier 红，后加叶常量 + 接线转绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
 
 ---
 

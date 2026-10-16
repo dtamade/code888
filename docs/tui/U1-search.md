@@ -48,7 +48,8 @@ Ctrl+G（composer 文本为 Query）
 - `AHome`：`KeyOp(AHome, …)` 现取透传（`session.ApplyEvent → KeyOp(FSessionHome)`），真家目录。
 - workspace key：`TKeyRouteCtl.SetWorkspaceKey` 由会话 `SetWorkRoot` 转调注入
   （`FWorkspaceKey` 字段，空初值；`FetchIds` 空键早退走回退）。索引只读复用
-  `session.index` 真源不动；索引缺席（会话数未达阈值/无索引文件）回退全量扫。
+  `session.index` 真源不动；阈值只选路不抑制结果（Y-T2）：未达阈走真源直扫、达阈走索引快照
+  （读侧缺失自动重建），零命中回退全量扫。
 - `AMessages`：`TTuiState` 无消息数组；唯一可达全文是 `PTree^.Nodes[].SearchText`
  （快照正文派生，节点序即下标）。本段按节点序组装传入，命中下标即节点下标，
   与 `JumpToSel` 的节点越界守卫同源；树空/树 nil 时传 nil（空查询语义保持
@@ -77,7 +78,7 @@ Ctrl+G（composer 文本为 Query）
 `GlobalSearchJumpToSel` 的节点越界守卫即映射守卫：命中落节点范围且块有效才经
 `ModalJumpRow` 同源行号滚动（`taScrollToRow` 纯状态零 effect，门测以
 `View.Mode/Offset` 断跳转，不以 effect 条数断）；树外/空/坏块一律 no-op。
-索引未命中（空键/会话数未达阈值/无索引文件）回退全量扫，见 `GlobalSearchRun`；`FState` 无
+索引未命中（空键/错参/零命中）回退全量扫；未达阈走真源直扫（Y-T2 对称收敛，不再回退），见 `GlobalSearchRun`；`FState` 无
 消息数组（传树派生，树空则 nil）；`Esc` 在 composer 非空时需经 arm 两按才到
 关闭（段位不变的代价）；输入字符不实时重跑（只 Ctrl+G 时跑一次）；展示行仅
 `RenderOverlay` 被调时可见（模态关时 `FrameOverlaysCb` 不调本面，`Ctrl+G` 后

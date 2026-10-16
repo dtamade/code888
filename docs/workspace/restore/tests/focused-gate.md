@@ -171,6 +171,16 @@
 | 依赖约束 | TC-DEP | 2 | P1 |
 | **合计** | — | **19** | — |
 
+> **R751 恢复五字面单源（2026-10-15）**：`test_workspace` +1 `restore-texts single-source`（五纯面全串钉住；wire 零变）。
+>
+> **R754 幽灵分类文案单源（2026-10-15）**：`test_workspace` +1 `ghost-kinds single-source`（三纯面全串钉住；wire 零变）。
+>
+> **R755 幽灵附注文案单源（2026-10-15）**：`test_workspace` +1 `ghost-notes single-source`（双纯面全串钉住；wire 零变）。
+>
+> **R771 校验文件名双叶单源（2026-10-16）**：`test_workspace` +1 `restore-validate-names single-source`（双常量全串钉住；wire 零变）。
+
+> **口径注记**：合计 19 = 本门测**规范用例数**（设计态）；实现态执行 = `tests/session/test_session.lpr` 内 ckpt 腿 25（创建/水位/索引/损坏恢复/快照/回滚/归档/计数/FTS）+ `tests/runtime/test_checkpoint_wire.lpr` 6（默认关/每 prompt/轨迹模式/联合回滚/真仓 untracked/非 git；2026-10-15 复验 ckpt 25 + wire 6 零变；2026-10-15 实跑 session 191/0/0（round-59-verify.log）+ runtime 11 套件全绿（round-57-verify.log，含 wire 6）双绿证在卷）；W7 归档/暂存腿与 S-T4 分词腿分属它域（本轮不动）；明细以各注册段为准；实测以 `make test-session` + `make test-runtime` 为准）。两者不混算。
+
 ### 覆盖对照
 
 | 来源条款 | 覆盖用例 |

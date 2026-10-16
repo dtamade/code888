@@ -363,7 +363,7 @@ begin
       begin
         Result.Ok := False;
         Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-        Result.ErrorMessage := 'tcp: no response (peer closed or timeout)';
+        Result.ErrorMessage := TCP_NO_RESPONSE_TEXT;
         Exit;
       end;
       UdsFillResult(Resp, Result);
@@ -485,7 +485,7 @@ begin
       begin
         Result.Ok := False;
         Result.ErrorCode := JSONRPC_INVALID_PARAMS;
-        Result.ErrorMessage := 'sessionId is required';
+        Result.ErrorMessage := SESSION_ID_REQUIRED_TEXT;
         Exit;
       end;
       Root := Doc.Root;
@@ -499,7 +499,7 @@ begin
       begin
         Result.Ok := False;
         Result.ErrorCode := JSONRPC_INVALID_PARAMS;
-        Result.ErrorMessage := 'sessionId is required';
+        Result.ErrorMessage := SESSION_ID_REQUIRED_TEXT;
         Exit;
       end;
       if not TcpTransact(Conn, AToken,
@@ -507,7 +507,7 @@ begin
       begin
         Result.Ok := False;
         Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-        Result.ErrorMessage := 'tcp: no response (peer closed or timeout)';
+        Result.ErrorMessage := TCP_NO_RESPONSE_TEXT;
         Exit;
       end;
       UdsFillResult(Resp, Result);
@@ -520,7 +520,7 @@ begin
         Result.Ok := False;
         Result.ResultJson := '';
         Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-        Result.ErrorMessage := 'tcp: no response (peer closed or timeout)';
+        Result.ErrorMessage := TCP_NO_RESPONSE_TEXT;
         Exit;
       end;
       UdsFillResult(Resp, Result);

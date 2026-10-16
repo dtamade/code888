@@ -41,6 +41,24 @@ const
     配置键见 tools CONTRACT（tools.fetch_timeout_ms/max_bytes）。 }
   kFetchTimeoutDefaultMs = 30000; { 内置缺省 30s }
   kFetchTimeoutMaxMs = 120000;    { 上限 120s（Exec 默认超时同量级） }
+  kFetchEmptyUrlText = 'url must be a non-empty string';
+  kFetchBadHostText = 'url host unparseable or scheme must be http/https';
+  kFetchDeniedText = 'endpoint denied by denylist (configure tools.net_denied_domains)';
+  kFetchReadOnlyText = 'fetch refused under read-only profile';
+  kFetchNotAllowedText = 'endpoint not allowed (empty allowlist; configure tools.net_allowed_domains)';
+function FetchEmptyUrlText: string;
+function FetchBadHostText: string;
+function FetchDeniedText: string;
+function FetchReadOnlyText: string;
+function FetchNotAllowedText: string;
+
+{ R818 回环字面量单源（本单元 `'127.'`/`'::1'`/`'::ffff:127.0.0.1'` 两腿手写：
+  FetchIsExplicitLocalHost + FetchResolvedIsLoopback（SSRF 显式门 + 解析后验门），
+  改词须两改；此处叶常量唯一文本环，两腿同词消费，门测同词钉住）。 }
+const
+  kFetchLoopbackV4Prefix = '127.';
+  kFetchLoopbackV6 = '::1';
+  kFetchLoopbackV6Mapped = '::ffff:127.0.0.1';
 
 type
   { 传输端口（实传=core.http；测试=fake）。Send 语义：GET url 取全文。 }
@@ -153,6 +171,26 @@ procedure SetFetchTransportFactory(AFactory: TFetchTransportFactory);
 begin
   GFetchFactory := AFactory;
 end;
+function FetchEmptyUrlText: string;
+begin
+  Result := kFetchEmptyUrlText;
+end;
+function FetchBadHostText: string;
+begin
+  Result := kFetchBadHostText;
+end;
+function FetchDeniedText: string;
+begin
+  Result := kFetchDeniedText;
+end;
+function FetchReadOnlyText: string;
+begin
+  Result := kFetchReadOnlyText;
+end;
+function FetchNotAllowedText: string;
+begin
+  Result := kFetchNotAllowedText;
+end;
 
 function ActiveTransport: IFetchTransport;
 begin
@@ -254,13 +292,13 @@ begin
   Err := '';
   if Trim(AUrl) = '' then
   begin
-    Err := 'url must be a non-empty string';
+    Err := FetchEmptyUrlText;
     Exit(False);
   end;
   Ep := FetchHostFromUrl(AUrl);
   if Ep.Host = '' then
   begin
-    Err := 'url host unparseable or scheme must be http/https';
+    Err := FetchBadHostText;
     Exit(False);
   end;
   { 三道闸复用 FetchUrlAllowed（deny→档位→allowlist），复核面由 ACtx 携带
@@ -275,15 +313,15 @@ begin
   for I := 0 to High(PermCtx.NetDenylist) do
     if NetEndpointMatchesEntry(Ep, PermCtx.NetDenylist[I]) then
     begin
-      Err := 'endpoint denied by denylist (configure tools.net_denied_domains)';
+      Err := FetchDeniedText;
       Exit(False);
     end;
   if PermCtx.Profile = ppReadOnly then
   begin
-    Err := 'fetch refused under read-only profile';
+    Err := FetchReadOnlyText;
     Exit(False);
   end;
-  Err := 'endpoint not allowed (empty allowlist; configure tools.net_allowed_domains)';
+  Err := FetchNotAllowedText;
   Result := False;
 end;
 
@@ -447,7 +485,7 @@ begin
     Exit(False);
   if H = 'localhost' then
     Exit(True);
-  if Copy(H, 1, 4) = '127.' then
+  if Copy(H, 1, 4) = kFetchLoopbackV4Prefix then
   begin
     T := Copy(H, 5, System.Length(H));
     if (T <> '') and TryStrToInt(T, V) then
@@ -462,7 +500,7 @@ begin
       Exit(True);
     Exit(False);
   end;
-  if (H = '::1') or (H = '::ffff:127.0.0.1') then
+  if (H = kFetchLoopbackV6) or (H = kFetchLoopbackV6Mapped) then
     Exit(True);
   Result := False;
 end;
@@ -472,9 +510,9 @@ var
   H: string;
 begin
   H := LowerCase(Trim(StripBrackets(Trim(AIP))));
-  if Copy(H, 1, 4) = '127.' then
+  if Copy(H, 1, 4) = kFetchLoopbackV4Prefix then
     Exit(True);
-  if (H = '::1') or (H = '::ffff:127.0.0.1') then
+  if (H = kFetchLoopbackV6) or (H = kFetchLoopbackV6Mapped) then
     Exit(True);
   Result := False;
 end;

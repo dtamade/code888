@@ -17,6 +17,12 @@ uses
   nextpas.core.text.view,
   code888.protocol.types;
 
+{ R824 json 解析失败文面单源（TryPartFromJSON 自持解析腿 +
+  TryParseRootObject 公共前奏腿两处手写；改词须两改；
+  叶常量唯一文本环，门测同词钉住）。 }
+const
+  kJsonParseErrorText = 'json parse error';
+
 { S8: ToolCapabilities 编解码（JSON 对象） }
 function ToolCapabilitiesToJSON(const C: TToolCapabilities): string;
 function TryToolCapabilitiesFromJSON(const Json: string;
@@ -611,7 +617,7 @@ begin
   Doc := JsonParse(Json);
   if Doc.HasError then
   begin
-    Err := 'json parse error';
+    Err := kJsonParseErrorText;
     Exit(False);
   end;
   Result := ParsePartValue(Doc.Root, P, Err);
@@ -625,7 +631,7 @@ begin
   ADoc := JsonParse(Json);
   if ADoc.HasError then
   begin
-    Err := 'json parse error';
+    Err := kJsonParseErrorText;
     Exit(False);
   end;
   Root := ADoc.Root;
@@ -666,7 +672,7 @@ begin
   RoleStr := ViewToStr(Root.ObjectGet('role').AsStr);
   if not TryStrToRole(RoleStr, R) then
   begin
-    Err := 'unknown role: ' + RoleStr;
+    Err := UnknownRoleText(RoleStr);
     Exit(False);
   end;
   M.Role := R;

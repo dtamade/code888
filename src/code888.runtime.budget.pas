@@ -15,6 +15,11 @@ uses
   code888.protocol,
   code888.session;
 
+const
+  { R826：预算耗尽原因文面（唯一文本环：Subagent/Turn 双宿主 BudgetDeduct
+    两腿 + compact 收尾一腿同词消费，门测同词钉住，改词即红）。 }
+  kBudgetExhaustedReason = 'budget exhausted';
+
 type
   { 预算状态面（值语义，宿主字段薄代理） }
   TRuntimeBudget = class

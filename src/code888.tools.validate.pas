@@ -63,7 +63,8 @@ begin
     Matched := False;
     case FieldVal.Kind of
       jnkString: Matched := TypeName = 'string';
-      jnkInt, jnkReal: Matched := (TypeName = 'integer') or (TypeName = 'number');
+      jnkInt: Matched := (TypeName = 'integer') or (TypeName = 'number');
+      jnkReal: Matched := TypeName = 'number';
       jnkBool: Matched := TypeName = 'boolean';
       jnkArray: Matched := TypeName = 'array';
       jnkObject: Matched := TypeName = 'object';

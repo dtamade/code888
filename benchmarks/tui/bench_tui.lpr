@@ -543,9 +543,9 @@ begin
     S.Free;
   end;
   Briefs := GlobalSearchSessionBriefs(GIdxHome99, GIdxKey99, 'benchneedle', Err);
-  if (Err <> '') or (Length(Briefs) <> 0) then
+  if (Err <> '') or (Length(Briefs) <> 10) then
   begin
-    WriteLn('index99 fixture FAIL (want empty below threshold, err=', Err, ')');
+    WriteLn('index99 fixture FAIL (want 10 hits via true-source scan below threshold Y-T2, got ', Length(Briefs), ', err=', Err, ')');
     Halt(2);
   end;
   Briefs := GlobalSearchSessionBriefs(GIdxHome101, GIdxKey101, 'benchneedle', Err);
@@ -590,7 +590,7 @@ var
   Briefs: TSessionBriefArray;
   Err: string;
 begin
-  { FH-G 索引选路 99 行（阈值下直扫早退；夹具见 MakeForkIndexBenchFixtures；
+  { FH-G 索引选路 99 行（阈值下真源直扫命中；Y-T2 对称收敛后阈值只选路不抑制结果，夹具见 MakeForkIndexBenchFixtures；
     经门面 Briefs，与 CollectSearchMatches 同快照同谓词同帽，见 CONTRACT FH-B）。 }
   Briefs := GlobalSearchSessionBriefs(GIdxHome99, GIdxKey99, 'benchneedle', Err);
   BenchBlackBoxInt64(Length(Briefs) + Length(Err));

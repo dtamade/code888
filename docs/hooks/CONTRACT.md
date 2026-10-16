@@ -56,7 +56,8 @@ function DeregisterHook(id: HookId): void
 
 ### 3.2 外部执行器（已落地，2026-08-15）
 
-> **状态**：`落地`——实现 + 门测 47 项全绿（test_hooks 24→30→45→46→47；落地时 EXEC-* 6 项，现行含 K105/B81/B122/K5.3/S6/P2-86/P2-87 增量）；激活条件 1/2 均已满足（module-registry 审查结论与门测见 [EXECUTOR.md](./EXECUTOR.md)）。
+> **状态**：`落地`——实现 + 门测 48 项全绿（test_hooks 24→30→45→46→47→48；落地时 EXEC-* 6 项，现行含 K105/B81/B122/K5.3/S6/P2-86/P2-87/P2-109 增量）；激活条件 1/2 均已满足（module-registry 审查结论与门测见 [EXECUTOR.md](./EXECUTOR.md)）。
+> **口径注记**：48 = 实现态执行 `tests/phase1/test_hooks.lpr`（2026-10-15 `grep -c T.Test(` 实测 48；第 48 腿为 P2-109 `GateTimeoutText` 单源腿，见 §3.2 末；“47 项”为 P2-109 落地前计数，本轮纠正）；规范态见 `tests/focused-gate.md`（45 用例设计态）。两者不混算。
 > **动机**：同步核（§3.1）的「回调快速返回」君子协定对慢回调（网络审计、跨进程插件协议）不友好；三家对照均有回调外置形态（见下）。
 > **定位**：可选投递目标，不改变同步核；未设置时行为与现状完全一致（向后兼容，#3a）。
 
@@ -149,6 +150,39 @@ procedure SetExternalExecutor(AExecutor: THookExecutor);
 - 任何改动前必须先读此 CONTRACT
 - 补丁只能在现有模块里加字段/方法，绝不跨模块塞逻辑
 - 钩子实现必须通过 protocol 传递 Event
+
+## 6. hook kind 文面单源（2026-10-16，R832）
+
+`THookType` 是九值封闭枚举，其 **kind 字符串** 是并行的对外文面：经
+`TRuntimeEnv.FireHook` 落 `TEvent.Kind`（外部执行器跨进程解析的 wire 契约），
+同时是 matcher 的过滤键（`tests/phase1/test_hooks.lpr` 按 kind 匹配）。此前
+9 种 kind 在 runtime 六单元里手写 27 处（turn 13 / filelane 2 / runtime 4 /
+compact 5 / hosts 2 / subagent 1），改词须多改。
+
+收敛：本单元接口 const 块立 9 叶常量（与 `THookType` 同域共处，零新依赖边）：
+
+| 常量 | 值 |
+|---|---|
+| `kHookKindToolUse` | `tool_use` |
+| `kHookKindToolResult` | `tool_result` |
+| `kHookKindOomKilled` | `oom_killed` |
+| `kHookKindSessionStart` | `session_start` |
+| `kHookKindSessionEnd` | `session_end` |
+| `kHookKindTurnInterrupt` | `turn_interrupt` |
+| `kHookKindPreCompact` | `pre_compact` |
+| `kHookKindPostCompact` | `post_compact` |
+| `kHookKindBudgetExhausted` | `budget_exhausted` |
+
+- 六消费单元均已 `uses code888.hooks`：**零新依赖边**；`htWorkspaceEvent` 的
+  kind 是动态事件名（`WorkspaceEventKindToStr`），不列常量。
+- `server.schema` 的 `eventKinds` 列表（5 处同值）不在本轮：schema 未 `uses hooks`，
+  且该列表是被门测钉住的公开 API 契约，留后续轮次评估。
+- 测试：`test_phase1` `R832 hook kind text single-source`（9 常量全串 + session
+  生命周期 / cancel 中断 / 工具轮三真路，其中 `turn_interrupt` 生产路径首覆盖）；
+  `test_compact` `R832 compact hook kinds single-source`（真实自动压缩路径断言
+  `pre_compact` / `post_compact` 两 kind 等值——此前两 kind 全仓零覆盖）。
+- wire 零变：27 处仅将字面量替换为常量引用；既有按字面断言的
+  `test_phase1` / `test_team` 腿保持绿即字节级回归证（改词即红）。
 
 ---
 

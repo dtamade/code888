@@ -183,8 +183,50 @@ function EmptyCheckpoint: TCheckpoint;
 function IsValidCheckpointId(const AId: string): Boolean;
 { S-T4 分词单源：门测直驱（委托 index.FtsTokenize；实现见实现区）。 }
 function CkptFtsTokenize(const S: string; out ATokens: TStringArray): Boolean;
+{ R726 git 恢复失败文案单源（RollbackTurns/RollbackTo 双腿手写，改词须两改；
+  此处叶常量唯一文本环 + 纯函数，两腿同词消费，门测同词钉住）。 }
+const
+  kCkptGitRestoreFailedPrefix = 'checkpoint: git restore failed: ';
+function CkptGitRestoreFailedText(const AErr: string): string;
+{ R727 无可丢文案单源（RollbackTurns/RollbackTo 双腿手写，改词须两改；
+  此处叶常量唯一文本环 + 纯函数，两腿同词消费，门测同词钉住）。 }
+const
+  kCkptNothingToDropText = 'checkpoint: nothing to drop';
+function CkptNothingToDropText: string;
+const
+  kCkptFtsCorruptText = 'checkpoint: fts corrupt';
+function CkptFtsCorruptText: string;
+const
+  kCkptPrefix = 'checkpoint: ';
+function CkptText(const AWhat: string): string;
+function CkptFailText(const AWhat, ADetail: string): string;
 
 implementation
+
+{ R726 git 恢复失败文案单源实现（与 kCkptGitRestoreFailedPrefix 同词；改词即两腿同红）。 }
+function CkptGitRestoreFailedText(const AErr: string): string;
+begin
+  Result := kCkptGitRestoreFailedPrefix + AErr;
+end;
+
+{ R727 无可丢文案单源实现（与 kCkptNothingToDropText 同词；改词即两腿同红）。 }
+function CkptNothingToDropText: string;
+begin
+  Result := kCkptNothingToDropText;
+end;
+
+function CkptFtsCorruptText: string;
+begin
+  Result := kCkptFtsCorruptText;
+end;
+function CkptText(const AWhat: string): string;
+begin
+  Result := kCkptPrefix + AWhat;
+end;
+function CkptFailText(const AWhat, ADetail: string): string;
+begin
+  Result := kCkptPrefix + AWhat + ': ' + ADetail;
+end;
 
 function EmptyCheckpoint: TCheckpoint;
 begin
@@ -373,22 +415,22 @@ begin
   Err := '';
   if ASession = nil then
   begin
-    Err := 'checkpoint: nil session';
+    Err := CkptText('nil session');
     Exit;
   end;
   if ASession.Id <> FSessionId then
   begin
-    Err := 'checkpoint: session id mismatch';
+    Err := CkptText('session id mismatch');
     Exit;
   end;
   if not ASession.PersistEnabled then
   begin
-    Err := 'checkpoint: session not persisted';
+    Err := CkptText('session not persisted');
     Exit;
   end;
   if ASession.PersistDir <> FSessionDir then
   begin
-    Err := 'checkpoint: session dir mismatch';
+    Err := CkptText('session dir mismatch');
     Exit;
   end;
   Result := True;
@@ -440,7 +482,7 @@ begin
       except
         on E: Exception do
         begin
-          Err := 'checkpoint: snapshot copy failed: ' + Rel;
+          Err := CkptFailText('snapshot copy failed', Rel);
           Exit(False);
         end;
       end;
@@ -464,7 +506,7 @@ begin
   except
     on E: Exception do
     begin
-      Err := 'checkpoint: meta write failed: ' + E.Message;
+      Err := CkptFailText('meta write failed', E.Message);
       Exit;
     end;
   end;
@@ -508,7 +550,7 @@ begin
   except
     on E: Exception do
     begin
-      Err := 'checkpoint: index rebuild failed: ' + E.Message;
+      Err := CkptFailText('index rebuild failed', E.Message);
       Exit;
     end;
   end;
@@ -634,7 +676,7 @@ begin
   except
     on E: Exception do
     begin
-      Err := 'checkpoint: fts write failed: ' + E.Message;
+      Err := CkptFailText('fts write failed', E.Message);
       Exit(False);
     end;
   end;
@@ -656,25 +698,25 @@ begin
   Err := '';
   if not TryReadFileText(CkptFtsPath(CheckpointsDir), Text) then
   begin
-    Err := 'checkpoint: fts missing';
+    Err := CkptText('fts missing');
     Exit(False);
   end;
   Doc := JsonParse(Text);
   if Doc.HasError or not Doc.Root.IsObject then
   begin
-    Err := 'checkpoint: fts corrupt';
+    Err := CkptFtsCorruptText;
     Exit(False);
   end;
   R := Doc.Root;
   if not R.ObjectHas('version') or
     (Integer(R.ObjectGet('version').AsInt) <> CHECKPOINT_FTS_VERSION) then
   begin
-    Err := 'checkpoint: fts version mismatch';
+    Err := CkptText('fts version mismatch');
     Exit(False);
   end;
   if not R.ObjectHas('docs') or not R.ObjectGet('docs').IsArray then
   begin
-    Err := 'checkpoint: fts corrupt';
+    Err := CkptFtsCorruptText;
     Exit(False);
   end;
   R := R.ObjectGet('docs');
@@ -874,7 +916,7 @@ begin
     begin
       if DirectoryExists(Final) then
       begin
-        Err := 'checkpoint: slot collision';
+        Err := CkptText('slot collision');
         Exit(False);
       end;
       Rename(Staged, Final);
@@ -884,7 +926,7 @@ begin
   except
     on E: Exception do
     begin
-      Err := 'checkpoint: stage commit failed: ' + E.Message;
+      Err := CkptFailText('stage commit failed', E.Message);
       Exit(False);
     end;
   end;
@@ -911,7 +953,7 @@ begin
   except
     on E: Exception do
     begin
-      Err := 'checkpoint: audit event failed: ' + E.Message;
+      Err := CkptFailText('audit event failed', E.Message);
       Exit(False);
     end;
   end;
@@ -957,14 +999,13 @@ begin
       else if Exists(Abs) then
         if not DeleteFile(Abs) then
         begin
-          Err := 'checkpoint: remove created file failed: ' +
-            CP.Files[I].RelPath;
+          Err := CkptFailText('remove created file failed', CP.Files[I].RelPath);
           Exit(False);
         end;
     except
       on E: Exception do
       begin
-        Err := 'checkpoint: restore file failed: ' + CP.Files[I].RelPath;
+        Err := CkptFailText('restore file failed', CP.Files[I].RelPath);
         Exit(False);
       end;
     end;
@@ -997,7 +1038,7 @@ begin
         except
           on E: Exception do
           begin
-            Err := 'checkpoint: remove untracked failed';
+            Err := CkptText('remove untracked failed');
             Exit(False);
           end;
         end;
@@ -1071,19 +1112,19 @@ begin
     Exit(False);
   if ATurns <= 0 then
   begin
-    Err := 'checkpoint: non-positive turns';
+    Err := CkptText('non-positive turns');
     Exit(False);
   end;
   Cut := TurnCutIndex(ASession, ATurns);
   if Cut < 0 then
   begin
-    Err := 'checkpoint: no user turns';
+    Err := CkptText('no user turns');
     Exit(False);
   end;
   Drop := ASession.MessageCount - Cut;
   if Drop <= 0 then
   begin
-    Err := 'checkpoint: nothing to drop';
+    Err := CkptNothingToDropText;
     Exit(False);
   end;
   { 先落 pre-rollback 点（可恢复性；失败则 fail-closed 不动轨迹） }
@@ -1109,7 +1150,7 @@ begin
         GitRestored := True
       else
       begin
-        Err := 'checkpoint: git restore failed: ' + GitErr;
+        Err := CkptGitRestoreFailedText(GitErr);
         Exit(False);
       end;
       if not RestoreCheckpointFiles(Target, FSRestored, Err) then
@@ -1135,13 +1176,13 @@ begin
     Exit(False);
   if not FindCheckpoint(ACheckpointId, Target) then
   begin
-    Err := 'checkpoint: unknown checkpoint';
+    Err := CkptText('unknown checkpoint');
     Exit(False);
   end;
   Drop := ASession.MessageCount - Target.MessageCount;
   if Drop <= 0 then
   begin
-    Err := 'checkpoint: nothing to drop';
+    Err := CkptNothingToDropText;
     Exit(False);
   end;
   if not CreateCheckpointInner(ASession, 'pre-rollback to=' + ACheckpointId,
@@ -1157,7 +1198,7 @@ begin
       GitRestored := True
     else
     begin
-      Err := 'checkpoint: git restore failed: ' + GitErr;
+      Err := CkptGitRestoreFailedText(GitErr);
       Exit(False);
     end;
     if not RestoreCheckpointFiles(Target, FSRestored, Err) then
@@ -1212,13 +1253,13 @@ begin
     Exit(False);
   if not TryReadFileText(IndexPath, Text) then
   begin
-    Err := 'checkpoint: index unreadable after rebuild';
+    Err := CkptText('index unreadable after rebuild');
     Exit(False);
   end;
   Doc := JsonParse(Text);
   if Doc.HasError or not Doc.Root.IsArray then
   begin
-    Err := 'checkpoint: index corrupt after rebuild';
+    Err := CkptText('index corrupt after rebuild');
     Exit(False);
   end;
   R := Doc.Root;
@@ -1268,23 +1309,25 @@ begin
   if (BucketDir = '') or (WKey = '') or (SessionsRoot = '') or
     (Home = '') then
   begin
-    Err := 'checkpoint: cannot derive archive layout';
+    Err := CkptText('cannot derive archive layout');
     Exit(False);
   end;
   if not IsValidSessionId(FSessionId) then
   begin
-    Err := 'checkpoint: invalid session id';
+    Err := CkptText('invalid session id');
     Exit(False);
   end;
   { F-series Wave 1c: 子孙收集经单源 CollectForkDescendants（同桶 parent 链 BFS，
-    含隐藏；fork 落同桶；与旧内联循环同序，行为零变）。 }
+    含隐藏；fork 落同桶；与旧内联循环同序，行为零变）。
+    S-T5 批量归档路径不接逐个 SessionIndexUpdate（O(n²) 写放大：每次 upsert 重写全量
+    index.json；归档后读侧 SessionIndexList 缺失/损坏自动重建覆盖，不逐个 upsert）。 }
   SetLength(Ids, 0);
   try
     Metas := ListSessions(Home, WKey, True);
   except
     on E: Exception do
     begin
-      Err := 'checkpoint: list for archive failed: ' + E.Message;
+      Err := CkptFailText('list for archive failed', E.Message);
       Exit(False);
     end;
   end;
@@ -1298,7 +1341,7 @@ begin
     except
       on E: Exception do
       begin
-        Err := 'checkpoint: detach failed: ' + E.Message;
+        Err := CkptFailText('detach failed', E.Message);
         Exit(False);
       end;
     end;
@@ -1312,7 +1355,7 @@ begin
         Continue;
       if Exists(PathJoin2(Bucket, Ids[I])) then
       begin
-        Err := 'checkpoint: archive target exists: ' + Ids[I];
+        Err := CkptFailText('archive target exists', Ids[I]);
         Exit(False);
       end;
     end;
@@ -1328,13 +1371,13 @@ begin
   except
     on E: Exception do
     begin
-      Err := 'checkpoint: archive move failed: ' + E.Message;
+      Err := CkptFailText('archive move failed', E.Message);
       Exit(False);
     end;
   end;
   if Length(AMovedIds) = 0 then
   begin
-    Err := 'checkpoint: nothing archived';
+    Err := CkptText('nothing archived');
     Exit(False);
   end;
   Result := True;

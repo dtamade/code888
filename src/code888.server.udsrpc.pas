@@ -351,7 +351,7 @@ begin
       begin
         Result.Ok := False;
         Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-        Result.ErrorMessage := 'uds: no response (peer closed or timeout)';
+        Result.ErrorMessage := UDS_NO_RESPONSE_TEXT;
         Exit;
       end;
       UdsFillResult(Resp, Result);
@@ -518,7 +518,7 @@ begin
       begin
         Result.Ok := False;
         Result.ErrorCode := JSONRPC_INVALID_PARAMS;
-        Result.ErrorMessage := 'sessionId is required';
+        Result.ErrorMessage := SESSION_ID_REQUIRED_TEXT;
         Exit;
       end;
       Root := Doc.Root;
@@ -532,7 +532,7 @@ begin
       begin
         Result.Ok := False;
         Result.ErrorCode := JSONRPC_INVALID_PARAMS;
-        Result.ErrorMessage := 'sessionId is required';
+        Result.ErrorMessage := SESSION_ID_REQUIRED_TEXT;
         Exit;
       end;
       if not UdsTransact(Conn, AToken,
@@ -540,7 +540,7 @@ begin
       begin
         Result.Ok := False;
         Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-        Result.ErrorMessage := 'uds: no response (peer closed or timeout)';
+        Result.ErrorMessage := UDS_NO_RESPONSE_TEXT;
         Exit;
       end;
       UdsFillResult(Resp, Result);
@@ -553,7 +553,7 @@ begin
         Result.Ok := False;
         Result.ResultJson := '';
         Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-        Result.ErrorMessage := 'uds: no response (peer closed or timeout)';
+        Result.ErrorMessage := UDS_NO_RESPONSE_TEXT;
         Exit;
       end;
       UdsFillResult(Resp, Result);
@@ -590,7 +590,7 @@ begin
       begin
         Result.Ok := False;
         Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-        Result.ErrorMessage := 'uds: no response (peer closed or timeout)';
+        Result.ErrorMessage := UDS_NO_RESPONSE_TEXT;
         Exit;
       end;
       UdsFillResult(Resp, Result);
@@ -602,7 +602,7 @@ begin
         Result.Ok := False;
         Result.ResultJson := '';
         Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
-        Result.ErrorMessage := 'uds: no response (peer closed or timeout)';
+        Result.ErrorMessage := UDS_NO_RESPONSE_TEXT;
         Exit;
       end;
       UdsFillResult(Resp, Result);

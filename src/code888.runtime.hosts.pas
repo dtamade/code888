@@ -884,8 +884,8 @@ procedure TRuntimeSubagentHost.BudgetDeduct(ATokens, ATools: Int64);
 begin
   { T2 hook 对齐：命中即发 htBudgetExhausted（与 TurnHost.DeductBudget 同形） }
   if FShared.Budget.Deduct(ATokens, ATools) then
-    FShared.Env.FireHook(htBudgetExhausted, 'budget_exhausted',
-      HookPayloadBudgetExhausted('budget exhausted'));
+    FShared.Env.FireHook(htBudgetExhausted, kHookKindBudgetExhausted,
+      HookPayloadBudgetExhausted(kBudgetExhaustedReason));
 end;
 
 function TRuntimeSubagentHost.WeightedTokens(
@@ -1016,8 +1016,8 @@ end;
 procedure TRuntimeTurnHost.DeductBudget(ATokens, ATools: Int64);
 begin
   if FShared.Budget.Deduct(ATokens, ATools) then
-    FShared.Env.FireHook(htBudgetExhausted, 'budget_exhausted',
-      HookPayloadBudgetExhausted('budget exhausted'));
+    FShared.Env.FireHook(htBudgetExhausted, kHookKindBudgetExhausted,
+      HookPayloadBudgetExhausted(kBudgetExhaustedReason));
 end;
 
 function TRuntimeTurnHost.WeightedTokens(

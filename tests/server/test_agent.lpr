@@ -458,6 +458,36 @@ begin
   CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'unknown session -> -32602');
 end;
 
+{ R710 未知会话文案单源（四腿同词消费；改前缀即本腿红；真路等值钉住）。 }
+procedure TestServerUnknownSessionSingleSource;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  CheckEqual('unknown session: nope', ServerUnknownSessionText('nope'), 'pure single-source');
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/turn/run","params":{"sessionId":"nope","text":"hi"}}');
+  CheckTrue(D.Ok, 'error response decode ok');
+  CheckTrue(D.Msg.Kind = rkError, 'kind error');
+  CheckEqual(ServerUnknownSessionText('nope'), D.Msg.Error.Message, 'wire equals single-source');
+end;
+
+{ R713 满表文案单源（三腿同词消费；改词即本腿红；真路需 4096 真会话故只钉纯面，既有 TestSessionTableCapValue 钉值先例）。 }
+procedure TestServerSessionTableFullSingleSource;
+begin
+  CheckEqual('session table full (fail-closed)', ServerSessionTableFullText, 'table-full single-source');
+end;
+
+{ R714 缺 sessionId 文案单源（两腿同词消费；改词即本腿红；纯面全串钉住 + 真路等值）。 }
+procedure TestServerSessionIdRequiredSingleSource;
+var
+  D: TJsonRpcDecodeResult;
+begin
+  CheckEqual('sessionId is required', ServerSessionIdRequiredText, 'pure single-source');
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/turn/run","params":{"text":"hi"}}');
+  CheckTrue(D.Ok, 'error response decode ok');
+  CheckTrue(D.Msg.Kind = rkError, 'kind error');
+  CheckEqual(ServerSessionIdRequiredText, D.Msg.Error.Message, 'wire equals single-source');
+end;
+
 { L1 codeServer888 §6：无 sessionId 的 state/get 即列表面（sessions 数组 + superset 行）。
   薄客户端 L1 只读面（列表/快照）即此两形，不新增 session/list 方法。 }
 { L3 codeServer888 §6 三信号纯面（排队位 + 预计等待 + 生效序回显判定）。 }
@@ -5919,6 +5949,9 @@ begin
   T.Test('turn run', @TestTurnRun);
   T.Test('turn missing sessionId -32602', @TestTurnRunMissingSessionId);
   T.Test('turn unknown session -32602', @TestTurnRunUnknownSession);
+  T.Test('unknown session text single-source (R710)', @TestServerUnknownSessionSingleSource);
+  T.Test('session table full single-source (R713)', @TestServerSessionTableFullSingleSource);
+  T.Test('sessionId required single-source (R714)', @TestServerSessionIdRequiredSingleSource);
   T.Test('state get', @TestStateGet);
   T.Test('state get no session lists (L1)', @TestStateGetNoSessionLists);
   T.Test('L2 daemon list merges disk+memory (codeServer888 L2)', @TestL2DaemonListMergesDiskAndMemory);

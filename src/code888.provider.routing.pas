@@ -29,6 +29,11 @@ uses
   code888.protocol,
   code888.provider;
 
+{ R823 路由未知 provider 拒收文面单源（variant 绑定 + 本地模型接入两腿
+  手写前缀；改词须两改；叶常量唯一文本环，门测同词钉住）。 }
+const
+  kRoutingUnknownProviderPrefix = 'routing: unknown provider ';
+
 type
   TModelSize = (msSmall, msLarge);
   { 任务种：title/summary 可走便宜路径；chat/plan-review 恒主路 }
@@ -355,7 +360,7 @@ begin
   Err := '';
   if not ProviderRegistered(V.ProviderName) then
   begin
-    Err := 'routing: unknown provider ' + V.ProviderName;
+    Err := kRoutingUnknownProviderPrefix + V.ProviderName;
     Exit;
   end;
   try
@@ -554,7 +559,7 @@ begin
   end;
   if not ProviderRegistered(AProviderName) then
   begin
-    Err := 'routing: unknown provider ' + AProviderName;
+    Err := kRoutingUnknownProviderPrefix + AProviderName;
     Exit;
   end;
   if not FDirectory.AddEntry(AName, ABaseURL, AModel, Err) then

@@ -79,4 +79,7 @@ if [ "$fail" -ne 0 ]; then
   echo "gen-test-count: FAILED"
   exit 1
 fi
-[ "${1:-}" = "--check" ] && say "gen-test-count: PASS"
+if [ "${1:-}" = "--check" ]; then
+  say "gen-test-count: PASS"
+fi
+exit 0

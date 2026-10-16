@@ -69,7 +69,7 @@ begin
 end;
 
 var
-  Suite: TTestSuite;
+  T: TTestSuite;
 
 { T7 探测+降级矩阵：tmux/kitty/真彩组合→Caps 断言 }
 procedure TestProbeDegradeMatrix;
@@ -383,22 +383,22 @@ begin
 end;
 
 begin
-  Suite := TTestSuite.Create('terminal-guard');
-  Suite.Test('Guard.Enter.Leave pair', @TestGuardPair);
-  Suite.Test('Guard.Leave on exception', @TestGuardException);
-  Suite.Test('Cursor.who-draws-clears (K14)', @TestCursorWhoDrawsClears);
-  Suite.Test('probe-degrade-matrix (T7)', @TestProbeDegradeMatrix);
-  Suite.Test('auto-custom-preview (T7)', @TestAutoCustomPreview);
-  Suite.Test('quant-gate-stage (T7)', @TestQuantGateStage);
-  Suite.Test('doctor matrix (U6)', @TestTermDoctorMatrix);
-  Suite.Test('doctor fix dry-run + restore (U6)', @TestTermDoctorFixDryRun);
-  Suite.Test('guard leave archives restore (U6 wiring)', @TestGuardRestoreOnLeave);
-  Suite.Test('guard leave without enter archives nothing (U6 wiring)', @TestGuardRestoreEmptyWithoutEnter);
-  Suite.Test('fix commands peers (U6 wiring)', @TestFixCommandsPeers);
-  Suite.Test('fix commands none empty (U6 wiring)', @TestFixCommandsNoneEmpty);
-  Suite.Test('probe-ex-degrade-matrix (G19)', @TestProbeExDegradeMatrix);
-  Suite.Test('doctor-severity-json (G19)', @TestDoctorSeverityJson);
-  Suite.Test('fix-preview-hints (G19)', @TestFixPreviewHints);
-  if not Suite.Run then
+  T := TTestSuite.Create('terminal-guard');
+  T.Test('Guard.Enter.Leave pair', @TestGuardPair);
+  T.Test('Guard.Leave on exception', @TestGuardException);
+  T.Test('Cursor.who-draws-clears (K14)', @TestCursorWhoDrawsClears);
+  T.Test('probe-degrade-matrix (T7)', @TestProbeDegradeMatrix);
+  T.Test('auto-custom-preview (T7)', @TestAutoCustomPreview);
+  T.Test('quant-gate-stage (T7)', @TestQuantGateStage);
+  T.Test('doctor matrix (U6)', @TestTermDoctorMatrix);
+  T.Test('doctor fix dry-run + restore (U6)', @TestTermDoctorFixDryRun);
+  T.Test('guard leave archives restore (U6 wiring)', @TestGuardRestoreOnLeave);
+  T.Test('guard leave without enter archives nothing (U6 wiring)', @TestGuardRestoreEmptyWithoutEnter);
+  T.Test('fix commands peers (U6 wiring)', @TestFixCommandsPeers);
+  T.Test('fix commands none empty (U6 wiring)', @TestFixCommandsNoneEmpty);
+  T.Test('probe-ex-degrade-matrix (G19)', @TestProbeExDegradeMatrix);
+  T.Test('doctor-severity-json (G19)', @TestDoctorSeverityJson);
+  T.Test('fix-preview-hints (G19)', @TestFixPreviewHints);
+  if not T.Run then
     Halt(1);
 end.

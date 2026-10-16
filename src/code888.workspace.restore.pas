@@ -36,6 +36,35 @@ function RestoreSessionWorkspace(const Sess: TSession; out Ws: TWorkspace;
 { D2 ghost 分类纯面（可单测）：'ok' / 'dir-missing' / 'worktree-mismatch'。
   目录存在但缺 .git/HEAD 即 mismatch（非 worktree 树占位）。 }
 function ClassifyGhostEntry(const AEntryPath: string): string;
+const
+  kGhostOkText = 'ok';
+  kGhostDirMissingText = 'dir-missing';
+  kGhostMismatchText = 'worktree-mismatch';
+function GhostOkText: string;
+function GhostDirMissingText: string;
+function GhostMismatchText: string;
+const
+  kGhostPrefix = 'ghost: ';
+  kGhostBoundInfix = '; bound worktree ';
+  kRestoreGitFileName = '.git';
+  kRestoreHeadFileName = 'HEAD';
+function GhostNoteText(const AKind, AId: string): string;
+function GhostNotRegisteredText(const AId: string): string;
+const
+  kRestoreNoRootText = 'session has no logical root (old metadata?)';
+function RestoreNoRootText: string;
+const
+  kRestoreAttachFailedText = 'attach failed';
+function RestoreAttachFailedText: string;
+const
+  kRestoreBindFailedPrefix = 'bind failed for bound worktree ';
+function RestoreBindFailedText(const AId: string): string;
+const
+  kRestoreEmptyStartText = 'empty start path';
+function RestoreEmptyStartText: string;
+const
+  kRestoreNotGitPrefix = 'not a git repository: ';
+function RestoreNotGitText(const APath: string): string;
 
 { B154: worktree CLI 装配——cwd 所在仓库的 lifecycle（cli/TUI 共用装配点）。
   成功 → ALifecycle 就绪（调用方负责 Free），ARepoRoot=主仓根
@@ -79,13 +108,53 @@ begin
   begin
     { 文件占位（非常规）按 mismatch 归类，缺失/空按 dir-missing }
     if (AEntryPath <> '') and IsFile(AEntryPath) then
-      Exit('worktree-mismatch');
-    Exit('dir-missing');
+      Exit(GhostMismatchText);
+    Exit(GhostDirMissingText);
   end;
-  if not Exists(PathJoin([AEntryPath, '.git'])) and
-    not Exists(PathJoin([AEntryPath, 'HEAD'])) then
-    Exit('worktree-mismatch');
-  Result := 'ok';
+  if not Exists(PathJoin([AEntryPath, kRestoreGitFileName])) and
+    not Exists(PathJoin([AEntryPath, kRestoreHeadFileName])) then
+    Exit(GhostMismatchText);
+  Result := GhostOkText;
+end;
+function GhostOkText: string;
+begin
+  Result := kGhostOkText;
+end;
+function GhostDirMissingText: string;
+begin
+  Result := kGhostDirMissingText;
+end;
+function GhostMismatchText: string;
+begin
+  Result := kGhostMismatchText;
+end;
+function GhostNoteText(const AKind, AId: string): string;
+begin
+  Result := kGhostPrefix + AKind + kGhostBoundInfix + AId + ' unavailable; restored on main root';
+end;
+function GhostNotRegisteredText(const AId: string): string;
+begin
+  Result := kGhostPrefix + 'not-registered' + kGhostBoundInfix + AId + ' no longer registered; restored on main root';
+end;
+function RestoreNoRootText: string;
+begin
+  Result := kRestoreNoRootText;
+end;
+function RestoreAttachFailedText: string;
+begin
+  Result := kRestoreAttachFailedText;
+end;
+function RestoreBindFailedText(const AId: string): string;
+begin
+  Result := kRestoreBindFailedPrefix + AId;
+end;
+function RestoreEmptyStartText: string;
+begin
+  Result := kRestoreEmptyStartText;
+end;
+function RestoreNotGitText(const APath: string): string;
+begin
+  Result := kRestoreNotGitPrefix + APath;
 end;
 
 function RestoreSessionWorkspace(const Sess: TSession; out Ws: TWorkspace;
@@ -105,7 +174,7 @@ begin
     刀 0 摸底确认）；root 空（旧 meta 无逻辑根）→ 明确报错，不猜 cwd }
   if Sess.Root = '' then
   begin
-    AError := 'session has no logical root (old metadata?)';
+    AError := RestoreNoRootText;
     Exit;
   end;
   { B158 归一：Store 查询用主仓根（linked 树内 Sess.Root 指向托管树时注册表仍只在
@@ -121,7 +190,7 @@ begin
   Cmd.Path := Sess.Root;
   if not Ws.Dispatch(Cmd) then
   begin
-    AError := 'attach failed';
+    AError := RestoreAttachFailedText;
     while Ws.PopEvent(Ev) do
       if Ev.Kind = wekWorktreeOpFailed then
         AError := Ev.OpName + ': ' + Ev.Error;
@@ -143,9 +212,8 @@ begin
         { 注册表命中仍需验托管树存活（D2 经 ClassifyGhostEntry 单源分类）：
           非 ok 一律降级主仓根 + ANote（调用方可观测），不抛错，不悬空逻辑根。 }
         GhostKind := ClassifyGhostEntry(Entry.Path);
-        if GhostKind <> 'ok' then
-          ANote := 'ghost: ' + GhostKind + '; bound worktree ' + Sess.BoundWorktreeId +
-            ' unavailable; restored on main root'
+        if GhostKind <> GhostOkText then
+          ANote := GhostNoteText(GhostKind, Sess.BoundWorktreeId)
         else
         begin
           Cmd := Default(TWorkspaceCommand);
@@ -154,7 +222,7 @@ begin
           Cmd.Path := Entry.Path;
           if not Ws.Dispatch(Cmd) or (Ws.State <> code888.workspace.core.wsBoundWorktree) then
           begin
-            AError := 'bind failed for bound worktree ' + Entry.Id;
+            AError := RestoreBindFailedText(Entry.Id);
             Ws.Free;
             Ws := nil;
             Exit;
@@ -162,8 +230,7 @@ begin
         end;
       end
       else
-        ANote := 'ghost: not-registered; bound worktree ' + Sess.BoundWorktreeId +
-          ' no longer registered; restored on main root';
+        ANote := GhostNotRegisteredText(Sess.BoundWorktreeId);
     finally
       Store.Free;
     end;
@@ -182,13 +249,13 @@ begin
   AError := '';
   if AStartPath = '' then
   begin
-    AError := 'empty start path';
+    AError := RestoreEmptyStartText;
     Exit;
   end;
   ARepoRoot := GitMainRoot(AStartPath);
   if ARepoRoot = '' then
   begin
-    AError := 'not a git repository: ' + AStartPath;
+    AError := RestoreNotGitText(AStartPath);
     Exit;
   end;
   try

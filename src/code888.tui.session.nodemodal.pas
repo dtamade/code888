@@ -750,7 +750,8 @@ end;
 
 { 数据源装配（W2 单入口 + W7 单快照 + G17 跳转守卫：经门面 GlobalSearchSessionHits
   取全量表下标（门面内 ListSessions 单快照 + SessionIndexFind 同谓词内存过滤，
-  不另读 index.json 派生缓存）；阈值未达即返回空数组由调用方回退
+  不另读 index.json 派生缓存）；阈值只选路不抑制结果（Y-T2 后未达阈真源直扫），
+  空参/零命中即返回空数组由调用方回退
   GlobalSearchFallback 全量扫。hits 为全量表下标，会话→树映射未立前
   仅展示计数。位置有效性由 GlobalSearchJumpNode 原值范围复核保证，
   偏离即 -1 不跳，绝不错跳）。 }

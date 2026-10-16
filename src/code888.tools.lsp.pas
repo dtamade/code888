@@ -44,6 +44,10 @@ const
   kLspMaxItems = code888.tools.lsp.codec.kLspMaxItems;
   kLspMaxFileBytes = 1048576; { didOpen 全文上限 1 MiB }
   kLspMaxSkipFrames = 100;     { 非匹配帧跳过上限（防通知洪水） }
+  kLspPrefix = code888.tools.lsp.codec.kLspPrefix;
+  kLspJsonRpcVersion = code888.tools.lsp.codec.kLspJsonRpcVersion; { R820 版本文面单源别名 }
+function LspText(const AWhat: string): string;
+function LspDetailText(const AWhat, ADetail: string): string;
 
 type
   { 纯编解码叶下沉 codec（本单元仅别名；实现单源 codec） }
@@ -254,6 +258,14 @@ end;
 function LspBuildNotify(const AMethod, AParamsJson: string): string; inline;
 begin
   Result := code888.tools.lsp.codec.LspBuildNotify(AMethod, AParamsJson);
+end;
+function LspText(const AWhat: string): string; inline;
+begin
+  Result := code888.tools.lsp.codec.LspText(AWhat);
+end;
+function LspDetailText(const AWhat, ADetail: string): string; inline;
+begin
+  Result := code888.tools.lsp.codec.LspDetailText(AWhat, ADetail);
 end;
 
 function LspParseResponse(const AFrameBody: string; AId: Integer;

@@ -2678,6 +2678,8 @@ begin
   finally
     Src.Free;
   end;
+  { S-T5 落点注记：本层不调 SessionIndexUpdate（index→core 单向，低层禁反指门面/index）；
+    增量 upsert 由门面 ForkSessionEx 成功后补，失败降级读侧重建。 }
 end;
 
 function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;
@@ -2812,6 +2814,8 @@ begin
       Exit(False);
   end;
   Result := True;
+  { S-T5 落点注记：本层不调 SessionIndexUpdate（index→core 单向）；增量 upsert 由门面
+    RenameSession 成功后补，失败降级读侧重建。 }
 end;
 
 function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer;
@@ -2880,8 +2884,9 @@ function SessionEventListPaged(const AHome, AWorkspaceKey, ASessionId: string;
   out AMore: Boolean): TStringArray;
 var
   Path: string;
-  Lines: TStringArray;
-  I, N, Seq, Take: Integer;
+  Scanner: IScanner;
+  Line: string;
+  N, Seq, Take: Integer;
 begin
   Result := nil;
   ANextSeq := AAfterSeq;
@@ -2891,37 +2896,58 @@ begin
   Path := PathJoin2(SessionPersistPath(AHome, AWorkspaceKey, ASessionId), 'events.jsonl');
   if not Exists(Path) then
     Exit;
+  { Y-T1 流式下推：ScanFileLines 逐行扫描 + limit+1 探边早停；
+    limit<=0 即全量（动态增长）；limit>0 最多读到 afterSeq+limit+1 行即停，
+    不再 ReadFileLines 整文（借 opencode ReadStop 早停思想，不抄 API）。 }
+  if AAfterSeq < 0 then
+    AAfterSeq := 0;
+  if ALimit <= 0 then
+    Take := 0
+  else
+    Take := ALimit + 1;
+  N := 0;
+  Seq := 0;
   try
-    Lines := ReadFileLines(Path);
+    Scanner := ScanFileLines(Path);
   except
     on E: ECore do
       Exit;
     on E: ENextPasError do
       Exit;
   end;
-  if AAfterSeq < 0 then
-    AAfterSeq := 0;
-  { 上限：limit<=0 即不限（容量按全文件行数）；否则 limit+1 探边 }
-  if ALimit <= 0 then
-    Take := System.Length(Lines) + 1
-  else
-    Take := ALimit + 1;
-  { 单遍收集 afterSeq 之后非空行，最多 Take 条（limit+1 探边） }
-  N := 0;
-  SetLength(Result, Take);
-  Seq := 0;
-  for I := 0 to System.High(Lines) do
-  begin
-    if Trim(Lines[I]) = '' then
-      Continue;
-    Inc(Seq);
-    if Seq <= AAfterSeq then
-      Continue;
-    if N < System.Length(Result) then
-      Result[N] := Lines[I];
-    Inc(N);
-    if N >= Take then
-      Break;
+  try
+    while Scanner.Scan do
+    begin
+      Line := Scanner.Text;
+      if Trim(Line) = '' then
+        Continue;
+      Inc(Seq);
+      if Seq <= AAfterSeq then
+        Continue;
+      if (Take > 0) and (N >= Take) then
+        Break;
+      SetLength(Result, N + 1);
+      Result[N] := Line;
+      Inc(N);
+      { ReadStop 早停：已取 limit+1 即停，不再消费后续行 }
+      if (Take > 0) and (N >= Take) then
+        Break;
+    end;
+  except
+    on E: ECore do
+    begin
+      Result := nil;
+      ANextSeq := AAfterSeq;
+      AMore := False;
+      Exit;
+    end;
+    on E: ENextPasError do
+    begin
+      Result := nil;
+      ANextSeq := AAfterSeq;
+      AMore := False;
+      Exit;
+    end;
   end;
   if (ALimit > 0) and (N > ALimit) then
   begin
@@ -2930,11 +2956,7 @@ begin
     ANextSeq := AAfterSeq + ALimit;
   end
   else
-  begin
-    if N < System.Length(Result) then
-      SetLength(Result, N);
     ANextSeq := AAfterSeq + N;
-  end;
 end;
 
 end.

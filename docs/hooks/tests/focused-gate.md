@@ -260,6 +260,7 @@
 | **合计** | — | **45** | — |
 
 > 计数口径：`tests/phase1/test_hooks.lpr` 的 `T.Test(` 注册条目数（=二进制 `passed` 条目数）；§5 为 M10 S4/S5 门档 + §3.2 执行器增量，原 34 为同步核时代计数。
+> **口径注记**：合计 45 = 本门测**规范用例数**（设计态；分类行加总 5+11+7+11+11=45 自洽）；实现态执行 = `tests/phase1/test_hooks.lpr`（2026-10-15 `grep -c T.Test(` 实测 48；2026-10-15 实跑 `build/bin/test_hooks` 48/0/0，见 round-51-verify.log；差 3 腿待认领：`confirm callback failed single source (P2-86)`（ecddc2ee）+ `needs confirm single source (P2-87)`（84373a88）+ `gate timeout text single source (P2-109)`（35818515）；三腿均系 §3.2 文面单源腿，TC-*/EXEC-* 矩阵尚无对应 ID（B81 在矩阵内，P2-86/87/109 不在），待重分时按名认领；权威数以 `make test-hooks` 输出为准）。两者不混算。
 
 ## 覆盖对照
 
@@ -280,6 +281,7 @@
 | CONTRACT §3.1 K105 | 5s/600s 分级 + 命令门 + 文案 | 超时分级 5s/600s / 异常 fail-closed / 超时 fail-closed / invoke-command 超时 |
 | CONTRACT 载荷单源 | B69/B81 拒文 + B122 wire 形 | confirm-deny 单源 / payload wire 形 |
 | CONTRACT §3.3 中断 | turn_interrupt observe-only | 中断触发 / 载荷形 / 门停止 / 门超时 |
+| CONTRACT §6 kind 单源 (R832) | 9 叶常量全串 + 真路 kind 等值 | R832 hook kind text single-source / R832 compact hook kinds single-source |
 
 ---
 

@@ -103,7 +103,7 @@ function GetState: SessionSnapshot;
   - `RunTurnText/Message` 语义 = admit + promote 队首（队列为空时等价原「立即跑」）；显式 `AdmitTurnText/Message` 只入队，`RunNextQueued` 逐条 promote（FIFO，队首跑完才 pop）。
 - **steer**：turn 进行中可 accept 新 steer 输入（并入当前 turn 上下文，或排队下一轮——由 steer 目标指定）；**promote 后才模型可见**。
 - **事件轨持久**：admit / promote / steer 均落 session 事件轨（`user_message_queued` / `user_message_promoted` 等；protocol Event 扩类须先改 protocol CONTRACT）。
-- **取消/错误语义**：沿用 §6；**队列中未 promote 的输入随 Cancel 保留**（对照 opencode/grok-build 择优：保留供下次 RunTurn* 消费；`RestoreQueuedInputs` 从事件轨重建队列，恢复锚点 = queued 中未被 promoted 引用的项）。
+- **取消/错误语义**：沿用 §6；**队列中未 promote 的输入随 Cancel 保留**（对照 opencode/grok-build 择优：保留供下次 RunTurn* 消费；`RestoreQueuedInputs` 从事件轨重建队列，恢复锚点 = queued 中未被 promoted 引用的项；R708：queued侧同id去重 + 空载荷跳过，`RebuildQueuedInputs` fail-closed）。
 - **本刀不实现**：优先级/抢占调度、跨会话队列（均列 M8 后移候选，须另行对照后显式修订）。
 
 > **Wave 2 刀 5 落地（D31 实现，2026-09-12）**：`code888.runtime.steer`
@@ -272,9 +272,9 @@ function GetState: SessionSnapshot;
 - **线程**：注册表锁守卫；锁序恒为注册表锁 → session 锁；`WaitJob`
   锁外等待（成员回填只取 team 锁）；析构先中断再 `Shutdown`（调用方应
   先等待，否则阻塞至成员退出）。
-- 门测：`tests/runtime/test_jobs.lpr` **36 用例**（D32 九项 + E2 四项 + E3 一项 +
+- 门测：`tests/runtime/test_jobs.lpr` **37 用例**（2026-10-17 合流树实跑 37/0/0，见 round-835-merged-suites.log；2026-10-15 复验 37/0/0，见 round-717-full.log；D32 九项 + E2 四项 + E3 一项 +
   截帽/turn 接线四项 + K6.4 两项 + D-T4 门拒绝审计一项 + R-G26 终态恰一次一项 +
-  M-P2L1 心跳纯函数一项 + P2-4 宿主节拍收割一项 + P2-5 状态快照一项 + P3-bp 断点纯 registry 一项 + P3-bptui 命中/列表两项 + P3-bp-wire 断点 turn 接线一项；构成明细见 §3.8 E3 门测块）；protocol 稳定集 +2（`job_started/finished`，§2.9.1 登记）。
+  M-P2L1 心跳纯函数一项 + P2-4 宿主节拍收割一项 + P2-5 状态快照一项 + J-T1 三项（cancel prev 三值/WaitAny 首终态/extend 钳制）+ J-T2 一项（cancel session 静默因）+ P2-17 断点 tool 名宽一项 + P2-57 断点启停文面一项 + P2-125 输入校验单源一项 + R717 追料三文案单源一项 + P3-bp 断点纯 registry 一项 + P3-bptui 命中/列表两项 + P3-bp-wire 断点 turn 接线一项；构成明细见 §3.8 E3 门测块）；protocol 稳定集 +2（`job_started/finished`，§2.9.1 登记）。
 - **输入校验文面单源（P2-125）**：
   `JobValidateInput` 校验三腿（非对象/缺 prompt/空 prompt）+ `StartJob` 表满双腿
   （预检腿 + 占位竞态腿）+ `Team.Spawn` 落子失败一腿共六处手写收敛；
@@ -284,6 +284,14 @@ function GetState: SessionSnapshot;
   `JobPromptEmptyText` / `JobTableFullText` / `JobSpawnFailedText`
   六腿同词消费（同单元内，零新依赖边），门测 jobs 纯面直测一腿钉住
   （真路校验三腿等值），改词即红；wire 零变。
+- **追料三文案单源（R717，2026-10-15）**：
+  `ExtendJob` 未知/终态/拒收三腿各一处手写收敛；
+  叶常量 `kJobUnknownPrefix` / `kJobFinishedPrefix` /
+  `kJobExtendRefusedPrefix` 唯一文本环 +
+  纯函数 `JobUnknownText` / `JobFinishedText` /
+  `JobExtendRefusedText` 三腿同词消费（同单元内，零新依赖边），
+  门测 jobs 直测两腿（`test_jobs` 36→37：三纯面全串钉住 + 未知/终态双真路等值；
+  拒收腿需 SendMessage 假失败面只钉纯面；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
 - **心跳（M-P2L1）**：`JobHeartbeatTick` 纯函数（running 即 +1，终态保持，
   负基线钳零）+ `JobStateIsTerminal` 纯判定（done/failed/cancelled 即终态）；
   调用方节拍驱动，不持线程/计时器。
@@ -477,7 +485,7 @@ function GetState: SessionSnapshot;
   filelane/scAgent 槽亦安全；嵌套路走进程共享门，per-runtime 门拦不住
   跨会话并发）。stub 宿主门=nil 时纯判定守旧 + 跳过占位（`test_steer/
   subagent_fake/TK78` 桩语义）。
-- 门测：`tests/runtime/test_sched.lpr` **60 用例**
+- 门测：`tests/runtime/test_sched.lpr` **64 用例**（2026-10-17 合流树实跑 64/0/0，见 round-835-merged-suites.log；R-G16/R-G19/R-G20/K补刀/E-T2/E-T6 增量后由 60 → 64）
  （D37 九项：默认钉死 + 映射矩阵 + 放行 + agent 通道排队/拒绝 +
   通道排队/拒绝 + 全局优先 + 同路径串行 + 50 agent 进 8 跑 42 排；
   E1 六项：占位峰值 + 排队唤醒 + 队列满具名拒绝 + 取消/超时 +
@@ -496,7 +504,7 @@ function GetState: SessionSnapshot;
   R-G16/R-G19/R-G20/K补刀四项：计时钳零 + 拒因状态全覆盖 + 通道名七加未知冻结 + 小帽排队拒绝；
   E-T2 一项：peak 并列单源（与 shed 同函数族，键零新增）；
   E-T6 一项：nil 门冻结纯检（冻结帽 + 零快照，预算内放行超预算具名 shed，不建临时门）；
-  `tests/runtime/test_jobs.lpr` **36 用例**（D32 九项：key 严格判定 +
+  `tests/runtime/test_jobs.lpr` **37 用例**（2026-10-17 合流树实跑 37/0/0；D32 九项：key 严格判定 +
   启动/等待/超时/取消/转前台/回注幂等/表满/未知；E2 四项：占位/落轨释 +
   门满具名 + 表门两道独立 + 双注册表共享门；E3 一项：turn 文件 lane
   双门贯通读 + 双席位归零；截帽/turn 接线四项 + K6.4 两项；
@@ -504,6 +512,9 @@ function GetState: SessionSnapshot;
   R-G26 一项：终态恰一次/进度可丢；M-P2L1 一项：心跳纯函数 tick/hold/钳零；
   P2-4 一项：宿主节拍收割（running 心跳/nil 只推心跳/终态恰一次）；
   P2-5 一项：状态快照（空表空数组/running 行未记/Beat 可见/终态已记）；
+  J-T1 三项：cancel prev 三值/WaitAny 首终态/extend 钳制；
+  J-T2 一项：cancel session 静默因；P2-17 一项：断点 tool 名宽；
+  P2-57 一项：断点启停文面；P2-125 一项：输入校验单源；
   P3-bp 一项：断点纯 registry 设覆清列命中计数；P3-bptui 两项：
   命中名形 + 列表行文快照；
   P3-bp-wire 一项：断点 turn 接线拒暂停/批放行不写 store/无通道 fail-closed）。
@@ -542,6 +553,21 @@ function GetState: SessionSnapshot;
   池帽单源 + 钳制 + 计时等待 + tombstone），`test_jobs` +1（门拒绝审计），
   `test_team` +2（池三指标 + 先到取消）+ peak 审计断言，`test_daemon` +2
   （sched 行 + 池帽有效），`test_version` +1（护栏 pin）。
+
+### 3.8.2 sched 尾文面单源（R825，2026-10-16；§3.8.1 后追加，只增不改旧节）
+
+> 范围：sched 尾文面八腿手写（`SchedCapStateTail` 三态裸腿 + `SchedExecAdmitReason` 前缀形两腿共 `'sched limit reached'`；`SchedCapStateTail` 三处 + `SchedExecAdmitReason` 一处共 `'sched queue full: '` 前缀四腿；改词须多改）。收敛：立本单元 `kSchedLimitReachedText`/`kSchedQueueFullPrefix` 两叶常量唯一文本环（同单元内，零新依赖边），八腿同词消费 + 门测 sched 直测（`test_sched` 58→59：两常量全串钉住 + 裸三态/前缀三态/exec 两拒因真路同词等值；failing-first 红转绿）；既有 full-string 断言保持绿即字节级回归证；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 R818–R824 各模块文面单源先例（本刀只收 sched 尾文面残留，不断言新语义，不另立对照）。
+
+- **门测**：`test_sched` 59/0/0。
+
+### 3.8.3 预算耗尽文面单源（R826，2026-10-16；§3.8.2 后追加，只增不改旧节）
+
+> 范围：`'budget exhausted'` 三腿手写跨单元（`TRuntimeSubagentHost.BudgetDeduct` + `TRuntimeTurnHost.DeductBudget` 双宿主各一腿 + `runtime.compact` 收尾 `CompactFinishWithText` 一腿；改词须三改）。收敛：叶单元 `runtime.budget` 立 `kBudgetExhaustedReason` 单叶常量唯一文本环（双宿主与 compact 均已 `uses runtime.budget`，零新依赖边），三腿同词消费 + 门测双套件直测（`test_team` 39→40：常量全串钉住 + 双宿主真路载荷等值；`test_compact` 16→17：compact 收尾真路载荷等值，兼首覆盖 `CompactFinishWithText` step-limit 路；failing-first 红转绿）；既有 full-string 断言保持绿即字节级回归证；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 R818–R825 各模块文面单源先例（本刀只收预算耗尽文面残留，不断言新语义，不另立对照）。
+
+- **门测**：`test_team` 40/0/0 + `test_compact` 17/0/0。
+
 ### 3.8 八方法 + 五端口（runtime-caller-migrate 落地）
 
 > 映射与迁移清单见 [`bridge-migration.md`](bridge-migration.md) §7–§8。
@@ -588,7 +614,7 @@ function GetState: SessionSnapshot;
   `Prune(keep)`（仅留尾部，seq 重编，返回裁掉数）。
   落轨载荷 `WorkflowJournalToEventPayload`（`kind=workflow_journal`）。
 - **pause/await_user**：`Pause(kind,msg)/AwaitUser(msg)` 置位 + 落 `pause` 条；
-  置位期间全部 host 调用拒（False）；`Resume` 清位。
+  置位期间全部 host 调用拒（False，含 `ReleaseAgentCalls` 配对种；R706）；`Resume` 清位。
 - **常量护栏**（单源 `code888.version`）：`CODE888_WORKFLOW_MAX_PHASES=64` /
   `CODE888_WORKFLOW_MAX_PARALLEL=8`（=team/jobs/sched agent 上限，拒 grok
   1024）/ `CODE888_WORKFLOW_MAX_HOST_CALLS=10000` / journal 64MiB。
@@ -598,14 +624,19 @@ function GetState: SessionSnapshot;
   host/journal/run（当前单文件，不拆）。
 - 门测：`tests/runtime/test_workflow.lpr`（开关默认关 + 通道名 + validate 禁令 +
   journal record/replay/covers/prune + parallel 预留 + pause + 三护栏 + jobs 认领 +
-  P2-154 校验文本单源 1（`test_workflow` 9→10：拦截句纯函数确定 + 前缀/整句全串钉住 + 真路八腿等值））。
+  P2-154 校验文本单源 1（`test_workflow` 9→10：拦截句纯函数确定 + 前缀/整句全串钉住 + 真路八腿等值）+ R706 pause 拒 Release 1（`test_workflow` 10→11：置位拒 Release + 预留不变 + 恢复后放行；首跑红转绿））。
 
 ### 3.9.1 Workflow 校验文本单源（P2-154，2026-10-12；§3.9 后追加，只增不改旧节）
 
 > 范围：workflow 校验八腿手写（ValidateScript banned 五腿 + ValidateMeta 缺名/超帽/缺标题三腿；禁令子串匹配腿为匹配非生产，保持字面直比另刀再议；host 名/journal/护栏分属它环不动）。收敛：立叶常量四件唯一文本环（banned 前缀单件 + 缺名/超帽/缺标题三整句）+ 纯函数 `WorkflowBannedText`（纯字面转调 inline，同单元内零新依赖边），八腿同词消费 + 门测 workflow 纯面直测一腿（`test_workflow` 9→10：纯函数确定 + 前缀/整句全串钉住 + 真路八腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
 > 对照：沿 P2-151/152/153 导出错误三元/残留六件/share 名称理由单源先例（本刀只收 workflow 校验残留，不断言新语义，不另立对照）。
 
-- **门测**：`test_workflow` 10/0/0。
+- **门测**：`test_workflow` 11/0/0。
+
+### 3.9.2 Pause 拒 Release 单源（R706，2026-10-15；§3.9 后追加，只增不改旧节）
+
+> 范围：workflow `ReleaseAgentCalls` pause 豁免一腿（Reserve/Log/Spawn 诸腿已有 `FPaused` 守卫分属它腿不动）。收敛：补 `if FPaused then Exit(False)` 三行守卫（同单元零新依赖边）+ 门测 workflow 纯面直测一腿（`test_workflow` 10→11：置位拒 Release + 预留不变 + 恢复后放行；首跑红转绿）；wire 零变 + 钉住腿（改语义即红）；回归即门。
+> 对照：沿 P2-154 workflow 校验文本单源先例（本刀只收 pause 漏腿，不断言新语义，不另立对照）。
 
 ## 4. 与 Session 交界（D21）
 
@@ -700,6 +731,13 @@ function GetState: SessionSnapshot;
   `RunOneToolCall` 调用序不变（权限/确认 → lane）。
 - 保留/拆分：双门语义逐字一致（file 通道位 + 同路径锁；拒绝具名 `esExecuting` +
   hook；路径拒绝归还通道位）；门测定点不变（`test_sched` E3 + `test_coord`）。
+
+### 3.11 turn 门禁文面单源（R830，2026-10-16；§3.10 后追加，只增不改旧节）
+
+> 范围：turn 两条入口腿的硬错文面共四手写（`code888.runtime` `DoRunTurnMachine` 与 `RunOneTurn` 各 `'RunTurn requires SetProvider'`×1 + `'illegal turn from state '`×1）。收敛：文本环上移本单元接口常量 `RT_REQUIRES_PROVIDER_TEXT`/`RT_ILLEGAL_TURN_PREFIX`（与 `CCompactionPrompt` 同接口 const 块，零新依赖边），四腿同词消费 + 门测 `test_phase1` 218→219（+1 `R830 turn guard text single-source`：双常量全串钉住 + 两入口面各跑 provider 缺省/非法态两腿——四腿逐腿真路：同步面 `RunTurnText` + 机器面 `RunTurnMachine`（泵缺省仍达机器腿）；非法态经新增门测友元钩子 `TRuntimeTestHook.SetStateOrd`（薄转发簇 `SetStateOrd`，零逻辑）注入 `asInferring`，逐腿断言同词且非法腿带所注入状态字；failing-first：先加门测报 6 unknown identifier + 1 no member 红，后加双常量+钩子+四腿接线转绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 §3.8.2 同法（本刀只立门禁文面常量 + 环上移，不断言新语义，不另立对照）。
+
+- **门测**：`test_phase1` 219/0/0（复跑 219/0/0 零 flake）。
 
 ---
 

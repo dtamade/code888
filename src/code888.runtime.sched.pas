@@ -98,6 +98,12 @@ const
     3s 有界等待 + 具名拒绝；本值取 30s：C9 TIER_B 档排空约 136/8×0.2≈3.4s，
     30s 是 8 倍余量，远小于档 deadline 60s。超时具名 shed，无队列残留。） }
   kSchedTurnEnterTimeoutMs = 30000;
+  { R825 尾文面单源（SchedCapStateTail 裸二腿 + SchedExecAdmitReason 前缀形
+    二腿共 'sched limit reached'；SchedCapStateTail 三处 + SchedExecAdmitReason
+    一处共 'sched queue full: ' 前缀四腿；改词须多改；两叶常量唯一文本环，
+    门测同词钉住）。 }
+  kSchedLimitReachedText = 'sched limit reached';
+  kSchedQueueFullPrefix = 'sched queue full: ';
 
 { 冻结默认（值拷贝返回，调用方按需覆盖单字段调优） }
 function DefaultSchedLimits: TSchedLimits;
@@ -563,16 +569,16 @@ function SchedCapStateTail(AState: TSchedCapState;
 begin
   case AState of
     scsSamePathQueue, scsSamePathFull:
-      Result := 'sched queue full: same-path busy and global queue full';
+      Result := kSchedQueueFullPrefix + 'same-path busy and global queue full';
     scsGlobalFull:
-      Result := 'sched queue full: global running and queued at cap';
+      Result := kSchedQueueFullPrefix + 'global running and queued at cap';
     scsGlobalQueueChannelFull, scsChannelFull:
-      Result := 'sched queue full: channel ' + SchedChannelToStr(AChannel) +
+      Result := kSchedQueueFullPrefix + 'channel ' + SchedChannelToStr(AChannel) +
         ' running and queued at cap';
     scsRun, scsGlobalQueue, scsChannelQueue:
-      Result := 'sched limit reached';
+      Result := kSchedLimitReachedText;
   else
-    Result := 'sched limit reached';
+    Result := kSchedLimitReachedText;
   end;
 end;
 
@@ -760,14 +766,14 @@ begin
         ' budget=' + IntToStr(BudgetMb) + 'MB';
     end;
     secsCountReject:
-      Result := SchedShedPrefix(scExec) +
-        ' sched queue full: channel exec running and queued at cap';
+      Result := SchedShedPrefix(scExec) + ' ' + kSchedQueueFullPrefix +
+        'channel exec running and queued at cap';
     secsCountQueue:
-      Result := SchedShedPrefix(scExec) +
-        ' sched limit reached: channel exec at cap';
+      Result := SchedShedPrefix(scExec) + ' ' + kSchedLimitReachedText +
+        ': channel exec at cap';
   else
-    Result := SchedShedPrefix(scExec) +
-      ' sched limit reached: channel exec at cap';
+    Result := SchedShedPrefix(scExec) + ' ' + kSchedLimitReachedText +
+      ': channel exec at cap';
   end;
 end;
 

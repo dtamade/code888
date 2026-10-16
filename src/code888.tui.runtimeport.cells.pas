@@ -161,6 +161,19 @@ function CollectRecentMetas(const AHome, ACurKey: string;
   ARegistry: TProjectRegistry): TSessionMetaArray;
 
 { 工作区只读派生下沉（桥仅持锁编排；.git 向上探测经 core fs，不触 workspace/git 域） }
+{ R721 非仓文案单源（WorkspaceRefresh 双腿手写，改词须两改；
+  此处叶常量唯一文本环 + 纯函数，两腿同词消费，门测同词钉住）。 }
+const
+  kCellNotGitPrefix = 'not a git repository: ';
+function CellNotGitRepoText(const ARoot: string): string;
+const
+  kCellWorkspaceUnavailableState = 'unavailable';
+const
+  kCellNoLogicalRootText = 'no logical root';
+const
+  kCellBoundWorktreeState = 'bound_worktree';
+const
+  kCellBoundMainState = 'bound_main';
 function CellIsGitRepoPath(const APath: string): Boolean;
 procedure WorkspaceRefresh(var V: TWorkspaceView; const ARoot, ABoundId: string);
 
@@ -429,9 +442,9 @@ end;
 function WorkspaceViewToInfo(const V: TWorkspaceView): TTuiWorkspaceInfo;
 begin
   Result := Default(TTuiWorkspaceInfo);
-  if V.State = 'unavailable' then
+  if V.State = kCellWorkspaceUnavailableState then
   begin
-    Result.State := 'unavailable';
+    Result.State := kCellWorkspaceUnavailableState;
     Result.Note := V.Error;
   end
   else
@@ -571,6 +584,12 @@ begin
   Result := LOut;
 end;
 
+{ R721 非仓文案单源实现（与 kCellNotGitPrefix 同词；改词即两腿同红）。 }
+function CellNotGitRepoText(const ARoot: string): string;
+begin
+  Result := kCellNotGitPrefix + ARoot;
+end;
+
 { core fs 向上探测 `.git`（文件或目录均命中；有界 64 层；失败 False） }
 function CellIsGitRepoPath(const APath: string): Boolean;
 var
@@ -617,50 +636,50 @@ begin
   V.Error := '';
   if ARoot = '' then
   begin
-    V.State := 'unavailable';
+    V.State := kCellWorkspaceUnavailableState;
     V.Active := '';
-    V.Error := 'no logical root';
+    V.Error := kCellNoLogicalRootText;
     Exit;
   end;
   try
     if ABoundId <> '' then
     begin
-      V.State := 'bound_worktree';
+      V.State := kCellBoundWorktreeState;
       V.Active := ABoundId;
       if not CellIsGitRepoPath(ARoot) then
       begin
-        V.State := 'unavailable';
+        V.State := kCellWorkspaceUnavailableState;
         V.Active := '';
-        V.Error := 'not a git repository: ' + ARoot;
+        V.Error := CellNotGitRepoText(ARoot);
       end;
     end
     else
     begin
       if CellIsGitRepoPath(ARoot) then
       begin
-        V.State := 'bound_main';
+        V.State := kCellBoundMainState;
         V.Active := '';
       end
       else
       begin
-        V.State := 'unavailable';
-        V.Error := 'not a git repository: ' + ARoot;
+        V.State := kCellWorkspaceUnavailableState;
+        V.Error := CellNotGitRepoText(ARoot);
       end;
     end;
   except
     on E: ECore do
     begin
-      V.State := 'unavailable';
+      V.State := kCellWorkspaceUnavailableState;
       V.Error := E.Message;
     end;
     on E: ENextPasError do
     begin
-      V.State := 'unavailable';
+      V.State := kCellWorkspaceUnavailableState;
       V.Error := E.Message;
     end;
     on E: Exception do
     begin
-      V.State := 'unavailable';
+      V.State := kCellWorkspaceUnavailableState;
       V.Error := E.Message;
     end;
   end;

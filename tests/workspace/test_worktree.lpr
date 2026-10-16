@@ -2115,6 +2115,62 @@ begin
   end;
 end;
 
+{ R831 文面单源：worktree op 标签（6 常量全文 + 6 条真实失败腿 Op 归属）
+  此前 op 标签散落 ~80 处手写字面量（MakeFailed/CheckCancelled/AFailed.Op）；
+  本轮收敛为本单元接口常量，本测试钉住常量全文与真实失败路径的 Op 取值。 }
+procedure TestOpTagTextSingleSource;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path_, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+begin
+  { 常量全文 }
+  CheckEqual('CreateWorktree', kWorktreeOpCreateWorktree, 'op create text');
+  CheckEqual('RemoveWorktree', kWorktreeOpRemoveWorktree, 'op remove text');
+  CheckEqual('Apply', kWorktreeOpApply, 'op apply text');
+  CheckEqual('AdoptOrphan', kWorktreeOpAdoptOrphan, 'op adopt text');
+  CheckEqual('SnapshotWorktree', kWorktreeOpSnapshotWorktree, 'op snapshot text');
+  CheckEqual('RehydrateFromSnapshot', kWorktreeOpRehydrateFromSnapshot,
+    'op rehydrate text');
+
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      { 真实失败腿：失败返回的 Op 必须等于对应常量 }
+      CheckFalse(LC.CreateWorktree('', '', 'linked', Id, Path_, BaseRef, Failed),
+        'empty name fails');
+      CheckEqual(kWorktreeOpCreateWorktree, Failed.Op, 'create leg op');
+
+      CheckFalse(LC.RemoveWorktree('', Failed), 'empty id fails');
+      CheckEqual(kWorktreeOpRemoveWorktree, Failed.Op, 'remove leg op');
+
+      { 无 active：patch 模式早失败（同实例各腿，验证 Op 互不串扰） }
+      CheckFalse(LC.Apply(amPatch, Failed), 'patch without active fails');
+      CheckEqual(kWorktreeOpApply, Failed.Op, 'apply leg op');
+
+      CheckFalse(LC.AdoptOrphan('nonexistent', Failed), 'adopt missing fails');
+      CheckEqual(kWorktreeOpAdoptOrphan, Failed.Op, 'adopt leg op');
+
+      CheckFalse(LC.SnapshotWorktree('nonexistent', Failed), 'snapshot missing fails');
+      CheckEqual(kWorktreeOpSnapshotWorktree, Failed.Op, 'snapshot leg op');
+
+      CheckFalse(LC.RehydrateFromSnapshot('nonexistent', Failed),
+        'rehydrate missing fails');
+      CheckEqual(kWorktreeOpRehydrateFromSnapshot, Failed.Op, 'rehydrate leg op');
+    finally
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 begin
   GFixtureSeq := 0;
   GFixtureBase := TempDir('', 'code888_wtbase');
@@ -2176,6 +2232,7 @@ begin
   T.Test('store log event (S10)', @TestStoreLogEvent);
   T.Test('workspace integration', @TestWorkspaceIntegration);
   T.Test('random hex8 shape and uniqueness', @TestRandomHex8);
+  T.Test('op tag text single-source (R831)', @TestOpTagTextSingleSource);
   OK := T.Run;
   RemoveAll(GFixtureBase);
   if not OK then

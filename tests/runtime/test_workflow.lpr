@@ -184,6 +184,28 @@ begin
   end;
 end;
 
+{ R706: pause 期间 ReleaseAgentCalls 亦拒（与 Reserve/Log 同 freeze 语义；纯内存零 IO） }
+procedure TestPauseBlocksRelease;
+var
+  M: TWorkflowMeta;
+  R: TWorkflowRun;
+begin
+  M := Default(TWorkflowMeta);
+  M.Name := 'pause-rel';
+  R := TWorkflowRun.Create(M);
+  try
+    CheckTrue(R.ReserveAgentCalls(2), 'reserve 2');
+    CheckTrue(R.AwaitUser('needs human'), 'paused');
+    CheckFalse(R.ReleaseAgentCalls(1), 'release blocked while paused');
+    CheckEqual(Int64(2), Int64(R.ReservedCalls), 'reserved unchanged while paused');
+    R.Resume;
+    CheckTrue(R.ReleaseAgentCalls(1), 'release works after resume');
+    CheckEqual(Int64(1), Int64(R.ReservedCalls), 'reserved drops after resume release');
+  finally
+    R.Free;
+  end;
+end;
+
 procedure TestHostChannels;
 var
   M: TWorkflowMeta;
@@ -278,6 +300,7 @@ begin
   T.Test('journal record/replay/covers/prune', @TestJournal);
   T.Test('parallel budget reserve', @TestParallelReserve);
   T.Test('pause await_user token', @TestPauseAwaitUser);
+  T.Test('R706 pause blocks release', @TestPauseBlocksRelease);
   T.Test('host channels seven', @TestHostChannels);
   T.Test('jobs journal compatible D32', @TestJobsJournalCompatible);
   T.Test('P2-154 validate texts single-source', @TestValidateTextsSingleSource);

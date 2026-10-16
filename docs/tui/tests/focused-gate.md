@@ -520,6 +520,30 @@
 | TC-MODAL-008 render hidden | 无滚动时不渲染轨 |
 | TC-MODAL-009 render visible track+thumb | 有滚动时轨 │ + 拇指 █ 前景式 |
 
-> **口径注记**：合计 59 = 本门测**规范用例数**（设计态 50 + 模态外壳 9）；实现态执行 = `make test-tui` 30 个二进制套件（另 `layout_rect_probe` 仅编译不执行 + `fork_picker_probe` 仅编译（执行经 `check-tui-pty` 由 `fork-picker-open.yaml` + `cross-diff-open.yaml` 真跑），lane 共 32；含 `test_modal 9`、`test_tui_theme 73`）。两者不混算；套件/条目全量数唯一权威 = ROADMAP §8（design-conventions §6.3）。
+> **R720 开仓失败文案单源（2026-10-15）**：`test_loop` 86→87（+1 `open-failed single-source`：纯面全串钉住；首跑即绿；wire 零变）。
+>
+> **R721 非仓文案单源（2026-10-15）**：`test_loop` 87→88（+1 `cell-notgit single-source`：纯面全串钉住；wire 零变）。
+>
+> **R722 复核 diff 失败文案单源（2026-10-15）**：`test_loop` 88→89（+1 `review-difffailed single-source`：纯面全串钉住；wire 零变）。
+>
+> **R724 复核非仓裸文案单源（2026-10-15）**：`test_loop` 89→90（+1 `review-notgit single-source`：纯面全串钉住；wire 零变）。
+>
+> **R725 hook 抛错前缀单源（2026-10-15）**：`test_loop` 90→91（+1 `review-hookthrow single-source`：纯面全串钉住；wire 零变）。
+>
+> **R729 会话接受前缀单源（2026-10-15）**：`test_loop` 91→92（+1 `review-sessionaccepted single-source`：纯面全串钉住；wire 零变）。
+>
+> **R730 恢复失败前缀单源（2026-10-15）**：`test_loop` 92→93（+1 `review-restorefailed single-source`：纯面全串钉住；wire 零变）。
+>
+> **R731 工作区不可用态单源（2026-10-15）**：`test_loop` 93→94（+1 `cell-unavailable single-source`：纯面全串钉住；wire 零变）。
+>
+> **R732 工作区余三字面单源（2026-10-15）**：`test_loop` 94→95（+1 `cell-workspace-states single-source`：三纯面全串钉住；wire 零变）。
+>
+> **R750 端口查询四字面单源（2026-10-15）**：`test_loop` 95→96（+1 `port-diffquery-texts single-source`：四纯面全串钉住；wire 零变）。
+>
+> **R757 销毁等待文案单源（2026-10-15）**：`test_loop` 96→97（+1 `bridge-destroy-join single-source`：纯面全串钉住；wire 零变）。
+>
+> **R756 复核判据补环（2026-10-15）**：`test_loop` 96→96（同腿判据补环：`kReviewNotGitText` 三处同红；wire 零变）。
+>
+> **口径注记**：合计 64 = 本门测**规范用例数**（设计态 50 + 模态外壳 9 + 留存窗 TC-RET 4（M-P2S）+ 断点面板 TC-D27-015 1（P3-panel row5；表行 TC-D27 13→14）；分类行加总 5+10+7+3+7+5+14+9+4=64 自洽；“59”为 M-P2S/面板落地前计数，本轮纠正）；实现态执行 = `make test-tui` 30 个二进制套件（另 `layout_rect_probe` 仅编译不执行 + `fork_picker_probe` 仅编译（执行经 `check-tui-pty` 由 `fork-picker-open.yaml` + `cross-diff-open.yaml` 真跑），lane 共 32；含 `test_modal 15`、`test_tui_theme 86`、`test_input 15`、`test_terminal 15`（R97：两套件由 `Suite.Test` 归一为 `T.Test` 单框架，全仓 `T.Test(` 注册 2920→2950；行为零变）；2026-10-15 实跑 30 套件全绿（0 失败 0 跳过；含 `test_loop 86`、`test_session 227`、`test_scrollback 45`，见 round-62-verify.log；2026-10-15 长间隔复跑 tui `test_session` 227/0/0（R85 round-85-verify.log；注：`build/bin/test_session` 与 session 域套件同名，R85 以 `test_session_dom` 区分重编复核 domain 191/0/0；Makefile lane 无此碰撞（tui 侧编为 `test_tui_session`，见 Makefile:265，R96 复核）。两者不混算；套件/条目全量数唯一权威 = ROADMAP §8（design-conventions §6.3）。
 
 本文件作为 tui 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段；D27 产品面可与 Phase 6 实现同步达标（建议 P6a→P6b，见[归档 UX 附录](../../archive/tui/DESIGN-FROM-GROK.md) §5）。

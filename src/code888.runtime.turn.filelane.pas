@@ -141,7 +141,7 @@ begin
       TruncateToolResult(ToolRes);
       APart := MakeToolResultPart(ToolRes);
       if Assigned(AHook) then
-        AHook(AHookCtx, htPostToolUse, 'tool_result',
+        AHook(AHookCtx, htPostToolUse, kHookKindToolResult,
           HookPayloadToolResult(ACall.Name, ToolRes));
       Exit(False);
     end;
@@ -181,7 +181,7 @@ begin
       TruncateToolResult(ToolRes);
       APart := MakeToolResultPart(ToolRes);
       if Assigned(AHook) then
-        AHook(AHookCtx, htPostToolUse, 'tool_result',
+        AHook(AHookCtx, htPostToolUse, kHookKindToolResult,
           HookPayloadToolResult(ACall.Name, ToolRes));
       Exit(False);
     end;

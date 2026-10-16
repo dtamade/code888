@@ -640,6 +640,23 @@ for f in "$SRC"/code888.tui.editor.*.pas; do
   fi
 done
 
+# 18. FTS 分词单源 = session.index.FtsTokenize（Y-T3 打分诚实化；
+# owner session.index.pas 含唯一 ASCII 回退实现；checkpoint CkptFtsTokenize
+# 仅薄转发白名单（实现体内须含 FtsTokenize( 委托）；其余 src/ 自写分词实现即漂移）
+if [ -f "$SRC/code888.session.checkpoint.pas" ]; then
+  if ! grep -q "FtsTokenize(" "$SRC/code888.session.checkpoint.pas"; then
+    echo "DRIFT: code888.session.checkpoint.pas CkptFtsTokenize 未委托 index.FtsTokenize 单源（Y-T3）"
+    fail=1
+  fi
+fi
+for f in "$SRC"/*.pas; do
+  case "$f" in *code888.session.index.pas|*code888.session.checkpoint.pas) continue ;; esac
+  if strip "$f" | grep -qE "function FtsTokenize\(|function CkptFtsTokenize\("; then
+    echo "DRIFT: $f 自实现 FTS 分词（须复用 session.index.FtsTokenize 单源，checkpoint 仅薄转发，见 Y-T3）"
+    fail=1
+  fi
+done
+
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"
 fi

@@ -541,6 +541,23 @@ const
   kResumeForbiddenCode = 'forbidden';
   kResumeReadonlyCode = 'readonly';
 
+{ R710 未知会话文案单源（本单元四处 `'unknown session: '+SessId` 手写，
+  改词须四改；此处叶常量唯一文本环 + 纯函数，四腿同词消费，门测同词钉住）。 }
+const
+  kServerUnknownSessionPrefix = 'unknown session: ';
+function ServerUnknownSessionText(const ASessId: string): string;
+{ R713 满表文案单源（本单元 `'session table full (fail-closed)'` 三处手写，
+  改词须三改；此处叶常量唯一文本环 + 纯函数，三腿同词消费，门测同词钉住）。 }
+const
+  kServerSessionTableFullText = 'session table full (fail-closed)';
+function ServerSessionTableFullText: string;
+{ R714 缺 sessionId 文案单源（本单元两处手写 → 叶常量 + 纯函数，两腿同词
+  消费，门测同词钉住）。R822：文本环上移协议核，本常量转别名（唯一文本环
+  = server.rpc.SESSION_ID_REQUIRED_TEXT，TCP/UDS 预取腿同词消费）。 }
+const
+  kServerSessionIdRequiredText = code888.server.rpc.SESSION_ID_REQUIRED_TEXT;
+function ServerSessionIdRequiredText: string;
+
 { M12 S10: 注入单文件截断（32 KB 上限 + 截断标记） }
 function TruncateInjectText(const AText: string): string;
 
@@ -898,6 +915,24 @@ end;
 function TAgentServer.DocumentCount: Integer;
 begin
   Result := FDocStore.DocumentCount;
+end;
+
+{ R710 未知会话文案单源实现（与 kServerUnknownSessionPrefix 同词；改前缀即四腿同红）。 }
+function ServerUnknownSessionText(const ASessId: string): string;
+begin
+  Result := kServerUnknownSessionPrefix + ASessId;
+end;
+
+{ R713 满表文案单源实现（与 kServerSessionTableFullText 同词；改词即三腿同红）。 }
+function ServerSessionTableFullText: string;
+begin
+  Result := kServerSessionTableFullText;
+end;
+
+{ R714 缺 sessionId 文案单源实现（与 kServerSessionIdRequiredText 同词；改词即两腿同红）。 }
+function ServerSessionIdRequiredText: string;
+begin
+  Result := kServerSessionIdRequiredText;
 end;
 
 { M12 S10: 单文件截断——超限保留头部 + 截断标记（对齐 tools 格式） }
@@ -1815,7 +1850,8 @@ begin
     end;
     { L2：磁盘合并——本连接内存之外的会话（他连内存态/纯磁盘历史）同样列出。
       先内存（最新真相优先），磁盘 meta 只补“内存无”者；内存有则内存赢。
-      总帽 CODE888_SERVER_LIST_LIMIT（64）钳住；超帽默丢最旧（cursor 分页另刀）。
+      总帽 CODE888_SERVER_LIST_LIMIT（64）钳住；FEntries 只追加（先创先排），
+      超帽留前 64（最旧在内、最新在外）+ 磁盘补位即停（cursor 分页另刀）。
       锁内只读 meta（TryPeek 无持柄零 reload）；坏档（corrupt）跳过不炸列表。 }
     MergeDiskSessions(FHome, SnapIds, SnapTexts, SnapWs, SnapStatus, SnapCnt);
   finally
@@ -2277,15 +2313,15 @@ begin
   if SessId = '' then
   begin
     RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-      'sessionId is required', AResponse, AHasResponse);
+      ServerSessionIdRequiredText, AResponse, AHasResponse);
     Exit;
   end;
   if not ExportSessionToJson(FHome, SessId, Sanitize, Dest,
     EffectiveShareMode(''), Doc, Err) then
   begin
-    if Pos('refused', Err) > 0 then
+    if ExportErrIsRefused(Err) then
       RespondError(AMsg, JSONRPC_INVALID_PARAMS, Err, AResponse, AHasResponse)
-    else if Pos('not found', Err) > 0 then
+    else if ExportErrIsNotFound(Err) then
       RespondError(AMsg, JSONRPC_INVALID_PARAMS, Err, AResponse, AHasResponse)
     else
       RespondError(AMsg, JSONRPC_INTERNAL_ERROR, Err, AResponse, AHasResponse);
@@ -2370,7 +2406,7 @@ begin
       { FEntries 满表 fail-closed（-1 sentinel；同 INVALID_PARAMS 形，不新码；
         finally 照常 ReleaseIfHead）。 }
       RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-        'session table full (fail-closed)', AResponse, AHasResponse);
+        ServerSessionTableFullText, AResponse, AHasResponse);
       Exit;
     end;
     if ((ReqProfile <> '') or (ReqSandbox <> '')) and
@@ -2466,7 +2502,7 @@ begin
             由外层 ESessionError 形统一收敛；finally 照常 ReleaseIfHead）。 }
           if Length(FEntries) >= kAgentSessionMaxEntries then
             raise ESessionError.Create(
-              'session table full (fail-closed)');
+              ServerSessionTableFullText);
           if BeforeMid = '' then
             Sess := LoadSessionById(FHome, SessId);
           Rt := TRuntime.Create;
@@ -2486,7 +2522,7 @@ begin
       on E: ESessionNotFound do
       begin
         RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-          'unknown session: ' + SessId, AResponse, AHasResponse);
+          ServerUnknownSessionText(SessId), AResponse, AHasResponse);
         Exit;
       end;
       on E: ESessionError do
@@ -3935,7 +3971,7 @@ begin
       Exit;
     end;
     RespondError(AMsg, JSONRPC_INVALID_PARAMS,
-      'sessionId is required', AResponse, AHasResponse);
+      ServerSessionIdRequiredText, AResponse, AHasResponse);
     Exit;
   end;
   Ent := Find(SessId);
@@ -3955,7 +3991,7 @@ begin
       if DWKey = '' then
       begin
         AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
-          'unknown session: ' + SessId, '{"code":"' +
+          ServerUnknownSessionText(SessId), '{"code":"' +
           ResumeAbsentDataCode(False, False, False) + '"}');
         CopyJsonRpcId(AMsg, AResponse);
         AHasResponse := True;
@@ -3971,7 +4007,7 @@ begin
         on E: Exception do
         begin
           AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
-            'unknown session: ' + SessId, '{"code":"' +
+            ServerUnknownSessionText(SessId), '{"code":"' +
             ResumeAbsentDataCode(False, False, False) + '"}');
           CopyJsonRpcId(AMsg, AResponse);
           AHasResponse := True;
@@ -3983,7 +4019,7 @@ begin
         { FEntries 满表 fail-closed（-1 sentinel；同 INVALID_PARAMS 形，不新码；
           缺席码不适用（会话在盘，仅表满），故 data 置空）。 }
         AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
-          'session table full (fail-closed)', '');
+          ServerSessionTableFullText, '');
         CopyJsonRpcId(AMsg, AResponse);
         AHasResponse := True;
         Exit;
@@ -3993,7 +4029,7 @@ begin
   if Ent < 0 then
   begin
     AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
-      'unknown session: ' + SessId, '{"code":"' +
+      ServerUnknownSessionText(SessId), '{"code":"' +
       ResumeAbsentDataCode(False, False, False) + '"}');
     CopyJsonRpcId(AMsg, AResponse);
     AHasResponse := True;

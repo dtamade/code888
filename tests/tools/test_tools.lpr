@@ -33,6 +33,7 @@ uses
   code888.tools.base,
   code888.tools.errors,
   code888.tools.exec,
+  code888.tools.fs,
   code888.tools.lsp,
   code888.tools.meta,
   code888.tools.planmode,
@@ -57,6 +58,7 @@ uses
   code888.tools.patch,
   code888.tools.fetch,
   code888.tools.flock,
+  code888.tools.git,
   code888.tools.converters,
   code888.tools.truncate,
   code888.tools.assemble,
@@ -278,9 +280,17 @@ begin
     CheckFalse(Ok, 'outside root fails');
     CheckFalse(Result.Ok, 'result not ok');
     CheckTrue(Pos('outside', Result.Error) > 0, 'error mentions outside');
+    CheckTrue(Pos(FsOutsideRootText('/etc/passwd'), Result.Error) > 0, 'readfile leg contains single-source');
   finally
     CleanupTmpDir(TmpDir);
   end;
+end;
+
+{ R719 越根文案单源（read/list/write 三腿同词消费；改词即本腿红；
+  纯面全串钉住 + read/write 双真路含入落面等值；listdir 腿经同函数消费，纯面即钉住）。 }
+procedure TestFsOutsideRootSingleSource;
+begin
+  CheckEqual('path outside logical root: x', FsOutsideRootText('x'), 'pure single-source');
 end;
 
 procedure TestReadFileMissingPath;
@@ -929,6 +939,31 @@ begin
   CheckTrue(Pos('git repository', Result.Error) > 0, 'error mentions git');
 end;
 
+{ R819：git no-repo 文面单源（status + diff 两入口真路同词；错误面包前后缀含入断言） }
+procedure TestGitNoRepoTextSingleSource;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  Ok: Boolean;
+begin
+  CheckEqual('no git repository attached (root=', kGitNoRepoPrefix, 'const single-source');
+  CheckEqual('no git repository attached (root=/w)', GitNoRepoText('/w'), 'pure single-source');
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.GitRepo := nil;
+  TryJsonParse('{}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Input := Doc.Root;
+  Ok := ToolGitStatus(Ctx, Input, Res);
+  CheckFalse(Ok, 'status leg refused');
+  CheckTrue(Pos(GitNoRepoText('/tmp'), Res.Error) > 0, 'status leg single-source');
+  Ok := ToolGitDiff(Ctx, Input, Res);
+  CheckFalse(Ok, 'diff leg refused');
+  CheckTrue(Pos(GitNoRepoText('/tmp'), Res.Error) > 0, 'diff leg single-source');
+end;
+
 { T4 等价门测其一：状态串新旧对照 —— 工具别名 8 串须与 workspace 真源逐字同序
   （序数透明；漂移即 check-duplication 规则 11 红的前置语义断言）。 }
 procedure TestT4ToolGitStatusKindEquivalence;
@@ -1115,6 +1150,7 @@ begin
     Ok := ToolWriteFile(Ctx, Input, Result);
     CheckFalse(Ok, 'outside root fails');
     CheckFalse(Result.Ok, 'result not ok');
+    CheckTrue(Pos(FsOutsideRootText('/etc/cron'), Result.Error) > 0, 'writefile leg contains single-source');
   finally
     CleanupTmpDir(TmpDir);
   end;
@@ -1895,6 +1931,22 @@ begin
   Spec := MakeSchemaSpec('{"type":"object","properties":{"path":{"type":"string"}}}');
   Val := ParseInputValue('{"path":null}', Doc);
   CheckEqual('', ValidateToolInput(Spec, Val), 'null allowed');
+end;
+
+{ R704: integer 拒小数、number 接受整数（S11 调用侧 fail-closed；纯面直测零 IO） }
+procedure TestValidateInputIntegerVsReal;
+var
+  SpecInt, SpecNum: TToolSpec;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+begin
+  SpecInt := MakeSchemaSpec('{"type":"object","properties":{"offset":{"type":"integer"}}}');
+  SpecNum := MakeSchemaSpec('{"type":"object","properties":{"n":{"type":"number"}}}');
+  Val := ParseInputValue('{"offset":2.5}', Doc);
+  CheckTrue(Pos('expects integer', ValidateToolInput(SpecInt, Val)) > 0,
+    'real rejected for integer');
+  Val := ParseInputValue('{"n":2}', Doc);
+  CheckEqual('', ValidateToolInput(SpecNum, Val), 'int allowed for number');
 end;
 
 { B16：注册 schema——offset/limit 可选整数，path 仍唯一必填；S11 放行分页输入 }
@@ -2785,6 +2837,7 @@ begin
   CheckTrue(Assigned(Doc), 'parse ok');
   Ok := ToolTodo(Ctx, Doc.Root, Result);
   CheckFalse(Ok, 'empty content fails');
+  CheckTrue(Pos(MetaContentEmptyText, Result.Error) > 0, 'todo leg contains single-source');
 end;
 
 { B2：todo 优先级三档（缺省 medium；非法 fail-closed） }
@@ -2901,6 +2954,14 @@ begin
   CheckTrue(Assigned(Doc), 'parse ok');
   Ok := ToolPlan(Ctx, Doc.Root, Result);
   CheckFalse(Ok, 'empty content fails');
+  CheckTrue(Pos(MetaContentEmptyText, Result.Error) > 0, 'plan leg contains single-source');
+end;
+
+{ R718 空 content 文案单源（ToolTodo 索引腿 + ToolPlan 裸腿同词消费；改词即本腿红；
+  纯面全串钉住 + 双真路含入落面等值）。 }
+procedure TestMetaContentEmptySingleSource;
+begin
+  CheckEqual('content must not be empty', MetaContentEmptyText, 'pure single-source');
 end;
 
 procedure TestPlanToolTooLong;
@@ -6049,6 +6110,27 @@ begin
   CheckEqual('', LspLanguageForFile('f.md'), 'md none');
 end;
 
+procedure TestLspTextsSingleSource;
+begin
+  CheckEqual('lsp: ', kLspPrefix, 'prefix single-source');
+  CheckEqual('lsp: bad response json', LspText('bad response json'), 'pure single-source');
+  CheckEqual('lsp: no result', LspText('no result'), 'pure single-source');
+end;
+
+{ R820：JSON-RPC 版本文面单源（request + notify 两入口真路同词；成帧后含入断言） }
+procedure TestLspJsonRpcVersionSingleSource;
+var
+  Req, Notify: string;
+begin
+  CheckEqual('2.0', kLspJsonRpcVersion, 'const single-source');
+  Req := LspBuildRequest(7, 'textDocument/diagnostic', '');
+  CheckTrue(Pos('"jsonrpc":"' + kLspJsonRpcVersion + '"', Req) > 0,
+    'request leg single-source');
+  Notify := LspBuildNotify('textDocument/didOpen', '');
+  CheckTrue(Pos('"jsonrpc":"' + kLspJsonRpcVersion + '"', Notify) > 0,
+    'notify leg single-source');
+end;
+
 procedure TestLspSymbolsDocInfo;
 var
   Syms: TLspSymbolArray;
@@ -6679,6 +6761,487 @@ begin
   CheckTrue(ImagePixelsExceedsCap(0, 10), 'invalid fails closed');
   D := ReadFile(PathJoinN([FixtureImageDir, 'valid.png']));
   CheckTrue(ImageInspectBytes(D, V, Detail) and (V = iivOk), 'valid png ok, got=' + Detail);
+end;
+
+{ R709: 阈值文面单源 + 16MP整界钉住（纯面直测零 IO；文面改IntToStr拼装后逐字不变） }
+procedure TestK13GateThresholdsSingleSource;
+begin
+  CheckTrue(Pos(IntToStr(kImageMaxPromptChars), ImageGateThresholdsText) > 0,
+    'prompt cap single-sourced');
+  CheckTrue(Pos('1..' + IntToStr(kImageMaxCount), ImageGateThresholdsText) > 0,
+    'count cap single-sourced');
+  CheckFalse(ImagePixelsExceedsCap(4096, 4096), 'exact 16MP passes');
+  CheckTrue(ImagePixelsExceedsCap(4097, 4096), 'cap+1 refused');
+  CheckTrue(ImagePixelsExceedsCap(-1, 100), 'negative fail-closed');
+end;
+
+{ R712：终端未知会话文案单源（本单元一处手写；纯面全串钉住 + 真路等值）。 }
+procedure TestTerminalUnknownSessionSingleSource;
+var
+  Text: string;
+  Ok: Boolean;
+begin
+  CheckEqual('unknown session: t-missing', TerminalUnknownSessionText('t-missing'), 'pure single-source');
+  CheckFalse(RunTerminal('{"op":"read","id":"t-missing"}', True, Text, Ok), 'missing session refused');
+  CheckFalse(Ok, 'not ok');
+  CheckTrue(Pos(TerminalUnknownSessionText('t-missing'), Text) > 0, 'wire contains single-source');
+end;
+
+{ R716：终端未知 op 文案单源（入口白名单拒 + 尾 unreachable 兜底同词消费；改词即本腿红；
+  纯面全串钉住 + 真路含入落面等值；首跑即绿属钉住）。 }
+procedure TestTerminalUnknownOpSingleSource;
+var
+  Text: string;
+  Ok: Boolean;
+begin
+  CheckEqual('unknown op (create|write|read|resize|kill|snapshot): frobnicate',
+    TerminalUnknownOpText('frobnicate'), 'pure single-source');
+  CheckFalse(RunTerminal('{"op":"frobnicate","id":"t-missing"}', True, Text, Ok), 'unknown op refused');
+  CheckFalse(Ok, 'not ok');
+  CheckTrue(Pos(TerminalUnknownOpText('frobnicate'), Text) > 0, 'wire contains single-source');
+end;
+
+procedure TestTerminalStateSingleSource;
+begin
+  CheckEqual('starting', kTermStateStartingText, 'const single-source');
+  CheckEqual('running', kTermStateRunningText, 'const single-source');
+  CheckEqual('exited', kTermStateExitedText, 'const single-source');
+  CheckEqual('killed', kTermStateKilledText, 'const single-source');
+  CheckEqual('failed', kTermStateFailedText, 'const single-source');
+  CheckEqual('unknown', kTermStateUnknownText, 'const single-source');
+  CheckEqual(kTermStateRunningText, TerminalStateName(tsRunning), 'func consumes leaf');
+end;
+
+procedure TestTerminalMissingFieldSingleSource;
+begin
+  CheckEqual('missing required field: ', kTermMissingFieldPrefix, 'const single-source');
+  CheckEqual('missing required field: id', TerminalMissingFieldText('id'), 'pure single-source');
+  CheckEqual('missing required field: data', TerminalMissingFieldText('data'), 'pure single-source');
+end;
+
+procedure TestTerminalSessionExistsSingleSource;
+begin
+  CheckEqual('session already exists: ', kTermSessionExistsPrefix, 'const single-source');
+  CheckEqual('session already exists: t-1', TerminalSessionExistsText('t-1'), 'pure single-source');
+end;
+
+procedure TestTerminalCreateGuardSingleSource;
+begin
+  CheckEqual('terminal table full (32)', kTermTableFullText, 'const single-source');
+  CheckEqual(kTermTableFullText, TerminalTableFullText, 'func consumes leaf');
+  CheckEqual('terminal create refused: no sandbox spec (fail-closed)', kTermCreateRefusedText, 'const single-source');
+  CheckEqual(kTermCreateRefusedText, TerminalCreateRefusedText, 'func consumes leaf');
+end;
+
+procedure TestTerminalOpFailedSingleSource;
+begin
+  CheckEqual('terminal create failed: ', kTermCreateFailedPrefix, 'const single-source');
+  CheckEqual('terminal write failed: ', kTermWriteFailedPrefix, 'const single-source');
+  CheckEqual('terminal read failed', kTermReadFailedText, 'const single-source');
+  CheckEqual('terminal resize failed: ', kTermResizeFailedPrefix, 'const single-source');
+  CheckEqual('terminal create failed: boom', TerminalCreateFailedText('boom'), 'pure single-source');
+  CheckEqual('terminal write failed: boom', TerminalWriteFailedText('boom'), 'pure single-source');
+  CheckEqual(kTermReadFailedText, TerminalReadFailedText, 'func consumes leaf');
+  CheckEqual('terminal resize failed: boom', TerminalResizeFailedText('boom'), 'pure single-source');
+end;
+
+procedure TestTerminalJsonKeysSingleSource;
+begin
+  CheckEqual('id', kTermKeyId, 'const single-source');
+  CheckEqual('cursor', kTermKeyCursor, 'const single-source');
+  CheckEqual('state', kTermKeyState, 'const single-source');
+  CheckEqual('written', kTermKeyWritten, 'const single-source');
+  CheckEqual('expired', kTermKeyExpired, 'const single-source');
+  CheckEqual('data', kTermKeyData, 'const single-source');
+  CheckEqual('exit_code', kTermKeyExitCode, 'const single-source');
+end;
+
+procedure TestTerminalErrSingleSource;
+begin
+  CheckEqual('terminal: bad size', kTermErrBadSizeText, 'const single-source');
+  CheckEqual('terminal: empty session id', kTermErrEmptySessionIdText, 'const single-source');
+  CheckEqual('terminal: pump thread failed', kTermErrPumpFailedText, 'const single-source');
+  CheckEqual('terminal: closed', kTermErrClosedText, 'const single-source');
+  CheckEqual(kTermErrBadSizeText, TerminalErrBadSizeText, 'func consumes leaf');
+  CheckEqual(kTermErrEmptySessionIdText, TerminalErrEmptySessionIdText, 'func consumes leaf');
+  CheckEqual(kTermErrPumpFailedText, TerminalErrPumpFailedText, 'func consumes leaf');
+  CheckEqual(kTermErrClosedText, TerminalErrClosedText, 'func consumes leaf');
+end;
+
+procedure TestTerminalOpNamesSingleSource;
+begin
+  CheckEqual('create', kTermOpCreateText, 'const single-source');
+  CheckEqual('write', kTermOpWriteText, 'const single-source');
+  CheckEqual('read', kTermOpReadText, 'const single-source');
+  CheckEqual('resize', kTermOpResizeText, 'const single-source');
+  CheckEqual('kill', kTermOpKillText, 'const single-source');
+  CheckEqual('snapshot', kTermOpSnapshotText, 'const single-source');
+end;
+
+procedure TestTerminalInputKeysSingleSource;
+begin
+  CheckEqual('op', kTermInKeyOp, 'const single-source');
+  CheckEqual('id', kTermInKeyId, 'const single-source');
+  CheckEqual('path', kTermInKeyPath, 'const single-source');
+  CheckEqual('cwd', kTermInKeyCwd, 'const single-source');
+  CheckEqual('cols', kTermInKeyCols, 'const single-source');
+  CheckEqual('rows', kTermInKeyRows, 'const single-source');
+  CheckEqual('args', kTermInKeyArgs, 'const single-source');
+  CheckEqual('data', kTermInKeyData, 'const single-source');
+  CheckEqual('after', kTermInKeyAfter, 'const single-source');
+  CheckEqual('max_bytes', kTermInKeyMaxBytes, 'const single-source');
+end;
+
+procedure TestExecErrorSingleSource;
+begin
+  CheckEqual('cancelled', kExecCancelledText, 'const single-source');
+  CheckEqual('exec failed: ', kExecFailedPrefix, 'const single-source');
+  CheckEqual('exec failed: external: ', kExecFailedExternalPrefix, 'const single-source');
+  CheckEqual('exec failed: foreign: ', kExecFailedForeignPrefix, 'const single-source');
+  CheckEqual('timed out after ', kExecTimedOutPrefix, 'const single-source');
+  CheckEqual('ms', kExecTimedOutSuffix, 'const single-source');
+  CheckEqual(kExecCancelledText, ExecCancelledText, 'func consumes leaf');
+  CheckEqual('exec failed: boom', ExecFailedText('boom'), 'pure single-source');
+  CheckEqual('exec failed: external: EC: boom', ExecFailedExternalText('EC', 'boom'), 'pure single-source');
+  CheckEqual('exec failed: foreign: EC: boom', ExecFailedForeignText('EC', 'boom'), 'pure single-source');
+  CheckEqual('timed out after 5ms', ExecTimedOutText(5), 'pure single-source');
+end;
+
+procedure TestExecCmdValidationSingleSource;
+begin
+  CheckEqual('missing command', kExecMissingCommandText, 'const single-source');
+  CheckEqual(kExecMissingCommandText, ExecMissingCommandText, 'func consumes leaf');
+  CheckEqual('denied: command chain not allowed: cc', ExecChainNotAllowedText('cc'), 'pure single-source');
+  CheckEqual('invalid command line: cc', ExecInvalidCmdLineText('cc'), 'pure single-source');
+  CheckEqual('empty command name', kExecEmptyCommandNameText, 'const single-source');
+  CheckEqual(kExecEmptyCommandNameText, ExecEmptyCommandNameText, 'func consumes leaf');
+  CheckEqual('command not found: ', kExecCommandNotFoundPrefix, 'const single-source');
+  CheckEqual('command not found: foo', ExecCommandNotFoundText('foo'), 'pure single-source');
+end;
+
+procedure TestExecReviewerDeniedSingleSource;
+begin
+  CheckEqual('denied: high-risk command needs reviewer, none bound (D35): ', kExecReviewNeedsReviewerPrefix, 'const single-source');
+  CheckEqual('denied: command reviewer unavailable (D35): ', kExecReviewUnavailablePrefix, 'const single-source');
+  CheckEqual('denied: command reviewer failed (D35): ', kExecReviewFailedPrefix, 'const single-source');
+  CheckEqual('denied: command rejected by reviewer (D35): ', kExecReviewRejectedPrefix, 'const single-source');
+  CheckEqual(kExecReviewNeedsReviewerPrefix + 'cc', ExecReviewNeedsReviewerText('cc'), 'pure single-source');
+  CheckEqual(kExecReviewUnavailablePrefix + 'cc', ExecReviewUnavailableText('cc'), 'pure single-source');
+  CheckEqual(kExecReviewFailedPrefix + 'boom', ExecReviewFailedText('boom'), 'pure single-source');
+  CheckEqual(kExecReviewRejectedPrefix + 'cc', ExecReviewRejectedText('cc'), 'pure single-source');
+end;
+
+procedure TestExecDeniedLimitSingleSource;
+begin
+  CheckEqual('denied: ', kExecDeniedPrefix, 'const single-source');
+  CheckEqual(kExecDeniedPrefix + ExecLimitDeniedReason('mem', 1), ExecDeniedLimitText('mem', 1), 'pure single-source');
+  CheckEqual(kExecDeniedPrefix + ExecLimitDeniedReason('oom', 0), ExecDeniedLimitText('oom', 0), 'pure single-source');
+end;
+
+procedure TestExecInKeysSingleSource;
+begin
+  CheckEqual('command', kExecInKeyCommand, 'const single-source');
+  CheckEqual('cmd', kExecInKeyCmd, 'const single-source');
+end;
+
+procedure TestExecClsNamesSingleSource;
+begin
+  CheckEqual('EAccessViolation', kExecClsAccessViolation, 'const single-source');
+  CheckEqual('EExternal', kExecClsExternal, 'const single-source');
+  CheckEqual('EExternalException', kExecClsExternalException, 'const single-source');
+  CheckEqual('EExternal', kExecClsExternalPrefix, 'const single-source');
+end;
+
+procedure TestExecWhichKeysSingleSource;
+begin
+  CheckEqual('mem', kExecWhichMem, 'const single-source');
+  CheckEqual('cpu', kExecWhichCpu, 'const single-source');
+  CheckEqual('quota', kExecWhichQuota, 'const single-source');
+  CheckEqual('oom', kExecWhichOom, 'const single-source');
+end;
+
+procedure TestExecOverflowNamesSingleSource;
+begin
+  CheckEqual('exec-overflow-', kExecOverflowPrefix, 'const single-source');
+  CheckEqual('.code888/artifacts', kExecOverflowDir, 'const single-source');
+  CheckEqual('.txt', kExecOverflowSuffix, 'const single-source');
+end;
+
+procedure TestExecProbeNamesSingleSource;
+begin
+  CheckEqual('true', kExecProbeTrue, 'const single-source');
+  CheckEqual('bwrap', kExecProbeBwrap, 'const single-source');
+end;
+
+procedure TestExecVerdictApproveSingleSource;
+begin
+  CheckEqual('APPROVE', kExecVerdictApprove, 'const single-source');
+end;
+
+procedure TestExecRiskRmSingleSource;
+begin
+  CheckEqual('rm -rf', kExecRiskRmRf, 'const single-source');
+  CheckEqual('rm -fr', kExecRiskRmFr, 'const single-source');
+end;
+
+procedure TestExecRiskRmRootSingleSource;
+begin
+  CheckEqual('rm -r /', kExecRiskRmRoot, 'const single-source');
+  CheckEqual('rm --recursive', kExecRiskRmRecursive, 'const single-source');
+end;
+
+procedure TestExecRiskDiskSingleSource;
+begin
+  CheckEqual('mkfs', kExecRiskMkfs, 'const single-source');
+  CheckEqual('dd ', kExecRiskDd, 'const single-source');
+  CheckEqual('of=', kExecRiskDdOf, 'const single-source');
+end;
+
+procedure TestExecRiskForkSingleSource;
+begin
+  CheckEqual(':(){:|:&};:', kExecRiskForkBomb, 'const single-source');
+end;
+
+procedure TestExecRiskPowerSingleSource;
+begin
+  CheckEqual('shutdown', kExecRiskShutdown, 'const single-source');
+  CheckEqual('poweroff', kExecRiskPoweroff, 'const single-source');
+  CheckEqual('reboot', kExecRiskReboot, 'const single-source');
+end;
+
+procedure TestExecRiskDropDbSingleSource;
+begin
+  CheckEqual('drop database', kExecRiskDropDb, 'const single-source');
+end;
+
+procedure TestExecRiskDelSingleSource;
+begin
+  CheckEqual('del /s', kExecRiskDelS, 'const single-source');
+  CheckEqual('del /f', kExecRiskDelF, 'const single-source');
+end;
+
+procedure TestExecRiskWinFmtSingleSource;
+begin
+  CheckEqual('format ', kExecRiskFormat, 'const single-source');
+  CheckEqual('remove-item', kExecRiskRemoveItem, 'const single-source');
+end;
+
+procedure TestExecRiskInvokeSingleSource;
+begin
+  CheckEqual('invoke-expression', kExecRiskInvokeExpr, 'const single-source');
+  CheckEqual('iex ', kExecRiskIex, 'const single-source');
+  CheckEqual('rd /s', kExecRiskRdS, 'const single-source');
+end;
+
+procedure TestTerminalCursorSepSingleSource;
+begin
+  CheckEqual(':', kTermCursorSep, 'const single-source');
+end;
+
+procedure TestExecLimitDefaultSingleSource;
+begin
+  CheckEqual(', 0=default 512MB', kExecLimitDefaultMem, 'const single-source');
+  CheckEqual(', 0=default 60s', kExecLimitDefaultCpu, 'const single-source');
+  CheckEqual(', 0=off', kExecLimitDefaultQuota, 'const single-source');
+  CheckEqual(', 0=inherit', kExecLimitDefaultOom, 'const single-source');
+end;
+
+procedure TestExecLimitTailSingleSource;
+begin
+  CheckEqual('): ', kExecLimitTail, 'const single-source');
+end;
+
+procedure TestExecOffloadedHintSingleSource;
+begin
+  CheckEqual('...[exec output offloaded: ', kExecOffloadedPrefix, 'const single-source');
+  CheckEqual(' bytes, full output at ', kExecOffloadedInfix, 'const single-source');
+  CheckEqual(']', kExecOffloadedSuffix, 'const single-source');
+  CheckEqual('...[exec output offloaded: 8 bytes, full output at a/b.txt]', ExecOffloadedHint(8, 'a/b.txt'), 'pure single-source');
+end;
+
+procedure TestExecLandlockFlagSingleSource;
+begin
+  CheckEqual('--landlock-confine-child', kExecLandlockConfineFlag, 'const single-source');
+end;
+
+procedure TestExecLandlockRoSingleSource;
+begin
+  CheckEqual('1', kExecLandlockRoOn, 'const single-source');
+  CheckEqual('0', kExecLandlockRoOff, 'const single-source');
+end;
+
+procedure TestToolTerminalNameSingleSource;
+begin
+  CheckEqual('Terminal', TOOL_TERMINAL, 'const single-source');
+end;
+
+procedure TestExecClsSepLenSingleSource;
+begin
+  CheckEqual(': ', kExecClsSep, 'const single-source');
+  CheckEqual(120, kExecSnippetLen, 'const single-source');
+end;
+
+procedure TestTerminalCapsSingleSource;
+begin
+  CheckEqual(32, kTermMaxSessions, 'const single-source');
+  CheckEqual(1048576, kTermSpoolCap, 'const single-source');
+  CheckEqual(1024, kTermMaxCols, 'const single-source');
+  CheckEqual(1024, kTermMaxRows, 'const single-source');
+  CheckEqual(1048576, kTermMaxReadBytes, 'const single-source');
+end;
+
+{ R815：fs 二进制拒收文面单源（页路 + 全读路两腿同词） }
+procedure TestFsBinaryRefusedSingleSource;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir, FilePath: string;
+  Ok: Boolean;
+begin
+  CheckEqual('binary file refused: ', kFsBinaryRefusedPrefix, 'const single-source');
+  CheckEqual('binary file refused: note.txt', FsBinaryRefusedText('note.txt'), 'pure single-source');
+  TmpDir := MakeTmpDir;
+  try
+    FilePath := PathJoinN([TmpDir, 'bin3.dat']);
+    WriteFileText(FilePath, 'AB' + #0 + 'CD', PermDefault);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"bin3.dat"}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckFalse(Ok, 'full-read leg refused');
+    CheckTrue(Pos(FsBinaryRefusedText('bin3.dat'), Res.Error) > 0, 'full-read leg single-source');
+    TryJsonParse('{"path":"bin3.dat","offset":1,"limit":1}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckFalse(Ok, 'paged leg refused');
+    CheckTrue(Pos(FsBinaryRefusedText('bin3.dat'), Res.Error) > 0, 'paged leg single-source');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ R816：fs 必填字段缺失文面单源（read path + write path + write content 三腿同词） }
+procedure TestFsMissingFieldSingleSource;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  TmpDir: string;
+  Ok: Boolean;
+begin
+  CheckEqual('missing required field: ', kFsMissingFieldPrefix, 'const single-source');
+  CheckEqual('missing required field: path', FsMissingFieldText('path'), 'pure single-source');
+  CheckEqual('missing required field: content', FsMissingFieldText('content'), 'pure single-source');
+  TmpDir := MakeTmpDir;
+  try
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{}', Doc);
+    Input := Doc.Root;
+    Ok := ToolReadFile(Ctx, Input, Res);
+    CheckFalse(Ok, 'read leg refused');
+    CheckTrue(Pos(FsMissingFieldText('path'), Res.Error) > 0, 'read leg single-source');
+    TryJsonParse('{}', Doc);
+    Input := Doc.Root;
+    Ok := ToolWriteFile(Ctx, Input, Res);
+    CheckFalse(Ok, 'write path leg refused');
+    CheckTrue(Pos(FsMissingFieldText('path'), Res.Error) > 0, 'write path leg single-source');
+    TryJsonParse('{"path":"miss816.txt"}', Doc);
+    Input := Doc.Root;
+    Ok := ToolWriteFile(Ctx, Input, Res);
+    CheckFalse(Ok, 'write content leg refused');
+    CheckTrue(Pos(FsMissingFieldText('content'), Res.Error) > 0, 'write content leg single-source');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ R817：flock 拒收文面单源（empty path 两入口 + table full 两入口真路同词；waiters full 前缀钉住） }
+procedure TestFlockReasonTextsSingleSource;
+var
+  Tbl: TPathLockTable;
+  Reason: string;
+  I: Integer;
+  Full: Boolean;
+begin
+  CheckEqual('path lock: empty path', kFlockEmptyPathReason, 'const single-source');
+  CheckEqual('path lock table full: /x', FlockTableFullReason('/x'), 'pure single-source');
+  CheckEqual('path lock waiters full: /x', FlockWaitersFullReason('/x'), 'pure single-source');
+  Tbl := TPathLockTable.Create;
+  try
+    { 空路径两入口真路：TryAcquire + Acquire 同词拒绝 }
+    CheckEqual(Ord(pldReject), Ord(Tbl.TryAcquire('', plmRead, Reason)), 'try empty path rejects');
+    CheckEqual(kFlockEmptyPathReason, Reason, 'try empty path single-source');
+    CheckEqual(Ord(pldReject), Ord(Tbl.Acquire('', plmWrite, 0, nil, Reason)), 'acquire empty path rejects');
+    CheckEqual(kFlockEmptyPathReason, Reason, 'acquire empty path single-source');
+    { 表满两入口真路：灌满 kPathLockMaxEntries 活条目后，新路径同词拒绝 }
+    Full := True;
+    for I := 0 to kPathLockMaxEntries - 1 do
+      if Tbl.TryAcquire('/r817/e' + IntToStr(I), plmRead, Reason) <> pldHold then
+        Full := False;
+    CheckTrue(Full, 'fill entries all hold');
+    CheckEqual(Ord(pldReject), Ord(Tbl.TryAcquire('/r817/overflow', plmRead, Reason)), 'try overflow rejects');
+    CheckEqual(FlockTableFullReason('/r817/overflow'), Reason, 'try overflow single-source');
+    CheckEqual(Ord(pldReject), Ord(Tbl.Acquire('/r817/overflow', plmRead, 0, nil, Reason)), 'acquire overflow rejects');
+    CheckEqual(FlockTableFullReason('/r817/overflow'), Reason, 'acquire overflow single-source');
+    { waiters full 真路须 ≥kPathLockMaxWaiters 阻塞线程并发，门测成本过高：
+      纯面全串 + 前缀常量即钉住，消费点由 R817 单源接线两腿覆盖 }
+  finally
+    Tbl.Free;
+  end;
+end;
+
+{ R818：fetch 回环字面量单源（显式主机门 + 解析后验门两腿同词；SSRF 双门防漂移） }
+procedure TestFetchLoopbackLiteralSingleSource;
+begin
+  CheckEqual('127.', kFetchLoopbackV4Prefix, 'const single-source');
+  CheckEqual('::1', kFetchLoopbackV6, 'const single-source');
+  CheckEqual('::ffff:127.0.0.1', kFetchLoopbackV6Mapped, 'const single-source');
+  { 显式主机门真路：三字面量各正 + 负 }
+  CheckTrue(FetchIsExplicitLocalHost(kFetchLoopbackV4Prefix + '0.0.1'), 'explicit v4 loopback');
+  CheckTrue(FetchIsExplicitLocalHost(kFetchLoopbackV6), 'explicit v6 loopback');
+  CheckTrue(FetchIsExplicitLocalHost(kFetchLoopbackV6Mapped), 'explicit v6 mapped');
+  CheckFalse(FetchIsExplicitLocalHost('128.0.0.1'), 'non-loopback v4 not explicit');
+  { 解析后验门真路：三字面量各正 + 负 }
+  CheckTrue(FetchResolvedIsLoopback(kFetchLoopbackV4Prefix + '9.9.9'), 'resolved v4 loopback');
+  CheckTrue(FetchResolvedIsLoopback(kFetchLoopbackV6), 'resolved v6 loopback');
+  CheckTrue(FetchResolvedIsLoopback(kFetchLoopbackV6Mapped), 'resolved v6 mapped');
+  CheckFalse(FetchResolvedIsLoopback('10.0.0.1'), 'resolved private not loopback');
+end;
+
+procedure TestExecSandboxUnavailableSingleSource;
+begin
+  CheckEqual('sandboxed: bwrap unavailable, landlock confine failed', kExecSandboxConfineFailed, 'const single-source');
+  CheckEqual('sandboxed: bwrap unavailable, landlock unavailable', kExecSandboxUnavailable, 'const single-source');
+end;
+
+procedure TestExecOomExitSingleSource;
+begin
+  CheckEqual('MB): ', kExecOomMemSuffix, 'const single-source');
+  CheckEqual('failed (exit ', kExecFailedExitPrefix, 'const single-source');
+  CheckEqual('): ', kExecFailedExitInfix, 'const single-source');
+  CheckEqual('out of memory (limit 512MB): oom', ExecOomText(512, 'oom'), 'pure single-source');
+  CheckEqual('failed (exit 1): boom', ExecFailedExitText(1, 'boom'), 'pure single-source');
+end;
+
+procedure TestExecLimitBaseSingleSource;
+begin
+  CheckEqual('tools.exec_mem_limit_mb out of range (want 64..8192MB', kExecLimitMemBase, 'const single-source');
+  CheckEqual('tools.exec_cpu_limit_s out of range (want 5..3600s', kExecLimitCpuBase, 'const single-source');
+  CheckEqual('tools.exec_cpu_quota_pct out of range (want 1..400pct', kExecLimitQuotaBase, 'const single-source');
+  CheckEqual('tools.exec_oom_score_adj out of range (want -1000..1000', kExecLimitOomBase, 'const single-source');
+  CheckEqual('tools.exec limit out of range: ', kExecLimitUnknownPrefix, 'const single-source');
+end;
+
+procedure TestExecOutputLimitedSingleSource;
+begin
+  CheckEqual('...[exec output limited at ', kExecOutputLimitedPrefix, 'const single-source');
+  CheckEqual(' bytes: increase memory limit for larger buffer]', kExecOutputLimitedSuffix, 'const single-source');
+  CheckEqual('...[exec output limited at 8 bytes: increase memory limit for larger buffer]', ExecOutputLimitedHint(8), 'pure single-source');
 end;
 
 procedure TestK13Fixtures;
@@ -7543,6 +8106,15 @@ begin
   CheckTrue(FetchDnsPostcheckAllows('localhost', ['127.0.0.1'], True), 'explicit loopback passes');
   CheckFalse(FetchIsExplicitLocalHost('FE80::1%ETH0'), 'upper zone parked');
   CheckFalse(FetchIsExplicitLocalHost(''), 'empty not local');
+end;
+
+procedure TestFetchErrorTextsSingleSource;
+begin
+  CheckEqual('url must be a non-empty string', FetchEmptyUrlText, 'pure single-source');
+  CheckEqual('url host unparseable or scheme must be http/https', FetchBadHostText, 'pure single-source');
+  CheckEqual('endpoint denied by denylist (configure tools.net_denied_domains)', FetchDeniedText, 'pure single-source');
+  CheckEqual('fetch refused under read-only profile', FetchReadOnlyText, 'pure single-source');
+  CheckEqual('endpoint not allowed (empty allowlist; configure tools.net_allowed_domains)', FetchNotAllowedText, 'pure single-source');
 end;
 
 { T8：覆盖保留可执行位（读-改-写经 core Stat 门面；shebang 脚本覆写后仍可执行）。 }
@@ -8443,6 +9015,7 @@ begin
   { ReadFile }
   T.Test('readfile ok', @TestReadFileOk);
   T.Test('readfile outside root', @TestReadFileOutsideRoot);
+  T.Test('R719 outside-root single-source', @TestFsOutsideRootSingleSource);
   T.Test('readfile missing path', @TestReadFileMissingPath);
   T.Test('readfile large capped (B12)', @TestReadFileLargeCapped);
   T.Test('readfile cap boundary (B12)', @TestReadFileCapBoundary);
@@ -8531,6 +9104,7 @@ begin
   T.Test('todo bad status', @TestTodoToolBadStatus);
   T.Test('todo missing content', @TestTodoToolMissingContent);
   T.Test('todo empty content', @TestTodoToolEmptyContent);
+  T.Test('R718 empty content single-source', @TestMetaContentEmptySingleSource);
   T.Test('todo priority', @TestTodoToolPriority);
   T.Test('todo bad priority', @TestTodoToolBadPriority);
   T.Test('todo missing items', @TestTodoToolMissingItems);
@@ -8559,6 +9133,7 @@ begin
   T.Test('validate input non-object denied', @TestValidateInputNonObject);
   T.Test('validate input empty schema skip', @TestValidateInputEmptySchema);
   T.Test('validate input null allowed', @TestValidateInputNullAllowed);
+  T.Test('R704 validate integer vs real', @TestValidateInputIntegerVsReal);
 
   { Wave 1 刀 2：检索工具 Grep/Glob }
   T.Test('grep basic literal matches', @TestGrepBasic);
@@ -8732,6 +9307,7 @@ begin
   T.Test('lsp frame rejects huge', @TestLspFrameRejectsHuge);
   T.Test('lsp op names', @TestLspOpNames);
   T.Test('lsp lang map', @TestLspLangMap);
+  T.Test('R752 lsp-texts single-source', @TestLspTextsSingleSource);
   T.Test('lsp symbols doc+info', @TestLspSymbolsDocInfo);
   T.Test('lsp locations mixed', @TestLspLocationsMixed);
   T.Test('lsp calls in/out', @TestLspCallsInOut);
@@ -8760,6 +9336,56 @@ begin
   T.Test('K12 cache', @TestK12Cache);
   T.Test('K12 spill', @TestK12Spill);
   T.Test('K13 gates', @TestK13Gates);
+  T.Test('R709 gate thresholds single-source', @TestK13GateThresholdsSingleSource);
+  T.Test('R712 terminal unknown-session single-source', @TestTerminalUnknownSessionSingleSource);
+  T.Test('R716 terminal unknown-op single-source', @TestTerminalUnknownOpSingleSource);
+  T.Test('R774 terminal state single-source', @TestTerminalStateSingleSource);
+  T.Test('R775 terminal missing-field single-source', @TestTerminalMissingFieldSingleSource);
+  T.Test('R776 terminal session-exists single-source', @TestTerminalSessionExistsSingleSource);
+  T.Test('R777 terminal create-guard single-source', @TestTerminalCreateGuardSingleSource);
+  T.Test('R778 terminal op-failed single-source', @TestTerminalOpFailedSingleSource);
+  T.Test('R779 terminal op-names single-source', @TestTerminalOpNamesSingleSource);
+  T.Test('R780 terminal json-keys single-source', @TestTerminalJsonKeysSingleSource);
+  T.Test('R781 terminal err single-source', @TestTerminalErrSingleSource);
+  T.Test('R782 terminal input-keys single-source', @TestTerminalInputKeysSingleSource);
+  T.Test('R783 exec error single-source', @TestExecErrorSingleSource);
+  T.Test('R784 exec cmd-validation single-source', @TestExecCmdValidationSingleSource);
+  T.Test('R785 exec reviewer-denied single-source', @TestExecReviewerDeniedSingleSource);
+  T.Test('R786 exec denied-limit single-source', @TestExecDeniedLimitSingleSource);
+  T.Test('R787 exec oom-exit single-source', @TestExecOomExitSingleSource);
+  T.Test('R788 exec output-limited single-source', @TestExecOutputLimitedSingleSource);
+  T.Test('R789 exec limit-base single-source', @TestExecLimitBaseSingleSource);
+  T.Test('R790 exec in-keys single-source', @TestExecInKeysSingleSource);
+  T.Test('R791 exec cls-names single-source', @TestExecClsNamesSingleSource);
+  T.Test('R792 exec which-keys single-source', @TestExecWhichKeysSingleSource);
+  T.Test('R793 exec overflow-names single-source', @TestExecOverflowNamesSingleSource);
+  T.Test('R794 exec probe-names single-source', @TestExecProbeNamesSingleSource);
+  T.Test('R795 exec verdict-approve single-source', @TestExecVerdictApproveSingleSource);
+  T.Test('R796 exec risk-rm single-source', @TestExecRiskRmSingleSource);
+  T.Test('R797 exec risk-rmroot single-source', @TestExecRiskRmRootSingleSource);
+  T.Test('R798 exec risk-disk single-source', @TestExecRiskDiskSingleSource);
+  T.Test('R799 exec risk-fork single-source', @TestExecRiskForkSingleSource);
+  T.Test('R800 exec risk-power single-source', @TestExecRiskPowerSingleSource);
+  T.Test('R801 exec risk-dropdb single-source', @TestExecRiskDropDbSingleSource);
+  T.Test('R802 exec risk-del single-source', @TestExecRiskDelSingleSource);
+  T.Test('R803 exec risk-winfmt single-source', @TestExecRiskWinFmtSingleSource);
+  T.Test('R804 exec risk-invoke single-source', @TestExecRiskInvokeSingleSource);
+  T.Test('R805 terminal cursor-sep single-source', @TestTerminalCursorSepSingleSource);
+  T.Test('R806 exec limit-default single-source', @TestExecLimitDefaultSingleSource);
+  T.Test('R807 exec limit-tail single-source', @TestExecLimitTailSingleSource);
+  T.Test('R808 exec sandbox-unavailable single-source', @TestExecSandboxUnavailableSingleSource);
+  T.Test('R809 exec offloaded-hint single-source', @TestExecOffloadedHintSingleSource);
+  T.Test('R810 exec landlock-flag single-source', @TestExecLandlockFlagSingleSource);
+  T.Test('R811 exec landlock-ro single-source', @TestExecLandlockRoSingleSource);
+  T.Test('R812 terminal tool-name single-source', @TestToolTerminalNameSingleSource);
+  T.Test('R813 exec cls-sep-len single-source', @TestExecClsSepLenSingleSource);
+  T.Test('R814 terminal caps single-source', @TestTerminalCapsSingleSource);
+  T.Test('R815 fs binary-refused single-source', @TestFsBinaryRefusedSingleSource);
+  T.Test('R816 fs missing-field single-source', @TestFsMissingFieldSingleSource);
+  T.Test('R817 flock reason-texts single-source', @TestFlockReasonTextsSingleSource);
+  T.Test('R818 fetch loopback-literal single-source', @TestFetchLoopbackLiteralSingleSource);
+  T.Test('R819 git no-repo single-source', @TestGitNoRepoTextSingleSource);
+  T.Test('R820 lsp jsonrpc-version single-source', @TestLspJsonRpcVersionSingleSource);
   T.Test('K13 fixtures', @TestK13Fixtures);
   T.Test('K2.1 jsonscalar single source', @TestK21JsonScalarSingleSource);
   T.Test('K3 fetch preregistered spec', @TestK3FetchRegistered);
@@ -8788,6 +9414,7 @@ begin
   T.Test('T5 exec shell and risk', @TestExecShellAndRisk);
   T.Test('T6 lsp uri and exe', @TestLspUriAndExe);
   T.Test('T7 fetch zone parked', @TestFetchZoneParked);
+  T.Test('R753 fetch-error-texts single-source', @TestFetchErrorTextsSingleSource);
   T.Test('T8 write preserves exec', @TestWritePreservesExecBit);
   T.Test('T8 patch devnull', @TestPatchDevNull);
   T.Test('P2-111 converter invoke-nil single-source', @TestConverterInvokeNilText);

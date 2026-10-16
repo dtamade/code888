@@ -84,7 +84,7 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 | 左栏要的 | 内核给的 | 落点 |
 |---|---|---|
 | 项目分组 | 分组键取 `meta.WorkspaceKey`（会话目录桶），组头短名取 `meta.Root` basename；`TreeBuildProjects` 按排序后会话的首现序出组 | `code888.tui.sessiontree`（`TTreeSession.ProjectKey/ProjectName`） |
-| 会话列表 | `ListSessionsRecent(AHome, ADirectoryKey, 32)`，按 `UpdatedAt` 降序 | `code888.session.core`，TUI 经 `ISnapshotPort.ListRecent` |
+| 会话列表 | `ListSessionsRecent(AHome, ADirectoryKey, 32, False)`，按 `UpdatedAt` 降序（`False` = 隐藏会话默认过滤，与 `ListSessions` 同约） | `code888.session.core`，TUI 经 `ISnapshotPort.ListRecent` |
 | 同项目多目录合并 | `CollectRecentMetas`：同项目多 `DirectoryKey` 各取 32，合并按时间重排，去重，`MessageCount=0` 剔除，上限 32 | `code888.tui.runtimeport.cells` |
 | 未加载会话 | `TryPeekSessionMeta`，只读 meta，不重放 events | `code888.session.core` |
 | 标题 | `meta.Title`，空时首条 user 文本 72 字 seed，缺失回退 `DisplayTitle=id` | `session/CONTRACT.md §6.3`、M12 `BuildSupersetRow` 首条 user 80 字截断 |
@@ -94,7 +94,7 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 | 工具状态 | 当前会话取状态行状态词（与状态条同源），其余 `未加载` | `TreeBuildFromMetas` |
 
 - TUI 禁止扫 `$CODE888_HOME/sessions` 目录，禁止持可写 Session（`tui/CONTRACT.md §1/§6`）。
-- 列表用 `index.json` 缓存 + `limit=64` 游标语义，不每 tick 全扫。
+- 列表用 `index.json` 缓存 + 每目录 32、上限 32（`CollectRecentMetas`），不每 tick 全扫。
 - **摘要只读面（已补齐）**：`摘要1` 与 `轮数` 随 `meta.json` 两个新键
   （`last_user_text` / `rounds`）供给。派生点唯一 = 写侧
   `TSession.SnapshotMetaLocked`（锁内、消息轨在手、随既有 meta 落盘走
@@ -241,6 +241,12 @@ y=18 │ ▶ task888 ·2                  │  折叠项目，1 行
 | 折叠态持久化 | grok-build：`views/list_pane` 的 `collapsed_groups: HashSet<GroupKind>` **纯进程内存**，不落盘（组清空后还会把折叠态丢掉让组重新展开）；其 UI 视图偏好另走 `~/.grok/config.toml` 的 `[ui]` 表，逐键手术式改写（`config_toml_edit::set_hint`：`create_dir_all` 父目录 + **文件解析不过就拒绝覆盖** + 兄弟键表保留）/ codex：picker 密度（`Ctrl+O`）经 `ConfigEditsBuilder::set_session_picker_view` **即时写全局 `~/.codex/config.toml`**，写失败仍保留 UI 上的切换（`ctrl_o_keeps_toggled_density_when_persistence_fails`）；`cwd_prompt` 的「记住上次选择」同理写全局并把失败显示成一行提示；picker 里的会话展开（`toggle_selected_expansion`）**只在内存** / opencode：折叠/展开是组件信号（`createSignal expanded`），TUI 侧无任何视图态落盘文件 | 三家**都没有**持久化「侧栏项目组的折叠集」：grok 有形态（HashSet 组键）却明确只在内存，codex/opencode 的折叠更是纯临时态。code888 取两家的**写盘纪律**（codex「切换即写、写失败不改变 UI 态」+ grok「坏文件不覆盖」）与 **grok 的组键集合形态**（项目键集合），并补三家都缺的一层：**桶的作用域**。grok/codex 都写全局单文件，本栏项目键是**工作区级**的（同一注册表下多根合并），故按 workspace key 分桶 `tree/<wsKey>/fold.json`——拒绝按会话分桶（视图偏好会被换绑冲掉）与全局单文件（无关注册表会互相污染）。落盘时机取 codex 的**事件驱动**（切换即写），不走 tick 泵指纹 diff（那是 S41 会话内消息折叠的形态，跨会话桶用不着每拍序列化） |
 
 差异点：三家都是用完即走的 picker，code888 是常驻树 + 固定 3 行摘要。
+
+## 8.1 全局搜索双通道与帽总表（Y-T2/Y-T6，2026-10-14）
+
+- 双通道一句：全局搜索读真源单快照（`CollectSearchMatches`/`GlobalSearchSessionBriefs`，TUI 消费），不读 `index.json` 缓存；`TrySessionFindBrief` 未达阈（<100）亦走真源同谓词同帽（Y-T2 对称收敛），达阈走索引缓存（server presence 快查）。
+- 帽总表：TUI 左栏 32 vs server 列表 64 vs FTS 召回 50（`kFtsRecallMax`）vs 检查点 50 vs 分页 `limit`（调用方传）；检索 50 帽不随库放大。
+- 阈值诚实注记（Y-T2 对称收敛后）：阈值不再抑制结果——未达阈（<100）走真源 meta 直扫（跨会话标题/ID 命中，帽 50）；达阈走索引快照；正文全量扫仅零命中时作 `Fallback`（本会话）。展示文案只写“N 个匹配”时须与 `PERFORMANCE §6` 语义一致（不谎称命中消息体）。
 
 ## 8. 切片与验收
 

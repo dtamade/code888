@@ -38,6 +38,13 @@ function MakeToolError(const AKind, ADetail, ASource,
   ADetails: string): TToolError;
 { Minimal check: Kind/Detail/Source non-empty, else False with reason. }
 function CheckErrorQuad(const AErr: TToolError; out AReason: string): Boolean;
+const
+  kToolErrorKindEmptyText = 'tool error kind is empty';
+  kToolErrorDetailEmptyText = 'tool error detail is empty';
+  kToolErrorSourceEmptyText = 'tool error source is empty';
+function ToolErrorKindEmptyText: string;
+function ToolErrorDetailEmptyText: string;
+function ToolErrorSourceEmptyText: string;
 
 { [Progress,Terminal] 3-ctor for TToolStreamItem. }
 function MakeStreamProgress(const AMsg: string; APct: Integer): TToolStreamItem;
@@ -115,6 +122,9 @@ type
 function KnownBehaviorVersion: TBehaviorVersion;
 function CheckBehaviorVersion(const AVer: TBehaviorVersion;
   out AReason: string): Boolean;
+const
+  kBehaviorVersionUnknownText = 'unknown behavior version';
+function BehaviorVersionUnknownText: string;
 
 { ToolSearchIndex swappable backend (fn pointer; nil = no index). }
 type
@@ -126,6 +136,9 @@ function SearchTools(const AQuery: string): TStringArray;
 { MCP model_output never-empty (whitespace-only counts as empty). }
 function CheckMcpModelOutput(const AOutput: string;
   out AReason: string): Boolean;
+const
+  kMcpModelOutputEmptyText = 'mcp model_output must not be empty';
+function McpModelOutputEmptyText: string;
 
 implementation
 
@@ -146,21 +159,34 @@ function CheckErrorQuad(const AErr: TToolError; out AReason: string): Boolean;
 begin
   if AErr.Kind = '' then
   begin
-    AReason := 'tool error kind is empty';
+    AReason := ToolErrorKindEmptyText;
     Exit(False);
   end;
   if AErr.Detail = '' then
   begin
-    AReason := 'tool error detail is empty';
+    AReason := ToolErrorDetailEmptyText;
     Exit(False);
   end;
   if AErr.Source = '' then
   begin
-    AReason := 'tool error source is empty';
+    AReason := ToolErrorSourceEmptyText;
     Exit(False);
   end;
   AReason := '';
   Result := True;
+end;
+
+function ToolErrorKindEmptyText: string;
+begin
+  Result := kToolErrorKindEmptyText;
+end;
+function ToolErrorDetailEmptyText: string;
+begin
+  Result := kToolErrorDetailEmptyText;
+end;
+function ToolErrorSourceEmptyText: string;
+begin
+  Result := kToolErrorSourceEmptyText;
 end;
 
 function MakeStreamProgress(const AMsg: string; APct: Integer): TToolStreamItem;
@@ -316,6 +342,11 @@ begin
   Result.Minor := 0;
 end;
 
+function BehaviorVersionUnknownText: string;
+begin
+  Result := kBehaviorVersionUnknownText;
+end;
+
 function CheckBehaviorVersion(const AVer: TBehaviorVersion;
   out AReason: string): Boolean;
 var
@@ -324,7 +355,7 @@ begin
   K := KnownBehaviorVersion;
   if (AVer.Major <> K.Major) or (AVer.Minor <> K.Minor) then
   begin
-    AReason := 'unknown behavior version';
+    AReason := BehaviorVersionUnknownText;
     Exit(False);
   end;
   AReason := '';
@@ -388,8 +419,13 @@ begin
       AReason := '';
       Exit(True);
     end;
-  AReason := 'mcp model_output must not be empty';
+  AReason := McpModelOutputEmptyText;
   Result := False;
+end;
+
+function McpModelOutputEmptyText: string;
+begin
+  Result := kMcpModelOutputEmptyText;
 end;
 
 end.

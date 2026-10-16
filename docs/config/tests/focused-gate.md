@@ -373,6 +373,8 @@
 | 错误 / 不变量 / 依赖 | TC-ERR-* / TC-INV-* / TC-DEP-* | 13 | P0/P1 |
 | **合计** | — | **62** | — |
 
+> **口径注记**：合计 62 = 本门测**规范用例数**（设计态；分类行加总 4+37+8+13=62 自洽）；实现态执行 = `tests/config/test_config.lpr`（2026-10-15 `grep -c T.Test(` 实测 65（2026-10-15 实跑 `build/bin/test_config` 65/0/0，见 round-52-verify.log），差 3 腿待认领：`hub prefix allowed (L6)`（f035c81e）+ `hub exec resolve (L6)`（f035c81e）+ `hub transport effective single source (U-T3)`（bbdcef6b；link 侧旧名退役后生效落定全表）；三腿均系 hub/传输生效面，TC-* 矩阵尚无对应 ID，待重分时按名认领；权威数以 `make test-config` 输出为准）。两者不混算。
+
 ## 覆盖对照（与 CONTRACT §2–§4 同构）
 
 | 来源 | 覆盖点 | 对应 TC |

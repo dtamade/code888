@@ -174,19 +174,32 @@ reactor.Pool.peak-workers:250
 # R-G21 relay 家族（bench_relay_stats）：compile-plus-run 进门（Makefile bench-check
 # 直接跑二进制，退出码非零即红）；输出为 shape-only 非 iters 口径，故意无阈值，
 # 本表不新增条目（no-threshold 即放行），零阈值改动。
+# Y-T6 session 索引十万行（bench_session_index 三行；初值保守上限，只挡数量级
+# 结构性回归，不断言跨机 wall-clock；基线回写待 5 轮实测收紧）。
+# S6 有界重测（2026-10-14 fresh binary，filter+TIMEOUT+MAX_ITERS bounds）：
+# list 724.73µs/op、events 39.12µs/op 沿用 50000 上限；
+# find 实测 1.389 s/op（100 iters，fixture intact，见 {SCRATCH}/bench-find.log），
+# 按本文件惯例（最差观测 ×5 上取整）取 7000000µs（=7s；紧门 2.8s ≈ 基线×2，
+# 挡 ≥2× 级结构性回归）；5 轮基线回写前不收紧。
+session.Index.list-100k-paged-50:50000
+session.Index.find-100k-ranked:7000000
+session.Events.scan-100k-paged:50000
 "
 fail=0
 matched=0
 warned=0
 
-# 行格式:  name  N iters  X.XX <ns|µs|ms>/op  Y <ops|Kops|Mops>/s  Z stddev
+# 行格式:  name  N iters  X.XX <ns|µs|ms|s>/op  Y <ops|Kops|Mops>/s  Z stddev
 # 上限一律折算为 µs/op 比较，下限一律折算为 Kops/s 比较。
+# S6：补 s/op 分支（find-100k-ranked 实测 1.389 s/op；此前无 s/op 行，
+# 落 default 会把秒数当微秒比出假 PASS）。
 parse_and_check() {
   name=$1; per=$2; perunit=$3; rate=$4; rateunit=$5
   [ -z "$per" ] && return
   case "$perunit" in
     ns/op) us=$(awk "BEGIN{printf \"%.3f\", $per/1000}") ;;
     ms/op) us=$(awk "BEGIN{printf \"%.0f\", $per*1000}") ;;
+    s/op) us=$(awk "BEGIN{printf \"%.0f\", $per*1000000}") ;;
     *) us=$per ;;
   esac
   case "$rateunit" in

@@ -38,10 +38,15 @@ begin
   CheckTrue(CheckErrorQuad(E, R), 'quad ok with empty details');
   E := MakeToolError('', 'fail', 'ReadFile', '');
   CheckFalse(CheckErrorQuad(E, R), 'empty kind rejected');
+  CheckEqual('tool error kind is empty', R, 'kind reason single-source');
+  CheckEqual(kToolErrorKindEmptyText, R, 'kind reason consumes leaf');
+  CheckEqual(ToolErrorKindEmptyText, R, 'kind reason via pure func');
   E := MakeToolError('io', '', 'ReadFile', '');
   CheckFalse(CheckErrorQuad(E, R), 'empty detail rejected');
+  CheckEqual(kToolErrorDetailEmptyText, R, 'detail reason consumes leaf');
   E := MakeToolError('io', 'fail', '', '');
   CheckFalse(CheckErrorQuad(E, R), 'empty source rejected');
+  CheckEqual(kToolErrorSourceEmptyText, R, 'source reason consumes leaf');
 end;
 
 procedure TestStreamInvariant;
@@ -106,6 +111,9 @@ begin
   V := K;
   V.Minor := 99;
   CheckFalse(CheckBehaviorVersion(V, R), 'unknown hard error');
+  CheckEqual('unknown behavior version', R, 'version reason single-source');
+  CheckEqual(kBehaviorVersionUnknownText, R, 'version reason consumes leaf');
+  CheckEqual(BehaviorVersionUnknownText, R, 'version reason via pure func');
   ClearTypedExtensions;
   E.Name := 'x';
   E.Version := '1.0';
@@ -126,6 +134,9 @@ begin
   SetToolSearchBackend(nil);
   CheckTrue(CheckMcpModelOutput('hello', R), 'mcp non-empty ok');
   CheckFalse(CheckMcpModelOutput('', R), 'mcp empty rejected');
+  CheckEqual('mcp model_output must not be empty', R, 'mcp reason single-source');
+  CheckEqual(kMcpModelOutputEmptyText, R, 'mcp reason consumes leaf');
+  CheckEqual(McpModelOutputEmptyText, R, 'mcp reason via pure func');
   CheckFalse(CheckMcpModelOutput('   ', R), 'mcp blank rejected');
 end;
 

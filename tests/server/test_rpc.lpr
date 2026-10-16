@@ -116,6 +116,24 @@ begin
   CheckFalse(D.Ok, 'bool id rejected');
 end;
 
+{ R821：JSON-RPC 版本文面单源（编码 + 校验 + 错误文面三腿同词；round-trip 真路） }
+procedure TestJsonRpcVersionSingleSource;
+var
+  E: string;
+  D: TJsonRpcDecodeResult;
+begin
+  CheckEqual('2.0', JSONRPC_VERSION, 'const single-source');
+  E := EncodeJsonRpcMessage(MakeJsonRpcRequest('1', 'm', '{}'));
+  CheckTrue(Pos('"jsonrpc":"' + JSONRPC_VERSION + '"', E) > 0,
+    'encoder leg single-source');
+  D := DecodeJsonRpcMessage(E);
+  CheckTrue(D.Ok, 'own version accepted');
+  D := DecodeJsonRpcMessage('{"jsonrpc":"1.0","id":1,"method":"m"}');
+  CheckFalse(D.Ok, 'foreign version rejected');
+  CheckTrue(Pos('jsonrpc must be "' + JSONRPC_VERSION + '"', D.ErrorMessage) > 0,
+    'error text leg single-source');
+end;
+
 procedure TestFrameRoundtrip;
 var
   Payload: string;
@@ -417,6 +435,7 @@ begin
   T.Test('error roundtrip', @TestEncodeDecodeError);
   T.Test('int id roundtrip', @TestIntIdRoundtrip);
   T.Test('strict rejection', @TestRejectInvalid);
+  T.Test('R821 jsonrpc-version single-source', @TestJsonRpcVersionSingleSource);
   T.Test('frame roundtrip', @TestFrameRoundtrip);
   T.Test('frame split + multiple', @TestFrameSplitAndMultiple);
   T.Test('frame bad headers', @TestFrameBadHeaders);

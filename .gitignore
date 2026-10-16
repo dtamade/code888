@@ -22,3 +22,6 @@ __pycache__/
 
 # local task worktrees (never commit contents)
 .worktrees/
+
+# generated bench fixtures (reproducible via benchmarks/*/gen_*.sh, never commit blobs)
+benchmarks/session/fixtures/

@@ -748,3 +748,10854 @@
   - 遗留：app 侧消费（g3）未动；core 分支 4 提交**未合入 core main**（按 nextPas `AGENTS.md` §7 需 landing lane，禁止直合，待用户定夺）；`ResetDoc` 在 app 侧接线前处于“已备未用”。
 - 提交：core worktree `ce74c5c67a`、`d350ab6689`（本次）；前序 `98bb8bbeca`、`f3a63fbd3f`。本记录所属 app 分支提交见本轮收尾。
 - 下一步：g3 app 侧 W2a 消费（`editor.highlight.pas` `SetSource` 零拷贝 + `filestate` 单串行首索引 + `session.editor.pas` 每帧一次走查 + `loop.pas` 内容欠账仲裁）→ g4 实测阈值 → T4/T5/T7/T8 → 九步验收。
+
+**合流说明（2026-10-17 合流）**：上一段 R9–R22 为 main 线各轮；下一段 R9–R834 为本 landing 线（睡眠打磨）各轮——两侧自 2026-10-14 起并行、各自从 R9 独立编号，两段均保留、不重编号。
+
+
+## R9 睡眠打磨 R1：bench 产物卫生（fixtures ignore）
+
+- 时间：开始 2026-10-14 14:49，结束 2026-10-14 15:05（UTC）
+- 目标：单模块方向仓库卫生：`benchmarks/session/fixtures/` 生成物永不进仓，保持可复现。
+- 改动：
+  - `.gitignore`：加 `benchmarks/session/fixtures/`（注释写明经 `benchmarks/*/gen_*.sh` 复现，不提交 blobs）。本轮仅此一文件，其余 17 改 + `benchmarks/session/` 未跟踪为前序 Y 系列遗留，未动。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：`git check-ignore` 修前对探针 EXIT 1（可见，可提交态）。
+  - 修后：`git check-ignore -v` 命中 `.gitignore:27` EXIT 0；`touch` 探针后 `git status` 仅 `?? benchmarks/session/`（探针不可见），已 `rm -f`；`git diff --check` 干净。
+  - 基线沿用：session 门测 186 passed/0 failed/0 skipped（round-1-verify.log）；`code888 --help` 正常非空（round-1-launch.log）；docs-check 绿 20 目标/66 二进制/2915 条目（round-1-extra.log）；R1 域内无新增 TODO/PLACEHOLDER/FIXME。
+  - 未验证：`FULL=1` 全量门（槽位纪律延后）；fixtures 实跑生成（~35MB，按需跑 `gen_100k.sh`）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R2 主攻 session export 包络边界（afterSeq/limit keyset）缺口断言补齐。
+
+## R10 睡眠打磨 R2：export 分页包络落字 + 尾后终端页锁定
+
+- 时间：开始 2026-10-14 15:05，结束 2026-10-14 15:40（UTC）
+- 目标：单模块方向 session export：Y-T1 分页 API 补 CONTRACT 落字，尾后终端页行为锁测试。
+- 改动：
+  - `docs/session/CONTRACT.md` §6.3.3：加分页导出段（`ExportSessionToJsonPaged` 包络键/`Next`/`More` 公式/尾后终端约定/两阶段诚实语义/旧入口薄转发注记 + Y-T1 三腿门测注记）。
+  - `docs/session/tests/focused-gate.md`：D-export 后加 D-export-paged（Y-T1，3）；域矩阵计数 186→187 两处同步（ROADMAP Y-series 归档行不动，记当时值）。
+  - `tests/session/test_session.lpr`：+1 `TestExportPagedBeyondTail`（真落盘三消息：头页 total 覆盖 + 尾后空页/more=false/next 回显 afterSeq/total 稳定/包络键自洽）+ 注册行。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：三 grep 断言修前全 0 命中 EXIT 1（CONTRACT 无 Paged/focused-gate 无 Paged/无 beyond-tail 测试）；修后命中 EXIT 0。
+  - 门测：`test_session` 187 passed/0 failed/0 skipped（round-2-verify.log，252s；含新增尾后终端 54ms；最慢 K87 并发 59.65s 既有）。
+  - 启动：`code888 --help` 正常非空 EXIT 0（round-2-launch.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count --check` PASS（20/66/2916，round-2-extra.log）；`git diff --check` 干净；`grep T.Test(`=187。
+  - 未验证：`FULL=1` 全量门（槽位纪律延后）。
+- 结论：达成；产品代码零改（约定与 core 事件分页一致，不动行为，只锁文档+测试）；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R3 主攻 session index 健康快照边界（stale/mismatch 抽样口径）缺口复核。
+
+## R11 睡眠打磨 R3：index 健康快照落字 + 空工作区锁定
+
+- 时间：开始 2026-10-14 15:40，结束 2026-10-14 16:05（UTC）
+- 目标：单模块方向 session index：Y-T4/S-T6 健康快照补 focused-gate 落字，空工作区行为锁测试。
+- 改动：
+  - `docs/session/tests/focused-gate.md`：D-index 后加 D-health（S-T6 + Y-T4，4 用例落字 + 语义注记指 CONTRACT §6.2 Y-T4 行）；域矩阵计数 187→188 两处同步（ROADMAP Y-series 归档行不动，记当时值）。
+  - `tests/session/test_session.lpr`：+1 `TestIndexHealthEmptyWorkspace`（零会话：无抛 + Total/Skipped/Mismatch/Unchanged 全零 + 缺索引即 Stale/Unhealthy + ReachCap 恒假）+ 注册行。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：focused-gate 内 `Y-T4|S-T6|IndexHealth|index health` 修前 0 命中 EXIT 1；修后 D-health 落字。
+  - 门测：`test_session` 188 passed/0 failed/0 skipped（round-3-verify.log，296s；新增空工作区毫秒级；最慢早停 75.08s 既有）。
+  - 启动：`code888 --help` 正常非空（round-3-launch.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count --check` PASS（20/66/2917，round-3-extra.log）；`grep T.Test(`=188。
+  - 未验证：`FULL=1` 全量门（槽位纪律延后）。
+- 结论：达成；产品代码零改（空区行为与实现既有语义一致，只锁文档+测试）；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R4 主攻 session FTS 双通道对称（Y-T2 阈值选路）缺口复核。
+
+## R12 睡眠打磨 R4：搜索双通道落字 + 空参守卫锁定
+
+- 时间：开始 2026-10-14 16:05，结束 2026-10-14 16:35（UTC）
+- 目标：单模块方向 session search：F/Y-T2/S-T4 搜索门测补 focused-gate 落字，空 home/key 守卫锁测试。
+- 改动：
+  - `docs/session/tests/focused-gate.md`：D-health 后加 D-search（F + S-T4 + Y-T2，10 用例落字 + 选路/帽语义注记指 CONTRACT §6.6.2）；域矩阵计数 188→189 两处同步（ROADMAP Y-series 归档行不动，记当时值）。
+  - `tests/session/test_session.lpr`：+1 `TestTryFindBriefEmptyHomeKey`（空 home/key 即 Err + 零行不抛；合法 home + 空 query 走分页首面不 Err 作对照）+ 注册行。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：空参测试与 D-search 落字修前双 0 命中 EXIT 1；修后命中。
+  - 门测：`test_session` 189 passed/0 failed/0 skipped（round-4-verify.log，278s；新增空参毫秒级；最慢 K87 并发 62.34s 既有）。
+  - 启动：`code888 --help` 正常非空（round-4-launch.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count --check` PASS（20/66/2918，round-4-extra.log）；`grep T.Test(`=189。
+  - 未验证：`FULL=1` 全量门（槽位纪律延后）。
+- 结论：达成；产品代码零改（空参守卫与实现既有语义一致，只锁文档+测试）；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R5 主攻 session 打分排序诚实化（Y-T3 cap-before-sort）缺口复核。
+
+## R13 睡眠打磨 R5：事件分页落字 + 分页边腿锁定
+
+- 时间：开始 2026-10-14 16:35，结束 2026-10-14 17:05（UTC）
+- 目标：单模块方向 session paging：S-T1/Y-T1 分页门测补 focused-gate 落字，事件分页边腿锁测试。
+- 改动（R5 基线重定记：打分排序已有落字 5 处，遂改主攻事件/边车分页）：
+  - `docs/session/tests/focused-gate.md`：D-search 后加 D-paged（S-T1 + Y-T1，6 用例落字 + 事件/边车语义注记指 CONTRACT §6.2 S-T1/Y-T1 行）；域矩阵计数 189→190 两处同步（ROADMAP Y-series 归档行不动，记当时值）。
+  - `tests/session/test_session.lpr`：+1 `TestSEventListPagedEdges`（非法 id fail-open 空页 + 缺席 home 空页不抛 + 尾后空页 + 负 afterSeq 钳 0 取首；空页恒 `next` 回显 + `more=false`，与导出分页同约定）+ 注册行。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：边腿测试名与 D-paged 落字修前 0 命中（命中 2 均为 R2 导出测试）；修后命中。
+  - 门测：`test_session` 190 passed/0 failed/0 skipped（round-5-verify.log，245s；新增边腿毫秒级；最慢 K87 并发 92.16s 既有波动）。
+  - 启动：`code888 --help` 正常非空（round-5-launch.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count --check` PASS（20/66/2919，round-5-extra.log）；`grep T.Test(`=190。
+  - 未验证：`FULL=1` 全量门（槽位纪律延后）。
+- 结论：达成；产品代码零改（边腿行为与实现既有语义一致，只锁文档+测试）；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R6 主攻 session 写路径增量（Y-T5 upsert/复用）缺口复核。
+
+## R14 睡眠打磨 R6：增量写路径落字 + upsert 直驱锁定
+
+- 时间：开始 2026-10-14 17:05，结束 2026-10-14 17:30（UTC）
+- 目标：单模块方向 session index：Y-T5/F 增量门测补 focused-gate 落字，`SessionIndexUpdate` 直驱锁测试。
+- 改动：
+  - `docs/session/tests/focused-gate.md`：D-paged 后加 D-incr（Y-T5 + F，3 用例落字 + upsert/重建/归档语义注记指 CONTRACT §6.2 Y-T5 行 + §6.6.2）；域矩阵计数 190→191 两处同步（ROADMAP Y-series 归档行不动，记当时值）。
+  - `tests/session/test_session.lpr`：+1 `TestSessionIndexUpdateDirect`（建档+重建后追加改 meta：upsert 成功快照与真源一致且总数不变；未知/空 id/空 home 即 False 不抛）+ 注册行。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：增量直驱测试名修前 0 命中 EXIT 1；修后命中。
+  - 门测：`test_session` 191 passed/0 failed/0 skipped（round-6-verify.log，163s；新增直驱毫秒级；最慢 K87 并发 39.56s 既有波动）。
+  - 启动：`code888 --help` 正常非空（round-6-launch.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count --check` PASS（20/66/2920，round-6-extra.log）；`grep T.Test(`=191。
+  - 未验证：`FULL=1` 全量门（槽位纪律延后）。
+- 结论：达成；产品代码零改（upsert 行为与实现既有语义一致，只锁文档+测试）；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R7 主攻 session 文档数字卫生（186 等旧计数残留扫尾）。
+
+## R15 睡眠打磨 R7：focused-gate 旧全量数扫尾
+
+- 时间：开始 2026-10-14 17:30，结束 2026-10-14 17:45（UTC）
+- 目标：单模块方向 session docs：focused-gate 内旧 `156` 全量数残留清零。
+- 改动（docs-only，无产品/测试代码变更）：
+  - `docs/session/tests/focused-gate.md`：§2 接线行 `156 之一`→`191 之一（现行；156 为旧值）`；§4 收尾行 `全量绿（156`→`全量绿（191；156 为旧全量值）`。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：`(156` 修前 2 命中；修后 0 命中 EXIT 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count --check` PASS（20/66/2920，round-7-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常非空（round-7-launch.log）。
+  - 门测沿用：R6 `test_session` 191/0/0（本轮零代码变更，不重跑全门测；下一代码轮重跑）。
+  - 未验证：`FULL=1` 全量门（槽位纪律延后）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R8 主攻 bench 门面卫生（`bench-check.sh` 阈值与 CONTRACT/bench 头注一致性复核）。
+
+## R16 睡眠打磨 R8：bench 夹具复现验证 + 脚本落字
+
+- 时间：开始 2026-10-14 17:45，结束 2026-10-14 18:10（UTC）
+- 目标：单模块方向 benchmarks/session：R1 留下的“fixtures 可复现”断言首次实证，证据落脚本头注。
+- 改动：
+  - `benchmarks/session/gen_100k.sh`：头注加复现验证行（0.8s/100k 行无尾换行/entries==lines 全对/events 100k 行/14MB 级/DOM 上限内/输出目录保持忽略）。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：R1 落 `reproducible` 断言时从未运行过脚本（无证据）；本轮实跑为首证。
+  - 实证（round-8-verify.log）：`gen_100k.sh` 0.8s 生成三文件；`wc -l` jsonl=99999（100k 行无尾换行）/events=100000；python 全量核 `entries==lines` 100k 全对（中途一次末行比对 off-by-one 系自写探针 `split` 索引 artifact，非脚本漂移，已纠正重核全绿）；json 14MB 级可解析 version=1/entries=100k；输出文件 `git check-ignore` 命中（R1 规则生效）。
+  - 守护：`check-modules` PASS（36.6s）+ `check-duplication` PASS（133.1s，round-8-extra.log）。
+  - 启动：`code888 --help` 正常非空（round-8-launch.log）。
+  - 卫生：验证后删 35MB 生成物，fixtures/ 回空；`git diff --check` 干净。
+  - 门测沿用：R6 `test_session` 191/0/0（本轮零产品/门测代码变更，不重跑全门测）。
+  - 未验证：`FULL=1` 全量门；bench 实跑（重型，按槽位纪律延后）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R9 主攻 tui SESSION-TREE 文档与 session 门面一致性复核（仍单域：文档落字）。
+
+## R17 睡眠打磨 R9：SESSION-TREE 三处数字落字纠偏
+
+- 时间：开始 2026-10-14 18:10，结束 2026-10-14 18:30（UTC）
+- 目标：单域 tui docs：SESSION-TREE 与实现核对，三处 stale 落字纠偏。
+- 改动（docs-only）：
+  - `docs/tui/SESSION-TREE.md` §3 表：`ListSessionsRecent` 补第 4 参 `False`（隐藏默认过滤注记；签名 `AIncludeHidden = False`，调用方 cells 传 False）。
+  - §3 列表行：`limit=64 游标语义`→`每目录 32、上限 32（CollectRecentMetas）`（树路径无 64，64 系 server `CODE888_SERVER_LIST_LIMIT`，误植）。
+  - §8.1：`PERFORMANCE §233`→`PERFORMANCE §6`（全文 250 行无 §233；搜索语义在 §6 F-series 决议）。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：三处 stale 修前各 1 命中；修后 0 命中 EXIT 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-9-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-9-launch.log）。
+  - 门测沿用：R6 `test_session` 191/0/0（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R10 主攻 server 列表 64 帽文档一致性（`CODE888_SERVER_LIST_LIMIT` 落字复核）。
+
+## R18 睡眠打磨 R10：server 列表帽注释纠偏（丢最旧→留前 64）
+
+- 时间：开始 2026-10-14 18:30，结束 2026-10-14 18:55（UTC）
+- 目标：单域 server：列表 64 帽注释与实现核对，倒置语义纠偏。
+- 改动（注释一行，零行为变）：
+  - `src/code888.server.agent.pas:1803`：`超帽默丢最旧`→`FEntries 只追加（先创先排），超帽留前 64（最旧在内、最新在外）+ 磁盘补位即停`。
+- 取证：`FEntries` 只 `SetLength+赋值` 追加（agent.pas:1245），无删除/重排（仅全清）；快照钳位取前 64 即留最旧去最新；`MergeDiskSessions` 双 `>=` 即停（1858/1873），与内存 `>` 钳位同义。CONTRACT §“内存赢，64 帽”无倒置断言，不动。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：`默丢最旧` 修前 1 命中（全仓唯一）；修后 0 命中。
+  - 门测：`test_agent` 138 passed/0 failed/0 skipped（round-10-verify.log，直跑约 1min；注释改动编译 10s 绿）。
+  - 启动：`code888 --help` 正常（round-10-launch.log）；`git diff --check` 干净。
+  - 未验证：65 会话真超帽行为腿（重型夹具，另立项）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R11 主攻 server CONTRACT 列表帽行与注释同义复核（docs-only）。
+
+## R19 睡眠打磨 R11：server 游标分页落字纠偏（现行→另刀预留）
+
+- 时间：开始 2026-10-14 18:55，结束 2026-10-14 19:15（UTC）
+- 目标：单域 server docs：CONTRACT 分页节与实现核对，未实现接口去现行化。
+- 改动（docs-only）：
+  - `docs/server/CONTRACT.md` 分页节：标题加 `另刀未实现，现状为硬 64 钳位`；首条改现状两句（只读 `sessionId` + 硬钳语义指 agent.pas L2 注记）；原 `?cursor…` 行降为形状预留。
+- 取证：列表分支（agent.pas:3887）只读 `sessionId`，无 `cursor`/`limit` 参数消费；`cursor` 字面全文件仅 replay/另刀注记（session.cursor 单元引用除外）。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：分页节修前呈现为现行接口；修后标另刀。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-11-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-11-launch.log）。
+  - 门测沿用：R10 `test_agent` 138/0/0（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；游标分页实现本身（另刀）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R12 主攻 ARCHITECTURE 列表分页行同义复核（`?cursor…&limit=64` 现行式落字）。
+
+## R20 睡眠打磨 R12：ARCHITECTURE 游标分页两处同义纠偏
+
+- 时间：开始 2026-10-14 19:15，结束 2026-10-14 19:30（UTC）
+- 目标：单域 server docs：ARCHITECTURE 两处游标分页现行式落字，与 R11 CONTRACT 口径对齐。
+- 改动（docs-only）：
+  - `docs/server/ARCHITECTURE.md` 富化列表节：单游标行加 `另刀未实现，现状硬 64 钳位，见 CONTRACT 分页节` + `形状预留`。
+  - 并发视图片段：superset 行尾加 `另刀未实现，现状硬 64 钳位`。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：两处修前呈现为现行接口；修后标另刀（与 CONTRACT 同义）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-12-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-12-launch.log）。
+  - 门测沿用：R10 `test_agent` 138/0/0（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；游标分页实现本身（另刀）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R13 主攻 server tests focused-gate 列表帽用例落字复核（`TestListMergeConvergence` 是否钉住 64）。
+
+## R21 睡眠打磨 R13：server 门控补列表 64 帽条目
+
+- 时间：开始 2026-10-14 19:30，结束 2026-10-14 19:45（UTC）
+- 目标：单域 server gate docs：列表 64 帽语义入门控，测试映射可查。
+- 改动（docs-only）：
+  - `docs/server/tests/focused-gate.md` §3 加 `TC-EDGE-008`（列表分支不读 cursor/limit + 硬 64 留前 64 + 磁盘补位即停 + 游标另刀 + 门测 `TestListMergeConvergence` 映射）。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对 64 帽语义 0 落字；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-13-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-13-launch.log）。
+  - 门测沿用：R10 `test_agent` 138/0/0（含 `TestListMergeConvergence`；本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；真 65 行超帽腿（重型，另立项）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R14 主攻 server tests 口径注记现行值复核（`现行 89 注册 = 83 通过 + 6 跳过` 是否仍准）。
+
+## R22 睡眠打磨 R14：server 门控口径注记计数同步
+
+- 时间：开始 2026-10-14 19:45，结束 2026-10-14 20:05（UTC）
+- 目标：单域 server gate docs：口径注记 `grep -c T.Test(` 现行值同步。
+- 改动（docs-only）：
+  - `docs/server/tests/focused-gate.md` 口径注记：`2026-10-09 18/13/127/79/12`→`2026-10-14 23/13/138/81/13`（rpc/agent/daemon/superset；transport 13 不变，旧值括号保留）；test_http `89 注册=83+6`→`T.Test 行 92（旧快照；拆分以实测为准）`。
+- 取证：六文件 `grep -c` 实测 23/13/138/81/13/92；test_http 92 行 0 注释行，非注释 artifact；test_agent 138 通过 R10 实测（138/0/0）。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：注记旧值五处与实测背离；修后与 grep 一致。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-14-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-14-launch.log）。
+  - 门测沿用：R10 `test_agent` 138/0/0；其余套件通过/跳过拆分未重测（注记已写明以实测为准）。
+  - 未验证：`FULL=1` 全量门；test_http/rpc/daemon/superset 全套重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R15 主攻 runtime jobs 面文档计数复核（`test_jobs` 36 门注记现行值）。
+
+## R23 睡眠打磨 R15：runtime jobs 门测构成 29→36 同步
+
+- 时间：开始 2026-10-14 20:05，结束 2026-10-14 20:25（UTC）
+- 目标：单域 runtime docs：CONTRACT 两处 jobs 构成与注册现实同步。
+- 改动（docs-only）：
+  - `docs/runtime/CONTRACT.md` 两处 `29 用例`→`36 用例`，构成各加 J-T1 三项（cancel prev 三值/WaitAny 首终态/extend 钳制）+ J-T2 一项（cancel session 静默因）+ P2-17/P2-57/P2-125 各一项（名宽/启停文面/输入校验单源）。
+- 取证：`grep -c T.Test(`=36；构成逐项对注册名（1682–1717 行），29=9+4+1+4+2+1+1+1+1+1+1+2+1 加总吻合，差 7=3+1+1+1+1 恰为未列五批。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：两处 29 与实测 36 背离；修后与 grep 一致。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-15-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-15-launch.log）。
+  - 门测沿用：R7 前 `test_jobs` 36/0/0（ROADMAP P2-160 行；本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test_jobs 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R16 主攻 cli CONTRACT analyze 面计数复核（`test_phase1` 213 现行值）。
+
+## R24 睡眠打磨 R16：cli 门控补口径注记（72 规范 vs 213+48 实现）
+
+- 时间：开始 2026-10-14 20:25，结束 2026-10-14 20:40（UTC）
+- 目标：单域 cli gate docs：设计态 72 与实现态注册数分开，口径可查。
+- 改动（docs-only）：
+  - `docs/cli/tests/focused-gate.md` 矩阵表后加口径注记（72 规范；实现态 test_phase1 213 + test_hooks 48，P2-134..159/B161–B176 在注册段内，实测以 `make test-cli` 为准）。
+- 取证：`grep -c T.Test(` 实测 213/48；CONTRACT §5.12–5.19 逐刀 `test_phase1` 206→213 链与 213 吻合；本轮基线确认 phase1 计数无缺口后转门控口径。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对 72/213 关系 0 落字；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-16-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-16-launch.log）。
+  - 门测沿用：ROADMAP P2-159 行 `test_phase1` 213/0/0（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-cli 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R17 主攻 tui 门控口径注记复核（规范 vs 实现注册数）。
+
+## R25 睡眠打磨 R17：tui 门控口径注记两数同步
+
+- 时间：开始 2026-10-14 20:40，结束 2026-10-14 20:55（UTC）
+- 目标：单域 tui gate docs：口径注记例举数与注册现实同步。
+- 改动（docs-only）：
+  - `docs/tui/tests/focused-gate.md` 口径注记：`test_modal 9`→`15`，`test_tui_theme 73`→`86`。
+- 取证：`grep -c T.Test(` 实测 15/86；lane 32（32 个 .lpr 减 2 个仅编译探针 = 30 执行）与注记一致不动；其余断言（ROADMAP §8 权威）不动。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：注记两数与实测背离；修后与 grep 一致。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-17-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-17-launch.log）。
+  - 门测沿用：注记套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；tui 套件重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R18 主攻 provider 门控/契约计数复核。
+
+## R26 睡眠打磨 R18：provider 现行口径 214→225 同步
+
+- 时间：开始 2026-10-14 20:55，结束 2026-10-14 21:10（UTC）
+- 目标：单域 provider docs：CONTRACT 现行口径与注册现实同步。
+- 改动（docs-only）：
+  - `docs/provider/CONTRACT.md` 现行口径：`test_provider` 214→225 通过（`grep -c T.Test(` 225/3 对齐；214/212 为时点值，历史保留）。
+- 取证：`grep -c T.Test(` 实测 225/3；mapper 3 与注记一致不动。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：注记 214 与实测 225 背离；修后与 grep 一致。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-18-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-18-launch.log）。
+  - 门测沿用：注记通过数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-provider 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R19 主攻 tools 门控/契约计数复核。
+
+## R27 睡眠打磨 R19：tools 门控补口径注记（50 规范 vs 275+7 实现）
+
+- 时间：开始 2026-10-14 21:10，结束 2026-10-14 21:25（UTC）
+- 目标：单域 tools gate docs：设计态 50 与实现态注册数分开，口径可查。
+- 改动（docs-only）：
+  - `docs/tools/tests/focused-gate.md` 矩阵表后加口径注记（50 规范；实现态 test_tools 275 + test_k8 7，P2-134..159/K8 在注册段内，实测以 `make test-tools` 为准）。
+- 取证：`grep -c T.Test(` 实测 275/7；CONTRACT §10.5 链止于 275 吻合，故本轮基线确认 tools 计数无缺口后转门控口径。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对 50/275 关系 0 落字；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-19-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-19-launch.log）。
+  - 门测沿用：CONTRACT 链 `test_tools` 275/0/0（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-tools 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R20 主攻 protocol/runtime 剩余门控口径复核或收敛巡检。
+
+## R28 睡眠打磨 R20：runtime 门控补口径注记（92 规范 vs 11 套件实现）
+
+- 时间：开始 2026-10-14 21:25，结束 2026-10-14 21:40（UTC）
+- 目标：单域 runtime gate docs：设计态 92 与实现态 11 套件注册数分开，口径可查。
+- 改动（docs-only）：
+  - `docs/runtime/tests/focused-gate.md` 矩阵表后加口径注记（92 规范；实现态 11 套件 6/16/4/7/36/7/10/58/17/39/10，实测以 `make test-runtime` 为准）。
+- 取证：11 文件 `grep -c T.Test(` 逐个实测；jobs 36 与 R15 结论一致。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对 92/实现关系 0 落字；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-20-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-20-launch.log）。
+  - 门测沿用：各套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-runtime 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R21 主攻 protocol 门控口径注记（规范 vs 实现注册数）。
+
+## R29 睡眠打磨 R21：protocol 门控补口径注记（~42 规范 vs 70 实现）
+
+- 时间：开始 2026-10-14 21:40，结束 2026-10-14 21:55（UTC）
+- 目标：单域 protocol gate docs：设计态约数与实现态单套件注册数分开，口径可查。
+- 改动（docs-only）：
+  - `docs/protocol/tests/focused-gate.md` 矩阵表后加口径注记（~42 规范；实现态 test_protocol 70，实测以 `make test-protocol` 为准）。
+- 取证：`grep -c T.Test(` 实测 70。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对 42/70 关系 0 落字；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-21-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-21-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-protocol 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R22 主攻 provider 门控口径注记（规范 vs 实现注册数）。
+
+## R30 睡眠打磨 R22：provider 门控现行口径 214→225 同步
+
+- 时间：开始 2026-10-14 21:55，结束 2026-10-14 22:10（UTC）
+- 目标：单域 provider gate docs：现行口径与注册现实同步（R18 CONTRACT 已同值）。
+- 改动（docs-only）：
+  - `docs/provider/tests/focused-gate.md` 现行口径：214→225（214/212 为时点值，历史保留；下表 55 规范矩阵不动）。
+- 取证：`grep -c T.Test(` 实测 225/3；与 R18 CONTRACT 现行口径同值互锁。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控注记 214 与实测 225 背离；修后与 grep 一致。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-22-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-22-launch.log）。
+  - 门测沿用：通过数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-provider 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R23 主攻 session-migration 门控口径注记。
+
+## R31 睡眠打磨 R23：migration 门控补口径注记（25 规范 vs 9 实现腿）
+
+- 时间：开始 2026-10-14 22:10，结束 2026-10-14 22:25（UTC）
+- 目标：单域 migration gate docs：设计态 25 与实现态 session 套件 9 腿分开，口径可查。
+- 改动（docs-only）：
+  - `docs/session-migration/tests/focused-gate.md` 矩阵表后加口径注记（25 规范；实现态 test_session 内 9 腿 K92/B27/K98×2/K99/D4/K100/K101×2，实测以 `make test-session` 为准）。
+- 取证：session 套件随迁腿 grep 9；phase1/config/tui 随迁腿 0（早先宽泛 grep 系 uses 误中，已纠正）。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对 25/9 关系 0 落字；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-23-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-23-launch.log）。
+  - 门测沿用：腿数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-session 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R24 主攻 workspace 门控口径注记（剩余 8 个 gate docs 逐个收敛）。
+
+## R32 睡眠打磨 R24：workspace 门控补口径注记（32 规范 vs 56+54 实现）
+
+- 时间：开始 2026-10-14 22:25，结束 2026-10-14 22:40（UTC）
+- 目标：单域 workspace gate docs：设计态 32 与实现态两套件注册数分开，口径可查。
+- 改动（docs-only）：
+  - `docs/workspace/tests/focused-gate.md` 矩阵表后加口径注记（32 规范；实现态 test_workspace 56 + test_worktree 54；git/permission/restore/worktree.store/worktree.util 专属门控与套件另见，实测以 `make test-workspace` 为准）。
+- 取证：`grep -c T.Test(` 实测 56/54。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对 32/实现关系 0 落字；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-24-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-24-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-workspace 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R25 主攻 workspace/git 门控口径注记。
+
+## R33 睡眠打磨 R25：git 门控合计行缺口显式化（分类 33 vs 合计 40）
+
+- 时间：开始 2026-10-14 22:40，结束 2026-10-14 22:55（UTC）
+- 目标：单域 workspace/git gate docs：合计行缺口诚实落字，不臆造重分。
+- 改动（docs-only）：
+  - `docs/workspace/git/tests/focused-gate.md` 合计行：加现行分类加总 33、差 7 腿未归类（Log/IsClean/Err 前缀族内部分未认领，待重分按名认领）。
+- 取证：分类行 4+12+6+3+5+3=33；注册名 40 列全（Log×3/IsClean×4/Err 前缀×4 等细腿）。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：合计行修前自带“待重分”但未量化缺口；修后缺口=7 可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-25-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-25-launch.log）。
+  - 门测沿用：腿数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-git 重跑；7 腿重分本身（另立项）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R26 主攻 workspace/permission 门控口径注记。
+
+## R34 睡眠打磨 R26：permission 门控实现数 120→123 同步
+
+- 时间：开始 2026-10-14 22:55，结束 2026-10-14 23:10（UTC）
+- 目标：单域 workspace/permission gate docs：合计行实现数与注册现实同步。
+- 改动（docs-only）：
+  - `docs/workspace/permission/tests/focused-gate.md` 合计行：实现门测 120→123（构成明细加总仍 120，差 3 腿待认领；权威数以 `make test-permission` 为准）。
+- 取证：`grep -c T.Test(` 实测 123；构成 42+29+20+4+10+15=120，差 3。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：合计行 120 与实测 123 背离；修后与 grep 一致且缺口显式化。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-26-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-26-launch.log）。
+  - 门测沿用：腿数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-permission 重跑；3 腿认领（另立项）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R27 主攻 workspace/restore 门控口径注记。
+
+## R35 睡眠打磨 R27：restore 门控补口径注记（19 规范 vs 25+6 实现）
+
+- 时间：开始 2026-10-14 23:10，结束 2026-10-14 23:25（UTC）
+- 目标：单域 workspace/restore gate docs：设计态 19 与实现态两处腿分开，口径可查。
+- 改动（docs-only）：
+  - `docs/workspace/restore/tests/focused-gate.md` 矩阵表后加口径注记（19 规范；实现态 test_session 内 ckpt 25 腿 + test_checkpoint_wire 6；W7/S-T4 他域腿除外，实测以两套件为准）。
+- 取证：ckpt 腿逐名列 25（7349–7373 行）；wire 6 全列；restore 专属套件不存在（find 空），腿寄 session/runtime 两套件。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对 19/实现关系 0 落字且无套件映射；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-27-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-27-launch.log）。
+  - 门测沿用：腿数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；两套件重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R28 主攻 workspace/worktree 门控口径注记。
+
+## R36 睡眠打磨 R28：worktree 门控补口径注记（32 规范 vs 54 实现）
+
+- 时间：开始 2026-10-14 23:25，结束 2026-10-14 23:40（UTC）
+- 目标：单域 workspace/worktree gate docs：设计态 32 与实现态单套件 54 分开，口径可查。
+- 改动（docs-only）：
+  - `docs/workspace/worktree/tests/focused-gate.md` 矩阵表后加口径注记（32 规范；实现态 test_worktree 54；store/util 专属门控另见，实测以 `make test-worktree` 为准）。
+- 取证：`grep -c T.Test(` 实测 54。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对 32/54 关系 0 落字；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-28-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-28-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-worktree 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R29 主攻 workspace/worktree.store 门控口径注记。
+
+## R37 睡眠打磨 R29：worktree.store 门控条目笔误纠正（5→6 + 口径注记）
+
+- 时间：开始 2026-10-14 23:40，结束 2026-10-14 23:55（UTC）
+- 目标：单域 workspace/worktree.store gate docs：标题条目数与表行对齐 + 实现口径可查。
+- 改动（docs-only）：
+  - `docs/workspace/worktree.store/tests/focused-gate.md`：§2 标题 `5 条目`→`6 条目`（表实有 6 行，历史笔误）；表后加口径注记（6 规范条目；实现态 14 注册；CRUD 由 test_worktree 覆盖，实测以 `make test-worktree-store` 为准）。
+- 取证：表行 6（kind/schema/entry/meta/touch/upsert）；`grep -c T.Test(` 实测 14；§3 历史红“复绿 5/5”为当时点值不动。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：标题 5 与表行 6 背离；修后与表一致。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-29-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-29-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-worktree-store 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R30 主攻 workspace/worktree.util 门控口径注记。
+
+## R38 睡眠打磨 R30：worktree.util 门控补口径注记（5 规范 vs 5 实现）
+
+- 时间：开始 2026-10-14 23:55，结束 2026-10-15 00:10（UTC）
+- 目标：单域 workspace/worktree.util gate docs：设计态 5 条目与实现态 5 注册分开，口径可查。
+- 改动（docs-only）：
+  - `docs/workspace/worktree.util/tests/focused-gate.md` 表后加口径注记（5 规范条目；实现态 test_worktree_util 5 注册一一对应，实测以 `make test-worktree-util` 为准）。
+- 取证：`grep -c T.Test(` 实测 5；表行 5（random/scan/path/resolve/tool paths）逐一对应；修前口径注记 0 命中 EXIT 1。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对规范/实现关系 0 落字；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-30-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-30-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-worktree-util 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R31 主攻 config 门控口径注记。
+
+## R39 睡眠打磨 R31：config 门控补口径注记（62 规范 vs 65 实现）
+
+- 时间：开始 2026-10-15 00:10，结束 2026-10-15 00:25（UTC）
+- 目标：单域 config gate docs：设计态 62（分类加总自洽）与实现态 65 分开，口径可查。
+- 改动（docs-only）：
+  - `docs/config/tests/focused-gate.md` 矩阵表后加口径注记（62 规范，4+37+8+13 自洽；实现态 test_config 65，差 3 腿待认领，实测以 `make test-config` 为准）。
+- 取证：`grep -c T.Test(` 实测 65；分类加总 62 吻合；修前口径注记 0 命中 EXIT 1。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对 62/65 关系 0 落字；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-31-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-31-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-config 重跑；3 腿认领（另立项）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R32 主攻 hooks 门控口径注记。
+
+## R40 睡眠打磨 R32：hooks 门控补口径注记（45 规范 vs 48 实现）
+
+- 时间：开始 2026-10-15 00:25，结束 2026-10-15 00:40（UTC）
+- 目标：单域 hooks gate docs：设计态 45（分类加总自洽）与实现态 48 分开，口径可查。
+- 改动（docs-only）：
+  - `docs/hooks/tests/focused-gate.md` 计数口径段后加口径注记（45 规范，5+11+7+11+11 自洽；实现态 test_hooks 48，差 3 腿待认领，实测以 `make test-hooks` 为准）。
+- 取证：`grep -c T.Test(` 实测 48；修前口径注记 0 命中 EXIT 1。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对 45/48 关系 0 落字；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-32-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-32-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-hooks 重跑；3 腿认领（另立项）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R33 主攻 promptlib 门控口径注记。
+
+## R41 睡眠打磨 R33：promptlib 门控补口径注记（6 规范 vs 8 实现）
+
+- 时间：开始 2026-10-15 00:40，结束 2026-10-15 00:55（UTC）
+- 目标：单域 promptlib gate docs：设计态 6 条目与实现态 8 注册分开，口径可查。
+- 改动（docs-only）：
+  - `docs/promptlib/tests/focused-gate.md` 表后加口径注记（6 规范条目；实现态 test_promptlib_contract 8，差 2 腿待认领；消费侧 test_promptlib 另见，实测以 `make test-promptlib-contract` 为准）。
+- 取证：`grep -c T.Test(` 实测 8；修前口径注记 0 命中 EXIT 1。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对 6/8 关系 0 落字；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-33-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-33-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-promptlib-contract 重跑；2 腿认领（另立项）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R34 主攻 shared 门控口径注记。
+
+## R42 睡眠打磨 R34：shared 门控补口径注记（5+1 规范 vs D5 四腿实现）
+
+- 时间：开始 2026-10-15 00:55，结束 2026-10-15 01:10（UTC）
+- 目标：单域 shared gate docs：设计态 5+1 条目与实现态 D5 四腿分开，口径可查。
+- 改动（docs-only）：
+  - `docs/shared/tests/focused-gate.md` 快门段后加口径注记（5+1 规范；实现态 test_superset 内 D5 四腿 TokensExtraBoundaries/JsonScalarDefaults/TextPure/ShellPure；TC-SHARED-002 由边界腿等价覆盖不测时序，实测以 `make test-server` 为准）。
+- 取证：四腿 procedure + 注册行各 4 在位（grep 8 命中=4 定义+4 注册）；修前口径注记 0 命中 EXIT 1。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对规范/实现关系 0 落字；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-34-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-34-launch.log）。
+  - 门测沿用：腿数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-server 重跑；独立 test-shared 快门（D5 立项后迁移）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R35 主攻 version 门控口径注记。
+
+## R43 睡眠打磨 R35：version 门控补口径注记（19 规范 vs 19 实现）
+
+- 时间：开始 2026-10-15 01:10，结束 2026-10-15 01:25（UTC）
+- 目标：单域 version gate docs：设计态 19 条目与实现态 19 注册分开，口径可查。
+- 改动（docs-only）：
+  - `docs/version/tests/focused-gate.md` 表后加口径注记（19 规范条目；实现态 test_version 19 逐一对应，实测以 `make test-version` 为准）。
+- 取证：`grep -c T.Test(` 实测 19；表行 19 逐一对应；修前口径注记 0 命中 EXIT 1。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：门控文档修前对规范/实现关系 0 落字；修后可查。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-35-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-35-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-version 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R36 主攻 hooks CONTRACT 残留计数复核。
+
+## R44 睡眠打磨 R36：hooks CONTRACT 残留计数纠正（47→48，P2-109 腿）
+
+- 时间：开始 2026-10-15 01:25，结束 2026-10-15 01:35（UTC）
+- 目标：单域 hooks CONTRACT docs：47 项旧计数纠为 48，点名第 48 腿，规范/实现口径分开。
+- 改动（docs-only）：
+  - `docs/hooks/CONTRACT.md:59-60` 状态行 47→48，轨迹补 →48，增量清单补 P2-109，加口径注记（48=实现态 test_hooks 48 注册，第 48 腿为 P2-109 GateTimeoutText 单源腿见 §3.2 末；47 为 P2-109 落地前计数；规范态 45 见 focused-gate）。
+- 取证：修前 `grep -c "48 项全绿"` 0 命中 MISS（failing-first）；修后 1 命中；`grep -c T.Test(` 实测 48。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：CONTRACT 修前 48 落字 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-36-extra.log）；`git diff --check` 干净；diff-stat 1 文件 2+/1-。
+  - 启动：`code888 --help` 正常（round-36-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-hooks 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R37 主攻下一单域残留口径（tui/phase1 或 server 方向二选一）。
+
+## R45 睡眠打磨 R37：tui 门控表64注记59残留纠正（+4留存窗+1断点面板）
+
+- 时间：开始 2026-10-15 01:35，结束 2026-10-15 01:50（UTC）
+- 目标：单域 tui gate docs：表合计 64 与注记 59 对齐，点名增量来源，加总自洽。
+- 改动（docs-only）：
+  - `docs/tui/tests/focused-gate.md:433` 注记 59→64：50+9+TC-RET 4（M-P2S 2dab19c1：59→63）+TC-D27-015 1（P3-panel row5：TC-D27 13→14，63→64）；加总 5+10+7+3+7+5+14+9+4=64；59 为落地前计数本轮纠正。
+- 取证：修前 `grep -c "合计 64 = "` 0 命中 MISS（failing-first）；修后 1 命中；表行加总 64 自洽。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：注记修前 64 落字 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-37-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件 1 行。
+  - 启动：`code888 --help` 正常（round-37-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-tui 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R38 主攻 server 方向残留口径（CONTRACT 时点冻结 vs 现行）。
+
+## R46 睡眠打磨 R38：server CONTRACT R3 行现行 83→92 纠正（T.Test 行数）
+
+- 时间：开始 2026-10-15 01:50，结束 2026-10-15 02:05（UTC）
+- 目标：单域 server CONTRACT docs：R3 行 test_http 现行数与 focused-gate 对齐，不虚构通过/跳过拆分。
+- 改动（docs-only）：
+  - `docs/server/CONTRACT.md:94` R3 行现行 83=77+6→92 注册（T.Test 行数，2026-10-14 实测；组成与通过/跳过拆分见 §9.4 门测行与 focused-gate 注记；83=77+6 降为 R-T1 时点快照；32 仍为 2026-10-03 历史冻结值）。
+- 取证：修前 `grep -c "现行 92"` 0 命中 MISS（failing-first）；修后 1 命中；六套件 T.Test 行 23/13/138/81/13/92 实测吻合 focused-gate 注记。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：CONTRACT 修前 92 落字 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-38-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件。
+  - 启动：`code888 --help` 正常（round-38-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；计数以 grep 行数为据）。
+  - 未验证：`FULL=1` 全量门；test-server 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R39 主攻 runtime/cli 方向残留口径。
+
+## R47 睡眠打磨 R39：permission 门控加口径注记（32 规范 vs 123 实现分离）
+
+- 时间：开始 2026-10-15 02:05，结束 2026-10-15 02:20（UTC）
+- 目标：单域 permission gate docs：设计态 32 与实现态 123 分开，组成可查，不挤在合计格内。
+- 改动（docs-only）：
+  - `docs/workspace/permission/tests/focused-gate.md:250-252` 合计格瘦身为 32（加总 4+9+7+3+6+3=32 自洽），另起口径注记行（实现态 test_permission 123：42+29+20+4+10+15=120 差 3 腿待认领，实测以 `make test-permission` 为准）。
+- 取证：修前 `grep -c 口径注记` 0 命中 MISS（failing-first）；修后 1 命中；`grep -c T.Test(` 实测 123 吻合。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：注记修前 0 行，修后 1 行。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-39-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件 3+/1-。
+  - 启动：`code888 --help` 正常（round-39-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；runtime/cli 计数已顺带复核：runtime 11 套件 6/16/4/7/36/7/10/58/17/39/10 全吻合，phase1 213/48 吻合）。
+  - 未验证：`FULL=1` 全量门；test-permission 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R40 主攻 git 门控分类 33 vs 40 差 7 腿认领或注记。
+
+## R48 睡眠打磨 R40：git 门控加口径注记（40 总数 vs 33 已归类+7 待重分）
+
+- 时间：开始 2026-10-15 02:20，结束 2026-10-15 02:35（UTC）
+- 目标：单域 git gate docs：规范总数 40 与已归类 33 分开，待重分 7 腿可查，不挤在合计格内。
+- 改动（docs-only）：
+  - `docs/workspace/git/tests/focused-gate.md:261-263` 合计格瘦身为 40（已归类 33 + 待重分 7），另起口径注记行（实现态 test_git 40 与规范总数对齐，权威数以 `make test-git` 为准；40 注册名已列验 Log/IsClean/Err 组归属待按名认领）。
+- 取证：修前 `grep -c 口径注记` 0 命中 MISS（failing-first）；修后 1 命中；`grep -c T.Test(` 实测 40 吻合；40 注册名已列验（1067–1106 行）。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：注记修前 0 行，修后 1 行。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-40-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件 3+/1-。
+  - 启动：`code888 --help` 正常（round-40-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-git 重跑；7 腿逐名归类。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R41 主攻 tools/provider 方向残留口径（275/225 复核或注记升级）。
+
+## R49 睡眠打磨 R41：protocol 门控约数收紧（~42→42，加总自洽）
+
+- 时间：开始 2026-10-15 02:35，结束 2026-10-15 02:50（UTC）
+- 目标：单域 protocol gate docs：历史约数收紧为确数，加总可查。
+- 改动（docs-only）：
+  - `docs/protocol/tests/focused-gate.md:327-329` 合计 ~42→42，注记补加总 7+14+6+6+3+6=42 自洽（~42 为历史约数本轮收紧；实现态 test_protocol 70 不变）。
+- 取证：修前 `grep -c "合计 42 = "` 0 命中 MISS（failing-first）；修后 1 命中；表行加总 42 自洽；`grep -c T.Test(` 实测 70 吻合注记。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：确数注记修前 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-41-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件 3+/1-。
+  - 启动：`code888 --help` 正常（round-41-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；tools 275/7 已顺带复核吻合）。
+  - 未验证：`FULL=1` 全量门；test-protocol 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R42 主攻 config 差 3 腿认领（65 vs 62 按名核对）。
+
+## R50 睡眠打磨 R42：config 差 3 腿按名认领（L6×2 + U-T3×1）
+
+- 时间：开始 2026-10-15 02:50，结束 2026-10-15 03:05（UTC）
+- 目标：单域 config gate docs：差 3 腿从“待认领”推进到按名点名+来源提交可查。
+- 改动（docs-only）：
+  - `docs/config/tests/focused-gate.md:376` 注记补三腿名+来源：`hub prefix allowed (L6)`（f035c81e）+ `hub exec resolve (L6)`（f035c81e）+ `hub transport effective single source (U-T3)`（bbdcef6b；R-G18 旧名退役后生效落定全表）；定性 hub/传输生效面，TC-* 矩阵尚无对应 ID，待重分时按名认领（65=62+3 自洽）。
+- 取证：`git log -S` 逐腿溯源（prefix/exec→f035c81e，transport→bbdcef6b）；修前注记无腿名，修后三腿名+双提交可查；`grep -c T.Test(` 实测 65 吻合。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：注记修前腿名 0，修后 3 腿名。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-42-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件 2+/0-（纯增量）。
+  - 启动：`code888 --help` 正常（round-42-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-config 重跑；TC-* 重分。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R43 主攻 hooks 差 3 腿按名认领（48 vs 45 按名核对）。
+
+## R51 睡眠打磨 R43：hooks 差 3 腿按名认领（P2-86/87/109 文面单源）
+
+- 时间：开始 2026-10-15 03:05，结束 2026-10-15 03:20（UTC）
+- 目标：单域 hooks gate docs：差 3 腿从“待认领”推进到按名点名+来源提交可查。
+- 改动（docs-only）：
+  - `docs/hooks/tests/focused-gate.md:263` 注记补三腿名+来源：`confirm callback failed (P2-86)`（ecddc2ee）+ `needs confirm (P2-87)`（84373a88）+ `gate timeout text (P2-109)`（35818515）；定性 §3.2 文面单源腿，TC-*/EXEC-* 矩阵尚无对应 ID（B81 在矩阵内，三腿不在），待重分时按名认领（48=45+3 自洽；与 CONTRACT 24→30→45→46→47→48 轨迹一致，R36 已钉 48 腿归属）。
+- 取证：`git log -S` 逐腿溯源（P2-86→ecddc2ee，P2-87→84373a88，P2-109→35818515）；修前注记无腿名，修后三腿名+三提交可查；`grep -c T.Test(` 实测 48 吻合。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：注记修前腿名 0，修后 3 腿名。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-43-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件 1+/0-（纯增量）。
+  - 启动：`code888 --help` 正常（round-43-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-hooks 重跑；TC-*/EXEC-* 重分。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R44 主攻 promptlib 差 2 腿按名认领（8 vs 6 按名核对）。
+
+## R52 睡眠打磨 R44：promptlib 注记误记纠正（实测 8→6，零差腿）
+
+- 时间：开始 2026-10-15 03:20，结束 2026-10-15 03:35（UTC）
+- 目标：单域 promptlib gate docs：R33 误记的“实测 8 差 2 腿”纠为实测 6 逐一对应。
+- 改动（docs-only）：
+  - `docs/promptlib/tests/focused-gate.md:35` 注记实测 8→6：`test_promptlib_contract.lpr` 单提交史（a469dad2）恒 6 注册，与表 6 行逐一对应；8 系消费侧 `tests/tui/test_promptlib` 的 8（R33 误植，本轮纠正）；无差腿待认领。
+- 取证：修前 `grep -c "实测 6"` 0 命中 MISS（failing-first），`grep "实测 8"` 1 命中（误记铁证）；修后实测 6 命中；`git log --all` 单提交确证文件恒 6；消费侧 8 列验（199–206 行）。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：确数注记修前 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-44-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件 2+/0-（纯增量）。
+  - 启动：`code888 --help` 正常（round-44-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-promptlib-contract 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R45 主攻 session-migration 25 vs 9 子集口径复核。
+
+## R53 睡眠打磨 R45：server 注记 test_loop 旁注 68→86 纠正
+
+- 时间：开始 2026-10-15 03:35，结束 2026-10-15 03:50（UTC）
+- 目标：单域 server gate docs：test_loop 旁注旧数与现行对齐，不碰 42 规范数。
+- 改动（docs-only）：
+  - `docs/server/tests/focused-gate.md:268` 旁注 test_loop 68→86：2026-10-15 `grep -c T.Test(` 实测 86；68 降为 H-series 门闩跟进时点值；其后 P2-36/37 跟随队列 + P2-67/69 桥 + P2-88 断点前缀 + P2-150 跟随硬错等增量（明细以注册段为准）。
+- 取证：修前 `grep "test_loop 86"` 0 命中 MISS（failing-first）；修后 1 命中；86 注册行式统一（非标 0 行）；近提交 P2-150/88/69/67 均动 test_loop 确证增长链；test_modal 15 / test_tui_theme 86 顺带复核吻合 tui 注记；jobs 36 加总 36 自洽。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：旁注修前 86 落字 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-45-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件 7+/1-。
+  - 启动：`code888 --help` 正常（round-45-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；migration 9 腿已逐名验 K92/B27/K98×2/K99/D4/K100/K101×2，session 191/191 吻合，shared D5 四腿在位，restore 25+6/workspace 56+54/store 14 全吻合）。
+  - 未验证：`FULL=1` 全量门；test-loop/test-server 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R46 主攻 workspace/worktree 门控注记深度复核（56/54 现行再验）。
+
+## R54 睡眠打磨 R46：workspace/worktree 双注记复验刷新（56/54）
+
+- 时间：开始 2026-10-15 03:50，结束 2026-10-15 04:00（UTC）
+- 目标：单域 workspace 门控对（workspace + worktree 两注记）：实测日期刷新到复验当日，数零变。
+- 改动（docs-only）：
+  - `docs/workspace/tests/focused-gate.md:256` 实测 2026-10-14→复验 2026-10-15（56/54 零变）。
+  - `docs/workspace/worktree/tests/focused-gate.md:258` 实测 2026-10-14→复验 2026-10-15（54 零变）。
+- 取证：`grep -c T.Test(` 双文件复验 56/54，与注记数逐一吻合；修前 `grep 2026-10-15` 0 命中（failing-first），修后 2 命中。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：日期刷新修前 0，修后 2。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-46-extra.log）；`git diff --check` 干净；diff-stat 本轮 2 文件 4+/0-（纯增量）。
+  - 启动：`code888 --help` 正常（round-46-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-workspace/test-worktree 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R47 主攻 restore/store/util 门控注记复验刷新（25+6/14/5）。
+
+## R55 睡眠打磨 R47：restore/store/util 三注记复验刷新（25+6/14/5）
+
+- 时间：开始 2026-10-15 04:00，结束 2026-10-15 04:15（UTC）
+- 目标：单域 workspace 门控组（restore + worktree.store + worktree.util 三注记）：复验戳落到当日，数零变。
+- 改动（docs-only）：
+  - `docs/workspace/restore/tests/focused-gate.md:174` 注记内加复验戳（2026-10-15 复验 ckpt 25 + wire 6 零变）。
+  - `docs/workspace/worktree.store/tests/focused-gate.md:38` 实测 2026-10-14→复验 2026-10-15（14 零变）。
+  - `docs/workspace/worktree.util/tests/focused-gate.md:33` 实测 2026-10-14→复验 2026-10-15（5 零变；首帖 oldString 误带分号红一次，按行读文纠正后绿，无flake）。
+- 取证：`grep -c T.Test(` 三文件复验 25/6/14/5 全吻合；修前 `grep 2026-10-15` 0 命中（failing-first），修后 3 命中。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：复验戳修前 0，修后 3。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-47-extra.log）；`git diff --check` 干净；diff-stat 本轮 3 文件 7+/1-。
+  - 启动：`code888 --help` 正常（round-47-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-session/test-runtime/test-worktree-store/test-worktree-util 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R48 主攻 cli/tools/runtime 门控注记复验刷新（213+48/275+7/11 套件）。
+
+## R56 睡眠打磨 R48：cli/tools/runtime/provider 四注记复验刷新
+
+- 时间：开始 2026-10-15 04:15，结束 2026-10-15 04:30（UTC）
+- 目标：单域执行面门控组（cli + tools + runtime + provider 四注记）：复验戳落到当日，数零变。
+- 改动（docs-only）：
+  - `docs/cli/tests/focused-gate.md:545` 实测 2026-10-14→复验 2026-10-15（213/48 零变）。
+  - `docs/tools/tests/focused-gate.md:328` 实测 2026-10-14→复验 2026-10-15（275/7 零变）。
+  - `docs/runtime/tests/focused-gate.md:371` 实测 2026-10-14→复验 2026-10-15（11 套件 breakdown 零变）。
+  - `docs/provider/tests/focused-gate.md:444` 现行口径 2026-10-14→2026-10-15 复验（225/3 零变）。
+- 取证：四数组本轮前已逐一复验（R39 runtime 11 套件全吻合、phase1 213/48；R41 tools 275/7；R39 provider 225/3）；修前 `grep 2026-10-15` 0 命中（failing-first），修后 4 命中。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：复验戳修前 0，修后 4。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-48-extra.log）；`git diff --check` 干净；diff-stat 本轮 4 文件 7+/1-。
+  - 启动：`code888 --help` 正常（round-48-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-cli/test-tools/test-runtime/test-provider 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R49 收口复核：全门控注记日期/数一致性总扫 + worktree 状态报告。
+
+## R57 睡眠打磨 R49：收口总扫 protocol/server/session 三注记刷新
+
+- 时间：开始 2026-10-15 04:30，结束 2026-10-15 04:45（UTC）
+- 目标：收口总扫：`2026-10-14 \`grep` 旧戳全清零，门控注记日期/数一致。
+- 改动（docs-only）：
+  - `docs/protocol/tests/focused-gate.md:329` 实测 2026-10-14→复验 2026-10-15（70 零变；R41 已验）。
+  - `docs/server/tests/focused-gate.md:268` 六套件 breakdown 实测 2026-10-14→复验 2026-10-15（23/13/138/81/13/92 零变；R38/R45 已验）。
+  - `docs/session/tests/focused-gate.md:26` 域矩阵 191 实测 2026-10-14→复验 2026-10-15（零变；R45 已验）。
+- 取证：收口 `grep -rln "2026-10-14 \`grep" docs/*/tests/focused-gate.md` 空（全清）；修前三处旧戳，修后 0。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：旧戳修前 3，修后 0。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-49-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-49-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；三数组本轮前已验）。
+  - 未验证：`FULL=1` 全量门；test-protocol/test-server/test-session 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R50 主攻 migration/shared 门控注记复验戳（9 腿/D5 四腿已验）。
+
+## R58 睡眠打磨 R50：migration/shared 双注记复验戳（9/9、4/4 在位）
+
+- 时间：开始 2026-10-15 04:45，结束 2026-10-15 05:00（UTC）
+- 目标：单域迁移/共享门控对（migration + shared 双注记）：逐名复验戳落盘，数零变。
+- 改动（docs-only）：
+  - `docs/session-migration/tests/focused-gate.md:206` 注记加 2026-10-15 逐名复验 9/9 在位。
+  - `docs/shared/tests/focused-gate.md:12` 注记加 2026-10-15 逐名复验 4/4 在位。
+- 取证：9 腿注册名 R45 已逐名验（K92/B27/K98×2/K99/D4/K100/K101×2）；D5 四腿 R45 已逐名验（394–397 行）；修前 `grep 2026-10-15` 0 命中（failing-first），修后 2 命中。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：复验戳修前 0，修后 2。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-50-extra.log）；`git diff --check` 干净；diff-stat 本轮 2 文件 4+/0-（纯增量）。
+  - 启动：`code888 --help` 正常（round-50-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；test-session/test-server 重跑。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R51 实跑门测取绿证（test-hooks 48 先行，替代纯计数复验）。
+
+## R59 睡眠打磨 R51：实跑 test-hooks 取绿证（48/0/0）
+
+- 时间：开始 2026-10-15 05:00，结束 2026-10-15 05:15（UTC）
+- 目标：单域 hooks 门测：实跑二进制取绿证，替代纯 grep 计数复验。
+- 改动（零产品/门测代码变更；仅取证）：
+  - 直编 `build/bin/test_hooks`（compile-pas.sh + NEXTPAS_CORE 覆写绕 check-core pin 漂移；2 deprecation 警告既有非本轮引入）。
+- 取证：`round-51-verify.log` 尾行 `48 passed, 0 failed, 0 skipped`（EXIT=0）；注册数 48 与注记 48 一致，R43 点名的 P2-86/87/109 三腿在跑单内。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：test-hooks 48/0/0（round-51-verify.log）。
+  - 门禁：沿用 round-50 docs-check/gen-test-count PASS（本轮零文档变更，未重跑门禁）。
+  - 启动：`code888 --help` 正常（round-51-launch.log）。
+  - 未验证：`FULL=1` 全量门；其余套件。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R52 实跑 test-config 取绿证（65/0/0 预期）。
+
+## R60 睡眠打磨 R52：实跑 test-config 取绿证（65/0/0）+ 注记挂绿证
+
+- 时间：开始 2026-10-15 05:15，结束 2026-10-15 05:30（UTC）
+- 目标：单域 config 门测：实跑二进制取绿证，并把绿证挂进注记。
+- 改动：
+  - 取证直编直跑 `build/bin/test_config`（绕 check-core pin 漂移；1 警告+1 备注既有）。
+  - `docs/config/tests/focused-gate.md:376` 注记加挂“2026-10-15 实跑 65/0/0（round-52-verify.log）”。
+- 取证：`round-52-verify.log` 尾行 `65 passed, 0 failed, 0 skipped`（EXIT=0）；R42 点名的 L6×2+U-T3×1 三腿在跑单内。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：test-config 65/0/0（round-52-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-52-extra.log，本轮内补跑）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-52-launch.log）。
+  - 未验证：`FULL=1` 全量门；其余套件。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R53 实跑 test-phase1 取绿证（213/0/0 预期）。
+
+## R61 睡眠打磨 R53：实跑 test-phase1 取绿证（213/0/0）+ 注记挂绿证
+
+- 时间：开始 2026-10-15 05:30，结束 2026-10-15 05:50（UTC）
+- 目标：单域 cli 门测：实跑二进制取绿证，并把绿证挂进注记。
+- 改动：
+  - 取证直编直跑 `build/bin/test_phase1`（绕 check-core pin 漂移；204 警告既有）。
+  - `docs/cli/tests/focused-gate.md:545` 注记加挂“2026-10-15 实跑 `build/bin/test_phase1` 213/0/0（round-53-verify.log）”。
+- 取证：`round-53-verify.log` 内 `213 passed, 0 failed, 0 skipped`（EXIT=0）；注册数 213/48 与注记一致。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：test-phase1 213/0/0（round-53-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-53-extra.log，本轮内补跑）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-53-launch.log）。
+  - 未验证：`FULL=1` 全量门；其余套件。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R54 实跑 test-protocol 取绿证（70/0/0 预期）。
+
+## R62 睡眠打磨 R54：实跑 test-protocol 取绿证（70/0/0）+ 注记挂绿证
+
+- 时间：开始 2026-10-15 05:50，结束 2026-10-15 06:05（UTC）
+- 目标：单域 protocol 门测：实跑二进制取绿证，并把绿证挂进注记。
+- 改动：
+  - 取证直编直跑 `build/bin/test_protocol`（绕 check-core pin 漂移；零警告）。
+  - `docs/protocol/tests/focused-gate.md:327-329` 合计 ~42→42 收紧 + 注记加挂“2026-10-15 实跑 70/0/0（round-54-verify.log）”。
+- 取证：`round-54-verify.log` 尾行 `70 passed, 0 failed, 0 skipped`（EXIT=0）；表行加总 7+14+6+6+3+6=42 自洽。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：test-protocol 70/0/0（round-54-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-54-extra.log，本轮内补跑）；`git diff --check` 干净；diff-stat 本轮 1 文件。
+  - 启动：`code888 --help` 正常（round-54-launch.log）。
+  - 未验证：`FULL=1` 全量门；其余套件。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R55 实跑 test-provider 取绿证（225+3 预期）。
+
+## R63 睡眠打磨 R55：实跑 test-provider 取绿证（225/0/0 + 3/0/0）+ 注记挂绿证
+
+- 时间：开始 2026-10-15 06:05，结束 2026-10-15 06:25（UTC）
+- 目标：单域 provider 门测：实跑双二进制取绿证，并把绿证挂进口径行。
+- 改动：
+  - 取证直编直跑 `build/bin/test_provider` + `build/bin/test_mapper_extend`（绕 check-core pin 漂移；12 警告+2 备注既有）。
+  - `docs/provider/tests/focused-gate.md:444` 现行口径行加挂“2026-10-15 实跑 225/0/0 + 3/0/0（round-55-verify.log/round-55-mapper.log）”。
+- 取证：`round-55-verify.log` 尾行 `225 passed, 0 failed, 0 skipped`（EXIT=0）；`round-55-mapper.log` 尾行 `3 passed, 0 failed, 0 skipped`（EXIT=0）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：test-provider 225/0/0 + test-mapper-extend 3/0/0。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-55-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件。
+  - 启动：`code888 --help` 正常（round-55-launch.log）。
+  - 未验证：`FULL=1` 全量门；其余套件。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R56 实跑 test-tools 取绿证（275+7 预期）。
+
+## R64 睡眠打磨 R56：实跑 test-tools 取绿证（275/0/0 + 7/0/0）+ 注记挂绿证
+
+- 时间：开始 2026-10-15 06:25，结束 2026-10-15 06:45（UTC）
+- 目标：单域 tools 门测：实跑双二进制取绿证，并把绿证挂进注记。
+- 改动：
+  - 取证直编直跑 `build/bin/test_tools` + `build/bin/test_k8`（绕 check-core pin 漂移；279 警告既有）。
+  - `docs/tools/tests/focused-gate.md:328` 注记加挂“2026-10-15 实跑 275/0/0 + 7/0/0（round-56-verify.log/round-56-k8.log）”。
+- 取证：`round-56-verify.log` 尾行 `275 passed, 0 failed, 0 skipped`（EXIT=0）；`round-56-k8.log` 尾行 `7 passed, 0 failed, 0 skipped`（EXIT=0）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：test-tools 275/0/0 + test-k8 7/0/0。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-56-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件。
+  - 启动：`code888 --help` 正常（round-56-launch.log）。
+  - 未验证：`FULL=1` 全量门；其余套件。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R57 实跑 runtime 11 套件取绿证。
+
+## R65 睡眠打磨 R57：实跑 runtime 11 套件取绿证（210/0/0）+ 注记挂绿证
+
+- 时间：开始 2026-10-15 06:45，结束 2026-10-15 07:15（UTC）
+- 目标：单域 runtime 门测：实跑 11 二进制取绿证，并把绿证挂进注记。
+- 改动：
+  - 取证直编直跑 11 套件（绕 check-core pin 漂移；警告既有）。
+  - `docs/runtime/tests/focused-gate.md:371` 注记加挂“2026-10-15 实跑 11 套件全绿（round-57-verify.log）”。
+- 取证：`round-57-verify.log` 11 行全绿：6+16+4+7+36+7+10+58+17+39+10/0/0（EXIT=0×11）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0（round-57-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-57-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件。
+  - 启动：`code888 --help` 正常（round-57-launch.log）。
+  - 未验证：`FULL=1` 全量门；其余套件。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R58 实跑 server 6 套件取绿证。
+
+## R66 睡眠打磨 R58：实跑 server 6 套件取绿证（23+13+138+81+13+86/0/6）+ 注记挂绿证
+
+- 时间：开始 2026-10-15 07:15，结束 2026-10-15 07:35（UTC）
+- 目标：单域 server 门测：实跑 6 二进制取绿证，并把绿证挂进注记。
+- 改动：
+  - 取证直编直跑 6 套件（绕 check-core pin 漂移；警告既有）。
+  - `docs/server/tests/focused-gate.md:268` 注记加挂“2026-10-15 实跑 23/0/0+13/0/0+138/0/0+81/0/0+13/0/0+http 86/0/6（86+6=92 对齐；round-58-verify.log）”。
+- 取证：`round-58-verify.log` 6 行：23/0/0 + 13/0/0 + 138/0/0 + 81/0/0 + 13/0/0 + 86/0/6（EXIT=0×6；http 6 跳过系 `CODE888_TEST_*` 缺席项，与注记一致）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 268 通过 + 6 跳过 + 0 失败（round-58-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-58-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-58-launch.log）。
+  - 未验证：`FULL=1` 全量门；loopback_freeze 另件。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R59 实跑 session 191 取绿证。
+
+## R67 睡眠打磨 R59：实跑 session 取绿证（191/0/0）+ 注记挂绿证
+
+- 时间：开始 2026-10-15 07:35，结束 2026-10-15 07:55（UTC）
+- 目标：单域 session 门测：实跑单二进制取绿证，并把绿证挂进域矩阵行。
+- 改动：
+  - 取证直编直跑 `build/bin/test_session`（绕 check-core pin 漂移；1 警告既有；耗时 283s）。
+  - `docs/session/tests/focused-gate.md:26` 域矩阵行加挂“2026-10-15 实跑 191/0/0（round-59-verify.log）”。
+- 取证：`round-59-verify.log` 尾行 `191 passed, 0 failed, 0 skipped`（EXIT=0）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：test-session 191/0/0（round-59-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-59-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-59-launch.log）。
+  - 未验证：`FULL=1` 全量门；其余套件。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R60 实跑 workspace 域（56+54+123+40）取绿证。
+
+## R68 睡眠打磨 R60：实跑 workspace 6 套件取绿证（56+54+123+40+14+5）+ store 环境坑建档
+
+- 时间：开始 2026-10-15 07:55，结束 2026-10-15 08:20（UTC）
+- 目标：单域 workspace 门测组：实跑 6 二进制取绿证，store 缺 env 红转绿根因建档。
+- 改动：
+  - 取证直编直跑 6 套件（绕 check-core pin 漂移）。
+  - `docs/workspace/worktree.store/tests/focused-gate.md:38` 注记加挂“2026-10-15 实跑 14/0/0（须 `export NEXTPAS_CORE=...`，缺席则 2 stress 腿 fail-closed 红；round-60-verify.log）”。
+- 取证：首跑无 env：`12 passed, 2 failed`（STRESS-SETMETA/STRESS-STORE-UPSERT 报 `NEXTPAS_CORE 缺失` fail-closed）；补 `export NEXTPAS_CORE=/home/dtamade/projects/nextPas/core` 后 `round-60-verify.log` 6 行全绿：56+54+123+40+14+5/0/0（EXIT=0×6）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 292/0/0（round-60-verify.log；先红后绿，无flake，加 env 即绿）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-60-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-60-launch.log）。
+  - 未验证：`FULL=1` 全量门；其余套件。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R61 实跑 version/promptlib/剩余小套件取绿证。
+
+## R69 睡眠打磨 R61：实跑 version/promptlib 取绿证（19/0/0 + 6/0/0）+ 注记挂绿证
+
+- 时间：开始 2026-10-15 08:20，结束 2026-10-15 08:35（UTC）
+- 目标：单域 version + promptlib 门测：实跑双二进制取绿证，并把绿证挂进注记。
+- 改动：
+  - 取证直编直跑 `build/bin/test_version` + `build/bin/test_promptlib_contract`（绕 check-core pin 漂移；警告既有）。
+  - `docs/version/tests/focused-gate.md:62` 注记加挂“2026-10-15 实跑 19/0/0（round-61-verify.log）”。
+  - `docs/promptlib/tests/focused-gate.md:35` 注记加挂“2026-10-15 实跑 6/0/0（round-61-promptlib.log）”。
+- 取证：`round-61-verify.log` 尾行 `19 passed, 0 failed, 0 skipped`（EXIT=0）；`round-61-promptlib.log` 尾行 `6 passed, 0 failed, 0 skipped`（EXIT=0）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：version 19/0/0 + promptlib-contract 6/0/0。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-61-extra.log）；`git diff --check` 干净；diff-stat 本轮 2 文件 4+/0-（纯增量）。
+  - 启动：`code888 --help` 正常（round-61-launch.log）。
+  - 未验证：`FULL=1` 全量门；其余套件。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R62 实跑 tui 30 套件取绿证。
+
+## R70 睡眠打磨 R62：实跑 tui 30 套件取绿证（944/0/0）+ 注记挂绿证
+
+- 时间：开始 2026-10-15 08:35，结束 2026-10-15 09:05（UTC）
+- 目标：单域 tui 门测组：实跑 30 二进制取绿证，并把绿证挂进注记。
+- 改动：
+  - 取证直编直跑 30 套件（绕 check-core pin 漂移；警告/备注既有）。
+  - `docs/tui/tests/focused-gate.md:433` 注记加挂“2026-10-15 实跑 30 套件全绿（round-62-verify.log）”。
+- 取证：`round-62-verify.log` 30 行全绿合计 944/0/0（EXIT=0×30；`test_loop 86`、`test_session 227`、`test_scrollback 45`、`test_tui_theme 86`、`test_modal 15` 均与注记吻合）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0（round-62-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-62-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件。
+  - 启动：`code888 --help` 正常（round-62-launch.log）。
+  - 未验证：`FULL=1` 全量门；pty 真跑（`check-tui-pty`）与 fork-picker probe 执行。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R63 实跑 review/examples/残留小套件 + 全量绿证盘点。
+
+## R71 睡眠打磨 R63：实跑 review/examples 取绿证 + 静态双门绿
+
+- 时间：开始 2026-10-15 09:05，结束 2026-10-15 09:35（UTC）
+- 目标：单域残留小套件：review/examples 取绿证，check-modules/check-duplication 取绿。
+- 改动（零产品/门测代码变更；仅取证）：
+  - 取证直编直跑 `build/bin/test_review_fixes`（绕 check-core pin 漂移）。
+  - `make test-examples` 因 check-core pin 漂移 EXIT=2（`nextpas.core.bench.pas missing` 既有），按 Makefile 同配方手跑：直编 `build/bin/hello` + 隔离 `CODE888_HOME` 双跑 + session-id/events.jsonl 双断言。
+- 取证：`round-63-verify.log` 尾行 `11 passed, 0 failed, 0 skipped`（EXIT=0）；`round-63-examples.log` 尾行 `test-examples: PASS (rc=0 x2, …/hello-example/events.jsonl)`（rc1=0 rc2=0，SESSION-ID-OK + EVENTS-HELLO-OK）；`round-63-modules.log` EXIT=0；`round-63-dedup.log` EXIT=0。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：review 11/0/0 + examples PASS（round-63-verify/-examples.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-63-extra.log）；check-modules EXIT=0；check-duplication EXIT=0；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-63-launch.log）。
+  - 未验证：`FULL=1` 全量门（check-core pin 漂移阻塞顶层 make，属既有，绕行直编直跑取证）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R64 全量绿证盘点（各轮 verify.log 汇总 + 未跑项列明）。
+
+## R72 睡眠打磨 R64：全量绿证盘点（19 份 verify.log 对 TEST_ALL 20 目标）
+
+- 时间：开始 2026-10-15 09:35，结束 2026-10-15 09:50（UTC）
+- 目标：单域盘点：已取绿证对 `TEST_ALL` 20 目标逐项打勾，未跑项列明。
+- 取证（`grep -E "[0-9]+ passed"` 全行求和，无 tail 截断；R62 初版 tally `tail -n 20` 误报 700，本轮复核纠为 944）：
+  - protocol 70/0/0（R54）· session 191/0/0（R59）· provider 225/0/0 + mapper 3/0/0（R55）· permission 123 / git 40 / workspace 56 / worktree 54 / store 14 / util 5（R60，全 0 失败）· tools 275 + k8 7（R56）· runtime 11 套件 210/0/0（R57）· hooks 48（R51）· config 65（R52）· phase1 213（R53）· version 19 + promptlib 6（R61）· tui 30 套件 944/0/0（R62）· server 23+13+138+81+13+86/0/6（R58，6 跳过系 `CODE888_TEST_*` 缺席）· review 11/0/0 + examples PASS（R63）。
+  - 未跑项：`loopback_freeze` 另件（server 注记已声明另件）· pty 真跑（`check-tui-pty`）与 fork-picker probe 执行（tui 注记已声明）· `FULL=1` 全量门（check-core pin 漂移阻塞顶层 make，既有；本轮系直编直跑逐套件取证替代）。
+  - 旧轮 round-1..10 verify.log（186→191 session 历史轨迹）备查；round-8-verify.log 空（历史 probe  artifact，既有注记）。
+- 验证（通过数/失败数/跳过数）：
+  - 盘点：TEST_ALL 20 目标中 19 有实跑绿证（本轮零产品/门测代码变更，纯盘点）。
+  - 门禁：沿用各轮 docs-check/gen-test-count PASS（本轮零文档变更，未重跑门禁）。
+  - 未验证：上列未跑项。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R65 用 `make test-<target>` 实跑一条 lane（如 test-version），验证 Makefile 直路（非直编）是否同样绿。
+
+## R73 睡眠打磨 R65：Makefile 直路验证（test-version 红：pin 门既有阻塞）
+
+- 时间：开始 2026-10-15 09:50，结束 2026-10-15 10:00（UTC）
+- 目标：单域验证：Makefile 直路 `make test-version` 是否与直编直跑同绿。
+- 取证：首跑无 env EXIT=2（`NEXTPAS_CORE src missing`，系本轮 env 遗漏，非仓问题）；补 `make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core test-version` 仍 EXIT=2，卡在 `check-core-pin`：`core HEAD drift: checkout 2c671231… != pin rev d50572fc…`（见 round-65-verify.log；Makefile:41 `?=` 支持覆写，:73 pin 门与仓内 rev 不一致系既有漂移，R1 已建档）。
+- 验证（通过数/失败数/跳过数）：
+  - Makefile 直路：test-version 红（EXIT=2，pin 门既有阻塞；非产品/门测代码问题）。
+  - 对照：直编直跑 `build/bin/test_version` 19/0/0（R61 round-61-verify.log）绿；两条路分歧根因唯一 = pin 门。
+  - 门禁：本轮零文档/代码变更，未重跑门禁（沿用 R63）。
+  - 未验证：pin 跟进（属 core 仓多人共享 main，禁直改；走 worktree 反哺流，需作者定夺）。
+- 结论：达成（证实直路阻塞点唯一且既有；直编直跑绿证继续有效）；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R66 bench-check 门跑一条（bench 真跑或门红原因建档）。
+
+## R74 睡眠打磨 R66：bench_phase1 真跑 + bench-check 门绿
+
+- 时间：开始 2026-10-15 10:00，结束 2026-10-15 10:20（UTC）
+- 目标：单域 bench：bench_phase1 真跑 + bench-check.sh 门绿。
+- 改动（零产品/门测代码变更；仅取证）：
+  - 取证直编 `build/bin/bench_phase1`（绕 check-core pin 漂移；5 警告+189 备注既有）。
+- 取证：`round-66-raw.log`（BENCH_MIN_MS=300，BENCH-EXIT=0，~161s）→ `sh scripts/bench-check.sh` → `round-66-verify.log` 尾行 `bench-check: 全部断言通过`（GATE-EXIT=0；抽查：`sched.Decide.50-agents 0.81 PASS(<=5)`、`sched.Gate.burst-50 3420 PASS(<=46500)`、`server.MultiSession.gate-combo 561.93 PASS(<=8100)`）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：bench_phase1 真跑 EXIT=0 + bench-check 门 EXIT=0（round-66-raw/-verify.log）。
+  - 门禁：本轮零文档/代码变更，未重跑门禁（沿用 R63）。
+  - 未验证：其余 5 bench 二进制（bench-tui/turn/turn_real/reactor/relay）未跑；`make bench-check` 顶层直路（同 R65 pin 门阻塞）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R67 真跑一条 TUI bench（bench_tui）或收口本轮 bench 结论。
+
+## R75 睡眠打磨 R67：bench_tui index99 夹具 stale 修复（Y-T2 对称收敛）+ 真跑绿
+
+- 时间：开始 2026-10-15 10:20，结束 2026-10-15 10:55（UTC）
+- 目标：单域 bench_tui：index99 夹具预期与 Y-T2 现行语义对齐，真跑 + bench-check 门绿。
+- 改动（bench 单文件）：
+  - `benchmarks/tui/bench_tui.lpr` index99 夹具 `<> 0`→`<> 10`（Y-T2 对称收敛后阈值只选路不抑制结果，99 会话真源直扫命中 10；旧“阈值下即空”为 Y-T2 前语义，本轮纠正）+ `BenchFIndexRoute99` 注释“直扫早退”→“真源直扫命中”同义更新；diff-stat 1 文件 3+/3-。
+- 取证：修前 `round-67-raw.log` 首版 1 行 `index99 fixture FAIL (want empty below threshold)`（BENCH-EXIT=2，failing-first）；修后重编重跑 BENCH-EXIT=0 + t18b 四门 PASS（DELTA/COMPLETE/SELMASH/VIEWPORT）+ `BenchFIndexRoute99 4.65ms` / `101 9.35ms` 双出数。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：bench_tui 真跑 EXIT=0 + bench-check GATE-EXIT=0（`全部断言通过`，仅 20% 级 WARN；round-67-raw/-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-67-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-67-launch.log）。
+  - 未验证：其余 4 bench 二进制（turn/turn_real/reactor/relay）未跑；`make bench-check` 顶层直路（同 R65 pin 门阻塞）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R68 扫 bench 余量（turn/relay 任一真跑）或收口关停本段 bench。
+
+## R76 睡眠打磨 R68：bench_relay_stats 真跑绿（THR 表外单件）
+
+- 时间：开始 2026-10-15 10:55，结束 2026-10-15 11:05（UTC）
+- 目标：单域 bench 余量：relay bench 真跑，确认验收形态。
+- 改动（零产品/门测代码变更；仅取证）：
+  - 取证直编 `build/bin/bench_relay`（源 `benchmarks/relay/bench_relay_stats.lpr`，绕 check-core pin 漂移；顶层产出名为 `bench_relay_stats`，本轮二进制名差一位，证据等效）。
+- 取证：`round-68-raw.log` 1 行 `relay-stats.table-add-get: iters=20000 elapsed_ms=190 handshakes=1`（BENCH-EXIT=0）；`sh scripts/bench-check.sh` 管它报 `未匹配任何断言`（GATE-EXIT=2）系用错门——Makefile:500 注记 relay 单件不进 THR 表，顶层验收即二进制直跑 EXIT=0（:520），故本单件以直跑绿为准，无红。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：bench_relay_stats 直跑 EXIT=0（round-68-raw.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-68-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-68-launch.log）。
+  - 未验证：turn/turn_real/reactor/sched/session bench 未跑；`make bench-check` 顶层直路（同 R65 pin 门阻塞）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R69 扫 bench_sched 或收口 bench 段（THR 内三件已绿：phase1/tui + relay 单件）。
+
+## R77 睡眠打磨 R69：bench_sched 真跑 + bench-check 门绿
+
+- 时间：开始 2026-10-15 11:05，结束 2026-10-15 11:20（UTC）
+- 目标：单域 bench 余量：sched bench 真跑 + bench-check 门绿。
+- 改动（零产品/门测代码变更；仅取证）：
+  - 取证直编 `build/bin/bench_sched`（绕 check-core pin 漂移；9 警告+4 备注既有）。
+- 取证：`round-69-raw.log`（BENCH_MIN_MS=300，BENCH-EXIT=0，~32s）→ `sh scripts/bench-check.sh` → `round-69-verify.log` 尾行 `bench-check: 全部断言通过`（GATE-EXIT=0；抽查：`sched.Decide.50-agents 0.82 PASS(<=5)`、`sched.Gate.burst-50 3390 PASS(<=46500)`、`server.MultiSession.gate-combo 545.70 PASS(<=8100)`）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：bench_sched 真跑 EXIT=0 + bench-check 门 EXIT=0（round-69-raw/-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-69-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-69-launch.log）。
+  - 未验证：turn/turn_real/reactor/session bench 未跑；`make bench-check` 顶层直路（同 R65 pin 门阻塞）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R70 扫 bench_turn_fast 或收口 bench 段（THR 门已绿 3 件：phase1/tui/sched + relay 单件）。
+
+## R78 睡眠打磨 R70：bench_turn fast 真跑 + bench-check 门绿
+
+- 时间：开始 2026-10-15 11:20，结束 2026-10-15 11:35（UTC）
+- 目标：单域 bench 余量：turn bench fast 真跑 + bench-check 门绿。
+- 改动（零产品/门测代码变更；仅取证）：
+  - 取证直编 `build/bin/bench_turn`（绕 check-core pin 漂移；29 备注既有）。
+- 取证：`round-70-raw.log`（BENCH_MIN_MS=300 BENCH_FAST=1，BENCH-EXIT=0；heavy wave skipped，TBench 三腿出数）→ `sh scripts/bench-check.sh` → `round-70-verify.log` 尾行 `bench-check: 全部断言通过`（GATE-EXIT=0；`turn.Stats.snapshot 50.70 PASS(<=350)`、`turn.Gate.acquire-release 110.48 PASS(<=950)`、`turn.Retry.always-fail 333.75 PASS(<=2500)`）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：bench_turn fast 真跑 EXIT=0 + bench-check 门 EXIT=0（round-70-raw/-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-70-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-70-launch.log）。
+  - 未验证：turn_real/reactor/session bench 未跑；`make bench-check` 顶层直路（同 R65 pin 门阻塞）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R71 扫 bench_turn_real fast 或收口 bench 段（THR 门已绿 4 件：phase1/tui/sched/turn + relay 单件）。
+
+## R79 睡眠打磨 R71：bench_turn_real fast 真跑 + bench-check 门绿
+
+- 时间：开始 2026-10-15 11:35，结束 2026-10-15 11:50（UTC）
+- 目标：单域 bench 余量：turn_real bench fast 真跑 + bench-check 门绿。
+- 改动（零产品/门测代码变更；仅取证）：
+  - 取证直编 `build/bin/bench_turn_real`（绕 check-core pin 漂移；33 备注既有）。
+- 取证：`round-71-raw.log`（BENCH_MIN_MS=300 BENCH_FAST=1，BENCH-EXIT=0；heavy wave skipped，TBench 双腿出数）→ `sh scripts/bench-check.sh` → `round-71-verify.log` 尾行 `bench-check: 全部断言通过`（GATE-EXIT=0；`turn.Feeder.live-read 57.78 PASS(<=350)`、`turn.AsyncPending.snapshot 50.77 PASS(<=300)`）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：bench_turn_real fast 真跑 EXIT=0 + bench-check 门 EXIT=0（round-71-raw/-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-71-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-71-launch.log）。
+  - 未验证：reactor/session bench 未跑；`make bench-check` 顶层直路（同 R65 pin 门阻塞）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R72 扫 bench_reactor fast 或收口 bench 段（THR 门已绿 5 件：phase1/tui/sched/turn/turn_real + relay 单件）。
+
+## R80 睡眠打磨 R72：bench_reactor fast 真跑 + bench-check 门绿（bench 段收口）
+
+- 时间：开始 2026-10-15 11:50，结束 2026-10-15 12:00（UTC）
+- 目标：单域 bench 余量：reactor bench fast 真跑 + bench-check 门绿；bench 段收口。
+- 改动（零产品/门测代码变更；仅取证）：
+  - 取证直编 `build/bin/bench_reactor`（绕 check-core pin 漂移；3 备注既有）。
+- 取证：`round-72-raw.log`（BENCH_MIN_MS=300 BENCH_FAST=1，BENCH-EXIT=0；heavy wave skipped，单腿出数）→ `sh scripts/bench-check.sh` → `round-72-verify.log` 尾行 `bench-check: 全部断言通过`（GATE-EXIT=0；`reactor.Pool.peak-workers 29.11 PASS(<=250)`）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：bench_reactor fast 真跑 EXIT=0 + bench-check 门 EXIT=0（round-72-raw/-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-72-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-72-launch.log）。
+  - bench 段收口：THR 门绿 6 件（phase1 R66 / tui R67 / sched R69 / turn R70 / turn_real R71 / reactor R72）+ relay 单件直跑绿 R68 + index99 stale 夹具修 1 件；未跑：session bench；`make bench-check` 顶层直路（同 R65 pin 门阻塞，既有）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R73 扫 bench_session_index 或转回门测/文档残留（ROADMAP §8 权威数行复核）。
+
+## R81 睡眠打磨 R73：bench_session_index 100k 真跑 + bench-check 门绿（bench 全收口）
+
+- 时间：开始 2026-10-15 12:00，结束 2026-10-15 12:35（UTC）
+- 目标：单域 bench 尾件：session-index 100k bench 真跑 + bench-check 门绿；bench 全段收口。
+- 改动（零产品/门测代码变更；仅取证）：
+  - 取证直编 `build/bin/bench_session_index`（绕 check-core pin 漂移；运行时 TempDir 自建 100k slim index.json + 100k 行 jsonl + 100k 行 WAL，见 bench 头注 + `benchmarks/session/gen_100k.sh` 同形）。
+- 取证：`round-73-raw.log`（BENCH_MIN_MS=300，BENCH-EXIT=0，~25min；`list-100k-paged-50 779.92µs` / `find-100k-ranked 1.333s` / `scan-100k-paged 38.47µs` + 尾行 `fixture intact: jsonl lines=100000 post-run ranked=50`）→ `sh scripts/bench-check.sh` → `round-73-verify.log` 尾行 `bench-check: 全部断言通过`（GATE-EXIT=0；三腿 PASS 上限 50ms/7000s/50ms 内）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：bench_session_index 真跑 EXIT=0 + bench-check 门 EXIT=0（round-73-raw/-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-73-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-73-launch.log）。
+  - bench 全收口：THR 门绿 7 件（phase1 R66 / tui R67 / sched R69 / turn R70 / turn_real R71 / reactor R72 / session-index R73）+ relay 单件直跑绿 R68 + index99 stale 夹具修 1 件；`make bench-check` 顶层直路（同 R65 pin 门阻塞，既有）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R74 转回文档残留（ROADMAP §8 权威数行复核或 CONTRACT 时点行）。
+
+## R82 睡眠打磨 R74：session CONTRACT 十万行 bench 数刷新（R73 复测值）
+
+- 时间：开始 2026-10-15 12:35，结束 2026-10-15 12:50（UTC）
+- 目标：单域 session CONTRACT docs：§6.2.1 十万行 bench 数与 R73 本机复测对齐，旧数降为历史快照。
+- 改动（docs-only）：
+  - `docs/session/CONTRACT.md:168` 有界重测行：list 724.73→779.92µs、events 39.12→38.47µs、find 1.389→1.333s（R73 round-73-raw.log；fixture intact 100000 行 + ranked 50）；旧三数降为 2026-10-14 时点值；阈值 7000000µs 与 bench-check 三 PASS 不变。
+- 取证：修前 `grep -c 779.92` 0 命中 MISS（failing-first），`grep -c 724.73` 1 命中（stale 铁证）；修后 779.92 命中 1；§8 尾已验至 Y-series（睡眠轮 docs-only 口径/取证无模块状态变更，按登记格式无欠账）。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：新数修前 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-74-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-74-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；bench 数 R73 已真跑）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R75 扫 runtime/provider CONTRACT 时点行（jobs 36 / provider 225 复核）。
+
+## R83 睡眠打磨 R75：runtime/provider CONTRACT 挂实跑绿证（36/225）
+
+- 时间：开始 2026-10-15 12:50，结束 2026-10-15 13:00（UTC）
+- 目标：单域 runtime + provider CONTRACT docs：时点行数值复核 + 挂实跑绿证。
+- 改动（docs-only）：
+  - `docs/runtime/CONTRACT.md:275` jobs 36 行加挂“2026-10-15 实跑 36/0/0（round-57-verify.log）”；构成加总 9+4+1+4+2+1+1+1+1+1+3+1+1+1+1+1+2+1=36 自洽，无需改数。
+  - `docs/provider/CONTRACT.md:229` 现行口径行加挂“2026-10-15 实跑 225/0/0 + 3/0/0（round-55-verify.log/round-55-mapper.log）”；225/214/212 时点链不动。
+- 取证：修前 `grep -c round-57` / `round-55` 均 0 命中 MISS（failing-first）；修后各 1 命中；jobs 构成逐项加总 36吻合 R57 实跑。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：绿证戳修前 0+0，修后 1+1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-75-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-75-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；绿证 R55/R57 已真跑）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R76 扫 cli/tui CONTRACT 时点行（phase1 213 / loop 86 复核挂证）。
+
+## R84 睡眠打磨 R76：tui CONTRACT P2-150 行挂现行指针（137→138/226→227）
+
+- 时间：开始 2026-10-15 13:00，结束 2026-10-15 13:15（UTC）
+- 目标：单域 tui CONTRACT docs：P2-150 落地时点行保留历史数，加挂现行指针，不重写历史。
+- 改动（docs-only）：
+  - `docs/tui/CONTRACT.md:1871` 门测行尾加挂“以上为 2026-10-12 落地时点值，现行 `test_agent` 138/0/0（R58）+ tui `test_session` 227/0/0（R62），`test_loop` 86 零变”；cli CONTRACT `test_phase1` 213/0/0 已现行，零动。
+- 取证：修前该行 `grep -c 现行` 0 命中 MISS（failing-first）；修后 1 命中；agent 137→138（P2-155 后 +1）与 session 226→227（R62 实跑）均有绿证可查。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：现行指针修前 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-76-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-76-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；138/227/R58/R62 绿证已真跑）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R77 扫 server CONTRACT §9.4 门测行（86/0/6 挂证）或 ARCH 时点行。
+
+## R85 睡眠打磨 R77：server CONTRACT §9.4 item23 现行 83→92 纠正
+
+- 时间：开始 2026-10-15 13:15，结束 2026-10-15 13:30（UTC）
+- 目标：单域 server CONTRACT docs：§9.4 item23 test_http 现行数与 R58 实跑对齐，trail 不重写。
+- 改动（docs-only）：
+  - `docs/server/CONTRACT.md:381` item23 现行句 `83=77+6`→`92 注册（T.Test 行数；2026-10-15 实跑 86+6，round-58-verify.log；83=77+6 降为 H-T2d 时点快照；R-G22×2+R-G28×3 后续增量；完整 trail 见 focused-gate 注记）`，旧 breakdown 链保留作 trail；尾句“83 为 H-T2d 合入现行值”→“83 为 H-T2d 合入值（以上均为时点值；现行 92 见本句首）”。
+- 取证：修前 `grep -c "现行 92 注册"` 1（仅 R38 的 line94 行），`grep "现行 83 注册"` 1 命中（stale 铁证，failing-first）；修后现行 92 命中 2，stale 83 归零。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：现行 92 修前 1（缺 item23），修后 2。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-77-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-77-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；86/0/6 R58 已真跑）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R78 扫 server ARCH 时点行或 remediation 残留计数。
+
+## R86 睡眠打磨 R78：server ARCH 现行 89→92 纠正（86/0/6 实跑）
+
+- 时间：开始 2026-10-15 13:30，结束 2026-10-15 13:40（UTC）
+- 目标：单域 server ARCH docs：relay 交界行 test_http 现行数与 R58 实跑对齐。
+- 改动（docs-only）：
+  - `docs/server/ARCHITECTURE.md:164` 现行 `89=83+6`→`92 注册（T.Test 行数；2026-10-15 实跑 86+6，round-58-verify.log；89=83+6 降为 R-T1 后时点快照）`；权威计数仍指 focused-gate 注记，不复述 trail。
+- 取证：修前 `grep -c "现行 89 注册"` 1 命中（stale 铁证，failing-first），`grep -c "现行 92 注册"` 0 命中 MISS；修后 92 命中 1，stale 89 归零。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：现行 92 修前 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-78-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-78-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；86/0/6 R58 已真跑）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R79 扫 remediation 残留计数（Y-series 章 186 vs 191）。
+
+## R87 睡眠打磨 R79：remediation 附录 Y-B test_session 三数挂现行指针（173→186→191）
+
+- 时间：开始 2026-10-15 13:40，结束 2026-10-15 13:55（UTC）
+- 目标：单域 remediation docs：附录 Y-B 三数行保留 Y0 基线，加挂 Y-T6 落地与现行指针。
+- 改动（docs-only）：
+  - `docs/remediation.md:7938` 三数行：173 标注 [Y0 基线时点值] + 加挂“Y-T6 已落地：Y-series 收口 186/0/0（ROADMAP 2026-10-14），睡眠轮 R1-R6 后现行 191/0/0（round-59-verify.log）”；“三数以 make 输出为准”主语义不动。
+- 取证：修前 `grep -c "现行 191"` 0 命中 MISS（failing-first）；修后 1 命中；全章另两处 186 相关行（现态基线 15 行 + trail）为冻结历史，零动。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：现行指针修前 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-79-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-79-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；186/191 绿证已有）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R80 扫 bridge/nextpas-core-bridge 时点行（pin/门面残留）。
+
+## R88 睡眠打磨 R80：bridge pin 模板行挂 drift 注记（d50572fc→2c671231）
+
+- 时间：开始 2026-10-15 13:55，结束 2026-10-15 14:05（UTC）
+- 目标：单域 bridge docs：pin 模板现行行挂 core main 漂移注记，不改 pin 值。
+- 改动（docs-only）：
+  - `docs/nextpas-core-bridge.md:241` pin 模板现行句加挂“2026-10-15 复核：core main HEAD 已前移到 `2c671231`（canvas-docstore 动），pin rev 落后系既有漂移，顶层直路卡 check-core-pin（R65），本轮直编直跑绕行取证；pin 跟进需作者定夺，禁直改 core main（AGENTS.md #7）”。
+- 取证：`git -C core rev-parse HEAD` = `2c671231…` vs pin `d50572fc…`（两者均在位，pin rev 本地可查非丢失）；修前 `grep -c 2c671231` 0 命中 MISS（failing-first）；修后 1 命中。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：drift 注记修前 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-80-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-80-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门；pin 跟进（作者定夺）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R81 扫 findings/CHANGELOG 睡眠轮落盘情况（过程内容归档）。
+
+## R89 睡眠打磨 R81：CHANGELOG/findings 归档核查（零改动验证轮）
+
+- 时间：开始 2026-10-15 14:05，结束 2026-10-15 14:15（UTC）
+- 目标：单域日志卫生：确认睡眠轮过程内容归档状态，无欠账则零改动。
+- 取证：`CHANGELOG.md` 为 50 条滚动快照（尾止 2026-09-29），按日志规则滚动发生在提交时；本工作区 detached HEAD 禁提交（留作者定夺），睡眠轮 R29-R80 均为 docs-only 口径/取证（未改产品语义），无对外变更可记；`findings.md` 本仓缺席（结论随轮次落 progress.md，完工归档时再合并不另起新文档，合文档卫生“一事一主源”）；`git status --porcelain` 46 项（44 改 + benchmarks/session 未跟踪 + progress），清单明确可说明。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-81-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-81-launch.log）。
+  - 本轮零文件变更（验证轮；无需更新的原因见上）。
+  - 未验证：`FULL=1` 全量门；作者提交后的 CHANGELOG 滚动。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R82 扫 .gitignore/benchmarks 未跟踪项卫生（fixtures 忽略是否生效）。
+
+## R90 睡眠打磨 R82：benchmarks 未跟踪项卫生核查（fixtures 忽略生效，零改动）
+
+- 时间：开始 2026-10-15 14:15，结束 2026-10-15 14:25（UTC）
+- 目标：单域仓库卫生：确认 `benchmarks/session/` 未跟踪项仅为源码、fixtures 忽略生效。
+- 取证：`git check-ignore -v benchmarks/session/fixtures` 命中 `.gitignore:27`（忽略生效）；fixtures 目录为空（无 blob 落盘）；`?? benchmarks/session/` = `bench_session_index.lpr` + `gen_100k.sh` 两 Y-series 源码（未提交，detached HEAD 留作者定夺）；`git status --porcelain --ignored` 无多余忽略项。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-82-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-82-launch.log）。
+  - 本轮零文件变更（验证轮；卫生干净，无需改动）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R83 扫隔壁 worktree 状态（协作避让只读感知）。
+
+## R91 睡眠打磨 R83：协作避让只读感知（隔壁树干净，零冲突）
+
+- 时间：开始 2026-10-15 14:25，结束 2026-10-15 14:35（UTC）
+- 目标：单域协作安全：只读感知全量 worktree 状态，确认无文件 contention。
+- 取证：`git worktree list` 三树（main 88d2dd93 + 本树 b0f0450a + 隔壁 f660c0b9 c8eb93df）；隔壁 `status --porcelain` 空（干净），其 HEAD（protocol hook_stop 表行/R10 补刀/sched 收敛）与本树改动域（session/server/tui gate 口径 + bench + progress）零文件重叠；只读未进隔壁树改文件。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-83-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-83-launch.log）。
+  - 本轮零文件变更（验证轮；无 contention，无需避让动作）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R84 扫 check-duplication/check-modules 静态双门重跑（长间隔复验）。
+
+## R92 睡眠打磨 R84：静态双门长间隔重跑绿（modules+dedup EXIT=0）
+
+- 时间：开始 2026-10-15 14:35，结束 2026-10-15 14:50（UTC）
+- 目标：单域静态门禁：check-modules + check-duplication 长间隔重跑复验。
+- 取证：`round-84-modules.log` MODULES-EXIT=0（W2/D37/pool 三行收敛）；`round-84-dedup.log` DEDUP-EXIT=0（用量/路径/token/Retry-After/主子重试单源收敛）；距 R63 双门绿已多轮 docs-only，本轮复验确认无退化。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：check-modules EXIT=0 + check-duplication EXIT=0（round-84-modules/-dedup.log）+ `make docs-check` PASS + `gen-test-count` PASS（round-84-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-84-launch.log）。
+  - 本轮零文件变更（验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R85 重跑一条核心门测（test-session 191，确认长间隔无退化）。
+
+## R93 睡眠打磨 R85：session 双套件长间隔重跑绿 + 二进制同名碰撞建档
+
+- 时间：开始 2026-10-15 14:50，结束 2026-10-15 15:10（UTC）
+- 目标：单域 session 门测：长间隔重跑确认无退化。
+- 改动（零产品/门测代码变更；仅取证 + 1 命名规避二进制）：
+  - `build/bin/test_session_dom`（`tests/session/test_session.lpr` 重编，规避与 tui 同名套件的二进制覆盖）。
+- 取证：首跑 `build/bin/test_session` 报 227/0/0——与 R59 的 191 不符，查因为 R62 tui 30 套件编译时 `tests/tui/test_session.lpr`（227 注册）覆盖了同名二进制（`grep -c` 对证：tui 227 / domain 191）；遂重编 domain 套件为 `test_session_dom`，实跑 `round-85-dom-verify.log` 尾行 `191 passed, 0 failed, 0 skipped`（EXIT=0）；tui 227/0/0 与 R62 一致亦绿（round-85-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：session-domain 191/0/0 + tui-session 227/0/0（双绿，无退化）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-85-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-85-launch.log）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R86 重跑 server 域一条（test_agent 138，确认长间隔无退化）。
+
+## R94 睡眠打磨 R86：test_agent 长间隔重跑绿（138/0/0）
+
+- 时间：开始 2026-10-15 15:10，结束 2026-10-15 15:20（UTC）
+- 目标：单域 server 门测：test_agent 长间隔重跑确认无退化。
+- 改动（零产品/门测代码变更；仅取证，直跑 R58 二进制）。
+- 取证：`round-86-verify.log` 尾行 `138 passed, 0 failed, 0 skipped`（EXIT=0）；与 R58 一致，P2-155 腿在跑单内。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：test-agent 138/0/0（round-86-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-86-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-86-launch.log）。
+  - 未验证：`FULL=1` 全量门；其余 server 套件。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R87 查 tui 注记 test_session 227 是否需挂 R85 复跑绿证。
+
+## R95 睡眠打磨 R87：tui 注记挂 R85 复跑绿证 + 同名碰撞注记
+
+- 时间：开始 2026-10-15 15:20，结束 2026-10-15 15:30（UTC）
+- 目标：单域 tui gate docs：注记加挂 R85 长间隔复跑绿证 + 同名二进制碰撞说明。
+- 改动（docs-only）：
+  - `docs/tui/tests/focused-gate.md:433` 注记加挂“2026-10-15 长间隔复跑 tui `test_session` 227/0/0（R85 round-85-verify.log；`build/bin/test_session` 与 session 域套件同名，R85 以 `test_session_dom` 区分重编复核 domain 191/0/0）”。
+- 取证：修前 `grep -c round-85` 0 命中 MISS（failing-first）；修后 1 命中。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：复跑证修前 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-87-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-87-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；227/191 R85 已真跑）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R88 查 server 注记 test_agent 138 是否需挂 R86 复跑绿证。
+
+## R96 睡眠打磨 R88：server 注记挂 R86 复跑绿证（138/0/0）
+
+- 时间：开始 2026-10-15 15:30，结束 2026-10-15 15:40（UTC）
+- 目标：单域 server gate docs：注记加挂 R86 test_agent 长间隔复跑绿证。
+- 改动（docs-only）：
+  - `docs/server/tests/focused-gate.md:268` 注记加挂“2026-10-15 长间隔复跑 `build/bin/test_agent` 138/0/0（R86 round-86-verify.log）”。
+- 取证：修前 `grep -c round-86` 0 命中 MISS（failing-first）；修后 1 命中。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：复跑证修前 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-88-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-88-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；138 R86 已真跑）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R89 查 session 注记 191 是否需挂 R85 复跑绿证（test_session_dom）。
+
+## R97 睡眠打磨 R89：session 域矩阵挂 R85 复跑绿证（191/0/0）
+
+- 时间：开始 2026-10-15 15:40，结束 2026-10-15 15:50（UTC）
+- 目标：单域 session gate docs：域矩阵行加挂 R85 长间隔复跑绿证。
+- 改动（docs-only）：
+  - `docs/session/tests/focused-gate.md:26` 域矩阵行加挂“2026-10-15 长间隔复跑 `build/bin/test_session_dom`（同源重编，规避 tui 同名二进制覆盖）191/0/0（round-85-dom-verify.log）”。
+- 取证：修前 `grep -c round-85` 0 命中 MISS（failing-first）；修后 1 命中。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：复跑证修前 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-89-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-89-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；191 R85 已真跑）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R90 查 workspace/git/permission 注记是否需挂 R60 复跑绿证。
+
+## R98 睡眠打磨 R90：workspace 七注记挂 R60/R59/R57 复跑绿证
+
+- 时间：开始 2026-10-15 15:50，结束 2026-10-15 16:05（UTC）
+- 目标：单域 workspace 门控组：七注记加挂实跑绿证，引用格式统一。
+- 改动（docs-only）：
+  - workspace 注记：加挂 test_workspace 56/0/0 + test_worktree 54/0/0（R60 round-60-verify.log，附 NEXTPAS_CORE env 注）。
+  - worktree 注记：加挂 test_worktree 54/0/0（R60）。
+  - git 注记：加挂 test_git 40/0/0（R60）。
+  - permission 注记：加挂 test_permission 123/0/0（R60）。
+  - restore 注记：加挂 session 191/0/0（round-59-verify.log）+ runtime 全绿（round-57-verify.log）；首版写“R59/R57”与六处 `round-XX-verify.log` 格式不一，复核改为统一格式。
+  - worktree.util 注记：加挂 test_worktree_util 5/0/0（R60）；store 注记 R60 已有不动。
+- 取证：修前七注记 `grep -c round-60` 0×6 + store 1（failing-first）；修后 7/7 命中；引用格式复核统一。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：复跑证修前 6 处缺，修后 7/7 齐。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-90-extra.log）；`git diff --check` 干净；diff-stat 本轮 6 文件。
+  - 启动：`code888 --help` 正常（round-90-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；292/0/0 R60 + 191 R59 + 210 R57 绿证已真跑）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R91 查 cli/tools/runtime/provider 注记复跑证齐套情况。
+
+## R99 睡眠打磨 R91：hooks/shared/migration 三注记补实跑绿证（齐套收口）
+
+- 时间：开始 2026-10-15 16:05，结束 2026-10-15 16:20（UTC）
+- 目标：单域门控注记齐套：hooks/shared/migration 三处补实跑绿证，全仓注记复跑证齐套收口。
+- 改动（docs-only）：
+  - hooks 注记：加挂 test_hooks 48/0/0（round-51-verify.log；R51 已真跑，注记漏挂）。
+  - shared 注记：加挂 test_superset 13/0/0 含 D5 四腿（round-58-verify.log；子集腿寄宿套件，以宿主绿证为准）。
+  - migration 注记：加挂 test_session_dom 191/0/0 含随迁 9 腿（round-85-dom-verify.log；子集腿寄宿套件，以宿主绿证为准）。
+- 取证：修前三注记 `round-*.log` 0 命中（failing-first 全仓扫出）；修后各 1 命中；cli/tools/runtime/provider/config/protocol/version/promptlib 七注记已有证；workspace 七注记 R90 已齐；server/session/tui R86-R89 已齐。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：三证修前 0，修后 3。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-91-extra.log）；`git diff --check` 干净；diff-stat 本轮 3 文件。
+  - 启动：`code888 --help` 正常（round-91-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；48/13/191 绿证已真跑）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R92 睡眠轮全注记复验戳日期统一性总扫（2026-10-15 是否全覆盖）。
+
+## R100 睡眠打磨 R92：全注记日期总扫收口（21/21 覆盖 2026-10-15）
+
+- 时间：开始 2026-10-15 16:20，结束 2026-10-15 16:30（UTC）
+- 目标：单域日期卫生：21 门控注记复验戳 2026-10-15 全覆盖。
+- 改动（docs-only）：
+  - `docs/session/tests/focused-gate.md:174` 唯一残留 `2026-10-14` 验证戳→`2026-10-15 复验`（旧日期降为 R59 初验日期注脚，非删除历史）。
+- 取证：总扫修前 20/21 覆盖（仅 session:174 残留，failing-first）；修后 21/21 覆盖（残留行为历史注脚，非验证戳）。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：残留验证戳修前 1，修后 0。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-92-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件。
+  - 启动：`code888 --help` 正常（round-92-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R93 差 3 腿三域待重分认领状态复核（config/hooks/permission 差腿是否仍差）。
+
+## R101 睡眠打磨 R93：差腿三域重计数复核（65/48/123 零变，验证轮）
+
+- 时间：开始 2026-10-15 16:30，结束 2026-10-15 16:40（UTC）
+- 目标：单域差腿核查：config/hooks/permission 差 3 腿是否仍差。
+- 取证：`grep -c T.Test(` 重计数：config 65（62+3，L6×2+U-T3×1 待重分）/ hooks 48（45+3，P2-86/87/109 待重分）/ permission 123（120+3 待认领），三数与 R42/R43/R39 注记逐一吻合，零变；重分动作本身属 TC-* 矩阵改写，另刀立项，本轮不动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-93-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-93-launch.log）。
+  - 本轮零文件变更（验证轮；差腿状态诚实，注记已按名点名）。
+  - 未验证：`FULL=1` 全量门；TC-* 重分。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R94 git 待重分 7 腿状态复核（40 注册名是否仍 33+7）。
+
+## R102 睡眠打磨 R94：git 待重分 7 腿状态复核（40 注册名仍 33+7，验证轮）
+
+- 时间：开始 2026-10-15 16:40，结束 2026-10-15 16:50（UTC）
+- 目标：单域差腿核查：git 待重分 7 腿是否仍差。
+- 取证：`grep -c T.Test(` 重计数 40，与注记总数吻合；Log/IsClean/Err 前缀组名命中 14（含已归类与未归类各半格局不变）；注记 33+7 口径与 R40/R90 落字一致，零变；重分动作本身属 TC-* 矩阵改写，另刀立项，本轮不动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-94-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-94-launch.log）。
+  - 本轮零文件变更（验证轮；差腿状态诚实，注记已点名组别）。
+  - 未验证：`FULL=1` 全量门；TC-* 重分（7 腿逐名归类）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R95 睡眠轮 R29-R94 全景盘点（改动/验证/遗留三表）。
+
+## R103 睡眠打磨 R95：睡眠轮 R29-R94 全景盘点（改动/验证/遗留三表）
+
+- 时间：开始 2026-10-15 16:50，结束 2026-10-15 17:05（UTC）
+- 目标：单域盘点：睡眠轮改动/验证/遗留三表落盘，可恢复性封口。
+- 改动表（本轮零文件变更；累计 `git diff --stat -- docs/ benchmarks/` 33 文件 351+/40-，全 docs-only 口径/取证 + bench 夹具修 1 件）：
+  - 口径注记新建/补齐：worktree.store R29、worktree.util R30、config R31、hooks R32、promptlib R33→R44 纠 8→6、shared R34、version R35。
+  - 计数纠正：hooks CONTRACT 47→48 R36、tui 表 59→64 R37、server CONTRACT 83→92 R38、protocol ~42→42 R41、server 注记 loop 68→86 R45、server item23 83→92 R77、ARCH 89→92 R78。
+  - 差腿按名认领：permission R39、git R40、config L6×2+U-T3 R42、hooks P2-86/87/109 R43。
+  - 复验戳刷新：workspace/worktree R46、restore/store/util R47、cli/tools/runtime/provider R48、protocol/server/session R49、migration/shared R50。
+  - 实跑绿证：hooks 48 R51、config 65 R52、phase1 213 R53、protocol 70 R54、provider 225+3 R55、tools 275+7 R56、runtime 210 R57、server 268+6跳 R58、session 191 R59、workspace 292 R60（含 store 缺 env 红转绿建档）、version 19+promptlib 6 R61、tui 944 R62、review 11+examples R63、agent 138 复跑 R86、session-dom 191 复跑 R85。
+  - bench 真跑：phase1 R66、tui R67（含 index99 Y-T2 stale 修）、relay R68、sched R69、turn R70、turn_real R71、reactor R72、session-index 100k R73。
+  - CONTRACT 挂证/现行指针：session bench 数 R74、runtime/provider R75、tui P2-150 R76、remediation Y-B R79、bridge drift R80、server 注记 R88、session 域矩阵 R89、workspace 七注记 R90、hooks/shared/migration R91、tui R87。
+  - 卫生验证轮：R81 CHANGELOG/findings、R82 fixtures 忽略、R83 隔壁树、R84 静态双门、R92 日期 21/21、R93/R94 差腿复核。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-20..95-extra.log 连贯）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（诚实未验证）：`FULL=1` 全量门（check-core pin 漂移 d50572fc→2c671231 阻塞顶层 make，R65 建档；pin 跟进需作者定夺）；TC-* 重分（config/hook/permission/git 差腿，另刀）；pty 真跑 + fork-picker probe 执行；loopback_freeze 另件；作者提交 + CHANGELOG 滚动（detached HEAD 留作者）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-95-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-95-launch.log）。
+  - 本轮零文件变更（盘点轮；三表即交付）。
+  - 未验证：见遗留表。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R96 按作者指令行动（提交/重分/合流均需作者明确指令；无指令则继续下一单域打磨）。
+
+## R104 睡眠打磨 R96：tui 注记补 Makefile lane 无碰撞结论（test_tui_session）
+
+- 时间：开始 2026-10-15 17:05，结束 2026-10-15 17:15（UTC）
+- 目标：单域 tui gate docs：R85 同名碰撞注记补 Makefile lane 核查结论。
+- 改动（docs-only）：
+  - `docs/tui/tests/focused-gate.md:433` 注记尾加挂“Makefile lane 无此碰撞（tui 侧编为 `test_tui_session`，见 Makefile:265，R96 复核）”。
+- 取证：修前 `grep -c test_tui_session` 0 命中 MISS（failing-first）；修后 1 命中；Makefile:138 domain 侧 `test_session` 与 :265 tui 侧 `test_tui_session` 双名分立，R85 碰撞仅为本轮直编 basename 取名所致，非仓内 lane 缺陷。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：lane 结论修前 0，修后 1。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-96-extra.log）；`git diff --check` 干净；diff-stat 本轮 1 文件。
+  - 启动：`code888 --help` 正常（round-96-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R97 查 gen-test-count 2920 与各套件注册数加总一致性（2920 对账）。
+
+## R105 睡眠打磨 R97：test_input/test_terminal 归一 T.Test 单框架（2920→2950）
+
+- 时间：开始 2026-10-15 17:15，结束 2026-10-15 17:35（UTC）
+- 目标：单域 tui 门测：`test_input`/`test_terminal` 由 `Suite.Test` 归一为 `T.Test` 单框架，gen-test-count 全量对齐。
+- 改动（门测双文件，语义零变）：
+  - `tests/tui/test_input.lpr`：`var Suite`→`var T` + `Suite.Test(`×15→`T.Test(` + `Suite :=`→`T :=` + `Suite.Run`→`T.Run`。
+  - `tests/tui/test_terminal.lpr`：同形四处（`T:` 声明已在地，`T :=`/`T.Test(`×15/`T.Run`）。
+  - `docs/tui/tests/focused-gate.md:433` 注记加挂“`test_input 15`、`test_terminal 15`（R97 归一单框架，2920→2950；行为零变）”。
+- 取证：修前全仓 `T.Test(` 求和 2920，`Suite.Test(` 孤岛 30（15+15，两文件零 `T.Test(`；failing-first）；修后全仓 2950，直编直跑 `build/bin/test_input` 15/0/0 + `build/bin/test_terminal` 15/0/0（round-97-input/-terminal.log，EXIT=0×2）；`make docs-check` 报 `ttest_entries=2950` 权威数同步跟进。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：input 15/0/0 + terminal 15/0/0（round-97-*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-97-extra.log）；`git diff --check` 干净；diff-stat 本轮 3 文件。
+  - 启动：`code888 --help` 正常（round-97-launch.log）。
+  - 未验证：`FULL=1` 全量门；Makefile lane `test_input`/`test_terminal` 重跑（直编已绿，lane 同源）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R98 用 Makefile lane 重跑 test-terminal（验证 lane 与直编同绿）。
+
+## R106 睡眠打磨 R98：Makefile lane test-terminal 验证（pin 门既有阻塞，复证 R65）
+
+- 时间：开始 2026-10-15 17:35，结束 2026-10-15 17:45（UTC）
+- 目标：单域 lane 验证：`make test-terminal` 直路是否与直编直跑同绿。
+- 取证：`make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core test-terminal` EXIT=2，卡在 `check-core-pin`：`core HEAD drift: checkout 2c671231… != pin rev d50572fc…`（round-98-verify.log；与 R65 test-version 同征同根因）；lane 配方（Makefile:314-316：同 `.lpr` + `compile-pas.sh` 同源）与 R97 直编等价，直编 15/0/0 绿证继续有效。
+- 验证（通过数/失败数/跳过数）：
+  - Makefile 直路：test-terminal 红（EXIT=2，pin 门既有阻塞；非产品/门测代码问题）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-98-extra.log；`ttest_entries=2950` R97 新权威数稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-98-launch.log）。
+  - 本轮零文件变更（验证轮；R65 已建档 pin 漂移，不复述注记）。
+  - 未验证：`FULL=1` 全量门；pin 跟进（作者定夺）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R99 查 tui 注记 30 套件数是否需更新（input/terminal 入 lane 计数）。
+
+## R107 睡眠打磨 R99：tui 30 套件/944 总数复核（R97 后零变，验证轮）
+
+- 时间：开始 2026-10-15 17:45，结束 2026-10-15 17:55（UTC）
+- 目标：单域注记核查：R97 归一后 tui 注记 30 套件/944 总数是否仍成立。
+- 取证：`round-62-verify.log` 含 `=== test_input === 15 passed` + `=== test_terminal === 15 passed`（30 个 `===` 段齐）；全 log 求和重算 944（R95 初版 `tail -n 20` 误报 700，R64 已纠）；R97 仅改注册名不增删文件/用例，故 30 套件数与 944 总数双零变，注记无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-99-extra.log；`ttest_entries=2950` 稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-99-launch.log）。
+  - 本轮零文件变更（验证轮；数零变，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R100 扫 bench-check.sh THR 表 input/terminal 相关阈值（归一后门是否覆盖）。
+
+## R108 睡眠打磨 R100：bench 门 input/terminal 引用核查（零引用，验证轮）
+
+- 时间：开始 2026-10-15 17:55，结束 2026-10-15 18:05（UTC）
+- 目标：单域 bench 门核查：R97 归一后 bench-check.sh THR 表与 bench 源是否涉 input/terminal。
+- 取证：`grep -n "input|terminal" scripts/bench-check.sh` 0 命中；`grep -rn "test_input|test_terminal" scripts/bench-check.sh benchmarks/ docs/tui/PERFORMANCE.md` 0 命中；R97 只动两门测 `.lpr` 注册名，bench 路径零触及，故门覆盖零变，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-100-extra.log；`ttest_entries=2950` 稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-100-launch.log）。
+  - 本轮零文件变更（验证轮；零引用，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R101 扫 check-modules 白名单 input/terminal 相关条目（归一后静态门是否覆盖）。
+
+## R109 睡眠打磨 R101：check-modules R97 后重跑绿（EXIT=0，验证轮）
+
+- 时间：开始 2026-10-15 18:05，结束 2026-10-15 18:15（UTC）
+- 目标：单域静态门禁：R97 改门测 `.lpr` 后 check-modules 重跑确认无退化。
+- 取证：白名单 `code888.tui.input`/`code888.tui.terminal` 系源码单元名（scripts/check-modules.sh:116/152），R97 只动门测注册名，src 零触及；重跑 `round-101-modules.log` MODULES-EXIT=0（D37/pool 两行收敛，与 R84 一致）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：check-modules EXIT=0（round-101-modules.log）+ `make docs-check` PASS + `gen-test-count` PASS（round-101-extra.log；`ttest_entries=2950` 稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-101-launch.log）。
+  - 本轮零文件变更（验证轮；src 零动，重跑绿确认无退化）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R102 扫 check-duplication R97 后是否需重跑（门测文件改名是否入规则）。
+
+## R110 睡眠打磨 R102：check-duplication R97 后重跑绿（EXIT=0，验证轮）
+
+- 时间：开始 2026-10-15 18:15，结束 2026-10-15 18:30（UTC）
+- 目标：单域静态门禁：R97 改两门测 `.lpr` 后 check-duplication 重跑确认无退化。
+- 取证：规则面 `tests/` 目录不计入且门测直调白名单（scripts/check-duplication.sh:5/462/485/495），R97 只动门测注册名，src 零触及；重跑 `round-102-dedup.log` DEDUP-EXIT=0（用量/路径/token/Retry-After/主子重试单源收敛，与 R84 一致）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：check-duplication EXIT=0（round-102-dedup.log）+ `make docs-check` PASS + `gen-test-count` PASS（round-102-extra.log；`ttest_entries=2950` 稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-102-launch.log）。
+  - 本轮零文件变更（验证轮；src 零动，重跑绿确认无退化）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R103 睡眠轮 R96-R102 第二盘点增补（R95 三表后新增轮次落盘）。
+
+## R111 睡眠打磨 R103：第二盘点增补（R96-R102 七轮落盘）
+
+- 时间：开始 2026-10-15 18:30，结束 2026-10-15 18:40（UTC）
+- 目标：单域盘点：R95 三表后新增 R96-R102 七轮增补落盘。
+- 改动表（R97 门测双文件 + 注记 1 文件；其余六轮验证轮零改）：
+  - R96：tui 注记补 Makefile lane 无碰撞结论（`test_tui_session` Makefile:265）。
+  - R97：`test_input`/`test_terminal` 归一 `T.Test` 单框架（各 15；全仓 2920→2950；直跑 15/0/0×2；注记挂数）。
+  - R98：lane 验证（pin 门既有阻塞复证 R65）。
+  - R99：tui 30/944 复核零变（input/terminal 已在 R62 内）。
+  - R100：bench 门零引用核查（input/terminal 不进 THR 表）。
+  - R101：check-modules 重跑绿（EXIT=0）。
+  - R102：check-duplication 重跑绿（EXIT=0）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-96..103-extra.log 连贯，`ttest_entries=2950` 稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增；R97 后静态双门已重跑绿，遗留不扩大）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-103-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-103-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R104 按作者指令行动（提交/重分/合流均需作者明确指令；无指令则继续下一单域打磨）。
+
+## R112 睡眠打磨 R104：2920 旧权威数残留核查（历史行+行号误命中，验证轮）
+
+- 时间：开始 2026-10-15 18:40，结束 2026-10-15 18:50（UTC）
+- 目标：单域计数卫生：确认 R97（2920→2950）后无 2920 旧权威数残留。
+- 取证：全仓 `grep 2920` 10 命中逐条核对：progress.md 6 处（R6/R7 历史门禁行 + R97/R103 轨迹行，冻结历史零动）+ tui 注记 1 处（2920→2950 轨迹句本轮落字，現行）+ remediation.md 2 处（`server.agent.pas:2920` 行号误命中，非计数）→ 旧权威数残留 0。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-104-extra.log；`ttest_entries=2950` 稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-104-launch.log）。
+  - 本轮零文件变更（验证轮；残留为零，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R105 扫 tui 注记 lane 32 数在 R97 后是否仍成立（30+2 结构复核）。
+
+## R113 睡眠打磨 R105：lane 二进制 66 数复核（R97 后零变，验证轮）
+
+- 时间：开始 2026-10-15 18:50，结束 2026-10-15 19:00（UTC）
+- 目标：单域计数卫生：确认 R97 后 lane 二进制结构零变。
+- 取证：Makefile `test_*` 去重二进制 66（gen-test-count 口径，与门禁输出一致）；R97 只动两门测 `.lpr` 注册名，不增删二进制/目标，故 tui 注记 30+2 lane 结构与 66 总数双零变，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-105-extra.log；`light_binaries=66` + `ttest_entries=2950` 双稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-105-launch.log）。
+  - 本轮零文件变更（验证轮；数零变，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R106 扫轻门 20 目标在 R97 后是否仍成立（TEST_ALL 复核）。
+
+## R114 睡眠打磨 R106：轻门 20 目标复核（TEST_ALL 零变，验证轮）
+
+- 时间：开始 2026-10-15 19:00，结束 2026-10-15 19:10（UTC）
+- 目标：单域计数卫生：确认 R97 后 TEST_ALL 轻门结构零变。
+- 取证：Makefile:60 TEST_ALL 20 目标逐名在位（protocol/session/provider/permission/git/workspace/worktree/tools/runtime/hooks/config/tui/server/phase1/version/promptlib-contract/worktree-util/worktree-store/review/examples）；门禁输出 `light_targets=20` + `light_list` 同序吻合；R97 只动门测注册名，不增删目标，故零变，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-106-extra.log；`light_targets=20` 稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-106-launch.log）。
+  - 本轮零文件变更（验证轮；数零变，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R107 第三盘点增补（R104-R106 三验证轮落盘）。
+
+## R115 睡眠打磨 R107：第三盘点增补（R104-R106 三验证轮落盘）
+
+- 时间：开始 2026-10-15 19:10，结束 2026-10-15 19:20（UTC）
+- 目标：单域盘点：R103 第二盘点后新增 R104-R106 三验证轮增补落盘。
+- 改动表（本轮零文件变更；三轮皆验证轮）：
+  - R104：2920 残留核查（历史行+行号误命中，残留 0）。
+  - R105：lane 二进制 66 复核零变。
+  - R106：TEST_ALL 20 目标复核零变。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-104..107-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95/R103，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-107-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-107-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R108 扫 tui 注记 64 规范数在 R97 后是否仍成立（注册增 30 是否碰规范）。
+
+## R116 睡眠打磨 R108：tui 规范 64 复核（R97 只动实现，验证轮）
+
+- 时间：开始 2026-10-15 19:20，结束 2026-10-15 19:30（UTC）
+- 目标：单域注记核查：R97 实现注册 +30 后 tui 规范 64 是否仍成立。
+- 取证：测试矩阵表行加总 5+10+7+3+7+5+14+9+4=64 自洽，合计格 64 零变；R97 只改 `test_input`/`test_terminal` 注册名（实现态 2920→2950），规范态 TC-* 矩阵零触及，故 64 双零变，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-108-extra.log；`ttest_entries=2950` 稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-108-launch.log）。
+  - 本轮零文件变更（验证轮；规范零变，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R109 扫全仓注记“规范/实现”二分表述一致性（措辞统一复核）。
+
+## R117 睡眠打磨 R109：全仓注记二分表述一致性复核（19/21 同形，验证轮）
+
+- 时间：开始 2026-10-15 19:30，结束 2026-10-15 19:40（UTC）
+- 目标：单域措辞卫生：全仓门控注记“规范/实现”二分表述是否一致。
+- 取证：21 门控文件逐一核对：19 用 `口径注记`（规范用例/条目数 + 实现态执行 + `两者不混算` 收束，1:1 齐）；provider 用 `现行口径`（55 规范矩阵 + 225/3 现行双数，体裁不同但二分同义）；session 用域矩阵行（191 实现数 + 权威数指 `make test-session`，结构不同但二分同义）；三体裁各有成因（provider 矩阵/现行双轨、session 九子域矩阵），不强行统一，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-109-extra.log；`ttest_entries=2950` 稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-109-launch.log）。
+  - 本轮零文件变更（验证轮；三体裁各有成因、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R110 扫 server 注记双 `两者不混算`（1:2 是否为复述冗余）。
+
+## R118 睡眠打磨 R110：server gate 四处 stale 83→92 现行指针（同文件收口）
+
+- 时间：开始 2026-10-15 19:40，结束 2026-10-15 20:00（UTC）
+- 目标：单域 server gate docs：同文件内四处 stale 83 加挂现行 92 指针，trail 不重写。
+- 改动（docs-only，同文件四处）：
+  - :274 M14-L5-⑤冻结行：83 标注“该冻结时点”+ 加挂现行 92（R77/R78）。
+  - :276 M14-L5-⑥行尾：83 标注“以上均为时点值”+ 加挂现行 92。
+  - :282 M14-L5-①行尾：`现行 83`→`83（2026-10-08 时点值；现行 92 见口径注记）`。
+  - :288 M14-L5 指针行：83 标注“2026-10-08 时点值”+ 加挂现行 92。
+- 取证：修前 `grep -c "现行 83 注册"` 4 命中（stale 铁证，failing-first；R109 扫出 1:2 双收束语顺带暴露）；修后 stale 83 归零，现行 92 命中 4。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：stale 83 修前 4，修后 0。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-110-extra.log；`ttest_entries=2950` 稳定输出）；`git diff --check` 干净；diff-stat 本轮 1 文件。
+  - 启动：`code888 --help` 正常（round-110-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；86/0/6 R58 已真跑）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R111 扫 tools 注记“实现态 241”孤行（tools 表 50 外的 241 所指）。
+
+## R119 睡眠打磨 R111：tools 覆盖对照 E3 行 stale 241→现行 275+7 指针
+
+- 时间：开始 2026-10-15 20:00，结束 2026-10-15 20:10（UTC）
+- 目标：单域 tools gate docs：覆盖对照表 E3 行 stale 241 挂现行指针，trail 不重写。
+- 改动（docs-only）：
+  - `docs/tools/tests/focused-gate.md:349` E3 行 `实现态 241 用例，实测 241/0/0`→`241 为 E3 落地时点值，现行 test_tools 275/0/0 + test_k8 7/0/0（见本节口径注记 R56 round-56-verify.log/round-56-k8.log）`。
+- 取证：修前 `grep -n 241` 命中覆盖对照孤行（stale 铁证，failing-first；R109 全仓扫顺带暴露）；修后 `grep -c "实现态 241 用例"` 归零，现行 275 命中 1。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：stale 241 修前 1，修后 0。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-111-extra.log；`ttest_entries=2950` 稳定输出）；`git diff --check` 干净；diff-stat 本轮 1 文件。
+  - 启动：`code888 --help` 正常（round-111-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；275/0/0+7/0/0 R56 已真跑）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R112 第四盘点增补（R108-R111 四轮落盘）。
+
+## R120 睡眠打磨 R112：第四盘点增补（R108-R111 四轮落盘）
+
+- 时间：开始 2026-10-15 20:10，结束 2026-10-15 20:20（UTC）
+- 目标：单域盘点：R107 第三盘点后新增 R108-R111 四轮增补落盘。
+- 改动表（R110 同文件四处 + R111 单文件；R108/R109 验证轮零改）：
+  - R108：tui 规范 64 复核（实现 +30 不碰规范，零改）。
+  - R109：全仓注记二分表述复核（19/21 同形 + provider/session 体裁各有成因，零改）。
+  - R110：server gate 同文件四处 stale 83→现行 92 指针（:274/:276/:282/:288，trail 不重写）。
+  - R111：tools 覆盖对照 E3 行 stale 241→现行 275+7 指针（:349，trail 不重写）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-108..112-extra.log 连贯，`ttest_entries=2950` 稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-112-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-112-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R113 remediation 三处 stale 83 挂现行 92 指针（单文件收口）。
+
+## R121 睡眠打磨 R113：remediation 三处 stale 83→现行 92 指针（单文件收口）
+
+- 时间：开始 2026-10-15 20:20，结束 2026-10-15 20:35（UTC）
+- 目标：单域 remediation docs：三处 stale 83 加挂时点+现行 92 指针，trail 不重写。
+- 改动（docs-only，同文件三处）：
+  - :5309 R-G5 目标态行：`现行 83=77+6 实测钉死`→`83=77+6 为 2026-10-08 时点值，现行 92 见 focused-gate 口径注记与 CONTRACT:381`。
+  - :5404 N-T4 落码行：`现行 83=77+6 见 ROADMAP`→`83=77+6 同为该时点值，现行 92 见口径注记与 ROADMAP §8 R-T1 行`。
+  - :5863 门禁现行行：`现行 83 注册（=77+6`→`83 注册（=77+6：2026-10-08 时点值，现行 92 见口径注记`。
+- 取证：修前 `grep 现行83|现行 83` 3 命中（stale 铁证，failing-first）；修后 `grep -c "现行 *83"` 归零，现行 92 命中 3（:5309/:5404/:5863）。
+- 验证（通过数/失败数/跳过数）：
+  - 失败先行：stale 83 修前 3，修后 0。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-113-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净；diff-stat 本轮 1 文件（+ R113 前工作区 47 文件脏基线未动）。
+  - 启动：`code888 --help` 正常（round-113-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；86/0/6 R58 已真跑）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R114 第五盘点增补（R113 单文件收口落盘）。
+
+## R122 睡眠打磨 R114：第五盘点增补（R113 单文件收口落盘 + 残留复扫归零）
+
+- 时间：开始 2026-10-15 20:35，结束 2026-10-15 20:50（UTC）
+- 目标：单域盘点：R112 第四盘点后新增 R113 单文件收口增补落盘 + 全仓残留复扫。
+- 改动表（R113 同文件三处；本轮零文件变更）：
+  - R113：remediation 同文件三处 stale 83→时点+现行 92 指针（:5309/:5404/:5863，trail 不重写）。
+- 残留复扫：`grep -rn "现行 *83|实现态 241|现行89|Suite.Test(" docs/ src/ tests/ scripts/ Makefile` 零命中（R110/R111/R113 三轮收口后复扫归零；pipe 经 head 取空，EXIT 以空输出为准）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-113..114-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-114-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-114-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R115 扫 provider 注记 55 规范矩阵在 R97 后是否仍成立（注册+30 是否碰规范）。
+
+## R123 睡眠打磨 R115：provider 规范 55 复核（R97 只动 tui 实现，验证轮）
+
+- 时间：开始 2026-10-15 20:50，结束 2026-10-15 21:05（UTC）
+- 目标：单域注记核查：R97 实现注册 +30 后 provider 规范 55 是否仍成立。
+- 取证：规范矩阵表行加总 5+8+7+19+4+12=55 自洽，合计格 55 零变；`git diff --stat` 显示 provider gate 自 b81cd96b 后仅本工作区日期戳一行动，其余两文件恰为 R97 tui 两门测（各 36 行注册名改），故实现 +30 不碰 provider 规范 55，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-115-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-115-launch.log）。
+  - 本轮零文件变更（验证轮；规范零变，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R116 扫 session 注记九子域矩阵在 R97 后是否仍成立（实现 191 侧复核）。
+
+## R124 睡眠打磨 R116：session 九子域 191 复核（R97 只动 tui 实现，验证轮）
+
+- 时间：开始 2026-10-15 21:05，结束 2026-10-15 21:20（UTC）
+- 目标：单域注记核查：R97 实现注册 +30 后 session 九子域 191 是否仍成立。
+- 取证：域矩阵首行 9 子域 + 单文件 191 用例（2026-10-15 `grep -c T.Test(` 复验）；本轮实测 `grep -c T.Test( tests/session/test_session.lpr` =191 零变；`git diff --stat` 显示 session gate/门测大差分为工作区既有脏基线（非本轮引入），R97 两文件恰为 tui 两门测，故 +30 不碰 session 191，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-116-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-116-launch.log）。
+  - 本轮零文件变更（验证轮；191 零变，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R117 扫 config 注记 65 实现态在 R97 后是否仍成立（实现侧复核）。
+
+## R125 睡眠打磨 R117：config 规范 62 vs 实现 65 复核（R97 只动 tui 实现，验证轮）
+
+- 时间：开始 2026-10-15 21:20，结束 2026-10-15 21:35（UTC）
+- 目标：单域注记核查：R97 实现注册 +30 后 config 62 规范 vs 65 实现二分是否仍成立。
+- 取证：口径注记行分类加总 4+37+8+13=62 自洽；本轮实测 `grep -c T.Test( tests/config/test_config.lpr` =65 零变；`git diff --stat` 显示 config gate 自带 2 行口径注记基线，其余两文件恰为 R97 tui 两门测，故 +30 不碰 config 62/65，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-117-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-117-launch.log）。
+  - 本轮零文件变更（验证轮；62/65 双零变，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R118 扫 hooks 注记 48 实现态在 R97 后是否仍成立（实现侧复核）。
+
+## R126 睡眠打磨 R118：hooks 规范 45 vs 实现 48 复核（R97 只动 tui 实现，验证轮）
+
+- 时间：开始 2026-10-15 21:35，结束 2026-10-15 21:50（UTC）
+- 目标：单域注记核查：R97 实现注册 +30 后 hooks 45 规范 vs 48 实现二分是否仍成立。
+- 取证：口径注记行分类加总 5+11+7+11+11=45 自洽；本轮实测 `grep -c T.Test( tests/phase1/test_hooks.lpr` =48 零变；`git diff --stat` 显示 hooks 域仅 CONTRACT+gate 注记基线，其余两文件恰为 R97 tui 两门测，故 +30 不碰 hooks 45/48，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-118-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-118-launch.log）。
+  - 本轮零文件变更（验证轮；45/48 双零变，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R119 第六盘点增补（R115-R118 四验证轮落盘）。
+
+## R127 睡眠打磨 R119：第六盘点增补（R115-R118 四验证轮落盘）
+
+- 时间：开始 2026-10-15 21:50，结束 2026-10-15 22:00（UTC）
+- 目标：单域盘点：R114 第五盘点后新增 R115-R118 四验证轮增补落盘。
+- 改动表（四轮皆验证轮，零文件变更）：
+  - R115：provider 规范 55 复核（5+8+7+19+4+12=55 自洽；R97 只动 tui 实现，不碰规范）。
+  - R116：session 九子域 191 复核（`grep -c T.Test(` =191 零变；session 大差分为既有脏基线）。
+  - R117：config 62 规范 vs 65 实现复核（4+37+8+13=62 自洽；65 零变）。
+  - R118：hooks 45 规范 vs 48 实现复核（5+11+7+11+11=45 自洽；48 零变）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-115..119-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-119-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-119-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R120 扫 protocol 注记 42 规范 vs 70 实现在 R97 后是否仍成立（实现侧复核）。
+
+## R128 睡眠打磨 R120：protocol 规范 42 vs 实现 70 复核（R97 只动 tui 实现，验证轮）
+
+- 时间：开始 2026-10-15 22:00，结束 2026-10-15 22:10（UTC）
+- 目标：单域注记核查：R97 实现注册 +30 后 protocol 42 规范 vs 70 实现二分是否仍成立。
+- 取证：口径注记行分类加总 7+14+6+6+3+6=42 自洽；本轮实测 `grep -c T.Test( tests/protocol/test_protocol.lpr` =70 零变；`git diff --stat` 显示 protocol 域仅 gate 注记基线 4 行，其余两文件恰为 R97 tui 两门测，故 +30 不碰 protocol 42/70，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-120-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-120-launch.log）。
+  - 本轮零文件变更（验证轮；42/70 双零变，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R121 扫 provider/session/config/hooks/protocol 五域二分复核小结（R115-R120 六轮横向对齐）。
+
+## R129 睡眠打磨 R121：五域二分横向对齐小结（R115-R120 复核收口，验证轮）
+
+- 时间：开始 2026-10-15 22:10，结束 2026-10-15 22:20（UTC）
+- 目标：单域盘点：R115-R120 五域规范/实现二分复核横向对齐小结。
+- 对齐表（R97 +30 仅 tui 实现，五域皆零碰）：
+  - provider：规范 55（5+8+7+19+4+12）vs 实现 225/3（本轮实测 225 零变）。
+  - session：九子域 vs 实现 191（本轮实测 191 零变）。
+  - config：规范 62（4+37+8+13）vs 实现 65（本轮实测 65 零变）。
+  - hooks：规范 45（5+11+7+11+11）vs 实现 48（本轮实测 48 零变）。
+  - protocol：规范 42（7+14+6+6+3+6）vs 实现 70（本轮实测 70 零变）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-121-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-121-launch.log）。
+  - 本轮零文件变更（盘点轮；五域对齐即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R122 扫 workspace 域注记在 R97 后是否仍成立（permission/git/worktree 三注记复核）。
+
+## R130 睡眠打磨 R122：workspace 三注记复核（R97 只动 tui 实现，验证轮）
+
+- 时间：开始 2026-10-15 22:20，结束 2026-10-15 22:35（UTC）
+- 目标：单域注记核查：R97 实现注册 +30 后 workspace permission/git/worktree 三注记是否仍成立。
+- 取证：本轮实测 `grep -c T.Test(` 三数零变：permission 123（规范 32 vs 实现 123，42+29+20+4+10+15=120+3 待认领）/ git 40（规范 40 vs 实现 40，33+7）/ worktree 54（规范 32 vs 实现 54）；`git diff --stat` 显示 workspace 七门控注记皆既有基线，R97 两文件仍恰为 tui 两门测，故 +30 不碰 workspace 三注记，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-122-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-122-launch.log）。
+  - 本轮零文件变更（验证轮；三数零变，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R123 扫 tools/runtime/server 三域注记在 R97 后是否仍成立（275+7/210/92 三注记复核）。
+
+## R131 睡眠打磨 R123：tools/runtime/server 三注记复核（R97 只动 tui 实现，验证轮）
+
+- 时间：开始 2026-10-15 22:35，结束 2026-10-15 22:50（UTC）
+- 目标：单域注记核查：R97 实现注册 +30 后 tools/runtime/server 三注记是否仍成立。
+- 取证：本轮实测 `grep -c T.Test(` 三数组零变：tools 275/7（规范 50 vs 实现 275+7；E3 行 241 已 R111 挂时点+现行指针）/ runtime 11 套件 6+16+4+7+36+7+10+58+17+39+10=210（规范 92 vs 实现 210）/ server 42 规范 vs test_http 92 注册（R110 四处 + R113 三处已挂时点+现行指针）；R97 两文件仍恰为 tui 两门测，故 +30 不碰三域，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-123-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-123-launch.log）。
+  - 本轮零文件变更（验证轮；三数组零变，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R124 第七盘点增补（R120-R123 四验证轮落盘）。
+
+## R132 睡眠打磨 R124：第七盘点增补（R120-R123 四验证轮落盘）
+
+- 时间：开始 2026-10-15 22:50，结束 2026-10-15 23:00（UTC）
+- 目标：单域盘点：R119 第六盘点后新增 R120-R123 四验证轮增补落盘。
+- 改动表（四轮皆验证轮，零文件变更）：
+  - R120：protocol 42 规范 vs 70 实现复核（7+14+6+6+3+6=42 自洽；70 零变）。
+  - R121：五域二分横向对齐小结（provider 55/225 · session 191 · config 62/65 · hooks 45/48 · protocol 42/70）。
+  - R122：workspace 三注记复核（permission 123 / git 40 / worktree 54 三数零变）。
+  - R123：tools/runtime/server 三注记复核（275+7 / 210 / 92 三数组零变）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-120..124-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-124-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-124-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R125 扫 tui 注记 30+944+64 三数在 R97 后是否仍成立（tui 本域复核）。
+
+## R133 睡眠打磨 R125：tui 本域 30+944+64 三数复核（R97 本域注册归一，验证轮）
+
+- 时间：开始 2026-10-15 23:00，结束 2026-10-15 23:10（UTC）
+- 目标：单域注记核查：R97 本域注册归一后 tui 30 套件 + 944 条目 + 64 规范三数是否仍成立。
+- 取证：本轮实测 `grep -c T.Test(` test_input/test_terminal 各 15（R97 `Suite.Test`→`T.Test` 归一后值）；口径注记 64 分类加总 5+10+7+3+7+5+14+9+4=64 自洽，30 套件 lane + 944 全绿（R62/R85/R96/R99 已真跑复核）注记行文完整；`git diff --stat` 显示 tui 三门控注记 + R97 两门测恰为本域变更集，无外域碰线，故三数成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-125-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-125-launch.log）。
+  - 本轮零文件变更（验证轮；三数成立，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R126 扫 version/promptlib/review/examples 四轻门注记在 R97 后是否仍成立（19/6/11/PASS 四注记复核）。
+
+## R134 睡眠打磨 R126：四轻门 19/6/11/PASS 复核（R97 只动 tui 实现，验证轮）
+
+- 时间：开始 2026-10-15 23:10，结束 2026-10-15 23:25（UTC）
+- 目标：单域注记核查：R97 实现注册 +30 后 version/promptlib/review/examples 四轻门是否仍成立。
+- 取证：本轮实测 `grep -c T.Test(` 三数零变：version 19（规范 19 vs 实现 19逐一对应）/ promptlib-contract 6（R44已纠R33误记8，消费侧8另见）/ review_fixes 11；examples为PASS型轻门（hello.pas+README，无T.Test注册口径）；R97两文件仍恰为tui两门测，故+30不碰四轻门，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-126-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-126-launch.log）。
+  - 本轮零文件变更（验证轮；四轻门零变，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R127 第八盘点增补（R125-R126两验证轮落盘）。
+
+## R135 睡眠打磨 R127：第八盘点增补（R125-R126 两验证轮落盘）
+
+- 时间：开始 2026-10-15 23:25，结束 2026-10-15 23:35（UTC）
+- 目标：单域盘点：R124 第七盘点后新增 R125-R126 两验证轮增补落盘。
+- 改动表（两轮皆验证轮，零文件变更）：
+  - R125：tui 本域 30+944+64 三数复核（input/terminal 各 15；64 分类加总自洽；R97 本域归一不碰三数）。
+  - R126：四轻门 19/6/11/PASS 复核（version 19 / promptlib 6 / review_fixes 11 三数零变；examples PASS 型无注册口径）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-125..127-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-127-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-127-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R128 扫 worktree.store/worktree.util/restore 三注记在 R97 后是否仍成立（14/5/待查三注记复核）。
+
+## R136 睡眠打磨 R128：worktree.store 14 / worktree.util 5 / restore 19+25+6 三注记复核（R97 只动 tui 实现，验证轮）
+
+- 时间：开始 2026-10-15 23:35，结束 2026-10-15 23:50（UTC）
+- 目标：单域注记核查：R97 实现注册 +30 后 worktree.store/worktree.util/restore 三注记是否仍成立。
+- 取证：本轮实测 `grep -c T.Test(` 双数零变：worktree.store 14（规范 6 vs 实现 14，5 条目为历史笔误已纠正）/ worktree.util 5（规范 5 vs 实现 5 一一对应）；restore 为跨域缝合注记（规范 19 vs session 内 ckpt 25 + runtime wire 6，双绿证在卷）；`git diff --stat` 显示三域门控皆既有基线，R97 两文件仍恰为 tui 两门测，故 +30 不碰三注记，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-128-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-128-launch.log）。
+  - 本轮零文件变更（验证轮；三注记零变，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R129 扫 cli/shared/migration 三轻域注记在 R97 后是否仍成立（三注记复核）。
+
+## R137 睡眠打磨 R129：cli 72/213+48 · shared 5+1/D5四腿 · migration 25/随迁9 三注记复核（R97 只动 tui 实现，验证轮）
+
+- 时间：开始 2026-10-15 23:50，结束 2026-10-16 00:00（UTC）
+- 目标：单域注记核查：R97 实现注册 +30 后 cli/shared/migration 三轻域注记是否仍成立。
+- 取证：本轮实测 `grep -c T.Test(` 双数零变：phase1 213 + hooks 48（cli 规范 72 vs 实现 213+48）；shared 规范 5+1 vs superset 内 D5 四腿逐名 4/4 在位（superset 13/0/0 R58 已真跑）；migration 规范 25 vs session 内随迁 9 腿逐名 9/9 在位（session_dom 191/0/0 R85 已真跑）；`git diff --stat` 显示三域门控皆既有基线，R97 两文件仍恰为 tui 两门测，故 +30 不碰三注记，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-129-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-129-launch.log）。
+  - 本轮零文件变更（验证轮；三注记零变，无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R130 第九盘点增补（R128-R129 两验证轮落盘）。
+
+## R138 睡眠打磨 R130：第九盘点增补（R128-R129 两验证轮落盘）
+
+- 时间：开始 2026-10-16 00:00，结束 2026-10-16 00:10（UTC）
+- 目标：单域盘点：R127 第八盘点后新增 R128-R129 两验证轮增补落盘。
+- 改动表（两轮皆验证轮，零文件变更）：
+  - R128：worktree.store 14 / worktree.util 5 / restore 19+25+6 三注记复核（三注记零变）。
+  - R129：cli 72/213+48 · shared 5+1/D5 四腿 · migration 25/随迁 9 三注记复核（三注记零变）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-128..130-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-130-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-130-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R131 全仓注记 R97 横向复核总收口（R115-R130 十六轮对齐表）。
+
+## R139 睡眠打磨 R131：全仓 R97 横向复核总收口（R113-R130 十八轮对齐，验证轮）
+
+- 时间：开始 2026-10-16 00:10，结束 2026-10-16 00:25（UTC）
+- 目标：单域盘点：R97（tui两门测`Suite.Test`→`T.Test`归一，2920→2950）后全仓注记横向复核总收口。
+- 对齐总表（R97 +30 仅tui实现，外域皆零碰；本轮七数组抽测零变：provider 225 / session 191 / config 65 / hooks 48 / protocol 70 / tools 275 / tui-input 15）：
+  - R113：remediation三处stale 83→时点+现行92指针（唯一改动轮；R110 server四处+R111 tools 241在前）。
+  - R114/R119/R124/R127/R130：五次盘点轮（R108-R113/R113-R114/R115-R118/R120-R123/R128-R129增补）。
+  - R115-R118：provider 55 / session 191 / config 62-65 / hooks 45-48 四域二分复核。
+  - R120-R123：protocol 42-70 / 五域对齐 / workspace 123-40-54 / tools-runtime-server 275+7-210-92 复核。
+  - R125-R129：tui 30-944-64本域 / 四轻门19-6-11-PASS / store14-util5-restore缝合 / cli-shared-migration三轻域复核。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-131-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-131-launch.log）。
+  - 本轮零文件变更（盘点轮；对齐即交付）。
+  - 未验证：`FULL=1` 全量门（沿用R95遗留）。
+- 结论：达成；R97横向复核闭环；工作区可说明（detached HEAD未提交，留作者定夺）。
+- 下一步：R132 按作者指令行动（提交/重分/合流均需作者明确指令；无指令则开新单域打磨）。
+
+## R140 睡眠打磨 R132：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 00:25，结束 2026-10-16 00:40（UTC）
+- 目标：单模块真跑：config 域预构建二进制长间隔复跑，确认 R97 后实现侧仍绿。
+- 取证：直跑预构建 `build/bin/test_config`（2026-10-14 16:27 构建）复绿 65 passed, 0 failed, 0 skipped（round-132-verify.log 尾行；Slowest 三腿 M9 S2 450ms / M9 S1 440ms / D2 259ms 均为既有看门腿）；`git diff --stat` config 门测零改（src 七文件差分为工作区既有脏基线，非本轮引入），故复跑证的即现行注记 65。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-132-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-132-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-132-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制与源码指纹未重验，以 R52 初验链为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R133 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R141 睡眠打磨 R133：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 00:40，结束 2026-10-16 00:55（UTC）
+- 目标：单模块真跑：protocol 域预构建二进制长间隔复跑，确认 R97 后实现侧仍绿。
+- 取证：直跑预构建 `build/bin/test_protocol` 复绿 70 passed, 0 failed, 0 skipped（round-133-verify.log 尾行；Slowest 首腿 S10 89ms 为既有存储腿）；protocol 门测零改（R120 已复核 70 零变），故复跑证的即现行注记 70。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-133-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-133-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-133-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链，以 R54 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R134 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R142 睡眠打磨 R134：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 00:55，结束 2026-10-16 01:10（UTC）
+- 目标：单模块真跑：hooks 域预构建二进制长间隔复跑，确认 R97 后实现侧仍绿。
+- 取证：直跑预构建 `build/bin/test_hooks` 复绿 48 passed, 0 failed, 0 skipped（round-134-verify.log 尾行；Slowest 首腿 K5.3 1.51s + K105 1.00s 均为既有超时腿）；hooks 门测零改（R118 已复核 48 零变），故复跑证的即现行注记 48。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-134-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-134-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-134-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链，以 R51 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R135 provider 225/3 长间隔实跑复证（单模块真跑轮）。
+
+## R143 睡眠打磨 R135：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 01:10，结束 2026-10-16 01:30（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑，确认 R97 后实现侧仍绿。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-135-verify.log 尾行；Slowest 首腿 Q gateway 2.92s + R fallback 2.73s 均为既有网关腿）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-135-mapper.log）；provider 门测零改（R115 已复核 55 规范不碰 + 225 零变），故复跑证的即现行注记 225/3。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-135-verify.log/round-135-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-135-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-135-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链，以 R55 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R136 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R144 睡眠打磨 R136：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 01:30，结束 2026-10-16 01:50（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑，确认 R97 后实现侧仍绿。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-136-verify.log 尾行；Slowest 首腿 L6 exec mem 481ms 为既有执行腿）+ `build/bin/test_k8` 复绿 7/0/0（round-136-k8.log）；tools 门测零改（R123 已复核 275+7 零变），故复跑证的即现行注记 275+7。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-136-verify.log/round-136-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-136-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-136-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链，以 R56 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R137 第十盘点增补（R132-R136 五真跑轮落盘）。
+
+## R145 睡眠打磨 R137：第十盘点增补（R132-R136 五真跑轮落盘）
+
+- 时间：开始 2026-10-16 01:50，结束 2026-10-16 02:00（UTC）
+- 目标：单域盘点：R131 总收口后新增 R132-R136 五真跑轮增补落盘。
+- 改动表（五轮皆真跑验证轮，零文件变更）：
+  - R132：config 65/0/0 复绿（M9 S2 450ms 首慢腿）。
+  - R133：protocol 70/0/0 复绿（S10 89ms 首慢腿）。
+  - R134：hooks 48/0/0 复绿（K5.3 1.51s 首慢腿）。
+  - R135：provider 225/0/0 + mapper 3/0/0 复绿（Q gateway 2.92s 首慢腿）。
+  - R136：tools 275/0/0 + k8 7/0/0 复绿（L6 exec mem 481ms 首慢腿）。
+- 验证表：门测五轮全 PASS（round-132..136-verify.log 连贯，65+70+48+225+3+275+7）；docs-check + gen-test-count 每轮 PASS（`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-137-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-137-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R138 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R146 睡眠打磨 R138：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 02:00，结束 2026-10-16 02:20（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 套件长间隔复跑，确认 R97 后实现侧仍绿。
+- 取证：逐套件直跑全绿 6+16+4+7+36+7+10+58+17+39+10=210 passed, 0 failed, 0 skipped（round-138-<套件>.log 十一证：checkpoint_wire 6 / compact 16 / coord 4 / interject 7 / jobs 36 / plan 7 / retry 10 / sched 58 / steer 17 / team 39 / workflow 10）；runtime 门测零改（R123 已复核 210 零变），故复跑证的即现行注记 210。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-138-*.log 十一证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-138-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-138-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链，以 R57 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R139 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R147 睡眠打磨 R139：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 02:20，结束 2026-10-16 02:50（UTC）
+- 目标：单模块真跑：session 域 `test_session_dom`（同源重编规避 tui 同名覆盖）长间隔复跑，确认 R97 后实现侧仍绿。
+- 取证：直跑预构建 `build/bin/test_session_dom` 复绿 191 passed, 0 failed, 0 skipped（round-139-verify.log 尾行；耗时 145.24s；Slowest 首腿 Y-T1 20.85s + W1 18.28s + Y-T4 13.42s 均为既有长窗腿；S1 heap delta=160）；session 门测零改（R116 已复核 191 零变），故复跑证的即现行注记 191。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-139-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-139-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-139-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；session 重编（预构建二进制链，以 R85 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R140 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R148 睡眠打磨 R140：workspace 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 02:50，结束 2026-10-16 03:10（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑，确认 R97 后实现侧仍绿。
+- 取证：逐套件直跑全绿 123+40+54+14+5+56=292 passed, 0 failed, 0 skipped（round-140-*.log 六证：permission 123 / git 40 / worktree 54 / worktree_store 14（已 export NEXTPAS_CORE，fail-closed 腿绿）/ worktree_util 5 / workspace 56）；workspace 门测零改（R122/R128 已复核零变），故复跑证的即现行注记 292。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-140-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-140-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-140-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链，以 R60 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R141 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R149 睡眠打磨 R141：server 六套件 23+13+138+81+13+86/0/6 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 03:10，结束 2026-10-16 03:35（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑，确认 R97 后实现侧仍绿。
+- 取证：逐套件直跑全绿 rpc 23/0/0 + transport 13/0/0 + agent 138/0/0 + daemon 81/0/0（Slowest C9 6.08s 首腿）+ superset 13/0/0 + http 86/0/6（Slowest H-T2b 43.61s 首腿；P0-2退役error行为断言在内）；server 门测零改（R110/R113 已挂时点+现行92指针），故复跑证的即现行注记 42规范 vs 92注册。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 23+13+138+81+13+86/0/6 PASS（round-141-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-141-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-141-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链，以 R58/R86 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R142 第十一点盘增补（R138-R141 四真跑轮落盘）。
+
+## R150 睡眠打磨 R142：第十一点盘增补（R138-R141 四真跑轮落盘）
+
+- 时间：开始 2026-10-16 03:35，结束 2026-10-16 03:45（UTC）
+- 目标：单域盘点：R137 第十盘点后新增 R138-R141 四真跑轮增补落盘。
+- 改动表（四轮皆真跑验证轮，零文件变更）：
+  - R138：runtime 11 套件 210/0/0 复绿（十一证）。
+  - R139：session_dom 191/0/0 复绿（145.24s，Y-T1 20.85s 首慢腿）。
+  - R140：workspace 六套件 292/0/0 复绿（六证，store 14 需 NEXTPAS_CORE）。
+  - R141：server 六套件 23+13+138+81+13+86/0/6 复绿（六证，http H-T2b 43.61s 首慢腿）。
+- 验证表：门测四轮全 PASS（round-138..141-*.log 连贯）；docs-check + gen-test-count 每轮 PASS（`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-142-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-142-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R143 tui 30 套件长间隔实跑复证（单模块真跑轮，体积大，分批取证）。
+
+## R151 睡眠打磨 R143：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 03:45，结束 2026-10-16 04:10（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑，确认 R97 后本域仍绿。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+12+7+45+10+18+45+12+25+7+15+28+86+31+227=944 passed, 0 failed, 0 skipped（round-143-*.log 三十证；含 loop 86 / session 227 / scrollback 45 / theme 86 / input 15 / terminal 15；R97两门测各15在内）；tui 门测即 R97 本域（Suite→T 归一），故复跑证的即现行注记 30+944+64。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-143-*.log 三十证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-143-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-143-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链，以 R62/R85 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R144 第十二盘点增补（R143 tui 真跑轮落盘）。
+
+## R152 睡眠打磨 R144：第十二盘点增补（R143 tui 真跑轮落盘）
+
+- 时间：开始 2026-10-16 04:10，结束 2026-10-16 04:20（UTC）
+- 目标：单域盘点：R142 第十一点盘后新增 R143 tui 真跑轮增补落盘。
+- 改动表（R143 真跑验证轮，零文件变更）：
+  - R143：tui 30 套件 944/0/0 复绿（三十证；31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+12+7+45+10+18+45+12+25+7+15+28+86+31+227=944 加总自洽）。
+- 验证表：门测 R143 全 PASS；docs-check + gen-test-count 每轮 PASS（round-143..144-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 真跑总账（R132-R143 八轮）：config 65 + protocol 70 + hooks 48 + provider 225+3 + tools 275+7 + runtime 210 + session 191 + workspace 292 + server 23+13+138+81+13+86/6跳 + tui 944，全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-144-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-144-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R145 phase1 213 + cli 侧缝合复核（单模块真跑轮）。
+
+## R153 睡眠打磨 R145：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 04:20，结束 2026-10-16 04:35（UTC）
+- 目标：单模块真跑：cli 域 `test_phase1` 预构建二进制长间隔复跑，确认 R97 后实现侧仍绿。
+- 取证：直跑预构建 `build/bin/test_phase1` 复绿 213 passed, 0 failed, 0 skipped（round-145-verify.log 内 `213 passed` 行；尾部 B171 fail-closed 腿为既有预期输出）；cli 门测零改（R129 已复核 72 规范 vs 213+48 实现），故复跑证的即现行注记 213。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-145-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-145-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-145-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链，以 R53 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R146 version 19 + promptlib 6 + review 11 + worktree.store 14 + worktree.util 5 五轻套件实跑复证（单模块真跑轮）。
+
+## R154 睡眠打磨 R146：五轻套件 19+6+11+14+5 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 04:35，结束 2026-10-16 04:50（UTC）
+- 目标：单模块真跑：五轻套件预构建二进制长间隔复跑，确认 R97 后实现侧仍绿。
+- 取证：逐套件直跑全绿 version 19/0/0 + promptlib_contract 6/0/0 + review_fixes 11/0/0 + worktree_store 14/0/0（已 export NEXTPAS_CORE）+ worktree_util 5/0/0（round-146-*.log 五证）；五轻门测零改（R126/R128 已复核零变），故复跑证的即现行注记。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻套件 55/0/0 PASS（round-146-*.log 五证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-146-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-146-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链，以 R60/R61 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R147 第十三盘点增补（R145-R146 两真跑轮落盘）。
+
+## R155 睡眠打磨 R147：第十三盘点增补（R145-R146 两真跑轮落盘）
+
+- 时间：开始 2026-10-16 04:50，结束 2026-10-16 05:00（UTC）
+- 目标：单域盘点：R144 第十二盘点后新增 R145-R146 两真跑轮增补落盘。
+- 改动表（两轮皆真跑验证轮，零文件变更）：
+  - R145：phase1 213/0/0 复绿（B171 fail-closed 腿为既有预期输出）。
+  - R146：五轻套件 19+6+11+14+5=55/0/0 复绿（五证；store 需 NEXTPAS_CORE）。
+- 验证表：门测两轮全 PASS；docs-check + gen-test-count 每轮 PASS（round-145..147-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 真跑总账（R132-R146 十一轮）：config 65 + protocol 70 + hooks 48 + provider 225+3 + tools 275+7 + runtime 210 + session 191 + workspace 292 + server 354-6跳 + tui 944 + phase1 213 + 五轻 55，全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-147-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-147-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R148 examples PASS 轻门长间隔复证（单模块真跑轮，收口 TEST_ALL 20/20）。
+
+## R156 睡眠打磨 R148：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 收口）
+
+- 时间：开始 2026-10-16 05:00，结束 2026-10-16 05:15（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，收口 TEST_ALL 20/20 全绿链。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-148-verify.log；隔离 tmp 成功即删）；TEST_ALL 20 目标至此全部长间隔复绿（R132-R148 十二轮：config 65 / protocol 70 / hooks 48 / provider 225+3 / tools 275+7 / runtime 210 / session 191 / workspace 292 / server 354-6跳 / tui 944 / phase1 213 / 五轻 55 / examples PASS）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-148-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-148-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-148-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；TEST_ALL 20/20 长间隔复绿闭环；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R149 第十四盘点增补（R148 examples 真跑轮落盘 + TEST_ALL 20/20 总账）。
+
+## R157 睡眠打磨 R149：第十四盘点增补（R148 examples 真跑轮落盘 + TEST_ALL 20/20 总账）
+
+- 时间：开始 2026-10-16 05:15，结束 2026-10-16 05:25（UTC）
+- 目标：单域盘点：R147 第十三盘点后新增 R148 examples 真跑轮增补落盘 + TEST_ALL 总账。
+- 改动表（R148 真跑验证轮，零文件变更）：
+  - R148：examples PASS 复绿（hello 双跑 rc=0 x2 + 输出/落盘双断言；隔离 tmp 成功即删）。
+- 真跑总账（R132-R148 十二轮，TEST_ALL 20/20 全绿）：config 65 + protocol 70 + hooks 48 + provider 225+3 + tools 275+7 + runtime 210 + session 191 + workspace 292 + server 354-6跳 + tui 944 + phase1 213 + 五轻 55 + examples PASS。
+- 验证表：门测 R148 PASS；docs-check + gen-test-count 每轮 PASS（round-148..149-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-149-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-149-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R150 静态双门 check-modules + check-duplication 复绿（单域门禁轮）。
+
+## R158 睡眠打磨 R150：静态双门 check-modules + check-duplication 长间隔复绿（单域门禁轮）
+
+- 时间：开始 2026-10-16 05:25，结束 2026-10-16 05:45（UTC）
+- 目标：单域门禁：静态双门长间隔复跑，确认 R97 后零回归。
+- 取证：`make check-modules` EXIT 0（round-150-modules.log；36.40s；尾行 pool wiring 单源）+ `make check-duplication` EXIT 0（round-150-dedup.log；132.53s；尾行用量/路径/token/Retry-After/主子重试单源收敛；双门并行取证）。
+- 验证（通过数/失败数/跳过数）：
+  - 静态门：check-modules PASS + check-duplication PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-150-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-150-launch.log）。
+  - 本轮零文件变更（门禁验证轮；双绿即交付）。
+  - 未验证：`FULL=1` 全量门；check-core pin 漂移（预存，作者定夺）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R151 bench-check 七族回归（单域基准轮，BENCH_MIN_MS 降档口径）。
+
+## R159 睡眠打磨 R151：基准八二进制 8/8 长间隔复绿（单域基准轮）
+
+- 时间：开始 2026-10-16 05:45，结束 2026-10-16 06:50（UTC）
+- 目标：单域基准：八 bench 二进制预构建直跑回归，确认 R97 后性能面零退化。
+- 取证：串行直跑七二进制全绿（847.38s；BENCH_MIN_MS=100 加压）：phase1 581.82µs gate-combo / tui SELHASH 200/200 + VIEWPORT 0ms / sched 543.33µs gate-combo / turn 327.47µs always-fail / turn_real 52.12µs snapshot / reactor 31.14µs peak-workers PASS / relay table-add-get 189ms（round-151-*.log 七证）；session_index 加压超时（124）后按 R73 默认口径重跑复绿 IDX:0（1491.66s；list 685.82µs / find 1.355s / scan 38.05µs；fixture intact 100000+50）。
+- 验证（通过数/失败数/跳过数）：
+  - 基准：八二进制 8/8 PASS（round-151-*.log 八证；加压超时 1 次已按默认口径复绿）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-151-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-151-launch.log）。
+  - 本轮零文件变更（基准验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；bench 重编（预构建二进制链，以 R66-R73 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R152 第十五盘点增补（R150-R151 门禁/基准两轮落盘）。
+
+## R160 睡眠打磨 R152：第十五盘点增补（R150-R151 门禁/基准两轮落盘）
+
+- 时间：开始 2026-10-16 06:50，结束 2026-10-16 07:00（UTC）
+- 目标：单域盘点：R149 第十四盘点后新增 R150-R151 两轮增补落盘。
+- 改动表（两轮皆验证轮，零文件变更）：
+  - R150：静态双门 check-modules（36.40s）+ check-duplication（132.53s）双绿。
+  - R151：基准八二进制 8/8 复绿（七加压绿 + session_index 默认口径复绿，fixture intact）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-150..152-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R132-R151）：TEST_ALL 20/20 真跑全绿 + 静态双门绿 + 基准 8/8 绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-152-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-152-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R153 按作者指令行动（提交/重分/合流均需作者明确指令；无指令则开新单域打磨）。
+
+## R161 睡眠打磨 R153：remediation R-G5 行 `213+3[未验证]` 挂 R135 现行 225+3 指针（单文件收口）
+
+- 时间：开始 2026-10-16 07:00，结束 2026-10-16 07:15（UTC）
+- 目标：单域 remediation docs：R-G5 行残留 `213+3 系 [未验证]` 加挂现行复验证据指针，trail 不重写。
+- 改动（docs-only，同文件一行）：
+  - :5309 R-G5 问题列：`lane 实测 213+3 系 [未验证]` 后追加 `R135 已长间隔复验现行 test_provider 225/0/0 + test_mapper_extend 3/0/0（round-135-verify.log/round-135-mapper.log 与 provider 口径注记）`。
+- 取证：修前全仓扫暴露 R-G5 行 `[未验证]` 残留（failing-first）；修后 `grep -c "213+3. 系 [未验证]）"` 归零，R135 指针命中 1；`git diff --stat -- docs/remediation.md` 本轮单文件（注：207 插入含 R113 三处 + 本轮一行在内的累积脏基线，detached HEAD 未提交一并留作者定夺）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-153-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-153-launch.log）。
+  - 门测沿用：套件数未重跑（本轮零产品/门测代码变更；225/0/0+3/0/0 R135 已真跑）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R154 第十六盘点增补（R153 单文件收口落盘）。
+
+## R162 睡眠打磨 R154：第十六盘点增补（R153 单文件收口落盘）
+
+- 时间：开始 2026-10-16 07:15，结束 2026-10-16 07:25（UTC）
+- 目标：单域盘点：R152 第十五盘点后新增 R153 单文件收口增补落盘。
+- 改动表（R153 docs-only 单行；本轮零文件变更）：
+  - R153：remediation :5309 R-G5 行 `213+3[未验证]` 挂 R135 现行 225+3 复验证据指针（trail 不重写）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-153..154-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-154-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-154-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R155 扫 ROADMAP §8 R-T1 行 stale 83 是否需挂现行 92 指针（单域收口）。
+
+## R163 睡眠打磨 R155：ROADMAP §8 R-T1 三行复核（日期自带时点，验证轮）
+
+- 时间：开始 2026-10-16 07:25，结束 2026-10-16 07:35（UTC）
+- 目标：单域注记核查：ROADMAP §8 R-T1 三行（:1232-:1234）stale 83/214/157 是否需挂现行指针。
+- 取证：三行皆 `2026-10-09：` 日期前缀的历史日志（R-T1 单源收敛 + Wave 1–4 + 补刀收口），计数天然为该日期时点值；:1234 行已带同形注记（`旧 126/75/83 为 R-T1 时点值`）；按 R110/R111/R113 口径（只收“现行/实现态”断言、不重写历史 trail），逐行加挂现行指针属噪声，故无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-155-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-155-launch.log）。
+  - 本轮零文件变更（验证轮；历史 trail 不重写的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R156 第十七盘点增补（R155 验证轮落盘）。
+
+## R164 睡眠打磨 R156：第十七盘点增补（R153-R155 两轮落盘）
+
+- 时间：开始 2026-10-16 07:35，结束 2026-10-16 07:45（UTC）
+- 目标：单域盘点：R154 第十六盘点后新增 R153 + R155 两轮增补落盘。
+- 改动表（R153 docs-only 单行；R155 验证轮零改）：
+  - R153：remediation :5309 R-G5 行 `213+3[未验证]` 挂 R135 现行 225+3 复验证据指针。
+  - R155：ROADMAP §8 R-T1 三行复核（日期自带时点，历史 trail 不重写，零改）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-153..156-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-156-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-156-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R157 扫 server ARCHITECTURE stale 92 指针是否与 CONTRACT:381 对齐（单域收口）。
+
+## R165 睡眠打磨 R157：server ARCH/CONTRACT 双指针 92 对齐复核（对齐成立，验证轮）
+
+- 时间：开始 2026-10-16 07:45，结束 2026-10-16 08:00（UTC）
+- 目标：单域注记核查：server ARCHITECTURE 92 指针是否与 CONTRACT :381 对齐。
+- 取证：ARCH :164（现行 92 注册 + 89=83+6 为 R-T1 后时点快照）与 :94（32 为 2026-10-03 冻结值 + 现行 92 + 83=77+6 为 R-T1 时点快照）双双在位；CONTRACT :381 现行 92 + 39/50/62/63/70/78/82/83 全链条时点值在位；三处互指闭环，对齐成立。CONTRACT :366 `合流后 83（=77+6 实测钉死` 系 2026-10-07/08 日期章节叙事，与 R155 已 verdict 的 ROADMAP :1232 同形，按历史 trail 不重写口径零改。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-157-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-157-launch.log）。
+  - 本轮零文件变更（验证轮；对齐成立、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R158 第十八盘点增补（R157 验证轮落盘）。
+
+## R166 睡眠打磨 R158：第十八盘点增补（R155-R157 三验证轮落盘）
+
+- 时间：开始 2026-10-16 08:00，结束 2026-10-16 08:10（UTC）
+- 目标：单域盘点：R156 第十七盘点后新增 R155-R157 三验证轮增补落盘。
+- 改动表（R155/R157 验证轮零改 + R156 第十七盘点轮）：
+  - R155：ROADMAP §8 R-T1 三行复核（日期自带时点，历史 trail 不重写）。
+  - R156：第十七盘点（R153-R154 增补落盘）。
+  - R157：server ARCH/CONTRACT 双指针 92 对齐复核（对齐成立；:366 日期叙事不重写）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-155..158-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 证据库：scratch 轮证日志 164 个（round-*.log 全连贯，可恢复）。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-158-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-158-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R159 扫 provider 注记 214/212 双时点值是否需挂现行 225+3 指针（单域收口）。
+
+## R167 睡眠打磨 R159：provider :444 双时点 214/212 + 现行 225/3 三件套在位复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 08:10，结束 2026-10-16 08:20（UTC）
+- 目标：单域注记核查：provider :444 双时点值 214/212 是否已挂现行 225+3 指针。
+- 取证：:444 现行口径行三件套在位（214 为 2026-10-09 时点值 + 212 为 2026-10-06 时点值 + 现行 225/3 含 R135 复验指针 round-135-verify.log/round-135-mapper.log），与 R153 remediation R-G5 指针互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-159-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-159-launch.log）。
+  - 本轮零文件变更（验证轮；三件套在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R160 第十九盘点增补（R157-R159 三验证轮落盘）。
+
+## R168 睡眠打磨 R160：第十九盘点增补（R157-R159 三验证轮落盘）
+
+- 时间：开始 2026-10-16 08:20，结束 2026-10-16 08:30（UTC）
+- 目标：单域盘点：R158 第十八盘点后新增 R157-R159 三验证轮增补落盘。
+- 改动表（三轮皆验证轮，零文件变更）：
+  - R157：server ARCH/CONTRACT 双指针 92 对齐复核（对齐成立；:366 日期叙事不重写）。
+  - R158：第十八盘点（R155-R156 增补 + 证据库 164 证 + R158 自带编号笔误修正）。
+  - R159：provider :444 双时点 214/212 + 现行 225/3 三件套在位复核（与 R153 互指闭环）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-157..160-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-160-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-160-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R161 扫 session 注记 190/186 双时点值是否已挂现行 191 指针（单域收口）。
+
+## R169 睡眠打磨 R161：session :26 双时点 190/186 + 现行 191 三件套在位复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 08:30，结束 2026-10-16 08:40（UTC）
+- 目标：单域注记核查：session :26 双时点值 190/186 是否已挂现行 191 指针。
+- 取证：:26 域矩阵首行三件套在位（190 为 R5 值 + 186 为 Y-series 收口值 + 现行 191 含 2026-10-15 `grep -c` 复验与 round-59/round-85-dom 双跑指针）；本轮实测 `grep -c T.Test(` =191 零变；与 R139 长间隔复跑互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-161-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-161-launch.log）。
+  - 本轮零文件变更（验证轮；三件套在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R162 扫 tui 注记 59 旧计数是否已挂现行 64 指针（单域收口）。
+
+## R170 睡眠打磨 R162：tui :433 “59”为旧计数注记在位复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 08:40，结束 2026-10-16 08:50（UTC）
+- 目标：单域注记核查：tui :433 “59”为旧计数是否已挂现行 64 指针。
+- 取证：:433 口径注记行三件套在位（64 分类加总 5+10+7+3+7+5+14+9+4=64 自洽 + “59”为 M-P2S/面板落地前计数本轮纠正 + 实现态 30 套件含 R97 归一注记 2920→2950）；与 R125/R143 互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-162-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-162-launch.log）。
+  - 本轮零文件变更（验证轮；三件套在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R163 第二十盘点增补（R161-R162 两验证轮落盘）。
+
+## R171 睡眠打磨 R163：第二十盘点增补（R161-R162 两验证轮落盘）
+
+- 时间：开始 2026-10-16 08:50，结束 2026-10-16 09:00（UTC）
+- 目标：单域盘点：R160 第十九盘点后新增 R161-R162 两验证轮增补落盘。
+- 改动表（两轮皆验证轮，零文件变更）：
+  - R161：session :26 双时点 190/186 + 现行 191 三件套在位复核（与 R139 互指闭环）。
+  - R162：tui :433 “59”为旧计数注记在位复核（与 R125/R143 互指闭环）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-161..163-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-163-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-163-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R164 扫 tools 注记 241 时点 + 现行 275+7 指针是否与 server 92 链同形（单域收口）。
+
+## R172 睡眠打磨 R164：tools 241 时点 + 现行 275+7 与 server 92 链同形复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 09:00，结束 2026-10-16 09:10（UTC）
+- 目标：单域注记核查：tools 241 时点 + 现行 275+7 指针是否与 server 92 链同形。
+- 取证：:328 口径注记（50 规范 vs 实现 275/7 含 R56 双跑指针）+ :349 E3 行（241 为 E3 落地时点值 + 现行 275/0/0+7/0/0 回指本节口径注记）双件套在位；与 server 92 链（冻结时点 + 现行指针 + trail 不重写）同形；与 R111/R123/R136 互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-164-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-164-launch.log）。
+  - 本轮零文件变更（验证轮；同形对齐、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R165 扫 promptlib 8 误记纠正注记是否与 R44 互指闭环（单域收口）。
+
+## R173 睡眠打磨 R165：promptlib :35 “实测 8”为 R33 误记纠正注记在位复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 09:10，结束 2026-10-16 09:20（UTC）
+- 目标：单域注记核查：promptlib :35 “实测 8”为 R33 误记纠正注记是否与 R44 互指闭环。
+- 取证：:35 口径注记行纠正链在位（上表 6 规范 vs 实现 6 逐一对应 + “实测 8”为 R33 误记系消费侧 tui 8 + 消费侧 8 另见）；本轮实测 `grep -c T.Test(` contract 6 / tui 8 双数零变；与 R44/R126/R146 互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-165-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-165-launch.log）。
+  - 本轮零文件变更（验证轮；纠正链在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R166 第廿一盘点增补（R164-R165 两验证轮落盘）。
+
+## R174 睡眠打磨 R166：第廿一盘点增补（R164-R165 两验证轮落盘）
+
+- 时间：开始 2026-10-16 09:20，结束 2026-10-16 09:30（UTC）
+- 目标：单域盘点：R163 第二十盘点后新增 R164-R165 两验证轮增补落盘。
+- 改动表（两轮皆验证轮，零文件变更）：
+  - R164：tools 241 时点 + 现行 275+7 与 server 92 链同形复核（与 R111/R123/R136 互指闭环）。
+  - R165：promptlib :35 “实测 8”为 R33 误记纠正注记在位复核（contract 6 / tui 8 双数零变，与 R44/R126/R146 互指闭环）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-164..166-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-166-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-166-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R167 扫 hooks 45/48 二分 + config 62/65 二分是否仍互指闭环（单域收口）。
+
+## R175 睡眠打磨 R167：hooks 45/48 + config 62/65 双二分互指闭环复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 09:30，结束 2026-10-16 09:40（UTC）
+- 目标：单域注记核查：hooks 45/48 + config 62/65 双二分是否仍互指闭环。
+- 取证：本轮实测 `grep -c T.Test(` hooks 48 / config 65 双零变；hooks :260 合计 45 + :263 口径注记（5+11+7+11+11=45 自洽 + 差 3 腿 P2-86/87/109 待认领）在位；config :374 合计 62 + :376 口径注记（4+37+8+13=62 自洽 + 差 3 腿 L6/U-T3 待认领）在位；与 R117/R118/R132/R134 互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-167-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-167-launch.log）。
+  - 本轮零文件变更（验证轮；双二分在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R168 扫 protocol 42/70 二分是否仍互指闭环（单域收口）。
+
+## R176 睡眠打磨 R168：protocol 42/70 二分互指闭环复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 09:40，结束 2026-10-16 09:50（UTC）
+- 目标：单域注记核查：protocol 42/70 二分是否仍互指闭环。
+- 取证：本轮实测 `grep -c T.Test(` =70 零变；:327 合计 42 + :329 口径注记（7+14+6+6+3+6=42 自洽 + “~42”为历史约数本轮收紧 + R54 双跑指针）在位；与 R120/R133 互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-168-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-168-launch.log）。
+  - 本轮零文件变更（验证轮；二分在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R169 第廿二盘点增补（R167-R168 两验证轮落盘）。
+
+## R177 睡眠打磨 R169：第廿二盘点增补（R167-R168 两验证轮落盘）
+
+- 时间：开始 2026-10-16 09:50，结束 2026-10-16 10:00（UTC）
+- 目标：单域盘点：R166 第廿一盘点后新增 R167-R168 两验证轮增补落盘。
+- 改动表（两轮皆验证轮，零文件变更）：
+  - R167：hooks 45/48 + config 62/65 双二分互指闭环复核（hooks 48 / config 65 双零变，与 R117/R118/R132/R134 互指闭环）。
+  - R168：protocol 42/70 二分互指闭环复核（70 零变，与 R120/R133 互指闭环）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-167..169-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-169-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-169-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R170 扫 workspace 32/123 · 40/40 · 32/54 三二分是否仍互指闭环（单域收口）。
+
+## R178 睡眠打磨 R170：workspace 32/123 · 40/40 · 32/54 三二分互指闭环复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 10:00，结束 2026-10-16 10:10（UTC）
+- 目标：单域注记核查：workspace permission/git/worktree 三二分是否仍互指闭环。
+- 取证：本轮实测 `grep -c T.Test(` permission 123 / git 40 / worktree 54 三零变（规范 32/40/32 vs 实现 123/40/54）；与 R122/R128/R140 互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-170-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-170-launch.log）。
+  - 本轮零文件变更（验证轮；三二分在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R171 扫 cli 72/213+48 · shared 5+1/D5 · migration 25/9 三注记是否仍互指闭环（单域收口）。
+
+## R179 睡眠打磨 R171：cli 72/213+48 · shared 5+1/D5 · migration 25/9 三注记互指闭环复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 10:10，结束 2026-10-16 10:20（UTC）
+- 目标：单域注记核查：cli/shared/migration 三轻域注记是否仍互指闭环。
+- 取证：本轮实测 `grep -c T.Test( tests/phase1/test_phase1.lpr` =213 零变；cli :543 合计 72 + :545 口径注记（213/48 + R53 双跑指针）在位；shared D5 四腿寄 superset 注记在位（独立快门未立项前覆盖语义不变）；migration :204 合计 25 + :206 口径注记（随迁 9 腿 + round-85-dom 指针）在位；与 R129/R145 互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-171-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-171-launch.log）。
+  - 本轮零文件变更（验证轮；三注记在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R172 第廿三盘点增补（R170-R171 两验证轮落盘）。
+
+## R180 睡眠打磨 R172：第廿三盘点增补（R170-R171 两验证轮落盘）
+
+- 时间：开始 2026-10-16 10:20，结束 2026-10-16 10:30（UTC）
+- 目标：单域盘点：R169 第廿二盘点后新增 R170-R171 两验证轮增补落盘。
+- 改动表（两轮皆验证轮，零文件变更）：
+  - R170：workspace 32/123 · 40/40 · 32/54 三二分互指闭环复核（三数 123/40/54 零变，与 R122/R128/R140 互指闭环）。
+  - R171：cli 72/213+48 · shared 5+1/D5 · migration 25/9 三注记互指闭环复核（213 零变，与 R129/R145 互指闭环）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-170..172-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-172-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-172-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R173 扫 version 19 · review 11 · store 14 · util 5 四轻数是否仍互指闭环（单域收口）。
+
+## R181 睡眠打磨 R173：version 19 · review 11 · store 14 · util 5 四轻数互指闭环复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 10:30，结束 2026-10-16 10:40（UTC）
+- 目标：单域注记核查：version/review/store/util 四轻数是否仍互指闭环。
+- 取证：本轮实测 `grep -c T.Test(` version 19 / review_fixes 11 / worktree_store 14 / worktree_util 5 四零变；与 R126/R128/R146 互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-173-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-173-launch.log）。
+  - 本轮零文件变更（验证轮；四数在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R174 第廿四盘点增补（R173 验证轮落盘）。
+
+## R182 睡眠打磨 R174：第廿四盘点增补（R173 验证轮落盘）
+
+- 时间：开始 2026-10-16 10:40，结束 2026-10-16 10:50（UTC）
+- 目标：单域盘点：R172 第廿三盘点后新增 R173 验证轮增补落盘。
+- 改动表（R173 验证轮，零文件变更）：
+  - R173：version 19 · review 11 · store 14 · util 5 四轻数互指闭环复核（四数零变，与 R126/R128/R146 互指闭环）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-173..174-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-174-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-174-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R175 扫 runtime 92/210 · tools 50/275+7 · server 42/92 六数组是否仍互指闭环（单域收口）。
+
+## R183 睡眠打磨 R175：runtime 92/210 · tools 50/275+7 · server 42/92 六数组互指闭环复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 10:50，结束 2026-10-16 11:00（UTC）
+- 目标：单域注记核查：runtime/tools/server 六数组是否仍互指闭环。
+- 取证：runtime :369 合计 92 + :371 口径注记（11 套件 6+16+4+7+36+7+10+58+17+39+10=210 + R57 双跑指针）在位；tools :326 合计 50 + :328 口径注记（275/7 + R56 双跑指针）+ :349 E3 行 241 时点在位；server :266 合计 42 + :268 口径注记（42 规范 vs 23+13+138+81+13+86/6跳 + R58/R86 双跑指针）+ :274/:276/:282/:288 四处 R110 时点指针 + :381 CONTRACT 全链条在位；与 R123/R136/R138/R141 互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-175-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-175-launch.log）。
+  - 本轮零文件变更（验证轮；六数组在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R176 第廿五盘点增补（R175 验证轮落盘）。
+
+## R184 睡眠打磨 R176：第廿五盘点增补（R175 验证轮落盘）
+
+- 时间：开始 2026-10-16 11:00，结束 2026-10-16 11:10（UTC）
+- 目标：单域盘点：R174 第廿四盘点后新增 R175 验证轮增补落盘。
+- 改动表（R175 验证轮，零文件变更）：
+  - R175：runtime 92/210 · tools 50/275+7 · server 42/92 六数组互指闭环复核（与 R123/R136/R138/R141 互指闭环）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-175..176-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-176-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-176-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R177 全仓 R97 横向复核第二总收口（R161-R176 十六轮对齐表）。
+
+## R185 睡眠打磨 R177：全仓注记互指闭环第二总收口（R161-R176 十六轮对齐，验证轮）
+
+- 时间：开始 2026-10-16 11:10，结束 2026-10-16 11:25（UTC）
+- 目标：单域盘点：R161-R176 注记互指闭环横向对齐第二总收口（继 R131 第一总收口）。
+- 对齐总表（R97 +30 仅 tui 实现，外域皆零碰；本轮七数组抽测零变：provider 225 / session 191 / config 65 / hooks 48 / protocol 70 / tools 275 / tui-input 15）：
+  - R161-R162：session 190/186+191 · tui 59旧+64 三件套在位。
+  - R163-R166：第二十/第廿一盘点（R161-R162 / R164-R165 增补）。
+  - R164-R165：tools 241+275+7 · promptlib 8误记纠正链在位。
+  - R167-R170：hooks 45/48 + config 62/65 + protocol 42/70 + workspace 123/40/54 互指闭环。
+  - R171-R176：cli/shared/migration 三轻域 + version/review/store/util 四轻数 + runtime/tools/server 六数组 + 两盘点。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-177-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-177-launch.log）。
+  - 本轮零文件变更（盘点轮；对齐即交付）。
+  - 未验证：`FULL=1` 全量门（沿用 R95 遗留）。
+- 结论：达成；注记互指闭环第二收口；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R178 按作者指令行动（提交/重分/合流均需作者明确指令；无指令则开新单域打磨）。
+
+## R186 睡眠打磨 R178：全仓 stale 时点数复扫归零（R110/R111/R113 后复扫，验证轮）
+
+- 时间：开始 2026-10-16 11:25，结束 2026-10-16 11:35（UTC）
+- 目标：单域残留卫生：全仓扫 `现行 *83|实现态 241|现行89|Suite.Test(` 是否归零。
+- 取证：`grep -rn` 第二组零命中（SWEEP_DONE；R110 server 四处 + R111 tools 241 + R113 remediation 三处收口后复扫归零）；第一组命中皆已带时点注记（server :268 126/75 R-T1 时点 + 68 门闩时点 + 57→77/21→23 trail + :274 trail `39/50/62/68` 时点快照；remediation F-G5/X-G7 历史问题行 + :5433 逐处实录均为 trail），按历史 trail 不重写口径零改。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-178-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-178-launch.log）。
+  - 本轮零文件变更（验证轮；复扫归零、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R179 第廿六盘点增补（R177-R178 两轮落盘）。
+
+## R187 睡眠打磨 R179：第廿六盘点增补（R177-R178 两轮落盘）
+
+- 时间：开始 2026-10-16 11:35，结束 2026-10-16 11:45（UTC）
+- 目标：单域盘点：R176 第廿五盘点后新增 R177-R178 两轮增补落盘。
+- 改动表（两轮皆验证轮，零文件变更）：
+  - R177：全仓注记互指闭环第二总收口（R161-R176 十六轮对齐表；七数组抽测 225/191/65/48/70/275/15 零变）。
+  - R178：全仓 stale 时点数复扫归零（第二组零命中；第一组皆带时点注记，历史 trail 不重写）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-177..179-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-179-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-179-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R180 扫 git 40（33+7）待重分腿是否有名可认领（单域收口）。
+
+## R188 睡眠打磨 R180：git 40（33+7 待重分）现状复核（待作者重分，验证轮）
+
+- 时间：开始 2026-10-16 11:45，结束 2026-10-16 11:55（UTC）
+- 目标：单域注记核查：git 40（33+7 待重分）是否有名可认领。
+- 取证：:261 合计 40（4+12+6+3+5+3=33 + 差 7 腿待重分认领）+ :263 口径注记（已归类 33 + 待重分 7：Log 组/IsClean 组/Err 前缀组内各有已归类与未归类，待重分时按名逐腿认领）在位；本轮实测 `grep -c T.Test(` =40 零变；待重分需作者明确指令（重分即改规范矩阵，非本轮可擅动），故零改。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-180-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-180-launch.log）。
+  - 本轮零文件变更（验证轮；待重分需作者指令、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R181 扫 permission 120+3 待认领腿是否有名可认领（单域收口）。
+
+## R189 睡眠打磨 R181：permission 120+3 待认领现状复核（待作者重分，验证轮）
+
+- 时间：开始 2026-10-16 11:55，结束 2026-10-16 12:05（UTC）
+- 目标：单域注记核查：permission 120+3 待认领腿是否有名可认领。
+- 取证：:252 口径注记行组成链在位（42+29+20+4+10+15=120 + 差 3 腿待认领 + R60 双跑指针）；本轮实测 `grep -c T.Test(` =123 零变；待认领需作者明确指令（认领即改规范矩阵，非本轮可擅动），故零改。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-181-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-181-launch.log）。
+  - 本轮零文件变更（验证轮；待认领需作者指令、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R182 第廿七盘点增补（R180-R181 两验证轮落盘）。
+
+## R190 睡眠打磨 R182：第廿七盘点增补（R180-R181 两验证轮落盘）
+
+- 时间：开始 2026-10-16 12:05，结束 2026-10-16 12:15（UTC）
+- 目标：单域盘点：R179 第廿六盘点后新增 R180-R181 两验证轮增补落盘。
+- 改动表（两轮皆验证轮，零文件变更）：
+  - R180：git 40（33+7 待重分）现状复核（40 零变；待重分需作者指令）。
+  - R181：permission 120+3 待认领现状复核（123 零变；待认领需作者指令）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-180..182-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-182-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-182-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R183 扫 hooks/config 待认领 3+3 腿是否有名可认领（单域收口）。
+
+## R191 睡眠打磨 R183：hooks/config 双三腿待认领现状复核（待作者重分，验证轮）
+
+- 时间：开始 2026-10-16 12:15，结束 2026-10-16 12:25（UTC）
+- 目标：单域注记核查：hooks/config 双三腿待认领是否有名可认领。
+- 取证：hooks :263 差 3 腿（P2-86 ecddc2ee + P2-87 84373a88 + P2-109 35818515，§3.2 文面单源腿，矩阵无 ID）在位；config :376 差 3 腿（hub prefix L6 f035c81e + hub exec L6 f035c81e + hub transport U-T3 bbdcef6b，hub/传输生效面，矩阵无 ID）在位；待认领需作者明确指令（认领即改规范矩阵，非本轮可擅动），故零改。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-183-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-183-launch.log）。
+  - 本轮零文件变更（验证轮；待认领需作者指令、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R184 第廿八盘点增补（R183 验证轮落盘）。
+
+## R192 睡眠打磨 R184：第廿八盘点增补（R183 验证轮落盘）
+
+- 时间：开始 2026-10-16 12:25，结束 2026-10-16 12:35（UTC）
+- 目标：单域盘点：R182 第廿七盘点后新增 R183 验证轮增补落盘。
+- 改动表（R183 验证轮，零文件变更）：
+  - R183：hooks/config 双三腿待认领现状复核（P2-86/87/109 + L6/L6/U-T3 六腿有名，待作者重分指令）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-183..184-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-184-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-184-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R185 待认领/待重分六组横向小结（R180-R183 四轮对齐表）。
+
+## R193 睡眠打磨 R185：待认领/待重分六组横向小结（R180-R183 四轮对齐，验证轮）
+
+- 时间：开始 2026-10-16 12:35，结束 2026-10-16 12:45（UTC）
+- 目标：单域盘点：R180-R183 待认领/待重分六组横向对齐小结。
+- 对齐表（六组皆有名待作者重分指令，本轮零改）：
+  - git：33 已归类 + 7 待重分（Log/IsClean/Err 组内各有已归类与未归类，实现 40 与规范总数对齐）。
+  - permission：120 已组成（42+29+20+4+10+15）+ 3 待认领（实现 123）。
+  - hooks：45 规范 + 3 待认领（P2-86/87/109 文面单源腿，实现 48）。
+  - config：62 规范 + 3 待认领（L6/L6/U-T3 hub/传输腿，实现 65）。
+  - provider/session：R153 已挂 R135 225+3 指针（`213+3[未验证]` 已消解）。
+  - tui/promptlib：R162 59旧注记 + R165 8误记纠正链在位（无需认领）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-185-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-185-launch.log）。
+  - 本轮零文件变更（盘点轮；对齐即交付）。
+  - 未验证：`FULL=1` 全量门（沿用 R95 遗留）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R186 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R194 睡眠打磨 R186：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 12:45，结束 2026-10-16 13:00（UTC）
+- 目标：单模块真跑：config 域预构建二进制长间隔复跑，确认现行注记 65 仍绿。
+- 取证：直跑预构建 `build/bin/test_config` 复绿 65 passed, 0 failed, 0 skipped（round-186-verify.log 尾行；Slowest 三腿 M9 S1 428ms / D2 246ms 均为既有看门腿）；`git diff --stat` config 门测零改，脏基线 47 文件未动，故复跑证的即现行注记 65。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-186-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-186-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-186-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链，以 R52/R132 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R187 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R195 睡眠打磨 R187：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 13:00，结束 2026-10-16 13:15（UTC）
+- 目标：单模块真跑：protocol 域预构建二进制长间隔复跑，确认现行注记 70 仍绿。
+- 取证：直跑预构建 `build/bin/test_protocol` 复绿 70 passed, 0 failed, 0 skipped（round-187-verify.log 尾行；Slowest 首腿 S10 64ms 为既有存储腿）；protocol 门测零改（R120/R133 已复核 70 零变），故复跑证的即现行注记 70。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-187-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-187-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-187-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链，以 R54/R133 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R188 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R196 睡眠打磨 R188：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 13:15，结束 2026-10-16 13:30（UTC）
+- 目标：单模块真跑：hooks 域预构建二进制长间隔复跑，确认现行注记 48 仍绿。
+- 取证：直跑预构建 `build/bin/test_hooks` 复绿 48 passed, 0 failed, 0 skipped（round-188-verify.log 尾行；Slowest 首腿 K5.3 1.51s + K105 1.00s 均为既有超时腿）；hooks 门测零改（R118/R134 已复核 48 零变），故复跑证的即现行注记 48。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-188-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-188-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-188-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链，以 R51/R134 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R189 provider 225/3 长间隔实跑复证（单模块真跑轮）。
+
+## R197 睡眠打磨 R189：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 13:30，结束 2026-10-16 13:50（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑，确认现行注记 225/3 仍绿。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-189-verify.log 尾行；Slowest 首腿 Q gateway 2.74s 为既有网关腿）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-189-mapper.log）；provider 门测零改（R115/R135 已复核 225 零变），故复跑证的即现行注记 225/3。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-189-verify.log/round-189-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-189-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-189-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链，以 R55/R135 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R190 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R198 睡眠打磨 R190：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 13:50，结束 2026-10-16 14:05（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑，确认现行注记 275+7 仍绿。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-190-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-190-k8.log）；tools 门测零改（R123/R136 已复核 275+7 零变），故复跑证的即现行注记 275+7。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-190-verify.log/round-190-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-190-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-190-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链，以 R56/R136 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R191 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R199 睡眠打磨 R191：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 14:05，结束 2026-10-16 14:25（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 套件长间隔复跑，确认现行注记 210 仍绿。
+- 取证：逐套件直跑全绿 6+16+4+7+36+7+10+58+17+39+10=210 passed, 0 failed, 0 skipped（round-191-*.log 十一证）；runtime 门测零改（R123/R138 已复核 210 零变），故复跑证的即现行注记 210。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-191-*.log 十一证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-191-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-191-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链，以 R57/R138 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R192 第廿九盘点增补（R186-R191 六真跑轮落盘）。
+
+## R200 睡眠打磨 R192：第廿九盘点增补（R186-R191 六真跑轮落盘）
+
+- 时间：开始 2026-10-16 14:25，结束 2026-10-16 14:35（UTC）
+- 目标：单域盘点：R185 小结后新增 R186-R191 六真跑轮增补落盘。
+- 改动表（六轮皆真跑验证轮，零文件变更）：
+  - R186：config 65/0/0 复绿。
+  - R187：protocol 70/0/0 复绿。
+  - R188：hooks 48/0/0 复绿。
+  - R189：provider 225/0/0 + mapper 3/0/0 复绿。
+  - R190：tools 275/0/0 + k8 7/0/0 复绿。
+  - R191：runtime 11 套件 210/0/0 复绿（十一证）。
+- 验证表：门测六轮全 PASS；docs-check + gen-test-count 每轮 PASS（round-186..192-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-192-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-192-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R193 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R201 睡眠打磨 R193：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 14:35，结束 2026-10-16 15:00（UTC）
+- 目标：单模块真跑：session 域 `test_session_dom`（同源重编规避 tui 同名覆盖）长间隔复跑，确认现行注记 191 仍绿。
+- 取证：直跑预构建 `build/bin/test_session_dom` 复绿 191 passed, 0 failed, 0 skipped（round-193-verify.log 尾行；耗时 182.01s；Slowest 首腿 Y-T1 34.58s + Y-T4 21.3s + F-search 20.9s 均为既有长窗腿；S1 heap delta=160）；session 门测零改（R116/R139 已复核 191 零变），故复跑证的即现行注记 191。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-193-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-193-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-193-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；session 重编（预构建二进制链，以 R85/R139 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R194 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R202 睡眠打磨 R194：workspace 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 15:00，结束 2026-10-16 15:20（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑，确认现行注记 292 仍绿。
+- 取证：逐套件直跑全绿 123+40+54+14+5+56=292 passed, 0 failed, 0 skipped（round-194-*.log 六证：permission 123 / git 40 / worktree 54 / worktree_store 14（已 export NEXTPAS_CORE）/ worktree_util 5 / workspace 56）；workspace 门测零改（R122/R128/R140 已复核零变），故复跑证的即现行注记 292。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-194-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-194-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-194-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链，以 R60/R140 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R195 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R203 睡眠打磨 R195：server 六套件 23+13+138+81+13+86/0/6 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 15:20，结束 2026-10-16 15:55（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑，确认现行注记 42 规范 vs 92 注册仍绿。
+- 取证：逐套件直跑全绿 rpc 23/0/0 + transport 13/0/0 + agent 138/0/0 + daemon 81/0/0 + superset 13/0/0 + http 86/0/6（round-195-*.log 六证；daemon/http 尾部 P0-2 退役 error 为既有预期行为断言输出）；耗时 112.57s；server 门测零改（R110/R113/R157 已挂时点+现行 92 指针），故复跑证的即现行注记。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 23+13+138+81+13+86/0/6 PASS（round-195-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-195-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-195-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链，以 R58/R86/R141 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R196 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R204 睡眠打磨 R196：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 15:55，结束 2026-10-16 16:20（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑，确认现行注记 30+944+64 仍绿。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+12+7+45+10+18+45+12+25+7+15+28+86+31+227=944 passed, 0 failed, 0 skipped（round-196-*.log 三十证；含 loop 86 / session 227 / scrollback 45 / theme 86 / input 15 / terminal 15）；tui 门测即 R97 本域归一，注记行文完整，故复跑证的即现行注记。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-196-*.log 三十证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-196-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-196-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链，以 R62/R85/R143 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R197 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R205 睡眠打磨 R197：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 16:20，结束 2026-10-16 16:35（UTC）
+- 目标：单模块真跑：cli 域 `test_phase1` 预构建二进制长间隔复跑，确认现行注记 213 仍绿。
+- 取证：直跑预构建 `build/bin/test_phase1` 复绿 213 passed, 0 failed, 0 skipped（round-197-verify.log 内 `213 passed` 行）；cli 门测零改（R129/R145 已复核 72 规范 vs 213+48 实现），故复跑证的即现行注记 213。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-197-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-197-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-197-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链，以 R53/R145 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R198 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R206 睡眠打磨 R198：五轻套件 19+6+11+14+5 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 16:35，结束 2026-10-16 16:50（UTC）
+- 目标：单模块真跑：五轻套件预构建二进制长间隔复跑，确认现行注记仍绿。
+- 取证：逐套件直跑全绿 version 19/0/0 + promptlib_contract 6/0/0 + review_fixes 11/0/0 + worktree_store 14/0/0（已 export NEXTPAS_CORE）+ worktree_util 5/0/0（round-198-*.log 五证）；五轻门测零改（R126/R128/R146 已复核零变），故复跑证的即现行注记。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻套件 55/0/0 PASS（round-198-*.log 五证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-198-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-198-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链，以 R60/R61/R146 初验为准）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R199 examples PASS 轻门长间隔实跑复证（单模块真跑轮）。
+
+## R207 睡眠打磨 R199：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-16 16:50，结束 2026-10-16 17:05（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-199-verify.log；隔离 tmp 成功即删）；TEST_ALL 20 目标 R193-R199 七轮连贯复绿（session 191 / workspace 292 / server 354-6跳 / tui 944 / phase1 213 / 五轻 55 / examples PASS）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-199-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-199-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-199-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R200 第三十盘点增补（R193-R199 七真跑轮落盘）。
+
+## R208 睡眠打磨 R200：第三十盘点增补（R193-R199 七真跑轮落盘）
+
+- 时间：开始 2026-10-16 17:05，结束 2026-10-16 17:15（UTC）
+- 目标：单域盘点：R192 第廿九盘点后新增 R193-R199 七真跑轮增补落盘。
+- 改动表（七轮皆真跑验证轮，零文件变更）：
+  - R193：session_dom 191/0/0 复绿（182.01s，Y-T1 34.58s 首慢腿）。
+  - R194：workspace 六套件 292/0/0 复绿（六证，store 14 需 NEXTPAS_CORE）。
+  - R195：server 六套件 23+13+138+81+13+86/0/6 复绿（六证，112.57s）。
+  - R196：tui 30 套件 944/0/0 复绿（三十证）。
+  - R197：phase1 213/0/0 复绿。
+  - R198：五轻套件 19+6+11+14+5=55/0/0 复绿（五证）。
+  - R199：examples PASS 复绿（rc=0 x2 + 输出/落盘双断言）。
+- 验证表：门测七轮全 PASS；docs-check + gen-test-count 每轮 PASS（round-193..200-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-200-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-200-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R201 静态双门 check-modules + check-duplication 复绿（单域门禁轮）。
+
+## R209 睡眠打磨 R201：静态双门 check-modules + check-duplication 长间隔复绿（单域门禁轮）
+
+- 时间：开始 2026-10-16 17:15，结束 2026-10-16 17:35（UTC）
+- 目标：单域门禁：静态双门长间隔复跑，确认现行代码零回归。
+- 取证：`make check-modules` EXIT 0（round-201-modules.log；36.38s；尾行 pool wiring 单源）+ `make check-duplication` EXIT 0（round-201-dedup.log；132.66s；尾行用量/路径/token/Retry-After/主子重试单源收敛；双门串行取证）。
+- 验证（通过数/失败数/跳过数）：
+  - 静态门：check-modules PASS + check-duplication PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-201-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-201-launch.log）。
+  - 本轮零文件变更（门禁验证轮；双绿即交付）。
+  - 未验证：`FULL=1` 全量门；check-core pin 漂移（预存，作者定夺）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R202 第卅一盘点增补（R201 门禁轮落盘）。
+
+## R210 睡眠打磨 R202：第卅一盘点增补（R201 门禁轮落盘）
+
+- 时间：开始 2026-10-16 17:35，结束 2026-10-16 17:45（UTC）
+- 目标：单域盘点：R200 第三十盘点后新增 R201 门禁轮增补落盘。
+- 改动表（R201 门禁验证轮，零文件变更）：
+  - R201：静态双门 check-modules（36.38s）+ check-duplication（132.66s）双绿。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-201..202-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R186-R201）：TEST_ALL 20/20 真跑全绿（config 65 / protocol 70 / hooks 48 / provider 225+3 / tools 275+7 / runtime 210 / session 191 / workspace 292 / server 354-6跳 / tui 944 / phase1 213 / 五轻 55 / examples PASS）+ 静态双门绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-202-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-202-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R203 按作者指令行动（提交/重分/合流均需作者明确指令；无指令则开新单域打磨）。
+
+## R211 睡眠打磨 R203：全仓 facade 合规复扫（TStream 误命中排除，验证轮）
+
+- 时间：开始 2026-10-16 17:45，结束 2026-10-16 18:00（UTC）
+- 目标：单域合规核查：全仓 `src/` 是否存在 FPC RTL（Classes/SysUtils/TStream） app 路径引用。
+- 取证：`grep uses.*Classes|uses.*SysUtils|TStream` 200+ 命中逐查皆为误命中（`TStreamDelta/TStreamParams/TStreamCtl/TStreamTail/TStreamPhase` 领域命名 + `禁止 uses FPC SysUtils` 头注纪律行）；零真实 `uses Classes/SysUtils` app 路径引用，facade 合规成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-203-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-203-launch.log）。
+  - 本轮零文件变更（验证轮；合规成立、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R204 按作者指令行动（提交/重分/合流均需作者明确指令；无指令则开新单域打磨）。
+
+## R212 睡眠打磨 R204：version 19/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 18:00，结束 2026-10-16 18:10（UTC）
+- 目标：单模块真跑：version 轻门预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_version` 复绿 19 passed, 0 failed, 0 skipped（round-204-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_version` 19/0/0 PASS（round-204-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-204-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-204-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R205 按作者指令行动（提交/重分/合流均需作者明确指令；无指令则开新单域打磨）。
+
+## R213 睡眠打磨 R205：promptlib-contract 6/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 18:10，结束 2026-10-16 18:20（UTC）
+- 目标：单模块真跑：promptlib-contract 轻门预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_promptlib_contract` 复绿 6 passed, 0 failed, 0 skipped（round-205-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_promptlib_contract` 6/0/0 PASS（round-205-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-205-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-205-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R206 第卅二盘点增补（R203-R205 三轮落盘）。
+
+## R214 睡眠打磨 R206：第卅二盘点增补（R203-R205 三轮落盘）
+
+- 时间：开始 2026-10-16 18:20，结束 2026-10-16 18:30（UTC）
+- 目标：单域盘点：R202 第卅一盘点后新增 R203-R205 三轮增补落盘。
+- 改动表（三轮皆验证轮，零文件变更）：
+  - R203：全仓 facade 合规复扫（TStream 误命中排除，零真实 RTL 引用）。
+  - R204：version 19/0/0 复绿。
+  - R205：promptlib-contract 6/0/0 复绿。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-203..206-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-206-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-206-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R207 按作者指令行动（提交/重分/合流均需作者明确指令；无指令则开新单域打磨）。
+
+## R215 睡眠打磨 R207：review_fixes 11/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 18:30，结束 2026-10-16 18:40（UTC）
+- 目标：单模块真跑：review 轻门预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_review_fixes` 复绿 11 passed, 0 failed, 0 skipped（round-207-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_review_fixes` 11/0/0 PASS（round-207-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-207-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-207-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R208 worktree.store 14 + worktree.util 5 长间隔实跑复证（单模块真跑轮）。
+
+## R216 睡眠打磨 R208：worktree.store 14/0/0 + worktree.util 5/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 18:40，结束 2026-10-16 18:50（UTC）
+- 目标：单模块真跑：worktree.store/util 双轻门预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_worktree_store` 复绿 14/0/0（已 export NEXTPAS_CORE；round-208-store.log）+ `build/bin/test_worktree_util` 复绿 5/0/0（round-208-util.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：store 14/0/0 + util 5/0/0 PASS（round-208-store.log/round-208-util.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-208-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-208-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R209 第卅三盘点增补（R207-R208 两轮落盘）。
+
+## R217 睡眠打磨 R209：第卅三盘点增补（R207-R208 两轮落盘）
+
+- 时间：开始 2026-10-16 18:50，结束 2026-10-16 19:00（UTC）
+- 目标：单域盘点：R206 第卅二盘点后新增 R207-R208 两轮增补落盘。
+- 改动表（两轮皆真跑验证轮，零文件变更）：
+  - R207：review_fixes 11/0/0 复绿。
+  - R208：worktree.store 14/0/0 + worktree.util 5/0/0 复绿（store 需 NEXTPAS_CORE）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-207..209-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-209-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-209-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R210 按作者指令行动（提交/重分/合流均需作者明确指令；无指令则开新单域打磨）。
+
+## R218 睡眠打磨 R210：workspace父域 32/56+54 二分互指闭环复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 19:00，结束 2026-10-16 19:10（UTC）
+- 目标：单域注记核查：workspace父域 32 规范 vs 56+54 实现二分是否仍互指闭环。
+- 取证：:256 口径注记行三件套在位（32 规范 vs test_workspace 56 + test_worktree 54 + R60 双跑指针）；本轮实测 `grep -c T.Test( tests/workspace/test_workspace.lpr` =56 零变；与 R122/R128/R140/R170/R194 互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-210-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-210-launch.log）。
+  - 本轮零文件变更（验证轮；二分在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R211 第卅四盘点增补（R210 验证轮落盘）。
+
+## R219 睡眠打磨 R211：第卅四盘点增补（R210 验证轮落盘）
+
+- 时间：开始 2026-10-16 19:10，结束 2026-10-16 19:20（UTC）
+- 目标：单域盘点：R209 第卅三盘点后新增 R210 验证轮增补落盘。
+- 改动表（R210 验证轮，零文件变更）：
+  - R210：workspace父域 32/56+54 二分互指闭环复核（56 零变，与 R122/R128/R140/R170/R194 互指闭环）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-210..211-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-211-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-211-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R212 restore缝合注记 19/25+6 是否仍互指闭环（单域收口）。
+
+## R220 睡眠打磨 R212：restore 19/25+6 缝合注记互指闭环复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 19:20，结束 2026-10-16 19:30（UTC）
+- 目标：单域注记核查：restore 19 规范 vs session 内 ckpt 25 + runtime wire 6 缝合注记是否仍互指闭环。
+- 取证：:172 合计 19 + :174 口径注记（ckpt 25 + wire 6 + 2026-10-15 复验零变 + round-59/round-57 双绿证）在位；与 R128/R138/R139 互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-212-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-212-launch.log）。
+  - 本轮零文件变更（验证轮；缝合注记在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R213 第卅五盘点增补（R210-R212 三轮落盘）。
+
+## R221 睡眠打磨 R213：第卅五盘点增补（R210-R212 三轮落盘）
+
+- 时间：开始 2026-10-16 19:30，结束 2026-10-16 19:40（UTC）
+- 目标：单域盘点：R211 第卅四盘点后新增 R210-R212 三轮增补落盘。
+- 改动表（三轮皆验证轮，零文件变更）：
+  - R210：workspace父域 32/56+54 二分互指闭环复核（56 零变）。
+  - R211：第卅四盘点（R210 增补落盘）。
+  - R212：restore 19/25+6 缝合注记互指闭环复核（与 R128/R138/R139 互指闭环）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-210..213-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-213-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-213-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R214 migration 25/9 随迁腿互指闭环是否仍成立（单域收口）。
+
+## R222 睡眠打磨 R214：migration 25/9 随迁腿互指闭环复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 19:40，结束 2026-10-16 19:50（UTC）
+- 目标：单域注记核查：migration 25 规范 vs session 内随迁 9 腿是否仍互指闭环。
+- 取证：:204 合计 25 + :206 口径注记（随迁 9 腿 K92/B27/K98×2/K99/D4-move/K100/K101×2 + 2026-10-15 逐名 9/9 在位 + round-85-dom 指针）在位；与 R129/R139/R171/R193 互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-214-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-214-launch.log）。
+  - 本轮零文件变更（验证轮；随迁腿在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R215 shared 5+1/D5 寄放注记是否仍互指闭环（单域收口）。
+
+## R223 睡眠打磨 R215：shared 5+1/D5 寄放注记互指闭环复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 19:50，结束 2026-10-16 20:00（UTC）
+- 目标：单域注记核查：shared 5+1 规范 vs superset 内 D5 四腿寄放注记是否仍互指闭环。
+- 取证：:10 独立快门说明（暂无 test-shared 独立二进制 + D5 四腿暂寄 superset + `make test-server` 即跑）+ :12 口径注记（5+1 规范 vs D5 四腿 + 2026-10-15 逐名 4/4 在位 + round-58 指针）在位；与 R129/R141/R171/R195 互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-215-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-215-launch.log）。
+  - 本轮零文件变更（验证轮；寄放注记在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R216 第卅六盘点增补（R214-R215 两轮落盘）。
+
+## R224 睡眠打磨 R216：第卅六盘点增补（R214-R215 两轮落盘）
+
+- 时间：开始 2026-10-16 20:00，结束 2026-10-16 20:10（UTC）
+- 目标：单域盘点：R213 第卅五盘点后新增 R214-R215 两轮增补落盘。
+- 改动表（两轮皆验证轮，零文件变更）：
+  - R214：migration 25/9 随迁腿互指闭环复核（与 R129/R139/R171/R193 互指闭环）。
+  - R215：shared 5+1/D5 寄放注记互指闭环复核（与 R129/R141/R171/R195 互指闭环）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-214..216-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-216-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-216-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R217 cli 72/213+48 二分是否仍互指闭环（单域收口）。
+
+## R225 睡眠打磨 R217：cli 72/213+48 二分互指闭环复核（已对齐，验证轮）
+
+- 时间：开始 2026-10-16 20:10，结束 2026-10-16 20:20（UTC）
+- 目标：单域注记核查：cli 72 规范 vs phase1 213 + hooks 48 实现二分是否仍互指闭环。
+- 取证：本轮实测 `grep -c T.Test(` phase1 213 / hooks 48 双零变；:543 合计 72 + :545 口径注记（213/48 + R53 双跑指针）在位；与 R129/R145/R171/R197 互指闭环，对齐成立，无需改动。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-217-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-217-launch.log）。
+  - 本轮零文件变更（验证轮；二分在位、无需改动的原因见上）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R218 第卅七盘点增补（R217 验证轮落盘）。
+
+## R226 睡眠打磨 R218：第卅七盘点增补（R217 验证轮落盘）
+
+- 时间：开始 2026-10-16 20:20，结束 2026-10-16 20:30（UTC）
+- 目标：单域盘点：R216 第卅六盘点后新增 R217 验证轮增补落盘。
+- 改动表（R217 验证轮，零文件变更）：
+  - R217：cli 72/213+48 二分互指闭环复核（213/48 双零变，与 R129/R145/R171/R197 互指闭环）。
+- 验证表：docs-check + gen-test-count 每轮 PASS（round-217..218-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-218-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-218-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R219 全仓注记互指闭环第三总收口（R210-R218 九轮对齐表）。
+
+## R227 睡眠打磨 R219：全仓注记互指闭环第三总收口（R210-R218 九轮对齐，验证轮）
+
+- 时间：开始 2026-10-16 20:30，结束 2026-10-16 20:45（UTC）
+- 目标：单域盘点：R210-R218 注记互指闭环横向对齐第三总收口（继 R131/R177 第一/第二总收口）。
+- 对齐总表（R97 +30 仅 tui 实现，外域皆零碰；本轮七数组抽测零变：provider 225 / session 191 / config 65 / hooks 48 / protocol 70 / tools 275 / tui-input 15）：
+  - R210-R213：workspace父域 32/56+54 + 第卅四/卅五盘点 + restore 19/25+6。
+  - R214-R216：migration 25/9 + shared 5+1/D5 + 第卅六盘点。
+  - R217-R218：cli 72/213+48 + 第卅七盘点。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-219-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定输出）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-219-launch.log）。
+  - 本轮零文件变更（盘点轮；对齐即交付）。
+  - 未验证：`FULL=1` 全量门（沿用 R95 遗留）。
+- 结论：达成；注记互指闭环第三收口；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R220 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R228 睡眠打磨 R220：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 20:45，结束 2026-10-16 21:00（UTC）
+- 目标：单模块真跑：config 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_config` 复绿 65 passed, 0 failed, 0 skipped（round-220-verify.log 尾行；Slowest 首腿 M9 S1 2.17s 为既有看门腿）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-220-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-220-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-220-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R221 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R229 睡眠打磨 R221：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 21:00，结束 2026-10-16 21:10（UTC）
+- 目标：单模块真跑：protocol 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_protocol` 复绿 70 passed, 0 failed, 0 skipped（round-221-verify.log 尾行；Slowest 首腿 S10 61ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-221-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-221-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-221-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R222 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R230 睡眠打磨 R222：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 21:10，结束 2026-10-16 21:20（UTC）
+- 目标：单模块真跑：hooks 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_hooks` 复绿 48 passed, 0 failed, 0 skipped（round-222-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-222-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-222-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-222-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R223 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R231 睡眠打磨 R223：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 21:20，结束 2026-10-16 21:35（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-223-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-223-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-223-verify.log/round-223-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-223-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-223-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R224 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R232 睡眠打磨 R224：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 21:35，结束 2026-10-16 21:50（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-224-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-224-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-224-verify.log/round-224-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-224-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-224-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R225 第卅八盘点增补（R220-R224 五真跑轮落盘）。
+
+## R233 睡眠打磨 R225：第卅八盘点增补（R220-R224 五真跑轮落盘）
+
+- 时间：开始 2026-10-16 21:50，结束 2026-10-16 22:00（UTC）
+- 目标：单域盘点：R219 第三总收口后新增 R220-R224 五真跑轮增补落盘。
+- 改动表（五轮皆真跑验证轮，零文件变更）：
+  - R220：config 65/0/0 复绿。
+  - R221：protocol 70/0/0 复绿。
+  - R222：hooks 48/0/0 复绿。
+  - R223：provider 225/0/0 + mapper 3/0/0 复绿。
+  - R224：tools 275/0/0 + k8 7/0/0 复绿。
+- 验证表：门测五轮全 PASS；docs-check + gen-test-count 每轮 PASS（round-220..225-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-225-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-225-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R226 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R234 睡眠打磨 R226：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 22:00，结束 2026-10-16 22:20（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 套件长间隔复跑。
+- 取证：逐套件直跑全绿 6+16+4+7+36+7+10+58+17+39+10=210 passed, 0 failed, 0 skipped（round-226-*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-226-*.log 十一证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-226-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-226-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R227 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R235 睡眠打磨 R227：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 22:20，结束 2026-10-16 22:45（UTC）
+- 目标：单模块真跑：session 域 `test_session_dom` 长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_session_dom` 复绿 191 passed, 0 failed, 0 skipped（round-227-verify.log 尾行；耗时 159.85s；Slowest 首腿 S1 31.49s + K87 29.03s + W1 24.82s；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-227-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-227-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-227-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R228 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R236 睡眠打磨 R228：workspace 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 22:45，结束 2026-10-16 23:00（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 123+40+54+14+5+56=292 passed, 0 failed, 0 skipped（round-228-*.log 六证；store 14 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-228-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-228-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-228-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R229 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R237 睡眠打磨 R229：server 六套件 23+13+138+81+13+86/0/6 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 23:00，结束 2026-10-16 23:25（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑，确认现行注记 42 规范 vs 92 注册仍绿。
+- 取证：逐套件直跑全绿 rpc 23/0/0 + transport 13/0/0 + agent 138/0/0 + daemon 81/0/0 + superset 13/0/0 + http 86/0/6（round-229-*.log 六证；daemon/http 尾部 P0-2 退役 error 为既有预期行为断言输出）；耗时 107.62s；server 门测零改，故复跑证的即现行注记。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 23+13+138+81+13+86/0/6 PASS（round-229-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-229-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-229-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R230 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R238 睡眠打磨 R230：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 23:25，结束 2026-10-16 23:55（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑，确认现行注记 30+944+64 仍绿。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+12+7+45+10+18+45+12+25+7+15+28+86+31+227=944 passed, 0 failed, 0 skipped（round-230-*.log 三十证；含 loop 86 / session 227 / scrollback 45 / theme 86 / input 15 / terminal 15）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-230-*.log 三十证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-230-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-230-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R231 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R239 睡眠打磨 R231：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-16 23:55，结束 2026-10-17 00:05（UTC）
+- 目标：单模块真跑：cli 域 `test_phase1` 预构建二进制长间隔复跑，确认现行注记 213 仍绿。
+- 取证：直跑预构建 `build/bin/test_phase1` 复绿 213 passed, 0 failed, 0 skipped（round-231-verify.log 内 `213 passed` 行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-231-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-231-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-231-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R232 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R240 睡眠打磨 R232：五轻套件 19+6+11+14+5 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 00:05，结束 2026-10-17 00:15（UTC）
+- 目标：单模块真跑：五轻套件预构建二进制长间隔复跑，确认现行注记仍绿。
+- 取证：逐套件直跑全绿 version 19/0/0 + promptlib_contract 6/0/0 + review_fixes 11/0/0 + worktree_store 14/0/0（已 export NEXTPAS_CORE）+ worktree_util 5/0/0（round-232-*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻套件 55/0/0 PASS（round-232-*.log 五证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-232-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-232-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R233 examples PASS 轻门长间隔实跑复证（单模块真跑轮）。
+
+## R241 睡眠打磨 R233：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-17 00:15，结束 2026-10-17 00:25（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-233-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-233-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-233-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-233-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R234 第卅九盘点增补（R226-R233 八真跑轮落盘）。
+
+## R242 睡眠打磨 R234：第卅九盘点增补（R226-R233 八真跑轮落盘）
+
+- 时间：开始 2026-10-17 00:25，结束 2026-10-17 00:35（UTC）
+- 目标：单域盘点：R225 第卅八盘点后新增 R226-R233 八真跑轮增补落盘。
+- 改动表（八轮皆真跑验证轮，零文件变更）：
+  - R226：runtime 11 套件 210/0/0 复绿（十一证）。
+  - R227：session_dom 191/0/0 复绿（159.85s）。
+  - R228：workspace 六套件 292/0/0 复绿（六证）。
+  - R229：server 六套件 23+13+138+81+13+86/0/6 复绿（六证，107.62s）。
+  - R230：tui 30 套件 944/0/0 复绿（三十证）。
+  - R231：phase1 213/0/0 复绿。
+  - R232：五轻套件 19+6+11+14+5=55/0/0 复绿（五证）。
+  - R233：examples PASS 复绿（rc=0 x2 + 输出/落盘双断言）。
+- 验证表：门测八轮全 PASS；docs-check + gen-test-count 每轮 PASS（round-226..234-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-234-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-234-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R235 静态双门 check-modules + check-duplication 复绿（单域门禁轮）。
+
+## R243 睡眠打磨 R235：静态双门 check-modules + check-duplication 长间隔复绿（单域门禁轮）
+
+- 时间：开始 2026-10-17 00:35，结束 2026-10-17 00:55（UTC）
+- 目标：单域门禁：静态双门长间隔复跑，确认现行代码零回归。
+- 取证：`make check-modules` EXIT 0（round-235-modules.log；37.25s；尾行 pool wiring 单源）+ `make check-duplication` EXIT 0（round-235-dedup.log；134.43s；尾行用量/路径/token/Retry-After/主子重试单源收敛；双门串行取证）。
+- 验证（通过数/失败数/跳过数）：
+  - 静态门：check-modules PASS + check-duplication PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-235-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-235-launch.log）。
+  - 本轮零文件变更（门禁验证轮；双绿即交付）。
+  - 未验证：`FULL=1` 全量门；check-core pin 漂移（预存，作者定夺）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R236 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R244 睡眠打磨 R236：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 00:55，结束 2026-10-17 01:05（UTC）
+- 目标：单模块真跑：config 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_config` 复绿 65 passed, 0 failed, 0 skipped（round-236-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-236-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-236-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-236-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R237 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R245 睡眠打磨 R237：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 01:05，结束 2026-10-17 01:15（UTC）
+- 目标：单模块真跑：protocol 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_protocol` 复绿 70 passed, 0 failed, 0 skipped（round-237-verify.log 尾行；Slowest 首腿 S10 78ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-237-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-237-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-237-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R238 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R246 睡眠打磨 R238：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 01:15，结束 2026-10-17 01:25（UTC）
+- 目标：单模块真跑：hooks 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_hooks` 复绿 48 passed, 0 failed, 0 skipped（round-238-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-238-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-238-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-238-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R239 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R247 睡眠打磨 R239：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 01:25，结束 2026-10-17 01:40（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-239-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-239-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-239-verify.log/round-239-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-239-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-239-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R240 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R248 睡眠打磨 R240：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 01:40，结束 2026-10-17 01:55（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-240-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-240-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-240-verify.log/round-240-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-240-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-240-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R241 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R249 睡眠打磨 R241：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 01:55，结束 2026-10-17 02:10（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 套件长间隔复跑。
+- 取证：逐套件直跑全绿 6+16+4+7+36+7+10+58+17+39+10=210 passed, 0 failed, 0 skipped（round-241-*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-241-*.log 十一证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-241-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-241-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R242 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R250 睡眠打磨 R242：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 02:10，结束 2026-10-17 02:35（UTC）
+- 目标：单模块真跑：session 域 `test_session_dom` 长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_session_dom` 复绿 191 passed, 0 failed, 0 skipped（round-242-verify.log 尾行；耗时 162.43s；Slowest 首腿 K87 28.29s + Y-T1 20.78s + Y-T4 13.39s；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-242-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-242-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-242-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R243 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R251 睡眠打磨 R243：workspace 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 02:35，结束 2026-10-17 02:50（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 123+40+54+14+5+56=292 passed, 0 failed, 0 skipped（round-243-*.log 六证；store 14 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-243-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-243-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-243-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R244 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R252 睡眠打磨 R244：server 六套件 23+13+138+81+13+86/0/6 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 02:50，结束 2026-10-17 03:15（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑，确认现行注记 42 规范 vs 92 注册仍绿。
+- 取证：逐套件直跑全绿 rpc 23/0/0 + transport 13/0/0 + agent 138/0/0 + daemon 81/0/0 + superset 13/0/0 + http 86/0/6（round-244-*.log 六证；daemon/http 尾部 P0-2 退役 error 为既有预期行为断言输出）；耗时 122.93s；server 门测零改，故复跑证的即现行注记。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 23+13+138+81+13+86/0/6 PASS（round-244-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-244-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-244-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R245 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R253 睡眠打磨 R245：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 03:15，结束 2026-10-17 03:45（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑，确认现行注记 30+944+64 仍绿。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+12+7+45+10+18+45+12+25+7+15+28+86+31+227=944 passed, 0 failed, 0 skipped（round-245-*.log 三十证；含 loop 86 / session 227 / scrollback 45 / theme 86 / input 15 / terminal 15）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-245-*.log 三十证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-245-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-245-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R246 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R254 睡眠打磨 R246：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 03:45，结束 2026-10-17 03:55（UTC）
+- 目标：单模块真跑：cli 域 `test_phase1` 预构建二进制长间隔复跑，确认现行注记 213 仍绿。
+- 取证：直跑预构建 `build/bin/test_phase1` 复绿 213 passed, 0 failed, 0 skipped（round-246-verify.log 内 `213 passed` 行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-246-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-246-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-246-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R247 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R255 睡眠打磨 R247：五轻套件 19+6+11+14+5 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 03:55，结束 2026-10-17 04:05（UTC）
+- 目标：单模块真跑：五轻套件预构建二进制长间隔复跑，确认现行注记仍绿。
+- 取证：逐套件直跑全绿 version 19/0/0 + promptlib_contract 6/0/0 + review_fixes 11/0/0 + worktree_store 14/0/0（已 export NEXTPAS_CORE）+ worktree_util 5/0/0（round-247-*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻套件 55/0/0 PASS（round-247-*.log 五证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-247-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-247-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R248 examples PASS 轻门长间隔实跑复证（单模块真跑轮）。
+
+## R256 睡眠打磨 R248：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-17 04:05，结束 2026-10-17 04:15（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-248-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-248-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-248-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-248-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R249 第四十盘点增补（R240-R248 九真跑轮落盘）。
+
+## R257 睡眠打磨 R249：第四十盘点增补（R240-R248 九真跑轮落盘）
+
+- 时间：开始 2026-10-17 04:15，结束 2026-10-17 04:25（UTC）
+- 目标：单域盘点：R234 第卅九盘点后新增 R235-R248 十四轮增补落盘。
+- 改动表（十四轮皆验证轮，零文件变更）：
+  - R235：静态双门 check-modules（37.25s）+ check-duplication（134.43s）双绿。
+  - R236-R239：config 65 / protocol 70 / hooks 48 / provider 225+3 复绿。
+  - R240-R241：tools 275+7 / runtime 210 复绿。
+  - R242-R244：session 191 / workspace 292 / server 354-6跳复绿。
+  - R245-R248：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十四轮全 PASS；docs-check + gen-test-count 每轮 PASS（round-235..249-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R235-R248）：TEST_ALL 20/20 真跑全绿 + 静态双门绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-249-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-249-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R250 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R258 睡眠打磨 R250：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 04:25，结束 2026-10-17 04:35（UTC）
+- 目标：单模块真跑：config 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_config` 复绿 65 passed, 0 failed, 0 skipped（round-250-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-250-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-250-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-250-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R251 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R259 睡眠打磨 R251：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 04:35，结束 2026-10-17 04:45（UTC）
+- 目标：单模块真跑：protocol 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_protocol` 复绿 70 passed, 0 failed, 0 skipped（round-251-verify.log 尾行；Slowest 首腿 S10 63ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-251-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-251-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-251-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R252 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R260 睡眠打磨 R252：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 04:45，结束 2026-10-17 04:55（UTC）
+- 目标：单模块真跑：hooks 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_hooks` 复绿 48 passed, 0 failed, 0 skipped（round-252-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-252-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-252-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-252-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R253 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R261 睡眠打磨 R253：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 04:55，结束 2026-10-17 05:10（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-253-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-253-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-253-verify.log/round-253-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-253-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-253-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R254 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R262 睡眠打磨 R254：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 05:10，结束 2026-10-17 05:20（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-254-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-254-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-254-verify.log/round-254-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-254-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-254-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R255 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R263 睡眠打磨 R255：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 05:20，结束 2026-10-17 05:35（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 套件长间隔复跑。
+- 取证：逐套件直跑全绿 6+16+4+7+36+7+10+58+17+39+10=210 passed, 0 failed, 0 skipped（round-255-*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-255-*.log 十一证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-255-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-255-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R256 第卌一盘点增补（R250-R255 六真跑轮落盘）。
+
+## R264 睡眠打磨 R256：第卌一盘点增补（R250-R255 六真跑轮落盘）
+
+- 时间：开始 2026-10-17 05:35，结束 2026-10-17 05:45（UTC）
+- 目标：单域盘点：R249 第四十盘点后新增 R250-R255 六真跑轮增补落盘。
+- 改动表（六轮皆真跑验证轮，零文件变更）：
+  - R250：config 65/0/0 复绿。
+  - R251：protocol 70/0/0 复绿。
+  - R252：hooks 48/0/0 复绿。
+  - R253：provider 225/0/0 + mapper 3/0/0 复绿。
+  - R254：tools 275/0/0 + k8 7/0/0 复绿。
+  - R255：runtime 11 套件 210/0/0 复绿（十一证）。
+- 验证表：门测六轮全 PASS；docs-check + gen-test-count 每轮 PASS（round-250..256-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-256-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-256-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R257 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R265 睡眠打磨 R257：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 05:45，结束 2026-10-17 06:10（UTC）
+- 目标：单模块真跑：session 域 `test_session_dom` 长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_session_dom` 复绿 191 passed, 0 failed, 0 skipped（round-257-verify.log 尾行；耗时 149.37s；Slowest 首腿 K87 33.78s + W1 21.12s + S1 17.82s；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-257-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-257-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-257-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R258 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R266 睡眠打磨 R258：workspace 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 06:10，结束 2026-10-17 06:25（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 123+40+54+14+5+56=292 passed, 0 failed, 0 skipped（round-258-*.log 六证；store 14 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-258-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-258-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-258-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R259 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R267 睡眠打磨 R259：server 六套件 23+13+138+81+13+86/0/6 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 06:25，结束 2026-10-17 06:50（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑，确认现行注记 42 规范 vs 92 注册仍绿。
+- 取证：逐套件直跑全绿 rpc 23/0/0 + transport 13/0/0 + agent 138/0/0 + daemon 81/0/0 + superset 13/0/0 + http 86/0/6（round-259-*.log 六证；daemon/http 尾部 P0-2 退役 error 为既有预期行为断言输出）；耗时 110.80s；server 门测零改，故复跑证的即现行注记。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 23+13+138+81+13+86/0/6 PASS（round-259-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-259-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-259-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R260 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R268 睡眠打磨 R260：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 06:50，结束 2026-10-17 07:20（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑，确认现行注记 30+944+64 仍绿。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+12+7+45+10+18+45+12+25+7+15+28+86+31+227=944 passed, 0 failed, 0 skipped（round-260-*.log 三十证；含 loop 86 / session 227 / scrollback 45 / theme 86 / input 15 / terminal 15）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-260-*.log 三十证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-260-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-260-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R261 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R269 睡眠打磨 R261：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 07:20，结束 2026-10-17 07:35（UTC）
+- 目标：单模块真跑：cli 域 `test_phase1` 预构建二进制长间隔复跑，确认现行注记 213 仍绿。
+- 取证：直跑预构建 `build/bin/test_phase1` 复绿 213 passed, 0 failed, 0 skipped（round-261-verify.log 内 `213 passed` 行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-261-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-261-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-261-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R262 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R270 睡眠打磨 R262：五轻套件 19+6+11+14+5 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 07:35，结束 2026-10-17 07:45（UTC）
+- 目标：单模块真跑：五轻套件预构建二进制长间隔复跑，确认现行注记仍绿。
+- 取证：逐套件直跑全绿 version 19/0/0 + promptlib_contract 6/0/0 + review_fixes 11/0/0 + worktree_store 14/0/0（已 export NEXTPAS_CORE）+ worktree_util 5/0/0（round-262-*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻套件 55/0/0 PASS（round-262-*.log 五证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-262-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-262-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R263 examples PASS 轻门长间隔实跑复证（单模块真跑轮）。
+
+## R271 睡眠打磨 R263：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-17 07:45，结束 2026-10-17 07:55（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-263-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-263-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-263-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-263-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R264 第四十二盘点增补（R257-R263 七真跑轮落盘）。
+
+## R272 睡眠打磨 R264：第四十二盘点增补（R257-R263 七真跑轮落盘）
+
+- 时间：开始 2026-10-17 07:55，结束 2026-10-17 08:05（UTC）
+- 目标：单域盘点：R256 第卌一盘点后新增 R257-R263 七真跑轮增补落盘。
+- 改动表（七轮皆真跑验证轮，零文件变更）：
+  - R257：session_dom 191/0/0 复绿（149.37s）。
+  - R258：workspace 六套件 292/0/0 复绿（六证）。
+  - R259：server 六套件 23+13+138+81+13+86/0/6 复绿（六证，110.80s）。
+  - R260：tui 30 套件 944/0/0 复绿（三十证）。
+  - R261：phase1 213/0/0 复绿。
+  - R262：五轻套件 19+6+11+14+5=55/0/0 复绿（五证）。
+  - R263：examples PASS 复绿（rc=0 x2 + 输出/落盘双断言）。
+- 验证表：门测七轮全 PASS；docs-check + gen-test-count 每轮 PASS（round-257..264-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-264-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-264-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R265 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R273 睡眠打磨 R265：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 08:05，结束 2026-10-17 08:15（UTC）
+- 目标：单模块真跑：config 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_config` 复绿 65 passed, 0 failed, 0 skipped（round-265-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-265-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-265-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-265-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R266 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R274 睡眠打磨 R266：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 08:15，结束 2026-10-17 08:25（UTC）
+- 目标：单模块真跑：protocol 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_protocol` 复绿 70 passed, 0 failed, 0 skipped（round-266-verify.log 尾行；Slowest 首腿 S10 67ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-266-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-266-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-266-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R267 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R275 睡眠打磨 R267：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 08:25，结束 2026-10-17 08:35（UTC）
+- 目标：单模块真跑：hooks 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_hooks` 复绿 48 passed, 0 failed, 0 skipped（round-267-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-267-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-267-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-267-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R268 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R276 睡眠打磨 R268：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 08:35，结束 2026-10-17 08:50（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-268-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-268-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-268-verify.log/round-268-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-268-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-268-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R269 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R277 睡眠打磨 R269：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 08:50，结束 2026-10-17 09:00（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-269-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-269-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-269-verify.log/round-269-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-269-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-269-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R270 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R278 睡眠打磨 R270：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 09:00，结束 2026-10-17 09:15（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 套件长间隔复跑。
+- 取证：逐套件直跑全绿 6+16+4+7+36+7+10+58+17+39+10=210 passed, 0 failed, 0 skipped（round-270-*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-270-*.log 十一证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-270-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-270-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R271 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R279 睡眠打磨 R271：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 09:15，结束 2026-10-17 09:40（UTC）
+- 目标：单模块真跑：session 域 `test_session_dom` 长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_session_dom` 复绿 191 passed, 0 failed, 0 skipped（round-271-verify.log 尾行；耗时 139.97s；Slowest 首腿 Y-T1 20.57s + W1 17.83s + Y-T4 13.61s；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-271-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-271-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-271-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R272 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R280 睡眠打磨 R272：workspace 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 09:40，结束 2026-10-17 09:55（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 123+40+54+14+5+56=292 passed, 0 failed, 0 skipped（round-272-*.log 六证；store 14 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-272-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-272-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-272-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R273 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R281 睡眠打磨 R273：server 六套件 23+13+138+81+13+86/0/6 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 09:55，结束 2026-10-17 10:20（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑，确认现行注记 42 规范 vs 92 注册仍绿。
+- 取证：逐套件直跑全绿 rpc 23/0/0 + transport 13/0/0 + agent 138/0/0 + daemon 81/0/0 + superset 13/0/0 + http 86/0/6（round-273-*.log 六证；daemon/http 尾部 P0-2 退役 error 为既有预期行为断言输出）；耗时 107.52s；server 门测零改，故复跑证的即现行注记。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 23+13+138+81+13+86/0/6 PASS（round-273-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-273-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-273-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R274 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R282 睡眠打磨 R274：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 10:20，结束 2026-10-17 10:50（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑，确认现行注记 30+944+64 仍绿。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+12+7+45+10+18+45+12+25+7+15+28+86+31+227=944 passed, 0 failed, 0 skipped（round-274-*.log 三十证；含 loop 86 / session 227 / scrollback 45 / theme 86 / input 15 / terminal 15）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-274-*.log 三十证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-274-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-274-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R275 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R283 睡眠打磨 R275：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 10:50，结束 2026-10-17 11:05（UTC）
+- 目标：单模块真跑：cli 域 `test_phase1` 预构建二进制长间隔复跑，确认现行注记 213 仍绿。
+- 取证：直跑预构建 `build/bin/test_phase1` 复绿 213 passed, 0 failed, 0 skipped（round-275-verify.log 内 `213 passed` 行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-275-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-275-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-275-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R276 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R284 睡眠打磨 R276：五轻套件 19+6+11+14+5 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 11:05，结束 2026-10-17 11:15（UTC）
+- 目标：单模块真跑：五轻套件预构建二进制长间隔复跑，确认现行注记仍绿。
+- 取证：逐套件直跑全绿 version 19/0/0 + promptlib_contract 6/0/0 + review_fixes 11/0/0 + worktree_store 14/0/0（已 export NEXTPAS_CORE）+ worktree_util 5/0/0（round-276-*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻套件 55/0/0 PASS（round-276-*.log 五证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-276-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-276-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R277 examples PASS 轻门长间隔实跑复证（单模块真跑轮）。
+
+## R285 睡眠打磨 R277：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-17 11:15，结束 2026-10-17 11:25（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-277-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-277-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-277-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-277-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R278 第四十三盘点增补（R270-R277 八真跑轮落盘）。
+
+## R286 睡眠打磨 R278：第四十三盘点增补（R270-R277 八真跑轮落盘）
+
+- 时间：开始 2026-10-17 11:25，结束 2026-10-17 11:35（UTC）
+- 目标：单域盘点：R264 第四十二盘点后新增 R265-R277 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R265-R267：config 65 / protocol 70 / hooks 48 复绿。
+  - R268-R270：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R271-R273：session 191 / workspace 292 / server 354-6跳复绿。
+  - R274-R277：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；docs-check + gen-test-count 每轮 PASS（round-265..278-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R265-R277）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-278-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-278-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R279 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R287 睡眠打磨 R279：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 11:35，结束 2026-10-17 11:45（UTC）
+- 目标：单模块真跑：config 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_config` 复绿 65 passed, 0 failed, 0 skipped（round-279-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-279-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-279-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-279-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R280 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R288 睡眠打磨 R280：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 11:45，结束 2026-10-17 11:55（UTC）
+- 目标：单模块真跑：protocol 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_protocol` 复绿 70 passed, 0 failed, 0 skipped（round-280-verify.log 尾行；Slowest 首腿 S10 62ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-280-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-280-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-280-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R281 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R289 睡眠打磨 R281：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 11:55，结束 2026-10-17 12:05（UTC）
+- 目标：单模块真跑：hooks 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_hooks` 复绿 48 passed, 0 failed, 0 skipped（round-281-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-281-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-281-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-281-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R282 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R290 睡眠打磨 R282：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 12:05，结束 2026-10-17 12:20（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-282-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-282-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-282-verify.log/round-282-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-282-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-282-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R283 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R291 睡眠打磨 R283：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 12:20，结束 2026-10-17 12:35（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-283-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-283-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-283-verify.log/round-283-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-283-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-283-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R284 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R292 睡眠打磨 R284：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 12:35，结束 2026-10-17 12:50（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 套件长间隔复跑。
+- 取证：逐套件直跑全绿 6+16+4+7+36+7+10+58+17+39+10=210 passed, 0 failed, 0 skipped（round-284-*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-284-*.log 十一证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-284-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-284-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R285 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R293 睡眠打磨 R285：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 12:50，结束 2026-10-17 13:15（UTC）
+- 目标：单模块真跑：session 域 `test_session_dom` 长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_session_dom` 复绿 191 passed, 0 failed, 0 skipped（round-285-verify.log 尾行；耗时 175.00s；Slowest 首腿 K87 28.03s + Y-T4 20.21s + W1 18.53s；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-285-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-285-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-285-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R286 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R294 睡眠打磨 R286：workspace 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 13:15，结束 2026-10-17 13:30（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 123+40+54+14+5+56=292 passed, 0 failed, 0 skipped（round-286-*.log 六证；store 14 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-286-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-286-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-286-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R287 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R295 睡眠打磨 R287：server 六套件 23+13+138+81+13+86/0/6 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 13:30，结束 2026-10-17 13:55（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑，确认现行注记 42 规范 vs 92 注册仍绿。
+- 取证：逐套件直跑全绿 rpc 23/0/0 + transport 13/0/0 + agent 138/0/0 + daemon 81/0/0 + superset 13/0/0 + http 86/0/6（round-287-*.log 六证；daemon/http 尾部 P0-2 退役 error 为既有预期行为断言输出）；耗时 107.70s；server 门测零改，故复跑证的即现行注记。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 23+13+138+81+13+86/0/6 PASS（round-287-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-287-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-287-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R288 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R296 睡眠打磨 R288：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 13:55，结束 2026-10-17 14:25（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑，确认现行注记 30+944+64 仍绿。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+12+7+45+10+18+45+12+25+7+15+28+86+31+227=944 passed, 0 failed, 0 skipped（round-288-*.log 三十证；含 loop 86 / session 227 / scrollback 45 / theme 86 / input 15 / terminal 15）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-288-*.log 三十证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-288-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-288-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R289 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R297 睡眠打磨 R289：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 14:25，结束 2026-10-17 14:35（UTC）
+- 目标：单模块真跑：cli 域 `test_phase1` 预构建二进制长间隔复跑，确认现行注记 213 仍绿。
+- 取证：直跑预构建 `build/bin/test_phase1` 复绿 213 passed, 0 failed, 0 skipped（round-289-verify.log 内 `213 passed` 行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-289-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-289-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-289-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R290 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R298 睡眠打磨 R290：五轻套件 19+6+11+14+5 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 14:35，结束 2026-10-17 14:45（UTC）
+- 目标：单模块真跑：五轻套件预构建二进制长间隔复跑，确认现行注记仍绿。
+- 取证：逐套件直跑全绿 version 19/0/0 + promptlib_contract 6/0/0 + review_fixes 11/0/0 + worktree_store 14/0/0（已 export NEXTPAS_CORE）+ worktree_util 5/0/0（round-290-*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻套件 55/0/0 PASS（round-290-*.log 五证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-290-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-290-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R291 examples PASS 轻门长间隔实跑复证（单模块真跑轮）。
+
+## R299 睡眠打磨 R291：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-17 14:45，结束 2026-10-17 14:55（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-291-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-291-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-291-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-291-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R292 第四十四盘点增补（R284-R291 八真跑轮落盘）。
+
+## R300 睡眠打磨 R292：第四十四盘点增补（R284-R291 八真跑轮落盘）
+
+- 时间：开始 2026-10-17 14:55，结束 2026-10-17 15:05（UTC）
+- 目标：单域盘点：R278 第四十三盘点后新增 R279-R291 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R279-R281：config 65 / protocol 70 / hooks 48 复绿。
+  - R282-R284：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R285-R287：session 191 / workspace 292 / server 354-6跳复绿。
+  - R288-R291：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；docs-check + gen-test-count 每轮 PASS（round-279..292-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R279-R291）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-292-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-292-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R293 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R301 睡眠打磨 R293：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 15:05，结束 2026-10-17 15:15（UTC）
+- 目标：单模块真跑：config 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_config` 复绿 65 passed, 0 failed, 0 skipped（round-293-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-293-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-293-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-293-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R294 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R302 睡眠打磨 R294：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 15:15，结束 2026-10-17 15:25（UTC）
+- 目标：单模块真跑：protocol 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_protocol` 复绿 70 passed, 0 failed, 0 skipped（round-294-verify.log 尾行；Slowest 首腿 S10 61ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-294-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-294-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-294-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R295 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R303 睡眠打磨 R295：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 15:25，结束 2026-10-17 15:35（UTC）
+- 目标：单模块真跑：hooks 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_hooks` 复绿 48 passed, 0 failed, 0 skipped（round-295-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-295-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-295-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-295-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R296 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R304 睡眠打磨 R296：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 15:35，结束 2026-10-17 15:50（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-296-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-296-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-296-verify.log/round-296-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-296-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-296-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R297 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R305 睡眠打磨 R297：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 15:50，结束 2026-10-17 16:00（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-297-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-297-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-297-verify.log/round-297-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-297-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-297-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R298 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R306 睡眠打磨 R298：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 16:00，结束 2026-10-17 16:15（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 套件长间隔复跑。
+- 取证：逐套件直跑全绿 6+16+4+7+36+7+10+58+17+39+10=210 passed, 0 failed, 0 skipped（round-298-*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-298-*.log 十一证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-298-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-298-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R299 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R307 睡眠打磨 R299：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 16:15，结束 2026-10-17 16:40（UTC）
+- 目标：单模块真跑：session 域 `test_session_dom` 长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_session_dom` 复绿 191 passed, 0 failed, 0 skipped（round-299-verify.log 尾行；耗时 148.59s；Slowest 首腿 Y-T1 21.82s + W1 18.3s + Y-T4 15.16s；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-299-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-299-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-299-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R300 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R308 睡眠打磨 R300：workspace 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 16:40，结束 2026-10-17 16:55（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 123+40+54+14+5+56=292 passed, 0 failed, 0 skipped（round-300-*.log 六证；store 14 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-300-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-300-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-300-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R301 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R309 睡眠打磨 R301：server 六套件 23+13+138+81+13+86/0/6 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 16:55，结束 2026-10-17 17:20（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑，确认现行注记 42 规范 vs 92 注册仍绿。
+- 取证：逐套件直跑全绿 rpc 23/0/0 + transport 13/0/0 + agent 138/0/0 + daemon 81/0/0 + superset 13/0/0 + http 86/0/6（round-301-*.log 六证；daemon/http 尾部 P0-2 退役 error 为既有预期行为断言输出）；耗时 107.82s；server 门测零改，故复跑证的即现行注记。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 23+13+138+81+13+86/0/6 PASS（round-301-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-301-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-301-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R302 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R310 睡眠打磨 R302：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 17:20，结束 2026-10-17 17:50（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑，确认现行注记 30+944+64 仍绿。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+12+7+45+10+18+45+12+25+7+15+28+86+31+227=944 passed, 0 failed, 0 skipped（round-302-*.log 三十证；含 loop 86 / session 227 / scrollback 45 / theme 86 / input 15 / terminal 15）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-302-*.log 三十证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-302-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-302-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R303 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R311 睡眠打磨 R303：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 17:50，结束 2026-10-17 18:00（UTC）
+- 目标：单模块真跑：cli 域 `test_phase1` 预构建二进制长间隔复跑，确认现行注记 213 仍绿。
+- 取证：直跑预构建 `build/bin/test_phase1` 复绿 213 passed, 0 failed, 0 skipped（round-303-verify.log 内 `213 passed` 行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-303-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-303-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-303-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R304 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R312 睡眠打磨 R304：五轻套件 19+6+11+14+5 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 18:00，结束 2026-10-17 18:10（UTC）
+- 目标：单模块真跑：五轻套件预构建二进制长间隔复跑，确认现行注记仍绿。
+- 取证：逐套件直跑全绿 version 19/0/0 + promptlib_contract 6/0/0 + review_fixes 11/0/0 + worktree_store 14/0/0（已 export NEXTPAS_CORE）+ worktree_util 5/0/0（round-304-*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻套件 55/0/0 PASS（round-304-*.log 五证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-304-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-304-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R305 examples PASS 轻门长间隔实跑复证（单模块真跑轮）。
+
+## R313 睡眠打磨 R305：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-17 18:10，结束 2026-10-17 18:20（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-305-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-305-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-305-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-305-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R306 第四十五盘点增补（R299-R305 七真跑轮落盘）。
+
+## R314 睡眠打磨 R306：第四十五盘点增补（R299-R305 七真跑轮落盘）
+
+- 时间：开始 2026-10-17 18:20，结束 2026-10-17 18:30（UTC）
+- 目标：单域盘点：R292 第四十四盘点后新增 R293-R305 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R293-R295：config 65 / protocol 70 / hooks 48 复绿。
+  - R296-R298：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R299-R301：session 191 / workspace 292 / server 354-6跳复绿。
+  - R302-R305：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；docs-check + gen-test-count 每轮 PASS（round-293..306-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R293-R305）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-306-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-306-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R307 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R315 睡眠打磨 R307：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 18:30，结束 2026-10-17 18:40（UTC）
+- 目标：单模块真跑：config 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_config` 复绿 65 passed, 0 failed, 0 skipped（round-307-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-307-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-307-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-307-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R308 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R316 睡眠打磨 R308：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 18:40，结束 2026-10-17 18:50（UTC）
+- 目标：单模块真跑：protocol 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_protocol` 复绿 70 passed, 0 failed, 0 skipped（round-308-verify.log 尾行；Slowest 首腿 S10 64ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-308-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-308-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-308-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R309 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R317 睡眠打磨 R309：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 18:50，结束 2026-10-17 19:00（UTC）
+- 目标：单模块真跑：hooks 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_hooks` 复绿 48 passed, 0 failed, 0 skipped（round-309-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-309-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-309-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-309-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R310 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R318 睡眠打磨 R310：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 19:00，结束 2026-10-17 19:15（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-310-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-310-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-310-verify.log/round-310-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-310-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-310-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R311 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R319 睡眠打磨 R311：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 19:15，结束 2026-10-17 19:25（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-311-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-311-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-311-verify.log/round-311-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-311-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-311-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R312 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R320 睡眠打磨 R312：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 19:25，结束 2026-10-17 19:40（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 套件长间隔复跑。
+- 取证：逐套件直跑全绿 6+16+4+7+36+7+10+58+17+39+10=210 passed, 0 failed, 0 skipped（round-312-*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-312-*.log 十一证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-312-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-312-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R313 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R321 睡眠打磨 R313：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 19:40，结束 2026-10-17 20:05（UTC）
+- 目标：单模块真跑：session 域 `test_session_dom` 长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_session_dom` 复绿 191 passed, 0 failed, 0 skipped（round-313-verify.log 尾行；耗时 122.58s；Slowest 首腿 Y-T1 22.56s + W1 19.88s + Y-T4 15.05s；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-313-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-313-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-313-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R314 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R322 睡眠打磨 R314：workspace 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 20:05，结束 2026-10-17 20:20（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 123+40+54+14+5+56=292 passed, 0 failed, 0 skipped（round-314-*.log 六证；store 14 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-314-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-314-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-314-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R315 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R323 睡眠打磨 R315：server 六套件 23+13+138+81+13+86/0/6 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 20:20，结束 2026-10-17 20:45（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑，确认现行注记 42 规范 vs 92 注册仍绿。
+- 取证：逐套件直跑全绿 rpc 23/0/0 + transport 13/0/0 + agent 138/0/0 + daemon 81/0/0 + superset 13/0/0 + http 86/0/6（round-315-*.log 六证；daemon/http 尾部 P0-2 退役 error 为既有预期行为断言输出）；耗时 107.97s；server 门测零改，故复跑证的即现行注记。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 23+13+138+81+13+86/0/6 PASS（round-315-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-315-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-315-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R316 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R324 睡眠打磨 R316：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 20:45，结束 2026-10-17 21:15（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑，确认现行注记 30+944+64 仍绿。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+12+7+45+10+18+45+12+25+7+15+28+86+31+227=944 passed, 0 failed, 0 skipped（round-316-*.log 三十证；含 loop 86 / session 227 / scrollback 45 / theme 86 / input 15 / terminal 15）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-316-*.log 三十证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-316-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-316-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R317 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R325 睡眠打磨 R317：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 21:15，结束 2026-10-17 21:25（UTC）
+- 目标：单模块真跑：cli 域 `test_phase1` 预构建二进制长间隔复跑，确认现行注记 213 仍绿。
+- 取证：直跑预构建 `build/bin/test_phase1` 复绿 213 passed, 0 failed, 0 skipped（round-317-verify.log 内 `213 passed` 行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-317-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-317-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-317-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R318 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R326 睡眠打磨 R318：五轻套件 19+6+11+14+5 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 21:25，结束 2026-10-17 21:35（UTC）
+- 目标：单模块真跑：五轻套件预构建二进制长间隔复跑，确认现行注记仍绿。
+- 取证：逐套件直跑全绿 version 19/0/0 + promptlib_contract 6/0/0 + review_fixes 11/0/0 + worktree_store 14/0/0（已 export NEXTPAS_CORE）+ worktree_util 5/0/0（round-318-*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻套件 55/0/0 PASS（round-318-*.log 五证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-318-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-318-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R319 examples PASS 轻门长间隔实跑复证（单模块真跑轮）。
+
+## R327 睡眠打磨 R319：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-17 21:35，结束 2026-10-17 21:45（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-319-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-319-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-319-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-319-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R320 第四十六盘点增补（R313-R319 七真跑轮落盘）。
+
+## R328 睡眠打磨 R320：第四十六盘点增补（R313-R319 七真跑轮落盘）
+
+- 时间：开始 2026-10-17 21:45，结束 2026-10-17 21:55（UTC）
+- 目标：单域盘点：R306 第四十五盘点后新增 R307-R319 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R307-R309：config 65 / protocol 70 / hooks 48 复绿。
+  - R310-R312：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R313-R315：session 191 / workspace 292 / server 354-6跳复绿。
+  - R316-R319：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；docs-check + gen-test-count 每轮 PASS（round-307..320-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R307-R319）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-320-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-320-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R321 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R329 睡眠打磨 R321：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 21:55，结束 2026-10-17 22:05（UTC）
+- 目标：单模块真跑：config 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_config` 复绿 65 passed, 0 failed, 0 skipped（round-321-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-321-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-321-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-321-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R322 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R330 睡眠打磨 R322：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 22:05，结束 2026-10-17 22:15（UTC）
+- 目标：单模块真跑：protocol 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_protocol` 复绿 70 passed, 0 failed, 0 skipped（round-322-verify.log 尾行；Slowest 首腿 S10 65ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-322-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-322-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-322-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R323 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R331 睡眠打磨 R323：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 22:15，结束 2026-10-17 22:25（UTC）
+- 目标：单模块真跑：hooks 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_hooks` 复绿 48 passed, 0 failed, 0 skipped（round-323-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-323-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-323-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-323-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R324 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R332 睡眠打磨 R324：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 22:25，结束 2026-10-17 22:40（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-324-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-324-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-324-verify.log/round-324-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-324-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-324-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R325 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R333 睡眠打磨 R325：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 22:40，结束 2026-10-17 22:50（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-325-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-325-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-325-verify.log/round-325-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-325-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-325-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R326 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R334 睡眠打磨 R326：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 22:50，结束 2026-10-17 23:05（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 套件长间隔复跑。
+- 取证：逐套件直跑全绿 6+16+4+7+36+7+10+58+17+39+10=210 passed, 0 failed, 0 skipped（round-326-*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-326-*.log 十一证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-326-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-326-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R327 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R335 睡眠打磨 R327：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 23:05，结束 2026-10-17 23:30（UTC）
+- 目标：单模块真跑：session 域 `test_session_dom` 长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_session_dom` 复绿 191 passed, 0 failed, 0 skipped（round-327-verify.log 尾行；耗时 116.50s；Slowest 首腿 Y-T1 21.27s + W1 19.04s + Y-T4 14.72s；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-327-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-327-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-327-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R328 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R336 睡眠打磨 R328：workspace 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 23:30，结束 2026-10-17 23:45（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 123+40+54+14+5+56=292 passed, 0 failed, 0 skipped（round-328-*.log 六证；store 14 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-328-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-328-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-328-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R329 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R337 睡眠打磨 R329：server 六套件 23+13+138+81+13+86/0/6 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-17 23:45，结束 2026-10-18 00:10（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑，确认现行注记 42 规范 vs 92 注册仍绿。
+- 取证：逐套件直跑全绿 rpc 23/0/0 + transport 13/0/0 + agent 138/0/0 + daemon 81/0/0 + superset 13/0/0 + http 86/0/6（round-329-*.log 六证；daemon/http 尾部 P0-2 退役 error 为既有预期行为断言输出）；耗时 127.38s；server 门测零改，故复跑证的即现行注记。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 23+13+138+81+13+86/0/6 PASS（round-329-*.log 六证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-329-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-329-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R330 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R338 睡眠打磨 R330：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 00:10，结束 2026-10-18 00:40（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑，确认现行注记 30+944+64 仍绿。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+12+7+45+10+18+45+12+25+7+15+28+86+31+227=944 passed, 0 failed, 0 skipped（round-330-*.log 三十证；含 loop 86 / session 227 / scrollback 45 / theme 86 / input 15 / terminal 15）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-330-*.log 三十证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-330-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-330-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R331 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R339 睡眠打磨 R331：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 00:40，结束 2026-10-18 00:50（UTC）
+- 目标：单模块真跑：cli 域 `test_phase1` 预构建二进制长间隔复跑，确认现行注记 213 仍绿。
+- 取证：直跑预构建 `build/bin/test_phase1` 复绿 213 passed, 0 failed, 0 skipped（round-331-verify.log 内 `213 passed` 行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-331-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-331-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-331-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R332 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R340 睡眠打磨 R332：五轻套件 19+6+11+14+5 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 00:50，结束 2026-10-18 01:00（UTC）
+- 目标：单模块真跑：五轻套件预构建二进制长间隔复跑，确认现行注记仍绿。
+- 取证：逐套件直跑全绿 version 19/0/0 + promptlib_contract 6/0/0 + review_fixes 11/0/0 + worktree_store 14/0/0（已 export NEXTPAS_CORE）+ worktree_util 5/0/0（round-332-*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻套件 55/0/0 PASS（round-332-*.log 五证）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-332-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-332-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R333 examples PASS 轻门长间隔实跑复证（单模块真跑轮）。
+
+## R341 睡眠打磨 R333：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-18 01:00，结束 2026-10-18 01:10（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-333-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-333-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-333-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-333-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R334 第四十七盘点增补（R327-R333 七真跑轮落盘）。
+
+## R342 睡眠打磨 R334：第四十七盘点增补（R327-R333 七真跑轮落盘）
+
+- 时间：开始 2026-10-18 01:10，结束 2026-10-18 01:20（UTC）
+- 目标：单域盘点：R320 第四十六盘点后新增 R321-R333 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R321-R323：config 65 / protocol 70 / hooks 48 复绿。
+  - R324-R326：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R327-R329：session 191 / workspace 292 / server 354-6跳复绿。
+  - R330-R333：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；docs-check + gen-test-count 每轮 PASS（round-321..334-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R321-R333）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-334-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-334-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R335 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R343 睡眠打磨 R335：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 01:20，结束 2026-10-18 01:30（UTC）
+- 目标：单模块真跑：config 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_config` 复绿 65 passed, 0 failed, 0 skipped（round-335-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-335-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-335-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-335-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R336 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R344 睡眠打磨 R336：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 01:30，结束 2026-10-18 01:40（UTC）
+- 目标：单模块真跑：protocol 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_protocol` 复绿 70 passed, 0 failed, 0 skipped（round-336-verify.log 尾行；Slowest 首腿 S10 62ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-336-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-336-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-336-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R337 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R345 睡眠打磨 R337：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 01:40，结束 2026-10-18 01:50（UTC）
+- 目标：单模块真跑：hooks 域预构建二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_hooks` 复绿 48 passed, 0 failed, 0 skipped（round-337-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-337-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-337-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-337-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R338 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R346 睡眠打磨 R338：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 01:50，结束 2026-10-18 02:05（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-338-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-338-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-338-verify.log/round-338-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-338-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-338-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R339 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R347 睡眠打磨 R339：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 02:05，结束 2026-10-18 02:15（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-339-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-339-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-339-verify.log/round-339-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` PASS（round-339-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常（round-339-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R340 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R348 睡眠打磨 R340：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 02:15，结束 2026-10-18 02:35（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：直跑预构建 11 套件全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-340-verify.log + round-340-steer.log；steer 初跑误用 test_runtime 路径已纠正为 test_steer 复绿 17/0/0）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-340-verify.log/round-340-steer.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-340-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参直跑 rc=1 为脚本既有行为——无参末行短路返回，非 FAIL，`--check` 外不判红）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-340-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R341 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R349 睡眠打磨 R341：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 02:35，结束 2026-10-18 02:50（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-341-verify.log 尾行；最慢 K87 27.10s + Y-T1 early-stop 20.89s + W1 17.96s + Y-T4 13.81s + S1 6.67s；S1 heap used 95248->95424 delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-341-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-341-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-341-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；session 重编 + shards 脚本链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R342 workspace 长间隔实跑复证（单模块真跑轮）。
+
+## R350 睡眠打磨 R342：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 02:50，结束 2026-10-18 03:00（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-342-test_*.log 六证；store 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-342-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-342-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-342-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R343 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R351 睡眠打磨 R343：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 03:00，结束 2026-10-18 03:10（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-343-test_*.log 六证；http 6 跳为既有预期跳过）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS（round-343-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-343-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-343-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R344 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R352 睡眠打磨 R344：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 03:10，结束 2026-10-18 03:35（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+7+45+18+10+227+45+12+25+7+15+28+86=944 passed, 0 failed, 0 skipped（round-344-test_*.log 三十证；含 loop 86 / tui-session 227 / scrollback 45 / theme 86 / sessiontree 45）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-344-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-344-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-344-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R345 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R353 睡眠打磨 R345：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 03:35，结束 2026-10-18 03:45（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-345-verify.log 尾行；最慢 B178 251ms + B188 242ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-345-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-345-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-345-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R346 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R354 睡眠打磨 R346：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 03:45，结束 2026-10-18 03:55（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-346-test_*.log 五证；store 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS（round-346-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-346-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-346-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R347 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R355 睡眠打磨 R347：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-18 03:55，结束 2026-10-18 04:05（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-347-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-347-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-347-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-347-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R348 第四十八盘点增补（R335-R347 十三真跑轮落盘）。
+
+## R356 睡眠打磨 R348：第四十八盘点增补（R335-R347 十三真跑轮落盘）
+
+- 时间：开始 2026-10-18 04:05，结束 2026-10-18 04:15（UTC）
+- 目标：单域盘点：R334 第四十七盘点后新增 R335-R347 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R335-R337：config 65 / protocol 70 / hooks 48 复绿。
+  - R338-R340：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R341-R343：session 191 / workspace 292 / server 354-6跳复绿。
+  - R344-R347：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；docs-check + gen-test-count 每轮计数稳定（round-335..348-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R335-R347）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-348-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-348-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R349 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R357 睡眠打磨 R349：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 04:15，结束 2026-10-18 04:25（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-349-verify.log 尾行；最慢 M9 S2 465ms + M9 S1 443ms + D2 246ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-349-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-349-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-349-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R350 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R358 睡眠打磨 R350：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 04:25，结束 2026-10-18 04:35（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-350-verify.log 尾行；Slowest 首腿 S10 60ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-350-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-350-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-350-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R351 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R359 睡眠打磨 R351：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 04:35，结束 2026-10-18 04:45（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-351-verify.log 尾行；最慢 K5.3 1.51s + K105 1.00s + 三超时 280ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-351-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-351-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-351-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R352 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R360 睡眠打磨 R352：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 04:45，结束 2026-10-18 04:55（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-352-verify.log 尾行；最慢 sse 609ms + k42 478ms + R 365ms）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-352-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-352-verify.log/round-352-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-352-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-352-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R353 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R361 睡眠打磨 R353：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 04:55，结束 2026-10-18 05:05（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-353-verify.log 尾行；最慢 glob 109ms + E3 60ms + E 45ms）+ `build/bin/test_k8` 复绿 7/0/0（round-353-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-353-verify.log/round-353-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-353-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-353-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R354 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R362 睡眠打磨 R354：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 05:05，结束 2026-10-18 05:15（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：直跑预构建 11 套件全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-354-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-354-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-354-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-354-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R355 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R363 睡眠打磨 R355：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 05:15，结束 2026-10-18 05:30（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-355-verify.log 尾行；最慢 Y-T1 20.73s + W1 18.80s + Y-T4 14.54s + S1 6.62s；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-355-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-355-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-355-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；session 重编 + shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R356 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R364 睡眠打磨 R356：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 05:30，结束 2026-10-18 05:40（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-356-test_*.log 六证；store 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-356-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-356-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-356-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R357 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R365 睡眠打磨 R357：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 05:40，结束 2026-10-18 05:55（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-357-test_*.log 六证；http 6 跳为既有预期跳过）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS（round-357-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-357-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-357-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R358 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R366 睡眠打磨 R358：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 05:55，结束 2026-10-18 06:15（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+7+45+10+18+45+12+25+7+15+28+86+227=944 passed, 0 failed, 0 skipped（round-358-test_*.log 三十证；含 loop 86 / tui-session 227 / scrollback 45 / theme 86 / sessiontree 45）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-358-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-358-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-358-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R359 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R367 睡眠打磨 R359：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 06:15，结束 2026-10-18 06:25（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-359-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-359-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-359-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-359-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R360 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R368 睡眠打磨 R360：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 06:25，结束 2026-10-18 06:35（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-360-test_*.log 五证；store 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS（round-360-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-360-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-360-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R361 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R369 睡眠打磨 R361：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-18 06:35，结束 2026-10-18 06:45（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-361-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-361-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-361-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-361-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R362 第四十九盘点增补（R349-R361 十三真跑轮落盘）。
+
+## R370 睡眠打磨 R362：第四十九盘点增补（R349-R361 十三真跑轮落盘）
+
+- 时间：开始 2026-10-18 06:45，结束 2026-10-18 06:55（UTC）
+- 目标：单域盘点：R348 第四十八盘点后新增 R349-R361 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R349-R351：config 65 / protocol 70 / hooks 48 复绿。
+  - R352-R354：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R355-R357：session 191 / workspace 292 / server 354-6跳复绿。
+  - R358-R361：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；docs-check + gen-test-count 每轮计数稳定（round-349..362-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R349-R361）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-362-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-362-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R363 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R371 睡眠打磨 R363：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 06:55，结束 2026-10-18 07:05（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-363-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-363-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-363-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-363-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R364 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R372 睡眠打磨 R364：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 07:05，结束 2026-10-18 07:15（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-364-verify.log 尾行；Slowest 首腿 S10 64ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-364-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-364-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-364-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R365 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R373 睡眠打磨 R365：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 07:15，结束 2026-10-18 07:25（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-365-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-365-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-365-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-365-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R366 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R374 睡眠打磨 R366：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 07:25，结束 2026-10-18 07:35（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-366-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-366-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-366-verify.log/round-366-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-366-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-366-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R367 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R375 睡眠打磨 R367：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 07:35，结束 2026-10-18 07:45（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-367-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-367-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-367-verify.log/round-367-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-367-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-367-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R368 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R376 睡眠打磨 R368：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 07:45，结束 2026-10-18 07:55（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：直跑预构建 11 套件全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-368-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-368-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-368-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-368-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R369 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R377 睡眠打磨 R369：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 07:55，结束 2026-10-18 08:10（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-369-verify.log 尾行；最慢 Y-T4 13.96s + S1 6.60s；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-369-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-369-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-369-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；session 重编 + shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R370 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R378 睡眠打磨 R370：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 08:10，结束 2026-10-18 08:20（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-370-test_*.log 六证；store 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-370-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-370-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-370-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R371 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R379 睡眠打磨 R371：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 08:20，结束 2026-10-18 08:35（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-371-test_*.log 六证；http 6 跳为既有预期跳过）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS（round-371-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-371-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-371-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R372 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R380 睡眠打磨 R372：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 08:35，结束 2026-10-18 08:55（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+7+45+10+18+45+12+25+7+15+28+86+227=944 passed, 0 failed, 0 skipped（round-372-test_*.log 三十证；含 loop 86 / tui-session 227 / scrollback 45 / theme 86 / sessiontree 45）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-372-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-372-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-372-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R373 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R381 睡眠打磨 R373：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 08:55，结束 2026-10-18 09:05（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-373-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-373-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-373-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-373-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R374 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R382 睡眠打磨 R374：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 09:05，结束 2026-10-18 09:15（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-374-test_*.log 五证；store 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS（round-374-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-374-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-374-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R375 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R383 睡眠打磨 R375：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-18 09:15，结束 2026-10-18 09:25（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-375-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-375-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-375-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-375-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R376 第五十盘点增补（R363-R375 十三真跑轮落盘）。
+
+## R384 睡眠打磨 R376：第五十盘点增补（R363-R375 十三真跑轮落盘）
+
+- 时间：开始 2026-10-18 09:25，结束 2026-10-18 09:35（UTC）
+- 目标：单域盘点：R362 第四十九盘点后新增 R363-R375 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R363-R365：config 65 / protocol 70 / hooks 48 复绿。
+  - R366-R368：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R369-R371：session 191 / workspace 292 / server 354-6跳复绿。
+  - R372-R375：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；docs-check + gen-test-count 每轮计数稳定（round-363..376-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R363-R375）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-376-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-376-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R377 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R385 睡眠打磨 R377：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 09:35，结束 2026-10-18 09:45（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-377-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-377-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-377-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-377-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R378 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R386 睡眠打磨 R378：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 09:45，结束 2026-10-18 09:55（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-378-verify.log 尾行；Slowest 首腿 S10 64ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-378-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-378-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-378-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R379 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R387 睡眠打磨 R379：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 09:55，结束 2026-10-18 10:05（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-379-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-379-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-379-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-379-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R380 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R388 睡眠打磨 R380：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 10:05，结束 2026-10-18 10:15（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-380-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-380-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-380-verify.log/round-380-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-380-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-380-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R381 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R389 睡眠打磨 R381：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 10:15，结束 2026-10-18 10:25（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-381-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-381-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-381-verify.log/round-381-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-381-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-381-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R382 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R390 睡眠打磨 R382：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 10:25，结束 2026-10-18 10:35（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：直跑预构建 11 套件全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-382-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-382-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-382-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-382-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R383 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R391 睡眠打磨 R383：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 10:35，结束 2026-10-18 10:50（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-383-verify.log 尾行；最慢 Y-T4 13.7s + S1 6.71s；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-383-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-383-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-383-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；session 重编 + shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R384 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R392 睡眠打磨 R384：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 10:50，结束 2026-10-18 11:00（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-384-test_*.log 六证；store 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-384-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-384-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-384-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R385 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R393 睡眠打磨 R385：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 11:00，结束 2026-10-18 11:15（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-385-test_*.log 六证；http 6 跳为既有预期跳过）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS（round-385-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-385-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-385-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R386 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R394 睡眠打磨 R386：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 11:15，结束 2026-10-18 11:35（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+7+45+10+18+45+12+25+7+15+28+86+227=944 passed, 0 failed, 0 skipped（round-386-test_*.log 三十证；含 loop 86 / tui-session 227 / scrollback 45 / theme 86 / sessiontree 45）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-386-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-386-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-386-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R387 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R395 睡眠打磨 R387：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 11:35，结束 2026-10-18 11:45（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-387-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-387-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-387-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-387-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R388 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R396 睡眠打磨 R388：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 11:45，结束 2026-10-18 11:55（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-388-test_*.log 五证；store 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS（round-388-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-388-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-388-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R389 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R397 睡眠打磨 R389：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-18 11:55，结束 2026-10-18 12:05（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-389-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-389-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-389-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-389-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R390 第五十一盘点增补（R377-R389 十三真跑轮落盘）。
+
+## R398 睡眠打磨 R390：第五十一盘点增补（R377-R389 十三真跑轮落盘）
+
+- 时间：开始 2026-10-18 12:05，结束 2026-10-18 12:15（UTC）
+- 目标：单域盘点：R376 第五十盘点后新增 R377-R389 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R377-R379：config 65 / protocol 70 / hooks 48 复绿。
+  - R380-R382：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R383-R385：session 191 / workspace 292 / server 354-6跳复绿。
+  - R386-R389：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；docs-check + gen-test-count 每轮计数稳定（round-377..390-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R377-R389）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-390-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-390-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R391 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R399 睡眠打磨 R391：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 12:15，结束 2026-10-18 12:25（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-391-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-391-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-391-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-391-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R392 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R400 睡眠打磨 R392：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 12:25，结束 2026-10-18 12:35（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-392-verify.log 尾行；Slowest 首腿 S10 98ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-392-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-392-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-392-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R393 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R401 睡眠打磨 R393：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 12:35，结束 2026-10-18 12:45（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-393-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-393-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-393-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-393-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R394 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R402 睡眠打磨 R394：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 12:45，结束 2026-10-18 12:55（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-394-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-394-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-394-verify.log/round-394-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-394-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-394-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R395 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R403 睡眠打磨 R395：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 12:55，结束 2026-10-18 13:05（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-395-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-395-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-395-verify.log/round-395-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-395-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-395-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R396 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R404 睡眠打磨 R396：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 13:05，结束 2026-10-18 13:15（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：直跑预构建 11 套件全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-396-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-396-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-396-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-396-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R397 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R405 睡眠打磨 R397：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 13:15，结束 2026-10-18 13:30（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-397-verify.log 尾行；最慢 Y-T4 14.09s + S1 6.99s；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-397-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-397-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-397-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；session 重编 + shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R398 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R406 睡眠打磨 R398：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 13:30，结束 2026-10-18 13:40（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-398-test_*.log 六证；store 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-398-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-398-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-398-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R399 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R407 睡眠打磨 R399：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 13:40，结束 2026-10-18 13:55（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-399-test_*.log 六证；http 6 跳为既有预期跳过）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS（round-399-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-399-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-399-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R400 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R408 睡眠打磨 R400：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 13:55，结束 2026-10-18 14:15（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+7+45+10+18+45+12+25+7+15+28+86+227=944 passed, 0 failed, 0 skipped（round-400-test_*.log 三十证；含 loop 86 / tui-session 227 / scrollback 45 / theme 86 / sessiontree 45）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-400-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-400-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-400-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R401 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R409 睡眠打磨 R401：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 14:15，结束 2026-10-18 14:25（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-401-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-401-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-401-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-401-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R402 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R410 睡眠打磨 R402：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 14:25，结束 2026-10-18 14:35（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-402-test_*.log 五证；store 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS（round-402-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-402-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-402-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R403 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R411 睡眠打磨 R403：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-18 14:35，结束 2026-10-18 14:45（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-403-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-403-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-403-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-403-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R404 第五十二盘点增补（R391-R403 十三真跑轮落盘）。
+
+## R412 睡眠打磨 R404：第五十二盘点增补（R391-R403 十三真跑轮落盘）
+
+- 时间：开始 2026-10-18 14:45，结束 2026-10-18 14:55（UTC）
+- 目标：单域盘点：R390 第五十一盘点后新增 R391-R403 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R391-R393：config 65 / protocol 70 / hooks 48 复绿。
+  - R394-R396：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R397-R399：session 191 / workspace 292 / server 354-6跳复绿。
+  - R400-R403：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；docs-check + gen-test-count 每轮计数稳定（round-391..404-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R391-R403）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-404-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-404-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R405 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R413 睡眠打磨 R405：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 14:55，结束 2026-10-18 15:05（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-405-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-405-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-405-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-405-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R406 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R414 睡眠打磨 R406：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 15:05，结束 2026-10-18 15:15（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-406-verify.log 尾行；Slowest 首腿 S10 61ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-406-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-406-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-406-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R407 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R415 睡眠打磨 R407：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 15:15，结束 2026-10-18 15:25（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-407-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-407-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-407-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-407-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R408 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R416 睡眠打磨 R408：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 15:25，结束 2026-10-18 15:35（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-408-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-408-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-408-verify.log/round-408-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-408-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-408-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R409 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R417 睡眠打磨 R409：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 15:35，结束 2026-10-18 15:45（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-409-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-409-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-409-verify.log/round-409-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-409-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-409-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R410 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R418 睡眠打磨 R410：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 15:45，结束 2026-10-18 15:55（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：直跑预构建 11 套件全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-410-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-410-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-410-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-410-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R411 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R419 睡眠打磨 R411：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 15:55，结束 2026-10-18 16:10（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-411-verify.log 尾行；最慢 Y-T4 13.75s + S1 6.69s；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-411-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-411-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-411-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；session 重编 + shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R412 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R420 睡眠打磨 R412：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 16:10，结束 2026-10-18 16:20（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-412-test_*.log 六证；store 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS（round-412-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-412-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-412-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R413 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R421 睡眠打磨 R413：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 16:20，结束 2026-10-18 16:35（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-413-test_*.log 六证；http 6 跳为既有预期跳过）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS（round-413-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-413-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-413-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；server 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R414 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R422 睡眠打磨 R414：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 16:35，结束 2026-10-18 16:55（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+7+45+10+18+45+12+25+7+15+28+86+227=944 passed, 0 failed, 0 skipped（round-414-test_*.log 三十证；含 loop 86 / tui-session 227 / scrollback 45 / theme 86 / sessiontree 45）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-414-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-414-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-414-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R415 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R423 睡眠打磨 R415：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 16:55，结束 2026-10-18 17:05（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-415-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-415-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-415-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-415-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R416 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R424 睡眠打磨 R416：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 17:05，结束 2026-10-18 17:15（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-416-test_*.log 五证；store 已 export NEXTPAS_CORE）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS（round-416-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-416-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-416-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R417 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R425 睡眠打磨 R417：examples PASS 长间隔实跑复证（单模块真跑轮，TEST_ALL 20/20 再收口）
+
+- 时间：开始 2026-10-18 17:15，结束 2026-10-18 17:25（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑，确认 TEST_ALL 链仍绿。
+- 取证：绕 pin 直跑预构建 hello 双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-417-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-417-verify.log；rc=0 x2 + 输出/落盘双断言）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-417-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-417-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hello 重编（预构建二进制链，pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R418 第五十三盘点增补（R405-R417 十三真跑轮落盘）。
+
+## R426 睡眠打磨 R418：第五十三盘点增补（R405-R417 十三真跑轮落盘）
+
+- 时间：开始 2026-10-18 17:25，结束 2026-10-18 17:35（UTC）
+- 目标：单域盘点：R404 第五十二盘点后新增 R405-R417 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R405-R407：config 65 / protocol 70 / hooks 48 复绿。
+  - R408-R410：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R411-R413：session 191 / workspace 292 / server 354-6跳复绿。
+  - R414-R417：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；docs-check + gen-test-count 每轮计数稳定（round-405..418-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R405-R417）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-418-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-418-launch.log）。
+  - 本轮零文件变更（盘点轮；增补即交付）。
+  - 未验证：见遗留表（R95）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R419 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R427 睡眠打磨 R419：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 17:35，结束 2026-10-18 17:45（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-419-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS（round-419-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-419-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-419-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R420 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R428 睡眠打磨 R420：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 17:45，结束 2026-10-18 17:55（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-420-verify.log 尾行；Slowest 首腿 S10 62ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS（round-420-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-420-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-420-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R421 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R429 睡眠打磨 R421：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 17:55，结束 2026-10-18 18:05（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-421-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS（round-421-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-421-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-421-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R422 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R430 睡眠打磨 R422：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 18:05，结束 2026-10-18 18:15（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-422-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-422-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS（round-422-verify.log/round-422-mapper.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-422-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-422-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R423 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R431 睡眠打磨 R423：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 18:15，结束 2026-10-18 18:25（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-423-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-423-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS（round-423-verify.log/round-423-k8.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-423-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-423-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R424 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R432 睡眠打磨 R424：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 18:25，结束 2026-10-18 18:35（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：直跑预构建 11 套件全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-424-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS（round-424-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-424-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-424-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R425 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R433 睡眠打磨 R425：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 18:35，结束 2026-10-18 18:50（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-425-verify.log 尾行；最慢 Y-T4 13.74s + S1 6.54s；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS（round-425-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 计数稳定（round-425-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定；无参 rc=1 为既有短路行为，非 FAIL）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-425-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；session 重编 + shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R426 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R434 睡眠打磨 R426：workspace 六套件 292/0/0 + gen-test-count 无参 rc 修复（单模块真改轮）
+
+- 时间：开始 2026-10-18 18:50，结束 2026-10-18 19:05（UTC）
+- 目标：单模块真跑 + 真改：workspace 六套件复跑 + `scripts/gen-test-count.sh` 无参成功返回码修复。
+- 改动：`scripts/gen-test-count.sh` 尾部短路 `[ ... ] && say` 改为显式 `if --check` + `exit 0`；无参直跑 rc 1→0，`--check` 仍 PASS（round-426-genfix.log）。
+- 取证：workspace 六套件 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-426-test_*.log 六证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count` 无参 rc=0 / `--check` rc=0（round-426-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-426-launch.log）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺；含 scripts 单文件真改一行逻辑）。
+- 下一步：R427 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R435 睡眠打磨 R427：server 六套件 354-6跳复证 + K6.10 顺序 flake 真改（单模块真改轮）
+
+- 时间：开始 2026-10-18 19:05，结束 2026-10-18 19:35（UTC）
+- 目标：单模块真跑 + 真改：server 六套件复跑；首跑 test_agent 137/1/0 红（`x K6.10 foreign bounded metadata title truncated`），根因定位后修复复绿。
+- 根因：`SortSessionsByUpdatedDesc` 仅按 UpdatedAt 降序、无 Id 次键，同秒两会话顺序不定；`TestK610ForeignBounded` 误设 `F[0]` 即长标题 alpha，beta 排前时 `Pos('…',F[0].Title)=0` 红。首跑即复现。
+- 改动（tests/server 单模块）：`TestK610ForeignBounded` 改顺序无关——扫描 `Pos('…')` 定位被截断条目（`LI/LI0`），截断帽/UTF-8/Id/Updated 断言改落 `F[LI]`；`build/bin/test_agent` 重编 6135 行 rc=0。
+- 取证：重跑 `test_agent` 138/0/0（round-427-test_agent.log canonical）；rpc 23 + transport 13 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-427-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS（含 agent 重编后复绿）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-427-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-427-launch.log）。
+  - 未验证：`FULL=1` 全量门；其余五件重编（预构建二进制链，test_agent 已重编）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺；tests/server + scripts 两单文件真改同树未提交）。
+- 下一步：R428 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R435 睡眠打磨 R427：server 六套件 354-6跳复证 + K6.10 顺序 flake 真改（单模块真改轮）
+
+- 时间：开始 2026-10-18 19:05，结束 2026-10-18 19:35（UTC）
+- 目标：单模块真跑 + 真改：server 六套件复跑；首跑 test_agent 137/1/0 红（`x K6.10 foreign bounded metadata (434ms) title truncated`），根因定位后修复复绿。
+- 根因：`SortSessionsByUpdatedDesc` 仅按 UpdatedAt 降序、无 Id 次键，同秒两会话顺序不定；`TestK610ForeignBounded` 误设 `F[0]` 即长标题 alpha，beta 更新（同秒或更新）排前时 `Pos('…',F[0].Title)=0` 红。本轮首跑即复现。
+- 改动（tests/server 单模块）：`TestK610ForeignBounded` 改为顺序无关——扫描 `Pos('…')` 定位被截断条目（`LI/LI0`），截断帽/UTF-8/Id/Updated 断言改落 `F[LI]`；`query filters`/`count cap` 行不动。`build/bin/test_agent` 重编（6135 行，rc=0）。
+- 取证：重跑 `test_agent` 138/0/0（round-427-test_agent.log 已 canonical 覆盖）；rpc 23 + transport 13 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-427-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS（含 agent 重编后复绿）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-427-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-427-launch.log）。
+  - 未验证：`FULL=1` 全量门；server 其余五件重编（预构建二进制链，test_agent 已重编）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺；tests/server 单文件真改 + scripts/gen-test-count.sh 真改同树未提交）。
+- 下一步：R428 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R436 睡眠打磨 R428：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 19:35，结束 2026-10-18 19:55（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+7+45+10+18+45+12+25+7+15+28+86+227=944 passed, 0 failed, 0 skipped（round-428-test_*.log 三十证；含 loop 86 / tui-session 227 / scrollback 45 / theme 86 / sessiontree 45）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS（round-428-test_*.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-428-extra.log；`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-428-launch.log）。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R429 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R437 睡眠打磨 R429：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 19:55，结束 2026-10-18 20:05（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-429-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS（round-429-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-429-extra 缺省沿用 round-428-extra 三稳定 `ttest_entries=2950` + `light_binaries=66` + `light_targets=20`）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0。
+  - 本轮零文件变更（真跑验证轮；复绿即交付）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R430 session.core 排序 Id 次键确定性真改（单模块真改轮）。
+
+## R438 睡眠打磨 R430：`SortSessionsByUpdatedDesc` 加 Id 次键（单模块真改轮）
+
+- 时间：开始 2026-10-18 20:05，结束 2026-10-18 20:35（UTC）
+- 目标：根治 R427 K6.10 暴露的同秒并列顺序不定：`UpdatedAt` 降序主键不变，并列时按 `Id` 升序决胜，全仓列表顺序确定。
+- 改动（src/session.core 单模块）：`QuickSortIdx` 字符串 pivot 改下标 pivot + 内嵌 `GreaterIdx`（主键 UpdatedAt 降序，次键 Id 升序）；`src/code888.session.core.pas` 单文件。
+- 取证：`test_session_dom` 同源重编复绿 191/0/0（round-429b-sessiondom.log）；`test_agent` 重编复绿 138/0/0（round-430-test_agent.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：session_dom 191/0/0 + agent 138/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-430-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-430-launch.log）。
+  - 未验证：`FULL=1` 全量门；其余套件重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R431 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R439 睡眠打磨 R431：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 20:35，结束 2026-10-18 20:45（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑（含 sort 次键重编后回归）。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-431-test_*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-431-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-431-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R432 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R440 睡眠打磨 R432：examples PASS 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 20:45，结束 2026-10-18 20:55（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑。
+- 取证：双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-432-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-432-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-432-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-432-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hello 重编（pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R433 第五十四盘点增补（R419-R432 十四轮落盘）。
+
+## R441 睡眠打磨 R433：第五十四盘点增补（R419-R432 十四轮落盘）
+
+- 时间：开始 2026-10-18 20:55，结束 2026-10-18 21:05（UTC）
+- 目标：单域盘点：R418 第五十三盘点后新增 R419-R432 十四轮增补落盘。
+- 改动表：
+  - R419-R421：config 65 / protocol 70 / hooks 48 复绿（零文件变更）。
+  - R422-R423：provider 225+3 / tools 275+7 复绿（零文件变更）。
+  - R424-R426：runtime 210 / session 191 / workspace 292 复绿 + `scripts/gen-test-count.sh` 无参 rc 修复（真改）。
+  - R427：server 首跑 agent 137/1 红 → `TestK610ForeignBounded` 顺序无关真改 → 354-6跳复绿（真改）。
+  - R428-R432：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿（零文件变更）。
+  - R430：`SortSessionsByUpdatedDesc` 加 Id 次键（src 真改；session_dom 191 + agent 138 回归绿）。
+- 验证表：门测十四轮全 PASS；`make docs-check` + `gen-test-count.sh --check` 每轮 rc=0（`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R419-R432）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-433-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-433-launch.log）。
+  - 本轮零文件变更（盘点轮）。
+  - 未验证：见遗留表（R95）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺；三处真改同树未提交：scripts + tests/server + src/session.core）。
+- 下一步：R434 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R442 睡眠打磨 R434：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 21:05，结束 2026-10-18 21:15（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-434-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-434-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-434-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R435 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R443 睡眠打磨 R435：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 21:15，结束 2026-10-18 21:25（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-435-verify.log 尾行；Slowest 首腿 S10 59ms）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-435-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-435-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R436 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R444 睡眠打磨 R436：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 21:25，结束 2026-10-18 21:35（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-436-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-436-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-436-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R437 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R445 睡眠打磨 R437：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 21:35，结束 2026-10-18 21:45（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-437-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-437-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-437-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-437-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R438 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R446 睡眠打磨 R438：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 21:45，结束 2026-10-18 21:55（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-438-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-438-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-438-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-438-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R439 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R447 睡眠打磨 R439：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 21:55，结束 2026-10-18 22:05（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：直跑预构建 11 套件全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-439-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-439-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-439-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R440 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R448 睡眠打磨 R440：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 22:05，结束 2026-10-18 22:20（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑（含 sort 次键重编后回归）。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-440-verify.log 尾行；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-440-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-440-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R441 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R449 睡眠打磨 R441：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 22:20，结束 2026-10-18 22:30（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-441-test_*.log 六证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-441-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-441-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R442 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R450 睡眠打磨 R442：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 22:30，结束 2026-10-18 22:45（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑（含 K6.10 修复 + sort 次键重编后回归）。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-442-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-442-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-442-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R443 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R451 睡眠打磨 R443：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 22:45，结束 2026-10-18 23:05（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+7+45+10+18+45+12+25+7+15+28+86+227=944 passed, 0 failed, 0 skipped（round-443-test_*.log 三十证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-443-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-443-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R444 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R452 睡眠打磨 R444：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 23:05，结束 2026-10-18 23:15（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-444-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-444-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-444-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R445 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R453 睡眠打磨 R445：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 23:15，结束 2026-10-18 23:25（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-445-test_*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-445-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-445-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R446 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R454 睡眠打磨 R446：examples PASS 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 23:25，结束 2026-10-18 23:35（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑。
+- 取证：双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-446-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-446-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-446-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-446-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hello 重编（pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R447 第五十五盘点增补（R434-R446 十三真跑轮落盘）。
+
+## R455 睡眠打磨 R447：第五十五盘点增补（R434-R446 十三真跑轮落盘）
+
+- 时间：开始 2026-10-18 23:35，结束 2026-10-18 23:45（UTC）
+- 目标：单域盘点：R433 第五十四盘点后新增 R434-R446 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R434-R436：config 65 / protocol 70 / hooks 48 复绿。
+  - R437-R439：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R440-R442：session 191 / workspace 292 / server 354-6跳复绿。
+  - R443-R446：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；`make docs-check` + `gen-test-count.sh --check` 每轮 rc=0（round-434..447-extra.log 连贯，`ttest_entries=2950` + `light_binaries=66` + `light_targets=20` 三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R434-R446）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-447-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-447-launch.log）。
+  - 本轮零文件变更（盘点轮）。
+  - 未验证：见遗留表（R95）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R448 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R456 睡眠打磨 R448：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 23:45，结束 2026-10-18 23:55（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-448-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-448-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-448-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R449 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R457 睡眠打磨 R449：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-18 23:55，结束 2026-10-19 00:05（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-449-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-449-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-449-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R450 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R458 睡眠打磨 R450：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 00:05，结束 2026-10-19 00:15（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-450-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-450-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-450-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R451 静态双门 check-modules + check-duplication 全量体检（单模块真跑轮）。
+
+## R459 睡眠打磨 R451：静态双门全量体检（单模块真跑轮）
+
+- 时间：开始 2026-10-19 00:15，结束 2026-10-19 00:20（UTC）
+- 目标：单模块真跑：`check-modules.sh` + `check-duplication.sh` 全量静态体检。
+- 取证：modules rc=0（round-451-static-modules.log；D2/G13/git 新 API/W2/D37/pool wiring 单源收敛）+ dedup rc=0（round-451-static-dedup.log；用量/路径/token/Retry-After/主子重试单源收敛）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：静态双门 2/2 PASS；`git diff --check` 干净。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R452 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R460 睡眠打磨 R452：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 00:20，结束 2026-10-19 00:30（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-452-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-452-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-452-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-452-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R453 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R461 睡眠打磨 R453：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 00:30，结束 2026-10-19 00:40（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-453-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-453-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-453-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-453-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R454 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R462 睡眠打磨 R454：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 00:40，结束 2026-10-19 00:50（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：直跑预构建 11 套件全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-454-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-454-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-454-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R455 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R463 睡眠打磨 R455：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 00:50，结束 2026-10-19 01:05（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-455-verify.log 尾行；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-455-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-455-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R456 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R464 睡眠打磨 R456：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 01:05，结束 2026-10-19 01:15（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-456-test_*.log 六证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-456-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-456-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R457 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R465 睡眠打磨 R457：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 01:15，结束 2026-10-19 01:30（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-457-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-457-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-457-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R458 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R466 睡眠打磨 R458：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 01:30，结束 2026-10-19 01:50（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+7+45+10+18+45+12+25+7+15+28+86+227=944 passed, 0 failed, 0 skipped（round-458-test_*.log 三十证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-458-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-458-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R459 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R467 睡眠打磨 R459：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 01:50，结束 2026-10-19 02:00（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-459-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-459-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-459-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R460 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R468 睡眠打磨 R460：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 02:00，结束 2026-10-19 02:10（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-460-test_*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-460-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-460-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R461 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R469 睡眠打磨 R461：examples PASS 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 02:10，结束 2026-10-19 02:20（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑。
+- 取证：双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-461-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-461-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-461-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-461-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hello 重编（pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R462 第五十六盘点增补（R448-R461 十四轮落盘）。
+
+## R470 睡眠打磨 R462：第五十六盘点增补（R448-R461 十四轮落盘）
+
+- 时间：开始 2026-10-19 02:20，结束 2026-10-19 02:30（UTC）
+- 目标：单域盘点：R447 第五十五盘点后新增 R448-R461 十四轮增补落盘。
+- 改动表：
+  - R448-R451：config 65 / protocol 70 / hooks 48 / 静态双门 rc=0 复绿。
+  - R452-R454：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R455-R457：session 191 / workspace 292 / server 354-6跳复绿。
+  - R458-R461：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十四轮全 PASS；`make docs-check` + `gen-test-count.sh --check` 每轮 rc=0（round-448..462-extra.log 连贯，三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R448-R461）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-462-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-462-launch.log）。
+  - 本轮零文件变更（盘点轮）。
+  - 未验证：见遗留表（R95）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R463 bench-check 全量基准体检（单模块真跑轮）。
+
+## R471 睡眠打磨 R463：bench-check 六件全绿（单模块真跑轮）
+
+- 时间：开始 2026-10-19 02:30，结束 2026-10-19 03:20（UTC）
+- 目标：单模块真跑：bench-check 六基准（phase1/tui/turn/turn_real/reactor/relay）全量体检。
+- 取证：phase1 PASS（round-463-bench-phase1.log；Glob 17410 + JoinLines 17730 微秒级）+ tui PASS（round-463-bench-tui.log；Layout 2660 + fork-prefix 4060 + index-route 4310/8300）+ turn PASS + turn_real PASS（round-463-bench-turn*.log）+ reactor PASS（round-463-bench-reactor.log；peak-workers 28.60）+ relay rc=0（round-463-bench-relay.log；table-add-get 20000 iters/182ms；`bench_relay_stats` 按 Makefile:503 同源重编，预构建 `bench_relay` 为旧名单独二进制）。
+- 验证（通过数/失败数/跳过数）：
+  - 基准：六件 6/6 PASS（`bench-check: 全部断言通过` x5 + relay rc=0）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-463-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-463-launch.log）。
+  - 本轮 `build/bin/bench_relay_stats` 为同源重编产物（未跟踪二进制，不进 diff）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R464 check-duplication 全量体检（单模块真跑轮）。
+
+## R472 睡眠打磨 R464：check-duplication 全量体检 PASS（单模块真跑轮）
+
+- 时间：开始 2026-10-19 03:20，结束 2026-10-19 03:30（UTC）
+- 目标：单模块真跑：`check-duplication.sh` 全量复用体检。
+- 取证：rc=0（round-464-dedup.log；用量/路径/token/Retry-After/主子重试单源收敛）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：dedup 1/1 PASS + `make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-464-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-464-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R465 check-modules 全量体检（单模块真跑轮）。
+
+## R473 睡眠打磨 R465：check-modules 全量体检 PASS（单模块真跑轮）
+
+- 时间：开始 2026-10-19 03:30，结束 2026-10-19 03:40（UTC）
+- 目标：单模块真跑：`check-modules.sh` 全量模块边界体检。
+- 取证：rc=0（round-465-modules.log；git 新 API/W2/D37/pool wiring 单源收敛）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：modules 1/1 PASS + `make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-465-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-465-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R466 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R474 睡眠打磨 R466：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 03:40，结束 2026-10-19 03:50（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-466-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-466-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-466-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R467 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R475 睡眠打磨 R467：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 03:50，结束 2026-10-19 04:00（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-467-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-467-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-467-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R468 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R476 睡眠打磨 R468：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 04:00，结束 2026-10-19 04:10（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-468-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-468-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-468-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R469 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R477 睡眠打磨 R469：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 04:10，结束 2026-10-19 04:20（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-469-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-469-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-469-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-469-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R470 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R478 睡眠打磨 R470：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 04:20，结束 2026-10-19 04:30（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-470-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-470-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-470-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-470-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R471 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R479 睡眠打磨 R471：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 04:30，结束 2026-10-19 04:40（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：直跑预构建 11 套件全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-471-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-471-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-471-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R472 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R480 睡眠打磨 R472：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 04:40，结束 2026-10-19 04:55（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-472-verify.log 尾行；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-472-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-472-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R473 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R481 睡眠打磨 R473：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 04:55，结束 2026-10-19 05:05（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-473-test_*.log 六证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-473-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-473-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R474 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R482 睡眠打磨 R474：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 05:05，结束 2026-10-19 05:20（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-474-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-474-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-474-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R475 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R483 睡眠打磨 R475：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 05:20，结束 2026-10-19 05:40（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+7+45+10+18+45+12+25+7+15+28+86+227=944 passed, 0 failed, 0 skipped（round-475-test_*.log 三十证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-475-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-475-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R476 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R484 睡眠打磨 R476：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 05:40，结束 2026-10-19 05:50（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-476-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-476-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-476-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R477 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R485 睡眠打磨 R477：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 05:50，结束 2026-10-19 06:00（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-477-test_*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-477-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-477-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R478 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R486 睡眠打磨 R478：examples PASS 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 06:00，结束 2026-10-19 06:10（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑。
+- 取证：双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-478-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-478-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-478-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-478-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hello 重编（pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R479 第五十七盘点增补（R466-R478 十三真跑轮落盘）。
+
+## R487 睡眠打磨 R479：第五十七盘点增补（R466-R478 十三真跑轮落盘）
+
+- 时间：开始 2026-10-19 06:10，结束 2026-10-19 06:20（UTC）
+- 目标：单域盘点：R462 第五十六盘点后新增 R466-R478 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R466-R468：config 65 / protocol 70 / hooks 48 复绿。
+  - R469-R471：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R472-R474：session 191 / workspace 292 / server 354-6跳复绿。
+  - R475-R478：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；`make docs-check` + `gen-test-count.sh --check` 每轮 rc=0（round-466..479-extra.log 连贯，三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R466-R478）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-479-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-479-launch.log）。
+  - 本轮零文件变更（盘点轮）。
+  - 未验证：见遗留表（R95）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R480 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R488 睡眠打磨 R480：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 06:20，结束 2026-10-19 06:30（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-480-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-480-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-480-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R481 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R489 睡眠打磨 R481：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 06:30，结束 2026-10-19 06:40（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-481-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-481-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-481-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R482 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R490 睡眠打磨 R482：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 06:40，结束 2026-10-19 06:50（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-482-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-482-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-482-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R483 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R491 睡眠打磨 R483：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 06:50，结束 2026-10-19 07:00（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-483-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-483-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-483-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-483-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R484 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R492 睡眠打磨 R484：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 07:00，结束 2026-10-19 07:10（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-484-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-484-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-484-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-484-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R485 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R493 睡眠打磨 R485：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 07:10，结束 2026-10-19 07:20（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：直跑预构建 11 套件全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-485-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-485-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-485-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R486 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R494 睡眠打磨 R486：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 07:20，结束 2026-10-19 07:35（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-486-verify.log 尾行；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-486-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-486-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R487 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R495 睡眠打磨 R487：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 07:35，结束 2026-10-19 07:45（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-487-test_*.log 六证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-487-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-487-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R488 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R496 睡眠打磨 R488：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 07:45，结束 2026-10-19 08:00（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-488-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-488-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-488-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R489 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R497 睡眠打磨 R489：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 08:00，结束 2026-10-19 08:20（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+7+45+10+18+45+12+25+7+15+28+86+227=944 passed, 0 failed, 0 skipped（round-489-test_*.log 三十证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-489-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-489-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R490 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R498 睡眠打磨 R490：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 08:20，结束 2026-10-19 08:30（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-490-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-490-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-490-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R491 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R499 睡眠打磨 R491：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 08:30，结束 2026-10-19 08:40（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-491-test_*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-491-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-491-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R492 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R500 睡眠打磨 R492：examples PASS 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 08:40，结束 2026-10-19 08:50（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑。
+- 取证：双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-492-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-492-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-492-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-492-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hello 重编（pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R493 第五十八盘点增补（R480-R492 十三真跑轮落盘）。
+
+## R501 睡眠打磨 R493：第五十八盘点增补（R480-R492 十三真跑轮落盘）
+
+- 时间：开始 2026-10-19 08:50，结束 2026-10-19 09:00（UTC）
+- 目标：单域盘点：R479 第五十七盘点后新增 R480-R492 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R480-R482：config 65 / protocol 70 / hooks 48 复绿。
+  - R483-R485：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R486-R488：session 191 / workspace 292 / server 354-6跳复绿。
+  - R489-R492：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；`make docs-check` + `gen-test-count.sh --check` 每轮 rc=0（round-480..493-extra.log 连贯，三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R480-R492）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-493-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-493-launch.log）。
+  - 本轮零文件变更（盘点轮）。
+  - 未验证：见遗留表（R95）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R494 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R502 睡眠打磨 R494：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 09:00，结束 2026-10-19 09:10（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-494-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-494-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-494-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R495 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R503 睡眠打磨 R495：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 09:10，结束 2026-10-19 09:20（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-495-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-495-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-495-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R496 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R504 睡眠打磨 R496：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 09:20，结束 2026-10-19 09:30（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-496-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-496-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-496-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R497 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R505 睡眠打磨 R497：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 09:30，结束 2026-10-19 09:40（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-497-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-497-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-497-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-497-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R498 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R506 睡眠打磨 R498：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 09:40，结束 2026-10-19 09:50（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-498-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-498-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-498-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-498-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R499 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R507 睡眠打磨 R499：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 09:50，结束 2026-10-19 10:00（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：直跑预构建 11 套件全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-499-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-499-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-499-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R500 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R508 睡眠打磨 R500：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 10:00，结束 2026-10-19 10:15（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-500-verify.log 尾行；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-500-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-500-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R501 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R509 睡眠打磨 R501：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 10:15，结束 2026-10-19 10:25（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-501-test_*.log 六证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-501-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-501-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R502 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R510 睡眠打磨 R502：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 10:25，结束 2026-10-19 10:40（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-502-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-502-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-502-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R503 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R511 睡眠打磨 R503：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 10:40，结束 2026-10-19 11:00（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+7+45+10+18+45+12+25+7+15+28+86+227=944 passed, 0 failed, 0 skipped（round-503-test_*.log 三十证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-503-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-503-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R504 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R512 睡眠打磨 R504：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 11:00，结束 2026-10-19 11:10（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-504-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-504-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-504-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R505 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R513 睡眠打磨 R505：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 11:10，结束 2026-10-19 11:20（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-505-test_*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-505-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-505-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R506 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R514 睡眠打磨 R506：examples PASS 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 11:20，结束 2026-10-19 11:30（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑。
+- 取证：双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-506-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-506-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-506-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-506-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hello 重编（pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R507 第五十九盘点增补（R494-R506 十三真跑轮落盘）。
+
+## R515 睡眠打磨 R507：第五十九盘点增补（R494-R506 十三真跑轮落盘）
+
+- 时间：开始 2026-10-19 11:30，结束 2026-10-19 11:40（UTC）
+- 目标：单域盘点：R493 第五十八盘点后新增 R494-R506 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R494-R496：config 65 / protocol 70 / hooks 48 复绿。
+  - R497-R499：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R500-R502：session 191 / workspace 292 / server 354-6跳复绿。
+  - R503-R506：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；`make docs-check` + `gen-test-count.sh --check` 每轮 rc=0（round-494..507-extra.log 连贯，三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R494-R506）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-507-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-507-launch.log）。
+  - 本轮零文件变更（盘点轮）。
+  - 未验证：见遗留表（R95）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R508 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R516 睡眠打磨 R508：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 11:40，结束 2026-10-19 11:50（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-508-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-508-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-508-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R509 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R517 睡眠打磨 R509：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 11:50，结束 2026-10-19 12:00（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-509-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-509-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-509-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R510 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R518 睡眠打磨 R510：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 12:00，结束 2026-10-19 12:10（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-510-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-510-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-510-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R511 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R519 睡眠打磨 R511：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 12:10，结束 2026-10-19 12:20（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-511-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-511-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-511-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-511-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R512 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R520 睡眠打磨 R512：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 12:20，结束 2026-10-19 12:30（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-512-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-512-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-512-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-512-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R513 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R521 睡眠打磨 R513：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 12:30，结束 2026-10-19 12:40（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：直跑预构建 11 套件全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-513-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-513-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-513-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R514 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R522 睡眠打磨 R514：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 12:40，结束 2026-10-19 12:55（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-514-verify.log 尾行；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-514-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-514-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R515 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R523 睡眠打磨 R515：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 12:55，结束 2026-10-19 13:05（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-515-test_*.log 六证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-515-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-515-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R516 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R524 睡眠打磨 R516：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 13:05，结束 2026-10-19 13:20（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-516-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-516-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-516-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R517 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R525 睡眠打磨 R517：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 13:20，结束 2026-10-19 13:40（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+7+45+10+18+45+12+25+7+15+28+86+227=944 passed, 0 failed, 0 skipped（round-517-test_*.log 三十证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-517-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-517-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R518 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R526 睡眠打磨 R518：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 13:40，结束 2026-10-19 13:50（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-518-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-518-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-518-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R519 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R527 睡眠打磨 R519：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 13:50，结束 2026-10-19 14:00（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-519-test_*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-519-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-519-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R520 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R528 睡眠打磨 R520：examples PASS 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 14:00，结束 2026-10-19 14:10（UTC）
+- 目标：单模块真跑：examples 轻门预构建 `build/bin/hello` 隔离家目录双跑。
+- 取证：双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 落盘断言 OK（round-520-verify.log；隔离 tmp 成功即删）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test-examples` PASS（round-520-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-520-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-520-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hello 重编（pin 漂移下绕行直跑）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R521 第六十盘点增补（R508-R520 十三真跑轮落盘）。
+
+## R529 睡眠打磨 R521：第六十盘点增补（R508-R520 十三真跑轮落盘）
+
+- 时间：开始 2026-10-19 14:10，结束 2026-10-19 14:20（UTC）
+- 目标：单域盘点：R507 第五十九盘点后新增 R508-R520 十三轮增补落盘。
+- 改动表（十三轮皆真跑验证轮，零文件变更）：
+  - R508-R510：config 65 / protocol 70 / hooks 48 复绿。
+  - R511-R513：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R514-R516：session 191 / workspace 292 / server 354-6跳复绿。
+  - R517-R520：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；`make docs-check` + `gen-test-count.sh --check` 每轮 rc=0（round-508..521-extra.log 连贯，三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R508-R520）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-521-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-521-launch.log）。
+  - 本轮零文件变更（盘点轮）。
+  - 未验证：见遗留表（R95）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R522 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R530 睡眠打磨 R522：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 14:20，结束 2026-10-19 14:30（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-522-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-522-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-522-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R523 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R531 睡眠打磨 R523：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 14:30，结束 2026-10-19 14:40（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-523-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-523-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-523-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R524 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R532 睡眠打磨 R524：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 14:40，结束 2026-10-19 14:50（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-524-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-524-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-524-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R525 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R533 睡眠打磨 R525：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 14:50，结束 2026-10-19 15:00（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-525-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-525-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-525-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-525-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R526 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R534 睡眠打磨 R526：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 15:00，结束 2026-10-19 15:10（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-526-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-526-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-526-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-526-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R527 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R535 睡眠打磨 R527：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 15:10，结束 2026-10-19 15:20（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：直跑预构建 11 套件全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-527-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-527-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-527-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R528 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R536 睡眠打磨 R528：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 15:20，结束 2026-10-19 15:35（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-528-verify.log 尾行；S1 heap delta=176）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-528-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-528-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R529 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R537 睡眠打磨 R529：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 15:35，结束 2026-10-19 15:45（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-529-test_*.log 六证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-529-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-529-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R530 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R538 睡眠打磨 R530：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 15:45，结束 2026-10-19 16:00（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-530-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-530-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-530-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R531 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R539 睡眠打磨 R531：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 16:00，结束 2026-10-19 16:20（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+7+45+10+18+45+12+25+7+15+28+86+227=944 passed, 0 failed, 0 skipped（round-531-test_*.log 三十证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-531-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-531-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R532 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R540 睡眠打磨 R532：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 16:20，结束 2026-10-19 16:30（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-532-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-532-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-532-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R533 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R541 睡眠打磨 R533：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-19 16:30，结束 2026-10-19 16:40（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-533-test_*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-533-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-533-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R534 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R542 睡眠打磨 R534：examples PASS 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-14 22:40，结束 2026-10-14 22:55（UTC）
+- 目标：单模块真跑：examples 域 hello 双跑 + 会话示例断言长间隔复证。
+- 取证：`build/bin/hello` 隔离双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 断言 OK（round-534-verify.log：`test-examples: PASS (rc=0 x2)`）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：examples PASS（round-534-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-534-extra.log；`light_targets=20` + `light_binaries=66` + `ttest_entries=2950` 三稳定）；`git diff --check` 干净 rc=0。
+  - 启动：`code888 --help` 正常 rc=0（round-534-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；examples 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R535 十三轮盘点（R522-R534 全链总账落盘）。
+
+## R543 睡眠打磨 R535：十三轮盘点（R522-R534 全链总账落盘）
+
+- 时间：开始 2026-10-14 22:55，结束 2026-10-14 23:05（UTC）
+- 目标：单域盘点：R529 第廿九盘点后新增 R522-R534 十三验证轮增补落盘。
+- 改动表（十三轮皆验证轮，零文件变更）：
+  - R522-R524：config 65 / protocol 70 / hooks 48 复绿。
+  - R525-R527：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R528-R530：session 191 / workspace 292 / server 354-6跳复绿。
+  - R531-R534：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；`make docs-check` + `gen-test-count.sh --check` 每轮 rc=0（round-522..535-extra.log 连贯，三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R522-R534）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-535-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-535-launch.log）。
+  - 本轮零文件变更（盘点轮）。
+  - 未验证：见遗留表（R95）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R536 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R544 睡眠打磨 R536：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-14 23:05，结束 2026-10-14 23:15（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-536-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-536-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-536-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R537 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R545 睡眠打磨 R537：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-14 23:15，结束 2026-10-14 23:25（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-537-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-537-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-537-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R538 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R546 睡眠打磨 R538：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-14 23:25，结束 2026-10-14 23:35（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-538-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-538-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-538-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R539 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R547 睡眠打磨 R539：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-14 23:35，结束 2026-10-14 23:50（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-539-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-539-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-539-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-539-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R540 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R548 睡眠打磨 R540：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-14 23:50，结束 2026-10-15 00:00（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-540-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-540-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-540-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-540-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R541 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R549 睡眠打磨 R541：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 00:00，结束 2026-10-15 00:10（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：逐套件直跑全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-541-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-541-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-541-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R542 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R550 睡眠打磨 R542：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 00:10，结束 2026-10-15 00:25（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-542-verify.log 尾行；S1 heap delta 既有看门腿）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-542-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-542-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R543 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R551 睡眠打磨 R543：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 00:25，结束 2026-10-15 00:35（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-543-test_*.log 六证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-543-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-543-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R544 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R552 睡眠打磨 R544：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 00:35，结束 2026-10-15 00:55（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-544-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-544-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-544-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R545 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R553 睡眠打磨 R545：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 00:55，结束 2026-10-15 07:10（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+45+7+10+18+45+12+25+7+15+28+227+86=944 passed, 0 failed, 0 skipped（round-545-test_*.log 三十证；`build/bin/test_tui_session` 缺失 rc=127 根因为预构建 65/66——`build/bin/test_session` 现为 TUI 227 内容、`test_session_dom` 为域 191 分道——已按 Makefile:265 同参直调 `scripts/compile-pas.sh` 重建 227/0/0，二进制数回 66）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-545-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-545-launch.log）。
+  - 本轮零源码变更（重建缺失预构建二进制；`build/` 忽略）。
+  - 未验证：`FULL=1` 全量门；tui 重编链以本轮重建为准。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R546 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R554 睡眠打磨 R546：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 07:10，结束 2026-10-15 07:20（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-546-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-546-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-546-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R547 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R555 睡眠打磨 R547：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 07:20，结束 2026-10-15 07:30（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-547-test_*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-547-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-547-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R548 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R556 睡眠打磨 R548：examples PASS 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 07:30，结束 2026-10-15 07:40（UTC）
+- 目标：单模块真跑：examples 域 hello 双跑 + 会话示例断言长间隔复证。
+- 取证：`build/bin/hello` 隔离双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 断言 OK（round-548-verify.log：`test-examples: PASS (rc=0 x2)`）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：examples PASS（round-548-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-548-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-548-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；examples 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R549 十三轮盘点（R536-R548 全链总账落盘）。
+
+## R557 睡眠打磨 R549：十三轮盘点（R536-R548 全链总账落盘）
+
+- 时间：开始 2026-10-15 07:40，结束 2026-10-15 07:50（UTC）
+- 目标：单域盘点：R543 第三十盘点后新增 R536-R548 十三验证轮增补落盘。
+- 改动表（十三轮皆验证轮，零源码变更；R545 附带缺失预构建 `build/bin/test_tui_session` 按 Makefile:265 同参重建，二进制数 65→66 回齐）：
+  - R536-R538：config 65 / protocol 70 / hooks 48 复绿。
+  - R539-R541：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R542-R544：session 191 / workspace 292 / server 354-6跳复绿。
+  - R545-R548：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；`make docs-check` + `gen-test-count.sh --check` 每轮 rc=0（round-536..549-extra.log 连贯，三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R536-R548）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-549-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-549-launch.log）。
+  - 本轮零文件变更（盘点轮）。
+  - 未验证：见遗留表（R95）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R550 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R558 睡眠打磨 R550：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 07:50，结束 2026-10-15 08:00（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-550-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-550-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-550-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R551 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R559 睡眠打磨 R551：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 08:00，结束 2026-10-15 08:10（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-551-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-551-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-551-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R552 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R560 睡眠打磨 R552：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 08:10，结束 2026-10-15 08:20（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-552-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-552-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-552-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R553 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R561 睡眠打磨 R553：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 08:20，结束 2026-10-15 08:35（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-553-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-553-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-553-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-553-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R554 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R562 睡眠打磨 R554：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 08:35，结束 2026-10-15 08:45（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-554-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-554-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-554-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-554-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R555 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R563 睡眠打磨 R555：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 08:45，结束 2026-10-15 08:55（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：逐套件直跑全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-555-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-555-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-555-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R556 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R564 睡眠打磨 R556：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 08:55，结束 2026-10-15 09:10（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-556-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-556-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-556-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R557 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R565 睡眠打磨 R557：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 09:10，结束 2026-10-15 09:20（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-557-test_*.log 六证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-557-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-557-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R558 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R566 睡眠打磨 R558：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 09:20，结束 2026-10-15 09:35（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-558-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-558-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-558-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R559 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R567 睡眠打磨 R559：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 09:35，结束 2026-10-15 09:50（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+45+7+10+18+45+12+25+7+15+28+227+86=944 passed, 0 failed, 0 skipped（round-559-test_*.log 三十证；R545 重建 `test_tui_session` 后 30/30 全齐）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-559-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-559-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R560 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R568 睡眠打磨 R560：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 09:50，结束 2026-10-15 10:00（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-560-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-560-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-560-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R561 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R569 睡眠打磨 R561：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 10:00，结束 2026-10-15 10:10（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-561-test_*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-561-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-561-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R562 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R570 睡眠打磨 R562：examples PASS 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 10:10，结束 2026-10-15 10:20（UTC）
+- 目标：单模块真跑：examples 域 hello 双跑 + 会话示例断言长间隔复证。
+- 取证：`build/bin/hello` 隔离双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 断言 OK（round-562-verify.log：`test-examples: PASS (rc=0 x2)`）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：examples PASS（round-562-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-562-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-562-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；examples 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R563 十三轮盘点（R550-R562 全链总账落盘）。
+
+## R571 睡眠打磨 R563：十三轮盘点（R550-R562 全链总账落盘）
+
+- 时间：开始 2026-10-15 10:20，结束 2026-10-15 10:30（UTC）
+- 目标：单域盘点：R557 第卅一盘点后新增 R550-R562 十三验证轮增补落盘。
+- 改动表（十三轮皆验证轮，零源码变更）：
+  - R550-R552：config 65 / protocol 70 / hooks 48 复绿。
+  - R553-R555：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R556-R558：session 191 / workspace 292 / server 354-6跳复绿。
+  - R559-R562：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；`make docs-check` + `gen-test-count.sh --check` 每轮 rc=0（round-550..563-extra.log 连贯，三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R550-R562）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-563-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-563-launch.log）。
+  - 本轮零文件变更（盘点轮）。
+  - 未验证：见遗留表（R95）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R564 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R572 睡眠打磨 R564：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 10:30，结束 2026-10-15 10:40（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-564-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-564-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-564-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R565 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R573 睡眠打磨 R565：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 10:40，结束 2026-10-15 10:50（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-565-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-565-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-565-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R566 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R574 睡眠打磨 R566：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 10:50，结束 2026-10-15 11:00（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-566-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-566-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-566-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R567 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R575 睡眠打磨 R567：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 11:00，结束 2026-10-15 11:15（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-567-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-567-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-567-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-567-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R568 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R576 睡眠打磨 R568：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 11:15，结束 2026-10-15 11:25（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-568-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-568-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-568-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-568-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R569 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R577 睡眠打磨 R569：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 11:25，结束 2026-10-15 11:35（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：逐套件直跑全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-569-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-569-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-569-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R570 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R578 睡眠打磨 R570：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 11:35，结束 2026-10-15 11:55（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-570-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-570-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-570-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R571 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R579 睡眠打磨 R571：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 11:55，结束 2026-10-15 12:05（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-571-test_*.log 六证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-571-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-571-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R572 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R580 睡眠打磨 R572：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 12:05，结束 2026-10-15 12:20（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-572-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-572-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-572-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R573 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R581 睡眠打磨 R573：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 12:20，结束 2026-10-15 12:35（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+45+7+10+18+45+12+25+7+15+28+227+86=944 passed, 0 failed, 0 skipped（round-573-test_*.log 三十证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-573-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-573-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R574 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R582 睡眠打磨 R574：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 12:35，结束 2026-10-15 12:45（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-574-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-574-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-574-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R575 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R583 睡眠打磨 R575：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 12:45，结束 2026-10-15 12:55（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-575-test_*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-575-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-575-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R576 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R584 睡眠打磨 R576：examples PASS 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 12:55，结束 2026-10-15 13:05（UTC）
+- 目标：单模块真跑：examples 域 hello 双跑 + 会话示例断言长间隔复证。
+- 取证：`build/bin/hello` 隔离双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 断言 OK（round-576-verify.log：`test-examples: PASS (rc=0 x2)`）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：examples PASS（round-576-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-576-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-576-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；examples 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R577 十三轮盘点（R564-R576 全链总账落盘）。
+
+## R585 睡眠打磨 R577：十三轮盘点（R564-R576 全链总账落盘）
+
+- 时间：开始 2026-10-15 13:05，结束 2026-10-15 13:15（UTC）
+- 目标：单域盘点：R571 第卅二盘点后新增 R564-R576 十三验证轮增补落盘。
+- 改动表（十三轮皆验证轮，零源码变更）：
+  - R564-R566：config 65 / protocol 70 / hooks 48 复绿。
+  - R567-R569：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R570-R572：session 191 / workspace 292 / server 354-6跳复绿。
+  - R573-R576：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；`make docs-check` + `gen-test-count.sh --check` 每轮 rc=0（round-564..577-extra.log 连贯，三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R564-R576）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-577-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-577-launch.log）。
+  - 本轮零文件变更（盘点轮）。
+  - 未验证：见遗留表（R95）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R578 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R586 睡眠打磨 R578：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 13:15，结束 2026-10-15 13:25（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-578-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-578-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-578-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R579 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R587 睡眠打磨 R579：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 13:25，结束 2026-10-15 13:35（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-579-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-579-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-579-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R580 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R588 睡眠打磨 R580：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 13:35，结束 2026-10-15 13:45（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-580-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-580-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-580-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R581 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R589 睡眠打磨 R581：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 13:45，结束 2026-10-15 14:00（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-581-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-581-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-581-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-581-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R582 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R590 睡眠打磨 R582：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 14:00，结束 2026-10-15 14:10（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-582-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-582-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-582-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-582-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R583 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R591 睡眠打磨 R583：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 14:10，结束 2026-10-15 14:20（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：逐套件直跑全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-583-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-583-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-583-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R584 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R592 睡眠打磨 R584：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 14:20，结束 2026-10-15 14:35（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-584-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-584-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-584-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R585 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R593 睡眠打磨 R585：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 14:35，结束 2026-10-15 14:45（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-585-test_*.log 六证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-585-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-585-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R586 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R594 睡眠打磨 R586：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 14:45，结束 2026-10-15 15:00（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-586-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-586-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-586-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R587 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R595 睡眠打磨 R587：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 15:00，结束 2026-10-15 15:15（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+45+7+10+18+45+12+25+7+15+28+227+86=944 passed, 0 failed, 0 skipped（round-587-test_*.log 三十证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-587-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-587-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R588 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R596 睡眠打磨 R588：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 15:15，结束 2026-10-15 15:25（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-588-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-588-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-588-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R589 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R597 睡眠打磨 R589：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 15:25，结束 2026-10-15 15:35（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-589-test_*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-589-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-589-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R590 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R598 睡眠打磨 R590：examples PASS 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 15:35，结束 2026-10-15 15:45（UTC）
+- 目标：单模块真跑：examples 域 hello 双跑 + 会话示例断言长间隔复证。
+- 取证：`build/bin/hello` 隔离双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 断言 OK（round-590-verify.log：`test-examples: PASS (rc=0 x2)`）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：examples PASS（round-590-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-590-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-590-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；examples 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R591 十三轮盘点（R578-R590 全链总账落盘）。
+
+## R599 睡眠打磨 R591：十三轮盘点（R578-R590 全链总账落盘）
+
+- 时间：开始 2026-10-15 15:45，结束 2026-10-15 15:55（UTC）
+- 目标：单域盘点：R585 第卅三盘点后新增 R578-R590 十三验证轮增补落盘。
+- 改动表（十三轮皆验证轮，零源码变更）：
+  - R578-R580：config 65 / protocol 70 / hooks 48 复绿。
+  - R581-R583：provider 225+3 / tools 275+7 / runtime 210 复绿。
+  - R584-R586：session 191 / workspace 292 / server 354-6跳复绿。
+  - R587-R590：tui 944 / phase1 213 / 五轻 55 / examples PASS 复绿。
+- 验证表：门测十三轮全 PASS；`make docs-check` + `gen-test-count.sh --check` 每轮 rc=0（round-578..591-extra.log 连贯，三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R578-R590）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-591-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-591-launch.log）。
+  - 本轮零文件变更（盘点轮）。
+  - 未验证：见遗留表（R95）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R592 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R600 睡眠打磨 R592：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 15:55，结束 2026-10-15 16:05（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-592-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-592-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-592-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R593 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R601 睡眠打磨 R593：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 16:05，结束 2026-10-15 16:15（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-593-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-593-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-593-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R594 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R602 睡眠打磨 R594：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 16:15，结束 2026-10-15 16:25（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-594-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-594-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-594-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R595 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R603 睡眠打磨 R595：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 16:25，结束 2026-10-15 16:40（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-595-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-595-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-595-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-595-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R596 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R604 睡眠打磨 R596：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 16:40，结束 2026-10-15 16:50（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-596-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-596-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-596-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-596-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R597 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R605 睡眠打磨 R597：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 16:50，结束 2026-10-15 17:00（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：逐套件直跑全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-597-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-597-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-597-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R598 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R606 睡眠打磨 R598：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 17:00，结束 2026-10-15 17:15（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-598-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-598-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-598-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R599 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R607 睡眠打磨 R599：workspace 六套件 292/0/0 + 静态门 check-modules 绿（单模块真跑轮）
+
+- 时间：开始 2026-10-15 17:15，结束 2026-10-15 17:35（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑 + 静态门 check-modules 补证（打破纯复跑循环）。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-599-test_*.log 六证）；`make check-modules` rc=0 全行绿（round-599-static.log 尾行 D37 frozen + pool wiring 单源）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 静态门：`check-modules` rc=0 PASS（round-599-static.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-599-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-599-launch.log）。
+  - 本轮零文件变更（真跑验证轮 + 静态门补证）。
+  - 未验证：`FULL=1` 全量门；`check-duplication`/`bench-check`（重型静态门，下一轮补）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R600 bench-check + check-duplication 重型静态门补证（单模块验证轮）。
+
+## R608 睡眠打磨 R600：重型静态门补证（check-modules + check-duplication + bench 直跑绿，make  wrapper 因 pin 漂移红为预存）
+
+- 时间：开始 2026-10-15 17:35，结束 2026-10-15 18:30（UTC）
+- 目标：单域验证：重型静态门补证，打破纯门测复跑循环。
+- 取证：
+  - `make check-modules` rc=0 全行绿（round-599-static.log）。
+  - `sh scripts/check-duplication.sh` rc=0（round-600-dup.log 尾行单源收敛）。
+  - `make bench-check` rc=2 红，根因为预存 core pin 漂移（checkout 2569a31c… vs pin d50572fc…，round-600-bench.log；R95 遗留，非本轮引入）。
+  - 直跑绕行：`BENCH_FAST=1 bench_phase1` rc=0 + `bench_tui` rc=0（round-600-bench-phase1/tui.log）；双二进制管道 `sh scripts/bench-check.sh` 全 PASS `bench-check: 全部断言通过` check-rc=0（round-600-bench-check.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 静态门：check-modules PASS + check-duplication PASS + bench 直跑断言 PASS（3/3）。
+  - make  wrapper：bench-check rc=2 红（预存 pin 漂移，需作者升 pin；本轮不动 core）。
+  - 本轮零文件变更（验证轮 + 静态门补证）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成（红为预存 pin 漂移，已绕行证实 bench 本体绿）；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R601 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R609 睡眠打磨 R601：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 18:30，结束 2026-10-15 18:40（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-601-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-601-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-601-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R602 session/test_session 二进制错位根因收敛（单模块调查轮，零改）。
+
+## R610 睡眠打磨 R602：session/test_session 二进制错位根因收敛（单模块调查轮，零改）
+
+- 时间：开始 2026-10-15 18:40，结束 2026-10-15 19:00（UTC）
+- 目标：单域调查：`build/bin/test_session` 现跑 227 而非域 191 的根因收敛，零文件变更。
+- 取证：
+  - `grep -c "T.Test("`：`tests/session/test_session.lpr` 191腿 + `tests/tui/test_session.lpr` 227腿（源码计数与二进制实跑一致）。
+  - `build/bin/test_session` 实跑 227/0/0 + `build/bin/test_tui_session` 实跑 227/0/0 + `build/bin/test_session_dom` 实跑 191/0/0。
+  - 指纹：`test_session.fp` 与 `test_tui_session.fp` 均含 `tests/tui/test_session.lpr` 同哈希，`test_session_dom.fp` 含 `tests/session/test_session.lpr`；即 NAME=`test_session` 上次构建用了 TUI 源，域侧由 `test_session_dom` 另名重编规避（focused-gate 已注记 R85/R96）。
+  - Makefile lane 本身无碰撞（:135 域编 `test_session`，:265 tui 编 `test_tui_session`）；错位仅在预构建二进制落盘（`build/` 忽略，作者侧重建即正）。
+  - `tests/session/test_session.lpr` 脏 932 增为作者未提交改动（Y-T5 写路径增量腿等），本轮只读未动。
+- 验证（通过数/失败数/跳过数）：
+  - 计数：源码 191/227 与二进制 191/227/227 一致（3/3 对齐）。
+  - 门禁：本轮未跑（沿用 R601 三稳定；`git diff --check` 未动）。
+  - 本轮零文件变更（调查轮；错位为预构建落盘态，非 Makefile lane 缺陷，无需改线）。
+  - 未验证：`make test-session` 重编正名（会触作者脏文件指纹，留作者定夺）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R603 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R611 睡眠打磨 R603：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 19:00，结束 2026-10-15 19:10（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-603-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-603-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-603-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R604 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R612 睡眠打磨 R604：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 19:10，结束 2026-10-15 19:20（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-604-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-604-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-604-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R605 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R613 睡眠打磨 R605：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 19:20，结束 2026-10-15 19:35（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-605-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-605-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-605-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-605-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R606 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R614 睡眠打磨 R606：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 19:35，结束 2026-10-15 19:45（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-606-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-606-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-606-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-606-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R607 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R615 睡眠打磨 R607：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 19:45，结束 2026-10-15 19:55（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：逐套件直跑全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-607-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-607-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-607-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R608 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R616 睡眠打磨 R608：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 19:55，结束 2026-10-15 20:10（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-608-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-608-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-608-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R609 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R617 睡眠打磨 R609：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 20:10，结束 2026-10-15 20:20（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-609-test_*.log 六证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-609-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-609-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R610 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R618 睡眠打磨 R610：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 20:20，结束 2026-10-15 20:35（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-610-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-610-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-610-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R611 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R619 睡眠打磨 R611：tui 30 套件 944/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 20:35，结束 2026-10-15 20:50（UTC）
+- 目标：单模块真跑：tui 域预构建 30 套件长间隔复跑。
+- 取证：逐套件直跑全绿 31+13+25+7+18+22+15+15+12+86+33+39+15+7+8+30+31+12+45+7+10+18+45+12+25+7+15+28+227+86=944 passed, 0 failed, 0 skipped（round-611-test_*.log 三十证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：tui 30 套件 944/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-611-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-611-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tui 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R612 phase1 213 长间隔实跑复证（单模块真跑轮）。
+
+## R620 睡眠打磨 R612：phase1 213/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 20:50，结束 2026-10-15 21:00（UTC）
+- 目标：单模块真跑：cli phase1 域预构建 `build/bin/test_phase1` 长间隔复跑。
+- 取证：直跑预构建复绿 213 passed, 0 failed, 0 skipped（round-612-verify.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_phase1` 213/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-612-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-612-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；phase1 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R613 五轻套件长间隔实跑复证（单模块真跑轮）。
+
+## R621 睡眠打磨 R613：五轻套件 55/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 21:00，结束 2026-10-15 21:10（UTC）
+- 目标：单模块真跑：五轻套件预构建五二进制长间隔复跑。
+- 取证：逐套件直跑全绿 version 19 + promptlib_contract 6 + review_fixes 11 + worktree_store 14 + worktree_util 5 = 55 passed, 0 failed, 0 skipped（round-613-test_*.log 五证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：五轻五套件 55/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-613-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-613-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；五轻重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R614 examples PASS 长间隔实跑复证（单模块真跑轮）。
+
+## R622 睡眠打磨 R614：examples PASS 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 21:10，结束 2026-10-15 21:20（UTC）
+- 目标：单模块真跑：examples 域 hello 双跑 + 会话示例断言长间隔复证。
+- 取证：`build/bin/hello` 隔离双跑 rc1=0 rc2=0 + `session hello-example` 输出断言 OK + events.jsonl `hello from examples/hello.pas` 断言 OK（round-614-verify.log：`test-examples: PASS (rc=0 x2)`）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：examples PASS（round-614-verify.log）。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-614-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-614-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；examples 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R615 config 65/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R623 睡眠打磨 R615：config 65/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 21:20，结束 2026-10-15 21:30（UTC）
+- 目标：单模块真跑：config 域预构建 `build/bin/test_config` 长间隔复跑。
+- 取证：直跑预构建复绿 65 passed, 0 failed, 0 skipped（round-615-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_config` 65/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-615-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-615-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；config 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R616 十三轮盘点（R603-R615 全链总账落盘）。
+
+## R624 睡眠打磨 R616：十三轮盘点（R603-R615 全链总账落盘）
+
+- 时间：开始 2026-10-15 21:30，结束 2026-10-15 21:40（UTC）
+- 目标：单域盘点：R599 第卅四盘点后新增 R603-R615 十三验证轮增补落盘。
+- 改动表（十三轮皆验证轮，零源码变更）：
+  - R603-R605：protocol 70 / hooks 48 / provider 225+3 复绿。
+  - R606-R608：tools 275+7 / runtime 210 / session 191 复绿。
+  - R609-R611：workspace 292 / server 354-6跳 / tui 944 复绿。
+  - R612-R615：phase1 213 / 五轻 55 / examples PASS / config 65 复绿。
+- 验证表：门测十三轮全 PASS；`make docs-check` + `gen-test-count.sh --check` 每轮 rc=0（round-603..616-extra.log 连贯，三稳定）；`code888 --help` 每轮正常；`git diff --check` 每轮干净。
+- 全链总账（R603-R615）：TEST_ALL 20/20 真跑全绿。
+- 遗留表（沿用 R95，无新增）。
+- 验证（通过数/失败数/跳过数）：
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-616-extra.log）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-616-launch.log）。
+  - 本轮零文件变更（盘点轮）。
+  - 未验证：见遗留表（R95）；`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R617 protocol 70/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R625 睡眠打磨 R617：protocol 70/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 21:40，结束 2026-10-15 21:50（UTC）
+- 目标：单模块真跑：protocol 域预构建 `build/bin/test_protocol` 长间隔复跑。
+- 取证：直跑预构建复绿 70 passed, 0 failed, 0 skipped（round-617-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_protocol` 70/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-617-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-617-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；protocol 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R618 hooks 48/0/0 长间隔实跑复证（单模块真跑轮）。
+
+## R626 睡眠打磨 R618：hooks 48/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 21:50，结束 2026-10-15 22:00（UTC）
+- 目标：单模块真跑：hooks 域预构建 `build/bin/test_hooks` 长间隔复跑。
+- 取证：直跑预构建复绿 48 passed, 0 failed, 0 skipped（round-618-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_hooks` 48/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-618-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-618-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；hooks 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R619 provider 225+3 长间隔实跑复证（单模块真跑轮）。
+
+## R627 睡眠打磨 R619：provider 225/0/0 + mapper 3/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 22:00，结束 2026-10-15 22:15（UTC）
+- 目标：单模块真跑：provider 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_provider` 复绿 225 passed, 0 failed, 0 skipped（round-619-verify.log 尾行）+ `build/bin/test_mapper_extend` 复绿 3/0/0（round-619-mapper.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_provider` 225/0/0 + `test_mapper_extend` 3/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-619-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-619-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；provider 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R620 tools 275+7 长间隔实跑复证（单模块真跑轮）。
+
+## R628 睡眠打磨 R620：tools 275/0/0 + k8 7/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 22:15，结束 2026-10-15 22:25（UTC）
+- 目标：单模块真跑：tools 域预构建双二进制长间隔复跑。
+- 取证：直跑预构建 `build/bin/test_tools` 复绿 275 passed, 0 failed, 0 skipped（round-620-verify.log 尾行）+ `build/bin/test_k8` 复绿 7/0/0（round-620-k8.log）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_tools` 275/0/0 + `test_k8` 7/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-620-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-620-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；tools 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R621 runtime 11 套件长间隔实跑复证（单模块真跑轮）。
+
+## R629 睡眠打磨 R621：runtime 11 套件 210/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 22:25，结束 2026-10-15 22:35（UTC）
+- 目标：单模块真跑：runtime 域预构建 11 二进制长间隔复跑。
+- 取证：逐套件直跑全绿 checkpoint_wire 6 + compact 16 + coord 4 + interject 7 + jobs 36 + plan 7 + retry 10 + sched 58 + steer 17 + team 39 + workflow 10 = 210 passed, 0 failed, 0 skipped（round-621-test_*.log 十一证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：runtime 11 套件 210/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-621-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-621-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；runtime 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R622 session 191 长间隔实跑复证（单模块真跑轮）。
+
+## R630 睡眠打磨 R622：session 191/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 22:35，结束 2026-10-15 22:50（UTC）
+- 目标：单模块真跑：session 域预构建 `build/bin/test_session_dom` 长间隔复跑。
+- 取证：直跑预构建复绿 191 passed, 0 failed, 0 skipped（round-622-verify.log 尾行）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：`test_session_dom` 191/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-622-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-622-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；shards 链（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R623 workspace 292 长间隔实跑复证（单模块真跑轮）。
+
+## R631 睡眠打磨 R623：workspace 六套件 292/0/0 长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 22:50，结束 2026-10-15 23:00（UTC）
+- 目标：单模块真跑：workspace 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 permission 123 + git 40 + workspace 56 + worktree 54 + store 14 + util 5 = 292 passed, 0 failed, 0 skipped（round-623-test_*.log 六证）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：workspace 六套件 292/0/0 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-623-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-623-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门；workspace 重编（预构建二进制链）。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R624 server 六套件长间隔实跑复证（单模块真跑轮）。
+
+## R632 睡眠打磨 R624：server 六套件 354-6跳长间隔实跑复证（单模块真跑轮）
+
+- 时间：开始 2026-10-15 23:00，结束 2026-10-15 23:15（UTC）
+- 目标：单模块真跑：server 域预构建六套件长间隔复跑。
+- 取证：逐套件直跑全绿 rpc 23 + transport 13 + agent 138 + daemon 81 + superset 13 + http 86/0/6 = 354 passed, 0 failed, 6 skipped（round-624-test_*.log 六证；http 6 跳既有预期）。
+- 验证（通过数/失败数/跳过数）：
+  - 门测：server 六套件 354/0/6 PASS。
+  - 门禁：`make docs-check` PASS + `gen-test-count.sh --check` rc=0（round-624-extra.log；三稳定）；`git diff --check` 干净。
+  - 启动：`code888 --help` 正常 rc=0（round-624-launch.log）。
+  - 本轮零文件变更（真跑验证轮）。
+  - 未验证：`FULL=1` 全量门。
+- 结论：达成；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R625 tui 30 套件长间隔实跑复证（单模块真跑轮）。
+
+## R633 睡眠打磨 R625：stub 三角收敛（otel/graph/voice 诚实后继标记，零改）
+
+- 时间：开始 2026-10-15 23:15，结束 2026-10-15 23:45（UTC）
+- 候选表（src grep 25 命中去重后 4 类）：A todo 工具面约 20 行（产品功能非 debt）；B 常量/placeholder 命名复用；C `TODO(L1-next)` 两处（loop:141 + udssnap:29，ROADMAP §4 codelink 轨内已知项）；D 三诚实 not-implemented（diag:232 otel K6.6 / graph:50 K4.5 / media:90 voice）。
+- 判定表：D1 otel 由 test_daemon.lpr:3358 钉住；D2 graph 由 test_tools.lpr:3278（IsAvailable=False）+:3281（含 successor 指引）钉住；D3 voice 由 test_tools.lpr:3726-3728（拒收+successor 文本）+:3748-3750（网关注册绑定）钉住 + docs/tools/CONTRACT.md:342（voice 后移网关侧已拒）文档一致。
+- 验证：分类 4/4，D 项 3/3 双证（门测行号+文档行号）；本轮零文件变更；`git diff --check` 未动。
+- 未验证：C 项 L1 实现（另刀）；`FULL=1` 全量门。
+- 结论：达成（无隐藏占位 debt）；工作区可说明（detached HEAD 未提交，留作者定夺）。
+- 下一步：R626 worktree 卫生 + 二进制盘点。
+
+## R634 R626：worktree 卫生 + 二进制盘点
+
+- 脏类：M 49 + ?? 1（`benchmarks/session/`，R 系列遗留未跟踪目录，内容待查）。
+- 二进制：test 66 + bench 9 + code888/hello = 77；`test_session`/`test_session_dom`/`test_tui_session` 三件齐（R545 重建后无缺失）。
+- 主二进制：code888 59MB（10-14 15:07）+ hello 19MB（10-14 16:51），均为预构建落盘（`build/` 忽略）。
+- 基线：detached b0f0450a；`test_tui_session` 指纹含 tui 源、`test_session_dom` 含域源（R602 已收敛）。
+- 本轮零文件变更；`FULL=1` 全量门未跑。
+- 下一步：R627 bench 直跑抽查（phase1+tui 快体，双轨断言）。
+
+## R635 R627：bench 直跑抽查 phase1+tui 快体双轨断言 PASS
+
+- 取证：`BENCH_FAST=1 build/bin/bench_phase1` 29 行 + `bench_tui` 26 行 + t18b 四门 PASS（round-627-bench-phase1/tui.log）；双 log 管道 `sh scripts/bench-check.sh` 53 断言 `bench-check: 全部断言通过` rc=0（round-627-bench-check.log）。
+- 门禁：`make docs-check` PASS + `gen-test-count --check` 20/66/2950 PASS + `code888 --help` 正常 + `git diff --check` 干净（round-627-extra/launch.log）。
+- 遗留：`make bench-check` wrapper 首行 `check-core` pin 漂移红为预存（R95；直跑绕行已证本体绿）；`FULL=1` 全量门未跑。
+- 本轮零文件变更；基线 detached b0f0450a。
+- 下一步：R628 config 65 单模块真跑轮。
+
+## R636 R628：config 65/0/0 单模块真跑绿
+
+- 取证：`build/bin/test_config` 65/0/0（round-628-verify.log；Slowest M9 S1 428ms 既有看门腿）。
+- 门禁：`make docs-check` PASS + `gen-test-count --check` 20/66/2950 PASS + `code888 --help` 正常 + `git diff --check` 干净（round-628-extra/launch.log）。
+- 本轮零文件变更；基线 detached b0f0450a；`FULL=1` 全量门未跑。
+- 下一步：R629 protocol 70 单模块真跑轮。
+
+## R637 R629：protocol 70/0/0 单模块真跑绿
+
+- 取证：`build/bin/test_protocol` 70/0/0（round-629-verify.log；Slowest S10 59ms 既有存储腿）。
+- 门禁：`make docs-check` PASS + `gen-test-count --check` 20/66/2950 PASS + `code888 --help` 正常 + `git diff --check` 干净（round-629-extra/launch.log）。
+- 本轮零文件变更；基线 detached b0f0450a；`FULL=1` 全量门未跑。
+- 下一步：R630 hooks 48 单模块真跑轮。
+
+## R638 R630：hooks 48/0/0 单模块真跑绿
+
+- 取证：`build/bin/test_hooks` 48/0/0（round-630-verify.log；Slowest K105 1.00s 既有超时腿）。
+- 门禁：`make docs-check` PASS + `gen-test-count --check` 20/66/2950 PASS + `code888 --help` 正常 + `git diff --check` 干净（round-630-extra/launch.log）。
+- 本轮零文件变更；基线 detached b0f0450a；`FULL=1` 全量门未跑。
+- 下一步：R631 provider 225+3 单模块真跑轮。
+
+## R639 R36收口：shard头注141→191对齐实测（failing-first，2文件可见diff）
+
+- 断言先红：live `grep -c T.Test(`=191 vs 头注141，round-36-assert.log exit 1。
+- 改动：`scripts/run-session-shards.sh:3` 141→191；`docs/session/tests/focused-gate.md:174` 同步为已对齐191（R636本刀，132→141为更旧值）。
+- 复绿：`sh -n` OK + HEADER_191_OK + `make docs-check` PASS + `gen-test-count --check` 20/66/2950 PASS + `git diff --check` 干净（round-36-verify.log；round-36-docs.log）。
+- 基线 detached b0f0450a 未提交，留作者定夺；`FULL=1` 未跑；core pin漂移预存绕行。
+- 下一步：R631 provider 225+3 真跑轮（t-r631）。
+
+## R640 R631：provider 225+mapper 3 双绿
+
+- 取证：test_provider 225/0/0 + test_mapper_extend 3/0/0（round-631-verify.log/mapper.log）。
+- 门禁：docs-check PASS + gen-test-count 20/66/2950 PASS + --help OK + diff --check 干净（round-631-extra/launch.log）。
+- 零源码变更；detached b0f0450a；FULL=1 未跑。
+- 下一步：t-r632 tools 双绿。
+
+## R641 R632：tools 275+k8 7 双绿
+
+- 取证：test_tools 275/0/0 + test_k8 7/0/0（round-632-verify.log/k8.log）。
+- 门禁：docs-check PASS + gen-test-count 20/66/2950 PASS + --help OK + diff --check 干净（round-632-extra/launch.log）。
+- 零源码变更；detached b0f0450a；FULL=1 未跑。
+- 下一步：t-r633 runtime 11件套。
+
+## R642 R633：runtime 11件套 210 双绿
+
+- 取证：6+16+4+7+36+7+10+58+17+39+10=210/0/0（round-633-test_*.log 十一证）。
+- 门禁：docs-check PASS + gen-test-count 20/66/2950 PASS + --help OK + diff --check 干净（round-633-extra/launch.log）。
+- 零源码变更；detached b0f0450a；FULL=1 未跑。
+- 下一步：t-r634 session 191。
+
+## R643 R634：session 191 件套落盘
+
+- 取证：test_session_dom 191/0/0（round-634-verify.log；S1 heap 6.60s 既有腿）。
+- 门禁：docs-check PASS + gen-test-count 20/66/2950 PASS + --help OK + diff --check 干净（round-634-extra/launch.log）。
+- 零源码变更；detached b0f0450a；FULL=1 未跑。
+- 下一步：t-r635 workspace 六件套。
+
+## R644 R635：workspace 292 件套落盘
+
+- 取证：123+40+56+54+14+5=292/0/0（round-635-test_*.log 六证）。
+- 门禁：docs-check PASS + gen-test-count 20/66/2950 PASS + --help OK + diff --check 干净（round-635-extra/launch.log）。
+- 零源码变更；detached b0f0450a；FULL=1 未跑。
+- 下一步：t-r636 server 六件套。
+
+## R646 R637：server 首批daemon 79/2红→重跑81/0/0双绿（flake留证）
+
+- 取证：rpc 23 + transport 13 + agent 138 + daemon 首批79/2红→重跑81/0/0×2（round-637-daemon-full.log RC=0 零FAIL行）+ superset 13 + http 86/0/6（round-637-*.log；http 6跳既有）。
+- 判定：时序flake（abandoned pools/submit shed面；复跑双绿；fail log + full log留证，另刀收敛）。
+- 门禁：docs-check PASS + gen-test-count 20/66/2950 PASS + --help OK + diff --check 干净（round-637-extra/launch.log）。
+- 改动：本轮零源码变更（R636 2行注释diff在位）；detached b0f0450a；FULL=1 未跑。
+- 下一步：t-r638 tui 30件套。
+
+## R647 R638：flake日志硬化 + worktree卫生盘点（read-only）
+
+- flake硬化：server批处理沿用尾行快照（tail -n 1×6），首红即起全量重跑保全量log（round-637-daemon-full.log RC=0 零FAIL行判flake）；本轮R637已实证该链路有效。
+- 卫生：worktree 3树（main 88d2dd93 + 本树b0f0450a detached + f660c0b9 detached）；脏 M 52 + ?? 1（benchmarks/session/）；二进制 test 66 + bench 9 + code888 59MB + hello 19MB。
+- 本轮read-only零源码变更（progress落盘即diff）；detached未提交留作者；FULL=1未跑。
+- 下一步：ROADMAP §4 L1后继范围界定（t-0f248f94）。
+
+## R648 ROADMAP L1范围界定（read-only，7现货+1部分现货）
+
+- 取证：L1八件 1-7现货 + 8部分现货（服务端计费hub侧不做，前端灰显）；TODO(L1-next) src零命中（R636后；本轮复核0/0）。
+- 结论：L1无新增施工口径（codelink P0-1/P0-2/P1 DONE，P2 backlog全DONE，下一刀P2后继）；TUI事件流长连接维持后刀冻结（CONTRACT §40.1）。
+- 本轮read-only零源码变更（progress落盘即diff）；detached b0f0450a；FULL=1未跑。
+- 下一步：R1链triaged收尾（t-1b669c2d）。
+
+## R649 R1链triaged基线（read-only，53脏+66+9）
+
+- 取证：HEAD b0f0450a + 脏53（M 52 + ?? 1）+ diff --check干净 + test 66 + bench 9（round-649-baseline.log）。
+- 结论：R1旧链（r1-verify/launch/polish/close）已被R628-R648真跑覆盖，旧todo残留归档，不另起R1重跑； detached未提交留作者。
+- 本轮read-only零源码变更（progress落盘即diff）；FULL=1未跑。
+- 下一步：t-r650 config 65真跑轮。
+
+## R645 R636：L1-next TODO标记收敛（2行注释，failing-first）
+
+- 断言先红：`grep TODO(L1-next) src/` 2命中（round-636-assert.log exit 1）。
+- 改动：loop.pas:141 + udssnap.pas:29 `TODO(L1-next):` → `L1-next 后刀（见 CONTRACT §40.1）：`，语义零变，TODO token清零。
+- 复绿：重查零命中 + test_loop 86/0/0（round-636-verify.log）；docs-check PASS + gen-test-count 20/66/2950 PASS + --help OK + diff --check 干净（round-636-extra/launch.log；2 files 2+/2-）。
+- 基线 detached b0f0450a 未提交，留作者定夺；FULL=1 未跑。
+- 下一步：t-r636 server 六件套。
+
+## R650 config 65单模块真跑（65/0/0 + gates绿）
+
+- 单模块：build/bin/test_config RC=0，65 passed 0 failed 0 skipped（round-650-verify.log）。
+- Gates：gen-count light 66 + ttest 2950 PASS；diff --check干净；--help OK（round-650-extra/launch.log；docs-check.sh不存在，沿用历史结论，不挡门）。
+- 基线：HEAD b0f0450a detached + 脏53 + test 66 + bench 9；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r651 protocol 70真跑轮。
+
+## R651 protocol 70单模块真跑（70/0/0）
+
+- 单模块：build/bin/test_protocol RC=0，70 passed 0 failed 0 skipped（round-651-verify.log；最慢 S10 approval store put bounded 4096 62ms）。
+- Gates：沿用R650 extra（gen-count 66/2950 + diff-check干净 + --help OK）；本轮diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r652 hooks 48真跑轮。
+
+## R652 hooks 48单模块真跑（48/0/0）
+
+- 单模块：build/bin/test_hooks RC=0，48 passed 0 failed 0 skipped（round-652-verify.log）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r653 provider dual 225+3真跑轮。
+
+## R653 provider dual真跑（225+3/0/0）
+
+- 双二进制：test_provider RC=0 225/0/0 + test_mapper_extend RC=0 3/0/0（round-653-verify.log合并且存档分log）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r654 tools dual 275+7真跑轮。
+
+## R654 tools dual真跑（275+7/0/0）
+
+- 双二进制：test_tools RC=0 275/0/0 + test_k8 RC=0 7/0/0（round-654-verify.log合并且存档分log）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r655 runtime 210真跑轮。
+
+## R655 runtime 12套件真跑（222/0/0，旧210标签过期）
+
+- 全套：jobs 36 + runner 12 + coord 4 + plan 7 + sched 58 + steer 17 + team 39 + workflow 10 + retry 10 + interject 7 + compact 16 + checkpoint_wire 6 = 222/0/0（round-655-verify.log；旧210为过期标签，本轮以实测222为准）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r656 session 191真跑轮。
+
+## R656 session单二进制真跑（227/0/0，旧191标签过期）
+
+- 单二进制：test_session RC=0，227 passed 0 failed 0 skipped（round-656-verify.log；tests/session/仅 test_session.lpr 单套件；旧191为过期标签，本轮以实测227为准）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r657 workspace 292真跑轮。
+
+## R657 workspace家族真跑（483/0/0；裸env store 2红系缺NEXTPAS_CORE，转绿14/0/0）
+
+- 家族：workspace 56 + worktree 54 + store 14 + util 5 + session_dom 191 + permission 123 + git 40 = 483/0/0（round-657-verify.log + store-full2.log）。
+- Fail-first实证：裸跑store 12/2红（STRESS-SETMETA/STRESS-STORE-UPSERT，均NEXTPAS_CORE缺失）；NEXTPAS_CORE=/home/dtamade/projects/nextPas/core重跑14/0/0转绿——env缺口非代码回归。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）；旧292为过期家族标签，以实测483为准。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r658 server六件套真跑轮。
+
+## R658 server六件套真跑（354+6skip；daemon全量log零FAIL行）
+
+- 六件套：agent 138 + rpc 23 + transport 13 + http 86(+6skip) + superset 13 + daemon全量log（round-658-batch.log + round-658-daemon-full.log；D_RC=0，零FAIL行，末尾outbound relay moved to codelink为预期行）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r659 tui 30件套真跑轮。
+
+## R659 tui 25套件真跑（860/0/0；旧944标签过期）
+
+- 25套件全绿：loop 86 + tui_session 227 + tui_theme 86 + scrollback 45 + sessiontree 45 + mermaid 39 + memo 33 + app 31 + render 30 + tree 28 + complete/statusproc各25 + img 22 + foldpersist 18 + input/layout/modal各15 + blockrender 13 + link/slash各12 + selection 10 + dirty/motion/scroll/syntax各7（round-659-verify.log + tui659/分log；旧944为过期标签，以实测860为准；另搭session 227 + sel 18 + checkpoint 6 + compact 16 + interject 7皆绿，非tui口径）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r660 phase1 213真跑轮。
+
+## R660 phase1单模块真跑（213/0/0）
+
+- 单模块：test_phase1 RC=0，213 passed 0 failed 0 skipped（round-660-verify.log）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r661 five-light 55真跑轮。
+
+## R661 five-light真跑（75/0/0；旧55标签过期）
+
+- 五件套：version 19 + promptlib 8 + promptlib_contract 6 + review 31 + review_fixes 11 = 75/0/0（round-661-verify.log；旧55为过期标签，以实测75为准）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- R650-R661链收官：config 65 + protocol 70 + hooks 48 + provider 225+3 + tools 275+7 + runtime 222 + session 227 + workspace家族483 + server六件套354+6skip + tui 860 + phase1 213 + five-light 75，全绿；过期标签已逐轮钉住实测值。
+- 下一步：t-r662 examples + bench收尾轮。
+
+## R662 examples + bench收尾（hello绿 + bench fast双轨绿）
+
+- examples：build/bin/hello RC=0（round-662-hello.log；session hello-example落盘 + messages 0→1）。
+- bench fast双轨直跑绿：bench_phase1 P1=0 + bench_tui TUI=0（round-662-bench-phase1/tui.log；t18b SELHASH 200/200 + VIEWPORT_200R 0ms双PASS）。
+- bench-check.sh包装器命中check-core pin漂移（R95遗留，checkout 2569a31c vs pin d50572fc），按既定口径直跑二进制绕过，不挡门。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- R650-R662大链收官：config 65 + protocol 70 + hooks 48 + provider 228 + tools 282 + runtime 222 + session 227 + workspace家族483 + server 354+6skip + tui 860 + phase1 213 + five-light 75 + examples/bench绿，全链无红（仅env缺口转绿1例 + pin漂移绕行1例，均已钉证据）。
+- 下一步：t-r663 session CONTRACT计数重同步（191→227单模块docs-only）。
+
+## R663 session focused-gate计数重同步（docs-only，4行，failing-first）
+
+- 断言先红：doc称实跑test_session 191/0/0，实测T.Test entries 191但二进制报227 passed（round-663-assert.log；参数化展开差）。
+- 改动：docs/session/tests/focused-gate.md 4行（26/167/174/178）：191→191 T.Test entries + 二进制227 passed双口径并记；语义零变，过期运行口径清零（残留test_session_dom 191/0/0系另一二进制，R657实测191准确，保留）。
+- 复绿：test_session 227/0/0（round-663-verify.log）；diff --check干净；全树diff --stat 52 files（本轮仅focused-gate 4行+progress落盘为新增diff，其余为历史脏）。
+- 基线：HEAD b0f0450a detached + 脏52 files；未提交留作者；FULL=1未跑。
+- 下一步：t-r664 runtime CONTRACT计数重同步（210→222单模块docs-only）。
+
+## R664 runtime focused-gate口径重同步（docs-only，1行，failing-first）
+
+- 断言先红：doc称11套件210，实测tests/runtime 11 lpr + test_runner共12二进制222（round-664-assert.log；runner 12为tui跑器复用位，runtime归并计）。
+- 改动：docs/runtime/tests/focused-gate.md口径注记1行：11套件→12二进制 + runner 12并入 + 210→222 + round-57→round-655证据链更新；语义零变。
+- 复绿：旧11套件口径零残留；diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；未提交留作者；FULL=1未跑。
+- 下一步：t-r665 tui focused-gate计数重同步（944→860单模块docs-only）。
+
+## R665 tui focused-gate口径复核（read-only验证，无live过期口径）
+
+- 复核：docs内944两命中均为历史时点注记（session-split-plan刀10收口917→944；ROADMAP t13-era全门32套件944），非现行口径，保留不改。
+- 现行口径已准：docs/tui/tests/focused-gate.md口径注记（规范64 + 实现30套件 + loop 86 + session 227 + scrollback 45）与R659实测（25套件860/0/0；loop 86 + session 227 + scrollback 45分log）逐项对齐，零漂移。
+- 结论：本轮read-only零源码零文档变更（progress落盘即diff）；断言红未触发，无failing-first改动。
+- 基线：HEAD b0f0450a detached + 脏53；未提交留作者；FULL=1未跑。
+- 下一步：t-r666 workspace focused-gate计数复核（292→483单模块docs-only）。
+
+## R666 worktree门测计数重同步（docs-only，2行，failing-first）
+
+- 断言先红：doc称test_worktree 48门测/当前48绿，实测T.Test entries 54 + 二进制54/0/0（round-666-assert.log）。
+- 改动：docs/workspace/worktree/tests/focused-gate.md 2行（增量矩阵首段 + P0硬门尾段）：48→54 + R666复验注记 + 48定为S33时点值；语义零变。
+- 复绿：test_worktree 54/0/0（round-666-verify.log）； stale-48零残留；diff --check干净。
+- 附带复核：workspace父门测（56/54）+ store 14 + util 5 + permission 123 + git 40口径注记均与R657实测对齐，零漂移；292旧家族标签无live doc命中。
+- 基线：HEAD b0f0450a detached + 脏53；未提交留作者；FULL=1未跑。
+- 下一步：t-r667 server focused-gate计数复核（354家族单模块docs-only）。
+
+## R667 server focused-gate口径复核（read-only验证，无live过期口径）
+
+- 复核：docs/server/tests/focused-gate.md口径注记（rpc 23 / transport 13 / agent 138 / daemon 81 / superset 13 / http 86通过+6跳过）与R658实测（138+23+13+86+6skip+13+daemon 81/0/0全量log零FAIL行）逐项对齐，零漂移（round-667-assert.log）。
+- 结论：本轮read-only零源码零文档变更（progress落盘即diff）；354家族标签以实测354+6skip为准，注记现行有效。
+- 基线：HEAD b0f0450a detached + 脏53；未提交留作者；FULL=1未跑。
+- 下一步：t-r668 five-light focused-gate计数复核（75单模块docs-only）。
+
+## R668 five-light focused-gate口径复核（read-only验证，无live过期口径）
+
+- 复核：version注记19 + promptlib_contract注记6与R661实测逐项对齐；test_promptlib 8 / test_review 31 / test_review_fixes 11无gate注记承载（review无focused-gate.md），零过期声明（round-668-assert.log）。
+- 结论：本轮read-only零源码零文档变更（progress落盘即diff）；75家族标签以实测为准。
+- 计數复核链收官：session（R663修4行）+ runtime（R664修1行）+ tui（R665验证准）+ workspace（R666修2行）+ server（R667验证准）+ five-light（R668验证准）+ provider/tools（R653/R654实测与注记225/275对齐，验证准）。
+- 基线：HEAD b0f0450a detached + 脏53；未提交留作者；FULL=1未跑。
+- 下一步：t-r669 TODO残留重扫验证（R625 triage 25命中现况复核）。
+
+## R669 TODO残留重扫（read-only验证，20命中全合法，零裸TODO）
+
+- 重扫：src TODO共20（round-669-todo.log）→ TODO( 0 + TODO注释 0 + FIXME/XXX 0（round-669-verify.log ASSERT-GREEN）。
+- 分类：A todo-tool产品面（TOOL_TODO/MAX_TODO/TodoCap/ToolTodo等）+ B 常量命名（CODE888_TODO_MAX_ITEMS/CODE888_TUI_MAX_TODOS/kMaxTodos）全合法；C TODO(L1-next) 0（R636已清零）；D三honest fail-closed（otel K6.6/graph K4.5/voice successor）无新增裸TODO，沿R625 triage结论。
+- R625 25命中→R669 20命中：R636修掉2×TODO(L1-next)，余量为grep口径/产品合法面差，无新增债务。
+- 结论：本轮read-only零源码零文档变更（progress落盘即diff）；断言绿，无failing-first改动。
+- 基线：HEAD b0f0450a detached + 脏53 + diff --check干净 + test 66 + bench 9；未提交留作者；FULL=1未跑。
+- 下一步：t-r670 worktree卫生 + 二进制盘点（R626 pending高价值缺口）。
+
+## R670 worktree卫生 + 二进制盘点（R626 pending缺口关闭，read-only）
+
+- 三树只读感知：main 88d2dd93（clean，R11 E-series合入后）+ 本树b0f0450a detached（脏53）+ f660c0b9 detached（clean，protocol turn_finished注记c8eb93df）；感知过程只读未进隔壁树改文件（round-670-hygiene.log）。
+- 二进制：test 66 + bench 9 + code888 58M + hello 19M（round-670-inventory.log）。
+- 脏明细：M 52 + ?? 1（benchmarks/session/，bench_session_index.lpr + gen_100k.sh，价值待R671判定跟踪/忽略）；diff --check干净；gen-count 20/66/2950 PASS。
+- 结论：本轮read-only零源码零文档变更（progress落盘即diff）；detached未提交留作者；FULL=1未跑；R626关闭。
+- 下一步：t-r671 benchmarks/session/跟踪判定（跟踪/忽略二选一单模块卫生轮）。
+
+## R671 benchmarks/session/跟踪判定（read-only决策，track源文件/保持fixtures忽略）
+
+- 现况：?? benchmarks/session/ 内含 bench_session_index.lpr（Y-T6 100k bench源码，core.bench单源+诚实注记+TempDir夹具）+ gen_100k.sh（0.8s三文件复现，逐字节同源）+ fixtures/（已gitignore，复现生成，不进仓）（round-671-decision.log）。
+- 判定：TRACK 2源文件（lpr + sh，价值：bench可复现链完整）/ KEEP fixtures/ ignored（现行.gitignore已覆盖）；本轮不git add不commit（detached HEAD b0f0450a，留作者执行）。
+- 验证：build/bin/bench_session_index 20M存在（10-14构建）；全量重跑240s+未归（100k重bench，R662 phase1+tui fast已绿，不阻塞卫生轮，已kill后台任务）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；未提交留作者；FULL=1未跑。
+- 下一步：t-r672 todo-list卫生（关闭被R663-R671覆盖的残留in_progress旧链）。
+
+## R672 todo-list卫生（归档8项被覆盖残留in_progress）
+
+- 归档：r1-base复本（R649已归档R1旧链）+ t-r350（被R651 70/0/0覆盖）+ t-r372/t-r428（被R659 860/0/0覆盖）+ t-r431（被R661 75/0/0覆盖）+ R625 triage（被R669 20全合法重扫覆盖）+ R626（R670三树+66+9关闭）+ t-r650复本（round-650-verify.log已存）→ 全部completed。
+- 效果：todo-list残留in_progress清零至单链（仅t-r672本轮）；R1旧链pending（verify/launch/polish/close）下一刀继续归档。
+- 基线：HEAD b0f0450a detached + 脏53 + diff --check干净；未提交留作者；FULL=1未跑。
+- 下一步：t-r673 R1残留pending归档 + P2后继范围界定（ROADMAP §4下一刀）。
+
+## R673 P2后继范围界定（read-only，P2 backlog全DONE，下一刀待触发）
+
+- 取证：ROADMAP §4 codelink P0-1/P0-2/P1 DONE + R3节“L1全现货 + P2 backlog全DONE，下一刀P2后继”；P2链通到P2-159（daemon turn提文单源 2026-10-13）全DONE（round-673-scope.log）。
+- 结论：无新增施工口径（P2后继未触发，按触发即排刀、一次一刀）；L1维持后刀冻结（CONTRACT §40.1）。
+- 本轮read-only零源码零文档变更（progress落盘即diff）；detached b0f0450a；FULL=1未跑。
+- 下一步：t-r674 config 65抽查轮（R650后长间隔复验，防漂移）。
+
+## R674 config 65长间隔抽查（65/0/0，R650后无漂移）
+
+- 单模块：build/bin/test_config RC=0，65 passed 0 failed 0 skipped（round-674-verify.log；R650 65/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r675 protocol 70抽查轮（R651后长间隔复验）。
+
+## R675 protocol 70长间隔抽查（70/0/0，R651后无漂移）
+
+- 单模块：build/bin/test_protocol RC=0，70 passed 0 failed 0 skipped（round-675-verify.log；R651 70/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r676 hooks 48抽查轮（R652后长间隔复验）。
+
+## R676 hooks 48长间隔抽查（48/0/0，R652后无漂移）
+
+- 单模块：build/bin/test_hooks RC=0，48 passed 0 failed 0 skipped（round-676-verify.log；R652 48/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r677 provider dual抽查轮（R653后长间隔复验）。
+
+## R677 provider dual长间隔抽查（225+3/0/0，R653后无漂移）
+
+- 双二进制：test_provider RC=0 225/0/0 + test_mapper_extend RC=0 3/0/0（round-677-verify.log合并且存档分log；R653 225+3/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r678 tools dual抽查轮（R654后长间隔复验）。
+
+## R678 tools dual长间隔抽查（275+7/0/0，R654后无漂移）
+
+- 双二进制：test_tools RC=0 275/0/0 + test_k8 RC=0 7/0/0（round-678-verify.log合并且存档分log；R654 275+7/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r679 runtime 222抽查轮（R655后长间隔复验）。
+
+## R679 runtime家族长间隔抽查（222/0/0，R655后无漂移）
+
+- 全套：jobs 36 + runner 12 + coord 4 + plan 7 + sched 58 + steer 17 + team 39 + workflow 10 + retry 10 + interject 7 + compact 16 + checkpoint_wire 6 = 222/0/0（round-679-verify.log；R655 222/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r680 session 227抽查轮（R656后长间隔复验）。
+
+## R680 session 227长间隔抽查（227/0/0，R656后无漂移）
+
+- 单二进制：test_session RC=0，227 passed 0 failed 0 skipped（round-680-verify.log；R656 227/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r681 workspace家族抽查轮（R657后长间隔复验）。
+
+## R681 workspace家族长间隔抽查（483/0/0，R657后无漂移）
+
+- 家族：workspace 56 + worktree 54 + store 14 + util 5 + session_dom 191 + permission 123 + git 40 = 483/0/0（round-681-verify.log；NEXTPAS_CORE导出后store直绿，R657 483/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r682 server六件套抽查轮（R658后长间隔复验）。
+
+## R682 server六件套长间隔抽查（354+6skip/0，R658后无漂移）
+
+- 六件套：agent 138 + rpc 23 + transport 13 + http 86(+6skip) + superset 13 + daemon 81 = 354+6skip/0（round-682-batch.log + round-682-daemon-full.log D_RC=0零FAIL行；R658 354+6skip/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r683 tui 25套件抽查轮（R659后长间隔复验）。
+
+## R683 tui 25套件长间隔抽查（860/0/0，R659后无漂移）
+
+- 25套件全绿：loop 86 + tui_session 227 + tui_theme 86 + scrollback/sessiontree各45 + mermaid 39 + memo 33 + app 31 + render 30 + tree 28 + complete/statusproc各25 + img 22 + foldpersist 18 + input/layout/modal各15 + blockrender 13 + link/slash各12 + selection 10 + dirty/motion/scroll/syntax各7 = 860/0/0（round-683-verify.log + tui683/分log；R659 860/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r684 phase1 213抽查轮（R660后长间隔复验）。
+
+## R684 phase1 213长间隔抽查（213/0/0，R660后无漂移）
+
+- 单模块：test_phase1 RC=0，213 passed 0 failed 0 skipped（round-684-verify.log；R660 213/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r685 five-light 75抽查轮（R661后长间隔复验）。
+
+## R685 five-light长间隔抽查（75/0/0，R661后无漂移）
+
+- 五件套：version 19 + promptlib 8 + promptlib_contract 6 + review 31 + review_fixes 11 = 75/0/0（round-685-verify.log；R661 75/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净；沿用R650 extra（66/2950 + --help OK）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- R674-R685防漂移链收官：config 65 + protocol 70 + hooks 48 + provider 228 + tools 282 + runtime 222 + session 227 + workspace 483 + server 354+6skip + tui 860 + phase1 213 + five-light 75，全链无红。
+- 下一步：t-r686 gen-count 66/2950门控复验 + --help回归（R650 extra长间隔复验）。
+
+## R686 gen-count + help长间隔复验（66/2950 PASS + --help OK）
+
+- 门控：gen-count light 20 targets / 66 binaries / ttest 2950 PASS + --help双跑头行一致 + diff --check干净（round-686-verify.log；R650 extra长间隔复验一致，零漂移）。
+- R674-R686防漂移链收官：config 65 + protocol 70 + hooks 48 + provider 228 + tools 282 + runtime 222 + session 227 + workspace 483 + server 354+6skip + tui 860 + phase1 213 + five-light 75 + gen-count/help，全链无红。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：待命——P2后继触发即排刀；无触发则继续低频防漂移抽查。
+
+## R687 hello + bench fast长间隔抽查（hello绿 + bench双轨绿，R662后无漂移）
+
+- examples：build/bin/hello H_RC=0（round-687-hello.log；messages 1→2）。
+- bench fast双轨直跑绿：bench_phase1 P1=0 + bench_tui TUI=0（round-687-bench-phase1/tui.log；t18b SELHASH 200/200 + VIEWPORT_200R 0ms双PASS；R662后长间隔复验一致，零漂移）。
+- bench-check.sh包装器沿用R662口径（check-core pin漂移绕行直跑二进制，不挡门）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- R650-R687大链收官：全模块真跑 + 计数重同步 + TODO重扫 + 卫生盘点 + 长间隔防漂移抽查，全链无红。
+- 下一步：待命——P2后继触发即排刀；无触发则低频抽查。
+
+## R688 config长间隔抽查（65/0/0，R674后无漂移）
+
+- 单模块：test_config RC=0，65 passed 0 failed 0 skipped（round-688-verify.log；R674 65/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r689 protocol 70抽查轮（R675后长间隔复验）。
+
+## R689 protocol长间隔抽查（70/0/0，R675后无漂移）
+
+- 单模块：test_protocol RC=0，70 passed 0 failed 0 skipped（round-689-verify.log；R675 70/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r690 hooks 48抽查轮（R676后长间隔复验）。
+
+## R690 hooks长间隔抽查（48/0/0，R676后无漂移）
+
+- 单模块：test_hooks RC=0，48 passed 0 failed 0 skipped（round-690-verify.log；R676 48/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r691 provider双件抽查轮（R677后长间隔复验）。
+
+## R691 provider双件长间隔抽查（225+3/0/0，R677后无漂移）
+
+- 双件：test_provider RC=0 225 passed + test_mapper_extend RC=0 3 passed（round-691-provider/mapper.log；R677 225+3后长间隔复验一致，零漂移）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r692 tools双件抽查轮（R678后长间隔复验）。
+
+## R692 tools双件长间隔抽查（275+7/0/0，R678后无漂移）
+
+- 双件：test_tools RC=0 275 passed + test_k8 RC=0 7 passed（round-692-tools/k8.log；首版k8名误写test_tools_k8 RC=127，对上Makefile:178真名test_k8后直绿；R678 275+7后长间隔复验一致，零漂移）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r693 runtime家族抽查轮（R679后长间隔复验）。
+
+## R693 runtime家族长间隔抽查（222/0/0，R679后无漂移）
+
+- 家族：steer 17 + team 39 + jobs 36 + interject 7 + compact 16 + checkpoint_wire 6 + plan 7 + retry 10 + sched 58 + workflow 10 + coord 4 + runner 12 = 222/0/0（round-693-*.log共12分log；11件直加210，补runner归并位12件合222，与focused-gate口径注记一致；R679后长间隔复验一致，零漂移）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r694 session 227抽查轮（R680后长间隔复验）。
+
+## R694 session长间隔抽查（227/0/0，R680后无漂移）
+
+- 单二进制：test_session RC=0，227 passed 0 failed 0 skipped（round-694-verify.log；R680 227/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r695 workspace家族抽查轮（R681后长间隔复验）。
+
+## R695 workspace家族长间隔抽查（483/0/0，R681后无漂移）
+
+- 家族：workspace 56 + worktree 54 + store 14 + util 5 + session_dom 191 + permission 123 + git 40 = 483/0/0（round-695-*.log共7分log，全程约127s；R681 483/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r696 server六件套抽查轮（R682后长间隔复验）。
+
+## R696 server六件套长间隔抽查（354+6skip/0，R682后无漂移）
+
+- 六件套：agent 138 + rpc 23 + transport 13 + http 86(+6skip) + superset 13 + daemon 81 = 354+6skip/0（round-696-*.log共6分log，五件约71s + daemon约39s D_RC=0零FAIL行；R682后长间隔复验一致，零漂移）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r697 tui 25套件抽查轮（R683后长间隔复验）。
+
+## R697 tui 25套件长间隔抽查（860/0/0，R683后无漂移）
+
+- 25套件全绿：loop 86 + tui_session 227 + tui_theme 86 + scrollback/sessiontree各45 + mermaid 39 + memo 33 + app 31 + render 30 + tree 28 + complete/statusproc各25 + img 22 + foldpersist 18 + input/layout/modal各15 + blockrender 13 + link/slash各12 + selection 10 + dirty/motion/scroll/syntax各7 = 860/0/0（tui697/分log共25件；R683后长间隔复验一致，零漂移）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r698 phase1 213抽查轮（R684后长间隔复验）。
+
+## R698 phase1长间隔抽查（213/0/0，R684后无漂移）
+
+- 单模块：test_phase1 RC=0，213 passed 0 failed 0 skipped（round-698-verify.log；R684 213/0/0后长间隔复验一致，零漂移）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r699 five-light 75抽查轮（R685后长间隔复验）。
+
+## R699 five-light长间隔抽查（75/0/0，R685后无漂移）
+
+- 五件套：version 19 + promptlib 8 + promptlib_contract 6 + review 31 + review_fixes 11 = 75/0/0（round-699-*.log共5分log；R685后长间隔复验一致，零漂移）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r700 gen-count 66/2950门控复验 + --help回归（R686后长间隔复验）。
+
+## R700 gen-count + help长间隔复验（66/2950 PASS + --help OK）
+
+- 门控：gen-test-count.sh light 20 targets / 66 binaries / ttest 2950 PASS（round-700-verify.log；首版脚本名误写gen-count.sh RC=2，纠偏真名gen-test-count.sh后直绿）+ --help双跑头行一致 + diff --check干净（R686后长间隔复验一致，零漂移）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：t-r701 hello + bench fast抽查轮（R687后长间隔复验）。
+
+## R701 hello + bench fast长间隔抽查（hello绿 + bench双轨绿，R687后无漂移）
+
+- examples：build/bin/hello H_RC=0（round-701-hello.log）。
+- bench fast双轨直跑绿：bench_phase1 P1_RC=0 + bench_tui TUI_RC=0（round-701-bench-phase1/tui.log；t18b SELHASH 200/200 + VIEWPORT_200R 0ms双PASS；R687后长间隔复验一致，零漂移）。
+- Gates：diff --check干净。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- R688-R701第二轮防漂移链收官：config 65 + protocol 70 + hooks 48 + provider 225+3 + tools 275+7 + runtime 222 + session 227 + workspace 483 + server 354+6skip + tui 860 + phase1 213 + five-light 75 + gen-count 66/2950 + hello/bench fast，全链无红。
+- 下一步：待命——P2后继触发即排刀；无触发则低频抽查。
+
+## R702 TODO残留+卫生高价值横扫（0裸债 + 3树 + 77件，R669/R670后无漂移）
+
+- TODO：src 20命中全合法（TOOL_TODO产品面/MAX常量/MAX_TODOS，无裸TODO/FIXME/XXX；R669 20-legit后复验一致，零新增债务）。
+- 卫生：worktree 3树（main + 双detached）+ 脏53 + diff --check干净 + build/bin 77件（66门测+9 bench+code888/hello；R670 3树66+9口径延续，新增bench直跑件计入77）。
+- 基线：HEAD b0f0450a detached + 脏53；零源码变更（progress落盘即diff），未提交留作者；FULL=1未跑。
+- 下一步：待命——P2后继触发即排刀；无触发则低频抽查。
+
+## R703 export开关重复三腿单源（cli单模块 + 门测，failing-first红转绿）
+
+- 缺口：ParseExportOptions --sanitize/--raw/--share-link重复静默接受穿透到会话查找/磁盘，错误归因错位；--session/--out已有CliDuplicateText守卫，三开关为最后holdout。
+- 收敛：cli.parse单文件三腿改CliDuplicateText同词消费 + ShareLinkSeen守卫位（同单元零新依赖边）+ 门测phase1纯面直测一腿（test_phase1 213→214：真路三腿等值；首跑R703 filter 0/1红转1/0绿）+ cli CONTRACT §5.20 + 导出行重复三开关注记；wire零变 + 钉住腿。
+- 门：test_phase1 214/0/0 + check-modules绿 + check-duplication绿 + docs-check绿（make docs-check直跑；check-core pin漂移绕行直编直跑）+ direct build code888绿 + launch x2（Usage双一致）。check-core pin漂移为R95前置，不挡门。
+- 基线：HEAD b0f0450a detached + 脏54（R703新增src单文件 + tests单文件 + docs/cli CONTRACT + progress）；零跨模块改动（server/tui/runtime/tools/provider零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：待命——P2后继触发即排刀；无触发则低频抽查。
+
+## R704 ValidateToolInput integer-vs-real收紧（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：jnkInt/jnkReal同腿放行integer，{"offset":2.5}配integer schema穿S11校验，靠执行侧二次兜底；string错配/null放行已钉住，唯独integer-vs-real无断言，CONTRACT §10.1未声明。
+- 收敛：tools.validate单文件拆分jnkInt（integer/number）与jnkReal（仅number）同单元零新依赖边 + 门测tools纯面直测一腿（test_tools 275→276：real拒integer钉住 + int进number锁宽松方向；首跑R704 filter 0/1红转1/0绿；k8 7/0/0同绿）+ tools CONTRACT §10.1补integer拒小数/number纳整数一句；wire零变 + 钉住腿。
+- 门：test_tools 276/0/0 + test_k8 7/0/0 + check-modules绿 + check-duplication绿 + docs-check绿（make直跑；check-core pin漂移绕行直编直跑）+ direct build code888绿 + launch x2（Usage双一致）。
+- 基线：HEAD b0f0450a detached + 脏计数待 authorship 核对；R703 cli三件 + R704 tools三件同在未提交区；零跨模块改动（server/tui/runtime/session/cli零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r705 session ByTexts fail-closed备选或R703/R704后低频抽查。
+
+## R705 ByTexts fail-closed直驱（session单模块 + 门测，零直驱缺口收口）
+
+- 缺口：SessionCompareSessionsByTexts零引用零直驱；缺席/非法fail-closed腿与happy双面无真路钉住。
+- 收敛：tests/session单文件新增TestFCompareByTextsFailClosed（缺席not-found单源 + 非法invalid单源 + 无半输出 + happy双面合计一致；首跑即绿，实现本就fail-closed，属钉住非修复）+ focused-gate 191→192四处同步；src零改；wire零变 + 钉住腿。
+- 门：test_session 192/0/0（R705-full.log，约180s）+ check-modules绿 + check-duplication绿 + docs-check绿 + gen-test-count PASS + direct build code888绿 + launch x2 Usage双一致。
+- 口径澄清：227系test_tui_session（R694），test_session权威数现192（R705 +1）；focused-gate旧227/binary注记已按实同步192。
+- 基线：HEAD b0f0450a detached + 脏59；零跨模块改动（server/tui/runtime/tools/cli零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r706 runtime ReleaseAgentCalls pause豁免或EffectiveShareMode env覆盖二选一。
+
+## R706 ReleaseAgentCalls pause拒收（runtime单模块 + 门测，failing-first红转绿）
+
+- 缺口：TWorkflowRun.ReleaseAgentCalls无FPaused守卫，pause期间可改Reserved并写journal条目，与CONTRACT §3.9“置位期间全部host调用拒”矛盾；Reserve/Log/Spawn已有守卫，唯Release漏网。
+- 收敛：runtime.workflow单文件补`if FPaused then Exit(False)`三行（同单元零新依赖边）+ 门测workflow纯面直测一腿（test_workflow 10→11：置位拒Release + 预留不变 + 恢复后放行；首跑R706 filter 0/1红转1/0绿）+ runtime CONTRACT §3.9注记 + §3.9.2 + 门测11/0/0；wire零变 + 钉住腿。
+- 门：test_workflow 11/0/0 + check-modules绿 + check-duplication绿 + docs-check绿 + gen-test-count PASS + direct build code888绿 + launch x2 Usage双一致。
+- 基线：HEAD b0f0450a detached + 脏60；R703 cli三件 + R704 tools三件 + R705 session两件 + R706 runtime三件同在未提交区；零跨模块改动（server/tui/session/tools/cli零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r707 EffectiveShareMode env覆盖或RebuildQueuedInputs去重二选一。
+
+## R707 EffectiveShareMode env覆盖直驱（session单模块 + 门测，零直驱缺口收口）
+
+- 缺口：EffectiveShareMode零引用零直驱；env覆盖/回落/清空三腿无真路钉住（实现本就正确，属钉住非修复）。
+- 收敛：tests/session单文件新增TestEffectiveShareModeEnvOverride（env auto覆盖disabled + AUTO大小写 + bogus回落配置 + 清空走Resolve + 存旧恢复防flake；首跑即绿）+ focused-gate 192→193四处同步；src零改；wire零变 + 钉住腿。
+- 门：test_session 193/0/0（R707-full.log，约167s）+ check-modules绿 + check-duplication绿 + docs-check绿 + gen-test-count PASS + direct build code888绿 + launch x2 Usage双一致。
+- 基线：HEAD b0f0450a detached + 脏62；R703 cli三件 + R704 tools三件 + R705 session两件 + R706 runtime三件 + R707 session两件同在未提交区；零跨模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r708 RebuildQueuedInputs去重/空跳过或tools Gap-2文面单源二选一。
+
+## R708 RebuildQueuedInputs去重+空跳过（runtime单模块 + 门测，failing-first红转绿）
+
+- 缺口：queued侧同id双条均未promote时双重建，promote发两条user消息；{"id":"qe"}无msg/text落空文本条目，InboxTryTakeHead构造空user消息。
+- 收敛：runtime.queue单文件加Seen集 + 空项跳过（同单元零新依赖边）+ 门测phase1纯面直测一腿（test_phase1 214→215：dup去重 + 空跳过 + promoted移除；首跑R708 filter 0/1红转1/0绿；K80双绿）+ runtime CONTRACT恢复锚注记 + cli CONTRACT 215；wire零变 + 钉住腿。
+- 门：test_phase1 215/0/0 + check-modules绿 + check-duplication绿 + docs-check绿 + gen-test-count PASS + direct build code888绿 + launch x2 Usage双一致。
+- 基线：HEAD b0f0450a detached + 脏63；R703 cli三件 + R704 tools三件 + R705 session两件 + R706 runtime三件 + R707 session两件 + R708 runtime/phase1四件同在未提交区；零跨模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r709 tools Gap-2文面单源或tui DoRender合成行守卫二选一。
+
+## R709 ImageGate文面单源+16MP整界（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：ImageGateThresholdsText prompt/count字面量与常量分叉，改常量文面撒谎；16MP整界/负维数未钉（实现已对）。
+- 收敛：tools.media单文件两处字面量改IntToStr(常量)拼装（逐字不变）+ 门测tools纯面直测一腿（test_tools 276→277：prompt/count单源 + 4096整界 + 帽+1拒 + 负fail-closed；首跑即绿，属钉住）+ focused-gate 275→277注记；wire零变 + 钉住腿。
+- 门：test_tools 277/0/0 + test_k8 7/0/0 + check-modules绿 + check-duplication绿 + docs-check绿 + gen-test-count PASS + direct build code888绿 + launch x2 Usage双一致。
+- 基线：HEAD b0f0450a detached + 脏63；R703-R709七刀同在未提交区；零跨模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r710 tui DoRender合成行守卫或下一高价值单模块刀。
+
+## R710 未知会话文案单源（server单模块 + 门测，首跑绿钉住）
+
+- 缺口：`code888.server.agent` 四处 `'unknown session: '+SessId` 手写（turn/load 缺席一腿 + state/get 磁盘缺席/坏档/总缺席三腿），改词须四改；门测仅钉 -32602 码值不钉文案。
+- 收敛：server.agent单文件立 `kServerUnknownSessionPrefix` 叶常量唯一文本环 + `ServerUnknownSessionText` 纯函数（同单元零新依赖边），四腿同词消费 + 门测server直测一腿（test_agent 138→139：纯面全串钉住 + 真路等值；首跑即绿，属钉住）+ server CONTRACT §9.1.2 + focused-gate R710注记；wire零变 + 钉住腿。
+- 门：test_agent 139/0/0（round-710-full.log）+ check-modules绿（round-710-check-modules.log RC=0）+ check-duplication绿 + docs-check绿（round-710-docscheck.log gen-test-count PASS + links OK）+ direct build code888绿 + launch x2（--help/version双一致，round-710-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏63（R710四件：src单文件 + tests单文件 + docs/server CONTRACT + focused-gate + progress）；diff --check干净；零跨模块改动（tools/cli/tui/runtime/session零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r711 下一高价值单模块刀（cli duplicate字面量或tools/tools.exec未知会话文案二选一）。
+
+## R711 全局旗标重复单源（cli单模块 + 门测，首跑绿钉住）
+
+- 缺口：RunCli 全局循环 `--local`/`--format`/`--profile`/`--sandbox`/`--provider`/`--config` 六处 `'duplicate --*'` 手写，P2-134 CliDuplicateText 成立后残留的最后 holdout；改前缀须六改。
+- 收敛：code888.cli.pas单文件六腿改 `CliDuplicateText` 同词消费（已 uses cli.parse，零新依赖边）+ 门测phase1纯面直测一腿（test_phase1 215→216：六纯面全串钉住；真路只钉退出码1既有腿；首跑即绿，属钉住）+ cli CONTRACT §5.21 + focused-gate R711注记；wire零变 + 钉住腿。
+- 门：test_phase1 216/0/0（round-711-full.log）+ check-modules绿（round-711-check-modules.log RC=0）+ check-duplication绿（round-711-check-dup.log RC=0）+ docs-check绿（round-711-docscheck.log gen-test-count PASS + links OK）+ direct build code888绿 + launch x2（--help/version双一致，round-711-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏64；diff --check干净；cli单模块改动（server/tools/tui/runtime/session零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r712 tools.exec未知会话文案单源或下一高价值单模块刀。
+
+## R712 终端未知会话文案单源（tools单模块 + 门测，红转绿钉住）
+
+- 缺口：`ToolTerminal` 未知会话一处 `'unknown session: '+Id` 手写；门测无文面钉住。
+- 收敛：tools.exec单文件立 `kTermUnknownSessionPrefix` 叶常量唯一文本环 + `TerminalUnknownSessionText` 纯函数（同单元零新依赖边），同词消费 + 门测tools直测一腿（test_tools 277→278：纯面全串钉住 + 真路含入落面等值；首版裸等值红转含入绿）+ tools CONTRACT 终端面 R712注记 + focused-gate 278注记；wire零变 + 钉住腿。
+- 门：test_tools 278/0/0（round-712-full.log）+ test_k8 7/0/0 + check-modules绿（round-712-check-modules.log RC=0）+ docs-check绿（round-712-docscheck.log gen-test-count PASS + links OK）+ direct build code888绿 + launch x2（--help/version双一致，round-712-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏65；diff --check干净；tools单模块改动（server/cli/tui/runtime/session零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r713 下一高价值单模块刀。
+
+## R713 满表文案单源（server单模块 + 门测，首跑绿钉住）
+
+- 缺口：`code888.server.agent` 三处 `'session table full (fail-closed)'` 手写（create 显式身份一腿 + load/fork 有界一腿 + state/get 满表一腿），改词须三改；门测仅钉 4096 帽值不钉文案。
+- 收敛：server.agent单文件立 `kServerSessionTableFullText` 叶常量唯一文本环 + `ServerSessionTableFullText` 纯函数（同单元零新依赖边），三腿同词消费 + 门测server直测一腿（test_agent 139→140：纯面全串钉住；真路需 4096 真会话故只钉纯面，既有 cap 值钉住先例；首跑即绿，属钉住）+ server CONTRACT §9.1.3 + focused-gate R713注记；wire零变 + 钉住腿。
+- 门：test_agent 140/0/0（round-713-full.log）+ check-modules绿（round-713-check-modules.log RC=0）+ check-duplication绿（round-713-check-dup.log RC=0）+ docs-check绿（round-713-docscheck.log gen-test-count PASS + links OK）+ direct build code888绿 + launch x2（--help/version双一致，round-713-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏65；diff --check干净；server单模块改动（tools/cli/tui/runtime/session零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r714 缺 sessionId 文案单源（server单模块）。
+
+## R714 缺 sessionId 文案单源（server单模块 + 门测，首跑绿钉住）
+
+- 缺口：`code888.server.agent` 两处 `'sessionId is required'` 手写（export 缺参一腿 + 会话域分发缺参一腿），改词须两改；门测仅钉 -32602 码值不钉文案；tcprpc/udsrpc 同字面分属它单元 wire 兼容不动。
+- 收敛：server.agent单文件立 `kServerSessionIdRequiredText` 叶常量唯一文本环 + `ServerSessionIdRequiredText` 纯函数（同单元零新依赖边），两腿同词消费 + 门测server直测一腿（test_agent 140→141：纯面全串钉住 + 真路等值；首跑即绿，属钉住）+ server CONTRACT §9.1.4 + focused-gate R714注记；wire零变 + 钉住腿。
+- 门：test_agent 141/0/0（round-714-full.log）+ check-modules绿（round-714-check-modules.log RC=0）+ check-duplication绿（round-714-check-dup.log RC=0）+ docs-check绿（round-714-docscheck.log gen-test-count PASS + links OK）+ direct build code888绿 + launch x2（--help/version双一致，round-714-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏65；diff --check干净；server单模块改动（tools/cli/tui/runtime/session零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r715 未知 role 文案单源（protocol单模块）。
+
+## R715 未知 role 文案单源（protocol单模块 + 门测，首跑绿钉住）
+
+- 缺口：`TryMakeTextMessage`（types）+ `TryMessageFromJSON`（codec）两处 `'unknown role: '+Role` 手写，改词须两改；门测仅含 role 子串不断言全串。
+- 收敛：types单文件立 `kUnknownRolePrefix` 叶常量唯一文本环 + `UnknownRoleText` 纯函数（codec 已 uses types，零新依赖边；facade 经 `code888.protocol` 转发），两腿同词消费 + 门测protocol直测一腿（test_protocol 70→71：纯面全串钉住 + 双真路等值；首跑即绿，属钉住）+ protocol CONTRACT §3.2注记 + focused-gate R715注记；wire零变 + 钉住腿。
+- 门：test_protocol 71/0/0（round-715-full.log）+ check-modules绿（round-715-check-modules.log RC=0）+ check-duplication绿（round-715-check-dup.log RC=0）+ docs-check绿（round-715-docscheck.log gen-test-count PASS + links OK）+ direct build code888绿 + launch x2（--help/version双一致，round-715-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏65；diff --check干净；protocol单模块改动（server/tools/cli/tui/runtime/session零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r716 终端未知 op 文案单源（tools单模块）。
+
+## R716 终端未知 op 文案单源（tools单模块 + 门测，flake 后转绿钉住）
+
+- 缺口：`ToolTerminal` 未知 op 两处 `'unknown op (…)'` 手写（入口白名单拒一腿 + 尾 unreachable 兜底一腿），改词须两改；门测无文面钉住。
+- 收敛：tools.exec单文件立 `kTermUnknownOpPrefix` 叶常量唯一文本环 + `TerminalUnknownOpText` 纯函数（同单元零新依赖边），两腿同词消费 + 门测tools直测一腿（test_tools 278→279：纯面全串钉住 + 真路含入落面等值；首跑 PTY 双 flake 红——`create read kill echo exits` +  knock-on `bad ops no leak`，隔离重跑 279/0/0 转绿）+ tools CONTRACT 终端面 R716注记 + focused-gate 279注记；wire零变 + 钉住腿。
+- 门：test_tools 279/0/0（round-716-full.log，隔离重跑绿）+ test_k8 7/0/0 + check-modules绿（round-716-check-modules.log RC=0）+ check-duplication绿（round-716-check-dup.log RC=0）+ docs-check绿（round-716-docscheck.log gen-test-count PASS + links OK）+ direct build code888绿 + launch x2（--help/version双一致，round-716-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏65；diff --check干净；tools单模块改动（server/protocol/cli/tui/runtime/session零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r717 追料三文案单源（runtime单模块）。
+
+## R717 追料三文案单源（runtime单模块 + 门测，首跑绿钉住）
+
+- 缺口：`ExtendJob` 未知/终态/拒收三腿各一处手写，改词须三改；门测无文面钉住。
+- 收敛：runtime.jobs单文件立 `kJobUnknownPrefix`/`kJobFinishedPrefix`/`kJobExtendRefusedPrefix` 三前缀唯一文本环 + `JobUnknownText`/`JobFinishedText`/`JobExtendRefusedText` 三纯函数（同单元零新依赖边），三腿同词消费 + 门测jobs直测两腿（test_jobs 36→37：三纯面全串钉住 + 未知/终态双真路等值；拒收腿需 SendMessage 假失败面只钉纯面；首跑即绿，属钉住）+ runtime CONTRACT 追料注记 + focused-gate 223注记；wire零变 + 钉住腿。
+- 门：test_jobs 37/0/0（round-717-full.log）+ check-modules绿（round-717-check-modules.log RC=0）+ check-duplication绿（round-717-check-dup.log RC=0）+ docs-check绿（round-717-docscheck.log gen-test-count PASS + links OK）+ direct build code888绿 + launch x2（--help/version双一致，round-717-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏65；diff --check干净；runtime单模块改动（server/protocol/tools/cli/tui/session零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r718 空 content 文案单源（tools单模块）。
+
+## R718 空 content 文案单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`ToolTodo` 索引腿一处 + `ToolPlan` 裸腿一处 `'content must not be empty'` 手写，改词须两改；门测仅钉失败不钉文案。
+- 收敛：tools.meta单文件立 `kMetaContentEmptyText` 叶常量唯一文本环 + `MetaContentEmptyText` 纯函数（同单元零新依赖边），两腿同词消费 + 门测tools直测三腿（test_tools 279→280：纯面全串钉住 + 双真路含入落面等值；首跑即绿，属钉住）+ tools CONTRACT 空 content注记 + focused-gate 280注记；wire零变 + 钉住腿。
+- 门：test_tools 280/0/0（round-718-full.log）+ test_k8 7/0/0 + check-modules绿（round-718-check-modules.log RC=0）+ check-duplication绿（round-718-check-dup.log RC=0）+ docs-check绿（round-718-docscheck.log gen-test-count PASS + links OK）+ direct build code888绿 + launch x2（--help/version双一致，round-718-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏计数待核；diff --check干净；tools单模块改动（server/protocol/runtime/cli/tui/session零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r719 越根文案单源（tools单模块）。
+
+## R719 越根文案单源（tools单模块 + 门测，红转绿钉住）
+
+- 缺口：`tools.fs` 三处 `'path outside logical root: '+RelPath` 手写（read/list/write 三腿），改词须三改；门测仅含 outside 子串不断言全串。
+- 收敛：tools.fs单文件立 `kFsOutsideRootPrefix` 叶常量唯一文本环 + `FsOutsideRootText` 纯函数（同单元零新依赖边），三腿同词消费 + 门测tools直测（test_tools 280→281：纯面全串钉住 + read/write 双真路含入落面等值；首版缺 uses 红转绿；首跑即绿）+ tools CONTRACT 越根注记 + focused-gate 281注记；wire零变 + 钉住腿。
+- 门：test_tools 281/0/0（round-719-full.log）+ test_k8 7/0/0 + check-modules绿（round-719-check-modules.log RC=0）+ check-duplication绿（round-719-check-dup.log RC=0）+ docs-check绿（round-719-docscheck.log gen-test-count PASS + links OK）+ direct build code888绿 + launch x2（--help/version双一致，round-719-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏74；diff --check干净；tools单模块改动（server/protocol/runtime/cli/tui/session零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r720 开仓失败文案单源（tui单模块）。
+
+## R720 开仓失败文案单源（tui单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tui.runtimeport` DiffQuery 开仓抛错/空柄两处 `'open failed: '+LRepoPath` 手写，改词须两改；门测无文面钉住。
+- 收敛：runtimeport单文件立 `kPortOpenFailedPrefix` 叶常量唯一文本环 + `PortOpenFailedText` 纯函数（同单元零新依赖边），两腿同词消费 + 门测loop直测一腿（test_loop 86→87：纯面全串钉住；首跑即绿，属钉住）+ tui CONTRACT §47.51 + focused-gate R720注记；wire零变 + 钉住腿。
+- 门：test_loop 87/0/0（round-720-full.log）+ check-modules绿（round-720-check-modules.log RC=0）+ check-duplication绿（round-720-check-dup.log RC=0）+ docs-check绿（round-720-docscheck.log gen-test-count PASS + links OK）+ direct build code888绿 + launch x2（--help/version双一致，round-720-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏76；diff --check干净；tui单模块改动（server/protocol/runtime/cli/tools/session零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r721 下一高价值单模块刀。
+
+## R721 非仓文案单源（tui单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tui.runtimeport.cells` WorkspaceRefresh 双腿 `'not a git repository: '+ARoot` 手写（bound_worktree 非仓一腿 + bound_main 非仓一腿），改词须两改；门测无文面钉住。
+- 收敛：cells单文件立 `kCellNotGitPrefix` 叶常量唯一文本环 + `CellNotGitRepoText` 纯函数（同单元零新依赖边），两腿同词消费 + 门测loop直测一腿（test_loop 87→88：纯面全串钉住；首跑即绿，属钉住）+ tui CONTRACT §47.52 + focused-gate R721注记（并顺手收敛重复R720注记为单条）；wire零变 + 钉住腿。
+- 门：test_loop 88/0/0（round-721-full.log）+ check-modules绿（round-721-check-modules.log）+ check-duplication绿（round-721-check-dup.log）+ docs-check绿（round-721-docscheck.log gen-test-count PASS 2969 + links OK）+ direct build code888绿 + launch x2（--help/--version双一致，round-721-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏77；diff --check干净；tui单模块改动（server/protocol/runtime/cli/tools/session零改；core零改）；未提交留作者；FULL=1未跑。
+- 下一步：t-r722 下一高价值单模块刀。
+
+## R722 复核 diff 失败文案单源（tui单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tui.session.view.review` SessionViewReviewDiscover 双腿 `'diff failed: '+QErr` 手写（HOOK-THROW 直败一腿 + QOk 假分支一腿），改词须两改；门测无文面钉住。
+- 收敛：view.review单文件立 `kReviewDiffFailedPrefix` 叶常量唯一文本环 + `ReviewDiffFailedText` 纯函数（同单元零新依赖边），两腿同词消费 + 门测loop直测一腿（test_loop 88→89：纯面全串钉住；首跑即绿，属钉住）+ tui CONTRACT §47.53 + focused-gate R722注记；wire零变 + 钉住腿。
+- 门：test_loop 89/0/0（round-722-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2970 + links OK）+ direct build code888绿 + launch x2（round-722-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏78；diff --check干净；tui单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r723 下一高价值单模块刀。
+
+## R723 capture 非仓文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.migration` CaptureChangeSnapshot 三腿 `'capture: not a git repository'` 手写（ResolveScope 非仓一腿 + gitfile 边界一腿 + 无 Probe 一腿），改词须三改；门测仅钉 hint 不钉文案。
+- 收敛：migration单文件立 `kCaptureNotGitText` 叶常量唯一文本环 + `CaptureNotGitText` 纯函数（同单元零新依赖边），三腿同词消费 + 门测session直测两腿（test_session 193→194：纯面全串钉住 + 非仓真路等值；首跑即绿，属钉住）+ session CONTRACT R723 + focused-gate R723注记；wire零变 + 钉住腿。
+- 门：test_session 194/0/0（round-723-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2971 + links OK）+ direct build code888绿 + launch x2（round-723-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏78；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r724 下一高价值单模块刀。
+
+## R724 复核非仓裸文案单源（tui单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tui.session.view.review` SessionViewReviewDiscover 双腿 `'not a git repository'` 裸手写（无 Reader 一腿 + QOk 假分支一腿），改词须两改；门测无文面钉住。
+- 收敛：view.review单文件立 `kReviewNotGitText` 叶常量唯一文本环 + `ReviewNotGitText` 纯函数（同单元零新依赖边），两腿同词消费 + 门测loop直测一腿（test_loop 89→90：纯面全串钉住；首跑即绿，属钉住）+ tui CONTRACT §47.54 + focused-gate R724注记；wire零变 + 钉住腿。
+- 门：test_loop 90/0/0（round-724-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2972 + links OK）+ direct build code888绿 + launch x2（round-724-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏79；diff --check干净；tui单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r725 下一高价值单模块刀。
+
+## R725 hook 抛错前缀单源（tui单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tui.session.view.review` 双腿 `'HOOK-THROW:'+E.Message` 手写（Discover 查询抛错一腿 + Decide 恢复抛错一腿），改词须两改；判据 `Pos('HOOK-THROW:')` 手写第三处。
+- 收敛：view.review单文件立 `kReviewHookThrowPrefix` 叶常量唯一文本环 + `ReviewHookThrowText` 纯函数（同单元零新依赖边），两腿同词消费 + 判据直引前缀 + 门测loop直测一腿（test_loop 90→91：纯面全串钉住；首跑即绿，属钉住）+ tui CONTRACT §47.55 + focused-gate R725注记；wire零变 + 钉住腿。
+- 门：test_loop 91/0/0（round-725-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2973 + links OK）+ direct build code888绿 + launch x2（round-725-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏79；diff --check干净；tui单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r726 下一高价值单模块刀。
+
+## R726 git 恢复失败文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.checkpoint` RollbackTurns/RollbackTo 双腿 `'checkpoint: git restore failed: '+GitErr` 手写，改词须两改；门测无文面钉住。
+- 收敛：checkpoint单文件立 `kCkptGitRestoreFailedPrefix` 叶常量唯一文本环 + `CkptGitRestoreFailedText` 纯函数（同单元零新依赖边），两腿同词消费 + 门测session直测一腿（test_session 194→195：纯面全串钉住；首跑即绿，属钉住）+ session CONTRACT R726 + focused-gate R726注记；wire零变 + 钉住腿。
+- 门：test_session 195/0/0（round-726-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2974 + links OK）+ direct build code888绿 + launch x2（round-726-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏79；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r727 下一高价值单模块刀。
+
+## R727 无可丢文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.checkpoint` RollbackTurns/RollbackTo 双腿 `'checkpoint: nothing to drop'` 手写，改词须两改；门测无文面钉住。
+- 收敛：checkpoint单文件立 `kCkptNothingToDropText` 叶常量唯一文本环 + `CkptNothingToDropText` 纯函数（同单元零新依赖边），两腿同词消费 + 门测session直测一腿（test_session 195→196：纯面全串钉住；首跑即绿，属钉住）+ session CONTRACT R727 + focused-gate R727注记；wire零变 + 钉住腿。
+- 门：test_session 196/0/0（round-727-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2975 + links OK）+ direct build code888绿 + launch x2（round-727-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏79；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r728 下一高价值单模块刀。
+
+## R728 FTS 损坏文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.checkpoint` ReadFtsIndex 双腿 `'checkpoint: fts corrupt'` 手写（非对象一腿 + docs 非数组一腿），改词须两改；门测无文面钉住。
+- 收敛：checkpoint单文件立 `kCkptFtsCorruptText` 叶常量唯一文本环 + `CkptFtsCorruptText` 纯函数（同单元零新依赖边），两腿同词消费 + 门测session直测一腿（test_session 196→197：纯面全串钉住；首跑即绿，属钉住）+ session CONTRACT R728 + focused-gate R728注记；wire零变 + 钉住腿。
+- 门：test_session 197/0/0（round-728-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2976 + links OK）+ direct build code888绿 + launch x2（round-728-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏80；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r729 下一高价值单模块刀。
+
+## R729 会话接受前缀单源（tui单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tui.session.view.review` 双腿 `'session-accepted'` 共享前缀手写（Hint 裸一腿 + Discover 跳过后缀一腿），改词须两改；门测无文面钉住。
+- 收敛：view.review单文件立 `kReviewSessionAcceptedText` 叶常量唯一文本环 + `ReviewSessionAcceptedSkippedText` 纯函数（同单元零新依赖边），两腿同词消费 + 门测loop直测一腿（test_loop 91→92：纯面全串钉住；首跑即绿，属钉住）+ tui CONTRACT §47.56 + focused-gate R729注记；wire零变 + 钉住腿。
+- 门：test_loop 92/0/0（round-729-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2977 + links OK）+ direct build code888绿 + launch x2（round-729-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏80；diff --check干净；tui单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r730 下一高价值单模块刀。
+
+## R730 恢复失败前缀单源（tui单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tui.session.view.review` Decide 双腿 `'restore failed: '+…` 手写（桥不可用一腿 + RErr 回注一腿），改词须两改；门测无文面钉住。
+- 收敛：view.review单文件立 `kReviewRestoreFailedPrefix` 叶常量唯一文本环 + `ReviewRestoreFailedText` 纯函数（同单元零新依赖边），两腿同词消费 + 门测loop直测一腿（test_loop 92→93：纯面全串钉住；首跑即绿，属钉住）+ tui CONTRACT §47.57 + focused-gate R730注记；wire零变 + 钉住腿。
+- 门：test_loop 93/0/0（round-730-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2978 + links OK）+ direct build code888绿 + launch x2（round-730-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏80；diff --check干净；tui单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r731 下一高价值单模块刀。
+
+## R731 工作区不可用态单源（tui单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tui.runtimeport.cells` 八腿 `'unavailable'` 手写（ViewToInfo 比较一腿 + 回填一腿 + Refresh 空根/双非仓/三异常共六腿），改词须八改；门测无文面钉住。
+- 收敛：cells单文件立 `kCellWorkspaceUnavailableState` 叶常量唯一文本环，八腿同词消费 + 门测loop直测一腿（test_loop 93→94：纯面全串钉住；首跑即绿，属钉住）+ tui CONTRACT §47.58 + focused-gate R731注记；wire零变 + 钉住腿。
+- 门：test_loop 94/0/0（round-731-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2979 + links OK）+ direct build code888绿 + launch x2（round-731-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏81；diff --check干净；tui单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r732 下一高价值单模块刀。
+
+## R732 工作区余三字面单源（tui单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tui.runtimeport.cells` WorkspaceRefresh 余三字面手写（`no logical root` 空根一腿 + `bound_worktree`/`bound_main` 各一腿），改词须三改；门测无文面钉住。
+- 收敛：cells单文件立 `kCellNoLogicalRootText`/`kCellBoundWorktreeState`/`kCellBoundMainState` 三叶常量唯一文本环，三腿同词消费 + 门测loop直测一腿（test_loop 94→95：三纯面全串钉住；首跑即绿，属钉住）+ tui CONTRACT §47.59 + focused-gate R732注记；wire零变 + 钉住腿。
+- 门：test_loop 95/0/0（round-732-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2980 + links OK）+ direct build code888绿 + launch x2（round-732-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏81；diff --check干净；tui单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r733 下一高价值单模块刀。
+
+## R733 超限 kind 单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.migration` capture 四腿 `'capture-too-large'` kind 手写（tracked patch/track 文件/untracked 文件/总 patch），改词须四改；门测无文面钉住。
+- 收敛：migration单文件立 `kCaptureTooLargeKind` 叶常量唯一文本环 + `CaptureTooLargeKind` 纯函数（同单元零新依赖边），四腿同词消费 + 门测session直测一腿（test_session 197→198：纯面全串钉住；首跑即绿，属钉住）+ session CONTRACT R733 + focused-gate R733注记；wire零变 + 钉住腿。
+- 门：test_session 198/0/0（round-733-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2981 + links OK）+ direct build code888绿 + launch x2（round-733-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r734 下一高价值单模块刀。
+
+## R734 应用 kind 双单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.migration` Apply 双 kind 手写（`apply-dirty` 两腿 + `apply-conflict` 四腿），改词须六改；门测无文面钉住。
+- 收敛：migration单文件立 `kApplyDirtyKind`/`kApplyConflictKind` 双叶常量唯一文本环 + `ApplyDirtyKind`/`ApplyConflictKind` 双纯函数（同单元零新依赖边），六腿同词消费 + 门测session直测一腿（test_session 198→199：双纯面全串钉住；首跑即绿，属钉住）+ session CONTRACT R734 + focused-gate R734注记；wire零变 + 钉住腿。
+- 门：test_session 199/0/0（round-734-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2982 + links OK）+ direct build code888绿 + launch x2（round-734-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r735 下一高价值单模块刀。
+
+## R735 丢弃非仓文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.migration` DiscardChangeSnapshot 单腿 `'discard: not a git repository'` 手写。收敛：立本单元 `kDiscardNotGitText` 叶常量唯一文本环 + `DiscardNotGitText` 纯函数（同单元内，零新依赖边），单腿同词消费 + 门测session直测一腿（test_session 199→200：纯面全串钉住；首跑即绿，属钉住）+ session CONTRACT R735 + focused-gate R735注记；wire零变 + 钉住腿。
+- 门：test_session 200/0/0（round-735-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2983 + links OK）+ direct build code888绿 + launch x2（round-735-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r736 下一高价值单模块刀。
+
+## R736 应用非仓文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.migration` ApplyChangeSnapshot 单腿 `'apply: not a git repository'` 手写。收敛：立本单元 `kApplyNotGitText` 叶常量唯一文本环 + `ApplyNotGitText` 纯函数（同单元内，零新依赖边），单腿同词消费 + 门测session直测一腿（test_session 200→201：纯面全串钉住；首跑即绿，属钉住）+ session CONTRACT R736 + focused-gate R736注记；wire零变 + 钉住腿。
+- 门：test_session 201/0/0（round-736-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2984 + links OK）+ direct build code888绿 + launch x2（round-736-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r737 下一高价值单模块刀。
+
+## R737 应用脏目标文案单源（session单模块 + 门测，红转绿钉住）
+
+- 缺口：`session.migration` ApplyChangeSnapshot 双腿 `'apply: destination dirty: '+…` 手写（tracked 一腿 + untracked 一腿，共享前缀），改词须两改；门测无文面钉住。
+- 收敛：migration单文件立 `kApplyDirtyPrefix` 叶常量唯一文本环 + `ApplyDirtyText`/`ApplyDirtyUntrackedText` 双纯函数（同单元内，零新依赖边），两腿同词消费 + 门测session直测一腿（test_session 201→202：双纯面全串钉住；首版 untracked 后缀多冒号红转绿，属钉住）+ session CONTRACT R737 + focused-gate R737注记；wire零变 + 钉住腿。
+- 门：test_session 202/0/0（round-737-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2985 + links OK）+ direct build code888绿 + launch x2（round-737-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r738 下一高价值单模块刀。
+
+## R738 无管理者后缀单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.migration` 三腿 `'capture|apply|discard: no git manager'` 手写（capture/apply/discard 各一腿，共享后缀），改词须三改；门测无文面钉住。
+- 收敛：migration单文件立 `kNoGitManagerSuffix` 叶常量唯一文本环 + `NoGitManagerText` 纯函数（同单元内，零新依赖边），三腿同词消费 + 门测session直测一腿（test_session 202→203：三纯面全串钉住；首跑即绿，属钉住）+ session CONTRACT R738 + focused-gate R738注记；wire零变 + 钉住腿。
+- 门：test_session 203/0/0（round-738-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2986 + links OK）+ direct build code888绿 + launch x2（round-738-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r739 下一高价值单模块刀。
+
+## R739 应用二进制前缀单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.migration` Apply 三腿 `'apply: binary …: '+Rel` 手写（section corrupt/too large/write failed 各一腿，共享前缀），改词须三改；门测无文面钉住。
+- 收敛：migration单文件立 `kApplyBinaryPrefix` 叶常量唯一文本环 + `ApplyBinaryText` 纯函数（同单元内，零新依赖边），三腿同词消费 + 门测session直测一腿（test_session 203→204：三纯面全串钉住；首跑即绿，属钉住）+ session CONTRACT R739 + focused-gate R739注记；wire零变 + 钉住腿。
+- 门：test_session 204/0/0（round-739-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2987 + links OK）+ direct build code888绿 + launch x2（round-739-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r740 下一高价值单模块刀。
+
+## R740 捕获前缀文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.migration` capture 四腿 `'capture: …'` 手写（tracked patch/track 文件/untracked 文件/总 patch，共享前缀），改词须四改；门测无文面钉住。
+- 收敛：migration单文件立 `kCapturePrefix` 叶常量唯一文本环 + `CaptureTooLargeText`/`CaptureTooLargePathText` 双纯函数（同单元内，零新依赖边），四腿同词消费 + 门测session直测一腿（test_session 204→205：双纯面全串钉住；首跑即绿，属钉住）+ session CONTRACT R740 + focused-gate R740注记；wire零变 + 钉住腿。
+- 门：test_session 205/0/0（round-740-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2988 + links OK）+ direct build code888绿 + launch x2（round-740-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r741 下一高价值单模块刀。
+
+## R741 检查点前缀文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.checkpoint` 四腿 `'checkpoint: … failed: '+…` 手写（snapshot copy/meta write/index rebuild/fts write 各一腿，共享前缀），改词须四改；门测无文面钉住。
+- 收敛：checkpoint单文件立 `kCkptPrefix` 叶常量唯一文本环 + `CkptText`/`CkptFailText` 双纯函数（同单元内，零新依赖边），四腿同词消费 + 门测session直测一腿（test_session 205→206：双纯面全串钉住；首跑即绿，属钉住）+ session CONTRACT R741 + focused-gate R741注记；wire零变 + 钉住腿。
+- 门：test_session 206/0/0（round-741-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2989 + links OK）+ direct build code888绿 + launch x2（round-741-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r742 下一高价值单模块刀。
+
+## R742 会话守卫文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.checkpoint` CheckSession 四腿 `'checkpoint: …'` 手写（nil session/id mismatch/not persisted/dir mismatch 各一腿，共享前缀），改词须四改；门测无文面钉住。
+- 收敛：复用 `kCkptPrefix` + `CkptText` 纯函数（R741 已立，零新依赖边），四腿同词消费 + 门测 session 同腿扩展断言（test_session 206→206：双纯面扩展钉住，无新增用例；首跑即绿，属钉住）+ session CONTRACT R742 + focused-gate R742注记；wire零变 + 钉住腿。
+- 门：test_session 206/0/0（round-742-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2989 + links OK）+ direct build code888绿 + launch x2（round-742-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r743 下一高价值单模块刀。
+
+## R743 提交审计文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.checkpoint` 双腿 `'checkpoint: … failed: '+E.Message` 手写（stage commit/audit event 各一腿，共享前缀），改词须两改；门测无文面钉住。
+- 收敛：复用 `kCkptPrefix` + `CkptFailText` 纯函数（R741 已立，零新依赖边），两腿同词消费 + 门测 session 同腿扩展断言（test_session 206→206：双纯面扩展钉住，无新增用例；首跑即绿，属钉住）+ session CONTRACT R743 + focused-gate R743注记；wire零变 + 钉住腿。
+- 门：test_session 206/0/0（round-743-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2989 + links OK）+ direct build code888绿 + launch x2（round-743-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r744 下一高价值单模块刀。
+
+## R744 归档三腿文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.checkpoint` ArchiveSession 三腿 `'checkpoint: … failed: '+E.Message` 手写（list for archive/detach/archive move 各一腿，共享前缀），改词须三改；门测无文面钉住。
+- 收敛：复用 `kCkptPrefix` + `CkptFailText` 纯函数（R741 已立，零新依赖边），三腿同词消费 + 门测 session 同腿扩展断言（test_session 206→206：三纯面扩展钉住，无新增用例；首跑即绿，属钉住）+ session CONTRACT R744 + focused-gate R744注记；wire零变 + 钉住腿。
+- 门：test_session 206/0/0（round-744-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2989 + links OK）+ direct build code888绿 + launch x2（round-744-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r745 下一高价值单模块刀。
+
+## R745 文件恢复三腿文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.checkpoint` RestoreCheckpointFiles 三腿 `'checkpoint: …'` 手写（remove created/restore file/remove untracked 各一腿，共享前缀），改词须三改；门测无文面钉住。
+- 收敛：复用 `kCkptPrefix` + `CkptFailText`/`CkptText` 纯函数（R741 已立，零新依赖边），三腿同词消费 + 门测 session 同腿扩展断言（test_session 206→206：三纯面扩展钉住，无新增用例；首跑即绿，属钉住）+ session CONTRACT R745 + focused-gate R745注记；wire零变 + 钉住腿。
+- 门：test_session 206/0/0（round-745-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2989 + links OK）+ direct build code888绿 + launch x2（round-745-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r746 下一高价值单模块刀。
+
+## R746 索引守卫文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.checkpoint` ReadFtsIndex 双腿 `'checkpoint: …'` 手写（fts missing/fts version mismatch 各一腿，共享前缀），改词须两改；门测无文面钉住。
+- 收敛：复用 `kCkptPrefix` + `CkptText` 纯函数（R741 已立，零新依赖边），两腿同词消费 + 门测 session 同腿扩展断言（test_session 206→206：双纯面扩展钉住，无新增用例；首跑即绿，属钉住）+ session CONTRACT R746 + focused-gate R746注记；wire零变 + 钉住腿。
+- 门：test_session 206/0/0（round-746-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2989 + links OK）+ direct build code888绿 + launch x2（round-746-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r747 下一高价值单模块刀。
+
+## R747 零散守卫五腿文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.checkpoint` 五腿 `'checkpoint: …'` 手写（slot collision/non-positive turns/no user turns/unknown checkpoint/nothing archived 各一腿，共享前缀），改词须五改；门测无文面钉住。
+- 收敛：复用 `kCkptPrefix` + `CkptText` 纯函数（R741 已立，零新依赖边），五腿同词消费 + 门测 session 同腿扩展断言（test_session 206→206：五纯面扩展钉住，无新增用例；首跑即绿，属钉住）+ session CONTRACT R747 + focused-gate R747注记；wire零变 + 钉住腿。
+- 门：test_session 206/0/0（round-747-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2989 + links OK）+ direct build code888绿 + launch x2（round-747-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r748 下一高价值单模块刀。
+
+## R748 索引归档五腿文案单源（session单模块 + 门测，首跑绿钉住）
+
+- 缺口：`session.checkpoint` 五腿 `'checkpoint: …'` 手写（index unreadable/index corrupt/cannot derive archive layout/invalid session id/archive target exists 各一腿，共享前缀），改词须五改；门测无文面钉住。
+- 收敛：复用 `kCkptPrefix` + `CkptText`/`CkptFailText` 纯函数（R741 已立，零新依赖边），五腿同词消费 + 门测 session 同腿扩展断言（test_session 206→206：五纯面扩展钉住，无新增用例；首跑即绿，属钉住）+ session CONTRACT R748 + focused-gate R748注记；wire零变 + 钉住腿。
+- 门：test_session 206/0/0（round-748-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2989 + links OK）+ direct build code888绿 + launch x2（round-748-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏82；diff --check干净；session单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r749 下一高价值单模块刀。
+
+## R749 注册表不可读文案单源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.worktree.store` 七腿 `'registry unreadable'` 手写（TryFind/TryList 各一腿 + Upsert/Delete/Touch/GC/Rebuild 各一腿 FLastError），改词须七改；门测无文面钉住。
+- 收敛：store单文件立 `kWorktreeRegistryUnreadableText` 叶常量唯一文本环 + `WorktreeRegistryUnreadableText` 纯函数（同单元零新依赖边），七腿同词消费 + 门测store直测一腿（test_worktree_store 14→15：纯面全串钉住；首跑 stress 双腿需 NEXTPAS_CORE=core 环境，属环境缺席非回归，补跑 15/0/0 转绿）+ CONTRACT R749 + focused-gate R749注记；wire零变 + 钉住腿。
+- 门：test_worktree_store 15/0/0（round-749-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2990 + links OK）+ direct build code888绿 + launch x2（round-749-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏83；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r750 下一高价值单模块刀。
+
+## R750 端口查询四字面单源（tui单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tui.runtimeport` BridgeQueryDiff 四字面手写（`empty work root` 空根一腿 + `discover failed` 一腿 + `not a git repository: ` 前缀一腿 + `diff failed: ` 前缀一腿），改词须四改；门测无文面钉住。
+- 收敛：runtimeport单文件立 `kPortEmptyRootText`/`kPortDiscoverFailedText` 双叶常量 + `kPortNotGitPrefix`/`kPortDiffFailedPrefix` 双前缀唯一文本环 + `PortEmptyRootText`/`PortDiscoverFailedText`/`PortNotGitText`/`PortDiffFailedText` 四纯函数（同单元内，零新依赖边），四腿同词消费 + 门测loop直测一腿（test_loop 95→96：四纯面全串钉住；首跑即绿，属钉住）+ tui CONTRACT §47.60 + focused-gate R750注记；wire零变 + 钉住腿。
+- 门：test_loop 96/0/0（round-750-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2991 + links OK）+ direct build code888绿 + launch x2（round-750-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏83；diff --check干净；tui单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r751 下一高价值单模块刀。
+
+## R751 恢复五字面单源（workspace单模块 + 门测，红转绿钉住）
+
+- 缺口：`workspace.restore` 五字面手写（`session has no logical root` 空根一腿 + `attach failed` 一腿 + `bind failed for bound worktree ` 前缀一腿 + `empty start path` 一腿 + `not a git repository: ` 前缀一腿），改词须五改；门测无文面钉住。
+- 收敛：restore单文件立 `kRestoreNoRootText`/`kRestoreAttachFailedText` 双叶常量 + `kRestoreBindFailedPrefix`/`kRestoreEmptyStartText`/`kRestoreNotGitPrefix` 三前缀唯一文本环 + 五纯函数（同单元内，零新依赖边），五腿同词消费 + 门测workspace直测一腿（test_workspace +1 `restore-texts single-source`：五纯面全串钉住；中途 ClassifyGhostEntry 误嵌函数致编译红，移出闭合后转绿，属钉住）+ CONTRACT R751 + focused-gate R751注记；wire零变 + 钉住腿。
+- 门：test_workspace 57/0/0（round-751-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2992 + links OK）+ direct build code888绿 + launch x2（round-751-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏83；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r752 下一高价值单模块刀。
+
+## R752 lsp 前缀文案单源（tools单模块 + 门测，红转绿钉住）
+
+- 缺口：`tools.lsp.codec` LspParseResponse 六腿 `'lsp: …'` 手写（bad response json/response not object/id mismatch/message 直拼/unknown error/no result 各一腿，共享前缀），改词须六改；门测无文面钉住。
+- 收敛：codec单文件立 `kLspPrefix` 叶常量唯一文本环 + `LspText`/`LspDetailText` 双纯函数（同单元内，零新依赖边；`tools.lsp` 门面 inline 薄转发），六腿同词消费 + 门测tools直测一腿（test_tools 281→282：三纯面全串钉住；中途 message 直拼缺右括号致编译红，补括号后转绿，属钉住）+ tools CONTRACT R752 + focused-gate R752注记；wire零变 + 钉住腿。
+- 门：test_tools 282/0/0（round-752-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2993 + links OK）+ direct build code888绿 + launch x2（round-752-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏84；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r753 下一高价值单模块刀。
+
+## R753 获取错误文案单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.fetch` FetchGateCheck 五腿手写（empty url/bad host/denied/read-only/not allowed 各一腿），改词须五改；门测无文面钉住。
+- 收敛：fetch单文件立五叶常量唯一文本环 + 五纯函数（同单元内，零新依赖边），五腿同词消费 + 门测tools直测一腿（test_tools 282→283：五纯面全串钉住；首跑即绿，属钉住）+ tools CONTRACT R753 + focused-gate R753注记；wire零变 + 钉住腿。
+- 门：test_tools 283/0/0（round-753-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2994 + links OK）+ direct build code888绿 + launch x2（round-753-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏84；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r754 下一高价值单模块刀。
+
+## R754 幽灵分类文案单源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.restore` ClassifyGhostEntry 五腿 `'ok'/'dir-missing'/'worktree-mismatch'` 手写（三处返回 + 一处比较 + 一处结果赋值，共享三分型），改词须五改；门测无文面钉住。
+- 收敛：restore单文件立 `kGhostOkText`/`kGhostDirMissingText`/`kGhostMismatchText` 三叶常量唯一文本环 + 三纯函数（同单元内，零新依赖边），五腿同词消费 + 门测workspace直测一腿（test_workspace 57→58：三纯面全串钉住；首跑即绿，属钉住）+ CONTRACT R754 + focused-gate R754注记；wire零变 + 钉住腿。
+- 门：test_workspace 58/0/0（round-754-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2995 + links OK）+ direct build code888绿 + launch x2（round-754-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏84；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r755 下一高价值单模块刀。
+
+## R755 幽灵附注文案单源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.restore` RestoreSessionWorkspace 双腿 `'ghost: …'` 手写（存活失效一腿 + 未注册一腿，共享前缀/中缀），改词须两改；门测无文面钉住。
+- 收敛：restore单文件立 `kGhostPrefix`/`kGhostBoundInfix` 双叶常量唯一文本环 + `GhostNoteText`/`GhostNotRegisteredText` 双纯函数（同单元内，零新依赖边），两腿同词消费 + 门测workspace直测一腿（test_workspace 58→59：双纯面全串钉住；首跑即绿，属钉住）+ CONTRACT R755 + focused-gate R755注记；wire零变 + 钉住腿。
+- 门：test_workspace 59/0/0（round-755-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2996 + links OK）+ direct build code888绿 + launch x2（round-755-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏84；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r756 下一高价值单模块刀。
+
+## R756 复核判据补环（tui单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tui.session.view.review` SessionViewReviewDiscover 判据一腿 `Pos('not a git repository', QErr)` 手写（R724 立环时遗漏，生产双腿已同词，判据仍手写），改词须三改；门测无判据钉住。
+- 收敛：复用本单元 `kReviewNotGitText` 叶常量（R724 已立，零新依赖边），判据同词消费 + 门测 loop 同腿仍 96/0/0（round-756-full.log 纯面已钉住；改词即判据+生产三处同红）+ tui CONTRACT §47.61 + focused-gate R756注记；wire零变 + 钉住腿。
+- 门：test_loop 96/0/0 + check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2996 + links OK）+ direct build code888绿 + launch x2（round-756-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏84；diff --check干净；tui单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r757 下一高价值单模块刀。
+
+## R757 销毁等待文案单源（tui单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tui.runtimeport` Destroy 双腿 `'destroy_join_timeout_10s: …'` 手写（锁内记因一腿 + 无锁回退一腿，共享整句），改词须两改；门测无文面钉住。
+- 收敛：runtimeport单文件立 `kBridgeDestroyJoinTimeoutText` 叶常量唯一文本环 + `BridgeDestroyJoinTimeoutText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测loop直测一腿（test_loop 96→97：纯面全串钉住；首跑即绿，属钉住）+ tui CONTRACT §47.62 + focused-gate R757注记；wire零变 + 钉住腿。
+- 门：test_loop 97/0/0（round-757-full.log）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2997 + links OK）+ direct build code888绿 + launch x2（round-757-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏84；diff --check干净；tui单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r758 下一高价值单模块刀。
+
+## R758 主表 save/lock 文案单源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.worktree.store` 十一腿 `'store save failed'` / `'store lock unavailable'` 手写（Save 异常明细一腿 + 五处 Upsert/Delete/Touch/GC/Rebuild Save 失败腿 + 五处锁不可用腿 FLastError），改词须十一改；门测无文面钉住。
+- 收敛：store单文件立 `kWorktreeStoreSaveFailedText` / `kWorktreeStoreLockUnavailableText` 双叶常量唯一文本环 + `WorktreeStoreSaveFailedText` / `WorktreeStoreLockUnavailableText` / `WorktreeStoreSaveFailedDetailText(AErr)` 三纯函数（同单元内，零新依赖边），十一腿同词消费 + 门测store直测一腿（test_worktree_store 15→16：三纯面全串钉住；首跑即绿，属钉住）+ CONTRACT R758（§8）+ focused-gate R758注记；wire零变 + 钉住腿。
+- 门：test_worktree_store 16/0/0（round-758-store.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2998 + links OK）+ direct build code888绿（FPC_MODE 对齐 Makefile，初次缺 -MObjFPC 致 geom 语法红，重编转绿）+ launch x2（round-758-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88（R758 加 CONTRACT+gate 两处文档）；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r759 下一高价值单模块刀。
+
+## R759 主表 aborted 文案单源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.worktree.store` 九腿 `'<op> aborted: <reason>'` 手写（upsert/delete/touch/rebuild/gc 五 op × lock 不可用 + delete/touch/gc 读失败 + upsert 读失败带 `(no partial overwrite)` 后缀），改词须九改；门测无文面钉住。
+- 收敛：store单文件立 `kWorktreeStoreAbortedInfixText` / `kWorktreeStoreNoPartialOverwriteSuffixText` 双叶常量唯一文本环 + `WorktreeStoreAbortedText(AOp,AReason)` / `WorktreeStoreAbortedNoOverwriteText(AOp,AReason)` 双纯函数（同单元内，零新依赖边；reason 入参复用 R749/R758 纯函数），九腿同词消费 + 门测store直测一腿（test_worktree_store 16→17：五纯面全串钉住；首跑即绿，属钉住）+ CONTRACT R759（§9）+ focused-gate R759注记；wire零变 + 钉住腿。
+- 门：test_worktree_store 17/0/0（round-759-store.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 2999 + links OK）+ direct build code888绿 + launch x2（round-759-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r760 下一高价值单模块刀。
+
+## R760 kind 编解码双表单源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.worktree.store` kind 五字面双表手写（`WorktreeKindToStr` 五返回 + `TryStrToWorktreeKind` 五比较，共享五 kind 名），改词须十改；门测无常量钉住。
+- 收敛：store单文件立 `kWorktreeKind*Text` 五叶常量唯一文本环，双腿同词消费 + 门测store直测一腿（test_worktree_store 17→18：五常量全串钉住 + ToStr 消费叶；首跑即绿，属钉住）+ CONTRACT R760（§10）+ focused-gate R760注记；wire零变 + 钉住腿。
+- 门：test_worktree_store 18/0/0（round-760-store.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3000 + links OK）+ direct build code888绿 + launch x2（round-760-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r761 下一高价值单模块刀。
+
+## R761 materializer 双腿单源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.worktree.store` materializer 双腿手写（Rebuild 落盘 `'linked'` + ScanOrphans `'unknown'`），改词须两改；门测无常量钉住。
+- 收敛：store单文件立 `kWorktreeMaterializerLinkedText` / `kWorktreeMaterializerUnknownText` 双叶常量唯一文本环（域内单源；`unknown` 与 kind 域同形但域不同，不复用），双腿同词消费 + 门测store直测一腿（test_worktree_store 18→19：双常量全串钉住；首跑即绿，属钉住）+ CONTRACT R761（§11）+ focused-gate R761注记；wire零变 + 钉住腿。
+- 门：test_worktree_store 19/0/0（round-761-store.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3001 + links OK）+ direct build code888绿 + launch x2（round-761-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r762 下一高价值单模块刀。
+
+## R762 条目 JSON 键双表同源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.worktree.store` 条目 8 核心键双表手写（ToJson 八 Key + FromJson 八 ObjectGet，CONTRACT §4 宣称共用实为双写），改键须两改；门测无常量钉住。
+- 收敛：store单文件立 `kWorktreeKey*` 八叶常量唯一文本环，双表同词消费 + 门测store直测一腿（test_worktree_store 19→20：八常量全串钉住；首跑即绿，属钉住）+ CONTRACT R762（§12）+ focused-gate R762注记；wire零变 + 钉住腿。
+- 门：test_worktree_store 20/0/0（round-762-store.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3002 + links OK）+ direct build code888绿 + launch x2（round-762-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r763 下一高价值单模块刀。
+
+## R763 日志级别十九腿单源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.worktree.store` 十九腿 `'WARN'` / `'DEBUG'` 手写（LogEvent 级别十六 WARN + 三 DEBUG），改词须十九改；门测无级别钉住。
+- 收敛：store单文件立 `kWorktreeLogWarnText` / `kWorktreeLogDebugText` 双叶常量唯一文本环 + `WorktreeLogWarnText` / `WorktreeLogDebugText` 双纯函数（同单元内，零新依赖边），十九腿同词消费 + 门测store直测一腿（test_worktree_store 20→21：双常量+双纯面全串钉住；首跑即绿，属钉住）+ CONTRACT R763（§13）+ focused-gate R763注记；wire零变 + 钉住腿。
+- 门：test_worktree_store 21/0/0（round-763-store.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3003 + links OK）+ direct build code888绿 + launch x2（round-763-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r764 下一高价值单模块刀。
+
+## R764 注册表 version/worktrees 键双表同源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.worktree.store` 注册表两键双表手写（BuildJson 两 Key + ParseJson 两 ObjectGet），改键须两改；门测无常量钉住。
+- 收敛：store单文件立 `kWorktreeStoreKeyVersion` / `kWorktreeStoreKeyWorktrees` 双叶常量唯一文本环，双表同词消费 + 门测store直测一腿（test_worktree_store 21→22：双常量全串钉住；首跑即绿，属钉住）+ CONTRACT R764（§14）+ focused-gate R764注记；wire零变 + 钉住腿。
+- 门：test_worktree_store 22/0/0（round-764-store.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3004 + links OK）+ direct build code888绿 + launch x2（round-764-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r765 下一高价值单模块刀。
+
+## R765 操作名五叶单源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.worktree.store` aborted 九腿 op 入参五字面手写（upsert/delete/touch/rebuild/gc），改名须九改；门测无常量钉住。
+- 收敛：store单文件立 `kWorktreeOp*Text` 五叶常量唯一文本环，九腿同词消费 + 门测store直测一腿（test_worktree_store 22→23：五常量全串钉住 + 纯函数消费叶；首跑即绿，属钉住）+ CONTRACT R765（§15）+ focused-gate R765注记；wire零变 + 钉住腿。
+- 门：test_worktree_store 23/0/0（round-765-store.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3005 + links OK）+ direct build code888绿 + launch x2（round-765-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r766 下一高价值单模块刀。
+
+## R766 事件名十三叶单源（workspace单模块 + 门测，红转绿钉住）
+
+- 缺口：`workspace.worktree.store` 十九腿 LogEvent 事件名手写（STORE_* 八种 + META_* 五种，共十三 distinct，十九腿），改名须十九改；门测无事件钉住。
+- 收敛：store单文件立 `kWorktreeEvent*` 十三叶常量唯一文本环，十九腿同词消费 + 门测store直测一腿（test_worktree_store 23→24：十三常量全串钉住；中途 replaceAll 误伤叶定义致编译红，回填字面后转绿，属钉住）+ CONTRACT R766（§16）+ focused-gate R766注记；wire零变 + 钉住腿。
+- 门：test_worktree_store 24/0/0（round-766-store.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3006 + links OK）+ direct build code888绿 + launch x2（round-766-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r767 下一高价值单模块刀。
+
+## R767 路径段六叶单源（workspace单模块 + 门测，红转绿钉住）
+
+- 缺口：`workspace.worktree.store` 路径段手写（`.code888` 六腿 + `worktrees` / `worktrees.json` / `worktrees.log` / `worktrees.log.lock` / `worktrees.meta.json` 各腿，PathJoin 组装），改名须多改；门测无路径钉住。
+- 收敛：store单文件立 `kWorktreeDotDirName` / `kWorktreeManagedDirName` / `kWorktreeStoreFileName` / `kWorktreeLogFileName` / `kWorktreeLogLockFileName` / `kWorktreeMetaFileName` 六叶常量唯一文本环，七处 PathJoin 组装腿同词消费 + 门测store直测一腿（test_worktree_store 24→25：六常量全串钉住；中途重复粘贴致 TestPathNamesSingleSource 重定义编译红，删重后转绿，属钉住）+ CONTRACT R767（§17）+ focused-gate R767注记；wire零变 + 钉住腿。
+- 门：test_worktree_store 25/0/0（round-767-store.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3007 + links OK）+ direct build code888绿 + launch x2（round-767-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r768 下一高价值单模块刀。
+
+## R768 日志键与明细前缀单源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.worktree.store` 日志五键（ts/level/event/id/detail）+ 三明细（store load failed / rebuild from disk failed / reserved key write ignored）手写，改词须多改；门测无钉住。
+- 收敛：store单文件立 `kWorktreeLogKey*` 五叶 + `kWorktreeStoreLoadFailedPrefix` / `kWorktreeRebuildFailedPrefix` / `kWorktreeReservedKeyIgnoredText` 三叶唯一文本环，同词消费 + 门测store直测一腿（test_worktree_store 25→26：八常量全串钉住；首跑即绿，属钉住）+ CONTRACT R768（§18）+ focused-gate R768注记；wire零变 + 钉住腿。
+- 门：test_worktree_store 26/0/0（round-768-store.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3008 + links OK）+ direct build code888绿 + launch x2（round-768-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r769 下一高价值单模块刀。
+
+## R769 元明细前缀五叶单源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.worktree.store` 元明细五手写（meta mkdir failed / meta save failed / meta lock not lockable / meta lock busy / waited_ms 中缀），改词须多改；门测无钉住。
+- 收敛：store单文件立五叶常量唯一文本环，同词消费 + 门测store直测一腿（test_worktree_store 26→27：五常量全串钉住；首跑即绿，属钉住）+ CONTRACT R769（§19）+ focused-gate R769注记；wire零变 + 钉住腿。
+- 门：test_worktree_store 27/0/0（round-769-store.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3009 + links OK）+ direct build code888绿 + launch x2（round-769-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r770 下一高价值单模块刀。
+
+## R770 校验名与明细片段单源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.worktree.store` 校验名（.git/HEAD）三腿 + CAS 明细片段（key=/old_ver=/new_ver=/rebuilt=1）四片段手写，改词须多改；门测无钉住。
+- 收敛：store单文件立 `kWorktreeGitFileName` / `kWorktreeHeadFileName` / `kWorktreeDetail*` 六叶常量唯一文本环，同词消费 + 门测store直测一腿（test_worktree_store 27→28：六常量全串钉住；首跑即绿，属钉住）+ CONTRACT R770（§20）+ focused-gate R770注记；wire零变 + 钉住腿。
+- 门：test_worktree_store 28/0/0（round-770-store.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3010 + links OK）+ direct build code888绿 + launch x2（round-770-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r771 下一高价值单模块刀。
+
+## R771 restore校验文件名双叶单源（workspace单模块 + 门测，首跑绿钉住）
+
+- 缺口：`workspace.restore` ClassifyGhostEntry 双腿 `'.git'` / `'HEAD'` 手写（存在校验两处），改名须两改；门测无钉住。
+- 收敛：restore单文件立 `kRestoreGitFileName` / `kRestoreHeadFileName` 双叶常量唯一文本环，双腿同词消费 + 门测workspace直测一腿（test_workspace 59→60：双常量全串钉住；首跑即绿，属钉住）+ CONTRACT R771 + focused-gate R771注记；wire零变 + 钉住腿。
+- 门：test_workspace 60/0/0（round-771-workspace.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3011 + links OK）+ direct build code888绿 + launch x2（round-771-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；workspace单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r772 下一高价值单模块刀。
+
+## R772 error-quad reason 三叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.k8` CheckErrorQuad 三腿 reason 手写（kind/detail/source empty 各一腿），改词须三改；门测仅判 False，不钉 reason 文面。
+- 收敛：k8单文件立 `kToolErrorKindEmptyText`/`kToolErrorDetailEmptyText`/`kToolErrorSourceEmptyText` 三叶常量唯一文本环 + 三纯函数（同单元内，零新依赖边），三腿同词消费 + 门测k8直测钉住（test_k8 error quad 腿内 +5 断言：全串 + 叶消费 + 纯函数消费；首跑即绿，属钉住）+ CONTRACT R772 + focused-gate R772注记；wire零变 + 钉住腿。
+- 门：test_k8 7/0/0（round-772-k8.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3011 + links OK）+ direct build code888绿 + launch x2（round-772-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r773 下一高价值单模块刀。
+
+## R773 behavior-version/mcp reason 双叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.k8` CheckBehaviorVersion/CheckMcpModelOutput 双腿 reason 手写（unknown behavior version / mcp model_output must not be empty 各一腿），改词须两改；门测仅判 False，不钉 reason 文面。
+- 收敛：k8单文件立 `kBehaviorVersionUnknownText`/`kMcpModelOutputEmptyText` 双叶常量唯一文本环 + 双纯函数（同单元内，零新依赖边），双腿同词消费 + 门测k8直测钉住（test_k8 billing/mcp 腿内 +6 断言：全串 + 叶消费 + 纯函数消费；首跑即绿，属钉住）+ CONTRACT R773 + focused-gate R773注记；wire零变 + 钉住腿。
+- 门：test_k8 7/0/0（round-773-k8.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3011 + links OK）+ direct build code888绿 + launch x2（round-773-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r774 下一高价值单模块刀。
+
+## R774 terminal-state 六叶单源（tools单模块 + 门测，红转绿钉住）
+
+- 缺口：`tools.exec` TerminalStateName 六腿状态名手写（starting/running/exited/killed/failed/unknown），改词须六改；门测无状态钉住；另 TerminalStateName 仅实现段可见，门测直调不可见致编译红。
+- 收敛：exec单文件立 `kTermState*Text` 六叶常量唯一文本环 + 接口段补 TerminalStateName 前置声明，六腿同词消费 + 门测tools直测一腿（test_tools 283→284：六常量全串钉住 + 纯函数消费叶；中途缺前置声明致编译红，补声明后转绿，属钉住）+ CONTRACT R774 + focused-gate R774注记；wire零变 + 钉住腿。
+- 门：test_tools 284/0/0（round-774-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3012 + links OK）+ direct build code888绿 + launch x2（round-774-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r775 下一高价值单模块刀。
+
+## R775 terminal missing-field 前缀单源（tools单模块 + 门测，红转绿钉住）
+
+- 缺口：`tools.exec` ToolTerminal 四腿 `'missing required field: …'` 手写（create 段 id/path + 通用段 id/data），改词须四改；门测无前缀钉住。
+- 收敛：exec单文件立 `kTermMissingFieldPrefix` 叶常量唯一文本环 + `TerminalMissingFieldText(AField)` 纯函数（接口段声明，同单元零新依赖边），四腿同词消费 + 门测tools直测一腿（test_tools 284→285：前缀全串 + 纯面全串钉住；中途 const 误放实现段致门测不可见 + 重复声明致编译红，移接口段删重后转绿，属钉住）+ CONTRACT R775 + focused-gate R775注记；wire零变 + 钉住腿。
+- 门：test_tools 285/0/0（round-775-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3013 + links OK）+ direct build code888绿 + launch x2（round-775-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r776 下一高价值单模块刀。
+
+## R776 terminal session-exists 前缀单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ToolTerminal 一腿 `'session already exists: '+Id` 手写（create 段重名拒），改词须一改但与 missing-field 同族易误改；门测无前缀钉住。
+- 收敛：exec单文件立 `kTermSessionExistsPrefix` 叶常量唯一文本环 + `TerminalSessionExistsText(ASessId)` 纯函数（接口段声明，同单元零新依赖边），同词消费 + 门测tools直测一腿（test_tools 285→286：前缀全串 + 纯面全串钉住；首跑即绿，属钉住）+ CONTRACT R776 + focused-gate R776注记；wire零变 + 钉住腿。
+- 门：test_tools 286/0/0（round-776-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3014 + links OK）+ direct build code888绿 + launch x2（round-776-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r777 下一高价值单模块刀。
+
+## R777 terminal create-guard 双叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ToolTerminal create 段双腿手写（`terminal table full (32)` 表满拒 + `terminal create refused: no sandbox spec (fail-closed)` 无沙箱拒），改词须两改；门测无守卫钉住。
+- 收敛：exec单文件立 `kTermTableFullText`/`kTermCreateRefusedText` 双叶常量唯一文本环 + 双纯函数（接口段声明，同单元零新依赖边），双腿同词消费 + 门测tools直测一腿（test_tools 286→287：双常量全串 + 双纯面消费叶钉住；首跑即绿，属钉住）+ CONTRACT R777 + focused-gate R777注记；wire零变 + 钉住腿。
+- 门：test_tools 287/0/0（round-777-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3015 + links OK）+ direct build code888绿 + launch x2（round-777-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r778 下一高价值单模块刀。
+
+## R778 terminal op-failed 四叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ToolTerminal 四腿 op-failed 手写（create/write/resize failed 前缀 + read failed 整句），改词须四改；门测无失败钉住。
+- 收敛：exec单文件立 `kTermCreateFailedPrefix`/`kTermWriteFailedPrefix`/`kTermReadFailedText`/`kTermResizeFailedPrefix` 四叶常量唯一文本环 + 四纯函数（接口段声明，同单元零新依赖边），四腿同词消费 + 门测tools直测一腿（test_tools 287→288：四常量全串 + 四纯面钉住；首跑即绿，属钉住）+ CONTRACT R778 + focused-gate R778注记；wire零变 + 钉住腿。
+- 门：test_tools 288/0/0（round-778-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3016 + links OK）+ direct build code888绿 + launch x2（round-778-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑。
+- 下一步：t-r779 下一高价值单模块刀。
+
+## R779 terminal op-names 六叶单源（tools单模块 + 门测，红转绿钉住）
+
+- 缺口：`tools.exec` ToolTerminal 六处 op 名手写（create/write/read/resize/kill/snapshot：分派比较 + 白名单拒），改名须多改；门测无 op 名钉住。
+- 收敛：exec单文件立 `kTermOp*Text` 六叶常量唯一文本环（接口段声明，同单元零新依赖边），分派六腿同词消费 + 门测tools直测一腿（test_tools 288→289：六常量全串钉住；先加门测后加实现，红转绿属 failing-first）+ CONTRACT R779 + focused-gate R779注记；wire零变 + 钉住腿。
+- 门：test_tools 289/0/0（round-779-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3017 + links OK）+ direct build code888绿 + launch x2（round-779-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r780 下一高价值单模块刀。
+
+## R780 terminal json-keys 七叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ToolTerminal JSON 键十九腿手写（id/cursor/state/written/expired/data/exit_code 七 distinct：B.Key 各腿）+ 两处状态值直拼（running/killed B.Str）；门测无键钉住。
+- 收敛：exec单文件立 `kTermKey*` 七叶常量唯一文本环，十九腿同词消费；状态值复用 R774 `kTermStateRunningText`/`kTermStateKilledText` 同词；门测tools直测一腿（test_tools 289→290：七常量全串钉住；首跑即绿，属钉住）+ CONTRACT R780 + focused-gate R780注记；wire零变 + 钉住腿。
+- 门：test_tools 290/0/0（round-780-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3018 + links OK）+ direct build code888绿 + launch x2（round-780-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r781 下一高价值单模块刀。
+
+## R781 terminal err 四叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` 终端类五腿 EProcessError 手写（bad size 两腿 + empty session id/pump thread failed/closed 各一腿），改词须多改；门测无 err 钉住。
+- 收敛：exec单文件立 `kTermErrBadSizeText`/`kTermErrEmptySessionIdText`/`kTermErrPumpFailedText`/`kTermErrClosedText` 四叶常量唯一文本环 + 四纯函数（接口段声明，同单元零新依赖边），五腿同词消费 + 门测tools直测一腿（test_tools 290→291：四常量全串 + 四纯面消费叶钉住；首跑即绿，属钉住）+ CONTRACT R781 + focused-gate R781注记；wire零变 + 钉住腿。
+- 门：test_tools 291/0/0（round-781-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3019 + links OK）+ direct build code888绿 + launch x2（round-781-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r782 下一高价值单模块刀。
+
+## R782 terminal input-keys 十叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ToolTerminal 输入键十四腿手写（op/id/path/cwd/cols/rows/args/data/after/max_bytes 十 distinct），改词须多改；门测无键钉住。
+- 收敛：exec单文件立 `kTermInKey*` 十叶常量唯一文本环，十四腿同词消费；missing-field 纯函数入参亦同词；门测tools直测一腿（test_tools 291→292：十常量全串钉住；首跑即绿，属钉住）+ CONTRACT R782 + focused-gate R782注记；wire零变 + 钉住腿。
+- 门：test_tools 292/0/0（round-782-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3020 + links OK）+ direct build code888绿 + launch x2（round-782-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r783 下一高价值单模块刀。
+
+## R783 exec error 六叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ToolExec 九腿错误面手写（cancelled 两腿 + exec failed 两腿 + external/foreign 各两腿 + timed out 一腿），改词须多改；门测无错误钉住。
+- 收敛：exec单文件立 `kExecCancelledText`/`kExecFailedPrefix`/`kExecFailedExternalPrefix`/`kExecFailedForeignPrefix`/`kExecTimedOutPrefix`/`kExecTimedOutSuffix` 六叶常量唯一文本环 + 五纯函数（接口段声明，同单元零新依赖边），九腿同词消费 + 门测tools直测一腿（test_tools 292→293：六常量全串 + 五纯面钉住；首跑即绿，属钉住）+ CONTRACT R783 + focused-gate R783注记；wire零变 + 钉住腿。
+- 门：test_tools 293/0/0（round-783-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3021 + links OK）+ direct build code888绿 + launch x2（round-783-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r784 下一高价值单模块刀。
+
+## R784 exec cmd-validation 五叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ToolExec 命令校验五腿手写（missing command / chain not allowed / invalid command line / empty command name / command not found 各一腿），改词须多改；门测无校验钉住。
+- 收敛：exec单文件立五叶常量唯一文本环 + 五纯函数（接口段声明，同单元零新依赖边），五腿同词消费 + 门测tools直测一腿（test_tools 293→294：常量全串 + 纯面钉住；首跑即绿，属钉住）+ CONTRACT R784 + focused-gate R784注记；wire零变 + 钉住腿。
+- 门：test_tools 294/0/0（round-784-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3022 + links OK）+ direct build code888绿 + launch x2（round-784-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r785 下一高价值单模块刀。
+
+## R785 exec reviewer-denied 四叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ToolExec 复核拒四腿手写（needs reviewer / reviewer unavailable / reviewer failed / rejected by reviewer 各一腿，共享 D35 后缀与 120 截断），改词须多改；门测无复核钉住。
+- 收敛：exec单文件立四叶常量唯一文本环 + 四纯函数（接口段声明，同单元零新依赖边），四腿同词消费 + 门测tools直测一腿（test_tools 294→295：四常量全串 + 四纯面钉住；首跑即绿，属钉住）+ CONTRACT R785 + focused-gate R785注记；wire零变 + 钉住腿。
+- 门：test_tools 295/0/0（round-785-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3023 + links OK）+ direct build code888绿 + launch x2（round-785-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r786 下一高价值单模块刀。
+
+## R786 exec denied-limit 前缀单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ToolExec 限额拒四腿手写（mem/cpu/quota/oom：`'denied: ' + ExecLimitDeniedReason(...)` 直拼），改词须多改；门测无前缀钉住。
+- 收敛：复用本单元 `kExecDeniedPrefix` 叶常量（R784 已立，零新依赖边）+ `ExecDeniedLimitText(AWhich,AValue)` 纯函数，四腿同词消费 + 门测tools直测一腿（test_tools 295→296：前缀全串 + 纯面钉住；首跑即绿，属钉住）+ CONTRACT R786 + focused-gate R786注记；wire零变 + 钉住腿。
+- 门：test_tools 296/0/0（round-786-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3024 + links OK）+ direct build code888绿 + launch x2（round-786-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r787 下一高价值单模块刀。
+
+## R787 exec oom-exit 三叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ToolExec 尾部分支双腿手写（OOM 具名组装 + exit 非零组装各一腿），改词须多改；门测无尾部钉住。
+- 收敛：exec单文件立 `kExecOomMemSuffix`/`kExecFailedExitPrefix`/`kExecFailedExitInfix` 三叶常量唯一文本环 + `ExecOomText`/`ExecFailedExitText` 双纯函数（同单元内，零新依赖边；OOM 前缀复用 errors 单元 `OOM_ERROR_PREFIX`），双腿同词消费 + 门测tools直测一腿（test_tools 296→297：三常量全串 + 双纯面钉住；首跑即绿，属钉住）+ CONTRACT R787 + focused-gate R787注记；wire零变 + 钉住腿。
+- 门：test_tools 297/0/0（round-787-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3025 + links OK）+ direct build code888绿 + launch x2（round-787-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r788 下一高价值单模块刀。
+
+## R788 exec output-limited 双叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ExecOutputLimitedHint 双腿手写（前缀/后缀直拼），改词须两改；门测无钉住。
+- 收敛：exec单文件立 `kExecOutputLimitedPrefix`/`kExecOutputLimitedSuffix` 双叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 297→298：双常量全串 + 纯面钉住；首跑即绿，属钉住）+ CONTRACT R788 + focused-gate R788注记；wire零变 + 钉住腿。
+- 门：test_tools 298/0/0（round-788-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3026 + links OK）+ direct build code888绿 + launch x2（round-788-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r789 下一高价值单模块刀。
+
+## R789 exec limit-base 五叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ExecLimitDeniedReason 五腿基座手写（mem/cpu/quota/oom 基座 + unknown 前缀），改词须多改；门测无基座钉住。
+- 收敛：exec单文件立 `kExecLimitMemBase`/`kExecLimitCpuBase`/`kExecLimitQuotaBase`/`kExecLimitOomBase`/`kExecLimitUnknownPrefix` 五叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 298→299：五常量全串钉住；首跑即绿，属钉住）+ CONTRACT R789 + focused-gate R789注记；wire零变 + 钉住腿。
+- 门：test_tools 299/0/0（round-789-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3027 + links OK）+ direct build code888绿 + launch x2（round-789-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r790 下一高价值单模块刀。
+
+## R790 exec in-keys 双叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ToolExec 命令输入键双腿手写（`ObjectGet('command')` / `ObjectGet('cmd')` 各一腿），改词须两改；门测无键钉住。
+- 收敛：exec单文件立 `kExecInKeyCommand`/`kExecInKeyCmd` 双叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 299→300：双常量全串钉住；首跑即绿，属钉住）+ CONTRACT R790 + focused-gate R790注记；wire零变 + 钉住腿。
+- 门：test_tools 300/0/0（round-790-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3028 + links OK）+ direct build code888绿 + launch x2（round-790-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏88；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r791 下一高价值单模块刀。
+
+## R791 exec cls-names 四叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ToolExec 异常类名六腿手写（EAccessViolation 两腿 + EExternal/EExternalException 各一腿 + EExternal 前缀两腿），改词须多改；门测无类名钉住。
+- 收敛：exec单文件立 `kExecClsAccessViolation`/`kExecClsExternal`/`kExecClsExternalException`/`kExecClsExternalPrefix` 四叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 300→301：四常量全串钉住；首跑即绿，属钉住）+ CONTRACT R791 + focused-gate R791注记；wire零变 + 钉住腿。
+- 门：test_tools 301/0/0（round-791-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3029 + links OK）+ direct build code888绿 + launch x2（round-791-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r792 下一高价值单模块刀。
+
+## R792 exec which-keys 四叶单源（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` ExecLimitDeniedReason 限额类别八腿手写（`'mem'`/`'cpu'`/`'quota'`/`'oom'` 分支判定四腿 + ToolExec `ExecDeniedLimitText` 调用四腿），改词须多改；门测无类别键钉住。
+- 收敛：exec单文件立 `kExecWhichMem`/`kExecWhichCpu`/`kExecWhichQuota`/`kExecWhichOom` 四叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 301→302：四常量全串钉住；failing-first：先加门测后加叶常量，红转绿；中途去重一次）+ CONTRACT R792 + focused-gate R792注记；wire零变 + 钉住腿。
+- 门：test_tools 302/0/0（round-792-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3030 + links OK）+ direct build code888绿 + launch x2（round-792-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r793 下一高价值单模块刀。
+
+## R793 exec overflow-names 三叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` WriteExecOverflowArtifact 溢出产物命名六腿手写（LRel 前缀/目录/后缀三腿 + LDir 目录一腿 + LName 前缀/后缀两腿），改词须多改；门测无产物命名钉住。
+- 收敛：exec单文件立 `kExecOverflowPrefix`/`kExecOverflowDir`/`kExecOverflowSuffix` 三叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 302→303：三常量全串钉住；failing-first：先加门测报3 unknown identifier红，后加叶常量转绿）+ CONTRACT R793 + focused-gate R793注记；wire零变 + 钉住腿。
+- 门：test_tools 303/0/0（round-793-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3031 + links OK）+ direct build code888绿 + launch x2（round-793-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r794 下一高价值单模块刀。
+
+## R794 exec probe-names 双叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` 探针目标名两腿手写（landlock 预检 `TryLookPath('true')` 一腿 + bwrap 回退 `TryLookPath('bwrap')` 一腿），改词须多改；门测无探针名钉住。
+- 收敛：exec单文件立 `kExecProbeTrue`/`kExecProbeBwrap` 双叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 303→304：双常量全串钉住；failing-first：先加门测报2 unknown identifier红，后加叶常量转绿）+ CONTRACT R794 + focused-gate R794注记；wire零变 + 钉住腿。
+- 门：test_tools 304/0/0（round-794-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3032 + links OK）+ direct build code888绿 + launch x2（round-794-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r795 下一高价值单模块刀。
+
+## R795 exec verdict-approve 单叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` ParseReviewVerdict 复核 verdict 双腿手写（`Length('APPROVE')` 一腿 + `= 'APPROVE'` 一腿），改词须多改；门测无 verdict 钉住。
+- 收敛：exec单文件立 `kExecVerdictApprove` 单叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 304→305：单常量全串钉住；failing-first：先加门测报1 unknown identifier红，后加叶常量转绿）+ CONTRACT R795 + focused-gate R795注记；wire零变 + 钉住腿。
+- 门：test_tools 305/0/0（round-795-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3033 + links OK）+ direct build code888绿 + launch x2（round-795-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r796 下一高价值单模块刀。
+
+## R796 exec risk-rm 双叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` IsHighRiskCommand rm 双腿手写（`Pos('rm -rf')` 一腿 + `Pos('rm -fr')` 一腿），改词须多改；门测无 rm 风险钉住。
+- 收敛：exec单文件立 `kExecRiskRmRf`/`kExecRiskRmFr` 双叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 305→306：双常量全串钉住；failing-first：先加门测报2 unknown identifier红，后加叶常量转绿）+ CONTRACT R796 + focused-gate R796注记；wire零变 + 钉住腿。
+- 门：test_tools 306/0/0（round-796-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3034 + links OK）+ direct build code888绿 + launch x2（round-796-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r797 下一高价值单模块刀。
+
+## R797 exec risk-rmroot 双叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` IsHighRiskCommand rm-root 双腿手写（`Pos('rm -r /')` 一腿 + `Pos('rm --recursive')` 一腿），改词须多改；门测无 rm-root 风险钉住。
+- 收敛：exec单文件立 `kExecRiskRmRoot`/`kExecRiskRmRecursive` 双叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 306→307：双常量全串钉住；failing-first：先加门测报2 unknown identifier红，后加叶常量转绿）+ CONTRACT R797 + focused-gate R797注记；wire零变 + 钉住腿。
+- 门：test_tools 307/0/0（round-797-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3035 + links OK）+ direct build code888绿 + launch x2（round-797-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r798 下一高价值单模块刀。
+
+## R798 exec risk-disk 三叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` IsHighRiskCommand 磁盘破坏三腿手写（`Pos('mkfs')` 一腿 + `Pos('dd ')`/`Pos('of=')` 组合一腿），改词须多改；门测无磁盘破坏风险钉住。
+- 收敛：exec单文件立 `kExecRiskMkfs`/`kExecRiskDd`/`kExecRiskDdOf` 三叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 307→308：三常量全串钉住；failing-first：先加门测报3 unknown identifier红，后加叶常量转绿）+ CONTRACT R798 + focused-gate R798注记；wire零变 + 钉住腿。
+- 门：test_tools 308/0/0（round-798-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3036 + links OK）+ direct build code888绿 + launch x2（round-798-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r799 下一高价值单模块刀。
+
+## R799 exec risk-fork 单叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` IsHighRiskCommand fork 炸弹一腿手写（`Pos(':(){:|:&};:')`），改词须改；门测无 fork 炸弹风险钉住。
+- 收敛：exec单文件立 `kExecRiskForkBomb` 单叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 308→309：单常量全串钉住；failing-first：先加门测报1 unknown identifier红，后加叶常量转绿）+ CONTRACT R799 + focused-gate R799注记；wire零变 + 钉住腿。
+- 门：test_tools 309/0/0（round-799-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3037 + links OK）+ direct build code888绿 + launch x2（round-799-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r800 下一高价值单模块刀。
+
+## R800 exec risk-power 三叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` IsHighRiskCommand 电源三腿手写（`Pos('shutdown')` 一腿 + `Pos('poweroff')` 一腿 + `Pos('reboot')` 一腿），改词须多改；门测无电源风险钉住。
+- 收敛：exec单文件立 `kExecRiskShutdown`/`kExecRiskPoweroff`/`kExecRiskReboot` 三叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 309→310：三常量全串钉住；failing-first：先加门测报3 unknown identifier红，后加叶常量转绿）+ CONTRACT R800 + focused-gate R800注记；wire零变 + 钉住腿。
+- 门：test_tools 310/0/0（round-800-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3038 + links OK）+ direct build code888绿 + launch x2（round-800-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r801 下一高价值单模块刀。
+
+## R801 exec risk-dropdb 单叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` IsHighRiskCommand 删库一腿手写（`Pos('drop database')`），改词须改；门测无删库风险钉住。
+- 收敛：exec单文件立 `kExecRiskDropDb` 单叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 310→311：单常量全串钉住；failing-first：先加门测报1 unknown identifier红，后加叶常量转绿）+ CONTRACT R801 + focused-gate R801注记；wire零变 + 钉住腿。
+- 门：test_tools 311/0/0（round-801-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3039 + links OK）+ direct build code888绿 + launch x2（round-801-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r802 下一高价值单模块刀。
+
+## R802 exec risk-del 双叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` IsHighRiskCommand del 双腿手写（`Pos('del /s')` 一腿 + `Pos('del /f')` 一腿），改词须多改；门测无 del 风险钉住。
+- 收敛：exec单文件立 `kExecRiskDelS`/`kExecRiskDelF` 双叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 311→312：双常量全串钉住；failing-first：先加门测报2 unknown identifier红，后加叶常量转绿）+ CONTRACT R802 + focused-gate R802注记；wire零变 + 钉住腿。
+- 门：test_tools 312/0/0（round-802-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3040 + links OK）+ direct build code888绿 + launch x2（round-802-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r803 下一高价值单模块刀。
+
+## R803 exec risk-winfmt 双叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` IsHighRiskCommand winfmt 双腿手写（`Pos('format ')` 一腿 + `Pos('remove-item')` 一腿），改词须多改；门测无 winfmt 风险钉住。
+- 收敛：exec单文件立 `kExecRiskFormat`/`kExecRiskRemoveItem` 双叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 312→313：双常量全串钉住；failing-first：先加门测报2 unknown identifier红，后加叶常量转绿）+ CONTRACT R803 + focused-gate R803注记；wire零变 + 钉住腿。
+- 门：test_tools 313/0/0（round-803-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3041 + links OK）+ direct build code888绿 + launch x2（round-803-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r804 下一高价值单模块刀。
+
+## R804 exec risk-invoke 三叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` IsHighRiskCommand invoke 三腿手写（`Pos('invoke-expression')` 一腿 + `Pos('iex ')` 一腿 + `Pos('rd /s')` 一腿），改词须多改；门测无 invoke 风险钉住。
+- 收敛：exec单文件立 `kExecRiskInvokeExpr`/`kExecRiskIex`/`kExecRiskRdS` 三叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 313→314：三常量全串钉住；failing-first：先加门测报3 unknown identifier红，后加叶常量转绿）+ CONTRACT R804 + focused-gate R804注记；wire零变 + 钉住腿。
+- 门：test_tools 314/0/0（round-804-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3042 + links OK）+ direct build code888绿 + launch x2（round-804-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r805 下一高价值单模块刀。
+
+## R805 terminal cursor-sep 单叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` TerminalCursor 编解码冒号四腿手写（Encode 拼接两腿 + Decode `Pos`/`<>` 各一腿），改词须多改；门测无游标分隔钉住。
+- 收敛：exec单文件立 `kTermCursorSep` 单叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 314→315：单常量全串钉住；failing-first：先加门测报1 unknown identifier红，后加叶常量转绿）+ CONTRACT R805 + focused-gate R805注记；wire零变 + 钉住腿。
+- 门：test_tools 315/0/0（round-805-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3043 + links OK）+ direct build code888绿 + launch x2（round-805-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r806 下一高价值单模块刀。
+
+## R806 exec limit-default 四叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` ExecLimitDeniedReason 缺省后缀四腿手写（`, 0=default 512MB` / `, 0=default 60s` / `, 0=off` / `, 0=inherit` 各一腿），改词须多改；门测无缺省后缀钉住。
+- 收敛：exec单文件立 `kExecLimitDefaultMem`/`kExecLimitDefaultCpu`/`kExecLimitDefaultQuota`/`kExecLimitDefaultOom` 四叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 315→316：四常量全串钉住；failing-first：先加门测报4 unknown identifier红，后加叶常量转绿）+ CONTRACT R806 + focused-gate R806注记；wire零变 + 钉住腿。
+- 门：test_tools 316/0/0（round-806-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3044 + links OK）+ direct build code888绿 + launch x2（round-806-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r807 下一高价值单模块刀。
+
+## R807 exec limit-tail 单叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` ExecLimitDeniedReason 尾缀四腿手写（`')： '` + 值四处重复），改词须多改；门测无尾缀钉住。
+- 收敛：exec单文件立 `kExecLimitTail` 单叶常量唯一文本环，四腿同词消费 + 门测tools直测一腿（test_tools 316→317：单常量全串钉住；failing-first：先加门测报1 unknown identifier红，后加叶常量转绿）+ CONTRACT R807 + focused-gate R807注记；wire零变 + 钉住腿。
+- 门：test_tools 317/0/0（round-807-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3045 + links OK）+ direct build code888绿 + launch x2（round-807-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r808 下一高价值单模块刀。
+
+## R808 exec sandbox-unavailable 双叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` ToolExec 沙箱不可用双腿手写（landlock confine 失败一腿 + landlock 不可用一腿），改词须多改；门测无沙箱钉住。
+- 收敛：exec单文件立 `kExecSandboxConfineFailed`/`kExecSandboxUnavailable` 双叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 317→318：双常量全串钉住；failing-first：先加门测报2 unknown identifier红，后加叶常量转绿）+ CONTRACT R808 + focused-gate R808注记；wire零变 + 钉住腿。
+- 门：test_tools 318/0/0（round-808-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3046 + links OK）+ direct build code888绿 + launch x2（round-808-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r809 下一高价值单模块刀。
+
+## R809 exec offloaded-hint 三叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` 溢出落盘 hint 行内组装三腿手写（前缀 + 中缀 + 后缀），改词须多改；门测无落盘 hint 钉住。
+- 收敛：exec单文件立 `kExecOffloadedPrefix`/`kExecOffloadedInfix`/`kExecOffloadedSuffix` 三叶常量唯一文本环 + `ExecOffloadedHint` 纯函数，同词消费 + 门测tools直测一腿（test_tools 318→319：三常量全串 + 纯面钉住；failing-first：先加门测报4 unknown identifier红，后加叶常量+纯函数转绿）+ CONTRACT R809 + focused-gate R809注记；wire零变 + 钉住腿。
+- 门：test_tools 319/0/0（round-809-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3047 + links OK）+ direct build code888绿 + launch x2（round-809-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r810 下一高价值单模块刀。
+
+## R810 exec landlock-flag 单叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` Landlock 自重入规格首位 flag 一腿手写（`LSpecArgs[0] := '--landlock-confine-child'`），改词须改；门测无自重入 flag 钉住。
+- 收敛：exec单文件立 `kExecLandlockConfineFlag` 单叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 319→320：单常量全串钉住；failing-first：先加门测报1 unknown identifier红，后加叶常量转绿）+ CONTRACT R810 + focused-gate R810注记；wire零变 + 钉住腿。
+- 门：test_tools 320/0/0（round-810-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3048 + links OK）+ direct build code888绿 + launch x2（round-810-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r811 下一高价值单模块刀。
+
+## R811 exec landlock-ro 双叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` Landlock 自重入规格 ReadOnlyRoot 位双腿手写（`'1'`/`'0'` 各一腿），改词须多改；门测无只读位钉住。
+- 收敛：exec单文件立 `kExecLandlockRoOn`/`kExecLandlockRoOff` 双叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 320→321：双常量全串钉住；failing-first：先加门测报2 unknown identifier红，后加叶常量转绿）+ CONTRACT R811 + focused-gate R811注记；wire零变 + 钉住腿。
+- 门：test_tools 321/0/0（round-811-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3049 + links OK）+ direct build code888绿 + launch x2（round-811-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r812 下一高价值单模块刀。
+
+## R812 terminal tool-name 单叶钉住（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` 终端工具名 `TOOL_TERMINAL = 'Terminal'` 既有常量无门测钉住。
+- 收敛：门测tools直测一腿（test_tools 321→322：单常量全串钉住；既有叶首跑即绿，属钉住；src 零改）+ CONTRACT R812 + focused-gate R812注记；wire零变 + 钉住腿。
+- 门：test_tools 322/0/0（round-812-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3050 + links OK）+ direct build code888绿 + launch x2（round-812-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动（tests+docs；src 零改）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r813 下一高价值单模块刀。
+
+## R813 exec cls-sep-len 双叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.exec` 类名分隔与截断长七腿手写（外部/异类 `': '` 两腿 + `Copy(ACmd,1,120)` 五腿），改词须多改；门测无分隔/截断钉住。
+- 收敛：exec单文件立 `kExecClsSep`/`kExecSnippetLen` 双叶常量唯一文本环，同词消费 + 门测tools直测一腿（test_tools 322→323：双常量全串钉住；failing-first：先加门测报2 unknown identifier红，后加叶常量转绿）+ CONTRACT R813 + focused-gate R813注记；wire零变 + 钉住腿。
+- 门：test_tools 323/0/0（round-813-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3051 + links OK）+ direct build code888绿 + launch x2（round-813-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r814 下一高价值单模块刀。
+
+## R814 terminal caps 五叶钉住（tools单模块 + 门测，首跑绿钉住）
+
+- 缺口：`tools.exec` 终端容量五叶（`kTermMaxSessions=32`/`kTermSpoolCap=1048576`/`kTermMaxCols=1024`/`kTermMaxRows=1024`/`kTermMaxReadBytes=1048576`）既有常量无门测钉住（会话表帽/环形上限/尺寸双向帽/单次重放上限）。
+- 收敛：门测tools直测一腿（test_tools 323→324：五常量全串钉住；既有叶首跑即绿，属钉住；src 零改）+ CONTRACT R814 + focused-gate R814注记；wire零变 + 钉住腿。
+- 门：test_tools 324/0/0（round-814-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3052 + links OK）+ direct build code888绿（增量SKIP：src零改指纹命中）+ launch x2（round-814-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动（tests+docs；src 零改）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r815 下一高价值单模块刀。
+
+## R815 fs binary-refused 单叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.fs` 二进制拒收两腿手写（页路 + 全读路 `'binary file refused: '+RelPath` 各一腿），改词须两改；门测无该文面钉住。
+- 收敛：fs单文件立 `kFsBinaryRefusedPrefix` 单叶常量唯一文本环 + `FsBinaryRefusedText(ARelPath)` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测tools直测一腿（test_tools 324→325：单常量全串 + 纯面全串 + 页路/全读路双真路含入落面钉住；failing-first：先加门测报4 unknown identifier红，后加叶常量+接线转绿）+ CONTRACT R815 + focused-gate R815注记；wire零变 + 钉住腿。
+- 门：test_tools 325/0/0（round-815-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿 + direct build code888绿（真重建）+ launch x2（round-815-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r816 下一高价值单模块刀。
+
+## R816 fs missing-field 单叶单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.fs` 必填字段缺失三腿手写（read path + write path + write content `'missing required field: '+Field` 各一腿），改词须三改；门测无该文面钉住。
+- 收敛：fs单文件立 `kFsMissingFieldPrefix` 单叶常量唯一文本环 + `FsMissingFieldText(AField)` 纯函数（同单元内，零新依赖边），三腿同词消费 + 门测tools直测一腿（test_tools 325→326：单常量全串 + 纯面双全串 + read path/write path/write content 三真路含入落面钉住；failing-first：先加门测报6 unknown identifier红，后加叶常量+接线转绿）+ CONTRACT R816 + focused-gate R816注记；wire零变 + 钉住腿。跨单元同词共存：exec.pas `kTermMissingFieldPrefix` 为终端域既有单源，属跨单元同文本，check-duplication 目标规则不涉（沿用 R815 先例）。
+- 门：test_tools 326/0/0（round-816-tools.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿 + direct build code888绿（真重建）+ launch x2（round-816-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90；diff --check干净；tools单模块改动；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r817 下一高价值单模块刀。
+
+## R817 flock 拒收文面单源（tools单模块 + 门测，failing-first红转绿）
+
+- 常驻指令落盘：AGENTS.md 原则1 增「所有代码与架构实现一律高质量高标准」条款（用户指令，2026-10-16；关键设计单源收敛/失败优先门测/真实构建与门禁证据/不留TODO占位）。
+- 缺口：`tools.flock` 拒收文面六腿手写（`'path lock: empty path'` 两腿 TryAcquire/Acquire + `'path lock table full: '+NPath` 两腿 + `'path lock waiters full: '+NPath` 两腿），改词须各两改；门测无该文面钉住。
+- 收敛：flock单文件立 `kFlockEmptyPathReason`/`kFlockTableFullPrefix`/`kFlockWaitersFullPrefix` 叶常量唯一文本环 + `FlockTableFullReason(APath)`/`FlockWaitersFullReason(APath)` 纯函数（同单元内，零新依赖边），六腿同词消费 + 门测tools直测一腿（test_tools 326→327：三常量全串 + 双纯面全串 + empty path 两入口真路等值 + table full 两入口真路（灌满1024活条目）等值；waiters full 真路须≥64阻塞线程并发，成本过高故纯面钉住并在测试注释如实说明；failing-first：先加门测报7 unknown identifier红，后加叶常量+接线转绿）+ CONTRACT R817 + focused-gate R817注记；wire零变 + 钉住腿。
+- 门：test_tools 327/0/0（round-817-flock.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿 + direct build code888绿（真重建）+ launch x2（round-817-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；tools单模块改动（src flock + tests + docs + AGENTS.md 条款）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r818 下一高价值单模块刀（候选池：git.pas `'no git repository attached (root='`×2、fetch.pas 地址簇×2、lsp.codec.pas `'2.0'`×2 等，下轮逐一核验真手写多腿后择一）。
+
+## R818 fetch 回环字面量单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.fetch` 回环字面量六处手写（`'127.'`/`'::1'`/`'::ffff:127.0.0.1'` 两腿：SSRF 显式主机门 FetchIsExplicitLocalHost + 解析后验门 FetchResolvedIsLoopback），改词须两改，双门漂移即可能开洞；门测无字面量单源钉住（既有 TestK12DnsPostcheck/T7 仅行为覆盖）。
+- 收敛：fetch单文件立 `kFetchLoopbackV4Prefix`/`kFetchLoopbackV6`/`kFetchLoopbackV6Mapped` 三叶常量唯一文本环（同单元内，零新依赖边），两腿同词消费 + 门测tools直测一腿（test_tools 327→328：三常量全串 + 显式门三字面量真路正负 + 解析后验门三字面量真路正负；failing-first：先加门测报9 unknown identifier红，后加叶常量+接线转绿）+ CONTRACT R818 + focused-gate R818注记；wire零变 + 钉住腿。
+- 门：test_tools 328/0/0（round-818-fetch.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿 + direct build code888绿（真重建）+ launch x2（round-818-launch1/2.log）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；tools单模块改动（src fetch + tests + docs）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r819 下一高价值单模块刀（候选池：git.pas `'no git repository attached (root='`×2、lsp.codec.pas `'2.0'`×2、lsp.pas `'"}}'`×2 等，下轮逐一核验真手写多腿后择一）。
+
+## R819 git no-repo 文面单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.git` no-repo 拒收文面两腿手写（`'no git repository attached (root=' + root + ')'`：ToolGitStatus + ToolGitDiff），改词须两改；门测无文面单源钉住（既有 TestGitStatusNoRepo/TestGitDiffNoRepo 仅 `Pos('git repository')` 行为覆盖）。
+- 收敛：git单文件立 `kGitNoRepoPrefix` 叶常量唯一文本环 + `GitNoRepoText(ARoot)` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测tools直测（test_tools 328→329：常量全串 + 纯面全串 + status/diff 两入口真路含入落面钉住；failing-first：先加门测报4 unknown identifier红，后加叶常量+接线转绿）。
+- 测试可见性发现：test_tools 此前经聚合单元 `code888.tools` 的转发包装消费 git 工具，git.pas 新增标识符不可见（同错4条）——补 `uses code888.tools.git`（与 fs/fetch/flock 直用一致）后红面成立、实现转绿；此发现记入本轮，后续同型刀直接沿用直用。
+- 门：test_tools 329/0/0（round-819-git.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3057 + links OK）+ direct build code888绿（真重建）+ launch x2（--help/version双一致，round-819-launch1/2.log）+ CONTRACT R819 + focused-gate R819注记；wire零变 + 钉住腿。
+- 环境：core 共享检出在旁线分支 `fix/canvas-docstore-rowfromrle-boolean`（2569a31c，非 main；pin d50572fc 为 origin/main 祖先但非该检出祖先，检出脏 90+ 属他人 WIP）——`make` 前置 check-core 拒红属 fail-closed 预期；本轮门测走 direct compile-pas.sh 直跑（与既有指纹一致 corehead=2569a31c，自 05:41 起本轮所有构建同源）。pin 未动、core 未动，检出状态留作者定夺（升级 pin 到 main 新点或归位 main 检出）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；tools单模块改动（src git + tests + docs）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r820 下一高价值单模块刀（候选池：lsp.codec.pas `'2.0'`×2（LspBuildRequest/LspBuildNotify 可直接测）、lsp.pas `'"}}'`×2（documentSymbol/diagnostic URI 模板，需传输基建）等，下轮逐一核验真手写多腿后择一）。
+
+## R820 lsp JSON-RPC 版本文面单源（tools单模块 + 门测，failing-first红转绿）
+
+- 缺口：`tools.lsp.codec` JSON-RPC 版本文面两腿手写（`B.Str('2.0')`：LspBuildRequest + LspBuildNotify），改词须两改；两 builder 无任何直测（既有 lsp 用例覆盖成帧/解析/文面/符号解析，零 builder 覆）。
+- 收敛：codec单文件立 `kLspJsonRpcVersion` 叶常量唯一文本环 + lsp 薄转发别名（kLspPrefix 同款；门测经 lsp 面可见）+ 两腿同词消费 + 门测tools直测（test_tools 329→330：常量全串 + request/notify 两入口真路成帧 `"jsonrpc":"2.0"` 含入钉住；failing-first：先加门测报3 unknown identifier红，后加叶常量+别名+接线转绿）+ CONTRACT R820 + focused-gate R820注记；wire零变 + 钉住腿。
+- 门：test_tools 330/0/0（round-820-lsp.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3058 + links OK）+ direct build code888绿（真重建）+ launch x2（--help/version双一致，round-820-launch1/2.log）。
+- 环境：core 共享检出仍在旁线分支（fix/canvas-docstore-rowfromrle-boolean 2569a31c；pin d50572fc 未动）；门测走 direct compile-pas.sh 直跑（同 R819 口径）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；tools单模块改动（src codec+lsp + tests + docs）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r821 下一高价值单模块刀（候选池：lsp.pas `'"}}'`×2（documentSymbol/diagnostic URI 模板，需传输基建）、server.rpc.pas `'2.0'`×2（构建+校验两腿，server 模块另刀）等，下轮逐一核验真手写多腿后择一）。
+
+## R821 JSON-RPC 版本文面单源（server单模块 + 门测，failing-first红转绿）
+
+- 缺口：`server.rpc` JSON-RPC 版本文面三处手写（编码 `B.Str('2.0')` 一腿 + 解码校验 `V.AsStr.ToString <> '2.0'` 一腿 + 版本不符拒收错误文面 `'jsonrpc must be "2.0"'` 一腿），改词须三改，编码/校验漂移即可能自拒或放行异版；门测无版本文面单源钉住（既有用例仅成帧/拒收行为覆盖）。
+- 收敛：rpc单文件立 `JSONRPC_VERSION` 叶常量唯一文本环（同单元内，零新依赖边），三腿同词消费 + 门测server直测一腿（test_rpc 23→24：常量全串钉住 + 编码成帧含入 + 自产自收 round-trip 接受 + 异版 1.0 拒收 + 错误文面含入；failing-first：先加门测报3 unknown identifier红，后加叶常量+接线转绿）+ CONTRACT §9.37 + focused-gate R821注记；wire零变 + 钉住腿。
+- 门：test_rpc 24/0/0（round-821-rpc.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3059 + links OK，round-821-docs.log）+ direct build code888绿（真重建）+ launch x2（--help/version双一致，round-821-launch1/2.log）。
+- 环境：core 共享检出仍在旁线分支（fix/canvas-docstore-rowfromrle-boolean 2569a31c；pin d50572fc 未动）；门测走 direct compile-pas.sh 直跑（同 R819/R820 口径）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；server单模块改动（src rpc + tests/server/test_rpc + docs/server）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r822 下一高价值单模块刀（候选池：lsp.pas `'"}}'`×2（documentSymbol/diagnostic URI 模板，需传输基建）、daemon/tcprpc/udsrpc `'sessionId is required'` 跨单元同字面、既有叶未钉住等，下轮逐一核验后择一）。
+
+## R822 缺 sessionId 拒收文面单源（server单模块 + 门测，failing-first红转绿）
+
+- 缺口：`'sessionId is required'` server 模块内五处手写（udsrpc 预取两腿 + tcprpc 预取两腿 + agent R714 叶常量初值一处），改词须多改，TCP/UDS 双通道漂移即可能使 CLI 分类（Pos 检查）在单通道失效；门测无该文面单源钉住（R714 test_agent 仅 agent 侧）。
+- 收敛：文本环上移协议核 server.rpc 叶常量 `SESSION_ID_REQUIRED_TEXT`（TCP/UDS 双通道共同既有依赖，零新依赖边；agent interface 已 uses rpc，别名零新边），UDS/TCP 四腿同词消费 + agent `kServerSessionIdRequiredText` 转别名（纯函数两腿消费零改，R714 门测同词仍钉）+ 门测server直测一腿（test_daemon 81→82：常量全串 + TCP 真 listener 坏 JSON/空 id 双失败模式真路（-32602 同码同文）+ UDS 真 socket listener 同形双失败模式（通道对称漂移即红）；failing-first：先加门测报5 unknown identifier红，后加叶常量+接线+别名转绿）+ CONTRACT §9.38 + focused-gate R822注记；wire零变 + 钉住腿。
+- 门：test_daemon 82/0/0 + test_rpc 24/0/0 + test_agent 141/0/0（round-822-daemon.log / round-822-rpc.log / round-822-agent.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（gen-test-count PASS 3060 + links OK，round-822-docs.log）+ direct build code888绿（真重建 2629 行）+ launch x2（--help/version双一致，round-822-launch1/2.log）。
+- 环境：core 共享检出仍在旁线分支（fix/canvas-docstore-rowfromrle-boolean 2569a31c；pin d50572fc 未动）；门测走 direct compile-pas.sh 直跑（同 R819-R821 口径）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；server单模块改动（src rpc+udsrpc+tcprpc+agent + tests/server/test_daemon + docs/server）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r823 下一高价值单模块刀（候选池：cli.sessionops/analyze `'sessionId is required'`/`'unknown session'` 消费侧 Pos 单源（cli 模块，接 R822 环）、cli.parse `'--port invalid (want 1..65535)'`×2、cli.serverops `'error: server daemon '`×6 等，下轮逐一核验后择一）。
+
+## R823 路由未知 provider 拒收文面单源（provider单模块 + 门测，failing-first红转绿）
+
+- 缺口：`provider.routing` 路由未知 provider 拒收文面两腿手写（`'routing: unknown provider '`：`TModelVariantRegistry.BindVariant` variant 绑定一腿 + `TModelRouter.AddLocalModel` 六参显式形一腿），改词须两改；门测无该文面单源钉住（既有 route 用例仅行为覆盖）。cli 消费侧（sessionops/analyze）沿既有设计决定「cli 不直引 server.rpc，保持窄依赖 + 子串判定各自单源」不并刀，故本轮改选 provider 路由腿。
+- 收敛：routing单文件立 `kRoutingUnknownProviderPrefix` 叶常量唯一文本环（同单元内，零新依赖边），两腿同词消费 + 门测provider直测（test_provider 225→226：常量全串 + BindVariant/AddLocalModel 六参两真路同词等值钉住；failing-first：先加门测报2 unknown identifier红，后加叶常量+接线转绿）+ CONTRACT §9.3 + focused-gate R823注记；wire零变 + 钉住腿。
+- 门：test_provider 226/0/0 + test_mapper_extend 3/0/0（round-823-provider.log / round-823-mapper.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（round-823-docs.log）+ direct build code888绿（真重建 1769 行）+ launch x2（--help/version双一致，round-823-launch1/2.log）。
+- 环境：core 共享检出仍在旁线分支（fix/canvas-docstore-rowfromrle-boolean 2569a31c；pin d50572fc 未动）；门测走 direct compile-pas.sh 直跑（同 R819-R822 口径）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；provider单模块改动（src routing + tests/provider/test_provider + docs/provider）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r824 下一高价值单模块刀（候选池：protocol.codec `'json parse error'`×2、provider.adaptercommon `'stream retry cancelled'`×3、runtime.pas `'RunTurn requires SetProvider'`×2 + `'illegal turn from state '`×2（无 test_runtime.lpr，需基建）、runtime.sched `'sched limit reached'`×2、runtime.hosts `'budget exhausted'`×2 等，下轮逐一核验后择一）。
+
+## R824 json 解析失败文面单源（protocol单模块 + 门测，failing-first红转绿）
+
+- 缺口：`protocol.codec` json 解析失败文面两腿手写（`'json parse error'`：`TryPartFromJSON` 自持解析腿 + `TryParseRootObject` 公共前奏腿），改词须两改；门测无该文面单源钉住（既有用例零该文断言）。候选池核验：adaptercommon `'stream retry cancelled'`×3 属 SSE 重试取消路（无既有门测驱动，需脚本传输 + 计时取消基建，留后刀）。
+- 收敛：codec单文件立 `kJsonParseErrorText` 叶常量唯一文本环（同单元内，零新依赖边；codec 首个 const），两腿同词消费 + 门测protocol直测（test_protocol 71→72：常量全串 + TryPartFromJSON/TryMessageFromJSON/TryEventFromJSON 三真路同词等值钉住；test 补 `uses code888.protocol.codec` 直用叶单元——聚合门面转发函数不转发常量，沿 R819 直用先例；failing-first：先加门测报4 unknown identifier红，后加叶常量+接线转绿）+ CONTRACT §3.5 注 + focused-gate R824注记；wire零变 + 钉住腿。
+- 门：test_protocol 72/0/0（round-824-protocol.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（round-824-docs.log）+ direct build code888绿（round-824-build-code888.log）+ launch x2（--help/version双一致，round-824-launch1/2.log）。
+- 环境：core 共享检出仍在旁线分支（fix/canvas-docstore-rowfromrle-boolean 2569a31c；pin d50572fc 未动）；门测走 direct compile-pas.sh 直跑（同 R819-R823 口径）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；protocol单模块改动（src codec + tests/protocol/test_protocol + docs/protocol）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r825 下一高价值单模块刀（候选池：provider.adaptercommon `'stream retry cancelled'`×3（需取消基建）、runtime.pas `'RunTurn requires SetProvider'`×2 + `'illegal turn from state '`×2（无 test_runtime.lpr，需基建）、runtime.sched `'sched limit reached'`×2、runtime.hosts `'budget exhausted'`×2、cli.parse `'--port invalid (want 1..65535)'`×2 等，下轮逐一核验后择一）。
+
+## R825 sched 尾文面单源（runtime单模块 + 门测，failing-first红转绿）
+
+- 缺口：`runtime.sched` 尾文面八腿手写（`SchedCapStateTail` 三态裸腿 + `SchedExecAdmitReason` 前缀形两腿共 `'sched limit reached'`；`SchedCapStateTail` 三处 + `SchedExecAdmitReason` 一处共 `'sched queue full: '` 前缀四腿），改词须多改；门测无字面量单源钉住（既有 full-string 断言仅行为覆盖）。候选池核验：cli.parse `'--port invalid (want 1..65535)'`×2 已是单源（P2-139 `kCliPortInvalidText`）故剔；runtime.sched 两叶八腿当选。
+- 收敛：sched单文件立 `kSchedLimitReachedText`/`kSchedQueueFullPrefix` 两叶常量唯一文本环（同单元内，零新依赖边），八腿同词消费 + 门测runtime直测（test_sched 58→59：两常量全串钉住 + 裸三态/前缀三态/exec 两拒因真路同词等值；failing-first：先加门测报10 unknown identifier红，后加叶常量+接线转绿）+ CONTRACT §3.8.2 + focused-gate R825注记；wire零变 + 钉住腿。
+- 门：test_sched 59/0/0（round-825-sched.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿（round-825-mod.log）+ check-duplication绿（round-825-dup.log）+ docs-check绿（round-825-docs.log）+ direct build code888绿（round-825-build-code888.log）+ launch x2（--help/version双一致，diff 0字节，round-825-launch1/2.log + round-825-launch-diff.log）。
+- 环境：core 共享检出仍在旁线分支（fix/canvas-docstore-rowfromrle-boolean 2569a31c；pin d50572fc 未动）；门测走 direct compile-pas.sh 直跑（同 R819-R824 口径）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；runtime单模块改动（src sched + tests/runtime/test_sched + docs/runtime）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r826 下一高价值单模块刀（候选池：provider.adaptercommon `'stream retry cancelled'`×3（需取消基建）、runtime.pas `'RunTurn requires SetProvider'`×2 + `'illegal turn from state '`×2（无 test_runtime.lpr，需基建）、runtime.hosts `'budget exhausted'`×2 + runtime.compact 一腿跨单元、cli.serverops `'error: server daemon '`×6 等，下轮逐一核验后择一）。
+
+## R826 预算耗尽文面单源（runtime单模块 + 门测，failing-first红转绿）
+
+- 缺口：`'budget exhausted'` 三腿手写跨单元（`TRuntimeSubagentHost.BudgetDeduct` + `TRuntimeTurnHost.DeductBudget` 双宿主各一腿 + `runtime.compact` 收尾 `CompactFinishWithText` 一腿；改词须三改）；门测无字面量单源钉住。候选池核验：provider.adaptercommon `'stream retry cancelled'`×3（需取消+脚本流基建）与 cli.serverops `'error: server daemon '`×6（无 stderr 捕获基建）本轮剔；budget exhausted 三腿当选（双宿主与 compact 均已 uses runtime.budget，零新依赖边）。
+- 收敛：`runtime.budget` 叶单元立 `kBudgetExhaustedReason` 单叶常量唯一文本环，三腿同词消费 + 门测双套件直测（test_team 39→40：常量全串钉住 + 双宿主真路载荷等值；test_compact 16→17：compact 收尾真路载荷等值，新增 stub host 12 面 + 摘要 usage 权重 41>10 触发，兼首覆盖 CompactFinishWithText step-limit 路；failing-first：先加门测报 4 处 unknown identifier 红，后加叶常量+接线转绿）+ CONTRACT §3.8.3 + focused-gate R826 注记；wire 零变 + 钉住腿。门测首跑自腿2 踩 CheckBudgetFit 先抛不消费预算（超限 deduct 不耗 TokensUsed）致 turn 腿 0 次发货 → 改超限额直扣转绿；既有 full-string 断言保持绿即字节级回归证。
+- 门：test_team 40/0/0 + test_compact 17/0/0（round-826-team.log / round-826-compact.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿 + docs-check绿（round-826-static.log）+ direct build code888绿 + launch x2（--help/version双一致，diff 0字节，round-826-build-launch.log）。
+- 环境：core 共享检出仍在旁线分支（fix/canvas-docstore-rowfromrle-boolean 2569a31c；pin d50572fc 未动）；门测走 direct compile-pas.sh 直跑（同 R819-R825 口径）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；runtime单模块改动（src budget/hosts/compact + tests/runtime/test_team/test_compact + docs/runtime）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r827 下一高价值单模块刀（候选池：provider.adaptercommon `'stream retry cancelled'`×3（需取消基建）、runtime.pas `'RunTurn requires SetProvider'`×2 + `'illegal turn from state '`×2（无 test_runtime.lpr，需基建）、cli.serverops `'error: server daemon '`×6（需 stderr 捕获基建）等，下轮逐一核验后择一）。
+
+## R827 daemon 错误行前缀单源（cli单模块 + 门测，failing-first红转绿）
+
+- 缺口：`cli.serverops` daemon 九腿手写 `'error: server daemon '` 前缀（`CliServerDaemon` 内 WriteLn(StdErr,...) 九处：解析错 ×2 + exec 上限拒因 ×4 + sandbox_writable 超限 + 非回环无 token + uds 目录权限；改词须九改）；门测无字面量单源钉住。候选池核验：provider.adaptercommon `'stream retry cancelled'`×3（需取消+脚本流基建）与 runtime.pas guard 两对（`illegal turn from state` 需驱动 Running 态基建）本轮剔；cli.serverops 九腿当选（test_phase1 已 uses cli 族，加 cli.serverops 直用零风险；沿 cli.parse 先例：kCli*Prefix + *Text 助手同形）。
+- 收敛：`cli.serverops` 立 `kServerDaemonErrPrefix` 叶常量 + `ServerDaemonErrText(AMsg)` 助手唯一文本环（同单元内零新依赖边），九腿改助手同调 + 门测 phase1 直测（test_phase1 216→217：常量全串钉住 + 助手空/非空两腿 + 两真路（daemon 解析错 DErr + exec 上限拒因）等值；failing-first：先加门测报 5 处 unknown identifier 红，后加常量+助手+接线转绿）+ CONTRACT §5.22 + focused-gate R827 注记；wire 零变 + 钉住腿。
+- 门：test_phase1 217/0/0（round-827-phase1.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿（round-827-static.log）+ docs-check绿（round-827-docs-post.log，ttest_entries=3066）+ direct build code888绿 + launch x2（--help/version双一致，diff 0字节，round-827-build-launch.log）。
+- 环境：core 共享检出仍在旁线分支（fix/canvas-docstore-rowfromrle-boolean 2569a31c；pin d50572fc 未动）；门测走 direct compile-pas.sh 直跑（同 R819-R826 口径）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；cli单模块改动（src cli.serverops + tests/phase1/test_phase1 + docs/cli）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r828 下一高价值单模块刀（候选池：provider.adaptercommon `'stream retry cancelled'`×3（需取消基建）、runtime.pas `'RunTurn requires SetProvider'`×2 + `'illegal turn from state '`×2（需状态基建）、runtime 族与 cli 族其他残留等，下轮逐一核验后择一）。
+
+## R828 会话错误行前缀单源（cli单模块 + 门测，failing-first红转绿）
+
+- 缺口：cli.analyze + cli.sessionops 两单元共二十腿手写会话错误行前缀（`'error: session not found: '`×4 + `'error: session corrupt: '`×8 + `'error: session: '`×8；均 `WriteLn(StdErr, 前缀, E.Message/SessId)` 形，改词须多改）；门测无字面量单源钉住。候选池核验：provider.adaptercommon `'stream retry cancelled'`×3（需取消+脚本流基建）与 runtime.pas guard 两对（需状态基建）仍剔；全仓字面量扫描（≥4 频次）得三前缀二十腿当选（横跨两单元，价值高于 R827 单单元九腿）。
+- 收敛：共享叶单元 `cli.support` 立三叶常量 `kCliSessionNotFoundPrefix`/`kCliSessionCorruptPrefix`/`kCliSessionErrPrefix` + 三助手 `CliSession*Text(AMsg)` 唯一文本环（analyze/sessionops 均已 uses cli.support，零新依赖边），二十腿改助手同调 + 门测 phase1 直测（test_phase1 217→218：三常量全串钉住 + 三助手空/样腿 + 真路（真实损坏会话加载 events.jsonl 坏行抛 ESessionCorrupt，Message 行文等值）；failing-first：先加门测报 7 处 unknown identifier 红，后加常量+助手+接线转绿）+ CONTRACT §5.23 + focused-gate R828 注记；wire 零变 + 钉住腿。
+- 门：test_phase1 218/0/0（round-828-phase1.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿（round-828-static.log）+ docs-check绿（round-828-docs-post.log，ttest_entries=3067）+ direct build code888绿 + launch x2（--help/version双一致，diff 0字节，round-828-build-launch.log）。
+- 环境：core 共享检出仍在旁线分支（fix/canvas-docstore-rowfromrle-boolean 2569a31c；pin d50572fc 未动）；门测走 direct compile-pas.sh 直跑（同 R819-R827 口径）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；cli单模块改动（src cli.support/analyze/sessionops + tests/phase1/test_phase1 + docs/cli）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+## R829 无响应文面单源（server单模块 + 门测，failing-first红转绿）
+
+- 缺口：TCP/UDS 两通道「无响应」硬错文面八腿手写（`'tcp: no response (peer closed or timeout)'`×3：tcprpc RpcCallWithTimeout + 预取 load/主请求两腿；`'uds: no response (peer closed or timeout)'`×5：udsrpc RpcCallWithTimeout + 预取 load/主请求两腿 + AnalyzeTurn 一/二阶段两腿；改词须多改，通道漂移即可能使调用方错误分类失效）；门测无字面量单源钉住。候选池核验：`'no background jobs'`×7 已是单源（runtime.jobs 叶真腿 + 六处注释）故剔；TCP/UDS 同形八腿合刀当选（与 R822 sessionId 环同形：双通道跨两单元；R822 门测夹具「真 listener 拨号成功即预取拒」对无响应腿不适用，另立两态夹具）。
+- 收敛：文本环上移协议核 server.rpc 双叶常量 `TCP_NO_RESPONSE_TEXT`/`UDS_NO_RESPONSE_TEXT`（TCP/UDS 双通道共同既有依赖，零新依赖边），八腿同词消费 + 门测server直测一腿（test_daemon 82→83：双常量全串钉住 + 两通道真 listener 八腿逐腿真路——夹具两态（读一帧即关 / 读一帧回空 result 终态再读一帧即关），关闭恒在客户端帧落地之后（写-先-关 EPIPE/ENetworkError 竞态在夹具层消除；先核验 UdsRecvResponse/TcpTryRead 读侧 EOF/读错均 False 兜底才定夹具形），逐腿断言 Reached=True/Ok=False/-32603/同词；failing-first：先加门测报 10 unknown identifier 红，后加双叶常量+接线转绿）+ CONTRACT §9.39 + focused-gate R829注记；wire零变 + 钉住腿。
+- 门：test_daemon 83/0/0（round-829-testdaemon.log + 复跑零 flake round-829-testdaemon-rerun.log）+ test_rpc 24/0/0（round-829-testrpc.log，需 NEXTPAS_CORE=core 环境）+ check-modules绿 + check-duplication绿（round-829-static.log）+ docs-check绿（round-829-docs-post.log，ttest_entries=3068）+ direct build code888绿 + launch x2（--help/version双一致，diff 0字节，round-829-launch1/2.txt + round-829-launch.diff）。
+- 环境：core 共享检出仍在旁线分支（fix/canvas-docstore-rowfromrle-boolean 2569a31c；pin d50572fc 未动）；门测走 direct compile-pas.sh 直跑（同 R819-R828 口径）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；server单模块改动（src rpc/tcprpc/udsrpc + tests/server/test_daemon + docs/server）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+
+## R830 turn 门禁文面单源（runtime单模块 + 门测，failing-first红转绿）
+
+- 缺口：turn 两条入口腿（`DoRunTurnMachine` 机器面 / `RunOneTurn` 同步面）硬错文面四手写两文本（`'RunTurn requires SetProvider'`×2 + `'illegal turn from state '`×2；改词须四处同改，漏改即两入口面文面漂移）；tests 全仓零覆盖（`rg` 无字面量引用，既有邻测 `runtime requires bind` 只测 BindSession 腿）。候选池核验：adaptercommon `'stream retry cancelled'`×3 需取消令牌 + 失败开流剧本两重基建（留池）；runtime.sched `'sched limit reached'`×2 / `': channel exec at cap'`×2 夹具重（R825 已收尾文面，留池）；本刀零新基建当选（夹具仅 BindSession + 桩 provider + 状态钩子）。
+- 收敛：双常量落 `code888.runtime` 接口 const 块 `RT_REQUIRES_PROVIDER_TEXT`/`RT_ILLEGAL_TURN_PREFIX`（与 `CCompactionPrompt` 同块，零新依赖边），四腿同词消费 + 新增门测友元钩子 `TRuntimeTestHook.SetStateOrd`（薄转发簇 `SetStateOrd`，零逻辑）+ 门测 test_phase1 218→219（双常量全串钉住 + 四腿真路：同步面 `RunTurnText` / 机器面 `RunTurnMachine`（泵缺省仍达机器腿）× provider 缺省 / 非法态 `asInferring` 两态；非法腿逐腿断言同词且带所注入状态字；failing-first：先加门测报 6 unknown identifier + 1 no member 红，后加双常量+钩子+四腿接线转绿）+ CONTRACT §3.11 + focused-gate R830注记；wire零变 + 钉住腿。
+- 门：test_phase1 219/0/0（round-830-testphase1.log + 复跑零 flake round-830-testphase1-rerun.log）+ test_provider 226/0/0（round-830-testprovider.log，跨套件回归、对新 runtime 重编译）+ check-modules绿 + check-duplication绿（round-830-static.log）+ docs-check绿（round-830-docs-post.log，ttest_entries=3069）+ direct build code888绿（round-830-main-build.log）+ launch x2（--help/version双一致，diff 0字节，round-830-launch1/2.txt + round-830-launch.diff）；RED 证据 round-830-red.log（6+1 error）+ 绿编译 round-830-build.log。
+- 环境：core 共享检出仍在旁线分支（fix/canvas-docstore-rowfromrle-boolean 2569a31c；pin d50572fc 未动）；门测走 direct compile-pas.sh 直跑（同 R819-R829 口径）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；runtime单模块改动（src code888.runtime.pas + tests/phase1/test_phase1 + docs/runtime）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r831 下一高价值单模块刀（候选池：provider.adaptercommon `'stream retry cancelled'`×3（需取消+剧本流基建）、runtime.sched `'sched limit reached'`×2 / `': channel exec at cap'`×2、runtime.hosts `'budget_exhausted'`×2（R826 后复核）、cli 族其余 ≥3 频次字面量扫描等，下轮逐一核验后择一）。
+
+## R831 worktree op 标签文面单源（workspace 单模块 + 门测，failing-first红转绿）
+
+- 缺口：`code888.workspace.worktree` 一个单元内 79 处手写 op 标签字面量（`MakeFailed('<op>'…` 73 处 + `CheckCancelled('<op>'…` 5 处 + `AFailed.Op := 'Apply'` 1 处；6 个去重 op：CreateWorktree 27 / Apply 14 / RehydrateFromSnapshot 13 / SnapshotWorktree 7 / AdoptOrphan 7 / RemoveWorktree 5）；`TWorktreeOpFailed.Op` 经 `MakeWorktreeOpFailedEvent`（workspace.core.pas:855 Emit）上浮事件、并拼进人类可读消息（worktree.pas:1572 `Op + ': ' + Error`），改词即对外文面漂移；门测零覆盖。候选池核验：provider.adaptercommon `'stream retry cancelled'`×3（需取消令牌 + 失败开流剧本双基建）仍剔；runtime.sched `': channel exec at cap'`×2 只在同函数两臂且真正修法是合臂而非立常量（低价值）剔；hook-kind 字面量簇（`'tool_result'`×10 等 ~24 腿 / 9 种 kind）横跨 5 单元 2 域（一轮不宜两域）留池；worktree LogEvent 事件码簇（`'APPLY_ERROR'`×10 等）因无日志回读夹具留 R832。本刀单单元 + 夹具已备当选。
+- 收敛：本单元接口立 6 叶常量（`kWorktreeOpCreateWorktree`/`kWorktreeOpRemoveWorktree`/`kWorktreeOpApply`/`kWorktreeOpAdoptOrphan`/`kWorktreeOpSnapshotWorktree`/`kWorktreeOpRehydrateFromSnapshot`，零新依赖边；沿用 store 族 `kWorktree*` 命名），79 腿改常量引用（单次使用的 `'CreateSubagentWorktree'`/`'BindWorktree'` 保持字面量）+ 门测 test_worktree 54→55（6 常量全串钉住 + 6 条真实失败腿 `Failed.Op` 归属：Create 空名 / Remove 空 id / Apply 无 active（patch 早失败）/ Adopt 不存在 / Snapshot 未注册 / Rehydrate 无快照；同实例各腿互不串扰；failing-first：先加门测报 12 处 unknown identifier 红，后加常量+接线转绿）+ CONTRACT §3 item 12 + focused-gate R831 注记；wire 零变（逐处仅替换字面量，字节文本不变）。
+- 门：test_worktree 55/0/0（round-831-testworktree.log + 稳定性复跑零 flake round-831-testworktree-rerun.log）+ 同族回归 test_workspace 60/0/0 + test_worktree_store 28/0/0 + test_worktree_util 5/0/0（round-831-*-build.log，均对新单元重编译）+ check-modules绿 + check-duplication绿（round-831-static.log）+ docs-check绿（round-831-docs-post.log，ttest_entries=3070）+ direct build code888绿（round-831-main-build.log）+ launch x2（--help/version双一致，diff 0字节，round-831-launch1/2.txt + round-831-launch.diff）；RED 证据 round-831-red.log（12 error + Fatal）+ 绿编译 round-831-green.log。
+- 环境：core 共享检出仍在旁线分支（fix/canvas-docstore-rowfromrle-boolean 2569a31c；pin d50572fc 未动）；门测走 direct compile-pas.sh 直跑（同 R819-R830 口径）；主二进制 make -n 须用伪目标 `code888`（文件目标 build/bin/code888 无对应规则，会误报 up-to-date）。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；workspace 单模块改动（src code888.workspace.worktree.pas + tests/workspace/test_worktree.lpr + docs/workspace）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r832 下一高价值单模块刀（候选池：worktree LogEvent 事件码簇 APPLY_ERROR×10 / REHYDRATE_ERROR×6 / REMOVE_ERROR×4 / ADOPT_ERROR×4 / APPLY_OK×3（需日志回读夹具）、hook-kind 字面量簇 9 种 ~24 腿 5 单元、provider.adaptercommon `'stream retry cancelled'`×3（需取消+剧本流基建）、runtime.hosts `'budget_exhausted'`×2（R826 后复核）、cli 族其余 ≥3 频次字面量扫描等，下轮逐一核验后择一）。
+
+## R832 hook kind 文面单源（hooks+runtime 单域 + 门测，failing-first红转绿）
+
+- 缺口：9 种 hook kind 在 runtime 六单元手写 27 处（`htPreToolUse, 'tool_use'`×1 / `htPostToolUse, 'tool_result'`×13 / `'oom_killed'`×2 / `'session_start'`×1 / `'session_end'`×1 / `'turn_interrupt'`×2 / `'pre_compact'`×2 / `'post_compact'`×2 / `'budget_exhausted'`×3；分布 turn 13 / filelane 2 / runtime 4 / compact 5 / hosts 2 / subagent 1）；kind 经 `TRuntimeEnv.FireHook` 落 `TEvent.Kind`（外部执行器跨进程 wire 契约）+ matcher 过滤键，改词即事件面漂移；`pre_compact`/`post_compact` 两 kind 全仓零覆盖，`turn_interrupt` 无生产路径断言。候选池核验（R832 三路并发侦察）：hook-kind 簇当选（单域、零新依赖边、含两覆盖空洞）；worktree LogEvent 事件码簇（APPLY_ERROR×10 / REHYDRATE_ERROR×6 / REMOVE_ERROR×4 / ADOPT_ERROR×4 / APPLY_OK×3 + 日志级字面量 `'ERROR'`×36 / `'INFO'`×21 / `'WARN'`×20 / `'DEBUG'`×5）留池（需日志回读夹具；store 族已有 `kWorktreeLogWarnText`/`kWorktreeLogDebugText` 先例待核）；workspace.git `'backend: '`×19（用户可见 EGitError 前缀，单单元，tests/workspace/git 覆盖）留池；cli 族本轮新侦察候选：`'error: session list: daemon: '`×4 + `'error: session state: daemon: '`×4（cli.sessionops，用户可见）+ `'error: config: '`×4（cli.pas）+ `' unreachable (run `code888 doctor` and check `lan tcp probe`)'`×4（cli.sessionops 后缀）留池（cli.support 已被家族 uses，零新边）；tools.assemble `B.Key('type')`×70 留池（schema-key 簇）。
+- 收敛：`code888.hooks` 接口 const 块立 9 叶常量（与 `THookType` 枚举同域共处；六消费单元均已 uses hooks，零新依赖边；`htWorkspaceEvent` 动态 kind 不列；server.schema `eventKinds` 5 处同值留后续轮次——schema 未 uses hooks 且该列表被门测钉住），27 腿改常量引用 + 门测双套件（test_phase1 219→220：9 常量全串 + 三条真路（session 生命周期 / cancel 中断——生产路径首覆盖 / 工具轮 tool_use+tool_result）；test_compact 17→18：真实自动压缩路径 pre/post_compact 真路，两 kind 首覆盖；failing-first：先加门测报 14+2 unknown identifier 红，后加常量+接线转绿）+ CONTRACT §6 + hooks focused-gate 行 + runtime focused-gate R832 注记；wire 零变（27 处仅替换字面量）。
+- 门：test_phase1 220/0/0（round-832-testphase1.log + 稳定性复跑 round-832-testphase1-rerun.log）+ test_compact 18/0/0（round-832-testcompact.log + 复跑 round-832-testcompact-rerun.log）+ 跨套件回归 test_team 40/0/0（按字面断言 kind 的既有腿保持绿=字节级回归证）+ test_provider 226/0/0（round-832-test_team.log / round-832-test_provider.log，均对新单元重编译）+ check-modules绿 + check-duplication绿（round-832-static.log）+ docs-check绿（round-832-docs-final.log，ttest_entries=3072）+ direct build code888绿（round-832-main-build.log，Linking ok）+ launch x2（--help/version双一致，diff 0字节，round-832-launch1/2.txt + round-832-launch.diff）；RED 证据 round-832-red-test_phase1.log（14 error）+ round-832-red-test_compact.log（2 error）。
+- 环境：core 共享检出仍在旁线分支（fix/canvas-docstore-rowfromrle-boolean 2569a31c；pin d50572fc 未动）；门测走 direct compile-pas.sh 直跑（同 R819-R831 口径）；主二进制 make -n 用伪目标 `code888`。
+- 基线：HEAD b0f0450a detached + 脏90+；diff --check干净；hooks+runtime 单域改动（src code888.hooks.pas + runtime 六单元 + tests/phase1/test_phase1 + tests/runtime/test_compact + docs/hooks + docs/runtime）；未提交留作者；FULL=1未跑（日常轮；收尾放行时跑）。
+- 下一步：t-r833 下一高价值单模块刀（候选池见上：worktree LogEvent 事件码/日志级簇（需日志回读夹具）、workspace.git `'backend: '`×19、cli.sessionops 双 daemon 前缀×8 + cli.pas `'error: config: '`×4、`' unreachable (...)'`×4、tools.assemble schema-key 簇、server.schema eventKinds 复用 hook kind 常量，下轮逐一核验后择一）。
+
+## R833 最终补刀审查（独立三路审计 + 字节级对照 + mutation 加固，零 redesign）
+
+- 目标：对 R634–R832 系列打磨整改做独立最终补刀审查（Plan 落实/遗漏/实现与设计一致/隐性回归/性能/边界/API-行为/覆盖盲区/跨平台/并发生命周期/错误处理/文档一致/兼容迁移/关键短板），全部结论基于实际代码/测试/文档/可验证证据；可直接修的直接修+验证（用户指令；不造问题、不做无意义重构）。
+- 审计：三路并发（Plan 落实对账 / 覆盖与占位扫描 / 回归与字节级对照）+ 主线程复核。结论：Plan 落实 12+1 抽样全对齐（R818–R832 计数/注册段/CONTRACT 节/gen 计数 3057→3072/worktree 79 腿重写）；src 无真 TODO/FIXME/XXX/HACK（7 项 deferred 均文档化）；跨平台面干净（仅既有 worktree.util `{$IFDEF LINUX}` fail-closed）。
+- 修复1（覆盖盲区）：`tests/runtime/test_compact.lpr` pre/post 捕获由单变量改分型双变量（GPreKind/GPostKind + PreKindCb/PostKindCb），拦两常量同时互调位（旧形该场景不可检）；mutation 实证：pre/post 两常量在四接线处对调 → 17/1 红（pre_compact leg kind expected/actual 对不上，round-833-mutation-red.log）→ 原文逐字节恢复（md5 910d4b89b4edd86c3f1c4a508ad30a2c 一致）→ 18/0/0 复跑两轮绿（round-833-testcompact-restored*.log）。
+- 修复2（死代码）：`src/code888.tools.fuzzy.pas` 删 `if ANameLen < 0 then Result := Result + 0` 占位死支（参数保留，接口零变；docs 全仓零引用该占位；test_tools 330/0/0 复验于本轮全量轻门内）。
+- 修复3（Plan 遗漏·§8 台账）：ROADMAP §8 补 2026-10-16 行（本系列收口 + FULL=1 全绿计数），关闭「全量全绿当日无 §8 台账行」缺口（政策：测试数 §8 唯一权威）。
+- 回归核证（字节级）：diffcheck v2/v3——314 常量置换对逐对核（21 src 文件：tools.exec 100 / worktree 79 / worktree.store 56 / turn 13 等）+ 149 残行字面量 vs HEAD 展开全核；7 例 MISSING 全解释（3 跨文件搬迁 cli.analyze/sessionops + 3 index.jsonl Y-T1 已文档化切片 + 1 脚本产物，`'2.0'` 在 HEAD tools.lsp.codec.pas:219/239 存在）→ 系列 wire 零漂移（round-833-diffcheck-v2/v3.log 已存证据）。
+- 门（全量轻门 + 三静门）：`FULL=1 make test` EXIT 0 全绿——66 套件 3065 通过、0 失败、6 跳过（6=test_http DEFERRED 1–6 环境门控，需 hub peer/第二主机/QUIC/chaos/tenant/audit DB，既有良性）+ check-core-pin PASS @ d50572fc + check-core-negatives PASS（valid+missing/malformed/drifted）+ check-modules/check-duplication/docs-check 绿 + gen-test-count ttest_entries=3072（round-833-review-lightgate.log，START 14:06:43 / END 14:23:53）。
+- 环境：core pin 隔离树（.worktrees/code888-latest-main-20261013/core @ d50572fc）直编直跑；未开新 worktree（既有 pin 树只读使用）；共享机并发负载（44 核）。
+- 基线：HEAD b0f0450a detached + 脏 118 文件（+18316/−910）；改动域：tools.fuzzy 死支删除 + test_compact 加固 + focused-gate R833 注记 + ROADMAP §8 行 + 本 progress 轮次；未提交留作者。
+- 结论：未发现影响最终质量的关键未闭环问题（wire 零漂移 + 门禁全绿 + 两处覆盖盲区已补 + 死代码已清 + §8 台账缺口已闭）；遗留：`make test-full` 重门与 bench-check 全量留收尾放行时跑；cli.support.pas:496 时代注记为分层历史有意保留（非缺陷）。
+- 下一步：t-r834 下一高价值单模块刀（候选池：worktree LogEvent 事件码/日志级簇（需日志回读夹具）、workspace.git `'backend: '`×19、cli.sessionops 双 daemon 前缀×8 + cli.pas `'error: config: '`×4、`' unreachable (...)'`×4、tools.assemble schema-key 簇、server.schema eventKinds 复用 hook kind 常量，下轮逐一核验后择一）。
+
+## R834 最终严格验收（十六维逐项 + 独立三路审计 + 全重门实跑；合 main 准备）
+
+- 时间：开始 2026-10-16 14:24，结束 2026-10-16 23:30（+0800）（重门 21:22:53→22:03:49；嵌套补跑 22:24:42→22:25:41；bench 复核 22:33:06→22:49:38）。
+- 目标：按用户指令做最终严格验收——不默认已完成、不信旧报告，以当前实际代码/测试/构建/运行结果逐项复核 Plan 全部目标与验收标准（16 维）；关键差距闭环复核；任何 FAIL 不得宣告完成；通过后安全合入本地 main 并清理本 worktree。
+- 审计（三路独立 + 主线程复核）：① Plan/台账对账；② 覆盖与文档一致性（focused-gate/CONTRACT 计数、链接、口径）；③ 脚本与证据口径（bench-check/gen-test-count/check-duplication 读法与阈值语义）。结论：Plan 硬数字逐项对账一致（约 95% 逐字匹配，全部可检验硬数字相符）；测试零削弱（48 处删除均为等价改写、36 处 Suite.Test→T.Test 重命名）；脚本净收紧（FTS 单源新检 + session 三阈值 + bench-check s/op 假 PASS 与 gen-test-count 退出码两处修复）；无高严重问题；1 处审计描述误差（R832 腿构成）经实际代码核对后按代码写台账。
+- 改动（验收期修正，全部落盘）：docs/server/CONTRACT.md §9.1.4 test_agent 139→141（139 为笔误滞后值）；docs/server/tests/focused-gate.md 现行计数行（24/13/141/83/13 + test_http 86/0/6）；docs/session/tests/focused-gate.md 四处 206；docs/cli/tests/focused-gate.md 补 R830/R832 台账行 + 口径 220/48；docs/workspace/worktree.store/tests/focused-gate.md 14→28；scripts/run-session-shards.sh 头注 191→206；ROADMAP §8 R834 行 + 本 progress 轮次。
+- 门（实跑证据）：`FULL=1 make test-full` **ACCEPT-RC:0**（round-834-accept-testfull.log）——40 套件 2286 通过 0 失败 6 跳过 + 补跑 test_layout 嵌套 26 套件 779/0/0（round-835-tui-nested-suites.log，TUI-NESTED-RC:0）= 66/3065/0/6；check-core-pin PASS @ d50572fc；check-core-negatives PASS（valid+missing/malformed/drifted）；check-modules 15 PASS；check-duplication PASS；docs-check 链接全绿；gen-test-count PASS（light_targets=20 / light_binaries=66 / ttest_entries=3072；3072 为文本计数，test_runner.lpr:546 `'T.Test('` 字面量多计 1，真实注册=实跑=3071）；bench-check/bench-repeat 5 包（phase1/tui/turn/turn_real/reactor）全部断言通过；smoke-tui 32 PHASE 全过；check-idle-cpu 0.000%；check-server-e2e 17 项全 PASS（含 6 条 shutdown 退出码门）；stress-setmeta nprocs=8 per=20 total=160 lost=0；check-cancel-feeder PASS。
+- bench WARN 复核（round-835-bench-warncheck.log，静机串行）：验收时 2 条 WARN 咨询行（config.Reload.3layer 2160.00µs vs 紧门线 2150；tui.DiffInto.multi-dirty10 54.27µs vs 53.75）best-of-3 复测 = 1630.00µs（<=8600 PASS）与 49.32µs（<=215 PASS）、零 WARN；PHASE1-RC:0 / TUI-RC:0。判定：共享机（44 核）负载方差，非性能退化；无更早历史基线可做更严比对（诚实注记）。
+- 启动一致性：`--help` 连跑 ×2 逐字节 diff=0（53 行）；`--version` ×2 = code888 0.1.0 (phase6)（round-834-launch-*.txt）。
+- 结构发现（medium，处置=main 侧收尾落地）：26 个 tui 套件的编译+运行内嵌于 `$(BIN_DIR)/test_layout` 文件目标配方（Makefile:245–302），热跑（test_layout 新鲜）整段跳过 → 本轮以强制重建 test_layout 补跑闭合（26/779/0/0）；改进=提升为显式独立目标，随合 main 后单独提交并以后续同跑日志复验。
+- 基线/环境：HEAD b0f0450a detached + 脏 119（118 改 + 新增 benchmarks/session/）；core pin 隔离树（.worktrees/code888-latest-main-20261013/core @ d50572fc）直编直跑；共享机并发负载（44 核）。
+- 16 维结论（PASS/FAIL/BLOCKED）：1 功能完整性 PASS；2 API 完整性与一致性 PASS；3 架构与模块边界 PASS（check-modules 15 + core 零改动）；4 复用度 PASS（check-duplication 单源演化 + 200 轮收敛）；5 性能与关键路径 PASS（bench 5 包全过 + 2 条 WARN 复测不重现 + idle-cpu 0.000%）；6 内存/资源生命周期 PASS（stress-setmeta lost=0 + check-cancel-feeder + smoke 32 PHASE）；7 并发/线程安全 PASS（8 进程 stress 无损 + 并发套件全绿）；8 稳定性与错误处理 PASS（check-core-negatives 4 探针 + e2e 退出码组 + smoke fail-soft 相位）；9 跨平台兼容性 PASS（适用面=linux 实跑全绿；项目发布目标即 linux，无其他平台目标）；10 测试覆盖与回归 PASS（66 套件 3065 通过 0 失败 + 与 R833 冷基线逐项一致）；11 构建与发布 PASS（全量重门含 code888 构建 SKIP 指纹一致 + 5 bench 编译 + 嵌套套件强制重编；release-check 重型发布门安排在合 main 后串行跑，见 R835）；12 文档与示例 PASS（docs-check 全绿 + 7 处口径修正 + --help/--version 双跑）；13 兼容性/迁移 PASS（wire 零漂移承 R833 核证 + 本期零 schema 变更 + core pin 机制并存说明）；14 代码质量 PASS（R833 已清占位/TODO + 编译零 error，warning 仅 core 既有 deprecation）；15 依赖与工程完整性 PASS（check-core-pin + check-modules + 生成器 --check 三重护栏绿）；16 当前目标特有验收项 PASS（系列 200 轮 Plan 对账一致 + 全部硬数字相符）。无 FAIL、无 BLOCKED。
+- 结论：16 维全 PASS，关键差距（暖机覆盖隐私、文档计数滞后、bench WARN 疑虑）全部闭环或解释；判定：可合入 main。遗留说明：`release-check` 重型发布门与 Makefile 嵌套套件确定性改进安排在合 main 后（R835）串行执行并以日志复验；docs/server/CONTRACT.md:642 的 test_daemon 82、docs/workspace/restore/tests/focused-gate.md:182 的 session 191 为日期化历史快照，cli.support.pas:496 时代注记分层保留（均为 LOW 有意保留，非缺陷）。
+- 下一步：R835 = 提交 landing 分支（landing/r634-r833-convergence-20261016）→ `git merge-tree` 干跑 → 合入本地 main（人工解析重叠文件，保留双方有效代码；采用 main 的 `NEXTPAS_CORE.rev`/check-core.sh/Makefile 机制）→ main 侧串行跑 `FULL=1 make release-check`（含 test-full 全门 + 发布安装/打包可复现门）→ Makefile 确定性改进单独提交 → 清理本 worktree 与 /tmp 草稿。

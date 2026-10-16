@@ -255,6 +255,8 @@
 | 依赖约束 | TC-DEP | 3 | P1 |
 | **合计** | — | **32** | — |
 
+> **口径注记**：合计 32 = 本门测**规范用例数**（设计态）；实现态执行 = `tests/workspace/test_worktree.lpr`（2026-10-15 `grep -c T.Test(` 复验 54；2026-10-16 R831 复验 55；2026-10-15 实跑 `build/bin/test_worktree` 54/0/0（R60 round-60-verify.log）；2026-10-16 R831 复跑 55/0/0（round-831-testworktree.log + 稳定性复跑 round-831-testworktree-rerun.log）；worktree.store/worktree.util 各有专属门控与套件，明细以各注册段为准；实测以 `make test-worktree` 为准）。两者不混算。
+
 ### 覆盖对照
 
 | 来源条款 | 覆盖用例 |
@@ -279,7 +281,7 @@
 
 ## 实现增量覆盖矩阵（S12-S33）
 
-Phase 0 32 用例聚焦 lifecycle 主体状态机。深化阶段（S12-S33）实现在 `tests/workspace/test_worktree.lpr` 共 48 门测，每条对应一个 CONTRACT §5f 深化项。下表为深化增量与 Phase 0 原用例的映射：
+Phase 0 32 用例聚焦 lifecycle 主体状态机。深化阶段（S12-S33）实现在 `tests/workspace/test_worktree.lpr` 共 55 门测（R831 时点值，含 op 标签文面单源腿；R666 复验 54/0/0；48 为 S33 时点值），每条对应一个 CONTRACT §5f 深化项。下表为深化增量与 Phase 0 原用例的映射：
 
 | 深化项 | 门测名 | 对应 Phase 0 用例 | 备注 |
 |--------|--------|-------------------|------|
@@ -307,6 +309,7 @@ Phase 0 32 用例聚焦 lifecycle 主体状态机。深化阶段（S12-S33）实
 | S31 进度事件 | deferred（父模块） | — | 父 TWorkspace 职责 |
 | S32 文档纠偏 | 本表 | — | 自指 |
 | S33 macOS libproc | non-linux fallback (S33) | TC-INV-002 + 扩展 | fail-closed |
+| R831 op 标签单源 | op tag text single-source (R831) | TC-ERR-001（扩展） | 6 常量全串 + 6 真腿 Op |
 
-P0 32 用例为设计阶段硬门；深化增量覆盖以"实现门测全绿"为准（当前 48 绿）。
+P0 32 用例为设计阶段硬门；深化增量覆盖以"实现门测全绿"为准（当前 55 绿，R831 复跑；R666 复验 54，48 为 S33 时点值）。
 

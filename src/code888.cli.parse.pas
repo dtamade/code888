@@ -1138,7 +1138,7 @@ function ParseExportOptions(const ARest: array of string; out ASession,
   out AErr: string): Boolean;
 var
   I: Integer;
-  SanSeen, RawSeen: Boolean;
+  SanSeen, RawSeen, ShareLinkSeen: Boolean;
 begin
   Result := False;
   ASession := '';
@@ -1148,6 +1148,7 @@ begin
   AErr := '';
   SanSeen := False;
   RawSeen := False;
+  ShareLinkSeen := False;
   I := 0;
   while I <= High(ARest) do
   begin
@@ -1192,11 +1193,33 @@ begin
       AOut := ARest[I];
     end
     else if ARest[I] = '--sanitize' then
-      SanSeen := True
+    begin
+      if SanSeen then
+      begin
+        AErr := CliDuplicateText('--sanitize');
+        Exit;
+      end;
+      SanSeen := True;
+    end
     else if ARest[I] = '--raw' then
-      RawSeen := True
+    begin
+      if RawSeen then
+      begin
+        AErr := CliDuplicateText('--raw');
+        Exit;
+      end;
+      RawSeen := True;
+    end
     else if ARest[I] = '--share-link' then
-      AShareLink := True
+    begin
+      if ShareLinkSeen then
+      begin
+        AErr := CliDuplicateText('--share-link');
+        Exit;
+      end;
+      ShareLinkSeen := True;
+      AShareLink := True;
+    end
     else
     begin
       AErr := CliUnknownExportFlagText(ARest[I]);

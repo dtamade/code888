@@ -1418,6 +1418,207 @@ begin
   Ctl := nil;
 end;
 
+{ R822：缺 sessionId 拒收文面单源（server.rpc 叶常量；TCP/UDS 两通道
+  PrimeAndCall 预取腿真路：坏 JSON + 缺键双失败模式同码同文，通道对称
+  漂移即红；真 listener 拨号成功即预取拒（不拨 load），无需服务端）。 }
+procedure TestPrimeSessionIdRequiredSingleSource;
+var
+  L: ITcpListener;
+  LUds: ITcpListener;
+  UdsPath: string;
+  Res: TUdsRpcResult;
+begin
+  CheckEqual('sessionId is required', SESSION_ID_REQUIRED_TEXT,
+    'const single-source');
+  { TCP：真 listener 两失败模式（坏 JSON / 空 sessionId）。 }
+  L := TcpListen('127.0.0.1', 0);
+  Res := TcpSessionPrimeAndCall('127.0.0.1', L.LocalAddr.Port, '',
+    'code888/session/load', 'not-json');
+  CheckTrue(Res.Reached, 'tcp prime bad json reaches listener');
+  CheckFalse(Res.Ok, 'tcp prime bad json refused');
+  CheckEqual(JSONRPC_INVALID_PARAMS, Res.ErrorCode, 'tcp bad json code -32602');
+  CheckEqual(SESSION_ID_REQUIRED_TEXT, Res.ErrorMessage, 'tcp bad json text');
+  Res := TcpSessionPrimeAndCall('127.0.0.1', L.LocalAddr.Port, '',
+    'code888/session/load', '{}');
+  CheckTrue(Res.Reached, 'tcp prime empty id reaches listener');
+  CheckFalse(Res.Ok, 'tcp prime empty id refused');
+  CheckEqual(JSONRPC_INVALID_PARAMS, Res.ErrorCode, 'tcp empty id code -32602');
+  CheckEqual(SESSION_ID_REQUIRED_TEXT, Res.ErrorMessage, 'tcp empty id text');
+  L.Close;
+  { UDS：真 socket listener 同形两失败模式（通道对称）。 }
+  UdsPath := '/tmp/code888-prime-sid-' + IntToStr(GetTickCount64) + '.sock';
+  LUds := UnixListen(UdsPath);
+  Res := UdsSessionPrimeAndCall(UdsPath, '', 'code888/session/load', 'not-json');
+  CheckTrue(Res.Reached, 'uds prime bad json reaches listener');
+  CheckFalse(Res.Ok, 'uds prime bad json refused');
+  CheckEqual(JSONRPC_INVALID_PARAMS, Res.ErrorCode, 'uds bad json code -32602');
+  CheckEqual(SESSION_ID_REQUIRED_TEXT, Res.ErrorMessage, 'uds bad json text');
+  Res := UdsSessionPrimeAndCall(UdsPath, '', 'code888/session/load', '{}');
+  CheckTrue(Res.Reached, 'uds prime empty id reaches listener');
+  CheckFalse(Res.Ok, 'uds prime empty id refused');
+  CheckEqual(JSONRPC_INVALID_PARAMS, Res.ErrorCode, 'uds empty id code -32602');
+  CheckEqual(SESSION_ID_REQUIRED_TEXT, Res.ErrorMessage, 'uds empty id text');
+  LUds.Close;
+end;
+
+{ R829：无响应文面单源（server.rpc 双叶常量：tcprpc 3 腿 + udsrpc 5 腿
+  同词消费，改词一处；门测全串钉住 + 两通道真 listener 8 腿逐腿真路。
+  夹具两态：'S' 读一帧即关（读侧 EOF/读错 → 无响应腿）；'A' 读一帧回
+  终态空 result 帧（认来帧 id）再读一帧即关（预取主请求与 analyze 二阶段
+  腿须前一段先成功）。关闭恒在客户端帧落地之后（先读到帧才关），
+  写-先-关的 EPIPE 竞态在夹具层消除。 }
+type
+  { R829 夹具配置：Modes 逐连接定态（'S'/'A'，见上）；L 由调用方建/关，
+    Cfg 由调用方在 WaitAll 后释放。 }
+  TR829SrvCfg = record
+    L: ITcpListener;
+    Modes: string;
+  end;
+  PR829SrvCfg = ^TR829SrvCfg;
+
+{ R829 夹具内点：阻塞读满一帧（TryReadFrame 组帧；EOF/读错即空串）。 }
+function R829ReadFrame(const AConn: ITcpStream): string;
+var
+  Buf: string;
+  Pos: Integer;
+  Payload: string;
+  Fatal: Boolean;
+  N: LongInt;
+  Rem: Integer;
+begin
+  Result := '';
+  Buf := '';
+  Pos := 1;
+  repeat
+    if TryReadFrame(Buf, Pos, Payload, Fatal) then
+      Exit(Payload);
+    if Fatal then
+      Exit;
+    Buf := Copy(Buf, Pos, Length(Buf) - Pos + 1);
+    Pos := 1;
+    Rem := Length(Buf);
+    SetLength(Buf, Rem + 4096);
+    try
+      N := AConn.Read(Buf[Rem + 1], 4096);
+    except
+      on E: Exception do
+        Exit;
+    end;
+    if N = 0 then
+      Exit;
+    SetLength(Buf, Rem + N);
+  until False;
+end;
+
+{ R829 夹具服务：逐连接按 Modes 服务（见 TR829SrvCfg 注）。 }
+procedure R829ServeTask(AData: Pointer);
+var
+  Cfg: PR829SrvCfg;
+  C: ITcpStream;
+  Req: string;
+  D: TJsonRpcDecodeResult;
+  F: string;
+  I: Integer;
+begin
+  Cfg := PR829SrvCfg(AData);
+  for I := 1 to Length(Cfg^.Modes) do
+  begin
+    C := Cfg^.L.Accept;
+    if C = nil then
+      Exit;
+    Req := R829ReadFrame(C);
+    if (Cfg^.Modes[I] = 'A') and (Req <> '') then
+    begin
+      D := DecodeJsonRpcMessage(Req);
+      F := '""';
+      if D.Ok then
+        F := '"' + D.Msg.IdStr + '"';
+      F := FramePayload('{"jsonrpc":"2.0","id":' + F + ',"result":{}}');
+      C.Write(F[1], Length(F));
+      Req := R829ReadFrame(C);   { 主请求：读掉即关（不回帧） }
+    end;
+    C.Close;
+  end;
+end;
+
+procedure TestNoResponseTextSingleSource;
+var
+  L: ITcpListener;
+  LUds: ITcpListener;
+  Cfg: PR829SrvCfg;
+  Ctl: IThreadPool;
+  UdsPath: string;
+  Res: TUdsRpcResult;
+begin
+  CheckEqual('tcp: no response (peer closed or timeout)', TCP_NO_RESPONSE_TEXT,
+    'tcp const single-source');
+  CheckEqual('uds: no response (peer closed or timeout)', UDS_NO_RESPONSE_TEXT,
+    'uds const single-source');
+  { TCP：'SAS' = rpc 腿（RpcCallWithTimeout）/ 预取 load 腿 / 预取主请求腿。 }
+  L := TcpListen('127.0.0.1', 0);
+  New(Cfg);
+  Cfg^.L := L;
+  Cfg^.Modes := 'SAS';
+  Ctl := CreateThreadPool(1);
+  Ctl.SubmitDirect(Cfg, @R829ServeTask);
+  Res := TcpRpcCall('127.0.0.1', L.LocalAddr.Port, '',
+    '{"jsonrpc":"2.0","id":"r829-t1","method":"code888/control/ping"}');
+  CheckTrue(Res.Reached, 'tcp rpc leg reaches listener');
+  CheckFalse(Res.Ok, 'tcp rpc leg hard error');
+  CheckEqual(JSONRPC_INTERNAL_ERROR, Res.ErrorCode, 'tcp rpc leg code -32603');
+  CheckEqual(TCP_NO_RESPONSE_TEXT, Res.ErrorMessage, 'tcp rpc leg text');
+  Res := TcpSessionPrimeAndCall('127.0.0.1', L.LocalAddr.Port, '',
+    'code888/session/load', '{"sessionId":"r829-t"}');
+  CheckTrue(Res.Reached, 'tcp prime load leg reaches listener');
+  CheckFalse(Res.Ok, 'tcp prime load leg hard error');
+  CheckEqual(TCP_NO_RESPONSE_TEXT, Res.ErrorMessage, 'tcp prime load leg text');
+  Res := TcpSessionPrimeAndCall('127.0.0.1', L.LocalAddr.Port, '',
+    'code888/session/load', '{"sessionId":"r829-t"}');
+  CheckTrue(Res.Reached, 'tcp prime main leg reaches listener');
+  CheckFalse(Res.Ok, 'tcp prime main leg hard error');
+  CheckEqual(TCP_NO_RESPONSE_TEXT, Res.ErrorMessage, 'tcp prime main leg text');
+  CheckTrue(Ctl.WaitAllTimeout(10000000000), 'tcp r829 svc drained');
+  Ctl := nil;
+  L.Close;
+  Dispose(Cfg);
+  { UDS：'SASAS' = rpc / 预取 load / 预取主请求 / analyze 一阶段 / 二阶段。 }
+  UdsPath := '/tmp/code888-r829-' + IntToStr(GetTickCount64) + '.sock';
+  LUds := UnixListen(UdsPath);
+  New(Cfg);
+  Cfg^.L := LUds;
+  Cfg^.Modes := 'SASAS';
+  Ctl := CreateThreadPool(1);
+  Ctl.SubmitDirect(Cfg, @R829ServeTask);
+  Res := UdsRpcCall(UdsPath, '',
+    '{"jsonrpc":"2.0","id":"r829-u1","method":"code888/control/ping"}');
+  CheckTrue(Res.Reached, 'uds rpc leg reaches listener');
+  CheckFalse(Res.Ok, 'uds rpc leg hard error');
+  CheckEqual(JSONRPC_INTERNAL_ERROR, Res.ErrorCode, 'uds rpc leg code -32603');
+  CheckEqual(UDS_NO_RESPONSE_TEXT, Res.ErrorMessage, 'uds rpc leg text');
+  Res := UdsSessionPrimeAndCall(UdsPath, '', 'code888/session/load',
+    '{"sessionId":"r829-u"}');
+  CheckTrue(Res.Reached, 'uds prime load leg reaches listener');
+  CheckFalse(Res.Ok, 'uds prime load leg hard error');
+  CheckEqual(UDS_NO_RESPONSE_TEXT, Res.ErrorMessage, 'uds prime load leg text');
+  Res := UdsSessionPrimeAndCall(UdsPath, '', 'code888/session/load',
+    '{"sessionId":"r829-u"}');
+  CheckTrue(Res.Reached, 'uds prime main leg reaches listener');
+  CheckFalse(Res.Ok, 'uds prime main leg hard error');
+  CheckEqual(UDS_NO_RESPONSE_TEXT, Res.ErrorMessage, 'uds prime main leg text');
+  Res := UdsAnalyzeTurn(UdsPath, '', 'r829', 'hi');
+  CheckTrue(Res.Reached, 'uds analyze warm leg reaches listener');
+  CheckFalse(Res.Ok, 'uds analyze warm leg hard error');
+  CheckEqual(UDS_NO_RESPONSE_TEXT, Res.ErrorMessage, 'uds analyze warm leg text');
+  Res := UdsAnalyzeTurn(UdsPath, '', 'r829', 'hi');
+  CheckTrue(Res.Reached, 'uds analyze turn leg reaches listener');
+  CheckFalse(Res.Ok, 'uds analyze turn leg hard error');
+  CheckEqual(UDS_NO_RESPONSE_TEXT, Res.ErrorMessage, 'uds analyze turn leg text');
+  CheckTrue(Ctl.WaitAllTimeout(10000000000), 'uds r829 svc drained');
+  Ctl := nil;
+  LUds.Close;
+  Dispose(Cfg);
+end;
+
 { P2-31 TUI 跟随 TCP 臂 live（P2-30 四类型化通道 + udssnap TCP 件落活：
   真 listener + 真 ServeAcceptLoop；A 连接 create 后关连接，TUI 臂新拨号
   同连接 load 预载 + 主请求；名键 set/list（含 key）/jobs/类型化通道直驱/
@@ -5332,6 +5533,8 @@ begin
   T.Test('tcp channel state list via product dial (M14-L5-2 T-X2)', @TestTcpChannelStateListViaProductDial);
   T.Test('tcp channel refused is explicit (M14-L5-2 T-X2)', @TestTcpChannelRefusedIsExplicit);
   T.Test('tcp channel snapshot via product dial (M14-L5-2 T-X2)', @TestTcpChannelSnapshotViaProductDial);
+  T.Test('R822 prime sessionId required single-source', @TestPrimeSessionIdRequiredSingleSource);
+  T.Test('R829 no response text single-source', @TestNoResponseTextSingleSource);
   T.Test('tcp tui follow live via product dial (P2-31)', @TestTcpTuiFollowLiveViaProductDial);
   T.Test('uds tui follow live via product dial (P2-32)', @TestUdsTuiFollowLiveViaProductDial);
   T.Test('tcp channel wrong token is explicit (M14-L5-2 T-X2)', @TestTcpChannelWrongTokenIsExplicit);

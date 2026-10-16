@@ -12,6 +12,7 @@ uses
   code888.protocol,
   code888.hooks,
   code888.workspace.core,
+  code888.workspace.restore,
   wstest.attach;
 
 var
@@ -1414,6 +1415,36 @@ end;
 
 { ── 主程序 ────────────────────────────────────────────────────────────── }
 
+procedure TestRestoreTextsSingleSource;
+begin
+  CheckEqual('session has no logical root (old metadata?)', RestoreNoRootText, 'pure single-source');
+  CheckEqual('attach failed', RestoreAttachFailedText, 'pure single-source');
+  CheckEqual('bind failed for bound worktree wt-1', RestoreBindFailedText('wt-1'), 'pure single-source');
+  CheckEqual('empty start path', RestoreEmptyStartText, 'pure single-source');
+  CheckEqual('not a git repository: /s', RestoreNotGitText('/s'), 'pure single-source');
+end;
+
+procedure TestGhostKindsSingleSource;
+begin
+  CheckEqual('ok', GhostOkText, 'pure single-source');
+  CheckEqual('dir-missing', GhostDirMissingText, 'pure single-source');
+  CheckEqual('worktree-mismatch', GhostMismatchText, 'pure single-source');
+end;
+
+procedure TestGhostNotesSingleSource;
+begin
+  CheckEqual('ghost: ', kGhostPrefix, 'prefix single-source');
+  CheckEqual('; bound worktree ', kGhostBoundInfix, 'infix single-source');
+  CheckEqual('ghost: dir-missing; bound worktree wt-1 unavailable; restored on main root', GhostNoteText('dir-missing', 'wt-1'), 'pure single-source');
+  CheckEqual('ghost: not-registered; bound worktree wt-1 no longer registered; restored on main root', GhostNotRegisteredText('wt-1'), 'pure single-source');
+end;
+
+procedure TestRestoreValidateNamesSingleSource;
+begin
+  CheckEqual('.git', kRestoreGitFileName, 'const single-source');
+  CheckEqual('HEAD', kRestoreHeadFileName, 'const single-source');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace');
   T.Test('state str roundtrip', @TestWorktreeStateStrRoundTrip);
@@ -1484,6 +1515,10 @@ begin
   T.Test('dispatch state rollback on raise (S37)', @TestDispatchStateRollback);
 
   T.Test('snapshot pending wt (S38)', @TestSnapshotPendingWt);
+  T.Test('R751 restore-texts single-source', @TestRestoreTextsSingleSource);
+  T.Test('R754 ghost-kinds single-source', @TestGhostKindsSingleSource);
+  T.Test('R755 ghost-notes single-source', @TestGhostNotesSingleSource);
+  T.Test('R771 restore-validate-names single-source', @TestRestoreValidateNamesSingleSource);
 
   if not T.Run then
     Halt(1);

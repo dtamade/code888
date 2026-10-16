@@ -95,7 +95,7 @@ events.jsonl(首条 user + FoldStreamDeltas)
   → SupersetRowToJson → TJsonRpcIo → 客户端（TUI 按“用户消息为父、响应四归类为子”树渲染）
 ```
 
-- 单游标分页：`?cursor=base64(lastActiveAt+id)&limit=64`（`CODE888_SERVER_LIST_LIMIT=64`，`Reverse(lastActiveAt), id`），`merge_and_paginate` 按 `boundary` 截断；缺失回退 `DisplayTitle=id`。
+- 单游标分页（另刀未实现，现状硬 64 钳位，见 CONTRACT 分页节）：形状预留 `?cursor=base64(lastActiveAt+id)&limit=64`（`CODE888_SERVER_LIST_LIMIT=64`，`Reverse(lastActiveAt), id`），`merge_and_paginate` 按 `boundary` 截断；缺失回退 `DisplayTitle=id`。
 - 底座唯一 `nextpas.core.json` 序列化 + `nextpas.core.text.utf8.Utf8Truncate`；不新增线程（`RunAgentDaemon*` 复用 Accept 循环）。
 
 ## 4. 数据流
@@ -123,7 +123,7 @@ flowchart TD
     end
 ```
 
-> Superset 行（2026-08-31 S16）：`SES -- FoldStreamDeltas/FormatTokensCompact --> SessionChildSummary -- BuildSupersetRow(80ch) --> TSupersetRow -- SupersetRowToJson --> SEV`，`control/status` 与 `state/get` 列表分支同行，单游标 `base64(lastActiveAt+id)` 分页。
+> Superset 行（2026-08-31 S16）：`SES -- FoldStreamDeltas/FormatTokensCompact --> SessionChildSummary -- BuildSupersetRow(80ch) --> TSupersetRow -- SupersetRowToJson --> SEV`，`control/status` 与 `state/get` 列表分支同行，单游标 `base64(lastActiveAt+id)` 分页（另刀未实现，现状硬 64 钳位）。
 
 并发视图（M12 S11–S14）：每连接读循环不阻塞，turn 异步池任务，跨连接共享 gate/sink：
 
@@ -161,7 +161,7 @@ flowchart LR
 
 > 收尾序列（B11 有界排空 + 强制关闭）：`Sink.Close`（停新帧）→ `Done.WaitTimeout(CODE888_SERVER_WRITER_DRAIN_MS=5000)`（健康连接毫秒级排空，响应帧完整送达）→ 超时才 `Conn.Shutdown` + `Close`（卡在 Write 的 writer 立即失败退出，半开对端不再拖住 Done）→ 再等一轮（仍超时则放弃，任务照常返回）。中止前置会丢弃排空中的响应帧（门测实证红），故强制关闭只能是第二步。writer 写失败一律停写退出（旧代码逃逸线程异常）。三仓同形：codex 断半 abort / opencode 关闭限时 / grok 宽限排空后强制关。门测 `stuck writer teardown bounded (B11)`（fake 卡死 socket + 直驱真 writer，5s 级）。
 
-> 出站 relay 交界（M14-L5-①，H-series 接线，不复制语义）：出站只有 `server.relay.link` 单常驻线程 + 看守（Connect→Read/Ping→Backoff，单线程半双工 + 看守 5s 切片查到期即 Cancel 建连 token + Abort 当前传输：core 无并发 R/W 锁、无读超时 surface、无 Pong 可见性，W0b 结论）；只经 `ConnectWebSocket` facade，禁 `http.impl.*` 直链；纯面 `server.relay`（票据窗/退避/复位/liveness 驱逐/重连等待/shed 单源/拨号头/cursor 头/首帧 verdict/可重放分类/转发准入/128 有界 outbox（载荷原文 8MB 封顶 + 回补）/32 未 ack 窗）+ `relay.stats` 64 键表 + `relay.audit` 256 环（双生产者：link 记握手/重连，agent 记本地去重；锁序 LinkMu 外层→StatsMu/AuditMu 内层；共享 outbox/未 ack 窗在 LinkMu 内）；传输落定与启动门见 link 纯面；帧级路由在门测桩，产品 link 转发默认关（`hub.enabled=false` 即保活；开后满则 `tenant-relay` shed）。权威语义见 `CONTRACT.md §9.4`，门测见 `test_http`（权威计数见 `docs/server/tests/focused-gate.md` §口径注记，现行 89 注册 = 83 通过 + 6 门控跳过；实测以 `make test-server` 为准），hub 规约见 `codeServer888.md §13`。
+> 出站 relay 交界（M14-L5-①，H-series 接线，不复制语义）：出站只有 `server.relay.link` 单常驻线程 + 看守（Connect→Read/Ping→Backoff，单线程半双工 + 看守 5s 切片查到期即 Cancel 建连 token + Abort 当前传输：core 无并发 R/W 锁、无读超时 surface、无 Pong 可见性，W0b 结论）；只经 `ConnectWebSocket` facade，禁 `http.impl.*` 直链；纯面 `server.relay`（票据窗/退避/复位/liveness 驱逐/重连等待/shed 单源/拨号头/cursor 头/首帧 verdict/可重放分类/转发准入/128 有界 outbox（载荷原文 8MB 封顶 + 回补）/32 未 ack 窗）+ `relay.stats` 64 键表 + `relay.audit` 256 环（双生产者：link 记握手/重连，agent 记本地去重；锁序 LinkMu 外层→StatsMu/AuditMu 内层；共享 outbox/未 ack 窗在 LinkMu 内）；传输落定与启动门见 link 纯面；帧级路由在门测桩，产品 link 转发默认关（`hub.enabled=false` 即保活；开后满则 `tenant-relay` shed）。权威语义见 `CONTRACT.md §9.4`，门测见 `test_http`（权威计数见 `docs/server/tests/focused-gate.md` §口径注记，现行 92 注册（`T.Test` 行数；2026-10-15 实跑 86 通过 + 6 门控跳过，见 round-58-verify.log；89=83+6 为 R-T1 后时点快照；实测以 `make test-server` 为准），hub 规约见 `codeServer888.md §13`。
 
 ### 4.6 传输门面最佳形态（X8-T2，docs-only 设计冻结，2026-10-14）
 

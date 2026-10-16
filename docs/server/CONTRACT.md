@@ -91,7 +91,7 @@ LSP/JSON-RPC 请求
 | 隔离 | 不同 sessionId **禁止**共享可变 Session 状态 |
 | 与 D21 | 每个逻辑「agent 视图」仍是 runtime 持有**当前** Session；池负责切换/多实例（多 runtime 实例或单 runtime 切 Bind——实现二选一须在 ARCH 写死） |
 | Cancel | 按 sessionId 取消；不删 worktree、默认不删会话目录（D16/D19/D21） |
-| **R3 多租户路由增量（本地形态 DONE，真桶/DB 归外部）** | 路由键扩展为 `(tenant,sessionId)`（本节现行单 `sessionId` 为 R1/R2 语义，R3 见 R3 spec 七节冻结）；改造链：`code888.session` 做 `events.jsonl` cursor 索引（append-only 不变）→ `code888.server.agent/gate` 做路由键 + `isReplay` 去重（归内核，hub 只透传）+ `TSessionGateTable` 串行保持 + `-32602` 三分（`data.code: absent/forbidden/readonly`），跟随门先于查找；设备票据校验面：TTL 600s + 每次路由查撤销 + 轮换双窗口 300s（存储面归 hub DB，见 `codehub888` CONTRACT §3-§4：分桶 64 + 32/s，审计保留 90d）；实现分刀 L1a（session 索引）→ L1b（server 去重）→ L2（relay 常驻），见 `docs/plans/r3-hub-relay-plan.md`；本地形态已落地（L5：传输档纯面 + 常驻 link 件 + `relay.stats` 64 键 + `relay.audit` 256 环，`test_http` 32 为 2026-10-03 历史冻结值，现行 83=77+6 实测见 §9.4 门测行），hub 权威桶与 DB 落盘归 codehub888 外部（见 codeServer888 §13） |
+| **R3 多租户路由增量（本地形态 DONE，真桶/DB 归外部）** | 路由键扩展为 `(tenant,sessionId)`（本节现行单 `sessionId` 为 R1/R2 语义，R3 见 R3 spec 七节冻结）；改造链：`code888.session` 做 `events.jsonl` cursor 索引（append-only 不变）→ `code888.server.agent/gate` 做路由键 + `isReplay` 去重（归内核，hub 只透传）+ `TSessionGateTable` 串行保持 + `-32602` 三分（`data.code: absent/forbidden/readonly`），跟随门先于查找；设备票据校验面：TTL 600s + 每次路由查撤销 + 轮换双窗口 300s（存储面归 hub DB，见 `codehub888` CONTRACT §3-§4：分桶 64 + 32/s，审计保留 90d）；实现分刀 L1a（session 索引）→ L1b（server 去重）→ L2（relay 常驻），见 `docs/plans/r3-hub-relay-plan.md`；本地形态已落地（L5：传输档纯面 + 常驻 link 件 + `relay.stats` 64 键 + `relay.audit` 256 环，`test_http` 32 为 2026-10-03 历史冻结值，现行 92 注册（`T.Test` 行数，2026-10-14 实测；组成与通过/跳过拆分见 §9.4 门测行与 focused-gate 注记；83=77+6 为 R-T1 时点快照），hub 权威桶与 DB 落盘归 codehub888 外部（见 codeServer888 §13） |
 | **C1 连接层固定 worker 池（2026-09-25 冻结）** | `ServeAcceptLoop` 建池时读 `GConnMaxWorkers`（默认 0 自适应 core 按需启动；`SetConnMaxWorkers` 注入固定上限，负值归零；调用期解引）。连接任务（ServeConnDirect + writer + 异步 turn）全进此池，上限恒定不随连接涨；core 池惰性语义（容量上界与预创建解耦，空闲不预创建 futex 睡眠线程）。门测 TC-MS-002/003（test_daemon C1：真实 Accept 循环 3 连接并发 + 上限注入边界面）。拒绝连接数涨线程数涨（grok-build 912 线程实证，见草案 §9.1） |
 | **C2 poller 就绪 Accept（2026-09-25 冻结）** | `ServeAcceptLoop` 默认走 `RunAcceptPollerLoop` 就绪驱动：core `platform_poller_*` readiness（`nextpas.core.platform.io` + `.base`；`create→enable_wake→add[peReadable]→wait(-1)→drain_wake→wake→close`），listener 经 `ITcpListenerRuntime`（非阻塞 `TryAccept`）+ `ITcpSocketRuntime.NativeSocketHandle` 取 fd，`UserData=nil`，wake 条目 `Pointer(1)`，EINTR(=4) 重试；就绪后批量取连接（`ACCEPT_BATCH_MAX=64`，level-triggered 未清空立即再触发）；shutdown 经 `WakeAcceptPoller` 即时唤醒（eventfd 水平语义不丢唤醒）+ `StopEv` 收敛；poller 不可用（建/使能/挂接失败）回退旧 50ms 轮询（`RunAcceptPollLoop` 原语义）。TCP/UDS 同为 `TTcpListener` 类，路径统一，`QueryInterface` 失败即回退。门测 TC-MS-004（test_daemon C2：突发 16 连接全服务 + 排空）。 |
 | **C3 accept 背压（2026-09-26 冻结）** | `TrySubmitAcceptedConn` 单源（poller 批量与旧轮询共用）：`TTcpServerConnGate.TryEnter`（`SetConnMaxConns` 注入，默认 0 不限，负值归零，调用期解引；`ServeConnSlotDirect` 收尾 `Leave`，接口持有防悬垂）→ `SharedSchedGate.TryEnter(scMeta, 1)`（瞬时准入，提交后即 `Leave`；queue/reject 统一按 shed 处理）→ 提交；任一步失败关闭连接 + 归还 + 计数（`TAcceptStats{Accepted,ShedSched,ShedConns}` 快照读）；accept 线程永不阻塞（只用 `TryEnter`）。lane 取 `scMeta`（8/48 宽松档，L6 codeServer888 §6b 修订刀：与 agent lane 对齐，防 turn 洪泛误伤 C3 瞬时准入；握手前无工具身份，进 agent/net lane 名不副实/挪用配额，全局 16/144 照常生效）。握手前无回帧通道，信号由计数器 + diag 承载。门测 TC-MS-005/006（test_daemon C3：D37 占满 shed + MaxConns 超限关闭 + 注入边界）。 |
@@ -211,9 +211,10 @@ function SessionChildSummary(const ASessId: string): TChildSummary; // code888.s
 - `code888/state/get` → 列表分支同 `TSupersetRow[]`，单会话详情仍走 `state/get` 快照；daemon 常驻下单快照读按磁盘真相 reload（`DiskHasMoreEvents` + `ReloadEntry`，与 turn 路同判定同源；L3 S1-daemon 双端跨连接内存滞后的收敛点）
 - 控件/状态会话 schema 字段与上表一致：`id, display_title(80ch UTF-8 截断), childSummary{assistantLines,toolCount,failedCount,tokenSummary}, lastActiveAt, workspaceKey, status`
 
-#### 分页（single-cursor）
+#### 分页（single-cursor；另刀未实现，现状为硬 64 钳位）
 
-- 单游标：`?cursor=base64(lastActiveAt+id)&limit=64`
+- 现状：列表分支只读 `sessionId`（无即列表），不读 `cursor`/`limit` 参数；`SnapshotSessions` 硬钳 `CODE888_SERVER_LIST_LIMIT=64`（`FEntries` 只追加先创先排，留前 64 + 磁盘补位即停；见 `code888.server.agent.pas` L2 注记）。
+- 形状预留（另刀实现时启用）：`?cursor=base64(lastActiveAt+id)&limit=64`
 - `limit` 缺省 `CODE888_SERVER_LIST_LIMIT=64`
 - 比较键：`Reverse(lastActiveAt), id`（`lastActiveAt` 降序，`id` 字典序 tie-break）
 - 服务端按 `boundary` 截断，同 `grok merge_and_paginate` 等价性但单键；超时不整表失败
@@ -301,7 +302,25 @@ function ParseIdentityParams(const P: TJsonValue;
 > 范围：`ParseIdeContext` 十一腿手写（params 对象一腿 + selections 数组一腿 + selection 对象一腿 + path 必需一腿 + 行列四腿 + openTabs 数组/字符串双腿 + activeTab 一腿；`IdeContextToJson` 查询体/注入拼块分属它形不动）。收敛：立 `code888.server.ide` 叶常量十一件唯一文本环（同单元内，零新依赖边），十一腿同词消费 + 门测 server 纯面直测一腿（`test_agent` 137→138：叶常量全串十一钉住 + 真路十一腿等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
 > 对照：沿 P2-151/152/153/154 导出错误三元/残留六件/share 名称理由/workflow 校验单源先例（本刀只收 IDE 校验残留，不断言新语义，不另立对照）。
 
-- **门测**：`test_agent` 138/0/0。
+- **门测**：`test_agent` 139/0/0。
+
+### 9.1.2 未知会话文案单源（R710，2026-10-15；§9.1.1 后追加，只增不改旧节）
+
+> 范围：`code888.server.agent` 四处 `'unknown session: '+SessId` 手写（turn/load 缺席一腿 + state/get 磁盘缺席/坏档/总缺席三腿）。收敛：立本单元 `kServerUnknownSessionPrefix` 叶常量唯一文本环 + `ServerUnknownSessionText` 纯函数（同单元内，零新依赖边），四腿同词消费 + 门测 server 直测一腿（`test_agent` 138→139：纯面全串钉住 + 真路等值；首跑即绿）；wire 零变 + 钉住腿（改前缀即红）；回归即门。
+
+- **门测**：`test_agent` 140/0/0。
+
+### 9.1.3 满表文案单源（R713，2026-10-15；§9.1.2 后追加，只增不改旧节）
+
+> 范围：`code888.server.agent` 三处 `'session table full (fail-closed)'` 手写（create 显式身份一腿 + load/fork 有界一腿 + state/get 满表一腿）。收敛：立本单元 `kServerSessionTableFullText` 叶常量唯一文本环 + `ServerSessionTableFullText` 纯函数（同单元内，零新依赖边），三腿同词消费 + 门测 server 直测一腿（`test_agent` 139→140：纯面全串钉住；真路需 4096 真会话故只钉纯面，既有 cap 值钉住先例；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- **门测**：`test_agent` 141/0/0。
+
+### 9.1.4 缺 sessionId 文案单源（R714，2026-10-15；§9.1.3 后追加，只增不改旧节）
+
+> 范围：`code888.server.agent` 两处 `'sessionId is required'` 手写（export 缺参一腿 + 会话域分发缺参一腿；tcprpc/udsrpc 同字面分属它单元 wire 兼容不动）。收敛：立本单元 `kServerSessionIdRequiredText` 叶常量唯一文本环 + `ServerSessionIdRequiredText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 server 直测一腿（`test_agent` 140→141：纯面全串钉住 + 真路等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- **门测**：`test_agent` 141/0/0（现行；140→141 = R714 本刀，round-834-accept-testfull.log 实测 141/0/0；本节此前所注 139 为 R714 作者笔误的滞后值）。
 
 ## 9.2 SDK 使能 Freeze（Wave 4 刀 17，对照 codex SDK TS/Python 双实现）
 
@@ -380,7 +399,7 @@ function ParseIdentityParams(const P: TJsonValue;
 - **列表收敛（L3 T7，2026-10-05；H S6/S7 跟进 2026-10-07）**：agent 列表分支首条单源（内存首 user → 磁盘末 user → Title；截断归 `BuildSupersetRow` 80ch）；presence 标题截断码位安全单源（`TruncateTitleChars`，72 帽冻结，超帽 `…` 一字，CJK 不劈半）；门测 `test_agent`（同 home 磁盘 + 内存两行并存 + 首条一致；L2 半成品同 home 重建断言，真相唯一）+ `test_superset`（presence 72 截断直驱）。
 - **审批收尾（L3 T4，2026-10-05，wire 不变；H S3 跟进 2026-10-07：审计结论为 server 面无会话删除路径——删除经 TUI 桥直调 `code888.session.DeleteSession` 磁盘层，不经 server 方法，故 `ClearSession` 无生产调用点，语义冻结为 daemon 存续期保证 + 4096 shed fail-closed + 重启复位）**：`TApprovalRegistry.ClearSession`（会话 append-only 无在带删除调用，清理在 daemon 收尾释表；首决恒定只在会话存续期内保证）；`approval-shed` 数据经 `ApprovalShedData` 单源构造（码值形无 `source` 键，逐字节冻结）与 turn shed（`data.source=local-d37`）区别冻结：前者是仲裁表满 fail-closed，后者是执行准入 shed，调用方按码分流。
 - **事件驱动**：`ServerHttpOptions`（`Production` + threaded 回退 epoll）为生产缺省单源；`NewServerHttpServer` 同规则强制（经 `http.base` 复出枚举，不直链 `impl`）。H1 会话是阻塞驱动：转交前连接切回阻塞（只影响本连接执行池 worker，reactor 不受影响）；reactor 只做摘除不跑会话。
-- **门测**：`test_http` **17→32** 绿（R1/R2 当时口径：往返/坏帧/未授权/装配/跟随排队可写 + 重连 cursor 续传零重放（含 isReplay 记数/dedup 审计断言） + 出站 link 十四件 + 三页装配/Bearer 单源 fail-closed/事件驱动缺省 + 动词判定/sniff 回环/同连接 200 回环；现行 83 注册 = 77 通过 + 6 门控跳过（=82+1 H-T2d heartbeat honored；+1 peer matrix 常驻（S1–S4；gated ②在场 78 通过 + 5 跳过）；H-series +12 常驻：backoff-reset + liveness-reap + outbox-bounded + forward-gate + cursor-window + first-verdict + link-wiring + auth-kind + enqueue-gate + drain-ack + liveness-reap-link + verdict-wiring；另 M14-L5-③ +3 纯面/矩阵：quic facade available single-source + relay quic baseline frozen + relay quic effective matrix；另 M14-L5-⑤ +6 常驻：dedup tenant isolation + dedup empty tenant fallback + shed details additive + overflow surfaced + unknown transport counted + audit hub mapping；N-T4 +1：daemon shed recorded；N-T4b +1：daemon fast shed recorded（第二臂真路径，非空租户，租户释放前快照防 UAF）；另 M14-L5-④ +4 常驻：stitch timing-cursor-local + effective values + rebuild window + audit gap；另 U-T1/U-T3 +4 常驻：response tap inbound seam + app code verdict + response admitted + hub transport effective single-source（gated ①本地配对不占新注册）+ H-T2d +1（relay link config heartbeat honored）；6 跳过系 `CODE888_TEST_*` 缺席项，见 focused-gate 口径注记；39 为 R-series 时点值，50 为 H-series 起点值，63 为 H-series+③落定值（62 系③矩阵未计口径），70 为⑤+N-T4合入值，78 为 N-T4b 合入值，82 为 U-T1/U-T3 合入值，83 为 H-T2d 合入现行值；实测以 `make test-server` 为准）；`test_agent` S2 三命名后套件计数见门测输出（schema 25→26 冻结，L2-4 permission/rules 在 approval 后/documents 前）。**D3 本地双端深化（2026-10-04）**：`code888.server.conn.ConnDeliveryBalanced` 活记录字节守恒纯算 + `code888.server.diag.DiagDeliveryLine` 等式快照行纯构造 + `code888.server.relay.link.RelayLinkRecordLocalShed` 本地 shed 落租户桶（Transport 落定值键，未知串 no-op 不建空桶，hub 真发射不动）；门测 `test_agent` +1（`D3 dual-end local deepen`：两位排队位锁步 + 小帽表满 shed + 等式正负配对）、`test_daemon` 既有 cancel 用例 +2 断言（快照 `state` 面可观测 + 对端再取消仍 null 幂等）、`test_http` 既有 S3 用例 +6 断言（cursor=0/isReplay=false 负向 + 本地 shed 落定键配对 + 未知串无桶增长）。
+- **门测**：`test_http` **17→32** 绿（R1/R2 当时口径：往返/坏帧/未授权/装配/跟随排队可写 + 重连 cursor 续传零重放（含 isReplay 记数/dedup 审计断言） + 出站 link 十四件 + 三页装配/Bearer 单源 fail-closed/事件驱动缺省 + 动词判定/sniff 回环/同连接 200 回环；现行 92 注册（`T.Test` 行数；2026-10-15 实跑 86 通过 + 6 门控跳过，见 round-58-verify.log；86+6=92 对齐；83=77+6 为 H-T2d 时点快照，其后 R-G22 信封 tap×2 + R-G28 synth×3 等增量后现行，完整 trail 见 focused-gate 口径注记；+1 peer matrix 常驻（S1–S4；gated ②在场 78 通过 + 5 跳过）；H-series +12 常驻：backoff-reset + liveness-reap + outbox-bounded + forward-gate + cursor-window + first-verdict + link-wiring + auth-kind + enqueue-gate + drain-ack + liveness-reap-link + verdict-wiring；另 M14-L5-③ +3 纯面/矩阵：quic facade available single-source + relay quic baseline frozen + relay quic effective matrix；另 M14-L5-⑤ +6 常驻：dedup tenant isolation + dedup empty tenant fallback + shed details additive + overflow surfaced + unknown transport counted + audit hub mapping；N-T4 +1：daemon shed recorded；N-T4b +1：daemon fast shed recorded（第二臂真路径，非空租户，租户释放前快照防 UAF）；另 M14-L5-④ +4 常驻：stitch timing-cursor-local + effective values + rebuild window + audit gap；另 U-T1/U-T3 +4 常驻：response tap inbound seam + app code verdict + response admitted + hub transport effective single-source（gated ①本地配对不占新注册）+ H-T2d +1（relay link config heartbeat honored）；6 跳过系 `CODE888_TEST_*` 缺席项，见 focused-gate 口径注记；39 为 R-series 时点值，50 为 H-series 起点值，63 为 H-series+③落定值（62 系③矩阵未计口径），70 为⑤+N-T4合入值，78 为 N-T4b 合入值，82 为 U-T1/U-T3 合入值，83 为 H-T2d 合入值（以上均为时点值；现行 92 见本句首）；实测以 `make test-server` 为准）；`test_agent` S2 三命名后套件计数见门测输出（schema 25→26 冻结，L2-4 permission/rules 在 approval 后/documents 前）。**D3 本地双端深化（2026-10-04）**：`code888.server.conn.ConnDeliveryBalanced` 活记录字节守恒纯算 + `code888.server.diag.DiagDeliveryLine` 等式快照行纯构造 + `code888.server.relay.link.RelayLinkRecordLocalShed` 本地 shed 落租户桶（Transport 落定值键，未知串 no-op 不建空桶，hub 真发射不动）；门测 `test_agent` +1（`D3 dual-end local deepen`：两位排队位锁步 + 小帽表满 shed + 等式正负配对）、`test_daemon` 既有 cancel 用例 +2 断言（快照 `state` 面可观测 + 对端再取消仍 null 幂等）、`test_http` 既有 S3 用例 +6 断言（cursor=0/isReplay=false 负向 + 本地 shed 落定键配对 + 未知串无桶增长）。
 - **M14-L5-⑤ 租户级计数本地硬化（2026-10-07）**：`TAgentServer.SetStatTenant/StatTenant`（daemon 双入口 `ATenant` 经 `GDaemonStatTenant` 透传；空即本地聚合键 `''`，行为不变）+ 去重分支改记 `('local', FTenant)` + 溢出共享读（`RelayStatsDroppedKeys`/`RelayAuditDroppedOldest`，自锁，cap 不动）+ 快照行（`DiagOverflowLine` 两列 + `DiagTenantDeliveryLine` tenant/balanced，判据与 `TenantDeliveryBalanced` 同形）+ shed 细节 additive（`RelayShedDetailsData`，旧形逐字节不动，缺席省略，顺序稳定；rate/quota 分类：本仓唯一发射形为 rate `retryable:true`）+ 未知串拒绝记数（`RelayStatsRecordUnknownTransport/RelayStatsUnknownTransportDrops` + 共享键数读 `RelayStatsKeyCount`，不建空桶；窗口/复杂度预算书面冻结，零分片）+ 引擎永不建影子桶（hub 权威；bridge TQ1）；门测 `test_http` +6 常驻（双租户隔离 + 空租户回退 + shed 细节 + 溢出 surfacing + 未知串记数 + 审计映射）+ gated5 contention 升级（4 线程双租户 + 审计混合 + 真 Handle 去重隔离 + 耗时只记不卡）+ `test_agent` +1（租户等式行）；gated5 toward-DoD 映射见主源 §13.1a⑤。
 > **M14-L5-⑤ F-series 冻结（2026-10-08，打磨单源见 `docs/remediation.md` F-series 章）**：crash 语义——stats/audit 为进程累计表，crash/重启后计数归零可接受，真相（`events.jsonl`）与去重正确性不受影响，运维以 `RelayStatsReset` 复位后重采为准；均值语义——`RelayStatsAvgHandshakeMs` 随运行稀释，窗口均值列后继，复位后重采为现行操作位；交接触发——交接三件套（环 256 + `DroppedOldest`、键 64 + `DroppedKeys`、六环→四类映射单源句，DB 本体归 codehub888 外部存储，见 codeServer888 §13.2/§13.3）；跨域对账——turn 埋点域（进程口径）与租户桶域（租户口径）分工，租户口径以 `('local',tenant)` 为准（等位满分支走分支A已接租户桶，见 remediation G-series T-G7）。
 - **E-T4 可观测一屏（2026-10-14，只增行零行为改）**：`DiagSchedLineWithQueue` 含 `waitdepth/unbalanced`（等位深度经 `TurnWaitDepthSnapshot` 持锁快照，失衡经门 `UnbalancedCount`）；`QueueDepth=Submitted-Completed` 看不到门外排队（见等位行）；门侧 `LastWaitMs/UnbalancedCount/Peak` 同行；`Seq` 重启归零跨重启以 hub `ingest_ms` 为准；无总闸无租户键；`TenantDeliveryBalanced` 等式门测；`meta.json` 零调度键。
@@ -614,6 +633,27 @@ function ParseIdentityParams(const P: TJsonValue;
 > 对照：沿 §9.22 结论（本刀只改门测断言等值拼形，不断言新语义，不另立对照）。
 
 - **门测**：`test_agent` 137/0/0（含改写 shed 双断言）+ `test_daemon` 81/0/0（含改写 shed 三断言）+ `test_http` 全绿 + `test_rpc` 23/0/0 + `test_loop` 85/0/0 + `test_tui_session` 226/0/0 + `test_phase1` 194/0/0。
+
+## 9.37 JSON-RPC 版本文面单源（R821，2026-10-16；§9.36 后追加，只增不改旧节）
+
+> 范围：`code888.server.rpc` 三处 `'2.0'` 手写（`EncodeJsonRpcMessage` 编码一腿 + `DecodeJsonRpcMessage` 版本校验一腿 + 版本不符拒收错误文面一腿）。收敛：立本单元 `JSONRPC_VERSION` 叶常量唯一文本环（同单元内，零新依赖边），三腿同词消费 + 门测 server 直测一腿（`test_rpc` 23→24：常量全串钉住 + 编码成帧含入 + 自产自收 round-trip 接受 + 异版 `1.0` 拒收 + 错误文面含入；failing-first：先加门测报 3 unknown identifier 红，后加叶常量 + 接线转绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只立版本文面常量改字面拼形，不断言新语义，不另立对照）。
+
+- **门测**：`test_rpc` 24/0/0。
+
+## 9.38 缺 sessionId 拒收文面单源（R822，2026-10-16；§9.37 后追加，只增不改旧节）
+
+> 范围：`'sessionId is required'` server 模块内五处手写（`code888.server.udsrpc` 预取两腿 + `code888.server.tcprpc` 预取两腿 + `code888.server.agent` R714 叶常量初值一处；cli 消费侧 Pos 四处属 cli 模块另刀）。收敛：文本环上移协议核 `code888.server.rpc` 叶常量 `SESSION_ID_REQUIRED_TEXT`（TCP/UDS 双通道共同既有依赖，零新依赖边；agent interface 已 uses rpc，别名零新边），UDS/TCP 四腿同词消费 + agent 既有 `kServerSessionIdRequiredText` 转别名（纯函数两腿消费零改，R714 门测同词仍钉）+ 门测 server 直测一腿（`test_daemon` 81→82：常量全串钉住 + TCP 真 listener 坏 JSON/空 id 双失败模式真路（-32602 同码 + 同文）+ UDS 真 socket listener 同形双失败模式（通道对称漂移即红）；failing-first：先加门测报 5 unknown identifier 红，后加叶常量 + 接线 + 别名转绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只立拒收文面常量改字面拼形 + 环上移，不断言新语义，不另立对照）。
+
+- **门测**：`test_daemon` 82/0/0 + `test_rpc` 24/0/0 + `test_agent` 141/0/0（R714 别名后同词仍钉）。
+
+## 9.39 无响应文面单源（R829，2026-10-16；§9.38 后追加，只增不改旧节）
+
+> 范围：两通道「无响应」硬错文面共八处手写（`'tcp: no response (peer closed or timeout)'`×3：`code888.server.tcprpc` RpcCallWithTimeout 一腿 + 预取 load/主请求两腿；`'uds: no response (peer closed or timeout)'`×5：`code888.server.udsrpc` RpcCallWithTimeout 一腿 + 预取 load/主请求两腿 + AnalyzeTurn 一/二阶段两腿）。收敛：文本环上移协议核 `code888.server.rpc` 双叶常量 `TCP_NO_RESPONSE_TEXT`/`UDS_NO_RESPONSE_TEXT`（TCP/UDS 双通道共同既有依赖，零新依赖边），八腿同词消费 + 门测 server 直测一腿（`test_daemon` 82→83：双常量全串钉住 + 两通道真 listener 八腿逐腿真路——夹具两态「读一帧即关」「读一帧回 `result {}` 终态再读一帧即关」，关闭恒在客户端帧落地之后（写-先-关 EPIPE 竞态在夹具层消除），逐腿断言 Reached=True/Ok=False/-32603/同词；failing-first：先加门测报 10 unknown identifier 红，后加双叶常量 + 接线转绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+> 对照：沿 §9.22 结论（本刀只立无响应文面常量改字面拼形 + 环上移，不断言新语义，不另立对照）。
+
+- **门测**：`test_daemon` 83/0/0（复跑 83/0/0 零 flake）+ `test_rpc` 24/0/0。
 
 ---
 

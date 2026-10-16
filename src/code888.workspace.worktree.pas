@@ -41,6 +41,17 @@ uses
   code888.workspace.worktree.store,
   code888.workspace.worktree.util;
 
+const
+  { R831 文面单源：worktree op 标签（TWorktreeOpFailed.Op / MakeFailed / CheckCancelled 共用）
+    消费方：本单元 Create/Remove/Apply/Adopt/Snapshot/Rehydrate 失败路径（~80 处字面量收敛）
+    测试双保险：tests/workspace/test_worktree.lpr 钉全文 + 真实失败腿 Op 归属 }
+  kWorktreeOpCreateWorktree = 'CreateWorktree';
+  kWorktreeOpRemoveWorktree = 'RemoveWorktree';
+  kWorktreeOpApply = 'Apply';
+  kWorktreeOpAdoptOrphan = 'AdoptOrphan';
+  kWorktreeOpSnapshotWorktree = 'SnapshotWorktree';
+  kWorktreeOpRehydrateFromSnapshot = 'RehydrateFromSnapshot';
+
 type
   { S30 接口面扩展 II：lifecycle 扩展接口（cancel/subagent/adopt/snapshot）
     对照 grok WorktreeLifecycle trait 全方法集
@@ -592,26 +603,26 @@ begin
   AFailed := Default(TWorktreeOpFailed);
   if (FOwner = nil) or (FOwner.FStore = nil) then
   begin
-    AFailed := FOwner.MakeFailed('AdoptOrphan', 'store not available', recNone);
+    AFailed := FOwner.MakeFailed(kWorktreeOpAdoptOrphan, 'store not available', recNone);
     Exit;
   end;
   if AId = '' then
   begin
-    AFailed := FOwner.MakeFailed('AdoptOrphan', 'orphan id required', recNone);
+    AFailed := FOwner.MakeFailed(kWorktreeOpAdoptOrphan, 'orphan id required', recNone);
     Exit;
   end;
   FOwner.FStore.LogEvent('INFO', 'ADOPT_START', AId, '');
   WtPath := PathJoin([FOwner.EnsureManagedBase, AId]);
   if not FOwner.IsPathInManagedBase(WtPath) then
   begin
-    AFailed := FOwner.MakeFailed('AdoptOrphan',
+    AFailed := FOwner.MakeFailed(kWorktreeOpAdoptOrphan,
       'orphan path escapes managed directory: ' + WtPath, recCheckPermissions);
     FOwner.FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
     Exit;
   end;
   if not DirectoryExists(WtPath) then
   begin
-    AFailed := FOwner.MakeFailed('AdoptOrphan', 'orphan directory not found: ' + WtPath, recNone);
+    AFailed := FOwner.MakeFailed(kWorktreeOpAdoptOrphan, 'orphan directory not found: ' + WtPath, recNone);
     FOwner.FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
     Exit;
   end;
@@ -623,7 +634,7 @@ begin
   end;
   if not FOwner.AcquireLock(LockFile) then
   begin
-    AFailed := FOwner.MakeFailed('AdoptOrphan', 'failed to acquire lock', recRetryWithForce);
+    AFailed := FOwner.MakeFailed(kWorktreeOpAdoptOrphan, 'failed to acquire lock', recRetryWithForce);
     FOwner.FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
     Exit;
   end;
@@ -640,7 +651,7 @@ begin
     Entry.CreatorPid := 0;
     if not FOwner.FStore.Upsert(Entry) then
     begin
-      AFailed := FOwner.MakeFailed('AdoptOrphan', 'store upsert failed for ' + AId, recRetryWithForce);
+      AFailed := FOwner.MakeFailed(kWorktreeOpAdoptOrphan, 'store upsert failed for ' + AId, recRetryWithForce);
       FOwner.FStore.LogEvent('ERROR', 'ADOPT_ERROR', AId, AFailed.Error);
       Exit;
     end;
@@ -664,23 +675,23 @@ begin
   AFailed := Default(TWorktreeOpFailed);
   if (FOwner = nil) or (FOwner.FStore = nil) then
   begin
-    AFailed := FOwner.MakeFailed('SnapshotWorktree', 'store not available', recNone);
+    AFailed := FOwner.MakeFailed(kWorktreeOpSnapshotWorktree, 'store not available', recNone);
     Exit;
   end;
   if AId = '' then
   begin
-    AFailed := FOwner.MakeFailed('SnapshotWorktree', 'worktree id required', recNone);
+    AFailed := FOwner.MakeFailed(kWorktreeOpSnapshotWorktree, 'worktree id required', recNone);
     Exit;
   end;
   if not FOwner.FStore.Find(AId, Entry) then
   begin
-    AFailed := FOwner.MakeFailed('SnapshotWorktree', 'worktree not registered: ' + AId, recNone);
+    AFailed := FOwner.MakeFailed(kWorktreeOpSnapshotWorktree, 'worktree not registered: ' + AId, recNone);
     Exit;
   end;
   FOwner.FStore.LogEvent('INFO', 'SNAPSHOT_START', AId, '');
   if not FOwner.AcquireLock(LockFile) then
   begin
-    AFailed := FOwner.MakeFailed('SnapshotWorktree', 'failed to acquire lock', recRetryWithForce);
+    AFailed := FOwner.MakeFailed(kWorktreeOpSnapshotWorktree, 'failed to acquire lock', recRetryWithForce);
     FOwner.FStore.LogEvent('ERROR', 'SNAPSHOT_ERROR', AId, AFailed.Error);
     Exit;
   end;
@@ -695,7 +706,7 @@ begin
     end;
     if HeadRef = '' then
     begin
-      AFailed := FOwner.MakeFailed('SnapshotWorktree',
+      AFailed := FOwner.MakeFailed(kWorktreeOpSnapshotWorktree,
         'cannot resolve worktree HEAD (git rev-parse failed; fail-closed)', recVerifyRef);
       FOwner.FStore.LogEvent('ERROR', 'SNAPSHOT_NO_HEAD', AId, AFailed.Error);
       Exit;
@@ -716,7 +727,7 @@ begin
     except
       on E: Exception do
       begin
-        AFailed := FOwner.MakeFailed('SnapshotWorktree', 'snapshot write failed: ' + E.Message, recNone);
+        AFailed := FOwner.MakeFailed(kWorktreeOpSnapshotWorktree, 'snapshot write failed: ' + E.Message, recNone);
         FOwner.FStore.LogEvent('ERROR', 'SNAPSHOT_ERROR', AId, AFailed.Error);
       end;
     end;
@@ -739,18 +750,18 @@ begin
   AFailed := Default(TWorktreeOpFailed);
   if (FOwner = nil) or (FOwner.FStore = nil) then
   begin
-    AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'store not available', recNone);
+    AFailed := FOwner.MakeFailed(kWorktreeOpRehydrateFromSnapshot, 'store not available', recNone);
     Exit;
   end;
   if AId = '' then
   begin
-    AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'worktree id required', recNone);
+    AFailed := FOwner.MakeFailed(kWorktreeOpRehydrateFromSnapshot, 'worktree id required', recNone);
     Exit;
   end;
   SnapPath := PathJoin([FOwner.FRepoRoot, '.code888', 'snapshots', AId + '.json']);
   if not Exists(SnapPath) then
   begin
-    AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'snapshot not found: ' + SnapPath, recNone);
+    AFailed := FOwner.MakeFailed(kWorktreeOpRehydrateFromSnapshot, 'snapshot not found: ' + SnapPath, recNone);
     Exit;
   end;
   FOwner.FStore.LogEvent('INFO', 'REHYDRATE_START', AId, '');
@@ -758,7 +769,7 @@ begin
     Json := ReadFileText(SnapPath);
     if not TryJsonParse(Json, Doc) then
     begin
-      AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'snapshot parse failed', recNone);
+      AFailed := FOwner.MakeFailed(kWorktreeOpRehydrateFromSnapshot, 'snapshot parse failed', recNone);
       FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
       Exit;
     end;
@@ -766,14 +777,14 @@ begin
     if not Root.IsValid then Exit;
     if not WorktreeEntryFromJson(Root, Entry) then
     begin
-      AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'snapshot entry parse failed', recNone);
+      AFailed := FOwner.MakeFailed(kWorktreeOpRehydrateFromSnapshot, 'snapshot entry parse failed', recNone);
       FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
       Exit;
     end;
     HeadRef := Root.ObjectGet('head_ref').AsStr.ToString;
     if not DirectoryExists(Entry.Path) then
     begin
-      AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'worktree dir not found: ' + Entry.Path, recNone);
+      AFailed := FOwner.MakeFailed(kWorktreeOpRehydrateFromSnapshot, 'worktree dir not found: ' + Entry.Path, recNone);
       FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
       Exit;
     end;
@@ -789,14 +800,14 @@ begin
       end;
       if CurrentHead = '' then
       begin
-        AFailed := FOwner.MakeFailed('RehydrateFromSnapshot',
+        AFailed := FOwner.MakeFailed(kWorktreeOpRehydrateFromSnapshot,
           'cannot resolve current HEAD for verification (snapshot head=' + HeadRef + '; fail-closed)', recVerifyRef);
         FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_NO_CURRENT_HEAD', AId, AFailed.Error);
         Exit;
       end;
       if CurrentHead <> HeadRef then
       begin
-        AFailed := FOwner.MakeFailed('RehydrateFromSnapshot',
+        AFailed := FOwner.MakeFailed(kWorktreeOpRehydrateFromSnapshot,
           'HEAD mismatch: snapshot=' + HeadRef + ' current=' + CurrentHead, recResolveConflicts);
         FOwner.FStore.LogEvent('WARN', 'REHYDRATE_HEAD_MISMATCH', AId, AFailed.Error);
         Exit;
@@ -804,21 +815,21 @@ begin
     end
     else
     begin
-      AFailed := FOwner.MakeFailed('RehydrateFromSnapshot',
+      AFailed := FOwner.MakeFailed(kWorktreeOpRehydrateFromSnapshot,
         'snapshot missing head_ref field (legacy or corrupted; fail-closed)', recNone);
       FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_NO_SNAPSHOT_HEAD', AId, AFailed.Error);
       Exit;
     end;
     if not FOwner.AcquireLock(LockFile) then
     begin
-      AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'failed to acquire lock', recRetryWithForce);
+      AFailed := FOwner.MakeFailed(kWorktreeOpRehydrateFromSnapshot, 'failed to acquire lock', recRetryWithForce);
       FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
       Exit;
     end;
     try
       if not FOwner.FStore.Upsert(Entry) then
       begin
-        AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'store upsert failed for ' + AId, recRetryWithForce);
+        AFailed := FOwner.MakeFailed(kWorktreeOpRehydrateFromSnapshot, 'store upsert failed for ' + AId, recRetryWithForce);
         FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
         Exit;
       end;
@@ -830,7 +841,7 @@ begin
   except
     on E: Exception do
     begin
-      AFailed := FOwner.MakeFailed('RehydrateFromSnapshot', 'rehydrate failed: ' + E.Message, recNone);
+      AFailed := FOwner.MakeFailed(kWorktreeOpRehydrateFromSnapshot, 'rehydrate failed: ' + E.Message, recNone);
       FOwner.FStore.LogEvent('ERROR', 'REHYDRATE_ERROR', AId, AFailed.Error);
     end;
   end;
@@ -1071,7 +1082,7 @@ begin
 
   if FWtExt = nil then
   begin
-    AFailed := MakeFailed('CreateWorktree',
+    AFailed := MakeFailed(kWorktreeOpCreateWorktree,
       'IGitWorktreeExt not available (libgit2 worktree support missing)',
       recRegisterLifecycle);
     Exit;
@@ -1082,7 +1093,7 @@ begin
   { S1 安全：路径遍历/symlink 逃逸防护 }
   if not IsPathInManagedBase(FullPath) then
   begin
-    AFailed := MakeFailed('CreateWorktree',
+    AFailed := MakeFailed(kWorktreeOpCreateWorktree,
       'worktree path escapes managed directory: ' + FullPath,
       recCheckPermissions);
     Exit;
@@ -1099,13 +1110,13 @@ begin
         ['rev-parse', '--verify', Trim(ARef) + '^{commit}'], FRepoRoot);
       if (Out.ExitCode <> 0) or (TextTrim(Out.Stdout) = '') then
       begin
-        AFailed := MakeFailed('CreateWorktree',
+        AFailed := MakeFailed(kWorktreeOpCreateWorktree,
           'cannot resolve ref "' + ARef + '"', recVerifyRef);
         FStore.LogEvent('ERROR', 'CREATE_BAD_REF', AName, AFailed.Error);
         Exit;
       end;
     except
-      AFailed := MakeFailed('CreateWorktree',
+      AFailed := MakeFailed(kWorktreeOpCreateWorktree,
         'cannot resolve ref "' + ARef + '"', recVerifyRef);
       FStore.LogEvent('ERROR', 'CREATE_BAD_REF', AName, AFailed.Error);
       Exit;
@@ -1117,7 +1128,7 @@ begin
     Wt := FWtExt.AddWorktree(AName, FullPath, ARef, False);
     if Wt = nil then
     begin
-      AFailed := MakeFailed('CreateWorktree', 'AddWorktree returned nil',
+      AFailed := MakeFailed(kWorktreeOpCreateWorktree, 'AddWorktree returned nil',
         recVerifyRef);
       Exit;
     end;
@@ -1126,7 +1137,7 @@ begin
     { S1 安全：再次校验 libgit2 返回的路径仍在托管目录内 }
     if not IsPathInManagedBase(APath) then
     begin
-      AFailed := MakeFailed('CreateWorktree',
+      AFailed := MakeFailed(kWorktreeOpCreateWorktree,
         'git worktree path outside managed base: ' + APath,
         recCheckPermissions);
       { 清理逃逸的 worktree }
@@ -1152,10 +1163,10 @@ begin
     begin
       { S20 ENOSPC：磁盘空间不足 → recNoSpace（GC 后重试） }
       if IsEnospcError(E.Message) then
-        AFailed := MakeFailed('CreateWorktree',
+        AFailed := MakeFailed(kWorktreeOpCreateWorktree,
           'git worktree add failed (no space): ' + E.Message, recNoSpace)
       else
-        AFailed := MakeFailed('CreateWorktree',
+        AFailed := MakeFailed(kWorktreeOpCreateWorktree,
           'git worktree add failed: ' + E.Message, recVerifyRef);
       { fail-closed：尽力清理半成品（capture-first 原则） }
       if DirectoryExists(FullPath) then
@@ -1164,10 +1175,10 @@ begin
     on E: Exception do
     begin
       if IsEnospcError(E.Message) then
-        AFailed := MakeFailed('CreateWorktree',
+        AFailed := MakeFailed(kWorktreeOpCreateWorktree,
           'unexpected error (no space): ' + E.Message, recNoSpace)
       else
-        AFailed := MakeFailed('CreateWorktree',
+        AFailed := MakeFailed(kWorktreeOpCreateWorktree,
           'unexpected error: ' + E.Message, recNone);
       if DirectoryExists(FullPath) then
         RemoveAll(FullPath);
@@ -1195,7 +1206,7 @@ begin
   { S1 安全：路径遍历/symlink 逃逸防护 }
   if not IsPathInManagedBase(FullPath) then
   begin
-    AFailed := MakeFailed('CreateWorktree',
+    AFailed := MakeFailed(kWorktreeOpCreateWorktree,
       'worktree path escapes managed directory: ' + FullPath,
       recCheckPermissions);
     Exit;
@@ -1204,7 +1215,7 @@ begin
   { 目标目录不应已存在（git clone 会拒绝） }
   if DirectoryExists(FullPath) then
   begin
-    AFailed := MakeFailed('CreateWorktree',
+    AFailed := MakeFailed(kWorktreeOpCreateWorktree,
       'worktree path already exists: ' + FullPath,
       recRetryWithForce);
     Exit;
@@ -1218,7 +1229,7 @@ begin
       ['clone', '--local', FRepoRoot, FullPath], FRepoRoot);
     if Out.ExitCode <> 0 then
     begin
-      AFailed := MakeFailed('CreateWorktree',
+      AFailed := MakeFailed(kWorktreeOpCreateWorktree,
         'git clone --local failed: ' + Out.Stderr, recVerifyRef);
       { fail-closed：清理半成品 }
       if DirectoryExists(FullPath) then
@@ -1231,7 +1242,7 @@ begin
     { S1 安全：校验路径仍在托管目录内 }
     if not IsPathInManagedBase(APath) then
     begin
-      AFailed := MakeFailed('CreateWorktree',
+      AFailed := MakeFailed(kWorktreeOpCreateWorktree,
         'cloned path outside managed base: ' + APath,
         recCheckPermissions);
       if DirectoryExists(APath) then
@@ -1247,7 +1258,7 @@ begin
         ['checkout', ARef], APath);
       if Out.ExitCode <> 0 then
       begin
-        AFailed := MakeFailed('CreateWorktree',
+        AFailed := MakeFailed(kWorktreeOpCreateWorktree,
           'git checkout ' + ARef + ' failed: ' + Out.Stderr, recVerifyRef);
         if DirectoryExists(APath) then
           RemoveAll(APath);
@@ -1279,7 +1290,7 @@ begin
   except
     on E: Exception do
     begin
-      AFailed := MakeFailed('CreateWorktree',
+      AFailed := MakeFailed(kWorktreeOpCreateWorktree,
         'unexpected error: ' + E.Message, recNone);
       if DirectoryExists(FullPath) then
         RemoveAll(FullPath);
@@ -1312,7 +1323,7 @@ begin
   { S1 安全：路径遍历/symlink 逃逸防护 }
   if not IsPathInManagedBase(FullPath) then
   begin
-    AFailed := MakeFailed('CreateWorktree',
+    AFailed := MakeFailed(kWorktreeOpCreateWorktree,
       'worktree path escapes managed directory: ' + FullPath,
       recCheckPermissions);
     Exit;
@@ -1320,7 +1331,7 @@ begin
 
   if DirectoryExists(FullPath) then
   begin
-    AFailed := MakeFailed('CreateWorktree',
+    AFailed := MakeFailed(kWorktreeOpCreateWorktree,
       'worktree path already exists: ' + FullPath,
       recRetryWithForce);
     Exit;
@@ -1349,7 +1360,7 @@ begin
     { S1 安全：校验路径仍在托管目录内 }
     if not IsPathInManagedBase(APath) then
     begin
-      AFailed := MakeFailed('CreateWorktree',
+      AFailed := MakeFailed(kWorktreeOpCreateWorktree,
         'cow path outside managed base: ' + APath,
         recCheckPermissions);
       if DirectoryExists(APath) then
@@ -1364,7 +1375,7 @@ begin
       Out := GitRunIn(GitExecutablePath, ['checkout', ARef], APath);
       if Out.ExitCode <> 0 then
       begin
-        AFailed := MakeFailed('CreateWorktree',
+        AFailed := MakeFailed(kWorktreeOpCreateWorktree,
           'git checkout ' + ARef + ' failed: ' + Out.Stderr, recVerifyRef);
         if DirectoryExists(APath) then
           RemoveAll(APath);
@@ -1396,7 +1407,7 @@ begin
   except
     on E: Exception do
     begin
-      AFailed := MakeFailed('CreateWorktree',
+      AFailed := MakeFailed(kWorktreeOpCreateWorktree,
         'cow unexpected error: ' + E.Message, recNone);
       if DirectoryExists(FullPath) then
         RemoveAll(FullPath);
@@ -1424,13 +1435,13 @@ begin
 
   if AName = '' then
   begin
-    AFailed := MakeFailed('CreateWorktree', 'worktree name required', recNone);
+    AFailed := MakeFailed(kWorktreeOpCreateWorktree, 'worktree name required', recNone);
     Exit;
   end;
 
   if FRepo = nil then
   begin
-    AFailed := MakeFailed('CreateWorktree', 'repository not attached',
+    AFailed := MakeFailed(kWorktreeOpCreateWorktree, 'repository not attached',
       recAttachFirst);
     Exit;
   end;
@@ -1440,7 +1451,7 @@ begin
     try
       FWtExt := FRepo as IGitWorktreeExt;
     except
-      AFailed := MakeFailed('CreateWorktree',
+      AFailed := MakeFailed(kWorktreeOpCreateWorktree,
         'IGitWorktreeExt not available (libgit2 worktree support missing)',
         recRegisterLifecycle);
       Exit;
@@ -1458,21 +1469,21 @@ begin
   { S2 跨进程锁：序列化 CreateWorktree，防并发碰撞 }
   if not AcquireLock(LockFile) then
   begin
-    AFailed := MakeFailed('CreateWorktree',
+    AFailed := MakeFailed(kWorktreeOpCreateWorktree,
       'failed to acquire worktree lock (another process may be creating worktrees)',
       recRetryWithForce);
     Exit;
   end;
   try
     { S7 CancelToken：碰撞解析前检查 }
-    if CheckCancelled('CreateWorktree', AFailed) then
+    if CheckCancelled(kWorktreeOpCreateWorktree, AFailed) then
       Exit;
 
     { S6 碰撞解析（lock 内 double-check） }
     ResolvedName := ResolveName(AName);
 
     { S7 CancelToken：materialize 前检查 }
-    if CheckCancelled('CreateWorktree', AFailed) then
+    if CheckCancelled(kWorktreeOpCreateWorktree, AFailed) then
     begin
       CleanupAfterCancel(ResolvedName, '');
       Exit;
@@ -1486,7 +1497,7 @@ begin
       Result := MaterializeCow(ResolvedName, ARef, APath, ABaseRef, AFailed)
     else
     begin
-      AFailed := MakeFailed('CreateWorktree',
+      AFailed := MakeFailed(kWorktreeOpCreateWorktree,
         'unknown materializer: ' + Mat + ' (expected: linked|copy|cow|auto)',
         recNone);
       Exit;
@@ -1508,7 +1519,7 @@ begin
       Entry.CreatorPid := CurrentPid;  { S14 liveness guard }
       if (FStore = nil) or (not FStore.Upsert(Entry)) then
       begin
-        AFailed := MakeFailed('CreateWorktree',
+        AFailed := MakeFailed(kWorktreeOpCreateWorktree,
           'registry upsert failed for ' + ResolvedName + ' (fail-closed: no unregistered tree left)',
           recRetryWithForce);
         if FStore <> nil then
@@ -1537,7 +1548,7 @@ begin
 
     { S7 post-cancel 检测：materialize 成功但 token 已 trip
       对照 grok post-builder cancel 检测：builder 返回 Ok 但 token 已 trip 仍清理 }
-    if CheckCancelled('CreateWorktree', AFailed) then
+    if CheckCancelled(kWorktreeOpCreateWorktree, AFailed) then
     begin
       FStore.LogEvent('WARN', 'CREATE_CANCELLED', ResolvedName,
         'post-materialize cancel; cleaned up');
@@ -1736,7 +1747,7 @@ begin
     else
     begin
       { merge-file 错误（>1） }
-      AFailed := MakeFailed('Apply',
+      AFailed := MakeFailed(kWorktreeOpApply,
         'three-way merge-file failed for ' + FilePath + ': ' + MergeOut.Stderr,
         recNone);
       { 清理临时文件 }
@@ -1760,7 +1771,7 @@ begin
 
   if ConflictCount > 0 then
   begin
-    AFailed.Op := 'Apply';
+    AFailed.Op := kWorktreeOpApply;
     AFailed.Error := 'three-way merge completed with ' +
       IntToStr(ConflictCount) + ' conflict(s)';
     AFailed.Recovery := recResolveConflicts;
@@ -1783,7 +1794,7 @@ begin
 
   if AId = '' then
   begin
-    AFailed := MakeFailed('RemoveWorktree', 'worktree id required', recNone);
+    AFailed := MakeFailed(kWorktreeOpRemoveWorktree, 'worktree id required', recNone);
     Exit;
   end;
 
@@ -1793,7 +1804,7 @@ begin
     try
       FWtExt := FRepo as IGitWorktreeExt;
     except
-      AFailed := MakeFailed('RemoveWorktree',
+      AFailed := MakeFailed(kWorktreeOpRemoveWorktree,
         'IGitWorktreeExt not available', recRegisterLifecycle);
       FStore.LogEvent('ERROR', 'REMOVE_ERROR', AId, AFailed.Error);
       Exit;
@@ -1803,14 +1814,14 @@ begin
   { S2 跨进程锁：序列化 RemoveWorktree }
   if not AcquireLock(LockFile) then
   begin
-    AFailed := MakeFailed('RemoveWorktree',
+    AFailed := MakeFailed(kWorktreeOpRemoveWorktree,
       'failed to acquire worktree lock', recRetryWithForce);
     FStore.LogEvent('ERROR', 'REMOVE_ERROR', AId, AFailed.Error);
     Exit;
   end;
   try
     { S7 CancelToken：删除前检查 }
-    if CheckCancelled('RemoveWorktree', AFailed) then
+    if CheckCancelled(kWorktreeOpRemoveWorktree, AFailed) then
     begin
       FStore.LogEvent('WARN', 'REMOVE_CANCELLED', AId, AFailed.Error);
       Exit;
@@ -1821,7 +1832,7 @@ begin
     { S1 安全：路径逃逸防护 }
     if not IsPathInManagedBase(WtPath) then
     begin
-      AFailed := MakeFailed('RemoveWorktree',
+      AFailed := MakeFailed(kWorktreeOpRemoveWorktree,
         'worktree path escapes managed directory: ' + WtPath,
         recCheckPermissions);
       FStore.LogEvent('ERROR', 'REMOVE_ERROR', AId, AFailed.Error);
@@ -1843,7 +1854,7 @@ begin
           { Level 3: git CLI --force 兜底 }
           if not RemoveWithGitForce(AId) then
           begin
-            AFailed := MakeFailed('RemoveWorktree',
+            AFailed := MakeFailed(kWorktreeOpRemoveWorktree,
               'failed to remove worktree after 3-level fallback: ' + WtPath,
               recRetryWithForce);
             FStore.LogEvent('ERROR', 'REMOVE_ERROR', AId, AFailed.Error);
@@ -1917,14 +1928,14 @@ begin
   { S28 进程内线程安全：Apply 与并发 Remove/GC 竞争需加锁 }
   if not AcquireLock(LockFile) then
   begin
-    AFailed := MakeFailed('Apply',
+    AFailed := MakeFailed(kWorktreeOpApply,
       'failed to acquire worktree lock', recRetryWithForce);
     FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
     Exit;
   end;
   try
     { S7 CancelToken：Apply 前检查 }
-    if CheckCancelled('Apply', AFailed) then
+    if CheckCancelled(kWorktreeOpApply, AFailed) then
     begin
       FStore.LogEvent('WARN', 'APPLY_CANCELLED', FActiveName, AFailed.Error);
       Exit;
@@ -1939,7 +1950,7 @@ begin
           try
             FWtExt := FRepo as IGitWorktreeExt;
           except
-            AFailed := MakeFailed('Apply',
+            AFailed := MakeFailed(kWorktreeOpApply,
               'IGitWorktreeExt not available', recRegisterLifecycle);
             FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
             Exit;
@@ -1955,17 +1966,17 @@ begin
           begin
             { S3 结构化：冲突时 recResolveConflicts，父编排层可驱动交互 }
             if Pos('conflict', LowerCase(E.Message)) > 0 then
-              AFailed := MakeFailed('Apply',
+              AFailed := MakeFailed(kWorktreeOpApply,
                 'L1 commit failed (conflicts): ' + E.Message,
                 recResolveConflicts)
             else
-              AFailed := MakeFailed('Apply',
+              AFailed := MakeFailed(kWorktreeOpApply,
                 'L1 commit failed: ' + E.Message, recNone);
             FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
           end;
           on E: Exception do
           begin
-            AFailed := MakeFailed('Apply',
+            AFailed := MakeFailed(kWorktreeOpApply,
               'L1 commit unexpected error: ' + E.Message, recNone);
             FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
           end;
@@ -1979,7 +1990,7 @@ begin
           用 git CLI（git diff），与 copy/cow/remove 的 git CLI 路径一致 }
         if FActivePath = '' then
         begin
-          AFailed := MakeFailed('Apply',
+          AFailed := MakeFailed(kWorktreeOpApply,
             'L2 patch requires active worktree (Bind first)', recAttachFirst);
           FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
           Exit;
@@ -1988,14 +1999,14 @@ begin
           ['diff', FActiveBaseRef, 'HEAD'], FActivePath);
         if Out.ExitCode <> 0 then
         begin
-          AFailed := MakeFailed('Apply',
+          AFailed := MakeFailed(kWorktreeOpApply,
             'L2 git diff failed: ' + Out.Stderr, recVerifyRef);
           FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
           Exit;
         end;
         if Out.Stdout = '' then
         begin
-          AFailed := MakeFailed('Apply',
+          AFailed := MakeFailed(kWorktreeOpApply,
             'L2 patch empty (no changes since base_ref)', recNone);
           FStore.LogEvent('WARN', 'APPLY_EMPTY', FActiveName, '');
           Exit;
@@ -2015,7 +2026,7 @@ begin
       begin
         { L3 dirty 默认关（D26）
           S3 结构化：recEnableDirty 提示用户如何启用 }
-        AFailed := MakeFailed('Apply',
+        AFailed := MakeFailed(kWorktreeOpApply,
           'L3 dirty mode disabled by default (D26)',
           recEnableDirty);
         FStore.LogEvent('WARN', 'APPLY_DIRTY_DISABLED', FActiveName, '');
@@ -2032,14 +2043,14 @@ begin
           4. 冲突填 AFailed.Conflicts + recResolveConflicts }
         if FActivePath = '' then
         begin
-          AFailed := MakeFailed('Apply',
+          AFailed := MakeFailed(kWorktreeOpApply,
             'three-way merge requires active worktree (Bind first)', recAttachFirst);
           FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
           Exit;
         end;
         if FActiveBaseRef = '' then
         begin
-          AFailed := MakeFailed('Apply',
+          AFailed := MakeFailed(kWorktreeOpApply,
             'three-way merge requires base_ref (CreateWorktree sets it)', recVerifyRef);
           FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
           Exit;
@@ -2048,14 +2059,14 @@ begin
           ['diff', '--name-only', FActiveBaseRef, 'HEAD'], FActivePath);
         if Out.ExitCode <> 0 then
         begin
-          AFailed := MakeFailed('Apply',
+          AFailed := MakeFailed(kWorktreeOpApply,
             'three-way: git diff --name-only failed: ' + Out.Stderr, recVerifyRef);
           FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
           Exit;
         end;
         if Out.Stdout = '' then
         begin
-          AFailed := MakeFailed('Apply',
+          AFailed := MakeFailed(kWorktreeOpApply,
             'three-way: no changes since base_ref', recNone);
           FStore.LogEvent('WARN', 'APPLY_EMPTY', FActiveName, '');
           Exit;
@@ -2144,21 +2155,21 @@ function TWorktreeLifecycle.AdoptOrphan(const AId: string;
   out AFailed: TWorktreeOpFailed): Boolean;
 begin
   if FExtImpl <> nil then Result := FExtImpl.AdoptOrphan(AId, AFailed)
-  else begin Result := False; AFailed := MakeFailed('AdoptOrphan', 'ext not available', recNone); end;
+  else begin Result := False; AFailed := MakeFailed(kWorktreeOpAdoptOrphan, 'ext not available', recNone); end;
 end;
 
 function TWorktreeLifecycle.SnapshotWorktree(const AId: string;
   out AFailed: TWorktreeOpFailed): Boolean;
 begin
   if FExtImpl <> nil then Result := FExtImpl.SnapshotWorktree(AId, AFailed)
-  else begin Result := False; AFailed := MakeFailed('SnapshotWorktree', 'ext not available', recNone); end;
+  else begin Result := False; AFailed := MakeFailed(kWorktreeOpSnapshotWorktree, 'ext not available', recNone); end;
 end;
 
 function TWorktreeLifecycle.RehydrateFromSnapshot(const AId: string;
   out AFailed: TWorktreeOpFailed): Boolean;
 begin
   if FExtImpl <> nil then Result := FExtImpl.RehydrateFromSnapshot(AId, AFailed)
-  else begin Result := False; AFailed := MakeFailed('RehydrateFromSnapshot', 'ext not available', recNone); end;
+  else begin Result := False; AFailed := MakeFailed(kWorktreeOpRehydrateFromSnapshot, 'ext not available', recNone); end;
 end;
 
 end.

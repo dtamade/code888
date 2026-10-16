@@ -11,6 +11,14 @@ interface
 uses
   code888.config;
 
+const
+  { R827：daemon 错误行前缀（唯一文本环：本单元 9 腿 WriteLn(StdErr,...)
+    同词消费 + 门测同词钉住，改词即红）。 }
+  kServerDaemonErrPrefix = 'error: server daemon ';
+
+{ 单源错误行文面：kServerDaemonErrPrefix + AMsg（daemon 9 腿生产同调）。 }
+function ServerDaemonErrText(const AMsg: string): string;
+
 function CliServerLsp(const ARest: array of string; ACfg: TConfig;
   LspStdio, ToolsWanted: Boolean): Integer;
 function CliServerDaemon(const ARest: array of string; ACfg: TConfig;
@@ -31,6 +39,11 @@ uses
   code888.cli.parse,
   code888.cli.support,
   code888.tools.exec;
+
+function ServerDaemonErrText(const AMsg: string): string;
+begin
+  Result := kServerDaemonErrPrefix + AMsg;
+end;
 
 function CliServerLsp(const ARest: array of string; ACfg: TConfig;
   LspStdio, ToolsWanted: Boolean): Integer;
@@ -72,13 +85,13 @@ begin
   DToken := '';
   if not ParseServerDaemonOptions(ARest, DAddr, DPort, DUds, DErr) then
   begin
-    WriteLn(StdErr, 'error: server daemon ', DErr);
+    WriteLn(StdErr, ServerDaemonErrText(DErr));
     Exit(1);
   end;
   { R3 L2 出站 link：flag > env > 缺席（缺席即只入站，行为与旧版一致）。 }
   if not ParseRelayOutboundOptions(ARest, DHubUrl, DHubTicket, DTenant, DErr) then
   begin
-    WriteLn(StdErr, 'error: server daemon ', DErr);
+    WriteLn(StdErr, ServerDaemonErrText(DErr));
     Exit(1);
   end;
   DRelay := ResolveRelayOutbound(DHubUrl, DHubTicket, DTenant);
@@ -114,16 +127,16 @@ begin
     if not DExecOk then
     begin
       { E-series T-E4：拒因走 tools.exec 单源（含缺省注）。 }
-      WriteLn(StdErr, 'error: server daemon ' +
-        ExecLimitDeniedReason('mem', DExecMem, True));
+      WriteLn(StdErr, ServerDaemonErrText(
+        ExecLimitDeniedReason('mem', DExecMem, True)));
       Exit(3);
     end;
     DExecCpu := ACfg.GetInt('tools.exec_cpu_limit_s', 0);
     ExecCpuSResolve(DExecCpu, DExecOk);
     if not DExecOk then
     begin
-      WriteLn(StdErr, 'error: server daemon ' +
-        ExecLimitDeniedReason('cpu', DExecCpu, True));
+      WriteLn(StdErr, ServerDaemonErrText(
+        ExecLimitDeniedReason('cpu', DExecCpu, True)));
       Exit(3);
     end;
     { E-series T-E9：CPU 配额启动门（0=关；界外 fail-closed；
@@ -132,8 +145,8 @@ begin
     ExecCpuQuotaPctResolve(DQuota, DQuotaOk);
     if not DQuotaOk then
     begin
-      WriteLn(StdErr, 'error: server daemon ' +
-        ExecLimitDeniedReason('quota', DQuota, True));
+      WriteLn(StdErr, ServerDaemonErrText(
+        ExecLimitDeniedReason('quota', DQuota, True)));
       Exit(3);
     end;
     { F-B：子进程 OOM 分数启动门（0=继承；界外 fail-closed；
@@ -142,16 +155,16 @@ begin
     ExecOomScoreAdjResolve(DOom, DOomOk);
     if not DOomOk then
     begin
-      WriteLn(StdErr, 'error: server daemon ' +
-        ExecLimitDeniedReason('oom', DOom, True));
+      WriteLn(StdErr, ServerDaemonErrText(
+        ExecLimitDeniedReason('oom', DOom, True)));
       Exit(3);
     end;
     { E-series T-E6：writable 条目上限 64（空=仅逻辑根；超限 fail-closed）。 }
     DWritable := ACfg.GetStrArray('tools.sandbox_writable');
     if not SandboxWritableCountOk(Length(DWritable)) then
     begin
-      WriteLn(StdErr, 'error: server daemon tools.sandbox_writable too many ' +
-        '(want <=64 entries): ' + IntToStr(Length(DWritable)));
+      WriteLn(StdErr, ServerDaemonErrText('tools.sandbox_writable too many ' +
+        '(want <=64 entries): ' + IntToStr(Length(DWritable))));
       Exit(3);
     end;
   end;
@@ -174,7 +187,7 @@ begin
   begin
     if Trim(DToken) = '' then
     begin
-      WriteLn(StdErr, 'error: server daemon refusing non-loopback without token');
+      WriteLn(StdErr, ServerDaemonErrText('refusing non-loopback without token'));
       Exit(1);
     end;
     WriteLn(StdErr, 'code888 daemon: listening non-loopback ' + DAddr +
@@ -190,8 +203,8 @@ begin
         PermGroupExec or PermOtherRead or PermOtherWrite or
         PermOtherExec)) <> 0 then
       begin
-        WriteLn(StdErr, 'error: server daemon --uds directory must be ' +
-          '0700 (chmod 0700 ' + DDir + ')');
+        WriteLn(StdErr, ServerDaemonErrText('--uds directory must be ' +
+          '0700 (chmod 0700 ' + DDir + ')'));
         Exit(1);
       end;
     end;

@@ -441,7 +441,9 @@
 
 ---
 
-**现行口径（2026-10-14，GW-series 收敛）**：`make test-provider` → `test_provider` 236 通过 + `test_mapper_extend` 5 通过（0 失败 0 跳过；`grep -c T.Test(` 236/5 对齐；历史 214/3 为 2026-10-09 时点值，GW-series +11+2 后更新）。下表 55 为 Phase 0 focused-gate 规范矩阵（TC-* 命名），非 `T.Test(` 注册数；现行 236 含 T2/P0/D4/K69/K70/K74/B8/R3/R4/route/sampling/GW-T1/T4/T5/T6 增量，`test_provider.lpr` 注册段可查。
+> **R823 路由未知 provider 拒收文面单源（2026-10-16）**：`test_provider` 225→226（+1 `R823 routing unknown provider single-source`：前缀叶常量全串钉住 + `BindVariant`/`AddLocalModel` 六参两真路同词等值；failing-first 红转绿；wire 零变）。
+
+**现行口径（2026-10-17 合流树实跑）**：`make test-provider` → `test_provider` 237 通过 + `test_mapper_extend` 5 通过（0 失败 0 跳过；2026-10-17 合流树实跑 237/0/0 + 5/0/0，见 round-835-merged-suites.log；`grep -c T.Test(` 237/5 对齐；226/3 为 R823 时点值（round-823-provider.log/round-823-mapper.log）；225 为 R-T1 时点值（round-55-verify.log/round-55-mapper.log）；236/5 为 GW-series 后、R823 前时点值；225 为 R-T1 时点值，214 为 2026-10-09 时点值，212 为 2026-10-06 时点值）。下表 55 为 Phase 0 focused-gate 规范矩阵（TC-* 命名），非 `T.Test(` 注册数；现行 237 含 T2/P0/D4/K69/K70/K74/B8/R3/R4/route/sampling/GW-series/R823 增量，`test_provider.lpr` 注册段可查。
 
 ## 测试矩阵
 

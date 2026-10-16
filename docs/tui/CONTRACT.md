@@ -321,9 +321,10 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   `GlobalSearchPhaseText/GlobalSearchVisible`，由后续装配，本刀锁定）。
 - **索引只读经 session 门面（真源不动，W2 单入口）**：`GlobalSearchFetchIds`
   经门面 `ListSessions` 取全量 + 门面 `FtsShouldUseIndex` 达阈值才调
-  门面 `TrySessionFindBrief`（hits 为全量表位置整型透传，会话内消息行号由调用方映射；
+  门面 `CollectSearchMatches`（`GlobalSearchSessionBriefs` 三字段投影，不经 `TrySessionFindBrief`；Y-T2 对称收敛后 `Try` 未达阈亦走真源单快照同谓词同帽，见 session CONTRACT §6.6.2 FH-C）（hits 为全量表位置整型透传，会话内消息行号由调用方映射；
   位置有效性由 `GlobalSearchJumpNode` 原值范围复核保证）。
-- **无索引回退全量扫**：阈值未达/查询非法即返回空数组，调用方回退
+- **无索引回退全量扫**：阈值只选路不抑制结果（Y-T2 对称收敛）：未达阈走真源 meta 直扫、
+  可达阈走索引快照；空参/错参即返回空数组，零命中由调用方回退
   `GlobalSearchFallback`（纯函数：大小写折叠子串、逐消息一行一 hit、
   上限 `FtsCapHits`）；空 query → `gsEmpty` 零 hits。
 - **三态文案**：`gsEmpty→'搜索会话内容 · 输入关键字'` /
@@ -1077,8 +1078,9 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - **展示装配**（`RenderOverlay` 搜索行改一行）：
   树非空时经 `PhaseTextMapped`（树空/nil 委托旧 `PhaseText`）。
 - **数据源纪律**：只走快照口（树 `SearchText` 派生）与 session 门面
-  只读（`GlobalSearchFetchIds` 经门面 `ListSessions`/`TrySessionFindBrief` +
-  门面 `FtsShouldUseIndex` 阈值，未达阈值回退 `Fallback` 全量扫）；不扫目录、不持可写 Session；
+  只读（`GlobalSearchFetchIds` 经门面 `ListSessions`/`CollectSearchMatches` +
+  门面 `FtsShouldUseIndex` 阈值选路：未达阈真源直扫、达阈索引快照；零命中由调用方回退
+  `Fallback` 全量扫）；不扫目录、不持可写 Session；
   索引为派生缓存可删（`SessionIndexDrop`），真源（meta.json）不动。
 - **core 反哺对齐**：全文分词缺面（`FtsTokenize` 为 ASCII 回退，CJK 无词法；
   core `text.search` 仅 `ContainsLowerNeedle/IndexOfFold`，`unicode.segment`
@@ -1869,7 +1871,93 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 - 落点：tui 单模块（src 单文件 udssnap + tests 单文件 loop + tui CONTRACT §47.50 + ROADMAP 链/§8；server/runtime/cli/tools/provider 零改动；core 零改动；corepin 隔离基直编直跑实测，无新 worktree）。
 - 三仓对照择优：沿 §47.29 结论（本刀只收跟随硬错文面残留，不断言新语义，不另立对照）。
-- 门测：`test_loop` 86/0/0（含新增跟随硬错三件 1）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + check-modules/check-duplication/docs-check 绿 + `make code888` 绿 + launch x2（`code888 0.1.0 (phase6)` 双一致）。
+- 门测：`test_loop` 86/0/0（含新增跟随硬错三件 1）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + check-modules/check-duplication/docs-check 绿 + `make code888` 绿 + launch x2（`code888 0.1.0 (phase6)` 双一致；以上为 2026-10-12 落地时点值，现行 `test_agent` 138/0/0（R58 round-58-verify.log）+ tui `test_session` 227/0/0（R62 round-62-verify.log），`test_loop` 86 零变）。
+---
+
+## 47.51 R720 开仓失败文案单源（2026-10-15；§47.50 后追加，只增不改旧节）
+
+> 范围：`tui.runtimeport` DiffQuery 开仓抛错/空柄两处 `'open failed: '+LRepoPath` 手写，改词须两改。收敛：立本单元 `kPortOpenFailedPrefix` 叶常量唯一文本环 + `PortOpenFailedText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 loop 直测一腿（`test_loop` 86→87：纯面全串钉住；真路需 git 仓开仓失败面，文面由纯面覆盖；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：tui 单模块（src 单文件 runtimeport + tests 单文件 loop + tui CONTRACT §47.51 + focused-gate R720 注记；server/runtime/cli/tools/provider 零改动；core 零改动）。
+- 门测：`test_loop` 87/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 47.52 R721 非仓文案单源（2026-10-15；§47.51 后追加，只增不改旧节）
+
+> 范围：`tui.runtimeport.cells` WorkspaceRefresh 双腿 `'not a git repository: '+ARoot` 手写（bound_worktree 非仓一腿 + bound_main 非仓一腿），改词须两改。收敛：立本单元 `kCellNotGitPrefix` 叶常量唯一文本环 + `CellNotGitRepoText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 loop 直测一腿（`test_loop` 87→88：纯面全串钉住；真路需非仓根，文面由纯面覆盖；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：tui 单模块（src 单文件 runtimeport.cells + tests 单文件 loop + tui CONTRACT §47.52 + focused-gate R721 注记；server/runtime/cli/tools/protocol/provider 零改动；core 零改动）。
+- 门测：`test_loop` 88/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 47.53 R722 复核 diff 失败文案单源（2026-10-15；§47.52 后追加，只增不改旧节）
+
+> 范围：`tui.session.view.review` SessionViewReviewDiscover 双腿 `'diff failed: '+QErr` 手写（HOOK-THROW 直败一腿 + QOk 假分支一腿），改词须两改。收敛：立本单元 `kReviewDiffFailedPrefix` 叶常量唯一文本环 + `ReviewDiffFailedText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 loop 直测一腿（`test_loop` 88→89：纯面全串钉住；真路需 hook 抛错/QOk 假面，文面由纯面覆盖；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：tui 单模块（src 单文件 session.view.review + tests 单文件 loop + tui CONTRACT §47.53 + focused-gate R722 注记；server/runtime/cli/tools/protocol/provider 零改动；core 零改动）。
+- 门测：`test_loop` 89/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 47.54 R724 复核非仓裸文案单源（2026-10-15；§47.53 后追加，只增不改旧节）
+
+> 范围：`tui.session.view.review` SessionViewReviewDiscover 双腿 `'not a git repository'` 裸手写（无 Reader 一腿 + QOk 假分支一腿），改词须两改。收敛：立本单元 `kReviewNotGitText` 叶常量唯一文本环 + `ReviewNotGitText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 loop 直测一腿（`test_loop` 89→90：纯面全串钉住；真路需无 Reader/QOk 假面，文面由纯面覆盖；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：tui 单模块（src 单文件 session.view.review + tests 单文件 loop + tui CONTRACT §47.54 + focused-gate R724 注记；server/runtime/cli/tools/protocol/provider 零改动；core 零改动）。
+- 门测：`test_loop` 90/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 47.55 R725 hook 抛错前缀单源（2026-10-15；§47.54 后追加，只增不改旧节）
+
+> 范围：`tui.session.view.review` 双腿 `'HOOK-THROW:'+E.Message` 手写（Discover 查询抛错一腿 + Decide 恢复抛错一腿），改词须两改。收敛：立本单元 `kReviewHookThrowPrefix` 叶常量唯一文本环 + `ReviewHookThrowText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 判据 `Pos` 同词改直引前缀 + 门测 loop 直测一腿（`test_loop` 90→91：纯面全串钉住；真路需 hook 抛错面，文面由纯面覆盖；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：tui 单模块（src 单文件 session.view.review + tests 单文件 loop + tui CONTRACT §47.55 + focused-gate R725 注记；server/runtime/cli/tools/protocol/provider 零改动；core 零改动）。
+- 门测：`test_loop` 91/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 47.56 R729 会话接受前缀单源（2026-10-15；§47.55 后追加，只增不改旧节）
+
+> 范围：`tui.session.view.review` 双腿 `'session-accepted'` 共享前缀手写（Hint 裸一腿 + Discover 跳过后缀一腿），改词须两改。收敛：立本单元 `kReviewSessionAcceptedText` 叶常量唯一文本环 + `ReviewSessionAcceptedSkippedText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 loop 直测一腿（`test_loop` 91→92：纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：tui 单模块（src 单文件 session.view.review + tests 单文件 loop + tui CONTRACT §47.56 + focused-gate R729 注记；server/runtime/cli/tools/protocol/provider 零改动；core 零改动）。
+- 门测：`test_loop` 92/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 47.57 R730 恢复失败前缀单源（2026-10-15；§47.56 后追加，只增不改旧节）
+
+> 范围：`tui.session.view.review` Decide 双腿 `'restore failed: '+…` 手写（桥不可用一腿 + RErr 回注一腿），改词须两改。收敛：立本单元 `kReviewRestoreFailedPrefix` 叶常量唯一文本环 + `ReviewRestoreFailedText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 loop 直测一腿（`test_loop` 92→93：纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：tui 单模块（src 单文件 session.view.review + tests 单文件 loop + tui CONTRACT §47.57 + focused-gate R730 注记；server/runtime/cli/tools/protocol/provider 零改动；core 零改动）。
+- 门测：`test_loop` 93/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 47.58 R731 工作区不可用态单源（2026-10-15；§47.57 后追加，只增不改旧节）
+
+> 范围：`tui.runtimeport.cells` 八腿 `'unavailable'` 手写（ViewToInfo 比较一腿 + 回填一腿 + Refresh 空根/双非仓/三异常共六腿），改词须八改。收敛：立本单元 `kCellWorkspaceUnavailableState` 叶常量唯一文本环，八腿同词消费 + 门测 loop 直测一腿（`test_loop` 93→94：纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：tui 单模块（src 单文件 runtimeport.cells + tests 单文件 loop + tui CONTRACT §47.58 + focused-gate R731 注记；server/runtime/cli/tools/protocol/provider 零改动；core 零改动）。
+- 门测：`test_loop` 94/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 47.59 R732 工作区余三字面单源（2026-10-15；§47.58 后追加，只增不改旧节）
+
+> 范围：`tui.runtimeport.cells` WorkspaceRefresh 余三字面手写（`no logical root` 空根一腿 + `bound_worktree`/`bound_main` 各一腿），改词须三改。收敛：立本单元 `kCellNoLogicalRootText`/`kCellBoundWorktreeState`/`kCellBoundMainState` 三叶常量唯一文本环，三腿同词消费 + 门测 loop 直测一腿（`test_loop` 94→95：三纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：tui 单模块（src 单文件 runtimeport.cells + tests 单文件 loop + tui CONTRACT §47.59 + focused-gate R732 注记；server/runtime/cli/tools/protocol/provider 零改动；core 零改动）。
+- 门测：`test_loop` 95/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 47.60 R750 端口查询四字面单源（2026-10-15；§47.59 后追加，只增不改旧节）
+
+> 范围：`tui.runtimeport` BridgeQueryDiff 四字面手写（`empty work root` 空根一腿 + `discover failed` 一腿 + `not a git repository: ` 前缀一腿 + `diff failed: ` 前缀一腿），改词须四改。收敛：立本单元 `kPortEmptyRootText`/`kPortDiscoverFailedText` 双叶常量 + `kPortNotGitPrefix`/`kPortDiffFailedPrefix` 双前缀唯一文本环 + `PortEmptyRootText`/`PortDiscoverFailedText`/`PortNotGitText`/`PortDiffFailedText` 四纯函数（同单元内，零新依赖边），四腿同词消费 + 门测 loop 直测一腿（`test_loop` 95→96：四纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：tui 单模块（src 单文件 runtimeport + tests 单文件 loop + tui CONTRACT §47.60 + focused-gate R750 注记；server/runtime/cli/tools/protocol/provider 零改动；core 零改动）。
+- 门测：`test_loop` 96/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 47.61 R756 复核判据补环（2026-10-15；§47.60 后追加，只增不改旧节）
+
+> 范围：`tui.session.view.review` SessionViewReviewDiscover 判据一腿 `Pos('not a git repository', QErr)` 手写（R724 立环时遗漏，生产双腿已同词，判据仍手写），改词须三改。收敛：复用本单元 `kReviewNotGitText` 叶常量（R724 已立，零新依赖边），判据同词消费 + 门测 loop 同腿仍 96/0/0（纯面已钉住；改词即判据+生产三处同红）；wire 零变 + 钉住腿；回归即门。
+
+- 落点：tui 单模块（src 单文件 session.view.review + tests 单文件 loop + tui CONTRACT §47.61 + focused-gate R756 注记；server/runtime/cli/tools/protocol/provider 零改动；core 零改动）。
+- 门测：`test_loop` 96/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
+## 47.62 R757 销毁等待文案单源（2026-10-15；§47.61 后追加，只增不改旧节）
+
+> 范围：`tui.runtimeport` Destroy 双腿 `'destroy_join_timeout_10s: …'` 手写（锁内记因一腿 + 无锁回退一腿，共享整句），改词须两改。收敛：立本单元 `kBridgeDestroyJoinTimeoutText` 叶常量唯一文本环 + `BridgeDestroyJoinTimeoutText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 loop 直测一腿（`test_loop` 96→97：纯面全串钉住）；wire 零变 + 钉住腿（改词即红）；回归即门。
+
+- 落点：tui 单模块（src 单文件 runtimeport + tests 单文件 loop + tui CONTRACT §47.62 + focused-gate R757 注记；server/runtime/cli/tools/protocol/provider 零改动；core 零改动）。
+- 门测：`test_loop` 97/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
+
 ---
 
 ## E1. 文件编辑装配（E-EDITOR2 W1a T1 落地；E-EDITOR 编辑器面接进产品）

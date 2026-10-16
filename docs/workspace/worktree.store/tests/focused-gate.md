@@ -24,7 +24,7 @@
 
 ---
 
-## 2. 契约测试（`make test-worktree-store` 5 条目）
+## 2. 契约测试（`make test-worktree-store` 6 条目）
 
 | 条目 | 钉住内容 | 对应 CONTRACT |
 |------|----------|---------------|
@@ -34,6 +34,36 @@
 | meta and store path | 缺键空串；Set/Get 往返；键共存；路径形状 | §3.5/§2 |
 | touch miss | miss → False | §3.7 |
 | upsert load failure fail-closed | 坏文件 Upsert → False + 文件不被覆空表 | §3.6 |
+
+> **R749 注册表不可读文案单源（2026-10-15）**：`test_worktree_store` 14→15（+1 `registry-unreadable single-source`：纯面全串钉住；wire 零变）。
+
+> **R758 主表 save/lock 文案单源（2026-10-16）**：`test_worktree_store` 15→16（+1 `store-save-lock single-source`：三纯面全串钉住；wire 零变）。
+
+> **R759 主表 aborted 文案单源（2026-10-16）**：`test_worktree_store` 16→17（+1 `store-aborted single-source`：五纯面全串钉住；wire 零变）。
+
+> **R760 kind 编解码双表单源（2026-10-16）**：`test_worktree_store` 17→18（+1 `kind single-source`：五常量全串钉住；wire 零变）。
+
+> **R761 materializer 双腿单源（2026-10-16）**：`test_worktree_store` 18→19（+1 `materializer single-source`：双常量全串钉住；wire 零变）。
+
+> **R762 条目 JSON 键双表同源（2026-10-16）**：`test_worktree_store` 19→20（+1 `entry-keys single-source`：八常量全串钉住；wire 零变）。
+
+> **R763 日志级别十九腿单源（2026-10-16）**：`test_worktree_store` 20→21（+1 `log-level single-source`：双常量+双纯面全串钉住；wire 零变）。
+
+> **R764 注册表 version/worktrees 键双表同源（2026-10-16）**：`test_worktree_store` 21→22（+1 `store-keys single-source`：双常量全串钉住；wire 零变）。
+
+> **R765 操作名五叶单源（2026-10-16）**：`test_worktree_store` 22→23（+1 `op-names single-source`：五常量全串钉住；wire 零变）。
+
+> **R766 事件名十三叶单源（2026-10-16）**：`test_worktree_store` 23→24（+1 `event-names single-source`：十三常量全串钉住；wire 零变）。
+
+> **R767 路径段六叶单源（2026-10-16）**：`test_worktree_store` 24→25（+1 `path-names single-source`：六常量全串钉住；wire 零变）。
+
+> **R768 日志键与明细前缀单源（2026-10-16）**：`test_worktree_store` 25→26（+1 `log-detail single-source`：八常量全串钉住；wire 零变）。
+
+> **R769 元明细前缀五叶单源（2026-10-16）**：`test_worktree_store` 26→27（+1 `meta-detail single-source`：五常量全串钉住；wire 零变）。
+
+> **R770 校验名与明细片段单源（2026-10-16）**：`test_worktree_store` 27→28（+1 `validation-detail single-source`：六常量全串钉住；wire 零变）。
+
+> **口径注记**：上表 6 = 本门测**规范条目**（设计态；“5 条目”为历史笔误，本轮纠正）；实现态执行 = `tests/workspace/worktree.store/test_worktree_store.lpr`（2026-10-16 `grep -c T.Test(` 复验 28（R770 后现行；2026-10-15 旧值 14）；2026-10-16 实跑 `build/bin/test_worktree_store` 28/0/0（round-834-accept-testfull.log；须 `export NEXTPAS_CORE=...`，缺席则 2 stress 腿 fail-closed 红；14/0/0 见 round-60-verify.log）；CRUD/集成由 `test_worktree` 覆盖，此处只钉契约缝隙；实测以 `make test-worktree-store` 为准）。两者不混算。
 
 ---
 

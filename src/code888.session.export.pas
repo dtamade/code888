@@ -76,10 +76,21 @@ function SplitExportLines(const S: string): TStringArray;
 
 { 全量导出。ASanitize=True 默认（fail-closed 向安全）；
   ADestination=edLink 先过三态门（恒拒，理由见 ShareLinkAllowed）。
-  成功 → AJson 为导出文档；失败 → False + AErr（会话缺失/坏行/超限）。 }
+  成功 → AJson 为导出文档；失败 → False + AErr（会话缺失/坏行/超限）。
+  Y-T1：薄转发至 ExportSessionToJsonPaged（afterSeq=0/limit<=0 即全量），
+  信封加法 total/more/next_seq（旧调用方按子串/解析兼容）。 }
 function ExportSessionToJson(const AHome, ASessId: string;
   ASanitize: Boolean; ADestination: TExportDestination;
   AMode: TShareMode; out AJson, AErr: string): Boolean;
+{ Y-T1 导出 keyset 分页（加法）：afterSeq/limit keyset + events_count/total/more/next_seq 信封；
+  limit<=0 即全量（afterSeq 之后全取）；全量单遍流式扫描全校验，
+  分页两阶段（total 经 CountEventLinesOnDisk 探 + 页满即停真早停，
+  仅页内行校验）；8MB 分段 guard；坏行 fail-closed 无半文档（分页仅页内行）；
+  空 WAL 回退内存快照；destination 恒 'file'（link 由旧入口三态门前置拒绝）。 }
+function ExportSessionToJsonPaged(const AHome, ASessId: string;
+  ASanitize: Boolean; AAfterSeq: Int64; ALimit: Integer;
+  out ANextSeq: Int64; out AMore: Boolean; out ATotal: Integer;
+  out AJson, AErr: string): Boolean;
 { P2-151 导出错误三元单源（ExportSessionToJson + SessionToolNames + SessionMessageTexts 三函数各 invalid/not-found/unreadable 一腿共九处手写，改词须九改；
   此处叶常量三前缀唯一文本环 + 三纯函数，九腿同词消费，门测同词钉住）。
   P2-152 导出残留六件单源（share-link/read/too-large/corrupt/tool-extract/msg-extract 六腿各一处手写，改词须六改；
@@ -93,6 +104,10 @@ function ExportTooLargeText(const ASessId: string): string; inline;
 function ExportCorruptText(const ASessId: string): string; inline;
 function ExportToolNamesFailedText(const ASessId: string): string; inline;
 function ExportMsgTextsFailedText(const ASessId: string): string; inline;
+{ Y-T2 导出错误文案谓词单源（cli ExportErrToExit 与 server HandleSessionExport
+  同词消费，子串判定收口于此；改前缀即两端同红，门测定住）。 }
+function ExportErrIsRefused(const AErr: string): Boolean; inline;
+function ExportErrIsNotFound(const AErr: string): Boolean; inline;
 
 { F-series Wave 2: 双会话比较底座（结构 tool 名序列 + 文本消息序列双面；
   任一提取失败即 False + AErr，无半输出；消息轨为内存窗口径 2000，与 meta 同口径）。 }
@@ -199,6 +214,17 @@ begin
   Result := kExportMsgTextsPrefix + ASessId;
 end;
 
+{ Y-T2 导出错误文案谓词单源实现（与 kExport* 前缀同词；改前缀即两端同红）。 }
+function ExportErrIsRefused(const AErr: string): Boolean; inline;
+begin
+  Result := Pos('refused', AErr) > 0;
+end;
+
+function ExportErrIsNotFound(const AErr: string): Boolean; inline;
+begin
+  Result := Pos('not found', AErr) > 0;
+end;
+
 { P2-153 share 名称/理由叶常量唯一文本环（三名 + 归一双因 + 未知前后缀 + link 三因共十件；
   ShareModeName 三腿 + ResolveShareMode 三腿 + ShareLinkAllowed 三腿共九腿同词消费，门测同词钉住；
   ParseShareMode 比对腿为匹配非生产，保持字面直比，另刀再议）。 }
@@ -235,9 +261,9 @@ var
 begin
   Result := True;
   L := LowerCase(Trim(S));
-  if L = 'manual' then AMode := smManual
-  else if L = 'auto' then AMode := smAuto
-  else if L = 'disabled' then AMode := smDisabled
+  if L = kShareModeManual then AMode := smManual
+  else if L = kShareModeAuto then AMode := smAuto
+  else if L = kShareModeDisabled then AMode := smDisabled
   else Result := False;
 end;
 
@@ -650,32 +676,50 @@ begin
   Result := SplitSessionLines(S);
 end;
 
-function ExportSessionToJson(const AHome, ASessId: string;
-  ASanitize: Boolean; ADestination: TExportDestination;
-  AMode: TShareMode; out AJson, AErr: string): Boolean;
+{ Y-T1 导出 keyset 分页实现：全量（limit<=0）WAL 单遍流式扫描
+  （ScanFileLines），非空行逐行 TryJsonParse 校验（任一坏行
+  fail-closed，保持旧全量语义）；分页（limit>0）两阶段——Phase 1 经
+  CountEventLinesOnDisk 探 total（复用 core 单源计数；0 且文件存在
+  为空/错歧义，回退旧单遍全扫），Phase 2 流式到页满即 Break 真早停
+  （跳行只判空行边界不解析，仅页内行 TryJsonParse 校验，页外坏行
+  不 fail 页——页完整性 + total 计数为分页保证，整文件完整性仍由
+  全量路径保证）；8MB 分段 guard 按实际读取字节累积；
+  空 WAL（无文件/零非空行）回退内存快照分页；无半文档（失败即 AJson=''）。 }
+function ExportSessionToJsonPaged(const AHome, ASessId: string;
+  ASanitize: Boolean; AAfterSeq: Int64; ALimit: Integer;
+  out ANextSeq: Int64; out AMore: Boolean; out ATotal: Integer;
+  out AJson, AErr: string): Boolean;
 var
   Sess: TSession;
-  LinkReason: string;
-  Body, Line: string;
-  Lines: TStringArray;
-  I, Total, NRed, LRed: Integer;
+  EffAfter: Int64;
+  EffLimit: Integer;
+  WalPath, RawLine, Line: string;
+  Scanner: IScanner;
   Doc: IJsonDocument;
+  Page: TStringArray;
+  PageN, TotalN, NRed, LRed, I, SnapN, EvIdx, Seq: Integer;
+  ProbeTotal: Integer;
+  UseEarlyStop: Boolean;
+  PageCount: Integer;
+  AccBytes: Int64;
   B: IJsonBuilder;
   Ev: TEvent;
-  SnapN, EvIdx: Integer;
-  HasWAL: Boolean;
+  UseSnap: Boolean;
 begin
   Result := False;
   AJson := '';
   AErr := '';
-  if ADestination = edLink then
-  begin
-    if not ShareLinkAllowed(AMode, LinkReason) then
-    begin
-      AErr := ExportShareLinkRefusedText(LinkReason);
-      Exit;
-    end;
-  end;
+  if AAfterSeq < 0 then
+    EffAfter := 0
+  else
+    EffAfter := AAfterSeq;
+  ANextSeq := EffAfter;
+  AMore := False;
+  ATotal := 0;
+  if ALimit <= 0 then
+    EffLimit := 0
+  else
+    EffLimit := ALimit;
   try
     RequireValidSessionId(ASessId, 'export');
   except
@@ -700,26 +744,155 @@ begin
     end;
   end;
   try
-    try
-      if not Exists(PathJoin2(Sess.PersistDir, 'events.jsonl')) then
-        Body := ''
-      else
-        Body := ReadFileText(PathJoin2(Sess.PersistDir, 'events.jsonl'));
-    except
-      on E: Exception do
+    WalPath := PathJoin2(Sess.PersistDir, 'events.jsonl');
+    UseSnap := not Exists(WalPath);
+    Page := nil;
+    PageN := 0;
+    TotalN := 0;
+    NRed := 0;
+    AccBytes := 0;
+    if not UseSnap then
+    begin
+      ProbeTotal := 0;
+      UseEarlyStop := EffLimit > 0;
+      { Phase 1：total 经 core 单源计数（非空行口径，与旧 TotalN 同义；
+        fail-open：错/竞态给 0）。 }
+      if UseEarlyStop then
+        ProbeTotal := CountEventLinesOnDisk(AHome, Sess.WorkspaceKey, Sess.Id);
+      if UseEarlyStop and (ProbeTotal > 0) then
       begin
-        AErr := ExportReadFailedText(ASessId);
-        Exit;
+        { Phase 2：真早停流（页满即 Break，不读到 EOF；跳行只判空行
+          边界不解析；仅页内行 TryJsonParse 校验 fail-closed，页外坏行
+          不 fail 页）。 }
+        TotalN := ProbeTotal;
+        try
+          Scanner := ScanFileLines(WalPath);
+        except
+          on E: Exception do
+          begin
+            AErr := ExportReadFailedText(ASessId);
+            Exit;
+          end;
+        end;
+        try
+          Seq := 0;
+          while Scanner.Scan do
+          begin
+            RawLine := Scanner.Text;
+            AccBytes := AccBytes + Int64(Length(RawLine)) + 1;
+            if AccBytes > Int64(EXPORT_MAX_BYTES) then
+            begin
+              AErr := ExportTooLargeText(ASessId);
+              Exit;
+            end;
+            Line := Trim(RawLine);
+            if Line = '' then
+              Continue;
+            Inc(Seq);
+            { 追加竞态：扫到比 probe 更多非空行时 total 跟涨 }
+            if Seq > TotalN then
+              TotalN := Seq;
+            if Int64(Seq) <= EffAfter then
+              Continue;
+            if PageN >= EffLimit then
+              Break;
+            if not TryJsonParse(Line, Doc) then
+            begin
+              AErr := ExportCorruptText(ASessId);
+              Exit;
+            end;
+            SetLength(Page, PageN + 1);
+            Page[PageN] := Line;
+            Inc(PageN);
+            if PageN >= EffLimit then
+              Break;
+          end;
+        except
+          on E: Exception do
+          begin
+            if AErr = '' then
+              AErr := ExportReadFailedText(ASessId);
+            Exit;
+          end;
+        end;
+      end
+      else
+      begin
+        { 全量（limit<=0）与歧义回退（probe=0 且文件存在：空对错不分，
+          沿旧单遍全扫——计数 + 全文件校验 + 收页）。 }
+        try
+          Scanner := ScanFileLines(WalPath);
+        except
+          on E: Exception do
+          begin
+            AErr := ExportReadFailedText(ASessId);
+            Exit;
+          end;
+        end;
+        try
+          while Scanner.Scan do
+          begin
+            RawLine := Scanner.Text;
+            AccBytes := AccBytes + Int64(Length(RawLine)) + 1;
+            if AccBytes > Int64(EXPORT_MAX_BYTES) then
+            begin
+              AErr := ExportTooLargeText(ASessId);
+              Exit;
+            end;
+            Line := Trim(RawLine);
+            if Line = '' then
+              Continue;
+            Inc(TotalN);
+            if not TryJsonParse(Line, Doc) then
+            begin
+              AErr := ExportCorruptText(ASessId);
+              Exit;
+            end;
+            Seq := TotalN;
+            if Int64(Seq) <= EffAfter then
+              Continue;
+            if (EffLimit > 0) and (PageN >= EffLimit) then
+              Continue;
+            SetLength(Page, PageN + 1);
+            Page[PageN] := Line;
+            Inc(PageN);
+          end;
+        except
+          on E: Exception do
+          begin
+            if AErr = '' then
+              AErr := ExportReadFailedText(ASessId);
+            Exit;
+          end;
+        end;
+      end;
+      if TotalN = 0 then
+        UseSnap := True;
+    end;
+    if UseSnap then
+    begin
+      SnapN := Sess.EventCount;
+      TotalN := SnapN;
+      Page := nil;
+      PageN := 0;
+      for EvIdx := 0 to SnapN - 1 do
+      begin
+        Seq := EvIdx + 1;
+        if Int64(Seq) <= EffAfter then
+          Continue;
+        if (EffLimit > 0) and (PageN >= EffLimit) then
+          Break;
+        Ev := Sess.GetEvent(EvIdx);
+        Line := EventToJSON(Ev);
+        SetLength(Page, PageN + 1);
+        Page[PageN] := Line;
+        Inc(PageN);
       end;
     end;
-    if Length(Body) > EXPORT_MAX_BYTES then
-    begin
-      AErr := ExportTooLargeText(ASessId);
-      Exit;
-    end;
-    Lines := SplitExportLines(Body);
-    Total := 0;
-    NRed := 0;
+    PageCount := PageN;
+    ATotal := TotalN;
+    ANextSeq := EffAfter + Int64(PageCount);
+    AMore := Int64(TotalN) > ANextSeq;
     B := JsonBuilder(8192);
     B.BeginObject;
     B.Key('version');
@@ -731,70 +904,61 @@ begin
     B.Key('sanitized');
     B.Bool(ASanitize);
     B.Key('destination');
-    if ADestination = edLink then
-      B.Str('link')
-    else
-      B.Str('file');
+    B.Str('file');
     B.Key('events');
     B.BeginArray;
-    { P0 快照+WAL 回放：内存按 2000 快照截断，WAL（events.jsonl）为全量权威；
-      非空 WAL 即逐行回放复现全历史（坏行 fail-closed 无半文档）；
-      空 WAL（无文件/零事件）回退内存快照，保证空会话可导出 }
-    HasWAL := False;
-    for I := 0 to High(Lines) do
-      if Trim(Lines[I]) <> '' then
-      begin
-        HasWAL := True;
-        Break;
-      end;
-    if HasWAL then
+    for I := 0 to PageN - 1 do
     begin
-      for I := 0 to High(Lines) do
+      Line := Page[I];
+      if ASanitize then
       begin
-        Line := Trim(Lines[I]);
-        if Line = '' then
-          Continue;
-        if not TryJsonParse(Line, Doc) then
-        begin
-          AErr := ExportCorruptText(ASessId);
-          Exit;
-        end;
-        if ASanitize then
-        begin
-          Line := SanitizeText(Line, LRed);
-          NRed := NRed + LRed;
-        end;
-        B.RawJson(Line);
-        Inc(Total);
+        Line := SanitizeText(Line, LRed);
+        NRed := NRed + LRed;
       end;
-    end
-    else
-    begin
-      SnapN := Sess.EventCount;
-      for EvIdx := 0 to SnapN - 1 do
-      begin
-        Ev := Sess.GetEvent(EvIdx);
-        Line := EventToJSON(Ev);
-        if ASanitize then
-        begin
-          Line := SanitizeText(Line, LRed);
-          NRed := NRed + LRed;
-        end;
-        B.RawJson(Line);
-        Inc(Total);
-      end;
+      B.RawJson(Line);
     end;
     B.EndArray;
     B.Key('redactions');
-    B.Int(NRed);
+    B.Int(Int64(NRed));
     B.Key('events_count');
-    B.Int(Total);
+    B.Int(Int64(PageCount));
+    B.Key('total');
+    B.Int(Int64(TotalN));
+    B.Key('more');
+    B.Bool(AMore);
+    B.Key('next_seq');
+    B.Int(ANextSeq);
     B.EndObject;
     AJson := B.ToString;
     Result := True;
   finally
     Sess.Free;
   end;
+end;
+
+{ Y-T1 旧全量入口薄转发（limit<=0 即全量；link 三态门前置，成功恒 file）。 }
+function ExportSessionToJson(const AHome, ASessId: string;
+  ASanitize: Boolean; ADestination: TExportDestination;
+  AMode: TShareMode; out AJson, AErr: string): Boolean;
+var
+  LNext: Int64;
+  LMore: Boolean;
+  LTotal: Integer;
+  LinkReason: string;
+begin
+  Result := False;
+  AJson := '';
+  AErr := '';
+  if ADestination = edLink then
+  begin
+    if not ShareLinkAllowed(AMode, LinkReason) then
+    begin
+      AErr := ExportShareLinkRefusedText(LinkReason);
+      Exit;
+    end;
+  end;
+  Result := ExportSessionToJsonPaged(AHome, ASessId, ASanitize, 0, 0,
+    LNext, LMore, LTotal, AJson, AErr);
 end;
 
 { F-series Wave 2: 字符串序列 LCS 纯面（与 TuiDiffSubtree 同形：

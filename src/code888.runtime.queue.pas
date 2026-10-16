@@ -133,6 +133,7 @@ var
   Err: string;
   Item: TQueuedInput;
   PromotedSet: specialize TSwissTableStr<Byte>;
+  SeenSet: specialize TSwissTableStr<Byte>;
   WriteIdx: Integer;
   Cap: Integer;
 begin
@@ -143,6 +144,7 @@ begin
     SetLength(Result, Cap);
   WriteIdx := 0;
   PromotedSet := specialize TSwissTableStr<Byte>.Create(Cap + 16);
+  SeenSet := specialize TSwissTableStr<Byte>.Create(Cap + 16);
   try
     { 第一遍：收集已 promote 的 queue_id——哈希 O(1) 去重 }
     for I := 0 to High(AEvents) do
@@ -176,6 +178,8 @@ begin
       Id := IdVal.AsStr.ToString;
       if PromotedSet.ContainsKey(Id) then
         Continue;
+      if SeenSet.ContainsKey(Id) then
+        Continue;
       Item := Default(TQueuedInput);
       Item.QueueId := Id;
       if Root.ObjectHas('msg') then
@@ -205,12 +209,14 @@ begin
         if IdVal.IsValid and (IdVal.Kind = jnkString) then
           Item.Text := IdVal.AsStr.ToString
         else
-          Item.Text := '';
+          Continue;
       end;
+      SeenSet.Put(Id, 0);
       Result[WriteIdx] := Item;
       Inc(WriteIdx);
     end;
   finally
+    SeenSet.Free;
     PromotedSet.Free;
   end;
   SetLength(Result, WriteIdx);

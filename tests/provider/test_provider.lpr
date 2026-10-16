@@ -8765,6 +8765,38 @@ begin
   end;
 end;
 
+{ R823：路由未知 provider 拒收文面单源（variant 绑定 + 本地模型接入两腿
+  真路同词；前缀叶常量钉住）。 }
+procedure TestRoutingUnknownProviderSingleSource;
+var
+  R: TModelRouter;
+  MainP: TLLMProvider;
+  V: TModelVariant;
+  Err: string;
+begin
+  CheckEqual('routing: unknown provider ', kRoutingUnknownProviderPrefix,
+    'prefix single-source');
+  MainP := TFakeProvider.Create('main');
+  R := TModelRouter.Create(MainP);
+  try
+    { 腿1：BindVariant 未注册 provider（经 registry 委托） }
+    V.Name := 'r823-fast';
+    V.ProviderName := 'r823-missing';
+    V.Model := 'm';
+    V.Size := msSmall;
+    CheckFalse(R.BindVariant(V, Err), 'bind unknown provider fails');
+    CheckEqual(kRoutingUnknownProviderPrefix + 'r823-missing', Err,
+      'bind leg single-source');
+    { 腿2：AddLocalModel 六参显式形未注册 provider }
+    CheckFalse(R.AddLocalModel('r823-local', 'http://127.0.0.1:1/v1', 'm',
+      'r823-missing', msSmall, Err), 'local unknown provider fails');
+    CheckEqual(kRoutingUnknownProviderPrefix + 'r823-missing', Err,
+      'local leg single-source');
+  finally
+    R.Free;
+  end;
+end;
+
 procedure TestRouteOverwriteVariant;
 var
   R: TModelRouter;
@@ -9966,6 +9998,7 @@ begin
   T.Test('K70 push seam releases caller', @TestK70PushSeamReleasesCaller);
   T.Test('route variants json', @TestRouteVariantsJson);
   T.Test('route bind variant', @TestRouteBindVariant);
+  T.Test('R823 routing unknown provider single-source', @TestRoutingUnknownProviderSingleSource);
   T.Test('route overwrite variant', @TestRouteOverwriteVariant);
   T.Test('route size task names', @TestRouteSizeTaskNames);
   T.Test('K3.1 fourth protocol mapper only', @TestK31FourthProtocolMapperOnly);

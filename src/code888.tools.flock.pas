@@ -39,6 +39,16 @@ const
   { 等待节拍 20ms（Leave 广播即时唤醒；取消/超时按节拍收敛，与门同值） }
   kPathLockSliceNs = 20000000;
 
+{ R817 拒收文面单源（本单元 `'path lock: empty path'` 两腿手写（TryAcquire/Acquire），
+  `'path lock table full: '+NPath` 两腿，`'path lock waiters full: '+NPath` 两腿；
+  改词须各两改。此处叶常量唯一文本环 + 纯函数，六腿同词消费，门测同词钉住）。 }
+const
+  kFlockEmptyPathReason = 'path lock: empty path';
+  kFlockTableFullPrefix = 'path lock table full: ';
+  kFlockWaitersFullPrefix = 'path lock waiters full: ';
+function FlockTableFullReason(const APath: string): string;
+function FlockWaitersFullReason(const APath: string): string;
+
 type
   { 单路径条目（表锁守卫；等待者计数 + 写等待标志 + 持有计数） }
   PPathLockEntry = ^TPathLockEntry;
@@ -105,6 +115,17 @@ uses
   nextpas.core.path,
   nextpas.core.text.conv,
   nextpas.core.time;
+
+{ R817 拒收文面单源实现（与 kFlock* 同词；改词即六腿同红）。 }
+function FlockTableFullReason(const APath: string): string;
+begin
+  Result := kFlockTableFullPrefix + APath;
+end;
+
+function FlockWaitersFullReason(const APath: string): string;
+begin
+  Result := kFlockWaitersFullPrefix + APath;
+end;
 
 { 首个 +++ 路径（纯字符串扫描：'+++ b/x' → 'x'；'+++ x' → 'x'；
   '/dev/null'/NUL 视为无路径 ''（与 patch.IsDevNull 单源同义，大小写不敏感）；无则 ''） }
@@ -285,7 +306,7 @@ begin
   NPath := NormalizePath(APath);
   if NPath = '' then
   begin
-    AReason := 'path lock: empty path';
+    AReason := kFlockEmptyPathReason;
     Exit(pldReject);
   end;
   FMu.Acquire;
@@ -297,7 +318,7 @@ begin
       Idx := FindEmptyLocked;
       if (Idx < 0) and (Length(FEntries) >= kPathLockMaxEntries) then
       begin
-        AReason := 'path lock table full: ' + NPath;
+        AReason := FlockTableFullReason(NPath);
         Exit(pldReject);
       end;
       if Idx < 0 then
@@ -315,7 +336,7 @@ begin
     begin
       if FEntries[Idx].Waiters >= kPathLockMaxWaiters then
       begin
-        AReason := 'path lock waiters full: ' + NPath;
+        AReason := FlockWaitersFullReason(NPath);
         Exit(pldReject);
       end;
       Exit(pldQueue);
@@ -346,7 +367,7 @@ begin
   NPath := NormalizePath(APath);
   if NPath = '' then
   begin
-    AReason := 'path lock: empty path';
+    AReason := kFlockEmptyPathReason;
     Exit(pldReject);
   end;
   IsWrite := AMode = plmWrite;
@@ -359,7 +380,7 @@ begin
       Idx := FindEmptyLocked;
       if (Idx < 0) and (Length(FEntries) >= kPathLockMaxEntries) then
       begin
-        AReason := 'path lock table full: ' + NPath;
+        AReason := FlockTableFullReason(NPath);
         Exit(pldReject);
       end;
       if Idx < 0 then
@@ -384,7 +405,7 @@ begin
     end;
     if FEntries[Idx].Waiters >= kPathLockMaxWaiters then
     begin
-      AReason := 'path lock waiters full: ' + NPath;
+      AReason := FlockWaitersFullReason(NPath);
       Exit(pldReject);
     end;
     Inc(FEntries[Idx].Waiters);

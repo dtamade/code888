@@ -373,6 +373,18 @@
 | 调度策略 | TC-SCHED | 60 | P0 |
 | **合计** | — | **97** | — |
 
+> **R717 追料三文案单源（2026-10-15）**：`test_jobs` 36→37（+1 `extend texts single-source`：三纯面全串钉住 + 未知/终态双真路等值；首跑即绿；wire 零变）。
+>
+> **R825 sched 尾文面单源（2026-10-16）**：`test_sched` 58→59（+1 `R825 sched tail text single-source`：两叶常量全串钉住 + SchedCapStateTail 裸三态/前缀三态真路 + SchedExecAdmitReason 两拒因真路同词等值；failing-first 红转绿；wire 零变）。
+>
+> **R826 预算耗尽文面单源（2026-10-16）**：`test_team` 39→40 + `test_compact` 16→17（+2：`kBudgetExhaustedReason` 常量全串钉住 + Subagent/Turn 双宿主真路载荷等值 + compact 收尾 `CompactFinishWithText` 真路载荷等值（兼首覆盖 step-limit 路，新 stub host 12 面）；failing-first 红转绿（3+1 unknown identifier）；wire 零变）。
+>
+> **R830 turn 门禁文面单源（2026-10-16）**：`test_phase1` 218→219（+1 `R830 turn guard text single-source`：双常量全串钉住 + 同步面/机器面各 provider 缺省/非法态两腿（`RunTurnText` + `RunTurnMachine` 泵缺省仍达机器腿；非法态经新增门测友元钩子 `TRuntimeTestHook.SetStateOrd` 薄转发簇 `SetStateOrd` 注入 `asInferring`）；failing-first 红转绿（6 unknown identifier + 1 no member）；wire 零变）。
+>
+> **R832 hook kind 文面单源（2026-10-16）**：`test_phase1` 219→220 + `test_compact` 17→18（+2：9 叶常量全串钉住（phase1）+ 三条真路（session 生命周期 / cancel 中断——`turn_interrupt` 生产路径首覆盖 / 工具轮 tool_use+tool_result）+ 真实自动压缩路径 pre/post_compact 两 kind 真路（此前全仓零覆盖）；failing-first 红转绿（14+2 unknown identifier）；wire 零变：runtime 六单元 27 处手写 kind 字面量改 `code888.hooks` 常量引用，test_team/test_provider 按字面断言的既有腿保持绿即字节级回归证）。**R833 补刀加固**：pre/post 分型捕获拦两常量同时互调位（mutation 换位实证 17/1 红 → 原文恢复 18/0/0；round-833-mutation-red.log / round-833-testcompact-restored*.log）。
+
+> **口径注记**：合计 92 = 本门测**规范用例数**（设计态）；实现态执行 = `tests/runtime/test_*.lpr` 11 个 lpr + `test_runner`（tui 跑器复用位，runtime 归并计）共 12 个二进制（2026-10-15 `grep -c T.Test(` 复验：checkpoint_wire 6 / compact 16 / coord 4 / interject 7 / jobs 37 / plan 7 / retry 10 / sched 58 / steer 17 / team 39 / workflow 10 / runner 12；2026-10-15 实跑 12 套件全绿 6+16+4+7+37+7+10+58+17+39+10+12=223/0/0，见 round-655-verify.log + round-717-full.log；2026-10-16 R825 复验 sched 58→59（round-825-sched.log），合计 224/0/0；2026-10-16 R826 复验 compact 16→17 + team 39→40（round-826-compact.log + round-826-team.log），合计 226/0/0；2026-10-16 R832 复验 compact 17→18（round-832-testcompact.log + 稳定性复跑 round-832-testcompact-rerun.log）+ team 40/0/0 回归（round-832-test_team.log），合计 227/0/0；2026-10-16 R833 补刀复验 compact 18/0/0（分型捕获加固后计数不变；round-833-testcompact-restored*.log）；旧11套件210为runner归并前口径；明细以注册段为准；实测以 `make test-runtime` 为准）。两者不混算。
+
 ### 覆盖对照（CONTRACT / ARCHITECTURE）
 
 | 来源条款 | 覆盖用例 |

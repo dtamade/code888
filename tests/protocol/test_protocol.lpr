@@ -10,7 +10,8 @@ uses
   nextpas.core.base,
   nextpas.core.test,
   code888.protocol,
-  code888.protocol.types;
+  code888.protocol.types,
+  code888.protocol.codec;
 
 var
   T: TTestSuite;
@@ -338,6 +339,22 @@ begin
   CheckFalse(TryMessageFromJSON(
     '{"id":"a","role":"narrator","parts":[]}', M, Err), 'reject role');
   CheckContains(Err, 'role', 'mention role');
+  CheckEqual(UnknownRoleText('narrator'), Err, 'codec leg equals single-source');
+end;
+
+{ R715 未知 role 文案单源（types 一腿 + codec 一腿同词消费；改词即本腿红；
+  纯面全串钉住 + 双真路等值；首跑即绿属钉住）。 }
+procedure TestUnknownRoleSingleSource;
+var
+  M: TMessage;
+  Err: string;
+begin
+  CheckEqual('unknown role: narrator', UnknownRoleText('narrator'), 'pure single-source');
+  CheckFalse(TryMakeTextMessage('a', 'narrator', 'x', M, Err), 'types leg rejects');
+  CheckEqual(UnknownRoleText('narrator'), Err, 'types leg equals single-source');
+  CheckFalse(TryMessageFromJSON(
+    '{"id":"a","role":"narrator","parts":[]}', M, Err), 'codec leg rejects');
+  CheckEqual(UnknownRoleText('narrator'), Err, 'codec leg equals single-source');
 end;
 
 procedure TestCodecRejectUnknownPartKind;
@@ -797,6 +814,28 @@ begin
   U.CostNanos := -1;
   CheckFalse(ValidateUsageSoft(U, Warn), 'negative cost soft fail');
   CheckTrue(Length(Warn) > 0, 'cost warn set');
+end;
+
+{ R824：protocol.codec json 解析失败文面单源（TryPartFromJSON 自持解析腿 +
+  TryParseRootObject 公共前奏腿两处手写；改词须两改；叶常量唯一文本环，
+  门测同词钉住）。 }
+procedure TestJsonParseErrorSingleSource;
+var
+  P: TPart;
+  M: TMessage;
+  E: TEvent;
+  Err: string;
+begin
+  CheckEqual('json parse error', kJsonParseErrorText, 'text single-source');
+  { 腿1：TryPartFromJSON 自持解析腿（坏 JSON 直路） }
+  CheckFalse(TryPartFromJSON('{r824', P, Err), 'part bad json fails');
+  CheckEqual(kJsonParseErrorText, Err, 'part leg single-source');
+  { 腿2：TryParseRootObject 公共前奏腿（经 TryMessageFromJSON 真路） }
+  CheckFalse(TryMessageFromJSON('{r824', M, Err), 'message bad json fails');
+  CheckEqual(kJsonParseErrorText, Err, 'preamble leg single-source');
+  { 腿2 第二消费者：TryEventFromJSON 同前奏同词（防单消费者漂移） }
+  CheckFalse(TryEventFromJSON('{r824', E, Err), 'event bad json fails');
+  CheckEqual(kJsonParseErrorText, Err, 'preamble leg event consumer');
 end;
 
 { K68：thinking part 时长——缺省 0（未知）→ 编码省略 → 解析回 0；
@@ -1533,6 +1572,7 @@ begin
   T.Test('CODEC message round-trip', @TestCodecMessageRoundTrip);
   T.Test('CODEC reject tools[]', @TestCodecRejectTools);
   T.Test('CODEC reject unknown role', @TestCodecRejectUnknownRole);
+  T.Test('R715 unknown role single-source', @TestUnknownRoleSingleSource);
   T.Test('CODEC reject unknown part kind', @TestCodecRejectUnknownPartKind);
   T.Test('CODEC event round-trip', @TestCodecEventRoundTrip);
   T.Test('CODEC enum strings', @TestCodecEnumStrings);
@@ -1586,6 +1626,7 @@ begin
   T.Test('R-G13 fold orphan delta tolerated', @TestFoldOrphanDeltaTolerated);
   T.Test('P6 metadata codec', @TestP9MetadataCodec);
   T.Test('P6 cost nanos codec', @TestP9CostNanosCodec);
+  T.Test('R824 json parse error single-source', @TestJsonParseErrorSingleSource);
   if not T.Run then
     Halt(1);
 end.

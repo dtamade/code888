@@ -66,6 +66,28 @@ function SessionViewReviewHint(const AMessage: string;
 { 复核框高纯函数（行数 + 3，下限 5；与旧内联逐字节一致）。 }
 function SessionViewReviewBoxHeight(ARowN: Integer): Integer;
 
+{ R722 diff 失败文案单源（本单元双腿手写，改词须两改；
+  此处叶常量唯一文本环 + 纯函数，两腿同词消费，门测同词钉住）。 }
+const
+  kReviewDiffFailedPrefix = 'diff failed: ';
+function ReviewDiffFailedText(const AErr: string): string;
+{ R724 复核非仓裸文案单源（本单元双腿手写，改词须两改；
+  此处叶常量唯一文本环 + 纯函数，两腿同词消费，门测同词钉住）。 }
+const
+  kReviewNotGitText = 'not a git repository';
+function ReviewNotGitText: string;
+{ R725 hook 抛错前缀单源（本单元双腿手写，改词须两改；
+  此处叶常量唯一文本环 + 纯函数，两腿同词消费，门测同词钉住）。 }
+const
+  kReviewHookThrowPrefix = 'HOOK-THROW:';
+function ReviewHookThrowText(const AErr: string): string;
+const
+  kReviewSessionAcceptedText = 'session-accepted';
+function ReviewSessionAcceptedSkippedText: string;
+const
+  kReviewRestoreFailedPrefix = 'restore failed: ';
+function ReviewRestoreFailedText(const AErr: string): string;
+
 procedure SessionViewReviewDiscover(var AReview: TReviewState;
   var ASessionAccept: Boolean; AReaderAssigned: Boolean;
   AOnQuery: TSessionDiffQueryFn;
@@ -166,7 +188,7 @@ begin
     Exit(AMessage);
   case ADecision of
     rdAccept: Result := 'accepted';
-    rdSessionAccept: Result := 'session-accepted';
+    rdSessionAccept: Result := kReviewSessionAcceptedText;
     rdReject: Result := 'rejected';
     rdAbort: Result := 'aborted';
   else
@@ -179,6 +201,34 @@ begin
   Result := ARowN + 3;
   if Result < 5 then
     Result := 5;
+end;
+
+{ R722 diff 失败文案单源实现（与 kReviewDiffFailedPrefix 同词；改词即两腿同红）。 }
+function ReviewDiffFailedText(const AErr: string): string;
+begin
+  Result := kReviewDiffFailedPrefix + AErr;
+end;
+
+{ R724 复核非仓裸文案单源实现（与 kReviewNotGitText 同词；改词即两腿同红）。 }
+function ReviewNotGitText: string;
+begin
+  Result := kReviewNotGitText;
+end;
+
+{ R725 hook 抛错前缀单源实现（与 kReviewHookThrowPrefix 同词；改词即两腿同红）。 }
+function ReviewHookThrowText(const AErr: string): string;
+begin
+  Result := kReviewHookThrowPrefix + AErr;
+end;
+
+function ReviewSessionAcceptedSkippedText: string;
+begin
+  Result := kReviewSessionAcceptedText + ': review skipped (esc closes)';
+end;
+
+function ReviewRestoreFailedText(const AErr: string): string;
+begin
+  Result := kReviewRestoreFailedPrefix + AErr;
 end;
 
 procedure SessionViewReviewDiscover(var AReview: TReviewState;
@@ -195,13 +245,13 @@ begin
   if ASessionAccept then
   begin
     SessionViewReviewOpen(AReview, [], True);
-    AMessage := 'session-accepted: review skipped (esc closes)';
+    AMessage := ReviewSessionAcceptedSkippedText;
     Exit;
   end;
   if not AReaderAssigned then
   begin
     SessionViewReviewOpen(AReview, [], True);
-    AMessage := 'not a git repository';
+    AMessage := ReviewNotGitText;
     Exit;
   end;
   QErr := '';
@@ -213,24 +263,24 @@ begin
     on E: Exception do
     begin
       QOk := False;
-      QErr := 'HOOK-THROW:' + E.Message;
+      QErr := ReviewHookThrowText(E.Message);
       QHunks := nil;
     end;
   end;
-  if Pos('HOOK-THROW:', QErr) = 1 then
+  if Pos(kReviewHookThrowPrefix, QErr) = 1 then
   begin
     SessionViewReviewOpen(AReview, [], True);
-    AMessage := 'diff failed: ' + QErr;
+    AMessage := ReviewDiffFailedText(QErr);
     Exit;
   end;
   if not QOk then
   begin
     SessionViewReviewOpen(AReview, [], True);
-    if (QErr = '') or (Pos('not a git repository', QErr) > 0) or
+    if (QErr = '') or (Pos(kReviewNotGitText, QErr) > 0) or
       (QErr = 'empty work root') then
-      AMessage := 'not a git repository'
+      AMessage := ReviewNotGitText
     else
-      AMessage := 'diff failed: ' + QErr;
+      AMessage := ReviewDiffFailedText(QErr);
     Exit;
   end;
   Hunks := SessionViewReviewCopyHunks(QHunks);
@@ -254,7 +304,7 @@ begin
       begin
         if not Assigned(AOnRestore) then
         begin
-          AReview.Message := 'restore failed: workspace bridge unavailable';
+          AReview.Message := ReviewRestoreFailedText('workspace bridge unavailable');
           AReview.Decision := rdNone;
           Exit(0);
         end;
@@ -263,11 +313,11 @@ begin
           RErr := AOnRestore(Patch);
         except
           on E: Exception do
-            RErr := 'HOOK-THROW:' + E.Message;
+            RErr := ReviewHookThrowText(E.Message);
         end;
         if RErr <> '' then
         begin
-          AReview.Message := 'restore failed: ' + RErr;
+          AReview.Message := ReviewRestoreFailedText(RErr);
           AReview.Decision := rdNone;
           Exit(0);
         end;

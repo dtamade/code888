@@ -83,10 +83,86 @@ const
   WORKTREE_STORE_LOCK_NAME = 'worktrees.store.lock';
   WORKTREE_STORE_LOCK_MAX_WAIT_MS = 30000;
   WORKTREE_STORE_LOCK_RETRY_CAP_MS = 100;
+  kWorktreeRegistryUnreadableText = 'registry unreadable';
+  kWorktreeStoreSaveFailedText = 'store save failed';
+  kWorktreeStoreLockUnavailableText = 'store lock unavailable';
+  kWorktreeStoreAbortedInfixText = ' aborted: ';
+  kWorktreeStoreNoPartialOverwriteSuffixText = ' (no partial overwrite)';
+  kWorktreeKindUnknownText = 'unknown';
+  kWorktreeKindMainText = 'main';
+  kWorktreeKindSubagentText = 'subagent';
+  kWorktreeKindForkText = 'fork';
+  kWorktreeKindManualText = 'manual';
+  kWorktreeMaterializerLinkedText = 'linked';
+  kWorktreeMaterializerUnknownText = 'unknown';
+  kWorktreeKeyId = 'id';
+  kWorktreeKeyPath = 'path';
+  kWorktreeKeyBaseRef = 'base_ref';
+  kWorktreeKeyMaterializer = 'materializer';
+  kWorktreeKeyCreatedAt = 'created_at';
+  kWorktreeKeyLastAccessedAt = 'last_accessed_at';
+  kWorktreeKeyKind = 'kind';
+  kWorktreeKeyCreatorPid = 'creator_pid';
+  kWorktreeStoreKeyVersion = 'version';
+  kWorktreeStoreKeyWorktrees = 'worktrees';
+  kWorktreeOpUpsertText = 'upsert';
+  kWorktreeOpDeleteText = 'delete';
+  kWorktreeOpTouchText = 'touch';
+  kWorktreeOpRebuildText = 'rebuild';
+  kWorktreeOpGcText = 'gc';
+  kWorktreeEventStoreLoadEx = 'STORE_LOAD_EX';
+  kWorktreeEventStoreSaveEx = 'STORE_SAVE_EX';
+  kWorktreeEventStoreLockEx = 'STORE_LOCK_EX';
+  kWorktreeEventStoreUpsertLoadEx = 'STORE_UPSERT_LOAD_EX';
+  kWorktreeEventStoreDeleteLoadEx = 'STORE_DELETE_LOAD_EX';
+  kWorktreeEventStoreTouchLoadEx = 'STORE_TOUCH_LOAD_EX';
+  kWorktreeEventStoreRebuildEx = 'STORE_REBUILD_EX';
+  kWorktreeEventStoreGcLoadEx = 'STORE_GC_LOAD_EX';
+  kWorktreeEventMetaVersionGuard = 'META_VERSION_GUARD';
+  kWorktreeEventMetaSaveEx = 'META_SAVE_EX';
+  kWorktreeEventMetaLockEx = 'META_LOCK_EX';
+  kWorktreeEventMetaParseEx = 'META_PARSE_EX';
+  kWorktreeEventMetaCas = 'META_CAS';
+  kWorktreeDotDirName = '.code888';
+  kWorktreeManagedDirName = 'worktrees';
+  kWorktreeStoreFileName = 'worktrees.json';
+  kWorktreeLogFileName = 'worktrees.log';
+  kWorktreeLogLockFileName = 'worktrees.log.lock';
+  kWorktreeMetaFileName = 'worktrees.meta.json';
+  kWorktreeLogKeyTs = 'ts';
+  kWorktreeLogKeyLevel = 'level';
+  kWorktreeLogKeyEvent = 'event';
+  kWorktreeLogKeyId = 'id';
+  kWorktreeLogKeyDetail = 'detail';
+  kWorktreeStoreLoadFailedPrefix = 'store load failed: ';
+  kWorktreeRebuildFailedPrefix = 'rebuild from disk failed: ';
+  kWorktreeReservedKeyIgnoredText = 'reserved key write ignored';
+  kWorktreeMetaMkdirFailedPrefix = 'meta mkdir failed: ';
+  kWorktreeMetaSaveFailedPrefix = 'meta save failed: ';
+  kWorktreeMetaLockNotLockablePrefix = 'meta lock not lockable, drop key=';
+  kWorktreeMetaLockBusyPrefix = 'meta lock busy, drop key=';
+  kWorktreeMetaWaitedMsInfix = ' waited_ms=';
+  kWorktreeGitFileName = '.git';
+  kWorktreeHeadFileName = 'HEAD';
+  kWorktreeDetailKeyPrefix = 'key=';
+  kWorktreeDetailOldVerInfix = ' old_ver=';
+  kWorktreeDetailNewVerInfix = ' new_ver=';
+  kWorktreeDetailRebuiltSuffix = ' rebuilt=1';
+  kWorktreeLogWarnText = 'WARN';
+  kWorktreeLogDebugText = 'DEBUG';
 
   { D1 补刀：tick 旧档祖父线（Unix 毫秒 10^12 = 2001-09-09；真 wall 戳恒在其上）。
     升级前 tick 戳（小数量级）GC 永不按过期回收，下次 Touch 换新戳。 }
   WORKTREE_WALL_CLOCK_CUTOFF_MS = UInt64(1000000000000);
+
+function WorktreeRegistryUnreadableText: string;
+function WorktreeStoreSaveFailedText: string;
+function WorktreeStoreLockUnavailableText: string;
+function WorktreeStoreSaveFailedDetailText(const AErr: string): string;
+function WorktreeStoreAbortedText(const AOp, AReason: string): string;
+function WorktreeStoreAbortedNoOverwriteText(const AOp, AReason: string): string;
+function WorktreeLogWarnText: string;
+function WorktreeLogDebugText: string;
 
 type
   { worktree 种类（对标 grok WorktreeKind） }
@@ -278,25 +354,58 @@ uses
 
 { ── 枚举编解码 ─────────────────────────────────────────────────────────── }
 
+function WorktreeRegistryUnreadableText: string;
+begin
+  Result := kWorktreeRegistryUnreadableText;
+end;
+function WorktreeStoreSaveFailedText: string;
+begin
+  Result := kWorktreeStoreSaveFailedText;
+end;
+function WorktreeStoreLockUnavailableText: string;
+begin
+  Result := kWorktreeStoreLockUnavailableText;
+end;
+function WorktreeStoreSaveFailedDetailText(const AErr: string): string;
+begin
+  Result := kWorktreeStoreSaveFailedText + ': ' + AErr;
+end;
+function WorktreeStoreAbortedText(const AOp, AReason: string): string;
+begin
+  Result := AOp + kWorktreeStoreAbortedInfixText + AReason;
+end;
+function WorktreeStoreAbortedNoOverwriteText(const AOp, AReason: string): string;
+begin
+  Result := WorktreeStoreAbortedText(AOp, AReason) + kWorktreeStoreNoPartialOverwriteSuffixText;
+end;
+function WorktreeLogWarnText: string;
+begin
+  Result := kWorktreeLogWarnText;
+end;
+function WorktreeLogDebugText: string;
+begin
+  Result := kWorktreeLogDebugText;
+end;
+
 function WorktreeKindToStr(K: TWorktreeKind): string;
 begin
   case K of
-    wkUnknown: Result := 'unknown';
-    wkMain: Result := 'main';
-    wkSubagent: Result := 'subagent';
-    wkFork: Result := 'fork';
-    wkManual: Result := 'manual';
+    wkUnknown: Result := kWorktreeKindUnknownText;
+    wkMain: Result := kWorktreeKindMainText;
+    wkSubagent: Result := kWorktreeKindSubagentText;
+    wkFork: Result := kWorktreeKindForkText;
+    wkManual: Result := kWorktreeKindManualText;
   end;
 end;
 
 function TryStrToWorktreeKind(const S: string; out K: TWorktreeKind): Boolean;
 begin
   Result := True;
-  if S = 'unknown' then K := wkUnknown
-  else if S = 'main' then K := wkMain
-  else if S = 'subagent' then K := wkSubagent
-  else if S = 'fork' then K := wkFork
-  else if S = 'manual' then K := wkManual
+  if S = kWorktreeKindUnknownText then K := wkUnknown
+  else if S = kWorktreeKindMainText then K := wkMain
+  else if S = kWorktreeKindSubagentText then K := wkSubagent
+  else if S = kWorktreeKindForkText then K := wkFork
+  else if S = kWorktreeKindManualText then K := wkManual
   else
   begin
     K := wkUnknown;
@@ -312,14 +421,14 @@ end;
   调用方负责 BeginObject/EndObject；仅写 8 个核心字段。 }
 procedure WorktreeEntryToJson(const B: IJsonBuilder; const E: TWorktreeEntry);
 begin
-  B.Key('id'); B.Str(E.Id);
-  B.Key('path'); B.Str(E.Path);
-  B.Key('base_ref'); B.Str(E.BaseRef);
-  B.Key('materializer'); B.Str(E.Materializer);
-  B.Key('created_at'); B.UInt(E.CreatedAt);
-  B.Key('last_accessed_at'); B.UInt(E.LastAccessedAt);
-  B.Key('kind'); B.Str(WorktreeKindToStr(E.WtKind));
-  B.Key('creator_pid'); B.Int(E.CreatorPid);
+  B.Key(kWorktreeKeyId); B.Str(E.Id);
+  B.Key(kWorktreeKeyPath); B.Str(E.Path);
+  B.Key(kWorktreeKeyBaseRef); B.Str(E.BaseRef);
+  B.Key(kWorktreeKeyMaterializer); B.Str(E.Materializer);
+  B.Key(kWorktreeKeyCreatedAt); B.UInt(E.CreatedAt);
+  B.Key(kWorktreeKeyLastAccessedAt); B.UInt(E.LastAccessedAt);
+  B.Key(kWorktreeKeyKind); B.Str(WorktreeKindToStr(E.WtKind));
+  B.Key(kWorktreeKeyCreatorPid); B.Int(E.CreatorPid);
 end;
 
 { 解析单条 entry：与 WorktreeEntryToJson 字段一一对应。
@@ -333,17 +442,17 @@ begin
   Result := False;
   if not V.IsValid then
     Exit;
-  E.Id := V.ObjectGet('id').AsStr.ToString;
-  E.Path := V.ObjectGet('path').AsStr.ToString;
-  E.BaseRef := V.ObjectGet('base_ref').AsStr.ToString;
-  E.Materializer := V.ObjectGet('materializer').AsStr.ToString;
-  E.CreatedAt := UInt64(V.ObjectGet('created_at').AsInt);
-  E.LastAccessedAt := UInt64(V.ObjectGet('last_accessed_at').AsInt);
-  if TryStrToWorktreeKind(V.ObjectGet('kind').AsStr.ToString, K) then
+  E.Id := V.ObjectGet(kWorktreeKeyId).AsStr.ToString;
+  E.Path := V.ObjectGet(kWorktreeKeyPath).AsStr.ToString;
+  E.BaseRef := V.ObjectGet(kWorktreeKeyBaseRef).AsStr.ToString;
+  E.Materializer := V.ObjectGet(kWorktreeKeyMaterializer).AsStr.ToString;
+  E.CreatedAt := UInt64(V.ObjectGet(kWorktreeKeyCreatedAt).AsInt);
+  E.LastAccessedAt := UInt64(V.ObjectGet(kWorktreeKeyLastAccessedAt).AsInt);
+  if TryStrToWorktreeKind(V.ObjectGet(kWorktreeKeyKind).AsStr.ToString, K) then
     E.WtKind := K
   else
     E.WtKind := wkMain;
-  E.CreatorPid := Int32(V.ObjectGet('creator_pid').AsInt);
+  E.CreatorPid := Int32(V.ObjectGet(kWorktreeKeyCreatorPid).AsInt);
   Result := (E.Id <> '') or (E.Path <> '');
 end;
 
@@ -353,8 +462,8 @@ constructor TWorktreeStore.Create(const ARepoRoot: string);
 begin
   inherited Create;
   FRepoRoot := ARepoRoot;
-  FManagedBase := PathJoin([ARepoRoot, '.code888', 'worktrees']);
-  FStorePath := PathJoin([ARepoRoot, '.code888', 'worktrees.json']);
+  FManagedBase := PathJoin([ARepoRoot, kWorktreeDotDirName, kWorktreeManagedDirName]);
+  FStorePath := PathJoin([ARepoRoot, kWorktreeDotDirName, kWorktreeStoreFileName]);
   FLogLockRetries := 0;
   FLogDropped := 0;
   FLastError := '';
@@ -389,7 +498,7 @@ var
 begin
   Result := False;
   ALockFile := nil;
-  Dir := PathJoin([FRepoRoot, '.code888']);
+  Dir := PathJoin([FRepoRoot, kWorktreeDotDirName]);
   try
     if not DirectoryExists(Dir) then
       MkdirAll(Dir, PermDirDefault);
@@ -426,9 +535,9 @@ end;
   begin
     B := JsonBuilder(256);
     B.BeginObject;
-    B.Key('version');
+    B.Key(kWorktreeStoreKeyVersion);
     B.Int(WORKTREE_STORE_SCHEMA_VERSION);
-    B.Key('worktrees');
+    B.Key(kWorktreeStoreKeyWorktrees);
   B.BeginArray;
   for I := 0 to High(AEntries) do
   begin
@@ -462,13 +571,13 @@ begin
     Exit;
   { S17 version 校验：version 必须存在且 == 当前 schema version
     缺失或不匹配 → 拒绝加载（防止旧/未来格式损坏注册表） }
-  VerVal := Root.ObjectGet('version');
+  VerVal := Root.ObjectGet(kWorktreeStoreKeyVersion);
   if not VerVal.IsValid then
     Exit;
   SchemaVer := VerVal.AsInt;
   if SchemaVer <> WORKTREE_STORE_SCHEMA_VERSION then
     Exit;
-  Wts := Root.ObjectGet('worktrees');
+  Wts := Root.ObjectGet(kWorktreeStoreKeyWorktrees);
   if not Wts.IsValid then
     Exit;
   N := Wts.ArrayLen;
@@ -507,8 +616,8 @@ begin
     begin
       { S35 静默吞异常 → 记 WARN 不阻塞（caller 看 Result=False）
         区分"文件不存在"和"JSON 损坏"，便于调试 }
-      LogEvent('WARN', 'STORE_LOAD_EX', '',
-        'store load failed: ' + E.Message);
+      LogEvent(WorktreeLogWarnText, kWorktreeEventStoreLoadEx, '',
+        kWorktreeStoreLoadFailedPrefix + E.Message);
       Result := False;
     end;
   end;
@@ -534,8 +643,8 @@ begin
     on E: Exception do
     begin
       { S35 静默吞异常 → 记 WARN，caller 看 Result=False }
-      LogEvent('WARN', 'STORE_SAVE_EX', '',
-        'store save failed: ' + E.Message);
+      LogEvent(WorktreeLogWarnText, kWorktreeEventStoreSaveEx, '',
+        WorktreeStoreSaveFailedDetailText(E.Message));
       Result := False;
     end;
   end;
@@ -552,18 +661,18 @@ begin
   { D1：锁内读-改-写，读失败/拿锁失败一律 fail-closed }
   if not AcquireStoreLock(LockFile) then
   begin
-    LogEvent('WARN', 'STORE_LOCK_EX', AEntry.Id,
-      'upsert aborted: store lock unavailable');
-    FLastError := 'store lock unavailable';
+    LogEvent(WorktreeLogWarnText, kWorktreeEventStoreLockEx, AEntry.Id,
+      WorktreeStoreAbortedText(kWorktreeOpUpsertText, WorktreeStoreLockUnavailableText));
+    FLastError := WorktreeStoreLockUnavailableText;
     Exit(False);
   end;
   try
     LoadOk := Load(Entries);
     if not LoadOk then
     begin
-      LogEvent('WARN', 'STORE_UPSERT_LOAD_EX', AEntry.Id,
-        'upsert aborted: registry unreadable (no partial overwrite)');
-      FLastError := 'registry unreadable';
+      LogEvent(WorktreeLogWarnText, kWorktreeEventStoreUpsertLoadEx, AEntry.Id,
+        WorktreeStoreAbortedNoOverwriteText(kWorktreeOpUpsertText, WorktreeRegistryUnreadableText));
+      FLastError := WorktreeRegistryUnreadableText;
       Exit(False);
     end;
     Found := False;
@@ -583,7 +692,7 @@ begin
     if Result then
       FLastError := ''
     else
-      FLastError := 'store save failed';
+      FLastError := WorktreeStoreSaveFailedText;
   finally
     LockFile := nil;
   end;
@@ -598,17 +707,17 @@ begin
   { D1：与 Upsert 对称 fail-closed；读失败不再报成功 }
   if not AcquireStoreLock(LockFile) then
   begin
-    LogEvent('WARN', 'STORE_LOCK_EX', AId,
-      'delete aborted: store lock unavailable');
-    FLastError := 'store lock unavailable';
+    LogEvent(WorktreeLogWarnText, kWorktreeEventStoreLockEx, AId,
+      WorktreeStoreAbortedText(kWorktreeOpDeleteText, WorktreeStoreLockUnavailableText));
+    FLastError := WorktreeStoreLockUnavailableText;
     Exit(False);
   end;
   try
     if not Load(Entries) then
     begin
-      LogEvent('WARN', 'STORE_DELETE_LOAD_EX', AId,
-        'delete aborted: registry unreadable');
-      FLastError := 'registry unreadable';
+      LogEvent(WorktreeLogWarnText, kWorktreeEventStoreDeleteLoadEx, AId,
+        WorktreeStoreAbortedText(kWorktreeOpDeleteText, WorktreeRegistryUnreadableText));
+      FLastError := WorktreeRegistryUnreadableText;
       Exit(False);
     end;
     J := 0;
@@ -629,7 +738,7 @@ begin
     if Result then
       FLastError := ''
     else
-      FLastError := 'store save failed';
+      FLastError := WorktreeStoreSaveFailedText;
   finally
     LockFile := nil;
   end;
@@ -653,7 +762,7 @@ begin
   AError := '';
   if not Load(Entries) then
   begin
-    AError := 'registry unreadable';
+    AError := WorktreeRegistryUnreadableText;
     FLastError := AError;
     Exit;
   end;
@@ -679,7 +788,7 @@ begin
   AError := '';
   if not Load(Result) then
   begin
-    AError := 'registry unreadable';
+    AError := WorktreeRegistryUnreadableText;
     FLastError := AError;
     SetLength(Result, 0);
     Exit;
@@ -698,17 +807,17 @@ begin
     miss → False（不创建）。 }
   if not AcquireStoreLock(LockFile) then
   begin
-    LogEvent('WARN', 'STORE_LOCK_EX', AId,
-      'touch aborted: store lock unavailable');
-    FLastError := 'store lock unavailable';
+    LogEvent(WorktreeLogWarnText, kWorktreeEventStoreLockEx, AId,
+      WorktreeStoreAbortedText(kWorktreeOpTouchText, WorktreeStoreLockUnavailableText));
+    FLastError := WorktreeStoreLockUnavailableText;
     Exit(False);
   end;
   try
     if not Load(Entries) then
     begin
-      LogEvent('WARN', 'STORE_TOUCH_LOAD_EX', AId,
-        'touch aborted: registry unreadable');
-      FLastError := 'registry unreadable';
+      LogEvent(WorktreeLogWarnText, kWorktreeEventStoreTouchLoadEx, AId,
+        WorktreeStoreAbortedText(kWorktreeOpTouchText, WorktreeRegistryUnreadableText));
+      FLastError := WorktreeRegistryUnreadableText;
       Exit(False);
     end;
     Found := False;
@@ -725,7 +834,7 @@ begin
     if Result then
       FLastError := ''
     else
-      FLastError := 'store save failed';
+      FLastError := WorktreeStoreSaveFailedText;
   finally
     LockFile := nil;
   end;
@@ -755,9 +864,9 @@ begin
     重建为低频运维路径，持锁做本地磁盘扫描可接受）。 }
   if not AcquireStoreLock(LockFile) then
   begin
-    LogEvent('WARN', 'STORE_LOCK_EX', '',
-      'rebuild aborted: store lock unavailable');
-    FLastError := 'store lock unavailable';
+    LogEvent(WorktreeLogWarnText, kWorktreeEventStoreLockEx, '',
+      WorktreeStoreAbortedText(kWorktreeOpRebuildText, WorktreeStoreLockUnavailableText));
+    FLastError := WorktreeStoreLockUnavailableText;
     Exit(False);
   end;
   try
@@ -777,14 +886,14 @@ begin
         WtPath := PathJoin([FManagedBase, Entries[I].Name]);
 
         { 校验是有效 worktree（含 .git 文件/目录或 HEAD） }
-        if not Exists(PathJoin([WtPath, '.git'])) then
-          if not Exists(PathJoin([WtPath, 'HEAD'])) then
+        if not Exists(PathJoin([WtPath, kWorktreeGitFileName])) then
+          if not Exists(PathJoin([WtPath, kWorktreeHeadFileName])) then
             Continue;  { 不是有效 worktree，跳过 }
 
         Entry.Id := Entries[I].Name;
         Entry.Path := WtPath;
         Entry.BaseRef := '';
-        Entry.Materializer := 'linked';
+        Entry.Materializer := kWorktreeMaterializerLinkedText;
         Entry.CreatedAt := WorktreeNowMs;
         Entry.LastAccessedAt := Entry.CreatedAt;
         Entry.WtKind := wkUnknown;
@@ -799,7 +908,7 @@ begin
       if Result then
         FLastError := ''
       else
-        FLastError := 'store save failed';
+        FLastError := WorktreeStoreSaveFailedText;
     finally
       LockFile := nil;
     end;
@@ -807,8 +916,8 @@ begin
     on E: Exception do
     begin
       { S35 静默吞异常 → 记 WARN（重建失败但部分结果在 AEntries 中） }
-      LogEvent('WARN', 'STORE_REBUILD_EX', '',
-        'rebuild from disk failed: ' + E.Message);
+      LogEvent(WorktreeLogWarnText, kWorktreeEventStoreRebuildEx, '',
+        kWorktreeRebuildFailedPrefix + E.Message);
       Result := False;
     end;
   end;
@@ -830,17 +939,17 @@ begin
   Now64 := WorktreeNowMs;
   if not AcquireStoreLock(LockFile) then
   begin
-    LogEvent('WARN', 'STORE_LOCK_EX', '',
-      'gc aborted: store lock unavailable');
-    FLastError := 'store lock unavailable';
+    LogEvent(WorktreeLogWarnText, kWorktreeEventStoreLockEx, '',
+      WorktreeStoreAbortedText(kWorktreeOpGcText, WorktreeStoreLockUnavailableText));
+    FLastError := WorktreeStoreLockUnavailableText;
     Exit(False);
   end;
   try
     if not Load(Entries) then
     begin
-      LogEvent('WARN', 'STORE_GC_LOAD_EX', '',
-        'gc aborted: registry unreadable');
-      FLastError := 'registry unreadable';
+      LogEvent(WorktreeLogWarnText, kWorktreeEventStoreGcLoadEx, '',
+        WorktreeStoreAbortedText(kWorktreeOpGcText, WorktreeRegistryUnreadableText));
+      FLastError := WorktreeRegistryUnreadableText;
       Exit(False);
     end;
   SetLength(Kept, Length(Entries));
@@ -877,7 +986,7 @@ begin
     if Result then
       FLastError := ''
     else
-      FLastError := 'store save failed';
+      FLastError := WorktreeStoreSaveFailedText;
   finally
     LockFile := nil;
   end;
@@ -895,11 +1004,11 @@ begin
   SetLength(AOrphans, 0);
   if not Load(Entries) then
   begin
-    FLastError := 'registry unreadable';
+    FLastError := WorktreeRegistryUnreadableText;
     Exit(True);
   end;
   FLastError := '';
-  WtDir := PathJoin([FRepoRoot, '.code888', 'worktrees']);
+  WtDir := PathJoin([FRepoRoot, kWorktreeDotDirName, kWorktreeManagedDirName]);
   if not DirectoryExists(WtDir) then
     Exit(True);
   SubDirs := ReadDir(WtDir);
@@ -924,14 +1033,14 @@ begin
     if Found then
       Continue;
     { 检查是否有 .git 文件（git worktree 标志） }
-    MetaPath := PathJoin([WtDir, SubDirs[I].Name, '.git']);
+    MetaPath := PathJoin([WtDir, SubDirs[I].Name, kWorktreeGitFileName]);
     if not Exists(MetaPath) then
       Continue;
     { 构造 orphan 条目 }
     Entry.Id := SubDirs[I].Name;
     Entry.Path := PathJoin([WtDir, SubDirs[I].Name]);
     Entry.BaseRef := '';
-    Entry.Materializer := 'unknown';
+    Entry.Materializer := kWorktreeMaterializerUnknownText;
     Entry.CreatedAt := 0;
     Entry.LastAccessedAt := 0;
     Entry.WtKind := wkUnknown;
@@ -949,14 +1058,14 @@ var
   LockFile: IFile;
   Attempt: Integer;
 begin
-  LogPath := PathJoin([FRepoRoot, '.code888', 'worktrees.log']);
+  LogPath := PathJoin([FRepoRoot, kWorktreeDotDirName, kWorktreeLogFileName]);
   Bldr := JsonBuilder;
   Bldr.BeginObject;
-  Bldr.Key('ts'); Bldr.UInt(WorktreeNowMs);
-  Bldr.Key('level'); Bldr.Str(ALevel);
-  Bldr.Key('event'); Bldr.Str(AEvent);
-  Bldr.Key('id'); Bldr.Str(AId);
-  Bldr.Key('detail'); Bldr.Str(ADetail);
+  Bldr.Key(kWorktreeLogKeyTs); Bldr.UInt(WorktreeNowMs);
+  Bldr.Key(kWorktreeLogKeyLevel); Bldr.Str(ALevel);
+  Bldr.Key(kWorktreeLogKeyEvent); Bldr.Str(AEvent);
+  Bldr.Key(kWorktreeLogKeyId); Bldr.Str(AId);
+  Bldr.Key(kWorktreeLogKeyDetail); Bldr.Str(ADetail);
   Bldr.EndObject;
   Line := Bldr.ToString + #10;
   { S25 原子化：用独立 log lock 序列化 append
@@ -966,10 +1075,10 @@ begin
     P2-5 可观测重试：Line 一次构造复用（零拷贝），锁失败指数退避重试上限次，
     每次“失败且还会再试”原子计 LogRetryCount，耗尽原子计 LogDroppedCount，不再静默丢行 }
   try
-    Dir := PathJoin([FRepoRoot, '.code888']);
+    Dir := PathJoin([FRepoRoot, kWorktreeDotDirName]);
     if not DirectoryExists(Dir) then
       MkdirAll(Dir, PermDirDefault);
-    LockPath := PathJoin([Dir, 'worktrees.log.lock']);
+    LockPath := PathJoin([Dir, kWorktreeLogLockFileName]);
     LockFile := nil;
     for Attempt := 0 to WORKTREE_LOG_LOCK_MAX_RETRIES do
     begin
@@ -1014,7 +1123,7 @@ var
   Ver: Int64;
 begin
   Result := '';
-  MetaPath := PathJoin([FRepoRoot, '.code888', 'worktrees.meta.json']);
+  MetaPath := PathJoin([FRepoRoot, kWorktreeDotDirName, kWorktreeMetaFileName]);
   if not Exists(MetaPath) then
   begin
     if AKey = WORKTREE_META_VERSION_KEY then
@@ -1080,18 +1189,18 @@ begin
   { 保留字段守卫：版本由 CAS 递增维护，不接受外部直写 }
   if AKey = WORKTREE_META_VERSION_KEY then
   begin
-    LogEvent('DEBUG', 'META_VERSION_GUARD', '', 'reserved key write ignored');
+    LogEvent(WorktreeLogDebugText, kWorktreeEventMetaVersionGuard, '', kWorktreeReservedKeyIgnoredText);
     Exit;
   end;
-  MetaPath := PathJoin([FRepoRoot, '.code888', 'worktrees.meta.json']);
-  Dir := PathJoin([FRepoRoot, '.code888']);
+  MetaPath := PathJoin([FRepoRoot, kWorktreeDotDirName, kWorktreeMetaFileName]);
+  Dir := PathJoin([FRepoRoot, kWorktreeDotDirName]);
   try
     if not DirectoryExists(Dir) then
       MkdirAll(Dir, PermDirDefault);
   except
     on E: Exception do
     begin
-      LogEvent('WARN', 'META_SAVE_EX', '', 'meta mkdir failed: ' + E.Message);
+      LogEvent(WorktreeLogWarnText, kWorktreeEventMetaSaveEx, '', kWorktreeMetaMkdirFailedPrefix + E.Message);
       Exit;
     end;
   end;
@@ -1112,14 +1221,14 @@ begin
     { 永久失败 fast-fail：目录永远无法 flock，等待无意义 }
     if DirectoryExists(LockPath) then
     begin
-      LogEvent('WARN', 'META_LOCK_EX', '', 'meta lock not lockable, drop key=' + AKey);
+      LogEvent(WorktreeLogWarnText, kWorktreeEventMetaLockEx, '', kWorktreeMetaLockNotLockablePrefix + AKey);
       Exit;
     end;
     WaitedMs := GetTickCount64 - StartMs;
     if WaitedMs >= UInt64(WORKTREE_META_LOCK_MAX_WAIT_MS) then
     begin
-      LogEvent('WARN', 'META_LOCK_EX', '', 'meta lock busy, drop key=' + AKey +
-        ' waited_ms=' + nextpas.core.text.conv.IntToStr(Int64(WaitedMs)));
+      LogEvent(WorktreeLogWarnText, kWorktreeEventMetaLockEx, '', kWorktreeMetaLockBusyPrefix + AKey +
+        kWorktreeMetaWaitedMsInfix + nextpas.core.text.conv.IntToStr(Int64(WaitedMs)));
       Exit;
     end;
     MsSleep(DelayMs);
@@ -1201,11 +1310,11 @@ begin
       { 临界区内仅此一次落盘：读-改-写原子性所必需（半写不可见 + 跨进程互斥） }
       WriteAtomic(MetaPath, StringToBytes(Bldr.ToString), PermDefault);
       Wrote := True;
-      Detail := 'key=' + AKey + ' old_ver=' +
-        nextpas.core.text.conv.IntToStr(OldVer) + ' new_ver=' +
+      Detail := kWorktreeDetailKeyPrefix + AKey + kWorktreeDetailOldVerInfix +
+        nextpas.core.text.conv.IntToStr(OldVer) + kWorktreeDetailNewVerInfix +
         nextpas.core.text.conv.IntToStr(NewVer);
       if Corrupt then
-        Detail := Detail + ' rebuilt=1';
+        Detail := Detail + kWorktreeDetailRebuiltSuffix;
     except
       on E: Exception do
       begin
@@ -1219,11 +1328,11 @@ begin
   end;
   { 临界区外补记：META_PARSE_EX / META_CAS / META_SAVE_EX }
   if ParseNote <> '' then
-    LogEvent('DEBUG', 'META_PARSE_EX', '', ParseNote);
+    LogEvent(WorktreeLogDebugText, kWorktreeEventMetaParseEx, '', ParseNote);
   if Wrote then
-    LogEvent('DEBUG', 'META_CAS', '', Detail)
+    LogEvent(WorktreeLogDebugText, kWorktreeEventMetaCas, '', Detail)
   else
-    LogEvent('WARN', 'META_SAVE_EX', '', 'meta save failed: ' + SaveErr);
+    LogEvent(WorktreeLogWarnText, kWorktreeEventMetaSaveEx, '', kWorktreeMetaSaveFailedPrefix + SaveErr);
 end;
 
 end.

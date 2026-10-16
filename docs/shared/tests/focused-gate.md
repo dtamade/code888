@@ -8,3 +8,5 @@
 - TC-DEP-001 无 IO：本域禁止 `fs/http/git/tui`（`check-modules.sh` 分层看守；`RetryWait` 阻塞语义见 CONTRACT §2.2，不在数学纯函数列）。
 
 独立快门说明（D5）：本域暂无 `test-shared` 独立二进制（`Makefile` 新增目标先报主仓，不自改）；四单元 D5 等价覆盖暂寄 `tests/server/test_superset.lpr`（`TestSharedTokensExtraBoundaries/JsonScalarDefaults/TextPure/ShellPure`），`make test-server` 即跑。独立快门立项后门面迁移，覆盖语义不变。
+
+> **口径注记**：上列 5+1 = 本门测**规范条目**（设计态：TC-SHARED-001…005 + TC-DEP-001）；实现态执行 = `tests/server/test_superset.lpr` 内 D5 四腿（TokensExtraBoundaries/JsonScalarDefaults/TextPure/ShellPure，注册段可查；2026-10-15 逐名复验 4/4 在位；2026-10-15 实跑 `build/bin/test_superset` 13/0/0 含 D5 四腿在内（round-58-verify.log）；TC-SHARED-002 取消等待由 D5 边界腿等价覆盖，不测时序；实测以 `make test-server` 为准）。两者不混算。

@@ -30,6 +30,39 @@ type
 
   TSessionMoveOutcome = (smoMoved, smoMovedSourceDirty, smoFailed);
 
+const
+  kCaptureNotGitText = 'capture: not a git repository';
+function CaptureNotGitText: string;
+const
+  kCaptureTooLargeKind = 'capture-too-large';
+function CaptureTooLargeKind: string;
+const
+  kCapturePrefix = 'capture: ';
+function CaptureTooLargeText(const AWhat: string): string;
+function CaptureTooLargePathText(const AWhat, APath: string): string;
+const
+  kApplyDirtyKind = 'apply-dirty';
+function ApplyDirtyKind: string;
+const
+  kApplyConflictKind = 'apply-conflict';
+function ApplyConflictKind: string;
+const
+  kDiscardNotGitText = 'discard: not a git repository';
+function DiscardNotGitText: string;
+const
+  kApplyNotGitText = 'apply: not a git repository';
+function ApplyNotGitText: string;
+const
+  kApplyDirtyPrefix = 'apply: destination dirty: ';
+function ApplyDirtyText(const APath: string): string;
+function ApplyDirtyUntrackedText(const APath: string): string;
+const
+  kNoGitManagerSuffix = ': no git manager';
+function NoGitManagerText(const AOp: string): string;
+const
+  kApplyBinaryPrefix = 'apply: binary ';
+function ApplyBinaryText(const AWhat, APath: string): string;
+
 function CaptureChangeSnapshot(const AMgr: IGitManager; const ADir: string): TChangeSnapshot;
 procedure ApplyChangeSnapshot(const AMgr: IGitManager; const ADir: string; const ASnap: TChangeSnapshot);
 procedure DiscardChangeSnapshot(const AMgr: IGitManager; const ADir: string; const ASnap: TChangeSnapshot);
@@ -60,6 +93,56 @@ begin
     if ABytes[I] = 0 then
       Exit(True);
   Result := False;
+end;
+
+{ R723 capture 非仓文案单源实现（与 kCaptureNotGitText 同词；改词即三腿同红）。 }
+function CaptureNotGitText: string;
+begin
+  Result := kCaptureNotGitText;
+end;
+function CaptureTooLargeKind: string;
+begin
+  Result := kCaptureTooLargeKind;
+end;
+function CaptureTooLargeText(const AWhat: string): string;
+begin
+  Result := kCapturePrefix + AWhat;
+end;
+function CaptureTooLargePathText(const AWhat, APath: string): string;
+begin
+  Result := kCapturePrefix + AWhat + ': ' + APath;
+end;
+function ApplyDirtyKind: string;
+begin
+  Result := kApplyDirtyKind;
+end;
+function ApplyConflictKind: string;
+begin
+  Result := kApplyConflictKind;
+end;
+function DiscardNotGitText: string;
+begin
+  Result := kDiscardNotGitText;
+end;
+function ApplyNotGitText: string;
+begin
+  Result := kApplyNotGitText;
+end;
+function ApplyDirtyText(const APath: string): string;
+begin
+  Result := kApplyDirtyPrefix + APath;
+end;
+function ApplyDirtyUntrackedText(const APath: string): string;
+begin
+  Result := Copy(kApplyDirtyPrefix, 1, System.Length(kApplyDirtyPrefix) - 2) + ' (untracked): ' + APath;
+end;
+function NoGitManagerText(const AOp: string): string;
+begin
+  Result := AOp + kNoGitManagerSuffix;
+end;
+function ApplyBinaryText(const AWhat, APath: string): string;
+begin
+  Result := kApplyBinaryPrefix + AWhat + ': ' + APath;
 end;
 
 const
@@ -134,10 +217,10 @@ begin
   Result.TrackedPaths := nil;
   Result.UntrackedPaths := nil;
   if AMgr = nil then
-    raise ESessionOpFailed.CreateEx('capture: no git manager', 'capture');
+    raise ESessionOpFailed.CreateEx(NoGitManagerText('capture'), 'capture');
   { W3 S8 单源：同源守卫收口 project.ResolveScopeRepoRoot；悬空 gitfile 即非仓分型 }
   if not code888.session.project.ResolveScopeRepoRoot(AMgr, ADir, RepoRoot) then
-    raise ESessionOpFailed.CreateEx('capture: not a git repository', 'capture');
+    raise ESessionOpFailed.CreateEx(CaptureNotGitText, 'capture');
   if (PathTrimSep(RepoRoot) <> PathTrimSep(ADir)) and
     not (DirectoryExists(PathJoin2(PathTrimSep(ADir), '.git')) or
       IsFile(PathJoin2(PathTrimSep(ADir), '.git'))) and
@@ -172,11 +255,11 @@ begin
         { 边界即上浮根（宿主 .git 目录）或任一 gitfile 祖先：不回填，
           沿用上浮根走宿主仓面；纯暂存的宿主误判到此已无自建仓可回填，
           按非仓分型 }
-        raise ESessionOpFailed.CreateEx('capture: not a git repository', 'capture');
+        raise ESessionOpFailed.CreateEx(CaptureNotGitText, 'capture');
       RepoRoot := ProbeScope;
     end
     else
-      raise ESessionOpFailed.CreateEx('capture: not a git repository', 'capture');
+      raise ESessionOpFailed.CreateEx(CaptureNotGitText, 'capture');
   end;
   Scope := PathRelative(RepoRoot, PathTrimSep(ADir));
   Repo := AMgr.OpenRepository(RepoRoot);
@@ -201,7 +284,7 @@ begin
     SetLength(Result.TrackedPaths, TrackN);
   TrackPatch := Ext.WorkdirPatchText('HEAD', Opt.Paths, True);
   if System.Length(TrackPatch) > CODE888_SESSION_PATCH_MAX_BYTES then
-    raise ESessionOpFailed.CreateEx('capture: tracked patch too large (>10MB)', 'capture-too-large');
+    raise ESessionOpFailed.CreateEx(CaptureTooLargeText('tracked patch too large (>10MB)'), CaptureTooLargeKind);
   Builder := MakeStringBuilder(SizeUInt(System.Length(TrackPatch) + 8192));
   if TrackPatch <> '' then
     Builder.AppendStr(TrackPatch);
@@ -223,7 +306,7 @@ begin
     begin
       Bytes := ReadFile(AbsP);
       if System.Length(Bytes) > CODE888_SESSION_PATCH_MAX_BYTES then
-        raise ESessionOpFailed.CreateEx('capture: tracked file too large (>10MB): ' + Rel, 'capture-too-large');
+        raise ESessionOpFailed.CreateEx(CaptureTooLargePathText('tracked file too large (>10MB)', Rel), CaptureTooLargeKind);
       if not BytesContainNul(Bytes) then
         Continue;
       B64 := Base64Encode(Bytes);
@@ -276,7 +359,7 @@ begin
     begin
       Bytes := ReadFile(AbsP);
       if System.Length(Bytes) > CODE888_SESSION_PATCH_MAX_BYTES then
-        raise ESessionOpFailed.CreateEx('capture: untracked file too large (>10MB): ' + Rel, 'capture-too-large');
+        raise ESessionOpFailed.CreateEx(CaptureTooLargePathText('untracked file too large (>10MB)', Rel), CaptureTooLargeKind);
       { T6 二进制对称冻结：untracked 二进制与 tracked 二进制同策略——
         走 CBinPatchMark/CBinDeleteMark base64 全量段（apply 剥离直接落盘），
         不再直接拒。段头与 tracked 同形（标记恒在 I+3，空内容走文本腿）；
@@ -338,7 +421,7 @@ begin
     SetLength(Result.UntrackedPaths, UntrackN);
   Result.Patch := Builder.ToString;
   if System.Length(Result.Patch) > CODE888_SESSION_PATCH_MAX_BYTES then
-    raise ESessionOpFailed.CreateEx('capture: patch too large (>10MB)', 'capture-too-large');
+    raise ESessionOpFailed.CreateEx(CaptureTooLargeText('patch too large (>10MB)'), CaptureTooLargeKind);
 end;
 
 procedure ApplyChangeSnapshot(const AMgr: IGitManager; const ADir: string; const ASnap: TChangeSnapshot);
@@ -365,10 +448,10 @@ begin
   if ASnap.Patch = '' then
     Exit;
   if AMgr = nil then
-    raise ESessionOpFailed.CreateEx('apply: no git manager', 'apply');
+    raise ESessionOpFailed.CreateEx(NoGitManagerText('apply'), 'apply');
   RepoRoot := AMgr.DiscoverRepository(ADir);
   if RepoRoot = '' then
-    raise ESessionOpFailed.CreateEx('apply: not a git repository', 'apply');
+    raise ESessionOpFailed.CreateEx(ApplyNotGitText, 'apply');
   Repo := AMgr.OpenRepository(ADir);
   Ext := Repo as IGitRepositoryExt;
   FillChar(Opt, SizeOf(Opt), 0);
@@ -386,9 +469,9 @@ begin
         if (Sts[I].Path = '') or (Sts[I].Path = 'index') then
           Continue;
         if LIsTracked then
-          raise ESessionOpFailed.CreateEx('apply: destination dirty: ' + Sts[I].Path, 'apply-dirty')
+          raise ESessionOpFailed.CreateEx(ApplyDirtyText(Sts[I].Path), ApplyDirtyKind)
         else
-          raise ESessionOpFailed.CreateEx('apply: destination dirty (untracked): ' + Sts[I].Path, 'apply-dirty');
+          raise ESessionOpFailed.CreateEx(ApplyDirtyUntrackedText(Sts[I].Path), ApplyDirtyKind);
       end;
   finally
     LSet.Free;
@@ -470,16 +553,16 @@ begin
       Raw := Base64Decode(BinB64s[K]);
     except
       on E: Exception do
-        raise ESessionOpFailed.CreateEx('apply: binary section corrupt: ' + Rel, 'apply-conflict');
+        raise ESessionOpFailed.CreateEx(ApplyBinaryText('section corrupt', Rel), ApplyConflictKind);
     end;
     if System.Length(Raw) > CODE888_SESSION_PATCH_MAX_BYTES then
-      raise ESessionOpFailed.CreateEx('apply: binary too large: ' + Rel, 'apply-conflict');
+      raise ESessionOpFailed.CreateEx(ApplyBinaryText('too large', Rel), ApplyConflictKind);
     try
       MkdirAll(PathDir(FullP), PermDirDefault);
       WriteFile(FullP, Raw);
     except
       on E: Exception do
-        raise ESessionOpFailed.CreateEx('apply: binary write failed: ' + Rel, 'apply-conflict');
+        raise ESessionOpFailed.CreateEx(ApplyBinaryText('write failed', Rel), ApplyConflictKind);
     end;
   end;
   if TextPatch <> '' then
@@ -487,7 +570,7 @@ begin
     Ext.ApplyPatch(TextPatch);
   except
     on E: EGitError do
-      raise ESessionOpFailed.CreateEx('apply: ' + E.Message, 'apply-conflict');
+      raise ESessionOpFailed.CreateEx('apply: ' + E.Message, ApplyConflictKind);
   end;
 end;
 
@@ -502,10 +585,10 @@ begin
   if (System.Length(ASnap.TrackedPaths) = 0) and (System.Length(ASnap.UntrackedPaths) = 0) then
     Exit;
   if AMgr = nil then
-    raise ESessionOpFailed.CreateEx('discard: no git manager', 'discard');
+    raise ESessionOpFailed.CreateEx(NoGitManagerText('discard'), 'discard');
   RepoRoot := AMgr.DiscoverRepository(ADir);
   if RepoRoot = '' then
-    raise ESessionOpFailed.CreateEx('discard: not a git repository', 'discard');
+    raise ESessionOpFailed.CreateEx(DiscardNotGitText, 'discard');
   Repo := AMgr.OpenRepository(ADir);
   Ext := Repo as IGitRepositoryExt;
   if System.Length(ASnap.TrackedPaths) > 0 then

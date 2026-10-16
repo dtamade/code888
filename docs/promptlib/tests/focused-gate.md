@@ -32,6 +32,8 @@
 | lang isolation | 结果文本仅出自当前语言条目 | §3.3 |
 | robustness | 空过滤空；畸形尾不崩；数字→en | §3.4/§3.6 |
 
+> **口径注记**：上表 6 = 本门测**规范条目**（设计态）；实现态执行 = `tests/promptlib/test_promptlib_contract.lpr`（2026-10-15 `grep -c T.Test(` 实测 6，与表行逐一对应；2026-10-15 实跑 `build/bin/test_promptlib_contract` 6/0/0，见 round-61-promptlib.log；“实测 8”为 R33 误记（系消费侧 `tests/tui/test_promptlib` 的 8，本轮纠正），无差腿待认领；消费侧 8 另见；实测以 `make test-promptlib-contract` 为准）。两者不混算。
+
 ---
 
 ## 3. 历史红记录

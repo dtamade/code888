@@ -64,6 +64,23 @@ const
   JSONRPC_INVALID_PARAMS   = -32602;
   JSONRPC_INTERNAL_ERROR   = -32603;
 
+{ R821 JSON-RPC 版本文面单源（编码 B.Str + 解码校验 + 错误文面三腿同词；
+  改词须三改；叶常量唯一文本环，门测同词钉住）。 }
+const
+  JSONRPC_VERSION = '2.0';
+
+{ R822 缺 sessionId 拒收文面单源（TCP/UDS 两通道预取腿 + agent 别名 +
+  门测同词；改词须改一处；叶常量唯一文本环）。 }
+const
+  SESSION_ID_REQUIRED_TEXT = 'sessionId is required';
+
+{ R829 无响应文面单源（tcprpc 3 腿 + udsrpc 5 腿同词消费：两通道
+  RpcCallWithTimeout / Prefetch 预取腿 / AnalyzeTurn 腿；改词须改一处；
+  叶常量唯一文本环，门测同词双钉 + 真 listener 逐腿真路）。 }
+const
+  TCP_NO_RESPONSE_TEXT = 'tcp: no response (peer closed or timeout)';
+  UDS_NO_RESPONSE_TEXT = 'uds: no response (peer closed or timeout)';
+
 { C10 turn shed（D37 scTurn 满/超时）：-320xx 服务器扩展段（-32001 鉴权前例；
   S13 记 codex exec-server 用 -32010 拒活跃连接——本码另取 -32002，不照抄）。
   data 恒带过载帧（码 `code888.server.relay.kRelayShedCode`，源 local-d37；
@@ -163,7 +180,7 @@ begin
   B := JsonBuilder(64);
   B.BeginObject;
   B.Key('jsonrpc');
-  B.Str('2.0');
+  B.Str(JSONRPC_VERSION);
   case AMsg.Kind of
     rkRequest, rkNotification:
       begin
@@ -258,8 +275,8 @@ begin
     Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'root must be an object', Result));
 
   V := Root.ObjectGet('jsonrpc');
-  if not V.IsValid or (V.Kind <> jnkString) or (V.AsStr.ToString <> '2.0') then
-    Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'jsonrpc must be "2.0"', Result));
+  if not V.IsValid or (V.Kind <> jnkString) or (V.AsStr.ToString <> JSONRPC_VERSION) then
+    Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'jsonrpc must be "' + JSONRPC_VERSION + '"', Result));
 
   ErrV := Root.ObjectGet('error');
   if ErrV.IsValid then

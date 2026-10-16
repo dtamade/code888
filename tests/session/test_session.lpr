@@ -2924,6 +2924,7 @@ begin
       begin
         Raised := True;
         CheckEqual('capture', E.RecoveryHint, 'non-git recovery hint');
+        CheckEqual(CaptureNotGitText, E.Message, 'non-git true-path equal');
       end;
     end;
     CheckTrue(Raised, 'non-git raises');
@@ -4745,6 +4746,113 @@ begin
   CheckTrue(Pos('invalid session id', Err) > 0, 'invalid named');
 end;
 
+{ R723 capture 非仓文案单源（capture 三腿同词消费；改词即本腿红；纯面全串钉住）。 }
+procedure TestCaptureNotGitSingleSource;
+begin
+  CheckEqual('capture: not a git repository', CaptureNotGitText, 'pure single-source');
+end;
+
+procedure TestCaptureTooLargeKindSingleSource;
+begin
+  CheckEqual('capture-too-large', CaptureTooLargeKind, 'pure single-source');
+  CheckEqual('capture-too-large', kCaptureTooLargeKind, 'kind single-source');
+end;
+
+procedure TestApplyKindsSingleSource;
+begin
+  CheckEqual('apply-dirty', ApplyDirtyKind, 'pure single-source');
+  CheckEqual('apply-dirty', kApplyDirtyKind, 'kind single-source');
+  CheckEqual('apply-conflict', ApplyConflictKind, 'pure single-source');
+  CheckEqual('apply-conflict', kApplyConflictKind, 'kind single-source');
+end;
+
+procedure TestDiscardNotGitSingleSource;
+begin
+  CheckEqual('discard: not a git repository', DiscardNotGitText, 'pure single-source');
+end;
+
+procedure TestApplyNotGitSingleSource;
+begin
+  CheckEqual('apply: not a git repository', ApplyNotGitText, 'pure single-source');
+end;
+
+procedure TestApplyDirtyTextsSingleSource;
+begin
+  CheckEqual('apply: destination dirty: a/b', ApplyDirtyText('a/b'), 'pure single-source');
+  CheckEqual('apply: destination dirty (untracked): a/b', ApplyDirtyUntrackedText('a/b'), 'pure single-source');
+end;
+
+procedure TestNoGitManagerTextsSingleSource;
+begin
+  CheckEqual(': no git manager', kNoGitManagerSuffix, 'suffix single-source');
+  CheckEqual('capture: no git manager', NoGitManagerText('capture'), 'pure single-source');
+  CheckEqual('apply: no git manager', NoGitManagerText('apply'), 'pure single-source');
+  CheckEqual('discard: no git manager', NoGitManagerText('discard'), 'pure single-source');
+end;
+
+procedure TestApplyBinaryTextsSingleSource;
+begin
+  CheckEqual('apply: binary ', kApplyBinaryPrefix, 'prefix single-source');
+  CheckEqual('apply: binary section corrupt: a/b', ApplyBinaryText('section corrupt', 'a/b'), 'pure single-source');
+  CheckEqual('apply: binary too large: a/b', ApplyBinaryText('too large', 'a/b'), 'pure single-source');
+  CheckEqual('apply: binary write failed: a/b', ApplyBinaryText('write failed', 'a/b'), 'pure single-source');
+end;
+
+procedure TestCapturePrefixTextsSingleSource;
+begin
+  CheckEqual('capture: ', kCapturePrefix, 'prefix single-source');
+  CheckEqual('capture: patch too large (>10MB)', CaptureTooLargeText('patch too large (>10MB)'), 'pure single-source');
+  CheckEqual('capture: tracked file too large (>10MB): a/b', CaptureTooLargePathText('tracked file too large (>10MB)', 'a/b'), 'pure single-source');
+end;
+
+procedure TestCkptPrefixTextsSingleSource;
+begin
+  CheckEqual('checkpoint: ', kCkptPrefix, 'prefix single-source');
+  CheckEqual('checkpoint: snapshot copy failed: a/b', CkptFailText('snapshot copy failed', 'a/b'), 'pure single-source');
+  CheckEqual('checkpoint: meta write failed: boom', CkptFailText('meta write failed', 'boom'), 'pure single-source');
+  CheckEqual('checkpoint: nil session', CkptText('nil session'), 'pure single-source');
+  CheckEqual('checkpoint: session id mismatch', CkptText('session id mismatch'), 'pure single-source');
+  CheckEqual('checkpoint: stage commit failed: boom', CkptFailText('stage commit failed', 'boom'), 'pure single-source');
+  CheckEqual('checkpoint: audit event failed: boom', CkptFailText('audit event failed', 'boom'), 'pure single-source');
+  CheckEqual('checkpoint: list for archive failed: boom', CkptFailText('list for archive failed', 'boom'), 'pure single-source');
+  CheckEqual('checkpoint: detach failed: boom', CkptFailText('detach failed', 'boom'), 'pure single-source');
+  CheckEqual('checkpoint: archive move failed: boom', CkptFailText('archive move failed', 'boom'), 'pure single-source');
+  CheckEqual('checkpoint: remove created file failed: a/b', CkptFailText('remove created file failed', 'a/b'), 'pure single-source');
+  CheckEqual('checkpoint: restore file failed: a/b', CkptFailText('restore file failed', 'a/b'), 'pure single-source');
+  CheckEqual('checkpoint: remove untracked failed', CkptText('remove untracked failed'), 'pure single-source');
+  CheckEqual('checkpoint: fts missing', CkptText('fts missing'), 'pure single-source');
+  CheckEqual('checkpoint: fts version mismatch', CkptText('fts version mismatch'), 'pure single-source');
+  CheckEqual('checkpoint: slot collision', CkptText('slot collision'), 'pure single-source');
+  CheckEqual('checkpoint: non-positive turns', CkptText('non-positive turns'), 'pure single-source');
+  CheckEqual('checkpoint: no user turns', CkptText('no user turns'), 'pure single-source');
+  CheckEqual('checkpoint: unknown checkpoint', CkptText('unknown checkpoint'), 'pure single-source');
+  CheckEqual('checkpoint: nothing archived', CkptText('nothing archived'), 'pure single-source');
+  CheckEqual('checkpoint: index unreadable after rebuild', CkptText('index unreadable after rebuild'), 'pure single-source');
+  CheckEqual('checkpoint: index corrupt after rebuild', CkptText('index corrupt after rebuild'), 'pure single-source');
+  CheckEqual('checkpoint: cannot derive archive layout', CkptText('cannot derive archive layout'), 'pure single-source');
+  CheckEqual('checkpoint: invalid session id', CkptText('invalid session id'), 'pure single-source');
+  CheckEqual('checkpoint: archive target exists: x', CkptFailText('archive target exists', 'x'), 'pure single-source');
+  CheckEqual('checkpoint: fts missing', CkptText('fts missing'), 'pure single-source');
+  CheckEqual('checkpoint: fts version mismatch', CkptText('fts version mismatch'), 'pure single-source');
+end;
+
+{ R726 git 恢复失败文案单源（RollbackTurns/RollbackTo 双腿同词消费；改词即本腿红；纯面全串钉住）。 }
+procedure TestCkptGitRestoreFailedSingleSource;
+begin
+  CheckEqual('checkpoint: git restore failed: boom', CkptGitRestoreFailedText('boom'), 'pure single-source');
+end;
+
+{ R727 无可丢文案单源（RollbackTurns/RollbackTo 双腿同词消费；改词即本腿红；纯面全串钉住）。 }
+procedure TestCkptNothingToDropSingleSource;
+begin
+  CheckEqual('checkpoint: nothing to drop', CkptNothingToDropText, 'pure single-source');
+end;
+
+procedure TestCkptFtsCorruptSingleSource;
+begin
+  CheckEqual('checkpoint: fts corrupt', CkptFtsCorruptText, 'pure single-source');
+end;
+
 { P2-151：导出错误三元单源直测（三纯函数，ExportSessionToJson + SessionToolNames + SessionMessageTexts
   三函数 invalid/not-found/unreadable 九腿生产同调：纯函数确定 + 字面全串三钉住 +
   真路六腿等值（缺席/非法双形 × 三函数；unreadable 真路需损坏会话，文面由纯面覆盖）；改词即九处生产 + 本腿同红） }
@@ -4874,6 +4982,32 @@ begin
   CheckFalse(ExportSessionToJson(Home, 'expshare', True, edLink, smDisabled,
     Json, Err), 'disabled link export refused');
   CheckTrue(Pos('disabled', Err) > 0, 'link reason surfaces');
+end;
+
+{ R707: EffectiveShareMode env覆盖直测（env非空可解析即覆盖配置；未知env回落配置；空env走Resolve；存旧恢复防flake） }
+procedure TestEffectiveShareModeEnvOverride;
+var
+  OldEnv: string;
+  HadOld: Boolean;
+begin
+  OldEnv := string(platform_env_get_str('CODE888_SHARE'));
+  HadOld := OldEnv <> '';
+  try
+    CheckEqual(0, platform_env_set('CODE888_SHARE', 'auto'), 'env auto set');
+    CheckTrue(EffectiveShareMode('disabled') = smAuto, 'env auto overrides disabled');
+    CheckEqual(0, platform_env_set('CODE888_SHARE', 'AUTO'), 'env AUTO set');
+    CheckTrue(EffectiveShareMode('disabled') = smAuto, 'env case-insensitive');
+    CheckEqual(0, platform_env_set('CODE888_SHARE', 'bogus'), 'env bogus set');
+    CheckTrue(EffectiveShareMode('auto') = smAuto, 'unknown env falls back to config');
+    CheckEqual(0, platform_env_set('CODE888_SHARE', ''), 'env cleared');
+    CheckTrue(EffectiveShareMode('') = smManual, 'empty config defaults manual');
+    CheckTrue(EffectiveShareMode('bogus-config') = smDisabled, 'bad config fail-closed');
+  finally
+    if HadOld then
+      platform_env_set('CODE888_SHARE', PAnsiChar(AnsiString(OldEnv)))
+    else
+      platform_env_unset('CODE888_SHARE');
+  end;
 end;
 
 procedure TestAtomicMetaRoundtrip;
@@ -5109,8 +5243,7 @@ begin
   end;
 end;
 
-procedure TestK63IndexFind;
-var
+procedure TestK63IndexFind;var
   Home, WKey: string;
   Found: TSessionMetaArray;
 begin
@@ -5133,6 +5266,75 @@ begin
       RemoveAll(Home);
     except
     end;
+  end;
+end;
+
+{ S-T5 写路径增量：新建/fork/rename 成功后门面单 peek 单 upsert，
+  索引即见无需显式重建；失败降级读侧重建（损坏仍重建腿兜底） }
+procedure TestUpdateOnCreateForkRenameUsesIndex;
+var
+  Home, Root, WKey: string;
+  S, Forked: TSession;
+  Indexed, Kids: TSessionMetaArray;
+  I: Integer;
+  FoundCreate, FoundFork, FoundRename: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-yt5-' + IntToStr(Random(1000000)));
+  Root := '/ws/yt5';
+  WKey := EncodeWorkspaceKey(Root);
+  { create 经门面：无显式重建即见 }
+  S := code888.session.CreatePersistedSession(Home, Root, 'yt5a');
+  try
+    S.Title := 'yt5 first';
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+  CheckTrue(FileExists(SessionIndexPath(Home, WKey)), 'create upsert writes index');
+  Indexed := SessionIndexList(Home, WKey);
+  FoundCreate := False;
+  for I := 0 to High(Indexed) do
+    if Indexed[I].Id = 'yt5a' then
+      FoundCreate := True;
+  CheckTrue(FoundCreate, 'create visible without rebuild');
+  { rename 经门面：标题即新，无显式重建 }
+  CheckTrue(code888.session.RenameSession(Home, WKey, 'yt5a', 'yt5 renamed'), 'rename ok');
+  Indexed := SessionIndexList(Home, WKey);
+  FoundRename := False;
+  for I := 0 to High(Indexed) do
+    if (Indexed[I].Id = 'yt5a') and (Indexed[I].Title = 'yt5 renamed') then
+      FoundRename := True;
+  CheckTrue(FoundRename, 'rename title visible without rebuild');
+  { fork 经门面（ForkSession 收口 ForkSessionEx 单 upsert 点）：子即见 }
+  S := code888.session.CreatePersistedSession(Home, Root, 'yt5src');
+  try
+    S.RecordMessage(MakeTextMessage('m1', mrUser, 'one'), 'test');
+    S.RecordMessage(MakeTextMessage('m2', mrAssistant, 'two'), 'test');
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+  Forked := code888.session.ForkSession(Home, 'yt5src', 'm1');
+  try
+    Indexed := SessionIndexList(Home, WKey);
+    FoundFork := False;
+    for I := 0 to High(Indexed) do
+      if Indexed[I].Id = Forked.Id then
+        FoundFork := True;
+    CheckTrue(FoundFork, 'fork visible without rebuild');
+  finally
+    Forked.Free;
+  end;
+  { 分支查询复用索引快照：与真源一致 }
+  Kids := code888.session.ListForkChildren(Home, WKey, 'yt5src');
+  CheckEqual(Int64(1), Int64(Length(Kids)), 'fork child via index snapshot');
+  { 损坏仍重建（失败降级不变） }
+  WriteFileText(SessionIndexPath(Home, WKey), 'garbage{{{');
+  Indexed := SessionIndexList(Home, WKey);
+  CheckTrue(Length(Indexed) >= 3, 'corrupt still rebuilds');
+  try
+    RemoveAll(Home);
+  except
   end;
 end;
 
@@ -5595,6 +5797,63 @@ begin
   try
     RemoveAll(Home);
   except
+  end;
+end;
+
+{ Y-T3 打分诚实化：固定语料 rank 序钉死（真词频 + 真均长 + token 级 df +
+  双侧同 stemming + 先帽后排；阈值 200 实现常数门测钉住；CJK raw 保底不空页） }
+procedure TestFtsRankedHonestOrder;
+var
+  Home, WKey: string;
+  S: TSession;
+  Got: TSessionMetaArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-yt3rank-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/yt3rank');
+  CheckEqual(Int64(200), Int64(kFtsRankPresortCap), 'presort cap pinned 200');
+  CheckEqual(Int64(32), Int64(kFtsMaxTermFreq), 'tf clamp pinned 32');
+  S := CreatePersistedSession(Home, '/ws/yt3rank', 'yta1');
+  S.Title := 'alpha alpha alpha';
+  S.SaveMeta;
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/yt3rank', 'yta2');
+  S.Title := 'alpha plus extra filler words to make this document much longer than the dense short one overall';
+  S.SaveMeta;
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/yt3rank', 'yta3');
+  S.Title := 'alphabet soup';
+  S.SaveMeta;
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/yt3rank', 'yta4');
+  S.Title := 'alpha ok';
+  S.SaveMeta;
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/yt3rank', 'yta5');
+  S.Title := 'alphas galore';
+  S.SaveMeta;
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/yt3rank', 'yta6');
+  S.Title := '修复测试';
+  S.SaveMeta;
+  S.Free;
+  try
+    Got := SessionIndexFindRanked(Home, WKey, 'alpha', False);
+    CheckEqual(Int64(5), Int64(Length(Got)), 'recall only increases');
+    CheckEqual('yta1', Got[0].Id, 'dense short first (true tf)');
+    CheckEqual('yta4', Got[1].Id, 'sparse short before long (true mean length)');
+    CheckEqual('yta5', Got[2].Id, 'stemmed hay token counts (bilateral stemming)');
+    CheckEqual('yta2', Got[3].Id, 'sparse long fourth');
+    CheckEqual('yta3', Got[4].Id, 'substring-only zero score stable tail (token df)');
+    Got := SessionIndexFindRanked(Home, WKey, 'alphas', False);
+    CheckEqual(Int64(1), Int64(Length(Got)), 'stemmed query recalls stemmed doc');
+    CheckEqual('yta5', Got[0].Id, 'query-side stemming hits');
+    Got := SessionIndexFindRanked(Home, WKey, '修复', False);
+    CheckEqual(Int64(1), Int64(Length(Got)), 'cjk raw fallback non-empty');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
   end;
 end;
 
@@ -6072,9 +6331,52 @@ begin
   CheckEqual(Int64(2002), Int64(Length(Items)), 'degrade items total');
 end;
 
+{ R705: ByTexts fail-closed 直测（缺席/非法 False + AErr 单源 + 无半输出；happy 双面合计一致） }
+procedure TestFCompareByTextsFailClosed;
+var
+  Home: string;
+  A, B: TSession;
+  TextsA: TStringArray;
+  ToolStats, TextStats: TSessionCompareStats;
+  ToolItems: TSessionCompareItems;
+  TextItems: TSessionCompareItems;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fbytext-' + IntToStr(Random(1000000)));
+  A := CreatePersistedSession(Home, '/ws/fbytext', 'fda');
+  A.RecordMessage(MakeTextMessage('m1', mrUser, 'hello'), 'test');
+  A.RecordMessage(MakeMessage('t1', mrAssistant,
+    [MakeToolUsePart(MakeToolCall('c1', 'bash', '{}', tsCompleted))]), 'test');
+  A.SaveMeta;
+  A.Free;
+  B := CreatePersistedSession(Home, '/ws/fbytext', 'fdb');
+  B.RecordMessage(MakeTextMessage('m1', mrUser, 'hello'), 'test');
+  B.RecordMessage(MakeTextMessage('m2', mrUser, 'more'), 'test');
+  B.SaveMeta;
+  B.Free;
+  CheckTrue(SessionMessageTexts(Home, 'fda', TextsA, Err), 'bytexts texts ok: ' + Err);
+  CheckFalse(SessionCompareSessionsByTexts(Home, TextsA, 'nope-xyz',
+    ToolStats, TextStats, ToolItems, TextItems, Err), 'bytexts missing fails');
+  CheckEqual(ExportNotFoundText('nope-xyz'), Err, 'bytexts missing err single-source');
+  CheckEqual(Int64(0), Int64(Length(ToolItems)), 'bytexts missing no partial tool');
+  CheckEqual(Int64(0), Int64(Length(TextItems)), 'bytexts missing no partial text');
+  CheckFalse(SessionCompareSessionsByTexts(Home, TextsA, 'bad/id',
+    ToolStats, TextStats, ToolItems, TextItems, Err), 'bytexts invalid fails');
+  CheckEqual(ExportInvalidSessionText('bad/id'), Err, 'bytexts invalid err single-source');
+  CheckTrue(SessionCompareSessionsByTexts(Home, TextsA, 'fdb',
+    ToolStats, TextStats, ToolItems, TextItems, Err), 'bytexts happy ok: ' + Err);
+  CheckTrue(TextStats.Added >= 1, 'bytexts text added');
+  CheckEqual(ToolStats.Total, Int64(Length(ToolItems)), 'bytexts tool total');
+  CheckEqual(TextStats.Total, Int64(Length(TextItems)), 'bytexts text total');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 { F-series Wave 1b/3e: 全局搜索门面（阈值上下 + 空参早退；失败形 ESessionOpFailed）。 }
 { FH-E: 阈值谓词边界——99 未达、100/101 到达（FtsShouldUseIndex = >=100；
-  集成腿见 TestFSearchBelow99Empty/TestFSearchAt100Indexed）。 }
+  集成腿见 TestFSearchBelow99WalksTrueSource/TestFSearchAt100Indexed）。 }
 procedure TestFThresholdPredicate99_100_101;
 begin
   CheckTrue(not FtsShouldUseIndex(99), '99 below threshold');
@@ -6101,17 +6403,23 @@ begin
   end;
 end;
 
-{ FH-E: 99 会话即阈值下——门面返空（调用方回退 Fallback，本面不扫内容）。 }
-procedure TestFSearchBelow99Empty;
+{ FH-E 对称收敛：99 会话即阈值下——走真源单快照直扫（与 Try 同形同谓词同帽；
+  阈值只选路不抑制结果；TUI 回退保留给 Err/零命中）。 }
+procedure TestFSearchBelow99WalksTrueSource;
 var
   Home, WKey: string;
   Hits: TGlobalSearchSessionHits;
+  All: TSessionMetaArray;
+  I: Integer;
 begin
   Home := PathJoin2(GetTempDir, 'code888-fb99-' + IntToStr(Random(1000000)));
   WKey := EncodeWorkspaceKey('/ws/fb99');
   BuildFSearchBoundaryFixture(Home, '/ws/fb99', 99, 10);
   Hits := GlobalSearchSessionHits(Home, WKey, 'needle');
-  CheckEqual(Int64(0), Int64(Length(Hits)), '99 sessions below threshold empty');
+  CheckEqual(Int64(10), Int64(Length(Hits)), '99 sessions below threshold walks true source');
+  All := ListSessions(Home, WKey, True);
+  for I := 0 to High(Hits) do
+    CheckTrue(Pos('needle', LowerCase(All[Hits[I]].Title)) > 0, 'hit is needle match');
   try
     RemoveAll(Home);
   except
@@ -6156,6 +6464,33 @@ begin
   try
     RemoveAll(Home);
   except
+  end;
+end;
+
+{ Y-T2 空参守卫（TrySessionFindBrief 直驱：空 home/key 即 Err + 空结果不抛；
+  对照腿：合法 home + 空 query 走分页首面不 Err）。 }
+procedure TestTryFindBriefEmptyHomeKey;
+var
+  Home, WKey, Err: string;
+  R: TSessionBriefArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fehk-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/fehk');
+  BuildFSearchBoundaryFixture(Home, '/ws/fehk', 3, 3);
+  try
+    R := TrySessionFindBrief('', WKey, 'alpha', False, Err);
+    CheckTrue(Err <> '', 'empty home names a reason');
+    CheckEqual(Int64(0), Int64(Length(R)), 'empty home no rows');
+    R := TrySessionFindBrief(Home, '', 'alpha', False, Err);
+    CheckTrue(Err <> '', 'empty key names a reason');
+    CheckEqual(Int64(0), Int64(Length(R)), 'empty key no rows');
+    R := TrySessionFindBrief(Home, WKey, '', False, Err);
+    CheckEqual('', Err, 'valid home empty query no err');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
   end;
 end;
 
@@ -6345,6 +6680,129 @@ begin
   end;
 end;
 
+{ S-T1 事件分页边腿（SessionEventListPaged 直驱真落盘会话：
+  非法 id fail-open 空页 + 缺席 home 空页不抛 + 尾后空页 + 负 afterSeq 钳 0；
+  空页恒 `next` 回显 `afterSeq` + `more=false`，与导出分页同约定）。 }
+procedure TestSEventListPagedEdges;
+var
+  Home, WKey: string;
+  S: TSession;
+  Got: TStringArray;
+  Next: Int64;
+  More: Boolean;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-sevpe-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/sevpe');
+  S := CreatePersistedSession(Home, '/ws/sevpe', 'sevpe1');
+  try
+    for I := 1 to 2 do
+      S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'e' + IntToStr(I)), 'test');
+    S.FlushPersist;
+    Got := SessionEventListPaged(Home, WKey, 'bad/id', 0, 1, Next, More);
+    CheckEqual(Int64(0), Int64(Length(Got)), 'illegal id empty page');
+    CheckFalse(More, 'illegal id no more');
+    CheckEqual(Int64(0), Next, 'illegal id next echoes afterSeq');
+    Got := SessionEventListPaged(
+      PathJoin2(GetTempDir, 'code888-sevpe-nohome-' + IntToStr(Random(1000000))),
+      WKey, 'sevpe1', 0, 1, Next, More);
+    CheckEqual(Int64(0), Int64(Length(Got)), 'missing home empty page');
+    CheckFalse(More, 'missing home no more');
+    Got := SessionEventListPaged(Home, WKey, 'sevpe1', 99, 2, Next, More);
+    CheckEqual(Int64(0), Int64(Length(Got)), 'beyond-tail empty page');
+    CheckFalse(More, 'beyond-tail no more');
+    CheckEqual(Int64(99), Next, 'beyond-tail next echoes afterSeq');
+    Got := SessionEventListPaged(Home, WKey, 'sevpe1', -5, 1, Next, More);
+    CheckEqual(Int64(1), Int64(Length(Got)), 'negative afterSeq clamps to head');
+    CheckTrue(More, 'negative afterSeq more while tail remains');
+    CheckEqual(Int64(1), Next, 'negative afterSeq next advances one');
+    CheckTrue(Pos('e1', Got[0]) > 0, 'negative afterSeq head first');
+  finally
+    S.Free;
+  end;
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ Y-T1 导出 keyset 分页（ExportSessionToJsonPaged 直驱：真落盘三消息 +
+  FlushPersist 后页1/页2连续 + total/more/next_seq 一致 + limit<=0 全量）。 }
+procedure TestExportPagedKeyset;
+var
+  Home: string;
+  S: TSession;
+  J1, J2, JF, Err: string;
+  D1, D2, DF: IJsonDocument;
+  R: TJsonValue;
+  Ev1, Ev2, EvF: TJsonValue;
+  Next1, Next2, NextF: Int64;
+  More1, More2, MoreF: Boolean;
+  Total1, Total2, TotalF: Integer;
+  EC1, EC2, ECF: Integer;
+begin
+  Home := K18Home;
+  S := CreatePersistedSession(Home, '/ws/exppaged', 'exppg1');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'paged-one'), 'test');
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'paged-two'), 'test');
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'paged-three'), 'test');
+    S.FlushPersist;
+  finally
+    S.Free;
+  end;
+  CheckTrue(ExportSessionToJsonPaged(Home, 'exppg1', False, 0, 2,
+    Next1, More1, Total1, J1, Err), 'paged p1 ok: ' + Err);
+  CheckTrue(Total1 >= 2, 'paged total covers pages');
+  CheckEqual(Int64(2), Next1, 'p1 next advances two');
+  CheckTrue(More1, 'p1 more while tail remains');
+  CheckTrue(TryJsonParse(J1, D1), 'p1 doc parses');
+  R := D1.Root.ObjectGet('events_count');
+  CheckTrue(R.IsValid and (R.AsInt = 2), 'p1 events_count page-sized');
+  R := D1.Root.ObjectGet('total');
+  CheckTrue(R.IsValid and (R.AsInt = Total1), 'p1 total matches out-param');
+  R := D1.Root.ObjectGet('more');
+  CheckTrue(R.IsValid and (R.AsBool = More1), 'p1 more matches out-param');
+  R := D1.Root.ObjectGet('next_seq');
+  CheckTrue(R.IsValid and (R.AsInt = Next1), 'p1 next_seq matches out-param');
+  Ev1 := D1.Root.ObjectGet('events');
+  CheckTrue(Ev1.IsValid and Ev1.IsArray and (Ev1.ArrayLen = 2), 'p1 two rows');
+  CheckTrue(code888.session.ExportSessionToJsonPaged(Home, 'exppg1', False,
+    Next1, 10, Next2, More2, Total2, J2, Err), 'facade p2 ok: ' + Err);
+  CheckEqual(Int64(Total1), Int64(Total2), 'total stable across pages');
+  CheckFalse(More2, 'p2 no more at tail');
+  CheckEqual(Int64(Total1), Next2, 'p2 next reaches total');
+  CheckTrue(TryJsonParse(J2, D2), 'p2 doc parses');
+  R := D2.Root.ObjectGet('events_count');
+  EC2 := R.AsInt;
+  CheckEqual(Int64(Total1) - Next1, Int64(EC2), 'p2 carries tail rows');
+  R := D2.Root.ObjectGet('total');
+  CheckTrue(R.IsValid and (R.AsInt = Total1), 'p2 total consistent');
+  Ev2 := D2.Root.ObjectGet('events');
+  CheckTrue(Ev2.IsValid and Ev2.IsArray and
+    (Integer(Ev2.ArrayLen) = EC2), 'p2 rows match count');
+  CheckTrue(ExportSessionToJsonPaged(Home, 'exppg1', False, 0, 0,
+    NextF, MoreF, TotalF, JF, Err), 'full ok: ' + Err);
+  CheckEqual(Int64(Total1), Int64(TotalF), 'full total equals paged total');
+  CheckFalse(MoreF, 'full no more');
+  CheckEqual(Int64(TotalF), NextF, 'full next reaches total');
+  CheckTrue(TryJsonParse(JF, DF), 'full doc parses');
+  EvF := DF.Root.ObjectGet('events');
+  CheckTrue(EvF.IsValid and EvF.IsArray and
+    (Integer(EvF.ArrayLen) = TotalF), 'full rows equal total');
+  R := DF.Root.ObjectGet('events_count');
+  ECF := R.AsInt;
+  CheckEqual(Int64(TotalF), Int64(ECF), 'full events_count equals total');
+  R := D1.Root.ObjectGet('events_count');
+  EC1 := R.AsInt;
+  CheckEqual(Int64(EC1 + EC2), Int64(TotalF), 'pages sum to total');
+  CheckTrue(Pos('paged-one', JF) > 0, 'full keeps head text');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 { S-T4 查询整形（shipped FtsStemToken/FtsBuildMatchQueries/
   FtsIsDirectIdQuery/FtsHasCjk 直驱）。 }
 procedure TestSFtsQueryShaping;
@@ -6406,6 +6864,633 @@ begin
   try
     RemoveAll(Home);
   except
+  end;
+end;
+
+{ Y-T4 健康Mismatch（meta.event_count vs WAL 非空行背离；前 32 抽样，超限即
+  ReachedCap；Skipped=抽样外跳过数，Unchanged=抽样内一致数） }
+procedure TestIndexHealthMismatch;
+var
+  Home, WKey, EvPath, Existing, Home2, WKey2: string;
+  H: TSessionIndexHealth;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-hmismatch-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/hmismatch');
+  K63MkSession(Home, WKey, 'hm1', 'mismatch one');
+  K63MkSession(Home, WKey, 'hm2', 'mismatch two');
+  try
+    CheckTrue(SessionIndexRebuild(Home, WKey), 'rebuild');
+    H := SessionIndexHealth(Home, WKey);
+    CheckTrue(H.Healthy, 'healthy');
+    CheckFalse(H.Stale, 'not stale');
+    CheckEqual(Int64(2), Int64(H.TotalSessions), 'two true sessions');
+    CheckEqual(Int64(0), Int64(H.Mismatch), 'no divergence yet');
+    CheckEqual(Int64(2), Int64(H.Unchanged), 'both unchanged');
+    CheckEqual(Int64(0), Int64(H.Skipped), 'no skip under cap');
+    CheckFalse(H.ReachedCap, 'no cap');
+    EvPath := PathJoin2(SessionPersistPath(Home, WKey, 'hm1'), 'events.jsonl');
+    Existing := '';
+    if Exists(EvPath) then
+      Existing := ReadFileText(EvPath);
+    WriteFileText(EvPath, Existing + '{"mismatch":1}' + #10);
+    H := SessionIndexHealth(Home, WKey);
+    CheckTrue(H.Healthy, 'index still readable');
+    CheckFalse(H.Stale, 'not stale after WAL append');
+    CheckEqual(Int64(2), Int64(H.TotalSessions), 'still two');
+    CheckEqual(Int64(1), Int64(H.Mismatch), 'one divergence');
+    CheckEqual(Int64(1), Int64(H.Unchanged), 'one unchanged');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+  { 抽样上限钉住：35 干净会话 → Total 35，Skipped 3，ReachedCap 真，抽样 32 }
+  Home2 := PathJoin2(GetTempDir, 'code888-hcap-' + IntToStr(Random(1000000)));
+  WKey2 := EncodeWorkspaceKey('/ws/hcap');
+  for I := 0 to 34 do
+    K63MkSession(Home2, WKey2, 'c' + IntToStr(I), 'cap ' + IntToStr(I));
+  try
+    CheckTrue(SessionIndexRebuild(Home2, WKey2), 'cap rebuild');
+    H := SessionIndexHealth(Home2, WKey2);
+    CheckTrue(H.Healthy, 'cap healthy');
+    CheckFalse(H.Stale, 'cap not stale');
+    CheckEqual(Int64(35), Int64(H.TotalSessions), '35 true sessions');
+    CheckEqual(Int64(3), Int64(H.Skipped), '35-32 skipped');
+    CheckTrue(H.ReachedCap, 'over-limit sets ReachedCap');
+    CheckEqual(Int64(0), Int64(H.Mismatch), 'clean cap no mismatch');
+    CheckEqual(Int64(32), Int64(H.Unchanged), '32 sampled unchanged');
+  finally
+    try
+      RemoveAll(Home2);
+    except
+    end;
+  end;
+end;
+
+{ Y-T4 健康Stale（索引缺失/版本错/损坏；只读不重建，fail-open 不抛） }
+procedure TestIndexHealthStale;
+var
+  Home, WKey: string;
+  H: TSessionIndexHealth;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-hstale-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/hstale');
+  K63MkSession(Home, WKey, 'st1', 'stale one');
+  try
+    CheckTrue(SessionIndexRebuild(Home, WKey), 'rebuild');
+    H := SessionIndexHealth(Home, WKey);
+    CheckTrue(H.Healthy, 'healthy before corrupt');
+    CheckFalse(H.Stale, 'not stale before corrupt');
+    WriteFileText(SessionIndexPath(Home, WKey), 'garbage{{{');
+    H := SessionIndexHealth(Home, WKey);
+    CheckFalse(H.Healthy, 'corrupt unhealthy');
+    CheckTrue(H.Stale, 'corrupt stale');
+    CheckEqual(Int64(0), Int64(H.NumScanned), 'corrupt scans zero');
+    CheckEqual(Int64(1), Int64(H.TotalSessions), 'true source intact');
+    CheckTrue(SessionIndexDrop(Home, WKey), 'drop');
+    H := SessionIndexHealth(Home, WKey);
+    CheckFalse(H.Healthy, 'missing unhealthy');
+    CheckTrue(H.Stale, 'missing stale');
+    H := SessionIndexHealth(PathJoin2(GetTempDir, 'code888-hstale-nohome-' + IntToStr(Random(1000000))), 'k');
+    CheckFalse(H.Healthy, 'nohome unhealthy');
+    CheckTrue(H.Stale, 'nohome stale');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ Y-T2 双通道对称：TrySessionFindBrief 阈值选路（未达阈走真源单快照，
+  同谓词 SessionMetaMatchesQuery + 同帽 FtsCapHits，谓词复用不另写；
+  达阈走索引；空 query 走分页首面；小库 Try/Collect 结果一致；
+  TUI 回退保留给 Err/零命中）。 }
+procedure TestTryFindBriefRoutesByThreshold;
+var
+  Home, WKey, Err: string;
+  Briefs, LBack: TSessionBriefArray;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-yt2route-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/yt2route');
+  BuildFSearchBoundaryFixture(Home, '/ws/yt2route', 3, 2);
+  try
+    Briefs := TrySessionFindBrief(Home, WKey, 'needle', False, Err);
+    CheckEqual('', Err, 'small lib no err');
+    CheckEqual(Int64(2), Int64(Length(Briefs)), 'small lib true-source hits');
+    LBack := GlobalSearchSessionBriefs(Home, WKey, 'needle', Err);
+    CheckEqual('', Err, 'collect small lib no err');
+    CheckEqual(Int64(Length(Briefs)), Int64(Length(LBack)), 'try/collect agree below threshold');
+    for I := 0 to High(Briefs) do
+      CheckEqual(Briefs[I].Id, LBack[I].Id, 'agree id');
+    Briefs := TrySessionFindBrief(Home, WKey, '', False, Err);
+    CheckEqual('', Err, 'empty query no err');
+    CheckEqual(Int64(3), Int64(Length(Briefs)), 'empty query paged first page');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+  Home := PathJoin2(GetTempDir, 'code888-yt2cap-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/yt2cap');
+  BuildFSearchBoundaryFixture(Home, '/ws/yt2cap', 101, 60);
+  try
+    Briefs := TrySessionFindBrief(Home, WKey, 'needle', False, Err);
+    CheckEqual('', Err, 'large lib no err');
+    CheckEqual(Int64(50), Int64(Length(Briefs)), 'large lib capped at 50');
+    for I := 0 to High(Briefs) do
+      CheckTrue(Pos('needle', LowerCase(Briefs[I].Title)) > 0, 'large hit is needle');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ Y-T2 召回帽：SessionIndexFindRanked 非空查询一律 50 帽（零分保序缀尾不变）。 }
+procedure TestFindRankedCapsAt50;
+var
+  Home, WKey: string;
+  Got: TSessionMetaArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-yt2ranked-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/yt2ranked');
+  BuildFSearchBoundaryFixture(Home, '/ws/yt2ranked', 60, 60);
+  try
+    Got := SessionIndexFindRanked(Home, WKey, 'needle', False);
+    CheckEqual(Int64(50), Int64(Length(Got)), 'ranked caps at 50');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ Y-T2 分享三态叶常量单源：ParseShareMode 比对腿复用 kShareMode*（同字面同大小写折叠）。 }
+procedure TestParseShareModeSingleSource;
+var
+  M: TShareMode;
+begin
+  CheckTrue(ParseShareMode('manual', M), 'manual parses');
+  CheckTrue(M = smManual, 'manual mode');
+  CheckTrue(ParseShareMode('AUTO', M), 'auto case-insensitive');
+  CheckTrue(M = smAuto, 'auto mode');
+  CheckTrue(ParseShareMode('disabled', M), 'disabled parses');
+  CheckTrue(M = smDisabled, 'disabled mode');
+  CheckFalse(ParseShareMode('bogus', M), 'unknown rejected');
+  CheckFalse(ParseShareMode('', M), 'empty rejected');
+  CheckEqual(ShareModeName(smManual), 'manual', 'leaf manual pinned');
+  CheckEqual(ShareModeName(smAuto), 'auto', 'leaf auto pinned');
+  CheckEqual(ShareModeName(smDisabled), 'disabled', 'leaf disabled pinned');
+end;
+
+{ Y-T4 长会话越窗告警（>2000 窗经 Mismatch 携带，不新增事件语义） }
+procedure TestIndexHealthLongWindowWarn;
+var
+  Home, WKey: string;
+  S: TSession;
+  H: TSessionIndexHealth;
+  M: TSessionMeta;
+  Err: string;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-hlong-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/hlong');
+  S := CreatePersistedSession(Home, '/ws/hlong', 'hlong1');
+  try
+    for I := 1 to 2050 do
+      S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'n' + IntToStr(I)), 'test');
+    S.FlushPersist;
+  finally
+    S.Free;
+  end;
+  try
+    CheckTrue(TryPeekSessionMeta(Home, WKey, 'hlong1', M, Err), 'peek meta');
+    CheckTrue(M.EventCount > 2000, 'over window precondition');
+    CheckEqual(Int64(M.EventCount), Int64(CountEventLinesOnDisk(Home, WKey, 'hlong1')), 'meta matches WAL');
+    SessionIndexList(Home, WKey);
+    H := SessionIndexHealth(Home, WKey);
+    CheckTrue(H.Healthy, 'long healthy');
+    CheckFalse(H.Stale, 'long not stale');
+    CheckEqual(Int64(1), Int64(H.TotalSessions), 'one true session');
+    CheckTrue(H.Mismatch >= 1, 'over-window warns via Mismatch');
+    CheckEqual(Int64(0), Int64(H.Skipped), 'no skip');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ Y-T4 健康空工作区（零会话：无抛 + Total/Skipped/Mismatch/Unchanged 全零；
+  索引缺席即 Stale/Unhealthy，只读不重建）。 }
+procedure TestIndexHealthEmptyWorkspace;
+var
+  Home, WKey: string;
+  H: TSessionIndexHealth;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-hempty-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/hempty');
+  H := SessionIndexHealth(Home, WKey);
+  CheckFalse(H.Healthy, 'empty without index unhealthy');
+  CheckTrue(H.Stale, 'empty without index stale');
+  CheckEqual(Int64(0), Int64(H.TotalSessions), 'empty zero sessions');
+  CheckEqual(Int64(0), Int64(H.Skipped), 'empty zero skipped');
+  CheckEqual(Int64(0), Int64(H.Mismatch), 'empty zero mismatch');
+  CheckEqual(Int64(0), Int64(H.Unchanged), 'empty zero unchanged');
+  CheckFalse(H.ReachedCap, 'empty never capped');
+end;
+
+{ Y-T5 增量 upsert 直驱（SessionIndexUpdate：建档 + 重建后追加消息改 meta，
+  upsert 成功快照与真源一致且总数不变；未知/空参即 False 不抛）。 }
+procedure TestSessionIndexUpdateDirect;
+var
+  Home, WKey, Err: string;
+  S: TSession;
+  M: TSessionMeta;
+  Got: TSessionMetaArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-y5upd-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/y5upd');
+  S := CreatePersistedSession(Home, '/ws/y5upd', 'y5upd1');
+  try
+    S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'first'), 'test');
+    S.FlushPersist;
+  finally
+    S.Free;
+  end;
+  try
+    CheckTrue(SessionIndexRebuild(Home, WKey), 'rebuild');
+    S := LoadSession(Home, WKey, 'y5upd1');
+    try
+      S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'second'), 'test');
+      S.FlushPersist;
+    finally
+      S.Free;
+    end;
+    CheckTrue(SessionIndexUpdate(Home, WKey, 'y5upd1'), 'upsert ok');
+    Got := SessionIndexList(Home, WKey, True);
+    CheckEqual(Int64(1), Int64(Length(Got)), 'one session total unchanged');
+    CheckTrue(TryPeekSessionMeta(Home, WKey, 'y5upd1', M, Err), 'peek truth: ' + Err);
+    CheckEqual(Int64(M.EventCount), Int64(Got[0].EventCount), 'index matches truth');
+    CheckFalse(SessionIndexUpdate(Home, WKey, 'no-such-id'), 'unknown id false');
+    CheckFalse(SessionIndexUpdate(Home, WKey, ''), 'empty id false');
+    CheckFalse(SessionIndexUpdate('', WKey, 'y5upd1'), 'empty home false');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ Y-T1 jsonl 边车门测共用：建 N 会话并逐个改写 meta UpdatedAt 为互异递增戳，
+  消除同秒 tie 对 keyset 翻页的干扰（IsOlder 双键要求 Updated 全序）。 }
+procedure YT1MkStampedSessions(const AHome, AKey: string; N: Integer);
+var
+  I: Integer;
+  Id, Mp, Ts: string;
+  M: TSessionMeta;
+  Err: string;
+  function Pad2(V: Integer): string;
+  begin
+    Result := Chr(Ord('0') + (V div 10)) + Chr(Ord('0') + (V mod 10));
+  end;
+begin
+  for I := 0 to N - 1 do
+  begin
+    Id := 'yt1s' + IntToStr(I);
+    K63MkSession(AHome, AKey, Id, 'stream ' + IntToStr(I));
+    Ts := '2026-01-01T' + Pad2(I div 3600) + ':' + Pad2((I div 60) mod 60) +
+      ':' + Pad2(I mod 60);
+    Mp := PathJoin2(SessionPersistPath(AHome, AKey, Id), 'meta.json');
+    CheckTrue(TryPeekSessionMeta(AHome, AKey, Id, M, Err), 'peek ' + Id + ': ' + Err);
+    M.UpdatedAt := Ts;
+    WriteFileText(Mp, MetaToJSON(M));
+  end;
+end;
+
+{ Y-T1 边车真流式分页（200 会话互异戳 + 双文件齐备：页1 长/more/next +
+  页2 续接 + 25/页走完全部 8 页与全量表同序全覆盖；边车 join 约定钉住）。 }
+procedure TestIndexPagedJsonlStreams;
+var
+  Home, WKey, JPath, Cursor, Next, Next2, Raw: string;
+  More, More2: Boolean;
+  P1, P2, Page, Full: TSessionMetaArray;
+  Lines: TStringArray;
+  Ids: array of string;
+  I, Iter: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-yt1stream-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/yt1stream');
+  YT1MkStampedSessions(Home, WKey, 200);
+  try
+    CheckTrue(SessionIndexRebuild(Home, WKey), 'rebuild writes both');
+    CheckTrue(FileExists(SessionIndexPath(Home, WKey)), 'json present');
+    JPath := SessionIndexJsonlPath(Home, WKey);
+    CheckTrue(JPath <> '', 'jsonl path non-empty');
+    CheckTrue(FileExists(JPath), 'jsonl present');
+    Raw := ReadFileText(JPath);
+    CheckTrue(Raw <> '', 'jsonl non-empty');
+    CheckTrue(Raw[Length(Raw)] <> #10, 'jsonl no trailing newline');
+    Lines := ReadFileLines(JPath);
+    CheckEqual(Int64(200), Int64(Length(Lines)), 'jsonl 200 lines');
+    Full := SessionIndexList(Home, WKey);
+    CheckEqual(Int64(200), Int64(Length(Full)), 'full list 200');
+    P1 := SessionIndexListPaged(Home, WKey, 25, '', Next, More);
+    CheckEqual(Int64(25), Int64(Length(P1)), 'page-1 len');
+    CheckTrue(More, 'page-1 more');
+    CheckTrue(Next <> '', 'page-1 next');
+    CheckEqual(Full[0].Id, P1[0].Id, 'page-1 head is newest');
+    P2 := SessionIndexListPaged(Home, WKey, 25, Next, Next2, More2);
+    CheckEqual(Int64(25), Int64(Length(P2)), 'page-2 len');
+    CheckEqual(Full[25].Id, P2[0].Id, 'page-2 continues');
+    CheckEqual(Full[49].Id, P2[24].Id, 'page-2 tail aligns');
+    Cursor := '';
+    Ids := nil;
+    Iter := 0;
+    repeat
+      Inc(Iter);
+      CheckTrue(Iter <= 20, 'pages terminate');
+      Page := SessionIndexListPaged(Home, WKey, 25, Cursor, Next, More);
+      for I := 0 to High(Page) do
+      begin
+        SetLength(Ids, Length(Ids) + 1);
+        Ids[High(Ids)] := Page[I].Id;
+      end;
+      Cursor := Next;
+    until not More;
+    CheckEqual(Int64(200), Int64(Length(Ids)), 'pages cover total');
+    for I := 0 to 199 do
+      CheckEqual(Full[I].Id, Ids[I], 'walk order matches full list');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ Y-T1 边车 torn-tail 自愈（末行截 7 字节成残行：分页仍全对 + 边车回填 10 行可解析）。 }
+procedure TestIndexPagedJsonlHealsTornTail;
+var
+  Home, WKey, JPath, T, Next: string;
+  More: Boolean;
+  Page, Full: TSessionMetaArray;
+  Lines: TStringArray;
+  I: Integer;
+  M: TSessionMeta;
+  Err: string;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-yt1torn-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/yt1torn');
+  YT1MkStampedSessions(Home, WKey, 10);
+  try
+    CheckTrue(SessionIndexRebuild(Home, WKey), 'rebuild');
+    JPath := SessionIndexJsonlPath(Home, WKey);
+    T := ReadFileText(JPath);
+    CheckTrue(Length(T) > 16, 'jsonl non-trivial');
+    WriteFileText(JPath, Copy(T, 1, Length(T) - 7));
+    Full := SessionIndexList(Home, WKey);
+    CheckEqual(Int64(10), Int64(Length(Full)), 'json intact');
+    Page := SessionIndexListPaged(Home, WKey, 50, '', Next, More);
+    CheckEqual(Int64(10), Int64(Length(Page)), 'torn tail still pages all');
+    CheckFalse(More, 'no more at tail');
+    for I := 0 to 9 do
+      CheckEqual(Full[I].Id, Page[I].Id, 'torn page order intact');
+    Lines := ReadFileLines(JPath);
+    CheckEqual(Int64(10), Int64(Length(Lines)), 'jsonl healed line count');
+    for I := 0 to High(Lines) do
+      CheckTrue(TryMetaFromJSON(Lines[I], M, Err), 'healed line parses: ' + Err);
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ Y-T1 边车缺失回退（删 jsonl：分页仍对 + 兼容路回填 10 行边车）。 }
+procedure TestIndexPagedJsonlMissingFallsBack;
+var
+  Home, WKey, JPath, Next: string;
+  More: Boolean;
+  P1, Full: TSessionMetaArray;
+  Lines: TStringArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-yt1miss-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/yt1miss');
+  YT1MkStampedSessions(Home, WKey, 10);
+  try
+    CheckTrue(SessionIndexRebuild(Home, WKey), 'rebuild');
+    Full := SessionIndexList(Home, WKey);
+    CheckEqual(Int64(10), Int64(Length(Full)), 'full list 10');
+    JPath := SessionIndexJsonlPath(Home, WKey);
+    DeleteFile(JPath);
+    CheckFalse(Exists(JPath), 'jsonl gone');
+    P1 := SessionIndexListPaged(Home, WKey, 4, '', Next, More);
+    CheckEqual(Int64(4), Int64(Length(P1)), 'fallback page len');
+    CheckTrue(More, 'fallback more');
+    CheckTrue(Next <> '', 'fallback next');
+    CheckEqual(Full[0].Id, P1[0].Id, 'fallback head is newest');
+    CheckTrue(Exists(JPath), 'jsonl backfilled');
+    Lines := ReadFileLines(JPath);
+    CheckEqual(Int64(10), Int64(Length(Lines)), 'backfilled line count');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ Y-T1 分页早停诚实语义（ExportSessionToJsonPaged 直驱真落盘会话）：
+  大页 total 全量 + 页满行数；窗内坏行 fail-closed 无半文档；
+  窗外 torn-tail 自愈后页成功（整文件完整性仍由全量路径保证）；
+  全量遇坏即 fail-closed（旧语义保持）。 }
+procedure TestExportPagedEarlyStopHonest;
+var
+  Home, EvPath, J, Err, Raw: string;
+  S: TSession;
+  D: IJsonDocument;
+  R: TJsonValue;
+  Lines: TStringArray;
+  I: Integer;
+  Next: Int64;
+  More: Boolean;
+  Total: Integer;
+begin
+  { A：3000 事件大页（afterSeq=0/limit=50 → total=3000/len=50/more/next=50） }
+  Home := PathJoin2(GetTempDir, 'code888-exph-' + IntToStr(Random(1000000)));
+  S := CreatePersistedSession(Home, '/ws/exph', 'exph-big');
+  try
+    for I := 1 to 3000 do
+      S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'bulk-' + IntToStr(I)), 'test');
+    S.FlushPersist;
+  finally
+    S.Free;
+  end;
+  try
+    CheckTrue(ExportSessionToJsonPaged(Home, 'exph-big', False, 0, 50,
+      Next, More, Total, J, Err), 'big page ok: ' + Err);
+    CheckEqual(Int64(3000), Int64(Total), 'big total honest');
+    CheckEqual(Int64(50), Next, 'big next advances page');
+    CheckTrue(More, 'big more while tail remains');
+    CheckTrue(TryJsonParse(J, D), 'big doc parses');
+    R := D.Root.ObjectGet('events');
+    CheckTrue(R.IsValid and R.IsArray and (R.ArrayLen = 50), 'big page 50 rows');
+    R := D.Root.ObjectGet('total');
+    CheckTrue(R.IsValid and (R.AsInt = 3000), 'big doc total matches');
+    CheckTrue(ExportSessionToJsonPaged(Home, 'exph-big', False, Next, 50,
+      Next, More, Total, J, Err), 'big page2 ok: ' + Err);
+    CheckEqual(Int64(3000), Int64(Total), 'big total stable across pages');
+    CheckEqual(Int64(100), Next, 'big page2 next reaches 100');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+
+  { B：窗内坏行 fail-closed（第 2 行换行坏行 → False + 无半文档） }
+  Home := PathJoin2(GetTempDir, 'code888-exph-in-' + IntToStr(Random(1000000)));
+  S := CreatePersistedSession(Home, '/ws/exphin', 'exph-in');
+  EvPath := S.PersistDir;
+  try
+    for I := 1 to 5 do
+      S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'in-' + IntToStr(I)), 'test');
+    S.FlushPersist;
+  finally
+    S.Free;
+  end;
+  EvPath := PathJoin2(EvPath, 'events.jsonl');
+  Lines := ReadFileLines(EvPath);
+  CheckEqual(Int64(5), Int64(Length(Lines)), 'in-window precondition 5 lines');
+  Lines[1] := '{not-json';
+  Raw := '';
+  for I := 0 to High(Lines) do
+    Raw := Raw + Lines[I] + #10;
+  WriteFileText(EvPath, Raw);
+  CheckFalse(ExportSessionToJsonPaged(Home, 'exph-in', False, 0, 3,
+    Next, More, Total, J, Err), 'in-window corrupt fails closed');
+  CheckEqual('', J, 'in-window no partial doc');
+  CheckTrue(Err <> '', 'in-window names a reason');
+  try
+    RemoveAll(Home);
+  except
+  end;
+
+  { C：窗外 torn-tail 自愈后页成功（5 好行 + 无换行截断尾 → 页 0/3 成功 total=5） }
+  Home := PathJoin2(GetTempDir, 'code888-exph-out-' + IntToStr(Random(1000000)));
+  S := CreatePersistedSession(Home, '/ws/exphout', 'exph-out');
+  EvPath := S.PersistDir;
+  try
+    for I := 1 to 5 do
+      S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'out-' + IntToStr(I)), 'test');
+    S.FlushPersist;
+  finally
+    S.Free;
+  end;
+  EvPath := PathJoin2(EvPath, 'events.jsonl');
+  Raw := ReadFileText(EvPath);
+  WriteFileText(EvPath, Raw + '{"id":"e-half","kind":"message_app');
+  CheckTrue(ExportSessionToJsonPaged(Home, 'exph-out', False, 0, 3,
+    Next, More, Total, J, Err), 'out-of-window torn tail page ok: ' + Err);
+  CheckEqual(Int64(5), Int64(Total), 'out-of-window total covers good rows');
+  CheckEqual(Int64(3), Next, 'out-of-window next advances page');
+  CheckTrue(More, 'out-of-window more while tail remains');
+  CheckTrue(TryJsonParse(J, D), 'out-of-window doc parses');
+  R := D.Root.ObjectGet('events');
+  CheckTrue(R.IsValid and R.IsArray and (R.ArrayLen = 3), 'out-of-window page 3 rows');
+
+  { D：同夹带文件全量 fail-closed（limit=0 整文件校验旧语义保持；
+    C 步 load 已自愈截断尾，故另起夹带中段坏行夹具） }
+  try
+    RemoveAll(Home);
+  except
+  end;
+  Home := PathJoin2(GetTempDir, 'code888-exph-full-' + IntToStr(Random(1000000)));
+  S := CreatePersistedSession(Home, '/ws/exphfull', 'exph-full');
+  EvPath := S.PersistDir;
+  try
+    for I := 1 to 5 do
+      S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'full-' + IntToStr(I)), 'test');
+    S.FlushPersist;
+  finally
+    S.Free;
+  end;
+  EvPath := PathJoin2(EvPath, 'events.jsonl');
+  Lines := ReadFileLines(EvPath);
+  Lines[3] := '{not-json';
+  Raw := '';
+  for I := 0 to High(Lines) do
+    Raw := Raw + Lines[I] + #10;
+  WriteFileText(EvPath, Raw);
+  CheckFalse(ExportSessionToJsonPaged(Home, 'exph-full', False, 0, 0,
+    Next, More, Total, J, Err), 'full export with corrupt line fails closed');
+  CheckEqual('', J, 'full no partial doc');
+  CheckTrue(Err <> '', 'full names a reason');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ Y-T1-beyond-tail 尾后终端页（ExportSessionToJsonPaged 直驱真落盘会话：
+  afterSeq 超 total 即空页 + more=false + next 回显 afterSeq + total 稳定，
+  与 SessionEventListPaged 同约定；包络键自洽）。 }
+procedure TestExportPagedBeyondTail;
+var
+  Home, J, Err: string;
+  S: TSession;
+  D: IJsonDocument;
+  R: TJsonValue;
+  Next: Int64;
+  More: Boolean;
+  Total, Total2: Integer;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-exptail-' + IntToStr(Random(1000000)));
+  S := CreatePersistedSession(Home, '/ws/exptail', 'exptail-1');
+  try
+    for I := 1 to 3 do
+      S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'tail-' + IntToStr(I)), 'test');
+    S.FlushPersist;
+  finally
+    S.Free;
+  end;
+  try
+    CheckTrue(ExportSessionToJsonPaged(Home, 'exptail-1', False, 0, 50,
+      Next, More, Total, J, Err), 'head page ok: ' + Err);
+    CheckTrue(Total >= 3, 'head total covers rows');
+    CheckTrue(ExportSessionToJsonPaged(Home, 'exptail-1', False, Int64(Total) + 10, 2,
+      Next, More, Total2, J, Err), 'beyond-tail page ok: ' + Err);
+    CheckEqual(Int64(Total), Int64(Total2), 'beyond-tail total stable');
+    CheckFalse(More, 'beyond-tail no more');
+    CheckEqual(Int64(Total) + 10, Next, 'beyond-tail next echoes afterSeq');
+    CheckTrue(TryJsonParse(J, D), 'beyond-tail doc parses');
+    R := D.Root.ObjectGet('events');
+    CheckTrue(R.IsValid and R.IsArray and (R.ArrayLen = 0), 'beyond-tail empty rows');
+    R := D.Root.ObjectGet('events_count');
+    CheckTrue(R.IsValid and (R.AsInt = 0), 'beyond-tail events_count zero');
+    R := D.Root.ObjectGet('total');
+    CheckTrue(R.IsValid and (R.AsInt = Total2), 'beyond-tail doc total matches');
+    R := D.Root.ObjectGet('more');
+    CheckTrue(R.IsValid and (R.AsBool = More), 'beyond-tail doc more matches');
+    R := D.Root.ObjectGet('next_seq');
+    CheckTrue(R.IsValid and (R.AsInt = Next), 'beyond-tail doc next matches');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
   end;
 end;
 
@@ -6520,9 +7605,23 @@ begin
   T.Test('export raw keeps (k18)', @TestExportRawKeeps);
   T.Test('export missing fail-closed (k18)', @TestExportMissing);
   T.Test('P2-151 export error triple single-source', @TestExportErrorTripleSingleSource);
+  T.Test('R723 capture-notgit single-source', @TestCaptureNotGitSingleSource);
+  T.Test('R733 capture-toolarge single-source', @TestCaptureTooLargeKindSingleSource);
+  T.Test('R734 apply-kinds single-source', @TestApplyKindsSingleSource);
+  T.Test('R735 discard-notgit single-source', @TestDiscardNotGitSingleSource);
+  T.Test('R736 apply-notgit single-source', @TestApplyNotGitSingleSource);
+  T.Test('R737 apply-dirty-texts single-source', @TestApplyDirtyTextsSingleSource);
+  T.Test('R738 no-manager-texts single-source', @TestNoGitManagerTextsSingleSource);
+  T.Test('R739 apply-binary-texts single-source', @TestApplyBinaryTextsSingleSource);
+  T.Test('R740 capture-prefix-texts single-source', @TestCapturePrefixTextsSingleSource);
+  T.Test('R741 ckpt-prefix-texts single-source', @TestCkptPrefixTextsSingleSource);
+  T.Test('R726 ckpt-gitrestore single-source', @TestCkptGitRestoreFailedSingleSource);
+  T.Test('R727 ckpt-nothingtodrop single-source', @TestCkptNothingToDropSingleSource);
+  T.Test('R728 ckpt-ftscorrupt single-source', @TestCkptFtsCorruptSingleSource);
   T.Test('P2-152 export residual single-source', @TestExportResidualSingleSource);
   T.Test('P2-153 share texts single-source', @TestShareTextsSingleSource);
   T.Test('export share tri-state (k18)', @TestExportShareModes);
+  T.Test('R707 effective share mode env override', @TestEffectiveShareModeEnvOverride);
   T.Test('K1 atomic meta roundtrip', @TestAtomicMetaRoundtrip);
   T.Test('K1 atomic fork bytes equal', @TestAtomicForkBytesEqual);
   T.Test('K1 atomic failure keeps old', @TestAtomicFailureKeepsOld);
@@ -6531,6 +7630,7 @@ begin
   T.Test('K6.3 index corrupt rebuilds', @TestK63IndexCorrupt);
   T.Test('K6.3 index incremental update', @TestK63IndexIncremental);
   T.Test('K6.3 index find', @TestK63IndexFind);
+  T.Test('S-T5 update on create/fork/rename uses index', @TestUpdateOnCreateForkRenameUsesIndex);
   T.Test('K6.10 presence touch list leave', @TestK610PresenceRound);
   T.Test('K6.10 presence corrupt recovers', @TestK610PresenceCorrupt);
   T.Test('K6.10 presence stale pruned', @TestK610PresenceStale);
@@ -6567,6 +7667,7 @@ begin
   T.Test('K7 fts rebuild recall location', @TestFtsRebuildRecallLocation);
   T.Test('K7 fts damaged rebuild real path', @TestFtsDamagedRebuildRealPath);
   T.Test('M-P2F2 fts ranked rare first', @TestFtsRankedRareFirst);
+  T.Test('Y-T3 fts ranked honest order', @TestFtsRankedHonestOrder);
   T.Test('M-P2F2 fts ranked empty is list', @TestFtsRankedEmptyIsList);
   T.Test('K7 two-pass pure', @TestTwoPassPure);
   T.Test('K7 two-pass real path', @TestTwoPassRealPath);
@@ -6574,10 +7675,13 @@ begin
   T.Test('F scan blank lines byte prefix', @TestFScanBlankLinesBytePrefix);
   T.Test('F predicate hidden and cap', @TestFPredicateHiddenAndCap);
   T.Test('F list fork children', @TestFListForkChildren);
+  T.Test('Y-T5 index update direct upsert', @TestSessionIndexUpdateDirect);
   T.Test('F fork preview', @TestFForkPreview);
   T.Test('F session diff dual face', @TestFSessionDiff);
-  T.Test('F session diff strings degrade (补刀)', @TestFSessionDiffStringsDegrade);  T.Test('F threshold predicate 99/100/101', @TestFThresholdPredicate99_100_101);
-  T.Test('F search below 99 empty', @TestFSearchBelow99Empty);
+  T.Test('F session diff strings degrade (补刀)', @TestFSessionDiffStringsDegrade);
+  T.Test('R705 ByTexts fail-closed', @TestFCompareByTextsFailClosed);
+  T.Test('F threshold predicate 99/100/101', @TestFThresholdPredicate99_100_101);
+  T.Test('F search below 99 walks true source', @TestFSearchBelow99WalksTrueSource);
   T.Test('F search at 100 indexed', @TestFSearchAt100Indexed);
   T.Test('F search empty query no io', @TestFSearchEmptyQueryNoIO);
   T.Test('F torn-tail scan vs load divergence', @TestFTornTailScanVsLoadDivergence);
@@ -6585,9 +7689,24 @@ begin
   T.Test('F global search facade', @TestFGlobalSearchFacade);
   T.Test('S-T1 page cursor round-trip', @TestSPageCursorRoundTrip);
   T.Test('S-T1 event list paged', @TestSEventListPaged);
+  T.Test('S-T1 event list paged edges', @TestSEventListPagedEdges);
+  T.Test('Y-T1 export paged keyset', @TestExportPagedKeyset);
   T.Test('S-T4 fts query shaping', @TestSFtsQueryShaping);
   T.Test('S-T4 ckpt tokenize single-source', @TestSCkptTokenizeSingleSource);
   T.Test('S-T6 index health', @TestSIndexHealth);
+  T.Test('Y-T4 index health mismatch', @TestIndexHealthMismatch);
+  T.Test('Y-T4 index health stale', @TestIndexHealthStale);
+  T.Test('Y-T4 index health long window warn', @TestIndexHealthLongWindowWarn);
+  T.Test('Y-T4 index health empty workspace', @TestIndexHealthEmptyWorkspace);
+  T.Test('Y-T2 try find brief routes by threshold', @TestTryFindBriefRoutesByThreshold);
+  T.Test('Y-T2 find ranked caps at 50', @TestFindRankedCapsAt50);
+  T.Test('Y-T2 parse share mode single-source', @TestParseShareModeSingleSource);
+  T.Test('Y-T2 try find brief empty home/key', @TestTryFindBriefEmptyHomeKey);
+  T.Test('Y-T1 index paged jsonl streams', @TestIndexPagedJsonlStreams);
+  T.Test('Y-T1 index paged jsonl heals torn tail', @TestIndexPagedJsonlHealsTornTail);
+  T.Test('Y-T1 index paged jsonl missing falls back', @TestIndexPagedJsonlMissingFallsBack);
+  T.Test('Y-T1 export paged early-stop honest', @TestExportPagedEarlyStopHonest);
+  T.Test('Y-T1 export paged beyond-tail terminal', @TestExportPagedBeyondTail);
   if not T.Run then
     Halt(1);
 end.

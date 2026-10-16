@@ -27,12 +27,25 @@ function ToolGitStatus(const ACtx: TToolContext; const AInput: TJsonValue; out A
   ref 缺省空即工作区 diff；路径过滤加 unified 须 DiffEx，书面 defer。 }
 function ToolGitDiff(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 
+{ R819 no-repo 文面单源（本单元 `'no git repository attached (root='+root+')'` 两腿手写：
+  ToolGitStatus + ToolGitDiff，改词须两改；此处叶常量唯一文本环 + 纯函数，
+  两腿同词消费，门测同词钉住）。 }
+const
+  kGitNoRepoPrefix = 'no git repository attached (root=';
+function GitNoRepoText(const ARoot: string): string;
+
 implementation
 
 uses
   nextpas.core.exception,
   nextpas.core.json.builder,
   code888.tools.errors;
+
+{ R819 no-repo 文面单源实现（与 kGitNoRepoPrefix 同词；改词即两腿同红）。 }
+function GitNoRepoText(const ARoot: string): string;
+begin
+  Result := kGitNoRepoPrefix + ARoot + ')';
+end;
 
 function ToolGitStatus(const ACtx: TToolContext; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 var
@@ -43,7 +56,7 @@ begin
   AResult := Default(TToolResult);
   if ACtx.GitRepo = nil then
   begin
-    AResult := MakeErrResultSimple(TOOL_GITSTATUS, 'no git repository attached (root=' + ACtx.LogicalRoot + ')');
+    AResult := MakeErrResultSimple(TOOL_GITSTATUS, GitNoRepoText(ACtx.LogicalRoot));
     Exit(False);
   end;
   try
@@ -81,7 +94,7 @@ begin
   AResult := Default(TToolResult);
   if ACtx.GitRepo = nil then
   begin
-    AResult := MakeErrResultSimple(TOOL_GITDIFF, 'no git repository attached (root=' + ACtx.LogicalRoot + ')');
+    AResult := MakeErrResultSimple(TOOL_GITDIFF, GitNoRepoText(ACtx.LogicalRoot));
     Exit(False);
   end;
   if AInput.IsObject then
