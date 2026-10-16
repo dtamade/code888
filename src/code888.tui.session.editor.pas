@@ -37,7 +37,6 @@ uses
   code888.tui.render.row,
   code888.tui.session.view.panel,
   code888.tui.editor.doc,
-  code888.tui.editor.highlight,
   code888.tui.editor.filestate;
 
 type
@@ -155,7 +154,6 @@ var
   LVerdict: TEditorOpenVerdict;
   LText: string;
   LNormalized: Boolean;
-  LLines: TEditorLineArray;
   LLang: TLangId;
 begin
   AFailNote := '';
@@ -174,12 +172,12 @@ begin
   end;
   { BOM 剥离 + CRLF/CR → LF（§E1.6；保真不在 T1，归一即行文告知不静默） }
   LNormalized := EditorTextNormalize(AText, LText);
-  LLines := EditorSplitLines(LText);
   { 语言：复用 syntax 的扩展名单源（AToolName='read' = 按文件名判据支，
     不另写第二套扩展名表）。lgNone 即留首屏行级。 }
   LLang := code888.tui.syntax.DetectLanguageByTool('read', APath);
-  Result := FEd.Open(APath, LText, LLang,
-    HighlightCapsOk(System.Length(LText), System.Length(LLines)));
+  { caps（字节/行数）与语言现货由态机内部一次裁清——旧面在这里多切一遍全文
+    只为算行数（W2a 去掉重复全文扫描） }
+  Result := FEd.Open(APath, LText, LLang);
   if not Result then
   begin
     AFailNote := kEditorIoNote;
@@ -335,7 +333,6 @@ procedure TEditorPageCtl.Render(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LWidth, LHeight, LRows, LTop, LLineCount, LCursorRow, LCursorCol: Integer;
   LI: Integer;
-  LPos: TPosition;
   LHead, LNote: string;
 begin
   if not FEd.IsOpen then
@@ -349,15 +346,13 @@ begin
   LCursorRow := 0;
   LCursorCol := 0;
   if FEd.Editor <> nil then
-  begin
-    LCursorRow := FEd.Editor.CursorRow;
-    LPos := FEd.Editor.CursorScreenPos(TRect.Make(0, 0, 0, 0));
-    LCursorCol := Integer(LPos.X);       { X = 列（行号 gutter 关 = 零偏移） }
-  end;
+    { 一帧一次光标查询：core `CursorRowCol` 单遍给出绝对行 + 行内列
+      （旧面 `CursorRow` + `CursorScreenPos` 各走一遍，连 FollowCursor 的三遍） }
+    FEd.Editor.CursorRowCol(LCursorRow, LCursorCol);
   LRows := LHeight - 2;                  { 头 1 行 + 脚 1 行 }
   if LRows < 1 then
     LRows := 1;
-  FEd.FollowCursor(LRows);               { 页顶跟随光标（纯函数单源） }
+  FEd.FollowCursor(LRows, LCursorRow);   { 页顶跟随光标（纯函数单源） }
   LTop := FEd.TopRow;
   { 头行：路径 + 脏标 + 光标行/行数（1-based 显示，§E1.3 单源） }
   LHead := EditorHeaderText(FEd.PathText, FEd.DirtyMark, LCursorRow,

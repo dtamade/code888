@@ -53,6 +53,17 @@ uses
   code888.tui.editor.highlight,
   code888.tui.editor.paste;
 
+type
+  { 行提供者（E-EDITOR E-T7 高亮升级用例）：行文本存本类，供高亮面按行取指针 }
+  TBenchLineSource = class
+  private
+    FLines: array of string;
+  public
+    constructor Create(const ALines: array of string);
+    function LineCount: Integer;
+    procedure GetLine(LineIndex: Integer; out P: PAnsiChar; out Len: Integer);
+  end;
+
 var
   GPrev, GCurr: TBuffer;
   GPatches: TDiffEntries;
@@ -672,24 +683,55 @@ begin
   ACtx.SetBytes(100 * 1024);
 end;
 
+constructor TBenchLineSource.Create(const ALines: array of string);
+var
+  I: Integer;
+begin
+  inherited Create;
+  SetLength(FLines, System.Length(ALines));
+  for I := 0 to System.Length(ALines) - 1 do
+    FLines[I] := ALines[I];
+end;
+
+function TBenchLineSource.LineCount: Integer;
+begin
+  Result := System.Length(FLines);
+end;
+
+{ 取行指针（行文本由本类持有；越界给 nil/0） }
+procedure TBenchLineSource.GetLine(LineIndex: Integer; out P: PAnsiChar;
+  out Len: Integer);
+begin
+  P := nil;
+  Len := 0;
+  if (LineIndex < 0) or (LineIndex >= System.Length(FLines)) then
+    Exit;
+  Len := System.Length(FLines[LineIndex]);
+  if Len > 0 then
+    P := @FLines[LineIndex][1];
+end;
+
 { E-EDITOR E-T7：文档升级重分词（200 行 pascal 全量 EnsureCleanTo/轮；
-  SetLines 在轮外一次装载，轮内 Invalidate(0) 后重走，测升级本身）。 }
+  行提供者在轮外一次装载（Create 持 provider；首拍 UpgradeToLine 完成全量
+  分词），轮内重走，测升级本身）。 }
 procedure BenchEditorHighlightUpgrade(const ACtx: IBenchContext);
 var
   H: TEditorHighlight;
+  LSrc: TBenchLineSource;
   LLines: array of string;
   I: Integer;
 begin
   SetLength(LLines, 200);
   for I := 0 to 199 do
     LLines[I] := 'procedure Step' + IntToStr(I) + '(A: Integer); // n' + IntToStr(I);
-  H := TEditorHighlight.Create(lgPascal);
+  LSrc := TBenchLineSource.Create(LLines);
+  H := TEditorHighlight.Create(lgPascal, @LSrc.GetLine, LSrc.LineCount);
   try
-    H.SetLines(LLines);
     H.UpgradeToLine(199);
     BenchBlackBoxInt64(H.UpgradeToLine(199));
   finally
     H.Free;
+    LSrc.Free;                         { 行指针归提供者所有：其晚于高亮面释放 }
   end;
   ACtx.SetBytes(200 * 48);
 end;

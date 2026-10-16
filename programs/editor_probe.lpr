@@ -17,6 +17,7 @@ uses
   nextpas.core.os.env,
   nextpas.core.path,
   nextpas.core.text.conv,
+  nextpas.core.text.lineindex,
   nextpas.core.text.utf8,
   nextpas.core.tui.widget.syntax,
   code888.tui.syntax,
@@ -24,6 +25,17 @@ uses
   code888.tui.editor.undo,
   code888.tui.editor.doc,
   code888.tui.editor.highlight;
+
+type
+  { 行提供者：行文本存本类，按 TGetLineFunc 给高亮面逐行出指针（零拷贝） }
+  TProbeLineSource = class
+  private
+    FLines: array of string;
+  public
+    constructor Create(const ALines: array of string);
+    function LineCount: Integer;
+    procedure GetLine(LineIndex: Integer; out P: PAnsiChar; out Len: Integer);
+  end;
 
 var
   LPath, LText, LNew, LBack: string;
@@ -43,17 +55,37 @@ var
   LOutPath: string;
   LOk: Boolean;
   LLineArr: array of string;
-  LStart, LI: Integer;
-  LOne: string;
+  LStarts: TLineStarts;
+  LSrc: TProbeLineSource;
+  LI: Integer;
+  LStart, LLen: SizeUInt;
 
-function CountLines(const S: string): Integer;
+constructor TProbeLineSource.Create(const ALines: array of string);
 var
   I: Integer;
 begin
-  Result := 1;
-  for I := 1 to System.Length(S) do
-    if S[I] = #10 then
-      Inc(Result);
+  inherited Create;
+  SetLength(FLines, System.Length(ALines));
+  for I := 0 to System.Length(ALines) - 1 do
+    FLines[I] := ALines[I];
+end;
+
+function TProbeLineSource.LineCount: Integer;
+begin
+  Result := System.Length(FLines);
+end;
+
+{ 取行指针（行文本由本类持有；越界给 nil/0） }
+procedure TProbeLineSource.GetLine(LineIndex: Integer; out P: PAnsiChar;
+  out Len: Integer);
+begin
+  P := nil;
+  Len := 0;
+  if (LineIndex < 0) or (LineIndex >= System.Length(FLines)) then
+    Exit;
+  Len := System.Length(FLines[LineIndex]);
+  if Len > 0 then
+    P := @FLines[LineIndex][1];
 end;
 
 function VerdictText(V: TFileOpenVerdict): string;
@@ -77,41 +109,31 @@ begin
   LText := ReadFileText(LPath);
   LVerdict := FileOpenCheck(System.Length(LText), FileHasNul(LText),
     UTF8ValidString(LText));
-  LLines := CountLines(LText);
   LLang := DetectLanguageByTool('read', LPath);
 
   { highlight: first paint + doc upgrade on line 0 (real per-line path:
-    file split on LF, trailing CR stripped; whole-file-as-one-line would
-    bypass the line model the upgrade machine is built for) }
-  SetLength(LLineArr, 0);
-  LStart := 1;
-  for LI := 1 to System.Length(LText) do
-    if LText[LI] = #10 then
-    begin
-      LOne := System.Copy(LText, LStart, LI - LStart);
-      if (System.Length(LOne) > 0) and (LOne[System.Length(LOne)] = #13) then
-        System.Delete(LOne, System.Length(LOne), 1);
-      SetLength(LLineArr, System.Length(LLineArr) + 1);
-      LLineArr[High(LLineArr)] := LOne;
-      LStart := LI + 1;
-    end;
-  if LStart <= System.Length(LText) then
-  begin
-    LOne := System.Copy(LText, LStart, System.Length(LText) - LStart + 1);
-    if (System.Length(LOne) > 0) and (LOne[System.Length(LOne)] = #13) then
-      System.Delete(LOne, System.Length(LOne), 1);
-    SetLength(LLineArr, System.Length(LLineArr) + 1);
-    LLineArr[High(LLineArr)] := LOne;
-  end;
-  LH := TEditorHighlight.Create(LLang);
+    行表与行体走 core facade——caret 口径：行数 = 1 + #10 数，空文 1 行、
+    末行尾 LF 开空尾行（'a'+#10 → 2 行）；行体不含 LF/CR 终止符） }
+  LineIndexBuildEditor(LText, LStarts);
+  SetLength(LLineArr, System.Length(LStarts));
+  for LI := 0 to System.Length(LStarts) - 1 do
+    if LineRangeOf(LText, LStarts, UInt32(LI) + 1, LStart, LLen) then
+      LLineArr[LI] := System.Copy(LText, SizeInt(LStart) + 1, SizeInt(LLen));
+  LLines := System.Length(LLineArr);   { lines= 与高亮行表同源（caret 口径） }
+
+  LSrc := TProbeLineSource.Create(LLineArr);
+  LH := TEditorHighlight.Create(LLang, @LSrc.GetLine, LSrc.LineCount);
   try
-    LH.SetLines(LLineArr);
-    LL0 := LH.FirstPaintTokens(0);
     if System.Length(LLineArr) > 0 then
+    begin
+      { 首屏行级 = code888.tui.syntax.TokenizeLine 单源（升级面已不持行文本） }
+      LL0 := TokenizeLine(LLineArr[0], LLang);
       LH.UpgradeToLine(High(LLineArr));
+    end;
     LUpN := LH.UpgradeTokens(0, @LBuf[0], 64);
   finally
     LH.Free;
+    LSrc.Free;                         { 行指针归提供者所有：其晚于高亮面释放 }
   end;
 
   { plan edit: replace first 'procedure' with 'function' }

@@ -17,6 +17,7 @@ uses
   nextpas.core.fs,
   nextpas.core.os.env,
   nextpas.core.path,
+  nextpas.core.text.lineindex,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -60,6 +61,132 @@ end;
 procedure TEditorLoopCracker.FireTick;
 begin
   inherited OnTick;
+end;
+
+type
+  { 行文本数组（core 行表物化结果；仅测试本地使用） }
+  TLineTexts = array of string;
+
+  { 行提供者（升级面 W2a 形：宿主供指针，升级机不持行文本）。测试侧用 core
+    行表 + 文本镜像实现——与 filestate `GetLineP` 同形，避免测试自造第二套
+    行模型（口径变化自动跟随 core）。 }
+  TTestLines = class
+  private
+    FText: string;
+    FStarts: TLineStarts;
+  public
+    procedure SetText(const AText: string);
+    function Text: string;
+    function LineCount: Integer;
+    procedure GetLine(LineIndex: Integer; out P: PAnsiChar; out Len: Integer);
+    function LineOf(AIndex: Integer): string;
+  end;
+
+procedure TTestLines.SetText(const AText: string);
+begin
+  FText := AText;
+  LineIndexBuildEditor(FText, FStarts);   { caret 模型：行数 = 1 + #10 数 }
+end;
+
+function TTestLines.Text: string;
+begin
+  Result := FText;
+end;
+
+function TTestLines.LineCount: Integer;
+begin
+  Result := System.Length(FStarts);
+end;
+
+procedure TTestLines.GetLine(LineIndex: Integer; out P: PAnsiChar;
+  out Len: Integer);
+var
+  LStart, LLen: SizeUInt;
+begin
+  P := nil;
+  Len := 0;
+  if not LineRangeOf(FText, FStarts, UInt32(LineIndex) + 1, LStart, LLen) then
+    Exit;
+  if LLen > 0 then
+    P := @FText[SizeInt(LStart) + 1];
+  Len := Integer(LLen);
+end;
+
+function TTestLines.LineOf(AIndex: Integer): string;
+var
+  LStart, LLen: SizeUInt;
+begin
+  Result := '';
+  if not LineRangeOf(FText, FStarts, UInt32(AIndex) + 1, LStart, LLen) then
+    Exit;
+  if LLen > 0 then
+    Result := System.Copy(FText, SizeInt(LStart) + 1, SizeInt(LLen));
+end;
+
+{ 整数 → 文本（诊断行文用；本仓无共享 IToS，测试本地单源） }
+function IToS(AValue: Integer): string;
+begin
+  System.Str(AValue, Result);
+end;
+
+{ 文本 → 行文本（core 行表物化；测试侧对 facade 的薄封装，不写第二套切分器） }
+function TextToLines(const AText: string): TLineTexts;
+var
+  LStarts: TLineStarts;
+  I: Integer;
+  LStart, LLen: SizeUInt;
+begin
+  Result := nil;
+  LineIndexBuildEditor(AText, LStarts);
+  System.SetLength(Result, System.Length(LStarts));
+  for I := 0 to System.Length(LStarts) - 1 do
+    if LineRangeOf(AText, LStarts, UInt32(I) + 1, LStart, LLen) and (LLen > 0)
+    then
+      Result[I] := System.Copy(AText, SizeInt(LStart) + 1, SizeInt(LLen));
+end;
+
+{ 生效页行表差分（W2a 红→绿判据）：app 行表必须逐行等于 core 行表对
+  **当前 buffer 文本**的重建——唯一权威是运行中的 buffer，不是测试预期值。 }
+function RowTableMatchesBuffer(LEd: TEditorFile; out AWhy: string): Boolean;
+var
+  LText: string;
+  LStarts: TLineStarts;
+  LRow: Integer;
+  LStart, LLen: SizeUInt;
+  LWant: string;
+begin
+  AWhy := '';
+  LText := LEd.EditorContent;
+  LineIndexBuildEditor(LText, LStarts);
+  if System.Length(LStarts) <> LEd.LineCount then
+  begin
+    AWhy := 'row count ' + IToS(LEd.LineCount) + ' vs core ' +
+      IToS(System.Length(LStarts));
+    Exit(False);
+  end;
+  for LRow := 0 to System.Length(LStarts) - 1 do
+  begin
+    LWant := '';
+    if LineRangeOf(LText, LStarts, UInt32(LRow) + 1, LStart, LLen) and
+      (LLen > 0) then
+      LWant := System.Copy(LText, SizeInt(LStart) + 1, SizeInt(LLen));
+    if LEd.LineText(LRow) <> LWant then
+    begin
+      AWhy := 'row ' + IToS(LRow) + ' differs';
+      Exit(False);
+    end;
+  end;
+  Result := True;
+end;
+
+{ 本帧光标行（与渲染面同源走法：buffer `CursorRowCol` 一次取行）。测试不手填
+  行号——手填会把「页顶跟随」测成常量比对，测不到真光标。 }
+function CaretRowOf(LEd: TEditorFile): Integer;
+var
+  LCol: Integer;
+begin
+  Result := -1;
+  LEd.Editor.CursorRowCol(Result, LCol);
 end;
 
 { 整帧渲染取文本（装配腿断言渲染消费面：编辑页头/正文/脚真落格）。 }
@@ -369,32 +496,41 @@ end;
 procedure TestHighlightDocUpgrade;
 var
   H: TEditorHighlight;
-  LLines: array[0..1] of string;
+  LProv: TTestLines;
   LBuf: array[0..15] of TToken;
   LN: Integer;
-  LToks: TTuiTokenArray;
+  LShell: TTuiTokenArray;
 begin
-  LLines[0] := 'procedure Run;';
-  LLines[1] := 'begin end;';
-  H := TEditorHighlight.Create(lgPascal);
+  LProv := TTestLines.Create;
   try
-    CheckTrue(H.HasDocUpgrade, 'pascal has doc upgrade');
-    H.SetLines(LLines);
-    CheckTrue(H.UpgradeToLine(1) >= 2, 'upgrade cleans lines');
-    LN := H.UpgradeTokens(0, @LBuf[0], 16);
-    CheckTrue(LN > 0, 'doc tokens non-empty');
-    CheckTrue(LBuf[0].Kind = nextpas.core.tui.widget.syntax.tkKeyword, 'procedure keyword via doc');
+    LProv.SetText('procedure Run;'#10'begin end;');
+    H := TEditorHighlight.Create(lgPascal, @LProv.GetLine, LProv.LineCount);
+    try
+      CheckTrue(H.HasDocUpgrade, 'pascal has doc upgrade');
+      CheckEqual(Int64(2), Int64(H.LineCount), 'doc mirrors provider rows');
+      CheckTrue(H.UpgradeToLine(1) >= 2, 'upgrade cleans lines');
+      LN := H.UpgradeTokens(0, @LBuf[0], 16);
+      CheckTrue(LN > 0, 'doc tokens non-empty');
+      CheckTrue(LBuf[0].Kind = nextpas.core.tui.widget.syntax.tkKeyword, 'procedure keyword via doc');
+    finally
+      H.Free;
+    end;
+    { 无核心现货语言（shell）：不建文档域 —— 升级面三径全零，首屏行级走
+      TokenizeLine（渲染面回落路由见 TestRenderEditorTokens） }
+    H := TEditorHighlight.Create(lgShell, @LProv.GetLine, LProv.LineCount);
+    try
+      CheckFalse(H.HasDocUpgrade, 'shell keeps first paint');
+      CheckEqual(Int64(0), Int64(H.LineCount), 'shell has no doc rows');
+      CheckEqual(Int64(0), Int64(H.UpgradeToLine(1)), 'shell upgrade no-op');
+      CheckEqual(Int64(0), Int64(H.UpgradeTokens(0, @LBuf[0], 16)),
+        'shell doc tokens empty');
+    finally
+      H.Free;
+    end;
+    LShell := TokenizeLine('echo hi', lgShell);
+    CheckTrue(System.Length(LShell) > 0, 'shell first paint non-empty');
   finally
-    H.Free;
-  end;
-  H := TEditorHighlight.Create(lgShell);
-  try
-    CheckFalse(H.HasDocUpgrade, 'shell keeps first paint');
-    H.SetLines(LLines);
-    LToks := H.FirstPaintTokens(0);
-    CheckTrue(System.Length(LToks) > 0, 'first paint non-empty');
-  finally
-    H.Free;
+    LProv.Free;
   end;
 end;
 
@@ -403,9 +539,9 @@ procedure TestHighlightLangAdjudication;
 var
   LH: IHighlighter;
   H: TEditorHighlight;
-  LLines: array[0..1] of string;
+  LProv: TTestLines;
   LBuf: array[0..15] of TToken;
-  LToks: TTuiTokenArray;
+  LYaml: TTuiTokenArray;
 begin
   LH := EditorHighlighterFor(lgToml);
   CheckTrue(LH <> nil, 'toml highlighter wired');
@@ -413,27 +549,30 @@ begin
   CheckTrue(EditorHighlighterFor(lgYaml) = nil,
     'yaml adjudicated: first paint only');
   CheckTrue(EditorHighlighterFor(lgShell) = nil, 'shell stays first paint');
-  LLines[0] := 'name = "code888"';
-  LLines[1] := 'port = 8080';
-  H := TEditorHighlight.Create(lgToml);
+  LProv := TTestLines.Create;
   try
-    CheckTrue(H.HasDocUpgrade, 'toml has doc upgrade');
-    H.SetLines(LLines);
-    CheckTrue(H.UpgradeToLine(1) >= 2, 'toml upgrades lines');
-    CheckTrue(H.UpgradeTokens(0, @LBuf[0], 16) > 0, 'toml doc tokens non-empty');
-    CheckTrue(LBuf[0].Kind = nextpas.core.tui.widget.syntax.tkKeyword,
-      'toml key via doc');
+    LProv.SetText('name = "code888"'#10'port = 8080');
+    H := TEditorHighlight.Create(lgToml, @LProv.GetLine, LProv.LineCount);
+    try
+      CheckTrue(H.HasDocUpgrade, 'toml has doc upgrade');
+      CheckTrue(H.UpgradeToLine(1) >= 2, 'toml upgrades lines');
+      CheckTrue(H.UpgradeTokens(0, @LBuf[0], 16) > 0, 'toml doc tokens non-empty');
+      CheckTrue(LBuf[0].Kind = nextpas.core.tui.widget.syntax.tkKeyword,
+        'toml key via doc');
+    finally
+      H.Free;
+    end;
+    H := TEditorHighlight.Create(lgYaml, @LProv.GetLine, LProv.LineCount);
+    try
+      CheckFalse(H.HasDocUpgrade, 'yaml keeps first paint (no upgrade)');
+      CheckEqual(Int64(0), Int64(H.UpgradeToLine(0)), 'yaml upgrade no-op');
+    finally
+      H.Free;
+    end;
+    LYaml := TokenizeLine('name = "code888"', lgYaml);
+    CheckTrue(System.Length(LYaml) > 0, 'yaml first paint non-empty');
   finally
-    H.Free;
-  end;
-  H := TEditorHighlight.Create(lgYaml);
-  try
-    CheckFalse(H.HasDocUpgrade, 'yaml keeps first paint (no upgrade)');
-    H.SetLines(LLines);
-    LToks := H.FirstPaintTokens(0);
-    CheckTrue(System.Length(LToks) > 0, 'yaml first paint non-empty');
-  finally
-    H.Free;
+    LProv.Free;
   end;
 end;
 
@@ -442,21 +581,23 @@ end;
 procedure TestHighlightCrossLineBlock;
 var
   H: TEditorHighlight;
-  LLines: array[0..2] of string;
+  LProv: TTestLines;
   LBuf: array[0..15] of TToken;
 begin
-  LLines[0] := '{ block';
-  LLines[1] := 'still comment';
-  LLines[2] := '} end;';
-  H := TEditorHighlight.Create(lgPascal);
+  LProv := TTestLines.Create;
   try
-    H.SetLines(LLines);
-    CheckTrue(H.UpgradeToLine(2) >= 3, 'upgrade cleans block lines');
-    CheckTrue(H.UpgradeTokens(1, @LBuf[0], 16) > 0, 'mid block tokens');
-    CheckTrue(LBuf[0].Kind = nextpas.core.tui.widget.syntax.tkComment,
-      'block comment state carried within clean run');
+    LProv.SetText('{ block'#10'still comment'#10'} end;');
+    H := TEditorHighlight.Create(lgPascal, @LProv.GetLine, LProv.LineCount);
+    try
+      CheckTrue(H.UpgradeToLine(2) >= 3, 'upgrade cleans block lines');
+      CheckTrue(H.UpgradeTokens(1, @LBuf[0], 16) > 0, 'mid block tokens');
+      CheckTrue(LBuf[0].Kind = nextpas.core.tui.widget.syntax.tkComment,
+        'block comment state carried within clean run');
+    finally
+      H.Free;
+    end;
   finally
-    H.Free;
+    LProv.Free;
   end;
 end;
 
@@ -464,20 +605,23 @@ end;
 procedure TestHighlightEmptyLine;
 var
   H: TEditorHighlight;
-  LLines: array[0..2] of string;
+  LProv: TTestLines;
   LBuf: array[0..15] of TToken;
 begin
-  LLines[0] := 'procedure Run;';
-  LLines[1] := '';
-  LLines[2] := 'end;';
-  H := TEditorHighlight.Create(lgPascal);
+  LProv := TTestLines.Create;
   try
-    H.SetLines(LLines);
-    CheckTrue(H.UpgradeToLine(2) >= 3, 'upgrade crosses empty line');
-    CheckEqual(Int64(0), Int64(H.UpgradeTokens(1, @LBuf[0], 16)),
-      'empty line zero tokens');
+    LProv.SetText('procedure Run;'#10#10'end;');
+    CheckEqual(Int64(3), Int64(LProv.LineCount), 'provider rows (empty tail kept)');
+    H := TEditorHighlight.Create(lgPascal, @LProv.GetLine, LProv.LineCount);
+    try
+      CheckTrue(H.UpgradeToLine(2) >= 3, 'upgrade crosses empty line');
+      CheckEqual(Int64(0), Int64(H.UpgradeTokens(1, @LBuf[0], 16)),
+        'empty line zero tokens');
+    finally
+      H.Free;
+    end;
   finally
-    H.Free;
+    LProv.Free;
   end;
 end;
 
@@ -576,21 +720,24 @@ begin
   CheckTrue(LOut = '', 'empty kept');
 end;
 
-{ ── 行切分（末换行不产空尾行；空串单空行；join 还原）+ 头行（截断单源） ── }
-procedure TestFilestateSplitHeader;
+{ ── 行表（core 行表 facade 物化；**caret 模型**：行数 = 1 + #10 数，末换行
+   产空尾行，与 buffer `LineCount`/`CursorRow` 同形）+ 头行（截断单源） ── }
+procedure TestFilestateRowTableHeader;
 var
-  LLines: TEditorLineArray;
+  LLines: TLineTexts;
 begin
-  LLines := EditorSplitLines('');
+  LLines := TextToLines('');
   CheckEqual(Int64(1), Int64(System.Length(LLines)), 'empty -> one line');
   CheckTrue(LLines[0] = '', 'empty line text');
-  LLines := EditorSplitLines('a'#10);
-  CheckEqual(Int64(1), Int64(System.Length(LLines)), 'trailing lf no phantom');
+  LLines := TextToLines('a'#10);
+  CheckEqual(Int64(2), Int64(System.Length(LLines)),
+    'trailing lf keeps empty tail row (caret model)');
   CheckTrue(LLines[0] = 'a', 'trailing lf line');
-  LLines := EditorSplitLines('a'#10#10);
-  CheckEqual(Int64(2), Int64(System.Length(LLines)), 'double lf count');
+  CheckTrue(LLines[1] = '', 'trailing lf tail empty');
+  LLines := TextToLines('a'#10#10);
+  CheckEqual(Int64(3), Int64(System.Length(LLines)), 'double lf count');
   CheckTrue(LLines[1] = '', 'double lf blank line');
-  LLines := EditorSplitLines('x'#10'y'#10'z');
+  LLines := TextToLines('x'#10'y'#10'z');
   CheckEqual(Int64(3), Int64(System.Length(LLines)), 'three lines');
   CheckTrue(LLines[0] + #10 + LLines[1] + #10 + LLines[2] = 'x'#10'y'#10'z',
     'join roundtrip');
@@ -627,26 +774,30 @@ begin
     System.Delete(LText, System.Length(LText), 1);
   LEd := TEditorFile.Create;
   try
-    LEd.Open('page.pas', LText, lgPascal, False);
+    LEd.Open('page.pas', LText, lgPascal);
     CheckEqual(Int64(20), Int64(LEd.LineCount), 'twenty lines');
     CheckEqual(Int64(0), Int64(LEd.TopRow), 'top starts 0');
-    LEd.FollowCursor(5);
+    LEd.FollowCursor(5, CaretRowOf(LEd));
     CheckEqual(Int64(0), Int64(LEd.TopRow), 'cursor at 0 keeps top');
     for I := 1 to 7 do
       LEd.KeyOp(KeyCodeEvent(kcDown, []).Key);
-    LEd.FollowCursor(5);
+    CheckEqual(Int64(7), Int64(CaretRowOf(LEd)), 'caret walked to row 7');
+    LEd.FollowCursor(5, CaretRowOf(LEd));
     CheckEqual(Int64(3), Int64(LEd.TopRow), 'cursor 7 -> top 3');
     for I := 1 to 6 do
       LEd.KeyOp(KeyCodeEvent(kcDown, []).Key);
-    LEd.FollowCursor(5);
+    CheckEqual(Int64(13), Int64(CaretRowOf(LEd)), 'caret walked to row 13');
+    LEd.FollowCursor(5, CaretRowOf(LEd));
     CheckEqual(Int64(9), Int64(LEd.TopRow), 'cursor 13 -> top 9');
     for I := 1 to 12 do
       LEd.KeyOp(KeyCodeEvent(kcUp, []).Key);
-    LEd.FollowCursor(5);
+    CheckEqual(Int64(1), Int64(CaretRowOf(LEd)), 'caret walked back to row 1');
+    LEd.FollowCursor(5, CaretRowOf(LEd));
     CheckEqual(Int64(1), Int64(LEd.TopRow), 'cursor 1 -> top back in window');
     for I := 1 to 40 do
       LEd.KeyOp(KeyCodeEvent(kcDown, []).Key);
-    LEd.FollowCursor(5);
+    CheckEqual(Int64(19), Int64(CaretRowOf(LEd)), 'caret clamped to last row');
+    LEd.FollowCursor(5, CaretRowOf(LEd));
     CheckEqual(Int64(15), Int64(LEd.TopRow), 'last line clamps to max top');
     LEd.ClampTop(25);
     CheckEqual(Int64(0), Int64(LEd.TopRow), 'taller window clamps top to 0');
@@ -662,17 +813,19 @@ var
 begin
   LEd := TEditorFile.Create;
   try
-    CheckFalse(LEd.Open('', 'x', lgPascal, True), 'empty path refused');
+    CheckFalse(LEd.Open('', 'x', lgPascal), 'empty path refused');
     CheckFalse(LEd.IsOpen, 'refused open stays closed');
     CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('x'), []).Key) = ekoPass,
       'closed page passes keys');
-    CheckTrue(LEd.Open('p.pas', 'a'#10'b'#10, lgPascal, True), 'open ok');
+    CheckTrue(LEd.Open('p.pas', 'a'#10'b'#10, lgPascal), 'open ok');
     CheckTrue(LEd.IsOpen, 'is open');
     CheckTrue(LEd.PathText = 'p.pas', 'path text');
     CheckTrue(LEd.Lang = lgPascal, 'lang');
-    CheckEqual(Int64(2), Int64(LEd.LineCount), 'line count (no phantom)');
+    CheckEqual(Int64(3), Int64(LEd.LineCount),
+      'line count: caret model keeps empty tail row');
     CheckTrue(LEd.LineText(0) = 'a', 'line 0');
-    CheckTrue(LEd.LineText(2) = '', 'out of range line empty');
+    CheckTrue(LEd.LineText(2) = '', 'tail row empty');
+    CheckTrue(LEd.LineText(3) = '', 'out of range line empty');
     CheckTrue(LEd.EditorContent = 'a'#10'b'#10, 'buffer holds text');
     CheckTrue(LEd.Editor <> nil, 'buffer present');
     CheckTrue(LEd.DirtyFlag = fdsClean, 'clean after open');
@@ -680,9 +833,10 @@ begin
     CheckTrue(LEd.HasUpgrade, 'upgrade plane present (pascal + caps ok)');
     CheckTrue(LEd.Highlight <> nil, 'highlight object present');
     CheckTrue(LEd.Highlight.Lang = lgPascal, 'highlight lang');
+    CheckEqual(Int64(3), Int64(LEd.Highlight.LineCount),
+      'doc row mirror = row table at open');
     CheckEqual(Int64(-1), Int64(LEd.Frontier), 'frontier -1 after open');
     CheckTrue(LEd.HighlightActive, 'highlight active after open');
-    CheckFalse(LEd.ContentDirty, 'no pump debt after open');
     CheckEqual(Int64(0), Int64(LEd.QueuePtr^.Count), 'queue empty after open');
     LEd.Close;
     CheckFalse(LEd.IsOpen, 'closed');
@@ -700,10 +854,11 @@ end;
 procedure TestFilestateKeys;
 var
   LEd: TEditorFile;
+  LWhy: string;
 begin
   LEd := TEditorFile.Create;
   try
-    LEd.Open('k.txt', 'ab'#10'cd', lgPascal, True);
+    LEd.Open('k.txt', 'ab'#10'cd', lgPascal);
     CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('a'), [kmCtrl]).Key) = ekoConsumed,
       'ctrl+a consumed');
     CheckTrue(LEd.Editor.HasSelection, 'ctrl+a selects all');
@@ -743,18 +898,29 @@ begin
   end;
   LEd := TEditorFile.Create;
   try
-    LEd.Open('k2.txt', 'a'#10'b'#10'c', lgPascal, True);
+    LEd.Open('k2.txt', 'a'#10'b'#10'c', lgPascal);
     CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('q'), []).Key) = ekoConsumed,
       'char consumed');
     CheckTrue(LEd.EditorContent = 'qa'#10'b'#10'c', 'char inserted at caret');
     CheckTrue(LEd.DirtyFlag = fdsDirty, 'char -> dirty');
     CheckTrue(LEd.DirtyMark = ' ●', 'dirty mark');
-    CheckTrue(LEd.ContentDirty, 'char -> pump debt');
-    CheckEqual(Int64(3), Int64(LEd.LineCount), 'line table rebuilt on read');
+    CheckEqual(Int64(3), Int64(LEd.LineCount),
+      'line table tracks edit (incremental splice, not rebuild)');
     CheckTrue(LEd.LineText(0) = 'qa', 'line table sees edit');
+    CheckEqual(Int64(3), Int64(LEd.Highlight.LineCount),
+      'doc row mirror tracks edit');
+    CheckTrue(RowTableMatchesBuffer(LEd, LWhy),
+      'row table == core rebuild after typing (' + LWhy + ')');
+    CheckEqual(Int64(-1), Int64(LEd.Frontier),
+      'typing pulls frontier back to edited row');
+    CheckTrue(LEd.HighlightActive, 'typing keeps pump debt');
     CheckTrue(LEd.KeyOp(KeyCodeEvent(kcEnter, []).Key) = ekoConsumed,
       'enter consumed');
     CheckEqual(Int64(4), Int64(LEd.LineCount), 'enter adds line');
+    CheckEqual(Int64(4), Int64(LEd.Highlight.LineCount),
+      'doc mirror tracks enter');
+    CheckTrue(RowTableMatchesBuffer(LEd, LWhy),
+      'row table == core rebuild after enter (' + LWhy + ')');
     CheckTrue(LEd.KeyOp(KeyCodeEvent(kcEsc, []).Key) = ekoConsumed,
       'esc dirty first press arms');
     CheckTrue(LEd.NoteText <> '', 'discard hint noted');
@@ -777,7 +943,7 @@ var
 begin
   LEd := TEditorFile.Create;
   try
-    LEd.Open('s.txt', 'hello', lgPascal, False);
+    LEd.Open('s.txt', 'hello', lgPascal);
     CheckFalse(LEd.SaveBegin(LPath, LText), 'save clean -> False');
     CheckTrue(LPath = '', 'clean save path empty');
     CheckTrue(LText = '', 'clean save text empty');
@@ -816,7 +982,7 @@ begin
   { 面已关：保存 / 种子 / 写回三径零操作 }
   LEd := TEditorFile.Create;
   try
-    LEd.Open('c.txt', 'x', lgPascal, False);
+    LEd.Open('c.txt', 'x', lgPascal);
     LEd.Close;
     CheckFalse(LEd.SaveBegin(LPath, LText), 'closed save -> False');
     LEd.ExternalSeed(LPath, LText);
@@ -830,7 +996,8 @@ begin
   end;
 end;
 
-{ ── 升级泵：新任务世代 / 取件五校验 / 前沿单调钳制 / Resync 归零 ── }
+{ ── 升级泵：任务世代（W2a：只在 Open 递增）/ 取件五校验 / 前沿单调钳制 +
+   改动行锚定的回拉 / 真实干净前缀排空 ── }
 procedure TestFilestatePump;
 var
   LEd: TEditorFile;
@@ -838,7 +1005,7 @@ var
 begin
   LEd := TEditorFile.Create;
   try
-    LEd.Open('pump.txt', 'a'#10'b'#10'c', lgPascal, True);
+    LEd.Open('pump.txt', 'a'#10'b'#10'c', lgPascal);
     CheckEqual(Int64(1), Int64(LEd.JobRec.JobId), 'job id 1 at open');
     CheckEqual(Int64(1), Int64(LEd.JobRec.Gen), 'gen 1 at open');
     CheckTrue(LEd.JobRec.Path = 'pump.txt', 'job path');
@@ -861,37 +1028,150 @@ begin
     LEd.AcceptAdvance(99);
     CheckEqual(Int64(2), Int64(LEd.Frontier), 'advance clamps to last line');
     CheckFalse(LEd.HighlightActive, 'no debt at last line');
-    { 编辑置欠账 → Resync：行表重建 + 新任务 + 前沿归 -1 }
+    { 改动行 0 编辑：世代**不动**（W2a 任务记录只在 Open 递增），前沿按
+      「改动行之前必然仍干净」回拉到 -1，欠账由前沿单独表达 }
     LEd.KeyOp(KeyCharEvent(Ord('q'), []).Key);
-    CheckTrue(LEd.ContentDirty, 'typed -> pump debt');
-    CheckTrue(LEd.AcceptJob(LOld), 'typed without resync keeps job');
-    CheckTrue(LEd.Resync, 'resync after edit True');
-    CheckFalse(LEd.ContentDirty, 'resync clears debt');
-    CheckEqual(Int64(2), Int64(LEd.JobRec.Gen), 'resync gen +1');
-    CheckEqual(Int64(-1), Int64(LEd.Frontier), 'resync frontier -1');
-    CheckTrue(LEd.HighlightActive, 'debt after resync');
-    CheckFalse(LEd.AcceptJob(LOld), 'old job stale after resync');
-    CheckTrue(LEd.AcceptJob(LEd.JobRec), 'new job accepted');
-    CheckFalse(LEd.Resync, 'resync without debt False');
+    CheckEqual(Int64(1), Int64(LEd.JobRec.Gen), 'edit keeps job generation');
+    CheckTrue(LEd.AcceptJob(LOld), 'edit keeps current job valid');
+    CheckEqual(Int64(-1), Int64(LEd.Frontier), 'edit row 0 pulls frontier to -1');
+    CheckTrue(LEd.HighlightActive, 'debt after edit');
+    { 泵一拍：UpgradeToLine 返**真实干净前缀行数**（不按目标行数估值） }
+    CheckEqual(Int64(3), Int64(LEd.Highlight.UpgradeToLine(LEd.LineCount - 1)),
+      'drain returns real clean prefix');
+    LEd.AcceptAdvance(2);
+    CheckFalse(LEd.HighlightActive, 'drained: no debt');
+    { 改动行 k>0：回拉只到 k-1（改动行之前仍干净，不必整篇重清） }
+    LEd.KeyOp(KeyCodeEvent(kcDown, []).Key);
+    CheckEqual(Int64(1), Int64(CaretRowOf(LEd)), 'caret moved to row 1');
+    LEd.KeyOp(KeyCharEvent(Ord('z'), []).Key);
+    CheckEqual(Int64(0), Int64(LEd.Frontier), 'edit row 1 pulls frontier to 0');
+    CheckTrue(LEd.HighlightActive, 'debt after row 1 edit');
+    CheckEqual(Int64(3), Int64(LEd.Highlight.UpgradeToLine(LEd.LineCount - 1)),
+      'second drain returns clean prefix');
+    LEd.AcceptAdvance(2);
+    CheckFalse(LEd.HighlightActive, 'drained again: no debt');
   finally
     LEd.Free;
   end;
 end;
 
-{ ── 无升级面三径（caps 关 / 语言无现货 / 超行帽）+ 视口钳制 ── }
+{ ── 增量落账（W2a 红→绿腿）：内容改动走 core `EditSpan` 单入口 → 镜像/行表增量
+   拼接 + 文档域增量失效 + 前沿按改动行回拉。判据①= app 行表逐行等于 core 对
+   **当前 buffer 文本**的重建（差分，非手写期望）；判据②= 升级 token 来自当前
+   文本（提供者接线，陈旧副本会给出旧行的词法） ── }
+procedure TestFilestateIncrementalRealign;
+var
+  LEd: TEditorFile;
+  LWhy: string;
+  LBuf: array[0..15] of TToken;
+  LPrev: Integer;
+  I: Integer;
+begin
+  LEd := TEditorFile.Create;
+  try
+    LEd.Open('inc.pas', 'procedure A;'#10'begin'#10'  B;'#10'end;', lgPascal);
+    CheckEqual(Int64(4), Int64(LEd.LineCount), 'four rows at open');
+    CheckTrue(RowTableMatchesBuffer(LEd, LWhy),
+      'open row table == core rebuild (' + LWhy + ')');
+    CheckEqual(Int64(4), Int64(LEd.Highlight.UpgradeToLine(3)),
+      'cold drain returns all rows clean');
+    LEd.AcceptAdvance(3);
+    CheckFalse(LEd.HighlightActive, 'cold open drained');
+    { 纯移动：跨度 Gen 未变 → 不置脏、不动表、不回拉前沿（判据 Gen 早退） }
+    LPrev := LEd.Frontier;
+    for I := 1 to 3 do
+      LEd.KeyOp(KeyCodeEvent(kcRight, []).Key);
+    CheckEqual(Int64(LPrev), Int64(LEd.Frontier), 'cursor move keeps frontier');
+    CheckTrue(LEd.DirtyFlag = fdsClean, 'cursor move keeps clean');
+    CheckTrue(LEd.EditorContent = 'procedure A;'#10'begin'#10'  B;'#10'end;',
+      'cursor move keeps text');
+    { ① 行内插入（行 0 行首）：行数不变 + 尾行身份保持 + 前沿回拉到 0 行之前 }
+    LEd.KeyOp(KeyCodeEvent(kcHome, []).Key);
+    CheckEqual(Int64(0), Int64(CaretRowOf(LEd)), 'caret parked at row 0 head');
+    LEd.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+    CheckEqual(Int64(4), Int64(LEd.LineCount), 'inline insert keeps row count');
+    CheckTrue(LEd.LineText(0) = 'xprocedure A;', 'edited row text');
+    CheckTrue(LEd.LineText(3) = 'end;', 'tail row identity kept');
+    CheckTrue(RowTableMatchesBuffer(LEd, LWhy),
+      'row table == core rebuild after inline insert (' + LWhy + ')');
+    CheckEqual(Int64(4), Int64(LEd.Highlight.LineCount), 'doc rows mirror after insert');
+    CheckEqual(Int64(-1), Int64(LEd.Frontier), 'frontier pulled to row 0');
+    CheckTrue(LEd.HighlightActive, 'debt after insert');
+    { 排空后 token 来自当前文本：行 1 = 'begin' 仍是关键字（提供者接线判据） }
+    CheckEqual(Int64(4), Int64(LEd.Highlight.UpgradeToLine(3)), 'drain after insert');
+    CheckTrue(LEd.Highlight.UpgradeTokens(1, @LBuf[0], 16) > 0, 'row 1 tokens');
+    CheckTrue(LBuf[0].Kind = nextpas.core.tui.widget.syntax.tkKeyword,
+      'keyword from live provider text');
+    LEd.AcceptAdvance(3);
+    { ② 行尾换行（Enter）→ 行表插入一行；③ 退格再接回 → 行表删一行 }
+    LEd.KeyOp(KeyCodeEvent(kcEnd, []).Key);
+    CheckEqual(Int64(0), Int64(CaretRowOf(LEd)), 'caret at end of row 0');
+    LEd.KeyOp(KeyCodeEvent(kcEnter, []).Key);
+    CheckEqual(Int64(5), Int64(LEd.LineCount), 'enter splits a row');
+    CheckTrue(LEd.LineText(1) = '', 'new row empty');
+    CheckTrue(RowTableMatchesBuffer(LEd, LWhy),
+      'row table == core rebuild after enter (' + LWhy + ')');
+    CheckEqual(Int64(5), Int64(LEd.Highlight.LineCount), 'doc rows mirror after enter');
+    LEd.KeyOp(KeyCodeEvent(kcBackspace, []).Key);
+    CheckEqual(Int64(4), Int64(LEd.LineCount), 'backspace joins the row back');
+    CheckTrue(RowTableMatchesBuffer(LEd, LWhy),
+      'row table == core rebuild after backspace (' + LWhy + ')');
+    CheckEqual(Int64(4), Int64(LEd.Highlight.LineCount), 'doc rows mirror after join');
+    { ④ 前沿回拉按改动行锚定：排空后在行 1 编辑 → 前沿只回到 0 }
+    CheckEqual(Int64(4), Int64(LEd.Highlight.UpgradeToLine(3)), 'drain before row-1 edit');
+    LEd.AcceptAdvance(3);
+    CheckEqual(Int64(3), Int64(LEd.Frontier), 'drained to last row');
+    LEd.KeyOp(KeyCodeEvent(kcDown, []).Key);
+    CheckEqual(Int64(1), Int64(CaretRowOf(LEd)), 'caret on row 1');
+    LEd.KeyOp(KeyCharEvent(Ord('z'), []).Key);
+    CheckEqual(Int64(0), Int64(LEd.Frontier), 'frontier pulled to edited row - 1');
+    { ⑤ 撤销 = 一次整文替换跨度：行表整篇重建 + 前沿归 -1，仍与 core 全等 }
+    LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key);
+    CheckTrue(LEd.EditorContent = 'xprocedure A;'#10'begin'#10'  B;'#10'end;',
+      'undo restores pre-edit text');
+    CheckEqual(Int64(4), Int64(LEd.LineCount), 'undo keeps four rows');
+    CheckTrue(RowTableMatchesBuffer(LEd, LWhy),
+      'row table == core rebuild after undo (' + LWhy + ')');
+    CheckEqual(Int64(-1), Int64(LEd.Frontier), 'whole-text span pulls frontier to -1');
+    { ⑥ 外部写回（整文替换）：token 必须来自**新**文本 —— 旧文本行 1 是
+      'begin'，新文本行 1 是 'procedure Two;'；陈旧副本会把旧词法留在行 1 }
+    LEd.ApplyExternal('one'#10'procedure Two;'#10'three');
+    CheckEqual(Int64(3), Int64(LEd.LineCount), 'external text rows');
+    CheckTrue(RowTableMatchesBuffer(LEd, LWhy),
+      'row table == core rebuild after external apply (' + LWhy + ')');
+    CheckEqual(Int64(3), Int64(LEd.Highlight.LineCount), 'doc rows mirror external');
+    CheckEqual(Int64(3), Int64(LEd.Highlight.UpgradeToLine(2)), 'drain external text');
+    CheckTrue(LEd.Highlight.UpgradeTokens(1, @LBuf[0], 16) > 0,
+      'external row 1 tokens');
+    CheckTrue(LBuf[0].Kind = nextpas.core.tui.widget.syntax.tkKeyword,
+      'tokens come from the new text, not a stale copy');
+  finally
+    LEd.Free;
+  end;
+end;
+
+{ ── 无升级面三径（字节超帽 / 行数超帽 / 语言无现货）+ 视口钳制。W2a 后 caps
+   在 `Open` 内部裁（调用方不再预扫），故三条腿都用**真超帽文本**触发 ── }
 procedure TestFilestateNoUpgrade;
 var
   LEd: TEditorFile;
   LText: string;
   I: Integer;
+  LWhy: string;
 begin
   LEd := TEditorFile.Create;
   try
-    CheckTrue(LEd.Open('caps.txt', 'x', lgPascal, False), 'open caps off');
-    CheckFalse(LEd.HasUpgrade, 'caps off -> no plane');
-    CheckFalse(LEd.HighlightActive, 'caps off -> not active');
+    System.SetLength(LText, CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES + 1);
+    FillChar(LText[1], System.Length(LText), Ord('x'));
+    CheckTrue(LEd.Open('caps.txt', LText, lgPascal), 'open over byte cap');
+    CheckEqual(Int64(1), Int64(LEd.LineCount), 'single row');
+    CheckFalse(LEd.HasUpgrade, 'byte cap off -> no plane');
+    CheckFalse(LEd.HighlightActive, 'byte cap off -> not active');
+    CheckTrue(RowTableMatchesBuffer(LEd, LWhy),
+      'over-cap row table == core rebuild (' + LWhy + ')');
     LEd.Close;
-    CheckTrue(LEd.Open('shell.sh', 'echo hi'#10, lgShell, True), 'open shell');
+    LText := '';
+    CheckTrue(LEd.Open('shell.sh', 'echo hi'#10, lgShell), 'open shell');
     CheckFalse(LEd.HasUpgrade, 'shell has no core highlighter');
     CheckEqual(Int64(-1), Int64(LEd.Frontier), 'shell frontier -1');
     CheckFalse(LEd.HighlightActive, 'shell not active');
@@ -900,17 +1180,17 @@ begin
     for I := 1 to CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES do
       LText := LText + 'x'#10;
     LText := LText + 'x';
-    CheckTrue(LEd.Open('big.txt', LText, lgPascal, True), 'open big');
+    CheckTrue(LEd.Open('big.txt', LText, lgPascal), 'open big');
     CheckEqual(Int64(CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES + 1),
       Int64(LEd.LineCount), 'big line count');
     CheckFalse(LEd.HasUpgrade, 'over line cap -> no plane');
-    { 无面亦跟踪欠账：Resync 只重建行表，世代不动 }
+    { 无面仍在场编辑：行表增量维护照走，只是没有升级面（零后果，不静默） }
     LEd.KeyOp(KeyCharEvent(Ord('w'), []).Key);
-    CheckTrue(LEd.ContentDirty, 'no plane still tracks debt');
-    CheckTrue(LEd.Resync, 'no plane resync True');
-    CheckFalse(LEd.ContentDirty, 'no plane debt cleared');
+    CheckFalse(LEd.HighlightActive, 'no plane -> no debt');
     CheckEqual(Int64(0), Int64(LEd.JobRec.Gen), 'no plane gen untouched');
     CheckTrue(LEd.LineText(0) = 'wx', 'no plane line table fresh');
+    CheckTrue(RowTableMatchesBuffer(LEd, LWhy),
+      'no-plane row table == core rebuild (' + LWhy + ')');
     CheckEqual(Int64(0), Int64(LEd.TopRow), 'top row 0');
     LEd.ClampTop(-5);
     CheckEqual(Int64(0), Int64(LEd.TopRow), 'clamp negative rows');
@@ -940,30 +1220,98 @@ end;
 procedure TestRenderEditorTokens;
 var
   H: TEditorHighlight;
-  LLines: array[0..1] of string;
+  LProv: TTestLines;
   LBase, LGot: TTuiTokenArray;
 begin
-  LLines[0] := 'procedure Run;';
-  LLines[1] := 'begin end;';
-  LBase := TokenizeLine('procedure Run;', lgPascal);
-  CheckTrue(System.Length(LBase) > 0, 'first paint tokens present');
-  { 无升级面（AH=nil）→ 首屏行级（与直调逐字节同源） }
-  LGot := TuiEditorLineTokens(nil, 0, -1, 'procedure Run;', lgPascal);
-  CheckTrue(SameTokens(LBase, LGot), 'nil plane falls back to first paint');
-  { 负行号同样回落（不触发升级面） }
-  LGot := TuiEditorLineTokens(nil, -1, 5, 'procedure Run;', lgPascal);
-  CheckTrue(SameTokens(LBase, LGot), 'negative line falls back');
-  H := TEditorHighlight.Create(lgPascal);
+  LProv := TTestLines.Create;
   try
-    H.SetLines(LLines);
-    CheckTrue(H.UpgradeToLine(1) >= 2, 'doc upgrade cleans both lines');
-    LGot := TuiEditorLineTokens(H, 0, 1, 'procedure Run;', lgPascal);
-    CheckTrue(System.Length(LGot) > 0, 'inside frontier tokens');
-    CheckTrue(LGot[0].Kind = tkKeyword, 'upgrade plane maps keyword');
-    LGot := TuiEditorLineTokens(H, 0, -1, 'procedure Run;', lgPascal);
-    CheckTrue(SameTokens(LBase, LGot), 'outside frontier falls back');
+    LProv.SetText('procedure Run;'#10'begin end;');
+    LBase := TokenizeLine('procedure Run;', lgPascal);
+    CheckTrue(System.Length(LBase) > 0, 'first paint tokens present');
+    { 无升级面（AH=nil）→ 首屏行级（与直调逐字节同源） }
+    LGot := TuiEditorLineTokens(nil, 0, -1, 'procedure Run;', lgPascal);
+    CheckTrue(SameTokens(LBase, LGot), 'nil plane falls back to first paint');
+    { 负行号同样回落（不触发升级面） }
+    LGot := TuiEditorLineTokens(nil, -1, 5, 'procedure Run;', lgPascal);
+    CheckTrue(SameTokens(LBase, LGot), 'negative line falls back');
+    H := TEditorHighlight.Create(lgPascal, @LProv.GetLine, LProv.LineCount);
+    try
+      CheckTrue(H.UpgradeToLine(1) >= 2, 'doc upgrade cleans both lines');
+      LGot := TuiEditorLineTokens(H, 0, 1, 'procedure Run;', lgPascal);
+      CheckTrue(System.Length(LGot) > 0, 'inside frontier tokens');
+      CheckTrue(LGot[0].Kind = tkKeyword, 'upgrade plane maps keyword');
+      LGot := TuiEditorLineTokens(H, 0, -1, 'procedure Run;', lgPascal);
+      CheckTrue(SameTokens(LBase, LGot), 'outside frontier falls back');
+    finally
+      H.Free;
+    end;
   finally
-    H.Free;
+    LProv.Free;
+  end;
+end;
+
+{ ── caps 行数口径：caret 行数 → 逻辑行数（W2a 收口回归腿） ──
+  W2a 前升级面行帽对「文件行数」成立；换 caret 模型后行表多出空尾行，若
+  caps 直接吃行表行数，则以 LF 收尾的 10000 行常规文件会整篇不升级。本腿
+  在真装配路径上钉住「行帽按逻辑行数判」= 上界内建面、上界外不建面。 }
+procedure TestFilestateCapsLogicalLines;
+var
+  LEd: TEditorFile;
+  LText, LLine, LWhy: string;
+  I, LClean, LIters: Integer;
+begin
+  { 纯函数口径：空尾行 = 「空文 ∨ 尾字节 = #10」（空文 1 行表行 → 逻辑 0 行，
+    与 codex `"".lines().count() = 0` / grok-build `is_empty() → 0` 同判） }
+  CheckTrue(EditorSourceTailEmpty(''), 'empty text row is the empty row');
+  CheckFalse(EditorSourceTailEmpty('a'), 'no tail lf -> content row');
+  CheckTrue(EditorSourceTailEmpty('a'#10), 'tail lf -> empty row');
+  CheckEqual(Int64(1), Int64(EditorLogicalLineCount(1, False)), 'single row');
+  CheckEqual(Int64(1), Int64(EditorLogicalLineCount(2, True)), 'shed phantom');
+  CheckEqual(Int64(0), Int64(EditorLogicalLineCount(1, True)), 'floor on empty');
+  CheckEqual(Int64(0), Int64(EditorLogicalLineCount(0, False)), 'floor on zero');
+
+  LEd := TEditorFile.Create;
+  try
+    { O(n) 构造 10000 行、每行以 LF 收尾（= 常规文件）⇒ 行表 10001 行、
+      逻辑行数 10000 = 行帽上界 }
+    LLine := 'procedure P'#10;
+    System.SetLength(LText,
+      CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES * System.Length(LLine));
+    for I := 0 to CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES - 1 do
+      Move(LLine[1], LText[I * System.Length(LLine) + 1],
+        System.Length(LLine));
+    CheckTrue(LEd.Open('cap-edge.pas', LText, lgPascal), 'open cap edge');
+    CheckEqual(Int64(CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES + 1),
+      Int64(LEd.LineCount), 'rows = logical + 1 (trailing lf row)');
+    CheckTrue(LEd.HasUpgrade, 'cap-edge file keeps the plane');
+    CheckTrue(LEd.HighlightActive, 'cap-edge starts with debt');
+    CheckTrue(RowTableMatchesBuffer(LEd, LWhy),
+      'cap-edge row table == core rebuild (' + LWhy + ')');
+    { 泵收敛：loop 同式推进（真实干净前缀 → AcceptAdvance），迭代有界 }
+    LIters := 0;
+    while LEd.HighlightActive and (LIters < 4096) do
+    begin
+      LClean := LEd.Highlight.UpgradeToLine(LEd.LineCount - 1);
+      LEd.AcceptAdvance(LClean - 1);
+      Inc(LIters);
+    end;
+    CheckFalse(LEd.HighlightActive,
+      'cap-edge plane drains to the last row (' + IToS(LIters) + ' ticks)');
+    CheckEqual(Int64(LEd.LineCount - 1), Int64(LEd.Frontier),
+      'drained frontier = last row');
+    LEd.Close;
+
+    { 上界外一行（逻辑行数 = 行帽 + 1）→ 不建面，E1.6 仍守 }
+    LText := LText + 'procedure Q'#10;
+    CheckTrue(LEd.Open('cap-over.pas', LText, lgPascal), 'open over cap');
+    CheckEqual(Int64(CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES + 2),
+      Int64(LEd.LineCount), 'over-cap rows');
+    CheckFalse(LEd.HasUpgrade, 'logical rows over cap -> no plane');
+    CheckFalse(LEd.HighlightActive, 'over cap -> no debt');
+    CheckTrue(RowTableMatchesBuffer(LEd, LWhy),
+      'over-cap row table == core rebuild (' + LWhy + ')');
+  finally
+    LEd.Free;
   end;
 end;
 
@@ -1029,7 +1377,7 @@ begin
     { 渲染消费：右栏换编辑页（头行路径/行数 + 正文 + 脚提示） }
     LJoined := RenderJoined(Sess, 200, 60);
     CheckTrue(Pos('a.pas', LJoined) > 0, 'editor header path rendered');
-    CheckTrue(Pos('1/3', LJoined) > 0, 'editor header cursor/lines rendered');
+    CheckTrue(Pos('1/4', LJoined) > 0, 'editor header cursor/lines rendered');
     CheckTrue(Pos('procedure Run;', LJoined) > 0, 'editor body rendered');
     CheckTrue(Pos('Ctrl+S', LJoined) > 0, 'editor footer hint rendered');
     { 编辑键：编辑页吞键并落 buffer（脏标 + 泵欠账） }
@@ -1056,7 +1404,7 @@ begin
     CheckEqual('external'#10'text', Sess.EditorContentText,
       'external text applied');
     CheckEqual(Int64(1), Int64(Sess.EditorDirtyKind), 'external apply dirties');
-    { 高亮泵（loop OnTick 直驱）：Resync + 分片推进到末行 → 欠账清 }
+    { 高亮泵（loop OnTick 直驱，欠账即泵）：一拍内按真实干净前缀推进到末行 }
     CheckTrue(Sess.EditorFile <> nil, 'state machine reachable from loop');
     Lp.FireTick;
     CheckEqual(Int64(1), Int64(Sess.EditorFile.Frontier),
@@ -1180,13 +1528,15 @@ begin
   T.Test('real file roundtrip', @TestRealFileRoundtrip);
   T.Test('filestate open verdict', @TestFilestateVerdict);
   T.Test('filestate normalize bom/crlf', @TestFilestateNormalize);
-  T.Test('filestate split + header', @TestFilestateSplitHeader);
+  T.Test('filestate row table + header', @TestFilestateRowTableHeader);
   T.Test('filestate page top follow', @TestFilestatePageTop);
   T.Test('filestate open/close + plane', @TestFilestateOpenClose);
   T.Test('filestate key decisions', @TestFilestateKeys);
   T.Test('filestate save lifecycle', @TestFilestateSave);
   T.Test('filestate highlight pump', @TestFilestatePump);
   T.Test('filestate no-plane paths', @TestFilestateNoUpgrade);
+  T.Test('filestate caps logical lines (W2a)', @TestFilestateCapsLogicalLines);
+  T.Test('filestate incremental realign (W2a)', @TestFilestateIncrementalRealign);
   T.Test('render editor token consumption', @TestRenderEditorTokens);
   T.Test('loop editor assembly (fake port)', @TestLoopEditorAssembly);
   T.Test('loop editor no-port fail-closed', @TestLoopEditorNoPort);

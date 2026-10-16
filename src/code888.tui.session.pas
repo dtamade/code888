@@ -322,7 +322,7 @@ type
     FFilePaneMounted: Boolean;
     { E2-T1 编辑页整块（FEditorCtl：文件态机 TEditorFile + 页顶跟随/键路/
       行渲染；编辑页在场即顶替树页占右栏整块，只读语义不变）。
-      loop 泵经 `EditorFile` 直取态机（ContentDirty/QueuePtr/JobRec/
+      loop 泵经 `EditorFile` 直取态机（HighlightActive/QueuePtr/JobRec/
       AcceptJob/Frontier/AcceptAdvance），本类只留转发 + effect 出口。 }
     FEditorCtl: TEditorPageCtl;
     { FM-H：变更聚合缓存（DiffQuery→TuiChangeSummaryFromHunks；
@@ -597,7 +597,7 @@ type
     function EditorActive: Boolean;
     { 高亮欠账（loop OnTick 帧节拍判据；无编辑页恒 False）。 }
     function EditorHighlightActive: Boolean;
-    { loop 泵直取态机（ContentDirty/Resync/QueuePtr/JobRec/AcceptJob/
+    { loop 泵直取态机（HighlightActive/QueuePtr/JobRec/AcceptJob/
       Frontier/AcceptAdvance/Highlight 全在态机上）。 }
     function EditorFile: TEditorFile;
     { 门测探针（编辑页读数；未开面走安全缺省）。 }

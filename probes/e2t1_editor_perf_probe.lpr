@@ -57,7 +57,7 @@ const
   kOutlierUs = 32000;  { 离群容差 2×，仅报警不判红 }
   kWarmups = 4;
   kRounds = 20;
-  kLines = 10000;      { 判据行数 = highlight caps 上界 }
+  kLines = 10000;      { 判据**逻辑行数** = highlight caps 行帽上界 }
   kWidth = 200;
   kHeight = 60;
 
@@ -185,7 +185,10 @@ begin
   Check(LMax <= kOutlierUs, AName + ' max ≤ 2× 容差');
 end;
 
-{ 10k 行 Pascal 源（5 行一组；≈238KB < 512KiB caps，行数 = caps 上界） }
+{ 10k 行 Pascal 源（5 行一组；≈238KB < 512KiB 字节帽，逻辑行数 = 行帽上界）。
+  **caret 模型**（W2a）：行数 = 1 + #10 数 ⇒ 本夹具（每行以 #10 收尾）行表
+  10001 行、逻辑行数 10000 行；caps 行帽按**逻辑行数**判（`EditorLogicalLineCount`
+  去空尾行），故升级面仍在场——这正是常规「10000 行、文件尾有换行」的文件。 }
 function BuildBigSource(ALines: Integer): string;
 var
   I, LBlocks: Integer;
@@ -309,8 +312,11 @@ begin
       end;
       Check(Sess.EditorActive, 'round ' + IToS(Round) + ' 面在场');
     end;
-    Check(Sess.EditorFile.LineCount = kLines, '行数 = 10000');
-    Check(Sess.EditorFile.HasUpgrade, '升级面建成（caps 满足，真路径）');
+    { 行表行数 = caret 模型（= #10 数 + 1）；caps 行帽按逻辑行数（= kLines）判 }
+    Check(Sess.EditorFile.LineCount = kLines + 1,
+      '行表行数 = 10001（caret 模型：每行以 LF 收尾 = 空尾行）');
+    Check(Sess.EditorFile.HasUpgrade,
+      '升级面建成（逻辑行数 10000 = 行帽上界，真路径）');
     Stats('① 打开（Enter→建面）', LOpenUs);
     Stats('① 首帧（全帧渲染，编辑面在场）', LRenderUs);
     Stats('① 合计（Enter→首帧）', LTotalUs);

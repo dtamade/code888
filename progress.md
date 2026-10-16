@@ -748,3 +748,29 @@
   - 遗留：app 侧消费（g3）未动；core 分支 4 提交**未合入 core main**（按 nextPas `AGENTS.md` §7 需 landing lane，禁止直合，待用户定夺）；`ResetDoc` 在 app 侧接线前处于“已备未用”。
 - 提交：core worktree `ce74c5c67a`、`d350ab6689`（本次）；前序 `98bb8bbeca`、`f3a63fbd3f`。本记录所属 app 分支提交见本轮收尾。
 - 下一步：g3 app 侧 W2a 消费（`editor.highlight.pas` `SetSource` 零拷贝 + `filestate` 单串行首索引 + `session.editor.pas` 每帧一次走查 + `loop.pas` 内容欠账仲裁）→ g4 实测阈值 → T4/T5/T7/T8 → 九步验收。
+
+## R23 W2a 热路径 app 侧消费（增量失效 + 零拷贝取行 + 每帧一次走查 + 欠账仲裁；含帽口径真缺陷修复）
+
+- 时间：开始 2026-10-16 20:14（首个改动文件 `src/code888.tui.session.editor.pas` 20:14:04），实现 20:14–22:34，红→绿取证 22:16–22:38，文档回写 23:18+，门测复跑 23:50–23:52，记录 00:37–00:5x（本机 CST=UTC+8）
+- 目标：把 R22 的 core 地基（`TEditorEditSpan`/`LineIndexSplice`/`CleanLineCount`/`ResetDoc`/`CursorRowCol`）在 app 侧**消费完**，收掉 §T2 裁决点名的 P1–P5 五项痛点（g3 范围）；验收冻结在 `docs/remediation.md` §T2 与 `docs/tui/CONTRACT.md` §E1.3/§E1.5/§E1.6/§E1.7。
+- 改动（本轮批，12 文件 + 1 文档）：
+  - `src/code888.tui.editor.highlight.pas`：`TEditorHighlight.Create(ALang, AProvider: TGetLineFunc, ALineCount)` 取代行数组灌入（高亮面不再持行拷贝，零拷贝取行）；加性 `ApplySpan(const ASpan: TEditorEditSpan; ANewLineCount)` 真跨度增量失效；帽口径三件 `HighlightCapsOk(AByteLen, ALogicalLines)` / `EditorLogicalLineCount` / `EditorSourceTailEmpty`；`SetLines`/`FirstPaintTokens`/内部行拷贝退役。
+  - `src/code888.tui.editor.filestate.pas`：单串镜像 + 行首表（`LineIndexBuildEditor` 冷开 / `LineIndexSplice` 逐键 O(改动 + 尾行)）；**唯一写点** `NoteEdited`（`EditSpan.Gen` 世代门 → 真跨度 → `Invalidate(Row)` → 行表拼接 → `ApplySpan` → `PullFrontier(Row-1)`）；`GetLineP` 经 `LineRangeOf` 直给源串指针（零拷贝零分配）；`AcceptAdvance` 单调推进（钳 `LineCount-1`）；`HighlightActive` 一位两义（前沿欠账 ∨ 内容欠账）；`SaveBegin` 单次 `Content` 读。`EditorSplitLines`/`TEditorLineArray`/`ContentDirty`/`Resync` 退役。
+  - `src/code888.tui.loop.pas`：泵判据改 `HighlightActive`，前沿按 `UpgradeToLine` 返回的**真实干净前缀**（core `CleanLineCount`）推进（不再按目标行数估值）。
+  - `src/code888.tui.session.editor.pas` / `session.pas`：每帧一次 `Editor.CursorRowCol(行, 列)`，页顶跟随复用同一行号（旧 `CursorRow` + `CursorScreenPos` + `FollowCursor` 三趟合一）。
+  - 探针/基准/装配：`probes/w2a_hotpath_probe.lpr`（caps 期望复用 shipped 三件套，不再自写判据）、`probes/e2t1_editor_perf_probe.lpr`、`programs/editor_probe.lpr`、`benchmarks/tui/bench_tui.lpr` 改 provider 面；`Makefile` `w2a-hotpath-probe` 加 `-Futests/tui`。
+  - 测试：`tests/tui/test_editor.lpr` +2 腿（`filestate caps logical lines (W2a)`、`filestate incremental realign (W2a)`，含红触发还原取证）。
+- 验证（命令 → 通过/失败/跳过）：
+  - `make test-tui`（`NEXTPAS_CORE=<core worktree `d350ab6689`>/core`）→ **31 套件 1003 通过 / 0 失败 / 0 跳过，rc=0**（`test_editor` **31/0/0**，含新帽口径腿）；日志 `build/logs/r23-test-tui.log`。
+  - `make check-modules check-duplication docs-check` → 三绿（263 单元依赖方向朝内 + RTL 干净；用量/路径/token/重试单源收敛；相对链接 OK + `gen-test-count: PASS`（`light_targets=20 / light_binaries=67 / ttest_entries=3040`））；日志 `build/logs/r23-gates.log`。
+  - 热路径探针（`make w2a-hotpath-probe`）→ **`RESULT: PASS (struct 0 fails / target red 0)`**，**16 条 TARGET 全绿**（基线 13 红 / 3 绿）；三档逐键合计 p50 **1.361 / 1.794 / 2.064ms**（上限 16ms）、排空 **1 / 1 / 0 拍**、行表拼接 **0.002 / 0.014 / 0.015ms** 对整表重建 0.129 / 0.698 / 2.309ms、`CursorRowCol` 三档 **0.000ms** 对基线单次 9.627 / 37.926 / 148.384ms；日志 `build/logs/w2a-hotpath-after2.log`（负载 7.47）。
+  - 真链探针（`probes/e2t1_editor_perf_probe.lpr`，10k 行 / 243 780B）→ **`RESULT: PASS (0 fails)`**：开 3.290 p50 / 冷 4.490 / 首帧 0.815 / 合计 4.109；保存 TUI 侧 0.000、保存后帧 0.821；真盘原子写 243KB p50 7.147（max 24.174）对 tmpfs 0.149；泵拍 0.012ms、前沿 −1 → 1535 / 24 拍；日志 `build/logs/e2t1-editor-after2.log`。
+  - **帽口径真缺陷（本轮发现并修复，红→绿）**：`filestate.Open` 把 **caret 行数**（行表长度，恒含空尾行）喂进 10000 行帽 → 「10000 行、以 LF 收尾」的常规文件被判出帽、整篇拿不到升级面。红：调用点临时还原（源码备份 sha256 留痕）+ 新腿编译进 `build/bin/test_editor_rev` → `x filestate caps logical lines (W2a)` / `cap-edge file keeps the plane` / **30 通过 / 1 失败 / 0 跳过**；绿：还原修复后 `build/bin/test_editor` → **31 通过 / 0 失败 / 0 跳过**。
+- 结论：
+  - g3 达成：P1–P5 五项痛点全部出量收敛（对照表见 `docs/remediation.md` §T2「基线 → 落码后」），16 条 TARGET 从 13 红转全绿；旧等价腿零改。
+  - 帽口径腿是**真缺陷**（非测试瑕疵）：行表换 caret 模型后行数单位必须归一为**逻辑行数**；三仓同源（codex `render/highlight.rs:640-655` 以 `lines().count()` 计；grok-build `edit.rs:44-49,264-274` 仅文本不以 `\n` 收尾才 +1）。
+  - 诚实披露：第三档夹具 963 780B **超字节帽**（512KiB）→ 按构造无升级面，其「排空 0 拍」是 caps 回落行为而非性能证据；比例腿第三档单列不参与。
+  - 遗留：T2 尾项 = **保存异步化**（真盘同步写在 TUI 线程，243KB p50 7.147ms / max 24.174ms 可越单帧预算）+ **core 撤销字节预算**（P6 仍 `[未验证]`，D6 腿未建）；能力缺口 = **512KiB–1MiB 高亮带**（我方字节帽低于 grok-build 2MiB），需独立裁决 + 实测；`ResetDoc` 已接线（`ReplaceContent` → core `ReplaceWhole` → `ResetDoc`，非「已备未用」）。
+- 文档同步：`docs/remediation.md` §T2（P2/P3/P4/P6 行基线锚注记「已随 W2a 退役」+ 裁决 5 / 择优 ④ 落码回写 + 修法分工 app 四行落码锚 + 验收条重写为 16 条全绿 + 新增「基线 → 落码后」对照表与「W2a app 侧落码回写」块 + §E2-6 遗留结清）；`docs/tui/CONTRACT.md` §E1.3/§E1.5/§E1.6/§E1.7（前批已落）。**CHANGELOG 未动**：该文件按自身纪律是 `git log` 离线快照（「保留本头，只换快照段」+「G28 总验收时同步滚动」），本轮非滚动点，对外变更由 ROADMAP §8 + 本记录承载。**user-guide 零命中**（全仓 `docs/user-guide/` 无编辑器/高亮面描述）→ 无需更新。
+- 提交：<回写>
+- 下一步：核心真痛点 **P6 撤销驻留字节无帽**（core 第 5 提交：字节预算 + 驻留字节查询 + D6 探针腿，把 `[未验证]` 变成证据）→ 高亮帽带 512KiB–1MiB 裁决 → T4/T7 → T5/T8 → 九步验收。

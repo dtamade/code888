@@ -9142,10 +9142,10 @@ git status --short && git worktree list
 | --- | --- | --- | --- | --- | --- |
 | P1 | 光标行换算单次（`CursorRow`@光标末尾） | 9.627 | 37.926 | 148.384 | core `input_editor.pas:468-490` 逐字节 `EditorGraphemeAt`（`GraphemeNext`+`UTF8Decode` 双解码/字节），O(光标) |
 | P5 | 同帧调用次数（末帧实付） | 25.558 | 117.863 | 458.202 | 每帧 ≥3 次：`session.editor.pas:353` + `:354 CursorScreenPos` + `filestate:FollowCursor` |
-| P2 | 每键高亮欠账排空（现状） | 25.669/32 拍 | 135.974/157 拍 | 6.497/1 拍 | `filestate:697 SetLines→Invalidate(0)` + `loop.pas:1197` 前沿每次 +64 行分片；拍数=⌈行数/64⌉ |
-| P3 | 帧内全文重切分行表 | 1.092（D1 0.332） | 2.496（D1 1.608） | 6.503（D1 5.298） | `filestate:475-477 EditorSplitLines`（n 次字符串分配） |
-| P4 | 编辑后欠账首拍延迟 | — | ≤2000 | ≤2000 | `loop.pas:1214` 仲裁只喂 `HighlightActive`（=前沿<末行）；编辑后 Resync 未跑前沿仍陈旧→空闲闸 2000ms（`CODE888_TUI_VERSION:172`） |
-| P6 | 撤销驻留字节无帽 | [未验证] | [未验证] | [未验证] | core `input_editor.pas:631-648` 快照=整串引用共享（时间 O(1)），`UNDO_MAX=100` 只限深度；1MiB 文件 100 步上限≈100MiB |
+| P2 | 每键高亮欠账排空（现状） | 25.669/32 拍 | 135.974/157 拍 | 6.497/1 拍 | 基线锚 `filestate:697 SetLines→Invalidate(0)` + `loop.pas:1197` 前沿每次 +64 行分片；拍数=⌈行数/64⌉；**该旧面已随 W2a 退役**（现增量失效 + 返回真实干净前缀的跳满，实测排空 1 拍） |
+| P3 | 帧内全文重切分行表 | 1.092（D1 0.332） | 2.496（D1 1.608） | 6.503（D1 5.298） | 基线锚 `filestate:475-477 EditorSplitLines`（n 次字符串分配）——**该面已随 W2a 退役**（现单串 + 行首表：`LineIndexBuildEditor`/`LineIndexSplice`） |
+| P4 | 编辑后欠账首拍延迟 | — | ≤2000 | ≤2000 | 基线锚 `loop.pas:1214` 仲裁只喂 `HighlightActive`（=前沿<末行），编辑不动前沿 → 空闲闸 2000ms（`CODE888_TUI_VERSION:172`）；**W2a 落码**：内容改动即回拉前沿（`filestate.pas:496-513` ④ → `:515-521`），同一判据即内容欠账 |
+| P6 | 撤销驻留字节无帽 | [未验证] | [未验证] | [未验证] | core `input_editor.pas:631-648` 快照=整串引用共享（时间 O(1)），`UNDO_MAX=100` 只限深度；1MiB 文件 100 步上限≈100MiB。**W2a 未落**（字节预算 + D6 驻留腿留待下轮，仍 `[未验证]`） |
 | — | 逐键 apply（含 PushUndo） | 0.016 | 0.187 | 0.764 | 现状非瓶颈（裸 core `HandleKey` 0.005/0.145/0.799） |
 | — | 分量：`SetLines` / `NotifyInsert+Delete` / 增量失效收敛 | 0.005/0.017/0.328 | 0.032/0.056/0.374 | 0.031/0.056/0.786 | D2/D5c/D5b：局部化路线的实测成本上界 |
 
@@ -9155,14 +9155,14 @@ git status --short && git worktree list
 2. **undo 不做差分**：实测时间侧已达 O(1)（`PushUndo` 引用共享，`UNDO_MAX=100` 环形淘汰；门测 `TestUndoBatching/Cap` 等价腿保持）。计划中「拒绝整串快照长期态」的真实缺口是**驻留字节无帽**（P6）：改判为 core 加**字节预算**（超限按最旧淘汰，保底深度），语义与门测等价、实现量与风险远小于区间差分。P6 先补测（探针 D6：1MiB 内容 100 步后的堆增量），再落帽。
 3. **高亮升级两态分流**（取代「每键全文重清」）：编辑路径经 `NotifyInsert/NotifyDelete + Invalidate(脏行)` 局部失效（A2 的 grep 判据落点）+ 前沿一次跳满的条件是**文档域真净**（core 新增干净前缀查询，落地命名 `CleanLineCount`，取代裁决时的 `IsCleanTo` 与 `UpgradeToLine` 的 O(k) `GetTokens` 计数环）；冷开/状态翻转（块注释未闭合等真扩散）仍按 64 行分片、可见窗优先。实测依据：状态稳定短路下局部失效收敛 0.374ms@244KB、0.786ms@964KB，而现状 157 拍 = 拍数×帧开销（157×0.86≈135ms），即成本在「拍数」不在「分词」。
 4. **行表零拷贝**（P3 修法）：`TEditorFile` 行表由「n 个字符串」改为「单串 + 行首偏移数组」，`LineText(i)` 按需 `Copy`（每帧仅可见 ~60 行）；高亮面加性新增 `SetSource(AText, AStarts)`，`GetLine` 直接给出指向源串的指针（零拷贝零分配）。D1 5.298ms@964KB 由「扫描一次 + 无分配」替代。
-5. **节拍**（P4）：仲裁加性并入「内容欠账」（`ContentDirty`），与前端沿欠账并列喂 16ms 档；欠账即快拍，清完回落。判据：编辑后首拍 ≤ 1 帧节拍（16ms），不再受 2000ms 空闲闸支配。
+5. **节拍**（P4）：仲裁加性并入「内容欠账」（裁决时命名 `ContentDirty`），与前端沿欠账并列喂 16ms 档；欠账即快拍，清完回落。判据：编辑后首拍 ≤ 1 帧节拍（16ms），不再受 2000ms 空闲闸支配。**落码回写（W2a）**：未新增独立 `ContentDirty` 位——内容改动经唯一写点 `NoteEdited` 回拉前沿（`filestate.pas:496-513`），故 `HighlightActive`（`filestate.pas:741-746`）**一位两义**（前沿欠账 ∨ 内容欠账），仲裁第 4 参原样复用（`loop.pas:1215-1217`）；`ContentDirty`/`Resync` 旧面随本刀退役。
 
 **三仓复核（W2a，2026-10-16 只读直读 + 独立子代理路径级复核，引用不搬运）**
 
 - codex（`~/projects/codex`）：① 光标行列 = 预计算行范围表 + 二分（`codex-rs/tui/src/bottom_pane/textarea/wrapping.rs:199-221`，行号走 `partition_point`、列宽 = 行内前缀显示宽度扫；表缓存 `WrapCache{width,lines,hyperlinks}` 在 `codex-rs/tui/src/bottom_pane/textarea.rs:169-174`，字段 `:150`），但**每笔改动整表作废**（`textarea.rs:303,475,509,1711` 置 `None`，`:2110-2122` 全量重算）。② 撤销**双帽**：`MAX_VIM_UNDO_STEPS=64` + `MAX_VIM_UNDO_BYTES=1 MiB`，丢最旧、预算跨 undo+redo 合计、在途快照单独帽、单笔 >1 MiB 直接清史（`.../chat_composer/vim_history.rs:17-18,48-62,169-188`）。③ 高亮分粒度：diff 每 hunk 一块且**跨 hunk 有意不保状态**（`tui/src/diff_render.rs:24-27,674-688`）；流式每围栏增量、保留 `(HighlightState,ParseState)`、非整行/换语言/换主题/超帽才退全量（`tui/src/streaming/code_fence.rs:82-107`、`tui/src/render/highlight_streaming.rs:69-112`），三帽 512 KiB / 10 000 行 / 4 KiB 行（`tui/src/render/highlight.rs:640-655`）。④ 帧闸 `MIN_FRAME_INTERVAL=8.333 ms`（120 FPS，`tui/src/tui/frame_rate_limiter.rs:13`，钳制 `:23-31`，门在 `FrameScheduler::run` `tui/src/tui/frame_requester.rs:97-127`）。
 - grok-build（`~/projects/grok-build`）：① 光标兼 wrap 表：`cursor_pos_with_state`（`crates/codegen/xai-ratatui-textarea/src/textarea.rs:694-708`）+ 二分 `wrapped_line_index_by_start`（`:1684-1689`）；`WrapCache` `:251-254`、字段 `:182`；`wrapped_lines(width)` 宽变或编辑后**整表重建**（`:2885-2911`，作废点 `:435,510,592,2090,2613,2646,2668,2707`）；列宽 `display_width_of_range` 逐次前缀扫、不另缓存。② 撤销 **100 份全文快照**（`UndoEntry{text,cursor,elements}` `:271-276`、默认 `max_depth=100` `:317-330`、`snapshot` 全文 `to_owned` `:2078-2084`、仅 push 时按深度裁 `:2119-2121`）——**无字节帽**（crate 内无 `UNDO_MAX|MAX_UNDO|byte budget`）。③ 高亮 worker 双帽 `2 MiB`/`50 000 行`（`crates/codegen/xai-grok-pager/src/scrollback/blocks/tool/edit.rs:46,49`，强制点 `app/edit_highlight_worker.rs:138,175`），按完成编辑**整文件前缀**一次 syntect（`edit.rs:279`），entry 级 latest-wins 合并（`edit_highlight_worker.rs:128-135`），首漆 hunk-only（`edit.rs:1-14`）。④ 帧节奏默认 16 ms、自探带 8–16 ms（`crates/codegen/xai-grok-shell/src/util/config/resolve/display_refresh.rs:12,19-20`，节流 `xai-grok-pager/src/app/event_loop.rs:605-611`，地板镜像 `xai-grok-pager-render/src/input/mouse.rs:50`）。
 - opencode（`~/projects/opencode`）：编辑器/撤销/高亮**仓内无实现**——文本面为外部 `@opentui/core` 0.5.17（`package.json:57`、`packages/tui/package.json:61`，检出内无 `node_modules/@opentui`），`TextareaRenderable` 引入于 `packages/tui/src/ui/dialog-prompt.tsx:1`；高亮整文件一次 `highlightOnce` 后切片（`packages/tui/src/component/patch-diff.tsx:152-158`）；帧率仅透传 `targetFps: 60`（`packages/tui/src/app.tsx:241`、`packages/cli/src/services/update-preflight.tsx:89`）、mini 30/60（`packages/tui/src/mini/runtime.lifecycle.ts:159-160`）。**诚实标注**：故「无 rope/piece-table」在 opencode 只覆盖仓内代码，依赖内部深度不可验证。
-- 择优结论（与上列五条裁决逐条对应）：① 行存借 codex/grok 的「行首表 + 二分查行」外形，**拒绝**其「一编辑整表作废/整篇重取 wrap」——我们以 core `LineIndexSplice` 做 O(改动) 拼接；② 撤销帽借 codex **字节预算**（拒绝 grok 的纯深度帽：100×全文+elements 无字节上限；也拒绝差分 undo——时间侧已 O(1)，缺口只在驻留字节）；③ 高亮借 codex 的「块内保/跨块不保 + 流式增量状态携带 + 三帽」与 grok 的「首漆廉价 + worker 合并升级 + 双帽」，**拒绝**整文件前缀重算（我们 O(改动) notify + 干净前缀跳满）；④ 节拍借 grok 16 ms 默认与 codex「有欠账即快闸」思想，**拒绝**编辑欠账被 2000 ms 空闲档拖住（P4 并入 `ContentDirty`）；⑤ 补强证据：三家均无 rope/piece-table/gap-buffer 于内容层（codex/grok 为平串 + 派生表；opencode 仓内无实现，见上诚实标注），与裁决 1 的 C 路线一致。
+- 择优结论（与上列五条裁决逐条对应）：① 行存借 codex/grok 的「行首表 + 二分查行」外形，**拒绝**其「一编辑整表作废/整篇重取 wrap」——我们以 core `LineIndexSplice` 做 O(改动) 拼接；② 撤销帽借 codex **字节预算**（拒绝 grok 的纯深度帽：100×全文+elements 无字节上限；也拒绝差分 undo——时间侧已 O(1)，缺口只在驻留字节）；③ 高亮借 codex 的「块内保/跨块不保 + 流式增量状态携带 + 三帽」与 grok 的「首漆廉价 + worker 合并升级 + 双帽」，**拒绝**整文件前缀重算（我们 O(改动) notify + 干净前缀跳满）；④ 节拍借 grok 16 ms 默认与 codex「有欠账即快闸」思想，**拒绝**编辑欠账被 2000 ms 空闲档拖住（P4 并入欠账判据——落码为 `HighlightActive` 一位两义，见裁决 5 回写）；⑤ 补强证据：三家均无 rope/piece-table/gap-buffer 于内容层（codex/grok 为平串 + 派生表；opencode 仓内无实现，见上诚实标注），与裁决 1 的 C 路线一致。
 
 修法分工与落点（core 反哺须开 core worktree，AGENTS.md §7）：
 
@@ -9173,12 +9173,33 @@ git status --short && git worktree list
 | core | ~~加性 `IInputEditor.CaretByte: Integer`~~ **不采用（R22 裁决修订）**：编辑器内建光标行缓存（`FCaretRow*`，内容改动处增量更新/失效）后，宿主每帧只需一次 `CursorRowCol`，公开字节 getter 无消费方、徒增接口面 | — |
 | core | 加性干净前缀查询：**`CleanLineCount: Integer`（非 `IsCleanTo`，R22 落码回写——同义查询，返回值语义＝干净前缀长度，`High(Integer)` 按行数钳）**，供前沿跳满判据；**另加 `ResetDoc(ACount)`**：整篇替换必须清全部缓存 token（状态稳定短路只对“文本未变的后续行”成立） | `widget.syntax.pas` 接口族（`ce74c5c67a`） |
 | core | P6 撤销字节预算（先补测后落） | `input_editor.pas:631-648` + `UNDO_MAX` 邻域 |
-| app | 光标行记忆（**每帧一次 `CursorRowCol`，core 侧缓存兜住同帧重复取行**；裁决表原写“按 `CaretByte`+世代缓存”，随上一条修订）+ 去重（`:353/:354` 合一） | `filestate.pas` / `session.editor.pas:349-356` |
-| app | 局部失效 + 前沿跳满 + 分片保留 | `editor.highlight.pas:230-274`、`filestate.pas:686-707`、`loop.pas:1184-1204` |
-| app | 行表单串+行首索引 + `SetSource` 零拷贝 | `filestate.pas:268-292,474-500`、`editor.highlight.pas:212-241` |
-| app | 仲裁并入内容欠账 | `loop.pas:1214-1220` |
+| app | 光标行记忆 + 去重（`:353/:354` 合一）**已落（R23）**：每帧一次 `Editor.CursorRowCol`（行 + 列同趟），页顶跟随复用同一行号 | `session.editor.pas:349-355` |
+| app | 局部失效 + 前沿跳满 + 分片保留 **已落（R23）**：唯一写点 `NoteEdited`（真跨度 → `Invalidate(Row)` → `LineIndexSplice` → `ApplySpan` → 前沿回拉），泵按 `UpgradeToLine` 返回的**真实干净前缀**（core `CleanLineCount`）推进 | `filestate.pas:496-513`、`editor.highlight.pas:294-326`（`ApplySpan`）、`loop.pas:1188-1206` |
+| app | 行表单串 + 行首索引 + 零拷贝取行 **已落（R23）**：`GetLineP` 经 `LineRangeOf` 直给源串指针（裁决表原写 `SetSource(AText, AStarts)`，落地改为 provider `TGetLineFunc`——高亮面不再持有行数组；`TEditorLineArray`/`EditorSplitLines` 退役） | `filestate.pas:343,477-495`、`editor.highlight.pas:359` |
+| app | 仲裁并入内容欠账 **已落（R23）**：一位两义（`HighlightActive`），仲裁第 4 参原样复用 | `loop.pas:1215-1221` |
 
-验收（新增腿必须红→绿，旧等价腿零改）：`probes/w2a_hotpath_probe.lpr` 的 13 条 TARGET（现状 13 红/0 struct 失败）全绿，重点 4 条：每键合计 p50 ≤16ms @10k、排空 p50 ≤16ms、排空拍数 p50 ≤2、比例（10k/2k）≤200%；另加 D6 撤销驻留字节腿。风险与回退：core 三处为「纯替换 + 加性」，旧调用逐字节兼容；app 行表改形保留 `LineText/LineCount` 旧签名，高亮面只增 `SetSource`，任一腿红即回退该文件。
+验收（新增腿必须红→绿，旧等价腿零改）：`probes/w2a_hotpath_probe.lpr` 的 **16 条 TARGET**（基线 `w2a-hotpath-baseline2.log`：**13 红 / 3 绿**——三绿属第三档超字节帽「无升级面」按构造恒过的三位）**已全绿 16/16**（`build/logs/w2a-hotpath-after2.log`：`RESULT: PASS (struct 0 fails / target red 0)`，机器负载 7.47；三档每键合计 p50 = 2k **1.361ms** / 10k（243 780B，升级面在场）**1.794ms** / 964KB **2.064ms**（样本 1.94–2.20），排空拍数 1 / 1 / 0，比例腿全 ≤200%），重点 4 条：每键合计 p50 ≤16ms @10k ✓、排空 p50 ≤16ms ✓、排空拍数 p50 ≤2 ✓（实测 1）、比例（10k/2k）≤200% ✓；D6 撤销驻留字节腿**未建**（core 字节预算未落 → P6 仍 `[未验证]`，下轮）。风险与回退：core 三处为「纯替换 + 加性」，旧调用逐字节兼容；app 行表改形保留 `LineText/LineCount` 旧签名（行表由行数组改单串 + 行首表，`GetLineP` 零拷贝替代 `SetSource`），任一腿红即回退该文件。
+
+**基线 → 落码后（同探针、同夹具、同机；两日志对照）**
+
+| 痛点 | 基线 `w2a-hotpath-baseline2.log` | 落码后 `w2a-hotpath-after2.log` |
+| --- | --- | --- |
+| P1 光标行换算单次 | 9.627 / 37.926 / 148.384ms | `CursorRowCol` **0.000 / 0.000 / 0.000ms**（三档；行号走缓存 + 列只扫当前行） |
+| P5 同帧 ≥3 次调用 | 末帧实付 25.558 / 117.863 / 458.202ms | **每帧一次**（`session.editor.pas:349-355`）→ 帧 p50 **0.690 / 0.780 / 1.189ms** |
+| P2 每键排空 | 25.669ms/32 拍 · 135.974ms/157 拍 · 6.497ms/1 拍 | **0.643ms/1 拍 · 0.790ms/1 拍 · 0.000ms/0 拍**（第三档超字节帽无升级面，按构造无欠账） |
+| P3 帧内全文重切分行表 | 1.092 / 2.496 / 6.503ms | `LineIndexSplice` **0.002 / 0.014 / 0.015ms**（整表重建退居打开路径：`LineIndexBuildEditor` 0.138 / 0.735 / 2.292ms） |
+| P4 编辑后欠账首拍 | ≤2000ms（空闲闸） | **1 拍**（欠账判据一位两义，仲裁喂 16ms 档） |
+| 逐键合计（apply+帧+排空） | — | **1.361 / 1.794 / 2.064ms**（上限 16ms） |
+| 增量失效收敛（D5b） | — | 0.179 / 0.422 / 0.807ms（状态稳定短路单帧清完脏行） |
+
+**W2a app 侧落码回写（2026-10-16，R23）**
+
+- 落码面：`editor.highlight.pas`（`TEditorHighlight.Create(ALang, AProvider: TGetLineFunc, ALineCount)` 取代行数组灌入；`ApplySpan` 增量失效；帽口径三件 `HighlightCapsOk`/`EditorLogicalLineCount`/`EditorSourceTailEmpty`）、`filestate.pas`（单串 + 行首表 + 唯一写点 `NoteEdited` + `GetLineP` 零拷贝 + 前沿回拉/单调推进 + `SaveBegin` 单次 `Content` 读）、`loop.pas`（泵判据 `HighlightActive`）、`session.editor.pas`（每帧一次 `CursorRowCol`）、`session.pas`/`render.pas` 消费。旧面 `SetLines`/`EditorSplitLines`/`ContentDirty`/`Resync`/`FirstPaintTokens` 全部退役（`grep` 仅余历史注记）。
+- **帽口径腿（落码中发现并修复的真缺陷，红→绿）**：`filestate.Open` 把 **caret 行数**（行表长度，含空尾行）喂进 10000 行帽；行表改 caret 模型后**恒多一个空尾行**——「10000 行、以 LF 收尾」的常规文件被判出帽、整篇拿不到升级面。修法：caps 判据统一按**逻辑行数**（`EditorLogicalLineCount` + O(1) 尾字节判空 `EditorSourceTailEmpty`），调用点 `filestate.pas:355-357`。
+  - 三仓单位对照（口径同源）：codex `tui/src/render/highlight.rs:640-655` 以 `code.lines().count()` 计行（Rust `lines()` 不计尾空行，且有专测 `highlight_many_lines_no_trailing_newline_falls_back`）；grok-build `xai-grok-pager/src/scrollback/blocks/tool/edit.rs:44-49,264-274` 只在文本**不以 `\n` 收尾时 +1**——两家与 `EditorLogicalLineCount` 逻辑等价。
+  - 红：把调用点临时还原（源码备份 sha256 留痕）+ 新腿编译进 `build/bin/test_editor_rev` → `x filestate caps logical lines (W2a)` / `cap-edge file keeps the plane` / **30 passed, 1 failed, 0 skipped**；绿：还原修复后 `build/bin/test_editor` → **31 passed, 0 failed, 0 skipped**。
+- 另记（能力缺口，登记不落码）：我方字节帽 512KiB **低于** grok-build 的 2MiB，而文件帽 1MiB → **512KiB–1MiB 带整篇不升级**（`build/logs/w2a-hotpath-after2.log` 第三档 963 780B 即此带：结构正确、无升级面）。该带收窄/抬高需独立裁决 + 实测，不在本轮范围。
+- 证据：`build/logs/w2a-hotpath-after2.log`（13 TARGET 全绿 + 三档分解）、`build/logs/e2t1-editor-after2.log`（10k/243 780B 真链：开 3.290 p50、首帧 0.815、保存 TUI 侧 0.000、保存后帧 0.821、真盘 243KB p50 7.147 对 tmpfs 0.149、泵拍 0.012 / 前沿 −1→1535 共 24 拍）、`make test-tui` 三数见 `progress.md` R23。
 
 ### T3 高亮正确性（P6，P0）
 - 方案：yaml 错位裁决（改 `lgYaml` 映射或书面留痕为何用 Toml，门测钉死）；一期矩阵冻结 diff/shell/json/yaml/toml/pascal/python/markdown-fence；跨行块内保/跨块不保（codex hunk 策略 Pascal 重述）；双帽 + 行帽超限回落首屏纯文本不升级；五校验 stale 丢弃（`JobId<>0` 门 + Init 已在 `highlight.pas:123-137`，生产接线）。
@@ -9287,8 +9308,8 @@ git status --short && git worktree list
   - 落码（core worktree `task/code888-w2a-hotpath-20261016`，基线 `2569a31c68`，4 提交）：`98bb8bbeca` `CursorRowCol` 单趟走查（行号=纯字节 `#10` 计数、列=grapheme 只扫当前行）+ `CleanLineCount` 真干净前缀；`f3a63fbd3f` 新模块 `nextpas.core.text.lineindex`（`LineIndexBuildEditor` + O(改动) `LineIndexSplice`）；`ce74c5c67a` `TSyntaxDoc.ResetDoc` + 短路上界 `<=`→`<`（修 `FLineTokenLen[FLineCount]` 越界读 4 字节）；`d350ab6689` `input_editor` 唯一改动漏斗（`TEditorEditSpan`/`EditSpan`、O(1) `LineCount`、光标行缓存、锚定跨度语法同步、`ReplaceWhole→ResetDoc`、空改动只归位光标不动 `Gen`）。
   - 与 §T2 裁决表的三处偏差已回写该节（`IsCleanTo`→`CleanLineCount`；加性 `CaretByte` 不采用；「6 处调用点」→ 8 处 + 包装层），均为落地实测后的命名/接口面修订，不改变裁决方向。
   - 证据：`test_tui_widget_input_editor` **56/0/0**（新腿 3：文档同步逐单元格 diff、光标行缓存差分含 120 步种子风暴、EditSpan 拼接契约含 300 步种子风暴）、`test_tui_widget_syntax` **41/0/0**（新 `TSyntaxDoc.ResetDoc` 腿含 hazard witness）、`test_lineindex` **10/0/0**；**红**：HEAD 源码 + 新腿 → **54/1**（`Doc sync after mutations: CutSelection doc sync: fg at 0,0`，旧代码 CutSelection 不通知语法文档），**红**：`-Cr` 探针 → `Runtime error 201 … EnsureCleanTo line 699` → 修复后 `PROBE OK`；**53 条既有腿零改且全绿**。日志 `build/logs/core-funnel-{red,run6}.log`、`core-syntax-{run2,rc-red,rc-green}.log`、`core-lineindex-run1.log`。
-  - 遗留：app 侧消费未动（`SetSource` 零拷贝 / 单串行首索引 / 每帧一次 `CursorRowCol` / 内容欠账仲裁 → g3）；`ResetDoc` 在 app 接线前「已备未用」；core 分支 4 提交**未合 core main**（nextPas `AGENTS.md` §7 需 landing lane，禁止直合）。
-- 待执行（E2-3 波序）：W2 T2 热路径 **app 侧消费（g3）**（含保存异步化） / T4 光标选区文件语义 / T5 度量与门禁 / T7 结构卫生 → T8 门测基准收尾 → E2-4 九步最终验收（T5 五轮中位数在 T1–T4 落地后）。
+  - 遗留（R23 已结清大部分）：app 侧消费**已落**（`GetLineP` 零拷贝 / 单串 + 行首索引 / 每帧一次 `CursorRowCol` / 内容欠账仲裁，见 §T2 「W2a app 侧落码回写」）；`ResetDoc` **已接线**——app 整篇替换走 `ReplaceContent`（`filestate.pas:345`），core 内 `ReplaceWhole` 即 `ResetDoc(FLineCount)`（`input_editor.pas:815`），非「已备未用」；core 分支 4 提交**未合 core main**（nextPas `AGENTS.md` §7 需 landing lane，禁止直合）。
+- 待执行（E2-3 波序）：W2 T2 热路径 **app 侧消费已完成（R23）**，T2 尾项余 **保存异步化 + core 撤销字节预算（P6）** / T4 光标选区文件语义 / T5 度量与门禁 / T7 结构卫生 → T8 门测基准收尾 → E2-4 九步最终验收（T5 五轮中位数在 T1–T4 落地后）。
 
 ## 附录 E2-A 不确定项（标 `[未验证]`，不得当事实）
 

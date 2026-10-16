@@ -1113,10 +1113,10 @@ var
   LNow: Double;
   LNeed: Boolean;
   LCachedW, LCachedH: Integer;
-  { E2-T1 高亮泵暂存（编辑页态机 + 取件记录 + 前沿目标 + 末行上界）。 }
+  { E2-T1 高亮泵暂存（编辑页态机 + 取件记录 + 前沿目标/末行上界/干净前缀）。 }
   LEd: TEditorFile;
   LJob: THighlightJob;
-  LAdvance, LMaxLine: Integer;
+  LAdvance, LMaxLine, LClean: Integer;
 begin
   inherited OnTick;
   if FSession = nil then
@@ -1175,33 +1175,34 @@ begin
   if FSession.TickAutoScroll then
     LNeed := True;
   { E2-T1 高亮泵（每拍；CONTRACT §E1.5）。编辑页不在场即零操作
-    （EditorFile=nil / 无升级面 / 无欠账都早退）：
-    ① 内容脏 → Resync（行表重建 + 升级面重灌 + 新任务记录）；
-    ② 生产：提交现行任务记录（同 path latest-wins，幂等）；
-    ③ 消费：取件 → 五校验（stale 丢弃）→ 前沿按 SLICE 分片推进 →
-        AcceptAdvance；有推进即求重渲。
+    （EditorFile=nil 早退）；**无欠账（前沿已到末行）同样早退**——欠账即泵，
+    清完即停，否则每拍提交/取件会把「平面在场」变成永久 60fps 重渲。
+    ① 生产：提交现行任务记录（同 path latest-wins，幂等）；
+    ② 消费：取件 → 五校验（stale 丢弃）→ 目标行 = 前沿 + SLICE →
+       `UpgradeToLine` 返**真实干净前缀**（core `CleanLineCount`；状态稳定短路
+       可一次跳满整篇）→ 前沿按返回值推进（不再按目标行数估值）；
+       有推进即求重渲。
+    内容改动已不再走整篇重建/重灌：改动落账按 core 改动跨度增量失效并回拉前沿
+    （filestate.NoteEdited），本拍只推进前沿，故这里没有「内容脏」分支。
     节拍由下方仲裁第 4 参保证（欠账即 16ms 快拍，欠账清完回空闲闸）。 }
   LEd := FSession.EditorFile;
-  if LEd <> nil then
+  if (LEd <> nil) and LEd.HighlightActive then
   begin
-    if LEd.Resync then
-      LNeed := True;
-    if LEd.HasUpgrade then
-    begin
-      HighlightQueueSubmit(LEd.QueuePtr^, LEd.JobRec);
-      if HighlightQueueTake(LEd.QueuePtr^, LJob) then
-        if LEd.AcceptJob(LJob) then
-        begin
-          LAdvance := LEd.Frontier + CODE888_TUI_EDIT_HIGHLIGHT_SLICE;
-          LMaxLine := LEd.LineCount - 1;
-          if LAdvance > LMaxLine then
-            LAdvance := LMaxLine;
-          if LEd.Highlight <> nil then
-            LEd.Highlight.UpgradeToLine(LAdvance);
-          LEd.AcceptAdvance(LAdvance);
-          LNeed := True;
-        end;
-    end;
+    HighlightQueueSubmit(LEd.QueuePtr^, LEd.JobRec);
+    if HighlightQueueTake(LEd.QueuePtr^, LJob) then
+      if LEd.AcceptJob(LJob) then
+      begin
+        LAdvance := LEd.Frontier + CODE888_TUI_EDIT_HIGHLIGHT_SLICE;
+        LMaxLine := LEd.LineCount - 1;
+        if LAdvance > LMaxLine then
+          LAdvance := LMaxLine;
+        LClean := 0;
+        if LEd.Highlight <> nil then
+          LClean := LEd.Highlight.UpgradeToLine(LAdvance);
+        if LClean > 0 then
+          LEd.AcceptAdvance(LClean - 1);
+        LNeed := True;
+      end;
   end;
   { t13b 单点仲裁：滚动 16ms 优先于重试 250ms，互不覆盖；双闲回 -1
     （core 主循环即回落 IdleTickInterval；此处每 tick 按双闲/活跃同步该值，

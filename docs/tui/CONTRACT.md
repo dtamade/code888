@@ -1962,7 +1962,6 @@ type
 
 ```pascal
 type
-  TEditorLineArray = array of string;
   { 打开裁决：超帽/二进制/非 UTF-8/IO 四拒 + ok（口径与 editor.doc.FileOpenCheck 单源：
     超帽恒判 AByteLen > ACap） }
   TEditorOpenVerdict = (eovOk, eovOverCap, eovBinary, eovBadEncoding, eovIoError);
@@ -1973,9 +1972,14 @@ type
 function EditorOpenVerdictOf(AStatus: TuiFileReadStatus; AByteLen, ACap: Int64;
   AHasNul, AValidUtf8: Boolean): TEditorOpenVerdict;
 function EditorTextNormalize(const AText: string; out AOut: string): Boolean;
-function EditorSplitLines(const AText: string): TEditorLineArray;
 function EditorHeaderText(const APath: string; const AMark: string;
   ACursorRow, ALineCount, AWidth: Integer): string;
+{ caps 行数口径（W2a 收口）：caret 行数 → **逻辑行数**（去掉尾部空行）；
+  末行是否空 O(1) 只看尾字节（「空文 ∨ 尾字节 = #10」，空文 ⇒ 逻辑 0 行）。
+  行帽必须按它判——caret 模型下行表恒多一个空尾行，直接吃行表行数会把
+  「10000 行、以 LF 收尾」的常规文件整篇判出帽（见 §E1.6 高亮条）。 }
+function EditorLogicalLineCount(ARowCount: Integer; ALastRowEmpty: Boolean): Integer;
+function EditorSourceTailEmpty(const AText: string): Boolean;
 ```
 
 `TEditorFile` 类（持 buffer = core `IInputEditor`、脏态机 = `editor.doc`、升级面 =
@@ -1983,8 +1987,9 @@ function EditorHeaderText(const APath: string; const AMark: string;
 
 ```pascal
     constructor Create;
-    function Open(const APath, AText: string; ALang: TLangId;
-      AHighlightCapsOk: Boolean): Boolean;   { AText 已归一；超帽不建升级面 }
+    { AText 已归一；**caps 在内部裁**（行表建好即判，调用方不再预扫全文自行切分）：
+      不建升级面的条件 = caps（字节 ∧ 逻辑行数）不满足 ∨ 语言无 core 现货 }
+    function Open(const APath, AText: string; ALang: TLangId): Boolean;
     procedure Close;
     function IsOpen: Boolean;
     function PathText: string;
@@ -1993,7 +1998,7 @@ function EditorHeaderText(const APath: string; const AMark: string;
     function DirtyMark: string;              { '' / ' ●' / ' …' / ' !' }
     function NoteText: string;
     procedure SetNote(const AValue: string);
-    function LineCount: Integer;             { 行表（脏即重建；见 E1.6） }
+    function LineCount: Integer;             { 行表长度，O(1)；caret 模型（≥1） }
     function LineText(AIndex: Integer): string;
     function EditorContent: string;
     function Editor: IInputEditor;
@@ -2008,15 +2013,16 @@ function EditorHeaderText(const APath: string; const AMark: string;
     { 外部编辑 }
     procedure ExternalSeed(out APath, AText: string);
     procedure ApplyExternal(const ANewText: string);
-    { 高亮泵面（loop 直驱；见 E1.5） }
-    function ContentDirty: Boolean;
-    function Resync: Boolean;                { 行表重建 + SetLines + Invalidate(0) + 新任务 }
+    { 高亮泵面（loop 直驱；见 E1.5）——W2a 换：逐键落账在 `NoteEdited` 内完成
+      （core `EditSpan` 单入口），泵只读前沿/欠账，不再有 `ContentDirty`/`Resync` }
     function QueuePtr: PHighlightQueue;
     function JobRec: THighlightJob;
     function AcceptJob(const AJob: THighlightJob): Boolean;  { 五校验 }
     function Frontier: Integer;
     procedure AcceptAdvance(AValue: Integer);
-    function HighlightActive: Boolean;       { 欠账：升级面在场 ∧ 前沿未到末行 }
+    function HighlightActive: Boolean;       { 欠账：升级面在场 ∧ 前沿未到末行
+                                               （内容改动即回拉前沿，故同一判据
+                                                同时表达内容欠账；泵按它取活） }
 ```
 
 **补注（装配期补面，唯一写点收口）**：上表原面只给 `ClampTop`/`TopRow` 读口，
@@ -2027,14 +2033,17 @@ function EditorHeaderText(const APath: string; const AMark: string;
   ≤ 0 不动（无窗可谈）。与左树 FollowVisible / 文件窗选中跟随同形。 }
 function EditorPageTop(ACursorRow, ATopRow, AVisibleRows: Integer): Integer;
 
-    procedure FollowCursor(AVisibleRows: Integer);
+    procedure FollowCursor(AVisibleRows, ACursorRow: Integer);
     { 页顶跟随光标（EditorPageTop 单源 + ClampTop 收口）。渲染每帧调用，
-      是 FTopRow 的**唯一**写点；AVisibleRows = 正文行数（高 − 页头 − 页脚）。 }
+      是 FTopRow 的**唯一**写点；AVisibleRows = 正文行数（高 − 页头 − 页脚）。
+      ACursorRow（W2a 补）= 帧内那一次 `CursorRowCol` 的行值——渲染不再自行
+      走第二遍行表（一帧一次光标行走，见 §E1.5）。 }
 ```
 
 消费点：`code888.tui.session.editor.TEditorPageCtl.Render` 每帧
-`FEd.FollowCursor(LRows)`（`LRows = 高 − 2`），故页顶管道 = 光标行 → `EditorPageTop`
-→ `ClampTop` → `TopRow` → 渲染。装配腿验此链（见 §E1.7）。
+`FEditor.CursorRowCol(LCursorRow, LCursorCol)` 取一次光标行列 →
+`FEd.FollowCursor(LRows, LCursorRow)`（`LRows = 高 − 2`），故页顶管道 = 光标行 →
+`EditorPageTop` → `ClampTop` → `TopRow` → 渲染。装配腿验此链（见 §E1.7）。
 
 ### E1.4 渲染消费（`code888.tui.render` 追加单元级函数）
 
@@ -2076,12 +2085,19 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 - loop 侧：`EffectToPort` 增三分支（上表）。`OnTick` 增高亮泵（每拍）：
 
 ```pascal
-  { ① 内容脏 → Resync（行表 + 重灌 + Invalidate(0) + 新任务记录） }
+  { ① 欠账判据 = LEd.HighlightActive（含内容欠账；**不是** HasUpgrade——面在场
+       而已排干时取活会每拍空转一次重绘） }
   { ② HighlightQueueSubmit(LEd.QueuePtr^, LEd.JobRec)   { 生产（同 path latest-wins 幂等）} }
   { ③ HighlightQueueTake → LEd.AcceptJob（五校验，stale 丢弃）→
        LEd.Highlight.UpgradeToLine(Min(Frontier + CODE888_TUI_EDIT_HIGHLIGHT_SLICE,
-       LineCount - 1)) → LEd.AcceptAdvance；有推进即 FCache.RequestRedraw }
+       LineCount - 1)) → LEd.AcceptAdvance（真实干净前缀 - 1）→ FCache.RequestRedraw }
 ```
+
+> W2a 说明：逐键落账（镜像/行表拼接/文档失效/前沿回拉）已在
+> `TEditorFile.NoteEdited` 内一次完成（core `EditSpan` 单入口，无内容变更则零
+> 副作用），故泵不再有「内容脏 → Resync → 全量重灌」的 ①。泵一拍推进到**真实
+> 干净前缀**（core `CleanLineCount`），连打 10 键后排空 = 1 拍（实测：2k/10k
+> 档 p50 排空 1 拍，`build/logs/w2a-hotpath-after2.log`）。
 
 - 节拍仲裁单源扩一参（默认 False，既有调用零漂移）：
   `LoopArbitrateTick(AScrollActive, ARetryActive, ACurrentMs, AHighlightActive)`——
@@ -2093,10 +2109,19 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   保存写 LF。**BOM/CRLF 保真不在 T1**（列为后续项，见 §E2-6）。
 - **打开门**：`FileOpenCheck` 判据不变（> 1MiB 拒 / 含 NUL 拒 / 非 UTF-8 拒）；
   读面超帽由桥**前置**判（不读入内存），TUI 侧 verdict 与 `fovOverCap` 同口径。
-- **高亮**：`HighlightCapsOk`（512KiB / 10000 行）不满足 → 不建升级面，留首屏行级；
+- **高亮（W2a 换）**：caps = 字节 512KiB ∧ **逻辑行数** 10000，口径
+  `EditorLogicalLineCount`（caret 行数 − 尾部空行；空文 ⇒ 0 行）。行数单位与三仓
+  同判：codex `MAX_HIGHLIGHT_LINES` 按 `code.lines().count()`（并有专门的
+  「无尾换行 n+1 行须拒绝」门测）、grok-build `EDIT_HL_MAX_LINES` 按
+  「`\n` 数 + （不以 `\n` 收尾 ? 1 : 0）」。不满足 → 不建升级面，留首屏行级；
   分片步长 `CODE888_TUI_EDIT_HIGHLIGHT_SLICE`（T1 = 64 行；T2 收敛为时间预算）。
-- **行表**：内容脏即全文重建（T1 基线；T2 换 gap-buffer/piece-table 增量）。
-  恢复升级面时全文重灌 + `Invalidate(0)`，前沿归 -1（T2 收敛为 `Invalidate(编辑行)`）。
+- **行表（W2a 换）**：caret 模型（行数 = 1 + #10 数，空文占 1 行，与 core
+  `IInputEditor.LineCount`/`CursorRow` 同形 —— 旧模型「末换行不产空尾行」会让
+  末行光标落在行表外），由 core `text.lineindex` 建（`LineIndexBuildEditor`
+  冷开一次 O(全文)）与增量拼接（`LineIndexSplice`，O(改动 + 尾行)）维护，
+  唯一写点 = `NoteEdited`；升级面同点按 `ApplySpan` 增量失效，前沿回拉
+  `min(Frontier, 改动行 − 1)`，不再整篇重灌（实测 10k 行档：拼接 p50 0.014ms
+  vs 同数据整表重建 0.698ms，重建后逐项相等门测钉住）。
 - **保存失败**：buffer 与 `fdsSaveFailed` 态保留 + 状态行 note（不静默）。
 - **外部编辑**：临时件 0600 + 结束删除；任一探测命中即保留原稿；`eeoApplied`
   只写回 buffer 并置脏（落盘仍走 `Ctrl+S`，写入路径单源）。
@@ -2110,28 +2135,38 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 - **升级 token 映射单源**：core 七值 → TUI 七值只在 `render.TuiEditorLineTokens` 一处
   落地（两侧枚举同名值 tkKeyword/tkString/tkComment/tkNumber 双域共存；该函数体
   两侧全限定，不靠 uses 序消歧）。
-- **保存时延归属（W1a T1 实测）**：窄口内 `WriteAtomic`（建临时件 → 写满 → 文件
-  fsync → rename → 目录 fsync，core `platform.fs.copy`）在 TUI 线程上同步完成
+- **保存时延归属（W1a T1 实测 / W2a 复测）**：窄口内 `WriteAtomic`（建临时件 → 写满
+  → 文件 fsync → rename → 目录 fsync，core `platform.fs.copy`）在 TUI 线程上同步完成
   （`loop.pas` `ApplyEvent` → `EffectToPort` 同步分派），泵既不参与也不等待。10k 行
-  （243 780 字节）实测：TUI 侧保存工作量 p50 ≈ 1µs；真盘写随目标盘而变——盘上目录
-  p50 8.1ms（与会话保存生命周期合成 9.6ms，max 20.5ms），tmpfs 同路径 p50 0.31ms
-  （探针 `probes/e2t1_editor_perf_probe.lpr`，日志 `build/logs/e2t1-perf.log`）。
-  故「不阻塞帧」在 T1 的含义 = TUI 侧零重活 + 泵不等；大文件落慢盘时该帧本身可延迟
-  （T2 项：保存写移出 TUI 线程 / 完成回调）。
+  （243 780 字节）W2a 复测：TUI 侧保存工作量 p50 ≈ 0µs（`SaveBegin` 只做一次
+  `Content` 读 + 生命周期推进，**不重建行表/不重灌高亮**），保存后帧 p50 0.82ms；
+  真盘写随目标盘而变——盘上目录 p50 7.04ms（纯落盘 7.15ms，max 24.2ms），tmpfs
+  同路径 p50 0.149ms（探针 `probes/e2t1_editor_perf_probe.lpr`，日志
+  `build/logs/e2t1-editor-after2.log`；W1a 首测见 `build/logs/e2t1-perf.log`）。
+  故「不阻塞帧」的含义 = TUI 侧零重活 + 泵不等；大文件落慢盘时该帧本身可延迟
+  （T2 项：保存写移出 TUI 线程 / 完成回调，仍挂账）。
 
-### E1.7 门测与验收（W1a T1）
+### E1.7 门测与验收（W1a T1；W2a 换面后复绿）
 
 - 纯面腿（`tests/tui/test_editor.lpr`）：verdict 映射四态 + 归一（BOM/CRLF/纯 LF）+
-  行切分（末换行不产空尾行）+ 键路决策（编辑键/Ctrl+S/Ctrl+E/Esc 两段）+
-  保存生命周期（`fdsClean→fdsDirty→fdsSaving→fdsDirty/fdsClean/fdsSaveFailed`）+
-  升级泵（Resync 世代推进 → 提交 → 取件 → 五校验 → 前沿分片）+ 行 token 消费
-  （前沿内 = 升级面真分词、前沿外 = 首屏回落、cap 外不触发）。
+  caret 行表（行数 = 1 + #10 数；差分腿对 core `LineIndexBuildEditor` 逐行比对）+
+  键路决策（编辑键/Ctrl+S/Ctrl+E/Esc 两段）+ 保存生命周期
+  （`fdsClean→fdsDirty→fdsSaving→fdsDirty/fdsClean/fdsSaveFailed`）+
+  升级泵（job 五校验 → 前沿分片 → 真实干净前缀）+ 行 token 消费
+  （前沿内 = 升级面真分词、前沿外 = 首屏回落、cap 外不触发）+
+  **caps 逻辑行数腿（W2a 收口新增）**：10000 行以 LF 收尾（行表 10001 行）必在
+  行帽内并建成升级面、泵收敛到末行；再加一行（逻辑 10001）必出帽不建面。
 - 装配腿：`TFakeRuntimePort` 注入 → `Enter` 发 `efFileOpen` → loop 分支回灌 → 会话编辑态
   在场 + 树页只读语义不变（预览零 effect 回归腿仍绿）。
+- **增量改面腿（W2a 新增）**：光标移动不置脏（`EditSpan.Gen` 不动）→ 行内插字 /
+  回车 / 退格 / 撤销 / `ApplyExternal` 整替五种改动逐条验：改动行文本、行数、行表
+  与 core 重建逐项相等、镜像文本相等、前沿回拉值、升级面 token 取到新内容。
 - A1 判据：`grep -rn "UpgradeTokens\|HighlightQueueSubmit" src/code888.tui.render.pas
   src/code888.tui.loop*.pas` 命中（render 消费面 + loop 生产面）。
-- 性能：打开 10k 行文件首屏 ≤ 16ms（首屏只画视口行 + 前沿外走行级）；保存不阻塞帧
-  （原子写在窄口内一次完成，泵不等待）。
+- 性能（W2a 复测，`build/logs/w2a-hotpath-after2.log`，视口 200×60）：10k 行
+  （243 KB，升级面在场）逐键 apply p50 0.199ms / 帧 p50 0.780ms / 排空 1 拍
+  0.790ms / 合计 1.794ms；1 MiB 宽行档合计 p50 2.02–2.20ms（帧预算 16ms）；
+  打开 10k 行首屏 p50 4.11ms（`build/logs/e2t1-editor-after2.log`）。
 - 门：`make test-tui` / `make docs-check` / `check-modules` / `check-duplication` 全绿。
 
 ---
