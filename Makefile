@@ -62,8 +62,8 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider \ test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin smoke-quick stress-quick purge
-	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
+.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin smoke-quick stress-quick purge \
+	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
 
@@ -238,7 +238,7 @@ test-config: dirs check-core $(BIN_DIR)/test_config
 $(BIN_DIR)/test_config: tests/config/test_config.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_config $(BIN_DIR)/test_config tests/config/test_config.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
-test-tui: dirs check-core $(BIN_DIR)/test_tui_theme $(BIN_DIR)/test_scrollback $(BIN_DIR)/test_render $(BIN_DIR)/test_layout
+test-tui: dirs check-core test-tui-nested $(BIN_DIR)/test_tui_theme $(BIN_DIR)/test_scrollback $(BIN_DIR)/test_render $(BIN_DIR)/test_layout
 	timeout 600 $(BIN_DIR)/test_tui_theme
 	timeout 600 $(BIN_DIR)/test_scrollback
 	timeout 600 $(BIN_DIR)/test_render
@@ -251,63 +251,85 @@ $(BIN_DIR)/test_render: tests/tui/test_render.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_render $(BIN_DIR)/test_render tests/tui/test_render.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 $(BIN_DIR)/test_layout: tests/tui/test_layout.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_layout $(BIN_DIR)/test_layout tests/tui/test_layout.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-# R-T5 layout_rect_probe：compile-only（此处只编不跑，无新增执行）；
-# 消费者：tests/tui/pty/layout-rect-*.yaml（含 snapshots/ 逐字节比对）经 check-tui-pty 真跑，
-# 数值与 tests/tui/test_layout.lpr 预算装配 pin 同源（见探针头注）。
-	sh scripts/compile-pas.sh layout_rect_probe $(BIN_DIR)/layout_rect_probe tests/tui/layout_rect_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
+# tui 嵌套套件（27 二进制；R836 提升为显式目标）：原内嵌于 $(BIN_DIR)/test_layout
+# 文件规则 → test_layout 新鲜时整段跳过（覆盖面不稳定）；现为真实文件规则（编译走
+# make 增量 SKIP）+ 显式目标（执行随 `make test-tui` 每次确定性真跑）。口径见
+# docs/tui/tests/focused-gate.md 口径注记（R836 段）+ ROADMAP §8 R836 行。
+$(BIN_DIR)/test_link: tests/tui/test_link.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_link $(BIN_DIR)/test_link tests/tui/test_link.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_link
+$(BIN_DIR)/test_img: tests/tui/test_img.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_img $(BIN_DIR)/test_img tests/tui/test_img.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_img
+$(BIN_DIR)/test_scroll: tests/tui/test_scroll.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_scroll $(BIN_DIR)/test_scroll tests/tui/test_scroll.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_scroll
+$(BIN_DIR)/test_modal: tests/tui/test_modal.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_modal $(BIN_DIR)/test_modal tests/tui/test_modal.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_modal
+$(BIN_DIR)/test_sessiontree: tests/tui/test_sessiontree.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_sessiontree $(BIN_DIR)/test_sessiontree tests/tui/test_sessiontree.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_sessiontree
+$(BIN_DIR)/test_selection: tests/tui/test_selection.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_selection $(BIN_DIR)/test_selection tests/tui/test_selection.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_selection
+$(BIN_DIR)/test_tree: tests/tui/test_tree.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_tree $(BIN_DIR)/test_tree tests/tui/test_tree.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_tree
+$(BIN_DIR)/test_tui_session: tests/tui/test_session.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_tui_session $(BIN_DIR)/test_tui_session tests/tui/test_session.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_tui_session
+$(BIN_DIR)/test_tui_sel_session: tests/tui/test_sel_session.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_tui_sel_session $(BIN_DIR)/test_tui_sel_session tests/tui/test_sel_session.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_tui_sel_session
+$(BIN_DIR)/test_tui_blockrender: tests/tui/test_blockrender.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_tui_blockrender $(BIN_DIR)/test_tui_blockrender tests/tui/test_blockrender.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_tui_blockrender
+$(BIN_DIR)/test_tui_mermaid: tests/tui/test_mermaid.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_tui_mermaid $(BIN_DIR)/test_tui_mermaid tests/tui/test_mermaid.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_tui_mermaid
+$(BIN_DIR)/test_tui_motion: tests/tui/test_motion.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_tui_motion $(BIN_DIR)/test_tui_motion tests/tui/test_motion.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_tui_motion
+$(BIN_DIR)/test_tui_syntax: tests/tui/test_syntax.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_tui_syntax $(BIN_DIR)/test_tui_syntax tests/tui/test_syntax.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_tui_syntax
+$(BIN_DIR)/test_tui_slash: tests/tui/test_slash.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_tui_slash $(BIN_DIR)/test_tui_slash tests/tui/test_slash.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_tui_slash
+$(BIN_DIR)/test_tui_review: tests/tui/test_review.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_tui_review $(BIN_DIR)/test_tui_review tests/tui/test_review.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_tui_review
+$(BIN_DIR)/test_complete: tests/tui/test_complete.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_complete $(BIN_DIR)/test_complete tests/tui/test_complete.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_complete
+$(BIN_DIR)/test_promptlib: tests/tui/test_promptlib.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_promptlib $(BIN_DIR)/test_promptlib tests/tui/test_promptlib.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_promptlib
+$(BIN_DIR)/test_app: tests/tui/test_app.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_app $(BIN_DIR)/test_app tests/tui/test_app.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_app
+$(BIN_DIR)/test_foldpersist: tests/tui/test_foldpersist.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_foldpersist $(BIN_DIR)/test_foldpersist tests/tui/test_foldpersist.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_foldpersist
+$(BIN_DIR)/test_memo: tests/tui/test_memo.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_memo $(BIN_DIR)/test_memo tests/tui/test_memo.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_memo
+$(BIN_DIR)/test_loop: tests/tui/test_loop.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_loop $(BIN_DIR)/test_loop tests/tui/test_loop.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_loop
-	sh scripts/compile-pas.sh test_statusproc $(BIN_DIR)/test_statusproc tests/tui/test_statusproc.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_statusproc
+$(BIN_DIR)/test_input: tests/tui/test_input.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_input $(BIN_DIR)/test_input tests/tui/test_input.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_input
-	sh scripts/compile-pas.sh test_runner $(BIN_DIR)/test_runner tests/tui/test_runner.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_runner
-	sh scripts/compile-pas.sh test_terminal $(BIN_DIR)/test_terminal tests/tui/test_terminal.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_terminal
-	sh scripts/compile-pas.sh test_dirty $(BIN_DIR)/test_dirty tests/tui/test_dirty.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-	timeout 600 $(BIN_DIR)/test_dirty
+$(BIN_DIR)/test_editor: tests/tui/test_editor.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_editor $(BIN_DIR)/test_editor tests/tui/test_editor.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
+test-tui-nested: dirs check-core $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor
+	timeout 600 $(BIN_DIR)/test_link
+	timeout 600 $(BIN_DIR)/test_img
+	timeout 600 $(BIN_DIR)/test_scroll
+	timeout 600 $(BIN_DIR)/test_modal
+	timeout 600 $(BIN_DIR)/test_sessiontree
+	timeout 600 $(BIN_DIR)/test_selection
+	timeout 600 $(BIN_DIR)/test_tree
+	timeout 600 $(BIN_DIR)/test_tui_session
+	timeout 600 $(BIN_DIR)/test_tui_sel_session
+	timeout 600 $(BIN_DIR)/test_tui_blockrender
+	timeout 600 $(BIN_DIR)/test_tui_mermaid
+	timeout 600 $(BIN_DIR)/test_tui_motion
+	timeout 600 $(BIN_DIR)/test_tui_syntax
+	timeout 600 $(BIN_DIR)/test_tui_slash
+	timeout 600 $(BIN_DIR)/test_tui_review
+	timeout 600 $(BIN_DIR)/test_complete
+	timeout 600 $(BIN_DIR)/test_promptlib
+	timeout 600 $(BIN_DIR)/test_app
+	timeout 600 $(BIN_DIR)/test_foldpersist
+	timeout 600 $(BIN_DIR)/test_memo
+	timeout 600 $(BIN_DIR)/test_loop
+	timeout 600 $(BIN_DIR)/test_statusproc
+	timeout 600 $(BIN_DIR)/test_input
+	timeout 600 $(BIN_DIR)/test_runner
+	timeout 600 $(BIN_DIR)/test_terminal
+	timeout 600 $(BIN_DIR)/test_dirty
 	timeout 600 $(BIN_DIR)/test_editor
 
 test-statusproc: dirs check-core $(BIN_DIR)/test_statusproc
@@ -588,12 +610,18 @@ check-tui-resize:
 
 # K15 — PTY 场景库（G26 起 45 场景：tmux 后端 42 跑 + pty-smoke 3 索引；量测 ~60s）
 # FH-D2-①：fork/cross 双 yaml 由真探针二进制驱动（先编后跑；探针退出码非零即红）。
-check-tui-pty: fork-picker-probe editor-probe
+check-tui-pty: layout-rect-probe fork-picker-probe editor-probe
 	sh scripts/run-pty-scenes.sh
 
 # FH-D2-① fork/cross 真驱动探针（shipped TuiSession 真键路；门测级证明行供 PTY contains 断言）
 # R-T5 fork_picker_probe：compile-only（本目标只编；执行经 check-tui-pty 由
 # tests/tui/pty/fork-picker-open.yaml + cross-diff-open.yaml 真跑，无新增执行）。
+
+# R-T5 layout_rect_probe：compile-only（本目标只编不跑，无新增执行）；
+# 消费者：tests/tui/pty/layout-rect-*.yaml（含 snapshots/ 逐字节比对）经 check-tui-pty 真跑，
+# 数值与 tests/tui/test_layout.lpr 预算装配 pin 同源（见探针头注）。
+layout-rect-probe: dirs check-core
+	sh scripts/compile-pas.sh layout_rect_probe $(BIN_DIR)/layout_rect_probe tests/tui/layout_rect_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 fork-picker-probe: dirs check-core
 	sh scripts/compile-pas.sh fork_picker_probe $(BIN_DIR)/fork_picker_probe tests/tui/fork_picker_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
