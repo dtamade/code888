@@ -852,6 +852,7 @@ var
   S: TSession;
   F: TForeignSessionArray;
   J: string;
+  I, LA: Integer;
 begin
   Home := TestTmpRoot('k610') + IntToStr(GetTickCount64);
   WKey := EncodeWorkspaceKey('/ws/demo');
@@ -874,13 +875,31 @@ begin
   try
     F := ForeignSessions(Home, WKey, '', 0);
     CheckEqual(2, Length(F), 'two foreign');
-    CheckTrue(Pos('…', F[0].Title) > 0, 'title truncated');
-    CheckTrue(Length(F[0].Title) <= 76, 'truncation bounded');
-    { L3/T7 收敛：presence 截面冻结（ASCII 安全；多字节有效性不断言，
-      以 superset 80ch 为准）。本断言只钉既有输入截断后仍为合法 UTF-8。 }
-    CheckTrue(UTF8IsValid(PByte(PAnsiChar(F[0].Title)), SizeUInt(Length(F[0].Title))), 'truncated title stays valid UTF-8');
-    CheckTrue(F[0].Id <> '', 'id carried');
-    CheckTrue(F[0].UpdatedAt <> '', 'updated carried');
+    { R20：位置无关断言。两次 SaveMeta 相隔 ~25-30ms，而 UpdatedAt 是秒级时间戳，
+      约 3% 的轮次跨秒（probes/k610_order_probe.lpr 实测 300 轮 3 次跨秒）；跨秒时
+      F[0] 是严格更新的 beta（Title='lunch'，无 '…'）。旧断言假设长标题会话恒在首位，
+      跨秒轮次必红（r20-main-full-rerun2.log 即此形状）。改为按 Id 定位 alpha 后断它
+      自己的三字段。 }
+    LA := -1;
+    for I := 0 to High(F) do
+      if F[I].Id = 'alpha' then
+        LA := I;
+    CheckTrue(LA >= 0, 'alpha present');
+    if LA >= 0 then
+    begin
+      CheckTrue(Pos('…', F[LA].Title) > 0, 'title truncated');
+      CheckTrue(Length(F[LA].Title) <= 76, 'truncation bounded');
+      { L3/T7 收敛：presence 截面冻结（ASCII 安全；多字节有效性不断言，
+        以 superset 80ch 为准）。本断言只钉既有输入截断后仍为合法 UTF-8。 }
+      CheckTrue(UTF8IsValid(PByte(PAnsiChar(F[LA].Title)), SizeUInt(Length(F[LA].Title))), 'truncated title stays valid UTF-8');
+      CheckTrue(F[LA].Id <> '', 'id carried');
+      CheckTrue(F[LA].UpdatedAt <> '', 'updated carried');
+    end;
+    { 序契约：首条最新（降序）；同戳按 Id 升序（SortSessionsByUpdatedDesc 契约，
+      纯序直测见 tests/session/test_session.lpr）。 }
+    CheckTrue(F[0].UpdatedAt >= F[1].UpdatedAt, 'newest first');
+    if F[0].UpdatedAt = F[1].UpdatedAt then
+      CheckEqual('alpha', F[0].Id, 'same-second tie id asc');
     F := ForeignSessions(Home, WKey, 'DEPLOY', 0);
     CheckEqual(1, Length(F), 'query filters');
     CheckEqual('alpha', F[0].Id, 'right session');

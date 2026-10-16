@@ -604,6 +604,16 @@ fork-picker-probe: dirs check-core
 editor-probe: dirs check-core
 	sh scripts/compile-pas.sh editor_probe $(BIN_DIR)/editor_probe $(PROG_DIR)/editor_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
+# E-EDITOR2 W2a 热路径基线探针（两档规模 2k/10k：逐键 apply/帧/排空 + 分量归因；
+# `--report` 只报不红。口径/断言见 probes/w2a_hotpath_probe.lpr 头注）
+w2a-hotpath-probe: dirs check-core
+	sh scripts/compile-pas.sh w2a_hotpath_probe $(BIN_DIR)/w2a_hotpath_probe probes/w2a_hotpath_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
+# K6.10 顺序抖动探针（FULL 门红腿取证：秒边界跨越 vs 并列不保序；只报不红，
+# 结论看 SUMMARY/CONTINGENCY/VERDICT 行。口径见 probes/k610_order_probe.lpr 头注）
+k610-order-probe: dirs check-core
+	sh scripts/compile-pas.sh k610_order_probe $(BIN_DIR)/k610_order_probe probes/k610_order_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
 # G26 — PTY 快照逐字节比对（45 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
 check-tui-snapshots:
 	sh scripts/check-tui-snapshots.sh

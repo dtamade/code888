@@ -228,7 +228,8 @@ begin
 end;
 
 { ==== 会话更新序直测（B103）：空/单安全；乱序输入按 UpdatedAt 降序；
-  同戳终止且值序列确定（不定稳定位，只钉值序）；-c/列表取首即最新。 ==== }
+  同戳再按 Id 升序（R20 起为契约：秒级时间戳同秒写入的会话顺序必须可复现）；
+  -c/列表取首即最新。 ==== }
 
 procedure TestSortSessionsByUpdatedDesc;
 var
@@ -273,6 +274,27 @@ begin
   CheckEqual('2026-01-01T00:00:03', Arr[1].UpdatedAt, 'dup head2');
   CheckEqual('2026-01-01T00:00:01', Arr[2].UpdatedAt, 'dup tail');
   CheckEqual('2026-01-01T00:00:01', Arr[3].UpdatedAt, 'dup tail2');
+  { 同戳 Id 升序兜底：位置可复现（K6.10 的位置断言、左树列表、Presence 发现面
+    共享此序；旧实现在此只保证「同戳成组」，组内顺序随输入序变）。 }
+  CheckEqual('x1', Arr[0].Id, 'tie id asc head');
+  CheckEqual('x2', Arr[1].Id, 'tie id asc head2');
+  CheckEqual('y1', Arr[2].Id, 'tie id asc tail');
+  CheckEqual('y2', Arr[3].Id, 'tie id asc tail2');
+  { 反向输入仍得同一序（顺序不依赖输入排列） }
+  SetLength(Arr, 4);
+  Arr[0].Id := 'y2';
+  Arr[0].UpdatedAt := '2026-01-01T00:00:01';
+  Arr[1].Id := 'x2';
+  Arr[1].UpdatedAt := '2026-01-01T00:00:03';
+  Arr[2].Id := 'y1';
+  Arr[2].UpdatedAt := '2026-01-01T00:00:01';
+  Arr[3].Id := 'x1';
+  Arr[3].UpdatedAt := '2026-01-01T00:00:03';
+  SortSessionsByUpdatedDesc(Arr);
+  CheckEqual('x1', Arr[0].Id, 'reversed input tie id asc head');
+  CheckEqual('x2', Arr[1].Id, 'reversed input tie id asc head2');
+  CheckEqual('y1', Arr[2].Id, 'reversed input tie id asc tail');
+  CheckEqual('y2', Arr[3].Id, 'reversed input tie id asc tail2');
 end;
 
 procedure TestBudgetReserveCommitRelease;

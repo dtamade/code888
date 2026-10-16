@@ -2172,19 +2172,31 @@ var
   N, I: Integer;
   Idx: array of Integer;
   TmpArr: TSessionMetaArray;
+  { 排序键：UpdatedAt 降序（最新在前）；同戳再按 Id 升序。
+    时间戳是秒级（NowTs 用 %Y-%m-%dT%H:%M:%S），同秒写入的两条会话在旧实现里
+    顺序随输入序抖动（Hoare 划分会把相等键对换，输入序又随目录枚举/索引重建而变），
+    列表与发现面因此不可复现。加 Id 兜底后同秒序恒定（K6.10 位置断言、左树会话
+    列表、Presence 发现面三处共享此序）。 }
+  function MetaBefore(const A, B: TSessionMeta): Boolean;
+  begin
+    if A.UpdatedAt <> B.UpdatedAt then
+      Result := A.UpdatedAt > B.UpdatedAt
+    else
+      Result := A.Id < B.Id;
+  end;
   procedure QuickSortIdx(L, R: Integer);
   var
     Lo, Hi: Integer;
-    Pivot: string;
+    Pivot: TSessionMeta;
     Swp: Integer;
   begin
     Lo := L;
     Hi := R;
-    Pivot := Arr[Idx[(L + R) div 2]].UpdatedAt;
+    Pivot := Arr[Idx[(L + R) div 2]];
     repeat
-      while Arr[Idx[Lo]].UpdatedAt > Pivot do
+      while MetaBefore(Arr[Idx[Lo]], Pivot) do
         Inc(Lo);
-      while Arr[Idx[Hi]].UpdatedAt < Pivot do
+      while MetaBefore(Pivot, Arr[Idx[Hi]]) do
         Dec(Hi);
       if Lo <= Hi then
       begin
