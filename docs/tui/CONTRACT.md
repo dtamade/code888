@@ -281,7 +281,6 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   `render.StyleInverted` 转发壳已删（调用方 `view.slash` 直调 render.row）；
   全仓复活由 T2(b) 门断言。
 
-=======
 ## 15. T3/T4 结构收敛（2026-09-30 落地）
 
 > 对照：grok 全 buffer cell diff 大而全单仓 → 本仓投影/视口/桥三权分立 + 薄转发一版 deprecated。
@@ -1871,7 +1870,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 - 落点：tui 单模块（src 单文件 udssnap + tests 单文件 loop + tui CONTRACT §47.50 + ROADMAP 链/§8；server/runtime/cli/tools/provider 零改动；core 零改动；corepin 隔离基直编直跑实测，无新 worktree）。
 - 三仓对照择优：沿 §47.29 结论（本刀只收跟随硬错文面残留，不断言新语义，不另立对照）。
-- 门测：`test_loop` 86/0/0（含新增跟随硬错三件 1）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + check-modules/check-duplication/docs-check 绿 + `make code888` 绿 + launch x2（`code888 0.1.0 (phase6)` 双一致；以上为 2026-10-12 落地时点值，现行 `test_agent` 138/0/0（R58 round-58-verify.log）+ tui `test_session` 227/0/0（R62 round-62-verify.log），`test_loop` 86 零变）。
+- 门测：`test_loop` 86/0/0（含新增跟随硬错三件 1）+ `test_tui_session` 226/0/0 + `test_rpc` 23/0/0 + `test_daemon` 81/0/0 + `test_agent` 137/0/0 + check-modules/check-duplication/docs-check 绿 + `make code888` 绿 + launch x2（`code888 0.1.0 (phase6)` 双一致；以上为 2026-10-12 落地时点值）。现行计数不回写本节：唯一权威 = tui focused-gate 口径注记（R836 段）与 ROADMAP §8（2026-10-17 合流树实测：`test_loop` 103、tui `test_tui_session` 234、`test_agent` 143）。
 ---
 
 ## 47.51 R720 开仓失败文案单源（2026-10-15；§47.50 后追加，只增不改旧节）

@@ -320,7 +320,7 @@ function ParseIdentityParams(const P: TJsonValue;
 
 > 范围：`code888.server.agent` 两处 `'sessionId is required'` 手写（export 缺参一腿 + 会话域分发缺参一腿；tcprpc/udsrpc 同字面分属它单元 wire 兼容不动）。收敛：立本单元 `kServerSessionIdRequiredText` 叶常量唯一文本环 + `ServerSessionIdRequiredText` 纯函数（同单元内，零新依赖边），两腿同词消费 + 门测 server 直测一腿（`test_agent` 140→141：纯面全串钉住 + 真路等值；首跑即绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
 
-- **门测**：`test_agent` 141/0/0（现行；140→141 = R714 本刀，round-834-accept-testfull.log 实测 141/0/0；本节此前所注 139 为 R714 作者笔误的滞后值）。
+- **门测**：`test_agent` 141/0/0（R714 落地时点值；140→141 = R714 本刀，round-834-accept-testfull.log 实测 141/0/0；本节此前所注 139 为 R714 作者笔误的滞后值）。现行计数唯一权威 = server focused-gate 口径注记（2026-10-17 合流树：test_rpc 24 / test_transport 13 / test_agent 143 / test_daemon 84 / test_superset 13；test_http 87/0/6）。
 
 ## 9.2 SDK 使能 Freeze（Wave 4 刀 17，对照 codex SDK TS/Python 双实现）
 

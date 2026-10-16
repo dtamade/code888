@@ -141,7 +141,7 @@ CONTRACT §3.2 对照表已定 code888 选择（同步核冻结 + 可选执行�
 ## 8. 验收
 
 - ✅ `make check-modules`（54 单元全绿，executor 依赖方向合规：hooks→core.thread）。
-- ✅ `make test-hooks` 45 绿（落地时 30 = 原 24 + EXEC-* 6 项；现行 45，含 K105/B81/B122/K5.3/S6 增量）；全量 13 目标/33 套件绿（2026-08-15 落地口径，现行以 gen-test-count 为准）。
+- ✅ `make test-hooks` 48 绿（实现态执行口径；落地时 30 = 原 24 + EXEC-* 6 项；45 为规范/设计态计数，两口径见 hooks CONTRACT §3.2 口径注记）；全量 13 目标/33 套件绿（2026-08-15 落地口径，现行以 gen-test-count 为准）。
 - ✅ `make docs-check` 绿。
 - ✅ ROADMAP §8 登记；CONTRACT §3.2「PREVIEW → 落地」版本升格；module-registry hooks 行更新（调度单元=core.thread）。
 

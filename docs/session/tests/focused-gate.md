@@ -23,7 +23,7 @@
 
 ---
 
-## 1. 域矩阵（9 子域；`tests/session/test_session.lpr` 单文件 206 T.Test entries（2026-10-16 `grep -c "T.Test("` 复验=206；二进制实报 206 passed（round-834-accept-testfull.log）；206 为 R741 值，R708–R741 逐刀增量见文末台账，193 为 2026-10-15 时值（R707 复验 193/0/0，EffectiveShareMode env覆盖 +1），192 为 R705 值，191 为 R704 值，190 为 R5 值，186 为 Y-series 收口值），权威数见 `make test-session` 输出；S2 +3（jsonl 流/愈合/回退）、S3 +1（导出早停诚实）、Y-T1 尾后终端 +1、Y-T4 空工作区 +1、Y-T2 空参守卫 +1、S-T1 分页边腿 +1、Y-T5 增量直驱 +1、S4 改 1（F-99 真源直扫）、R705 +1（ByTexts fail-closed）、R707 +1（EffectiveShareMode env覆盖））
+## 1. 域矩阵（9 子域；`tests/session/test_session.lpr` 单文件 207 T.Test entries（2026-10-17 合流树 `grep -c "T.Test("` 复验=207；二进制实报 207 passed（round-835-merged-suites.log）；207 为合流树逐名对账重数值，206 为 R741/R748 台账值，R708–R748 逐刀增量见文末台账，193 为 2026-10-15 时值（R707 复验 193/0/0，EffectiveShareMode env覆盖 +1），192 为 R705 值，191 为 R704 值，190 为 R5 值，186 为 Y-series 收口值），权威数见 `make test-session` 输出；S2 +3（jsonl 流/愈合/回退）、S3 +1（导出早停诚实）、Y-T1 尾后终端 +1、Y-T4 空工作区 +1、Y-T2 空参守卫 +1、S-T1 分页边腿 +1、Y-T5 增量直驱 +1、S4 改 1（F-99 真源直扫）、R705 +1（ByTexts fail-closed）、R707 +1（EffectiveShareMode env覆盖））
 
 ### D-core：消息轨 / Load-List / Budget / 绑定 / 快照 / 只读 cursor（约 58）
 
@@ -164,18 +164,18 @@ M-P2F2 R-G30：同召回集 + BM25-lite 降序 + 召回帽，零分保序缀尾�
 - 默认 `1000` 追加 `× 4` 线程（`CODE888_SESS_STRESS_N` 可调；`<=0` 回落默认；上限钳 `100000`）
 - 真实 `TSession` 路径（内存轨 + `FlushAndAck` 查询形），终态计数精确 + meta 可解析
 - `-gh` 构建下 `unfreed` 须为 0（HeapTrc 门由调用方构建旗标触发，测试本体不绑 `-gh`）
-- 接线确认：`make test-session` 全量包含本用例（206 T.Test entries 之一，现行，二进制口径 206 passed；193 为 2026-10-15 时值（R707），192 为 R705 值，191 为 R704 值，156 为旧值）；`test-full` 收尾复跑见 §4
+- 接线确认：`make test-session` 全量包含本用例（207 T.Test entries 之一，2026-10-17 合流树复验，二进制口径 207 passed（round-835-merged-suites.log）；193 为 2026-10-15 时值（R707），192 为 R705 值，191 为 R704 值，156 为旧值）；`test-full` 收尾复跑见 §4
 
 ## 3. 依赖与守卫门
 
 - `sh scripts/check-modules.sh` exit 0（含 W2 三守卫：S2 层环、C1 写侧、S20 单入口 + W7 `ListSessions/FtsShouldUseIndex` TUI 面断言）
 - 写侧 `WriteFileText` 在 `session.index`/`session.checkpoint` 零命中（派生缓存全 `WriteAtomic`）
 - `docs-check` exit 0；`type Session = record` 字面在 `docs/session/` 实现文档零命中（仅本行自指）
-- shard 头注已对齐 206 entries（2026-10-16 本轮同步 `scripts/run-session-shards.sh` 头注 191→206；二进制实报 206 passed，见 round-834-accept-testfull.log）；现行 `grep -c "T.Test("`=206（2026-10-16 复验；193 为 2026-10-15 时值（R707 EffectiveShareMode env覆盖 +1），191 为 2026-10-14（R59）时值），权威数见 `make test-session` 输出，总数断言见 `gen-test-count``
+- shard 头注已对齐 207 entries（2026-10-17 合流树同步 `scripts/run-session-shards.sh` 头注 206→207；二进制实报 207 passed，见 round-835-merged-suites.log）；现行 `grep -c "T.Test("`=207（2026-10-17 复验；193 为 2026-10-15 时值（R707 EffectiveShareMode env覆盖 +1），191 为 2026-10-14（R59）时值），权威数见 `make test-session` 输出，总数断言见 `gen-test-count``
 
 ## 4. 收尾复跑
 
-- `make test-session` 全量绿（206 entries / 二进制 206 passed，失败 0；193 为 2026-10-15 时值（R707），192 为 R705 值，191 为 R704 值，156 为旧全量值）→ `make test-runtime test-tui test-server` 受影响面绿
+- `make test-session` 全量绿（207 entries / 二进制 207 passed，失败 0，2026-10-17 合流树复验（round-835-merged-suites.log）；193 为 2026-10-15 时值（R707），192 为 R705 值，191 为 R704 值，156 为旧全量值）→ `make test-runtime test-tui test-server` 受影响面绿
   → 全量 `make test` 收尾一次（日常增量，收尾扩大范围）
 - 性能：500 会话 `ListSessions` 墙钟不劣于基线 10%（`docs/plans/verify/timing-baseline.txt` 口径复测）
 - 兼容：旧档（无 `last_user_text`/`rounds`/`parent_session_id`/`project_id`）Load 宽容；
@@ -243,5 +243,7 @@ M-P2F2 R-G30：同召回集 + BM25-lite 降序 + 召回帽，零分保序缀尾�
 > **R747 零散守卫五腿文案单源（2026-10-15）**：`test_session` 206→206（同腿扩展断言：`CkptText` 五纯面扩展钉住；wire 零变）。
 >
 > **R748 索引归档五腿文案单源（2026-10-15）**：`test_session` 206→206（同腿扩展断言：`CkptText`/`CkptFailText` 五纯面扩展钉住；wire 零变）。
+>
+> **合流树逐名重数（2026-10-17）**：`test_session` 206→207（合流树相对合流前主线 174 逐名对账 +33 → 207；二进制实报 207/0/0，round-835-merged-suites.log；R741/R748 台账值 206）。
 
 本文件为 session 模块 focused gate 唯一规范。所有 P0（D-core/D-checkpoint/D-export/D-migration/D-W1/§3）用例必须通过后方可进入下一阶段。
