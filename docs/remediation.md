@@ -9199,7 +9199,7 @@ git status --short && git worktree list
   - 三仓单位对照（口径同源）：codex `tui/src/render/highlight.rs:640-655` 以 `code.lines().count()` 计行（Rust `lines()` 不计尾空行，且有专测 `highlight_many_lines_no_trailing_newline_falls_back`）；grok-build `xai-grok-pager/src/scrollback/blocks/tool/edit.rs:44-49,264-274` 只在文本**不以 `\n` 收尾时 +1**——两家与 `EditorLogicalLineCount` 逻辑等价。
   - 红：把调用点临时还原（源码备份 sha256 留痕）+ 新腿编译进 `build/bin/test_editor_rev` → `x filestate caps logical lines (W2a)` / `cap-edge file keeps the plane` / **30 passed, 1 failed, 0 skipped**；绿：还原修复后 `build/bin/test_editor` → **31 passed, 0 failed, 0 skipped**。
 - 另记（能力缺口，登记不落码）：我方字节帽 512KiB **低于** grok-build 的 2MiB，而文件帽 1MiB → **512KiB–1MiB 带整篇不升级**（`build/logs/w2a-hotpath-after2.log` 第三档 963 780B 即此带：结构正确、无升级面）。该带收窄/抬高需独立裁决 + 实测，不在本轮范围。
-- 证据：`build/logs/w2a-hotpath-after2.log`（13 TARGET 全绿 + 三档分解）、`build/logs/e2t1-editor-after2.log`（10k/243 780B 真链：开 3.290 p50、首帧 0.815、保存 TUI 侧 0.000、保存后帧 0.821、真盘 243KB p50 7.147 对 tmpfs 0.149、泵拍 0.012 / 前沿 −1→1535 共 24 拍）、`make test-tui` 三数见 `progress.md` R23。
+- 证据：`build/logs/w2a-hotpath-after2.log`（16 条 TARGET 全绿 + 三档分解）、`build/logs/e2t1-editor-after2.log`（10k/243 780B 真链：开 3.290 p50、首帧 0.815、保存 TUI 侧 0.000、保存后帧 0.821、真盘 243KB p50 7.147 对 tmpfs 0.149、泵拍 0.012 / 前沿 −1→1535 共 24 拍）、`make test-tui` 三数见 `progress.md` R23。落码提交 `40668d89`（15 文件 1408+/666−）。
 
 ### T3 高亮正确性（P6，P0）
 - 方案：yaml 错位裁决（改 `lgYaml` 映射或书面留痕为何用 Toml，门测钉死）；一期矩阵冻结 diff/shell/json/yaml/toml/pascal/python/markdown-fence；跨行块内保/跨块不保（codex hunk 策略 Pascal 重述）；双帽 + 行帽超限回落首屏纯文本不升级；五校验 stale 丢弃（`JobId<>0` 门 + Init 已在 `highlight.pas:123-137`，生产接线）。
