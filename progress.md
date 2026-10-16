@@ -825,5 +825,5 @@
   - 三仓对照（R25 增量）：借 grok fsync 纪律 + offload 完成续接 + per-path 串行化思想（取整作业单飞更严）；拒 codex 同步 `fs::write` / opencode 非原子无 fsync；三家均无去抖（我们亦不引入）。
   - 遗留：512KiB–1MiB 高亮帽带裁决（g3c）；core 分支 5 提交待 landing（t-coreland）。
 - 文档同步：见上「改动」文档四条；`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide/` 零命中（无编辑器保存面描述）→ 无需更新；`docs/plans/tui-allowlist.md` 无需动（`TLoopSaveJob` 寄宿已列白的 `loop.services`，无新模块）。
-- 提交：app 本轮提交见下（提交后补号）。
+- 提交：app 本轮提交 `ec24c496`（13 文件 868+/108−；src 4 + tests 3 + probe 1 + 文档 5）。
 - 下一步：**g3c 高亮帽带**（512KiB–1MiB 带裁决 + 实测，三仓对照 grok 2MiB）→ g4 真链基准与阈值 → T4/T7 → T5/T8 → 九步验收。
