@@ -818,8 +818,8 @@
   - 红→绿：改异步前旧同步腿先红（`save called once: expected: 1 / actual: 0`）→ 异步语义改写后绿。
   - `build/bin/test_editor`：**33 passed / 0 failed / 0 skipped**（含两新腿；quit 排空腿 30ms 注入；真盘腿两轮 250 000B 覆写 + `FileSaveFinishes=2`）。
   - `build/bin/test_loop`：**93 passed / 0 failed / 0 skipped**（新仲裁腿）。
-  - `make test-tui`（全量）：**31 套件 1006/0/0 rc=0**（日志 `{SCRATCH}/logs/r25-test-tui.log`；R23 基线 1003 → +3 腿）。
-  - 探针 `e2t1_editor_perf_probe`：**RESULT: PASS (0 fails)**（`{SCRATCH}/e2t1-probe-r25.log`）——②a 入队 p50 **0.033ms**/max 0.214ms（10k/243 804B 面，注入 24ms 写面时延）、入队后帧 p50 0.830ms、在飞最差帧 max 0.083ms、交付墙钟 p50 24.239ms ≥ 注入；②b 16B 小面入队 p50 0.035ms（尺寸无关）；③b 前形态基线 p50 6.768ms → TUI 侧 ≈205×；③c tmpfs 0.147ms；③d 真盘全链：243 781B 文本 / 入队 0.035ms / 排空墙钟 6.721ms / 2 573 在飞拍 / 最差在飞拍 0.062ms / 磁盘字节 = buffer 文本 / 写路径 = 真盘面路径；④ 泵拍 p50 0.001ms。
+  - `make test-tui`（全量）：**31 套件 1006/0/0 rc=0**（日志 `build/logs/r25-test-tui.log`；R23 基线 1003 → +3 腿）。
+  - 探针 `e2t1_editor_perf_probe`：**RESULT: PASS (0 fails)**（`build/logs/e2t1-editor-r25.log`）——②a 入队 p50 **0.033ms**/max 0.214ms（10k/243 804B 面，注入 24ms 写面时延）、入队后帧 p50 0.830ms、在飞最差帧 max 0.083ms、交付墙钟 p50 24.239ms ≥ 注入；②b 16B 小面入队 p50 0.035ms（尺寸无关）；③b 前形态基线 p50 6.768ms → TUI 侧 ≈205×；③c tmpfs 0.147ms；③d 真盘全链：243 781B 文本 / 入队 0.035ms / 排空墙钟 6.721ms / 2 573 在飞拍 / 最差在飞拍 0.062ms / 磁盘字节 = buffer 文本 / 写路径 = 真盘面路径；④ 泵拍 p50 0.001ms。
 - 结论：
   - T2 尾项闭合：写盘（fsync 支配）完全移出 TUI 线程；TUI 侧每存 = 一次快照 + 派发（p50 0.033ms）+ 每拍非阻塞 Poll；保存语义/生命周期/note 逐字节不变；单飞给显式提示不静默丢；quit/析构排空不丢在飞保存；仲裁在飞并入 16ms 档（交付一回回落）。
   - 三仓对照（R25 增量）：借 grok fsync 纪律 + offload 完成续接 + per-path 串行化思想（取整作业单飞更严）；拒 codex 同步 `fs::write` / opencode 非原子无 fsync；三家均无去抖（我们亦不引入）。
