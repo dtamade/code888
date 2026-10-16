@@ -9134,6 +9134,44 @@ git status --short && git worktree list
 - 兼容迁移：行为等价（全文语义不变，只换实现）；旧门测零改（只加腿）。
 - 完成标准 A2：等价全绿 + 三行阈值落盘 + `bench-check` 绿（旧阈零改）+ `grep -rn "NotifyInsert\|NotifyDelete" src/code888.tui.editor.highlight.pas` 命中。
 
+#### T2 裁决（W2a，落码前实测，2026-10-16）
+
+证据：`build/logs/w2a-hotpath-baseline2.log`（探针 `probes/w2a_hotpath_probe.lpr`，`make w2a-hotpath-probe`；三档夹具 2kL/48 180B、10kL/243 780B、10kL/963 780B；视口 200×60；真装配 `TuiSession` + `Sess.Render`；负载留痕 13.8–14.9；p50 单位 ms）。
+
+| 编号 | 现象 | 2k/48KB | 10k/244KB | 10k/964KB | 归因锚 |
+| --- | --- | --- | --- | --- | --- |
+| P1 | 光标行换算单次（`CursorRow`@光标末尾） | 9.627 | 37.926 | 148.384 | core `input_editor.pas:468-490` 逐字节 `EditorGraphemeAt`（`GraphemeNext`+`UTF8Decode` 双解码/字节），O(光标) |
+| P5 | 同帧调用次数（末帧实付） | 25.558 | 117.863 | 458.202 | 每帧 ≥3 次：`session.editor.pas:353` + `:354 CursorScreenPos` + `filestate:FollowCursor` |
+| P2 | 每键高亮欠账排空（现状） | 25.669/32 拍 | 135.974/157 拍 | 6.497/1 拍 | `filestate:697 SetLines→Invalidate(0)` + `loop.pas:1197` 前沿每次 +64 行分片；拍数=⌈行数/64⌉ |
+| P3 | 帧内全文重切分行表 | 1.092（D1 0.332） | 2.496（D1 1.608） | 6.503（D1 5.298） | `filestate:475-477 EditorSplitLines`（n 次字符串分配） |
+| P4 | 编辑后欠账首拍延迟 | — | ≤2000 | ≤2000 | `loop.pas:1214` 仲裁只喂 `HighlightActive`（=前沿<末行）；编辑后 Resync 未跑前沿仍陈旧→空闲闸 2000ms（`CODE888_TUI_VERSION:172`） |
+| P6 | 撤销驻留字节无帽 | [未验证] | [未验证] | [未验证] | core `input_editor.pas:631-648` 快照=整串引用共享（时间 O(1)），`UNDO_MAX=100` 只限深度；1MiB 文件 100 步上限≈100MiB |
+| — | 逐键 apply（含 PushUndo） | 0.016 | 0.187 | 0.764 | 现状非瓶颈（裸 core `HandleKey` 0.005/0.145/0.799） |
+| — | 分量：`SetLines` / `NotifyInsert+Delete` / 增量失效收敛 | 0.005/0.017/0.328 | 0.032/0.056/0.374 | 0.031/0.056/0.786 | D2/D5c/D5b：局部化路线的实测成本上界 |
+
+裁决（三选一，实测定分支；不预断→实测定）：
+
+1. **行存 A（gap-buffer+行首索引）与 B（piece-table）皆不采纳**，改判 **C = 保留 core 平串为唯一内容源 + 派生层增量/零拷贝**。理由全为实测：内容存取不是热点（逐键 apply 0.187ms@244KB、0.799ms@963KB；`Notify*` 0.056ms；`SetLines` 0.032ms，合计 < 1ms，为 P1 单次 37.9ms 的 1/40）；两案均引入第二内容源，须与 core `FText` 双向同步与失效，违反单源；三家对照仓无一家用 rope/piece-table/gap-buffer（见下「三仓复核」）。P1/P2/P3/P5 四项痛点在 C 下各有直达修法，A/B 对四项均无收益。
+2. **undo 不做差分**：实测时间侧已达 O(1)（`PushUndo` 引用共享，`UNDO_MAX=100` 环形淘汰；门测 `TestUndoBatching/Cap` 等价腿保持）。计划中「拒绝整串快照长期态」的真实缺口是**驻留字节无帽**（P6）：改判为 core 加**字节预算**（超限按最旧淘汰，保底深度），语义与门测等价、实现量与风险远小于区间差分。P6 先补测（探针 D6：1MiB 内容 100 步后的堆增量），再落帽。
+3. **高亮升级两态分流**（取代「每键全文重清」）：编辑路径经 `NotifyInsert/NotifyDelete + Invalidate(脏行)` 局部失效（A2 的 grep 判据落点）+ 前沿一次跳满的条件是**文档域真净**（core 新增 `IsCleanTo` 查询，取代 `UpgradeToLine` 的 O(k) `GetTokens` 计数环）；冷开/状态翻转（块注释未闭合等真扩散）仍按 64 行分片、可见窗优先。实测依据：状态稳定短路下局部失效收敛 0.374ms@244KB、0.786ms@964KB，而现状 157 拍 = 拍数×帧开销（157×0.86≈135ms），即成本在「拍数」不在「分词」。
+4. **行表零拷贝**（P3 修法）：`TEditorFile` 行表由「n 个字符串」改为「单串 + 行首偏移数组」，`LineText(i)` 按需 `Copy`（每帧仅可见 ~60 行）；高亮面加性新增 `SetSource(AText, AStarts)`，`GetLine` 直接给出指向源串的指针（零拷贝零分配）。D1 5.298ms@964KB 由「扫描一次 + 无分配」替代。
+5. **节拍**（P4）：仲裁加性并入「内容欠账」（`ContentDirty`），与前端沿欠账并列喂 16ms 档；欠账即快拍，清完回落。判据：编辑后首拍 ≤ 1 帧节拍（16ms），不再受 2000ms 空闲闸支配。
+
+修法分工与落点（core 反哺须开 core worktree，AGENTS.md §7）：
+
+| 层 | 改动 | 落点 |
+| --- | --- | --- |
+| core | `CursorRowCol` 廉价化：行号=前缀纯字节 `#10` 计数（不再逐字节解码），列=grapheme 累计只覆盖当前行；`CursorRow`/`CursorScreenPos`/`NotifySyntaxEdit` 复用 | `input_editor.pas:468-490` 等 6 处调用点 |
+| core | 加性 `IInputEditor.CaretByte: Integer`（O(1) 取 `FCurByte`）与 `CursorRowCol(out Row, Col)`（一次走查出两值） | `input_editor.pas:75,200` 接口族 |
+| core | 加性 `TSyntaxDoc.IsCleanTo(ALine): Boolean`（`FDirtyFrom` 查询），供前沿跳满判据 | `widget.syntax.pas:91-94` 接口族 |
+| core | P6 撤销字节预算（先补测后落） | `input_editor.pas:631-648` + `UNDO_MAX` 邻域 |
+| app | 光标行记忆（按 `CaretByte`+世代缓存，每帧 0 次走查、每次编辑 1 次）+ 去重（`:353/:354` 合一） | `filestate.pas` / `session.editor.pas:349-356` |
+| app | 局部失效 + 前沿跳满 + 分片保留 | `editor.highlight.pas:230-274`、`filestate.pas:686-707`、`loop.pas:1184-1204` |
+| app | 行表单串+行首索引 + `SetSource` 零拷贝 | `filestate.pas:268-292,474-500`、`editor.highlight.pas:212-241` |
+| app | 仲裁并入内容欠账 | `loop.pas:1214-1220` |
+
+验收（新增腿必须红→绿，旧等价腿零改）：`probes/w2a_hotpath_probe.lpr` 的 13 条 TARGET（现状 13 红/0 struct 失败）全绿，重点 4 条：每键合计 p50 ≤16ms @10k、排空 p50 ≤16ms、排空拍数 p50 ≤2、比例（10k/2k）≤200%；另加 D6 撤销驻留字节腿。风险与回退：core 三处为「纯替换 + 加性」，旧调用逐字节兼容；app 行表改形保留 `LineText/LineCount` 旧签名，高亮面只增 `SetSource`，任一腿红即回退该文件。
+
 ### T3 高亮正确性（P6，P0）
 - 方案：yaml 错位裁决（改 `lgYaml` 映射或书面留痕为何用 Toml，门测钉死）；一期矩阵冻结 diff/shell/json/yaml/toml/pascal/python/markdown-fence；跨行块内保/跨块不保（codex hunk 策略 Pascal 重述）；双帽 + 行帽超限回落首屏纯文本不升级；五校验 stale 丢弃（`JobId<>0` 门 + Init 已在 `highlight.pas:123-137`，生产接线）。
 - 范围：`editor.highlight.pas:99-132` 装配/校验 + `syntax.pas:44-50` 检测单源保留 + `test_syntax` 围栏/跨行块内/超限回落扩展；新语言不自写上色（core 反哺排队）。

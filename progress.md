@@ -696,3 +696,31 @@
 - 结论：合入完成，主工作区扩大验证全绿；兄弟 worktree 零影响；游离头风险解除（提交经 `main` 可达）。
 - 提交：本记录 `4b5a39de`；合入线头 `970e69f2`（含 `4faebf99` core 跟随口径切换 / `6643039c`、`970e69f2` 收尾补号）。
 - 下一步：E-EDITOR2 W1a T1 装配收口（书面裁决写入路径 A/B 与 render 消费分支 A/B → port/装配 → render 消费 → loop 泵 → 装配腿 + 只读回归 → L1 门）。
+
+## R20 E-EDITOR2 W1a T1 装配收口（编辑态机 + 会话编辑子面 + loop 泵 + render 消费；用户指令「按你建议做 开始」）
+
+- 时间：开始 2026-10-16 08:21（首个改动文件 `src/code888.tui.port.pas` 08:21:50），实现 08:21–12:59，验证 12:46–13:11，代码提交 13:11，收官记录 13:xx（本机 CST=UTC+8）
+- 目标：按已批准波序做 T1 装配收口 —— 书面裁决（写入路径 A/B、render 消费分支 A/B）→ port/装配实现 → render 消费 → loop Tick 泵 → 装配腿 + 只读回归 → L1 门；验收冻结在 `docs/tui/CONTRACT.md` §E1.7（纯面腿 + `TFakeRuntimePort` 装配腿、A1 grep 判据、性能「10k 行首屏 ≤16ms + 保存不卡帧」、四门绿）。
+- 改动（`d8cabb01`，25 文件 3424+/43−）：
+  - 新单元 `src/code888.tui.editor.filestate.pas`（S2 域纯态机 751 行：开面判型/文本归一/分列/页顶跟随/键盘判定/保存生命周期/高亮队列泵；零 I/O、零线程、零 app 域依赖）。
+  - 新单元 `src/code888.tui.session.editor.pas`（会话编辑子面 `TEditorPageCtl` 386 行：verdict 门 → 归一 → 分列 → 语言探测 → 渲染/按键映射到 effect）。
+  - 窄口三件：`IWorkspacePort.ReadFileText`、`IRunPort.FileSave`、`IRunPort.ExternalEditRun`（`src/code888.tui.port.pas`）+ 桥实现（`src/code888.tui.runtimeport.pas` +289：`WriteAtomic` 原子写、探路径、argv 解析）。
+  - `src/code888.tui.loop.pas`（+117）：effect 分派三分支（fail-closed 缺窄口注记）+ `OnTick` 高亮泵（提交→取件→五校→切片推进，切片 pin `CODE888_TUI_EDIT_HIGHLIGHT_SLICE=64`）。
+  - `src/code888.tui.render.pas`（+58）：`kTuiEditorTokenCap=256` 栈帽 + `UpgradeTokens` 消费（render.pas:386）。
+  - 装配接线：`src/code888.tui.session.pas`（+199，`ApplyEvent` 先询编辑面 `KeyOp`）、`src/code888.tui.app.pas`、`src/code888.tui.filepane.pas`（预览→激活出 `efFileOpen`）、`src/code888.tui.loop.services.pas`、`src/code888.tui.session.filepane.pas`、`src/code888.version.pas`（切片 pin）。
+  - 测试：`tests/tui/test_editor.lpr`（+700，12 新腿 = 纯面 10 + 装配腿 + 无窄口 fail-closed 腿）、`tests/tui/tuitest.fakeport.pas`（+92 `TFakeRuntimePort`）、`tests/version/test_version.lpr`（切片 pin 腿）。
+  - 探针：`probes/e2t1_editor_perf_probe.lpr`（453 行，四段实测：① 真装配链 Enter → `efFileOpen` → 窄口读 → 建面 → 全帧；② 保存 effect + 保存后帧；③ 真盘原子写（含 tmpfs 同码路对照）；④ 泵节拍与前沿推进）。
+  - 文档：`docs/tui/CONTRACT.md`（+269：§E1.3 单元更名/页顶单源注、§E1.5 编辑子面、§E1.6 保存时延归属实测、§E1.7 验收冻结）、`docs/remediation.md`（§E2-6 收口 + §E2-A 修正）、`docs/module-registry.md`/`docs/nextpas-core-bridge.md` §4（tui 行簇同步）、`scripts/check-modules.sh` + `docs/plans/tui-allowlist.md`（filestate 入 feature 家族）、`docs/version/*`。
+- 验证（通过数/失败数/跳过数）：
+  - **L1 门**：`make test-tui` → **31 套件 1001 通过 / 0 失败 / 0 跳过，`TUI_GATE_RC=0`**（含 `test_editor` 29/0/0）；`make check-modules` rc=0；`make check-duplication` rc=0；`make docs-check` rc=0（相对链接 OK + gen-test-count PASS）。
+  - **只读回归**：`test_loop` 92/0/0、`test_session` 234/0/0、`test_input` 15/0/0（日志 `build/logs/e2t1-regression.log`）。
+  - **性能探针**（`build/logs/e2t1-perf.log`）RESULT PASS (0 fails)：① 10k 行/243780 字节冷开首屏 7.073ms、合计 p50 5.507ms（预算 16ms；开面 p50 4.663ms + 首帧 p50 0.886ms）；② 保存 effect TUI 侧 p50 0.001ms、保存后帧 p50 2.818ms；② 泵节拍 p50 0.024ms（max 0.556ms），前沿 −1 → 1535 / 24 拍；③a 纯盘写 243KB p50 8.124ms（max 31.031ms）、③b 合成 p50 9.644ms（max 20.542ms）、③c 同码路 tmpfs p50 0.310ms。
+  - **A1 grep 判据命中**：`src/code888.tui.render.pas:386`（`UpgradeTokens`）+ `src/code888.tui.loop.pas:1191`（`HighlightQueueSubmit`）。
+  - **主工作区扩大验证**（`/home/dtamade/projects/code888`，ff-only 合入后）：`make FULL=1 test` → PENDING_MAIN_FULL（日志 `build/logs/r20-main-full.log`）。
+- 结论：
+  - T1 装配收口达成：编辑面从 pane 路由 → effect → 窄口 → 会话编辑子面 → 帧消费 → 高亮泵全链闭环；书面裁决落 CONTRACT（含 §4.2 悬垂指针裁决：指针解引用有效、文本零变更）。
+  - 诚实发现（性能归属）：真盘保存同步在 TUI 线程（`WriteAtomic`），243KB 于盘背目录 p50 8–10ms、尾 max 20–31ms，偶发保存可越过单帧 16ms 预算；TUI 侧工作量 µs 级、窄口内单次写入、泵从不等待 → 满足契约 §E1.6 字面定义，记账 T2 保存异步化。探针自带 max ≤ 2× 预算容差为自选离群宽限（须披露）。
+  - core 零改动（检出 `2569a31c68`，含非本轮的日旧 WIP `core/src/nextpas.core.tui.canvas.docstore.pas`）；core 反哺项 E2-T1-1（`SplitCommandLine` 私有）以桥侧 `BridgeSplitCommandLine` 过渡，入队。
+- 提交：`d8cabb01`（`feat(tui): E-EDITOR2 W1a T1 装配收口（编辑态机 + 会话编辑子面 + loop 泵 + render 消费）`）；已 ff-only 合入主分支 `main`（`main` = `d8cabb01`）。
+- 证据归档：`build/logs/e2t1-perf.log`、`e2t1-test-tui.log`、`e2t1-regression.log`、`r20-main-full.log`（`build/` 在 .gitignore 内，本机留存）。
+- 下一步：T2 热路径（含保存异步化）→ T4/T5/T7 → T8 → 九步验收（按 `docs/remediation.md` §E2-6 波序）。
