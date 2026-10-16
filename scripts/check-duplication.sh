@@ -549,9 +549,19 @@ if [ -f "$SRC/code888.tools.lsp.codec.pas" ]; then
     echo "DRIFT: code888.tools.lsp.codec.pas 64MB 帧帽改动（X8-T7 差值冻结，改上限先改门测）"
     fail=1
   fi
-  for s in "lsp: bad response json" "lsp: id mismatch" "lsp: no result"; do
-    if ! strip "$SRC/code888.tools.lsp.codec.pas" | grep -qF "$s"; then
-      echo "DRIFT: code888.tools.lsp.codec.pas 组包错串丢失 $s（X8-T7）"
+  # 组包错串三件为单源环（合流后形：叶常量 `kLspPrefix = 'lsp: '` + LspText 转调；
+  # 有效值与旧字面 `lsp: <what>` 逐字等价）。改环、改前缀或逐件丢失即红。
+  if ! strip "$SRC/code888.tools.lsp.codec.pas" | grep -qF "kLspPrefix = 'lsp: '"; then
+    echo "DRIFT: code888.tools.lsp.codec.pas 缺 kLspPrefix 单源环（X8-T7 组包错串三件）"
+    fail=1
+  fi
+  if ! strip "$SRC/code888.tools.lsp.codec.pas" | grep -qF 'function LspText(const AWhat: string): string;'; then
+    echo "DRIFT: code888.tools.lsp.codec.pas 缺 LspText 单源转调（X8-T7 组包错串三件）"
+    fail=1
+  fi
+  for s in "bad response json" "id mismatch" "no result"; do
+    if ! strip "$SRC/code888.tools.lsp.codec.pas" | grep -qF "LspText('$s')"; then
+      echo "DRIFT: code888.tools.lsp.codec.pas 组包错串丢失 LspText('$s')（X8-T7；有效值 lsp: $s）"
       fail=1
     fi
   done
