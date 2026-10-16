@@ -42,6 +42,8 @@ K11 补充：`runtime.workflow` 登记为 L3（编排子域），`layer()` 仍�
 - `PROTOCOL-DEP`：`code888.protocol` 任何出站依赖即红。
 - `RTL-LEAK`：`Classes/SysUtils/Math/StrUtils/DateUtils/Process` 进 `uses` 即红。
 - `CORE-DEP`：`nextpas.core.*` 越权（http 仅 provider 等，见脚本 `core_denied()`）。
+- `T7-RTL-CALL`（T7 新增，零容忍）：`System.<折叠/转换>`（`LowerCase/UpperCase/IntToHex/IntToHexLower/Trim*`）限定直调即红；改走 `nextpas.core.text.conv` 门面（ASCII-only、locale 无关；差分证据 `probes/t7_system_fold_probe.lpr`）。
+- `T7-RTL-CALL-GROWTH`（T7 新增）：其余非内建裸 `System.*`（`Delete/Str/UpCase` 等）冻结只减不增（脚本 `T7_BARE_MAX=33`；`Length/SetLength/Copy/Pos/High/Low/Ord/Move/Round` 固有内建豁免）。
 
 ## 3. 裁决：promptlib 归表层
 

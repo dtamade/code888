@@ -138,6 +138,20 @@ begin
   CheckTrue(F[1].Kind = tkKeyword, 'end stays keyword on closer line');
 end;
 
+{ T7 收敛差分腿：围栏/工具名折叠走 core.text.conv（ASCII-only、locale 无关），
+  MiXeD 大小写仍按原语义归类；长 s U+017F 不折成 's'——若被替换为完全
+  折叠（ſ→s 使 'bash' 成立，如 UTF8CaseFold）或恒等替换，本腿即红。 }
+procedure TestFoldConvergence;
+begin
+  CheckTrue(DetectFenceLanguage('```PYTHON') = lgPython, 'upper fence folds');
+  CheckTrue(DetectFenceLanguage('```PyThOn  ') = lgPython, 'mixed fence folds');
+  CheckTrue(DetectLanguageByTool('READ', 'Page.JSON') = lgJSON,
+    'mixed tool/file folds');
+  CheckTrue(DetectLanguageByTool('BASH', '') = lgShell, 'upper tool folds');
+  CheckTrue(DetectFenceLanguage('```ba' + #$C5#$BF + 'h') = lgNone,
+    'long s U+017F stays unfolded (ASCII-only, not casefold)');
+end;
+
 { 拼接：token 区间不重叠且覆盖全文 }
 procedure TestCoverage;
 var
@@ -167,6 +181,7 @@ begin
   T.Test('toml tokens + yaml rule boundary', @TestToml);
   T.Test('first paint line stateless', @TestLineStateless);
   T.Test('token coverage', @TestCoverage);
+  T.Test('fold convergence (T7 ASCII-only)', @TestFoldConvergence);
 
   if not T.Run then
     Halt(1);

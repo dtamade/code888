@@ -21,6 +21,7 @@ unit code888.promptlib;
 interface
 
 uses
+  nextpas.core.text.conv,
   nextpas.core.text.utf8,
   code888.tools.skill;
 
@@ -205,20 +206,23 @@ end;
 
 { ── 匹配 ────────────────────────────────────────────────────────────────── }
 
+{ 折叠经 core.text.conv（ASCII-only、locale 无关）：关键词含 CJK/日文
+  （UTF-8 多字节）与用户输入混排，非 ASCII 字节原样保留 —— 大小写不敏感
+  只作用于 ASCII，与旧 RTL 口径逐字节一致（探针 probes/t7_system_fold_probe.lpr）。 }
 function TuiPromptIsSubstr(const AFilter, AKeyword: string): Boolean;
 begin
-  Result := (System.Pos(System.LowerCase(AFilter),
-    System.LowerCase(AKeyword)) > 0) or
-    (System.Pos(System.LowerCase(AKeyword),
-    System.LowerCase(AFilter)) > 0);
+  Result := (System.Pos(LowerCase(AFilter),
+    LowerCase(AKeyword)) > 0) or
+    (System.Pos(LowerCase(AKeyword),
+    LowerCase(AFilter)) > 0);
 end;
 
 function TuiPromptIsPrefix(const AFilter, AKeyword: string): Boolean;
 begin
-  Result := (System.Pos(System.LowerCase(AFilter),
-    System.LowerCase(AKeyword)) = 1) or
-    (System.Pos(System.LowerCase(AKeyword),
-    System.LowerCase(AFilter)) = 1);
+  Result := (System.Pos(LowerCase(AFilter),
+    LowerCase(AKeyword)) = 1) or
+    (System.Pos(LowerCase(AKeyword),
+    LowerCase(AFilter)) = 1);
 end;
 
 { UTF-8 字符计数（仅数前导字节；ASCII + 多字节均 +1） }

@@ -662,8 +662,10 @@ var
   NFilter: string;
   LPrefixHits: Integer;
 begin
-  { t06：filter 一次规范化并缓存复用两腿（旧逐候选两次 LowerCase，见 P3） }
-  NFilter := System.LowerCase(AFilter);
+  { t06：filter 一次规范化并缓存复用两腿（旧逐候选两次 LowerCase，见 P3）；
+    折叠经 core.text.conv（ASCII-only、locale 无关）——filter 与候选路径可含
+    非 ASCII 字节，均原样保留，匹配逐字节确定（探针 probes/t7_system_fold_probe.lpr）。 }
+  NFilter := LowerCase(AFilter);
   TuiCompletionPathPrefix(NFilter, ADirs, AOut, ACount, LPrefixHits);
   { 同步语义 = 防抖已决：前缀零命中即跑子串兜底（交互击键流由 Throttled 仲裁） }
   if LPrefixHits > 0 then
@@ -682,7 +684,7 @@ var
   LI: Integer;
   LPrefixHits: Integer;
 begin
-  NFilter := System.LowerCase(TuiFileFilterBase(AFilter));
+  NFilter := LowerCase(TuiFileFilterBase(AFilter));
   LPrefixHits := 0;
   for LI := 0 to System.Length(AFiles) - 1 do
   begin
@@ -744,7 +746,7 @@ begin
   Result := nil;
   { 输出槽 64：与 TuiCompletionBuild 同契约（截断保序：前缀腿在前） }
   SetLength(Result, 64);
-  NFilter := System.LowerCase(AFilter);
+  NFilter := LowerCase(AFilter);
   TuiCompletionPathPrefix(NFilter, ADirs, Result, LCount, LPrefixHits);
   if TuiCompletionSubstringReady(LPrefixHits, ALastKeyMs, ANowMs) then
     TuiCompletionPathSubstring(NFilter, ADirs, Result, LCount);

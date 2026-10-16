@@ -834,4 +834,57 @@ fi
 if [ "$fail" -eq 0 ]; then
   echo "check-modules: pool wiring single-source (registry + TUI exempt + subagent default-via-registry)"
 fi
+
+# T7 结构卫生：裸 `System.*` 限定直调收敛（设计公约 §0.2 禁 RTL；规则 3 RTL-LEAK
+# 只拦 uses 单元名，拦不住 `System.LowerCase(...)` 这类限定直调，故补本规则）。
+# 判定：先剔字符串字面量，再逐行剥 { } / (* *) / // 注释，命中 `System.<Ident>(` 即算。
+#   (a) 折叠/转换族（LowerCase/UpperCase/IntToHex/IntToHexLower/Trim/TrimLeft/
+#       TrimRight）在 src 零容忍 —— 一律经 `nextpas.core.text.conv` 门面
+#       （ASCII-only、locale 无关；非 ASCII 字节原样保留，差分证据见
+#       probes/t7_system_fold_probe.lpr：256 单字节 + 65536 字节对零差分）。
+#   (b) 其余非内建裸调（Delete/Str/UpCase/…）存量冻结只减不增（上限 T7_BARE_MAX）：
+#       新增即红，同走 core 门面。编译器固有内建（Length/Copy/SetLength/Pos/High/
+#       Low/Ord/Move/Round）按设计公约 §0.2 豁免行不计（System 无 UpperCase/Trim/
+#       IntToHex —— 三者在 SysUtils，本仓禁 SysUtils，故只会以门面形出现）。
+T7_BARE_MAX=33
+t7_bare_system() {
+  for f in "$SRC"/*.pas; do
+    sed "s/'[^']*'//g" "$f" | awk -v u="$(basename "$f" .pas)" '
+      BEGIN { c=0 }
+      {
+        s=$0
+        while (1) {
+          if (c == 1) { e=index(s, "}");  if (e == 0) { s=""; break } s=substr(s, e+1); c=0; continue }
+          if (c == 2) { e=index(s, "*)"); if (e == 0) { s=""; break } s=substr(s, e+2); c=0; continue }
+          i=index(s, "{"); k=index(s, "(*"); j=index(s, "//"); b=i
+          if (k > 0 && (b == 0 || k < b)) b=k
+          if (j > 0 && (b == 0 || j < b)) b=j
+          if (b == 0) break
+          if (b == j) { s=substr(s, 1, j-1); break }
+          if (b == k) { e=index(substr(s, k+2), "*)"); if (e == 0) { s=substr(s, 1, k-1); c=2; break } s=substr(s, 1, k-1) substr(s, k+e+2); continue }
+          e=index(substr(s, i+1), "}"); if (e == 0) { s=substr(s, 1, i-1); c=1; break } s=substr(s, 1, i-1) substr(s, i+e+1)
+        }
+        while (match(s, /System\.[A-Za-z_][A-Za-z0-9_]*\(/)) {
+          print "src/" u ":" FNR ": " substr(s, RSTART, RLENGTH)
+          s=substr(s, RSTART+RLENGTH)
+        }
+      }'
+  done
+}
+t7_bare_all=$(t7_bare_system)
+t7_family_hits=$(printf '%s\n' "$t7_bare_all" | grep -E 'System\.(LowerCase|UpperCase|IntToHex|IntToHexLower|Trim|TrimLeft|TrimRight)\(' | head -5)
+if [ -n "$t7_family_hits" ]; then
+  printf '%s\n' "$t7_family_hits" | while IFS= read -r line; do
+    echo "T7-RTL-CALL: $line（裸 System 折叠/转换直调；改走 nextpas.core.text.conv 门面，ASCII-only、locale 无关、与旧 RTL 逐字节一致）"
+  done
+  fail=1
+fi
+t7_bare_n=$(printf '%s\n' "$t7_bare_all" | grep -vE 'System\.(LowerCase|UpperCase|IntToHex|IntToHexLower|Trim|TrimLeft|TrimRight)\(|System\.(Length|SetLength|Copy|Pos|High|Low|Ord|Move|Round)\(' | grep -c .)
+if [ "$t7_bare_n" -gt "$T7_BARE_MAX" ]; then
+  echo "T7-RTL-CALL-GROWTH: src 非内建裸 System.* 直调 $t7_bare_n 处 > 冻结上限 $T7_BARE_MAX（存量只减不增；新增改走 core 门面）"
+  fail=1
+fi
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= $T7_BARE_MAX)"
+fi
 exit "$fail"
