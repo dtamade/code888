@@ -716,7 +716,7 @@
   - **只读回归**：`test_loop` 92/0/0、`test_session` 234/0/0、`test_input` 15/0/0（日志 `build/logs/e2t1-regression.log`）。
   - **性能探针**（`build/logs/e2t1-perf.log`）RESULT PASS (0 fails)：① 10k 行/243780 字节冷开首屏 7.073ms、合计 p50 5.507ms（预算 16ms；开面 p50 4.663ms + 首帧 p50 0.886ms）；② 保存 effect TUI 侧 p50 0.001ms、保存后帧 p50 2.818ms；② 泵节拍 p50 0.024ms（max 0.556ms），前沿 −1 → 1535 / 24 拍；③a 纯盘写 243KB p50 8.124ms（max 31.031ms）、③b 合成 p50 9.644ms（max 20.542ms）、③c 同码路 tmpfs p50 0.310ms。
   - **A1 grep 判据命中**：`src/code888.tui.render.pas:386`（`UpgradeTokens`）+ `src/code888.tui.loop.pas:1191`（`HighlightQueueSubmit`）。
-  - **主工作区扩大验证**（`/home/dtamade/projects/code888`，ff-only 合入后）：`make FULL=1 test` → PENDING_MAIN_FULL（日志 `build/logs/r20-main-full.log`）。
+  - **主工作区扩大验证**（`/home/dtamade/projects/code888`，ff-only 合入后）：R20 首次运行中途被打断（`build/logs/r20-main-full.log` 无 rc 标记），R20 记录里的 `PENDING_MAIN_FULL` 已由 **R21 复测**结清：`make FULL=1 NEXTPAS_CORE=<core main `0c02f6ba` 只读导出树>/core test` → **`MAIN_FULL_RC=0`：67 腿 3061 通过 / 0 失败 / 6 跳过**，内嵌 `gen-test-count: PASS`（`light_binaries=67 / ttest_entries=3038`），`check-modules`/`check-duplication`/`docs-check`/`check-core`/`check-core-negatives` 全过；留痕 app=`1d8bb9ce`、core 记录 rev `865e00673d`（导出树无 git 元数据，检出 rev=none，见日志头「honest note」）、`nproc=44`、`load=7.34`、`fpc=3.3.1`、`tmux=3.5a`（日志 `build/logs/main-full-r21.log`）。
 - 结论：
   - T1 装配收口达成：编辑面从 pane 路由 → effect → 窄口 → 会话编辑子面 → 帧消费 → 高亮泵全链闭环；书面裁决落 CONTRACT（含 §4.2 悬垂指针裁决：指针解引用有效、文本零变更）。
   - 诚实发现（性能归属）：真盘保存同步在 TUI 线程（`WriteAtomic`），243KB 于盘背目录 p50 8–10ms、尾 max 20–31ms，偶发保存可越过单帧 16ms 预算；TUI 侧工作量 µs 级、窄口内单次写入、泵从不等待 → 满足契约 §E1.6 字面定义，记账 T2 保存异步化。探针自带 max ≤ 2× 预算容差为自选离群宽限（须披露）。
@@ -724,3 +724,27 @@
 - 提交：`d8cabb01`（`feat(tui): E-EDITOR2 W1a T1 装配收口（编辑态机 + 会话编辑子面 + loop 泵 + render 消费）`）；已 ff-only 合入主分支 `main`（`main` = `d8cabb01`）。
 - 证据归档：`build/logs/e2t1-perf.log`、`e2t1-test-tui.log`、`e2t1-regression.log`、`r20-main-full.log`（`build/` 在 .gitignore 内，本机留存）。
 - 下一步：T2 热路径（含保存异步化）→ T4/T5/T7 → T8 → 九步验收（按 `docs/remediation.md` §E2-6 波序）。
+
+## R22 W2a 热路径 core 地基（改动漏斗 + 精确跨度 + 整篇作废 + 越界读修复）
+
+- 时间：开始 2026-10-16 15:04（core worktree `task/code888-w2a-hotpath-20261016`，基线 `nextpas.core` `2569a31c68`；落码前基线探针 `build/logs/w2a-hotpath-baseline2.log` 14:57），实现 15:04–18:40，红→绿取证 16:43–18:55，提交 17:00 / 17:54 / 18:56 / 18:57，收官 19:15（本机 CST=UTC+8）
+- 目标：按 `docs/remediation.md` §T2 裁决（W2a）先把 **core 侧地基**落稳——P1/P2/P3/P4/P5 五项的修法全部以“core 廉价查询 + 精确改动跨度”为前提；本轮把三件加性 API 与唯一改动漏斗做出来并逐条红→绿，app 侧消费留 g3。
+- 改动（core worktree，4 提交）：
+  - `98bb8bbeca`：`CursorRowCol` 一次走查同时给行号与显示列（行号=纯字节 `#10` 计数，列=grapheme 累计只覆盖当前行）；`CleanLineCount` 作为“真实干净前缀”查询取代按目标行数估值的旧判据；`CursorRow`/`CursorCol`/`CursorScreenPos` 复用同一实现（旧签名逐字节兼容）。
+  - `f3a63fbd3f`：新模块 `nextpas.core.text.lineindex`——按光标行模型建索引 `LineIndexBuildEditor` + O(改动) 拼接 `LineIndexSplice`（手写向量 + 400 步差分腿）。
+  - `ce74c5c67a`：`TSyntaxDoc.ResetDoc(ACount)`——整篇文本替换（ReplaceContent/Clear/Undo/Redo、换高亮器）必须让全部缓存 token 失效：状态稳定短路只对“文本未变的后续行”成立，整文替换后会把尾巴误判干净、留旧文本着色（新腿内 hazard witness 把该边界钉住）。同提交把短路上界 `<=` 改为 `<`：`FLineTokenLen` 长度 = `FLineCount`，扫到末行时旧写法越界读 4 字节。
+  - `d350ab6689`：`input_editor` 唯一改动漏斗——所有文本改动（InsertChar/InsertNewline/DeleteBackward/DeleteForward/DeleteWord*/DeleteLine/CutSelection/DeleteSelected/DoPaste）只经 `PushUndo; CaretEditRange; ReplaceRange`；漏斗维护 ① `TEditorEditSpan`（`Gen` 仅内容变化 +1、`Offset/Removed/Inserted/RemovedLines/InsertedLines/Row` 为改动前坐标）② O(1) `LineCount`（原先每次整篇数 `#10`，Enter 上限检查是 O(文本)）③ 光标行缓存（同帧多次取行只走一次、移动只数增量段）④ 语法文档锚定跨度同步 `NotifyDelete(Row+1,…)` / `NotifyInsert(Row+1,…)` + `Invalidate(Row)`（从 `Row` 起删/插会把末行旧 token 留到锚点，整段粘贴后即旧文本着色）；Clear/ReplaceContent/Undo/Redo 走 `ReplaceWhole → ResetDoc`；CutSelection/DeleteSelected/Clear 此前不同步语法文档，现全部同步；空改动（空文本 DeleteLine、同内容 ReplaceContent）只归位光标、不动 `Gen`。
+- 验证（通过数/失败数/跳过数）：
+  - `make focused FOCUS=core/tests/nextpas.core.tui/test_tui_widget_input_editor` → **56 通过 / 0 失败 / 0 跳过**，`[HEAPTRC] OK`，`build-hygiene=pass`（日志 `build/logs/core-funnel-run6.log`）；3 条新腿=文档同步（编辑态 vs 全新编辑器逐单元格 diff 字形+前景/背景/下划线）、光标行缓存差分（含 120 步种子风暴）、EditSpan 拼接契约（含 300 步种子风暴：Gen/区间/行数/拼接重建/行号）。
+  - `… FOCUS=core/tests/nextpas.core.tui/test_tui_widget_syntax` → **41/0/0**，`[HEAPTRC] OK`（`build/logs/core-syntax-run2.log`；新腿 `TSyntaxDoc.ResetDoc`：重算调用数、收缩/扩张、hazard witness）。
+  - `… FOCUS=core/tests/nextpas.core.text.lineindex/test_lineindex` → **10/0/0**（`build/logs/core-lineindex-run1.log`）。
+  - **红**（HEAD 源码 + 新腿；EditSpan 腿临时摘除，其 API 在 HEAD 不存在）→ **54 通过 / 1 失败**：`Doc sync after mutations (W2a)` 报 `CutSelection doc sync: fg at 0,0 row 0 edited[  com ] fresh[  comment } ]`——旧代码 CutSelection 不通知语法文档（`build/logs/core-funnel-red.log`）；修复后同腿绿。
+  - **红**（`-Cr` 范围检查探针 `build/probe-w2a-syntax-rc/`，一次性）→ 修复前 `Runtime error 201 … EnsureCleanTo, line 699 of core/src/nextpas.core.tui.widget.syntax.pas`；修复后 `PROBE OK`、`0 unfreed`（`build/logs/core-syntax-rc-red.log` / `core-syntax-rc-green.log`）。
+  - **硬性对照**：53 条既有腿零改且全绿（同 run6 日志）；`Caret row cache differential` 腿红绿两侧都过——它是新缓存的**等价守卫**，非缺陷腿（诚实标注）。
+- 结论：
+  - core 侧地基达成，P1/P5 的宿主侧修法（每帧一次 `CursorRowCol`）、P2 的“文档域真净”判据（`CleanLineCount`）、P3 的行表增量/零拷贝入口（`EditSpan`）、P4 的内容欠账来源（`EditSpan.Gen`）全部就位。
+  - **与 §T2 裁决表的三处偏差（诚实记录，已回写 §T2）**：① 裁决表写 `IsCleanTo`，落地为 `CleanLineCount`（同义查询，命名贴“干净前缀长度”）；② 裁决表写加性 `CaretByte`，**不采用**——编辑器内建光标行缓存后宿主每帧只需一次 `CursorRowCol`，公开字节 getter 无消费方；③ 裁决表写“`input_editor.pas:468-490` 等 6 处调用点”，实际改动覆盖 8 处内部调用点 + 包装层。
+  - **三仓复核路径级复核（本轮补，R22 收尾）**：§T2 裁决引用的「三仓复核」已落为正文小节（codex / grok-build / opencode 逐锚点路径级复核，含 opencode「仓内无实现」诚实标注），由两个独立只读子代理核验（codex 侧 855s / 35 调用；grok-build+opencode 侧 387s / 60 调用），修正三处引用漂移：codex 光标函数在 `textarea/wrapping.rs:199-221` 而 `WrapCache` 在兄弟 `textarea.rs:169-174`；grok-build 的 1683-1688 是辅助 `wrapped_line_index_by_start`、主函数 `cursor_pos_with_state` 在 `:694`；撤销帽两侧形不同（codex 1 MiB 字节预算双帽 / grok 100 深度帽无字节帽，择优取 codex 形）。
+  - 遗留：app 侧消费（g3）未动；core 分支 4 提交**未合入 core main**（按 nextPas `AGENTS.md` §7 需 landing lane，禁止直合，待用户定夺）；`ResetDoc` 在 app 侧接线前处于“已备未用”。
+- 提交：core worktree `ce74c5c67a`、`d350ab6689`（本次）；前序 `98bb8bbeca`、`f3a63fbd3f`。本记录所属 app 分支提交见本轮收尾。
+- 下一步：g3 app 侧 W2a 消费（`editor.highlight.pas` `SetSource` 零拷贝 + `filestate` 单串行首索引 + `session.editor.pas` 每帧一次走查 + `loop.pas` 内容欠账仲裁）→ g4 实测阈值 → T4/T5/T7/T8 → 九步验收。
