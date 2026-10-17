@@ -11902,3 +11902,26 @@
 - 文档同步：本记录 + ROADMAP §8 行；`docs/nextpas-core-bridge.md` §6.10 DQ6/DQ7 状态行随 app 接线同批更新（R35 单次触碰，避免双记）；`user-guide.md` 零命中；CHANGELOG 不滚动（app 侧零对外变更）。core 侧 `docs/worktrees.md` 无 changelog 段且语义未变，无需改。
 - 提交：core 提交 `88656deb66`（+ push）；app 记录批（本行 + ROADMAP §8）。
 - 下一步：R34（landing 门 SIGPIPE 事故根治，与 R33 同批落地 origin/main）。
+
+## R34 landing 门事故根治：`git cherry | grep -q` 在 pipefail 下 SIGPIPE(141) 把 stale 误判 absorbed（core 工具链三脚本 + 回归固化）
+
+- 时间：开始 2026-10-18 04:14（worktree 建立，基线 `88656deb66`），RED/GREEN 04:51–04:57，套件收敛 05:00–05:32，提交 05:38:23，门 + 推 05:39–05:40:32。（本机 CST=UTC+8）
+- 目标：R33 landing 取证时发现的「stale 候选被误报 absorbed 且 exit 0」事故根治：先实测复现 → 修三脚本 + 回归固化 → 安全落地 origin/main（nextPas AGENTS.md#7 worktree 流程）。
+- 事故（实测复现，R33 取证链）：`git cherry <base> HEAD | grep -q '^+'` 在 `set -euo pipefail` 下，cherry 输出超管道容量（64KB）时 `grep -q` 首匹配即退，git 侧 EPIPE→SIGPIPE(141)，管道状态非零 → 判定被 `!` 翻转为「已吸收」→ 打印 `landing-candidate=absorbed` + `candidate-action=drop-from-queue` 且 **exit 0**，静默跳过 focused/diff 门测腿。触发条件：有 `+` 匹配 + behind≠0 + cherry 输出跨多个 4KB 写块；现场 = ahead 98 / behind 45 的候选（cherry 98 行、94 行 `+`）被建议丢弃。
+- 改动（core 7 文件 +152/−17；提交 `cba2fb9360`，父 `88656deb66`）：
+  - `scripts/landing-candidate-check.sh`、`scripts/landing-queue-classifier.sh`、`scripts/landing-worktree-report.sh`：cherry 输出先整体捕获，再做纯 bash 行匹配（`== +*` / `*$'\n'+*`）——无提前退出读者，SIGPIPE 面消失；cherry 本身失败时按「存在未吸收提交」保守处理。
+  - 方案取舍：`grep -c`（读到 EOF，但零匹配时 rc=1 需 `|| true` 兜底，歧义面）与临时文件中转（多一次 IO）均拒；捕获 + glob 判定最简且零子进程。
+  - 回归固化（3 测）：新增 `bulk_candidate_commits` fixture——`git fast-import` 追加 5000 个各自唯一补丁的提交（cherry 输出 ≈220KB > 64KB 管道容量；空提交与改文件两型），三测分别断言 `stale`/`replay-on-latest-base`、`ahead=5000`、`behind=1`/`2`、report summary 与 action-plan 序号（第 10 候选 `landing/stale-bulk`）。
+  - 同轮必需修复 2 处：`tests/tooling/test_compiler_uses_contract.sh` 提交模式 644→755（`tests/tooling/Makefile` 以 `./` 直执该脚本，644 使 `make test-tooling` 第 5 步即 exit 127——`origin/main` 既有缺陷，令整套件不可跑）；`tests/tooling/test_landing_candidate_check.sh` 各 fixture make 腿显式钉 `BASE_REF=main`（外层 gate 会把 `BASE_REF`（如 origin/main）导出进环境，fixture 仓只有 `main`，不钉基准即解析失败；A2 场景已复现并二分定位）。
+- 验证：
+  - RED（未改脚本）：classifier 期望 stale 实得 absorbed；candidate-check `expect_failure` 触发（absorbed rc=0）；report `summary.absorbed=3`（期望 2）且 action 3 建议丢弃 `landing/stale-bulk`。证据 `build/logs/r34-red-*.log`。
+  - GREEN（改后）：三测 rc=0；`FULL=1 make test-tooling BASE_REF=origin/main` **rc=0，28 pass / 0 fail / 2 skip**（skip 为既有 stage0 二进制缺失项），hygiene=pass。证据 `build/logs/r34-green-*.log`、`build/logs/r34-test-tooling-final.log`。
+  - 旧/新对照实验（`build/logs/r34-experiment.sh`，fast-import fixture，N=5000，空提交与改文件两型）：旧脚本 `absorbed` rc=0；新脚本 `stale` rc=1，两型一致。
+  - 门（landing-check，`BASE_REF=origin/main`，ALLOW_PATHS = 本轮 7 文件）**GATE_EXIT=0**：candidate `ahead=1 / behind=0`、7 文件全在允许面、`git diff --check` 干净、test-tooling 腿 28/0/2、hygiene pass。证据 `build/logs/r34-landing-check-gate.log`。
+  - 落地：`git push origin task/code888-r34-landing-fix-20261018:main` → **ff**（`origin/main` `88656deb66` → `cba2fb9360`，reflog `@{2026-10-18 05:40:32}: update by push`）；archive tag `archive/code888-r34-landing-fix-landed-20261018`（@ `cba2fb9360`）。
+- 三家对照：landing-candidate/landing-queue 属本仓私有工具链，codex/opencode/grok-build 无对应机制（grep 零命中；grok-build 的 `git cherry` 仅出现在 suggest 历史样例字符串 `"git cherry-pick"`）→ §0.3 对照不适用；未引入外部仓依赖。
+- 遗留（转 R36）：同类 `producer | grep -q`（pipefail 下）站点仍在 `scripts/landing-finalize.sh:71,76` 等（需 >64KB 输出才触发，本轮按「只修真实事故家族 + 可复现回归」收敛）；`scripts/build-fingerprint.sh:77` 同形但 `set -eu` 无 pipefail（管道状态取 grep）→ 已排除、非缺陷。
+- 结论：事故根治 + 回归固化 + 落地；landing 门对 stale 候选的判定不再依赖管道状态。
+- 文档同步：core `docs/worktrees.md` 无需改（absorbed/stale 语义未变，第 342 行 `landing-candidate=absorbed`/`drop-from-queue` 描述仍成立——原因记录于此）；app 侧本行 + ROADMAP §8；CHANGELOG 不滚动（工具链内部修复，无对外接口变更）。
+- 提交：core 提交 `cba2fb9360`（+ push）；app 记录批（本行 + ROADMAP §8）。
+- 下一步：R35 app 侧高亮接线（`EditorHighlighterFor` 三语言映射 + bridge DQ6/DQ7 + `NEXTPAS_CORE.rev` 刷新 + 聚焦/扩大验证 + 合 main）。
