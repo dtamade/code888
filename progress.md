@@ -946,3 +946,24 @@
 - 文档同步：见上「改动」+ `docs/remediation.md`（T5 g6 回写块 + 待执行 R30 刷新）+ 本记录。`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide.md` 零命中 → 无需更新。
 - 提交：代码批 `3e86c551`（4 文件，+190/−2）+ 记录批 `a40521a4`（3 文件，+28/−1）+ 回填批（本行）。
 - 下一步：g7 收尾（E2-4 九步 + P1..P13 矩阵 + `FULL=1 make test` 全量）→ 用户待决项清单。
+
+## R31 g7 收口：E2-4 九步最终验收 + P1..P13 → T1..T8 → A1..A8 覆盖矩阵（E-EDITOR2 收口）
+
+- 时间：开始 2026-10-17 10:14（R30 收口提交后接续，重型链后台起跑）；实测 10:16–11:03（四命令重型链 ~51min）；记录与提交 11:0x–11:4x。（本机 CST=UTC+8）
+- 目标：g7 收口 —— E2-4 九步最终验收（装配/热路径/高亮/光标文件/度量/反哺/结构/全量收尾/覆盖矩阵）+ T8 门测基准收尾（全量 `make test` / `bench-check` / `bench-tui` 重跑）。
+- 改动（记录批：3 文档；src 零改，core 零改）：
+  - `docs/remediation.md`：§E2-6 新增 R31 验收块（九步 ①–⑨ + P→T→A 覆盖矩阵表）+ 待执行行改写为「本 Plan 执行完毕」+ 附录 E2-A 两条结清（全量重跑结清；owner/paste/Notify/yaml/双写五疑点结清，双写判非双画）。
+  - `docs/plans/ROADMAP.md`：§8 新增 R31 行（四命令三数 + 静态锚 + core 零改动 + E-EDITOR2 执行完毕）。
+  - `CHANGELOG.md`：快照滚动（fresh-until 2026-10-17 + 新「快照（HEAD 8b1260ca）」节 50 条，旧两节保留）。
+- 验证（命令 → 通过/失败/跳过；证据全落 `build/logs/r31-*.log`）：
+  - `make test-tui` → **rc=0，31 套件 1015/0/0**（`test_editor` 37/0/0、`test_tui_session` 235/0/0、`test_tui_syntax` 10/0/0、`test_loop` 93/0/0）。（`r31-test-tui.log`）
+  - `FULL=1 make test` → **rc=0，40 套件 2238/0/6**（逐套件三数重数；含 gen-test-count PASS `ttest_entries=3053`、check-modules 尾行 `T7 bare System.* converged` + `T7 editor family pure`、check-duplication 规则 21、docs-check 相对链接全 OK、check-core-negatives PASS）。（`r31-test.log`）
+  - `FULL=1 make bench-check` → **rc=0，五段「全部断言通过」**（Editor 三行 169.20/91.78/1070.00µs PASS；两处既有 WARN `config.Reload.3layer`/`tui.DiffInto.idle-zero` 属既有面；`bench-slow-thresholds.txt` 零 diff，最后改动 `573de024` 2026-10-08）。（`r31-bench-check.log`）
+  - `FULL=1 make bench-tui` → **rc=0，七门全 PASS**（DELTA_10K / COMPLETE_2000 / SELHASH 200/200 / VIEWPORT_200R 0ms≤16ms / EDITOR_EDIT_APPLY / EDITOR_UNDO_PUSH / EDITOR_HL_UPGRADE）。（`r31-bench-tui.log`）
+  - 静态锚复核（grep）：`UpgradeTokens` render.pas:385 ✓ / `HighlightQueueSubmit` loop.pas:1238 ✓ / `NotifyInsert|NotifyDelete` highlight.pas:318,320 ✓ / `code888.tui.engine` 零 ✓ / `syntect|tree-sitter` 零 ✓ / 编辑家族 `workspace.git` 零 ✓ / DQ1-DQ3+GQ5 bridge :1010-1012,:1002 命中 ✓ / 错位裁决书面行 highlight.pas:138-141 ✓。
+  - core 零改动复核：lane worktree 分支 `task/code888-w2a-hotpath-20261016` @ `d5743101c8` 干净（bench-tui 内置 check-core 亦 PASS）；core 主检出 56 脏文件属其自身在途分支 `fix/canvas-docstore-rowfromrle-boolean`，与本次零交集。
+  - 卫生门（提交前）：`make docs-check` 复跑（记录批落盘后）。
+- 结论：九步全绿 + 覆盖矩阵勾选无遗漏 → E-EDITOR2 执行完毕。不另立 `findings.md`（单源纪律；§E2-6 R31 块即汇总主源）。余用户待决项：core landing（lane 6 提交未合 core main，须 landing lane）/ worktree 处置（只报不动）。
+- 文档同步：见上「改动」。`docs/user-guide.md` 零命中 → 无需更新。
+- 提交：记录批 `TBD-R31-A`（3 文件）+ CHANGELOG 批 `TBD-R31-B`（1 文件）+ 回填批（本行）。
+- 下一步：等待用户决定（core landing / worktree 删除）；本目标暂停于「用户待决」。
