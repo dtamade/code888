@@ -3,7 +3,60 @@
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
 > 本文件为离线快照（HEAD `42e2b4c+c9dafb1合并`，2026-10-01；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
-> fresh-until: 2026-10-09（现HEAD `c219308`，R-T1 docs-only 收敛轮）。
+> fresh-until: 2026-10-17（E-EDITOR2 g7 收口；快照收录至 `8b1260ca`，R31 记录批紧随）。
+
+## 快照（HEAD 8b1260ca，2026-10-17；E-EDITOR2 g7 最终验收收录，最近 50 条）
+
+- 8b1260ca 2026-10-17 docs: R30 提交哈希回填（progress R30 轮）
+- a40521a4 2026-10-17 docs(records): R30 回写（remediation T5 g6 块 + ROADMAP 行 + progress 轮次）
+- 3e86c551 2026-10-17 feat(tui): R30 g6 PTY 双闸复核 + smoke ×2 + §4.4 延迟量测回写（E-T5 度量收口）
+- abc40fd3 2026-10-17 docs: R29 提交哈希回填（progress R29 轮）
+- c0474095 2026-10-17 docs(records): R29 回写（remediation T5 g4 块 + ROADMAP §8 行 + progress 轮次）
+- 9f2922a0 2026-10-17 feat(tui): R29 g4 真链基准三行阈值化 + t18b Editor 三门（E-T5 度量）
+- 9acfe25f 2026-10-17 docs: R28 提交哈希回填（progress R28 轮）
+- 44dd3d86 2026-10-17 docs: R28 记录（帽带裁决落码回写）
+- 3eecf806 2026-10-17 feat(tui): R28 高亮字节帽并文件帽（消灭 512KiB–1MiB 死带 + band 顶档实测）
+- 7e5e80ee 2026-10-17 docs: R27 补记录提交号（4d03d104, 72c79ae4）
+- 72c79ae4 2026-10-17 docs: R27 记录（编辑页语义腿 + T7 余项落码回写）
+- 4d03d104 2026-10-17 feat(tui): R27 编辑页语义腿（caret/选区/粘贴/EOL+BOM/tab 单源 + T7 余项）
+- 0c5ccd57 2026-10-17 docs: R26 记录（线保护 + T7 首切落地验证 + R21 账本补行）
+- 1da6ac16 2026-10-16 fix(tui): 裸 System.* 收敛 core text.conv + check-modules 裸调守卫
+- 39982ab5 2026-10-17 docs: R25 证据日志固化 build/logs 并订正引用
+- 838152df 2026-10-17 docs: R25 补记录提交号（ec24c496）
+- ec24c496 2026-10-17 feat(tui): offload editor save to a worker thread (R25)
+- 1b7bd541 2026-10-17 feat(probe): D7 undo-resident leg and R24 evidence sync (W2a P6)
+- 53a17661 2026-10-17 fix(build): include dirty-core diff content in the incremental fingerprint
+- e9ca972e 2026-10-17 docs: R23 补记录提交号（40668d89）+ 证据条 16 条 TARGET 口径订正
+- 40668d89 2026-10-17 feat(tui): E-EDITOR2 W2a 热路径 app 侧消费（增量失效 + 零拷贝取行 + 每帧一次走查 + 帽口径修复）
+- 5616583b 2026-10-16 docs: R22 记录补齐（W2a 三仓复核路径级复核 + R20 全量复测结清）
+- 1d8bb9ce 2026-10-16 docs: R20 core 跟随记录 + W2a 热路径裁决与基线证据
+- 56686170 2026-10-16 fix(session): K6.10 会话排序同秒并列确定性（UpdatedAt ↓ + Id ↑）+ 抖动探针
+- d8cabb01 2026-10-16 feat(tui): E-EDITOR2 W1a T1 装配收口（编辑态机 + 会话编辑子面 + loop 泵 + render 消费）
+- 8267a09d 2026-10-16 docs: R19 补记录提交号（4b5a39de）
+- 4b5a39de 2026-10-16 docs: R19 main 安全合入记录（ff-only a712db9d→970e69f2 + 主工作区单次全量 3048/0/6）
+- 970e69f2 2026-10-16 docs: R18 证据日志归档路径（build/logs/r18-*.log）
+- 6643039c 2026-10-16 docs: R18/ROADMAP 补提交号（4faebf99）
+- 4faebf99 2026-10-16 chore(core-follow): pin 退役 → NEXTPAS_CORE.rev 记录（跟随最新 nextpas.core main）
+- 40e97159 2026-10-16 docs: R17 E-EDITOR2 T1 前置侦察记录（3 路并发，含约束冲突待裁决）
+- 15964164 2026-10-16 feat(tui): E-EDITOR2 T3 高亮正确性（错位裁决/矩阵冻结/跨行策略/门测落盘）
+- eafd074c 2026-10-16 docs: E-EDITOR2 差分整改 Plan 落盘 + R15 记录
+- a712db9d 2026-10-16 test(tui): PTY snapshots for editor probe scenes
+- 24c60619 2026-10-16 fix(tui): E-EDITOR final review round - 3 real bugs + evidence
+- 6a4afde0 2026-10-16 fix(tui): skeptic round - real-binary PTY scenes + launch proof
+- 60c30ace 2026-10-16 feat(tui): E-EDITOR 文件编辑面+两阶段高亮+编辑缝落地
+- 88d2dd93 2026-10-14 docs: R11 E-series安全合入main记录（b534c54b+a6d00536+扩大验证全绿）
+- a6d00536 2026-10-14 fix(runtime): 去除合并融合块重复end（subagent窄路单源块语法修复）
+- b534c54b 2026-10-14 merge(e): E-series 出站turn载荷转发与租户shed分界合入main，双侧保留
+- 3424d23f 2026-10-14 docs: R16 D-series final acceptance verdict on merged main (15 PASS + 1 BLOCKED bench, 0 FAIL)
+- d47a6f7b 2026-10-14 merge(tui): D-series fold/fork/cross-diff hardening into main, keep both (GW+D+X8/W2)
+- 34155dc7 2026-10-14 Merge branch 'w2-mcp-closeout'
+- 79518fa3 2026-10-14 feat(tools): W2 MCP最小可用闭环补刀收敛
+- c8eb93df 2026-10-14 docs(protocol): turn_finished表行补hook_stop/other四值冻结
+- 27912227 2026-10-14 docs: R13 GW-series 安全合入main记录
+- 6712f9e3 2026-10-14 Merge commit 'd4d589f9' into gw-series-20261014
+- 9092d3d3 2026-10-14 merge(main): GW-series gateway legs into R9/X8 mainline, keep both
+- d4d589f9 2026-10-14 docs: R12 M14-L5-⑤最终严格验收（16项实证+安全合main记录）
+- 312e415f 2026-10-14 merge(isReplay): M14-L5-⑤ tenant-count closeout + skeptic fixes + 补刀 (ad150a58/0ae1b48c/5830e880/c344f5e0)
 
 ## 快照（HEAD c219308，2026-10-09；含 P0-1/P0-2 codelink 适配轨）
 
