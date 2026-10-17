@@ -103,5 +103,11 @@ origin=https://github.com/dtamade/nextPas.git
 # `make test-tui-nested`（27 套件 852/0/0）于该检出全绿（build/logs/re-editor2-merge-main-full.log）；
 # source-contracts 门 54 issues 与 d26cca919a 干净基线逐条相同、本候选新增 0（全属他线
 # 面；证据 build/logs/r32-core-source-contracts-{candidate,baseline-d26cca91}.log）。
-rev=2dfef11529213d5d39dbd73afb2a37887edac44b
-date=2026-10-17
+# 2026-10-18 R35 语言面接线刷新：core 检出 cba2fb9360（R34 worktree，src dirty 0）上
+# `FULL=1 make test` 全量绿——67 套件 3219 通过 / 0 失败 / 6 跳过（6=test_http DEFERRED
+# 1–6 既有）+ gen-test-count PASS（ttest_entries=3226）+ check-modules/check-duplication/
+# docs-check/check-core-negatives 全绿（日志 build/logs/r35-main-full.log）；聚焦证据
+# build/logs/r35-{red,green}-test-editor.log（负控三臂置 nil 34/3/0 → 还原 37/0/0）+
+# r35-hygiene.log（docs-check/check-modules/check-duplication/check-core）。
+rev=cba2fb9360d95310e1c367c7a5d3a04140081ad8
+date=2026-10-18

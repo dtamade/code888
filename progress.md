@@ -11925,3 +11925,23 @@
 - 文档同步：core `docs/worktrees.md` 无需改（absorbed/stale 语义未变，第 342 行 `landing-candidate=absorbed`/`drop-from-queue` 描述仍成立——原因记录于此）；app 侧本行 + ROADMAP §8；CHANGELOG 不滚动（工具链内部修复，无对外接口变更）。
 - 提交：core 提交 `cba2fb9360`（+ push）；app 记录批（本行 + ROADMAP §8）。
 - 下一步：R35 app 侧高亮接线（`EditorHighlighterFor` 三语言映射 + bridge DQ6/DQ7 + `NEXTPAS_CORE.rev` 刷新 + 聚焦/扩大验证 + 合 main）。
+
+## R35 app 语言面接线：shell/python/yaml 对位 core 真引擎升级（编辑器线；core 检出 cba2fb9360）
+
+- 时间：开始 2026-10-18 06:00（worktree 接线 + 聚焦验证）；RED/GREEN 06:27–06:31；门 06:33–06:36；提交 + ff main 06:38–06:39；主工作区扩大验证 06:40–07:00（1142s）；记录批 07:11。（本机 CST=UTC+8）
+- 目标：R33 core 三高亮器的 app 侧接线（语言面另一半）——`EditorHighlighterFor` 三语言映射 + 聚焦/负控腿 + bridge DQ6/DQ7 与 CONTRACT/focused-gate 状态行 + rev 刷新 + 合 main + 主工作区扩大验证。
+- 改动（6 文件 +109/−41；提交 `67a6361a`）：
+  - `src/code888.tui.editor.highlight.pas`：`EditorHighlighterFor` 三臂（`lgShell→TShellHighlighter` / `lgPython→TPythonHighlighter` / `lgYaml→TYamlHighlighter`；core `88656deb66` 落地，shell heredoc / python 三引号串 / yaml 块标量跨行状态经文档域携带）；头注语言面段更新（无引擎语言 diff/markdown/mermaid-quiet 留首屏行级）；错位裁决行保持（`lgYaml` 不借 TOML 引擎）。
+  - `src/code888.tui.editor.filestate.pas`：升级面在场条件注释同步六语言现货清单（pascal/json/toml/shell/python/yaml）。
+  - `tests/tui/test_editor.lpr`：shell heredoc 正腿（`HasDocUpgrade` / `LineCount=3` / `UpgradeToLine(2)≥3` / body `LBuf[0].Kind=tkString` 单串跨行）+ no-engine 腿改用 `lgDiff`（零面/零行/零升级/零 token）+ 语言矩阵接线腿（shell/python/yaml LangIds = `shell`/`python`/`yaml`；diff/mermaid-quiet/none = nil）+ toml 键 / yaml 块标量 / python 三引号跨行腿 + filestate 双态（shell 升级态 `HasUpgrade=True`/`Frontier=-1`/`HighlightActive=True`；diff 无面）。
+  - 文档同步：`docs/nextpas-core-bridge.md` DQ6（shell/python/yaml 已结清，余 diff/markdown 候补）+ DQ7（已合流已消费 + R32 落地指针）；`docs/tui/CONTRACT.md` §E1.6 光标/选区行 R32 落地状态订正（**未落** → 已落 core main）；`docs/tui/tests/focused-gate.md` 语言矩阵行（六语言对位 core 真引擎 + 跨行状态）。
+- 验证（NEXTPAS_CORE = core 检出 `cba2fb9360`，src dirty 0）：
+  - 聚焦（worktree）：`make build/bin/test_editor` + 直跑 **37/0/0 rc=0**；邻近 `test_tui_syntax` **10/0/0** / `test_render` **31/0/0** / `test_dirty` **7/0/0**。
+  - 负控（腿有牙证明）：三臂置 `nil` 重建（编译过）→ **34 passed / 3 failed**（三红腿恰为 R35 新腿：`shell has doc upgrade` / `shell highlighter wired` / `shell has core highlighter`）；还原重建 → 37/0/0。证据 `build/logs/r35-red-test-editor.log` + `r35-green-test-editor.log`（另 `r35-red-build.log` / `r35-green-build.log`）。
+  - 门：`docs-check` rc=0（gen-test-count PASS，`ttest_entries=3226`；相对链接全 OK）+ `check-modules` rc=0 + `check-duplication` rc=0 + `check-core` PASS（检出 cba2fb9360）。证据 `build/logs/r35-hygiene.log`。
+  - 扩大验证（主工作区 @ `67a6361a`）：`FULL=1 make test` **rc=0 —— 67 套件 3219/0/6**（6=test_http DEFERRED 既有；`test_editor` 37/0/0 在列、`highlight doc upgrade` 腿过；日志 `build/logs/r35-main-full.log`；与 R32 主工作区基线三数一致）。
+- 事故取证（同轮事实）：会话 worktree `~/.grok/worktrees/projects-code888/2026-10-16-92154031` 于 06:4x 被外部移除（git 注册一并清：`git worktree list` 零残留、`projects/code888/.git/worktrees/` 目录消失；移除时 worktree 已全提交并入 main，**零损失**；分支 `2026-10-16-92154031` @ `67a6361a` 保留）。同窗口 zsh history 见磁盘清理动作（journal vacuum / apt clean / docker prune；根盘 free 4.3G→9.3G）——按「改动已合并且他方清理」处置、不自行恢复；残余空目录（本会话 shell 锚点）处置待用户。
+- 结论：三语言 app 接线落地本地 main（`2bc6fb10`→`67a6361a`）；聚焦 + 负控 + 门 + 主工作区全量全绿；语言面到「六语言真引擎 + 首屏近似兜底」完成态（余 diff/markdown 候补在 bridge DQ6 挂账）。
+- 文档同步：本记录 + ROADMAP §8 行 + `NEXTPAS_CORE.rev` 刷新（`cba2fb9360`/2026-10-18）+ bridge DQ6/DQ7 + CONTRACT §E1.6 + focused-gate 矩阵行；`user-guide.md` 零命中（无高亮段）；`CHANGELOG.md` 不滚动（快照为里程碑滚动纪律，本轮无对外接口变更，最近滚动 R31 同批）。
+- 提交：代码批 `67a6361a`（6 文件）→ ff main `2bc6fb10`→`67a6361a`；记录批（本行 + ROADMAP §8 + rev）。
+- 下一步：等待用户新指令（遗留：R36 pipefail `grep -q` 站点清扫；R33/R34 core worktree 与分支、本会话 worktree 残留目录处置待用户确认）。
